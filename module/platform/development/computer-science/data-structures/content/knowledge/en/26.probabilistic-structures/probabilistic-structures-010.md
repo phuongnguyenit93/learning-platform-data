@@ -1,235 +1,235 @@
-# Hợp nhất cấu trúc xác suất và điều kiện tương thích tham số
+# Merging Probabilistic Structures and Parameter Compatibility Conditions
 
-Trong hệ thống phân tán, dữ liệu thường được chia thành nhiều shard, worker hoặc khoảng thời gian. Mỗi phần xử lý dữ liệu cục bộ và tạo một cấu trúc xác suất để tiết kiệm bộ nhớ: Bloom filter cho membership, HyperLogLog cho số phần tử phân biệt, Count-Min Sketch cho tần suất, hoặc MinHash/KMV cho mẫu đại diện tập hợp. Muốn có kết quả toàn cục, ta cần **hợp nhất (merge)** các cấu trúc cục bộ.
+In distributed systems, data is often partitioned across shards, workers, or time intervals. Each partition processes data locally and builds a probabilistic structure to save memory: a Bloom filter for membership, HyperLogLog for distinct counts, Count-Min Sketch for frequencies, or MinHash/KMV for representative set samples. To obtain a global result, we must **merge** the local structures.
 
-Không phải hai cấu trúc cùng tên là có thể ghép tùy ý. Phép merge chỉ đúng khi chúng dùng cùng ngữ nghĩa dữ liệu, cách chuẩn hóa khóa, hàm băm, seed và các tham số cấu trúc tương thích. Ngay cả khi tương thích, ý nghĩa phép merge cũng khác nhau: Bloom filter và HyperLogLog thường biểu diễn hợp của tập; Count-Min Sketch cộng tần suất; reservoir sample cần biết kích thước các luồng dữ liệu. Dùng nhầm phép hợp nhất có thể làm sai kết quả mà không gây lỗi chương trình.
+Two structures sharing the same name cannot be combined arbitrarily. Merging is valid only when they share data semantics, key normalization, hash functions, seeds, and compatible structural parameters. Even when compatible, merge semantics differ: Bloom filters and HyperLogLog typically represent set union; Count-Min Sketch sums frequencies; reservoir sampling requires knowing source stream sizes. Using the wrong merge operator can silently corrupt results without raising a program error.
 
-Bài thuộc chương **Cấu trúc xác suất** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **hợp nhất cấu trúc xác suất và điều kiện tương thích tham số**, từ hợp Bloom filter, HyperLogLog, Count-Min Sketch, KMV/MinHash đến lấy mẫu reservoir.
+This lesson belongs to the **Probabilistic Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure fundamentals across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while studying invariants, operations, and time/space complexity to select suitable structures. This lesson focuses on **merging probabilistic structures and parameter compatibility conditions**, covering Bloom filter unions, HyperLogLog, Count-Min Sketch, KMV/MinHash, and reservoir sampling.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao hệ thống phân tán cần hợp nhất các cấu trúc xác suất cục bộ.
-2. Phân biệt hợp tập hợp, cộng tần suất, hợp chữ ký và hợp mẫu.
-3. Xác định các điều kiện tương thích trước khi merge.
-4. Giải thích phép OR bit của Bloom filter và giới hạn khi tham số khác nhau.
-5. Hợp nhất HyperLogLog bằng phép lấy max từng register.
-6. Hợp nhất Count-Min Sketch bằng phép cộng từng counter và hiểu ảnh hưởng của dữ liệu trùng.
-7. Hợp nhất KMV/MinHash khi hash và kích thước chữ ký tương thích.
-8. Giải thích vì sao reservoir sample cần metadata kích thước nguồn.
-9. Phân biệt phép merge giao hoán, kết hợp và lũy đẳng.
-10. Thiết kế metadata phiên bản để ngăn merge các cấu trúc không tương thích.
-11. Xử lý khác biệt precision, width, depth, số hash và định dạng lưu trữ.
-12. Chọn chiến lược hợp nhất phù hợp với ngữ nghĩa và workload.
+1. Explain why distributed systems need to merge local probabilistic structures.
+2. Distinguish set union, frequency addition, signature merging, and sample merging.
+3. Identify compatibility prerequisites before merging.
+4. Explain Bloom filter bitwise OR and limits when parameters differ.
+5. Merge HyperLogLog via register-wise maximum.
+6. Merge Count-Min Sketch via counter-wise addition and understand duplicate data effects.
+7. Merge KMV/MinHash when hashes and signature sizes are compatible.
+8. Explain why reservoir samples require source size metadata.
+9. Distinguish commutative, associative, and idempotent merges.
+10. Design versioned metadata to block incompatible merges.
+11. Handle mismatches in precision, width, depth, hash count, and storage formats.
+12. Choose a merge strategy suited to semantics and workload.
 
-## 2. Merge giải quyết bài toán gì?
+## 2. What Problem Does Merging Solve?
 
-Giả sử dữ liệu được chia thành hai phân vùng:
+Suppose data is split across two partitions:
 
 ```text
-Worker A xử lý tập dữ liệu A  --->  Sketch A
-Worker B xử lý tập dữ liệu B  --->  Sketch B
-                                      |
-                                      v
-                                Merge(A, B)
-                                      |
-                                      v
-                               Sketch toàn cục
+Worker A processes dataset A  --->  Sketch A
+Worker B processes dataset B  --->  Sketch B
+                                       |
+                                       v
+                                 Merge(A, B)
+                                       |
+                                       v
+                                Global Sketch
 ```
 
-Ta muốn kết quả toàn cục gần tương đương với việc xây một cấu trúc xác suất từ dữ liệu hợp nhất, nhưng không phải truyền toàn bộ bản ghi thô qua mạng.
+We want the global result to match building one probabilistic structure over the combined data, without shipping all raw records over the network.
 
-Ví dụ:
+For example:
 
-- Hai Bloom filter có thể được OR để biểu diễn hợp các phần tử đã thấy.
-- Hai HyperLogLog có thể lấy max từng register để ước lượng cardinality của hợp.
-- Hai Count-Min Sketch có thể cộng từng counter để biểu diễn tổng tần suất.
-- Hai KMV sketch có thể gộp các hash mẫu rồi giữ lại k giá trị nhỏ nhất.
+- Two Bloom filters can be ORed to represent the union of seen elements.
+- Two HyperLogLogs can take register-wise max to estimate the union's cardinality.
+- Two Count-Min Sketches can add counters to represent total frequencies.
+- Two KMV sketches can union sample hashes and keep the k smallest values.
 
-Điểm quan trọng là **phép merge phải phản ánh đúng phép toán trên dữ liệu gốc**. “Ghép hai mảng” không phải một định nghĩa ngữ nghĩa đủ rõ.
+The crucial point is that **a merge operator must reflect the intended operation on the original data**. “Combining two arrays” is not a sufficient semantic definition.
 
-## 3. Bốn loại ngữ nghĩa hợp nhất
+## 3. Four Types of Merge Semantics
 
-Trước khi viết code, hãy xác định dữ liệu đích cần biểu diễn:
+Before writing code, identify the target data semantics:
 
-| Ngữ nghĩa | Câu hỏi ở dữ liệu gốc | Ví dụ cấu trúc | Phép hợp nhất |
+| Semantics | Question on Underlying Data | Example Structures | Merge Operator |
 |---|---|---|---|
-| Hợp tập hợp | Phần tử có xuất hiện ở ít nhất một nguồn? | Bloom filter, KMV | OR hoặc hợp mẫu hash |
-| Cardinality của hợp | Có bao nhiêu phần tử phân biệt trong hợp? | HyperLogLog | Max register |
-| Cộng tần suất | Tổng số lần xuất hiện của mỗi khóa là bao nhiêu? | Count-Min Sketch | Cộng counter |
-| Hợp mẫu/chữ ký | Mẫu đại diện hoặc chữ ký của hợp là gì? | MinHash, reservoir | Min theo thành phần hoặc merge có trọng số |
+| Set union | Did the element appear in at least one source? | Bloom filter, KMV | Bitwise OR or hash-sample union |
+| Union cardinality | How many distinct elements are in the union? | HyperLogLog | Register-wise max |
+| Frequency sum | What is the total occurrence count per key? | Count-Min Sketch | Counter-wise addition |
+| Sample/signature merge | What is a representative sample or signature of the union? | MinHash, reservoir | Component-wise min or weighted merge |
 
-Các phép toán này không thể thay thế lẫn nhau. Ví dụ, số phần tử phân biệt của hai tập có thể nhỏ hơn tổng cardinality nếu hai tập giao nhau:
+These operations are not interchangeable. For instance, the distinct count of two sets can be smaller than the sum of their cardinalities if the sets overlap:
 
 \[
 |A\cup B|=|A|+|B|-|A\cap B|.
 \]
 
-Do đó, cộng hai ước lượng cardinality riêng lẻ không nói chung cho ra cardinality của hợp.
+Therefore, adding two separate cardinality estimates generally does not produce the cardinality of the union.
 
-## 4. Hợp nhất không đồng nghĩa với nối dữ liệu
+## 4. Merging Is Not Concatenating Data
 
-Một cấu trúc xác suất thường là một biểu diễn nén, mất một phần thông tin. Ta không thể tùy ý nối các byte của hai cấu trúc rồi xem kết quả là cấu trúc đại diện cho dữ liệu hợp nhất.
+A probabilistic structure is typically a lossy compressed representation. You cannot arbitrarily concatenate the bytes of two structures and treat the result as representing the combined dataset.
 
-Phép merge đúng phải:
+A valid merge must:
 
-1. Dùng cùng định nghĩa phần tử và cùng miền dữ liệu.
-2. Áp dụng đúng phép toán đã được cấu trúc hỗ trợ.
-3. Duy trì bất biến nội tại của cấu trúc sau khi hợp nhất.
-4. Giữ nguyên hoặc cập nhật metadata và ước lượng sai số.
+1. Use the same element definition and data domain.
+2. Apply the exact operator supported by the structure.
+3. Preserve internal structural invariants after merging.
+4. Retain or update metadata and error estimates.
 
-Nếu một cấu trúc không có phép merge chính xác theo ngữ nghĩa mong muốn, cách an toàn có thể là gửi dữ liệu gốc để xây lại, hoặc chọn một cấu trúc khác có tính mergeable.
+If a structure lacks an exact merge for the desired semantics, the safe alternative may be shipping raw data to rebuild, or choosing a mergeable structure instead.
 
-## 5. Hợp đồng tương thích chung
+## 5. General Compatibility Contract
 
-Trước khi merge hai cấu trúc, hãy kiểm tra các nhóm metadata sau.
+Before merging two structures, verify the following metadata groups.
 
-**Định danh thuật toán**
+**Algorithm Identity**
 
-- Cùng loại cấu trúc: Bloom filter không thể merge trực tiếp với HyperLogLog.
-- Cùng biến thể và quy ước nội bộ.
-- Cùng phiên bản định dạng hoặc có bộ chuyển đổi phiên bản đã xác định.
+- Same structure type: a Bloom filter cannot merge directly with a HyperLogLog.
+- Same variant and internal conventions.
+- Same format version or a well-defined version converter.
 
-**Ngữ nghĩa dữ liệu**
+**Data Semantics**
 
-- Cùng kiểu khóa và cách canonicalize.
-- Cùng quy tắc mã hóa byte.
-- Cùng ý nghĩa thời gian, tenant, namespace hoặc domain.
-- Cùng cách xử lý giá trị null, chữ hoa/thường và Unicode.
+- Same key type and canonicalization rules.
+- Same byte encoding rules.
+- Same time semantics, tenant, namespace, or domain.
+- Same handling of nulls, case sensitivity, and Unicode.
 
-**Hash**
+**Hashing**
 
-- Cùng thuật toán hash và phiên bản.
-- Cùng seed hoặc bộ khóa hash.
-- Cùng domain separation và thứ tự các hash theo chiều/hàng.
-- Cùng phép ánh xạ hash sang chỉ số.
+- Same hash algorithm and version.
+- Same seed or hash key set.
+- Same domain separation and ordering of hashes across dimensions/rows.
+- Same mapping from hash values to indices.
 
-**Tham số cấu trúc**
+**Structural Parameters**
 
-- Cùng số bit, số hash, precision, width, depth hoặc kích thước mẫu, tùy loại.
-- Cùng cách làm tròn và quy ước chỉ số.
-- Cùng kiểu counter/register và quy tắc overflow.
+- Same bit count, hash count, precision, width, depth, or sample size, depending on structure.
+- Same rounding and indexing conventions.
+- Same counter/register types and overflow rules.
 
-**Lịch sử và trạng thái**
+**History and State**
 
-- Biết mỗi sketch biểu diễn một partition rời nhau hay hai snapshot có phần dữ liệu chồng lấn.
-- Biết cấu trúc có hỗ trợ merge lặp lại hay không.
-- Biết metadata số phần tử, trọng số hoặc thời gian cần cho phép merge.
+- Know whether sketches represent disjoint partitions or overlapping snapshots.
+- Know whether the structure supports repeated merges.
+- Know element counts, weights, or timestamps required for merging.
 
-## 6. Hash và chuẩn hóa khóa là điều kiện nền tảng
+## 6. Hashing and Key Normalization Are Foundational
 
-Giả sử worker A chuẩn hóa khóa thành chữ thường trước khi băm, còn worker B giữ nguyên chữ hoa. Cùng một khóa logic có thể tạo ra hash khác nhau:
+Suppose worker A lowercases keys before hashing while worker B preserves uppercase. The same logical key produces different hashes:
 
 ```text
 "User-42" --canonicalize lowercase--> "user-42" --hash--> hA
 "User-42" --keep original---------> "User-42" --hash--> hB
 ```
 
-Khi merge các cấu trúc dựa trên hash, hai worker không còn nói về cùng một biểu diễn của phần tử.
+When merging hash-based structures, the two workers no longer agree on the representation of the same element.
 
-Một hash specification nên ghi rõ:
+A hash specification should record:
 
-- Tên thuật toán và phiên bản.
-- Seed hoặc key.
-- Encoding (ví dụ UTF-8).
-- Canonicalization/version của khóa.
-- Domain separation, ví dụ hash cho row 0 và row 1 có thể dùng namespace khác nhau.
-- Cách lấy modulo hoặc bit prefix.
+- Algorithm name and version.
+- Seed or key.
+- Encoding (e.g., UTF-8).
+- Key canonicalization/version.
+- Domain separation, e.g., row 0 and row 1 hashes using separate namespaces.
+- Modulo or bit-prefix extraction rules.
 
-Không nên chỉ ghi chuỗi tên hash nếu nó không xác định đầy đủ seed, encoding và quy tắc xử lý khóa.
+Do not record only a bare hash name string if it leaves seed, encoding, and key processing ambiguous.
 
-## 7. Tham số hình dạng phải tương thích
+## 7. Shape Parameters Must Be Compatible
 
-Ngay cả khi hash giống nhau, kích thước cấu trúc khác nhau vẫn có thể làm phép merge trực tiếp sai.
+Even with identical hashing, differing structural dimensions invalidate direct merges.
 
-| Cấu trúc | Tham số hình dạng thường phải khớp |
+| Structure | Shape Parameters That Usually Must Match |
 |---|---|
-| Bloom filter | m bit, k vị trí/hash, hash specification |
-| HyperLogLog | precision p, số register 2^p, hash specification và rank convention |
-| Count-Min Sketch | width w, depth d, hash seed/row mapping, kiểu counter |
-| KMV | số mẫu k, hash range/normalization và quy tắc giữ bottom-k |
-| MinHash | số thành phần, thứ tự permutation/hash seed và quy ước signature |
-| Reservoir sample | kích thước mẫu, thuật toán lấy mẫu, số phần tử nguồn và metadata trọng số |
+| Bloom filter | m bits, k positions/hashes, hash specification |
+| HyperLogLog | precision p, `2^p` registers, hash specification, and rank convention |
+| Count-Min Sketch | width w, depth d, per-row hash seed/mapping, counter type |
+| KMV | sample count k, hash range/normalization, and bottom-k retention rule |
+| MinHash | component count, permutation/hash seed order, and signature convention |
+| Reservoir sample | sample size, sampling algorithm, source element count, and weight metadata |
 
-Không nên dùng phép ép kiểu để “làm cho hai mảng bằng kích thước”. Cần một phép chuyển đổi được chứng minh bảo toàn ý nghĩa hoặc phải xây lại sketch.
+Do not use casting or padding tricks to “force two arrays to the same size”. You need a conversion proved to preserve meaning, or you must rebuild the sketch.
 
-## 8. Bloom filter: merge bằng bitwise OR
+## 8. Bloom Filters: Merging via Bitwise OR
 
-Bloom filter có mảng m bit. Mỗi phần tử bật k bit tương ứng. Nếu hai filter cùng m, k và hash specification, hợp tập hợp được biểu diễn bằng phép OR:
+A Bloom filter has an m-bit array. Each element turns on k corresponding bits. If two filters share m, k, and hash specification, set union is represented by bitwise OR:
 
 \[
 \boxed{B_{A\cup B}[i]=B_A[i]\lor B_B[i].}
 \]
 
-Tại mỗi vị trí:
+At every position:
 
-- Nếu một filter có bit 1, phần tử tương ứng đã có thể bật vị trí đó.
-- OR giữ bit 1 nếu ít nhất một nguồn đã bật.
+- If either filter has a 1 bit, an element may have turned on that position.
+- OR keeps a 1 bit whenever at least one source turned it on.
 
-Sau merge, nếu một phần tử thuộc A hoặc B, tất cả vị trí hash của nó đều đã bật trong filter tương ứng và tiếp tục bật trong kết quả. Vì vậy phép OR giữ tính chất không false-negative của Bloom filter chuẩn cho hợp dữ liệu, với điều kiện các filter đầu vào đúng và tương thích.
+After merging, if an element belongs to A or B, all its hash positions were on in that source filter and remain on in the result. Hence OR preserves the no-false-negative property of standard Bloom filters for the union, provided input filters are valid and compatible.
 
-False positive vẫn có thể xảy ra, và FPR của filter hợp thường lớn hơn từng filter thành phần.
+False positives can still occur, and the merged filter's FPR is typically higher than each individual component filter.
 
-## 9. Điều kiện tương thích khi merge Bloom filter
+## 9. Compatibility Conditions for Merging Bloom Filters
 
-Hai Bloom filter chỉ có thể OR trực tiếp nếu cùng:
+Two Bloom filters can be directly ORed only if they share:
 
-1. m: số bit và layout của bit array.
-2. k: số vị trí hash cho mỗi khóa.
-3. Hash algorithm, seed và phiên bản.
-4. Quy tắc canonicalize/serialize khóa.
-5. Quy tắc sinh vị trí, bao gồm thứ tự hash và modulo.
+1. `m`: bit count and bit-array layout.
+2. `k`: hash positions per key.
+3. Hash algorithm, seed, and version.
+4. Key canonicalization/serialization rules.
+5. Position-generation rules, including hash order and modulo.
 
-Ví dụ không tương thích:
+Incompatible examples:
 
-- Filter A có m=1,000,000, filter B có m=2,000,000.
-- Cùng m nhưng khác k.
-- Cùng m,k nhưng dùng seed khác.
-- Một worker băm UTF-8, worker khác băm UTF-16.
+- Filter A has m = 1,000,000; filter B has m = 2,000,000.
+- Same m but different k.
+- Same m, k but different seeds.
+- One worker hashes UTF-8 while another hashes UTF-16.
 
-Trong các trường hợp này, OR từng byte có thể chạy được ở cấp máy, nhưng không còn đảm bảo biểu diễn đúng hợp tập hợp.
+In these cases, byte-wise OR may execute cleanly at the machine level, yet no longer guarantees accurate union representation.
 
-## 10. FPR sau khi hợp nhất Bloom filter
+## 10. FPR After Merging Bloom Filters
 
-Nếu hợp có n_U phần tử phân biệt và filter có m bit, k vị trí hash, FPR xấp xỉ:
+If the union contains `n_U` distinct elements and the filter has m bits and k hash positions, FPR is approximately:
 
 \[
 p_U\approx\left(1-e^{-kn_U/m}\right)^k.
 \]
 
-Nếu A và B rời nhau thì n_U=n_A+n_B. Nếu có phần tử trùng:
+If A and B are disjoint, `n_U = n_A + n_B`. If duplicates exist across sources:
 
 \[
 n_U=|A\cup B|<n_A+n_B.
 \]
 
-Không thể chỉ cộng số lần insert của hai worker để suy ra số phần tử phân biệt của hợp nếu dữ liệu có thể trùng.
+You cannot simply sum insertion counts from two workers to get union distinct elements when data may overlap.
 
-Ta cũng có thể đo occupancy thực tế q bằng tỷ lệ bit 1 trong filter đã merge và ước lượng:
+You can also measure actual occupancy q as the fraction of 1 bits in the merged filter and estimate:
 
 \[
 \hat p\approx q^k.
 \]
 
-Đây là ước lượng dưới giả định hash truy vấn phân phối đều và độc lập đủ tốt. Nó hữu ích cho giám sát, nhưng không thay thế kiểm thử FPR trên tập truy vấn vắng mặt đại diện.
+This is an estimate assuming query hashes are sufficiently uniform and independent. It is useful for monitoring, though not a substitute for empirical FPR testing on representative absent queries.
 
-## 11. HyperLogLog: merge bằng max từng register
+## 11. HyperLogLog: Merging via Register-Wise Max
 
-HyperLogLog (HLL) ước lượng số phần tử phân biệt. Hash của phần tử được tách thành:
+HyperLogLog (HLL) estimates distinct element counts. An element's hash is split into:
 
-- Một phần bit chọn register.
-- Phần bit còn lại dùng để tính rank, thường dựa trên vị trí bit 1 đầu tiên.
+- A bit prefix selecting a register.
+- Remaining bits computing rank, usually based on the position of the first 1 bit.
 
-Mỗi register lưu rank lớn nhất từng quan sát. Khi hợp nhất hai HLL tương thích:
+Each register stores the largest rank observed. When merging two compatible HLLs:
 
 \[
 \boxed{M_{A\cup B}[j]=\max(M_A[j],M_B[j]).}
 \]
 
-Mỗi phần tử của A hoặc B đã cập nhật register tương ứng trong sketch nguồn. Lấy max bảo toàn giá trị lớn nhất mà bất kỳ nguồn nào quan sát được. Kết quả tương đương register state khi xử lý hợp dữ liệu, miễn là hash và quy ước register giống nhau.
+Every element from A or B updated its corresponding register in its source sketch. Taking `max` preserves the largest value observed by either source. The resulting register state matches processing the union dataset, provided hashing and register conventions match.
 
-Phép max từng register có tính giao hoán, kết hợp và lũy đẳng:
+Register-wise `max` is commutative, associative, and idempotent:
 
 \[
 \max(a,b)=\max(b,a),\qquad
@@ -240,211 +240,211 @@ Phép max từng register có tính giao hoán, kết hợp và lũy đẳng:
 \max(a,a)=a.
 \]
 
-Do đó có thể merge theo cây nhiều tầng và retry cùng một shard mà không làm register tăng thêm.
+Therefore, merges can proceed across multi-level trees and retry the same shard without inflating registers.
 
-## 12. Precision của HyperLogLog
+## 12. HyperLogLog Precision
 
-HLL có precision p, số register:
+An HLL has precision p and register count:
 
 \[
 m=2^p.
 \]
 
-Precision cao hơn dùng nhiều register hơn và thường có sai số tương đối thấp hơn. Với HLL chuẩn, sai số chuẩn tương đối xấp xỉ:
+Higher precision uses more registers and typically lowers relative error. For standard HLL, relative standard error is approximately:
 
 \[
 \frac{1.04}{\sqrt{m}}.
 \]
 
-Để merge trực tiếp, hai HLL phải có cùng precision và cùng hash/rank convention.
+To merge directly, two HLLs must share the same precision and hash/rank convention.
 
-Một số thư viện hỗ trợ **downsample** HLL precision cao về precision thấp bằng thuật toán folding register. Đây là phép chuyển đổi có quy tắc, không phải lấy tùy tiện một nửa register. Không thể khôi phục thông tin đã mất để nâng HLL precision thấp lên precision cao. Chỉ dùng downsample khi thư viện xác nhận hỗ trợ và hai sketch có hash specification tương thích.
+Some libraries support **downsampling** a high-precision HLL to lower precision using register folding algorithms. That is a structured conversion, not arbitrarily discarding half the registers. Lost information cannot be recovered to upsample a low-precision HLL to high precision. Downsample only when the library explicitly supports it and both sketches share compatible hash specifications.
 
-## 13. Count-Min Sketch: merge bằng cộng counter
+## 13. Count-Min Sketch: Merging via Counter Addition
 
-Count-Min Sketch (CMS) ước lượng tần suất của khóa. Cấu trúc là ma trận d × w; mỗi hàng có hàm băm riêng. Khi cập nhật khóa x với trọng số c, ta tăng một counter ở mỗi hàng.
+Count-Min Sketch (CMS) estimates key frequencies. The structure is a d × w matrix; each row has its own hash function. Updating key x with weight c increments one counter per row.
 
-Nếu hai sketch có cùng w, d và hash của từng hàng, có thể merge bằng cộng từng ô:
+If two sketches share w, d, and per-row hashes, they can merge by summing corresponding cells:
 
 \[
 \boxed{C_{A+B}[r][j]=C_A[r][j]+C_B[r][j].}
 \]
 
-Phép cộng biểu diễn tổng vector tần suất của hai luồng:
+Addition represents the sum of the frequency vectors of both streams:
 
 \[
 f_{A+B}(x)=f_A(x)+f_B(x).
 \]
 
-Điều này đúng khi ta muốn cộng đóng góp của hai nguồn. Nếu hai nguồn là hai snapshot có chứa cùng sự kiện, phép cộng sẽ đếm các sự kiện trùng hai lần.
+This is accurate when combining contributions from two sources. If the two sources are overlapping snapshots containing the same events, addition double-counts shared events.
 
-Khác với Bloom OR và HLL max, CMS addition **không lũy đẳng**:
+Unlike Bloom OR and HLL max, CMS addition is **not idempotent**:
 
 \[
 C+C=2C\ne C.
 \]
 
-Retry merge cùng một shard mà không có cơ chế deduplicate có thể làm tần suất bị nhân đôi.
+Retrying a merge on the same shard without deduplication will double frequencies.
 
-## 14. Điều kiện tương thích và sai số của Count-Min Sketch
+## 14. Count-Min Sketch Compatibility and Error
 
-Hai CMS cần cùng:
+Two CMS instances must share:
 
-- Width w và depth d.
-- Hash function/seed của từng hàng, đúng thứ tự hàng.
-- Quy tắc canonicalize khóa.
-- Kiểu counter và chính sách overflow.
-- Quy ước update, ví dụ chỉ tăng hay có hỗ trợ update âm.
+- Width w and depth d.
+- Hash function/seed for every row in matching row order.
+- Key canonicalization rules.
+- Counter type and overflow policy.
+- Update convention, e.g., increment-only vs. supporting negative updates.
 
-Với CMS chuẩn cho tần suất không âm, cách chọn tham số thường dùng:
+For standard CMS with non-negative frequencies, common parameter choices are:
 
 \[
 w=\left\lceil\frac{e}{\varepsilon}\right\rceil,\qquad
 d=\left\lceil\ln\frac{1}{\delta}\right\rceil.
 \]
 
-Sai số cộng thêm của ước lượng thường được chặn bởi ε ||f||_1 với xác suất ít nhất 1-δ, theo giả định của phân tích CMS chuẩn.
+Additive estimation error is typically bounded by `ε ||f||_1` with probability at least `1-δ`, under standard CMS assumptions.
 
-Khi merge hai CMS tương thích, ma trận counter được cộng và tổng trọng số ||f||_1 cũng cộng. Không được cộng sketch có seed hàng khác nhau vì một ô ở hàng 0 của hai ma trận khi đó không đại diện cho cùng nhóm hash.
+When merging two compatible CMS instances, counter matrices sum and total weights `||f||_1` sum as well. Never add sketches with mismatched row seeds, as a cell in row 0 of the two matrices would represent different hash groupings.
 
-## 15. KMV: hợp các hash nhỏ nhất
+## 15. KMV: Merging Minimum Hashes
 
-KMV (k-minimum values) ánh xạ phần tử qua một hash chuẩn hóa vào khoảng [0,1) rồi lưu k giá trị hash nhỏ nhất phân biệt. Mẫu bottom-k này đại diện cho tập dữ liệu.
+KMV (k-minimum values) maps elements via a normalized hash into `[0, 1)` and retains the k smallest distinct hash values. This bottom-k sample represents the dataset.
 
-Để merge hai KMV có cùng hash specification và cùng k:
+To merge two KMVs sharing hash specification and k:
 
-1. Lấy hợp các giá trị hash đang lưu.
-2. Loại hash trùng.
-3. Sắp xếp tăng dần.
-4. Giữ lại k giá trị nhỏ nhất.
+1. Take the union of stored hash values.
+2. Deduplicate matching hashes.
+3. Sort ascending.
+4. Keep the k smallest values.
 
 \[
 KMV_k(A\cup B)=bottom_k(KMV_k(A)\cup KMV_k(B)).
 \]
 
-Vì mẫu bottom-k của hợp chỉ có thể lấy từ mẫu bottom-k của từng tập con, phép merge này bảo toàn mẫu cần thiết cho hợp. Nếu hai nguồn có cùng phần tử, hash trùng được loại bỏ nên merge có tính lũy đẳng.
+Because the bottom-k sample of the union can only come from the bottom-k samples of its subsets, this merge preserves the exact sample required for the union. Duplicate elements across sources have identical hashes deduplicated, making the merge idempotent.
 
-Nếu hai sketch có kích thước mẫu khác nhau, có thể hạ mục tiêu về k không lớn hơn kích thước mẫu nhỏ hơn bằng cách cắt bottom-k. Không thể khôi phục các hash đã bị loại để tăng kích thước mẫu.
+If two sketches have different sample sizes, you can lower the target k to no more than the smaller sample size by truncating to bottom-k. You cannot recover discarded hashes to enlarge sample size.
 
-## 16. MinHash: merge chữ ký bằng phép min
+## 16. MinHash: Merging Signatures via Component-Wise Min
 
-MinHash tạo chữ ký gồm s thành phần, mỗi thành phần là giá trị nhỏ nhất theo một hàm băm/permutation tương ứng:
+MinHash produces a signature of s components, each being the minimum value under a corresponding hash/permutation:
 
 \[
 sig_j(A)=\min_{x\in A}h_j(x).
 \]
 
-Chữ ký của hợp:
+Signature of the union:
 
 \[
 \boxed{sig_j(A\cup B)=\min(sig_j(A),sig_j(B)).}
 \]
 
-Vì vậy, hai MinHash có cùng số thành phần, cùng thứ tự hash/permutation và cùng quy ước mã hóa có thể merge bằng phép min từng thành phần.
+Thus, two MinHashes with identical component counts, hash/permutation ordering, and encoding rules can merge by taking the component-wise minimum.
 
-MinHash thường dùng để ước lượng Jaccard similarity:
+MinHash is commonly used to estimate Jaccard similarity:
 
 \[
 J(A,B)=\frac{|A\cap B|}{|A\cup B|}.
 \]
 
-Merge chữ ký tạo chữ ký của hợp; nó không tự tạo ra chữ ký giao hoặc cho biết chính xác phần tử chung. Muốn ước lượng similarity, cần giữ các chữ ký riêng tương thích để so sánh.
+Merging signatures yields the signature of the union; it does not directly produce an intersection signature or identify exact common elements. To estimate similarity, retain compatible individual signatures for comparison.
 
-## 17. Reservoir sampling: vì sao cần kích thước nguồn?
+## 17. Reservoir Sampling: Why Are Source Sizes Needed?
 
-Reservoir sampling giữ một mẫu ngẫu nhiên kích thước k từ luồng dữ liệu có N phần tử, sao cho mọi phần tử có xác suất bằng nhau được chọn.
+Reservoir sampling maintains a uniform random sample of size k from a stream of N elements, giving every element equal selection probability.
 
-Giả sử worker A có N_A phần tử và worker B có N_B phần tử; mỗi worker giữ một reservoir riêng. Không thể luôn nối hai reservoir rồi chọn ngẫu nhiên k phần tử từ tổng 2k, vì cách đó cho hai nguồn trọng số bằng nhau dù kích thước nguồn có thể rất khác.
+Suppose worker A processed `N_A` elements and worker B processed `N_B` elements, each keeping its own reservoir. You cannot simply concatenate the two reservoirs and pick k items uniformly out of 2k, because that gives both sources equal weight even when source sizes differ vastly.
 
-Ví dụ A có 1 triệu bản ghi, B có 100 bản ghi. Mẫu hợp phải chứa phần lớn mẫu từ A, nhưng thao tác chọn đều từ hai reservoir cùng kích thước có thể cho B ảnh hưởng quá lớn.
+For instance, if A saw 1 million records and B saw 100 records, the combined sample should come overwhelmingly from A, whereas unweighted uniform picking from two equal-sized reservoirs would give B excessive representation.
 
-Một cách merge chính xác khi biết N_A, N_B và cả hai reservoir là mẫu đều:
+An exact merge when `N_A`, `N_B` are known and both reservoirs are uniform samples:
 
-1. Chọn số phần tử lấy từ A theo phân phối siêu bội:
+1. Draw the number of items to take from A via a hypergeometric distribution:
 
 \[
 X_A\sim Hypergeometric(N_A,N_B,k).
 \]
 
-Ở đây tổng thể có N_A+N_B phần tử, trong đó N_A phần tử thuộc A; ta rút k phần tử và X_A là số phần tử được rút từ A.
+Here the population has `N_A + N_B` elements with `N_A` belonging to A; we draw k items and `X_A` is how many come from A.
 
-2. Lấy ngẫu nhiên X_A phần tử từ reservoir A.
-3. Lấy k-X_A phần tử từ reservoir B.
-4. Hợp hai phần đã chọn thành reservoir toàn cục.
+2. Randomly pick `X_A` elements from reservoir A.
+3. Pick `k - X_A` elements from reservoir B.
+4. Combine both selections into the global reservoir.
 
-Phương pháp này cần xử lý riêng khi tổng số phần tử nhỏ hơn k, hoặc một nguồn có ít hơn số mẫu cần lấy. Cũng cần dùng thuật toán reservoir có tính mergeable đã được xác định; không phải mọi mẫu ngẫu nhiên đều có thể merge chỉ từ danh sách mẫu.
+This method needs special handling when total elements are under k, or a source has fewer items than requested. It also assumes a defined mergeable reservoir algorithm; not every random sample can be merged solely from its sample list.
 
-## 18. Cuckoo filter và các cấu trúc không có phép OR đơn giản
+## 18. Cuckoo Filters and Structures Without Simple OR
 
-Cuckoo filter lưu fingerprint trong bucket và dùng quy tắc vị trí thay thế khi bucket đầy. Hai filter không thể hợp nhất bằng OR như Bloom filter: cùng một ô có thể chứa fingerprint khác, và việc đặt các fingerprint vào bucket còn phụ thuộc quy tắc relocation.
+A Cuckoo filter stores fingerprints in buckets and uses alternate-location rules when buckets fill. Two filters cannot merge via bitwise OR like Bloom filters: the same cell may hold different fingerprints, and bucket placement depends on relocation histories.
 
-Muốn hợp nhất hai tập dữ liệu:
+To merge two datasets:
 
-- Nếu còn dữ liệu gốc, tạo filter mới rồi chèn lại các phần tử.
-- Nếu chỉ có fingerprint, cần thuật toán hợp nhất được thiết kế riêng cho biến thể và phải kiểm soát trùng lặp, bucket overflow, fingerprint collision.
-- Không tự ghép mảng bucket hoặc ghi đè slot.
+- If original data remains, build a new filter and re-insert elements.
+- If only fingerprints exist, a specialized merge algorithm designed for the variant is needed, handling duplicates, bucket overflow, and fingerprint collisions.
+- Never concatenate bucket arrays or overwrite slots blindly.
 
-Bài học chung: một cấu trúc có thể hỗ trợ membership và vẫn không có phép merge trực tiếp an toàn.
+General lesson: a structure can support membership yet still lack a safe direct merge operator.
 
-## 19. Tính chất đại số của phép merge
+## 19. Algebraic Properties of Merge Operators
 
-Ba tính chất hữu ích khi xây hệ thống phân tán:
+Three properties are particularly useful in distributed systems:
 
-- **Giao hoán (commutative):** thứ tự merge không làm đổi kết quả.
-- **Kết hợp (associative):** có thể nhóm các lần merge theo cây.
-- **Lũy đẳng (idempotent):** merge cùng một đầu vào nhiều lần không làm đổi kết quả sau lần đầu.
+- **Commutative:** merge order does not change the result.
+- **Associative:** merges can be grouped into trees.
+- **Idempotent:** merging the same input multiple times leaves the result unchanged after the first time.
 
-| Cấu trúc | Phép merge | Giao hoán | Kết hợp | Lũy đẳng |
+| Structure | Merge Operator | Commutative | Associative | Idempotent |
 |---|---|---:|---:|---:|
-| Bloom filter | OR bit | Có | Có | Có |
-| HyperLogLog | Max register | Có | Có | Có |
-| Count-Min Sketch | Cộng counter | Có | Có | Không |
-| KMV | Hợp hash rồi bottom-k | Có | Có | Có |
-| MinHash | Min từng thành phần | Có | Có | Có |
-| Reservoir sample | Merge có trọng số/ngẫu nhiên | Tùy thuật toán và quy tắc tie | Tùy thuật toán | Không nên giả định |
+| Bloom filter | Bitwise OR | Yes | Yes | Yes |
+| HyperLogLog | Register-wise max | Yes | Yes | Yes |
+| Count-Min Sketch | Counter addition | Yes | Yes | No |
+| KMV | Hash union then bottom-k | Yes | Yes | Yes |
+| MinHash | Component-wise min | Yes | Yes | Yes |
+| Reservoir sample | Weighted/random merge | Depends on algorithm and tie-breaking | Depends on algorithm | Should not be assumed |
 
-Giao hoán và kết hợp giúp phân tán merge theo nhiều tầng. Lũy đẳng rất quan trọng với retry trong hệ thống message delivery at-least-once. Nếu phép merge không lũy đẳng như CMS, cần deduplicate shard/batch bằng ID hoặc dùng checkpoint giao dịch để tránh cộng hai lần.
+Commutativity and associativity enable multi-tier distributed merges. Idempotence is vital for retries in at-least-once delivery pipelines. When a merge is non-idempotent like CMS, deduplicate shards/batches by ID or use transactional checkpoints to avoid double counting.
 
-## 20. Dữ liệu phân vùng rời nhau và snapshot chồng lấn
+## 20. Disjoint Partitions vs. Overlapping Snapshots
 
-Một câu hỏi phải trả lời trước khi merge là: hai sketch biểu diễn dữ liệu rời nhau hay snapshot có phần giao?
+A question to answer before merging is: do the two sketches represent disjoint data or overlapping snapshots?
 
-| Tình huống | Bloom OR | HLL max | CMS cộng |
+| Scenario | Bloom OR | HLL Max | CMS Addition |
 |---|---|---|---|
-| Hai partition rời nhau | Hợp tập hợp đúng theo cấu trúc | Cardinality hợp đúng theo cấu trúc | Tổng tần suất đúng |
-| Hai snapshot chồng lấn | Hợp membership vẫn đúng | Cardinality hợp vẫn đúng | Phần giao bị đếm lặp |
-| Merge lặp cùng shard | Không đổi sau lần đầu | Không đổi sau lần đầu | Counter tăng lặp |
+| Two disjoint partitions | Structurally valid set union | Structurally valid union cardinality | Accurate total frequencies |
+| Two overlapping snapshots | Union membership remains valid | Union cardinality remains valid | Overlap is double-counted |
+| Repeated merge of same shard | Unchanged after first merge | Unchanged after first merge | Counters double-increment |
 
-Với Bloom/HLL, merge biểu diễn hợp nên phần tử trùng không bị đếm như phần tử mới ở ngữ nghĩa tập hợp. Với CMS, phép cộng biểu diễn tổng sự kiện; nếu cần hợp các bản ghi duy nhất, phải deduplicate hoặc dùng một cấu trúc có semantics set.
+For Bloom/HLL, merging represents set union, so duplicates are not double-counted under set semantics. For CMS, addition represents summed events; if unique-record counts are needed, deduplicate or use a structure with set semantics.
 
-## 21. Khác tham số: chuyển đổi hay xây lại?
+## 21. Parameter Mismatches: Convert or Rebuild?
 
-Khi tham số khác nhau, hãy phân loại:
+When parameters differ, classify them:
 
-**Có phép chuyển đổi được định nghĩa**
+**Defined Conversions Exist**
 
-- Một số HLL precision cao có thể downsample về precision thấp bằng folding đúng chuẩn.
-- KMV bottom-k lớn hơn có thể cắt về k nhỏ hơn nếu hash universe giống nhau.
-- Một số định dạng sketch có công cụ nâng cấp/đổi phiên bản chính thức.
+- Certain high-precision HLLs can downsample to lower precision via standard folding.
+- Larger bottom-k KMV can truncate to a smaller k if the hash universe matches.
+- Some sketch formats provide official version-upgrade tools.
 
-**Không thể khôi phục thông tin đã mất**
+**Lost Information Cannot Be Recovered**
 
-- HLL precision thấp không thể nâng thành precision cao với độ chính xác tương đương dữ liệu gốc.
-- KMV mẫu nhỏ không thể tạo lại bottom-k lớn hơn.
-- Bloom filter không thể giảm FPR đã mất chỉ bằng cách đổi m hoặc k; nó không giữ danh sách khóa để băm lại.
-- CMS width/depth nhỏ không thể được mở rộng chính xác thành ma trận lớn hơn nếu không có dữ liệu gốc hoặc thông tin bổ sung.
+- Low-precision HLL cannot upsample to high precision with accuracy matching original data.
+- Small KMV samples cannot reconstruct a larger bottom-k.
+- Bloom filters cannot lower lost FPR merely by changing m or k; they lack key lists to rehash.
+- Narrow/shallow CMS matrices cannot be expanded accurately into larger matrices without original data or extra information.
 
-**Không có phép chuyển đổi an toàn chung**
+**No General Safe Conversion**
 
-- Bloom filters khác m, k hoặc hash seed không được OR trực tiếp.
-- CMS khác row seeds không được cộng từng ô.
-- MinHash khác permutation không được min từng thành phần.
+- Bloom filters with different m, k, or hash seeds must not be directly ORed.
+- CMS with different row seeds must not be added cell-by-cell.
+- MinHash with different permutations must not take component-wise min.
 
-Khi không có converter được tài liệu hóa, hãy từ chối merge thay vì tự phỏng đoán cách chuyển đổi.
+When no documented converter exists, reject the merge instead of guessing conversions.
 
-## 22. Metadata nên lưu cùng mỗi sketch
+## 22. Metadata to Store with Every Sketch
 
-Một định dạng sketch có thể mang metadata như:
+A sketch serialization format can carry metadata such as:
 
 ```json
 {
@@ -468,13 +468,13 @@ Một định dạng sketch có thể mang metadata như:
 }
 ```
 
-Đây là minh họa metadata, không phải schema bắt buộc cho mọi thư viện. Tùy cấu trúc, cần thêm precision, width/depth, row seeds, counter width, sample size, total weight, estimator version hoặc số phần tử nguồn.
+This is an illustrative metadata structure, not a mandatory schema for every library. Depending on the structure, include precision, width/depth, row seeds, counter width, sample size, total weight, estimator version, or source item counts.
 
-Metadata không nên chứa seed bí mật ở dạng rõ nếu seed là khóa bảo mật; có thể lưu ID tham chiếu tới secret/config đã quản lý. Nhưng ID phải phân giải được về cùng cấu hình khi merge.
+Metadata should not expose secret seeds in plaintext if the seed is a security key; store an ID referencing a managed secret/config instead. However, that ID must resolve to the exact same configuration during merging.
 
-## 23. Kiểm tra tương thích trước khi merge
+## 23. Compatibility Checks Before Merging
 
-Một API merge nên kiểm tra điều kiện tương thích trước khi thay đổi trạng thái:
+A merge API should validate compatibility before mutating any state:
 
 ```text
 MERGE(left, right):
@@ -499,11 +499,11 @@ MERGE(left, right):
     return result
 ```
 
-Nên kiểm tra toàn bộ metadata trước, rồi mới tạo kết quả mới. Tránh sửa left từng phần rồi phát hiện giữa chừng rằng right không tương thích.
+Validate all metadata upfront, then construct a fresh result. Avoid partially mutating `left` only to discover halfway through that `right` is incompatible.
 
-## 24. Python minh họa: ba phép merge khác nhau
+## 24. Python Illustration: Three Different Merge Operators
 
-Đoạn code sau tập trung vào semantics và guard tham số. Nó dùng integer để biểu diễn Bloom bitset, list register cho HLL và ma trận số nguyên cho Count-Min Sketch. Việc tạo hash và cập nhật dữ liệu được lược giản để làm nổi bật phép merge.
+The code below focuses on semantics and parameter guards. It uses integers to represent Bloom bitsets, register lists for HLL, and integer matrices for Count-Min Sketch. Hashing and item updates are omitted to highlight the merge operations.
 
 ```python
 class IncompatibleSketch(ValueError):
@@ -589,15 +589,15 @@ class CountMin:
         )
 ```
 
-Ba ví dụ cho thấy cùng tên gọi “merge” nhưng toán tử khác nhau:
+The three examples show the same method name “merge” carrying different operators:
 
-- Bloom: OR để biểu diễn hợp membership.
-- HLL: max để biểu diễn register state của hợp.
-- CMS: cộng để biểu diễn tổng tần suất.
+- Bloom: OR to represent membership union.
+- HLL: max to represent union register state.
+- CMS: addition to represent summed frequencies.
 
-Trong hệ thống thật, cần bổ sung kiểm tra format version, hash normalization, counter overflow, dữ liệu nguồn trùng và giới hạn giá trị đầu vào. hash_spec ở ví dụ phải là metadata đã chuẩn hóa, không chỉ là nhãn tùy ý.
+In real systems, add checks for format version, hash normalization, counter overflow, duplicate sources, and input bounds. `hash_spec` in real systems must be normalized structured metadata, not an arbitrary label.
 
-## 25. Ví dụ kiểm tra merge và retry
+## 25. Example Testing Merges and Retries
 
 ```python
 bloom_a = BloomBits(1024, 4, "hash-v1", bits=0b0011)
@@ -623,138 +623,138 @@ print(merged_cms.table)
 # [[6, 8], [10, 12]]
 ```
 
-Merge Bloom hoặc HLL với cùng đầu vào lần nữa không đổi kết quả. Merge CMS lần nữa sẽ cộng thêm các counter lần nữa. Điều này cần được phản ánh trong chính sách retry của pipeline.
+Merging Bloom or HLL with the same input again leaves results unchanged. Merging CMS again adds counters a second time. Pipeline retry policies must account for this.
 
-## 26. Merge phân cấp trong hệ thống phân tán
+## 26. Hierarchical Merging in Distributed Systems
 
-Với nhiều worker, có thể merge theo cây:
+With many workers, merges can form a tree:
 
 ```text
-       Sketch toàn cục
-          /      \
-       Merge    Merge
-       /  \      /  \
-      A    B    C    D
+        Global Sketch
+           /      \
+        Merge    Merge
+        /  \      /  \
+       A    B    C    D
 ```
 
-Nếu phép merge kết hợp, kết quả không phụ thuộc cách nhóm. Nếu còn giao hoán, thứ tự đến của worker cũng không quan trọng. Bloom OR, HLL max và CMS addition có hai tính chất này khi tham số tương thích.
+If the merge is associative, grouping does not affect the outcome. If also commutative, worker arrival order does not matter either. Bloom OR, HLL max, and CMS addition share both properties when parameters match.
 
-Tuy nhiên, retry vẫn cần xét tính lũy đẳng. Với Bloom/HLL, merge lại cùng sketch không đổi trạng thái. Với CMS, phải:
+Still, retries require checking idempotence. For Bloom/HLL, re-merging the same sketch does not change state. For CMS, you must:
 
-- Gắn partition_id và epoch cho mỗi sketch.
-- Ghi nhận batch đã được áp dụng.
-- Dùng transaction/checkpoint hoặc deduplication key.
-- Tránh cộng lại dữ liệu khi consumer nhận message lặp.
+- Attach `partition_id` and `epoch` to each sketch.
+- Track batches already applied.
+- Use transactions/checkpoints or deduplication keys.
+- Avoid re-adding data when consumers receive duplicate messages.
 
-## 27. Phiên bản hóa và nâng cấp cấu trúc
+## 27. Versioning and Upgrading Structures
 
-Khi triển khai lâu dài, một worker có thể chạy phiên bản thư viện mới trong khi worker khác vẫn dùng phiên bản cũ. Ngay cả khi tên cấu trúc giống nhau, quy ước hash, register encoding hoặc estimator có thể thay đổi.
+In long-lived deployments, one worker may run a newer library version while another runs an older version. Even when structure names match, hash conventions, register encodings, or estimators can change.
 
-Nên phân biệt:
+Distinguish:
 
-- **Format version:** cách serialize byte.
-- **Algorithm version:** quy tắc cập nhật/merge nội tại.
-- **Hash specification version:** thuật toán, seed, encoding, canonicalization.
-- **Estimator version:** cách chuyển trạng thái sketch thành số ước lượng.
+- **Format version:** byte serialization layout.
+- **Algorithm version:** internal update/merge rules.
+- **Hash specification version:** algorithm, seed, encoding, canonicalization.
+- **Estimator version:** how sketch state translates to an estimate.
 
-Hai sketch có thể merge state tương thích nhưng dùng estimator khác; khi đó dữ liệu hợp nhất có thể hợp lệ nhưng kết quả hiển thị khác. Ngược lại, hai sketch có format byte giống nhau nhưng hash seed khác thì không tương thích về semantics.
+Two sketches may have merge-compatible state while using different estimators; merged data remains valid while displayed figures differ. Conversely, two sketches with identical byte formats but different hash seeds are semantically incompatible.
 
-Nâng cấp an toàn thường gồm đọc phiên bản cũ, chuyển đổi bằng converter chính thức, kiểm tra invariant, rồi mới cho phép merge với phiên bản mới.
+Safe upgrades typically read the old version, transform via an official converter, verify invariants, and only then allow merging with the new version.
 
-## 28. Những lỗi thường gặp
+## 28. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| OR Bloom filter khác m hoặc k | Có thể tạo false negative hoặc sai membership | Yêu cầu cấu hình hash và kích thước giống nhau |
-| Merge cùng kích thước nhưng khác seed | Cùng khóa ánh xạ tới bit khác nhau | So sánh hash specification |
-| Cộng cardinality HLL của hai shard | Đếm trùng phần giao | Merge register bằng max |
-| Cộng CMS từ hai snapshot chồng lấn | Đếm sự kiện lặp hai lần | Xác định semantics và deduplicate |
-| Retry CMS merge mà không idempotency key | Counter bị cộng lặp | Theo dõi partition/epoch đã áp dụng |
-| Lấy max CMS counter thay vì cộng | Mất đóng góp của một nguồn | Dùng phép cộng cho tổng tần suất |
-| Cộng register HLL | Phá semantics cardinality | Dùng max từng register |
-| MinHash khác permutation | Các thành phần không còn tương ứng | Kiểm tra thứ tự hash/permutation |
-| Ghép reservoir đều từ hai shard khác kích thước | Mẫu thiên lệch về shard nhỏ | Dùng merge có trọng số và biết N_i |
-| Nâng precision từ sketch nhỏ | Tạo thông tin không tồn tại | Rebuild hoặc chấp nhận precision thấp |
-| Bỏ qua canonicalization | Khóa logic giống nhau hash khác nhau | Chuẩn hóa thống nhất trước khi hash |
-| Chỉ kiểm tra class name | Bỏ sót version/shape/hash mismatch | Kiểm tra metadata đầy đủ |
-| Sửa một phía trước khi xác minh tương thích | Trạng thái dở dang khi merge thất bại | Validate trước, tạo kết quả mới |
-| Cho rằng mọi sketch đều mergeable | Kết quả có thể không có ý nghĩa | Kiểm tra hợp đồng merge của từng thuật toán |
+| ORing Bloom filters with different m or k | Can cause false negatives or broken membership | Require identical hashing config and dimensions |
+| Merging same dimensions with different seeds | Same key maps to different bits | Compare hash specifications |
+| Adding HLL cardinalities across shards | Double-counts overlaps | Merge registers via max |
+| Adding CMS from overlapping snapshots | Double-counts repeated events | Define semantics and deduplicate |
+| Retrying CMS merges without idempotency keys | Counters double-increment | Track applied partition/epoch |
+| Taking max of CMS counters instead of adding | Loses one source's contributions | Use addition for total frequency |
+| Adding HLL registers | Breaks cardinality semantics | Use register-wise max |
+| MinHash with different permutations | Components no longer align | Verify hash/permutation order |
+| Merging uniform reservoirs from unequal shards blindly | Sample skews toward small shard | Use weighted merge knowing `N_i` |
+| Upsampling precision from small sketches | Fabricates non-existent information | Rebuild or accept lower precision |
+| Neglecting canonicalization | Identical logical keys hash differently | Normalize consistently before hashing |
+| Checking only class names | Misses version/shape/hash mismatches | Validate full metadata |
+| Mutating one side before checking compatibility | Half-broken state on merge failure | Validate upfront, build new result |
+| Assuming all sketches are mergeable | Outputs may be meaningless | Check each algorithm's merge contract |
 
-## 29. Bài tập vận dụng
+## 29. Practice Exercises
 
-**Bài 1 — Ngữ nghĩa.** Vì sao hợp nhất hai cấu trúc xác suất cần biết phép toán trên dữ liệu gốc?
+**Exercise 1 — Semantics.** Why does merging two probabilistic structures require knowing the intended operation on the original data?
 
-**Gợi ý:** Hợp tập hợp, cardinality, tổng tần suất và mẫu có semantics khác nhau.
+**Hint:** Set union, cardinality, total frequency, and sampling have distinct semantics.
 
-**Bài 2 — Bloom.** Hai Bloom filter có cùng m,k nhưng khác seed có thể OR trực tiếp không?
+**Exercise 2 — Bloom.** Can two Bloom filters with identical m, k but different seeds be directly ORed?
 
-**Gợi ý:** Không; cùng khóa có thể được ánh xạ tới các vị trí khác nhau.
+**Hint:** No; identical keys can map to different positions.
 
-**Bài 3 — HLL.** Phép toán nào được áp dụng cho register cùng chỉ số khi merge?
+**Exercise 3 — HLL.** Which operation is applied to corresponding registers during merge?
 
-**Gợi ý:** Lấy max.
+**Hint:** Take the max.
 
-**Bài 4 — Count-Min.** Vì sao CMS merge bằng phép cộng không lũy đẳng?
+**Exercise 4 — Count-Min.** Why is CMS merge via addition non-idempotent?
 
-**Gợi ý:** Cộng cùng ma trận lần nữa làm counter tăng gấp đôi.
+**Hint:** Adding the same matrix again doubles the counters.
 
-**Bài 5 — Overlap.** Hai HLL biểu diễn hai snapshot có phần giao có thể merge để ước lượng cardinality hợp không?
+**Exercise 5 — Overlap.** Can two HLLs representing overlapping snapshots merge to estimate the cardinality of their union?
 
-**Gợi ý:** Có; phép max register biểu diễn hợp và xử lý phần tử trùng tự nhiên.
+**Hint:** Yes; register-wise max represents union and handles duplicates naturally.
 
-**Bài 6 — KMV.** Hai bottom-k sketch tương thích được merge như thế nào?
+**Exercise 6 — KMV.** How are two compatible bottom-k sketches merged?
 
-**Gợi ý:** Hợp hash, loại trùng và giữ k giá trị nhỏ nhất.
+**Hint:** Union the hashes, deduplicate, and keep the k smallest values.
 
-**Bài 7 — MinHash.** Điều kiện nào cần giống nhau để lấy min từng thành phần?
+**Exercise 7 — MinHash.** What must match to take component-wise min?
 
-**Gợi ý:** Cùng số thành phần, hash/permutation và thứ tự thành phần.
+**Hint:** Same component count, hashes/permutations, and component ordering.
 
-**Bài 8 — Reservoir.** Vì sao cần biết số phần tử của từng nguồn khi merge reservoir?
+**Exercise 8 — Reservoir.** Why must source element counts be known when merging reservoirs?
 
-**Gợi ý:** Để phân bổ số mẫu theo kích thước nguồn thay vì cho mỗi shard trọng số ngang nhau.
+**Hint:** To allocate sample proportions by source size rather than giving every shard equal weight.
 
-**Bài 9 — Precision.** HLL precision thấp có thể nâng thành precision cao bằng cách nhân bản register không?
+**Exercise 9 — Precision.** Can a low-precision HLL be upgraded to high precision by duplicating registers?
 
-**Gợi ý:** Không; dữ liệu chi tiết đã mất.
+**Hint:** No; fine-grained information has already been lost.
 
-**Bài 10 — Metadata.** Hãy liệt kê ít nhất bốn trường cần kiểm tra trước khi merge.
+**Exercise 10 — Metadata.** List at least four fields to check before merging.
 
-**Gợi ý:** Kind/version, hash spec, seed, dimensions, precision, semantics.
+**Hint:** Kind/version, hash spec, seed, dimensions, precision, semantics.
 
-**Bài 11 — Retry.** Với pipeline at-least-once, cấu trúc nào trong bảng có thể merge lặp an toàn theo toán tử chuẩn?
+**Exercise 11 — Retries.** In an at-least-once pipeline, which structures in the table can be re-merged safely using their standard operators?
 
-**Gợi ý:** Bloom OR, HLL max, KMV union và MinHash min có tính lũy đẳng; CMS addition thì không.
+**Hint:** Bloom OR, HLL max, KMV union, and MinHash min are idempotent; CMS addition is not.
 
-**Bài 12 — Chọn cấu trúc.** Cần hợp số phần tử phân biệt từ nhiều shard có overlap. Nên dùng cấu trúc nào trong các ví dụ?
+**Exercise 12 — Structure Choice.** You need the combined distinct count across multiple overlapping shards. Which structure from the examples should you use?
 
-**Gợi ý:** HyperLogLog và merge bằng max register.
+**Hint:** HyperLogLog merged via register-wise max.
 
-## 30. Checklist trước khi hợp nhất
+## 30. Pre-Merge Checklist
 
-Trước mỗi thao tác merge, hãy kiểm tra:
+Before every merge operation, verify:
 
-1. **Kind:** hai đối tượng có cùng loại và biến thể sketch?
-2. **Semantics:** cần hợp tập hợp, cộng tần suất, cardinality hay hợp mẫu?
-3. **Version:** format, algorithm và estimator version có tương thích?
-4. **Canonicalization:** khóa được chuẩn hóa giống nhau?
-5. **Encoding:** byte encoding và serialization giống nhau?
-6. **Hash:** thuật toán, seed, key và domain separation có giống?
-7. **Shape:** m, k, precision, width, depth hoặc sample size có tương thích?
-8. **Indexing:** thứ tự hàng/register và modulo/index convention có giống?
-9. **Counters:** kiểu số, signedness và overflow policy có tương thích?
-10. **Overlap:** nguồn là partition rời nhau hay snapshot chồng lấn?
-11. **Idempotency:** merge lặp có làm thay đổi kết quả?
-12. **Metadata:** có partition ID, epoch, source size hoặc total weight cần thiết?
-13. **Conversion:** khác tham số có converter được tài liệu hóa?
-14. **Validation:** kết quả sau merge có giữ invariant?
-15. **Retry:** pipeline có deduplicate batch khi phép merge không lũy đẳng?
-16. **Fallback:** nếu không tương thích, có thể rebuild từ dữ liệu gốc không?
+1. **Kind:** do both objects share sketch type and variant?
+2. **Semantics:** do you need set union, frequency sum, cardinality, or sample union?
+3. **Version:** are format, algorithm, and estimator versions compatible?
+4. **Canonicalization:** are keys normalized identically?
+5. **Encoding:** are byte encoding and serialization identical?
+6. **Hash:** do algorithm, seed, key, and domain separation match?
+7. **Shape:** are m, k, precision, width, depth, or sample size compatible?
+8. **Indexing:** do row/register ordering and modulo/index conventions match?
+9. **Counters:** are numeric types, signedness, and overflow policies compatible?
+10. **Overlap:** are sources disjoint partitions or overlapping snapshots?
+11. **Idempotency:** does re-merging alter the result?
+12. **Metadata:** are partition ID, epoch, source size, or total weight present?
+13. **Conversion:** if parameters differ, is there a documented converter?
+14. **Validation:** does the merged result preserve invariants?
+15. **Retry:** does the pipeline deduplicate batches when merging is non-idempotent?
+16. **Fallback:** if incompatible, can you rebuild from raw data?
 
-## 31. Tổng kết
+## 31. Summary
 
-**Hợp nhất cấu trúc xác suất chỉ đúng khi phép merge phản ánh đúng ngữ nghĩa dữ liệu và các tham số của hai cấu trúc tương thích.** Bloom filter dùng OR bit để biểu diễn hợp membership; HyperLogLog dùng max từng register để ước lượng cardinality hợp; Count-Min Sketch cộng counter để biểu diễn tổng tần suất; KMV hợp các hash nhỏ nhất; MinHash lấy min từng thành phần; reservoir sample cần merge có trọng số dựa trên kích thước nguồn.
+**Merging probabilistic structures is valid only when the merge operator matches data semantics and both structures have compatible parameters.** Bloom filters use bitwise OR for union membership; HyperLogLog uses register-wise max for union cardinality; Count-Min Sketch sums counters for total frequency; KMV unions minimum hashes; MinHash takes component-wise min; reservoir samples require weighted merges using source sizes.
 
-Trước khi merge, hãy xác minh loại thuật toán, phiên bản, canonicalization, encoding, hash/seed, dimensions, precision, thứ tự hàng/register và metadata nguồn. Cần đặc biệt phân biệt snapshot chồng lấn với partition rời nhau: Bloom/HLL biểu diễn hợp nên xử lý phần tử trùng tự nhiên, còn CMS addition có thể đếm lặp. Cũng cần phân biệt tính giao hoán, kết hợp và lũy đẳng để thiết kế retry và merge phân cấp.
+Before merging, verify algorithm type, version, canonicalization, encoding, hash/seed, dimensions, precision, row/register order, and source metadata. Carefully distinguish overlapping snapshots from disjoint partitions: Bloom/HLL express union and handle duplicates naturally, while CMS addition can double-count overlaps. Also distinguish commutativity, associativity, and idempotence when designing retries and hierarchical merges.
 
-Nếu tham số không tương thích, chỉ chuyển đổi khi có thuật toán được xác định và bảo toàn semantics; nếu không, từ chối merge hoặc xây lại từ dữ liệu gốc. **Metadata tương thích là một phần của cấu trúc xác suất, không phải thông tin phụ có thể bỏ qua.**
+When parameters are incompatible, convert only via a defined semantics-preserving algorithm; otherwise reject the merge or rebuild from raw data. **Compatibility metadata is part of the probabilistic structure itself, not optional auxiliary data to ignore.**

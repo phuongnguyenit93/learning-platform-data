@@ -1,87 +1,87 @@
-# Continuous transform, checkpoint và độ trễ cập nhật
+# Continuous Transforms, Checkpoints, and Update Latency
 
-## 1. Continuous transform giải quyết vấn đề gì?
+## 1. What Problems Do Continuous Transforms Solve?
 
-Một hệ thống có thể ghi hàng triệu event vào các index theo thời gian, nhưng dashboard hoặc ứng dụng phân tích thường cần dữ liệu ở dạng tổng hợp theo khách hàng, thiết bị, tài khoản hoặc khoảng thời gian. Nếu mỗi request dashboard đều chạy aggregation trên toàn bộ dữ liệu lịch sử, chi phí tìm kiếm sẽ lặp lại và tăng theo quy mô dữ liệu.
+A system may ingest millions of events into time-based indices, yet dashboards or analytics apps often need data summarized by customer, device, account, or time bucket. If every dashboard request runs aggregations across the entire historical dataset, search costs repeat and grow alongside data volume.
 
-**Transform** tạo một index đích chứa dữ liệu đã được chuyển đổi từ index nguồn. Với pivot transform, dữ liệu được nhóm theo các field và tính các aggregation để tạo bản ghi theo thực thể. Với latest transform, transform giữ document mới nhất cho mỗi khóa định danh.
+A **Transform** creates a destination index containing data transformed from source indices. With a pivot transform, data is grouped by fields and aggregated to produce entity-level summaries. With a latest transform, the transform retains the most recent document for each identifying key.
 
-Transform có thể chạy một lần (batch) hoặc liên tục (continuous). Continuous transform định kỳ phát hiện dữ liệu mới/thay đổi trong source rồi cập nhật destination. Nó phù hợp với summary index cần được làm mới gần thời gian thực mà không phải chạy lại toàn bộ aggregation cho mỗi lần đọc.
+Transforms can run once (batch) or continuously (continuous). A continuous transform periodically detects new or updated data in the source and updates the destination. It fits summary indices that must stay fresh in near real time without re-running full aggregations on every read.
 
-Bài học thuộc chương **Truy vấn và phân tích mở rộng** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Continuous transform giúp biến dữ liệu sự kiện thành dạng phân tích dễ truy vấn hơn, đồng thời cần được vận hành với mục tiêu độ trễ và tính đầy đủ dữ liệu rõ ràng.
+This lesson belongs to the **Advanced Queries and Analytics** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Continuous transforms turn event data into easily queryable analytical views, while requiring clear operational targets for latency and data completeness.
 
-Sau bài học, bạn có thể cấu hình transform liên tục, chọn sync time field, đặt frequency và delay, hiểu vòng đời checkpoint, đo độ trễ bằng Stats API, xử lý dữ liệu đến muộn, nhận diện giới hạn cập nhật/xóa và điều chỉnh workload để bảo vệ cluster.
+After this lesson, you will be able to configure continuous transforms, choose a sync time field, set `frequency` and `delay`, understand the checkpoint lifecycle, measure lag via the Stats API, handle late-arriving data, recognize update/delete limitations, and tune workloads to protect the cluster.
 
-## 2. Transform hoạt động như thế nào?
+## 2. How Do Transforms Work?
 
-Transform đọc dữ liệu từ source index hoặc index pattern, thực hiện search/aggregation, sau đó ghi kết quả vào destination index. Source index không bị thay đổi.
+A Transform reads data from a source index or index pattern, executes search/aggregations, and writes results to a destination index. Source indices remain unmodified.
 
-Với pivot transform, cấu hình có hai phần quan trọng:
+In a pivot transform, configuration has two core sections:
 
-- `group_by`: xác định khóa hoặc bucket dùng để gom dữ liệu, ví dụ `customer_id`, `host.name` hoặc ngày.
-- `aggregations`: xác định chỉ số cần tính cho mỗi nhóm, ví dụ `sum`, `avg`, `value_count`, `max` hoặc `cardinality`.
+- `group_by`: defines keys or buckets used to group data, such as `customer_id`, `host.name`, or day.
+- `aggregations`: defines metrics computed per group, such as `sum`, `avg`, `value_count`, `max`, or `cardinality`.
 
-Ví dụ, hàng triệu order events có thể được chuyển thành một document cho mỗi khách hàng và ngày, gồm số đơn, doanh thu và thời điểm ingest gần nhất. Destination index sau đó hỗ trợ truy vấn và dashboard nhanh hơn vì dữ liệu đã được tổng hợp trước.
+For example, millions of order events can be condensed into one document per customer and day containing order count, revenue, and latest ingest timestamp. The destination index then serves queries and dashboards faster because the data is pre-aggregated.
 
-Với latest transform, thay vì tính aggregation, bạn xác định unique key và field thời gian để giữ document mới nhất cho mỗi key. Cả pivot và latest đều có thể chạy continuous.
+In a latest transform, instead of computing aggregations, you specify a unique key and a time field to retain the newest document for each key. Both pivot and latest can run continuously.
 
-## 3. Batch transform và continuous transform
+## 3. Batch Transforms vs. Continuous Transforms
 
-| Tiêu chí | Batch transform | Continuous transform |
+| Criterion | Batch Transform | Continuous Transform |
 |---|---|---|
-| Cách chạy | Xử lý dữ liệu hiện có một lần | Chạy nền và định kỳ kiểm tra thay đổi |
-| Checkpoint | Một checkpoint logic cho lần chạy | Tăng checkpoint khi phát hiện thay đổi |
-| Nguồn dữ liệu mới | Không tự cập nhật sau khi hoàn tất | Có thể được phát hiện ở checkpoint sau |
-| Tính phù hợp | Tạo snapshot tổng hợp hoặc migration một lần | Summary index cần cập nhật thường xuyên |
-| Cấu hình sync | Không cần | Cần `sync.time.field` |
-| Độ trễ | Phụ thuộc thời gian chạy batch | Phụ thuộc frequency, delay, thời gian checkpoint và khả năng xử lý |
+| Execution model | Processes existing data once | Runs in background and checks periodically for changes |
+| Checkpoints | One logical checkpoint for the run | Increments checkpoints when changes are detected |
+| New source data | Does not auto-update after completion | Can be detected in subsequent checkpoints |
+| Best fit | Building summary snapshots or one-time migrations | Summary indices requiring frequent updates |
+| Sync configuration | Not required | Requires `sync.time.field` |
+| Latency | Depends on batch runtime | Depends on frequency, delay, checkpoint time, and cluster capacity |
 
-Continuous transform không chạy lại toàn bộ source cho mỗi lần scheduler kích hoạt. Nó tìm các entity hoặc time bucket đã thay đổi kể từ checkpoint trước, sau đó chỉ tính lại phần liên quan. Cách làm này giảm công việc so với full re-run, nhưng vẫn sử dụng search, composite aggregation và indexing trên cluster.
+A continuous transform does not re-scan the entire source on every scheduler tick. It identifies entities or time buckets that changed since the previous checkpoint and recomputes only the affected portions. This reduces work compared to a full re-run, though it still consumes search, composite aggregation, and indexing capacity on the cluster.
 
-## 4. Checkpoint là gì?
+## 4. What Is a Checkpoint?
 
-**Checkpoint** là mốc xử lý của transform. Mỗi lần transform kiểm tra source và áp dụng dữ liệu mới hoặc thay đổi vào destination, nó tạo một checkpoint. Khi toàn bộ phần thay đổi của checkpoint được xử lý xong, checkpoint đó được đánh dấu hoàn tất.
+A **checkpoint** is a processing milestone of a transform. Each time the transform inspects the source and applies new or changed data to the destination, it creates a checkpoint. Once all changes for that checkpoint are processed, the checkpoint is marked complete.
 
-Với continuous transform:
+For a continuous transform:
 
-1. Scheduler kiểm tra source theo chu kỳ `frequency`.
-2. Transform xác định có thay đổi trong cửa sổ thời gian kể từ checkpoint trước hay không.
-3. Nó tìm các entity hoặc time bucket thay đổi.
-4. Nó dùng composite aggregation để đọc các nhóm theo từng trang.
-5. Nó ghi hoặc cập nhật kết quả tương ứng trong destination.
-6. Khi xử lý hết các trang, checkpoint hoàn tất.
+1. The scheduler checks the source at the configured `frequency`.
+2. The transform checks whether changes occurred in the time window since the last checkpoint.
+3. It identifies changed entities or time buckets.
+4. It uses composite aggregations to paginate through groups.
+5. It writes or updates corresponding results in the destination.
+6. Once all pages finish, the checkpoint completes.
 
-Nếu source không có thay đổi, transform chờ chu kỳ tiếp theo và không nhất thiết tạo checkpoint mới. Nếu checkpoint trước vẫn đang chạy, lần kiểm tra đến hạn sẽ bỏ qua và thử lại ở chu kỳ sau.
+If the source has no changes, the transform waits for the next cycle without necessarily creating a new checkpoint. If the previous checkpoint is still running, the scheduled check skips and retries on the next cycle.
 
-## 5. Checkpoint đầu tiên và các checkpoint tiếp theo
+## 5. First Checkpoint vs. Subsequent Checkpoints
 
-Checkpoint đầu tiên thường phải xử lý toàn bộ dữ liệu phù hợp với source query. Vì vậy, đây thường là checkpoint tốn tài nguyên và thời gian nhất, nhất là khi source chứa nhiều năm dữ liệu hoặc cardinality cao.
+The first checkpoint typically processes all historical data matching the source query. Consequently, it is usually the most resource- and time-intensive checkpoint, especially when the source spans years of data or high cardinality.
 
-Các checkpoint tiếp theo sử dụng change detection để tìm nhóm có thay đổi. Ví dụ, nếu transform nhóm theo customer, khi chỉ customer A và C có event mới, transform tập trung cập nhật kết quả của A và C thay vì tính lại mọi customer.
+Subsequent checkpoints use change detection to target changed groups. For instance, if a transform groups by customer and only customers A and C received new events, the transform focuses on updating results for A and C rather than recomputing every customer.
 
-Khi `date_histogram` được dùng trong `group_by`, transform cũng có thể nhận diện các time bucket thay đổi và chỉ cập nhật các bucket đó.
+When `date_histogram` is used in `group_by`, the transform can also detect changed time buckets and update only those buckets.
 
-Không đánh giá hiệu năng continuous transform chỉ bằng checkpoint đầu tiên. Hãy đo riêng thời gian bootstrap ban đầu và thời gian xử lý ổn định sau đó.
+Do not judge continuous transform performance solely from the first checkpoint. Measure initial bootstrap time separately from steady-state incremental runs.
 
-## 6. Mốc thời gian trong checkpoint
+## 6. Timestamps Inside Checkpoints
 
-Stats API cung cấp thông tin về checkpoint đã hoàn tất và checkpoint tiếp theo. Một số field quan trọng:
+The Stats API exposes details about the last completed checkpoint and the next checkpoint. Key fields include:
 
-- `checkpointing.last.checkpoint`: số thứ tự checkpoint gần nhất đã hoàn tất.
-- `checkpointing.last.timestamp_millis`: thời điểm checkpoint gần nhất được ghi nhận.
-- `checkpointing.last.time_upper_bound_millis`: giới hạn trên của cửa sổ thời gian checkpoint đã xử lý.
-- `checkpointing.changes_last_detected_at`: thời điểm transform gần nhất phát hiện thay đổi.
-- `checkpointing.next`: thông tin checkpoint tiếp theo nếu đang được chuẩn bị hoặc chạy.
+- `checkpointing.last.checkpoint`: sequence number of the latest completed checkpoint.
+- `checkpointing.last.timestamp_millis`: timestamp when the latest checkpoint was recorded.
+- `checkpointing.last.time_upper_bound_millis`: upper bound of the time window processed by the checkpoint.
+- `checkpointing.changes_last_detected_at`: latest time the transform detected source changes.
+- `checkpointing.next`: details of the next checkpoint if being prepared or running.
 
-`timestamp_millis` và `time_upper_bound_millis` có ý nghĩa khác nhau. Timestamp cho biết thời điểm của checkpoint; time upper bound thể hiện giới hạn dữ liệu thời gian mà checkpoint đã xử lý. Với transform dùng date histogram, giới hạn này có thể được làm tròn theo ranh giới bucket.
+`timestamp_millis` and `time_upper_bound_millis` carry different meanings. The timestamp shows when the checkpoint occurred; the time upper bound indicates the data-time boundary covered by the checkpoint. For transforms using `date_histogram`, this upper bound may be aligned to bucket boundaries.
 
-Đừng dùng thời điểm checkpoint hoàn tất như thể nó chính là thời điểm mới nhất của event nghiệp vụ. Một event có thể được ingest sau event khác nhưng mang event timestamp cũ.
+Do not treat the checkpoint completion time as if it were the latest business event timestamp. One event can be ingested after another while carrying an older business event timestamp.
 
-## 7. Chọn sync time field
+## 7. Choosing the Sync Time Field
 
-Continuous transform cần khai báo `sync.time.field`, là field kiểu date dùng để nhận diện dữ liệu mới hoặc thay đổi.
+A continuous transform must declare `sync.time.field`, a `date` field used to detect new or modified data.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -93,25 +93,25 @@ Ví dụ:
 }
 ```
 
-Elastic khuyến nghị dùng **ingest timestamp** trong phần lớn trường hợp. Nếu dữ liệu theo ECS, có thể dùng `event.ingested`. Nếu chưa có field này, có thể thêm qua ingest pipeline bằng `_ingest.timestamp`.
+Elastic recommends using an **ingest timestamp** in most cases. If data follows ECS, `event.ingested` can be used. If the field does not exist yet, it can be populated via an ingest pipeline using `_ingest.timestamp`.
 
-Không nên mặc định dùng event time như `order_date` hoặc thời gian thiết bị gửi lên làm sync field. Event có thể đến trễ, đến sai thứ tự hoặc mang timestamp lịch sử. Nếu timestamp của document nằm ngoài cửa sổ checkpoint hiện tại, transform có thể không nhận ra thay đổi đó.
+Avoid defaulting to business event times such as `order_date` or device-generated timestamps as the sync field. Events can arrive late, out of order, or carry historical timestamps. If a document's timestamp falls outside the current checkpoint window, the transform may fail to detect that change.
 
-Nên tách hai mục đích:
+Separate the two roles:
 
-- `event.ingested`: dùng cho checkpoint/change detection.
-- `event.created`, `order_date` hoặc timestamp nghiệp vụ: dùng để group, filter hoặc tính toán trong aggregation.
+- `event.ingested`: used for checkpointing and change detection.
+- `event.created`, `order_date`, or business timestamps: used for grouping, filtering, or aggregation calculations.
 
-Sync field nên là field đã được index trong source. Dùng runtime field làm time field có thể làm transform chậm vì Elasticsearch phải tính giá trị ở thời điểm search.
+The sync field should be an indexed field in the source. Using a runtime field as the time field can slow down transforms because Elasticsearch must evaluate values at search time.
 
-## 8. Thêm ingest timestamp bằng ingest pipeline
+## 8. Adding an Ingest Timestamp with an Ingest Pipeline
 
-Nếu source chưa có ingest timestamp, có thể tạo pipeline:
+If the source lacks an ingest timestamp, create an ingest pipeline:
 
 ```http
 PUT /_ingest/pipeline/set_event_ingested
 {
-  "description": "Ghi thời điểm document được ingest vào Elasticsearch",
+  "description": "Record the timestamp when a document is ingested into Elasticsearch",
   "processors": [
     {
       "set": {
@@ -123,9 +123,9 @@ PUT /_ingest/pipeline/set_event_ingested
 }
 ```
 
-Sau đó áp dụng pipeline vào indexing request hoặc cấu hình pipeline mặc định cho source index phù hợp. Mapping của field nên là `date`.
+Then attach the pipeline to indexing requests or configure it as the default pipeline on the appropriate source index. The field mapping should be `date`.
 
-Ví dụ mapping:
+Example mapping:
 
 ```http
 PUT /orders-events-v1
@@ -153,13 +153,13 @@ PUT /orders-events-v1
 }
 ```
 
-Khi dùng pipeline, hãy xác minh document thực tế có `event.ingested` và field được parse đúng múi giờ/định dạng. Nếu một phần document không có sync field, transform có thể bỏ qua dữ liệu đó trong change detection.
+When using a pipeline, verify that actual documents contain `event.ingested` and parse cleanly with expected formats/time zones. If some documents lack the sync field, the transform may skip them during change detection.
 
-## 9. Frequency: chu kỳ kiểm tra source
+## 9. Frequency: Source Polling Interval
 
-`frequency` xác định khoảng thời gian giữa các lần scheduler kiểm tra thay đổi trong source index. Giá trị mặc định là `1m`; phạm vi được hỗ trợ từ `1s` đến `1h`.
+`frequency` sets the interval between scheduler checks for changes in the source index. The default is `1m`; supported values range from `1s` to `1h`.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -167,17 +167,17 @@ Ví dụ:
 }
 ```
 
-Frequency ngắn giúp transform phát hiện thay đổi thường xuyên hơn, nhưng làm tăng số lần kiểm tra và có thể tăng search/index workload. Frequency dài giảm áp lực lên cluster nhưng destination sẽ chậm cập nhật hơn.
+A shorter `frequency` lets the transform detect changes more often, at the cost of more frequent checks and higher search/index workload. A longer `frequency` eases cluster load while making the destination lag further behind.
 
-Frequency không phải SLA latency và cũng không có nghĩa mỗi lần scheduler chạy là một checkpoint hoàn tất. Nếu checkpoint trước chưa xong, lần trigger tiếp theo có thể bị bỏ qua để thử lại ở chu kỳ kế tiếp.
+`frequency` is not a latency SLA, nor does it mean a checkpoint finishes on every tick. If the prior checkpoint is still running, the next scheduled trigger can be skipped and retried on the following cycle.
 
-Chọn frequency dựa trên ingest rate, yêu cầu freshness, thời gian checkpoint trung bình và tài nguyên còn lại của cluster. Không đặt `1s` chỉ vì muốn dashboard cập nhật nhanh.
+Choose `frequency` based on ingest rate, freshness requirements, average checkpoint duration, and remaining cluster headroom. Do not set `1s` just because you want a dashboard to refresh quickly.
 
-## 10. Delay: dành chỗ cho dữ liệu đến muộn
+## 10. Delay: Leaving Room for Delayed Data
 
-`sync.time.delay` lùi giới hạn trên của cửa sổ tìm kiếm so với thời gian hiện tại. Giá trị mặc định là `60s`.
+`sync.time.delay` shifts the search window's upper bound backward relative to current time. The default is `60s`.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -190,14 +190,14 @@ Ví dụ:
 }
 ```
 
-Nếu thời điểm hiện tại là 10:00 và delay là 90 giây, transform chỉ xử lý dữ liệu đến giới hạn khoảng 09:58:30 thay vì cố xử lý phần dữ liệu mới nhất ngay lập tức. Điều này cho phép các document vừa được ingest có thời gian trở nên searchable trước khi checkpoint quét chúng.
+If current time is 10:00 and `delay` is 90 seconds, the transform processes data only up to around 09:58:30 rather than trying to read the very newest data immediately. This gives newly ingested documents time to become searchable before the checkpoint scans them.
 
-Delay cần phản ánh độ trễ thực tế của hệ thống ingest: hàng đợi, batch producer, network, ingest pipeline và refresh visibility. Delay quá nhỏ làm tăng nguy cơ bỏ lỡ dữ liệu chưa searchable; delay quá lớn làm destination cũ hơn.
+`delay` should reflect real-world ingestion latency: queues, batch producers, network, ingest pipelines, and refresh visibility. Too small a delay increases the risk of missing documents that are not yet searchable; too large a delay keeps the destination staler.
 
-Delay không phải cơ chế tự động tìm lại mọi document có timestamp lịch sử. Nếu event đến rất muộn với timestamp cũ hơn time upper bound, dùng ingest timestamp làm sync field hoặc thiết kế backfill riêng.
-## 11. Frequency, delay và độ trễ cập nhật
+`delay` is not a mechanism that automatically recovers documents with arbitrary historical timestamps. If events arrive very late with timestamps older than the upper bound, use an ingest timestamp as the sync field or build a separate backfill workflow.
+## 11. Frequency, Delay, and Update Latency
 
-Độ trễ quan sát được ở destination chịu ảnh hưởng bởi nhiều thành phần:
+Observed latency at the destination is shaped by multiple factors:
 
 ```text
 Observed freshness lag
@@ -208,43 +208,43 @@ Observed freshness lag
   + destination refresh visibility
 ```
 
-Đây là mô hình ước lượng để lập kế hoạch, không phải công thức SLA chính xác. Một checkpoint có thể chạy lâu hơn frequency; khi đó scheduler không thể tạo checkpoint hoàn tất theo đúng chu kỳ danh nghĩa.
+This is an estimation model for planning, not an exact SLA formula. A checkpoint may run longer than `frequency`; in that case, the scheduler cannot complete checkpoints at the nominal interval.
 
-Ví dụ cấu hình:
+Configuration examples:
 
-| Frequency | Delay | Đặc điểm |
+| Frequency | Delay | Characteristics |
 |---|---|---|
-| 30s | 30s | Cập nhật thường xuyên, cần ingest ổn định và cluster đủ capacity. |
-| 1m | 60s | Giá trị mặc định phổ biến, phù hợp workload có ingest delay ngắn. |
-| 5m | 2m | Giảm tần suất kiểm tra, phù hợp dashboard không cần cập nhật từng phút. |
-| 15m | 5m | Giảm overhead cho transform lớn, chấp nhận destination trễ hơn. |
+| 30s | 30s | Frequent updates; requires stable ingestion and sufficient cluster capacity. |
+| 1m | 60s | Common defaults; fits workloads with short ingest delays. |
+| 5m | 2m | Reduces check frequency; fits dashboards not needing minute-level updates. |
+| 15m | 5m | Cuts overhead for large transforms; tolerates higher destination lag. |
 
-Không cộng các con số trên thành cam kết latency. Hãy đo p50/p95 thời gian checkpoint và freshness thực tế trên dữ liệu đại diện.
+Do not sum these numbers into a hard latency guarantee. Measure p50/p95 checkpoint durations and actual freshness on representative data.
 
-## 12. Ví dụ nghiệp vụ: tổng hợp đơn hàng theo khách hàng và ngày
+## 12. Business Example: Aggregating Orders by Customer and Day
 
-Giả sử source index `orders-events-*` lưu event đơn hàng với các field:
+Suppose source index `orders-events-*` stores order events with these fields:
 
-| Field | Kiểu dữ liệu | Mục đích |
+| Field | Data Type | Purpose |
 |---|---|---|
-| `customer_id` | keyword | Nhóm theo khách hàng |
-| `order_id` | keyword | Đếm số đơn |
-| `order_date` | date | Nhóm theo ngày nghiệp vụ |
-| `total_amount` | double | Tính tổng doanh thu |
-| `event.ingested` | date | Đồng bộ checkpoint |
+| `customer_id` | keyword | Group by customer |
+| `order_id` | keyword | Count orders |
+| `order_date` | date | Group by business day |
+| `total_amount` | double | Sum total revenue |
+| `event.ingested` | date | Synchronize checkpoints |
 
-Mục tiêu là tạo destination `orders-customer-daily`, mỗi document biểu diễn một khách hàng trong một ngày, gồm số đơn, doanh thu và thời điểm ingest mới nhất.
+The goal is creating destination `orders-customer-daily`, where each document represents one customer on one day, containing order count, revenue, and latest ingest time.
 
-Dùng `event.ingested` làm sync field vì event có thể đến trễ; dùng `order_date` làm date histogram để phân tích theo ngày nghiệp vụ.
+Use `event.ingested` as the sync field because events can arrive late; use `order_date` as the `date_histogram` field to analyze by business day.
 
-## 13. Tạo continuous pivot transform
+## 13. Creating a Continuous Pivot Transform
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```http
 PUT /_transform/orders-customer-daily
 {
-  "description": "Tổng hợp số đơn và doanh thu theo khách hàng và ngày",
+  "description": "Aggregate order count and revenue by customer and day",
   "source": {
     "index": "orders-events-*",
     "query": {
@@ -299,13 +299,13 @@ PUT /_transform/orders-customer-daily
 }
 ```
 
-Cấu hình này tạo một summary document cho mỗi cặp `customer_id` và `order_day`. `frequency` yêu cầu kiểm tra source mỗi phút; `delay` giữ lại 90 giây dữ liệu gần nhất để tránh xử lý quá sớm.
+This configuration creates one summary document for each `customer_id` and `order_day` pair. `frequency` polls the source every minute; `delay` holds back 90 seconds of recent data to avoid processing prematurely.
 
-Các field dùng cho `terms`, date histogram và aggregation cần có mapping phù hợp. Nếu dữ liệu thiếu `customer_id`, ví dụ này bỏ qua nhóm đó vì `missing_bucket` là false.
+Fields used for `terms`, `date_histogram`, and aggregations need proper mappings. If documents lack `customer_id`, this example omits that group because `missing_bucket` is `false`.
 
-## 14. Preview trước khi start
+## 14. Previewing Before Starting
 
-Dùng Preview API để kiểm tra kết quả dự kiến và mapping destination được suy luận:
+Use the Preview API to inspect expected results and the inferred destination mapping:
 
 ```http
 POST /_transform/_preview
@@ -348,60 +348,60 @@ POST /_transform/_preview
 }
 ```
 
-Kiểm tra document mẫu, tên field đầu ra, kiểu dữ liệu và số nhóm. Preview giúp phát hiện mapping suy luận không phù hợp trước khi transform bắt đầu.
+Check sample documents, output field names, data types, and group counts. Preview helps spot unsuitable inferred mappings before the transform starts.
 
-Nếu cần custom mapping hoặc settings như shard count, hãy tạo destination index trước khi start transform. Transform tự suy luận mapping khi có thể, nhưng không thể dựa vào index template để ghi đè mọi mapping đã suy luận. Đối với field sinh từ script, cần đặc biệt kiểm tra kiểu dữ liệu và có thể phải tạo mapping destination thủ công.
+If custom mappings or settings like shard count are needed, create the destination index before starting the transform. Transforms infer mappings where possible, but you cannot rely on index templates to override every inferred mapping. For script-generated fields, inspect data types especially carefully and create destination mappings manually if needed.
 
-## 15. Start và theo dõi trạng thái transform
+## 15. Starting and Monitoring Transform State
 
-Sau khi tạo transform, start nó:
+After creating the transform, start it:
 
 ```http
 POST /_transform/orders-customer-daily/_start
 ```
 
-Lấy cấu hình:
+Retrieve configuration:
 
 ```http
 GET /_transform/orders-customer-daily
 ```
 
-Các trạng thái thường gặp:
+Common states:
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `started` | Transform đang chạy nhưng hiện không tích cực indexing. |
-| `indexing` | Transform đang xử lý và ghi document. |
-| `stopping` | Đang dừng. |
-| `stopped` | Đã dừng. |
-| `failed` | Transform gặp lỗi không thể tự phục hồi theo chính sách retry hiện tại. |
-| `aborting` | Đang hủy xử lý. |
+| `started` | Transform is running but not currently actively indexing. |
+| `indexing` | Transform is processing and writing documents. |
+| `stopping` | Stopping in progress. |
+| `stopped` | Stopped. |
+| `failed` | Transform hit an error it cannot recover from under current retry policies. |
+| `aborting` | Aborting processing. |
 
-Một transform ở trạng thái `started` không đồng nghĩa nó không hoạt động. Nếu source không có thay đổi trong chu kỳ hiện tại, transform có thể ở trạng thái started và chờ lần kiểm tra kế tiếp.
+A transform in `started` state does not mean it is idle permanently. If no changes appeared in the source during the current cycle, the transform remains `started` while waiting for the next check.
 
 ## 16. Get Transform Stats API
 
-Stats API là công cụ chính để theo dõi checkpoint, tiến độ, thời gian search/index và health:
+The Stats API is the primary tool for monitoring checkpoints, progress, search/index timings, and health:
 
 ```http
 GET /_transform/orders-customer-daily/_stats
 ```
 
-Có thể lấy thông tin cơ bản với:
+You can request basic info with:
 
 ```http
 GET /_transform/orders-customer-daily/_stats?basic=true
 ```
 
-Từ Elasticsearch 8.13, `basic=true` bỏ qua một số thống kê cần tính toán nặng như `operations_behind`, `changes_last_detected_at`, `last_search_time` và timestamp checkpoint. Dùng basic mode khi cần kiểm tra nhẹ, và dùng đầy đủ khi điều tra độ trễ.
+Starting in Elasticsearch 8.13, `basic=true` skips heavier statistics calculations such as `operations_behind`, `changes_last_detected_at`, `last_search_time`, and checkpoint timestamps. Use basic mode for lightweight checks, and full mode when investigating lag.
 
-Stats API yêu cầu quyền cluster `monitor_transform` cùng quyền đọc và xem metadata của source index. Tài khoản quản lý transform cần quyền quản trị transform và quyền trên source/destination tương ứng.
+The Stats API requires the `monitor_transform` cluster privilege along with `read` and `view_index_metadata` on source indices. Accounts managing transforms need transform management privileges and appropriate source/destination permissions.
 
-Để quản lý transform qua Elasticsearch API, user cần `manage_transform` hoặc built-in role `transform_admin`, cùng quyền `read` và `view_index_metadata` trên source. Destination thường cần `create_index`, `index`, `manage` và `read`; nếu dùng retention policy, cần thêm `delete`. Nếu transform dùng ingest pipeline, cần `read_pipeline`. Cluster cũng cần ít nhất một node có transform role.
+To manage transforms via Elasticsearch APIs, users need `manage_transform` or the built-in `transform_admin` role, plus `read` and `view_index_metadata` on the source. Destinations typically require `create_index`, `index`, `manage`, and `read`; if using a retention policy, `delete` is also required. If the transform uses an ingest pipeline, `read_pipeline` is required. The cluster must also have at least one node with the `transform` role.
 
-## 17. Đọc checkpointing và checkpoint progress
+## 17. Reading Checkpointing and Checkpoint Progress
 
-Một phần response có thể trông như sau:
+Part of a stats response may look like:
 
 ```json
 {
@@ -442,125 +442,125 @@ Một phần response có thể trông như sau:
 }
 ```
 
-Các giá trị trên chỉ minh họa cấu trúc. Trong response thực tế, một số field chỉ xuất hiện khi checkpoint đang chạy hoặc khi dùng Stats API đầy đủ.
+The values above illustrate structure only. In real responses, some fields appear only while a checkpoint is actively running or when calling the full Stats API.
 
-Cách đọc:
+How to read it:
 
-- `last.checkpoint`: checkpoint hoàn tất gần nhất.
-- `next.checkpoint`: checkpoint đang được xử lý hoặc kế tiếp.
-- `checkpoint_progress.percent_complete`: tiến độ của checkpoint hiện tại nếu được cung cấp.
-- `docs_remaining`: số document còn phải xử lý trong checkpoint.
-- `exponential_avg_checkpoint_duration_ms`: thời gian checkpoint trung bình theo exponential moving average.
-- `health.status`: trạng thái sức khỏe của transform.
+- `last.checkpoint`: latest completed checkpoint.
+- `next.checkpoint`: currently processing or upcoming checkpoint.
+- `checkpoint_progress.percent_complete`: progress of the current checkpoint if provided.
+- `docs_remaining`: documents remaining to process in this checkpoint.
+- `exponential_avg_checkpoint_duration_ms`: exponentially weighted moving average checkpoint duration.
+- `health.status`: health status of the transform.
 
-Không suy luận rằng `documents_processed` phải bằng `documents_indexed`. Transform có thể xử lý nhiều source documents nhưng chỉ tạo hoặc cập nhật ít summary documents vì nhiều source events được gom thành một nhóm.
+Do not assume `documents_processed` must equal `documents_indexed`. A transform can process many source documents while creating or updating far fewer summary documents because many source events collapse into one group.
 
-## 18. Đo độ trễ và mức độ tụt sau source
+## 18. Measuring Lag and How Far Behind Source Is
 
-Một số field giúp đánh giá transform có theo kịp source không:
+Several fields help evaluate whether a transform is keeping up with the source:
 
-| Field | Cách dùng |
+| Field | Usage |
 |---|---|
-| `operations_behind` | Chỉ báo lượng công việc transform còn trễ theo phép đo của transform. |
-| `changes_last_detected_at` | Thời điểm gần nhất phát hiện thay đổi trong source. |
-| `last_search_time` | Thời điểm search source gần nhất của transform. |
-| `checkpointing.last.time_upper_bound_millis` | Giới hạn trên của dữ liệu thời gian đã được checkpoint xử lý. |
-| `checkpoint_duration_time_exp_avg` | Xu hướng thời gian hoàn tất checkpoint. |
-| `checkpoint_progress.percent_complete` | Tiến độ checkpoint đang chạy. |
+| `operations_behind` | Indicates how much work the transform is lagging behind per transform measurement. |
+| `changes_last_detected_at` | Most recent timestamp when source changes were detected. |
+| `last_search_time` | Most recent time the transform searched the source. |
+| `checkpointing.last.time_upper_bound_millis` | Upper time boundary processed by completed checkpoints. |
+| `checkpoint_duration_time_exp_avg` | Trend of checkpoint completion duration. |
+| `checkpoint_progress.percent_complete` | Progress of an active checkpoint. |
 
-Nếu `operations_behind` tăng liên tục, checkpoint duration dài hơn frequency và `last_search_time` ít cập nhật, transform có thể đang không theo kịp lượng thay đổi. Cần xem cả source ingest rate và thời gian search/index, không kết luận từ một field đơn lẻ.
+If `operations_behind` climbs steadily, checkpoint duration exceeds `frequency`, and `last_search_time` rarely updates, the transform may be falling behind change volume. Examine both source ingest rates and search/index timings rather than drawing conclusions from one field alone.
 
-Có thể xem danh sách transform nhanh bằng CAT API:
+You can quickly inspect transforms using the CAT API:
 
 ```http
 GET /_cat/transforms?v=true&h=id,state,checkpoint,checkpoint_progress,frequency,last_search_time,checkpoint_duration_time_exp_avg,documents_processed,documents_indexed
 ```
 
-CAT API thuận tiện để con người quan sát nhiều transform cùng lúc; Stats API phù hợp khi cần JSON chi tiết để giám sát tự động.
+The CAT API is convenient for human operators scanning multiple transforms at once; the Stats API fits automated monitoring needing structured JSON.
 
-## 19. Vì sao delay quá nhỏ có thể làm thiếu dữ liệu?
+## 19. Why Too Small a Delay Can Cause Missing Data
 
-Sau khi document được index, nó chưa chắc đã searchable ngay. Refresh interval và độ trễ ingest có thể khiến transform chạy trước khi document xuất hiện trong kết quả search.
+After a document is indexed, it is not immediately searchable. Refresh intervals and ingestion delays can cause a transform to run before the document appears in search results.
 
-Continuous transform dịch chuyển cửa sổ kiểm tra theo thời gian và không chồng lấn. Nếu document mang sync timestamp nằm trong cửa sổ đã quét nhưng chưa searchable lúc transform thực hiện search, document có thể không được đưa vào destination ở checkpoint đó.
+A continuous transform advances its inspection window chronologically without overlap. If a document carries a sync timestamp inside an already-scanned window while not yet searchable at the time the transform executed its search, that document can be missed by that checkpoint.
 
-Delay nhỏ hoặc bằng 0 làm rủi ro này cao hơn. Hãy đo thời gian từ lúc event được tạo, đến lúc được index và searchable; sau đó chọn delay đủ lớn để bao phủ độ trễ thực tế và biến động.
+A small or zero delay raises this risk. Measure end-to-end time from event creation to indexing and search visibility, then pick a `delay` large enough to cover real latency and variance.
 
-Đừng đặt delay tùy ý quá lớn vì destination sẽ chậm cập nhật. Mục tiêu là cân bằng tính đầy đủ và freshness.
+Do not pick an arbitrarily huge delay because the destination will lag needlessly. The goal is balancing completeness with freshness.
 
-## 20. Event đến muộn và timestamp nằm ngoài cửa sổ
+## 20. Late-Arriving Events and Out-of-Window Timestamps
 
-Ví dụ một thiết bị phát event có `event.created=08:00`, nhưng do offline nên event chỉ được ingest vào Elasticsearch lúc 11:00.
+Suppose a device generates an event with `event.created=08:00`, but because it was offline, the event is only ingested into Elasticsearch at 11:00.
 
-Nếu transform sync bằng `event.created`, checkpoint đã tiến đến 10:55 thì event 08:00 có thể nằm ngoài cửa sổ mới và không được phát hiện. Tăng delay chỉ giúp trong phạm vi độ trễ mà bạn dự kiến; một event đến muộn nhiều giờ hoặc nhiều ngày vẫn có thể bị bỏ lỡ.
+If the transform syncs on `event.created` and the checkpoint has already reached 10:55, the 08:00 event may fall outside the new window and go undetected. Increasing `delay` only helps within expected latency bounds; events arriving hours or days late can still be missed.
 
-Thiết kế tốt hơn là:
+A better design is:
 
-- Ghi `event.ingested` khi document thực sự vào Elasticsearch.
-- Dùng `event.ingested` làm `sync.time.field`.
-- Dùng `event.created` làm field nghiệp vụ để group hoặc tính khoảng thời gian.
-- Nếu source document được cập nhật, cập nhật lại ingest timestamp để transform nhận diện thay đổi.
-- Với dữ liệu backfill lịch sử, chạy batch transform riêng hoặc thiết kế quy trình backfill có kiểm soát.
+- Record `event.ingested` when the document actually enters Elasticsearch.
+- Use `event.ingested` as `sync.time.field`.
+- Keep `event.created` as the business field for grouping or time-range analysis.
+- If a source document is updated, refresh the ingest timestamp so the transform detects the change.
+- For historical backfills, run a separate batch transform or a controlled backfill process.
 
-## 21. Cập nhật và xóa document trong source
+## 21. Updating and Deleting Documents in the Source
 
-Continuous transform phù hợp nhất với mô hình dữ liệu mới được ingest có timestamp tăng theo thời gian. Nó có các giới hạn quan trọng:
+Continuous transforms are best suited to append-mostly data with monotonically advancing timestamps. They carry important limitations:
 
-- Entity chỉ được nhận diện là thay đổi nếu sync time field của document cũng được cập nhật và nằm trong cửa sổ checkpoint đang kiểm tra.
-- Nếu sửa document nhưng giữ nguyên sync timestamp cũ, transform có thể không nhận ra thay đổi.
-- Khi document bị xóa khỏi source, transform không tự động suy ra rằng summary document tương ứng phải bị xóa khỏi destination.
-- Khi xóa các source indices khỏi index pattern, những entity chỉ tồn tại trong index bị xóa có thể vẫn còn trong destination.
+- An entity is detected as changed only if its sync time field is also updated and falls inside the checkpoint window being evaluated.
+- Modifying a document while keeping the old sync timestamp may leave the change undetected by the transform.
+- When a document is deleted from the source, the transform does not automatically infer that the corresponding summary document should be removed from the destination.
+- Removing old source indices from the index pattern can leave entities in the destination that existed only in the removed indices.
 
-Nếu nghiệp vụ cần phản ánh update/delete chính xác, hãy thiết kế tombstone hoặc event thay đổi có ingest timestamp, hoặc tái tạo transform/destination theo quy trình phù hợp. Không coi continuous transform như CDC tổng quát bảo đảm mọi thao tác delete source đều được đồng bộ.
+If business requirements demand accurate reflection of updates and deletes, design tombstones or change events carrying fresh ingest timestamps, or rebuild the transform/destination via a defined procedure. Do not treat continuous transforms as general-purpose CDC guaranteeing automatic propagation of every source deletion.
 
-## 22. Xử lý dữ liệu lịch sử và backfill
+## 22. Handling Historical Data and Backfills
 
-Có hai trường hợp khác nhau:
+There are two distinct cases:
 
-**Backfill ban đầu:** tạo transform mới để tổng hợp toàn bộ dữ liệu lịch sử. Checkpoint đầu tiên xử lý phần source query phù hợp. Hãy dự trù thời gian, CPU, heap, disk I/O và write load.
+**Initial backfill:** creating a new transform to summarize all historical data. The first checkpoint processes everything matching `source.query`. Budget time, CPU, heap, disk I/O, and write load accordingly.
 
-**Backfill bổ sung:** dữ liệu cũ được ingest sau khi transform đã chạy qua time range tương ứng. Nếu sync field là event time, các document cũ có thể nằm ngoài cửa sổ. Dùng ingest timestamp cho change detection hoặc chạy một batch/backfill riêng.
+**Incremental backfill:** older data ingested after the transform has already advanced past that time range. If the sync field is event time, older documents may fall outside the active window. Use ingest timestamps for change detection or run a separate batch/backfill job.
 
-Không chỉ tăng frequency để xử lý backfill. Nếu lượng dữ liệu lớn, checkpoint có thể kéo dài hơn chu kỳ scheduler và gây áp lực cho cluster. Có thể giới hạn source query, chia giai đoạn backfill hoặc throttle transform.
+Do not merely lower `frequency` to handle a backfill. With large data volumes, checkpoints can outlast the scheduler interval and strain the cluster. Narrow source queries, stage backfills in batches, or throttle the transform.
 
-## 23. Xử lý lỗi checkpoint
+## 23. Handling Checkpoint Errors
 
-Lỗi transform thường liên quan đến search hoặc indexing. Có ba nhóm hành vi:
+Transform failures usually involve search or indexing issues. There are three failure categories:
 
-| Nhóm lỗi | Hành vi |
+| Error Category | Behavior |
 |---|---|
-| Temporary failure | Transform thử lại. Sau 10 lần thất bại liên tiếp, transform chuyển sang failed. |
-| Irrecoverable failure | Transform thất bại ngay, ví dụ source index không tồn tại. |
-| Adjustment failure | Transform điều chỉnh cấu hình xử lý rồi thử lại, ví dụ giảm số bucket khi gặp parent circuit breaker. |
+| Temporary failure | Transform retries. After 10 consecutive failures, the transform transitions to `failed`. |
+| Irrecoverable failure | Transform fails immediately, e.g., source index does not exist. |
+| Adjustment failure | Transform adjusts processing settings and retries, e.g., lowering bucket count after a parent circuit breaker. |
 
-Khi gặp circuit breaker trong composite aggregation, transform có thể giảm page size để thử lại. Nếu giảm đến mức tối thiểu mà vẫn thất bại, transform chuyển sang failed.
+When hitting a circuit breaker during composite aggregation, a transform can reduce page size and retry. If failures persist even at the minimum page size, the transform transitions to `failed`.
 
-Nếu node đang chạy transform bị lỗi, transform có thể khởi động lại từ cursor position được persist gần nhất. Một phần công việc đã làm có thể được lặp lại, nhưng cơ chế này hỗ trợ giữ tính nhất quán.
+If the node running the transform fails, the transform can restart from the most recently persisted cursor position. Some work may be repeated, while the mechanism helps preserve consistency.
 
-## 24. Chẩn đoán transform bị failed hoặc không tiến triển
+## 24. Diagnosing a Failed or Stalled Transform
 
-Bắt đầu bằng Stats API:
+Start with the Stats API:
 
 ```http
 GET /_transform/orders-customer-daily/_stats
 ```
 
-Kiểm tra:
+Inspect:
 
-- `state` và `reason`.
-- `health.status` và `health.issues`.
-- `search_failures` và `index_failures`.
-- `checkpoint_progress`, `docs_remaining` và `percent_complete`.
-- Node đang chạy transform.
-- Checkpoint duration và operations behind.
+- `state` and `reason`.
+- `health.status` and `health.issues`.
+- `search_failures` and `index_failures`.
+- `checkpoint_progress`, `docs_remaining`, and `percent_complete`.
+- Which node is running the transform.
+- Checkpoint duration and operations behind.
 
-Có thể kiểm tra persistent task:
+You can inspect persistent tasks:
 
 ```http
 GET /_tasks?actions=data_frame/transforms*&detailed
 ```
 
-Transform notifications được lưu trong index `.transform-notifications-read`; có thể tìm theo transform ID:
+Transform notifications are stored in `.transform-notifications-read`; query by transform ID:
 
 ```http
 GET /.transform-notifications-read/_search
@@ -578,29 +578,29 @@ GET /.transform-notifications-read/_search
 }
 ```
 
-Kiểm tra Elasticsearch logs trên node đang chạy transform. Nếu source shard lỗi hoặc search trả partial results, hãy xử lý cluster/shard trước khi start lại transform.
+Inspect Elasticsearch logs on the node running the transform. If source shards are unhealthy or searches return partial results, resolve cluster/shard health before restarting the transform.
 
-## 25. Tuning frequency, page size và workload
+## 25. Tuning Frequency, Page Size, and Workload
 
-Transform sử dụng search aggregation và indexing. Nó không thể dùng ít tài nguyên hơn các thao tác search/aggregation/indexing mà nó thực hiện.
+Transforms rely on search aggregations and indexing. They cannot use fewer resources than the underlying search, aggregation, and indexing operations they execute.
 
-Một số cách điều chỉnh:
+Tuning levers:
 
-- **Tăng frequency interval**: giảm tần suất kiểm tra, chấp nhận destination cũ hơn.
-- **Giới hạn source query**: chỉ xử lý index, event type hoặc time range cần thiết.
-- **Dùng indexed fields**: tránh runtime/script field cho sync field và group-by nếu có thể.
-- **Điều chỉnh `max_page_search_size`**: mặc định 500 bucket mỗi trang; có thể tăng throughput nhưng tăng memory và latency.
-- **Dùng `docs_per_second`**: throttle tốc độ xử lý để giảm tác động lên workload khác.
-- **Tạo destination index trước**: chọn shard count và mapping phù hợp với kích thước summary index.
-- **Theo dõi checkpoint duration**: không để checkpoint thường xuyên vượt quá frequency.
+- **Increase frequency interval**: lowers check frequency at the cost of staler destination data.
+- **Narrow source query**: process only needed indices, event types, or time ranges.
+- **Use indexed fields**: avoid runtime/script fields for sync fields and `group_by` where possible.
+- **Tune `max_page_search_size`**: defaults to 500 buckets per page; raising it can boost throughput at higher memory and latency cost.
+- **Use `docs_per_second`**: throttle processing speed to protect concurrent workloads.
+- **Pre-create the destination index**: choose shard counts and mappings sized for the summary index.
+- **Track checkpoint duration**: avoid checkpoints routinely taking longer than `frequency`.
 
-`max_page_search_size` có phạm vi từ 10 đến 65.536 và mặc định 500; nếu circuit breaker xảy ra, transform có thể tự giảm page size. Giá trị này cũng cần tương thích với `index.max_terms_count` vì danh sách entity thay đổi được dùng trong terms query.
+`max_page_search_size` ranges from 10 to 65,536 and defaults to 500; on circuit breakers, transforms can automatically shrink page size. This setting must also stay compatible with `index.max_terms_count` because lists of changed entities are passed into `terms` queries.
 
-## 26. Retention policy và vòng đời destination
+## 26. Retention Policies and Destination Lifecycle
 
-Transform có thể dùng retention policy để xóa summary document cũ khỏi destination dựa trên field date.
+Transforms can use a retention policy to delete aged summary documents from the destination based on a date field.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -613,15 +613,15 @@ Ví dụ:
 }
 ```
 
-Retention policy tác động lên destination index, không xóa document trong source. Nó cần quyền delete trên destination index.
+Retention policies act on the destination index and never delete source documents. They require `delete` privileges on the destination index.
 
-Không nên dùng ILM rollover theo cách thông thường cho destination transform nếu transform cần cập nhật các summary document cũ. Transform cập nhật destination hiện tại và không thể xóa document ở các backing indices đã rollover trước đó; điều này có thể tạo document trùng. Data stream cũng không được hỗ trợ làm destination vì transform cần update/delete document.
+Avoid standard ILM rollover on a transform destination if the transform needs to update older summary documents. A transform writes to its current destination and cannot delete or update documents in previously rolled-over backing indices, which can create duplicate documents. Data streams are also unsupported as destinations because transforms require document updates and deletes.
 
-Nếu cần lưu summary theo thời gian, cân nhắc `date_histogram` group-by, retention policy hoặc chiến lược destination được thiết kế riêng.
+When retaining time-series summaries, consider `date_histogram` grouping, retention policies, or purpose-built destination strategies.
 
-## 27. Cập nhật, dừng và xóa transform
+## 27. Updating, Stopping, and Deleting Transforms
 
-Cập nhật một số thuộc tính:
+Update mutable properties:
 
 ```http
 POST /_transform/orders-customer-daily/_update
@@ -631,125 +631,124 @@ POST /_transform/orders-customer-daily/_update
 }
 ```
 
-Các thuộc tính được cập nhật (ngoại trừ description) có hiệu lực từ checkpoint tiếp theo theo quy tắc API. Vì vậy, sau khi update hãy theo dõi checkpoint kế tiếp để xác nhận cấu hình mới đã được áp dụng.
+Updated properties (aside from `description`) take effect starting from the next checkpoint per API semantics. After updating, watch the next checkpoint to confirm the new configuration took effect.
 
-Dừng transform:
+Stop a transform:
 
 ```http
 POST /_transform/orders-customer-daily/_stop
 ```
 
-Start lại:
+Restart it:
 
 ```http
 POST /_transform/orders-customer-daily/_start
 ```
 
-Khi xóa transform:
+Delete a transform:
 
 ```http
 DELETE /_transform/orders-customer-daily
 ```
 
-Xóa transform không tự xóa destination index hoặc Kibana index pattern. Nếu cần dọn các tài nguyên đó, hãy thực hiện riêng sau khi xác minh không còn workload phụ thuộc.
+Deleting a transform does not automatically remove its destination index or Kibana index patterns. Clean those up separately after verifying no downstream workloads depend on them.
 
-Với transform failed cần xóa, trước tiên dừng bằng `_stop?force=true`, sau đó mới gọi Delete Transform API.
+To delete a `failed` transform, first stop it with `_stop?force=true`, then call the Delete Transform API.
 
-## 28. Best practices
+## 28. Best Practices
 
-- **Chọn ingest timestamp làm sync field**: giúp nhận diện event mới đến Elasticsearch kể cả khi event time cũ.
-- **Dùng field đã index**: sync field và group-by thường xuyên truy cập nên tránh runtime field nếu có thể.
-- **Đặt delay theo dữ liệu đo được**: bao phủ ingest/refresh delay và out-of-order arrival.
-- **Chọn frequency theo SLO freshness**: tính đến thời gian checkpoint thực tế và tải cluster.
-- **Kiểm tra checkpoint đầu tiên riêng**: bootstrap lớn thường khác xa workload ổn định.
-- **Đo Stats API**: theo dõi checkpoint duration, progress, operations behind, search/index failures và health.
-- **Không bỏ qua delete semantics**: source deletion không tự động xóa summary tương ứng.
-- **Dùng source query có chọn lọc**: tránh quét dữ liệu không liên quan.
-- **Giữ destination index ổn định**: tránh data stream và ILM rollover gây cập nhật trùng.
-- **Tạo mapping destination có chủ đích**: đặc biệt với script, numeric precision và field type không thể suy luận tốt.
-- **Throttle khi cần**: bảo vệ search/index workload của ứng dụng khác.
-- **Có quy trình backfill riêng**: không kỳ vọng continuous checkpoint tự tìm lại mọi timestamp lịch sử.
-- **Lưu log và notification**: giúp điều tra transform failed và checkpoint không tiến triển.
+- **Pick an ingest timestamp as the sync field**: detects newly arrived documents even when business event timestamps are old.
+- **Use indexed fields**: sync and `group_by` fields are accessed frequently, so avoid runtime fields when possible.
+- **Set delay from measured telemetry**: cover ingest/refresh delays and out-of-order arrivals.
+- **Set frequency from freshness SLOs**: account for actual checkpoint durations and cluster headroom.
+- **Evaluate the first checkpoint separately**: large initial bootstraps behave very differently from steady-state increments.
+- **Monitor via Stats API**: track checkpoint duration, progress, operations behind, search/index failures, and health.
+- **Respect delete semantics**: source deletions do not automatically remove corresponding summaries.
+- **Use selective source queries**: avoid scanning irrelevant data.
+- **Keep destination indices stable**: avoid data streams and ILM rollovers that cause duplicate entries.
+- **Define destination mappings intentionally**: especially with scripts, numeric precision, and poorly inferred field types.
+- **Throttle when necessary**: protect search/index workloads of other applications.
+- **Maintain a separate backfill workflow**: do not expect continuous checkpoints to catch arbitrary historical timestamps.
+- **Retain logs and notifications**: crucial for debugging failed transforms and stalled checkpoints.
 
-## 29. Lỗi thường gặp và cách xử lý
+## 29. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Destination trễ hơn frequency | Checkpoint mất nhiều thời gian hoặc scheduler bỏ qua tick khi checkpoint trước còn chạy. | Xem checkpoint duration, operations behind và giảm workload hoặc tăng interval. |
-| Document đến muộn không xuất hiện | Sync field dùng event time cũ hoặc delay quá nhỏ. | Dùng ingest timestamp, tăng delay theo số đo hoặc backfill riêng. |
-| Update source không cập nhật summary | Sync field không được thay đổi cùng document. | Cập nhật sync timestamp khi sửa source hoặc phát event mới. |
-| Xóa source nhưng summary vẫn còn | Continuous transform không tự đồng bộ source deletes. | Dùng tombstone, cleanup, retention hoặc tạo lại destination theo quy trình. |
-| Transform failed do circuit breaker | Composite aggregation/page size vượt khả năng memory hiện tại. | Giảm page size, giới hạn source query, giảm concurrency hoặc tăng capacity. |
-| Checkpoint đầu tiên rất lâu | Phải xử lý toàn bộ dữ liệu lịch sử. | Chạy trong cửa sổ ít tải, chia backfill hoặc giới hạn source query. |
-| `search_failures` tăng | Source shard lỗi, timeout hoặc partial search results. | Kiểm tra source cluster health, shard failures và logs. |
-| `index_failures` tăng | Mapping mismatch, ingest pipeline lỗi hoặc destination write rejection. | Kiểm tra destination mapping, pipeline và indexing errors. |
-| Destination có mapping sai | Mapping suy luận không phù hợp hoặc script tạo field động. | Preview transform và tạo destination mapping thủ công trước khi start. |
-| Transform dùng nhiều tài nguyên | Frequency quá ngắn, query rộng, page size lớn hoặc nhiều transform chạy đồng thời. | Tăng frequency, giới hạn source, throttle và đo từng transform. |
-| Document trùng sau ILM rollover | Transform không xóa document ở destination index cũ. | Không dùng ILM rollover thông thường cho destination; thiết kế theo date histogram/retention. |
-| Xóa transform nhưng destination vẫn còn | Delete Transform không xóa destination index. | Xóa index riêng sau khi xác minh không còn consumer. |
+| Destination lags behind frequency | Checkpoints take too long or scheduler skips ticks while prior checkpoint runs | Inspect checkpoint duration and operations behind; lower workload or raise interval |
+| Late documents never appear | Sync field uses old event time or delay is too small | Switch to ingest timestamp, raise delay based on measurements, or backfill separately |
+| Source updates do not update summary | Sync field was not updated alongside the document | Refresh sync timestamp on updates or emit new events |
+| Source deletes leave stale summaries | Continuous transforms do not automatically sync source deletes | Use tombstones, cleanup jobs, retention policies, or rebuild destination |
+| Transform fails with circuit breaker | Composite aggregation/page size exceeds available memory | Reduce page size, narrow source query, reduce concurrency, or add capacity |
+| First checkpoint takes very long | Must process all historical data | Run during off-peak hours, stage backfills, or narrow source query |
+| `search_failures` increasing | Unhealthy source shards, timeouts, or partial search results | Check source cluster health, shard failures, and logs |
+| `index_failures` increasing | Mapping mismatch, ingest pipeline error, or destination write rejections | Inspect destination mapping, pipeline, and indexing errors |
+| Wrong destination mappings | Inferred mappings unsuitable or scripts generate dynamic fields | Preview transform and manually create destination mappings before starting |
+| High resource consumption | Frequency too short, broad query, large page size, or too many concurrent transforms | Increase frequency, narrow source, throttle, and profile each transform |
+| Duplicate documents after ILM rollover | Transform cannot delete documents from older destination indices | Avoid standard ILM rollover on destinations; design around `date_histogram`/retention |
+| Destination remains after deleting transform | Delete Transform leaves destination indices intact | Delete index separately after verifying no consumers remain |
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-**Bài 1 — Checkpoint.** Continuous transform tạo checkpoint khi nào?
+**Exercise 1 — Checkpoints.** When does a continuous transform create a checkpoint?
 
-*Đáp án:* Khi scheduler kiểm tra source và phát hiện dữ liệu mới hoặc thay đổi cần áp dụng vào destination. Nếu không có thay đổi, nó chờ chu kỳ tiếp theo.
+*Answer:* When the scheduler checks the source and detects new or modified data to apply to the destination. If no changes exist, it waits for the next cycle.
 
-**Bài 2 — Frequency.** Frequency mặc định là bao nhiêu và có nghĩa là gì?
+**Exercise 2 — Frequency.** What is the default `frequency` and what does it mean?
 
-*Đáp án:* `1m`; đó là khoảng giữa các lần kiểm tra source, không phải cam kết checkpoint hoàn tất mỗi phút.
+*Answer:* `1m`; it is the interval between source change checks, not a guarantee that a checkpoint completes every minute.
 
-**Bài 3 — Delay.** Vì sao `sync.time.delay` được đặt thành 90 giây?
+**Exercise 3 — Delay.** Why is `sync.time.delay` set to 90 seconds?
 
-*Đáp án:* Để lùi time upper bound, dành thời gian cho dữ liệu vừa ingest trở nên searchable và giảm nguy cơ bỏ lỡ event đến muộn.
+*Answer:* To shift the time upper bound backward, giving newly ingested data time to become searchable and reducing the chance of missing delayed events.
 
-**Bài 4 — Sync field.** Vì sao nên dùng `event.ingested` thay cho `event.created`?
+**Exercise 4 — Sync field.** Why prefer `event.ingested` over `event.created`?
 
-*Đáp án:* Ingest timestamp phản ánh lúc Elasticsearch nhận dữ liệu; event timestamp có thể cũ hoặc đến sai thứ tự nên có thể nằm ngoài cửa sổ checkpoint.
+*Answer:* Ingest timestamps reflect when Elasticsearch receives data; event timestamps can be old or arrive out of order, potentially falling outside the checkpoint window.
 
-**Bài 5 — Checkpoint đầu tiên.** Vì sao checkpoint đầu tiên thường lâu hơn các checkpoint tiếp theo?
+**Exercise 5 — First checkpoint.** Why does the first checkpoint usually take longer than subsequent checkpoints?
 
-*Đáp án:* Nó phải tổng hợp toàn bộ source data phù hợp, trong khi checkpoint sau thường chỉ xử lý các entity hoặc time bucket đã thay đổi.
+*Answer:* It must aggregate all matching source data, whereas subsequent checkpoints usually process only changed entities or time buckets.
 
-**Bài 6 — Change detection.** Transform nhóm theo customer. Nếu chỉ customer A và C có event mới, transform có phải tính lại mọi customer không?
+**Exercise 6 — Change detection.** A transform groups by customer. If only customers A and C have new events, must the transform recompute every customer?
 
-*Đáp án:* Không. Change detection có thể giới hạn việc cập nhật vào các entity thay đổi.
+*Answer:* No. Change detection can limit updates to the changed entities.
 
-**Bài 7 — Độ trễ.** Vì sao destination có thể trễ hơn `frequency + delay`?
+**Exercise 7 — Latency.** Why can destination lag exceed `frequency + delay`?
 
-*Đáp án:* Vì checkpoint processing time, scheduler wait, ingest visibility và destination refresh cũng ảnh hưởng freshness.
+*Answer:* Because checkpoint processing time, scheduler wait, ingest visibility, and destination refresh also contribute to freshness lag.
 
-**Bài 8 — Event đến muộn.** Event time cũ hơn time upper bound nhưng event vừa được ingest. Nên xử lý thế nào?
+**Exercise 8 — Late events.** An event carries a timestamp older than the time upper bound but was just ingested. How should this be handled?
 
-*Đáp án:* Dùng ingest timestamp làm sync field; giữ event time riêng cho phân tích hoặc chạy backfill.
+*Answer:* Use an ingest timestamp as the sync field; keep the event time separately for analytics, or run a backfill.
 
-**Bài 9 — Source delete.** Continuous transform có tự xóa summary document khi source document bị xóa không?
+**Exercise 9 — Source deletes.** Does a continuous transform automatically delete summary documents when source documents are deleted?
 
-*Đáp án:* Không. Cần thiết kế tombstone, cleanup, retention hoặc tái tạo destination phù hợp.
+*Answer:* No. You must design tombstones, cleanup jobs, retention policies, or destination rebuilds.
 
-**Bài 10 — Stats.** API nào cung cấp checkpoint progress, search/index failures và operations behind?
+**Exercise 10 — Stats.** Which API provides checkpoint progress, search/index failures, and operations behind?
 
-*Đáp án:* `GET /_transform/{transform_id}/_stats`.
+*Answer:* `GET /_transform/{transform_id}/_stats`.
 
-**Bài 11 — Circuit breaker.** Transform có thể làm gì khi composite aggregation gặp circuit breaker?
+**Exercise 11 — Circuit breakers.** What can a transform do when composite aggregation triggers a circuit breaker?
 
-*Đáp án:* Giảm page size và retry; nếu vẫn lỗi ở mức tối thiểu thì transform có thể chuyển sang failed.
+*Answer:* Reduce page size and retry; if it still fails at the minimum page size, the transform transitions to `failed`.
 
-**Bài 12 — Destination.** Vì sao data stream không phù hợp làm transform destination?
+**Exercise 12 — Destination.** Why are data streams unsuitable as transform destinations?
 
-*Đáp án:* Transform cần update/delete summary documents, trong khi data stream được thiết kế cho ghi nối tiếp và không hỗ trợ update/delete trực tiếp như index thông thường.
+*Answer:* Transforms need to update and delete summary documents, whereas data streams are designed for append-only writes and do not support direct updates/deletes like standard indices.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- [Elastic — Transforms overview](https://www.elastic.co/docs/explore-analyze/transforms/transform-overview): pivot/latest, batch/continuous và performance considerations.
-- [Elastic — How checkpoints work](https://www.elastic.co/docs/explore-analyze/transforms/transform-checkpoints): checkpoint lifecycle, sync timestamp, change detection và error handling.
-- [Elastic — Transform limitations](https://www.elastic.co/docs/explore-analyze/transforms/transform-limitations): late-arriving data, update/delete semantics, page size, destination và ILM limitations.
-- [Elastic — Create a transform API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-transform-put-transform): source, pivot, sync, frequency, delay và retention policy.
-- [Elastic — Get transform stats API](https://www.elastic.co/docs/api/elasticsearch/v9/operation/operation-transform-get-transform-stats): checkpointing, progress, operations behind, health và usage statistics.
-- [Elastic — CAT transforms API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cat-transforms): theo dõi nhiều transform và các cột checkpoint.
-- [Elastic — Update a transform API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-transform-update-transform): cập nhật frequency, delay, page size và các thuộc tính transform.
-- [Elastic — Transform troubleshooting](https://www.elastic.co/docs/troubleshoot/elasticsearch/transform-troubleshooting): notifications, Stats API, task API và Elasticsearch logs.
-- [Elastic — Transforms at scale](https://www.elastic.co/docs/explore-analyze/transforms/transform-scale): tối ưu frequency, source query, destination shards, page size và throughput.
-- [Elastic — Transform setup and privileges](https://www.elastic.co/docs/explore-analyze/transforms/transform-setup): transform node và quyền quản lý source/destination.
+- [Elastic — Transforms overview](https://www.elastic.co/docs/explore-analyze/transforms/transform-overview): pivot/latest, batch/continuous, and performance considerations.
+- [Elastic — How checkpoints work](https://www.elastic.co/docs/explore-analyze/transforms/transform-checkpoints): checkpoint lifecycle, sync timestamps, change detection, and error handling.
+- [Elastic — Transform limitations](https://www.elastic.co/docs/explore-analyze/transforms/transform-limitations): late-arriving data, update/delete semantics, page size, destination, and ILM limitations.
+- [Elastic — Create a transform API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-transform-put-transform): source, pivot, sync, frequency, delay, and retention policy.
+- [Elastic — Get transform stats API](https://www.elastic.co/docs/api/elasticsearch/v9/operation/operation-transform-get-transform-stats): checkpointing, progress, operations behind, health, and usage statistics.
+- [Elastic — CAT transforms API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cat-transforms): monitoring multiple transforms and checkpoint columns.
+- [Elastic — Update a transform API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-transform-update-transform): updating frequency, delay, page size, and transform properties.
+- [Elastic — Transform troubleshooting](https://www.elastic.co/docs/troubleshoot/elasticsearch/transform-troubleshooting): notifications, Stats API, task API, and Elasticsearch logs.
+- [Elastic — Transforms at scale](https://www.elastic.co/docs/explore-analyze/transforms/transform-scale): optimizing frequency, source queries, destination shards, page size, and throughput.
+- [Elastic — Transform setup and privileges](https://www.elastic.co/docs/explore-analyze/transforms/transform-setup): transform nodes and source/destination management privileges.
 
-**Ghi nhớ:** Continuous transform dùng sync time field để phát hiện thay đổi, frequency để định kỳ kiểm tra và delay để tránh xử lý quá sớm dữ liệu vừa ingest. Checkpoint chỉ hoàn tất sau khi các entity/time bucket thay đổi đã được cập nhật vào destination. Hãy theo dõi Stats API, chọn ingest timestamp làm sync field, đo độ trễ thực tế và thiết kế riêng cho late-arriving data, update và delete.
-
+**Key takeaway:** Continuous transforms use a sync time field to detect changes, `frequency` to check periodically, and `delay` to avoid processing newly ingested data prematurely. A checkpoint completes only after changed entities or time buckets have been updated in the destination. Monitor via the Stats API, choose an ingest timestamp as the sync field, measure actual lag, and design explicitly for late-arriving data, updates, and deletes.

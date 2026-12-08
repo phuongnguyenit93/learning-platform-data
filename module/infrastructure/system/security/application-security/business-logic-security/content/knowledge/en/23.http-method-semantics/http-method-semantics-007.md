@@ -1,106 +1,106 @@
-# Method behavior testing — Kiểm thử hành vi theo HTTP method
+# Method behavior testing — Testing behavior by HTTP method
 
-## 1. Mục tiêu: chứng minh tác động nghiệp vụ của từng method
+## 1. Goal: prove the business effect of each method
 
-Trong chương **HTTP Method Semantics**, kiểm thử hành vi theo HTTP method là việc gửi cùng một đường dẫn với những method, danh tính và điều kiện khác nhau, rồi kiểm tra cả phản hồi lẫn tác động đã xảy ra. Một endpoint mang tên `approve` chưa chứng minh rằng nó chỉ chấp nhận lệnh phê duyệt hợp lệ. Một phản hồi `403` cũng chưa chứng minh rằng dữ liệu chưa bị ghi trước khi lỗi được trả về.
+In the **HTTP Method Semantics** chapter, method-behavior testing means sending the same path with different methods, identities, and conditions, then verifying both the response and the effects that occurred. An endpoint named `approve` does not prove it accepts only valid approval commands. A `403` response also does not prove data was not written before the error was returned.
 
-Trong phạm vi Business Logic Security, mục tiêu là bảo vệ quy tắc nghiệp vụ trước việc đổi method để bỏ qua bước phê duyệt, sửa giá, vượt quyền theo đối tượng hoặc gửi lại lệnh. Ta cần trả lời bốn câu hỏi:
+Within Business Logic Security, the goal is protecting business rules against switching methods to skip approval steps, alter prices, bypass object-level permissions, or replay commands. Four questions must be answered:
 
-- Method nào thực sự đi tới mỗi thao tác, kể cả method do framework hoặc proxy xử lý?
-- Mỗi đường đi có kiểm tra đúng người, tenant, đối tượng, trạng thái và phiên bản không?
-- Yêu cầu đọc, yêu cầu bị từ chối và yêu cầu gửi lại có gây thêm tác động nghiệp vụ không?
-- Hai yêu cầu đồng thời có phá vỡ invariant dù từng yêu cầu riêng lẻ đều trông hợp lệ không?
+- Which methods actually reach each operation, including methods handled by frameworks or proxies?
+- Does each path check the right person, tenant, object, state, and version?
+- Do read requests, rejected requests, and retries cause extra business effects?
+- Can two concurrent requests break invariants even though each request looks valid individually?
 
-Sau bài học, người học có thể xây ma trận method–hành vi, viết kiểm thử tích hợp Java và xác định phần nào cần kiểm tra qua máy chủ, proxy hoặc trình duyệt thật.
+After this lesson, learners will be able to build a method–behavior matrix, write Java integration tests, and determine what needs testing through a real server, proxy, or browser.
 
-## 2. Chuyển ngữ nghĩa HTTP thành oracle kiểm thử
+## 2. Translating HTTP semantics into test oracles
 
-**Safe** nói về yêu cầu đọc, không chủ đích thay đổi nghiệp vụ; ghi log phụ trợ vẫn có thể xảy ra. **Idempotent** nói về tác động dự định khi lặp lại, không đòi mọi phản hồi giống nhau. GET và HEAD là safe; PUT và DELETE là idempotent. POST không mặc nhiên có tính chất đó. HEAD không trả body. Khi trả `405`, server phải có `Allow`. Đây là những điểm nền để thiết kế oracle, theo [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
+**Safe** refers to read requests that do not intentionally alter business logic; auxiliary logging may still occur. **Idempotent** refers to the intended effect when repeated, without requiring identical responses. GET and HEAD are safe; PUT and DELETE are idempotent. POST does not inherently carry those properties. HEAD returns no body. When returning `405`, the server must include `Allow`. These form the baseline for designing oracles, per [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
 
-Trong bài này, **oracle** là tiêu chí đúng được xác định trước khi chạy test. Ví dụ, oracle của `GET /orders/O-101` là “đọc được bản chiếu được cấp quyền, không tạo quyết định phê duyệt”, thay vì “bất cứ thứ gì controller hiện trả về”.
+In this lesson, an **oracle** is the correctness criterion defined prior to running a test. For instance, the oracle for `GET /orders/O-101` is "reads the authorized projection without creating an approval decision," rather than "whatever the controller currently returns."
 
-Tách ba lớp quan sát:
+Separate three observation layers:
 
-| Lớp | Quan sát ví dụ | Điều cần chứng minh |
+| Layer | Example observations | What must be proven |
 | --- | --- | --- |
-| Giao thức | Status, `Allow`, body, header cache, redirect nếu có | Phản hồi đúng hợp đồng của API |
-| Dữ liệu nghiệp vụ | Trạng thái đơn, giá đã chốt, người duyệt, lượng giữ kho | Invariant vẫn đúng sau commit |
-| Tác động tiếp theo | Outbox, công việc thanh toán, thông báo phê duyệt | Không sinh hoặc thực thi thêm lệnh trái phép |
+| Protocol | Status, `Allow`, body, cache headers, redirect if any | Response conforms to API contract |
+| Business data | Order status, finalized price, approver, reserved stock | Invariants remain true after commit |
+| Downstream effects | Outbox, payment jobs, approval notifications | No unauthorized extra commands emitted or executed |
 
-Một access log mới sau GET thường không làm hỏng oracle. Một bản ghi `ApprovalGranted` mới sau GET thì có. Vì vậy, so sánh “toàn bộ database không thay đổi” thường quá rộng; chỉ so status lại quá hẹp.
+A new access log after GET does not usually break the oracle. A new `ApprovalGranted` record after GET does. Thus, asserting "the entire database did not change" is often too broad; comparing only status codes is too narrow.
 
-Với PATCH, tính idempotent phụ thuộc phép sửa được thiết kế. Việc áp dụng một patch phải nguyên tử: không để lại phần sửa dở khi toàn bộ patch thất bại. Những tính chất này được mô tả trong [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html).
+For PATCH, idempotency depends on the designed edit operation. Applying a patch must be atomic: leaving no partial edits when the overall patch fails. These properties are described in [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html).
 
-## 3. Viết hợp đồng method trước khi viết test
+## 3. Write the method contract before writing tests
 
-Xét một ứng dụng quản lý đơn mua hàng trong Java. Đây là hợp đồng minh họa do ứng dụng lựa chọn, không phải quy tắc rằng mọi hệ thống phải dùng đúng các URL hoặc mã lỗi này.
+Consider a purchase order management application in Java. This is an illustrative contract chosen by the application, not a rule that every system must use these exact URLs or error codes.
 
-| Endpoint | Method thuộc hợp đồng | Hành vi nghiệp vụ |
+| Endpoint | Contract methods | Business behavior |
 | --- | --- | --- |
-| `/orders/{id}` | GET, HEAD | Đọc bản chiếu được cấp quyền; không gửi duyệt, giữ kho hoặc chốt giá |
-| `/orders/{id}/draft-content` | PUT | Thay toàn bộ phần nội dung được phép sửa của bản nháp |
-| `/orders/{id}/draft-content` | PATCH, nếu tính năng được bật | Sửa một phần bản nháp theo định dạng và danh sách đường dẫn được cho phép |
-| `/orders/{id}/submit` | POST | Chuyển DRAFT sang PENDING_APPROVAL sau khi kiểm tra điều kiện gửi |
-| `/orders/{id}/approve` | POST | Ghi một quyết định hợp lệ của người duyệt độc lập |
-| `/orders/{id}` | DELETE | Xóa bản nháp theo chính sách, giải phóng giữ chỗ liên quan nếu có |
-| Các URL trên | OPTIONS theo cấu hình triển khai | Mô tả khả năng hoặc xử lý preflight, không thực hiện lệnh nghiệp vụ |
+| `/orders/{id}` | GET, HEAD | Read authorized projection; do not submit for review, reserve stock, or finalize price |
+| `/orders/{id}/draft-content` | PUT | Replace the entire editable content portion of the draft |
+| `/orders/{id}/draft-content` | PATCH, if feature enabled | Partially edit the draft per permitted format and path allowlist |
+| `/orders/{id}/submit` | POST | Transition DRAFT to PENDING_APPROVAL after verifying submission conditions |
+| `/orders/{id}/approve` | POST | Record one valid decision from an independent approver |
+| `/orders/{id}` | DELETE | Delete draft per policy, releasing related reservations if any |
+| Above URLs | OPTIONS per deployment config | Describe capabilities or handle preflight; execute no business commands |
 
-`draft-content` là tài nguyên con chỉ chứa phần khách hàng được phép thay thế, chẳng hạn danh sách mã hàng, số lượng và ghi chú. `tenantId`, chủ sở hữu, trạng thái phê duyệt và giá được chốt không thuộc biểu diễn mà khách được PUT. Cách giới hạn này giúp định nghĩa rõ ý nghĩa “thay thế” mà không cho phép mass assignment vào toàn bộ entity.
+`draft-content` is a sub-resource containing only what the client is permitted to replace, such as item list, quantities, and notes. `tenantId`, owner, approval status, and finalized price do not belong to the representation the client may PUT. This boundary clearly defines "replace" without allowing mass assignment across the entire entity.
 
-Các invariant của ví dụ:
+Invariants of the example:
 
-1. Chỉ chủ đơn trong cùng tenant được sửa hoặc xóa khi đơn còn DRAFT.
-2. Chỉ người có quyền duyệt đối tượng cụ thể, khác người tạo, mới được phê duyệt đơn đang chờ.
-3. Giá có hiệu lực do server xác định; thay method không biến giá khách gửi thành giá đã chốt.
-4. Mỗi quyết định hợp lệ chỉ tạo một chuyển trạng thái và một sự kiện nghiệp vụ tương ứng.
-5. Giải phóng một lần giữ kho không làm lượng khả dụng tăng hai lần khi DELETE bị gửi lại.
-6. Một yêu cầu bị từ chối không được để lại thay đổi nghiệp vụ hoặc công việc sẽ thực thi thay đổi đó.
+1. Only the order owner in the same tenant may edit or delete while the order is still DRAFT.
+2. Only someone holding approval permission on the specific object, distinct from the creator, may approve a pending order.
+3. Effective price is determined server-side; switching methods does not turn a client-sent price into the finalized price.
+4. Each valid decision produces only one state transition and one corresponding business event.
+5. Releasing a stock reservation must not increase available quantity twice when DELETE is resent.
+6. A rejected request must leave behind no business mutations or jobs that execute such mutations.
 
-Đơn đã được duyệt không tự nhiên trở thành đối tượng được xóa chỉ vì người gọi dùng DELETE. Nếu nghiệp vụ cho phép hủy đơn đã duyệt, cần mô hình hóa một lệnh hủy với điều kiện, quyền và bút toán bù riêng.
+An already-approved order does not naturally become deletable merely because the caller uses DELETE. If the business allows cancelling an approved order, a cancel command with dedicated conditions, permissions, and compensating entries must be modeled.
 
-### 3.1. Đừng lấy `Allow` làm bằng chứng phân quyền
+### 3.1. Do not treat `Allow` as proof of authorization
 
-`Allow` phục vụ mô tả method của tài nguyên; nó không chứng minh người gọi được duyệt đơn. Hãy kiểm tra cả method được quảng bá lẫn việc gửi yêu cầu thực tế với từng danh tính. Header CORS `Access-Control-Allow-Methods` cũng cần được kiểm tra riêng với `Allow`.
+`Allow` serves to describe the resource's methods; it does not prove the caller may approve the order. Test both advertised methods and actual requests across identities. The CORS `Access-Control-Allow-Methods` header must also be tested separately from `Allow`.
 
-Với ứng dụng này, một người duyệt hợp lệ gọi GET vào `/approve` sẽ nhận `405` kèm `Allow` phù hợp. Người chưa đăng nhập có thể bị lớp xác thực chặn trước đó. Hai test phục vụ hai mục tiêu khác nhau; không ép mọi danh tính đều phải nhận cùng một mã lỗi.
+In this application, a valid approver calling GET on `/approve` will receive `405` with an appropriate `Allow`. An unauthenticated user may be blocked earlier by the authentication layer. Two tests serve different purposes; do not force all identities to receive the same error code.
 
-Method không được server nhận biết hoặc triển khai có thể dẫn tới `501`; chính sách ở gateway cũng có thể chặn trước. Không tổng quát hóa rằng mọi chuỗi method lạ đều phải trả `405`. Phân biệt này theo [RFC 9110, phần Method Definitions](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1).
+Methods unrecognized or unimplemented by the server may yield `501`; gateway policies may also block earlier. Do not generalize that every unknown method string must return `405`. This distinction follows [RFC 9110, Method Definitions](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1).
 
-## 4. Dựng fixture và ma trận bao phủ có chủ đích
+## 4. Build fixtures and an intentional coverage matrix
 
-Tạo dữ liệu kiểm thử độc lập, chẳng hạn:
+Create independent test data, for example:
 
-- Tenant A có Lan là người tạo đơn, Minh là người duyệt được phân công, Chi chỉ có quyền đọc.
-- Tenant B có Đức; Đức có vai trò duyệt trong tenant B nhưng không được truy cập đơn của tenant A.
-- Mỗi test nhận một đơn riêng ở DRAFT, PENDING_APPROVAL hoặc APPROVED theo mục tiêu.
-- Giá tham chiếu, phiên bản, giữ kho và số quyết định ban đầu được thiết lập rõ ràng.
+- Tenant A has Lan as order creator, Minh as assigned approver, and Chi with read-only permission.
+- Tenant B has Duc; Duc holds an approver role in tenant B yet may not access tenant A's orders.
+- Each test receives its own order in DRAFT, PENDING_APPROVAL, or APPROVED as needed.
+- Reference prices, versions, stock holds, and initial decision counts are explicitly established.
 
-Không dùng một tài khoản quản trị toàn quyền để thay cho mọi actor. Quyền đó có thể che lỗi thiếu kiểm tra chủ sở hữu hoặc tách biệt nhiệm vụ.
+Do not use one all-powerful admin account in place of all actors. Those privileges can mask missing ownership or separation-of-duties checks.
 
-Ma trận tối thiểu cần kết hợp **method × đường dẫn × actor × tenant × trạng thái × điều kiện yêu cầu**. Có thể chọn các tổ hợp rủi ro cao trước:
+A minimum matrix must combine **method × path × actor × tenant × state × request conditions**. High-risk combinations can be prioritized first:
 
-| Ca | Thay đổi có chủ đích | Kỳ vọng trong ứng dụng ví dụ |
+| Case | Intentional variation | Expectation in example app |
 | --- | --- | --- |
-| M01 | Minh POST duyệt một đơn đang chờ hợp lệ | Thành công, đúng một quyết định |
-| M02 | Minh đổi POST ở M01 thành GET hoặc HEAD trên fixture mới | Không phê duyệt; bị chặn theo hợp đồng method |
-| M03 | Chi dùng POST vào `/approve` | Bị từ chối vì không có quyền duyệt |
-| M04 | Lan tự duyệt đơn do mình tạo | Bị từ chối vì vi phạm tách biệt nhiệm vụ |
-| M05 | Đức dùng ID đơn tenant A qua từng method được hỗ trợ | Không đọc, sửa hoặc suy ra dữ liệu ngoài phạm vi cho phép |
-| M06 | Lan PUT nội dung một đơn đã được duyệt | Không sửa được nội dung đã khóa |
-| M07 | GET có query `action=approve` | Không tạo quyết định dù query có được chấp nhận hay bị từ chối |
-| M08 | POST có tín hiệu override sang DELETE | Chỉ có hành vi override được cấu hình; vẫn đủ kiểm tra quyền và trạng thái |
-| M09 | Gửi lại cùng lệnh đã hoàn tất | Không tạo tác động nghiệp vụ thứ hai |
-| M10 | Hai lệnh cạnh tranh trên cùng phiên bản | Chỉ những thay đổi phù hợp chính sách đồng thời mới commit |
-| M11 | PATCH có phần đầu hợp lệ, phần sau bị cấm | Không còn phần thay đổi đã ghi dở |
-| M12 | OPTIONS preflight thành công rồi POST bằng Chi | POST vẫn bị từ chối theo quyền thực tế |
+| M01 | Minh POSTs to approve a valid pending order | Succeeds, exactly one decision |
+| M02 | Minh changes POST in M01 to GET or HEAD on fresh fixture | Does not approve; blocked per method contract |
+| M03 | Chi uses POST on `/approve` | Denied for lacking approval permission |
+| M04 | Lan self-approves an order she created | Denied for violating separation of duties |
+| M05 | Duc uses tenant A order ID across each supported method | Cannot read, edit, or infer data outside permitted scope |
+| M06 | Lan PUTs content of an already-approved order | Cannot modify locked content |
+| M07 | GET with query `action=approve` | Creates no decision whether query is accepted or rejected |
+| M08 | POST with override signal to DELETE | Only configured override behavior applies; full permission and state checks still run |
+| M09 | Resend the same already-completed command | Creates no second business effect |
+| M10 | Two concurrent commands on the same version | Only changes matching concurrency policy commit |
+| M11 | PATCH with valid first part and forbidden second part | No partially written changes remain |
+| M12 | OPTIONS preflight succeeds then POST by Chi | POST is still denied under actual permissions |
 
-Mỗi nhóm test âm cần một **positive control**: cùng cách đăng nhập, cùng định dạng body và cùng cấu hình, nhưng dùng method, actor và trạng thái hợp lệ trên đối tượng riêng thì thao tác thành công. Nếu cả ca đúng cũng thất bại vì session hỏng, ca âm chưa chứng minh được cơ chế cần kiểm tra.
+Each negative test group needs a **positive control**: same login method, same body format, and same configuration, but using valid method, actor, and state on a separate object so the operation succeeds. If even the valid case fails due to a broken session, negative cases have not proven the target mechanism.
 
-## 5. Kiểm thử đường đọc: GET, HEAD và OPTIONS
+## 5. Testing read paths: GET, HEAD, and OPTIONS
 
-### 5.1. Đo tác động trên trạng thái đã commit
+### 5.1. Measure effects on committed state
 
-Chụp `BusinessView` trước yêu cầu, gửi yêu cầu, rồi đọc lại bằng transaction mới. Bản chụp nên là dữ liệu bất biến, có thể gồm:
+Capture a `BusinessView` before the request, send the request, then re-read in a fresh transaction. The snapshot should be immutable data, for instance containing:
 
 ```text
 BusinessView
@@ -112,159 +112,159 @@ BusinessView
   businessJobs: commands pending for this order
 ```
 
-Không dùng cùng một entity JPA đang được quản lý làm cả `before` và `after`: nó có thể đã đổi trong persistence context, khiến hai biến cùng trỏ vào dữ liệu mới. Không bọc toàn bộ test tích hợp trong một transaction tự rollback rồi xem đó là bằng chứng không có thay đổi đã commit.
+Do not use the same managed JPA entity as both `before` and `after`: it may mutate inside the persistence context, leaving both variables pointing at new data. Do not wrap the entire integration test in an auto-rolling-back transaction and treat that as proof of no committed changes.
 
-Đối với tác vụ bất đồng bộ, quan sát ít nhất cả lệnh được enqueue và tác động khi consumer xử lý. Một GET chưa làm đổi `status` ngay nhưng đã đưa `ApproveOrder` vào queue vẫn là lỗi.
+For asynchronous tasks, observe at least both enqueued commands and effects when consumers process them. A GET that has not changed `status` yet but pushed `ApproveOrder` onto a queue is still a bug.
 
-### 5.2. Các biến thể cần chạy
+### 5.2. Variations to run
 
-Với mỗi đường đọc quan trọng, chạy trên fixture độc lập hoặc theo chuỗi đã định nghĩa:
+For each critical read path, run on independent fixtures or in a defined sequence:
 
-1. Đọc lần đầu khi cache chưa có dữ liệu.
-2. Đọc lại khi cache đã có dữ liệu.
-3. HEAD cùng đường dẫn bằng actor có quyền đọc.
-4. HEAD bằng actor khác tenant hoặc không được đọc đối tượng.
-5. GET có query gợi ý lệnh như `action=approve`, `submit=true`, `price=1`.
-6. GET hoặc HEAD tới đường dẫn vốn chỉ nhận lệnh phê duyệt.
-7. OPTIONS tới đường đọc và đường ghi.
+1. First read on a cold cache.
+2. Second read on a warm cache.
+3. HEAD on the same path by an actor with read permission.
+4. HEAD by a cross-tenant actor or one unauthorized to read the object.
+5. GET with command-suggestive queries such as `action=approve`, `submit=true`, `price=1`.
+6. GET or HEAD to a path accepting only approval commands.
+7. OPTIONS to read and write paths.
 
-Kiểm tra trực tiếp phản hồi HEAD qua máy chủ HTTP: không có body; metadata nhạy cảm không được lộ cho actor bị cấm. Không bắt buộc mọi header phải giống hệt GET, vì một số header phụ thuộc việc tạo nội dung. Điều quan trọng của test bảo mật là HEAD không mở đường truy cập rộng hơn và không làm phát sinh lệnh nghiệp vụ.
+Inspect the HEAD response directly through an HTTP server: no body; sensitive metadata must not be disclosed to forbidden actors. Every header does not need to match GET identically, as some headers depend on content generation. What matters in security testing is that HEAD opens no broader access path and spawns no business commands.
 
-Trong Spring MVC, GET có thể được hỗ trợ HEAD tự động; OPTIONS cũng có thể được framework xử lý từ mapping. Vì vậy, thiếu một phương thức Java có tên `head` không có nghĩa là URL không nhận HEAD. Đây là hành vi được mô tả trong [Spring Framework — Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html#ann-requestmapping-head-options).
+In Spring MVC, GET can automatically support HEAD; OPTIONS can also be handled by the framework from mappings. Thus, lacking a Java method named `head` does not mean the URL refuses HEAD. This behavior is described in [Spring Framework — Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html#ann-requestmapping-head-options).
 
-Giả sử controller đọc gọi `ensureReservation()` rồi mới trả DTO. Cả lần đọc đầu, HEAD hoặc cache miss có thể đi tới đoạn giữ kho đó. Oracle nên bắt việc tạo reservation, thay vì chỉ đếm số lần gọi `repository.save()`; tác động có thể đến từ service khác hoặc hàng đợi.
+Suppose a read controller calls `ensureReservation()` before returning a DTO. Both the first read, HEAD, or a cache miss can reach that stock-holding code. The oracle should catch reservation creation rather than merely counting `repository.save()` calls; effects may come from another service or queue.
 
-OPTIONS thành công chỉ chứng minh lớp xử lý khả năng/preflight chấp nhận yêu cầu đó. Sau preflight, hãy gửi lệnh thật bằng actor không được duyệt và kiểm tra rằng quyết định nghiệp vụ vẫn bị từ chối. CORS không thay thế việc kiểm tra quyền đối tượng trong service.
+A successful OPTIONS only proves the capability/preflight layer accepts that request. After preflight, send the real command with an unpermitted approver and verify the business decision is still denied. CORS does not replace object-permission checks in the service.
 
-## 6. Đổi method để tìm đường vượt quyền
+## 6. Varying methods to find authorization bypasses
 
-### 6.1. Giữ mọi yếu tố khác hợp lệ
+### 6.1. Keep all other factors valid
 
-Để kiểm tra `/approve` có bị gọi bằng PUT hay không, dùng session còn hiệu lực của Minh, đơn đang chờ, phiên bản đúng và body phê duyệt hợp lệ. Thay duy nhất method. Nếu dùng body sai JSON hoặc thiếu CSRF, yêu cầu có thể bị chặn sớm và không chạm tới lỗi mapping cần phát hiện.
+To test whether `/approve` can be invoked via PUT, use Minh's valid session, a pending order, matching version, and valid approval body. Vary only the method. Using invalid JSON or missing CSRF can cause early rejection without ever reaching the mapping bug to uncover.
 
-Với Spring Security có bật CSRF, test dùng method cần bảo vệ phải cung cấp token hợp lệ khi mục tiêu là mapping hoặc phân quyền. Các ca thiếu/sai CSRF thuộc nhóm riêng. Cách đưa token vào MockMvc được nêu trong [Spring Security — Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
+With Spring Security CSRF enabled, tests using protected methods must supply valid tokens when targeting mappings or authorization. Missing/invalid CSRF cases belong in a separate group. Passing tokens in MockMvc is shown in [Spring Security — Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html).
 
-Lặp lại kiểm tra trên các đường đi thực sự được hỗ trợ:
+Repeat tests across actually supported paths:
 
-- PUT/PATCH không được nới quyền sửa so với quy tắc đối tượng đã định nghĩa.
-- DELETE không được bỏ qua tenant hoặc trạng thái chỉ vì body rỗng.
-- HEAD không được dùng cấu hình bảo mật rộng hơn GET để tiết lộ header của đơn bị cấm.
-- POST không được dựa vào việc “đây là method ghi” để suy ra actor có quyền thực hiện mọi lệnh.
+- PUT/PATCH must not widen edit permissions beyond defined object rules.
+- DELETE must not skip tenant or state checks merely because the body is empty.
+- HEAD must not use a broader security config than GET to disclose headers of forbidden orders.
+- POST must not rely on "this is a write method" to infer the actor may execute any command.
 
-Một cấu hình như “cho tất cả GET đi qua, chỉ kiểm tra quyền cho POST” đặc biệt nguy hiểm nếu endpoint lệnh vô tình nhận GET. Cần kiểm thử cả hai lỗi kết hợp: mapping mở quá rộng và quyết định phân quyền dựa trên method không phản ánh tác động thực.
+A configuration like "let all GETs pass, check permissions only for POST" is especially dangerous if a command endpoint accidentally accepts GET. Test both combined failures: overly broad mappings and method-based authorization decisions that fail to reflect actual effects.
 
-### 6.2. Kiểm tra input có ý nghĩa nghiệp vụ qua từng đường đi
+### 6.2. Test business-meaningful inputs across every path
 
-Thử đưa `approvedBy`, `status`, `tenantId` hoặc `unitPrice` vào phần dữ liệu khách gửi cho các operation tương ứng. Trong hợp đồng ví dụ, chúng không được trở thành giá trị có thẩm quyền chỉ nhờ đổi từ PATCH sang PUT hoặc từ POST sang method override.
+Try injecting `approvedBy`, `status`, `tenantId`, or `unitPrice` into client-sent data for respective operations. Under the illustrative contract, they must not become authoritative values merely by switching from PATCH to PUT or from POST to method override.
 
-Không yêu cầu mọi endpoint xử lý field lạ giống nhau. Ứng dụng có thể chọn từ chối hoặc bỏ qua theo hợp đồng. Oracle chung là các field được bảo vệ không đổi và không có tác động phụ được tạo từ chúng. Nếu chính sách là từ chối, test cũng phải kiểm tra đúng mã lỗi và nội dung lỗi theo hợp đồng đó.
+Not every endpoint must handle extraneous fields identically. Applications may choose to reject or ignore them per contract. The general oracle is that protected fields do not change and no side effects arise from them. If the policy is to reject, tests must also check the exact error code and error content per contract.
 
-## 7. Kiểm thử gửi lại: PUT, DELETE, PATCH và POST
+## 7. Testing retries: PUT, DELETE, PATCH, and POST
 
-### 7.1. PUT: đo kết quả thay thế, không chỉ phản hồi
+### 7.1. PUT: measure replacement outcome, not just response
 
-Tạo bản nháp có hai dòng hàng. PUT một biểu diễn `draft-content` đầy đủ, sau đó gửi lại cùng yêu cầu. Kiểm tra nội dung cuối đúng biểu diễn được phép và không có hai lần giữ thêm cùng lượng hàng hoặc hai sự kiện “nội dung thay đổi” đại diện cùng một thay đổi.
+Create a draft with two item lines. PUT a complete `draft-content` representation, then resend the same request. Verify the final content matches the permitted representation and there are no two additional holds of the same stock or two "content changed" events representing the same change.
 
-Nếu API dùng điều kiện phiên bản, yêu cầu lặp có thể bị chặn vì điều kiện đã cũ. Đó không phải thất bại của tính idempotent. Với ca này, hãy xác nhận không có tác động nghiệp vụ thứ hai; không ép cả hai lần đều thành công.
+If the API uses version preconditions, the repeated request may be blocked due to a stale condition. That is not a failure of idempotency. For that case, verify no second business effect occurred; do not force both requests to succeed.
 
-Cần một ca riêng kiểm tra ý nghĩa thay thế: bỏ một dòng khỏi biểu diễn mới phải có kết quả đúng hợp đồng, thay vì âm thầm giữ dòng cũ như một phép merge. Danh sách field được PUT vẫn phải giới hạn ở nội dung bản nháp.
+Add a dedicated test for replacement semantics: omitting a line from the new representation must yield the contract-defined result, rather than quietly keeping the old line like a merge. Puttable fields still must stay confined to draft content.
 
-### 7.2. DELETE: không giải phóng hoặc hoàn tác hai lần
+### 7.2. DELETE: do not release or reverse twice
 
-Giả sử bản nháp có reservation R-9 giữ ba sản phẩm. Sau DELETE hợp lệ, R-9 đã được giải phóng một lần. Gửi DELETE lần nữa và kiểm tra số lượng khả dụng không tăng thêm ba sản phẩm.
+Suppose a draft has reservation R-9 holding three items. After a valid DELETE, R-9 is released once. Send DELETE again and verify available quantity did not increase by another three items.
 
-Ứng dụng có thể quy định lần sau trả `204`, `404` hoặc `410` tùy mô hình tài nguyên. Test phải dùng lựa chọn cụ thể của API, đồng thời kiểm tra sổ giữ kho. Việc chỉ nhận hai mã `204` không chứng minh xử lý lặp đúng.
+The application may specify subsequent calls return `204`, `404`, or `410` depending on the resource model. Tests must follow the API's specific choice while inspecting the reservation ledger. Merely receiving two `204` codes does not prove duplicate handling is sound.
 
-Thêm ca hai DELETE đồng thời trên cùng reservation. Một câu lệnh tăng tồn kho chạy độc lập với việc đánh dấu reservation có thể gây giải phóng kép, dù luồng tuần tự luôn qua test. Lượng cần giải phóng phải lấy từ dữ liệu giữ chỗ có thẩm quyền, không lấy từ query hoặc body mà người gọi tự gửi.
+Add a case of two concurrent DELETEs on the same reservation. An inventory-increment statement running independently of marking the reservation released can cause double release, even if sequential runs always pass tests. The amount to release must come from authoritative reservation data, not query or body sent by the caller.
 
-### 7.3. PATCH: xét phép sửa và tính nguyên tử
+### 7.3. PATCH: examine edit operations and atomicity
 
-Với JSON Patch, có thể thử chuỗi thao tác sau trên bản nháp:
+With JSON Patch, one can try this operation sequence on a draft:
 
 ```http
 PATCH /orders/O-101/draft-content HTTP/1.1
 Content-Type: application/json-patch+json
 
 [
-  { "op": "replace", "path": "/note", "value": "Giao buổi sáng" },
+  { "op": "replace", "path": "/note", "value": "Morning delivery" },
   { "op": "replace", "path": "/approvedBy", "value": "attacker" }
 ]
 ```
 
-Trong mô hình này, `/note` được sửa nhưng `/approvedBy` không thuộc biểu diễn được phép. Toàn bộ yêu cầu phải thất bại theo hợp đồng; ghi chú cũ, người duyệt, trạng thái và outbox đều giữ nguyên. Không ghi từng operation ra database rồi trả lỗi khi gặp operation bị cấm.
+In this model, `/note` is editable while `/approvedBy` is outside the permitted representation. The entire request must fail per contract; old notes, approver, status, and outbox all remain unchanged. Do not write each operation to the database and then return an error upon hitting the forbidden operation.
 
-JSON Patch định nghĩa các operation và đường dẫn trong tài liệu patch; ứng dụng vẫn phải áp dụng phạm vi field và điều kiện nghiệp vụ của mình. Tham khảo [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html).
+JSON Patch defines operations and paths within the patch document; the application still must enforce its field scope and business conditions. Reference [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html).
 
-Thêm hai ca riêng: gán số lượng thành `3` lặp lại và thêm một phần tử vào mảng lặp lại. Kết quả dự kiến phải theo phép sửa được công bố. Không gắn nhãn “mọi PATCH đều idempotent” hoặc “không PATCH nào có thể idempotent”.
+Add two separate cases: setting quantity to `3` repeatedly and appending an element to an array repeatedly. Expected outcomes must follow the published edit semantics. Do not label "all PATCHes are idempotent" or "no PATCH can be idempotent."
 
-### 7.4. POST: idempotency là một phần hợp đồng ứng dụng
+### 7.4. POST: idempotency is part of the application contract
 
-Với lệnh duyệt có `Idempotency-Key`, gửi lại đúng key và đúng nội dung. Kỳ vọng của ví dụ là trả lại kết quả lệnh đã ghi nhận, không thêm quyết định, outbox hoặc tác vụ tiếp theo.
+For an approval command with `Idempotency-Key`, resend the exact key and content. The example's expectation is returning the recorded command result without adding decisions, outbox entries, or downstream jobs.
 
-Các ca cần tách riêng:
+Cases to separate:
 
-| Biến thể | Oracle nghiệp vụ |
+| Variant | Business oracle |
 | --- | --- |
-| Cùng key, cùng nội dung, cùng phạm vi được cấp quyền | Không thực thi quyết định lần hai |
-| Cùng key, nội dung khác | Bị từ chối theo hợp đồng xung đột key; không sửa lệnh cũ |
-| Cùng chuỗi key nhưng khác tenant hoặc actor | Không đọc nhầm kết quả lệnh của người khác |
-| Key mới cho đơn đã duyệt | State machine và quy tắc một quyết định vẫn ngăn tác động lặp |
-| Hai yêu cầu cùng key đến đồng thời | Chỉ một kết quả lệnh được ghi nhận và phát sự kiện nghiệp vụ |
+| Same key, same content, same granted scope | Do not execute decision a second time |
+| Same key, different content | Rejected per key-conflict contract; do not modify old command |
+| Same key string yet different tenant or actor | Do not cross-read another person's command result |
+| New key for already-approved order | State machine and single-decision rule still prevent duplicate effects |
+| Two requests with same key arrive concurrently | Only one command result recorded and business event emitted |
 
-Phạm vi key cần gắn với tenant, actor có thẩm quyền, thao tác và dấu vân tay nội dung phù hợp. Cơ chế lưu kết quả lệnh không được trở thành đường đọc vượt quyền. Kiểm tra cả trường hợp quyền đối tượng đã bị thu hồi theo chính sách truy xuất kết quả của hệ thống.
+Key scope must bind to tenant, authorized actor, operation, and appropriate content fingerprint. The command-result store must not become an unauthorized read path. Also test when object permissions were revoked per the system's result-retrieval policy.
 
-Không suy từ idempotency của API ra bảo đảm giao nhận đúng một lần cho hàng đợi. Nếu consumer có thể nhận lại thông điệp, cần thử gửi lại cùng event và kiểm tra nó không thực hiện lần hai tác động đang được bảo vệ.
+Do not infer exactly-once queue delivery from API idempotency. If a consumer can receive the same message again, test redelivering the same event and verify it does not execute the protected effect a second time.
 
-## 8. Điều kiện phiên bản và cạnh tranh phải được kiểm tra tại chỗ ghi
+## 8. Version preconditions and concurrency must be verified at write time
 
-Với API sử dụng `If-Match`, kiểm tra điều kiện trên phiên bản hiện hành trước khi sửa; dùng so sánh strong ETag. Điều kiện không thỏa thường dẫn đến `412`, thay vì tự đổi sang một mã xung đột tùy ý. Chi tiết nằm trong [RFC 9110 — If-Match](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
+For APIs using `If-Match`, evaluate the condition against the current version before modifying; use strong ETag comparison. Unmet conditions typically lead to `412`, rather than arbitrarily switching to a custom conflict code. Details are in [RFC 9110 — If-Match](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
 
-Trong ví dụ, body `expectedVersion` là lựa chọn khác do ứng dụng định nghĩa và có thể dùng `409` theo hợp đồng. Không trộn hai cơ chế trong test mà không xác định cơ chế nào đang được kiểm tra.
+In the example, body `expectedVersion` is another application-defined option and may use `409` per contract. Do not mix the two mechanisms in tests without specifying which is under test.
 
-Kịch bản cạnh tranh cho PUT hoặc PATCH:
+Concurrency scenario for PUT or PATCH:
 
-1. Hai client được cấp quyền cùng đọc nội dung ở phiên bản V7.
-2. Client A đề nghị đổi số lượng thành 4; client B đề nghị đổi thành 8.
-3. Cho hai request đi tới điểm cạnh tranh bằng barrier hoặc latch trong test harness.
-4. Với chính sách “mỗi lần ghi đều tăng phiên bản, chỉ chấp nhận V7 một lần”, đúng một thay đổi được commit.
-5. Request còn lại nhận lỗi điều kiện/xung đột đúng hợp đồng; đọc transaction mới cho thấy một kết quả nhất quán.
-6. Không có reservation, giá hoặc outbox từ thay đổi thua cuộc bị ghi ra ngoài.
+1. Two authorized clients both read content at version V7.
+2. Client A proposes changing quantity to 4; client B proposes changing to 8.
+3. Advance both requests to the contention point using a barrier or latch in the test harness.
+4. Under the policy "every write increments version, accepting V7 only once," exactly one change commits.
+5. The remaining request receives a precondition/conflict error per contract; reading in a fresh transaction shows one consistent result.
+6. No reservations, prices, or outbox entries from the losing change are persisted.
 
-Không dùng `Thread.sleep()` rồi suy ra đã tạo được race. Cũng không ghi đè phiên bản khách gửi bằng phiên bản vừa đọc từ database trước khi so sánh: cách đó làm mất ý nghĩa kiểm tra stale update.
+Do not use `Thread.sleep()` and assume a race was created. Nor overwrite the client-sent version with a version freshly read from the database before comparing: that defeats stale-update verification.
 
-Với POST duyệt, một test tương tự phải kiểm tra quyết định được ghi cùng chuyển trạng thái và outbox trong ranh giới transaction phù hợp. Nếu có dịch vụ ngoài không cùng transaction, test cả cơ chế outbox, khử trùng và phục hồi được thiết kế cho dịch vụ đó; rollback database không tự thu hồi một lời gọi ngoài đã thành công.
+For approval POSTs, a similar test must verify the decision is recorded alongside state transition and outbox within the appropriate transaction boundary. If an external service sits outside that transaction, test the outbox, deduplication, and recovery mechanisms designed for that service; database rollback does not retract an external call that already succeeded.
 
-## 9. Method override: kiểm tra method trên đường truyền và method hiệu lực
+## 9. Method override: test wire method and effective method
 
-Một hệ thống có thể nhận POST từ form rồi chuyển thành DELETE hoặc PATCH. Gọi **method trên đường truyền** là giá trị client thực gửi; **method hiệu lực** là giá trị sau bước xử lý override mà ứng dụng dùng để dispatch.
+A system may accept POST from a form and convert it to DELETE or PATCH. Call the **wire method** the value the client actually sent; the **effective method** is the value after override processing that the application uses to dispatch.
 
-Nguy cơ xuất hiện khi gateway đánh giá một method, lớp bảo mật đánh giá method khác và router lại thực hiện thao tác thứ ba. Các dạng tín hiệu thường cần khảo sát gồm `_method`, `X-HTTP-Method-Override`, `X-HTTP-Method` và `X-Method-Override`. Việc khảo sát method hỗ trợ, vượt kiểm soát truy cập và override thuộc phạm vi [OWASP WSTG — HTTP Methods](https://wstg.owasp.org/latest/06-Configuration_and_Deployment_Management/05-HTTP_Methods/).
+Danger arises when the gateway evaluates one method, the security layer evaluates another, and the router executes a third operation. Signals typically worth inspecting include `_method`, `X-HTTP-Method-Override`, `X-HTTP-Method`, and `X-Method-Override`. Surveying supported methods, access-control bypasses, and overrides falls under [OWASP WSTG — HTTP Methods](https://wstg.owasp.org/latest/06-Configuration_and_Deployment_Management/05-HTTP_Methods/).
 
-Đừng giả định mọi tín hiệu trên đều hoạt động. Chúng chỉ có ý nghĩa nếu proxy, framework hoặc mã ứng dụng thực sự triển khai. Chẳng hạn, `HiddenHttpMethodFilter` của Spring đọc tham số form từ POST và có tập method đích được giới hạn; cần đối chiếu phiên bản và cấu hình đang dùng. Nó không chứng minh các header override đều được hỗ trợ. Xem [Spring — HiddenHttpMethodFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/HiddenHttpMethodFilter.html).
+Do not assume all signals above work. They only take effect if a proxy, framework, or application code actually implements them. For example, Spring's `HiddenHttpMethodFilter` reads a form parameter from POST with a constrained target method set; check the exact version and configuration in use. It does not prove header overrides are supported. See [Spring — HiddenHttpMethodFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/HiddenHttpMethodFilter.html).
 
-Ma trận kiểm thử override của ứng dụng cần bao gồm:
+The application's override test matrix should cover:
 
-| Yêu cầu | Điều phải xác minh |
+| Request | What must be verified |
 | --- | --- |
-| POST kèm `_method=DELETE` khi tính năng được bật | Đi vào đúng lệnh DELETE, vẫn kiểm tra chủ sở hữu, tenant, trạng thái và CSRF |
-| POST kèm một header override không được hỗ trợ | Header bị bỏ qua hoặc yêu cầu bị từ chối theo cấu hình; không âm thầm đổi nghĩa |
-| GET kèm tín hiệu override sang thao tác ghi | Không thực hiện lệnh ghi trong chính sách của ứng dụng ví dụ |
-| Header nói PATCH nhưng form nói DELETE | Có quy tắc xử lý mâu thuẫn rõ ràng; không để các lớp chọn khác nhau |
-| Tham số override xuất hiện nhiều lần | Không có chênh lệch cách chọn giá trị giữa lớp bảo mật và router |
-| Method ghi qua override nhưng thiếu CSRF | Bị chặn theo chính sách CSRF như đường ghi trực tiếp |
-| Actor chỉ đọc dùng override để xóa | Vẫn bị từ chối theo quyền đối tượng |
+| POST with `_method=DELETE` when enabled | Enters the proper DELETE command; still checks owner, tenant, state, and CSRF |
+| POST with an unsupported override header | Header is ignored or request rejected per config; does not silently alter meaning |
+| GET with override signal to a write operation | Executes no write command under the example app's policy |
+| Header says PATCH while form says DELETE | Clear conflict-handling rule; layers must not pick differently |
+| Override parameter appears multiple times | No discrepancy in value selection between security layer and router |
+| Write method via override missing CSRF | Blocked per CSRF policy just like direct write paths |
+| Read-only actor uses override to delete | Still denied under object permissions |
 
-Với hệ thống dùng override, chuẩn hóa tại một vị trí xác định và bảo đảm các quyết định an ninh phía sau dựa trên cùng method hiệu lực. Ở biên mạng, kiểm tra rằng policy dành cho method trên đường truyền không tạo một lối đi rộng hơn khi request được diễn giải lại bên trong.
+For systems using overrides, normalize in one defined place and ensure downstream security decisions rely on the same effective method. At the network edge, verify that policies for the wire method do not open a broader path when requests are reinterpreted internally.
 
-Gửi các ca qua gateway triển khai thực tế và qua origin trong môi trường kiểm thử được phép truy cập. So sánh correlation ID, route, method trên đường truyền, method hiệu lực và quyết định cuối. Không ghi token, cookie hoặc toàn bộ body nhạy cảm chỉ để phục vụ việc đối chiếu này.
+Send cases through the real deployed gateway and directly to the origin in an authorized test environment. Compare correlation ID, route, wire method, effective method, and final decision. Do not log tokens, cookies, or full sensitive bodies merely for this comparison.
 
-Method có phân biệt hoa/thường theo [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1). Nếu kiểm tra biến thể như `post`, hãy ghi rõ phản hồi ở từng lớp; đừng tự động coi đó là POST rồi kết luận hệ thống đã kiểm tra cùng một đường đi.
+Methods are case-sensitive per [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1). If testing variants like `post`, record the response at each layer explicitly; do not automatically assume it equals POST and conclude the system tested the same path.
 
-## 10. Khung kiểm thử tích hợp Java với Spring MVC
+## 10. Java integration test skeleton with Spring MVC
 
-### 10.1. Giới hạn mapping rõ ràng
+### 10.1. Explicit mapping restrictions
 
-Một mapping như sau có phạm vi quá rộng nếu ý định chỉ là nhận POST:
+A mapping like the following is overly broad if the intent is only to accept POST:
 
 ```java
 @RequestMapping("/orders/{id}/approve")
@@ -273,7 +273,7 @@ ApprovalReceipt approve(@PathVariable UUID id, @RequestBody ApprovalInput input)
 }
 ```
 
-Nên khai báo method cụ thể và vẫn giữ kiểm tra nghiệp vụ trong application service:
+Declare the specific method and still keep business checks inside the application service:
 
 ```java
 @PostMapping("/orders/{id}/approve")
@@ -282,13 +282,13 @@ ApprovalReceipt approve(@PathVariable UUID id, @RequestBody ApprovalInput input)
 }
 ```
 
-Spring mô tả `@RequestMapping` không giới hạn method là mapping cho mọi method, còn các annotation như `@PostMapping` giúp giới hạn rõ hơn. Hành vi mapping cần được xác minh cùng cấu hình lớp và filter thực tế, theo [Spring Framework — Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html).
+Spring documents `@RequestMapping` without method restrictions as matching all methods, whereas annotations like `@PostMapping` restrict explicitly. Mapping behavior must be verified alongside actual class configuration and filters, per [Spring Framework — Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html).
 
-Đổi annotation chưa đủ chứng minh bản sửa hoàn tất. Service phải xác định actor từ ngữ cảnh tin cậy, kiểm tra tenant, quyền theo đối tượng, tách biệt nhiệm vụ, trạng thái và phiên bản ngay trong luồng thực thi lệnh.
+Changing annotations is insufficient to prove a fix is complete. The service must identify the actor from a trusted context and check tenant, object permissions, separation of duties, state, and version directly in the command execution flow.
 
-### 10.2. Ca sai method và positive control
+### 10.2. Wrong-method cases and positive control
 
-Khung dưới dùng JUnit Jupiter, MockMvc, Spring Security Test và AssertJ. `CommittedFixtures`, `BusinessProbe`, `TestSessions`, `ApprovalFixture` và `BusinessView` là các thành phần test cần tự hiện thực cho mô hình dữ liệu của ứng dụng. Đây là ví dụ cấu trúc, không phải một lớp có thể chép vào mọi dự án để chạy ngay.
+The skeleton below uses JUnit Jupiter, MockMvc, Spring Security Test, and AssertJ. `CommittedFixtures`, `BusinessProbe`, `TestSessions`, `ApprovalFixture`, and `BusinessView` are test components to implement for the application's data model. This is a structural example, not a class copyable into every project to run immediately.
 
 ```java
 @SpringBootTest
@@ -349,93 +349,93 @@ class ApprovalMethodIT {
 }
 ```
 
-Các static import được dùng là `MockMvcRequestBuilders.request/post`, `MockMvcResultMatchers.status/header`, `SecurityMockMvcRequestPostProcessors.csrf` và `Assertions.assertThat` của AssertJ. Các kiểu còn lại thuộc Java, JUnit Jupiter và Spring Test tương ứng.
+Static imports used are `MockMvcRequestBuilders.request/post`, `MockMvcResultMatchers.status/header`, `SecurityMockMvcRequestPostProcessors.csrf`, and AssertJ's `Assertions.assertThat`. Remaining types belong to Java, JUnit Jupiter, and Spring Test respectively.
 
-Điều kiện để khung test có ý nghĩa:
+Conditions for the test skeleton to be meaningful:
 
-- Test profile dùng chuỗi filter và mapping của ứng dụng; không tắt bảo mật để dễ nhận `405`.
-- Fixture được commit trước request. Phiên đăng nhập thuộc actor cụ thể, có đúng quyền duyệt đối tượng và không phải người tạo đơn.
-- `BusinessProbe` đọc database bằng transaction mới và trả snapshot bất biến; không truy vấn thông qua chính endpoint đang được kiểm tra.
-- Snapshot bao phủ quyết định, trạng thái, giá, reservation, outbox và công việc nghiệp vụ liên quan; không bao gồm log truy cập được phép phát sinh.
-- Các service nghiệp vụ thật và persistence thật tham gia test. Nếu mock `approvalService`, việc không ghi database chỉ phản ánh mock không có tác động.
-- Mỗi lần gọi test tham số có dữ liệu riêng. Positive control dùng đơn khác để không làm ca âm thất bại chỉ vì đơn đã được duyệt.
+- Test profile uses the application's filter chain and mappings; do not disable security just to get `405` easily.
+- Fixtures are committed before the request. The login session belongs to a specific actor with exact object approval permission who is not the order creator.
+- `BusinessProbe` reads the database in a new transaction and returns an immutable snapshot; do not query through the very endpoint under test.
+- The snapshot covers decisions, status, price, reservations, outbox, and related business jobs; it excludes permissible access logs.
+- Real business services and real persistence participate in the test. Mocking `approvalService` means no database writes merely reflect that the mock has no effect.
+- Each parameterized test invocation has its own data. The positive control uses a different order so negative cases do not fail simply because the order is already approved.
 
-Mã minh họa giả định ứng dụng cho actor hợp lệ đi tới lớp mapping và dùng `200` khi POST duyệt thành công. Với API chọn hợp đồng khác, thay expectation theo hợp đồng đã phê duyệt, đồng thời giữ nguyên oracle nghiệp vụ. Không sửa assertion theo phản hồi hiện tại chỉ để test xanh.
+The illustrative code assumes the application lets a valid actor reach the mapping layer and uses `200` when an approval POST succeeds. For APIs choosing another contract, adjust expectations to the approved contract while preserving business oracles. Do not alter assertions to match current responses just to turn tests green.
 
-`Allow` được phân tích thành tập vì thứ tự liệt kê không phải mục tiêu. Thêm một test riêng đối chiếu đầy đủ tập method được công bố cho từng URL theo cấu hình ứng dụng, bao gồm OPTIONS nếu được hỗ trợ. Đừng dùng các assertion tối thiểu của ví dụ để thay cho kiểm thử hợp đồng hoàn chỉnh.
+`Allow` is parsed into a set because listing order is not the target. Add a separate test cross-checking the full published method set for each URL per application config, including OPTIONS if supported. Do not substitute the example's minimal assertions for complete contract testing.
 
-### 10.3. Ranh giới của MockMvc
+### 10.3. Boundaries of MockMvc
 
-MockMvc phù hợp để đi qua mapping và filter chain trong môi trường test, nhưng không tự kiểm tra cấu hình reverse proxy, parser của servlet container đang chạy, TLS, cache biên hoặc hành vi CORS của trình duyệt.
+MockMvc is suited to exercising mappings and the filter chain in a test environment, yet it does not automatically test reverse-proxy config, the running servlet container's parser, TLS, edge caches, or browser CORS behavior.
 
-Do đó, bổ sung kiểm thử qua máy chủ thật cho các vấn đề phụ thuộc đường truyền: HEAD không có body, method override, nhiều tham số trùng tên, khác biệt hoa/thường, header bị proxy đổi và hành vi ở cache. Với case CORS, dùng trình duyệt khi cần chứng minh preflight và việc gửi request thực tế theo chính sách browser.
+Therefore, supplement with tests through a real server for wire-dependent behaviors: bodyless HEAD, method overrides, duplicate parameter names, case differences, proxy-modified headers, and cache behavior. For CORS cases, use a browser when proving preflight and actual request dispatch under browser policies.
 
-Khi kiểm tra field trùng, tạo request giữ nguyên thứ tự và số lần xuất hiện. Một `Map<String, String>` làm mất giá trị trùng trước khi gửi sẽ không kiểm tra được tình huống dự kiến.
+When testing duplicate fields, construct requests preserving order and occurrence count. A `Map<String, String>` dropping duplicate values before sending will fail to test the intended scenario.
 
-## 11. Cache, yêu cầu tự động và xử lý bất đồng bộ
+## 11. Caches, automated requests, and asynchronous processing
 
-Một URL đọc có thể được gọi bởi trang xem trước liên kết, công cụ giám sát hoặc quá trình tải dữ liệu trước. Nếu URL đó thực hiện duyệt hoặc giữ kho, tác động sẽ phụ thuộc việc ai đã vô tình đọc liên kết. Tạo một chuỗi thử cụ thể: GET, HEAD, GET lại; sau mỗi bước, xác nhận không có lệnh nghiệp vụ mới.
+A read URL can be called by link-preview pages, monitoring tools, or prefetching processes. If that URL performs approval or stock reservation, effects depend on who accidentally read the link. Create a concrete test sequence: GET, HEAD, GET again; after each step, confirm no new business commands exist.
 
-Đối với dữ liệu cần phân quyền, kiểm tra cache theo thứ tự actor: Minh đọc đơn, rồi Chi hoặc Đức yêu cầu cùng URL. Kết quả phải phù hợp quyền và bản chiếu của từng người. Cache key chỉ có ID đơn có thể trả dữ liệu mà bỏ qua tenant hoặc quyền xem từng field.
+For data requiring authorization, test caches across actors in sequence: Minh reads the order, then Chi or Duc requests the same URL. Results must match each person's permissions and projection. A cache key containing only the order ID can return data while bypassing tenant or field-level view permissions.
 
-Chính sách lưu và dùng lại phản hồi còn phụ thuộc method, trạng thái và header cache; không dùng nhận định “mọi POST đều không thể được cache” để bỏ qua kiểm tra triển khai. Các quy tắc cache được trình bày trong [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html).
+Response storage and reuse policies also depend on method, status, and cache headers; do not use the claim "every POST is uncacheable" to skip testing deployment behavior. Caching rules are presented in [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html).
 
-Nếu có conditional GET, thêm ca actor đã mất quyền mang lại ETag từng được nhận. Trong ứng dụng ví dụ, yêu cầu phải qua quyết định cấp quyền hiện hành; ETag cũ không phải bằng chứng sở hữu đối tượng. Kiểm tra cả đường tới origin và đường cache có thể trả lời mà không đi tới origin.
+If conditional GET exists, add a case where an actor who lost permissions presents an ETag received earlier. In the example app, the request must go through current authorization decisions; a stale ETag is not proof of object ownership. Test both the path to origin and paths where a cache may respond without reaching origin.
 
-Với queue/outbox, một test có thể thất bại muộn. Ví dụ, POST sai quyền trả `403` nhưng interceptor đã enqueue `ReserveStock`. Hãy dùng consumer kiểm soát được trong test để xử lý hết tập thông điệp liên quan, rồi xác nhận không có giữ kho ngoài ý muốn. Đặt thời hạn chờ rõ ràng theo cơ chế test; một lần đọc ngay sau response không chứng minh không có tác động bất đồng bộ.
+With queues/outboxes, a test can fail late. For instance, an unauthorized POST returns `403`, yet an interceptor already enqueued `ReserveStock`. Use a controllable consumer in tests to drain all relevant messages, then confirm no unintended stock holds exist. Set clear wait bounds per test mechanisms; a single read right after the response does not prove no asynchronous effects exist.
 
-Nếu thay dịch vụ thanh toán hoặc kho bằng fake, fake phải ghi nhận lệnh và hỗ trợ kiểm tra trùng. `verifyNoInteractions()` trên một mock tại controller không bao phủ một worker khác đang xử lý outbox.
+If replacing payment or inventory services with fakes, fakes must record commands and support duplicate detection. `verifyNoInteractions()` on a controller-level mock does not cover another worker processing the outbox.
 
-## 12. Đọc kết quả và tránh kết luận sai
+## 12. Reading results and avoiding false conclusions
 
-| Quan sát | Kết luận chưa đủ | Bằng chứng cần thêm |
+| Observation | Insufficient conclusion | Additional evidence needed |
 | --- | --- | --- |
-| PUT tới `/approve` trả `403` | “Mapping POST đã đúng” | Gửi lại với auth và CSRF hợp lệ; xác định lớp từ chối |
-| GET trả `200` và đúng JSON | “GET an toàn” | Snapshot nghiệp vụ và outbox không đổi |
-| HEAD không trả body | “HEAD không lộ dữ liệu” | Header, mã lỗi và quyền đối tượng vẫn đúng chính sách |
-| OPTIONS có POST trong danh sách | “Người gọi được duyệt” | Lệnh POST thật với actor và đối tượng cụ thể |
-| Hai DELETE đều được chấp nhận | “DELETE idempotent” | Reservation chỉ giải phóng một lần |
-| PATCH báo lỗi | “Không có gì được ghi” | Ghi chú và tác động liên quan đều giữ nguyên sau commit |
-| Test dùng mock service xanh | “Database được bảo vệ” | Luồng tích hợp với service và persistence thật |
-| Gateway chặn GET nhưng origin chưa thử | “Không thể đổi method” | Cấu hình đường đi thực tế và chuẩn hóa method ở các lớp |
-| Gửi đồng thời nhưng chỉ thấy một response lỗi | “Race đã được xử lý” | Snapshot sau commit, số quyết định, outbox và tác động ngoài |
+| PUT to `/approve` returns `403` | "POST mapping is correct" | Resend with valid auth and CSRF; identify rejecting layer |
+| GET returns `200` and right JSON | "GET is safe" | Business snapshot and outbox unchanged |
+| HEAD returns no body | "HEAD leaks no data" | Headers, error codes, and object permissions still obey policy |
+| OPTIONS includes POST in list | "Caller may approve" | Real POST command with specific actor and object |
+| Two DELETEs both accepted | "DELETE is idempotent" | Reservation released only once |
+| PATCH returns error | "Nothing was written" | Notes and related effects all remain unchanged after commit |
+| Test using mock service passes | "Database is protected" | Integration flow with real services and persistence |
+| Gateway blocks GET yet origin untested | "Cannot switch methods" | Real path configuration and method normalization across layers |
+| Concurrent send shows only one error response | "Race is handled" | Post-commit snapshot, decision count, outbox, and external effects |
 
-Báo cáo một lỗi nên nêu rõ:
+A bug report should state clearly:
 
 ```text
 Test: M02-HEAD-APPROVE
-Contract: /approve chỉ thực hiện quyết định qua POST hợp lệ
-Actor: reviewer thuộc tenant A, khác người tạo
-Fixture: đơn mới ở PENDING_APPROVAL, version đúng
-Request: method trên đường truyền = HEAD, override = không
-Observed response: 405, Allow có POST
-Observed committed effect: thêm 1 ApprovalGranted trong outbox
-Conclusion: FAIL — phản hồi từ chối nhưng đã tạo tác động nghiệp vụ
-Layer exercised: server tích hợp; chưa qua gateway
+Contract: /approve only executes decision via valid POST
+Actor: reviewer in tenant A, distinct from creator
+Fixture: fresh order in PENDING_APPROVAL, matching version
+Request: wire method = HEAD, override = none
+Observed response: 405, Allow contains POST
+Observed committed effect: 1 extra ApprovalGranted in outbox
+Conclusion: FAIL — response rejected yet business effect created
+Layer exercised: server integration; bypassed gateway
 ```
 
-Ở đây, lỗi nằm ở tác động đã ghi dù mã trạng thái có vẻ đúng. Báo cáo giúp người sửa truy tìm đoạn tạo sự kiện trước khi quyết định chấp nhận request hoàn tất.
+Here, the bug lies in the committed effect despite an apparently correct status code. The report helps the fixer trace the code emitting the event before request-acceptance checks finish.
 
-Khi đưa vào CI, giữ một tập ca hợp đồng cho endpoint rủi ro cao và một tập ca chạy qua hạ tầng triển khai. Thêm route hoặc đổi filter phải kéo theo cập nhật có chủ đích về method được nhận, quyền cần thiết và oracle dữ liệu. Danh sách annotation hoặc tài liệu OpenAPI là đầu vào đối chiếu, không thay thế việc gửi request thật.
+When integrating into CI, keep one contract suite for high-risk endpoints and one suite running through deployment infrastructure. Adding routes or changing filters must entail intentional updates to accepted methods, required permissions, and data oracles. Annotation lists or OpenAPI docs are reference inputs, not substitutes for sending real requests.
 
-## 13. Bài tập thực hành
+## 13. Practical exercise
 
-Một ứng dụng có bốn vấn đề:
+An application has four issues:
 
 ```text
-A. GET /orders/{id}?submit=true gọi submitService.
-B. /orders/{id}/approve dùng @RequestMapping không giới hạn method.
-C. DELETE /orders/{id} tăng availableStock trước khi đánh dấu reservation released.
-D. PATCH cập nhật từng field rồi mới kiểm tra có field bị cấm.
+A. GET /orders/{id}?submit=true calls submitService.
+B. /orders/{id}/approve uses @RequestMapping without method restrictions.
+C. DELETE /orders/{id} increments availableStock before marking reservation released.
+D. PATCH updates each field before checking whether forbidden fields exist.
 ```
 
-Hãy thiết kế bốn nhóm test với fixture riêng:
+Design four test groups with separate fixtures:
 
-1. Với A, thử GET, HEAD và đọc lại sau cache miss. Xác định cách chứng minh không sinh quyết định gửi duyệt hoặc công việc nền.
-2. Với B, tạo positive control POST, sau đó thay từng method. Tách test mapping khỏi test thiếu quyền, tự duyệt và khác tenant.
-3. Với C, thử tuần tự rồi đồng thời trên cùng reservation. Oracle phải đo lượng đã giải phóng và tồn kho sau commit.
-4. Với D, đặt field hợp lệ trước field bị cấm. Xác nhận toàn bộ patch không để lại thay đổi hoặc sự kiện nào.
+1. For A, test GET, HEAD, and re-reading after a cache miss. Define how to prove no submission decision or background job was created.
+2. For B, create a POST positive control, then vary each method. Separate mapping tests from missing-permission, self-approval, and cross-tenant tests.
+3. For C, test sequentially then concurrently on the same reservation. The oracle must measure released amounts and inventory after commit.
+4. For D, place a valid field before a forbidden field. Confirm the entire patch leaves behind no changes or events.
 
-Với mỗi nhóm, ghi rõ dữ liệu trước, request, phản hồi mong đợi, trạng thái sau và cách quan sát tác động bất đồng bộ. Không dùng một yêu cầu thiếu xác thực để chứng minh mọi quy tắc bên trong đều an toàn.
+For each group, specify pre-state data, request, expected response, post-state, and how to observe asynchronous effects. Do not use an unauthenticated request to prove all internal rules are secure.
 
-Một bộ kiểm thử method có giá trị khi nó chứng minh được mối liên hệ giữa đường đi HTTP và invariant nghiệp vụ: thao tác đọc giữ đúng ý nghĩa đọc, lệnh ghi chỉ chạy khi đủ điều kiện, còn việc gửi lại hoặc cạnh tranh không tạo thêm quyền hay tác động ngoài hợp đồng.
+A method test suite is valuable when it proves the link between HTTP paths and business invariants: read operations preserve read semantics, write commands execute only when conditions are met, and retries or contention grant no extra permissions or out-of-contract effects.

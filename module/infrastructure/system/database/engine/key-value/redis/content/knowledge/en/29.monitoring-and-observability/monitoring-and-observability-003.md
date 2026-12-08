@@ -1,33 +1,33 @@
-# Nhật ký máy chủ, sự kiện khởi động và lỗi cấu hình trong Redis
+# Server Logs, Startup Events, and Configuration Errors in Redis
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Goals and Real-World Scenario
 
-Một dịch vụ Java dùng Redis làm cache và lưu trạng thái ngắn hạn. Sau khi triển khai cấu hình Redis mới, dashboard báo `Connection refused`, API timeout và pod liên tục restart. Người vận hành chạy `redis-cli PING` nhưng không kết nối được. Liệu Redis bị thiếu RAM, lỗi cổng mạng, sai cấu hình ACL, đọc hỏng AOF hay ứng dụng đang gọi nhầm endpoint?
+A Java service uses Redis as a cache and short-lived state store. After deploying a new Redis configuration, dashboards report `Connection refused`, API requests time out, and pods restart repeatedly. Operators run `redis-cli PING` and cannot connect. Did Redis run out of RAM, hit a network port issue, have an invalid ACL config, fail reading a corrupted AOF, or is the application calling the wrong endpoint?
 
-Khi Redis **chưa khởi động thành công**, nhiều lệnh thông thường như `INFO`, `CONFIG GET`, `SLOWLOG GET` đều **không dùng được**. Lúc này, **nhật ký của tiến trình Redis** và nhật ký của process manager/container mới là nguồn chẩn đoán chính.
+When Redis **has not yet started up successfully**, many routine commands such as `INFO`, `CONFIG GET`, and `SLOWLOG GET` are **unavailable**. At that stage, the **Redis process logs** and the process manager/container logs are your primary diagnostic source.
 
-Bài thuộc chương **Quan sát vận hành** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Phạm vi module bao gồm Redis String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster, Java client và chẩn đoán hiệu năng. Chủ đề này tập trung vào **server log, sự kiện khởi động, lỗi cấu hình** và cách kết hợp chúng với các tín hiệu vận hành khác.
+This lesson belongs to the **Monitoring and Observability** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. The module covers Redis String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster, Java clients, and performance diagnostics. This topic focuses on **server logs, startup events, configuration errors**, and how to correlate them with other operational signals.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **Redis server log**, **Redis command stream**, **SLOWLOG**, **ACL LOG** và nhật ký từ Java application.
-2. Xác định Redis gửi log vào **stdout/stderr, file, syslog, systemd journal hoặc hệ thống log của container**.
-3. Giải thích `loglevel`, `logfile`, `daemonize` và `supervised`, tránh cấu hình khiến log mất dấu.
-4. Đọc được chuỗi sự kiện điển hình từ **start process → parse config → bind ports → load RDB/AOF → ready**.
-5. Phân biệt lỗi **trước khi mở cổng** với lỗi **khi đang phục vụ**.
-6. Chẩn đoán lỗi file cấu hình, quyền thư mục, cổng bị chiếm, bind/TLS, ACL, RDB/AOF, memory/fork và network.
-7. Tương quan log Redis với `INFO server`, `INFO persistence`, `INFO replication`, `CONFIG GET` và health check.
-8. Thu thập bằng chứng đúng thời điểm trên **systemd, Docker và Kubernetes**, gồm log của container vừa crash.
-9. Thiết kế cấu trúc sự kiện, cảnh báo, retention và giới hạn quyền để log hữu ích nhưng không lộ thông tin nhạy cảm.
-10. Viết probe Java/Jedis và runbook phân loại lỗi, xử lý retry an toàn sau restart/failover.
+1. Distinguish **Redis server logs**, **Redis command streams**, **SLOWLOG**, **ACL LOG**, and Java application logs.
+2. Identify whether Redis sends logs to **stdout/stderr, files, syslog, systemd journal, or container logging systems**.
+3. Explain `loglevel`, `logfile`, `daemonize`, and `supervised` to avoid configurations that lose logs.
+4. Read the typical startup sequence from **process start -> config parsing -> port binding -> RDB/AOF loading -> ready**.
+5. Distinguish **pre-listen errors** from **runtime serving errors**.
+6. Diagnose configuration file errors, directory permissions, port conflicts, bind/TLS issues, ACL errors, RDB/AOF issues, memory/fork failures, and network issues.
+7. Correlate Redis logs with `INFO server`, `INFO persistence`, `INFO replication`, `CONFIG GET`, and health checks.
+8. Collect timely evidence on **systemd, Docker, and Kubernetes**, including logs from recently crashed containers.
+9. Design event structure, alerts, retention, and access controls so logs remain useful without exposing sensitive data.
+10. Write a Java/Jedis probe and an error-classification runbook handling safe retries after restarts or failovers.
 
-> **Quy tắc an toàn:** các lệnh xem log/`INFO` dùng để quan sát. Không tự sửa cấu hình production, xóa AOF/RDB, đổi ACL, hạ mức bảo mật, mở cổng mạng hoặc kích hoạt failover chỉ để làm mất thông báo lỗi. Mọi ví dụ khởi động Redis, chỉnh file cấu hình và tạo lỗi chỉ thực hiện trên **lab cô lập**.
+> **Safety rule:** log-viewing and `INFO` commands are for observation. Never modify production configs, delete AOF/RDB files, alter ACLs, lower security levels, open network ports, or trigger failovers just to clear error messages. All examples that start Redis, edit config files, or inject errors must be executed only in an **isolated lab**.
 
-## 2. Redis server log là gì và không phải là gì?
+## 2. What Redis Server Logs Are—and Are Not
 
-**Server log** là thông điệp do tiến trình Redis phát ra trong quá trình khởi tạo và vận hành: bắt đầu lắng nghe socket, tải dữ liệu, đồng bộ replica, lưu RDB, rewrite AOF, chấp nhận client, lỗi cấu hình và các cảnh báo quan trọng.
+**Server logs** are messages emitted by the Redis process during startup and runtime: opening listening sockets, loading data, synchronizing replicas, saving RDBs, rewriting AOFs, accepting clients, configuration errors, and critical warnings.
 
-Sơ đồ quan sát:
+Observation diagram:
 
 ```text
                   Java application
@@ -50,54 +50,54 @@ Sơ đồ quan sát:
            + deployment + event
 ```
 
-Các nguồn quan sát khác nhau trả lời các câu hỏi khác nhau:
+Different observation sources answer different questions:
 
-| Nguồn | Trả lời câu hỏi | Giới hạn |
+| Source | Question Answered | Limitation |
 | --- | --- | --- |
-| **Redis server log** | Redis đã khởi động, tải dữ liệu, ghi bền, lỗi socket/replication thế nào? | Không ghi đầy đủ từng lệnh ứng dụng theo mặc định |
-| `INFO server` | Redis hiện đang chạy với phiên bản, mode, uptime, process ID nào? | Không gọi được khi process chưa sẵn sàng |
-| `INFO persistence` | RDB/AOF có đang chạy/lỗi, thời điểm lưu gần nhất? | Không giải thích được mọi nguyên nhân OS/file |
-| `INFO replication` | Primary/replica và liên kết có khỏe không? | Không thay thế log timeline |
-| `INFO clients`/`stats` | Client, traffic, errors, commands, cache behavior? | Nhiều giá trị là counter/tổng hợp |
-| `SLOWLOG GET` | Những lệnh tốn thời gian thực thi trong Redis | Không đo network RTT, queueing hoặc toàn bộ startup |
-| `ACL LOG` | Sự kiện vi phạm ACL/auth được Redis ghi nhận | Không phải nhật ký mọi lần đăng nhập thành công |
-| `MONITOR` | Quan sát luồng lệnh gần thời gian thực | Có overhead và có thể lộ thông tin; không phải server log |
-| **Application log/tracing** | Request nào gặp timeout, retry, Redis error? | Không tự cho biết root cause trong Redis |
+| **Redis server log** | How did Redis start, load data, persist, or hit socket/replication errors? | Does not log every individual application command by default |
+| `INFO server` | What version, mode, uptime, and process ID is Redis currently running? | Unavailable if the process is not ready/reachable |
+| `INFO persistence` | Are RDB/AOF running/failing, and when was the last save? | Does not explain all OS/filesystem causes |
+| `INFO replication` | Are primary/replica and links healthy? | Does not replace a chronological log timeline |
+| `INFO clients`/`stats` | Client counts, traffic, errors, commands, cache behavior? | Many values are cumulative counters/aggregates |
+| `SLOWLOG GET` | Commands taking long execution time inside Redis | Does not measure network RTT, queuing, or full startup |
+| `ACL LOG` | ACL/auth violation events recorded by Redis | Not a log of every successful login |
+| `MONITOR` | Near-real-time observation of the command stream | Adds overhead and can expose data; not a server log |
+| **Application log/tracing** | Which requests hit timeouts, retries, or Redis errors? | Does not directly reveal internal Redis root causes |
 
-### 2.1. Đừng nhầm Redis server log với AOF
+### 2.1. Do Not Confuse Redis Server Logs with the AOF
 
-Redis **AOF (Append Only File)** cũng được gọi là log trong tài liệu persistence, nhưng nó là **nhật ký thao tác ghi để phục hồi dữ liệu**, không phải dòng thông báo vận hành như `Ready to accept connections`.
+The Redis **AOF (Append Only File)** is also referred to as a log in persistence documentation, but it is a **write-operation log for data recovery**, not operational log messages like `Ready to accept connections`.
 
 ```text
 logfile /var/log/redis/redis-server.log
-    -> thông báo vận hành, cảnh báo, startup, lỗi
+    -> operational messages, warnings, startup, errors
 
 appendonly yes
-    -> dữ liệu ghi bền, được Redis replay sau restart
+    -> persisted write data replayed by Redis after restart
 ```
 
-Không dùng `tail` trên AOF để suy toàn bộ diễn biến server startup, và không dùng file log vận hành để phục hồi dataset.
+Do not `tail` the AOF to infer server startup events, and do not use the operational log file to recover a dataset.
 
-### 2.2. Không phải mọi Redis command đều xuất hiện trong log
+### 2.2. Not Every Redis Command Appears in the Log
 
-Thông thường Redis không in từng `GET`, `SET` và từng response vào server log. Nếu application báo `WRONGTYPE` hoặc `NOPERM`, có thể chỉ thấy trong log client hoặc bộ đếm/ACL log, không có một dòng lỗi server tương ứng.
+Normally, Redis does not print every `GET`, `SET`, and response to the server log. If the application reports `WRONGTYPE` or `NOPERM`, it may appear only in client logs or counters/`ACL LOG`, with no corresponding server log line.
 
-Do đó, **không thấy lỗi trong server log không chứng minh request thành công**. Phải phối hợp source ở client, metrics và Redis.
+Therefore, **seeing no errors in the server log does not prove requests succeeded**. You must combine client sources, metrics, and Redis diagnostics.
 
-### 2.3. Quan sát trước khi sửa
+### 2.3. Observe Before Fixing
 
-Khi process Redis liên tục crash:
-1. Lấy **startup log của lần lỗi gần nhất**.
-2. Lấy status/exit reason từ process manager.
-3. Ghi phiên bản Redis, đường config, thời điểm deploy và endpoint.
-4. Phân loại lỗi parser, bind, persistence, ACL/TLS hay OS.
-5. Chỉ sau đó mới quyết định thay cấu hình/rollback.
+When a Redis process crashes repeatedly:
+1. Capture the **startup log from the most recent failure**.
+2. Collect the status/exit reason from the process manager.
+3. Record the Redis version, config path, deploy timestamp, and endpoint.
+4. Classify whether the failure is parser, bind, persistence, ACL/TLS, or OS-related.
+5. Only then decide on configuration changes or a rollback.
 
-Restart liên tục hoặc xóa file dữ liệu có thể làm mất ngữ cảnh và tăng thiệt hại.
+Repeated restarts or deleting data files can destroy context and worsen data loss.
 
-## 3. Redis ghi log đi đâu? File, stdout, syslog và journal
+## 3. Where Does Redis Write Logs? File, stdout, syslog, and journal
 
-Redis có một số tham số logging cơ bản trong `redis.conf`:
+Redis uses basic logging parameters in `redis.conf`:
 
 ```conf
 loglevel notice
@@ -107,26 +107,26 @@ logfile ""
 # syslog-facility local0
 ```
 
-Đây là **ví dụ cấu hình**, không khẳng định mọi package và dịch vụ Redis dùng cùng giá trị; kiểm tra binary/package/deployment thực tế.
+These are **example settings**, not a guarantee that every Redis package or managed service uses identical defaults; verify your actual binary, package, and deployment.
 
 ### 3.1. logfile ""
 
-`logfile ""` hướng Redis ghi thông báo log tới **standard output**. Khi Redis được chạy foreground trong container với `daemonize no`, đây thường là lựa chọn phù hợp để Docker/Kubernetes thu stdout/stderr.
+`logfile ""` instructs Redis to write log messages to **standard output**. When Redis runs in the foreground inside a container with `daemonize no`, this is usually the right choice so Docker/Kubernetes captures stdout/stderr.
 
-### 3.2. logfile là đường dẫn file
+### 3.2. logfile as a File Path
 
 ```conf
 logfile "/var/log/redis/redis-server.log"
 ```
 
-Redis sẽ cần quyền ghi vào thư mục/file tương ứng. Những lỗi thường gặp:
-- Service account không có quyền.
-- Thư mục chưa tồn tại.
-- Filesystem read-only hoặc volume đã đầy.
-- Log rotation sai làm file log tiếp tục phình to.
-- Cấu hình log path khác với nơi kỹ sư đang xem.
+Redis needs write permissions on the target directory and file. Common failures include:
+- The service account lacks permissions.
+- The directory does not exist.
+- The filesystem is read-only or the volume is full.
+- Misconfigured log rotation leaves the log file growing unchecked.
+- The configured log path differs from the path engineers are checking.
 
-Khi startup thất bại **ngay ở bước mở file log**, có thể phải đọc stderr/journal của process manager thay vì đợi nội dung trong chính file đó.
+When startup fails **at the step of opening the log file itself**, check stderr or the process manager's journal rather than waiting for output inside that log file.
 
 ### 3.3. daemonize no/yes
 
@@ -134,13 +134,13 @@ Khi startup thất bại **ngay ở bước mở file log**, có thể phải đ
 daemonize no
 ```
 
-Khi foreground, process manager giữ Redis process chính và có thể thu stdout/stderr. Với `daemonize yes`, Redis chạy nền theo cơ chế daemon ở môi trường phù hợp. Nếu đồng thời `logfile ""`, stdout của daemon có thể bị đưa tới `/dev/null`, khiến nhiều thông điệp **không xuất hiện nơi bạn mong đợi**.
+In foreground mode, the process manager owns the main Redis process and captures stdout/stderr. With `daemonize yes`, Redis background-daemonizes in suitable environments. If combined with `logfile ""`, daemon stdout may be redirected to `/dev/null`, causing messages **not to appear where you expect**.
 
-Trong Docker/Kubernetes, **không tự bật `daemonize yes`** vì container thường cần PID chính chạy foreground. Trong systemd, cần cấu hình phù hợp với unit và `supervised` thay vì sao chép một file config từ mô hình init cũ.
+In Docker/Kubernetes, **do not enable `daemonize yes`** because containers generally require the main PID to stay in the foreground. Under systemd, match the unit configuration and `supervised` setting rather than copying an old init-style config file verbatim.
 
 ### 3.4. syslog-enabled
 
-Trong những môi trường Linux sử dụng syslog:
+On Linux systems using syslog:
 
 ```conf
 syslog-enabled yes
@@ -148,111 +148,111 @@ syslog-ident redis
 syslog-facility local0
 ```
 
-Các tùy chọn phải phù hợp hệ điều hành, cấu hình journald/rsyslog và log routing thực tế. Không bật syslog rồi mặc định toàn bộ log sẽ có mặt ở một file cố định như `/var/log/syslog` trên mọi distro.
+Options must match the OS, journald/rsyslog configuration, and actual log routing. Do not turn on syslog and assume all logs land in a fixed path like `/var/log/syslog` on every Linux distribution.
 
-### 3.5. Không phải Redis nào cũng cho phép đổi log path tại runtime
+### 3.5. Not Every Redis Deployment Allows Changing Log Paths at Runtime
 
-`CONFIG GET` giúp quan sát những tham số hiện hành khi Redis còn sống; một số tham số có thể chỉnh bằng `CONFIG SET`, một số chịu ràng buộc hoặc không được dịch vụ managed cho phép.
+`CONFIG GET` inspects active parameters while Redis is running; some parameters can be modified via `CONFIG SET`, while others are restricted or disallowed on managed services.
 
-Không giả định `CONFIG REWRITE` tự ghi vào ConfigMap của Kubernetes hoặc sửa service unit. Đường cấu hình nguồn và cách khởi động vẫn là nguồn cần kiểm soát.
+Do not assume `CONFIG REWRITE` updates a Kubernetes ConfigMap or edits a service unit. The source configuration pipeline and startup command remain the authoritative source to manage.
 
-## 4. loglevel: chọn đủ thông tin, không tạo bão log
+## 4. loglevel: Capturing Enough Detail Without Creating a Log Storm
 
-Các mức log phổ biến của Redis:
+Common Redis log levels:
 
-| Mức | Mô tả | Khi nào thích hợp |
+| Level | Description | When Appropriate |
 | --- | --- | --- |
-| `debug` | Thông tin chi tiết phục vụ chẩn đoán/development | Lab, phiên điều tra có thời hạn |
-| `verbose` | Nhiều chi tiết hơn mức notice | Điều tra được phê duyệt |
-| `notice` | Thông tin vận hành quan trọng vừa phải | Thường phù hợp làm baseline production |
-| `warning` | Chỉ những cảnh báo nghiêm trọng | Khi cần giảm lượng log, phải đảm bảo signal khác |
-| `nothing` | Một số bản Redis mới hỗ trợ tắt hầu hết log | Không nên dùng mặc định; kiểm tra version trước |
+| `debug` | Detailed diagnostic/development information | Lab, time-boxed investigation |
+| `verbose` | More detail than notice | Approved troubleshooting |
+| `notice` | Moderate operational messages | Usually suitable as production baseline |
+| `warning` | Only critical/important warnings | When reducing log volume while ensuring other signals exist |
+| `nothing` | Supported in some newer Redis versions to suppress most logging | Do not use by default; verify version first |
 
-Lưu ý thứ tự/mức cụ thể có thể thay đổi theo phiên bản. Với Redis OSS thường gặp, `notice` là cấu hình hợp lý cho vận hành; không chuyển `debug` trên toàn cụm lúc peak traffic chỉ để bắt một lỗi.
+Exact ordering and supported levels can vary by version. For typical Redis OSS deployments, `notice` is a sensible operational baseline; do not switch the entire cluster to `debug` during peak traffic just to catch one bug.
 
-### 4.1. Log level thấp không phải không còn sự cố
+### 4.1. A Quiet Log Level Does Not Mean No Incidents Occurred
 
-Nếu `loglevel warning`, một số thông điệp khởi động hoặc chuyển trạng thái bình thường có thể không hiện; điều đó không chứng minh Redis không restart hoặc không có failover.
+Under `loglevel warning`, normal startup or state-transition messages may be omitted; that does not prove Redis never restarted or failed over.
 
-Phải kết hợp:
+Always correlate:
 - Process uptime.
-- Container restart count.
+- Container restart counts.
 - `INFO server`.
 - Redis metrics.
 - Sentinel/Cluster logs.
-- Application error timeline.
+- Application error timelines.
 
-### 4.2. Tăng log level có chi phí
+### 4.2. Increasing Log Verbosity Has a Cost
 
-`debug`/`verbose` tăng số message, CPU/IO, dung lượng lưu trữ và khả năng lộ tên host, địa chỉ mạng hoặc nội dung context. Một số thay đổi không cần thiết có thể khiến log volume lấp đầy ổ đĩa chứa RDB/AOF, tạo sự cố mới.
+`debug` and `verbose` increase message volume, CPU/I/O, storage usage, and the risk of exposing hostnames, network addresses, or contextual data. Unnecessary verbosity can fill a volume shared with RDB/AOF files, triggering a secondary outage.
 
-Quy trình production:
-1. Chọn một instance cụ thể, thời lượng cố định.
-2. Xác nhận điểm thu thập log và đủ disk/quota.
-3. Chỉ tăng mức khi cần, được phê duyệt.
-4. Khôi phục baseline sau điều tra.
-5. Không coi server log là một kênh packet capture đầy đủ.
+Production procedure:
+1. Target a specific instance with a fixed time window.
+2. Confirm the log sink and verify sufficient disk/quota.
+3. Raise the level only when needed and approved.
+4. Restore the baseline after investigation.
+5. Never treat server logs as a full packet capture channel.
 
-## 5. Nhật ký Redis thường có những phần nào?
+## 5. Anatomy of a Redis Log Line
 
-Định dạng truyền thống của Redis server log có thể hiển thị:
+The traditional Redis server log format looks like:
 
 ```text
 1234:M 29 Nov 2026 09:00:01.234 * Ready to accept connections
 ```
 
-Một số yếu tố:
+Key elements:
 
-| Thành phần | Ý nghĩa | Lưu ý |
+| Component | Meaning | Note |
 | --- | --- | --- |
-| `1234` | PID process ghi log | Có thể thay đổi khi restart/fork |
-| `M` | Vai trò Redis process (`M` master/primary, `S` replica, `C` child...) | Ký hiệu thay đổi theo nơi phát message |
-| Timestamp | Thời gian message được phát | Timezone/định dạng phụ thuộc môi trường |
-| `*` / `#` / `.` / `-` | Ký hiệu độ ưu tiên/log level truyền thống | Không dựa vào một ký hiệu để định nghĩa mọi severity phiên bản |
-| Nội dung | Sự kiện server đang mô tả | Cần đọc toàn dòng và ngữ cảnh trước/sau |
+| `1234` | PID of the process writing the log | Changes on restart or fork |
+| `M` | Redis process role (`M` master/primary, `S` replica, `C` child...) | Symbol varies by log emitter |
+| Timestamp | Time the message was emitted | Timezone/format depends on environment |
+| `*` / `#` / `.` / `-` | Traditional log-level/priority symbol | Do not rely on one symbol to classify severity across all versions |
+| Message | Server event description | Read the full line and surrounding context |
 
-Đây chỉ là ví dụ **dựng để minh họa**, không phải log thực từ máy cụ thể. Container platform có thể thêm timestamp, pod name hoặc JSON envelope.
+This line is **constructed for illustration**, not captured from a specific machine. Container platforms may prepend timestamps, pod names, or a JSON envelope.
 
-### 5.1. Role letter chưa phải bằng chứng primary của toàn hệ thống
+### 5.1. The Role Letter Does Not Prove Cluster-Wide Primary Status
 
-Một dòng có `M` phản ánh vai trò process tại **thời điểm log**; sau Sentinel failover hoặc Cluster promotion, node có thể đổi vai trò. Không dùng một message startup cũ để kết luận endpoint hiện là primary.
+A line containing `M` reflects the process role at **the moment the line was logged**; after Sentinel failover or Cluster promotion, a node's role can change. Never use an old startup message to conclude an endpoint is currently primary.
 
-### 5.2. PID không nhất thiết ổn định
+### 5.2. PIDs Are Not Guaranteed to Be Distinct Across Restarts
 
-Redis process được restart có thể nhận PID khác, nhưng container có thể luôn thấy Redis PID 1. Vì vậy, một PID giống nhau qua lần tái tạo pod **không chứng minh không restart**. Dùng cả container ID/restart count, `run_id` và uptime.
+Restarting a Redis process usually assigns a new PID on a VM, whereas inside a container Redis often runs as PID 1 every time. Thus, seeing the same PID across pod recreations **does not prove no restart occurred**. Check container ID/restart count, `run_id`, and uptime.
 
-### 5.3. Phân biệt thời gian event với thời gian thu thập
+### 5.3. Distinguish Event Time from Collection Time
 
-Collector có thể nhận log muộn vì network/queue. Khi dựng timeline sự cố, ghi:
-- Timestamp Redis phát log.
-- Timestamp collector nhận.
-- Timezone và đồng bộ đồng hồ giữa host.
+Collectors may receive logs late due to network or queue delays. When building an incident timeline, record:
+- Timestamp emitted by Redis.
+- Timestamp ingested by the collector.
+- Timezone and host clock synchronization.
 - Container/pod/node identity.
 - Deployment/config revision.
 
-Không so hai hệ thống chưa đồng bộ giờ rồi kết luận “client lỗi trước server crash” từ một sai lệch vài giây.
+Never compare two unsynchronized clocks and conclude "clients errored before the server crashed" based on a few seconds of skew.
 
-## 6. Chuỗi khởi động Redis: các giai đoạn quan sát
+## 6. Redis Startup Sequence: Phases to Observe
 
-Một startup Redis thường trải qua các nhóm bước, nhưng **thứ tự và cách log cụ thể thay đổi theo phiên bản, mode, persistence và deployment**:
+A Redis startup generally passes through these stages, though **exact order and log wording depend on version, mode, persistence, and deployment**:
 
 ```text
-Process manager chạy Redis
+Process manager launches Redis
           |
           v
-Đọc tham số / file cấu hình
+Read arguments / config file
           |
           v
-Khởi tạo Redis server
+Initialize Redis server
           |
           v
-Bind port/TLS/Unix socket
+Bind port / TLS / Unix socket
           |
           v
-Đọc hoặc khôi phục dataset (RDB/AOF)
+Load or recover dataset (RDB / AOF)
           |
           v
-Khởi tạo replication/Cluster/Sentinel (nếu có)
+Initialize replication / Cluster / Sentinel (if enabled)
           |
           v
 Ready to accept connections
@@ -261,21 +261,21 @@ Ready to accept connections
 Runtime: client traffic, persistence, failover...
 ```
 
-Không phải cứ thấy `Server initialized` là dataset đã được load xong. Một số log “Listening on port” chỉ cho thấy socket đang mở; **readiness phục vụ dữ liệu** phải dựa trên sự kiện sẵn sàng và healthcheck thực sự.
+Seeing `Server initialized` does not mean the dataset has finished loading. Log messages like "Listening on port" only confirm the socket is open; **data-serving readiness** depends on the ready event and actual health checks.
 
-### 6.1. Cấu hình được parse trước khi có Redis socket
+### 6.1. Config Is Parsed Before Any Redis Socket Opens
 
-Nếu `redis.conf` có cú pháp sai, option không được hỗ trợ, hoặc file include không đọc được, Redis có thể thoát **trước** khi `redis-cli PING` kết nối được.
+If `redis.conf` has syntax errors, unsupported directives, or unreadable `include` files, Redis can exit **before** `redis-cli PING` can connect.
 
-Trong trường hợp đó:
-- `INFO` và `CONFIG GET` **không thể truy vấn**.
-- Đọc stderr từ lệnh khởi chạy hoặc journal/container log.
-- Kiểm tra chính xác config file được service manager chỉ định.
-- So thay đổi cấu hình và phiên bản Redis sau deploy.
+In that scenario:
+- `INFO` and `CONFIG GET` **cannot be queried**.
+- Read stderr from the launch command or the journal/container logs.
+- Verify the exact config file passed by the service manager.
+- Diff config changes and Redis version after the deployment.
 
-### 6.2. Server initialized chưa chắc ready
+### 6.2. Server Initialized Does Not Mean Ready
 
-Redis có thể in message dạng:
+Redis may print messages such as:
 
 ```text
 * Server initialized
@@ -284,27 +284,27 @@ Redis có thể in message dạng:
 * Ready to accept connections
 ```
 
-Chỉ là **mẫu logic**; không phải mọi mode đều in đủ bốn dòng trên hoặc đúng thứ tự. Cần đặt trọng tâm vào việc **dữ liệu được load thành công** và server **thực sự trả kết quả đúng** khi phục vụ.
+This is a **logical pattern**; not every mode prints all four lines or in the exact order. Focus on confirming **data loaded successfully** and the server **actually serves valid responses**.
 
-### 6.3. Ready chưa chứng minh hệ thống HA khỏe
+### 6.3. Ready Does Not Prove an HA System Is Healthy
 
-Một Redis node có thể sẵn sàng nhận client nhưng:
-- Cluster vẫn `cluster_state:fail`.
-- Replica đang mất liên kết với primary.
-- BGSAVE liên tục thất bại.
-- AOF fsync lỗi.
-- Redis đang ở protected mode với client từ xa.
-- Application dùng sai user/password/TLS.
+A Redis node may be ready to accept clients while:
+- The Cluster remains in `cluster_state:fail`.
+- A replica has lost its link to the primary.
+- `BGSAVE` fails repeatedly.
+- AOF fsync errors occur.
+- Redis is in protected mode blocking remote clients.
+- Applications use wrong credentials or TLS settings.
 
-Vì vậy startup-readiness của process và readiness của **dependency Redis theo nghiệp vụ** phải được kiểm tra riêng.
+Therefore, process startup readiness and **business-level Redis dependency readiness** must be checked separately.
 
-## 7. Sự kiện khởi động sạch và khôi phục từ persistence
+## 7. Clean Startup Events and Persistence Recovery
 
-Trong startup bình thường, Redis có thể load từ RDB, AOF hoặc khởi tạo dataset trống, tùy cấu hình.
+During normal startup, Redis loads from RDB, AOF, or starts empty depending on configuration.
 
 ### 7.1. RDB
 
-Ví dụ **log minh họa**:
+Illustrative **sample log**:
 
 ```text
 * Loading RDB produced by version ...
@@ -315,19 +315,19 @@ Ví dụ **log minh họa**:
 * Ready to accept connections
 ```
 
-Thông điệp và trường số liệu có thể khác theo phiên bản. Các điều cần kiểm tra:
+Exact messages and counters vary by version. Verify:
 
-- File nào thực sự được Redis nạp?
-- Dataset có đúng số key/loại dữ liệu dự kiến không?
-- Có cảnh báo corruption/truncated/unsupported format không?
-- Thời gian load có bất thường so với baseline không?
-- Có message ready sau khi load không?
+- Which file Redis actually loaded.
+- Whether key counts and data types match expectations.
+- Whether corruption, truncation, or unsupported format warnings appeared.
+- Whether load duration is abnormal relative to baseline.
+- Whether a ready message followed loading.
 
 ### 7.2. AOF
 
-Với `appendonly yes`, Redis thường ưu tiên dùng AOF để phục hồi dataset trong cấu hình thông dụng khi cả AOF/RDB cùng bật. Redis 7+ có **multi-part AOF** (base/increment files và manifest), có thể xuất hiện thông báo liên quan tải RDB preamble, đọc incremental AOF và quản lý manifest.
+When `appendonly yes` is set, Redis typically prioritizes AOF for dataset recovery in standard configurations when both AOF and RDB exist. Redis 7+ introduces **multi-part AOF** (base/increment files and a manifest), logging messages about loading the RDB preamble, reading incremental AOF files, and managing the manifest.
 
-Ví dụ mẫu:
+Sample pattern:
 
 ```text
 * Reading RDB preamble from AOF file ...
@@ -336,11 +336,11 @@ Ví dụ mẫu:
 * Ready to accept connections
 ```
 
-Không suy rằng `dump.rdb` mới nhất được chọn nếu AOF đang bật; phải xem cấu hình và log startup thực tế.
+Never assume the newest `dump.rdb` was loaded if AOF is enabled; inspect the active configuration and actual startup logs.
 
-### 7.3. AOF bị cắt cụt sau crash
+### 7.3. Truncated AOF After a Crash
 
-Redis có thể phát cảnh báo kiểu:
+Redis may log warnings such as:
 
 ```text
 # !!! Warning: short read while loading the AOF file !!!
@@ -348,83 +348,83 @@ Redis có thể phát cảnh báo kiểu:
 # AOF loaded anyway because aof-load-truncated is enabled
 ```
 
-Trong cấu hình cho phép phục hồi AOF tail, Redis có thể **cắt phần AOF bị hỏng ở cuối** để khởi động, dẫn đến mất một phần lệnh ở tail. Đây không phải trạng thái “khởi động bình thường không mất dữ liệu” chỉ vì server cuối cùng trả PONG.
+When configured to tolerate tail truncation, Redis can **truncate the corrupted tail of the AOF** to start up, losing some trailing write commands. This is not "a normal zero-loss startup" merely because the server eventually answers `PONG`.
 
-Cần:
-- Lưu log và trạng thái file/backup.
-- Xác định khoảng thay đổi có thể mất.
-- Đối soát dữ liệu nghiệp vụ sau start.
-- Không tự sửa/xóa AOF gốc khi chưa bảo toàn chứng cứ.
+Required actions:
+- Preserve logs and file/backup states.
+- Identify the window of potentially lost changes.
+- Reconcile business data after startup.
+- Never edit or delete the original AOF before preserving evidence.
 
-### 7.4. AOF hỏng giữa file
+### 7.4. Mid-File AOF Corruption
 
-Khi định dạng AOF hỏng không thể nạp, Redis có thể từ chối khởi động và báo lỗi dạng `Bad file format reading the append only file`.
+When AOF format corruption prevents loading, Redis may abort startup with an error like `Bad file format reading the append only file`.
 
-Không chạy `redis-check-aof --fix` trực tiếp trên file production duy nhất chỉ để pod lên xanh. Chuyên gia vận hành cần **backup bản gốc**, đọc báo cáo chẩn đoán và áp dụng quy trình phục hồi theo phiên bản/manifest hiện hành.
+Do not run `redis-check-aof --fix` directly on the sole production copy just to turn the pod green. Operators should **back up the original file**, inspect the diagnostic output, and follow recovery procedures suited to the active Redis version and manifest format.
 
-### 7.5. RDB hỏng/không tương thích
+### 7.5. Corrupted or Incompatible RDB
 
-Nếu file RDB corrupt, checksum sai hoặc phiên bản/file không được hỗ trợ, Redis có thể ngừng startup hoặc không nạp được dataset theo policy. Một lệnh `mv dump.rdb` rồi restart có thể khiến Redis khởi động với database trống và làm mất cơ hội phục hồi dữ liệu.
+If an RDB file is corrupted, fails checksum validation, or uses an unsupported format/version, Redis may halt startup or fail to load the dataset per policy. Running `mv dump.rdb` and restarting can bring Redis up with an empty database and destroy recovery options.
 
-Trong incident, ưu tiên:
-- Bảo toàn tệp hỏng để phân tích.
-- So checkpoint/backup đáng tin.
-- Kiểm tra phiên bản Redis và format.
-- Thử restore trên môi trường cách ly.
-- Đối soát dữ liệu và quyết định cutover có phê duyệt.
+During an incident, prioritize:
+- Preserving the corrupted file for analysis.
+- Checking trusted checkpoints/backups.
+- Verifying Redis version and file format.
+- Testing restoration in an isolated environment.
+- Reconciling data and executing an approved cutover.
 
-## 8. Sự kiện restart: phân biệt start mới, reload cấu hình và failover
+## 8. Restart Events: Distinguishing Fresh Start, Config Reload, and Failover
 
-Một số tín hiệu có ý nghĩa rất khác nhau:
+Different signals carry very different meanings:
 
-| Tín hiệu | Ý nghĩa gợi ý | Chưa đủ kết luận |
+| Signal | Suggested Meaning | What It Cannot Prove Alone |
 | --- | --- | --- |
-| Dòng banner/`Server initialized` | Một process Redis được khởi tạo | Dữ liệu đã load xong |
-| `Ready to accept connections` | Process đã qua một phần startup để phục vụ connection | Cluster/replication/persistence đều khỏe |
-| `INFO server uptime_in_seconds` giảm mạnh | Redis process vừa restart | Lý do restart |
-| `INFO server run_id` thay đổi | Identity tiến trình mới | Dataset chắc chắn không mất |
-| Container restart count tăng | Container được restart | Redis có phải nguyên nhân hay do host/OOM |
-| `ROLE` đổi master↔replica | Role đổi do replication/failover | Redis process phải restart |
-| Sentinel `+switch-master` | Sentinel chuyển cấu hình primary | Tất cả client đã chuyển và dữ liệu được bảo toàn |
-| `CLUSTER NODES` epoch/slot map đổi | Cluster failover/reshard/reconfig | Có restart thực sự hay không |
+| Banner / `Server initialized` | A Redis process started | Dataset finished loading |
+| `Ready to accept connections` | Process passed startup far enough to serve connections | Cluster/replication/persistence are all healthy |
+| `INFO server` `uptime_in_seconds` drops sharply | Redis process recently restarted | Reason for the restart |
+| `INFO server` `run_id` changed | New process run identity | Dataset survived intact |
+| Container restart count rose | Container restarted | Whether Redis caused it or host/OOM did |
+| `ROLE` flipped master<->replica | Role changed due to replication/failover | Whether the Redis process restarted |
+| Sentinel `+switch-master` | Sentinel updated primary configuration | All clients switched and data was preserved |
+| `CLUSTER NODES` epoch/slot map changed | Cluster failover/reshard/reconfig | Whether an actual process restart occurred |
 
-### 8.1. INFO server khi Redis đã chạy
+### 8.1. INFO server When Redis Is Running
 
 ```redis
 INFO server
 ```
 
-Các trường hữu ích:
+Useful fields:
 
 - `redis_version`.
-- `redis_mode`: standalone/sentinel/cluster tùy mode.
+- `redis_mode`: `standalone`/`sentinel`/`cluster` depending on mode.
 - `process_id`.
 - `run_id`.
 - `uptime_in_seconds`.
 - `tcp_port`.
-- `config_file` khi server cung cấp.
-- `executable` trên một số phiên bản.
-- `server_time_usec` khi hỗ trợ.
+- `config_file` when provided by the server.
+- `executable` on some versions.
+- `server_time_usec` when supported.
 
-Đây là **ảnh hiện tại** của server. Để biết sự kiện trước khi process này ra đời, phải đọc log của process/container **trước đó** từ nền tảng vận hành.
+This is a **current snapshot** of the server. To see events before the current process started, read logs of the **previous** process/container from your platform.
 
-### 8.2. Không dùng một PONG để phủ nhận restart
+### 8.2. Do Not Use a Single PONG to Deny a Restart Happened
 
-Ứng dụng có thể chỉ mất Redis trong 3 giây và pod đã tự khởi động lại trước khi nhân viên kiểm tra. `PING` trả `PONG` sau sự cố hoàn toàn có thể đúng, trong khi nhiều write đã timeout hoặc cache đang cold start.
+An application might lose Redis for only 3 seconds while a pod restarts before an engineer checks. `PING` returning `PONG` afterward can still coexist with timed-out writes and a cold cache.
 
-Đối chiếu:
-- Timeline Java errors.
+Cross-check:
+- Java error timeline.
 - Pod restart events.
-- `run_id`/uptime.
-- Log Redis từ lần chạy trước.
-- Metrics memory/load/persistence.
-- Số key hoặc trạng thái dataset sau restart.
+- `run_id` and uptime.
+- Redis logs from the prior run.
+- Memory/load/persistence metrics.
+- Key counts and dataset state after restart.
 
-## 9. Đọc log với systemd và journalctl
+## 9. Reading Logs with systemd and journalctl
 
-Trên Linux dùng systemd, Redis có thể được quản lý bởi một unit như `redis-server.service` hoặc `redis.service`, tùy distribution/package.
+On Linux systems using systemd, Redis may be managed by a unit such as `redis-server.service` or `redis.service`, depending on distro and package.
 
-Ví dụ lệnh **chỉ đọc**:
+**Read-only** command examples:
 
 ```bash
 systemctl status redis-server.service --no-pager
@@ -434,36 +434,36 @@ journalctl -u redis-server.service -n 200 --no-pager
 systemctl show -p ExecStart redis-server.service
 ```
 
-Những lệnh này chỉ là ví dụ, chạy trên máy được phép quản trị và thay đúng unit name.
+These are examples only; run them on authorized hosts with the exact unit name.
 
-### 9.1. Thứ gì có trong journal?
+### 9.1. What Appears in the Journal?
 
-Tùy unit và cấu hình:
-- Redis ghi stdout/stderr vào journal.
-- Systemd ghi state process: starting, failed, stopped, restart counter, exit code.
-- Kernel/OS có thể ghi OOM-kill hoặc cgroup-related failure ở nơi khác.
+Depending on unit and configuration:
+- Redis stdout/stderr if logged there.
+- Systemd process states: starting, failed, stopped, restart counters, exit codes.
+- Kernel/OS may record OOM kills or cgroup-related failures elsewhere.
 
-**Lưu ý:** nếu Redis tự ghi vào file qua `logfile "/path"`, `journalctl -u` có thể chỉ có message của service manager mà không chứa mọi Redis log. Phải tìm đúng sink thay vì kết luận “không có lỗi”.
+**Note:** if Redis logs to a file via `logfile "/path"`, `journalctl -u` may show only service manager messages and omit Redis's own log lines. Check the actual sink before concluding "there are no errors."
 
-### 9.2. Unit có ExecStart khác file bạn vừa sửa
+### 9.2. Unit ExecStart Differs from the File You Edited
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```text
-Developer sửa /etc/redis/redis.conf
-Service thực tế chạy:
+Developer edits /etc/redis/redis.conf
+Actual running service:
   /usr/bin/redis-server /etc/redis/redis-prod.conf ...
 ```
 
-Restart service không dùng file bạn vừa sửa. Kiểm tra `ExecStart`, các override của unit và tham số dòng lệnh. Không suy từ tên package rằng config path chắc chắn là `/etc/redis/redis.conf`.
+Restarting the service does not pick up your edits. Inspect `ExecStart`, unit drop-in overrides, and CLI flags. Never assume from the package name that the active config is `/etc/redis/redis.conf`.
 
-### 9.3. Journal có thể không giữ log của quá khứ xa
+### 9.3. The Journal May Not Retain Distant History
 
-Log retention của journal phụ thuộc dung lượng/chính sách và có thể bị rotate. Để điều tra nguyên nhân crash từ hôm trước, nên có **centralized logging** hoặc log file retention phù hợp. Không giả định `journalctl` luôn lưu toàn bộ lịch sử vô hạn.
+Journal retention depends on storage limits and rotation policies. To investigate crashes from the previous day, use **centralized logging** or adequate log file retention. Never assume `journalctl` stores infinite history.
 
-## 10. Đọc log trong Docker
+## 10. Reading Logs in Docker
 
-Với Redis chạy foreground, log thường được runtime thu từ stdout/stderr:
+When Redis runs in the foreground, the runtime normally captures logs from stdout/stderr:
 
 ```bash
 docker logs --timestamps redis-lab
@@ -471,46 +471,46 @@ docker logs --since 30m --timestamps redis-lab
 docker inspect redis-lab
 ```
 
-`redis-lab` là tên container minh họa; không có container cụ thể nào được giả định đang tồn tại.
+`redis-lab` is an illustrative container name; no pre-existing container is assumed.
 
-### 10.1. docker logs không phải nơi mọi Redis log tự động xuất hiện
+### 10.1. docker logs Does Not Automatically Capture Every Redis Log
 
-Nếu Redis được cấu hình:
+If Redis is configured with:
 
 ```conf
 daemonize yes
 logfile "/var/log/redis/redis-server.log"
 ```
 
-thì `docker logs` có thể không thấy dòng Redis mong muốn. Cần kiểm tra process và log sink thật. Trong container, thường ưu tiên:
+then `docker logs` may miss the expected Redis lines. Inspect the running process and actual log sink. Inside containers, prefer:
 
 ```conf
 daemonize no
 logfile ""
 ```
 
-để runtime thu log theo mô hình chuẩn.
+so the container runtime collects logs cleanly.
 
-### 10.2. Restart policy che mất lý do crash
+### 10.2. Restart Policies Can Hide Crash Reasons
 
-Container restart policy có thể khởi chạy lại Redis nhiều lần. Khi cuối cùng chạy được, `docker ps` báo “Up” không chứng minh các lần trước không lỗi.
+Container restart policies can relaunch Redis multiple times. Seeing `docker ps` report "Up" later does not prove earlier attempts succeeded.
 
-Thu:
+Collect:
 - Restart count.
-- Exit code/oomKilled nếu runtime có thông tin.
-- Log từ lần chạy gần đây.
-- Config và image digest/version.
-- Events về volume, network và deployment.
+- Exit code and `OOMKilled` flag if provided by the runtime.
+- Logs from recent runs.
+- Config and image digest/version.
+- Volume, network, and deployment events.
 
-### 10.3. Đừng lưu dữ liệu persistence trong writable layer tạm mà không biết
+### 10.3. Do Not Store Persistence Data in an Ephemeral Writable Layer Unknowingly
 
-Nếu Redis lưu `dump.rdb`/AOF vào filesystem tạm của container không có volume phù hợp, khởi động lại/recreate có thể làm mất dữ liệu dù log lúc trước báo save thành công.
+If Redis writes `dump.rdb`/AOF to the container's ephemeral filesystem without a persistent volume, container recreation loses the data even if earlier logs reported saves succeeded.
 
-Điều tra cần kiểm tra **volume mapping và persistence contract**, không chỉ dòng “DB saved”.
+Investigations must verify **volume mappings and persistence contracts**, not just "DB saved" log lines.
 
-## 11. Đọc log và restart events trong Kubernetes
+## 11. Reading Logs and Restart Events in Kubernetes
 
-Trong Kubernetes, lệnh quan sát thường dùng:
+In Kubernetes, common inspection commands include:
 
 ```bash
 kubectl logs -n demo redis-0 -c redis --timestamps
@@ -519,58 +519,58 @@ kubectl describe pod -n demo redis-0
 kubectl get pod -n demo redis-0 -o wide
 ```
 
-`demo`, `redis-0` và `redis` là namespace/pod/container **minh họa**.
+`demo`, `redis-0`, and `redis` are **illustrative** namespace, pod, and container names.
 
-### 11.1. --previous rất quan trọng với CrashLoopBackOff
+### 11.1. --previous Is Crucial for CrashLoopBackOff
 
-Nếu container Redis crash ngay trong vài giây đầu, `kubectl logs` có thể đọc được log của lần chạy hiện tại (mới start), trong khi thông điệp lỗi ở **container trước đó**.
+If the Redis container crashes within seconds of startup, `kubectl logs` shows the current (newly starting) container, while the error message sits in the **previous container**.
 
-`kubectl logs --previous` giúp đọc log container trước khi restart, nếu runtime còn giữ nó. Không có bảo đảm cluster lưu vô hạn mọi incarnation trước đó; nên gửi log ra collector tập trung.
+`kubectl logs --previous` reads logs from the container prior to restart, provided the runtime still retains them. Clusters do not retain unlimited prior incarnations; forward logs to a centralized collector.
 
-### 11.2. Pending, ImagePullBackOff khác Redis startup error
+### 11.2. Pending and ImagePullBackOff Differ from Redis Startup Errors
 
-Nếu Pod đang `Pending` hoặc `ImagePullBackOff`, Redis process **có thể chưa từng chạy**, nên không có Redis startup log. Lúc này cần xem Kubernetes events, scheduling, image pull credentials, PVC và node health.
+If a Pod is `Pending` or `ImagePullBackOff`, the Redis process **may never have started**, so no Redis startup log exists. Inspect Kubernetes events, scheduling, image pull credentials, PVCs, and node health.
 
-Một lỗi thường gây nhầm:
-- `kubectl logs` trả “container waiting to start”.
-- Đội vận hành cố chỉnh `loglevel` Redis.
-- Nguyên nhân thật là image không pull được hoặc volume không mount.
+A classic mistake:
+- `kubectl logs` returns "container waiting to start."
+- Operators try tuning Redis `loglevel`.
+- The real root cause is an unpullable image or an unmounted volume.
 
-Đọc `kubectl describe pod` và các events của platform trước khi đụng config Redis.
+Read `kubectl describe pod` and platform events before touching Redis config.
 
-### 11.3. Probe failure không đồng nghĩa Redis chết
+### 11.3. Probe Failures Do Not Mean Redis Is Dead
 
-Liveness/readiness/startup probes có mục đích khác nhau:
-- **Startup probe** cho Redis có thời gian load dữ liệu lớn.
-- **Readiness probe** xác định service có nên nhận request.
-- **Liveness probe** phát hiện process ở trạng thái cần restart.
+Liveness, readiness, and startup probes serve distinct roles:
+- **Startup probe** gives Redis time to load a large dataset.
+- **Readiness probe** determines whether the service should receive traffic.
+- **Liveness probe** detects a stuck process needing restart.
 
-Một Redis tải AOF/RDB nhiều GiB có thể cần lâu để ready. Liveness quá gắt có thể kill Redis giữa chừng, tạo vòng restart và làm quá trình khôi phục càng lâu.
+A Redis instance loading multi-GiB AOF/RDB files can take substantial time to become ready. An overly aggressive liveness probe can kill Redis mid-load, creating a restart loop and prolonging recovery.
 
-Cần đọc cả log Redis, probe failure events và thời gian nạp dataset, không chỉ tăng ngưỡng timeout một cách vô hạn.
+Check Redis logs, probe failure events, and dataset load duration together rather than blindly raising timeouts indefinitely.
 
-### 11.4. StatefulSet và địa chỉ/volume
+### 11.4. StatefulSets, Addresses, and Volumes
 
-Một Redis StatefulSet có PVC, identity và network endpoint. Khi startup lỗi sau rollout:
-- Image/version có hỗ trợ file persistence hiện có không?
-- PVC mount read-only hoặc hết dung lượng?
-- UID/GID container có quyền ghi `dir`/AOF không?
-- Headless Service/DNS có làm Redis Cluster announce sai IP?
-- Secret/TLS cert có được mount đúng đường?
-- Pod mới có đủ RAM cho dataset và fork/COW?
+A Redis StatefulSet relies on PVCs, stable identity, and network endpoints. When startup fails after a rollout:
+- Does the new image/version support existing persistence files?
+- Is the PVC mounted read-only or out of disk space?
+- Does the container UID/GID have write permissions on `dir`/AOF?
+- Does the headless Service/DNS cause Redis Cluster to announce a wrong IP?
+- Are TLS cert Secrets mounted at the right path?
+- Does the new pod have enough RAM for the dataset and fork/CoW?
 
-Đây đều là những câu hỏi cần trả lời từ **bằng chứng log + Kubernetes events + Redis metrics**, không tự suy từ trạng thái pod.
+Answer these using **log evidence + Kubernetes events + Redis metrics**, never guessing from pod phase alone.
 
-## 12. Trước khi có INFO: quy trình “Redis không lên” ba tầng
+## 12. Before INFO Exists: A Three-Layer "Redis Won't Start" Procedure
 
-Khi `redis-cli PING` báo `Connection refused` hoặc timeout, phân tích theo trình tự:
+When `redis-cli PING` returns `Connection refused` or times out, investigate in order:
 
 ```text
-                    Không kết nối được Redis
+                    Cannot connect to Redis
                               |
                +--------------+--------------+
                |              |              |
-       Process không chạy?  Socket không mở?  Client sai đường?
+       Process not running? Socket not open? Client wrong path?
                |              |              |
        service/container    bind/port/TLS      DNS/NAT/ACL/
        exit reason          Unix socket        endpoint
@@ -578,68 +578,68 @@ Khi `redis-cli PING` báo `Connection refused` hoặc timeout, phân tích theo 
        startup stderr       server logs        client logs
                +--------------+--------------+
                               |
-                        Dựng timeline
+                       Build timeline
                               |
-                      Sửa nguyên nhân thật
+                      Fix real root cause
 ```
 
-### 12.1. Tầng 1 — Redis process có được chạy?
+### 12.1. Layer 1 — Is the Redis Process Running?
 
-Kiểm tra status từ systemd/container runtime. Nếu exit code ngay sau start, đọc **log trước khi chết**; `INFO server` không dùng được.
+Check status via systemd or container runtime. If it exited immediately after launch, read **logs before exit**; `INFO server` is unavailable.
 
-### 12.2. Tầng 2 — Redis mở đúng socket không?
+### 12.2. Layer 2 — Did Redis Open the Right Socket?
 
-Kiểm tra config thực tế của:
-- `port` và `bind`.
-- `tls-port` và thiết lập TLS.
-- `unixsocket` nếu sử dụng.
-- Host interface và address availability.
-- Port bị chiếm bởi process khác.
-- Quyền socket path và network policy.
+Inspect actual configuration for:
+- `port` and `bind`.
+- `tls-port` and TLS settings.
+- `unixsocket` if used.
+- Host interfaces and address availability.
+- Port already occupied by another process.
+- Socket path permissions and network policies.
 
-Một Redis chỉ bind loopback có thể hoàn toàn healthy khi gọi từ `localhost` nhưng không thể nhận client ở host khác.
+A Redis instance bound only to loopback may look healthy from `localhost` while remaining unreachable from other hosts.
 
-### 12.3. Tầng 3 — Client kết nối đúng giao thức/quyền không?
+### 12.3. Layer 3 — Is the Client Using the Right Protocol and Credentials?
 
-Một TCP port mở không chứng minh client dùng đúng TLS, username/password hoặc key ACL:
-- `NOAUTH`/`WRONGPASS` liên quan xác thực.
-- `NOPERM` liên quan quyền lệnh/key/channel.
-- TLS handshake failure khác Redis TCP startup.
-- `MOVED`/`ASK` là vấn đề routing Redis Cluster, không phải cấu hình file sai.
-- `READONLY` sau failover là gửi ghi nhầm replica, không nhất thiết Redis khởi động lỗi.
+An open TCP port does not prove clients have the right TLS, username/password, or key ACLs:
+- `NOAUTH`/`WRONGPASS` indicate authentication failures.
+- `NOPERM` indicates command/key/channel permission denials.
+- TLS handshake failures differ from Redis TCP startup failures.
+- `MOVED`/`ASK` are Redis Cluster routing redirects, not config file syntax errors.
+- `READONLY` after failover means writing to a replica, not necessarily a startup error.
 
-## 13. Lỗi cấu hình Redis: phân loại theo thời điểm xuất hiện
+## 13. Redis Configuration Errors: Classified by When They Surface
 
-Một lỗi config có thể xuất hiện **trước lúc process sẵn sàng** hoặc **sau khi server đã hoạt động**.
+Config errors can surface **before the process becomes ready** or **after the server is already running**.
 
-| Nhóm | Ví dụ | Thời điểm thường thấy | Nguồn quan sát |
+| Category | Example | Typical Timing | Observation Source |
 | --- | --- | --- | --- |
-| Cú pháp/sai tên option | Unknown directive, sai số tham số | Parse startup | stderr/journal/container logs |
-| Kiểu giá trị không hợp lệ | Port ngoài range, timeout không hợp lệ | Parse/validate | Startup log |
-| Include file lỗi | `include` trỏ file không đọc được | Parse startup | Startup stderr/file log |
-| Log path lỗi | `logfile` không mở được | Rất sớm trong startup | Process manager stderr |
-| Port/bind lỗi | Address in use, cannot bind | Khởi tạo socket | Startup logs/OS |
-| TLS cert/key lỗi | File không tồn tại, permission, certificate invalid | Khởi tạo TLS | Startup logs |
-| ACL file lỗi | `aclfile` không đọc được, rule không hợp lệ | Load cấu hình/ACL | Startup logs |
-| Persistence file lỗi | AOF/RDB corrupt/permission | Loading dataset | Startup logs |
-| Runtime write failure | BGSAVE/AOF disk full | Sau khi ready | Server log + `INFO persistence` |
-| Replica/Cluster failure | Link down, node FAIL, slot uncovered | Sau khi ready hoặc join topology | Server/Cluster/Sentinel logs |
-| Client auth error | `NOAUTH`, `WRONGPASS`, `NOPERM` | Khi xử lý request | Client error + `ACL LOG` |
-| Policy error | `MISCONF`, `NOREPLICAS`, `OOM` | Runtime | Client reply + INFO/log |
+| Syntax / invalid option | Unknown directive, wrong arg count | Startup parsing | stderr / journal / container logs |
+| Invalid value type | Port out of range, invalid timeout | Parse / validation | Startup log |
+| Missing include file | `include` points to unreadable file | Startup parsing | Startup stderr / file log |
+| Log path error | `logfile` cannot be opened | Very early startup | Process manager stderr |
+| Port / bind error | Address in use, cannot bind | Socket initialization | Startup logs / OS |
+| TLS cert/key error | Missing file, permissions, invalid cert | TLS initialization | Startup logs |
+| ACL file error | `aclfile` unreadable, invalid rule | Config / ACL load | Startup logs |
+| Persistence file error | Corrupted AOF/RDB, permissions | Dataset loading | Startup logs |
+| Runtime write failure | BGSAVE / AOF disk full | After ready | Server log + `INFO persistence` |
+| Replica / Cluster failure | Link down, node FAIL, uncovered slots | After ready or joining topology | Server / Cluster / Sentinel logs |
+| Client auth error | `NOAUTH`, `WRONGPASS`, `NOPERM` | Request handling | Client errors + `ACL LOG` |
+| Policy error | `MISCONF`, `NOREPLICAS`, `OOM` | Runtime | Client reply + INFO/logs |
 
-**Đừng chữa một lỗi startup bằng lệnh `CONFIG SET`**: khi server không chạy thì không có API để gọi.
+**Never try to fix a startup error with `CONFIG SET`**: when the server is not running, there is no API to call.
 
-## 14. Cú pháp redis.conf và lỗi phiên bản
+## 14. redis.conf Syntax and Version Compatibility Errors
 
-Ví dụ Redis server khởi chạy từ config:
+Launching Redis from a config file:
 
 ```bash
 redis-server /path/to/redis-lab.conf
 ```
 
-Chỉ dùng lệnh này trong lab; nó **tạo process Redis thật** và có thể chiếm port, ghi file, nên không chạy ở production nếu chưa biết tác động.
+Run this only in a lab; it **starts a real Redis process** that can bind ports and write files, so never run it in production without understanding its impact.
 
-Một file config cơ bản:
+A minimal config file:
 
 ```conf
 port 6380
@@ -651,29 +651,29 @@ save 300 100
 appendonly no
 ```
 
-Nếu thêm directive mà binary Redis hiện tại không hỗ trợ, startup có thể thất bại với thông tin **line number + offending directive**. Chú ý Redis 7/8 và các bản đóng gói managed/module có thể hỗ trợ tập option khác nhau.
+If you add a directive unsupported by your Redis binary, startup fails with **line number + offending directive**. Note that Redis 7/8 and managed/module builds support different option sets.
 
-### 14.1. Bẫy copy config từ phiên bản mới
+### 14.1. The Trap of Copying Configs from Newer Versions
 
-Không copy nguyên file `redis.conf` từ nhánh mã nguồn mới nhất vào Redis binary cũ. Những option được thêm ở Redis mới có thể khiến binary cũ dừng khi parse.
+Never copy an entire `redis.conf` from the latest source branch onto an older Redis binary. Directives introduced in newer versions cause older binaries to abort parsing.
 
-Quy trình:
-1. Kiểm tra version binary sẽ chạy.
-2. Dùng mẫu config đúng phiên bản.
-3. Chỉ thay những option có yêu cầu rõ ràng.
-4. Test startup trong môi trường tách biệt với volume dữ liệu thử nghiệm.
-5. Theo dõi log/exit code và kiểm tra từng service mode.
-6. Lưu thay đổi vào nguồn cấu hình được quản lý.
+Procedure:
+1. Check the exact Redis binary version being deployed.
+2. Start from the config template matching that version.
+3. Change only options with a clear requirement.
+4. Test startup in an isolated environment with test data volumes.
+5. Inspect logs/exit code and verify each service mode.
+6. Store changes in version-controlled configuration management.
 
-### 14.2. CLI flags có thể override config
+### 14.2. CLI Flags Override Config Files
 
-Ví dụ:
+Example:
 
 ```bash
 redis-server /path/to/redis-lab.conf --port 6381
 ```
 
-Cấu hình hiệu lực có thể khác file nếu command line override tham số. Khi server chạy được, kiểm tra bằng:
+Effective runtime configuration can differ from the file if command-line flags override it. When the server is running, verify with:
 
 ```redis
 CONFIG GET port
@@ -681,26 +681,26 @@ CONFIG GET logfile
 CONFIG GET loglevel
 ```
 
-Khi không chạy, dùng systemd `ExecStart`, container command/args, Helm/manifest thay vì chỉ nhìn file source.
+When it is not running, inspect systemd `ExecStart`, container `command`/`args`, or Helm manifests rather than reading only the source config file.
 
-### 14.3. Cẩn thận với include
+### 14.3. Watch Out for include Directives
 
-Một file cấu hình có thể có `include` tới các file khác, và cách override phụ thuộc thứ tự/nguồn config. **Không đọc mỗi một file** rồi kết luận mọi option đã được áp dụng; phải biết đường khởi chạy và logic include thực tế.
+A config file may `include` other files, and precedence depends on directive order and config sources. **Never read just one file** and assume all effective settings are known; verify the actual launch path and `include` chain.
 
-Trong incident, không sửa bừa file hệ thống khi cấu hình nguồn được quản lý qua IaC/ConfigMap và sẽ ghi đè lại trong lần deploy sau.
+During an incident, avoid ad-hoc edits to host files managed by IaC/ConfigMaps that will be overwritten on the next deploy.
 
-## 15. Lỗi port/bind: vì sao Redis không mở cổng?
+## 15. Port/Bind Errors: Why Won't Redis Open Its Port?
 
-Một số sự kiện startup liên quan network:
+Startup network failures include:
 
-- Port đã có process khác giữ.
-- Redis yêu cầu bind IP không tồn tại trên host/container.
-- File path Unix socket không thể tạo.
-- Network namespace/port mapping không khớp.
-- TLS port dùng nhầm với TCP không mã hóa.
-- Host firewall chặn đường client, dù Redis đã bind thành công.
+- Another process already holds the port.
+- Redis tries to bind an IP not present on the host/container.
+- The Unix socket path cannot be created.
+- Network namespace or port mapping mismatch.
+- TLS port mistakenly used with plaintext TCP.
+- Host firewall blocking client traffic even after Redis binds cleanly.
 
-Ví dụ các **message diễn đạt ý nghĩa**, không bảo đảm khớp nguyên văn từng bản Redis:
+Illustrative **meaning-level messages** (not guaranteed verbatim across every Redis release):
 
 ```text
 # Could not create server TCP listening socket ...
@@ -708,79 +708,79 @@ Ví dụ các **message diễn đạt ý nghĩa**, không bảo đảm khớp ng
 # Cannot assign requested address
 ```
 
-### 15.1. Lỗi “Address already in use”
+### 15.1. "Address already in use"
 
-Một tiến trình đã bind port. Không tự kill process đang nghe port vì có thể đó là Redis production hiện tại. Xác định PID/service owner, compare unit/container và deployment plan trước khi đổi port/stop service.
+A process has already bound the port. Do not blindly kill whatever is listening—it could be the live production Redis. Identify the PID and service owner, and compare systemd units/containers and deployment plans before changing ports or stopping anything.
 
-### 15.2. bind 127.0.0.1 không giống network public
+### 15.2. bind 127.0.0.1 Is Not Public Networking
 
 ```conf
 bind 127.0.0.1
 ```
 
-Chỉ nhận kết nối trên loopback interface tương ứng. Một Java service nằm ở máy khác không truy cập được chỉ bằng việc mở firewall.
+This accepts connections only on the loopback interface. A Java service on another host cannot connect merely by opening firewall rules.
 
-**Không sửa thành `bind 0.0.0.0` và tắt `protected-mode`** để chữa “Connection refused” mà chưa có kiểm soát mạng, ACL và TLS. Mở Redis ra internet không an toàn.
+**Never switch to `bind 0.0.0.0` and disable `protected-mode`** to work around `Connection refused` without network controls, ACLs, and TLS. Exposing Redis to the internet is unsafe.
 
-### 15.3. Protected mode: server chạy nhưng client bị từ chối
+### 15.3. Protected Mode: Server Runs While Clients Are Rejected
 
-Redis protected mode có thể ngăn truy cập từ xa trong những điều kiện cấu hình không an toàn; khi đó process vẫn có thể start và trả lời từ local.
+Redis protected mode blocks remote access under unsafe configurations while still starting and answering locally.
 
-Đây là **lỗi khả năng truy cập theo chính sách bảo vệ**, không nhất thiết lỗi parser startup. Phải sửa thiết kế bind/ACL/TLS/firewall hợp lệ thay vì vô hiệu hóa bảo vệ.
+This is a **protective accessibility policy error**, not a startup parser error. Fix the underlying bind/ACL/TLS/firewall design rather than disabling protections.
 
-### 15.4. TLS mismatch
+### 15.4. TLS Mismatch
 
-Một client `redis://` plaintext gửi tới cổng yêu cầu TLS, hoặc client `rediss://` TLS gửi vào cổng plaintext, có thể báo protocol/handshake errors. Redis cũng có thể từ chối startup nếu file certificate/private key không thể load.
+A plaintext `redis://` client connecting to a TLS port—or a `rediss://` TLS client connecting to a plaintext port—triggers protocol/handshake errors. Redis can also abort startup if certificate or private key files fail to load.
 
-Điều tra:
-- `port` vs `tls-port`.
-- Certificate chain/CA validity.
-- Quyền file private key.
-- TLS enablement trong Redis build.
-- Java SSL/truststore/user credentials.
-- Không ghi key/cert/password vào log.
+Investigate:
+- `port` vs. `tls-port`.
+- Certificate chain and CA validity.
+- Private key file permissions.
+- TLS build support in the Redis binary.
+- Java SSL/truststore and credentials.
+- Never log keys, certs, or passwords.
 
-## 16. Lỗi quyền file, volume và đường persistence
+## 16. File Permissions, Volumes, and Persistence Paths
 
-Redis cần quyền để:
-- Mở hoặc tạo log file nếu cấu hình ghi file.
-- Tạo/persist RDB trong thư mục `dir`.
-- Ghi AOF/manifests theo `appendonly`/`appenddirname`.
-- Đọc RDB/AOF đã tồn tại lúc startup.
-- Tạo Unix socket hoặc PID file nếu cấu hình.
-- Đọc ACL file/certificate nếu được bật.
+Redis needs permissions to:
+- Open or create the log file if file logging is configured.
+- Create/persist RDB files in `dir`.
+- Write AOF files and manifests per `appendonly`/`appenddirname`.
+- Read existing RDB/AOF files at startup.
+- Create Unix sockets or PID files if configured.
+- Read ACL files or TLS certificates when enabled.
 
-Những lỗi như `Permission denied`, `Read-only file system` hoặc `No space left on device` là **dấu hiệu nguyên nhân OS/storage**, cần tìm **đường dẫn cụ thể** trong message.
+Errors such as `Permission denied`, `Read-only file system`, or `No space left on device` point to **OS/storage root causes**; locate the **exact path** mentioned in the log line.
 
-### 16.1. Không suy mọi Permission denied là log file
+### 16.1. Do Not Assume Every Permission Denied Is the Log File
 
-Nếu Redis vẫn chạy nhưng `BGSAVE` thất bại, có thể log file hoàn toàn hoạt động tốt; Redis không tạo được **file RDB tạm** trong `dir`.
+If Redis is running yet `BGSAVE` fails, the log file may be fine while Redis fails to create the **temporary RDB file** inside `dir`.
 
-Ngược lại, nếu không có server log vì `logfile` không thể mở, đây là failure trước khi Redis xử lý persistence. Phân biệt đường dẫn log, RDB, AOF, ACL và cert.
+Conversely, if no server log exists because `logfile` could not be opened, that failure happens before persistence. Distinguish paths for logs, RDB, AOF, ACLs, and certificates.
 
-### 16.2. Dữ liệu Redis không nên nằm chung volume log mà không tính quota
+### 16.2. Do Not Share a Log Volume with Redis Data Without Quotas
 
-Nếu Redis ghi log dày đặc lên cùng filesystem với AOF/RDB, một đợt log storm có thể làm đầy ổ, khiến AOF fsync hoặc BGSAVE thất bại.
+If Redis writes heavy logs to the same filesystem holding AOF/RDB files, a log storm can fill the disk and break AOF fsync or `BGSAVE`.
 
-Thiết kế:
-- Log rotation/retention.
-- Quota và cảnh báo disk.
-- Tách volume nếu phù hợp.
+Design safeguards:
+- Log rotation and retention.
+- Disk quotas and alerts.
+- Separate volumes where appropriate.
 - Centralized logging.
-- Không để `debug` vô thời hạn.
-- Đo cả dung lượng tệp log và persistence.
+- Never leave `debug` enabled indefinitely.
+- Monitor both log and persistence disk usage.
 
-### 16.3. Container UID/GID khác owner của volume
+### 16.3. Container UID/GID Mismatch with Volume Ownership
 
-Sau thay đổi image hoặc security context, Redis process có thể chạy bằng UID khác, dẫn đến lỗi đọc ACL/cert hoặc ghi persistence.
+After an image or security-context update, Redis may run under a different UID and fail reading ACL/cert files or writing persistence data.
 
-Không vội `chmod -R 777` thư mục dữ liệu. Cần xác định file owner, ACL, SELinux/AppArmor, mount policy và user Redis; sửa theo nguyên tắc tối thiểu.
+Do not rush to run `chmod -R 777` on the data directory. Check file ownership, ACLs, SELinux/AppArmor, mount policies, and the Redis user; grant least-privilege access.
 
-## 17. Lỗi RDB trong log: snapshot có bắt đầu và hoàn thành không?
+## 17. RDB Errors in Logs: Did the Snapshot Start and Finish?
 
-Sau khi Redis đã phục vụ request, những thông điệp về **RDB snapshot** giúp phân biệt hoạt động ghi bền bình thường với sự cố.
+Once Redis is serving requests, **RDB snapshot** log lines distinguish healthy durability from failures.
 
-Ví dụ **timeline minh họa**:
+Illustrative **timeline example**:
 
 ```text
 09:00:00  Background saving started by pid 123
@@ -788,7 +788,7 @@ Ví dụ **timeline minh họa**:
 09:00:05  Background saving terminated with success
 ```
 
-Một ví dụ khác:
+Another example:
 
 ```text
 09:10:00  Background saving started by pid 456
@@ -796,40 +796,40 @@ Một ví dụ khác:
 09:10:04  Background saving terminated with error
 ```
 
-Nội dung/ngữ pháp thật của log tùy phiên bản, nền tảng và trạng thái. Không dùng các chuỗi trên như regex duy nhất để kết luận BGSAVE thành công/thất bại.
+Exact log text varies by version, platform, and state. Do not rely on these strings as the sole regex to decide `BGSAVE` success or failure.
 
-### 17.1. BGSAVE started không phải completed
+### 17.1. BGSAVE Started Does Not Mean Completed
 
-`BGSAVE` thường chỉ xác nhận **đã khởi động** một tác vụ nền. Sau đó:
-- Tiến trình con có thể ghi RDB thành công.
-- Có thể lỗi disk/permission hoặc bị hệ điều hành kill.
-- Có thể `fork()` thất bại trước khi child được tạo.
-- Việc ghi/rename file có thể kéo dài.
+`BGSAVE` only confirms a background task **was initiated**. Afterward:
+- The child process may write the RDB successfully.
+- It may hit disk/permission errors or be killed by the OS.
+- `fork()` itself may fail before creating the child.
+- Writing or renaming the file may take a long time.
 
-Cần kiểm tra kết quả cuối:
+Always verify the final outcome:
 
 ```redis
 INFO persistence
 LASTSAVE
 ```
 
-Các trường tiêu biểu:
+Key fields:
 - `rdb_bgsave_in_progress`.
 - `rdb_last_bgsave_status`.
 - `rdb_last_save_time`.
 - `rdb_last_bgsave_time_sec`.
 - `rdb_last_cow_size`.
 
-### 17.2. Tại sao lệnh ghi trả MISCONF?
+### 17.2. Why Do Writes Return MISCONF?
 
-Nếu Redis cấu hình snapshot và `stop-writes-on-bgsave-error yes`, lỗi RDB có thể làm server từ chối những lệnh sửa dataset:
+If Redis is configured for RDB snapshots with `stop-writes-on-bgsave-error yes`, an RDB failure causes the server to reject dataset-modifying writes:
 
 ```text
 MISCONF Redis is configured to save RDB snapshots,
 but it's currently unable to persist to disk ...
 ```
 
-Để điều tra:
+To investigate:
 
 ```redis
 INFO persistence
@@ -838,40 +838,40 @@ CONFIG GET dir
 CONFIG GET dbfilename
 ```
 
-Nếu `rdb_last_bgsave_status:err`, log thường cung cấp nguyên nhân thực: disk full, permission, read-only FS, thiếu memory hoặc lỗi `fork()`.
+When `rdb_last_bgsave_status:err`, the logs usually reveal the actual cause: full disk, permissions, read-only filesystem, insufficient memory, or `fork()` failure.
 
-### 17.3. Không tắt bảo vệ trước khi tìm nguyên nhân
+### 17.3. Do Not Disable Protections Before Finding the Root Cause
 
-`CONFIG SET stop-writes-on-bgsave-error no` có thể khiến Redis tiếp tục nhận ghi trong một số điều kiện lỗi RDB, nhưng nó **không sửa persistence** và có thể che rủi ro mất dữ liệu sau crash.
+`CONFIG SET stop-writes-on-bgsave-error no` may allow Redis to keep accepting writes despite RDB errors, but it **does not fix persistence** and hides data-loss risk after a crash.
 
-Cần đánh giá data durability với owner, khôi phục cơ chế lưu an toàn và xác nhận BGSAVE thành công. Không xem việc API hết trả `MISCONF` là bằng chứng dữ liệu đã được ghi bền.
+Assess durability requirements with the data owner, restore safe persistence, and verify `BGSAVE` succeeds. Never treat the disappearance of `MISCONF` errors in the API as proof that data is durably stored.
 
-### 17.4. Log lỗi fork cần được đối chiếu với memory
+### 17.4. Fork Errors Must Be Correlated with Memory
 
-Nếu log báo không tạo được background child, kiểm tra:
-- `INFO memory` và `INFO persistence`.
-- RSS, memory limits của container/cgroup.
-- Overcommit của OS nếu chạy Linux.
-- COW peak trong snapshot trước.
-- Lưu lượng ghi hiện tại.
+If logs report failure to create a background child process, check:
+- `INFO memory` and `INFO persistence`.
+- RSS and container/cgroup memory limits.
+- OS memory overcommit settings on Linux.
+- CoW peak during previous snapshots.
+- Current write traffic.
 
-Không thay kernel setting hoặc tăng RAM theo phản xạ mà chưa biết limit đang ở host, pod hay process.
+Do not reflexively tweak kernel settings or add RAM without knowing whether the limit is at the host, pod, or process layer.
 
-## 18. Lỗi AOF khi khởi động và trong runtime
+## 18. AOF Errors at Startup and Runtime
 
-AOF lưu chuỗi thao tác ghi để phục hồi sau restart. Log liên quan AOF thường thuộc một trong ba loại:
+AOF records write operations to rebuild the dataset after restart. AOF log events generally fall into three categories:
 
-1. **Startup loading:** đọc AOF/base/manifest/tail để dựng lại dataset.
-2. **Runtime append/fsync:** ghi data đang chạy, báo lỗi IO/permission/disk.
-3. **Rewrite:** tạo cấu trúc AOF mới gọn hơn trong background, có thể cần `fork()` và disk tạm.
+1. **Startup loading:** reading AOF/base/manifest/tail to reconstruct the dataset.
+2. **Runtime append/fsync:** ongoing writes reporting I/O, permission, or disk errors.
+3. **Rewrite:** compacting the AOF in the background, which may require `fork()` and temporary disk space.
 
-### 18.1. Khi khởi động, AOF có thể được ưu tiên
+### 18.1. At Startup, AOF Can Take Precedence
 
-Nếu cả RDB và AOF được bật và Redis sử dụng AOF để khôi phục theo cơ chế thông thường, không kết luận dữ liệu Redis sẽ là nội dung của `dump.rdb`. Đọc log về AOF loading và manifest trước khi thay file.
+When both RDB and AOF are enabled and Redis recovers from AOF under standard behavior, do not assume Redis holds the contents of `dump.rdb`. Check startup logs for AOF loading and manifest details before swapping files.
 
-### 18.2. Cắt đuôi AOF là dấu hiệu cần đối soát
+### 18.2. AOF Tail Truncation Signals a Need for Reconciliation
 
-Ví dụ thông điệp có thể gặp khi AOF cuối file bị cắt cụt:
+Example messages when the end of an AOF file is truncated:
 
 ```text
 !!! Warning: short read while loading the AOF file !!!
@@ -879,21 +879,21 @@ Truncating the AOF at offset ...
 AOF loaded anyway because aof-load-truncated is enabled
 ```
 
-Redis có thể tiếp tục startup khi được cấu hình cho phép xử lý tail truncation. Nhưng phần lệnh bị cắt có thể đại diện cho dữ liệu đã từng được client ghi. Cần xem đây là **sự kiện an toàn dữ liệu**, không chỉ warning kỹ thuật.
+Redis can continue starting up when configured to allow tail truncation, but the truncated commands may represent writes previously accepted from clients. Treat this as a **data-safety event**, not just a benign warning.
 
-### 18.3. AOF bad format có thể chặn khởi động
+### 18.3. AOF Bad Format Can Block Startup
 
-Nếu AOF hỏng giữa file hoặc manifest/file không phù hợp, Redis có thể abort startup. Trước khi sửa:
-- Bảo toàn file AOF gốc và manifest liên quan.
-- Xác nhận phiên bản/format.
-- Thu log vị trí/offset được báo.
-- Đánh giá backup/replica tốt hơn.
-- Thử kiểm tra và phục hồi trên **bản sao** trong môi trường cách ly.
-- Không xóa AOF để “Redis lên được” nếu nguồn dữ liệu không tái tạo được.
+If an AOF is corrupted mid-file or the manifest/files are inconsistent, Redis may abort startup. Before modifying anything:
+- Preserve the original AOF files and manifest.
+- Confirm Redis version and file format.
+- Capture the logged offset/position.
+- Evaluate healthier backups or replicas.
+- Test validation and recovery on a **copy** in an isolated environment.
+- Never delete the AOF just to "get Redis up" if the data cannot be reconstructed.
 
-### 18.4. AOF write error không giống BGSAVE error
+### 18.4. AOF Write Errors Differ from BGSAVE Errors
 
-`INFO persistence` có các trường như:
+`INFO persistence` exposes fields such as:
 
 ```redis
 INFO persistence
@@ -905,82 +905,82 @@ INFO persistence
 - `aof_last_bgrewrite_status`.
 - `rdb_last_bgsave_status`.
 
-Nếu `aof_last_write_status:err`, không được tắt `stop-writes-on-bgsave-error` rồi kỳ vọng lỗi AOF biến mất; cấu hình đó chủ yếu liên quan **lỗi RDB snapshot**.
+If `aof_last_write_status:err`, do not disable `stop-writes-on-bgsave-error` expecting AOF errors to disappear; that setting primarily governs **RDB snapshot failures**.
 
-### 18.5. Rewrite scheduled không phải completed
+### 18.5. Rewrite Scheduled Is Not Completed
 
-Khi RDB BGSAVE đang chạy, AOF rewrite có thể phải chờ. Log/số liệu cho biết rewrite được lên lịch **chưa chứng minh** file AOF mới đã hợp lệ.
+While an RDB `BGSAVE` is running, an AOF rewrite may be queued. Logs or metrics showing a rewrite was scheduled **do not prove** the new AOF file is valid yet.
 
-Theo dõi `aof_rewrite_in_progress`, `aof_rewrite_scheduled`, `aof_last_bgrewrite_status` và log đến khi kết thúc.
+Monitor `aof_rewrite_in_progress`, `aof_rewrite_scheduled`, `aof_last_bgrewrite_status`, and logs through completion.
 
-## 19. Lỗi ACL và xác thực: startup hay lỗi client?
+## 19. ACL and Authentication Errors: Startup or Client Errors?
 
-Redis ACL liên quan người dùng, quyền command, key patterns, channels và có thể được quản lý qua `aclfile` hoặc cấu hình thích hợp.
+Redis ACLs govern users, command permissions, key patterns, and channels, often managed via `aclfile` or inline config.
 
-Hai tình huống cần tách:
+Separate two situations:
 
-- **Startup config lỗi:** Redis không đọc/parse được ACL file, server có thể abort.
-- **Runtime client lỗi:** Redis đã ready, nhưng client gửi sai username/password hoặc thiếu quyền, nhận `NOAUTH`/`WRONGPASS`/`NOPERM`.
+- **Startup config error:** Redis cannot read or parse the ACL file and may abort startup.
+- **Runtime client error:** Redis is ready, but a client sends invalid credentials or lacks permissions, receiving `NOAUTH`/`WRONGPASS`/`NOPERM`.
 
-### 19.1. Khi Redis không thể load ACL file
+### 19.1. When Redis Cannot Load the ACL File
 
-Điều tra:
-- Đường `aclfile` thật được Redis startup dùng.
-- UID/GID và permission của file/parent dir.
-- Thay đổi ACL rule hoặc format so với phiên bản.
-- Secret mount bị thiếu/chậm.
-- File cấu hình bị định dạng sai khi deploy.
+Investigate:
+- Exact `aclfile` path used at startup.
+- UID/GID and permissions on the file and parent directories.
+- Changes in ACL rules or syntax compared to the Redis version.
+- Missing or delayed secret mounts.
+- Malformed config files introduced during deployment.
 
-Không sửa bằng cách xóa ACL file hoặc bật user mặc định không mật khẩu trên production.
+Never resolve this in production by deleting the ACL file or enabling an unauthenticated default user.
 
-### 19.2. ACL LOG giúp gì?
+### 19.2. How Does ACL LOG Help?
 
-Khi Redis còn chạy và user có quyền:
+While Redis is running and the caller has permission:
 
 ```redis
 ACL LOG 10
 ```
 
-Lệnh này trả một phần các sự kiện ACL gần đây, như:
+This returns recent ACL events, such as:
 - Authentication failed.
 - Command not permitted.
 - Key/channel not permitted.
 
-Số lượng, thông tin client và cấu trúc trả về tùy phiên bản. Đây **không phải** log mọi command hay mọi lần login thành công, và có giới hạn lưu nội bộ.
+Entry count, client details, and returned structure vary by version. It is **not** a log of every command or every successful login, and it has a bounded internal buffer.
 
-### 19.3. Client error đôi khi không có server log tương ứng
+### 19.3. Client Errors May Lack a Matching Server Log Line
 
-Java exception kiểu `WRONGPASS` hoặc `NOPERM` có thể xuất hiện trong ứng dụng mà server log ở `notice` không chứa một dòng phản ánh từng request. Hãy so:
-- App log với exception class và Redis error type (không in password).
-- `ACL LOG` nếu được phép.
-- Phiên bản user/credential secret được rollout.
-- Địa chỉ endpoint thực tế và Redis role.
+Java exceptions like `WRONGPASS` or `NOPERM` can appear in the application without per-request lines in a `notice`-level server log. Compare:
+- Application logs showing exception classes and Redis error types (never logging passwords).
+- `ACL LOG` when authorized.
+- Deployed credential/secret versions.
+- Actual connected endpoint and Redis role.
 
-### 19.4. Không thu thập secrets trong log
+### 19.4. Never Capture Secrets in Logs
 
-Tránh ghi:
-- URI `redis://user:password@host` nguyên văn.
-- ACL password, token, private key, cert key material.
-- Redis `AUTH` command parameters.
-- Full command từ `MONITOR` hoặc dump serialized session.
+Avoid logging:
+- Literal `redis://user:password@host` URIs.
+- ACL passwords, tokens, private keys, or certificate key material.
+- Redis `AUTH` command arguments.
+- Full commands from `MONITOR` or dumped serialized sessions.
 
-Chỉ log endpoint host/port đã chuẩn hóa, loại lỗi, request ID không nhạy cảm và cấu hình version/hash phù hợp.
+Log only sanitized host/port endpoints, error classes, non-sensitive request IDs, and config versions/hashes.
 
-## 20. Lỗi Cluster và Sentinel: log một node không nói hết sự thật
+## 20. Cluster and Sentinel Errors: One Node's Log Does Not Tell the Whole Story
 
-Khi triển khai Redis Cluster hoặc Redis Sentinel, ngoài Redis server log cần thu **control-plane logs** và topology state.
+In Redis Cluster or Redis Sentinel deployments, collect **control-plane logs** and topology state alongside Redis server logs.
 
 ### 20.1. Redis Cluster
 
-Sự kiện quan trọng:
-- Node được đánh dấu `PFAIL` rồi `FAIL`.
-- Replica election/failover.
-- Cluster state chuyển `ok`/`fail`.
-- Slot ownership/config epoch thay đổi.
-- Replica disconnected/resynchronized.
-- Cluster bus không liên lạc được.
+Important events:
+- Nodes marked `PFAIL`, then `FAIL`.
+- Replica elections and failovers.
+- Cluster state transitions (`ok`/`fail`).
+- Slot ownership and config epoch changes.
+- Replicas disconnecting or resynchronizing.
+- Unreachable Cluster bus connections.
 
-Lệnh quan sát:
+Inspection commands:
 
 ```redis
 CLUSTER INFO
@@ -989,13 +989,13 @@ CLUSTER SHARDS
 INFO replication
 ```
 
-Lệnh `CLUSTER SHARDS` yêu cầu Redis 7.0+; khi Redis cũ, dùng `CLUSTER SLOTS`.
+`CLUSTER SHARDS` requires Redis 7.0+; on older versions, use `CLUSTER SLOTS`.
 
-Một lỗi `CLUSTERDOWN` có thể đến từ slot thiếu, primary owner FAIL hoặc node mất majority. Một dòng `Ready to accept connections` trên một node **không chứng minh** Cluster đã phục hồi.
+A `CLUSTERDOWN` error can stem from uncovered slots, a `FAIL` primary, or loss of majority. A `Ready to accept connections` line on a single node **does not prove** the Cluster has recovered.
 
 ### 20.2. Redis Sentinel
 
-Các event phổ biến gồm:
+Common events include:
 
 ```text
 +sdown
@@ -1008,13 +1008,13 @@ Các event phổ biến gồm:
 +failover-end
 ```
 
-Tên event và timing cụ thể phụ thuộc phiên bản. Đọc **toàn bộ timeline** từ các Sentinel liên quan, không chỉ một sự kiện `+switch-master`.
+Exact event names and timing depend on version. Read the **full timeline** across all participating Sentinels rather than a single `+switch-master` line.
 
-### 20.3. Redis server restart khác failover
+### 20.3. Redis Server Restart Differs from Failover
 
-Một replica có thể được promote thành primary **không cần restart**; Redis role đổi nhưng `run_id` vẫn giữ. Ngược lại, Redis primary restart và trở thành replica khi trở lại cũng có thể tạo log mới.
+A replica can be promoted to primary **without restarting**; its Redis role changes while `run_id` stays the same. Conversely, a restarted primary rejoining as a replica emits fresh startup logs.
 
-Khi hỏi “Redis đã restart hay chỉ failover?”, phối hợp:
+When asking "Did Redis restart or just fail over?", combine:
 
 ```redis
 INFO server
@@ -1022,36 +1022,36 @@ ROLE
 INFO replication
 ```
 
-và Sentinel/Cluster events, process/container restart count.
+with Sentinel/Cluster events and process/container restart counts.
 
-### 20.4. Replication sync chưa chắc là lỗi
+### 20.4. Replication Sync Is Not Necessarily an Error
 
-Log dạng “Connecting to MASTER”, “Full resync from master”, “MASTER <-> REPLICA sync started/finished” có thể xuất hiện bình thường khi replica mới tham gia.
+Messages such as "Connecting to MASTER", "Full resync from master", or "MASTER <-> REPLICA sync started/finished" occur normally when a new replica joins.
 
-Nhưng nếu full sync lặp liên tục:
-- Network chập chờn.
-- Replication backlog không đủ.
-- Replica thường xuyên restart.
-- Disk/memory/tốc độ tải RDB không đáp ứng.
-- Config/ACL/TLS replication sai.
+However, repeated full syncs point to:
+- Flapping network links.
+- Insufficient replication backlog.
+- Frequent replica restarts.
+- Disk/memory/RDB transfer bottlenecks.
+- Wrong replication config, ACLs, or TLS settings.
 
-Không mở incident chỉ vì một lần full sync sau deployment hợp lệ; xem **tần suất**, duration và ảnh hưởng lên SLO.
+Do not open an incident solely for a single full sync after a planned deployment; evaluate **frequency**, duration, and SLO impact.
 
-## 21. Cấu hình runtime khác cấu hình khởi động
+## 21. Runtime Configuration Differing from Startup Configuration
 
-Một bẫy vận hành: Redis chạy tốt sau `CONFIG SET`, nhưng restart lại áp dụng file cấu hình cũ.
+An operational trap: Redis runs fine after `CONFIG SET`, yet a restart reverts to the old config file.
 
-Ví dụ lý thuyết:
+Theoretical timeline:
 
 ```text
-T0: Redis startup từ redis.conf
-T1: Operator CONFIG SET maxmemory ...
-T2: Runtime có maxmemory mới
-T3: Pod/VM restart
-T4: Redis đọc redis.conf cũ -> maxmemory quay về giá trị cũ
+T0: Redis starts from redis.conf
+T1: Operator runs CONFIG SET maxmemory ...
+T2: Runtime uses new maxmemory
+T3: Pod/VM restarts
+T4: Redis reads old redis.conf -> maxmemory reverts to old value
 ```
 
-Khi Redis còn chạy:
+While Redis is running:
 
 ```redis
 CONFIG GET logfile
@@ -1066,117 +1066,117 @@ CONFIG GET bind
 CONFIG GET port
 ```
 
-Những lệnh `CONFIG GET` có thể bị giới hạn theo ACL hoặc dịch vụ managed; không mọi option đều được trả hoặc có thể sửa từ runtime.
+`CONFIG GET` may be restricted by ACLs or managed services; not all options are readable or mutable at runtime.
 
-### 21.1. CONFIG REWRITE có giới hạn
+### 21.1. Limitations of CONFIG REWRITE
 
-`CONFIG REWRITE` có thể ghi các tham số runtime về file config phù hợp nếu Redis hỗ trợ và có quyền. Nhưng nó **không phải** cơ chế thay Git/IaC/Helm/ConfigMap của tổ chức.
+`CONFIG REWRITE` can persist runtime parameters back to the config file when Redis supports it and has write access. However, it **does not replace** your Git/IaC/Helm/ConfigMap workflow.
 
-Trong môi trường immutable container:
-- File config có thể read-only.
-- ConfigSet runtime có thể mất khi pod được tái tạo.
-- Nguồn cấu hình chuẩn là manifest/secret/config-management.
+In immutable container environments:
+- Config files may be mounted read-only.
+- Runtime `CONFIG SET` changes are lost when pods are recreated.
+- The source of truth is your manifests, secrets, and configuration management.
 
-### 21.2. Diff cấu hình phải tránh secret
+### 21.2. Config Diffs Must Exclude Secrets
 
-Khi kiểm tra cấu hình ở các phiên bản:
-- Chỉ xuất **whitelist option không chứa secret** ra báo cáo.
-- Bảo vệ giá trị `requirepass`/ACL/TLS key.
-- Gắn config revision, image digest và startup timestamp.
-- Phân biệt config source và config đang hiệu lực.
+When auditing configurations across versions:
+- Export only an **allowlist of non-secret options** into reports.
+- Redact `requirepass`, ACL passwords, and TLS private keys.
+- Record config revision, image digest, and startup timestamp.
+- Distinguish source config from effective runtime config.
 
-Không gửi nguyên file Redis config ra chat/ticket công khai nếu có địa chỉ nội bộ hoặc secrets.
+Never paste raw Redis config files containing internal addresses or secrets into public chats or tickets.
 
-### 21.3. Một lỗi chỉ xảy ra sau reload có thể không phải parser
+### 21.3. Post-Reload Errors Are Not Always Parser Errors
 
-Khi thay config runtime, Redis có thể chấp nhận một số option nhưng hệ quả xuất hiện sau:
-- RDB mới thất bại vì path/permission.
-- Bật AOF gây rewrite/IO load.
-- Giảm `maxmemory` gây eviction/OOM.
-- Đổi client timeout làm connection bị đóng.
-- Đổi TLS/ACL khiến client mới không auth được.
+When changing runtime config, Redis may accept options immediately while consequences appear later:
+- New RDB saves fail due to path/permissions.
+- Enabling AOF triggers rewrite and I/O load.
+- Lowering `maxmemory` causes eviction or OOM.
+- Changing client timeout closes connections.
+- Changing TLS/ACLs breaks new client authentication.
 
-Những triệu chứng này cần so **thời điểm thay config** với log, counter và app telemetry.
+Correlate **config change timestamps** with logs, counters, and application telemetry.
 
-## 22. Ma trận lỗi cấu hình thường gặp
+## 22. Matrix of Common Configuration Errors
 
-| Triệu chứng | Bằng chứng gợi ý | Nguyên nhân cần kiểm tra | Không nên làm |
+| Symptom | Indicative Evidence | Causes to Check | What Not to Do |
 | --- | --- | --- | --- |
-| Service exit ngay sau start | Fatal config parse log, exit code | Unknown directive, invalid value, include | Đổi toàn bộ redis.conf không kiểm chứng |
-| Không thấy server log | Journal có lỗi open logfile | Log path, permission, daemonize/stdout | Kết luận Redis chưa từng chạy |
-| Port không mở | TCP bind error | Port clash, bind IP, TLS port | Kill process khác chưa xác minh |
-| Chỉ local connect được | Remote connection refused/protected mode | bind, ACL, firewall, protected-mode | Mở `0.0.0.0` công khai, tắt bảo vệ |
-| TLS handshake fail | Cert/private key/handshake error | TLS mode, CA, expiry, file perms | Tắt TLS để bỏ lỗi |
-| Redis start nhưng dataset trống | Không có loading event hoặc mount sai | AOF/RDB path, volume, mode | Chấp nhận dữ liệu trống mà không đối soát |
-| Startup abort khi load AOF | Truncated/bad file format/manifest | AOF corruption, crash, storage | Xóa AOF/manifest gốc |
-| RDB BGSAVE fail | `rdb_last_bgsave_status:err` | Disk, permission, fork, COW | Tắt stop-writes không phê duyệt |
-| AOF write fail | `aof_last_write_status:err` | Full disk, IO, fsync | Nhầm là lỗi RDB |
-| Replica `MASTERDOWN` | Link down, stale policy | Network/auth/topology | Ghi trực tiếp lên replica |
-| `CLUSTERDOWN` | `cluster_state:fail` | Slot coverage, FAIL, majority | Ép slot ownership mù |
-| Client `WRONGPASS` | App logs/ACL LOG | Secret rollout, ACL user | In password vào log |
-| Client `READONLY` sau failover | ROLE cho thấy replica | Stale primary endpoint | Bật ghi trên replica |
-| Container OOMKilled | Kubernetes/OS event | RSS/COW/cgroup limit | Chỉ tăng `maxmemory` |
-| Redis reboot lặp | CrashLoopBackOff, startup log | Probe quá gắt, data load chậm | Restart vô hạn không đọc log |
+| Service exits immediately on start | Fatal config parse log, exit code | Unknown directive, invalid value, include | Replace entire `redis.conf` unverified |
+| No server log visible | Journal shows logfile open error | Log path, permissions, `daemonize`/stdout | Conclude Redis never ran |
+| Port fails to open | TCP bind error | Port clash, bind IP, TLS port | Kill another process without checking |
+| Only local connections work | Remote `Connection refused` / protected mode | `bind`, ACL, firewall, `protected-mode` | Open `0.0.0.0` publicly and disable protection |
+| TLS handshake failure | Cert/private key/handshake error | TLS mode, CA, expiry, file permissions | Disable TLS to silence errors |
+| Redis starts with empty dataset | No loading event or wrong mount | AOF/RDB path, volume, mode | Accept empty data without reconciliation |
+| Startup aborts loading AOF | Truncated/bad format/manifest error | AOF corruption, crash, storage | Delete original AOF/manifest |
+| RDB `BGSAVE` fails | `rdb_last_bgsave_status:err` | Disk, permissions, fork, CoW | Disable `stop-writes` unapproved |
+| AOF write failure | `aof_last_write_status:err` | Disk full, I/O, fsync | Mistake it for an RDB error |
+| Replica `MASTERDOWN` | Link down, stale policy | Network/auth/topology | Write directly to replica |
+| `CLUSTERDOWN` | `cluster_state:fail` | Slot coverage, FAIL, majority | Force slot ownership blindly |
+| Client `WRONGPASS` | App logs / `ACL LOG` | Secret rollout, ACL user | Print passwords into logs |
+| Client `READONLY` after failover | `ROLE` shows replica | Stale primary endpoint | Enable writes on replica |
+| Container `OOMKilled` | Kubernetes/OS event | RSS/CoW/cgroup limit | Only raise `maxmemory` |
+| Redis reboots repeatedly | `CrashLoopBackOff`, startup logs | Overly tight probes, slow data load | Restart endlessly without reading logs |
 
-### 22.1. Cùng error nhưng nguyên nhân thay đổi theo môi trường
+### 22.1. Same Error Message, Different Root Cause by Context
 
-`Permission denied` lúc mở file ACL khác hoàn toàn `Permission denied` lúc tạo RDB tạm. Cần lưu **path, operation, phase** trong sự kiện điều tra, không chỉ grep một từ “permission”.
+`Permission denied` opening an ACL file is completely different from `Permission denied` creating a temporary RDB file. Always capture **path, operation, and phase** during investigation rather than just grepping for "permission."
 
-### 22.2. Severity trong log không phải mức ưu tiên incident tự động
+### 22.2. Log Severity Is Not Automatically Incident Priority
 
-Một warning về memory overcommit có thể có ảnh hưởng dài hạn, nhưng chưa khiến service down ngay; một client-side `WRONGPASS` có thể ngăn toàn bộ lưu lượng mặc dù server log ít thông tin.
+A memory overcommit warning has long-term implications without immediately taking down service; conversely, client-side `WRONGPASS` can block 100% of traffic even while server logs remain quiet.
 
-Alerting phải dựa trên **tác động dịch vụ, tần suất và điều kiện môi trường**, không chỉ lọc mọi dòng có `#`.
+Alerting must reflect **service impact, rate, and environment conditions**, not simply matching every log line containing `#`.
 
-## 23. Dựng timeline sự cố có thể kiểm chứng
+## 23. Building a Verifiable Incident Timeline
 
-Một kỹ sư không nên chỉ cắt 3 dòng Redis log và tuyên bố nguyên nhân. Xây timeline chứa bằng chứng từ nhiều thành phần.
+Do not cut 3 lines from a Redis log and declare a root cause. Assemble a timeline backed by evidence from multiple components.
 
-Ví dụ mô phỏng:
+Simulated example:
 
-| Thời gian | Nguồn | Sự kiện | Kết luận có thể rút ra |
+| Time | Source | Event | Valid Conclusion |
 | --- | --- | --- | --- |
-| 09:00:00 | Deployment | Config revision B được đưa vào pod | Có thay đổi gần thời điểm lỗi |
-| 09:00:02 | Kubernetes | Redis container bắt đầu | Process được tạo |
-| 09:00:03 | Redis stderr | Error loading ACL file | Redis có thể abort trước ready |
-| 09:00:03 | Kubernetes | Container exit code != 0 | Startup không thành công |
-| 09:00:05 | Application | Connection refused | Client không thể dùng endpoint |
-| 09:00:15 | Kubernetes | Restart lần 2, cùng lỗi | Vòng crash lặp |
-| 09:10:00 | Deployment | Rollback config được phê duyệt | Giảm rủi ro nếu lỗi do B |
-| 09:10:05 | Redis | Ready to accept connections | Process đã khởi động |
-| 09:10:06 | Health | PING/INFO và kiểm tra key contract OK | Có bằng chứng phục hồi thêm |
+| 09:00:00 | Deployment | Config revision B rolled out to pod | Change occurred right before failure |
+| 09:00:02 | Kubernetes | Redis container starts | Process created |
+| 09:00:03 | Redis stderr | Error loading ACL file | Redis may abort before ready |
+| 09:00:03 | Kubernetes | Container exit code != 0 | Startup failed |
+| 09:00:05 | Application | `Connection refused` | Clients cannot use endpoint |
+| 09:00:15 | Kubernetes | Restart #2, same error | Crash loop |
+| 09:10:00 | Deployment | Approved config rollback | Mitigates risk if B caused failure |
+| 09:10:05 | Redis | `Ready to accept connections` | Process started |
+| 09:10:06 | Health | `PING`/`INFO` and key contract checks OK | Further recovery evidence |
 
-### 23.1. Correlation ID nào có ích?
+### 23.1. Useful Correlation Identifiers
 
-Trong telemetry hợp nhất:
-- `service` và `environment`.
-- Redis node ID/hostname/port.
-- Pod UID/container ID.
+In unified telemetry:
+- `service` and `environment`.
+- Redis node ID / hostname / port.
+- Pod UID / container ID.
 - Process `run_id`, PID.
-- Deployment/config/image version.
-- Event timestamp và time zone.
-- Redis role và topology epoch (nếu Cluster).
-- Trace/request ID **không chứa PII**.
-- Error class/message đã redact.
+- Deployment / config / image version.
+- Event timestamp and time zone.
+- Redis role and topology epoch (if Cluster).
+- Non-PII trace/request IDs.
+- Redacted error class/message.
 
-Redis server log không có trace ID của từng request theo mặc định, do đó chỉ có thể tương quan **theo thời gian, node và context**, không tạo trực tiếp một span ID mà Redis không phát.
+Redis server logs do not carry per-request trace IDs by default, so correlate **by time, node, and context** rather than fabricating span IDs Redis never emitted.
 
-### 23.2. Định nghĩa chính xác “root cause”
+### 23.2. Defining "Root Cause" Precisely
 
-Nếu app nhận `Connection refused` vì pod không ready:
-- **Triệu chứng:** Java connect lỗi.
-- **Nguyên nhân gần:** Redis process không mở socket.
-- **Nguyên nhân gốc:** ACL file mới bị mount sai permission.
-- **Điều kiện góp phần:** deployment không test startup với UID/GID production.
-- **Biện pháp:** sửa secret mount, test config, thêm pre-deploy check/alert.
+If the application gets `Connection refused` because a pod is not ready:
+- **Symptom:** Java connection failures.
+- **Proximate cause:** Redis process did not open its listening socket.
+- **Root cause:** Newly mounted ACL file had incorrect permissions.
+- **Contributing factor:** Deployment lacked startup testing under production UID/GID.
+- **Action items:** Fix secret mount permissions, validate config, add pre-deploy checks and alerts.
 
-Dùng những cấp độ này để tránh postmortem kết luận chung chung “Redis crash”.
+Using these levels prevents vague postmortems that conclude simply "Redis crashed."
 
-## 24. Thu thập bằng chứng tối thiểu cho incident
+## 24. Minimum Evidence Collection for an Incident
 
-Tùy Redis còn chạy hay không, bộ bằng chứng khác nhau.
+Required evidence differs depending on whether Redis is currently running.
 
-### 24.1. Khi Redis đang chạy
+### 24.1. When Redis Is Running
 
 ```redis
 PING
@@ -1194,130 +1194,130 @@ CONFIG GET save
 ROLE
 ```
 
-**Chỉ chạy khi user/ACL cho phép**, không dùng quyền admin của mọi service. Không nhất thiết phải gọi mọi lệnh trong mỗi healthcheck; ưu tiên thu bộ dữ kiện vừa đủ theo incident.
+**Run only what user/ACL permissions allow**; do not give every service admin rights. Not every health check needs all commands—gather what fits the incident.
 
-Nếu có Cluster:
+If Cluster:
 
 ```redis
 CLUSTER INFO
 CLUSTER NODES
 ```
 
-Nếu là Sentinel process:
+If Sentinel:
 
 ```redis
 SENTINEL MASTER mymaster
 SENTINEL CKQUORUM mymaster
 ```
 
-### 24.2. Khi Redis không chạy
+### 24.2. When Redis Is Not Running
 
-Không chạy `CONFIG GET`/`INFO` và báo “không có dữ liệu”; cần:
-- Log stderr/stdout của lần start thất bại.
-- systemd journal/container previous logs.
-- Exit code/OOM reason.
-- ExecStart/container args + config revision.
-- Quyền/mount của file config, ACL, TLS, log, RDB/AOF.
-- OS/kernel events và disk/memory.
-- Version Redis binary/image.
+Do not run `CONFIG GET`/`INFO` and report "no data"; gather:
+- stdout/stderr logs from the failed launch.
+- systemd journal or container `--previous` logs.
+- Exit code / OOM kill reason.
+- `ExecStart` / container args + config revision.
+- Permissions and mounts for config, ACL, TLS, logs, and RDB/AOF files.
+- OS/kernel events, disk space, and memory stats.
+- Redis binary/image version.
 
-### 24.3. Không dùng MONITOR như một startup debugger
+### 24.3. Do Not Use MONITOR as a Startup Debugger
 
-`MONITOR` yêu cầu Redis đã chạy và có thể tạo overhead/hiển thị command data. Nó không cứu được thông điệp từ process đã chết trước ready.
+`MONITOR` requires Redis to be running and adds overhead while exposing command data. It cannot recover messages from a process that died before becoming ready.
 
-Tương tự, `SLOWLOG` chủ yếu đo thời gian thực thi command, không phải nhật ký quá trình parse config và load RDB.
+Likewise, `SLOWLOG` measures command execution time, not config parsing or RDB loading logs.
 
-## 25. Bảo mật và độ tin cậy của log
+## 25. Security and Reliability of Logs
 
-Log là dữ liệu vận hành nhạy cảm, có thể chứa:
-- Hostname/IP nội bộ.
-- Path của volume/certificate.
-- Tên key/namespace, tenant, user ID nếu app tự log.
-- Tên user ACL.
-- Tên database/endpoint trong error.
-- Thông tin liên quan thời điểm restart/failover.
-- Stack trace Java có URI đầy đủ (nguy cơ lộ password).
+Logs are sensitive operational data that can contain:
+- Internal hostnames and IPs.
+- Volume and certificate paths.
+- Key/namespace names, tenants, or user IDs if logged by apps.
+- ACL usernames.
+- Database/endpoint names in errors.
+- Restart and failover timing.
+- Java stack traces containing full connection URIs (risking password leaks).
 
-### 25.1. Chính sách log an toàn
+### 25.1. Safe Logging Policy
 
-- Tách log theo environment/service/team, cấp quyền đọc tối thiểu.
-- Mask/redact credentials và token trước khi gửi collector.
-- Giới hạn quyền vào pod shell, journal và log platform.
-- Bật TLS giữa collector và hệ nhận log phù hợp.
-- Có retention/rotation theo policy, không giữ vĩnh viễn vì “đề phòng”.
-- Có audit khi ai xem/export log chứa metadata nhạy cảm.
-- Không tự ghi raw Redis command arguments vào Redis server log.
+- Segregate logs by environment/service/team with least-privilege read access.
+- Mask/redact credentials and tokens before shipping to collectors.
+- Restrict access to pod shells, journals, and log platforms.
+- Enable TLS between log collectors and backends.
+- Enforce retention/rotation policies rather than keeping logs forever "just in case."
+- Audit access/exports of logs containing sensitive metadata.
+- Never write raw Redis command arguments into Redis server logs.
 
-### 25.2. Các thao tác chẩn đoán có thể làm lộ dữ liệu
+### 25.2. Diagnostic Artifacts That Can Leak Data
 
-Không đưa vào ticket công khai:
-- `MONITOR` output với command đầy đủ.
-- `ACL LIST` chưa redact.
+Never attach to public tickets:
+- Raw `MONITOR` output with full commands.
+- Unredacted `ACL LIST`.
 - Full container environment variables.
-- Redis config file chứa password/secrets.
-- Redis key names chứa session token hoặc email.
-- Coredump, heap dump, RDB/AOF file từ production.
+- Redis config files containing passwords or secrets.
+- Redis key names containing session tokens or emails.
+- Production coredumps, heap dumps, or RDB/AOF files.
 
-Phải có quy trình cấp quyền riêng cho artifacts phục vụ forensics.
+Enforce separate authorization workflows for forensic artifacts.
 
-### 25.3. Log injection và dữ liệu không tin cậy
+### 25.3. Log Injection and Untrusted Input
 
-Ứng dụng có thể log message chứa giá trị user nhập; nếu đưa thẳng vào log không chuẩn hóa, newline/control characters có thể làm đảo lộn việc phân tích dòng log.
+Applications may log user-supplied values; writing raw input into unstructured logs allows newlines or control characters to forge or corrupt log lines.
 
-Ưu tiên log có cấu trúc, escape các giá trị không tin cậy và không đưa raw payload vào trường message mà không lọc.
+Prefer structured logging, escape untrusted fields, and never inject raw payloads unvalidated into message strings.
 
-### 25.4. Log không phải backup
+### 25.4. Logs Are Not Backups
 
-Server log có thể mô tả một thao tác save thành công, nhưng:
-- Không chứng minh backup đã chuyển sang nơi khác.
-- Không chứng minh backup có thể restore.
-- Không chứa toàn bộ dữ liệu cần phục hồi.
-- Không đảm bảo mọi ghi đã được fsync nếu application ACK trước đó.
+Server logs can show a save succeeded, yet:
+- Do not prove the backup was copied off-host.
+- Do not prove the backup is restorable.
+- Do not hold the actual recoverable data.
+- Do not guarantee every write was fsynced before client ACK.
 
-Cần test restore và metrics persistence theo thiết kế durability, không thay bằng một dòng log `DB saved on disk`.
+Verify durability through restore tests and persistence metrics, not just a `DB saved on disk` log line.
 
-## 26. Thiết kế alerting: không chỉ grep ERROR
+## 26. Designing Alerts: Beyond Grepping for ERROR
 
-Một alert có ích cần gắn **ngữ cảnh và hành động**.
+An actionable alert must provide **context and next steps**.
 
-| Alert | Signal gợi ý | Ý nghĩa | Phản ứng |
+| Alert | Suggested Signal | Meaning | Response |
 | --- | --- | --- | --- |
-| Redis startup failed | Container exit + không có ready | Process không phục vụ | Thu previous logs, config, volume |
-| CrashLoopBackOff | Restart count tăng + startup errors | Service liên tục crash | Ngăn vòng restart vô ích, tìm root cause |
-| Unexpected restart | Uptime giảm/run_id đổi ngoài lịch | Mất process, cache cold | Đối chiếu OOM, deploy, exit |
-| RDB save failed | Log + `rdb_last_bgsave_status:err` | Snapshot không bền | Kiểm tra disk/fork/permissions |
-| AOF write error | Log + `aof_last_write_status:err` | Mất bảo vệ AOF | Kiểm tra IO/fsync, dữ liệu rủi ro |
-| ACL failures spike | `ACL LOG`/Java `WRONGPASS` | Credential rollout/attack/misconfig | Kiểm tra identity và nguồn |
-| Replication link down | Log + `INFO replication` | Replica lag/HA suy giảm | Điều tra network/auth/sync |
-| Cluster state fail | `cluster_state:fail` + client `CLUSTERDOWN` | Slot/quorum lỗi | CLUSTER INFO/NODES, safe runbook |
-| Sentinel failover | `+switch-master` + role đổi | Primary đổi | Xác minh client discovery và data |
-| Disk near full | OS metrics, RDB/AOF/log | Nguy cơ persistence fail | Capacity/rotation có kiểm soát |
-| TLS cert expiry | Cert telemetry, handshake errors | Khách hàng không kết nối | Renew/rollout đúng hạn |
-| High log volume | Bytes/s tăng, disk quota | Khả năng log storm | Điều chỉnh sampling/level có quản lý |
+| Redis startup failed | Container exit + no ready event | Process not serving | Collect previous logs, config, volume state |
+| `CrashLoopBackOff` | Restart count rising + startup errors | Service crashing repeatedly | Stop blind restart loops, find root cause |
+| Unexpected restart | Uptime drop / `run_id` change unscheduled | Process lost, cold cache | Correlate OOM, deploys, exit codes |
+| RDB save failed | Log + `rdb_last_bgsave_status:err` | Snapshot not durable | Inspect disk/fork/permissions |
+| AOF write error | Log + `aof_last_write_status:err` | AOF protection impaired | Check I/O/fsync, data at risk |
+| ACL failures spike | `ACL LOG` / Java `WRONGPASS` | Secret rollout / attack / misconfig | Check identity and source |
+| Replication link down | Log + `INFO replication` | Replica lag / HA degraded | Investigate network/auth/sync |
+| Cluster state fail | `cluster_state:fail` + client `CLUSTERDOWN` | Slot/quorum failure | `CLUSTER INFO`/`NODES`, safe runbook |
+| Sentinel failover | `+switch-master` + role change | Primary changed | Verify client discovery and data |
+| Disk near full | OS metrics, RDB/AOF/log | Risk of persistence failure | Controlled capacity/rotation action |
+| TLS cert expiry | Cert telemetry, handshake errors | Clients unable to connect | Renew and roll out before expiry |
+| High log volume | Bytes/s spike, disk quota | Potential log storm | Adjust level/sampling safely |
 
-### 26.1. Sự kiện log đơn lẻ chưa chắc incident
+### 26.1. A Single Log Event Is Not Always an Incident
 
-Ví dụ một `BGSAVE` success là sự kiện bình thường, không nên cảnh báo pager. Một replica full sync sau deploy có thể bình thường, nhưng full sync lặp 100 lần/giờ là bất thường.
+For instance, a single `BGSAVE` success is routine, not pager-worthy. A single replica full sync after an approved deploy may be normal, whereas 100 full syncs per hour is abnormal.
 
-Alert nên xét:
-- Rate/số lần trong cửa sổ thời gian.
-- Có ảnh hưởng request/SLO không.
-- Trạng thái từ metrics.
-- Config/deploy revision.
-- Retry hay transient đã khôi phục chưa.
-- Số primary/replica bị ảnh hưởng.
+Alerts should evaluate:
+- Rate/count within a time window.
+- Impact on requests and SLOs.
+- Corroborating metric states.
+- Config/deploy revisions.
+- Whether transient retries recovered.
+- Number of affected primaries/replicas.
 
-### 26.2. Khi server chết trước ready, metric vắng mặt cũng là signal
+### 26.2. When the Server Dies Before Ready, Missing Metrics Are a Signal
 
-Nếu Redis chưa khởi động, các metrics exporter kết nối Redis cũng không thu được. Không chỉ cảnh báo khi `rdb_last_bgsave_status:err`; phải có:
-- `up`/scrape success.
-- Process/container exit/restarts.
-- “No data” detector có phân biệt maintenance.
-- Central logs và control-plane events.
+If Redis fails to start, metric exporters cannot scrape it. Never rely solely on alerts like `rdb_last_bgsave_status:err`; also monitor:
+- `up` / scrape success.
+- Process/container exits and restarts.
+- "No data" detectors aware of maintenance windows.
+- Central logs and control-plane events.
 
-### 26.3. Alert không được chứa password
+### 26.3. Alerts Must Never Contain Passwords
 
-Một thông báo nên nói:
+An alert payload should look like:
 
 ```text
 service=checkout
@@ -1328,13 +1328,13 @@ deployment_revision=abc123
 action=verify_acl_secret_and_rollout
 ```
 
-Không gửi `redis://user:real-password@redis-prod-02:6379` trong email/slack alert.
+Never include `redis://user:real-password@redis-prod-02:6379` in email or Slack alerts.
 
-## 27. Java/Jedis: health probe có thể giúp xác nhận restart
+## 27. Java/Jedis: Health Probes Can Confirm Restarts
 
-Khi Redis đang chạy, chương trình Java có thể thu `INFO server` và `INFO persistence` để bổ sung cho logs.
+When Redis is running, a Java program can collect `INFO server` and `INFO persistence` to complement logs.
 
-Ví dụ dùng Jedis với Redis lab **không bật auth/TLS**. Trong production, cấu hình credentials, TLS, timeout và pooling theo chuẩn dự án.
+Example using Jedis against a lab Redis **without auth/TLS**. In production, configure credentials, TLS, timeouts, and pooling per project standards.
 
 ```java
 import java.util.HashMap;
@@ -1390,11 +1390,11 @@ public final class RedisStartupObservabilityProbe {
                     "aof_last_write_status", "unknown"));
 
         } catch (JedisConnectionException e) {
-            // Redis co the chua start, khong phai INFO tra data rong.
+            // Redis may not have started yet; not an empty INFO result.
             System.err.println(
                 "redis_unreachable; inspect service/container startup logs");
         } catch (JedisDataException e) {
-            // Redis reply voi loi command/auth/ACL.
+            // Redis replied with a command/auth/ACL error.
             System.err.println(
                 "redis_command_rejected; verify ACL and server state");
         }
@@ -1402,38 +1402,38 @@ public final class RedisStartupObservabilityProbe {
 }
 ```
 
-### 27.1. Tại sao không in nguyên exception message?
+### 27.1. Why Not Print the Raw Exception Message?
 
-Một số exception hoặc connection URL có thể chứa host, user hay thông tin nhạy cảm tùy client/configuration. Trong ví dụ, chương trình in **nhãn lỗi chung**; production cần structured logging đã mask và có request ID/endpoint được kiểm soát.
+Some exceptions or connection URLs can contain hosts, usernames, or sensitive details depending on client configuration. The example prints **generic error labels**; production should use masked structured logging with controlled request IDs and endpoints.
 
-### 27.2. Probe không thay thế platform logs khi Redis không chạy
+### 27.2. Probes Cannot Replace Platform Logs When Redis Is Down
 
-Nếu Redis abort trước socket:
-- `JedisConnectionException` chỉ giúp biết Redis không thể kết nối.
-- Java **không có** log parse-config hoặc lỗi đọc AOF.
-- Phải lấy log systemd/Docker/Kubernetes ở server side.
+If Redis aborts before opening its socket:
+- `JedisConnectionException` only tells you Redis is unreachable.
+- Java **does not receive** config-parse or AOF-loading logs.
+- You must inspect systemd/Docker/Kubernetes logs on the server side.
 
-Không biến lỗi kết nối thành kết quả health “Redis OK nhưng chưa có metrics”.
+Never turn a connection error into "Redis OK, no metrics available."
 
-### 27.3. Cần so run_id giữa nhiều mẫu
+### 27.3. Compare run_id Across Multiple Samples
 
-Một `run_id` chỉ có ý nghĩa khi so với mẫu trước đó của **cùng node/instance identity**. Nếu client được load balance tới hai Redis node khác nhau, run_id thay đổi không nhất thiết là restart; có thể chỉ là route mới.
+A `run_id` is only meaningful when compared against previous samples from the **same node/instance identity**. If traffic is load-balanced across two different Redis nodes, a changing `run_id` does not necessarily mean a restart—it may just be a different backend.
 
-### 27.4. Probe mỗi request là không cần thiết
+### 27.4. Probing on Every Request Is Unnecessary
 
-Thu metrics định kỳ qua exporter/agent, không gọi ba lệnh `INFO` cho mọi HTTP request. Việc tăng tần suất health probe trong incident cần cân đối tải Redis và tính hữu ích của dữ liệu.
+Collect metrics periodically via an exporter/agent rather than running three `INFO` commands on every HTTP request. Raising probe frequency during incidents must balance Redis overhead against diagnostic value.
 
-## 28. Java: phân loại lỗi client để liên hệ với log server
+## 28. Java: Classifying Client Errors to Correlate with Server Logs
 
-Một service cần giữ tách biệt:
-- **Connection error:** Redis endpoint chưa sẵn sàng hoặc network/TLS lỗi.
-- **Authentication/ACL error:** Redis trả lỗi từ chối.
-- **Read-only replica:** Sau failover, client ghi nhầm node.
+A service should distinguish:
+- **Connection error:** Redis endpoint unreachable or network/TLS failure.
+- **Authentication/ACL error:** Redis rejected credentials or permissions.
+- **Read-only replica:** After failover, client wrote to the wrong node.
 - **Cluster routing error:** `MOVED`, `ASK`, `CLUSTERDOWN`.
-- **Persistence policy error:** `MISCONF` hoặc OOM.
-- **Timeout khi ghi:** outcome **không biết chắc**.
+- **Persistence policy error:** `MISCONF` or OOM.
+- **Write timeout:** outcome is **unknown**.
 
-Ví dụ pseudo-code policy, **không phải mã Jedis biên dịch nguyên xi**:
+Policy pseudocode example (**not directly compilable Jedis code**):
 
 ```java
 Result performWriteWithPolicy(Request request) {
@@ -1449,21 +1449,21 @@ Result performWriteWithPolicy(Request request) {
         alert("redis_cluster_down");
         throw new DependencyUnavailable(error);
     } catch (RedisTimeoutAfterSend error) {
-        // Redis co the da xu ly write nhung response bi mat.
+        // Redis may have processed the write while the response was lost.
         return reconcileWithDurableRequestId(request);
     }
 }
 ```
 
-Chú ý:
-- Các class exception trên **đặt tên mô tả**, không phải type thật của một phiên bản Jedis.
-- Nếu lệnh `INCR` đã thực thi nhưng client timeout, retry có thể tăng hai lần.
-- Với thanh toán/inventory, giữ source of truth và idempotency bên ngoài Redis khi yêu cầu bền vững nghiêm ngặt.
-- Đối chiếu time window của client exception với log Redis startup/role/persistence trước khi kết luận root cause.
+Notes:
+- These exception classes have **descriptive placeholder names**, not actual types from a specific Jedis version.
+- If `INCR` already executed before a client timeout, retrying blindly can increment twice.
+- For payments or inventory, keep the source of truth and idempotency outside Redis when strict durability is required.
+- Correlate the client exception window with Redis startup/role/persistence logs before concluding root cause.
 
-## 29. Lab A — đọc log và so trạng thái Redis bình thường
+## 29. Lab A — Reading Logs and Inspecting Normal Redis State
 
-Chạy trên Redis lab đã có sẵn, không cần chỉnh cấu hình:
+Run on an existing lab Redis without modifying configuration:
 
 ```redis
 PING
@@ -1478,24 +1478,24 @@ CONFIG GET save
 CONFIG GET appendonly
 ```
 
-Trả lời:
+Answer:
 
-1. Redis báo phiên bản và mode nào?
-2. `run_id` và `uptime_in_seconds` là gì?
-3. `loglevel` hiện tại?
-4. Log dự kiến nằm ở file, stdout hay syslog?
-5. `daemonize` có phù hợp cách chạy trong container/systemd không?
-6. RDB/AOF nào được bật?
-7. Server log có ghi startup/ready của cùng lần chạy không?
-8. Nếu không tìm được log, đã kiểm tra đúng sink chưa?
-9. Nếu node là replica, có `master_link_status:up` không?
-10. Nếu Redis Cluster, `cluster_state` có `ok` không?
+1. Which version and mode does Redis report?
+2. What are `run_id` and `uptime_in_seconds`?
+3. What is the current `loglevel`?
+4. Are logs expected to go to a file, stdout, or syslog?
+5. Is `daemonize` appropriate for container/systemd execution?
+6. Which persistence modes (RDB/AOF) are enabled?
+7. Do server logs show startup/ready messages from the same run?
+8. If logs are missing, did you verify the actual configured sink?
+9. If the node is a replica, is `master_link_status:up`?
+10. If Redis Cluster, is `cluster_state` `ok`?
 
-Không sửa cấu hình chỉ để trả lời các câu hỏi trên.
+Do not alter configuration just to answer these questions.
 
-## 30. Lab B — phân tích ba đoạn log giả lập
+## 30. Lab B — Analyzing Three Simulated Log Excerpts
 
-### 30.1. Ca 1: sai cấu hình khiến Redis không start
+### 30.1. Case 1: Config Error Preventing Redis from Starting
 
 ```text
 08:00:01 Service redis-server: starting
@@ -1505,14 +1505,14 @@ Không sửa cấu hình chỉ để trả lời các câu hỏi trên.
 08:00:04 Java: Connection refused 127.0.0.1:6379
 ```
 
-Hãy xác định:
-- Redis lỗi trước hay sau khi phục vụ connection?
-- Có thể gọi `INFO server` không?
-- Cần xem config revision và exact line nào?
-- Vì sao sửa Java connection pool không giải quyết được root cause?
-- Cần rollback hay sửa cú pháp theo binary version?
+Determine:
+- Did Redis fail before or after serving connections?
+- Can you call `INFO server`?
+- Which config revision and exact line should you inspect?
+- Why will tuning the Java connection pool not fix the root cause?
+- Should you roll back or fix the syntax for the running binary version?
 
-### 30.2. Ca 2: Redis start được nhưng BGSAVE lỗi
+### 30.2. Case 2: Redis Starts but BGSAVE Fails
 
 ```text
 08:00:00 Ready to accept connections
@@ -1522,14 +1522,14 @@ Hãy xác định:
 08:10:05 Java SET -> MISCONF
 ```
 
-Hãy xác định:
-- Vì sao `PING` có thể vẫn thành công?
-- Lỗi ở log file hay RDB directory?
-- Kiểm tra `INFO persistence` field nào?
-- Có nên tắt `stop-writes-on-bgsave-error` không?
-- Khi nào xác nhận persistence đã phục hồi?
+Determine:
+- Why can `PING` still succeed?
+- Is the permission error on the log file or the RDB directory?
+- Which `INFO persistence` fields should you inspect?
+- Should you disable `stop-writes-on-bgsave-error`?
+- When can you confirm persistence has recovered?
 
-### 30.3. Ca 3: Redis chạy nhưng client sai TLS/auth
+### 30.3. Case 3: Redis Runs While Clients Fail TLS/Auth
 
 ```text
 08:00:00 Ready to accept connections
@@ -1538,27 +1538,28 @@ Hãy xác định:
 08:00:02 App C: PONG
 ```
 
-Hãy xác định:
-- Redis đã thực sự ready hay chưa?
-- App nào dùng đúng giao thức/cert/user?
-- Những lỗi client này có phải tất cả đều do Redis server crash không?
-- Có thông tin nào cần redact trước khi gửi log cho đội khác?
-- Vì sao một app trả PONG không chứng minh mọi ứng dụng auth đúng?
-## 31. Lab C — thiết kế một Redis startup test an toàn
+Determine:
+- Is Redis actually ready?
+- Which app is using the right protocol, certificate, and credentials?
+- Are these client errors caused by a Redis server crash?
+- What information must be redacted before sending logs to another team?
+- Why does one app receiving `PONG` not prove all apps authenticate correctly?
 
-Bài thực hành này **không yêu cầu làm hỏng hệ thống thật**. Bạn có thể phân tích trên giấy, hoặc dùng Redis riêng trong testbed không chứa dữ liệu production.
+## 31. Lab C — Designing a Safe Redis Startup Test
 
-### 31.1. Chuẩn bị lab
+This exercise **does not require breaking a real system**. You can analyze on paper or use a dedicated Redis testbed with no production data.
 
-Một Redis test instance có:
-- Port không trùng Redis đang chạy.
-- File cấu hình độc lập.
-- Thư mục persistence/log riêng, user và quyền riêng.
-- Dataset demo có thể tạo lại.
-- Công cụ ghi nhận stdout/stderr và exit code.
-- Cơ chế dừng/dọn lab do người quản trị chịu trách nhiệm.
+### 31.1. Preparing the Lab
 
-Ví dụ config riêng:
+Use a Redis test instance with:
+- A port that does not conflict with any running Redis.
+- An independent config file.
+- Separate persistence/log directories, user, and permissions.
+- Reproducible demo data.
+- Capture of stdout/stderr and exit codes.
+- Clear teardown responsibility by the operator.
+
+Example dedicated config:
 
 ```conf
 port 6389
@@ -1570,48 +1571,48 @@ save ""
 appendonly no
 ```
 
-Đây là cấu hình **lab cache tạm**, chủ động tắt RDB/AOF để không đụng dữ liệu thật. Không dùng config này cho Redis chứa trạng thái không thể mất.
+This is an **ephemeral cache lab config** intentionally disabling RDB/AOF to avoid touching real data. Never use this config for Redis holding irreplaceable state.
 
-### 31.2. Kiểm tra lần khởi động sạch
+### 31.2. Verifying a Clean Startup
 
-Chỉ trong lab và sau khi đã xác minh port/config:
+Only in the lab after verifying port and config:
 
 ```bash
 redis-server /path/to/redis-lab.conf
 ```
 
-Trên terminal khác:
+In another terminal:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6389 PING
 redis-cli -h 127.0.0.1 -p 6389 INFO server
 ```
 
-Kỳ vọng:
-- Redis phát event startup và ready trên stdout.
-- `PING` trả `PONG`.
-- `INFO server` có `redis_version`, `run_id`, `uptime_in_seconds`.
-- Log không có lỗi bind/config/persistence.
+Expected:
+- Redis emits startup and ready events to stdout.
+- `PING` returns `PONG`.
+- `INFO server` includes `redis_version`, `run_id`, and `uptime_in_seconds`.
+- Logs show no bind, config, or persistence errors.
 
-### 31.3. Lab lỗi cấu hình trên bản sao
+### 31.3. Config Error Lab on a Copy
 
-Nếu muốn minh họa parser failure:
-1. **Sao chép** file lab đã tách biệt.
-2. Thay một directive bằng tên không hợp lệ trong **bản sao**, không sửa file đang phục vụ.
-3. Khởi động một process Redis lab dùng chính bản sao đó, khi port khác còn trống.
-4. Đọc thông báo fatal, offending directive/line và exit code.
-5. Khôi phục bản sao hoặc xóa lab theo quy trình.
-6. Không mang config lỗi này vào nguồn deploy production.
+To demonstrate parser failure:
+1. **Copy** the isolated lab config file.
+2. Replace one directive with an invalid name in **the copy**, never modifying a live config.
+3. Launch a lab Redis process using that copy on an unused port.
+4. Read the fatal message, offending directive/line, and exit code.
+5. Restore or clean up the lab according to procedure.
+6. Never carry the broken config into production deployment sources.
 
-**Bài học:** startup log của quá trình không ready có thể là bằng chứng duy nhất xác định dòng config sai.
+**Takeaway:** startup logs from a process that never became ready can be the only evidence pinpointing the invalid config line.
 
-### 31.4. Không tái hiện lỗi disk bằng cách làm đầy ổ thật
+### 31.4. Never Simulate Disk Errors by Filling a Real Disk
 
-Để học dạng lỗi `No space left on device`, dùng **mẫu log giả lập** hoặc môi trường fault injection đã được cấp quyền, không viết file vô hạn lên cùng volume mà Redis/OS đang dùng.
+To study `No space left on device` errors, use **simulated log samples** or an authorized fault-injection sandbox—never write unbounded files onto a volume shared with Redis or the OS.
 
-## 32. Lab D — đọc sự kiện restart và phân biệt ready với healthy
+## 32. Lab D — Reading Restart Events and Separating Ready from Healthy
 
-Có một timeline:
+Consider this timeline:
 
 ```text
 09:00:00 Pod created
@@ -1624,163 +1625,163 @@ Có một timeline:
 09:00:45 Java GET success
 ```
 
-Trả lời:
+Answer:
 
-1. Redis có nhất thiết crash trước `09:00:40` không?
-2. Khi readiness failed, có nên tự động tăng Redis `maxmemory` không?
-3. Nếu liveness probe kill Redis lúc `09:00:20`, điều gì có thể xảy ra?
-4. Phải đo thời gian load AOF/RDB và xác định probe startup như thế nào?
-5. Sau ready, có cần kiểm tra replica/Cluster/persistence/namespace không?
+1. Did Redis necessarily crash before `09:00:40`?
+2. When readiness failed, should you automatically raise Redis `maxmemory`?
+3. If the liveness probe killed Redis at `09:00:20`, what would happen?
+4. How should you measure AOF/RDB load time and size the startup probe?
+5. After `ready`, do you still need to check replica/Cluster/persistence/namespace state?
 
-**Định hướng:** Redis có thể đang tải dữ liệu hợp lệ trong một khoảng dài. Một readiness failure **không tương đương process crash**. Startup probe và thời gian tải dataset cần được thiết kế phù hợp với SLA và dữ liệu thực tế.
+**Guidance:** Redis may simply be performing a legitimate long dataset load. A readiness failure **does not equal a process crash**. Startup probes and load-time budgets must match real dataset size and SLAs.
 
-## 33. Lab E — phân loại lỗi từ ba nguồn quan sát
+## 33. Lab E — Classifying Errors from Three Observation Sources
 
-Bảng mô phỏng:
+Simulated table:
 
-| Nguồn | Bằng chứng |
+| Source | Evidence |
 | --- | --- |
 | Java application | `READONLY You can't write against a read only replica` |
 | Sentinel log | `+switch-master mymaster old-ip old-port new-ip new-port` |
-| Redis node | `ROLE` trả `slave` ở endpoint cũ |
+| Redis node | `ROLE` returns `slave` on the old endpoint |
 
-### 33.1. Cách suy luận
+### 33.1. Reasoning
 
-- Redis endpoint cũ **không nhất thiết đã crash**.
-- Sentinel đã thay đổi cấu hình primary.
-- App Java còn một connection/endpoint cũ sau failover.
-- Gửi `SET` tới replica bị từ chối `READONLY`.
-- Cần refresh Sentinel discovery hoặc pool đúng version.
+- The old Redis endpoint **did not necessarily crash**.
+- Sentinel updated the primary assignment.
+- The Java app still held a connection/endpoint from before failover.
+- Sending `SET` to the replica was rejected with `READONLY`.
+- Refresh Sentinel discovery or upgrade/fix the pooling client version.
 
-### 33.2. Điều không nên làm
+### 33.2. What Not to Do
 
-Không bật `replica-read-only no` chỉ để ghi được trên node cũ. Những write này không tự động trở thành dữ liệu chính thức trên primary mới, và có thể bị loại khi đồng bộ.
+Do not set `replica-read-only no` just to accept writes on the old node. Such writes do not replicate up to the new primary and can be overwritten during resync.
 
-### 33.3. Kết luận vận hành
+### 33.3. Operational Conclusion
 
-Dùng **log Sentinel + ROLE + Java error** để xác định vấn đề routing, thay vì đọc `READONLY` như lỗi file cấu hình startup.
+Combine **Sentinel logs + `ROLE` + Java errors** to identify a routing issue rather than misreading `READONLY` as a startup config error.
 
-## 34. Quản lý log rotation, retention và lưu trữ tập trung
+## 34. Managing Log Rotation, Retention, and Centralized Storage
 
-Bản thân một dòng log rất hữu ích có thể mất giá trị nếu file đã bị rotate hoặc pod bị thay thế trước khi incident được phân tích.
+Even a crucial log line loses value if rotated away or lost with a deleted pod before an incident is analyzed.
 
-### 34.1. Định nghĩa chính sách log
+### 34.1. Defining a Log Policy
 
-Một hệ thống Redis production nên xác định:
+A production Redis setup should define:
 - Sink: stdout/journal/syslog/file.
-- Owner của collector và nơi lưu log tập trung.
-- Thời gian lưu hot/cold log.
-- Disk quota/local retention để không chiếm volume RDB/AOF.
-- Tỷ lệ sampling cho message tần suất cao.
-- Quyền truy cập audit và encryption at rest/in transit.
-- Cách tìm log của **previous container**/process trước restart.
-- Time sync và nhãn service/environment/role.
+- Collector owner and centralized storage target.
+- Hot/cold log retention periods.
+- Disk quotas/local retention so logs never starve RDB/AOF volumes.
+- Sampling rates for high-frequency messages.
+- Access controls, audit trails, and encryption at rest/in transit.
+- How to retrieve logs from **previous containers**/processes after restarts.
+- Clock sync and `service`/`environment`/`role` labels.
 
-### 34.2. Rotation trên file có rủi ro riêng
+### 34.2. File-Based Rotation Has Specific Risks
 
-Nếu Redis ghi vào một file, giải pháp rotation phải hiểu server có mở lại file handle như thế nào theo phiên bản và nền tảng.
+If Redis logs to a file, rotation must align with how the server reopens file handles for your version and OS.
 
-Một số cách quản lý log dùng copy/truncate hoặc quy trình reopen/restart có thể có trade-off:
-- Mất một phần dòng đang ghi khi rotate.
-- Tăng I/O khi copy file lớn.
-- Giữ file descriptor tới file cũ.
-- Đầy disk nếu rotation không đúng.
+Approaches using copy/truncate or reopen/restart carry trade-offs:
+- Losing lines written mid-rotation.
+- High disk I/O copying large log files.
+- Redis holding an open file descriptor to an unlinked file.
+- Disk exhaustion if rotation misbehaves.
 
-**Không đưa một cấu hình logrotate vào production theo kiểu copy-paste** khi chưa kiểm tra hành vi Redis process và yêu cầu không mất log của tổ chức.
+**Never copy-paste a logrotate config into production** without testing Redis's behavior and your organization's zero-loss logging requirements.
 
-### 34.3. Collector không nên trở thành điểm gây sập Redis
+### 34.3. Collectors Must Not Crash Redis
 
-Nếu log agent CPU/IO cao:
-- Giới hạn resource của agent.
-- Ưu tiên asynchronous ingestion/buffer phù hợp.
-- Dự phòng khi log backend không nhận dữ liệu.
-- Không dùng synchronous remote logging trong đường thực thi của mỗi Redis command.
-- Tránh debug log volume tạo disk pressure cùng volume persistence.
+If a log agent consumes excessive CPU/I/O:
+- Enforce resource limits on the agent.
+- Use asynchronous ingestion and bounded buffers.
+- Degrade gracefully if the log backend is unavailable.
+- Never perform synchronous remote logging in the execution path of Redis commands.
+- Prevent debug log storms from creating disk pressure on persistence volumes.
 
-### 34.4. Log không bảo đảm chính xác tuyệt đối mọi sự kiện
+### 34.4. Logs Cannot Guarantee Capturing Every Event
 
-Nếu process bị `SIGKILL`/OOM kill tức thì, Redis có thể **không kịp phát một dòng shutdown**. Không thấy shutdown log không chứng minh server tự nhiên mất dữ liệu; phải xem kernel/container exit/OOM events.
+If the process receives `SIGKILL` or an immediate OOM kill, Redis may **not have time to emit a shutdown log**. Absence of a shutdown line does not prove no crash occurred; check kernel/container exit and OOM events.
 
-## 35. Runbook tổng hợp: Redis không khởi động sau deploy
+## 35. Comprehensive Runbook: Redis Fails to Start After Deployment
 
-### Bước 1 — Dừng các thao tác có thể làm mất chứng cứ
+### Step 1 — Stop Actions That Destroy Evidence
 
-Không:
-- Xóa AOF/RDB/manifest để “fix startup”.
-- Recreate PVC mà chưa lưu dữ liệu quan trọng.
-- Restart vô hạn mà không xem log lần trước.
-- Hạ ACL/TLS/protected-mode để truy cập tạm.
-- Thay file config của nhiều node cùng lúc.
+Do not:
+- Delete AOF/RDB/manifest files to "fix startup."
+- Recreate PVCs without preserving critical data.
+- Restart in an endless loop without reading previous logs.
+- Lower ACL/TLS/protected-mode protections for temporary access.
+- Modify config files across all nodes simultaneously.
 
-Nếu có dữ liệu giao dịch, xác định snapshot/backup/replica và rủi ro mất dữ liệu trước mọi thay đổi destructive.
+If transactional state is involved, verify snapshots, backups, replicas, and data-loss risks before any destructive action.
 
-### Bước 2 — Xác định process có chạy không
+### Step 2 — Check Whether the Process Is Running
 
-Quan sát:
-- systemd unit status và exit code.
+Inspect:
+- systemd unit status and exit code.
 - Docker container restart count.
-- Kubernetes pod events/`CrashLoopBackOff`/`OOMKilled`.
-- Redis data/log process đang chạy hay không.
-- Thời điểm rollout và phiên bản image.
+- Kubernetes pod events / `CrashLoopBackOff` / `OOMKilled`.
+- Whether Redis data/log processes are alive.
+- Rollout timestamp and image tag/digest.
 
-Nếu Redis chưa từng chạy (image pull/PVC chưa mount), chuyển sang xử lý hạ tầng, không săn Redis log không tồn tại.
+If Redis never ran (image pull failure or unmounted PVC), troubleshoot infrastructure rather than hunting nonexistent Redis logs.
 
-### Bước 3 — Đọc **log ngay trước exit**
+### Step 3 — Read **Logs Right Before Exit**
 
-- systemd: `journalctl` đúng unit/boot.
-- Docker: `docker logs` đúng container instance.
-- Kubernetes: `kubectl logs --previous` và `kubectl describe pod`.
-- Redis file: đúng `logfile`, đúng mount, quyền đọc.
+- systemd: `journalctl` for the exact unit and boot.
+- Docker: `docker logs` for the exact container instance.
+- Kubernetes: `kubectl logs --previous` and `kubectl describe pod`.
+- File logs: verify exact `logfile`, volume mount, and read permissions.
 
-Thu một đoạn đủ **trước và sau dòng fatal**, tránh mất context parser/IO.
+Capture enough lines **before and after the fatal message** to retain parser/I/O context.
 
-### Bước 4 — Phân loại phase bị lỗi
+### Step 4 — Classify the Failing Phase
 
 ```text
-Redis không ready
+Redis not ready
     |
-    +-- Fail parse config    -> offending option/value/include
+    +-- Failed config parsing -> offending option / value / include
     |
-    +-- Fail bind/listen     -> port/IP/socket/TLS
+    +-- Failed bind / listen  -> port / IP / socket / TLS
     |
-    +-- Fail load ACL/TLS    -> file/permission/format/secret
+    +-- Failed loading ACL/TLS -> file / permissions / format / secret
     |
-    +-- Fail load RDB/AOF    -> file health/format/manifest/version
+    +-- Failed loading RDB/AOF -> file health / format / manifest / version
     |
-    +-- Fail resource       -> OOM/cgroup/disk/process limits
+    +-- Failed resources      -> OOM / cgroup / disk / process limits
     |
-    +-- Redis ready          -> kiểm tra client/protected mode/
-                               Cluster/Sentinel/replication
+    +-- Redis ready           -> check client / protected mode /
+                                 Cluster / Sentinel / replication
 ```
 
-### Bước 5 — Xác minh cấu hình nguồn và quyền
+### Step 5 — Verify Source Configuration and Permissions
 
-- Chính xác ExecStart/command/args?
-- Đúng file `redis.conf`/include không?
-- Version Redis tương thích directive?
-- File ACL/TLS/volume tồn tại và có quyền?
-- Port và bind có hợp lệ trong namespace mạng?
-- Có thay đổi secret hoặc container UID/GID?
-- Đường RDB/AOF/log có disk quota phù hợp?
+- Exact `ExecStart` / container `command` / `args`?
+- Right `redis.conf` and `include` files?
+- Directives compatible with the Redis version?
+- ACL/TLS/volume files present and readable?
+- Port and `bind` valid inside the network namespace?
+- Recent secret rotation or container UID/GID change?
+- Sufficient disk quota for RDB/AOF/logs?
 
-Không chỉ chỉnh biến môi trường mà chưa xác nhận service manager có truyền biến đó cho Redis hay không.
+Do not merely update an environment variable without verifying whether the service manager passes it to Redis.
 
-### Bước 6 — Khôi phục theo phương án được phê duyệt
+### Step 6 — Recover Using an Approved Plan
 
-Tùy nguyên nhân:
-- Rollback cấu hình/release.
-- Sửa permission/mount.
-- Chỉnh port hoặc mapping khi đã xác nhận ownership.
-- Cập nhật TLS cert và Java truststore.
-- Khôi phục file persistence từ backup đã kiểm chứng.
-- Điều chỉnh startup probe khi Redis cần tải dataset lâu.
-- Sửa routing Sentinel/Cluster sau failover.
+Depending on root cause:
+- Roll back configuration or release.
+- Fix file permissions or mounts.
+- Correct port or port mappings after confirming ownership.
+- Update TLS certificates and Java truststores.
+- Restore persistence files from verified backups.
+- Tune startup probes when Redis must load large datasets.
+- Fix Sentinel/Cluster client routing after failover.
 
-Những thao tác này thuộc **quy trình vận hành**, không phải lệnh khám phá cần auto-run từ health probe.
+These are **operational remediation steps**, not actions to auto-trigger from a health probe.
 
-### Bước 7 — Xác minh server và dữ liệu
+### Step 7 — Verify Both Server and Data
 
-Khi Redis đã chạy, kiểm tra:
+Once Redis is up, verify:
 
 ```redis
 PING
@@ -1790,149 +1791,147 @@ INFO replication
 ROLE
 ```
 
-Nếu Cluster:
+If Cluster:
 
 ```redis
 CLUSTER INFO
 CLUSTER NODES
 ```
 
-Nếu Sentinel:
+If Sentinel:
 
 ```redis
 SENTINEL MASTER mymaster
 ```
 
-Cần thêm:
-- Dữ liệu key/namespace test hợp lệ.
-- RDB/AOF thực sự khỏe (nếu có).
-- Java clients kết nối/đọc/ghi đúng role và TLS/ACL.
-- Số lượng key/tình trạng dữ liệu sau reload phù hợp kỳ vọng.
-- Không còn restart loop và error rate cao.
-- Xử lý lại các thao tác có outcome unknown theo request ID.
+Also verify:
+- Valid test keys/namespaces.
+- Healthy RDB/AOF state (if enabled).
+- Java clients connecting, reading, and writing to the right role with TLS/ACLs.
+- Key counts and dataset state after reload match expectations.
+- No ongoing restart loops or elevated error rates.
+- Operations with `UNKNOWN` outcomes reconciled by request ID.
 
-### Bước 8 — Hoàn thành postmortem
+### Step 8 — Complete the Postmortem
 
-Ghi lại:
-- Root cause và contributing factors.
-- Timeline và evidence (đã redact).
-- Vì sao pre-deploy check chưa phát hiện?
-- Thời gian nhận biết, thời gian khôi phục.
-- Dữ liệu có bị mất/stale không?
-- Hành động phòng ngừa: test config compatibility, ACL/TLS mount, PV, probes, log collector.
-- Owner và hạn thực hiện.
+Document:
+- Root cause and contributing factors.
+- Timeline and redacted evidence.
+- Why pre-deploy checks missed the issue.
+- Detection time and recovery time.
+- Whether data was lost or stale.
+- Preventive actions: config compatibility tests, ACL/TLS mount checks, PV checks, probe tuning, log collection.
+- Owners and due dates.
 
-## 36. Những hiểu lầm thường gặp
+## 36. Common Misconceptions
 
-| Hiểu lầm | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct Understanding |
 | --- | --- | --- |
-| `PING=PONG` nghĩa Redis chưa từng lỗi | Bỏ qua restart rất ngắn | Xem uptime/run_id/container events |
-| Redis server log ghi mọi GET/SET | Không tìm được command và suy sai | Server log khác MONITOR/SLOWLOG |
-| Redis AOF là file log vận hành | Đọc sai nguồn | AOF là dữ liệu persistence |
-| Không thấy log trong journal nghĩa Redis không có lỗi | Lỗi nằm ở logfile hoặc stdout khác | Kiểm tra log sink và ExecStart |
-| `logfile ""` luôn xem được trong Docker | Daemonize có thể đưa stdout đi nơi khác | Foreground và runtime collector |
-| `debug` giúp mọi sự cố nhanh hơn | Overhead, disk full, lộ thông tin | Chỉ dùng tạm có phạm vi |
-| `notice` không có error nghĩa server khỏe | Client auth errors có thể nằm nơi khác | Đối chiếu ACL LOG/app metrics |
-| Redis "initialized" nghĩa dataset đã nạp | Cho traffic quá sớm | Quan sát load/ready/readiness |
-| `Ready to accept connections` nghĩa Cluster khỏe | Cluster vẫn có thể fail | CLUSTER INFO/NODES |
-| Readiness failure nghĩa process crash | Restart loop khi loading lớn | Phân biệt startup/readiness/liveness |
-| Redis khởi động không lên thì gọi CONFIG GET | Không có socket để gọi | Đọc journal/container startup stderr |
-| File redis.conf mình sửa luôn được dùng | Có ExecStart/override/includes | Xác minh config source |
-| CONFIG SET được giữ sau restart | Drift khi redeploy | Đồng bộ nguồn config |
-| `Permission denied` luôn do AOF | Có thể logfile/ACL/TLS/RDB | Xem operation và exact path |
-| Disk full là lỗi client | Bỏ root cause storage | Log + OS disk + INFO persistence |
-| BGSAVE started nghĩa snapshot đã lưu | Báo durability sai | Đợi status hoàn thành |
-| AOF loaded with truncation nghĩa không mất dữ liệu | Có thể mất tail | Đối soát nghiệp vụ |
-| Xóa AOF để Redis start là sửa lỗi an toàn | Mất dữ liệu phục hồi | Bảo toàn file và backup |
-| `READONLY` là lỗi startup | Client ghi nhầm replica | ROLE/Sentinel discovery |
-| `MOVED` là Redis config syntax error | Sửa server sai | Cluster client routing |
-| OOMKilled có thể tìm thấy nguyên văn trong Redis log | Process có thể bị kill đột ngột | Xem platform/kernel events |
-| ACL LOG ghi mọi lần auth thành công | Đánh giá sai audit | ACL LOG tập trung sự kiện ACL |
-| Lấy nguyên URI Redis trong exception để gửi ticket | Lộ credentials | Redact trước |
-| Chỉ cảnh báo keyword “error” là đủ | Noise và bỏ sót absence of metrics | Alert kết hợp state/counter/SLO |
-| Một dòng `+switch-master` nghĩa app đã reconnect | Đọc/ghi nhầm primary cũ | Theo dõi role và Java errors |
-| Log hiện tại đủ dựng lần crash trước | Mất previous incarnation | Central logs/`--previous` |
-| Một lần restart không thể làm mất dữ liệu | Bỏ qua AOF/RDB/replication gap | Xem persistence và đối soát |
+| `PING=PONG` means Redis never had an error | Misses brief restarts | Check uptime, `run_id`, container events |
+| Redis server logs record every `GET`/`SET` | Hunts for missing commands and misdiagnoses | Server log differs from `MONITOR`/`SLOWLOG` |
+| Redis AOF is an operational log file | Reads the wrong source | AOF is persistence data |
+| No errors in journal means Redis has no errors | Misses logs written to `logfile` or another stdout | Check log sink and `ExecStart` |
+| `logfile ""` is always visible in `docker logs` | `daemonize` can discard stdout | Use foreground mode and runtime collector |
+| `debug` speeds up every investigation | Adds overhead, fills disk, leaks data | Use temporarily with tight scope |
+| No errors at `notice` means the server is healthy | Client auth failures occur elsewhere | Cross-check `ACL LOG` and app metrics |
+| Redis "initialized" means dataset is loaded | Sends traffic too early | Watch load completion and readiness |
+| `Ready to accept connections` means Cluster is healthy | Cluster can still be failing | Check `CLUSTER INFO`/`NODES` |
+| Readiness failure means process crashed | Causes restart loops on slow loads | Distinguish startup, readiness, and liveness |
+| If Redis won't start, run `CONFIG GET` | No socket exists to query | Read journal or container startup stderr |
+| The `redis.conf` I edited is always the one used | `ExecStart`, overrides, or `include` may differ | Verify active config source |
+| `CONFIG SET` persists across restarts | Config drifts on redeploy | Update authoritative config source |
+| `Permission denied` always means AOF | Could be logfile, ACL, TLS, or RDB | Check exact operation and path |
+| Disk full is a client error | Misses storage root cause | Correlate logs, OS disk, `INFO persistence` |
+| `BGSAVE` started means snapshot is saved | Misreports durability | Wait for completion status |
+| AOF loaded with truncation means no data loss | Trailing writes may be lost | Reconcile business data |
+| Deleting AOF to start Redis is a safe fix | Destroys recovery data | Preserve files and restore from backup |
+| `READONLY` is a startup error | Client is writing to a replica | Check `ROLE` and Sentinel discovery |
+| `MOVED` is a Redis config syntax error | Edits wrong server settings | Cluster client routing redirect |
+| `OOMKilled` always appears verbatim in Redis logs | Process is killed abruptly | Inspect platform and kernel events |
+| `ACL LOG` logs every successful auth | Misjudges audit coverage | `ACL LOG` focuses on ACL violations/events |
+| Pasting raw Redis URIs from exceptions into tickets | Leaks credentials | Redact first |
+| Alerting on keyword "error" is enough | Causes noise and misses absent metrics | Combine state, counters, and SLOs |
+| One `+switch-master` line means apps reconnected | Apps may keep hitting old primary | Monitor roles and Java errors |
+| Current container logs suffice for prior crashes | Loses previous incarnation context | Use central logs / `--previous` |
+| A restart can never lose data | Ignores AOF/RDB/replication gaps | Check persistence and reconcile |
 
-## 37. Checklist production cho nhật ký và khởi động Redis
+## 37. Production Checklist for Redis Logging and Startup
 
-1. **Đã biết log sink?** Redis ghi file, stdout, syslog, journal hay collector nào?
-2. **Đã biết chính xác ExecStart/command?** Config file, flags và overrides nào đang hiệu lực?
-3. **Đã định nghĩa loglevel?** Baseline `notice`/`warning` theo nhu cầu, không bật debug vô hạn.
-4. **Daemonize/supervised đúng kiểu deploy?** Foreground cho container khi phù hợp.
-5. **Collector thu được startup failures trước ready?**
-6. **Collector giữ được previous container/process logs?**
-7. **Có timestamp được chuẩn hóa và đồng hồ đồng bộ?**
-8. **Có Redis node/role/run_id/pod UID trong context?**
-9. **Có thể phân biệt start, restart, failover và reconnect?**
-10. **Có alert when Redis never becomes ready?**
-11. **Có startup probe cho thời gian load RDB/AOF lớn?**
-12. **Có theo dõi RDB/AOF status và lỗi disk/fork/fsync?**
-13. **Có đo disk capacity của cả log và persistence?**
-14. **Có log rotation/retention được test theo server behavior?**
-15. **Có whitelist fields và redact credentials?**
-16. **Có bảo vệ ACL file, TLS cert/private key và log artifacts?**
-17. **Có test cú pháp config với Redis version đúng trước deploy?**
-18. **Có kiểm tra include/override/ConfigMap/secret mount?**
-19. **Có đọc previous journal/log khi pod CrashLoopBackOff?**
-20. **Có phân loại bind/port/TLS/ACL/persistence trước khi sửa?**
-21. **Có quan sát `INFO server` và identity process sau recovery?**
-22. **Có quan sát `INFO replication` và role sau failover?**
-23. **Có quan sát `CLUSTER INFO` khi Redis Cluster?**
-24. **Có quan sát Sentinel events khi dùng Sentinel?**
-25. **Có phân biệt client error với server startup error?**
-26. **Có idempotency/reconciliation cho writes bị timeout?**
-27. **Có backup/restore test trước khi sửa AOF/RDB?**
-28. **Có tách log và AOF về retention/permissions/usage?**
-29. **Có runbook khôi phục và rollback deployment?**
-30. **Có postmortem và hành động phòng ngừa được theo dõi?**
+1. **Log sink known?** Does Redis log to file, stdout, syslog, journal, or collector?
+2. **Exact `ExecStart`/command known?** Which config file, flags, and overrides are active?
+3. **Log level defined?** Baseline `notice`/`warning` as needed, never unbounded `debug`.
+4. **Correct `daemonize`/`supervised` for deployment?** Foreground for containers where appropriate.
+5. **Collector captures pre-ready startup failures?**
+6. **Collector retains previous container/process logs?**
+7. **Standardized timestamps and synchronized clocks?**
+8. **Redis node/role/`run_id`/pod UID included in context?**
+9. **Can distinguish start, restart, failover, and reconnect?**
+10. **Alert exists when Redis never becomes ready?**
+11. **Startup probe sized for large RDB/AOF loads?**
+12. **RDB/AOF status and disk/fork/fsync errors monitored?**
+13. **Disk capacity measured for both logs and persistence?**
+14. **Log rotation/retention tested against server behavior?**
+15. **Field allowlists and credential redaction enforced?**
+16. **ACL files, TLS certs/private keys, and log artifacts protected?**
+17. **Config syntax tested against the exact Redis version pre-deploy?**
+18. **`include`/override/ConfigMap/Secret mounts verified?**
+19. **Previous journal/logs checked during `CrashLoopBackOff`?**
+20. **Bind/port/TLS/ACL/persistence classified before editing?**
+21. **`INFO server` and process identity verified after recovery?**
+22. **`INFO replication` and roles verified after failover?**
+23. **`CLUSTER INFO` checked for Redis Cluster?**
+24. **Sentinel events monitored when using Sentinel?**
+25. **Client errors separated from server startup errors?**
+26. **Idempotency/reconciliation in place for timed-out writes?**
+27. **Backups/restore tested before touching corrupted AOF/RDB?**
+28. **Logs and AOF separated in retention, permissions, and disk usage?**
+29. **Recovery and deployment rollback runbooks documented?**
+30. **Postmortems and preventive action items tracked?**
 
-## 38. Câu hỏi tự đánh giá
+## 38. Self-Assessment Questions
 
-1. Redis server log khác Redis AOF như thế nào?
-2. `SLOWLOG GET` có ghi mọi GET/SET không?
-3. `logfile ""` có ý nghĩa gì trong Redis foreground?
-4. Vì sao `daemonize yes` kết hợp stdout có thể làm khó xem log?
-5. Redis `loglevel debug` có các chi phí gì?
-6. Thấy `Ready to accept connections` có đủ chứng minh Cluster khỏe không?
-7. Khi Redis abort vì config syntax, có gọi `CONFIG GET` được không?
-8. `INFO server run_id` giúp phân biệt restart thế nào?
-9. Vì sao PID=1 trong container không chứng minh process chưa restart?
-10. `journalctl -u` có luôn chứa file log Redis tự ghi không?
-11. Khi CrashLoopBackOff, `kubectl logs --previous` giúp gì?
-12. Redis không chạy vì ImagePullBackOff, có Redis startup log không?
-13. Lỗi `Address already in use` khác `Connection refused` như thế nào?
-14. Có nên tắt protected mode để Java kết nối từ xa ngay không?
-15. `WRONGPASS` và `NOPERM` xuất hiện ở đâu trong pipeline quan sát?
-16. RDB startup log và AOF startup log khác gì?
-17. `BGSAVE` bắt đầu thành công có nghĩa snapshot đã hoàn tất không?
-18. Lỗi `MISCONF` nên đối chiếu với những trường `INFO persistence` nào?
-19. Redis cắt tail AOF khi load có cần đối soát dữ liệu không?
-20. Vì sao `CONFIG SET` có thể mất tác dụng sau pod restart?
-21. Khi một node `ROLE=slave` sau Sentinel failover, app ghi vào đó gặp gì?
-22. Một dòng Redis warning có đủ để kết luận severity P1 không?
-23. Nếu host OOM-kill Redis, vì sao có thể không có shutdown log?
-24. Log collector cần redact những thông tin nào?
-25. Hãy mô tả quy trình 8 bước điều tra một Redis startup failure trên Kubernetes.
+1. How does the Redis server log differ from the Redis AOF?
+2. Does `SLOWLOG GET` record every `GET`/`SET`?
+3. What does `logfile ""` mean in foreground Redis?
+4. Why can `daemonize yes` combined with stdout make logs hard to find?
+5. What are the costs of Redis `loglevel debug`?
+6. Does seeing `Ready to accept connections` prove a Cluster is healthy?
+7. When Redis aborts due to config syntax, can you query `CONFIG GET`?
+8. How does `INFO server` `run_id` help detect restarts?
+9. Why does `PID=1` inside a container not prove the process never restarted?
+10. Does `journalctl -u` always contain logs when Redis writes to its own `logfile`?
+11. During `CrashLoopBackOff`, how does `kubectl logs --previous` help?
+12. If Redis is stuck in `ImagePullBackOff`, do Redis startup logs exist?
+13. How does `Address already in use` differ from `Connection refused`?
+14. Should you immediately disable protected mode so Java can connect remotely?
+15. Where do `WRONGPASS` and `NOPERM` show up in the observability pipeline?
+16. How do RDB startup logs differ from AOF startup logs?
+17. Does `BGSAVE` starting successfully mean the snapshot is finished?
+18. Which `INFO persistence` fields should you compare against a `MISCONF` error?
+19. If Redis truncates the AOF tail on load, is data reconciliation needed?
+20. Why can `CONFIG SET` changes disappear after a pod restart?
+21. When a node becomes `ROLE=slave` after Sentinel failover, what happens if an app writes to it?
+22. Is a single Redis warning log line enough to declare a P1 incident?
+23. If the host OOM-kills Redis, why might there be no shutdown log?
+24. What details must log collectors redact?
+25. Describe an 8-step workflow to investigate a Redis startup failure on Kubernetes.
 
-## 39. Tài liệu tham khảo chính thức
+## 39. Official References
 
-- Redis — [Configuration](https://redis.io/docs/latest/operate/oss_and_stack/management/config/): cách cấu hình Redis server, giá trị runtime và thay đổi config.
-- Redis — [redis.conf theo mã nguồn](https://github.com/redis/redis/blob/unstable/redis.conf): `loglevel`, `logfile`, `daemonize`, `supervised`, syslog, persistence options. **Đối chiếu đúng tag/version đang chạy**, không lấy nhánh unstable làm cấu hình production mặc định.
-- Redis — [CONFIG GET](https://redis.io/docs/latest/commands/config-get/), [CONFIG SET](https://redis.io/docs/latest/commands/config-set/) và [CONFIG REWRITE](https://redis.io/docs/latest/commands/config-rewrite/): truy vấn runtime, thay đổi và ghi lại cấu hình.
-- Redis — [INFO](https://redis.io/docs/latest/commands/info/): `server`, `persistence`, `replication`, `clients` và `stats`.
-- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): RDB, AOF, startup loading, AOF tail truncation và rewrite.
-- Redis — [MISCONF error](https://redis.io/docs/latest/develop/reference/errors/common/misconf/): phân loại lỗi snapshot/AOF và nguyên nhân disk/permission/fork.
-- Redis — [ACL LOG](https://redis.io/docs/latest/commands/acl-log/): sự kiện vi phạm ACL và authentication.
-- Redis — [SLOWLOG](https://redis.io/docs/latest/commands/slowlog/): thời gian thực thi lệnh được Redis ghi nhận.
-- Redis — [MONITOR](https://redis.io/docs/latest/commands/monitor/): quan sát command stream và chi phí/cảnh báo bảo mật.
-- Redis — [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): trạng thái giám sát và event failover.
-- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): cluster state, failure detection và cập nhật topology.
-- Redis — [Jedis Java client](https://redis.io/docs/latest/develop/clients/jedis/): kết nối và xử lý Redis trong Java.
-- Kubernetes — [Debug running pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): `kubectl describe`, events và troubleshooting.
-- Kubernetes — [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/): đọc log container hiện tại và trước đó bằng `--previous`.
-- systemd — [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): lọc log theo unit/boot/time.
+- Redis — [Configuration](https://redis.io/docs/latest/operate/oss_and_stack/management/config/): configuring Redis server, runtime values, and config updates.
+- Redis — [redis.conf in source](https://github.com/redis/redis/blob/unstable/redis.conf): `loglevel`, `logfile`, `daemonize`, `supervised`, syslog, and persistence options. **Always match your running tag/version** rather than taking `unstable` as production defaults.
+- Redis — [CONFIG GET](https://redis.io/docs/latest/commands/config-get/), [CONFIG SET](https://redis.io/docs/latest/commands/config-set/), and [CONFIG REWRITE](https://redis.io/docs/latest/commands/config-rewrite/): inspecting, modifying, and persisting runtime config.
+- Redis — [INFO](https://redis.io/docs/latest/commands/info/): `server`, `persistence`, `replication`, `clients`, and `stats`.
+- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): RDB, AOF, startup loading, AOF tail truncation, and rewrites.
+- Redis — [MISCONF error](https://redis.io/docs/latest/develop/reference/errors/common/misconf/): classifying snapshot/AOF errors and disk/permission/fork causes.
+- Redis — [ACL LOG](https://redis.io/docs/latest/commands/acl-log/): ACL and authentication violation events.
+- Redis — [SLOWLOG](https://redis.io/docs/latest/commands/slowlog/): Redis-recorded command execution durations.
+- Redis — [MONITOR](https://redis.io/docs/latest/commands/monitor/): real-time command stream observation and overhead/security warnings.
+- Redis — [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/): monitoring state and failover events.
+- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): cluster state, failure detection, and topology updates.
+- Redis — [Jedis Java client](https://redis.io/docs/latest/develop/clients/jedis/): connecting and handling Redis in Java.
+- Kubernetes — [Debug running pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): `kubectl describe`, events, and troubleshooting.
+- Kubernetes — [kubectl logs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/): reading current and prior container logs via `--previous`.
+- systemd — [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): filtering logs by unit, boot, and time.
 
-**Kết luận:** log Redis là công cụ quan trọng nhất khi server **chưa khởi động đủ để phục vụ `INFO`**; sau khi ready, kết hợp server log với metrics, topology, ACL LOG và Java errors mới có thể chẩn đoán đầy đủ. Hãy xác định **đúng sink, đúng lần chạy, đúng phase**, phân biệt lỗi config/ACL/TLS/port với lỗi tải RDB/AOF và lỗi runtime. Một dòng `Ready to accept connections` không chứng minh dữ liệu/replication/Cluster đều an toàn; một kết nối `PONG` sau restart cũng không xóa lịch sử lỗi. Quy trình đáng tin cậy luôn **thu chứng cứ → phân loại → sửa có kiểm soát → xác minh readiness lẫn dữ liệu → đối soát ảnh hưởng nghiệp vụ**, đồng thời bảo vệ secrets và giới hạn chi phí logging.
-
-
+**Conclusion:** Redis server logs are your most essential tool when the server **has not yet started far enough to serve `INFO`**; once ready, combining server logs with metrics, topology, `ACL LOG`, and Java errors enables thorough diagnosis. Always verify **the right sink, the right run, and the right phase**, distinguishing config/ACL/TLS/port failures from RDB/AOF loading errors and runtime issues. A `Ready to accept connections` line does not guarantee data, replication, or Cluster safety; a `PONG` after a restart does not erase prior errors. A reliable workflow always **collects evidence -> classifies -> applies controlled fixes -> verifies both readiness and data -> reconciles business impact**, while protecting secrets and bounding logging costs.

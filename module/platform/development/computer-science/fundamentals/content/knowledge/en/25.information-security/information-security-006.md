@@ -1,77 +1,77 @@
-# Mật khẩu, salt, hàm dẫn xuất khóa và quản lý bí mật
+# Passwords, Salts, Key Derivation Functions, and Secret Management
 
-Giả sử nền tảng học tập lưu tài khoản của hàng chục nghìn học viên. Một ngày, cơ sở dữ liệu đăng nhập bị sao chép trái phép. Nếu bảng chứa mật khẩu ở dạng nguyên văn, kẻ có dữ liệu có thể đọc ngay những mật khẩu ấy và thử đăng nhập vào các dịch vụ khác nơi người dùng đã tái sử dụng mật khẩu. Nếu bảng chỉ chứa một **giá trị băm được tạo bằng thuật toán bảo vệ mật khẩu phù hợp**, người tấn công vẫn có thể thử đoán **ngoại tuyến**, nhưng mỗi lần thử phải trả chi phí tính toán đã được thiết kế để làm việc đó khó hơn. Để đạt kết quả này, không đủ chỉ gọi một hàm `hash` bất kỳ.
+Suppose a learning platform stores accounts for tens of thousands of students. One day, the login database is copied without authorization. If the table holds plaintext passwords, whoever obtained the dump can read every password immediately and try logging into other services where users reused passwords. If the table holds **hashes produced by a purpose-built password-protection algorithm**, an attacker can still attempt **offline guessing**, yet each guess must pay a deliberate computational cost engineered to slow them down. Achieving that protection requires far more than calling any arbitrary `hash` function.
 
-**Mật khẩu**, **salt**, **hàm dẫn xuất khóa từ mật khẩu (password-based KDF)** và **bí mật vận hành** là bốn khái niệm liên quan nhưng không thể đánh đồng. Mật khẩu là một yếu tố xác thực mà người dùng biết. Salt là giá trị riêng cho mỗi bản ghi hoặc lần dẫn xuất, thường **không cần giữ bí mật**. KDF là thuật toán biến đầu vào thành một giá trị dẫn xuất với chi phí tính toán và tham số rõ ràng. Bí mật vận hành có thể là **API key, token, khóa mã hóa, credential DB hoặc khóa ký**, và cần những quy trình cấp phát, lưu trữ, phân quyền, luân chuyển, thu hồi riêng.
+**Passwords**, **salts**, **password-based key derivation functions (KDFs)**, and **operational secrets** are four related yet non-interchangeable concepts. A password is a user-known authentication factor. A salt is a per-record or per-derivation value that normally **does not need to stay secret**. A KDF transforms input material into a derived value using explicit cost factors and parameters. Operational secrets—**API keys, tokens, encryption keys, DB credentials, signing keys**—require distinct provisioning, storage, permissioning, rotation, and revocation workflows.
 
-Bài thuộc chương **An toàn thông tin** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Những nguyên tắc về byte, xác suất, thuật toán, độ phức tạp, giao diện hàm, lưu trữ bền vững, hệ điều hành, mạng và cơ sở dữ liệu được áp dụng vào tình huống thực tế: **đăng ký, đăng nhập, đặt lại mật khẩu, quản trị khóa và bí mật cho hệ thống học tập**. Các ID, token và địa chỉ xuất hiện trong ví dụ là dữ liệu giả định; không dùng mật khẩu hoặc khóa thật trong bài tập.
+This lesson belongs to the **Information Security** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. It applies byte representation, probability, algorithms, complexity, API design, persistent storage, operating systems, networks, and databases to practical flows: **registration, login, password resets, key governance, and secrets management for a learning platform**. IDs, tokens, and addresses shown in examples are hypothetical placeholders; never use real passwords or production keys in exercises.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **mã hóa có thể giải mã**, **hàm băm mật mã**, **MAC** và **password hashing**.
-2. Mô tả đúng rủi ro **đánh cắp bảng mật khẩu** và khác biệt giữa tấn công đoán ngoại tuyến với thử đăng nhập trực tuyến.
-3. Giải thích tại sao mỗi mật khẩu phải có **salt riêng**, salt không phải khóa bí mật, và **pepper** là một lớp bảo vệ khác.
-4. Hiểu vai trò của thuật toán **Argon2id, scrypt, PBKDF2 và bcrypt**, chi phí CPU/bộ nhớ, giới hạn và cách chọn tham số.
-5. Phân biệt **password hashing để xác minh** với **KDF sinh khóa mã hóa** và **HKDF dành cho vật liệu khóa có entropy phù hợp**.
-6. Thiết kế schema lưu **chuỗi băm có metadata thuật toán, tham số, salt và phiên bản**, không lưu mật khẩu nguyên văn.
-7. Mô tả luồng đăng ký, xác minh đăng nhập, nâng cấp hash khi người dùng đăng nhập, đặt lại mật khẩu và xử lý retry.
-8. Dùng **nguồn ngẫu nhiên mật mã** và thư viện đã kiểm chứng thay vì tự viết thuật toán băm mật khẩu.
-9. Giải thích cách bảo vệ **API keys, database credentials, signing keys và encryption keys** bằng least privilege, secret manager, KMS/HSM và cơ chế quay vòng/thu hồi.
-10. Phát hiện những rò rỉ bí mật qua log, source code, CI/CD, môi trường chạy, backup và quan sát hệ thống.
-11. Phân tích các tình huống sự cố, thiết kế kiểm thử và lập bảng kiểm cho vòng đời mật khẩu/bí mật.
+1. Distinguish **reversible encryption**, **cryptographic hashes**, **MACs**, and **password hashing**.
+2. Accurately describe **password table leakage** risks and how offline guessing differs from online login attempts.
+3. Explain why every password needs a **unique salt**, why salts are non-secret, and how **pepper** adds a separate protection layer.
+4. Understand the roles of **Argon2id, scrypt, PBKDF2, and bcrypt**, including CPU/memory costs, limits, and parameter selection.
+5. Distinguish **password hashing for verification** from **KDFs for encryption keys** and **HKDF for high-entropy keying material**.
+6. Design storage schemas capturing **algorithm metadata, parameters, salt, and version**, never plaintext passwords.
+7. Describe registration, login verification, transparent rehash-on-login, password resets, and concurrency/retry handling.
+8. Use **cryptographically secure random generators** and vetted libraries rather than writing custom password-hashing algorithms.
+9. Protect **API keys, DB credentials, signing keys, and encryption keys** via least privilege, secret managers, KMS/HSM, rotation, and revocation.
+10. Spot secret leaks in logs, source code, CI/CD, runtime environments, backups, and telemetry.
+11. Analyze incident scenarios, write security tests, and apply password and secret-lifecycle checklists.
 
-## 1. Mô hình đe dọa: ta cần bảo vệ trước điều gì?
+## 1. Threat Model: What Are We Defending Against?
 
-Trước khi chọn thuật toán, cần xác định **tài sản**, **đối thủ**, **khả năng của đối thủ** và **hậu quả**.
+Before choosing algorithms, identify **assets**, **adversaries**, **adversary capabilities**, and **consequences**.
 
-| Tình huống | Đối thủ có gì? | Rủi ro trực tiếp | Lớp bảo vệ trọng tâm |
+| Scenario | What Adversary Obtains | Direct Risk | Core Defense Layers |
 | --- | --- | --- | --- |
-| Lộ bảng `users` | Hash, salt, metadata, email/ID | Đoán mật khẩu ngoại tuyến | Password KDF tốn chi phí, mật khẩu mạnh |
-| Thử nhiều lần qua API | Endpoint đăng nhập công khai | Đoán mật khẩu, credential stuffing | Rate limit, giám sát, MFA/passkeys |
-| Lộ source code | Repository hoặc package | Tìm API key, credential viết cứng | Không commit bí mật, secret scanning, thu hồi |
-| Lộ biến môi trường/log | Thông tin runtime | Dùng token/credential còn hiệu lực | Giảm quyền, không log, bảo vệ runtime |
-| Lộ một server ứng dụng | Quyền và bí mật của tiến trình | Dùng API key, truy cập DB, đánh cắp pepper | Isolation, least privilege, rotation, phát hiện |
-| Mất ổ đĩa/backup | Dữ liệu lưu trữ, bản sao | Khôi phục hoặc giải mã nội dung nhạy cảm | Encryption at rest, quản lý khóa, backup policy |
-| Lộ refresh/reset token | Token xác thực có thể sử dụng | Chiếm phiên hoặc đặt lại mật khẩu | Token ngẫu nhiên, hạn dùng, một lần, bảo vệ kênh |
-| Bị phishing | Người dùng nhập credential cho trang giả | Chiếm tài khoản dù lưu hash tốt | Passkeys/chống phishing, MFA, giáo dục, phát hiện |
+| `users` table leaked | Hashes, salts, metadata, emails/IDs | Offline password guessing | Costly password KDF, strong passwords |
+| High-rate API probing | Public login endpoint | Brute-force guessing, credential stuffing | Rate limiting, monitoring, MFA/passkeys |
+| Source code leaked | Repo or build artifact | Hardcoded API keys, credentials | Never commit secrets, secret scanning, revocation |
+| Env vars / logs exposed | Runtime diagnostics | Reusing active tokens/credentials | Least privilege, no secret logging, runtime isolation |
+| App server compromised | Process permissions & secrets | Calling API keys, querying DB, stealing pepper | Isolation, least privilege, rotation, detection |
+| Lost disk / backup | Stored data & copies | Recovering/decrypting sensitive records | Encryption at rest, key custody, backup policies |
+| Refresh/reset token leaked | Usable auth token | Account/session takeover or password reset | High-entropy random tokens, TTL, single-use, TLS |
+| Phishing | User types credentials on spoofed site | Account takeover despite strong DB hashes | Phishing-resistant passkeys, MFA, training, detection |
 
-### 1.1. Hai tuyến tấn công không giống nhau
+### 1.1. Two Distinct Attack Paths
 
-**Trực tuyến:** kẻ tấn công gửi yêu cầu tới API. Máy chủ kiểm soát số lần thử, IP/tài khoản, thời hạn, tín hiệu rủi ro và yêu cầu xác thực bổ sung. Chi phí thử nghiệm một mật khẩu phụ thuộc cả cơ chế phòng vệ phía server.
+**Online:** attackers send requests to your API. The server controls attempt limits, per-IP/account throttling, expirations, risk signals, and extra verification steps. Per-guess cost hinges on server-side defenses.
 
-**Ngoại tuyến:** sau khi lấy được cơ sở dữ liệu có hash và salt, đối thủ có thể tự kiểm tra các ứng viên mật khẩu trên phần cứng họ kiểm soát, **không đi qua rate limit API**. Vì vậy, chỉ giới hạn đăng nhập không thay thế password hashing thích hợp.
+**Offline:** once an attacker obtains a dump of hashes and salts, they test candidate passwords locally on hardware they control—**bypassing all API rate limits**. Online throttling alone therefore never replaces strong password hashing.
 
-### 1.2. Tài sản nào bị mất là thảm họa?
+### 1.2. Which Asset Loss Is Catastrophic?
 
-Một bản lưu **mật khẩu nguyên văn** làm lộ trực tiếp mật khẩu. Một bản lưu **hash chậm phù hợp** có thể vẫn bị bẻ nếu mật khẩu yếu và đối thủ có đủ nguồn lực. Một **signing key** bị lộ có thể cho phép tạo token/chữ ký giả theo phạm vi sử dụng. Một **API key** đang có quyền ghi điểm có thể gây ảnh hưởng khác hẳn khóa chỉ đọc thống kê.
+Storing **plaintext passwords** leaks user passwords outright. Storing **properly salted slow hashes** can still yield weak passwords under sufficient cracking resources. A leaked **signing key** lets attackers mint forged tokens/signatures within scope. A leaked **API key** holding write access to grades carries vastly higher impact than a read-only stats key.
 
-Mức độ ưu tiên cần dựa vào **quyền của bí mật, khả năng tái sử dụng, vòng đời và phạm vi thiệt hại**, không phải chỉ độ dài chuỗi.
+Prioritize protections by **privilege granted, reusability, lifetime, and blast radius**, not merely string length.
 
-### 1.3. Lưu hash mật khẩu không bảo vệ mọi lớp
+### 1.3. Password Hashing Does Not Protect Every Layer
 
-Nếu máy chủ đăng nhập bị chiếm ở thời điểm người dùng nhập mật khẩu, mã độc trong ứng dụng có thể thấy **mật khẩu trước khi băm**. Hashing đúng chủ yếu giảm tác hại khi **dữ liệu xác minh mật khẩu trong kho lưu trữ bị lộ**, không thay thế bảo mật ứng dụng, TLS hay kiểm soát quyền runtime.
+If a login server is compromised while handling login requests, malware inside the process captures **plaintext passwords before hashing**. Proper hashing mainly mitigates **credential-store database leaks**—never replacing application security, TLS, or runtime isolation.
 
-## 2. Phân biệt mã hóa, băm, MAC và password hashing
+## 2. Distinguishing Encryption, Hashing, MACs, and Password Hashing
 
-| Cơ chế | Đầu vào chính | Có thể phục hồi đầu vào theo thiết kế? | Mục tiêu |
+| Mechanism | Primary Inputs | Designed to Recover Input? | Goal |
 | --- | --- | --- | --- |
-| **Encryption** | Plaintext + khóa | Có, bằng khóa giải mã tương ứng | Bí mật nội dung |
-| **Cryptographic hash** | Thông điệp/byte | Không có phép đảo được thiết kế sẵn | Fingerprint/toàn vẹn theo ngữ cảnh |
-| **HMAC/MAC** | Thông điệp + khóa bí mật | Không phải giải mã thông điệp | Kiểm chứng tính toàn vẹn/xác thực theo khóa |
-| **Password hashing/KDF** | Mật khẩu + salt + tham số | Không giải ngược theo thiết kế; kiểm tra bằng thử ứng viên | Làm thử đoán mật khẩu tốn chi phí |
+| **Encryption** | Plaintext + key | Yes, with matching decryption key | Content confidentiality |
+| **Cryptographic hash** | Message/bytes | No designed inverse operation | Fingerprints / context-bound integrity |
+| **HMAC / MAC** | Message + secret key | Does not decrypt message | Keyed integrity and source authentication |
+| **Password hashing / KDF** | Password + salt + cost params | One-way by design; verify by re-running candidates | Make password guessing computationally costly |
 
-### 2.1. Không lưu mật khẩu bằng mã hóa có thể giải mã nếu chỉ cần xác minh
+### 2.1. Never Store Login Passwords with Reversible Encryption
 
-Nếu ứng dụng chỉ cần biết «mật khẩu nhập có đúng không?», nó không cần biết lại bản gốc. Một thiết kế lưu `Encrypt(password, key)` rồi giải mã khi đăng nhập đặt **toàn bộ mật khẩu của người dùng dưới nguy cơ bị lộ nếu khóa giải mã bị mất**.
+If an app only asks "did the user enter the right password?", it never needs to recover the original string. Encrypting `Encrypt(password, key)` and decrypting during login puts **every user's password at immediate risk if the decryption key leaks**.
 
-Đối với mật khẩu xác thực người dùng, cách thông thường là **lưu password hash một chiều thích hợp**, sau đó chạy **verify** với mật khẩu ứng viên.
+For login authentication, store a **one-way password verifier** and run **verify** against candidate inputs.
 
-### 2.2. SHA-256 không sai, nhưng dùng một mình không phù hợp
+### 2.2. SHA-256 Is Sound, Yet Wrong Alone for Passwords
 
 ```python
-# KHÔNG dùng để lưu mật khẩu người dùng:
+# DO NOT use to store user passwords:
 import hashlib
 
 password = "example-only"
@@ -79,81 +79,81 @@ digest = hashlib.sha256(password.encode("utf-8")).hexdigest()
 print(digest)
 ```
 
-SHA-256 là hàm băm mật mã hữu ích cho nhiều mục tiêu. Nhưng nó **rất nhanh**, cho phép đối thủ kiểm tra số lượng lớn ứng viên nếu hash bị lộ. Việc đổi sang SHA-512 hoặc lặp vài lần tùy hứng cũng không thay thế một password KDF đã được thiết kế/đánh giá.
+SHA-256 excels at many integrity tasks, yet runs **extremely fast**, letting attackers test vast candidate volumes against leaked hashes. Switching to SHA-512 or looping hashes arbitrarily still cannot substitute for a vetted password KDF.
 
-### 2.3. «Không đảo được» không có nghĩa không đoán được
+### 2.3. "Non-Invertible" Does Not Mean "Unguessable"
 
-Một kẻ có hash của mật khẩu `"123456"` không cần đảo SHA-256 theo một phép nghịch đảo toán học. Họ có thể thử ứng viên `"123456"`, băm nó rồi so sánh với hash. Đây là **password guessing**, và password hashing cố gắng khiến **mỗi phép thử tốn kém**.
+Someone holding a SHA-256 hash of `"123456"` does not mathematically invert SHA-256. They simply hash `"123456"` and compare digests. That is **password guessing**, and password KDFs intentionally make **each trial expensive**.
 
-### 2.4. Token ngẫu nhiên có thể cần cách lưu khác mật khẩu
+### 2.4. High-Entropy Random Tokens Differ from User Passwords
 
-Một **token ngẫu nhiên có entropy cao** dùng một lần không giống một mật khẩu do người dùng tự chọn. Server có thể lưu **digest mật mã** của token để so sánh khi nhận token, vì token khó bị đoán nếu được tạo đúng và đủ dài. Không tự áp cùng một cơ chế chi phí cao lên mọi vật liệu ngẫu nhiên nếu không cần; thiết kế phải xét **entropy và mô hình tấn công**.
+A one-time **high-entropy random token** is nothing like a human-chosen password. Servers may store a fast **cryptographic digest** of a sufficiently long CSPRNG token for lookup comparison because brute-forcing the full random space is infeasible. Avoid applying slow expensive KDFs unnecessarily where entropy and threat models differ.
 
-## 3. Entropy mật khẩu, độ dài và khả năng đoán
+## 3. Password Entropy, Length, and Guessability
 
-**Entropy** dùng để diễn đạt mức độ bất định của một biến ngẫu nhiên dưới một mô hình xác suất. Với mật khẩu con người chọn, entropy thực tế phụ thuộc **cách người dùng chọn** chứ không thể suy ra chỉ từ số ký tự và số loại ký tự được cho phép.
+**Entropy** quantifies uncertainty of a random variable under a probability distribution. For human-selected passwords, real entropy depends on **how users pick them**, never merely character count and allowed character classes.
 
-### 3.1. Mô hình mật khẩu chọn đều ngẫu nhiên
+### 3.1. Uniform Random Model
 
-Nếu một hệ sinh chuỗi dài `L` từ bảng ký tự có `A` lựa chọn độc lập, phân bố đều, không gian tìm kiếm có:
+Drawing strings of length `L` independently and uniformly from an alphabet of size `A` spans:
 
 \[
-N=A^L,\qquad H=\log_2(N)=L\log_2(A)\ \text{bit}.
+N=A^L,\qquad H=\log_2(N)=L\log_2(A)\ \text{bits}.
 \]
 
-Ví dụ giả định dùng `A=10` chữ số, `L=6`: có `10^6` chuỗi. Nhưng một người dùng **không chọn ngẫu nhiên đều**; họ có thể dùng ngày sinh hoặc dãy số phổ biến, làm chiến lược đoán hiệu quả hơn nhiều.
+With `A=10` digits and `L=6`, there are \(10^6\) strings. Yet humans **do not sample uniformly**; birthdays and common sequences make targeted guessing vastly faster.
 
-### 3.2. Mật khẩu dài và ngẫu nhiên thường hữu ích
+### 3.2. Long Random Passwords and Passphrases Help
 
-Một cụm từ mật khẩu dài được tạo/chọn sao cho khó đoán có thể tốt hơn chuỗi ngắn với quy tắc thay ký tự dễ dự đoán. Password manager giúp sinh và lưu mật khẩu dài, độc lập cho từng dịch vụ.
+Long unpredictable passphrases or password-manager-generated strings outperform short passwords tweaked with predictable substitutions. Password managers enable unique, high-entropy passwords per service.
 
-### 3.3. KDF không tạo thêm entropy cho mật khẩu yếu
+### 3.3. KDFs Cannot Inject Entropy into Weak Passwords
 
-Nếu mật khẩu chỉ thuộc một danh sách nhỏ các ứng viên dễ đoán, hàm dẫn xuất khóa không biến nó thành **một bí mật bất khả đoán về bản chất**. Nó **tăng chi phí thử từng ứng viên**, không làm phân bố đầu vào trở nên ngẫu nhiên hơn.
+If a password sits inside a small dictionary of popular choices, KDFs never turn it into **an intrinsically unguessable secret**. They **raise per-guess work**, without making the underlying input distribution random.
 
-### 3.4. Tái sử dụng mật khẩu là rủi ro độc lập
+### 3.4. Password Reuse Is an Independent Risk
 
-Ngay cả khi dịch vụ A lưu mật khẩu bằng KDF đúng, nếu người dùng đã dùng cùng mật khẩu ở dịch vụ B bị lộ plaintext, kẻ tấn công có thể thử trực tuyến ở A. Cần phối hợp **mật khẩu độc nhất, giám sát đăng nhập, MFA/passkeys và phát hiện credential stuffing**.
+Even if Service A hashes with a strong KDF, if users reuse the same password on Service B which leaked plaintext, attackers stuff credentials online at A. Pair **unique passwords, login monitoring, MFA/passkeys, and credential-stuffing defenses**.
 
-## 4. Salt: giá trị riêng để làm gì?
+## 4. Salts: Why Unique Per-Record Values Matter
 
-**Salt** là giá trị được kết hợp với mật khẩu trong password KDF. Salt nên **khác nhau giữa các bản ghi mật khẩu/lần tạo hash** và thường được sinh bằng **CSPRNG** với độ dài phù hợp theo thuật toán/thư viện.
+A **salt** is an input combined with the password in a password KDF. Salts should be **unique per password record / hash generation**, created with a **CSPRNG** at library-recommended length.
 
-### 4.1. Cùng mật khẩu, salt khác, hash khác
+### 4.1. Same Password + Different Salts = Different Hashes
 
 ```text
 User A: password="secret-example" + salt_A → KDF → digest_A
 User B: password="secret-example" + salt_B → KDF → digest_B
 
 salt_A ≠ salt_B
-→ digest_A và digest_B thường khác nhau theo thiết kế.
+→ digest_A and digest_B normally differ by design.
 ```
 
-Vì vậy một đối thủ lấy bảng không thể chỉ so sánh hai digest rồi kết luận chắc chắn **hai người cùng mật khẩu** trong mô hình salt riêng phù hợp.
+Thus someone inspecting a leaked table cannot simply compare two hashes to spot **users sharing the same password** when unique per-record salts are used properly.
 
-### 4.2. Salt chống những kỹ thuật tiền tính toán dùng chung
+### 4.2. Salts Defeat Shared Precomputed Lookup Tables
 
-Nếu toàn bộ hệ dùng một hàm băm nhanh **không salt**, kẻ tấn công có thể tái sử dụng những bảng băm dựng trước cho nhiều người/bản ghi. Salt riêng làm cho mỗi bản ghi có **không gian thử nghiệm theo salt riêng**, ngăn tái sử dụng trực tiếp một bảng tiền tính toán chung theo cùng cách.
+Under an **unsalted** fast hash, attackers build one lookup/rainbow table reusable across every user and system. Unique salts force **separate per-salt guessing work**, nullifying shared precomputed tables.
 
-Salt **không làm mật khẩu yếu trở thành mạnh**; vẫn có thể đoán một mật khẩu yếu bằng cách thử ứng viên với salt **đã biết**.
+Salts **do not strengthen weak passwords**; an attacker holding the known salt still guesses weak passwords easily against that single record.
 
-### 4.3. Salt có cần giữ bí mật?
+### 4.3. Must Salts Stay Secret?
 
-**Không**. Salt thường được lưu **cùng chuỗi hash** trong database. Bảo mật của password KDF không được dựa vào việc kẻ tấn công không nhìn thấy salt.
+**No.** Salts are routinely stored **alongside the encoded hash** in the database. Password KDF security never relies on hiding the salt from attackers.
 
-Đừng đánh đồng salt với **pepper**, vốn là thành phần bí mật nếu dùng.
+Do not confuse salt with **pepper**, which is a secret if used.
 
-### 4.4. Salt phải duy nhất nhưng không cần «gắn danh tính»
+### 4.4. Salts Should Be Unique, Not Identity-Derived
 
-Một số người lấy `email` hoặc `user_id` làm salt. Việc này có thể tạo giá trị khác giữa user, nhưng **không phải lựa chọn tốt như salt ngẫu nhiên**: dễ dự đoán, phụ thuộc cách đổi định danh, có thể tái sử dụng giữa hệ thống và tăng rủi ro thiết kế sai.
+Using `email` or `user_id` as a salt makes salts predictable, brittle across identifier changes, reusable across external breaches, and error-prone.
 
-Với password hashing, để thư viện sinh **salt ngẫu nhiên cho từng lần tạo hash** là cách đơn giản và đáng tin.
+Simply let your password hashing library generate a **fresh random salt per hash call**.
 
-### 4.5. Bao nhiêu byte salt?
+### 4.5. How Many Salt Bytes?
 
-Không có một con số cố định cho mọi thuật toán/phiên bản, nhưng **ít nhất 128 bit (16 byte) salt ngẫu nhiên** là một kích thước thường phù hợp cho các password KDF hiện đại và thư viện liên quan. Nên dùng kích thước mặc định được khuyến nghị bởi thư viện đã chọn và kiểm tra thuật toán cụ thể, thay vì tự cắt ngắn salt để tiết kiệm vài byte.
+Exact defaults depend on algorithm and library, though **at least 128 bits (16 bytes) of CSPRNG salt** is standard for modern password KDFs. Accept library-recommended defaults rather than truncating salts manually.
 
-### 4.6. Python: tạo salt bằng nguồn ngẫu nhiên mật mã
+### 4.6. Python: Generating Salts Safely
 
 ```python
 import secrets
@@ -162,163 +162,163 @@ salt = secrets.token_bytes(16)
 print("Salt size:", len(salt))  # 16
 ```
 
-Không dùng `random.random()`, thời gian hiện tại, PID hoặc bộ sinh số giả ngẫu nhiên dùng cho mô phỏng để tạo salt, token đặt lại mật khẩu hay khóa. Trong Python, `secrets` được thiết kế cho các tình huống bảo mật cần số ngẫu nhiên khó dự đoán.
+Never call `random.random()`, system time, PIDs, or simulation PRNGs for salts, password reset tokens, or keys. In Python, `secrets` provides OS-backed cryptographic randomness.
 
-## 5. Pepper: một bí mật bổ sung, không phải salt
+## 5. Peppers: Optional Extra Secrecy, Not Salts
 
-**Pepper** là một giá trị bí mật phía máy chủ được kết hợp vào quá trình bảo vệ mật khẩu, thường nằm **ngoài cơ sở dữ liệu lưu hash**.
+A **pepper** is a server-side secret combined during password protection, stored **outside the hash database**.
 
-### 5.1. So sánh
+### 5.1. Comparison
 
-| Thuộc tính | Salt | Pepper |
+| Property | Salt | Pepper |
 | --- | --- | --- |
-| Bí mật? | Không cần | Có |
-| Mỗi user riêng? | Thường mỗi password hash có salt riêng | Có thể chia sẻ theo ứng dụng/vùng/quy tắc |
-| Nơi lưu | Cùng hash/metadata | Secret manager, KMS/HSM hoặc nơi bảo vệ phù hợp |
-| Mục đích | Ngăn dùng chung bảng đoán/đối chiếu hash trực tiếp | Tạo lớp bảo vệ thêm nếu chỉ DB bị lộ |
-| Khi mất | Vẫn xác minh được nếu salt còn lưu | Có thể không xác minh được hash phụ thuộc pepper |
-| Khi lộ | Thường không đổi đánh giá bảo mật | Cần kế hoạch ứng phó/rotation riêng |
+| Secret? | No | Yes |
+| Per user/record? | Yes, unique per hash | Usually shared per app/region/policy |
+| Storage location | Stored alongside hash metadata | Secret manager, KMS/HSM, or protected runtime |
+| Purpose | Prevent cross-user table reuse and equality leaks | Extra defense layer if only DB dumps leak |
+| If lost | Still verifiable if saved with hash | Dependent hashes may fail verification |
+| If leaked | Normal security model unaffected | Requires dedicated rotation and response plan |
 
-### 5.2. Pepper không thay thế KDF mạnh
+### 5.2. Peppers Never Replace Strong KDFs
 
-Nếu dùng SHA-256 rất nhanh và thêm một pepper chung, việc lấy được cả DB lẫn pepper có thể làm toàn bộ mật khẩu dễ bị thử với tốc độ cao. Pepper là **defense in depth**, không phải lý do bỏ Argon2id/scrypt/PBKDF2 được cấu hình đúng.
+Combining fast SHA-256 with a shared pepper still crumbles if both DB and pepper leak together. Peppers add **defense in depth**, never an excuse to skip tuned Argon2id/scrypt/PBKDF2.
 
-### 5.3. Vị trí kết hợp phải được thiết kế rõ
+### 5.3. Integrate Peppers Cleanly
 
-Pepper có thể được dùng qua các cấu trúc mật mã đã được đánh giá, ví dụ **HMAC** quanh một giá trị dẫn xuất đã được tạo bằng password KDF, với khóa bí mật đặt bên ngoài DB. Tuy nhiên cách ghép các thuật toán phải phù hợp đặc tả và có cơ chế **nhận diện phiên bản pepper**, không tự nối chuỗi `password + pepper` với các quy tắc byte nhập nhằng rồi hy vọng an toàn.
+Where used, integrate peppers via vetted constructions—for instance applying **HMAC** over a KDF-derived output using a separately managed secret key with **pepper version tracking**—never ambiguous `password + pepper` string concatenation.
 
-### 5.4. Đánh đổi vận hành
+### 5.4. Operational Trade-Offs
 
-Nếu mất pepper mà không có bản sao dự phòng an toàn, những mật khẩu liên quan có thể **không còn xác minh được**, buộc người dùng đặt lại. Nếu pepper bị lộ, không có cách «tính lại mọi hash» từ hash cũ để thay pepper **mà không có mật khẩu đầu vào**, trừ khi thiết kế lớp bảo vệ cho phép chuyển đổi có kiểm soát. Cần mô hình hóa rotation ngay từ đầu.
+Losing a pepper with no backup renders affected hashes **unverifiable**, forcing password resets. If a pepper leaks, you cannot "recompute hashes directly with a new pepper" without plaintext passwords—unless structured as an outer reversible/HMAC wrapper you can unwrap or re-key under controlled transition. Plan rotation upfront.
 
-### 5.5. Khi nào chưa cần pepper?
+### 5.5. When Is a Pepper Unnecessary?
 
-Một hệ thống có password KDF mạnh, cấu hình đúng và quản lý mật khẩu chuẩn có thể **không triển khai pepper** nếu chi phí lưu trữ, backup, rotation và độ phức tạp vận hành lớn hơn lợi ích theo mô hình đe dọa. Không nên thêm pepper «cho an toàn» mà để giá trị đó trong chính bảng DB hoặc commit vào repository.
+Systems running well-tuned modern password KDFs may **skip peppers** if KMS custody, backup, and rotation complexity outweigh benefits under their threat model. Never add a "pepper" while storing it inside the same DB or committing it to git.
 
-## 6. Tại sao password KDF phải tốn công?
+## 6. Why Password KDFs Must Be Deliberately Expensive
 
-Một hàm băm nhanh tối ưu cho checksum/digest; một **password KDF** cố ý áp **work factor** để tăng chi phí cho mỗi phép thử mật khẩu.
+General hashes optimize speed; **password KDFs** enforce an explicit **work factor** raising per-guess cost.
 
-### 6.1. Chi phí tính toán có chủ ý
+### 6.1. Deliberate Compute Cost
 
-Giả sử (chỉ để suy luận) một attacker thử được `g` ứng viên/giây với một cơ chế. Thời gian thử khoảng `n` ứng viên là:
+Suppose conceptually an attacker tests `g` candidates/second on some rig. Testing `n` candidates takes roughly:
 
 \[
 T\approx\frac{n}{g}.
 \]
 
-Nếu mỗi ứng viên cần thêm CPU và bộ nhớ, `g` có thể giảm trên một cấu hình tấn công. Tuy nhiên hiệu quả phụ thuộc thuật toán, phần cứng, chi phí song song, entropy mật khẩu và cấu hình tham số. **Không đưa ra lời hứa mật khẩu sẽ an toàn trong đúng N năm** chỉ từ một phép tính đơn giản.
+Requiring heavier CPU and memory lowers `g` per fixed hardware budget. Real defense margins still depend on algorithm, custom hardware economics, password entropy, and parameter settings—**never promise "safe for exactly N years"** from back-of-the-envelope math alone.
 
-### 6.2. CPU-hard và memory-hard
+### 6.2. CPU-Hard vs. Memory-Hard
 
-- **PBKDF2** dùng nhiều vòng HMAC và có chi phí CPU chủ đạo trong nhiều mô hình.
-- **scrypt** tăng chi phí bộ nhớ và tính toán theo các tham số.
-- **Argon2id** là thuật toán dẫn xuất mật khẩu chú ý tới chi phí bộ nhớ, thời gian và parallelism.
+- **PBKDF2** iterates HMAC many times, dominated by CPU cost.
+- **scrypt** increases both memory footprint and CPU cost via `N, r, p`.
+- **Argon2id** tunes memory size, iteration count, and parallelism deliberately.
 
-Thuật toán **memory-hard** được thiết kế để làm việc thử nhiều ứng viên song song khó được tối ưu chỉ bằng phần cứng tính toán mạnh mà không có đủ bộ nhớ/băng thông. Không nên hiểu nó là miễn nhiễm GPU/ASIC hay bảo đảm chống mọi khả năng tấn công.
+**Memory-hard** designs make massively parallel hardware cracking costlier because each concurrent guess demands non-trivial RAM and memory bandwidth—though not immune to custom ASICs or GPUs.
 
-### 6.3. Chi phí phòng thủ cũng tăng
+### 6.3. Defender Costs Rise Too
 
-Một máy chủ đăng nhập phải tính KDF cho mỗi lần kiểm tra. Nếu đặt tham số quá nặng:
+Login servers execute the KDF on every verification. Overly heavy settings cause:
 
-- Đăng nhập hợp lệ trở nên chậm.
-- Nhiều yêu cầu đồng thời có thể chiếm CPU/RAM.
-- Kẻ tấn công có thể gây **DoS bằng các lượt đăng nhập** ngay cả khi không đoán được mật khẩu.
+- Sluggish legitimate logins.
+- High concurrency exhausting CPU/RAM.
+- **Login-induced DoS** triggered by flooding verify endpoints without guessing passwords.
 
-Chọn tham số là **đánh đổi giữa chi phí đoán ngoại tuyến và tài nguyên/độ trễ/khả năng chịu tải của hệ thống**, kèm rate limiting và giới hạn concurrency.
+Parameter tuning balances **offline resistance against server latency, capacity, and DoS limits**, paired with rate limits and concurrency caps.
 
-## 7. Bảo vệ mật khẩu bằng thuật toán phù hợp
+## 7. Choosing the Right Password Algorithm
 
-| Thuật toán | Đặc tính chính | Khi cân nhắc | Điều cần nhớ |
+| Algorithm | Key Characteristics | When to Consider | Things to Remember |
 | --- | --- | --- | --- |
-| **Argon2id** | Điều chỉnh memory, time và parallelism; mô hình memory-hard | Thường là lựa chọn tốt cho hệ mới khi có thư viện phù hợp | Đọc tham số, kiểm tra môi trường, lưu encoded hash |
-| **scrypt** | CPU + bộ nhớ, các tham số `N, r, p` | Khi muốn memory-hard và API hỗ trợ | Bộ nhớ và concurrency có thể rất đáng kể |
-| **PBKDF2-HMAC** | Nhiều vòng PRF/HMAC, phổ biến và có triển khai rộng | Khi môi trường/compliance yêu cầu hoặc không có KDF memory-hard phù hợp | Số vòng phải theo policy hiện hành, không dùng vài trăm vòng |
-| **bcrypt** | Password hashing lâu đời với cost factor | Hệ hiện có hoặc trường hợp tương thích | Giới hạn xử lý input dài/byte và phiên bản thư viện |
-| **MD5/SHA-1/SHA-256 thuần** | Hàm băm chung, rất nhanh | Không dùng đơn độc để lưu mật khẩu | Hash nhanh cho phép đoán ngoại tuyến hiệu quả |
+| **Argon2id** | Tunable memory, time, parallelism; memory-hard hybrid | Strong modern default where supported | Tune parameters per environment; store encoded hash |
+| **scrypt** | Memory + CPU cost (`N, r, p`) | When memory-hard KDF is desired and available | Memory × concurrency adds up rapidly |
+| **PBKDF2-HMAC** | Iterated PRF/HMAC; widely available | Compliance mandates or environments lacking Argon2/scrypt | Iteration counts must meet current standards (never tiny counts) |
+| **bcrypt** | Mature password hash with cost factor | Legacy systems or compatibility needs | 72-byte input limits and library variant quirks |
+| **Raw MD5 / SHA-1 / SHA-256** | General fast hashes | Never alone for passwords | Permits massive offline cracking speeds |
 
-### 7.1. Ưu tiên thuật toán đã được nghiên cứu
+### 7.1. Stick to Vetted Algorithms
 
-Đừng tự tạo một «thuật toán băm mạnh» bằng `SHA256(SHA256(password + salt))`, cộng thêm 100 phép XOR, hoặc nén/đảo byte. Cấu trúc mật mã an toàn phải có **mô hình đe dọa, phân tích và kiểm chứng rộng**, không suy ra từ code trông phức tạp.
+Never invent "stronger hashing" via `SHA256(SHA256(password + salt))`, 100 XOR loops, or custom byte shuffling. Cryptographic security demands **formal cryptanalysis and open peer review**, not complicated-looking code.
 
-### 7.2. Chọn chính sách tham số theo thời gian
+### 7.2. Update Parameters Over Time
 
-Không có một bộ tham số **bất biến cho mọi năm, mọi thiết bị và mọi dịch vụ**. Nên tham khảo các khuyến nghị bảo mật được cập nhật, đo trên hardware của dịch vụ, chọn giới hạn p95/p99 hợp lý và lưu tham số với từng hash để có thể nâng cấp.
+No single parameter tuple stays optimal forever across hardware generations. Follow current security guidance, benchmark on production hardware targeting healthy p95/p99 latencies, and embed parameters per record for smooth upgrades.
 
-### 7.3. Phân biệt cấu hình mặc định và cam kết sản phẩm
+### 7.3. Library Defaults vs. Product Commitments
 
-Một thư viện có thể thay default parameter qua phiên bản. Nếu hệ thống cần tái lập kết quả/điều kiện bảo mật, phải lưu **thuật toán và tham số trong encoded hash**; không trông chờ rằng mọi lần verify sẽ dùng «default hiện tại».
+Libraries can change default parameters across releases. Always record **algorithm and parameters inside encoded hash strings** so past records still verify reliably after upgrades.
 
-### 7.4. Không chỉ chạy thử trên laptop của lập trình viên
+### 7.4. Never Benchmark Only on a Developer Laptop
 
-Mức RAM và CPU của máy phát triển có thể khác đáng kể pod/container sản xuất. Đánh giá KDF cần tính **số lượt xác minh đồng thời**, peak login, thăm dò tài khoản, retry và memory limit của runtime.
+Dev machines differ wildly from production containers. Measure **concurrent verifications**, peak logins, credential stuffing waves, retries, and container RAM limits.
 
-## 8. Argon2id: bộ nhớ, thời gian và parallelism
+## 8. Argon2id: Memory, Time, and Parallelism
 
-**Argon2id** kết hợp đặc tính truy cập bộ nhớ nhằm giảm các điểm yếu của cách xây dựng chỉ dựa trên truy cập phụ thuộc dữ liệu hoặc độc lập dữ liệu, theo cấu trúc của thuật toán. Trong những môi trường có thư viện được duy trì và khả năng vận hành phù hợp, nó thường là lựa chọn ưu tiên cho password hashing mới.
+**Argon2id** blends data-independent and data-dependent memory accesses to resist both side-channel and memory-tradeoff attacks. Where maintained libraries exist, it is commonly preferred for new password-hashing deployments.
 
-### 8.1. Các tham số quan trọng
+### 8.1. Key Parameters
 
-- **Memory cost:** lượng bộ nhớ làm việc được yêu cầu, theo đơn vị mà thư viện/định dạng định nghĩa (nhiều API dùng KiB).
-- **Time cost:** số lượt/pha xử lý theo thuật toán, không đơn thuần là số mili giây tuyệt đối.
-- **Parallelism:** mức song song/lanes; tác động tới cách dùng tài nguyên.
-- **Salt:** giá trị riêng cho mỗi lần hash.
-- **Output length:** độ dài giá trị dẫn xuất theo nhu cầu/định dạng.
-- **Algorithm version:** để xác minh đúng và hỗ trợ nâng cấp.
+- **Memory cost:** working RAM required (frequently specified in KiB).
+- **Time cost:** iteration passes through memory (not directly a wall-clock millisecond count).
+- **Parallelism:** concurrent execution lanes impacting resource scheduling.
+- **Salt:** unique random per-hash salt.
+- **Output length:** derived hash length.
+- **Algorithm version:** ensures accurate verification and upgrade paths.
 
-### 8.2. Ví dụ dạng chuỗi được mã hóa
+### 8.2. Encoded Hash Format Example
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt_encoded>$<hash_encoded>
 ```
 
-Đây là **mẫu cấu trúc minh họa**, không phải giá trị hash hợp lệ để xác minh. Những con số trong chuỗi chỉ minh họa cách biểu diễn tham số; **không phải khuyến nghị cấu hình production phổ quát**.
+This is an **illustrative format string**, not a real verifiable hash, and sample numbers here do **not prescribe universal production settings**.
 
-### 8.3. Lưu metadata với hash
+### 8.3. Store Full Metadata with Each Hash
 
-Một encoded hash theo định dạng phù hợp thường chứa **loại thuật toán, version, tham số, salt và digest**. Điều này cho phép thư viện verify một bản ghi được tạo trong quá khứ ngay cả khi chính sách cho đăng ký mới đã đổi.
+Standard encoded formats package **algorithm ID, version, parameters, salt, and digest** together—enabling legacy accounts to verify cleanly even after registration defaults tighten.
 
-### 8.4. Đừng tự viết lõi Argon2
+### 8.4. Never Implement Argon2 Core Yourself
 
-Một triển khai Argon2id đúng bao gồm xử lý byte, cấu trúc khối bộ nhớ, hàm nén, truy cập bộ nhớ và các quy tắc version. Bài này sử dụng **API của thư viện**; không triển khai thuật toán mật mã từ đầu.
+Correct implementations require strict byte framing, block fills, compression functions, and memory discipline. Call **vetted library APIs**, never custom primitives.
 
-## 9. scrypt: dẫn xuất khóa với chi phí bộ nhớ
+## 9. scrypt: Memory-Intensive Key Derivation
 
-**scrypt** là password-based KDF được thiết kế để gây tốn kém tài nguyên bộ nhớ cho việc thử nhiều ứng viên, với các tham số điều chỉnh.
+**scrypt** raises memory and compute cost per guess to impede parallel cracking.
 
-### 9.1. Các tham số phổ biến
+### 9.1. Standard Parameters
 
-- `N` hoặc `n`: tham số chi phí, thường là **lũy thừa của hai lớn hơn 1** theo API.
-- `r`: tham số kích thước khối/cost.
-- `p`: tham số song song.
-- `dklen`: số byte đầu ra.
-- `salt`: giá trị riêng để không dùng lại một cấu hình đầu vào giống hệt.
+- `N` (or `n`): primary cost parameter, normally a **power of two > 1**.
+- `r`: block size factor.
+- `p`: parallelization factor.
+- `dklen`: derived byte output length.
+- `salt`: unique per-record random bytes.
 
-### 9.2. Ước lượng bộ nhớ là quan trọng
+### 9.2. Memory Budgeting Matters
 
-Với cách diễn giải phổ biến của scrypt, bộ nhớ làm việc chính có thể xấp xỉ:
+Main working memory approximates:
 
 \[
-M \approx 128 \cdot r \cdot N\ \text{byte},
+M \approx 128 \cdot r \cdot N\ \text{bytes},
 \]
 
-chưa kể cấu trúc phụ và các chi phí triển khai/parallelism khác.
+excluding auxiliary structs and parallelism multipliers.
 
-Nếu `N=2^{14}` và `r=8` thì phần bộ nhớ chính xấp xỉ **16 MiB** cho một lần dẫn xuất theo mô hình này. 100 lần xác minh chạy song song có thể gây áp lực RAM đáng kể, nên cần đặt **giới hạn concurrency và cấu hình thực tế**.
+For `N=2^{14}` and `r=8`, primary RAM sits around **16 MiB** per call. Running 100 concurrent verifications consumes ~1.6 GiB—demanding **concurrency limits and production sizing**.
 
-### 9.3. Không đọc một tham số riêng lẻ để đánh giá
+### 9.3. Evaluate All Parameters Together
 
-`N` cao nhưng `r`, `p` hoặc giới hạn bộ nhớ đặt không phù hợp có thể dẫn tới hiệu năng/bảo mật khác kỳ vọng. Cần xem **toàn bộ bộ tham số, phần cứng và thư viện**.
+A high `N` paired with mismatched `r`, `p`, or memory caps behaves unexpectedly. Inspect **all parameters, hardware, and library constraints** together.
 
-### 9.4. scrypt không thể cứu mật khẩu dễ đoán tuyệt đối
+### 9.4. scrypt Cannot Rescue Trivial Passwords
 
-Nếu mật khẩu là chuỗi trong bộ từ điển phổ biến, đối thủ vẫn có thể thử dần. scrypt làm từng phép thử tốn tài nguyên hơn so với hash nhanh, không làm danh sách mật khẩu phổ biến biến mất.
+Common dictionary words remain guessable eventually. scrypt slows per-guess throughput dramatically relative to fast hashes, without making common passwords rare.
 
-## 10. PBKDF2: nhiều vòng HMAC và phạm vi sử dụng
+## 10. PBKDF2: Iterated HMAC and Its Scope
 
-**Password-Based Key Derivation Function 2 (PBKDF2)** dùng một **pseudorandom function**, thường triển khai bằng HMAC, lặp nhiều lần với salt để dẫn xuất byte.
+**Password-Based Key Derivation Function 2 (PBKDF2)** repeatedly applies a **pseudorandom function** (typically HMAC) with a salt to stretch password inputs.
 
-### 10.1. Ví dụ Python với thư viện chuẩn
+### 10.1. Standard-Library Python Example
 
 ```python
 import hashlib
@@ -327,8 +327,8 @@ import secrets
 salt = secrets.token_bytes(16)
 password = "demo-only-not-a-real-password".encode("utf-8")
 
-# Số vòng chỉ minh họa cách truyền tham số;
-# chọn số vòng production theo chính sách hiện hành và benchmark.
+# Iteration count illustrates API usage only;
+# pick production iterations per current policy and hardware benchmarks.
 iterations = 600_000
 derived = hashlib.pbkdf2_hmac(
     "sha256",
@@ -340,65 +340,65 @@ derived = hashlib.pbkdf2_hmac(
 print(len(derived))  # 32
 ```
 
-Đầu ra phụ thuộc **mật khẩu, salt, PRF, iterations và độ dài đầu ra**. Để xác minh sau này, phải lưu đủ tham số và salt; không giả định mã nguồn tương lai dùng cùng giá trị mặc định.
+Outputs depend on **password, salt, PRF, iterations, and `dklen`**. Store parameters alongside salts rather than assuming future code retains the same constants.
 
-### 10.2. Tại sao tăng số vòng?
+### 10.2. Why High Iteration Counts?
 
-Số vòng cao làm cả người dùng hợp lệ và kẻ thử đoán tốn thêm CPU. Với môi trường yêu cầu PBKDF2 do khả năng tương thích/compliance, cần cập nhật chính sách số vòng định kỳ dựa trên hướng dẫn hiện hành. **Con số 600.000 trong ví dụ không phải cấu hình tự động đúng cho mọi deployment.**
+Higher iteration counts raise CPU cost for both defenders and offline attackers. Systems mandated to use PBKDF2 for compliance/compatibility must update iteration floors per current guidance. **600,000 here is illustrative, not a universal production rule.**
 
-### 10.3. PBKDF2 và memory-hard KDF
+### 10.3. PBKDF2 vs. Memory-Hard KDFs
 
-PBKDF2 thường có footprint bộ nhớ nhỏ hơn các cấu hình Argon2id/scrypt memory-hard. Điều này dễ hỗ trợ trong một số môi trường, nhưng có thể cho đối thủ tối ưu thử ứng viên trên phần cứng song song theo những cách khác.
+PBKDF2 uses minimal RAM compared to tuned Argon2id/scrypt, simplifying deployment in constrained runtimes while giving parallel cracking hardware more room to optimize.
 
-### 10.4. HMAC là thành phần, không phải «mật khẩu = MAC»
+### 10.4. HMAC Is a Building Block, Not "Password = Single MAC"
 
-HMAC là một primitive mật mã sử dụng **khóa** để tạo mã xác thực thông điệp. PBKDF2 dùng HMAC trong một cấu trúc lặp được định nghĩa. **HMAC một lần trên mật khẩu** không tự tương đương một password KDF với chi phí được điều chỉnh.
+Running one `HMAC` pass on a password does not replicate PBKDF2's tunable work factor.
 
-## 11. bcrypt và những giới hạn về đầu vào
+## 11. bcrypt and Its Input Limits
 
-**bcrypt** là thuật toán password hashing có cost factor, đã được dùng nhiều năm. Những hệ cũ có thể lưu bcrypt và vẫn cần **xác minh an toàn, nâng cấp tham số hoặc chuyển sang thuật toán mới**.
+**bcrypt** is a long-standing adaptive password hash still common in older databases requiring **safe verification and staged upgrades**.
 
-### 11.1. Giới hạn 72 byte trong nhiều triển khai
+### 11.1. The 72-Byte Input Cap
 
-Nhiều triển khai bcrypt truyền thống xử lý **tối đa 72 byte đầu vào**; phần vượt có thể bị bỏ qua hoặc bị thư viện từ chối tùy phiên bản. Với Unicode, **72 byte không phải 72 ký tự** vì một ký tự UTF-8 có thể dùng nhiều byte.
+Classic bcrypt implementations process **at most 72 bytes**, silently truncating beyond 72 bytes or raising errors depending on version. Remember **72 UTF-8 bytes is fewer than 72 multi-byte Unicode characters**.
 
-Không được tự cắt mật khẩu người dùng ở byte 72 rồi coi đó là một quy tắc vô hại. Nó có thể làm **hai mật khẩu khác nhau được xác minh như nhau** nếu phần khác biệt nằm sau giới hạn.
+Never silently truncate passwords at byte 72 as an invisible rule—two distinct long passphrases sharing the first 72 bytes would authenticate interchangeably.
 
-### 11.2. Bcrypt có nhiều biến thể/version marker
+### 11.2. Variant Prefixes and Version Markers
 
-Chuỗi bcrypt truyền thống có những prefix phản ánh phiên bản/biến thể, salt và cost. Trình xác minh cần nhận diện đúng dữ liệu cũ; không nên thay prefix trong DB bằng thao tác chuỗi thủ công để «chuyển» thuật toán.
+Legacy bcrypt hashes encode version prefixes, salts, and cost (`$2a$`, `$2b$`, `$2y$`). Preserve stored prefixes for authentic library verification rather than string-rewriting prefixes in DBs.
 
-### 11.3. Tránh tự prehash một cách thiếu đặc tả
+### 11.3. Avoid Ad-Hoc Pre-Hashing
 
-Một số hệ di trú cân nhắc prehash cho mật khẩu dài trước khi đưa vào bcrypt. **Không nên tùy tiện truyền digest dạng nhị phân hoặc tự cắt/ghép**, vì các byte đặc biệt, quy ước null-termination và phiên bản thư viện có thể tạo lỗi. Nếu cần xử lý legacy bcrypt có tiền xử lý, phải có **định dạng và đặc tả đã được kiểm chứng**, cùng test vectors tương thích.
+Some legacy workarounds hash passwords before passing digests to bcrypt. **Avoid informal binary digest passing** that can collide with null-byte termination quirks or library updates; if migrating legacy pre-hashed bcrypt records, follow **documented versioned specs** backed by test vectors.
 
-### 11.4. Khi di trú khỏi bcrypt
+### 11.4. Migrating Away from bcrypt
 
-Giữ khả năng verify bản ghi bcrypt cũ theo định dạng của chúng. Sau khi người dùng đăng nhập thành công, **rehash mật khẩu nguyên văn vừa được cung cấp** bằng thuật toán mới và cập nhật theo cơ chế tránh ghi đè đồng thời. Không thể tự «chuyển bcrypt hash thành Argon2id hash của cùng mật khẩu» khi không biết mật khẩu gốc.
+Keep legacy bcrypt verification intact, then on successful login **rehash the verified plaintext password** with Argon2id via concurrency-safe DB updates. You cannot transform an old bcrypt hash directly into Argon2id without the user's plaintext input.
 
-## 12. Dẫn xuất khóa để mã hóa khác xác minh mật khẩu
+## 12. Key Derivation for Encryption vs. Password Verification
 
-Một KDF có thể được dùng để dẫn xuất khóa mã hóa từ **mật khẩu người dùng**, ví dụ mã hóa một tệp cá nhân mà người dùng tự giải mã. Nhưng phải phân biệt hai mục tiêu:
+Password KDFs can also derive symmetric encryption keys from a **user passphrase**—e.g., for user-decrypted private exports—yet the two problems differ sharply:
 
-| Mục đích | Dữ liệu cần lưu/giữ | Hành vi khi người dùng quên mật khẩu |
+| Goal | What Must Be Stored | Behavior When User Forgets Password |
 | --- | --- | --- |
-| **Xác minh đăng nhập** | Password hash + salt + thuật toán/tham số | Reset mật khẩu, không cần phục hồi plaintext cũ |
-| **Dẫn xuất khóa mở tệp từ passphrase** | Salt, tham số KDF, ciphertext + nonce/tag | Nếu không có khóa khôi phục, reset passphrase có thể **không giải mã được dữ liệu cũ** |
-| **Dẫn xuất nhiều khóa từ master key có entropy cao** | Master key an toàn + context/info | Có chính sách phân phối/rotation cho khóa gốc |
+| **Login verification** | Password hash + salt + algorithm/params | Reset password; no plaintext recovery needed |
+| **Passphrase file encryption** | Salt, KDF params, ciphertext + nonce/tag | Without a recovery key, resetting passphrase **cannot decrypt old files** |
+| **Subkeys from high-entropy master key** | Protected master key + context `info` | Governed by key distribution/rotation policy |
 
-### 12.1. Mã hóa xác thực cần thêm cấu trúc
+### 12.1. Authenticated Encryption Needs Framing Too
 
-Nếu dùng KDF tạo khóa cho **authenticated encryption** (ví dụ một hệ AEAD phù hợp), ngoài salt và tham số KDF, ứng dụng phải xử lý **nonce/IV, tag xác thực, phiên bản thuật toán và định dạng ciphertext** theo thư viện. **Không được coi KDF chính là thuật toán mã hóa**.
+When deriving encryption keys from passphrases for **AEAD**, pair KDF metadata with proper **nonces/IVs, authentication tags, format versions, and ciphertext framing**. **KDFs never encrypt data by themselves.**
 
-### 12.2. HKDF không thay password KDF
+### 12.2. HKDF Does Not Replace Password KDFs
 
-**HKDF** là cơ chế extract-and-expand dựa trên HMAC, rất hữu ích để dẫn xuất các khóa con từ **vật liệu khóa đầu vào có entropy phù hợp** với các nhãn ngữ cảnh (*context separation*).
+**HKDF** (HMAC-based Extract-and-Expand KDF) derives subkeys from **high-entropy keying material** with clean `info` context separation.
 
-Nếu người dùng gõ `"matkhau123"`, không nên chỉ chạy HKDF trực tiếp rồi coi đó là một cách lưu mật khẩu an toàn. **HKDF không được thiết kế làm việc tốn chi phí để chống đoán mật khẩu yếu** như Argon2id/scrypt/PBKDF2.
+Never feed weak human passwords like `"matkhau123"` directly into HKDF—**HKDF lacks deliberate CPU/memory slowdown** required to resist offline guessing.
 
-### 12.3. Domain separation
+### 12.3. Domain Separation
 
-Từ một master key có entropy cao, nếu cần các khóa con cho nhiều mục đích, cần làm rõ **ngữ cảnh riêng**:
+From one high-entropy master key, derive distinct purpose-bound keys:
 
 ```text
 master key
@@ -407,30 +407,30 @@ master key
    └─ KDF(info="encrypt-backups")             → key C
 ```
 
-Các nhãn `info` chỉ là ví dụ khái niệm; trong hệ thực, cần **đặc tả thuật toán và key usage**, không tự thay một khóa cho mọi primitive có yêu cầu khác nhau.
+Label strings here illustrate conceptual separation; real systems formalize algorithm suites and key usages cleanly.
 
-### 12.4. Không phải khóa nào cũng sinh từ password
+### 12.4. Not Every Key Should Derive from a Password
 
-Khóa AES, khóa cho HMAC hoặc token phiên thường nên được sinh **ngẫu nhiên đủ entropy** từ CSPRNG nếu không có yêu cầu dẫn xuất từ một master key/passphrase. Tránh dùng ngày giờ, user ID, email, mật khẩu mặc định hay thông tin có thể đoán làm khóa.
+AES data keys, HMAC secrets, and session tokens normally come straight from **CSPRNGs** unless passphrase wrapping is specifically required. Never derive keys from timestamps, user IDs, emails, or default passwords.
 
-## 13. Chuỗi lưu hash: định dạng, tham số và metadata
+## 13. Storing Password Hashes: Format, Parameters, and Metadata
 
-Một ứng dụng không chỉ cần lưu `digest`. Nó còn cần biết **cách tái tạo phép xác minh**.
+Apps must store enough context to **reproduce exact verification logic** years later.
 
-### 13.1. Dạng bản ghi hợp lý
+### 13.1. Complete Logical Record
 
 ```text
 algorithm/version: Argon2id
-memory/time/parallelism: các tham số lúc tạo hash
-salt: riêng cho bản ghi
-derived hash: kết quả đã mã hóa
-password_updated_at: thời điểm đổi mật khẩu
-pepper_id: tham chiếu phiên bản nếu có pepper
+memory/time/parallelism: parameters used at creation
+salt: per-record unique random value
+derived hash: encoded digest output
+password_updated_at: timestamp of last password change
+pepper_id: version reference if pepper is used
 ```
 
-Phần thuật toán, tham số, salt và digest có thể được gói vào **một encoded hash string** theo định dạng của thư viện. Không nhất thiết phải tách thành từng cột nếu thư viện đã có định dạng tự mô tả ổn định.
+Well-designed PHC strings bundle algorithm, version, parameters, salt, and digest cleanly into one text field rather than scattering brittle custom columns.
 
-### 13.2. Ví dụ schema tài khoản
+### 13.2. Example Account Credential Schema
 
 ```sql
 CREATE TABLE account_credentials (
@@ -441,60 +441,60 @@ CREATE TABLE account_credentials (
 );
 ```
 
-Không có cột `plaintext_password` hay `reversible_password`. `password_hash` phải đủ dài để lưu **encoded hash** có tham số và salt.
+Notice zero `plaintext_password` or `reversible_password` columns exist. Size `password_hash` generously for encoded parameter strings.
 
-### 13.3. Bảo vệ cả bảng hash
+### 13.3. Protect the Credential Table Too
 
-Dù password hash được thiết kế để giảm nguy cơ khi bị lộ, bảng credential vẫn là **dữ liệu nhạy cảm**. Cần giới hạn quyền đọc, tránh đưa vào logs/analytics/exports, bảo vệ backups và giám sát truy cập. Hash bị lộ **vẫn có giá trị** đối với tấn công đoán ngoại tuyến.
+Even strong password hashes remain **sensitive data**. Restrict DB reads, keep hashes out of logs, analytics, and exports, encrypt backups, and monitor queries—leaked hashes still fuel offline attacks.
 
-### 13.4. Đừng đặt password hash trong JWT hoặc response API
+### 13.4. Never Return Password Hashes in JWTs or API Responses
 
-Password hash không phục vụ trải nghiệm người dùng và không nên trả tới client. Ngay cả khi xem digest là «không giải được», nó vẫn cung cấp dữ liệu cho thử mật khẩu và có thể tiết lộ trạng thái đổi mật khẩu/thuật toán.
+Password hashes never belong on clients; exposing them enables offline cracking and leaks algorithm/update metadata.
 
-### 13.5. Lưu tham số giúp nâng cấp qua thời gian
+### 13.5. Storing Parameters Enables Seamless Upgrades
 
-Nếu tài khoản A có hash tạo 2024 bằng bộ tham số cũ và tài khoản B tạo 2026 bằng bộ tham số mới, hệ thống có thể nhận diện thuật toán/tham số của từng bản ghi và **verify đúng**, sau đó nâng cấp A khi có mật khẩu từ lần đăng nhập thành công.
+Account A created in 2024 with legacy parameters and Account B created in 2026 with tightened settings both **verify accurately** from self-describing encoded hashes, upgrading A smoothly upon next login.
 
-## 14. Luồng đăng ký: tạo hash đúng nơi
+## 14. Registration Flow: Hash at the Right Boundary
 
-Một luồng đăng ký tài khoản đơn giản:
+Basic registration workflow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người đăng ký
-    participant API as API qua TLS
+    participant U as Registrant
+    participant API as API over TLS
     participant PW as Password service
     participant DB as Credential DB
-    U->>API: Đăng ký với password
-    API->>API: Kiểm tra chính sách, rate limit
-    API->>PW: Hash password với salt riêng và policy KDF
+    U->>API: Register with password
+    API->>API: Validate password policy & rate limits
+    API->>PW: Hash password with fresh salt & KDF policy
     PW-->>API: Encoded password hash
-    API->>DB: Transaction tạo account + password_hash
-    DB-->>API: Commit hoặc lỗi duy nhất
-    API-->>U: Trạng thái đăng ký theo hợp đồng
+    API->>DB: Transaction creating account + password_hash
+    DB-->>API: Commit or unique constraint error
+    API-->>U: Contracted registration outcome
 ```
 
-### 14.1. Mật khẩu plaintext tồn tại tạm thời ở đâu?
+### 14.1. Where Does Plaintext Briefly Exist?
 
-Tại thời điểm đăng ký, API/server xác minh bắt buộc **nhận một biểu diễn mật khẩu** để tạo hash. Điều này đòi hỏi bảo vệ kênh TLS, tránh logging body, giới hạn quyền debug/dump, và giảm thời gian tồn tại những bản sao không cần thiết trong bộ nhớ theo khả năng nền tảng.
+During registration and login verification, the validating server inevitably **receives the candidate password in memory**. Guard traffic with TLS, scrub request bodies from logs, lock down debug/crash dumps, and minimize plaintext lifetime in memory where feasible.
 
-Không hứa có thể «xóa sạch hoàn toàn password string khỏi RAM» trong mọi runtime garbage-collected: việc kiểm soát bản sao trong bộ nhớ có giới hạn.
+Avoid promising "guaranteed complete memory wiping" in garbage-collected runtimes where immutable string copies may linger briefly.
 
-### 14.2. Kiểm tra chính sách trước khi hash
+### 14.2. Validate Policy Before Running Heavy KDFs
 
-Ứng dụng nên kiểm tra **độ dài hợp lệ và giới hạn kích thước đầu vào** trước khi chạy KDF nặng, để tránh một request chứa hàng trăm MB dữ liệu gây cạn tài nguyên. Chính sách độ dài phải minh bạch, không lặng lẽ truncate.
+Enforce **length bounds and payload size limits** before triggering costly KDF allocations so a single huge string cannot trigger memory/CPU exhaustion. Document length limits explicitly rather than silently truncating.
 
-### 14.3. Tài khoản trùng và transaction
+### 14.3. Duplicate Accounts and Transactions
 
-Nếu hai request đăng ký cùng một email/username, ràng buộc unique ở DB và xử lý giao dịch quyết định kết quả cuối. Không chỉ kiểm tra bằng `SELECT exists` rồi giả định không có đăng ký cạnh tranh xảy ra giữa check và insert.
+When concurrent signups claim the same email/username, DB **unique constraints and transactions** settle ownership atomically—never rely on a `SELECT exists` check-then-insert race.
 
-### 14.4. Không trả hash qua network
+### 14.4. Never Return Hashes Over the Wire
 
-Response đăng ký chỉ cần thông tin trạng thái/account phù hợp; không bao gồm encoded password hash, salt không cần thiết, pepper hoặc dữ liệu debug.
+Registration responses return account status only—never encoded hashes, salts, peppers, or debug traces.
 
-## 15. Luồng đăng nhập: xác minh thay vì giải mã
+## 15. Login Flow: Verify Instead of Decrypting
 
-Một đăng nhập cơ bản:
+Core login workflow:
 
 ```mermaid
 sequenceDiagram
@@ -502,101 +502,101 @@ sequenceDiagram
     participant API as Auth API
     participant DB as Credential DB
     participant KDF as Password verifier
-    U->>API: Username + password qua TLS
-    API->>DB: Lấy encoded password hash theo account
-    DB-->>API: Hash + metadata (nếu có)
-    API->>KDF: Verify ứng viên với hash đã lưu
-    KDF-->>API: match hoặc mismatch/error
-    API->>API: Policy rủi ro, MFA/passkey nếu yêu cầu
-    API-->>U: Kết quả chung + phiên xác thực nếu thành công
+    U->>API: Username + password over TLS
+    API->>DB: Fetch encoded password hash for account
+    DB-->>API: Hash + metadata (if found)
+    API->>KDF: Verify candidate against stored hash
+    KDF-->>API: match or mismatch/error
+    API->>API: Risk policy, MFA/passkey if required
+    API-->>U: Generic result + auth session if permitted
 ```
 
-### 15.1. So sánh bằng thư viện
+### 15.1. Verify Through Maintained Library APIs
 
-Thư viện Argon2id/scrypt/bcrypt phù hợp thường cung cấp API `verify`. Nó đọc **salt và tham số trong bản ghi**, tạo kết quả kiểm tra và thực hiện so sánh theo cách được thiết kế.
+Libraries read **embedded salts and parameters**, run the KDF, and compare outputs cleanly.
 
-Không tự so sánh những digest bí mật bằng một hàm chuỗi có thể dừng sớm ở byte đầu tiên khác nhau nếu có nguy cơ lộ thời gian; dùng API thư viện hoặc phép so sánh hằng thời gian phù hợp với **hai byte strings có định dạng/độ dài đã kiểm soát**.
+Never compare secret digests with naive early-exit string equality prone to timing leaks; rely on library verifiers or constant-time byte comparisons over bounded lengths.
 
-### 15.2. Xử lý user không tồn tại
+### 15.2. Handling Non-Existent Users
 
-Nếu API trả ngay lập tức cho email không tồn tại nhưng chạy KDF nặng cho email có tồn tại, chênh lệch thời gian có thể hỗ trợ **user enumeration**. Có thể cân nhắc **dummy hash verification**, thời gian xử lý nhất quán hợp lý, thông báo lỗi chung và rate limit.
+Returning instantly for unknown emails while running costly KDFs for existing emails creates timing side channels aiding **user enumeration**. Mitigate with **dummy hash verification**, consistent response wording, and rate limits.
 
-Tuy nhiên, một dummy KDF không tự xóa hết side channels, và KDF nặng phải được giới hạn để tránh DoS. Thiết kế cần đo thực tế, không tuyên bố mọi đường lỗi có thể đạt thời gian tuyệt đối bằng nhau trên mạng.
+Remember dummy hashing reduces coarse timing gaps without eliminating all side channels, and must stay bounded against login-DoS. Always measure behavior empirically.
 
-Truy vấn account theo username/email còn phải dùng **parameterized queries** và kiểm tra quyền dữ liệu theo thiết kế, tránh biến đầu vào người dùng thành cấu trúc SQL gây **SQL injection**. Mã hóa hash đúng không bảo vệ được một truy vấn DB xây bằng nối chuỗi không an toàn.
+Pair account lookups strictly with **parameterized queries** and authorization rules—strong password hashing never saves string-concatenated SQL from **SQL injection**.
 
-### 15.3. Không trả «email đúng nhưng password sai» cho người lạ
+### 15.3. Never Tell Strangers "Email Exists, Wrong Password"
 
-Một thông báo như **«Thông tin đăng nhập không hợp lệ»** có thể giảm rò rỉ trạng thái tài khoản so với hai lỗi phân biệt. Vẫn cần xử lý UX hợp lý cho người dùng hợp pháp, bảo vệ flow reset và theo dõi abuse.
+Returning a uniform **"Invalid credentials"** avoids confirming account existence relative to split messages, paired with clean UX, protected resets, and abuse monitoring.
 
-### 15.4. Đăng nhập thành công còn phụ thuộc nhiều điều kiện
+### 15.4. Valid Password Still Has Preconditions
 
-Password đúng chưa chắc đủ: account có thể bị khóa, chưa xác minh, cần MFA, đang bị thu hồi phiên, hoặc phải hoàn tất quy trình rủi ro khác. Không cấp quyền chỉ vì KDF trả `match=true` nếu **policy tài khoản** còn điều kiện.
+Matching passwords never suffice alone if an account is locked, unverified, awaiting MFA, revoked, or flagged by risk rules. Never mint sessions solely on `match=true` without enforcing **account status policies**.
 
-### 15.5. Xác minh mật khẩu không phải xác minh token phiên
+### 15.5. Password Verification Differs from Session Tokens
 
-Sau khi xác thực, hệ thống thường cấp **session/token** để người dùng không phải gửi lại mật khẩu ở mỗi request. Token có yêu cầu **entropy, chữ ký/khóa, thời hạn, cookie, revocation và replay protection** riêng; không sử dụng nguyên password hash làm access token.
+Post-login systems issue **sessions/tokens** so users don't resend passwords repeatedly. Sessions/tokens carry separate **entropy, signing/keys, TTL, cookie, revocation, and replay requirements**—never use password hashes as bearer tokens.
 
-## 16. Ví dụ Python: Argon2id với thư viện chuyên dụng
+## 16. Python Example: Argon2id with a Dedicated Library
 
-Ví dụ sau dùng thư viện Python **`argon2-cffi`** (cần được cài từ nguồn đáng tin và quản lý phiên bản). Nó trình bày **cách gọi API**, không phải một auth server production đầy đủ.
+This snippet uses **`argon2-cffi`** (installed from trusted sources and version-pinned). It illustrates **API usage**, not a full production auth service.
 
 ```python
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 
 
-# PasswordHasher mặc định dùng Argon2id trong các phiên bản hiện đại;
-# trong hệ thực hãy xác nhận rõ loại thuật toán và policy tham số
-# của phiên bản thư viện được triển khai.
+# PasswordHasher defaults to Argon2id in modern versions;
+# in production explicitly confirm algorithm variant and parameter policies
+# for your deployed library version.
 hasher = PasswordHasher()
 
 password = "example-only-long-password"
 encoded_hash = hasher.hash(password)
 
-# Lưu encoded_hash vào cột password_hash (không in ra log sản xuất).
+# Store encoded_hash in password_hash column (never print in production logs).
 assert hasher.verify(encoded_hash, password)
 
 try:
     hasher.verify(encoded_hash, "an-incorrect-password")
 except VerifyMismatchError:
-    print("Thông tin đăng nhập không hợp lệ")
+    print("Invalid credentials")
 
-# Sau khi verify thành công, kiểm tra có nên nâng cấp tham số hay không.
+# After valid verification, check whether parameters warrant upgrading.
 if hasher.check_needs_rehash(encoded_hash):
     upgraded_hash = hasher.hash(password)
-    # Cập nhật có điều kiện trong DB để tránh ghi đè một đổi mật khẩu
-    # xảy ra đồng thời; không dùng thao tác cập nhật vô điều kiện.
+    # Apply a conditional DB update to avoid overwriting a concurrent
+    # password change; never issue an unconditional overwrite.
 ```
 
-### 16.1. Thư viện lo phần salt và encoded hash
+### 16.1. The Library Handles Salts and Encoded Framing
 
-Một password-hashing library tốt thường **tự tạo salt ngẫu nhiên**, mã hóa tham số/algorithm version vào hash và cung cấp verify. Với API như vậy, lập trình viên không phải tự ghép `salt + password`, tự format digest hay tự quyết định so sánh từng byte.
+Sound libraries auto-generate CSPRNG salts, encode algorithm/version/parameters cleanly, and provide matching `verify()`—saving engineers from manual `salt + password` concatenation or byte formatting bugs.
 
-### 16.2. Sai mật khẩu khác hash bị lỗi định dạng
+### 16.2. Wrong Password vs. Corrupted Hash Errors
 
-Ngoài `VerifyMismatchError`, thư viện có thể báo lỗi cho **hash không hợp lệ, tham số lỗi, thiếu bộ nhớ, hoặc dữ liệu lưu hỏng**. Trong ứng dụng thực:
+Beyond `VerifyMismatchError`, libraries raise exceptions on **malformed hashes, invalid params, OOM, or corrupted records**. In production:
 
-- Không cấp quyền nếu không verify thành công.
-- Tránh đưa chi tiết lỗi hash/stack trace tới client.
-- Log sự kiện vận hành đã được loại thông tin nhạy cảm.
-- Định nghĩa chính sách khôi phục, không tự coi hash hỏng là tài khoản hợp lệ.
+- Deny access whenever verification fails for any reason.
+- Never return internal stack traces or hash errors to clients.
+- Emit sanitized operational alerts/logs.
+- Define recovery flows rather than treating corrupt hashes as valid.
 
-### 16.3. Không log encoded hash
+### 16.3. Never Log Encoded Hashes
 
-`encoded_hash` không phải plaintext, nhưng vẫn có thể bị sử dụng để **đoán mật khẩu ngoại tuyến** khi bị lộ. Ví dụ chỉ giữ giá trị trong biến để minh họa; ứng dụng thật không nên đưa hash vào log, analytics, error report hoặc response.
+Although not plaintext, `encoded_hash` still fuels **offline cracking** if leaked. Keep hashes out of logs, analytics, crash trackers, and API responses.
 
-### 16.4. Tại sao xác minh thành công mới được rehash?
+### 16.4. Why Rehash Only After Successful Login Verification?
 
-Để tạo hash mới của cùng mật khẩu, server cần **mật khẩu ứng viên vừa được xác minh đúng**. Hash cũ không thể được «nâng cấp thành hash mới» theo cách đơn giản mà vẫn giữ nguyên ý nghĩa mật khẩu, vì password KDF là một chiều.
+Generating an upgraded hash requires the **verified plaintext password**—you cannot convert an old one-way KDF digest directly into a stronger hash without knowing the underlying password.
 
-### 16.5. Rehash không có nghĩa đổi mật khẩu
+### 16.5. Rehash Is Not a User Password Change
 
-Người dùng có thể giữ nguyên mật khẩu nhưng hash trong DB chuyển từ tham số cũ sang tham số mới. Do đó cần phân biệt **`password_changed_at`** (người dùng đổi bí mật) với **`hash_rehashed_at`** (thay phương pháp bảo vệ), nếu hệ thống cần audit hai hoạt động này.
+Rehashing preserves the user's existing password under stronger KDF settings. Distinguish **`password_changed_at`** (user rotated secret) from **`hash_rehashed_at`** (internal verifier upgrade) for clean audits.
 
-## 17. Ví dụ Python: scrypt, salt và so sánh an toàn
+## 17. Python Example: scrypt, Salts, and Safe Comparison
 
-Ví dụ thư viện chuẩn bên dưới giúp thấy các thành phần phải lưu/so sánh. Trong sản phẩm, nên ưu tiên thư viện password hashing chuyên dụng có **định dạng encoded hash và chính sách nâng cấp** thay vì tự định nghĩa giao thức JSON như ví dụ.
+This standard-library demo shows explicit parameter persistence and comparison. In production, prefer high-level libraries using **standard PHC encoded strings and built-in upgrade checks** over custom JSON wrappers.
 
 ```python
 import base64
@@ -629,8 +629,8 @@ def encode_password_for_demo(password: str) -> dict:
 
 
 def verify_password_for_demo(password: str, record: dict) -> bool:
-    # Ví dụ này cố định tham số trong policy; không cho client điều khiển
-    # n/r/p hoặc maxmem của bước verify để tránh cạn tài nguyên.
+    # This demo enforces fixed policy params; never let untrusted records dictate
+    # arbitrary n/r/p or maxmem during verify to avoid resource exhaustion.
     if (
         record.get("algorithm") != "scrypt"
         or (record.get("n"), record.get("r"), record.get("p"))
@@ -664,270 +664,269 @@ assert verify_password_for_demo("demo-only-long-password", stored)
 assert not verify_password_for_demo("wrong", stored)
 ```
 
-### 17.1. Những điều ví dụ thực hiện
+### 17.1. What This Example Demonstrates
 
-- Sinh `salt` bằng CSPRNG.
-- Dùng password KDF `scrypt` chứ không phải SHA-256 một lần.
-- Lưu **thuật toán, tham số, salt và digest**.
-- Chuyển password thành byte UTF-8 nhất quán trong hai đường.
-- Dùng `hmac.compare_digest` để so sánh byte digest.
-- Kiểm tra tham số lưu để không chấp nhận yêu cầu tài nguyên tùy ý từ bản ghi bị giả mạo.
+- CSPRNG `salt` generation.
+- Purpose-built `scrypt` KDF instead of one-shot SHA-256.
+- Persisting **algorithm, parameters, salt, and digest**.
+- Consistent UTF-8 encoding across write and verify paths.
+- Constant-time `hmac.compare_digest` over fixed-length digests.
+- Validating stored cost parameters against policy ceilings.
 
-### 17.2. Giới hạn quan trọng
+### 17.2. Important Limitations
 
-Đây **không** phải API đăng nhập đầy đủ: chưa có rate limiting, user lookup, transaction, password reset, secret manager, MFA, concurrency budget hoặc xử lý mọi loại lỗi tài nguyên/hạ tầng. Bộ tham số dùng để minh họa **không phải một quyết định bảo mật production cho mọi năm/hardware**.
+This is **not** a complete auth API—missing rate limits, DB lookups, transactions, resets, secret managers, MFA, concurrency caps, and full error handling. Sample `scrypt` parameters are illustrative rather than permanent universal production defaults.
 
-Trong ứng dụng, nếu thư viện báo thiếu bộ nhớ hoặc lỗi hệ thống, không nên lặng lẽ hạ tham số để verify. Cần **fail closed**, xử lý lỗi dịch vụ và đo công suất.
+On memory/system errors during verify, never silently downgrade cost parameters—**fail closed**, report ops errors, and size capacity properly.
 
-### 17.3. Không biến JSON record thành cấu hình không tin cậy
+### 17.3. Never Treat Unverified Records as Unbounded Resource Config
 
-Trong ví dụ, `n/r/p` đến từ cấu hình khi tạo hash. Với hệ thực, một bản ghi cũ hoặc bị sửa có thể khai báo tham số cực lớn. Phần xác minh phải có **giới hạn thuật toán/phiên bản/tham số được chấp nhận**, để một request không gây cấp phát RAM vô hạn.
+Always validate stored `(n, r, p)` against allowed policy bounds so tampered records cannot trigger massive RAM allocations.
 
-### 17.4. Không lưu byte bằng phép ép chuỗi tùy ý
+### 17.4. Never Stringify Raw Bytes Naively
 
-Giá trị dẫn xuất và salt là **byte strings**. Dùng base64/hex hoặc định dạng PHC phù hợp để lưu bằng cột text; không gọi `str(bytes)` rồi hy vọng mọi môi trường parse đúng.
+Derived outputs and salts are **byte strings**. Serialize explicitly with Base64, hex, or PHC format rather than calling `str(bytes)`.
 
-## 18. Phân biệt mã hóa hash, biểu diễn byte và so sánh
+## 18. Encoding, Byte Representation, and Comparison Gotchas
 
-Những lỗi rất nhỏ ở phần biểu diễn có thể làm hỏng hệ thống xác minh:
+Tiny representation bugs break password verification cleanly:
 
 ```text
-password (chuỗi người dùng)
-    ↓ chính sách ký tự/Unicode đã định
+password (user string)
+    ↓ defined character / Unicode policy
 UTF-8 bytes
     ↓ password KDF + salt + parameters
 digest bytes
-    ↓ encode (base64/PHC format)
+    ↓ encode (base64 / PHC format)
 stored text
 ```
 
-### 18.1. Hex và base64 chỉ là mã hóa biểu diễn
+### 18.1. Hex and Base64 Are Display Encodings Only
 
-Hai chuỗi nhìn khác nhau có thể biểu diễn **cùng một dãy byte** nếu một bên dùng hex và bên kia dùng base64. Hex/base64 **không phải mã hóa bảo mật**, vì có thể giải mã biểu diễn mà không cần khóa.
+Differently encoded strings can represent the **exact same bytes**. Neither hides secrets.
 
-### 18.2. Password có khoảng trắng và dấu Unicode
+### 18.2. Whitespace and Unicode Normalization
 
-Nếu người dùng đặt passphrase `"  Mật khẩu dài  "`, việc gọi `strip()` hoặc `lower()` tùy tiện làm thay đổi mật khẩu. Tương tự, các biểu diễn Unicode có thể nhìn giống nhau nhưng khác chuỗi code point/byte.
+Calling `.strip()` or `.lower()` silently mutates passphrases like `"  Long secret  "`. Different Unicode normalization forms (NFC vs. NFD) also yield distinct UTF-8 bytes for visually identical characters.
 
-### 18.3. Quy tắc chuyển byte phải ổn định
+### 18.3. Consistent Byte-Conversion Policy
 
-Hệ thống cần xác định:
+Document explicitly:
 
-- Mật khẩu được giữ nguyên hay có chuẩn hóa Unicode theo một tiêu chuẩn/chính sách?
-- Nếu chuẩn hóa, **cả đăng ký và verify** dùng cùng quy tắc?
-- Mật khẩu dài quá giới hạn xử lý ra sao?
-- Có cần hỗ trợ legacy account đã tạo theo quy tắc cũ?
+- Are passwords kept verbatim or Unicode-normalized under a strict standard?
+- Do **both registration and login** apply identical byte conversion?
+- How are over-limit lengths rejected?
+- How do legacy accounts migrate safely?
 
-Không được âm thầm thay chính sách rồi khiến người dùng đã đăng ký **không còn đăng nhập được**.
+Never alter byte-normalization silently and lock out existing users.
 
-### 18.4. Constant-time compare không tự xóa mọi rò rỉ thời gian
+### 18.4. Constant-Time Comparison Does Not Eliminate All Timing Leaks
 
-`hmac.compare_digest` giúp tránh kiểu so sánh dừng sớm theo prefix khi dùng trên những đối tượng phù hợp. Tuy nhiên tổng thời gian của API vẫn phụ thuộc **DB lookup, cache, KDF, nhánh code, rate limit và mạng**. Một phép so sánh tốt không thay thế thiết kế chống enumeration và kiểm soát tài nguyên.
+`hmac.compare_digest` guards the byte comparison step, yet total API latency still reflects **DB lookups, caches, KDF execution, branches, rate limiters, and networks**. Protect the full flow against enumeration and resource abuse.
 
-## 19. Nâng cấp hash theo thời gian và di trú dữ liệu cũ
+## 19. Upgrading Hashes Over Time and Legacy Migration
 
-Hệ thống tồn tại nhiều năm có thể có:
-
-```text
-2019: bcrypt với cost cũ
-2023: PBKDF2 từ một thư viện legacy
-2026: Argon2id theo policy hiện hành
-```
-
-Các mốc chỉ minh họa lịch sử sản phẩm; không hàm ý mọi hệ thống đã dùng chính xác cấu hình đó vào những năm tương ứng.
-
-### 19.1. Đọc thuật toán từ bản ghi
-
-Mỗi account có thể có encoded hash cho phép xác định **cách verify của nó**. Backend giữ những verifier legacy cần thiết trong giai đoạn chuyển đổi, nhưng **không dùng thuật toán cũ để tạo tài khoản mới** nếu chính sách đã chuyển.
-
-### 19.2. Rehash-on-login
+Long-lived systems accumulate mixed generations:
 
 ```text
-1. Người dùng gửi mật khẩu qua kênh an toàn.
-2. Lấy encoded hash hiện tại.
-3. Verify bằng thuật toán/param ghi trong hash.
-4. Nếu sai: từ chối theo chính sách.
-5. Nếu đúng và hash cần nâng cấp:
-      tạo hash Argon2id với salt mới và policy mới.
-      cập nhật DB có điều kiện để tránh race.
-6. Tiếp tục chính sách session/MFA và phát kết quả.
+2019: legacy-cost bcrypt
+2023: legacy PBKDF2 library
+2026: current-policy Argon2id
 ```
 
-### 19.3. Race khi đổi mật khẩu đồng thời
+Dates are illustrative product histories only.
 
-Ví dụ:
+### 19.1. Dispatch Verification by Stored Hash Metadata
+
+Inspect each account's encoded hash to verify under its historical algorithm while **minting all new/reset accounts solely with current standards**.
+
+### 19.2. Rehash-on-Login
 
 ```text
-Login A đọc hash cũ H1, verify thành công.
-Người dùng thực hiện reset: DB đổi sang H2.
-Login A chuẩn bị rehash H1 thành H3.
+1. User submits password over TLS.
+2. Load current encoded hash.
+3. Verify against hash's stored algorithm/parameters.
+4. If invalid: reject per policy.
+5. If valid and hash is below current policy:
+      compute new Argon2id hash with fresh salt and current policy.
+      perform conditional DB update to prevent races.
+6. Proceed to MFA/session rules and respond.
 ```
 
-Nếu login A cập nhật vô điều kiện, H3 có thể **ghi đè mật khẩu reset H2**, làm người dùng mất quyền với mật khẩu mới. Cần **compare-and-swap/version check** hoặc điều kiện `WHERE password_hash = old_hash`/`credential_version = old_version` phù hợp, rồi bỏ bước rehash nếu record đã đổi.
+### 19.3. Concurrent Password-Change Race Conditions
 
-### 19.4. Bản ghi không còn ai đăng nhập
+Suppose:
 
-Rehash-on-login chỉ nâng cấp những người có đăng nhập. Với tài khoản lâu không dùng, hệ thống có thể áp **chính sách bắt buộc reset khi đăng nhập lại**, thông báo tới người dùng hoặc chọn mốc loại bỏ verifier legacy theo rủi ro. Không thể nâng cấp đồng loạt thành hash của cùng mật khẩu nếu không có plaintext.
+```text
+Login A reads legacy hash H1, verifies cleanly.
+User resets password concurrently: DB writes H2.
+Login A finishes computing upgraded Argon2id H3 from H1.
+```
 
-### 19.5. Không lưu hai hash làm giảm bảo mật
+An unconditional `UPDATE` lets A overwrite **new reset password `H2` with stale `H3`**! Always enforce **compare-and-swap / optimistic version checks** (`WHERE password_hash = old_hash` or `credential_version = old_version`), skipping rehash if modified concurrently.
 
-Để «tương thích», lưu đồng thời **hash mạnh và hash yếu** của cùng mật khẩu có thể cho attacker thử hash yếu nếu bảng lộ. Cách di trú nên **chuyển sang một biểu diễn mới** khi có thể, không tạo thêm bản legacy dễ đoán.
+### 19.4. Dormant Accounts That Never Log In
 
-### 19.6. Khi nào cần buộc đổi mật khẩu?
+Rehash-on-login upgrades active accounts only. For dormant accounts carrying weak legacy hashes, enforce **mandatory reset on next login**, notify users, or retire legacy verifiers on a risk schedule—you cannot rehash without plaintext.
 
-Nếu hash legacy quá yếu, pepper/key bị lộ, credential đã biết bị xâm phạm hoặc có dấu hiệu chiếm tài khoản, chính sách có thể yêu cầu người dùng reset. Mục tiêu không phải đổi định kỳ theo lịch bất kể rủi ro, mà **xử lý sự kiện và yêu cầu bảo mật thực tế** theo chuẩn/chính sách áp dụng.
+### 19.5. Never Store Weak and Strong Hashes Side by Side
 
-## 20. Chính sách mật khẩu thân thiện nhưng vẫn an toàn
+Keeping a legacy fast hash alongside Argon2id for "compatibility" hands attackers the weak target if DB dumps leak. Migrate cleanly to one strong verifier.
 
-Một chính sách tốt giúp người dùng chọn bí mật **khó đoán và dễ sử dụng đúng**, thay vì tạo những quy tắc khiến họ tìm cách lách.
+### 19.6. When Should Password Resets Be Forced?
 
-### 20.1. Ưu tiên chiều dài và mật khẩu riêng
+Force resets when weak legacy hashes leak, peppers/keys breach, credentials appear in breaches, or account compromise occurs—driven by **concrete risk events and standards**, rather than arbitrary calendar rotation rules.
 
-Cho phép passphrase dài, ký tự Unicode phù hợp, khoảng trắng và dán từ password manager theo chính sách. Đặt **giới hạn độ dài tối đa hợp lý** để bảo vệ tài nguyên, nhưng không cắt mật khẩu silently.
+## 20. Secure Yet Usable Password Policies
 
-### 20.2. Tránh những quy tắc máy móc
+Effective policies encourage **hard-to-guess, easy-to-manage secrets** rather than frustrating rules users game predictably.
 
-Bắt buộc «ít nhất một chữ hoa, một số, một ký tự đặc biệt» có thể khiến người dùng tạo kiểu dự đoán được như `Password1!`. Các quy tắc cấu trúc không thể tự bảo đảm mật khẩu khó đoán.
+### 20.1. Favor Length and Uniqueness
 
-### 20.3. Phát hiện mật khẩu phổ biến/đã bị lộ
+Support long passphrases, Unicode, spaces, and password-manager pasting with **sane upper byte caps** (rejected visibly rather than truncated silently).
 
-Khi đặt/đổi mật khẩu, có thể kiểm tra các danh sách mật khẩu thường gặp hoặc bộ dữ liệu credential bị lộ thông qua phương pháp bảo vệ quyền riêng tư phù hợp. **Không gửi mật khẩu nguyên văn tới một dịch vụ không tin cậy** để «kiểm tra» độ mạnh.
+### 20.2. Avoid Mechanical Composition Rules
 
-### 20.4. Mật khẩu khác username và thông tin công khai
+Mandating "1 uppercase, 1 digit, 1 symbol" pushes users toward predictable patterns like `Password1!`. Structural rules never guarantee high entropy.
 
-Không chấp nhận mặc định các chuỗi giống username, email, tên trường học hoặc một quy tắc quá dễ đoán khi chính sách có khả năng đánh giá chúng. Nhưng không khẳng định chỉ kiểm tra «giống tên» là đủ chống thử mật khẩu.
+### 20.3. Screen Common and Breached Passwords
 
-### 20.5. Password manager, passkeys và MFA
+Check new/changed passwords against common-password lists or breached-credential services using privacy-preserving protocols (e.g., k-anonymity range queries)—**never ship plaintext passwords to untrusted external strength checkers**.
 
-Password manager giúp sinh mật khẩu riêng và tự điền đúng domain; **passkeys/WebAuthn** có thể giảm phụ thuộc vào mật khẩu chia sẻ và tăng khả năng chống phishing theo thiết kế; **MFA** cung cấp thêm yếu tố. Dù sử dụng passkey, ứng dụng vẫn phải bảo vệ **recovery flow và session tokens**.
+### 20.4. Block Passwords Matching Usernames or Public Context
 
-## 21. Phòng vệ đăng nhập trực tuyến và rủi ro DoS từ KDF
+Reject trivial variants of usernames, emails, and school names where policy supports checks, knowing exclusion lists alone don't stop broader brute force.
 
-Khi một lần verify tốn CPU/RAM, API đăng nhập có thể trở thành bề mặt bị lạm dụng tài nguyên.
+### 20.5. Password Managers, Passkeys, and MFA
 
-### 21.1. Các lớp kiểm soát
+Password managers generate unique strong passwords and enforce origin autofill; **passkeys/WebAuthn** eliminate shared secrets and add phishing resistance; **MFA** adds independent factors. Even with passkeys, keep **recovery flows and session tokens** hardened.
 
-- Giới hạn tần suất theo tài khoản, IP, vùng mạng và tín hiệu rủi ro, cân nhắc người dùng NAT.
-- Giới hạn số lượt password KDF thực thi đồng thời.
-- Giới hạn kích thước request và mật khẩu theo policy trước KDF.
-- Dùng backoff/cooldown có kiểm soát cho thất bại liên tục.
-- Giám sát credential stuffing và đăng nhập bất thường.
-- Dùng MFA/passkeys khi phù hợp với rủi ro.
-- Tránh khóa tài khoản vĩnh viễn chỉ do một đối thủ liên tục nhập sai gây **denial of service đối với người dùng hợp pháp**.
+## 21. Online Login Defenses and KDF DoS Risks
 
-### 21.2. Rate limit phải ở đường thật
+Because every verification consumes non-trivial CPU and RAM, login endpoints become resource-exhaustion targets.
 
-Một hệ thống có nhiều instance API không thể chỉ lưu đếm thử sai **trong biến cục bộ của mỗi tiến trình** rồi cho rằng toàn dịch vụ có rate limit. Cần cơ chế chia sẻ/đồng bộ chính sách phù hợp, có xử lý khi kho trạng thái rate limit gặp lỗi.
+### 21.1. Layered Controls
 
-### 21.3. Offline attack không chịu rate limit
+- Multi-dimensional throttling by account, IP, subnet, and risk signals (accounting for NAT).
+- Concurrency caps on parallel password KDF executions.
+- Pre-KDF validation of payload and max password byte sizes.
+- Controlled backoff/cooldowns on repeated failures.
+- Credential-stuffing and anomalous-login detection.
+- Risk-based MFA and passkeys.
+- Avoid permanent hard account lockouts trivial for attackers to abuse as **denial of service against legitimate users**.
 
-Nếu DB bị lộ, attacker có thể thử ứng viên trên máy riêng; mọi rate limit API đều bị bỏ qua. Vì thế cần **cả password KDF mạnh và online abuse defenses**.
+### 21.2. Enforce Rate Limits Centrally, Not Per-Process
 
-### 21.4. Không tăng chi phí mãi không giới hạn
+Multi-instance APIs storing attempt counters **only in process-local RAM** multiply effective limits by replica count. Share rate-limit state cleanly and define fail-safe behavior if the limiter store degrades.
 
-Đặt KDF tốn vài giây và hàng GB RAM cho mỗi lần đăng nhập có thể khiến ứng dụng tự bị DoS. Mục tiêu là chọn **chi phí phù hợp khả năng vận hành**, có review định kỳ khi hardware và rủi ro thay đổi.
+### 21.3. Offline Cracking Bypasses API Rate Limits
 
-### 21.5. Thông báo và log không làm lộ mật khẩu
+DB leaks let attackers crack locally off-network with zero API throttling. Pair **strong password KDFs with online abuse controls**.
 
-Sự kiện bảo mật nên ghi **account ID nội bộ, thời điểm, kết quả, nguồn request được phép lưu và tín hiệu rủi ro**, không chứa password, reset token, Authorization header hoặc hash mật khẩu.
+### 21.4. Never Scale KDF Cost Blindly to Extremes
 
-## 22. Đặt lại mật khẩu: một giao thức riêng cần thiết kế
+Setting multi-second, multi-gigabyte login hashes causes self-DoS. Pick **operationally sustainable costs** reviewed periodically as hardware evolves.
 
-Khi người dùng quên mật khẩu, hệ thống **không giải mã hash cũ**. Thay vào đó, nó xác minh một kênh phục hồi phù hợp rồi tạo điều kiện đặt **mật khẩu mới**.
+### 21.5. Error Responses and Logs Must Never Leak Passwords
 
-### 22.1. Một flow đặt lại mật khẩu
+Log **internal account ID, timestamp, outcome, permitted request source, and risk indicators**—never passwords, reset tokens, `Authorization` headers, or password hashes.
+
+## 22. Password Resets: A Separate Security-Critical Protocol
+
+When users forget passwords, systems **never decrypt old hashes**. They verify an authorized recovery channel and mint a **new password**.
+
+### 22.1. Password Reset Sequence
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant API as Auth API
     participant DB as Reset token store
-    participant M as Kênh liên lạc
-    U->>API: Yêu cầu reset theo tài khoản
-    API->>API: Rate limit, phản hồi chống enumeration
-    API->>DB: Lưu hash của token ngẫu nhiên + expiry/purpose
-    API->>M: Gửi link qua kênh đã thiết kế
-    M-->>U: Link reset có token
-    U->>API: Gửi token + password mới
-    API->>DB: Kiểm tra token, expiry, purpose, used
-    API->>API: Hash password mới với salt mới
-    API->>DB: Transaction đổi credential và dùng hết token
-    API-->>U: Thông báo kết quả, xử lý session theo policy
+    participant M as Delivery channel
+    U->>API: Request reset for account
+    API->>API: Rate limit, anti-enumeration response
+    API->>DB: Store hash of random token + expiry/purpose
+    API->>M: Send reset link over configured channel
+    M-->>U: Link carrying token
+    U->>API: Submit token + new password
+    API->>DB: Validate token hash, expiry, purpose, unused
+    API->>API: Hash new password with fresh salt
+    API->>DB: Transaction updating password & consuming token
+    API-->>U: Confirm result & handle active sessions per policy
 ```
 
-### 22.2. Token reset phải khó đoán
+### 22.2. Reset Tokens Must Be Unpredictable
 
-Ví dụ:
+Example:
 
 ```python
 import secrets
 
 reset_token = secrets.token_urlsafe(32)
-# 32 byte entropy của nguồn ngẫu nhiên phù hợp;
-# chuỗi URL-safe được dùng để gửi cho người sở hữu liên kết.
+# 32 random bytes from CSPRNG encoded URL-safe for delivery.
 ```
 
-Token phải có **entropy cao**, thời hạn ngắn phù hợp, mục đích rõ và cơ chế **một lần sử dụng**. Không dùng timestamp, email, ID tăng dần hoặc một hash của user ID đơn thuần làm token.
+Enforce **high entropy**, short expirations, explicit `purpose` binding, and **single-use consumption**. Never mint tokens from timestamps, emails, sequential IDs, or plain hashes of user IDs.
 
-### 22.3. Lưu token bằng digest
+### 22.3. Store Reset Tokens as Digests
 
-Vì reset token được sinh ngẫu nhiên đủ entropy, có thể lưu **digest (ví dụ SHA-256) của token** để kiểm tra khi user trình token, tránh lưu trực tiếp bearer secret trong DB. Phương pháp này dựa vào entropy token cao và cách sinh đúng, **không phải lý do dùng SHA-256 nhanh cho mật khẩu người dùng**.
+Because reset tokens carry high random entropy, store **cryptographic digests (e.g., SHA-256)** in the DB instead of raw bearer tokens. High token randomness justifies fast hashing here—**never reuse this reasoning for low-entropy human passwords**.
 
-### 22.4. Tiêu thụ token theo giao dịch
+### 22.4. Consume Reset Tokens Atomically
 
-Hai request dùng cùng token có thể đến gần nhau. Việc «đọc thấy token unused → đổi password → đánh dấu used» cần được thực hiện theo **giao thức nguyên tử/transaction**, không để cả hai request cùng tiêu thụ token.
+Two concurrent submissions carrying the identical token must race safely via **atomic single-consume transactions** (`UPDATE ... WHERE used_at IS NULL`) so at most one succeeds.
 
-Thiết kế cũng cần **idempotency** cho những yêu cầu được gửi lại do mất phản hồi: khi token đã được tiêu thụ thành công, request lặp lại không được đổi credential sang một mật khẩu khác hoặc tạo nhiều side effect trái ý định. Cách phản hồi request trùng phụ thuộc hợp đồng token/reset, không phải lúc nào cũng được cấp lại cùng một quyền.
+Handle network retries thoughtfully without letting duplicate requests accidentally reset passwords twice or break idempotency guarantees.
 
-### 22.5. Không tiết lộ tài khoản có tồn tại qua form reset
+### 22.5. Prevent Account Enumeration on Reset Forms
 
-Thông báo bên ngoài có thể là **«Nếu tài khoản phù hợp tồn tại, hướng dẫn sẽ được gửi»** theo chính sách. Đồng thời cần rate limit gửi email và giám sát lạm dụng, tránh tạo công cụ spam/recovery DoS.
+Return uniform public messages like **"If a matching account exists, instructions have been sent,"** paired with email rate limits and anti-spam monitoring.
 
-### 22.6. Token trong URL có rủi ro rò rỉ
+### 22.6. Watch URL Token Leakage Risks
 
-Link reset có thể lọt vào **browser history, analytics, Referer header, screenshot hoặc log reverse proxy** nếu không cấu hình cẩn thận. Trang reset nên giảm tài nguyên bên thứ ba, kiểm soát referrer policy và không ghi token vào log.
+URL tokens can slip into **browser histories, third-party analytics, `Referer` headers, screenshots, or proxy logs**. Strip third-party scripts on reset pages, enforce strict `Referrer-Policy`, and omit tokens from logs.
 
-### 22.7. Xử lý phiên sau reset
+### 22.7. Handle Existing Sessions After Reset
 
-Tùy mức rủi ro, đổi mật khẩu có thể thu hồi session cũ, refresh tokens hoặc yêu cầu xác thực lại. Nếu nghi tài khoản bị chiếm, không chỉ cập nhật password hash rồi giữ mọi phiên đăng nhập nghi vấn còn hiệu lực.
+Based on risk policy, password changes revoke active sessions and refresh tokens or force re-auth. During suspected compromises, never update only the password hash while leaving hijacked sessions active.
 
-### 22.8. Recovery là mắt xích bảo mật
+### 22.8. Recovery Is a First-Class Auth Boundary
 
-Một cơ chế đặt lại mật khẩu yếu (chỉ dựa vào câu hỏi dễ đoán, kênh email bị mất quyền, token không hết hạn) có thể bỏ qua mọi nỗ lực KDF mạnh. Phải xem **quy trình phục hồi như một phần của hệ thống xác thực**, không phải màn hình phụ không cần threat modeling.
+Weak recovery (guessable security questions, hijacked recovery mail, non-expiring tokens) undermines every Argon2id hash. **Threat-model recovery identically to primary authentication.**
 
-## 23. Những loại bí mật ngoài mật khẩu người dùng
+## 23. Secrets Beyond User Passwords
 
-Không phải mọi chuỗi bí mật đều nên được hash và xác minh như mật khẩu.
+Not every secret should be hashed and verified like a human login password.
 
-| Loại bí mật | Ví dụ mục đích | Cách bảo vệ tổng quát |
+| Secret Type | Example Purpose | General Protection Pattern |
 | --- | --- | --- |
-| **Mật khẩu tài khoản** | Xác minh người dùng qua đăng nhập | Password KDF với salt, policy và MFA |
-| **Mật khẩu database service** | Một tiến trình được phép kết nối DB | Secret manager, quyền tối thiểu, rotation |
-| **API key đối tác** | Gọi dịch vụ thanh toán/email | Secret manager, phạm vi quyền, hạn dùng |
-| **Access token** | Gọi một API trong thời gian ngắn | Bảo vệ bearer token, hạn dùng, audience/scope |
-| **Refresh token** | Lấy access token mới | Lưu và thu hồi an toàn, rotation/detection khi dùng lại |
-| **Private signing key** | Ký JWT, thông điệp hoặc artifact | KMS/HSM nếu thích hợp, bảo vệ quyền ký |
-| **Symmetric encryption key** | Mã hóa dữ liệu/backup | CSPRNG hoặc KDF đúng mục đích, KMS, rotation |
-| **TLS private key** | Xác thực máy chủ TLS | Tránh sao chép tùy tiện, certificate/key lifecycle |
-| **Webhook signing secret** | Xác thực nội dung callback | HMAC/verify theo giao thức, rotation |
-| **Reset token** | Cho phép đặt lại mật khẩu | Ngẫu nhiên đủ entropy, TTL, purpose, một lần |
-| **Recovery code** | Khôi phục MFA | Sinh ngẫu nhiên, một lần, bảo vệ như credential |
+| **Account password** | Authenticate end users at login | Salted password KDF, policy, MFA |
+| **DB service password** | Authenticate app connections to DB | Secret manager, least privilege, rotation |
+| **Partner API key** | Call payment/email providers | Secret manager, narrow scopes, expiry |
+| **Access token** | Short-lived API authorization | Protect bearer transport, TTL, audience/scope |
+| **Refresh token** | Mint fresh access tokens | Secure custody, revocation, rotation + reuse detection |
+| **Private signing key** | Sign JWTs, messages, or artifacts | KMS/HSM where suitable, guarded sign rights |
+| **Symmetric encryption key** | Encrypt payloads and backups | CSPRNG / proper KDF, KMS, rotation |
+| **TLS private key** | Authenticate TLS servers | Avoid casual copying; certificate lifecycle |
+| **Webhook signing secret** | Authenticate partner callbacks | Provider-spec HMAC/verify, rotation |
+| **Reset token** | Authorize password recovery | High entropy, TTL, purpose, single-use |
+| **Recovery code** | MFA fallback backup | CSPRNG, single-use, guarded like credentials |
 
-### 23.1. Bí mật không phải luôn là «mật khẩu»
+### 23.1. Not Every Secret Works One-Way
 
-Một API key dài ngẫu nhiên có thể được **so sánh qua digest** nếu server chỉ cần kiểm tra nó như bearer credential. Nhưng nếu ứng dụng cần **dùng API key nguyên vẹn để gọi đối tác**, một hash một chiều sẽ không đủ vì phải có khả năng truy xuất bí mật ở thời điểm gọi. Khi đó cần **mã hóa/lưu ở secret manager** và hạn chế quyền đọc.
+Random long client API keys handed out by your server can be **stored as fast SHA-256 digests** when your server only checks equality on incoming calls. Conversely, when your app **must send a third-party vendor's API key plaintext on outbound requests**, one-way hashing fails—you must store it **encrypted inside a secret manager** with strict read ACLs.
 
-### 23.2. Bí mật và identifier
+### 23.2. Secret Value vs. Public Identifier
 
-`api_key_id` có thể là định danh công khai, giúp tìm bản ghi; `api_key_secret` là thành phần bí mật cần bảo vệ. Phân tách ID và secret giúp quản lý rotation/revocation mà không phải dùng chuỗi bí mật làm khóa tìm kiếm ở mọi nơi.
+Keep `api_key_id` as a non-secret lookup identifier while safeguarding `api_key_secret`. Separating ID and secret simplifies rotation, revocation, and audit logs without indexing by secret strings.
 
-### 23.3. Scope quan trọng hơn độ dài đơn lẻ
+### 23.3. Scope Matters More Than Random Length Alone
 
-Một token ngẫu nhiên dài nhưng có quyền **quản trị toàn tổ chức** và không hết hạn vẫn là rủi ro lớn nếu bị lộ. Một token ngắn hạn chỉ được đọc trạng thái của một job có blast radius nhỏ hơn, dù cả hai được tạo an toàn.
+A 256-bit non-expiring token wielding **organization-wide admin rights** carries vastly larger breach risk than a short-lived job-status read token—even when both draw from CSPRNGs.
 
-## 24. Vòng đời bí mật: từ cấp phát đến tiêu hủy
+## 24. Secret Lifecycle: Provisioning Through Destruction
 
-Một bí mật cần được quản lý như **một đối tượng có vòng đời**, không phải một chuỗi được dán vào cài đặt.
+Manage every secret as a **lifecycle-governed asset**, not a static string pasted into configs.
 
 ```mermaid
 flowchart LR
@@ -943,82 +942,82 @@ flowchart LR
 
 ### 24.1. Generate
 
-Sinh khóa hoặc token từ **CSPRNG hoặc cơ chế phát hành của hệ thống tin cậy**, với độ dài/thuật toán phù hợp mục đích. Không tạo production secret bằng cách dùng thời gian, UUID không rõ phiên bản, hash username hoặc chuỗi trong ví dụ tài liệu.
+Create keys/tokens via **CSPRNGs or trusted identity issuers** matching required strength and format. Never mint production secrets from timestamps, non-cryptographic UUIDs, username hashes, or documentation examples.
 
 ### 24.2. Provision
 
-Gắn bí mật với **service identity, tenant, environment và mục đích**. Ví dụ một worker chấm bài chỉ được lấy credential truy cập những bảng cần dùng, không phải mật khẩu quản trị của toàn DB.
+Bind secrets tightly to **service identity, tenant, environment, and purpose**. Grading workers get credentials solely for grading tables—never cluster-wide DB admin passwords.
 
 ### 24.3. Store
 
-Đặt bí mật trong **secret manager/kho khóa chuyên dụng** hoặc cơ chế bảo vệ tương đương theo môi trường; hạn chế bản sao trên disk, cache, log và backup không cần thiết.
+Place secrets in **dedicated secret managers / key vaults**; minimize extra copies on disk, caches, logs, and backups.
 
 ### 24.4. Access
 
-Áp nguyên tắc **least privilege**, tách quyền **đọc giá trị bí mật** với quyền **sử dụng khóa để ký/giải mã** khi hệ thống hỗ trợ. Ghi audit các lần truy cập và thay đổi quyền.
+Apply **least privilege**, separating **reading raw secret bytes** from **invoking KMS/HSM crypto operations** where supported. Audit every fetch and ACL edit.
 
 ### 24.5. Use
 
-Truyền bí mật qua kênh được bảo vệ, giới hạn thời gian tồn tại của credential trong ứng dụng và tránh phát tán đến những process/chức năng không cần.
+Deliver secrets over authenticated encrypted paths, limit memory lifetimes, and keep secrets away from unrelated child processes.
 
-### 24.6. Rotate và Revoke
+### 24.6. Rotate and Revoke
 
-Khi hết thời hạn, đổi chính sách hoặc nghi lộ, phát hành phiên bản mới, chuyển các client theo kế hoạch và **thu hồi phiên bản cũ**. Rotation và revocation là hai bước riêng: **tạo key mới không tự làm key cũ mất hiệu lực**.
+On expiration, policy changes, or suspected exposure, roll out new versions, migrate clients cleanly, and **explicitly revoke old versions**. Rotation and revocation are separate steps: **creating a new key does not automatically invalidate the old one**.
 
 ### 24.7. Retire
 
-Ngừng cấp quyền, xóa/bảo vệ các bản sao hợp lệ theo chính sách lưu trữ, kiểm tra backup, log và tài liệu. Không hứa rằng mọi byte từng tồn tại đã bị xóa vật lý trên mọi thiết bị nếu không có cơ chế bảo đảm tương ứng.
+Strip access policies, purge/protect surviving copies across backups, logs, and docs per retention rules—without falsely promising physical zeroization of every byte across immutable media unless hardware supports it.
 
-## 25. Những nơi không nên lưu bí mật
+## 25. Places Never to Store Secrets
 
-### 25.1. Trong source code
+### 25.1. In Source Code
 
 ```python
-# MẪU SAI — không đặt credential thực trong mã.
+# ANTI-PATTERN — never commit real credentials in code.
 DATABASE_PASSWORD = "example-unsafe-hardcoded-password"
 ```
 
-Một chuỗi như vậy có thể nằm trong Git history, package, build artifact, log CI và bản phân phối tới developer. **Xóa khỏi commit mới không xóa tự động các bản cũ trong lịch sử**.
+Committed strings linger in Git history, forks, packages, build caches, CI logs, and developer laptops. **Removing a secret in a newer commit does not erase it from Git history.**
 
-### 25.2. Trong file cấu hình public hoặc frontend
+### 25.2. In Public Configs or Client Bundles
 
-Không có cách giữ bí mật một private key/API secret dài hạn nếu mã của nó đã được đưa tới **JavaScript frontend/browser hoặc mobile app phát hành công khai**. Client do người dùng kiểm soát có thể bị phân tích; phải coi mọi bí mật nhúng vào client như **có khả năng bị trích xuất**.
+Nothing shipped inside **frontend JavaScript bundles or public mobile apps** can stay secret long-term. Users control their devices and inspect binaries; assume every client-embedded string **can be extracted**.
 
-Các khóa public hoặc key cố ý định danh client có thể có vai trò khác; điều quan trọng là **không cấp quyền bí mật thực sự dựa vào một chuỗi đã phân phối công khai**.
+Public client IDs or publishable keys serve identification roles—never gate privileged backend authority on a publicly shipped string.
 
-### 25.3. Trong URL và query string
+### 25.3. In URLs and Query Strings
 
 ```text
 https://example.invalid/api?token=SECRET_VALUE
 ```
 
-URL có thể đi vào browser history, reverse proxy logs, analytics, referrer và công cụ giám sát. Nếu một giao thức buộc dùng token trong liên kết, cần **hạn dùng, phạm vi, chống log và chống lộ**; với API authentication thông thường, ưu tiên cơ chế truyền credential đúng chuẩn thay vì query parameter.
+URLs leak into browser histories, proxy logs, analytics, `Referer` headers, and monitoring tools. Where legacy flows require link tokens, enforce **tight TTLs, strict scopes, no logging, and prompt consumption**; for normal API auth, pass credentials in standard headers/cookies instead.
 
-### 25.4. Trong log hoặc exception
+### 25.4. In Logs or Exceptions
 
-Không in:
+Never print:
 
 ```text
 Authorization: Bearer <access_token>
 DB connection string: user:password@host
-Reset link có token nguyên văn
-Private key PEM
-Encoded password hash của người dùng
+Raw password-reset URLs
+Private key PEM blocks
+Users' encoded password hashes
 ```
 
-Ngay cả khi logging access bị giới hạn, nhiều hệ thống gửi log tới bên thứ ba, lưu lâu hoặc cho nhiều nhân viên truy cập. Cần **redaction tại nguồn**, kiểm tra pipeline, retention và quyền đọc.
+Logs routinely replicate to third-party vendors, long-term archives, and broad staff views. Enforce **redaction at the source**, pipeline scrubbing, strict retention, and read permissions.
 
-### 25.5. Trong container image
+### 25.5. Inside Container Images
 
-Ghi secret vào một file rồi `COPY` vào Docker image có thể lưu bí mật trong layer history/artifact, ngay cả khi một layer sau xóa file. Phải dùng cơ chế runtime secret injection hoặc build secret dành cho hệ thống build, và hiểu phạm vi tồn tại của bí mật trong artifact/cache.
+`COPY .env` or secrets baked into image build steps persist inside layer history/registries even if deleted in a later `RUN rm` layer. Use runtime secret injection or proper ephemeral build secret mounts, checking caches and build outputs too.
 
-### 25.6. Trong ticket, chat hay screenshot
+### 25.6. In Tickets, Chats, or Screenshots
 
-Copy token vào một issue/chat chung, chụp màn hình .env, hoặc gửi key qua email cá nhân làm mở rộng bề mặt lộ. Khi cần chia sẻ thông tin chẩn đoán, dùng **ID, prefix không nhạy và metadata** thay cho giá trị bí mật.
+Pasting tokens into shared channels, `.env` screenshots, or personal emails expands breach surface immediately. Share non-sensitive **key IDs, harmless prefixes, and correlation metadata** when troubleshooting.
 
-## 26. Biến môi trường: tốt hơn hard-code nhưng chưa phải kho bí mật
+## 26. Environment Variables: Better Than Hardcoding, Not a Secret Vault
 
-Ứng dụng thường lấy credential qua **environment variable**, ví dụ:
+Apps commonly read runtime settings via **environment variables**:
 
 ```python
 import os
@@ -1029,356 +1028,350 @@ def load_required_setting(name: str) -> str:
         raise RuntimeError(f"Missing required configuration: {name}")
     return value
 
-# Chỉ mô tả cách lấy cấu hình; không in giá trị ra log.
+# Illustrates reading config only; never print loaded secrets to logs.
 # db_password = load_required_setting("DATABASE_PASSWORD")
 ```
 
-### 26.1. Lợi ích
+### 26.1. Advantages
 
-- Không ghi plaintext bí mật trực tiếp vào source code.
-- Có thể cấu hình theo môi trường triển khai.
-- Có thể kết hợp với hệ cấp phát secret ở lúc chạy.
+- Keeps plaintext credentials out of source repositories.
+- Simplifies per-environment configuration.
+- Pairs cleanly with runtime secret injectors.
 
-### 26.2. Giới hạn
+### 26.2. Limitations
 
-Biến môi trường có thể xuất hiện qua:
+Environment variables leak through:
 
-- Quyền đọc trạng thái process, debug và crash dump.
-- Công cụ quản trị/container inspect có đặc quyền.
-- Log cấu hình hoặc thông báo lỗi.
-- Script build/deploy vô tình in toàn bộ môi trường.
-- Tiến trình con kế thừa environment không cần thiết.
+- Process inspection (`/proc/<pid>/environ`), debuggers, and crash dumps.
+- Cluster admin `inspect` commands.
+- Startup config dumps or unhandled error logs.
+- Build/deploy scripts printing environments.
+- Child processes inheriting parent env blocks unnecessarily.
 
-Vì vậy **environment variables không tự là một secret manager**, dù có thể là một kênh đưa secret từ manager tới process.
+Thus **environment variables are a delivery mechanism, not a secret manager**.
 
-### 26.3. File `.env` trong môi trường phát triển
+### 26.3. `.env` Files in Development
 
-Một file `.env` có thể tiện để chạy cục bộ, nhưng phải:
+Convenient locally, provided you:
 
-- Không commit secret thật vào Git.
-- Giới hạn quyền truy cập file.
-- Tách môi trường test/dev/prod.
-- Tránh dùng production credential trong máy cá nhân nếu không cần.
-- Dùng secret giả hoặc credential cấp quyền hạn hẹp cho tài liệu và test.
+- Never commit real secrets into Git.
+- Lock down local file permissions.
+- Isolate dev/test/prod completely.
+- Keep production secrets off developer workstations whenever avoidable.
+- Use fake dummy placeholders or narrow test credentials in docs and tests.
 
-`.gitignore` giảm khả năng thêm file mới do vô tình, nhưng **không làm secret từng commit biến mất** và không thay thế secret scanning.
+`.gitignore` stops accidental new commits, yet **never scrubs old commits** or replaces secret scanning.
 
-### 26.4. Secret file mount
+### 26.4. Secret File Mounts
 
-Một số môi trường có thể gắn bí mật qua **file mount với quyền truy cập** phù hợp, giúp process chỉ đọc khi cần. Cách này cũng có rủi ro quyền file, backup, log, process compromise và vòng đời mount, nhưng cho phép kiểm soát khác environment variable.
+Mounting secrets as tmpfs/restricted files lets processes read bytes only when needed and supports live file updates better than static env vars—though still demanding file permission, backup, dump, and compromise controls.
 
-## 27. Secret manager, KMS và HSM: vai trò khác nhau
+## 27. Secret Managers, KMS, and HSMs: Complementary Roles
 
-| Thành phần | Chức năng khái niệm | Ví dụ tác vụ |
+| Component | Conceptual Function | Example Tasks |
 | --- | --- | --- |
-| **Secret manager** | Lưu và phân phối phiên bản secret/credential theo quyền | API key, DB password, webhook secret |
-| **KMS** | Quản lý và thực hiện thao tác mật mã với khóa theo chính sách | Generate data key, encrypt/decrypt, key rotation |
-| **HSM** | Thiết bị/môi trường chuyên dụng bảo vệ và thực hiện thao tác với khóa | Ký/giải mã mà khóa riêng không rời boundary theo thiết kế |
-| **Identity/authorization service** | Quyết định workload nào được dùng secret/key | Role, workload identity, policy |
-| **Audit system** | Ghi nhận hoạt động sử dụng/đổi quyền | Ai lấy secret phiên bản nào, khi nào |
+| **Secret manager** | Store and serve versioned secrets/credentials per policy | API keys, DB passwords, webhook secrets |
+| **KMS** | Manage cryptographic keys and execute crypto ops per policy | Generate data keys, encrypt/decrypt, key rotation |
+| **HSM** | Hardened hardware isolating keys and cryptographic ops | Sign/decrypt without raw private keys leaving device boundary |
+| **Identity / AuthZ service** | Govern which workloads access which secrets/keys | Workload roles, identities, IAM policies |
+| **Audit system** | Record accesses and ACL updates | Who fetched which secret version, and when |
 
-Không phải mọi secret manager đều có khả năng tương đương KMS/HSM, và không phải KMS tự động quản lý **mọi loại API key của đối tác** theo giao thức cấp phát/thu hồi của đối tác.
+Not all secret managers double as HSMs, and KMS does not automatically rotate **third-party vendor API keys** lacking provider APIs.
 
-### 27.1. Access theo workload identity
+### 27.1. Workload-Identity Access
 
-Thay vì ghi **master password** dài hạn vào mỗi container, một workload có thể dùng **danh tính được nền tảng cấp** (theo phương pháp phù hợp) để xin quyền đọc đúng secret nó cần.
+Rather than shipping static **master credentials** inside every container, workloads authenticate via **platform workload identity** to obtain strictly scoped secrets:
 
 ```text
-Worker grade-service
-  → chứng thực danh tính workload
-  → yêu cầu đọc secret "grading-db-readwrite"
-  → secret manager kiểm tra policy
-  → trả credential hoặc cấp token ngắn hạn
-  → worker kết nối DB trong phạm vi quyền
+grade-service worker
+  → proves workload identity
+  → requests secret "grading-db-readwrite"
+  → secret manager evaluates IAM policy
+  → issues scoped credential or short-lived token
+  → worker connects to DB within granted permissions
 ```
 
-### 27.2. Tách quyền đọc secret và quyền sử dụng key
+### 27.2. Separating Secret Reads from Key Usage
 
-Trong một số thiết kế KMS/HSM, ứng dụng được phép **yêu cầu ký** với một khóa mà **không nhận byte private key**. Cách này giảm bề mặt phát tán khóa, nhưng quyền gọi ký vẫn nhạy cảm: một tiến trình bị chiếm có thể lạm dụng quyền ký trong giới hạn cho phép.
+KMS/HSM lets apps **invoke sign/decrypt APIs without ever exporting private key bytes**, cutting raw key sprawl—though sign/decrypt invocation rights themselves still demand strict authorization and rate limits.
 
-### 27.3. Secret manager không thay thế phân quyền DB
+### 27.3. Secret Managers Do Not Replace DB Least Privilege
 
-Nếu worker chỉ cần cập nhật trạng thái chấm bài, DB credential được cấp qua manager vẫn cần quyền SQL thích hợp. Đừng cấp DB superuser chỉ vì secret được lưu an toàn.
+Fetching DB credentials cleanly from a secret manager still requires scoping the underlying DB user cleanly—never hand out DB `superuser` just because the password sits in Vault/KMS.
 
-### 27.4. Tính sẵn sàng khi secret manager gặp lỗi
+### 27.4. Availability During Secret-Manager Outages
 
-Một secret manager bị gián đoạn có thể làm các phiên bản mới của ứng dụng **không lấy được credential**. Cần chính sách startup, caching an toàn, hạn sử dụng, failover, gia hạn và ứng phó khi không thể lấy secret; không tự kéo dài token hết hạn vô hạn để giữ ứng dụng sống.
+Vault/KMS outages block newly booting instances from pulling credentials. Design startup policies, bounded caches, expirations, failover, and alerts—never extending expired tokens infinitely just to keep apps up.
 
-## 28. Mã hóa dữ liệu lưu trữ và quản lý khóa
+## 28. Encryption at Rest and Key Custody
 
-**Encryption at rest** bảo vệ dữ liệu trong những tình huống như ổ đĩa hoặc backup bị lộ theo mô hình bảo vệ khóa. Nó khác password hashing:
+**Encryption at rest** guards stored media/backups against physical or snapshot exposure within the key-protection boundary. It differs sharply from password hashing:
 
-- Password hashing cho phép **kiểm tra ứng viên mật khẩu** mà không cần giải mã mật khẩu gốc.
-- Encryption cho phép **giải mã dữ liệu**, nên **khóa giải mã** phải được bảo vệ, hạn chế và có cơ chế cấp phát.
+- Password hashing **verifies candidate passwords** without ever decrypting originals.
+- Encryption **recovers original plaintext**, so **decryption keys** must be strictly safeguarded, scoped, and audited.
 
-### 28.1. Mã hóa ở tầng lưu trữ có giới hạn
+### 28.1. Limits of Storage-Layer Encryption
 
-Nếu DB server đang chạy với quyền giải mã dữ liệu và người tấn công chiếm hẳn tiến trình/credential truy vấn, mã hóa ổ đĩa có thể **không ngăn attacker đọc dữ liệu qua API hợp lệ của DB**. Encryption at rest chủ yếu giải quyết những tuyến lộ dữ liệu cụ thể; cần kèm **authorization, audit và bảo vệ runtime**.
+While DB processes hold active decryption keys, attackers exploiting app SQL injection or stolen DB roles query decrypted plaintext cleanly through normal DB interfaces. Combine at-rest encryption with **authorization, auditing, and runtime hardening**.
 
-### 28.2. Envelope encryption
+### 28.2. Envelope Encryption
 
-Một mô hình phổ biến:
+Standard architecture:
 
 ```mermaid
 flowchart TD
-    K["KMS giữ Key Encryption Key (KEK)"] --> W["Bảo vệ Data Encryption Key (DEK)"]
-    W --> D["Wrapped DEK lưu với metadata"]
-    G["DEK sinh ngẫu nhiên phù hợp"] --> E["AEAD mã hóa dữ liệu"]
+    K["KMS guards Key Encryption Key (KEK)"] --> W["Wrap Data Encryption Key (DEK)"]
+    W --> D["Store wrapped DEK with metadata"]
+    G["CSPRNG generates fresh DEK"] --> E["AEAD encrypts payload"]
     E --> C["Ciphertext + nonce + tag"]
     G --> W
 ```
 
-Các bước khái niệm:
+Conceptual steps:
 
-1. Sinh **DEK** ngẫu nhiên theo thuật toán sử dụng.
-2. Dùng DEK mã hóa dữ liệu bằng primitive **authenticated encryption** với nonce/tag được quản lý đúng.
-3. Dùng **KEK** trong KMS để wrap/bảo vệ DEK.
-4. Lưu ciphertext, wrapped DEK và metadata cần thiết.
-5. Khi được quyền, unwrap DEK để giải mã theo quy tắc.
+1. Generate a fresh random **DEK**.
+2. AEAD-encrypt payload bytes with proper nonce/tag discipline.
+3. Wrap the DEK under a KMS-held **KEK**.
+4. Store ciphertext, wrapped DEK, and version metadata.
+5. When authorized, unwrap DEK via KMS to verify/decrypt.
 
-### 28.3. Wrapped DEK không phải ciphertext plaintext
+### 28.3. Wrapped DEKs Simplify KEK Rotation
 
-Một hệ thống có thể đổi **KEK** và rewrap các DEK mà **không cần giải mã rồi mã hóa lại toàn bộ nội dung dữ liệu**, tùy cấu trúc và API. Nếu phải đổi thuật toán/DEK hoặc nghi DEK bị lộ, có thể cần **mã hóa lại dữ liệu**, là một bài toán vận hành khác.
+Rotating a **KEK** only requires rewrapping existing DEKs under the new KEK rather than re-encrypting terabytes of payload blobs—whereas changing algorithms or recovering from a **leaked DEK** demands full **data re-encryption**.
 
-### 28.4. Nonce và tag cũng có quy tắc
+### 28.4. Nonces and Tags Have Strict Invariants
 
-Mã hóa AEAD yêu cầu quản lý nonce/IV đúng với thuật toán và khóa; dùng lại nonce ở những sơ đồ nhất định có thể gây hậu quả nghiêm trọng. Không tự thiết kế cơ chế mã hóa/tự ghép AES + hash, và không coi việc lưu salt KDF là đã giải quyết **nonce management**.
+AEAD demands strict nonce uniqueness per key; never invent custom cipher chains or confuse KDF salts with **AEAD nonces**.
 
-### 28.5. Backup và khôi phục khóa
+### 28.5. Key Backups and Recovery
 
-Nếu backup ciphertext còn nguyên nhưng **khóa đã mất vĩnh viễn**, dữ liệu có thể không phục hồi được. Backup/escrow/khôi phục khóa phải được thiết kế theo chính sách, bảo vệ quyền và kiểm thử; tránh làm một bản sao plaintext «dự phòng» không kiểm soát rồi phá mục đích mã hóa.
+If ciphertext backups survive while **required keys vanish permanently**, data becomes unrecoverable. Design governed key escrow/backups and restore drills—never creating unprotected plaintext "emergency copies" that defeat encryption.
 
-## 29. Rotation: thay bí mật mà không gián đoạn hệ thống
+## 29. Rotation: Changing Secrets Without Breaking Production
 
-**Rotation** là quá trình thay một bí mật/khóa/credential hiện hành bằng phiên bản mới, rồi chuyển các thành phần sử dụng theo kế hoạch. Nó không chỉ là sinh thêm một chuỗi mới.
+**Rotation** replaces an active secret/key/credential with a new version across consumers smoothly—far more involved than generating a random string.
 
-### 29.1. Hai phiên bản có thể cần cùng tồn tại tạm thời
+### 29.1. Dual-Active Grace Periods
 
 ```text
-T0: Dịch vụ A và B đang dùng API key K1.
-T1: Cấp API key K2 với quyền cần thiết.
-T2: Cấu hình A chuyển sang K2, xác minh.
-T3: Cấu hình B chuyển sang K2, xác minh.
-T4: Kiểm tra không còn lời gọi dùng K1.
-T5: Thu hồi K1 và giám sát lỗi.
+T0: Services A and B use API key K1.
+T1: Provision API key K2 with matching scoped permissions.
+T2: Roll A over to K2 and verify.
+T3: Roll B over to K2 and verify.
+T4: Confirm zero remaining traffic uses K1.
+T5: Revoke K1 and monitor error rates.
 ```
 
-Nếu dịch vụ đối tác cho phép **nhiều key hoạt động song song**, quy trình trên giảm rủi ro mất kết nối khi thay key. Nếu provider chỉ hỗ trợ **một key tại một thời điểm**, cần kế hoạch chuyển có phối hợp/downtime hoặc cơ chế được nhà cung cấp hỗ trợ.
+Providers allowing **multiple concurrent active keys** support zero-downtime transitions cleanly. Where vendors permit only **one active key at a time**, schedule coordinated cutovers or maintenance windows per vendor features.
 
-### 29.2. Rotation cần khả năng biết đang dùng bản nào
+### 29.2. Identify Active Versions Safely
 
-Nên có **key ID/version ID** không nhạy cảm để phân biệt phiên bản trong cấu hình và audit. Không log toàn bộ key để biết service đang dùng phiên bản nào.
+Track non-sensitive **`key_id` / `version_id`** tags in configs and audits—never log raw keys just to verify which version a pod loaded.
 
-### 29.3. Rotation password DB
+### 29.3. Rotating Database Passwords
 
-Đổi mật khẩu DB có thể cần:
+Changing DB credentials carefully involves:
 
-- Tạo credential mới hoặc một user/role mới tạm thời.
-- Cấp quyền cần thiết và kiểm tra kết nối.
-- Cập nhật service theo nhóm.
-- Quản lý các connection pools đang giữ kết nối cũ.
-- Thu hồi credential cũ sau khi xác nhận đường đi.
+- Provisioning a new credential or dual-role user.
+- Granting matching DB permissions and testing connectivity.
+- Rolling app instances over in batches.
+- Draining/recycling existing **connection pools** holding old sessions.
+- Revoking old credentials only after traffic confirms clean cutover.
 
-Việc thay secret trong manager **không tự khiến mọi tiến trình đang chạy đọc lại biến môi trường hoặc mở lại DB connection**.
+Updating a secret in Vault **does not automatically force running processes to reload env vars or recycle open DB sockets**.
 
-### 29.4. Rotation signing key
+### 29.4. Rotating Signing Keys
 
-Khi đổi khóa ký token, hệ thống có thể cần:
+Rotating JWT/token signing keys requires:
 
-- Ký token mới bằng khóa K2.
-- Vẫn có khả năng verify token hợp lệ cũ ký bằng K1 trong khoảng chuyển tiếp phù hợp.
-- Phân phối danh sách public keys/`kid` và cache policy nếu giao thức hỗ trợ.
-- Hết thời hạn hoặc thu hồi phiên/token cần thiết, rồi bỏ quyền verify K1 theo chính sách.
+- Signing new tokens with `K2`.
+- Continuing to verify unexpired `K1` tokens during a defined transition window.
+- Publishing updated JWKS/public-key lists respecting cache headers.
+- Dropping `K1` verification once old tokens expire or revoke.
 
-Nếu K1 **đã bị lộ**, không nên tiếp tục chấp nhận mọi token ký K1 chỉ để không đăng xuất người dùng. Có thể phải **thu hồi khẩn cấp và xử lý tác động UX**.
+If `K1` **is compromised**, skip the polite grace window—**revoke immediately** and handle forced re-authentication cleanly.
 
-### 29.5. Thay khóa mã hóa không giống thay API key
+### 29.5. Key Rotation Differs Across Key Types
 
-Thay **KEK** có thể cần rewrap DEK; thay **DEK** có thể cần mã hóa lại dữ liệu. Thay **TLS private key** có thể cần cấp lại certificate và kiểm tra cấu hình. Mỗi loại khóa có cơ chế di trú/khôi phục riêng, không thể áp một script thay chuỗi cho tất cả.
+KEK rotation rewraps DEKs; DEK rotation re-encrypts payloads; TLS private key rotation issues fresh certs and reloads proxies. Match playbooks to key types rather than running one generic swap script.
 
-### 29.6. Rotation tự động vẫn cần kiểm thử
+### 29.6. Automated Rotation Still Needs Failure Tests
 
-Nếu hệ thống tự động làm mới credential mỗi vài giờ, phải thử khi:
+Test automated rotation against:
 
-- Secret manager không phản hồi.
-- Một instance ứng dụng chưa nhận key mới.
-- Đang có transaction/connection dài.
-- Một vùng mạng bị partition.
-- K2 bị cấu hình sai quyền.
+- Secret manager outages.
+- Stale instances missing `K2`.
+- Long-running transactions or persistent pools.
+- Network partitions.
+- Misconfigured permissions on `K2`.
 
-Tự động hóa tốt giảm thao tác thủ công, nhưng **không loại bỏ yêu cầu rollback và phát hiện lỗi**.
+Automation eliminates manual toil without eliminating rollback plans or observability.
 
-## 30. Revocation, expiration và quyền tối thiểu
+## 30. Revocation, Expiration, and Least Privilege
 
-### 30.1. Expiration là hết hiệu lực theo thời gian
+### 30.1. Expiration Enforces Time Bounds
 
-Một token có `expires_at` có thể tự hết hạn theo quy tắc được kiểm tra. Cần xem **múi giờ, clock skew, thời điểm kiểm tra và độ trễ đồng bộ**.
+Time-limited tokens (`expires_at`) naturally age out—requiring attention to timezones, clock skew, check points, and sync delays. Long-lived non-expiring secrets stay dangerous indefinitely until explicitly rotated or revoked.
 
-Một credential không có expiry sẽ tồn tại cho tới khi có quy tắc thu hồi hoặc key đổi; điều đó tăng thời gian attacker có thể lạm dụng nếu bị lộ.
+### 30.2. Revocation Terminates Access Early
 
-### 30.2. Revocation là làm mất hiệu lực sớm
+Upon exposure, revoke leaked API keys immediately at the provider. For signed self-contained tokens, pair short TTLs with **revocation lists, permission version/epoch checks, or emergency key rotation**.
 
-Khi một API key bị lộ, chủ hệ thống có thể **thu hồi ngay** key đó nếu provider hỗ trợ. Nếu dùng token tự chứa đã được ký, phía xác minh có thể cần **revocation list, giảm TTL, version/epoch hoặc khóa bị thay** theo mô hình hệ thống.
-
-### 30.3. Least privilege làm giảm blast radius
+### 30.3. Least Privilege Contains Blast Radius
 
 ```text
 grading-worker:
-  được UPDATE submissions của phạm vi được giao;
-  không được đọc password_hash;
-  không được cấp quyền cho service khác.
+  may UPDATE submissions for assigned scope;
+  cannot read password_hash;
+  cannot grant permissions to other services.
 
 analytics-worker:
-  được đọc derived metrics không nhạy cảm;
-  không được UPDATE điểm hay đổi quyền tài khoản.
+  may read non-sensitive derived metrics;
+  cannot UPDATE grades or modify account roles.
 ```
 
-Đây là mô hình phân quyền minh họa. Trong thực tế có thể cần ràng buộc **tenant, khóa học, giáo viên, bảng và từng hành động** bằng identity/policy phù hợp.
+Real platforms bind privileges further by **tenant, course, instructor, table, and action** via strict IAM/DB policies.
 
-### 30.4. Tách môi trường
+### 30.4. Isolate Environments
 
-Credential của development/test không nên có quyền truy cập production. Secret và khóa mã hóa cho dev, staging và production cần phân tách theo chính sách. Một lỗi ở môi trường thử nghiệm không được tự biến thành quyền truy cập dữ liệu điểm thật.
+Development and testing credentials must never unlock production systems. Split secrets and keys strictly per environment so staging bugs never touch real student grades.
 
-### 30.5. Định kỳ rà soát quyền
+### 30.5. Review Secret Access Regularly
 
-Một secret manager giữ key rất an toàn vẫn không ngăn lạm dụng nếu **mọi tài khoản service đều được phép đọc secret đó**. Cần review người/ứng dụng có quyền, thu hồi quyền của service đã bỏ, dùng token ngắn hạn/identity động khi hợp lý.
+Even HSM-locked secrets fail if **every cluster service account holds read/invoke permissions**. Prune stale grants, decommission retired services, and prefer short-lived workload credentials.
 
-### 30.6. Quyền ký khác quyền đọc private key
+### 30.6. Calling Sign Differs from Exporting Private Keys
 
-Nếu hệ thống chỉ cần tạo chữ ký, dùng API ký của KMS/HSM để **không phải xuất private key** khi khả thi. Nhưng vẫn phải kiểm soát nội dung/đối tượng được ký: một API cho ký tùy ý cũng có thể rất nguy hiểm dù private key không bị tiết lộ.
+Prefer KMS/HSM sign APIs over exporting raw private keys—while remembering compromised workloads able to call the **signing endpoint freely** still mint valid signatures unless tightly authorized and rate-limited.
 
-## 31. Bí mật trong CI/CD và đường triển khai
+## 31. Secrets in CI/CD and Delivery Pipelines
 
-Một pipeline build/deploy thường có quyền rất rộng: đọc source code, xây image và triển khai lên server. Đây là một bề mặt bảo mật quan trọng.
+Build and deploy pipelines read source trees, produce artifacts, and push to production—making them critical security boundaries.
 
-### 31.1. Không đưa secret production vào bước build không cần thiết
+### 31.1. Keep Production Secrets Out of Unrelated Build Steps
 
-Nếu một package chỉ cần compile frontend, nó không cần đọc DB password production. Chỉ cấp bí mật **ở bước và môi trường sử dụng thật**.
+Frontend compilation jobs need zero access to production DB passwords. Inject secrets **solely into the exact deployment step and environment requiring them**.
 
-### 31.2. Identity ngắn hạn thay credential tĩnh
+### 31.2. Short-Lived Workload Federation Over Static Repo Secrets
 
-Khi hệ thống triển khai hỗ trợ identity federation hoặc workload identity, CI có thể đổi danh tính chạy job thành **token ngắn hạn có scope**, thay vì giữ một service account key tồn tại hàng năm trong secret của repository.
+Use OIDC/workload identity federation so CI jobs mint **ephemeral scoped tokens** per verified branch/environment rather than hoarding multi-year static service-account keys in repo settings. Tighten repo, branch, tag, and runner protections alongside federation.
 
-Điều này cũng cần cấu hình chặt **chủ repo, branch/ref, môi trường và quyền job**, không coi mọi pipeline trong repository đều đáng tin.
+### 31.3. Untrusted External Pull Requests
 
-### 31.3. Pull request từ nguồn không tin cậy
+Fork PRs can edit test scripts to exfiltrate environment vars if runners carry production secrets. Isolate untrusted PR test jobs completely from protected deploy credentials and release environments.
 
-Một PR/fork có thể sửa script test/build để in environment hoặc gửi dữ liệu ra ngoài nếu pipeline chạy với secret production. Không cấp secret nhạy cảm cho code không tin cậy; chia tách job kiểm thử đóng góp bên ngoài khỏi job deploy được kiểm soát.
+### 31.4. Secret Scanning
 
-### 31.4. Secret scanning
+Scan codebases, commit histories, CI logs, and build artifacts continuously for accidental secret patterns—paired with immediate **revocation workflows** rather than trusting scanner perfection.
 
-Nên kiểm tra repository, lịch sử commit và artifact cho chuỗi có khả năng là credential. Scanner có false positive/false negative, nên kết quả không thay thế **quy trình kiểm kê và thu hồi khi lộ**.
-
-### 31.5. Secrets trong log build
-
-Đoạn script:
+### 31.5. Secrets in CI Build Logs
 
 ```bash
-# KHÔNG DÙNG trong pipeline có bí mật thật:
+# NEVER run in pipelines holding live secrets:
 env
 set -x
 ```
 
-`env` có thể in biến môi trường; `set -x` có thể làm shell in lệnh với tham số chứa bí mật. Tránh bật trace/debug vô điều kiện cho bước có secret.
+`env` dumps secrets directly; `set -x` echoes expanded secret arguments into build output. Keep verbose shell tracing off across secret-bearing steps.
 
-### 31.6. Secret file mount trong build
+### 31.6. Ephemeral Build Secret Mounts
 
-Một hệ thống build có thể hỗ trợ secret mounts chỉ tồn tại trong một bước, tránh ghi vào image layer. Cần kiểm tra **cache, artifact đầu ra và command** để chắc chắn secret không bị copy sang file cuối. Bảo đảm phụ thuộc công cụ build cụ thể.
+Dedicated build secret mounts prevent baking secrets into image layers—still verify build caches, outputs, and commands never copy mounted secrets into final artifacts.
 
-## 32. Rò rỉ trong log, metrics, tracing và backup
+## 32. Leaks Across Logs, Metrics, Tracing, and Backups
 
-### 32.1. Log «hữu ích» có thể thành kho dữ liệu nhạy cảm
+### 32.1. "Helpful" Logs Turn into Breach Repositories
 
-Một auth API cần trace lỗi, nhưng không cần ghi password:
+Auth APIs need failure telemetry without printing passwords:
 
 ```text
-KHÔNG NÊN:
+AVOID:
   login_failed user=a@example.invalid password=<plaintext>
 
-NÊN CÂN NHẮC:
+PREFER:
   login_failed account_ref=<opaque_id> source_class=<allowed>
   reason_category=invalid_credentials request_id=<id>
 ```
 
-Ngay cả email/account ID cũng có thể là dữ liệu cá nhân; chỉ log mức **cần thiết, có retention và phân quyền**.
+Even emails and IDs constitute personal data—apply strict field minimization, retention limits, and log read ACLs.
 
-### 32.2. Structured logging và redaction
+### 32.2. Structured Logging and Redaction
 
-Khi ứng dụng tự serialize request object, những trường như `password`, `refresh_token` hoặc `authorization` có thể lọt vào log dù developer không gọi `print(password)`. Nên có quy tắc **allowlist trường được phép log**, thay vì dựa hoàn toàn vào chặn một danh sách từ khóa.
+Auto-serializing full HTTP requests dumps `password`, `refresh_token`, and `Authorization` silently. Enforce **explicit field allowlists** rather than fragile denylist regexes alone.
 
-### 32.3. Tracing span attributes
+### 32.3. Tracing Span Attributes
 
-Tracing có thể thu:
+Distributed tracers often capture:
 
-- URL đầy đủ chứa token.
+- Full URLs containing query tokens.
 - Query parameters.
-- Headers xác thực.
-- DB connection string.
-- Payload khi exception.
+- Auth headers.
+- DB connection URIs.
+- Exception stack locals.
 
-Giám sát cần cấu hình **redaction trước khi xuất**, và có kiểm soát truy cập tương xứng kho dữ liệu nhạy cảm.
+Scrub sensitive attributes **before export** and guard tracing backends like sensitive stores.
 
-### 32.4. Metrics không cần chứa secret
+### 32.4. Metrics Need Zero Secrets
 
-Có thể đo `auth_failure_count`, `kdf_verify_latency`, `secret_rotation_error_count` mà không gắn label bằng email đầy đủ hoặc token. Đưa secret làm label còn gây **high cardinality** và tạo thêm nơi lưu chuỗi bí mật.
+Emit `auth_failure_count`, `kdf_verify_latency`, and `secret_rotation_error_count` without raw emails or tokens in metric labels (which also cause catastrophic **high-cardinality** blowups).
 
-### 32.5. Backup và snapshot
+### 32.5. Backups and Snapshots
 
-Backup có thể chứa credential table, key material hoặc secret config cũ. Phải xác định:
+Backups preserve historical credential tables, keys, and secret configs. Check:
 
-- Backup có được mã hóa và quản lý khóa riêng?
-- Ai có quyền restore/đọc?
-- Retention bao lâu?
-- Secret hết hiệu lực có còn nằm trong bản sao cũ?
-- Restore có thể vô tình **khôi phục một key đã thu hồi** hoặc reset counter/authorization state không?
+- Independent backup encryption and key isolation?
+- Strict restore/read permissions?
+- Governed retention?
+- Do old backups retain revoked secrets?
+- Could restoring an old snapshot accidentally **re-enable a revoked key** or reset counters/authz state?
 
-Với hệ thống bảo mật, **kịch bản khôi phục từ backup** phải bao gồm cả trạng thái thu hồi và rotation.
+Include **revocation and rotation reconciliation** inside every backup restore runbook.
 
-## 33. Ứng phó khi lộ mật khẩu, hash, API key hoặc khóa
+## 33. Responding to Leaked Passwords, Hashes, Keys, or Secrets
 
-Không có một «thao tác sửa» duy nhất cho mọi loại bí mật.
+No single remediation fits every secret type.
 
-### 33.1. Khi lộ bảng password hash
+### 33.1. Leaked Password Hash Table
 
-1. Xác định phạm vi bản ghi, thuật toán và tham số.
-2. Hạn chế nguồn rò rỉ, thu hồi credential ứng dụng nếu liên quan.
-3. Đánh giá rủi ro đoán ngoại tuyến theo **độ mạnh hash và mật khẩu**, không tự khẳng định mọi hash đã an toàn tuyệt đối.
-4. Cân nhắc bắt reset mật khẩu hoặc xác thực bổ sung theo rủi ro/chính sách.
-5. Bảo vệ session, phát hiện đăng nhập bất thường và credential stuffing.
-6. Thông báo, lưu bằng chứng và phối hợp nghĩa vụ pháp lý/chính sách khi áp dụng.
+1. Scope affected accounts, algorithms, and parameters.
+2. Plug the leak vector and rotate exposed app/DB credentials.
+3. Assess offline cracking risk realistically by **KDF strength and password quality**—never assuming all hashes are invincible.
+4. Trigger targeted/broad password resets or step-up MFA per risk policy.
+5. Harden sessions and monitor credential stuffing.
+6. Preserve forensic evidence and execute legal/policy notifications.
 
-### 33.2. Khi lộ pepper
+### 33.2. Leaked Pepper
 
-Phải đánh giá liệu **chỉ pepper bị lộ** hay cả DB/hash. Nếu pepper và DB đều lộ, lớp bảo vệ bổ sung có thể không còn hữu ích. Cần kế hoạch **thay pepper/khôi phục xác minh**, có thể yêu cầu người dùng đổi mật khẩu tùy thiết kế và mức độ ảnh hưởng.
+Assess whether **only the pepper** or **both DB hashes and pepper** leaked. If both leaked, extra protection vanishes—plan **pepper rotation / verification recovery** including forced user resets where design requires plaintext.
 
-### 33.3. Khi lộ API key
+### 33.3. Leaked API Keys
 
-1. Tìm tất cả client/service dùng key.
-2. **Thu hồi** hoặc vô hiệu hóa key bị lộ theo cơ chế provider.
-3. Cấp key mới với quyền tối thiểu.
-4. Cập nhật service và xác minh hoạt động.
-5. Kiểm tra audit và hành động bất thường đã xảy ra.
-6. Dọn secret khỏi repo/log/artifact nhưng không coi dọn file là thay thế thu hồi.
+1. Locate all clients and services using the key.
+2. **Revoke/disable** the compromised key immediately at the provider.
+3. Mint a replacement key with minimal scope.
+4. Roll out updates and verify healthy service traffic.
+5. Audit usage logs for unauthorized actions during exposure.
+6. Purge files/logs/repos—remembering **cleanup alone never replaces revocation**.
 
-### 33.4. Khi lộ private signing key
+### 33.4. Leaked Private Signing Keys
 
-Rủi ro có thể gồm **giả mạo chữ ký/token**. Đánh giá các token đã phát hành, khả năng phát hiện token giả, phạm vi trust, cơ chế phân phối public keys, rotation và revocation. Nếu cần, ngừng tin khóa cũ khẩn cấp dù tạo ảnh hưởng đến phiên đang sống.
+Assess forged tokens/signatures, detection signals, trust scope, public-key distribution, rotation, and revocation—pulling compromised keys from trust lists immediately despite UX disruption when risk warrants.
 
-### 33.5. Khi lộ encryption key
+### 33.5. Leaked Encryption Keys
 
-Cần biết loại key, đối tượng dữ liệu, thời gian truy cập và đối thủ có **ciphertext** hay không. Thay KEK có thể không đủ nếu **DEK đã lộ**; có thể phải re-encrypt dữ liệu và điều tra các bản sao.
+Identify key tier, affected objects, exposure window, and whether attackers hold matching **ciphertexts**. Rotating KEKs helps little if **DEKs leaked**—re-encrypt affected payloads and inspect secondary copies.
 
-### 33.6. Thu hồi không tự xóa dữ liệu đã bị sao chép
+### 33.6. Revocation Never Un-Copies Already Stolen Data
 
-Nếu kẻ tấn công đã lấy được dữ liệu plaintext/ciphertext và khóa giải mã, thu hồi key có thể ngăn **truy cập tiếp**, nhưng không làm mất thông tin họ đã sao chép. Đánh giá hậu quả phải xét **dữ liệu bị lộ trong khoảng thời gian trước khi phát hiện**.
+Revoking credentials halts **future misuse**, yet never erases plaintext/files already exfiltrated prior to discovery. Assess exposure across the full pre-revocation window.
 
-### 33.7. Giữ bằng chứng và hạn chế phát tán thêm
+### 33.7. Preserve Evidence Without Re-Leaking Secrets
 
-Nhật ký truy cập, audit events, commit history, thông tin phát hành token và vị trí exposure có ích cho điều tra. Tuy nhiên khi lưu bằng chứng không sao chép/đăng lại bí mật thật vào một kênh mới không an toàn.
+Keep access logs, audits, git commits, token metadata, and exposure notes securely for forensics—never copying raw production secrets into shared chats or unsecured docs.
 
-## 34. Tình huống A: bảng tài khoản học viên bị lộ
+## 34. Scenario A: Student Account Table Exposed
 
-Một nền tảng lưu:
+A platform stores:
 
 ```text
 account_id | password_hash
@@ -1388,102 +1381,102 @@ account_id | password_hash
 1003       | <Argon2id encoded hash with salt>
 ```
 
-### 34.1. Nhận diện rủi ro không đồng đều
+### 34.1. Recognize Uneven Risk
 
-Account 1002 có hash legacy nhanh có thể bị thử đoán hiệu quả hơn. Account 1001/1003 dùng Argon2id phù hợp vẫn cần xem **tham số, độ mạnh mật khẩu và khả năng lộ pepper nếu có**.
+Account `1002`'s legacy fast hash cracks far more easily offline. Accounts `1001`/`1003` with Argon2id still warrant reviewing **cost parameters, password strength, and pepper exposure**.
 
-### 34.2. Không chỉ đổi cấu hình đăng ký mới
+### 34.2. Changing Only New-Signup Settings Leaves Legacy Rows Exposed
 
-Nếu chỉ chuyển tài khoản mới sang Argon2id, những hash legacy trong DB **vẫn tồn tại**, tiếp tục tăng rủi ro khi bản sao DB bị lộ.
+Switching new accounts to Argon2id leaves legacy `1002` hashes sitting vulnerable inside every DB dump.
 
-### 34.3. Kế hoạch ứng phó
+### 34.3. Response Plan
 
-- Bảo vệ DB và account bị ảnh hưởng.
-- Đánh giá hash types và tham số.
-- Chặn sử dụng credential có khả năng bị lộ tùy rủi ro.
-- Buộc reset nhóm nguy cơ cao hoặc áp chính sách bổ sung.
-- Thực hiện rehash-on-login cho những account phù hợp.
-- Bổ sung MFA/passkeys, giám sát credential stuffing.
-- Điều tra nguyên nhân lộ DB và phạm vi dữ liệu ngoài credential.
+- Lock down DB and compromised exposure vectors.
+- Inventory hash variants and cost settings.
+- Restrict potentially compromised credentials per risk policy.
+- Force resets on high-risk legacy accounts and add safeguards.
+- Run race-safe rehash-on-login where safe.
+- Enable MFA/passkeys and watch credential stuffing.
+- Investigate DB exfiltration root causes and other leaked PII columns.
 
-### 34.4. Cần phân biệt «hash an toàn» với «không có sự cố»
+### 34.4. Separate "Hashed Passwords" from "Zero Incident Impact"
 
-Một attacker có hash vẫn có thể đoán các mật khẩu quá phổ biến. Ngoài ra DB lộ còn có **email/ID và dữ liệu cá nhân** với hậu quả độc lập. Không thể tuyên bố không cần ứng phó chỉ vì có một cột mang tên `password_hash`.
+Attackers still crack popular passwords even in Argon2id dumps, and DB leaks expose **emails, IDs, and PII** directly—never dismiss a breach just because a `password_hash` column existed.
 
-## 35. Tình huống B: key của dịch vụ gửi email bị commit vào Git
+## 35. Scenario B: Email Service API Key Committed to Git
 
-Giả sử một developer vô tình commit một **API key có quyền gửi email** vào repository, rồi xóa khỏi file ở commit tiếp theo.
+An engineer accidentally commits a **live email-sending API key**, then deletes it in the follow-up commit.
 
-### 35.1. Những câu hỏi phải đặt
+### 35.1. Questions to Ask Immediately
 
-- Repository có public không, ai có quyền đọc lịch sử?
-- Key còn hiệu lực hay đã hết hạn?
-- Key có quyền gì: gửi email theo một domain, đọc danh sách khách hàng, thay đổi cấu hình?
-- CI/build/artifact nào đã nhận key?
-- Có audit log nào cho thấy việc sử dụng bất thường?
+- Is the repo public, and who fetched/cloned history?
+- Is the key still active?
+- What powers does it hold (domain send, contact-list read, config edits)?
+- Which CI builds or artifacts captured it?
+- Do provider audit logs show unexpected email/API calls?
 
-### 35.2. Cách xử lý
+### 35.2. Remediation
 
-**Thu hồi key bị lộ là ưu tiên**, tạo key mới có quyền tối thiểu và chuyển workload. Việc rewrite Git history có thể giảm tiếp tục phát tán, nhưng **không làm key đã được sao chép trở nên bí mật trở lại**.
+**Revoke the leaked key immediately**, provision a narrow replacement key, and update runtime workloads. Rewriting Git history curbs fresh spread yet **never restores secrecy to already-cloned copies**.
 
-### 35.3. Ngăn tái diễn
+### 35.3. Preventing Recurrence
 
-- Đưa key vào secret manager theo environment.
-- Cấu hình secret scanner trong CI/pre-commit phù hợp.
-- Phân tách quyền deploy và review.
-- Tạo alert cho việc phát hành key có quyền rộng.
-- Viết code không log request headers chứa credential.
+- Load keys from per-environment secret managers.
+- Enable CI/pre-commit secret scanners.
+- Separate pipeline edits from merge approvals.
+- Alert on broad-privilege key creation.
+- Scrub credential headers out of application logs.
 
-## 36. Tình huống C: xoay vòng khóa ký token nhưng ứng dụng vẫn chấp nhận key cũ
+## 36. Scenario C: Token Signing Key Rotated, Gateway Still Caches Old Key
 
-Một dịch vụ phát token bằng khóa K2 sau rotation. Hai API Gateway còn cache public key K1:
+Auth service begins signing JWTs with `K2`, while two gateways cache public keys:
 
 ```text
-Auth service: ký JWT mới bằng K2, kid="key-2".
-Gateway A:   biết K1 và K2.
-Gateway B:   chỉ biết K1 do chưa refresh.
+Auth service: signs fresh JWTs using K2, kid="key-2".
+Gateway A:   knows K1 and K2.
+Gateway B:   knows only K1 (stale cache).
 ```
 
-### 36.1. Lỗi người dùng thấy
+### 36.1. User-Visible Symptom
 
-Người dùng có thể đăng nhập thành công rồi gọi API qua gateway B và nhận lỗi chữ ký không xác minh được. Đây là vấn đề **phân phối key/metadata** và trạng thái cache theo thời gian, không phải password hash yếu.
+Users log in cleanly yet fail verification randomly when routed through Gateway B. This is a **key-distribution and cache-synchronization bug**, not weak password hashing.
 
-### 36.2. Quy trình rotation bình thường
+### 36.2. Safe Routine Rotation Sequence
 
-1. Công bố public key K2 tới verifier phù hợp.
-2. Xác minh mọi gateway có khả năng đọc/refresh K2.
-3. Bắt đầu ký token mới với K2.
-4. Giữ K1 để verify những token hợp lệ còn sống theo hợp đồng.
-5. Sau khi token cũ hết hạn hoặc bị thu hồi, gỡ K1.
+1. Publish public key `K2` to verifiers ahead of signing cutover.
+2. Confirm all gateways fetch/refresh `K2`.
+3. Switch active signing to `K2`.
+4. Retain `K1` in verify-only mode for unexpired legacy tokens per policy.
+5. Remove `K1` once legacy tokens expire or revoke.
 
-### 36.3. Nếu K1 bị nghi lộ
+### 36.3. If `K1` Is Suspected Compromised
 
-Không áp dụng máy móc bước 4. Cần xử lý **rotation khẩn cấp, revocation và token giả mạo**, chấp nhận đánh đổi khả dụng/session khi cần thiết.
+Skip step 4—execute **emergency rotation, forced revocation, and invalidation**, accepting user re-login disruption to stop forged tokens.
 
-### 36.4. Tránh nhập nhằng thuật toán
+### 36.4. Guard Against Algorithm Confusion
 
-Phía verify phải **giới hạn thuật toán chấp nhận theo policy/key**, không tùy tiện tin các tham số do attacker tự khai báo trong token để chọn đường verify không phù hợp. `kid` là gợi ý chọn khóa có kiểm soát, không phải quyền cho token tải một khóa bất kỳ từ URL tùy ý.
+Verifiers must **bind allowed algorithms strictly to server-side keys/policies**, never trusting unverified JWT headers or letting `kid` fetch arbitrary attacker URLs.
 
-## 37. Kiểm thử mật khẩu, KDF và quản lý bí mật
+## 37. Testing Passwords, KDFs, and Secret Management
 
-Kiểm thử bảo mật không chỉ là so sánh một hash cố định với một mật khẩu. Nó phải bao gồm **tính đúng của xác minh**, **sự khác nhau của salt**, **xử lý tài nguyên**, **đổi phiên bản**, **giao dịch**, **đường lỗi** và **không rò rỉ bí mật**.
+Security testing spans **verification accuracy, salt uniqueness, resource limits, version migrations, transactions, failure modes, and leak prevention**.
 
-### 37.1. Những test cho password hashing
+### 37.1. Password Hashing Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Hash mật khẩu P rồi verify P | Thành công |
-| Hash P rồi verify mật khẩu khác | Thất bại |
-| Hash P hai lần với salt mới | Encoded hash/digest khác nhau theo xác suất áp đảo |
-| Hash chứa tham số thuật toán cũ còn hợp lệ | Verify đúng rồi có thể đánh dấu cần rehash |
-| Hash hỏng định dạng/algorithm không được phép | Không cấp quyền, xử lý lỗi có kiểm soát |
-| Password Unicode, khoảng trắng, ký tự kết hợp | Đăng ký/verify áp cùng chính sách biểu diễn |
-| Password dài quá giới hạn API | Từ chối rõ, không cắt âm thầm |
-| Request có quá nhiều dữ liệu | Giới hạn trước khi KDF cấp tài nguyên lớn |
-| User không tồn tại | Không làm lộ trạng thái qua thông báo theo policy |
-| Nhiều verify đồng thời | Không vượt RAM/CPU budget đã thiết kế |
+| Hash password P, verify P | Passes |
+| Hash P, verify wrong password | Fails |
+| Hash P twice with fresh salts | Encoded outputs differ cleanly |
+| Legacy valid params | Verifies cleanly and flags rehash needed |
+| Malformed hash / disallowed algorithm | Denies cleanly with controlled error handling |
+| Unicode, spaces, combining marks | Registration and login normalize/preserve identically |
+| Password exceeding max API length | Explicit rejection, never silent truncation |
+| Huge request payload | Rejected prior to costly KDF execution |
+| Unknown user lookup | Consistent non-enumerating output per policy |
+| High concurrent verifications | Stays inside designed RAM/CPU budgets |
 
-### 37.2. Test tính riêng của salt
+### 37.2. Testing Salt Uniqueness
 
 ```python
 from argon2 import PasswordHasher
@@ -1498,345 +1491,345 @@ assert ph.verify(hash_a, p)
 assert ph.verify(hash_b, p)
 ```
 
-Trong một thư viện tạo salt ngẫu nhiên phù hợp, xác suất hai salt đủ dài vô tình trùng rất nhỏ; không nên viết test dựa vào phép so sánh byte theo định dạng tự chế. Đây là **test hợp đồng ở cấp API**, không phải bằng chứng mật mã đầy đủ.
+With proper CSPRNG salts, two outputs colliding is astronomically improbable; treat this as an **API-level contract check**, not full cryptographic proof.
 
-### 37.3. Test rehash có race
+### 37.3. Testing Rehash Concurrency Races
 
-Kịch bản:
-
-```text
-Thread A verify mật khẩu cũ với hash H1.
-Thread B reset mật khẩu và ghi hash H2.
-Thread A cố nâng cấp H1 thành H3.
-Kỳ vọng: cập nhật có điều kiện của A không ghi đè H2.
-```
-
-Phép cập nhật theo version hoặc so sánh hash cũ phải đảm bảo **nếu record đã đổi thì không overwrite**. Cần kiểm tra trong DB thật với transaction/isolation phù hợp.
-
-### 37.4. Test token reset một lần
-
-Hai request đồng thời gửi **cùng reset token**. Theo hợp đồng một lần:
-
-- Tối đa một request có thể sử dụng token để đổi mật khẩu.
-- Token hết hạn hoặc đã dùng không được dùng lại.
-- Không có tình huống request thứ hai vô tình đảo lại mật khẩu vừa reset.
-- Session/token cũ được xử lý đúng policy.
-
-### 37.5. Test giới hạn tài nguyên và thời gian
-
-Đo p50/p95/p99 thời gian hash/verify dưới tải đại diện. Cân nhắc concurrency và memory peak thay vì chỉ benchmark một lệnh tại máy dev. Một KDF mất 100 ms khi chạy đơn lẻ có thể có p99 rất khác khi 100 request được xử lý cùng lúc trong container nhỏ.
-
-### 37.6. Test secret rotation
+Scenario:
 
 ```text
-1. Service A và B dùng credential K1.
-2. Cấp K2.
-3. Chuyển A sang K2; B còn K1.
-4. Chuyển B sang K2.
-5. Thu hồi K1.
-6. Xác minh không request nào còn cần K1.
+Thread A verifies old password against legacy hash H1.
+Thread B runs password reset, committing new hash H2.
+Thread A attempts upgrading H1 -> H3.
+Expected: A's conditional update aborts without overwriting H2.
 ```
 
-Thử thêm trường hợp một service **không nhận được update K2**, provider không cho tồn tại song song hai key hoặc có kết nối cũ vẫn sống.
+Verify optimistic version/old-hash predicates against a live transactional DB.
 
-### 37.7. Test không lộ bí mật
+### 37.4. Testing Single-Use Reset Tokens
 
-Kiểm tra một số đường:
+Send two concurrent requests with **the exact same reset token**:
 
-- Response API và error body.
-- Access logs, application logs, trace attributes.
-- CI build logs, artifact và image layers.
-- Crash dump/snapshot đã được quy định.
-- File cấu hình tạm, backup và report.
+- At most one request succeeds.
+- Reused or expired tokens reject cleanly.
+- Concurrent requests never overwrite newly set passwords out of order.
+- Existing sessions invalidate per policy.
 
-Không đưa chính bí mật production vào test để xem nó có bị log không. Dùng **synthetic canary secret** có hình dạng phù hợp và kiểm tra nó không xuất hiện ngoài kênh đã cho phép.
+### 37.5. Load, Memory, and Latency Benchmarking
 
-### 37.8. Kiểm thử recovery khi mất pepper/KMS
+Measure p50/p95/p99 hash/verify latencies under realistic **concurrency and container RAM caps** rather than single-threaded dev-laptop timings—a 100 ms single call behaves starkly differently under 100 simultaneous requests in tight pods.
 
-Mô phỏng dịch vụ không lấy được pepper hoặc KMS không hoạt động. Kỳ vọng hệ thống không **chấp nhận tất cả password để cho đăng nhập**, không lưu plaintext thay thế, và phản hồi lỗi/recovery theo chính sách. Đường khôi phục phải được diễn tập trước khi sự cố thật.
+### 37.6. Testing Secret Rotation
 
-## 38. Bài tập tự luyện kèm đáp án gợi ý
+```text
+1. Services A and B run with K1.
+2. Provision K2.
+3. Roll A to K2 while B keeps K1.
+4. Roll B to K2.
+5. Revoke K1.
+6. Confirm zero calls fail or depend on K1.
+```
 
-Các bài tập tập trung vào **lập luận bảo mật và thiết kế đúng**, không yêu cầu thử đoán mật khẩu người khác hoặc khai thác một dịch vụ thật.
+Simulate missed `K2` refreshes, single-key vendor constraints, and lingering long-lived connections too.
 
-### Bài 1 — Hash hay encryption?
+### 37.7. Leak Detection Tests
 
-Ứng dụng chỉ cần xác nhận mật khẩu nhập có đúng để đăng nhập. Nên lưu mật khẩu dưới dạng encryption có thể giải mã hay password hash?
+Audit across:
 
-**Đáp án:** lưu **password hash** tạo bởi KDF phù hợp với salt riêng, vì hệ thống không cần phục hồi plaintext. Encryption có thể giải mã tạo thêm rủi ro nếu khóa bị lộ.
+- API responses and error payloads.
+- Access logs, app logs, and trace attributes.
+- CI build output, artifacts, and image layers.
+- Authorized crash/snapshot diagnostics.
+- Temp configs, backups, and exports.
 
-### Bài 2 — Vì sao SHA-256 chưa đủ?
+Never plant live production secrets into test suites—use **distinct canary placeholders** matching secret shapes and assert they never leak outside permitted boundaries.
 
-Một lập trình viên dùng `SHA256(password)` vì «SHA-256 không đảo được». Lập luận thiếu điều gì?
+### 37.8. Testing Pepper / KMS Outages
 
-**Đáp án:** attacker có thể **thử từng ứng viên** và so sánh hash. SHA-256 đơn lẻ tính quá nhanh, không được thiết kế để làm đoán mật khẩu tốn chi phí như password KDF.
+Simulate missing pepper or unreachable KMS. Confirm login **fails closed** rather than accepting arbitrary passwords or falling back to plaintext storage, rehearsing recovery runbooks before live incidents strike.
 
-### Bài 3 — Salt có bí mật không?
+## 38. Practice Exercises with Answers
 
-Một bảng DB lưu `salt` ngay cạnh `password_hash`. Điều này có tự làm hỏng mô hình salt không?
+These problems focus on **defensive reasoning and sound architecture**, never cracking others' passwords or probing external systems.
 
-**Đáp án:** không. Salt **không cần bí mật**; cần riêng cho từng hash theo cách tạo phù hợp. Kẻ có salt vẫn phải tính KDF cho các ứng viên.
+### Exercise 1 — Hashing vs. Encryption?
 
-### Bài 4 — Hai người cùng mật khẩu
+An app only checks whether login passwords match. Should it store reversible encrypted passwords or one-way password hashes?
 
-An và Bình dùng cùng một mật khẩu, nhưng mỗi người có salt ngẫu nhiên riêng. Hai encoded hash có nhất thiết bằng nhau không?
+**Answer:** Store **one-way password hashes** computed via an adaptive password KDF with unique per-record salts, because plaintext recovery is unnecessary and reversible encryption risks all passwords if decryption keys leak.
 
-**Đáp án:** thường **khác nhau** với xác suất áp đảo vì salt khác, dù thuật toán và tham số cùng loại. Không thể nhận diện trực tiếp mật khẩu trùng chỉ qua digest như khi không có salt.
+### Exercise 2 — Why Is Plain SHA-256 Insufficient?
 
-### Bài 5 — Salt là email?
+An engineer stores `SHA256(password)` arguing "SHA-256 can't be reversed." What flaw is missed?
 
-Có nên dùng email làm salt thay vì salt ngẫu nhiên từ CSPRNG không?
+**Answer:** Attackers perform **offline candidate guessing** and hash comparisons directly. SHA-256 computes far too fast compared to memory-hard/work-factored password KDFs.
 
-**Đáp án:** không nên. Email dễ dự đoán, có thể đổi hoặc tái sử dụng; dùng salt ngẫu nhiên riêng và lưu cùng hash là cách đơn giản, ít lỗi hơn.
+### Exercise 3 — Are Salts Secret?
 
-### Bài 6 — Pepper và salt
+A DB table stores `salt` right beside `password_hash`. Does that break the salt model?
 
-Một pepper được lưu trong cùng bảng password hash. Đó có còn là lớp bí mật nằm ngoài DB không?
+**Answer:** No. Salts are **non-secret** per-record values designed to block shared precomputed tables and identical-hash leaks; attackers still pay full KDF cost per guess.
 
-**Đáp án:** không. Mục đích pepper là **giữ bí mật ở ranh giới bảo vệ khác**, không phải đổi tên một cột salt.
+### Exercise 4 — Two Users, Same Password
 
-### Bài 7 — Lộ pepper
+An and Binh share an identical password yet get fresh random salts. Will their encoded hashes match?
 
-Nếu attacker lấy cả DB và pepper, pepper có tự bảo vệ mọi mật khẩu không?
+**Answer:** Almost certainly **no**—distinct salts produce distinct digests under identical algorithms/params, preventing direct cross-row password matching.
 
-**Đáp án:** không. Lớp bổ sung có thể mất tác dụng; mức chống đoán còn phụ thuộc **password KDF, tham số và entropy mật khẩu**.
+### Exercise 5 — Email as Salt?
 
-### Bài 8 — KDF không tăng entropy
+Should apps use user emails instead of CSPRNG random salts?
 
-Một người dùng chọn mật khẩu `"123456"`, hệ thống dùng Argon2id mạnh. Có thể nói mật khẩu ấy đã có entropy cao không?
+**Answer:** No. Emails are predictable, mutable, and shared across services; unique per-hash CSPRNG salts stored alongside hashes are cleaner and safer.
 
-**Đáp án:** không. KDF làm **mỗi phép thử** tốn hơn, không làm đầu vào dễ đoán thành một bí mật ngẫu nhiên.
+### Exercise 6 — Pepper vs. Salt
 
-### Bài 9 — Argon2id có những tham số gì?
+A "pepper" sits in a column inside the same password-hash table. Does it still act as an out-of-DB secret layer?
 
-Kể ít nhất ba tham số chính ảnh hưởng chi phí Argon2id.
+**Answer:** No. Peppers exist specifically to live **across a separate trust boundary outside the hash DB**, not merely as a renamed salt column.
 
-**Đáp án:** **memory cost, time cost, parallelism**, cùng algorithm/version, salt và output length trong định dạng/triển khai.
+### Exercise 7 — Leaked Pepper
 
-### Bài 10 — scrypt và bộ nhớ
+If attackers breach both the DB and the pepper, does the pepper still shield weak passwords?
 
-Theo công thức gần đúng `128·r·N`, chọn `r=8` và `N=2^{14}` dùng bao nhiêu byte bộ nhớ chính?
+**Answer:** No. Once compromised together, the extra layer disappears; remaining resistance relies strictly on **password KDF strength, parameters, and password entropy**.
 
-**Đáp án:** `128×8×16.384=16.777.216 byte`, tức khoảng **16 MiB**, chưa kể overhead.
+### Exercise 8 — KDFs Do Not Add Entropy
 
-### Bài 11 — Tăng KDF cost tối đa?
+A user sets `"123456"` under strong Argon2id. Does that give the password high entropy?
 
-Có nên cấu hình một lần hash tốn 2 GB RAM trong container 512 MB «để an toàn hơn» không?
+**Answer:** No. KDFs increase **work per guess**, never turning predictable inputs into high-entropy random secrets.
 
-**Đáp án:** không. Có thể khiến dịch vụ cạn RAM/DoS. Cần benchmark tham số phù hợp tải đồng thời và tài nguyên.
+### Exercise 9 — Argon2id Parameters
 
-### Bài 12 — PBKDF2 là gì?
+Name three primary cost knobs in Argon2id.
 
-PBKDF2-HMAC-SHA256 có phải chỉ là SHA-256 một lần?
+**Answer:** **Memory cost, time cost, and parallelism**, paired with version, salt, and output length metadata.
 
-**Đáp án:** không. Nó dùng **cấu trúc dẫn xuất với nhiều vòng PRF/HMAC**, salt và tham số; số vòng cần theo chính sách hiện hành.
+### Exercise 10 — scrypt Memory Estimate
 
-### Bài 13 — HKDF
+Using `128 · r · N`, how much main working memory do `r=8` and `N=2^{14}` consume?
 
-Một người muốn dùng HKDF trực tiếp từ mật khẩu ngắn để lưu login hash. Vấn đề là gì?
+**Answer:** `128 × 8 × 16,384 = 16,777,216 bytes` (roughly **16 MiB**) before overhead.
 
-**Đáp án:** HKDF không có mục tiêu chính là làm đoán mật khẩu yếu tốn chi phí; nên dùng **password KDF** cho mật khẩu người dùng.
+### Exercise 11 — Maxing Out KDF Memory?
 
-### Bài 14 — bcrypt và byte
+Should a 512 MB container configure 2 GB per Argon2id call "for maximum safety"?
 
-Mật khẩu dài 80 ký tự Unicode có chắc được bcrypt truyền thống dùng trọn không?
+**Answer:** No—doing so guarantees OOM crashes and self-DoS. Benchmark cost against real concurrency budgets and container RAM.
 
-**Đáp án:** không. Nhiều bcrypt implementations có **giới hạn 72 byte** hoặc báo lỗi với đầu vào dài; UTF-8 có thể dùng nhiều byte mỗi ký tự. Cần chính sách xử lý đầu vào rõ.
+### Exercise 12 — What Is PBKDF2?
 
-### Bài 15 — Lưu tham số
+Is PBKDF2-HMAC-SHA256 simply one pass of SHA-256?
 
-Nếu chỉ lưu digest Argon2id mà không lưu salt/params, server có chắc xác minh đúng sau khi nâng version thư viện không?
+**Answer:** No. It iterates a keyed PRF/HMAC across high iteration counts with salts and output framing per current policy.
 
-**Đáp án:** không. Cần encoded hash/metadata đủ để biết thuật toán, version, tham số và salt đã dùng.
+### Exercise 13 — HKDF
 
-### Bài 16 — Rehash-on-login
+Someone passes user login passwords straight into HKDF to store auth hashes. What is wrong?
 
-Làm thế nào nâng từ bcrypt legacy sang Argon2id mà không biết mật khẩu của toàn bộ người dùng?
+**Answer:** HKDF lacks tunable computational/memory slowdown against weak-password brute forcing; use a dedicated **password KDF**.
 
-**Đáp án:** verify bằng bcrypt khi người dùng **đăng nhập với plaintext đúng**, rồi hash plaintext đó bằng Argon2id và cập nhật có điều kiện. Với người không đăng nhập lâu có thể cần reset theo policy.
+### Exercise 14 — bcrypt Byte Limits
 
-### Bài 17 — Race khi reset
+Will classic bcrypt always read every character of an 80-character Unicode passphrase?
 
-Login A định rehash hash cũ H1, nhưng reset B đã ghi H2. Nếu A ghi H3 vô điều kiện thì có thể xảy ra điều gì?
+**Answer:** No. Classic bcrypt caps input at **72 bytes** (where multi-byte UTF-8 shrinks character capacity further), truncating or erroring unless explicit policy handles length rules.
 
-**Đáp án:** có thể **ghi đè mật khẩu mới** của người dùng. Cần compare-and-swap/version check ở DB.
+### Exercise 15 — Persisting Parameters
 
-### Bài 18 — Unicode
+If an app saves only raw Argon2id digest bytes without salts/parameters, will future upgrades verify cleanly?
 
-`strip()` trên mật khẩu trước khi hash và không làm vậy lúc verify có an toàn/đúng không?
+**Answer:** No. Persist complete self-describing encoded hashes capturing algorithm, version, parameters, and salt.
 
-**Đáp án:** không. Hai đường diễn giải byte khác nhau gây lỗi xác minh; không tự cắt khoảng trắng hay đổi case nếu chính sách không quy định.
+### Exercise 16 — Rehash-on-Login
 
-### Bài 19 — CSPRNG
+How do you upgrade legacy bcrypt hashes to Argon2id without knowing users' plaintext passwords upfront?
 
-Vì sao không sinh salt bằng `random.randint()` với seed là thời gian?
+**Answer:** Verify incoming logins against legacy bcrypt; when **plaintext passes**, immediately hash that verified plaintext with Argon2id via compare-and-swap DB updates. Dormant accounts follow reset/retirement policies.
 
-**Đáp án:** generator dùng mô phỏng và seed dự đoán được không bảo đảm ngẫu nhiên mật mã. Dùng `secrets` hoặc API CSPRNG phù hợp.
+### Exercise 17 — Reset Races
 
-### Bài 20 — So sánh digest
+Login A prepares to rehash old hash `H1`, while concurrent reset B commits new hash `H2`. What breaks if A writes `H3` unconditionally?
 
-Tại sao nên dùng API verify của thư viện hoặc `compare_digest` thay cho so sánh byte tự viết?
+**Answer:** A **overwrites the user's new password** with the old one's upgraded hash. Guard updates with DB compare-and-swap / version predicates.
 
-**Đáp án:** giảm nguy cơ rò rỉ tương quan thời gian do dừng ở vị trí byte khác nhau. Nhưng không xóa mọi timing side channel của API.
+### Exercise 18 — Unicode and Trimming
 
-### Bài 21 — Mật khẩu yếu và API rate limit
+Calling `.strip()` during signup yet skipping `.strip()` on login—safe?
 
-Nếu DB bị sao chép và attacker thử mật khẩu ngoại tuyến, rate limit ở login API có ngăn trực tiếp không?
+**Answer:** No. Mismatched normalization breaks valid user logins; apply consistent, explicit byte rules across both paths without silent mutations.
 
-**Đáp án:** không. Offline guessing diễn ra ngoài API; cần KDF mạnh, mật khẩu khó đoán và giảm rủi ro lộ DB.
+### Exercise 19 — CSPRNG
 
-### Bài 22 — Tài khoản không tồn tại
+Why reject `random.randint()` seeded by system time for generating salts?
 
-API trả «email này không tồn tại» và phản hồi nhanh hơn nhiều so với mật khẩu sai. Rủi ro gì?
+**Answer:** Non-cryptographic simulation PRNGs and predictable seeds compromise randomness. Use Python `secrets` or OS CSPRNG APIs.
 
-**Đáp án:** **user enumeration** qua nội dung hoặc thời gian. Có thể dùng thông báo chung, dummy verification và rate limiting theo thiết kế, không coi một biện pháp đơn lẻ là đủ.
+### Exercise 20 — Comparing Digests
 
-### Bài 23 — Token reset
+Why prefer library verifiers or `hmac.compare_digest` over naive string equality?
 
-Một token reset là UUID dự đoán được từ user ID và thời gian. Có phù hợp không?
+**Answer:** Reduces byte-index timing side channels from early-mismatch shortcuts—though broader API timing controls still matter.
 
-**Đáp án:** không. Token phải sinh bằng CSPRNG với entropy đủ cao, ràng buộc mục đích/hạn dùng, một lần và có đường thu hồi.
+### Exercise 21 — Weak Passwords vs. Online Rate Limits
 
-### Bài 24 — Hash reset token
+If DB dumps leak, does login API rate limiting block offline cracking?
 
-Vì sao có thể dùng SHA-256 cho digest của **reset token ngẫu nhiên 32 byte** nhưng không dùng SHA-256 đơn lẻ cho mật khẩu người dùng?
+**Answer:** No. Offline attacks bypass APIs completely; strong password KDFs, strong user passwords, and DB protection are mandatory.
 
-**Đáp án:** token ngẫu nhiên có entropy cao và khó đoán; password con người chọn thường thuộc không gian dự đoán được. Bảo đảm phụ thuộc cách sinh/giữ token và hệ thống xác minh.
+### Exercise 22 — Account Non-Existence
 
-### Bài 25 — Token dùng hai lần
+An API says `"email not found"` much faster than `"wrong password"`. What flaw appears?
 
-Hai yêu cầu đặt lại mật khẩu dùng cùng token đồng thời. Điều kiện cần bảo vệ là gì?
+**Answer:** **User enumeration** via both error wording and response timing. Pair uniform messages, dummy hash checks, and rate limits—measuring overall behavior empirically.
 
-**Đáp án:** **at most one consume** theo giao dịch/atomic state transition, không để cả hai cùng coi token còn mới và đổi mật khẩu.
+### Exercise 23 — Reset Tokens
 
-### Bài 26 — API key với password hash
+Is a reset token built from user ID plus timestamp UUID safe?
 
-Một ứng dụng cần dùng API key gốc để gọi dịch vụ email bên ngoài. Nếu chỉ lưu hash một chiều của API key, có dùng key để gọi được không?
+**Answer:** No. Reset tokens demand high-entropy CSPRNG generation, short expirations, bound `purpose`, single-use tracking, and revocation.
 
-**Đáp án:** không thể phục hồi key từ hash. Nên lưu qua **secret manager hoặc cơ chế mã hóa** phù hợp và bảo vệ quyền lấy.
+### Exercise 24 — Hashing Reset Tokens
 
-### Bài 27 — Environment variable
+Why can servers safely store plain SHA-256 digests of **32-byte random reset tokens** while forbidden from using plain SHA-256 for user passwords?
 
-Đưa DB password vào environment variable có chắc mọi thành phần hệ thống không thể đọc nó không?
+**Answer:** High-entropy 256-bit random tokens resist brute force across the random space, unlike low-entropy human passwords.
 
-**Đáp án:** không. Process inspection/debug, logs, child process, container platform hoặc quyền quản trị có thể thấy. Environment là **kênh cấu hình**, không tự thay secret manager.
+### Exercise 25 — Double-Spend Reset Tokens
 
-### Bài 28 — Git history
+Two concurrent reset submissions present the identical token. What invariant must hold?
 
-Đã xóa API key khỏi source ở commit mới. Key có lại an toàn không?
+**Answer:** **At-most-once atomic token consumption** inside DB transactions so concurrent attempts never both mutate credentials.
 
-**Đáp án:** không. Có thể còn trong Git history, clone, CI logs hoặc artifacts; cần **thu hồi và cấp key mới**, rà soát việc sử dụng bất thường.
+### Exercise 26 — API Keys vs. Password Hashes
 
-### Bài 29 — Least privilege
+An app must present an external vendor's email API key when calling out. Can it store only a one-way hash of that key?
 
-Một worker chỉ gửi email thông báo nhưng có quyền xóa mọi khóa học trong DB. Vì sao là thiết kế yếu?
+**Answer:** No—original secret bytes cannot be recovered from one-way hashes. Store outbound credentials inside a **secret manager** or governed encrypted vault with tight read ACLs.
 
-**Đáp án:** quyền thừa làm tăng **blast radius** khi worker/credential bị chiếm. Cần cấp chỉ những quyền phục vụ chức năng.
+### Exercise 27 — Environment Variables
 
-### Bài 30 — KMS và secret manager
+Does putting a DB password into an env var make it unreadable to everyone on the host?
 
-KMS có luôn thay thế mọi chức năng của secret manager trong việc cấp phát API key từ bên thứ ba không?
+**Answer:** No. Process inspection, debuggers, crash dumps, container tools, logs, and child processes can inspect env vars. Treat env vars as a **delivery channel**, not a vault.
 
-**Đáp án:** không. KMS tập trung quản lý/thao tác khóa mật mã theo policy; secret manager tập trung lưu/phân phối credential phiên bản. Khả năng tích hợp phụ thuộc sản phẩm.
+### Exercise 28 — Git History
 
-### Bài 31 — Envelope encryption
+An engineer deletes a leaked API key in a newer commit. Is the key safe again?
 
-Phân biệt KEK và DEK; vì sao đổi KEK có thể khác việc đổi DEK?
+**Answer:** No. Secrets linger in Git history, clones, CI artifacts, and logs—**revoke and replace the key** immediately and audit activity.
 
-**Đáp án:** DEK mã hóa nội dung; KEK wrap/bảo vệ DEK. Có thể rewrap DEK bằng KEK mới mà không mã hóa lại toàn bộ dữ liệu, nếu thiết kế/ API hỗ trợ.
+### Exercise 29 — Least Privilege
 
-### Bài 32 — Rotation và revocation
+An email-notification worker holds DB rights to drop any course table. Why is this dangerous?
 
-Đã tạo K2, nhưng K1 vẫn có hiệu lực. K1 có tự bị thu hồi không?
+**Answer:** Excessive authority maximizes **blast radius** upon worker compromise; restrict DB permissions strictly to minimal needed actions.
 
-**Đáp án:** không. **Rotation** chuyển sang bí mật mới; **revocation** làm vô hiệu bí mật cũ. Cần thực hiện cả hai theo kế hoạch.
+### Exercise 30 — KMS vs. Secret Manager
 
-### Bài 33 — Signing key lộ
+Does KMS replace every secret-manager workflow for third-party API keys?
 
-Khóa ký K1 bị lộ nhưng hệ thống còn verify token K1 một tháng để bảo đảm UX. Rủi ro gì?
+**Answer:** No. KMS governs cryptographic keys/ops; secret managers handle versioned arbitrary credentials and distribution workflows.
 
-**Đáp án:** attacker có thể giả mạo những chữ ký/token trong phạm vi key/validator; cần xem **thu hồi khẩn cấp**, dù có thể làm người dùng phải xác thực lại.
+### Exercise 31 — Envelope Encryption
 
-### Bài 34 — Log và tracing
+Distinguish KEK and DEK, and explain why rotating KEK differs from rotating DEK.
 
-Một trace chứa Authorization header và URL reset token. Điều này có thể bị coi là lộ secret không?
+**Answer:** DEKs encrypt data; KEKs wrap DEKs. Rotating KEKs lets systems rewrap DEKs cleanly without re-encrypting massive payloads (when designs support it).
 
-**Đáp án:** có. Trace/log thường có nhiều reader và retention dài; cần redaction, giảm phạm vi/retention, điều tra và thu hồi token/credential nếu bị truy cập ngoài ý muốn.
+### Exercise 32 — Rotation vs. Revocation
 
-### Bài 35 — Backup mất khóa
+Key `K2` is created alongside active `K1`. Is `K1` automatically revoked?
 
-Một backup mã hóa còn nguyên nhưng KEK/DEK cần thiết bị mất vĩnh viễn. Có thể chắc chắn khôi phục plaintext không?
+**Answer:** No. **Rotation** deploys a fresh key; **revocation** explicitly disables the old key. Execute both cleanly per plan.
 
-**Đáp án:** không. Khôi phục phải tính cả **khóa và quyền truy cập khóa** theo kế hoạch, không chỉ sao lưu ciphertext.
+### Exercise 33 — Compromised Signing Key
 
-### Bài 36 — Phân biệt chính sách bảo mật
+Signing key `K1` leaks, yet the app honors `K1` tokens for another month "for smooth UX." What risk follows?
 
-Hãy đề xuất phương án cho nền tảng học tập gồm học viên đăng nhập, worker chấm bài, API email và lưu trữ tệp riêng tư.
+**Answer:** Attackers forge valid tokens under `K1` for that entire month; execute **emergency revocation** despite forced re-login UX impact.
 
-**Gợi ý:** password hash Argon2id/scrypt phù hợp với salt riêng và rate limit/MFA; worker dùng workload identity và DB credential quyền tối thiểu; API email key trong secret manager có rotation; dữ liệu riêng tư mã hóa bằng AEAD/khóa được quản lý bởi KMS theo mô hình; audit, backup/recovery, không log secrets và test reset/revocation.
+### Exercise 34 — Logs and Tracing
 
-## 39. Bảng kiểm xây dựng hệ thống xác thực bằng mật khẩu
+Traces capture raw `Authorization` headers and reset-link URLs. Is this a secret leak?
 
-1. **Mô hình đe dọa:** đã xét offline DB leak, online guessing, phishing và runtime compromise?
-2. **Plaintext:** mật khẩu không được lưu/log/trả lại trong API?
-3. **Thuật toán:** dùng password hashing/KDF phù hợp, không dùng MD5/SHA đơn lẻ?
-4. **Salt:** riêng cho từng hash, sinh bằng CSPRNG và lưu đúng định dạng?
-5. **Pepper:** nếu có, được bảo vệ **ngoài DB**, có version/rotation/recovery?
-6. **Tham số:** memory/time/iterations và concurrency được benchmark trong môi trường thật?
-7. **Định dạng:** hash lưu algorithm/version/params/salt/digest đủ để verify về sau?
-8. **Input:** Unicode, whitespace, tối đa byte và encoding có chính sách nhất quán?
-9. **Không truncate:** không lặng lẽ cắt mật khẩu hoặc đổi case?
-10. **Độ mạnh:** kiểm tra mật khẩu thường gặp/bị lộ theo cách bảo vệ privacy?
-11. **Rate limiting:** có kiểm soát online guessing và áp trên mọi instance?
-12. **Tài nguyên:** giới hạn password length/request size và KDF concurrency chống DoS?
-13. **Enumeration:** thông báo và độ trễ các đường lỗi có được xem xét?
-14. **So sánh:** dùng verifier/constant-time comparison thích hợp?
-15. **Account policy:** khóa, MFA, xác minh email và session revocation có hiệu lực?
-16. **Rehash:** nâng cấp thuật toán/tham số khi verify thành công, tránh race?
-17. **Legacy:** có lộ trình bỏ MD5/SHA/bcrypt yếu và không lưu song song hash yếu?
-18. **Reset:** token ngẫu nhiên, hết hạn, purpose-bound, một lần, không log?
-19. **Recovery:** xử lý session và đổi credential sau reset đúng policy?
-20. **Breach response:** có kế hoạch khi lộ DB hash, pepper hoặc tài khoản bị chiếm?
-21. **Audit:** log sự kiện bảo mật đủ dùng mà không chứa bí mật?
-22. **Quyền DB:** chỉ service có nhu cầu hợp lệ được đọc password hashes?
-23. **Backup:** bản backup chứa hash/credential được bảo vệ và kiểm soát retention?
-24. **Kiểm thử:** có test salt uniqueness, mismatch, invalid hash, Unicode, rehash race và concurrent reset?
+**Answer:** Yes—observability stores span wide staff access and long retention. Scrub at emission, restrict access, tighten retention, and rotate/revoke leaked tokens.
 
-## 40. Bảng kiểm quản lý bí mật vận hành
+### Exercise 35 — Lost Backup Decryption Keys
 
-1. **Kiểm kê:** mỗi key/token/password có owner, mục đích, environment và phạm vi quyền?
-2. **Nguồn cấp:** sinh bởi CSPRNG, provider hoặc cơ chế identity đáng tin?
-3. **Không hard-code:** không nằm trong source, mobile app, image layer hay tài liệu công khai?
-4. **Kho lưu:** secret manager/KMS/HSM hoặc cơ chế bảo vệ tương ứng?
-5. **Workload identity:** cấp credential ngắn hạn và scope hẹp khi có thể?
-6. **Least privilege:** ứng dụng không nhận quyền rộng hơn nhiệm vụ?
-7. **Tách môi trường:** dev/staging/prod không dùng chung bí mật có quyền production?
-8. **Access control:** quyền đọc secret tách quyền dùng key khi phù hợp?
-9. **Audit:** ai, lúc nào, dùng quyền gì, đã thay đổi phiên bản nào?
-10. **Distribution:** cách đưa secret vào runtime không lộ qua log/metadata/child process?
-11. **CI/CD:** job từ nguồn không tin cậy không thể đọc production secrets?
-12. **Secrets scanning:** repository, lịch sử commit và artifact được kiểm tra?
-13. **Rotation:** có key ID, thời hạn, bước chuyển và khả năng tồn tại song song khi cần?
-14. **Revocation:** tạo key mới không thay thế bước thu hồi key cũ?
-15. **Connection pools:** service làm mới credential và kết nối ra sao?
-16. **Signing keys:** verifier chấp nhận đúng algorithm/key ID, có xử lý compromise?
-17. **Encryption:** quản lý KEK/DEK/nonce/AEAD theo đặc tả, không tự viết mật mã?
-18. **Backup keys:** khôi phục khóa và dữ liệu đã được diễn tập trong phạm vi an toàn?
-19. **Logs/traces:** password, Authorization, reset token, private key không lọt vào?
-20. **Monitoring:** có alert cho truy cập bí mật bất thường/rotation failure?
-21. **Incident response:** đã định nghĩa ai có quyền revoke, liên hệ provider, điều tra và thông báo?
-22. **Cleanup:** secret cũ trong cache, backup, lịch sử và máy test được xử lý theo policy?
-23. **Third-party:** nhà cung cấp có quy trình cấp/thu hồi, scope và audit thích hợp?
-24. **Test failure:** ứng dụng xử lý secret manager unavailable hoặc expired credential theo hướng fail closed?
+Encrypted backup blobs stay intact while KEK/DEK copies vanish permanently. Can plaintext be guaranteed recoverable?
 
-## 41. Tổng kết: bảo mật mật khẩu và bí mật là một hệ thống nhiều lớp
+**Answer:** No. Recovery designs must safeguard **keys and unwrap access** alongside ciphertext backups.
 
-**Mật khẩu người dùng** cần được xử lý theo mô hình khác **API key hoặc private key**. Khi chỉ cần xác minh, hãy dùng **password hashing/KDF phù hợp với salt riêng**, lưu đủ thuật toán và tham số để verify và nâng cấp theo thời gian. Salt **không cần giữ bí mật**; pepper nếu có là **bí mật bổ sung** phải quản lý bên ngoài DB. Argon2id và scrypt chú ý tới chi phí bộ nhớ, PBKDF2 có chi phí lặp HMAC, bcrypt có những giới hạn tương thích riêng. **SHA-256 một lần, mã hóa có thể giải mã và tự sáng chế thuật toán** không phải lựa chọn tương đương.
+### Exercise 36 — Comprehensive Security Architecture
 
-**Đăng nhập an toàn** còn cần mật khẩu khó đoán, bảo vệ online guessing, giới hạn tài nguyên KDF, xử lý enumeration, MFA/passkeys, reset token ngẫu nhiên một lần và cơ chế rehash không ghi đè mật khẩu vừa đổi. Chữ **«đã băm»** không tự đồng nghĩa một kho account an toàn trước mọi rủi ro.
+Propose protections for a learning platform covering student logins, grading workers, external email APIs, and private file storage.
 
-**Bí mật vận hành** như API key, token, DB credential và khóa ký/mã hóa phải có vòng đời đầy đủ: **cấp phát → lưu trữ → phân quyền → sử dụng → audit → luân chuyển → thu hồi → tiêu hủy/khôi phục theo chính sách**. Secret manager, KMS và HSM có vai trò bổ sung; environment variable giúp cấu hình nhưng không tự bảo vệ secret. Một key bị commit vào Git phải **bị thu hồi**, không chỉ được xóa khỏi file mới. Mã hóa backup phải đi kèm **kế hoạch bảo vệ và phục hồi khóa**.
+**Guidance:** Use Argon2id/scrypt with per-record salts plus rate limits/MFA for student logins; workload identity and narrow DB credentials for grading workers; secret manager + rotation for email API keys; KMS-managed AEAD envelope encryption for private files; strict audits, encrypted backups with tested key recovery, zero secrets in logs, and thorough reset/revocation testing.
 
-Trong nền tảng học tập, các nguyên tắc này bảo vệ nhiều lớp khác nhau: tài khoản học viên khỏi tấn công đoán mật khẩu, API chấm bài khỏi credential quá quyền, thông báo khỏi lạm dụng email key, và dữ liệu riêng tư khỏi mất kiểm soát khóa. **Giới hạn quyền, bảo vệ kênh, theo dõi bất thường và ứng phó sự cố** quan trọng không kém lựa chọn thuật toán.
+## 39. Checklist: Building Password Authentication
 
-**Ghi nhớ:** **password hash không phải encryption; salt không phải pepper; KDF chống đoán mật khẩu khác HKDF dẫn xuất khóa; rotation không tự là revocation**. Hãy chọn thuật toán đã được đánh giá, lưu đủ metadata, tạo ngẫu nhiên bằng CSPRNG, không để bí mật trong source/log, cấp quyền tối thiểu và kiểm thử cả những đường lỗi. Bảo mật tốt là một **hợp đồng từ thuật toán tới vận hành**, không phải chỉ một lời gọi `hash()`.
+1. **Threat model:** covered offline DB dumps, online guessing, phishing, and runtime compromise?
+2. **Plaintext:** passwords never persisted, logged, or returned in responses?
+3. **Algorithm:** tuned password KDF used—never raw MD5/SHA?
+4. **Salts:** unique CSPRNG salt per hash stored cleanly in standard format?
+5. **Peppers:** if present, stored **outside the DB** with version/rotation/recovery rules?
+6. **Parameters:** memory/time/concurrency tuned and benchmarked in production-like pods?
+7. **Format:** stored strings include algorithm/version/params/salt/digest for future verify?
+8. **Input:** consistent Unicode, whitespace, max-byte, and encoding rules across signup and login?
+9. **No silent truncation:** never slice or normalize case silently?
+10. **Strength screening:** checks common/breached passwords privacy-preservingly?
+11. **Rate limiting:** shared across all instances against online guessing?
+12. **Resource limits:** cap request sizes, max password length, and concurrent KDF runs against DoS?
+13. **Enumeration:** reviewed error wording and response-time parity?
+14. **Comparison:** constant-time library verifier / comparison used?
+15. **Account policy:** locks, MFA, email verification, and revocation enforced before issuing sessions?
+16. **Rehash:** concurrency-safe conditional upgrades upon valid login?
+17. **Legacy retirement:** migration roadmap off weak legacy hashes without dual weak copies?
+18. **Resets:** high-entropy random tokens, short TTLs, bound purpose, single-use, never logged?
+19. **Recovery:** invalidates old sessions/tokens cleanly after resets per policy?
+20. **Breach plan:** documented playbooks for DB hash dumps, pepper leaks, or takeovers?
+21. **Audits:** emits security events cleanly with zero embedded secrets?
+22. **DB least privilege:** only auth services read `password_hash` columns?
+23. **Backups:** encrypted credential backups governed under tight retention/ACLs?
+24. **Tests:** verified salt uniqueness, mismatches, malformed hashes, Unicode, rehash races, and concurrent resets?
+
+## 40. Checklist: Operational Secret Management
+
+1. **Inventory:** every key/token/credential tracks owner, purpose, environment, and scope?
+2. **Generation:** created via CSPRNGs, trusted providers, or identity issuers?
+3. **Zero hardcoding:** kept out of source repos, mobile binaries, container layers, and public docs?
+4. **Vault storage:** kept in secret managers, KMS, HSMs, or protected mounts?
+5. **Workload identity:** short-lived, tightly scoped dynamic credentials preferred?
+6. **Least privilege:** workloads hold only exact permissions needed?
+7. **Env isolation:** dev/staging never reuse production secrets?
+8. **Access split:** reading secret bytes separated from signing/decrypt invocation where supported?
+9. **Audits:** traces who read/used keys and changed versions?
+10. **Runtime delivery:** avoids leaking via logs, metadata endpoints, or child processes?
+11. **CI/CD:** untrusted fork/PR jobs isolated completely from production secrets?
+12. **Secret scanning:** repos, commit history, and artifacts scanned continuously?
+13. **Rotation:** uses `key_id`s, grace windows, and dual-key transitions cleanly?
+14. **Revocation:** explicitly invalidates old keys rather than assuming rotation revokes them?
+15. **Connection pools:** refreshes live pools gracefully on DB password rotation?
+16. **Signing keys:** verifiers enforce algorithm/`kid` allowlists and emergency revocation?
+17. **Encryption:** manages KEK/DEK/nonces/AEAD per spec without DIY crypto?
+18. **Backup keys:** key escrow and restore rehearsed safely in authorized labs?
+19. **Telemetry hygiene:** passwords, `Authorization` headers, reset links, private keys absent from logs/traces?
+20. **Monitoring:** alerts on anomalous secret fetches and rotation failures?
+21. **Incident runbooks:** clear owners for revoking, rotating, auditing, and notifying?
+22. **Cleanup:** scrubs retired secrets across caches, backups, history, and test boxes?
+23. **Vendors:** partner APIs support scoped keys, clean revocation, and audit logs?
+24. **Failure drills:** services fail closed cleanly during vault outages or expired credentials?
+
+## 41. Summary: Password and Secret Security Is a Layered System
+
+**User passwords** follow a fundamentally different model from **API keys or private keys**. For login verification, use an **adaptive salted password KDF**, storing full algorithm and parameter metadata to verify and upgrade safely over time. Salts **stay non-secret**; optional peppers act as **external secrets** outside the database. Argon2id and scrypt raise memory cost, PBKDF2 raises HMAC iterations, and legacy bcrypt imposes input quirks—**never equate single-pass SHA-256, reversible encryption, or custom hashes with real password protection**.
+
+**Secure authentication** pairs strong password KDFs with unpredictable passphrases, online throttling, KDF concurrency budgets, anti-enumeration, MFA/passkeys, single-use random reset tokens, and race-safe rehashing. Simply calling a column "hashed" never makes an auth store safe.
+
+**Operational secrets**—API keys, tokens, DB credentials, and crypto keys—demand end-to-end lifecycle discipline: **provision → store → scope → use → audit → rotate → revoke → retire/recover**. Secret managers, KMS, and HSMs serve distinct roles; env vars merely deliver configs rather than securing vaults. Keys committed to Git must be **revoked**, not just deleted in a new commit; encrypted backups demand **key custody and tested recovery**.
+
+In our learning platform, these practices shield different tiers: student accounts from offline cracking, grading workers from over-privileged credentials, email integrations from hijacked sender keys, and private data from lost encryption control. **Scoping privileges, hardening channels, monitoring anomalies, and rehearsing responses** matter every bit as much as algorithm picks.
+
+**Remember:** **password hashes are not encryption; salts are not peppers; slow password KDFs differ from HKDF; key rotation never implies automatic revocation.** Choose vetted algorithms, store full metadata, use CSPRNGs, scrub secrets from code and logs, enforce least privilege, and test failure paths rigorously. Sound security is an **end-to-end operational contract from math down to runtime**, never a single `hash()` call.

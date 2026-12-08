@@ -1,16 +1,16 @@
-# Điều tiết nhu cầu từ bên tiêu thụ về nguồn phát
+# Regulating Demand from Consumer to Source
 
-Trong một pipeline reactive, tốc độ tạo dữ liệu và tốc độ xử lý dữ liệu thường không giống nhau. Một nguồn có thể đọc hàng nghìn bản ghi mỗi giây, trong khi dịch vụ downstream chỉ xử lý được vài trăm bản ghi. Nếu nguồn tiếp tục phát theo tốc độ tối đa, phần tử sẽ tích tụ trong hàng đợi, làm tăng độ trễ và có thể khiến ứng dụng hết bộ nhớ.
+In a reactive pipeline, the rate of data production and the rate of data processing often differ. A source may read thousands of records per second, while a downstream service can only process a few hundred. If the source continues emitting at maximum speed, elements will accumulate in queues, increasing latency and potentially exhausting application memory.
 
-Reactive Streams giải quyết bài toán này bằng **backpressure**: subscriber thông báo số phần tử mà mình sẵn sàng nhận thông qua `Subscription.request(n)`. Publisher phải tôn trọng nhu cầu đã được yêu cầu và không phát vượt quá số lượng đó. Nhu cầu có thể truyền ngược qua các operator để điều tiết nguồn upstream.
+Reactive Streams solves this problem with **backpressure**: the subscriber signals how many elements it is ready to receive via `Subscription.request(n)`. The publisher must honor the requested demand and not emit more than that amount. Demand can propagate backward through operators to regulate the upstream source.
 
-Bài học thuộc module `REACTIVE_PROGRAMMING`, tập trung vào các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Trong hệ sinh thái Java, người học vận dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline. Hiểu cách demand di chuyển từ subscriber về publisher là nền tảng để thiết kế các pipeline này với mức tiêu thụ tài nguyên có thể kiểm soát.
+This lesson belongs to the `REACTIVE_PROGRAMMING` module, focusing on asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. In the Java ecosystem, learners work with `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing. Understanding how demand travels from subscriber to publisher is foundational for designing pipelines with controllable resource consumption.
 
-## 1. Demand là gì?
+## 1. What is demand?
 
-`request(n)` biểu thị subscriber muốn nhận thêm tối đa `n` phần tử. Đây là lượng demand bổ sung, không phải tổng số phần tử kể từ lúc đăng ký.
+`request(n)` indicates that the subscriber wants to receive up to `n` additional elements. This is incremental demand, not the cumulative total since subscription.
 
-Ví dụ, subscriber gọi `request(3)`, sau đó nhận hai phần tử và gọi tiếp `request(2)`. Tổng lượng demand được cấp là năm phần tử; một phần tử đã được tiêu thụ nên tại thời điểm gọi lần hai, publisher có thể phát thêm tối đa ba phần tử nữa.
+For example, a subscriber calls `request(3)`, then receives two elements and calls `request(2)`. The total granted demand is five elements; two elements have been consumed, so at the time of the second call, the publisher may emit up to three more elements.
 
 ```text
 Subscriber                         Publisher
@@ -24,29 +24,29 @@ Subscriber                         Publisher
     |<----- onNext(E) -----------------|  Demand = 0
 ```
 
-Các quy tắc quan trọng:
+Key rules:
 
-- `request(n)` yêu cầu thêm `n` phần tử; `n` phải lớn hơn 0.
-- Publisher không được gửi nhiều `onNext` hơn tổng demand hiện có.
-- Có thể gọi `request` nhiều lần trong một subscription; các lần yêu cầu được cộng dồn, với xử lý tràn số theo quy tắc bão hòa của Reactive Streams.
-- `request(Long.MAX_VALUE)` biểu thị nhu cầu không giới hạn.
-- `cancel()` thông báo subscriber không còn muốn nhận dữ liệu. Publisher cần ngừng phát cho subscription đã hủy và giải phóng tài nguyên liên quan theo khả năng của nguồn.
-- `onComplete` và `onError` là tín hiệu kết thúc, không tiêu thụ demand như `onNext`.
+- `request(n)` requests `n` additional elements; `n` must be greater than 0.
+- The publisher must not send more `onNext` signals than the current total demand.
+- `request` may be called multiple times within a subscription; requests accumulate, with overflow handled according to the Reactive Streams saturation rule.
+- `request(Long.MAX_VALUE)` indicates unbounded demand.
+- `cancel()` notifies the publisher that the subscriber no longer wants to receive data. The publisher must stop emitting for the cancelled subscription and release associated resources as far as the source allows.
+- `onComplete` and `onError` are terminal signals and do not consume demand like `onNext`.
 
-Nếu subscriber gọi `request(0)` hoặc một số âm, publisher phải báo lỗi theo hợp đồng Reactive Streams, thường bằng `onError(IllegalArgumentException)`. Một publisher đã kết thúc hoặc subscription đã hủy không tiếp tục phát dữ liệu chỉ vì có yêu cầu mới.
+If a subscriber calls `request(0)` or a negative number, the publisher must signal an error per the Reactive Streams contract, typically via `onError(IllegalArgumentException)`. A terminated publisher or cancelled subscription does not resume emitting data merely because a new request arrives.
 
-## 2. Demand truyền ngược qua pipeline như thế nào?
+## 2. How does demand propagate backward through a pipeline?
 
-Trong pipeline có nhiều operator, subscriber cuối cùng không cần biết cách nguồn dữ liệu hoạt động. Subscriber chỉ yêu cầu số phần tử mà mình có thể xử lý. Mỗi operator nhận demand downstream, kết hợp với trạng thái nội bộ của nó rồi quyết định cần yêu cầu upstream bao nhiêu phần tử.
+In a pipeline with multiple operators, the final subscriber does not need to know how the data source works. The subscriber simply requests the number of elements it can process. Each operator receives downstream demand, combines it with its internal state, and decides how many elements to request upstream.
 
 ```text
-Nguồn dữ liệu
+Data source
     ^
-    | request được điều chỉnh theo operator
+    | request adjusted by operator
     |
   Operator A
     ^
-    | demand được truyền ngược
+    | demand propagated backward
     |
   Operator B
     ^
@@ -54,24 +54,24 @@ Nguồn dữ liệu
     |
  Subscriber
 
-Tín hiệu dữ liệu onNext đi theo chiều ngược lại: từ nguồn đến subscriber.
+Data signals (onNext) flow in the opposite direction: from source to subscriber.
 ```
 
-Ví dụ với `map`, một phần tử upstream thường tạo ra một phần tử downstream, nên nhu cầu có thể được chuyển tiếp tương ứng. Với `filter`, publisher có thể phải yêu cầu thêm phần tử upstream để bù cho những phần tử bị loại bỏ, vì không phải phần tử nào cũng đến được downstream. Với `flatMap`, một phần tử nguồn có thể mở một publisher con; operator cần phối hợp concurrency, prefetch và demand của các publisher con.
+For example, with `map`, one upstream element normally produces one downstream element, so demand can be forwarded correspondingly. With `filter`, the operator may have to request extra upstream elements to compensate for filtered-out elements, since not every element reaches downstream. With `flatMap`, one source element can open an inner publisher; the operator must coordinate concurrency, prefetch, and the demand of those inner publishers.
 
-Vì vậy, demand không nhất thiết được chuyển tiếp theo tỷ lệ một-một qua mọi operator. Mỗi operator phải giữ hợp đồng ở ranh giới của nó, đồng thời quản lý bộ đệm và công việc đang diễn ra.
+Therefore, demand is not necessarily forwarded at a one-to-one ratio across every operator. Each operator must uphold the contract at its boundaries while managing buffers and in-flight work.
 
-### Demand được cấp theo từng subscription
+### Demand is tracked per subscription
 
-Mỗi subscription có bộ đếm demand riêng. Hai subscriber đăng ký cùng một cold `Flux` có thể yêu cầu số lượng khác nhau và kích hoạt hai lần thực thi nguồn độc lập. Khi nhiều subscriber chia sẻ một nguồn upstream, operator chia sẻ phải phối hợp demand của từng subscriber theo chính sách của nó; subscriber chậm có thể ảnh hưởng đến tốc độ upstream hoặc lượng dữ liệu được đệm.
+Each subscription has its own demand counter. Two subscribers subscribing to the same cold `Flux` can request different quantities and trigger two independent executions of the source. When multiple subscribers share an upstream source, the sharing operator must coordinate each subscriber's demand according to its policy; a slow subscriber can affect upstream pace or the amount of buffered data.
 
-`Mono` tối đa phát một phần tử, nên demand dương đầu tiên đã đủ để cho phép phát phần tử đó nếu nguồn có dữ liệu. Với `Flux`, demand có thể được cấp thành nhiều đợt trong suốt vòng đời subscription.
+`Mono` emits at most one element, so the first positive demand is enough to allow emitting that element if the source has data. With `Flux`, demand can be granted in multiple batches throughout the lifetime of the subscription.
 
-## 3. Điều khiển demand trực tiếp với `BaseSubscriber`
+## 3. Controlling demand directly with `BaseSubscriber`
 
-Các overload `subscribe` đơn giản của Reactor thường yêu cầu dữ liệu không giới hạn. Khi cần kiểm soát thời điểm yêu cầu phần tử tiếp theo, có thể dùng `BaseSubscriber`.
+Simple `subscribe` overloads in Reactor typically request unbounded data. When you need to control when the next element is requested, you can use `BaseSubscriber`.
 
-Ví dụ sau yêu cầu từng phần tử một và chỉ yêu cầu phần tử tiếp theo sau khi xử lý xong phần tử hiện tại:
+The following example requests one element at a time and only requests the next element after finishing the current one:
 
 ```java
 class OneByOneSubscriber extends BaseSubscriber<Integer> {
@@ -97,15 +97,15 @@ Flux.range(1, 5)
     .subscribeWith(new OneByOneSubscriber());
 ```
 
-`hookOnSubscribe` gửi yêu cầu đầu tiên. Sau mỗi lần `hookOnNext`, subscriber xử lý phần tử rồi mới yêu cầu thêm một phần tử. Cách này tạo nhịp xử lý tuần tự và giúp nguồn chỉ cần cung cấp dữ liệu theo nhu cầu.
+`hookOnSubscribe` sends the initial request. After each `hookOnNext`, the subscriber processes the element before requesting one more. This establishes a sequential processing cadence and lets the source supply data strictly on demand.
 
-Nếu xử lý là bất đồng bộ, không nên gọi `request(1)` ngay sau khi chỉ khởi chạy tác vụ nền. Hãy yêu cầu phần tử tiếp theo khi tác vụ xử lý hiện tại hoàn tất; nếu không, nhiều tác vụ có thể cùng chạy và lượng công việc đang chờ sẽ tăng lên. Khi triển khai thực tế, cũng cần định nghĩa cách xử lý lỗi, timeout và cancel cho tác vụ đang chạy.
+If processing is asynchronous, do not call `request(1)` immediately after merely launching a background task. Request the next element when the current processing task actually completes; otherwise, many tasks may run concurrently and pending work will accumulate. In real implementations, you also need to define error handling, timeouts, and cancellation for running tasks.
 
-`BaseSubscriber` phù hợp khi cần một chính sách demand tùy chỉnh. Với pipeline thông thường, nên ưu tiên các operator declarative để Reactor điều phối demand và vòng đời subscription.
+`BaseSubscriber` fits when a custom demand policy is needed. For ordinary pipelines, prefer declarative operators so Reactor coordinates demand and subscription lifecycle.
 
-## 4. Giới hạn lượng request upstream bằng `limitRate`
+## 4. Limiting upstream request size with `limitRate`
 
-Một subscriber có thể yêu cầu nhiều phần tử cùng lúc, nhưng nguồn upstream không nhất thiết phải nhận một yêu cầu rất lớn trong một lần. `limitRate` chia demand thành các đợt nhỏ hơn trước khi chuyển lên upstream.
+A subscriber may request many elements at once, yet the upstream source does not have to receive a huge single request. `limitRate` splits demand into smaller batches before forwarding them upstream.
 
 ```java
 Flux<Integer> numbers = Flux.range(1, 1_000)
@@ -115,21 +115,21 @@ Flux<Integer> numbers = Flux.range(1, 1_000)
 numbers.subscribe(value -> consume(value));
 ```
 
-Ở ví dụ này, `limitRate(64)` điều tiết cách operator yêu cầu dữ liệu từ nguồn theo các đợt có kích thước giới hạn. Nó giúp kiểm soát lượng dữ liệu được lấy trước và giảm khả năng một yêu cầu upstream duy nhất kéo về một lượng phần tử quá lớn.
+In this example, `limitRate(64)` regulates how the operator requests data from the source in bounded batches. It helps control the amount of prefetched data and reduces the chance of a single upstream request pulling too many elements at once.
 
-Các tham số của `limitRate` điều khiển kích thước đợt yêu cầu và ngưỡng bổ sung demand. Khi cần tinh chỉnh thời điểm yêu cầu thêm dữ liệu, có thể dùng overload `limitRate(highTide, lowTide)`. Hãy chọn các giá trị dựa trên kích thước phần tử, khả năng xử lý downstream và độ trễ chấp nhận được.
+The parameters of `limitRate` control the request batch size and the replenishment threshold. When you need to fine-tune when more data is requested, use the `limitRate(highTide, lowTide)` overload. Choose values based on element size, downstream processing capacity, and acceptable latency.
 
-`limitRate` không thay thế backpressure ở subscriber. Nó điều chỉnh cách demand được chuyển qua một ranh giới operator. Nếu subscriber không yêu cầu dữ liệu, pipeline vẫn không có demand downstream để phát `onNext`.
+`limitRate` does not replace backpressure at the subscriber. It adjusts how demand is forwarded across an operator boundary. If the subscriber requests no data, the pipeline still has no downstream demand to emit `onNext`.
 
-## 5. Backpressure với các nguồn phát dữ liệu
+## 5. Backpressure with data sources
 
-Không phải nguồn nào cũng có thể giảm tốc độ phát theo yêu cầu. Một `Flux.range` có thể dừng phát cho đến khi có demand. Một callback từ thư viện bên ngoài hoặc bộ cảm biến có thể tiếp tục gọi callback bất kể subscriber đã sẵn sàng hay chưa.
+Not every source can slow down emission on demand. A `Flux.range` can pause emission until demand arrives. A callback from an external library or a sensor may continue invoking callbacks regardless of whether the subscriber is ready.
 
-Với nguồn tuân thủ Reactive Streams, demand có thể truyền đến tận nguồn để điều tiết việc tạo dữ liệu. Với nguồn push bên ngoài không hỗ trợ demand, adapter phải quyết định cách tiếp nhận khi downstream chậm: lưu đệm, loại bỏ, giữ giá trị mới nhất hoặc báo lỗi.
+For sources compliant with Reactive Streams, demand can propagate all the way to the source to throttle data generation. For external push sources that do not support demand, the adapter must decide how to handle elements when downstream is slow: buffer, drop, retain the latest value, or signal an error.
 
-### `Flux.generate`: tạo dữ liệu theo yêu cầu
+### `Flux.generate`: generating data on demand
 
-`Flux.generate` phù hợp với nguồn đồng bộ tạo từng phần tử theo yêu cầu. Mỗi lần gọi generator chỉ phát tối đa một phần tử:
+`Flux.generate` fits synchronous sources that produce one element per request. Each generator invocation emits at most one element:
 
 ```java
 Flux<Long> sequence = Flux.generate(
@@ -141,11 +141,11 @@ Flux<Long> sequence = Flux.generate(
 );
 ```
 
-Nguồn này tạo phần tử khi có demand và giữ trạng thái giữa các lần gọi generator. Nó phù hợp với quá trình sinh dữ liệu tuần tự, nơi việc tạo phần tử tiếp theo có thể chờ cho đến khi downstream yêu cầu.
+This source generates elements only when demand exists and maintains state across generator calls. It is suitable for sequential generation where creating the next element can wait until downstream requests it.
 
-### `Flux.create`: chọn chính sách khi nguồn push nhanh hơn
+### `Flux.create`: choosing a policy when a push source is faster
 
-`Flux.create` dùng để tích hợp API callback hoặc nguồn bất đồng bộ. Vì callback bên ngoài có thể phát nhanh hơn downstream xử lý, cần chọn `FluxSink.OverflowStrategy` phù hợp:
+`Flux.create` integrates callback APIs or asynchronous sources. Because external callbacks may emit faster than downstream can process, you must choose an appropriate `FluxSink.OverflowStrategy`:
 
 ```java
 Flux<Event> events = Flux.create(sink -> {
@@ -154,33 +154,33 @@ Flux<Event> events = Flux.create(sink -> {
 }, FluxSink.OverflowStrategy.ERROR);
 ```
 
-Các chiến lược thường gặp:
+Common strategies:
 
-| Chiến lược | Hành vi khi downstream không theo kịp | Khi cân nhắc |
+| Strategy | Behavior when downstream cannot keep up | When to consider |
 |---|---|---|
-| `BUFFER` | Giữ các phần tử chờ demand. | Có thể chấp nhận độ trễ và có giới hạn bộ nhớ phù hợp. |
-| `DROP` | Bỏ phần tử mới khi không thể chuyển xuống. | Sự kiện mới không bắt buộc phải được xử lý đầy đủ. |
-| `LATEST` | Giữ giá trị mới nhất, thay thế các giá trị cũ đang chờ. | Dữ liệu trạng thái có thể thay thế như nhiệt độ hoặc vị trí. |
-| `ERROR` | Báo lỗi khi không thể tiếp nhận phần tử vì thiếu demand. | Muốn biểu diễn tình trạng quá tải rõ ràng. |
-| `IGNORE` | Bỏ qua demand của downstream. | Chỉ dùng khi hệ thống tự kiểm soát tải ở nơi khác và chấp nhận rủi ro quá tải. |
+| `BUFFER` | Buffers elements while waiting for demand. | Latency is acceptable and appropriate memory bounds exist. |
+| `DROP` | Discards new elements when they cannot be forwarded. | New events do not strictly need full processing. |
+| `LATEST` | Keeps the newest value, replacing older pending values. | Replaceable state data such as temperature or position. |
+| `ERROR` | Signals an error when an element cannot be accepted due to lack of demand. | You want overload to be represented explicitly. |
+| `IGNORE` | Ignores downstream demand. | Only when load is controlled elsewhere and overload risk is accepted. |
 
-`BUFFER` mặc định có thể tích lũy dữ liệu rất lớn nếu nguồn liên tục nhanh hơn subscriber. Với nguồn push, buffer hữu hạn hoặc chính sách drop/latest/error giúp giới hạn hậu quả khi quá tải. Tuy nhiên, drop và latest làm mất dữ liệu theo chủ đích; chỉ sử dụng khi ngữ nghĩa nghiệp vụ cho phép.
+The default `BUFFER` strategy can accumulate a very large amount of data if the source is consistently faster than the subscriber. For push sources, a bounded buffer or a drop/latest/error policy helps contain the impact of overload. However, drop and latest intentionally discard data; use them only when business semantics permit.
 
-## 6. Phân biệt truyền backpressure với xử lý overflow
+## 6. Distinguishing backpressure propagation from overflow handling
 
-Hai nhóm operator thường được dùng để kiểm soát tốc độ nhưng có mục đích khác nhau.
+Two groups of operators are commonly used to control pace, serving different purposes.
 
-| Operator | Vai trò | Tác động chính |
+| Operator | Role | Primary effect |
 |---|---|---|
-| `limitRate(n)` | Điều tiết demand truyền lên upstream theo các đợt. | Giữ cơ chế backpressure và giới hạn lượng request upstream. |
-| `onBackpressureBuffer()` | Đệm phần tử khi downstream thiếu demand. | Yêu cầu upstream không giới hạn rồi giữ phần tử chờ ở ranh giới operator; cần giới hạn bộ đệm nếu tải có thể tăng. |
-| `onBackpressureDrop()` | Bỏ phần tử khi downstream chưa có demand. | Nguồn upstream có thể tiếp tục phát; phần tử không chuyển được sẽ bị loại bỏ. |
-| `onBackpressureLatest()` | Giữ phần tử mới nhất trong lúc downstream chậm. | Các giá trị cũ đang chờ bị thay thế bởi giá trị mới. |
-| `onBackpressureError()` | Báo lỗi khi phần tử đến lúc downstream chưa có demand. | Biến tình trạng thiếu khả năng tiếp nhận thành lỗi. |
+| `limitRate(n)` | Throttles demand propagated upstream in batches. | Preserves backpressure and limits upstream request sizes. |
+| `onBackpressureBuffer()` | Buffers elements when downstream lacks demand. | Requests unboundedly from upstream and holds pending elements at the operator boundary; requires a size bound if load can grow. |
+| `onBackpressureDrop()` | Discards elements when downstream has no demand. | Upstream source can keep emitting; undeliverable elements are dropped. |
+| `onBackpressureLatest()` | Keeps the newest element while downstream is slow. | Older pending values are replaced by the newest value. |
+| `onBackpressureError()` | Signals an error when an element arrives without downstream demand. | Turns inability to accept data into an error. |
 
-Các operator `onBackpressure...` này áp dụng chính sách tại ranh giới downstream và thường yêu cầu upstream không giới hạn để tự xử lý phần tử đến nhanh. Vì vậy, chúng không truyền ngược tín hiệu giảm tốc độ đến nguồn theo cách `limitRate` thực hiện. Chúng là chính sách overflow, không phải bằng chứng rằng toàn bộ pipeline đã được điều tiết end-to-end.
+These `onBackpressure...` operators apply a policy at the downstream boundary and typically request unboundedly from upstream to handle fast incoming elements themselves. Therefore, they do not propagate a slowdown signal to the source the way `limitRate` does. They are overflow policies, not proof that the entire pipeline is regulated end-to-end.
 
-Ví dụ dùng buffer có giới hạn:
+Example using a bounded buffer:
 
 ```java
 Flux<Event> bounded = eventSource
@@ -190,9 +190,9 @@ Flux<Event> bounded = eventSource
     );
 ```
 
-Khi bộ đệm đạt giới hạn, pipeline xử lý tình trạng tràn theo overload được chọn và có thể phát lỗi. Ứng dụng cần bắt lỗi ở tầng phù hợp, ghi nhận số lần tràn và quyết định có retry, lưu bền vững hay từ chối tải mới.
+When the buffer reaches its limit, the pipeline handles the overflow condition according to the chosen overload and may emit an error. The application must catch the error at the appropriate layer, record overflow counts, and decide whether to retry, persist, or reject new load.
 
-Ví dụ bỏ phần tử có quan sát:
+Example of observable dropping:
 
 ```java
 Flux<Position> positions = positionSource
@@ -201,11 +201,11 @@ Flux<Position> positions = positionSource
     );
 ```
 
-Đối với vị trí hiện tại, bỏ một số mẫu cũ có thể chấp nhận được. Đối với giao dịch tài chính hoặc cập nhật trạng thái đơn hàng, bỏ sự kiện có thể phá vỡ tính đúng đắn nghiệp vụ.
+For current position updates, dropping some old samples may be acceptable. For financial transactions or order status updates, dropping events can break business correctness.
 
-## 7. Scheduler và prefetch cũng ảnh hưởng đến lượng dữ liệu chờ
+## 7. Schedulers and prefetch also affect pending data volume
 
-`publishOn` chuyển xử lý downstream sang scheduler khác và dùng hàng đợi nội bộ để chuyển phần tử giữa các luồng thực thi. Operator này có tham số `prefetch` để kiểm soát số phần tử được yêu cầu trước và giữ trong hàng đợi.
+`publishOn` switches downstream processing to another scheduler and uses an internal queue to transfer elements between execution threads. This operator has a `prefetch` parameter controlling how many elements are requested in advance and held in the queue.
 
 ```java
 Flux<Event> pipeline = eventSource
@@ -215,41 +215,41 @@ Flux<Event> pipeline = eventSource
     .map(this::persist);
 ```
 
-Hai ranh giới `publishOn` có hàng đợi và mức prefetch riêng. Khi chọn prefetch quá lớn, pipeline có thể giữ nhiều phần tử trong bộ nhớ và tăng độ trễ. Khi chọn quá nhỏ, scheduler có thể phải điều phối nhiều lượt request hơn và giảm thông lượng trong một số tình huống.
+The two `publishOn` boundaries maintain separate queues and prefetch levels. If prefetch is set too high, the pipeline can retain many elements in memory and increase latency. If set too low, the scheduler may have to coordinate more request cycles and reduce throughput in some scenarios.
 
-Với `flatMap`, có thể giới hạn số publisher con chạy đồng thời và số phần tử được prefetch từ mỗi publisher con:
+With `flatMap`, you can limit both the number of concurrent inner publishers and the number of elements prefetched from each inner publisher:
 
 ```java
 Flux<Result> results = requests.flatMap(
     request -> callRemoteService(request),
-    8,  // concurrency: tối đa số publisher con đang hoạt động
-    4   // prefetch: lượng phần tử lấy trước từ mỗi publisher con
+    8,  // concurrency: maximum active inner publishers
+    4   // prefetch: elements prefetched from each inner publisher
 );
 ```
 
-`concurrency` giới hạn số tác vụ con đang hoạt động; `prefetch` điều khiển lượng phần tử được lấy trước từ mỗi publisher con. Cả hai tham số ảnh hưởng đến lượng công việc và dữ liệu đang chờ trong pipeline. Nếu cần giữ thứ tự đầu ra, cân nhắc `flatMapSequential`; nếu cần xử lý publisher con lần lượt, dùng `concatMap`.
+`concurrency` limits the number of active inner tasks; `prefetch` controls how many elements are prefetched from each inner publisher. Both parameters affect the amount of in-flight work and pending data in the pipeline. If output order must be preserved, consider `flatMapSequential`; if inner publishers must run one after another, use `concatMap`.
 
-Chọn scheduler không tự tạo ra backpressure. Một executor có hàng đợi không giới hạn vẫn có thể tích lũy tác vụ khi tốc độ gửi lớn hơn tốc độ xử lý. Cần kết hợp scheduler với demand, giới hạn concurrency và chính sách hàng đợi phù hợp.
+Choosing a scheduler does not by itself create backpressure. An executor with an unbounded queue can still accumulate tasks when submission rate exceeds processing rate. Combine schedulers with demand, concurrency limits, and appropriate queue policies.
 
-## 8. Thiết kế chính sách backpressure theo ý nghĩa dữ liệu
+## 8. Designing backpressure policies around data semantics
 
-Không có một chính sách overflow đúng cho mọi nguồn. Hãy phân loại dữ liệu trước khi chọn operator:
+No single overflow policy fits every source. Classify the data before selecting an operator:
 
-| Loại dữ liệu | Yêu cầu thường gặp | Hướng thiết kế |
+| Data type | Common requirement | Design direction |
 |---|---|---|
-| Giao dịch, thanh toán, kiểm toán | Không được âm thầm mất sự kiện. | Backpressure end-to-end, buffer hữu hạn có giám sát, lưu bền vững hoặc từ chối tải rõ ràng. |
-| Cập nhật trạng thái mới nhất | Giá trị mới có thể thay thế giá trị cũ. | `LATEST` hoặc cơ chế gộp trạng thái. |
-| Telemetry tần suất cao | Có thể chấp nhận mất mẫu trong điều kiện tải cao. | Drop có đo lường, sampling hoặc batch. |
-| Gọi dịch vụ bên ngoài | Cần giới hạn số yêu cầu đang chạy. | Giới hạn concurrency, timeout, retry có giới hạn và demand phù hợp. |
-| Xử lý tệp lớn | Không muốn nạp toàn bộ tệp vào bộ nhớ. | Đọc theo chunk, yêu cầu theo nhu cầu và xử lý từng phần. |
+| Transactions, payments, audits | Must never silently lose events. | End-to-end backpressure, monitored bounded buffers, durable persistence, or explicit load rejection. |
+| Latest state updates | New values can supersede old values. | `LATEST` or state conflation mechanisms. |
+| High-frequency telemetry | Sample loss under high load is acceptable. | Metered drops, sampling, or batching. |
+| External service calls | Need to bound in-flight requests. | Concurrency limits, timeouts, bounded retries, and appropriate demand. |
+| Large file processing | Avoid loading the entire file into memory. | Read in chunks, request on demand, and process incrementally. |
 
-Khi chọn buffer, hãy ước lượng kích thước phần tử và tốc độ chênh lệch giữa producer với consumer. Ví dụ, nếu trung bình có 500 phần tử mỗi giây đến nhanh hơn khả năng xử lý trong 10 giây, hàng đợi có thể tích lũy khoảng 5.000 phần tử. Đây mới là ước lượng số lượng; dung lượng bộ nhớ thực tế còn phụ thuộc kích thước object, tham chiếu và overhead của hàng đợi.
+When sizing a buffer, estimate element size and the rate mismatch between producer and consumer. For example, if an average of 500 elements per second arrive faster than processing capacity for 10 seconds, the queue may accumulate roughly 5,000 elements. This is only an element-count estimate; actual memory usage also depends on object size, references, and queue overhead.
 
-Một pipeline an toàn nên có giới hạn ở nhiều lớp: giới hạn request upstream, giới hạn concurrency, prefetch hữu hạn, buffer có giới hạn và chính sách khi quá tải. Chỉ giới hạn ở một điểm có thể để dữ liệu tích tụ tại một hàng đợi khác.
+A safe pipeline should enforce limits at multiple layers: upstream request limits, concurrency limits, bounded prefetch, bounded buffers, and an overload policy. Limiting at only one point can allow data to accumulate in another queue.
 
-## 9. Kiểm thử demand với `StepVerifier`
+## 9. Testing demand with `StepVerifier`
 
-`StepVerifier` cho phép bắt đầu subscription với demand bằng 0, sau đó cấp thêm demand theo từng bước. Điều này giúp xác minh publisher chỉ phát phần tử khi có yêu cầu.
+`StepVerifier` allows starting a subscription with zero demand, then granting demand step by step. This verifies that the publisher emits elements only when requested.
 
 ```java
 Flux<Integer> source = Flux.range(1, 3);
@@ -262,9 +262,9 @@ StepVerifier.create(source, 0)
     .verifyComplete();
 ```
 
-Ở đây subscriber ban đầu chưa yêu cầu phần tử nào. Sau `thenRequest(1)`, verifier nhận một phần tử. Sau đó, `thenRequest(2)` cấp thêm demand cho hai phần tử còn lại.
+Here, the subscriber initially requests zero elements. After `thenRequest(1)`, the verifier receives one element. Then `thenRequest(2)` grants demand for the remaining two elements.
 
-Có thể quan sát lượng request upstream bằng `doOnRequest`:
+You can observe upstream request quantities with `doOnRequest`:
 
 ```java
 Flux<Integer> observed = Flux.range(1, 10)
@@ -280,15 +280,15 @@ StepVerifier.create(observed, 0)
     .verify();
 ```
 
-Bài kiểm thử này xác minh hành vi phía subscriber và cho phép quan sát các đợt request do `limitRate` chuyển đến nguồn. Không nên khẳng định chính xác một lịch request nội bộ nếu bài kiểm thử không kiểm tra trực tiếp các giá trị đó; mục tiêu là xác minh giới hạn và hành vi demand mà ứng dụng phụ thuộc vào.
+This test verifies subscriber-side behavior and allows observing the request batches `limitRate` forwards to the source. Do not assert exact internal request schedules if the test does not directly test those values; the goal is to verify the limits and demand behavior the application relies on.
 
-Với adapter callback tự viết, nên bổ sung kiểm thử cho các trường hợp: downstream không request, request từng phần, cancel khi đang có phần tử chờ, buffer đầy, nguồn phát lỗi và nguồn kết thúc. Cần xác minh số phần tử được phát, số phần tử bị bỏ hoặc bị từ chối và tài nguyên đã được giải phóng.
+For custom callback adapters, add tests for: downstream not requesting, partial requests, cancellation while elements are pending, full buffer, source errors, and source completion. Verify emitted element counts, dropped or rejected counts, and that resources are released.
 
-## 10. Tình huống thực tế: xử lý luồng đơn hàng có tải biến động
+## 10. Real-world scenario: processing an order stream with fluctuating load
 
-Một dịch vụ nhận sự kiện đơn hàng từ broker. Mỗi sự kiện cần được xác thực, gọi dịch vụ tồn kho và ghi kết quả vào cơ sở dữ liệu. Tải có thể tăng đột biến vào giờ cao điểm, trong khi dịch vụ tồn kho chỉ chịu được một số lượng yêu cầu đồng thời nhất định.
+A service receives order events from a broker. Each event must be validated, call an inventory service, and write the result to a database. Load can spike during peak hours, while the inventory service can tolerate only a certain number of concurrent requests.
 
-Một pipeline có thể giới hạn số lời gọi dịch vụ con:
+A pipeline can limit the number of downstream service calls:
 
 ```java
 Flux<InventoryResult> results = orderEvents
@@ -302,28 +302,28 @@ Flux<InventoryResult> results = orderEvents
     .flatMap(result -> orderRepository.save(result), 8, 2);
 ```
 
-Trong thiết kế này:
+In this design:
 
-1. `limitRate(100)` điều tiết lượng request chuyển đến nguồn sự kiện theo từng đợt.
-2. `flatMap(..., 12, 4)` giới hạn số lời gọi kiểm tra tồn kho đồng thời và lượng prefetch từ các publisher con.
-3. `publishOn(..., 32)` tạo ranh giới scheduler với prefetch được chỉ định.
-4. `flatMap(..., 8, 2)` giới hạn số thao tác lưu đồng thời và lượng prefetch tương ứng.
+1. `limitRate(100)` regulates the request batches sent to the event source.
+2. `flatMap(..., 12, 4)` limits concurrent inventory checks and prefetch from each inner publisher.
+3. `publishOn(..., 32)` introduces a scheduler boundary with the specified prefetch.
+4. `flatMap(..., 8, 2)` limits concurrent save operations and their corresponding prefetch.
 
-Các con số chỉ là ví dụ khởi đầu. Cần đo độ trễ, thông lượng, kích thước phần tử, số kết nối cơ sở dữ liệu và khả năng của dịch vụ tồn kho để chọn giá trị thực tế. Nếu broker adapter không hỗ trợ demand, `limitRate` chỉ kiểm soát request tại ranh giới Reactive Streams; adapter vẫn cần buffer hữu hạn hoặc cơ chế pause/resume broker để tránh tích lũy dữ liệu bên ngoài pipeline.
+These numbers are only starting examples. Measure latency, throughput, element size, database connection counts, and inventory service capacity to choose real values. If the broker adapter does not support demand, `limitRate` only controls requests at the Reactive Streams boundary; the adapter still needs a bounded buffer or broker pause/resume to prevent data from accumulating outside the pipeline.
 
-Khi dịch vụ tồn kho quá tải, hệ thống nên có timeout và xử lý lỗi rõ ràng. Retry cần giới hạn số lần, có backoff và tránh tạo thêm tải lớn hơn khi dịch vụ đang suy giảm. Backpressure điều tiết lượng công việc được tiếp nhận; nó không thay thế circuit breaker, timeout hay chính sách phục hồi lỗi.
+When the inventory service is overloaded, the system should have timeouts and clear error handling. Retries must be bounded, use backoff, and avoid creating even higher load while the service is degraded. Backpressure regulates accepted work; it does not replace circuit breakers, timeouts, or error-recovery policies.
 
-## 11. Checklist khi thiết kế demand
+## 11. Checklist when designing demand
 
-- Xác định subscriber có thể xử lý bao nhiêu phần tử trong một khoảng thời gian.
-- Không dùng `request(Long.MAX_VALUE)` nếu cần giới hạn tải và chưa đánh giá tác động.
-- Để demand truyền ngược qua pipeline khi nguồn có khả năng tuân thủ Reactive Streams.
-- Dùng `limitRate` khi cần chia request upstream thành các đợt nhỏ.
-- Giới hạn concurrency và prefetch ở các operator tạo nhiều công việc con.
-- Chọn buffer có giới hạn hoặc chính sách drop/latest/error cho nguồn push không thể giảm tốc độ.
-- Không nhầm `onBackpressure...` với cơ chế điều tiết end-to-end; các operator này xử lý overflow tại ranh giới của chúng.
-- Tính đến hàng đợi của scheduler và operator, không chỉ hàng đợi ở nguồn.
-- Xác định hành vi khi cancel, timeout, lỗi và buffer đầy.
-- Dùng `StepVerifier` để kiểm tra publisher không phát vượt demand và phản ứng đúng với cancel.
+- Determine how many elements the subscriber can process within a given period.
+- Avoid `request(Long.MAX_VALUE)` if load must be bounded and the impact has not been evaluated.
+- Let demand propagate backward through the pipeline when the source can comply with Reactive Streams.
+- Use `limitRate` when upstream requests need to be split into smaller batches.
+- Limit concurrency and prefetch on operators that spawn multiple inner tasks.
+- Choose a bounded buffer or drop/latest/error policy for push sources that cannot slow down.
+- Do not confuse `onBackpressure...` with end-to-end throttling; these operators handle overflow at their own boundary.
+- Account for scheduler and operator queues, not just queues at the source.
+- Define behavior on cancellation, timeouts, errors, and full buffers.
+- Use `StepVerifier` to verify that publishers do not emit beyond demand and respond properly to cancellation.
 
-Khi demand được thiết kế xuyên suốt từ subscriber về nguồn, pipeline có thể điều tiết tốc độ theo khả năng tiêu thụ và giữ lượng công việc đang chờ trong giới hạn. Với nguồn không thể giảm tốc độ, một chính sách overflow rõ ràng giúp ứng dụng xử lý quá tải có chủ đích thay vì để bộ nhớ và độ trễ tăng không kiểm soát.
+When demand is designed end-to-end from subscriber back to source, the pipeline can pace itself according to consumption capacity and keep pending work within bounds. For sources that cannot slow down, an explicit overflow policy allows the application to handle overload intentionally instead of letting memory and latency grow unchecked.

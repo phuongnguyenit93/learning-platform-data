@@ -1,33 +1,33 @@
-# Song song mức lệnh, SIMD, đa lõi và tính toán trên GPU
+# Instruction-Level Parallelism, SIMD, Multicore, and GPU Computing
 
-Một chương trình xử lý một triệu phần tử có thể chạy theo nhiều cách. CPU có thể tìm các lệnh độc lập để thực thi chồng lấp; một lệnh vector có thể cộng nhiều phần tử cùng lúc; nhiều lõi CPU có thể chia nhau các phần dữ liệu; GPU có thể chạy hàng nghìn luồng nhẹ trên một tập phép toán lớn. Các cách này đều khai thác tính song song, nhưng hoạt động ở những cấp khác nhau và có chi phí riêng.
+A program processing one million elements can run in several ways. A CPU can find independent instructions to overlap execution; a vector instruction can add multiple elements simultaneously; multiple CPU cores can divide data segments among themselves; a GPU can run thousands of lightweight threads over a large set of operations. Each approach exploits parallelism, operating at different levels and carrying its own costs.
 
-**Song song mức lệnh (Instruction-Level Parallelism – ILP)** khai thác các lệnh độc lập bên trong một luồng. **SIMD (Single Instruction, Multiple Data)** áp dụng cùng một lệnh lên nhiều phần tử dữ liệu. **Đa lõi (multicore)** cho phép nhiều luồng phần mềm thực thi đồng thời trên các lõi CPU. **GPU computing** tận dụng số lượng lớn đơn vị thực thi và mô hình SIMT (Single Instruction, Multiple Threads) để xử lý nhiều phần tử theo nhóm.
+**Instruction-Level Parallelism (ILP)** exploits independent instructions within a single thread. **SIMD (Single Instruction, Multiple Data)** applies a single instruction to multiple data elements. **Multicore** allows multiple software threads to execute concurrently across CPU cores. **GPU computing** leverages large numbers of execution units and the SIMT (Single Instruction, Multiple Threads) model to process many elements in groups.
 
-Một ứng dụng hiện đại có thể dùng cả bốn cấp: CPU thực hiện ILP trong mỗi lõi, SIMD trong từng lõi, nhiều lõi chạy các luồng song song, rồi GPU xử lý một kernel dữ liệu lớn. Muốn tăng tốc hiệu quả, lập trình viên cần nhận diện phần việc có thể song song, tổ chức dữ liệu phù hợp, giảm đồng bộ và đo cả chi phí truyền dữ liệu. Bài học này kết nối các cơ chế đó với hiệu năng, khả năng mở rộng và những giới hạn thực tế của hệ thống máy tính.
+A modern application may use all four levels: the CPU performs ILP within each core, SIMD within each core, multiple cores run parallel threads, and the GPU executes a large data-parallel kernel. To accelerate effectively, developers must identify parallelizable work, organize data appropriately, reduce synchronization, and measure data-transfer costs as well. This lesson connects those mechanisms to performance, scalability, and practical computer system limits.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ILP, SIMD, thread-level parallelism và SIMT/GPU computing.
-2. Giải thích pipeline, superscalar, out-of-order execution, dependency và branch prediction.
-3. Mô tả SIMD lanes, vector width và quá trình tự vector hóa của compiler.
-4. Giải thích cách đa lõi thực thi nhiều luồng và vì sao cần đồng bộ dữ liệu dùng chung.
-5. Nhận diện race condition, false sharing, chi phí cache coherence và NUMA.
-6. Mô tả mô hình SIMT, warp/wavefront, divergence, occupancy và memory coalescing trên GPU.
-7. Phân tích chi phí truyền dữ liệu giữa CPU và GPU cùng overhead khởi chạy kernel.
-8. Tính speedup, efficiency và giới hạn theo Amdahl hoặc Gustafson.
-9. Dùng mô hình Roofline ở mức khái niệm để phân biệt workload bị giới hạn bởi tính toán hay băng thông bộ nhớ.
-10. Chọn cấp song song phù hợp và đề xuất cách đo hiệu năng.
+1. Distinguish ILP, SIMD, thread-level parallelism, and SIMT/GPU computing.
+2. Explain pipelining, superscalar, out-of-order execution, dependencies, and branch prediction.
+3. Describe SIMD lanes, vector width, and compiler auto-vectorization.
+4. Explain how multicores execute multiple threads and why shared data requires synchronization.
+5. Identify race conditions, false sharing, cache coherence overhead, and NUMA effects.
+6. Describe the SIMT model, warp/wavefront, divergence, occupancy, and memory coalescing on GPUs.
+7. Analyze CPU–GPU data transfer costs and kernel launch overhead.
+8. Compute speedup, efficiency, and limits under Amdahl's or Gustafson's laws.
+9. Use the Roofline model conceptually to distinguish compute-bound from memory-bandwidth-bound workloads.
+10. Choose the appropriate level of parallelism and propose a performance measurement approach.
 
-## 1. Bốn cấp độ song song
+## 1. Four Levels of Parallelism
 
-### 1.1. Song song mức lệnh (ILP)
+### 1.1. Instruction-Level Parallelism (ILP)
 
-ILP tồn tại bên trong một luồng lệnh. Nếu hai lệnh không phụ thuộc dữ liệu và không xung đột tài nguyên, CPU có thể thực hiện chúng chồng lấp hoặc đồng thời trên các đơn vị thực thi khác nhau.
+ILP exists inside a single instruction stream. If two instructions have no data dependency and do not conflict on resources, the CPU can execute them overlapped or simultaneously on different execution units.
 
-Ví dụ:
+Example:
 
 ~~~c
 a = x + y;
@@ -35,129 +35,129 @@ b = p * q;
 c = a - 1;
 ~~~
 
-Phép tính tạo a và phép tính tạo b độc lập; CPU có thể bắt đầu cả hai trước khi phép tính c sử dụng a hoàn tất. ILP được khai thác chủ yếu nhờ thiết kế vi kiến trúc CPU và khả năng compiler sắp xếp lệnh.
+The computation producing a and the one producing b are independent; the CPU can start both before the computation c using a finishes. ILP is primarily exploited by CPU microarchitecture design and compiler instruction scheduling.
 
-### 1.2. Song song dữ liệu (SIMD)
+### 1.2. Data Parallelism (SIMD)
 
-SIMD áp dụng một thao tác lên nhiều phần tử cùng lúc. Thay vì cộng từng cặp số theo từng lệnh scalar, CPU dùng một lệnh vector để cộng nhiều lane.
+SIMD applies one operation to multiple elements simultaneously. Instead of adding pairs of numbers one scalar instruction at a time, the CPU uses a vector instruction to add multiple lanes.
 
-Ví dụ một vector 256 bit có thể chứa tám số nguyên 32 bit. Một lệnh cộng vector có thể cộng tám cặp số nguyên trong cùng thao tác kiến trúc.
+For example, a 256-bit vector can hold eight 32-bit integers. One vector add instruction can add eight integer pairs in a single architectural operation.
 
-### 1.3. Song song mức luồng (TLP) trên đa lõi
+### 1.3. Thread-Level Parallelism (TLP) on Multicore
 
-Thread-Level Parallelism (TLP) chia công việc thành nhiều luồng. Mỗi luồng có thể chạy trên một lõi CPU khác nhau. Ví dụ, một luồng xử lý các phần tử 0–999, một luồng xử lý 1000–1999.
+Thread-Level Parallelism (TLP) divides work across multiple threads. Each thread can run on a different CPU core. For example, one thread processes elements 0–999 and another processes 1000–1999.
 
-TLP phù hợp khi công việc có thể chia thành các phần tương đối độc lập hoặc có thể phối hợp bằng cơ chế đồng bộ. Nếu các luồng thường xuyên chờ khóa hoặc tranh chấp cùng dữ liệu, lợi ích song song sẽ giảm.
+TLP fits when work can be split into relatively independent parts or coordinated via synchronization mechanisms. If threads frequently wait on locks or contend for the same data, parallel gains diminish.
 
-### 1.4. GPU và SIMT
+### 1.4. GPU and SIMT
 
-GPU thường tổ chức nhiều luồng phần mềm thành nhóm để thực thi trên các đơn vị xử lý song song. Trong mô hình SIMT, các luồng trong một nhóm thường thực hiện cùng một lệnh tại một thời điểm, nhưng có thể dùng dữ liệu và chỉ số khác nhau.
+GPUs typically organize many software threads into groups for execution across parallel processing units. In the SIMT model, threads within a group generally execute the same instruction at a given time, while operating on different data and indices.
 
-SIMT có nét giống SIMD, nhưng mô hình lập trình thể hiện nhiều luồng logic riêng. Phần cứng GPU gom và lập lịch các luồng theo nhóm, thường gọi là warp hoặc wavefront tùy kiến trúc.
+SIMT resembles SIMD, yet the programming model exposes many distinct logical threads. GPU hardware groups and schedules threads together, commonly called a warp or wavefront depending on the architecture.
 
-### 1.5. So sánh nhanh
+### 1.5. Quick Comparison
 
-| Cấp song song | Đơn vị khai thác | Cơ chế điển hình | Ví dụ |
+| Level of Parallelism | Exploited Unit | Typical Mechanisms | Example |
 | --- | --- | --- | --- |
-| ILP | Lệnh trong một luồng | Pipeline, superscalar, out-of-order | Hai phép cộng/nhân độc lập |
-| SIMD | Nhiều phần tử trong một lệnh | Vector register và vector instruction | Cộng 8 số nguyên 32 bit |
-| Multicore/TLP | Nhiều luồng | Scheduler, core, synchronization | Chia mảng cho 8 worker |
-| GPU/SIMT | Nhiều luồng nhẹ theo nhóm | Warp/wavefront và nhiều execution lane | Nhân ma trận, xử lý ảnh |
+| ILP | Instructions within one thread | Pipeline, superscalar, out-of-order | Two independent add/multiply operations |
+| SIMD | Multiple elements per instruction | Vector registers and vector instructions | Adding eight 32-bit integers |
+| Multicore/TLP | Multiple threads | Scheduler, cores, synchronization | Splitting an array across 8 workers |
+| GPU/SIMT | Many lightweight threads in groups | Warps/wavefronts and many execution lanes | Matrix multiplication, image processing |
 
-Các cấp này có thể phối hợp. Một luồng CPU có thể chứa lệnh SIMD, chạy trên một lõi trong khi nhiều luồng khác chạy trên các lõi còn lại. GPU cũng có thể thực hiện nhiều lệnh vector nội bộ trong từng đơn vị thực thi.
+These levels can work together. A CPU thread can contain SIMD instructions, running on one core while other threads run on remaining cores. GPUs can also perform internal vector operations within execution units.
 
-## 2. Song song mức lệnh bên trong CPU
+## 2. Instruction-Level Parallelism Inside the CPU
 
-### 2.1. Instruction pipeline
+### 2.1. Instruction Pipeline
 
-CPU chia quá trình thực thi lệnh thành các giai đoạn, ví dụ:
+CPUs break instruction execution into stages, such as:
 
-1. **Fetch:** lấy lệnh từ bộ nhớ lệnh/cache.
-2. **Decode:** giải mã lệnh và xác định thao tác cần thực hiện.
-3. **Rename/Dispatch:** ánh xạ toán hạng và đưa lệnh vào các hàng đợi thực thi ở CPU có hỗ trợ out-of-order.
-4. **Execute:** thực hiện phép toán trên đơn vị phù hợp.
-5. **Writeback/Retire:** ghi kết quả và hoàn tất lệnh theo quy tắc kiến trúc.
+1. **Fetch:** retrieve the instruction from instruction memory/cache.
+2. **Decode:** decode the instruction and identify the operation.
+3. **Rename/Dispatch:** map operands and place instructions into execution queues on out-of-order CPUs.
+4. **Execute:** perform the operation on the appropriate execution unit.
+5. **Writeback/Retire:** write results and complete the instruction per architectural rules.
 
-Một lệnh có thể đang execute trong khi lệnh sau được decode. Pipeline giúp tăng số lệnh hoàn tất trong một khoảng thời gian; nó không nhất thiết làm giảm latency của một lệnh đơn lẻ.
+One instruction can be executing while the next is being decoded. Pipelining increases the number of instructions completed per unit time; it does not necessarily reduce the latency of a single instruction.
 
 ~~~text
-Pipeline 5 giai đoạn (mô hình minh họa)
+5-stage pipeline (illustrative model)
 
-Chu kỳ:   1       2       3       4       5       6       7
+Cycle:    1       2       3       4       5       6       7
 I1:      Fetch   Decode  Execute  Mem     Write
 I2:              Fetch   Decode   Execute Mem     Write
 I3:                      Fetch    Decode  Execute Mem     Write
 I4:                               Fetch   Decode  Execute Mem
 ~~~
 
-Đây là mô hình đơn giản để minh họa sự chồng lấp. CPU thực tế có thể có pipeline sâu hơn, nhiều pipeline song song, cache, branch prediction và nhiều đơn vị thực thi.
+This is a simplified model illustrating overlap. Real CPUs can have deeper pipelines, multiple parallel pipelines, caches, branch predictors, and numerous execution units.
 
 ### 2.2. Superscalar
 
-CPU **superscalar** có thể phát hành nhiều lệnh trong một chu kỳ nếu các lệnh đó độc lập và tài nguyên thực thi sẵn sàng. Một CPU có độ rộng phát hành bốn lệnh có khả năng phát hành tối đa bốn lệnh mỗi chu kỳ trong điều kiện lý tưởng.
+A **superscalar** CPU can issue multiple instructions in a single cycle if they are independent and execution resources are ready. A CPU with an issue width of four can ideally issue up to four instructions per cycle.
 
-Độ rộng phát hành không đồng nghĩa mọi chương trình đều đạt số lệnh đó. Dependency, branch, cache miss, giới hạn đơn vị thực thi và tài nguyên nội bộ có thể khiến số lệnh thực tế thấp hơn nhiều.
+Issue width does not guarantee every program achieves that rate. Dependencies, branches, cache misses, execution-unit limits, and internal bottlenecks can make actual throughput much lower.
 
-### 2.3. Out-of-order execution
+### 2.3. Out-of-Order Execution
 
-CPU hỗ trợ **out-of-order execution (OoO)** có thể thực thi một lệnh độc lập phía sau trước khi một lệnh phía trước hoàn tất, miễn là kết quả kiến trúc cuối cùng vẫn tuân theo quy tắc quan sát được của ISA.
+CPUs supporting **out-of-order execution (OoO)** can execute a later independent instruction before an earlier instruction finishes, provided the final architectural results obey the ISA's observable rules.
 
-Ví dụ:
+Example:
 
 ~~~text
-I1: Load R1, [A]       ; có thể phải chờ cache miss
-I2: Add  R2, R3, R4    ; độc lập với I1
-I3: Mul  R5, R6, R7    ; độc lập với I1 và I2
-I4: Add  R8, R1, R9    ; phụ thuộc kết quả I1
+I1: Load R1, [A]       ; may wait on a cache miss
+I2: Add  R2, R3, R4    ; independent of I1
+I3: Mul  R5, R6, R7    ; independent of I1 and I2
+I4: Add  R8, R1, R9    ; depends on I1's result
 ~~~
 
-Trong lúc I1 chờ dữ liệu, CPU có thể thực hiện I2 và I3. I4 phải chờ R1. Khi hoàn tất, kết quả thường được retire theo thứ tự kiến trúc để duy trì hành vi đúng của chương trình.
+While I1 waits for data, the CPU can execute I2 and I3. I4 must wait for R1. Upon completion, results are typically retired in architectural program order to preserve correct program behavior.
 
-### 2.4. Dependency và hazard
+### 2.4. Dependencies and Hazards
 
-ILP bị giới hạn bởi quan hệ phụ thuộc giữa các lệnh:
+ILP is limited by dependency relationships between instructions:
 
-- **RAW (Read After Write):** lệnh sau đọc giá trị mà lệnh trước phải ghi. Đây là phụ thuộc dữ liệu thực.
-- **WAR (Write After Read):** lệnh sau ghi vào vị trí mà lệnh trước cần đọc.
-- **WAW (Write After Write):** hai lệnh ghi cùng vị trí theo thứ tự cần bảo toàn.
+- **RAW (Read After Write):** a later instruction reads a value an earlier instruction must write. This is a true data dependency.
+- **WAR (Write After Read):** a later instruction writes to a location an earlier instruction needs to read.
+- **WAW (Write After Write):** two instructions write to the same location whose order must be preserved.
 
-Register renaming có thể loại bỏ một số phụ thuộc tên kiểu WAR/WAW bằng cách dùng thanh ghi vật lý khác nhau, nhưng không loại bỏ phụ thuộc dữ liệu RAW thực.
+Register renaming can eliminate some WAR/WAW name dependencies by using distinct physical registers, but it cannot eliminate true RAW data dependencies.
 
-Các hazard khác:
+Other hazards:
 
-- **Structural hazard:** nhiều lệnh cùng cần một tài nguyên phần cứng tại một thời điểm.
-- **Data hazard:** lệnh cần kết quả chưa sẵn sàng.
-- **Control hazard:** CPU chưa biết chắc nhánh tiếp theo sẽ đi theo hướng nào.
+- **Structural hazard:** multiple instructions need the same hardware resource at the same time.
+- **Data hazard:** an instruction needs a result not yet ready.
+- **Control hazard:** the CPU does not yet know which branch target will be taken next.
 
-### 2.5. Branch prediction và speculative execution
+### 2.5. Branch Prediction and Speculative Execution
 
-Nhánh điều kiện làm CPU khó biết lệnh tiếp theo trước khi điều kiện được tính xong. **Branch predictor** dự đoán hướng nhánh dựa trên lịch sử. CPU có thể thực hiện suy đoán (speculative execution) để giữ pipeline bận.
+Conditional branches make it hard for the CPU to know the next instruction before the condition is evaluated. A **branch predictor** predicts branch direction based on history. The CPU can perform speculative execution to keep the pipeline busy.
 
-Nếu dự đoán đúng, công việc đã thực hiện có thể được giữ lại và retire. Nếu dự đoán sai, CPU loại bỏ kết quả suy đoán chưa được commit và chuyển sang đường thực thi đúng. Chi phí dự đoán sai có thể là nhiều chu kỳ pipeline bị mất.
+If the prediction is right, the speculatively executed work is kept and retired. If wrong, the CPU discards uncommitted speculative results and redirects to the correct execution path. Misprediction penalties can cost many pipeline cycles.
 
-Ví dụ vòng lặp có điều kiện dữ liệu khó đoán có thể làm branch misprediction tăng. Compiler có thể dùng if-conversion hoặc vector mask trong một số trường hợp, nhưng biến đổi phải giữ đúng semantics.
+For example, loops with unpredictable data-dependent conditions can increase branch mispredictions. Compilers may use if-conversion or vector masks in some cases, provided transformations preserve semantics.
 
-### 2.6. Giới hạn ILP
+### 2.6. Limits of ILP
 
-Một luồng có thể chứa nhiều lệnh nhưng không phải mọi lệnh đều độc lập. ILP bị giới hạn bởi:
+A thread may contain many instructions, but not all are independent. ILP is limited by:
 
-- Chuỗi phụ thuộc dữ liệu.
-- Nhánh khó dự đoán.
-- Cache miss và độ trễ bộ nhớ.
-- Giới hạn số đơn vị thực thi.
-- Độ rộng decode/issue/retire.
-- Register pressure và hàng đợi lệnh.
-- Tài nguyên chia sẻ trong CPU.
+- Data dependency chains.
+- Hard-to-predict branches.
+- Cache misses and memory latency.
+- Limits on execution unit counts.
+- Decode/issue/retire width.
+- Register pressure and instruction queue depth.
+- Shared CPU resources.
 
-Compiler và CPU cùng khai thác ILP, nhưng không thể tạo song song tùy ý khi chương trình có phụ thuộc thực.
+Compilers and CPUs collaborate to exploit ILP, yet cannot manufacture arbitrary parallelism when true dependencies exist.
 
-## 3. SIMD: một lệnh, nhiều dữ liệu
+## 3. SIMD: Single Instruction, Multiple Data
 
-### 3.1. Vector lanes
+### 3.1. Vector Lanes
 
-SIMD dùng thanh ghi vector chứa nhiều phần tử. Một lệnh vector áp dụng cùng phép toán cho từng lane.
+SIMD uses vector registers holding multiple elements. One vector instruction applies the same operation across every lane.
 
-Ví dụ vector 256 bit:
+Example of a 256-bit vector:
 
 ~~~text
 256-bit vector register
@@ -170,24 +170,24 @@ Vector add:
 A[0..7] + B[0..7] → C[0..7]
 ~~~
 
-Nếu phần tử có 32 bit, vector 256 bit chứa tám phần tử. Với phần tử 64 bit, nó chứa bốn phần tử. Số lane phụ thuộc vector width và kiểu dữ liệu.
+With 32-bit elements, a 256-bit vector holds eight elements. With 64-bit elements, it holds four. Lane count depends on vector width and data type.
 
-### 3.2. ISA SIMD phổ biến
+### 3.2. Common SIMD ISAs
 
-Một số tập lệnh vector thường gặp:
+Common vector instruction sets include:
 
-- **x86 SSE:** vector 128 bit.
-- **x86 AVX/AVX2:** vector 256 bit cho nhiều kiểu dữ liệu.
-- **x86 AVX-512:** vector 512 bit trên CPU hỗ trợ.
-- **ARM NEON:** SIMD 128 bit trên nhiều CPU ARM.
-- **ARM SVE/SVE2:** vector length có thể thay đổi theo triển khai.
-- **RISC-V Vector Extension:** mô hình vector với độ dài vector phụ thuộc phần cứng.
+- **x86 SSE:** 128-bit vectors.
+- **x86 AVX/AVX2:** 256-bit vectors across many data types.
+- **x86 AVX-512:** 512-bit vectors on supported CPUs.
+- **ARM NEON:** 128-bit SIMD on many ARM CPUs.
+- **ARM SVE/SVE2:** vector length scalable by hardware implementation.
+- **RISC-V Vector Extension:** vector model with hardware-dependent vector length.
 
-Không phải CPU nào cũng hỗ trợ mọi ISA. Chương trình cần được biên dịch cho tập lệnh đích phù hợp hoặc dùng runtime dispatch để chọn đường mã theo khả năng CPU. Dùng lệnh AVX-512 trên CPU không hỗ trợ có thể khiến chương trình lỗi lệnh không hợp lệ.
+Not every CPU supports every ISA. Programs must be compiled for the appropriate target ISA or use runtime dispatch to select code paths based on CPU capabilities. Running AVX-512 instructions on an unsupported CPU causes an illegal instruction fault.
 
-### 3.3. Scalar loop và vector loop
+### 3.3. Scalar Loop vs. Vector Loop
 
-Mã scalar:
+Scalar code:
 
 ~~~c
 void add_scalar(const float *a, const float *b, float *c, int n) {
@@ -197,31 +197,31 @@ void add_scalar(const float *a, const float *b, float *c, int n) {
 }
 ~~~
 
-Về mặt logic, vòng lặp xử lý từng phần tử. Compiler có thể tự vector hóa nếu chứng minh được các lần lặp độc lập, con trỏ không alias theo cách cản trở tối ưu và điều kiện kiểu dữ liệu phù hợp.
+Logically, the loop processes one element at a time. A compiler can auto-vectorize it if it proves iterations are independent, pointers do not alias in ways that block optimization, and data types qualify.
 
-Một lệnh vector có thể xử lý nhiều phần tử liên tiếp; phần dư cuối mảng được xử lý bằng scalar loop hoặc masked vector operation.
+A vector instruction processes several contiguous elements at once; leftover tail elements at the end of the array are handled by a scalar loop or masked vector operations.
 
-### 3.4. Auto-vectorization của compiler
+### 3.4. Compiler Auto-Vectorization
 
-Compiler có thể vector hóa vòng lặp khi:
+A compiler can vectorize a loop when:
 
-- Các lần lặp độc lập hoặc dependency được chứng minh an toàn.
-- Dữ liệu có kiểu và layout phù hợp.
-- Không có aliasing không được kiểm soát.
-- Chi phí vectorization có lợi với kích thước vòng lặp.
-- ISA đích hỗ trợ thao tác cần thiết.
+- Iterations are independent or dependencies are proven safe.
+- Data has suitable types and memory layout.
+- No uncontrolled pointer aliasing exists.
+- Vectorization overhead pays off for the loop size.
+- The target ISA supports the needed operations.
 
-Ví dụ GCC có thể báo thông tin vectorization:
+For example, GCC can report vectorization diagnostics:
 
 ~~~sh
 gcc -O3 -march=native -fopt-info-vec-optimized -c vector.c
 ~~~
 
-Tùy compiler, tùy chọn chẩn đoán khác nhau. Clang có các tùy chọn loop-vectorize remarks. Việc compiler báo đã vector hóa không bảo đảm chương trình nhanh hơn trong mọi workload; cần đo thực tế.
+Diagnostic flags vary by compiler. Clang provides loop-vectorize remark options. A compiler reporting vectorization does not guarantee faster execution in every workload; always measure in practice.
 
-### 3.5. Ví dụ AVX2 bằng intrinsic
+### 3.5. AVX2 Example Using Intrinsics
 
-Ví dụ sau cộng tám số nguyên 32 bit trong mỗi lần lặp. Nó yêu cầu CPU hỗ trợ AVX2 và được biên dịch với cờ phù hợp.
+The following example adds eight 32-bit integers per iteration. It requires an AVX2-capable CPU and appropriate compiler flags.
 
 ~~~c
 #include <immintrin.h>
@@ -247,61 +247,61 @@ void add_i32_avx2(const int32_t *a,
 }
 ~~~
 
-Biên dịch trên môi trường GCC/Clang x86 có AVX2:
+Compile in a GCC/Clang x86 environment with AVX2:
 
 ~~~sh
 gcc -O3 -mavx2 -c vector_avx2.c
 ~~~
 
-- Mỗi vector 256 bit chứa tám lane 32 bit.
-- Các hàm loadu/storeu không yêu cầu địa chỉ căn chỉnh 32 byte, dù căn chỉnh phù hợp có thể hữu ích tùy CPU.
-- Vòng lặp cuối xử lý số phần tử không đủ một vector.
-- Phép cộng số nguyên vector có semantics theo bit-width; tràn số có dấu trong C vẫn cần được xem xét theo quy tắc ngôn ngữ khi viết phiên bản scalar tương đương.
+- Each 256-bit vector holds eight 32-bit lanes.
+- loadu/storeu do not require 32-byte aligned addresses, though proper alignment can still be beneficial depending on the CPU.
+- The tail loop handles remaining elements fewer than one vector width.
+- Vector integer addition has wraparound semantics by bit width; signed integer overflow in C still requires attention under language rules when writing an equivalent scalar version.
 
-Intrinsic cho phép lập trình viên kiểm soát rõ lệnh vector, nhưng làm mã phụ thuộc ISA. Với ứng dụng đa nền tảng, nên cân nhắc auto-vectorization, thư viện vector portable hoặc runtime dispatch.
+Intrinsics give developers explicit control over vector instructions, at the cost of tying code to an ISA. For cross-platform applications, consider auto-vectorization, portable vector libraries, or runtime dispatch.
 
-### 3.6. SIMD không phải lúc nào cũng nhanh hơn
+### 3.6. SIMD Is Not Always Faster
 
-SIMD có thể không giúp nhiều nếu:
+SIMD may help little if:
 
-- Vòng lặp bị giới hạn bởi băng thông bộ nhớ thay vì năng lực tính toán.
-- Dữ liệu không liên tục hoặc truy cập ngẫu nhiên.
-- Có dependency giữa các phần tử.
-- Có nhiều nhánh phân kỳ và khó chuyển thành mask.
-- Chi phí chuẩn bị/đóng gói dữ liệu lớn hơn lợi ích.
-- Vector width lớn làm tăng register pressure hoặc giảm tần số hoạt động trên một số CPU.
+- The loop is limited by memory bandwidth rather than compute capacity.
+- Data is non-contiguous or accessed randomly.
+- Dependencies exist between elements.
+- Many divergent branches cannot be easily converted to masks.
+- Data packing/unpacking overhead exceeds the benefit.
+- Wide vectors increase register pressure or lower clock frequencies on certain CPUs.
 
-SIMD tăng lượng công việc trên mỗi lệnh, nhưng vẫn cần dữ liệu được nạp và lưu. Tối ưu tính toán mà không tối ưu truy cập bộ nhớ có thể không cải thiện thời gian tổng thể.
+SIMD increases work per instruction, yet data still has to be loaded and stored. Optimizing arithmetic without optimizing memory access may not improve total runtime.
 
-## 4. Song song đa lõi và đa luồng
+## 4. Multicore and Multithreaded Parallelism
 
-### 4.1. Chia công việc thành các phần
+### 4.1. Dividing Work into Parts
 
-Trên CPU đa lõi, hệ điều hành có thể lập lịch nhiều luồng cùng chạy. Một cách phổ biến là chia mảng thành các đoạn:
+On a multicore CPU, the OS can schedule multiple threads to run concurrently. A common approach divides an array into segments:
 
 ~~~text
-Mảng có 16 phần tử
+Array with 16 elements
 
 Thread 0: [0 1 2 3]
 Thread 1: [4 5 6 7]
 Thread 2: [8 9 10 11]
 Thread 3: [12 13 14 15]
 
-Mỗi luồng xử lý một đoạn độc lập.
+Each thread processes an independent segment.
 ~~~
 
-Nếu các phần độc lập và dữ liệu được phân phối hợp lý, thời gian xử lý có thể giảm khi thêm lõi. Nhưng phải tính chi phí tạo luồng, chia việc, đồng bộ, cache miss và kết hợp kết quả.
+If parts are independent and data is distributed well, runtime can decrease as cores are added. However, thread creation, work splitting, synchronization, cache misses, and result combining costs must be accounted for.
 
-### 4.2. Data parallelism và task parallelism
+### 4.2. Data Parallelism and Task Parallelism
 
-- **Data parallelism:** nhiều luồng thực hiện cùng thao tác trên các phần dữ liệu khác nhau, ví dụ xử lý ảnh theo tile.
-- **Task parallelism:** các luồng thực hiện các công việc khác nhau, ví dụ một luồng đọc dữ liệu, một luồng giải mã và một luồng ghi kết quả.
+- **Data parallelism:** multiple threads perform the same operation on different data partitions, such as tile-based image processing.
+- **Task parallelism:** threads perform different jobs, such as one thread reading data, one decoding, and one writing results.
 
-Data parallelism thường dễ chia đều khi mỗi phần tử có chi phí tương tự. Task parallelism phù hợp pipeline hoặc hệ thống có các giai đoạn công việc khác nhau, nhưng cân bằng tải và đồng bộ có thể phức tạp hơn.
+Data parallelism is generally easier to balance when per-element cost is uniform. Task parallelism suits pipelines or systems with distinct processing stages, though load balancing and synchronization can be more complex.
 
-### 4.3. OpenMP: song song hóa vòng lặp
+### 4.3. OpenMP: Parallelizing Loops
 
-OpenMP cung cấp chỉ thị để compiler/runtime tạo nhóm luồng và chia công việc. Ví dụ tính tổng mảng:
+OpenMP provides directives for the compiler/runtime to spawn a thread team and distribute work. Example array sum:
 
 ~~~c
 #include <omp.h>
@@ -332,23 +332,23 @@ int main(void) {
 }
 ~~~
 
-Biên dịch với GCC:
+Compile with GCC:
 
 ~~~sh
 gcc -O2 -fopenmp sum.c -o sum
 ~~~
 
-- parallel for tạo vùng song song và chia các iteration giữa các luồng.
-- reduction(+:sum) tạo giá trị tổng cục bộ cho các luồng rồi kết hợp, tránh nhiều luồng ghi đồng thời vào cùng biến sum.
-- schedule(static) chia iteration theo lịch tĩnh; các kiểu schedule khác phù hợp workload có thời gian mỗi iteration không đều.
+- parallel for creates a parallel region and distributes iterations across threads.
+- reduction(+:sum) creates per-thread local sums and combines them, avoiding concurrent writes to the same sum variable.
+- schedule(static) assigns iterations statically; other schedules fit workloads with uneven iteration times.
 
-Ví dụ giả định dữ liệu đủ lớn để bù overhead tạo và đồng bộ luồng. Với mảng nhỏ, phiên bản tuần tự có thể nhanh hơn.
+The example assumes enough data to offset thread creation and synchronization overhead. For small arrays, the sequential version may be faster.
 
-### 4.4. Race condition và đồng bộ
+### 4.4. Race Conditions and Synchronization
 
-Khi nhiều luồng truy cập cùng dữ liệu, cần xác định quyền đọc/ghi. Nếu nhiều luồng cập nhật một biến mà không đồng bộ, kết quả có thể phụ thuộc thứ tự thực thi.
+When multiple threads access shared data, read/write permissions must be managed. If multiple threads update a variable without synchronization, results can depend on execution order.
 
-Ví dụ lỗi:
+Buggy example:
 
 ~~~c
 long counter = 0;
@@ -360,76 +360,76 @@ void worker(void) {
 }
 ~~~
 
-Nếu nhiều luồng gọi worker, thao tác counter++ không tự động là một thao tác nguyên tử. Nó có thể gồm đọc, cộng và ghi; cập nhật của luồng này có thể ghi đè cập nhật của luồng khác.
+If multiple threads call worker, counter++ is not automatically atomic. It may consist of a load, add, and store; one thread's update can overwrite another's.
 
-Các giải pháp gồm:
+Solutions include:
 
-- Mutex để bảo vệ vùng dữ liệu dùng chung.
-- Atomic operation cho cập nhật đơn giản.
-- Reduction để kết hợp kết quả cục bộ.
-- Message passing để giảm chia sẻ trạng thái.
-- Chia ownership để mỗi luồng ghi vùng dữ liệu riêng.
+- Mutexes to protect shared data regions.
+- Atomic operations for simple updates.
+- Reductions to combine local results.
+- Message passing to reduce shared state.
+- Partitioning ownership so each thread writes to its own data region.
 
-Đồng bộ quá nhiều có thể làm luồng chờ nhau, giảm song song. Cần giữ critical section ngắn và tránh khóa toàn cục trên đường xử lý nóng.
+Excessive synchronization forces threads to wait on each other, reducing parallelism. Keep critical sections short and avoid global locks on hot paths.
 
-### 4.5. False sharing
+### 4.5. False Sharing
 
-**False sharing** xảy ra khi các luồng cập nhật các biến khác nhau nhưng các biến nằm trên cùng cache line. Giao thức cache coherence phải chuyển quyền sở hữu cache line giữa các lõi dù về mặt logic các luồng không chia sẻ cùng biến.
+**False sharing** occurs when threads update distinct variables that happen to sit on the same cache line. The cache coherence protocol must transfer ownership of that cache line between cores even though threads logically share no variables.
 
-Ví dụ hai bộ đếm độc lập đặt cạnh nhau trong bộ nhớ có thể cùng nằm trong một cache line. Mỗi lõi ghi bộ đếm riêng nhưng cache line bị ping-pong giữa các lõi, làm hiệu năng giảm.
+For instance, two independent counters placed side by side in memory may occupy the same cache line. Each core writes to its own counter, yet the cache line ping-pongs between cores, degrading performance.
 
-Cách giảm false sharing:
+Ways to reduce false sharing:
 
-- Gom dữ liệu theo luồng hoặc theo lõi.
-- Căn chỉnh/padding các cấu trúc nóng theo cache line khi đo đạc chứng minh cần thiết.
-- Dùng reduction hoặc tổng hợp theo lô thay vì cập nhật biến chung liên tục.
-- Tránh thêm padding tràn lan vì nó tăng dung lượng và áp lực cache.
+- Group data per thread or per core.
+- Align/pad hot structures to cache-line boundaries when profiling proves it necessary.
+- Use reductions or batch updates instead of constantly updating shared variables.
+- Avoid excessive padding everywhere, as it increases memory footprint and cache pressure.
 
-Kích thước cache line phụ thuộc kiến trúc; không giả định mọi CPU đều dùng cùng một giá trị.
+Cache-line size depends on the architecture; do not assume every CPU uses the same size.
 
-### 4.6. Cache coherence và memory consistency
+### 4.6. Cache Coherence and Memory Consistency
 
-Cache coherence bảo đảm các lõi phối hợp bản sao cache của cùng địa chỉ theo giao thức phần cứng. Nhưng nó không có nghĩa mọi thao tác bộ nhớ của nhiều luồng luôn được quan sát theo một thứ tự trực giác.
+Cache coherence ensures cores coordinate cached copies of the same address via hardware protocols. However, it does not mean all memory operations across threads are always observed in an intuitive global order.
 
-**Memory consistency model** quy định thứ tự đọc/ghi mà phần mềm có thể quan sát. Ngôn ngữ lập trình và kiến trúc có thể cho phép reorder; ứng dụng cần dùng atomic, mutex và memory ordering đúng để tạo quan hệ đồng bộ.
+A **memory consistency model** defines the read/write orderings software may observe. Programming languages and hardware architectures can permit reordering; applications must use atomics, mutexes, and proper memory orderings to establish synchronization relationships.
 
-Vì vậy, cache coherence không thay thế mutex hoặc atomic. Một chương trình không có data race theo mô hình ngôn ngữ vẫn cần tuân thủ giao thức đồng bộ để bảo đảm tính đúng.
+Thus, cache coherence does not replace mutexes or atomics. A program must still be data-race-free under the language memory model to guarantee correctness.
 
-### 4.7. NUMA và vị trí dữ liệu
+### 4.7. NUMA and Data Placement
 
-Trong hệ thống nhiều socket hoặc NUMA, mỗi CPU có vùng RAM gần nó. Truy cập bộ nhớ local thường có độ trễ thấp hơn truy cập RAM remote qua interconnect.
+In multi-socket or NUMA systems, each CPU has local RAM close to it. Accessing local memory typically has lower latency than accessing remote RAM across an interconnect.
 
-Nếu luồng chạy trên socket 0 nhưng phần lớn dữ liệu được cấp phát trên socket 1, hiệu năng có thể giảm do truy cập remote và tranh chấp liên kết. Chính sách first-touch, affinity và phân vùng dữ liệu có thể giúp đặt dữ liệu gần luồng xử lý.
+If threads run on socket 0 while most data is allocated on socket 1, performance can suffer due to remote accesses and interconnect contention. First-touch policies, thread affinity, and data partitioning help keep data close to processing threads.
 
-## 5. GPU computing và mô hình SIMT
+## 5. GPU Computing and the SIMT Model
 
-### 5.1. CPU và GPU được tối ưu cho kiểu công việc khác nhau
+### 5.1. CPUs and GPUs Optimize for Different Workloads
 
-CPU thường có ít lõi mạnh hơn, cache lớn và cơ chế điều khiển phức tạp để xử lý nhiều loại nhánh, độ trễ thấp và workload tuần tự. GPU thường có rất nhiều đơn vị thực thi, được tổ chức để duy trì throughput cao trên số lượng lớn luồng.
+CPUs typically feature fewer, more powerful cores, large caches, and complex control logic to handle diverse branching, low latency, and sequential workloads. GPUs typically feature massive numbers of execution units organized to sustain high throughput across huge thread counts.
 
-| Đặc điểm | CPU | GPU |
+| Characteristic | CPU | GPU |
 | --- | --- | --- |
-| Mục tiêu thiết kế | Latency thấp và hiệu năng tổng quát | Throughput cao trên nhiều phần tử |
-| Đơn vị thực thi | Ít lõi mạnh, mỗi lõi có cơ chế điều khiển phức tạp | Nhiều đơn vị xử lý/nhóm thực thi |
-| Điều khiển nhánh | Linh hoạt cho luồng điều khiển phức tạp | Hiệu quả nhất khi các luồng trong nhóm đi cùng nhánh |
-| Bộ nhớ | Cache phân cấp lớn, bộ nhớ hệ thống | Nhiều loại bộ nhớ với băng thông cao và đặc tính riêng |
-| Workload phù hợp | Logic tuần tự, tác vụ đa dạng, điều phối | Ma trận, vector, ảnh, mô phỏng và xử lý dữ liệu song song lớn |
+| Design goal | Low latency and general-purpose performance | High throughput over many elements |
+| Execution units | Fewer powerful cores, complex control per core | Many processing units / execution groups |
+| Branch handling | Flexible for complex control flow | Most efficient when threads in a group take the same branch |
+| Memory | Large cache hierarchy, system memory | Multiple memory tiers with high bandwidth and distinct traits |
+| Suitable workloads | Sequential logic, diverse tasks, orchestration | Matrices, vectors, images, simulations, large data-parallel tasks |
 
-Đây là xu hướng tổng quát, không phải ranh giới tuyệt đối. CPU cũng có vector unit; GPU cũng có cache và cơ chế xử lý nhánh; một số CPU có nhiều lõi và GPU có thể chạy workload tổng quát.
+These are broad trends, not absolute boundaries. CPUs also have vector units; GPUs also have caches and branch handling; some CPUs have many cores and GPUs can run general-purpose workloads.
 
-### 5.2. SIMT, warp và wavefront
+### 5.2. SIMT, Warps, and Wavefronts
 
-Trong mô hình SIMT, lập trình viên tạo nhiều luồng logic. GPU gom các luồng thành nhóm thực thi, thường gọi là warp trên một số kiến trúc NVIDIA hoặc wavefront trên một số kiến trúc AMD.
+In the SIMT model, developers launch many logical threads. The GPU groups threads into execution bundles, typically called warps on NVIDIA architectures or wavefronts on AMD architectures.
 
-Các luồng trong nhóm thường thực hiện cùng lệnh trên dữ liệu riêng. Phần cứng quản lý trạng thái luồng và lập lịch nhóm để che giấu độ trễ bộ nhớ: khi một nhóm chờ dữ liệu, nhóm khác có thể được chạy.
+Threads within a group generally execute the same instruction on private data. Hardware manages thread state and schedules groups to hide memory latency: when one group waits for memory, another group can execute.
 
-Kích thước warp/wavefront và chi tiết thực thi phụ thuộc kiến trúc, không nên giả định một con số chung cho mọi GPU.
+Warp/wavefront sizes and execution details are architecture-dependent; do not assume one universal number across all GPUs.
 
 ### 5.3. Divergence
 
-Nếu các luồng trong cùng warp đi theo các nhánh khác nhau, GPU có thể phải thực thi từng đường nhánh với mask phù hợp. Điều này gọi là **branch divergence**.
+If threads within the same warp take different branches, the GPU may have to execute each branch path serially with appropriate lane masks. This is called **branch divergence**.
 
-Ví dụ:
+Example:
 
 ~~~c
 if (thread_id % 2 == 0) {
@@ -439,102 +439,102 @@ if (thread_id % 2 == 0) {
 }
 ~~~
 
-Nếu các luồng trong một warp chia đều hai nhánh, phần cứng có thể thực thi đường A cho nhóm lane tương ứng rồi đường B cho các lane còn lại. Trong thời gian đó, một số lane không hoạt động. Hiệu quả giảm so với trường hợp cả warp đi cùng nhánh.
+If threads in a warp split evenly across both branches, hardware may execute path A for matching lanes and then path B for the remaining lanes. During each pass, inactive lanes sit idle, reducing efficiency compared to all lanes taking the same branch.
 
-Không phải mọi nhánh đều gây chi phí lớn. Nếu các luồng trong warp cùng chọn một hướng, hoặc compiler chuyển điều kiện thành predication phù hợp, divergence có thể thấp.
+Not every branch is expensive. If all threads in a warp take the same direction, or if the compiler converts the condition into predication, divergence overhead can be minimal.
 
-### 5.4. Memory coalescing
+### 5.4. Memory Coalescing
 
-GPU đạt hiệu năng bộ nhớ tốt khi các luồng trong warp truy cập các địa chỉ gần nhau và có thể được gộp thành ít giao dịch bộ nhớ hơn. Đây là **memory coalescing**.
+GPUs achieve strong memory performance when threads in a warp access nearby addresses that can be merged into fewer memory transactions. This is **memory coalescing**.
 
 ~~~text
-Truy cập coalesced (minh họa):
+Coalesced access (illustrative):
 Thread 0 -> A[0]
 Thread 1 -> A[1]
 Thread 2 -> A[2]
 Thread 3 -> A[3]
-... địa chỉ liên tiếp
+... contiguous addresses
 
-Truy cập phân tán:
+Scattered access:
 Thread 0 -> A[0]
 Thread 1 -> A[1024]
 Thread 2 -> A[2048]
 Thread 3 -> A[3072]
-... nhiều vùng cách xa
+... widely separated regions
 ~~~
 
-Truy cập coalesced thường sử dụng băng thông tốt hơn. Truy cập phân tán có thể tạo nhiều transaction nhỏ hoặc giao dịch không hiệu quả. Cách tối ưu phụ thuộc kích thước transaction, cache, kiểu dữ liệu và kiến trúc GPU.
+Coalesced access utilizes memory bandwidth much better. Scattered access can trigger many small or inefficient transactions. Optimal access depends on transaction size, caches, data types, and GPU architecture.
 
 ### 5.5. Occupancy
 
-**Occupancy** là tỷ lệ số warp đang hoạt động trên một multiprocessor so với số warp tối đa mà phần cứng có thể hỗ trợ tại thời điểm đó.
+**Occupancy** is the ratio of active warps on a multiprocessor to the maximum warps the hardware can support concurrently.
 
-Occupancy bị giới hạn bởi:
+Occupancy is constrained by:
 
-- Số thanh ghi mỗi thread và tổng register file.
-- Dung lượng shared memory mỗi block.
-- Số thread/block.
-- Giới hạn số block/warp của multiprocessor.
-- Các ràng buộc phần cứng khác.
+- Registers per thread and total register file size.
+- Shared memory per block.
+- Threads per block.
+- Multiprocessor block/warp limits.
+- Other hardware constraints.
 
-Occupancy cao có thể giúp GPU che giấu latency, nhưng không phải lúc nào cũng tối đa hóa hiệu năng. Một kernel có occupancy thấp vẫn có thể nhanh nếu dùng tài nguyên hiệu quả và có đủ instruction-level parallelism. Tối ưu occupancy mà làm tăng spill register hoặc tăng công việc không cần thiết có thể khiến chương trình chậm hơn.
+High occupancy helps GPUs hide latency, though it does not always maximize performance. A lower-occupancy kernel can still be fast if it uses resources efficiently and has sufficient instruction-level parallelism. Chasing higher occupancy at the cost of register spilling or redundant work can actually slow a program down.
 
-### 5.6. Shared memory và phân vùng dữ liệu
+### 5.6. Shared Memory and Data Tiling
 
-Một số GPU cung cấp shared memory ở cấp block, cho phép các thread trong cùng block chia sẻ dữ liệu với latency thấp hơn so với global memory trong nhiều trường hợp. Shared memory hữu ích khi nhiều thread tái sử dụng cùng tile dữ liệu, chẳng hạn phép nhân ma trận.
+Some GPUs provide block-level shared memory, letting threads in the same block share data with much lower latency than global memory in many cases. Shared memory is valuable when threads reuse the same data tile, as in matrix multiplication.
 
-Tuy nhiên, shared memory có dung lượng hữu hạn và cần đồng bộ trong block. Nếu nhiều thread truy cập cùng bank theo mẫu xung đột, bank conflict có thể làm giảm thông lượng. Cần thiết kế tile, layout và đồng bộ phù hợp với kiến trúc.
+However, shared memory has limited capacity and requires block-level synchronization. If multiple threads hit the same memory bank in conflicting patterns, bank conflicts reduce throughput. Tile sizes, layouts, and synchronization must match the architecture.
 
-## 6. Đường đi dữ liệu giữa CPU và GPU
+## 6. Data Path Between CPU and GPU
 
-### 6.1. Host và device memory
+### 6.1. Host and Device Memory
 
-Trong mô hình GPU rời thông thường:
+In a typical discrete GPU model:
 
-- **Host:** CPU và RAM hệ thống.
-- **Device:** GPU và bộ nhớ riêng của GPU, thường gọi là device memory/VRAM.
+- **Host:** CPU and system RAM.
+- **Device:** GPU and dedicated GPU memory, often called device memory/VRAM.
 
-Ứng dụng thường cấp phát buffer ở cả hai phía, sao chép dữ liệu từ host sang device, chạy kernel trên GPU rồi sao chép kết quả về host.
+Applications usually allocate buffers on both sides, copy input data from host to device, launch the GPU kernel, and copy results back to host.
 
 ~~~text
-RAM hệ thống (Host)
+System RAM (Host)
       │
       │ H2D copy
       ▼
-Bộ nhớ GPU (Device)
+GPU Memory (Device)
       │
-      │ GPU kernel đọc/tính/ghi
+      │ GPU kernel read/compute/write
       ▼
-Bộ nhớ GPU (Device)
+GPU Memory (Device)
       │
       │ D2H copy
       ▼
-RAM hệ thống (Host)
+System RAM (Host)
 ~~~
 
-Liên kết giữa CPU và GPU có thể là PCIe, NVLink hoặc interconnect khác tùy nền tảng. Chi phí truyền dữ liệu có thể lớn so với thời gian kernel, đặc biệt khi dữ liệu nhỏ hoặc chỉ xử lý một lần.
+The link between CPU and GPU may be PCIe, NVLink, or another interconnect depending on the platform. Data transfer costs can dominate kernel runtime, especially for small datasets or single-pass computations.
 
-### 6.2. Kernel launch overhead
+### 6.2. Kernel Launch Overhead
 
-Khởi chạy kernel có overhead để runtime/driver thiết lập công việc và đưa lệnh tới GPU. Nếu kernel chỉ thực hiện vài phép toán trên ít phần tử, overhead có thể lớn hơn thời gian tính toán.
+Launching a kernel incurs overhead for the runtime/driver to set up work and dispatch commands to the GPU. If a kernel performs only a few operations on a small dataset, launch overhead can exceed compute time.
 
-Một cách cải thiện là gom nhiều công việc nhỏ thành kernel lớn hơn, tái sử dụng dữ liệu trên GPU hoặc dùng batching. Nhưng gom quá nhiều có thể tăng bộ nhớ tạm, latency và độ phức tạp.
+Improvements include fusing small jobs into larger kernels, keeping data resident on the GPU across operations, or batching. Excessive batching, however, can increase temporary memory usage, latency, and complexity.
 
-### 6.3. Pinned memory và asynchronous copy
+### 6.3. Pinned Memory and Asynchronous Copies
 
-Một số runtime hỗ trợ pinned/page-locked host memory để tăng hiệu quả truyền dữ liệu và cho phép copy bất đồng bộ với điều kiện phù hợp. Pinned memory không bị hệ điều hành di chuyển/paging theo cách thông thường trong thời gian được pin, vì vậy dùng quá nhiều có thể làm giảm linh hoạt quản lý RAM.
+Some runtimes support pinned/page-locked host memory to speed up transfers and enable asynchronous copies under suitable conditions. Pinned memory cannot be paged/moved normally by the OS while pinned, so overusing it reduces RAM management flexibility.
 
-Asynchronous copy và stream cho phép chồng lấp copy với tính toán khi phần cứng và dependency cho phép. Muốn overlap hiệu quả, cần buffer riêng, quản lý lifetime và đồng bộ đúng thời điểm.
+Asynchronous copies and streams allow overlapping data transfers with computation when hardware and dependencies allow. Effective overlap requires separate buffers, careful lifetime management, and proper synchronization.
 
-### 6.4. Unified/managed memory
+### 6.4. Unified/Managed Memory
 
-Một số nền tảng cung cấp unified hoặc managed memory, cho phép CPU và GPU truy cập không gian bộ nhớ được quản lý thống nhất hơn. Runtime có thể di chuyển trang hoặc đồng bộ quyền truy cập giữa các thiết bị.
+Some platforms provide unified or managed memory, giving CPU and GPU a more uniformly managed address space. The runtime migrates pages or coordinates access across devices.
 
-Điều này đơn giản hóa lập trình, nhưng không loại bỏ chi phí di chuyển dữ liệu hoặc page fault giữa CPU/GPU. Hiệu năng vẫn phụ thuộc locality, truy cập và chính sách runtime.
+This simplifies programming, yet does not eliminate data movement costs or CPU/GPU page-fault overhead. Performance still depends on locality, access patterns, and runtime policies.
 
-## 7. Ví dụ CUDA: cộng hai vector
+## 7. CUDA Example: Vector Addition
 
-Ví dụ dưới đây minh họa cấu trúc cơ bản của một chương trình CUDA. Mỗi thread xử lý một phần tử; block và grid tạo ra nhiều thread để xử lý toàn mảng.
+The example below illustrates the basic structure of a CUDA program. Each thread handles one element; blocks and grids create enough threads to cover the entire array.
 
 ~~~cuda
 #include <cuda_runtime.h>
@@ -610,115 +610,115 @@ int main(void) {
 }
 ~~~
 
-Biên dịch bằng CUDA compiler trong môi trường đã cài CUDA Toolkit:
+Compile with the CUDA compiler in an environment with CUDA Toolkit installed:
 
 ~~~sh
 nvcc vector_add.cu -o vector_add
 ./vector_add
 ~~~
 
-Kết quả kiểm tra mẫu:
+Sample verification output:
 
 ~~~text
 c[10] = 30.0
 ~~~
 
-Giải thích:
+Explanation:
 
-- Kernel vector_add được gọi với grid gồm nhiều block, mỗi block có 256 thread.
-- threadIdx.x là chỉ số thread trong block; blockIdx.x là chỉ số block trong grid.
-- Công thức tính i tạo chỉ số toàn cục.
-- Điều kiện i < n bảo vệ phần tử cuối khi số phần tử không chia hết kích thước block.
-- Dữ liệu được sao chép H2D trước kernel và D2H sau khi kernel hoàn tất.
-- cudaDeviceSynchronize chờ kernel hoàn tất và giúp phát hiện lỗi thực thi bất đồng bộ.
+- The vector_add kernel launches with a grid of blocks, each containing 256 threads.
+- threadIdx.x is the thread index within a block; blockIdx.x is the block index within the grid.
+- The expression for i computes the global element index.
+- The i < n guard protects tail bounds when element count is not a multiple of block size.
+- Data is copied H2D before the kernel and D2H after completion.
+- cudaDeviceSynchronize waits for the kernel to finish and surfaces asynchronous execution errors.
 
-Ví dụ dùng cấp phát và copy đồng bộ để dễ hiểu. Ứng dụng sản xuất cần cân nhắc stream, pinned memory, tái sử dụng buffer và kiểm tra chi phí copy. Không phải bài toán nào cũng nhanh hơn khi chuyển sang GPU.
+The example uses synchronous allocations and copies for clarity. Production applications should consider streams, pinned memory, buffer reuse, and transfer overhead. Not every problem runs faster when offloaded to a GPU.
 
-## 8. Đo hiệu năng song song
+## 8. Measuring Parallel Performance
 
 ### 8.1. Speedup
 
-**Speedup** cho biết chương trình nhanh hơn bao nhiêu lần so với phiên bản tham chiếu:
+**Speedup** indicates how many times faster a program runs relative to a reference version:
 
 \[
 S(p)=\frac{T(1)}{T(p)}
 \]
 
-Trong đó \(T(1)\) là thời gian chạy tuần tự hoặc baseline được chọn, còn \(T(p)\) là thời gian chạy với p đơn vị xử lý. Cần dùng cùng workload và cách đo nhất quán.
+Where \(T(1)\) is the sequential or chosen baseline runtime, and \(T(p)\) is the runtime with p processing units. Use the same workload and consistent measurement methodology.
 
-Nếu chương trình mất 10 giây trên một lõi và 3 giây trên bốn lõi:
+If a program takes 10 seconds on one core and 3 seconds on four cores:
 
 \[
 S(4)=\frac{10}{3}\approx 3{,}33
 \]
 
-Đây là speedup 3,33 lần, thấp hơn mức lý tưởng 4 lần.
+This is a 3.33× speedup, below the ideal 4×.
 
-### 8.2. Parallel efficiency
+### 8.2. Parallel Efficiency
 
 \[
 E(p)=\frac{S(p)}{p}
 \]
 
-Với ví dụ trên:
+For the example above:
 
 \[
 E(4)=\frac{3{,}33}{4}\approx 0{,}833=83{,}3\%
 \]
 
-Efficiency cho biết mức sử dụng hiệu quả tương đối của p đơn vị xử lý theo mô hình speedup. Nó không phải phần trăm CPU utilization.
+Efficiency indicates relative utilization across p units under the speedup model. It is not CPU utilization percentage.
 
 ### 8.3. Amdahl's Law
 
-Amdahl's Law mô tả giới hạn speedup khi một phần chương trình không thể song song hóa:
+Amdahl's Law describes speedup limits when part of a program cannot be parallelized:
 
 \[
 S(p)=\frac{1}{(1-f)+\frac{f}{p}}
 \]
 
-Trong đó f là tỷ lệ thời gian có thể song song hóa, còn \(1-f\) là phần tuần tự.
+Where f is the parallelizable time fraction, and \(1-f\) is the sequential fraction.
 
-Nếu 90% chương trình có thể song song hóa và dùng 8 lõi:
+If 90% of a program is parallelizable and 8 cores are used:
 
 \[
 S(8)=\frac{1}{0{,}1+\frac{0{,}9}{8}}
 \approx 4{,}71
 \]
 
-Dù có 8 lõi, speedup tối đa theo giả định này chỉ khoảng 4,71 lần. Khi p tiến tới vô hạn, giới hạn là:
+Even with 8 cores, maximum speedup under these assumptions is only about 4.71×. As p approaches infinity, the limit is:
 
 \[
 S_{\max}=\frac{1}{1-f}
 \]
 
-Amdahl nhấn mạnh rằng phần tuần tự và chi phí đồng bộ có thể giới hạn lợi ích khi tăng số lõi.
+Amdahl highlights that sequential code and synchronization overhead can cap the benefits of adding cores.
 
 ### 8.4. Gustafson's Law
 
-Gustafson xét tình huống khi quy mô bài toán tăng theo số bộ xử lý, trong khi thời gian chạy được giữ gần cố định bằng cách giao thêm việc song song.
+Gustafson examines the scenario where problem size grows alongside processor count while runtime stays roughly fixed by assigning extra parallel work.
 
 \[
 S_G(p)=p-\alpha(p-1)
 \]
 
-Trong đó \(\alpha\) là tỷ lệ thời gian tuần tự trong lần chạy song song theo mô hình của định luật. Góc nhìn này phù hợp khi hệ thống nhiều lõi cho phép xử lý dữ liệu lớn hơn thay vì chỉ chạy cùng một bài toán nhanh hơn.
+Where \(\alpha\) is the sequential time fraction in the parallel run under the law's model. This view fits when multicore/GPU systems enable processing larger datasets rather than simply running one fixed problem faster.
 
-Amdahl và Gustafson không mâu thuẫn; chúng dùng giả định và câu hỏi khác nhau: tăng tốc một workload cố định hay tăng kích thước workload theo năng lực hệ thống.
+Amdahl and Gustafson do not contradict; they address different assumptions and questions: speeding up a fixed workload vs. scaling workload size with system capacity.
 
-## 9. Roofline: tính toán hay băng thông bộ nhớ là nút thắt?
+## 9. Roofline: Is Compute or Memory Bandwidth the Bottleneck?
 
-### 9.1. Operational intensity
+### 9.1. Operational Intensity
 
-Một chương trình có thể bị giới hạn bởi năng lực tính toán (compute-bound) hoặc băng thông bộ nhớ (memory-bound).
+A program can be limited by compute capability (compute-bound) or memory bandwidth (memory-bound).
 
-**Operational intensity** là số phép toán thực hiện trên mỗi byte dữ liệu được chuyển từ bộ nhớ theo định nghĩa đo đã chọn, thường biểu diễn FLOP/byte.
+**Operational intensity** is the number of operations performed per byte of data transferred from memory under a chosen measurement definition, typically expressed in FLOP/byte.
 
-- Intensity thấp: ít phép tính trên mỗi byte; dễ bị giới hạn bởi băng thông.
-- Intensity cao: nhiều phép tính trên mỗi byte; có khả năng bị giới hạn bởi throughput tính toán.
+- Low intensity: few operations per byte; likely limited by bandwidth.
+- High intensity: many operations per byte; potentially limited by compute throughput.
 
-### 9.2. Mô hình Roofline
+### 9.2. The Roofline Model
 
-Mô hình Roofline ước lượng hiệu năng tối đa bằng giá trị nhỏ hơn giữa đỉnh tính toán và giới hạn do băng thông:
+The Roofline model estimates upper-bound performance as the minimum of peak compute and the bandwidth ceiling:
 
 \[
 Performance \leq
@@ -726,7 +726,7 @@ Performance \leq
 \]
 
 ~~~text
-Hiệu năng
+Performance
   ^
   |                         __________ Peak compute
   |                       /
@@ -734,192 +734,192 @@ Hiệu năng
   |                   /
   |                 /
   |_______________/__________________> Operational intensity
-       giới hạn băng thông
+       bandwidth ceiling
 ~~~
 
-Đây là mô hình khái niệm. Đỉnh tính toán và băng thông phải được lấy từ cùng nền tảng, kiểu dữ liệu và điều kiện đo phù hợp. Cache reuse, locality, vectorization, NUMA và truyền host-device có thể làm thay đổi điểm vận hành.
+This is a conceptual model. Peak compute and bandwidth must be measured on the same platform, data type, and matching conditions. Cache reuse, locality, vectorization, NUMA, and host–device transfers shift the operating point.
 
-### 9.3. Hướng tối ưu theo nút thắt
+### 9.3. Bottleneck-Driven Optimization
 
-Nếu compute-bound:
+If compute-bound:
 
-- Dùng SIMD hoặc GPU phù hợp.
-- Giảm số phép toán không cần thiết.
-- Tăng ILP và vectorization.
-- Tận dụng thư viện tối ưu cho phép toán phổ biến.
+- Use SIMD or GPU appropriately.
+- Eliminate redundant operations.
+- Increase ILP and vectorization.
+- Leverage optimized libraries for common operations.
 
-Nếu memory-bound:
+If memory-bound:
 
-- Cải thiện locality và layout dữ liệu.
-- Giảm số lần đọc/ghi.
-- Tái sử dụng dữ liệu trong cache hoặc shared memory.
-- Gộp truy cập để tăng coalescing trên GPU.
-- Tránh false sharing và truy cập NUMA remote.
-- Tăng operational intensity khi thuật toán cho phép.
+- Improve locality and data layout.
+- Reduce reads/writes.
+- Reuse data in cache or shared memory.
+- Coalesce memory accesses on GPUs.
+- Avoid false sharing and remote NUMA accesses.
+- Increase operational intensity when the algorithm allows.
 
-## 10. Chọn cấp song song phù hợp
+## 10. Choosing the Right Level of Parallelism
 
-| Đặc điểm workload | Cấp song song có thể phù hợp | Lý do và điều kiện |
+| Workload Characteristics | Potentially Suitable Level | Rationale and Conditions |
 | --- | --- | --- |
-| Một luồng có nhiều phép tính độc lập | ILP | CPU có thể thực thi chồng lấp nếu dependency và tài nguyên cho phép |
-| Cùng phép toán trên mảng số liên tục | SIMD | Vector lanes xử lý nhiều phần tử trong một lệnh |
-| Nhiều phần dữ liệu độc lập trên CPU | Multicore/TLP | Chia workload cho nhiều luồng và lõi |
-| Ma trận lớn, xử lý ảnh, mô phỏng | GPU/SIMT | Nhiều luồng nhẹ và throughput cao nếu dữ liệu đủ lớn |
-| Pipeline nhiều giai đoạn khác nhau | Task parallelism | Mỗi nhóm luồng phụ trách một giai đoạn |
-| Workload nhỏ, nhiều nhánh và phụ thuộc | Có thể chạy tuần tự trên CPU | Overhead song song có thể lớn hơn lợi ích |
-| Tác vụ cần latency thấp, điều khiển phức tạp | CPU | Ít overhead truyền và điều phối hơn trong nhiều trường hợp |
+| Single thread with many independent ops | ILP | CPU can overlap execution if dependencies and resources permit |
+| Same operation on contiguous numeric arrays | SIMD | Vector lanes process multiple elements per instruction |
+| Multiple independent data partitions on CPU | Multicore/TLP | Split workload across multiple threads and cores |
+| Large matrices, image processing, simulations | GPU/SIMT | High thread counts and throughput if dataset is large enough |
+| Multi-stage pipeline with distinct steps | Task parallelism | Each thread group handles a stage |
+| Small workload, heavy branching and dependencies | Likely sequential on CPU | Parallel overhead can exceed gains |
+| Low-latency task, complex control flow | CPU | Lower transfer and coordination overhead in many cases |
 
-Không nên chọn GPU chỉ vì GPU có nhiều đơn vị xử lý. Nếu dữ liệu phải sao chép qua bus, kernel nhỏ hoặc workload có nhiều nhánh phân kỳ, CPU có thể nhanh hơn. Tương tự, SIMD không giúp nếu dữ liệu bị giới hạn bởi băng thông hoặc các phần tử phụ thuộc nhau.
+Do not choose a GPU solely because it has many processing units. If data must cross a bus, kernels are tiny, or branching diverges heavily, a CPU can be faster. Similarly, SIMD will not help if data is bandwidth-limited or elements depend on one another.
 
-## 11. Các chi phí và giới hạn thường gặp
+## 11. Common Overheads and Limitations
 
-### 11.1. Chi phí tạo luồng và phân chia công việc
+### 11.1. Thread Creation and Work Distribution Overhead
 
-Tạo luồng, đánh thức luồng, lập lịch và kết hợp kết quả đều tốn thời gian. Với tác vụ rất nhỏ, chi phí này có thể lớn hơn công việc cần xử lý. Thread pool, batching và task granularity phù hợp có thể giảm overhead.
+Creating threads, waking threads, scheduling, and combining results all take time. For tiny tasks, this overhead can exceed the work itself. Thread pools, batching, and proper task granularity reduce overhead.
 
-### 11.2. Synchronization overhead
+### 11.2. Synchronization Overhead
 
-Mutex, barrier, atomic và condition variable giúp bảo đảm đúng nhưng có chi phí. Nếu mọi luồng phải đợi một điểm đồng bộ thường xuyên, chương trình có thể gần như chạy tuần tự ở các đoạn đó.
+Mutexes, barriers, atomics, and condition variables ensure correctness at a cost. If all threads wait frequently at synchronization points, execution can become nearly sequential across those sections.
 
-### 11.3. Load imbalance
+### 11.3. Load Imbalance
 
-Nếu một luồng nhận phần việc nặng hơn nhiều luồng khác, các lõi nhanh sẽ rảnh khi chờ luồng chậm nhất. Dynamic scheduling hoặc work stealing có thể cải thiện cân bằng, nhưng thêm chi phí điều phối.
+If one thread gets much heavier work than others, fast cores sit idle waiting for the slowest thread. Dynamic scheduling or work stealing improves balance while adding coordination cost.
 
-### 11.4. Memory bandwidth saturation
+### 11.4. Memory Bandwidth Saturation
 
-Nhiều lõi cùng đọc/ghi RAM có thể bão hòa bộ điều khiển bộ nhớ. Thêm lõi không làm băng thông tăng tuyến tính; khi đã đạt giới hạn, speedup dừng hoặc giảm.
+Multiple cores reading/writing RAM concurrently can saturate the memory controller. Adding cores does not scale bandwidth linearly; once saturated, speedup stalls or drops.
 
-### 11.5. GPU transfer và launch overhead
+### 11.5. GPU Transfer and Launch Overhead
 
-Dữ liệu nhỏ, kernel ngắn hoặc copy qua lại thường xuyên có thể khiến GPU không có lợi. Cần đo toàn bộ pipeline: cấp phát, H2D, kernel, D2H và đồng bộ.
+Small data, short kernels, or frequent round-trip copies can make GPU execution unprofitable. Measure the entire pipeline: allocation, H2D, kernel, D2H, and synchronization.
 
-### 11.6. Power và thermal limits
+### 11.6. Power and Thermal Limits
 
-Khi nhiều lõi hoặc đơn vị GPU hoạt động mạnh, công suất và nhiệt độ tăng. CPU/GPU có thể giảm tần số để nằm trong giới hạn điện/nhiệt. Kết quả benchmark dài có thể khác phép đo ngắn do thermal throttling và power management.
+When many CPU cores or GPU units run heavily, power and temperature rise. CPUs/GPUs may throttle frequencies to stay within electrical/thermal envelopes. Long benchmark runs can differ from short bursts due to thermal throttling and power management.
 
-## 12. Quy trình đo và tối ưu
+## 12. Measurement and Optimization Workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định baseline:** chạy phiên bản tuần tự hoặc cấu hình hiện tại trên workload đại diện.
-2. **Profile:** tìm đoạn chiếm nhiều thời gian; tách CPU time, wait time, memory và I/O.
-3. **Phân loại:** compute-bound, memory-bound, latency-bound hay synchronization-bound.
-4. **Chọn cấp song song:** ILP, SIMD, multicore, GPU hoặc phối hợp.
-5. **Đo chi phí phụ:** thread startup, scheduling, data copy, kernel launch và synchronization.
-6. **Kiểm tra tính đúng:** so kết quả với baseline, kiểm tra race, overflow và sai số số thực.
-7. **Đo nhiều lần:** dùng warm-up phù hợp, cùng input, ghi median và phân vị khi cần.
-8. **Tối ưu từng thay đổi:** tránh đổi nhiều yếu tố cùng lúc khiến khó xác định nguyên nhân.
+1. **Establish baseline:** run the sequential version or current configuration on a representative workload.
+2. **Profile:** locate hotspots; separate CPU time, wait time, memory, and I/O.
+3. **Classify:** compute-bound, memory-bound, latency-bound, or synchronization-bound.
+4. **Select parallelism level:** ILP, SIMD, multicore, GPU, or a combination.
+5. **Measure overhead:** thread startup, scheduling, data copies, kernel launches, and synchronization.
+6. **Verify correctness:** compare outputs with the baseline; check races, overflow, and floating-point accuracy.
+7. **Repeat measurements:** use proper warm-up, identical inputs, and report median and percentiles as needed.
+8. **Optimize one change at a time:** avoid changing multiple factors simultaneously, which obscures root causes.
 
-Công cụ có thể gồm:
+Tools may include:
 
 - Compiler optimization/vectorization reports.
-- Linux perf để quan sát cycles, instructions, cache misses và scheduling.
-- Sanitizer hoặc công cụ phát hiện data race.
-- Profiler của GPU như Nsight hoặc công cụ tương ứng của nhà cung cấp.
-- Bộ benchmark của ứng dụng với input đại diện.
+- Linux perf to observe cycles, instructions, cache misses, and scheduling.
+- Sanitizers or data-race detectors.
+- GPU profilers such as Nsight or vendor-equivalent tools.
+- Application benchmarks with representative inputs.
 
-Không nên chỉ so thời gian kernel GPU với thời gian CPU nếu ứng dụng thực tế còn phải sao chép dữ liệu và đồng bộ. Hãy đo end-to-end latency và throughput.
+Do not compare GPU kernel time alone against CPU time when the real application must also copy data and synchronize. Measure end-to-end latency and throughput.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: nhận diện cấp song song
+### Exercise 1: Identifying Parallelism Level
 
-CPU thực hiện một lệnh cộng vector trên tám cặp số nguyên trong một thanh ghi 256 bit. Đây là cấp song song nào?
+A CPU executes one vector add instruction over eight integer pairs in a 256-bit register. Which level of parallelism is this?
 
-**Gợi ý:** SIMD. Một lệnh áp dụng cùng thao tác trên nhiều lane dữ liệu.
+**Hint:** SIMD. One instruction applies the same operation across multiple data lanes.
 
-### Bài 2: ILP
+### Exercise 2: ILP
 
-Hai lệnh đầu độc lập nhưng lệnh thứ ba dùng kết quả lệnh thứ nhất. CPU superscalar có thể khai thác phần song song nào?
+The first two instructions are independent, while the third uses the first's result. What parallelism can a superscalar CPU exploit?
 
-**Gợi ý:** Hai lệnh độc lập có thể được phát hành/thực thi chồng lấp nếu tài nguyên sẵn sàng; lệnh thứ ba phải chờ kết quả phụ thuộc.
+**Hint:** The two independent instructions can be issued/executed overlapped if resources are available; the third must wait on the dependent result.
 
-### Bài 3: tính SIMD lanes
+### Exercise 3: Calculating SIMD Lanes
 
-Một thanh ghi vector rộng 512 bit xử lý số nguyên 32 bit. Có bao nhiêu lane?
+A 512-bit vector register processes 32-bit integers. How many lanes are there?
 
-**Gợi ý:**
+**Hint:**
 
 \[
-512/32=16\ \text{lane}
+512/32=16\ \text{lanes}
 \]
 
-### Bài 4: Amdahl
+### Exercise 4: Amdahl
 
-Một chương trình có 80% thời gian có thể song song hóa. Nếu dùng 4 lõi, speedup lý tưởng theo Amdahl là bao nhiêu?
+A program has 80% parallelizable runtime. With 4 cores, what is the ideal speedup under Amdahl's law?
 
-**Gợi ý:**
+**Hint:**
 
 \[
 S(4)=\frac{1}{0{,}2+\frac{0{,}8}{4}}
 =\frac{1}{0{,}4}=2{,}5
 \]
 
-### Bài 5: false sharing
+### Exercise 5: False Sharing
 
-Hai luồng cập nhật hai biến khác nhau nhưng hiệu năng giảm khi chạy đa lõi. Hai biến có thể nằm cùng cache line. Hiện tượng gì xảy ra?
+Two threads update two different variables, yet performance drops under multicore execution. The two variables may share a cache line. What phenomenon is occurring?
 
-**Gợi ý:** False sharing. Cache coherence phải chuyển quyền sở hữu cache line giữa các lõi dù các biến logic khác nhau.
+**Hint:** False sharing. Cache coherence must transfer cache-line ownership between cores even though the logical variables differ.
 
-### Bài 6: GPU divergence
+### Exercise 6: GPU Divergence
 
-Trong một warp, một nửa thread đi nhánh if, nửa còn lại đi nhánh else. Vì sao throughput có thể giảm?
+Within a warp, half the threads take the if branch and half take the else branch. Why might throughput drop?
 
-**Gợi ý:** GPU có thể phải thực thi từng đường nhánh với mask; một phần lane không hoạt động trong mỗi lượt.
+**Hint:** The GPU may have to execute each branch path with masking; a portion of lanes sits inactive during each pass.
 
-### Bài 7: memory coalescing
+### Exercise 7: Memory Coalescing
 
-Các thread trong warp đọc các phần tử liên tiếp của mảng. Vì sao thường hiệu quả hơn việc mỗi thread đọc một địa chỉ cách xa nhau?
+Threads in a warp read consecutive array elements. Why is this usually more efficient than each thread reading widely separated addresses?
 
-**Gợi ý:** Truy cập liên tiếp có thể được gộp thành ít giao dịch bộ nhớ hơn, tận dụng băng thông và cache tốt hơn.
+**Hint:** Contiguous accesses can be coalesced into fewer memory transactions, utilizing bandwidth and caches better.
 
-### Bài 8: CPU hay GPU?
+### Exercise 8: CPU or GPU?
 
-Một tác vụ xử lý 100 phần tử, mỗi phần tử chỉ có vài phép toán và dữ liệu phải copy sang GPU rồi copy về. Vì sao CPU có thể nhanh hơn?
+A task processes 100 elements, with only a few operations per element, and data must be copied to the GPU and back. Why might the CPU be faster?
 
-**Gợi ý:** Chi phí kernel launch và H2D/D2H copy có thể lớn hơn thời gian tính toán. GPU có lợi hơn khi khối lượng đủ lớn hoặc dữ liệu được giữ trên device để tái sử dụng.
+**Hint:** Kernel launch and H2D/D2H copy overhead can exceed computation time. GPUs pay off when workloads are large enough or data stays resident on the device for reuse.
 
-### Bài 9: memory-bound hay compute-bound?
+### Exercise 9: Memory-Bound or Compute-Bound?
 
-Một vòng lặp đọc nhiều mảng lớn, thực hiện một phép cộng và ghi kết quả cho mỗi phần tử. Nút thắt có thể là gì?
+A loop reads multiple large arrays, performs one addition, and writes the result per element. What is the likely bottleneck?
 
-**Gợi ý:** Có thể memory-bound vì lượng byte di chuyển lớn so với số phép toán. Cần đo operational intensity và băng thông thực tế.
+**Hint:** Likely memory-bound because bytes moved are large relative to operations performed. Measure operational intensity and actual bandwidth.
 
-### Bài 10: chọn schedule
+### Exercise 10: Choosing a Schedule
 
-Một vòng lặp OpenMP có thời gian mỗi iteration gần như bằng nhau. Vì sao schedule(static) có thể phù hợp?
+An OpenMP loop has nearly equal duration per iteration. Why can schedule(static) be suitable?
 
-**Gợi ý:** Chia phần việc trước với overhead điều phối thấp và cân bằng tải tương đối tốt khi iteration đồng đều. Nếu thời gian iteration biến thiên lớn, dynamic/guided có thể phù hợp hơn.
+**Hint:** It assigns work upfront with low coordination overhead and good load balance when iterations are uniform. If iteration times vary widely, dynamic/guided may fit better.
 
-## 14. Thuật ngữ cốt lõi
+## 14. Key Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **ILP** | Song song mức lệnh bên trong một luồng |
-| **Pipeline** | Chia quá trình thực thi lệnh thành các giai đoạn có thể chồng lấp |
-| **Superscalar** | CPU có thể phát hành nhiều lệnh trong một chu kỳ |
-| **Out-of-order execution** | Thực thi lệnh ngoài thứ tự khi dependency cho phép |
-| **RAW/WAR/WAW** | Các loại phụ thuộc đọc/ghi giữa lệnh |
-| **Branch prediction** | Dự đoán hướng nhánh để giảm stall |
-| **SIMD** | Một lệnh xử lý nhiều phần tử dữ liệu |
-| **Vector lane** | Phần tử dữ liệu được xử lý trong thanh ghi vector |
-| **Auto-vectorization** | Compiler tự biến đổi vòng lặp thành thao tác vector |
-| **TLP** | Song song mức luồng |
-| **Data/task parallelism** | Chia dữ liệu / chia công việc theo tác vụ |
-| **OpenMP** | API/chỉ thị hỗ trợ lập trình song song trên CPU |
-| **Race condition** | Kết quả phụ thuộc thứ tự truy cập đồng thời không được đồng bộ |
-| **False sharing** | Các luồng sửa dữ liệu khác nhau nhưng chung cache line |
-| **Cache coherence** | Cơ chế phối hợp bản sao cache giữa các lõi |
-| **NUMA** | Truy cập bộ nhớ có chi phí phụ thuộc vị trí CPU |
-| **SIMT** | Mô hình nhiều luồng logic thực thi theo nhóm lệnh |
-| **Warp / wavefront** | Nhóm thread được GPU lập lịch/thực thi cùng nhau |
-| **Divergence** | Các thread trong nhóm đi theo các nhánh khác nhau |
-| **Memory coalescing** | Gộp truy cập bộ nhớ của nhiều thread thành giao dịch hiệu quả |
-| **Occupancy** | Tỷ lệ warp hoạt động so với khả năng tối đa của đơn vị GPU |
-| **Kernel launch** | Khởi chạy một kernel GPU |
-| **H2D / D2H** | Truyền dữ liệu host-to-device / device-to-host |
-| **Speedup / efficiency** | Mức tăng tốc / hiệu quả tương đối khi tăng số đơn vị xử lý |
-| **Amdahl / Gustafson** | Mô hình giới hạn speedup với workload cố định / workload tăng theo năng lực |
-| **Roofline** | Mô hình ước lượng giới hạn hiệu năng theo compute và bandwidth |
+| **ILP** | Instruction-level parallelism within a single thread |
+| **Pipeline** | Splitting instruction execution into stages that can overlap |
+| **Superscalar** | CPU capable of issuing multiple instructions per cycle |
+| **Out-of-order execution** | Executing instructions out of program order when dependencies permit |
+| **RAW/WAR/WAW** | Read/write dependency types between instructions |
+| **Branch prediction** | Predicting branch direction to reduce pipeline stalls |
+| **SIMD** | Single instruction processing multiple data elements |
+| **Vector lane** | A data element slot inside a vector register |
+| **Auto-vectorization** | Compiler automatically transforming loops into vector operations |
+| **TLP** | Thread-level parallelism |
+| **Data/task parallelism** | Partitioning by data / partitioning work by tasks |
+| **OpenMP** | API/directives supporting parallel programming on CPUs |
+| **Race condition** | Result depending on unsynchronized concurrent access order |
+| **False sharing** | Threads modifying distinct variables sharing a cache line |
+| **Cache coherence** | Mechanism coordinating cached copies across cores |
+| **NUMA** | Memory access whose cost depends on CPU socket/node placement |
+| **SIMT** | Execution model where logical threads execute in instruction groups |
+| **Warp / wavefront** | Thread group scheduled and executed together on a GPU |
+| **Divergence** | Threads in a group following different branch paths |
+| **Memory coalescing** | Merging memory accesses of multiple threads into efficient transactions |
+| **Occupancy** | Ratio of active warps to maximum hardware warp capacity on a GPU unit |
+| **Kernel launch** | Invoking a GPU kernel |
+| **H2D / D2H** | Host-to-device / device-to-host data transfer |
+| **Speedup / efficiency** | Relative speed gain / utilization efficiency as execution units increase |
+| **Amdahl / Gustafson** | Speedup models for fixed workloads / capacity-scaled workloads |
+| **Roofline** | Model estimating performance bounds from compute and bandwidth |
 
-Song song hóa hiệu quả bắt đầu bằng việc hiểu **đơn vị nào đang được chạy song song và dữ liệu di chuyển ra sao**. ILP giúp CPU chồng lấp lệnh; SIMD tăng số phần tử trên mỗi lệnh; đa lõi chạy nhiều luồng; GPU khai thác throughput trên số lượng lớn thread. Nhưng mọi cấp đều chịu giới hạn từ dependency, bộ nhớ, đồng bộ, cân bằng tải và chi phí điều phối. Hãy đo workload đầu-cuối, xác định nút thắt rồi chọn đúng cơ chế; số lõi, độ rộng vector hay số thread lớn chỉ có ích khi chúng làm tăng công việc hữu ích hoàn thành trong cùng khoảng thời gian.
+Effective parallelization starts with understanding **what unit is running in parallel and how data moves**. ILP overlaps instructions inside the CPU; SIMD increases elements per instruction; multicore runs multiple threads; GPUs exploit throughput across massive thread counts. Every level faces limits from dependencies, memory, synchronization, load balance, and coordination overhead. Measure workloads end-to-end, identify the bottleneck, and pick the right mechanism; more cores, wider vectors, or more threads only help when they increase useful work completed in the same amount of time.

@@ -1,48 +1,48 @@
-# Lựa chọn kiến trúc
+# Choosing an Architecture
 
-Kiến trúc của một **Domain-Specific Language (DSL)** quyết định cách ngôn ngữ được biểu diễn, phân tích, kiểm tra, thực thi và tích hợp với các hệ thống khác. Một DSL có thể dùng cú pháp riêng với parser độc lập, tận dụng cú pháp của một ngôn ngữ lập trình có sẵn, được diễn giải trực tiếp hoặc biên dịch thành một dạng biểu diễn khác. Mỗi lựa chọn tạo ra những đánh đổi về trải nghiệm người dùng, độ phức tạp triển khai, hiệu năng và khả năng phát triển lâu dài.
+The architecture of a **Domain-Specific Language (DSL)** determines how the language is represented, parsed, validated, executed, and integrated with other systems. A DSL may use custom syntax with an independent parser, leverage an existing programming language's syntax, be interpreted directly, or be compiled into another representation. Each choice introduces trade-offs in user experience, implementation complexity, performance, and long-term maintainability.
 
-Không có một kiến trúc phù hợp cho mọi DSL. Kiến trúc cần bắt đầu từ miền nghiệp vụ, người sẽ sử dụng ngôn ngữ và công việc họ cần hoàn thành. DSL dành cho chuyên gia nghiệp vụ có thể cần cú pháp gần ngôn ngữ tự nhiên và công cụ trực quan. DSL dành cho lập trình viên có thể ưu tiên khả năng tích hợp IDE, kiểm tra kiểu và tái sử dụng thư viện của ngôn ngữ chủ. DSL mô tả quy trình chạy lâu dài có thể cần runtime, cơ chế lưu trạng thái và khả năng phục hồi sau lỗi.
+There is no single architecture suited to every DSL. Architecture must start from the business domain, the people who will use the language, and the tasks they need to accomplish. A DSL for domain experts may require natural-language-like syntax and visual tools. A DSL for developers may prioritize IDE integration, type checking, and reusing host-language libraries. A DSL describing long-running processes may need a runtime, state persistence, and failure recovery.
 
-## 1. Kiến trúc DSL gồm những gì?
+## 1. What Does DSL Architecture Consist Of?
 
-Khi thiết kế một DSL, cần xem xét ít nhất hai lớp kiến trúc có liên quan:
+When designing a DSL, at least two related architectural layers must be considered:
 
-- **Kiến trúc ngôn ngữ và công cụ phát triển** xác định cú pháp, mô hình trừu tượng, parser, phân tích ngữ nghĩa, trình soạn thảo, formatter và tài liệu.
-- **Kiến trúc thực thi** xác định cách một chương trình DSL được diễn giải, biên dịch, lập kế hoạch hoặc chuyển thành cấu hình để một hệ thống khác xử lý.
+- **Language and tooling architecture** defines syntax, abstract model, parser, semantic analysis, editor, formatter, and documentation.
+- **Execution architecture** defines how a DSL program is interpreted, compiled, planned, or transformed into configuration for another system to process.
 
-Hai lớp có thể dùng chung mô hình ngôn ngữ nhưng không nhất thiết nằm trong cùng một tiến trình hay cùng một sản phẩm. Ví dụ, trình soạn thảo có thể chạy trên máy lập trình viên, trong khi bộ kiểm tra và runtime chạy trên máy chủ CI hoặc nền tảng triển khai.
+Both layers may share the same language model without necessarily living in the same process or product. For example, the editor may run on a developer's machine, while the validator and runtime run on a CI server or deployment platform.
 
-Một kiến trúc tham khảo cho external DSL dạng văn bản:
+A reference architecture for a text-based external DSL:
 
 ```mermaid
 flowchart TD
-    A[File DSL hoặc trình soạn thảo] --> B[Lexer và Parser]
-    B --> C[AST hoặc mô hình ngôn ngữ]
-    C --> D[Phân tích ngữ nghĩa và kiểm tra]
-    D --> E[Biểu diễn trung gian]
-    E --> F{Chiến lược xử lý}
+    A[DSL File or Editor] --> B[Lexer and Parser]
+    B --> C[AST or Language Model]
+    C --> D[Semantic Analysis and Checking]
+    D --> E[Intermediate Representation]
+    E --> F{Processing Strategy}
     F --> G[Interpreter]
-    F --> H[Code generator]
-    F --> I[Model transformer]
+    F --> H[Code Generator]
+    F --> I[Model Transformer]
     G --> J[Runtime]
-    H --> K[Compiler hoặc hệ thống đích]
+    H --> K[Target Compiler or System]
     I --> K
     L[IDE, Formatter, Validator] --> B
     L --> C
 ```
 
-Đây là kiến trúc khái quát. Một DSL đơn giản có thể bỏ qua biểu diễn trung gian hoặc dùng parser có sẵn trong framework. Một DSL lớn có thể tách từng thành phần thành module hoặc dịch vụ riêng để hỗ trợ nhiều công cụ và môi trường thực thi.
+This is a conceptual architecture. A simple DSL may omit the intermediate representation or use an existing framework parser. A large DSL may split each component into separate modules or services to support multiple tools and execution environments.
 
-## 2. Lựa chọn Internal DSL hay External DSL
+## 2. Choosing Between an Internal DSL and an External DSL
 
-Đây thường là quyết định đầu tiên vì nó ảnh hưởng đến cách người dùng viết chương trình và lượng công cụ cần xây dựng.
+This is usually the first decision because it affects how users write programs and how much tooling needs to be built.
 
 ### 2.1. Internal DSL
 
-**Internal DSL** được xây dựng bên trong một ngôn ngữ lập trình chủ. Cú pháp của DSL tận dụng biểu thức, hàm, kiểu dữ liệu, generic, lambda hoặc cơ chế mở rộng của ngôn ngữ đó. Người dùng thực chất viết mã bằng ngôn ngữ chủ, nhưng các API được tổ chức để diễn đạt một miền cụ thể.
+An **Internal DSL** is built inside a host programming language. The DSL's syntax leverages expressions, functions, data types, generics, lambdas, or extension mechanisms of that language. Users actually write code in the host language, but APIs are structured to express a specific domain.
 
-Ví dụ một DSL dạng fluent trong Java để mô tả quy tắc kiểm tra:
+Example of a fluent-style DSL in Java to describe validation rules:
 
 ```java
 Rule rule = rule("valid-order")
@@ -51,29 +51,29 @@ Rule rule = rule("valid-order")
     .then(order -> order.markReady());
 ```
 
-Trong ví dụ, các lời gọi `rule`, `when`, `and` và `then` tạo thành một cách biểu đạt chuyên biệt cho miền kiểm tra đơn hàng. Compiler Java vẫn phân tích cú pháp và kiểm tra kiểu cho chương trình.
+In this example, the calls `rule`, `when`, `and`, and `then` form a specialized way of expressing the order-validation domain. The Java compiler still parses syntax and checks types for the program.
 
-Ưu điểm của Internal DSL:
+Advantages of an Internal DSL:
 
-- Tái sử dụng compiler, hệ thống kiểu, debugger và công cụ IDE của ngôn ngữ chủ.
-- Dễ gọi thư viện, kiểu dữ liệu và API hiện có.
-- Có thể tận dụng kiểm tra kiểu tĩnh và refactoring của IDE.
-- Thường ít công việc hơn khi xây dựng parser và hạ tầng ngôn ngữ riêng.
+- Reuses the compiler, type system, debugger, and IDE tooling of the host language.
+- Easy to invoke existing libraries, data types, and APIs.
+- Can leverage static type checking and IDE refactoring.
+- Usually requires less effort than building a custom parser and language infrastructure.
 
-Giới hạn của Internal DSL:
+Limitations of an Internal DSL:
 
-- Cú pháp bị ràng buộc bởi ngôn ngữ chủ; khó tạo ra hình thức thật sự khác biệt.
-- Người dùng thường phải biết ngôn ngữ chủ và môi trường phát triển của nó.
-- Một số quy tắc miền chỉ có thể biểu đạt qua API hoặc cấu trúc mã tương đối dài.
-- Có thể vô tình để lộ chi tiết kỹ thuật của ngôn ngữ chủ vào mô hình nghiệp vụ.
+- Syntax is constrained by the host language; hard to create a truly distinct notation.
+- Users usually need to know the host language and its development environment.
+- Some domain rules can only be expressed through relatively verbose APIs or code constructs.
+- Technical details of the host language may inadvertently leak into the business model.
 
-Internal DSL phù hợp khi người dùng là lập trình viên, miền cần tích hợp sâu với ứng dụng và cú pháp hiện có đủ khả năng biểu đạt khái niệm.
+An Internal DSL fits when users are developers, the domain needs deep integration with the application, and existing syntax is expressive enough for domain concepts.
 
 ### 2.2. External DSL
 
-**External DSL** có cú pháp riêng, độc lập với ngôn ngữ lập trình chủ. Chương trình thường được lưu trong file riêng và được xử lý bằng parser hoặc công cụ chuyên dụng.
+An **External DSL** has its own syntax, independent of the host programming language. Programs are typically stored in separate files and processed by a dedicated parser or tooling.
 
-Ví dụ một DSL cấu hình quy trình:
+Example of a workflow configuration DSL:
 
 ```text
 pipeline "release" {
@@ -88,47 +88,47 @@ pipeline "release" {
 }
 ```
 
-External DSL có thể dùng từ khóa và cấu trúc phản ánh trực tiếp miền nghiệp vụ. Người viết không cần biểu đạt mọi thứ bằng cú pháp Java, Python hay một ngôn ngữ chủ cụ thể.
+An External DSL can use keywords and structures directly reflecting the business domain. Authors do not have to express everything in Java, Python, or a specific host language's syntax.
 
-Ưu điểm của External DSL:
+Advantages of an External DSL:
 
-- Kiểm soát được cú pháp và cách diễn đạt theo nhu cầu của miền.
-- Có thể hướng tới chuyên gia nghiệp vụ hoặc nhóm người dùng không phải lập trình viên.
-- Ngôn ngữ có thể độc lập với công nghệ triển khai và ngôn ngữ dùng để xây dựng parser.
-- Có thể xây dựng công cụ riêng như validator, formatter, editor và trình hiển thị mô hình.
+- Full control over syntax and expressiveness tailored to domain needs.
+- Can target business experts or non-programmer user groups.
+- The language can be independent of deployment technology and the language used to build the parser.
+- Dedicated tools such as validators, formatters, editors, and model visualizers can be built.
 
-Chi phí và giới hạn:
+Costs and limitations:
 
-- Cần xây dựng hoặc cấu hình lexer, parser và phân tích ngữ nghĩa.
-- Cần đầu tư vào thông báo lỗi, formatter, syntax highlighting và hỗ trợ IDE.
-- Phải định nghĩa rõ kiểu dữ liệu, thư viện, cơ chế mở rộng và chính sách phiên bản.
-- Người dùng cần học một ngôn ngữ mới cùng bộ công cụ của nó.
+- Requires building or configuring a lexer, parser, and semantic analyzer.
+- Requires investing in error messages, formatter, syntax highlighting, and IDE support.
+- Must explicitly define data types, libraries, extension mechanisms, and versioning policies.
+- Users must learn a new language along with its toolchain.
 
-External DSL phù hợp khi cần cú pháp chuyên biệt, người dùng không nên phụ thuộc vào ngôn ngữ chủ hoặc miền có cấu trúc đủ đặc thù để xứng đáng với công cụ riêng.
+An External DSL fits when specialized syntax is needed, users should not depend on a host language, or the domain has distinctive structures that justify dedicated tooling.
 
-### 2.3. So sánh hai lựa chọn
+### 2.3. Comparing the Two Options
 
-| Tiêu chí | Internal DSL | External DSL |
+| Criterion | Internal DSL | External DSL |
 |---|---|---|
-| Cú pháp | Dựa trên ngôn ngữ chủ | Được thiết kế riêng |
-| Parser | Tái sử dụng parser/compiler của ngôn ngữ chủ | Cần parser hoặc công cụ ngôn ngữ riêng |
-| Tích hợp thư viện | Thường trực tiếp | Thông qua API, binding hoặc runtime |
-| Hỗ trợ IDE | Tận dụng công cụ của ngôn ngữ chủ | Cần tích hợp hoặc xây dựng công cụ riêng |
-| Người dùng | Thường là lập trình viên | Có thể là lập trình viên hoặc chuyên gia miền |
-| Tự do thiết kế cú pháp | Bị giới hạn | Cao hơn |
-| Chi phí ban đầu | Thường thấp hơn nếu API phù hợp | Thường cao hơn |
+| Syntax | Based on host language | Custom-designed |
+| Parser | Reuses host language parser/compiler | Needs custom parser or language tools |
+| Library integration | Usually direct | Via APIs, bindings, or runtime |
+| IDE support | Leverages host language tooling | Requires building or integrating dedicated tools |
+| Target users | Typically developers | Can be developers or domain experts |
+| Syntax design freedom | Constrained | Higher |
+| Initial cost | Usually lower if APIs fit | Usually higher |
 
-Hai lựa chọn không loại trừ nhau. Một sản phẩm có thể cung cấp External DSL cho người dùng và dùng API Internal DSL hoặc mô hình đối tượng bên trong để xử lý. Điều quan trọng là xác định một mô hình ngữ nghĩa thống nhất để các cách biểu đạt khác nhau không tạo ra hành vi khác nhau.
+The two options are not mutually exclusive. A product can provide an External DSL for users and use an Internal DSL API or object model internally for processing. What matters is defining a unified semantic model so different representations do not yield different behaviors.
 
-## 3. Lựa chọn hình thức biểu diễn: văn bản hay đồ họa
+## 3. Choosing the Representation: Textual or Graphical
 
-DSL có thể được biểu diễn bằng văn bản, sơ đồ đồ họa hoặc kết hợp cả hai.
+A DSL can be represented as text, graphical diagrams, or a combination of both.
 
-**DSL dạng văn bản** phù hợp khi cấu trúc có thể được diễn đạt tuần tự, cần quản lý bằng Git, review thay đổi hoặc tạo tự động. File văn bản cũng thuận tiện cho tìm kiếm, so sánh phiên bản và xử lý bằng pipeline CI.
+A **textual DSL** fits when structures can be expressed sequentially, managed in Git, reviewed via diffs, or generated programmatically. Text files are also convenient for searching, version comparison, and processing in CI pipelines.
 
-**DSL dạng đồ họa** phù hợp khi quan hệ giữa thành phần quan trọng hơn thứ tự văn bản, chẳng hạn sơ đồ luồng, mô hình trạng thái hoặc quy trình nhiều nhánh. Người dùng có thể thao tác bằng cách kéo thả các node và nối quan hệ.
+A **graphical DSL** fits when relationships between components matter more than textual order, such as flowcharts, state models, or multi-branch workflows. Users can manipulate them by dragging and dropping nodes and connecting edges.
 
-Ví dụ một quy trình có thể được biểu diễn bằng văn bản:
+For example, a workflow can be represented in text:
 
 ```text
 start -> validateOrder
@@ -137,7 +137,7 @@ reserveInventory -> authorizePayment
 authorizePayment -> confirmOrder
 ```
 
-Hoặc bằng sơ đồ node và cạnh:
+Or as a node-and-edge diagram:
 
 ```mermaid
 flowchart TD
@@ -147,15 +147,15 @@ flowchart TD
     D --> E[Confirm order]
 ```
 
-Nếu hỗ trợ cả hai hình thức, nên có một mô hình dữ liệu chuẩn ở giữa. Editor đồ họa và editor văn bản đọc, cập nhật cùng một mô hình; việc chuyển đổi qua lại cần bảo toàn ý nghĩa. Nếu không, một số thuộc tính có thể bị mất khi người dùng chỉnh sửa ở một giao diện rồi mở bằng giao diện còn lại.
+If both forms are supported, maintain a canonical data model in between. Both the graphical editor and textual editor read and update the same model; round-trip conversion must preserve meaning. Otherwise, some properties may be lost when users edit in one view and open in the other.
 
-## 4. Lựa chọn kiến trúc xử lý chương trình DSL
+## 4. Choosing the Program Processing Architecture
 
-Sau khi xác định hình thức ngôn ngữ, cần quyết định chương trình sẽ được xử lý như thế nào. Các chiến lược thường gặp gồm thông dịch, biên dịch và chuyển đổi mô hình.
+After determining the language form, decide how programs will be processed. Common strategies include interpretation, compilation, and model transformation.
 
-### 4.1. Thông dịch (Interpreter)
+### 4.1. Interpretation (Interpreter)
 
-Interpreter đọc cấu trúc chương trình DSL và thực hiện hành vi tương ứng trực tiếp hoặc thông qua một runtime. Thông thường, source được parse thành AST, sau đó interpreter duyệt AST và gọi các dịch vụ cần thiết.
+An interpreter reads the DSL program structure and executes the corresponding behavior directly or through a runtime. Typically, source is parsed into an AST, and the interpreter traverses the AST and invokes required services.
 
 ```mermaid
 flowchart LR
@@ -165,25 +165,25 @@ flowchart LR
     D --> E[Domain services]
 ```
 
-Ví dụ, một DSL tính phí vận chuyển có thể tạo AST biểu diễn điều kiện và biểu thức. Interpreter duyệt cây, đọc giá trị đầu vào và tính kết quả.
+For example, a shipping-fee DSL can build an AST representing conditions and expressions. The interpreter walks the tree, reads input values, and calculates the result.
 
-Ưu điểm:
+Advantages:
 
-- Có thể triển khai nhanh và dễ thử nghiệm với ngôn ngữ nhỏ.
-- Thay đổi chương trình thường không cần chạy một bước biên dịch độc lập.
-- Có thể kiểm soát ngữ cảnh, quyền và giới hạn thực thi tại runtime.
-- Dễ xây dựng chế độ mô phỏng hoặc giải thích từng bước.
+- Quick to implement and easy to prototype for small languages.
+- Program changes usually do not require a separate compilation step.
+- Context, permissions, and execution limits can be enforced at runtime.
+- Easy to build simulation or step-by-step explanation modes.
 
-Đánh đổi:
+Trade-offs:
 
-- Runtime phải tồn tại ở môi trường thực thi.
-- Nếu interpreter duyệt AST và đánh giá biểu thức nhiều lần, hiệu năng có thể thấp hơn mã đã biên dịch.
-- Debugging và tối ưu hóa có thể phức tạp khi ngôn ngữ lớn.
-- Cần thiết kế chặt chẽ giới hạn tài nguyên và quyền của chương trình DSL.
+- A runtime must exist in the execution environment.
+- If the interpreter walks the AST and evaluates expressions repeatedly, performance may be lower than compiled code.
+- Debugging and optimization can get complex when the language grows large.
+- Resource limits and DSL program permissions must be tightly designed.
 
-### 4.2. Biên dịch hoặc sinh mã (Compiler / Code Generator)
+### 4.2. Compilation or Code Generation (Compiler / Code Generator)
 
-Compiler chuyển chương trình DSL thành một dạng mã hoặc biểu diễn khác trước khi chạy. Đầu ra có thể là bytecode, mã nguồn Java, cấu hình cho nền tảng đích hoặc một dạng biểu diễn trung gian.
+A compiler translates a DSL program into another form of code or representation before execution. Outputs can be bytecode, Java source code, target platform configuration, or an intermediate representation.
 
 ```mermaid
 flowchart LR
@@ -193,28 +193,28 @@ flowchart LR
     D --> E[Intermediate representation]
     E --> F[Code generator]
     F --> G[Target code]
-    G --> H[Compiler hoặc runtime đích]
+    G --> H[Target compiler or runtime]
 ```
 
-Ví dụ, DSL mô tả truy vấn báo cáo có thể được chuyển thành SQL. DSL quy trình build có thể sinh file cấu hình cho một hệ thống CI khác.
+For example, a DSL describing reporting queries can be translated into SQL. A build-workflow DSL can generate configuration files for another CI system.
 
-Ưu điểm:
+Advantages:
 
-- Có thể tận dụng khả năng tối ưu hóa và runtime của nền tảng đích.
-- Không nhất thiết cần interpreter DSL ở môi trường chạy cuối cùng.
-- Có thể kiểm tra nhiều lỗi trước khi triển khai.
-- Cho phép sinh mã cho nhiều nền tảng nếu thiết kế backend phù hợp.
+- Can leverage optimizations and runtimes of the target platform.
+- Does not necessarily require a DSL interpreter in the final execution environment.
+- Many errors can be caught before deployment.
+- Enables generating code for multiple platforms if backends are designed properly.
 
-Đánh đổi:
+Trade-offs:
 
-- Cần quản lý quá trình sinh mã, ánh xạ lỗi và tương thích giữa phiên bản DSL với nền tảng đích.
-- Debugging có thể khó nếu lỗi chỉ xuất hiện trong mã sinh ra.
-- Có thể cần bước build hoặc triển khai lại sau mỗi thay đổi.
-- Sinh mã sang nhiều nền tảng làm tăng chi phí kiểm thử và bảo trì backend.
+- Must manage code generation, error mapping, and version compatibility between the DSL and target platform.
+- Debugging can be difficult if errors only appear in generated code.
+- May require a build or redeployment step after every change.
+- Generating code for multiple platforms increases backend testing and maintenance costs.
 
-### 4.3. Chuyển đổi mô hình (Model Transformation)
+### 4.3. Model Transformation
 
-Một số DSL mô tả cấu trúc hoặc quy trình ở mức trừu tượng cao. Thay vì thông dịch trực tiếp hay sinh mã nguồn, công cụ chuyển mô hình DSL thành mô hình đích. Ví dụ, một mô hình triển khai có thể được chuyển thành tài nguyên Kubernetes, cấu hình hạ tầng hoặc sơ đồ triển khai.
+Some DSLs describe structures or workflows at a high level of abstraction. Instead of interpreting directly or generating source code, tooling transforms the DSL model into a target model. For example, a deployment model can be transformed into Kubernetes resources, infrastructure configuration, or deployment diagrams.
 
 ```mermaid
 flowchart LR
@@ -225,35 +225,35 @@ flowchart LR
     E --> F[Platform tooling]
 ```
 
-Lựa chọn này hữu ích khi DSL mô tả các thực thể, quan hệ và ràng buộc; đầu ra là một mô hình có cấu trúc mà nền tảng khác có thể xử lý. Cần xác định rõ quy tắc ánh xạ, cách xử lý thuộc tính không có tương ứng và cách giữ lại thông tin nguồn để chẩn đoán lỗi.
+This option is useful when the DSL describes entities, relationships, and constraints, and the output is a structured model that another platform can process. Mapping rules, handling of unmatched properties, and preserving source info for error diagnostics must be clearly specified.
 
-### 4.4. So sánh các chiến lược xử lý
+### 4.4. Comparing Processing Strategies
 
-| Tiêu chí | Interpreter | Compiler / Code generator | Model transformation |
+| Criterion | Interpreter | Compiler / Code generator | Model transformation |
 |---|---|---|---|
-| Đầu ra chính | Hành vi được thực thi | Mã hoặc biểu diễn chạy được | Mô hình đích |
-| Thời điểm xử lý | Thường khi chạy | Trước khi chạy hoặc triển khai | Trước khi hệ thống đích sử dụng |
-| Runtime DSL riêng | Thường cần | Có thể không cần | Tùy hệ thống đích |
-| Tối ưu hóa | Có thể ở interpreter/runtime | Có thể tận dụng compiler đích | Phụ thuộc bộ xử lý mô hình |
-| Trường hợp phù hợp | Quy tắc động, mô phỏng, scripting | Sinh mã, truy vấn, cấu hình thực thi | Mô hình kiến trúc, triển khai, cấu trúc |
+| Primary output | Executed behavior | Executable code or representation | Target model |
+| Processing time | Usually at runtime | Before running or deploying | Before target system consumes it |
+| Dedicated DSL runtime | Usually required | May not be needed | Depends on target system |
+| Optimization | Possible in interpreter/runtime | Can leverage target compiler | Depends on model processor |
+| Best-fit scenarios | Dynamic rules, simulation, scripting | Codegen, queries, executable configs | Architectural, deployment, structural models |
 
-Các chiến lược có thể kết hợp. Một DSL có thể dùng interpreter cho chế độ preview, nhưng sinh mã hoặc cấu hình để triển khai chính thức. Cũng có thể dùng một biểu diễn trung gian chung rồi cung cấp nhiều backend.
+Strategies can be combined. A DSL may use an interpreter for preview mode while generating code or configuration for production deployment. A shared intermediate representation can also feed multiple backends.
 
-## 5. Thiết kế pipeline phân tích và mô hình trung gian
+## 5. Designing the Parsing Pipeline and Intermediate Model
 
-Với External DSL dạng văn bản, một pipeline phổ biến gồm lexer, parser, AST và phân tích ngữ nghĩa. Tuy nhiên, khi ngôn ngữ lớn dần, việc tách mô hình cú pháp khỏi mô hình ngữ nghĩa có thể giúp kiến trúc dễ bảo trì hơn.
+For text-based External DSLs, a common pipeline includes a lexer, parser, AST, and semantic analysis. However, as the language grows, separating the syntax model from the semantic model can make the architecture easier to maintain.
 
-### 5.1. Lexer và parser
+### 5.1. Lexer and Parser
 
-Lexer chuyển ký tự thành token; parser kiểm tra cấu trúc token theo grammar và tạo AST hoặc parse tree. Có thể dùng parser generator như ANTLR hoặc parser viết thủ công. Parser generator hữu ích khi grammar tương đối phức tạp hoặc cần công cụ sinh parser nhất quán. Parser viết thủ công có thể phù hợp với cú pháp nhỏ, đơn giản và có yêu cầu kiểm soát đặc biệt.
+The lexer turns characters into tokens; the parser checks token structure against the grammar and builds an AST or parse tree. You can use a parser generator such as ANTLR or a hand-written parser. A parser generator helps when the grammar is relatively complex or consistent parser generation is needed. A hand-written parser can fit small, simple syntax with special control requirements.
 
-Quyết định này nên cân nhắc độ phức tạp grammar, khả năng phục hồi sau lỗi, chất lượng thông báo lỗi, kỹ năng của nhóm và hệ sinh thái công cụ. Không nên chọn công nghệ parser chỉ vì nó phổ biến nếu grammar và nhu cầu thực tế không phù hợp.
+This decision should weigh grammar complexity, error recovery, diagnostic quality, team skills, and tooling ecosystem. Do not choose a parser technology just because it is popular if it does not fit the grammar and real needs.
 
-### 5.2. AST và mô hình ngữ nghĩa
+### 5.2. AST and Semantic Model
 
-AST biểu diễn cấu trúc chương trình sau khi bỏ qua những chi tiết cú pháp không cần thiết cho xử lý, chẳng hạn dấu ngoặc hoặc dấu phân cách. Mô hình ngữ nghĩa biểu diễn các khái niệm miền như `Order`, `Rule`, `Pipeline`, `Step` hoặc `Dependency`.
+The AST represents program structure after omitting syntactic details unneeded for processing, such as parentheses or delimiters. The semantic model represents domain concepts such as `Order`, `Rule`, `Pipeline`, `Step`, or `Dependency`.
 
-Ví dụ, hai cách viết có thể tương đương về ngữ nghĩa:
+For example, two syntactic forms may be semantically equivalent:
 
 ```text
 step test { after build }
@@ -265,13 +265,13 @@ step test {
 }
 ```
 
-AST hoặc mô hình ngữ nghĩa nên biểu diễn cùng một cấu trúc bước `test` phụ thuộc vào `build`, bất kể cách xuống dòng.
+The AST or semantic model should represent the same `test` step depending on `build`, regardless of line breaks.
 
-Tách AST và mô hình ngữ nghĩa có lợi khi cú pháp cần thay đổi nhưng ý nghĩa miền vẫn giữ nguyên. Parser có thể tạo AST, sau đó một bước chuyển đổi tạo domain model. Những công cụ như validator, generator, formatter hoặc IDE có thể dùng mô hình thích hợp cho nhiệm vụ của chúng.
+Separating the AST and semantic model pays off when syntax needs to evolve while domain meaning stays constant. The parser can produce an AST, and a conversion step then builds the domain model. Tools like validators, generators, formatters, or IDEs can use whichever model suits their task.
 
-### 5.3. Biểu diễn trung gian (IR)
+### 5.3. Intermediate Representation (IR)
 
-Với DSL có nhiều backend hoặc nhiều chiến lược thực thi, một **Intermediate Representation (IR)** giúp tách phần front-end khỏi phần back-end. Front-end chuyển source thành IR; các backend chuyển IR thành bytecode, mã nguồn, cấu hình hoặc hành vi thực thi.
+For DSLs with multiple backends or execution strategies, an **Intermediate Representation (IR)** decouples the front-end from the back-end. The front-end translates source into the IR; backends convert the IR into bytecode, source code, configurations, or runtime behavior.
 
 ```mermaid
 flowchart TD
@@ -284,154 +284,154 @@ flowchart TD
     E --> H[Configuration exporter]
 ```
 
-IR hữu ích khi nhiều cú pháp cùng biểu đạt một mô hình, hoặc một ngôn ngữ cần hỗ trợ nhiều nền tảng đích. Tuy nhiên, IR cũng tạo thêm một lớp cần thiết kế và duy trì. Với DSL nhỏ chỉ có một cách xử lý, mô hình trung gian riêng có thể làm kiến trúc phức tạp hơn mà không đem lại lợi ích tương xứng.
+An IR is useful when multiple syntaxes express the same model, or a single language must support multiple target platforms. However, an IR also adds another layer to design and maintain. For a small DSL with only one processing strategy, a separate intermediate representation may complicate the architecture without commensurate benefits.
 
-## 6. Kiến trúc thực thi: nhúng hay tách riêng
+## 6. Execution Architecture: Embedded vs. Standalone
 
-Một quyết định khác là nơi chương trình DSL được xử lý.
+Another decision is where DSL programs are processed.
 
-**Embedded execution** chạy bộ xử lý DSL bên trong ứng dụng chủ. Ứng dụng có thể cung cấp trực tiếp các dịch vụ miền, dữ liệu và quyền cần thiết cho interpreter. Cách này giảm chi phí giao tiếp giữa các tiến trình và thuận tiện khi DSL chỉ là một phần của ứng dụng.
+**Embedded execution** runs the DSL processor inside the host application. The application can directly provide domain services, data, and permissions needed by the interpreter. This reduces inter-process communication overhead and is convenient when the DSL is just one part of the application.
 
-**Standalone execution** chạy DSL bằng một công cụ hoặc dịch vụ riêng. Công cụ nhận file hoặc nội dung DSL, xác thực, lập kế hoạch rồi thực thi hoặc xuất kết quả. Cách này tạo ranh giới rõ giữa ngôn ngữ và ứng dụng, có thể hỗ trợ nhiều ứng dụng cùng sử dụng một DSL.
+**Standalone execution** runs the DSL using a separate tool or service. The tool receives DSL files or content, validates, plans, and then executes or emits outputs. This establishes a clean boundary between language and application, allowing multiple applications to share one DSL.
 
-| Tiêu chí | Nhúng trong ứng dụng | Công cụ/dịch vụ độc lập |
+| Criterion | Embedded in application | Standalone tool/service |
 |---|---|---|
-| Tích hợp dịch vụ nội bộ | Trực tiếp | Qua API hoặc giao thức |
-| Triển khai | Gắn với vòng đời ứng dụng chủ | Có thể triển khai độc lập |
-| Tái sử dụng | Thường gắn với ứng dụng | Có thể dùng chung cho nhiều ứng dụng |
-| Cách ly lỗi và tài nguyên | Phụ thuộc tiến trình chủ | Có thể đặt giới hạn riêng |
-| Vận hành | Ít thành phần hơn | Cần quản lý thêm dịch vụ hoặc công cụ |
+| Internal service integration | Direct | Via API or protocol |
+| Deployment | Tied to host app lifecycle | Independently deployable |
+| Reuse | Usually tied to one app | Can be shared across multiple apps |
+| Fault and resource isolation | Depends on host process | Can enforce dedicated limits |
+| Operations | Fewer components | Requires managing an extra service or tool |
 
-Với DSL có thể chạy mã hoặc thao tác lên hệ thống quan trọng, cần xác định ranh giới quyền rõ ràng. Không nên cho chương trình DSL truy cập trực tiếp mọi API hoặc tài nguyên của ứng dụng. Thay vào đó, runtime nên cung cấp tập thao tác được cho phép, kiểm tra đầu vào và áp dụng giới hạn thời gian, bộ nhớ hoặc số lượng thao tác.
+For DSLs capable of running code or acting on critical systems, define explicit permission boundaries. Never let a DSL program access every API or resource of the application directly. Instead, the runtime should expose an allowlisted set of operations, validate inputs, and enforce limits on time, memory, or operation counts.
 
-## 7. Tổ chức kiến trúc thành các module
+## 7. Organizing Architecture into Modules
 
-Một cách tổ chức phổ biến là tách thành các module theo trách nhiệm. Ví dụ:
+A common organization separates modules by responsibility. Example:
 
-| Module | Trách nhiệm |
+| Module | Responsibility |
 |---|---|
-| `dsl-grammar` | Grammar, token và đặc tả cú pháp |
-| `dsl-parser` | Đọc source và tạo AST |
-| `dsl-model` | Kiểu dữ liệu và mô hình ngữ nghĩa dùng chung |
-| `dsl-validator` | Kiểm tra quy tắc ngữ nghĩa và ràng buộc |
-| `dsl-runtime` | Interpreter, context và điều phối thực thi |
-| `dsl-codegen` | Sinh mã hoặc cấu hình đích |
-| `dsl-cli` | Lệnh validate, format, compile hoặc run |
-| `dsl-ide` | Tích hợp editor, completion và diagnostics |
-| `dsl-docs` | Tài liệu cú pháp, ví dụ và hướng dẫn |
+| `dsl-grammar` | Grammar, tokens, and syntax specification |
+| `dsl-parser` | Reading source and producing the AST |
+| `dsl-model` | Data types and shared semantic model |
+| `dsl-validator` | Checking semantic rules and constraints |
+| `dsl-runtime` | Interpreter, context, and execution orchestration |
+| `dsl-codegen` | Generating target code or configuration |
+| `dsl-cli` | Validate, format, compile, or run commands |
+| `dsl-ide` | Editor integration, completion, and diagnostics |
+| `dsl-docs` | Syntax documentation, examples, and guides |
 
-Không nhất thiết mỗi dòng phải trở thành một module hoặc repository riêng. Với dự án nhỏ, chúng có thể là package trong cùng ứng dụng. Điều quan trọng là ranh giới trách nhiệm rõ, tránh để parser phụ thuộc trực tiếp vào runtime hoặc để editor phải tự triển khai lại các quy tắc ngữ nghĩa.
+Every row does not have to become a separate module or repository. For a small project, they can be packages inside the same application. What matters is clear responsibility boundaries, avoiding having the parser depend directly on the runtime or having the editor reimplement semantic rules.
 
-Một nguyên tắc hữu ích là đặt mô hình miền và quy tắc ngữ nghĩa ở vị trí có thể tái sử dụng. CLI, IDE, validator và runtime nên gọi chung logic phân tích phù hợp thay vì mỗi công cụ tạo ra cách hiểu riêng về ngôn ngữ.
+A useful principle is placing the domain model and semantic rules where they can be reused. The CLI, IDE, validator, and runtime should invoke shared analysis logic rather than each tool inventing its own interpretation of the language.
 
-## 8. Các tiêu chí để chọn kiến trúc
+## 8. Criteria for Choosing an Architecture
 
-Trước khi quyết định, nhóm nên đánh giá các tiêu chí theo bối cảnh thực tế.
+Before deciding, teams should evaluate criteria in their real-world context.
 
-### 8.1. Người dùng và trải nghiệm viết
+### 8.1. Users and Authoring Experience
 
-Người dùng là lập trình viên hay chuyên gia nghiệp vụ? Họ cần viết file bằng tay, tạo nội dung từ biểu mẫu hay thao tác trên sơ đồ? Họ có quen với một ngôn ngữ chủ không? Câu trả lời ảnh hưởng đến việc chọn Internal/External DSL, văn bản/đồ họa và mức độ hỗ trợ IDE.
+Are users developers or domain experts? Do they need to edit files by hand, generate content from forms, or manipulate diagrams? Are they familiar with a host language? The answers guide Internal vs. External DSL, textual vs. graphical, and level of IDE support.
 
-### 8.2. Độ phức tạp của miền
+### 8.2. Domain Complexity
 
-Miền có bao nhiêu khái niệm, quan hệ, ràng buộc và trường hợp ngoại lệ? Nếu ngôn ngữ chỉ mô tả một vài tùy chọn, cấu hình thông thường hoặc Internal DSL có thể đủ. Nếu có grammar, biểu thức, trạng thái và quy tắc chuyên biệt, External DSL cùng mô hình ngữ nghĩa rõ ràng có thể phù hợp hơn.
+How many concepts, relationships, constraints, and edge cases does the domain have? If the language only describes a few options, standard configuration or an Internal DSL may suffice. If it requires custom grammar, expressions, states, and specialized rules, an External DSL with a clear semantic model may be a better fit.
 
-### 8.3. Hiệu năng và quy mô
+### 8.3. Performance and Scale
 
-Chương trình có được xử lý hàng nghìn lần mỗi giây, chạy trên file lớn hay điều khiển quy trình kéo dài nhiều giờ không? Cần đo hiệu năng của parser, interpreter, generator và runtime bằng workload thực tế. Không nên giả định biên dịch luôn cần thiết hoặc thông dịch luôn chậm; kết quả phụ thuộc thiết kế và cách sử dụng.
+Are programs processed thousands of times per second, run over huge files, or orchestrating workflows spanning hours? Measure parser, interpreter, generator, and runtime performance using realistic workloads. Do not assume compilation is always necessary or interpretation is always slow; outcomes depend on design and usage patterns.
 
-### 8.4. Khả năng mở rộng
+### 8.4. Extensibility
 
-DSL có cần plugin, thư viện miền, hàm tùy chỉnh, backend mới hoặc cú pháp mở rộng không? Nếu có, cần xác định extension point và hợp đồng tương thích ngay trong thiết kế. Mở rộng grammar tùy tiện có thể tạo xung đột từ khóa hoặc làm ngữ nghĩa khó dự đoán.
+Does the DSL need plugins, domain libraries, custom functions, new backends, or extensible syntax? If so, define extension points and compatibility contracts right in the design. Arbitrary grammar extensions can cause keyword conflicts or make semantics unpredictable.
 
-### 8.5. Tích hợp và triển khai
+### 8.5. Integration and Deployment
 
-DSL cần kết nối với API, cơ sở dữ liệu, nền tảng cloud, công cụ CI hay hệ thống kế thừa nào? Việc tích hợp diễn ra trong cùng tiến trình hay qua giao thức? Môi trường triển khai có cho phép cài runtime riêng không? Đây là các yếu tố ảnh hưởng đến kiến trúc thực thi và mô hình phân phối.
+Which APIs, databases, cloud platforms, CI tools, or legacy systems must the DSL connect to? Does integration occur in-process or over a protocol? Does the deployment environment permit installing a dedicated runtime? These factors shape execution architecture and distribution models.
 
-### 8.6. Bảo mật và quản trị
+### 8.6. Security and Governance
 
-Nếu người dùng có thể tải lên hoặc chỉnh sửa chương trình DSL, cần xác định mức độ tin cậy của source. Kiến trúc cần kiểm soát quyền, giới hạn tài nguyên, truy cập file, mạng và các thao tác có tác dụng phụ. Nếu DSL chỉ mô tả dữ liệu, vẫn cần kiểm tra kích thước đầu vào, độ sâu cấu trúc và những trường hợp có thể gây tiêu tốn tài nguyên quá mức.
+If users can upload or edit DSL programs, determine the trust level of the source. The architecture must control permissions, resource limits, file/network access, and operations with side effects. Even if a DSL only describes data, input sizes, structural depth, and cases that could cause excessive resource consumption must still be checked.
 
-### 8.7. Vận hành và bảo trì
+### 8.7. Operations and Maintenance
 
-Ai sở hữu ngôn ngữ, ai hỗ trợ người dùng và làm thế nào để phát hành phiên bản mới? Cần có chiến lược tương thích, chẩn đoán lỗi, logging, metrics và khả năng tái hiện chương trình đã chạy. Kiến trúc cần phù hợp với năng lực vận hành của nhóm.
+Who owns the language, who supports users, and how are new versions released? Compatibility strategies, error diagnostics, logging, metrics, and execution reproducibility are required. The architecture must match the team's operational capacity.
 
-## 9. Một quy trình ra quyết định kiến trúc
+## 9. An Architectural Decision Process
 
-Có thể sử dụng quy trình sau để đưa ra quyết định có căn cứ:
+The following process can be used to reach a grounded decision:
 
-1. **Xác định tình huống sử dụng chính**: chọn một vài tác vụ tiêu biểu mà DSL phải giải quyết.
-2. **Xác định người dùng**: mô tả kỹ năng, công cụ và môi trường làm việc của họ.
-3. **Lập mô hình miền**: xác định khái niệm, quan hệ, hành động, sự kiện và ràng buộc.
-4. **So sánh hình thức biểu đạt**: Internal hay External; văn bản hay đồ họa; hoặc kết hợp.
-5. **Chọn chiến lược xử lý**: thông dịch, sinh mã, chuyển đổi mô hình hoặc phối hợp.
-6. **Xác định ranh giới triển khai**: nhúng trong ứng dụng hay chạy độc lập; dữ liệu và dịch vụ nào được phép truy cập.
-7. **Tạo prototype nhỏ**: triển khai một lát cắt từ source đến kết quả để kiểm tra giả định về cú pháp, công cụ và runtime.
-8. **Đánh giá bằng tiêu chí thực tế**: khả năng hiểu, tốc độ viết, chất lượng lỗi, hiệu năng, tích hợp và chi phí bảo trì.
-9. **Ghi lại quyết định**: nêu bối cảnh, lựa chọn, phương án đã cân nhắc, hệ quả và điều kiện khiến quyết định cần được xem xét lại.
+1. **Identify primary use cases**: choose a few representative tasks the DSL must solve.
+2. **Identify users**: describe their skills, tools, and working environment.
+3. **Model the domain**: identify concepts, relationships, actions, events, and constraints.
+4. **Compare expression forms**: Internal vs. External; textual vs. graphical; or hybrid.
+5. **Choose processing strategy**: interpretation, code generation, model transformation, or a combination.
+6. **Define deployment boundaries**: embedded in app or standalone; which data and services may be accessed.
+7. **Build a small prototype**: implement a vertical slice from source to output to test assumptions about syntax, tooling, and runtime.
+8. **Evaluate with practical criteria**: understandability, authoring speed, error quality, performance, integration, and maintenance cost.
+9. **Record the decision**: document context, choice, alternatives considered, consequences, and conditions that would trigger revisiting the decision.
 
-Prototype nên bao gồm một tình huống thành công, một lỗi cú pháp, một lỗi ngữ nghĩa và ít nhất một trường hợp biên quan trọng. Mục tiêu là kiểm chứng đường đi xuyên suốt của chương trình DSL, không phải xây dựng đầy đủ toàn bộ ngôn ngữ ngay từ đầu.
+The prototype should include one happy-path scenario, one syntax error, one semantic error, and at least one important edge case. The goal is to validate the end-to-end path of a DSL program, not to build the entire language upfront.
 
-## 10. Ví dụ lựa chọn kiến trúc cho DSL quy trình
+## 10. Example Architectural Choice for a Pipeline DSL
 
-Giả sử một nhóm cần xây dựng DSL để mô tả quy trình triển khai phần mềm. Người viết là kỹ sư phát triển và vận hành; file cần được review trong Git, chạy trong CI và có thể triển khai trên nhiều môi trường.
+Suppose a team needs to build a DSL to describe software deployment pipelines. Authors are development and operations engineers; files must be reviewed in Git, run in CI, and potentially deploy across multiple environments.
 
-Một lựa chọn hợp lý có thể là:
+A sensible choice could be:
 
-- **External DSL dạng văn bản** vì quy trình cần review bằng diff và không nên buộc người dùng viết mã của một ngôn ngữ chủ.
-- **Parser tạo AST** để kiểm tra cấu trúc file và giữ vị trí nguồn cho thông báo lỗi.
-- **Phân tích ngữ nghĩa** để kiểm tra tên bước, dependency, biến môi trường và quy tắc bảo vệ nhánh triển khai.
-- **IR chung** biểu diễn các bước và quan hệ phụ thuộc, giúp tách cú pháp khỏi nền tảng thực thi.
-- **Backend sinh cấu hình** cho các môi trường CI khác nhau.
-- **CLI validator** chạy trong máy phát triển và CI để phát hiện lỗi trước khi triển khai.
-- **Runtime hoặc nền tảng đích** chịu trách nhiệm thực thi các bước, quản lý log và trạng thái công việc.
+- **Text-based External DSL** because pipelines need diff-based reviews and should not force users to write code in a host language.
+- **AST-building parser** to check file structure and preserve source locations for diagnostics.
+- **Semantic analysis** to validate step names, dependencies, environment variables, and branch protection rules.
+- **Shared IR** representing steps and dependency relationships, decoupling syntax from execution platforms.
+- **Configuration-generating backends** targeting different CI environments.
+- **CLI validator** running on developer machines and in CI to catch errors before deployment.
+- **Runtime or target platform** responsible for executing steps, managing logs, and tracking job state.
 
-Luồng xử lý có thể như sau:
+The processing flow could look like:
 
 ```mermaid
 flowchart TD
-    A[Pipeline DSL trong Git] --> B[CLI Parser]
+    A[Pipeline DSL in Git] --> B[CLI Parser]
     B --> C[AST]
     C --> D[Semantic validation]
     D --> E[Pipeline IR]
-    E --> F[Backend theo nền tảng]
+    E --> F[Platform-specific Backend]
     F --> G[CI configuration]
     G --> H[CI runner]
-    H --> I[Log và trạng thái thực thi]
+    H --> I[Logs and execution status]
 ```
 
-Nếu nhóm chỉ dùng một nền tảng CI và không dự kiến hỗ trợ nền tảng khác, IR và backend riêng có thể chưa cần thiết. Khi đó, công cụ có thể sinh trực tiếp cấu hình đích. Kiến trúc nên phát triển theo nhu cầu đã xác nhận thay vì thêm lớp trừu tượng khi chưa có lợi ích rõ ràng.
+If the team uses only one CI platform and does not anticipate supporting others, a separate IR and multiple backends may not yet be needed. In that case, tooling can generate the target configuration directly. Architecture should evolve based on confirmed needs rather than adding abstraction layers without clear payoff.
 
-## 11. Những sai lầm thường gặp khi chọn kiến trúc
+## 11. Common Pitfalls When Choosing an Architecture
 
-| Sai lầm | Hệ quả | Cách tiếp cận tốt hơn |
+| Pitfall | Consequence | Better approach |
 |---|---|---|
-| Chọn External DSL chỉ vì muốn cú pháp đẹp | Tăng chi phí parser, IDE và bảo trì | Xác định người dùng và lợi ích của cú pháp riêng trước |
-| Dùng Internal DSL cho người không biết ngôn ngữ chủ | Người dùng phải học thêm nhiều chi tiết kỹ thuật | Cân nhắc External DSL hoặc giao diện đồ họa |
-| Tự xây parser cho cú pháp rất đơn giản | Tăng mã cần duy trì và xử lý lỗi | Cân nhắc cấu hình hoặc thư viện parser phù hợp |
-| Sinh mã ngay từ parser mà không có mô hình rõ ràng | Logic sinh mã gắn chặt với chi tiết cú pháp | Tách AST, mô hình ngữ nghĩa và backend khi có nhu cầu |
-| Tạo IR quá sớm | Thêm lớp chuyển đổi và khái niệm khó bảo trì | Chỉ thêm IR khi cần nhiều front-end, backend hoặc tối ưu hóa |
-| Trộn parser, validation và runtime vào một thành phần | Khó kiểm thử, tái sử dụng và chẩn đoán | Tách trách nhiệm theo pipeline xử lý |
-| Không thiết kế chẩn đoán lỗi | Người dùng khó tìm nguyên nhân | Lưu vị trí nguồn và thống nhất định dạng diagnostics |
-| Bỏ qua quản lý phiên bản | Chương trình cũ có thể thay đổi ý nghĩa | Có versioning, migration và kiểm thử tương thích |
-| Cho DSL quyền truy cập quá rộng | Tăng rủi ro khi source không đáng tin cậy | Giới hạn API, quyền và tài nguyên tại runtime |
+| Choosing an External DSL solely for pretty syntax | Increases parser, IDE, and maintenance costs | Identify users and concrete benefits of custom syntax first |
+| Using an Internal DSL for users unfamiliar with the host language | Users must learn many technical details | Consider an External DSL or graphical interface |
+| Hand-rolling a parser for very simple syntax | Increases code to maintain and error handling burden | Consider standard config formats or suitable parser libraries |
+| Generating code directly from the parser without a clear model | Codegen logic couples tightly to syntax details | Separate AST, semantic model, and backend when needed |
+| Introducing an IR too early | Adds translation layers and concepts hard to maintain | Add an IR only when multiple front-ends, backends, or optimizations are needed |
+| Mixing parser, validation, and runtime into one component | Hard to test, reuse, and diagnose | Separate responsibilities along the processing pipeline |
+| Neglecting error diagnostics design | Users struggle to find root causes | Preserve source locations and standardize diagnostic formats |
+| Skipping versioning | Legacy programs may silently change meaning | Implement versioning, migration, and compatibility tests |
+| Giving the DSL overly broad access | Increases risk when source is untrusted | Restrict APIs, permissions, and resources at runtime |
 
-## 12. Quản lý tiến hóa kiến trúc
+## 12. Managing Architectural Evolution
 
-Kiến trúc DSL cần thay đổi cùng ngôn ngữ và nhu cầu sử dụng. Khi thêm cú pháp, cần xem xét ảnh hưởng đến grammar, AST, mô hình ngữ nghĩa, formatter, IDE và backend. Một thay đổi có vẻ nhỏ trong source có thể yêu cầu cập nhật nhiều thành phần.
+DSL architecture must evolve alongside the language and usage demands. When adding syntax, assess impacts on grammar, AST, semantic model, formatter, IDE, and backend. A seemingly small change in source syntax can require updates across many components.
 
-Nên phân biệt:
+Distinguish:
 
-- **Thay đổi nội bộ**: cải thiện parser hoặc tối ưu runtime nhưng không làm thay đổi ý nghĩa chương trình DSL.
-- **Thay đổi tương thích**: thêm cú pháp hoặc khả năng mới mà chương trình cũ vẫn giữ hành vi.
-- **Thay đổi phá vỡ tương thích**: đổi ngữ nghĩa, loại bỏ cú pháp hoặc thay đổi đầu ra khiến chương trình cũ không còn hoạt động như trước.
+- **Internal changes**: improving the parser or optimizing the runtime without altering DSL program meaning.
+- **Compatible changes**: adding new syntax or capabilities while existing programs preserve behavior.
+- **Breaking changes**: changing semantics, removing syntax, or altering outputs such that existing programs no longer behave as before.
 
-Với thay đổi phá vỡ tương thích, cần định nghĩa phiên bản ngôn ngữ, cảnh báo cú pháp cũ, công cụ migration và khoảng thời gian chuyển đổi. Nếu có nhiều phiên bản runtime hoặc backend, cần ghi rõ ma trận tương thích để người dùng biết công cụ nào xử lý được chương trình của họ.
+For breaking changes, define language versions, deprecation warnings for old syntax, migration tools, and transition windows. If multiple runtime or backend versions exist, publish a compatibility matrix so users know which tools handle their programs.
 
-Các quyết định kiến trúc quan trọng nên được ghi lại bằng Architecture Decision Record (ADR). ADR mô tả bối cảnh, lựa chọn, phương án thay thế và hệ quả. Khi bối cảnh thay đổi, nhóm có thể xem lại quyết định dựa trên lý do ban đầu thay vì chỉ dựa vào cấu trúc code hiện tại.
+Important architectural decisions should be documented via Architecture Decision Records (ADRs). An ADR records context, chosen option, alternatives, and consequences. When context changes, the team can revisit decisions based on the original rationale rather than guessing from existing code structure alone.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Lựa chọn kiến trúc DSL là quá trình cân bằng giữa cách người dùng diễn đạt miền nghiệp vụ, cách công cụ hiểu chương trình và cách hệ thống thực thi kết quả. Internal DSL tận dụng ngôn ngữ chủ; External DSL cho phép thiết kế cú pháp riêng. Interpreter thực thi mô hình trực tiếp; compiler hoặc generator tạo đầu ra cho nền tảng khác; model transformation chuyển một mô hình trừu tượng sang mô hình đích. Các lựa chọn này có thể được kết hợp khi có nhu cầu rõ ràng.
+Choosing a DSL architecture is a balancing act between how users express the business domain, how tools understand programs, and how systems execute results. Internal DSLs leverage a host language; External DSLs allow custom syntax design. Interpreters execute models directly; compilers or generators produce outputs for other platforms; model transformations convert an abstract model into a target model. These options can be combined when clear needs warrant it.
 
-Một kiến trúc phù hợp cần giữ ranh giới trách nhiệm dễ hiểu, mô hình ngữ nghĩa nhất quán, chẩn đoán lỗi hữu ích, tích hợp phù hợp và khả năng tiến hóa có kiểm soát. Hãy bắt đầu từ tình huống sử dụng thực tế, tạo prototype xuyên suốt và chỉ bổ sung lớp kiến trúc khi nó giải quyết một yêu cầu đã xác định.
+A suitable architecture preserves clear responsibility boundaries, a consistent semantic model, helpful error diagnostics, clean integrations, and controlled evolution. Start from real use cases, build an end-to-end prototype, and add architectural layers only when they solve a clearly identified requirement.

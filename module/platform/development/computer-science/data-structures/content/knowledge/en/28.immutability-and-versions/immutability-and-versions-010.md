@@ -1,39 +1,39 @@
-# Vector trie và dãy bất biến có truy cập theo vị trí
+# Vector Tries and Immutable Indexed Sequences
 
-Dãy bất biến (immutable sequence) giữ nguyên nội dung sau khi được tạo. Khi cần thay một phần tử hoặc thêm phần tử mới, chương trình tạo một phiên bản mới; phiên bản cũ vẫn có thể được đọc. Danh sách liên kết bất biến làm tốt thao tác thêm ở đầu và chia sẻ phần đuôi, nhưng truy cập phần tử theo chỉ số phải đi qua các nút lần lượt. Nếu ứng dụng cần vừa giữ nhiều phiên bản vừa truy cập theo vị trí hiệu quả, **persistent vector** là một lựa chọn phù hợp.
+An immutable sequence preserves its contents after creation. When an element needs to be replaced or a new element added, the program creates a new version; the old version can still be read. Immutable linked lists handle prepending and tail sharing well, yet accessing elements by index requires walking nodes sequentially. If an application needs both to preserve multiple versions and to access elements by index efficiently, a **persistent vector** is a suitable choice.
 
-Persistent vector thường được xây dựng bằng **vector trie**: một cây phân nhánh lớn, trong đó các nhóm bit của chỉ số quyết định nhánh cần đi qua. Khi cập nhật, cấu trúc chỉ sao chép các nút trên đường tới phần tử thay đổi và chia sẻ những nhánh còn lại. Nhiều phiên bản vì thế có thể dùng chung phần lớn dữ liệu mà vẫn giữ trạng thái độc lập.
+A persistent vector is commonly built using a **vector trie**: a high-branching tree in which bit chunks of the index determine the branch to traverse. On an update, the structure copies only the nodes along the path to the modified element and shares the remaining branches. Multiple versions can therefore share most of their data while maintaining independent states.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Vector trie kết hợp ý tưởng của mảng, cây và structural sharing để cân bằng giữa truy cập theo vị trí và chi phí tạo phiên bản.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training you to read invariants and evaluate time and memory complexity to select suitable structures. Vector tries combine ideas from arrays, trees, and structural sharing to balance indexed access and version-creation costs.
 
-## 1. Vì sao cần dãy bất biến có truy cập theo vị trí?
+## 1. Why Do We Need Immutable Indexed Sequences?
 
-Một mảng mutable thường cung cấp truy cập theo chỉ số O(1), nhưng nếu cần giữ phiên bản cũ sau mỗi lần cập nhật, cách đơn giản là sao chép toàn bộ mảng. Với n phần tử, một lần thay đổi có thể cần O(n) thời gian và O(n) bộ nhớ mới.
+A standard mutable array typically offers O(1) indexed access, yet to keep the old version after every update, the simple way is to copy the entire array. With n elements, a single change can require O(n) time and O(n) new memory.
 
-Danh sách liên kết bất biến có chi phí thêm đầu O(1) và chia sẻ phần đuôi rất tốt. Tuy nhiên, để đọc phần tử ở chỉ số i, phải đi qua i liên kết, tốn O(i) thời gian. Nó không phù hợp nếu ứng dụng thường xuyên truy cập hoặc cập nhật vị trí bất kỳ.
+An immutable linked list has O(1) prepend cost and great tail sharing. However, to read the element at index i, you must follow i links, taking O(i) time. It does not fit if an application frequently accesses or updates arbitrary positions.
 
-Persistent vector tìm cách kết hợp hai đặc điểm:
+A persistent vector aims to combine both traits:
 
-- Truy cập phần tử theo vị trí trong thời gian O(log_B n), với B là hệ số phân nhánh của cây.
-- Cập nhật một vị trí chỉ tạo mới các nút trên đường đi, còn các nhánh không đổi được chia sẻ.
-- Thêm phần tử cuối thường có chi phí O(1) khấu hao nhờ vùng đuôi (tail) có kích thước giới hạn.
+- Indexed element access in O(log_B n) time, where B is the tree's branching factor.
+- Updating a position creates new nodes only along the path, while unchanged branches are shared.
+- Appending to the end usually has amortized O(1) cost thanks to a bounded-size tail region.
 
-Với hệ số phân nhánh lớn như 32, chiều cao cây nhỏ trong thực tế. Truy cập không phải O(1) theo định nghĩa tiệm cận, nhưng số tầng thường chỉ là một vài bước.
+With a large branching factor such as 32, tree height is small in practice. Access is not O(1) asymptotically, yet the number of levels is typically just a handful of steps.
 
-## 2. Vector trie là gì?
+## 2. What Is a Vector Trie?
 
-Trie là cây mà đường đi được chọn từ từng phần của khóa. Với vector trie, khóa chính là chỉ số phần tử. Thay vì dùng một bit ở mỗi tầng, cây thường dùng một nhóm bit để chọn một trong B nhánh.
+A trie is a tree whose paths are chosen from parts of a key. For a vector trie, the key itself is the element index. Instead of using one bit per level, the tree usually uses a group of bits to select one out of B branches.
 
-Một thiết kế phổ biến chọn:
+A popular design chooses:
 
 ~~~text
 B = 32
 bits_per_level = 5
 ~~~
 
-Vì 2^5 = 32, mỗi tầng dùng 5 bit của chỉ số để chọn một nhánh trong tối đa 32 nhánh. Nút trong có thể chứa tối đa 32 tham chiếu con; nút lá chứa tối đa 32 giá trị.
+Because `2^5 = 32`, each level uses 5 bits of the index to pick one branch out of up to 32 branches. Internal nodes can hold up to 32 child references; leaf nodes hold up to 32 values.
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ~~~text
                  root
@@ -45,50 +45,50 @@ Sơ đồ đơn giản:
  [32 values]         [32 values]
 ~~~
 
-Đây là cây phân nhánh theo nhóm chỉ số. Một vector có n phần tử được chia thành các khối lá; các nút phía trên định tuyến tới khối chứa vị trí cần truy cập.
+This is a tree branching by index chunks. A vector of n elements is partitioned into leaf blocks; upper nodes route to the block holding the position to access.
 
-### 2.1. Tách chỉ số thành các nhóm bit
+### 2.1. Splitting an Index into Bit Chunks
 
-Với B = 32, mỗi tầng dùng 5 bit. Ở một tầng có độ dịch shift, chỉ số nhánh được tính khái niệm như sau:
+With `B = 32`, each level uses 5 bits. At a level with shift `shift`, the branch index is computed conceptually as:
 
 ~~~text
 child_index = (i >> shift) AND 31
 ~~~
 
-Khi đi xuống tầng thấp hơn, giảm shift đi 5. Ở lá, 5 bit thấp nhất chọn vị trí trong khối:
+Descending to a lower level decreases `shift` by 5. At a leaf, the lowest 5 bits select the position inside the block:
 
 ~~~text
 leaf_offset = i AND 31
 ~~~
 
-Ví dụ, chỉ số 1.234 được biểu diễn nhị phân rồi chia thành các nhóm 5 bit. Mỗi nhóm chọn một nhánh ở một tầng; nhóm thấp nhất chọn ô trong lá. Không cần so sánh tuần tự với từng phần tử.
+For example, index 1,234 is represented in binary and split into 5-bit groups. Each group selects one branch at one level; the lowest group picks the slot in the leaf. No sequential element-by-element comparison is needed.
 
-### 2.2. Bất biến định tuyến
+### 2.2. Routing Invariants
 
-Ở mỗi tầng, một nút đại diện cho một khoảng chỉ số. Mỗi nhánh con tương ứng với một khối con liên tiếp trong khoảng đó. Khi truy cập chỉ số i, thuật toán phải chọn đúng nhánh có chứa i.
+At each level, a node represents an index range. Each child branch corresponds to a contiguous sub-block within that range. When accessing index i, the algorithm must select the exact branch containing i.
 
-Các bất biến quan trọng:
+Key invariants:
 
-1. Tất cả phiên bản dùng cùng quy tắc chia chỉ số thành nhóm bit.
-2. Một nhánh con chỉ chứa các vị trí thuộc khoảng mà nhánh đó đại diện.
-3. Nút lá lưu giá trị theo đúng offset của chỉ số.
-4. Những nút đã được phiên bản khác chia sẻ không bị sửa sau khi công bố.
-5. Phần tử nằm ngoài kích thước vector không được truy cập dù nhánh hoặc ô vật lý có thể đã được cấp phát.
+1. All versions use the same rule to split indices into bit chunks.
+2. A child branch contains only positions belonging to the range that branch represents.
+3. Leaf nodes store values at their exact index offset.
+4. Nodes already shared with other versions are not modified after publication.
+5. Elements beyond the vector's size must not be accessed even if the branch or physical slot has been allocated.
 
-## 3. Cấu trúc thực tế: trie và tail
+## 3. Practical Structure: Trie and Tail
 
-Persistent vector thường không đưa mọi phần tử vào trie. Nó giữ một vùng **tail** cho tối đa B phần tử cuối cùng. Tail là một mảng nhỏ chứa phần đuôi của vector hiện tại.
+Persistent vectors usually do not put every element into the trie. They keep a **tail** region for up to B trailing elements. The tail is a small array holding the end of the current vector.
 
-Lý do dùng tail: phần tử mới thường được thêm ở cuối. Nếu tail còn chỗ, thao tác append chỉ cần tạo một tail mới chứa thêm phần tử; không phải thay đổi cây.
+The reason for using a tail: new elements are most commonly appended to the end. If the tail still has room, `append` only needs to create a new tail containing the extra element; the tree does not have to change.
 
-Mô hình gồm:
+The model includes:
 
-- **count:** tổng số phần tử.
-- **shift:** độ cao hoặc mức bit dùng để định tuyến trong trie.
-- **root:** gốc của cây chứa các khối trước tail.
-- **tail:** mảng nhỏ chứa tối đa B phần tử cuối.
+- **count:** total number of elements.
+- **shift:** height or bit level used for routing in the trie.
+- **root:** root of the tree holding blocks preceding the tail.
+- **tail:** small array holding up to B trailing elements.
 
-Nếu tail chứa t phần tử, chỉ số đầu tiên của tail là **tail_start = count - t**. Mọi chỉ số từ tail_start đến count - 1 được đọc trong tail; các chỉ số nhỏ hơn được định tuyến qua trie.
+If the tail holds t elements, the first index in the tail is `tail_start = count - t`. Every index from `tail_start` to `count - 1` is read from `tail`; smaller indices are routed through the trie.
 
 ~~~text
 Vector
@@ -97,27 +97,27 @@ Vector
   root
    |
    v
-  trie --------> các khối lá trước tail
-  tail --------> [phần tử cuối ...]
+  trie --------> leaf blocks before tail
+  tail --------> [trailing elements ...]
 ~~~
 
-Tail có thể rỗng khi vector rỗng hoặc khi các phần tử cuối vừa được đưa vào trie theo quy tắc của triển khai. Các chi tiết biên phụ thuộc cách cài đặt; điều quan trọng là mọi chỉ số hợp lệ phải được phân loại đúng giữa phần trie và tail.
+The tail can be empty when the vector is empty or when trailing elements have just been pushed into the trie according to implementation rules. Boundary details depend on the implementation; what matters is that every valid index is classified accurately between the trie and the tail.
 
-### 3.1. Vì sao tail giúp append nhanh?
+### 3.1. Why Does the Tail Make Append Fast?
 
-Nếu tail có ít hơn B phần tử, append tạo một tail mới bằng cách sao chép tối đa B giá trị và thêm phần tử mới. Vì B cố định, lượng sao chép bị chặn bởi một hằng số.
+If the tail has fewer than B elements, `append` creates a new tail by copying at most B values and adding the new element. Because B is fixed, the amount of copying is bounded by a constant.
 
-Khi tail đã đầy, khối tail cũ được đưa vào trie như một nút lá; phần tử mới bắt đầu một tail mới. Việc đưa khối vào cây có thể cần sao chép đường từ gốc tới vị trí khối mới, đôi khi phải tăng chiều cao cây. Những lần này tốn O(log_B n), nhưng chỉ xảy ra sau mỗi B phần tử được thêm. Do đó, append có chi phí O(1) khấu hao với B cố định trong thiết kế vector trie có tail.
+When the tail is full, the old tail block is pushed into the trie as a leaf node; the new element starts a new tail. Pushing the block into the tree may require copying the path from the root to the new block's spot, and sometimes increasing tree height. These occurrences take O(log_B n), yet happen only once every B added elements. Therefore, `append` has amortized O(1) cost for a fixed B in a vector trie design with a tail.
 
-## 4. Truy cập phần tử theo chỉ số
+## 4. Indexed Element Access
 
-Thao tác get(i) kiểm tra chỉ số, sau đó chọn tail hoặc trie:
+The `get(i)` operation validates the index, then chooses either `tail` or `trie`:
 
-1. Nếu i nằm trong tail, đọc trực tiếp tail[i - tail_start].
-2. Nếu i nằm trước tail, đi từ root xuống các nhánh bằng nhóm bit của i.
-3. Tại nút lá, lấy giá trị ở offset i AND (B - 1).
+1. If i lies in the tail, read `tail[i - tail_start]` directly.
+2. If i lies before the tail, descend from `root` down branches using bit chunks of i.
+3. At the leaf node, retrieve the value at offset `i AND (B - 1)`.
 
-Giả mã khái niệm cho phần trie:
+Conceptual pseudocode for the trie portion:
 
 ~~~text
 array_for(root, shift, i):
@@ -139,11 +139,11 @@ get(vector, i):
     return leaf[i AND (B - 1)]
 ~~~
 
-Với B = 32, bits_per_level = 5. Số nút được đi qua tỷ lệ với chiều cao trie, tức O(log_B n). Nếu phần tử ở tail, thao tác là O(1).
+With `B = 32`, `bits_per_level = 5`. The number of nodes traversed is proportional to trie height, i.e., O(log_B n). If the element is in the tail, the operation is O(1).
 
-## 5. Cập nhật một vị trí mà không sửa phiên bản cũ
+## 5. Updating a Position Without Mutating Old Versions
 
-Thao tác thường được gọi là set, assoc hoặc update. Nếu i nằm trong tail, tạo một bản sao tail, thay đúng vị trí rồi trả về vector mới với cùng root. Nếu i nằm trong trie, tạo bản sao các nút trên đường từ root tới lá, thay giá trị trong lá mới và giữ nguyên các nhánh khác.
+This operation is commonly called `set`, `assoc`, or `update`. If i lies in the tail, create a copy of the tail, replace the exact slot, and return a new vector sharing the same `root`. If i lies in the trie, create copies of the nodes along the path from `root` to the leaf, replace the value in the new leaf, and leave other branches untouched.
 
 ~~~text
 do_set(node, shift, i, value):
@@ -170,11 +170,11 @@ set(vector, i, value):
     return Vector(vector.count, vector.shift, new_root, vector.tail)
 ~~~
 
-Đây là giả mã mô tả path copying; triển khai thực tế có thể dùng nút mảng, bitmap hiện diện hoặc các tối ưu riêng. Điểm cốt lõi là hàm không sửa node đầu vào.
+This is pseudocode illustrating path copying; real implementations may use array nodes, presence bitmaps, or dedicated optimizations. The key point is that the function never mutates the input node.
 
-### 5.1. Ví dụ chia sẻ sau cập nhật
+### 5.1. Sharing Example After an Update
 
-Giả sử vector có bốn khối lá:
+Suppose a vector has four leaf blocks:
 
 ~~~text
 V0 root
@@ -185,7 +185,7 @@ V0 root
   +-- D
 ~~~
 
-Ta thay một phần tử trong khối C. Phiên bản mới chỉ cần tạo bản sao của root, nhánh dẫn tới C và lá C:
+We replace an element inside block C. The new version only needs to create copies of the root, the branch leading to C, and leaf C:
 
 ~~~text
 V0 root                 V1 root'
@@ -196,17 +196,17 @@ V0 root                 V1 root'
   +-- D                   +-- D
 ~~~
 
-A, B và D được chia sẻ. C' chứa giá trị mới; C vẫn được V0 sử dụng. Vì các nút dùng chung không bị sửa, hai phiên bản cho kết quả đọc độc lập.
+A, B, and D are shared. C' holds the new value; C is still used by V0. Because shared nodes are never modified, both versions yield independent read results.
 
-### 5.2. Chi phí cập nhật
+### 5.2. Update Cost
 
-Nếu trie có chiều cao h, một cập nhật trong trie tạo khoảng O(h) nút mới và tốn O(h) thời gian, tức O(log_B n). Nếu chỉ thay một phần tử trong tail, cần sao chép tối đa B phần tử, nên chi phí là O(B), được xem là O(1) khi B cố định.
+If the trie has height h, an update in the trie creates about O(h) new nodes and takes O(h) time, i.e., O(log_B n). If replacing only an element in the tail, at most B elements must be copied, so the cost is O(B), treated as O(1) when B is fixed.
 
-Không có bản sao đầy đủ của vector. Bộ nhớ mới tỷ lệ với đường đi bị thay đổi và vùng tail nếu thao tác nằm trong tail.
+There is no full copy of the vector. New memory is proportional to the modified path and the tail region if the operation falls in the tail.
 
-## 6. Thêm phần tử cuối
+## 6. Appending to the End
 
-Thao tác append hoặc conj tạo vector mới với phần tử ở cuối:
+The `append` or `conj` operation creates a new vector with the element at the end:
 
 ~~~text
 append(vector, value):
@@ -219,28 +219,28 @@ append(vector, value):
     return Vector(count + 1, new_shift, new_root, [value])
 ~~~
 
-push_full_tail_into_trie là bước đưa khối tail đã đầy vào cây. Nó tìm vị trí khối kế tiếp, sao chép đường đi cần thay đổi và có thể tạo root mới nếu cây hiện tại đã hết sức chứa ở độ cao đang có.
+`push_full_tail_into_trie` is the step that inserts the full tail block into the tree. It locates the next block slot, copies the path needing modification, and may create a new root if the current tree has exhausted capacity at its existing height.
 
-### 6.1. Khi nào cây tăng chiều cao?
+### 6.1. When Does the Tree Grow in Height?
 
-Một nút ở mỗi tầng có tối đa B nhánh. Khi toàn bộ vị trí mà root hiện tại có thể định tuyến đã được dùng, việc thêm một khối lá mới cần tạo root cao hơn một tầng. Root mới thường có một nhánh trỏ tới cây cũ và một nhánh trỏ tới đường dẫn mới.
+One node at each level has up to B branches. When all positions routable by the current root are used, adding a new leaf block requires creating a root one level taller. The new root typically has one branch pointing to the old tree and one branch pointing to the new path.
 
-Tăng chiều cao không xảy ra ở mỗi lần append. Nó chỉ xảy ra khi số khối vượt sức chứa của mức hiện tại, nên chi phí cao hơn được phân tán trên nhiều lần thêm.
+Height growth does not occur on every append. It only occurs when block count exceeds the current level's capacity, so the higher cost is amortized across many additions.
 
-### 6.2. Append có thực sự là O(1)?
+### 6.2. Is Append Truly O(1)?
 
-Có hai cách diễn đạt cần phân biệt:
+Two phrasings must be distinguished:
 
-- **Chi phí từng lần:** phần lớn lần append chỉ sao chép tail có tối đa B phần tử, nhưng lần tail đầy phải sao chép một đường trong trie, tốn O(log_B n).
-- **Chi phí khấu hao:** vì một khối chỉ được đẩy vào trie sau B lần thêm và số lần tăng chiều cao rất hiếm, chi phí trung bình trên một chuỗi append là O(1) với B cố định.
+- **Per-call cost:** most `append` calls only copy a tail of up to B elements, yet calls where the tail is full must copy a path in the trie, taking O(log_B n).
+- **Amortized cost:** because a block is pushed into the trie only every B additions and height increases are very rare, average cost over a sequence of appends is O(1) for fixed B.
 
-Vì vậy, không nên nói mọi lần append đều có worst-case O(1). Bảo đảm phù hợp là O(1) khấu hao; một số lần thêm có thể tốn O(log_B n).
+Therefore, do not claim every `append` has worst-case O(1). The accurate guarantee is amortized O(1); some additions can take O(log_B n).
 
-## 7. Xóa phần tử cuối
+## 7. Removing the Last Element
 
-Thao tác pop tạo vector mới bỏ phần tử cuối. Nếu tail còn nhiều hơn một phần tử, tạo tail mới bỏ giá trị cuối. Nếu tail chỉ còn một phần tử, triển khai cần lấy khối lá cuối cùng từ trie làm tail mới, đồng thời tạo đường dẫn mới và có thể giảm chiều cao root nếu một tầng không còn cần thiết.
+The `pop` operation creates a new vector without the last element. If the tail still has more than one element, create a new tail omitting the final value. If the tail has only one element left, the implementation must extract the last leaf block from the trie as the new tail, while creating a new path and potentially shrinking root height if a level is no longer needed.
 
-Do phải cập nhật trie khi tail rỗng hoặc sắp rỗng, một số lần pop có thể tốn O(log_B n). Với thiết kế tail và trie chuẩn, chi phí pop thường được mô tả là O(1) khấu hao. Cần kiểm tra riêng quy ước xử lý vector rỗng và trường hợp vector chỉ có một phần tử.
+Because the trie must be updated when the tail empties or is about to empty, some `pop` calls can take O(log_B n). With a standard tail-and-trie design, `pop` cost is usually described as amortized O(1). Check the specific convention for empty vectors and single-element vectors separately.
 
 ~~~text
 pop(vector):
@@ -255,134 +255,134 @@ pop(vector):
     return Vector(count - 1, new_shift, new_root, new_tail)
 ~~~
 
-Giả mã tập trung vào ý tưởng. Các triển khai thực tế cần xử lý trường hợp khối cuối rỗng, nhánh trống và root có thể rút gọn.
+The pseudocode focuses on the core idea. Real implementations must handle empty final blocks, empty branches, and collapsible roots.
 
-## 8. Độ phức tạp và bộ nhớ
+## 8. Complexity and Memory
 
-Gọi n là số phần tử, B là hệ số phân nhánh cố định và h = O(log_B n) là chiều cao trie:
+Let n be the number of elements, B be the fixed branching factor, and `h = O(log_B n)` be the trie height:
 
-| Thao tác | Chi phí điển hình | Giải thích |
+| Operation | Typical cost | Explanation |
 |---|---:|---|
-| get(i) | O(log_B n), O(1) nếu ở tail | Đi qua các tầng hoặc đọc tail |
-| set(i, value) | O(log_B n) | Sao chép đường tới lá; tail được sao chép với kích thước giới hạn |
-| append | O(1) khấu hao; O(log_B n) ở lần đẩy tail | Thêm vào tail hoặc sao chép đường trong trie |
-| pop | O(1) khấu hao; O(log_B n) ở lần lấy khối từ trie | Bỏ tail hoặc cập nhật đường cuối |
-| Duyệt toàn vector | O(n) | Đọc các khối theo thứ tự |
-| Bộ nhớ một vector | O(n) | Lưu giá trị và các nút trie |
-| Bộ nhớ mới cho set | O(log_B n) nút | Chỉ tạo đường bị ảnh hưởng |
+| `get(i)` | O(log_B n), O(1) if in tail | Traverse levels or read tail |
+| `set(i, value)` | O(log_B n) | Copy path to leaf; tail copied with bounded size |
+| `append` | Amortized O(1); O(log_B n) on tail push | Add to tail or copy path in trie |
+| `pop` | Amortized O(1); O(log_B n) on pulling block from trie | Shrink tail or update trailing path |
+| Full vector traversal | O(n) | Read blocks in order |
+| Memory of one vector | O(n) | Store values and trie nodes |
+| New memory for `set` | O(log_B n) nodes | Create only the affected path |
 
-Nếu giữ u phiên bản và mỗi phiên bản thực hiện một lần set, tổng bộ nhớ tăng thêm thường là O(u log_B n) nút trong mô hình mỗi cập nhật chỉ đổi một vị trí. Nếu các phiên bản append liên tiếp, phần tail và các đường được đẩy vào trie cũng được chia sẻ; tổng số nút phụ thuộc số lần khối được đưa vào cây và số lần root tăng chiều cao.
+If retaining u versions and each version performs one `set`, total additional memory is typically `O(u log_B n)` nodes in the model where each update changes one position. If versions append sequentially, tails and pushed paths are also shared; total nodes depend on how many times blocks are pushed into the tree and how many times the root grows in height.
 
-Đây là mức phân tích theo số nút, chưa tính kích thước cố định của mỗi nút và vùng tail. Với B = 32, mỗi nút có thể chứa tối đa 32 tham chiếu hoặc giá trị. Hệ số phân nhánh lớn làm cây nông hơn nhưng nút rộng hơn.
+This analysis is at the node-count level, excluding the fixed size of each node and tail region. With `B = 32`, each node can hold up to 32 references or values. A large branching factor makes the tree shallower yet widens each node.
 
-## 9. So sánh với mảng và danh sách liên kết bất biến
+## 9. Comparison with Arrays and Immutable Linked Lists
 
-| Tiêu chí | Mảng mutable | Danh sách liên kết bất biến | Persistent vector |
+| Criterion | Mutable array | Immutable linked list | Persistent vector |
 |---|---|---|---|
-| Truy cập theo chỉ số | O(1) | O(n) | O(log_B n), thường rất ít tầng |
-| Thay một phần tử | O(1) tại chỗ | O(i) nếu giữ phiên bản cũ | O(log_B n) |
-| Thêm đầu | O(n) nếu dịch phần tử | O(1) | Không hiệu quả trong vector trie cơ bản; thường cần O(n) hoặc cấu trúc khác |
-| Thêm cuối | O(1) khấu hao với mảng động | O(n) nếu không có cấu trúc đuôi riêng | O(1) khấu hao |
-| Giữ phiên bản cũ | Cần sao chép hoặc log | Tự nhiên nhờ chia sẻ đuôi | Tự nhiên nhờ chia sẻ nhánh |
-| Duyệt tuần tự | Rất tốt về locality | Theo con trỏ | Theo khối, locality tốt hơn danh sách |
-| Bộ nhớ bổ sung khi cập nhật | Không nếu sửa tại chỗ; O(n) nếu snapshot | O(1) thêm đầu; O(i) cập nhật giữa | O(log_B n) nút cho set |
+| Indexed access | O(1) | O(n) | O(log_B n), usually very few levels |
+| Replace one element | O(1) in place | O(i) if preserving old version | O(log_B n) |
+| Prepend | O(n) if shifting elements | O(1) | Not efficient in basic vector trie; usually O(n) or needs another structure |
+| Append | Amortized O(1) with dynamic array | O(n) without dedicated tail structure | Amortized O(1) |
+| Preserve old versions | Needs copies or logs | Natural via tail sharing | Natural via branch sharing |
+| Sequential traversal | Very good locality | Pointer chasing | Block-by-block, better locality than lists |
+| Extra memory on update | None if in place; O(n) if snapshot | O(1) prepend; O(i) middle update | O(log_B n) nodes for `set` |
 
-Persistent vector phù hợp khi cần truy cập theo vị trí và giữ lịch sử. Danh sách bất biến phù hợp khi thao tác chủ yếu ở đầu và cần chia sẻ đuôi. Mảng mutable vẫn tốt nhất nếu chỉ cần một trạng thái hiện tại, không cần giữ phiên bản và ưu tiên truy cập liên tục nhanh.
+Persistent vectors fit when indexed access and history retention are needed. Immutable lists fit when operations are primarily at the head and tail sharing is needed. Mutable arrays remain best when only one current state is needed, version retention is unnecessary, and fast contiguous access is prioritized.
 
-## 10. Hệ số phân nhánh B ảnh hưởng thế nào?
+## 10. How Does the Branching Factor B Affect Things?
 
-Tăng B làm giảm chiều cao vì mỗi tầng định tuyến được tới nhiều nhánh hơn:
+Increasing B reduces height because each level routes to more branches:
 
 ~~~text
 height ≈ log_B(n)
 ~~~
 
-Nhưng nút lớn hơn cần nhiều tham chiếu hoặc ô hơn. Điều này có thể tăng chi phí sao chép một nút, bộ nhớ trống trong nút và áp lực cache.
+However, larger nodes require more references or slots. This can increase single-node copy cost, wasted empty slots in nodes, and cache pressure.
 
-| Hệ số B | Số bit chọn nhánh | Đặc điểm |
+| Factor B | Bits per branch | Characteristics |
 |---:|---:|---|
-| 4 | 2 | Nút nhỏ, cây sâu hơn |
-| 16 | 4 | Nút vừa, ít tầng hơn |
-| 32 | 5 | Lựa chọn phổ biến trong persistent vector |
-| 64 | 6 | Nút rộng hơn, cây có thể nông hơn |
+| 4 | 2 | Small nodes, deeper tree |
+| 16 | 4 | Medium nodes, fewer levels |
+| 32 | 5 | Popular choice in persistent vectors |
+| 64 | 6 | Wider nodes, tree can be shallower |
 
-Không có B tối ưu cho mọi môi trường. Cần cân nhắc kích thước tham chiếu, cache line, kích thước dữ liệu, chi phí sao chép nút và số phần tử. Một triển khai có thể chọn B cố định theo kiến trúc hoặc thư viện.
+There is no optimal B for every environment. Reference size, cache lines, data size, node copy cost, and element count must be considered. An implementation can pick a fixed B suited to its architecture or library.
 
-## 11. Giới hạn của vector trie và các biến thể
+## 11. Limits of Vector Tries and Variants
 
-### 11.1. Nối hai vector
+### 11.1. Concatenating Two Vectors
 
-Nối hai vector không đơn giản như append một phần tử. Nếu chỉ lặp qua vector thứ hai rồi append từng giá trị, thời gian là O(m) cho m phần tử, cộng chi phí khấu hao của các lần append. Cách này đúng nhưng không tận dụng tối đa các khối cây có thể chia sẻ.
+Concatenating two vectors is not as simple as appending one element. Simply iterating over the second vector and appending each value takes O(m) time for m elements, plus amortized append costs. That works, yet does not maximally reuse shareable tree blocks.
 
-**Relaxed Radix Balanced Tree (RRB-tree)** là một biến thể hỗ trợ nối, tách và cắt vector hiệu quả hơn. Nó cho phép các nút lưu thêm kích thước tích lũy hoặc thông tin kích thước nhánh để xử lý cây không hoàn toàn cân theo nhóm bit cố định. Các thao tác concat và split có thể đạt O(log n) hoặc O(log n + chi phí cấu trúc liên quan) trong thiết kế RRB phù hợp, đồng thời vẫn hỗ trợ chia sẻ cấu trúc.
+**Relaxed Radix Balanced Trees (RRB-trees)** are a variant supporting more efficient concatenation, splitting, and slicing of vectors. They allow nodes to store cumulative sizes or branch size tables to handle trees not strictly balanced by fixed bit chunks. Concatenation and split operations can achieve O(log n) or `O(log n + related structural cost)` in a proper RRB design, while still supporting structural sharing.
 
-### 11.2. Cập nhật hàng loạt
+### 11.2. Batch Updates
 
-Nếu cần thay đổi nhiều vị trí rải rác, việc tạo đường mới riêng cho từng vị trí có thể lặp lại nhiều công việc. Một triển khai có thể gom cập nhật theo nhánh chung hoặc dùng builder tạm thời có quyền sửa nút chưa công bố, rồi đóng băng thành vector bất biến. Builder giảm chi phí tạo nút trong một đợt cập nhật nhưng phải bảo đảm không sửa các nút đang được phiên bản khác chia sẻ.
+If many scattered positions need changing, creating a separate new path for each position can repeat a lot of work. An implementation can batch updates along shared branches or use a temporary builder permitted to mutate unpublished nodes, then freeze it into an immutable vector. Builders reduce node creation during a batch update, provided they never mutate nodes already shared by other versions.
 
-### 11.3. Cấu trúc bất biến và giá trị mutable
+### 11.3. Immutable Structure vs. Mutable Values
 
-Vector trie có thể bất biến ở cấu trúc nhưng vẫn chứa tham chiếu tới đối tượng mutable. Nếu đối tượng đó thay đổi, các phiên bản cùng tham chiếu sẽ quan sát thay đổi. Muốn phiên bản phản ánh snapshot sâu, cần dùng giá trị bất biến hoặc sao chép/quản lý dữ liệu lồng bên trong.
+A vector trie can be structurally immutable while still holding references to mutable objects. If that object changes, versions sharing the reference will observe the change. If versions must reflect deep snapshots, use immutable values or copy/manage nested data.
 
-## 12. Ví dụ ứng dụng
+## 12. Example Applications
 
-### 12.1. Lịch sử trạng thái giao diện
+### 12.1. UI State History
 
-Một trình soạn thảo lưu danh sách các phần tử trên màn hình. Khi người dùng thay đổi một phần tử tại vị trí i, persistent vector tạo phiên bản mới bằng cách sao chép đường tới vị trí đó. Các phần tử không đổi được chia sẻ. Undo chỉ cần quay về gốc của phiên bản trước; redo chọn lại gốc phiên bản sau.
+An editor stores a list of elements on screen. When the user alters an element at position i, a persistent vector creates a new version by copying the path to that position. Unchanged elements are shared. Undo simply switches back to the previous version's root; redo re-selects the subsequent version's root.
 
-### 12.2. Snapshot cấu hình theo phiên bản
+### 12.2. Versioned Configuration Snapshots
 
-Một dịch vụ giữ vector các quy tắc xử lý theo thứ tự ưu tiên. Khi thay đổi một quy tắc, hệ thống tạo vector mới và tiếp tục phục vụ các tác vụ đọc đang dùng phiên bản cũ. Những tác vụ bắt đầu sau khi phiên bản mới được công bố có thể dùng gốc mới.
+A service holds a vector of processing rules ordered by priority. When modifying a rule, the system creates a new vector and continues serving read tasks using the old version. Tasks starting after the new version is published can use the new root.
 
-### 12.3. Dữ liệu phân tích theo thời điểm
+### 12.3. Point-in-Time Analytics Data
 
-Một hệ thống lưu vector các giá trị theo ngày. Mỗi ngày mới được append; khi sửa một ngày đã có, hệ thống tạo phiên bản mới với path copying. Các báo cáo cũ vẫn có thể đọc snapshot tương ứng mà không cần sao chép toàn bộ chuỗi dữ liệu.
+A system stores a vector of daily values. Each new day is appended; when correcting an existing day, the system creates a new version via path copying. Old reports can still read their corresponding snapshot without copying the entire data series.
 
-### 12.4. Ngăn xếp và hàng đợi
+### 12.4. Stacks and Queues
 
-Persistent vector có thể làm nền cho stack hoặc hàng đợi khi cần truy cập theo vị trí hoặc giữ phiên bản. Tuy nhiên, nếu chỉ cần push/pop ở đầu, danh sách liên kết bất biến đơn giản và tiết kiệm hơn. Nếu cần FIFO với thao tác hai đầu, có thể dùng persistent queue dựa trên hai danh sách hoặc finger tree tùy yêu cầu.
+Persistent vectors can back stacks or queues when indexed access or version retention is needed. However, if only head push/pop is required, an immutable linked list is simpler and more economical. If FIFO with two-ended operations is needed, a persistent queue based on two lists or a finger tree can be used depending on requirements.
 
-## 13. Bất biến và lỗi triển khai thường gặp
+## 13. Invariants and Common Implementation Mistakes
 
-### Không sửa nút đã công bố
+### Mutating Published Nodes
 
-Khi một nút trie được nhiều phiên bản tham chiếu, không được sửa mảng con hoặc giá trị bên trong. Cập nhật phải sao chép nút trước khi thay đổi. Có thể dùng builder mutable cho nút mới chưa được chia sẻ, nhưng khi công bố phiên bản thì nút phải trở thành bất biến.
+When a trie node is referenced by multiple versions, never mutate its child array or inner values. Updates must copy the node before modifying. A mutable builder can be used for newly created unshared nodes, yet once a version is published, nodes must become immutable.
 
-### Tính sai nhánh từ nhóm bit
+### Computing Branches Incorrectly from Bit Chunks
 
-Sai shift, mask hoặc offset có thể khiến hai chỉ số khác nhau truy cập cùng một vị trí hoặc đọc nhầm khối. Hãy dùng cùng một quy tắc phân nhóm bit cho get, set, append và pop.
+Wrong shifts, masks, or offsets can cause two distinct indices to access the same slot or read the wrong block. Use the exact same bit-chunking rules for `get`, `set`, `append`, and `pop`.
 
-### Nhầm kích thước với sức chứa
+### Confusing Size with Capacity
 
-Trie có thể đã cấp phát một số ô chưa chứa phần tử hợp lệ. count mới là nguồn xác định chỉ số nào được phép đọc. Không được xem mọi ô vật lý tồn tại trong nút là phần tử của vector.
+The trie may have allocated slots that do not yet hold valid elements. `count` is the source of truth determining which indices are valid to read. Never treat every physical slot existing in a node as a vector element.
 
-### Xử lý tail không nhất quán
+### Handling the Tail Inconsistently
 
-Khi tail đầy, phải đưa đúng khối tail cũ vào trie và tạo tail mới. Nếu tính sai tail_start, một phần tử có thể xuất hiện hai lần hoặc bị bỏ sót giữa tail và trie.
+When the tail is full, the exact old tail block must be pushed into the trie and a new tail created. If `tail_start` is miscalculated, an element may appear twice or go missing between the tail and the trie.
 
-### Không tăng hoặc giảm chiều cao đúng lúc
+### Not Growing or Shrinking Height at the Right Time
 
-Khi trie vượt sức chứa, cần tạo root mới; khi pop làm root chỉ còn một nhánh không cần thiết, có thể rút gọn chiều cao. Quên các bước này có thể làm đường định tuyến sai hoặc khiến cây tăng chiều cao không cần thiết.
+When the trie exceeds capacity, a new root must be created; when `pop` leaves the root with a single unnecessary branch, height can be collapsed. Forgetting these steps can corrupt routing paths or bloat tree height needlessly.
 
-### Dùng vector cho thao tác không phù hợp
+### Using Vectors for Unsuitable Operations
 
-Persistent vector tối ưu truy cập theo vị trí, cập nhật điểm và append cuối. Nếu ứng dụng thường xuyên chèn ở giữa hoặc nối các vector lớn, hãy cân nhắc RRB-tree, rope hoặc cấu trúc khác có thao tác tương ứng hiệu quả hơn.
+Persistent vectors optimize indexed access, point updates, and tail appends. If the application frequently inserts in the middle or concatenates large vectors, consider RRB-trees, ropes, or another structure with efficient matching operations.
 
-## 14. Quy trình chọn cấu trúc
+## 14. Process for Choosing a Structure
 
-Trước khi dùng persistent vector, hãy xác định:
+Before using a persistent vector, determine:
 
-1. Có cần giữ các phiên bản cũ hay chỉ cần trạng thái hiện tại?
-2. Tần suất truy cập theo chỉ số so với thêm/bỏ đầu hoặc cuối là bao nhiêu?
-3. Cập nhật thường đổi một vị trí hay nhiều vùng?
-4. Có cần nối, tách hoặc cắt vector thường xuyên không?
-5. Kích thước vector và số phiên bản đồng thời có thể đạt tới mức nào?
-6. Giá trị lưu trong vector có bất biến sâu hay chỉ là tham chiếu tới đối tượng mutable?
+1. Do old versions need to be retained, or is only the current state needed?
+2. What is the frequency of indexed access compared to prepending or appending?
+3. Do updates usually change one position or multiple regions?
+4. Is frequent concatenation, splitting, or slicing required?
+5. What vector sizes and concurrent version counts might be reached?
+6. Are values stored in the vector deeply immutable, or references to mutable objects?
 
-Nếu cần truy cập theo chỉ số, append cuối và nhiều phiên bản, persistent vector là lựa chọn cân bằng. Nếu chỉ thêm/bỏ đầu, persistent linked list thường đơn giản hơn. Nếu cần nối và split thường xuyên, xem xét RRB-tree hoặc finger tree. Nếu không cần lịch sử, mảng động mutable có thể cho truy cập và locality tốt hơn.
+If indexed access, tail appending, and multiple versions are needed, a persistent vector is a balanced choice. If only prepending/popping at the head is needed, a persistent linked list is usually simpler. If frequent concatenation and splitting are needed, consider RRB-trees or finger trees. If history is unnecessary, a mutable dynamic array can offer better access speed and locality.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Vector trie là cây phân nhánh dùng các nhóm bit của chỉ số để định tuyến tới phần tử. Persistent vector thường kết hợp trie với tail chứa tối đa B phần tử cuối. get và set cần O(log_B n) bước trong trường hợp tổng quát; set chỉ sao chép đường tới lá và chia sẻ các nhánh không đổi. Append và pop thường có O(1) khấu hao nhờ tail, dù một số lần phải đẩy hoặc lấy khối từ trie và tốn O(log_B n).
+A vector trie is a branching tree that uses bit chunks of an index to route to elements. Persistent vectors typically combine a trie with a tail holding up to B trailing elements. `get` and `set` take O(log_B n) steps in general; `set` copies only the path to the leaf and shares unchanged branches. `append` and `pop` usually have amortized O(1) cost due to the tail, though some calls must push or pull blocks from the trie and cost O(log_B n).
 
-Persistent vector phù hợp với dãy cần truy cập theo vị trí và giữ nhiều phiên bản. Hãy duy trì bất biến của nút, dùng nhất quán các nhóm bit, phân biệt kích thước logic với sức chứa vật lý và quản lý tail đúng. Khi cần nối hoặc tách vector hiệu quả, cân nhắc các biến thể như RRB-tree thay vì giả định vector trie cơ bản tối ưu cho mọi thao tác.
+Persistent vectors fit sequences requiring indexed access and multiple retained versions. Preserve node immutability, use consistent bit chunks, distinguish logical size from physical capacity, and manage the tail accurately. When efficient vector concatenation or splitting is needed, consider variants like RRB-trees instead of assuming basic vector tries optimize every operation.

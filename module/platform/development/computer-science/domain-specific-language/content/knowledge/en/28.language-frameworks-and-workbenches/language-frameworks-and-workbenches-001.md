@@ -1,19 +1,19 @@
 # ANTLR
 
-## 1. ANTLR là gì?
+## 1. What is ANTLR?
 
-ANTLR (*ANother Tool for Language Recognition*) là một công cụ sinh bộ phân tích cú pháp (*parser generator*) từ grammar. Thay vì tự viết toàn bộ lexer và parser bằng tay, người phát triển mô tả cấu trúc ngôn ngữ trong các file grammar. ANTLR đọc grammar và sinh mã nguồn cho lexer, parser cùng các thành phần hỗ trợ theo target language được chọn.
+ANTLR (*ANother Tool for Language Recognition*) is a parser generator tool that builds parsers from grammars. Instead of writing an entire lexer and parser manually by hand, developers describe the language structure in grammar files. ANTLR reads the grammar and generates source code for the lexer, parser, and supporting components in the chosen target language.
 
-Trong phát triển DSL (*Domain-Specific Language*), ANTLR có thể được dùng để xây dựng front-end cho:
-- Ngôn ngữ cấu hình.
-- Ngôn ngữ quy tắc nghiệp vụ.
-- DSL truy vấn.
-- Ngôn ngữ mô tả workflow.
-- Ngôn ngữ khai báo schema.
-- Ngôn ngữ biểu thức nhúng trong ứng dụng.
-- Ngôn ngữ script có phạm vi và kiểu dữ liệu giới hạn.
+In DSL (*Domain-Specific Language*) development, ANTLR can be used to build the front-end for:
+- Configuration languages.
+- Business rule languages.
+- Query DSLs.
+- Workflow description languages.
+- Schema declaration languages.
+- Embedded expression languages inside an application.
+- Scripting languages with restricted scope and data types.
 
-Ví dụ, một DSL quy tắc:
+For example, a rule DSL:
 
 ~~~text
 rule "large-order" {
@@ -22,15 +22,15 @@ rule "large-order" {
 }
 ~~~
 
-Grammar mô tả cách viết hợp lệ của rule. ANTLR sinh lexer để nhận diện token như keyword, identifier, string, dấu ngoặc và toán tử; parser kết hợp token thành cấu trúc như rule declaration, condition và action call.
+The grammar describes how a rule can be validly written. ANTLR generates a lexer to recognize tokens such as keywords, identifiers, strings, braces, and operators; the parser combines tokens into structures such as rule declarations, conditions, and action calls.
 
-Sau khi parser tạo parse tree, ứng dụng có thể duyệt cây để tạo AST hoặc model miền, resolve tên, kiểm tra kiểu và chuẩn bị thực thi.
+After the parser creates a parse tree, the application can traverse the tree to build an AST or domain model, resolve names, perform type checking, and prepare for execution.
 
-ANTLR cung cấp phần nhận diện cú pháp. Nó không tự định nghĩa toàn bộ semantics của DSL, không tự tạo runtime nghiệp vụ và cũng không tự quyết định các quy tắc như quyền truy cập, kiểu dữ liệu hay thứ tự thực thi. Những phần đó cần được thiết kế trong các lớp tiếp theo của toolchain.
+ANTLR provides syntax recognition. It does not automatically define the full semantics of a DSL, create a business runtime, or decide rules such as access control, data types, or execution order. Those parts must be designed in subsequent layers of the toolchain.
 
-## 2. Vị trí của ANTLR trong DSL toolchain
+## 2. Role of ANTLR in a DSL Toolchain
 
-Một kiến trúc DSL phổ biến:
+A common DSL architecture:
 
 ~~~text
 DSL source
@@ -60,37 +60,37 @@ Validation and diagnostics
 Interpreter / Compiler / Model transformation
 ~~~
 
-Các bước có trách nhiệm riêng:
+Each step has its own responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Grammar | Định nghĩa token và cấu trúc cú pháp |
-| Lexer | Chuyển ký tự thành token |
-| Token stream | Lưu chuỗi token cho parser |
-| Parser | Kiểm tra thứ tự token và tạo parse tree |
-| Parse tree | Biểu diễn các rule grammar đã khớp |
-| AST builder | Tạo mô hình trừu tượng phục vụ ứng dụng |
-| Semantic analyzer | Resolve symbol, kiểm tra kiểu và ràng buộc |
-| Runtime/compiler | Thực thi hoặc chuyển đổi chương trình |
+| Grammar | Defines tokens and syntactic structure |
+| Lexer | Converts characters into tokens |
+| Token stream | Stores the sequence of tokens for the parser |
+| Parser | Validates token order and builds the parse tree |
+| Parse tree | Represents the matched grammar rules |
+| AST builder | Builds an abstract model for the application |
+| Semantic analyzer | Resolves symbols, checks types, and validates constraints |
+| Runtime/compiler | Executes or transforms the program |
 
-ANTLR thường sinh lexer và parser từ cùng một grammar hoặc từ hai grammar riêng. Ứng dụng host chịu trách nhiệm quản lý source files, cấu hình, diagnostics, semantic model và runtime.
+ANTLR typically generates the lexer and parser from the same grammar or from two separate grammars. The host application is responsible for managing source files, configuration, diagnostics, the semantic model, and the runtime.
 
-## 3. Grammar trong ANTLR
+## 3. Grammars in ANTLR
 
-Grammar là mô tả hình thức về các chuỗi mà ngôn ngữ chấp nhận. Trong ANTLR, grammar thường chứa:
-- Lexer rules: mô tả token.
-- Parser rules: mô tả cấu trúc token.
-- Các lựa chọn, lặp và nhóm.
-- Precedence và associativity thông qua cách tổ chức parser rules.
-- Một số tùy chọn hoặc hành vi mở rộng.
+A grammar is a formal description of the strings accepted by a language. In ANTLR, a grammar typically contains:
+- Lexer rules: describe tokens.
+- Parser rules: describe token structures.
+- Alternatives, repetitions, and groupings.
+- Precedence and associativity through how parser rules are organized.
+- Certain options or extension behaviors.
 
-### 3.1. Parser rule và lexer rule
+### 3.1. Parser Rules and Lexer Rules
 
-Quy ước phổ biến:
-- Parser rule bắt đầu bằng chữ thường.
-- Lexer rule bắt đầu bằng chữ hoa.
+Common convention:
+- Parser rules start with a lowercase letter.
+- Lexer rules start with an uppercase letter.
 
-Ví dụ:
+Example:
 
 ~~~antlr
 grammar MiniCalc;
@@ -121,26 +121,26 @@ WS
     ;
 ~~~
 
-`program`, `statement` và `expression` là parser rules. `ID`, `INT` và `WS` là lexer rules.
+`program`, `statement`, and `expression` are parser rules. `ID`, `INT`, and `WS` are lexer rules.
 
-Lexer rule mô tả cách nhận diện một token từ ký tự. Parser rule mô tả cách kết hợp token thành cấu trúc lớn hơn.
+A lexer rule describes how to recognize a token from characters. A parser rule describes how to combine tokens into larger structures.
 
-### 3.2. Cú pháp lựa chọn và lặp
+### 3.2. Choice and Repetition Syntax
 
-Các ký hiệu thường gặp:
+Common notations:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `A B` | A theo sau bởi B |
-| `A \| B` | Chọn A hoặc B |
-| `A?` | A xuất hiện 0 hoặc 1 lần |
-| `A*` | A xuất hiện 0 hoặc nhiều lần |
-| `A+` | A xuất hiện ít nhất 1 lần |
-| `(A B)` | Nhóm các phần tử |
-| `~A` | Token hoặc ký tự không thuộc A trong ngữ cảnh lexer phù hợp |
-| `EOF` | Kết thúc input |
+| `A B` | A followed by B |
+| `A \| B` | Choose A or B |
+| `A?` | A appears 0 or 1 time |
+| `A*` | A appears 0 or more times |
+| `A+` | A appears at least 1 time |
+| `(A B)` | Group elements |
+| `~A` | Token or character not belonging to A in the appropriate lexer/parser context |
+| `EOF` | End of input |
 
-Ví dụ:
+Example:
 
 ~~~antlr
 parameterList
@@ -152,11 +152,11 @@ parameter
     ;
 ~~~
 
-Grammar cho phép danh sách parameter có một hoặc nhiều phần tử, phân cách bằng dấu phẩy.
+This grammar allows a parameter list with one or more elements separated by commas.
 
 ### 3.3. Labels
 
-Label giúp đặt tên cho token hoặc rule reference trong một alternative:
+Labels allow naming a token or rule reference within an alternative:
 
 ~~~antlr
 assignment
@@ -164,11 +164,11 @@ assignment
     ;
 ~~~
 
-Generated context có thể cung cấp các field tương ứng để visitor hoặc listener truy cập. Label giúp code xử lý dễ đọc hơn so với việc dựa vào chỉ số child hoặc vị trí token.
+The generated context can provide corresponding fields for a visitor or listener to access. Labels make processing code easier to read than relying on child indices or token positions.
 
-### 3.4. Alternative labels
+### 3.4. Alternative Labels
 
-Có thể đặt tên cho từng alternative để tạo context class riêng:
+You can name each alternative to generate a separate context class:
 
 ~~~antlr
 expression
@@ -180,13 +180,13 @@ expression
     ;
 ~~~
 
-Các alternative labels hữu ích khi xây AST vì mỗi loại biểu thức có thể được xử lý trong method riêng.
+Alternative labels are useful when building an AST because each kind of expression can be handled in its own method.
 
-## 4. Combined grammar và tách lexer/parser grammar
+## 4. Combined Grammars vs. Split Lexer/Parser Grammars
 
-### 4.1. Combined grammar
+### 4.1. Combined Grammar
 
-Một combined grammar chứa cả parser rules và lexer rules:
+A combined grammar contains both parser rules and lexer rules:
 
 ~~~antlr
 grammar ConfigDsl;
@@ -223,11 +223,11 @@ WS
     ;
 ~~~
 
-Cách này thuận tiện cho grammar nhỏ và vừa, khi lexer và parser gắn chặt với nhau.
+This approach is convenient for small and medium grammars where the lexer and parser are tightly coupled.
 
-### 4.2. Lexer grammar riêng
+### 4.2. Separate Lexer Grammar
 
-Một lexer grammar chỉ định nghĩa token:
+A lexer grammar defines only tokens:
 
 ~~~antlr
 lexer grammar ConfigLexer;
@@ -242,9 +242,9 @@ INT: [0-9]+;
 WS: [ \t\r\n]+ -> skip;
 ~~~
 
-### 4.3. Parser grammar riêng
+### 4.3. Separate Parser Grammar
 
-Parser grammar dùng token vocabulary từ lexer grammar:
+A parser grammar uses the token vocabulary from the lexer grammar:
 
 ~~~antlr
 parser grammar ConfigParser;
@@ -269,37 +269,37 @@ value
     ;
 ~~~
 
-Tách grammar có ích khi lexer phức tạp, nhiều mode hoặc cần tái sử dụng token vocabulary. Đổi lại, build pipeline phải sinh lexer trước để parser có thể dùng token vocabulary.
+Splitting the grammar is useful when the lexer is complex, has multiple modes, or needs to reuse a token vocabulary. In return, the build pipeline must generate the lexer first so the parser can use the token vocabulary.
 
-### 4.4. Khi nào chọn cách nào?
+### 4.4. When to Choose Which?
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Situation | Usually Suitable Choice |
 |---|---|
-| DSL nhỏ, cú pháp đơn giản | Combined grammar |
-| Lexer có nhiều mode | Tách lexer và parser |
-| Nhiều parser dùng chung token | Lexer grammar riêng |
-| Nhiều người cùng quản lý grammar lớn | Tách theo trách nhiệm hoặc module có quy ước rõ |
-| Embedded language phức tạp | Có thể dùng lexer/parser riêng cho từng vùng |
+| Small DSL, simple syntax | Combined grammar |
+| Lexer with multiple modes | Split lexer and parser |
+| Multiple parsers sharing tokens | Separate lexer grammar |
+| Multiple contributors managing a large grammar | Split by responsibility or modules with clear conventions |
+| Complex embedded language | Separate lexer/parser per region may be used |
 
-Không có quy tắc bắt buộc rằng grammar lớn phải luôn tách. Điều quan trọng là build, token ownership và cách quản lý dependency rõ ràng.
+There is no mandatory rule that large grammars must always be split. What matters is having clear build order, token ownership, and dependency management.
 
-## 5. Lexer rules và tokenization
+## 5. Lexer Rules and Tokenization
 
-Lexer đọc ký tự nguồn và tạo token stream. Mỗi token thường có:
+The lexer reads source characters and produces a token stream. Each token typically has:
 - Token type.
-- Text hoặc lexeme.
-- Start và stop index.
-- Line và column.
+- Text or lexeme.
+- Start and stop index.
+- Line and column.
 - Channel.
 - Token index.
 
-Ví dụ:
+Example:
 
 ~~~text
 total = price + tax
 ~~~
 
-Token stream khái niệm:
+Conceptual token stream:
 
 ~~~text
 ID("total")
@@ -310,24 +310,24 @@ ID("tax")
 EOF
 ~~~
 
-### 5.1. Longest match và rule priority
+### 5.1. Longest Match and Rule Priority
 
-Khi nhiều lexer rules có thể khớp tại cùng vị trí, ANTLR thường ưu tiên rule khớp chuỗi dài nhất; nếu độ dài bằng nhau, thứ tự rule có thể quyết định token được chọn.
+When multiple lexer rules can match at the same position, ANTLR typically prioritizes the rule matching the longest string; if lengths are equal, rule order can determine which token is selected.
 
-Ví dụ:
+Example:
 
 ~~~antlr
 IF: 'if';
 ID: [a-zA-Z_] [a-zA-Z_0-9]*;
 ~~~
 
-Chuỗi `if` khớp cả IF và ID với cùng độ dài, nên thứ tự rule làm IF được chọn. Chuỗi `ifReady` dài hơn theo ID nên được nhận diện là identifier.
+The string `if` matches both `IF` and `ID` with the same length, so rule order causes `IF` to be chosen. The string `ifReady` is longer under `ID`, so it is recognized as an identifier.
 
-Cần định nghĩa keyword và identifier cẩn thận để tránh tên hợp lệ bị chia sai.
+Keywords and identifiers must be defined carefully to avoid splitting valid names incorrectly.
 
-### 5.2. Whitespace và skip
+### 5.2. Whitespace and Skip
 
-Nếu whitespace không có ý nghĩa trong DSL, có thể bỏ qua:
+If whitespace has no meaning in the DSL, it can be skipped:
 
 ~~~antlr
 WS
@@ -335,15 +335,15 @@ WS
     ;
 ~~~
 
-Nếu formatter, comment attachment hoặc tooling cần giữ whitespace/newline, có thể gửi token sang channel ẩn thay vì loại bỏ hoàn toàn.
+If a formatter, comment attachment, or tooling needs to preserve whitespace/newlines, tokens can be sent to a hidden channel instead of being discarded completely.
 
 ### 5.3. Channels
 
-Token channel cho phép giữ token mà parser mặc định không xử lý như token cú pháp. Channel thường dùng:
-- Default channel cho token parser cần.
-- Hidden channel cho whitespace/comment hoặc trivia.
+Token channels allow preserving tokens that the parser does not process as syntactic tokens by default. Commonly used channels:
+- Default channel for tokens needed by the parser.
+- Hidden channel for whitespace/comments or trivia.
 
-Ví dụ:
+Example:
 
 ~~~antlr
 LINE_COMMENT
@@ -355,11 +355,11 @@ WS
     ;
 ~~~
 
-Giữ comment trong token stream giúp formatter, documentation tool và editor gắn comment với node phù hợp.
+Keeping comments in the token stream helps formatters, documentation tools, and editors attach comments to the appropriate nodes.
 
-### 5.4. String literal và escape
+### 5.4. String Literals and Escapes
 
-Một lexer rule string đơn giản:
+A simple string lexer rule:
 
 ~~~antlr
 STRING
@@ -371,11 +371,11 @@ fragment ESCAPE
     ;
 ~~~
 
-Đây chỉ là ví dụ về tập escape. DSL thực tế phải định nghĩa rõ escape Unicode, multiline string, raw string và lỗi khi gặp escape không hợp lệ.
+This is only an example of an escape set. A real-world DSL must clearly define Unicode escapes, multiline strings, raw strings, and errors when encountering invalid escapes.
 
-### 5.5. Number literal
+### 5.5. Number Literals
 
-Ví dụ:
+Example:
 
 ~~~antlr
 NUMBER
@@ -387,20 +387,20 @@ fragment DIGIT
     ;
 ~~~
 
-Nếu DSL hỗ trợ hex, exponent, đơn vị hoặc dấu phân cách chữ số, cần mở rộng grammar và test các trường hợp ranh giới. Lexer xác định lexeme; bước semantic hoặc literal conversion có thể kiểm tra miền giá trị.
+If the DSL supports hex, exponents, units, or digit separators, the grammar must be extended and boundary cases tested. The lexer identifies the lexeme; the semantic or literal conversion step can validate the value range.
 
-### 5.6. Lexer modes
+### 5.6. Lexer Modes
 
-Lexer mode hữu ích khi cách nhận diện token phụ thuộc context, ví dụ:
-- Nội dung bên trong string template.
+Lexer modes are useful when token recognition depends on context, for example:
+- Content inside string templates.
 - Embedded SQL.
-- Block comment.
+- Block comments.
 - Interpolation.
-- Markup và expression xen kẽ.
+- Interleaved markup and expressions.
 
-Một mode có thể có lexer rules riêng. Lệnh `pushMode`, `popMode` hoặc `mode` điều khiển chuyển trạng thái.
+A mode can have its own lexer rules. Commands like `pushMode`, `popMode`, or `mode` control state transitions.
 
-Ví dụ khái niệm cho template:
+Conceptual example for templates:
 
 ~~~antlr
 OPEN_TEMPLATE
@@ -422,20 +422,20 @@ EXPR_WS
     ;
 ~~~
 
-Mode giúp lexer thay đổi vocabulary theo context. Cần xử lý rõ EOF khi đang ở mode khác và tránh mode stack không được đóng.
+Modes allow the lexer to switch vocabulary by context. You must explicitly handle `EOF` when inside another mode and avoid unclosed mode stacks.
 
-## 6. Parser rules và cấu trúc DSL
+## 6. Parser Rules and DSL Structure
 
-Parser kết hợp token thành cấu trúc theo grammar. Parser rule có thể mô tả:
-- Program hoặc document root.
+The parser combines tokens into structures according to the grammar. Parser rules can describe:
+- Program or document root.
 - Declaration.
 - Statement.
 - Expression.
 - Type.
-- Rule hoặc workflow.
-- Block và collection.
+- Rule or workflow.
+- Blocks and collections.
 
-Ví dụ DSL cấu hình:
+Configuration DSL example:
 
 ~~~antlr
 document
@@ -464,11 +464,11 @@ BOOLEAN
     ;
 ~~~
 
-Trong grammar thực tế, keyword có thể được định nghĩa thành token riêng để dễ quản lý, thay vì dùng string literal ở parser rule.
+In real grammars, keywords can be defined as separate tokens for easier management instead of using string literals directly inside parser rules.
 
-### 6.1. EOF ở root rule
+### 6.1. EOF in the Root Rule
 
-Root parser rule thường nên kết thúc bằng EOF:
+The root parser rule should generally end with `EOF`:
 
 ~~~antlr
 program
@@ -476,11 +476,11 @@ program
     ;
 ~~~
 
-Nếu không có EOF, parser có thể chấp nhận một prefix hợp lệ rồi để lại token thừa mà caller không nhận ra.
+Without `EOF`, the parser may accept a valid prefix and leave trailing tokens behind without the caller realizing it.
 
-### 6.2. Optional và repeated constructs
+### 6.2. Optional and Repeated Constructs
 
-Ví dụ block có thể rỗng hoặc chứa nhiều statement:
+For example, a block may be empty or contain multiple statements:
 
 ~~~antlr
 block
@@ -488,15 +488,15 @@ block
     ;
 ~~~
 
-Nếu cần ít nhất một statement, dùng `statement+`. Chọn đúng multiplicity để grammar phản ánh semantics và diagnostics rõ ràng.
+If at least one statement is required, use `statement+`. Choose the right multiplicity so the grammar reflects semantics and produces clear diagnostics.
 
-### 6.3. Dangling else
+### 6.3. Dangling Else
 
-Grammar của conditional cần tránh ambiguity về else thuộc if nào. Một cách thông dụng là để parser rule lồng cấu trúc if và định nghĩa rõ alternative cho nhánh else. Cần test nested if để xác nhận binding theo mong muốn.
+Conditional grammars must avoid ambiguity regarding which `if` an `else` belongs to. A common approach is to structure nested `if` parser rules and explicitly define the alternative for the `else` branch. Nested `if` statements should be tested to confirm the desired binding.
 
-### 6.4. Left recursion và expression grammar
+### 6.4. Left Recursion and Expression Grammars
 
-Biểu thức thường có left recursion tự nhiên:
+Expressions naturally exhibit left recursion:
 
 ~~~antlr
 expr
@@ -506,9 +506,9 @@ expr
     ;
 ~~~
 
-ANTLR 4 hỗ trợ một số dạng direct left recursion và có thể chuyển đổi nội bộ để xử lý precedence. Tuy vậy, grammar phải tuân theo giới hạn và quy tắc của ANTLR; indirect left recursion không được hỗ trợ giống direct left recursion.
+ANTLR 4 supports certain forms of direct left recursion and can rewrite them internally to handle precedence. However, the grammar must follow ANTLR's constraints and rules; indirect left recursion is not supported in the same way as direct left recursion.
 
-Một cách viết rõ precedence:
+A clear way to express precedence:
 
 ~~~antlr
 expression
@@ -520,37 +520,37 @@ expression
     ;
 ~~~
 
-Thứ tự alternative ảnh hưởng precedence trong direct left-recursive rule. Nên có test cho precedence và associativity thay vì dựa vào trực giác.
+Alternative order affects precedence in direct left-recursive rules. Precedence and associativity should be verified with tests rather than relying on intuition.
 
 ### 6.5. Associativity
 
-Phép trừ thường left-associative:
+Subtraction is typically left-associative:
 
 ~~~text
 a - b - c
 ~~~
 
-được hiểu là:
+is interpreted as:
 
 ~~~text
 (a - b) - c
 ~~~
 
-Một số toán tử có thể right-associative, chẳng hạn phép lũy thừa theo đặc tả DSL. ANTLR hỗ trợ chỉ định associativity trong các trường hợp grammar phù hợp; cần xác nhận hành vi bằng parse tree tests.
+Some operators can be right-associative, such as exponentiation depending on the DSL specification. ANTLR supports specifying associativity in applicable grammar cases; behavior should be verified with parse tree tests.
 
-## 7. Tạo AST hoặc model từ parse tree
+## 7. Building an AST or Model from the Parse Tree
 
-ANTLR tạo parse tree phản ánh grammar. Ứng dụng thường không muốn dùng trực tiếp parse tree làm domain model vì parse tree chứa nhiều chi tiết cú pháp như dấu ngoặc, dấu phẩy và node grammar trung gian.
+ANTLR produces a parse tree reflecting the grammar. Applications usually do not want to use the parse tree directly as the domain model because the parse tree contains many syntactic details such as parentheses, commas, and intermediate grammar nodes.
 
-Một bước AST builder có thể:
-- Bỏ node chỉ phục vụ grammar.
-- Tạo node biểu thức và statement.
-- Chuẩn hóa literal.
-- Gắn source span.
-- Gắn metadata cần cho semantic analysis.
-- Giữ comment hoặc trivia ở một cấu trúc phụ nếu cần.
+An AST builder step can:
+- Drop nodes that only serve grammar structure.
+- Create expression and statement nodes.
+- Normalize literals.
+- Attach source spans.
+- Attach metadata needed for semantic analysis.
+- Preserve comments or trivia in an auxiliary structure if needed.
 
-Ví dụ:
+Example:
 
 ~~~antlr
 assignment
@@ -558,7 +558,7 @@ assignment
     ;
 ~~~
 
-AST có thể là:
+The AST can be:
 
 ~~~text
 AssignmentNode
@@ -571,35 +571,35 @@ AssignmentNode
 - sourceRange: ...
 ~~~
 
-AST nên mô tả ý nghĩa cấu trúc DSL thay vì sao chép nguyên xi từng parser context.
+The AST should describe the structural meaning of the DSL rather than copying every parser context verbatim.
 
-### 7.1. Giữ source location
+### 7.1. Preserving Source Locations
 
-Mỗi AST node nên có source span để diagnostics có thể trỏ về source. Có thể lấy start/stop token từ parser context và chuyển sang range của ứng dụng.
+Each AST node should have a source span so diagnostics can point back to the source. Start/stop tokens can be taken from the parser context and converted into the application's range representation.
 
-Cần xác định đơn vị offset: byte, UTF-16 code unit hoặc Unicode code point. Editor protocol có thể dùng đơn vị khác với lexer/runtime nội bộ.
+You must define the offset unit: bytes, UTF-16 code units, or Unicode code points. Editor protocols may use a different unit than the internal lexer/runtime.
 
-### 7.2. Parse tree hay AST?
+### 7.2. Parse Tree or AST?
 
-| Tiêu chí | Parse tree | AST/domain model |
+| Criterion | Parse tree | AST/domain model |
 |---|---|---|
-| Phản ánh grammar | Rất trực tiếp | Đã trừu tượng hóa |
-| Giữ dấu cú pháp | Có thể truy cập token và context | Thường loại bỏ |
-| Phù hợp semantic model | Không phải lúc nào | Thường phù hợp hơn |
-| Dùng cho formatter | Có ích nếu giữ trivia | Cần source/token mapping bổ sung |
-| Ổn định khi grammar thay đổi | Có thể thay đổi mạnh | Có thể giữ API ổn định hơn |
+| Reflects grammar | Very directly | Abstracted |
+| Preserves syntactic punctuation | Can access tokens and contexts | Typically stripped |
+| Suitability for semantic model | Not always | Usually more suitable |
+| Use for formatters | Useful if trivia is kept | Requires additional source/token mapping |
+| Stability when grammar changes | Can change significantly | Can keep a more stable API |
 
-Có thể giữ cả parse tree và AST: parse tree cho editor tooling, AST cho semantics và runtime.
+Both the parse tree and the AST can be kept: the parse tree for editor tooling, and the AST for semantics and runtime.
 
-## 8. Listener và Visitor
+## 8. Listener and Visitor
 
-ANTLR cung cấp hai phong cách duyệt parse tree thường dùng: listener và visitor.
+ANTLR provides two commonly used parse tree traversal styles: listener and visitor.
 
 ### 8.1. Listener
 
-Listener nhận callback khi traversal đi vào hoặc rời khỏi rule. Các method thường có dạng enter/exit cho parser rule.
+A listener receives callbacks when traversal enters or exits a rule. Methods typically follow an enter/exit pattern for parser rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class DeclarationListener
@@ -613,13 +613,13 @@ public class DeclarationListener
 }
 ~~~
 
-Listener phù hợp khi muốn phản ứng theo các sự kiện traversal và có thể dùng ParseTreeWalker để duyệt cây.
+Listeners are suitable when reacting to traversal events and can use `ParseTreeWalker` to walk the tree.
 
 ### 8.2. Visitor
 
-Visitor gọi method tương ứng với node và trả về giá trị do ứng dụng định nghĩa.
+A visitor invokes the method corresponding to a node and returns an application-defined value.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class AstBuilder extends MiniCalcBaseVisitor<AstNode> {
@@ -640,52 +640,52 @@ public class AstBuilder extends MiniCalcBaseVisitor<AstNode> {
 }
 ~~~
 
-Visitor thường phù hợp khi xây AST hoặc tính giá trị từ cây. Có thể dùng kiểu trả về cụ thể như AstNode, ExpressionNode hoặc một result type riêng.
+Visitors are usually well suited for building an AST or evaluating values from a tree. Concrete return types such as `AstNode`, `ExpressionNode`, or a custom result type can be used.
 
-### 8.3. So sánh Listener và Visitor
+### 8.3. Comparing Listener and Visitor
 
-| Tiêu chí | Listener | Visitor |
+| Criterion | Listener | Visitor |
 |---|---|---|
-| Điều khiển traversal | Thường do walker quản lý | Visitor quyết định gọi child nào |
-| Giá trị trả về | Không có cơ chế return tree value mặc định | Có thể trả kết quả |
-| Phù hợp | Thu thập thông tin, sự kiện enter/exit | AST building, evaluation, transformation |
-| Bỏ qua child | Cần điều khiển walker hoặc trạng thái | Có thể không gọi visit child |
-| Quản lý context | Thường dùng stack hoặc state | Có thể truyền qua tham số |
+| Traversal control | Typically managed by the walker | Visitor decides which children to visit |
+| Return value | No built-in tree value return mechanism | Can return results |
+| Best suited for | Collecting information, enter/exit events | AST building, evaluation, transformation |
+| Skipping children | Requires controlling walker or state | Can simply omit visiting children |
+| Context management | Typically uses a stack or state | Can pass values via parameters |
 
-Không có lựa chọn duy nhất cho mọi dự án. Listener phù hợp với traversal đồng đều; visitor phù hợp khi mỗi node cần logic và kết quả riêng.
+There is no single choice for every project. Listeners suit uniform traversal; visitors suit cases where each node requires custom logic and return values.
 
-### 8.4. Alternative labels và generated methods
+### 8.4. Alternative Labels and Generated Methods
 
-Khi dùng alternative labels, ANTLR sinh context class riêng cho từng alternative và method visitor/listener tương ứng. Điều này làm code xử lý rõ hơn, đặc biệt với expression tree.
+When using alternative labels, ANTLR generates a separate context class for each alternative and corresponding visitor/listener methods. This makes processing code clearer, especially for expression trees.
 
-Nên đặt label có ý nghĩa và tránh phụ thuộc vào tên generated class nếu grammar chưa ổn định.
+Labels should be given meaningful names, and you should avoid depending on generated class names if the grammar is not yet stable.
 
-## 9. Semantic analysis sau ANTLR parsing
+## 9. Semantic Analysis After ANTLR Parsing
 
-ANTLR xác nhận cấu trúc theo grammar, nhưng một chương trình có thể parse thành công mà vẫn sai về ngữ nghĩa.
+ANTLR validates structure against the grammar, yet a program can parse successfully while still being semantically invalid.
 
-Ví dụ:
+Example:
 
 ~~~text
 let total: Money = customer.name
 ~~~
 
-Grammar có thể chấp nhận declaration, type và property access. Semantic analyzer mới xác định customer.name là String hay Money và assignment có hợp lệ không.
+The grammar may accept the declaration, type, and property access. Only the semantic analyzer determines whether `customer.name` is a `String` or `Money` and whether the assignment is valid.
 
-Các bước semantic thường gồm:
+Semantic steps typically include:
 
-1. Thu thập declaration.
-2. Xây scope và symbol table.
-3. Resolve identifier và qualified name.
-4. Kiểm tra type compatibility.
-5. Kiểm tra constraint liên node.
-6. Kiểm tra quyền và visibility.
-7. Gắn semantic metadata vào AST.
-8. Tạo diagnostics.
+1. Collecting declarations.
+2. Building scopes and symbol tables.
+3. Resolving identifiers and qualified names.
+4. Checking type compatibility.
+5. Checking cross-node constraints.
+6. Checking permissions and visibility.
+7. Attaching semantic metadata to the AST.
+8. Producing diagnostics.
 
-### 9.1. Symbol table
+### 9.1. Symbol Table
 
-Symbol table ánh xạ tên trong scope đến declaration hoặc symbol:
+A symbol table maps names within a scope to declarations or symbols:
 
 ~~~text
 Scope: Billing
@@ -696,49 +696,49 @@ Scope: Billing.check
   order         -> ParameterSymbol
 ~~~
 
-Nếu có shadowing, lookup phải theo quy tắc scope. Không nên chỉ dùng một map toàn cục theo tên.
+If shadowing is allowed, lookup must follow scoping rules. Do not rely solely on a single global map by name.
 
-### 9.2. Type checking
+### 9.2. Type Checking
 
-Semantic analyzer có thể duyệt AST để suy luận kiểu:
+The semantic analyzer can traverse the AST to infer types:
 
 ~~~text
 inferType(BinaryExpression("+", left, right))
 ~~~
 
-Sau đó kiểm tra operator có hỗ trợ cặp kiểu đó không và kiểu kết quả có tương thích với context hay không.
+Then it checks whether the operator supports that pair of types and whether the resulting type is compatible with the context.
 
-### 9.3. Cross-reference và graph invariants
+### 9.3. Cross-References and Graph Invariants
 
-Một workflow có thể parse được nhưng tham chiếu đến step không tồn tại. Đây là lỗi semantic, không phải syntax error. Semantic analyzer cần resolve references và kiểm tra các invariant trên toàn model.
+A workflow may parse cleanly yet reference a non-existent step. This is a semantic error, not a syntax error. The semantic analyzer must resolve references and validate invariants across the entire model.
 
-### 9.4. Tách grammar khỏi semantics
+### 9.4. Separating Grammar from Semantics
 
-Không nên nhồi mọi quy tắc nghiệp vụ vào parser grammar hoặc semantic actions. Tách riêng giúp:
-- Grammar tập trung vào cú pháp.
-- Semantic rules có thể test độc lập.
-- Diagnostics có thể phân loại.
-- Runtime và editor dùng chung model.
-- Thay đổi grammar ít gây ảnh hưởng đến domain logic.
+Do not cram all business rules into the parser grammar or semantic actions. Keeping them separate helps ensure:
+- The grammar stays focused on syntax.
+- Semantic rules can be tested independently.
+- Diagnostics can be categorized.
+- The runtime and editor share the same model.
+- Grammar changes have minimal impact on domain logic.
 
-## 10. Error handling và recovery
+## 10. Error Handling and Recovery
 
-Một parser hữu ích cho DSL editor cần cung cấp diagnostics tốt và có thể tiếp tục phân tích sau một số lỗi.
+A useful parser for a DSL editor must provide good diagnostics and be able to continue parsing after certain errors.
 
-### 10.1. Lexer errors
+### 10.1. Lexer Errors
 
-Ví dụ:
-- Ký tự không hợp lệ.
-- String chưa đóng.
-- Escape không hợp lệ.
-- Number literal sai.
-- Comment chưa đóng.
+Examples:
+- Invalid characters.
+- Unclosed strings.
+- Invalid escapes.
+- Malformed number literals.
+- Unclosed comments.
 
-Lexer cần tạo thông báo có source range và tránh lặp vô hạn khi gặp ký tự không nhận diện.
+The lexer must produce messages with source ranges and avoid infinite loops when encountering unrecognized characters.
 
-### 10.2. Parser errors
+### 10.2. Parser Errors
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "discount" {
@@ -747,58 +747,58 @@ rule "discount" {
 }
 ~~~
 
-Parser có thể báo thiếu expression sau toán tử lớn hơn. Diagnostic nên trỏ vào vị trí lỗi hoặc token mà parser mong đợi.
+The parser can report a missing expression after the greater-than operator. The diagnostic should point to the error location or the token the parser expected.
 
-### 10.3. Error listeners
+### 10.3. Error Listeners
 
-ANTLR cho phép gắn error listener để nhận syntax errors. Ứng dụng có thể triển khai listener riêng để thu thập:
-- Line và column.
+ANTLR allows attaching error listeners to receive syntax errors. An application can implement a custom listener to collect:
+- Line and column.
 - Offending token.
 - Error message.
-- Exception hoặc expected token information nếu có.
+- Exception or expected token information if available.
 
-Không nên chỉ in lỗi ra console trong ứng dụng editor. Cần chuyển lỗi sang diagnostic model của DSL.
+In an editor application, errors should not simply be printed to the console. They should be translated into the DSL's diagnostic model.
 
-### 10.4. Default error strategy
+### 10.4. Default Error Strategy
 
-ANTLR cung cấp error strategy để xử lý lỗi cú pháp. Parser có thể thực hiện recovery bằng cách chèn hoặc bỏ token trong một số tình huống để tiếp tục parse.
+ANTLR provides an error strategy for handling syntax errors. The parser can perform recovery by inserting or deleting tokens in certain situations to continue parsing.
 
-Recovery tree hữu ích cho editor vì người dùng vẫn nhận được nhiều diagnostics. Nhưng parse tree sau recovery không nên được coi là chương trình hợp lệ để thực thi.
+A recovered tree is useful for an editor because users still receive multiple diagnostics. However, a parse tree produced after recovery should not be treated as a valid program for execution.
 
-### 10.5. Bail strategy
+### 10.5. Bail Strategy
 
-Trong một số pipeline, có thể muốn dừng ngay khi parse error đầu tiên xuất hiện, ví dụ compile batch nghiêm ngặt hoặc kiểm tra format artifact. Khi đó có thể dùng chiến lược bail phù hợp.
+In some pipelines, you may want to stop immediately upon the first parse error, such as strict batch compilation or artifact format validation. In that case, an appropriate bail strategy can be used.
 
-Lựa chọn recovery hay bail phụ thuộc mục tiêu:
-- Editor cần tiếp tục phân tích.
-- Compiler có thể thu thập nhiều lỗi rồi dừng trước code generation.
-- Runtime không nên thực thi model không hợp lệ.
+Choosing between recovery and bail depends on the goal:
+- Editors need to continue analyzing.
+- Compilers may collect multiple errors and then stop before code generation.
+- Runtimes must not execute invalid models.
 
-### 10.6. Diagnostic ổn định
+### 10.6. Stable Diagnostics
 
-Nên chuyển lỗi ANTLR sang mã lỗi và message do DSL định nghĩa. Không nên để ứng dụng phụ thuộc trực tiếp vào câu chữ nội bộ của runtime ANTLR vì message có thể thay đổi giữa version.
+ANTLR errors should be translated into error codes and messages defined by the DSL. Applications should not depend directly on internal ANTLR runtime wording because messages may change across versions.
 
-## 11. Grammar ambiguity và debugging
+## 11. Grammar Ambiguity and Debugging
 
-Grammar có thể có nhiều cách parse cho cùng một chuỗi hoặc có xung đột trong dự đoán alternative.
+A grammar may have multiple ways to parse the same string or have conflicts in predicting alternatives.
 
 ### 11.1. Ambiguity
 
-Ví dụ một grammar expression quá rộng có thể khiến parser không biết một chuỗi thuộc alternative nào. Ambiguity thường xuất hiện ở:
-- Optional constructs chồng lấn.
+For example, an overly broad expression grammar may prevent the parser from knowing which alternative a string belongs to. Ambiguity commonly appears in:
+- Overlapping optional constructs.
 - Dangling else.
-- Prefix expression.
-- Các alternative có prefix chung.
-- Embedded language boundary.
-- Rule có nhiều cách diễn giải hợp lệ.
+- Prefix expressions.
+- Alternatives sharing common prefixes.
+- Embedded language boundaries.
+- Rules with multiple valid interpretations.
 
-### 11.2. Left recursion
+### 11.2. Left Recursion
 
-ANTLR 4 hỗ trợ direct left recursion cho parser rules trong phạm vi được hỗ trợ. Grammar expression thường dùng cách này để thể hiện precedence. Cần tránh nhầm direct left recursion với indirect/mutual recursion.
+ANTLR 4 supports direct left recursion for parser rules within its supported scope. Expression grammars often use this to express precedence. Be careful not to confuse direct left recursion with indirect/mutual recursion.
 
-### 11.3. Common prefixes
+### 11.3. Common Prefixes
 
-Nếu nhiều alternative bắt đầu bằng cùng token sequence, parser có thể cần nhìn trước thêm token. Có thể left-factor grammar để làm rõ cấu trúc:
+If multiple alternatives start with the same token sequence, the parser may need additional lookahead. You can left-factor the grammar to clarify the structure:
 
 ~~~antlr
 statement
@@ -806,39 +806,39 @@ statement
     ;
 ~~~
 
-Đây là ví dụ factoring; grammar thực tế cần cân nhắc ambiguity và semantics.
+This is an example of factoring; real grammars must consider ambiguity and semantics.
 
-### 11.4. Diagnostic tool của ANTLR
+### 11.4. ANTLR Diagnostic Tools
 
-Khi phát triển grammar, có thể bật parser diagnostics hoặc profiling để xem:
-- Decision nào tốn nhiều lookahead.
-- Alternative nào gây ambiguity.
-- Rule nào có prediction conflict.
-- Parse tree được xây như thế nào.
+During grammar development, you can enable parser diagnostics or profiling to see:
+- Which decisions consume significant lookahead.
+- Which alternatives cause ambiguity.
+- Which rules have prediction conflicts.
+- How the parse tree is constructed.
 
-Cần dùng đúng công cụ theo version ANTLR và target runtime. Không nên tối ưu grammar chỉ để loại bỏ warning mà chưa xác nhận semantics.
+Use the right tools for your ANTLR version and target runtime. Do not optimize a grammar solely to silence warnings without verifying semantics.
 
-### 11.5. Grammar tests
+### 11.5. Grammar Tests
 
-Với mỗi construct:
-- Một ví dụ hợp lệ tối thiểu.
-- Một ví dụ hợp lệ phức tạp.
-- Ví dụ ở ranh giới.
-- Ví dụ không hợp lệ.
-- Ví dụ có thể gây ambiguity.
-- Ví dụ có nested structure.
+For each construct:
+- A minimal valid example.
+- A complex valid example.
+- Boundary examples.
+- Invalid examples.
+- Potentially ambiguous examples.
+- Nested structure examples.
 
-Test nên xác nhận parse tree hoặc AST shape, không chỉ kiểm tra parser không ném exception.
+Tests should assert the parse tree or AST shape, not merely check that the parser did not throw an exception.
 
-## 12. Semantic predicates và actions
+## 12. Semantic Predicates and Actions
 
-ANTLR hỗ trợ một số cơ chế mở rộng như semantic predicates và embedded actions. Chúng có thể hữu ích nhưng cần dùng thận trọng.
+ANTLR supports extension mechanisms such as semantic predicates and embedded actions. They can be useful, but must be used cautiously.
 
-### 12.1. Semantic predicate
+### 12.1. Semantic Predicates
 
-Predicate là điều kiện Boolean được dùng trong quá trình parsing để hỗ trợ quyết định alternative trong những trường hợp grammar cần context.
+A predicate is a Boolean condition evaluated during parsing to help decide alternatives in cases where the grammar requires context.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~antlr
 declaration
@@ -846,91 +846,91 @@ declaration
     ;
 ~~~
 
-Đây chỉ là ví dụ khái niệm; cú pháp và vị trí predicate cần tuân theo ANTLR version và target language.
+This is only a conceptual example; predicate syntax and placement must follow your ANTLR version and target language.
 
-Predicate có thể làm parser phụ thuộc symbol table hoặc context bên ngoài. Nếu state thay đổi không nhất quán, kết quả parse có thể khó tái lập.
+Predicates can make the parser depend on a symbol table or external context. If state changes inconsistently, parse results can become hard to reproduce.
 
-### 12.2. Embedded actions
+### 12.2. Embedded Actions
 
-Grammar có thể chứa code target language chạy khi parser/lexer xử lý rule. Ví dụ action có thể cập nhật state hoặc tạo giá trị.
+A grammar can contain target-language code that runs as the parser/lexer processes a rule. For example, an action might update state or compute a value.
 
-Hạn chế:
-- Grammar bị gắn với một target language.
-- Khó tái sử dụng.
-- Khó test độc lập.
-- Có thể làm parsing có side effect.
-- Dễ trộn syntax với domain semantics.
+Limitations:
+- The grammar becomes tied to a single target language.
+- Harder to reuse.
+- Harder to test independently.
+- Can introduce side effects into parsing.
+- Easily mixes syntax with domain semantics.
 
-Với DSL cần hỗ trợ nhiều target language hoặc editor tooling, thường nên giữ grammar tương đối khai báo và thực hiện AST/semantic work ở lớp riêng.
+For DSLs needing multi-target language support or editor tooling, it is usually better to keep the grammar relatively declarative and perform AST/semantic work in a separate layer.
 
-### 12.3. Khi nào dùng?
+### 12.3. When to Use Them?
 
-Predicate/action có thể hợp lý khi:
-- Cần context-sensitive disambiguation mà grammar thuần không đủ.
-- Có một parser target cố định.
-- Logic nhỏ, ổn định và được test.
-- Chi phí tách ra không đáng kể.
+Predicates/actions may be reasonable when:
+- Context-sensitive disambiguation is required and a pure grammar is insufficient.
+- There is a single fixed parser target.
+- The logic is small, stable, and tested.
+- The overhead of separating it is negligible.
 
-Nếu logic là quy tắc nghiệp vụ, quyền truy cập hoặc type checking, nên đặt trong semantic analyzer.
+If the logic involves business rules, access control, or type checking, it belongs in the semantic analyzer.
 
-## 13. Generated code và target language
+## 13. Generated Code and Target Languages
 
-ANTLR sinh mã cho target language được hỗ trợ. Runtime tương ứng cần được đưa vào ứng dụng.
+ANTLR generates code for supported target languages. The corresponding runtime must be included in the application.
 
-Các artifact thường gồm:
+Generated artifacts typically include:
 - Lexer class.
 - Parser class.
-- Base listener và listener interface.
-- Base visitor và visitor interface nếu bật visitor generation.
-- Token vocabulary hoặc metadata.
-- Serialized ATN hoặc dữ liệu automaton nội bộ.
+- Base listener and listener interface.
+- Base visitor and visitor interface if visitor generation is enabled.
+- Token vocabulary or metadata.
+- Serialized ATN or internal automaton data.
 
-Tên class và file phụ thuộc grammar name, package và cấu hình tool.
+Class and file names depend on the grammar name, package, and tool configuration.
 
-### 13.1. Generated source không phải source để sửa tay
+### 13.1. Generated Source Is Not for Manual Editing
 
-Không nên sửa trực tiếp generated lexer/parser vì lần generate tiếp theo sẽ ghi đè. Thay đổi cần được thực hiện ở:
-- Grammar.
-- Code wrapper hoặc base class do ứng dụng sở hữu.
-- AST builder.
-- Error listener/strategy.
+Do not edit the generated lexer/parser directly because the next generation run will overwrite them. Changes should be made in:
+- The grammar.
+- Wrapper code or base classes owned by the application.
+- The AST builder.
+- Error listeners/strategies.
 - Build configuration.
 
-### 13.2. Target language
+### 13.2. Target Language
 
-ANTLR hỗ trợ nhiều target language qua tool/runtime tương ứng. Cần xác nhận:
-- Target được hỗ trợ bởi version đang dùng.
-- Runtime library tương thích.
-- Cấu hình package/namespace.
-- Quy trình build.
-- Khả năng debug và tooling.
+ANTLR supports multiple target languages through corresponding tools/runtimes. Verify:
+- Target support in the version being used.
+- Compatible runtime library.
+- Package/namespace configuration.
+- Build process.
+- Debugging and tooling support.
 
-Không nên trộn generated code từ một version tool với runtime version khác nếu không có compatibility được xác nhận.
+Do not mix generated code from one tool version with a different runtime version unless compatibility is confirmed.
 
-### 13.3. Version compatibility
+### 13.3. Version Compatibility
 
-Tool và runtime nên được quản lý cùng version hoặc theo compatibility matrix chính thức. Khi nâng version:
-- Regenerate parser.
-- Compile lại.
-- Chạy grammar tests.
-- Chạy semantic integration tests.
-- Kiểm tra diagnostics và performance.
-- Kiểm tra generated artifacts có thay đổi ngoài dự kiến.
+The tool and runtime should be managed at the same version or according to the official compatibility matrix. When upgrading versions:
+- Regenerate the parser.
+- Recompile.
+- Run grammar tests.
+- Run semantic integration tests.
+- Check diagnostics and performance.
+- Verify whether generated artifacts changed unexpectedly.
 
-## 14. Tích hợp ANTLR trong Java project
+## 14. Integrating ANTLR in a Java Project
 
-Một quy trình build khái niệm:
+A conceptual build workflow:
 
-1. Lưu grammar trong source directory được build system quản lý.
-2. Chạy ANTLR tool để sinh Java source.
-3. Compile generated source cùng application code.
-4. Đưa ANTLR runtime dependency vào classpath.
-5. Khởi tạo CharStream, lexer, token stream và parser.
-6. Gọi root parser rule.
-7. Xử lý diagnostics.
-8. Duyệt parse tree để tạo AST/model.
+1. Store grammars in a source directory managed by the build system.
+2. Run the ANTLR tool to generate Java sources.
+3. Compile generated sources alongside application code.
+4. Include the ANTLR runtime dependency on the classpath.
+5. Initialize `CharStream`, lexer, token stream, and parser.
+6. Invoke the root parser rule.
+7. Handle diagnostics.
+8. Traverse the parse tree to build the AST/model.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 String source = """
@@ -949,291 +949,290 @@ AstBuilder builder = new AstBuilder();
 AstNode model = builder.visit(tree);
 ~~~
 
-Tên class ở ví dụ giả định grammar có tên MiniCalc. Một ứng dụng thực tế nên cấu hình error listener trước khi parse, kiểm tra syntax error và không chuyển recovery tree thành executable model nếu parse thất bại.
+The class names in the example assume a grammar named `MiniCalc`. A production application should configure error listeners before parsing, check for syntax errors, and avoid turning a recovery tree into an executable model if parsing fails.
 
-### 14.1. Build integration
+### 14.1. Build Integration
 
-Build tool cần biết:
+The build tool needs to know:
 - Input grammar files.
 - Output directory.
 - Target language.
-- Package hoặc namespace.
-- Có sinh visitor/listener không.
+- Package or namespace.
+- Whether to generate visitors/listeners.
 - ANTLR tool version.
 - Runtime dependency version.
 
-Generated output nên nằm trong thư mục build hoặc generated source được quản lý rõ. Không nên để nhiều nguồn grammar khác nhau sinh class trùng tên.
+Generated output should reside in a well-managed build or generated-source directory. Avoid having multiple grammar sources generate classes with conflicting names.
 
-### 14.2. Runtime lifecycle
+### 14.2. Runtime Lifecycle
 
-Với mỗi source document, ứng dụng thường tạo:
-- CharStream.
+For each source document, the application typically creates:
+- `CharStream`.
 - Lexer.
-- TokenStream.
+- `TokenStream`.
 - Parser.
 - Error collector.
 - Parse tree.
 
-Các object này có thể giữ state theo lần parse. Không nên chia sẻ một parser instance giữa các thread hoặc document đồng thời nếu runtime không bảo đảm thread safety.
+These objects may hold per-parse state. Do not share a single parser instance across concurrent threads or documents unless the runtime guarantees thread safety.
 
-### 14.3. Reuse và caching
+### 14.3. Reuse and Caching
 
-Có thể cache:
-- Grammar-generated classes (đã được load).
-- Parse tree hoặc AST theo document version.
-- Semantic model.
-- Compiled representation.
+You can cache:
+- Grammar-generated classes (once loaded).
+- Parse trees or ASTs keyed by document version.
+- Semantic models.
+- Compiled representations.
 
-Cache phải gắn với source version và grammar/runtime version. Khi source hoặc grammar đổi, kết quả cũ phải bị invalidation.
+Caches must be tied to source version and grammar/runtime version. When the source or grammar changes, stale entries must be invalidated.
 
-## 15. Tích hợp ANTLR với DSL editor và LSP
+## 15. Integrating ANTLR with a DSL Editor and LSP
 
-ANTLR có thể làm parser backend cho language server.
+ANTLR can serve as the parser backend for a language server.
 
-Một luồng xử lý:
-- Editor gửi document open/change.
-- Language server cập nhật document snapshot.
-- Lexer/parser phân tích source.
-- Error listener tạo diagnostics.
-- AST builder tạo semantic model.
-- Resolver tạo symbol/reference information.
-- Server cung cấp completion, hover, definition, references và formatting.
+A processing flow:
+- The editor sends document open/change notifications.
+- The language server updates the document snapshot.
+- The lexer/parser analyzes the source.
+- The error listener creates diagnostics.
+- The AST builder creates the semantic model.
+- The resolver produces symbol/reference information.
+- The server provides completion, hover, definition, references, and formatting.
 
-### 15.1. Incremental parsing
+### 15.1. Incremental Parsing
 
-ANTLR parser thông thường có thể parse lại toàn bộ input. Với file nhỏ, cách này thường đủ đơn giản. Với file lớn hoặc thao tác realtime, có thể:
+Standard ANTLR parsers typically re-parse the entire input. For small files, this is usually simple enough. For large files or real-time editing, you can:
 - Debounce document changes.
-- Cancel parse cũ.
-- Parse nền.
-- Cache AST theo version.
-- Dùng parser strategy hoặc thư viện hỗ trợ incremental nếu phù hợp.
-- Chỉ chạy semantic passes bị ảnh hưởng khi có dependency tracking.
+- Cancel obsolete parses.
+- Parse in the background.
+- Cache ASTs by version.
+- Use parser strategies or libraries supporting incremental parsing if appropriate.
+- Re-run only affected semantic passes when dependency tracking is present.
 
-Không nên tuyên bố ANTLR tự động cung cấp incremental parsing cho mọi grammar; cần thiết kế rõ phần quản lý document và cập nhật cây.
+Do not assume ANTLR automatically provides incremental parsing for every grammar; document management and tree updates must be explicitly designed.
 
-### 15.2. Code completion
+### 15.2. Code Completion
 
-Completion có thể dùng token stream, parse context và semantic model để xác định loại token hợp lệ tại vị trí con trỏ.
+Completion can use the token stream, parse context, and semantic model to determine valid token types at the cursor position.
 
-Khi source chưa hoàn chỉnh, parser recovery có thể giúp suy ra context, nhưng completion cần xử lý trường hợp parser đang ở trạng thái lỗi.
+When source is incomplete, parser recovery can help infer context, but completion must handle cases where the parser is in an error state.
 
-### 15.3. Source ranges
+### 15.3. Source Ranges
 
-Token start/stop index và line/column cần được chuyển sang LSP position encoding. Với Unicode, phải thống nhất đơn vị offset giữa ANTLR, AST và client editor.
+Token start/stop indices and line/column positions must be converted to LSP position encoding. With Unicode, offset units must be consistent across ANTLR, the AST, and the client editor.
 
 ### 15.4. Diagnostics
 
-Không nên gửi trực tiếp lỗi raw của ANTLR nếu cần message ổn định và thân thiện. Language server có thể ánh xạ lỗi sang:
-- Error code riêng.
+Do not send raw ANTLR errors directly if stable, user-friendly messages are needed. The language server can map errors to:
+- Custom error codes.
 - Severity.
 - Range.
-- Message đã chuẩn hóa.
+- Normalized messages.
 - Related information.
-- Quick fix nếu có thể xác định an toàn.
+- Quick fixes when safely determinable.
 
-## 16. Testing grammar và parser
+## 16. Testing Grammars and Parsers
 
-Grammar là một phần của ngôn ngữ công khai; thay đổi grammar có thể làm source cũ không parse được hoặc đổi cấu trúc parse.
+A grammar is part of the public language specification; grammar changes can break old sources or alter parse structures.
 
-### 16.1. Positive tests
+### 16.1. Positive Tests
 
-Mỗi parser rule cần ví dụ hợp lệ:
-- Program rỗng nếu được phép.
-- Một declaration.
-- Nhiều declaration.
-- Expression lồng nhau.
-- Block lồng nhau.
-- String/number literal.
-- Comment và whitespace.
-- Tất cả alternative.
+Every parser rule needs valid examples:
+- Empty program if allowed.
+- Single declaration.
+- Multiple declarations.
+- Nested expressions.
+- Nested blocks.
+- String/number literals.
+- Comments and whitespace.
+- All alternatives.
 
-### 16.2. Negative tests
+### 16.2. Negative Tests
 
-Kiểm tra:
-- Thiếu token bắt buộc.
-- Dấu ngoặc không cân bằng.
-- String chưa đóng.
-- Token không hợp lệ.
-- Sai thứ tự keyword.
-- EOF giữa construct.
-- Token thừa sau root rule.
+Verify:
+- Missing required tokens.
+- Unbalanced parentheses/braces.
+- Unclosed strings.
+- Invalid tokens.
+- Wrong keyword order.
+- EOF in the middle of a construct.
+- Extra tokens after the root rule.
 
-Xác nhận parser phát diagnostic đúng vị trí và recovery không làm ứng dụng crash.
+Confirm that the parser emits diagnostics at the right locations and recovery does not crash the application.
 
-### 16.3. Parse tree shape tests
+### 16.3. Parse Tree Shape Tests
 
-Hai input hợp lệ có thể parse thành cây khác mong muốn nếu precedence hoặc alternative ordering sai. Test nên xác nhận:
-- Loại context.
-- Số lượng child.
-- Quan hệ parent-child.
+Two valid inputs might parse into unintended trees if precedence or alternative ordering is wrong. Tests should verify:
+- Context types.
+- Child counts.
+- Parent-child relationships.
 - Operator binding.
 - Alternative labels.
 
-### 16.4. AST tests
+### 16.4. AST Tests
 
-Kiểm tra AST builder:
-- Node type đúng.
-- Literal value đúng.
-- Source span đúng.
-- Child order đúng.
-- Identifier binding chưa bị gán nhầm.
-- Comment/trivia được giữ ở nơi cần.
+Verify the AST builder:
+- Correct node types.
+- Correct literal values.
+- Correct source spans.
+- Correct child ordering.
+- Identifiers are not bound incorrectly.
+- Comments/trivia are preserved where needed.
 
-### 16.5. Regression tests
+### 16.5. Regression Tests
 
-Mỗi bug grammar cần trở thành test cố định. Khi thay đổi rule, chạy lại toàn bộ corpus source mẫu để phát hiện breaking changes.
+Every grammar bug should become a permanent test. When modifying rules, re-run the entire sample source corpus to catch breaking changes.
 
-### 16.6. Fuzz testing
+### 16.6. Fuzz Testing
 
-Sinh input ngẫu nhiên hoặc mutation từ source hợp lệ để kiểm tra:
-- Lexer/parser không crash.
-- Không lặp vô hạn.
-- Không tiêu thụ bộ nhớ bất thường.
-- Error recovery kết thúc.
-- Source range luôn hợp lệ.
-- Kết quả ổn định với cùng input và version.
+Generate random inputs or mutations from valid sources to verify:
+- Lexer/parser do not crash.
+- No infinite loops.
+- No abnormal memory consumption.
+- Error recovery terminates.
+- Source ranges are always valid.
+- Results are deterministic for the same input and version.
 
-## 17. Performance và grammar design
+## 17. Performance and Grammar Design
 
-ANTLR dùng cơ chế dự đoán parsing dựa trên grammar và lookahead. Grammar có thể parse đúng nhưng chậm nếu nhiều decision khó hoặc pattern gây nhiều lookahead.
+ANTLR uses prediction-based parsing driven by the grammar and lookahead. A grammar can parse correctly yet be slow if many decisions are hard or patterns require excessive lookahead.
 
-Các điểm cần chú ý:
-- Tránh lexer rules chồng lấn không cần thiết.
-- Giảm ambiguity.
-- Factoring common prefix khi giúp grammar rõ và hiệu quả.
-- Tránh parser rules quá rộng có nhiều alternative khó phân biệt.
-- Dùng token channels phù hợp thay vì xử lý trivia thủ công không cần thiết.
-- Không tạo parse tree nếu chỉ cần tokenize, nếu API cho phép phù hợp.
-- Tránh semantic predicates quá đắt.
-- Đo thời gian lexer và parser riêng.
-- Đo memory trên source lớn.
-- Kiểm tra worst-case input.
+Points to watch:
+- Avoid unnecessary overlapping lexer rules.
+- Reduce ambiguity.
+- Factor common prefixes when it improves grammar clarity and efficiency.
+- Avoid overly broad parser rules with many hard-to-distinguish alternatives.
+- Use token channels properly instead of manual trivia handling when unnecessary.
+- Skip building a parse tree if only tokenization is needed, when supported by the API.
+- Avoid expensive semantic predicates.
+- Measure lexer and parser times separately.
+- Measure memory on large inputs.
+- Test worst-case inputs.
 
-### 17.1. SLL và LL prediction
+### 17.1. SLL and LL Prediction
 
-ANTLR 4 sử dụng chiến lược prediction có thể dùng SLL và LL tùy cấu hình và tình huống. SLL thường nhanh hơn nhưng có thể cần fallback sang LL khi không đủ thông tin. Cần hiểu đúng version và API trước khi thay đổi prediction mode.
+ANTLR 4 uses a prediction strategy that can utilize SLL and LL depending on configuration and situation. SLL is often faster but may require falling back to LL when information is insufficient. Understand your version and API before changing prediction modes.
 
-Không nên bật chế độ nhanh rồi bỏ qua lỗi hoặc ambiguity mà chưa có test chứng minh kết quả đúng.
+Do not enable fast modes and ignore errors or ambiguities without tests proving correctness.
 
-### 17.2. Parse tree memory
+### 17.2. Parse Tree Memory
 
-Parse tree có thể lớn với input dài. Nếu ứng dụng cần AST nhỏ để thực thi, có thể cân nhắc bỏ bớt dữ liệu trung gian sau khi AST được tạo, hoặc dùng listener/visitor để thu thập model trong một lượt phù hợp.
+Parse trees can be large for long inputs. If the application only needs a small AST for execution, consider discarding intermediate data after AST construction, or using a listener/visitor to collect the model in a single pass where suitable.
 
-Tuy nhiên, editor có thể cần parse tree và token stream cho navigation, completion, formatting và diagnostics. Quyết định giữ hay giải phóng phụ thuộc use cases.
+However, editors may need both the parse tree and token stream for navigation, completion, formatting, and diagnostics. Whether to retain or release them depends on use cases.
 
-### 17.3. Lexer modes và performance
+### 17.3. Lexer Modes and Performance
 
-Nhiều mode không nhất thiết chậm, nhưng rule chồng lấn hoặc regex-like pattern phức tạp có thể làm lexing tốn kém. Đo bằng corpus thực tế và input xấu thay vì suy đoán từ số lượng rule.
+Multiple modes are not inherently slow, but overlapping rules or complex regex-like patterns can make lexing expensive. Measure with a realistic corpus and adversarial inputs rather than guessing from rule counts.
 
-## 18. Security khi parse DSL không tin cậy
+## 18. Security When Parsing Untrusted DSLs
 
-Nếu người dùng có thể gửi source tùy ý, parser là một ranh giới xử lý input không tin cậy.
+If users can submit arbitrary source text, the parser is a boundary processing untrusted input.
 
-Các biện pháp:
-- Giới hạn kích thước source.
-- Giới hạn thời gian parse.
-- Giới hạn số diagnostics.
-- Tránh semantic action thực hiện side effect.
-- Không thực thi code trong lúc parse.
-- Giới hạn độ sâu hoặc số node theo khả năng của runtime.
-- Kiểm soát stack và memory cho input lồng sâu.
-- Không ghi raw source chứa secret vào log.
-- Xử lý encoding và Unicode rõ ràng.
-- Tách parse khỏi runtime execution và capability access.
+Safeguards:
+- Limit source size.
+- Limit parse duration.
+- Limit diagnostic count.
+- Avoid semantic actions with side effects.
+- Do not execute code during parsing.
+- Limit nesting depth or node counts within runtime capabilities.
+- Control stack and memory for deeply nested inputs.
+- Do not log raw sources containing secrets.
+- Handle encoding and Unicode explicitly.
+- Separate parsing from runtime execution and capability access.
 
-### 18.1. Parser denial of service
+### 18.1. Parser Denial of Service
 
-Grammar hoặc input đặc biệt có thể tạo nhiều nhánh dự đoán, cây rất sâu hoặc lượng node lớn. Nên test worst-case và áp dụng timeout/resource budget phù hợp.
+Pathological grammars or inputs can trigger heavy prediction branching, deep trees, or large node counts. Test worst-case inputs and apply appropriate timeouts/resource budgets.
 
-### 18.2. Semantic actions và trust boundary
+### 18.2. Semantic Actions and Trust Boundaries
 
-Nếu grammar chứa action gọi host API hoặc thực hiện I/O, parsing một file không tin cậy có thể gây side effect trước khi chương trình được validate. Tốt hơn là parser chỉ nhận diện cấu trúc; side effect nên xảy ra trong execution phase có kiểm soát capability.
+If a grammar contains actions that call host APIs or perform I/O, parsing an untrusted file can trigger side effects before the program is validated. It is better for the parser to recognize structure only; side effects should occur during a capability-controlled execution phase.
 
-### 18.3. Error message safety
+### 18.3. Error Message Safety
 
-Token text do người dùng cung cấp có thể chứa control characters hoặc nội dung nhạy cảm. Khi đưa vào diagnostic hoặc log, cần escape và giới hạn độ dài.
+User-supplied token text may contain control characters or sensitive content. When included in diagnostics or logs, escape it and limit its length.
 
-## 19. Quản lý grammar như một artifact của ngôn ngữ
+## 19. Managing the Grammar as a Language Artifact
 
-Grammar không chỉ là file triển khai; nó là một phần của specification DSL.
+A grammar is not just an implementation file; it is part of the DSL specification.
 
-Nên quản lý:
-- Version grammar.
-- Version ANTLR tool và runtime.
+Manage:
+- Grammar version.
+- ANTLR tool and runtime versions.
 - Target language.
 - Lexer/parser package.
 - Token vocabulary.
 - Generated source policy.
-- Corpus test.
+- Test corpus.
 - Compatibility notes.
-- Migration khi syntax thay đổi.
+- Migration plans when syntax changes.
 
-### 19.1. Backward compatibility
+### 19.1. Backward Compatibility
 
-Thêm syntax mới thường có thể tương thích, nhưng thay đổi keyword hoặc precedence có thể làm source cũ được parse theo cách khác.
+Adding new syntax is often compatible, but changing keywords or precedence can cause old sources to parse differently.
 
-Ví dụ một identifier trước đây hợp lệ có thể trở thành keyword. Khi thêm keyword, cần cân nhắc escaping hoặc reserved-word policy.
+For example, a previously valid identifier might become a keyword. When adding keywords, consider escaping or a reserved-word policy.
 
-### 19.2. Grammar versioning
+### 19.2. Grammar Versioning
 
-Nếu cần hỗ trợ source nhiều version, có thể:
-- Có grammar riêng theo version.
-- Có version directive trong source.
-- Parse syntax chung rồi migration AST.
-- Chọn parser theo project configuration.
+If multiple source versions must be supported, you can:
+- Maintain separate grammars per version.
+- Include a version directive in source files.
+- Parse a common syntax and then migrate the AST.
+- Select the parser based on project configuration.
 
-Không nên âm thầm dùng grammar mới nếu semantics source cũ thay đổi.
+Do not silently apply a new grammar if the semantics of older sources change.
 
-### 19.3. Generated code policy
+### 19.3. Generated Code Policy
 
-Có thể không commit generated source và sinh trong build, hoặc commit generated source nếu quy trình yêu cầu. Dù chọn cách nào, tool version phải được cố định và output phải tái tạo được.
+You may choose not to commit generated sources and generate them during the build, or commit generated sources if required by your workflow. Either way, the tool version must be pinned and outputs must be reproducible.
 
 ### 19.4. Documentation
 
-Mỗi parser rule quan trọng nên có ví dụ syntax và giải thích. Grammar comments, language reference và test corpus cần được cập nhật cùng nhau khi syntax thay đổi.
+Each major parser rule should have syntax examples and explanations. Grammar comments, the language reference, and the test corpus should be updated together whenever syntax changes.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Coi ANTLR là toàn bộ DSL framework:** ANTLR tạo lexer/parser; semantic model và runtime vẫn cần thiết kế.
-2. **Đưa mọi logic vào grammar:** làm grammar khó tái sử dụng và test.
-3. **Không đặt EOF ở root rule:** có thể bỏ sót token thừa.
-4. **Không phân biệt lexer và parser rules:** dẫn đến tokenization sai.
-5. **Không quản lý keyword priority:** identifier bị nhận diện thành token không mong muốn.
-6. **Bỏ comment bằng skip:** formatter và documentation tooling không còn dữ liệu.
-7. **Nhầm parse tree với AST:** domain logic phụ thuộc quá sâu vào generated contexts.
-8. **Không giữ source locations:** diagnostics không trỏ được về file.
-9. **Không test precedence:** biểu thức được parse sai mà vẫn không báo lỗi.
-10. **Sửa generated code:** thay đổi bị mất khi regenerate.
-11. **Dùng tool/runtime khác version:** build hoặc runtime có thể không tương thích.
-12. **Chỉ kiểm tra parser không crash:** không xác nhận tree shape và semantics.
-13. **Thực thi side effect trong grammar action:** parse source không tin cậy trở thành nguy cơ.
-14. **Không kiểm soát error recovery:** recovery tree bị dùng nhầm để thực thi.
-15. **Không giới hạn resource:** source lớn hoặc lồng sâu gây quá tải.
+1. **Treating ANTLR as an entire DSL framework:** ANTLR generates the lexer/parser; the semantic model and runtime still need to be designed.
+2. **Putting all logic in the grammar:** Makes the grammar hard to reuse and test.
+3. **Omitting EOF in the root rule:** Can silently ignore trailing tokens.
+4. **Confusing lexer and parser rules:** Leads to incorrect tokenization.
+5. **Neglecting keyword priority:** Identifiers get recognized as unintended tokens.
+6. **Dropping comments with skip:** Formatters and documentation tooling lose their data.
+7. **Confusing parse trees with ASTs:** Domain logic becomes tightly coupled to generated contexts.
+8. **Not preserving source locations:** Diagnostics cannot point back to the file.
+9. **Not testing precedence:** Expressions parse incorrectly without raising errors.
+10. **Editing generated code:** Changes are lost upon regeneration.
+11. **Mismatched tool/runtime versions:** Builds or runtimes may be incompatible.
+12. **Only testing that the parser doesn't crash:** Fails to verify tree shape and semantics.
+13. **Executing side effects in grammar actions:** Parsing untrusted sources becomes a security risk.
+14. **Uncontrolled error recovery:** Recovery trees get mistakenly used for execution.
+15. **No resource limits:** Large or deeply nested inputs cause overload.
 
-## 21. Quy trình xây dựng DSL bằng ANTLR
+## 21. Workflow for Building a DSL with ANTLR
 
-Một quy trình triển khai thực tế:
+A practical implementation workflow:
 
-1. **Định nghĩa syntax của DSL:** viết ví dụ source hợp lệ và không hợp lệ trước.
-2. **Thiết kế token vocabulary:** keyword, identifier, literal, operator, delimiter và comment.
-3. **Viết lexer rules:** xử lý longest match, escape, whitespace, channels và modes.
-4. **Viết parser rules:** document root, declarations, statements, expressions và precedence.
-5. **Sinh lexer/parser:** cố định ANTLR tool version và target language.
-6. **Tích hợp build:** runtime dependency, generated source directory và package.
-7. **Tạo parser diagnostics:** custom error listener và error strategy.
-8. **Xây AST/domain model:** dùng visitor hoặc listener phù hợp.
-9. **Thực hiện semantic analysis:** symbol resolution, type checking và cross-node validation.
-10. **Tích hợp editor:** source ranges, LSP diagnostics, completion và navigation.
-11. **Viết test:** grammar, parse tree, AST, errors, regression và fuzz.
-12. **Đo performance:** lexer, parser, tree memory và worst-case input.
-13. **Quản lý version:** grammar, tool, runtime và syntax compatibility.
-14. **Kết nối execution:** interpreter, compiler hoặc model transformation sau khi validation thành công.
+1. **Define the DSL syntax:** Write valid and invalid source examples first.
+2. **Design the token vocabulary:** Keywords, identifiers, literals, operators, delimiters, and comments.
+3. **Write lexer rules:** Handle longest match, escapes, whitespace, channels, and modes.
+4. **Write parser rules:** Document root, declarations, statements, expressions, and precedence.
+5. **Generate the lexer/parser:** Pin the ANTLR tool version and target language.
+6. **Integrate with the build:** Runtime dependency, generated source directory, and packages.
+7. **Build parser diagnostics:** Custom error listener and error strategy.
+8. **Build the AST/domain model:** Use an appropriate visitor or listener.
+9. **Implement semantic analysis:** Symbol resolution, type checking, and cross-node validation.
+10. **Integrate with editors:** Source ranges, LSP diagnostics, completion, and navigation.
+11. **Write tests:** Grammar, parse tree, AST, errors, regression, and fuzz tests.
+12. **Measure performance:** Lexer, parser, tree memory, and worst-case inputs.
+13. **Manage versions:** Grammar, tool, runtime, and syntax compatibility.
+14. **Connect execution:** Interpreter, compiler, or model transformation after validation succeeds.
 
-Bắt đầu từ một grammar nhỏ, test các construct cốt lõi rồi mở rộng theo nhu cầu của miền. Giữ syntax, semantics và runtime thành các lớp có trách nhiệm rõ ràng sẽ giúp DSL dễ bảo trì hơn.
+Starting with a small grammar, testing core constructs, and expanding according to domain needs—while keeping syntax, semantics, and runtime in layers with clear responsibilities—makes the DSL easier to maintain.
 
-## 22. Kết luận
+## 22. Conclusion
 
-ANTLR là parser generator hữu ích để xây dựng front-end cho DSL. Từ grammar, ANTLR sinh lexer và parser, tạo token stream và parse tree để ứng dụng tiếp tục xây AST, resolve symbol, kiểm tra kiểu và thực thi hoặc biên dịch chương trình.
+ANTLR is a useful parser generator for building DSL front-ends. From a grammar, ANTLR generates a lexer and parser, producing a token stream and parse tree so the application can construct an AST, resolve symbols, check types, and execute or compile programs.
 
-Khai thác ANTLR hiệu quả đòi hỏi grammar được thiết kế rõ, tokenization chính xác, precedence có kiểm thử, diagnostics và recovery phù hợp, cùng cách quản lý generated code và tool/runtime version nhất quán. Khi tích hợp vào editor, cần giữ source positions, comment/trivia và document state; khi xử lý source không tin cậy, cần giới hạn tài nguyên và tránh side effect trong parsing. ANTLR cung cấp nền tảng cú pháp, còn chất lượng của DSL phụ thuộc cách toàn bộ toolchain sử dụng nền tảng đó.
-
+Using ANTLR effectively requires a clearly designed grammar, accurate tokenization, tested precedence, appropriate diagnostics and recovery, and consistent management of generated code and tool/runtime versions. When integrating into an editor, preserve source positions, comments/trivia, and document state; when handling untrusted sources, enforce resource limits and avoid side effects during parsing. ANTLR provides the syntactic foundation, while the quality of the DSL depends on how the rest of the toolchain builds upon that foundation.

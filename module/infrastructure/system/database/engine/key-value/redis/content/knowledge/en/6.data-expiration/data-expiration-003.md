@@ -1,61 +1,61 @@
-# SET với EX, PX, EXAT, PXAT và KEEPTTL trong Redis
+# SET with EX, PX, EXAT, PXAT, and KEEPTTL in Redis
 
-Redis lưu dữ liệu khóa–giá trị trong RAM và hỗ trợ đặt **thời hạn tồn tại (TTL, Time To Live)** cho khóa. Thay vì chạy lệnh `SET` để ghi dữ liệu rồi thực hiện `EXPIRE` trong một bước riêng, Redis cho phép khai báo thời hạn ngay khi ghi bằng các tùy chọn **`EX`, `PX`, `EXAT`, `PXAT`**. Tùy chọn **`KEEPTTL`** giải quyết nhu cầu khác: cập nhật giá trị nhưng giữ thời điểm hết hạn đã có.
+Redis stores key–value data in RAM and supports setting a **Time To Live (TTL)** on keys. Instead of running `SET` to write data and then executing `EXPIRE` in a separate step, Redis lets you declare the expiration right at write time using the **`EX`, `PX`, `EXAT`, `PXAT`** options. The **`KEEPTTL`** option solves a different need: updating the value while preserving the existing expiration timestamp.
 
-Trong chương **Thời hạn dữ liệu** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, hiểu đúng các tùy chọn này giúp thiết kế cache, session, token tạm thời, rate limiting và các cấu trúc dựa trên khóa một cách nhất quán. Những nguyên tắc TTL cũng ảnh hưởng bộ nhớ, persistence, replication và cách ứng dụng Java sử dụng Redis.
+In the **Data Expiration** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, understanding these options helps design caches, sessions, temporary tokens, rate limiting, and key-based structures consistently. TTL principles also affect memory, persistence, replication, and how Java applications interact with Redis.
 
-Sau bài học, bạn có thể giải thích khi nào nên dùng thời gian **tương đối** hay **tuyệt đối**, phân biệt đơn vị **giây** và **mili giây**, dự đoán chính xác TTL sau mỗi lệnh `SET`, và kiểm tra kết quả bằng `TTL`/`PTTL`.
+After this lesson, you will be able to explain when to use **relative** versus **absolute** time, distinguish **seconds** from **milliseconds**, accurately predict TTL after each `SET` command, and verify results using `TTL`/`PTTL`.
 
-## 1. TTL trong Redis là gì?
+## 1. What Is TTL in Redis?
 
-Một khóa Redis có thể ở một trong ba trạng thái:
+A Redis key can be in one of three states:
 
-1. **Không tồn tại**: khóa đã bị xóa, bị eviction hoặc đã hết hạn.
-2. **Tồn tại và không có thời hạn**: khóa còn đó cho đến khi bị ghi đè, xóa, eviction hoặc thay đổi theo thao tác khác.
-3. **Tồn tại và có thời hạn**: Redis lưu thời điểm hết hạn và sẽ xem khóa không còn hợp lệ khi thời điểm đó đến.
+1. **Does not exist**: the key was deleted, evicted, or has expired.
+2. **Exists without an expiration**: the key remains until overwritten, deleted, evicted, or changed by another operation.
+3. **Exists with an expiration**: Redis stores an expiration timestamp and considers the key invalid once that time arrives.
 
-Ví dụ một bản ghi cache:
+Example of a cache entry:
 
 ```redis
-SET cache:product:42 '{"name":"Bàn làm việc"}' EX 60
+SET cache:product:42 '{"name":"Work Desk"}' EX 60
 GET cache:product:42
 TTL cache:product:42
 ```
 
-Lệnh `SET` trên ghi giá trị kèm TTL 60 giây. Khi đọc lại ngay, `TTL` thường trả khoảng 60 giây và giảm dần. Sau khi hết hạn, `GET` trả về giá trị null, trừ khi một thao tác khác đã tạo lại khóa.
+The `SET` command above writes the value with a 60-second TTL. Reading immediately afterward typically returns a `TTL` around 60 seconds, counting down. Once expired, `GET` returns null unless another operation has recreated the key.
 
-**TTL áp dụng cho toàn bộ khóa, không cho từng field của một Hash hoặc từng phần tử của Set theo cùng cú pháp `SET`.** Redis có những lệnh/tính năng khác liên quan hạn dùng theo trường trong các phiên bản mới; bài này chỉ xét TTL của **khóa** được thiết lập bằng các tùy chọn của `SET`.
+**TTL applies to the entire key, not to individual Hash fields or Set members under `SET` syntax.** Redis has other commands/features related to field-level expiration in newer versions; this lesson covers only **key** TTL configured via `SET` options.
 
-## 2. Cú pháp tổng quát của SET
+## 2. General Syntax of SET
 
-Cú pháp các tùy chọn liên quan:
+Syntax of the relevant options:
 
 ```text
 SET key value [NX | XX] [GET] [EX seconds | PX milliseconds |
                          EXAT unix-time-seconds | PXAT unix-time-milliseconds | KEEPTTL]
 ```
 
-Trong đó:
+Where:
 
-| Tùy chọn | Giá trị đầu vào | Ý nghĩa | Cách hiểu nhanh |
+| Option | Input value | Meaning | Quick intuition |
 | --- | --- | --- | --- |
-| `EX seconds` | Số giây nguyên dương | Hết hạn **sau** số giây chỉ định | Thời hạn tương đối, đơn vị giây |
-| `PX milliseconds` | Số mili giây nguyên dương | Hết hạn **sau** số mili giây chỉ định | Thời hạn tương đối, đơn vị ms |
-| `EXAT unix-time-seconds` | Unix timestamp, đơn vị giây | Hết hạn **tại** mốc thời gian tuyệt đối | Thời hạn tuyệt đối, đơn vị giây |
-| `PXAT unix-time-milliseconds` | Unix timestamp, đơn vị mili giây | Hết hạn **tại** mốc thời gian tuyệt đối | Thời hạn tuyệt đối, đơn vị ms |
-| `KEEPTTL` | Không có đối số | Giữ thời điểm hết hạn hiện có khi ghi đè khóa | Không gia hạn hoặc đặt lại TTL |
+| `EX seconds` | Positive integer seconds | Expires **after** the specified seconds | Relative expiration, seconds |
+| `PX milliseconds` | Positive integer milliseconds | Expires **after** the specified milliseconds | Relative expiration, ms |
+| `EXAT unix-time-seconds` | Unix timestamp, seconds | Expires **at** an absolute timestamp | Absolute expiration, seconds |
+| `PXAT unix-time-milliseconds` | Unix timestamp, milliseconds | Expires **at** an absolute timestamp | Absolute expiration, ms |
+| `KEEPTTL` | No argument | Preserves existing expiration when overwriting the key | Does not extend or reset TTL |
 
-Các tùy chọn trong cột cuối của cú pháp (**`EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`**) là **những lựa chọn thay thế nhau**: một lệnh `SET` chỉ chọn tối đa một trong số này. `NX` và `XX` cũng là hai điều kiện loại trừ nhau. `GET` yêu cầu trả về giá trị cũ của khóa, nếu thao tác hợp lệ; không phải tùy chọn đặt thời hạn.
+The options in the final group (**`EX`, `PX`, `EXAT`, `PXAT`, `KEEPTTL`**) are **mutually exclusive alternatives**: a single `SET` command selects at most one of them. `NX` and `XX` are also mutually exclusive conditions. `GET` requests returning the previous value of the key if the operation applies; it is not an expiration option.
 
-**Điểm dễ sai:** `EX 30` và `PX 30` không giống nhau. Lệnh đầu tạo thời hạn 30 **giây**, lệnh sau chỉ tạo thời hạn 30 **mili giây**.
+**Common pitfall:** `EX 30` and `PX 30` are not the same. The former sets a 30-**second** lifetime; the latter sets only a 30-**millisecond** lifetime.
 
-### Tương thích phiên bản
+### Version Compatibility
 
-Các tùy chọn có lịch sử hỗ trợ khác nhau: `EX`/`PX` được hỗ trợ từ những phiên bản Redis cũ; `KEEPTTL` có từ Redis 6.0, còn `EXAT`, `PXAT` và tùy chọn `GET` của `SET` có từ Redis 6.2. Các lệnh kiểm tra deadline `EXPIRETIME`/`PEXPIRETIME` xuất hiện từ Redis 7.0. Khi hệ thống có nhiều node hoặc dùng Redis managed với phiên bản khác nhau, cần xác minh hỗ trợ trước khi đưa lệnh vào client hoặc automation; `TTL`/`PTTL` là cách kiểm tra thời gian còn lại phổ biến trên các phiên bản cũ hơn.
+Option support has evolved over time: `EX`/`PX` have been supported since older Redis versions; `KEEPTTL` arrived in Redis 6.0, while `EXAT`, `PXAT`, and the `GET` option on `SET` arrived in Redis 6.2. The deadline inspection commands `EXPIRETIME`/`PEXPIRETIME` appeared in Redis 7.0. When running multi-node setups or managed Redis with mixed versions, verify support before deploying commands into client code or automation; `TTL`/`PTTL` remain the standard way to inspect remaining time on older versions.
 
-## 3. EX: hết hạn sau một số giây
+## 3. EX: Expire After a Number of Seconds
 
-`EX` phù hợp khi yêu cầu về thời hạn được diễn đạt bằng giây hoặc phút, ví dụ cache 5 phút hay session tạm 30 phút.
+`EX` fits when expiration requirements are expressed in seconds or minutes, such as a 5-minute cache or a 30-minute temporary session.
 
 ```redis
 SET cache:article:17 "article-data" EX 300
@@ -63,40 +63,40 @@ TTL cache:article:17
 PTTL cache:article:17
 ```
 
-Giải thích:
+Explanation:
 
-- Redis tạo/cập nhật khóa `cache:article:17` và đặt hạn dùng tương đối **300 giây** kể từ lúc server xử lý lệnh.
-- `TTL` trả thời gian còn lại theo giây; `PTTL` trả theo mili giây.
-- Dùng một lệnh `SET ... EX 300` giúp thao tác ghi dữ liệu và thiết lập TTL diễn ra **nguyên tử ở cấp lệnh Redis**.
+- Redis creates/updates key `cache:article:17` and sets a relative expiration of **300 seconds** from when the server processes the command.
+- `TTL` returns remaining time in seconds; `PTTL` returns milliseconds.
+- Using one `SET ... EX 300` command makes writing data and setting TTL **atomic at the Redis command level**.
 
-Ví dụ chuỗi thao tác tách rời:
+Example of separated operations:
 
 ```redis
 SET cache:article:17 "article-data"
 EXPIRE cache:article:17 300
 ```
 
-Hai lệnh riêng có **khoảng trống giữa các lệnh**: nếu client mất kết nối hoặc ứng dụng gặp lỗi ngay sau `SET`, khóa có thể tồn tại **không TTL**. Với mục tiêu “giá trị mới luôn có hạn dùng”, hãy ưu tiên:
+Two separate commands leave a **window between commands**: if the client disconnects or crashes right after `SET`, the key can persist **with no TTL**. When the goal is "a new value always has an expiration", prefer:
 
 ```redis
 SET cache:article:17 "article-data" EX 300
 ```
 
-Đây là tính nguyên tử trong một lệnh Redis; không phải cam kết dữ liệu đã được đồng bộ xuống đĩa trước khi server phản hồi, vì lưu bền còn phụ thuộc RDB/AOF.
+This is atomicity within a single Redis command; it is not a guarantee that data has been synced to disk before the server replies, because durability depends on RDB/AOF.
 
-### Khi nào EX là lựa chọn tốt?
+### When Is EX a Good Choice?
 
-| Nhu cầu | Ví dụ | Lý do |
+| Need | Example | Reason |
 | --- | --- | --- |
-| Cache sản phẩm 10 phút | `SET cache:product:42 data EX 600` | Thời hạn tương đối đơn giản |
-| Mã xác thực tồn tại 2 phút | `SET verify:token:abc value EX 120` | Sau một khoảng thời gian xác định, khóa không còn hợp lệ |
-| Session tạm 30 phút | `SET session:42 payload EX 1800` | Dễ biểu diễn bằng giây |
+| 10-minute product cache | `SET cache:product:42 data EX 600` | Simple relative duration |
+| 2-minute verification code | `SET verify:token:abc value EX 120` | After a fixed duration, key becomes invalid |
+| 30-minute temporary session | `SET session:42 payload EX 1800` | Easy to express in seconds |
 
-Thời gian hết hạn tính theo đồng hồ của **server Redis** khi xử lý lệnh, nên có thể chênh so với thời điểm client chuẩn bị/gửi request do mạng, hàng chờ và đồng hồ.
+Expiration time is computed against the **Redis server's** clock when processing the command, so it can differ from when the client prepared/sent the request due to networking, queuing, and clocks.
 
-## 4. PX: hết hạn sau một số mili giây
+## 4. PX: Expire After a Number of Milliseconds
 
-`PX` cùng bản chất với `EX` nhưng có đơn vị mili giây. Nó phù hợp cho thời hạn ngắn hoặc cần tinh chỉnh dưới một giây.
+`PX` has the same semantics as `EX` but uses milliseconds. It is suitable for short lifetimes or sub-second tuning.
 
 ```redis
 SET token:temporary:42 "abc" PX 1500
@@ -104,32 +104,32 @@ PTTL token:temporary:42
 TTL token:temporary:42
 ```
 
-Khóa này có thời hạn ban đầu **1,5 giây**. `PTTL` cho phép quan sát chính xác hơn `TTL` khi thời gian còn lại dưới một giây.
+This key has an initial lifetime of **1.5 seconds**. `PTTL` lets you observe sub-second remaining time more accurately than `TTL`.
 
-Một số ví dụ quy đổi:
+Some conversion examples:
 
-| Mong muốn | Dùng EX | Dùng PX |
+| Desired duration | Using EX | Using PX |
 | --- | --- | --- |
-| 5 giây | `EX 5` | `PX 5000` |
-| 90 giây | `EX 90` | `PX 90000` |
-| 250 mili giây | Không biểu diễn chính xác bằng EX nguyên giây | `PX 250` |
-| 1,5 giây | Không biểu diễn chính xác bằng EX nguyên giây | `PX 1500` |
+| 5 seconds | `EX 5` | `PX 5000` |
+| 90 seconds | `EX 90` | `PX 90000` |
+| 250 milliseconds | Cannot be represented accurately with integer-second EX | `PX 250` |
+| 1.5 seconds | Cannot be represented accurately with integer-second EX | `PX 1500` |
 
-Lưu ý: việc đặt `PX 250` không đồng nghĩa Redis thực hiện callback nghiệp vụ chính xác sau 250 ms. Nó chỉ đặt **mốc thời điểm khóa không còn được xem là hợp lệ**. Thời gian mạng, lập lịch và cơ chế dọn khóa có thể khiến thời điểm ta quan sát kết quả chênh lệch.
+Note: setting `PX 250` does not mean Redis triggers a business callback at exactly 250 ms. It only sets the **timestamp after which the key is no longer considered valid**. Network timing, scheduling, and key cleanup mechanics can shift when results are observed.
 
-### Ví dụ về khóa kiểm soát cạnh tranh
+### Example of a Contention-Control Lock
 
 ```redis
 SET lock:daily-report "request-8f21" NX PX 30000
 ```
 
-Ý nghĩa: chỉ ghi khóa nếu **chưa tồn tại** (`NX`), cùng lúc đặt thời hạn tối đa **30 giây**. Mẫu này được dùng cho một số khóa phối hợp đơn giản, nhưng **không tự bảo đảm distributed locking đúng trong mọi sự cố/failover**.
+Meaning: write the key only if it **does not exist yet** (`NX`), while setting a maximum lifetime of **30 seconds**. This pattern is used for simple coordination locks, though it **does not by itself guarantee correct distributed locking across all failures/failovers**.
 
-Nếu sử dụng làm lock, giá trị nên là token duy nhất và thao tác giải phóng phải kiểm tra token vẫn thuộc về chính mình, thay vì `DEL` vô điều kiện một khóa có thể đã hết hạn và được tiến trình khác tạo lại. Với thao tác nghiệp vụ cần bảo đảm mạnh, còn phải xem xét fencing token, ngữ nghĩa failover và khả năng xử lý lặp.
+If used as a lock, the value should be a unique token and release must verify that the token still belongs to the caller rather than unconditionally `DEL`-eting a key that may have expired and been recreated by another process. For business operations requiring strong guarantees, fencing tokens, failover semantics, and idempotency must also be considered.
 
-## 5. EXAT: hết hạn tại một Unix timestamp tính bằng giây
+## 5. EXAT: Expire at a Unix Timestamp in Seconds
 
-`EXAT` dùng **mốc thời gian tuyệt đối**, tính bằng số giây từ Unix epoch (`1970-01-01T00:00:00Z`). Khác với `EX 600` (“10 phút sau lúc ghi”), `EXAT 1893456000` có nghĩa “hết hạn lúc **00:00:00 UTC ngày 01/01/2030**” bất kể lệnh được thực thi lúc nào trước mốc đó.
+`EXAT` uses an **absolute timestamp**, measured in seconds since the Unix epoch (`1970-01-01T00:00:00Z`). Unlike `EX 600` ("10 minutes after write"), `EXAT 1893456000` means "expire at **00:00:00 UTC on 2030-01-01**" regardless of when before that timestamp the command is executed.
 
 ```redis
 SET campaign:offer:2029 "active" EXAT 1893456000
@@ -137,25 +137,25 @@ TTL campaign:offer:2029
 EXPIRETIME campaign:offer:2029
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `EXAT 1893456000` là timestamp **theo giây**.
-- `EXPIRETIME` (trên phiên bản hỗ trợ) trả về thời điểm hết hạn Unix **giây**.
-- `TTL` cho biết thời gian còn lại **từ hiện tại**, không phải timestamp cố định.
+- `EXAT 1893456000` is a timestamp in **seconds**.
+- `EXPIRETIME` (on supported versions) returns the expiration timestamp in Unix **seconds**.
+- `TTL` reports the remaining time **from now**, not the fixed timestamp.
 
-Một ứng dụng có thể dùng EXAT cho sự kiện kết thúc đúng giờ (hạn ưu đãi, hạn vé, token hết hiệu lực tại thời điểm đã ghi trong hệ thống nghiệp vụ).
+An application can use `EXAT` for events ending at a scheduled time (promo cutoff, ticket deadline, tokens invalidated at a timestamp recorded in the business system).
 
-**Không dùng `EXAT 600` nếu muốn TTL 10 phút.** Giá trị 600 là một mốc thời gian rất xa trong quá khứ, nên khóa sẽ hết hạn ngay theo ngữ nghĩa thời điểm tuyệt đối.
+**Do not use `EXAT 600` when you want a 10-minute TTL.** The value 600 is a timestamp far in the past, so the key will expire immediately under absolute-timestamp semantics.
 
-### Chú ý UTC và múi giờ
+### Note on UTC and Time Zones
 
-Unix timestamp không “chứa múi giờ Việt Nam”. Chẳng hạn một chương trình nhận hạn dùng `2030-01-01T07:00:00+07:00` có thể đổi thành `2030-01-01T00:00:00Z`, tương ứng timestamp `1893456000`.
+A Unix timestamp does not "contain Vietnam time zone". For example, a program receiving an expiration of `2030-01-01T07:00:00+07:00` converts it to `2030-01-01T00:00:00Z`, corresponding to timestamp `1893456000`.
 
-Việc chuyển một ngày/giờ địa phương sang Unix timestamp nên diễn ra bằng thư viện thời gian có hỗ trợ múi giờ. Không nên tự cộng/trừ thủ công bảy giờ trong mọi luồng xử lý, đặc biệt khi hệ thống phục vụ người dùng ở nhiều múi giờ hoặc vùng có daylight saving.
+Converting a local date/time to a Unix timestamp should use a time-zone-aware date/time library. Avoid manually adding or subtracting seven hours across code paths, especially when serving users across multiple time zones or regions with daylight saving time.
 
-## 6. PXAT: hết hạn tại một Unix timestamp tính bằng mili giây
+## 6. PXAT: Expire at a Unix Timestamp in Milliseconds
 
-`PXAT` cũng đặt mốc thời gian tuyệt đối nhưng dùng **mili giây**. Cùng thời điểm 00:00:00 UTC ngày 01/01/2030:
+`PXAT` also sets an absolute timestamp, but in **milliseconds**. For the same instant 00:00:00 UTC on 2030-01-01:
 
 ```redis
 SET campaign:offer:2029 "active" PXAT 1893456000000
@@ -163,19 +163,19 @@ PTTL campaign:offer:2029
 PEXPIRETIME campaign:offer:2029
 ```
 
-- `PXAT 1893456000000` có **13 chữ số** vì đơn vị là mili giây.
-- `PEXPIRETIME` (trên phiên bản hỗ trợ) trả Unix timestamp **mili giây**.
-- `EXAT 1893456000` và `PXAT 1893456000000` chỉ tới cùng một thời điểm; độ chính xác thể hiện khác nhau.
+- `PXAT 1893456000000` has **13 digits** because the unit is milliseconds.
+- `PEXPIRETIME` (on supported versions) returns the Unix timestamp in **milliseconds**.
+- `EXAT 1893456000` and `PXAT 1893456000000` refer to the exact same instant; their representation precision differs.
 
-Khi cần hạn dùng ở thời điểm có phần mili giây, `PXAT` thể hiện chính xác hơn `EXAT`. Nhưng thời điểm khóa được dọn khỏi bộ nhớ vẫn có thể chậm hơn mốc hết hạn; về mặt đọc khóa, Redis phải xử lý dữ liệu đã hết hạn như không còn hợp lệ.
+When an expiration has sub-second millisecond precision, `PXAT` expresses it more accurately than `EXAT`. Still, physical memory cleanup may lag behind the expiration point; upon read, Redis must treat expired data as invalid.
 
-**Lỗi phổ biến:** truyền Unix timestamp giây vào `PXAT` hoặc milliseconds vào `EXAT`. Hai lỗi này có thể làm khóa hết hạn ngay hoặc kéo dài vô lý. Đừng dựa vào số chữ số như một kiểm tra duy nhất; hãy gắn tên biến/kiểu rõ đơn vị.
+**Common bug:** passing Unix seconds to `PXAT` or milliseconds to `EXAT`. Both errors can cause keys to expire immediately or live absurdly long. Do not rely on digit count as the only check; include the unit in variable names and types.
 
-## 7. KEEPTTL: thay giá trị nhưng giữ thời hạn đã có
+## 7. KEEPTTL: Replace Value While Preserving Existing Expiration
 
-Theo mặc định, **`SET key new-value` ghi đè giá trị và xóa TTL trước đó của khóa**, biến khóa thành không có thời hạn. Điều này là nguồn gây rò rỉ cache/session nếu ứng dụng cập nhật thường xuyên mà quên đặt lại TTL.
+By default, **`SET key new-value` overwrites the value and deletes the key's previous TTL**, turning the key into one with no expiration. This is a common source of cache/session leaks when applications update keys frequently and forget to reapply TTL.
 
-Ví dụ thao tác mặc định:
+Example of default behavior:
 
 ```redis
 SET session:42 "version-1" EX 120
@@ -184,9 +184,9 @@ SET session:42 "version-2"
 TTL session:42
 ```
 
-Sau lệnh `SET` thứ hai, `TTL session:42` thường trả **-1**, nghĩa là khóa **tồn tại nhưng không còn thời hạn hết hạn**.
+After the second `SET`, `TTL session:42` typically returns **-1**, meaning the key **exists but no longer has an expiration**.
 
-Nếu muốn sửa payload mà **không thay ngày/giờ hết hạn**, dùng:
+If you want to update the payload **without changing the expiration date/time**, use:
 
 ```redis
 SET session:42 "version-1" EX 120
@@ -195,46 +195,46 @@ SET session:42 "version-2" KEEPTTL
 TTL session:42
 ```
 
-Lúc này thời hạn còn lại tiếp tục giảm. `KEEPTTL` **không kéo dài TTL thêm 120 giây** và **không khởi động lại đồng hồ**. Nó giữ nguyên deadline đang có tại thời điểm cập nhật.
+Now the remaining lifetime keeps counting down. `KEEPTTL` **does not extend the TTL by another 120 seconds** and **does not restart the clock**. It preserves the deadline that existed at update time.
 
-### Hai tình huống đối lập
+### Contrasting Scenarios
 
-| Trạng thái trước SET | Lệnh | Trạng thái sau SET thành công |
+| State before SET | Command | State after successful SET |
 | --- | --- | --- |
-| Khóa có TTL 120 giây | `SET k v2` | Giá trị mới, **mất TTL** |
-| Khóa có TTL 120 giây | `SET k v2 EX 120` | Giá trị mới, **đặt lại TTL 120 giây** |
-| Khóa có TTL 120 giây | `SET k v2 KEEPTTL` | Giá trị mới, **giữ deadline cũ** |
-| Khóa không có TTL | `SET k v2 KEEPTTL` | Giá trị mới, **vẫn không có TTL** |
-| Khóa chưa tồn tại | `SET k v KEEPTTL` | Tạo khóa mới **không có TTL** |
+| Key has 120-second TTL | `SET k v2` | New value, **TTL lost** |
+| Key has 120-second TTL | `SET k v2 EX 120` | New value, **TTL reset to 120 seconds** |
+| Key has 120-second TTL | `SET k v2 KEEPTTL` | New value, **old deadline kept** |
+| Key has no TTL | `SET k v2 KEEPTTL` | New value, **still has no TTL** |
+| Key does not exist | `SET k v KEEPTTL` | Creates new key **with no TTL** |
 
-**KEEPTTL không có nghĩa “khóa sẽ luôn có TTL”.** Nếu khóa ban đầu không có thời hạn hoặc chưa tồn tại, không có deadline nào để giữ.
+**`KEEPTTL` does not mean "the key will always have a TTL".** If the key originally had no expiration or did not exist, there is no deadline to keep.
 
 ```mermaid
 flowchart TD
-    S["Khóa k đang có TTL 120 giây"] --> A{"Cập nhật bằng SET k v2"}
-    A -->|Không tùy chọn hạn dùng| B["TTL bị xóa; khóa trở thành persistent"]
-    A -->|EX 120 / PX 120000| C["Deadline mới, tính từ lúc SET"]
-    A -->|KEEPTTL| D["Giữ deadline cũ; TTL tiếp tục giảm"]
-    A -->|EXAT / PXAT| E["Deadline mới ở thời điểm tuyệt đối"]
+    S["Key k currently has a 120-second TTL"] --> A{"Update with SET k v2"}
+    A -->|No expiration option| B["TTL is cleared; key becomes persistent"]
+    A -->|EX 120 / PX 120000| C["New deadline, computed from SET time"]
+    A -->|KEEPTTL| D["Old deadline kept; TTL continues counting down"]
+    A -->|EXAT / PXAT| E["New deadline at absolute timestamp"]
 ```
 
-### Khi nào nên chọn KEEPTTL?
+### When Should You Choose KEEPTTL?
 
-- **Token có ngày hết hạn cố định:** sửa metadata mà không gia hạn thời gian sống.
-- **Session có absolute timeout:** cập nhật payload nhưng không cho người dùng kéo dài thời hạn tuyệt đối chỉ nhờ thao tác cập nhật.
-- **Cache đã định hạn theo dữ liệu nguồn:** thay nội dung cache nhưng không thay thời điểm đồng loạt hết hạn.
+- **Tokens with a fixed expiration date:** update metadata without extending lifetime.
+- **Sessions with an absolute timeout:** update payload without letting the user extend the absolute lifetime just by triggering updates.
+- **Caches timed to source data:** replace cached contents without shifting the shared expiration schedule.
 
-Nếu nghiệp vụ là **sliding expiration** (mỗi lần truy cập hợp lệ gia hạn thời gian sống), `KEEPTTL` **không** đáp ứng yêu cầu đó. Khi ghi giá trị mới, dùng `SET ... EX/PX ...` để gia hạn; khi chỉ đọc muốn gia hạn TTL, cân nhắc `GETEX` và thiết kế session phù hợp.
+If the requirement is **sliding expiration** (every valid access extends lifetime), `KEEPTTL` does **not** meet that requirement. When writing a new value, use `SET ... EX/PX ...` to extend; when reading and wishing to extend TTL, consider `GETEX` and an appropriate session design.
 
-## 8. Tương tác với NX, XX, GET và các thao tác khác
+## 8. Interaction with NX, XX, GET, and Other Operations
 
-`NX` và `XX` là điều kiện ghi:
+`NX` and `XX` are write conditions:
 
-- `NX`: chỉ ghi khi khóa **chưa tồn tại**.
-- `XX`: chỉ ghi khi khóa **đã tồn tại**.
-- Khi điều kiện không đạt, Redis **không thay đổi giá trị hay TTL** vì thao tác SET không được thực hiện.
+- `NX`: write only when the key **does not exist**.
+- `XX`: write only when the key **already exists**.
+- When the condition is not met, Redis **changes neither the value nor the TTL** because the `SET` operation is not performed.
 
-Ví dụ tạo token chỉ một lần:
+Example creating a token only once:
 
 ```redis
 SET otp:phone:42 "code-123" NX EX 120
@@ -242,9 +242,9 @@ SET otp:phone:42 "code-456" NX EX 120
 TTL otp:phone:42
 ```
 
-Lệnh đầu có thể thành công nếu key chưa có; lệnh thứ hai bị từ chối theo điều kiện NX, nên TTL không bị gia hạn và mã không bị ghi đè. Nếu key đã tồn tại trước lệnh đầu tiên, chính lệnh đầu cũng không ghi.
+The first command can succeed if the key does not exist; the second is rejected by the `NX` condition, so the TTL is not extended and the code is not overwritten. If the key already existed before the first command, even the first command will not write.
 
-Ví dụ cập nhật chỉ khi đang còn khóa, đồng thời giữ hạn cũ:
+Example updating only while the key still exists, while preserving the old expiration:
 
 ```redis
 SET session:42 "version-1" EX 120
@@ -252,9 +252,9 @@ SET session:42 "version-2" XX KEEPTTL
 TTL session:42
 ```
 
-Trong ví dụ này, `XX` tránh tạo một session mới nếu session đã hết hạn; `KEEPTTL` giữ deadline nếu cập nhật thành công. Hai tùy chọn giải quyết **hai vấn đề khác nhau**: điều kiện tồn tại và thời điểm hết hạn.
+In this example, `XX` prevents creating a new session if the session already expired; `KEEPTTL` preserves the deadline if the update succeeds. The two options solve **two separate problems**: existence condition and expiration time.
 
-`GET` là tùy chọn của `SET` để lấy giá trị cũ của khóa, ví dụ:
+`GET` is a `SET` option to retrieve the previous value of the key, for example:
 
 ```redis
 SET config:mode "old" EX 90
@@ -262,34 +262,34 @@ SET config:mode "new" GET KEEPTTL
 TTL config:mode
 ```
 
-Kết quả `SET ... GET ...` là giá trị cũ `old` (nếu có và là String), trong khi giá trị trong Redis đã đổi thành `new` và hạn cũ được giữ. Phản hồi thành công có thể khác `OK` vì `GET` thay đổi loại dữ liệu trả về. Khi giá trị cũ không phải kiểu String, Redis có thể báo lỗi `WRONGTYPE`.
+The result of `SET ... GET ...` is the old value `old` (if present and a String), while the value in Redis changes to `new` and the old expiration is kept. The success response may differ from `OK` because `GET` changes the return value type. If the previous value is not a String, Redis may return a `WRONGTYPE` error.
 
-**Không gộp hai tùy chọn đặt hạn dùng trong một SET**, chẳng hạn:
+**Do not combine two expiration options in one SET**, such as:
 
 ```redis
-# Sai: hai lựa chọn expiration loại trừ nhau
+# Wrong: two mutually exclusive expiration options
 SET cache:x value EX 60 PX 60000
 
-# Sai: vừa yêu cầu TTL mới, vừa yêu cầu giữ TTL cũ
+# Wrong: requesting both a new TTL and keeping the old TTL
 SET cache:x value EX 60 KEEPTTL
 ```
 
-### Những thao tác có thể thay đổi TTL dù không dùng SET
+### Operations That Can Change or Preserve TTL Without SET
 
-`EXPIRE`/`PEXPIRE` đặt hạn tương đối, `EXPIREAT`/`PEXPIREAT` đặt hạn tuyệt đối; `PERSIST` xóa thời hạn. Một số thao tác sửa giá trị **không phải SET** như `INCR` hoặc `HSET` thường giữ TTL hiện có của khóa. Vì vậy không nên suy rằng “hễ thay đổi bất kỳ giá trị nào thì TTL bị xóa”: đặc điểm này cần kiểm tra theo từng lệnh.
+`EXPIRE`/`PEXPIRE` set relative expirations, `EXPIREAT`/`PEXPIREAT` set absolute expirations; `PERSIST` removes expiration. Several **non-SET** value-modifying operations such as `INCR` or `HSET` typically preserve the key's existing TTL. Therefore, you should not assume that "modifying any value always clears TTL": verify this behavior per command.
 
-## 9. Cách Redis kiểm soát hạn dùng và các ranh giới cần biết
+## 9. How Redis Enforces Expiration and Boundaries to Know
 
-Redis lưu thông tin hết hạn và dùng cả **kiểm tra khi truy cập (lazy expiration)** lẫn **dọn định kỳ (active expiration)** để loại bỏ key đã hết hạn. Do đó:
+Redis stores expiration metadata and uses both **check on access (lazy expiration)** and **periodic cleanup (active expiration)** to remove expired keys. Accordingly:
 
-- Khi client đọc một khóa đã qua hạn, Redis phải coi khóa như không tồn tại, ngay cả khi bộ nhớ chưa kịp được thu hồi hoàn toàn.
-- Không được dựa vào thời điểm thực tế key bị dọn khỏi RAM như một lịch hẹn chính xác tuyệt đối.
-- Việc đồng bộ thời gian của máy chủ rất quan trọng, nhất là với `EXAT` và `PXAT`. Redis ghi nhận mốc hết hạn theo thời gian tuyệt đối; điều chỉnh đồng hồ hệ thống có thể ảnh hưởng thời điểm hết hạn.
-- Khi lưu bền RDB/AOF và sau restart, TTL được phục hồi cùng dữ liệu theo cơ chế tương ứng; một key đã qua hạn vào lúc khôi phục sẽ không trở thành hợp lệ chỉ vì máy vừa khởi động lại.
+- When a client reads a key past its expiration, Redis must treat the key as non-existent, even if memory has not yet been fully reclaimed.
+- Do not rely on the actual instant a key is freed from RAM as a precise timer.
+- Server time synchronization is critical, especially with `EXAT` and `PXAT`. Redis records expiration using absolute timestamps; adjusting the system clock can shift expiration timing.
+- With RDB/AOF persistence and across restarts, TTLs are restored alongside data according to the corresponding mechanism; a key that has already expired by recovery time will not become valid again simply because the machine restarted.
 
-Redis không phải bộ lập lịch thực thi công việc. Nếu muốn *chắc chắn* gửi email đúng một thời điểm, cần hệ thống xử lý lịch/sự kiện và cơ chế retry; key expiration chỉ giúp biểu diễn thời hạn dữ liệu.
+Redis is not a job execution scheduler. If you need to *guarantee* sending an email at an exact time, use a scheduling/event system with retry mechanisms; key expiration only models data validity lifetimes.
 
-### TTL, PTTL và mã kết quả đặc biệt
+### TTL, PTTL, and Special Return Codes
 
 ```redis
 SET lab:ttl:present "ok"
@@ -303,38 +303,38 @@ TTL lab:ttl:missing
 PTTL lab:ttl:missing
 ```
 
-| Kết quả | `TTL` / `PTTL` có nghĩa |
+| Result | Meaning in `TTL` / `PTTL` |
 | --- | --- |
-| Số không âm | Thời gian còn lại (giây hoặc mili giây) |
-| `-1` | Khóa **còn tồn tại**, nhưng **không có expire** |
-| `-2` | Khóa **không tồn tại** hoặc đã hết hạn |
+| Non-negative number | Remaining time (seconds or milliseconds) |
+| `-1` | Key **still exists**, but has **no expire** |
+| `-2` | Key **does not exist** or has expired |
 
-`TTL` trả giá trị theo giây và `PTTL` theo mili giây, nên kết quả có thể bị làm tròn/hiển thị khác nhau gần thời điểm hết hạn. Để kiểm tra ngưỡng thời gian ngắn, ưu tiên `PTTL`. Không nên viết bài kiểm tra chỉ mong đợi một số TTL cố định tại thời điểm đọc vì thời gian luôn trôi giữa các lệnh.
+`TTL` returns seconds and `PTTL` returns milliseconds, so results may round/display differently near expiration. For short time thresholds, prefer `PTTL`. Do not write tests expecting a fixed exact TTL number upon read because time always advances between commands.
 
-## 10. Cách chọn tùy chọn phù hợp với nghiệp vụ
+## 10. Choosing the Right Option for Business Needs
 
-| Trường hợp | Tùy chọn gợi ý | Vì sao |
+| Scenario | Suggested option | Why |
 | --- | --- | --- |
-| Cache kết quả truy vấn giữ 5 phút kể từ lúc làm mới | `EX 300` | Mỗi lần tạo giá trị mới có TTL tương đối |
-| Khóa điều phối đơn giản dưới một phút | `NX PX 30000` | Cấp phát nếu chưa có và đặt thời hạn mili giây cùng một lệnh |
-| Voucher kết thúc tại một mốc UTC công bố trước | `EXAT timestamp` | Nhiều lần cập nhật vẫn có thể dùng cùng deadline |
-| Token hết hạn ở mốc có phần mili giây | `PXAT timestamp_ms` | Chính xác về định dạng timestamp tới mili giây |
-| Cập nhật payload session nhưng không gia hạn thời hạn tối đa | `KEEPTTL` | Giữ deadline cũ |
-| Session trượt 30 phút sau mỗi lần cập nhật | `EX 1800` | Mỗi lần ghi có deadline mới |
-| Chỉ sửa session khi session chưa hết hạn | `XX KEEPTTL` | Không tạo lại khóa đã mất và không kéo dài hạn |
+| Query result cache kept 5 minutes from refresh | `EX 300` | Each newly written value gets a relative TTL |
+| Simple sub-minute coordination lock | `NX PX 30000` | Allocates only if absent and sets millisecond lifetime in one command |
+| Voucher ending at a pre-announced UTC time | `EXAT timestamp` | Multiple updates can still share the same deadline |
+| Token expiring at a timestamp with millisecond precision | `PXAT timestamp_ms` | Exact millisecond timestamp format |
+| Updating session payload without extending max lifetime | `KEEPTTL` | Preserves the old deadline |
+| Sliding session 30 minutes after each update | `EX 1800` | Each write gets a fresh deadline |
+| Modifying session only if it has not expired yet | `XX KEEPTTL` | Neither recreates a lost key nor extends its expiration |
 
-**Lựa chọn giữa EX và EXAT** phụ thuộc ý nghĩa thời gian nghiệp vụ:
+**Choosing between EX and EXAT** depends on business time semantics:
 
-- “Dữ liệu hợp lệ trong 15 phút kể từ **lúc ghi**” → `EX 900`.
-- “Dữ liệu chỉ hợp lệ đến **12:00 UTC ngày X**” → `EXAT <Unix timestamp>`.
+- "Data is valid for 15 minutes from **write time**" → `EX 900`.
+- "Data is valid only until **12:00 UTC on day X**" → `EXAT <Unix timestamp>`.
 
-Dùng `EX` liên tục để ghi lại một token vốn phải hết hạn tại mốc tuyệt đối có thể vô tình kéo dài thời gian sống của token. Ngược lại, dùng `KEEPTTL` cho một cache cần TTL mới mỗi lần cập nhật có thể khiến giá trị vừa được cập nhật hết hạn ngay sau đó.
+Repeatedly using `EX` to rewrite a token that is supposed to expire at an absolute timestamp can unintentionally extend the token's lifetime. Conversely, using `KEEPTTL` for a cache that needs a fresh TTL on each update can cause the newly refreshed value to expire immediately afterward.
 
-## 11. Kết hợp với ứng dụng Java
+## 11. Integrating with Java Applications
 
-Với Redis client Java (Jedis/Lettuce/Spring Data Redis), các API thường nhận `Duration` cho thời hạn tương đối hoặc có khả năng chuyển timestamp tuyệt đối thành đối số của lệnh Redis. Tên phương thức cụ thể phụ thuộc phiên bản thư viện; cần kiểm tra API tương ứng thay vì giả định mọi client có cùng tên method.
+In Java Redis clients (Jedis/Lettuce/Spring Data Redis), APIs typically accept `Duration` for relative lifetimes or convert absolute timestamps into Redis command arguments. Exact method names depend on the library version; verify the corresponding API rather than assuming all clients share the same method names.
 
-### 11.1. Duration cho EX/PX
+### 11.1. Duration for EX/PX
 
 ```java
 import java.time.Duration;
@@ -344,9 +344,9 @@ long seconds = cacheTtl.getSeconds();      // 300 -> EX 300
 long milliseconds = cacheTtl.toMillis();  // 300000 -> PX 300000
 ```
 
-Chỉ dùng `getSeconds()` khi việc bỏ phần mili giây là chấp nhận được. Chẳng hạn `Duration.ofMillis(1500).getSeconds()` là 1, không phải 1,5; để biểu diễn đủ 1,5 giây hãy dùng `PX 1500`. Một số API client nhận Duration trực tiếp và tự chuyển sang đơn vị phù hợp.
+Only use `getSeconds()` when dropping milliseconds is acceptable. For instance, `Duration.ofMillis(1500).getSeconds()` is 1, not 1.5; to represent a full 1.5 seconds, use `PX 1500`. Some client APIs accept `Duration` directly and convert it to the appropriate unit automatically.
 
-### 11.2. Instant cho EXAT/PXAT
+### 11.2. Instant for EXAT/PXAT
 
 ```java
 import java.time.Instant;
@@ -356,19 +356,19 @@ long unixSeconds = expiresAt.getEpochSecond(); // 1893456000 -> EXAT
 long unixMillis = expiresAt.toEpochMilli();    // 1893456000000 -> PXAT
 ```
 
-Nếu nghiệp vụ lưu thời điểm theo `ZonedDateTime` hoặc `OffsetDateTime`, hãy chuyển sang `Instant` rồi lấy Unix timestamp. Tránh nhầm `Instant.getEpochSecond()` với `Instant.toEpochMilli()`.
+If business logic stores timestamps as `ZonedDateTime` or `OffsetDateTime`, convert to `Instant` before extracting the Unix timestamp. Avoid confusing `Instant.getEpochSecond()` with `Instant.toEpochMilli()`.
 
-### 11.3. Nguyên tắc chọn API khi viết Java client
+### 11.3. Principles for Choosing APIs in a Java Client
 
-Ứng dụng nên coi `SET` cùng tùy chọn expiration là một thao tác logic. Ví dụ với Spring Data Redis, nhiều API `ValueOperations.set(key, value, Duration)` cho phép đặt TTL ngay khi ghi, nhưng những tùy chọn như `KEEPTTL` hoặc `EXAT` có thể cần API khác hoặc phiên bản client phù hợp.
+Applications should treat `SET` with an expiration option as a single logical operation. For example, in Spring Data Redis, many `ValueOperations.set(key, value, Duration)` APIs allow setting TTL right at write time, though options like `KEEPTTL` or `EXAT` may require different APIs or an appropriate client version.
 
-Không nên thay thế một API `SET ... EX` bằng hai thao tác `set` và `expire` không được nhóm đúng cách nếu dữ liệu bắt buộc phải có thời hạn ngay sau khi tạo. Đồng thời hãy xác định hành vi khi Redis tạm thời không sẵn sàng: retry có thể tạo mốc `EX` mới, trong khi `EXAT` giúp dùng lại một deadline cố định.
+Do not replace a `SET ... EX` API with two ungrouped `set` and `expire` calls if the data must have an expiration right upon creation. Also define behavior when Redis is temporarily unavailable: retries may create a fresh `EX` window, whereas `EXAT` allows reusing a fixed deadline.
 
-## 12. Bài thực hành có thể chạy lại trên Redis lab
+## 12. Reproducible Lab Exercises on a Redis Lab Instance
 
-Các bước sau dành cho **instance thử nghiệm riêng**, sử dụng tiền tố `lab:expiration:` để hạn chế đụng độ với khóa khác. Quan sát TTL gần đúng; độ trễ giữa các lệnh sẽ làm con số thực tế thay đổi.
+The following steps are intended for a **dedicated test instance**, using the prefix `lab:expiration:` to limit collisions with other keys. Observe approximate TTLs; latency between commands will vary the exact numbers.
 
-### Thí nghiệm A — Phân biệt EX và PX
+### Experiment A — Distinguishing EX and PX
 
 ```bash
 redis-cli SET lab:expiration:ex "a" EX 10
@@ -379,9 +379,9 @@ redis-cli GET lab:expiration:ex
 redis-cli GET lab:expiration:px
 ```
 
-Sau hơn 1,5 giây, key `lab:expiration:px` sẽ hết hạn, trong khi `lab:expiration:ex` có thể vẫn tồn tại nếu chưa đủ 10 giây.
+After more than 1.5 seconds, `lab:expiration:px` will expire, whereas `lab:expiration:ex` can still exist if 10 seconds have not elapsed.
 
-### Thí nghiệm B — SET thường xóa TTL, KEEPTTL giữ deadline
+### Experiment B — Plain SET Clears TTL, KEEPTTL Preserves Deadline
 
 ```bash
 redis-cli SET lab:expiration:keep "v1" EX 60
@@ -392,25 +392,25 @@ redis-cli SET lab:expiration:keep "v3"
 redis-cli TTL lab:expiration:keep
 ```
 
-Dự đoán: sau `KEEPTTL`, TTL còn khoảng dưới 60; sau `SET ... "v3"` không có tùy chọn, TTL là `-1`.
+Prediction: after `KEEPTTL`, TTL remains slightly below 60; after `SET ... "v3"` without options, TTL is `-1`.
 
-### Thí nghiệm C — EXAT và PXAT dùng timestamp tương lai
+### Experiment C — EXAT and PXAT with Future Timestamps
 
 ```bash
-# Mốc ví dụ: 2030-01-01T00:00:00Z
+# Example timestamp: 2030-01-01T00:00:00Z
 redis-cli SET lab:expiration:exat "v" EXAT 1893456000
 redis-cli SET lab:expiration:pxat "v" PXAT 1893456000000
 
-# Chạy trên Redis có hỗ trợ EXPIRETIME/PEXPIRETIME
+# Run on Redis supporting EXPIRETIME/PEXPIRETIME
 redis-cli EXPIRETIME lab:expiration:exat
 redis-cli PEXPIRETIME lab:expiration:pxat
 redis-cli TTL lab:expiration:exat
 redis-cli PTTL lab:expiration:pxat
 ```
 
-Hai lệnh tạo cùng deadline. Nếu bạn thực hành **sau mốc 01/01/2030 UTC**, hãy đổi ví dụ sang một timestamp tương lai mới; các mốc tuyệt đối trong quá khứ không còn dùng để quan sát TTL dương.
+Both commands establish the same deadline. If you practice **after 2030-01-01 UTC**, update the example to a new future timestamp; absolute timestamps in the past can no longer be used to observe positive TTLs.
 
-### Thí nghiệm D — Điều kiện XX và KEEPTTL
+### Experiment D — XX and KEEPTTL Conditions
 
 ```bash
 redis-cli DEL lab:expiration:session
@@ -423,32 +423,32 @@ redis-cli GET lab:expiration:session
 redis-cli TTL lab:expiration:session
 ```
 
-Dự đoán: `XX` không tạo key ở lần đầu khi key chưa tồn tại; sau khi tạo bằng `EX 60`, lệnh cập nhật `XX KEEPTTL` thành công và không gia hạn deadline.
+Prediction: `XX` does not create the key on the first attempt when absent; after creating with `EX 60`, the `XX KEEPTTL` update succeeds without extending the deadline.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `SET key value` cập nhật cache đang có TTL | Xóa TTL, cache có thể tồn tại lâu hơn dự kiến | Dùng `SET ... EX/PX` hoặc `KEEPTTL` theo yêu cầu |
-| Dùng `KEEPTTL` để gia hạn session | Deadline không đổi; session vẫn sắp hết hạn | Dùng `EX/PX` mới nếu chính sách là sliding TTL |
-| Nhầm `EX 1500` với `PX 1500` | TTL lệch 1000 lần | Đặt tên biến và ghi rõ đơn vị |
-| Nhầm Unix timestamp seconds/milliseconds | Khóa hết hạn ngay hoặc sống quá lâu | `getEpochSecond()` vs `toEpochMilli()` |
-| Ghi `SET` rồi `EXPIRE` thành hai thao tác rời | Lỗi giữa chừng tạo khóa không TTL | Dùng tùy chọn expiration ngay trong SET |
-| Vừa khai báo `EX` vừa `KEEPTTL` | Lệnh không hợp lệ | Chọn giữ deadline cũ hoặc thay bằng deadline mới |
-| Cho rằng TTL mất khi Redis restart | Dữ liệu phục hồi có thể mang thời điểm hết hạn cũ | Đánh giá RDB/AOF và thời gian tuyệt đối |
-| Trông đợi key biến mất khỏi RAM đúng từng mili giây | Hiểu sai lazy/active expiration | Dựa vào ngữ nghĩa đọc khóa và đo TTL, không dùng TTL như scheduler |
-| Ghi lại token dùng EX ở mỗi lần retry | Vô tình gia hạn token vượt hạn tuyệt đối | Lưu deadline gốc và dùng EXAT/PXAT hoặc giữ TTL hợp lý |
+| Using `SET key value` to update a cache key with a TTL | Clears TTL; cache may persist longer than intended | Use `SET ... EX/PX` or `KEEPTTL` as required |
+| Using `KEEPTTL` to extend a session | Deadline does not change; session still expires soon | Use a fresh `EX/PX` if policy is sliding TTL |
+| Confusing `EX 1500` with `PX 1500` | TTL is off by a factor of 1,000 | Name variables clearly and specify units |
+| Confusing Unix timestamp seconds/milliseconds | Key expires immediately or lives far too long | `getEpochSecond()` vs `toEpochMilli()` |
+| Running `SET` then `EXPIRE` as two separate operations | Failure in between creates a key without TTL | Pass the expiration option directly inside `SET` |
+| Specifying both `EX` and `KEEPTTL` | Invalid command | Choose either keeping old deadline or setting a new one |
+| Assuming TTL is lost on Redis restart | Restored data may carry old expiration timestamps | Evaluate RDB/AOF and absolute timestamps |
+| Expecting keys to disappear from RAM at the exact millisecond | Misunderstanding lazy/active expiration | Rely on read semantics and TTL checks, not TTL as a scheduler |
+| Rewriting a token with `EX` on every retry | Accidentally extends token past its absolute limit | Persist original deadline and use `EXAT`/`PXAT` or keep proper TTL |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `SET key value EX 15` và `SET key value PX 15` khác nhau như thế nào về thời hạn?
-2. Vì sao `SET k v EX 30` an toàn hơn chuỗi `SET k v` rồi `EXPIRE k 30` khi key bắt buộc phải có TTL?
-3. Một key đang còn 50 giây. Sau `SET k new` thì `TTL k` trả gì? Sau `SET k new KEEPTTL` thì sao?
-4. Khi nào cần `EXAT` thay cho `EX`? Mốc Unix timestamp có chứa thông tin múi giờ địa phương không?
-5. `PXAT 1893456000000` và `EXAT 1893456000` có cùng deadline không? Vì sao?
-6. `SET k v XX KEEPTTL` thực hiện điều gì nếu `k` vừa hết hạn trước khi lệnh chạy?
-7. `TTL` trả `-1` và `-2` phân biệt hai trạng thái nào?
-8. Vì sao đọc khóa đã hết hạn không nhất thiết kéo theo RAM được thu hồi vào đúng mili giây đó?
-9. Một token phải kết thúc đúng 18:00 UTC, nhưng ứng dụng retry ghi nhiều lần. Bạn chọn `EX`, `EXAT` hay `KEEPTTL` ở mỗi tình huống nào?
+1. How do `SET key value EX 15` and `SET key value PX 15` differ in expiration duration?
+2. Why is `SET k v EX 30` safer than `SET k v` followed by `EXPIRE k 30` when a key must have a TTL?
+3. A key has 50 seconds remaining. After `SET k new`, what does `TTL k` return? What about after `SET k new KEEPTTL`?
+4. When is `EXAT` needed instead of `EX`? Does a Unix timestamp carry local time zone information?
+5. Do `PXAT 1893456000000` and `EXAT 1893456000` set the same deadline? Why?
+6. What does `SET k v XX KEEPTTL` do if `k` expired just before the command runs?
+7. Which two states do `TTL` return values `-1` and `-2` distinguish?
+8. Why does reading an expired key not necessarily mean RAM is reclaimed at that exact millisecond?
+9. A token must end strictly at 18:00 UTC, but the application retries writes multiple times. In which situations would you choose `EX`, `EXAT`, or `KEEPTTL`?
 
-**Ghi nhớ:** `EX` và `PX` khai báo **thời hạn tương đối**; `EXAT` và `PXAT` khai báo **thời điểm tuyệt đối**; `KEEPTTL` **giữ lại deadline hiện có** khi cập nhật giá trị. Lệnh `SET` không có tùy chọn expiration sẽ xóa TTL cũ của key được ghi đè. Hãy chọn phương án theo ý nghĩa nghiệp vụ, xác minh bằng `TTL`/`PTTL`, và luôn phân biệt giây với mili giây để tránh cache, session hoặc token tồn tại sai thời hạn.
+**Remember:** `EX` and `PX` declare **relative durations**; `EXAT` and `PXAT` declare **absolute timestamps**; `KEEPTTL` **preserves the existing deadline** when updating a value. A `SET` command without an expiration option clears the old TTL of the overwritten key. Choose the option that matches business semantics, verify with `TTL`/`PTTL`, and always distinguish seconds from milliseconds so caches, sessions, or tokens do not live for the wrong duration.

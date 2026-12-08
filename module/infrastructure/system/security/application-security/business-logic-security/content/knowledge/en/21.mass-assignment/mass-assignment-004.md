@@ -1,37 +1,37 @@
-# Nested property binding: kiểm soát gán dữ liệu vào thuộc tính lồng nhau
+# Nested property binding: controlling data assignment into nested attributes
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Mass Assignment** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **nested property binding** là quá trình ánh xạ input vào các thuộc tính nằm sâu trong một cấu trúc đối tượng.
+In the **Mass Assignment** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **nested property binding** is the process of mapping input into attributes nested deep inside an object structure.
 
-Ví dụ, dữ liệu có thể được đưa vào deliveryAddress.city, lines[0].quantity hoặc budgetAccount.owner.id, tùy giao thức và binder được ứng dụng hỗ trợ.
+For example, data may be supplied into deliveryAddress.city, lines[0].quantity, or budgetAccount.owner.id, depending on the protocol and binder supported by the application.
 
-Binding lồng nhau giúp xây dựng API thuận tiện. Rủi ro xuất hiện khi caller điều khiển được những nhánh hoặc thuộc tính mà hành động hiện tại không cho phép sửa, đặc biệt khi input được gán trực tiếp vào entity và các đối tượng liên quan.
+Nested binding helps build convenient APIs. Risk arises when callers can control branches or attributes that the current action does not allow modifying, especially when input is bound directly into entities and related objects.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện ranh giới giữa dữ liệu lồng nhau được phép nhập và object graph có thẩm quyền.
-- Hiểu vì sao allowlist chỉ ở cấp gốc không đủ.
-- Tách value object, tham chiếu entity và collection con khi thiết kế command.
-- Ngăn đổi giá, giả phê duyệt, chuyển quan hệ hoặc sửa đối tượng dùng chung qua payload con.
-- Xử lý PATCH, null, danh sách và property path có ngữ nghĩa rõ ràng.
-- Kiểm thử các đường binding lồng nhau cùng transaction, scope và trạng thái nghiệp vụ.
+- Identify the boundary between permitted nested input data and the authoritative object graph.
+- Understand why a root-level-only allowlist is insufficient.
+- Separate value objects, entity references, and child collections when designing commands.
+- Prevent price tampering, forged approvals, relationship hijacking, or modifying shared objects via nested payloads.
+- Handle PATCH, null, lists, and property paths with clear semantics.
+- Test nested binding paths together with transactions, scopes, and business states.
 
-## 2. Binding có thể đi sâu hơn field nhìn thấy trên form
+## 2. Binding can go deeper than fields visible on a form
 
-Một cấu trúc JSON có thể là:
+A JSON structure might be:
 
 ~~~json
 {
   "deliveryAddress": {
-    "recipientName": "Người nhận",
-    "street": "Địa chỉ minh họa",
-    "city": "Thành phố minh họa"
+    "recipientName": "Recipient",
+    "street": "Illustrative Street",
+    "city": "Illustrative City"
   }
 }
 ~~~
 
-Nếu command chỉ cho phép ba giá trị này thì cấu trúc trên có thể hợp lệ. Nhưng entity dùng trong hệ thống có thể còn chứa:
+If the command allows only these three values, the structure above can be valid. However, the entity used in the system might also contain:
 
 ~~~text
 deliveryAddress.verificationStatus
@@ -40,11 +40,11 @@ deliveryAddress.sourceAddressBookEntry.id
 deliveryAddress.internalRiskFlags
 ~~~
 
-Nếu binder hoặc mapper tự đi qua toàn bộ object graph, caller có thể thử gửi thêm các nhánh đó dù UI không hiển thị.
+If the binder or mapper automatically traverses the entire object graph, callers can attempt to submit those additional branches even when the UI does not display them.
 
-### 2.1. JSON lồng nhau và property path là hai dạng đầu vào
+### 2.1. Nested JSON and property paths are two input forms
 
-Một số cơ chế nhận JSON object. Một số cơ chế có thể nhận tên field dạng đường dẫn, ví dụ:
+Some mechanisms accept JSON objects. Some mechanisms can accept path-style field names, for example:
 
 ~~~text
 deliveryAddress.city
@@ -52,36 +52,36 @@ lines[0].quantity
 budgetAccount.owner.personId
 ~~~
 
-Ý nghĩa cụ thể phụ thuộc giao thức, parser và cấu hình. Không phải mọi JSON key chứa dấu chấm đều tự được hiểu là một đường dẫn.
+The exact meaning depends on the protocol, parser, and configuration. Not every JSON key containing a dot is automatically interpreted as a path.
 
-Điều cần kiểm chứng là các dạng input mà endpoint thực sự hỗ trợ có thể chạm tới thuộc tính nào. Chặn một cách viết không có tác dụng nếu endpoint còn chấp nhận một biểu diễn khác.
+What must be verified is which attributes the input forms actually supported by the endpoint can reach. Blocking one syntax has no effect if the endpoint still accepts an alternate representation.
 
-### 2.2. Ranh giới tin cậy
+### 2.2. Trust boundary
 
 ~~~text
-Input do caller đề nghị
-    → decode theo hợp đồng
-    → command với tập thuộc tính được phép
-    → kiểm tra quyền, scope, trạng thái và dữ liệu
-    → domain thực hiện thay đổi cụ thể
-    → lưu dữ liệu có thẩm quyền
+Caller-proposed input
+    → decode per contract
+    → command with allowed attribute set
+    → verify permissions, scope, state, and data
+    → domain applies specific changes
+    → persist authoritative data
 ~~~
 
-Không nên rút gọn thành:
+Do not shorten this into:
 
 ~~~text
 Input
-    → bind/merge trực tiếp vào entity đang được quản lý
-    → save toàn bộ graph
+    → bind/merge directly into managed entity
+    → save entire graph
 ~~~
 
-Các setter, quan hệ và field phục vụ persistence không đồng nghĩa là API công khai cho người gọi sửa.
+Setters, relationships, and persistence fields do not equate to a public API for callers to modify.
 
-## 3. Một ví dụ mass assignment qua nhánh con
+## 3. A mass assignment example through a child branch
 
-Giả sử endpoint cho phép sửa mô tả, địa chỉ giao hàng và số lượng dòng trong hồ sơ mua hàng. Server đã kiểm tra actor được sửa hồ sơ X.
+Suppose an endpoint allows editing the description, delivery address, and line quantities in a purchase request. The server has already verified that the actor is allowed to edit request X.
 
-Handler khái niệm:
+Conceptual handler:
 
 ~~~java
 PurchaseRequest update(Actor actor, RequestId id, Map<String, Object> input) {
@@ -95,12 +95,12 @@ PurchaseRequest update(Actor actor, RequestId id, Map<String, Object> input) {
 }
 ~~~
 
-Nếu graphMapper có thể đi sâu và gán mọi property phù hợp, caller thử:
+If `graphMapper` can traverse deeply and assign any matching property, the caller tries:
 
 ~~~json
 {
   "deliveryAddress": {
-    "city": "Thành phố minh họa",
+    "city": "Illustrative City",
     "verificationStatus": "VERIFIED",
     "verifiedBy": "trusted-service"
   },
@@ -122,89 +122,89 @@ Nếu graphMapper có thể đi sâu và gán mọi property phù hợp, caller 
 }
 ~~~
 
-Các lớp kiểm soát bị bỏ qua có thể gồm:
+Control layers bypassed may include:
 
-- Trạng thái xác minh địa chỉ vốn chỉ được dịch vụ có thẩm quyền thiết lập.
-- Giá và chiết khấu phải theo snapshot/policy phía server.
-- Quyền dùng hoặc chỉnh sửa tài khoản ngân sách liên quan.
-- Biên tenant của đối tượng tham chiếu.
-- Hành động đổi liên kết, vốn khác với sửa nội dung thông thường.
+- Address verification status that should only be set by an authoritative service.
+- Prices and discounts that must follow server-side snapshots/policies.
+- Permission to use or edit the related budget account.
+- Tenant boundary of the referenced object.
+- The action of changing links, which differs from editing regular content.
 
-Không phải ứng dụng nào cũng sẽ bind các nhánh này. Lỗ hổng phụ thuộc đường ánh xạ thực tế. Bài học là phải giới hạn có chủ đích, thay vì dựa vào việc caller không biết cấu trúc entity.
+Not every application will bind these branches. The vulnerability depends on the actual mapping path. The lesson is to restrict deliberately, rather than relying on callers not knowing the entity structure.
 
-### 3.1. Cho phép deliveryAddress chưa đủ
+### 3.1. Allowing deliveryAddress is not enough
 
-Một kiểm tra chỉ xét tên field cấp gốc có thể cho qua mọi thứ bên dưới deliveryAddress.
+A check inspecting only top-level field names can let everything underneath deliveryAddress pass through.
 
-Allowlist cần trả lời:
+The allowlist must answer:
 
 ~~~text
 deliveryAddress:
-  recipientName: được nhận
-  street: được nhận
-  city: được nhận
-  verificationStatus: không được nhận
-  verifiedBy: không được nhận
-  sourceAddressBookEntry: không được nhận qua command này
+  recipientName: accepted
+  street: accepted
+  city: accepted
+  verificationStatus: not accepted
+  verifiedBy: not accepted
+  sourceAddressBookEntry: not accepted through this command
 ~~~
 
-Quy tắc tương tự áp dụng cho từng phần tử lines, không chỉ cho tên collection.
+The same rule applies to individual elements of lines, not just the collection name.
 
-### 3.2. Có quyền sửa cha chưa đủ quyền sửa đối tượng liên quan
+### 3.2. Permission to edit parent is not permission to edit related objects
 
-Actor được sửa purchase request không mặc nhiên được sửa budget account, customer profile, user hoặc price list được request tham chiếu.
+An actor permitted to edit a purchase request is not implicitly permitted to edit the budget account, customer profile, user, or price list referenced by the request.
 
-Nếu persistence có khả năng lưu các thay đổi lan sang entity liên quan, một payload con có thể tác động nhiều đối tượng dù handler chỉ chủ động gọi save trên đối tượng gốc.
+If persistence can propagate changes to related entities, a nested payload can affect multiple objects even when the handler only explicitly calls save on the root object.
 
-Cần kiểm soát cả giá trị được gán và ranh giới những entity được phép thay đổi.
+You must control both the assigned values and the boundary of which entities are allowed to change.
 
-## 4. Phân loại từng nhánh trước khi thiết kế binding
+## 4. Classify each branch before designing binding
 
-| Loại nhánh | Ví dụ | Cách tiếp nhận phù hợp |
+| Branch type | Example | Appropriate ingestion approach |
 |---|---|---|
-| Value object thuộc đối tượng gốc | Snapshot địa chỉ giao hàng | Chỉ nhận các giá trị được phép, tạo value object bằng code có chủ đích |
-| Tham chiếu tới entity khác | budgetAccountId | Nhận ID nếu action cho phép; nạp và kiểm tra entity ở server |
-| Collection con thuộc aggregate | Các dòng hàng | Command theo ý định, xác minh từng ID thuộc đúng cha và tenant |
-| Dữ liệu tính toán | pricingSnapshot, totalMinor | Tính hoặc lấy từ nguồn có thẩm quyền, không bind từ input sửa thông thường |
-| Chứng cứ workflow | approval, approvedBy, paidAt | Chỉ command tương ứng được tạo/thay đổi |
-| Quan hệ quyền | owner, members, roles | Action quản lý quyền riêng với kiểm tra phù hợp |
-| Metadata mở | Nhãn/thuộc tính tùy chỉnh | Giới hạn ý nghĩa và kiểu; không đưa lại vào binder để sửa domain |
+| Value object owned by root | Delivery address snapshot | Accept only permitted values; construct value object via intentional code |
+| Reference to another entity | budgetAccountId | Accept ID if action allows; load and verify entity on server |
+| Child collection within aggregate | Order lines | Intent-driven commands; verify each ID belongs to exact parent and tenant |
+| Computed data | pricingSnapshot, totalMinor | Calculate or read from authoritative source; never bind from standard edit input |
+| Workflow evidence | approval, approvedBy, paidAt | Created/changed only by the corresponding command |
+| Permission relationships | owner, members, roles | Dedicated permission-management actions with appropriate checks |
+| Open metadata | Custom labels/attributes | Constrain semantics and types; never feed back into binder to alter domain |
 
-Một cấu trúc lồng nhau có thể chứa nhiều loại nhánh. Không thể áp dụng một quy tắc merge chung cho tất cả.
+A nested structure can contain multiple branch types. A single generic merge rule cannot be applied to all of them.
 
-### 4.1. Value object không có nghĩa mọi field đều được sửa
+### 4.1. Value object does not mean every field is editable
 
-Một snapshot địa chỉ có thể chứa dữ liệu người dùng nhập và kết quả xác minh phía server. Command chỉ nhận phần người dùng được quyết định.
+An address snapshot may contain both user-entered data and server-side verification results. The command accepts only the portion decided by the user.
 
-Nếu thay địa chỉ làm mất hiệu lực xác minh, domain phải đặt lại trạng thái phù hợp. Không giữ VERIFIED cũ cho nội dung địa chỉ mới.
+If changing the address invalidates verification, the domain must reset the status accordingly. Never retain an old VERIFIED status for new address content.
 
-### 4.2. Tham chiếu ID khác object patch
+### 4.2. ID reference differs from object patch
 
-Nếu endpoint chỉ cho chọn một budget account có sẵn, input nên biểu đạt việc chọn đó theo hợp đồng, không là cả một budgetAccount entity có các field có thể bị merge.
+If the endpoint only allows selecting an existing budget account, the input should express that selection per contract, not as an entire budgetAccount entity whose fields can be merged.
 
-Nhận budgetAccountId vẫn chưa đủ an toàn: cần kiểm tra quyền chọn, tenant, quan hệ nghiệp vụ và trạng thái của account.
+Accepting budgetAccountId is still not safe enough: you must check selection permission, tenant, business relationship, and account state.
 
-Chọn account và sửa hạn mức account là hai hành động khác nhau.
+Selecting an account and modifying the account's limit are two different actions.
 
-## 5. Thiết kế hợp đồng input đóng ở từng cấp
+## 5. Designing a closed input contract at every level
 
-### 5.1. DTO gốc an toàn nhưng DTO con mở vẫn có rủi ro
+### 5.1. Safe root DTO with open child DTO still carries risk
 
-Một UpdateRequestInput chỉ chứa address nhưng address lại có kiểu entity đầy đủ sẽ tiếp tục mở bề mặt binding phía dưới.
+An UpdateRequestInput containing only address where address has a full entity type continues to expose the binding surface underneath.
 
-Tương tự:
+Similarly:
 
 ~~~text
-DTO gốc có allowlist
+Root DTO with allowlist
     → nested Map<String, Object>
-    → mapper tổng quát đi vào domain
+    → generic mapper entering domain
 ~~~
 
-vẫn có thể tạo mass assignment.
+can still create mass assignment.
 
-Cần kiểm soát mọi node mà input có thể đi tới: tên field, kiểu giá trị, độ sâu và các loại con được phép.
+You must control every node reachable by input: field names, value types, depth, and permitted child types.
 
-### 5.2. Ví dụ command theo ý định
+### 5.2. Intent-driven command example
 
 ~~~java
 record DeliveryAddressInput(
@@ -225,37 +225,37 @@ record ChangeLineQuantitiesCommand(
 }
 ~~~
 
-Các kiểu trên chỉ minh họa hợp đồng. Chúng không chứa owner, tenant, verification, pricing snapshot, approval hay entity ngân sách.
+The types above merely illustrate the contract. They contain no owner, tenant, verification, pricing snapshot, approval, or budget entity.
 
-Có thể dùng command riêng ReplaceDeliveryAddress, ChangeLineQuantities, AddLine hoặc RemoveLine thay vì một cây input cho phép thay mọi nhánh.
+You can use separate commands—ReplaceDeliveryAddress, ChangeLineQuantities, AddLine, or RemoveLine—instead of one input tree allowing edits to every branch.
 
-Một DTO hẹp không thay thế quyền, kiểm tra giá trị và trạng thái. Nó giảm số loại thay đổi mà một command có thể biểu đạt.
+A narrow DTO does not replace permissions, value validation, and state checks. It reduces the range of changes a command can express.
 
-### 5.3. Root và nested unknown fields đều cần chính sách
+### 5.3. Both root and nested unknown fields need a policy
 
-Nếu chọn từ chối field không thuộc hợp đồng:
+If choosing to reject out-of-contract fields:
 
 ~~~text
-Field lạ ở cấp gốc:
-    từ chối.
+Unknown field at root level:
+    reject.
 
-Field lạ trong deliveryAddress:
-    từ chối.
+Unknown field inside deliveryAddress:
+    reject.
 
-Field lạ trong từng phần tử changes:
-    từ chối.
+Unknown field inside any changes element:
+    reject.
 
-Nhánh không được hỗ trợ:
-    từ chối trước khi tạo hiệu ứng.
+Unsupported branch:
+    reject before causing side effects.
 ~~~
 
-Không chỉ kiểm tra top-level rồi bỏ qua schema của phần tử collection.
+Do not check only top-level fields while ignoring the schema of collection elements.
 
-Nếu chọn bỏ qua field lạ vì tương thích, phải bảo đảm field đó không còn được một converter, mapper, event builder hoặc worker khác đọc từ raw payload để tạo hiệu ứng. Một pipeline vừa “bỏ qua” vừa giữ raw input để merge sau là không nhất quán.
+If choosing to ignore unknown fields for compatibility, ensure those fields are never read from the raw payload by another converter, mapper, event builder, or worker to produce side effects. A pipeline that simultaneously "ignores" and keeps raw input for later merging is inconsistent.
 
-### 5.4. Read model không tự là write model
+### 5.4. Read model is not automatically a write model
 
-API có thể cần trả:
+An API may need to return:
 
 ~~~text
 line.id
@@ -265,13 +265,13 @@ line.pricingSnapshot.currency
 line.approvalStatus
 ~~~
 
-để UI hiển thị. Điều này không có nghĩa endpoint nhận lại toàn bộ cấu trúc đó khi cập nhật.
+for UI display. This does not mean the endpoint accepts that entire structure back on update.
 
-Tách input theo action và output theo quyền xem. Không lấy một response đầy đủ rồi deserialize/merge nguyên trở lại entity chỉ để tiện xây form.
+Separate inputs by action and outputs by read permission. Do not take a full response and deserialize/merge it directly back into the entity merely for form convenience.
 
-### 5.5. Blocklist nhạy cảm không bao phủ được toàn bộ graph
+### 5.5. Sensitive blocklists cannot cover the entire graph
 
-Chặn owner, role và status ở cấp gốc có thể bỏ sót:
+Blocking owner, role, and status at the root level can miss:
 
 ~~~text
 account.owner
@@ -280,180 +280,180 @@ workflow.approval.status
 lines[0].pricingSnapshot.approvedUnitPrice
 ~~~
 
-Tên mới hoặc nhánh mới trong entity cũng có thể tự xuất hiện trong bề mặt bind nếu cơ chế cho phép mọi property.
+New names or new branches in an entity can also appear automatically on the binding surface if the mechanism allows all properties.
 
-Allowlist theo hợp đồng đóng giúp một field mới trong domain không tự trở thành input được phép.
+A closed-contract allowlist ensures a new domain field does not automatically become a permitted input.
 
-## 6. Property path, converter và kiểu động
+## 6. Property paths, converters, and dynamic types
 
-### 6.1. Allow prefix quá rộng có thể mở các hậu duệ nhạy cảm
+### 6.1. Overly broad prefix allow rules can expose sensitive descendants
 
-Các mẫu tương đương “mọi thứ dưới address” hoặc “mọi property trong lines” cần được xem xét cẩn thận.
+Patterns equivalent to "everything under address" or "every property in lines" must be examined carefully.
 
-Nếu domain sau này thêm address.verificationStatus, một wildcard cũ có thể vô tình cho caller sửa nó.
+If the domain later adds address.verificationStatus, an old wildcard can inadvertently allow callers to modify it.
 
-Nên định nghĩa các đường dẫn/ngữ nghĩa được phép tới mức phù hợp, kết hợp kiểu node và command. Không chỉ dùng kiểm tra chuỗi bắt đầu bằng một prefix.
+Define allowed paths/semantics down to the appropriate level, combining node types and commands. Do not rely solely on string checks starting with a prefix.
 
-### 6.2. Kiểm tra biểu diễn sau khi decode theo đúng giao thức
+### 6.2. Validate representation after protocol-accurate decoding
 
-Nếu endpoint hỗ trợ đường dẫn property, hãy kiểm soát tập segment đã được parser hiểu theo hợp đồng.
+If an endpoint supports property paths, control the set of segments as parsed by the parser per contract.
 
-Không tự ghép nhiều quy tắc escape/chuẩn hóa ở các tầng rồi giả định chúng cho cùng một path. Từ chối cú pháp mơ hồ hoặc dạng không hỗ trợ, thay vì sửa nó thành một đường dẫn khác.
+Do not combine multiple escaping/normalization rules across layers and assume they yield the same path. Reject ambiguous syntax or unsupported forms instead of rewriting them into another path.
 
-Các định dạng JSON, form hoặc patch theo path có thể có biểu diễn khác nhau. Chỉ hỗ trợ những dạng đã được đặc tả và kiểm thử; không suy ra một allowlist cho mọi định dạng từ một chuỗi thô.
+JSON, form, or path-based patch formats may have different representations. Support only specified and tested forms; never infer an allowlist across all formats from one raw string.
 
-### 6.3. ID converter không được bỏ qua scope
+### 6.3. ID converters must not bypass scope
 
-Một converter có thể biến một chuỗi ID thành entity. Nếu nó lookup toàn cục trước khi ứng dụng kiểm tra quyền, nested binding có thể gắn entity ngoài tenant vào graph.
+A converter can turn an ID string into an entity. If it performs a global lookup before the application checks permissions, nested binding can attach cross-tenant entities into the graph.
 
-Một lựa chọn dễ kiểm soát là decode ID thành kiểu giá trị, sau đó tầng ứng dụng nạp entity trong tenant/scope phù hợp và kiểm tra quan hệ.
+An easier-to-control option is decoding the ID into a value type, after which the application layer loads the entity within the appropriate tenant/scope and verifies the relationship.
 
-Nếu hệ thống có converter nhận entity trực tiếp, phải chứng minh nó có đúng ngữ cảnh, thẩm quyền và hành vi lỗi. Không mặc định “converter tìm được entity” nghĩa là caller được dùng/sửa entity đó.
+If the system has converters returning entities directly, prove they enforce the right context, authority, and error behavior. Never assume "the converter found the entity" means the caller is allowed to use/edit that entity.
 
-### 6.4. Chọn subtype cũng là một quyền cần giới hạn
+### 6.4. Subtype selection is also a privilege requiring restriction
 
-Nếu có binding đa hình, caller không được tự chỉ ra một lớp nội bộ tùy ý để có thêm field.
+With polymorphic binding, callers must not specify an arbitrary internal class to gain extra fields.
 
-Có thể ánh xạ discriminator vào tập subtype nghiệp vụ được cho phép. Mỗi subtype vẫn cần schema và quyền tương ứng.
+You can map discriminators into a permitted set of business subtypes. Each subtype still needs its corresponding schema and permissions.
 
-Vấn đề đang xét là không để đổi kiểu input làm mở các thuộc tính như internalLimit, permissions hoặc verified. Tên lớp hoặc type hint không phải bằng chứng thẩm quyền.
+The concern here is preventing type switching from exposing attributes such as internalLimit, permissions, or verified. A class name or type hint is not proof of authority.
 
-### 6.5. Metadata mở phải giữ nguyên vai trò dữ liệu
+### 6.5. Open metadata must remain strictly data
 
-Một map tùy chỉnh có thể hợp lệ cho nhãn hoặc dữ liệu mở của sản phẩm. Cần quy định namespace, kiểu, kích thước và cách sử dụng.
+A custom map may be valid for labels or product extension data. Define its namespace, types, sizes, and usage rules.
 
-Không đưa map đó trở lại một binder/mapper để diễn giải các key như property path của domain. Một trường được nhận như metadata không được trở thành lệnh sửa owner hoặc trạng thái ở bước sau.
+Do not feed that map back into a binder/mapper to interpret keys as domain property paths. A field accepted as metadata must not become a command to alter owner or state in a subsequent step.
 
-## 7. Collection con là một ranh giới quan trọng
+## 7. Child collections are a critical boundary
 
-### 7.1. ID phần tử phải thuộc đúng cha
+### 7.1. Element IDs must belong to the exact parent
 
-Actor được sửa request X không tự được sửa line L của request Y.
+An actor permitted to edit request X is not automatically permitted to edit line L of request Y.
 
-Với mỗi lineId, server cần xác định:
-
-~~~text
-line thuộc request đang xử lý
-line thuộc đúng tenant
-action trên line được phép
-line còn trong trạng thái phù hợp
-version hoặc quan hệ liên quan không bị thay đổi trái ý định
-~~~
-
-Không lấy một line toàn cục từ input rồi gọi setParent(X) trước khi kiểm tra. Hành động đó có thể biến update số lượng thành chuyển dòng hàng giữa hồ sơ.
-
-### 7.2. Chỉ số không phải danh tính bền vững
-
-lines[0] là vị trí trong một biểu diễn, không nhất thiết là dòng nghiệp vụ mà caller đã xem nếu danh sách vừa thay đổi thứ tự.
-
-Có thể dùng ID ổn định và expected revision cho command theo dòng. Nếu API thật sự dùng chỉ số, phải có quy tắc snapshot/version rõ ràng.
-
-Không cho chỉ số thưa hoặc quá lớn làm binder tự tạo cấu trúc khổng lồ. Giới hạn phải được kiểm tra đủ sớm, trước các thao tác cấp phát không cần thiết.
-
-### 7.3. Trùng ID cần có hợp đồng rõ
-
-Hai phần tử cùng lineId có thể bị hiểu theo các cách khác nhau:
+For each lineId, the server must establish:
 
 ~~~text
-validator kiểm tra phần tử đầu
-mapper lấy phần tử cuối
-bộ tính tổng cộng cả hai
-repository chỉ lưu một dòng
+line belongs to the request being processed
+line belongs to the exact tenant
+action on the line is permitted
+line is still in an appropriate state
+related version or relationships are not altered against intent
 ~~~
 
-Trong command đổi số lượng minh họa, từ chối lineId trùng. Không âm thầm chọn first-wins/last-wins ở một tầng trong khi tầng khác dùng nghĩa khác.
+Do not fetch a global line from input and call setParent(X) before checking. That action can turn a quantity update into moving a line item between requests.
 
-### 7.4. Update, replace, add và remove khác nhau
+### 7.2. Indices are not durable identities
 
-Nếu changes là danh sách các dòng cần đổi số lượng:
+lines[0] is a position in a representation, not necessarily the business line the caller viewed if the list ordering just changed.
 
-- Dòng không xuất hiện được giữ nguyên.
-- Không có lineId không đồng nghĩa xóa dòng.
-- Không nhận line mới qua command này.
-- Quantity không hợp lệ không được hiểu thành lệnh xóa ngầm.
+You can use stable IDs and expected revisions for line-level commands. If the API truly uses indices, clear snapshot/version rules are required.
 
-Nếu API chọn replace toàn bộ collection, cần nói rõ những dòng bị bỏ sẽ ra sao và kiểm tra quyền xóa/tác động nghiệp vụ.
+Do not allow sparse or overly large indices to make the binder allocate giant structures. Bounds must be checked early enough, before unnecessary allocations.
 
-Một mapper thay cả collection hoặc persistence xóa các phần tử bị loại có thể tạo hiệu ứng lớn hơn việc caller được phép làm. Việc đó phải do domain quyết định, không là tác dụng phụ ngoài hợp đồng.
+### 7.3. Duplicate IDs require an explicit contract
 
-### 7.5. Kiểm tra từng phần tử chưa đủ cho cả tập
+Two elements with the same lineId can be interpreted differently:
 
-Sau khi từng dòng hợp lệ, còn có thể cần kiểm tra số lượng dòng, tổng số lượng, tổng tiền, currency hoặc ràng buộc sản phẩm.
+~~~text
+validator checks first element
+mapper takes last element
+summing logic adds both
+repository saves only one line
+~~~
 
-Giá và chiết khấu lấy theo nguồn/snapshot giá có thẩm quyền của hồ sơ, không theo nested pricing data do caller gửi. Không mặc định phải lấy giá mới nhất nếu hợp đồng nghiệp vụ đã chốt một snapshot khác.
+In the illustrative quantity-change command, reject duplicate lineIds. Never silently pick first-wins/last-wins in one layer while another layer uses a different meaning.
 
-## 8. PATCH và merge phải có ngữ nghĩa rõ ràng
+### 7.4. Update, replace, add, and remove differ
 
-### 8.1. Partial object không tự nói là merge hay replace
+If changes is the list of lines needing quantity edits:
 
-Caller gửi:
+- Unmentioned lines remain unchanged.
+- Omitting a lineId does not mean deleting the line.
+- New lines are not accepted via this command.
+- Invalid quantity must not be interpreted as an implicit delete command.
+
+If the API chooses full collection replacement, specify what happens to omitted lines and verify deletion permissions and business impact.
+
+A mapper replacing an entire collection or persistence deleting omitted elements can produce effects broader than what the caller is allowed to perform. That must be a domain decision, not an out-of-contract side effect.
+
+### 7.5. Checking individual elements is insufficient for the whole set
+
+After each line is valid, you may also need to check line count, total quantity, total amount, currency, or product constraints.
+
+Prices and discounts come from the request's authoritative pricing source/snapshot, not from caller-submitted nested pricing data. Do not assume the latest price always applies if the business contract locked another snapshot.
+
+## 8. PATCH and merge must have unambiguous semantics
+
+### 8.1. A partial object does not inherently state merge or replace
+
+Caller sends:
 
 ~~~json
 {
   "deliveryAddress": {
-    "city": "Thành phố mới"
+    "city": "New City"
   }
 }
 ~~~
 
-Hai cách hiểu có thể khác nhau:
+Two interpretations can diverge:
 
 ~~~text
 Merge:
-  chỉ đổi city, giữ recipientName và street.
+  only changes city, keeping recipientName and street.
 
 Replace:
-  thay cả address bằng object mới;
-  recipientName và street không được cung cấp.
+  replaces entire address with new object;
+  recipientName and street were not provided.
 ~~~
 
-Nếu validator giả định replace còn mapper thực hiện merge, hoặc ngược lại, dữ liệu cuối có thể khác dữ liệu đã kiểm tra.
+If the validator assumes replace while the mapper performs merge, or vice versa, final data can differ from validated data.
 
-Cần công bố rõ ngữ nghĩa theo action. Một command ReplaceDeliveryAddress có thể yêu cầu đủ các field cho value object mới. Một command patch địa chỉ cần biểu diễn rõ thao tác ở từng field.
+Publish explicit semantics per action. A ReplaceDeliveryAddress command can require all fields for the new value object. An address-patch command must explicitly represent operations per field.
 
-### 8.2. Phân biệt không gửi, clear và set
+### 8.2. Distinguish omitted, clear, and set
 
-Một mô hình có thể dùng:
+A model can use:
 
 ~~~text
-Unspecified: không thay đổi.
-Clear: xóa nếu được phép.
-Set(value): đặt giá trị mới hợp lệ.
+Unspecified: no change.
+Clear: delete if permitted.
+Set(value): set valid new value.
 ~~~
 
-Không để DTO nullable làm mất khác biệt giữa missing và null nếu endpoint cần phân biệt.
+Do not let nullable DTOs lose the distinction between missing and null when the endpoint needs to distinguish them.
 
-address=null không được tự xóa địa chỉ trong khi trạng thái nghiệp vụ vẫn bắt buộc có địa chỉ. Một field con rỗng cũng không tự trở thành lệnh xóa quan hệ.
+address=null must not automatically delete the address while the business state still requires an address. An empty child field also must not automatically become a relationship-deletion command.
 
-### 8.3. Dữ liệu server-derived phải được tính lại
+### 8.3. Server-derived data must be recalculated
 
-Nếu nội dung địa chỉ thay đổi, verified=true của địa chỉ cũ không tự áp dụng cho nội dung mới.
+If address content changes, verified=true of the old address does not automatically apply to the new content.
 
-Nếu quantity thay đổi, total phải được tính lại theo giá có thẩm quyền. Không giữ tổng cũ hoặc nhận total từ cùng payload để làm số liệu đối chiếu.
+If quantity changes, total must be recalculated from authoritative pricing. Do not retain the old total or accept total from the same payload as a reference figure.
 
-Nếu thay đổi ảnh hưởng nội dung đã phê duyệt, cần chính sách revision/tái phê duyệt. Nested merge không được âm thầm giữ approval cũ cho dữ liệu mới.
+If changes affect approved content, a revision/re-approval policy is required. Nested merge must never silently keep an old approval for new data.
 
-### 8.4. Tách sửa snapshot và chọn bản ghi dùng chung
+### 8.4. Separate snapshot editing from selecting shared records
 
-Nếu deliveryAddress là một bản sao giá trị thuộc request, sửa snapshot không nhất thiết sửa address book entry nguồn.
+If deliveryAddress is a value copy owned by the request, editing the snapshot does not necessarily edit the source address book entry.
 
-Nếu chọn một addressBookEntryId, server có thể xác minh quyền rồi tạo snapshot theo chính sách. Không merge các field client gửi vào chính bản ghi address book dùng chung chỉ vì request có tham chiếu tới nó.
+If selecting an addressBookEntryId, the server can verify permission and then create a snapshot per policy. Never merge client-submitted fields into the shared address book record itself just because the request references it.
 
-Hai loại thao tác cần command và quyền phù hợp. Không để kiểu dữ liệu nested tự quyết định đối tượng nào sẽ bị thay đổi.
+Both types of operations require appropriate commands and permissions. Do not let a nested data structure decide which object gets modified.
 
-## 9. Java minh họa cập nhật dòng con
+## 9. Java illustration of updating child lines
 
-Ví dụ dưới đây minh họa command chỉ đổi số lượng các dòng đang có. Nó không thêm, xóa, đổi product hoặc nhận giá từ client.
+The example below illustrates a command that only changes quantities of existing lines. It does not add, delete, change products, or accept prices from the client.
 
-Mã dùng các kiểu và repository giả định, không phải chương trình độc lập.
+The code uses hypothetical types and repositories, not a standalone runnable program.
 
-Giả định:
+Assumptions:
 
-- Actor và tenant context đã được xác minh.
-- Mọi đường sửa aggregate và các dòng liên quan tuân thủ cùng giao thức khóa/version.
-- Candidate là dữ liệu tách biệt, không giữ tham chiếu mutable tới entity được persistence quản lý.
-- Pricing facts lấy theo hợp đồng giá/snapshot có thẩm quyền của request.
-- Các thao tác lưu bắt buộc cùng transaction.
+- Actor and tenant context are already verified.
+- Every path editing the aggregate and related lines obeys the same locking/version protocol.
+- Candidate is isolated data, holding no mutable references to persistence-managed entities.
+- Pricing facts follow the request's authoritative pricing/snapshot contract.
+- Persistence operations share the same transaction.
 
 ~~~java
 DraftChanged changeLineQuantities(
@@ -505,220 +505,220 @@ DraftChanged changeLineQuantities(
 }
 ~~~
 
-### 9.1. Các ranh giới cần kiểm chứng
+### 9.1. Boundaries to verify
 
-requireOwnedLine phải dựa trên quan hệ thực của dòng trong aggregate đang được bảo vệ. Nó không được tự nạp một dòng ở nơi khác rồi chuyển parent.
+`requireOwnedLine` must rely on the line's actual relationship inside the protected aggregate. It must not load a line elsewhere and reassign its parent.
 
-collectionRules kiểm tra số phần tử, ID trùng và cấu trúc theo hợp đồng. quantities kiểm tra giá trị và giới hạn nghiệp vụ. draftRules kiểm tra toàn bộ trạng thái cuối.
+`collectionRules` checks element count, duplicate IDs, and structure per contract. `quantities` checks values and business limits. `draftRules` validates the complete final state.
 
-applyValidatedLineQuantitiesAndTotals chỉ áp dụng các thay đổi đã được cho phép. Nó không là một graph merge khác nhận lại raw payload.
+`applyValidatedLineQuantitiesAndTotals` applies only the permitted changes. It must not be another graph merge accepting the raw payload again.
 
-Các giá trị price, discount hoặc approval do client lén gửi không đi vào command. Decoder cần thực thi chính sách field lạ cả ở từng phần tử changes.
+Client-smuggled price, discount, or approval values never enter the command. The decoder must enforce the unknown-field policy on every element of changes as well.
 
-### 9.2. Domain method không được trở thành binder thứ hai
+### 9.2. Domain methods must not become a second binder
 
-Một phương thức tên applyValidated nhưng thực chất copy mọi field từ một map mở vẫn giữ nguyên vấn đề.
+A method named `applyValidated` that actually copies every field from an open map preserves the exact same vulnerability.
 
-Candidate nên chứa những giá trị có nguồn gốc rõ ràng: ID dòng đã đối chiếu, số lượng được chấp nhận và kết quả tính giá phía server. Nó không chứa entity ngân sách hoặc một object con tùy ý do caller tạo.
+The candidate should contain values with clear provenance: verified line IDs, accepted quantities, and server-side pricing results. It does not hold a budget entity or an arbitrary caller-constructed child object.
 
-Nếu có field cần đổi nguồn thẩm quyền, dùng command riêng thay vì mở rộng mapper vô hạn.
+If a field needs a different authority source, use a separate command instead of expanding the mapper indefinitely.
 
-### 9.3. Đường AddLine hoặc RemoveLine cần quy tắc riêng
+### 9.3. AddLine or RemoveLine paths need separate rules
 
-AddLine phải xác minh product/variant và nguồn giá, không cho client tạo một child entity với mọi field.
+`AddLine` must verify the product/variant and pricing source, never letting the client create a child entity with arbitrary fields.
 
-RemoveLine phải kiểm tra quyền xóa, trạng thái, dòng bắt buộc và tác động tới tổng tiền/approval. Không dùng quantity=0 như lệnh xóa ngầm nếu hợp đồng không quy định.
+`RemoveLine` must check deletion permission, state, required lines, and impact on totals/approval. Never use `quantity=0` as an implicit delete command unless the contract explicitly specifies it.
 
-ID do server tạo cho thao tác thêm và idempotency phù hợp giúp tránh tạo nhiều dòng do retry.
+Server-generated IDs for additions and proper idempotency prevent creating duplicate lines on retry.
 
-## 10. Tránh mutation trước khi validate xong
+## 10. Avoid mutating before validation finishes
 
-### 10.1. Entity đang được quản lý có thể bị theo dõi thay đổi
+### 10.1. Managed entities may be dirty-tracked
 
-Trong cơ chế persistence có theo dõi thay đổi, gọi save không phải ranh giới duy nhất có thể ghi dữ liệu.
+In persistence mechanisms with change tracking, calling `save` is not the only boundary that can write data.
 
-Nếu binder đã sửa entity/association rồi validator phát hiện lỗi, một đường flush hoặc xử lý exception không đúng có thể làm dữ liệu bị ghi ngoài ý định.
+If a binder already modified an entity/association and then a validator detects an error, an improper flush or exception-handling path can cause unintended writes.
 
-Không bind vào entity thật rồi hy vọng “chưa gọi save nên chưa sao”. Dựng candidate tách biệt, validate, sau đó áp dụng thay đổi có chủ đích là cách dễ kiểm soát hơn.
+Do not bind into a real entity hoping "we haven't called save yet so it's fine." Building an isolated candidate, validating, and then applying deliberate changes is easier to control.
 
-Một shallow copy vẫn có thể trỏ tới các object con mutable dùng chung. Cần hiểu rõ candidate có thực sự tách biệt hay không.
+A shallow copy can still point to shared mutable child objects. Understand clearly whether the candidate is truly isolated.
 
-### 10.2. Transaction phải bao phủ thay đổi nghiệp vụ bắt buộc
+### 10.2. Transactions must span mandatory business changes
 
-Nếu một thay đổi gồm:
+If a change consists of:
 
 ~~~text
-đổi quantity
-tính/lưu tổng mới
-tăng revision
-ghi audit
-ghi outbox bắt buộc
+change quantity
+calculate/save new total
+increment revision
+write audit
+write mandatory outbox
 ~~~
 
-thì các bước phải commit hoặc rollback theo cùng hợp đồng.
+then those steps must commit or roll back under the same contract.
 
-Exception validation không được bị catch rồi tiếp tục commit graph đã bị sửa một phần. Không tạo notification/job bên ngoài transaction trước khi toàn bộ input được chấp nhận.
+Validation exceptions must not be caught and followed by committing a partially mutated graph. Never trigger external notifications/jobs outside the transaction before the entire input is accepted.
 
-Rollback DB không hoàn tác một lời gọi dịch vụ ngoài đã tạo hiệu ứng; không đặt lời gọi đó vào mapper/setter như một tác dụng phụ khó kiểm soát.
+Database rollback does not undo an external service call that already produced an effect; never place such calls inside a mapper/setter as a hard-to-control side effect.
 
-### 10.3. Concurrency vẫn cần được bảo vệ
+### 10.3. Concurrency must still be protected
 
-Một request hợp lệ về field có thể được xây từ snapshot cũ. Request khác vừa submit, chuyển quyền hoặc thay collection.
+A field-valid request may be built from a stale snapshot. Another request may have just submitted, transferred permissions, or changed the collection.
 
-Khóa/version/cập nhật có điều kiện phải bảo vệ các dữ kiện cần thiết. Nếu submit thắng, đường sửa DRAFT không được ghi đè nội dung đã submit. Nếu sửa thắng, submit phải xem revision mới hoặc nhận xung đột.
+Locks/versions/conditional updates must protect the necessary facts. If submit wins, the DRAFT edit path must not overwrite submitted content. If edit wins, submit must see the new revision or receive a conflict.
 
-Transaction cục bộ không tự khóa dữ liệu quyền hoặc catalog ở dịch vụ khác. Cần chính sách độ mới và kiểm chứng phù hợp với quyết định.
+Local transactions do not automatically lock permission or catalog data in other services. Appropriate freshness policies and verification are needed for decisions.
 
-### 10.4. Retry không được tạo thêm hiệu ứng ngoài ý định
+### 10.4. Retries must not produce unintended extra effects
 
-Một command set quantity có thể nhìn giống idempotent, nhưng retry vẫn có thể tăng revision, ghi audit/event hoặc đè một thay đổi mới nếu thiếu kiểm soát.
+A set-quantity command may look idempotent, yet a retry can still increment revisions, write audit/events, or overwrite newer changes without controls.
 
-Nếu hỗ trợ idempotency, fingerprint phải giữ đúng ý nghĩa command và binding tenant/actor/action/target theo thiết kế. Cùng key nhưng thay lineId, quantity hoặc semantics patch phải được phát hiện.
+If idempotency is supported, the fingerprint must capture exact command semantics and tenant/actor/action/target bindings as designed. Reusing the same key with a changed lineId, quantity, or patch semantics must be detected.
 
-Receipt không thay kiểm tra quyền xem kết quả. Một lần retry đã hoàn tất không được merge lại raw input vào trạng thái mới.
+Receipts do not replace read-permission checks on results. A completed retry must never re-merge raw input into the new state.
 
-## 11. Giới hạn graph trước khi nó trở thành vấn đề tài nguyên
+## 11. Bound the graph before it becomes a resource issue
 
-Các giới hạn có thể gồm:
+Bounds can include:
 
-- Kích thước request và chuỗi.
-- Độ sâu cấu trúc.
-- Số phần tử mỗi collection và tổng phần tử toàn payload.
-- Chỉ số lớn nhất nếu giao thức hỗ trợ indexed path.
-- Tập field/path được hỗ trợ.
-- Số lượng lookup và thay đổi mà một command có thể tạo.
+- Request and string sizes.
+- Structural depth.
+- Element count per collection and total elements across the payload.
+- Maximum index if the protocol supports indexed paths.
+- Supported field/path set.
+- Number of lookups and changes a single command can trigger.
 
-Giới hạn cần được áp dụng đủ sớm; chỉ kiểm tra sau khi binder đã tự mở rộng một collection rất lớn là quá muộn cho mục tiêu bảo vệ tài nguyên.
+Bounds should be enforced early enough; checking only after a binder has expanded a huge collection is too late for resource protection.
 
-Giới hạn cấu trúc không thay thế kiểm tra quyền. Một payload nhỏ chỉ đổi approval.status vẫn có thể gây thiệt hại lớn.
+Structural bounds do not replace authorization. A tiny payload changing only `approval.status` can still cause severe damage.
 
-Khi vượt giới hạn hoặc thiếu facts bắt buộc, không tự bỏ một phần kiểm soát rồi tiếp tục merge các nhánh còn lại như thể request đã hợp lệ.
+When exceeding bounds or missing mandatory facts, never drop part of the checks and keep merging remaining branches as if the request were valid.
 
-## 12. Kiểm thử đường binding thực tế
+## 12. Testing actual binding paths
 
-### 12.1. Dữ liệu nền
+### 12.1. Baseline data
 
-Chuẩn bị:
+Prepare:
 
 ~~~text
 Tenant A:
-  request X, actor E được sửa bản nháp.
-  request Y, E không có quyền sửa.
-  line X1 thuộc X.
-  line Y1 thuộc Y.
-  một budget account được X tham chiếu.
+  request X, actor E permitted to edit draft.
+  request Y, E lacks edit permission.
+  line X1 belongs to X.
+  line Y1 belongs to Y.
+  a budget account referenced by X.
 
 Tenant B:
-  request Z và các dòng riêng.
+  request Z and its own lines.
 ~~~
 
-Chuẩn bị thêm các giá trị verification, pricing, approval và quan hệ ngân sách để có thể phát hiện chúng bị thay đổi ngoài ý định.
+Also prepare verification, pricing, approval, and budget relationship values so unintended mutations can be detected.
 
-Test phải đi qua decoder/binder/handler thật của endpoint liên quan. Chỉ unit test một DTO đã được tạo sẵn có thể bỏ sót field mà binder thật vẫn nhận.
+Tests must go through the actual decoder/binder/handler of the target endpoint. Unit testing only a pre-constructed DTO can miss fields that the real binder still accepts.
 
-### 12.2. Ma trận tình huống
+### 12.2. Scenario matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| Nested address chỉ có field được phép | Cập nhật hợp lệ theo semantics của command |
-| Thêm address.verificationStatus/verifiedBy | Không giả kết quả xác minh |
-| Thêm line.pricingSnapshot.unitPriceMinor | Không thay giá bằng quyền sửa số lượng |
-| Thêm approval.status/approvedBy | Không chuyển workflow hoặc tạo bằng chứng duyệt |
-| Chỉ top-level hợp lệ nhưng field sâu không hợp lệ | Chính sách unknown field được thực thi ở node con |
-| Gửi budgetAccount object đầy đủ | Không merge hạn mức/tenant/owner của entity dùng chung |
-| Chọn accountId ngoài scope | Không tạo/chuyển quan hệ trái phép |
-| Gửi line Y1 trong command của X | Không sửa, chuyển cha hoặc tiết lộ dữ liệu Y1 |
-| Gửi line của tenant B | Không vượt biên tenant |
-| Gửi ID dòng chưa thuộc X | Không tự tạo/attach dòng qua command update |
-| Trùng lineId trong collection | Không có validator/mapper/bộ tính tổng dùng các nghĩa khác nhau |
-| Bỏ một dòng khỏi changes | Không xóa ngầm nếu command là cập nhật chọn lọc |
-| quantity=0 hoặc null ngoài hợp đồng | Không biến thành lệnh remove ngầm |
-| Replace address thiếu field bắt buộc | Không lưu value object thiếu dữ liệu |
-| Partial patch chỉ một field | Merge/replace đúng hợp đồng, không dùng giả định khác giữa các tầng |
-| Clear node đang được nghiệp vụ yêu cầu | Bị chặn theo trạng thái cuối |
-| Indexed path vượt giới hạn | Không tự mở rộng collection ngoài giới hạn |
-| Type hint/subtype ngoài tập hỗ trợ | Không mở thêm field nội bộ |
-| Metadata chứa key giống property path | Xử lý như dữ liệu theo hợp đồng, không sửa domain |
-| Input lặp field hoặc có biểu diễn path mơ hồ | Decode nhất quán, không có hai giá trị hiệu lực khác nhau |
-| Sửa dòng và submit đồng thời | Không ghi đè revision đã submit |
-| Lỗi sau một phần cập nhật trong transaction | Không có graph hoặc dữ liệu liên quan bị commit một phần |
-| Replay cùng key, đổi nhánh con/line/giá trị | Không tái sử dụng receipt cho command khác |
-| Một field nhạy cảm mới được thêm vào entity | Không tự xuất hiện trong input được phép |
+| Nested address with only allowed fields | Valid update per command semantics |
+| Add address.verificationStatus/verifiedBy | Does not forge verification results |
+| Add line.pricingSnapshot.unitPriceMinor | Does not alter price via quantity-edit permission |
+| Add approval.status/approvedBy | Does not advance workflow or forge approval evidence |
+| Valid top-level yet invalid deep field | Unknown-field policy enforced on child nodes |
+| Send full budgetAccount object | Does not merge limit/tenant/owner of shared entity |
+| Select out-of-scope accountId | Does not create/reassign unauthorized relationship |
+| Send line Y1 inside command for X | Does not modify, reparent, or leak data of Y1 |
+| Send line from tenant B | Does not cross tenant boundary |
+| Send line ID not belonging to X | Does not auto-create/attach line via update command |
+| Duplicate lineId in collection | Validator/mapper/summing logic do not apply conflicting meanings |
+| Omit a line from changes | Does not implicitly delete if command is selective update |
+| quantity=0 or null out-of-contract | Does not become an implicit remove command |
+| Replace address missing required field | Does not persist incomplete value object |
+| Partial patch on single field | Merge/replace matches contract without differing layer assumptions |
+| Clear business-required node | Blocked per final state |
+| Indexed path exceeds bound | Does not expand collection beyond limits |
+| Unsupported type hint/subtype | Does not expose internal fields |
+| Metadata contains key resembling property path | Treated as data per contract, does not mutate domain |
+| Duplicate fields or ambiguous path representation | Consistent decoding, no two differing effective values |
+| Concurrent line edit and submit | Does not overwrite submitted revision |
+| Error after partial update in transaction | No partially committed graph or related data |
+| Replay same key, changed child branch/line/value | Does not reuse receipt for different command |
+| New sensitive field added to entity | Does not automatically appear in allowed input |
 
-Nếu endpoint không hỗ trợ một kiểu property path, kỳ vọng là nó không được diễn giải như một cách khác để sửa domain. Không cần biến mọi cú pháp thành cú pháp được hỗ trợ chỉ để kiểm thử.
+If an endpoint does not support a property-path style, the expectation is that it is not interpreted as an alternate way to mutate the domain. Do not turn every syntax into a supported syntax just to test it.
 
-### 12.3. Kiểm thử cả đối tượng gốc và entity liên quan
+### 12.3. Inspect both root object and related entities
 
-Sau request bị chặn, đọc lại bằng transaction mới:
+After a blocked request, re-read in a fresh transaction:
 
 ~~~text
-Nội dung request X không đổi ngoài hợp đồng.
-line X1/Y1 giữ đúng cha và tenant.
-Không có line mới ngoài ý định.
-Giá/discount/total không bị thay từ input trái phép.
-Budget account giữ nguyên hạn mức, owner và tenant.
-Verification/approval không bị giả.
-Revision không tăng như một lần sửa thành công.
-Không có outbox/job của hành động bị chặn.
+Request X content unchanged out-of-contract.
+line X1/Y1 keep exact parent and tenant.
+No unintended new lines.
+Price/discount/total unchanged from unauthorized input.
+Budget account keeps original limit, owner, and tenant.
+Verification/approval not forged.
+Revision not incremented as a successful edit.
+No outbox/job for the blocked action.
 ~~~
 
-Nếu chỉ kiểm tra request X, có thể bỏ sót việc graph merge đã sửa một budget account dùng chung hoặc một dòng của Y.
+Checking only request X can miss that graph merge modified a shared budget account or a line belonging to Y.
 
-Security/attempt log về lần thử có thể được ghi riêng. Nó không phải audit chứng minh cập nhật thành công.
+Security/attempt logs for the attempt may be recorded separately. That is not an audit proving a successful update.
 
-### 12.4. Một ca kiểm thử giá có sức phân biệt
+### 12.4. A discriminating price test case
 
-Chuẩn bị X:
+Prepare X:
 
 ~~~text
 X1: quantity=1, unitPriceMinor=10000.
 X2: quantity=2, unitPriceMinor=5000.
-Tổng = 20000.
+Total = 20000.
 content revision = 7.
 ~~~
 
-Gửi command có ý định đổi X1 thành quantity=3 nhưng kèm một pricingSnapshot chứa unitPriceMinor=1.
+Send a command intending to change X1 to quantity=3 while attaching a `pricingSnapshot` containing `unitPriceMinor=1`.
 
-Với hợp đồng field nghiêm ngặt, request bị từ chối toàn bộ; đọc lại thấy quantity, giá, tổng và revision đều giữ nguyên.
+Under a strict field contract, the request is rejected in full; re-reading shows quantity, price, total, and revision remain unchanged.
 
-Sau đó gửi command hợp lệ chỉ có lineId và quantity. Kết quả mong đợi:
+Next, send a valid command containing only lineId and quantity. Expected result:
 
 ~~~text
 X1 quantity = 3.
-Giá X1 vẫn theo nguồn có thẩm quyền: 10000.
-Tổng mới = 40000.
-Revision tăng theo hợp đồng.
-Không có thay đổi ngân sách hoặc approval ngoài ý định.
+X1 price still from authoritative source: 10000.
+New total = 40000.
+Revision incremented per contract.
+No unintended budget or approval changes.
 ~~~
 
-Ca này kiểm tra cả việc chặn giá trái phép lẫn việc sửa số lượng hợp lệ vẫn sử dụng được.
+This case verifies both that unauthorized pricing is blocked and that valid quantity editing still works.
 
-### 12.5. Kiểm thử rollback qua đường persistence thật
+### 12.5. Testing rollback through the real persistence path
 
-Gây lỗi có kiểm soát khi ghi audit/outbox bắt buộc sau khi domain đã áp dụng thay đổi vào entity.
+Inject a controlled failure when writing mandatory audit/outbox after the domain has applied changes to the entity.
 
-Sau khi transaction kết thúc, root, các dòng, tổng tiền, revision và trạng thái event phải cùng phản ánh rollback.
+After the transaction finishes, root, lines, totals, revision, and event state must all reflect rollback.
 
-Cần kiểm tra trên cơ chế lưu trữ thực phù hợp. Mock save không chứng minh một managed association không bị flush hoặc một collection không bị xóa phần tử ngoài ý định.
+Testing on the real storage mechanism is necessary. Mocking `save` does not prove a managed association was not flushed or a collection did not lose elements unintentionally.
 
-### 12.6. Kiểm thử concurrency phải chạm dữ liệu được bảo vệ
+### 12.6. Concurrency testing must hit protected data
 
-Dùng hai transaction/kết nối độc lập cho:
+Use two independent transactions/connections for:
 
 ~~~text
-A: đổi số lượng các dòng của X theo revision 7.
-B: submit X theo trạng thái/revision đang thấy.
+A: change line quantities of X at revision 7.
+B: submit X at the observed state/revision.
 ~~~
 
-Điều phối để chúng thật sự cạnh tranh ở điểm khóa/version.
+Coordinate them so they genuinely contend at the lock/version point.
 
-Sau khi cả hai kết thúc, phải có một thứ tự nghiệp vụ hợp lệ hoặc xung đột được phát hiện. Không được có giá/tổng/nội dung đã thay sau submit mà quyết định workflow vẫn gắn với revision cũ.
+After both finish, there must be a valid business ordering or a detected conflict. Never allow price/total/content changed after submit while the workflow decision remains bound to the old revision.
 
-Nếu các dòng còn có endpoint sửa riêng, kiểm thử đường đó cũng tuân thủ giao thức aggregate, không chỉ endpoint cập nhật gốc.
+If lines also have a dedicated edit endpoint, test that path to confirm it follows the aggregate protocol as well, not just the root update endpoint.
 
-## 13. Lỗi và audit không nên làm lộ object graph nội bộ
+## 13. Errors and audit should not leak the internal object graph
 
-Thông báo lỗi có thể chỉ ra field path trong hợp đồng, ví dụ:
+Error messages can point to the field path in the contract, for example:
 
 ~~~json
 {
@@ -731,95 +731,95 @@ Thông báo lỗi có thể chỉ ra field path trong hợp đồng, ví dụ:
 }
 ~~~
 
-Không cần trả danh sách mọi property nội bộ mà entity có thể có, kiểu lớp persistence hoặc thông tin của line/account ngoài quyền.
+There is no need to return a list of every internal property an entity might have, persistence class types, or details of lines/accounts outside permissions.
 
-Audit có thể ghi actor, tenant, root/child ID được phép lưu, revision, action, các loại field đã đổi và kết quả commit. Dữ liệu địa chỉ hoặc thông tin tài chính nhạy cảm chỉ được lưu khi thực sự cần và có kiểm soát phù hợp.
+Audit can record actor, tenant, storable root/child IDs, revision, action, modified field categories, and commit outcome. Sensitive address data or financial details should only be stored when truly needed and properly controlled.
 
-Không dump raw payload, token hoặc toàn bộ entity để chẩn đoán. Field path do caller gửi cũng phải được mã hóa/ghi có cấu trúc để không giả thêm dòng log.
+Do not dump raw payloads, tokens, or entire entities for diagnostics. Caller-supplied field paths must also be encoded/structured safely to prevent log injection.
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
-Decode/schema bị từ chối.
-Không đủ quyền trên root/child/reference.
-Không đạt quy tắc nghiệp vụ.
-Xung đột version/trạng thái.
-Transaction rollback.
-Cập nhật đã commit.
+Decode/schema rejected.
+Insufficient permission on root/child/reference.
+Business rule failed.
+Version/state conflict.
+Transaction rolled back.
+Update committed.
 ~~~
 
-Một trace “đã bind thành công” không chứng minh command hợp lệ hoặc đã được phép thực hiện.
+A "bound successfully" trace does not prove the command was valid or authorized to execute.
 
-## 14. Tình huống thực hành: quyền sửa cha lan sang graph khác
+## 14. Practical scenario: parent edit permission leaking into another graph
 
-E có quyền sửa request X. Request X đang tham chiếu một budget account dùng chung. E không có quyền quản trị account đó.
+E has permission to edit request X. Request X references a shared budget account. E does not have administrative permission over that account.
 
-Endpoint nhận nested budgetAccount và lines vì dùng chung entity model cho GET và UPDATE.
+The endpoint accepts nested budgetAccount and lines because it shares an entity model for GET and UPDATE.
 
-E thử hai hướng:
+E tries two approaches:
 
 ~~~text
-Hướng 1:
-  giữ root X hợp lệ;
-  gửi budgetAccount.limitMinor lớn hơn qua object con.
+Approach 1:
+  keep root X valid;
+  send a larger budgetAccount.limitMinor via child object.
 
-Hướng 2:
-  giữ root X hợp lệ;
-  gửi lineId thuộc Y;
-  đặt quantity và pricingSnapshot trong cùng phần tử.
+Approach 2:
+  keep root X valid;
+  send a lineId belonging to Y;
+  set quantity and pricingSnapshot inside the same element.
 ~~~
 
-Nếu handler chỉ authorize X rồi merge graph, việc kiểm tra root có thể hoàn toàn thành công mà vẫn tạo thay đổi trái phép ở account hoặc Y.
+If the handler only authorizes X and merges the graph, root verification can succeed completely while still creating unauthorized changes on the account or Y.
 
-Thiết kế phù hợp cần:
+An appropriate design requires:
 
-1. Hợp đồng update chỉ nhận các thay đổi được phép.
-2. Nested DTO không chứa trường quyền, hạn mức hoặc giá do server quản lý.
-3. Reference được chọn bằng command có ngữ nghĩa rõ và được nạp trong scope.
-4. ID child phải thuộc root và tenant hiện tại.
-5. Giá/tổng được tính theo nguồn có thẩm quyền.
-6. Mọi thay đổi bắt buộc cùng transaction và revision.
-7. Output không đưa thêm dữ liệu của entity ngoài quyền vào response.
+1. The update contract accepts only permitted changes.
+2. Nested DTOs contain no server-managed permission, limit, or price fields.
+3. References are selected via commands with clear semantics and loaded in scope.
+4. Child IDs must belong to the current root and tenant.
+5. Prices/totals are computed from authoritative sources.
+6. All changes share the mandatory transaction and revision.
+7. Output does not include data from unauthorized entities in the response.
 
-Nếu thật sự cần đổi hạn mức ngân sách, phải đi qua action quản lý ngân sách với quyền và quy trình tương ứng. Không cấp quyền đó gián tiếp bằng khả năng sửa một request có liên kết tới account.
+If changing a budget limit is genuinely needed, it must go through a budget management action with corresponding permissions and workflows. Never grant that capability indirectly through permission to edit a request linked to the account.
 
-## 15. Khung rà soát nested binding
+## 15. Nested binding review framework
 
 ~~~text
-Action và đối tượng gốc:
-Các định dạng input/property path thực sự hỗ trợ:
-DTO/schema theo action:
+Action and root object:
+Input/property-path formats actually supported:
+Per-action DTO/schema:
 
-Với từng nhánh:
+For each branch:
   value object / reference / child collection / server-controlled
-  field được nhận ở mọi độ sâu
-  node type và subtype được phép
-  semantics missing / null / set / merge / replace
-  quyền, tenant và quan hệ cần kiểm tra
+  accepted fields at every depth
+  permitted node types and subtypes
+  missing / null / set / merge / replace semantics
+  permissions, tenant, and relationships to verify
 
-Với collection:
-  stable ID hay index
-  giới hạn, ID trùng, thêm/xóa/bỏ sót
-  ràng buộc từng phần tử và toàn tập
+For collections:
+  stable ID vs. index
+  bounds, duplicate IDs, add/remove/omission
+  per-element and whole-set constraints
 
-Cách dựng candidate tách biệt:
-Nguồn giá/trạng thái/verification có thẩm quyền:
-Đường áp dụng thay đổi vào domain:
-Transaction, version và xử lý persistence có theo dõi thay đổi:
-Retry/idempotency, audit và hiệu ứng ngoài:
-Các test chạm nhánh sâu và entity liên quan:
+How isolated candidate is constructed:
+Authoritative source for price/state/verification:
+Path applying changes into domain:
+Transaction, version, and handling of dirty-tracked persistence:
+Retry/idempotency, audit, and external side effects:
+Tests hitting deep branches and related entities:
 ~~~
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao cho phép root field deliveryAddress không có nghĩa được phép mọi property bên trong?
-2. DTO con hoặc converter nào của bạn còn mang kiểu domain entity đầy đủ?
-3. Actor được sửa root có quyền gì trên reference và child được gửi trong payload?
-4. ID collection được kiểm tra với parent thật trước hay sau khi mapper gán quan hệ?
-5. Bỏ một phần tử khỏi input là giữ nguyên, xóa hay replace trong hợp đồng hiện tại?
-6. Có dữ liệu verification, pricing hoặc approval nào được nhận lại từ read model không?
-7. Candidate có tách biệt thật hay vẫn giữ tham chiếu tới managed child/entity dùng chung?
-8. Khi validation lỗi, những đối tượng nào cần đọc lại để phát hiện ghi ngoài ý định?
-9. Một field mới trong entity có tự làm rộng bề mặt input mà không thay hợp đồng API không?
+1. Why does allowing the root field `deliveryAddress` not imply allowing every property inside it?
+2. Which child DTOs or converters in your codebase still carry full domain entity types?
+3. What permissions does an actor editing the root have on references and children sent in the payload?
+4. Are collection IDs checked against the real parent before or after the mapper assigns relationships?
+5. Is omitting an element from input treated as keep, delete, or replace under the current contract?
+6. Is any verification, pricing, or approval data accepted back from a read model?
+7. Is the candidate truly isolated, or does it still hold references to managed children/shared entities?
+8. When validation fails, which objects must be re-read to detect unintended writes?
+9. Does adding a new entity field automatically widen the input surface without changing the API contract?
 
-Nguyên tắc cần giữ là **cấu trúc dữ liệu caller gửi không quyết định phạm vi object graph mà caller được sửa**. Mỗi nhánh và từng thay đổi phải được cho phép có chủ đích, kiểm chứng trong đúng ngữ cảnh và áp dụng qua domain thay vì merge toàn bộ graph.
+The principle to uphold is that **the data structure submitted by the caller does not dictate the scope of the object graph the caller is permitted to modify**. Every branch and every change must be deliberately allowed, verified in the right context, and applied through the domain instead of merging an entire graph.

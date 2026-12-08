@@ -1,48 +1,48 @@
-# Cấu trúc bền vững (persistent): giữ phiên bản cũ sau cập nhật
+# Persistent Structures: Preserving Old Versions After Updates
 
-Trong một cấu trúc dữ liệu thông thường, thao tác cập nhật thường sửa trực tiếp trạng thái hiện tại. Sau khi thay một giá trị trong mảng hoặc chèn một nút vào cây, trạng thái trước đó không còn truy cập được nếu ta không tự sao chép nó. **Cấu trúc dữ liệu bền vững (persistent data structure)** cho phép giữ lại các phiên bản cũ sau cập nhật. Mỗi lần thay đổi tạo ra một phiên bản mới, còn những phiên bản trước vẫn có thể được đọc và sử dụng.
+In a typical data structure, an update operation usually modifies the current state directly. After replacing a value in an array or inserting a node into a tree, the previous state is no longer accessible unless we manually copy it. A **persistent data structure** allows preserving old versions after updates. Each change creates a new version, while previous versions can still be read and used.
 
-Để làm được điều đó mà không sao chép toàn bộ cấu trúc ở mỗi lần cập nhật, nhiều cấu trúc persistent dùng **chia sẻ cấu trúc (structural sharing)**: chỉ tạo mới các nút hoặc đoạn dữ liệu bị ảnh hưởng, còn những phần không đổi được dùng chung giữa các phiên bản. Cách làm này kết hợp tính bất biến của nút với việc quản lý nhiều gốc phiên bản.
+To achieve this without copying the entire structure on every update, many persistent structures use **structural sharing**: creating new nodes or data segments only for the affected parts, while unchanged parts are shared between versions. This approach combines node immutability with managing multiple version roots.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Cấu trúc persistent là ứng dụng quan trọng của cây, danh sách và tư duy bất biến: nó giúp quản lý lịch sử trạng thái mà vẫn kiểm soát chi phí sao chép.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training you to read invariants and evaluate time and memory complexity to select suitable structures. Persistent structures are an important application of trees, lists, and immutability thinking: they help manage state history while keeping copying costs under control.
 
-## 1. Persistent có nghĩa gì?
+## 1. What Does Persistent Mean?
 
-Một cấu trúc dữ liệu được gọi là persistent khi thao tác cập nhật trả về một phiên bản mới và các phiên bản trước vẫn còn hợp lệ để truy vấn. Từ “persistent” ở đây nói về **khả năng tồn tại của nhiều phiên bản trong bộ nhớ hoặc trong mô hình dữ liệu**, không đồng nghĩa với việc dữ liệu đã được ghi bền vững xuống đĩa khi mất điện.
+A data structure is called persistent when an update operation returns a new version and previous versions remain valid for querying. The word "persistent" here refers to **the continued existence of multiple versions in memory or in the data model**, not to data being durably written to disk across power loss.
 
-Ví dụ, xét một danh sách liên kết chứa:
+For example, consider a linked list containing:
 
 ~~~text
 V0: 10 -> 20 -> 30 -> null
 ~~~
 
-Thêm phần tử 5 vào đầu danh sách tạo phiên bản mới:
+Prepending element 5 creates a new version:
 
 ~~~text
 V1: 5 -> 10 -> 20 -> 30 -> null
 ~~~
 
-Phiên bản V0 vẫn bắt đầu bằng 10. V1 dùng nút mới chứa 5, còn phần đuôi 10 -> 20 -> 30 được chia sẻ với V0. Cả hai phiên bản đều có thể được duyệt độc lập.
+Version V0 still starts with 10. V1 uses a new node containing 5, while the tail `10 -> 20 -> 30` is shared with V0. Both versions can be traversed independently.
 
-Với cấu trúc mutable thông thường, nếu ta thay đổi con trỏ đầu danh sách hoặc sửa liên kết trực tiếp, V0 có thể bị thay đổi theo. Với cấu trúc persistent, các nút đã được chia sẻ không bị sửa tại chỗ.
+With a standard mutable structure, if we change the list head pointer or modify links directly, V0 would also be altered. With a persistent structure, shared nodes are never modified in place.
 
-### 1.1. Bất biến và phiên bản
+### 1.1. Immutability and Versions
 
-Hai nguyên tắc nền tảng:
+Two foundational principles:
 
-- **Bất biến của nút:** sau khi một nút được tạo và đưa vào một phiên bản, các trường của nút không bị sửa trực tiếp.
-- **Gốc phiên bản:** mỗi phiên bản có một tham chiếu gốc riêng. Gốc xác định toàn bộ trạng thái có thể truy cập trong phiên bản đó.
+- **Node immutability:** after a node is created and included in a version, its fields are not modified directly.
+- **Version root:** each version has its own root reference. The root determines all state reachable within that version.
 
-Một phiên bản mới có thể trỏ tới các nút mới và các nút cũ được chia sẻ. Chỉ cần giữ gốc của phiên bản cũ, toàn bộ dữ liệu có thể truy cập từ gốc đó vẫn được bảo toàn.
+A new version can point to new nodes and shared old nodes. Simply keeping the root of an old version preserves all data reachable from that root.
 
-## 2. Chia sẻ cấu trúc thay vì sao chép toàn bộ
+## 2. Structural Sharing Instead of Full Copying
 
-Giả sử cây tìm kiếm nhị phân ban đầu có gốc 8, con trái 3, con phải 10. Ta chèn khóa 4. Đường tìm kiếm đi từ 8 sang trái tới 3, sang phải tới 6, rồi tới vị trí con trái của 6. Thuật toán tạo bản sao của các nút trên đường đi, cập nhật liên kết trong các bản sao, và giữ nguyên những cây con không bị ảnh hưởng.
+Suppose an initial binary search tree has root 8, left child 3, and right child 10. We insert key 4. The search path goes from 8 left to 3, right to 6, then to the left child position of 6. The algorithm creates copies of the nodes on the path, updates links in the copies, and keeps unaffected subtrees intact.
 
-Ví dụ với cây ban đầu:
+Example with the initial tree:
 
 ~~~text
-Phiên bản V0
+Version V0
         8
        / \
       3   10
@@ -50,10 +50,10 @@ Phiên bản V0
     1   6
 ~~~
 
-Sau khi chèn 4:
+After inserting 4:
 
 ~~~text
-Phiên bản V1
+Version V1
         8'
        /  \
       3'   10
@@ -63,21 +63,21 @@ Phiên bản V1
       4
 ~~~
 
-Các nút 8, 3 và 6 trên đường cập nhật được tạo phiên bản mới (ký hiệu dấu phẩy). Nút 10 và nút 1 không thay đổi nên có thể được chia sẻ với V0. Cây V0 vẫn giữ nguyên cấu trúc ban đầu.
+Nodes 8, 3, and 6 on the update path have new versions created (marked with primes). Nodes 10 and 1 are unchanged and can be shared with V0. Tree V0 retains its original structure.
 
-### 2.1. Path copying
+### 2.1. Path Copying
 
-Kỹ thuật tạo bản sao cho các nút trên đường cập nhật được gọi là **path copying**:
+The technique of creating copies for nodes along the update path is called **path copying**:
 
-1. Tìm đường đi từ gốc tới vị trí cần cập nhật.
-2. Tạo nút mới thay cho nút cuối đường đi.
-3. Đi ngược lên đường đi, tạo bản sao mỗi nút cha với một liên kết trỏ tới nút con mới.
-4. Giữ nguyên liên kết tới cây con không thay đổi.
-5. Trả về gốc mới làm đại diện cho phiên bản mới.
+1. Find the path from the root to the update location.
+2. Create a new node for the end of the path.
+3. Walk back up the path, creating a copy of each parent node with one link pointing to the new child.
+4. Keep links to unchanged subtrees intact.
+5. Return the new root as the representative for the new version.
 
-Các nút cũ không bị chỉnh sửa. Gốc mới và gốc cũ có thể chia sẻ phần lớn cây con.
+Old nodes are not modified. The new root and old root can share most subtrees.
 
-### 2.2. Giả mã chèn vào cây tìm kiếm persistent
+### 2.2. Pseudocode for Inserting into a Persistent Search Tree
 
 ~~~text
 insert(node, key):
@@ -95,22 +95,22 @@ insert(node, key):
         return Node(node.key, node.left, new_right)
 ~~~
 
-Hàm không sửa node đầu vào. Khi đệ quy quay lui, nó tạo nút cha mới với một con mới và giữ nguyên con còn lại. Nếu khóa đã tồn tại, ví dụ trên trả lại chính nút cũ; một ánh xạ persistent có thể thay giá trị bằng cách tạo nút mới nhưng vẫn chia sẻ hai cây con.
+The function does not mutate the input node. As recursion unwinds, it creates a new parent node with one new child and preserves the other child. If the key already exists, the example above returns the old node itself; a persistent map could replace the value by creating a new node while still sharing both subtrees.
 
-Đây là giả mã cho cây tìm kiếm không tự cân bằng. Nếu cây cao h, tìm kiếm và cập nhật tốn O(h). Với cây cân bằng và cơ chế tái cân bằng persistent phù hợp, đường cập nhật có O(log n) nút; việc xoay cây cũng phải tạo phiên bản mới cho các nút bị ảnh hưởng thay vì sửa các nút đang được chia sẻ.
+This is pseudocode for a non-self-balancing search tree. If the tree has height h, searching and updating take O(h). With a balanced tree and an appropriate persistent rebalancing mechanism, the update path has O(log n) nodes; tree rotations must also create new versions for affected nodes rather than mutating shared nodes.
 
-## 3. Persistent linked list
+## 3. Persistent Linked List
 
-Danh sách liên kết đơn là cấu trúc tự nhiên để minh họa persistence. Nút chứa giá trị và con trỏ tới nút tiếp theo. Khi thêm đầu danh sách, ta chỉ cần tạo một nút mới trỏ tới đầu cũ:
+A singly linked list is a natural structure to illustrate persistence. A node holds a value and a pointer to the next node. When prepending to the front of the list, we only need to create a new node pointing to the old head:
 
 ~~~text
 push_front(version, value):
     return Node(value, version.head)
 ~~~
 
-Nếu danh sách cũ có n phần tử, thao tác này tạo đúng một nút mới, tốn O(1) thời gian và O(1) bộ nhớ bổ sung. Đuôi danh sách được chia sẻ hoàn toàn.
+If the old list has n elements, this operation creates exactly one new node, taking O(1) time and O(1) extra memory. The tail of the list is shared completely.
 
-Ví dụ:
+Example:
 
 ~~~text
 V0: A -> B -> C
@@ -118,106 +118,106 @@ V1: X -> A -> B -> C
 V2: Y -> A -> B -> C
 ~~~
 
-V1 và V2 là hai nhánh cập nhật khác nhau từ V0. Cả ba phiên bản chia sẻ phần đuôi A -> B -> C.
+V1 and V2 are two different update branches from V0. All three versions share the tail `A -> B -> C`.
 
-Điểm hạn chế là các thao tác ở cuối danh sách hoặc cập nhật một nút giữa danh sách có thể cần duyệt và sao chép tiền tố. Chẳng hạn, thay giá trị ở vị trí thứ i thường cần tạo lại i nút từ đầu tới vị trí đó, rồi chia sẻ phần đuôi sau vị trí cập nhật. Vì vậy, persistent linked list rất phù hợp cho thao tác thêm đầu, stack bất biến và lịch sử trạng thái dạng ngăn xếp.
+The limitation is that operations at the end of the list or updating a middle node may require traversing and copying a prefix. For instance, replacing the value at index i typically requires recreating i nodes from the head to that position, then sharing the tail after the update position. Therefore, a persistent linked list is well-suited for prepending, immutable stacks, and stack-like state history.
 
-## 4. Persistent array và vector
+## 4. Persistent Array and Vector
 
-Mảng thông thường lưu các phần tử liên tiếp. Nếu muốn giữ phiên bản cũ sau khi cập nhật một phần tử, cách đơn giản là sao chép toàn bộ mảng:
+A standard array stores elements contiguously. To keep the old version after updating an element, the simple way is to copy the entire array:
 
 ~~~text
 new_array = copy(old_array)
 new_array[i] = value
 ~~~
 
-Với n phần tử, thao tác cập nhật tốn O(n) thời gian và O(n) bộ nhớ mới. Cách này dễ hiểu nhưng tốn kém khi mảng lớn và cập nhật thường xuyên.
+With n elements, an update takes O(n) time and O(n) new memory. This approach is easy to understand but expensive when the array is large and updates are frequent.
 
-### 4.1. Cây phân nhánh để lưu mảng persistent
+### 4.1. Branching Tree for Storing a Persistent Array
 
-Một cách hiệu quả hơn là biểu diễn mảng bằng trie hoặc cây phân nhánh cố định. Lá chứa phần tử, còn nút trong trỏ tới các nhóm phần tử. Để cập nhật vị trí i:
+A more efficient way is to represent the array using a trie or fixed-branching tree. Leaves hold elements, while internal nodes point to groups of elements. To update position i:
 
-1. Dùng các nhóm bit của chỉ số i để đi từ gốc xuống lá.
-2. Tạo bản sao các nút trên đường đi.
-3. Thay giá trị tại lá mới.
-4. Giữ nguyên các nhánh không nằm trên đường đi.
+1. Use bit groups of index i to walk from the root down to a leaf.
+2. Create copies of the nodes along the path.
+3. Replace the value in the new leaf.
+4. Leave branches not on the path unchanged.
 
-Nếu cây có hệ số phân nhánh B và chiều sâu khoảng log_B(n), mỗi lần cập nhật chỉ tạo O(log_B n) nút. Với B cố định, số nút mới tăng theo chiều cao cây thay vì toàn bộ kích thước mảng.
+If the tree has branching factor B and depth around log_B(n), each update creates only O(log_B n) nodes. With a fixed B, the number of new nodes grows with tree height rather than total array size.
 
-Truy cập phần tử cũng đi theo đường chỉ số và tốn O(log_B n) bước trong mô hình đơn giản. Một persistent vector thực tế có thể dùng nút phân nhánh lớn, tối ưu phần đuôi và các thao tác nối để giảm hằng số.
+Element access also follows the index path and takes O(log_B n) steps in the simple model. A practical persistent vector may use a large branching factor, tail optimization, and concatenation optimizations to reduce constants.
 
-## 5. Persistent segment tree
+## 5. Persistent Segment Tree
 
-Persistent segment tree là ví dụ quan trọng khi cần nhiều phiên bản của một mảng và truy vấn trên đoạn. Cây phân đoạn chia miền chỉ số thành các khoảng; mỗi nút lưu thông tin tổng hợp của khoảng tương ứng, chẳng hạn tổng, min hoặc max.
+A persistent segment tree is an important example when multiple versions of an array and range queries are needed. A segment tree partitions an index domain into intervals; each node stores aggregate information for its corresponding interval, such as sum, min, or max.
 
-Giả sử mảng có n phần tử và mỗi nút lưu tổng của đoạn:
+Suppose an array has n elements and each node stores the segment sum:
 
-- Lá lưu giá trị tại một chỉ số.
-- Nút trong lưu tổng của hai nút con.
-- Gốc lưu tổng của toàn mảng.
+- Leaves store the value at a single index.
+- Internal nodes store the sum of their two child nodes.
+- The root stores the sum of the entire array.
 
-Khi cập nhật một phần tử tại chỉ số i, chỉ những nút trên đường từ gốc tới lá i cần thay đổi. Ta tạo các nút mới trên đường đó và chia sẻ các cây con còn lại.
+When updating an element at index i, only nodes on the path from the root to leaf i need to change. We create new nodes along that path and share the remaining subtrees.
 
-Với cây phân đoạn cân bằng:
+With a balanced segment tree:
 
-- Tạo phiên bản mới sau một cập nhật điểm cần O(log n) nút mới.
-- Truy vấn tổng trên đoạn cần O(log n) nút được thăm trong mô hình truy vấn chuẩn.
-- Mỗi gốc phiên bản đại diện cho toàn bộ mảng tại một thời điểm.
+- Creating a new version after a point update requires O(log n) new nodes.
+- Querying a range sum requires visiting O(log n) nodes in the standard query model.
+- Each version root represents the entire array at a point in time.
 
-### 5.1. Ví dụ lịch sử cập nhật
+### 5.1. Example Update History
 
-Giả sử mảng ban đầu:
+Suppose the initial array is:
 
 ~~~text
 A0 = [2, 4, 6, 8]
 ~~~
 
-Tạo phiên bản A1 bằng cách đổi phần tử ở chỉ số 1 thành 10:
+Create version A1 by changing the element at index 1 to 10:
 
 ~~~text
 A1 = [2, 10, 6, 8]
 ~~~
 
-Sau đó tạo A2 từ A0, đổi phần tử ở chỉ số 3 thành 1:
+Then create A2 from A0 by changing the element at index 3 to 1:
 
 ~~~text
 A2 = [2, 4, 6, 1]
 ~~~
 
-A1 và A2 đều được tạo từ A0 nhưng không ảnh hưởng lẫn nhau. Persistent segment tree lưu các gốc riêng và chia sẻ những nhánh không đổi. Ta có thể truy vấn tổng đoạn [0, 3] trên cả ba phiên bản:
+A1 and A2 are both created from A0 without affecting each other. The persistent segment tree stores separate roots and shares unchanged branches. We can query the sum of range `[0, 3]` across all three versions:
 
-| Phiên bản | Mảng | Tổng |
+| Version | Array | Sum |
 |---|---|---:|
 | A0 | [2, 4, 6, 8] | 20 |
 | A1 | [2, 10, 6, 8] | 26 |
 | A2 | [2, 4, 6, 1] | 13 |
 
-Đây là cách hữu ích để trả lời truy vấn lịch sử mà không cần sao chép toàn bộ mảng ở mỗi lần thay đổi.
+This is a useful way to answer historical queries without copying the entire array on every change.
 
-## 6. Các mức persistence
+## 6. Levels of Persistence
 
-Không phải cấu trúc persistent nào cũng cho phép cập nhật mọi phiên bản. Có ba mức thường gặp và một mức mở rộng:
+Not every persistent structure allows updating all versions. There are three common levels and one extended level:
 
-| Mức | Đọc phiên bản cũ | Cập nhật phiên bản cũ | Hành vi |
+| Level | Read old versions | Update old versions | Behavior |
 |---|---|---|---|
-| Ephemeral (tạm thời) | Không | Không | Chỉ trạng thái hiện tại được giữ |
-| Partial persistence | Có | Chỉ cập nhật phiên bản mới nhất | Lịch sử có thể đọc, nhưng cập nhật đi theo một nhánh hiện tại |
-| Full persistence | Có | Có | Có thể chọn bất kỳ phiên bản nào để tạo phiên bản con mới |
-| Confluent persistence | Có | Tùy thiết kế | Có thể kết hợp hai phiên bản thành một phiên bản mới |
+| Ephemeral | No | No | Only current state is kept |
+| Partial persistence | Yes | Only update the latest version | History is readable, but updates follow a single current branch |
+| Full persistence | Yes | Yes | Any version can be chosen to create a new child version |
+| Confluent persistence | Yes | Depends on design | Two versions can be combined into a new version |
 
-### 6.1. Partial persistence
+### 6.1. Partial Persistence
 
-Trong partial persistence, các phiên bản trước vẫn truy vấn được nhưng chỉ phiên bản mới nhất được cập nhật. Lịch sử tạo thành một chuỗi:
+In partial persistence, previous versions can still be queried, but only the latest version is updated. The history forms a linear chain:
 
 ~~~text
 V0 -> V1 -> V2 -> V3
 ~~~
 
-Đây là mô hình phù hợp cho lịch sử cấu hình hoặc dữ liệu cần xem lại nhưng không cần tạo nhánh từ một phiên bản cũ.
+This model fits configuration history or data that needs to be inspected without needing to branch off an old version.
 
-### 6.2. Full persistence
+### 6.2. Full Persistence
 
-Trong full persistence, có thể cập nhật bất kỳ phiên bản nào. Lịch sử trở thành một đồ thị phiên bản có nhánh:
+In full persistence, any version can be updated. The history becomes a branching version graph:
 
 ~~~text
         V1 -> V3
@@ -227,144 +227,144 @@ V0 ---+
         V2 -> V4
 ~~~
 
-V1 và V2 được tạo từ V0. V3 tiếp tục từ V1, còn V4 tiếp tục từ V2. Việc giữ các gốc phiên bản cho phép đọc lại từng nhánh độc lập.
+V1 and V2 are created from V0. V3 continues from V1, while V4 continues from V2. Keeping version roots allows each branch to be read independently.
 
-### 6.3. Confluent persistence
+### 6.3. Confluent Persistence
 
-Confluent persistence cho phép tạo phiên bản mới bằng cách kết hợp hai phiên bản trước. Ví dụ, hai nhánh cấu hình có thể được hợp nhất thành một trạng thái mới. Tuy nhiên, thao tác hợp nhất cần quy tắc rõ ràng để giải quyết xung đột và phụ thuộc vào loại cấu trúc. Không thể giả định mọi cây, mảng hoặc danh sách đều có phép merge tự nhiên.
+Confluent persistence allows creating a new version by combining two previous versions. For example, two configuration branches can be merged into a new state. However, the merge operation requires clear rules to resolve conflicts and depends on the type of structure. One cannot assume every tree, array, or list has a natural merge operation.
 
-## 7. Độ phức tạp và chi phí bộ nhớ
+## 7. Complexity and Memory Cost
 
-Chi phí của cấu trúc persistent phụ thuộc số nút cần sao chép cho mỗi cập nhật và lượng dữ liệu được chia sẻ.
+The cost of a persistent structure depends on how many nodes must be copied per update and how much data is shared.
 
-Gọi n là số phần tử ban đầu, u là số lần cập nhật, h là chiều cao cấu trúc:
+Let n be the initial number of elements, u be the number of updates, and h be the structure's height:
 
-| Cấu trúc / thao tác | Thời gian cập nhật | Bộ nhớ mới mỗi cập nhật | Ghi chú |
+| Structure / operation | Update time | New memory per update | Notes |
 |---|---:|---:|---|
-| Persistent linked list: thêm đầu | O(1) | O(1) nút | Chia sẻ toàn bộ đuôi |
-| Linked list: cập nhật vị trí i | O(i) | O(i) nút | Sao chép tiền tố tới vị trí đó |
-| Cây tìm kiếm persistent cao h | O(h) | O(h) nút | Sao chép đường tìm kiếm |
-| Cây cân bằng persistent | O(log n) | O(log n) nút | Cần sao chép các nút tái cân bằng |
-| Mảng sao chép toàn bộ | O(n) | O(n) phần tử | Dễ cài đặt nhưng tốn bộ nhớ |
-| Persistent vector dạng trie | O(log_B n) | O(log_B n) nút | B là hệ số phân nhánh cố định |
-| Persistent segment tree: cập nhật điểm | O(log n) | O(log n) nút | Chia sẻ các đoạn không đổi |
+| Persistent linked list: push front | O(1) | O(1) nodes | Shares entire tail |
+| Linked list: update index i | O(i) | O(i) nodes | Copies prefix up to that index |
+| Persistent search tree of height h | O(h) | O(h) nodes | Copies search path |
+| Persistent balanced tree | O(log n) | O(log n) nodes | Must copy rebalancing nodes |
+| Full-copy array | O(n) | O(n) elements | Simple to implement but memory-heavy |
+| Trie-based persistent vector | O(log_B n) | O(log_B n) nodes | B is fixed branching factor |
+| Persistent segment tree: point update | O(log n) | O(log n) nodes | Shares unchanged segments |
 
-Với một cây cân bằng có n nút ban đầu và u lần cập nhật, nếu mỗi lần chỉ sao chép O(log n) nút thì tổng bộ nhớ gần:
+With a balanced tree having n initial nodes and u updates, if each update only copies O(log n) nodes, the total memory is roughly:
 
 ~~~text
 O(n + u log n)
 ~~~
 
-Đây là ước lượng cho một lịch sử cập nhật dạng chuỗi và giả định các nút cũ vẫn được giữ. Nếu có nhiều nhánh phiên bản, tổng số nút mới phụ thuộc tổng số cập nhật trên tất cả nhánh. Nếu các phiên bản cũ được bỏ tham chiếu và bộ thu gom bộ nhớ thu hồi được nút không còn dùng, bộ nhớ thực tế có thể thấp hơn.
+This is an estimate for a linear update history assuming old nodes are retained. If there are multiple version branches, total new nodes depend on total updates across all branches. If old versions are dereferenced and the memory collector reclaims unused nodes, actual memory can be lower.
 
-Chia sẻ cấu trúc làm giảm chi phí so với sao chép toàn bộ, nhưng không làm chi phí bộ nhớ bằng 0. Giữ mọi phiên bản mãi mãi có thể khiến bộ nhớ tăng theo lịch sử cập nhật.
+Structural sharing reduces cost compared to full copying, but does not make memory cost zero. Keeping every version forever can cause memory to grow with update history.
 
-## 8. Lợi ích trong ứng dụng
+## 8. Application Benefits
 
-### 8.1. Undo, redo và lịch sử trạng thái
+### 8.1. Undo, Redo, and State History
 
-Trình soạn thảo, công cụ thiết kế hoặc ứng dụng cấu hình có thể giữ gốc của mỗi trạng thái. Khi người dùng cập nhật, hệ thống tạo phiên bản mới. Undo chỉ cần chuyển về gốc cũ; redo chuyển lại gốc mới nếu phiên bản đó vẫn được giữ.
+Editors, design tools, or configuration apps can retain the root of each state. When the user updates, the system creates a new version. Undo simply switches back to the old root; redo switches forward to the new root if that version is still kept.
 
-Với cấu trúc mutable, undo thường cần ghi lại thao tác ngược hoặc snapshot. Cấu trúc persistent giữ trực tiếp trạng thái trước đó nên việc quay lại phiên bản có thể chỉ là thay đổi tham chiếu gốc.
+With mutable structures, undo often requires recording inverse operations or snapshots. Persistent structures preserve previous states directly, so reverting to a version can be as simple as changing the root reference.
 
-### 8.2. Snapshot nhất quán cho nhiều tác vụ đọc
+### 8.2. Consistent Snapshots for Multiple Readers
 
-Một tác vụ đọc có thể giữ gốc phiên bản tại thời điểm bắt đầu. Trong lúc đó, tác vụ ghi tạo phiên bản mới và công bố gốc mới. Tác vụ đọc tiếp tục thấy trạng thái cũ nhất quán, còn tác vụ mới có thể dùng trạng thái mới.
+A reader can hold the version root at the time it begins. Meanwhile, a writer creates a new version and publishes the new root. The reader continues to see a consistent old state, while new tasks can use the new state.
 
-Vì các nút được chia sẻ là bất biến, nhiều tác vụ có thể đọc cùng lúc mà không cần khóa cho từng nút. Tuy nhiên, việc công bố gốc mới, quản lý bảng phiên bản và thu hồi bộ nhớ vẫn cần cơ chế đồng bộ phù hợp.
+Because shared nodes are immutable, multiple tasks can read concurrently without per-node locks. However, publishing new roots, managing the version table, and reclaiming memory still require proper synchronization.
 
-### 8.3. Nhánh thử nghiệm và cấu hình
+### 8.3. Experimental Branches and Configurations
 
-Một hệ thống có thể tạo hai nhánh cấu hình từ cùng một phiên bản gốc để thử hai phương án. Mỗi nhánh cập nhật độc lập, so sánh kết quả rồi chọn một nhánh hoặc hợp nhất theo quy tắc nghiệp vụ. Full persistence giúp tránh sao chép toàn bộ cấu hình ở mỗi nhánh.
+A system can create two configuration branches from the same base version to test two alternatives. Each branch updates independently, compares results, and then either one branch is chosen or they are merged according to business rules. Full persistence avoids copying the entire configuration for each branch.
 
-### 8.4. Truy vấn lịch sử
+### 8.4. Historical Queries
 
-Persistent segment tree hoặc persistent map có thể trả lời câu hỏi dữ liệu tại thời điểm trước đó. Ví dụ, hệ thống phân tích có thể hỏi tổng điểm, số lượng hoặc trạng thái tại phiên bản thứ k mà không phải dựng lại toàn bộ dữ liệu từ đầu.
+A persistent segment tree or persistent map can answer queries about data at an earlier point in time. For example, an analytics system can ask for the total score, count, or state at version k without rebuilding the entire dataset from scratch.
 
-## 9. Cách triển khai và quản lý vòng đời
+## 9. Implementation and Lifecycle Management
 
-### 9.1. Tách dữ liệu bất biến khỏi gốc phiên bản
+### 9.1. Separating Immutable Data from Version Roots
 
-Một thiết kế thường dùng gồm:
+A common design consists of:
 
-- Các nút bất biến, chỉ được tạo mới.
-- Một gốc đại diện cho mỗi phiên bản.
-- Một bảng hoặc danh sách quản lý mã phiên bản và gốc tương ứng.
-- Quy tắc tạo, xóa và truy vấn phiên bản.
+- Immutable nodes, which are only created new.
+- A root representing each version.
+- A table or list managing version IDs and corresponding roots.
+- Rules for creating, deleting, and querying versions.
 
-Khi cập nhật, hàm nhận gốc cũ và dữ liệu thay đổi, rồi trả về gốc mới. Không sửa gốc cũ hoặc các nút đang được chia sẻ.
+On update, the function takes the old root and the changed data, and returns a new root. Never modify the old root or shared nodes.
 
-### 9.2. Quản lý bộ nhớ
+### 9.2. Memory Management
 
-Nhiều phiên bản có thể cùng tham chiếu một nút. Nút chỉ được giải phóng khi không còn phiên bản hoặc nút cha nào tham chiếu tới nó. Một số cách quản lý phổ biến:
+Multiple versions can reference the same node. A node is only freed when no version or parent node references it anymore. Common management strategies include:
 
-- **Garbage collection:** bộ thu gom lần theo các gốc còn sống và thu hồi nút không thể truy cập.
-- **Reference counting:** mỗi nút đếm số tham chiếu đang giữ nó; khi bộ đếm về 0, nút có thể được giải phóng và giảm tham chiếu tới các nút con.
-- **Arena hoặc region theo thế hệ:** cấp phát theo nhóm phiên bản hoặc đợt xử lý, rồi giải phóng cả vùng khi mọi phiên bản trong vùng không còn được dùng.
+- **Garbage collection:** the collector traces live roots and reclaims unreachable nodes.
+- **Reference counting:** each node counts how many references hold it; when the count drops to 0, the node can be freed and decrements references to its children.
+- **Generational arenas or regions:** allocate by version group or processing batch, then free the entire region when no versions in the region are used anymore.
 
-Reference counting cần xử lý cập nhật bộ đếm an toàn khi nhiều luồng chia sẻ nút. Garbage collection có thể làm tăng độ trễ hoặc bộ nhớ đỉnh. Arena đơn giản nhưng chỉ phù hợp khi vòng đời các phiên bản có thể được quản lý theo nhóm.
+Reference counting requires thread-safe counter updates when multiple threads share nodes. Garbage collection can increase latency or peak memory. Arenas are simple but only work when version lifetimes can be managed in groups.
 
-### 9.3. Công bố phiên bản mới
+### 9.3. Publishing a New Version
 
-Trong môi trường nhiều luồng, một mẫu phổ biến là tạo toàn bộ cây mới trước, sau đó công bố gốc mới bằng thao tác nguyên tử hoặc dưới khóa ngắn. Người đọc lấy một gốc ổn định rồi duyệt các nút bất biến. Cần bảo đảm gốc cũ chưa bị thu hồi khi vẫn có người đọc đang sử dụng.
+In a multi-threaded environment, a common pattern is to build the entire new tree first, then publish the new root via an atomic operation or under a short lock. Readers grab a stable root and traverse immutable nodes. Care must be taken to ensure the old root is not reclaimed while readers are still using it.
 
-### 9.4. Định danh phiên bản
+### 9.4. Version Identifiers
 
-Không nên chỉ dựa vào địa chỉ bộ nhớ của gốc làm định danh nghiệp vụ. Hãy dùng mã phiên bản, thời điểm hoặc mã giao dịch riêng. Hai phiên bản có thể chia sẻ cùng gốc nếu không có thay đổi thực sự; ngược lại, địa chỉ bộ nhớ có thể được tái sử dụng sau khi một phiên bản bị thu hồi.
+Do not rely solely on the memory address of a root as a business identifier. Use a separate version ID, timestamp, or transaction ID. Two versions might share the same root if no actual change occurred; conversely, a memory address can be reused after a version is reclaimed.
 
-## 10. So sánh với snapshot, copy-on-write và lưu lịch sử thao tác
+## 10. Comparison with Snapshots, Copy-on-Write, and Operation Logs
 
-| Cách tiếp cận | Cách giữ trạng thái cũ | Chi phí điển hình | Phù hợp khi |
+| Approach | How old state is kept | Typical cost | Best suited when |
 |---|---|---|---|
-| Sao chép toàn bộ snapshot | Tạo bản sao đầy đủ mỗi lần | O(n) mỗi snapshot | Cấu trúc nhỏ, số snapshot ít |
-| Persistent với path copying | Chỉ sao chép đường hoặc vùng bị đổi | O(h) nút mỗi cập nhật | Cần nhiều phiên bản và cấu trúc có thể chia sẻ |
-| Copy-on-write | Chia sẻ trang hoặc khối cho tới khi có ghi, rồi sao chép khối bị ghi | Phụ thuộc kích thước khối bị sao chép | Làm việc ở mức trang bộ nhớ, file hoặc hệ thống lưu trữ |
-| Event log / undo log | Lưu thao tác hoặc thay đổi để phát lại hay đảo ngược | Theo số lượng và kích thước sự kiện | Cần kiểm toán, phát lại và lịch sử nghiệp vụ |
+| Full snapshot copy | Creates a full copy each time | O(n) per snapshot | Small structures, few snapshots |
+| Persistent with path copying | Copies only changed path or region | O(h) nodes per update | Many versions needed and structure is shareable |
+| Copy-on-write | Shares pages or blocks until a write, then copies written block | Depends on copied block size | Working at memory page, file, or storage system level |
+| Event log / undo log | Stores operations or deltas to replay or invert | Proportional to event count and size | Auditing, replay, and business history needed |
 
-Persistent data structure là cách tổ chức dữ liệu trong đó các phiên bản là đối tượng có thể truy vấn trực tiếp. Snapshot và event log là chiến lược lưu lịch sử ở mức khác; chúng có thể được kết hợp với cấu trúc persistent nhưng không đồng nghĩa với nó.
+A persistent data structure is a data organization in which versions are directly queryable objects. Snapshots and event logs are history-saving strategies at a different level; they can be combined with persistent structures but are not synonymous with them.
 
-Copy-on-write cũng chia sẻ dữ liệu cho tới khi ghi, nhưng thường hoạt động theo trang hoặc khối. Path copying trong cây persistent chia sẻ ở mức nút và đường đi của cấu trúc dữ liệu.
+Copy-on-write also shares data until a write, but usually operates at the page or block level. Path copying in a persistent tree shares at the node and data-structure path level.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### Sửa một nút đã được chia sẻ
+### Modifying a Shared Node
 
-Nếu cập nhật trực tiếp con trỏ trái của một nút được cả V0 và V1 tham chiếu, cả hai phiên bản có thể thay đổi. Đây là vi phạm bất biến nghiêm trọng. Hãy tạo bản sao nút và chỉ nối bản sao vào gốc mới.
+If you directly update the left pointer of a node referenced by both V0 and V1, both versions can change. This is a serious violation of immutability. Create a node copy and connect the copy only to the new root.
 
-### Sao chép nhiều hơn mức cần thiết
+### Copying More Than Necessary
 
-Sao chép toàn bộ cây ở mỗi lần cập nhật vẫn đúng về mặt phiên bản nhưng mất lợi ích của structural sharing. Hãy chỉ sao chép các nút trên đường cập nhật hoặc các vùng thực sự thay đổi.
+Copying the entire tree on every update is still correct with respect to versioning, but loses the benefit of structural sharing. Copy only nodes on the update path or regions that actually changed.
 
-### Giữ quá nhiều gốc phiên bản
+### Retaining Too Many Version Roots
 
-Nếu mọi gốc đều còn được tham chiếu, các nút chỉ được dùng bởi phiên bản cũ sẽ không thể thu hồi. Cần chính sách lưu lịch sử, giới hạn số phiên bản hoặc đánh dấu phiên bản hết hạn theo yêu cầu sản phẩm.
+If every root remains referenced, nodes used only by old versions cannot be reclaimed. A history retention policy, version count limit, or version expiration rules matching product requirements are needed.
 
-### Tái cân bằng bằng cách sửa nút cũ
+### Rebalancing by Mutating Old Nodes
 
-AVL, cây đỏ-đen hoặc treap có thể cần xoay và thay đổi liên kết. Trong bản persistent, phải tạo các nút mới cho phần bị xoay và nối chúng vào gốc mới. Sửa con trỏ của nút cũ sẽ làm hỏng phiên bản trước.
+AVL, red-black trees, or treaps may need rotations and link changes. In a persistent implementation, new nodes must be created for the rotated portion and attached to the new root. Modifying pointers on old nodes corrupts previous versions.
 
-### Nhầm persistence với tính bền vững trên đĩa
+### Confusing Persistence with Disk Durability
 
-Một cấu trúc persistent trong thuật toán có thể chỉ tồn tại trong RAM. Nếu cần phục hồi sau khi tiến trình dừng hoặc máy mất điện, phải bổ sung ghi log, snapshot hoặc lưu trữ bền vững. Hai yêu cầu này cần được thiết kế riêng.
+An algorithmic persistent structure may exist only in RAM. If recovery after process termination or power loss is required, logging, snapshots, or durable storage must be added. These two requirements must be designed separately.
 
-### Không xác định quy tắc merge
+### Not Defining Merge Rules
 
-Full persistence cho phép rẽ nhánh, nhưng không tự cung cấp cách hợp nhất hai nhánh. Nếu ứng dụng cần merge, phải định nghĩa xung đột, thứ tự cập nhật và cách kết hợp dữ liệu. Đây là phần cốt lõi của confluent persistence.
+Full persistence allows branching, but does not automatically provide a way to merge two branches. If the application needs merging, conflicts, update ordering, and data combination rules must be defined. This is the core of confluent persistence.
 
-## 12. Khi nào nên dùng cấu trúc persistent?
+## 12. When Should You Use Persistent Structures?
 
-Hãy cân nhắc cấu trúc persistent khi:
+Consider persistent structures when:
 
-- Cần truy vấn hoặc quay lại trạng thái cũ sau nhiều lần cập nhật.
-- Nhiều phiên bản có phần lớn dữ liệu giống nhau nên structural sharing tiết kiệm bộ nhớ.
-- Nhiều tác vụ cần đọc snapshot ổn định trong khi tác vụ khác tạo phiên bản mới.
-- Cần tạo nhánh thử nghiệm từ cùng một trạng thái gốc.
-- Cấu trúc có đường cập nhật nhỏ so với toàn bộ dữ liệu, chẳng hạn cây cân bằng hoặc segment tree.
+- You need to query or revert to old states after many updates.
+- Multiple versions share most of their data, so structural sharing saves memory.
+- Multiple tasks need to read stable snapshots while another task creates new versions.
+- You need to create experimental branches from the same base state.
+- The structure has small update paths relative to total data, such as balanced trees or segment trees.
 
-Không nên chọn persistence chỉ vì muốn “an toàn” mà không đo chi phí. Nếu chỉ cần một trạng thái hiện tại và không cần lịch sử, cấu trúc mutable thường đơn giản và tiết kiệm hơn. Nếu toàn bộ dữ liệu thay đổi ở hầu hết mỗi lần cập nhật, path copying có thể không tiết kiệm được nhiều so với sao chép toàn bộ.
+Do not choose persistence merely because it feels "safer" without measuring costs. If only a single current state is needed and history is unnecessary, a mutable structure is usually simpler and more economical. If nearly all data changes on almost every update, path copying may not save much compared to full copying.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Cấu trúc persistent tạo phiên bản mới khi cập nhật và giữ nguyên các phiên bản cũ để truy vấn. Cách triển khai phổ biến là path copying kết hợp structural sharing: sao chép các nút trên đường thay đổi, còn phần không đổi được chia sẻ. Danh sách liên kết phù hợp với thêm đầu O(1); cây cân bằng và persistent segment tree thường cần O(log n) nút mới cho một cập nhật; mảng persistent có thể dùng trie phân nhánh để tránh sao chép toàn bộ.
+A persistent structure creates a new version upon update and keeps old versions intact for querying. A common implementation is path copying combined with structural sharing: copying nodes on the changed path while sharing unchanged parts. Linked lists fit O(1) prepends; balanced trees and persistent segment trees typically need O(log n) new nodes per update; persistent arrays can use a branching trie to avoid full copying.
 
-Hãy phân biệt partial persistence, full persistence và confluent persistence theo quyền cập nhật phiên bản. Đồng thời quản lý gốc phiên bản, vòng đời nút, bộ nhớ và đồng bộ khi công bố trạng thái mới. Lựa chọn cấu trúc phải dựa trên số phiên bản cần giữ, số phần tử thay đổi mỗi lần và nhu cầu truy vấn lịch sử của ứng dụng.
+Distinguish partial persistence, full persistence, and confluent persistence by version update permissions. Also manage version roots, node lifetimes, memory, and synchronization when publishing new states. Structure selection must be based on the number of versions to keep, the number of elements changing per update, and the application's historical query needs.

@@ -1,72 +1,72 @@
-# Cây có thứ tự, cây không thứ tự và rừng
+# Ordered Trees, Unordered Trees, and Forests
 
-**Cây** (*tree*) biểu diễn quan hệ phân cấp: mỗi nút có thể có các nút con và, trừ nút gốc, có một nút cha. Ví dụ, thư mục có thư mục con, tổ chức có các bộ phận cấp dưới, hay cú pháp chương trình có những biểu thức thành phần. Tuy nhiên, khi thiết kế cây, câu hỏi “nút nào là con của nút nào?” **chưa đủ**. Ta còn phải biết **thứ tự giữa các nút con có ý nghĩa hay không**, và dữ liệu gồm **một cây** hay **nhiều cây tách biệt**.
+A **tree** represents a hierarchical relationship: each node can have child nodes and, except for the root, has one parent node. For example, folders have subfolders, organizations have subordinate departments, or program syntax has component expressions. However, when designing a tree, the question "which node is a child of which node?" is **not enough**. We also need to know **whether the order among child nodes is meaningful**, and whether the data consists of **a single tree** or **multiple separate trees**.
 
-Bài này thuộc chương **Cây cơ bản** của mô-đun cấu trúc dữ liệu. Trọng tâm là phân biệt **cây có thứ tự** (*ordered tree*), **cây không thứ tự** (*unordered tree*) và **rừng** (*forest*), rồi liên hệ mô hình với bất biến, biểu diễn bộ nhớ, phép duyệt và độ phức tạp. Các khái niệm này là nền tảng trước khi học cây nhị phân, cây tìm kiếm, heap, trie và nhiều cấu trúc dựa trên quan hệ cha–con.
+This lesson belongs to the **Basic Trees** chapter of the data structures module. The focus is on distinguishing **ordered trees**, **unordered trees**, and **forests**, then connecting these models to invariants, memory representations, traversals, and complexity. These concepts form the groundwork before studying binary trees, search trees, heaps, tries, and many parent–child-based structures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định khi nào thứ tự anh em là một phần của cấu trúc dữ liệu, khi nào không.
-2. Mô tả rừng dưới dạng nhiều cây tách biệt và kiểm tra các bất biến về nút, cạnh, cha và gốc.
-3. Biểu diễn cây có thứ tự bằng danh sách con, cây không thứ tự bằng một tập con, hoặc dùng **con đầu tiên – anh em kế tiếp** (*first-child/next-sibling*).
-4. Duyệt cây và rừng, tính độ sâu/chiều cao, ghép hoặc tách cây mà không tạo chu trình hay nhiều cha.
-5. Phân tích sự khác nhau về thứ tự kết quả, tính đúng đắn và chi phí thời gian/bộ nhớ.
+1. Determine when sibling order is part of the data structure and when it is not.
+2. Describe a forest as multiple disjoint trees and verify invariants on nodes, edges, parents, and roots.
+3. Represent ordered trees with a children list, unordered trees with a children set, or use **first-child/next-sibling**.
+4. Traverse trees and forests, compute depth/height, and merge or split trees without creating cycles or multiple parents.
+5. Analyze differences in output order, correctness, and time/space cost.
 
-## 1. Ôn mô hình cây có gốc
+## 1. Reviewing the Rooted Tree Model
 
-Trong bài này, trừ khi nói khác đi, “cây” là **cây có gốc** (*rooted tree*). Một cây có gốc hữu hạn gồm một tập nút không rỗng `V`, một nút đặc biệt `root` và các liên kết **cha → con**. Mỗi nút khác gốc có **đúng một cha**; từ gốc đi theo các cạnh xuống dưới sẽ tới được mọi nút; không có chu trình.
+In this lesson, unless stated otherwise, "tree" means a **rooted tree**. A finite rooted tree consists of a non-empty set of nodes `V`, a designated node `root`, and **parent → child** links. Every non-root node has **exactly one parent**; following edges downward from the root reaches every node; there are no cycles.
 
-Ví dụ:
+Example:
 
 ```text
-                    A               ← gốc
+                    A               ← root
                   /   \
-                 B     C             ← các con của A
+                 B     C             ← children of A
                 / \     \
-               D   E     F           ← lá
+               D   E     F           ← leaves
 
-Các cạnh cha → con:
+Parent → child edges:
 A → B, A → C, B → D, B → E, C → F.
 ```
 
-Các khái niệm:
+Core concepts:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Gốc (root)** | Nút không có cha | A |
-| **Cha (parent)** | Nút trực tiếp phía trên | B là cha của D |
-| **Con (child)** | Nút trực tiếp phía dưới | D và E là con của B |
-| **Anh em (siblings)** | Các nút có cùng cha | B và C |
-| **Lá (leaf)** | Nút không có con | D, E, F |
-| **Bậc ra của nút** | Số con trực tiếp của nút | A có 2 con; C có 1 |
-| **Độ sâu (depth)** | Số cạnh từ gốc tới nút | depth(A)=0; depth(F)=2 |
-| **Chiều cao (height)** | Số cạnh trên đường dài nhất từ nút tới lá hậu duệ | height(A)=2; height(D)=0 |
-| **Cây con (subtree)** | Một nút cùng toàn bộ hậu duệ của nó | Cây con gốc B gồm B, D, E |
+| **Root** | Node with no parent | A |
+| **Parent** | Node directly above | B is the parent of D |
+| **Child** | Node directly below | D and E are children of B |
+| **Siblings** | Nodes sharing the same parent | B and C |
+| **Leaf** | Node with no children | D, E, F |
+| **Out-degree of a node** | Number of direct children of the node | A has 2 children; C has 1 |
+| **Depth** | Number of edges from root to node | depth(A)=0; depth(F)=2 |
+| **Height** | Number of edges on longest path from node to a descendant leaf | height(A)=2; height(D)=0 |
+| **Subtree** | A node together with all of its descendants | Subtree rooted at B consists of B, D, E |
 
-**Quy ước chiều cao:** ở đây chiều cao được đếm bằng **số cạnh**, nên một cây chỉ có một nút có chiều cao 0. Một số tài liệu đếm theo **số nút trên đường đi**, khi đó kết quả sẽ lớn hơn 1; khi làm bài cần ghi rõ quy ước.
+**Height convention:** height is counted in **edges** here, so a single-node tree has height 0. Some references count **nodes on the path**, in which case the result is larger by 1; always state your convention when solving problems.
 
-Với cây có n nút, số cạnh luôn là:
+For a tree with n nodes, the edge count is always:
 
 \[
 \boxed{|E|=n-1.}
 \]
 
-Vì mỗi nút không phải gốc có đúng một cạnh từ cha đi vào, và chỉ có một gốc, số cạnh đúng bằng n−1. Tính chất này cùng điều kiện liên thông/không chu trình giúp kiểm tra xem dữ liệu có thực sự là cây hay không.
+Because every non-root node has exactly one incoming edge from a parent, and there is only one root, the edge count is exactly n−1. This property along with connectivity/acyclicity helps verify whether data truly forms a tree.
 
-### Có gốc khác với cây vô hướng
+### Rooted vs. Undirected Trees
 
-Trong lý thuyết đồ thị, một **cây vô hướng** là đồ thị vô hướng liên thông, không có chu trình. Tự nó **chưa chọn gốc**, nên chưa có khái niệm cha hay con. Chỉ sau khi chọn một đỉnh làm gốc, ta mới định hướng quan hệ từ cha xuống con.
+In graph theory, an **undirected tree** is a connected, acyclic undirected graph. On its own, it **has no chosen root**, so there is no notion of parent or child yet. Only after picking one vertex as the root do we orient relationships downward from parent to child.
 
-Trong bài này, **cây có thứ tự và không thứ tự** chủ yếu được xét như **hai biến thể của cây có gốc**. Đừng nhầm “không thứ tự” với “không có gốc”: một cây không thứ tự vẫn có thể có gốc A, cha B và hậu duệ D rõ ràng.
+In this lesson, **ordered and unordered trees** are primarily examined as **two variants of rooted trees**. Do not confuse "unordered" with "unrooted": an unordered tree can still have a clear root A, parent B, and descendant D.
 
-## 2. Cây có thứ tự: vị trí giữa các con là dữ liệu
+## 2. Ordered Trees: Position Among Children Is Data
 
-Một **cây có thứ tự** (*ordered rooted tree*, còn gọi là *plane tree* trong nhiều ngữ cảnh) là cây có gốc mà **danh sách các con của mỗi nút có thứ tự từ đầu tới cuối**. Hai cây chỉ khác vị trí anh em vẫn có thể là **hai cây có thứ tự khác nhau**.
+An **ordered rooted tree** (also called a *plane tree* in many contexts) is a rooted tree in which **each node's list of children has an order from first to last**. Two trees differing only in sibling positions can still be **two distinct ordered trees**.
 
-Xét cùng các nút A, B, C, D, E, F:
+Consider the same nodes A, B, C, D, E, F:
 
 ```text
-Cây T1:                              Cây T2:
+Tree T1:                              Tree T2:
 
          A                                    A
        /   \                                /   \
@@ -85,34 +85,34 @@ children(B) = [E, D]
 children(C) = [F]
 ```
 
-Hai cây trên có **cùng quan hệ cha–con**: A vẫn là cha của B và C; B vẫn là cha của D và E; C vẫn là cha của F. Nhưng T1 và T2 **khác nhau nếu thứ tự con có ý nghĩa**, vì con thứ nhất của A và của B không giống nhau.
+Both trees have the **exact same parent–child relationships**: A is still parent of B and C; B is still parent of D and E; C is still parent of F. Yet T1 and T2 **differ if child order matters**, because the first child of A and of B are not the same.
 
-Ta có thể định nghĩa cây có thứ tự bằng đệ quy:
+We can define an ordered tree recursively:
 
-> Một cây có thứ tự gồm một **gốc** và một **dãy có thứ tự** gồm không hoặc nhiều cây con có thứ tự.
+> An ordered tree consists of a **root** and an **ordered sequence** of zero or more ordered subtrees.
 
-Điều này có nghĩa **con thứ i** là một khái niệm hợp lệ. Các thao tác như “chèn con mới vào vị trí 2”, “đưa C lên trước B” hoặc “lấy con cuối cùng” đều có ngữ nghĩa xác định.
+This means **the i-th child** is a valid concept. Operations like "insert new child at position 2", "move C ahead of B", or "get the last child" all have well-defined semantics.
 
-### Ví dụ ứng dụng
+### Application Examples
 
-- **Cây cú pháp (AST):** trong biểu thức `a - b`, toán hạng trái và phải có vai trò khác nhau. Đảo chúng có thể đổi ý nghĩa biểu thức.
-- **DOM của HTML:** thứ tự các phần tử con có thể ảnh hưởng thứ tự hiển thị và thứ tự đọc.
-- **Dàn ý tài liệu:** mục 1, mục 2, mục 3 cần xuất hiện theo một trình tự.
-- **Menu nhiều cấp:** vị trí mục con trên giao diện là một phần thông tin.
+- **Syntax trees (AST):** in the expression `a - b`, the left and right operands have distinct roles. Swapping them can change the expression's meaning.
+- **HTML DOM:** the order of child elements can affect display order and reading order.
+- **Document outlines:** Section 1, Section 2, Section 3 must appear in sequence.
+- **Multi-level menus:** a menu item's position in the UI is part of the data.
 
-**Lưu ý:** “có thứ tự” ở đây nghĩa là **có vị trí trong danh sách anh em**, không nhất thiết là các giá trị khóa đã được **sắp tăng dần**.
+**Note:** "ordered" here means **having a position in the sibling list**, not necessarily that key values are **sorted in ascending order**.
 
-## 3. Cây không thứ tự: chỉ cần tập các con
+## 3. Unordered Trees: Only the Set of Children Matters
 
-Một **cây không thứ tự** (*unordered rooted tree*) vẫn có gốc, quan hệ cha–con, nút lá và cây con. Điểm khác biệt là **không coi vị trí tương đối giữa các con của cùng một cha là thuộc tính ngữ nghĩa**.
+An **unordered rooted tree** still has a root, parent–child relationships, leaves, and subtrees. The difference is that **the relative position among children of the same parent is not treated as a semantic property**.
 
-Với gốc A và hai con B, C, ta chỉ quan tâm:
+With root A and two children B, C, we only care about:
 
 \[
 \operatorname{children}(A)=\{B,C\}.
 \]
 
-Hai cách vẽ:
+These two drawings:
 
 ```text
         A                         A
@@ -120,43 +120,43 @@ Hai cách vẽ:
       B   C                     C   B
 ```
 
-được coi là **cùng một cấu trúc cây không thứ tự** nếu các nút, nhãn và quan hệ cha–con tương ứng không thay đổi. Ngược lại, trong một cây có thứ tự, `[B,C]` và `[C,B]` là hai dãy con khác nhau.
+are considered the **same unordered tree structure** provided the corresponding nodes, labels, and parent–child relationships are unchanged. Conversely, in an ordered tree, `[B,C]` and `[C,B]` are two distinct child sequences.
 
-### Điều “không thứ tự” KHÔNG có nghĩa
+### What "Unordered" Does NOT Mean
 
-- **Không có nghĩa là không có cấu trúc:** B và C vẫn có cha là A.
-- **Không có nghĩa được bỏ qua quan hệ tổ tiên:** chuyển B từ dưới A sang dưới một nút khác sẽ đổi cây.
-- **Không có nghĩa giá trị khóa không so sánh được:** nút vẫn có thể mang số hoặc chuỗi; chỉ là **không dùng thứ tự anh em làm thuộc tính logic**.
-- **Không có nghĩa thứ tự duyệt trên máy là ngẫu nhiên hoàn toàn:** triển khai vẫn phải có một cách lưu các con; tuy nhiên thứ tự đó **không được xem là cam kết của mô hình**.
+- **It does not mean unstructured:** B and C still have parent A.
+- **It does not mean ancestor relationships can be ignored:** moving B from under A to under another node changes the tree.
+- **It does not mean key values are incomparable:** nodes can still hold numbers or strings; it simply **does not use sibling order as a logical property**.
+- **It does not mean machine traversal order is completely random:** an implementation still stores children in some way; however, that order **is not treated as a guarantee of the model**.
 
-Ví dụ ứng dụng:
+Application examples:
 
-- **Cây phân cấp nhóm công việc** mà việc liệt kê các nhóm con trước/sau không thay đổi quan hệ tổ chức.
-- **Cây phân loại chủ đề** khi thứ tự hiển thị không phải dữ liệu được quản lý.
-- **Cây phân cấp quyền** khi quyền của một nhóm không phụ thuộc nhóm anh em đứng trước hay sau.
+- **Task group hierarchies** where listing sub-groups earlier or later does not alter organizational relationships.
+- **Topic taxonomies** when display order is not managed data.
+- **Permission hierarchies** where a group's permissions do not depend on whether a sibling group comes before or after it.
 
-Một triển khai dùng `set` để lưu các con có thể hỗ trợ kiểm tra một nút có là con trực tiếp hay không tương đối nhanh trung bình, nhưng **không tự động bảo đảm tính đúng đắn của cây**: vẫn phải cấm một nút có hai cha và cấm tạo chu trình.
+An implementation using a `set` to store children can support checking whether a node is a direct child relatively fast on average, yet **does not automatically ensure tree validity**: you must still forbid a node from having two parents and forbid cycles.
 
-### Cây có thứ tự khác với cây tìm kiếm nhị phân
+### Ordered Trees vs. Binary Search Trees
 
-Đây là hai thuộc tính khác nhau:
+These are two different properties:
 
-| Khái niệm | Ràng buộc chính |
+| Concept | Primary constraint |
 | --- | --- |
-| **Cây có thứ tự (ordered tree)** | Các **vị trí con** được phân biệt: con thứ nhất, thứ hai, ... |
-| **Cây tìm kiếm nhị phân (BST)** | Có quy tắc **so sánh khóa** giữa cây con trái, nút gốc và cây con phải |
-| **Cây nhị phân** | Mỗi nút có tối đa hai vị trí **trái/phải**; thiếu con trái khác thiếu con phải |
+| **Ordered tree** | **Child positions** are distinguished: first child, second child, ... |
+| **Binary search tree (BST)** | Enforces **key-comparison rules** among left subtree, root node, and right subtree |
+| **Binary tree** | Each node has at most two **left/right** slots; missing left child differs from missing right child |
 
-BST thường dùng cây nhị phân với con trái/phải, nhưng **không phải mọi cây có thứ tự đều là BST**. Một cây có mười con được xếp theo thứ tự nhập liệu là cây có thứ tự hợp lệ, dù các giá trị không tăng dần. Cũng không thể suy từ chữ “ordered” rằng tìm theo khóa luôn O(log n): chiều cao và tính chất cân bằng là các vấn đề riêng.
+A BST typically uses a binary tree with left/right children, yet **not every ordered tree is a BST**. A tree with ten children arranged in insertion order is a valid ordered tree, even if the values are not sorted ascending. Nor can one infer from the word "ordered" that key lookup is always O(log n): height and balance are separate issues.
 
-## 4. Rừng: nhiều cây tách biệt
+## 4. Forests: Multiple Disjoint Trees
 
-**Rừng** (*forest*) là một tập hợp các cây **không chia sẻ nút**, không có cạnh nối giữa các thành phần. Trong đồ thị vô hướng, định nghĩa tương đương là **đồ thị không có chu trình**; mỗi thành phần liên thông là một cây.
+A **forest** is a collection of trees that **do not share nodes**, with no edges connecting different components. In undirected graphs, the equivalent definition is an **acyclic graph**; each connected component is a tree.
 
-Với rừng các **cây có gốc**, ta xét mỗi thành phần đã chọn một gốc:
+For a forest of **rooted trees**, we consider each component to have a chosen root:
 
 ```text
-          Cây 1              Cây 2          Cây 3
+          Tree 1              Tree 2          Tree 3
 
             A                  G               K
           /   \                |
@@ -164,19 +164,19 @@ Với rừng các **cây có gốc**, ta xét mỗi thành phần đã chọn m�
         / \     \
        D   E     F
 
-Các gốc của rừng: [A, G, K]
-Các thành phần:   {A,B,C,D,E,F}, {G,H}, {K}
+Roots of the forest: [A, G, K]
+Components:          {A,B,C,D,E,F}, {G,H}, {K}
 ```
 
-**Cây một nút** như K vẫn là một cây hợp lệ trong rừng. **Rừng rỗng** (không có cây, không có nút) cũng thường được chấp nhận, dù ở mục 1 ta quy ước cây có gốc phải có ít nhất một nút.
+A **single-node tree** like K is still a valid tree in the forest. An **empty forest** (no trees, no nodes) is also commonly accepted, even though Section 1 stipulated that a rooted tree has at least one node.
 
-Nếu một rừng có `n` nút và `r` cây (thành phần) không rỗng, tổng số cạnh là:
+If a forest has `n` nodes and `r` non-empty trees (components), the total edge count is:
 
 \[
 \boxed{|E|=n-r.}
 \]
 
-Chứng minh: nếu cây thứ j có `n_j` nút thì nó có `n_j-1` cạnh. Cộng trên r cây:
+Proof: if the j-th tree has `n_j` nodes, it has `n_j-1` edges. Summing over r trees:
 
 \[
 |E|=\sum_{j=1}^{r}(n_j-1)
@@ -184,26 +184,26 @@ Chứng minh: nếu cây thứ j có `n_j` nút thì nó có `n_j-1` cạnh. C�
 =n-r.
 \]
 
-Ví dụ rừng trên có `n=6+2+1=9` nút và `r=3` gốc, nên `|E|=9-3=6` cạnh. Thật vậy, cây A có 5 cạnh, cây G có 1 cạnh, cây K có 0 cạnh.
+For example, the forest above has `n=6+2+1=9` nodes and `r=3` roots, so `|E|=9-3=6` edges. Indeed, tree A has 5 edges, tree G has 1 edge, and tree K has 0 edges.
 
-### Rừng có thứ tự và rừng không thứ tự
+### Ordered Forests vs. Unordered Forests
 
-Khi **các cây con bên trong mỗi cây có thứ tự**, ta vẫn cần làm rõ **các cây gốc trong rừng có thứ tự hay không**:
+When **subtrees within each tree are ordered**, we still need to clarify whether **the rooted trees in the forest are ordered**:
 
-- **Rừng có thứ tự:** một **dãy** cây có gốc được xếp theo thứ tự, chẳng hạn `[T_A,T_G,T_K]`.
-- **Rừng không thứ tự:** một **tập** các thành phần cây có gốc; đổi vị trí liệt kê các thành phần không đổi ngữ nghĩa.
+- **Ordered forest:** an ordered **sequence** of rooted trees, such as `[T_A,T_G,T_K]`.
+- **Unordered forest:** a **set** of rooted tree components; changing the listing order of components does not alter semantics.
 
-Hai mức thứ tự này có thể được đặc tả độc lập. Chẳng hạn một hệ thống có nhiều dự án (không quan tâm thứ tự dự án) nhưng các bước trong từng dự án (quan tâm thứ tự công việc con). Khi thiết kế API, cần nói rõ thứ tự anh em **và** thứ tự các cây gốc có ý nghĩa hay không.
+These two levels of ordering can be specified independently. For example, a system might have multiple projects (project order irrelevant) while steps within each project (subtask order relevant) are ordered. When designing an API, state clearly whether sibling order **and** root-tree order are meaningful.
 
-### Chọn gốc cho rừng vô hướng
+### Rooting an Undirected Forest
 
-Một đồ thị vô hướng không chu trình có thể có nhiều thành phần; đó là **rừng vô hướng**. Muốn biểu diễn theo dạng `parent/children`, phải **chọn một gốc cho mỗi thành phần**. Chọn gốc khác có thể làm thay đổi hướng quan hệ cha–con, dù các cạnh vô hướng ban đầu không đổi.
+An acyclic undirected graph can have multiple components; that is an **undirected forest**. To represent it in `parent/children` form, you must **pick one root per component**. Different root choices can alter parent–child directions, even though the original undirected edges remain unchanged.
 
-Vì vậy, đừng suy rằng một rừng vô hướng có một danh sách root duy nhất được xác định tự động. Danh sách gốc là một phần bổ sung của **mô hình rừng có gốc**.
+Therefore, do not assume an undirected forest has a single automatically determined list of roots. The root list is an added part of the **rooted forest model**.
 
-## 5. Phân biệt các cấu trúc qua ví dụ
+## 5. Distinguishing the Structures Through an Example
 
-Xét dữ liệu gồm:
+Consider data consisting of:
 
 ```text
            A                 H
@@ -213,60 +213,60 @@ Xét dữ liệu gồm:
       D   E F   G
 ```
 
-Ta có **một rừng gồm hai cây**, nếu A và H là hai gốc độc lập. Trong cây gốc A:
+We have **a forest of two trees**, if A and H are two independent roots. In the tree rooted at A:
 
-| Câu hỏi | Với cây có thứ tự, chẳng hạn [B,C] và [D,E] | Với cây không thứ tự |
+| Question | Ordered tree, e.g., [B,C] and [D,E] | Unordered tree |
 | --- | --- | --- |
-| B có là con của A không? | Có | Có |
-| Con đầu tiên của A là ai? | B | Không phải thông tin logic được quy định |
-| Đổi vị trí B và C có đổi cây? | Có, nếu vị trí con được lưu | Không, nếu quan hệ cha–con và nhãn giữ nguyên |
-| Xóa cạnh A→B còn một cây không? | Không, còn hai thành phần nếu không nối lại | Giống như cây có thứ tự |
-| Rừng có bao nhiêu thành phần? | 2 | 2 |
-| Duyệt DFS có thứ tự cố định không? | Có thể cố định theo thứ tự children | Phải chọn một thứ tự phụ để thực thi |
+| Is B a child of A? | Yes | Yes |
+| Who is the first child of A? | B | Not a specified logical property |
+| Does swapping B and C change the tree? | Yes, if child positions are stored | No, if parent–child relations and labels remain |
+| Does deleting edge A→B leave one tree? | No, two components remain unless reattached | Same as ordered tree |
+| How many components does the forest have? | 2 | 2 |
+| Does DFS have a fixed order? | Can be fixed by children order | Must pick an auxiliary order for execution |
 
-**Điểm mấu chốt:** thứ tự anh em **không làm đổi số nút, số cạnh hay quan hệ tổ tiên**. Nó ảnh hưởng **ngữ nghĩa vị trí**, chuỗi duyệt, cách so sánh hai cây có thứ tự và cách tuần tự hóa cấu trúc.
+**Key point:** sibling order **does not change node count, edge count, or ancestor relationships**. It affects **positional semantics**, traversal sequences, structural comparison of two ordered trees, and serialization.
 
-## 6. Bất biến cấu trúc của cây và rừng
+## 6. Structural Invariants of Trees and Forests
 
-Dù dùng mảng hay con trỏ, một biểu diễn cây có gốc hoặc rừng có gốc phải giữ các quy tắc sau:
+Whether using arrays or pointers, a rooted tree or rooted forest representation must uphold these rules:
 
-| Bất biến | Ý nghĩa | Nếu vi phạm |
+| Invariant | Meaning | If violated |
 | --- | --- | --- |
-| **Mỗi cây đúng một gốc** | Gốc không có cha; mọi nút khác có đúng một cha | Có thể xuất hiện nút mồ côi hoặc nhiều gốc trong cùng thành phần |
-| **Mỗi nút không phải gốc có một cha** | Không có hai đường độc lập từ gốc tới cùng nút | Cấu trúc không còn là cây thuần túy |
-| **Không có chu trình** | Không thể đi từ nút về chính nó theo liên kết cha→con | Duyệt có thể lặp vô hạn |
-| **Các thành phần rừng rời nhau** | Một nút không nằm đồng thời trong hai cây | Cấu trúc là DAG hoặc đồ thị chia sẻ nút, không còn rừng |
-| **Thứ tự con nhất quán** | Với cây có thứ tự, mỗi danh sách children xác định vị trí duy nhất | Đổi thứ tự làm đổi dữ liệu logic |
-| **Thông tin cha và con khớp nhau** | Nếu lưu cả parent và children, hai phía phải đồng bộ | Duyệt từ gốc và truy ngược parent cho kết quả mâu thuẫn |
-| **Root set chính xác** | Mọi nút không có cha thuộc đúng một gốc của rừng | Bỏ sót thành phần hoặc ghi trùng gốc |
+| **One root per tree** | Root has no parent; every other node has one parent | Orphan nodes or multiple roots in one component may appear |
+| **One parent per non-root node** | No two independent paths from root to the same node | Structure is no longer a pure tree |
+| **No cycles** | Cannot walk from a node back to itself via parent→child links | Traversals may loop infinitely |
+| **Disjoint forest components** | A node cannot belong to two trees simultaneously | Structure is a DAG or node-sharing graph, no longer a forest |
+| **Consistent child ordering** | For ordered trees, each children list defines unique positions | Reordering alters logical data |
+| **Matching parent and child info** | If both parent and children are stored, both sides must sync | Top-down traversal and bottom-up parent walks conflict |
+| **Accurate root set** | Every parentless node belongs to a unique root of the forest | Missing components or duplicate roots |
 
-Ví dụ ba cấu hình sai:
+Three invalid configurations:
 
 ```text
-Sai 1 — Một nút có hai cha:       Sai 2 — Có chu trình:
-A → C ← B                         A → B → C
-                                   ↑       |
-                                   └───────┘
+Invalid 1 — One node with two parents:   Invalid 2 — Contains a cycle:
+A → C ← B                                 A → B → C
+                                          ↑       |
+                                          └───────┘
 
-Sai 3 — Cùng nút xuất hiện ở hai cây:
+Invalid 3 — Same node appears in two trees:
 root A → X ← root B
 ```
 
-Các cấu trúc trên có thể có ý nghĩa dưới dạng **đồ thị** hoặc **DAG**, nhưng không thỏa định nghĩa **rừng các cây có gốc** đang học. Nếu một tổ chức cho phép nhân viên có hai người quản lý trực tiếp, mô hình một nút một cha có thể không phù hợp; cần cân nhắc đồ thị có hướng.
+These structures can be meaningful as **graphs** or **DAGs**, yet fail the definition of a **forest of rooted trees** studied here. If an organization allows employees to have two direct managers, a single-parent model may be unsuitable; consider a directed graph instead.
 
-### Cận cạnh là điều kiện cần nhưng chưa đủ
+### Edge Count Is Necessary but Not Sufficient
 
-Một cấu trúc n nút, r “gốc dự kiến” và n−r cạnh **không tự động là rừng có gốc**. Vẫn cần kiểm tra tính không chu trình, tính liên thông của từng thành phần và số cha. Ví dụ, có thể tồn tại một chu trình ở một nhóm và một nút cô lập khác mà tổng số cạnh vẫn tình cờ bằng n−r theo giá trị r được báo cáo sai.
+A structure with n nodes, r "claimed roots", and n−r edges **is not automatically a rooted forest**. You still must verify acyclicity, connectivity of each component, and parent counts. For instance, there could be a cycle in one group and another isolated node while the total edge count happens to equal n−r for a misreported r.
 
-**Cách kiểm tra thực tế:** bắt đầu từ từng gốc, duyệt các nút với tập `visited`; nếu gặp một nút đã thăm trong một nhánh/nhóm không được phép, hoặc phát hiện parent không khớp, báo cấu trúc không hợp lệ. Cuối cùng, mọi nút trong miền được quản lý phải được thăm đúng một lần.
+**Practical check:** starting from each root, traverse nodes with a `visited` set; if you encounter an already visited node within a disallowed branch/group, or detect mismatched parent links, report the structure as invalid. Finally, every node in the managed domain must be visited exactly once.
 
-## 7. Các cách biểu diễn trong bộ nhớ
+## 7. Memory Representations
 
-Một mô hình cây có thể có nhiều cách lưu vật lý. Chọn biểu diễn phải dựa trên các câu hỏi: có cần biết cha nhanh không, có cần chèn con theo vị trí không, có cần tìm con theo nhãn không, và thứ tự con có thuộc hợp đồng logic hay không?
+One tree model can have multiple physical storage layouts. Choosing a representation should depend on: do you need fast parent lookups, positional child insertion, child lookup by label, and is child order part of the logical contract?
 
-### 7.1. Mỗi nút chứa một danh sách con
+### 7.1. Each Node Holds a Children List
 
-Đây là cách tự nhiên cho **cây có thứ tự**:
+This is the natural choice for **ordered trees**:
 
 ```text
 Node:
@@ -274,7 +274,7 @@ Node:
     children = [child_0, child_1, ..., child_(d-1)]
 ```
 
-Với cây ở mục 1:
+For the tree in Section 1:
 
 ```text
 A.children = [B, C]
@@ -283,13 +283,13 @@ C.children = [F]
 D.children = E.children = F.children = []
 ```
 
-Nếu `children` là **mảng động**, lấy con thứ i mất O(1) sau kiểm tra biên; thêm cuối thường O(1) **khấu hao**; chèn vào giữa d phần tử có thể phải dịch O(d). Nếu dùng **danh sách liên kết** để lưu anh em, chèn sau nút anh em đã biết có thể O(1) nhưng lấy con thứ i phải duyệt O(i).
+If `children` is a **dynamic array**, getting the i-th child takes O(1) after bounds checks; appending at the end is typically O(1) **amortized**; inserting in the middle of d elements may shift O(d). If a **linked list** stores siblings, inserting after a known sibling node can be O(1) while accessing the i-th child requires O(i) traversal.
 
-Một **cây không thứ tự** vẫn có thể lưu các con trong list vì dễ lập trình. Khi đó, **vị trí trong list chỉ là chi tiết cài đặt**, không được đem ra làm tiêu chí bình đẳng hoặc quy định kết quả nếu hợp đồng không cam kết thứ tự.
+An **unordered tree** can still store children in a list for coding convenience. When doing so, **position in the list is merely an implementation detail** and must not be used as an equality criterion or to dictate output if the contract does not promise ordering.
 
-### 7.2. Mỗi nút chứa một tập các con
+### 7.2. Each Node Holds a Children Set
 
-Nếu thứ tự anh em không quan trọng, có thể dùng:
+If sibling order does not matter, you can use:
 
 ```text
 Node:
@@ -297,26 +297,26 @@ Node:
     children = {child_A, child_B, ...}
 ```
 
-Tập hợp ngăn cùng một **định danh nút** xuất hiện hai lần trong nhóm con của **một cha**, nhưng không tự ngăn nút ấy thuộc tập con của **hai cha khác nhau**. Cấu trúc vẫn phải quản lý tính sở hữu và kiểm tra chu trình.
+A set prevents the same **node identity** from appearing twice among **one parent's** children, yet does not by itself stop that node from appearing in the child sets of **two different parents**. The structure must still manage ownership and check for cycles.
 
-| Danh sách con | Tập các con |
+| Children list | Children set |
 | --- | --- |
-| Phân biệt con thứ nhất, thứ hai, ... | Không cam kết con thứ i |
-| Có thể chứa cùng tham chiếu hai lần nếu không kiểm tra | Loại trùng theo quy tắc bằng nhau/băm của phần tử |
-| Duyệt theo thứ tự list | Duyệt theo thứ tự nội bộ của set, không nên coi đó là ngữ nghĩa |
-| Chèn tại vị trí xác định được | Thêm/xóa thành viên, không có vị trí thứ tự |
+| Distinguishes 1st child, 2nd child, ... | No semantic notion of i-th child |
+| Can contain the same reference twice unless checked | Deduplicates by element equality/hash rules |
+| Traverses in list order | Traverses in internal set order, which must not be treated as semantic |
+| Inserts at a specified index | Adds/removes membership, no positional index |
 
-**Cẩn thận với cách định nghĩa bằng nhau:** trong Python, nếu nút được hash/so sánh theo `value`, hai nút khác nhau cùng nhãn có thể bị xem là một phần tử trong set. Nếu cần phân biệt **định danh nút**, hãy dùng đối tượng có equality theo identity, ID duy nhất hoặc một mô hình định danh tường minh.
+**Be careful how equality is defined:** in Python, if nodes are hashed/compared by `value`, two distinct nodes with the same label could be treated as a single element in a set. When **node identity** must be distinguished, use identity-based equality, unique IDs, or an explicit identifier model.
 
-### 7.3. Con đầu tiên – anh em kế tiếp
+### 7.3. First-Child / Next-Sibling
 
-Biểu diễn **first-child/next-sibling** chỉ cần **hai liên kết** tại mỗi nút:
+The **first-child/next-sibling** representation requires only **two links** per node:
 
-- `first_child` trỏ tới con đầu tiên, hoặc null nếu không có con.
-- `next_sibling` trỏ tới nút anh em kế tiếp, hoặc null nếu là nút con cuối cùng.
+- `first_child` points to the first child, or null if childless.
+- `next_sibling` points to the next sibling, or null if it is the last child.
 
 ```text
-Cây logic có thứ tự:
+Logical ordered tree:
 
         A
       / | \
@@ -324,7 +324,7 @@ Cây logic có thứ tự:
     / \
    E   F
 
-Các liên kết:
+Links:
 A.first_child = B
 B.next_sibling = C
 C.next_sibling = D
@@ -335,55 +335,55 @@ E.next_sibling = F
 F.next_sibling = null
 ```
 
-Để duyệt các con của A, bắt đầu ở `A.first_child` rồi đi theo `next_sibling` cho đến null. Với nút có d con, lấy **con thứ i** trong biểu diễn này thường phải đi qua O(i) liên kết anh em, khác với mảng con có truy cập chỉ số O(1).
+To iterate over A's children, start at `A.first_child` and follow `next_sibling` until null. For a node with d children, getting the **i-th child** in this representation usually traverses O(i) sibling links, unlike a children array with O(1) indexed access.
 
-Biểu diễn first-child/next-sibling giúp chuyển **cây tổng quát có thứ tự** sang hình thức có tối đa hai liên kết ra từ mỗi nút. Nhưng đó **không có nghĩa** cây tổng quát ban đầu trở thành **cây tìm kiếm nhị phân**: con trái/phải trong cách mã hóa này mang ý nghĩa “con đầu” và “anh em tiếp”, không phải quy tắc so sánh khóa.
+First-child/next-sibling encodes a **general ordered tree** into a form with at most two outgoing links per node. However, that **does not mean** the original general tree becomes a **binary search tree**: the left/right pointers in this encoding mean "first child" and "next sibling", not a key comparison rule.
 
-**Rừng có thứ tự** cũng có thể được mã hóa bằng một chuỗi `next_sibling` giữa các gốc. Ví dụ `A.next_sibling=G`, `G.next_sibling=K` biểu diễn dãy các cây gốc `[A,G,K]`. Khi làm vậy, phải phân biệt rõ **sibling của một nút trong cây** và **liên kết nối các gốc rừng** theo ngữ cảnh.
+An **ordered forest** can also be encoded by chaining `next_sibling` across roots. For example, `A.next_sibling=G`, `G.next_sibling=K` represents the root sequence `[A,G,K]`. When doing so, clearly distinguish **a node's sibling within a tree** from **a link chaining forest roots** by context.
 
-Với cây không thứ tự, ta vẫn *có thể* chọn một thứ tự lưu tùy ý rồi mã hóa bằng two-pointer, nhưng thứ tự ấy **không trở thành thuộc tính ngữ nghĩa** của cây gốc.
+For unordered trees, you can still *choose* an arbitrary storage order and encode with two pointers, yet that order **does not become a semantic property** of the original tree.
 
-### 7.4. Mảng cha và danh sách kề
+### 7.4. Parent Array and Adjacency Lists
 
-Khi mỗi nút có một ID từ 0 tới n−1, có thể lưu:
+When each node has an ID from 0 to n−1, you can store:
 
 ```text
-parent[i] = ID nút cha của i
-parent[i] = -1 nếu i là gốc của một cây
+parent[i] = ID of i's parent node
+parent[i] = -1 if i is the root of a tree
 ```
 
-Ví dụ rừng:
+Forest example:
 
 ```text
 ID:          0  1  2  3  4  5  6
-Nhãn:        A  B  C  D  E  F  G
+Label:       A  B  C  D  E  F  G
 parent:     -1  0  0  1  1  2 -1
 
-Cây A: A→{B,C}, B→{D,E}, C→{F}
-Cây G: chỉ có G
+Tree A: A→{B,C}, B→{D,E}, C→{F}
+Tree G: G alone
 ```
 
-Ưu điểm là tìm cha của nút i **O(1)** nếu parent được lưu theo chỉ số, và tìm gốc rừng bằng cách liệt kê các mục parent = −1. Nhưng mảng parent **không lưu sẵn thứ tự giữa các anh em**. Muốn tìm mọi con của A bằng cách quét toàn bộ mảng sẽ mất O(n) nếu chưa dựng chỉ mục ngược `children[A]`.
+The advantage is **O(1)** parent lookup for node i if `parent` is indexed, and finding forest roots by listing entries where parent = −1. Yet a parent array **does not store sibling order**. Finding all children of A by scanning the whole array takes O(n) unless a reverse index `children[A]` is built.
 
-Đối với **rừng vô hướng** trước khi chọn gốc, ta thường có **danh sách kề** của một đồ thị không chu trình. Chọn một gốc mỗi thành phần và duyệt DFS/BFS để tạo parent sẽ biến nó thành rừng có gốc; thứ tự duyệt phụ thuộc danh sách kề và quy tắc xử lý các đỉnh.
+For an **undirected forest** before choosing roots, we usually have an **adjacency list** of an acyclic graph. Picking one root per component and running DFS/BFS to build `parent` turns it into a rooted forest; traversal order depends on the adjacency list and vertex processing rules.
 
-### 7.5. So sánh biểu diễn
+### 7.5. Representation Comparison
 
-| Biểu diễn | Có giữ thứ tự anh em tự nhiên? | Tìm con thứ i | Tìm cha | Bộ nhớ metadata |
+| Representation | Preserves sibling order naturally? | Get i-th child | Find parent | Metadata memory |
 | --- | --- | --- | --- | --- |
-| Nút + **mảng động children** | Có | O(1) khi có nút cha | Phải lưu thêm parent hoặc tìm từ gốc | Tổng tham chiếu con O(n), cộng sức chứa dự phòng |
-| Nút + **set children** | Không mặc định | Không có phép toán con thứ i theo ngữ nghĩa | Cần parent riêng nếu muốn nhanh | O(n) tham chiếu/phần tử, thường thêm overhead băm |
-| **First-child/next-sibling** | Có theo chuỗi anh em | O(i) | Cần parent riêng hoặc tìm | Hai liên kết mỗi nút, O(n) |
-| **Parent array** | Không tự lưu | Cần dựng chỉ mục children hoặc quét O(n) | O(1) | Một mục parent mỗi nút, O(n) |
-| **Danh sách kề vô hướng** | Thứ tự kề tùy biểu diễn | Không phải danh sách con trước khi chọn gốc | Không xác định khi chưa chọn gốc | O(n+e), với rừng e=n-r |
+| Node + **dynamic array children** | Yes | O(1) given parent node | Must store parent or search from root | Total child refs O(n), plus spare capacity |
+| Node + **set children** | Not by default | No semantic i-th child operation | Needs separate parent for speed | O(n) refs/elements, usually extra hash overhead |
+| **First-child/next-sibling** | Yes, along sibling chain | O(i) | Needs separate parent or search | Two links per node, O(n) |
+| **Parent array** | Not stored automatically | Needs children index or O(n) scan | O(1) | One parent entry per node, O(n) |
+| **Undirected adjacency list** | Neighbor order depends on representation | Not a children list until rooted | Undefined until rooted | O(n+e), for forest e=n-r |
 
-Tất cả các cách trên đều có thể lưu tổng cộng O(n) thông tin liên kết cho **một rừng hợp lệ** nếu không lãng phí quá mức, vì số cạnh là n−r. Tuy nhiên, chi phí cấp phát từng nút, hash set, capacity dự phòng và payload có thể khiến lượng bộ nhớ thực tế rất khác nhau.
+All of these can store O(n) total link info for **a valid forest** without excessive waste, since edge count is n−r. However, per-node allocation overhead, hash sets, spare capacity, and payloads can cause actual memory usage to vary widely.
 
-## 8. Duyệt cây có thứ tự và rừng
+## 8. Traversing Ordered Trees and Forests
 
-**Duyệt** (*traversal*) là thăm các nút theo một quy tắc. Nếu cây có thứ tự, thứ tự con tạo ra một thứ tự kết quả xác định. Nếu cây không thứ tự, ta vẫn có thể chạy DFS/BFS, nhưng kết quả liệt kê phụ thuộc **thứ tự thực thi được chọn**; hai lần duyệt đúng có thể cho thứ tự liệt kê khác nhau.
+**Traversal** means visiting nodes according to a rule. If a tree is ordered, child order determines a specific output order. If a tree is unordered, DFS/BFS can still be run, yet the output sequence depends on the **chosen execution order**; two valid runs can produce different listing orders.
 
-Với cây:
+For the tree:
 
 ```text
           A
@@ -393,28 +393,28 @@ Với cây:
      D   E     F
 ```
 
-và giả định các con đọc từ trái sang phải:
+assuming children are read left to right:
 
-| Cách duyệt | Quy tắc | Kết quả |
+| Traversal type | Rule | Output |
 | --- | --- | --- |
-| **DFS tiền thứ tự** (*preorder*) | Thăm nút trước rồi lần lượt từng cây con | A, B, D, E, C, F |
-| **DFS hậu thứ tự** (*postorder*) | Thăm hết các cây con trước rồi thăm nút | D, E, B, F, C, A |
-| **BFS theo mức** (*level-order*) | Thăm theo khoảng cách tính từ gốc | A, B, C, D, E, F |
+| **Preorder DFS** | Visit node first, then each subtree in turn | A, B, D, E, C, F |
+| **Postorder DFS** | Visit all subtrees first, then the node | D, E, B, F, C, A |
+| **Level-order BFS** | Visit by increasing distance from root | A, B, C, D, E, F |
 
-**Không có định nghĩa inorder mặc định cho cây tổng quát có số con bất kỳ.** Duyệt *inorder* quen thuộc áp dụng trực tiếp cho **cây nhị phân** khi phân biệt hai vị trí trái/phải. Một bài toán cây n-nhánh có thể tự định nghĩa biến thể riêng, nhưng phải mô tả rõ.
+**There is no default inorder definition for a general tree with arbitrary child counts.** Standard *inorder* applies directly to **binary trees** with distinct left/right positions. An n-ary tree problem may define its own variant, yet must state it clearly.
 
-### Duyệt một rừng
+### Traversing a Forest
 
-Với rừng có thứ tự `[T_A,T_G,T_K]`, có hai quy tắc BFS cần phân biệt:
+For an ordered forest `[T_A,T_G,T_K]`, two BFS conventions must be distinguished:
 
-1. **Duyệt riêng từng cây:** BFS trên T_A đến hết, rồi T_G, rồi T_K.
-2. **BFS đa nguồn:** đưa tất cả gốc vào queue ngay từ đầu, thăm các gốc trước rồi mới tới các nút độ sâu 1 của từng cây.
+1. **Per-tree traversal:** finish BFS on T_A completely, then T_G, then T_K.
+2. **Multi-source BFS:** enqueue all roots at the start, visiting all roots first before moving to depth-1 nodes across trees.
 
-Hai cách đều hợp lệ nếu được đặc tả rõ, nhưng có thể cho **thứ tự khác nhau**. Với DFS tiền thứ tự của một rừng có thứ tự, thường duyệt **hết cây thứ nhất**, rồi tới cây tiếp theo.
+Both are valid if specified clearly, yet produce **different orders**. For preorder DFS of an ordered forest, one typically traverses **the entire first tree**, then the next tree.
 
-### Mã Python: tạo rừng và duyệt theo thứ tự con
+### Python Code: Creating a Forest and Traversing by Child Order
 
-Đoạn mã sau dùng `dataclass(eq=False)` để **hai đối tượng nút khác nhau vẫn được phân biệt theo identity**, kể cả khi có cùng nhãn. `children` là list: thứ tự phần tử trong list chính là thứ tự anh em.
+The snippet below uses `dataclass(eq=False)` so **two different node objects are still distinguished by identity**, even with identical labels. `children` is a list: element order in the list defines sibling order.
 
 ```python
 from collections import deque
@@ -427,13 +427,13 @@ class Node:
     children: list["Node"] = field(default_factory=list)
 
 
-# Cây thứ nhất: A(B(D,E), C(F))
+# First tree: A(B(D,E), C(F))
 d, e, f = Node("D"), Node("E"), Node("F")
 b = Node("B", [d, e])
 c = Node("C", [f])
 a = Node("A", [b, c])
 
-# Cây thứ hai và thứ ba.
+# Second and third trees.
 h = Node("H")
 g = Node("G", [h])
 k = Node("K")
@@ -442,12 +442,12 @@ forest = [a, g, k]
 
 def preorder_forest(roots):
     result = []
-    for root in roots:  # Duyệt hết từng cây theo thứ tự gốc.
+    for root in roots:  # Finish each tree in root order.
         stack = [root]
         while stack:
             node = stack.pop()
             result.append(node.label)
-            # Stack LIFO: đưa con cuối vào trước để lấy con đầu trước.
+            # LIFO stack: push last child first so first child pops first.
             stack.extend(reversed(node.children))
     return result
 
@@ -480,7 +480,7 @@ def bfs_each_tree(roots):
 
 def bfs_all_roots(roots):
     result = []
-    pending = deque(roots)  # BFS đa nguồn, khác với BFS từng cây.
+    pending = deque(roots)  # Multi-source BFS, differs from per-tree BFS.
     while pending:
         node = pending.popleft()
         result.append(node.label)
@@ -501,13 +501,13 @@ print(bfs_all_roots(forest))
 # ['A', 'G', 'K', 'B', 'C', 'H', 'D', 'E', 'F']
 ```
 
-Với **rừng hợp lệ** có n nút, mỗi thuật toán trên thăm mỗi nút đúng một lần, nên có thời gian **O(n)**. Vì mỗi cây có n−1 cạnh và rừng có n−r cạnh, tổng số lượt xét con vẫn tuyến tính.
+For a **valid forest** with n nodes, each algorithm above visits every node exactly once, taking **O(n)** time. Because each tree has n−1 edges and a forest has n−r edges, total child inspections remain linear.
 
-**Bộ nhớ phụ:** DFS dùng stack, có thể giữ O(n) tham chiếu trong trường hợp xấu; với DFS đệ quy, độ sâu lời gọi là O(h) theo chiều cao h. BFS dùng queue có thể giữ số nút của một mức (hoặc các gốc và mức đang xử lý), trường hợp xấu cũng O(n). Danh sách `result` lưu n nhãn, vì thế nếu tính **cả đầu ra**, mọi ví dụ trả list đều sử dụng thêm O(n) bộ nhớ.
+**Auxiliary space:** DFS uses a stack that can hold O(n) references in the worst case; with recursive DFS, call depth is O(h) for height h. BFS uses a queue that can hold the nodes of one level (or active roots and levels), also O(n) worst case. The `result` list stores n labels, so if **including output**, every list-returning example uses an extra O(n) space.
 
-### Kiểm tra chu trình khi dữ liệu chưa đáng tin
+### Cycle Checking When Data Is Untrusted
 
-Các hàm duyệt trên **giả định đầu vào đã là rừng hợp lệ**. Nếu có chu trình hoặc một nút được tham chiếu ở nhiều cây, chúng có thể lặp lại nút hoặc không dừng. Khi nhận dữ liệu từ bên ngoài, hãy kiểm tra cấu trúc trước:
+The traversal functions above **assume the input is already a valid forest**. If cycles exist or a node is referenced in multiple trees, they may repeat nodes or fail to halt. When accepting external data, validate the structure first:
 
 ```python
 def validate_forest(roots):
@@ -518,7 +518,7 @@ def validate_forest(roots):
             node = stack.pop()
             if node in seen:
                 raise ValueError(
-                    "Một nút bị lặp, có nhiều cha/gốc hoặc có chu trình"
+                    "A node is repeated, has multiple parents/roots, or forms a cycle"
                 )
             seen.add(node)
             stack.extend(node.children)
@@ -528,43 +528,43 @@ def validate_forest(roots):
 print(validate_forest(forest))  # 9
 ```
 
-Hàm kiểm tra này bảo đảm **không có nút lặp trong các đường đi từ tập gốc được cung cấp**, và kết thúc nếu cấu trúc là đồ thị hữu hạn có thể truy cập. Nó không tự phát hiện các nút **nằm ngoài mọi cây được liệt kê** khi chương trình còn lưu chúng ở một tập quản lý riêng. Muốn xác minh toàn bộ miền nút, phải so sánh số nút/ID đã thăm với tập nút dự kiến.
+This validation function guarantees **no duplicate nodes along paths from the provided root set**, and terminates if the reachable graph is finite. It does not detect nodes **lying outside all listed trees** if the program tracks them in a separate pool. To verify the full node domain, compare the visited count/IDs against the expected node set.
 
-## 9. Thêm, tách, ghép cây và rừng
+## 9. Adding, Splitting, and Merging Trees and Forests
 
-Thao tác cấu trúc thường thay đổi **liên kết cha–con**. Vì rừng không được có chu trình hoặc nút hai cha, mọi phép ghép/tách phải nêu rõ **điều kiện hợp lệ**.
+Structural operations often modify **parent–child links**. Because a forest cannot contain cycles or two-parent nodes, every merge/split must state **validity conditions**.
 
-### 9.1. Ghép nhiều cây dưới một gốc mới
+### 9.1. Merging Multiple Trees Under a New Root
 
-Cho rừng có thứ tự `[T_A,T_G,T_K]`, tạo một nút mới R rồi đặt:
+Given an ordered forest `[T_A,T_G,T_K]`, create a new node R and set:
 
 ```text
           R
         / | \
        A  G  K
        |  |  |
-    cây A G  K
+  trees A  G  K
 ```
 
-Khi đó ta có **một cây có gốc R**, và `children(R)=[A,G,K]` theo thứ tự đã chọn. Với n nút ban đầu và r cây, cây mới có `n+1` nút và `(n+1)-1=n` cạnh: ta đã thêm **r cạnh** từ R đến r gốc cũ, đúng với `(n-r)+r=n`.
+We then get **a single tree rooted at R**, with `children(R)=[A,G,K]` in the chosen order. With n initial nodes and r trees, the new tree has `n+1` nodes and `(n+1)-1=n` edges: we added **r edges** from R to the r old roots, matching `(n-r)+r=n`.
 
-Mã minh họa:
+Illustrative code:
 
 ```python
-new_root = Node("R", list(forest))  # Sao chép danh sách gốc.
+new_root = Node("R", list(forest))  # Copy the roots list.
 combined = [new_root]
 print(preorder_forest(combined))
 # ['R', 'A', 'B', 'D', 'E', 'C', 'F', 'G', 'H', 'K']
 ```
 
-**Điều kiện:** nút R phải mới, không đang nằm trong các cây; các thành phần đầu vào không chia sẻ nút. Nếu không, thao tác có thể tạo chu trình hoặc nút có nhiều cha. Việc tạo danh sách `r` con để gắn vào R cần O(r) vị trí; **không phải sao chép toàn bộ n nút** nếu chỉ nối tham chiếu.
+**Condition:** node R must be new and not already inside any of the trees; input components must not share nodes. Otherwise, the operation could create cycles or multi-parent nodes. Creating the list of `r` children to attach to R needs O(r) slots; **all n nodes do not have to be copied** if only references are linked.
 
-### 9.2. Bỏ gốc để thu được rừng
+### 9.2. Removing a Root to Obtain a Forest
 
-Nếu bỏ **nút gốc A** của một cây mà **giữ nguyên các cây con**, các con trực tiếp của A trở thành **các gốc mới** của một rừng:
+If **root node A** of a tree is removed while **keeping its subtrees**, A's direct children become **the new roots** of a forest:
 
 ```text
-Trước:                         Sau khi loại A:
+Before:                         After removing A:
 
        A                           B          C
       / \                         / \          \
@@ -572,66 +572,66 @@ Trước:                         Sau khi loại A:
     / \   \
    D   E   F
 
-Rừng có hai cây gốc B và C.
+Forest with two trees rooted at B and C.
 ```
 
-Nếu A có d con, thao tác này tạo d cây con. Trên một rừng có thêm các thành phần khác, bỏ gốc A của một thành phần sẽ **thay thành phần ấy bằng d cây con**. Số thành phần mới là `r-1+d` khi bỏ gốc của một thành phần trong rừng r cây.
+If A has d children, this operation creates d subtrees. In a forest containing other components, removing root A of one component **replaces that component with d subtrees**. The new component count is `r-1+d` when removing the root of one component in an r-tree forest.
 
-Với **rừng có thứ tự**, các gốc mới thường giữ thứ tự ban đầu `children(A)`. Với rừng không thứ tự, thứ tự liệt kê B và C không mang ý nghĩa.
+For an **ordered forest**, the new roots usually preserve the original `children(A)` order. For an unordered forest, listing order of B and C carries no meaning.
 
-### 9.3. Cắt một cây con khỏi cha
+### 9.3. Cutting a Subtree from Its Parent
 
-Nếu muốn tách cây con gốc B khỏi cây A:
+To detach the subtree rooted at B from tree A:
 
 ```text
-Trước: A(B(D,E), C(F))
+Before: A(B(D,E), C(F))
 
-Sau khi bỏ liên kết A → B:
+After removing link A → B:
 
-Thành phần 1: A(C(F))
-Thành phần 2: B(D,E)
+Component 1: A(C(F))
+Component 2: B(D,E)
 ```
 
-Một cây trở thành **hai cây**; các nút trong cây con B **không mất** và vẫn giữ quan hệ cha–con nội bộ. Nếu lưu `parent`, phải đặt `parent(B)=null`. Nếu lưu `children(A)` là list, cần xóa đúng vị trí B để không để tham chiếu cũ.
+One tree becomes **two trees**; nodes inside subtree B **are not lost** and retain their internal parent–child links. If `parent` is stored, set `parent(B)=null`. If `children(A)` is a list, remove B's exact entry so no stale reference remains.
 
-**Chi phí gỡ liên kết** phụ thuộc biểu diễn: nếu có cha A và vị trí B trong list, sửa phần tử có thể tốn O(degree(A)) do dịch các anh em sau B; nếu dùng danh sách liên kết và đã giữ nút đứng trước, gỡ có thể O(1). Nếu cần **tìm B** từ gốc mà không có chỉ mục, có thể phải duyệt O(n) trước khi gỡ.
+**Unlinking cost** depends on representation: given parent A and B's position in a list, removing the element can cost O(degree(A)) due to shifting siblings after B; using a linked list when already holding the preceding node makes removal O(1). If **B must be located** from the root without an index, finding it first may take O(n).
 
-### 9.4. Gắn một cây con dưới cha mới
+### 9.4. Attaching a Subtree Under a New Parent
 
-Muốn chuyển cả cây con gốc B sang làm con của G:
+To move the entire subtree rooted at B to become a child of G:
 
-1. Xác định B là gốc của cây cần di chuyển hoặc gỡ B khỏi cha cũ.
-2. Kiểm tra G **không nằm trong cây con B**; nếu G là hậu duệ của B, gắn B dưới G sẽ tạo chu trình.
-3. Kiểm tra B không đồng thời còn là con của một cha khác.
-4. Thêm B vào nhóm con của G (với cây có thứ tự cần chọn **vị trí chèn**).
-5. Nếu lưu parent/root set hoặc cache kích thước/chiều cao, cập nhật metadata liên quan.
+1. Ensure B is the root of the tree to move or detach B from its old parent.
+2. Verify G **is not inside subtree B**; if G is a descendant of B, attaching B under G creates a cycle.
+3. Verify B does not remain a child of another parent.
+4. Add B to G's children (for an ordered tree, choose the **insertion position**).
+5. If storing parent/root set or caching sizes/heights, update relevant metadata.
 
-Kiểm tra “G có là hậu duệ của B không?” có thể cần duyệt cây con B **O(k)** với k là số nút của cây con, nếu không duy trì chỉ mục tổ tiên. Vì vậy, **một lệnh gán con trỏ O(1) không đồng nghĩa toàn bộ thao tác di chuyển hợp lệ có chi phí O(1)**.
+Checking "is G a descendant of B?" may require traversing subtree B in **O(k)** where k is the subtree's node count, unless an ancestor index is maintained. Thus, **an O(1) pointer assignment does not mean the full valid move operation costs O(1)**.
 
-### 9.5. Xóa một nút bên trong cây có nhiều cách hiểu
+### 9.5. Deleting an Internal Node Has Multiple Interpretations
 
-Với nút B có hai con D, E, “xóa B” có thể mang nhiều ngữ nghĩa:
+For node B with two children D, E, "deleting B" can carry several meanings:
 
-- **Xóa toàn bộ cây con B:** B, D, E cùng biến mất khỏi cấu trúc.
-- **Xóa riêng B, đưa D và E thành con của A:** phải định nghĩa vị trí chèn D, E vào nhóm con của A nếu là cây có thứ tự.
-- **Xóa riêng B, tách D và E thành các thành phần độc lập:** số cây của rừng thay đổi.
+- **Delete the entire subtree B:** B, D, E all disappear from the structure.
+- **Delete only B, promoting D and E to children of A:** must define where D, E are inserted into A's children if ordered.
+- **Delete only B, splitting D and E into independent components:** the number of trees in the forest changes.
 
-Không được cài đặt một trong ba lựa chọn mà không công bố rõ đặc tả, vì chúng giữ lại những nút khác nhau và ảnh hưởng khác nhau đến số thành phần, thứ tự và bộ nhớ.
+Never implement one of these three options without publishing the exact specification, because they preserve different nodes and affect component counts, order, and memory differently.
 
-## 10. So sánh hai cây và tuần tự hóa
+## 10. Comparing Two Trees and Serialization
 
-Khi lưu hoặc truyền dữ liệu cây, “hai cây bằng nhau” là một câu hỏi cần có **đặc tả**. Có ít nhất ba cách hiểu thường gặp:
+When storing or transmitting tree data, "are two trees equal?" is a question requiring a **specification**. There are at least three common interpretations:
 
-1. **Cùng đối tượng nút:** hai biến trỏ tới đúng một nút trong bộ nhớ. Đây là khái niệm **định danh** (*identity*).
-2. **Cùng nhãn và cùng quan hệ cha–con:** có thể là hai bộ đối tượng khác nhau nhưng biểu diễn cùng phân cấp có nhãn.
-3. **Cùng hình dạng cây, bỏ qua nhãn:** chỉ xét cấu trúc phân nhánh.
+1. **Same node object:** two variables point to the exact same node in memory. This is **identity**.
+2. **Same labels and same parent–child relationships:** two separate sets of objects representing the same labeled hierarchy.
+3. **Same tree shape, ignoring labels:** considering only branching structure.
 
-Trong **cây có thứ tự**, khi so sánh theo cấu trúc, **con thứ i** phải tương ứng với **con thứ i**. Trong **cây không thứ tự**, các nhóm con có thể được **ghép cặp theo một phép hoán vị** phù hợp, miễn giữ nguyên gốc, nhãn (nếu được xét) và cấu trúc cây con.
+In an **ordered tree**, when comparing structurally, the **i-th child** must match the **i-th child**. In an **unordered tree**, child groups can be **paired under a suitable permutation**, as long as the root, labels (if considered), and subtree structures match.
 
-### Ví dụ đổi vị trí nhưng không đổi quan hệ cha–con
+### Example: Reordering Without Changing Parent–Child Relations
 
 ```text
-Cây P:               Cây Q:
+Tree P:               Tree Q:
 
     A                     A
    / \                   / \
@@ -643,19 +643,19 @@ P.children(A) = [B,C]
 Q.children(A) = [C,B]
 ```
 
-Nếu xét **cây có thứ tự có nhãn**, P và Q **khác nhau** vì vị trí của B, C đã đổi. Nếu xét **cây không thứ tự có nhãn**, chúng **tương đương về cấu trúc**: A vẫn là cha B, C và B vẫn là cha D.
+Viewed as **labeled ordered trees**, P and Q are **different** because B and C swapped positions. Viewed as **labeled unordered trees**, they are **structurally equivalent**: A is still parent of B and C, and B is still parent of D.
 
-**Không nên chỉ so sánh tập nhãn.** Ví dụ cây A→B→C và cây A có hai con B,C đều có tập nhãn {A,B,C}, nhưng quan hệ cha–con khác nhau nên không cùng cây không thứ tự.
+**Do not compare only label sets.** For instance, tree A→B→C and a tree where A has two children B, C both have label set {A,B,C}, yet their parent–child relationships differ so they are not the same unordered tree.
 
-### Mã Python: chữ ký cấu trúc có xét nhãn
+### Python Code: Labeled Structural Signature
 
-Với các nhãn chuỗi có thể so sánh, ta có thể xây một **chữ ký đệ quy** (*canonical representation*) từ cấu trúc cây:
+With comparable string labels, we can build a **recursive canonical signature** (*canonical representation*) from the tree structure:
 
 ```python
 def canonical(node, ordered=True):
     child_forms = [canonical(ch, ordered) for ch in node.children]
     if not ordered:
-        child_forms.sort()  # Không quan tâm thứ tự anh em.
+        child_forms.sort()  # Ignore sibling order.
     return (node.label, tuple(child_forms))
 
 
@@ -674,19 +674,19 @@ print(canonical(p, ordered=False) ==
       canonical(q, ordered=False))    # True
 ```
 
-Hàm trên là **minh họa cho cây hữu hạn, không có chu trình và nhãn là chuỗi**, không phải bộ thuật toán tối ưu cho dữ liệu rất lớn. Với cây sâu, đệ quy có thể vượt giới hạn lời gọi; sắp xếp các chữ ký lồng nhau có chi phí so sánh đáng kể. Nếu chỉ muốn so sánh **hình dạng, bỏ nhãn**, có thể tạo chữ ký chỉ chứa cấu trúc con mà không lưu `node.label`.
+The function above is an **illustration for finite, acyclic trees with string labels**, not an optimal algorithm suite for huge datasets. On deep trees, recursion can exceed call limits; sorting nested signatures carries substantial comparison cost. If you only want to compare **shape, ignoring labels**, construct the signature from child structures without storing `node.label`.
 
-Với **rừng không thứ tự**, còn phải bỏ qua thứ tự giữa các cây gốc. Một cách xây chữ ký logic là tính chữ ký không thứ tự cho từng cây rồi **sắp xếp tập các chữ ký gốc**; nếu có hai thành phần giống hệt nhau, cần giữ **cả hai lần xuất hiện**, không biến thành một set khử trùng.
+For an **unordered forest**, you must also ignore the order among root trees. One way to build a logical signature is to compute the unordered signature for each tree and then **sort the collection of root signatures**; if two components are identical, keep **both occurrences** rather than collapsing them into a deduplicated set.
 
-### Tuần tự hóa cây có thứ tự
+### Serializing an Ordered Tree
 
-Một cách viết ngắn cho cây ở mục 1 là:
+A compact notation for the tree in Section 1 is:
 
 ```text
 A(B(D,E),C(F))
 ```
 
-Khi truyền dữ liệu thực tế, cần tránh nhầm dấu phân cách trong nhãn và phải giữ cấu trúc bằng một định dạng rõ ràng. Ví dụ biểu diễn JSON lồng nhau cho cây có thứ tự:
+When transmitting real data, avoid ambiguity with delimiters inside labels and preserve structure with an explicit format. For example, nested JSON representation for an ordered tree:
 
 ```python
 import json
@@ -708,42 +708,42 @@ print(encoded)
 #  ["G", [["H", []]]], ["K", []]]
 ```
 
-**Định dạng này lưu thứ tự các cây gốc và thứ tự con**. Nếu đối tượng logic là một **rừng không thứ tự**, cùng dữ liệu có thể được ghi ra với một thứ tự list khác nhưng vẫn đại diện cùng rừng. Muốn file xuất ra **ổn định giữa các lần chạy**, cần quy tắc chuẩn hóa (ví dụ dựa vào nhãn/ID hoặc chữ ký cấu trúc), không dựa tùy tiện vào thứ tự duyệt của set.
+**This format stores root-tree order and child order.** If the logical object is an **unordered forest**, the same data can be written out in a different list order yet still represent the same forest. To make output files **deterministic across runs**, use a normalization rule (e.g., based on labels/IDs or structural signatures) rather than relying arbitrarily on set iteration order.
 
-Một vấn đề khác là **trùng nhãn**: hai nút có thể đều có nhãn “B”. Tuần tự hóa theo `label` vẫn thể hiện hai vị trí nút riêng trong cây lồng nhau, nhưng nếu muốn tham chiếu nút chính xác từ nơi khác, có thể cần **ID ổn định**. Nhãn hiển thị và định danh nút không nên bị đồng nhất một cách vô thức.
+Another issue is **duplicate labels**: two nodes might both have label "B". Serializing by `label` still captures two distinct node positions in the nested tree, yet if you need to reference a specific node from elsewhere, a **stable ID** may be required. Display labels and node identifiers should not be conflated unintentionally.
 
-## 11. Phân tích thời gian và bộ nhớ
+## 11. Time and Space Analysis
 
-Đặt:
+Let:
 
-- `n`: tổng số nút trong cây hoặc rừng;
-- `r`: số cây thành phần;
-- `d`: số con của nút đang thao tác;
-- `h`: chiều cao cây liên quan, tính theo số cạnh.
+- `n`: total number of nodes in the tree or forest;
+- `r`: number of tree components;
+- `d`: number of children of the node being operated on;
+- `h`: relevant tree height, in edges.
 
-Đối với rừng hợp lệ, số cạnh `e=n-r`. Vì vậy, việc đi qua toàn bộ các nút và liên kết cha–con thường mất O(n) thời gian.
+For a valid forest, edge count `e=n-r`. Thus, visiting all nodes and parent–child links typically takes O(n) time.
 
-| Thao tác | Biểu diễn/giả định | Thời gian điển hình | Bộ nhớ phụ |
+| Operation | Representation/assumption | Typical time | Auxiliary space |
 | --- | --- | --- | --- |
-| Lấy gốc của một cây đã biết | Giữ tham chiếu root | **O(1)** | O(1) |
-| Lấy con thứ i | `children` là mảng động và i hợp lệ | **O(1)** | O(1) |
-| Lấy con thứ i | `first_child/next_sibling` | **O(i)** | O(1) |
-| Thêm con cuối | Mảng động con còn chỗ hoặc tăng hình học | **O(1) khấu hao** | Có thể O(d) tạm thời khi mở rộng |
-| Chèn con tại vị trí i | Mảng động cần dịch các con phía sau | **O(d)** trường hợp xấu | O(1) ngoài buffer |
-| Kiểm tra một con trực tiếp | Hash set con, hash tốt | **O(1) trung bình/kỳ vọng** | O(1) |
-| Tìm nút theo nhãn không có chỉ mục | Duyệt tất cả nút khi cần | **O(n)** trường hợp xấu | Theo kiểu duyệt |
-| Duyệt DFS hoặc BFS toàn rừng | Rừng hợp lệ, mỗi cạnh xét một lần | **O(n)** | O(n) trường hợp xấu |
-| Tính số nút của toàn rừng | Không lưu metadata | **O(n)** | Có thể O(n) |
-| Đếm số cây thành phần | Đã giữ danh sách `roots` | **O(1)** nếu có sẵn length | O(1) |
-| Ghép r cây dưới gốc mới | Tạo danh sách r tham chiếu con | **O(r)** | O(r) cho danh sách con |
-| Tách cây con khi đã biết cha và vị trí | Gỡ một mục của mảng children | **O(d)** trường hợp xấu | O(1) ngoài buffer |
-| Kiểm tra chuyển cây con không tạo chu trình | Không có chỉ mục tổ tiên | Có thể **O(k)** trên k nút cây con | Theo kiểu duyệt |
+| Get root of a known tree | Stored root reference | **O(1)** | O(1) |
+| Get i-th child | `children` is dynamic array and i valid | **O(1)** | O(1) |
+| Get i-th child | `first_child/next_sibling` | **O(i)** | O(1) |
+| Append child at end | Dynamic array has capacity or geometric growth | **O(1) amortized** | Potentially O(d) temporarily on resize |
+| Insert child at index i | Dynamic array shifts trailing children | **O(d)** worst case | O(1) excluding buffer |
+| Check direct child | Hash set of children, good hash | **O(1) average/expected** | O(1) |
+| Find node by label without index | Traverse all nodes if needed | **O(n)** worst case | Depends on traversal |
+| DFS or BFS over entire forest | Valid forest, each edge inspected once | **O(n)** | O(n) worst case |
+| Count nodes in entire forest | No size metadata stored | **O(n)** | Potentially O(n) |
+| Count tree components | Maintaining `roots` list | **O(1)** if length available | O(1) |
+| Merge r trees under new root | Create list of r child refs | **O(r)** | O(r) for children list |
+| Detach subtree given parent & index | Remove entry from children array | **O(d)** worst case | O(1) excluding buffer |
+| Check subtree move for cycles | No ancestor index | Potentially **O(k)** on k-node subtree | Depends on traversal |
 
-**Không nhầm O(1) sửa liên kết với O(1) toàn thao tác.** Nếu phải đi tìm cha, xác minh nút thuộc cây, phát hiện hậu duệ hoặc cập nhật các bộ đếm kích thước ở mọi tổ tiên, tổng chi phí có thể lớn hơn nhiều.
+**Do not confuse O(1) link modification with O(1) total operation.** If you must find the parent, verify tree membership, detect descendants, or update size counters at every ancestor, total cost can be much higher.
 
-### Kích thước cây con và chiều cao
+### Subtree Size and Height
 
-Một nút có thể lưu metadata `subtree_size` và `height`:
+A node can store `subtree_size` and `height` metadata:
 
 \[
 \operatorname{subtree\_size}(v)
@@ -753,58 +753,58 @@ Một nút có thể lưu metadata `subtree_size` và `height`:
 \[
 \operatorname{height}(v)=
 \begin{cases}
-0, & \text{nếu }v\text{ không có con},\\
-1+\max_{c\in children(v)}\operatorname{height}(c), & \text{ngược lại}.
+0, & \text{if }v\text{ has no children},\\
+1+\max_{c\in children(v)}\operatorname{height}(c), & \text{otherwise}.
 \end{cases}
 \]
 
-Đối với một rừng, tổng số nút là tổng `subtree_size` ở các gốc; chiều cao lớn nhất của các thành phần là `max(height(root))` nếu rừng không rỗng. Với rừng rỗng, cần định nghĩa riêng giá trị chiều cao (thường không xác định hoặc dùng quy ước của ứng dụng).
+For a forest, total node count is the sum of `subtree_size` at the roots; maximum height across components is `max(height(root))` if non-empty. For an empty forest, define the height value separately (typically undefined or by app convention).
 
-**Đổi thứ tự các con không thay đổi kích thước hay chiều cao.** Nhưng thêm/cắt cây con có thể làm những metadata này thay đổi dọc theo đường tổ tiên; nếu cache chúng, phải cập nhật để tránh trả dữ liệu sai.
+**Reordering children does not change size or height.** However, attaching or detaching subtrees can change this metadata along the ancestor path; if cached, update them to avoid returning stale data.
 
-### Bộ nhớ biểu diễn
+### Representation Memory
 
-Một rừng có n nút và r cây có n−r liên kết cha–con. Biểu diễn `children` dùng danh sách ở mỗi nút lưu tổng cộng **n−r tham chiếu con**, cộng n đối tượng nút và metadata của từng danh sách. Do đó, lượng bộ nhớ mô hình thường là **O(n)** khi không tính payload có kích thước tùy ý, và khi phần capacity dự phòng được kiểm soát hợp lý.
+A forest with n nodes and r trees has n−r parent–child links. A `children` representation using lists at each node stores a total of **n−r child references**, plus n node objects and per-list metadata. Hence, model memory is typically **O(n)** excluding arbitrarily sized payloads and assuming spare capacity is reasonably bounded.
 
-Biểu diễn `first_child/next_sibling` dùng nhiều nhất hai tham chiếu liên kết tại mỗi nút, cũng O(n). Biểu diễn `parent[]` dùng n mục cha và một danh sách gốc. Một tập con dạng hash set có thể thêm nhiều bộ nhớ quản lý bảng băm; hiệu năng thực tế phụ thuộc số con mỗi nút và cách cấp phát.
+`first_child/next_sibling` uses at most two link references per node, also O(n). `parent[]` uses n parent entries and a root list. A hash-set children collection can add significant hash-table overhead; actual footprint depends on child count per node and allocator behavior.
 
-**Không nên nói mọi biểu diễn cây đều O(1) bộ nhớ** chỉ vì một nút có ít con. Tổng số nút n vẫn có thể rất lớn, và dữ liệu ở các nút có thể chiếm nhiều byte hơn các liên kết.
+**Do not claim every tree representation takes O(1) space** just because one node has few children. Total node count n can still be huge, and node payloads can occupy many more bytes than links.
 
-## 12. Ứng dụng, lựa chọn cấu trúc và sai lầm thường gặp
+## 12. Applications, Structure Choice, and Common Pitfalls
 
-### 12.1. Khi nào thứ tự anh em thực sự quan trọng?
+### 12.1. When Does Sibling Order Actually Matter?
 
-| Ứng dụng | Dạng mô hình thường thích hợp | Lý do |
+| Application | Typically suitable model | Reason |
 | --- | --- | --- |
-| **Cây DOM / cấu trúc giao diện** | Cây có thứ tự | Thứ tự phần tử con có thể ảnh hưởng hiển thị, tương tác và accessibility |
-| **Cây cú pháp biểu thức** | Cây có vị trí con xác định | Toán hạng trái/phải hoặc thứ tự đối số có thể làm thay đổi ý nghĩa |
-| **Menu nhiều cấp** | Cây có thứ tự khi cần thứ tự hiển thị | Cần đưa mục lên/xuống và chèn theo vị trí |
-| **Phân cấp nhóm/phòng ban** | Cây không thứ tự nếu thứ tự đồng cấp không quan trọng | Quan hệ cấp trên/cấp dưới mới là dữ liệu chủ đạo |
-| **Thư mục và nhiều ổ đĩa** | Rừng có gốc; thứ tự con tùy hợp đồng | Có thể có nhiều gốc, mỗi thư mục có các mục con |
-| **Danh sách kề của đồ thị** | Không tự động là cây | Một đỉnh có thể có nhiều đường tới và có chu trình |
-| **Cấu trúc của heap nhị phân** | Cây nhị phân có vị trí trái/phải | Còn phải thỏa tính chất heap và điều kiện hình dạng riêng |
+| **DOM trees / UI hierarchies** | Ordered tree | Child order can affect layout, interaction, and accessibility |
+| **Expression syntax trees** | Tree with fixed child positions | Left/right operands or argument order can change meaning |
+| **Multi-level menus** | Ordered tree when display order matters | Need to move items up/down and insert by position |
+| **Team/department hierarchies** | Unordered tree if peer order does not matter | Superior/subordinate relations are the primary data |
+| **Folders and multiple drives** | Rooted forest; child order per contract | Multiple roots can exist, each folder holds child items |
+| **Graph adjacency lists** | Not automatically a tree | A vertex can have multiple incoming paths and cycles |
+| **Binary heap structure** | Binary tree with left/right positions | Must also satisfy heap property and specific shape rules |
 
-**Lưu ý về thư mục:** một hệ thống tệp có liên kết tượng trưng (*symbolic link*), hard link hoặc mount có thể tạo ra đồ thị tham chiếu phức tạp hơn cây đơn thuần. Mô hình rừng phù hợp nếu ta chỉ xét **cấu trúc phân cấp sở hữu/đường dẫn theo một quy ước đã chọn**, không tùy tiện lần theo mọi loại liên kết rồi giả định không có chu trình.
+**Note on directories:** a file system with *symbolic links*, hard links, or mounts can create a reference graph more complex than a pure tree. A forest model fits if we restrict to **ownership/path hierarchy under a chosen convention**, rather than blindly following every link type and assuming acyclicity.
 
-### 12.2. Những lỗi thiết kế thường gặp
+### 12.2. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 | --- | --- | --- |
-| Dùng set nhưng yêu cầu con thứ i | Không có khái niệm vị trí thứ i đáng tin cậy | Dùng list hoặc xác định một thứ tự bổ sung |
-| Dùng list nhưng so sánh hai cây không thứ tự theo vị trí | Coi hai cây tương đương thành khác nhau | So sánh theo quan hệ/canonicalization không phụ thuộc hoán vị con |
-| Cho cùng một đối tượng Node vào children của hai cha | Tạo nhiều cha, phá mô hình cây | Chuyển quyền sở hữu, sao chép nút/cây hoặc dùng đồ thị nếu chủ ý chia sẻ |
-| Gắn một nút làm con của hậu duệ nó | Tạo chu trình | Kiểm tra quan hệ tổ tiên trước khi nối |
-| Quên loại nút gốc cũ khỏi roots khi gắn dưới cha | Danh sách gốc không còn đúng | Cập nhật root set cùng liên kết cha–con |
-| Nhầm BST với cây có thứ tự | Áp đặt so sánh khóa khi không có yêu cầu | Tách ràng buộc vị trí con khỏi ràng buộc khóa |
-| Đếm một rừng r cây như một cây đơn | Dùng nhầm n−1 cạnh | Rừng có n−r cạnh |
-| Duyệt không có quy tắc trên unordered tree nhưng đòi output cố định | Kiểm thử thất bại vì thứ tự liệt kê khác nhau | Chọn thứ tự sắp xếp rõ hoặc so sánh kết quả không phụ thuộc thứ tự |
-| Dùng inorder cho cây n-nhánh mà không định nghĩa | Kết quả không rõ nghĩa | Dùng preorder/postorder/BFS hoặc đặc tả inorder mở rộng |
-| Tự động bỏ mọi nút lá khi xóa cha | Mất nhiều dữ liệu hơn đặc tả | Nêu rõ xóa cả subtree, thay cha hay tách thành rừng |
-| Cho rằng tên/nhãn nút là định danh duy nhất | Gộp nhầm hai nút cùng nhãn | Dùng ID hoặc identity riêng khi cần |
+| Using a set while requiring the i-th child | No reliable notion of i-th position | Use a list or define an auxiliary ordering |
+| Using a list while comparing unordered trees by position | Treats equivalent trees as different | Compare via relations/canonicalization independent of child permutations |
+| Putting the same Node object in two parents' children | Creates multiple parents, breaks tree model | Transfer ownership, clone node/tree, or use a graph if sharing is intentional |
+| Attaching a node as a child of its descendant | Creates a cycle | Check ancestor relationships before linking |
+| Forgetting to remove an old root from `roots` when attaching under a parent | Root list becomes stale | Update root set together with parent–child links |
+| Confusing BSTs with ordered trees | Imposes key comparison where none is required | Separate child-position constraints from key constraints |
+| Counting an r-tree forest as a single tree | Wrongly uses n−1 edges | A forest has n−r edges |
+| Unspecified traversal on an unordered tree while expecting fixed output | Tests fail due to different listing orders | Pick an explicit sort order or compare order-independently |
+| Using inorder on an n-ary tree without defining it | Ambiguous result | Use preorder/postorder/BFS or specify extended inorder |
+| Automatically dropping all leaves when deleting a parent | Loses more data than specified | Specify whether to delete subtree, promote children, or split into a forest |
+| Treating node name/label as a unique identifier | Accidentally merges two nodes with the same label | Use IDs or object identity when needed |
 
-### 12.3. Cây nhị phân là trường hợp cần phân biệt vị trí trái/phải
+### 12.3. Binary Trees Require Distinguishing Left and Right Positions
 
-Một nút trong **cây nhị phân** có tối đa hai vị trí con: `left` và `right`. Hai cấu hình:
+A node in a **binary tree** has at most two child positions: `left` and `right`. These two configurations:
 
 ```text
    A              A
@@ -812,55 +812,55 @@ Một nút trong **cây nhị phân** có tối đa hai vị trí con: `left` v�
  B                  B
 ```
 
-**khác nhau** trong mô hình cây nhị phân: B nằm bên trái ở cấu hình thứ nhất và bên phải ở cấu hình thứ hai. Chỉ có “danh sách con gồm một phần tử B” là chưa đủ để phân biệt nếu không lưu **vị trí trái/phải** hoặc các ô trống.
+are **different** in the binary tree model: B is on the left in the first configuration and on the right in the second. Simply having "a children list containing one element B" is insufficient to distinguish them unless **left/right positions** or empty slots are recorded.
 
-Điều này làm rõ một điểm tinh tế: **cây nhị phân có thứ tự không chỉ có hai con khi đủ cả hai**, mà còn phân biệt **thiếu con trái** với **thiếu con phải**. Khi chuyển sang first-child/next-sibling, cần hiểu rằng **hai con trỏ mã hóa hai quan hệ khác**, không đơn giản thay thế tùy tiện các trường left/right của một cây nhị phân nghiệp vụ.
+This highlights a subtle point: **an ordered binary tree does not just have two children when both are present**, it also distinguishes **missing left child** from **missing right child**. When converting to first-child/next-sibling, understand that **the two pointers encode two different relationships** and cannot arbitrarily replace a domain binary tree's left/right fields.
 
-### 12.4. Checklist chọn mô hình
+### 12.4. Model Selection Checklist
 
-Trước khi quyết định dùng ordered tree, unordered tree hay forest, hãy trả lời:
+Before deciding on an ordered tree, unordered tree, or forest, answer:
 
-1. **Có bao nhiêu gốc?** Một gốc duy nhất hay nhiều thành phần độc lập?
-2. **Gốc đã được xác định chưa?** Nếu dữ liệu là đồ thị vô hướng không chu trình, phải chọn gốc cho mỗi thành phần khi cần parent/children.
-3. **Vị trí anh em có mang ý nghĩa không?** Có cần đổi chỗ, chèn trước/sau, xuất file giữ thứ tự?
-4. **Một nút có được nhiều cha không?** Nếu có, bài toán là DAG/đồ thị, không phải cây cơ bản.
-5. **Cần thao tác nào nhanh nhất?** Lấy con thứ i, kiểm tra con trực tiếp, tìm cha, duyệt toàn bộ, cắt/ghép subtree?
-6. **Nhãn và ID có khác nhau không?** Hai nút cùng nhãn có thể phải tồn tại độc lập.
-7. **Khi xóa một nút, điều gì xảy ra với các con?** Xóa cả cây con, đưa con lên cha, hay tách các cây con thành rừng?
-8. **Khi kết quả cần ổn định giữa các lần chạy, thứ tự được định nghĩa thế nào?** Không nên dựa vào thứ tự lặp vô tình của hash set.
+1. **How many roots?** A single root or multiple independent components?
+2. **Are roots already identified?** If the data is an acyclic undirected graph, pick a root per component when parent/children are needed.
+3. **Do sibling positions carry meaning?** Need to swap, insert before/after, or serialize preserving order?
+4. **Can a node have multiple parents?** If so, the problem is a DAG/graph, not a basic tree.
+5. **Which operations must be fastest?** Get i-th child, check direct child, find parent, full traversal, split/merge subtrees?
+6. **Are labels and IDs distinct?** Two nodes with the same label may need to exist independently.
+7. **When deleting a node, what happens to its children?** Delete entire subtree, promote to parent, or detach subtrees into a forest?
+8. **If output must be deterministic across runs, how is order defined?** Do not rely on incidental hash-set iteration order.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Cùng quan hệ cha–con, khác thứ tự?
+### Exercise 1 — Same Parent–Child Relations, Different Order?
 
-Cho cây P có gốc A, `children(A)=[B,C]`, `children(B)=[D]`. Cây Q có gốc A, `children(A)=[C,B]`, `children(B)=[D]`. Các nút cùng nhãn biểu diễn những vị trí tương ứng và không có con khác.
+Given tree P rooted at A, `children(A)=[B,C]`, `children(B)=[D]`. Tree Q rooted at A, `children(A)=[C,B]`, `children(B)=[D]`. Nodes with the same label represent corresponding positions and have no other children.
 
-**Câu hỏi:** P và Q có được xem là cùng cây có thứ tự không? Cùng cây không thứ tự có nhãn không?
+**Question:** Are P and Q considered the same ordered tree? The same labeled unordered tree?
 
-**Đáp án:** **Không cùng cây có thứ tự**, vì con thứ nhất của A khác nhau. **Cùng cây không thứ tự có nhãn**, vì vẫn có các quan hệ A→B, A→C và B→D.
+**Answer:** **Not the same ordered tree**, because A's first child differs. **Same labeled unordered tree**, because the relationships A→B, A→C, and B→D still match.
 
-### Bài 2 — Tính số cạnh của rừng
+### Exercise 2 — Computing Forest Edge Count
 
-Một rừng vô hướng có 14 đỉnh và 4 thành phần liên thông, mỗi thành phần là cây. Rừng có bao nhiêu cạnh? Nếu một đồ thị không chu trình có 12 đỉnh và 9 cạnh thì có bao nhiêu thành phần?
+An undirected forest has 14 vertices and 4 connected components, each a tree. How many edges does the forest have? If an acyclic graph has 12 vertices and 9 edges, how many components does it have?
 
-**Đáp án:** Với `n=14, r=4`, có `e=n-r=10` cạnh. Với `n=12, e=9`, số thành phần là `r=n-e=3`. Công thức chỉ áp dụng khi dữ liệu thực sự là **rừng không có chu trình**.
+**Answer:** For `n=14, r=4`, there are `e=n-r=10` edges. For `n=12, e=9`, component count is `r=n-e=3`. The formula applies only when the data is truly an **acyclic forest**.
 
-### Bài 3 — Cha, gốc và độ sâu
+### Exercise 3 — Parent, Roots, and Depth
 
-Cho mảng cha:
+Given parent array:
 
 ```text
 ID:       0  1  2  3  4  5  6
 parent:  -1  0  0  1  1  2 -1
 ```
 
-Hãy xác định các gốc, các con của nút 0, độ sâu nút 5 (đếm bằng số cạnh), số cây và số cạnh.
+Identify the roots, children of node 0, depth of node 5 (in edges), tree count, and edge count.
 
-**Đáp án:** Gốc là **0 và 6**; con trực tiếp của 0 gồm **1 và 2**; đường đi tới 5 là 0→2→5 nên depth(5)=2. Có `n=7, r=2` nên `e=7-2=5` cạnh. **Mảng cha không tự lưu thứ tự** giữa con 1 và con 2.
+**Answer:** Roots are **0 and 6**; direct children of 0 are **1 and 2**; path to 5 is 0→2→5 so depth(5)=2. With `n=7, r=2`, there are `e=7-2=5` edges. **The parent array does not automatically store order** between children 1 and 2.
 
-### Bài 4 — Duyệt một cây có thứ tự
+### Exercise 4 — Traversing an Ordered Tree
 
-Cho cây:
+Given the tree:
 
 ```text
       A
@@ -870,32 +870,32 @@ Cho cây:
  D   E     F
 ```
 
-Hãy viết kết quả **preorder**, **postorder** và **BFS theo mức**, với thứ tự con từ trái sang phải.
+Write the **preorder**, **postorder**, and **level-order BFS** outputs, with left-to-right child order.
 
-**Đáp án:**
+**Answer:**
 
 - Preorder: **A, B, D, E, C, F**.
 - Postorder: **D, E, B, F, C, A**.
 - BFS: **A, B, C, D, E, F**.
 
-Nếu đây là cây không thứ tự và không có quy ước sắp con bổ sung, ba dãy trên chỉ là **một trong những thứ tự duyệt hợp lệ**, không nhất thiết là thứ tự duy nhất phải xuất ra.
+If this is an unordered tree with no additional child-sorting rule, these three sequences are simply **one valid traversal order among others**, not necessarily the sole required output.
 
-### Bài 5 — BFS toàn rừng có một hay nhiều cách?
+### Exercise 5 — One or Multiple Ways to BFS a Forest?
 
-Rừng có thứ tự `[T_A,T_G]`, trong đó T_A có gốc A, hai con B,C và B có con D; T_G có gốc G và con H. Kết quả BFS nếu **duyệt hết từng cây** khác BFS nếu **cho tất cả gốc vào queue ban đầu** thế nào?
+Ordered forest `[T_A,T_G]`, where T_A has root A, two children B,C, and B has child D; T_G has root G and child H. How does BFS output differ when **finishing each tree in turn** versus **putting all roots in the initial queue**?
 
-**Đáp án:**
+**Answer:**
 
-- BFS từng cây: **A, B, C, D, G, H**.
-- BFS đa nguồn: **A, G, B, C, H, D**.
+- Per-tree BFS: **A, B, C, D, G, H**.
+- Multi-source BFS: **A, G, B, C, H, D**.
 
-Cả hai phù hợp với một **đặc tả tương ứng**. Tên “BFS trên rừng” một mình chưa đủ để suy ra một thứ tự xuất duy nhất.
+Both match a **corresponding specification**. Saying "BFS on a forest" alone is not enough to determine a single output sequence.
 
-### Bài 6 — First-child/next-sibling
+### Exercise 6 — First-Child / Next-Sibling
 
-Nút A có ba con có thứ tự `[B,C,D]`. Nút B có hai con `[E,F]`. Hãy viết các liên kết `first_child` và `next_sibling` cần thiết.
+Node A has three ordered children `[B,C,D]`. Node B has two children `[E,F]`. Write the required `first_child` and `next_sibling` links.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 A.first_child = B
@@ -908,50 +908,50 @@ E.next_sibling = F
 F.next_sibling = null
 ```
 
-Các nút C, D, E, F không có con nên `first_child=null` ở những nút ấy. Nút A không có anh em trong cây độc lập nên `A.next_sibling=null`.
+Nodes C, D, E, F have no children so their `first_child=null`. Node A has no siblings in an independent tree so `A.next_sibling=null`.
 
-### Bài 7 — Bỏ gốc, đếm lại số thành phần
+### Exercise 7 — Removing a Root, Recounting Components
 
-Rừng có ba thành phần gốc `[A,G,K]`, trong đó A có hai con trực tiếp B và C. Nếu **bỏ riêng nút A** và giữ nguyên hai cây con gốc B, C, các gốc mới là gì? Số thành phần thay đổi ra sao?
+A forest has three components rooted at `[A,G,K]`, where A has two direct children B and C. If **only node A is removed** while keeping the two subtrees rooted at B and C, what are the new roots? How does the component count change?
 
-**Đáp án:** Với rừng có thứ tự, danh sách gốc mới có thể là **[B,C,G,K]** theo quy tắc thay A bằng các con của A. Số thành phần từ 3 tăng thành `3-1+2=4`. Các nút hậu duệ của B, C vẫn tồn tại.
+**Answer:** For an ordered forest, the new root list can be **[B,C,G,K]** by replacing A with A's children. Component count increases from 3 to `3-1+2=4`. Descendant nodes under B and C remain intact.
 
-### Bài 8 — Cắt một cây con
+### Exercise 8 — Detaching a Subtree
 
-Cây `A(B(D,E),C(F))` được biểu diễn bằng các list con. Nếu cắt toàn bộ cây con gốc B ra khỏi A và giữ nguyên mọi nút, cấu trúc mới là gì? Có phải xóa ba nút B, D, E không?
+Tree `A(B(D,E),C(F))` is represented with children lists. If the entire subtree rooted at B is detached from A while keeping all nodes, what is the new structure? Are the three nodes B, D, E deleted?
 
-**Đáp án:** Ta có **rừng hai cây**: `A(C(F))` và `B(D,E)`. Không có nút nào bị hủy nếu thao tác là **tách subtree**; chỉ bỏ cạnh A→B. Nếu có `parent(B)`, phải đặt nó về null và cập nhật danh sách gốc.
+**Answer:** We get a **two-tree forest**: `A(C(F))` and `B(D,E)`. No nodes are destroyed when the operation is **subtree detachment**; only edge A→B is removed. If `parent(B)` exists, set it to null and update the root list.
 
-### Bài 9 — Nhận diện DAG thay vì cây
+### Exercise 9 — Recognizing a DAG Instead of a Tree
 
-Hai gốc A và B đều có một liên kết tới **cùng một đối tượng nút X**. Cấu trúc này có là rừng có gốc hợp lệ không? Nếu nhãn X giống nhau nhưng là **hai đối tượng nút độc lập**, kết luận có thay đổi không?
+Two roots A and B both hold a link to **the same node object X**. Is this structure a valid rooted forest? If the label X is the same yet they are **two independent node objects**, does the conclusion change?
 
-**Đáp án:** Khi cùng một đối tượng X thuộc cả hai thành phần, **không phải rừng**, vì X có hai cha và hai cây chia sẻ nút. Nếu thực sự có **hai đối tượng X khác nhau**, mỗi nút chỉ thuộc một cây, cấu trúc có thể là rừng hợp lệ. **Giá trị nhãn trùng không đồng nghĩa nút trùng định danh**.
+**Answer:** When the same object X belongs to both components, **it is not a forest**, because X has two parents and two trees share a node. If there truly are **two distinct X objects**, each node belongs to only one tree and the structure can be a valid forest. **Duplicate label values do not mean duplicate node identities.**
 
-### Bài 10 — Không nhầm ordered tree với BST
+### Exercise 10 — Not Confusing Ordered Trees with BSTs
 
-Một nút chứa giá trị 50 và có ba con có thứ tự `[80,10,30]`. Cây đó có phải cây có thứ tự hợp lệ không? Có thể kết luận là cây tìm kiếm nhị phân không?
+A node holds value 50 and has three ordered children `[80,10,30]`. Is that tree a valid ordered tree? Can it be concluded to be a binary search tree?
 
-**Đáp án:** **Có**, một cây có thứ tự tổng quát có thể có ba con theo bất kỳ thứ tự nào đã quy định. **Không thể coi nó là BST**, vì BST có tối đa hai vị trí con trái/phải và phải thỏa ràng buộc so sánh khóa.
+**Answer:** **Yes**, a general ordered tree can have three children in any specified order. **It cannot be treated as a BST**, because a BST has at most two left/right slots and must satisfy key-comparison constraints.
 
-### Bài 11 — Chiều cao và thứ tự anh em
+### Exercise 11 — Height and Sibling Order
 
-Cây có gốc A, hai con B,C; B có hai lá D,E; C không có con. Chiều cao của A bằng bao nhiêu nếu tính theo số cạnh? Nếu đổi `children(A)=[B,C]` thành `[C,B]` thì chiều cao có đổi không?
+A tree has root A, two children B,C; B has two leaves D,E; C has no children. What is A's height in edges? If `children(A)=[B,C]` is changed to `[C,B]`, does the height change?
 
-**Đáp án:** Đường dài nhất từ A tới D hoặc E có **2 cạnh**, nên height(A)=2. Đổi thứ tự anh em **không làm đổi chiều cao**, số nút, số cạnh hoặc quan hệ cha–con.
+**Answer:** The longest path from A to D or E has **2 edges**, so height(A)=2. Changing sibling order **does not change height**, node count, edge count, or parent–child relationships.
 
-### Bài 12 — Chọn biểu diễn theo phép toán
+### Exercise 12 — Choosing a Representation by Operation
 
-Một trình soạn thảo tài liệu phải thường xuyên truy cập **mục con thứ i** của một phần và chèn mục mới vào vị trí bất kỳ; thứ tự các mục phải được lưu. Trong ba lựa chọn `children` dạng mảng động, `children` dạng hash set và first-child/next-sibling, lựa chọn nào hợp lý làm điểm khởi đầu?
+A document editor must frequently access the **i-th child** of a section and insert new items at arbitrary positions; item order must be preserved. Among dynamic-array `children`, hash-set `children`, and first-child/next-sibling, which is the most reasonable starting choice?
 
-**Gợi ý đáp án:** **Mảng động các con** là lựa chọn tự nhiên vì giữ thứ tự và truy cập theo chỉ số O(1). Chèn ở giữa có thể phải dịch O(d) phần tử, nhưng hash set không có vị trí thứ i, còn first-child/next-sibling thường phải duyệt O(i) để tới con theo chỉ số. Khi d rất lớn và chèn giữa liên tục, có thể cân nhắc cấu trúc lưu dãy con chuyên dụng hơn.
+**Answer hint:** **Dynamic array of children** is the natural choice because it preserves order and provides O(1) indexed access. Middle insertions may shift O(d) elements, yet a hash set has no i-th position, and first-child/next-sibling usually traverses O(i) to reach a child by index. When d is very large with constant middle insertions, consider a specialized sequence structure.
 
-### Bài 13 — Rừng rỗng và nút đơn lẻ
+### Exercise 13 — Empty Forests and Isolated Single Nodes
 
-Một rừng không có nút thì số cây, số cạnh là bao nhiêu? Nếu thêm một nút K không có con thành một cây độc lập, các đại lượng thay đổi thế nào?
+In a forest with no nodes, what are the tree count and edge count? If a childless node K is added as an independent tree, how do the quantities change?
 
-**Đáp án:** Với rừng rỗng, `n=0, r=0, e=0` và công thức `e=n-r` vẫn đúng. Sau khi thêm K: `n=1, r=1, e=0`. K vừa là **gốc**, vừa là **lá**, chiều cao cây K bằng 0 theo quy ước đếm cạnh.
+**Answer:** For an empty forest, `n=0, r=0, e=0`, and `e=n-r` still holds. After adding K: `n=1, r=1, e=0`. K is both **root** and **leaf**, and tree K's height is 0 under the edge-counting convention.
 
 ---
 
-**Ghi nhớ:** **Cây có thứ tự** coi vị trí giữa các nút con là dữ liệu; **cây không thứ tự** chỉ cần quan hệ cha–con, không coi phép hoán vị anh em là thay đổi cấu trúc logic. **Rừng** gồm nhiều cây tách biệt, có thể có hoặc không có gốc và thứ tự giữa các thành phần theo đặc tả. Với rừng có n nút và r thành phần, **số cạnh là n−r**. Khi triển khai, hãy chọn biểu diễn phù hợp với thao tác, duy trì **một cha cho mỗi nút không phải gốc**, **không chu trình**, **không chia sẻ nút giữa các cây**, và nói rõ **thứ tự anh em có ý nghĩa hay không** trước khi duyệt, so sánh, ghép hoặc tách cây.
+**Key takeaway:** **Ordered trees** treat child positions as data; **unordered trees** only care about parent–child relationships and do not treat sibling permutations as logical structural changes. A **forest** consists of multiple disjoint trees, which may or may not have roots and inter-component ordering per specification. For a forest with n nodes and r components, **the edge count is n−r**. When implementing, choose a representation suited to your operations, maintain **one parent per non-root node**, **no cycles**, **no node sharing across trees**, and specify whether **sibling order matters** before traversing, comparing, merging, or splitting trees.

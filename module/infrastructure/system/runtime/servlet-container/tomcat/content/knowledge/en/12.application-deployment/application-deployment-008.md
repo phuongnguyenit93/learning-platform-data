@@ -1,58 +1,58 @@
-# Ảnh hưởng triển khai lại tới session và tác vụ đang chạy
+# Impact of Redeployment on Sessions and Running Tasks
 
-Khi triển khai một WAR mới lên Apache Tomcat, việc thay thế mã ứng dụng có thể tác động trực tiếp tới người dùng đang đăng nhập, HTTP request chưa trả kết quả, WebSocket đang mở và các tác vụ chạy nền. Ứng dụng mới khởi động thành công không có nghĩa người dùng đã được chuyển đổi an toàn: một đơn hàng đang ghi database có thể bị ngắt, session có thể mất dữ liệu, hoặc một job có thể chạy lại và gửi email hai lần.
+When deploying a new WAR to Apache Tomcat, replacing application code can directly affect logged-in users, pending HTTP requests, open WebSockets, and background tasks. A successful startup of the new application does not mean users were transitioned safely: an order writing to the database may be interrupted, sessions may lose data, or a job may rerun and send an email twice.
 
-Bài học này tập trung vào **vòng đời của ứng dụng khi reload, redeploy hoặc thay đổi instance Tomcat**, cách quản lý HttpSession và công việc đang thực thi, cùng quy trình triển khai giảm gián đoạn trong môi trường production. Chi tiết phụ thuộc phiên bản Tomcat, cấu hình Manager, cách tạo task và hạ tầng cân bằng tải; vì vậy cần phân biệt hành vi mặc định với khả năng chỉ có khi cấu hình thêm.
+This lesson focuses on the **application lifecycle during reload, redeploy, or Tomcat instance changes**, managing `HttpSession` and in-progress work, and deployment workflows that reduce disruption in production environments. Details depend on the Tomcat version, Manager configuration, how tasks are created, and load-balancing infrastructure; therefore, distinguish default behaviors from capabilities requiring extra configuration.
 
-## 1. Triển khai lại có thể xảy ra ở những cấp nào?
+## 1. At what levels can redeployment occur?
 
-Trong Tomcat, một ứng dụng web là một Context. Không phải mọi cách cập nhật ứng dụng đều gây ra cùng một mức độ gián đoạn.
+In Tomcat, a web application is a Context. Not every way of updating an application causes the same degree of disruption.
 
-| Thao tác | Phạm vi ảnh hưởng thường gặp | Tác động cần kiểm tra |
+| Operation | Typical scope of impact | Impact to verify |
 |---|---|---|
-| Reload Context | Dừng và khởi tạo lại Context, giữ Tomcat JVM hoạt động | ClassLoader ứng dụng được tạo lại; request và tài nguyên trong Context bị ảnh hưởng |
-| Undeploy rồi deploy WAR | Gỡ Context cũ và tạo Context mới | Session, endpoint, listener và công việc của Context cũ có thể bị chấm dứt |
-| Thay WAR trong `appBase` khi `autoDeploy` hoạt động | Tomcat phát hiện thay đổi và triển khai lại theo cơ chế của Host | Có khoảng chuyển đổi giữa phiên bản cũ và mới, phụ thuộc cách deploy |
-| Restart Tomcat instance | Tác động mọi Context trong JVM | Connector ngừng nhận traffic; session, request và tác vụ của mọi ứng dụng cần được xử lý |
-| Rolling deployment nhiều instance | Thay lần lượt từng instance sau load balancer | Session affinity/failover và việc drain traffic quyết định trải nghiệm người dùng |
-| Blue-green deployment | Chuyển lưu lượng giữa hai nhóm instance | Version cũ vẫn tồn tại trong giai đoạn chuyển traffic nhưng session và tác vụ cần chiến lược riêng |
-| Parallel deployment Tomcat | Cùng tồn tại nhiều version của cùng Context path | Session cũ có thể tiếp tục ở version cũ; session mới được định tuyến theo quy tắc version |
+| Reload Context | Stops and reinitializes the Context, keeping the Tomcat JVM running | Application ClassLoader is recreated; requests and resources in the Context are affected |
+| Undeploy then deploy WAR | Removes the old Context and creates a new Context | Sessions, endpoints, listeners, and work in the old Context may be terminated |
+| Replace WAR in `appBase` with `autoDeploy` active | Tomcat detects changes and redeploys per Host mechanism | Transition window exists between old and new builds, depending on deploy method |
+| Restart Tomcat instance | Affects every Context in the JVM | Connectors stop accepting traffic; sessions, requests, and tasks across all apps must be handled |
+| Multi-instance rolling deployment | Replaces instances one by one behind a load balancer | Session affinity/failover and traffic draining determine user experience |
+| Blue-green deployment | Shifts traffic between two instance groups | Old version stays alive during traffic cutover, yet sessions and tasks need a strategy |
+| Tomcat parallel deployment | Multiple versions of the same Context path coexist | Old sessions can stay on old version; new sessions route per version rules |
 
-`Reload`, `redeploy`, `restart` và `rollout` không thể được xem là tương đương. Khi mô tả thay đổi, cần nêu chính xác thao tác nào sẽ diễn ra và hệ thống còn bao nhiêu instance khả dụng.
+`Reload`, `redeploy`, `restart`, and `rollout` cannot be treated as equivalent. When describing a change, state precisely which operation will occur and how many instances remain available.
 
-## 2. Điều gì xảy ra khi Context cũ được dừng?
+## 2. What happens when the old Context is stopped?
 
-Một lượt chuyển phiên bản có thể hình dung như sau:
+A version transition can be pictured as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Trình duyệt
+    participant User as Browser
     participant LB as Reverse proxy / LB
-    participant Old as Context phiên bản cũ
-    participant Job as Task nền của bản cũ
-    participant New as Context phiên bản mới
+    participant Old as Old version Context
+    participant Job as Old build background task
+    participant New as New version Context
 
-    User->>LB: Request đang hoạt động
-    LB->>Old: Chuyển request
-    Note over Old: Bắt đầu reload / undeploy
-    Old->>Old: Dừng nhận công việc mới theo quy trình triển khai
-    Old->>Job: Yêu cầu dừng hoặc bàn giao task
-    Old-->>LB: Request hoàn tất hoặc bị ngắt
-    Note over Old: Hủy/đóng tài nguyên của Context
-    Note over New: Khởi tạo classloader, listener, servlet
-    LB->>New: Request mới sau chuyển traffic
-    New-->>User: Response từ phiên bản mới
+    User->>LB: Active request
+    LB->>Old: Forward request
+    Note over Old: Begin reload / undeploy
+    Old->>Old: Stop accepting new work per deploy workflow
+    Old->>Job: Request stop or hand off task
+    Old-->>LB: Request completes or is interrupted
+    Note over Old: Destroy/close Context resources
+    Note over New: Initialize classloader, listeners, servlets
+    LB->>New: New requests after traffic shift
+    New-->>User: Response from new version
 ~~~
 
-Sơ đồ là mục tiêu vận hành lý tưởng. Nếu chỉ ghi đè WAR và trông chờ auto-deploy, không thể mặc định Tomcat sẽ chờ vô hạn cho request lâu, job nền hoặc WebSocket hoàn tất. Các hoạt động đang chạy có thể kết thúc bất thường, phụ thuộc kiểu công việc và cơ chế dừng.
+This diagram illustrates an ideal operational goal. If you simply overwrite a WAR and rely on auto-deploy, you cannot assume Tomcat will wait indefinitely for slow requests, background jobs, or WebSockets to finish. Running operations may terminate abnormally depending on work type and stop mechanism.
 
-Một Context mới thường có Web Application ClassLoader mới. Singleton, static field, cache trong JVM, scheduler của ứng dụng và các object trong bộ nhớ của Context cũ không tự động được chuyển sang bản mới. Một số dữ liệu có thể được phục hồi khi có persistence/replication được cấu hình đúng, nhưng đó là cơ chế riêng cần thử nghiệm.
+A new Context usually gets a new Web Application ClassLoader. Singletons, static fields, in-JVM caches, application schedulers, and in-memory objects from the old Context are not automatically transferred to the new build. Certain data may be restored if persistence/replication is properly configured, but that is a separate mechanism requiring testing.
 
-## 3. HttpSession lưu ở đâu và vì sao có thể mất?
+## 3. Where is HttpSession stored and why can it be lost?
 
-`HttpSession` đại diện cho trạng thái phiên người dùng do Servlet container quản lý trong phạm vi một web application. Dữ liệu thường được truy cập qua `session.setAttribute(...)` và `session.getAttribute(...)`.
+`HttpSession` represents user session state managed by the Servlet container within one web application. Data is commonly accessed via `session.setAttribute(...)` and `session.getAttribute(...)`.
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpSession session = request.getSession();
@@ -60,38 +60,38 @@ session.setAttribute("cartId", "CART-123");
 session.setAttribute("locale", "vi_VN");
 ~~~
 
-Trình duyệt thường chỉ lưu **mã định danh session**, chẳng hạn cookie `JSESSIONID`. Nội dung `cartId` và `locale` không được tự động lưu trong cookie đó; nó nằm trong session store do Tomcat Manager quản lý.
+Browsers typically store only the **session identifier**, such as the `JSESSIONID` cookie. The contents of `cartId` and `locale` are not automatically stored in that cookie; they live in the session store managed by Tomcat's Manager.
 
-Sau khi Context cũ bị thay thế, có thể xuất hiện các tình huống:
+After the old Context is replaced, several outcomes are possible:
 
-1. Session cũ đã bị hủy và request sau tạo session mới. Người dùng có thể phải đăng nhập lại.
-2. Session được khôi phục từ file hoặc store đã cấu hình, nếu dữ liệu và lớp Java tương thích.
-3. Session được tìm tại một instance khác trong cluster nhờ replication hoặc external session store.
-4. Cookie `JSESSIONID` vẫn còn trong browser nhưng server không còn session tương ứng; cookie còn tồn tại **không** chứng minh session vẫn hợp lệ.
+1. The old session is destroyed and subsequent requests create a new session. Users may have to log in again.
+2. The session is restored from disk or a configured store, provided data and Java classes are compatible.
+3. The session is found on another cluster instance via replication or an external session store.
+4. The `JSESSIONID` cookie remains in the browser even though the server no longer holds that session; a cookie's presence **does not** prove the session is still valid.
 
-Một ứng dụng không nên xem HttpSession là kho lưu duy nhất cho dữ liệu nghiệp vụ quan trọng. Giỏ hàng, đơn hàng, tiến độ thanh toán hoặc bản nháp có giá trị cần được lưu ở hệ thống bền vững thích hợp, thường là database.
+An application should not treat `HttpSession` as the sole store for critical business data. Carts, orders, checkout progress, or valuable drafts belong in an appropriate persistent system, typically a database.
 
-### Session tồn tại khác với trạng thái đăng nhập còn hợp lệ
+### Session existence differs from valid login state
 
-Kể cả khi session được khôi phục, thông tin xác thực hoặc quyền truy cập có thể đã thay đổi. Token, principal, role, CSRF token và các đối tượng bảo mật cần được framework/ứng dụng kiểm tra theo chính sách tương ứng. Không giả định rằng deserialize được session là đủ để duy trì đăng nhập an toàn.
+Even if a session is restored, authentication details or permissions may have changed. Tokens, principals, roles, CSRF tokens, and security objects must be validated by the framework/application per policy. Do not assume deserializing a session suffices to maintain a secure login.
 
-## 4. Session Manager và khả năng giữ trạng thái qua restart
+## 4. Session Manager and state preservation across restarts
 
-Tomcat cho phép lựa chọn Session Manager. Khả năng lưu/phục hồi session phụ thuộc loại Manager, cách cấu hình và điều kiện dừng.
+Tomcat lets you choose a Session Manager. The ability to save/restore sessions depends on the Manager type, configuration, and stop conditions.
 
-| Cơ chế | Ý nghĩa | Giới hạn |
+| Mechanism | Meaning | Limitations |
 |---|---|---|
-| Session trong bộ nhớ của một instance | Truy cập nhanh, đơn giản | Mất trạng thái nếu instance/Context bị thay thế mà không có cơ chế lưu |
-| `StandardManager` với session persistence khi cấu hình phù hợp | Có thể serialize session ra đĩa và khôi phục trong một số lần dừng/khởi động hoặc reload bình thường | Không bảo đảm khi kill đột ngột; attribute cần serializable và tương thích |
-| `PersistentManager` + Store | Có thể lưu/passivate session vào store theo chính sách quản lý | Cần cấu hình, kiểm thử, bảo vệ store và đánh giá hiệu năng |
-| Cluster replication như `DeltaManager`/`BackupManager` | Sao chép trạng thái session giữa instance phù hợp trong cluster | Cần cấu hình cluster; có yêu cầu serialization, mạng, tương thích version và failover |
-| External session store do ứng dụng/framework quản lý | Dùng kho chung ngoài JVM, ví dụ database/Redis | Không tự có trong mọi Tomcat; phải cấu hình vòng đời, TTL và bảo mật |
+| In-memory sessions on a single instance | Fast access, simple | State lost if instance/Context is replaced without persistence |
+| `StandardManager` with session persistence when configured appropriately | Can serialize sessions to disk and restore across normal stop/start or reload | Not guaranteed on abrupt kill; attributes must be serializable and compatible |
+| `PersistentManager` + Store | Can save/passivate sessions to a store per management policy | Requires configuration, testing, store protection, and performance evaluation |
+| Cluster replication such as `DeltaManager`/`BackupManager` | Copies session state among eligible cluster instances | Requires cluster setup; carries serialization, network, version compatibility, and failover constraints |
+| Application/framework-managed external session store | Uses a shared external store such as database/Redis | Not built into every Tomcat; requires lifecycle, TTL, and security configuration |
 
-Tomcat có các lựa chọn persistence và clustering, nhưng chỉ nhắc tên Manager không bảo đảm session sống sót qua mọi redeploy. Đặc biệt, khi cấu trúc lớp Java thay đổi, dữ liệu session được serialize bằng lớp của phiên bản cũ có thể không đọc được ở phiên bản mới.
+Tomcat offers persistence and clustering options, yet merely naming a Manager does not guarantee sessions survive every redeploy. In particular, when Java class structures change, session data serialized by old-version classes may fail to deserialize in the new version.
 
-### Ví dụ vấn đề tương thích serialization
+### Example serialization compatibility issue
 
-Giả sử bản cũ lưu object vào session:
+Suppose the old version saves an object into the session:
 
 ~~~java
 public class CheckoutDraft implements java.io.Serializable {
@@ -100,35 +100,35 @@ public class CheckoutDraft implements java.io.Serializable {
 }
 ~~~
 
-Bản mới thay đổi class, tên package hoặc ý nghĩa các field. Nếu không thiết kế tương thích serialization, việc đọc session cũ có thể lỗi hoặc cho ra trạng thái không còn phù hợp nghiệp vụ. `serialVersionUID` giúp kiểm soát tương thích phiên bản serialization ở mức Java, nhưng không thay thế kiểm thử ngữ nghĩa dữ liệu.
+The new version changes the class, package name, or field semantics. Without backward-compatible serialization design, reading the old session may fail or yield semantically invalid business state. `serialVersionUID` helps manage Java serialization version compatibility, but does not replace testing data semantics.
 
-Với session cần giữ giữa các phiên bản, ưu tiên thuộc tính nhỏ, đơn giản, có khả năng tương thích rõ ràng (mã người dùng, mã giỏ hàng, tùy chọn hiển thị). Tránh lưu EntityManager, JDBC Connection, Thread, ServletContext, các tài nguyên không serializable hoặc object chứa trạng thái runtime vào HttpSession.
+For sessions that must survive across versions, favor small, simple attributes with clear compatibility (user ID, cart ID, display preferences). Avoid storing `EntityManager`, JDBC `Connection`, `Thread`, `ServletContext`, non-serializable resources, or runtime-bound objects inside `HttpSession`.
 
-### Không nhầm session persistence với dữ liệu nghiệp vụ bền vững
+### Do not confuse session persistence with durable business data
 
-Session persistence là cơ chế hỗ trợ trải nghiệm người dùng; nó không phải giải pháp bảo đảm giao dịch nghiệp vụ. Khi tiến trình dừng giữa lúc cập nhật đơn hàng, điều cần bảo đảm là trạng thái database và xử lý retry đúng, không phải chỉ khôi phục object trong HttpSession.
+Session persistence is a UX helper; it is not a business transaction guarantee. If a process stops mid-order update, what matters is database consistency and proper retry handling, not merely restoring objects in `HttpSession`.
 
-## 5. Session khi có nhiều instance sau load balancer
+## 5. Sessions with multiple instances behind a load balancer
 
-Trong mô hình nhiều Tomcat instance, cân bằng tải có thể gửi request của cùng người dùng tới các instance khác nhau.
+In a multi-Tomcat setup, load balancing can send subsequent requests from the same user to different instances.
 
-**Session affinity** (*sticky session*) cố gắng đưa các request tiếp theo của một người dùng về cùng instance. Cách này giúp ứng dụng dùng session cục bộ hoạt động bình thường trong lúc instance đó còn sống. Tuy nhiên, nếu instance bị rút khỏi cụm hoặc chết, session chưa được đồng bộ sang nơi khác có thể mất.
+**Session affinity** (*sticky sessions*) tries to keep subsequent requests from a user on the same instance. This lets apps using local sessions work normally while that instance stays up. However, if the instance is removed from the pool or dies, unsynchronized sessions are lost.
 
-**Replication** hoặc **shared session store** cho phép request trên instance khác tìm lại session, nếu đã cấu hình và dữ liệu phù hợp. Những cơ chế này vẫn phải xử lý xung đột cập nhật, độ trễ đồng bộ và phiên bản lớp Java.
+**Replication** or a **shared session store** lets requests on another instance locate the session, if properly configured and data-compatible. These mechanisms must still address update conflicts, sync latency, and Java class versions.
 
-Với rolling deployment, cần kiểm tra đồng thời:
+During a rolling deployment, verify concurrently:
 
-- Load balancer có giữ affinity không?
-- Có ít nhất một instance sẵn sàng nhận request trong suốt rollout không?
-- Session có được chia sẻ/replicate không, và dữ liệu có tương thích giữa hai phiên bản không?
-- Khi rút instance cũ, session có thời gian chuyển đổi hợp lý không?
-- Các phiên bản cũ và mới có dùng chung schema database và API tương thích không?
+- Does the load balancer maintain affinity?
+- Does at least one instance stay ready to handle requests throughout the rollout?
+- Are sessions shared/replicated, and is the data compatible across both versions?
+- When draining an old instance, do sessions get a reasonable transition window?
+- Do old and new versions share compatible database schemas and APIs?
 
-Sticky session có thể giảm chuyển session giữa các node trong trạng thái bình thường, nhưng không tự giải quyết yêu cầu không gián đoạn khi instance sở hữu session bị gỡ khỏi hệ thống.
+Sticky sessions reduce session bouncing between nodes during normal operation, but cannot prevent disruption when the node holding the session is taken out of service.
 
-## 6. Parallel deployment: giữ version cũ cho session cũ
+## 6. Parallel deployment: keeping old versions for old sessions
 
-Tomcat hỗ trợ nhiều version của cùng một ứng dụng trên **cùng context path** thông qua quy ước tên WAR có dấu `##`:
+Tomcat supports multiple versions of the same application on the **same context path** via the `##` WAR naming convention:
 
 ~~~text
 webapps/
@@ -136,43 +136,43 @@ webapps/
 └── shop##20261128.war
 ~~~
 
-Cả hai đều có context path `/shop`, nhưng container phân biệt version. Trong cơ chế parallel deployment của Tomcat:
+Both share context path `/shop`, yet the container distinguishes versions. In Tomcat's parallel deployment:
 
-- Session đang gắn với version cũ có thể tiếp tục được phục vụ bởi version đó.
-- Request không có session phù hợp thường được đưa tới version mới nhất theo quy tắc lựa chọn của Tomcat.
-- Version cũ cần được giữ tới khi các session cũ không còn cần nó, hoặc có chiến lược ép hết hạn/chuyển đổi được kiểm soát.
+- Sessions bound to the old version can continue being served by that version.
+- Requests without a matching session normally go to the latest version per Tomcat's selection rules.
+- The old version must be retained until old sessions no longer need it, or until a controlled expiration/transition policy runs.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-/shop  ── session của bản 20261101 ──> shop##20261101
-       └─ session mới              ──> shop##20261128
+/shop  ── session of 20261101 build ──> shop##20261101
+       └─ new session              ──> shop##20261128
 ~~~
 
-Parallel deployment hữu ích để giảm tác động của thay đổi class hoặc session schema. Nó không làm session của version cũ tự chuyển thành session của version mới và không giữ mã cũ mãi mãi. Cần theo dõi session còn hoạt động trên từng version, quyết định khi nào undeploy bản cũ và kiểm thử chức năng với nhiều phiên bản cùng tồn tại.
+Parallel deployment helps reduce the impact of class or session schema changes. It does not convert old-version sessions into new-version sessions, nor keep old code forever. Track active sessions per version, decide when to undeploy the old build, and test behavior with multiple versions coexisting.
 
-Nếu ứng dụng lưu dữ liệu chung vào database, cache, hàng đợi hoặc filesystem, hai version vẫn cần tương thích ở những tài nguyên đó. Parallel deployment chỉ giải quyết một phần bài toán chuyển version của ứng dụng web.
+If the application shares a database, cache, queue, or filesystem, both versions must still remain compatible across those shared resources. Parallel deployment only addresses part of web application versioning.
 
-## 7. HTTP request đang chạy sẽ ra sao?
+## 7. What happens to in-flight HTTP requests?
 
-Một request đồng bộ đã được giao cho worker thread có thể đang đọc body, chạy Servlet, gọi database hoặc ghi response. Nếu Context bị dừng hoặc JVM thoát trước khi công việc hoàn tất, kết quả phụ thuộc thời điểm và cách dừng:
+A synchronous request assigned to a worker thread may be reading the body, executing a Servlet, querying the database, or writing the response. If the Context stops or the JVM exits before work finishes, outcomes depend on timing and stop behavior:
 
-| Tình trạng request | Tác động có thể xảy ra | Rủi ro |
+| Request state | Possible outcome | Risk |
 |---|---|---|
-| Đang chờ trong proxy / mới kết nối | Bị từ chối, kết nối đóng hoặc được chuyển tới node còn hoạt động | 502/503, timeout, phải retry |
-| Đã vào Servlet và đang chờ database | Có thể tiếp tục một phần hoặc bị ngắt khi ngừng Context/JVM | Không xác định từ client liệu giao dịch đã commit |
-| Đang tải lên file lớn | Upload chưa hoàn tất, connection đứt | File tạm hoặc bản ghi dở dang |
-| Đang streaming response | Dữ liệu trả về một phần rồi socket đóng | Client nhận response thiếu |
-| Request vừa commit giao dịch nhưng chưa gửi response | Client nhận timeout dù giao dịch đã thành công | Retry có thể tạo bản ghi hoặc thanh toán trùng |
-| Request có xử lý `AsyncContext` | Async lifecycle có thể bị timeout/hủy khi Context ngừng | Callback không chạy hoặc response không hoàn tất |
+| Waiting in proxy / newly connected | Rejected, connection closed, or retried on a healthy node | 502/503, timeout, retry needed |
+| Inside Servlet waiting on database | May finish partially or be interrupted when Context/JVM stops | Client cannot tell whether transaction committed |
+| Uploading a large file | Upload incomplete, connection dropped | Partial temp files or incomplete records |
+| Streaming a response | Partial data returned before socket closes | Client receives truncated response |
+| Request just committed transaction before sending response | Client sees timeout despite committed transaction | Retries may create duplicate records or payments |
+| Request using `AsyncContext` | Async lifecycle may time out or cancel when Context stops | Callbacks do not run or response stays incomplete |
 
-Tomcat có cơ chế dừng Connector và thành phần nội bộ theo vòng đời, nhưng thao tác redeploy đơn giản không phải hợp đồng đảm bảo mọi HTTP request đang chạy đều được phục vụ tới cuối. Muốn bảo đảm giảm gián đoạn, cần điều phối ở load balancer và thiết kế endpoint có khả năng chịu retry.
+Tomcat has lifecycle hooks to stop Connectors and internal components, yet a simple redeploy is no guarantee every in-flight HTTP request finishes cleanly. To minimize disruption, coordinate draining at the load balancer and design endpoints to tolerate retries.
 
-### Phân biệt HTTP response với kết quả nghiệp vụ
+### Distinguishing HTTP response from business outcome
 
-Nếu `POST /orders` đã tạo đơn hàng rồi connection bị đứt trước khi client nhận `201 Created`, client không thể kết luận yêu cầu đã thất bại. Hệ thống nên hỗ trợ kiểm tra trạng thái hoặc idempotency key để tránh tạo hai đơn trong lần gửi lại.
+If `POST /orders` creates an order and the connection drops before the client receives `201 Created`, the client cannot conclude the request failed. Systems should support status checks or idempotency keys to avoid creating duplicate orders on retry.
 
-Ví dụ ý tưởng:
+Concept example:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -183,38 +183,38 @@ Content-Type: application/json
 {"cartId":"C-123"}
 ~~~
 
-Ứng dụng lưu khóa idempotency và kết quả đã xử lý trong kho bền vững với ràng buộc duy nhất. Khi request tương đương đến lại với cùng khóa, ứng dụng trả kết quả đã ghi nhận hoặc trạng thái hiện tại thay vì tạo giao dịch mới. Chỉ thêm header mà không kiểm soát ở backend sẽ không có tác dụng.
+The application stores the idempotency key and outcome in durable storage with a uniqueness constraint. When an equivalent request arrives again with the same key, the app returns the recorded result or current state instead of creating a new transaction. Adding the header without backend enforcement has no effect.
 
-## 8. Async Servlet, SSE và WebSocket khi redeploy
+## 8. Async Servlets, SSE, and WebSockets during redeploy
 
-**Async Servlet** dùng `AsyncContext` để giải phóng worker thread trong lúc đợi xử lý khác. Bản thân AsyncContext vẫn gắn với request/Context. Nếu Context bị dừng, container không có nghĩa vụ giữ request bất đồng bộ sống qua phiên bản mới. Async processing giúp sử dụng thread hiệu quả hơn, không làm task trở nên bền vững.
+**Async Servlets** use `AsyncContext` to free worker threads while waiting on other work. `AsyncContext` itself remains bound to the request/Context. When the Context stops, the container has no obligation to keep async requests alive across versions. Async processing improves thread efficiency; it does not make tasks durable.
 
-**Server-Sent Events (SSE)** duy trì HTTP response dạng stream kéo dài. Khi instance dừng, stream có thể bị đóng. Client cần hỗ trợ reconnect, và nếu muốn tiếp tục từ event chưa nhận thì server cần event ID và cơ chế replay tương thích.
+**Server-Sent Events (SSE)** maintain long-lived streaming HTTP responses. When the instance stops, streams close. Clients need reconnect logic, and resuming from missed events requires event IDs and compatible server replay support.
 
-**WebSocket** là kết nối tồn tại lâu sau HTTP upgrade. Khi ứng dụng bị undeploy hoặc instance dừng, phiên WebSocket có thể bị đóng. Browser/client cần nhận biết close, reconnect với backoff và tái xác thực/phục hồi subscription nếu cần.
+**WebSocket** is a persistent connection after HTTP upgrade. When an application undeploys or the instance stops, WebSocket sessions close. Browsers/clients must detect close events, reconnect with backoff, and re-authenticate or restore subscriptions as needed.
 
-Các kênh kết nối dài không nên giữ dữ liệu nghiệp vụ quan trọng chỉ trong bộ nhớ của kết nối. Để không mất thông điệp, hãy dùng cơ chế lưu, acknowledgment và replay phù hợp. Việc reconnect có thể đưa client tới version mới, vì vậy message schema cũng cần tương thích khi rolling deployment.
+Long-lived connection channels should not hold critical business data solely in connection memory. To prevent message loss, use durable storage, acknowledgments, and replay mechanisms. Reconnecting may land the client on a new version, so message schemas must stay compatible during rolling deployments.
 
-## 9. Tác vụ nền trong ứng dụng có thể tiếp tục, mất hoặc chạy trùng
+## 9. In-app background tasks may continue, vanish, or duplicate
 
-Ứng dụng có thể tạo công việc ngoài vòng đời của một HTTP request:
+Applications can spawn work outside an HTTP request lifecycle:
 
-- Job định kỳ bằng `ScheduledExecutorService`.
-- Công việc gửi email hoặc tạo báo cáo trong `ExecutorService`.
-- Consumer đọc message từ broker.
-- Thread tùy chỉnh được tạo bằng `new Thread(...)`.
-- Job của thư viện scheduler hoặc framework.
-- Callback I/O chạy sau khi HTTP response đã được gửi.
+- Periodic jobs via `ScheduledExecutorService`.
+- Email or report generation tasks in an `ExecutorService`.
+- Consumers reading messages from a broker.
+- Custom threads created via `new Thread(...)`.
+- Scheduler or framework library jobs.
+- I/O callbacks running after the HTTP response has been sent.
 
-Khi Context dừng, Tomcat gọi các lifecycle callback phù hợp, nhưng không thể luôn dừng an toàn mọi thread tự tạo trong ứng dụng. Một thread còn chạy có thể giữ reference tới Web Application ClassLoader cũ, gây **classloader leak** qua nhiều lần redeploy. Thread đó còn có thể truy cập resource đã đóng, ghi dữ liệu theo logic phiên bản cũ hoặc tạo công việc trùng với scheduler của phiên bản mới.
+When a Context stops, Tomcat invokes lifecycle callbacks, but cannot always safely halt every self-created thread in the application. A lingering thread can pin the old Web Application ClassLoader, causing **classloader leaks** across repeated redeploys. That thread may also access closed resources, write data using old-version logic, or duplicate work alongside the new version's scheduler.
 
-Do đó, không nên xem thread tự tạo là nơi tin cậy để lưu công việc quan trọng. Tối thiểu cần quản lý rõ quá trình khởi tạo và shutdown; với công việc quan trọng, hãy đưa task vào hệ thống bền vững độc lập với vòng đời webapp.
+Therefore, do not treat ad-hoc threads as reliable places for critical work. At a minimum, manage initialization and shutdown explicitly; for important jobs, offload tasks to a durable system independent of webapp lifecycles.
 
-## 10. Quản lý Executor theo vòng đời ServletContext
+## 10. Managing Executors via ServletContext lifecycle
 
-Một Executor dùng riêng cho ứng dụng cần được quản lý bởi một thành phần có lifecycle rõ ràng. `ServletContextListener` là một lựa chọn cho ứng dụng Servlet đơn giản.
+An application-specific Executor must be managed by a component with an explicit lifecycle. `ServletContextListener` is one choice for plain Servlet apps.
 
-Ví dụ sau minh họa tạo pool khi Context khởi động và yêu cầu dừng khi Context bị hủy:
+The following example creates a pool on Context startup and requests shutdown on Context destruction:
 
 ~~~java
 package com.example.web;
@@ -247,10 +247,10 @@ public class WorkerLifecycle implements ServletContextListener {
             return;
         }
 
-        executor.shutdown(); // Dừng nhận task mới
+        executor.shutdown(); // Stop accepting new tasks
         try {
             if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
-                executor.shutdownNow(); // Gửi interrupt đến task còn chạy
+                executor.shutdownNow(); // Interrupt running tasks
             }
         } catch (InterruptedException e) {
             executor.shutdownNow();
@@ -260,9 +260,9 @@ public class WorkerLifecycle implements ServletContextListener {
 }
 ~~~
 
-Đây là ví dụ vòng đời, không phải hệ thống job production hoàn chỉnh. Một pool thực tế cần giới hạn queue, xử lý từ chối task, ghi log lỗi, theo dõi số task chưa hoàn tất, shutdown deadline và tránh giữ classloader cũ. `shutdownNow()` chủ yếu gửi tín hiệu interrupt; nó không thể cưỡng bức kết thúc an toàn mọi thao tác blocking hay tác vụ bỏ qua interrupt.
+This is a lifecycle example, not a complete production job system. A real pool needs bounded queues, rejection handling, error logging, tracking of unfinished tasks, shutdown deadlines, and avoidance of old classloader retention. `shutdownNow()` primarily sends interrupt signals; it cannot forcefully terminate every blocking operation or tasks that ignore interrupts.
 
-Job phải hợp tác với cơ chế dừng:
+Jobs must cooperate with shutdown:
 
 ~~~java
 while (!Thread.currentThread().isInterrupted()) {
@@ -274,158 +274,158 @@ while (!Thread.currentThread().isInterrupted()) {
 }
 ~~~
 
-Ví dụ này minh họa việc kiểm tra interrupt; `nextTask()` và `process()` cần tự xử lý timeout, interruption, retry và đóng resource. Không dùng `Thread.stop()` để cưỡng bức dừng thread.
+This illustrates checking interrupts; `nextTask()` and `process()` must handle timeouts, interruption, retries, and resource closing themselves. Never use `Thread.stop()` to kill threads forcibly.
 
-Nếu ứng dụng dùng framework có lifecycle manager, ưu tiên tích hợp cơ chế shutdown của framework thay vì tạo thêm pool độc lập không được quản lý.
+If the application uses a framework with a lifecycle manager, integrate with the framework's shutdown mechanism rather than spawning unmanaged pools.
 
-## 11. Khi task cần sống qua redeploy: tách khỏi webapp
+## 11. When tasks must survive redeploy: decouple from the webapp
 
-Giả sử người dùng yêu cầu xuất báo cáo mất 5 phút. Nếu Servlet tạo thread trong JVM và trả `202 Accepted`, sau đó WAR bị thay, thread có thể biến mất giữa chừng. Client có mã công việc nhưng không có cách khôi phục tiến độ.
+Suppose a user requests a report export taking 5 minutes. If the Servlet spawns an in-JVM thread and returns `202 Accepted`, then the WAR is replaced, the thread can vanish mid-flight. The client has a job ID with no way to recover progress.
 
-Một thiết kế bền vững hơn:
+A more resilient design:
 
 ~~~mermaid
 flowchart LR
-    C[Client] -->|POST tạo báo cáo| A[Tomcat API]
-    A -->|Ghi job record| D[(Database)]
+    C[Client] -->|POST generate report| A[Tomcat API]
+    A -->|Write job record| D[(Database)]
     A -->|Enqueue job| Q[Durable queue]
     A -->|202 + jobId| C
-    W[Worker riêng] -->|Nhận task| Q
-    W -->|Ghi kết quả và trạng thái| D
+    W[Separate worker] -->|Poll task| Q
+    W -->|Write result and status| D
     C -->|GET /jobs/jobId| A
-    A -->|Đọc trạng thái| D
+    A -->|Read status| D
 ~~~
 
-Các nguyên tắc cần có:
+Required principles:
 
-- **Durability:** job và trạng thái được lưu bền vững trước khi cam kết đã nhận yêu cầu.
-- **Idempotency:** cùng job có thể được giao lại mà không tạo kết quả sai hoặc tác động lặp.
-- **Acknowledgment:** worker chỉ xác nhận hoàn tất khi đã xử lý và lưu trạng thái đúng.
-- **Retry:** phân biệt lỗi tạm thời với lỗi không thể phục hồi; đặt giới hạn retry và dead-letter policy.
-- **Lease/visibility timeout:** nếu worker dừng giữa chừng, job có thể được một worker khác nhận lại.
-- **Observability:** theo dõi số job đang chờ, đang chạy, thất bại và thời gian xử lý.
-- **Compatibility:** worker của phiên bản mới phải đọc được job do phiên bản cũ tạo hoặc có chiến lược version hóa payload.
+- **Durability:** jobs and statuses are persisted before acknowledging receipt.
+- **Idempotency:** the same job can be redelivered without corrupting state or duplicating side effects.
+- **Acknowledgment:** workers acknowledge completion only after processing and persisting the final state.
+- **Retry:** distinguish transient failures from permanent ones; configure retry limits and dead-letter policies.
+- **Lease/visibility timeout:** if a worker stops mid-flight, another worker can reclaim the job.
+- **Observability:** track queued, running, failed counts, and processing duration.
+- **Compatibility:** new-version workers must read jobs created by old versions, or payloads must be versioned.
 
-Với luồng cần cập nhật database rồi gửi message, cân nhắc **transactional outbox** để tránh tình huống đã commit database nhưng chưa kịp gửi message vào hàng đợi trước khi JVM dừng. Mẫu outbox cũng cần worker publish và xử lý idempotent; nó không tự đảm bảo exactly-once end to end.
+For flows that update a database and then publish a message, consider the **transactional outbox** pattern to avoid committing to the database without publishing to the queue before JVM shutdown. The outbox pattern also requires a publisher worker and idempotent handling; it does not automatically provide end-to-end exactly-once semantics.
 
-## 12. Database transaction và side effect khi ứng dụng dừng
+## 12. Database transactions and side effects on shutdown
 
-Một request có thể tạo side effect trước khi gửi response: ghi database, thanh toán, gửi email hoặc cập nhật hệ thống bên ngoài. Việc dừng Context không tự rollback mọi side effect đã xảy ra.
+A request may produce side effects before sending its response: database writes, payments, emails, or external API calls. Stopping a Context does not roll back side effects that already occurred.
 
-Ví dụ chuỗi hành động nguy hiểm:
+Example dangerous sequence:
 
-1. Servlet tạo đơn hàng trong database.
-2. Commit transaction thành công.
-3. JVM bị dừng trước khi gửi response.
-4. Client timeout và retry.
-5. Ứng dụng tạo đơn thứ hai nếu thiếu idempotency.
+1. Servlet creates an order in the database.
+2. Transaction commits successfully.
+3. JVM stops before sending the response.
+4. Client times out and retries.
+5. Application creates a second order if idempotency is missing.
 
-Một giao dịch database chỉ bao phủ những thao tác nằm trong transaction đó. Gửi email hoặc gọi payment gateway thường nằm ngoài transaction database nên cần chiến lược nhất quán riêng, chẳng hạn outbox, trạng thái xử lý và khóa idempotency.
+A database transaction only covers operations within that transaction. Sending emails or calling payment gateways usually lies outside the database transaction and needs its own consistency strategy, such as outbox, processing states, and idempotency keys.
 
-Trong rollout, phải bảo đảm bản cũ và mới có thể cùng làm việc với database trong giai đoạn chuyển tiếp. Khi schema cần thay đổi, áp dụng **expand–migrate–contract**: thêm cấu trúc mới tương thích, triển khai ứng dụng đọc/ghi phù hợp, chuyển dữ liệu rồi mới loại bỏ cấu trúc cũ sau khi không còn phiên bản phụ thuộc.
+During rollouts, ensure old and new builds can work against the database simultaneously during the transition. When schemas change, apply **expand–migrate–contract**: add backward-compatible structures, deploy applications reading/writing appropriately, backfill data, and remove old structures only once no running version depends on them.
 
-## 13. Graceful shutdown và connection draining
+## 13. Graceful shutdown and connection draining
 
-Mục tiêu của shutdown có kiểm soát là ngừng nhận request mới, cho công việc đủ điều kiện thời gian hoàn tất, rồi dừng instance trong giới hạn deadline đã định.
+Controlled shutdown aims to stop accepting new requests, grant eligible work time to complete, and stop the instance within a defined deadline.
 
 ~~~text
-Đánh dấu instance Not Ready
+Mark instance Not Ready
           |
           v
-Gỡ khỏi routing / bắt đầu drain
+Remove from routing / start drain
           |
           v
-Chờ request ngắn hoàn tất
+Wait for short requests to finish
           |
           v
-Ngừng nhận job mới, dừng consumer / scheduler
+Stop taking new jobs, stop consumers / schedulers
           |
           v
-Lưu checkpoint, nhả lease, đóng tài nguyên
+Save checkpoints, release leases, close resources
           |
           v
-Dừng Context / Tomcat
+Stop Context / Tomcat
           |
           v
-Đưa version mới vào nhận traffic
+Bring new version into traffic
 ~~~
 
-Một quy trình thực tế với load balancer:
+A practical workflow with a load balancer:
 
-1. Đảm bảo các node còn lại đủ sức xử lý tải.
-2. Đưa instance sắp thay sang trạng thái không nhận **request mới** qua readiness hoặc cơ chế deregister của load balancer.
-3. Chờ hết thời gian propagation của load balancer và theo dõi active requests/connections.
-4. Cho request ngắn hoàn tất trong drain timeout; xử lý riêng upload lớn, SSE và WebSocket.
-5. Ngừng nhận job mới; hoàn tất, checkpoint hoặc trả task chưa xử lý về queue.
-6. Dừng Tomcat bằng cơ chế quản lý service; kiểm tra tiến trình thoát và tài nguyên được giải phóng.
-7. Triển khai artifact mới, kiểm tra startup, readiness và smoke test.
-8. Chỉ đưa node trở lại khi đã sẵn sàng; tiếp tục với node tiếp theo.
+1. Verify remaining nodes can absorb the load.
+2. Put the target instance into a state that rejects **new requests** via readiness probes or load balancer deregistration.
+3. Wait for load balancer propagation and monitor active requests/connections.
+4. Allow short requests to complete within a drain timeout; handle large uploads, SSE, and WebSockets explicitly.
+5. Stop taking new jobs; complete, checkpoint, or return pending tasks to the queue.
+6. Stop Tomcat via the service manager; verify the process exits and resources are released.
+7. Deploy the new artifact, verify startup, readiness, and smoke tests.
+8. Return the node to service only once ready; repeat with the next node.
 
-**Readiness** và **liveness** khác nhau. Readiness cho biết node có nên nhận traffic mới hay không. Liveness cho biết tiến trình cần được khởi động lại hay không. Không nên dùng liveness failure như cách drain thường xuyên vì nó có thể khiến orchestration giết tiến trình trước khi request hoàn tất.
+**Readiness** and **liveness** are distinct. Readiness indicates whether a node should receive new traffic. Liveness indicates whether a process needs to be restarted. Never use liveness failure as a routine drain mechanism because orchestrators may kill the process before in-flight requests finish.
 
-Lệnh dừng JVM đột ngột, hết thời gian shutdown của orchestration hoặc sự cố máy chủ có thể bỏ qua cleanup. Vì vậy, ngay cả khi có graceful drain vẫn phải thiết kế task chịu retry và endpoint idempotent.
+Sudden JVM termination, orchestration shutdown timeouts, or host failures can bypass cleanup. Therefore, even with graceful draining, design retry-tolerant tasks and idempotent endpoints.
 
-## 14. Phân biệt reload tự động và quy trình release có kiểm soát
+## 14. Distinguishing automatic reloads from controlled release workflows
 
-Tomcat hỗ trợ nhiều cơ chế triển khai, ví dụ Host `autoDeploy`, `deployOnStartup`, `unpackWARs` hoặc Context `reloadable` tùy phiên bản.
+Tomcat supports various deployment features, such as Host `autoDeploy`, `deployOnStartup`, `unpackWARs`, or Context `reloadable` depending on version.
 
-- `reloadable=true` có thể khiến Context được reload khi thay đổi các class/thư viện được theo dõi; thường thuận tiện cho phát triển hơn production.
-- `autoDeploy=true` cho phép Host theo dõi thay đổi artifact trong lúc Tomcat chạy.
-- `deployOnStartup=true` cho phép Tomcat triển khai ứng dụng khi khởi động.
-- `unpackWARs=true` cho phép bung WAR thành thư mục ứng dụng.
+- `reloadable=true` lets a Context reload when watched classes/libraries change; generally better suited to development than production.
+- `autoDeploy=true` lets the Host watch artifact changes while Tomcat is running.
+- `deployOnStartup=true` lets Tomcat deploy apps at startup.
+- `unpackWARs=true` expands WARs into application directories.
 
-Các cơ chế tự động không thay thế chiến lược drain traffic và quản lý session/job. Trong production, thường nên xây dựng artifact bất biến, chuẩn bị WAR ngoài `appBase`, kiểm tra checksum, rồi chuyển sang release mới theo quy trình có thể quan sát và rollback.
+Automatic mechanisms do not replace traffic draining or session/job management. In production, typically build immutable artifacts, stage WARs outside `appBase`, verify checksums, and transition releases via an observable, rollback-capable workflow.
 
-Nếu sử dụng công cụ deploy qua Tomcat Manager, phải kiểm soát quyền và hiểu lệnh đó sẽ reload/undeploy Context nào. Không để chức năng deploy quản trị tiếp xúc trực tiếp với Internet.
+If deploying via Tomcat Manager, enforce access controls and know which Context a command will reload or undeploy. Never expose administrative deployment features directly to the Internet.
 
-## 15. Kịch bản triển khai tham khảo với hai Tomcat instance
+## 15. Reference deployment scenario with two Tomcat instances
 
-Giả sử hệ thống gồm `tomcat-a` và `tomcat-b` phía sau load balancer, đều chạy ứng dụng `/shop`.
+Assume a system has `tomcat-a` and `tomcat-b` behind a load balancer, both serving `/shop`.
 
-Trước triển khai:
+Before deployment:
 
 ~~~text
 User -> Load Balancer -> tomcat-a (v1)
                       -> tomcat-b (v1)
 ~~~
 
-Mục tiêu đưa cả hai lên v2 với khả năng phục vụ liên tục:
+Goal: upgrade both to v2 with continuous availability:
 
-1. Xác nhận v1 và v2 có thể dùng chung database schema, session data và API trong giai đoạn chuyển tiếp.
-2. Kiểm tra tài nguyên còn lại đủ để một node nhận lưu lượng trong lúc node kia drain.
-3. Đưa `tomcat-a` ra khỏi pool nhận traffic mới; kiểm tra active request và session affinity.
-4. Đợi request phù hợp hoàn tất, xử lý job có checkpoint/queue, dừng `tomcat-a`.
-5. Deploy WAR v2, khởi động, chạy config/health/readiness/smoke test.
-6. Đưa `tomcat-a` v2 vào pool và theo dõi error rate, p95 latency, active sessions, database pool.
-7. Lặp lại tương tự với `tomcat-b`.
-8. Tiếp tục quan sát phiên bản mới; chỉ dọn artifact cũ sau khi hết nhu cầu rollback.
+1. Confirm v1 and v2 can share the database schema, session data, and APIs during transition.
+2. Verify remaining capacity suffices for one node to carry traffic while the other drains.
+3. Remove `tomcat-a` from the new-traffic pool; check active requests and session affinity.
+4. Wait for eligible requests to complete, handle checkpointed/queued jobs, stop `tomcat-a`.
+5. Deploy WAR v2, start it, and run config/health/readiness/smoke tests.
+6. Add `tomcat-a` v2 to the pool and monitor error rate, p95 latency, active sessions, and database pool.
+7. Repeat the same steps for `tomcat-b`.
+8. Continue observing the new version; clean up old artifacts only after the rollback window ends.
 
-Nếu session chỉ lưu cục bộ và không có session migration, người dùng gắn với `tomcat-a` vẫn có thể mất phiên khi node đó bị gỡ. Rolling deployment đảm bảo năng lực phục vụ tổng thể khi làm đúng, nhưng **không tự bảo đảm giữ session** của từng người dùng.
+If sessions live only in local memory without session migration, users pinned to `tomcat-a` can still lose their sessions when that node is removed. Rolling deployment preserves overall serving capacity when executed properly, yet **does not automatically preserve sessions** for every user.
 
-Nếu các job chỉ được khởi động từ scheduler trong mỗi webapp, cần tránh v1 và v2 cùng chạy một lịch và tạo tác vụ trùng. Dùng scheduler/worker riêng, leader election, distributed lock có lease hoặc cơ chế bảo đảm đơn tác vụ phù hợp.
+If jobs are started by in-webapp schedulers, prevent v1 and v2 from running the same schedule and duplicating work. Use a separate scheduler/worker, leader election, lease-based distributed locks, or appropriate single-execution controls.
 
-## 16. Monitoring trong và sau redeploy
+## 16. Monitoring during and after redeploy
 
-Cần theo dõi chỉ số từ proxy, Tomcat, ứng dụng và dependency:
+Monitor metrics across the proxy, Tomcat, application, and dependencies:
 
-| Nhóm | Chỉ số cần quan sát | Ý nghĩa |
+| Category | Metrics to observe | Meaning |
 |---|---|---|
-| Người dùng | Tỷ lệ đăng nhập lại, session invalidation, lỗi CSRF | Phát hiện mất session và lỗi chuyển phiên |
-| HTTP | 5xx, 502/503, timeout, reset, active requests | Nhìn thấy gián đoạn và request dở dang |
-| Tomcat | Current threads busy, request processing time, Context deployment log | Phát hiện nghẽn thread và lỗi khởi tạo |
-| Session Manager | Active sessions, session creation/expiration, replication/persistence errors | Đánh giá khả năng duy trì session |
-| Async/WebSocket | Pending async, reconnect rate, connection close reason | Phát hiện luồng dài bị ngắt |
-| Jobs | Queue depth, retry, duplicate, in-progress, dead letter | Phát hiện job mất hoặc chạy trùng |
-| Database | Connection pool, lock wait, transaction rollback, deadlock | Theo dõi side effect khi chuyển phiên |
-| JVM | Heap, GC, thread count, classloader leak warnings | Phát hiện tài nguyên không được giải phóng |
+| Users | Re-login rate, session invalidations, CSRF errors | Detects lost sessions and transition errors |
+| HTTP | 5xx, 502/503, timeouts, resets, active requests | Surfaces disruptions and interrupted requests |
+| Tomcat | Current threads busy, request processing time, Context deploy logs | Detects thread saturation and init errors |
+| Session Manager | Active sessions, session creation/expiration, replication/persistence errors | Evaluates session retention |
+| Async/WebSocket | Pending async, reconnect rate, connection close reasons | Detects dropped long-lived connections |
+| Jobs | Queue depth, retries, duplicates, in-progress, dead letters | Detects lost or duplicated jobs |
+| Database | Connection pool, lock waits, transaction rollbacks, deadlocks | Monitors side effects during rollout |
+| JVM | Heap, GC, thread count, classloader leak warnings | Detects unreleased resources |
 
-JMX có thể cung cấp các metric của ThreadPool, GlobalRequestProcessor và Manager, nhưng tên ObjectName/thuộc tính cần kiểm tra theo phiên bản và cấu hình thực tế. Đọc access log kết hợp tracing và correlation ID để biết request nào bị ngắt đúng thời điểm deploy.
+JMX provides metrics for `ThreadPool`, `GlobalRequestProcessor`, and `Manager`, though exact `ObjectName`s/attributes must be checked against your Tomcat version and configuration. Combine access logs with tracing and correlation IDs to pinpoint which requests were interrupted during deploy.
 
-Tomcat có thể ghi cảnh báo về thread, ThreadLocal hoặc JDBC driver không được ứng dụng giải phóng khi Context dừng. Cần coi đó là tín hiệu cần sửa vòng đời tài nguyên, không chỉ là cảnh báo log có thể bỏ qua.
+Tomcat can log warnings about threads, `ThreadLocal`s, or JDBC drivers not released by the application when a Context stops. Treat those as signals to fix resource lifecycles rather than ignorable log noise.
 
-## 17. Thực hành kiểm chứng trên staging
+## 17. Staging verification exercise
 
-Có thể tạo ứng dụng thử nghiệm với một session attribute và một endpoint xử lý lâu:
+Create a test application with a session attribute and a long-running endpoint:
 
 ~~~java
 @WebServlet("/session-test")
@@ -444,9 +444,9 @@ public class SessionTestServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ cần các import `jakarta.servlet.annotation.WebServlet`, `jakarta.servlet.http.*` và `java.io.IOException` trên Tomcat 10.1; với Tomcat 9 thay bằng `javax.servlet.*`.
+This example needs `jakarta.servlet.annotation.WebServlet`, `jakarta.servlet.http.*`, and `java.io.IOException` imports on Tomcat 10.1; on Tomcat 9, use `javax.servlet.*`.
 
-Dùng cookie jar để giữ cùng session giữa các request:
+Use a cookie jar to retain the same session across requests:
 
 ~~~bash
 curl -i -c cookies.txt -b cookies.txt \
@@ -455,55 +455,54 @@ curl -i -c cookies.txt -b cookies.txt \
   http://localhost:8080/myapp/session-test
 ~~~
 
-Kết quả kỳ vọng trước redeploy là `count=1`, sau đó `count=2`. Sau khi triển khai lại trong staging, gọi lại URL bằng cùng cookie jar. Nếu count quay về 1, session cũ không được phục hồi trên đường đi này. Nếu count tiếp tục tăng, cần kiểm tra Manager/session store và xác nhận cơ chế đã giữ trạng thái, sau đó thử cả tình huống dừng bình thường và dừng đột ngột có kiểm soát.
+Expected results before redeploy are `count=1`, then `count=2`. After redeploying in staging, call the URL again with the same cookie jar. If `count` resets to 1, the old session was not restored along that path. If `count` keeps incrementing, inspect the Manager/session store to confirm what preserved state, then test both graceful stops and controlled abrupt stops.
 
-Để kiểm tra request dài, có thể tạo endpoint giả lập công việc có timeout và log mốc bắt đầu/kết thúc. Khi drain/redeploy, quan sát status trả về và side effect đã ghi. Không dùng transaction tài chính hoặc dữ liệu production thật cho thử nghiệm mất kết nối.
+To test long requests, build an endpoint simulating work with timeouts and log start/end timestamps. During drain/redeploy, observe returned statuses and recorded side effects. Never use financial transactions or real production data for disconnect testing.
 
-Kiểm tra riêng:
+Test separately:
 
-- Reload Context và redeploy WAR.
-- Restart Tomcat bình thường và instance bị dừng đột ngột.
-- Request ngắn, upload lớn, async request, SSE và WebSocket.
-- Job nền chạy vượt thời gian drain.
-- Session ở node bị rút khỏi load balancer.
-- V1/V2 đồng thời với schema và serialization khác nhau.
-- Khả năng rollback khi health check của v2 thất bại.
+- Context reload and WAR redeploy.
+- Graceful Tomcat restart and abrupt instance termination.
+- Short requests, large uploads, async requests, SSE, and WebSockets.
+- Background jobs exceeding the drain window.
+- Sessions on a node removed from the load balancer.
+- Concurrent V1/V2 with differing schemas and serialization.
+- Rollback behavior when V2 health checks fail.
 
-## 18. Bảng chẩn đoán các lỗi thường gặp
+## 18. Common failure diagnosis table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Người dùng bị logout ngay sau deploy | Session chỉ nằm trong Context/JVM cũ, persistence không hoạt động | Kiểm tra Session Manager, affinity, replication, lưu dữ liệu tối thiểu cần thiết |
-| Browser còn `JSESSIONID` nhưng giỏ hàng trống | Cookie không còn trỏ tới session có dữ liệu | Kiểm tra session store, timeout, app/context path, version |
-| `InvalidClassException` khi khôi phục session | Class/serialVersionUID không tương thích | Kiểm tra serializer, phiên bản class và chiến lược migrate |
-| Request `POST` timeout nhưng đơn vẫn tồn tại | Transaction đã commit trước khi response bị ngắt | Idempotency key và endpoint tra cứu trạng thái |
-| Email gửi hai lần sau rollout | Job bị retry hoặc scheduler của hai version cùng chạy | Job ID duy nhất, idempotent worker, scheduler coordination |
-| WebSocket đóng khi deploy | Context hoặc instance bị dừng | Reconnect/backoff và phục hồi subscription/event |
-| Thread leak warning khi undeploy | Task nền/thread pool/ThreadLocal chưa cleanup | Quản lý Executor lifecycle, interrupt, đóng resource |
-| 502/503 khi rolling deployment | Node chưa readiness, LB chưa drain hoặc thiếu capacity | Kiểm tra routing, health probe, drain timeout và headroom |
-| Session hoạt động trên node A nhưng mất ở node B | Chỉ lưu local session và thiếu affinity/replication | Kiểm tra LB cookie, session store, cluster config |
-| V1 lỗi sau migration database | Thay đổi schema không tương thích ngược | Expand–migrate–contract và phối hợp rollout |
-| Job treo sau restart | Trạng thái “running” không có lease/recovery | Lease timeout, checkpoint và cơ chế nhận lại task |
+| Users logged out right after deploy | Sessions lived only in old Context/JVM memory; persistence inactive | Check Session Manager, affinity, replication; store minimal required data |
+| Browser holds `JSESSIONID` yet cart is empty | Cookie no longer maps to a populated session | Check session store, timeout, app/context path, version |
+| `InvalidClassException` restoring session | Incompatible class/`serialVersionUID` | Check serializer, class versions, and migration strategy |
+| `POST` request times out yet order exists | Transaction committed before response was cut off | Idempotency keys and status lookup endpoints |
+| Emails sent twice after rollout | Job retried or schedulers on both versions ran | Unique job IDs, idempotent workers, scheduler coordination |
+| WebSockets close on deploy | Context or instance stopped | Reconnect/backoff and subscription/event recovery |
+| Thread leak warning on undeploy | Background task/thread pool/`ThreadLocal` not cleaned up | Manage Executor lifecycle, interrupts, close resources |
+| 502/503 during rolling deployment | Node not ready, LB did not drain, or insufficient capacity | Check routing, health probes, drain timeouts, and headroom |
+| Session works on node A but lost on node B | Local sessions only without affinity/replication | Check LB cookies, session store, cluster config |
+| V1 fails after database migration | Backward-incompatible schema change | Expand–migrate–contract and coordinate rollout |
+| Job stuck after restart | "Running" state lacks lease/recovery | Lease timeouts, checkpoints, and task reclamation |
 
-Không vội tăng HTTP timeout hoặc `maxThreads` khi gặp lỗi sau deploy. Cần đối chiếu thời điểm thay WAR/Context, lifecycle event, tình trạng session và log của hệ thống xử lý nền.
+Do not rush to increase HTTP timeouts or `maxThreads` when errors appear post-deploy. Correlate WAR/Context replacement timestamps, lifecycle events, session state, and background system logs.
 
-## 19. Checklist trước khi triển khai bản mới
+## 19. Pre-release checklist
 
-- [ ] Đã xác định thao tác thực hiện là reload, redeploy, restart, rolling, blue-green hay parallel deployment.
-- [ ] Đã mô tả rõ session nằm ở đâu và có tồn tại sau thao tác đó không.
-- [ ] Đã kiểm tra khả năng serialize, deserialize và tương thích session giữa các version khi có persistence/replication.
-- [ ] Đã đánh giá session affinity và khả năng failover nếu có nhiều node.
-- [ ] Đã xác định cách xử lý request đang chạy, upload lớn, async request, SSE và WebSocket.
-- [ ] Đã đặt drain timeout và shutdown deadline phù hợp với workload.
-- [ ] Đã dừng nhận job mới và có phương án hoàn tất, checkpoint hoặc trả job vào queue.
-- [ ] Tác vụ quan trọng có durable storage, retry, idempotency và trạng thái có thể tra cứu.
-- [ ] Scheduler giữa các version không tạo công việc trùng.
-- [ ] Listener/Executor/driver/cache kết thúc lifecycle sạch khi Context bị hủy.
-- [ ] API và database schema tương thích giữa v1 và v2 trong thời gian chuyển đổi.
-- [ ] Load balancer, readiness và health check được kiểm thử.
-- [ ] Có smoke test cho đăng nhập, giỏ hàng, checkout, gửi email và endpoint quan trọng.
-- [ ] Có ngưỡng rollback rõ ràng theo 5xx, timeout, lỗi session và job failure.
-- [ ] Đã thử rollout và rollback trên staging với request/session/job đang hoạt động.
+- [ ] Identified whether the operation is reload, redeploy, restart, rolling, blue-green, or parallel deployment.
+- [ ] Documented where sessions live and whether they survive the operation.
+- [ ] Verified serialization, deserialization, and cross-version session compatibility if persistence/replication is used.
+- [ ] Evaluated session affinity and failover behavior across multiple nodes.
+- [ ] Defined handling for in-flight requests, large uploads, async requests, SSE, and WebSockets.
+- [ ] Configured drain timeouts and shutdown deadlines suited to the workload.
+- [ ] Stopped accepting new jobs and planned completion, checkpointing, or queue return.
+- [ ] Critical tasks have durable storage, retries, idempotency, and queryable status.
+- [ ] Schedulers across versions cannot generate duplicate work.
+- [ ] Listeners/Executors/drivers/caches clean up lifecycles cleanly on Context destruction.
+- [ ] APIs and database schemas remain compatible between v1 and v2 during transition.
+- [ ] Load balancer, readiness, and health checks have been tested.
+- [ ] Smoke tests exist for login, cart, checkout, email sending, and critical endpoints.
+- [ ] Explicit rollback thresholds defined for 5xx, timeouts, session errors, and job failures.
+- [ ] Tested both rollout and rollback in staging with active requests, sessions, and jobs.
 
-Triển khai lại ứng dụng Tomcat không chỉ là thay file WAR. Context cũ có vòng đời riêng, session có thể nằm trong bộ nhớ hoặc store tùy cấu hình, request dài có thể bị gián đoạn, và task nền cần cơ chế dừng/phục hồi rõ ràng. Khi thiết kế session phù hợp, tách công việc dài khỏi vòng đời webapp, thực hiện drain traffic và bảo đảm idempotency, đội ngũ có thể chuyển phiên bản an toàn hơn mà vẫn kiểm soát được dữ liệu và trải nghiệm người dùng.
-
+Redeploying a Tomcat application is more than swapping a WAR file. The old Context has its own lifecycle, sessions may reside in memory or stores depending on configuration, long requests can be interrupted, and background tasks require explicit stop and recovery mechanisms. By designing sessions carefully, decoupling long-running work from webapp lifecycles, draining traffic, and enforcing idempotency, teams can transition versions more safely while protecting data and user experience.

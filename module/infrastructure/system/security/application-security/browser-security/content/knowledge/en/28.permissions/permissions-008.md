@@ -1,12 +1,12 @@
 # Permission prompt
 
-## 1. Permission prompt là gì?
+## 1. What is a permission prompt?
 
-**Permission prompt** là hộp thoại hoặc giao diện do browser hiển thị để hỏi người dùng có cho phép một website truy cập một khả năng nhạy cảm của thiết bị hay không. Ví dụ: sử dụng camera, microphone, vị trí, thông báo hoặc một số dữ liệu clipboard. Prompt là một phần của ranh giới bảo mật giữa website, browser, hệ điều hành và người dùng.
+A **permission prompt** is a dialog or UI displayed by the browser to ask the user whether to allow a website to access a sensitive device capability. Examples include using the camera, microphone, location, notifications, or certain clipboard data. The prompt is part of the security boundary between websites, the browser, the operating system, and the user.
 
-Một website không thể tự ý bật camera chỉ bằng cách thêm một thẻ HTML. Website phải gọi API phù hợp; browser kiểm tra secure context, trạng thái quyền, chính sách nhúng và các điều kiện khác. Nếu cần sự đồng ý, browser có thể hiển thị prompt để người dùng chọn cho phép hoặc từ chối.
+A website cannot unilaterally turn on the camera simply by adding an HTML tag. The website must call the appropriate API; the browser checks secure context, permission state, embedding policies, and other conditions. If consent is needed, the browser may show a prompt for the user to allow or deny.
 
-Ví dụ một trang cần vị trí có thể gọi Geolocation API sau khi người dùng nhấn nút:
+For example, a page needing location can call the Geolocation API after the user clicks a button:
 
 ```js
 const button = document.querySelector("#share-location");
@@ -23,115 +23,115 @@ button.addEventListener("click", () => {
 });
 ```
 
-Lời gọi API mới là hành động yêu cầu quyền. Permissions API có thể giúp ứng dụng hỏi browser về trạng thái hiện tại, nhưng chỉ truy vấn trạng thái không tự hiển thị prompt và cũng không cấp quyền.
+Calling the API is the action that requests permission. The Permissions API can help an application ask the browser about the current state, but merely querying state neither displays a prompt nor grants permission.
 
-Trong module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, permission prompt liên quan đến browser security boundary, origin, secure context, iframe và chính sách bảo vệ dữ liệu. Bài học tập trung vào vòng đời của quyền, cách browser quyết định hiển thị prompt, cách ứng dụng xử lý grant/deny và cách thiết kế yêu cầu quyền minh bạch.
+In the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module, permission prompts relate to browser security boundaries, origins, secure contexts, iframes, and data protection policies. This lesson focuses on the permission lifecycle, how browsers decide when to display prompts, how applications handle grants/denials, and how to design transparent permission requests.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích permission prompt và vai trò của browser trong việc cấp quyền.
-2. Phân biệt Permissions API với API thực sự yêu cầu quyền.
-3. Hiểu các trạng thái `granted`, `prompt` và `denied`.
-4. Xác định yêu cầu secure context, origin và user activation của từng API.
-5. Xử lý trường hợp người dùng cho phép, từ chối hoặc thu hồi quyền.
-6. Hiểu cách Permissions Policy giới hạn quyền trong iframe.
-7. Thiết kế UX yêu cầu quyền đúng thời điểm, đúng mục đích và với dữ liệu tối thiểu.
-8. Kiểm tra trạng thái permission trong browser DevTools và cài đặt website.
+1. Explain permission prompts and the browser's role in granting permissions.
+2. Distinguish the Permissions API from APIs that actually request permissions.
+3. Understand the `granted`, `prompt`, and `denied` states.
+4. Identify secure context, origin, and user activation requirements for each API.
+5. Handle cases where users allow, deny, or revoke permissions.
+6. Understand how Permissions Policy restricts permissions in iframes.
+7. Design UX that requests permissions at the right time, for the right purpose, and with minimal data collection.
+8. Inspect permission states in browser DevTools and website settings.
 
-## 2. Browser là bên thực thi quyết định quyền
+## 2. The browser enforces permission decisions
 
-Website có thể yêu cầu sử dụng một tính năng, nhưng browser quyết định request có đủ điều kiện và có được phép tiếp tục hay không. Tùy API, browser có thể:
+A website can request to use a feature, but the browser decides whether the request meets all requirements and may proceed. Depending on the API, the browser may:
 
-- Cho phép ngay vì người dùng đã cấp quyền trước đó.
-- Hiển thị prompt để hỏi người dùng.
-- Từ chối vì người dùng đã chặn quyền.
-- Từ chối vì document không ở secure context.
-- Từ chối vì iframe hoặc document bị Permissions Policy giới hạn.
-- Yêu cầu user activation hoặc điều kiện tương tác khác.
-- Không hỗ trợ API hoặc loại permission được hỏi.
+- Allow immediately because the user granted permission previously.
+- Display a prompt to ask the user.
+- Deny because the user blocked the permission.
+- Deny because the document is not in a secure context.
+- Deny because the iframe or document is restricted by Permissions Policy.
+- Require user activation or other interaction conditions.
+- Not support the API or queried permission type.
 
-Một quyết định permission thường gắn với origin của document yêu cầu. Quyền camera của `https://app.example.com` không tự động đồng nghĩa `https://other.example.com` cũng được quyền sử dụng camera.
+A permission decision is typically bound to the requesting document's origin. Camera permission for `https://app.example.com` does not automatically mean `https://other.example.com` is also allowed to use the camera.
 
-### 2.1. Các thành phần tham gia
+### 2.1. Participating components
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Website/document | Gọi API và giải thích cho người dùng vì sao cần quyền |
-| Browser | Kiểm tra origin, secure context, policy và trạng thái permission; hiển thị prompt |
-| Người dùng | Cho phép, từ chối hoặc thay đổi quyết định trong cài đặt |
-| Hệ điều hành | Có thể yêu cầu cấp quyền ở cấp thiết bị hoặc chặn ứng dụng browser |
-| Thiết bị/dịch vụ | Cung cấp camera, microphone, vị trí hoặc tính năng tương ứng |
+| Website/document | Calls the API and explains to the user why the permission is needed |
+| Browser | Checks origin, secure context, policy, and permission state; displays prompt |
+| User | Allows, denies, or changes the decision in settings |
+| Operating system | May require device-level grants or block the browser application |
+| Device/service | Provides the camera, microphone, location, or corresponding capability |
 
-Vì vậy, `granted` ở browser chưa chắc đã đủ để tính năng hoạt động. Ví dụ hệ điều hành có thể đã tắt quyền microphone cho browser, thiết bị không có camera hoặc camera đang được ứng dụng khác sử dụng.
+Consequently, `granted` in the browser is not always enough for the feature to work. For example, the OS might have disabled microphone access for the browser, the device may lack a camera, or the camera may be in use by another app.
 
-### 2.2. Permission không phải authorization nghiệp vụ
+### 2.2. Permission is not business authorization
 
-Permission prompt trả lời câu hỏi: browser có cho website sử dụng một capability hay không? Nó không trả lời câu hỏi: người dùng có quyền xem hồ sơ, thanh toán, quản trị hay truy cập dữ liệu của một tài khoản hay không.
+A permission prompt answers: does the browser allow the website to use a capability? It does not answer: is the user authorized to view a profile, make a payment, administer resources, or access an account's data?
 
-Ví dụ, quyền camera không chứng minh người dùng là nhân viên. Quyền geolocation không chứng minh người dùng đang ở địa điểm được phép thực hiện giao dịch. Server vẫn phải xác thực danh tính và kiểm tra authorization cho mọi hành động nghiệp vụ.
+For example, camera permission does not prove a user is an employee. Geolocation permission does not prove a user is physically at a location permitted to execute a transaction. The server still must authenticate identity and verify authorization for every business action.
 
-## 3. Vòng đời của permission
+## 3. Permission lifecycle
 
-### 3.1. Ba trạng thái phổ biến
+### 3.1. Three common states
 
-Permissions API biểu diễn trạng thái permission bằng ba giá trị chính:
+The Permissions API represents permission state with three main values:
 
-| Trạng thái | Ý nghĩa | Ứng xử của ứng dụng |
+| State | Meaning | Application behavior |
 | --- | --- | --- |
-| `granted` | Browser cho phép API sử dụng capability | Gọi API cần thiết và xử lý lỗi thiết bị/runtime |
-| `prompt` | Chưa có quyết định được ghi nhận; API có thể cần hỏi người dùng | Giải thích mục đích rồi gọi API phù hợp |
-| `denied` | Quyền bị từ chối hoặc bị policy chặn | Hiển thị cách khắc phục phù hợp; không lặp prompt gây phiền |
+| `granted` | Browser allows the API to use the capability | Call the required API and handle device/runtime errors |
+| `prompt` | No decision recorded yet; the API may need to ask the user | Explain the purpose, then call the appropriate API |
+| `denied` | Permission is denied or blocked by policy | Show appropriate remediation steps; do not loop annoying prompts |
 
-Ý nghĩa chính xác và cách trạng thái được lưu có thể khác nhau giữa browser, API và nền tảng. `prompt` không bảo đảm browser sẽ hiện hộp thoại; request vẫn có thể bị chặn bởi Permissions Policy, secure context hoặc điều kiện khác.
+Exact meanings and how states are stored can vary across browsers, APIs, and platforms. `prompt` does not guarantee the browser will show a dialog; a request can still be blocked by Permissions Policy, secure context, or other conditions.
 
-### 3.2. Sơ đồ vòng đời
+### 3.2. Lifecycle diagram
 
 ```mermaid
 flowchart TD
-    A["Người dùng mở tính năng"] --> B["Ứng dụng kiểm tra API và môi trường"]
-    B --> C["Truy vấn trạng thái nếu được hỗ trợ"]
+    A["User opens feature"] --> B["Application checks API and environment"]
+    B --> C["Query state if supported"]
     C --> D{"Permission state"}
-    D -->|granted| E["Gọi API và dùng capability"]
-    D -->|prompt| F["Giải thích mục đích, chờ hành động người dùng"]
-    F --> G["Gọi API yêu cầu quyền"]
+    D -->|granted| E["Call API and use capability"]
+    D -->|prompt| F["Explain purpose, wait for user action"]
+    F --> G["Call API requesting permission"]
     G --> H{"Browser decision"}
     H -->|Allow| E
-    H -->|Deny| I["Thông báo từ chối và phương án thay thế"]
+    H -->|Deny| I["Notify denial and offer fallback"]
     D -->|denied| I
-    E --> J["Theo dõi lỗi và thay đổi trạng thái"]
+    E --> J["Monitor errors and state changes"]
 ```
 
-Không phải mọi API đều đi qua một prompt giống nhau. Có API hỏi quyền khi gọi, API có hộp thoại riêng, API yêu cầu user activation, và API chỉ cung cấp trạng thái qua Permissions API. Hãy đọc hành vi của API cụ thể thay vì giả định tất cả permission giống nhau.
+Not every API goes through an identical prompt. Some APIs prompt when invoked, some have dedicated pickers/dialogs, some require user activation, and some only expose state via the Permissions API. Check the behavior of each specific API rather than assuming all permissions behave the same.
 
-### 3.3. Quyền có thể thay đổi sau khi trang đã tải
+### 3.3. Permissions can change after the page has loaded
 
-Người dùng có thể mở cài đặt website của browser, thu hồi quyền trong khi tab vẫn mở, hoặc thay đổi quyền ở cấp hệ điều hành. Ứng dụng cần xử lý lỗi từ API tại thời điểm sử dụng và, khi có hỗ trợ, lắng nghe `PermissionStatus` thay đổi.
+Users can open the browser's site settings, revoke permission while the tab remains open, or change OS-level permissions. Applications must handle API errors at usage time and, when supported, listen for `PermissionStatus` changes.
 
-Không lưu một biến boolean như `cameraAllowed = true` rồi xem nó là sự thật vĩnh viễn. Trạng thái cần được kiểm tra lại khi tính năng được sử dụng và phải xử lý lỗi thực tế từ browser/device API.
+Never store a boolean like `cameraAllowed = true` and treat it as a permanent truth. State must be checked again when the feature is used, and actual errors from the browser/device API must be handled.
 
-## 4. Permissions API: truy vấn trạng thái, không mở prompt
+## 4. Permissions API: query state, do not open prompt
 
 ### 4.1. `navigator.permissions.query()`
 
-Permissions API cho phép truy vấn trạng thái của một số permission descriptor:
+The Permissions API lets you query the state of certain permission descriptors:
 
 ```js
 const status = await navigator.permissions.query({
   name: "geolocation"
 });
 
-console.log(status.state); // "granted", "prompt" hoặc "denied"
+console.log(status.state); // "granted", "prompt", or "denied"
 ```
 
-Điểm quan trọng: `query()` không xin quyền thay người dùng. Nếu trạng thái là `prompt`, hộp thoại không tự xuất hiện chỉ vì ứng dụng gọi `query()`.
+Key point: `query()` does not request permission on the user's behalf. If the state is `prompt`, no dialog automatically appears simply because the application called `query()`.
 
-Permissions API không hỗ trợ đồng đều mọi loại permission descriptor. Một descriptor không được browser hỗ trợ có thể làm Promise reject, thường với `TypeError`. Vì vậy, cần có fallback và vẫn xử lý lỗi từ API thực tế.
+The Permissions API does not uniformly support all permission descriptor types. An unsupported descriptor can reject the Promise, often with `TypeError`. Therefore, provide a fallback and still handle errors from the actual API.
 
-### 4.2. Theo dõi thay đổi
+### 4.2. Monitoring changes
 
-`PermissionStatus` có thể phát sự kiện `change` khi trạng thái thay đổi:
+`PermissionStatus` can fire a `change` event when the state changes:
 
 ```js
 async function watchGeolocationPermission(renderState) {
@@ -159,39 +159,39 @@ async function watchGeolocationPermission(renderState) {
 }
 ```
 
-Không phải browser/API nào cũng cung cấp cùng mức hỗ trợ cho việc quan sát. `change` là tín hiệu để cập nhật UX; nó không thay thế việc bắt lỗi khi gọi Geolocation API hoặc API thiết bị.
+Not all browsers/APIs offer the same level of observability. `change` is a signal to update UX; it does not replace catching errors when calling the Geolocation API or device APIs.
 
-### 4.3. Gọi API thực sự yêu cầu quyền
+### 4.3. Calling the API that actually requests permission
 
-Ví dụ với geolocation:
+Example with geolocation:
 
 ```js
 function requestCurrentPosition() {
   if (!("geolocation" in navigator)) {
-    showMessage("Browser không hỗ trợ vị trí.");
+    showMessage("Browser does not support location.");
     return;
   }
 
   navigator.geolocation.getCurrentPosition(
     position => {
       showMessage(
-        "Đã nhận vị trí với độ chính xác khoảng " +
-        Math.round(position.coords.accuracy) + " mét."
+        "Location received with accuracy around " +
+        Math.round(position.coords.accuracy) + " meters."
       );
     },
     error => {
       switch (error.code) {
         case error.PERMISSION_DENIED:
-          showMessage("Quyền vị trí bị từ chối.");
+          showMessage("Location permission was denied.");
           break;
         case error.POSITION_UNAVAILABLE:
-          showMessage("Không xác định được vị trí hiện tại.");
+          showMessage("Current location could not be determined.");
           break;
         case error.TIMEOUT:
-          showMessage("Yêu cầu vị trí đã hết thời gian chờ.");
+          showMessage("Location request timed out.");
           break;
         default:
-          showMessage("Không thể lấy vị trí.");
+          showMessage("Unable to get location.");
       }
     },
     {
@@ -203,31 +203,31 @@ function requestCurrentPosition() {
 }
 ```
 
-Ứng dụng gọi API trong hành động phù hợp với luồng UX. Với các API yêu cầu user activation, hãy gọi trực tiếp từ handler của thao tác người dùng thay vì chờ một tác vụ bất đồng bộ dài rồi mới gọi.
+The application calls the API during an action suited to the UX flow. For APIs requiring user activation, call directly from the user action's handler instead of waiting on a long asynchronous task first.
 
-## 5. Secure context và user activation
+## 5. Secure context and user activation
 
 ### 5.1. Secure context
 
-Nhiều API nhạy cảm chỉ hoạt động trong **secure context**, thường là trang HTTPS có certificate hợp lệ. Một số origin local như `http://localhost` và loopback address được browser xem là potentially trustworthy cho phát triển.
+Many sensitive APIs work only in a **secure context**, usually an HTTPS page with a valid certificate. Certain local origins such as `http://localhost` and loopback addresses are treated by browsers as potentially trustworthy for development.
 
-Ví dụ, camera/microphone qua `getUserMedia`, Geolocation API và Clipboard API thường yêu cầu secure context. Một trang HTTP thông thường không nên kỳ vọng các API này hoạt động.
+For example, camera/microphone via `getUserMedia`, the Geolocation API, and the Clipboard API generally require a secure context. A plain HTTP page should not expect these APIs to work.
 
-Có thể kiểm tra:
+You can check:
 
 ```js
 if (!window.isSecureContext) {
-  showMessage("Tính năng này cần trang HTTPS.");
+  showMessage("This feature requires an HTTPS page.");
 }
 ```
 
-Secure context là điều kiện nền, không đồng nghĩa người dùng đã cấp quyền. Một trang HTTPS vẫn có thể bị từ chối bởi permission state hoặc Permissions Policy.
+Secure context is a baseline condition, not proof that the user has granted permission. An HTTPS page can still be denied by permission state or Permissions Policy.
 
 ### 5.2. User activation
 
-Một số API yêu cầu hoặc được browser giới hạn bằng user activation (tương tác gần đây của người dùng), nhằm tránh website tự mở prompt hoặc thực hiện hành động nhạy cảm khi người dùng không chủ động.
+Some APIs require or are constrained by browser user activation (recent user interaction), preventing websites from opening prompts or performing sensitive actions without user initiative.
 
-Ví dụ thiết kế nên dùng:
+Recommended design pattern:
 
 ```js
 const button = document.querySelector("#enable-camera");
@@ -242,13 +242,13 @@ button.addEventListener("click", async () => {
 });
 ```
 
-Không tự động gọi mọi API xin quyền ngay khi trang tải. Browser có thể không hiển thị prompt, chặn request hoặc khiến người dùng khó hiểu vì sao website đòi quyền.
+Do not automatically call all permission-requesting APIs on page load. The browser may suppress prompts, block requests, or leave users confused about why the site is demanding permissions.
 
-Yêu cầu user activation cụ thể phụ thuộc API và browser. Không khẳng định mọi API permission đều bắt buộc click; hãy kiểm tra tài liệu và thử nghiệm trên browser mục tiêu. Tuy nhiên, gắn hành động yêu cầu quyền với một thao tác rõ ràng của người dùng là UX an toàn và dễ hiểu.
+Specific user activation requirements depend on the API and browser. Do not claim every permission API strictly requires a click; check documentation and test on target browsers. Even so, binding a permission request to an explicit user action is safe and understandable UX.
 
-### 5.3. Kiểm tra API trước khi gọi
+### 5.3. Checking API availability before calling
 
-Ngoài secure context và permission state, cần kiểm tra API tồn tại:
+Besides secure context and permission state, verify the API exists:
 
 ```js
 const canUseCamera =
@@ -257,38 +257,38 @@ const canUseCamera =
   typeof navigator.mediaDevices.getUserMedia === "function";
 
 if (!canUseCamera) {
-  showMessage("Camera không khả dụng trong môi trường này.");
+  showMessage("Camera is unavailable in this environment.");
 }
 ```
 
-Không dùng kiểm tra này để suy ra người dùng đã cấp quyền. Nó chỉ xác định browser có cung cấp API trong môi trường hiện tại hay không.
+Do not use this check to infer the user has granted permission. It only confirms whether the browser exposes the API in the current environment.
 
-## 6. Các API và permission thường gặp
+## 6. Common APIs and permissions
 
-| Capability | API thường dùng | Điều cần lưu ý |
+| Capability | Common API | Key considerations |
 | --- | --- | --- |
-| Vị trí | `navigator.geolocation` | Secure context; quyền có thể bị từ chối; vị trí là dữ liệu nhạy cảm |
-| Camera/microphone | `navigator.mediaDevices.getUserMedia()` | Secure context; có thể có prompt browser và quyền hệ điều hành |
-| Thông báo | `Notification.requestPermission()` | Browser có thể giới hạn request theo user gesture và ngữ cảnh top-level |
-| Clipboard đọc | `navigator.clipboard.readText()` | Secure context; thường chịu ràng buộc user activation và permission policy |
-| Clipboard ghi | `navigator.clipboard.writeText()` | Secure context; browser có thể yêu cầu user activation |
-| MIDI/USB/Bluetooth | API tương ứng như Web MIDI, WebUSB, Web Bluetooth | Thường có picker hoặc prompt riêng; không phải lúc nào cũng truy vấn được qua Permissions API |
-| Screen capture | `navigator.mediaDevices.getDisplayMedia()` | Thường cần thao tác người dùng và picker chọn màn hình; không phải permission grant dài hạn đơn giản |
+| Location | `navigator.geolocation` | Secure context; permission may be denied; location is sensitive data |
+| Camera/microphone | `navigator.mediaDevices.getUserMedia()` | Secure context; may involve browser prompt and OS permissions |
+| Notifications | `Notification.requestPermission()` | Browsers may restrict requests to user gestures and top-level contexts |
+| Clipboard read | `navigator.clipboard.readText()` | Secure context; usually subject to user activation and permission policy |
+| Clipboard write | `navigator.clipboard.writeText()` | Secure context; browser may require user activation |
+| MIDI/USB/Bluetooth | Corresponding APIs like Web MIDI, WebUSB, Web Bluetooth | Often have their own pickers or prompts; not always queryable via Permissions API |
+| Screen capture | `navigator.mediaDevices.getDisplayMedia()` | Typically requires user gesture and screen picker; not a simple long-lived permission grant |
 
-Không phải mọi capability đều có một permission descriptor thống nhất. Một số API dùng browser picker để người dùng chọn thiết bị hoặc tài nguyên cụ thể. Không nên dựa vào `navigator.permissions.query()` để dự đoán đầy đủ kết quả của những API này.
+Not every capability has a unified permission descriptor. Some APIs use browser pickers where the user selects a specific device or resource. Do not rely on `navigator.permissions.query()` to fully predict outcomes for these APIs.
 
-### 6.1. Camera và microphone
+### 6.1. Camera and microphone
 
-Ví dụ:
+Example:
 
 ```js
 async function startCamera() {
   if (!window.isSecureContext) {
-    throw new Error("Camera cần secure context.");
+    throw new Error("Camera requires a secure context.");
   }
 
   if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error("getUserMedia không khả dụng.");
+    throw new Error("getUserMedia is unavailable.");
   }
 
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -304,7 +304,7 @@ async function startCamera() {
 }
 ```
 
-Khi không còn cần camera/microphone, dừng track:
+When camera/microphone are no longer needed, stop the tracks:
 
 ```js
 function stopStream(stream) {
@@ -314,208 +314,208 @@ function stopStream(stream) {
 }
 ```
 
-Dừng stream là bước quan trọng để giải phóng thiết bị và thể hiện rõ với người dùng khi ứng dụng không còn thu nhận dữ liệu. Không giữ camera bật ở nền nếu tính năng đã kết thúc.
+Stopping the stream is an essential step to release hardware and clearly signal to the user when the application is no longer capturing data. Do not leave the camera running in the background once the feature has finished.
 
 ### 6.2. Geolocation
 
-Chỉ yêu cầu vị trí khi tính năng cần nó, ví dụ tìm cửa hàng gần người dùng hoặc hiển thị vị trí trên bản đồ. Không lấy vị trí chính xác nếu dữ liệu gần đúng đủ đáp ứng mục đích.
+Request location only when the feature needs it, such as finding nearby stores or showing position on a map. Do not request exact location if approximate data suffices for the purpose.
 
-Các option như `maximumAge`, `timeout` và `enableHighAccuracy` ảnh hưởng cách browser tìm vị trí. Chọn giá trị theo nhu cầu; high accuracy có thể tăng thời gian, pin hoặc mức dữ liệu thu thập.
+Options such as `maximumAge`, `timeout`, and `enableHighAccuracy` affect how the browser locates the device. Choose values per need; high accuracy can increase wait time, battery usage, or data sensitivity.
 
 ### 6.3. Notifications
 
-Một luồng cơ bản:
+A basic flow:
 
 ```js
 async function requestNotifications() {
   if (!("Notification" in window)) {
-    showMessage("Browser không hỗ trợ thông báo.");
+    showMessage("Browser does not support notifications.");
     return;
   }
 
   const permission = await Notification.requestPermission();
 
   if (permission === "granted") {
-    showMessage("Đã bật thông báo.");
+    showMessage("Notifications enabled.");
   } else if (permission === "denied") {
-    showMessage("Thông báo đang bị chặn trong cài đặt browser.");
+    showMessage("Notifications are blocked in browser settings.");
   } else {
-    showMessage("Chưa cấp quyền thông báo.");
+    showMessage("Notification permission not granted yet.");
   }
 }
 ```
 
-Notification permission API trả về trạng thái dạng string như `granted`, `denied` hoặc `default`. `default` tương ứng người dùng chưa đưa ra quyết định rõ ràng và cần được xử lý như chưa có quyền.
+The Notification permission API returns string states such as `granted`, `denied`, or `default`. `default` corresponds to the user not having made an explicit decision yet and should be treated as ungranted.
 
 ### 6.4. Clipboard
 
-Ví dụ ghi văn bản:
+Example writing text:
 
 ```js
 async function copyInviteLink() {
   try {
     await navigator.clipboard.writeText(location.href);
-    showMessage("Đã sao chép liên kết.");
+    showMessage("Link copied.");
   } catch (error) {
-    showMessage("Không thể truy cập clipboard.");
+    showMessage("Unable to access clipboard.");
   }
 }
 ```
 
-Đọc clipboard nhạy cảm hơn ghi clipboard. Chỉ yêu cầu đọc khi người dùng chủ động chọn hành động dán/nhập từ clipboard và giải thích dữ liệu sẽ được dùng ra sao. Không đọc clipboard liên tục hoặc âm thầm để tìm token, mật khẩu hay thông tin cá nhân.
+Reading the clipboard is more sensitive than writing. Request reading only when the user actively selects a paste/import-from-clipboard action and explain how the data will be used. Do not read the clipboard continuously or silently to hunt for tokens, passwords, or personal information.
 
-## 7. Quyền trong iframe và Permissions Policy
+## 7. Permissions in iframes and Permissions Policy
 
-Một trang có thể nhúng iframe từ origin khác. Việc trang cha được phép dùng capability không tự động có nghĩa iframe cũng được phép. **Permissions Policy** cho phép document giới hạn những tính năng nào được sử dụng bởi chính nó và các frame con.
+A page can embed an iframe from another origin. The parent page being allowed to use a capability does not automatically mean the iframe is allowed. **Permissions Policy** lets a document restrict which features can be used by itself and by child frames.
 
-### 7.1. Header Permissions-Policy
+### 7.1. Permissions-Policy header
 
-Ví dụ chỉ cho phép geolocation trong chính origin của document:
+Example allowing geolocation only within the document's own origin:
 
 ```http
 Permissions-Policy: geolocation=(self)
 ```
 
-Ví dụ chặn camera và microphone trên toàn bộ document tree:
+Example blocking camera and microphone across the entire document tree:
 
 ```http
 Permissions-Policy: camera=(), microphone=()
 ```
 
-Policy này được gửi trong response header của document. Cú pháp allowlist và hỗ trợ feature phụ thuộc browser; cần kiểm tra các directive được hỗ trợ trong browser mục tiêu.
+This policy is sent in the document's response header. Allowlist syntax and feature support depend on the browser; verify supported directives in target browsers.
 
 ### 7.2. iframe allow attribute
 
-Trang cha có thể cấp quyền sử dụng feature cho iframe thông qua `allow` attribute:
+A parent page can grant feature usage to an iframe via the `allow` attribute:
 
 ```html
 <iframe
   src="https://meet.example.com/room"
   allow="camera; microphone"
-  title="Phòng họp">
+  title="Meeting room">
 </iframe>
 ```
 
-Đây là cơ chế cho phép theo Permissions Policy, không phải hành động cấp quyền thay người dùng. Browser vẫn có thể hỏi permission, từ chối do cài đặt, hoặc áp dụng giới hạn khác.
+This is a Permissions Policy allowance mechanism, not an act of granting permission on behalf of the user. The browser can still show a prompt, deny due to settings, or enforce other limits.
 
-Với iframe cross-origin, response header của trang cha cũng phải cho phép origin đó. Ví dụ:
+For cross-origin iframes, the parent page's response header must also allow that origin. For example:
 
 ```http
 Permissions-Policy: camera=(self "https://meet.example.com"), microphone=(self "https://meet.example.com")
 ```
 
-Header giới hạn các origin được phép; thuộc tính `allow` trên iframe tiếp tục giới hạn feature được cấp cho frame cụ thể. Chỉ thêm origin thật sự cần dùng camera/microphone vào allowlist.
+The header restricts allowed origins; the `allow` attribute on the iframe further narrows which features are delegated to that specific frame. Add only origins that genuinely need camera/microphone to the allowlist.
 
-### 7.3. Hai lớp phải cùng cho phép
+### 7.3. Both layers must allow
 
-Để iframe sử dụng một feature, phải xét policy từ document cha, `allow` của iframe, policy của document con và các quy tắc permission/browser. `allow` không thể ghi đè một chính sách cha đã cấm feature.
+For an iframe to use a feature, you must account for the parent document's policy, the iframe's `allow`, the child document's policy, and permission/browser rules. `allow` cannot override a parent policy that forbids the feature.
 
-Vì vậy, khi camera không hoạt động trong iframe, kiểm tra:
+Therefore, when the camera fails to work inside an iframe, check:
 
-1. Trang top-level có secure context không?
-2. Header Permissions-Policy của trang cha có cho phép feature không?
-3. iframe có `allow` attribute phù hợp không?
-4. Document con có bị policy riêng giới hạn không?
-5. Browser permission và quyền hệ điều hành có cho phép không?
+1. Is the top-level page in a secure context?
+2. Does the parent's `Permissions-Policy` header allow the feature?
+3. Does the iframe have the appropriate `allow` attribute?
+4. Is the child document restricted by its own policy?
+5. Do browser permission and OS permissions allow it?
 
-### 7.4. Không mở rộng quyền quá mức
+### 7.4. Do not over-grant permissions
 
-Không dùng `*` cho mọi feature khi chỉ một iframe cần quyền. Chỉ cho phép origin cụ thể, đúng feature và trong thời gian cần thiết. Một widget quảng cáo hoặc analytics thường không cần camera, microphone, geolocation hay clipboard.
+Do not use `*` for every feature when only one iframe needs permission. Allow only specific origins, exact features, and only while needed. An ad or analytics widget typically does not need camera, microphone, geolocation, or clipboard.
 
-## 8. Grant, deny và revoke
+## 8. Grant, deny, and revoke
 
-### 8.1. Khi người dùng cho phép
+### 8.1. When the user allows
 
-Khi permission được cấp, gọi API vẫn có thể thất bại do thiết bị, hệ điều hành, phần cứng, kết nối hoặc điều kiện runtime. Luôn bắt lỗi API và cung cấp trạng thái dễ hiểu.
+Even when permission is granted, calling the API can still fail due to the device, OS, hardware, connectivity, or runtime conditions. Always catch API errors and present clear statuses.
 
-Không giả định `granted` đồng nghĩa camera chắc chắn mở được hoặc vị trí chắc chắn có sẵn.
+Never assume `granted` means the camera is guaranteed to open or location is guaranteed to be available.
 
-### 8.2. Khi người dùng từ chối
+### 8.2. When the user denies
 
-Nếu người dùng từ chối:
+If the user denies:
 
-- Dừng luồng yêu cầu quyền hiện tại.
-- Giải thích tính năng nào bị ảnh hưởng.
-- Cung cấp cách tiếp tục không cần quyền nếu có.
-- Chỉ hướng dẫn mở cài đặt browser khi tính năng thực sự cần quyền.
-- Không lặp prompt hoặc hiển thị popup gây áp lực.
+- Stop the current permission request flow.
+- Explain which feature is affected.
+- Provide a way to continue without the permission if available.
+- Show instructions to open browser settings only when the feature truly requires the permission.
+- Do not repeat prompts or display pressuring popups.
 
-Một số browser ghi nhớ quyết định từ chối và sẽ không hiển thị prompt lại cho lần gọi sau. Ứng dụng không thể tự reset quyết định đó bằng JavaScript.
+Some browsers remember a denial and will not show prompts again on subsequent calls. Applications cannot reset that decision via JavaScript.
 
-### 8.3. Khi người dùng thu hồi quyền
+### 8.3. When the user revokes permission
 
-Người dùng có thể thay đổi quyền từ biểu tượng cài đặt site cạnh thanh địa chỉ, trang site settings hoặc cài đặt hệ điều hành. Khi quyền bị thu hồi, API có thể phát sinh lỗi ở lần sử dụng tiếp theo; với một số permission, `PermissionStatus` có thể phát `change`.
+Users can change permissions from the site settings icon beside the address bar, the site settings page, or OS settings. When permission is revoked, the API may throw errors on the next use; for some permissions, `PermissionStatus` may fire `change`.
 
-Ứng dụng nên:
+Applications should:
 
-- Dừng hoặc giải phóng tài nguyên đang sử dụng nếu API báo lỗi/revoke.
-- Cập nhật giao diện và cho phép người dùng thử lại theo hành động chủ động.
-- Không giữ dữ liệu nhạy cảm lâu hơn mục đích.
-- Không coi trạng thái permission cũ trong memory là trạng thái hiện tại.
+- Stop or release resources currently in use if the API reports an error/revocation.
+- Update the UI and let the user retry via an explicit action.
+- Not hold sensitive data longer than necessary for the purpose.
+- Not treat an old cached permission state in memory as the current state.
 
-### 8.4. Quyền được lưu trong bao lâu?
+### 8.4. How long are permissions stored?
 
-Thời gian lưu grant/deny phụ thuộc browser, API, nền tảng và cài đặt riêng tư. Có quyền chỉ tồn tại trong phiên, có quyền được lưu lâu hơn, có quyền được tự reset hoặc thu hồi. Không thiết kế hệ thống dựa trên giả định mọi browser lưu quyền vĩnh viễn.
+Grant/deny retention duration depends on the browser, API, platform, and privacy settings. Some permissions exist only for the session, some persist longer, and some auto-reset or expire. Do not design systems assuming all browsers store permissions permanently.
 
-## 9. Thiết kế UX permission prompt an toàn
+## 9. Designing safe permission prompt UX
 
-Permission prompt là quyết định của người dùng. Ứng dụng cần giải thích mục đích trước khi gọi API, thay vì yêu cầu nhiều quyền ngay khi trang vừa tải.
+A permission prompt is a user decision. Applications need to explain the purpose before calling the API, rather than asking for multiple permissions right as the page loads.
 
-### 9.1. Yêu cầu đúng thời điểm
+### 9.1. Request at the right moment
 
-Một luồng tốt:
+A good flow:
 
-1. Người dùng mở tính năng cần capability.
-2. Ứng dụng giải thích tính năng cần quyền gì và để làm gì.
-3. Người dùng nhấn nút chủ động như “Bật camera” hoặc “Dùng vị trí”.
-4. Ứng dụng gọi API phù hợp.
-5. Nếu browser hiển thị prompt, người dùng quyết định.
-6. Ứng dụng hiển thị kết quả và phương án thay thế.
+1. The user opens a feature needing a capability.
+2. The application explains which permission the feature needs and why.
+3. The user clicks an intentional button such as "Enable camera" or "Use location".
+4. The application calls the appropriate API.
+5. If the browser displays a prompt, the user decides.
+6. The application displays the result and fallback options.
 
-Không gọi camera, microphone, vị trí và notification cùng lúc khi người dùng vừa mở trang mà chưa biết lý do.
+Do not request camera, microphone, location, and notifications all at once when the user first opens the page without knowing why.
 
-### 9.2. Nói rõ dữ liệu được dùng thế nào
+### 9.2. Clearly state how data is used
 
-Thông báo nên cụ thể:
+Prompts and pre-prompt explanations should be specific:
 
-- “Cho phép vị trí để tìm cửa hàng gần bạn.”
-- “Bật camera để quét mã QR.”
-- “Cho phép microphone để tham gia cuộc gọi.”
-- “Cho phép thông báo để nhận nhắc lịch mà bạn đã đăng ký.”
+- "Allow location to find stores near you."
+- "Enable camera to scan QR codes."
+- "Allow microphone to join the call."
+- "Allow notifications to receive reminders you subscribed to."
 
-Tránh câu chung chung như “Cần quyền để tiếp tục” nếu có thể giải thích rõ mục đích.
+Avoid generic text like "Permission required to continue" when the purpose can be clearly explained.
 
-### 9.3. Cung cấp lựa chọn thay thế
+### 9.3. Provide alternative options
 
-Nếu người dùng từ chối vị trí, có thể cho nhập địa chỉ hoặc mã bưu chính. Nếu không cấp camera, có thể cho tải ảnh lên. Nếu không bật thông báo, vẫn cho xem thông tin trong ứng dụng.
+If the user denies location, allow entering a street address or postal code. If camera is denied, allow uploading an image. If notifications are off, still allow viewing updates in-app.
 
-Không làm cho người dùng hiểu nhầm rằng họ phải cấp quyền thiết bị mới có thể sử dụng một chức năng không liên quan.
+Do not mislead users into thinking they must grant device permissions to use an unrelated function.
 
-### 9.4. Thu thập tối thiểu
+### 9.4. Minimize collection
 
-Chỉ yêu cầu capability thực sự cần thiết. Chọn độ chính xác và thời lượng phù hợp. Dừng stream khi kết thúc, không lưu vị trí chính xác nếu chỉ cần vùng gần đúng, và không gửi dữ liệu tới server nếu tính năng có thể chạy cục bộ.
+Request only the capabilities truly needed. Choose appropriate precision and duration. Stop streams when done, avoid storing exact coordinates if an approximate region suffices, and do not send data to a server if the feature can run locally.
 
-### 9.5. Không dark pattern
+### 9.5. No dark patterns
 
-Không che nút từ chối, không lặp prompt sau mỗi lần render, không gắn việc từ chối với hình phạt không liên quan. Người dùng cần có cách thu hồi quyền và hiểu ảnh hưởng của quyết định.
+Do not hide deny controls, do not re-prompt on every render, and do not penalize denial on unrelated features. Users must have a clear way to revoke permissions and understand the impact of their choice.
 
-## 10. Thực hành: kiểm tra permission state và yêu cầu geolocation
+## 10. Hands-on: checking permission state and requesting geolocation
 
-Bài lab chạy trên `localhost` hoặc HTTPS. Tạo một trang HTML có nút chủ động yêu cầu vị trí, hiển thị trạng thái truy vấn nếu browser hỗ trợ và xử lý grant/deny.
+This lab runs on `localhost` or HTTPS. Create an HTML page with a button that explicitly requests location, displays the queried state if supported by the browser, and handles grant/deny.
 
-### 10.1. Trang HTML
+### 10.1. HTML page
 
-Tạo `permission-lab.html`:
+Create `permission-lab.html`:
 
 ```html
 <!doctype html>
 <meta charset="utf-8">
 <title>Permission prompt lab</title>
 <h1>Geolocation permission lab</h1>
-<p id="state">Trạng thái: chưa kiểm tra</p>
-<button id="check" type="button">Kiểm tra trạng thái quyền</button>
-<button id="request" type="button">Dùng vị trí hiện tại</button>
-<pre id="result">Chưa có kết quả</pre>
+<p id="state">State: not checked yet</p>
+<button id="check" type="button">Check permission state</button>
+<button id="request" type="button">Use current location</button>
+<pre id="result">No result yet</pre>
 
 <script>
   const state = document.querySelector("#state");
@@ -523,7 +523,7 @@ Tạo `permission-lab.html`:
 
   async function checkPermission() {
     if (!navigator.permissions) {
-      state.textContent = "Permissions API không khả dụng.";
+      state.textContent = "Permissions API is unavailable.";
       return;
     }
 
@@ -532,29 +532,29 @@ Tạo `permission-lab.html`:
         name: "geolocation"
       });
 
-      state.textContent = "Trạng thái: " + status.state;
+      state.textContent = "State: " + status.state;
 
       status.addEventListener("change", () => {
-        state.textContent = "Trạng thái: " + status.state;
+        state.textContent = "State: " + status.state;
       });
     } catch (error) {
       state.textContent =
-        "Không truy vấn được permission: " + error.name;
+        "Unable to query permission: " + error.name;
     }
   }
 
   function requestPosition() {
     if (!navigator.geolocation) {
-      result.textContent = "Geolocation API không khả dụng.";
+      result.textContent = "Geolocation API is unavailable.";
       return;
     }
 
     navigator.geolocation.getCurrentPosition(
       position => {
         result.textContent =
-          "Độ chính xác: " +
+          "Accuracy: " +
           Math.round(position.coords.accuracy) +
-          " mét.";
+          " meters.";
       },
       error => {
         result.textContent =
@@ -573,73 +573,73 @@ Tạo `permission-lab.html`:
 </script>
 ```
 
-### 10.2. Các bước kiểm tra
+### 10.2. Verification steps
 
-1. Mở trang trên HTTPS hoặc `localhost`.
-2. Nhấn “Kiểm tra trạng thái quyền”; ghi nhận `granted`, `prompt`, `denied` hoặc trường hợp browser không hỗ trợ query.
-3. Nhấn “Dùng vị trí hiện tại”; nếu cần, browser hiển thị prompt.
-4. Chọn Allow và quan sát kết quả vị trí hoặc lỗi từ hệ thống.
-5. Reload và kiểm tra trạng thái được browser ghi nhận.
-6. Thu hồi quyền trong Site settings của browser.
-7. Quay lại tab, thử dùng vị trí lần nữa và quan sát trạng thái/error.
-8. Thử trong iframe bị Permissions Policy chặn để phân biệt policy denial với user denial.
+1. Open the page over HTTPS or `localhost`.
+2. Click "Check permission state"; note `granted`, `prompt`, `denied`, or cases where the browser does not support `query`.
+3. Click "Use current location"; if needed, the browser shows a prompt.
+4. Choose Allow and observe the location result or system error.
+5. Reload and verify the state remembered by the browser.
+6. Revoke permission in browser Site settings.
+7. Return to the tab, try using location again, and observe the state/error.
+8. Test inside an iframe blocked by Permissions Policy to distinguish policy denial from user denial.
 
-Lưu ý: không cần ghi tọa độ thật vào log hoặc chia sẻ ra ngoài. Bài lab chỉ cần xác nhận API thành công/thất bại và permission state.
+Note: there is no need to log real coordinates or share them externally. This lab only needs to verify API success/failure and permission state.
 
-## 11. Ma trận kiểm thử
+## 11. Testing matrix
 
-| Mã | Tình huống | Kết quả mong muốn |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| PERM-01 | API được hỗ trợ, quyền đã granted | API được gọi; vẫn xử lý lỗi runtime |
-| PERM-02 | Trạng thái prompt, người dùng Allow | API tiếp tục nếu các điều kiện khác hợp lệ |
-| PERM-03 | Trạng thái prompt, người dùng Deny | API báo permission denied |
-| PERM-04 | Trạng thái denied đã lưu | Ứng dụng không lặp prompt; hướng dẫn site settings |
-| PERM-05 | Permissions API không tồn tại | Có fallback, vẫn xử lý API chính |
-| PERM-06 | Permission descriptor không hỗ trợ | Query reject; ứng dụng xử lý graceful |
-| PERM-07 | Document không phải secure context | API yêu cầu secure context không khả dụng/bị chặn |
-| PERM-08 | Feature bị Permissions Policy chặn | Iframe/document không được dùng feature |
-| PERM-09 | Browser grant nhưng OS deny | API vẫn có thể thất bại; hiển thị hướng dẫn phù hợp |
-| PERM-10 | Người dùng revoke trong settings | Ứng dụng cập nhật trạng thái hoặc xử lý lỗi lần dùng tiếp |
-| PERM-11 | Người dùng từ chối camera | Có phương án thay thế như upload ảnh nếu phù hợp |
-| PERM-12 | Iframe không có allow cần thiết | Feature không được cấp cho frame |
-| PERM-13 | Yêu cầu quyền khi tải trang | UX không tự động spam prompt; chỉ yêu cầu theo hành động |
-| PERM-14 | Camera không còn cần thiết | Stream tracks được stop và thiết bị được giải phóng |
+| PERM-01 | API supported, permission `granted` | API is called; runtime errors still handled |
+| PERM-02 | State `prompt`, user selects Allow | API proceeds if other conditions are valid |
+| PERM-03 | State `prompt`, user selects Deny | API reports permission denied |
+| PERM-04 | Stored `denied` state | App does not loop prompts; points to site settings |
+| PERM-05 | Permissions API missing | Fallback exists; primary API still handled |
+| PERM-06 | Permission descriptor unsupported | Query rejects; app handles gracefully |
+| PERM-07 | Document not in secure context | APIs requiring secure context unavailable/blocked |
+| PERM-08 | Feature blocked by Permissions Policy | Iframe/document cannot use the feature |
+| PERM-09 | Browser `granted` but OS denied | API may still fail; appropriate guidance shown |
+| PERM-10 | User revokes in settings | App updates state or handles error on next call |
+| PERM-11 | User denies camera | Alternative such as image upload offered if appropriate |
+| PERM-12 | Iframe lacks required `allow` | Feature is not granted to the frame |
+| PERM-13 | Request permission on page load | UX does not auto-spam prompts; requests only on action |
+| PERM-14 | Camera no longer needed | Stream tracks are stopped and device released |
 
-## 12. Những sai lầm thường gặp
+## 12. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| `navigator.permissions.query()` mở prompt | Query chỉ đọc trạng thái khi descriptor được hỗ trợ |
-| `granted` nghĩa là API chắc chắn hoạt động | Thiết bị, OS, policy và runtime vẫn có thể từ chối |
-| `prompt` bảo đảm browser sẽ hỏi | Điều kiện khác có thể chặn request trước khi prompt xuất hiện |
-| Mọi permission đều yêu cầu click | User activation phụ thuộc API/browser; click chủ động vẫn là UX nên dùng |
-| HTTPS tự cấp quyền camera/vị trí | HTTPS chỉ đáp ứng một điều kiện môi trường |
-| Quyền của trang cha tự truyền cho iframe | Permissions Policy và allowlist của frame quyết định phạm vi |
-| Origin này được cấp quyền thì subdomain khác cũng được | Permission thường gắn với origin và quy tắc riêng của API |
-| Deny có thể reset bằng JavaScript | Người dùng thường phải đổi quyết định trong browser settings |
-| Browser grant bỏ qua quyền hệ điều hành | OS-level privacy controls vẫn có thể chặn |
-| Permission prompt là authorization nghiệp vụ | Server vẫn phải xác thực và kiểm tra quyền nghiệp vụ |
-| Cứ xin tất cả quyền khi trang tải là tốt | Chỉ xin quyền lúc tính năng cần và giải thích mục đích |
-| Camera stream có thể để chạy mãi | Dừng tracks khi không còn sử dụng |
+| `navigator.permissions.query()` opens a prompt | `query` only reads state when the descriptor is supported |
+| `granted` means the API definitely works | Device, OS, policy, and runtime can still reject |
+| `prompt` guarantees the browser will ask | Other conditions may block the request before a prompt appears |
+| Every permission requires a click | User activation depends on API/browser; explicit clicks remain recommended UX |
+| HTTPS automatically grants camera/location permission | HTTPS satisfies only one environmental requirement |
+| Parent page permissions automatically pass to iframes | Permissions Policy and frame allowlists determine scope |
+| Granting permission to this origin grants it to other subdomains | Permissions are generally bound to origin and API-specific rules |
+| `denied` can be reset via JavaScript | Users generally must change their decision in browser settings |
+| Browser grant bypasses OS permissions | OS-level privacy controls can still block access |
+| Permission prompt is business authorization | The server must still authenticate and authorize business actions |
+| Requesting all permissions on page load is good | Request only when the feature needs it and explain the purpose |
+| A camera stream can stay running indefinitely | Stop tracks when no longer in use |
 
-## 13. Checklist triển khai permission prompt
+## 13. Permission prompt implementation checklist
 
-- [ ] Xác định capability và dữ liệu thực sự cần cho tính năng.
-- [ ] Kiểm tra API có tồn tại và document có secure context.
-- [ ] Dùng Permissions API để quan sát trạng thái khi descriptor được hỗ trợ.
-- [ ] Không coi `query()` là hành động cấp quyền hoặc mở prompt.
-- [ ] Gọi API yêu cầu quyền từ luồng UX rõ ràng; tuân thủ user activation nếu API cần.
-- [ ] Giải thích mục đích trước khi browser hiển thị prompt.
-- [ ] Xử lý `granted`, `prompt`, `denied`, unsupported và runtime errors.
-- [ ] Không lặp prompt hoặc gây áp lực khi người dùng từ chối.
-- [ ] Kiểm tra Permissions Policy và iframe `allow` khi nhúng.
-- [ ] Phân biệt browser permission với quyền hệ điều hành.
-- [ ] Cung cấp phương án thay thế không cần capability khi có thể.
-- [ ] Thu thập dữ liệu tối thiểu, đúng thời gian và đúng mục đích.
-- [ ] Dừng camera/microphone tracks khi kết thúc.
-- [ ] Cho phép người dùng thay đổi lựa chọn và xử lý revoke.
-- [ ] Server vẫn xác thực và authorize các hành động nghiệp vụ.
+- [ ] Identify capabilities and data genuinely needed for the feature.
+- [ ] Verify the API exists and the document has a secure context.
+- [ ] Use the Permissions API to observe state when the descriptor is supported.
+- [ ] Do not treat `query()` as granting permission or opening a prompt.
+- [ ] Call permission-requesting APIs from a clear UX flow; satisfy user activation if required by the API.
+- [ ] Explain the purpose before the browser shows a prompt.
+- [ ] Handle `granted`, `prompt`, `denied`, unsupported, and runtime errors.
+- [ ] Do not loop prompts or pressure users when they deny.
+- [ ] Verify Permissions Policy and iframe `allow` when embedding.
+- [ ] Distinguish browser permission from OS permissions.
+- [ ] Provide alternatives that do not require the capability when possible.
+- [ ] Collect minimal data, for the appropriate duration, and for the stated purpose.
+- [ ] Stop camera/microphone tracks when finished.
+- [ ] Allow users to change choices and handle revocation.
+- [ ] Server still authenticates and authorizes business actions.
 
-### Ghi nhớ
+### Key takeaway
 
-**Permission prompt là điểm browser hỏi người dùng trước khi website sử dụng một capability nhạy cảm.** Permissions API giúp quan sát trạng thái `granted`, `prompt` hoặc `denied`; API của tính năng mới là nơi thực sự yêu cầu quyền. Secure context, origin, user activation, Permissions Policy, browser settings và quyền hệ điều hành đều có thể ảnh hưởng kết quả. Hãy yêu cầu đúng lúc, giải thích mục đích, thu thập tối thiểu, xử lý từ chối/revoke và giữ authorization nghiệp vụ ở server.
+**A permission prompt is where the browser asks the user before a website uses a sensitive capability.** The Permissions API helps observe `granted`, `prompt`, or `denied` states; the feature's own API is what actually requests permission. Secure context, origin, user activation, Permissions Policy, browser settings, and OS permissions can all affect the outcome. Request at the right time, explain the purpose, minimize data collection, handle denial/revocation, and keep business authorization on the server.

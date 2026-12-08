@@ -1,40 +1,40 @@
-# Ghi log và ném BuildException có thông tin hữu ích
+# Logging and Throwing Informative `BuildException` Errors
 
-Khi mở rộng Apache Ant bằng custom task, cách task ghi log và báo lỗi ảnh hưởng trực tiếp tới khả năng chẩn đoán build. Một task có thể chạy đúng khi mọi đầu vào hợp lệ, nhưng khi thiếu file, sai cấu hình hoặc gặp lỗi I/O, thông báo chung chung như `Build failed` không giúp người dùng biết phải sửa gì.
+When extending Apache Ant with custom tasks, how a task logs messages and reports errors directly affects build diagnosability. A task may work smoothly when all inputs are valid, yet when a file is missing, configuration is wrong, or an I/O error occurs, a generic message such as `Build failed` does not help users know what to fix.
 
-Ant cung cấp hai cơ chế chính cho custom task:
+Ant provides two primary mechanisms for custom tasks:
 
-- **Logging API** của `Task` để ghi thông tin theo mức độ: error, warning, info, verbose và debug.
-- **`BuildException`** để báo rằng task không thể hoàn thành và làm build thất bại. Có thể gắn vị trí task trong build file và giữ exception gốc để người dùng lần theo nguyên nhân.
+- **The `Task` Logging API** to record information at distinct levels: error, warning, info, verbose, and debug.
+- **`BuildException`** to signal that the task cannot complete and fail the build. It can carry the task's position in the build file and preserve the original exception so users can trace the root cause.
 
-Một task tốt phân biệt rõ thông tin tiến độ, cảnh báo có thể tiếp tục và lỗi khiến build không thể an toàn đi tiếp. Khi thất bại, nó cung cấp ngữ cảnh đủ cụ thể: task đang làm gì, file hoặc cấu hình nào liên quan, giá trị nào sai, vì sao sai và người dùng nên kiểm tra điều gì.
+A well-behaved task clearly distinguishes progress information, recoverable warnings, and fatal errors that prevent the build from safely continuing. On failure, it supplies concrete context: what the task was attempting, which file or setting was involved, which value was wrong, why it was wrong, and what the user should check next.
 
-## 1. Logging trong custom Ant Task
+## 1. Logging in Custom Ant Tasks
 
-Custom task thường kế thừa `org.apache.tools.ant.Task`. Lớp này kế thừa logging API từ `ProjectComponent`, vì vậy có thể gọi `log(...)` trực tiếp trong task.
+Custom tasks typically extend `org.apache.tools.ant.Task`. This class inherits its logging API from `ProjectComponent`, allowing you to call `log(...)` directly inside the task.
 
-Hai cách gọi thường dùng:
+Two common call forms:
 
 ~~~java
 log("Starting configuration validation");
 log("Scanning optional metadata", Project.MSG_VERBOSE);
 ~~~
 
-`log(String)` ghi thông điệp ở mức INFO. Overload `log(String, int)` cho phép chọn mức cụ thể bằng các hằng số của `Project`.
+`log(String)` logs a message at the INFO level. The `log(String, int)` overload allows selecting a specific level using constants from `Project`.
 
-Các mức logging chuẩn:
+Standard logging levels:
 
-| Hằng số | Ý nghĩa | Nội dung phù hợp |
+| Constant | Meaning | Suitable Content |
 |---|---|---|
-| `Project.MSG_ERR` | Error | Lỗi cần được chú ý; thường task sẽ ném `BuildException` nếu không thể tiếp tục |
-| `Project.MSG_WARN` | Warning | Điều kiện bất thường nhưng task vẫn có thể tiếp tục an toàn |
-| `Project.MSG_INFO` | Information | Tiến độ hoặc kết quả chính mà người chạy build cần biết |
-| `Project.MSG_VERBOSE` | Verbose | Chi tiết thực thi hữu ích khi điều tra build |
-| `Project.MSG_DEBUG` | Debug | Thông tin nội bộ sâu hơn dành cho chẩn đoán |
+| `Project.MSG_ERR` | Error | Errors needing attention; normally the task will also throw `BuildException` if it cannot continue |
+| `Project.MSG_WARN` | Warning | Unusual conditions where the task can still continue safely |
+| `Project.MSG_INFO` | Information | Main progress or results that build runners need to see |
+| `Project.MSG_VERBOSE` | Verbose | Execution details useful when investigating a build |
+| `Project.MSG_DEBUG` | Debug | Deeper internal information for diagnostics |
 
-Các hằng số này được định nghĩa trong `org.apache.tools.ant.Project`. Nên dùng hằng số thay vì ghi số nguyên trực tiếp để người đọc hiểu ý nghĩa của mức log.
+These constants are defined in `org.apache.tools.ant.Project`. Use the constants rather than raw integers so readers immediately understand the log level.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.apache.tools.ant.Project;
@@ -51,19 +51,19 @@ public class ReportTask extends Task {
 }
 ~~~
 
-Thông điệp INFO xuất hiện trong lần chạy Ant thông thường. VERBOSE và DEBUG thường chỉ hiển thị khi người dùng yêu cầu log chi tiết hơn. Nhờ đó, build thường ngày không bị ngập bởi thông tin nội bộ, nhưng vẫn có dữ liệu khi cần điều tra.
+INFO messages appear during a normal Ant run. VERBOSE and DEBUG messages normally appear only when the user requests more detailed output. That keeps everyday builds free of internal noise while preserving diagnostic data when investigating issues.
 
-## 2. Chọn mức log phù hợp
+## 2. Choosing the Appropriate Log Level
 
-Một quy ước đơn giản giúp log nhất quán:
+A simple convention keeps logs consistent:
 
-- Dùng INFO cho các bước chính: bắt đầu xử lý, hoàn tất, số lượng file hoặc artifact được tạo.
-- Dùng WARN cho tình huống đáng chú ý nhưng có phương án fallback an toàn.
-- Dùng VERBOSE cho đường dẫn, lựa chọn cấu hình và các bước trung gian.
-- Dùng DEBUG cho dữ liệu chẩn đoán chi tiết, quyết định nội bộ hoặc giá trị tính toán.
-- Dùng ERROR khi task thực sự muốn ghi một lỗi nhưng vẫn tiếp tục theo một chính sách rõ ràng. Nếu task không thể hoàn thành, thường nên ném `BuildException` để Ant quản lý trạng thái thất bại.
+- Use INFO for major milestones: starting, finishing, file counts, or produced artifacts.
+- Use WARN for notable situations that have a safe fallback.
+- Use VERBOSE for resolved paths, configuration choices, and intermediate steps.
+- Use DEBUG for detailed diagnostic data, internal decisions, or computed values.
+- Use ERROR when the task genuinely wants to log an error yet continue under an explicit policy. If the task cannot finish, usually throw `BuildException` so Ant manages the failure state.
 
-Ví dụ một task có file metadata tùy chọn:
+Example of a task with an optional metadata file:
 
 ~~~java
 if (metadataFile.isFile()) {
@@ -75,13 +75,13 @@ if (metadataFile.isFile()) {
 }
 ~~~
 
-Ở đây thiếu metadata không phải lỗi fatal vì task có default. Warning nói rõ file nào thiếu và task sẽ làm gì tiếp theo.
+Here, missing metadata is not fatal because the task has defaults. The warning states which file is missing and what the task will do next.
 
-Ngược lại, nếu file cấu hình bắt buộc không tồn tại, task không nên chỉ ghi warning rồi tiếp tục với cấu hình rỗng. Nó nên ném `BuildException` với thông tin đủ rõ để người dùng sửa đầu vào.
+Conversely, if a required configuration file does not exist, the task must not merely log a warning and continue with an empty configuration. It should throw `BuildException` with enough detail for the user to fix the input.
 
-### 2.1. Logging chịu ảnh hưởng bởi mức verbosity của Ant
+### 2.1. Logging Is Controlled by Ant's Verbosity Level
 
-Người chạy có thể thay đổi lượng log được hiển thị qua command line:
+Runners can adjust the amount of output displayed via the command line:
 
 ~~~bash
 ant validate
@@ -90,34 +90,34 @@ ant -debug validate
 ant -quiet validate
 ~~~
 
-- Chạy mặc định thường hiển thị thông tin ở mức INFO trở lên.
-- `-verbose` hiển thị thêm thông tin VERBOSE.
-- `-debug` bật mức DEBUG chi tiết hơn.
-- `-quiet` giảm lượng thông tin, chỉ giữ các thông báo quan trọng theo cấu hình logger.
+- A default run typically displays messages at INFO level and above.
+- `-verbose` displays VERBOSE messages as well.
+- `-debug` enables the more detailed DEBUG level.
+- `-quiet` reduces output, keeping only important messages according to logger configuration.
 
-Task không nên tự kiểm tra đối số command line để quyết định có log hay không. Hãy luôn ghi đúng mức; Ant listener/logger chịu trách nhiệm lọc theo verbosity mà người dùng chọn.
+Tasks should not inspect command-line arguments themselves to decide whether to log. Always log at the proper level; Ant's listener/logger filters according to the verbosity chosen by the user.
 
-### 2.2. Không dùng `System.out.println` cho log của task
+### 2.2. Do Not Use `System.out.println` for Task Logs
 
-Trong custom task, ưu tiên:
+In a custom task, prefer:
 
 ~~~java
 log("Compiled 24 source files", Project.MSG_INFO);
 ~~~
 
-thay vì:
+over:
 
 ~~~java
 System.out.println("Compiled 24 source files");
 ~~~
 
-Logging API giúp thông điệp đi qua cơ chế logger/listener của Ant, có mức độ và được tích hợp với output của build. `System.out` hoặc `System.err` bỏ qua phân loại log và có thể làm output khó kiểm soát trong CI hoặc khi Ant được nhúng vào một ứng dụng khác.
+The logging API routes messages through Ant's logger/listener framework, preserves severity levels, and integrates with build output. `System.out` or `System.err` bypasses log categorization and can make output difficult to manage in CI or when Ant is embedded inside another application.
 
-Cũng không nên dùng `printStackTrace()` để tự ghi exception. Hãy giữ exception gốc làm cause của `BuildException`; Ant sẽ xử lý hiển thị lỗi theo cơ chế của nó.
+Also avoid calling `printStackTrace()` to print exceptions yourself. Pass the original exception as the cause of `BuildException`; Ant handles error rendering through its own reporting mechanism.
 
-## 3. `BuildException` dùng để làm gì?
+## 3. What Is `BuildException` Used For?
 
-`BuildException` là exception của Ant dùng để báo lỗi trong quá trình thực hiện task hoặc build. Custom task thường ném nó từ phương thức `execute()` khi không thể tiếp tục.
+`BuildException` is Ant's exception for signaling errors during task or build execution. Custom tasks typically throw it from `execute()` when unable to proceed.
 
 ~~~java
 import org.apache.tools.ant.BuildException;
@@ -133,24 +133,24 @@ public class ValidateTask extends Task {
 }
 ~~~
 
-Khi task ném `BuildException`, Ant đánh dấu việc thực hiện task/target là thất bại. Các target phụ thuộc vào target thất bại sẽ không được thực hiện như thể build đã thành công. Đây là cách một custom task báo cho build engine biết rằng điều kiện cần thiết không được đáp ứng.
+When a task throws `BuildException`, Ant marks the task/target execution as failed. Targets depending on the failed target will not run as if the build had succeeded. This is how a custom task notifies the build engine that required preconditions were not satisfied.
 
-`BuildException` phù hợp với các lỗi như:
+`BuildException` is appropriate for failures such as:
 
-- Thiếu attribute bắt buộc hoặc cấu hình không hợp lệ.
-- File đầu vào bắt buộc không tồn tại hoặc không đọc được.
-- Nội dung cấu hình không đáp ứng quy tắc mà task yêu cầu.
-- Công cụ ngoài trả về trạng thái lỗi mà task không thể khắc phục.
-- Artifact đầu ra không thể tạo hoặc không thể ghi.
-- Một điều kiện tiên quyết không đạt và tiếp tục sẽ tạo kết quả không đáng tin cậy.
+- Missing required attributes or invalid configuration.
+- Missing or unreadable required input files.
+- Configuration contents violating rules required by the task.
+- An external tool returning an error status the task cannot recover from.
+- Output artifacts that cannot be created or written.
+- An unmet precondition where continuing would produce unreliable results.
 
-Không nên dùng `BuildException` cho một điều kiện bình thường mà task có thể xử lý theo thiết kế, ví dụ file cache tùy chọn không tồn tại nhưng task có thể tạo lại cache.
+Do not use `BuildException` for normal conditions that the task can handle by design—for example, an optional cache file missing when the task can regenerate the cache.
 
-## 4. Gắn vị trí lỗi bằng `getLocation()`
+## 4. Attaching the Error Location with `getLocation()`
 
-Một trong những thông tin hữu ích nhất của `BuildException` là vị trí task trong build file. `Task` kế thừa phương thức `getLocation()` từ `ProjectComponent`; phương thức này trả về `Location` mà Ant gán cho task khi đọc build file.
+One of the most helpful pieces of information on a `BuildException` is the task's position in the build file. `Task` inherits `getLocation()` from `ProjectComponent`; this method returns the `Location` assigned by Ant when reading the build file.
 
-Có thể truyền location vào constructor của `BuildException`:
+You can pass the location to a `BuildException` constructor:
 
 ~~~java
 throw new BuildException(
@@ -159,9 +159,9 @@ throw new BuildException(
 );
 ~~~
 
-Khi đó, Ant có thể hiển thị lỗi kèm file build và số dòng tương ứng, thay vì chỉ đưa ra một thông điệp không có vị trí.
+Ant can then display the error along with the build file and corresponding line number, rather than emitting an unlocated message.
 
-Ví dụ build file:
+Example build file:
 
 ~~~xml
 <target name="validate-config">
@@ -169,30 +169,30 @@ Ví dụ build file:
 </target>
 ~~~
 
-Nếu task thất bại, location giúp người dùng tìm tới phần tử `<validateConfig>` trong `build.xml` để kiểm tra cấu hình.
+If the task fails, the location leads the user straight to the `<validateConfig>` element in `build.xml` to inspect its configuration.
 
-### 4.1. Vì sao không nên tự ghép số dòng vào message?
+### 4.1. Why Not Manually Embed Line Numbers in the Message?
 
-Không nên viết:
+Avoid writing:
 
 ~~~java
 throw new BuildException("Error at build.xml line 18: invalid config");
 ~~~
 
-Số dòng có thể thay đổi khi build file được chỉnh sửa, và task không nên tự đoán vị trí. Hãy để Ant cung cấp `getLocation()` cho exception:
+Line numbers shift as the build file is edited, and a task should not guess its position. Let Ant supply `getLocation()` to the exception:
 
 ~~~java
 throw new BuildException("Invalid configuration file: " + configFile,
                          getLocation());
 ~~~
 
-Cách này giúp thông báo gắn với đúng nơi task được khai báo trong build file.
+This ties the message to the exact spot where the task is declared in the build file.
 
-## 5. Giữ nguyên nguyên nhân gốc bằng exception cause
+## 5. Preserving the Root Cause with an Exception Cause
 
-Khi gọi API Java hoặc đọc file, task có thể gặp `IOException`, `ParserConfigurationException`, `SAXException` hoặc exception của thư viện khác. Không nên bỏ mất nguyên nhân bằng cách chỉ ném một thông báo mới.
+When calling Java APIs or reading files, a task can encounter `IOException`, `ParserConfigurationException`, `SAXException`, or library-specific exceptions. Never discard the root cause by throwing only a brand-new message.
 
-`BuildException` có constructor nhận message, cause và location:
+`BuildException` provides a constructor accepting message, cause, and location:
 
 ~~~java
 try {
@@ -206,9 +206,9 @@ try {
 }
 ~~~
 
-Exception gốc `ex` được giữ làm cause. Khi cần xem chi tiết, người dùng có thể đọc nguyên nhân thấp hơn thay vì chỉ thấy thông báo tổng quát của task.
+The original exception `ex` is preserved as the cause. When inspecting details, users can examine the underlying cause instead of seeing only the task's high-level summary.
 
-Một số constructor hữu ích của `BuildException`:
+Useful `BuildException` constructors:
 
 ~~~java
 new BuildException("Message");
@@ -217,11 +217,11 @@ new BuildException(cause, getLocation());
 new BuildException("Message", cause, getLocation());
 ~~~
 
-Khi đã có ngữ cảnh nghiệp vụ, nên dùng constructor có message, cause và location. Message giải thích thao tác thất bại; cause giữ lỗi kỹ thuật ban đầu; location chỉ ra nơi task được gọi.
+When you have domain context, prefer the constructor taking message, cause, and location. The message explains which operation failed; the cause preserves the original technical error; the location points to where the task was invoked.
 
-### 5.1. Không nuốt exception
+### 5.1. Do Not Swallow Exceptions
 
-Đây là cách xử lý không tốt:
+This is poor handling:
 
 ~~~java
 try {
@@ -232,7 +232,7 @@ try {
 }
 ~~~
 
-Nếu cấu hình là bắt buộc, task có thể tiếp tục với trạng thái không xác định và tạo artifact sai. Nên chuyển lỗi thành `BuildException`:
+If the configuration is required, the task may proceed in an undefined state and generate incorrect artifacts. Convert the error into a `BuildException`:
 
 ~~~java
 try {
@@ -246,50 +246,50 @@ try {
 }
 ~~~
 
-Nếu lỗi thực sự có thể bỏ qua, hãy ghi warning nói rõ fallback nào sẽ được dùng và bảo đảm task thực hiện fallback đó. Không chỉ ghi log rồi bỏ qua exception một cách chung chung.
+If an error can genuinely be ignored, log a warning clearly stating which fallback will be used and ensure the task executes that fallback. Never merely log a generic message and ignore the exception.
 
-## 6. Thiết kế thông báo lỗi hữu ích
+## 6. Designing Helpful Error Messages
 
-Một thông báo lỗi tốt giúp người đọc trả lời được các câu hỏi:
+A good error message helps the reader answer these questions:
 
-1. Task đang cố làm gì?
-2. Đầu vào hoặc tài nguyên nào liên quan?
-3. Điều kiện nào không được đáp ứng?
-4. Giá trị thực tế là gì và giá trị nào được mong đợi?
-5. Người dùng nên kiểm tra hoặc sửa điều gì tiếp theo?
+1. What was the task trying to do?
+2. Which input or resource was involved?
+3. Which condition was not met?
+4. What was the actual value and what was expected?
+5. What should the user inspect or fix next?
 
-Ví dụ chưa đủ thông tin:
+Insufficiently informative example:
 
 ~~~text
 Invalid input
 ~~~
 
-Thông báo hữu ích hơn:
+More helpful message:
 
 ~~~text
 Configuration file 'config/app.properties' is missing the required key 'app.name'. Add a non-empty app.name entry and run the validate target again.
 ~~~
 
-Thông báo thứ hai nêu file, key bị thiếu, yêu cầu và bước sửa.
+The second message identifies the file, the missing key, the requirement, and the corrective step.
 
-Một công thức dễ áp dụng:
+An easy-to-apply formula:
 
 ~~~text
 <operation> failed for <resource> because <specific reason>. <next action>.
 ~~~
 
-Ví dụ:
+Examples:
 
 - `Cannot create report 'build/reports/summary.xml': parent directory is not writable. Check the output directory permissions.`
 - `Unsupported Java release '22' for compiler version 17. Use a supported release or select a newer compiler.`
 - `No source files matched '**/*.java' under 'src/generated'. Check the source directory and include pattern.`
 - `Could not start analyzer 'tools/analyzer.jar': Java executable was not found. Verify JAVA_HOME or configure the task's JVM path.`
 
-Không đưa quá nhiều thông tin nội bộ không liên quan vào message. Mục tiêu là chỉ ra đúng điểm cần sửa, không tạo một dump khó đọc.
+Do not dump excessive unrelated internal details into the message. The goal is to point directly to what needs fixing, not create a hard-to-read wall of text.
 
-## 7. Ví dụ custom task hoàn chỉnh: kiểm tra file cấu hình
+## 7. Complete Custom Task Example: Validating a Configuration File
 
-Ví dụ sau tạo task `validateConfig`. Task nhận attribute `file`, resolve đường dẫn tương đối theo basedir của project, kiểm tra file, đọc nội dung UTF-8 và xác nhận có property bắt buộc `app.name`.
+The following example builds a `validateConfig` task. The task accepts a `file` attribute, resolves relative paths against the project's `basedir`, validates the file, reads its UTF-8 content, and verifies the required `app.name` property is present.
 
 ~~~java
 package com.example.ant;
@@ -374,19 +374,19 @@ public class ValidateConfigTask extends Task {
 }
 ~~~
 
-Các quyết định quan trọng trong task:
+Key design decisions in the task:
 
-- Setter `setFile` nhận attribute `file` do Ant introspection ánh xạ.
-- Việc kiểm tra đầu vào diễn ra trong `execute()` để exception có `getLocation()`.
-- `getProject().resolveFile(file)` phân giải đường dẫn tương đối theo basedir của project.
-- Log đường dẫn tuyệt đối ở mức VERBOSE để hỗ trợ chẩn đoán mà không làm output mặc định quá dài.
-- Lỗi thiếu file, không đọc được hoặc thiếu key bắt buộc đều tạo `BuildException`.
-- Khi đọc file gặp `IOException`, exception gốc được giữ làm cause.
-- Khi thành công, task ghi một thông điệp INFO ngắn.
+- The `setFile` setter receives the `file` attribute mapped by Ant introspection.
+- Input validation runs inside `execute()` so exceptions carry `getLocation()`.
+- `getProject().resolveFile(file)` resolves relative paths against the project's `basedir`.
+- The absolute path is logged at VERBOSE level to aid diagnostics without cluttering default output.
+- Missing files, unreadable files, and missing required keys all produce `BuildException`.
+- On an `IOException` while reading, the original exception is preserved as the cause.
+- On success, the task logs a concise INFO message.
 
-### 7.1. Đăng ký và gọi custom task
+### 7.1. Registering and Calling the Custom Task
 
-Sau khi biên dịch lớp task và đặt class file cùng package trong thư mục `build/ant-tasks`, có thể đăng ký bằng `<taskdef>`:
+Once the task class is compiled and the class file and package reside under `build/ant-tasks`, register it with `<taskdef>`:
 
 ~~~xml
 <project name="sample" default="validate">
@@ -402,48 +402,48 @@ Sau khi biên dịch lớp task và đặt class file cùng package trong thư m
 </project>
 ~~~
 
-Nếu task có dependency JAR, classpath của `taskdef` phải bao gồm chúng. Trong dự án thực tế, task class thường được đóng gói thành JAR riêng và classpath được khai báo bằng `<path>`/`classpathref`.
+If the task has dependency JARs, the `taskdef` classpath must include them. In real projects, task classes are typically packaged into a dedicated JAR and the classpath is declared via `<path>`/`classpathref`.
 
-File cấu hình hợp lệ:
+A valid configuration file:
 
 ~~~properties
 app.name=Inventory Service
 app.mode=production
 ~~~
 
-Nếu thiếu `app.name`, task sẽ ném `BuildException` với thông tin về file và key cần bổ sung. Ant hiển thị vị trí `<validateConfig>` trong build file và đánh dấu target `validate` thất bại.
+If `app.name` is missing, the task throws a `BuildException` specifying the file and the missing key. Ant displays the position of `<validateConfig>` in the build file and marks the `validate` target as failed.
 
-## 8. Xác thực cấu hình sớm và phân loại lỗi
+## 8. Validating Configuration Early and Classifying Errors
 
-Nên kiểm tra các điều kiện bắt buộc trước khi thực hiện công việc tốn thời gian hoặc tạo output một phần.
+Check required conditions before performing expensive work or producing partial outputs.
 
-Một trình tự hợp lý:
+A logical sequence:
 
-1. Kiểm tra attribute bắt buộc.
-2. Chuẩn hóa và resolve đường dẫn.
-3. Kiểm tra file/thư mục đầu vào.
-4. Kiểm tra quyền hoặc khả năng truy cập nếu có thể xác định.
-5. Đọc và parse nội dung.
-6. Kiểm tra các giá trị nghiệp vụ bắt buộc.
-7. Thực hiện thao tác chính.
-8. Ghi log kết quả thành công.
+1. Validate required attributes.
+2. Normalize and resolve paths.
+3. Verify input files/directories.
+4. Check permissions or accessibility where determinable.
+5. Read and parse contents.
+6. Validate required business values.
+7. Execute the main operation.
+8. Log the successful result.
 
-Có thể phân loại lỗi:
+Errors can be classified as follows:
 
-| Nhóm | Ví dụ | Hành vi phù hợp |
+| Category | Example | Appropriate Behavior |
 |---|---|---|
-| Cấu hình task sai | Thiếu `file`, giá trị enum không hợp lệ | Ném `BuildException` sớm, kèm location |
-| Đầu vào không hợp lệ | File thiếu key, XML sai cấu trúc | Ném `BuildException` với file và chi tiết lỗi |
-| Lỗi môi trường | Không có quyền ghi, executable không tồn tại | Giữ nguyên cause nếu có và nêu cách kiểm tra |
-| Điều kiện tùy chọn | Cache hoặc metadata không bắt buộc bị thiếu | Ghi WARN và dùng fallback đã định nghĩa |
-| Thông tin tiến độ | Bắt đầu/hoàn tất thao tác | Ghi INFO |
-| Chẩn đoán nội bộ | Đường dẫn đã resolve, số lượng item, lựa chọn algorithm | Ghi VERBOSE hoặc DEBUG |
+| Invalid task configuration | Missing `file`, invalid enum value | Throw `BuildException` early with location |
+| Invalid input | File missing key, malformed XML | Throw `BuildException` with file and error details |
+| Environment error | No write permission, missing executable | Preserve cause if available and state what to check |
+| Optional condition | Optional cache or metadata missing | Log WARN and use a defined fallback |
+| Progress information | Operation started/completed | Log INFO |
+| Internal diagnostics | Resolved paths, item counts, algorithm choice | Log VERBOSE or DEBUG |
 
-Không nên biến mọi lỗi thành `BuildException` nếu task có thể xử lý và tiếp tục an toàn. Ngược lại, không nên hạ lỗi bắt buộc thành warning chỉ để build không đỏ.
+Do not turn every condition into a `BuildException` if the task can handle it and proceed safely. Conversely, do not downgrade a mandatory error into a warning just to keep the build green.
 
-## 9. Khi nào nên dùng `<fail>` thay cho custom `BuildException`?
+## 9. When to Use `<fail>` Instead of a Custom `BuildException`?
 
-Trong build file XML thuần, Ant có task `<fail>` để kết thúc build với thông báo tùy chỉnh:
+In plain XML build files, Ant provides the `<fail>` task to terminate a build with a custom message:
 
 ~~~xml
 <target name="validate-version">
@@ -455,29 +455,29 @@ Trong build file XML thuần, Ant có task `<fail>` để kết thúc build vớ
 </target>
 ~~~
 
-`<fail>` phù hợp khi điều kiện có thể diễn đạt trực tiếp bằng task/condition của Ant. Custom task nên ném `BuildException` khi logic Java của task phát hiện lỗi trong quá trình thực hiện.
+`<fail>` fits when the condition can be expressed directly with Ant tasks and conditions. A custom task should throw `BuildException` when the task's Java logic detects an error during execution.
 
-Cả hai đều làm build thất bại, nhưng thuộc về hai lớp khác nhau:
+Both fail the build, but they belong to two different layers:
 
-- `<fail>` là cách khai báo lỗi trong build file.
-- `BuildException` là cách Java task báo lỗi cho Ant.
+- `<fail>` is the declarative way to fail inside a build file.
+- `BuildException` is how a Java task reports an error to Ant.
 
-Không cần tạo custom task chỉ để thay thế một `<fail>` đơn giản. Hãy dùng custom task khi cần tích hợp API Java, xử lý dữ liệu phức tạp hoặc tái sử dụng logic mà XML task hiện có không biểu diễn thuận tiện.
+Do not create a custom task merely to replace a simple `<fail>`. Use a custom task when you need Java API integration, complex data processing, or reusable logic that existing XML tasks cannot express conveniently.
 
-## 10. Tránh log trùng với BuildException
+## 10. Avoiding Duplicate Logging with `BuildException`
 
-Một lỗi phổ biến là vừa ghi log ERROR vừa ném exception chứa cùng một thông điệp:
+A common mistake is both logging an ERROR message and throwing an exception with the exact same text:
 
 ~~~java
 log("Configuration file is missing", Project.MSG_ERR);
 throw new BuildException("Configuration file is missing", getLocation());
 ~~~
 
-Kết quả có thể là cùng một lỗi xuất hiện hai lần trong console: một lần từ logger và một lần từ cơ chế báo thất bại của Ant.
+The result can be the same error appearing twice in the console: once from the logger and once from Ant's failure reporting.
 
-Với lỗi fatal, thường chỉ cần ném `BuildException` có message tốt và location. Ant chịu trách nhiệm hiển thị lỗi. Nếu cần thêm chẩn đoán chi tiết, ghi thông tin bổ sung ở mức VERBOSE/DEBUG trước khi ném, nhưng tránh lặp nguyên văn message lỗi.
+For fatal errors, simply throwing `BuildException` with a good message and location is usually enough; Ant handles displaying the failure. If additional diagnostic context is helpful, log extra details at VERBOSE/DEBUG level before throwing, while avoiding repeating the exact error message verbatim.
 
-Ví dụ:
+Example:
 
 ~~~java
 log("Attempting to read configuration from " + configFile,
@@ -494,11 +494,11 @@ try {
 }
 ~~~
 
-Không bắt `BuildException` rồi bọc lại nếu không bổ sung ngữ cảnh có ích. Nếu task có nhiều tầng xử lý, hãy để exception Ant đi lên hoặc chỉ wrap exception thư viện ở ranh giới nơi task có đủ thông tin để thêm ngữ cảnh.
+Do not catch a `BuildException` and re-wrap it unless doing so adds useful context. If a task has multiple processing layers, let Ant exceptions propagate or wrap library exceptions only at boundaries where the task has enough context to enrich the error.
 
-## 11. Bảo toàn nguyên nhân và tránh bắt lỗi quá rộng
+## 11. Preserving Causes and Avoiding Overly Broad Catches
 
-Nên bắt những exception mà task có thể xử lý hoặc chuyển đổi có chủ đích:
+Catch only the exceptions that the task can purposefully handle or translate:
 
 ~~~java
 try {
@@ -510,7 +510,7 @@ try {
 }
 ~~~
 
-Tránh:
+Avoid:
 
 ~~~java
 try {
@@ -520,22 +520,22 @@ try {
 }
 ~~~
 
-`Throwable` bao gồm cả các lỗi nghiêm trọng của JVM như `OutOfMemoryError` hoặc `StackOverflowError`. Một custom task thông thường không nên bắt rồi chuyển mọi lỗi đó thành một BuildException chung chung. Việc bắt quá rộng còn làm mất thông tin loại lỗi và cause.
+`Throwable` includes critical JVM errors such as `OutOfMemoryError` or `StackOverflowError`. A typical custom task should not catch those and convert all of them into a generic `BuildException`. Overly broad catches also obscure the exception type and cause.
 
-Nếu cần cleanup tài nguyên, dùng try-with-resources hoặc `finally`; không cần bắt `Throwable` chỉ để đóng stream. Nếu task phải chuyển đổi một exception runtime cụ thể, hãy bắt đúng loại và giữ cause.
+If you need resource cleanup, use try-with-resources or `finally`; you do not need to catch `Throwable` just to close a stream. If a task must translate a specific runtime exception, catch that exact type and keep the cause.
 
-## 12. Log an toàn và có thể đọc được trong CI
+## 12. Keeping Logs Safe and Readable in CI
 
-Log của build thường được lưu trong CI, chia sẻ cho nhiều người hoặc giữ lại lâu dài. Không nên ghi các giá trị bí mật như:
+Build logs are often stored in CI, shared across teams, or retained long-term. Never log secret values such as:
 
-- Password, token, API key hoặc private key.
-- Nội dung file credential.
-- Header xác thực hoặc URL có chứa thông tin đăng nhập.
-- Dữ liệu cá nhân không cần thiết cho chẩn đoán.
+- Passwords, tokens, API keys, or private keys.
+- Contents of credential files.
+- Authentication headers or URLs containing embedded credentials.
+- Personal data unnecessary for diagnostics.
 
-Thay vì in toàn bộ cấu hình, chỉ ghi tên file, số lượng mục, chế độ đã chọn hoặc tên property không nhạy cảm. Nếu lỗi liên quan credential, có thể báo `Authentication failed for repository 'internal-repo'. Check the configured credential entry.` mà không in credential.
+Instead of printing entire configurations, log only filenames, item counts, selected modes, or non-sensitive property names. If an error relates to credentials, you can report `Authentication failed for repository 'internal-repo'. Check the configured credential entry.` without printing the credential.
 
-Nên giữ log có cấu trúc và nhất quán:
+Keep logs structured and consistent:
 
 ~~~text
 [INFO] Validating configuration: config/app.properties
@@ -543,22 +543,22 @@ Nên giữ log có cấu trúc và nhất quán:
 [INFO] Configuration is valid for application 'Inventory Service'
 ~~~
 
-Ant listener đã có cách trình bày riêng; không cần tự thêm prefix `[INFO]` nếu dự án không có quy ước đó. Ví dụ trên chỉ minh họa nội dung. Mỗi log message nên ngắn, có chủ thể và đủ ngữ cảnh.
+Ant listeners have their own formatting; do not manually prepend `[INFO]` unless your project has that convention. The snippet above illustrates message content only. Each log message should be concise, have a clear subject, and carry sufficient context.
 
-## 13. Kiểm thử hành vi log và BuildException
+## 13. Testing Logging and `BuildException` Behavior
 
-Khi viết test cho custom task, nên kiểm tra các hành vi quan trọng:
+When writing tests for a custom task, verify key behaviors:
 
-- Attribute bắt buộc bị thiếu tạo BuildException.
-- File không tồn tại tạo thông báo có tên file và location.
-- Lỗi đọc file giữ cause.
-- Input hợp lệ ghi thông báo thành công ở mức phù hợp.
-- Warning tùy chọn không làm target thất bại.
-- Fatal condition làm target thất bại và ngăn bước phụ thuộc tiếp tục.
+- Missing required attributes produce a `BuildException`.
+- Missing files produce a message containing the filename and location.
+- File read errors preserve the cause.
+- Valid input logs a success message at the appropriate level.
+- Optional warnings do not cause the target to fail.
+- Fatal conditions fail the target and prevent dependent steps from running.
 
-Ant cung cấp cơ chế logging qua listener; trong test có thể gắn listener hoặc chạy một build test nhỏ để xác nhận message và mức log. Với lỗi, có thể kiểm tra exception type, message, location và cause thay vì chỉ so sánh toàn bộ chuỗi console, vốn dễ thay đổi theo phiên bản Ant hoặc listener.
+Ant provides logging hooks via listeners; in tests you can attach a listener or run a small test build to assert messages and log levels. For failures, check exception type, message, location, and cause rather than brittle full-console string comparisons, which vary across Ant versions and listeners.
 
-Ví dụ kiểm tra thủ công:
+Example manual verification:
 
 ~~~bash
 ant validate
@@ -566,53 +566,53 @@ ant -verbose validate
 ant -debug validate
 ~~~
 
-Thử lần lượt với file hợp lệ, file không tồn tại và file thiếu key bắt buộc. Kết quả mong đợi:
+Test sequentially with a valid file, a missing file, and a file missing a required key. Expected results:
 
-| Trường hợp | Log/exception mong đợi | Build status |
+| Case | Expected Log / Exception | Build Status |
 |---|---|---|
-| File hợp lệ | INFO xác nhận thành công | Thành công |
-| Metadata tùy chọn thiếu | WARN nêu fallback | Thành công |
-| File cấu hình bắt buộc thiếu | BuildException có file và location | Thất bại |
-| File tồn tại nhưng không đọc được | BuildException giữ IOException làm cause | Thất bại |
-| Property bắt buộc thiếu trong file | BuildException nêu tên property và file | Thất bại |
+| Valid file | INFO confirming success | Succeeded |
+| Optional metadata missing | WARN stating fallback | Succeeded |
+| Required config file missing | `BuildException` with file and location | Failed |
+| File exists but is unreadable | `BuildException` preserving `IOException` as cause | Failed |
+| Required property missing in file | `BuildException` naming the property and file | Failed |
 
-## 14. Những lỗi thường gặp khi ghi log và ném exception
+## 14. Common Mistakes When Logging and Throwing Exceptions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Log quá nhiều trong lần chạy bình thường | Chi tiết nội bộ được ghi ở INFO | Chuyển sang VERBOSE hoặc DEBUG |
-| Người dùng không thấy thông tin khi chạy `-quiet` | Thông tin tiến độ được ghi ở mức thấp hơn ngưỡng | Chỉ giữ thông tin thật sự quan trọng ở mức phù hợp; không lạm dụng ERROR |
-| Lỗi không chỉ ra dòng build file | `BuildException` không nhận `getLocation()` | Dùng constructor có `getLocation()` |
-| Chỉ thấy message chung chung, không có nguyên nhân | Exception gốc bị bỏ | Truyền cause vào constructor `BuildException` |
-| Cùng một lỗi xuất hiện hai lần | Task log ERROR rồi ném BuildException cùng nội dung | Với lỗi fatal, chỉ ném exception; log chi tiết bổ sung ở mức verbose/debug |
-| Build tiếp tục sau khi thiếu cấu hình bắt buộc | Task chỉ ghi WARN hoặc nuốt exception | Ném `BuildException` và dừng target |
-| Build thất bại vì file tùy chọn thiếu | Task coi mọi điều kiện thiếu là fatal | Định nghĩa fallback và dùng WARN nếu tiếp tục an toàn |
-| Log chứa token hoặc mật khẩu | In toàn bộ cấu hình hoặc command line | Che hoặc bỏ dữ liệu nhạy cảm |
-| Stack trace khó hiểu | Bắt `Throwable` hoặc tạo exception mới không giữ cause | Bắt exception cụ thể và giữ cause |
-| Đường dẫn lỗi không đúng | Resolve đường dẫn không theo project basedir | Dùng `getProject().resolveFile(...)` cho đường dẫn tương đối |
+| Too much output during normal runs | Internal details logged at INFO | Move to VERBOSE or DEBUG |
+| Users miss progress output with `-quiet` | Progress logged below threshold | Keep genuinely important info at an appropriate level; do not abuse ERROR |
+| Error does not point to build file line | `BuildException` did not receive `getLocation()` | Use a constructor accepting `getLocation()` |
+| Only a generic message appears without root cause | Original exception discarded | Pass the cause to the `BuildException` constructor |
+| Same error appears twice | Task logs ERROR and throws `BuildException` with same text | For fatal errors, just throw the exception; log extra details at verbose/debug |
+| Build continues after missing required configuration | Task only logs WARN or swallows exception | Throw `BuildException` and stop the target |
+| Build fails because an optional file is missing | Task treats every missing condition as fatal | Define a fallback and log WARN if continuing is safe |
+| Logs expose tokens or passwords | Printed full configuration or command line | Mask or omit sensitive data |
+| Confusing stack trace | Caught `Throwable` or created new exception without cause | Catch specific exceptions and preserve the cause |
+| Incorrect file paths reported | Resolved paths without using project `basedir` | Use `getProject().resolveFile(...)` for relative paths |
 
-## 15. Checklist thiết kế cho một custom task
+## 15. Design Checklist for a Custom Task
 
-Trước khi hoàn thiện custom task, hãy xác định:
+Before finalizing a custom task, determine:
 
-1. Thông tin nào người chạy cần thấy ở mức INFO?
-2. Điều kiện nào chỉ cần cảnh báo và có fallback?
-3. Điều kiện nào phải làm build thất bại?
-4. Message lỗi có chỉ ra file, property, target hoặc giá trị sai không?
-5. Exception có gắn `getLocation()` không?
-6. Exception gốc có được giữ làm cause không?
-7. Task có tránh log trùng với BuildException không?
-8. Có vô tình ghi credential hoặc dữ liệu nhạy cảm vào log không?
-9. Chi tiết nội bộ có nằm ở VERBOSE/DEBUG thay vì INFO không?
-10. Người dùng có biết bước tiếp theo để sửa lỗi không?
+1. Which information does the runner need to see at INFO level?
+2. Which conditions only warrant a warning and have a fallback?
+3. Which conditions must fail the build?
+4. Do error messages identify the offending file, property, target, or value?
+5. Do exceptions include `getLocation()`?
+6. Is the original exception preserved as the cause?
+7. Does the task avoid duplicate logging alongside `BuildException`?
+8. Could credentials or sensitive data accidentally be logged?
+9. Are internal details placed at VERBOSE/DEBUG instead of INFO?
+10. Will the user know the next step to fix the error?
 
-Một custom task tốt không cần tạo thật nhiều log. Nó cần ghi đúng thông tin ở đúng mức và báo lỗi theo cách Ant có thể xử lý nhất quán.
+A well-designed custom task does not need to emit huge volumes of logs. It needs to log the right facts at the right level and report failures in a way Ant handles consistently.
 
-## Kết luận
+## Conclusion
 
-Trong custom Ant Task, dùng `log(String)` cho thông tin INFO và `log(String, Project.MSG_...)` để chọn mức ERROR, WARN, INFO, VERBOSE hoặc DEBUG. Dùng `BuildException` khi task không thể hoàn thành; gắn `getLocation()` để Ant chỉ ra vị trí task trong build file và truyền exception gốc làm cause để giữ nguyên nguyên nhân kỹ thuật. Message nên nêu thao tác, tài nguyên, lý do thất bại và hướng xử lý. Với điều kiện tùy chọn có fallback, ghi WARN và tiếp tục có kiểm soát; với lỗi bắt buộc, ném exception thay vì chỉ log rồi chạy tiếp. Tránh `System.out`, bắt `Throwable`, log trùng lỗi và in bí mật vào CI output.
+In a custom Ant task, use `log(String)` for INFO output and `log(String, Project.MSG_...)` to select ERROR, WARN, INFO, VERBOSE, or DEBUG levels. Use `BuildException` when the task cannot finish; attach `getLocation()` so Ant identifies the task's position in the build file, and pass the original exception as the cause to preserve the technical root cause. Messages should identify the operation, resource, failure reason, and corrective guidance. For optional conditions with a fallback, log WARN and continue safely; for mandatory errors, throw an exception rather than merely logging and continuing. Avoid `System.out`, catching `Throwable`, duplicate error logging, and printing secrets into CI output.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant – Writing Your Own Task](https://ant.apache.org/manual/develop.html)
 - [Apache Ant API – Task](https://ant.apache.org/manual/api/org/apache/tools/ant/Task.html)

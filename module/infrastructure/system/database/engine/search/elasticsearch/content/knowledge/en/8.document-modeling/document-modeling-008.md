@@ -1,64 +1,64 @@
-# Thiết kế mô hình nhiều khách hàng với index chung hoặc tách riêng
+# Designing Multi-Tenant Models with Shared or Dedicated Indices
 
-## 1. Bài toán multi-tenancy trong Elasticsearch
+## 1. The Multi-Tenancy Problem in Elasticsearch
 
-Một nền tảng SaaS có thể phục vụ hàng trăm hoặc hàng nghìn doanh nghiệp. Mỗi doanh nghiệp (tenant, hay khách hàng tổ chức) có sản phẩm, đơn hàng và người dùng riêng. Tất cả đều cần tìm kiếm toàn văn, lọc dữ liệu bằng Query DSL, thống kê aggregation và đôi khi tìm kiếm vector. Hệ thống phải bảo đảm:
+A SaaS platform can serve hundreds or thousands of businesses. Each business (tenant, or organizational customer) owns its own products, orders, and users. All of them need full-text search, Query DSL filtering, aggregations, and sometimes vector search. The system must guarantee:
 
-- Tenant A chỉ được xem và thay đổi dữ liệu của A.
-- Truy vấn của tenant nhỏ vẫn nhanh khi tenant lớn đang nhập dữ liệu hoặc chạy báo cáo.
-- Số tenant tăng không khiến cluster tạo quá nhiều shard nhỏ và cạn tài nguyên.
-- Có thể đổi mapping, nâng cấp analyzer hoặc chuyển tenant lớn sang hạ tầng khác mà ít ảnh hưởng ứng dụng.
-- Chi phí lưu trữ, CPU và quản trị phù hợp với quy mô của từng tenant.
+- Tenant A can view and modify only A's data.
+- Queries for small tenants remain fast even while a large tenant is bulk-ingesting data or running heavy reports.
+- Growing tenant counts do not force the cluster to spawn excessive tiny shards and exhaust resources.
+- Mappings and analyzers can evolve, or large tenants can be moved to dedicated infrastructure with minimal application disruption.
+- Storage, CPU, and operational costs align with each tenant's scale.
 
-Elasticsearch lưu document vào **index**, mỗi index gồm một số **primary shard** và có thể có các **replica shard**. Vì vậy, quyết định quan trọng nhất ở bước mô hình hóa là: **mọi tenant cùng chia sẻ index**, **mỗi tenant có index riêng**, hay **kết hợp hai cách**.
+Elasticsearch stores documents in **indices**, where each index consists of **primary shards** and optional **replica shards**. Thus, the central modeling decision is: **all tenants share an index**, **each tenant gets its own index**, or **a hybrid of both**.
 
-Bài thuộc chương **Mô hình tài liệu** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Nội dung kết nối việc chọn index với mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, bảo mật và tích hợp Java/Spring Data Elasticsearch. Trọng tâm là thiết kế dữ liệu và ranh giới tenant, không chỉ là cách đặt tên index.
+This lesson belongs to the **Document Modeling** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. Its material links index selection with mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, security, and Java/Spring Data Elasticsearch integration. The focus is data modeling and tenant boundaries, not merely index naming conventions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. So sánh index dùng chung, index tách riêng và mô hình kết hợp theo chi phí, tính linh hoạt, khả năng mở rộng và cô lập.
-2. Thiết kế khóa tenant, `_id`, mapping và custom routing để tránh va chạm document hoặc truy vấn sai phạm vi.
-3. Hiểu vì sao `tenant_id` filter, routing và filtered alias **không tự tạo cơ chế phân quyền an toàn**.
-4. Thực hành tạo index, index document, search và aggregation có phạm vi tenant.
-5. Nhận ra tác động của số shard, tenant lớn, số lượng field và các workload khác nhau.
-6. Lập kế hoạch tách tenant lớn, reindex, chuyển alias và tích hợp trong ứng dụng Java/Spring Boot.
+1. Compare shared indices, dedicated indices, and hybrid models across cost, flexibility, scalability, and isolation.
+2. Design tenant keys, `_id`, mappings, and custom routing to prevent document collisions or cross-tenant query leaks.
+3. Explain why a `tenant_id` filter, routing, and filtered aliases **do not by themselves constitute a secure access-control mechanism**.
+4. Practice creating indices, indexing documents, and running tenant-scoped searches and aggregations.
+5. Recognize the impact of shard count, mega-tenants, field counts, and diverse workloads.
+6. Plan splitting out large tenants, reindexing, swapping aliases, and integrating within Java/Spring Boot applications.
 
-## 2. Hiểu đúng các lớp cô lập dữ liệu
+## 2. Understanding the Layers of Data Isolation
 
-Một ứng dụng multi-tenant có nhiều mức cô lập, không nên đánh đồng:
+A multi-tenant application involves several layers of isolation that must not be conflated:
 
-| Mức | Ví dụ | Mức độ cô lập |
+| Layer | Example | Isolation Level |
 |---|---|---|
-| Document | `tenant_id` là trường `keyword` trên mọi document | Chung index và shard; ứng dụng phải giới hạn truy vấn, cập nhật, xóa. |
-| Shard | Dùng custom routing theo tenant trong index chung | Có thể gom dữ liệu tenant vào shard nhất định; **không phải** ranh giới phân quyền hay phân bổ tài nguyên độc lập. |
-| Index | `tenant-a-products-v1`, `tenant-b-products-v1` | Cấu hình mapping, settings, lifecycle và một phần quyền có thể quản lý theo index. |
-| Cluster | Tenant lớn có cluster riêng | Cô lập mạnh hơn về tài nguyên, sự cố và vận hành, đổi lại chi phí cao. |
-| Ứng dụng | Identity, authorization, audit, rate limit, quota | Quyết định ai được phép truy cập tenant nào; áp dụng trước khi gửi request xuống Elasticsearch. |
+| Document | `tenant_id` as a `keyword` field on every document | Shares index and shards; application must scope every query, update, and delete. |
+| Shard | Using custom routing by tenant in a shared index | Groups a tenant's data into specific shards; **not** a security boundary or independent hardware allocation. |
+| Index | `tenant-a-products-v1`, `tenant-b-products-v1` | Mappings, settings, lifecycle policies, and index privileges can be managed per tenant. |
+| Cluster | Large tenants get a dedicated cluster | Stronger isolation of resources, failures, and operations, at higher cost. |
+| Application | Identity, authorization, audit, rate limits, quotas | Determines who is allowed to access which tenant; enforced before calling Elasticsearch. |
 
-Chỉ thêm `tenant_id` không khiến Elasticsearch tự động từ chối một truy vấn không có filter. Chỉ đưa tenant vào `routing` cũng không bảo mật dữ liệu: routing là cách chọn shard, không phải một chính sách cho phép hay từ chối truy cập.
+Merely adding `tenant_id` does not make Elasticsearch reject an unfiltered query. Merely setting `routing` does not secure data: routing selects shards, not allow/deny policies.
 
-Một hệ thống an toàn phải xác định tenant được ủy quyền từ **identity/session/token đã được xác thực**, áp dụng quyền trên mọi API, và kiểm soát thông tin tài khoản dùng để truy cập Elasticsearch. Các tính năng bảo mật ở mức Elasticsearch như index privileges, document-level security (DLS) hoặc field-level security (FLS) có thể bổ sung lớp bảo vệ tùy phiên bản, license và môi trường triển khai.
+A secure system derives the authorized tenant from a **verified identity/session/token**, enforces permissions on every API, and restricts credentials used to talk to Elasticsearch. Elasticsearch-level security features such as index privileges, document-level security (DLS), or field-level security (FLS) can add another layer depending on version, license, and deployment tier.
 
-## 3. Phương án A: một index chung cho nhiều tenant
+## 3. Option A: One Shared Index for Many Tenants
 
-### 3.1. Cấu trúc dữ liệu
+### 3.1. Data Structure
 
-Mỗi loại tài nguyên có một hoặc một nhóm index chung. Ví dụ `saas-products-v1` chứa sản phẩm của mọi doanh nghiệp:
+Each resource type has one or a group of shared indices. For example, `saas-products-v1` holds products from all organizations:
 
 ```json
 {
   "tenant_id": "tenant-a",
   "product_id": "p-1001",
-  "name": "Bàn phím cơ không dây",
+  "name": "Wireless Mechanical Keyboard",
   "category": "keyboard",
   "price_vnd": 1290000,
   "active": true
 }
 ```
 
-Document khác có `tenant_id: "tenant-b"` nhưng nằm trong cùng index. Cần đặt `tenant_id` là `keyword` để filter và aggregation theo giá trị chính xác.
+Another document has `tenant_id: "tenant-b"` inside the same index. Map `tenant_id` as `keyword` for exact filtering and aggregations.
 
 ```text
                 SaaS search service
@@ -71,32 +71,32 @@ Document khác có `tenant_id: "tenant-b"` nhưng nằm trong cùng index. Cần
              | Tenant C      Tenant D |
              | ...          ...       |
              +------------------------+
-                cùng mapping / settings
+                same mapping / settings
 ```
 
-Sơ đồ chỉ minh họa khả năng phân bố. Nếu không có custom routing, document của một tenant có thể nằm trên nhiều shard. Nếu routing theo tenant, nhiều tenant nhỏ có thể vẫn cùng chia sẻ một shard.
+The diagram illustrates logical distribution. Without custom routing, one tenant's documents spread across shards. With tenant routing, multiple small tenants still share the same shard.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-- **Ít index và ít shard hơn** so với tạo index riêng cho mỗi tenant nhỏ.
-- Dễ dùng chung mapping, analyzer, index template và cơ chế vận hành.
-- Có thể xử lý tập tenant rất lớn với số lượng document nhỏ mỗi tenant mà không tăng tuyến tính số index.
-- Những thay đổi schema thống nhất được triển khai một lần cho nhóm dữ liệu dùng chung.
-- Dễ phân tích xu hướng toàn hệ thống khi quyền truy cập cho phép, vì dữ liệu nằm trong cùng cấu trúc.
+- **Fewer indices and shards** than creating a separate index per small tenant.
+- Easy to share mappings, analyzers, index templates, and operational pipelines.
+- Handles vast numbers of tenants with small document counts per tenant without linear index growth.
+- Uniform schema updates roll out once across the shared dataset.
+- Simplifies system-wide trend analytics where access policies allow, since data sits in one structure.
 
-### 3.3. Nhược điểm và rủi ro
+### 3.3. Disadvantages and Risks
 
-- **Lỗi thiếu tenant filter** có thể làm lộ dữ liệu khách hàng khác nếu chỉ dựa vào ứng dụng kiểm soát.
-- Các tenant chung shard, CPU, heap, I/O, refresh/merge và tài nguyên truy vấn; tenant nhiều dữ liệu hoặc query nặng có thể gây hiệu ứng *noisy neighbor*.
-- Mapping và analyzer thường phải thống nhất. Một tenant muốn kiểu field khác dễ dẫn tới xung đột schema hoặc quá nhiều field.
-- Snapshot/restore, thời hạn lưu trữ, xóa theo tenant và quản trị dữ liệu riêng khó hơn tách index.
-- Nếu routing theo đúng tenant ID, một tenant cực lớn có nguy cơ tạo **hot shard**, vì phần lớn dữ liệu và truy vấn của tenant ấy dồn vào một shard.
+- **Missing tenant filter bugs** can expose another customer's data if access control relies solely on app logic.
+- Tenants share shards, CPU, heap, I/O, refreshes/merges, and search resources; heavy tenants can cause *noisy neighbor* interference.
+- Mappings and analyzers must align. One tenant wanting a different field type risks schema conflicts or bloated field counts.
+- Per-tenant snapshot/restore, retention policies, deletion, and governance are harder than with separate indices.
+- If routing strictly by tenant ID, a massive tenant risks creating a **hot shard**, concentrating most of its writes and queries on one shard.
 
-Phương án này thường phù hợp với **rất nhiều tenant nhỏ và trung bình**, có schema tương đồng, yêu cầu cô lập tài nguyên vừa phải và một nền tảng authorization được xây dựng cẩn thận.
+This model fits **very many small-to-medium tenants** with similar schemas, moderate resource-isolation needs, and disciplined authorization enforcement.
 
-## 4. Phương án B: mỗi tenant có index riêng
+## 4. Option B: A Dedicated Index per Tenant
 
-Mỗi tenant có index vật lý và có thể có alias riêng:
+Each tenant gets its own physical index and optional aliases:
 
 ```text
                  SaaS search service
@@ -110,77 +110,77 @@ Mỗi tenant có index vật lý và có thể có alias riêng:
          shard(s)            shard(s)           shard(s)
 ```
 
-Ví dụ:
+For example:
 
-- `tenant-a-products-v1` chứa sản phẩm của tenant A.
-- `tenant-b-products-v1` chứa sản phẩm của tenant B.
-- `tenant-a-products-read` và `tenant-a-products-write` là alias của A.
+- `tenant-a-products-v1` holds tenant A's products.
+- `tenant-b-products-v1` holds tenant B's products.
+- `tenant-a-products-read` and `tenant-a-products-write` are A's aliases.
 
-### Ưu điểm
+### Advantages
 
-1. **Ranh giới index rõ ràng:** index privileges, alias và cấu hình lifecycle có thể quản lý theo tenant.
-2. **Linh hoạt mapping/settings:** tenant đặc thù có thể cần analyzer, số shard, retention hoặc cấu hình vector khác.
-3. **Dễ quản trị vòng đời:** có thể snapshot, restore, reindex hoặc xóa index của một tenant theo quy trình được ủy quyền.
-4. **Dễ theo dõi quy mô riêng:** thống kê kích thước index và tài nguyên liên quan tường minh hơn.
-5. **Thuận tiện chuyển tenant lớn:** có thể chuyển index/alias hoặc thậm chí tách cluster theo kế hoạch.
+1. **Clear index boundaries:** index privileges, aliases, and lifecycle policies can be managed per tenant.
+2. **Mapping/settings flexibility:** special tenants can have custom analyzers, shard counts, retention, or vector configs.
+3. **Easier lifecycle management:** snapshot, restore, reindex, or delete one tenant's index under authorized workflows.
+4. **Clearer per-tenant sizing:** index size and resource usage stats are directly visible.
+5. **Easier promotion of large tenants:** indices/aliases or even clusters can be migrated on plan.
 
-### Nhược điểm
+### Disadvantages
 
-1. Mỗi index thường có ít nhất một primary shard; số tenant lớn dễ tạo nhiều **small shards** và metadata cluster lớn.
-2. Mỗi replica tăng thêm số shard copy. Ví dụ 2.000 tenant × (1 primary + 1 replica) đã tạo **4.000 shard copies**, chưa tính các loại dữ liệu khác.
-3. Nhiều index/template/alias/role làm provisioning, nâng cấp schema và theo dõi vận hành phức tạp.
-4. Dù tách index, nếu tất cả cùng cluster và node, CPU/I/O/heap vẫn có thể bị chia sẻ. **Index riêng không đồng nghĩa tài nguyên phần cứng riêng.**
-5. Truy vấn chung nhiều tenant có thể phải fan-out qua rất nhiều index/shard.
+1. Every index requires at least one primary shard; large tenant counts create **small shards** and heavy cluster-state metadata.
+2. Replicas multiply shard copies. For instance, 2,000 tenants × (1 primary + 1 replica) already produces **4,000 shard copies** for just one entity type.
+3. Managing thousands of indices, templates, aliases, and roles complicates provisioning, schema upgrades, and monitoring.
+4. Even with separate indices, sharing one cluster and nodes means CPU/I/O/heap remain shared. **Separate indices do not guarantee isolated hardware resources.**
+5. Cross-tenant searches must fan out across many indices and shards.
 
-Phương án này hợp lý khi **ít tenant nhưng mỗi tenant có dữ liệu lớn**, cần vòng đời riêng, schema khác biệt hoặc quyền quản lý ở cấp index. Không nên tự động tạo index mới cho từng tenant nhỏ chỉ vì có thể làm vậy.
+This model fits **fewer tenants with large datasets**, distinct lifecycles, differing schemas, or index-level access rules. Never spawn a dedicated index per tiny tenant simply because you can.
 
-## 5. Phương án C: kết hợp index chung và index riêng
+## 5. Option C: Hybrid Shared and Dedicated Indices
 
-Trong thực tế, một mô hình **hybrid** thường hiệu quả:
+In practice, a **hybrid** model is often effective:
 
-- Các tenant nhỏ dùng `saas-products-shared-v1`.
-- Những tenant lớn hoặc có yêu cầu riêng dùng `tenant-enterprise-x-products-v1`.
-- Ứng dụng có một **tenant catalog** lưu tenant thuộc placement nào: shared hay dedicated, tên read/write alias, routing policy và schema version.
+- Small tenants share `saas-products-shared-v1`.
+- Large or custom-requirement tenants use `tenant-enterprise-x-products-v1`.
+- The application maintains a **tenant catalog** tracking placement: shared vs. dedicated, read/write alias names, routing policy, and schema version.
 
 ```text
-          Tenant đã được xác thực
-                    |
-                    v
-           Tenant placement catalog
-            /                    \
-       small tenants          large tenants
-            |                    |
-            v                    v
-      shared index        dedicated index/cluster
-      + tenant filter        + tenant authorization
-      + custom routing       + policy riêng
-            \                    /
-             \                  /
-              v                v
-               Search service API
+           Authenticated Tenant
+                     |
+                     v
+            Tenant placement catalog
+             /                    \
+        small tenants          large tenants
+             |                    |
+             v                    v
+       shared index        dedicated index/cluster
+       + tenant filter        + tenant authorization
+       + custom routing       + dedicated policy
+             \                    /
+              \                  /
+               v                v
+                Search service API
 ```
 
-**Tenant placement phải là dữ liệu cấu hình có kiểm soát**, không xây bằng cách nối trực tiếp chuỗi tenant do client cung cấp vào tên index. Có thể chuyển một tenant khi khối lượng dữ liệu hoặc yêu cầu SLA thay đổi, nhưng phải quản lý trạng thái migration và tính nhất quán.
+**Tenant placement must be controlled configuration data**, never constructed by concatenating an untrusted client-supplied tenant string directly into an index name. Tenants can move between tiers as volume or SLA needs evolve, provided migration state and consistency are managed.
 
-### Bảng lựa chọn nhanh
+### Quick Comparison Table
 
-| Tiêu chí | Index chung | Index riêng | Hybrid |
+| Criterion | Shared Index | Dedicated Index | Hybrid |
 |---|---|---|---|
-| Hàng nghìn tenant nhỏ | Thường hiệu quả về shard overhead | Dễ tốn metadata và shard | Tenant nhỏ chia sẻ, lớn tách riêng |
-| Schema giống nhau | Thuận lợi | Lặp cấu hình nếu không có template | Thuận lợi nếu có schema chuẩn |
-| Schema khác nhau đáng kể | Dễ xung đột | Dễ tùy chỉnh | Tùy chỉnh cho nhóm đặc biệt |
-| Isolation về thao tác quản trị | Khó hơn | Tốt hơn ở mức index | Linh hoạt |
-| Isolation tuyệt đối về tài nguyên | Không | Không nếu vẫn chung cluster | Có thể tách cluster cho tenant đặc biệt |
-| Tăng trưởng không đồng đều | Có nguy cơ hot shard | Dễ tăng quy mô một tenant | Dễ chuyển tenant vượt ngưỡng |
-| Chi phí vận hành | Ít index nhưng cần kỷ luật filter/security | Nhiều index, template, shard/role | Cần thêm tenant placement và migration |
+| Thousands of small tenants | Efficient on shard overhead | High metadata and shard overhead | Small tenants share; large ones separate |
+| Identical schemas | Convenient | Repeats config without templates | Convenient with a standard schema |
+| Divergent schemas | Prone to conflicts | Easy to customize | Customizable for special tiers |
+| Operational isolation | Harder | Stronger at index level | Flexible |
+| Strict hardware isolation | No | No if on same cluster | Can isolate cluster for top tiers |
+| Uneven growth | Risk of hot shards | Easy to scale one tenant | Easy to graduate large tenants |
+| Operational overhead | Fewer indices; strict filter/security discipline | Many indices, templates, shards, roles | Adds placement catalog and migration flows |
 
-**Không có ngưỡng cố định** kiểu “100 tenant thì index chung, 101 tenant thì index riêng”. Quyết định phải dựa vào số document, dung lượng segment, query throughput, p95/p99 latency, tốc độ ghi, giới hạn heap, chi phí recovery và yêu cầu cô lập thực tế.
+**There is no magic threshold** like "100 tenants = shared, 101 = dedicated." Base the decision on document counts, segment sizes, query throughput, p95/p99 latency, write rates, heap headroom, recovery times, and actual isolation requirements.
 
-## 6. Thiết kế khóa tenant, document ID và routing
+## 6. Designing Tenant Keys, Document IDs, and Routing
 
-### 6.1. Field `tenant_id` là bắt buộc trong mô hình index chung
+### 6.1. `tenant_id` Is Mandatory in Shared Indices
 
-Index chung nên có field dạng `keyword`:
+A shared index needs a `keyword` field:
 
 ```json
 {
@@ -194,53 +194,53 @@ Index chung nên có field dạng `keyword`:
 }
 ```
 
-Các request tìm kiếm, aggregation, update-by-query hoặc delete-by-query phải có ranh giới tenant đúng với người gọi. Chỉ validate field khi index document là chưa đủ: nếu một consumer làm rơi `tenant_id` hoặc ghi nhầm giá trị, ứng dụng có thể truy vấn sai dữ liệu về sau.
+Search, aggregation, update-by-query, and delete-by-query requests must enforce the caller's tenant boundary. Validating at index time alone is insufficient: if a consumer drops `tenant_id` or writes the wrong value, queries will later read wrong records.
 
-### 6.2. `_id` trong index chung phải tránh va chạm
+### 6.2. `_id` in a Shared Index Must Avoid Collisions
 
-Tenant A và B đều có thể có sản phẩm nghiệp vụ `p-1001`. Nếu dùng một index chung và cùng `_id=p-1001`, hai document có nguy cơ ghi đè nhau khi vào cùng shard. Với custom routing khác nhau, cùng `_id` còn có thể nằm trên **hai shard khác nhau**, làm các thao tác GET/UPDATE/DELETE khó dự đoán khi thiếu routing.
+Both Tenant A and Tenant B might have business product `p-1001`. In a shared index with `_id=p-1001`, the two documents will overwrite each other if they land on the same shard. With different custom routing, the same `_id` could even exist on **two different shards**, making unrouted GET/UPDATE/DELETE calls unpredictable.
 
-Nên sinh một `_id` ổn định, duy nhất theo tenant và thực thể, ví dụ:
+Generate a stable `_id` unique across tenant and entity, for example:
 
 ```text
 tenant-a--p-1001
 tenant-b--p-1001
 ```
 
-Nếu tenant ID hoặc khóa nghiệp vụ có thể chứa dấu phân tách, hãy dùng cơ chế ghép có cấu trúc, escape rõ ràng hoặc một ID toàn cục ổn định từ nguồn dữ liệu; đừng dựa vào phép nối dễ va chạm. Không nhúng token, mật khẩu hoặc PII vào `_id`. ID ổn định hỗ trợ retry idempotent ở mức định danh, nhưng không tự loại bỏ tình trạng event cũ ghi đè phiên bản mới.
+If tenant IDs or business keys can contain your delimiter, use structured encoding, escaping, or a globally unique ID from the source system—never naive collision-prone string concatenation. Never embed tokens, passwords, or PII in `_id`. Stable IDs enable idempotent retries at the identifier level, though they do not prevent stale events from overwriting newer versions.
 
-Với index riêng cho từng tenant, có thể dùng `_id=p-1001` vì mỗi index đã tạo một namespace ID độc lập. Tuy nhiên, nếu hệ thống chuyển dữ liệu giữa các kiểu lưu trữ, cần chiến lược chuyển đổi ID được thiết kế sẵn.
+In dedicated per-tenant indices, `_id=p-1001` works because each index provides its own ID namespace. Still, if tenants ever migrate between shared and dedicated tiers, plan ID mapping rules upfront.
 
-### 6.3. Custom routing có tác dụng gì?
+### 6.3. What Does Custom Routing Do?
 
-Mặc định, Elasticsearch phân phối document trên shard dựa trên metadata định tuyến. Có thể đặt `routing=tenant-a` khi index:
+By default, Elasticsearch distributes documents across shards using routing metadata. You can pass `routing=tenant-a` when indexing:
 
 ```http
 PUT /saas-products-shared-v1/_doc/tenant-a--p-1001?routing=tenant-a
 {
   "tenant_id": "tenant-a",
   "product_id": "p-1001",
-  "name": "Bàn phím cơ"
+  "name": "Mechanical Keyboard"
 }
 ```
 
-Trong index không dùng cơ chế phân vùng routing đặc biệt, các document có cùng routing thường được đưa đến **cùng một primary shard**. Khi search với `routing=tenant-a`, coordinator có thể giới hạn shard cần truy vấn, giảm fan-out.
+Without partitioned routing, documents sharing the same routing value land on **the same primary shard**. When searching with `routing=tenant-a`, the coordinator targets only the shard group for `tenant-a`, reducing fan-out. Other tenants may still share that shard if their routing keys hash to the same shard ID.
 
-Nhưng cần nhớ:
+Keep in mind:
 
-- **Routing không phải filter bảo mật.** Trên cùng shard có thể có nhiều tenant khác nhau, nên query vẫn phải filter `tenant_id`.
-- **Routing phải nhất quán.** GET/UPDATE/DELETE document đã được ghi với custom routing phải truyền đúng routing để tìm đúng shard.
-- **Routing không bảo đảm cô lập hiệu năng.** Nhiều tenant có thể cùng shard, và tenant cực lớn có thể làm shard ấy quá tải.
-- **Routing không xác thực tenant.** Elasticsearch không tự kiểm tra giá trị `routing` có trùng `_source.tenant_id` hay không. Ứng dụng/pipeline phải bảo đảm sự nhất quán này.
-- **Không đổi tùy tiện thuật toán tạo routing key.** Thay đổi routing khi dữ liệu cũ còn tồn tại có thể làm GET trả not found, tạo bản sao document hoặc làm dữ liệu bị phân tán sai.
+- **Routing is not a security filter.** Multiple tenants can share one shard, so queries must still filter on `tenant_id`.
+- **Routing must be consistent.** GET/UPDATE/DELETE for documents written with custom routing must supply the exact same routing value to locate the shard.
+- **Routing does not isolate performance.** Multiple tenants share shards, and a mega-tenant can overload its assigned shard.
+- **Routing does not validate tenant ownership.** Elasticsearch does not verify `_routing` matches `_source.tenant_id`. The application/pipeline must enforce consistency.
+- **Never arbitrarily change the routing formula.** Changing routing on live data breaks GETs, creates duplicate documents, or scatters data inconsistently.
 
-Một lựa chọn nâng cao cho tenant rất lớn là partitioned routing; cấu hình này có ràng buộc riêng và phải được thiết kế từ lúc tạo index. Thường giải pháp dễ quản trị hơn là chuyển tenant quá lớn ra index riêng.
+An advanced option for huge tenants is partitioned routing, which carries specific constraints and must be configured at index creation. Moving very large tenants into dedicated indices is usually easier to manage.
 
-## 7. REST lab: tạo index chung và giữ phạm vi tenant
+## 7. REST Lab: Creating a Shared Index and Enforcing Tenant Scope
 
-Ví dụ chạy trong Kibana Dev Tools trên cluster thử nghiệm. Các tên index được chọn riêng để tránh chạm dữ liệu production. Cấu hình một replica bằng 0 chỉ nhằm phù hợp với máy lab một node; cần thiết kế lại khi triển khai có yêu cầu chịu lỗi.
+Run these examples in Kibana Dev Tools on a test cluster. Index names are chosen specifically to avoid production data. Setting `number_of_replicas: 0` suits a single-node lab only; design proper replication for fault-tolerant deployments.
 
-### Bước 1 — Tạo index với routing bắt buộc
+### Step 1 — Create an Index Requiring Routing
 
 ```http
 PUT /saas-products-shared-v1
@@ -272,22 +272,22 @@ PUT /saas-products-shared-v1
 }
 ```
 
-Ý nghĩa:
+Explanation:
 
-1. `tenant_id` và `category` là `keyword` cho filter/aggregation.
-2. `name` cho full-text, `name.raw` cho exact/sort/aggregation.
-3. `price_vnd` dùng `long` vì lưu đơn vị VND nguyên.
-4. `dynamic: strict` chặn field lạ trong document nguồn, nhưng **không kiểm tra một tenant có quyền gửi document hay không**.
-5. `_routing.required: true` buộc request ghi document sử dụng routing. Nó không bắt buộc routing phải bằng `tenant_id`; ứng dụng phải đảm bảo ràng buộc đó.
+1. `tenant_id` and `category` are `keyword` for filtering/aggregations.
+2. `name` handles full-text search; `name.raw` handles exact match/sort/aggregations.
+3. `price_vnd` uses `long` for integer VND currency units.
+4. `dynamic: strict` blocks undeclared fields in source docs, though it **does not check whether a tenant is authorized to write**.
+5. `_routing.required: true` forces writes to provide a routing parameter. It does not check that routing equals `tenant_id`; the application must enforce that.
 
-### Bước 2 — Ghi hai tenant, ID duy nhất toàn index
+### Step 2 — Index Two Tenants with Globally Unique IDs
 
 ```http
 PUT /saas-products-shared-v1/_doc/tenant-a--p-1001?routing=tenant-a&refresh=wait_for
 {
   "tenant_id": "tenant-a",
   "product_id": "p-1001",
-  "name": "Bàn phím cơ không dây",
+  "name": "Wireless Mechanical Keyboard",
   "category": "keyboard",
   "price_vnd": 1290000,
   "active": true,
@@ -298,7 +298,7 @@ PUT /saas-products-shared-v1/_doc/tenant-b--p-1001?routing=tenant-b&refresh=wait
 {
   "tenant_id": "tenant-b",
   "product_id": "p-1001",
-  "name": "Bàn phím văn phòng",
+  "name": "Office Keyboard",
   "category": "keyboard",
   "price_vnd": 550000,
   "active": true,
@@ -309,7 +309,7 @@ PUT /saas-products-shared-v1/_doc/tenant-a--p-1002?routing=tenant-a&refresh=wait
 {
   "tenant_id": "tenant-a",
   "product_id": "p-1002",
-  "name": "Chuột không dây",
+  "name": "Wireless Mouse",
   "category": "mouse",
   "price_vnd": 490000,
   "active": true,
@@ -317,9 +317,9 @@ PUT /saas-products-shared-v1/_doc/tenant-a--p-1002?routing=tenant-a&refresh=wait
 }
 ```
 
-Các lệnh dùng `refresh=wait_for` để phục vụ bài lab: sau khi request trả thành công, thay đổi được chờ cho đến khi tìm kiếm có thể thấy. Production thường để refresh theo chu kỳ cho luồng ghi lớn để tiết kiệm tài nguyên.
+The lab uses `refresh=wait_for` so searches immediately reflect writes. Production pipelines typically rely on periodic refresh intervals to conserve resources under high write throughput.
 
-### Bước 3 — Search phải có cả routing và tenant filter
+### Step 3 — Searches Must Include Both Routing and Tenant Filter
 
 ```http
 GET /saas-products-shared-v1/_search?routing=tenant-a
@@ -328,7 +328,7 @@ GET /saas-products-shared-v1/_search?routing=tenant-a
   "query": {
     "bool": {
       "must": [
-        { "match": { "name": "không dây" } }
+        { "match": { "name": "wireless" } }
       ],
       "filter": [
         { "term": { "tenant_id": "tenant-a" } },
@@ -339,14 +339,14 @@ GET /saas-products-shared-v1/_search?routing=tenant-a
 }
 ```
 
-Lệnh có hai vai trò tách biệt:
+The two mechanisms have distinct roles:
 
-- `routing=tenant-a` **thu hẹp shard** cần truy vấn theo cách dữ liệu đã được ghi.
-- `term tenant_id=tenant-a` **thu hẹp document** được xét trong truy vấn.
+- `routing=tenant-a` **narrows the target shard** matching how data was written.
+- `term tenant_id=tenant-a` **filters matching documents** in the query.
 
-Trong ứng dụng SaaS, server phải **ràng buộc tenant từ identity đã xác thực**, không cho client tự chọn tùy ý một `tenant_id` khác. Ngay cả khi truy vấn này đúng về mặt logic, chỉ riêng filter vẫn chưa phải một ranh giới bảo mật đủ mạnh nếu tài khoản Elasticsearch có quyền truy cập trực tiếp toàn bộ index.
+In a SaaS app, the server must **bind the tenant from an authenticated identity**, never trusting a client-supplied `tenant_id`. Even with a correct filter, filtering alone is not a complete security boundary if the Elasticsearch credentials grant access to the entire index.
 
-### Bước 4 — GET/UPDATE/DELETE phải dùng đúng routing
+### Step 4 — GET/UPDATE/DELETE Must Supply Matching Routing
 
 ```http
 GET /saas-products-shared-v1/_doc/tenant-a--p-1001?routing=tenant-a
@@ -361,9 +361,9 @@ POST /saas-products-shared-v1/_update/tenant-a--p-1001?routing=tenant-a&refresh=
 GET /saas-products-shared-v1/_doc/tenant-a--p-1001?routing=tenant-a
 ```
 
-Với thao tác update theo `_id`, API không tự filter dữ liệu theo `tenant_id` như Query DSL. Authorization phải được thực hiện trước khi gọi thao tác theo ID. Nếu dùng routing sai hoặc bỏ routing (trong index yêu cầu routing), thao tác sẽ lỗi hoặc không tìm thấy document tùy trường hợp và API.
+ID-based updates do not filter by `tenant_id` like Query DSL. Perform authorization before executing ID-based calls. Passing wrong routing or omitting routing (when required) fails or returns not found depending on the operation.
 
-### Bước 5 — Aggregation không được trộn dữ liệu tenant khác
+### Step 5 — Aggregations Must Never Mix Another Tenant's Data
 
 ```http
 GET /saas-products-shared-v1/_search?routing=tenant-a
@@ -390,9 +390,9 @@ GET /saas-products-shared-v1/_search?routing=tenant-a
 }
 ```
 
-Không được chỉ lọc `hits.hits` ở Java sau khi nhận response rồi vẫn dùng aggregation từ một query toàn index. Aggregation đã được tính ở server; nếu request thiếu tenant filter, nó có thể **trộn số liệu của nhiều tenant** dù ứng dụng cố giấu hit không thuộc quyền.
+Never filter `hits.hits` in Java after receiving a response while keeping aggregations from an unfiltered index query. Aggregations execute server-side; omitting the tenant filter **leaks aggregate metrics across tenants** even if you hide unauthorized hits.
 
-### Bước 6 — Quan sát shard
+### Step 6 — Inspect Shards
 
 ```http
 GET /_cat/shards/saas-products-shared-v1?v
@@ -402,11 +402,11 @@ GET /saas-products-shared-v1/_search_shards?routing=tenant-a
 GET /saas-products-shared-v1/_search_shards?routing=tenant-b
 ```
 
-`_search_shards` cho thấy shard mục tiêu theo routing. Hai tenant có thể tình cờ cùng shard vì hash/routing và số shard hữu hạn; đừng suy từ routing rằng mỗi tenant luôn có shard riêng.
+`_search_shards` shows target shards for a given routing key. Two tenants can land on the same shard due to hashing and finite shard counts; never assume routing guarantees each tenant a private shard.
 
-## 8. Bảo mật: đừng dùng filtered alias làm hàng rào phân quyền
+## 8. Security: Do Not Treat Filtered Aliases as Authorization Boundaries
 
-Elasticsearch hỗ trợ alias có filter:
+Elasticsearch supports filtered aliases:
 
 ```http
 POST /_aliases
@@ -426,88 +426,88 @@ POST /_aliases
 }
 ```
 
-Alias này có thể giúp chuẩn hóa các **truy vấn tìm kiếm** của tenant A và giới hạn shard phù hợp. Nhưng **filtered alias không phải biện pháp bảo mật**, vì:
+This alias standardizes **search queries** for tenant A and narrows shard targeting. However, **filtered aliases are not a security boundary**, because:
 
-1. Filter của alias được áp dụng cho các truy vấn tìm kiếm, **không được áp dụng như một bộ lọc quyền cho Get Document API theo `_id`**.
-2. Nếu tài khoản client còn quyền trên concrete index hoặc alias khác, client có thể đi đường khác mà không qua filter dự kiến.
-3. Chỉ dựa vào tên alias không ngăn được request cố ý gửi một đường dẫn khác trong hệ thống có quyền quá rộng.
-4. Sự phân tách tenant còn phải áp dụng cho update, delete, Bulk, multi-get, update-by-query, delete-by-query, PIT, aggregation và các công cụ quản trị.
+1. Alias filters apply to search queries, **not as an access filter on ID-based Get Document API calls**.
+2. If the client credential also has privileges on the concrete index or another alias, it can bypass the intended filter.
+3. Relying solely on an alias name does not prevent crafted requests to other paths when credentials are overly permissive.
+4. Tenant isolation must extend to updates, deletes, Bulk, multi-get, update-by-query, delete-by-query, PIT, aggregations, and admin tools.
 
-### Các lớp bảo vệ nên kết hợp
+### Defense-in-Depth Layers to Combine
 
-| Lớp | Việc cần làm |
+| Layer | Responsibility |
 |---|---|
-| Identity & authorization | Xác thực người gọi, xác định tenant được phép truy cập, kiểm tra quyền ở từng API nghiệp vụ. |
-| Tenant-aware data access | Tạo request ở server từ tenant context; tránh xây query từ tenant ID tùy ý do client gửi. |
-| Elasticsearch credentials | Dùng role tối thiểu cần thiết, tách quyền provisioning/migration với quyền đọc/ghi runtime. |
-| Document-level security | Khi gói tính năng và triển khai hỗ trợ, cấu hình DLS để bảo vệ document ở tầng Elasticsearch, không chỉ tầng ứng dụng. |
-| Network & secrets | Không để người dùng cuối truy cập trực tiếp Elasticsearch bằng credential có quyền xuyên tenant; bảo vệ connection và API key. |
-| Audit & testing | Ghi dấu truy cập, thử truy vấn/GET/aggregation/CRUD chéo tenant và kiểm tra phản hồi bị từ chối. |
+| Identity & authorization | Authenticate callers, resolve permitted tenants, enforce permissions per API. |
+| Tenant-aware data access | Construct queries server-side from tenant context; never build queries from arbitrary client-supplied tenant IDs. |
+| Elasticsearch credentials | Apply least-privilege roles; separate provisioning/migration rights from runtime read/write rights. |
+| Document-level security | Where supported by license/deployment, configure DLS to enforce document security inside Elasticsearch as well as the app layer. |
+| Network & secrets | Never expose Elasticsearch directly to end users with cross-tenant credentials; protect connections and API keys. |
+| Audit & testing | Log access, write negative tests for cross-tenant queries/GETs/aggregations/CRUD, and verify denials. |
 
-Trong môi trường index riêng, role có thể giới hạn index tenant cụ thể. Nhưng ngay cả khi đó, ứng dụng vẫn cần xác thực tenant và đảm bảo **đường dẫn được chọn** khớp identity đã được ủy quyền. Index khác nhau trên cùng cluster vẫn chia sẻ một số tài nguyên hệ thống.
+Even with dedicated indices, roles can scope privileges to a specific tenant's index, yet the application must still authenticate the tenant and verify the **resolved target path** matches the authorized identity. Separate indices on the same cluster also still share node resources.
 
-## 9. Thiết kế mapping cho nhiều tenant: schema chung hay tùy biến?
+## 9. Multi-Tenant Mapping Design: Shared Schema or Custom?
 
-### 9.1. Schema chung cần một hợp đồng dữ liệu
+### 9.1. A Shared Schema Requires a Data Contract
 
-Nếu index chung, cùng tên field nên có cùng ngữ nghĩa trên mọi tenant. Không nên để tenant A gửi `price` là số còn tenant B gửi `price` là text, vì một field trong mapping không thể tùy biến kiểu theo từng document.
+In a shared index, identical field names must share identical semantics across every tenant. Never let tenant A send numeric `price` while tenant B sends text `price`, because a mapping field cannot switch types per document.
 
-Một mô hình schema thường gồm:
+A typical shared schema includes:
 
-- Các trường bắt buộc: `tenant_id`, entity ID, timestamp, status.
-- Các trường nghiệp vụ dùng chung: `name: text`, `category: keyword`, `price_vnd: long`.
-- Một số trường mở rộng đã được thiết kế: `attributes` dạng `nested` hoặc `flattened` tùy truy vấn.
-- Vector embedding có model, chiều vector và similarity rõ ràng nếu dùng semantic search.
+- Required fields: `tenant_id`, entity ID, timestamp, status.
+- Shared business fields: `name: text`, `category: keyword`, `price_vnd: long`.
+- Deliberately designed extension fields: `attributes` as `nested` or `flattened` depending on query patterns.
+- Vector embeddings with fixed model, dimensions, and similarity if semantic search is used.
 
-`dynamic: strict` giúp phát hiện field lạ; `dynamic: false` có thể giữ field trong `_source` nhưng không index. Với các thuộc tính tùy biến của hàng nghìn tenant, mở dynamic mapping cho mọi khóa dễ gây **mapping explosion** và tăng cluster state.
+`dynamic: strict` catches unexpected fields; `dynamic: false` retains unknown payloads in `_source` without indexing. Allowing dynamic mapping across arbitrary keys from thousands of tenants quickly causes **mapping explosion** and bloats cluster state.
 
-### 9.2. Tùy biến schema theo từng tenant
+### 9.2. Customizing Schemas per Tenant
 
-Nếu tenant enterprise yêu cầu analyzer ngôn ngữ, vector model hoặc cấu trúc nested rất khác biệt, thường nên cân nhắc index riêng. Tạo hàng trăm field kiểu `tenant_a_custom_field_1` trong index chung khiến mapping khó kiểm soát.
+If an enterprise tenant needs custom language analyzers, different vector models, or specialized nested structures, a dedicated index is usually preferable. Adding hundreds of `tenant_a_custom_field_1` fields into a shared index makes mappings unwieldy.
 
-Khi dùng `flattened` cho object thuộc tính động, cần nhớ loại này không có cùng hành vi numeric/range và quan hệ object như các field tường minh. Khi cần truy vấn điều kiện thuộc **cùng một phần tử** trong mảng object, `nested` mới là lựa chọn phù hợp; nó có chi phí lưu trữ và truy vấn riêng.
+When using `flattened` for dynamic attribute objects, remember it lacks numeric/range semantics and object-array correlation. When queries require conditions on **the same element** of an object array, `nested` is required and carries its own storage and query costs.
 
-### 9.3. Analyzer, relevance scoring và vector search giữa tenant
+### 9.3. Analyzers, Relevance Scoring, and Vector Search Across Tenants
 
-Với full-text search kiểu BM25, các thống kê từ trong shard có thể chịu ảnh hưởng phân bố nội dung giữa các tenant khi chúng cùng shard. Thứ hạng của tenant nhỏ có thể bị tác động gián tiếp bởi dữ liệu của tenant khác; tenant filter không nhất thiết tạo một corpus thống kê độc lập.
+In BM25 full-text search, per-shard term statistics reflect the combined content of all tenants sharing that shard. A small tenant's rankings can be subtly influenced by another tenant's corpus; a tenant filter does not create an isolated statistical corpus.
 
-Nếu từng tenant yêu cầu tuning relevance rất khác nhau, index riêng tạo điều kiện cấu hình, đánh giá và quản lý mapping riêng. Đây không phải bảo đảm mọi score sẽ giống một chỉ mục đơn nhất toàn tenant: index riêng vẫn có thể có nhiều shard và chịu các quy tắc scoring phân tán.
+If tenants require bespoke relevance tuning, dedicated indices simplify per-tenant configs, evaluation, and mappings. Even then, scores are not automatically identical to a single-shard global corpus if a dedicated index spans multiple shards.
 
-Với vector search, có thêm vấn đề chiều embedding, loại model và cấu hình approximate nearest neighbors. Hai tenant có embedding khác số chiều hoặc cách huấn luyện không tương thích khó dùng chung một field vector. Có thể tách theo nhóm model hoặc index riêng, thay vì ép mọi tenant chung một mapping `dense_vector`.
+For vector search, embedding dimensions, models, and ANN configurations also come into play. Tenants with incompatible vector dimensions or models cannot easily share one `dense_vector` field. Group by compatible models or split into dedicated indices rather than forcing all tenants onto one `dense_vector` mapping.
 
-## 10. Quản trị shard và nguy cơ tenant lớn
+## 10. Shard Management and Mega-Tenant Risks
 
-### 10.1. Vì sao index-per-tenant có chi phí nền?
+### 10.1. Why Index-per-Tenant Has Baseline Overhead
 
-Một shard là Lucene index có segment, metadata, cache và chi phí quản lý; ngay cả shard rất nhỏ vẫn tiêu thụ tài nguyên. Nhiều index nhỏ kéo theo chi phí cluster state, shard allocation, recovery, file handle, heap và hoạt động điều phối.
+Each shard is a Lucene index carrying segments, metadata, caches, and management overhead; even tiny shards consume resources. Large numbers of tiny indices inflate cluster state, shard allocation work, recovery, file handles, heap usage, and coordination overhead.
 
-Ví dụ 3.000 tenant, mỗi tenant 1 index có 1 primary + 1 replica tạo ra 6.000 shard copies cho **chỉ một loại document**. Nếu còn orders, tickets, logs và vectors với chiến lược tương tự, số shard tăng nhanh. Đây chỉ là phép minh họa về quy mô, không phải một ngưỡng giới hạn kỹ thuật cố định.
+For example, 3,000 tenants each with 1 index (1 primary + 1 replica) already equals 6,000 shard copies for **a single document type**. Multiply by orders, tickets, logs, and vectors, and shard counts explode. This illustrates scale dynamics rather than a hard universal threshold.
 
-### 10.2. Vì sao routing theo tenant có thể tạo hot shard?
+### 10.2. Why Tenant Routing Can Create Hot Shards
 
-Nếu tenant A có 200 triệu document và routing cố định `tenant-a`, phần lớn dữ liệu thuộc một shard đích. Shard đó có thể nặng hơn nhiều so với shard còn lại, khiến ghi, merge, query và recovery mất cân đối.
+If tenant A holds 200 million documents with fixed `routing=tenant-a`, its entire workload lands on one shard group. That shard grows far larger than siblings, skewing writes, merges, queries, and recovery.
 
-Các hướng giải quyết cần đánh giá:
+Mitigation paths to evaluate:
 
-- Di chuyển tenant lớn sang index riêng với nhiều primary shard phù hợp.
-- Cân nhắc partitioned routing nếu yêu cầu thiết kế và phiên bản hỗ trợ; không thay đổi tùy tiện trên index đang chứa dữ liệu.
-- Tách các nhóm dữ liệu có workload rất khác nhau (search sản phẩm so với logs) bằng index thích hợp.
-- Giảm query quá đắt, giới hạn kích thước response, dùng PIT/`search_after` cho phân trang lớn.
-- Theo dõi riêng mức tiêu thụ của tenant và đặt rate limit/quota ở tầng ứng dụng.
+- Move mega-tenants into dedicated indices with appropriately sized primary shard counts.
+- Evaluate partitioned routing if design requirements and server version support it; never toggle it casually on live indices.
+- Separate workloads with vastly different characteristics (e.g., product catalog search vs. logs) into dedicated indices.
+- Curb expensive queries, cap response sizes, and use PIT/`search_after` for deep pagination.
+- Monitor per-tenant consumption and enforce application-level rate limits and quotas.
 
-Không nên thiết lập số shard chỉ dựa trên số tenant. Khi sizing, cần đo: dung lượng shard, shard count trên node, tốc độ ingest/refresh, p95/p99 search latency, QPS theo tenant, mức độ lệch tenant và thời gian phục hồi một shard sau lỗi node.
+Never size shards solely by tenant count. Base sizing on shard GB, shards per node, ingest/refresh rates, p95/p99 search latency, per-tenant QPS, tenant skew, and single-shard recovery time after node failures.
 
-### 10.3. Aliases và lifecycle
+### 10.3. Aliases and Lifecycle
 
-Với index riêng, dùng `tenant-a-products-read` và `tenant-a-products-write` làm tên logic, trỏ đến index vật lý `tenant-a-products-v1`. Điều này hỗ trợ reindex/migration theo version mà code runtime không đổi tên index.
+For dedicated indices, use `tenant-a-products-read` and `tenant-a-products-write` as logical names pointing to physical `tenant-a-products-v1`. This enables versioned reindexing/migrations without changing runtime app code.
 
-Với index chung, alias cũng có ích cho schema version, nhưng cần nhớ **một index chứa nhiều tenant**: việc chuyển alias của toàn index chung có thể ảnh hưởng tất cả tenant cùng dùng nó. Một tenant có yêu cầu retention đặc biệt không nên được giả định là có thể xóa các shard riêng chỉ từ trường `tenant_id`.
+In shared indices, aliases still help version schemas, though **one index serves many tenants**: swapping a shared alias affects every tenant on it. Do not assume a single tenant with special retention rules can delete dedicated shards merely via `tenant_id`.
 
-Snapshot/restore theo index phù hợp với tài nguyên index vật lý; muốn khôi phục **một tenant** bên trong shared index thường cần xử lý trích xuất/lọc document và kiểm tra tính nhất quán. Snapshot là cơ chế backup/phục hồi dữ liệu, không thay thế tenant authorization.
+Snapshots operate at physical index granularity; restoring **one tenant** inside a shared index requires extracting/filtering documents and checking consistency. Snapshots are backup/recovery mechanisms, not substitutes for tenant authorization.
 
-## 11. Thực hành với index riêng và alias tenant
+## 11. Practicing with Dedicated Indices and Tenant Aliases
 
-Giả sử tenant B cần index riêng để áp dụng mapping hoặc SLO khác. Tạo index:
+Suppose tenant B needs a dedicated index for custom mappings or SLAs. Create the index:
 
 ```http
 PUT /tenant-b-products-v1
@@ -542,14 +542,14 @@ PUT /tenant-b-products-v1
 }
 ```
 
-Vẫn giữ `tenant_id` trong dữ liệu của dedicated index nếu cần audit, đối soát và khả năng chuyển đổi ngược. Có thể ghi document bằng ID nghiệp vụ, vì chỉ chứa một tenant:
+Keep `tenant_id` inside dedicated-index documents for auditing, reconciliation, and potential reverse migration. You can use the business ID directly as `_id`, since the index holds only one tenant:
 
 ```http
 PUT /tenant-b-products-write/_doc/p-1002?refresh=wait_for
 {
   "tenant_id": "tenant-b",
   "product_id": "p-1002",
-  "name": "Màn hình 27 inch",
+  "name": "27-Inch Monitor",
   "category": "monitor",
   "price_vnd": 3690000,
   "active": true,
@@ -560,31 +560,31 @@ GET /tenant-b-products-read/_search
 {
   "query": {
     "match": {
-      "name": "màn hình"
+      "name": "monitor"
     }
   }
 }
 ```
 
-Trong thực tế, tenant-aware resolver chỉ chọn alias này nếu identity đã được ủy quyền cho tenant B. Ở dedicated index, không cần custom routing theo tenant nếu không có lý do hiệu năng cụ thể; thêm routing tùy tiện sẽ gây phức tạp khi GET/update/delete.
+In production, the tenant-aware resolver selects these aliases only when the identity is authorized for tenant B. On a dedicated index, skip tenant-based custom routing unless needed for performance; arbitrary routing adds complexity to GET/update/delete calls.
 
-## 12. Chuyển một tenant từ shared index sang dedicated index
+## 12. Migrating a Tenant from a Shared Index to a Dedicated Index
 
-Đây là hoạt động phải được thiết kế cẩn thận vì dữ liệu có thể tiếp tục thay đổi trong khi reindex. Giả sử A tăng quy mô và cần rời `saas-products-shared-v1` để chuyển sang `tenant-a-products-v1`.
+This operation requires care because live writes may continue during reindex. Suppose tenant A outgrows `saas-products-shared-v1` and moves to `tenant-a-products-v1`.
 
-### Quy trình logic
+### Logical Workflow
 
-1. **Xác định tenant và phạm vi:** chỉ tenant A, các entity liên quan, yêu cầu quyền và kế hoạch đổi routing/ID.
-2. **Tạo index đích** với mappings, analyzer, shard count, replica và aliases theo hợp đồng mới.
-3. **Nạp bản chụp dữ liệu ban đầu:** reindex document của A từ index chung hoặc lấy trực tiếp từ cơ sở dữ liệu nguồn.
-4. **Thu các thay đổi phát sinh:** dùng event log/outbox, sequence/version hoặc cơ chế catch-up; tránh bỏ lỡ ghi/xóa xảy ra trong khi copy.
-5. **Đối soát:** số document, ID, field, dữ liệu tìm kiếm và aggregation theo tenant; xác minh từ các luồng ứng dụng thật.
-6. **Chuyển tenant placement:** cập nhật resolver/alias theo một quy trình có trạng thái, kèm khả năng rollback và kiểm soát concurrent writes.
-7. **Dọn dữ liệu shared sau khi kiểm tra:** thực hiện có kiểm soát, vì xóa sớm có thể gây mất dữ liệu hoặc lỗi search. Giữ thông tin audit theo chính sách.
+1. **Define tenant and scope:** only tenant A, affected entities, authorization rules, and ID/routing changes.
+2. **Create destination index** with target mappings, analyzers, shard counts, replicas, and aliases.
+3. **Load initial data snapshot:** reindex A's documents from the shared index or rebuild directly from the source database.
+4. **Capture concurrent changes:** use event logs/outbox, sequence/version numbers, or catch-up streams so writes/deletes during copy are not lost.
+5. **Reconcile:** verify document counts, IDs, fields, search results, and tenant aggregations via real application flows.
+6. **Switch tenant placement:** update the resolver/aliases via a stateful cutover supporting rollback and concurrent-write control.
+7. **Clean up shared index data carefully:** delete old records only after verification, as premature deletion causes data loss or broken searches. Retain audit logs per policy.
 
-### Ví dụ reindex chỉ document của A
+### Example: Reindexing Only Tenant A's Documents
 
-Sau khi tạo `tenant-a-products-v1` có mapping phù hợp:
+After creating `tenant-a-products-v1` with the target mapping:
 
 ```http
 POST /_reindex
@@ -604,19 +604,19 @@ POST /_reindex
 }
 ```
 
-`dest.routing: "discard"` bỏ routing tùy chỉnh từ nguồn để index riêng có thể dùng đường GET/UPDATE thông thường theo `_id` mà không cần routing tenant, nếu schema đích không yêu cầu routing. Nếu muốn đổi `_id` từ `tenant-a--p-1001` thành `p-1001`, cần thêm bước chuyển ID được thiết kế và kiểm tra va chạm; câu lệnh mẫu giữ nguyên ID của document.
+`dest.routing: "discard"` drops the source's custom routing so the dedicated index can use standard `_id`-based GET/UPDATE paths without tenant routing, assuming the destination doesn't require routing. If you also want to change `_id` from `tenant-a--p-1001` to `p-1001`, add an explicit ID-transform step checked for collisions; the command above keeps source IDs intact.
 
-**Reindex không tự chuyển mapping/settings và cũng không tự giải quyết ghi/xóa đồng thời.** Kết quả có thể chứa version conflict, lỗi từng document và task kéo dài; phải xem phản hồi, đối soát dữ liệu và thực hiện catch-up. Dữ liệu đã xóa ở nguồn trong lúc copy cần xử lý riêng, tránh resurrect document.
+**Reindex does not copy mappings/settings or resolve concurrent writes/deletes.** Responses may include version conflicts, item failures, and long task durations; always inspect responses, reconcile, and run catch-up. Handle records deleted at the source during copying to avoid resurrecting deleted documents.
 
-### Chuyển alias hoặc tenant placement
+### Swapping Aliases or Tenant Placement
 
-Nếu ứng dụng dùng index/alias riêng theo tenant, có thể chuẩn bị alias ở đích và cập nhật catalog điều phối. Nếu trước đó ứng dụng dùng trực tiếp một alias chung cho toàn bộ tenant, **không thể chỉ chuyển alias chung sang index của A** vì như vậy sẽ làm các tenant còn lại bị ảnh hưởng.
+When each tenant has dedicated indices/aliases, prepare destination aliases and update the routing catalog. If the app previously pointed one shared alias at all tenants, **never point that shared alias at A's dedicated index**, or every other tenant will break.
 
-Trong mô hình hybrid, chuyển bản ghi cấu hình placement của A theo phiên bản và có kiểm soát là hướng tự nhiên. Khi cutover, phải giải quyết các request đang bay, worker ingest cũ, consumer retry và cách xử lý delete event. Có thể tạm đóng băng ghi trong thời gian ngắn, dùng dual-write có kiểm chứng, hoặc catch-up theo log đến một checkpoint trước khi chuyển — lựa chọn phụ thuộc yêu cầu nghiệp vụ.
+In a hybrid architecture, updating A's placement catalog entry under version control is the natural pattern. At cutover, coordinate in-flight requests, legacy ingest workers, retry consumers, and delete events. Depending on business constraints, use brief write pauses, verified dual-writes, or log catch-up to a known checkpoint before switching.
 
-## 13. Tích hợp Java/Spring Boot: tenant-aware access
+## 13. Java / Spring Boot Integration: Tenant-Aware Access
 
-Tầng ứng dụng phải tách việc **xác định tenant được phép** khỏi việc **xây dựng request Elasticsearch**. Ví dụ Java API Client ở dưới minh họa luồng shared index với tenant context đã qua authorization:
+Applications must separate **resolving the authorized tenant** from **constructing Elasticsearch requests**. This Java API Client snippet demonstrates a shared-index flow given an already-authorized tenant context:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -633,12 +633,12 @@ public class TenantProductSearch {
         this.client = client;
     }
 
-    // authorizedTenantId phải lấy từ identity đã được xác thực,
-    // không lấy nguyên từ query parameter tự do của client.
+    // authorizedTenantId must come from an authenticated identity,
+    // never directly from an untrusted client query parameter.
     public void save(String authorizedTenantId, String productId,
                      Map<String, Object> source) throws IOException {
-        // validate source.tenant_id == authorizedTenantId
-        // trước khi index; không tin giá trị tenant_id do caller tự gửi.
+        // Validate source.tenant_id == authorizedTenantId
+        // before indexing; never trust caller-supplied tenant_id values.
         String id = authorizedTenantId + "--" + productId;
         client.index(i -> i
             .index(sharedIndex)
@@ -663,20 +663,20 @@ public class TenantProductSearch {
 }
 ```
 
-Đây là đoạn minh họa thiết kế API; phần comment `validate source.tenant_id` phải được **triển khai thật** trước khi dùng production. Cách ghép ID trong ví dụ chỉ an toàn khi thành phần tenant/product được chuẩn hóa và không thể tạo ra chuỗi nhập nhằng; sử dụng một bộ mã hóa khóa ổn định cho hệ thống thật.
+This illustrates API design; the `validate source.tenant_id` comment must be **implemented in real code** before production use. The ID concatenation shown is safe only if tenant/product components are normalized and cannot produce ambiguous collisions; use unambiguous encoding in real systems.
 
-Một service production còn cần:
+A production service also needs:
 
-- Authorization theo user/tenant/role trước khi truy cập Elasticsearch.
-- Resolver dùng placement catalog để chọn shared hoặc dedicated index; không nối thẳng input tenant vào URL tùy ý.
-- Tenant filter mặc định trong mọi search/count/aggregation; routing phải khớp chính sách ghi.
-- Kiểm tra quyền của thao tác theo ID, Bulk, reindex hoặc delete-by-query, không chỉ search.
-- Kiểm soát version, retry, timeout, circuit breaker và rate limiting theo tenant.
-- Logging/audit tenant ID đã chuẩn hóa, không ghi credential hoặc payload nhạy cảm.
+- User/tenant/role authorization before reaching Elasticsearch.
+- A resolver consulting the placement catalog to select shared vs. dedicated indices; never interpolate raw tenant input into URLs.
+- Mandatory tenant filters on all searches, counts, and aggregations; routing matching write policies.
+- Authorization checks on ID-based operations, Bulk, reindex, and delete-by-query—not just search.
+- Version control, retries, timeouts, circuit breakers, and per-tenant rate limiting.
+- Audit logging of normalized tenant IDs without leaking credentials or sensitive payloads.
 
-Trong Spring Data Elasticsearch, repository hoặc `ElasticsearchOperations` cũng phải được bọc qua service có tenant context. Tránh một repository dùng tên index chung mà các controller được phép gọi tùy ý `findAll()` hoặc query không tenant filter. Với index name động theo placement, cần xem cách phiên bản Spring Data đang dùng hỗ trợ index coordinates, routing và custom queries.
+In Spring Data Elasticsearch, wrap repositories or `ElasticsearchOperations` inside a tenant-aware service. Never let controllers call `findAll()` or unfiltered queries on a shared-index repository. For dynamic per-placement index names, verify how your Spring Data version supports index coordinates, routing, and custom queries.
 
-### Kiến trúc service đề xuất
+### Recommended Service Architecture
 
 ```text
 HTTP request
@@ -686,35 +686,35 @@ Authentication / Authorization
   | -> authorized tenant_id
   v
 Tenant-aware SearchService
-  | -> chọn index placement
-  | -> gắn tenant filter nếu shared
-  | -> gắn routing nếu shared policy yêu cầu
-  | -> kiểm tra CRUD / aggregation / export
+  | -> resolve index placement
+  | -> attach tenant filter if shared
+  | -> attach routing if shared policy requires
+  | -> enforce checks on CRUD / aggregations / exports
   v
 Elasticsearch Java Client / Spring Data Operations
   |
   v
-Shared index hoặc dedicated index
+Shared index or dedicated index
 ```
 
-Nếu service sử dụng một API key có quyền toàn cluster, chỉ cần một nhánh code bỏ lọt filter đã có thể gây rủi ro. Nên thu hẹp quyền ở tầng Elasticsearch khi khả thi, và thêm các kiểm thử negative cases chuyên biệt cho cross-tenant access.
+If the service authenticates to Elasticsearch with a cluster-wide API key, a single code path omitting the filter risks data exposure. Narrow Elasticsearch-layer privileges where feasible and add dedicated negative integration tests for cross-tenant access.
 
-## 14. Giám sát và các chỉ số cần đo
+## 14. Monitoring and Key Metrics
 
-Chiến lược multi-tenancy nên được đánh giá bằng dữ liệu tải thực, không chỉ bằng số lượng tenant.
+Evaluate multi-tenancy strategies using real workload metrics rather than tenant counts alone.
 
-| Chỉ số | Ý nghĩa đối với thiết kế |
+| Metric | Design Relevance |
 |---|---|
-| Số tenant theo nhóm kích thước | Cho thấy tenant nhỏ chiếm đa số hay có vài tenant vượt trội. |
-| Document count/bytes per tenant | Ước lượng nhu cầu chuyển tenant lớn sang index riêng. |
-| Số shard trên node, shard size | Nhận diện small-shard overhead hoặc shard quá lớn. |
-| Indexing throughput và refresh/merge time | Xác định tenant ghi lớn ảnh hưởng tenant khác hay không. |
-| Search QPS, p95/p99 latency theo tenant | Quan sát noisy neighbor và SLA từng nhóm. |
-| Tỷ lệ query có tenant context đúng | Phát hiện đường truy vấn thiếu filter/routing từ log hoặc instrumentation. |
-| Bulk item failures, rejected requests, circuit breaker | Nhận diện cluster quá tải hoặc sai mapping/pipeline. |
-| Thời gian reindex/catch-up và sai lệch đối soát | Xác minh khả năng thực hiện migration khi tenant lớn lên. |
+| Tenant count by size tier | Reveals whether small tenants dominate or a few large ones skew load. |
+| Document count / bytes per tenant | Estimates when large tenants should move to dedicated indices. |
+| Shards per node, shard size | Spots small-shard overhead or oversized shards. |
+| Indexing throughput and refresh/merge times | Shows whether heavy-write tenants impact neighbors. |
+| Search QPS, p95/p99 latency per tenant | Detects noisy neighbors and tier SLAs. |
+| Queries carrying proper tenant context | Flags missing filters/routing via logs or instrumentation. |
+| Bulk item failures, rejected requests, circuit breakers | Reveals cluster saturation or mapping/pipeline issues. |
+| Reindex/catch-up duration and reconciliation drift | Verifies operational readiness to migrate growing tenants. |
 
-Một số REST API quan sát kỹ thuật:
+Useful diagnostic REST APIs:
 
 ```http
 GET /_cat/indices/saas-products-shared-v1?v
@@ -726,64 +726,64 @@ GET /saas-products-shared-v1/_stats/indexing,search,refresh,merge,store
 GET /_cluster/health
 ```
 
-Chúng cho biết thống kê ở mức index/shard hoặc cluster; không mặc nhiên cung cấp đầy đủ metrics **theo tenant** trong shared index. Muốn đo mức tải từng tenant, ứng dụng cần gắn metric label tenant có kiểm soát cardinality, phân loại request, log hoặc tracing hợp lý. Tránh tạo metric label với số tenant vô hạn gây nổ cardinality monitoring.
+These report index-, shard-, or cluster-level stats; they do not automatically break down metrics **per tenant** inside a shared index. To measure per-tenant load, emit cardinality-controlled tenant metric labels, categorize requests, or use structured logs/tracing. Avoid unbounded tenant labels that cause monitoring cardinality explosions.
 
-## 15. Lỗi thường gặp và hướng khắc phục
+## 15. Common Issues and Fixes
 
-| Lỗi/triệu chứng | Nguyên nhân | Cách xử lý |
+| Error / Symptom | Cause | Fix |
 |---|---|---|
-| Search trả sản phẩm của tenant khác | Query thiếu/misconfigured `tenant_id` filter hoặc index resolver sai | Xác thực tenant context, bắt buộc filter, thêm kiểm thử cross-tenant, cân nhắc DLS. |
-| GET theo `_id` trả dữ liệu không đúng tenant | Kiểm soát authorization theo ID thiếu; filtered alias không bảo vệ GET | Kiểm tra quyền trước GET, dùng ID có namespace và chính sách bảo vệ ở tầng Elasticsearch. |
-| GET trả not found dù search thấy | Document ghi bằng custom routing nhưng GET dùng routing khác | Lưu và truyền lại routing nhất quán trong GET/UPDATE/DELETE. |
-| Cùng `_id` có hai bản ghi khác shard | Ghi cùng ID với routing khác nhau | Dùng ID toàn cục ổn định, kiểm tra routing và tránh thay đổi chính sách định tuyến. |
-| Tenant nhỏ có search chậm khi tenant lớn nhập hàng | Noisy neighbor, shared shard I/O/CPU/merge | Đo theo tenant, rate limit, tối ưu query, tách tenant lớn. |
-| Cluster state/heap tăng khi thêm tenant | Quá nhiều index/shard riêng lẻ | Nhóm tenant nhỏ vào index chung, giảm small shards, xem lại replica và template. |
-| Có dữ liệu lạ trong mapping | Dynamic fields từ tenant không thống nhất | Schema contract, `dynamic: strict/false` phù hợp, `flattened`/index riêng cho custom schema. |
-| Migration thiếu document cập nhật gần đây | Reindex không theo kịp ghi/xóa đồng thời | Outbox/event log, catch-up, checkpoint, đối soát và cutover có kiểm soát. |
-| Aggregation hiển thị doanh số tất cả khách hàng | Aggregation được tính trước khi filter kết quả ở client | Đặt tenant filter **trong Elasticsearch query** trước khi aggregation. |
-| Filter alias có vẻ đúng nhưng API khác vẫn đọc chéo | Alias không là security boundary; privilege quá rộng | Áp dụng authorization toàn diện và privilege theo tài nguyên/DLS khi phù hợp. |
+| Search returns another tenant's products | Query missing/misconfigured `tenant_id` filter or wrong index resolver | Enforce authenticated tenant context, mandatory filters, cross-tenant tests, consider DLS. |
+| GET by `_id` returns wrong tenant's data | Missing ID-level authorization; filtered aliases do not guard GET | Check authorization before GET, namespace IDs, apply Elasticsearch-layer security. |
+| GET returns not found even though search finds it | Document indexed with custom routing, GET omitted/used wrong routing | Store and pass consistent routing across GET/UPDATE/DELETE. |
+| Same `_id` has two records on different shards | Same ID written with different routing keys | Use globally unique stable IDs, validate routing, never alter routing policies casually. |
+| Small tenants see slow searches during a large tenant's bulk load | Noisy neighbor sharing shard I/O, CPU, and merges | Measure per tenant, rate-limit, tune queries, isolate large tenants. |
+| Cluster state/heap grows as tenants sign up | Too many small dedicated indices/shards | Consolidate small tenants into shared indices, reduce small shards, review replicas/templates. |
+| Unexpected fields appear in mapping | Inconsistent dynamic fields across tenants | Enforce schema contract, `dynamic: strict/false`, `flattened`/dedicated index for custom schemas. |
+| Migration misses recently updated documents | Reindex missed concurrent writes/deletes | Use outbox/event log, catch-up, checkpoints, reconciliation, and controlled cutover. |
+| Aggregation displays total revenue across all customers | Aggregations ran before client-side hit filtering | Apply tenant filter **inside the Elasticsearch query** prior to aggregations. |
+| Filtered alias looks fine yet another API leaks cross-tenant data | Alias is not a security boundary; credentials are too broad | Enforce end-to-end authorization, least-privilege roles, and DLS where available. |
 
-## 16. Bài tập tình huống và câu hỏi tự kiểm tra
+## 16. Scenarios and Self-Check Questions
 
-### Tình huống A: 5.000 tenant nhỏ
+### Scenario A: 5,000 Small Tenants
 
-Một SaaS có 5.000 tenant, mỗi tenant trung bình vài nghìn sản phẩm, schema giống nhau và một số tenant hiếm khi có lượt tìm kiếm. Hãy phân tích:
+A SaaS platform has 5,000 tenants averaging a few thousand products each, identical schemas, and many tenants rarely searched. Analyze:
 
-1. Vì sao tạo 5.000 index × 2 shard copies có thể gây chi phí vận hành lớn?
-2. Nếu dùng shared index, cần tạo field nào và áp dụng filter/authorization ở đâu?
-3. Custom routing giúp giảm fan-out như thế nào và khi nào có thể gây hot shard?
-4. Có nên dùng filtered alias như hàng rào bảo mật? Vì sao?
+1. Why could creating 5,000 indices × 2 shard copies cause heavy operational overhead?
+2. With a shared index, which field must exist and where must filtering/authorization be enforced?
+3. How does custom routing reduce fan-out, and when can it create hot shards?
+4. Should filtered aliases serve as a security barrier? Why or why not?
 
-### Tình huống B: một enterprise tenant tăng trưởng đột biến
+### Scenario B: One Rapidly Growing Enterprise Tenant
 
-Tenant X chiếm 70% dữ liệu và phần lớn request tìm kiếm trong shared index. Họ còn muốn analyzer riêng, chỉ mục vector dùng model khác và lịch snapshot/restore riêng. Hãy đề xuất:
+Tenant X generates 70% of data and most search traffic in the shared index. They also want custom analyzers, a different vector embedding model, and separate snapshot/restore schedules. Propose:
 
-1. Khi nào nên chuyển X sang dedicated index hoặc cluster?
-2. Tạo mapping/settings đích và kiểm soát shard count thế nào?
-3. Quy trình copy dữ liệu, bắt kịp thay đổi, chuyển placement và đối soát ra sao?
-4. Vì sao chỉ chạy `_reindex` rồi đổi alias ngay có nguy cơ mất cập nhật?
+1. When should X move to a dedicated index or cluster?
+2. How should destination mappings, settings, and shard counts be chosen?
+3. How should data copying, change catch-up, placement switching, and reconciliation work?
+4. Why does simply running `_reindex` and swapping an alias immediately risk losing updates?
 
-### Câu hỏi kiểm tra
+### Check Questions
 
-1. Trong shared index, `_id` có nhất thiết duy nhất toàn cluster không? Vì sao cần namespace theo tenant?
-2. Routing theo tenant có tự ngăn người dùng truy vấn dữ liệu tenant khác không?
-3. Sự khác nhau giữa index isolation và cluster isolation về CPU/heap/I/O?
-4. Vì sao một tenant cực lớn với `routing=tenant-id` có thể làm lệch tải?
-5. Chỉ filter `hits.hits` ở Java có đủ để aggregation không lộ số liệu tenant khác không?
-6. Vì sao nhiều tenant nhỏ cần tránh số lượng shard tuyến tính theo tenant?
-7. Khi nào per-tenant mapping đáng giá hơn chi phí duy trì nhiều index?
-8. Việc thêm field `tenant_id` vào `_source` có thay thế được authorization và DLS không?
-9. Sau khi chuyển tenant từ shared sang dedicated, vì sao phải chú ý ID, routing và event trễ?
-10. Những chỉ số nào cần quan sát để quyết định chuyển tenant trước khi SLA bị ảnh hưởng?
+1. In a shared index, is `_id` guaranteed unique across the entire cluster? Why namespace IDs by tenant?
+2. Does routing by tenant automatically stop a user from querying another tenant's data?
+3. What is the difference between index isolation and cluster isolation for CPU/heap/I/O?
+4. Why can one huge tenant with `routing=tenant-id` skew load?
+5. Is filtering `hits.hits` in Java enough to keep aggregations from leaking another tenant's numbers?
+6. Why should systems with many small tenants avoid scaling shard count linearly with tenant count?
+7. When is per-tenant mapping worth the cost of maintaining separate indices?
+8. Does adding `tenant_id` to `_source` replace authorization and DLS?
+9. After moving a tenant from shared to dedicated, why must you watch IDs, routing, and late events?
+10. Which metrics should trigger migrating a tenant before SLAs degrade?
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Index routing](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-routing-field) — metadata `_routing` và custom routing.
-- [Search API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-search) — truy vấn trên index, alias, routing và kết quả search.
-- [Document-level and field-level security](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level) — giới hạn quyền truy cập tài liệu/trường theo tính năng triển khai.
-- [Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases) — alias filter, search routing và write index.
-- [Mapping](https://www.elastic.co/docs/manage-data/data-store/mapping) — thiết kế schema cho document.
-- [Reindex API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex) — tái lập chỉ mục và đổi routing ở đích.
-- [Index modules](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules) — settings và cấu hình index.
+- [Index routing](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/mapping-routing-field) — `_routing` metadata and custom routing.
+- [Search API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-search) — querying indices, aliases, routing, and search responses.
+- [Document-level and field-level security](https://www.elastic.co/docs/deploy-manage/users-roles/cluster-or-deployment-auth/controlling-access-at-document-field-level) — restricting document/field access by deployment capabilities.
+- [Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases) — filtered aliases, search routing, and write indices.
+- [Mapping](https://www.elastic.co/docs/manage-data/data-store/mapping) — document schema design.
+- [Reindex API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex) — reindexing and changing destination routing.
+- [Index modules](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules) — index settings and configurations.
 
-**Ghi nhớ:** multi-tenancy trong Elasticsearch là quyết định về **cách phân bố document, shard, mapping, quyền truy cập và vận hành**. Shared index giảm chi phí nền cho nhiều tenant nhỏ nhưng đòi hỏi filter, authorization và quản lý noisy neighbor chặt chẽ. Dedicated index giúp quản lý riêng từng tenant nhưng tăng shard và chi phí quản trị. Hybrid cho phép chọn chiến lược theo thực tế và chuyển tenant khi cần. Dù chọn cách nào, **routing, alias và trường `tenant_id` không thay thế chính sách bảo mật**; dữ liệu phải được truy cập theo tenant đã xác thực, ghi/đọc nhất quán và có quy trình migration kiểm chứng đầy đủ.
+**Takeaway:** Multi-tenancy in Elasticsearch is a decision spanning **document placement, shards, mappings, access control, and operations**. Shared indices reduce baseline cost for numerous small tenants, but demand strict filtering, authorization, and noisy-neighbor management. Dedicated indices simplify per-tenant governance, at the cost of shard and operational overhead. Hybrid designs adapt per tier and migrate tenants as they grow. Regardless of model, **routing, aliases, and `tenant_id` fields never replace security policies**; data access must bind to authenticated tenants, writes and reads must stay consistent, and migrations must be rigorously verified.

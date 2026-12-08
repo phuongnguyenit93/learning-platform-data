@@ -1,27 +1,27 @@
-# Cô lập JDBC và thư viện chặn khi chưa thể thay thế
+# Isolating JDBC and Blocking Libraries When Replacement Is Not Yet Possible
 
-Trong ứng dụng reactive, một lời gọi JDBC hoặc một thư viện đồng bộ có thể giữ thread cho đến khi thao tác I/O hoàn tất. Nếu lời gọi đó chạy trên event loop của WebFlux hoặc trên thread dùng để phát tín hiệu cho nhiều request, một truy vấn chậm có thể làm trì hoãn nhiều luồng xử lý khác. Khi chưa thể thay JDBC bằng driver reactive hoặc thay thư viện cũ bằng API bất đồng bộ, ta vẫn có thể tích hợp chúng an toàn hơn bằng cách cô lập phần blocking trên Scheduler phù hợp và kiểm soát lượng công việc được đưa vào.
+In a reactive application, a JDBC call or synchronous library can hold a thread until the I/O operation finishes. If that call runs on the WebFlux event loop or on a thread emitting signals for multiple requests, one slow query can delay many other processing flows. When replacing JDBC with a reactive driver or replacing a legacy library with an asynchronous API is not yet feasible, you can still integrate them more safely by isolating the blocking portion on an appropriate Scheduler and bounding the amount of incoming work.
 
-Bài học thuộc chương **Tích hợp I/O** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành **Mono**, **Flux**, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài này tập trung vào cách đưa JDBC và thư viện blocking vào Reactor khi việc thay thế chúng chưa khả thi, đồng thời làm rõ các giới hạn về thread, transaction, connection pool và cancellation.
+This lesson belongs to the **I/O Integration** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches thinking in asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice **Mono**, **Flux**, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. This lesson focuses on bringing JDBC and blocking libraries into Reactor when replacement is not yet practical, while clarifying constraints around threads, transactions, connection pools, and cancellation.
 
-## Vì sao JDBC có thể làm nghẽn pipeline reactive?
+## Why can JDBC stall a reactive pipeline?
 
-JDBC là API đồng bộ. Khi gọi `executeQuery`, `executeUpdate` hoặc đọc `ResultSet`, thread gọi phương thức thường phải chờ driver và database hoàn tất công việc. Trong khi chờ, thread đó không thể xử lý tín hiệu khác.
+JDBC is a synchronous API. When calling `executeQuery`, `executeUpdate`, or reading a `ResultSet`, the calling thread typically has to wait for the driver and database to finish work. While waiting, that thread cannot process other signals.
 
-Một server reactive như WebFlux thường dùng số lượng event loop thread nhỏ và chia sẻ chúng giữa nhiều kết nối. Nếu một controller gọi JDBC trực tiếp trên event loop, thao tác blocking có thể giữ thread xử lý request trong thời gian chờ database. Nhiều request đồng thời sẽ cạnh tranh số thread hữu hạn và làm tăng độ trễ toàn hệ thống.
+A reactive server like WebFlux usually uses a small number of event-loop threads shared across many connections. If a controller calls JDBC directly on the event loop, the blocking operation holds the request-handling thread while waiting on the database. Many concurrent requests will contend for those limited threads and increase overall system latency.
 
-Vấn đề tương tự xuất hiện với các thư viện cũ:
+The same problem occurs with legacy libraries:
 
-- HTTP client đồng bộ hoặc SOAP client cũ.
-- SDK của nhà cung cấp chỉ có phương thức blocking.
-- Truy cập tệp đồng bộ hoặc API hệ thống chờ I/O.
-- Thư viện xử lý tài liệu gọi I/O đồng bộ bên trong.
+- Synchronous HTTP clients or legacy SOAP clients.
+- Vendor SDKs that expose only blocking methods.
+- Synchronous file access or system APIs that wait on I/O.
+- Document processing libraries that perform synchronous I/O internally.
 
-Đưa các lời gọi này vào một pipeline `Mono` hoặc `Flux` không tự biến chúng thành non-blocking. Cần xác định đúng ranh giới blocking và chuyển phần thực thi đó sang Scheduler chuyên xử lý tác vụ chờ I/O.
+Putting these calls into a `Mono` or `Flux` pipeline does not automatically make them non-blocking. You must identify the blocking boundary and move that execution onto a Scheduler dedicated to I/O-waiting tasks.
 
-## Dùng fromCallable kết hợp subscribeOn
+## Using fromCallable with subscribeOn
 
-Với một lời gọi JDBC trả về một kết quả, có thể dùng `Mono.fromCallable`:
+For a JDBC call returning a single result, you can use `Mono.fromCallable`:
 
 ~~~java
 Mono<Customer> findCustomer(String customerId) {
@@ -35,25 +35,25 @@ Mono<Customer> findCustomer(String customerId) {
 }
 ~~~
 
-Hai phần của pipeline giải quyết hai vấn đề riêng:
+Two parts of the pipeline solve two distinct problems:
 
-- `fromCallable` trì hoãn việc gọi JDBC đến khi có subscription và chuyển exception được ném thành tín hiệu `onError`.
-- `subscribeOn(Schedulers.boundedElastic())` đưa quá trình thực thi nguồn sang Scheduler dành cho các tác vụ blocking có thời gian chờ không cố định.
+- `fromCallable` defers invoking JDBC until subscription and converts thrown exceptions into `onError` signals.
+- `subscribeOn(Schedulers.boundedElastic())` moves source execution onto a Scheduler suited for blocking tasks with variable wait times.
 
-Nhờ đó, thread gọi subscribe không trực tiếp chờ truy vấn JDBC. Khi truy vấn hoàn tất, kết quả hoặc lỗi được chuyển tiếp trong pipeline reactive.
+As a result, the thread calling subscribe does not directly wait on the JDBC query. When the query completes, the result or error is forwarded along the reactive pipeline.
 
-Không nên dùng `Mono.just` để bọc kết quả của một lời gọi blocking:
+Do not use `Mono.just` to wrap the result of a blocking call:
 
 ~~~java
-// Lời gọi JDBC chạy ngay khi phương thức này được gọi.
+// The JDBC call executes immediately when this method is called.
 Mono<Customer> unsafe = Mono.just(
     jdbcTemplate.queryForObject(sql, customerRowMapper, customerId)
 );
 ~~~
 
-Đối số của `Mono.just` được tính trước khi `Mono` được tạo. Thêm `subscribeOn` sau đó cũng không thể chuyển ngược lời gọi đã xảy ra. Hãy đặt lời gọi bên trong `fromCallable`.
+The argument to `Mono.just` is evaluated before the `Mono` is created. Adding `subscribeOn` afterward cannot retroactively move a call that already occurred. Put the call inside `fromCallable`.
 
-Với thao tác không trả về giá trị, có thể dùng `Mono.fromRunnable`:
+For operations returning no value, use `Mono.fromRunnable`:
 
 ~~~java
 Mono<Void> updateLastSeen(String customerId) {
@@ -66,11 +66,11 @@ Mono<Void> updateLastSeen(String customerId) {
 }
 ~~~
 
-`fromRunnable` phát hoàn tất khi Runnable chạy xong và phát lỗi nếu Runnable ném exception. Đây là cách phù hợp cho thao tác ghi mà caller chỉ cần biết nó đã hoàn tất hay thất bại.
+`fromRunnable` emits completion once the Runnable finishes and emits an error if it throws an exception. This fits write operations where the caller only needs to know whether it succeeded or failed.
 
-## Cô lập một thư viện blocking bất kỳ
+## Isolating any blocking library
 
-Nguyên tắc tương tự áp dụng cho SDK đồng bộ:
+The same principle applies to synchronous SDKs:
 
 ~~~java
 Mono<LegacyResponse> callLegacyService(LegacyRequest request) {
@@ -80,13 +80,13 @@ Mono<LegacyResponse> callLegacyService(LegacyRequest request) {
 }
 ~~~
 
-Nên đặt adapter tại ranh giới tích hợp. Các tầng service phía trên chỉ làm việc với `Mono` hoặc `Flux`, không cần biết lời gọi bên dưới đang dùng JDBC hay SDK blocking. Khi thư viện được thay bằng API reactive thật sự, có thể thay phần triển khai adapter mà ít ảnh hưởng đến hợp đồng của các tầng gọi.
+Place the adapter at the integration boundary. Higher service layers work purely with `Mono` or `Flux` without needing to know whether the underlying call uses JDBC or a blocking SDK. Once the library is replaced with a true reactive API, you can swap the adapter implementation with minimal impact on caller contracts.
 
-Nếu thư viện đã có API bất đồng bộ hoặc reactive chính thức, hãy ưu tiên API đó. Không cần đưa một HTTP client non-blocking sang `boundedElastic` chỉ vì nó thực hiện I/O. Scheduler cần phản ánh hành vi thực tế của phương thức.
+If a library already offers an official asynchronous or reactive API, prefer that API. Do not push a non-blocking HTTP client onto `boundedElastic` simply because it performs I/O. The Scheduler should reflect the actual runtime behavior of the method.
 
-## Quản lý Connection và tài nguyên trong phạm vi lời gọi blocking
+## Managing connections and resources within the blocking call
 
-Khi dùng `JdbcTemplate`, Spring quản lý việc lấy và trả connection theo cơ chế của nó. Với JDBC thuần, cần đảm bảo connection, statement và result set được đóng ngay trong khối blocking:
+When using `JdbcTemplate`, Spring manages acquiring and returning connections through its own mechanisms. With raw JDBC, ensure connections, statements, and result sets are closed directly inside the blocking block:
 
 ~~~java
 Mono<List<Customer>> loadCustomers(DataSource dataSource) {
@@ -110,15 +110,15 @@ Mono<List<Customer>> loadCustomers(DataSource dataSource) {
 }
 ~~~
 
-Toàn bộ chuỗi lấy connection, thực thi câu lệnh, đọc kết quả và đóng tài nguyên nằm trong cùng một lần gọi đồng bộ. `try-with-resources` đảm bảo các tài nguyên được đóng khi khối lệnh hoàn tất hoặc ném lỗi. `fromCallable` giữ toàn bộ khối đó trên worker của `boundedElastic`.
+The entire sequence of acquiring the connection, executing the statement, reading results, and closing resources lives within one synchronous call. `try-with-resources` guarantees resources close when the block finishes or throws. `fromCallable` keeps that whole block on a `boundedElastic` worker.
 
-Không nên lấy connection ở một thread rồi giữ nó qua nhiều bước reactive có thể đổi scheduler. JDBC connection và các transaction imperative thường gắn với thread hoặc cơ chế quản lý tài nguyên của framework. Giữ connection mở trong khi chờ một Publisher khác có thể chiếm connection của pool lâu hơn cần thiết và làm transaction khó dự đoán.
+Do not acquire a connection on one thread and hold it across multiple reactive steps that may switch schedulers. JDBC connections and imperative transactions are typically bound to a thread or framework resource-management context. Keeping a connection open while awaiting another Publisher holds the pool connection longer than necessary and makes transactions unpredictable.
 
-Với kết quả lớn, tránh tải toàn bộ bảng vào một `List` nếu ứng dụng có thể xử lý theo trang. Mỗi trang có thể là một thao tác blocking ngắn, được điều phối riêng, hoặc dùng cơ chế cursor có vòng đời được quản lý trọn vẹn trong cùng một khối blocking. Không phát `ResultSet` ra ngoài khối đã đóng connection.
+For large result sets, avoid loading an entire table into a `List` if the application can process by pages. Each page can be a short, independently scheduled blocking operation, or use a cursor whose lifecycle is managed completely within a single blocking block. Never pass a `ResultSet` outside a block that has already closed the connection.
 
-## Transaction JDBC phải nằm trọn trong thao tác blocking
+## JDBC transactions must stay entirely within the blocking operation
 
-Transaction JDBC imperative thường dựa vào connection được giữ trong suốt transaction. Với Spring transaction manager kiểu JDBC, tài nguyên thường được gắn với thread hiện tại. Vì vậy, một cách tích hợp rõ ràng là đặt toàn bộ transaction imperative bên trong một `Callable`:
+Imperative JDBC transactions usually rely on a connection held open throughout the transaction. With Spring's JDBC-style transaction manager, resources are normally bound to the current thread. Thus, a clear integration pattern is to place the entire imperative transaction inside one `Callable`:
 
 ~~~java
 Mono<Order> updateOrder(String orderId) {
@@ -132,49 +132,49 @@ Mono<Order> updateOrder(String orderId) {
 }
 ~~~
 
-`transactionTemplate.execute` bắt đầu, commit hoặc rollback transaction trong cùng lời gọi đồng bộ. Các thao tác repository bên trong được thực hiện trên cùng thread trong phạm vi transaction đó.
+`transactionTemplate.execute` starts, commits, or rolls back the transaction within the same synchronous call. Repository operations inside execute on the same thread within that transaction scope.
 
-Không nên chia một transaction JDBC imperative thành nhiều toán tử reactive rồi giả định transaction tự đi theo subscription khi scheduler thay đổi:
+Do not split an imperative JDBC transaction across multiple reactive operators and assume the transaction follows the subscription across scheduler switches:
 
 ~~~java
-// Không dùng mô hình này để giữ một JDBC transaction qua các ranh giới async.
+// Do not use this pattern to carry a JDBC transaction across async boundaries.
 Mono<Order> unsafe = beginJdbcTransaction()
     .then(loadOrderReactive())
     .publishOn(Schedulers.parallel())
     .flatMap(this::updateOrderReactive);
 ~~~
 
-Nếu `beginJdbcTransaction` dùng ThreadLocal hoặc connection gắn với thread, việc chuyển scheduler có thể làm các bước sau không còn chạy trong transaction đã mở. Transaction reactive cần driver và transaction manager hỗ trợ reactive, chẳng hạn R2DBC. Nếu hệ thống vẫn dùng JDBC, hãy giữ transaction đồng bộ trong một đơn vị blocking có giới hạn thời gian và độ dài hợp lý.
+If `beginJdbcTransaction` uses ThreadLocal or thread-bound connections, switching schedulers can cause subsequent steps to run outside the opened transaction. Reactive transactions require drivers and transaction managers with reactive support, such as R2DBC. If the system still uses JDBC, keep synchronous transactions inside a single blocking unit with reasonable duration and bounds.
 
-Không giữ transaction JDBC mở trong khi chờ một lời gọi mạng khác. Thời gian giữ connection dài làm giảm khả năng phục vụ request khác và tăng nguy cơ timeout hoặc deadlock. Nếu quy trình nghiệp vụ gồm cả database và dịch vụ bên ngoài, hãy thiết kế ranh giới transaction, trạng thái trung gian và cơ chế bù trừ phù hợp thay vì kéo dài một transaction JDBC qua toàn bộ workflow.
+Do not hold a JDBC transaction open while waiting on another network call. Long connection hold times reduce capacity for other requests and raise the risk of timeouts or deadlocks. If a business process spans both a database and an external service, design appropriate transaction boundaries, intermediate states, and compensation mechanisms instead of stretching one JDBC transaction across the whole workflow.
 
-## Giới hạn concurrency để bảo vệ connection pool
+## Limiting concurrency to protect the connection pool
 
-`Schedulers.boundedElastic()` giới hạn số worker theo cấu hình, nhưng điều đó không đồng nghĩa số lời gọi JDBC luôn phù hợp với kích thước connection pool. Nếu nhiều subscription cùng lúc chờ connection, pool có thể cạn và các tác vụ tiếp tục chiếm worker trong lúc đợi.
+`Schedulers.boundedElastic()` bounds worker threads by configuration, yet that does not mean the number of JDBC calls automatically matches connection pool size. If many concurrent subscriptions wait for connections, the pool can exhaust while tasks keep occupying workers waiting.
 
-Với một luồng ID cần tải từng bản ghi, có thể giới hạn số Publisher con đồng thời bằng `flatMap`:
+For a stream of IDs that need individual record loads, limit concurrent inner Publishers using `flatMap`:
 
 ~~~java
 Flux<Customer> customers = customerIds
     .flatMap(this::findCustomer, maxConcurrent);
 ~~~
 
-`maxConcurrent` là giới hạn do ứng dụng lựa chọn dựa trên năng lực của connection pool, tải database và các luồng công việc khác đang dùng chung pool. Không nên đặt nó bằng toàn bộ số connection tối đa nếu còn request khác cần truy cập database. Cần chừa dung lượng cho các thao tác quan trọng và theo dõi thời gian chờ lấy connection.
+`maxConcurrent` is an application-chosen limit based on connection pool capacity, database load, and other workflows sharing the pool. Do not set it to the full maximum pool size if other requests also need database access. Leave headroom for critical operations and monitor connection acquisition wait time.
 
-Nếu cần xử lý tuần tự, dùng `concatMap`:
+If sequential processing is needed, use `concatMap`:
 
 ~~~java
 Flux<UpdateResult> updates = updateRequests
     .concatMap(this::applyBlockingUpdate);
 ~~~
 
-`concatMap` chỉ đăng ký Publisher con tiếp theo sau khi Publisher hiện tại hoàn tất. Cách này giảm concurrency và giữ thứ tự xử lý theo đầu vào, nhưng có thể làm throughput thấp hơn. Hãy dùng khi thứ tự là yêu cầu nghiệp vụ hoặc khi muốn kiểm soát tải ở mức một thao tác tại một thời điểm.
+`concatMap` subscribes to the next inner Publisher only after the current one finishes. This lowers concurrency and preserves input order, though throughput may be lower. Use it when ordering is a business requirement or when you want to cap load at one operation at a time.
 
-Không nên gọi hàng nghìn tác vụ blocking cùng lúc rồi hy vọng scheduler tự điều tiết toàn bộ tài nguyên. Cần xem xét đồng thời giới hạn worker, giới hạn concurrency của pipeline, kích thước connection pool và khả năng chịu tải của database.
+Do not fire thousands of blocking tasks concurrently hoping the scheduler will regulate every resource by itself. Consider worker limits, pipeline concurrency limits, connection pool size, and database capacity together.
 
-## Timeout, lỗi và retry
+## Timeouts, errors, and retries
 
-Có thể đặt timeout ở pipeline để giới hạn thời gian chờ của subscriber:
+You can apply a pipeline timeout to cap how long the subscriber waits:
 
 ~~~java
 Mono<Customer> customer = findCustomer(customerId)
@@ -183,20 +183,20 @@ Mono<Customer> customer = findCustomer(customerId)
         error -> new CustomerLookupTimeoutException(customerId, error));
 ~~~
 
-Timeout reactive giới hạn thời gian mà pipeline chờ tín hiệu. Tuy nhiên, cancellation của subscription không bảo đảm một lời gọi JDBC đã bắt đầu sẽ dừng ngay lập tức. Driver có thể tiếp tục thực thi cho đến khi truy vấn trả về hoặc bị hủy theo cơ chế riêng của driver.
+A reactive timeout limits how long the pipeline waits for signals. However, subscription cancellation does not guarantee an already-started JDBC call stops immediately. The driver may continue executing until the query returns or is canceled via driver-specific mechanisms.
 
-Vì vậy, cần cấu hình thêm timeout ở đúng tầng:
+Therefore, also configure timeouts at the proper layers:
 
-- Query timeout hoặc statement timeout của JDBC/driver.
-- Network/socket timeout nếu driver hỗ trợ.
-- Connection acquisition timeout của pool.
-- Deadline nghiệp vụ ở tầng service.
+- JDBC/driver query timeout or statement timeout.
+- Network/socket timeout if supported by the driver.
+- Pool connection acquisition timeout.
+- Service-layer business deadline.
 
-Các giới hạn này giải quyết những khoảng chờ khác nhau. Một timeout reactive không thay thế query timeout của database.
+These limits address different waiting phases. A reactive timeout does not replace a database query timeout.
 
-`retry` chỉ nên áp dụng cho lỗi tạm thời có thể thử lại an toàn. Với thao tác đọc, retry có giới hạn có thể phù hợp nếu lỗi được phân loại là transient. Với thao tác ghi, cần biết lần trước đã commit hay chưa; nếu không, retry có thể thực hiện side effect hai lần. Hãy dùng idempotency key, unique constraint hoặc cơ chế đối soát nếu thao tác có thể được gửi lại.
+`retry` should apply only to transient errors safe to retry. For read operations, bounded retries can fit if the error is classified as transient. For write operations, you must know whether the prior attempt committed; otherwise, retrying can execute side effects twice. Use idempotency keys, unique constraints, or reconciliation when operations may be resent.
 
-Ví dụ retry có giới hạn cho lỗi kết nối tạm thời:
+Example of bounded retry for transient connection errors:
 
 ~~~java
 Mono<Customer> customer = findCustomer(customerId)
@@ -204,27 +204,27 @@ Mono<Customer> customer = findCustomer(customerId)
         .filter(this::isTransientDatabaseFailure));
 ~~~
 
-Số lần thử và khoảng backoff cần phù hợp với SLA, connection pool và khả năng chịu tải của database. Retry không phân loại có thể khuếch đại sự cố khi database đang quá tải.
+Retry attempts and backoff intervals should align with SLAs, connection pool capacity, and database resilience. Unfiltered retries can amplify outages when the database is already overloaded.
 
-## Cancellation không đảm bảo dừng JDBC ngay lập tức
+## Cancellation does not guarantee immediate JDBC termination
 
-Khi client đóng kết nối hoặc downstream hủy subscription, Reactor truyền cancellation ngược lên upstream. Một Publisher có thể dừng timer, hủy HTTP request hoặc giải phóng tài nguyên nếu API nền hỗ trợ. Nhưng lời gọi JDBC blocking đã chạy thường không thể bị dừng tức thì chỉ bằng `dispose` hoặc `cancel`.
+When a client closes a connection or downstream cancels a subscription, Reactor propagates cancellation upstream. A Publisher can cancel timers, abort HTTP requests, or release resources if the underlying API supports it. Yet an already-running blocking JDBC call usually cannot be stopped instantaneously by `dispose` or `cancel` alone.
 
-Điều này có một hệ quả vận hành: request đã hết hạn có thể không còn cần kết quả, nhưng worker vẫn bị giữ cho đến khi JDBC call kết thúc. Nếu nhiều truy vấn như vậy xảy ra, worker và connection pool vẫn có thể bị chiếm dù client đã ngắt kết nối.
+This has an operational consequence: an expired request may no longer need its result, yet the worker remains occupied until the JDBC call finishes. If many such queries happen, workers and connection pool slots can stay occupied even after clients disconnect.
 
-Để giảm rủi ro:
+To mitigate this risk:
 
-- Cấu hình query timeout và network timeout tại driver.
-- Giới hạn số thao tác blocking đồng thời.
-- Giữ transaction ngắn và đóng connection trong cùng khối blocking.
-- Theo dõi truy vấn chạy lâu, pool pending và số worker đang hoạt động.
-- Ưu tiên driver reactive khi hệ thống cần cancellation và backpressure xuyên suốt đến database.
+- Configure query timeouts and network timeouts at the driver.
+- Cap the number of concurrent blocking operations.
+- Keep transactions short and close connections inside the same blocking block.
+- Monitor long-running queries, pending pool acquires, and active worker counts.
+- Prefer reactive drivers when the system needs end-to-end cancellation and backpressure to the database.
 
-Đừng coi việc client hủy request là bằng chứng truy vấn đã bị database dừng hoặc transaction đã rollback. Với lệnh ghi, cần xác định kết quả cuối cùng qua trạng thái lưu trữ hoặc mã giao dịch.
+Never treat client request cancellation as proof that the database stopped the query or rolled back the transaction. For write commands, determine final state through persisted status or transaction IDs.
 
-## Kiểm thử adapter blocking
+## Testing blocking adapters
 
-Có thể kiểm thử rằng lời gọi chỉ chạy khi có subscription và exception được truyền thành tín hiệu lỗi:
+You can test that the call runs only on subscription and that thrown exceptions become error signals:
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
@@ -243,9 +243,9 @@ StepVerifier.create(source)
 assertEquals(1, calls.get());
 ~~~
 
-Kiểm thử này xác nhận tính lazy của adapter. Nó không chứng minh bằng chính nó rằng mọi lời gọi chạy trên thread phù hợp; nếu cần xác minh scheduler, có thể inject một Scheduler vào adapter và kiểm soát nó trong test, hoặc quan sát thread tại ranh giới blocking trong integration test.
+This test verifies adapter laziness. By itself, it does not prove every call runs on the right thread; if you need to assert scheduler usage, inject a Scheduler into the adapter and control it in tests, or inspect threads at the blocking boundary in integration tests.
 
-Kiểm thử lỗi từ thư viện blocking:
+Testing errors from a blocking library:
 
 ~~~java
 IOException original = new IOException("legacy storage unavailable");
@@ -259,45 +259,45 @@ StepVerifier.create(source)
     .verify();
 ~~~
 
-Kiểm thử giới hạn concurrency có thể dùng bộ đếm số tác vụ đang hoạt động và một nguồn test điều khiển được. Mục tiêu là xác nhận số lời gọi JDBC đồng thời không vượt quá giới hạn cấu hình của adapter. Với integration test, nên xác minh thêm connection pool không bị cạn trong tải dự kiến và timeout của driver có tác dụng như mong đợi.
+Testing concurrency limits can use an active-task counter and a controllable test source. The goal is to confirm concurrent JDBC calls never exceed the adapter's configured limit. In integration tests, also verify that the connection pool does not exhaust under expected load and that driver timeouts take effect as expected.
 
-## Khi nào nên thay JDBC bằng R2DBC?
+## When should JDBC be replaced with R2DBC?
 
-Cô lập JDBC là một giải pháp tích hợp thực tế khi thư viện hoặc driver reactive chưa có, hoặc khi việc thay thế chưa phù hợp với phạm vi dự án. Tuy nhiên, JDBC vẫn là blocking I/O. `boundedElastic` bảo vệ event loop bằng cách chuyển phần chờ sang worker khác, nhưng không biến toàn bộ đường đi đến database thành non-blocking.
+Isolating JDBC is a practical integration strategy when reactive drivers or libraries are unavailable, or when replacement is out of scope for the project. Still, JDBC remains blocking I/O. `boundedElastic` protects the event loop by shifting waiting to another worker, not by making the whole path to the database non-blocking.
 
-Nên cân nhắc R2DBC hoặc driver reactive khi:
+Consider R2DBC or a reactive driver when:
 
-- Hệ thống cần nhiều kết nối đồng thời và muốn tránh giữ thread trong lúc chờ database.
-- Backpressure và cancellation cần đi xuyên suốt đến thao tác database.
-- Kiến trúc đã dùng reactive transaction manager.
-- Driver, database và hệ sinh thái quan sát hỗ trợ đầy đủ cho nhu cầu triển khai.
+- The system needs high connection concurrency and wants to avoid holding threads while awaiting the database.
+- Backpressure and cancellation must propagate all the way to database operations.
+- The architecture already uses a reactive transaction manager.
+- The driver, database, and observability ecosystem fully support deployment needs.
 
-Việc chuyển đổi có chi phí: API, transaction, mapping, kiểm thử và vận hành có thể khác JDBC. Không nên thay driver chỉ để làm cho chữ ký phương thức trả về `Mono`; cần đánh giá cả hành vi thực thi và hợp đồng transaction.
+Migration has costs: APIs, transactions, mapping, testing, and operations may differ from JDBC. Do not swap drivers just to make a method signature return `Mono`; evaluate both runtime behavior and transaction semantics.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Fix |
 |---|---|---|
-| Gọi JDBC trực tiếp trong controller reactive | Có thể chặn event loop | Bọc bằng `fromCallable` và `subscribeOn(boundedElastic())` |
-| Dùng `Mono.just(jdbcCall())` | JDBC chạy ngay khi lắp ráp pipeline | Dùng `Mono.fromCallable` |
-| Dùng `publishOn` để chuyển lời gọi JDBC nguồn | `publishOn` chỉ đổi xử lý tín hiệu downstream | Dùng `subscribeOn` cho nguồn blocking |
-| Dùng `Schedulers.parallel()` cho JDBC | Giữ worker CPU trong lúc chờ I/O | Dùng Scheduler dành cho blocking |
-| Giữ JDBC connection qua nhiều bước async | Transaction và connection có thể không còn gắn với thread phù hợp | Giữ transaction trong một khối blocking hoặc dùng driver reactive |
-| Không giới hạn số Publisher con JDBC | Có thể làm cạn connection pool và tăng hàng đợi | Dùng `flatMap` có giới hạn hoặc `concatMap` |
-| Chỉ dùng `timeout` reactive | JDBC có thể vẫn tiếp tục chạy sau cancellation | Cấu hình timeout ở driver, statement và pool |
-| Retry mọi lỗi ghi | Có thể lặp side effect | Phân loại lỗi và bảo đảm idempotency |
+| Calling JDBC directly in a reactive controller | Can block the event loop | Wrap with `fromCallable` and `subscribeOn(boundedElastic())` |
+| Using `Mono.just(jdbcCall())` | JDBC runs immediately during pipeline assembly | Use `Mono.fromCallable` |
+| Using `publishOn` to shift a source JDBC call | `publishOn` only changes downstream signal processing | Use `subscribeOn` for blocking sources |
+| Using `Schedulers.parallel()` for JDBC | Occupies CPU workers while waiting on I/O | Use a Scheduler suited for blocking work |
+| Holding a JDBC connection across multiple async steps | Transactions and connections may lose thread affinity | Keep transactions inside one blocking block or use a reactive driver |
+| Leaving JDBC inner Publishers unbounded | Can exhaust the connection pool and grow queues | Use bounded `flatMap` or `concatMap` |
+| Relying only on reactive `timeout` | JDBC may keep running after cancellation | Configure timeouts at driver, statement, and pool layers |
+| Retrying all write errors | Can duplicate side effects | Classify errors and enforce idempotency |
 
-## Nguyên tắc thiết kế adapter blocking
+## Principles for designing blocking adapters
 
-Trước khi tích hợp JDBC hoặc thư viện đồng bộ vào pipeline reactive, hãy xác định:
+Before integrating JDBC or a synchronous library into a reactive pipeline, determine:
 
-1. Phương thức nào thực sự blocking và phần nào có thể dùng API reactive native?
-2. Toàn bộ lời gọi blocking có nằm trong `fromCallable` hoặc `fromRunnable` không?
-3. `subscribeOn(boundedElastic())` đã được đặt tại nguồn blocking chưa?
-4. Connection, statement, result set và transaction được mở/đóng trong cùng phạm vi thực thi chưa?
-5. Concurrency của pipeline có phù hợp với connection pool và giới hạn database không?
-6. Timeout ở pipeline, driver, statement và pool đã được phân biệt rõ chưa?
-7. Nếu cancellation xảy ra, công việc blocking có thể tiếp tục bao lâu và side effect được đối soát thế nào?
-8. Kiểm thử có xác nhận tính lazy, tín hiệu lỗi, giới hạn concurrency và hành vi của driver không?
+1. Which methods are genuinely blocking and which parts can use native reactive APIs?
+2. Is the entire blocking call wrapped inside `fromCallable` or `fromRunnable`?
+3. Is `subscribeOn(boundedElastic())` placed at the blocking source?
+4. Are connections, statements, result sets, and transactions opened and closed within the same execution scope?
+5. Does pipeline concurrency align with connection pool capacity and database limits?
+6. Are timeouts clearly separated across pipeline, driver, statement, and pool layers?
+7. If cancellation occurs, how long can blocking work continue, and how are side effects reconciled?
+8. Do tests verify laziness, error signals, concurrency limits, and driver behavior?
 
-Cô lập lời gọi tại ranh giới adapter, chuyển nó sang Scheduler dành cho tác vụ chờ I/O, giữ transaction và tài nguyên trong một đơn vị thực thi đồng bộ có giới hạn, rồi kiểm soát concurrency theo năng lực của pool. Cách làm này giúp pipeline reactive tích hợp được hệ thống cũ mà vẫn nhận diện rõ phần nào còn blocking và những giới hạn cần quản lý.
+Isolate the call at the adapter boundary, shift it onto a Scheduler suited for I/O-waiting tasks, keep transactions and resources within a bounded synchronous unit of execution, and cap concurrency according to pool capacity. This approach allows reactive pipelines to integrate legacy systems while keeping blocking boundaries and operational limits clearly visible.

@@ -1,33 +1,33 @@
-# Promotion cancellation — Hủy chương trình khuyến mãi an toàn
+# Promotion cancellation — Safely cancelling a promotional campaign
 
-Trong chương **Promotions**, hủy chương trình khuyến mãi không chỉ là đổi một cờ active thành false. Một chiến dịch có thể đã tạo báo giá, giữ ngân sách, cấp quyền mua có giảm giá, phát quà hoặc cộng điểm. Nếu hủy không đồng bộ với các hiệu ứng đó, hệ thống có thể tiếp tục cấp ưu đãi đã bị dừng, hoàn lượt dùng hai lần hoặc thu tiền khác với giá khách đã xác nhận.
+In the **Promotions** chapter, cancelling a promotional campaign is not merely flipping an `active` flag to false. A campaign may already have issued quotes, reserved budget, granted discounted purchasing rights, issued gifts, or awarded points. If cancellation is not synchronized with those effects, the system may keep granting stopped offers, refund usage limits twice, or charge amounts different from the price the customer confirmed.
 
-Trong bảo mật logic nghiệp vụ, cần xem cancellation là một lệnh chuyển trạng thái có quyền hạn, điều kiện trước, quy tắc xử lý các cam kết đang tồn tại và dấu vết kiểm toán. Mục tiêu là bảo vệ bất biến xuyên qua chiến dịch, lượt hưởng ưu đãi, đơn hàng, thanh toán và phần thưởng.
+In business logic security, cancellation must be treated as a state-transition command with authorization, preconditions, rules for handling existing commitments, and an audit trail. The objective is to protect invariants across campaigns, benefit entitlements, orders, payments, and rewards.
 
-Bài học dùng một chính sách cửa hàng giả định. Việc có tôn trọng lượt giữ trước thời điểm hủy hay có khôi phục quyền dùng mã sau hoàn tiền là quyết định nghiệp vụ cần được công bố rõ; không có một lựa chọn mặc định phù hợp cho mọi hệ thống.
+This lesson uses a hypothetical store policy. Whether to honor holds created before cancellation or restore code uses after refunds is a business decision that must be declared explicitly; no single default fits every system.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Xác định đúng đối tượng đang bị hủy và phạm vi hiệu ứng cần xử lý.
-- Thiết kế state machine cho chiến dịch và lượt giữ ưu đãi.
-- Chặn tranh chấp giữa hủy, cấp ưu đãi, thanh toán và hoàn lượt.
-- Bảo vệ quyền theo đối tượng, tính nguyên tử và idempotency.
-- Viết tình huống kiểm thử các đường lạm dụng do hủy sai trình tự.
+- Identify the exact object being cancelled and the scope of effects to handle.
+- Design state machines for campaigns and benefit holds.
+- Prevent races between cancellation, benefit issuance, payments, and limit restoration.
+- Protect object-level authorization, atomicity, and idempotency.
+- Write test scenarios for abuse paths caused by out-of-order cancellations.
 
-## 1. Một từ “hủy” có thể chỉ nhiều nghiệp vụ khác nhau
+## 1. One word “cancel” can refer to different operations
 
-| Thao tác | Đối tượng bị tác động | Không được mặc nhiên suy ra |
+| Operation | Affected object | What must not be assumed automatically |
 | --- | --- | --- |
-| Hủy chiến dịch | Promotion hoặc campaign | Mọi đơn đã giảm giá đều bị hủy |
-| Bỏ mã khỏi giỏ | Ý định dùng ưu đãi và báo giá chưa chốt | Lượt dùng đã tiêu thụ tự động được hoàn |
-| Giải phóng lượt giữ | Reservation về ngân sách hoặc quyền sử dụng | Thanh toán bên ngoài chắc chắn chưa thành công |
-| Hủy đơn chưa thanh toán | Order và quy trình thanh toán đang mở | Có thể bỏ qua đối soát với cổng thanh toán |
-| Hoàn tiền đơn đã trả | Refund và phân bổ tiền của đơn | Phải tính lại giá bằng chính sách khuyến mãi hiện tại |
-| Đảo ngược lợi ích | Điểm, cashback, voucher phát sinh hoặc quà | Có thể xóa lịch sử đã cấp mà không ghi bút toán đối ứng |
+| Cancel campaign | Promotion or campaign | Every already-discounted order is cancelled |
+| Remove code from cart | Offer intent and unconfirmed quote | Consumed usage counts are automatically restored |
+| Release hold | Budget or usage reservation | External payment definitely failed |
+| Cancel unpaid order | Order and open payment flow | Reconciliation with payment gateway can be skipped |
+| Refund paid order | Refund and order monetary allocation | Prices must be recalculated using current promotion policy |
+| Reverse benefit | Points, cashback, spawned vouchers, or gifts | Issued history can be deleted without an offsetting ledger entry |
 
-Ví dụ, chiến dịch đã hủy vẫn có thể có đơn PAID hợp lệ được mua trước khi hủy. Ngược lại, một đơn bị hủy trong khi chiến dịch vẫn ACTIVE có thể phải giải phóng ngân sách để khách khác sử dụng.
+For example, a cancelled campaign may still have valid `PAID` orders purchased prior to cancellation. Conversely, an order cancelled while the campaign remains `ACTIVE` may need to release budget so other customers can use it.
 
-Nên đặt tên lệnh rõ nghĩa, chẳng hạn:
+Commands should be named explicitly, such as:
 
 ~~~text
 cancelPromotion
@@ -38,71 +38,71 @@ requestRefund
 reversePromotionReward
 ~~~
 
-Các lệnh này có thể liên quan nhưng không nên được gộp thành một endpoint “cancel” tự suy đoán mọi hiệu ứng từ vài cờ do client gửi.
+These commands may relate, yet should not be collapsed into a single “cancel” endpoint guessing every effect from a few client-sent flags.
 
-## 2. Những câu hỏi phải chốt trước khi triển khai
+## 2. Questions to settle before implementation
 
-Một yêu cầu “dừng mã này ngay” chưa đủ để thiết kế hành vi an toàn. Cần thống nhất:
+A request to “stop this code immediately” is insufficient to design safe behavior. Align on:
 
-1. Dừng việc phát hành mã, việc tạo lượt giữ mới hay cả việc sử dụng lượt giữ cũ?
-2. Báo giá chưa giữ chỗ có được tiếp tục dùng không?
-3. Lượt giữ hợp lệ trước thời điểm hủy có được thanh toán trong thời hạn cũ không?
-4. Đơn đã chốt nhưng thanh toán chưa có kết quả được xử lý thế nào?
-5. Đơn đã trả tiền có giữ nguyên giá và quyền lợi đã cam kết không?
-6. Khi hủy hoặc hoàn đơn, ngân sách và quyền dùng lại được hoàn theo quy tắc nào?
-7. Điểm, quà hoặc cashback đã cấp được thu hồi ra sao?
-8. Ai được hủy, ai được yêu cầu thu hồi khẩn cấp và có cần phê duyệt không?
-9. API trả “đã chặn cấp mới” hay “mọi tác vụ bù trừ đã hoàn tất”?
-10. Một chiến dịch đã hủy có được mở lại cùng ID không?
+1. Are we stopping code issuance, new holds, or also the redemption of existing holds?
+2. May unreserved quotes still be used?
+3. May valid holds created before cancellation still be paid within their old deadline?
+4. How are confirmed orders whose payment outcome is still pending handled?
+5. Do already-paid orders retain their committed price and benefits?
+6. Upon order cancellation or refund, under what rules are budget and usage rights restored?
+7. How are already-granted points, gifts, or cashback clawed back?
+8. Who may cancel, who may invoke emergency revocation, and is approval required?
+9. Does the API report “new grants blocked” or “all compensation tasks completed”?
+10. Can a cancelled campaign be reopened under the same ID?
 
-Đặc biệt, hủy chiến dịch không được trở thành một đường để tự tăng giá đơn đã chốt hoặc tự thu thêm tiền của khách. Nếu buộc phải thay đổi một cam kết, cần một quy trình riêng về xác nhận, hủy thanh toán hoặc hoàn tiền phù hợp với trạng thái hiện tại.
+In particular, cancelling a campaign must never become a backdoor to silently increase prices on confirmed orders or charge customers extra. If a commitment must be changed, a dedicated workflow for confirmation, payment cancellation, or refund matching the current state is required.
 
-## 3. Chính sách ví dụ để theo dõi xuyên suốt
+## 3. Example policy to follow throughout
 
-Cửa hàng có chiến dịch **WELCOME100**:
+The store runs campaign **WELCOME100**:
 
-| Thuộc tính | Quy tắc giả định |
+| Attribute | Hypothetical rule |
 | --- | --- |
-| Điều kiện | Tiền hàng đủ điều kiện từ 1.000.000 đồng |
-| Lợi ích | Giảm cố định 100.000 đồng |
-| Ngân sách | 2.000.000 đồng cho các khoản giảm được giữ hoặc tiêu thụ |
-| Quyền theo khách | Mỗi khách có tối đa một lượt giữ hoặc một lượt đã tiêu thụ |
-| Báo giá | Chỉ là tính thử, chưa giữ quyền hoặc ngân sách |
-| Lượt giữ | Tồn tại trên máy chủ, gắn đúng khách, giỏ, phiên bản và chính sách |
-| Thời hạn lượt giữ | Có 5 phút để bắt đầu một lần thanh toán được hệ thống chấp nhận |
-| Hủy thông thường | Chặn lượt giữ mới; tôn trọng lượt giữ cũ còn hiệu lực |
-| Hủy đơn trước trả tiền | Chỉ giải phóng sau khi xác định không còn thanh toán có thể hoàn tất |
-| Hoàn tiền sau trả tiền | Không tự phục hồi quyền dùng một lần hoặc ngân sách chiến dịch trong ví dụ |
-| Điểm thưởng minh họa | 100 điểm ở trạng thái PENDING sau thanh toán, chỉ khả dụng sau khi đơn hoàn tất theo chính sách |
-| Trạng thái CANCELLED | Kết thúc vĩnh viễn đối với ID chiến dịch này |
+| Eligibility | Eligible item subtotal at least 1,000,000 VND |
+| Benefit | Fixed 100,000 VND discount |
+| Budget | 2,000,000 VND across reserved or consumed discounts |
+| Per-customer limit | Each customer has at most one active hold or one consumed use |
+| Quote | Informational estimate only; reserves neither entitlement nor budget |
+| Hold (reservation) | Exists server-side, bound to exact customer, cart, version, and policy |
+| Hold deadline | 5 minutes to start an accepted payment attempt |
+| Standard cancellation | Blocks new holds; honors valid existing holds |
+| Pre-payment order cancel | Releases only after confirming no payment can still complete |
+| Post-payment refund | Does not auto-restore single-use right or campaign budget in this example |
+| Illustrative reward points | 100 points in `PENDING` after payment, available only after order completion per policy |
+| `CANCELLED` state | Permanent terminal state for this campaign ID |
 
-Các quy tắc về ngân sách và quyền dùng sau hoàn tiền ở đây nhằm làm ví dụ nhất quán. Nếu doanh nghiệp muốn khôi phục chúng, phải đặc tả và thực thi một lệnh phục hồi riêng, có kiểm tra trạng thái chiến dịch và chống trùng.
+The budget and post-refund usage rules here serve as a consistent example. If the business wants to restore them, a separate restoration command must be specified and enforced, with campaign state checks and deduplication.
 
-### 3.1. Thời điểm hủy
+### 3.1. Time of cancellation
 
-Giả sử tại **10:00:00, UTC+07:00**, lệnh hủy được commit thành công:
+Suppose at **10:00:00, UTC+07:00**, the cancellation command commits successfully:
 
-- Khách A đã có lượt giữ hợp lệ lúc 09:59:00, hạn bắt đầu thanh toán là 10:04:00.
-- Khách B chỉ có báo giá lúc 09:59:30, chưa giữ quyền.
-- Khách C đã thanh toán từ 09:58:00.
-- Khách D gửi yêu cầu giữ quyền sau khi hủy đã commit.
+- Customer A created a valid hold at 09:59:00, payment-start deadline 10:04:00.
+- Customer B only got a quote at 09:59:30, with no hold.
+- Customer C already paid at 09:58:00.
+- Customer D requests a hold after cancellation committed.
 
-Với chính sách thông thường:
+Under the standard policy:
 
-| Đối tượng | Sau khi hủy |
+| Subject | After cancellation |
 | --- | --- |
-| A | Có thể bắt đầu thanh toán với lượt giữ cũ trong thời hạn được cam kết |
-| B | Không được biến báo giá cũ thành lượt giữ mới cho chiến dịch này |
-| C | Giữ nguyên giá đơn đã trả và xử lý lợi ích theo vòng đời đơn |
-| D | Không được cấp lượt giữ mới |
+| A | May start payment with existing hold within committed deadline |
+| B | Cannot convert old quote into a new hold for this campaign |
+| C | Retains paid order price and handles benefits per order lifecycle |
+| D | Cannot be granted a new hold |
 
-Nếu A đã bắt đầu thanh toán hợp lệ lúc 10:03:00, không giải phóng lượt giữ đơn giản vào 10:04:00 trong khi kết quả thanh toán còn chưa rõ. Khi một payment attempt đã được gắn với lượt giữ, quy trình phải theo dõi kết quả có thẩm quyền thay vì áp dụng TTL của lượt giữ chưa sử dụng.
+If A validly started payment at 10:03:00, do not simply release the hold at 10:04:00 while payment outcome remains unknown. Once a payment attempt is attached to a hold, the workflow must track the authoritative payment result rather than applying the unused hold TTL.
 
-### 3.2. Không dùng thời gian do client gửi để quyết định
+### 3.2. Do not use client-sent timestamps to decide
 
-Mốc thời gian giúp giải thích cho con người, nhưng bằng chứng “đã giữ trước hủy” phải đến từ thứ tự chuyển trạng thái được máy chủ bảo vệ, chẳng hạn phiên bản hoặc admission epoch.
+Timestamps help explain events to humans, yet proof of “held before cancellation” must come from server-protected state transition ordering, such as versions or an admission epoch.
 
-Không chấp nhận các trường sau làm căn cứ cấp quyền:
+Never accept the following fields as entitlement proof:
 
 ~~~json
 {
@@ -113,46 +113,46 @@ Không chấp nhận các trường sau làm căn cứ cấp quyền:
 }
 ~~~
 
-Người gọi có thể sửa toàn bộ chúng. Chỉ bản ghi reservation thật, đúng đối tượng và đúng trạng thái trên máy chủ mới chứng minh được cam kết đang tồn tại.
+Callers can tamper with all of them. Only a real server-side reservation record for the right subject and state proves an active commitment.
 
-## 4. Tách trạng thái chiến dịch khỏi trạng thái công việc hủy
+## 4. Separating campaign state from cancellation job progress
 
-### 4.1. State machine của chiến dịch
+### 4.1. Campaign state machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SCHEDULED: Lên lịch
-    DRAFT --> CANCELLED: Hủy bản nháp
-    SCHEDULED --> ACTIVE: Đến lịch và còn hợp lệ
-    SCHEDULED --> CANCELLED: Hủy trước khi chạy
-    ACTIVE --> PAUSED: Tạm dừng
-    PAUSED --> ACTIVE: Tiếp tục theo quyền
-    ACTIVE --> ENDED: Kết thúc theo lịch
-    PAUSED --> ENDED: Hết thời gian hiệu lực
-    ACTIVE --> CANCELLED: Hủy chiến dịch
-    PAUSED --> CANCELLED: Hủy chiến dịch
+    DRAFT --> SCHEDULED: Schedule
+    DRAFT --> CANCELLED: Cancel draft
+    SCHEDULED --> ACTIVE: Schedule reached and still valid
+    SCHEDULED --> CANCELLED: Cancel before launch
+    ACTIVE --> PAUSED: Pause
+    PAUSED --> ACTIVE: Resume per permission
+    ACTIVE --> ENDED: End per schedule
+    PAUSED --> ENDED: Effective time expired
+    ACTIVE --> CANCELLED: Cancel campaign
+    PAUSED --> CANCELLED: Cancel campaign
 ~~~
 
-PAUSED cho phép tiếp tục theo chính sách. CANCELLED trong mô hình này là trạng thái cuối: không có cạnh CANCELLED → ACTIVE. Nếu muốn chạy chương trình khác, tạo campaign ID mới và kiểm tra lại quyền hưởng ưu đãi.
+`PAUSED` allows resuming per policy. `CANCELLED` in this model is terminal: there is no `CANCELLED → ACTIVE` transition. To run another campaign, create a new campaign ID and evaluate benefit eligibility anew.
 
-ENDED biểu thị kết thúc theo lịch; CANCELLED biểu thị quyết định hủy trước hoặc trong thời gian hoạt động. Việc một API xử lý lệnh hủy trên chiến dịch ENDED bằng từ chối hoặc kết quả không thay đổi cần được ghi rõ. Không tự ghi lại lịch sử thành “đã hủy” để làm mất nguyên nhân kết thúc ban đầu.
+`ENDED` indicates scheduled termination; `CANCELLED` indicates cancellation prior to or during operation. Whether an API handles a cancel command on an `ENDED` campaign with rejection or a no-op must be documented. Never rewrite history to “cancelled” and erase the original termination reason.
 
-Một job lên lịch chỉ được kích hoạt SCHEDULED đúng phiên bản. Job cũ không được đổi một chiến dịch đã CANCELLED sang ACTIVE.
+A scheduled job may only activate `SCHEDULED` for the exact version. Old jobs must never move a `CANCELLED` campaign to `ACTIVE`.
 
-### 4.2. Trạng thái chiến dịch và tiến độ bù trừ là hai việc
+### 4.2. Campaign state and compensation progress are two separate things
 
-Có thể đã chặn cấp mới thành công nhưng vẫn còn tác vụ:
+New issuance may already be blocked while follow-up tasks remain:
 
-- Xóa cache hiển thị.
-- Gửi thông báo.
-- Đối soát các payment attempt chưa có kết quả.
-- Thu hồi lợi ích thuộc một quy trình khẩn cấp riêng.
-- Tổng hợp các đơn bị ảnh hưởng.
+- Clearing display caches.
+- Sending notifications.
+- Reconciling pending payment attempts.
+- Revoking benefits under a separate emergency workflow.
+- Summarizing affected orders.
 
-Không nên giữ chiến dịch ở ACTIVE chỉ vì gửi thông báo chưa xong. Ngược lại, không báo “đã hoàn tất mọi thu hồi” ngay sau khi mới ghi một sự kiện.
+Do not keep the campaign `ACTIVE` merely because notifications have not finished sending. Conversely, do not report “all revocations completed” immediately after writing a single event.
 
-Một phản hồi có thể tách rõ:
+A response can clearly separate:
 
 ~~~json
 {
@@ -164,154 +164,154 @@ Một phản hồi có thể tách rõ:
 }
 ~~~
 
-API chỉ trả newReservationsBlocked = true sau khi hàng rào cấp quyền có thẩm quyền đã được cập nhật bền vững. Việc xóa cache hoặc publish một sự kiện đơn lẻ không đủ chứng minh điều đó.
+The API returns `newReservationsBlocked = true` only after the authoritative admission fence has been durably updated. Clearing caches or publishing a single event is insufficient to prove that.
 
-## 5. Chính sách hủy thông thường và thu hồi khẩn cấp
+## 5. Standard cancellation vs. emergency revocation
 
-| Cách xử lý | Ý nghĩa | Điều kiện cần thiết |
+| Handling mode | Meaning | Required conditions |
 | --- | --- | --- |
-| STOP_NEW_RESERVATIONS | Chặn cam kết mới, giữ cam kết cũ đúng hạn | Điểm cấp lượt giữ phải kiểm tra hàng rào hủy |
-| REVOKE_UNUSED_RESERVATIONS | Thu hồi lượt giữ chưa bắt đầu thanh toán | Quyền riêng, điều kiện thu hồi và thông báo rõ; không được tự tăng giá |
-| Thu hồi liên quan giao dịch đang xử lý | Dừng hoặc bù trừ một giao dịch đã đi sang hệ thống khác | Quy trình bất đồng bộ, đối soát và quyết định theo trạng thái thanh toán |
-| Xem xét giao dịch đã trả | Kiểm tra một cam kết đã hoàn tất | Quy trình riêng; không coi hủy chiến dịch là bằng chứng được phép thu thêm tiền |
+| `STOP_NEW_RESERVATIONS` | Block new commitments, honor valid old commitments | Hold-creation point must check cancellation fence |
+| `REVOKE_UNUSED_RESERVATIONS` | Revoke holds that have not started payment | Separate permission, explicit revocation rules and notice; never auto-raise price |
+| Revocation involving in-flight transactions | Stop or compensate a transaction already sent to another system | Async workflow, reconciliation, and decision per payment state |
+| Reviewing paid transactions | Inspect a completed commitment | Dedicated workflow; never treat campaign cancellation as authority to charge more |
 
-Ví dụ trong bài áp dụng STOP_NEW_RESERVATIONS. Hai cách sau không phải tham số tùy ý mà người có quyền hủy thông thường được tự gửi qua force = true.
+This lesson's example uses `STOP_NEW_RESERVATIONS`. The next two modes are not arbitrary parameters that someone with standard cancel rights may pass via `force = true`.
 
-Nếu có hủy khẩn cấp do cấu hình giảm sai hoặc nghi ngờ gian lận, cần ghi rõ:
+If emergency revocation exists due to misconfigured discounts or suspected fraud, document:
 
-- Ai được yêu cầu, ai được phê duyệt và phạm vi nào bị tác động.
-- Chỉ những reservation nào chưa có payment attempt mới được giải phóng trực tiếp.
-- Trường hợp nào phải chặn bắt đầu thanh toán, hủy authorization hoặc hoàn tiền.
-- Dữ liệu và bằng chứng nào được dùng để xác định trạng thái.
-- Trường hợp nào cần xử lý thủ công khi lợi ích không thể thu hồi tự động.
+- Who may request, who must approve, and which scope is affected.
+- That only reservations without an active payment attempt may be directly released.
+- When starting payment must be blocked, authorizations voided, or refunds issued.
+- Which data and evidence determine state.
+- When manual handling is required if benefits cannot be auto-revoked.
 
-Thu hồi hàng loạt cần operation ID và tiến độ theo từng đối tượng. Không dùng một boolean “done” để che các tác vụ bù trừ thất bại.
+Bulk revocations need an operation ID and per-object progress tracking. Never use a single “done” boolean to mask failed compensations.
 
-## 6. Những bất biến bảo mật quan trọng
+## 6. Critical security invariants
 
-### 6.1. Phạm vi và quyền hạn
+### 6.1. Scope and authority
 
-- Lệnh hủy chỉ tác động chiến dịch thuộc đúng tenant và phạm vi mà người gọi quản lý.
-- Có quyền xem hoặc chỉnh nội dung quảng bá chưa chắc có quyền hủy chiến dịch.
-- Quyền hủy thông thường không đồng nghĩa quyền hoàn tiền, khôi phục mã hoặc ghi giảm điểm.
-- Phê duyệt, nếu cần, phải gắn với đúng chiến dịch, phiên bản, chế độ và phạm vi hủy.
-- Thay đổi phạm vi hoặc chế độ sau phê duyệt làm yêu cầu phải được xét lại.
+- Cancellation only affects campaigns in the exact tenant and scope managed by the caller.
+- Permission to view or edit promotional copy does not grant permission to cancel a campaign.
+- Standard cancellation permission does not grant permission to refund, restore codes, or debit points.
+- Approval, if required, must bind to the exact campaign, version, mode, and cancellation scope.
+- Changing scope or mode after approval requires re-evaluation.
 
-### 6.2. Cấp quyền và giá
+### 6.2. Entitlement and pricing
 
-- Sau khi hàng rào hủy đã commit, không có lượt giữ mới được cấp cho chiến dịch theo chính sách ví dụ.
-- Một báo giá không giữ chỗ không thể giả làm một cam kết cũ.
-- Một lượt giữ chỉ gắn với đúng khách, giỏ, phiên bản và các điều kiện đã được máy chủ chấp nhận.
-- Không tái định giá đơn đã chốt chỉ vì trạng thái campaign đổi.
-- Không chuyển reservation đã RELEASED hoặc REVOKED thành CONSUMED bằng một callback cũ mà bỏ qua đối soát.
+- Once the cancellation fence commits, no new holds are granted for the campaign under the example policy.
+- An unreserved quote cannot masquerade as an existing commitment.
+- A hold binds only to the exact customer, cart, version, and server-accepted conditions.
+- Never reprice confirmed orders merely because campaign state changed.
+- Never transition a `RELEASED` or `REVOKED` reservation to `CONSUMED` from a stale callback while skipping reconciliation.
 
-### 6.3. Ngân sách và hiệu ứng
+### 6.3. Budget and effects
 
-- Ngân sách giữ và ngân sách đã tiêu thụ không âm.
-- Tổng ngân sách đang giữ và đã tiêu thụ không vượt hạn mức.
-- Một reservation chỉ được giải phóng hoặc tiêu thụ một lần theo một chuyển trạng thái hợp lệ.
-- Hủy lặp không tạo thêm khoản hoàn, thêm lượt dùng hoặc thêm bút toán thu hồi.
-- Không vừa giữ quyền dùng lại vừa giữ lợi ích của giao dịch đã bị hủy trái chính sách.
+- Held budget and consumed budget are non-negative.
+- Sum of held and consumed budget does not exceed the limit.
+- A reservation is released or consumed at most once via a valid state transition.
+- Repeated cancellations do not produce extra refunds, extra uses, or extra clawback entries.
+- Never both restore reuse rights and keep the benefit of a transaction cancelled against policy.
 
-### 6.4. Dấu vết và khả năng phục hồi
+### 6.4. Audit trail and recoverability
 
-- Hủy không xóa dữ liệu chứng minh một ưu đãi đã được áp dụng.
-- Mỗi hiệu ứng bù trừ truy được về lệnh hủy hoặc sự kiện nghiệp vụ gốc.
-- Tác vụ thất bại có thể retry mà không làm lặp hiệu ứng.
-- Không tuyên bố toàn bộ quy trình đã hoàn tất nếu còn một kết quả thanh toán hoặc hoàn tiền chưa xác định.
+- Cancellation does not delete data proving an offer was applied.
+- Every compensation effect traces back to the originating cancellation command or business event.
+- Failed tasks can retry without duplicating effects.
+- Never declare the overall workflow completed while any payment or refund outcome remains indeterminate.
 
-## 7. Dữ liệu tối thiểu để thực thi và điều tra
+## 7. Minimum data for enforcement and investigation
 
-Không nên chỉ có một bảng promotion với cột active. Cần phân biệt ít nhất các loại bản ghi sau:
+Do not rely solely on a `promotion` table with an `active` column. Distinguish at least the following record types:
 
-| Loại bản ghi | Dữ liệu quan trọng |
+| Record type | Key fields |
 | --- | --- |
-| Promotion | tenantId, promotionId, trạng thái, version, admissionEpoch, chính sách hủy, thời điểm và người hủy |
-| Reservation | reservationId, promotionId, khách, giỏ và phiên bản, phiên bản chính sách, epoch lúc cấp, khoản giảm, loại tiền, hạn sử dụng, trạng thái |
-| Order snapshot | Giá gốc, giảm giá thực tế, phân bổ theo dòng, tổng phải trả, reservation và payment attempt liên quan |
-| Cancellation operation | operationId, chế độ, lý do, phạm vi, người yêu cầu, phê duyệt, trạng thái công việc |
-| Budget hoặc usage ledger | Các khoản giữ, tiêu thụ, giải phóng và khóa chống lặp |
-| Reward ledger | Lợi ích được cấp, phần đã khả dụng, đã dùng và bút toán thu hồi |
-| Outbox và inbox | Sự kiện phải phát, sự kiện đã nhận và trạng thái xử lý bền vững |
+| Promotion | `tenantId`, `promotionId`, state, version, `admissionEpoch`, cancellation policy, cancel timestamp and actor |
+| Reservation | `reservationId`, `promotionId`, customer, cart and version, policy version, grant-time epoch, discount amount, currency, deadline, state |
+| Order snapshot | Original price, actual discount, line-item allocations, net payable, linked reservation and payment attempts |
+| Cancellation operation | `operationId`, mode, reason, scope, requester, approval, job state |
+| Budget or usage ledger | Holds, consumptions, releases, and deduplication keys |
+| Reward ledger | Granted benefits, available portion, used portion, and clawback entries |
+| Outbox and inbox | Events to publish, received events, and durable processing states |
 
-Trong mô hình này, admissionEpoch tăng khi hàng rào cấp mới thay đổi. Nó giúp nhận diện việc dùng dữ liệu cấp quyền cũ. Tuy nhiên, lưu epoch trong token không tự bảo vệ được hệ thống: nơi ra quyết định phải đối chiếu nó với trạng thái có thẩm quyền.
+In this model, `admissionEpoch` increments whenever the new-entry fence changes. It helps detect stale grant data usage. However, storing an epoch in a token does not protect the system by itself: the decision point must verify it against authoritative state.
 
-Không xóa promotion sau hủy nếu order hoặc ledger vẫn tham chiếu nó. Có thể ẩn khỏi danh mục hiển thị, nhưng vẫn giữ dữ liệu chính sách và quyết định lịch sử cần để đối soát.
+Never delete a promotion after cancellation if orders or ledgers still reference it. It may be hidden from display catalogs while keeping historical policy and decision data needed for reconciliation.
 
-## 8. Chống cuộc đua giữa hủy và cấp lượt giữ
+## 8. Preventing races between cancellation and hold issuance
 
-### 8.1. Mẫu dễ lỗi
+### 8.1. Vulnerable pattern
 
 ~~~text
-Request cấp ưu đãi:
-  đọc cache: campaign = ACTIVE
-  kiểm tra đủ điều kiện
-  tạo reservation
+Offer-grant request:
+  read cache: campaign = ACTIVE
+  check eligibility
+  create reservation
 
-Request hủy:
-  ghi campaign = CANCELLED
-  phát sự kiện xóa cache
+Cancel request:
+  write campaign = CANCELLED
+  emit cache-invalidation event
 ~~~
 
-Nếu request đầu đã đọc ACTIVE trước khi hủy, nó có thể tạo reservation sau khi hủy đã báo thành công. Xóa cache nhanh hơn chỉ thu hẹp cửa sổ lỗi, không bảo vệ được bất biến.
+If the first request read `ACTIVE` before cancellation, it can create a reservation after cancel already returned success. Faster cache invalidation only narrows the race window; it cannot protect the invariant.
 
-Đọc trạng thái trước transaction rồi dùng lại trạng thái đó trong transaction cũng có cùng vấn đề.
+Reading state prior to a transaction and reusing that state inside the transaction suffers from the same flaw.
 
-### 8.2. Một điểm có thẩm quyền cho quyết định cấp mới
+### 8.2. A single authoritative coordination point for new grants
 
-Với các dữ liệu nằm trong cùng một cơ sở dữ liệu, có thể dùng cùng một bản ghi khóa hoặc một cơ chế cập nhật có điều kiện mà cả đường reserve và cancel đều tuân thủ.
+When data sits in a single database, both reserve and cancel paths can share the same locked record or conditional update protocol.
 
 ~~~text
 RESERVE:
 BEGIN
-  khóa promotion theo tenant và promotionId
-  xác nhận đang cho phép cấp mới
-  kiểm tra điều kiện và phiên bản cần thiết
-  giữ ngân sách và slot của khách bằng cập nhật có điều kiện
-  tạo reservation với admissionEpoch hiện tại
+  lock promotion by tenant and promotionId
+  confirm new grants are currently allowed
+  check eligibility and required versions
+  reserve budget and customer slot via conditional update
+  insert reservation with current admissionEpoch
 COMMIT
 
 CANCEL:
 BEGIN
-  khóa cùng promotion theo tenant và promotionId
-  kiểm tra quyền và yêu cầu hủy
-  chuyển trạng thái sang CANCELLED
-  tăng version và admissionEpoch
-  ghi cancellation operation, audit và outbox
+  lock same promotion by tenant and promotionId
+  verify authorization and cancellation request
+  transition state to CANCELLED
+  increment version and admissionEpoch
+  record cancellation operation, audit, and outbox
 COMMIT
 ~~~
 
-Hai đường này có thứ tự rõ ràng:
+These two paths have an explicit ordering:
 
-| Thứ tự được cơ sở dữ liệu bảo vệ | Kết quả |
+| Database-enforced ordering | Outcome |
 | --- | --- |
-| Reserve giữ khóa và commit trước | Reservation là cam kết cũ; cancel áp chính sách đối với cam kết đó |
-| Cancel giữ khóa và commit trước | Reserve sau đó đọc CANCELLED và từ chối cấp mới |
-| Reserve gặp lỗi hoặc rollback | Không có cam kết được tạo, dù client đã nhận một bước tính thử thành công |
+| Reserve holds lock and commits first | Reservation is an existing commitment; cancel applies policy to it |
+| Cancel holds lock and commits first | Reserve then reads CANCELLED and rejects new grant |
+| Reserve errors or rolls back | No commitment created, even if client received an earlier successful estimate |
 
-Thời điểm client bấm nút hoặc thời gian bắt đầu HTTP request không quyết định ai thắng. Thứ tự quyết định là thứ tự chuyển trạng thái được hệ thống có thẩm quyền bảo vệ.
+When the client clicked or when an HTTP request started does not determine who wins. Decisive ordering is the state-transition order enforced by the authoritative system.
 
-Cần xác định thứ tự khóa chung cho mọi đường thao tác liên quan đến promotion, reservation, order và ledger. Không để đường cấp ưu đãi khóa promotion trước order trong khi đường hủy khóa ngược lại mà không có thiết kế xử lý deadlock.
+Establish a shared lock ordering across all paths touching promotion, reservation, order, and ledger. Never let offer granting lock promotion before order while cancellation locks in reverse without deadlock handling.
 
-### 8.3. Nếu nhiều dịch vụ cùng tham gia
+### 8.3. When multiple services participate
 
-Một consumer nhận sự kiện hủy sau vài giây không thể bảo đảm “chặn cấp mới ngay khi API hủy trả thành công”, nếu nó vẫn tự cấp quyền từ bản sao cũ.
+A consumer receiving a cancel event seconds later cannot guarantee “new grants blocked as soon as cancel API returns success” if it still issues entitlements from a local stale copy.
 
-Có thể lựa chọn:
+Options:
 
-- Đưa quyết định tạo reservation về một dịch vụ có thẩm quyền duy nhất.
-- Yêu cầu một quyền cấp có fencing token và kiểm tra hàng rào tại nơi commit.
-- Thiết kế một giao thức khác có thứ tự cam kết được chứng minh rõ ràng.
+- Centralize reservation creation in a single authoritative service.
+- Require grant tokens with a fencing token and validate the fence at commit time.
+- Design another protocol with provable commit ordering.
 
-Nếu chọn nhất quán cuối cùng và chấp nhận một khoảng trễ, phải mô tả đúng cam kết đó, thay vì tuyên bố ngăn cấp mới tức thời.
+If choosing eventual consistency and accepting a delay window, document that exact contract instead of claiming immediate blocking of new grants.
 
-Khi không kiểm tra được nguồn có thẩm quyền, từ chối hoặc hoãn việc cấp mới theo hợp đồng API. Không suy ra campaign vẫn ACTIVE chỉ vì cache chưa bị xóa.
+When the authoritative source cannot be reached, reject or defer new grants per API contract. Never assume the campaign is still `ACTIVE` simply because a cache entry has not been cleared.
 
-## 9. Luồng hủy có quyền, phiên bản và idempotency
+## 9. Cancellation flow with authorization, versioning, and idempotency
 
-### 9.1. Request chỉ mang ý định
+### 9.1. Requests only convey intent
 
-Một lệnh hủy thông thường có thể là:
+A standard cancel command can be:
 
 ~~~http
 POST /promotions/promo-100/cancellations
@@ -321,27 +321,27 @@ Content-Type: application/json
 {
   "expectedVersion": 18,
   "reasonCode": "BUSINESS_STOP",
-  "reason": "Dừng chiến dịch theo quyết định đã phê duyệt"
+  "reason": "Stop campaign per approved decision"
 }
 ~~~
 
-Máy chủ lấy tenant và người thao tác từ ngữ cảnh đã xác thực, không tin userId, tenantId hoặc role tự khai báo trong body.
+The server derives tenant and actor from authenticated context, ignoring self-declared `userId`, `tenantId`, or roles in the body.
 
-Không để endpoint thông thường nhận các trường có quyền lực vượt phạm vi như:
+Never let a standard endpoint accept over-privileged fields like:
 
 ~~~text
 forceRefundAll = true
 restoreAllUsage = true
 ignoreApproval = true
-cancelledAt = thời gian client tự chọn
-targetCustomerId = tài khoản tùy ý
+cancelledAt = client-chosen timestamp
+targetCustomerId = arbitrary account
 ~~~
 
-Nếu cần chế độ khẩn cấp, dùng hợp đồng và quyền riêng, kiểm tra bản ghi phê duyệt thật. Giấu nút trên giao diện không ngăn gọi API trực tiếp.
+If an emergency mode exists, use a dedicated contract and permission, checking real approval records. Hiding buttons in the UI does not block direct API calls.
 
-### 9.2. Giả mã Java cho đường ghi cuối cùng
+### 9.2. Java pseudocode for the final write path
 
-Đoạn sau là mã khung mô tả hợp đồng; các repository, transaction và kiểm tra quyền là thành phần giả định, không phải một ứng dụng chạy độc lập.
+The snippet below is skeleton code describing the contract; repositories, transactions, and authorization checks are hypothetical components, not a standalone application.
 
 ~~~java
 CancellationResult cancelPromotion(
@@ -376,7 +376,7 @@ CancellationResult cancelPromotion(
         promotion.requireVersion(command.expectedVersion());
         approvalPolicy.verifyIfRequired(actor, promotion, command);
 
-        // Chính sách lấy từ máy chủ, không lấy từ cờ force của client.
+        // Policy comes from server, never from client force flags.
         CancellationPolicy policy = promotion.cancellationPolicy();
         Instant now = clock.instant();
 
@@ -395,30 +395,30 @@ CancellationResult cancelPromotion(
 }
 ~~~
 
-Các hợp đồng quan trọng của mã khung:
+Critical contracts of the skeleton code:
 
-- lockByTenantAndId khóa đúng chiến dịch trong phạm vi tenant; không tải toàn cục rồi quên kiểm tra phạm vi.
-- requireCanCancel kiểm tra quyền trên đối tượng, kể cả trước khi trả kết quả hủy cũ.
-- semanticPayloadHash được máy chủ tính từ nội dung có ý nghĩa; không tin một hash do client tự cung cấp.
-- beginOrLoad phát hiện key trùng nhưng payload khác và không cho hai nhánh cùng hoàn tất hiệu ứng.
-- Nhánh đã CANCELLED trả kết quả cũ chỉ phù hợp cho cùng nghiệp vụ hủy thông thường; không biến nó thành yêu cầu thu hồi khẩn cấp mới.
-- Nếu chiến dịch chưa hủy nhưng expectedVersion đã cũ, từ chối xung đột để người gọi đọc lại tình trạng.
-- cancel kiểm tra cạnh chuyển trạng thái hợp lệ và tăng version, admissionEpoch đúng một lần.
-- Trạng thái, operation, audit, outbox và kết quả idempotency được lưu nguyên tử.
-- Bất kỳ bước nào thất bại trước commit đều không để lại trạng thái “đã hủy một nửa”.
+- `lockByTenantAndId` locks the exact campaign within tenant scope; never load globally and forget scope verification.
+- `requireCanCancel` verifies object-level authorization, even before returning a prior cancellation result.
+- `semanticPayloadHash` is computed server-side from meaningful content; never trust a client-supplied hash.
+- `beginOrLoad` detects key reuse with differing payloads and prevents two branches from completing effects simultaneously.
+- Returning existing results on an already-`CANCELLED` branch fits only identical standard cancellation semantics; never turn it into a new emergency revocation request.
+- If the campaign is not yet cancelled but `expectedVersion` is stale, reject with conflict so callers reload state.
+- `cancel` validates the state transition edge and increments version and `admissionEpoch` exactly once.
+- State, operation, audit, outbox, and idempotency result persist atomically.
+- Any failure prior to commit leaves no “half-cancelled” state.
 
-Không gọi cổng thanh toán hoặc dịch vụ gửi thư trong transaction đang giữ khóa campaign. Ghi ý định vào outbox rồi xử lý sau commit.
+Never invoke payment gateways or email services inside the transaction holding the campaign lock. Record intent into the outbox and process after commit.
 
-### 9.3. Hai lớp chống lặp
+### 9.3. Two deduplication layers
 
-| Lớp | Bảo vệ |
+| Layer | Protects against |
 | --- | --- |
-| Idempotency theo key, người gọi, tenant và loại lệnh | Mạng retry không làm lặp cùng yêu cầu |
-| Điều kiện trạng thái nghiệp vụ và ràng buộc duy nhất | Gửi key mới vẫn không hủy hoặc giải phóng cùng đối tượng hai lần |
+| Idempotency by key, caller, tenant, and command type | Network retries duplicating the same request |
+| Business state preconditions and unique constraints | New keys cancelling or releasing the same object twice |
 
-Với chiến dịch đã hủy thông thường, một lệnh cùng nghĩa dùng key khác có thể trả cùng kết quả nghiệp vụ mà không tăng epoch và không phát thêm sự kiện hủy.
+For an already-cancelled standard campaign, an equivalent command with a different key may return the same business result without incrementing the epoch or emitting another cancel event.
 
-Khóa idempotency của một lần bù trừ phải đủ cụ thể, chẳng hạn:
+Idempotency keys for compensation steps must be sufficiently specific, such as:
 
 ~~~text
 (cancellationOperationId, reservationId, RELEASE_RESERVATION)
@@ -426,62 +426,62 @@ Khóa idempotency của một lần bù trừ phải đủ cụ thể, chẳng h
 (reversalRequestId, rewardGrantId, REVERSE_REWARD)
 ~~~
 
-Không dùng riêng promotionId làm khóa cho mọi khoản hoàn: nhiều khách có thể cần các khoản hoàn độc lập. Cũng không dùng riêng số tiền làm khóa vì hai yêu cầu hoàn hợp lệ khác nhau có thể có cùng giá trị.
+Never use `promotionId` alone as the key for all refunds: many customers may need independent refunds. Nor use monetary amount alone as the key, since two distinct valid refund requests can share the same amount.
 
-## 10. State machine của lượt hưởng ưu đãi
+## 10. Benefit entitlement state machine
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ quyền và ngân sách
-    HELD --> PAYMENT_PENDING: Bắt đầu thanh toán hợp lệ
-    HELD --> RELEASED: Hết hạn hoặc bỏ giữ khi chưa có thanh toán
-    HELD --> REVOKED: Thu hồi chưa sử dụng theo quyền riêng
-    PAYMENT_PENDING --> CONSUMED: Xác nhận trả tiền hợp lệ
-    PAYMENT_PENDING --> RELEASED: Xác nhận thất bại cuối cùng
-    PAYMENT_PENDING --> CANCEL_PENDING: Có yêu cầu hủy đơn
-    CANCEL_PENDING --> RELEASED: Đã xác nhận không thể thu tiền
-    CANCEL_PENDING --> CONSUMED: Phát hiện tiền đã được thu
+    [*] --> HELD: Reserve entitlement and budget
+    HELD --> PAYMENT_PENDING: Start valid payment
+    HELD --> RELEASED: Expire or release before payment
+    HELD --> REVOKED: Unused revocation under dedicated permission
+    PAYMENT_PENDING --> CONSUMED: Confirm valid payment
+    PAYMENT_PENDING --> RELEASED: Confirm terminal failure
+    PAYMENT_PENDING --> CANCEL_PENDING: Order cancellation requested
+    CANCEL_PENDING --> RELEASED: Confirmed funds cannot be captured
+    CANCEL_PENDING --> CONSUMED: Detected funds were captured
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- HELD là quyền đã giữ nhưng chưa gắn payment attempt.
-- PAYMENT_PENDING là đã bắt đầu một lần thanh toán được phép.
-- CONSUMED giữ lịch sử lợi ích đã đi vào giao dịch trả tiền.
-- RELEASED hoặc REVOKED không phải giấy phép để dùng lại chính reservation đó.
-- CANCEL_PENDING là yêu cầu hủy đang chờ kết quả, chưa phải bằng chứng tiền chưa bị thu.
+- `HELD` is reserved entitlement not yet bound to a payment attempt.
+- `PAYMENT_PENDING` means an authorized payment attempt has started.
+- `CONSUMED` preserves the history of benefits attached to a paid transaction.
+- `RELEASED` or `REVOKED` is never a license to reuse that reservation.
+- `CANCEL_PENDING` is an in-flight cancellation request awaiting outcome, not proof that funds were not captured.
 
-Nếu CANCEL_PENDING chuyển thành CONSUMED vì thanh toán đã thành công, quy trình hủy đơn phải tiếp tục bằng yêu cầu hoàn tiền phù hợp. Không xóa kết quả trả tiền hoặc tự đổi về RELEASED cho khớp ý định ban đầu.
+If `CANCEL_PENDING` transitions to `CONSUMED` because payment succeeded, order cancellation must continue with an appropriate refund request. Never erase the payment outcome or force it back to `RELEASED` to match the initial intent.
 
-Hủy chiến dịch thông thường không tự đưa mọi reservation sang CANCEL_PENDING. Trạng thái này dành cho việc hủy giao dịch đang xử lý hoặc một quy trình thu hồi riêng.
+Standard campaign cancellation does not move all reservations to `CANCEL_PENDING`. That state is for cancelling in-flight transactions or dedicated revocation workflows.
 
-### 10.1. Kiểm tra lượt giữ cũ sau hủy
+### 10.1. Validating old holds after cancellation
 
-Với chính sách tôn trọng lượt giữ cũ, bước bắt đầu thanh toán kiểm tra:
+Under a policy honoring existing holds, starting payment checks:
 
-1. Reservation thật thuộc đúng khách, giỏ và tenant.
-2. Reservation được cấp hợp lệ trước hàng rào hủy theo dữ liệu máy chủ.
-3. Trạng thái là HELD và chưa hết hạn bắt đầu thanh toán.
-4. Giỏ và số tiền vẫn khớp snapshot đã cam kết.
-5. Chính sách hủy ghi nhận cho phép tôn trọng loại cam kết này.
-6. Chuyển HELD → PAYMENT_PENDING chỉ thành công một lần.
+1. Real reservation belongs to the exact customer, cart, and tenant.
+2. Reservation was validly issued prior to the cancellation fence per server data.
+3. State is `HELD` and payment-start deadline has not expired.
+4. Cart and amounts still match the committed snapshot.
+5. Recorded cancellation policy permits honoring this commitment type.
+6. Transition `HELD → PAYMENT_PENDING` succeeds exactly once.
 
-Không chỉ kiểm tra campaign đang ACTIVE, vì cách đó sẽ từ chối cả cam kết cũ được chính sách cho phép. Cũng không bỏ qua trạng thái campaign hoàn toàn, vì cách đó có thể chấp nhận một lượt giữ sai phạm vi hoặc bị thu hồi.
+Do not check merely whether the campaign is `ACTIVE`, as that rejects old commitments permitted by policy. Nor ignore campaign state entirely, as that might accept an out-of-scope or revoked hold.
 
-Sửa số lượng, sản phẩm hoặc địa chỉ làm thay đổi điều kiện của cam kết phải đi qua quy tắc cập nhật riêng. Không cho phép một reservation giảm 100.000 đồng của giỏ đạt ngưỡng được chuyển sang giỏ khác không đạt ngưỡng.
+Modifying quantities, items, or addresses that alter commitment conditions must go through dedicated update rules. Never allow a 100,000 VND discount hold from a qualifying cart to be transferred to another non-qualifying cart.
 
-## 11. Giải phóng ngân sách và quyền dùng mà không tạo lợi ích kép
+## 11. Releasing budget and usage rights without creating double benefits
 
-Đặt:
+Let:
 
 ~~~text
-L = hạn mức ngân sách
-R = ngân sách đang giữ
-C = ngân sách đã tiêu thụ
-A = ngân sách khả dụng theo hạn mức = L - R - C
+L = budget limit
+R = reserved budget
+C = consumed budget
+A = available budget against limit = L - R - C
 ~~~
 
-Các bất biến:
+Invariants:
 
 ~~~text
 R >= 0
@@ -489,302 +489,302 @@ C >= 0
 R + C <= L
 ~~~
 
-Khi reservation được tiêu thụ, chuyển khoản tương ứng từ R sang C. Khi một lượt giữ chưa tiêu thụ được giải phóng hợp lệ, giảm R đúng một lần. Mọi thao tác phải gắn với chuyển trạng thái thành công của chính reservation đó.
+When a reservation is consumed, move its amount from `R` to `C`. When an unconsumed hold is validly released, decrement `R` exactly once. Every adjustment must tie to a successful state transition of that exact reservation.
 
-Ví dụ với hạn mức 2.000.000 đồng:
+Example with a 2,000,000 VND limit:
 
-| Bước | R | C | A |
+| Step | R | C | A |
 | --- | ---: | ---: | ---: |
-| Trước xử lý | 300.000 | 700.000 | 1.000.000 |
-| Giải phóng một lượt giữ 100.000 | 200.000 | 700.000 | 1.100.000 |
-| Tiêu thụ một lượt giữ cũ khác 100.000 | 100.000 | 800.000 | 1.100.000 |
+| Before processing | 300,000 | 700,000 | 1,000,000 |
+| Release one 100,000 hold | 200,000 | 700,000 | 1,100,000 |
+| Consume another old 100,000 hold | 100,000 | 800,000 | 1,100,000 |
 
-Sau khi campaign bị hủy, A tăng lên không có nghĩa campaign được cấp ưu đãi mới. Ngân sách khả dụng và trạng thái cho phép cấp mới là hai điều kiện độc lập.
+After a campaign is cancelled, an increase in `A` does not permit issuing new offers. Available budget and active issuance status are two independent conditions.
 
-### 11.1. Chuyển trạng thái và cập nhật tiền trong cùng transaction
+### 11.1. State transition and monetary update in the same transaction
 
 ~~~text
 BEGIN
-  khóa reservation và các tài nguyên liên quan theo thứ tự thống nhất
+  lock reservation and related resources in consistent order
 
-  nếu reservation đã RELEASED:
-      trả kết quả đã giải phóng, không giảm R lần nữa
+  if reservation is already RELEASED:
+      return already-released result, do not decrement R again
 
-  yêu cầu trạng thái hiện tại cho phép giải phóng
-  xác nhận không có payment attempt chưa rõ kết quả
+  require current state permits release
+  confirm no payment attempt has an unresolved outcome
 
-  đổi reservation sang RELEASED
-  giảm R bằng đúng số tiền đang giữ của reservation
-  cập nhật slot của khách theo chính sách
-  ghi ledger và outbox với khóa hiệu ứng duy nhất
+  set reservation to RELEASED
+  decrement R by the exact held amount of the reservation
+  update customer slot per policy
+  write ledger and outbox with unique effect key
 COMMIT
 ~~~
 
-Không thực hiện “giảm R” rồi mới ghi trạng thái ở transaction khác. Nếu request chết giữa hai bước, lần retry có thể giảm R thêm lần nữa.
+Never “decrement R” and record the state in a separate transaction. If the request crashes between steps, a retry can decrement R a second time.
 
-Một ràng buộc duy nhất trên event ID không đủ bảo vệ nếu hai sự kiện khác nhau cùng yêu cầu giải phóng một reservation. Cần cả bất biến trên đối tượng và khóa hiệu ứng nghiệp vụ.
+A unique constraint on event ID is insufficient if two distinct events both request releasing the same reservation. Both object-level invariants and business-effect keys are required.
 
-### 11.2. Hoàn quyền dùng sau hủy đơn
+### 11.2. Restoring usage rights after order cancellation
 
-Với chính sách ví dụ:
+Under the example policy:
 
-- Đơn chưa trả tiền và đã xác nhận không thể thu tiền: giải phóng slot.
-- Nếu campaign còn ACTIVE, khách có thể xin một lượt giữ mới theo điều kiện hiện tại.
-- Nếu campaign đã CANCELLED, slot trống vẫn không cho phép cấp lại.
-- Đơn đã trả tiền rồi hoàn: không tự mở slot đã tiêu thụ.
+- Unpaid order confirmed uncollectible: release slot.
+- If campaign remains `ACTIVE`, customer may request a new hold under current conditions.
+- If campaign is `CANCELLED`, freed slots still do not permit re-issuance.
+- Order paid then refunded: does not automatically reopen consumed slots.
 
-Không dùng một cờ used = false chung để xử lý mọi trường hợp. Cần biết mã đang được giữ, đã tiêu thụ, đã giải phóng hay đã được phục hồi theo một quyết định riêng.
+Never use a generic `used = false` flag for every case. Track whether a code is held, consumed, released, or explicitly restored by a separate decision.
 
-Hủy rồi tạo lại campaign bằng ID mới cũng phải có chính sách định danh quyền hưởng phù hợp. Nếu doanh nghiệp muốn “mỗi khách chỉ hưởng chương trình chào mừng một lần” xuyên nhiều campaign, khóa hạn mức phải gắn với quyền chào mừng, không chỉ ID chiến dịch.
+Cancelling and recreating a campaign under a new ID also needs an appropriate entitlement-identity policy. If the business wants “each customer gets welcome offer once” across campaigns, the limit key must bind to the welcome entitlement rather than only campaign ID.
 
-## 12. Tác vụ bù trừ, thanh toán và sự kiện đến muộn
+## 12. Compensations, payments, and late events
 
-### 12.1. Không nhầm yêu cầu hủy với hủy thành công
+### 12.1. Do not confuse a cancel request with successful cancellation
 
-Có thể xảy ra trình tự:
+This sequence can occur:
 
 ~~~text
-1. Hệ thống gửi yêu cầu thanh toán.
-2. Khách yêu cầu hủy đơn.
-3. Hệ thống gửi yêu cầu hủy thanh toán.
-4. Request đến cổng bị timeout.
-5. Cổng đã thu tiền thành công trước khi nhận yêu cầu hủy.
+1. System sends payment request.
+2. Customer requests order cancellation.
+3. System sends payment cancel request.
+4. Gateway request times out.
+5. Gateway captured funds before receiving cancel request.
 ~~~
 
-Nếu bước 4 làm hệ thống giải phóng ngân sách và phục hồi mã ngay, khách có thể vừa giữ đơn đã trả vừa sử dụng lại ưu đãi.
+If step 4 causes the system to immediately release budget and restore the code, the customer can both keep a paid order and reuse the offer.
 
-Giữ giao dịch ở trạng thái cần đối soát. Khi xác nhận đã thu tiền, ghi nhận đúng kết quả rồi tiếp tục quy trình hoàn tiền nếu yêu cầu hủy còn hợp lệ.
+Keep the transaction in a reconciliation-needed state. Upon confirming capture, record the real outcome and proceed with refunding if cancellation remains valid.
 
-API thanh toán thường giới hạn việc hủy theo trạng thái tài nguyên. Chẳng hạn, tài liệu Stripe chỉ cho hủy PaymentIntent trong các trạng thái cụ thể; không thể giả định mọi giao dịch đều hủy được chỉ vì ứng dụng vừa nhận lệnh hủy. [Stripe — Cancel a PaymentIntent](https://docs.stripe.com/api/payment_intents/cancel).
+Payment APIs typically restrict cancellation by resource state. For example, Stripe documentation allows cancelling a PaymentIntent only in specific states; you cannot assume any transaction is cancellable merely because the app received a cancel command. [Stripe — Cancel a PaymentIntent](https://docs.stripe.com/api/payment_intents/cancel).
 
-### 12.2. Luồng bù trừ có thể retry
+### 12.2. Retryable compensation flows
 
-Một quy trình thu hồi giao dịch đang xử lý có thể gồm:
+An in-flight transaction revocation flow may look like:
 
 ~~~text
 REQUESTED
-→ chặn thao tác bắt đầu thanh toán mới trên đối tượng bị thu hồi
+→ block new payment starts on the revoked object
 → EXTERNAL_PENDING
-→ truy vấn hoặc nhận kết quả có thẩm quyền
+→ query or receive authoritative outcome
 
-Nếu xác nhận chưa thu và không thể thu:
-  giải phóng reservation, ngân sách và tài nguyên tương ứng
+If confirmed uncaptured and uncapturable:
+  release reservation, budget, and matching resources
 
-Nếu xác nhận đã thu:
-  ghi nhận trả tiền
-  tạo yêu cầu hoàn theo chính sách
-  thu hồi lợi ích liên quan bằng bút toán riêng
+If confirmed captured:
+  record payment
+  create refund request per policy
+  claw back related benefits via dedicated ledger entries
 
-Nếu kết quả mâu thuẫn hoặc chưa rõ:
-  RECONCILE_REQUIRED hoặc MANUAL_REVIEW
+If outcomes conflict or remain unclear:
+  RECONCILE_REQUIRED or MANUAL_REVIEW
 ~~~
 
-Mỗi bước có khóa hiệu ứng ổn định và kết quả đã lưu. Nếu gọi ra ngoài thành công nhưng ghi nhận nội bộ thất bại, lần retry phải truy vấn hoặc dùng khóa chống trùng của nhà cung cấp để đối soát, không phát một giao dịch mới tùy ý.
+Each step carries a stable effect key and persisted result. If an external call succeeded yet internal persistence failed, retries must query or use provider idempotency keys to reconcile rather than initiating an arbitrary new transaction.
 
-Phạm vi COMPLETED của operation cần được định nghĩa. Với STOP_NEW_RESERVATIONS, hoàn tất có thể là đã chặn cấp mới và xử lý xong các tác vụ phụ đã xác định; không cần đợi mọi khách có reservation cũ hoàn tất mua hàng. Với thu hồi hàng loạt, phải theo dõi kết quả của tập đối tượng bị thu hồi.
+The `COMPLETED` scope of an operation must be defined. For `STOP_NEW_RESERVATIONS`, completion may mean new grants are blocked and defined follow-up tasks finished, without waiting for every customer with an old hold to check out. For bulk revocations, track outcomes across the revoked target set.
 
-### 12.3. Nhận webhook không đồng nghĩa áp hiệu ứng ngay
+### 12.3. Receiving a webhook does not mean applying effects blindly
 
-Một webhook handler cần:
+A webhook handler must:
 
-1. Xác minh nguồn theo giao thức nhà cung cấp.
-2. Ánh xạ đúng tài khoản nhà cung cấp, tenant, payment attempt và order.
-3. Lưu sự kiện hoặc đưa vào hàng đợi bền vững trước khi xác nhận đã tiếp nhận.
-4. Loại lặp ở cấp event và bảo vệ chuyển trạng thái ở cấp đối tượng.
-5. Không hồi sinh một trạng thái cũ chỉ vì sự kiện đến sau.
-6. Đối soát tài nguyên hiện tại khi sự kiện không đủ chứng minh kết quả.
+1. Verify authenticity per provider protocol.
+2. Map accurately to provider account, tenant, payment attempt, and order.
+3. Persist the event or enqueue durably before acknowledging receipt.
+4. Deduplicate at event level and guard state transitions at object level.
+5. Never revive an older state merely because an event arrived late.
+6. Reconcile the live resource when an event alone cannot prove the outcome.
 
-Tài liệu Stripe nêu webhook có thể lặp và không bảo đảm thứ tự giao sự kiện. Vì vậy, thứ tự HTTP đến ứng dụng không thể thay thế quy tắc chuyển trạng thái nghiệp vụ. [Stripe — Webhooks](https://docs.stripe.com/webhooks).
+Stripe documentation notes webhooks can arrive duplicated and out of order. Thus, HTTP arrival order at the application cannot replace business state-transition rules. [Stripe — Webhooks](https://docs.stripe.com/webhooks).
 
-Không mặc định sắp xếp theo timestamp trong payload là giải pháp đầy đủ. Chỉ dùng sequence hoặc version như bằng chứng thứ tự nếu nhà cung cấp thực sự bảo đảm nghĩa của nó.
+Do not assume sorting by payload timestamps suffices. Only use sequence numbers or versions for ordering if the provider genuinely guarantees their semantics.
 
-## 13. Đơn đã trả tiền, điểm thưởng và quà tặng
+## 13. Paid orders, reward points, and physical gifts
 
-Hủy chiến dịch thông thường chỉ chặn cam kết mới. Nó không tự thu hồi điểm hoặc quà của mọi đơn lịch sử. Việc đảo ngược lợi ích cần dựa vào một nghiệp vụ riêng, chẳng hạn đơn bị hủy, hàng được hoàn hoặc một quyết định thu hồi được phê duyệt.
+Standard campaign cancellation only blocks new commitments. It does not auto-claw back points or gifts from historical orders. Benefit reversal requires a separate business trigger, such as order cancellation, return/refund, or an approved revocation decision.
 
-OWASP mô tả tình huống khách bắt đầu giao dịch để nhận điểm rồi hủy hoặc giảm giá trị mua, nhưng hệ thống không điều chỉnh điểm tương ứng. Đây là một ví dụ trực tiếp về lợi ích được giữ lại khi quy trình không hoàn thành như yêu cầu. [OWASP WSTG — Testing for the Circumvention of Work Flows](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows/).
+OWASP describes scenarios where customers initiate a transaction to earn points and then cancel or reduce purchase value without the system adjusting points accordingly. This is a direct example of retaining benefits when workflows do not complete as required. [OWASP WSTG — Testing for the Circumvention of Work Flows](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows/).
 
-### 13.1. Hoàn đúng tiền thực trả
+### 13.1. Refund only what was actually paid
 
-Giả sử đơn dùng WELCOME100 có:
+Suppose an order using WELCOME100 has:
 
-| Dòng | Tiền hàng gốc | Phần giảm được phân bổ | Tiền hàng thực trả |
+| Line | Original item amount | Allocated discount | Net paid item amount |
 | --- | ---: | ---: | ---: |
-| A | 600.000 | 60.000 | 540.000 |
-| B | 400.000 | 40.000 | 360.000 |
-| **Tổng** | **1.000.000** | **100.000** | **900.000** |
+| A | 600,000 | 60,000 | 540,000 |
+| B | 400,000 | 40,000 | 360,000 |
+| **Total** | **1,000,000** | **100,000** | **900,000** |
 
-Để tập trung vào khuyến mãi, ví dụ này không có phí giao hàng hoặc khoản thu khác.
+To stay focused on promotions, this example omits shipping fees or other charges.
 
-Nếu hủy và hoàn toàn bộ đơn đã trả, số tiền hàng có thể hoàn là **900.000 đồng**, không phải 1.000.000 đồng. Khoản giảm 100.000 đồng không phải tiền mà khách đã nộp.
+If cancelling and refunding the entire paid order, refundable item value is **900,000 VND**, not 1,000,000 VND. The 100,000 VND discount is not money the customer paid.
 
-Nếu chỉ hoàn dòng A, cơ sở hoàn tiền của dòng đó là 540.000 đồng. Không tính lại bằng cấu hình campaign đang có tại thời điểm hoàn, vì campaign có thể đã bị hủy.
+If refunding only line A, that line's refund basis is 540,000 VND. Do not recalculate using whatever campaign configuration exists at refund time, as the campaign may already be cancelled.
 
-Với chính sách giả định không định giá lại các dòng được giữ, dòng B tiếp tục mang giá thực trả 360.000 đồng. Nếu doanh nghiệp yêu cầu thu hồi giảm giá khi phần giữ lại không đạt ngưỡng, phải đặc tả trước cách tính và cách thực hiện. Không tự trừ một khoản bất ngờ hoặc gọi thu thêm tiền chỉ vì hệ thống phát hiện đơn còn lại không đủ 1.000.000 đồng.
+Under the hypothetical policy of not repricing retained lines, line B continues carrying net paid 360,000 VND. If the business requires clawing back the discount when retained items drop below threshold, specify calculation and collection rules upfront. Never deduct an unexpected charge or initiate an extra debit simply because remaining items fall under 1,000,000 VND.
 
-Lưu phân bổ giảm giá ở thời điểm chốt giúp bảo vệ:
-
-~~~text
-Tổng các khoản giảm phân bổ = Khoản giảm thực tế
-Tổng tiền hoàn thành công + tiền đang giữ cho yêu cầu hoàn
-    <= Phần tiền thực trả được phép hoàn
-~~~
-
-Đối với nhiều yêu cầu hoàn đồng thời, phải giữ hạn mức hoàn nguyên tử. Chỉ kiểm tra tổng đã hoàn trước khi gửi request ra ngoài không ngăn được hai khoản hoàn cùng vượt giới hạn.
-
-### 13.2. Điểm chưa khả dụng
-
-Với 100 điểm PENDING sau thanh toán, khi đơn bị hủy hợp lệ trước thời điểm điểm khả dụng:
-
-- Ghi nhận việc vô hiệu lợi ích theo chính sách.
-- Không cho phép chuyển PENDING → AVAILABLE sau đó.
-- Gắn việc vô hiệu với order và reward grant gốc.
-- Retry không tạo thêm bút toán thu hồi.
-
-Job làm điểm khả dụng phải kiểm tra trạng thái hiện tại của grant và điều kiện hoàn tất đơn. Một sự kiện “đơn đã thanh toán” đến muộn không được tự cấp lại điểm đã bị vô hiệu do hoàn đơn.
-
-Có thể thay đổi trạng thái grant và ghi bút toán đối ứng phù hợp mô hình ledger, nhưng phải giữ lịch sử cấp và thu hồi. Không xóa grant khiến hệ thống không còn chứng minh được điểm đã từng phát.
-
-### 13.3. Điểm đã được sử dụng
-
-Giả sử 100 điểm đã khả dụng, khách dùng 40 điểm, còn 60 điểm. Nếu chính sách cần thu hồi đủ 100 điểm, trừ tối đa 60 rồi coi đã thu hồi đủ sẽ bỏ sót 40 điểm.
-
-Cần mô hình hóa phần chưa thu hồi, ví dụ:
+Storing discount allocations at confirmation time protects:
 
 ~~~text
-Lợi ích cần thu hồi:     100 điểm
-Điểm còn có thể thu hồi:  60 điểm
-Nghĩa vụ còn thiếu:       40 điểm
+Sum of allocated discounts = Actual discount
+Total succeeded refunds + amounts held for pending refund requests
+    <= Eligible net paid amount
 ~~~
 
-Phần 40 điểm có thể được theo dõi trong một ledger nghĩa vụ, hạn chế đổi thưởng tiếp hoặc chuyển xử lý thủ công theo chính sách. Không tự quy đổi thành một khoản thu tiền nếu hệ thống chưa có nghiệp vụ và sự chấp thuận cần thiết.
+For concurrent refund requests, hold refundable caps atomically. Checking total refunded prior to sending external requests cannot prevent two concurrent refunds from exceeding the cap.
 
-Các số dư, nghĩa vụ và bút toán cần ràng buộc với khách và grant cụ thể. Không cho phép gửi customerId khác để trừ điểm của người khác hoặc chuyển nghĩa vụ sang tài khoản khác.
+### 13.2. Pending points
 
-### 13.4. Quà tặng và cashback
+With 100 `PENDING` points after payment, when the order is validly cancelled before points become available:
 
-Nếu khuyến mãi có quà vật lý:
+- Record benefit invalidation per policy.
+- Block `PENDING → AVAILABLE` transitions afterward.
+- Bind invalidation to the original order and reward grant.
+- Retries create no additional clawback entries.
 
-- Chưa xuất kho: chặn hoặc hủy yêu cầu xuất theo trạng thái được kho xác nhận.
-- Đang đóng gói: cần xác nhận đã dừng trước khi hoàn tồn.
-- Đã giao: xử lý hoàn quà hoặc ngoại lệ theo chính sách; không tự ghi tăng tồn như thể quà chưa được giao.
-- Request hủy lặp không được hoàn tồn nhiều lần.
+Jobs maturing points to available must verify current grant state and order completion conditions. A late “order paid” event must never re-grant points already voided by an order refund.
 
-Nếu cashback đã được chuyển qua một hệ thống khác, việc đổi trạng thái nội bộ không lấy tiền về được. Cần một lệnh bù trừ riêng có kết quả xác nhận và khả năng đối soát.
+Grant state changes and offsetting entries can follow the ledger model while preserving issuance and revocation history. Never delete the grant record and erase proof that points were ever issued.
 
-Không để cả hai cơ chế “đã thu hồi qua API” và “đã thu hồi qua webhook” cùng ghi hai khoản thu hồi cho một lợi ích.
+### 13.3. Already-spent points
 
-## 14. Những đường lạm dụng điển hình
+Suppose 100 points matured to available, the customer spent 40, leaving 60. If policy requires clawing back all 100 points, deducting up to 60 and marking clawback complete misses 40 points.
 
-### 14.1. Hủy rồi dùng lại mã trong khi giao dịch cũ vẫn có thể trả tiền
+Model the unrecovered portion explicitly, for example:
 
-**Lỗi:** mở slot ngay khi nhận yêu cầu hủy, trước khi biết kết quả payment attempt.
+~~~text
+Benefit to claw back:   100 points
+Recoverable points:      60 points
+Outstanding liability:   40 points
+~~~
 
-**Hậu quả:** khách tạo lượt giữ mới, trong khi giao dịch cũ vẫn thành công và giữ ưu đãi.
+The 40-point deficit can be tracked in a liability ledger, restrict future redemptions, or route to manual review per policy. Never automatically convert points into a monetary charge without explicit business workflow and authorization.
 
-**Kiểm soát:** CANCEL_PENDING không giải phóng slot; chờ kết quả có thẩm quyền và bảo vệ chuyển trạng thái bằng cập nhật có điều kiện.
+Balances, liabilities, and entries must bind to the exact customer and grant. Never let callers pass another `customerId` to deduct someone else's points or shift liability to another account.
 
-### 14.2. Dùng báo giá cũ để đi vòng hàng rào hủy
+### 13.4. Gifts and cashback
 
-**Lỗi:** checkout tin total hoặc quoteId mà không kiểm tra loại cam kết.
+For promotions with physical gifts:
 
-**Hậu quả:** báo giá chỉ tính thử được chấp nhận như một reservation cũ.
+- Not yet picked/shipped: block or cancel fulfillment request per warehouse-confirmed state.
+- Being packed: require confirmation that packing stopped before returning inventory.
+- Delivered: handle gift return or exception per policy; never increment stock as if undelivered.
+- Repeated cancel requests must not restock inventory multiple times.
 
-**Kiểm soát:** phân biệt quote và reservation; đối chiếu bản ghi thật, phiên bản, phạm vi và chính sách tôn trọng cam kết.
+If cashback was already transferred through an external system, changing an internal status flag will not bring the money back. A separate compensation command with verified outcome and reconciliation is needed.
 
-### 14.3. Giả thời gian hoặc trạng thái từ client
+Never let both “revoked via API” and “revoked via webhook” record two clawbacks for one benefit.
 
-**Lỗi:** tin requestedAt, alreadyReserved hoặc state = HELD trong request.
+## 14. Typical abuse paths
 
-**Hậu quả:** khách tự làm cho yêu cầu mới trông như đã được chấp nhận trước khi hủy.
+### 14.1. Cancelling and reusing a code while the old transaction can still settle
 
-**Kiểm soát:** quyết định bằng dữ liệu máy chủ và thứ tự chuyển trạng thái được bảo vệ, không bằng thời điểm tự khai.
+**Flaw:** reopening the slot immediately upon cancel request, before knowing the payment attempt outcome.
 
-### 14.4. Hủy chiến dịch của tenant khác
+**Consequence:** customer creates a new hold while the old transaction still succeeds and retains the discount.
 
-**Lỗi:** tải promotion bằng ID toàn cục rồi chỉ kiểm tra người gọi có vai trò marketing.
+**Control:** `CANCEL_PENDING` does not release slots; await authoritative outcome and protect transitions with conditional updates.
 
-**Hậu quả:** một tài khoản quản trị phạm vi nhỏ có thể phá hoạt động của tổ chức khác.
+### 14.2. Using an old quote to bypass cancellation fences
 
-**Kiểm soát:** kiểm tra quyền trên đúng đối tượng và tenant; cùng kiểm tra đó áp dụng cho API trực tiếp, giao diện quản trị và tác vụ nội bộ.
+**Flaw:** checkout trusts `total` or `quoteId` without checking commitment type.
 
-### 14.5. Dùng quyền hỗ trợ để thu hồi hàng loạt
+**Consequence:** an estimate-only quote is accepted as a pre-existing reservation.
 
-**Lỗi:** cùng endpoint cho phép nhân viên hỗ trợ gửi force = true để chuyển từ dừng cấp mới sang hoàn tiền hoặc xóa quyền lợi.
+**Control:** distinguish quotes from reservations; verify real records, versions, scope, and commitment-honoring policies.
 
-**Hậu quả:** tác động vượt quyền mà không cần sửa code hoặc khai thác lỗi kỹ thuật khác.
+### 14.3. Spoofing client timestamps or state
 
-**Kiểm soát:** tách quyền, chế độ và phê duyệt; đường ghi cuối cùng kiểm tra lại phạm vi thực tế.
+**Flaw:** trusting `requestedAt`, `alreadyReserved`, or `state = HELD` from requests.
 
-### 14.6. Nhận điểm, hủy, rồi lặp lại
+**Consequence:** customer makes a new request appear accepted prior to cancellation.
 
-**Lỗi:** cấp điểm khả dụng trước khi đơn đủ điều kiện và không có ledger đảo ngược.
+**Control:** decide using server data and protected state-transition ordering, not self-declared timestamps.
 
-**Hậu quả:** người dùng tích lũy điểm bằng các đơn không hoàn thành.
+### 14.4. Cancelling another tenant's campaign
 
-**Kiểm soát:** tách điểm PENDING và AVAILABLE, khóa chuyển trạng thái, ghi thu hồi và kiểm soát quyền dùng mã theo vòng đời.
+**Flaw:** loading promotion by global ID and checking only whether caller holds a marketing role.
 
-### 14.7. Hủy hai lần để nhân ngân sách hoặc tiền hoàn
+**Consequence:** a narrow-scope admin account can disrupt another organization's operations.
 
-**Lỗi:** mỗi lần gọi đều giảm tổng ngân sách đang giữ hoặc phát một yêu cầu refund mới.
+**Control:** enforce object-level and tenant authorization consistently across direct APIs, admin UIs, and internal jobs.
 
-**Hậu quả:** ngân sách âm, quyền sử dụng tăng sai hoặc hoàn tiền vượt số thực trả.
+### 14.5. Abusing support permissions for bulk clawbacks
 
-**Kiểm soát:** chuyển trạng thái và ghi ledger nguyên tử; chống trùng theo cả request lẫn hiệu ứng nghiệp vụ.
+**Flaw:** a single endpoint lets support staff pass `force = true` to escalate from stopping new grants to issuing refunds or deleting benefits.
 
-### 14.8. Job hoặc sự kiện cũ làm sống lại campaign
+**Consequence:** unauthorized impact without modifying code or exploiting other technical flaws.
 
-**Lỗi:** job đến lịch ghi ACTIVE mà không kiểm tra trạng thái; consumer ghi đè snapshot mới bằng sự kiện cũ.
+**Control:** separate permissions, modes, and approvals; final write path re-verifies actual scope.
 
-**Hậu quả:** chiến dịch đã hủy được mở lại ngoài chủ đích.
+### 14.6. Earning points, cancelling, and repeating
 
-**Kiểm soát:** cạnh chuyển trạng thái có điều kiện, version tăng đơn điệu cho sự kiện nội bộ do hệ thống kiểm soát và đối soát khi phát hiện khoảng trống hoặc trạng thái mâu thuẫn.
+**Flaw:** granting available points before the order satisfies completion criteria, with no reversal ledger.
 
-### 14.9. Giữ hết ngân sách rồi bỏ giao dịch
+**Consequence:** users accumulate points via incomplete orders.
 
-**Lỗi:** reservation không có thời hạn hoặc không được giải phóng an toàn khi chưa bắt đầu thanh toán.
+**Control:** separate `PENDING` and `AVAILABLE` points, lock state transitions, record clawbacks, and control code usage across the lifecycle.
 
-**Hậu quả:** người dùng chiếm ngân sách để khách khác không sử dụng được.
+### 14.7. Cancelling twice to inflate budget or refunds
 
-**Kiểm soát:** TTL cho HELD, hạn mức giữ theo đối tượng, giới hạn tốc độ phù hợp và worker giải phóng có chống trùng. Những biện pháp này không được giải phóng PAYMENT_PENDING chỉ vì hết TTL cũ.
+**Flaw:** each call decrements total held budget or issues a new refund request.
 
-## 15. Đặc tả kiểm thử tình huống tấn công logic
+**Consequence:** negative budget, inflated usage rights, or refunds exceeding net paid.
 
-Bảng dưới mô tả các kiểm tra cần có cho chính sách ví dụ. Đây là nội dung học tập, không phải kết quả một bộ test đã chạy.
+**Control:** atomic state transitions and ledger writes; deduplicate both per request and per business effect.
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần chứng minh |
+### 14.8. Stale jobs or events reviving a campaign
+
+**Flaw:** scheduled job writes `ACTIVE` without checking state; consumer overwrites new snapshot with stale event.
+
+**Consequence:** a cancelled campaign is unintentionally reopened.
+
+**Control:** conditional state-transition edges, monotonically increasing versions for system-controlled internal events, and reconciliation upon detecting gaps or conflicting states.
+
+### 14.9. Hoarding budget and abandoning checkout
+
+**Flaw:** reservations lack deadlines or are not safely released when payment has not started.
+
+**Consequence:** abusers tie up budget so legitimate customers cannot use it.
+
+**Control:** TTL on `HELD`, per-subject hold limits, appropriate rate limits, and idempotent expiration workers. These measures must not release `PAYMENT_PENDING` holds solely on old TTL expiration.
+
+## 15. Logic attack test specification
+
+The table below specifies required checks for the example policy. This is instructional material, not results of an executed test suite.
+
+| Scenario | Setup | Required proof |
 | --- | --- | --- |
-| Hủy thông thường | Hủy campaign ACTIVE phiên bản 18 | Chuyển CANCELLED, tăng version và epoch một lần, có audit và outbox |
-| Retry cùng key | Gửi lại cùng key và nội dung sau thành công | Trả operation cũ, không tạo thêm sự kiện hoặc hiệu ứng |
-| Key trùng, payload khác | Đổi lý do hoặc phạm vi nhưng giữ key | Báo xung đột, không dùng kết quả cũ cho lệnh mới |
-| Key khác, cùng nghiệp vụ | Hủy lại campaign đã CANCELLED | Không tăng epoch lần nữa, không giải phóng gì thêm |
-| Phiên bản cũ | Campaign chưa hủy nhưng đã được sửa sau lần người gọi đọc | Từ chối xung đột theo expectedVersion |
-| Sai tenant | Dùng ID campaign của tổ chức khác | Từ chối, không lộ chi tiết cấu hình riêng |
-| Thiếu quyền thu hồi | Người chỉ có quyền hủy gửi tham số ép hoàn tiền | Từ chối quyền vượt phạm vi |
-| Reserve cạnh tranh cancel | Điều khiển hai transaction tranh cùng hàng rào | Reserve được cấp trước hoặc bị chặn sau hủy; không có nhánh đọc cũ rồi cấp mới |
-| Báo giá cũ | Có quote trước hủy nhưng chưa reserve | Không tạo reservation sau hủy theo chính sách ví dụ |
-| Lượt giữ cũ còn hạn | Có HELD hợp lệ trước hủy, giỏ không đổi | Cho phép bắt đầu thanh toán trong cam kết cũ |
-| Giả thời gian | Gửi requestedAt trước mốc hủy cho yêu cầu mới | Không được coi là reservation cũ |
-| Lượt giữ hết hạn | Không có payment attempt trước hết hạn | Không thể dùng lại; giải phóng đúng một lần |
-| Thanh toán đang chờ | PAYMENT_PENDING vượt thời hạn HELD ban đầu | Không giải phóng chỉ theo TTL cũ |
-| Sửa giỏ | Thay đổi sản phẩm hoặc giá trị sau khi giữ ưu đãi | Không dùng cam kết cũ cho giao dịch không còn khớp |
-| Callback thành công sau yêu cầu hủy | Cổng xác nhận đã thu tiền trong khi CANCEL_PENDING | Ghi đúng kết quả và xử lý hoàn theo quy trình; không vừa mở slot vừa giữ lợi ích |
-| Callback trùng | Lặp cùng sự kiện thành công | Chỉ tiêu thụ reservation một lần |
-| Hai event khác ID, cùng hiệu ứng | Cả hai yêu cầu giải phóng cùng reservation | R chỉ giảm một lần |
-| Giải phóng ngân sách | R = 300.000, giải phóng reservation 100.000 | R = 200.000; retry vẫn là 200.000 |
-| Ngân sách trống sau hủy | Giải phóng tạo thêm khả dụng | Không cấp lượt giữ mới khi campaign CANCELLED |
-| Job lên lịch cũ | Hủy SCHEDULED rồi chạy job kích hoạt cũ | Không chuyển CANCELLED về ACTIVE |
-| Đơn đã trả | Hủy campaign sau khi đơn đã trả 900.000 | Không đổi giá lịch sử và không tự thu hồi toàn bộ lợi ích |
-| Hoàn toàn bộ đơn | Hoàn đơn ví dụ đã trả 900.000 | Tổng tiền hàng hoàn không vượt 900.000 |
-| Hoàn dòng A | Hoàn riêng dòng có tiền thực trả 540.000 | Dùng phân bổ đã chốt; không hoàn 600.000 theo giá gốc |
-| Điểm PENDING | Hủy đơn trước khi điểm khả dụng rồi chạy job cũ | Điểm bị vô hiệu không được cấp lại |
-| Điểm đã dùng | Cần thu hồi 100 điểm nhưng chỉ còn 60 | Ghi đủ phần thiếu 40 theo chính sách, không coi thu hồi hoàn tất sai |
-| Crash sau commit | Commit cancel xong nhưng chưa phát sự kiện | Outbox được xử lý lại, hàng rào cấp mới vẫn có hiệu lực |
-| Timeout hệ thống ngoài | Không biết yêu cầu hủy thanh toán đã thành công chưa | Giữ trạng thái cần đối soát; không đoán để mở lại quyền |
+| Standard cancellation | Cancel ACTIVE campaign version 18 | Transitions to CANCELLED, increments version and epoch once, writes audit and outbox |
+| Retry same key | Resend same key and payload after success | Returns old operation, creates no extra events or effects |
+| Same key, different payload | Change reason or scope while keeping key | Reports conflict, does not apply old result to new command |
+| Different key, same business intent | Cancel already-CANCELLED campaign again | Does not increment epoch again or release anything extra |
+| Stale version | Uncancelled campaign edited after caller read it | Rejected as conflict per `expectedVersion` |
+| Wrong tenant | Use another organization's campaign ID | Rejected, leaks no private config details |
+| Missing revocation authority | User with standard cancel rights sends force-refund param | Rejected for out-of-scope privilege |
+| Reserve racing cancel | Synchronize two transactions contending for same fence | Either reserve commits first or is blocked after cancel; no stale-read grant branch |
+| Stale quote | Quote created pre-cancel without reservation | Cannot create reservation post-cancel per example policy |
+| Valid old hold | Valid `HELD` pre-cancel, cart unchanged | Permitted to initiate payment under old commitment |
+| Spoofed timestamp | Send `requestedAt` pre-cancel on new request | Not treated as an old reservation |
+| Expired hold | No payment attempt before deadline | Cannot be reused; released exactly once |
+| Pending payment | `PAYMENT_PENDING` exceeds original `HELD` TTL | Not released based on old TTL alone |
+| Cart edit | Modify items or values after holding offer | Cannot use old commitment on mismatched transaction |
+| Success callback after cancel request | Gateway confirms capture while `CANCEL_PENDING` | Records real outcome and triggers refund workflow; never both reopens slot and keeps benefit |
+| Duplicate callback | Replay same success event | Consumes reservation only once |
+| Two event IDs, same effect | Both ask to release same reservation | `R` decrements only once |
+| Budget release | `R = 300,000`, release 100,000 reservation | `R = 200,000`; retry stays `200,000` |
+| Freed budget post-cancel | Release increases available budget | Does not issue new holds while campaign is `CANCELLED` |
+| Stale schedule job | Cancel `SCHEDULED` then run old activation job | Does not transition `CANCELLED` back to `ACTIVE` |
+| Paid order | Cancel campaign after order paid 900,000 | Preserves historical price and does not auto-claw back all benefits |
+| Full order refund | Refund example order paid 900,000 | Total item refund does not exceed 900,000 |
+| Line A refund | Refund only line with net paid 540,000 | Uses committed allocation; does not refund 600,000 original price |
+| Pending points | Cancel order before maturity then run old job | Invalidated points are never granted |
+| Spent points | Need 100 points clawed back with only 60 left | Records 40 deficit per policy; never falsely marks clawback complete |
+| Crash after commit | Commit cancel before publishing event | Outbox recovers delivery; new-grant fence remains effective |
+| External timeout | Unknown whether payment cancel succeeded | Remains in reconciliation state; does not guess to reopen entitlement |
 
-### 15.1. Kiểm thử theo mô hình trạng thái
+### 15.1. State-model-based testing
 
-Có thể sinh các chuỗi thao tác gồm:
+Sequences can be generated from operations including:
 
 ~~~text
 quote
@@ -802,134 +802,134 @@ retryPreviousCommand
 deliverOldEvent
 ~~~
 
-Sau mỗi bước, kiểm tra các bất biến thay vì chỉ so HTTP status:
+After each step, assert invariants instead of checking only HTTP statuses:
 
-- Không có reservation mới sau hàng rào hủy.
-- Không có hai lượt hoạt động hoặc đã tiêu thụ trái giới hạn theo khách.
-- Ngân sách không âm và không vượt trần.
-- Các khoản hoàn không vượt số tiền đủ điều kiện hoàn.
-- Mỗi lợi ích được cấp hoặc thu hồi đúng số lần được phép.
-- Trạng thái cuối không bị một sự kiện cũ làm lùi.
-- Quyết định giá và lợi ích truy được về snapshot và ledger.
+- No new reservations after the cancellation fence.
+- Never two active or consumed uses violating per-customer limits.
+- Budgets remain non-negative and within caps.
+- Refunds never exceed eligible paid amounts.
+- Each benefit is granted or clawed back at most the permitted number of times.
+- Final states never regress from stale events.
+- Pricing and benefit decisions trace back to snapshots and ledgers.
 
-Đặc biệt cần chạy các thứ tự đối nghịch: reserve trước cancel và cancel trước reserve; payment success trước yêu cầu hủy và sau yêu cầu hủy; giải phóng từ job hết hạn cạnh tranh với bắt đầu thanh toán.
+Specifically run opposing orderings: reserve before cancel vs. cancel before reserve; payment success before vs. after cancel request; expiration-job release racing payment start.
 
-Không dùng sleep ngẫu nhiên làm bằng chứng duy nhất cho test đồng thời. Nên điều khiển điểm đồng bộ hoặc cạnh tranh có chủ đích để chứng minh hai nhánh thực sự gặp nhau tại vùng cần bảo vệ.
+Never rely solely on random sleeps as proof in concurrency tests. Deliberately synchronize or force contention at the protected critical section to verify both branches meet cleanly.
 
-### 15.2. Phân biệt kết quả HTTP và bất biến tài chính
+### 15.2. Distinguishing HTTP outcomes from financial invariants
 
-Hai request có thể đều nhận phản hồi thành công nhưng không nhất thiết tạo hai hiệu ứng: một phản hồi có thể là kết quả đã lưu của lần trước.
+Two requests may both receive success responses without producing two effects: one may be the stored result of the prior execution.
 
-Ngược lại, một request nhận lỗi timeout không có nghĩa hiệu ứng chưa xảy ra. Test cần đối chiếu bản ghi campaign, reservation, ngân sách, order, refund và reward ledger sau khi retry hoặc đối soát.
+Conversely, a timeout error does not mean the effect failed to happen. Tests must inspect campaign, reservation, budget, order, refund, and reward ledger records after retries or reconciliation.
 
-## 16. Quan sát, kiểm toán và khôi phục sau lỗi
+## 16. Observability, auditing, and error recovery
 
-### 16.1. Audit của lệnh hủy
+### 16.1. Auditing cancel commands
 
-Nên ghi:
+Record:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| tenantId, promotionId | Xác định đúng phạm vi |
-| actorId và quyền thực tế | Chứng minh người thao tác được phép |
-| operationId và request fingerprint | Liên kết retry và công việc theo sau |
-| previousState, newState, version, admissionEpoch | Chứng minh chuyển trạng thái |
-| cancelledAt theo máy chủ | Giải thích thời điểm nghiệp vụ |
-| mode, reasonCode, approvalId | Giải thích chính sách và thẩm quyền |
-| Tập đối tượng hoặc tiêu chí thu hồi | Giới hạn phạm vi của quy trình khẩn cấp |
-| Hiệu ứng hoàn tất, thất bại và cần đối soát | Tránh coi chấp nhận lệnh là hoàn tất mọi công việc |
+| `tenantId`, `promotionId` | Identify exact scope |
+| `actorId` and effective permissions | Prove actor was authorized |
+| `operationId` and request fingerprint | Link retries and follow-up tasks |
+| `previousState`, `newState`, version, `admissionEpoch` | Prove state transition |
+| Server-side `cancelledAt` | Explain business timestamp |
+| mode, `reasonCode`, `approvalId` | Explain policy and authority |
+| Revocation target set or criteria | Bound emergency workflow scope |
+| Completed, failed, and reconciliation-needed effects | Avoid equating command acceptance with all follow-up work complete |
 
-Không ghi token xác thực, khóa webhook hoặc mã bí mật nguyên văn vào audit. Nếu ghi lý do tự do, cần giới hạn độ dài, xử lý ký tự phù hợp và tránh đưa thông tin nhạy cảm không cần thiết.
+Never log authentication tokens, webhook secrets, or plaintext secret codes into audits. For free-text reasons, bound length, sanitize control characters appropriately, and omit unnecessary sensitive data.
 
-Hủy không được xóa audit của chính mình. Việc sửa lý do sau này, nếu được phép, cũng phải có lịch sử thay đổi.
+Cancellation must never delete its own audit. Later edits to reason fields, if permitted, must preserve change history.
 
-### 16.2. Chỉ số phát hiện bất thường
+### 16.2. Anomaly detection metrics
 
-Các tín hiệu đáng theo dõi gồm:
+Signals worth tracking include:
 
-- Reservation được tạo trái hàng rào hủy.
-- Chuyển trạng thái bất hợp lệ hoặc callback của reservation đã giải phóng.
-- Cùng khách lặp lại chu kỳ giữ ưu đãi, hủy và tạo đơn.
-- Ngân sách âm, sai lệch giữa tổng ledger và bộ đếm tổng hợp.
-- Nhiều idempotency key khác nhau cho cùng một hiệu ứng nghiệp vụ.
-- Tác vụ thu hồi hoặc hoàn tiền ở RECONCILE_REQUIRED quá lâu.
-- Job kích hoạt hoặc cache cố dùng version cũ sau hủy.
-- Chênh lệch giữa tiền đã thu, đã hoàn và giá thực trả của order snapshot.
+- Reservations created bypassing the cancellation fence.
+- Illegal state transitions or callbacks for already-released reservations.
+- Same customer repeating hold, cancel, and reorder cycles.
+- Negative budgets or discrepancies between ledger totals and summary counters.
+- Multiple idempotency keys targeting the same business effect.
+- Revocation or refund tasks stuck in `RECONCILE_REQUIRED` too long.
+- Activation jobs or caches attempting to use stale versions post-cancel.
+- Mismatches between captured funds, refunds, and order snapshot net paid totals.
 
-Retry nhiều có thể đến từ mạng kém hoặc một consumer gặp sự cố. Cần đánh giá cùng trạng thái và dấu vết để phân biệt lỗi vận hành với hành vi lạm dụng.
+High retries may stem from flaky networks or a failing consumer. Evaluate alongside states and traces to separate operational faults from abuse.
 
-### 16.3. Đối soát định kỳ và sửa sai có kiểm soát
+### 16.3. Periodic reconciliation and controlled remediation
 
-Đối soát có thể so sánh:
+Reconciliation can compare:
 
 ~~~text
-Tổng tiền reservation HELD hoặc đang xử lý thanh toán
-    ↔ ngân sách đang giữ
+Sum of HELD or payment-pending reservation amounts
+    ↔ reserved budget
 
-Tổng khoản giảm đã tiêu thụ theo chính sách
-    ↔ ngân sách đã tiêu thụ
+Sum of consumed discounts per policy
+    ↔ consumed budget
 
-Các yêu cầu hủy hoặc hoàn đang chờ
-    ↔ trạng thái hiện tại tại nhà cung cấp
+Pending cancel or refund requests
+    ↔ live provider status
 
-Reward grant và bút toán thu hồi
-    ↔ trạng thái nghiệp vụ của đơn
+Reward grants and clawback entries
+    ↔ order business state
 ~~~
 
-Cần quy định rõ trạng thái nào được tính vào từng tổng. Trong ví dụ, hoàn tiền không tự tái sử dụng ngân sách đã tiêu thụ, nên một đơn REFUNDED vẫn có lịch sử khoản giảm đã tiêu thụ.
+Specify explicitly which states enter each sum. In this example, refunds do not restore consumed budget, so a `REFUNDED` order retains its consumed discount history.
 
-Nếu tìm thấy sai lệch, tạo điều chỉnh có lý do và quyền hạn, không sửa trực tiếp một con số tổng để che nguồn gốc. Công cụ hỗ trợ và script sửa dữ liệu phải giữ cùng bất biến chống trùng và quyền theo đối tượng.
+When discrepancies appear, create an authorized adjustment with a reason rather than directly editing summary figures to hide the origin. Support tools and data-fix scripts must preserve the same deduplication invariants and object-level authorization.
 
-## 17. Bài tập vận dụng
+## 17. Applied exercises
 
-### Bài tập 1: Viết hợp đồng hủy rõ ràng
+### Exercise 1: Write an unambiguous cancellation contract
 
-Yêu cầu ban đầu: “Hủy campaign ngay; khách nào đang checkout thì xử lý hợp lý”.
+Initial request: “Cancel campaign immediately; handle customers currently checking out reasonably.”
 
-Hãy viết lại thành một chính sách trả lời:
+Rewrite this into a policy answering:
 
-1. Quote có phải cam kết được giữ không?
-2. Reservation nào được tôn trọng?
-3. Đâu là điểm quyết định thứ tự giữa reserve và cancel?
-4. Payment attempt chưa có kết quả giữ tài nguyên đến khi nào và đối soát ra sao?
-5. API trả kết quả gì khi mới chặn cấp mới nhưng các công việc phụ chưa xong?
-6. Ai được đổi từ dừng thông thường sang thu hồi khẩn cấp?
+1. Are quotes treated as honored commitments?
+2. Which reservations are honored?
+3. Where is the ordering decision point between reserve and cancel?
+4. How long do unresolved payment attempts hold resources and how are they reconciled?
+5. What does the API return once new grants are blocked while follow-up jobs remain unfinished?
+6. Who may escalate from standard stop to emergency revocation?
 
-### Bài tập 2: Phân tích một đường tạo lợi ích kép
+### Exercise 2: Analyze a double-benefit vector
 
-Một hệ thống có quy trình:
+A system uses this flow:
 
 ~~~text
 POST /orders/{id}/cancel
-  đặt order = CANCELLED
-  đặt coupon.used = false
-  tăng ngân sách khả dụng
-  gửi yêu cầu hủy tới cổng thanh toán
+  set order = CANCELLED
+  set coupon.used = false
+  increase available budget
+  send cancel request to payment gateway
 ~~~
 
-Hãy chỉ ra vì sao việc gửi request ra ngoài ở cuối không chứng minh các thay đổi trước đó an toàn. Thiết kế lại để xử lý cả ba trường hợp: cổng xác nhận đã hủy, cổng xác nhận đã thu tiền và cổng không trả kết quả rõ ràng.
+Explain why calling the external gateway last fails to prove prior changes are safe. Redesign it to handle all three cases: gateway confirms cancelled, gateway confirms captured, and gateway returns no clear outcome.
 
-Sau đó thêm hai request cancel đồng thời và một callback thành công đến muộn. Xác định bản ghi nào cần khóa hoặc cập nhật có điều kiện.
+Then introduce two concurrent cancel requests and one late success callback. Identify which records must be locked or conditionally updated.
 
-### Bài tập 3: Lập bảng hiệu ứng bù trừ
+### Exercise 3: Map compensation effects
 
-Một đơn có khoản giảm 100.000 đồng, 100 điểm PENDING và một quà chưa xuất kho. Campaign bị hủy nhưng đơn vẫn hợp lệ.
+An order has a 100,000 VND discount, 100 `PENDING` points, and an unshipped gift. The campaign is cancelled while the order stays valid.
 
-Trước hết, giải thích vì sao hủy campaign thông thường không tự thu hồi ba lợi ích này. Tiếp theo, giả sử khách hủy đơn và được chấp nhận: lập bảng cho từng lợi ích gồm điều kiện thu hồi, nguồn xác nhận, khóa chống lặp và cách xử lý thất bại.
+First, explain why standard campaign cancellation does not automatically claw back these three benefits. Next, suppose the customer cancels the order and is approved: build a table for each benefit showing clawback condition, confirmation source, deduplication key, and failure handling.
 
-### Bài tập 4: Xây dựng cuộc đua có kiểm soát
+### Exercise 4: Build a controlled race
 
-Thiết kế hai test:
+Design two tests:
 
-- Reserve đang giữ khóa trước khi cancel bắt đầu.
-- Cancel commit trước khi reserve kiểm tra hàng rào.
+- Reserve holds the lock before cancel starts.
+- Cancel commits before reserve checks the fence.
 
-Với mỗi test, mô tả trạng thái cuối của campaign, reservation, ngân sách và slot của khách. Không chỉ ghi “một request thành công, một request thất bại”; hãy chứng minh không có quyền hưởng ưu đãi vượt chính sách.
+For each test, describe final states of the campaign, reservation, budget, and customer slot. Do not merely state “one request succeeds, one fails”; prove no benefit entitlement violates policy.
 
-## 18. Những điểm cần ghi nhớ
+## 18. Key takeaways
 
-Promotion cancellation cần một hợp đồng rõ ràng về đối tượng bị hủy, thời điểm chặn cấp mới và cách xử lý cam kết đã tồn tại. Hủy chiến dịch, giải phóng reservation, hủy đơn và hoàn tiền là các nghiệp vụ có liên hệ nhưng có điều kiện chuyển trạng thái riêng.
+Promotion cancellation requires an explicit contract defining the cancelled object, when new grants stop, and how existing commitments are treated. Cancelling a campaign, releasing reservations, cancelling orders, and issuing refunds are related operations with distinct state-transition conditions.
 
-Máy chủ phải kiểm tra quyền trên đúng đối tượng, bảo vệ cuộc đua reserve/cancel tại điểm có thẩm quyền và lưu trạng thái cùng ledger một cách nguyên tử. Cache, thời gian client gửi hoặc một cờ “đã hủy” không thay thế được các kiểm soát đó.
+The server must enforce object-level authorization, guard reserve/cancel races at an authoritative point, and persist state alongside ledgers atomically. Caches, client-supplied timestamps, or a single “cancelled” flag cannot replace these controls.
 
-Khi đã có hiệu ứng bên ngoài, cần quy trình bù trừ và đối soát có thể retry. Giá lịch sử, hạn mức, điểm và quà phải được xử lý theo chính sách đã cam kết, với dấu vết đủ để giải thích từng quyết định.
+Once external side effects exist, retryable compensation and reconciliation workflows are needed. Historical prices, quotas, points, and gifts must follow committed policy with an audit trail sufficient to explain every decision.

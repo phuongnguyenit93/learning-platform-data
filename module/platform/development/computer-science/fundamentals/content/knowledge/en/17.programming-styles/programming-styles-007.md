@@ -1,32 +1,32 @@
-# Lập trình logic và suy luận từ các quan hệ, quy tắc
+# Logic Programming and Reasoning from Relations and Rules
 
-> **Chương:** Phong cách lập trình  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; liên hệ với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Programming Styles  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting to how programs operate on operating systems, networks, databases, and real-world problems.
 
-Hãy tưởng tượng bạn có một cơ sở dữ liệu về các quan hệ gia đình. Bạn biết **Lan là cha/mẹ của Minh**, **Minh là cha/mẹ của An**, nhưng không hề lưu trực tiếp một dòng “Lan là ông/bà của An”. Khi cần truy vấn quan hệ ông/bà–cháu, bạn sẽ làm gì? Một cách là viết vòng lặp để tìm từng cặp quan hệ cha/mẹ rồi nối chúng lại. Cách khác là mô tả **quy tắc**:
+Imagine you have a database of family relationships. You know **Lan is the parent of Minh**, and **Minh is the parent of An**, yet you never directly stored a row "Lan is the grandparent of An." When you need to query grandparent–grandchild relationships, what do you do? One way is writing loops to find each pair of parent records and join them. Another way is describing a **rule**:
 
-> Nếu X là cha/mẹ của Y, và Y là cha/mẹ của Z, thì X là ông/bà của Z.
+> If X is a parent of Y, and Y is a parent of Z, then X is a grandparent of Z.
 
-Từ **sự kiện** đã biết và **quy tắc** ấy, máy tính có thể suy ra quan hệ chưa được lưu trực tiếp. Đây là ý tưởng trung tâm của **lập trình logic** (*logic programming*): thay vì chỉ mô tả tuần tự *làm bước nào trước*, ta mô tả **những quan hệ nào đúng** và yêu cầu bộ máy suy luận **tìm lời giải thỏa các quan hệ đó**.
+From known **facts** and that **rule**, the computer can deduce relationships that were not stored directly. This is the central idea of **logic programming**: instead of only describing sequentially *which step to run first*, we describe **which relationships hold** and ask the inference engine to **find solutions satisfying those relationships**.
 
-Các ngôn ngữ như **Prolog** và **Datalog** thể hiện ý tưởng này theo những cách khác nhau. Đừng nhầm lập trình logic với lời hứa rằng máy tính có thể suy ra mọi sự thật: một hệ thống chỉ suy luận được theo **dữ kiện, quy tắc, cơ chế và giả định** đã cung cấp. Thứ tự xét quy tắc, đệ quy và lượng dữ liệu vẫn ảnh hưởng đến khả năng kết thúc và hiệu năng.
+Languages like **Prolog** and **Datalog** realize this idea in different ways. Do not confuse logic programming with a promise that computers can deduce all truths: a system can only reason according to the **facts, rules, mechanisms, and assumptions** provided. Rule evaluation order, recursion, and data volume still affect termination and performance.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **sự kiện (*fact*)**, **quy tắc (*rule*)**, **truy vấn (*query*)**, vị từ (*predicate*) và quan hệ.
-2. Đọc, viết và diễn giải những câu lệnh Prolog đơn giản với cú pháp chuẩn của các ví dụ trong bài.
-3. Giải thích **biến, hạng tử, phép hợp nhất (*unification*)**, phép thế (*substitution*) và ràng buộc bằng nhau.
-4. Theo dõi cách chương trình tìm lời giải từ **nhiều mục tiêu kết hợp bằng AND** và các **lựa chọn OR**.
-5. Truy vết **suy luận lùi, tìm kiếm và quay lui (*backtracking*)** trên các quan hệ gia đình.
-6. Viết quy tắc đệ quy để mô tả **tổ tiên, đường đi, tính bắc cầu** và hiểu các điều kiện cần để suy luận kết thúc.
-7. So sánh **suy luận tiến và suy luận lùi**, cùng khác biệt cơ bản giữa Prolog và Datalog.
-8. Phân biệt **không chứng minh được** với **đã chứng minh sai**, đặc biệt khi dùng phủ định theo thất bại (*negation as failure*).
-9. Nhận diện vai trò của quy tắc logic trong **truy vấn dữ liệu, kiểm tra quyền, phụ thuộc học phần, hệ luật và đồ thị**.
-10. Đánh giá giới hạn về **độ phức tạp, tính đúng, dữ liệu thiếu, an toàn và khả năng diễn giải lời giải**.
+1. Distinguish **facts**, **rules**, **queries**, predicates, and relations.
+2. Read, write, and interpret simple Prolog statements using the standard syntax of the lesson's examples.
+3. Explain **variables, terms, unification**, substitutions, and equality bindings.
+4. Trace how a program finds solutions from **multiple goals combined with AND** and **OR choices**.
+5. Trace **backward chaining, search, and backtracking** over family relationships.
+6. Write recursive rules for **ancestors, paths, and transitivity** and understand conditions required for termination.
+7. Compare **forward chaining and backward chaining**, along with core differences between Prolog and Datalog.
+8. Distinguish **not provable** from **proven false**, especially when using *negation as failure*.
+9. Recognize the role of logic rules in **data querying, access control, course prerequisites, rule systems, and graphs**.
+10. Evaluate limits regarding **complexity, correctness, missing data, safety, and explainability of solutions**.
 
-## 1. Lập trình logic nhìn bài toán như một tập quan hệ
+## 1. Logic Programming Views a Problem as a Set of Relations
 
-Trong lập trình mệnh lệnh (*imperative programming*), ta thường mô tả **một chuỗi thay đổi trạng thái**:
+In **imperative programming**, we typically describe **a sequence of state changes**:
 
 ~~~python
 parent = [("lan", "minh"), ("minh", "an")]
@@ -40,9 +40,9 @@ for ancestor, middle in parent:
 assert ("lan", "an") in answer
 ~~~
 
-Đây là một cách nối hai bước quan hệ cha/mẹ bằng vòng lặp. Nó phụ thuộc vào việc người lập trình chọn **cách duyệt**, cách lưu quan hệ và nơi ghi kết quả.
+This joins two parent steps via loops. It depends on the programmer choosing the **traversal strategy**, storage representation, and output destination.
 
-Trong lập trình logic, ta có thể viết **quan hệ và luật suy ra quan hệ mới**:
+In logic programming, we can write **relations and rules for deriving new relations**:
 
 ~~~prolog
 parent(lan, minh).
@@ -53,50 +53,50 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-Một truy vấn:
+A query:
 
 ~~~prolog
 ?- grandparent(lan, an).
 true.
 ~~~
 
-hoặc:
+or:
 
 ~~~prolog
 ?- grandparent(X, an).
 X = lan.
 ~~~
 
-Trong đoạn mã Prolog, **hai dòng `parent` là dữ kiện**, còn `grandparent` là **quy tắc suy luận**. Bộ máy không được cho trước một bản ghi `grandparent(lan,an)`; nó tìm ra bằng cách thỏa **hai mục tiêu cha/mẹ**.
+In the Prolog code, **the two `parent` lines are facts**, while `grandparent` is an **inference rule**. The engine was never given a `grandparent(lan,an)` record upfront; it finds it by satisfying **two parent goals**.
 
-### 1.1. Hai phong cách không phủ định nhau
+### 1.1. The Two Styles Do Not Negate Each Other
 
-Lập trình logic không có nghĩa mọi chương trình mệnh lệnh đều sai hoặc không thể diễn đạt quan hệ. Một chương trình Python có thể suy luận quan hệ bằng cách tìm kiếm và nối dữ liệu; một chương trình Prolog vẫn dùng **thuật toán thực thi, bộ nhớ, ngăn xếp và thứ tự tìm kiếm** bên dưới.
+Logic programming does not mean imperative programs are wrong or incapable of expressing relations. A Python program can deduce relations by searching and joining data; a Prolog program still uses **execution algorithms, memory, a stack, and search order** underneath.
 
-Điểm khác nhau là **giao diện diễn đạt vấn đề**:
+The difference is the **interface for expressing the problem**:
 
-| Cách nhìn | Câu hỏi người lập trình trả lời | Ví dụ |
+| Perspective | Question the programmer answers | Example |
 |---|---|---|
-| Mệnh lệnh | Phải thao tác dữ liệu theo những bước nào? | Duyệt hai vòng, so sánh khóa nối |
-| Hàm | Dữ liệu đầu vào được biến đổi thành kết quả ra sao? | `grandparents(parent_pairs)` trả tập cặp |
-| Logic | Quan hệ nào được coi là đúng, và điều kiện nào làm quan hệ khác đúng? | `grandparent(X,Z) :- parent(X,Y), parent(Y,Z)` |
+| Imperative | What steps must manipulate the data? | Nested loops comparing join keys |
+| Functional | How are inputs transformed into outputs? | `grandparents(parent_pairs)` returning a set of pairs |
+| Logic | Which relations hold, and what conditions make another relation hold? | `grandparent(X,Z) :- parent(X,Y), parent(Y,Z)` |
 
-Trong hệ thống thực tế, có thể kết hợp cả ba: dữ liệu lấy từ CSDL, quy tắc logic suy ra kết quả, lớp ứng dụng mệnh lệnh xử lý HTTP, xác thực và ghi nhật ký.
+In real systems, all three can be combined: data fetched from a DB, logic rules inferring results, and an imperative application layer handling HTTP, authentication, and logging.
 
-### 1.2. Mô tả cái gì đúng và tìm cách chứng minh
+### 1.2. Describe What Holds and Seek a Proof
 
-Một chương trình logic gồm **cơ sở tri thức** (*knowledge base*, KB) và cơ chế giải truy vấn. Cơ sở tri thức chứa dữ kiện, quy tắc và đôi khi ràng buộc. Truy vấn yêu cầu:
+A logic program consists of a **knowledge base** (KB) and a query-solving engine. The knowledge base holds facts, rules, and sometimes constraints. Queries ask:
 
-- **Kiểm tra có lời giải không?** `grandparent(lan,an)`.
-- **Tìm giá trị chưa biết.** `grandparent(X,an)`.
-- **Liệt kê nhiều lời giải.** `grandparent(lan,Z)`.
-- **Kết hợp điều kiện.** Tìm X vừa là cha/mẹ vừa là người có một người con nữ.
+- **Does a solution exist?** `grandparent(lan,an)`.
+- **Find unknown values.** `grandparent(X,an)`.
+- **Enumerate multiple solutions.** `grandparent(lan,Z)`.
+- **Combine conditions.** Find X who is both a parent and has a female child.
 
-Ngữ nghĩa chính xác phụ thuộc hệ thống. Trong phần Prolog, ví dụ dùng mô hình các **mệnh đề Horn xác định** và cách tìm lời giải chuẩn của Prolog; trong phần Datalog, ta sẽ dùng **ngữ nghĩa tập hợp và điểm bất động** trên miền dữ liệu hữu hạn.
+Exact semantics depend on the system. In the Prolog sections, examples use **definite Horn clauses** and standard Prolog search; in the Datalog sections, we use **set semantics and fixed points** over finite domains.
 
-## 2. Từ vị từ tới quan hệ: hiểu điều đang được khẳng định
+## 2. From Predicates to Relations: Understanding What Is Asserted
 
-Một **vị từ** (*predicate*) biểu diễn một thuộc tính hoặc quan hệ. Ví dụ:
+A **predicate** represents a property or relation. For example:
 
 ~~~prolog
 student(an).
@@ -104,62 +104,62 @@ parent(lan, minh).
 enrolled(an, algorithms).
 ~~~
 
-Các vị từ lần lượt có:
+These predicates respectively have:
 
-- `student/1`: một đối số, biểu diễn thuộc tính “là sinh viên”.
-- `parent/2`: hai đối số, biểu diễn quan hệ “là cha/mẹ của”.
-- `enrolled/2`: hai đối số, biểu diễn quan hệ “đã ghi danh học phần”.
+- `student/1`: one argument, representing the property "is a student."
+- `parent/2`: two arguments, representing the relation "is a parent of."
+- `enrolled/2`: two arguments, representing the relation "is enrolled in course."
 
-Ký hiệu **`name/arity`** dùng trong Prolog phân biệt vị từ bằng **tên** và **số lượng đối số**. Ví dụ `parent/2` và `parent/3` là những định danh vị từ khác nhau, không chỉ là hai cách viết cùng một quan hệ.
+The **`name/arity`** notation in Prolog distinguishes predicates by **name** and **number of arguments**. For example, `parent/2` and `parent/3` are distinct predicate identifiers, not merely two ways to write the same relation.
 
-### 2.1. Thứ tự đối số là một phần của ý nghĩa
+### 2.1. Argument Order Is Part of Meaning
 
-Với quy ước:
+With the convention:
 
 ~~~prolog
 parent(Parent, Child).
 ~~~
 
-dữ kiện:
+the fact:
 
 ~~~prolog
 parent(lan, minh).
 ~~~
 
-nghĩa là **Lan là cha/mẹ của Minh**, không phải Minh là cha/mẹ của Lan. Đảo đối số sẽ thay đổi ý nghĩa.
+means **Lan is the parent of Minh**, not Minh is the parent of Lan. Swapping arguments changes meaning.
 
-| Biểu thức | Cách đọc |
+| Expression | Reading |
 |---|---|
-| `parent(lan,minh)` | Lan là cha/mẹ của Minh |
-| `parent(minh,lan)` | Minh là cha/mẹ của Lan |
-| `parent(X,minh)` | Tìm X là cha/mẹ của Minh |
-| `parent(lan,Y)` | Tìm Y là con của Lan |
-| `parent(X,Y)` | Tìm mọi cặp cha/mẹ–con |
+| `parent(lan,minh)` | Lan is parent of Minh |
+| `parent(minh,lan)` | Minh is parent of Lan |
+| `parent(X,minh)` | Find X who is parent of Minh |
+| `parent(lan,Y)` | Find Y who is child of Lan |
+| `parent(X,Y)` | Find all parent–child pairs |
 
-Để làm việc đúng, người viết cần **quy định vai trò đối số** và dùng nhất quán trong mọi quy tắc. Đôi khi đổi tên vị từ hoặc thêm tài liệu một dòng giúp tránh việc đọc nhầm quan hệ.
+To work accurately, authors must **define argument roles** and use them consistently across all rules. Renaming predicates or adding one-line comments often prevents misreading relations.
 
-### 2.2. Quan hệ như một tập các bộ
+### 2.2. Relations as Sets of Tuples
 
-Về mặt toán học, `parent/2` có thể được xem như **một tập các cặp có thứ tự**:
+Mathematically, `parent/2` can be viewed as **a set of ordered pairs**:
 
 \[
 Parent=\{(lan,minh),(lan,mai),(minh,an)\}.
 \]
 
-Khi hỏi `parent(lan,X)`, ta đang tìm những giá trị X sao cho:
+When querying `parent(lan,X)`, we look for values X such that:
 
 \[
 (lan,X)\in Parent.
 \]
 
-Đây là cầu nối giữa lập trình logic với **toán học quan hệ, logic vị từ và cơ sở dữ liệu quan hệ**. Tuy nhiên, một chương trình Prolog tiêu chuẩn có thể đưa ra **nhiều lần cùng một lời giải** nếu có nhiều con đường chứng minh; mô hình quan hệ dưới dạng **tập hợp** không tự phản ánh số lần lời giải được sinh khi backtracking.
+This bridges logic programming with **relational mathematics, predicate logic, and relational databases**. However, standard Prolog can output the **same solution multiple times** if multiple proof paths exist; modeling a relation purely as a **set** does not reflect solution multiplicity generated during backtracking.
 
-## 3. Ba thành phần cơ bản: fact, rule và query
+## 3. Three Basic Building Blocks: Fact, Rule, and Query
 
-Hãy dùng cơ sở tri thức sau làm ví dụ xuyên suốt. Tên người được viết bằng **atom chữ thường**, mang tính minh họa và không liên quan đến dữ liệu cá nhân thật:
+We use the following knowledge base as a running example. Person names are written as **lowercase atoms**, purely illustrative and unrelated to real personal data:
 
 ~~~prolog
-% Dữ kiện:
+% Facts:
 parent(son, lan).
 parent(lan, minh).
 parent(lan, mai).
@@ -173,7 +173,7 @@ male(minh).
 male(an).
 male(binh).
 
-% Quy tắc:
+% Rules:
 child(Child, Parent) :-
     parent(Parent, Child).
 
@@ -187,17 +187,17 @@ sibling(A, B) :-
     dif(A, B).
 ~~~
 
-Ví dụ sử dụng cú pháp phù hợp với **SWI-Prolog** và nhiều hệ Prolog hỗ trợ `dif/2`. Không chạy chương trình trong quá trình biên soạn bài; các kết quả truy vấn dưới đây là **kết quả suy luận dự kiến** từ các mệnh đề đã cho.
+Examples use syntax compatible with **SWI-Prolog** and Prolog systems supporting `dif/2`. No interpreter was executed while authoring this text; query results shown below are **expected inference outputs** from the given clauses.
 
-### 3.1. Fact — sự kiện được khẳng định
+### 3.1. Fact — An Asserted Statement
 
 ~~~prolog
 parent(lan, minh).
 ~~~
 
-Dòng này khẳng định một quan hệ **cụ thể**, không có biến và kết thúc bằng dấu `.`. Ta gọi nó là một **fact**. Trong mô hình nhập môn, fact là điều mà cơ sở tri thức coi là đúng; nó không tự bảo đảm người nhập fact đã xác minh đúng sự thật ngoài đời.
+This asserts a **concrete** relation with no variables and ends with a period `.`. We call it a **fact**. In introductory models, a fact is taken as true by the knowledge base; this does not guarantee whoever entered the fact verified real-world truth.
 
-### 3.2. Rule — quy tắc tạo suy luận
+### 3.2. Rule — An Inference Rule
 
 ~~~prolog
 grandparent(X, Z) :-
@@ -205,20 +205,20 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-Ta đọc **`:-`** là “đúng nếu”. Bên trái gọi là **đầu** (*head*), bên phải là **thân** (*body*). Quy tắc này diễn đạt:
+We read **`:-`** as "is true if." The left side is the **head**, and the right side is the **body**. This rule reads:
 
-> Với mọi X, Y, Z, nếu X là cha/mẹ của Y và Y là cha/mẹ của Z, thì X là ông/bà của Z.
+> For all X, Y, Z, if X is a parent of Y and Y is a parent of Z, then X is a grandparent of Z.
 
-Thân có **hai mục tiêu**, phân cách bằng dấu phẩy, mang nghĩa **hội** (*conjunction*, AND): cả hai phải cùng được thỏa bởi **những phép thế biến tương thích**.
+The body has **two goals**, separated by a comma meaning **conjunction** (AND): both must be satisfied by **compatible variable substitutions**.
 
-### 3.3. Query — câu hỏi gửi đến bộ máy suy luận
+### 3.3. Query — A Question Sent to the Inference Engine
 
 ~~~prolog
 ?- parent(lan, minh).
 true.
 ~~~
 
-Ký hiệu `?-` thể hiện **truy vấn** trong trình tương tác Prolog, không phải một fact đưa vào file. Truy vấn có thể dùng biến:
+`?-` marks a **query** in an interactive Prolog prompt, not a fact in a file. Queries can use variables:
 
 ~~~prolog
 ?- parent(lan, X).
@@ -226,9 +226,9 @@ X = minh ;
 X = mai.
 ~~~
 
-Dấu `;` khi người dùng nhập trong phiên tương tác có thể được dùng để **yêu cầu lời giải kế tiếp**. Hình thức in kết quả, dấu nhắc và dấu kết thúc phụ thuộc môi trường Prolog. Dãy đáp án bên trên giả định thứ tự fact như ví dụ.
+Typing `;` in an interactive session **requests the next solution**. Exact output formatting, prompts, and terminators depend on the Prolog environment. The sequence above assumes the fact ordering in the example.
 
-### 3.4. Thêm nhiều quy tắc cho cùng vị từ
+### 3.4. Multiple Rules for the Same Predicate
 
 ~~~prolog
 ancestor(A, D) :-
@@ -239,94 +239,94 @@ ancestor(A, D) :-
     ancestor(M, D).
 ~~~
 
-Đây là **hai cách có thể chứng minh `ancestor(A,D)`**:
+These are **two ways to prove `ancestor(A,D)`**:
 
-1. A là cha/mẹ trực tiếp của D.
-2. A là cha/mẹ của một người M, và M là tổ tiên của D.
+1. A is a direct parent of D.
+2. A is a parent of some M, and M is an ancestor of D.
 
-Hai mệnh đề cùng đầu `ancestor/2` đóng vai trò **lựa chọn** (*disjunction*, OR) theo ngữ nghĩa mệnh đề Horn: muốn chứng minh một quan hệ tổ tiên, đủ tìm **một** cách chứng minh thành công.
+Multiple clauses sharing the head `ancestor/2` act as **alternatives** (disjunction, OR) in Horn clause semantics: to prove an ancestor relation, finding **one** successful proof suffices.
 
-## 4. Cú pháp Prolog: atom, biến, số và hạng tử
+## 4. Prolog Syntax: Atoms, Variables, Numbers, and Terms
 
-Lập trình logic có cú pháp cụ thể. Đối với Prolog thông dụng:
+Logic programming has concrete syntax. For standard Prolog:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| **Atom** | `lan`, `minh`, `algorithms` | Ký hiệu cụ thể, thường bắt đầu chữ thường |
-| **Biến** | `X`, `Parent`, `_Tmp` | Đại lượng chưa biết, tên bắt đầu bằng chữ hoa hoặc `_` |
-| **Biến vô danh** | `_` | Một biến mới không cần theo dõi giá trị mỗi khi xuất hiện |
-| **Số** | `3`, `42` | Hạng tử số theo ngữ nghĩa hệ thống |
-| **Hạng tử ghép** | `person(lan,30)` | Tên hàm tử và các đối số |
-| **Danh sách** | `[a,b,c]` | Cú pháp danh sách Prolog |
-| **Mệnh đề** | `parent(lan,minh).` | Dữ kiện hoặc luật kết thúc bằng dấu chấm |
+| **Atom** | `lan`, `minh`, `algorithms` | Concrete symbol, usually starts with lowercase |
+| **Variable** | `X`, `Parent`, `_Tmp` | Unknown quantity, name starts with uppercase or `_` |
+| **Anonymous variable** | `_` | A fresh variable whose value need not be tracked across occurrences |
+| **Number** | `3`, `42` | Numeric term per system semantics |
+| **Compound term** | `person(lan,30)` | Functor name and arguments |
+| **List** | `[a,b,c]` | Prolog list syntax |
+| **Clause** | `parent(lan,minh).` | Fact or rule ending with a period |
 
-**Chữ hoa khác chữ thường**:
+**Case sensitivity matters**:
 
 ~~~prolog
-parent(lan, minh).   % lan và minh là hai atom
-parent(Lan, Minh).   % Lan và Minh là hai biến
+parent(lan, minh).   % lan and minh are two atoms
+parent(Lan, Minh).   % Lan and Minh are two variables
 ~~~
 
-Dòng thứ hai trong truy vấn **không nói riêng về Lan và Minh**, mà tìm mọi cặp thỏa quan hệ `parent/2`. Trong Prolog, viết hoa một tên có thể làm thay đổi hẳn ý nghĩa chương trình.
+The second line in a query **does not ask specifically about Lan and Minh**, instead matching every pair satisfying `parent/2`. In Prolog, capitalizing a name can completely alter program meaning.
 
-### 4.1. Phân biệt cùng biến với các biến khác nhau
+### 4.1. Same Variable vs. Different Variables
 
 ~~~prolog
 parent(X, X).
 ~~~
 
-Hai vị trí dùng **cùng biến X**, nên câu hỏi tìm người vừa là cha/mẹ vừa là con **của chính mình**. Với tập fact ở mục 3, không có lời giải.
+Both positions use the **same variable X**, asking for someone who is both parent and child **of themselves**. With the facts in Section 3, there is no solution.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~prolog
 parent(X, Y).
 ~~~
 
-X và Y là hai biến khác nhau, có thể nhận hai atom khác nhau khi tìm lời giải.
+X and Y are two distinct variables that can match different atoms when solving.
 
-### 4.2. Biến vô danh `_`
+### 4.2. Anonymous Variable `_`
 
 ~~~prolog
 has_child(Person) :-
     parent(Person, _).
 ~~~
 
-Ta chỉ cần biết Person có **ít nhất một** người con; danh tính người con không cần dùng tiếp. Mỗi lần xuất hiện `_` là một **biến vô danh mới**, không bị ràng buộc chung với một dấu `_` khác:
+We only care that `Person` has **at least one** child; the child's identity is not needed later. Each occurrence of `_` is a **fresh anonymous variable**, not shared with any other `_`:
 
 ~~~prolog
 some_pair :-
     parent(_, _).
 ~~~
 
-Quy tắc này hỏi có **bất kỳ** quan hệ cha/mẹ–con nào không, không yêu cầu hai chỗ `_` phải bằng nhau.
+This rule asks whether **any** parent–child pair exists, without requiring the two `_` positions to be equal.
 
-**Chú ý:** tên như `_X` là một biến có tên, nếu lặp lại nhiều lần trong cùng mệnh đề thì **vẫn chỉ cùng một biến**; nó không giống các dấu `_` vô danh đứng riêng.
+**Note:** a named underscore variable like `_X` is a named variable; repeating it in the same clause **refers to the same variable**, unlike standalone `_`.
 
-### 4.3. Phạm vi của biến
+### 4.3. Variable Scope
 
-Mỗi mệnh đề có **phạm vi biến riêng**. Biến X trong:
+Each clause has its **own variable scope**. Variable X in:
 
 ~~~prolog
 ancestor(X, Z) :- parent(X, Z).
 ancestor(X, Z) :- parent(X, Y), ancestor(Y, Z).
 ~~~
 
-không phải một ô nhớ toàn cục dùng chung cho cả hai mệnh đề. Khi Prolog thử một mệnh đề mới, các biến của mệnh đề ấy được **đổi tên mới về mặt logic** (*standardizing apart*) để không xung đột với các lần dùng khác.
+is not a shared global memory slot across both clauses. Whenever Prolog tries a fresh clause, its variables are **logically renamed** (*standardizing apart*) so they do not collide with other invocations.
 
-### 4.4. Dấu phẩy, dấu chấm và dấu chấm phẩy
+### 4.4. Commas, Periods, and Semicolons
 
-- `.`: **kết thúc mệnh đề**.
-- `,`: **AND** giữa các mục tiêu.
-- `;`: biểu diễn **OR** bên trong biểu thức mục tiêu Prolog, đồng thời thường là cách người dùng tương tác yêu cầu lời giải tiếp theo.
-- `:-`: ngăn cách **đầu** và **thân** của quy tắc.
-- `?- `: ký hiệu một **truy vấn** trong phiên tương tác hoặc trong một số cách viết giải thích.
+- `.`: **terminates a clause**.
+- `,`: **AND** between goals.
+- `;`: expresses **OR** inside Prolog goal expressions, and is also commonly used interactively to request the next solution.
+- `:-`: separates the **head** and **body** of a rule.
+- `?- `: marks a **query** in interactive sessions or explanatory notation.
 
-Trong giai đoạn đầu, viết **mỗi cách suy luận thành một mệnh đề riêng** thường rõ hơn dùng nhiều dấu `;` lồng nhau, vì precedence của toán tử Prolog có thể gây nhầm khi trộn AND/OR.
+At an introductory stage, writing **each alternative as its own clause** is usually clearer than nesting `;`, because Prolog operator precedence can cause mistakes when mixing AND/OR.
 
-## 5. Logic mệnh đề Horn và ý nghĩa của quy tắc
+## 5. Horn Clause Logic and Rule Semantics
 
-Trong logic vị từ, một quy tắc như:
+In predicate logic, a rule such as:
 
 ~~~prolog
 grandparent(X, Z) :-
@@ -334,7 +334,7 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-có thể đọc theo công thức:
+can be read as the formula:
 
 \[
 \forall X,Y,Z:
@@ -342,29 +342,29 @@ có thể đọc theo công thức:
 \Rightarrow grandparent(X,Z).
 \]
 
-Đây là dạng **mệnh đề Horn xác định** (*definite Horn clause*): có một kết luận dương, và thân là hội các điều kiện dương. Những chương trình chỉ có fact và các quy tắc dạng này có một ngữ nghĩa logic thuận tiện, thường mô tả bằng **mô hình Herbrand nhỏ nhất** cho những giả định tiêu chuẩn.
+This is a **definite Horn clause**: one positive conclusion in the head, and a conjunction of positive conditions in the body. Programs built solely from facts and such rules possess clean logical semantics, often characterized by the **least Herbrand model** under standard assumptions.
 
-### 5.1. Quy tắc là kéo theo một chiều
+### 5.1. Rules Are One-Way Implications
 
-Từ:
+From:
 
 \[
 parent(X,Y)\land parent(Y,Z)\Rightarrow grandparent(X,Z)
 \]
 
-ta **không** được đảo thành:
+we **cannot** invert it into:
 
 \[
 grandparent(X,Z)\Rightarrow parent(X,Y)\land parent(Y,Z)
 \]
 
-như một sự thật độc lập khi chưa biết Y hoặc chưa có quy tắc tương ứng. Quy tắc Horn là **kéo theo**, không tự đồng nghĩa với một phép tương đương hai chiều.
+as an independent truth without knowing Y or having matching clauses. A Horn rule is an **implication**, not automatically a bidirectional equivalence.
 
-Trong một chương trình logic đóng dùng chỉ những mệnh đề đã cung cấp để tính các hệ quả, một quan hệ có thể được hiểu theo các cách chứng minh được mô tả bởi các quy tắc; nhưng vẫn phải phân biệt **định nghĩa vận hành của vị từ** với **đẳng thức logic hai chiều** trong một đặc tả rộng hơn.
+In a closed logic program using only the supplied clauses to derive consequences, a relation is characterized by the proofs permitted by its rules; yet one must still distinguish the **operational definition of a predicate** from **two-way logical equivalence** in a broader specification.
 
-### 5.2. Biến ở đầu và biến chỉ xuất hiện trong thân
+### 5.2. Head Variables vs. Body-Only Variables
 
-Trong:
+In:
 
 ~~~prolog
 grandparent(X, Z) :-
@@ -372,107 +372,107 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-X và Z là các giá trị cần xác định cho kết luận. Y là **một nhân chứng trung gian**: chỉ cần tồn tại Y thỏa cả hai quan hệ.
+X and Z are the values determined for the conclusion. Y is an **intermediate witness**: there merely needs to exist a Y satisfying both relations.
 
-Đối với truy vấn `grandparent(lan,an)`, Y có thể được chọn là **minh**. Ta không phải trả Y cho người dùng trừ khi truy vấn trực tiếp yêu cầu tìm giá trị trung gian hoặc mô hình cung cấp một cách giải thích chứng minh.
+For query `grandparent(lan,an)`, Y can be chosen as **minh**. We do not return Y to the user unless the query explicitly asks for the intermediate value or the system provides proof explanations.
 
-### 5.3. Tập fact ban đầu và tập hệ quả
+### 5.3. Initial Facts vs. Derived Consequences
 
-Nếu có:
+Given:
 
 ~~~prolog
 parent(lan, minh).
 parent(minh, an).
 ~~~
 
-thì các fact `parent` là **dữ kiện cơ sở**. Quy tắc `grandparent` làm `grandparent(lan,an)` trở thành một **hệ quả** có thể chứng minh.
+the `parent` facts are **base facts**. The `grandparent` rule makes `grandparent(lan,an)` a provable **consequence**.
 
-Một bộ máy có thể **tính hệ quả trước** rồi lưu, hoặc **tìm hệ quả khi được hỏi**. Hai chiến lược đó là điểm khác nhau quan trọng giữa **suy luận tiến** và **suy luận lùi**, sẽ được phân tích sau.
+An engine can **compute consequences eagerly** and store them, or **derive consequences on demand** when queried. These two strategies distinguish **forward chaining** from **backward chaining**, analyzed below.
 
-## 6. Hợp nhất (*unification*): ghép mục tiêu với dữ kiện/quy tắc
+## 6. Unification: Matching Goals with Facts and Rules
 
-Trong lập trình logic, **hợp nhất** là thao tác tìm một **phép thế biến** khiến hai hạng tử trở thành **giống nhau về cấu trúc**.
+In logic programming, **unification** finds a **variable substitution** making two terms **structurally identical**.
 
-Ký hiệu phép thế:
+Substitution notation:
 
 \[
 \theta=\{X\mapsto lan,\ Y\mapsto minh\}.
 \]
 
-Áp dụng \(\theta\) lên `parent(X,Y)` được `parent(lan,minh)`. Nếu chương trình có fact:
+Applying \(\theta\) to `parent(X,Y)` yields `parent(lan,minh)`. If the program has the fact:
 
 ~~~prolog
 parent(lan, minh).
 ~~~
 
-thì mục tiêu:
+then the goal:
 
 ~~~prolog
 parent(X, Y)
 ~~~
 
-có thể hợp nhất với fact đó và thu được một đáp án:
+unifies with that fact and produces the answer:
 
 ~~~text
 X = lan
 Y = minh
 ~~~
 
-### 6.1. Ví dụ về hợp nhất
+### 6.1. Unification Examples
 
-| Hai hạng tử | Có thể hợp nhất? | Phép thế / lý do |
+| Two terms | Unifiable? | Substitution / reason |
 |---|---|---|
-| `parent(X,minh)`, `parent(lan,minh)` | Có | `X=lan` |
-| `f(X,2)`, `f(1,Y)` | Có | `X=1, Y=2` |
-| `f(X,X)`, `f(a,a)` | Có | `X=a` |
-| `f(X,X)`, `f(a,b)` | Không nếu a khác b | X phải bằng đồng thời a và b |
-| `f(X)`, `g(X)` | Không | Khác tên hàm tử |
-| `f(X)`, `f(X,Y)` | Không | Khác số đối số |
-| `[H|T]`, `[a,b]` | Có | `H=a, T=[b]` |
+| `parent(X,minh)`, `parent(lan,minh)` | Yes | `X=lan` |
+| `f(X,2)`, `f(1,Y)` | Yes | `X=1, Y=2` |
+| `f(X,X)`, `f(a,a)` | Yes | `X=a` |
+| `f(X,X)`, `f(a,b)` | No if a differs from b | X must equal both a and b |
+| `f(X)`, `g(X)` | No | Different functor names |
+| `f(X)`, `f(X,Y)` | No | Different arities |
+| `[H|T]`, `[a,b]` | Yes | `H=a, T=[b]` |
 
-**Hợp nhất không phải phép tìm chuỗi con.** `f(a)` và `f(a,b)` không hợp nhất dù phần đầu giống nhau, vì **cấu trúc và arity khác nhau**.
+**Unification is not substring matching.** `f(a)` and `f(a,b)` do not unify despite sharing a prefix, because their **structures and arities differ**.
 
-### 6.2. Hợp nhất khác phép gán một chiều
+### 6.2. Unification Differs from One-Way Assignment
 
-Trong Python:
+In Python:
 
 ~~~python
 x = 3
 ~~~
 
-là lệnh **gán trạng thái biến x**. Trong Prolog:
+is a **state-assignment statement** for variable `x`. In Prolog:
 
 ~~~prolog
 ?- X = 3.
 X = 3.
 ~~~
 
-`=/2` là **mục tiêu hợp nhất**, không phải lệnh “ghi đè giá trị” kiểu biến mệnh lệnh. Nếu X đã bị ràng buộc với một hạng tử không tương thích, hợp nhất **thất bại**:
+`=/2` is a **unification goal**, not an imperative "overwrite variable" command. If X is already bound to an incompatible term, unification **fails**:
 
 ~~~prolog
 ?- X = 3, X = 4.
 false.
 ~~~
 
-Không có phép gán lại X từ 3 thành 4 trong cùng nhánh chứng minh này.
+X cannot be reassigned from 3 to 4 within the same proof branch.
 
-### 6.3. Occurs check: một chi tiết quan trọng
+### 6.3. Occurs Check: An Important Detail
 
-Trong lý thuyết hợp nhất trên **hạng tử hữu hạn**, không thể gán X bằng một cấu trúc **chứa chính X**, ví dụ:
+In unification theory over **finite terms**, X cannot unify with a structure **containing X itself**, such as:
 
 ~~~prolog
 X = f(X).
 ~~~
 
-Vì điều này đòi hỏi một hạng tử vô hạn khi mở rộng X theo định nghĩa thông thường. Việc kiểm tra xem biến có xuất hiện bên trong hạng tử sắp gán gọi là **occurs check**.
+because expanding X would require an infinite term under standard finite-term definitions. Checking whether a variable occurs inside the term being bound to it is called the **occurs check**.
 
-Một số Prolog phổ biến **không bật occurs check đầy đủ mặc định** trong hợp nhất thông thường, và có thể cho phép **cấu trúc chu trình** (*rational trees*). Vì thế không nên suy rằng mọi lệnh `X = f(X)` sẽ thất bại giống logic hạng tử hữu hạn ở mọi hệ Prolog.
+Many common Prologs **omit full occurs check by default** in standard unification and may allow **cyclic structures** (*rational trees*). Therefore, do not assume `X = f(X)` fails identically to finite-term logic in every Prolog engine.
 
-Trong SWI-Prolog, có thể dùng `unify_with_occurs_check/2` khi cần hợp nhất với kiểm tra kiểu này. Bài nhập môn trước hết dùng những ví dụ **hạng tử hữu hạn, không chu trình** để suy luận rõ ràng.
+In SWI-Prolog, `unify_with_occurs_check/2` enforces this check when needed. Introductory lessons first use **finite, acyclic terms** for clear reasoning.
 
-## 7. Từ một truy vấn tới cây chứng minh
+## 7. From a Query to a Proof Tree
 
-Xét các dữ kiện:
+Consider the facts and rule:
 
 ~~~prolog
 parent(lan, minh).
@@ -485,22 +485,22 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-Muốn chứng minh:
+To prove:
 
 ~~~prolog
 ?- grandparent(lan, an).
 ~~~
 
-bộ máy có thể làm như sau:
+the engine proceeds as follows:
 
-1. Chọn quy tắc `grandparent(X,Z)`, hợp nhất **X=lan**, **Z=an**.
-2. Thân quy tắc tạo hai mục tiêu **`parent(lan,Y)`** và **`parent(Y,an)`**.
-3. Tìm một fact thỏa `parent(lan,Y)`; thử **Y=minh**.
-4. Với Y=minh, mục tiêu tiếp theo thành `parent(minh,an)`.
-5. Có fact tương ứng, nên **mọi mục tiêu trong thân thành công**.
-6. Truy vấn `grandparent(lan,an)` được chứng minh từ chương trình.
+1. Select rule `grandparent(X,Z)`, unify **X=lan**, **Z=an**.
+2. The rule body creates two subgoals: **`parent(lan,Y)`** and **`parent(Y,an)`**.
+3. Find a fact satisfying `parent(lan,Y)`; try **Y=minh**.
+4. With Y=minh, the next goal becomes `parent(minh,an)`.
+5. A matching fact exists, so **all body goals succeed**.
+6. Query `grandparent(lan,an)` is proved from the program.
 
-Sơ đồ cây chứng minh:
+Proof tree diagram:
 
 ~~~text
 grandparent(lan, an)
@@ -513,58 +513,58 @@ grandparent(lan, an)
                      |
                      +--- fact parent(minh, an)
 
-=> Cả hai nhánh AND đều được chứng minh
-=> grandparent(lan, an) đúng theo cơ sở tri thức
+=> Both AND branches are proved
+=> grandparent(lan, an) holds under the knowledge base
 ~~~
 
-### 7.1. Tìm biến thay vì chỉ kiểm tra đúng/sai
+### 7.1. Finding Variable Bindings Rather Than Only True/False
 
-Nếu truy vấn:
+If we query:
 
 ~~~prolog
 ?- grandparent(lan, Z).
 ~~~
 
-ta có những đường chứng minh:
+we get proof paths:
 
-- `Y=minh` rồi `Z=an`.
-- Quay lui, `Y=mai` rồi `Z=binh`.
+- `Y=minh` then `Z=an`.
+- Backtrack, `Y=mai` then `Z=binh`.
 
-Theo thứ tự fact đang dùng, Prolog có thể trình bày:
+Under the example fact order, Prolog outputs:
 
 ~~~text
 Z = an ;
 Z = binh.
 ~~~
 
-Điều quan trọng là Z không được “gán sẵn” trước khi gọi. **Giải truy vấn là tìm phép thế biến** khiến toàn bộ các điều kiện cùng được thỏa.
+Crucially, Z is not "pre-assigned" before the call. **Solving a query means finding variable substitutions** satisfying all conditions together.
 
-### 7.2. Một biến chung đóng vai trò phép nối quan hệ
+### 7.2. Shared Variables Act as Relational Joins
 
-Trong:
+In:
 
 ~~~prolog
 parent(X, Y),
 parent(Y, Z)
 ~~~
 
-**Y là cùng một biến** ở cả hai mục tiêu. Nó buộc **con** của quan hệ thứ nhất phải đồng thời là **cha/mẹ** của quan hệ thứ hai. Nếu vô tình thay bằng hai biến khác nhau:
+**Y is the exact same variable** in both goals. It forces the **child** of the first relation to simultaneously be the **parent** of the second. Accidentally using two distinct variables:
 
 ~~~prolog
 parent(X, Y),
 parent(W, Z)
 ~~~
 
-thì hai quan hệ không còn được nối theo cùng người trung gian; chúng chỉ yêu cầu tồn tại một fact `parent(X,Y)` và một fact `parent(W,Z)` có thể độc lập. Đây là một lỗi mô hình hóa phổ biến khi viết quan hệ nhiều bước.
+leaves the two relations unjoined by a shared intermediate person; they merely require some `parent(X,Y)` and some independent `parent(W,Z)` to exist. This is a common modeling bug when writing multi-step relations.
 
-## 8. AND, OR, backtracking và thứ tự tìm kiếm
+## 8. AND, OR, Backtracking, and Search Order
 
-Hãy phân biệt hai lớp kết hợp:
+Distinguish two levels of combination:
 
-- Trong **thân một quy tắc**, `Goal1, Goal2` nghĩa là cần **cả hai mục tiêu** cùng thành công (*AND*).
-- Khi một vị từ có **nhiều mệnh đề** có thể được chọn, bộ máy có thể thử **một trong nhiều cách chứng minh** (*OR*).
+- Inside a **rule body**, `Goal1, Goal2` requires **both goals** to succeed (*AND*).
+- When a predicate has **multiple clauses**, the engine can try **any one of several proof paths** (*OR*).
 
-Ví dụ:
+Example:
 
 ~~~prolog
 related(A, B) :-
@@ -574,13 +574,13 @@ related(A, B) :-
     parent(B, A).
 ~~~
 
-`related/2` đúng nếu A là cha/mẹ của B **hoặc** B là cha/mẹ của A. Trong cả hai trường hợp, tên `related` chỉ biểu diễn quan hệ cha/mẹ–con **theo hai hướng**, chưa bao gồm anh chị em hoặc quan hệ họ hàng khác.
+`related/2` holds if A is parent of B **or** B is parent of A. In both cases, `related` here expresses only direct parent–child links **in either direction**, not siblings or other relatives.
 
-### 8.1. Backtracking là gì?
+### 8.1. What Is Backtracking?
 
-**Quay lui** (*backtracking*) là cách bộ máy thử một lựa chọn; nếu các mục tiêu tiếp theo thất bại, nó **trở lại điểm lựa chọn trước đó**, bỏ những ràng buộc biến được thiết lập trong nhánh thất bại, rồi thử lựa chọn khác.
+**Backtracking** is how the engine tries one choice; if subsequent goals fail, it **returns to the previous choice point**, undoes variable bindings established along the failed branch, and tries another option.
 
-Giả sử:
+Suppose:
 
 ~~~prolog
 parent(lan, minh).
@@ -589,26 +589,26 @@ parent(minh, an).
 parent(mai, binh).
 ~~~
 
-và truy vấn:
+and query:
 
 ~~~prolog
 ?- parent(lan, Y), parent(Y, binh).
 ~~~
 
-Quá trình dự kiến:
+Expected trace:
 
-| Bước | Lựa chọn | Mục tiêu còn lại | Kết quả |
+| Step | Choice | Remaining goal | Result |
 |---|---|---|---|
-| 1 | `parent(lan,Y)` thử Y=minh | `parent(minh,binh)` | Thất bại |
-| 2 | Quay lui về `parent(lan,Y)` | Thử ứng viên khác | Xóa ràng buộc Y=minh ở nhánh cũ |
-| 3 | Thử Y=mai | `parent(mai,binh)` | Thành công |
-| 4 | Không còn lựa chọn khác | Kết thúc nếu người dùng đã xem hết | Có một phép thế Y=mai |
+| 1 | `parent(lan,Y)` tries Y=minh | `parent(minh,binh)` | Fails |
+| 2 | Backtrack to `parent(lan,Y)` | Try next candidate | Undo binding Y=minh from old branch |
+| 3 | Try Y=mai | `parent(mai,binh)` | Succeeds |
+| 4 | No more alternatives | Done once user finishes | Solution Y=mai found |
 
-Điểm mạnh của cách viết logic là **người lập trình mô tả điều kiện**, bộ máy tìm ứng viên và quay lui. Nhưng điều này không có nghĩa backtracking luôn hiệu quả: nhiều lựa chọn lồng nhau có thể tạo **không gian tìm kiếm rất lớn**.
+The strength of logic style is that the **programmer states conditions** while the engine searches candidates and backtracks. That does not mean backtracking is always fast: nested choices can create a **huge search space**.
 
-### 8.2. Thứ tự xét mục tiêu có thể ảnh hưởng chi phí
+### 8.2. Goal Ordering Can Affect Cost
 
-Hai thân:
+Two rule bodies:
 
 ~~~prolog
 answer(X) :-
@@ -616,7 +616,7 @@ answer(X) :-
     restrictive_condition(Y).
 ~~~
 
-và:
+and:
 
 ~~~prolog
 answer(X) :-
@@ -624,24 +624,24 @@ answer(X) :-
     large_relation(X, Y).
 ~~~
 
-có thể tương đương về **lời giải trong một mô hình logic thuần phù hợp**, nhưng Prolog thường thực thi từ trái sang phải; một thứ tự có thể tạo rất nhiều ứng viên Y trước khi lọc, còn thứ tự kia có thể hạn chế miền sớm.
+may share the same **solutions in an appropriate pure logic model**, yet Prolog typically executes left-to-right; one order generates many Y candidates before filtering, while the other narrows the domain early.
 
-**Không tự khẳng định hai thứ tự luôn hoán đổi được:** với phép tính số học có yêu cầu biến đã gán, phủ định theo thất bại, cut hoặc những thủ tục có tác dụng phụ, đổi thứ tự có thể thay đổi hành vi, phát sinh lỗi hay làm chương trình không kết thúc.
+**Never assume any two orders are always interchangeable:** with arithmetic requiring bound variables, negation as failure, cuts, or side-effecting predicates, reordering can alter behavior, raise errors, or cause non-termination.
 
-### 8.3. Prolog dùng tìm kiếm nào?
+### 8.3. What Search Strategy Does Prolog Use?
 
-Đối với những Prolog truyền thống như SWI-Prolog khi xử lý các mệnh đề thông thường, chiến lược thực thi cơ bản là:
+For traditional Prologs like SWI-Prolog on ordinary clauses, the basic execution strategy is:
 
-1. Chọn **mục tiêu bên trái nhất**.
-2. Thử các mệnh đề của vị từ theo **thứ tự trong chương trình**.
-3. Đi sâu theo **nhánh đang chọn** (*depth-first*).
-4. Khi thất bại hoặc cần lời giải khác, **backtrack**.
+1. Pick the **leftmost goal**.
+2. Try clauses for that predicate in **program order**.
+3. Explore the **chosen branch deeply** (*depth-first*).
+4. On failure or when seeking more solutions, **backtrack**.
 
-Đây là một mô hình vận hành hữu ích cho các ví dụ. Các cơ chế đặc biệt như **tabling, coroutining, constraints, cut** và những bộ máy Prolog khác có thể điều chỉnh chiến lược hoặc cách tìm lời giải.
+This is a helpful operational model for examples. Features like **tabling, coroutining, constraints, cut**, and alternative Prolog engines can modify search strategy or solution discovery.
 
-### 8.4. Hai cách suy luận có thể đúng logic nhưng khác vận hành
+### 8.4. Two Rules Can Be Logically Equivalent Yet Operationally Different
 
-Ví dụ:
+Example:
 
 ~~~prolog
 ancestor(A, D) :-
@@ -652,7 +652,7 @@ ancestor(A, D) :-
     ancestor(M, D).
 ~~~
 
-Với dữ liệu cha/mẹ hữu hạn, **không có chu trình**, quy tắc cơ sở đặt trước quy tắc đệ quy, truy vấn có thể hoàn thành tốt. Nhưng nếu viết:
+On finite, **acyclic** parent data with the base clause placed before the recursive clause, queries terminate cleanly. Yet writing:
 
 ~~~prolog
 ancestor(A, D) :-
@@ -660,13 +660,13 @@ ancestor(A, D) :-
     parent(M, D).
 ~~~
 
-làm **mệnh đề đệ quy đầu tiên**, bộ máy tìm kiếm sâu theo trái thường có nguy cơ gọi `ancestor` lặp lại **trước khi tiêu thụ bất kỳ quan hệ `parent` nào**, khiến truy vấn không kết thúc. Ý nghĩa logic mong muốn có thể tương tự, nhưng trình tự thực thi Prolog không tương đương.
+with **left recursion first** risks causing left-to-right depth-first search to call `ancestor` endlessly **before consuming any `parent` fact**, resulting in non-termination. Intended logical meaning may look similar, yet Prolog execution order is not equivalent.
 
-**Bài học:** phân biệt **ngữ nghĩa khai báo** (*điều kiện nào suy ra điều nào*) với **ngữ nghĩa vận hành** (*bộ máy khám phá lời giải theo thứ tự nào*).
+**Lesson:** distinguish **declarative semantics** (*what conditions imply what*) from **operational semantics** (*the order in which the engine explores solutions*).
 
-## 9. Đệ quy quan hệ: tổ tiên là bao đóng bắc cầu
+## 9. Relational Recursion: Ancestors as Transitive Closure
 
-Quy tắc:
+Rules:
 
 ~~~prolog
 ancestor(A, D) :-
@@ -677,27 +677,27 @@ ancestor(A, D) :-
     ancestor(M, D).
 ~~~
 
-mô tả quan hệ **tổ tiên một hoặc nhiều thế hệ**.
+describe **ancestor across one or more generations**.
 
-### 9.1. Vì sao cần hai quy tắc?
+### 9.1. Why Are Two Rules Needed?
 
-Quy tắc đầu là **trường hợp cơ sở**:
+The first rule is the **base case**:
 
 \[
 parent(A,D)\Rightarrow ancestor(A,D).
 \]
 
-Quy tắc thứ hai là **bước đệ quy**:
+The second rule is the **recursive step**:
 
 \[
 parent(A,M)\land ancestor(M,D)\Rightarrow ancestor(A,D).
 \]
 
-Ta bắt đầu bằng một liên kết cha/mẹ rồi tiếp tục đi theo chuỗi liên kết cha/mẹ, cho đến khi tới người được hỏi. Đó là ví dụ của **bao đóng bắc cầu** (*transitive closure*) đối với quan hệ có hướng `parent`, **không bao gồm tự thân khi không có chu trình**.
+We start with one parent link and follow chains of parent links until reaching the target person. This is an example of **transitive closure** over the directed `parent` relation, **excluding self-ancestry when acyclic**.
 
-### 9.2. Truy vết quan hệ nhiều thế hệ
+### 9.2. Tracing Multi-Generation Relations
 
-Với dữ kiện:
+Given facts:
 
 ~~~prolog
 parent(son, lan).
@@ -705,7 +705,7 @@ parent(lan, minh).
 parent(minh, an).
 ~~~
 
-để chứng minh `ancestor(son,an)`:
+to prove `ancestor(son,an)`:
 
 ~~~text
 ancestor(son, an)
@@ -718,33 +718,33 @@ ancestor(son, an)
            |
            +-- ancestor(minh, an)
                   |
-                  +-- parent(minh, an) [trường hợp cơ sở]
+                  +-- parent(minh, an) [base case]
 ~~~
 
-Đường chứng minh cho thấy **chuỗi nhân chứng** `son → lan → minh → an`.
+The proof path reveals the **witness chain** `son → lan → minh → an`.
 
-### 9.3. Cây gia đình và đồ thị không giống nhau
+### 9.3. Family Trees and Graphs Are Not Identical
 
-Ví dụ dữ liệu nhỏ trên gần như một cây có hướng từ thế hệ trước sang thế hệ sau. Trong thực tế một người có thể có nhiều quan hệ cha/mẹ đã được ghi nhận, hai nhánh có thể hội tụ tại một người hoặc dữ liệu có lỗi tạo chu trình. Khi đó cấu trúc quan hệ tổng thể là **đồ thị có hướng**, không nhất thiết một cây.
+The small dataset above looks like a directed tree from older to younger generations. In reality, someone may have multiple recorded parents, lineages may converge on one individual, or bad data may introduce cycles. Overall structure is a **directed graph**, not necessarily a tree.
 
-Thuật toán dựa trên quan hệ vẫn dùng được về mặt biểu diễn, nhưng **số lời giải, trùng lặp và tính dừng** cần được phân tích kỹ hơn.
+Relation-based rules still work expressively, yet **solution counts, duplicates, and termination** require careful analysis.
 
-### 9.4. Quy tắc đệ quy cần bảo đảm tiến triển
+### 9.4. Recursive Rules Must Guarantee Progress
 
-Nếu dữ liệu thực sự là quan hệ tổ tiên **không có chu trình** và mỗi bước làm giảm số cạnh còn lại tới đích, một chứng minh đường đi hữu hạn có thể kết thúc. Nếu có:
+If data truly represents an **acyclic** ancestry graph and each step reduces remaining edges toward the target, a finite path proof terminates. Yet if data contains:
 
 ~~~prolog
 parent(a, b).
 parent(b, a).
 ~~~
 
-thì các truy vấn tìm **mọi** tổ tiên bằng Prolog DFS thông thường có thể đi qua chu trình `a → b → a → ...` và lặp mãi. **Có quy tắc cơ sở không đủ bảo đảm mọi truy vấn đệ quy đều kết thúc.**
+queries finding **all** ancestors under plain Prolog DFS can loop around `a → b → a → ...` forever. **Having a base case does not guarantee every recursive query terminates.**
 
-Giải pháp có thể là **lưu tập nút đã thăm, tabling, giới hạn độ sâu, kiểm tra tính phi chu trình** hoặc chọn công cụ suy luận kiểu Datalog có ngữ nghĩa điểm bất động trên tập hữu hạn.
+Solutions include **visited-node sets, tabling, depth bounds, acyclicity checks**, or Datalog engines with fixed-point semantics on finite sets.
 
-## 10. Quan hệ đường đi trên đồ thị
+## 10. Path Relations on Graphs
 
-Không chỉ gia đình mới có quy tắc đệ quy. Xét đồ thị có hướng:
+Recursion applies beyond family trees. Consider a directed graph:
 
 ~~~text
 a ──→ b ──→ c ──→ d
@@ -752,7 +752,7 @@ a ──→ b ──→ c ──→ d
 └────────────────────┘
 ~~~
 
-Ta khai báo các **cạnh trực tiếp**:
+We declare **direct edges**:
 
 ~~~prolog
 edge(a, b).
@@ -761,7 +761,7 @@ edge(c, d).
 edge(a, d).
 ~~~
 
-Và định nghĩa quan hệ **đi tới được** (*reachability*) qua **một hoặc nhiều cạnh**:
+And define **reachability** across **one or more edges**:
 
 ~~~prolog
 reach(X, Y) :-
@@ -772,22 +772,22 @@ reach(X, Y) :-
     reach(Z, Y).
 ~~~
 
-### 10.1. Các kết luận suy ra
+### 10.1. Derived Conclusions
 
-| Truy vấn | Kết quả theo dữ liệu | Giải thích |
+| Query | Result on data | Explanation |
 |---|---|---|
-| `reach(a,b)` | Đúng | Cạnh trực tiếp a→b |
-| `reach(a,c)` | Đúng | a→b→c |
-| `reach(b,d)` | Đúng | b→c→d |
-| `reach(a,d)` | Đúng | Có cạnh trực tiếp và đường a→b→c→d |
-| `reach(d,a)` | Không chứng minh được trong KB này | Không có đường từ d về a |
-| `reach(a,a)` | Không chứng minh được trong KB này | Không có chu trình dẫn về a |
+| `reach(a,b)` | True | Direct edge a→b |
+| `reach(a,c)` | True | Path a→b→c |
+| `reach(b,d)` | True | Path b→c→d |
+| `reach(a,d)` | True | Direct edge and path a→b→c→d |
+| `reach(d,a)` | Not provable in this KB | No path from d back to a |
+| `reach(a,a)` | Not provable in this KB | No cycle returning to a |
 
-Nếu hỏi `reach(a,d)` trong Prolog, có thể nhận **lời chứng minh qua cạnh trực tiếp** và một **lời chứng minh khác qua b,c**, tùy thứ tự duyệt. **Một cặp `(a,d)` có thể xuất hiện lặp trong quá trình liệt kê** vì có nhiều đường, dù quan hệ đường đi theo ngữ nghĩa tập hợp chỉ chứa một cặp ấy.
+Querying `reach(a,d)` in Prolog can yield **one proof via the direct edge** and **another via b, c**, depending on search order. **The pair `(a,d)` can appear twice during enumeration** due to multiple paths, even though the set-semantic reachability relation contains it once.
 
-### 10.2. Đường đi độ dài 0 có tính hay không?
+### 10.2. Are Zero-Length Paths Included?
 
-Quy tắc đã viết mô tả đường đi **ít nhất một cạnh**. Do đó không tự cho `reach(X,X)` đúng với mọi nút X. Nếu muốn tính cả **đường đi rỗng**, phải bổ sung **quy tắc phản xạ** trên miền nút đã xác định, chẳng hạn về mặt khái niệm:
+The rules written describe paths of **at least one edge**. Hence `reach(X,X)` does not automatically hold for every vertex X. To include **empty paths**, add a **reflexive rule** restricted to a declared vertex domain, conceptually:
 
 ~~~prolog
 reach0(X, X) :-
@@ -801,61 +801,61 @@ reach0(X, Y) :-
     reach0(Z, Y).
 ~~~
 
-Vị từ `node/1` cần có dữ kiện xác định miền, ví dụ `node(a).`, `node(b).`, `node(c).`, `node(d).`. Nếu không ràng buộc miền, một quy tắc `reach0(X,X).` quá tổng quát có thể suy ra sự thật về **mọi hạng tử**, không chỉ các đỉnh thực sự có trong đồ thị.
+`node/1` needs facts defining the domain, e.g., `node(a).`, `node(b).`, `node(c).`, `node(d).`. Without domain bounds, an unconstrained rule `reach0(X,X).` derives truth for **arbitrary terms**, not just vertices actually in the graph.
 
-### 10.3. Cách đọc đệ quy như bài toán phân rã
+### 10.3. Reading Recursion as Decomposition
 
-Để tìm `reach(X,Y)`, ta có thể hỏi:
+To find `reach(X,Y)`, ask:
 
-1. Có cạnh trực tiếp từ X đến Y không?
-2. Nếu không, có đỉnh Z nào với cạnh X→Z và đường đi từ Z đến Y không?
+1. Is there a direct edge from X to Y?
+2. If not, is there a vertex Z with edge X→Z and a path from Z to Y?
 
-Cách phân rã này giống tư duy thuật toán đệ quy, nhưng thay vì trả lời “gọi hàm nào rồi cộng kết quả”, quy tắc logic trả lời “**điều kiện nào đủ để quan hệ đúng**”.
+This decomposition resembles recursive algorithms, yet instead of answering "which function to call and add," logic rules answer "**which conditions suffice for the relation to hold.**"
 
-## 11. Suy luận lùi (*backward chaining*)
+## 11. Backward Chaining
 
-**Suy luận lùi** bắt đầu từ **điều cần chứng minh** rồi tìm những giả thiết nào sẽ làm điều đó đúng.
+**Backward chaining** starts from **what needs to be proved** and searches for assumptions that make it true.
 
-Với câu hỏi:
+Given:
 
 ~~~prolog
 ?- grandparent(lan, an).
 ~~~
 
-ta tìm quy tắc có đầu `grandparent`, rồi tạo các mục tiêu con `parent(lan,Y)`, `parent(Y,an)`. Sau đó lại tìm dữ kiện chứng minh các mục tiêu con.
+we find a rule with head `grandparent`, create subgoals `parent(lan,Y)` and `parent(Y,an)`, and then search for facts proving those subgoals.
 
 ~~~text
-MỤC TIÊU: grandparent(lan, an)
+GOAL: grandparent(lan, an)
         |
         v
-Luật: parent(lan, Y) AND parent(Y, an)
+Rule: parent(lan, Y) AND parent(Y, an)
         |
-        +── Thử Y = minh
+        +── Try Y = minh
         |       |
-        |       +── parent(lan, minh) : fact đúng
-        |       +── parent(minh, an)  : fact đúng
+        |       +── parent(lan, minh) : fact holds
+        |       +── parent(minh, an)  : fact holds
         |
         v
-Mục tiêu ban đầu được chứng minh
+Initial goal proved
 ~~~
 
-### 11.1. Suy luận lùi hữu ích khi nào?
+### 11.1. When Is Backward Chaining Useful?
 
-Khi chỉ có **một vài truy vấn cụ thể** trên một cơ sở tri thức lớn, tìm ngược từ mục tiêu có thể tránh suy ra những quan hệ **không liên quan** đến câu hỏi hiện tại.
+When answering **a few specific queries** over a large knowledge base, working backward from the goal avoids deriving relations **irrelevant** to the current question.
 
-Ví dụ, một hệ chuyên gia cần kiểm tra một điều kiện cụ thể để đưa ra quyết định; bộ máy có thể đi ngược từ quyết định cần chứng minh tới các điều kiện cần kiểm tra.
+For example, an expert system checking one specific decision condition works backward from the decision goal to only the conditions requiring verification.
 
-### 11.2. Điểm hạn chế
+### 11.2. Limitations
 
-Suy luận lùi không bảo đảm tiết kiệm trong mọi trường hợp. Nếu có nhiều nhánh lựa chọn, vòng đệ quy hoặc một điều kiện lọc đặt quá muộn, bộ máy có thể thử số lượng lớn nhánh. Nếu cần trả **tất cả** lời giải, việc tìm có thể tốn nhiều thời gian hơn kiểm tra một trường hợp đúng/sai.
+Backward chaining is not guaranteed cheap in every case. With many choice branches, recursive loops, or late-placed filters, the engine may explore vast search trees. Returning **all** solutions can also cost much more than checking one true/false instance.
 
-Trong Prolog cơ bản, suy luận lùi thường đi cùng **SLD resolution và depth-first backtracking** trên những mệnh đề xác định. Khi có phủ định, ràng buộc hoặc những phần mở rộng khác, cơ chế vận hành cần được giải thích riêng.
+In basic Prolog, backward chaining uses **SLD resolution and depth-first backtracking** over definite clauses. With negation, constraints, or extensions, operational behavior requires separate explanation.
 
-## 12. Suy luận tiến (*forward chaining*)
+## 12. Forward Chaining
 
-**Suy luận tiến** bắt đầu từ các fact hiện có, tìm những quy tắc đã thỏa thân, rồi **thêm hệ quả mới**. Tiếp tục cho tới khi không suy ra thêm được quan hệ nào trong miền đang xét.
+**Forward chaining** starts from existing facts, finds rules whose bodies are satisfied, and **adds new consequences**. It repeats until no further new facts can be derived in the domain.
 
-Với đồ thị:
+With graph:
 
 ~~~text
 edge(a,b)
@@ -864,101 +864,101 @@ edge(c,d)
 edge(a,d)
 ~~~
 
-và quy tắc `reach`:
+and `reach` rules:
 
 ~~~datalog
 reach(X,Y) :- edge(X,Y).
 reach(X,Y) :- edge(X,Z), reach(Z,Y).
 ~~~
 
-ta có thể tính theo từng vòng:
+we compute round by round:
 
-| Vòng | Quan hệ `reach` mới | Vì sao |
+| Round | Newly derived `reach` pairs | Reason |
 |---|---|---|
-| Từ fact trực tiếp | (a,b), (b,c), (c,d), (a,d) | Mỗi cạnh là một đường đi |
-| Áp dụng quy tắc đệ quy | (a,c), (b,d) | Ghép thêm một cạnh trước một đường |
-| Tiếp tục | Không có cặp mới | (a,d) cũng suy ra qua đường dài, nhưng đã có |
+| From direct facts | (a,b), (b,c), (c,d), (a,d) | Every edge is a path |
+| Applying recursive rule | (a,c), (b,d) | Prepend one edge to an existing path |
+| Next round | No new pairs | (a,d) also derives via longer path, already present |
 
-Sau khi không có cặp mới, ta đạt **điểm bất động** (*fixed point*): áp dụng tiếp các quy tắc vẫn cho cùng tập quan hệ.
+Once no new pairs appear, we reach a **fixed point**: re-applying rules yields the same relation set.
 
-### 12.1. Vì sao có thể kết thúc trên miền hữu hạn?
+### 12.1. Why Does It Terminate on Finite Domains?
 
-Giả sử có V đỉnh, chỉ xét quan hệ hai đối số trên các đỉnh đó. Tổng số cặp có thể có không vượt quá:
+Suppose there are V vertices and we consider binary relations over those vertices. Total possible pairs never exceed:
 
 \[
 V^2.
 \]
 
-Nếu:
+If:
 
-1. Chỉ thêm fact suy ra mới, không xóa fact cũ.
-2. Các quan hệ được lưu theo **ngữ nghĩa tập hợp**, không thêm mãi cùng một bộ trùng lặp.
-3. Miền hạng tử hữu hạn và không sinh vô hạn hạng tử mới.
+1. We only add newly derived facts and never delete old ones.
+2. Relations follow **set semantics**, never repeatedly adding duplicate tuples.
+3. The term domain is finite and no infinite new terms are constructed.
 
-thì số lần thêm **cặp mới** là hữu hạn, quá trình cuối cùng đạt điểm bất động. Đây là một lý do quan trọng khiến các chương trình **Datalog dương, không có hàm tử sinh vô hạn cấu trúc** phù hợp với suy luận tiến trên dữ liệu hữu hạn.
+then the number of **new pair** additions is finite, so the process reaches a fixed point. This is a key reason why **positive Datalog without structure-generating functors** suits forward chaining over finite datasets.
 
-### 12.2. Dữ kiện và hệ quả là hai tập khác nhau
+### 12.2. Base Facts and Derived Consequences Are Distinct Sets
 
-Ví dụ:
+Example:
 
 ~~~text
-Fact ban đầu: edge(a,b)
-Suy ra:        reach(a,b)
+Base fact: edge(a,b)
+Derived:   reach(a,b)
 ~~~
 
-Không cần ghi `reach(a,b)` như một fact đầu vào. Nó có thể được tạo bởi luật `reach(X,Y) :- edge(X,Y)`.
+We do not need to store `reach(a,b)` as an input fact; it follows from `reach(X,Y) :- edge(X,Y)`.
 
-Một hệ thống có thể **materialize** quan hệ suy ra để truy vấn nhanh hơn, nhưng khi dữ kiện gốc thay đổi nó phải quản lý **việc cập nhật hoặc thu hồi các hệ quả không còn được chứng minh**. Đó là vấn đề duy trì kết quả suy luận, không tự được giải quyết chỉ bằng cách thêm một quy tắc.
+A system can **materialize** derived relations for faster querying, yet when base facts change it must manage **updating or retracting consequences that are no longer provable**. That is view maintenance, not solved merely by adding a rule.
 
-### 12.3. Suy luận tiến và lùi: đối chiếu
+### 12.3. Forward vs. Backward Chaining Comparison
 
-| Tiêu chí | Suy luận tiến | Suy luận lùi |
+| Criterion | Forward chaining | Backward chaining |
 |---|---|---|
-| Bắt đầu từ | Dữ kiện đã biết | Mục tiêu cần chứng minh |
-| Câu hỏi chủ đạo | Từ dữ kiện này suy ra được gì? | Để điều này đúng cần chứng minh gì? |
-| Cách dùng điển hình | Tính quan hệ suy ra, materialized view, hệ luật | Trả một truy vấn cụ thể, tra mục tiêu |
-| Chi phí tiềm năng | Có thể sinh nhiều hệ quả không dùng tới | Có thể lặp lại tìm kiếm hoặc rơi vào nhánh sâu |
-| Cơ chế nhập môn | Lặp áp dụng quy tắc đến điểm bất động | Hợp nhất mục tiêu, giải mục tiêu con |
-| Phần cần chú ý | Miền hữu hạn, lưu kết quả, thêm/thu hồi fact | Thứ tự mục tiêu, đệ quy, backtracking |
+| Starts from | Known facts | Goal to prove |
+| Core question | What follows from these facts? | What must be proved for this goal to hold? |
+| Typical uses | Materialized derived relations, materialized views, rule engines | Answering targeted queries, goal verification |
+| Potential cost | May derive many unused consequences | May repeat searches or hit deep failing branches |
+| Intro mechanism | Iteratively apply rules to a fixed point | Unify goal, solve subgoals |
+| Watch out for | Finite domains, storage, fact additions/retractions | Goal ordering, recursion, backtracking |
 
-Không có kiểu suy luận nào luôn tốt hơn. Một hệ thống có thể dùng **cả hai**: tính trước vài quan hệ quan trọng và dùng suy luận lùi trên những quan hệ còn lại.
+Neither strategy is universally better. A system can use **both**: precomputing key relations eagerly and backward-chaining over the rest.
 
-## 13. Prolog và Datalog: cùng tinh thần, khác giới hạn
+## 13. Prolog and Datalog: Shared Spirit, Different Limits
 
-**Prolog** là họ ngôn ngữ lập trình logic hỗ trợ hạng tử có cấu trúc, đệ quy, các phép toán xây dựng, hợp nhất và điều khiển tìm kiếm. **Datalog** là ngôn ngữ khai báo về quan hệ, thường gắn với các bài toán truy vấn và suy diễn trên một **miền hữu hạn**.
+**Prolog** is a family of logic programming languages supporting structured terms, recursion, term construction, unification, and search control. **Datalog** is a declarative relational query/deduction language typically tied to a **finite domain**.
 
-### 13.1. Điểm giống nhau
+### 13.1. Similarities
 
-Cả hai có thể viết quy tắc dạng:
+Both write rules in the form:
 
 ~~~text
 head :- body1, body2, ...
 ~~~
 
-với cách hiểu “head đúng nếu tất cả mục tiêu ở body cùng thỏa”. Từ các quan hệ cơ sở, ta suy ra quan hệ kết quả qua **phép nối, phép chọn và đệ quy**.
+read as "head holds if all goals in body hold together." From base relations, result relations are derived via **joins, selections, and recursion**.
 
-### 13.2. Những khác biệt nên nhớ
+### 13.2. Key Differences to Remember
 
-| Khía cạnh | Prolog thông dụng | Datalog dương cơ bản |
+| Aspect | Standard Prolog | Basic positive Datalog |
 |---|---|---|
-| Phương thức phổ biến | Suy luận lùi với backtracking | Suy luận tiến tới điểm bất động |
-| Miền dữ liệu | Có thể dùng hạng tử ghép và danh sách đệ quy | Thường giới hạn để miền hạng tử hữu hạn |
-| Trùng lời giải | Có thể sinh nhiều lời giải trùng từ nhiều chứng minh | Quan hệ thường có ngữ nghĩa tập hợp |
-| Thứ tự mệnh đề/mục tiêu | Có thể ảnh hưởng tính dừng và hiệu năng rất mạnh | Ngữ nghĩa kết quả dương thường không phụ thuộc thứ tự khai báo |
-| Lập trình điều khiển | Có các cơ chế như cut, I/O, xây dựng điều kiện | Tập trung hơn vào truy vấn và quy tắc |
-| Đệ quy trên chu trình | DFS không có nhớ có thể không dừng | Điểm bất động trên miền hữu hạn vẫn có thể kết thúc |
+| Common execution | Backward chaining with backtracking | Forward chaining to a fixed point |
+| Data domain | Supports compound terms and recursive lists | Usually restricted to keep term domains finite |
+| Duplicate solutions | Can yield duplicate answers from multiple proofs | Relations typically have set semantics |
+| Clause/goal order | Strongly impacts termination and speed | Positive output semantics generally order-independent |
+| Imperative control | Features like cut, I/O, term builders | Focused on queries and declarative rules |
+| Recursion on cycles | Unmemoized DFS can fail to terminate | Fixed point on finite domains still terminates |
 
-Đây là **so sánh ở mức khái niệm**. Prolog có thể sử dụng **tabling** và Datalog có nhiều biến thể hỗ trợ phủ định, số học, tổng hợp hoặc cách đánh giá khác nhau. Không nên coi bảng là quy định tuyệt đối của mọi hệ triển khai.
+This is a **conceptual comparison**. Prolog can use **tabling**, and Datalog dialects vary with negation, arithmetic, aggregation, and evaluation strategies. Do not treat the table as rigid law for every engine.
 
-### 13.3. “Datalog dương” nghĩa là gì?
+### 13.3. What Does "Positive Datalog" Mean?
 
-Trong phần nhập môn, **Datalog dương** chỉ dùng các điều kiện quan hệ **không có phủ định** trong thân quy tắc. Với miền hữu hạn và các quy tắc an toàn, thêm fact đầu vào không thể làm mất một hệ quả dương đã được chứng minh — tính **đơn điệu** (*monotonicity*) quan trọng đối với tính điểm bất động.
+In introductory contexts, **positive Datalog** uses only non-negated relational conditions in rule bodies. Over finite domains with safe rules, adding input facts can never invalidate a previously proved positive consequence — the **monotonicity** property crucial for fixed-point computation.
 
-Khi đưa **phủ định, tổng hợp hoặc cập nhật dữ liệu** vào, cần bổ sung quy tắc ngữ nghĩa riêng; ta sẽ không giả định mọi tiện ích đó hoạt động giống phần Datalog dương.
+Introducing **negation, aggregation, or updates** requires dedicated semantic rules; we do not assume those extensions behave identically to positive Datalog.
 
-## 14. Datalog và điểm bất động nhỏ nhất
+## 14. Datalog and the Least Fixed Point
 
-Hãy xét ví dụ Datalog minh họa, theo cú pháp phổ biến:
+Consider an illustrative Datalog example using common syntax:
 
 ~~~datalog
 edge(a,b).
@@ -969,24 +969,24 @@ reach(X,Y) :- edge(X,Y).
 reach(X,Y) :- edge(X,Z), reach(Z,Y).
 ~~~
 
-Giả sử bộ máy tính **tất cả quan hệ `reach` có thể suy ra** từ fact đã cho.
+Suppose the engine computes **all derivable `reach` tuples** from the given facts.
 
-### 14.1. Định nghĩa toán tử hệ quả tức thời
+### 14.1. Defining the Immediate Consequence Operator
 
-Gọi \(E\) là tập fact `edge`, và \(R\) là tập các cặp `reach` tạm thời đã tìm được. Ta định nghĩa một bước suy diễn:
+Let \(E\) be the set of `edge` facts, and \(R\) be the current set of `reach` pairs found so far. Define one inference step:
 
 \[
 T(R)=E\ \cup\
 \{(x,y)\mid \exists z:\ (x,z)\in E\land(z,y)\in R\}.
 \]
 
-Bắt đầu \(R_0=\varnothing\), lặp:
+Starting from \(R_0=\varnothing\), iterate:
 
 \[
 R_{k+1}=T(R_k).
 \]
 
-Với tập cạnh \(\{(a,b),(b,c),(c,d)\}\):
+With edges \(\{(a,b),(b,c),(c,d)\}\):
 
 \[
 \begin{aligned}
@@ -998,31 +998,31 @@ R_4&=R_3.
 \end{aligned}
 \]
 
-Ta dừng tại \(R_3\) vì áp dụng thêm quy tắc **không tạo cặp mới**. Đây là **điểm bất động nhỏ nhất** theo phép bao hàm tập hợp thu được từ việc khởi đầu rỗng và liên tục áp dụng quy tắc dương.
+We stop at \(R_3\) because applying the rule adds **no new pairs**. This is the **least fixed point** under set inclusion obtained by starting empty and repeatedly applying positive rules.
 
-### 14.2. Tại sao gọi là “nhỏ nhất”?
+### 14.2. Why Is It Called "Least"?
 
-Tập quan hệ chứa **tất cả cặp cạnh trực tiếp** và **đóng dưới quy tắc ghép đường đi** có thể lớn hơn tập đường đi thực. Ví dụ thêm những cặp không có căn cứ vào tập R cũng có thể giữ nó đóng dưới phép suy diễn.
+A relation containing **all direct edges** and **closed under path composition** could be larger than the actual paths. For example, adding arbitrary unsupported pairs to R might still leave it closed under the inference step.
 
-Điểm bất động **nhỏ nhất** chỉ chứa những cặp có **chứng minh hữu hạn từ fact và quy tắc**, không tự thêm các quan hệ không có căn cứ. Đó là ngữ nghĩa khai báo tự nhiên cho Datalog dương.
+The **least** fixed point contains only pairs having a **finite proof from facts and rules**, adding no ungrounded tuples. That is the natural declarative semantics for positive Datalog.
 
-### 14.3. Suy diễn bán ngây thơ (*semi-naive evaluation*)
+### 14.3. Semi-Naive Evaluation
 
-Nếu ở mỗi vòng ta xét lại toàn bộ fact đã biết, bộ máy có thể lặp nhiều phép nối không tạo kết quả mới. Một cách tối ưu điển hình là chỉ dùng **phần fact vừa mới suy ra** ở vòng trước để tạo hệ quả tiếp theo, rồi hợp nhất vào tập đã có.
+Re-scanning every known fact in every round repeats many joins that produce nothing new. A standard optimization uses only the **newly derived facts** from the previous round to generate new consequences, then unions them into the total set.
 
-Ý tưởng này gọi là **semi-naive evaluation** trong đánh giá Datalog. Nó giảm việc xét lại các kết hợp đã biết, nhưng chi phí cụ thể còn phụ thuộc **số fact, số quy tắc, chiến lược lập chỉ mục và cấu trúc đồ thị**. Không thể suy rằng mọi truy vấn đệ quy đều có thời gian tuyến tính chỉ vì dùng semi-naive.
+This technique is called **semi-naive evaluation** in Datalog engines. It avoids redundant re-joins, though actual cost still depends on **fact counts, rules, indexing strategies, and graph structure**. One cannot conclude every recursive query runs in linear time merely because semi-naive evaluation is used.
 
-## 15. Tính đúng và tính đầy đủ của suy luận
+## 15. Soundness and Completeness of Inference
 
-Hai thuộc tính quan trọng khi nói “bộ máy suy luận cho kết quả chính xác”:
+Two key properties when saying "an inference engine produces accurate results":
 
-**Tính đúng (*soundness*):** mọi kết luận được báo là đúng đều thực sự **suy ra từ các fact và quy tắc** theo ngữ nghĩa đã chọn.
+**Soundness:** every conclusion reported as true actually **follows from the facts and rules** under the chosen semantics.
 
-**Tính đầy đủ (*completeness*):** mọi kết luận được hệ logic cho phép suy ra đều **có thể được tìm thấy** theo cơ chế suy luận trong phạm vi đã nêu.
+**Completeness:** every conclusion logically derivable under the system **can be found** by the inference mechanism within its stated scope.
 
-### 15.1. Ví dụ sai do quy tắc quá rộng
+### 15.1. Error from Overly Broad Rules
 
-Giả sử muốn định nghĩa quan hệ ông/bà–cháu nhưng viết:
+Suppose we try to define grandparent–grandchild but write:
 
 ~~~prolog
 grandparent(X, Z) :-
@@ -1030,54 +1030,54 @@ grandparent(X, Z) :-
     parent(W, Z).
 ~~~
 
-Quy tắc này **không nối Y với W**, nên có thể kết luận X là ông/bà của Z chỉ vì X có **một người con bất kỳ** và Z có **một cha/mẹ bất kỳ**, dù hai người không cùng người trung gian.
+This rule **fails to link Y and W**, so it concludes X is grandparent of Z whenever X has **any child** and Z has **any parent**, without sharing a middle person.
 
-Bộ máy Prolog có thể giải hoàn toàn đúng **theo quy tắc sai ấy**. Vấn đề nằm ở **đặc tả quan hệ**, không nhất thiết ở thuật toán hợp nhất. Vì vậy cần phân biệt:
+A Prolog engine solves **that buggy rule completely soundly**. The fault lies in the **relation specification**, not the unification algorithm. Hence distinguish:
 
-1. **Chương trình có biểu diễn đúng ý định nghiệp vụ không?**
-2. **Bộ máy có suy luận đúng từ chương trình đã cho không?**
+1. **Does the program express the intended business meaning?**
+2. **Does the engine reason soundly from the given program?**
 
-### 15.2. Tính đầy đủ logic không đồng nhất với việc Prolog DFS luôn dừng
+### 15.2. Logical Completeness Does Not Mean Prolog DFS Always Terminates
 
-Với các mệnh đề Horn xác định và một quy tắc chọn/search công bằng thích hợp, lý thuyết suy luận có kết quả đầy đủ theo phạm vi của nó. Nhưng một Prolog sử dụng **depth-first search** có thể đi mãi vào một nhánh đệ quy vô hạn và **không bao giờ tới nhánh khác có lời giải**.
+For definite Horn clauses with a fair selection/search rule, theoretical resolution is complete within its scope. Yet a Prolog using **depth-first search** can enter an infinite recursive branch and **never reach another branch containing a solution**.
 
-Do đó, khi sử dụng Prolog thực tế, cần phân biệt **hệ quả logic tồn tại** với **thứ tự và khả năng bộ máy in ra lời giải**. Tính đúng thường dễ phát biểu hơn tính đầy đủ vận hành nếu chương trình có vòng đệ quy hoặc thủ tục đặc biệt.
+Thus in practical Prolog, distinguish **logical existence of consequences** from **the order and ability of the engine to print answers**. Soundness is usually easier to guarantee than operational completeness when recursion or control primitives are present.
 
-### 15.3. Đúng trong cơ sở tri thức chưa chắc đúng ngoài đời
+### 15.3. True in the Knowledge Base Does Not Mean True in Reality
 
-Nếu fact `parent(lan,minh)` được nhập sai, bộ máy có thể suy ra hàng loạt quan hệ tổ tiên **đúng theo dữ liệu sai**. Hệ thống cần kiểm tra **nguồn dữ liệu, quyền thay đổi fact, độ tin cậy và thời điểm hiệu lực**, không chỉ chứng minh rằng quy tắc logic không có lỗi.
+If `parent(lan,minh)` is entered erroneously, the engine derives many ancestor facts **soundly from bad data**. Systems must verify **data provenance, mutation permissions, trustworthiness, and validity intervals**, not merely prove the logic rules are bug-free.
 
-## 16. Không chứng minh được khác với chứng minh là sai
+## 16. Not Provable Differs from Proven False
 
-Một bẫy tư duy rất quan trọng trong lập trình logic là phân biệt:
+A critical thinking trap in logic programming is distinguishing:
 
-1. **Có chứng minh rằng P đúng** từ cơ sở tri thức.
-2. **Có chứng minh rằng P sai** từ cơ sở tri thức.
-3. **Không có đủ dữ kiện để chứng minh P đúng hoặc sai**.
+1. **There is a proof that P is true** from the knowledge base.
+2. **There is a proof that P is false** from the knowledge base.
+3. **There is insufficient data to prove P true or false**.
 
-Trong đời thực và trong **logic thế giới mở** (*open-world assumption*), không tìm thấy thông tin chưa có nghĩa rằng thông tin đó sai.
+In real life and **open-world logic** (*open-world assumption*), failing to find information does not mean that information is false.
 
-Ví dụ cơ sở tri thức có:
+Suppose the knowledge base contains:
 
 ~~~prolog
 parent(lan, minh).
 ~~~
 
-Ta chưa biết liệu `parent(son,lan)` đúng hay không nếu dữ kiện không ghi. Không nên từ việc **chưa ghi nhận** suy ra rằng **Son chắc chắn không phải cha/mẹ của Lan**.
+We do not know whether `parent(son,lan)` holds if no record exists. From **not yet recorded**, we must not conclude **Son is definitely not Lan's parent**.
 
-### 16.1. Giả định thế giới đóng (*closed-world assumption*)
+### 16.1. Closed-World Assumption
 
-Nhiều hệ thống quy tắc hoặc cơ sở dữ liệu áp dụng cách hiểu:
+Many rule systems and databases apply this convention:
 
-> Trong phạm vi một quan hệ được xem là đầy đủ, những bộ không thể chứng minh từ dữ liệu và quy tắc sẽ được xử lý như không thuộc quan hệ.
+> Within a relation assumed to be complete, tuples not derivable from existing data and rules are treated as absent from the relation.
 
-Đó là một dạng **giả định thế giới đóng**. Nó hữu ích khi dữ liệu được quản lý đầy đủ trong một miền xác định, nhưng có thể gây kết luận sai trong miền dữ liệu **không đầy đủ hoặc đang đồng bộ chậm**.
+This is the **closed-world assumption**. It works well when data is completely managed within a defined scope, yet causes wrong conclusions when data is **incomplete or asynchronously lagging**.
 
-### 16.2. Phủ định theo thất bại trong Prolog
+### 16.2. Negation as Failure in Prolog
 
-Trong Prolog, toán tử `\+/1` được gọi là **negation as failure** (NAF): `\+ Goal` thành công nếu thử giải `Goal` **thất bại hữu hạn** theo cơ chế gọi đang sử dụng.
+In Prolog, `\+/1` is **negation as failure** (NAF): `\+ Goal` succeeds if trying to solve `Goal` **finitely fails** under the current evaluation strategy.
 
-Ví dụ:
+Example:
 
 ~~~prolog
 parent(lan, minh).
@@ -1090,27 +1090,27 @@ false.
 true.
 ~~~
 
-Kết quả `true` ở truy vấn thứ hai chỉ cho biết bộ máy **không tìm được chứng minh `parent(an,lan)` trong cơ sở tri thức này**. Nó không tự trở thành chứng cứ độc lập rằng quan hệ ấy là sai **trong thế giới thật**.
+The `true` output on the second query only indicates the engine **could not find a proof of `parent(an,lan)` in this KB**. It is not independent evidence that the relationship is false **in the real world**.
 
-### 16.3. Phủ định trên biến chưa ràng buộc dễ gây nhầm
+### 16.3. Negation with Unbound Variables Is Easy to Misuse
 
-Giả sử:
+Suppose:
 
 ~~~prolog
 parent(lan, minh).
 parent(lan, mai).
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~prolog
 ?- \+ parent(lan, X).
 false.
 ~~~
 
-**Không** có nghĩa “hãy liệt kê những X không phải con của Lan”. Nó hỏi **có thất bại khi tìm bất kỳ X nào là con Lan không?** Vì có `minh`, mục tiêu `parent(lan,X)` thành công và phủ định thất bại.
+This does **not** mean "list X who are not Lan's children." It asks **whether finding ANY child X of Lan fails?** Because `minh` exists, `parent(lan,X)` succeeds, so its negation fails.
 
-Muốn tìm người trong **một miền hữu hạn đã xác định** không phải con của Lan, cần tạo ứng viên rồi kiểm tra:
+To find individuals within a **defined finite domain** who are not Lan's children, generate candidates first then check:
 
 ~~~prolog
 person(son).
@@ -1124,97 +1124,97 @@ not_child_of_lan(X) :-
     \+ parent(lan, X).
 ~~~
 
-Đặt `person(X)` **trước** giúp X được ràng buộc vào những người đã ghi nhận, rồi `\+ parent(lan,X)` kiểm tra trên một giá trị cụ thể. Đây là một truy vấn **theo miền và giả định dữ liệu `parent` đầy đủ trong phạm vi đã chọn**, không phải phép chứng minh phủ định cổ điển đối với mọi người có thể tồn tại.
+Placing `person(X)` **first** binds X to recorded people, then `\+ parent(lan,X)` checks each concrete value. This is a **domain-bounded query assuming `parent` is complete within that scope**, not a classical proof of negation over all conceivable people.
 
-### 16.4. Phủ định cổ điển và thông tin phủ định tường minh
+### 16.4. Classical Negation and Explicit Negative Facts
 
-Trong logic cổ điển, **\(\neg P\)** có nghĩa P sai. Trong nhiều hệ Prolog, `\+ P` mang ý nghĩa vận hành **không chứng minh được P**. Một số ngôn ngữ logic còn hỗ trợ **phủ định tường minh** (*explicit/classical negation*) hoặc logic nhiều giá trị để biểu diễn thông tin “đã biết sai” khác với “chưa biết”.
+In classical logic, **\(\neg P\)** means P is false. In most Prologs, `\+ P` operationally means **P is not provable**. Some logic languages also support **explicit/classical negation** or multi-valued logics to represent "known false" distinctly from "unknown."
 
-Khi làm hệ tri thức thật, cần nêu rõ:
+When building real knowledge systems, clarify:
 
-- Quan hệ nào được xem là **đầy đủ**?
-- Có thể tồn tại dữ liệu **chưa ghi nhận** không?
-- Thông tin “không có bản ghi” là **âm tính**, **không biết** hay **không áp dụng**?
-- Nếu dữ liệu chưa đồng bộ giữa các dịch vụ, có được suy ra phủ định không?
+- Which relations are assumed **complete**?
+- Can **unrecorded** data exist?
+- Does "missing record" mean **negative**, **unknown**, or **not applicable**?
+- If data is out of sync across services, is inferring negation allowed?
 
-## 17. Phủ định, đệ quy và phân tầng trong Datalog
+## 17. Negation, Recursion, and Stratification in Datalog
 
-Với Datalog dương, việc thêm fact cơ sở chỉ làm tập hệ quả giữ nguyên hoặc tăng; đây là **tính đơn điệu**.
+In positive Datalog, adding base facts only keeps the consequence set equal or growing; this is **monotonicity**.
 
-Nếu thêm phủ định:
-
-~~~text
-eligible(X) nếu X là sinh viên và KHÔNG bị cấm đăng ký.
-~~~
-
-thì việc bổ sung một fact `banned(X)` có thể khiến kết quả `eligible(X)` trước đó **không còn đúng**. Đó là hành vi **không đơn điệu** của một loại truy vấn có phủ định.
-
-### 17.1. Vấn đề đệ quy xuyên phủ định
-
-Nếu có hai quy tắc khái niệm:
+If we add negation:
 
 ~~~text
-p(X) đúng nếu q(X) không đúng.
-q(X) đúng nếu p(X) không đúng.
+eligible(X) if X is a student and NOT banned from registration.
 ~~~
 
-thì việc xác định kết quả chỉ bằng cách “giả định mọi thứ chưa chứng minh là sai” có thể tạo vòng phụ thuộc khó xác định: để biết p phải biết q, để biết q lại phải biết p.
+then adding a fact `banned(X)` can cause a previously true `eligible(X)` to **stop holding**. This is **non-monotonic** behavior for queries containing negation.
 
-Không nên coi mọi chương trình chứa phủ định đều có một cách suy luận duy nhất và đơn giản. Các ngôn ngữ/hệ thống có thể chọn **stratified negation**, **well-founded semantics**, **stable model semantics** hoặc các chính sách khác, mỗi loại có hợp đồng riêng.
+### 17.1. The Problem of Recursion Through Negation
 
-### 17.2. Stratified negation ở mức khái niệm
+Given two conceptual rules:
 
-**Phân tầng** (*stratification*) yêu cầu những phụ thuộc **qua phủ định** đi từ tầng đang tính tới quan hệ đã được xác định ở **tầng thấp hơn**, không tạo chu trình phủ định không hợp lệ.
+~~~text
+p(X) holds if q(X) does not hold.
+q(X) holds if p(X) does not hold.
+~~~
 
-Ví dụ:
+trying to determine answers simply by "assuming everything unproved is false" creates an ambiguous cyclic dependency: knowing p requires knowing q, which requires knowing p.
 
-1. Tầng 1: tính tập `student` và `banned` từ fact.
-2. Tầng 2: tính `eligible` từ `student` và **phủ định** `banned`.
+Do not assume every program with negation has one simple, unique meaning. Engines choose **stratified negation**, **well-founded semantics**, **stable model semantics**, or other policies, each with its own contract.
 
-Khi đó, tầng 2 xét phủ định trên quan hệ `banned` đã có ngữ nghĩa rõ trong phạm vi tính. Tuy nhiên cú pháp cụ thể cho phủ định Datalog **khác nhau theo engine**, nên bài chỉ trình bày **ý tưởng**, không khẳng định một câu lệnh phủ định bất kỳ sẽ chạy giống nhau trên mọi công cụ.
+### 17.2. Stratified Negation Conceptually
 
-## 18. Hợp nhất khác đánh giá số học: `=`, `is`, `=:=`
+**Stratification** requires dependencies **through negation** to go from the current stratum down to relations completely determined in **lower strata**, avoiding invalid negative cycles.
 
-Một điểm dễ nhầm trong Prolog là **hạng tử biểu thức số học** và **giá trị phép tính** không giống nhau. Xét:
+Example:
+
+1. Stratum 1: compute `student` and `banned` from facts.
+2. Stratum 2: compute `eligible` from `student` and **negated** `banned`.
+
+Then Stratum 2 evaluates negation over a `banned` relation whose meaning is already fixed within scope. However, concrete Datalog syntax for negation **varies across engines**, so this lesson presents the **concept** without claiming any specific negation syntax runs identically across all tools.
+
+## 18. Unification Differs from Arithmetic Evaluation: `=`, `is`, `=:=`
+
+A common point of confusion in Prolog is that an **arithmetic expression term** differs from its **evaluated value**. Consider:
 
 ~~~prolog
 ?- X = 2 + 3.
 X = 2+3.
 ~~~
 
-Phép `=` **hợp nhất X với hạng tử có cấu trúc `+(2,3)`**. Nó **không tự cộng** thành 5.
+`=` **unifies X with the structured term `+(2,3)`**. It does **not evaluate** it to 5.
 
-Muốn **đánh giá** biểu thức số học:
+To **evaluate** an arithmetic expression:
 
 ~~~prolog
 ?- X is 2 + 3.
 X = 5.
 ~~~
 
-Muốn **so sánh giá trị số học** của hai biểu thức đã có đủ dữ kiện:
+To **compare numeric values** of two already-instantiated expressions:
 
 ~~~prolog
 ?- 5 =:= 2 + 3.
 true.
 ~~~
 
-### 18.1. Đổi hướng lời gọi chưa chắc hoạt động
+### 18.1. Reversing Call Direction May Not Work
 
 ~~~prolog
 ?- X is Y + 1.
 ~~~
 
-Nếu Y **chưa được gán giá trị số**, nhiều hệ Prolog sẽ phát sinh **instantiation error** thay vì tự suy ra Y từ X. `is/2` đánh giá biểu thức bên phải, không phải một quan hệ số học hai chiều tổng quát.
+If Y is **not yet bound to a number**, standard Prolog raises an **instantiation error** rather than solving for Y from X. `is/2` evaluates the right-hand side, rather than acting as a general bidirectional arithmetic relation.
 
-Đây là ví dụ quan trọng:
+Important takeaway:
 
-> Một quy tắc nhìn có vẻ “quan hệ” chưa chắc hỗ trợ mọi **hướng truy vấn** nếu nó dùng những thủ tục hoặc phép toán yêu cầu đối số đã được ràng buộc.
+> A rule that looks "relational" does not necessarily support every **query mode** if it uses primitives requiring already-bound arguments.
 
-### 18.2. Phép hợp nhất `=` và đồng nhất hạng tử `==`
+### 18.2. Unification `=` vs. Term Identity `==`
 
-Trong Prolog, `=` thử **hợp nhất**, tức có thể gán ràng buộc biến. `==` thường kiểm tra **hai hạng tử có đồng nhất về cấu trúc và biến hiện tại** hay không, không thực hiện hợp nhất mới.
+In Prolog, `=` attempts **unification**, which can bind variables. `==` tests whether **two terms are already identical in structure and current variable bindings**, without performing new unifications.
 
-Ví dụ:
+Example:
 
 ~~~prolog
 ?- X = 3.
@@ -1224,11 +1224,11 @@ X = 3.
 false.
 ~~~
 
-Truy vấn thứ hai có một **biến X còn tự do**, nên nó không đồng nhất với atom/số 3. Trong ngữ cảnh một chương trình lớn, kết quả của `==` còn phụ thuộc **biến đã bị ràng buộc trước đó hay chưa**.
+The second query has an **unbound variable X**, so it is not identical to the number 3. In larger programs, `==` outcomes depend on **whether variables were already bound earlier**.
 
-### 18.3. Ràng buộc số học (*constraint logic programming*)
+### 18.3. Arithmetic Constraints (*Constraint Logic Programming*)
 
-Một cách diễn đạt quan hệ số học linh hoạt hơn là dùng hệ **ràng buộc trên miền hữu hạn**, như thư viện `clpfd` trong SWI-Prolog:
+A more flexible way to express arithmetic relations uses **finite-domain constraint solvers**, such as `clpfd` in SWI-Prolog:
 
 ~~~prolog
 :- use_module(library(clpfd)).
@@ -1238,7 +1238,7 @@ between_three_and_five(X) :-
     X #> 2.
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~prolog
 ?- between_three_and_five(X), labeling([], [X]).
@@ -1247,9 +1247,9 @@ X = 4 ;
 X = 5.
 ~~~
 
-Ở đây `X in 1..5` và `X #> 2` **giới hạn miền giá trị**; `labeling/2` dùng để **liệt kê những giá trị** thỏa các ràng buộc. Số lượng và thứ tự lời giải có thể phụ thuộc phương pháp gán nhãn và tùy chọn.
+Here `X in 1..5` and `X #> 2` **constrain the value domain**; `labeling/2` **enumerates concrete values** satisfying constraints. Solution count and order depend on labeling strategies and options.
 
-### 18.4. Ràng buộc hai biến
+### 18.4. Two-Variable Constraints
 
 ~~~prolog
 sum_ten_small_first(X, Y) :-
@@ -1259,31 +1259,31 @@ sum_ten_small_first(X, Y) :-
     X #< Y.
 ~~~
 
-Ta muốn những cặp số nguyên trong \([0,10]\), tổng bằng 10 và X nhỏ hơn Y. Các cặp hợp lệ:
+We want integer pairs in \([0,10]\) summing to 10 with X less than Y. Valid pairs:
 
 ~~~text
 (0,10), (1,9), (2,8), (3,7), (4,6)
 ~~~
 
-Không nhất thiết phải viết vòng lặp tự chọn từng số nếu bộ giải ràng buộc có thể quản lý các miền. Nhưng việc **biểu diễn ràng buộc** không tự thay thế bước **liệt kê hay tìm một lời giải**, và không bảo đảm mọi bài toán ràng buộc đều dễ tính.
+We don't have to write manual nested loops to pick numbers when a constraint solver manages domains. Yet **stating constraints** does not replace **labeling or searching for a concrete solution**, nor guarantee every constraint problem is fast to solve.
 
-### 18.5. Phạm vi của CLP
+### 18.5. Scope of CLP
 
-**Constraint logic programming** kết hợp các quan hệ logic với bộ giải chuyên dụng cho một miền ràng buộc, ví dụ số nguyên hữu hạn, số thực hoặc quan hệ thời gian. Các thư viện có cú pháp, mức hỗ trợ và giới hạn khác nhau; ví dụ `#=/2`, `in/2` nói trên là của **CLP(FD)**, không phải cú pháp chung của Datalog hoặc mọi Prolog.
+**Constraint logic programming** combines logical relations with specialized solvers for constraint domains such as finite-domain integers, reals, or temporal relations. Libraries vary in syntax, support, and limits; `#=/2` and `in/2` above belong to **CLP(FD)**, not generic Datalog or every Prolog.
 
-## 19. Danh sách và đệ quy cấu trúc trong Prolog
+## 19. Lists and Structural Recursion in Prolog
 
-Ngoài những quan hệ lưu dưới dạng fact, Prolog có thể định nghĩa quan hệ trên **danh sách** bằng cách xét **danh sách rỗng** và **phần đầu–phần đuôi**.
+Besides relations stored as facts, Prolog defines relations on **lists** by splitting **empty lists** and **head–tail** patterns.
 
-Trong cú pháp:
+In syntax:
 
 ~~~prolog
 [Head | Tail]
 ~~~
 
-với danh sách `[a,b,c]`, ta có thể hợp nhất `Head=a` và `Tail=[b,c]`.
+for list `[a,b,c]`, unification yields `Head=a` and `Tail=[b,c]`.
 
-### 19.1. Quan hệ “một phần tử thuộc danh sách”
+### 19.1. List Membership Relation
 
 ~~~prolog
 my_member(X, [X | _]).
@@ -1292,12 +1292,12 @@ my_member(X, [_ | Tail]) :-
     my_member(X, Tail).
 ~~~
 
-Hai quy tắc có nghĩa:
+Two clauses mean:
 
-1. X là phần tử **đầu danh sách**.
-2. Hoặc X thuộc **phần đuôi**.
+1. X is the **first element** of the list.
+2. Or X belongs to the **tail**.
 
-Ví dụ:
+Example:
 
 ~~~prolog
 ?- my_member(b, [a,b,c]).
@@ -1309,9 +1309,9 @@ X = b ;
 X = c.
 ~~~
 
-Đối với danh sách hữu hạn đã biết và không có cấu trúc chu trình, mỗi bước đệ quy trên Tail làm **danh sách ngắn đi**, nên việc tìm lời giải dừng khi chạm danh sách rỗng.
+For a known finite acyclic list, each recursive step on `Tail` makes the **list shorter**, so search terminates upon reaching the empty list.
 
-### 19.2. Quan hệ nối danh sách
+### 19.2. List Append Relation
 
 ~~~prolog
 my_append([], Ys, Ys).
@@ -1320,18 +1320,18 @@ my_append([X | Xs], Ys, [X | Zs]) :-
     my_append(Xs, Ys, Zs).
 ~~~
 
-Đọc như một quan hệ ba ngôi:
+Read as a ternary relation:
 
-> `my_append(A,B,C)` đúng nếu C là danh sách thu được khi nối A rồi B.
+> `my_append(A,B,C)` holds if C is the list formed by appending B after A.
 
-Ví dụ:
+Example:
 
 ~~~prolog
 ?- my_append([a,b], [c], Result).
 Result = [a,b,c].
 ~~~
 
-Không chỉ dùng được theo hướng “biết A,B, tìm C”. Khi C đã biết, ta có thể tìm các cách phân tách thành tiền tố/hậu tố:
+It works not only in the "given A, B, find C" direction. When C is known, we can find prefix/suffix splits:
 
 ~~~prolog
 ?- my_append(Prefix, Suffix, [a,b]).
@@ -1340,11 +1340,11 @@ Prefix = [a],    Suffix = [b] ;
 Prefix = [a,b],  Suffix = [].
 ~~~
 
-Đây là ví dụ về **quan hệ có thể được truy vấn theo nhiều hướng** khi quy tắc được viết phù hợp. Tuy nhiên không nên khẳng định mọi hướng đều luôn kết thúc: `my_append(A,B,C)` với **cả ba biến tự do** có không gian các lời giải danh sách không bị chặn và có thể sinh mãi.
+This illustrates a **multi-directional relation** when clauses are structured properly. Still, never assume every query mode terminates: `my_append(A,B,C)` with **all three variables unbound** has an unbounded list-solution space and generates infinitely many lists.
 
-### 19.3. Trùng lời giải và ngữ nghĩa tập hợp
+### 19.3. Duplicate Solutions and Set Semantics
 
-Nếu hỏi:
+If we ask:
 
 ~~~prolog
 ?- my_member(X, [a,a]).
@@ -1352,15 +1352,15 @@ X = a ;
 X = a.
 ~~~
 
-Prolog có thể báo **hai lần cùng giá trị X=a** vì phần tử `a` xuất hiện ở hai vị trí. Điều này khác biểu diễn quan hệ thành một **tập hợp đơn giản** chỉ chứa phần tử a một lần.
+Prolog reports **`X=a` twice** because `a` appears in two positions. This differs from treating a relation as a **simple set** containing `a` once.
 
-Khi cần danh sách kết quả phân biệt, có thể thu thập/chuẩn hóa theo tập, ví dụ dùng `setof/3` trong Prolog với các điều kiện phù hợp. Cần chú ý rằng các hàm thu thập có **ngữ nghĩa đối với biến tự do và trường hợp không có lời giải**, không nên dùng chỉ vì muốn “xóa mọi trùng lặp” mà không đọc hợp đồng.
+To obtain distinct results, collect/deduplicate as a set, e.g., using `setof/3` in Prolog under appropriate conditions. Note that collection predicates have specific **semantics for free variables and empty-solution failure**, so always read their contracts before using them just to "deduplicate."
 
-## 20. Đệ quy, chu trình, tabling và điều kiện kết thúc
+## 20. Recursion, Cycles, Tabling, and Termination
 
-Lập trình logic rất thuận tiện để định nghĩa **quan hệ đệ quy**, nhưng phải hiểu khi nào các truy vấn **kết thúc**.
+Logic programming makes **recursive relations** easy to define, yet we must understand when queries **terminate**.
 
-### 20.1. Quan hệ truy cập trên đồ thị có chu trình
+### 20.1. Reachability on Graphs with Cycles
 
 ~~~prolog
 edge(a, b).
@@ -1370,17 +1370,17 @@ reach(X, Y) :- edge(X, Y).
 reach(X, Y) :- edge(X, Z), reach(Z, Y).
 ~~~
 
-Trên đồ thị này:
+On this graph:
 
-- `reach(a,b)` đúng do cạnh a→b.
-- `reach(a,a)` đúng do đường a→b→a gồm hai cạnh.
-- Có vô số **đường đi dạng walk** khác nhau nếu cho phép lặp cạnh, nhưng tập **cặp đỉnh có đường đi** vẫn hữu hạn.
+- `reach(a,b)` holds via edge a→b.
+- `reach(a,a)` holds via two-edge path a→b→a.
+- Infinitely many **walks** exist if repeating edges is allowed, yet the set of **reachable vertex pairs** is finite.
 
-Một Prolog DFS thông thường có thể liên tục tìm những chứng minh dài hơn qua chu trình, khiến truy vấn liệt kê mọi lời giải **không dừng** hoặc lặp lại cùng cặp kết quả.
+Standard Prolog DFS can keep finding longer proofs around the cycle, causing queries enumerating all solutions to **never terminate** or repeat pairs endlessly.
 
-### 20.2. Tabling: nhớ các kết quả phụ thuộc
+### 20.2. Tabling: Memoizing Subgoal Results
 
-Trong SWI-Prolog, có thể khai báo một vị từ đệ quy dùng **tabling**:
+In SWI-Prolog, a recursive predicate can declare **tabling**:
 
 ~~~prolog
 :- table reach/2.
@@ -1396,13 +1396,13 @@ reach(X, Y) :-
     reach(Z, Y).
 ~~~
 
-Tabling ghi nhớ các **lời gọi con và câu trả lời** theo cơ chế của hệ Prolog, tránh nhiều vòng suy luận lặp và giúp những quan hệ đệ quy với **số trạng thái hữu hạn** được giải theo kiểu điểm bất động.
+Tabling records **subgoals and answers** per the Prolog engine's mechanism, avoiding repeated cyclic derivations and evaluating recursive relations with **finitely many states** in fixed-point fashion.
 
-**Không suy rằng tabling bảo đảm kết thúc mọi chương trình Prolog:** nếu chương trình liên tục **sinh hạng tử mới vô hạn**, dùng các ràng buộc có miền vô hạn hoặc có hiệu ứng đặc biệt, số trạng thái/tập lời giải có thể không hữu hạn.
+**Do not assume tabling guarantees termination for every Prolog program:** if a program keeps **generating unbounded new terms**, uses infinite-domain constraints, or triggers special effects, state/answer sets can still be infinite.
 
-### 20.3. Tập nút đã thăm và giới hạn độ sâu
+### 20.3. Visited Sets and Depth Bounds
 
-Nếu chỉ cần kiểm tra một đường đi, một thuật toán tìm kiếm đồ thị thông thường có thể dùng:
+When checking only for path existence, a standard graph search algorithm can use:
 
 ~~~text
 visited = {}
@@ -1418,70 +1418,70 @@ while queue not empty:
 return false
 ~~~
 
-Đây là **mã giả BFS**, không phải cú pháp Prolog. Nó minh họa một chiến lược khác: lưu các nút đã xét để tránh quay lại chu trình. Nếu không gian đỉnh hữu hạn và danh sách kề được truy cập thích hợp, BFS có thể chạy trong \(O(V+E)\) cho một truy vấn tìm đường đi.
+This is **BFS pseudocode**, not Prolog syntax. It shows an alternative strategy: tracking visited nodes to avoid revisiting cycles. On finite graphs with adjacency lists, BFS runs in \(O(V+E)\) for a reachability query.
 
-Sự khác nhau ở đây là: **quy tắc logic phát biểu quan hệ đường đi**, còn **chiến lược đánh giá quan hệ** quyết định có dùng DFS, BFS, tabling, điểm bất động hay một cách khác.
+The key distinction is: **logic rules state the path relation**, while the **evaluation strategy** decides between DFS, BFS, tabling, fixed point, or other methods.
 
-### 20.4. Điều kiện dừng nên là một phần của thiết kế
+### 20.4. Termination Should Be Part of Design
 
-Trước khi đưa một quy tắc đệ quy vào sản phẩm, hãy hỏi:
+Before deploying recursive rules to production, ask:
 
-- Có **trường hợp cơ sở** không?
-- Mỗi bước có tạo tiến triển trong một miền hữu hạn hoặc một độ đo được chặn không?
-- Dữ liệu có thể chứa **chu trình** không?
-- Truy vấn có yêu cầu **mọi** lời giải hay chỉ **một** lời giải?
-- Bộ máy có **tabling/nhớ kết quả** không?
-- Có giới hạn tài nguyên nếu dữ liệu độc hại hoặc lỗi không?
+- Is there a **base case**?
+- Does each step make progress within a finite domain or bounded measure?
+- Can data contain **cycles**?
+- Does the query ask for **all** solutions or **one** solution?
+- Does the engine provide **tabling/memoization**?
+- Are resource limits enforced against malicious or malformed inputs?
 
-Một định nghĩa trông hợp lý về mặt logic vẫn có thể tạo quy trình tìm kiếm không kết thúc khi triển khai.
+A logically clean definition can still trigger non-terminating search at runtime.
 
-## 21. Tìm tất cả lời giải, tìm một lời giải và dấu cut
+## 21. Finding All Solutions, One Solution, and the Cut
 
-Trong Prolog, một truy vấn có thể có **không, một hoặc nhiều** phép thế biến thỏa. Ba yêu cầu khác nhau:
+In Prolog, a query can have **zero, one, or many** satisfying substitutions. Three distinct requirements:
 
-1. **Kiểm tra tồn tại:** chỉ cần biết có ít nhất một lời giải.
-2. **Tìm một lời giải:** cần một phép thế thỏa điều kiện.
-3. **Tìm tất cả lời giải:** cần liệt kê hoặc thu thập mọi phép thế trong phạm vi truy vấn.
+1. **Existence check:** just verify at least one solution exists.
+2. **Find one solution:** obtain a single valid substitution.
+3. **Find all solutions:** enumerate or collect all substitutions within query scope.
 
-### 21.1. `once/1` và giới hạn lời giải
+### 21.1. `once/1` and Limiting Solutions
 
-Trong SWI-Prolog:
+In SWI-Prolog:
 
 ~~~prolog
 first_child(Parent, Child) :-
     once(parent(Parent, Child)).
 ~~~
 
-`once/1` chỉ giữ **lời giải thành công đầu tiên** của mục tiêu đã cho theo chiến lược tìm kiếm. Với fact `parent(lan,minh)` đặt trước `parent(lan,mai)`, `first_child(lan,Child)` thường cho **Child=minh**.
+`once/1` keeps only the **first successful solution** found by the search strategy. With `parent(lan,minh)` placed before `parent(lan,mai)`, `first_child(lan,Child)` yields **Child=minh**.
 
-Nhưng “đầu tiên” ở đây là **thứ tự thử luật/fact** của bộ máy, **không phải** nghĩa “người con sinh sớm nhất” nếu dữ liệu không có ngày sinh hoặc quy tắc sắp xếp tương ứng.
+Yet "first" here reflects **clause/fact ordering** in the engine, **not** "oldest child" unless dates or explicit sorting rules exist.
 
-### 21.2. Cut (`!`) có thể đổi lời giải
+### 21.2. Cut (`!`) Can Change Solutions
 
-Prolog có toán tử điều khiển `!` gọi là **cut**, dùng để cắt bớt các lựa chọn quay lui theo phạm vi ngữ nghĩa cụ thể. Nó hữu ích trong một số cài đặt, nhưng có thể khiến **kết quả phụ thuộc mạnh vào thứ tự mệnh đề và mục tiêu**.
+Prolog includes the control operator `!`, called **cut**, which prunes backtracking choices within a defined scope. While useful in some implementations, it can make **results heavily dependent on clause and goal order**.
 
-Không nên dùng cut chỉ để “làm chương trình nhanh hơn” trước khi chứng minh rằng những lựa chọn bị bỏ **không chứa lời giải cần giữ**. Một quy tắc quan hệ có thể đúng khi không dùng cut nhưng mất tính đầy đủ khi thêm cut sai vị trí.
+Do not insert cut just to "make the program faster" before proving the pruned choices **contain no needed solutions**. A relational rule can be complete without cut yet lose completeness if a cut is misplaced.
 
-### 21.3. `findall/3` không tự xóa lời giải trùng
+### 21.3. `findall/3` Does Not Deduplicate Solutions
 
-Trong SWI-Prolog, kiểu truy vấn:
+In SWI-Prolog, a query like:
 
 ~~~prolog
 ?- findall(Child, parent(lan, Child), Children).
 Children = [minh, mai].
 ~~~
 
-thu thập những giá trị của `Child` từ các lời giải. Nếu một mục tiêu sinh cùng lời giải nhiều lần, `findall/3` có thể giữ **nhiều bản sao**, vì nó thu thập các lần thành công, không tự coi kết quả là một tập.
+collects `Child` values across solutions. If a goal yields the same solution multiple times, `findall/3` retains **multiple copies**, because it collects every proof success rather than treating output as a set.
 
-Nếu bài toán muốn **tập phần tử duy nhất**, cần nói rõ cách loại trùng. Nếu muốn **số lần chứng minh**, việc xóa trùng có thể làm mất thông tin; chọn đúng mô hình kết quả cho yêu cầu.
+If the problem needs a **unique set**, specify deduplication explicitly. If it needs **proof counts**, deduplicating loses information; choose the result model matching the requirement.
 
-## 22. Độ phức tạp của suy luận logic
+## 22. Complexity of Logic Inference
 
-**Khai báo vài dòng quy tắc không có nghĩa xử lý có chi phí hằng số.** Chi phí phụ thuộc số fact, cấu trúc chỉ mục, tính đệ quy, thứ tự mục tiêu, cách đánh giá và kích thước kết quả.
+**Writing a few declarative rules does not mean constant-time execution.** Cost depends on fact counts, indexing structures, recursion, goal ordering, evaluation strategy, and output size.
 
-### 22.1. Phép nối hai quan hệ
+### 22.1. Joining Two Relations
 
-Quy tắc:
+Rule:
 
 ~~~prolog
 grandparent(X, Z) :-
@@ -1489,50 +1489,50 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-tương ứng **nối quan hệ** `Parent(X,Y)` với `Parent(Y,Z)` trên biến chung Y.
+corresponds to **joining** `Parent(X,Y)` with `Parent(Y,Z)` on shared variable Y.
 
-Nếu chỉ có m fact `parent`, một cách đánh giá ngây thơ kiểm tra **mọi cặp fact** có thể xét tới \(m^2\) cặp. Với cấu trúc lập chỉ mục theo người trung gian, hash join hoặc kỹ thuật nối khác, số phép kiểm tra có thể giảm đáng kể, tùy **độ phân bố dữ liệu và số kết quả thực sự**.
+With m `parent` facts, a naive evaluation checking **every pair of facts** inspects up to \(m^2\) pairs. With indexing on the middle person, hash joins, or other join algorithms, checks drop dramatically depending on **data distribution and actual output size**.
 
-Không nên tự gán \(\Theta(m^2)\) cho mọi engine hoặc mọi truy vấn này. Đó là **một cận cho chiến lược xét cặp ngây thơ**, không phải định luật của lập trình logic.
+Do not label this query \(\Theta(m^2)\) across every engine or dataset. That is an **upper bound for naive nested-pair scanning**, not a universal law of logic programming.
 
-### 22.2. Kích thước kết quả đặt ra chặn dưới
+### 22.2. Output Size Sets a Lower Bound
 
-Trong đồ thị có V đỉnh, quan hệ `reach(X,Y)` có thể chứa tới **\(V^2\) cặp** nếu mọi đỉnh đều đi tới được mọi đỉnh, và quan hệ đường đi cho phép X=Y khi có chu trình.
+In a graph with V vertices, `reach(X,Y)` can contain up to **\(V^2\) pairs** if every vertex reaches every vertex and cycles allow X=Y.
 
-Vì vậy, một yêu cầu **xuất toàn bộ quan hệ reach** có thể phải xuất \(\Theta(V^2)\) bản ghi ngay cả khi việc suy luận được tối ưu. Không thể hứa chi phí \(O(\log V)\) cho việc ghi hàng triệu kết quả.
+Thus a request to **output the entire `reach` relation** must emit \(\Theta(V^2)\) records even with optimal inference. You cannot promise \(O(\log V)\) total cost when writing millions of output rows.
 
-### 22.3. Backtracking có thể bùng nổ tổ hợp
+### 22.3. Backtracking Can Explode Combinatorially
 
-Giả sử truy vấn có k bước, mỗi bước chọn một trong b lựa chọn độc lập trong trường hợp xấu. Không gian nhánh có thể tăng theo:
+Suppose a query has k steps, each offering b independent choices in the worst case. Branch space can grow as:
 
 \[
 b^k.
 \]
 
-Một số chiến lược backtracking có thể phải duyệt rất nhiều nhánh trước khi tìm lời giải hoặc chứng minh không có lời giải. Nhưng đây là **minh họa khả năng bùng nổ tìm kiếm**, không phải kết luận rằng mọi chương trình Prolog đều có thời gian \(\Theta(b^k)\).
+Backtracking strategies may explore huge portions of that tree before finding a solution or proving none exists. This **illustrates search explosion**, not a claim that every Prolog program takes \(\Theta(b^k)\) time.
 
-### 22.4. Chỉ mục, thứ tự truy vấn và tabling
+### 22.4. Indexing, Goal Ordering, and Tabling
 
-Một hệ thống có thể cải thiện hiệu năng bằng:
+Systems improve performance by:
 
-- **Lập chỉ mục** các vị từ thường được tra theo đối số.
-- **Lọc sớm** những điều kiện có tính chọn lọc cao, nếu việc đổi thứ tự an toàn theo ngữ nghĩa.
-- **Tabling/memoization** những mục tiêu đệ quy lặp lại.
-- **Semi-naive evaluation** cho suy luận tiến.
-- **Giới hạn miền truy vấn** bằng dữ kiện được ràng buộc trước.
-- **Đo đạc** trên phân bố dữ liệu thật, kể cả trường hợp thiếu dữ liệu và chu trình.
+- **Indexing** predicates frequently queried on specific arguments.
+- **Filtering early** on highly selective conditions when reordering is semantically safe.
+- **Tabling/memoizing** repeated recursive subgoals.
+- **Semi-naive evaluation** for forward chaining.
+- **Bounding query domains** with already-instantiated facts.
+- **Measuring** on realistic data distributions, including sparse data and cycles.
 
-Những cách này tác động đến **thuật toán thực thi**, không thay đổi ý định **quan hệ logic** của chương trình nếu được áp dụng bằng phép biến đổi bảo toàn ngữ nghĩa.
+These alter the **execution algorithm** without changing the **logical relational meaning** when applied via semantics-preserving transformations.
 
-### 22.5. Tài nguyên, tính dừng và người dùng không tin cậy
+### 22.5. Resources, Termination, and Untrusted Users
 
-Nếu một API cho phép người dùng gửi truy vấn tùy ý tới một bộ máy logic, đầu vào có thể tạo **tìm kiếm rất sâu, bùng nổ lời giải hoặc tiêu hao bộ nhớ**. Cần thiết kế **giới hạn thời gian, số lời giải, mức đệ quy, quyền truy cập dữ liệu và loại vị từ được phép gọi**, không chỉ dựa vào việc truy vấn là “khai báo”.
+If an API accepts arbitrary user queries against a logic engine, inputs can trigger **deep search, solution explosion, or memory exhaustion**. Enforce **timeouts, solution limits, recursion limits, data access controls, and whitelisted predicates**, rather than trusting queries simply because they are "declarative."
 
-Đặc biệt, Prolog có những vị từ I/O và meta-call; hệ thống không nên thực thi trực tiếp **mã Prolog tùy ý do người dùng không tin cậy cung cấp** bằng quyền của server nếu chưa có môi trường cách ly và chính sách bảo mật chặt chẽ.
+In particular, Prolog includes I/O and meta-call predicates; servers must never execute **arbitrary untrusted Prolog code** with server privileges without strict sandboxing and security policies.
 
-## 23. Ví dụ thực tế: suy luận điều kiện đăng ký học phần
+## 23. Practical Example: Inferring Course Enrollment Prerequisites
 
-Giả sử một nền tảng học tập có các học phần:
+Suppose a learning platform has courses:
 
 ~~~text
 fundamentals ───┐
@@ -1540,9 +1540,9 @@ fundamentals ───┐
 logic ──────────┘
 ~~~
 
-Để học `algorithms`, học viên phải hoàn thành **cả fundamentals lẫn logic**. Để học `systems`, học viên phải hoàn thành `algorithms`. Ta mô hình hóa các quan hệ thay vì viết một chuỗi câu lệnh `if` riêng cho từng người.
+To take `algorithms`, a learner must complete **both fundamentals and logic**. To take `systems`, a learner must complete `algorithms`. We model these relations instead of writing custom `if` chains per student.
 
-### 23.1. Các dữ kiện
+### 23.1. Base Facts
 
 ~~~prolog
 student(anh).
@@ -1562,16 +1562,16 @@ completed(anh, logic).
 completed(binh, fundamentals).
 ~~~
 
-**Quy ước đối số:**
+**Argument conventions:**
 
-- `prerequisite(Required, Course)`: Required là học phần phải hoàn thành **trước** Course.
-- `completed(Student, Course)`: Student đã hoàn thành Course.
+- `prerequisite(Required, Course)`: `Required` must be completed **before** `Course`.
+- `completed(Student, Course)`: `Student` has completed `Course`.
 
-**Quan trọng:** chương trình dưới đây là một **mô hình học tập**; nó giả định các dữ kiện `completed/2` có thẩm quyền và danh sách `prerequisite/2` là **đầy đủ**. Nếu có kỳ thi xếp lớp, miễn tiên quyết, điểm tối thiểu, học phần thay thế hoặc lớp đã đủ chỗ thì cần bổ sung quy tắc.
+**Important:** this program is a **learning model**; it assumes `completed/2` facts are authoritative and `prerequisite/2` is **complete**. Placement tests, prerequisite waivers, minimum grades, course substitutions, or seat limits require additional rules.
 
-### 23.2. Quy tắc “đủ tiên quyết”
+### 23.2. "All Prerequisites Completed" Rule
 
-Ta có thể viết:
+We can write:
 
 ~~~prolog
 all_prerequisites_completed(Student, Course) :-
@@ -1583,13 +1583,13 @@ all_prerequisites_completed(Student, Course) :-
     ).
 ~~~
 
-Trong SWI-Prolog, `forall(Generator,Test)` kiểm tra rằng **với mỗi** cách `Generator` tạo lời giải, `Test` thành công. Với mỗi quan hệ `prerequisite(Required,Course)`, cần có `completed(Student,Required)`.
+In SWI-Prolog, `forall(Generator,Test)` checks that **for every** solution produced by `Generator`, `Test` succeeds. For every `prerequisite(Required,Course)`, `completed(Student,Required)` must hold.
 
-**Lưu ý logic:** nếu một học phần **không có tiên quyết**, `Generator` không có lời giải và `forall` thành công theo quy tắc “đúng với mọi phần tử của tập rỗng” (*vacuous truth*). Đây thường là điều ta muốn: học phần nhập môn không yêu cầu tiên quyết.
+**Logical note:** if a course has **no prerequisites**, `Generator` yields zero solutions and `forall` succeeds by **vacuous truth**. That matches domain intent: introductory courses require no prerequisites.
 
-### 23.3. Quy tắc “được phép đăng ký tiếp”
+### 23.3. "Eligible to Enroll" Rule
 
-Giả sử một học viên **không đăng ký lại học phần đã hoàn thành**:
+Suppose a student **cannot re-enroll in an already completed course**:
 
 ~~~prolog
 can_enroll(Student, Course) :-
@@ -1602,16 +1602,16 @@ can_enroll(Student, Course) :-
     ).
 ~~~
 
-Đầu quy tắc biểu diễn kết luận; thân quy tắc yêu cầu:
+The rule head states the conclusion; the body requires:
 
-1. Student có trong danh sách học viên.
-2. Course có trong danh sách học phần.
-3. Student chưa có fact `completed(Student,Course)`.
-4. Với **mọi** học phần tiên quyết của Course, Student đã hoàn thành học phần ấy.
+1. `Student` is in the student list.
+2. `Course` is in the course list.
+3. `Student` does not yet have a `completed(Student,Course)` fact.
+4. For **every** prerequisite of `Course`, `Student` has completed that course.
 
-Điều kiện phủ định được xét **sau** `student` và `course`, để hai biến đã có giá trị cụ thể khi kiểm tra. Quy tắc sử dụng giả định thế giới đóng đối với `completed` trong phạm vi quản lý của nền tảng.
+Negation is evaluated **after** `student` and `course` so both variables are bound when checked. The rule applies a closed-world assumption for `completed` within the platform's managed scope.
 
-### 23.4. Truy vấn và lời giải dự kiến
+### 23.4. Queries and Expected Answers
 
 ~~~prolog
 ?- can_enroll(anh, algorithms).
@@ -1630,53 +1630,53 @@ true.
 Student = anh.
 ~~~
 
-Giải thích:
+Explanation:
 
-| Truy vấn | Kết quả | Lý do |
+| Query | Result | Reason |
 |---|---|---|
-| Anh học algorithms | Được | Đã hoàn thành fundamentals và logic |
-| Bình học algorithms | Chưa được | Chưa có fact hoàn thành logic |
-| Anh học systems | Chưa được | Chưa có fact hoàn thành algorithms |
-| Bình học logic | Được | Logic không có tiên quyết, Bình chưa hoàn thành |
-| Tìm học viên đủ điều kiện algorithms | Anh | Trong dữ liệu đã cho, chỉ Anh đủ cả hai học phần |
+| Anh takes algorithms | Allowed | Completed both fundamentals and logic |
+| Binh takes algorithms | Not yet | Missing completion fact for logic |
+| Anh takes systems | Not yet | Missing completion fact for algorithms |
+| Binh takes logic | Allowed | Logic has no prerequisites, Binh hasn't completed it |
+| Find student eligible for algorithms | Anh | On the given data, only Anh meets both |
 
-### 23.5. Tính đúng phụ thuộc vào dữ liệu và thời điểm
+### 23.5. Correctness Depends on Data and Timing
 
-Nếu fact `completed(binh,logic)` được thêm, kết quả `can_enroll(binh,algorithms)` sẽ đổi thành **đúng** theo mô hình. Nếu fact đó được nhập do nhầm lẫn, hệ thống có thể **cho phép sai** dù quy tắc vẫn chạy đúng.
+If fact `completed(binh,logic)` is added, `can_enroll(binh,algorithms)` switches to **true** in the model. If entered mistakenly, the system **permits wrongly** despite bug-free rules.
 
-Trong ứng dụng thật, cần:
+In real applications, you must:
 
-- Xác thực người cập nhật kết quả học phần.
-- Quy định **thời điểm có hiệu lực** của kết quả hoàn thành.
-- Bảo vệ dữ liệu trước các cập nhật đồng thời hoặc bản sao chưa đồng bộ.
-- Kiểm tra tình trạng lớp mở, chỉ tiêu và những ràng buộc ngoài tiên quyết tại thời điểm ghi đăng ký.
+- Authenticate who updates completion records.
+- Specify **effective timestamps** of completion results.
+- Protect data against concurrent updates or stale replicas.
+- Check course open status, seat quotas, and non-prerequisite constraints at enrollment write time.
 
-**Suy luận rằng học viên đủ điều kiện** không đồng nghĩa với **đã ghi nhận đăng ký thành công**. Lớp ứng dụng vẫn phải thực hiện cập nhật trong ranh giới giao dịch phù hợp.
+**Inferring a student is eligible** does not mean **enrollment succeeded**. The application layer still executes writes inside proper transaction boundaries.
 
-### 23.6. Từ kết luận tới giải thích “vì sao”
+### 23.6. From Conclusion to "Why" Explanations
 
-Nếu người dùng hỏi “Vì sao Bình chưa học được algorithms?”, chỉ trả `false` là chưa đủ hữu ích. Hệ thống có thể xây một **cây chứng minh/thiếu chứng minh**:
+If a user asks "Why can't Binh enroll in algorithms?", returning `false` alone is unhelpful. The system can build a **proof/missing-proof tree**:
 
 ~~~text
 can_enroll(binh, algorithms)?
-    student(binh)                       : có fact
-    course(algorithms)                  : có fact
-    completed(binh, algorithms)         : không có
+    student(binh)                       : fact present
+    course(algorithms)                  : fact present
+    completed(binh, algorithms)         : absent
     prerequisites:
-       fundamentals → completed(binh,fundamentals) : có
-       logic        → completed(binh,logic)        : không có
+       fundamentals → completed(binh,fundamentals) : present
+       logic        → completed(binh,logic)        : absent
 
-Kết luận theo KB: chưa đủ điều kiện đăng ký algorithms
-Lý do được phát hiện: thiếu fact completed(binh,logic)
+Conclusion per KB: not eligible to enroll in algorithms
+Detected reason: missing fact completed(binh,logic)
 ~~~
 
-Trong trường hợp thông tin hoàn thành chưa đồng bộ, câu giải thích chính xác về mặt hệ thống nên nói **“chưa ghi nhận học phần logic đã hoàn thành”** thay vì khẳng định chắc chắn học viên **thực sự chưa học xong**. Cách diễn đạt phản ánh **giới hạn tri thức của dữ liệu**.
+When completion data might be out of sync, an accurate system message should say **"completion of logic is not yet recorded"** rather than claiming the student **definitely has not finished it**. Phrasing reflects the **epistemic limits of stored data**.
 
-## 24. Liên hệ với cơ sở dữ liệu và SQL
+## 24. Connection to Databases and SQL
 
-Về hình thức, fact quan hệ giống các **hàng** trong bảng. Quy tắc có nhiều mục tiêu giống phép **JOIN**, điều kiện bằng nhau và chiếu (*projection*) trong đại số quan hệ.
+Structurally, relational facts resemble **rows** in a table. Multi-goal rules resemble **JOIN**, equality conditions, and **projection** in relational algebra.
 
-Giả sử bảng `parent` có hai cột `parent_id` và `child_id`. Một truy vấn tìm ông/bà–cháu:
+Suppose table `parent` has columns `parent_id` and `child_id`. Querying grandparent–grandchild pairs:
 
 ~~~sql
 SELECT
@@ -1687,7 +1687,7 @@ JOIN parent AS p2
     ON p1.child_id = p2.parent_id;
 ~~~
 
-Đối chiếu với quy tắc:
+Compare with the rule:
 
 ~~~prolog
 grandparent(X, Z) :-
@@ -1695,17 +1695,17 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-Ta thấy:
+Notice:
 
-- `p1.child_id = p2.parent_id` đóng vai trò **biến chung Y**.
-- `p1.parent_id` và `p2.child_id` tương ứng **X và Z**.
-- Kết quả là các cặp ông/bà–cháu được suy ra từ **hai liên kết cha/mẹ**.
+- `p1.child_id = p2.parent_id` acts as the **shared variable Y**.
+- `p1.parent_id` and `p2.child_id` correspond to **X and Z**.
+- Output consists of grandparent–grandchild pairs derived from **two parent links**.
 
-### 24.1. SQL và Datalog khác nhau ở ngữ nghĩa kết quả
+### 24.1. SQL and Datalog Differ in Output Semantics
 
-SQL mặc định thường dùng **ngữ nghĩa đa tập** (*bag semantics*): những hàng trùng có thể xuất hiện nhiều lần nếu không dùng `DISTINCT` hoặc cơ chế khác. Datalog dương cơ bản thường có **ngữ nghĩa tập hợp**: một bộ quan hệ được xem là một phần tử duy nhất dù có nhiều chứng minh.
+Default SQL uses **bag semantics** (*multiset*): duplicate rows can appear multiple times without `DISTINCT` or another mechanism. Basic positive Datalog uses **set semantics**: a tuple belongs to a relation once regardless of how many proof paths derive it.
 
-Vì vậy, để đối chiếu theo tập quan hệ, đôi khi SQL cần:
+Hence to match relational set semantics, SQL sometimes uses:
 
 ~~~sql
 SELECT DISTINCT
@@ -1716,11 +1716,11 @@ JOIN parent AS p2
     ON p1.child_id = p2.parent_id;
 ~~~
 
-Điều này không có nghĩa `DISTINCT` luôn nên được thêm vào mọi truy vấn SQL; nó có chi phí và phải phục vụ đúng **ngữ nghĩa kết quả mà ứng dụng cần**.
+This does not mean `DISTINCT` belongs on every SQL query; it carries cost and should match the **semantics the application actually needs**.
 
-### 24.2. Truy vấn đệ quy trong hệ quản trị dữ liệu
+### 24.2. Recursive Queries in Relational Databases
 
-Để tìm **mọi cặp đỉnh có thể đi tới** từ bảng `edge(source,target)`, một số hệ CSDL quan hệ hỗ trợ **recursive common table expressions**:
+To find **all reachable vertex pairs** from table `edge(source,target)`, relational DBMSs support **recursive common table expressions**:
 
 ~~~sql
 WITH RECURSIVE reach(source, target) AS (
@@ -1736,26 +1736,26 @@ WITH RECURSIVE reach(source, target) AS (
 SELECT source, target FROM reach;
 ~~~
 
-Trong ngữ nghĩa quan hệ với `UNION` loại trùng, phần cơ sở lấy cạnh trực tiếp; phần đệ quy nối đường đã biết với một cạnh tiếp theo. Với đồ thị hữu hạn và cách triển khai tuân thủ khả năng đệ quy tương ứng, nó tính ra quan hệ đường đi tương tự Datalog `reach`.
+Under relational semantics with deduplicating `UNION`, the base branch takes direct edges; the recursive branch extends known paths by one edge. On finite graphs under compliant recursive CTE implementations, this computes reachability similarly to Datalog `reach`.
 
-**Chú ý tính di động:** cú pháp, hạn mức đệ quy, tối ưu và cách dừng trên chu trình khác nhau giữa các hệ quản trị. `UNION ALL` không loại trùng giống `UNION`, nên trên đồ thị có chu trình có thể làm sinh lặp hàng vô hạn trong những thiết kế truy vấn không có điều kiện dừng khác.
+**Portability note:** syntax, recursion limits, optimization, and cycle termination vary across DBMSs. `UNION ALL` does not deduplicate like `UNION`, so on cyclic graphs it can generate rows indefinitely unless another stopping condition exists.
 
-### 24.3. CSDL giúp lưu dữ kiện, bộ quy tắc giúp suy luận
+### 24.3. Databases Store Facts, Rule Engines Reason
 
-Tách rõ:
+Separate clearly:
 
-- **Dữ kiện:** lưu trong bảng, tệp cấu hình, sự kiện hoặc bộ nhớ.
-- **Quy tắc:** được viết trong logic/Datalog/SQL, ngôn ngữ ứng dụng hoặc một rule engine.
-- **Cập nhật:** thao tác có trạng thái, phải xử lý quyền, giao dịch và đồng thời.
-- **Suy luận:** biến dữ kiện hiện có thành những hệ quả theo đặc tả.
+- **Facts:** stored in tables, config files, events, or memory.
+- **Rules:** written in logic/Datalog/SQL, application code, or a rule engine.
+- **Updates:** stateful operations requiring permissions, transactions, and concurrency control.
+- **Inference:** deriving consequences from current facts per specification.
 
-Một truy vấn logic đúng không tự bảo vệ **tính nguyên tử của việc ghi**. Nếu kết quả suy luận được dùng để quyết định cấp quyền hoặc trừ tồn kho, cần kiểm tra tính hiện hành của dữ liệu trong ranh giới nghiệp vụ thích hợp.
+A sound logic query does not protect **write atomicity**. When inferred results govern granting permissions or deducting stock, re-verify data freshness within the appropriate business transaction.
 
-## 25. Liên hệ với hệ điều hành, mạng và kiểm soát quyền
+## 25. Connection to Operating Systems, Networks, and Access Control
 
-### 25.1. Quy tắc phân quyền đơn giản
+### 25.1. Simple Role-Based Access Rules
 
-Ví dụ một ứng dụng có người dùng và vai trò:
+Suppose an application has users and roles:
 
 ~~~prolog
 has_role(alice, editor).
@@ -1770,7 +1770,7 @@ can_do(User, Action) :-
     grants(Role, Action).
 ~~~
 
-Theo cơ sở tri thức này:
+Under this knowledge base:
 
 ~~~prolog
 ?- can_do(alice, edit).
@@ -1783,79 +1783,79 @@ false.
 true.
 ~~~
 
-Đây là phiên bản **rất nhỏ của phân quyền theo vai trò** (*role-based access control*, RBAC). Trong hệ thống thật, thường còn cần:
+This is a **minimal model of role-based access control** (RBAC). Production systems also typically need:
 
-- **Tài nguyên cụ thể:** người dùng có thể sửa tệp A nhưng không được sửa tệp B.
-- **Ngữ cảnh:** quyền có thể phụ thuộc tổ chức, dự án, thời điểm hoặc tình trạng tài nguyên.
-- **Ưu tiên deny/allow:** phải quy định xử lý khi có các quy tắc chồng chéo.
-- **Nhận dạng:** fact `has_role` phải đến từ nguồn tin cậy.
-- **Tính mới của dữ liệu:** quyền vừa bị thu hồi có được áp dụng ngay không?
+- **Specific resources:** a user may edit file A but not file B.
+- **Context:** permissions depending on organization, project, time, or resource status.
+- **Deny/allow precedence:** rules when policies overlap.
+- **Authentication:** ensuring `has_role` facts come from an authoritative source.
+- **Freshness:** whether a just-revoked permission takes effect immediately.
 
-Không được lấy một quy tắc `can_do` mẫu rồi dùng trực tiếp làm **hệ thống phân quyền sản xuất** mà không thiết kế các yếu tố ấy.
+Never take a toy `can_do` rule and deploy it directly as a **production authorization system** without designing these safeguards.
 
-### 25.2. Phân quyền tại ranh giới hệ điều hành hoặc dịch vụ
+### 25.2. Access Control at Operating System or Service Boundaries
 
-Một chương trình có thể suy luận rằng người dùng “được phép đọc một tệp” theo bộ quy tắc ứng dụng, nhưng hệ điều hành còn có **quyền truy cập tệp** và các cơ chế bảo vệ riêng. Nếu ứng dụng chạy bằng một tài khoản có đặc quyền cao, chỉ một quy tắc sai trong ứng dụng có thể dẫn tới đọc dữ liệu vượt quyền.
+A program might infer a user is "allowed to read a file" under application rules, yet the operating system also enforces **file permissions** and isolation mechanisms. If the application runs under an overly privileged account, a single buggy rule in application logic could expose restricted files.
 
-Vì vậy cần **phòng thủ nhiều tầng**: quy tắc nghiệp vụ đúng, quyền hệ điều hành tối thiểu, xác thực danh tính và kiểm tra quyền ở API. Lập trình logic giúp diễn đạt phần chính sách **có cấu trúc và có thể kiểm tra**, không thay thế các lớp bảo vệ bên dưới.
+Hence **defense in depth** is needed: sound business rules, least-privilege OS accounts, strong authentication, and API-level authorization checks. Logic programming expresses policies **structurally and testably**, without replacing lower-level protections.
 
-### 25.3. Quy tắc trên dữ liệu từ nhiều dịch vụ
+### 25.3. Rules Across Multi-Service Data
 
-Giả sử dịch vụ A có danh sách nhân viên, dịch vụ B có nhóm dự án, dịch vụ C có quyền tài nguyên. Một quy tắc “được đọc tài liệu nếu là thành viên nhóm của dự án” phụ thuộc vào **dữ liệu từ nhiều nguồn**.
+Suppose service A holds employee lists, service B holds project groups, and service C holds resource permissions. A rule "may read document if member of the project's group" depends on **data from multiple sources**.
 
-Vấn đề cần giải quyết không chỉ là phép nối quan hệ:
+Challenges go beyond relational joins:
 
-- Một dịch vụ trả kết quả **cũ** trong khi dịch vụ khác đã cập nhật.
-- Một quyền có thể bị thu hồi giữa **kiểm tra** và **thực thi**.
-- Mạng có thể timeout hoặc trả một phần dữ liệu.
-- Một fact vắng mặt có thể là **chưa đồng bộ**, không phải phủ định.
+- One service returns **stale** data while another updated.
+- A permission may be revoked between **check** and **execution**.
+- Network calls can time out or return partial data.
+- An absent fact may reflect **replication lag**, not negation.
 
-Hệ thống phải xác định **mốc nhất quán**, cơ chế cache, phương án khi thiếu dữ liệu và nguồn thẩm quyền. Không nên để một truy vấn logic “đúng trên snapshot cũ” tự động tạo ra quyết định an ninh mới không kiểm tra.
+Systems must define **consistency boundaries**, caching rules, fallback on missing data, and authoritative sources. Never let a logic query "true on a stale snapshot" drive unchecked security decisions.
 
-### 25.4. Rule engine và khả năng giải thích
+### 25.4. Rule Engines and Explainability
 
-Đối với một quy tắc đủ điều kiện, không chỉ cần kết quả **đúng/sai**, đôi khi cần cung cấp:
+For eligibility or authorization rules, beyond **true/false**, systems often need to report:
 
-- Những **fact cụ thể** được dùng.
-- Những **quy tắc** đã áp dụng.
-- **Đường suy luận** từ fact đến kết luận.
-- Fact nào **chưa có** hoặc quy tắc nào thất bại.
-- Nguồn, phiên bản và thời điểm hiệu lực của dữ liệu.
+- Which **specific facts** were used.
+- Which **rules** applied.
+- The **inference path** from facts to conclusion.
+- Which facts were **missing** or which rules failed.
+- Data provenance, versions, and validity timestamps.
 
-Đây là hướng thiết kế **giải thích nguồn gốc kết luận** (*provenance*). Tuy nhiên, “có cây chứng minh” không đồng nghĩa “kết luận được chứng minh theo chân lý ngoài đời”, nếu đầu vào sai hoặc quy tắc thiếu.
+This is **provenance tracking**. Still, "having a proof tree" does not mean "the conclusion matches real-world truth" if inputs are wrong or rules are incomplete.
 
-## 26. Những lỗi tư duy thường gặp
+## 26. Common Thinking Errors
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách sửa |
+| Misconception | Why it is wrong or incomplete | Correction |
 |---|---|---|
-| “Rule chỉ là một hàm Python viết cách khác.” | Rule mô tả quan hệ, có thể có nhiều hướng truy vấn | Xem đầu–thân, biến và tập lời giải |
-| “Fact là sự thật ngoài đời đã được xác minh.” | Fact chỉ là điều cơ sở tri thức khẳng định | Xem nguồn, độ tin cậy và thời điểm hiệu lực |
-| “Đảo thứ tự đối số không ảnh hưởng.” | `parent(A,B)` và `parent(B,A)` khác nhau | Ghi rõ vai trò mỗi vị trí |
-| “Tên chữ hoa trong Prolog là một atom.” | Tên bắt đầu chữ hoa thường là biến | Dùng atom chữ thường và biến chữ hoa đúng ý |
-| “Hai dấu `_` luôn cùng một biến.” | Mỗi `_` là biến vô danh mới | Dùng biến có tên nếu cần ràng buộc chung |
-| “Phép `=` là gán lại như Python.” | `=` hợp nhất hạng tử | Phân biệt hợp nhất và cập nhật trạng thái |
-| “`X = 2+3` cho X=5.” | `=` không đánh giá số học | Dùng `is` hoặc ràng buộc số học thích hợp |
-| “Trong thân quy tắc, mỗi biến cùng tên là độc lập.” | Cùng tên trong một mệnh đề chỉ cùng biến | Dùng biến chung để nối quan hệ |
-| “Có một fact thích hợp thì cả thân quy tắc đúng.” | Nhiều mục tiêu nối bằng dấu phẩy đều phải thỏa | Kiểm tra mọi điều kiện AND |
-| “Mọi lời giải Prolog đều duy nhất.” | Có thể nhiều đường chứng minh hoặc fact trùng | Chọn ngữ nghĩa tập/danh sách tùy nhu cầu |
-| “Quay lui luôn tìm được đáp án nếu nó tồn tại.” | DFS có thể kẹt trong nhánh đệ quy vô hạn | Kiểm tra tính dừng, tabling, chiến lược tìm |
-| “Đã có trường hợp cơ sở thì đệ quy luôn kết thúc.” | Chu trình hoặc lời gọi không tiến triển vẫn có thể lặp | Xem đồ thị và đại lượng tiến triển |
-| “Không có fact nghĩa là đã chứng minh phủ định.” | Dữ liệu có thể thiếu hoặc chưa đồng bộ | Phân biệt open world, closed world, NAF |
-| “`\+ p(X)` sẽ liệt kê mọi X không thỏa p.” | Với biến tự do, NAF kiểm tra thất bại tồn tại theo cách gọi | Ràng buộc miền/biến trước khi phủ định |
-| “Prolog và Datalog là một thứ.” | Cơ chế, hạng tử và ngữ nghĩa kết quả thường khác | Nêu engine và phạm vi quy tắc |
-| “Suy luận tiến luôn hiệu quả hơn lùi.” | Có thể sinh nhiều hệ quả không cần | Chọn theo truy vấn, dữ liệu và thuật toán |
-| “Mọi lời chứng minh quan hệ là duy nhất.” | Một cặp có thể có nhiều đường suy diễn | Tách quan hệ kết quả và provenance |
-| “Có quyền theo rule thì ghi DB chắc chắn hợp lệ.” | Quyết định và cập nhật có thể bị xen kẽ | Bảo vệ ở ranh giới ghi/giao dịch |
-| “Chỉ vài dòng logic nên chi phí O(1).” | Backtracking, JOIN, đệ quy có thể rất tốn | Phân tích số fact, mục tiêu và lời giải |
-| “Cho người dùng gửi quy tắc tùy ý là an toàn.” | Truy vấn có thể gọi I/O hoặc tiêu hao tài nguyên | Giới hạn ngôn ngữ, quyền và ngân sách |
+| "A rule is just a Python function written differently." | Rules describe relations and may support multiple query directions | Think in terms of head–body, variables, and solution sets |
+| "A fact is verified real-world truth." | A fact is simply what the KB asserts | Check source, reliability, and validity period |
+| "Swapping argument order makes no difference." | `parent(A,B)` and `parent(B,A)` differ | Document the role of each argument position |
+| "Capitalized names in Prolog are atoms." | Names starting uppercase are usually variables | Use lowercase atoms and uppercase variables deliberately |
+| "Two `_` symbols always share one variable." | Each `_` is a distinct anonymous variable | Use a named variable to share constraints |
+| "`=` is reassignment like in Python." | `=` unifies terms | Distinguish unification from mutable state updates |
+| "`X = 2+3` gives X=5." | `=` does not evaluate arithmetic | Use `is` or appropriate arithmetic constraints |
+| "In a rule body, identically named variables are independent." | Same name within one clause denotes the same variable | Use shared variables to join relations |
+| "One matching fact makes the whole body true." | Comma-separated goals are ANDed together | Ensure all AND conditions hold |
+| "Prolog solutions are always unique." | Multiple proof paths or duplicate facts produce duplicates | Pick set vs. list semantics as required |
+| "Backtracking always finds an answer if one exists." | DFS can get stuck in infinite recursive branches | Check termination, tabling, search strategy |
+| "Having a base case guarantees recursion terminates." | Cycles or non-progressing calls can still loop | Analyze graph structure and progress measures |
+| "No fact means negation is proven." | Data may be missing or out of sync | Distinguish open world, closed world, NAF |
+| "`\+ p(X)` lists all X failing p." | With unbound X, NAF tests existential failure | Bound the variable's domain before negating |
+| "Prolog and Datalog are identical." | Engines, term structures, and result semantics differ | Specify engine and rule scope |
+| "Forward chaining is always faster than backward." | Forward chaining may compute unused consequences | Choose based on queries, data, and algorithms |
+| "Every derived relation has a unique proof." | One pair can have multiple derivation paths | Separate result relations from provenance |
+| "Rule approval guarantees valid DB writes." | Check and write can interleave concurrently | Enforce protection at write/transaction boundaries |
+| "A few lines of logic cost O(1)." | Backtracking, joins, recursion can be expensive | Analyze fact counts, goals, and output sizes |
+| "Letting users submit arbitrary logic rules is safe." | Queries can invoke I/O or exhaust resources | Restrict language, permissions, and resource budgets |
 
-## 27. Quy trình thiết kế bài toán bằng quan hệ và quy tắc
+## 27. Design Process for Problems Using Relations and Rules
 
-Khi muốn dùng lập trình logic trong một bài toán thật, không nên bắt đầu bằng cách viết ngay một chuỗi quy tắc đệ quy. Một quy trình có hệ thống:
+When applying logic programming to a real problem, do not start by immediately writing recursive clauses. Follow a structured workflow:
 
-**Bước 1 — Nêu câu hỏi cần trả lời.** Ví dụ “Ai có thể đăng ký algorithms?”, “Từ A có đường đi tới B không?”, “Người này có quyền sửa tài liệu D không?”. Xác định cần **đúng/sai, một nhân chứng hay toàn bộ lời giải**.
+**Step 1 — State the questions to answer.** E.g., "Who can enroll in algorithms?", "Is there a path from A to B?", "Can this user edit document D?". Clarify whether you need **true/false, one witness, or all solutions**.
 
-**Bước 2 — Thiết kế các quan hệ cơ sở.** Xác định tên, số đối số và ý nghĩa của từng vị trí:
+**Step 2 — Design base relations.** Specify names, arities, and argument meanings:
 
 ~~~text
 prerequisite(required_course, target_course)
@@ -1864,46 +1864,46 @@ has_role(user_id, role)
 grants(role, action)
 ~~~
 
-**Bước 3 — Xác định miền giá trị và tính đầy đủ.** Các cặp được lấy từ đâu? Có bản ghi thiếu, đồng bộ chậm, thời điểm hiệu lực hoặc quan hệ chưa xác minh không? Nếu dùng phủ định, quan hệ nào được xem là đầy đủ?
+**Step 3 — Define value domains and completeness.** Where do tuples originate? Can records be missing, lagging, time-bounded, or unverified? If using negation, which relations are assumed complete?
 
-**Bước 4 — Viết fact ví dụ.** Chọn một tập dữ kiện nhỏ đủ có trường hợp đúng, sai, thiếu thông tin và có **nhiều lời giải**.
+**Step 4 — Write example facts.** Pick a small dataset covering true, false, missing-data, and **multi-solution** cases.
 
-**Bước 5 — Viết quy tắc với biến nối rõ ràng.** Trong mỗi thân, kiểm tra các biến **đóng vai trò nối quan hệ** có thực sự là cùng biến khi cần. Tránh dùng các biến độc lập làm kết luận quá rộng.
+**Step 5 — Write rules with clear joining variables.** In every body, verify that variables **linking relations** match where needed. Avoid independent variables creating overly broad conclusions.
 
-**Bước 6 — Phát biểu ngữ nghĩa.** Quy tắc là kéo theo một chiều, có hay không có giả định thế giới đóng, có phép toán số học hay chỉ quan hệ thuần? Trường hợp dữ liệu rỗng có tạo kết luận vacuous truth không?
+**Step 6 — State semantics explicitly.** Rules are one-way implications; state open/closed-world assumptions, arithmetic vs. pure relations, and whether empty sets produce vacuous truth.
 
-**Bước 7 — Xem xét đệ quy và tính dừng.** Có chu trình không? Miền hạng tử hữu hạn không? Khi truy vấn mọi lời giải có thể sinh mãi không? Có nên dùng tabling hoặc Datalog không?
+**Step 7 — Examine recursion and termination.** Can cycles exist? Is the term domain finite? Do all-solution queries terminate? Should tabling or Datalog be used?
 
-**Bước 8 — Lựa chọn chiến lược thực thi.** Dùng Prolog để tìm mục tiêu cụ thể, Datalog để tính quan hệ suy ra, SQL join/recursive CTE trên dữ liệu quan hệ hoặc một thuật toán đồ thị trực tiếp tùy yêu cầu.
+**Step 8 — Choose execution engine.** Use Prolog for targeted goal search, Datalog for derived relations, SQL joins/recursive CTEs on relational tables, or direct graph algorithms as needed.
 
-**Bước 9 — Kiểm thử kết quả và phản ví dụ.** Kiểm tra đường chứng minh, dữ kiện không liên quan, dữ kiện trùng, chu trình và trường hợp phủ định. So sánh với cách tính độc lập khi có thể.
+**Step 9 — Test results and counterexamples.** Check proof paths, unrelated facts, duplicate facts, cycles, and negation cases. Cross-check against an independent implementation when possible.
 
-**Bước 10 — Đánh giá chi phí và an toàn.** Số fact, số cặp kết quả, chiến lược lập chỉ mục, giới hạn đệ quy, timeout, quyền truy cập nguồn dữ liệu và nơi thực hiện cập nhật.
+**Step 10 — Evaluate cost and safety.** Analyze fact counts, output pair counts, indexing, recursion depth limits, timeouts, data source permissions, and write boundaries.
 
-### 27.1. Chọn khi nào dùng phong cách logic
+### 27.1. When to Choose the Logic Style
 
-Lập trình logic đặc biệt phù hợp khi:
+Logic programming fits especially well when:
 
-- Bài toán được mô tả tự nhiên bằng **quan hệ và luật suy diễn**.
-- Cần truy vấn theo **nhiều hướng** giữa các đối tượng.
-- Cần suy ra **hệ quả bắc cầu** hoặc đóng quan hệ.
-- Muốn một số quy tắc dễ **đọc, kiểm tra và thay đổi**.
-- Cần **giải thích** vì sao một kết luận được đưa ra bằng các fact và rule.
+- Problems are naturally described via **relations and inference rules**.
+- Queries run in **multiple directions** among entities.
+- **Transitive consequences** or relational closures are needed.
+- Rules should remain easy to **read, audit, and update**.
+- **Explanations** tracing facts and rules to conclusions are required.
 
-Phong cách này có thể **không phải lựa chọn tối ưu** khi:
+It may **not be optimal** when:
 
-- Công việc chủ yếu là xử lý byte tuần tự hoặc tính toán số học chuyên sâu.
-- Cần kiểm soát rất chi tiết **bộ nhớ, thứ tự hiệu ứng và độ trễ thấp**.
-- Bộ quy tắc có phủ định/đệ quy phức tạp nhưng không rõ ngữ nghĩa cần áp dụng.
-- Một câu truy vấn đơn giản bằng SQL hoặc một vòng lặp nhỏ đã đủ và dễ bảo trì hơn.
+- Work consists mainly of sequential byte processing or intensive numerical computation.
+- Fine-grained control over **memory, effect order, and low latency** is critical.
+- Complex negation/recursion lacks clear agreed semantics.
+- A straightforward SQL query or small loop is simpler and easier to maintain.
 
-Một hệ thống có thể dùng **lập trình logic cho phần chính sách/suy luận**, đồng thời dùng **lập trình hàm hoặc mệnh lệnh** cho xử lý dữ liệu, điều phối giao dịch và I/O.
+A system can use **logic programming for policy/inference** alongside **functional or imperative code** for data processing, transaction coordination, and I/O.
 
-## 28. Bài tập vận dụng
+## 28. Practice Exercises
 
-Hãy thử trả lời từng bài trước khi xem lời giải. Các đoạn Prolog sử dụng **tên atom chữ thường**, **biến chữ hoa**, dấu `.` kết thúc mệnh đề và ngữ nghĩa thông dụng của SWI-Prolog, trừ khi bài ghi rõ Datalog. Các câu trả lời “đúng/sai” đều được hiểu **theo cơ sở tri thức và quy tắc đã cung cấp**, không phải khẳng định về sự thật ngoài đời.
+Try answering each exercise before checking the solutions. Prolog snippets use **lowercase atoms**, **uppercase variables**, trailing periods `.`, and standard SWI-Prolog semantics unless Datalog is specified. "True/false" answers mean **according to the supplied knowledge base and rules**, not claims about real-world facts.
 
-**Bài 1 — Nhận diện fact, rule, query.**
+**Exercise 1 — Identifying fact, rule, query.**
 
 ~~~prolog
 likes(an, logic).
@@ -1912,33 +1912,33 @@ interested(X) :- likes(X, logic).
 ?- interested(an).
 ~~~
 
-Đâu là fact, đâu là rule, đâu là query? Truy vấn có thành công không?
+Which are facts, rules, and queries? Does the query succeed?
 
-**Bài 2 — Arity và ý nghĩa đối số.** `enrolled(anh,algorithms)` là vị từ có arity bao nhiêu? `enrolled(algorithms,anh)` có ý nghĩa giống nhau không nếu quy ước đối số là `(Student,Course)`?
+**Exercise 2 — Arity and argument meaning.** What is the arity of `enrolled(anh,algorithms)`? Does `enrolled(algorithms,anh)` mean the same thing if the convention is `(Student,Course)`?
 
-**Bài 3 — Atom hay biến?** Trong truy vấn `parent(Lan, minh)`, `Lan` là biến hay atom? Nếu muốn truy vấn riêng “Lan có phải là cha/mẹ của Minh không?”, phải viết thế nào?
+**Exercise 3 — Atom or variable?** In `parent(Lan, minh)`, is `Lan` a variable or an atom? How must you write the query specifically asking "Is Lan a parent of Minh?"
 
-**Bài 4 — Biến vô danh.** Giải thích khác biệt giữa `parent(X,_)` và `parent(X,X)`. Hai dấu `_` trong cùng một mục tiêu có bắt buộc nhận cùng giá trị không?
+**Exercise 4 — Anonymous variables.** Explain the difference between `parent(X,_)` and `parent(X,X)`. Must two `_` symbols in the same goal bind to the same value?
 
-**Bài 5 — Quy tắc ông/bà.** Với `parent(lan,minh).` và `parent(minh,an).`, hãy viết một quy tắc `grandparent/2`. Tìm một phép thế chứng minh `grandparent(lan,an)`.
+**Exercise 5 — Grandparent rule.** Given `parent(lan,minh).` and `parent(minh,an).`, write a `grandparent/2` rule. Give a substitution proving `grandparent(lan,an)`.
 
-**Bài 6 — Lỗi thiếu biến nối.** Vì sao quy tắc sau có thể trả kết luận sai?
+**Exercise 6 — Missing join variable bug.** Why can this rule return wrong conclusions?
 
 ~~~prolog
 grandparent(X,Z) :- parent(X,Y), parent(W,Z).
 ~~~
 
-Viết lại đúng.
+Rewrite it correctly.
 
-**Bài 7 — Hợp nhất đơn giản.** Tìm phép thế để hợp nhất `f(X,2)` với `f(a,Y)`. Có hợp nhất được `f(X)` với `f(X,Y)` không?
+**Exercise 7 — Simple unification.** Find a substitution unifying `f(X,2)` with `f(a,Y)`. Can `f(X)` unify with `f(X,Y)`?
 
-**Bài 8 — Cùng biến ở hai vị trí.** Vì sao `pair(X,X)` không hợp nhất được với `pair(a,b)` nếu a và b là hai atom phân biệt?
+**Exercise 8 — Same variable in two positions.** Why can `pair(X,X)` not unify with `pair(a,b)` if a and b are distinct atoms?
 
-**Bài 9 — Hợp nhất khác số học.** Kết quả khái niệm của `X = 2+3` và `X is 2+3` khác nhau thế nào?
+**Exercise 9 — Unification vs. arithmetic.** How do the conceptual results of `X = 2+3` and `X is 2+3` differ?
 
-**Bài 10 — AND, OR.** Trong thân `parent(X,Y),parent(Y,Z)`, dấu phẩy có nghĩa gì? Hai mệnh đề khác nhau cùng định nghĩa `ancestor/2` có quan hệ với nhau ra sao?
+**Exercise 10 — AND, OR.** In body `parent(X,Y),parent(Y,Z)`, what does the comma mean? How do two separate clauses defining `ancestor/2` relate?
 
-**Bài 11 — Backtracking.** Cho:
+**Exercise 11 — Backtracking.** Given:
 
 ~~~prolog
 parent(lan, minh).
@@ -1947,111 +1947,111 @@ parent(minh, an).
 parent(mai, binh).
 ~~~
 
-Truy vấn `parent(lan,Y),parent(Y,binh)` thử Y=giá trị nào trước? Vì sao cần quay lui?
+Which value of Y does `parent(lan,Y),parent(Y,binh)` try first? Why is backtracking needed?
 
-**Bài 12 — Nhiều thế hệ.** Dựa trên fact `parent(son,lan)`, `parent(lan,minh)`, `parent(minh,an)` và quy tắc `ancestor/2`, hãy kể đường chứng minh `ancestor(son,an)`.
+**Exercise 12 — Multiple generations.** Using facts `parent(son,lan)`, `parent(lan,minh)`, `parent(minh,an)` and `ancestor/2`, trace the proof path for `ancestor(son,an)`.
 
-**Bài 13 — Đệ quy và chu trình.** Nếu có `edge(a,b)` và `edge(b,a)`, quan hệ đường đi một hoặc nhiều cạnh có `reach(a,a)` đúng không? Vì sao truy vấn Prolog liệt kê mọi đường có thể không kết thúc?
+**Exercise 13 — Recursion and cycles.** Given `edge(a,b)` and `edge(b,a)`, does the one-or-more-edge path relation derive `reach(a,a)`? Why might a Prolog query listing all paths fail to terminate?
 
-**Bài 14 — Đường đi rỗng.** Nếu đồ thị chỉ có cạnh a→b và b→c, `reach(c,c)` có đúng với quy tắc đường đi **ít nhất một cạnh** không? Muốn mọi đỉnh tự đi tới được qua đường dài 0, cần bổ sung nguyên tắc nào?
+**Exercise 14 — Empty paths.** If a graph has only edges a→b and b→c, does `reach(c,c)` hold under rules requiring **at least one edge**? What principle must be added to allow zero-edge self-reachability?
 
-**Bài 15 — Tính hệ quả tiến.** Với cạnh a→b, b→c và c→d, hãy liệt kê các cặp `reach` sau khi tính bao đóng bắc cầu. Có bao nhiêu cặp khác nhau?
+**Exercise 15 — Forward consequence calculation.** With edges a→b, b→c, and c→d, list all `reach` pairs after computing transitive closure. How many distinct pairs are there?
 
-**Bài 16 — Fixed point.** Với miền V đỉnh hữu hạn và quan hệ hai ngôi được lưu theo tập hợp, vì sao Datalog dương không thể thêm mãi **những cặp mới** nếu không sinh hạng tử mới?
+**Exercise 16 — Fixed point.** With finite V vertices and set-stored binary relations, why can positive Datalog not keep adding **new pairs** forever when no new terms are created?
 
-**Bài 17 — Thế giới đóng/mở.** Cơ sở tri thức chỉ chứa `parent(lan,minh)`. Không thấy `parent(an,lan)` có đủ căn cứ để nói chắc **An không phải cha/mẹ của Lan trong thế giới thật** không? Giải thích hai giả định.
+**Exercise 17 — Closed/open world.** A KB contains only `parent(lan,minh)`. Is the absence of `parent(an,lan)` enough to assert **An is definitely not Lan's parent in reality**? Explain both assumptions.
 
-**Bài 18 — Phủ định với biến tự do.** Nếu có `parent(lan,minh)`, truy vấn `\+ parent(lan,X)` có sinh danh sách những người không là con của Lan không? Làm sao thiết kế đúng hơn khi có tập `person/1` hữu hạn?
+**Exercise 18 — Negation with unbound variables.** Given `parent(lan,minh)`, does `\+ parent(lan,X)` list everyone who is not Lan's child? How should it be designed properly given a finite `person/1` set?
 
-**Bài 19 — Mệnh đề phủ định và dữ liệu mới.** Giả sử `can_enroll(X,C)` dựa trên việc **chưa có fact `completed(X,C)`**. Khi bổ sung một fact `completed(anh,algorithms)`, điều gì có thể xảy ra với kết quả `can_enroll(anh,algorithms)`?
+**Exercise 19 — Negated clause and new data.** Suppose `can_enroll(X,C)` relies on **no fact `completed(X,C)`**. When adding `completed(anh,algorithms)`, what happens to `can_enroll(anh,algorithms)`?
 
-**Bài 20 — CLP(FD).** Với `X in 0..10`, `Y in 0..10`, `X+Y #= 10`, `X #< Y`, hãy liệt kê tất cả cặp số nguyên (X,Y) hợp lệ.
+**Exercise 20 — CLP(FD).** With `X in 0..10`, `Y in 0..10`, `X+Y #= 10`, `X #< Y`, list all valid integer pairs (X,Y).
 
-**Bài 21 — Danh sách hai hướng.** Với quan hệ `my_append/3` ở mục 19, những cách phân tách `[a,b]` thành `Prefix` và `Suffix` là gì?
+**Exercise 21 — Bidirectional lists.** Using `my_append/3` from Section 19, what are all ways to split `[a,b]` into `Prefix` and `Suffix`?
 
-**Bài 22 — Kết quả trùng.** Truy vấn `my_member(X,[a,a])` có thể sinh những lời giải nào? Vì sao Datalog theo tập hợp thường nhìn kết quả khác với danh sách lời giải Prolog?
+**Exercise 22 — Duplicate answers.** What answers can `my_member(X,[a,a])` produce? Why does set-based Datalog view results differently from Prolog answer lists?
 
-**Bài 23 — Suy luận tiến và lùi.** Nếu chỉ cần hỏi “Lan có phải ông/bà của An không?”, cách tiếp cận nào khởi đầu từ mục tiêu cụ thể? Nếu muốn tính trước mọi quan hệ `reach` trên một đồ thị hữu hạn, cách nào phù hợp?
+**Exercise 23 — Forward and backward chaining.** To ask only "Is Lan a grandparent of An?", which approach starts from that goal? To precompute all `reach` pairs on a finite graph, which fits better?
 
-**Bài 24 — Điều kiện đăng ký.** Theo ví dụ ở mục 23, Anh đã hoàn thành `fundamentals` và `logic`, Bình chỉ hoàn thành `fundamentals`. Ai được đăng ký `algorithms` theo quy tắc đã cho? Nếu thêm fact `completed(binh,logic)`, kết quả thay đổi ra sao?
+**Exercise 24 — Enrollment eligibility.** In Section 23's example, Anh completed `fundamentals` and `logic`, while Binh completed only `fundamentals`. Who can enroll in `algorithms` under the rules? If `completed(binh,logic)` is added, how does the result change?
 
-**Bài 25 — Dữ liệu thiếu.** Một học viên thực tế vừa hoàn thành `logic` nhưng hệ thống chưa ghi fact. Nếu quy tắc NAF từ chối đăng ký, câu giải thích nào chính xác hơn: “chưa ghi nhận hoàn thành” hay “chắc chắn chưa học xong”? Vì sao?
+**Exercise 25 — Missing data.** A student actually finished `logic`, yet the system has not recorded the fact. If an NAF rule rejects enrollment, which message is more accurate: "completion not yet recorded" or "definitely has not completed"? Why?
 
-**Bài 26 — Phân quyền.** Với `has_role(bob,viewer)`, `grants(viewer,read)` và không có `grants(viewer,edit)`, `can_do(bob,read)` và `can_do(bob,edit)` thế nào theo KB? Điều gì vẫn phải xác minh trước khi đọc tệp thật?
+**Exercise 26 — Access control.** With `has_role(bob,viewer)`, `grants(viewer,read)`, and no `grants(viewer,edit)`, what are `can_do(bob,read)` and `can_do(bob,edit)` per KB? What else must be verified before reading a real file?
 
-**Bài 27 — SQL JOIN.** Trong quy tắc ông/bà `parent(X,Y),parent(Y,Z)`, biến Y tương ứng với điều kiện nối nào giữa hai bản sao của bảng `parent(parent_id,child_id)`?
+**Exercise 27 — SQL JOIN.** In grandparent rule `parent(X,Y),parent(Y,Z)`, what join condition between two aliases of `parent(parent_id,child_id)` corresponds to variable Y?
 
-**Bài 28 — Độ phức tạp.** Một chương trình cần xuất toàn bộ quan hệ `reach(X,Y)` trên đồ thị V đỉnh có thể có tối đa bao nhiêu cặp? Vì sao không thể bảo đảm chỉ mất \(O(\log V)\) công việc để **xuất tất cả** kết quả?
+**Exercise 28 — Complexity.** At most how many pairs can `reach(X,Y)` hold on a V-vertex graph? Why can **outputting all** pairs never be guaranteed in \(O(\log V)\) total work?
 
-**Bài 29 — Tính đúng của quy tắc.** Một bộ máy suy luận hoàn toàn đúng với quy tắc:
+**Exercise 29 — Rule correctness.** An engine evaluates this rule completely soundly:
 
 ~~~prolog
 grandparent(X,Z) :- parent(X,_), parent(_,Z).
 ~~~
 
-Tại sao kết luận tạo ra vẫn có thể sai với ý định “ông/bà–cháu”? Quy tắc đúng phải ràng buộc biến thế nào?
+Why can its conclusions still violate the intended "grandparent–grandchild" meaning? How must variables be linked properly?
 
-**Bài 30 — Chọn công cụ và bảo mật.** Bạn cần cho người dùng nhập điều kiện lọc đơn giản nhưng không được phép gọi I/O tùy ý. Bạn có nên đưa thẳng chuỗi người dùng vào Prolog và cho thực thi mọi vị từ không? Hãy nêu một thiết kế an toàn hơn.
+**Exercise 30 — Tool choice and security.** You need to let users enter simple filter conditions without allowing arbitrary I/O. Should you feed raw user strings directly into Prolog with all predicates enabled? Propose a safer design.
 
-### Gợi ý đáp án và lời giải
+### Solution Hints and Answers
 
-1. Hai dòng `likes` là **fact**; `interested(X) :- likes(X,logic)` là **rule**; dòng bắt đầu `?-` là **query**. Truy vấn `interested(an)` thành công vì có `likes(an,logic)`.
-2. `enrolled/2` có **hai đối số**. Đảo `Student` và `Course` làm thay đổi ý nghĩa theo hợp đồng, dù cú pháp vẫn có thể là một hạng tử hợp lệ.
-3. `Lan` bắt đầu bằng chữ hoa nên là **biến**, còn `minh` là atom. Câu hỏi cụ thể cần viết `?- parent(lan,minh).`.
-4. `parent(X,_)` tìm X có **một người con bất kỳ**. `parent(X,X)` hỏi X có quan hệ cha/mẹ với **chính X**. Mỗi `_` vô danh là biến **riêng**, không bắt buộc cùng giá trị.
-5. `grandparent(X,Z) :- parent(X,Y), parent(Y,Z).` Với `X=lan, Y=minh, Z=an`, hai mục tiêu thân đều khớp fact, nên truy vấn thành công.
-6. Hai biến Y và W không bị buộc bằng nhau, nên hai quan hệ có thể nói về **hai người trung gian độc lập**. Sửa thành `parent(X,Y),parent(Y,Z)`.
-7. Hợp nhất `f(X,2)` và `f(a,Y)` bằng **X=a, Y=2**. `f/1` và `f/2` không hợp nhất vì **khác arity**.
-8. `pair(X,X)` yêu cầu cả hai vị trí dùng **cùng một giá trị**. `pair(a,b)` yêu cầu X vừa bằng a vừa bằng b, bất khả nếu a và b khác nhau.
-9. `X = 2+3` hợp nhất X với **hạng tử cộng** `+(2,3)`, chưa đánh giá. `X is 2+3` đánh giá biểu thức và cho **X=5** khi các toán hạng phù hợp.
-10. Dấu phẩy là **AND**: cả `parent(X,Y)` và `parent(Y,Z)` phải thành công với cùng Y. Hai mệnh đề `ancestor/2` tạo **hai cách OR** để chứng minh một quan hệ tổ tiên.
-11. Theo thứ tự fact, trước hết thử **Y=minh**; `parent(minh,binh)` không có nên nhánh thất bại. Quay lui thử **Y=mai**, rồi `parent(mai,binh)` thành công.
-12. Đường **son→lan→minh→an**. Dùng quy tắc đệ quy hai lần (son→lan, lan→minh), sau đó kết thúc bằng quy tắc cơ sở `parent(minh,an)`.
-13. **Đúng**, vì có đường a→b→a gồm hai cạnh. Prolog DFS không nhớ có thể tiếp tục đi qua chu trình để tìm **nhiều chứng minh dài hơn**, gây trùng lặp hoặc không kết thúc.
-14. **Không**: không có đường c→c dài ít nhất một cạnh trong đồ thị đã cho. Muốn đường rỗng, có thể định nghĩa quan hệ `reach0(X,X) :- node(X).` cho mọi nút X của miền.
-15. Các cặp là **(a,b), (b,c), (c,d), (a,c), (b,d), (a,d)**, tổng **6** cặp khác nhau.
-16. Có tối đa **\(V^2\)** cặp có thứ tự (bao gồm các cặp cùng đỉnh). Khi lưu theo tập, không thể thêm cùng một cặp thành “cặp mới” nhiều lần; nếu không tạo hạng tử mới và chỉ thêm hệ quả, quá trình đạt điểm bất động sau hữu hạn lượt thêm.
-17. **Không đủ** để kết luận về thế giới thật. Theo **closed world** cho quan hệ đầy đủ, không chứng minh được có thể được xử lý như không thuộc quan hệ; theo **open world**, không có fact nghĩa là **chưa biết**.
-18. **Không.** `\+ parent(lan,X)` với X tự do hỏi có thất bại khi **tìm bất kỳ X** không. Nên ràng buộc miền trước: `person(X), \+ parent(lan,X)`; cách làm vẫn phụ thuộc giả định dữ liệu đầy đủ.
-19. Kết quả `can_enroll(anh,algorithms)` có thể đổi từ **đúng sang sai** vì `\+ completed(anh,algorithms)` không còn thành công. Đây là ví dụ **không đơn điệu khi dùng phủ định theo thất bại**.
-20. Các cặp là **(0,10), (1,9), (2,8), (3,7), (4,6)**.
-21. Ba cách: **([], [a,b])**, **([a], [b])**, **([a,b], [])**. Chúng tương ứng ba vị trí cắt dãy dài 2.
-22. Prolog có thể sinh **X=a** hai lần, mỗi lần từ một vị trí trong danh sách. Quan hệ theo **tập hợp** chỉ chứa một phần tử a; không đồng nhất tập kết quả với **số lần chứng minh**.
-23. **Suy luận lùi** bắt đầu từ mục tiêu cụ thể. **Suy luận tiến** theo điểm bất động phù hợp khi muốn tính trước tập hệ quả đệ quy trên một miền hữu hạn, chẳng hạn mọi cặp reach.
-24. Ban đầu **Anh** đủ điều kiện, **Bình** chưa đủ vì thiếu fact hoàn thành logic. Khi thêm `completed(binh,logic)`, Bình đủ cả hai tiên quyết và được đăng ký algorithms theo mô hình.
-25. **“Chưa ghi nhận hoàn thành”** chính xác hơn, vì dữ liệu có thể chưa đồng bộ. Không có fact không chứng minh được điều âm trong thế giới thực.
-26. `can_do(bob,read)` **đúng**, `can_do(bob,edit)` **không chứng minh được**. Trước khi đọc thật còn cần xác thực người dùng, phạm vi tài nguyên, thời điểm quyền có hiệu lực và quyền của OS/API.
-27. Điều kiện nối là **`p1.child_id = p2.parent_id`**: Y là con ở bản ghi thứ nhất và cha/mẹ ở bản ghi thứ hai.
-28. Có thể có tới **\(V^2\)** cặp. Riêng việc **ghi ra k cặp** đã cần \(\Omega(k)\) thao tác trong mô hình ghi một cặp là hằng số; khi k lớn cỡ \(V^2\), không thể có chi phí xuất toàn bộ \(O(\log V)\).
-29. Quy tắc sai dùng **hai dấu `_` vô danh độc lập**, chỉ yêu cầu X có một người con và Z có một cha/mẹ bất kỳ. Phải dùng **cùng biến trung gian Y**: `grandparent(X,Z) :- parent(X,Y), parent(Y,Z).`
-30. **Không** nên cho thực thi mọi vị từ Prolog dưới quyền server. Nên định nghĩa **ngôn ngữ lọc giới hạn**, parse thành cấu trúc quan hệ được phép, kiểm tra tên trường/quyền, ràng buộc số lượng và thời gian truy vấn, rồi thực thi trên dữ liệu với tài khoản có quyền tối thiểu.
+1. Both `likes` lines are **facts**; `interested(X) :- likes(X,logic)` is a **rule**; the `?-` line is a **query**. `interested(an)` succeeds because `likes(an,logic)` exists.
+2. `enrolled/2` has **arity 2**. Swapping `Student` and `Course` changes contract meaning, even though syntactically it remains a valid term.
+3. `Lan` starts uppercase so it is a **variable**, while `minh` is an atom. The concrete query should be `?- parent(lan,minh).`.
+4. `parent(X,_)` finds X with **any child**. `parent(X,X)` asks whether X is parent **of X itself**. Each anonymous `_` is a **separate** variable and need not bind to the same value.
+5. `grandparent(X,Z) :- parent(X,Y), parent(Y,Z).` With `X=lan, Y=minh, Z=an`, both body goals match facts, so the query succeeds.
+6. Variables Y and W are unlinked, so the two relations can involve **two unrelated middle people**. Fix to `parent(X,Y),parent(Y,Z)`.
+7. Unifies `f(X,2)` and `f(a,Y)` with **X=a, Y=2**. `f/1` and `f/2` do not unify because **arities differ**.
+8. `pair(X,X)` requires both positions to hold **the same value**. `pair(a,b)` would require X to equal both a and b simultaneously, impossible when a and b differ.
+9. `X = 2+3` unifies X with the **addition term** `+(2,3)` without evaluating it. `X is 2+3` evaluates the expression, giving **X=5** when operands are valid.
+10. The comma is **AND**: both `parent(X,Y)` and `parent(Y,Z)` must succeed with the same Y. The two `ancestor/2` clauses form **two OR ways** to prove an ancestor relation.
+11. By fact order, it tries **Y=minh** first; `parent(minh,binh)` fails. Backtracking tries **Y=mai**, and `parent(mai,binh)` succeeds.
+12. Path **son→lan→minh→an**. Applies the recursive rule twice (son→lan, lan→minh), then finishes with base rule `parent(minh,an)`.
+13. **True**, via two-edge path a→b→a. Unmemoized Prolog DFS can keep traversing the cycle for **arbitrarily longer proofs**, causing duplicates or non-termination.
+14. **No**: there is no non-empty path from c to c in the given graph. For zero-length paths, define `reach0(X,X) :- node(X).` over every vertex X in the domain.
+15. Pairs are **(a,b), (b,c), (c,d), (a,c), (b,d), (a,d)**, totaling **6** distinct pairs.
+16. There are at most **\(V^2\)** ordered pairs (including self-pairs). With set storage, identical pairs cannot be re-added as "new"; without creating new terms and adding only consequences, the process reaches a fixed point in finitely many additions.
+17. **Not enough** to conclude real-world falsity. Under **closed world** for complete relations, unprovability is treated as non-membership; under **open world**, missing facts mean **unknown**.
+18. **No.** `\+ parent(lan,X)` with unbound X asks whether **finding any X** fails. Bound the domain first: `person(X), \+ parent(lan,X)`; this still relies on complete data assumptions.
+19. `can_enroll(anh,algorithms)` changes from **true to false** because `\+ completed(anh,algorithms)` no longer succeeds. This illustrates **non-monotonicity with negation as failure**.
+20. Pairs are **(0,10), (1,9), (2,8), (3,7), (4,6)**.
+21. Three splits: **([], [a,b])**, **([a], [b])**, **([a,b], [])**, corresponding to the three cut positions in a list of length 2.
+22. Prolog can yield **X=a** twice, once per list position. A relation under **set semantics** contains `a` once; do not equate the result set with **proof multiplicity**.
+23. **Backward chaining** starts from the specific goal. **Forward chaining** to a fixed point fits precomputing all recursive consequences over a finite domain, such as all `reach` pairs.
+24. Initially **Anh** is eligible and **Binh** is not due to missing completion of `logic`. Adding `completed(binh,logic)` satisfies both prerequisites so Binh becomes eligible per the model.
+25. **"Completion not yet recorded"** is more accurate, because data might simply lag. Absence of a fact does not prove a real-world negative.
+26. `can_do(bob,read)` is **true**, `can_do(bob,edit)` is **not provable**. Before reading real files, verify user authentication, resource scope, permission validity timing, and OS/API permissions.
+27. The join condition is **`p1.child_id = p2.parent_id`**: Y is the child in the first record and parent in the second.
+28. Up to **\(V^2\)** pairs. Merely **emitting k pairs** takes \(\Omega(k)\) operations under constant-cost output per pair; when k is on the order of \(V^2\), outputting everything cannot run in \(O(\log V)\).
+29. The buggy rule uses **two independent anonymous `_` variables**, requiring only that X has some child and Z has some parent. Use the **same middle variable Y**: `grandparent(X,Z) :- parent(X,Y), parent(Y,Z).`
+30. **Never** run arbitrary user-submitted Prolog predicates under server privileges. Define a **restricted filter language**, parse into whitelisted relational structures, validate field names/permissions, bound row counts and timeouts, and execute with least-privilege accounts.
 
-## 29. Checklist tự đánh giá
+## 29. Self-Assessment Checklist
 
-- [ ] Tôi hiểu ý tưởng **mô tả quan hệ và quy tắc** thay vì chỉ mô tả trình tự lệnh.
-- [ ] Tôi phân biệt được **fact**, **rule** và **query** trong Prolog.
-- [ ] Tôi đọc được `predicate/arity` và giải thích đúng **vai trò, thứ tự đối số**.
-- [ ] Tôi biết **atom chữ thường**, **biến chữ hoa** và **biến vô danh `_`**.
-- [ ] Tôi dùng **cùng biến** để nối hai quan hệ ở một điều kiện AND.
-- [ ] Tôi hiểu quy tắc Horn dạng **nếu thân đúng thì đầu đúng**, không tự đảo kéo theo.
-- [ ] Tôi giải thích được phép **hợp nhất và phép thế biến** bằng một ví dụ.
-- [ ] Tôi phân biệt **hợp nhất `=`** với **đánh giá số học `is`** và ràng buộc CLP(FD).
-- [ ] Tôi biết **dấu phẩy là AND** và **nhiều mệnh đề là các cách OR**.
-- [ ] Tôi có thể truy vết **backtracking**, điểm quay lui và phép thế bị hủy trên nhánh thất bại.
-- [ ] Tôi phân biệt **ngữ nghĩa logic** với **thứ tự thực thi của Prolog**.
-- [ ] Tôi viết được quy tắc đệ quy cho **tổ tiên** và **đường đi**.
-- [ ] Tôi biết vì sao **chu trình có thể khiến truy vấn Prolog không dừng**.
-- [ ] Tôi hiểu tabling hoặc tập nút đã thăm giải quyết loại lặp nào và giới hạn của chúng.
-- [ ] Tôi phân biệt **suy luận tiến** với **suy luận lùi** theo điểm xuất phát.
-- [ ] Tôi giải thích được **điểm bất động nhỏ nhất** cho Datalog dương trên miền hữu hạn.
-- [ ] Tôi hiểu khác biệt cơ bản giữa **Prolog và Datalog**, nhất là trùng lời giải và tìm kiếm.
-- [ ] Tôi biết **không chứng minh được** không tự có nghĩa **đã chứng minh sai**.
-- [ ] Tôi dùng phủ định theo thất bại `\+` một cách thận trọng với **biến tự do và dữ liệu thiếu**.
-- [ ] Tôi hiểu ràng buộc phủ định/đệ quy cần **ngữ nghĩa cụ thể** như phân tầng.
-- [ ] Tôi biểu diễn được quy tắc **đủ tiên quyết học phần** hoặc **phân quyền** theo các quan hệ.
-- [ ] Tôi phân biệt **kết luận suy luận trên dữ liệu hiện có** với **quyết định cập nhật có giao dịch**.
-- [ ] Tôi nhận ra **JOIN** trong SQL tương ứng **biến chung** trong quy tắc quan hệ.
-- [ ] Tôi đánh giá được chi phí suy luận theo **số fact, số nhánh, chu trình và kích thước lời giải**.
-- [ ] Tôi biết cần bảo vệ **nguồn dữ liệu, quyền truy cập và giới hạn tài nguyên** khi chạy bộ máy suy luận trong hệ thống thật.
+- [ ] I understand the idea of **describing relations and rules** rather than only command sequences.
+- [ ] I can distinguish **facts**, **rules**, and **queries** in Prolog.
+- [ ] I can read `predicate/arity` and explain **argument roles and order**.
+- [ ] I recognize **lowercase atoms**, **uppercase variables**, and **anonymous `_`**.
+- [ ] I use the **same variable** to join two relations in an AND condition.
+- [ ] I understand Horn rules as **if body holds then head holds**, without inverting implication blindly.
+- [ ] I can explain **unification and variable substitution** with an example.
+- [ ] I distinguish **unification `=`** from **arithmetic evaluation `is`** and CLP(FD) constraints.
+- [ ] I know **commas mean AND** and **multiple clauses represent OR choices**.
+- [ ] I can trace **backtracking**, choice points, and undone bindings on failed branches.
+- [ ] I distinguish **logical semantics** from **Prolog execution order**.
+- [ ] I can write recursive rules for **ancestors** and **paths**.
+- [ ] I know why **cycles can cause Prolog queries not to terminate**.
+- [ ] I understand which loops tabling or visited sets solve and their limitations.
+- [ ] I distinguish **forward chaining** from **backward chaining** by starting point.
+- [ ] I can explain the **least fixed point** for positive Datalog over finite domains.
+- [ ] I understand core differences between **Prolog and Datalog**, especially duplicate solutions and search.
+- [ ] I know **not provable** does not mean **proven false**.
+- [ ] I use negation as failure `\+` carefully with **unbound variables and missing data**.
+- [ ] I understand negation with recursion requires **specific semantics** such as stratification.
+- [ ] I can express **course prerequisite satisfaction** or **access control** rules relationally.
+- [ ] I distinguish **inferred conclusions on current data** from **transactional write decisions**.
+- [ ] I recognize SQL **JOIN** corresponds to **shared variables** in relational rules.
+- [ ] I can analyze inference costs by **fact counts, branching, cycles, and output size**.
+- [ ] I know we must protect **data sources, permissions, and resource budgets** when running an inference engine in real systems.
 
-**Điểm cốt lõi:** lập trình logic đặt trọng tâm vào **dữ kiện, quan hệ và quy tắc có thể dùng để suy ra kết luận**. Bộ máy suy luận dùng **hợp nhất biến** để khớp mục tiêu, kết hợp các điều kiện **AND**, thử các đường chứng minh **OR**, và có thể dùng **backtracking, tabling hoặc suy luận điểm bất động** để tìm lời giải. Nhưng đúng theo quy tắc **không đồng nghĩa dữ liệu ngoài đời đã đúng**, không tìm thấy chứng minh **không nhất thiết là phủ định**, và một mô tả khai báo **không tự bảo đảm hiệu năng hay tính dừng**. Hiểu rõ cả **ngữ nghĩa logic, cơ chế đánh giá và ranh giới dữ liệu** cho phép sử dụng phong cách này có trách nhiệm trong truy vấn cơ sở dữ liệu, hệ quy tắc nghiệp vụ, phân quyền, phân tích đồ thị và các bài toán khoa học máy tính thực tế.
+**Core takeaway:** logic programming focuses on **facts, relations, and rules used to deduce conclusions**. Inference engines use **variable unification** to match goals, combine **AND** conditions, try **OR** proof paths, and apply **backtracking, tabling, or fixed-point evaluation** to find solutions. Yet rule-level validity **does not guarantee real-world data accuracy**, failing to find a proof **is not automatically negation**, and declarative descriptions **do not automatically guarantee performance or termination**. Understanding **logical semantics, evaluation mechanics, and data boundaries** enables using this style responsibly across database queries, business rule engines, access control, graph analysis, and real-world computer science problems.

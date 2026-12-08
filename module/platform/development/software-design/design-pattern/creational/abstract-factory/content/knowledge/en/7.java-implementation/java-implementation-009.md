@@ -1,33 +1,33 @@
-# Đọc kết quả chạy và đối chiếu mã Java với các vai trò trong sơ đồ UML
+# Reading Runtime Output and Mapping Java Code to UML Diagram Roles
 
-Khi đọc một ví dụ **Abstract Factory**, việc hiểu tên các interface và lớp trong sơ đồ UML mới là bước đầu. Ta còn phải xác định **đối tượng nào thực sự được chọn khi chạy**, vì sao client có thể gọi phương thức qua interface, và dòng kết quả nào chứng minh một `ConcreteFactory` đã tạo đúng **họ sản phẩm** của mình.
+When reading an **Abstract Factory** example, knowing the interface and class names in a UML diagram is only the first step. You also have to identify **which objects are actually chosen at runtime**, why the client can invoke methods through interfaces, and which output lines prove a `ConcreteFactory` created its **matching product family**.
 
-Bài học thuộc chương **Hiện thực bằng Java** của module **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** — học về Abstract Factory trong nhóm *creational design pattern*. Ta sẽ dùng Java 17, một sơ đồ UML, mã có thể chạy trực tiếp và log theo thứ tự thực thi để đối chiếu đầy đủ các vai trò **Abstract Factory, Concrete Factory, Abstract Product, Concrete Product, Client** và **composition root**.
+This lesson belongs to the **Java Implementation** chapter of the **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** module—studying Abstract Factory among *creational design patterns*. We will use Java 17, a UML diagram, directly runnable code, and execution-ordered logs to trace every role: **Abstract Factory, Concrete Factory, Abstract Product, Concrete Product, Client**, and **composition root**.
 
-## 1. Bài toán và mục tiêu quan sát
+## 1. Problem and observation goals
 
-Một ứng dụng biểu mẫu cần hai loại thành phần giao diện:
+A form application needs two UI component types:
 
-- `Button`: biểu diễn nút lưu dữ liệu.
-- `Checkbox`: biểu diễn tùy chọn nhận thông báo.
+- `Button`: represents a save-data button.
+- `Checkbox`: represents a receive-notifications option.
 
-Ứng dụng chạy theo một trong hai biến thể: `WINDOWS` hoặc `MACOS`. Mỗi biến thể có một **họ sản phẩm** tương thích:
+The application runs in one of two variants: `WINDOWS` or `MACOS`. Each variant has a compatible **product family**:
 
-| Họ sản phẩm | Loại `Button` | Loại `Checkbox` | Factory tạo cả họ |
+| Product family | `Button` type | `Checkbox` type | Factory creating the family |
 | --- | --- | --- | --- |
 | `WINDOWS` | `WindowsButton` | `WindowsCheckbox` | `WindowsFactory` |
 | `MACOS` | `MacButton` | `MacCheckbox` | `MacFactory` |
 
-Yêu cầu là `FormScreen` sử dụng nút và checkbox **cùng nền tảng**, nhưng không chứa mã `new WindowsButton(...)`, `new MacCheckbox(...)` hoặc nhánh chọn theo `platform`. Khi đổi tham số dòng lệnh từ `windows` sang `macos`, chỉ quyết định chọn **concrete factory** ở nơi khởi động thay đổi.
+The requirement is that `FormScreen` uses a button and checkbox from **the same platform**, without containing `new WindowsButton(...)`, `new MacCheckbox(...)`, or branching on `platform`. When changing the command-line argument from `windows` to `macos`, only the **concrete factory** choice at startup changes.
 
-Sau bài học, người đọc cần tự trả lời được:
+After this lesson, you should be able to answer:
 
-1. Trong UML, mũi tên nào thể hiện lớp **implements interface**, lớp nào **sử dụng** interface và lớp nào **tạo** sản phẩm?
-2. Từ một dòng log như `[factory/windows] createButton -> WindowsButton`, có thể truy ngược về phương thức Java và quan hệ nào trong UML?
-3. Vì sao biến khai báo kiểu `Button` vẫn chạy `WindowsButton.render()` hoặc `MacButton.render()`?
-4. Kết quả chạy chứng minh được điều gì về họ sản phẩm, và giới hạn của bằng chứng đó ở đâu?
+1. In UML, which arrow indicates a class **implements an interface**, which shows a class **uses** an interface, and which shows **creating** a product?
+2. Given a log line like `[factory/windows] createButton -> WindowsButton`, which Java method and UML relationship does it map back to?
+3. Why does a variable declared as `Button` still execute `WindowsButton.render()` or `MacButton.render()`?
+4. What does runtime output prove about a product family, and where are the limits of that evidence?
 
-## 2. Sơ đồ UML: nhận diện các vai trò trước khi đọc mã
+## 2. UML diagram: identifying roles before reading code
 
 ```mermaid
 classDiagram
@@ -98,30 +98,30 @@ classDiagram
     UmlTraceDemo ..> FormScreen : creates
 ```
 
-Đây là **sơ đồ lớp (class diagram)**, tập trung vào quan hệ kiểu dữ liệu và trách nhiệm. Các class trong ví dụ Java sẽ được đặt lồng bên trong `UmlTraceDemo` để thuận tiện chạy bằng một file; sơ đồ lược bỏ lớp bao ngoài trong tên kiểu như `UmlTraceDemo.WindowsButton` để dễ nhìn.
+This is a **class diagram**, focusing on type relationships and responsibilities. In the Java example, classes are nested inside `UmlTraceDemo` for single-file convenience; the diagram omits the outer class prefix such as `UmlTraceDemo.WindowsButton` for readability.
 
-| Vai trò Abstract Factory | Phần tử UML / Java | Ý nghĩa |
+| Abstract Factory role | UML / Java element | Meaning |
 | --- | --- | --- |
-| **Abstract Factory** | `WidgetFactory` | Khai báo `createButton` và `createCheckbox`; các kiểu trả về là interface |
-| **Concrete Factory** | `WindowsFactory`, `MacFactory` | Triển khai hợp đồng, tạo cặp sản phẩm thuộc đúng một nền tảng |
-| **Abstract Product** | `Button`, `Checkbox` | Định nghĩa hành vi client cần gọi, ở đây là `render()` |
-| **Concrete Product** | `WindowsButton`, `WindowsCheckbox`, `MacButton`, `MacCheckbox` | Hiện thực `render()` theo từng nền tảng |
-| **Client** | `FormScreen` | Chỉ lưu `WidgetFactory`, gọi factory để lấy sản phẩm rồi sử dụng chúng |
-| **Composition root** | `UmlTraceDemo.main()` | Đọc lựa chọn nền tảng, tạo concrete factory và truyền cho client |
+| **Abstract Factory** | `WidgetFactory` | Declares `createButton` and `createCheckbox`; return types are interfaces |
+| **Concrete Factory** | `WindowsFactory`, `MacFactory` | Implements the contract, creating a product pair for one platform |
+| **Abstract Product** | `Button`, `Checkbox` | Defines behavior the client calls—here `render()` |
+| **Concrete Product** | `WindowsButton`, `WindowsCheckbox`, `MacButton`, `MacCheckbox` | Implements `render()` for each platform |
+| **Client** | `FormScreen` | Stores only `WidgetFactory`, calls the factory for products, and uses them |
+| **Composition root** | `UmlTraceDemo.main()` | Reads platform choice, creates the concrete factory, and passes it to the client |
 
-### Cách đọc các mũi tên trong sơ đồ
+### How to read the arrows in the diagram
 
-- `WindowsFactory ..|> WidgetFactory` là quan hệ **realization**: class `WindowsFactory` dùng `implements WidgetFactory`.
-- `WindowsButton ..|> Button` có cùng ý nghĩa ở phía sản phẩm: class cụ thể triển khai interface sản phẩm.
-- `WindowsFactory ..> WindowsButton : creates` là quan hệ **phụ thuộc khi tạo**: trong `createButton()`, factory gọi constructor của `WindowsButton`.
-- `FormScreen --> WidgetFactory : uses` biểu diễn client giữ tham chiếu và dùng abstract factory, không biết các concrete factory.
-- `UmlTraceDemo ..> MacFactory : selects` biểu diễn mã tại điểm khởi động biết cách tạo `MacFactory` khi cấu hình yêu cầu.
+- `WindowsFactory ..|> WidgetFactory` is a **realization** relationship: class `WindowsFactory` uses `implements WidgetFactory`.
+- `WindowsButton ..|> Button` has the same meaning on the product side: a concrete class implements a product interface.
+- `WindowsFactory ..> WindowsButton : creates` is a **creation dependency**: inside `createButton()`, the factory calls `WindowsButton`'s constructor.
+- `FormScreen --> WidgetFactory : uses` shows that the client holds a reference to and uses the abstract factory without knowing concrete factories.
+- `UmlTraceDemo ..> MacFactory : selects` shows that startup code knows how to instantiate `MacFactory` when configuration requests it.
 
-**Chú ý:** UML class diagram cho biết *cấu trúc mã nguồn*. Nó không khẳng định tại một lần chạy cả `WindowsFactory` và `MacFactory` đều được tạo. Factory thực sự được chọn phụ thuộc **tham số lúc chạy**; ta sẽ xác nhận bằng log.
+**Note:** A UML class diagram shows *source-code structure*. It does not claim that both `WindowsFactory` and `MacFactory` are instantiated in a single run. Which factory is actually chosen depends on **runtime arguments**; we will confirm this via logs.
 
-## 3. Chương trình Java 17 hoàn chỉnh để đối chiếu
+## 3. Complete Java 17 program for cross-referencing
 
-Lưu toàn bộ mã sau vào file **`UmlTraceDemo.java`**. Các sản phẩm chỉ tạo chuỗi và in log, không dựng UI thật; nhờ vậy toàn bộ đường đi của lời gọi được quan sát rõ mà không cần Swing, JavaFX hay thư viện ngoài JDK.
+Save all of the following code into **`UmlTraceDemo.java`**. The products only build strings and print logs without creating real UI; this makes the entire call path clearly observable without Swing, JavaFX, or non-JDK libraries.
 
 ```java
 import java.util.Locale;
@@ -133,19 +133,19 @@ public final class UmlTraceDemo {
 
         static Platform parse(String raw) {
             if (raw == null || raw.isBlank()) {
-                throw new IllegalArgumentException("Platform không được rỗng");
+                throw new IllegalArgumentException("Platform must not be blank");
             }
 
             return switch (raw.trim().toLowerCase(Locale.ROOT)) {
                 case "windows", "win" -> WINDOWS;
                 case "macos", "mac" -> MACOS;
                 default -> throw new IllegalArgumentException(
-                        "Platform không hỗ trợ: " + raw);
+                        "Unsupported platform: " + raw);
             };
         }
     }
 
-    // ABSTRACT PRODUCTS: client chỉ dựa vào hai interface này.
+    // ABSTRACT PRODUCTS: the client relies only on these two interfaces.
     interface Button {
         String render();
     }
@@ -154,14 +154,14 @@ public final class UmlTraceDemo {
         String render();
     }
 
-    // ABSTRACT FACTORY: cách tạo một bộ sản phẩm tương thích.
+    // ABSTRACT FACTORY: how to create a compatible product set.
     interface WidgetFactory {
         Button createButton(String label);
 
         Checkbox createCheckbox(String label, boolean checked);
     }
 
-    // CONCRETE PRODUCTS của họ WINDOWS.
+    // CONCRETE PRODUCTS for the WINDOWS family.
     record WindowsButton(String label) implements Button {
         @Override
         public String render() {
@@ -178,7 +178,7 @@ public final class UmlTraceDemo {
         }
     }
 
-    // CONCRETE PRODUCTS của họ MACOS.
+    // CONCRETE PRODUCTS for the MACOS family.
     record MacButton(String label) implements Button {
         @Override
         public String render() {
@@ -195,7 +195,7 @@ public final class UmlTraceDemo {
         }
     }
 
-    // CONCRETE FACTORY của họ WINDOWS.
+    // CONCRETE FACTORY for the WINDOWS family.
     static final class WindowsFactory implements WidgetFactory {
         @Override
         public Button createButton(String label) {
@@ -210,7 +210,7 @@ public final class UmlTraceDemo {
         }
     }
 
-    // CONCRETE FACTORY của họ MACOS.
+    // CONCRETE FACTORY for the MACOS family.
     static final class MacFactory implements WidgetFactory {
         @Override
         public Button createButton(String label) {
@@ -225,7 +225,7 @@ public final class UmlTraceDemo {
         }
     }
 
-    // CLIENT: không import hay tự new sản phẩm cụ thể.
+    // CLIENT: does not import or directly instantiate concrete products.
     static final class FormScreen {
         private final WidgetFactory factory;
 
@@ -250,10 +250,10 @@ public final class UmlTraceDemo {
         }
     }
 
-    // COMPOSITION ROOT: là nơi chọn concrete factory.
+    // COMPOSITION ROOT: where the concrete factory is selected.
     public static void main(String[] args) {
         if (args.length > 1) {
-            throw new IllegalArgumentException("Chỉ nhận tối đa một platform");
+            throw new IllegalArgumentException("Accepts at most one platform");
         }
 
         Platform platform = Platform.parse(
@@ -274,18 +274,18 @@ public final class UmlTraceDemo {
 }
 ```
 
-Các từ khóa Java ứng với vai trò UML khá trực tiếp: `interface` định nghĩa **hợp đồng**, `implements` gắn class vào hợp đồng, `new WindowsButton(...)` cho biết quan hệ **creates**, và biến `private final WidgetFactory factory` của `FormScreen` chính là quan hệ **uses**. Những `record` sản phẩm vẫn là **class cụ thể** có constructor và triển khai interface, hoàn toàn phù hợp với vai trò Concrete Product.
+Java keywords map quite directly to UML roles: `interface` defines a **contract**, `implements` binds a class to a contract, `new WindowsButton(...)` indicates the **creates** relationship, and `FormScreen`'s `private final WidgetFactory factory` field corresponds to **uses**. Product `record` declarations are still **concrete classes** with constructors implementing interfaces, fitting the Concrete Product role.
 
-## 4. Chạy thử và đọc kết quả theo đúng thứ tự
+## 4. Running the code and reading output in sequence
 
-Trong thư mục chứa `UmlTraceDemo.java`, dùng JDK 17 hoặc mới hơn:
+In the directory containing `UmlTraceDemo.java`, using JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 UmlTraceDemo.java
 java UmlTraceDemo windows
 ```
 
-Kết quả dự kiến khi chọn **WINDOWS**:
+Expected output when choosing **WINDOWS**:
 
 ```text
 [bootstrap] platform=WINDOWS
@@ -301,13 +301,13 @@ Kết quả dự kiến khi chọn **WINDOWS**:
 [result] WIN Button(Lưu) | WIN Checkbox(Nhận thông báo, checked=true)
 ```
 
-Chạy lại với biến thể còn lại:
+Run again with the other variant:
 
 ```bash
 java UmlTraceDemo macos
 ```
 
-Kết quả dự kiến khi chọn **MACOS**:
+Expected output when choosing **MACOS**:
 
 ```text
 [bootstrap] platform=MACOS
@@ -323,70 +323,70 @@ Kết quả dự kiến khi chọn **MACOS**:
 [result] MAC Button(Lưu) | MAC Checkbox(Nhận thông báo, checked=true)
 ```
 
-Đối chiếu hai lần chạy, có thể thấy **các dòng `[client] ...` không thay đổi**. Điều thay đổi là factory được tạo ở bootstrap, class sản phẩm được factory tạo và phần hành vi do các concrete product cung cấp. Đây là một biểu hiện quan sát được của việc **client phụ thuộc vào abstraction thay vì class cụ thể**.
+Comparing both runs, **`[client] ...` lines stay unchanged**. What changes is the factory instantiated at bootstrap, the product classes created by the factory, and the behavior provided by concrete products. This is an observable manifestation of **the client depending on abstractions rather than concrete classes**.
 
-Nếu bỏ tham số, chương trình mặc định chọn `windows`. Nếu truyền `linux`, `Platform.parse()` báo `IllegalArgumentException` trước khi có dòng `[bootstrap]` nào được in ra. Điều này giúp lỗi cấu hình được phát hiện sớm, thay vì tùy tiện chọn một họ không được yêu cầu.
+Omitting the argument defaults to `windows`. Passing `linux` causes `Platform.parse()` to throw `IllegalArgumentException` before any `[bootstrap]` line is printed. That catches configuration errors early instead of silently picking an unrequested family.
 
-## 5. Bảng đối chiếu từng dòng log WINDOWS với mã và UML
+## 5. Mapping every WINDOWS log line to code and UML
 
-| Dòng | Kết quả hoặc tiền tố log | Nơi phát sinh trong Java | Vai trò / quan hệ UML |
+| Line | Output or log prefix | Origin in Java | UML role / relationship |
 | --- | --- | --- | --- |
-| 1 | `[bootstrap] platform=WINDOWS` | `main()` sau `Platform.parse(...)` | **Composition root** đọc và chuẩn hóa biến thể |
-| 2 | `[bootstrap] factory=WindowsFactory` | `selected.getClass().getSimpleName()` | Composition root đã chọn **Concrete Factory** `WindowsFactory` |
-| 3 | `[client] request Button` | `FormScreen.show()` | **Client** chuẩn bị dùng `WidgetFactory.createButton()` |
-| 4 | `[factory/windows] createButton -> WindowsButton` | `WindowsFactory.createButton()` | **Concrete Factory** tạo **Concrete Product** qua quan hệ `creates` |
-| 5 | `[client] request Checkbox` | `FormScreen.show()` | Client gọi tiếp phương thức thứ hai trên **cùng factory** |
-| 6 | `[factory/windows] createCheckbox -> WindowsCheckbox` | `WindowsFactory.createCheckbox()` | Concrete Factory tạo sản phẩm thứ hai thuộc **cùng họ WINDOWS** |
-| 7 | `[client] render Button` | `FormScreen.show()` | Client gọi hành vi qua **Abstract Product** `Button` |
-| 8 | `[product/windows] render WindowsButton` | `WindowsButton.render()` | **Concrete Product** hiện thực hành vi của interface `Button` |
-| 9 | `[client] render Checkbox` | `FormScreen.show()` | Client gọi hành vi qua interface `Checkbox` |
-| 10 | `[product/windows] render WindowsCheckbox` | `WindowsCheckbox.render()` | Concrete Product hiện thực hành vi của interface `Checkbox` |
-| 11 | `[result] WIN Button(...) \| WIN Checkbox(...)` | `main()` in chuỗi mà `show()` trả về | Kết quả **ghép từ hai sản phẩm của họ WINDOWS** |
+| 1 | `[bootstrap] platform=WINDOWS` | `main()` after `Platform.parse(...)` | **Composition root** reads and normalizes the variant |
+| 2 | `[bootstrap] factory=WindowsFactory` | `selected.getClass().getSimpleName()` | Composition root selected **Concrete Factory** `WindowsFactory` |
+| 3 | `[client] request Button` | `FormScreen.show()` | **Client** prepares to call `WidgetFactory.createButton()` |
+| 4 | `[factory/windows] createButton -> WindowsButton` | `WindowsFactory.createButton()` | **Concrete Factory** instantiates **Concrete Product** via `creates` |
+| 5 | `[client] request Checkbox` | `FormScreen.show()` | Client calls the second method on **the same factory** |
+| 6 | `[factory/windows] createCheckbox -> WindowsCheckbox` | `WindowsFactory.createCheckbox()` | Concrete Factory creates the second product in **the same WINDOWS family** |
+| 7 | `[client] render Button` | `FormScreen.show()` | Client invokes behavior via **Abstract Product** `Button` |
+| 8 | `[product/windows] render WindowsButton` | `WindowsButton.render()` | **Concrete Product** implements `Button` interface behavior |
+| 9 | `[client] render Checkbox` | `FormScreen.show()` | Client invokes behavior via the `Checkbox` interface |
+| 10 | `[product/windows] render WindowsCheckbox` | `WindowsCheckbox.render()` | Concrete Product implements `Checkbox` interface behavior |
+| 11 | `[result] WIN Button(...) \| WIN Checkbox(...)` | `main()` prints string returned by `show()` | Result **combined from two products of the WINDOWS family** |
 
-Khi đọc dòng 4, đừng chỉ nhìn `-> WindowsButton` và kết luận client đã khởi tạo trực tiếp class này. Chính **`WindowsFactory.createButton()`** thực thi lệnh `new WindowsButton(label)`. Từ phía client, mã chỉ là:
+When reading line 4, do not look at `-> WindowsButton` and conclude the client instantiated this class directly. It is **`WindowsFactory.createButton()`** that executes `new WindowsButton(label)`. On the client side, the code is simply:
 
 ```java
 Button button = factory.createButton("Lưu");
 ```
 
-Mối liên hệ giữa **lời gọi phía client**, **thân phương thức ở concrete factory** và **class sản phẩm thực tế** chính là đường đi trọng tâm cần đối chiếu với UML.
+The link between **client call site**, **concrete factory method body**, and **actual product class** is the central path to trace against UML.
 
-## 6. Vì sao gọi qua interface lại chạy vào lớp cụ thể?
+## 6. Why do interface calls execute concrete class methods?
 
-Hai câu lệnh trong `main()` chứa chìa khóa:
+Two statements in `main()` hold the key:
 
 ```java
 WidgetFactory selected = new WindowsFactory();
 FormScreen screen = new FormScreen(selected);
 ```
 
-Đây là biến thể rút gọn cho lần chạy WINDOWS. Java cho phép gán một instance `WindowsFactory` cho biến kiểu `WidgetFactory` vì `WindowsFactory implements WidgetFactory`.
+This is a simplified snippet for the WINDOWS run. Java allows assigning a `WindowsFactory` instance to a `WidgetFactory` variable because `WindowsFactory implements WidgetFactory`.
 
-Trong `FormScreen`, biến `factory` có **kiểu khai báo (compile-time type)** là `WidgetFactory`, nhưng đối tượng thực nó tham chiếu ở lần chạy này có **kiểu runtime** là `WindowsFactory`. Do đó lời gọi:
+Inside `FormScreen`, the `factory` variable has **declared (compile-time) type** `WidgetFactory`, while the actual object it refers to during this run has **runtime type** `WindowsFactory`. Therefore the call:
 
 ```java
 Button button = factory.createButton("Lưu");
 ```
 
-được **dynamic dispatch** tới `WindowsFactory.createButton(...)`. Phương thức đó tạo một `WindowsButton` và trả về dưới kiểu `Button`. Khi client tiếp tục gọi `button.render()`, Java dispatch tới `WindowsButton.render()`, dẫn đến dòng log `[product/windows] ...`.
+is **dynamically dispatched** to `WindowsFactory.createButton(...)`. That method instantiates a `WindowsButton` and returns it as `Button`. When the client later calls `button.render()`, Java dispatches to `WindowsButton.render()`, producing `[product/windows] ...`.
 
-Một bản đối chiếu ngắn:
+A brief mapping:
 
-| Biểu thức trong client | Kiểu khai báo | Đối tượng thật ở lần chạy WINDOWS | Hành vi được gọi |
+| Expression in client | Declared type | Actual object in WINDOWS run | Method executed |
 | --- | --- | --- | --- |
 | `factory` | `WidgetFactory` | `WindowsFactory` | `WindowsFactory.createButton/Checkbox` |
 | `button` | `Button` | `WindowsButton` | `WindowsButton.render()` |
 | `checkbox` | `Checkbox` | `WindowsCheckbox` | `WindowsCheckbox.render()` |
 
-Khi chuyển sang MACOS, **kiểu khai báo không đổi**, nhưng đối tượng runtime lần lượt là `MacFactory`, `MacButton`, `MacCheckbox`. Đó là cách Abstract Factory cô lập lựa chọn họ sản phẩm khỏi `FormScreen`.
+When switching to MACOS, **declared types stay identical**, while runtime objects become `MacFactory`, `MacButton`, and `MacCheckbox`. That is how Abstract Factory isolates family selection from `FormScreen`.
 
-## 7. Sơ đồ tuần tự cho lần chạy WINDOWS
+## 7. Sequence diagram for the WINDOWS run
 
-**Class diagram** ở phần 2 trả lời *những lớp nào liên quan và quan hệ của chúng là gì*. **Sequence diagram** dưới đây trả lời *đối tượng nào gọi phương thức nào, theo thứ tự nào trong một lần chạy*:
+The **class diagram** in section 2 answers *which classes are involved and what their relationships are*. The **sequence diagram** below answers *which object calls which method, and in what order during a run*:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người chạy
+    actor U as Runner
     participant Root as UmlTraceDemo.main
     participant Client as FormScreen
     participant Factory as WindowsFactory
@@ -408,41 +408,41 @@ sequenceDiagram
     Btn-->>Client: WIN Button(Lưu)
     Client->>Cb: render()
     Cb-->>Client: WIN Checkbox(...)
-    Client-->>Root: chuỗi kết quả
-    Root-->>U: in dòng [result]
+    Client-->>Root: result string
+    Root-->>U: print [result] line
 ```
 
-Sơ đồ tuần tự lược bỏ các dòng log trung gian để nhấn mạnh luồng lời gọi và trả về. Nó **không bổ sung loại sản phẩm** nào ngoài hai abstract products đã có trong class diagram.
+The sequence diagram omits intermediate log lines to highlight the call-and-return flow. It **adds no new product types** beyond the two abstract products already shown in the class diagram.
 
-Một khác biệt cần nhớ: `render()` là **hành vi của sản phẩm**, còn `createButton()` và `createCheckbox()` là **trách nhiệm khởi tạo của factory**. Log `[factory/...]` giúp xác định **nơi tạo**, log `[product/...]` giúp xác định **nơi thực hiện hành vi**.
+One distinction to remember: `render()` is **product behavior**, whereas `createButton()` and `createCheckbox()` are **factory instantiation responsibilities**. `[factory/...]` logs identify **where creation happens**; `[product/...]` logs identify **where behavior executes**.
 
-## 8. Dùng log để kiểm tra tính nhất quán theo họ
+## 8. Using logs to verify family consistency
 
-Ở lần chạy WINDOWS, hai dòng quan trọng là:
+In the WINDOWS run, two lines matter most:
 
 ```text
 [factory/windows] createButton -> WindowsButton
 [factory/windows] createCheckbox -> WindowsCheckbox
 ```
 
-Cả hai sản phẩm do **cùng một `WindowsFactory`** tạo và đều thuộc `WINDOWS`. Tương ứng, lần chạy MACOS có `MacButton` và `MacCheckbox`. Đây là kết quả đúng theo bất biến của ví dụ: *một màn hình chỉ sử dụng sản phẩm cùng nền tảng*.
+Both products are created by **the same `WindowsFactory`** and belong to `WINDOWS`. Correspondingly, the MACOS run has `MacButton` and `MacCheckbox`. This satisfies the invariant of the example: *one screen uses only products from the same platform*.
 
-Nếu sửa nhầm `WindowsFactory.createCheckbox()` thành:
+If `WindowsFactory.createCheckbox()` were mistakenly edited to:
 
 ```java
 @Override
 public Checkbox createCheckbox(String label, boolean checked) {
-    return new MacCheckbox(label, checked); // Sai họ dù đúng interface.
+    return new MacCheckbox(label, checked); // Wrong family despite matching interface.
 }
 ```
 
-Java vẫn có thể biên dịch vì `MacCheckbox implements Checkbox`. `WidgetFactory` quy định **loại** sản phẩm (`Checkbox`), nhưng không mang sẵn ràng buộc tĩnh rằng mọi kết quả phải thuộc họ WINDOWS. Khi chỉnh lỗi như vậy, log hoặc kết quả theo họ sẽ khác và cần kiểm tra lại. **Không nên tin log được viết thủ công như bằng chứng tuyệt đối**: nếu lập trình viên quên cập nhật câu `System.out.println`, log có thể nói `WindowsCheckbox` trong khi factory thực sự trả về `MacCheckbox`.
+Java still compiles because `MacCheckbox implements Checkbox`. `WidgetFactory` specifies the product **type** (`Checkbox`), but carries no built-in static constraint that all results must belong to WINDOWS. When such a bug is introduced, family logs or output change and must be re-checked. **Never trust handwritten logs as absolute proof**: if a developer forgets to update a `System.out.println`, logs might claim `WindowsCheckbox` while the factory actually returns `MacCheckbox`.
 
-Trong dự án thật, nên có kiểm thử hành vi hoặc kiểm tra bất biến (theme, platform, provider, dialect...) trên sản phẩm thực, ngoài việc quan sát log.
+In real projects, write behavioral tests or invariant checks (theme, platform, provider, dialect, etc.) on the actual products rather than relying only on log inspection.
 
-## 9. Một bài kiểm tra nhỏ để nối UML với hành vi
+## 9. A small test connecting UML to behavior
 
-Nếu dự án có JUnit 5 (JUnit Jupiter), có thể kiểm tra trực tiếp hai bộ sản phẩm của ví dụ. Test bên dưới dùng các lớp lồng của `UmlTraceDemo`, đặt cùng package mặc định như demo:
+If the project has JUnit 5 (JUnit Jupiter), you can directly verify both product families in this example. The test below uses the nested classes of `UmlTraceDemo` in the same default package as the demo:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -472,26 +472,26 @@ class UmlTraceDemoTest {
 }
 ```
 
-Bài test minh họa xác nhận output của hai loại sản phẩm trên mỗi factory theo đúng mô hình chuỗi. Nó **không thay thế** test UI trên Windows/macOS thật, nhưng giúp kiểm tra hai quan hệ `creates` mà UML đã mô tả.
+This illustrative test confirms the output of both product types per factory under the string model. It **does not replace** real Windows/macOS UI testing, but verifies the two `creates` relationships depicted in UML.
 
-Để kiểm tra client độc lập với implementation, có thể truyền một `WidgetFactory` giả vào `FormScreen`. Nếu `FormScreen` chỉ gọi `createButton()` và `createCheckbox()` trên interface, nó vẫn chạy được mà không cần khởi tạo `WindowsFactory` hoặc `MacFactory` trong mã client.
+To test the client independently of implementations, pass a fake `WidgetFactory` into `FormScreen`. As long as `FormScreen` only calls `createButton()` and `createCheckbox()` on the interface, it works without instantiating `WindowsFactory` or `MacFactory` inside client code.
 
-## 10. Những nhầm lẫn thường gặp khi đối chiếu UML và kết quả chạy
+## 10. Common misconceptions when mapping UML to runtime output
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Có hai concrete factory trong UML nên cả hai đều được tạo khi chạy” | UML mô tả **cấu trúc khả dĩ**; composition root chỉ chọn một factory theo cấu hình cho lần chạy hiện tại |
-| “`FormScreen` trả về `WindowsButton` nên nó phụ thuộc `WindowsButton`” | Biến trong client có kiểu `Button`; đối tượng thật ở runtime là `WindowsButton`, còn client vẫn chỉ phụ thuộc interface |
-| “`WindowsFactory` kế thừa `WidgetFactory` như một class cha” | Trong ví dụ, `WidgetFactory` là **interface** và `WindowsFactory implements WidgetFactory`; UML dùng quan hệ realization |
-| “`createButton()` và `render()` đều là phương thức tạo sản phẩm” | `createButton()` tạo object; `render()` gọi hành vi trên object đã có |
-| “Log `WindowsFactory` chứng minh mọi sản phẩm đều Windows” | Cần kiểm tra **tất cả phương thức tạo** và hành vi/tính chất của sản phẩm; một phương thức vẫn có thể trả sai họ |
-| “Dòng `[result]` là output do `WindowsFactory` trực tiếp in” | `FormScreen.show()` ghép chuỗi; `main()` in dòng cuối; concrete product cung cấp từng đoạn chuỗi |
-| “Chọn factory mới có nghĩa sản phẩm cũ tự đổi” | Factory mới chỉ ảnh hưởng những lần tạo object tiếp theo; product đã tạo không tự chuyển họ |
-| “UML class diagram là thứ tự lời gọi” | Class diagram là **quan hệ tĩnh**; dùng sequence diagram hoặc trace runtime để hiểu trình tự |
+| "There are two concrete factories in UML, so both are instantiated at runtime" | UML shows **possible structure**; the composition root chooses one factory from configuration for the current run |
+| "`FormScreen` returns `WindowsButton`, so it depends on `WindowsButton`" | Client variables have type `Button`; the runtime object is `WindowsButton`, while the client still depends only on interfaces |
+| "`WindowsFactory` inherits `WidgetFactory` like a parent class" | Here `WidgetFactory` is an **interface** and `WindowsFactory implements WidgetFactory`; UML uses a realization relationship |
+| "`createButton()` and `render()` are both product creation methods" | `createButton()` creates an object; `render()` invokes behavior on an existing object |
+| "Seeing `WindowsFactory` in logs proves all products are Windows" | You must inspect **all creation methods** and product behavior/properties; one method could still return the wrong family |
+| "The `[result]` line is printed directly by `WindowsFactory`" | `FormScreen.show()` builds the string; `main()` prints the final line; concrete products supply each segment |
+| "Choosing a new factory automatically changes old products" | A new factory only affects subsequent creations; already-created products do not switch families |
+| "A UML class diagram shows call order" | A class diagram shows **static relationships**; use a sequence diagram or runtime trace to understand execution order |
 
-## 11. Bài tập tự đọc log và đáp án
+## 11. Log-reading exercises and answers
 
-**Bài tập A.** Một lần chạy ghi:
+**Exercise A.** A run prints:
 
 ```text
 [bootstrap] factory=MacFactory
@@ -501,29 +501,29 @@ Bài test minh họa xác nhận output của hai loại sản phẩm trên mỗ
 [product/macos] render MacButton
 ```
 
-Hãy xác định Abstract Factory, Concrete Factory, Abstract Product, Concrete Product và Client.
+Identify the Abstract Factory, Concrete Factory, Abstract Product, Concrete Product, and Client.
 
-**Đáp án:** `WidgetFactory` là Abstract Factory mà `FormScreen` giữ; `MacFactory` là Concrete Factory; `Button` là Abstract Product; `MacButton` là Concrete Product; `FormScreen` là Client. Dòng `factory=MacFactory` chỉ ra lựa chọn ở bootstrap, hai dòng về `Button` lần lượt thể hiện **tạo** rồi **sử dụng** sản phẩm.
+**Answer:** `WidgetFactory` is the Abstract Factory held by `FormScreen`; `MacFactory` is the Concrete Factory; `Button` is the Abstract Product; `MacButton` is the Concrete Product; `FormScreen` is the Client. The `factory=MacFactory` line indicates the bootstrap selection, and the two lines about `Button` show **creating** and then **using** the product.
 
-**Bài tập B.** Giả sử dòng `[bootstrap] factory=WindowsFactory` đúng, nhưng ở kết quả cuối xuất hiện `MAC Checkbox(...)`. Mã nào cần kiểm tra đầu tiên?
+**Exercise B.** Suppose `[bootstrap] factory=WindowsFactory` is right, yet the final output shows `MAC Checkbox(...)`. Which code should you inspect first?
 
-**Đáp án:** Bắt đầu ở `WindowsFactory.createCheckbox(...)` vì nơi này phải trả `WindowsCheckbox`. Tiếp theo kiểm tra đường nhận sản phẩm của client: client có dùng lại widget từ cache, lấy từ factory khác hoặc DI bean bên ngoài hay không. **Không vội sửa `Checkbox` interface** vì cả hai concrete checkbox đều có thể triển khai interface đúng.
+**Answer:** Start in `WindowsFactory.createCheckbox(...)`, because it is supposed to return `WindowsCheckbox`. Next check how the client receives its products: whether the client reuses a cached widget, fetches from another factory, or receives an external DI bean. **Do not rush to change the `Checkbox` interface**, since both concrete checkboxes can implement the interface properly.
 
-**Bài tập C.** Muốn thêm biến thể `LINUX`, phần nào thường cần thêm/sửa, phần nào thường giữ nguyên?
+**Exercise C.** To add a `LINUX` variant, which parts usually need to be added/modified, and which usually stay unchanged?
 
-**Đáp án:** Bổ sung `LinuxButton`, `LinuxCheckbox`, `LinuxFactory`, thêm giá trị/ánh xạ `LINUX` trong `Platform.parse()` và lựa chọn tại composition root. Các interface `WidgetFactory`, `Button`, `Checkbox` và `FormScreen` có thể giữ nguyên nếu yêu cầu về loại sản phẩm không thay đổi. Đây là lợi thế khi **thêm họ sản phẩm**, còn khi thêm loại sản phẩm mới (ví dụ `Menu`) thì hợp đồng factory và mọi concrete factory thường phải cập nhật.
+**Answer:** Add `LinuxButton`, `LinuxCheckbox`, `LinuxFactory`, add the `LINUX` value/mapping in `Platform.parse()`, and add selection in the composition root. The `WidgetFactory`, `Button`, `Checkbox`, and `FormScreen` interfaces/classes stay unchanged if product-type requirements do not change. This is the advantage of **adding a product family**, whereas adding a new product type (like `Menu`) requires updating the factory contract and every concrete factory.
 
-## 12. Checklist đọc một bài Java Abstract Factory qua UML
+## 12. Checklist for reading a Java Abstract Factory lesson via UML
 
-- [ ] Xác định **Abstract Factory** và tất cả phương thức tạo sản phẩm trong UML.
-- [ ] Xác định mỗi **Abstract Product** và những class nào `implements` interface đó.
-- [ ] Xác định mỗi **Concrete Factory** và cặp/nhóm Concrete Product mà factory tạo.
-- [ ] Xác định **Client** giữ tham chiếu kiểu abstract nào; kiểm tra nó không tự `new` concrete product.
-- [ ] Xác định **composition root** chọn factory theo tham số hoặc cấu hình ở đâu.
-- [ ] Khi chạy, đọc lần lượt các log: cấu hình → factory được chọn → lời gọi client → object được tạo → hành vi sản phẩm → kết quả cuối.
-- [ ] Phân biệt **kiểu khai báo** trong code và **class của đối tượng runtime** khi giải thích dynamic dispatch.
-- [ ] Đối chiếu từng dòng log với phương thức Java **thực sự phát sinh dòng đó**, không suy luận chỉ từ tên hiển thị.
-- [ ] Kiểm tra các sản phẩm dùng trong cùng ngữ cảnh có thuộc **một họ tương thích** hay không.
-- [ ] Khi cần diễn giải thứ tự lời gọi, dùng **sequence diagram** bổ sung cho class diagram.
+- [ ] Identify the **Abstract Factory** and all product creation methods in UML.
+- [ ] Identify each **Abstract Product** and which classes `implements` that interface.
+- [ ] Identify each **Concrete Factory** and the pair/group of Concrete Products it creates.
+- [ ] Identify which abstract types the **Client** holds references to; verify it does not `new` concrete products itself.
+- [ ] Locate where the **composition root** selects the factory from arguments or configuration.
+- [ ] When running, trace logs in order: configuration → selected factory → client call → created object → product behavior → final result.
+- [ ] Distinguish **declared type** in code from **runtime object class** when explaining dynamic dispatch.
+- [ ] Match each log line to the Java method that **actually emits it**, rather than guessing from display text.
+- [ ] Check whether products used in the same context belong to **a compatible family**.
+- [ ] Use a **sequence diagram** alongside the class diagram when explaining call order.
 
-**Ghi nhớ:** UML cho thấy **ai phụ thuộc vào hợp đồng nào, ai triển khai hợp đồng và ai tạo sản phẩm**. Log khi chạy cho thấy **factory nào được chọn và phương thức cụ thể nào thực thi trong một lần sử dụng**. Đọc kết hợp cả hai giúp nhận diện đúng các vai trò của Abstract Factory, giải thích cơ chế đa hình trong Java và kiểm chứng đường tạo một họ sản phẩm nhất quán, thay vì chỉ ghi nhớ tên lớp trong sơ đồ.
+**Remember:** UML shows **who depends on which contract, who implements which contract, and who creates products**. Runtime logs show **which factory was selected and which concrete methods executed during a run**. Reading both together helps accurately identify Abstract Factory roles, explain Java polymorphism, and verify the path that produces a consistent product family—rather than merely memorizing class names in a diagram.

@@ -1,151 +1,151 @@
-# State ownership — Quyền làm chủ trạng thái nghiệp vụ
+# State Ownership
 
-## 1. Ai được quyết định một trạng thái là sự thật?
+## 1. Who Decides That a State Is True?
 
-Trong chương **Domain State** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **state ownership** xác định thành phần có thẩm quyền duy trì một trạng thái nghiệp vụ: định nghĩa ý nghĩa của nó, kiểm soát các chuyển đổi và công bố bằng chứng cho bên khác sử dụng.
+Within the **Domain State** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **state ownership** identifies the component with authority to maintain a business state: defining its meaning, controlling transitions, and publishing evidence for other parties to use.
 
-Một hệ thống có thể có nhiều nơi lưu chữ “đã thanh toán”:
+A system may store the phrase "paid" in multiple places:
 
-- Cờ trên giao diện.
-- Bản sao trong dịch vụ đơn hàng.
-- Bản ghi của dịch vụ thanh toán.
-- Kết quả do nhà cung cấp thanh toán gửi về.
-- Dòng dữ liệu trong báo cáo.
+- A flag on the UI.
+- A copy in the order service.
+- A record in the payment service.
+- Results sent back by the payment provider.
+- A row in a report.
 
-Những nơi này không tự có cùng thẩm quyền.
+These places do not automatically hold the same authority.
 
-Nếu frontend được đặt `paid = true`, hoặc dịch vụ hỗ trợ có thể sửa thẳng trạng thái thanh toán, hệ thống có thể tạo ra một “sự thật” không có tác động tiền tệ tương ứng. Ngược lại, nếu tiền đã được thu nhưng một bản sao chậm cập nhật bị xem là nguồn quyết định, hệ thống có thể thực hiện lại.
+If the frontend can set `paid = true`, or a support tool can directly edit payment status, the system can fabricate a "truth" lacking any corresponding monetary effect. Conversely, if money was captured yet a lagging replica is treated as the decision source, the system may execute twice.
 
-Mục tiêu là giữ rõ:
-
-```text
-Trạng thái nào?
-Ai có thẩm quyền thay đổi?
-Theo command và điều kiện nào?
-Bằng chứng đến từ đâu?
-Các bản sao được sử dụng tới mức nào?
-```
-
-Đây là một phần của việc bảo vệ business invariants, quyền theo đối tượng, transaction và idempotency.
-
-## 2. Phân biệt các ý nghĩa của “owner”
-
-### 2.1. Chủ sở hữu đối tượng là một quan hệ nghiệp vụ
-
-Một khách hàng có thể sở hữu đơn của mình. Điều đó có thể cho phép xem, sửa nháp hoặc yêu cầu hủy.
-
-Nó không tự cho phép khách hàng:
+The goal is keeping clear:
 
 ```text
-Tự duyệt đơn cần người khác duyệt.
-Tự đặt trạng thái thanh toán thành công.
-Tự tăng hạn mức hoàn.
-Tự sửa số tiền đã được chốt.
+Which state?
+Who has authority to change it?
+Under which commands and conditions?
+Where does the evidence come from?
+To what extent may copies be used?
 ```
 
-`createdBy`, `customerId` hoặc `ownerId` là đầu vào của chính sách quyền, không phải quyền ghi mọi trường.
+This is part of protecting business invariants, object-level authorization, transactions, and idempotency.
 
-### 2.2. Thành phần làm chủ trạng thái là nơi giữ quy tắc
+## 2. Distinguishing Meanings of "Owner"
 
-Ví dụ:
+### 2.1. Object Ownership Is a Business Relationship
+
+A customer may own their order. That may grant permission to view, edit drafts, or request cancellation.
+
+It does not automatically allow the customer to:
+
+```text
+Self-approve an order requiring another approver.
+Self-mark payment status as succeeded.
+Self-increase refund limits.
+Self-edit finalized monetary amounts.
+```
+
+`createdBy`, `customerId`, or `ownerId` are inputs to authorization policies, not blank-check write permission for every field.
+
+### 2.2. The State-Owning Component Holds the Rules
+
+For example:
 
 ```text
 Order domain:
-    Quyết định đơn có thể chuyển sang confirmed không.
+    Decides whether an order can transition to confirmed.
 
 Payment domain:
-    Quản lý ý định thanh toán và ghi nhận kết quả thu theo bằng chứng.
+    Manages payment intents and records capture results from evidence.
 
 Inventory domain:
-    Quản lý khả năng giữ chỗ và giải phóng tồn kho.
+    Manages stock reservation and release capabilities.
 ```
 
-Những thành phần này có thể ở cùng một ứng dụng hoặc ở các dịch vụ riêng.
+These components may reside in the same application or in separate services.
 
-### 2.3. Người sở hữu mã nguồn là trách nhiệm tổ chức
+### 2.3. Code Ownership Is an Organizational Responsibility
 
-Một nhóm kỹ thuật có thể chịu trách nhiệm duy trì domain và vận hành nó. Trách nhiệm đó không thay thế cơ chế runtime.
+An engineering team may be responsible for maintaining a domain and operating it. That organizational responsibility does not replace runtime enforcement.
 
-Ghi tên nhóm trong tài liệu không ngăn một script khác sửa bảng sai cách. Quyền ghi, đường command, constraint và transaction vẫn cần thực thi ranh giới.
+Listing a team's name in documentation does not stop another script from mutating a table improperly. Write permissions, command paths, constraints, and transactions still must enforce boundaries.
 
-### 2.4. Một owner không có nghĩa một tiến trình
+### 2.4. One Owner Does Not Mean One Process
 
-Nhiều instance của cùng dịch vụ có thể cùng xử lý request. Chúng vẫn thuộc một thẩm quyền logic nếu cùng tuân theo giao thức quyết định và cơ chế cạnh tranh.
+Multiple instances of the same service can handle requests concurrently. They still belong to one logical authority if they follow the same decision protocol and concurrency control.
 
-Ngược lại, hai module cùng ghi một bảng nhưng dùng quy tắc độc lập có thể tạo ra hai nguồn quyết định xung đột, dù chỉ chạy trong một process.
+Conversely, two modules writing to the same table using independent rules can create two conflicting decision sources, even when running inside a single process.
 
-| Loại ownership | Câu hỏi chính |
-| --- | --- |
-| Ownership của người dùng | Ai có quan hệ và quyền gì trên đối tượng? |
-| Ownership của domain | Ai có thẩm quyền thay đổi sự thật nghiệp vụ này? |
-| Ownership vận hành | Ai chịu trách nhiệm triển khai, theo dõi và sửa lỗi? |
-| Ownership lưu trữ | Thành phần nào quản lý dữ liệu vật lý và quyền truy cập? |
+| Ownership Type | Core Question |
+|---|---|
+| User ownership | Who has what relationship and permissions on the object? |
+| Domain ownership | Who holds authority to change this business truth? |
+| Operational ownership | Who is responsible for deploying, monitoring, and fixing issues? |
+| Storage ownership | Which component manages physical data and access rights? |
 
-Cần mô tả các loại này mà không thay thế lẫn nhau.
+Describe these forms without substituting one for another.
 
-## 3. Lập bản đồ thẩm quyền theo từng phần trạng thái
+## 3. Mapping Authority Across State Pieces
 
-Một ví dụ phân công:
+An example assignment:
 
-| Trạng thái hoặc dữ liệu | Thành phần có thẩm quyền | Bên khác có thể làm gì? |
-| --- | --- | --- |
-| Nội dung đơn và phiên bản | Order domain | Gửi command sửa trong phạm vi được phép |
-| Hiệu lực phê duyệt của đơn | Domain phụ trách quy trình phê duyệt và liên kết với nội dung | Yêu cầu duyệt, nhận quyết định có scope |
-| Kết quả thu tiền nội bộ | Payment domain, dựa trên bằng chứng tích hợp thích hợp | Yêu cầu thanh toán hoặc sử dụng kết quả đã xác nhận |
-| Tồn kho được giữ chỗ | Inventory domain | Yêu cầu giữ, xác nhận hoặc giải phóng theo giao thức |
-| Quyền của principal | Nguồn phân quyền được chỉ định | Hỏi hoặc kiểm chứng quyền theo hợp đồng |
-| Tiến trình workflow | Thành phần điều phối workflow | Điều phối, theo dõi và yêu cầu các domain thực hiện |
-| Điểm hiển thị hoặc báo cáo | Projection từ dữ liệu có nguồn rõ | Đọc theo scope, không tự sửa sự thật nguồn |
+| State or Data | Authoritative Component | What Can Other Parties Do? |
+|---|---|---|
+| Order content and version | Order domain | Send edit commands within permitted scope |
+| Order approval validity | Domain owning approval workflow and content binding | Request approval; receive scoped decisions |
+| Internal capture outcome | Payment domain, backed by proper integration evidence | Request payment or consume confirmed outcomes |
+| Reserved inventory | Inventory domain | Request hold, confirmation, or release per protocol |
+| Principal permissions | Designated authorization source | Query or verify permissions per contract |
+| Workflow progress | Workflow orchestrator | Coordinate, track, and invoke domains |
+| Display or reporting views | Projections from clear sources | Read within scope; never alter source truth directly |
 
-Một hệ thống nhỏ có thể để cùng một aggregate quản lý nội dung và phê duyệt. Một hệ thống khác tách chúng. Trong cả hai trường hợp, cần xác định ai chịu trách nhiệm cho quan hệ:
+A small system may let one aggregate manage both content and approval. Another system separates them. In either case, define who is responsible for the binding:
 
 ```text
-Phê duyệt nào áp dụng cho nội dung nào?
+Which approval applies to which content?
 ```
 
-Không để hai bên cùng cho rằng bên còn lại sẽ kiểm tra.
+Never let both sides assume the other is checking it.
 
-### 3.1. Không giao thẩm quyền cho một bảng chỉ vì nó được dùng chung
+### 3.1. Do Not Grant Authority to a Table Simply Because It Is Shared
 
-Tên bảng hoặc vị trí database không tự xác định owner.
+A table name or database location does not define an owner on its own.
 
-Nếu nhiều module dùng chung bảng, cần biết:
+If multiple modules share a table, document and enforce:
 
-- Trường nào do domain nào duy trì.
-- Những thay đổi nào phải đi cùng nhau.
-- Command nào được phép tạo thay đổi.
-- Quyền ghi và constraint nào giữ ranh giới.
-- Công cụ vận hành tham gia quy tắc ra sao.
+- Which fields each domain maintains.
+- Which changes must happen together.
+- Which commands may produce mutations.
+- Which write permissions and constraints hold boundaries.
+- How operational tools participate in the rules.
 
-Có quyền chạy SQL là năng lực kỹ thuật, không tự là thẩm quyền tạo mọi quyết định nghiệp vụ.
+Having SQL execution access is a technical capability, not authority to make arbitrary business decisions.
 
-### 3.2. Nguồn bằng chứng và owner nội bộ có thể khác nhau
+### 3.2. Evidence Sources and Internal Owners Can Differ
 
-Payment domain là nơi quản lý trạng thái thanh toán trong ứng dụng. Nhưng sự thật rằng nhà cung cấp đã thu tiền phải được hỗ trợ bởi bằng chứng phù hợp với hợp đồng tích hợp.
+The Payment domain manages payment state inside the application. However, the fact that a provider captured funds must be backed by evidence matching the integration contract.
 
-Dịch vụ thanh toán không nên tự gán `CAPTURE_CONFIRMED` chỉ vì quản trị viên hoặc client yêu cầu.
+The payment service should not set `CAPTURE_CONFIRMED` merely because an admin or client asked it to.
 
-Owner chịu trách nhiệm kiểm chứng, liên kết và lưu kết quả có thẩm quyền; nó không được tự sáng tạo ra sự kiện ngoài hệ thống.
+The owner is responsible for verifying, linking, and persisting authoritative outcomes; it must not invent external events.
 
-## 4. Ví dụ xuyên suốt: đơn đã duyệt cần bằng chứng thanh toán
+## 4. Running Example: Approved Order Requiring Payment Evidence
 
-### 4.1. Chính sách minh họa
+### 4.1. Illustrative Policy
 
-Trong ví dụ:
+In this example:
 
-1. Order domain quản lý nội dung, revision và vòng đời đơn.
-2. Phê duyệt gắn với đúng nội dung theo chính sách của đơn.
-3. Order tạo một yêu cầu thanh toán cho số tiền và tiền tệ đã được chấp nhận.
-4. Trong trạng thái `PAYMENT_PENDING`, không cho sửa trực tiếp những trường ảnh hưởng số tiền; thay đổi loại này cần một quy trình điều chỉnh riêng.
-5. Payment domain quản lý tiến trình và bằng chứng thu.
-6. Order chỉ xác nhận khi có bằng chứng thu khớp đúng đơn, payment intent, số tiền, tiền tệ và phiên bản nội dung.
-7. Retry hoặc event lặp không tạo thêm kết quả xác nhận.
+1. The Order domain manages content, revisions, and the order lifecycle.
+2. Approval binds to exact content per order policy.
+3. Order creates a payment request for the accepted amount and currency.
+4. While in `PAYMENT_PENDING`, fields affecting the amount cannot be edited directly; such changes require a dedicated adjustment process.
+5. The Payment domain manages execution progress and capture evidence.
+6. Order confirms only when capture evidence matches the right order, payment intent, amount, currency, and content revision.
+7. Retries or duplicate events never produce extra confirmation outcomes.
 
-Ở đây, `CONFIRMED` nghĩa là đơn đã đáp ứng điều kiện xác nhận gồm bằng chứng thu theo chính sách. Nó không đồng nghĩa hàng đã giao hoặc tiền đã quyết toán.
+Here, `CONFIRMED` means the order met confirmation prerequisites including capture evidence per policy. It does not imply goods were shipped or funds settled.
 
-Hoàn tiền hoặc tranh chấp về sau là các nghiệp vụ có trạng thái và xử lý riêng. Bằng chứng lịch sử tại thời điểm xác nhận không phải lời khẳng định rằng kết quả thanh toán sẽ không bao giờ thay đổi.
+Subsequent refunds or disputes are separate workflows with their own states and handlers. Historical evidence at confirmation time is not a promise that payment status will never change afterward.
 
-### 4.2. Hai vòng đời có liên hệ nhưng không bị gộp
+### 4.2. Two Related Lifecycles Without Conflating Them
 
 ```text
 Order:
@@ -159,13 +159,13 @@ Payment:
     CREATED
     → PENDING
     → CAPTURE_CONFIRMED
-       hoặc FAILED
-       hoặc UNKNOWN rồi được xác minh tiếp
+       or FAILED
+       or UNKNOWN then further verified
 ```
 
-Order không tự ghi trạng thái Payment. Payment không tự chọn nội dung hay giá mới của Order.
+Order does not directly write Payment state. Payment does not pick Order's new content or pricing.
 
-Hai bên cần một hợp đồng để liên kết:
+Both sides need a contract to correlate:
 
 ```text
 tenantId
@@ -174,35 +174,35 @@ orderContentRevision
 paymentIntentId
 amount
 currency
-bằng chứng và phiên bản nguồn liên quan
+relevant source evidence and versions
 ```
 
-### 4.3. Luồng phối hợp
+### 4.3. Coordination Flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant O as Order domain
     participant P as Payment domain
-    participant E as Nhà cung cấp thanh toán
+    participant E as Payment provider
 
-    U->>O: Yêu cầu thanh toán đơn đã duyệt
-    O->>O: Kiểm tra quyền, nội dung và trạng thái
-    O->>P: Tạo ý định với scope và số tiền đã chốt
-    P->>E: Thực hiện theo giao thức tích hợp
-    E-->>P: Bằng chứng hoặc kết quả cần xác minh
-    P->>P: Xác thực và cập nhật trạng thái payment
-    P-->>O: Công bố kết quả thu có nguồn rõ
-    O->>O: Đối chiếu bằng chứng và xác nhận đơn
+    U->>O: Request payment for approved order
+    O->>O: Verify permissions, content, and state
+    O->>P: Create intent with locked scope and amount
+    P->>E: Execute per integration protocol
+    E-->>P: Evidence or result requiring verification
+    P->>P: Validate and update payment state
+    P-->>O: Publish capture outcome with clear origin
+    O->>O: Reconcile evidence and confirm order
 ```
 
-Sơ đồ không khẳng định các bước thuộc một transaction chung. Cơ chế bền vững, retry và xử lý kết quả chưa xác định phải được thiết kế tại từng ranh giới.
+The diagram does not assert that all steps share one transaction. Durability, retries, and handling unknown outcomes must be designed at each boundary.
 
-## 5. Dùng command để yêu cầu, dùng bằng chứng để thông báo sự thật
+## 5. Use Commands to Request, Use Evidence to Report Facts
 
-### 5.1. Command không được tự chọn kết quả cuối
+### 5.1. Commands Must Not Choose Final Outcomes Directly
 
-Một command thể hiện ý định:
+A command expresses intent:
 
 ```text
 SubmitOrder
@@ -212,9 +212,9 @@ CancelOrder
 RequestRefund
 ```
 
-Owner đánh giá quyền, trạng thái nguồn, dữ liệu và các điều kiện liên quan rồi quyết định chấp nhận hay từ chối.
+The owner evaluates permissions, source state, data, and relevant conditions, then decides whether to accept or reject.
 
-Một request như sau trao quá nhiều quyền cho bên gọi:
+A request like this hands too much authority to the caller:
 
 ```text
 PATCH /orders/O100
@@ -225,53 +225,53 @@ PATCH /orders/O100
 }
 ```
 
-Client có thể yêu cầu một hành động hợp lệ, nhưng không tự quyết định các sự thật mà hành động đó cần chứng minh.
+Clients may request valid actions, but they do not dictate the facts those actions are meant to prove.
 
-### 5.2. Event cần nói sự kiện của đúng owner
+### 5.2. Events Must Reflect the Right Owner's Fact
 
-Payment domain có thể công bố một sự kiện về kết quả thu đã được xác nhận trong phạm vi hợp đồng của nó.
+The Payment domain can publish an event reporting a confirmed capture within its contract scope.
 
-Bên nhận cần kiểm tra nguồn phát và scope, rồi áp dụng quy tắc của chính mình. Không phải mọi message có tên `PaymentSucceeded` đều có thẩm quyền.
+The receiver must verify sender provenance and scope, then apply its own rules. Not every message named `PaymentSucceeded` is authoritative.
 
-Ví dụ:
-
-```text
-Payment công bố:
-    Một payment intent cụ thể đã có kết quả thu xác nhận.
-
-Order quyết định:
-    Bằng chứng đó có cho phép đơn cụ thể chuyển trạng thái không?
-```
-
-Payment không nên gửi một mệnh lệnh chung kiểu “đặt mọi đơn có mã này thành confirmed” để bên nhận bỏ các điều kiện domain.
-
-### 5.3. Workflow có quyền điều phối, không tự thay bằng chứng
-
-Thành phần workflow có thể gọi các command, ghi tiến độ và xử lý lỗi.
-
-Nó không tự biến:
+For example:
 
 ```text
-Đã gửi lệnh thanh toán
+Payment publishes:
+    A specific payment intent has a confirmed capture outcome.
+
+Order decides:
+    Does that evidence allow this specific order to transition?
 ```
 
-thành:
+Payment should not issue a generic command like "set every order with this ID to confirmed" that tells the receiver to skip domain checks.
+
+### 5.3. Workflows Orchestrate; They Do Not Replace Evidence
+
+A workflow orchestrator can invoke commands, track progress, and handle failures.
+
+It does not automatically turn:
 
 ```text
-Đã thu tiền thành công.
+Payment command sent
 ```
 
-Nếu cần quyền sửa chữa ngoại lệ, đó là một năng lực riêng có điều kiện, bằng chứng và dấu vết. Quyền điều phối không tự bao gồm quyền tạo sự thật tài chính.
+into:
 
-### 5.4. Service identity rộng không phải quyền của mọi command
+```text
+Payment captured successfully.
+```
 
-Một service có thể đọc nhiều tenant để xử lý tác vụ. Mỗi command vẫn phải gắn với scope đã được kiểm chứng.
+If exception repair privileges are needed, that is a separate capability with conditions, evidence, and audit trails. Orchestration rights do not include inventing financial facts.
 
-Không lấy một `tenantId` hoặc `actorId` do caller tùy ý gửi rồi dùng toàn bộ quyền của service để thực hiện hộ. Owner cần biết nguồn thẩm quyền cho hành động và tài nguyên cụ thể.
+### 5.4. Broad Service Identity Is Not Authority for Every Command
 
-## 6. Ví dụ Java: Order chỉ chuyển trạng thái của chính mình
+A service may read across many tenants to run background tasks. Every command must still bind to a verified scope.
 
-Đoạn mã sau minh họa guard khi Order sử dụng một bằng chứng thu đã được Payment domain xác minh. Record bằng chứng không được bind trực tiếp từ request người dùng.
+Never take an arbitrary `tenantId` or `actorId` from a caller and execute on their behalf using the service's full privilege. The owner needs to know the provenance of authority for the specific action and resource.
+
+## 6. Java Example: Order Transitions Only Its Own State
+
+The following code illustrates guards when Order consumes capture evidence already verified by the Payment domain. The evidence record must never be bound directly from user requests.
 
 ```java
 import java.util.Currency;
@@ -303,7 +303,7 @@ final class OrderConfirmation {
         }
     }
 
-    // Chỉ tạo sau bước xác minh nguồn và ngữ nghĩa kết quả thu.
+    // Constructed only after verifying origin and capture semantics.
     record CapturedPaymentEvidence(
             String evidenceId,
             String tenantId,
@@ -367,467 +367,467 @@ final class OrderConfirmation {
 }
 ```
 
-Mã chỉ tạo trạng thái Order mới. Nó không sửa Payment, không thực hiện thu tiền và không tự thay bằng chứng phê duyệt.
+This code creates only a new Order state. It does not mutate Payment, perform payment capture, or replace approval evidence.
 
-Các trách nhiệm còn lại cần được đặt đúng nơi:
+Remaining responsibilities must live in the right places:
 
-- Nguồn gọi phải có thẩm quyền; tên record không tạo ra bằng chứng.
-- Phê duyệt đầy đủ phải được tạo và duy trì bởi quy trình có thẩm quyền; bằng nhau về revision chỉ là một điều kiện.
-- Snapshot phải được tải trong đúng scope và bảo vệ trước cập nhật cạnh tranh.
-- Việc lưu kết quả, inbox hoặc outbox liên quan cần nhất quán.
-- Replay cần được nhận diện theo hợp đồng, thay vì chạy lại toàn bộ tác động.
+- Callers must be authoritative; a record's name does not fabricate proof.
+- Full approval must be created and maintained by an authoritative workflow; matching revisions is only one condition.
+- Snapshots must be loaded in the right scope and protected against concurrent updates.
+- Persisting the outcome alongside related inbox or outbox entries must stay consistent.
+- Replays must be recognized per contract instead of re-running side effects.
 
-Ví dụ này sử dụng phép so sánh tiền theo đơn vị nguyên đã quy ước cho cùng tiền tệ. Nó không thực hiện tính giá hoặc chuyển đổi tiền tệ.
+This example compares money in agreed integer minor units within the same currency. It does not perform pricing or currency conversion.
 
-## 7. Ownership trong một aggregate và một database
+## 7. Ownership Within One Aggregate and One Database
 
-### 7.1. Aggregate là ranh giới quyết định, không chỉ là tập bảng
+### 7.1. An Aggregate Is a Decision Boundary, Not Just a Set of Tables
 
-Nếu đơn và các dòng hàng cùng tham gia một bất biến, các thay đổi ảnh hưởng quyết định cần đi qua giao thức nhất quán của aggregate.
+If an order and its line items participate in a shared invariant, changes affecting decisions must go through the aggregate's consistency protocol.
 
-Ví dụ:
+For example:
 
 ```text
-Tổng đơn phải khớp các dòng hàng.
-Phê duyệt phải khớp phiên bản nội dung.
-Đơn confirmed không được sửa bởi command sửa nháp.
+Order total must match line items.
+Approval must match content version.
+A confirmed order must not be edited by a draft-editing command.
 ```
 
-Có thể lưu dữ liệu ở nhiều bảng, nhưng không để từng bảng có một writer độc lập tự diễn giải quy tắc.
+Data may span multiple tables, yet each table must not have an independent writer interpreting rules on its own.
 
-### 7.2. Khóa bản ghi gốc cần quy ước chung
+### 7.2. Locking the Root Record Requires Shared Conventions
 
-Một transaction xác nhận có thể khóa bản ghi Order rồi đọc và kiểm tra các dữ liệu liên quan.
+A confirmation transaction may lock the Order row before reading and checking related rows.
 
-Lập luận đó chỉ đúng nếu các writer sửa dòng hàng hoặc bằng chứng liên quan cũng tham gia giao thức khóa hoặc cơ chế tương đương.
+That reasoning holds only if writers mutating line items or related evidence also participate in the locking protocol or an equivalent mechanism.
 
-Nếu một script sửa trực tiếp dòng hàng mà không theo giao thức, việc transaction khác khóa Order chưa chắc bảo vệ được nội dung nó đã kiểm tra.
+If a script updates line items directly outside the protocol, locking Order in another transaction may not protect the content it inspected.
 
-Tương tự, optimistic locking ở bản ghi gốc cần bảo đảm các thay đổi quan trọng làm tăng version thích hợp.
+Likewise, optimistic locking on the root record requires material changes to increment the appropriate version.
 
-### 7.3. Constraint bảo vệ quan hệ dữ liệu, không tự phân quyền actor
+### 7.3. Constraints Protect Data Relationships, Not Actor Authorization
 
-Khóa ngoại, unique constraint, check và not-null có thể giữ nhiều quan hệ.
+Foreign keys, unique constraints, checks, and `NOT NULL` preserve many relationships.
 
-Chúng không tự chứng minh người gọi có quyền tạo quyết định, hoặc một giá trị payment status đến từ đúng nguồn.
+They do not prove a caller had authority to make a decision, or that a payment status value originated from the right source.
 
-Cần phối hợp:
+Combine:
 
 ```text
-Authorization theo đối tượng
-+ domain method
-+ transaction và cơ chế cạnh tranh
-+ constraint
-+ quyền truy cập dữ liệu phù hợp
+Object-level authorization
++ domain methods
++ transactions and concurrency controls
++ constraints
++ appropriate data access permissions
 ```
 
-Nếu một constraint không biểu đạt được toàn bộ điều kiện, điều đó không cho phép bỏ điều kiện khỏi thiết kế.
+If a constraint cannot express every condition, that does not justify dropping the condition from the design.
 
-### 7.4. Hạn chế đường ghi vô tình đi vòng owner
+### 7.4. Restrict Write Paths That Accidentally Bypass the Owner
 
-Các đường dễ gặp:
+Common bypass paths:
 
-- Repository dùng chung cho nhiều module với phương thức cập nhật mọi trường.
-- ORM entity có setter công khai cho trạng thái nội bộ.
-- Bind request trực tiếp vào entity rồi save.
-- Dirty checking làm một thay đổi ngoài ý định được ghi cùng transaction.
-- SQL hoặc script vận hành không đi qua domain rule.
+- Shared repositories across modules with generic update-all-fields methods.
+- ORM entities exposing public setters for internal state.
+- Binding requests straight onto entities and saving.
+- Dirty checking persisting unintended changes inside a transaction.
+- Operational SQL or scripts skipping domain rules.
 
-Có thể dùng command rõ nghĩa, DTO giới hạn trường, API module, quyền database và đường sửa chữa riêng để kiểm soát.
+Use explicit commands, field-restricted DTOs, module APIs, database privileges, and dedicated repair paths for control.
 
-Ranh giới package và kiểu dữ liệu giúp giảm sai sót trong code tin cậy. Chúng không tự thay thế cơ chế cách ly nếu thành phần bên trong được xem là mã đối địch có cùng đặc quyền.
+Package boundaries and types reduce mistakes in trusted code. They do not replace isolation if internal components are treated as adversarial code sharing the same privileges.
 
-## 8. Ownership giữa các dịch vụ và giới hạn của transaction
+## 8. Ownership Across Services and Transaction Boundaries
 
-### 8.1. Một transaction cục bộ không sở hữu trạng thái của dịch vụ khác
+### 8.1. A Local Transaction Does Not Own Another Service's State
 
-Order có thể lưu trạng thái chờ và ý định gửi yêu cầu trong cùng database bằng cơ chế phù hợp.
+Order can persist a pending state and outbound intent in its own database using suitable mechanisms.
 
-Nó không thể mặc nhiên rollback một lệnh Payment đã thực hiện thành công chỉ vì transaction Order gặp lỗi sau đó.
+It cannot implicitly roll back a Payment command that already succeeded just because Order's transaction later failed.
 
-Cần mô hình hóa:
+Model explicitly:
 
 ```text
-Trạng thái chờ
-Định danh command và nghĩa vụ
-Kết quả chưa xác định
-Retry có nhận diện
-Đối soát
-Bù trừ nếu nghiệp vụ cần
+Pending state
+Command and obligation identifiers
+Unknown outcomes
+Recognizable retries
+Reconciliation
+Compensation if business requires
 ```
 
-Bù trừ là một hành động nghiệp vụ mới có owner và guard riêng, không phải hoàn tác tức thời mọi sự kiện.
+Compensation is a new business action with its own owner and guards, not an instant undo of all events.
 
-### 8.2. Đọc trạng thái khác với nhận được một cam kết
+### 8.2. Reading State Differs from Receiving a Commitment
 
-Nếu Inventory trả “còn một sản phẩm”, dữ liệu đó không tự giữ sản phẩm cho Order.
+If Inventory reports "1 unit in stock," that read does not reserve the unit for Order.
 
-Nếu cần bảo đảm có tài nguyên, phải có reservation hoặc cơ chế cam kết thích hợp do owner tài nguyên duy trì.
+If resource availability must be guaranteed, use a reservation or appropriate commitment mechanism maintained by the resource owner.
 
-Tương tự, đọc “còn đủ hạn mức hoàn” rồi tự tạo lệnh ở dịch vụ khác có thể tạo khoảng trống cạnh tranh. Owner của hạn mức hoặc giao thức phối hợp cần kiểm soát việc chiếm dụng.
+Similarly, reading "sufficient refund limit remains" and unilaterally issuing commands from another service leaves race windows. The limit owner or coordination protocol must control consumption.
 
-### 8.3. Một bất biến xuyên domain cần trách nhiệm rõ
+### 8.3. Cross-Domain Invariants Require Clear Responsibility
 
-Với ví dụ xác nhận đơn, cần phân công:
+For the order confirmation example, assign responsibilities:
 
-| Quan hệ cần giữ | Trách nhiệm |
-| --- | --- |
-| Kết quả thu có nguồn hợp lệ | Payment xác minh và lưu bằng chứng |
-| Kết quả thuộc payment intent nào | Payment duy trì ánh xạ và scope |
-| Payment intent nói về nội dung đơn nào | Hợp đồng giữa Order và Payment |
-| Bằng chứng cho phép xác nhận đơn không | Order kiểm tra theo chính sách |
-| Tác động xác nhận không bị lặp | Owner quyết định và cơ chế dữ liệu liên quan |
-| Sai lệch được xử lý | Quy trình đối soát có owner và quyền phù hợp |
+| Relationship to Maintain | Responsibility |
+|---|---|
+| Capture outcome has valid origin | Payment verifies and persists evidence |
+| Which payment intent the outcome belongs to | Payment maintains mapping and scope |
+| Which order content the payment intent covers | Contract between Order and Payment |
+| Whether evidence permits confirming the order | Order checks against policy |
+| Confirmation side effects do not repeat | Decision owner and related data mechanisms |
+| Discrepancies get resolved | Reconciliation workflow with proper owner and permissions |
 
-Không để trách nhiệm ở dòng “hợp đồng giữa hai bên” trở thành không ai chịu trách nhiệm. Cần xác định nơi tạo, nơi kiểm tra và cách kiểm chứng liên kết đó.
+Never let responsibility listed as "contract between both parties" become nobody's job. Specify where the link is created, verified, and audited.
 
-## 9. Bản sao trạng thái phải giữ nguồn gốc và giới hạn sử dụng
+## 9. State Copies Must Preserve Provenance and Usage Limits
 
-### 9.1. Projection phục vụ đọc không tự trở thành nguồn quyết định
+### 9.1. Read Projections Do Not Become Decision Sources
 
-Order có thể lưu `paymentSummary` để hiển thị. Báo cáo có thể lưu số đơn đã thanh toán. Cache có thể lưu một trạng thái gần nhất.
+Order may cache `paymentSummary` for display. Reports may store paid order counts. Caches may hold a recent status.
 
-Cần biết:
+Know clearly:
 
 ```text
-Nguồn gốc là gì?
-Thuộc aggregate nào?
-Đã áp dụng tới sourceVersion nào?
-Có thể chậm bao lâu?
-Hành động nào được phép dựa vào bản sao?
+What is the origin?
+Which aggregate does it belong to?
+Up to which sourceVersion has it applied?
+How stale can it be?
+Which actions are permitted based on this copy?
 ```
 
-Nếu một command nhạy cảm cần bằng chứng xác nhận hiện hành theo chính sách, một bản cache không có ngữ nghĩa phù hợp không đủ.
+If a sensitive command requires current confirmation evidence per policy, a cache lacking proper semantics is insufficient.
 
-### 9.2. Version thuộc phạm vi của owner phát hành
+### 9.2. Versions Belong to the Issuing Owner's Scope
 
-`paymentVersion = 12` và `orderRowVersion = 8` không có một thứ tự chung để so sánh số lớn hơn.
+`paymentVersion = 12` and `orderRowVersion = 8` share no common ordering for comparing which number is greater.
 
-Dấu phiên bản phải đi cùng nguồn và định danh aggregate. Một watermark của projection cũng không tự tương đương version nghiệp vụ của đối tượng.
+Version stamps must accompany source identity and aggregate ID. A projection watermark is likewise not equivalent to an object's domain version.
 
-Với event snapshot đủ thông tin, có thể dùng version nguồn để ngăn bản cũ ghi đè bản mới. Với delta cần áp dụng tuần tự, việc bỏ qua phiên bản trung gian đòi hỏi cơ chế khác.
+For full-information snapshot events, source version can prevent stale snapshots from overwriting newer ones. For deltas applied sequentially, skipped intermediate versions require different handling.
 
-### 9.3. Trạng thái không phải lúc nào cũng có thứ tự tăng đơn giản
+### 9.3. States Do Not Always Have Simple Monotonic Ordering
 
-Không nên tự gán hạng số cho các trạng thái rồi luôn giữ hạng cao hơn.
+Avoid assigning numeric ranks to states and always keeping the higher rank.
 
-Một payment có thể có sự kiện thu, hoàn hoặc tranh chấp với ý nghĩa khác nhau. Một phê duyệt có thể hết hiệu lực khi nội dung thay đổi. Các chuyển đổi phải theo mô hình của owner.
+A payment can experience capture, refund, or dispute events with distinct meanings. An approval can become invalid when content changes. Transitions must follow the owner's model.
 
-Một event pending cũ không nên làm lùi kết quả thu đã xác nhận. Một sự kiện điều chỉnh hợp lệ về sau lại cần được xử lý như nghiệp vụ tương ứng, không bị bỏ chỉ vì tên trạng thái có vẻ “thấp hơn”.
+A stale `pending` event must not regress a confirmed capture. Yet a valid subsequent adjustment event must be processed as that business operation rather than dropped because its state name looks "lower."
 
-### 9.4. Consumer vẫn phải chống lặp và giữ scope
+### 9.4. Consumers Still Must Deduplicate and Enforce Scope
 
-Một luồng cục bộ có thể là:
+A local consumer flow may look like:
 
 ```text
-Xác minh producer và phạm vi được phép.
-Bắt đầu transaction.
-Nhận diện event theo hợp đồng dedupe.
-Tải đối tượng theo tenant và ID.
-Đối chiếu liên kết và phiên bản liên quan.
-Thực hiện chuyển trạng thái của domain nhận.
-Lưu bằng chứng đã xử lý và các ghi cục bộ liên quan.
+Verify producer and permitted scope.
+Begin transaction.
+Identify event per deduplication contract.
+Load target object by tenant and ID.
+Match related links and versions.
+Perform receiving domain's state transition.
+Persist processed marker and local writes.
 Commit.
 ```
 
-Các consumer chạy đồng thời phải được phối hợp để không cùng áp dụng một tác động. Outbox hoặc queue không tự tạo bảo đảm “đúng một lần” cho toàn chuỗi.
+Concurrent consumers must coordinate so they do not apply the same effect twice. An outbox or queue does not automatically establish end-to-end "exactly-once" guarantees.
 
-## 10. Quyền của actor phải đi qua thẩm quyền của domain
+## 10. Actor Permissions Must Flow Through Domain Authority
 
-### 10.1. Authorization và ownership bổ sung cho nhau
+### 10.1. Authorization and Ownership Complement Each Other
 
-Có hai câu hỏi riêng:
+There are two separate questions:
 
 ```text
-Actor có được yêu cầu hành động này trên đối tượng không?
-Domain có đủ điều kiện để chấp nhận hành động đó không?
+Is this actor allowed to request this action on this object?
+Does the domain satisfy the conditions to accept that action?
 ```
 
-Một khách hàng được phép yêu cầu hủy vẫn có thể bị từ chối vì đơn đã tới trạng thái không cho hủy. Một quản trị viên có quyền hoàn tiền vẫn phải tuân hạn mức, trạng thái và bằng chứng.
+A customer allowed to request cancellation may still be rejected because the order reached a non-cancellable state. An admin allowed to issue refunds must still obey limits, states, and evidence.
 
-Owner chịu trách nhiệm làm cho quyết định giữ đúng các điều kiện liên quan. Kiểm tra role ở gateway không thay thế guard của domain.
+The owner is responsible for ensuring decisions satisfy all relevant conditions. Role checks at a gateway do not replace domain guards.
 
-### 10.2. Tenant là một phần của danh tính tài nguyên
+### 10.2. Tenant Is Part of Resource Identity
 
-Một bằng chứng Payment cho `orderId = O100` trong tenant A không áp dụng cho đơn cùng mã ở tenant B.
+Payment evidence for `orderId = O100` in tenant A does not apply to an order with the same ID in tenant B.
 
-Cần giữ scope khi:
+Enforce scope when:
 
-- Tải aggregate và các đối tượng liên quan.
-- Gửi command giữa các thành phần.
-- Tạo payment intent hoặc reservation.
-- Xử lý event và dedupe.
-- Cache và trả projection.
-- Ghi audit hoặc thực hiện sửa chữa.
+- Loading aggregates and related objects.
+- Sending commands between components.
+- Creating payment intents or reservations.
+- Processing events and deduplicating.
+- Caching and serving projections.
+- Recording audit logs or executing repairs.
 
-Service có thẩm quyền trên một loại trạng thái vẫn phải giới hạn mỗi quyết định trong đúng tài nguyên và tenant.
+A service authoritative over a state type must still constrain each decision to the exact resource and tenant.
 
-### 10.3. Quản trị viên cần command có ngữ nghĩa
+### 10.3. Administrators Need Semantic Commands
 
-Một endpoint quản trị sửa trạng thái tùy ý có thể phá ranh giới owner.
+An admin endpoint allowing arbitrary state editing can shatter owner boundaries.
 
-Nếu cần phục hồi một payment chưa được ghi nhận, quy trình nên xác minh bằng chứng, nhận diện tác động gốc và yêu cầu domain áp dụng một điều chỉnh hoặc kết quả hợp lệ.
+To recover an unrecorded payment, the process should verify evidence, identify the original effect, and ask the domain to apply a valid adjustment or outcome.
 
-Không nên cho nhập một người duyệt hoặc cờ thành công rồi coi đó là bằng chứng đã xảy ra.
+Never allow entering an arbitrary approver or success flag and treating it as proof that the event occurred.
 
-Nếu nghiệp vụ hỗ trợ ghi nhận thanh toán thủ công, phải định nghĩa loại bằng chứng, quyền và quy trình tương ứng. Không phát một sự kiện giả rằng nhà cung cấp đã thu tiền khi nguồn thực tế là một quyết định ghi nhận khác.
+If the business supports manual payment recording, define that evidence type, permissions, and workflow explicitly. Never emit a fake event claiming the provider captured funds when the true source was a manual recording decision.
 
-### 10.4. Thực thi thay mặt phải giữ chuỗi trách nhiệm
+### 10.4. Acting on Behalf Must Preserve the Responsibility Chain
 
-Một worker có thể thực hiện command do người dùng hoặc quản trị viên khởi tạo. Cần phân biệt:
+A worker may execute a command initiated by a user or administrator. Distinguish:
 
 ```text
-Actor khởi tạo
-Chủ thể nghiệp vụ liên quan
-Thẩm quyền hoặc ủy quyền cho command
-Dịch vụ thực thi
-Owner của trạng thái được thay đổi
+Initiating actor
+Relevant business subject
+Authority or delegation for the command
+Executing service
+Owner of the mutated state
 ```
 
-Không thay actor khởi tạo bằng tên service rồi bỏ kiểm tra tách vai trò hoặc scope mà nghiệp vụ yêu cầu.
+Never replace the initiating actor with the service name and skip role-separation or scope checks required by business rules.
 
-Quyền tại thời điểm tiếp nhận hay thực thi cần được đặc tả. Ownership không tự trả lời chính sách thời gian đó, nhưng owner và hợp đồng phối hợp phải thực thi lựa chọn đã đưa ra.
+Specify whether permissions are checked at acceptance time, execution time, or both. Ownership does not decide that timing policy on its own, yet the owner and coordination contract must enforce whatever choice is specified.
 
-## 11. Chuyển giao ownership khi hệ thống thay đổi
+## 11. Handing Over Ownership as Systems Evolve
 
-### 11.1. Di chuyển dữ liệu chưa chuyển xong thẩm quyền
+### 11.1. Moving Data Does Not Finish Moving Authority
 
-Khi tách Payment khỏi một ứng dụng nguyên khối, có thể xuất hiện:
+When extracting Payment from a monolith, the following can arise:
 
 ```text
-Module cũ tiếp tục ghi bảng payment.
-Service mới cũng cập nhật payment của riêng mình.
-Hai bên cùng công bố trạng thái.
-Một job đồng bộ cố sửa bên còn lại.
+The legacy module keeps writing to the payment table.
+The new service also updates its own payments.
+Both sides publish states.
+A sync job tries to patch the other side.
 ```
 
-Đây có thể trở thành hai nguồn quyết định độc lập.
+This can turn into two independent sources of truth.
 
-Kế hoạch chuyển giao cần biết bên nào có thẩm quyền cho từng đối tượng và thời điểm, cũng như cách ngăn bên còn lại ghi trái giao thức.
+A cutover plan must specify which side holds authority for each object and point in time, plus how the other side is prevented from writing outside protocol.
 
-### 11.2. Hợp đồng chuyển tiếp cần rõ
+### 11.2. Cutover Contracts Must Be Explicit
 
-Các mục quan trọng:
+Key items:
 
-| Thành phần | Câu hỏi |
-| --- | --- |
-| Đối tượng | Nhóm payment nào đã chuyển owner? |
-| Mốc hiệu lực | Từ thời điểm, phiên bản hoặc thế hệ nào? |
-| Writer | Ai còn quyền quyết định và ai chỉ được đọc? |
-| Command tồn đọng | Bên nào xử lý, theo điều kiện nào? |
-| Event cũ | Được diễn giải, đối chiếu hoặc xử lý ra sao? |
-| Định danh | Payment intent và nghĩa vụ có giữ nguyên liên kết không? |
-| Bảo vệ ghi | Cơ chế nào thật sự ngăn writer cũ? |
-| Phục hồi | Có thể quay lại code nào mà vẫn giữ quy tắc? |
+| Component | Question |
+|---|---|
+| Objects | Which set of payments has moved owners? |
+| Effective point | As of which timestamp, version, or generation? |
+| Writers | Who still holds decision authority, and who is read-only? |
+| In-flight commands | Which side handles them, under what conditions? |
+| Legacy events | How are they interpreted, mapped, or handled? |
+| Identifiers | Do payment intents and obligations keep consistent links? |
+| Write protection | What mechanism genuinely blocks the old writer? |
+| Rollback | Which code versions can be rolled back to while preserving rules? |
 
-Một nhãn `newOwner = payment-service` trong dữ liệu không tự ngăn script hoặc binary cũ có quyền database rộng.
+A `newOwner = payment-service` label in a column does not by itself stop legacy scripts or binaries holding broad database grants.
 
-### 11.3. Giữ một nguồn quyết định trong lúc có nhiều bản sao
+### 11.3. Keep One Decision Source While Multiple Copies Exist
 
-Có thể cần bản sao để đối chiếu hoặc hỗ trợ reader cũ. Cần phân biệt bản sao đó với nơi có quyền chấp nhận tác động mới.
+Copies may be needed for reconciliation or supporting legacy readers. Distinguish those copies from the component authorized to accept new effects.
 
-Nếu chạy logic shadow, kết quả dùng để so sánh không nên đồng thời phát lệnh thu hoặc ghi quyết định chính thức.
+If running shadow logic, comparison outputs must not simultaneously trigger capture calls or commit official decisions.
 
-Định danh nghiệp vụ phải giúp nhận ra cùng nghĩa vụ ở cả đường cũ và mới. Nếu mỗi bên tạo một ID hoàn toàn mới cho cùng tác động, idempotency cục bộ có thể không ngăn việc thực hiện hai lần.
+Business identifiers must let both old and new paths recognize the same obligation. If each side generates an unrelated ID for the same effect, local idempotency may fail to prevent double execution.
 
-### 11.4. Hợp đồng thay đổi cần được consumer hiểu đúng
+### 11.4. Contract Changes Must Be Understood by Consumers
 
-Nếu Payment bổ sung một trạng thái hoặc tách ý nghĩa “được chấp nhận” khỏi “đã thu”, Order không nên tiếp tục diễn giải mọi thành công như capture confirmed.
+If Payment adds a state or splits "accepted" from "captured," Order must not continue treating every success as `capture confirmed`.
 
-Cần xem tổ hợp producer và consumer đang chạy, message tồn đọng và các đường phục hồi.
+Account for active producer and consumer version combinations, backlogged messages, and recovery paths.
 
-Một message cũ hợp lệ có thể vẫn cần được xử lý hoặc đối soát theo hợp đồng. Không nên tự chuyển nó thành ý định mới bằng cách lấy revision hoặc scope hiện tại khi thiếu dữ liệu.
+A valid legacy message may still require processing or reconciliation per contract. Never convert it into a fresh intent by filling in current revisions or scopes when fields are missing.
 
-## 12. Kiểm thử quyền làm chủ trạng thái
+## 12. Testing State Ownership
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario Matrix
 
-| Tình huống | Bảo đảm cần quan sát |
-| --- | --- |
-| Client gửi status confirmed hoặc paymentStatus thành công | Không tự quyết định trạng thái nội bộ |
-| Người dùng sở hữu đơn gọi thao tác ngoài quyền | Quan hệ sở hữu không mở mọi năng lực |
-| Workflow yêu cầu bỏ qua bước thu tiền | Owner không coi tiến độ workflow là bằng chứng tài chính |
-| Message có tên đúng nhưng nguồn không được phép | Không áp dụng chỉ dựa vào tên event |
-| Bằng chứng thanh toán khác tenant | Không xác nhận đơn ngoài scope |
-| Bằng chứng khác payment intent hoặc orderId | Không gắn tác động nhầm đối tượng |
-| Bằng chứng đúng amount nhưng sai currency | Không xác nhận sai nghĩa tiền tệ |
-| Bằng chứng đúng payment nhưng khác contentRevision | Không dùng cho nội dung ngoài quyết định |
-| Order đã đổi trạng thái trước khi event được xử lý | Guard và cơ chế cạnh tranh giữ chuyển đổi đúng |
-| Người dùng sửa số lượng trong PAYMENT_PENDING | Không đi vòng chính sách điều chỉnh của ví dụ |
-| Event được nhận hai lần hoặc đồng thời | Không tạo hai kết quả xác nhận |
-| Event pending cũ tới sau capture confirmed | Không làm lùi trạng thái theo thứ tự nhận ngẫu nhiên |
-| Một sự kiện hoàn hoặc điều chỉnh hợp lệ tới sau | Được xử lý theo đúng vòng đời, không bị bỏ bằng thứ hạng trạng thái đơn giản |
-| Cache nói paid nhưng nguồn chưa có bằng chứng | Command nhạy cảm không coi cache là thẩm quyền ngoài chính sách |
-| Script sửa dòng hàng trực tiếp | Không phá giao thức nhất quán của aggregate |
-| ORM entity bị sửa qua đường không dự định | Không lặng lẽ ghi các trường owner bảo vệ |
-| Quản trị viên đánh dấu thành công khi còn unknown | Không biến thiếu thông tin thành bằng chứng |
-| Worker mất phản hồi sau commit | Retry không tạo tác động mới |
-| Lỗi giữa cập nhật Order và lưu inbox hoặc outbox cục bộ | Không để lại trạng thái dở dang theo ranh giới đã thiết kế |
-| Writer cũ hoạt động sau chuyển ownership | Không còn tạo quyết định trái owner mới |
-| Công cụ đối soát chạy lại | Không ghi đè sự thật hoặc tạo tác động trùng |
+| Scenario | Guarantee to Observe |
+|---|---|
+| Client sends `status=CONFIRMED` or `paymentStatus=succeeded` | Does not dictate internal state |
+| Order owner invokes action outside their privilege | Ownership relationship does not unlock all capabilities |
+| Workflow requests skipping payment capture | Owner does not treat workflow progress as financial proof |
+| Event has valid name from unauthorized source | Not applied based solely on event name |
+| Payment evidence from another tenant | Does not confirm out-of-scope order |
+| Evidence for different payment intent or `orderId` | Effect not bound to wrong object |
+| Evidence matches amount but wrong currency | Does not confirm under wrong currency semantics |
+| Evidence matches payment but different `contentRevision` | Not applied to unapproved/changed content |
+| Order changed state before event processed | Guards and concurrency controls preserve valid transitions |
+| User edits quantity during `PAYMENT_PENDING` | Does not bypass the example's adjustment policy |
+| Event delivered twice or concurrently | Does not produce two confirmation outcomes |
+| Stale `pending` event arrives after `capture confirmed` | Does not regress state due to arbitrary arrival order |
+| Valid refund or adjustment event arrives later | Handled in its lifecycle, not dropped by naive state ranking |
+| Cache says paid while source lacks evidence | Sensitive commands do not treat cache as authority against policy |
+| Script edits line items directly | Cannot break aggregate consistency protocol |
+| ORM entity mutated via unintended path | Protected owner fields are not silently persisted |
+| Admin marks success while state is `unknown` | Missing information is not turned into proof |
+| Worker loses response after commit | Retry does not produce a new side effect |
+| Failure between Order update and local inbox/outbox write | Leaves no half-baked state within designed boundary |
+| Old writer acts after ownership cutover | Can no longer make decisions against new owner |
+| Reconciliation tool runs again | Does not overwrite facts or duplicate side effects |
 
-### 12.2. Kiểm tra ở nơi quyết định và nơi lưu
+### 12.2. Test at Decision Points and Storage Points
 
-Unit test có thể chứng minh domain guard từ chối bằng chứng sai và tạo đúng trạng thái mới.
+Unit tests can prove domain guards reject invalid evidence and produce valid new states.
 
-Integration test cần kiểm tra transaction, khóa, version, constraint và cách lưu inbox hoặc outbox.
+Integration tests must verify transactions, locks, versions, constraints, and local inbox/outbox persistence.
 
-Kiểm thử hợp đồng cần xác nhận hai bên hiểu cùng một ý nghĩa của capture, pending, failed và các bằng chứng liên quan.
+Contract tests must confirm both sides agree on the meanings of `capture`, `pending`, `failed`, and related evidence.
 
-Kiểm thử API cần bảo đảm request không bind được các trường nội bộ, actor và tenant được xác định đúng, và mọi command đi qua chính sách cần thiết.
+API tests must ensure requests cannot bind internal fields, actor and tenant are correctly established, and every command passes required policies.
 
-Mock một Payment service luôn trả success không chứng minh được việc xác thực nguồn hoặc xử lý unknown.
+Mocking a Payment service to always return success does not prove origin verification or `unknown` handling works.
 
-### 12.3. Kiểm tra cả trạng thái nguồn, bản sao và tác động
+### 12.3. Inspect Source State, Copies, and Side Effects
 
-Sau một tình huống, cần xem những dữ liệu liên quan:
+After a scenario, check all related data:
 
 ```text
-Order và phiên bản nội dung
-Phê duyệt và bằng chứng
-Payment intent và kết quả nguồn
-Bản ghi xác nhận của Order
-Inbox, outbox và idempotency record
-Projection hoặc cache liên quan
-Tác động ngoài hệ thống trong phạm vi thử
+Order and content revision
+Approval and evidence
+Payment intent and source outcome
+Order confirmation record
+Inbox, outbox, and idempotency records
+Related projections or caches
+External side effects within test scope
 ```
 
-Một response lỗi không chứng minh không có commit. Một màn hình đúng không chứng minh dữ liệu nguồn và các tác động đều đúng.
+An error response does not prove nothing committed. A correct UI screen does not prove source records and side effects are right.
 
-Với projection bất đồng bộ, cần biết mốc đã xử lý trước khi đối chiếu.
+For asynchronous projections, know which checkpoint was processed before comparing.
 
-### 12.4. Đường hợp lệ cũng phải được giữ
+### 12.4. Valid Flows Must Also Keep Working
 
-Bảo vệ ownership phải cho phép phối hợp đúng:
+Protecting ownership must allow proper coordination:
 
 ```text
-Người đủ quyền gửi command hợp lệ.
-Owner quyết định theo dữ liệu hiện hành.
-Bằng chứng đúng được sử dụng.
-Domain nhận cập nhật trạng thái của mình.
-Retry hợp lệ nhận kết quả phù hợp.
-Projection theo kịp theo cam kết.
+Authorized user sends valid command.
+Owner decides against current data.
+Valid evidence is consumed.
+Receiving domain updates its own state.
+Valid retries receive appropriate outcomes.
+Projections catch up per SLA.
 ```
 
-Nếu mọi event đều bị chặn vì hợp đồng quá mơ hồ, hệ thống không thể hoàn tất nghiệp vụ dù chưa tạo kết quả trái quy tắc. Cần đồng thời thiết kế an toàn và khả năng tiến triển.
+If every event gets blocked because contracts are too vague, the system cannot complete business operations even though it created no illegal outcomes. Design safety and liveness together.
 
-## 13. Quan sát và sửa sai mà không làm mờ owner
+## 13. Observing and Repairing Without Blurring Ownership
 
-### 13.1. Giữ dấu vết quyết định theo nguồn
+### 13.1. Keep Decision Traces by Origin
 
-Dữ liệu hỗ trợ điều tra có thể gồm:
+Data supporting investigation can include:
 
 ```text
-Actor gốc và service thực thi
-Tenant và aggregate ID
-Command ID hoặc event ID
-Nguồn bằng chứng và định danh tác động
-Phiên bản nội dung và phiên bản nguồn liên quan
-Trạng thái trước, trạng thái sau
-Kết quả quyết định
+Originating actor and executing service
+Tenant and aggregate ID
+Command ID or event ID
+Evidence origin and effect identifier
+Content revision and related source version
+Before state, after state
+Decision outcome
 Correlation ID
 ```
 
-Các trường nguồn phải được xác định từ đường xác thực và xử lý thực tế. Client gửi `source = payment-service` không làm một payload trở thành bằng chứng của Payment.
+Origin fields must come from actual authentication and processing paths. A client sending `source = payment-service` does not turn a payload into Payment evidence.
 
-Không ghi token, khóa bí mật hoặc dữ liệu nhạy cảm không cần thiết để có một trace đầy đủ hơn.
+Never log tokens, secret keys, or unnecessary sensitive data merely to make traces fuller.
 
-### 13.2. Chuỗi liên kết cần tái dựng được
+### 13.2. Correlation Chains Must Be Reconstructible
 
-Với ví dụ:
+In the example:
 
 ```text
-Command của người dùng
-→ nội dung và phê duyệt của đơn
-→ ý định thanh toán
-→ bằng chứng kết quả
-→ sự kiện Payment
-→ quyết định xác nhận Order
+User command
+→ order content and approval
+→ payment intent
+→ outcome evidence
+→ Payment event
+→ Order confirmation decision
 ```
 
-Chuỗi này giúp biết trạng thái sai bắt đầu từ nguồn, ánh xạ, điều kiện domain hay bản sao.
+This chain reveals whether an error began at origin, mapping, domain guard, or copy.
 
-Nếu chỉ có một dòng “order confirmed by worker”, khó xác định worker đang dùng quyền nào, nội dung nào hoặc bằng chứng nào.
+If logs only say "order confirmed by worker," it is hard to tell which permissions, content, or evidence the worker relied on.
 
-### 13.3. Đối soát nên tìm nguồn sai, không sửa con số cho giống nhau
+### 13.3. Reconciliation Should Find Root Causes, Not Force Numbers to Match
 
-Nếu Order vẫn payment pending nhưng Payment đã có bằng chứng thu, cần xác định event bị thiếu, consumer bị lỗi hay bằng chứng không khớp điều kiện.
+If Order remains `payment pending` while Payment holds capture evidence, determine whether an event was lost, a consumer failed, or evidence failed matching rules.
 
-Nếu Order confirmed mà không có bằng chứng phù hợp, không nên tự gán Payment thành công để hai bên khớp.
+If Order is `confirmed` without matching evidence, never mark Payment succeeded just to make both sides match.
 
-Một quy trình sửa chữa tốt đi qua owner tương ứng, giữ lý do và quan hệ với tác động gốc. Nếu cần điều chỉnh, điều chỉnh đó có ngữ nghĩa và bằng chứng riêng.
+A sound repair workflow goes through the respective owner, preserves reason codes, and links to the original effect. If an adjustment is needed, that adjustment carries its own semantics and evidence.
 
-### 13.4. Các tín hiệu phát hiện đường ghi ngoài thẩm quyền
+### 13.4. Signals for Out-of-Authority Write Paths
 
-Có thể theo dõi:
+Monitor for:
 
-- Chuyển trạng thái không có command hoặc bằng chứng cần thiết.
-- Số lần scope hoặc revision không khớp.
-- Tác động hoặc xác nhận bị trùng.
-- Bản sao quá chậm so với nguồn.
-- Writer cũ còn cố ghi sau cutover.
-- Trạng thái unknown hoặc reservation chờ quá lâu.
-- Chênh lệch khi đối soát giữa owner và projection.
+- State transitions lacking required commands or evidence.
+- Rates of scope or revision mismatches.
+- Duplicate effects or confirmations.
+- Copies lagging excessively behind sources.
+- Legacy writers attempting writes post-cutover.
+- `unknown` states or holds lingering too long.
+- Discrepancies during reconciliation between owners and projections.
 
-Số lần từ chối tăng có thể do cạnh tranh hợp lệ, lỗi tích hợp hoặc hành vi lạm dụng. Cần điều tra với ngữ cảnh, không tự gán mọi trường hợp là tấn công.
+Spikes in rejections may reflect valid concurrency, integration bugs, or abuse attempts. Investigate with context rather than labeling every spike an attack.
 
-## 14. Mẫu hợp đồng quyền làm chủ trạng thái
+## 14. State Ownership Contract Template
 
-Với một nhóm trạng thái, có thể ghi rõ:
+For a group of states, document clearly:
 
 ```text
-Tên trạng thái hoặc tập trường:
-Ý nghĩa nghiệp vụ:
-Aggregate và tenant scope:
+State name or field set:
+Business meaning:
+Aggregate and tenant scope:
 
-Owner có thẩm quyền:
-Nguồn bằng chứng bên ngoài nếu có:
-Nhóm chịu trách nhiệm vận hành:
+Authoritative owner:
+External evidence source if any:
+Operational owning team:
 
-Actor được phép yêu cầu:
-Command được hỗ trợ:
-Trạng thái nguồn và guard:
-Các trường client không được quyết định:
+Authorized requesting actors:
+Supported commands:
+Source states and guards:
+Fields clients may never dictate:
 
 Business invariants:
-Ranh giới nhất quán:
-Cơ chế cạnh tranh:
-Constraint và quyền ghi:
-Các đường quản trị hoặc sửa chữa:
+Consistency boundary:
+Concurrency mechanism:
+Constraints and write privileges:
+Admin or repair paths:
 
-Hợp đồng phối hợp:
-Bên phát và bên nhận:
-Command, event hoặc reservation:
-Định danh nghĩa vụ:
-Liên kết đối tượng, amount, currency và revision khi cần:
-Ngữ nghĩa thời gian, pending và unknown:
-Cách xác thực nguồn và scope:
+Coordination contract:
+Publisher and subscriber:
+Command, event, or reservation:
+Obligation identifier:
+Object, amount, currency, and revision links as needed:
+Time, pending, and unknown semantics:
+How origin and scope are verified:
 
-Bản sao:
-Projection hoặc cache nào tồn tại:
-Nguồn và phiên bản:
-Giới hạn sử dụng:
-Cách cập nhật và đối soát:
+Copies:
+Which projections or caches exist:
+Origin and version:
+Usage limits:
+How updated and reconciled:
 
-Retry và phục hồi:
+Retries and recovery:
 Idempotency:
-Dedupe:
-Thứ tự hoặc version:
-Bù trừ hoặc điều chỉnh:
-Cách tránh thực hiện lại tác động gốc:
+Deduplication:
+Ordering or versioning:
+Compensation or adjustment:
+How re-executing original effects is prevented:
 
-Chuyển giao ownership:
-Writer cũ và mới:
-Mốc thẩm quyền:
-Message tồn đọng:
-Cách rào đường ghi cũ:
+Ownership handover:
+Old and new writers:
+Effective authority point:
+In-flight/backlogged messages:
+How legacy write paths are fenced:
 
-Kiểm chứng:
-Test domain:
-Test dữ liệu và cạnh tranh:
-Test hợp đồng:
-Bằng chứng và giới hạn:
-Metric và quy trình sửa sai:
+Verification:
+Domain tests:
+Data and concurrency tests:
+Contract tests:
+Evidence and limits:
+Metrics and repair procedures:
 ```
 
-Với luồng Order và Payment, hợp đồng cần chỉ ra ai chứng minh việc thu, ai kiểm tra bằng chứng cho đơn và ai được chuyển từng trạng thái. Các bản sao, quyền quản trị và tác vụ phục hồi đều cần tiếp tục tôn trọng sự phân công đó.
+For the Order and Payment flow, the contract must specify who proves capture, who verifies evidence for the order, and who may transition each state. Copies, admin rights, and recovery tasks must all continue respecting that division.

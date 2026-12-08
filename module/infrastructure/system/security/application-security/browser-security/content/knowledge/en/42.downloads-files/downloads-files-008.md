@@ -1,112 +1,112 @@
-# Sandbox file — cô lập và xem trước tệp không tin cậy
+# File sandboxing — isolating and previewing untrusted files
 
-> **Chương:** Download và file  
-> **Mục tiêu:** Hiểu các lớp sandbox liên quan tới tệp trong browser; phân biệt iframe sandbox, CSP sandbox, file origin và browser process sandbox; biết giới hạn của sandbox khi mở tệp đã tải xuống; thiết kế luồng preview tệp không tin cậy; kiểm soát script, form, navigation, download và quyền truy cập origin; kiểm thử bằng DevTools.
+> **Chapter:** Downloads and files  
+> **Objectives:** Understand sandbox layers related to files in the browser; distinguish iframe sandbox, CSP sandbox, file origin, and browser process sandbox; know the limits of sandboxes when opening downloaded files; design preview flows for untrusted files; control scripts, forms, navigation, downloads, and origin access; test using DevTools.
 
-## 1. Sandbox file là gì?
+## 1. What is file sandboxing?
 
-Khi browser hiển thị hoặc xử lý một tệp, nội dung đó có thể chứa HTML, JavaScript, SVG, PDF, media hoặc dữ liệu có cấu trúc. Một số định dạng có khả năng kích hoạt nội dung chủ động, tải tài nguyên khác, điều hướng trang hoặc tương tác với người dùng.
+When a browser displays or processes a file, that content can contain HTML, JavaScript, SVG, PDF, media, or structured data. Some formats can trigger active content, load external resources, navigate pages, or interact with users.
 
-**Sandbox file** là cách cô lập nội dung tệp trong một môi trường có quyền hạn hạn chế để giảm hậu quả nếu tệp độc hại hoặc có hành vi ngoài dự kiến.
+**File sandboxing** is the practice of isolating file content inside a restricted-privilege environment to reduce the impact if the file is malicious or behaves unexpectedly.
 
-Trong web platform, không có một cơ chế duy nhất tên là “file sandbox” áp dụng tự động cho mọi tệp. Cần phân biệt:
+On the web platform, there is no single mechanism named "file sandbox" that applies automatically to every file. Distinguish:
 
-- **Iframe sandbox:** Giới hạn khả năng của một browsing context được nhúng bằng thuộc tính `sandbox`.
-- **CSP sandbox:** Áp đặt các hạn chế sandbox cho document qua HTTP response header.
-- **Opaque origin:** Cô lập document khỏi origin thông thường trong một số ngữ cảnh sandbox.
-- **Browser process sandbox:** Cơ chế cô lập process/renderer do browser và hệ điều hành triển khai.
-- **OS file protection:** Cơ chế quarantine, cảnh báo hoặc kiểm tra tệp sau khi tải xuống, tùy hệ điều hành.
+- **Iframe sandbox:** Restricts the capabilities of an embedded browsing context using the `sandbox` attribute.
+- **CSP sandbox:** Enforces sandbox restrictions on a document via an HTTP response header.
+- **Opaque origin:** Isolates a document from ordinary origins in certain sandbox contexts.
+- **Browser process sandbox:** Process/renderer isolation implemented by browsers and operating systems.
+- **OS file protection:** Quarantine, warnings, or file checks after downloading, depending on the operating system.
 
-Các lớp này bổ trợ nhau nhưng có phạm vi khác nhau. Không nên cho rằng một tệp đã tải xuống tự động được bảo vệ bởi iframe sandbox hoặc rằng browser process sandbox thay thế việc thiết kế web an toàn.
+These layers complement one another but have different scopes. Never assume a downloaded file is automatically protected by an iframe sandbox, or that a browser process sandbox replaces secure web design.
 
-## 2. Tại sao cần cô lập tệp không tin cậy?
+## 2. Why isolate untrusted files?
 
-Tệp đến từ người dùng, email, website khác hoặc hệ thống lưu trữ có thể chứa nội dung được thiết kế để khai thác cách browser hiển thị hoặc xử lý.
+Files arriving from users, emails, other websites, or storage systems can contain content crafted to exploit how browsers render or process them.
 
-Ví dụ:
+Examples:
 
-- HTML tải xuống có JavaScript và giao diện giả mạo trang đăng nhập.
-- SVG có script hoặc tham chiếu tài nguyên bên ngoài.
-- Tệp HTML được mở từ local disk và cố tải thêm nội dung.
-- Tệp preview được nhúng vào trang ứng dụng có session đăng nhập.
-- Nội dung tệp chứa link điều hướng người dùng sang trang phishing.
-- Một parser hoặc viewer xử lý dữ liệu lỗi định dạng và gặp bug.
+- Downloaded HTML containing JavaScript and UI spoofing a login page.
+- SVG containing scripts or referencing external resources.
+- HTML files opened from local disk attempting to load additional content.
+- Preview files embedded into an application page holding a login session.
+- File content containing links redirecting users to phishing pages.
+- A parser or viewer processing malformed data and hitting a bug.
 
-Nếu ứng dụng mở trực tiếp nội dung không tin cậy trên cùng origin với ứng dụng chính, nội dung đó có thể có quyền truy cập lớn hơn dự kiến. Rủi ro đặc biệt cao khi origin chứa cookie, API hoặc dữ liệu người dùng.
+If an application directly opens untrusted content on the same origin as the main application, that content may gain broader privileges than intended. Risk is especially high when the origin holds cookies, APIs, or user data.
 
-Mục tiêu của sandbox là giảm quyền của nội dung preview: hạn chế script, form, popup, navigation, storage và quyền truy cập origin theo nhu cầu tối thiểu.
+The goal of sandboxing is to reduce preview content privileges: restricting scripts, forms, popups, navigation, storage, and origin access to the bare minimum needed.
 
-## 3. Ba ranh giới cần phân biệt
+## 3. Three boundaries to distinguish
 
-| Ranh giới | Cơ chế | Câu hỏi cần trả lời |
+| Boundary | Mechanism | Question to answer |
 | --- | --- | --- |
-| Document/browsing context | iframe sandbox hoặc CSP sandbox | Tài liệu được phép chạy script, gửi form, mở popup hay điều hướng không? |
-| Origin | SOP và opaque origin | Tài liệu có cùng origin với ứng dụng và truy cập DOM/storage/API được không? |
-| Process/OS | Browser renderer sandbox, OS quarantine | Lỗi trong renderer hoặc tệp tải xuống bị giới hạn tới mức nào? |
+| Document/browsing context | iframe sandbox or CSP sandbox | Is the document allowed to run scripts, submit forms, open popups, or navigate? |
+| Origin | SOP and opaque origin | Is the document same-origin with the app and able to access DOM/storage/APIs? |
+| Process/OS | Browser renderer sandbox, OS quarantine | To what extent are renderer flaws or downloaded files contained? |
 
-Ví dụ, iframe có thể bị sandbox và nhận opaque origin, nhưng điều đó không đồng nghĩa tệp đã được lưu xuống ổ đĩa bị hệ điều hành sandbox khi người dùng mở bằng một ứng dụng khác.
+For example, an iframe can be sandboxed and receive an opaque origin, yet that does not mean a file saved to disk is sandboxed by the OS when opened in another application.
 
-Ngược lại, browser có thể chạy renderer trong process sandbox, nhưng document vẫn có thể được phép gửi form hoặc điều hướng theo HTML/CSP policy. Process isolation không thay document policy.
+Conversely, a browser can run a renderer inside a process sandbox, while the document may still be allowed to submit forms or navigate under HTML/CSP policies. Process isolation does not replace document policy.
 
-## 4. Iframe sandbox mặc định hạn chế điều gì?
+## 4. What does iframe sandbox restrict by default?
 
-Thuộc tính `sandbox` trên iframe bật một tập hạn chế. Nếu không cấp token ngoại lệ, document bên trong thường bị:
+The `sandbox` attribute on an iframe enables a set of restrictions. Without exception tokens, the inner document is typically:
 
-- Gán origin opaque riêng thay vì giữ origin thông thường.
-- Chặn script.
-- Chặn form submission.
-- Chặn popup.
-- Hạn chế top-level navigation.
-- Hạn chế một số API và tương tác cần quyền.
-- Chặn tải xuống do nội dung trong frame khởi tạo.
+- Assigned a unique opaque origin rather than keeping a normal origin.
+- Blocked from running scripts.
+- Blocked from form submission.
+- Blocked from opening popups.
+- Restricted from top-level navigation.
+- Restricted from certain APIs and permission-gated interactions.
+- Blocked from initiating downloads from within the frame.
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
   src="https://files-preview.example.net/document/123"
   sandbox
-  title="Xem trước tệp">
+  title="File preview">
 </iframe>
 ```
 
-Không có token nào được cấp, vì vậy nội dung chỉ được chạy trong phạm vi rất hạn chế. Đây là điểm bắt đầu an toàn hơn khi preview nội dung HTML không tin cậy; sau đó chỉ thêm quyền thật sự cần thiết.
+No tokens are granted, so content runs only within a very narrow scope. This is a safer starting point for previewing untrusted HTML content; add only genuinely required capabilities afterward.
 
-Hành vi chi tiết phụ thuộc loại nội dung, browser và token được cấp. Hãy kiểm tra trên browser mục tiêu thay vì suy ra từ giao diện.
+Exact behavior depends on content type, browser, and granted tokens. Test on target browsers rather than inferring from UI behavior.
 
-## 5. Các token sandbox thường gặp
+## 5. Common sandbox tokens
 
-Token trong thuộc tính `sandbox` là các ngoại lệ mở lại một khả năng cụ thể:
+Tokens in the `sandbox` attribute are exceptions re-enabling specific capabilities:
 
-| Token | Khả năng được cho phép |
+| Token | Allowed capability |
 | --- | --- |
-| `allow-scripts` | Cho phép script trong frame chạy |
-| `allow-same-origin` | Giữ origin thật của tài liệu thay vì ép thành opaque origin |
-| `allow-forms` | Cho phép form submission |
-| `allow-downloads` | Cho phép nội dung trong frame khởi tạo download theo policy browser |
-| `allow-popups` | Cho phép mở popup hoặc browsing context mới |
-| `allow-popups-to-escape-sandbox` | Popup mở ra không kế thừa sandbox restrictions của frame |
-| `allow-top-navigation` | Cho phép điều hướng top-level context |
-| `allow-top-navigation-by-user-activation` | Cho phép top-level navigation khi có user activation |
-| `allow-modals` | Cho phép một số modal API như alert/confirm/prompt |
-| `allow-pointer-lock` | Cho phép pointer lock |
-| `allow-presentation` | Cho phép presentation session trong trường hợp hỗ trợ |
-| `allow-storage-access-by-user-activation` | Cho phép yêu cầu Storage Access API theo điều kiện user activation |
+| `allow-scripts` | Allows scripts inside the frame to run |
+| `allow-same-origin` | Retains the document's real origin instead of forcing an opaque origin |
+| `allow-forms` | Allows form submission |
+| `allow-downloads` | Allows content inside the frame to initiate downloads per browser policy |
+| `allow-popups` | Allows opening popups or new browsing contexts |
+| `allow-popups-to-escape-sandbox` | Opened popups do not inherit the frame's sandbox restrictions |
+| `allow-top-navigation` | Allows navigating the top-level context |
+| `allow-top-navigation-by-user-activation` | Allows top-level navigation with user activation |
+| `allow-modals` | Allows certain modal APIs such as `alert`/`confirm`/`prompt` |
+| `allow-pointer-lock` | Allows pointer lock |
+| `allow-presentation` | Allows presentation sessions where supported |
+| `allow-storage-access-by-user-activation` | Allows calling Storage Access API conditioned on user activation |
 
-Không cấp tất cả token để “cho trang chạy bình thường”. Hãy xác định tính năng preview cần gì, cấp đúng token đó và đánh giá tác động của từng quyền.
+Do not grant all tokens just to "make the page run normally." Identify what preview features are needed, grant only those tokens, and evaluate the impact of each privilege.
 
-Một token không làm nội dung trở nên đáng tin. Ví dụ `allow-scripts` chỉ cho script chạy; nó không chứng minh script an toàn.
+A token does not make content trustworthy. For example, `allow-scripts` only lets scripts run; it does not prove scripts are safe.
 
-## 6. allow-scripts và allow-same-origin
+## 6. allow-scripts and allow-same-origin
 
-Hai token này cần được cân nhắc đặc biệt:
+These two tokens deserve special care:
 
-- `allow-scripts` cho phép script chạy.
-- `allow-same-origin` giữ origin của document theo origin thực tế thay vì opaque origin do sandbox tạo ra.
+- `allow-scripts` allows scripts to run.
+- `allow-same-origin` keeps the document's real origin instead of the sandbox-created opaque origin.
 
-Nếu nội dung trong iframe cùng origin với trang cha và được cấp đồng thời cả hai token, script của iframe có thể truy cập DOM cùng origin, tìm tới iframe element ở trang cha, gỡ thuộc tính sandbox rồi reload để thoát khỏi các hạn chế. Đây là lý do không nên dùng tổ hợp này cho nội dung không tin cậy cùng origin.
+If content inside an iframe is same-origin with the parent page and granted both tokens simultaneously, iframe scripts can access the same-origin DOM, reach the parent's `iframe` element, remove the `sandbox` attribute, and reload to escape restrictions. This is why this combination must not be used for untrusted same-origin content.
 
-Ví dụ không an toàn cho nội dung do người dùng tải lên:
+Unsafe example for user-uploaded content:
 
 ```html
 <iframe
@@ -115,78 +115,78 @@ Ví dụ không an toàn cho nội dung do người dùng tải lên:
 </iframe>
 ```
 
-Nếu cần chạy script trong preview, đặt nội dung trên origin riêng biệt và tránh chia sẻ cookie/API với ứng dụng chính. Chỉ cấp quyền script khi có lý do rõ ràng; không cấp same-origin một cách máy móc.
+If previews must run scripts, place content on a separate origin and avoid sharing cookies/APIs with the main application. Grant script privileges only with clear justification; never grant `allow-same-origin` mechanically.
 
-## 7. Opaque origin trong sandbox
+## 7. Opaque origins in sandboxes
 
-Một iframe có `sandbox` nhưng không có `allow-same-origin` thường được gán một opaque origin. Opaque origin không bằng origin của URL nguồn và không được xác định chỉ bằng scheme/host/port như origin tuple thông thường.
+An iframe with `sandbox` lacking `allow-same-origin` is normally assigned an opaque origin. An opaque origin does not equal the source URL's origin and is not defined solely by scheme/host/port like an ordinary origin tuple.
 
-Hệ quả:
+Consequences:
 
-- Document không được xem là same-origin với trang cha chỉ vì URL cùng host.
-- Truy cập DOM giữa hai context vẫn bị giới hạn bởi SOP.
-- Storage và một số API yêu cầu origin thông thường có thể bị hạn chế.
-- Request từ context opaque có thể mang Origin được serialize thành `null`.
+- The document is not considered same-origin with the parent page just because URLs share a host.
+- Cross-context DOM access remains blocked by SOP.
+- Storage and certain APIs requiring a standard origin may be restricted.
+- Requests from opaque contexts may carry `Origin` serialized as `null`.
 
-Không dùng `Origin: null` như một danh tính đáng tin. Nhiều loại context có opaque origin, không chỉ iframe sandbox; server không thể suy ra “đây là file hợp lệ” chỉ từ giá trị null.
+Never use `Origin: null` as a trusted identity. Many kinds of contexts have opaque origins, not just sandboxed iframes; the server cannot deduce "this is a valid file" solely from `null`.
 
-Opaque origin giúp cô lập document, nhưng không thay authentication hoặc authorization ở server. Request mạng vẫn có thể được gửi trong những trường hợp được browser cho phép.
+Opaque origins help isolate documents, but do not replace server authentication or authorization. Network requests can still be sent where permitted by the browser.
 
-## 8. File origin và file://
+## 8. File origins and file://
 
-Tệp HTML được mở trực tiếp thường có URL dạng `file://`. Quy tắc origin của file URL có các điểm đặc biệt và từng có khác biệt giữa browser. Trong nhiều triển khai hiện đại, file document được xử lý như opaque origin hoặc theo policy riêng của browser.
+HTML files opened directly typically have `file://` URLs. Origin rules for file URLs have special quirks and historical differences across browsers. In many modern implementations, file documents are handled as opaque origins or under browser-specific policies.
 
-Không nên dựa vào giả định rằng:
+Do not rely on assumptions that:
 
-- Hai file trong cùng thư mục luôn same-origin.
-- File local có thể đọc các file khác trên máy.
-- File local không thể gửi network request.
-- Một file mở từ disk được sandbox giống iframe.
-- Origin serialize thành `null` chứng minh nội dung an toàn.
+- Two files in the same directory are always same-origin.
+- Local files can read other files on the machine.
+- Local files cannot send network requests.
+- A file opened from disk is sandboxed like an iframe.
+- An origin serializing to `null` proves content is safe.
 
-Browser thường hạn chế việc đọc file local qua fetch/XHR và áp dụng quy tắc riêng cho file URL. Tuy nhiên, hành vi cụ thể có thể khác nhau; không dùng file origin làm ranh giới bảo mật cho dữ liệu nhạy cảm.
+Browsers generally restrict local file reads via fetch/XHR and apply dedicated policies to file URLs. However, exact behavior varies; never use file origins as a security boundary for sensitive data.
 
-Nếu cần preview tệp HTML/SVG không tin cậy, hãy phục vụ nội dung qua origin cách ly và áp sandbox/CSP phù hợp. Không yêu cầu người dùng tải file về rồi mở local như một cách cô lập.
+If untrusted HTML/SVG previews are needed, serve the content over an isolated origin and apply appropriate sandboxing/CSP. Never ask users to download files and open them locally as an isolation mechanism.
 
 ## 9. CSP sandbox
 
-Content Security Policy có directive `sandbox` để áp đặt các hạn chế sandbox cho document được trả về. Khác với iframe sandbox, CSP sandbox được gửi từ server trong HTTP response header.
+Content Security Policy provides the `sandbox` directive to enforce sandbox restrictions on the returned document. Unlike iframe sandbox, CSP `sandbox` is sent by the server in an HTTP response header.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: sandbox; default-src 'none'; base-uri 'none'; form-action 'none'
 ```
 
-Directive `sandbox` không có token ngoại lệ trong ví dụ, nên áp dụng các hạn chế sandbox cho document. Các directive CSP còn lại tiếp tục giới hạn resource, base URL và form destination.
+The `sandbox` directive has no exception tokens in this example, so it applies sandbox restrictions to the document. Remaining CSP directives continue restricting resources, base URLs, and form destinations.
 
-Điểm cần nhớ:
+Key points:
 
-- CSP sandbox được cấu hình ở response header.
-- Không dùng thẻ meta CSP để thay thế directive sandbox.
-- Có thể kết hợp CSP sandbox với iframe sandbox để tạo nhiều lớp kiểm soát.
-- Token được cho phép cần giới hạn theo chức năng.
-- Kiểm tra response header thực tế, đặc biệt khi nội dung đi qua CDN/proxy.
+- CSP `sandbox` is configured in response headers.
+- Do not use `<meta>` CSP tags to replace the `sandbox` directive.
+- CSP `sandbox` can be combined with iframe `sandbox` for defense in depth.
+- Permitted tokens must be scoped to functionality.
+- Inspect actual response headers, especially when content traverses CDNs/proxies.
 
-CSP sandbox phù hợp khi server muốn document tự mang policy cô lập, kể cả khi document được mở trực tiếp. Tuy nhiên, cần kiểm thử luồng điều hướng và viewer để bảo đảm policy không bị mất ở response khác.
+CSP `sandbox` fits when the server wants the document to carry its own isolation policy, even when opened directly. However, test navigation flows and viewers to ensure the policy is not lost on another response.
 
-## 10. Iframe sandbox và CSP sandbox khác nhau
+## 10. How iframe sandbox and CSP sandbox differ
 
-| Đặc điểm | Iframe sandbox | CSP sandbox |
+| Characteristic | Iframe sandbox | CSP sandbox |
 | --- | --- | --- |
-| Nơi cấu hình | Thuộc tính trên iframe element | HTTP response header |
-| Ai áp dụng | Trang cha áp lên browsing context con | Server áp policy cho document |
-| Phạm vi | Context được nhúng trong iframe | Document nhận response policy |
-| Token ngoại lệ | Có thể chỉ định trong thuộc tính | Có thể chỉ định trong directive |
-| Mục tiêu | Giới hạn nội dung nhúng | Giới hạn document theo response policy |
+| Where configured | Attribute on the `iframe` element | HTTP response header |
+| Who applies it | Parent page applying to child browsing context | Server applying policy to the document |
+| Scope | Context embedded inside the iframe | Document receiving the response policy |
+| Exception tokens | Specified in the attribute | Specified in the directive |
+| Goal | Restrict embedded content | Restrict document via response policy |
 
-Có thể dùng cả hai. Khi kết hợp, nội dung phải đáp ứng các hạn chế đang có hiệu lực; việc thêm token ở một lớp không nên được hiểu là tự động gỡ hạn chế ở lớp còn lại.
+Both can be used together. When combined, content must satisfy active restrictions from both; adding a token at one layer should not be assumed to automatically lift restrictions at the other.
 
-## 11. Sandbox không phải Content-Disposition attachment
+## 11. Sandboxing is not Content-Disposition attachment
 
-`Content-Disposition: attachment` yêu cầu browser xử lý response theo hướng tải xuống thay vì hiển thị inline trong nhiều trường hợp.
+`Content-Disposition: attachment` asks the browser to treat the response as a download rather than displaying inline in many scenarios.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Disposition: attachment; filename="report.html"
@@ -194,30 +194,30 @@ Content-Type: text/html
 X-Content-Type-Options: nosniff
 ```
 
-Header attachment không phải sandbox. Khi người dùng lưu file rồi mở bằng browser hoặc ứng dụng khác, cách xử lý phụ thuộc URL/file origin, browser và OS.
+The `attachment` header is not a sandbox. Once a user saves the file and opens it with a browser or another application, handling depends on URL/file origin, browser, and OS.
 
-Ngược lại, iframe sandbox giới hạn document đang được nhúng; nó không thay đổi cách OS xử lý bản file đã tải xuống.
+Conversely, iframe `sandbox` restricts the embedded document; it does not alter how the OS handles downloaded copies.
 
-Với loại file chủ động như HTML/SVG không tin cậy, cân nhắc attachment để tránh render inline trong origin ứng dụng. Nếu sản phẩm cần preview, dùng origin riêng và sandbox thay vì dựa vào attachment như lớp bảo vệ duy nhất.
+For active file types like untrusted HTML/SVG, consider `attachment` to prevent inline rendering on the application origin. If the product needs previews, use a separate origin and sandboxing rather than relying on `attachment` as the sole defense.
 
-## 12. Tệp đã tải xuống không tự động được sandbox khi mở
+## 12. Downloaded files are not automatically sandboxed when opened
 
-Download là thao tác chuyển dữ liệu về thiết bị. Sau khi lưu, browser không còn kiểm soát toàn bộ cách file được mở:
+Downloading transfers data to the device. Once saved, the browser no longer controls everything about how the file is opened:
 
-- Người dùng có thể mở bằng browser, trình đọc PDF, editor hoặc ứng dụng khác.
-- OS có thể hiển thị cảnh báo, gắn metadata nguồn tải hoặc quét file.
-- Cơ chế quarantine/Mark-of-the-Web phụ thuộc hệ điều hành, filesystem và browser.
-- Một số định dạng có thể chứa macro, script hoặc nội dung chủ động.
+- Users can open it with browsers, PDF readers, editors, or other apps.
+- The OS may show warnings, attach download-source metadata, or scan the file.
+- Quarantine/Mark-of-the-Web mechanisms depend on OS, filesystem, and browser.
+- Some formats can contain macros, scripts, or active content.
 
-Không tuyên bố “file đã tải từ browser là an toàn” hoặc “đã nằm trong sandbox”. Hãy coi tệp từ nguồn không tin cậy là dữ liệu không tin cậy cho tới khi được xử lý bằng policy phù hợp.
+Never claim "a file downloaded from the browser is safe" or "already inside a sandbox." Treat files from untrusted sources as untrusted data until processed by an appropriate policy.
 
-Browser process sandbox là một lớp giảm tác động khi renderer bị khai thác. Nó không phải cam kết rằng mọi file được mở bởi mọi ứng dụng đều chạy trong một sandbox OS giống nhau.
+Browser process sandboxing reduces the impact if a renderer is exploited. It is not a guarantee that every file opened by every application runs inside an identical OS sandbox.
 
-## 13. Kiến trúc preview tệp an toàn
+## 13. Secure file preview architecture
 
-Một dịch vụ cho phép người dùng tải tệp lên và xem trước nên tách khu vực nội dung không tin cậy khỏi ứng dụng chính.
+A service allowing users to upload and preview files should separate untrusted content zones from the main application.
 
-Kiến trúc tham khảo:
+Reference architecture:
 
 ```mermaid
 flowchart TD
@@ -229,34 +229,34 @@ flowchart TD
   S --> D["Download as attachment"]
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Lưu tệp không tin cậy ở storage riêng.
-- Phục vụ preview từ origin riêng, không dùng cookie session của ứng dụng chính.
-- Không dùng chung cookie Domain rộng giữa app và preview host.
-- Dùng iframe sandbox với quyền tối thiểu.
-- Áp CSP sandbox và resource policy phù hợp trên response preview.
-- Dùng attachment cho định dạng chủ động nếu không cần preview.
-- Không cho preview gọi API nội bộ chỉ vì browser tải được nội dung.
+- Store untrusted files in dedicated storage.
+- Serve previews from a separate origin lacking main application session cookies.
+- Do not share a broad cookie `Domain` between the app and preview host.
+- Use sandboxed iframes with minimal permissions.
+- Apply CSP `sandbox` and appropriate resource policies on preview responses.
+- Use `attachment` for active formats if preview is unnecessary.
+- Never allow previews to call internal APIs merely because the browser loaded the content.
 
-Ví dụ app ở `app.example.com` có thể dùng preview origin riêng như `usercontent-preview.example.net`. Tách registrable domain giúp giảm nguy cơ cookie Domain hoặc lỗi cấu hình subdomain làm nội dung preview cùng site với ứng dụng.
+For instance, an app at `app.example.com` can use a dedicated preview origin like `usercontent-preview.example.net`. Separating registrable domains reduces the risk of broad cookie `Domain` settings or subdomain misconfigurations placing preview content same-site with the app.
 
-## 14. Vì sao chỉ dùng subdomain có thể chưa đủ?
+## 14. Why using only a subdomain may not be enough
 
-Đặt preview ở `preview.example.com` tạo origin khác với `app.example.com`, nhưng hai host vẫn có thể same-site. Nếu ứng dụng đặt cookie với `Domain=example.com`, cookie đó có thể được gửi tới các subdomain phù hợp.
+Placing previews at `preview.example.com` creates a different origin from `app.example.com`, yet both hosts may remain same-site. If the application sets cookies with `Domain=example.com`, those cookies can be sent to matching subdomains.
 
-Điều này làm tăng rủi ro nếu preview host bị cấu hình sai hoặc có lỗ hổng:
+This elevates risk if the preview host is misconfigured or compromised:
 
-- Cookie Domain rộng có thể bị gửi tới preview host.
-- Một subdomain yếu có thể ảnh hưởng trust boundary của toàn site.
-- SameSite không cô lập hai subdomain same-site.
-- CORS hoặc postMessage cấu hình rộng có thể làm lộ dữ liệu.
+- Broad-`Domain` cookies can be sent to the preview host.
+- A weak subdomain can weaken the entire site's trust boundary.
+- `SameSite` does not isolate two same-site subdomains.
+- Broad CORS or `postMessage` configs can leak data.
 
-Ưu tiên preview origin trên một site riêng, không có cookie đăng nhập và không có quyền truy cập API nội bộ. Nếu buộc dùng subdomain cùng site, dùng cookie host-only, không đặt Domain rộng và kiểm tra mọi luồng credential.
+Prefer a preview origin on a separate site, free of login cookies and internal API access. If forced to use a same-site subdomain, use host-only cookies, never set a broad `Domain`, and audit every credential flow.
 
-## 15. Ví dụ iframe preview với quyền tối thiểu
+## 15. Minimal-privilege iframe preview example
 
-Ví dụ trang ứng dụng nhúng nội dung preview:
+Example of an application page embedding preview content:
 
 ```html
 <iframe
@@ -265,54 +265,54 @@ Ví dụ trang ứng dụng nhúng nội dung preview:
   sandbox
   referrerpolicy="no-referrer"
   loading="lazy"
-  title="Xem trước tệp đã tải lên">
+  title="Uploaded file preview">
 </iframe>
 ```
 
-Ví dụ này không cấp script, same-origin, form, popup hoặc download. Nếu preview cần một tính năng cụ thể, đánh giá token tương ứng và thêm từng quyền một.
+This example grants no scripts, same-origin, forms, popups, or downloads. If the preview needs a specific feature, evaluate the corresponding token and add one permission at a time.
 
-Trang cha cũng nên giới hạn nguồn frame bằng CSP:
+The parent page should also restrict frame sources with CSP:
 
 ```http
 Content-Security-Policy: default-src 'self'; frame-src https://usercontent-preview.example.net
 ```
 
-Response preview có thể giới hạn ancestor được phép nhúng:
+The preview response can restrict allowed embedding ancestors:
 
 ```http
 Content-Security-Policy: sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors https://app.example.com
 ```
 
-Origin trong ví dụ cần thay bằng origin thật của ứng dụng. Kiểm tra CSP header sau CDN/proxy và xác minh browser không tải nội dung preview từ một host khác ngoài allowlist.
+Replace the origins in the example with the application's actual origins. Inspect CSP headers behind CDNs/proxies and confirm the browser does not load preview content from hosts outside the allowlist.
 
-## 16. Khi nào preview cần script?
+## 16. When do previews need scripts?
 
-Tốt nhất preview nội dung tĩnh không cần JavaScript. Nếu định dạng hoặc viewer cần script:
+Ideally, preview static content without JavaScript. If a format or viewer requires scripts:
 
-- Chạy viewer trên origin riêng, không có session cookie của app.
-- Cấp `allow-scripts` riêng khi cần.
-- Không cấp `allow-same-origin` nếu không cần truy cập storage/API của origin preview.
-- Giữ CSP resource allowlist nhỏ.
-- Không cho script preview nhận token hoặc credential của ứng dụng.
-- Không cho preview điều hướng top-level hoặc mở popup nếu không cần.
-- Giới hạn message qua postMessage bằng origin và schema.
+- Run the viewer on a separate origin lacking app session cookies.
+- Grant `allow-scripts` individually when needed.
+- Do not grant `allow-same-origin` unless access to the preview origin's storage/APIs is necessary.
+- Keep the CSP resource allowlist small.
+- Never pass application tokens or credentials to preview scripts.
+- Do not allow previews to perform top-level navigation or open popups unnecessarily.
+- Validate `postMessage` communication by origin and schema.
 
-Ví dụ chỉ cấp script:
+Example granting only scripts:
 
 ```html
 <iframe
   src="https://usercontent-preview.example.net/viewer/123"
   sandbox="allow-scripts"
   referrerpolicy="no-referrer"
-  title="Trình xem tệp">
+  title="File viewer">
 </iframe>
 ```
 
-Iframe vẫn bị sandbox và không giữ origin thật nếu thiếu `allow-same-origin`. Tuy nhiên, script vẫn có thể thực hiện các hành động mạng mà browser cho phép; sandbox không thay thế CSP, server authorization hoặc kiểm soát dữ liệu gửi đi.
+The iframe remains sandboxed and drops its real origin without `allow-same-origin`. Still, scripts can perform whatever network actions the browser allows; sandboxing does not replace CSP, server authorization, or egress controls.
 
-## 17. Dùng CSP để hạn chế tài nguyên của preview
+## 17. Using CSP to restrict preview resources
 
-Một response HTML preview tĩnh, không cần script, có thể dùng policy chặt:
+A static HTML preview response needing no scripts can use a tight policy:
 
 ```http
 Content-Security-Policy: sandbox; default-src 'none'; img-src data: blob: https://usercontent-preview.example.net; style-src https://usercontent-preview.example.net; font-src https://usercontent-preview.example.net; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://app.example.com
@@ -320,62 +320,62 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
 
-Policy này là ví dụ cần điều chỉnh theo viewer:
+This policy is an example requiring tuning per viewer:
 
-- `default-src 'none'` chặn resource không được allowlist.
-- `img-src` chỉ cho phép nguồn ảnh đã chọn.
-- `connect-src 'none'` chặn fetch/XHR/WebSocket từ preview.
-- `object-src 'none'` chặn plugin/object embedding.
-- `base-uri 'none'` ngăn thay đổi base URL.
-- `form-action 'none'` chặn form submit.
-- `frame-ancestors` giới hạn site được nhúng preview.
-- `nosniff` giảm rủi ro MIME sniffing trong các ngữ cảnh được áp dụng.
+- `default-src 'none'` blocks non-allowlisted resources.
+- `img-src` allows only chosen image sources.
+- `connect-src 'none'` blocks fetch/XHR/WebSockets from the preview.
+- `object-src 'none'` blocks plugin/object embedding.
+- `base-uri 'none'` prevents altering the base URL.
+- `form-action 'none'` blocks form submissions.
+- `frame-ancestors` restricts sites permitted to embed the preview.
+- `nosniff` lowers MIME sniffing risk in applicable contexts.
 
-Nếu viewer cần tải ảnh hoặc gọi API, chỉ mở đúng origin/endpoint cần thiết. Không thay toàn bộ policy bằng `default-src *` hoặc `unsafe-inline` chỉ để khắc phục lỗi preview.
+If the viewer needs to load images or call APIs, open only the exact origins/endpoints needed. Never replace the policy with `default-src *` or `unsafe-inline` just to fix preview errors.
 
-Nếu viewer thật sự cần script, phải cho phép `allow-scripts` ở cả thuộc tính iframe và CSP sandbox response; chỉ thêm ở một lớp thì lớp còn lại vẫn có thể chặn script. Giữ `allow-same-origin` bị tắt nếu không cần origin/storage riêng của preview. Ví dụ iframe ở mục trước chỉ hoạt động với script khi response policy cũng cho phép script.
+If the viewer truly requires scripts, `allow-scripts` must be permitted in both the iframe attribute and the CSP `sandbox` response; adding it to only one layer leaves the other blocking scripts. Keep `allow-same-origin` disabled unless the preview's own origin/storage is required. The iframe example in the previous section runs scripts only when the response policy also permits scripts.
 
-## 18. Xử lý HTML và SVG không tin cậy
+## 18. Handling untrusted HTML and SVG
 
-HTML và SVG có thể chứa nội dung chủ động hoặc tham chiếu tài nguyên. Không nên render chúng bằng `innerHTML` trực tiếp trong origin ứng dụng.
+HTML and SVG can contain active content or resource references. Never render them directly via `innerHTML` in the application origin.
 
-Các lựa chọn an toàn hơn:
+Safer options:
 
-1. Phục vụ như attachment nếu không cần preview.
-2. Chuyển đổi phía server sang định dạng tĩnh/inert đã kiểm soát.
-3. Render trên origin riêng với CSP sandbox.
-4. Nhúng bằng iframe sandbox với quyền tối thiểu.
-5. Dùng text rendering nếu mục tiêu chỉ là xem source.
+1. Serve as `attachment` if preview is unneeded.
+2. Convert server-side to a controlled static/inert format.
+3. Render on a separate origin with CSP `sandbox`.
+4. Embed using a sandboxed iframe with minimal permissions.
+5. Use text rendering if the goal is merely viewing source.
 
-SVG có thể được tải như image trong một số ngữ cảnh với giới hạn khác với document navigation; hành vi phụ thuộc cách sử dụng. Không dựa vào việc nhúng qua thẻ img để biến mọi SVG thành dữ liệu vô hại. Nếu cần preview an toàn, rasterize hoặc phục vụ trong context cô lập.
+SVG may be loaded as an image in some contexts with different limits than document navigation; behavior depends on usage. Never rely on `<img>` embedding to render every SVG harmless. For safe previews, rasterize or serve in an isolated context.
 
-Nếu hiển thị source text:
+When displaying source text:
 
 ```js
 const preview = document.querySelector("#source-preview");
 preview.textContent = untrustedFileText;
 ```
 
-`textContent` hiển thị nội dung như văn bản thay vì parse thành HTML. Đây là lựa chọn phù hợp khi không cần thực thi markup.
+`textContent` renders content as text instead of parsing it as HTML. This is the right choice when markup execution is unneeded.
 
-## 19. PDF và định dạng có viewer riêng
+## 19. PDF and formats with dedicated viewers
 
-Browser hiện đại thường có PDF viewer tích hợp, nhưng implementation và mức cô lập phụ thuộc browser. Không giả định mọi PDF viewer, plugin hoặc ứng dụng ngoài browser có cùng sandbox.
+Modern browsers commonly include built-in PDF viewers, though implementation and isolation levels depend on the browser. Never assume every PDF viewer, plugin, or external desktop app shares the same sandbox.
 
-Với PDF không tin cậy:
+For untrusted PDFs:
 
-- Xác minh loại nội dung ở server.
-- Cân nhắc attachment nếu không cần xem inline.
-- Nếu preview inline, dùng viewer được cập nhật và origin cách ly.
-- Không cấp quyền truy cập session app cho viewer.
-- Không cho phép viewer gửi dữ liệu hoặc tải tài nguyên tùy ý nếu không cần.
-- Kiểm tra quyền in, tải xuống, mở link và điều hướng theo yêu cầu sản phẩm.
+- Verify content type on the server.
+- Consider `attachment` if inline viewing is unneeded.
+- If previewing inline, use updated viewers and isolated origins.
+- Never grant the viewer access to app sessions.
+- Do not let the viewer arbitrarily exfiltrate data or load external resources if unneeded.
+- Check printing, downloading, link opening, and navigation capabilities against product requirements.
 
-Nếu chuyển PDF thành ảnh để preview, kiểm soát pipeline chuyển đổi, giới hạn kích thước/trang và cập nhật thư viện xử lý file. Rasterization cũng có thể gặp parser vulnerability hoặc resource exhaustion.
+If converting PDFs into images for preview, secure the conversion pipeline, bound page counts/sizes, and keep file-processing libraries updated. Rasterization can also face parser vulnerabilities or resource exhaustion.
 
-## 20. Blob URL không phải sandbox
+## 20. Blob URLs are not sandboxes
 
-`URL.createObjectURL()` tạo URL tham chiếu tới Blob hoặc MediaSource trong browser:
+`URL.createObjectURL()` creates a URL referencing a `Blob` or `MediaSource` in the browser:
 
 ```js
 const blob = new Blob([untrustedText], {
@@ -385,37 +385,37 @@ const objectUrl = URL.createObjectURL(blob);
 previewLink.href = objectUrl;
 ```
 
-Blob URL không tự làm nội dung an toàn. Với Blob URL, origin được gắn với môi trường tạo URL theo quy tắc blob URL; tạo URL từ trang ứng dụng không đồng nghĩa nội dung đã được chuyển sang một origin cô lập.
+Blob URLs do not make content safe. For a Blob URL, the origin is tied to the creating environment under blob URL rules; creating a URL from the application page does not move the content into an isolated origin.
 
-Không tạo Blob chứa HTML không tin cậy từ origin chính rồi mở nó như một cách sandbox. Nếu cần preview HTML, dùng origin riêng và CSP/iframe sandbox. Thu hồi URL khi không còn cần:
+Never create Blobs containing untrusted HTML from the main origin and open them as a sandboxing technique. If HTML preview is needed, use a separate origin and CSP/iframe sandboxing. Revoke URLs when no longer needed:
 
 ```js
 URL.revokeObjectURL(objectUrl);
 ```
 
-Thu hồi object URL giúp giải phóng tài nguyên và hạn chế URL tiếp tục được dùng; nó không thay thế việc kiểm soát nội dung.
+Revoking object URLs frees resources and limits further URL usage; it does not replace content control.
 
-## 21. Download từ iframe sandbox
+## 21. Downloads from sandboxed iframes
 
-Sandboxed iframe mặc định hạn chế download do nội dung trong frame khởi tạo. Token `allow-downloads` có thể cho phép hành vi tải xuống:
+Sandboxed iframes block downloads initiated by frame content by default. The `allow-downloads` token can permit download behavior:
 
 ```html
 <iframe
   src="https://usercontent-preview.example.net/report"
   sandbox="allow-downloads"
-  title="Tài liệu xem trước">
+  title="Document preview">
 </iframe>
 ```
 
-Chỉ cấp token khi sản phẩm thật sự cần download từ frame. Browser vẫn có thể áp dụng user activation, download policy, safe browsing hoặc các hạn chế khác.
+Grant this token only when the product genuinely requires downloading from inside the frame. Browsers may still enforce user activation, download policies, Safe Browsing, or other restrictions.
 
-`allow-downloads` không làm file được tải xuống an toàn và không xác minh nội dung file. Server vẫn phải dùng Content-Type, Content-Disposition, filename handling và malware scanning phù hợp.
+`allow-downloads` does not make downloaded files safe and does not verify file content. The server must still enforce appropriate `Content-Type`, `Content-Disposition`, filename handling, and malware scanning.
 
-Tránh cấp `allow-popups-to-escape-sandbox` hoặc quyền top-level navigation chỉ để mở file trong cửa sổ mới; những token đó có thể làm nội dung thoát khỏi một phần hạn chế dự kiến.
+Avoid granting `allow-popups-to-escape-sandbox` or top-level navigation permissions just to open files in a new window; those tokens can let content escape intended restrictions.
 
-## 22. postMessage giữa app và preview
+## 22. postMessage between app and preview
 
-Nếu app và preview cần trao đổi trạng thái, có thể dùng `postMessage`. Nhưng message phải được xác minh:
+If the app and preview need to exchange state, `postMessage` can be used. However, messages must be validated:
 
 ```js
 const frame = document.querySelector("#file-preview");
@@ -437,55 +437,55 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Ví dụ này giả định script được cho phép ở cả iframe sandbox và CSP sandbox response để gửi trạng thái, nhưng không có `allow-same-origin`; origin của document là opaque và `event.origin` được serialize thành chuỗi `null`. Giá trị null không xác thực danh tính preview; kiểm tra `event.source` chỉ ràng buộc message với browsing context của frame. Chỉ dùng message như tín hiệu trạng thái không đặc quyền, kiểm tra schema/size và không thực hiện hành động nhạy cảm dựa vào nó. Nonce có thể giúp ghép message với một lần tải, nhưng không biến nội dung không tin cậy thành nguồn xác thực.
+This example assumes scripts are permitted in both the iframe sandbox and the CSP `sandbox` response to report state, without `allow-same-origin`; the document's origin is opaque and `event.origin` serializes to the string `"null"`. The `null` value does not authenticate preview identity; checking `event.source` only binds the message to that frame's browsing context. Use such messages solely as unprivileged status signals, validate schema/size, and never trigger sensitive actions based on them. Nonces can correlate messages with a specific load, but do not turn untrusted content into a trusted source.
 
-Khi gửi message từ parent tới iframe opaque, browser yêu cầu target origin phù hợp với opaque origin; trong thực tế có thể phải dùng `*`. Chỉ gửi dữ liệu khởi tạo không nhạy cảm, không gửi token, dữ liệu cá nhân hoặc capability. Kiểm tra schema và giới hạn kích thước message.
+When sending messages from parent to an opaque iframe, browsers require a target origin matching the opaque origin; in practice `*` may be needed. Send only non-sensitive initialization data—never send tokens, personal data, or capabilities. Validate schemas and limit message size.
 
-## 23. Origin: null và CORS
+## 23. Origin: null and CORS
 
-Một số request xuất phát từ context có opaque origin được serialize thành:
+Some requests originating from opaque-origin contexts serialize as:
 
 ```http
 Origin: null
 ```
 
-Nguồn có thể gồm sandboxed iframe không có `allow-same-origin`, một số file URL hoặc data URL context, tùy browser và loại request.
+Sources can include sandboxed iframes lacking `allow-same-origin`, certain `file` URLs, or `data` URL contexts, depending on browser and request type.
 
-Không cấu hình:
+Never configure:
 
 ```http
 Access-Control-Allow-Origin: null
 Access-Control-Allow-Credentials: true
 ```
 
-như một cách cho phép “file preview hợp lệ”. Attacker có thể tạo context opaque của riêng họ và gửi request từ đó. Giá trị null không xác định danh tính hay nguồn đáng tin.
+as a way to allow a "valid file preview." Attackers can create their own opaque contexts and send requests from them. The `null` value identifies neither a specific identity nor a trusted source.
 
-Nếu cần chia sẻ dữ liệu với preview, dùng một origin riêng cụ thể, xác thực session/capability ở server, giới hạn endpoint và kiểm tra message protocol. CORS chỉ kiểm soát việc JavaScript đọc response; nó không thay authentication, CSRF defense hoặc authorization.
+If data sharing with previews is necessary, use a specific separate origin, authenticate sessions/capabilities on the server, restrict endpoints, and validate the message protocol. CORS only governs JavaScript response reading; it does not replace authentication, CSRF defense, or authorization.
 
-## 24. Content-Type và MIME sniffing
+## 24. Content-Type and MIME sniffing
 
-Server phải trả Content-Type đúng với representation:
+The server must return a `Content-Type` matching the representation:
 
 ```http
 Content-Type: text/plain; charset=utf-8
 X-Content-Type-Options: nosniff
 ```
 
-Không tin extension hoặc Content-Type do client upload khai báo. Người dùng có thể đổi tên file hoặc sửa multipart header; server cần kiểm tra nội dung theo allowlist và policy của ứng dụng.
+Do not trust extensions or `Content-Type` declared on client upload. Users can rename files or alter multipart headers; the server must inspect content against allowlists and application policy.
 
-`X-Content-Type-Options: nosniff` yêu cầu browser không tự suy đoán MIME trong các ngữ cảnh được tiêu chuẩn áp dụng, đặc biệt script/style. Nó không biến HTML hoặc SVG thành văn bản vô hại và không thay thế Content-Disposition, CSP hoặc origin isolation.
+`X-Content-Type-Options: nosniff` instructs browsers not to sniff MIME types in standard-governed contexts, especially scripts/styles. It does not turn HTML or SVG into harmless text and does not replace `Content-Disposition`, CSP, or origin isolation.
 
-Với nội dung không tin cậy:
+For untrusted content:
 
-- Trả đúng MIME type.
-- Dùng attachment nếu không cần inline rendering.
-- Dùng text/plain khi mục tiêu là hiển thị source text.
-- Không phục vụ HTML/SVG upload trực tiếp từ origin có session.
-- Không dựa vào tên file hoặc extension làm kiểm tra bảo mật duy nhất.
+- Return accurate MIME types.
+- Use `attachment` if inline rendering is unneeded.
+- Use `text/plain` when displaying source text.
+- Never serve uploaded HTML/SVG directly from an origin holding sessions.
+- Never rely on filenames or extensions as the sole security check.
 
-## 25. Content-Disposition và tên tệp
+## 25. Content-Disposition and filenames
 
-Khi tải file không tin cậy, server có thể trả:
+When downloading untrusted files, the server can return:
 
 ```http
 Content-Type: application/octet-stream
@@ -494,197 +494,197 @@ X-Content-Type-Options: nosniff
 Cache-Control: private, no-store
 ```
 
-Filename cần được chuẩn hóa và encode đúng theo HTTP header rules. Không đưa raw filename do user cung cấp vào header; tránh CR/LF injection, path separator, tên thiết bị đặc biệt và extension gây hiểu nhầm.
+Filenames must be normalized and encoded according to HTTP header rules. Never put raw user-supplied filenames into headers; prevent CR/LF injection, path separators, special device names, and misleading extensions.
 
-Attachment giảm khả năng browser render trực tiếp response trong tab, nhưng không ngăn người dùng mở file sau khi lưu. Cảnh báo/quarantine ở OS là lớp khác và không phải browser guarantee.
+`attachment` reduces the chance of the browser rendering responses directly in a tab, though it does not stop users from opening files after saving. OS warnings/quarantine are a separate layer and not a browser guarantee.
 
-## 26. Kiểm soát dữ liệu và API của preview
+## 26. Controlling preview data and APIs
 
-Preview không nên nhận session cookie hoặc bearer token của ứng dụng chính. Nếu preview cần tải metadata, cấp một capability ngắn hạn với scope hẹp:
+Previews should never receive main application session cookies or bearer tokens. If a preview must fetch metadata, issue a short-lived capability with a narrow scope:
 
-- Chỉ cho phép đọc một file cụ thể.
-- Có expiry ngắn và có thể thu hồi.
-- Không cho phép liệt kê file hoặc truy cập thư mục.
-- Không dùng token đó để gọi API tài khoản khác.
-- Không đưa token vào URL nếu có thể tránh; URL thường xuất hiện trong log/referrer/telemetry.
-- Không gửi capability qua postMessage tới context không xác minh.
+- Allow reading only one specific file.
+- Enforce short expiry and revocation support.
+- Disallow listing files or browsing directories.
+- Do not let that token call other account APIs.
+- Avoid placing tokens in URLs where possible; URLs frequently appear in logs/referrers/telemetry.
+- Never send capabilities via `postMessage` to unverified contexts.
 
-Server vẫn phải kiểm tra quyền trên mỗi request. Một iframe bị sandbox không thể thay authorization của endpoint.
+The server must still check permissions on every request. A sandboxed iframe cannot replace endpoint authorization.
 
-Nếu cần preview private file, có thể dùng URL ký có thời hạn, cookie host-only trên preview origin hoặc một cơ chế proxy có xác thực. Đánh giá nguy cơ token leakage và cache policy trước khi chọn.
+If private files require preview, you can use expiring signed URLs, host-only cookies on the preview origin, or an authenticated proxy mechanism. Evaluate token leakage risks and cache policies before choosing.
 
-## 27. Giới hạn tài nguyên khi parse/preview
+## 27. Resource limits during parsing/preview
 
-Sandbox quyền trình duyệt không tự ngăn mọi resource exhaustion. Một file có thể rất lớn, nén cực cao hoặc khiến parser tốn CPU/memory.
+Browser privilege sandboxes do not prevent all resource exhaustion. A file can be massive, heavily compressed, or force parsers to consume CPU/memory.
 
-Đặt giới hạn:
+Set limits on:
 
-- Kích thước upload tối đa.
-- Kích thước giải nén và compression ratio.
-- Số trang/ảnh/entry cần render.
-- Thời gian xử lý và thời gian preview.
-- Số worker/process chuyển đổi đồng thời.
-- Pixel dimensions, frame count và media duration.
-- Số request tài nguyên phụ mà viewer được phép tạo.
+- Maximum upload size.
+- Decompressed size and compression ratio.
+- Number of pages/images/entries to render.
+- Processing time and preview duration.
+- Concurrent conversion workers/processes.
+- Pixel dimensions, frame count, and media duration.
+- Number of subresource requests a viewer is permitted to make.
 
-Ví dụ, một archive nhỏ có thể giải nén thành dữ liệu rất lớn; một ảnh có dimensions cực lớn có thể làm browser hoặc converter tiêu tốn nhiều bộ nhớ. Hãy kiểm tra giới hạn trước và trong quá trình parse.
+For instance, a tiny archive can decompress into huge data; an image with extreme dimensions can cause browsers or converters to exhaust memory. Check limits both before and during parsing.
 
-## 28. Quarantine và xử lý file phía server
+## 28. Quarantine and server-side file handling
 
-Một pipeline upload có thể gồm:
+An upload pipeline may include:
 
-1. Nhận file vào vùng quarantine.
-2. Sinh tên lưu trữ nội bộ, không dùng trực tiếp tên client.
-3. Kiểm tra kích thước, extension, MIME và signature/magic bytes.
-4. Quét malware hoặc dùng bộ xử lý chuyên dụng theo loại file.
-5. Giới hạn giải nén và chuyển đổi trong worker cô lập.
-6. Chỉ publish kết quả preview sau khi policy cho phép.
-7. Phục vụ preview từ origin cách ly.
+1. Receiving files into a quarantine zone.
+2. Generating internal storage names instead of using client names directly.
+3. Checking size, extension, MIME, and signatures/magic bytes.
+4. Scanning for malware or invoking format-specific processors.
+5. Bounding extraction and conversion inside isolated workers.
+6. Publishing preview output only after policy permits.
+7. Serving previews from an isolated origin.
 
-MIME sniffing, signature check và malware scanning đều có giới hạn. Không có một bước đơn lẻ nào chứng minh file an toàn tuyệt đối. Bộ chuyển đổi cũng xử lý input không tin cậy, vì vậy cần sandbox process, patch dependencies, quota và timeout riêng.
+MIME sniffing, signature checks, and malware scanning all have limits. No single step proves a file is completely safe. Converters also handle untrusted inputs, so isolate converter processes, patch dependencies, and enforce separate quotas and timeouts.
 
 ## 29. Browser process sandbox
 
-Browser thường tách renderer process và áp dụng OS-level restrictions để giảm khả năng một lỗi trong renderer chiếm toàn bộ máy. Thiết kế cụ thể khác nhau giữa browser, OS, phiên bản và loại nội dung.
+Browsers normally isolate renderer processes and apply OS-level restrictions to reduce the chance that a renderer flaw compromises the entire machine. Exact designs vary by browser, OS, version, and content type.
 
-Đây là defense-in-depth:
+This is defense-in-depth:
 
-- Giảm quyền truy cập file system/process của renderer.
-- Hạn chế giao tiếp giữa renderer và browser process qua IPC có kiểm tra.
-- Có thể tách site/process theo kiến trúc browser.
-- Kết hợp exploit mitigations của OS và browser.
+- Reduces renderer access to filesystems/processes.
+- Restricts communication between renderer and browser processes via checked IPC.
+- May isolate sites/processes depending on browser architecture.
+- Combines OS and browser exploit mitigations.
 
-Web developer không thể thay thế hoặc cấu hình đầy đủ process sandbox bằng thuộc tính HTML. Cũng không nên coi process sandbox là lý do để cho phép file preview chạy script cùng origin hoặc nhận token ứng dụng.
+Web developers cannot replace or fully configure process sandboxes with HTML attributes. Nor should process sandboxing serve as an excuse to let file previews run same-origin scripts or receive application tokens.
 
-## 30. Khi nào dùng iframe, attachment hoặc chuyển đổi tĩnh?
+## 30. When to use iframes, attachment, or static conversion?
 
-| Nhu cầu | Cách tiếp cận thường phù hợp |
+| Need | Typically appropriate approach |
 | --- | --- |
-| Tải file gốc về thiết bị | Content-Disposition attachment, MIME và filename an toàn |
-| Xem source HTML/XML | Trả text/plain và hiển thị bằng textContent |
-| Preview HTML không tin cậy | Origin riêng, iframe sandbox, CSP chặt |
-| Preview SVG không tin cậy | Rasterize hoặc origin riêng với sandbox/CSP |
-| Preview PDF | Viewer cập nhật trên origin cách ly hoặc attachment |
-| Preview ảnh raster | Giới hạn dimensions/size và phục vụ với MIME chính xác |
-| Chuyển đổi tài liệu | Worker/process cô lập, quota và timeout |
+| Download original file to device | `Content-Disposition: attachment`, accurate MIME, and safe filename |
+| View HTML/XML source | Return `text/plain` and render with `textContent` |
+| Preview untrusted HTML | Separate origin, sandboxed iframe, strict CSP |
+| Preview untrusted SVG | Rasterize or separate origin with sandbox/CSP |
+| Preview PDF | Updated viewer on isolated origin or `attachment` |
+| Preview raster images | Limit dimensions/size and serve with accurate MIME |
+| Document conversion | Isolated worker/process, quotas, and timeouts |
 
-Không có một cách duy nhất phù hợp mọi định dạng. Chọn dựa trên active content, nhu cầu tương tác và mức tin cậy của nguồn file.
+No single approach fits every format. Choose based on active content, interactivity needs, and file source trust.
 
-## 31. Kiểm thử sandbox file bằng DevTools
+## 31. Testing file sandboxes with DevTools
 
-Thực hành trên staging/lab với file giả lập. Không mở file độc hại thật hoặc thử payload trên tài khoản production.
+Practice in staging/labs with mock files. Never open real malicious files or test payloads on production accounts.
 
-### Bước 1 — Kiểm tra response preview
+### Step 1 — Inspect preview responses
 
-Mở DevTools → Network, chọn request file preview. Kiểm tra:
+Open DevTools → Network and select the preview file request. Inspect:
 
-- Content-Type.
-- Content-Disposition.
-- X-Content-Type-Options.
-- Content-Security-Policy.
-- Referrer-Policy.
-- Cache-Control.
+- `Content-Type`.
+- `Content-Disposition`.
+- `X-Content-Type-Options`.
+- `Content-Security-Policy`.
+- `Referrer-Policy`.
+- `Cache-Control`.
 
-Xác minh response đi từ preview origin riêng và không mang cookie session của app.
+Verify the response comes from the separate preview origin and carries no app session cookies.
 
-### Bước 2 — Kiểm tra iframe sandbox
+### Step 2 — Inspect iframe sandbox
 
-Trong Elements, kiểm tra thuộc tính sandbox và token được cấp. Thử một trang lab có script/form/popup/download để xác nhận những khả năng bị chặn.
+In Elements, inspect the `sandbox` attribute and granted tokens. Test a lab page with scripts/forms/popups/downloads to confirm those capabilities are blocked.
 
-### Bước 3 — Kiểm tra origin
+### Step 3 — Inspect origin
 
-Trong preview context, quan sát location origin và request Origin. Nếu iframe opaque, request có thể gửi Origin null. Xác minh server không cho phép null như một origin tin cậy.
+Inside the preview context, observe `location.origin` and request `Origin`. If the iframe is opaque, requests may send `Origin: null`. Verify the server does not permit `null` as a trusted origin.
 
-### Bước 4 — Kiểm tra CSP
+### Step 4 — Inspect CSP
 
-Mở Console để xem resource/script/form bị CSP chặn. Kiểm tra response header thay vì chỉ dựa vào thẻ meta.
+Open Console to check for resources/scripts/forms blocked by CSP. Verify response headers rather than relying only on `<meta>` tags.
 
-### Bước 5 — Kiểm tra navigation và popup
+### Step 5 — Test navigation and popups
 
-Thử link target top, window.open và form submit trong file lab. Xác minh sandbox token không mở quyền vượt nhu cầu.
+Test `target="_top"` links, `window.open`, and form submissions in a lab file. Verify sandbox tokens do not open privileges beyond requirements.
 
-### Bước 6 — Kiểm tra download
+### Step 6 — Test downloads
 
-Thử download từ iframe không có allow-downloads và sau đó trong một frame lab có token. Quan sát browser policy/user activation; xác minh response file vẫn có Content-Disposition và MIME đúng.
+Attempt a download from an iframe lacking `allow-downloads` and then in a lab frame with the token. Observe browser policy/user activation; confirm file responses still carry proper `Content-Disposition` and MIME.
 
-### Bước 7 — Kiểm tra postMessage
+### Step 7 — Test postMessage
 
-Gửi message hợp lệ, sai origin, sai source và sai schema. Xác minh parent bỏ qua message không hợp lệ; không dùng wildcard target origin cho dữ liệu nhạy cảm.
+Send valid messages, wrong origin, wrong source, and invalid schemas. Verify the parent ignores invalid messages; never use wildcard target origins for sensitive data.
 
-### Bước 8 — Kiểm tra ranh giới cookie
+### Step 8 — Inspect cookie boundaries
 
-So sánh cookie request của app origin và preview origin. Xác minh cookie session host-only của app không được gửi sang preview host.
+Compare request cookies on the app origin and preview origin. Verify host-only app session cookies are not sent to the preview host.
 
-## 32. Chẩn đoán lỗi thường gặp
+## 32. Troubleshooting common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Script preview không chạy | Iframe/CSP sandbox đang chặn script | Chỉ cấp allow-scripts nếu thật sự cần và đánh giá rủi ro |
-| Preview không đọc được storage | Opaque origin do sandbox | Thiết kế preview không phụ thuộc storage app; dùng API giới hạn |
-| Request có Origin null | Opaque origin hoặc file/data context | Không allow null như danh tính tin cậy |
-| Preview cùng site gửi cookie app | Cookie Domain rộng hoặc preview dùng subdomain cùng site | Dùng host-only cookie và site riêng |
-| Download từ iframe bị chặn | Thiếu allow-downloads hoặc browser policy | Chỉ cấp token khi cần và kiểm tra user activation |
-| Popup mở ra vẫn bị hạn chế | Popup kế thừa sandbox | Không cấp allow-popups-to-escape-sandbox trừ khi có threat review |
-| CSP chặn ảnh/font | Resource allowlist thiếu | Chỉ thêm đúng nguồn cần thiết |
-| HTML preview chạy trong origin app | File được phục vụ inline trên app host | Dùng attachment hoặc isolated preview origin |
-| Blob HTML vẫn có quyền của app | Blob URL gắn với creator origin | Không coi Blob URL là sandbox; dùng origin riêng |
-| PDF preview lỗi | Viewer/browser policy hoặc file parser | Dùng viewer cập nhật, attachment hoặc chuyển đổi cô lập |
-| File lớn làm tab treo | Thiếu giới hạn kích thước/parse time | Quota, timeout, worker/process isolation |
-| postMessage bị bỏ qua | Opaque origin hoặc kiểm tra source/origin không khớp | Thiết kế handshake chặt và không gửi bí mật tới opaque context |
+| Preview scripts do not run | Iframe/CSP sandbox blocking scripts | Grant `allow-scripts` only if truly needed after risk review |
+| Preview cannot read storage | Opaque origin from sandbox | Design preview without relying on app storage; use restricted APIs |
+| Request carries `Origin: null` | Opaque origin or `file`/`data` context | Never allow `null` as a trusted identity |
+| Same-site preview sends app cookies | Broad cookie `Domain` or preview uses same-site subdomain | Use host-only cookies and a separate site |
+| Download from iframe blocked | Missing `allow-downloads` or browser policy | Grant token only when needed and check user activation |
+| Opened popup remains restricted | Popups inherit sandbox | Never grant `allow-popups-to-escape-sandbox` without a threat review |
+| CSP blocks images/fonts | Missing from resource allowlist | Add only exact required sources |
+| HTML preview runs in app origin | File served inline on app host | Use `attachment` or an isolated preview origin |
+| HTML Blob retains app privileges | Blob URL bound to creator origin | Never treat Blob URLs as sandboxes; use a separate origin |
+| PDF preview fails | Viewer/browser policy or file parser | Use updated viewer, `attachment`, or isolated conversion |
+| Large file hangs tab | Missing size/parse-time limits | Quotas, timeouts, worker/process isolation |
+| `postMessage` ignored | Opaque origin or mismatched source/origin check | Design strict handshakes and never send secrets to opaque contexts |
 
-## 33. Những ngộ nhận thường gặp
+## 33. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Download xong thì file đã nằm trong browser sandbox.” | File được lưu xuống thiết bị; cách mở sau đó phụ thuộc browser, OS và ứng dụng khác. |
-| “Content-Disposition attachment là sandbox.” | Attachment yêu cầu tải xuống; nó không cô lập file khi mở. |
-| “Iframe sandbox làm mọi request mạng biến mất.” | Sandbox giới hạn nhiều khả năng document nhưng không thay firewall, CSP hoặc server authorization. |
-| “Origin null là file an toàn.” | Null có thể đại diện nhiều opaque context; không phải danh tính tin cậy. |
-| “allow-scripts chỉ cho script chạy, không ảnh hưởng bảo mật khác.” | Script có thể thao tác DOM, gửi request và khai thác các quyền còn lại của context. |
-| “allow-same-origin luôn vô hại.” | Kết hợp với allow-scripts cho nội dung cùng origin có thể làm mất hiệu lực sandbox. |
-| “Blob URL tạo ra origin mới.” | Blob URL gắn với origin creator theo quy tắc blob URL; không tự cô lập nội dung. |
-| “nosniff làm HTML upload không thể thực thi.” | Nosniff có phạm vi cụ thể; không thay attachment/origin isolation/CSP. |
-| “PDF viewer luôn an toàn tuyệt đối.” | Viewer có implementation và sandbox riêng; vẫn cần cập nhật, giới hạn và cô lập. |
-| “Quét malware chứng minh file sạch.” | Scanner giảm rủi ro nhưng không bảo đảm phát hiện mọi payload hoặc parser bug. |
+| "Once downloaded, the file is inside the browser sandbox." | The file is saved to disk; how it opens later depends on browsers, the OS, and other apps. |
+| "`Content-Disposition: attachment` is a sandbox." | `attachment` requests downloading; it does not sandbox the file when opened. |
+| "Iframe sandbox eliminates all network requests." | Sandboxes restrict many document capabilities but do not replace firewalls, CSP, or server authorization. |
+| "`Origin: null` means a safe file." | `null` can represent many opaque contexts; it is not a trusted identity. |
+| "`allow-scripts` only lets scripts run without other security effects." | Scripts can manipulate DOM, send requests, and exploit remaining context privileges. |
+| "`allow-same-origin` is always harmless." | Combined with `allow-scripts` on same-origin content, it can neutralize the sandbox. |
+| "Blob URLs create a new origin." | Blob URLs attach to the creator origin under blob URL rules; they do not isolate content. |
+| "`nosniff` makes uploaded HTML unexecutable." | `nosniff` has specific scope; it does not replace `attachment`/origin isolation/CSP. |
+| "PDF viewers are always completely safe." | Viewers have their own implementations and sandboxes; updates, limits, and isolation are still needed. |
+| "Malware scanning proves a file is clean." | Scanners reduce risk but cannot guarantee catching every payload or parser bug. |
 
-## 34. Checklist thiết kế sandbox file
+## 34. File sandbox design checklist
 
-- Coi mọi file từ user/nguồn ngoài là dữ liệu không tin cậy.
-- Phân biệt iframe sandbox, CSP sandbox, opaque origin, process sandbox và OS quarantine.
-- Không preview HTML/SVG không tin cậy trực tiếp trên origin có session.
-- Ưu tiên preview origin/site riêng, không có cookie đăng nhập.
-- Dùng iframe sandbox không token trước; chỉ thêm quyền cần thiết.
-- Tránh allow-scripts kết hợp allow-same-origin cho nội dung không tin cậy cùng origin.
-- Dùng CSP sandbox và resource allowlist trên response preview.
-- Dùng frame-src ở app và frame-ancestors ở preview để giới hạn embedding.
-- Dùng attachment cho định dạng chủ động nếu không cần inline preview.
-- Trả Content-Type đúng và X-Content-Type-Options: nosniff; không dựa vào nosniff như lớp duy nhất.
-- Không allow CORS Origin null như nguồn tin cậy.
-- Không coi Blob URL hoặc file:// là sandbox.
-- Validate file signature, size, decompression ratio và parser limits.
-- Chạy converter/scanner trong worker/process cô lập có quota và timeout.
-- Không gửi app session/token vào preview; dùng capability hẹp, ngắn hạn khi cần.
-- Validate source, origin, schema và size của postMessage.
-- Chỉ cho phép download từ iframe khi use case yêu cầu.
-- Kiểm tra cookie Domain và tách preview khỏi credential app.
-- Kiểm thử navigation, popup, form, script, download và storage trên browser mục tiêu.
+- Treat every user/external file as untrusted data.
+- Distinguish iframe sandbox, CSP sandbox, opaque origin, process sandbox, and OS quarantine.
+- Never preview untrusted HTML/SVG directly on an origin holding sessions.
+- Prefer a separate preview origin/site without login cookies.
+- Start with tokenless iframe `sandbox`; add only necessary permissions.
+- Avoid `allow-scripts` combined with `allow-same-origin` for untrusted same-origin content.
+- Apply CSP `sandbox` and resource allowlists on preview responses.
+- Use `frame-src` on the app and `frame-ancestors` on previews to restrict embedding.
+- Use `attachment` for active formats when inline preview is unnecessary.
+- Return accurate `Content-Type` and `X-Content-Type-Options: nosniff`; do not rely on `nosniff` as the sole layer.
+- Never allow CORS `Origin: null` as a trusted source.
+- Never treat Blob URLs or `file://` as sandboxes.
+- Validate file signatures, sizes, decompression ratios, and parser limits.
+- Run converters/scanners in isolated workers/processes with quotas and timeouts.
+- Never pass app sessions/tokens into previews; use narrow, short-lived capabilities when needed.
+- Validate source, origin, schema, and size of `postMessage`.
+- Permit downloads from iframes only when required by the use case.
+- Audit cookie `Domain` and separate previews from app credentials.
+- Test navigation, popups, forms, scripts, downloads, and storage on target browsers.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-1. Vì sao “sandbox file” không phải một cơ chế duy nhất áp dụng cho mọi file?
-2. Iframe sandbox mặc định hạn chế những khả năng nào?
-3. allow-scripts và allow-same-origin có ý nghĩa gì?
-4. Vì sao tổ hợp hai token đó nguy hiểm với iframe cùng origin?
-5. Opaque origin ảnh hưởng SOP và Origin header như thế nào?
-6. Vì sao không được allow CORS Origin null như một danh tính tin cậy?
-7. CSP sandbox khác iframe sandbox ở vị trí cấu hình nào?
-8. Content-Disposition attachment khác sandbox như thế nào?
-9. Vì sao file đã tải xuống không tự động được sandbox khi mở?
-10. Vì sao Blob URL không phải cơ chế cô lập origin?
-11. Khi nào nên dùng textContent thay vì render HTML preview?
-12. Vì sao preview origin riêng cần tránh cookie Domain rộng?
-13. allow-downloads có bảo đảm file tải xuống an toàn không?
-14. Những giới hạn tài nguyên nào cần áp dụng cho file parser?
-15. Cần kiểm tra gì trong DevTools để xác minh sandbox policy?
+1. Why is "file sandbox" not a single mechanism applying to all files?
+2. Which capabilities does iframe `sandbox` restrict by default?
+3. What do `allow-scripts` and `allow-same-origin` mean?
+4. Why is combining those two tokens dangerous for same-origin iframes?
+5. How do opaque origins affect SOP and the `Origin` header?
+6. Why must CORS `Origin: null` not be allowed as a trusted identity?
+7. How does CSP `sandbox` differ from iframe `sandbox` in configuration location?
+8. How does `Content-Disposition: attachment` differ from sandboxing?
+9. Why is a downloaded file not automatically sandboxed when opened?
+10. Why are Blob URLs not an origin isolation mechanism?
+11. When should `textContent` be used instead of rendering an HTML preview?
+12. Why must a separate preview origin avoid broad cookie `Domain` settings?
+13. Does `allow-downloads` guarantee downloaded files are safe?
+14. What resource limits should apply to file parsers?
+15. What should be inspected in DevTools to verify sandbox policy?
 
-**Ghi nhớ:** Tệp không tin cậy cần được cô lập theo đúng lớp: iframe sandbox và CSP sandbox giới hạn document; opaque origin giảm quyền truy cập origin; browser process sandbox và OS quarantine là lớp triển khai riêng. Attachment chỉ điều khiển cách browser xử lý response tải xuống, không sandbox file khi mở. Hãy preview HTML/SVG trên origin riêng, cấp token sandbox tối thiểu, kiểm soát MIME/CSP/cookie/postMessage và giới hạn tài nguyên parser. Không tin Origin null, Blob URL hoặc kết quả malware scan như bằng chứng file an toàn.
+**Key takeaway:** Untrusted files must be isolated at the right layer: iframe `sandbox` and CSP `sandbox` restrict the document; opaque origins reduce origin privileges; browser process sandboxes and OS quarantine are separate enforcement layers. `attachment` only controls how the browser handles download responses, not sandboxing files when opened. Preview HTML/SVG on a separate origin, grant minimal sandbox tokens, control MIME/CSP/cookies/`postMessage`, and enforce parser resource limits. Never trust `Origin: null`, Blob URLs, or malware scan results as proof a file is safe.

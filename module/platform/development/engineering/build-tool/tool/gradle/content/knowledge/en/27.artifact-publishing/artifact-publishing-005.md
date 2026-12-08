@@ -1,47 +1,47 @@
-# Phân biệt publishToMavenLocal với publish lên repository từ xa
+# Distinguishing publishToMavenLocal from Publishing to a Remote Repository
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Xuất bản artifact
+**Topic:** Build Tool Gradle  
+**Knowledge group:** Artifact Publishing
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng khái niệm **publication**, **Maven coordinates**, **artifact**, **POM**, **Gradle Module Metadata** và **repository**, thay vì đồng nhất “đã build JAR” với “đã publish”.
-2. Phân biệt **publishToMavenLocal** (cài publication vào kho Maven cục bộ của máy) và **publish** (gửi publications đến các repositories được khai báo ở **publishing.repositories**).
-3. Nhận ra rằng **publish không tự bao gồm publishToMavenLocal**, và **publishToMavenLocal không cần một mavenLocal() trong publishing.repositories**.
-4. Phân biệt hai nơi khai báo repository: **repositories** hoặc dependencyResolutionManagement.repositories để **đọc dependencies**, và **publishing.repositories** để **ghi artifacts**.
-5. Biết tên các Gradle tasks được sinh tự động như **publishMavenJavaPublicationToMavenLocal** và **publishMavenJavaPublicationToStagingDirectoryRepository**, cùng ý nghĩa của task tổng hợp **publish**.
-6. Tạo và chạy dự án **Gradle Groovy DSL + Java 17** có **java-library** và **maven-publish**, sinh binary JAR, sources JAR, Javadoc JAR và publication metadata.
-7. Thử hai lộ trình: xuất bản vào **Maven Local** và xuất bản vào một **repository định dạng Maven nằm trong thư mục build/** (mô phỏng đích publish, không phải máy chủ từ xa).
-8. Tạo consumer project riêng, xác minh có thể **resolve cùng group:artifact:version** lần lượt từ Maven Local và từ repository thư mục, rồi chạy Java 17 với stdout xác định.
-9. Cấu hình đúng một **repository HTTPS từ xa** khi có máy chủ thật, dùng **credentials(PasswordCredentials)** và Gradle properties/environment variables thay vì hardcode secrets.
-10. Thiết kế quy trình CI/release gồm kiểm thử, provenance, signing, snapshot/release policy, chỉ chọn đúng upload task, kiểm tra artifact đã xuất hiện và xử lý các lỗi 401/403/404/409.
-11. Hiểu vì sao **mavenLocal() không nên là dependency repository mặc định của CI/production**, vì artifacts có thể bị ghi đè, không có provenance rõ và làm build khó tái lập.
-12. Biết giới hạn của Maven Central hiện hành: không thể suy rằng generic maven-publish với một URL OSSRH cũ là đủ để phát hành lên Central.
+1. Correctly explain **publication**, **Maven coordinates**, **artifact**, **POM**, **Gradle Module Metadata**, and **repository**, rather than equating "built a JAR" with "published".
+2. Distinguish **publishToMavenLocal** (installing a publication into the machine's local Maven cache) from **publish** (sending publications to repositories declared in **publishing.repositories**).
+3. Recognize that **publish does not automatically include publishToMavenLocal**, and **publishToMavenLocal does not require a mavenLocal() entry in publishing.repositories**.
+4. Distinguish the two repository declarations: **repositories** or `dependencyResolutionManagement.repositories` for **reading dependencies**, and **publishing.repositories** for **writing artifacts**.
+5. Know the auto-generated Gradle task names such as **publishMavenJavaPublicationToMavenLocal** and **publishMavenJavaPublicationToStagingDirectoryRepository**, as well as the meaning of the aggregate task **publish**.
+6. Create and run a **Gradle Groovy DSL + Java 17** project with **java-library** and **maven-publish**, producing binary JAR, sources JAR, Javadoc JAR, and publication metadata.
+7. Test both routes: publishing to **Maven Local** and publishing to a **Maven-formatted repository inside `build/`** (simulating a publish target without a remote server).
+8. Create a separate consumer project, verify it can **resolve the same group:artifact:version** from Maven Local and from the directory repository in turn, and run Java 17 with deterministic stdout.
+9. Properly configure a **remote HTTPS repository** when a real server exists, using **credentials(PasswordCredentials)** and Gradle properties/environment variables instead of hardcoding secrets.
+10. Design a CI/release workflow including testing, provenance, signing, snapshot/release policy, targeting only the right upload task, verifying artifact presence, and handling 401/403/404/409 errors.
+11. Understand why **mavenLocal() should not be a default dependency repository in CI/production**, because artifacts can be overwritten, lack clear provenance, and make builds hard to reproduce.
+12. Know the current Maven Central limitation: you cannot assume generic `maven-publish` with an old OSSRH URL is enough to publish to Central.
 
-**Kết luận trước:** Trong Gradle Maven Publish Plugin, **publishToMavenLocal** phục vụ thử nghiệm tích hợp trên chính máy đang chạy Gradle; **publish** xuất bản tới các repository **mà dự án chủ động khai báo làm nơi nhận artifact**. Repository đó có thể là thư mục local hoặc dịch vụ HTTPS thật. Vì vậy **tên task publish không tự bảo đảm đã upload ra mạng**, và một publication xuất hiện dưới ~/.m2/repository **không có nghĩa đồng nghiệp hoặc CI đã có thể tải được nó**.
+**Bottom line first:** In the Gradle Maven Publish Plugin, **publishToMavenLocal** serves integration testing on the same machine running Gradle; **publish** publishes to repositories **that the project explicitly declares as artifact destinations**. That repository may be a local directory or a real HTTPS service. Therefore **the task name `publish` does not guarantee a network upload occurred**, and a publication appearing under `~/.m2/repository` **does not mean teammates or CI can resolve it**.
 
-## 1. Thuật ngữ nền tảng: build, publication và repository
+## 1. Foundational terminology: build, publication, and repository
 
-Một thư viện Java được Gradle biên dịch có thể có:
+A Java library compiled by Gradle may produce:
 
 ~~~text
 build/classes/java/main/demo/lib/Greetings.class
 build/libs/greeting-kit-1.0.0.jar
 ~~~
 
-Những file này là **build outputs** trong workspace. Chúng không tự trở thành một dependency có thể được consumer lấy bằng Maven coordinates từ một repository.
+These files are **build outputs** in the workspace. They do not automatically become a dependency that a consumer can resolve by Maven coordinates from a repository.
 
-Để publish đúng chuẩn Maven, bạn cần:
+To publish properly in Maven format, you need:
 
-- **Maven publication**: định nghĩa component/artifacts nào được xuất bản.
-- **Identity**: groupId, artifactId, version.
-- **Repository destination**: nơi có cấu trúc Maven để lưu file.
-- **Metadata**: POM và, khi phù hợp, Gradle Module Metadata.
-- **Task publish**: thực hiện xuất bản đến một đích cụ thể.
+- **Maven publication**: defines which component/artifacts are published.
+- **Identity**: `groupId`, `artifactId`, `version`.
+- **Repository destination**: a Maven-structured location to store the files.
+- **Metadata**: POM and, when applicable, Gradle Module Metadata.
+- **Publish task**: executes publishing to a specific destination.
 
-Một module ví dụ:
+An example module:
 
 ~~~text
 groupId    = edu.example
@@ -52,7 +52,7 @@ Dependency notation:
 edu.example:greeting-kit:1.0.0
 ~~~
 
-Đường dẫn Maven thường ánh xạ groupId thành nhiều thư mục:
+Maven paths typically map `groupId` into nested directories:
 
 ~~~text
 edu/example/greeting-kit/1.0.0/
@@ -64,63 +64,63 @@ edu/example/greeting-kit/1.0.0/
     ...
 ~~~
 
-**Không nhầm:** Filename/path trong build/libs và filename/path trong repository có thể giống, nhưng nơi lưu và cách consumer tìm thấy chúng **khác nhau**. Consumer thường chọn dependency theo **coordinates + repository**, không dò file build/libs của một project tùy ý.
+**Do not confuse:** Filenames/paths in `build/libs` and filenames/paths in a repository may look similar, but where they live and how consumers find them **differ**. Consumers typically resolve dependencies by **coordinates + repository**, not by scanning `build/libs` of an arbitrary project.
 
-### 1.1. Những khái niệm dễ trộn lẫn
+### 1.1. Easily confused concepts
 
-| Khái niệm | Vai trò | Điều nó không tự làm |
+| Concept | Role | What it does not do automatically |
 |---|---|---|
-| **jar** | Tạo JAR nhị phân cho Java component | Không tự upload lên Maven repository |
-| **assemble/build** | Tạo outputs và có thể chạy validations | Không tự cài vào ~/.m2 hoặc publish remote |
-| **MavenPublication** | Mô tả artifacts, coordinates và metadata | Không tự publish nếu không gọi task tương ứng |
-| **publishToMavenLocal** | Ghi tất cả Maven publications vào Maven Local của tài khoản chạy Gradle | Không upload lên server từ xa |
-| **publish** | Ghi tất cả publications tới tất cả repositories ở publishing.repositories | Không tự ghi vào Maven Local |
-| **publish<Pub>PublicationTo<Repo>Repository** | Ghi một publication vào một repository cụ thể | Không mặc nhiên ghi sang những đích khác |
-| **mavenLocal() khi resolve** | Cho consumer đọc Maven Local như dependency repository | Không publish artifact |
-| **mavenCentral() khi resolve** | Cho consumer tải dependencies từ Maven Central | Không tạo quyền publish lên Maven Central |
+| **jar** | Builds the binary JAR for the Java component | Does not upload to a Maven repository |
+| **assemble/build** | Produces outputs and may run validations | Does not install to `~/.m2` or publish remotely |
+| **MavenPublication** | Describes artifacts, coordinates, and metadata | Does not publish unless the corresponding task is invoked |
+| **publishToMavenLocal** | Writes all Maven publications to the Maven Local of the user running Gradle | Does not upload to a remote server |
+| **publish** | Writes all publications to all repositories in `publishing.repositories` | Does not write to Maven Local |
+| **publish<Pub>PublicationTo<Repo>Repository** | Writes one publication to one specific repository | Does not write to other targets by default |
+| **mavenLocal() when resolving** | Lets a consumer read Maven Local as a dependency repository | Does not publish artifacts |
+| **mavenCentral() when resolving** | Lets a consumer download dependencies from Maven Central | Does not grant permission to publish to Maven Central |
 
-**Điểm quan trọng:** Bản thân **maven-publish** là core plugin Gradle. Không cần ghi version cho id 'maven-publish'; chỉ cần một Gradle distribution hỗ trợ API. Bạn vẫn phải tạo **MavenPublication** như mavenJava(MavenPublication) trong build.gradle.
+**Key point:** **`maven-publish`** itself is a Gradle core plugin. You do not specify a version for `id 'maven-publish'`; you just need a Gradle distribution supporting the API. You still must declare a **`MavenPublication`** such as `mavenJava(MavenPublication)` in `build.gradle`.
 
-## 2. publishToMavenLocal: “install” lên chính máy đang chạy Gradle
+## 2. publishToMavenLocal: "installing" onto the machine currently running Gradle
 
-Gradle task:
+The Gradle task:
 
 ~~~bash
 ./gradlew publishToMavenLocal
 ~~~
 
-được Maven Publish Plugin tạo khi có Maven publications. Nó copy/generate artifacts và metadata vào **Maven Local repository**, thường là:
+is created by the Maven Publish Plugin when Maven publications exist. It copies/generates artifacts and metadata into the **Maven Local repository**, typically:
 
 ~~~text
 ~/.m2/repository
 ~~~
 
-trên Linux/macOS và tương ứng thư mục người dùng trên Windows:
+on Linux/macOS and the corresponding user directory on Windows:
 
 ~~~text
 C:\Users\<user>\.m2\repository
 ~~~
 
-Dấu <user> ở đây là **ký hiệu người dùng**, không phải tên thật cần điền trong Gradle script.
+Here `<user>` is a **placeholder for the username**, not a literal name to type into a Gradle script.
 
-**Maven Local là một kho theo người dùng trên máy hiện tại**, không phải kho chia sẻ tự động. Nếu laptop A publishToMavenLocal, laptop B và CI runner khác **không tự nhìn thấy** artifact ấy.
+**Maven Local is a per-user repository on the current machine**, not an automatically shared repository. If laptop A runs `publishToMavenLocal`, laptop B and other CI runners **cannot automatically see** that artifact.
 
-### 2.1. Maven Local có thể ở chỗ khác ~/.m2/repository
+### 2.1. Maven Local can reside elsewhere than `~/.m2/repository`
 
-Gradle tìm Maven Local dựa trên cấu hình có thứ tự ưu tiên:
+Gradle locates Maven Local using a configuration precedence order:
 
-1. Java system property **maven.repo.local**, nếu có.
-2. **localRepository** trong ~/.m2/settings.xml, nếu có.
-3. **localRepository** trong $M2_HOME/conf/settings.xml, nếu được cấu hình.
-4. Mặc định **~/.m2/repository**.
+1. Java system property **`maven.repo.local`**, if set.
+2. **`localRepository`** in `~/.m2/settings.xml`, if set.
+3. **`localRepository`** in `$M2_HOME/conf/settings.xml`, if configured.
+4. Default **`~/.m2/repository`**.
 
-Vì vậy đừng hardcode ~/.m2/repository rồi kết luận Gradle sai nếu file thật được ghi nơi khác. Kiểm tra system properties, Maven settings và môi trường máy.
+Therefore, do not hardcode `~/.m2/repository` and assume Gradle is broken if the actual file is written elsewhere. Check system properties, Maven settings, and the machine environment.
 
-### 2.2. Không cần publishing.repositories.mavenLocal()
+### 2.2. No need for `publishing.repositories.mavenLocal()`
 
-Với publication đã tồn tại, Gradle tự đăng ký task kiểu **PublishToMavenLocal**. Nó **không yêu cầu** bạn khai báo một target mavenLocal() trong publishing.repositories.
+When a publication exists, Gradle automatically registers tasks of type **`PublishToMavenLocal`**. It **does not require** declaring a `mavenLocal()` target inside `publishing.repositories`.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -137,79 +137,79 @@ publishing {
 }
 ~~~
 
-Chỉ riêng cấu hình trên đã đủ để có task **publishToMavenLocal** cho publication mavenJava (các thông tin group/version cần thiết được cấu hình ở build thực tế).
+This configuration alone is enough to provide the **`publishToMavenLocal`** task for publication `mavenJava` (with required `group`/`version` configured in a real build).
 
-**Không thêm một repository tên MavenLocal vào publishing.repositories chỉ để làm task này xuất hiện.** Maven Publish Plugin đã cung cấp tác vụ chuyên biệt cho Maven Local.
+**Do not add a repository named `MavenLocal` inside `publishing.repositories` just to make this task appear.** The Maven Publish Plugin already provides a dedicated task for Maven Local.
 
-### 2.3. Tên task và phạm vi
+### 2.3. Task names and scope
 
-Giả sử tên publication là **mavenJava**. Gradle tạo:
+Assuming the publication name is **`mavenJava`**, Gradle creates:
 
 ~~~text
 publishMavenJavaPublicationToMavenLocal
 publishToMavenLocal
 ~~~
 
-- **publishMavenJavaPublicationToMavenLocal**: chỉ xuất bản publication mavenJava vào Maven Local.
-- **publishToMavenLocal**: tập hợp mọi task PublishToMavenLocal của mọi Maven publications trong project đó.
-- Nếu có nhiều publications (mavenJava, docs, marker...), aggregate task sẽ xử lý chúng theo mô hình hiện tại.
+- **`publishMavenJavaPublicationToMavenLocal`**: publishes only the `mavenJava` publication to Maven Local.
+- **`publishToMavenLocal`**: aggregates all `PublishToMavenLocal` tasks for all Maven publications in that project.
+- If there are multiple publications (`mavenJava`, `docs`, `marker`, ...), the aggregate task processes them according to the current model.
 
-**Trong multi-project build:** Một lệnh **:lib:publishToMavenLocal** nhắm project :lib. Đừng nhầm nó với mọi publication của toàn repository; cần xác định project paths thực sự được yêu cầu. Một root task không tự đại diện cho mọi subprojects.
+**In a multi-project build:** A command **`:lib:publishToMavenLocal`** targets project `:lib`. Do not confuse it with every publication across the entire repository; specify the actual required project paths. A root task does not automatically represent all subprojects.
 
-### 2.4. Maven Local giúp việc gì?
+### 2.4. What is Maven Local good for?
 
-Những trường hợp hợp lý:
+Reasonable use cases:
 
-- Bạn sửa một library và muốn **thử nhanh một consumer ở cùng máy**.
-- Cần kiểm tra **POM/Gradle Module Metadata** và sources/Javadoc classifiers trước release.
-- Muốn kiểm tra migration/relocation POM trong một consumer tạm.
-- Phát triển plugin/module liên kết Maven, trong khi chưa thiết lập remote staging repository.
-- Thử **Maven interoperability**: một Maven hoặc Gradle consumer có thể lấy artifact vừa install.
+- You edit a library and want to **quickly test a consumer on the same machine**.
+- You need to inspect **POM/Gradle Module Metadata** and sources/Javadoc classifiers before a release.
+- You want to verify a migration/relocation POM in a temporary consumer.
+- Developing a Maven-linked plugin/module before setting up a remote staging repository.
+- Testing **Maven interoperability**: confirming a Maven or Gradle consumer can fetch the freshly installed artifact.
 
-Những điều **không nên dùng** Maven Local như bằng chứng:
+What you **should not use** Maven Local as evidence for:
 
-- Không chứng minh artifact đã được lưu trên một server mà team truy cập được.
-- Không chứng minh checksum/signature/provenance đạt yêu cầu release.
-- Không chứng minh CI sẽ resolve được nếu CI không có cùng nội dung Maven Local.
-- Không chứng minh phiên bản là immutable — local artifacts rất dễ bị ghi đè.
+- It does not prove the artifact is stored on a server accessible to the team.
+- It does not prove checksums/signatures/provenance satisfy release requirements.
+- It does not prove CI can resolve it if CI lacks the same Maven Local contents.
+- It does not prove the version is immutable — local artifacts are very easily overwritten.
 
-### 2.5. PublishToMavenLocal không sinh checksum như publish repository
+### 2.5. PublishToMavenLocal does not generate checksums like repository publishing
 
-Theo Gradle User Manual, **publishToMavenLocal không tạo các checksum files** trong Maven Local. Khi xuất bản vào Maven repository được cấu hình, Gradle có thể tạo checksum files bên cạnh artifacts theo chính sách publication/repository.
+According to the Gradle User Manual, **`publishToMavenLocal` does not create checksum files** in Maven Local. When publishing to a configured Maven repository, Gradle can generate checksum files alongside artifacts according to publication/repository policy.
 
-Vì vậy nếu mục tiêu là kiểm tra file **.sha256/.sha512** của gói phát hành, nên publish thử vào một repository định dạng Maven qua **file URL** trước, không dùng chỉ Maven Local làm tiêu chuẩn đầy đủ.
+Therefore, if your goal is to inspect **`.sha256`/`.sha512`** files of the release package, test publishing to a Maven-formatted repository via a **`file` URL** first rather than using Maven Local alone as a complete benchmark.
 
-## 3. publish: xuất bản tới các repositories được cấu hình
+## 3. publish: publishing to configured repositories
 
-Task:
+The task:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-là một **aggregate task**. Theo Maven Publish Plugin, nó phụ thuộc vào những tasks kiểu:
+is an **aggregate task**. According to the Maven Publish Plugin, it depends on tasks of the form:
 
 ~~~text
 publish<PublicationName>PublicationTo<RepositoryName>Repository
 ~~~
 
-với mỗi cặp publication/repository được cấu hình.
+for each configured publication/repository pair.
 
-Ví dụ có một publication mavenJava và một repo tên **stagingDirectory**:
+For example, with one publication `mavenJava` and one repo named **`stagingDirectory`**:
 
 ~~~text
 publish
     └── publishMavenJavaPublicationToStagingDirectoryRepository
           ├── generatePomFileForMavenJavaPublication
           ├── generateMetadataFileForMavenJavaPublication
-          └── các task tạo artifacts cần publish
+          └── tasks building the artifacts to publish
 ~~~
 
-Đây là **sơ đồ minh họa**, không cam kết đúng tên/tập mọi dependencies ở mọi Gradle/plugin version. Kiểm tra bằng **./gradlew tasks --all** hoặc **./gradlew publish --dry-run**.
+This is an **illustrative diagram**, not a guarantee of exact names/sets of all dependencies across every Gradle/plugin version. Verify with **`./gradlew tasks --all`** or **`./gradlew publish --dry-run`**.
 
-### 3.1. publish không đồng nghĩa remote
+### 3.1. `publish` is not synonymous with remote
 
-Bạn có thể khai báo:
+You can declare:
 
 ~~~groovy
 publishing {
@@ -222,15 +222,15 @@ publishing {
 }
 ~~~
 
-Khi đó:
+Then:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-**ghi vào thư mục build/demo-repo trên máy**, không gửi qua Internet. Nó vẫn là **publish task** vì đó là MavenArtifactRepository được cấu hình, nhưng không phải **remote deployment**.
+**writes to the local `build/demo-repo` directory on disk**, sending nothing over the Internet. It is still the **`publish` task** because it uses a configured `MavenArtifactRepository`, yet it is not a **remote deployment**.
 
-Muốn upload tới một máy chủ HTTPS thật, cần **repository URL từ xa**, network/permissions và thường là credentials:
+To upload to a real HTTPS server, you need a **remote repository URL**, network/permissions, and typically credentials:
 
 ~~~groovy
 publishing {
@@ -238,49 +238,49 @@ publishing {
         maven {
             name = 'companyReleases'
             url = uri('https://repo.example.invalid/maven/releases')
-            // credentials sẽ được cấu hình khi repo thật tồn tại.
+            // credentials would be configured when a real repo exists.
         }
     }
 }
 ~~~
 
-**Tên miền .invalid và URL ở trên chỉ là placeholder, không phải server thực tế.** Không chạy lệnh publish với nó và không coi URL ví dụ là đích mà nhóm đang sở hữu.
+**The `.invalid` domain and URL above are placeholders only, not a real server.** Do not run publish commands against them and do not treat example URLs as destinations owned by your team.
 
-### 3.2. publish không tự gọi publishToMavenLocal
+### 3.2. `publish` does not automatically invoke `publishToMavenLocal`
 
-Ngay cả khi build có cả hai task:
+Even when a build has both tasks:
 
 ~~~bash
 ./gradlew publish
 ./gradlew publishToMavenLocal
 ~~~
 
-đây là **hai yêu cầu riêng**. Chạy dòng đầu không có nghĩa Gradle đã cài artifact vào Maven Local. Chạy dòng sau không có nghĩa Gradle đã upload lên repository trong publishing.repositories.
+these are **two separate requests**. Running the first does not mean Gradle installed the artifact into Maven Local. Running the second does not mean Gradle uploaded to repositories in `publishing.repositories`.
 
-**Nếu thực sự cần cả hai** trong workflow local, yêu cầu cả hai:
+**If you genuinely need both** in a local workflow, request both:
 
 ~~~bash
 ./gradlew publishToMavenLocal publish
 ~~~
 
-Nhưng trên CI/release production, thường **không cần Maven Local**; hãy chạy đúng named repository target hoặc aggregate publish theo policy để tránh side effects ngoài ý muốn.
+However, in CI/production releases, **Maven Local is usually unnecessary**; run the specific named repository target or aggregate `publish` per policy to avoid unintended side effects.
 
-### 3.3. Nếu publishing.repositories trống?
+### 3.3. What if `publishing.repositories` is empty?
 
-Một project có MavenPublication nhưng **không khai báo repository xuất bản** vẫn có thể có task tổng hợp **publish**; song nó không có target PublishToMavenRepository tương ứng. Vì thế một lệnh publish kết thúc mà không upload đi đâu **không phải bằng chứng remote artifact đã tồn tại**.
+A project with a `MavenPublication` yet **no publishing repository declared** can still have the aggregate **`publish`** task, but it has no corresponding `PublishToMavenRepository` target. Thus, a `publish` command finishing without uploading anywhere **is not proof that a remote artifact exists**.
 
-**Kiểm tra thực tế:**
-- Có repository name + URL trong publishing.repositories không?
-- Có task **publishMavenJavaPublicationTo...Repository** trong danh sách task không?
-- Lệnh đó có thật sự chạy không?
-- Artifact/POM/module metadata có xuất hiện ở destination không?
-- Consumer khác có thể resolve từ URL đó không?
+**Real-world checks:**
+- Is there a repository name + URL in `publishing.repositories`?
+- Does a **`publishMavenJavaPublicationTo...Repository`** task appear in the task list?
+- Did that command actually execute?
+- Did the artifact/POM/module metadata appear at the destination?
+- Can another consumer resolve from that URL?
 
-Đừng dùng duy nhất dòng **BUILD SUCCESSFUL** để kết luận đã publish lên remote.
+Do not rely solely on **`BUILD SUCCESSFUL`** to conclude a remote publish succeeded.
 
-### 3.4. Nhiều repositories được cấu hình
+### 3.4. Multiple configured repositories
 
-Nếu project có:
+If a project has:
 
 ~~~groovy
 publishing {
@@ -297,33 +297,33 @@ publishing {
 }
 ~~~
 
-task **publish** sẽ lên lịch xuất bản publication cho **tất cả repositories** phù hợp. Một nơi là thư mục local và nơi khác là máy chủ, nên chạy publish có thể tạo side effects ở **cả hai**.
+the **`publish`** task schedules publishing the publication to **all** matching repositories. One destination is a local directory and the other is a server, so running `publish` can produce side effects at **both**.
 
-Để chỉ nhắm một đích:
+To target just one destination:
 
 ~~~bash
 ./gradlew publishMavenJavaPublicationToStagingRepository
 ~~~
 
-**Lưu ý:** Tên task lấy từ **publication name** và **repository name**, không phải artifactId hoặc path thư mục. Task riêng tránh upload vô tình khi một build có nhiều đích.
+**Note:** The task name derives from the **publication name** and **repository name**, not the `artifactId` or directory path. Using a specific task prevents accidental uploads when a build has multiple destinations.
 
-## 4. Hai loại repositories: tải dependency và xuất bản
+## 4. Two kinds of repositories: downloading dependencies vs. publishing
 
-Trong Gradle có ít nhất ba context repositories thường gặp:
+In Gradle there are at least three common repository contexts:
 
-| Context | Khai báo | Chức năng |
+| Context | Declaration | Function |
 |---|---|---|
-| **Project dependency repositories** | repositories { mavenCentral() } | Tìm và tải dependencies để compile/run/test |
-| **Centralized dependency repositories** | settings.gradle dependencyResolutionManagement { repositories ... } | Tập trung chính sách resolve dependencies cho các projects |
-| **Publishing repositories** | publishing { repositories { maven { ... } } } | Nhận những Maven publications mà project upload/ghi |
-| **Plugin repositories** | settings.gradle pluginManagement { repositories ... } | Tìm Gradle plugin implementations |
+| **Project dependency repositories** | `repositories { mavenCentral() }` | Find and download dependencies to compile/run/test |
+| **Centralized dependency repositories** | `settings.gradle` `dependencyResolutionManagement { repositories ... }` | Centralize dependency-resolution policy across projects |
+| **Publishing repositories** | `publishing { repositories { maven { ... } } }` | Receive Maven publications that the project uploads/writes |
+| **Plugin repositories** | `settings.gradle` `pluginManagement { repositories ... }` | Locate Gradle plugin implementations |
 
-Ba việc khác nhau:
-- **Maven Local (mavenLocal()) trong repositories để đọc** không phải publish command.
-- **Publishing repository trong publishing** không tự được dùng để resolve dependencies của consumer.
-- **Plugin Portal** không phải Maven Central và không phải nơi tự động nhận một Java library MavenPublication.
+Three distinct things:
+- **`mavenLocal()` in `repositories` for reading** is not a publish command.
+- **A publishing repository in `publishing`** is not automatically used by consumers to resolve dependencies.
+- **Plugin Portal** is not Maven Central and is not where a Java library `MavenPublication` automatically goes.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -340,19 +340,19 @@ publishing {
 }
 ~~~
 
-- **mavenCentral()** trong khối trên đầu được dùng để resolve third-party Java dependencies.
-- **stagingDirectory** trong khối publishing là nơi **ghi release artifacts**.
-- Không có lệnh nào trong ví dụ này upload lên Maven Central.
+- **`mavenCentral()`** in the top block is used to resolve third-party Java dependencies.
+- **`stagingDirectory`** in the `publishing` block is where **release artifacts are written**.
+- Nothing in this example uploads to Maven Central.
 
-### 4.1. Consumer phải tự khai báo repository để đọc
+### 4.1. Consumers must declare the repository to read from
 
-Sau khi publisher ghi:
+After the publisher writes:
 
 ~~~text
 build/demo-repo/edu/example/greeting-kit/1.0.0/...
 ~~~
 
-một consumer khác muốn resolve module phải khai báo:
+another consumer wanting to resolve the module must declare:
 
 ~~~groovy
 repositories {
@@ -365,9 +365,9 @@ dependencies {
 }
 ~~~
 
-Đường dẫn trên là **mẫu**, cần thay bằng path thật của repository. Publisher không “push một cấu hình” làm consumer tự biết repository URL.
+The path above is a **sample** and must be replaced with the actual repository path. A publisher does not "push a config" that makes consumers automatically know the repository URL.
 
-Với Maven Local, consumer dùng:
+For Maven Local, the consumer uses:
 
 ~~~groovy
 repositories {
@@ -375,11 +375,11 @@ repositories {
 }
 ~~~
 
-nhưng điều này chỉ hoạt động nếu **Maven Local của consumer** thực sự có module đúng version. Trên máy CI sạch, thường không có artifact local của developer.
+but this only works if the **consumer's Maven Local** actually has the module at the right version. On a clean CI machine, a developer's local artifacts generally do not exist.
 
-### 4.2. Thứ tự repositories ảnh hưởng resolution
+### 4.2. Repository order affects resolution
 
-Gradle xét repositories theo thứ tự khi resolve metadata/modules. Nếu consumer có:
+Gradle evaluates repositories in order when resolving metadata/modules. If a consumer has:
 
 ~~~groovy
 repositories {
@@ -388,40 +388,40 @@ repositories {
 }
 ~~~
 
-một phiên bản module trùng tọa độ trong Maven Local có thể **che** phiên bản đúng từ remote. Kết quả:
-- Máy developer compile được với JAR mới tự publish.
-- CI sạch resolve JAR remote cũ, hoặc không tìm thấy module.
-- Cùng group:artifact:version nhưng bytes khác nhau.
-- Khó tái hiện lỗi và mất tính reproducibility.
+a module version with matching coordinates in Maven Local can **shadow** the proper version from the remote. Result:
+- Developer's machine compiles against the newly self-published JAR.
+- Clean CI resolves an older remote JAR, or fails to find the module.
+- Same `group:artifact:version` yet different bytes.
+- Bugs are hard to reproduce and reproducibility is lost.
 
-**Khuyến nghị của tài liệu Gradle:** Hạn chế mavenLocal() cho **prototyping**, tránh dùng làm nguồn dependency chuẩn của production/CI. Khi cần test local, nên giới hạn repository bằng content filter hoặc consumer project riêng, không đưa Maven Local mặc định vào mọi build.
+**Gradle documentation recommendation:** Restrict `mavenLocal()` to **prototyping**, avoiding it as a standard dependency source for production/CI. When local testing is needed, scope the repository with content filters or use a separate consumer project rather than enabling Maven Local by default in every build.
 
-## 5. Bài lab hoàn chỉnh: Java 17 library và hai đích publish
+## 5. Complete lab: Java 17 library and two publishing targets
 
-Ta tạo một thư viện **greeting-kit** và một consumer độc lập. Bài lab **không upload dữ liệu lên remote thật**, nhưng dùng hai con đường giống Gradle đang phân biệt:
+We create a **`greeting-kit`** library and an independent consumer. The lab **uploads nothing to a real remote**, yet exercises the two distinct paths Gradle separates:
 
-1. **publishToMavenLocal** → Maven Local của tài khoản.
-2. **publish** → repository **định dạng Maven** ở build/demo-repo (file-based staging).
+1. **`publishToMavenLocal`** -> the user's Maven Local.
+2. **`publish`** -> a **Maven-formatted** repository at `build/demo-repo` (file-based staging).
 
-Sau đó consumer lần lượt dùng **mavenLocal()** và **file-based Maven repository** để chứng minh **cả hai** chứa module cùng tọa độ và Java app chạy.
+Then the consumer uses **`mavenLocal()`** and the **file-based Maven repository** in turn to prove **both** contain the module with the same coordinates and the Java app runs.
 
-### 5.1. Yêu cầu
+### 5.1. Requirements
 
-- JDK 17 hoặc Gradle Java toolchain 17 phù hợp.
-- Gradle Wrapper tương thích với JDK/toolchain; khuyến nghị dùng Wrapper được commit.
-- Không cần third-party Java library cho code demo.
-- **Javadoc và Maven publication** dùng core plugins, không cần community plugin.
-- Không cần tài khoản/credential remote trong bài lab.
+- JDK 17 or an appropriate Gradle Java 17 toolchain.
+- A Gradle Wrapper compatible with JDK/toolchain; using a committed Wrapper is recommended.
+- No third-party Java libraries needed for the demo code.
+- **Javadoc and Maven publication** use core plugins, requiring no community plugins.
+- No remote accounts/credentials needed for the lab.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 publish-destinations-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                         # nếu dùng Wrapper
+├── gradlew                         # if using Wrapper
 ├── gradlew.bat
-├── gradle/wrapper/...               # nếu dùng Wrapper
+├── gradle/wrapper/...               # if using Wrapper
 ├── src/main/java/demo/lib/
 │   └── Greetings.java
 └── consumer/
@@ -431,17 +431,17 @@ publish-destinations-lab/
         └── Main.java
 ~~~
 
-**consumer** là một **Gradle build độc lập** có settings.gradle riêng, không phải subproject được include trong parent settings.gradle. Ta làm vậy để mô phỏng dự án khác sử dụng artifact đã publish, thay vì lén dùng project(':lib') làm dependency.
+**`consumer`** is an **independent Gradle build** with its own `settings.gradle`, not a subproject included in the parent's `settings.gradle`. We do this to simulate another project consuming the published artifact rather than silently using `project(':lib')` as a dependency.
 
-### 5.2. Parent settings.gradle
+### 5.2. Parent `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'greeting-kit'
 ~~~
 
-Tên root project là mặc định **artifactId** khi tạo MavenPublication từ components.java và không override artifactId.
+The root project name is the default **`artifactId`** when creating a `MavenPublication` from `components.java` without overriding `artifactId`.
 
-### 5.3. Parent build.gradle đầy đủ
+### 5.3. Complete parent `build.gradle`
 
 ~~~groovy
 plugins {
@@ -457,7 +457,7 @@ java {
         languageVersion = JavaLanguageVersion.of(17)
     }
 
-    // Sinh sourcesJar, javadocJar và documentation variants.
+    // Generate sourcesJar, javadocJar, and documentation variants.
     withSourcesJar()
     withJavadocJar()
 }
@@ -496,24 +496,24 @@ publishing {
 }
 ~~~
 
-**Những điểm phải hiểu:**
+**Points to understand:**
 
-- **java-library** tạo Java component và tasks compile/jar/Javadoc.
-- **maven-publish** tạo publishing extension và publish tasks.
-- **group/version** cùng project.name xác định coordinates **edu.example:greeting-kit:1.0.0**.
-- **withSourcesJar()** tạo sources JAR theo chuẩn classifier sources.
-- **withJavadocJar()** tạo Javadoc JAR theo chuẩn classifier javadoc.
-- **from components.java** đưa Java binary và documentation variants vào Maven publication.
-- **pom** cung cấp name/description minh họa, chưa đủ metadata cho mọi public repository.
-- **publishing.repositories.maven** với name stagingDirectory nhận artifacts khi dùng **publish**.
-- Đích demo-repo ở dưới build/ chỉ là **local directory**, không phải server từ xa.
-- Không có mavenLocal() trong publishing.repositories nhưng **publishToMavenLocal vẫn tồn tại**.
+- **`java-library`** creates the Java component and compile/jar/Javadoc tasks.
+- **`maven-publish`** creates the `publishing` extension and publish tasks.
+- **`group`/`version`** together with `project.name` define coordinates **`edu.example:greeting-kit:1.0.0`**.
+- **`withSourcesJar()`** creates the sources JAR with standard classifier `sources`.
+- **`withJavadocJar()`** creates the Javadoc JAR with standard classifier `javadoc`.
+- **`from components.java`** adds the Java binary and documentation variants to the Maven publication.
+- **`pom`** supplies illustrative `name`/`description`, not yet sufficient metadata for every public repository.
+- **`publishing.repositories.maven`** named `stagingDirectory` receives artifacts when running **`publish`**.
+- The `demo-repo` target under `build/` is merely a **local directory**, not a remote server.
+- There is no `mavenLocal()` in `publishing.repositories`, yet **`publishToMavenLocal` still exists**.
 
-**Không thêm các dòng artifact tasks.named('sourcesJar') hoặc artifact tasks.named('javadocJar') vào cùng publication**, vì withSourcesJar/withJavadocJar đã gắn chúng với Java component. Đính kèm lại có thể gây duplicate classifier conflicts.
+**Do not add `artifact tasks.named('sourcesJar')` or `artifact tasks.named('javadocJar')` to the same publication**, because `withSourcesJar`/`withJavadocJar` already attached them to the Java component. Attaching them again can cause duplicate classifier conflicts.
 
-### 5.4. Thư viện Greetings.java
+### 5.4. `Greetings.java` library
 
-**src/main/java/demo/lib/Greetings.java**
+**`src/main/java/demo/lib/Greetings.java`**
 
 ~~~java
 package demo.lib;
@@ -545,11 +545,11 @@ public final class Greetings {
 }
 ~~~
 
-Code dùng Java 17 hợp lệ: String.isBlank()/strip() có từ Java 11, và method static trả một chuỗi xác định. API documentation giúp Javadoc task sinh HTML hợp lệ.
+The code uses valid Java 17: `String.isBlank()`/`strip()` have existed since Java 11, and the static method returns a deterministic string. API documentation lets the `javadoc` task generate valid HTML.
 
-### 5.5. Tạo các artifacts nhưng chưa publish
+### 5.5. Building the artifacts without publishing yet
 
-Từ root **publish-destinations-lab**, Linux/macOS:
+From root **`publish-destinations-lab`**, Linux/macOS:
 
 ~~~bash
 ./gradlew clean build
@@ -561,9 +561,9 @@ Windows PowerShell:
 .\gradlew.bat clean build
 ~~~
 
-Vì thư viện demo chưa khai báo test sources, các test tasks có thể là **NO-SOURCE**. Điều đó không tự chứng minh test suite chất lượng đã chạy. Mục tiêu bước này là tạo/sẵn sàng artifacts và Javadoc theo cấu hình.
+Because the demo library has no test sources declared, test tasks may report **`NO-SOURCE`**. That does not prove a quality test suite ran. The goal of this step is to build/prepare the artifacts and Javadoc as configured.
 
-Các outputs thông thường:
+Typical outputs:
 
 ~~~text
 build/libs/greeting-kit-1.0.0.jar
@@ -572,13 +572,13 @@ build/libs/greeting-kit-1.0.0-javadoc.jar
 build/docs/javadoc/index.html
 ~~~
 
-Lưu ý **build** có thể không tự chạy sourcesJar/javadocJar trong mọi task wiring tùy Gradle lifecycle và plugin version; nếu muốn tạo chắc chắn để quan sát, chạy:
+Note that **`build`** may not automatically run `sourcesJar`/`javadocJar` in every task wiring depending on Gradle lifecycle and plugin version; to build them explicitly for inspection, run:
 
 ~~~bash
 ./gradlew jar sourcesJar javadocJar
 ~~~
 
-Dùng JDK jar tool:
+Using the JDK `jar` tool:
 
 ~~~bash
 jar --list --file build/libs/greeting-kit-1.0.0.jar
@@ -586,16 +586,16 @@ jar --list --file build/libs/greeting-kit-1.0.0-sources.jar
 jar --list --file build/libs/greeting-kit-1.0.0-javadoc.jar
 ~~~
 
-Các entry cần thấy lần lượt:
-- **demo/lib/Greetings.class** trong binary JAR.
-- **demo/lib/Greetings.java** trong sources JAR.
-- **index.html** và trang **demo/lib/Greetings.html** trong Javadoc JAR.
+Expected entries respectively:
+- **`demo/lib/Greetings.class`** in the binary JAR.
+- **`demo/lib/Greetings.java`** in the sources JAR.
+- **`index.html`** and **`demo/lib/Greetings.html`** in the Javadoc JAR.
 
-**Đây mới là giai đoạn xây artifact**, không có bằng chứng bất kỳ consumer repository nào đã nhận gói.
+**This is only the artifact-building stage**; there is no evidence yet that any consumer repository has received the package.
 
-### 5.6. Lộ trình A — publishToMavenLocal
+### 5.6. Route A — `publishToMavenLocal`
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew publishToMavenLocal --console=plain
@@ -607,15 +607,15 @@ PowerShell:
 .\gradlew.bat publishToMavenLocal --console=plain
 ~~~
 
-Gradle sẽ lên lịch task:
+Gradle schedules the task:
 
 ~~~text
 publishMavenJavaPublicationToMavenLocal
 ~~~
 
-và những prerequisites cần tạo binary/POM/sources/Javadoc/metadata.
+along with the prerequisites needed to create binary/POM/sources/Javadoc/metadata.
 
-Sau thành công, đường dẫn Maven Local thông thường là:
+Upon success, the typical Maven Local path is:
 
 ~~~text
 ~/.m2/repository/edu/example/greeting-kit/1.0.0/
@@ -623,41 +623,41 @@ Sau thành công, đường dẫn Maven Local thông thường là:
     greeting-kit-1.0.0.pom
     greeting-kit-1.0.0-sources.jar
     greeting-kit-1.0.0-javadoc.jar
-    greeting-kit-1.0.0.module     # khi Gradle Module Metadata được publish
+    greeting-kit-1.0.0.module     # when Gradle Module Metadata is published
     ...
 ~~~
 
-**Nếu Maven Local được redirect**, thay ~/.m2/repository bằng đường dẫn thật. **Không bắt buộc phải có .sha256 hoặc .sha512** trong Maven Local; Gradle documentation ghi rõ publishToMavenLocal không sinh checksum files ở đây.
+**If Maven Local is redirected**, substitute the actual path for `~/.m2/repository`. **`.sha256` or `.sha512` files are not required** in Maven Local; Gradle documentation notes that `publishToMavenLocal` does not generate checksum files here.
 
-Kiểm tra trên Unix khi dùng path mặc định:
+Verify on Unix when using the default path:
 
 ~~~bash
 jar --list --file "$HOME/.m2/repository/edu/example/greeting-kit/1.0.0/greeting-kit-1.0.0.jar"
 ~~~
 
-Windows PowerShell với path mặc định:
+Windows PowerShell with the default path:
 
 ~~~powershell
 jar --list --file "$HOME\.m2\repository\edu\example\greeting-kit\1.0.0\greeting-kit-1.0.0.jar"
 ~~~
 
-**Quan trọng:** Kiểm tra nội dung file có thật; task SUCCESS chưa đủ nếu bạn đang nhìn **Maven Local của một user khác** hoặc tìm sai path.
+**Important:** Verify the actual file contents exist; a `SUCCESS` task status is insufficient if you are looking at **another user's Maven Local** or checking the wrong path.
 
-### 5.7. Lộ trình B — publish vào repository thư mục bằng task publish
+### 5.7. Route B — publishing to the directory repository with the `publish` task
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew publish --console=plain
 ~~~
 
-Vì chỉ có **một** named repository **stagingDirectory**, task tổng hợp publish sẽ gọi:
+Because there is only **one** named repository **`stagingDirectory`**, the aggregate `publish` task invokes:
 
 ~~~text
 publishMavenJavaPublicationToStagingDirectoryRepository
 ~~~
 
-Nó ghi Maven publication dưới:
+It writes the Maven publication under:
 
 ~~~text
 build/demo-repo/edu/example/greeting-kit/1.0.0/
@@ -666,41 +666,41 @@ build/demo-repo/edu/example/greeting-kit/1.0.0/
     greeting-kit-1.0.0-sources.jar
     greeting-kit-1.0.0-javadoc.jar
     greeting-kit-1.0.0.module
-    các checksum files được tạo theo Gradle/repository policy
+    checksum files generated per Gradle/repository policy
 ~~~
 
-**Đây là publish vào FILE-BASED REPOSITORY, không phải upload từ xa.** Bài lab dùng file repo để bạn có thể quan sát an toàn cùng cơ chế Maven publish task trước khi thay đích bằng HTTPS thật.
+**This publishes to a FILE-BASED REPOSITORY, not a remote upload.** The lab uses a file repo so you can safely observe the exact same Maven publish task mechanics before swapping the target to a real HTTPS endpoint.
 
-Tác dụng của câu lệnh này **không bao gồm publishToMavenLocal**. Nếu bạn mới chạy lộ trình B sau clean trên một máy chưa có Maven Local artifact, đừng đi tìm publication ở ~/.m2 rồi kết luận Gradle đã tự cài nó.
+The effect of this command **does not include `publishToMavenLocal`**. If you only ran Route B after `clean` on a machine without an existing Maven Local artifact, do not look in `~/.m2` and conclude Gradle installed it there automatically.
 
-### 5.8. Lộ trình C — chỉ publish một cặp publication/repository
+### 5.8. Route C — publishing only one publication/repository pair
 
-Nếu bạn không muốn chạy aggregate task (đặc biệt trong project có nhiều repositories), chạy tên cụ thể:
+If you do not want to run the aggregate task (especially in projects with multiple repositories), invoke the specific name:
 
 ~~~bash
 ./gradlew publishMavenJavaPublicationToStagingDirectoryRepository --console=plain
 ~~~
 
-Gradle chỉ xuất bản **mavenJava** tới **stagingDirectory**. Nó không tự gửi sang những repositories khác và không tự install vào Maven Local.
+Gradle publishes only **`mavenJava`** to **`stagingDirectory`**. It does not send to other repositories and does not install into Maven Local.
 
-**Đọc tên task như một câu:**
-- **publish**: thao tác.
-- **MavenJavaPublication**: publication tên mavenJava.
-- **ToStagingDirectoryRepository**: repository tên stagingDirectory.
+**Read the task name like a sentence:**
+- **`publish`**: the action.
+- **`MavenJavaPublication`**: the publication named `mavenJava`.
+- **`ToStagingDirectoryRepository`**: the repository named `stagingDirectory`.
 
-Đây là một thói quen hữu ích để tránh upload nhầm khi project sau này có staging, snapshots, releases và internalRepository.
+This is a helpful habit to avoid accidental uploads when a project later has `staging`, `snapshots`, `releases`, and `internalRepository`.
 
-## 6. Consumer Gradle độc lập: phân biệt đúng nơi resolve
+## 6. Standalone Gradle consumer: resolving from the right source
 
-Bây giờ tạo một consumer dưới **consumer/** có settings.gradle riêng. Nó chỉ dùng **tọa độ đã publish**, không tham chiếu trực tiếp source project.
+Now create a consumer under **`consumer/`** with its own `settings.gradle`. It uses only **published coordinates**, without directly referencing the source project.
 
-### 6.1. consumer/settings.gradle
+### 6.1. `consumer/settings.gradle`
 
 ~~~groovy
 rootProject.name = 'greeting-consumer'
 ~~~
 
-### 6.2. consumer/build.gradle hoàn chỉnh
+### 6.2. Complete `consumer/build.gradle`
 
 ~~~groovy
 plugins {
@@ -718,8 +718,8 @@ application {
 }
 
 repositories {
-    // -PrepoMode=staging: lấy từ file repository publisher vừa tạo.
-    // Mặc định: đọc Maven Local (chỉ dành cho demo thử nghiệm).
+    // -PrepoMode=staging: read from the file repository the publisher just created.
+    // Default: read Maven Local (for demo experimentation only).
     if (findProperty('repoMode') == 'staging') {
         maven {
             url = uri('../build/demo-repo')
@@ -734,17 +734,17 @@ dependencies {
 }
 ~~~
 
-**Giải thích:**
-- application là core plugin, cung cấp Java tasks và run.
-- repoMode là **Gradle project property** để chọn nguồn resolve.
-- Khi gọi **-PrepoMode=staging**, consumer đọc repo dạng file của parent publisher.
-- Nếu không có property ấy, consumer đọc Maven Local của máy.
-- Maven Local trong ví dụ này **chỉ để học/thử**, không phải khuyến nghị bật trong mọi production build.
-- implementation trỏ tới **Maven module coordinates**, không dùng implementation project(':parent').
+**Explanation:**
+- `application` is a core plugin providing Java tasks and `run`.
+- `repoMode` is a **Gradle project property** to select the resolution source.
+- When invoked with **`-PrepoMode=staging`**, the consumer reads the parent publisher's file-based repo.
+- Without that property, the consumer reads the machine's Maven Local.
+- Maven Local in this example is **strictly for learning/testing**, not a recommendation to enable in every production build.
+- `implementation` points to **Maven module coordinates**, not `implementation project(':parent')`.
 
-**Đường dẫn tương đối** '../build/demo-repo' được giải quyết từ **consumer project directory**. Với cấu trúc lab, nó dẫn tới **publish-destinations-lab/build/demo-repo**. Nếu di chuyển consumer sang một repo khác, phải thay đường dẫn/URL phù hợp.
+The **relative path** `'../build/demo-repo'` is resolved from the **consumer project directory**. In the lab layout, it resolves to **`publish-destinations-lab/build/demo-repo`**. If you move the consumer to a different repository, update the path/URL accordingly.
 
-### 6.3. consumer/src/main/java/demo/consumer/Main.java
+### 6.3. `consumer/src/main/java/demo/consumer/Main.java`
 
 ~~~java
 package demo.consumer;
@@ -761,11 +761,11 @@ public final class Main {
 }
 ~~~
 
-Class imports API được đóng trong JAR publisher, không phụ thuộc sources JAR hoặc Javadoc JAR khi chạy.
+The class imports the API packaged inside the publisher's JAR and does not depend on the sources JAR or Javadoc JAR at runtime.
 
-### 6.4. Chạy consumer từ Maven Local
+### 6.4. Running the consumer from Maven Local
 
-Từ root, sau **lộ trình A** đã publishToMavenLocal:
+From the root, after **Route A** has run `publishToMavenLocal`:
 
 Linux/macOS:
 
@@ -783,24 +783,24 @@ Set-Location consumer
 Set-Location ..
 ~~~
 
-**Stdout do Main.main in:**
+**Stdout printed by `Main.main`:**
 
 ~~~text
 Hello, Linh!
 ~~~
 
-Nếu Gradle báo **Could not find edu.example:greeting-kit:1.0.0**, hãy kiểm tra:
-- Bạn đã chạy publishToMavenLocal chưa?
-- Consumer và publisher đang dùng cùng Maven Local path/user?
-- POM và JAR thực sự ở thư mục group/artifact/version?
-- Có typo group/artifact/version không?
-- Có corporate settings nào thay đổi repository policy không?
+If Gradle reports **`Could not find edu.example:greeting-kit:1.0.0`**, check:
+- Did you run `publishToMavenLocal`?
+- Are consumer and publisher using the same Maven Local path/user?
+- Are the POM and JAR actually in the `group/artifact/version` directory?
+- Is there a typo in `group`/`artifact`/`version`?
+- Do corporate settings override the repository policy?
 
-Không thêm mavenCentral() như giải pháp mặc định: module demo **không được publish lên Maven Central**.
+Do not add `mavenCentral()` as a default workaround: the demo module **is not published to Maven Central**.
 
-### 6.5. Chạy consumer từ repository thư mục
+### 6.5. Running the consumer from the directory repository
 
-Sau **lộ trình B** đã chạy publish:
+After **Route B** has run `publish`:
 
 ~~~bash
 cd consumer
@@ -816,19 +816,19 @@ Set-Location consumer
 Set-Location ..
 ~~~
 
-**Stdout vẫn là:**
+**Stdout is still:**
 
 ~~~text
 Hello, Linh!
 ~~~
 
-Cùng kết quả runtime nhưng **hai cách lấy dependency khác nhau**. Đó là cách kiểm tra chính xác đích publish, thay vì chỉ nhìn tên task.
+Same runtime result, yet **two different ways of fetching the dependency**. That is how to verify the exact publish target rather than just looking at task names.
 
-### 6.6. Dùng javac/java trực tiếp với JAR đã publish
+### 6.6. Using `javac`/`java` directly with the published JAR
 
-Để xác nhận JAR thật chứa code chạy Java 17, bạn có thể dùng JDK không cần chạy Gradle consumer:
+To verify the actual JAR contains Java 17 runnable code, you can use the JDK without running the Gradle consumer:
 
-Linux/macOS từ root, sau lộ trình B:
+Linux/macOS from root, after Route B:
 
 ~~~bash
 mkdir -p build/manual-consumer
@@ -849,40 +849,40 @@ javac -encoding UTF-8 -cp build\demo-repo\edu\example\greeting-kit\1.0.0\greetin
 java -cp "build\manual-consumer;build\demo-repo\edu\example\greeting-kit\1.0.0\greeting-kit-1.0.0.jar" demo.consumer.Main
 ~~~
 
-**Stdout đúng:**
+**Expected stdout:**
 
 ~~~text
 Hello, Linh!
 ~~~
 
-Lệnh này kiểm tra **artifact binary** thực sự, không kiểm tra Maven POM/dependency metadata hoặc khả năng publish remote. Vì vậy kiểm thử qua Gradle consumer ở mục 6.4–6.5 vẫn cần thiết để xác minh **repository resolution**.
+This command verifies the actual **binary artifact**, not Maven POM/dependency metadata or remote publishing capability. Therefore testing via the Gradle consumer in sections 6.4–6.5 remains necessary to verify **repository resolution**.
 
-## 7. So sánh kết quả quan sát bằng một bảng
+## 7. Comparing observed results in one table
 
-| Câu lệnh tại publisher | Nơi ghi | Có ghi Maven Local? | Có upload qua HTTPS? | Có thể kiểm bằng |
+| Command at publisher | Where written | Writes Maven Local? | Uploads over HTTPS? | How to verify |
 |---|---|---|---|---|
-| **./gradlew jar** | build/libs | Không | Không | jar --list |
-| **./gradlew publishToMavenLocal** | Maven Local của user | **Có** | Không | Tìm tọa độ dưới Maven Local, thử consumer mavenLocal() |
-| **./gradlew publish** với stagingDirectory=file path | build/demo-repo | Không tự động | **Không** | Xem thư mục repo, thử consumer -PrepoMode=staging |
-| **./gradlew publishMavenJavaPublicationToStagingDirectoryRepository** | Chỉ stagingDirectory | Không tự động | Không | Tìm đúng repo target |
-| **./gradlew publish** với một repo HTTPS đã cấu hình | Server repository từ xa | Không tự động | **Có, nếu upload thành công** | Kiểm tra server, xác thực consumer sạch |
-| **./gradlew publish** với nhiều repos | Tất cả repository targets đã cấu hình | Không tự động | Có thể, nếu có HTTPS trong danh sách | Kiểm tra từng target |
+| **./gradlew jar** | `build/libs` | No | No | `jar --list` |
+| **./gradlew publishToMavenLocal** | User's Maven Local | **Yes** | No | Check coordinates under Maven Local, test `mavenLocal()` consumer |
+| **./gradlew publish** with `stagingDirectory=file path` | `build/demo-repo` | Not automatically | **No** | Inspect repo directory, test `-PrepoMode=staging` consumer |
+| **./gradlew publishMavenJavaPublicationToStagingDirectoryRepository** | Only `stagingDirectory` | Not automatically | No | Check exact target repo |
+| **./gradlew publish** with one configured HTTPS repo | Remote repository server | Not automatically | **Yes, if upload succeeds** | Inspect server, verify with a clean consumer |
+| **./gradlew publish** with multiple repos | All configured repository targets | Not automatically | Possibly, if HTTPS is in the list | Inspect each target |
 
-Điều kiện “**nếu upload thành công**” rất quan trọng: lỗi authentication, firewall, server policy hoặc conflict có thể khiến publish FAILED. Dòng “publish task có trong task graph” chưa chứng minh artifacts được lưu remote.
+The condition "**if upload succeeds**" is critical: authentication errors, firewalls, server policies, or conflicts can make `publish` `FAILED`. Seeing a publish task in the task graph does not prove artifacts were stored remotely.
 
-### 7.1. Tên task cụ thể khác task aggregate
+### 7.1. Specific task names vs. aggregate tasks
 
-| Task | Phạm vi |
+| Task | Scope |
 |---|---|
-| **publishToMavenLocal** | Mọi Maven publications của project vào Maven Local |
-| **publishMavenJavaPublicationToMavenLocal** | Chỉ mavenJava vào Maven Local |
-| **publish** | Mọi publications vào mọi repositories trong publishing.repositories |
-| **publishMavenJavaPublicationToStagingDirectoryRepository** | Chỉ mavenJava vào stagingDirectory |
-| **publishAllPublicationsToStagingDirectoryRepository** | Mọi publications vào stagingDirectory |
+| **publishToMavenLocal** | All Maven publications of the project to Maven Local |
+| **publishMavenJavaPublicationToMavenLocal** | Only `mavenJava` to Maven Local |
+| **publish** | All publications to all repositories in `publishing.repositories` |
+| **publishMavenJavaPublicationToStagingDirectoryRepository** | Only `mavenJava` to `stagingDirectory` |
+| **publishAllPublicationsToStagingDirectoryRepository** | All publications to `stagingDirectory` |
 
-Tên task phát sinh theo **publicationName/repositoryName**, không dựa vào project group hoặc version. Trong multi-project build, có prefix project path như **:library:publish...**.
+Task names are generated from **`publicationName`/`repositoryName`**, not from project `group` or `version`. In a multi-project build, there is a project path prefix such as **`:library:publish...`**.
 
-### 7.2. Kiểm tra trước khi thực thi
+### 7.2. Checking before execution
 
 ~~~bash
 ./gradlew tasks --all
@@ -890,22 +890,22 @@ Tên task phát sinh theo **publicationName/repositoryName**, không dựa vào 
 ./gradlew publishToMavenLocal --dry-run
 ~~~
 
-**--dry-run chỉ xem task graph, không upload artifacts và không tạo publication mới theo execution task actions.** Nó giúp xác định những targets sắp chạy, nhưng **không xác minh credentials, quyền remote hoặc upload end-to-end**.
+**`--dry-run` only previews the task graph; it does not upload artifacts and does not create new publications via task actions.** It helps verify which targets are about to run, but **does not verify credentials, remote permissions, or end-to-end upload**.
 
-Nếu CI cần publish đúng một nơi, nên gọi **named repository task** thay vì tập hợp publish khi dự án có nhiều destinations.
+If CI needs to publish to exactly one destination, invoke the **named repository task** instead of aggregate `publish` when the project has multiple destinations.
 
-## 8. Cấu hình repository HTTPS từ xa an toàn
+## 8. Configuring a remote HTTPS repository securely
 
-Khi tổ chức có Nexus, Artifactory, GitHub Packages hoặc một repository Maven chuẩn, cần:
+When an organization has Nexus, Artifactory, GitHub Packages, or a standard Maven repository, you need:
 
-1. URL chính xác cho **releases** hoặc **snapshots**.
-2. Tên repository rõ ràng trong Gradle.
-3. Credentials với quyền publish (không hardcode).
-4. Network/TLS, proxy, authentication phù hợp.
-5. Chính sách release immutable, signing, checksums và metadata.
-6. CI runner có quyền upload và logs an toàn.
+1. Exact URL for **releases** or **snapshots**.
+2. Clear repository name in Gradle.
+3. Credentials with publish permissions (never hardcoded).
+4. Appropriate network/TLS, proxy, and authentication setup.
+5. Immutable release policy, signing, checksums, and metadata.
+6. A CI runner with upload permission and sanitized logs.
 
-**Ví dụ cấu hình THAY THẾ cho phần publishing.repositories của publisher:**
+**REPLACEMENT configuration example for the publisher's `publishing.repositories` section:**
 
 ~~~groovy
 import org.gradle.api.credentials.PasswordCredentials
@@ -921,71 +921,71 @@ publishing {
 }
 ~~~
 
-**Đây không phải URL thực tế.** Hãy thay bằng endpoint do tổ chức cung cấp trước khi chạy publish. Với **name = 'companyReleases'**, Gradle tìm credentials từ hai Gradle properties:
+**This is not a real URL.** Replace it with the endpoint supplied by your organization before running publish. With **`name = 'companyReleases'`**, Gradle looks up credentials from two Gradle properties:
 
 ~~~text
 companyReleasesUsername
 companyReleasesPassword
 ~~~
 
-Bạn có thể lưu các properties an toàn trong **~/.gradle/gradle.properties** của user/CI với quyền truy cập phù hợp, hoặc dùng environment variables có prefix **ORG_GRADLE_PROJECT_**:
+You can store these properties safely in the user/CI **`~/.gradle/gradle.properties`** with appropriate file permissions, or use environment variables prefixed with **`ORG_GRADLE_PROJECT_`**:
 
 ~~~text
 ORG_GRADLE_PROJECT_companyReleasesUsername
 ORG_GRADLE_PROJECT_companyReleasesPassword
 ~~~
 
-**Không commit password/token** trong build.gradle, ~/.m2/settings.xml thuộc repository source, gradle.properties được commit hoặc code examples chứa giá trị thật. Trong CI, cung cấp chúng từ secret manager và mask logs.
+**Never commit passwords/tokens** in `build.gradle`, a repository-tracked `~/.m2/settings.xml`, committed `gradle.properties`, or code examples containing real values. In CI, supply them from a secret manager and mask logs.
 
-### 8.1. Khi nào Gradle cần credentials?
+### 8.1. When does Gradle require credentials?
 
-Theo tài liệu Gradle, cơ chế credentials(PasswordCredentials) có thể lấy giá trị dựa trên **tên repository**. Credentials chỉ bắt buộc khi task cần dùng repository được yêu cầu; chỉ chạy local build hoặc publishToMavenLocal **không nên buộc có secrets từ xa** do một repository HTTPS được khai báo mà không được sử dụng.
+According to Gradle documentation, `credentials(PasswordCredentials)` resolves values based on the **repository name**. Credentials are required only when a task actually uses that repository; merely running a local build or `publishToMavenLocal` **should not force remote secrets to be present** simply because an HTTPS repository is declared without being used.
 
-Nếu Gradle báo thiếu **companyReleasesUsername/Password**, hãy xem:
-- Repository name có đúng chữ hoa/chữ thường không?
-- Credentials được cung cấp bằng Gradle properties/env đúng prefix không?
-- CI job có quyền đọc secrets không?
-- Có đang yêu cầu publish tới repo đó dù workflow chỉ định local không?
+If Gradle reports missing **`companyReleasesUsername`/`Password`**, check:
+- Does the repository name match exact case?
+- Are credentials supplied via Gradle properties/env with the exact prefix?
+- Does the CI job have permission to read secrets?
+- Is publishing to that repo inadvertently requested even though the workflow was meant to be local?
 
-### 8.2. Ví dụ lệnh publish vào một repository cụ thể
+### 8.2. Example command to publish to one specific repository
 
-Khi URL đã được thay bằng endpoint thật và credentials được cung cấp:
+Once the URL is replaced with a real endpoint and credentials are provided:
 
 ~~~bash
 ./gradlew publishMavenJavaPublicationToCompanyReleasesRepository
 ~~~
 
-Hoặc nếu build chỉ có đúng một publication + repository cần publish:
+Or if the build has only one publication + repository to publish:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-**Đừng dùng lệnh publish cho nhiều repositories mà không xem task graph trước**; nó có thể upload snapshots và releases cùng lúc nếu hai targets đều cấu hình và không có guard.
+**Do not use `publish` with multiple repositories without checking the task graph first**; it can upload to snapshots and releases simultaneously if both targets are configured without guards.
 
-### 8.3. HTTPS và các kiểu authentication
+### 8.3. HTTPS and authentication types
 
-**PasswordCredentials** phù hợp với username/password hoặc token dưới dạng password khi repository hỗ trợ Basic auth. Một số services yêu cầu:
+**`PasswordCredentials`** works for username/password or password-style tokens when the repository supports Basic auth. Some services require:
 - Header/token authentication,
 - OAuth/personal access token,
 - AWS S3 credentials,
 - GitHub Packages permissions,
-- SSL truststore hoặc corporate proxy.
+- SSL truststore or corporate proxy.
 
-Gradle hỗ trợ những credentials types khác như **HttpHeaderCredentials**. Đừng tự áp Basic auth cho dịch vụ chỉ nhận bearer token header. Dùng hướng dẫn chính thức của repository provider và giữ secrets ngoài source.
+Gradle supports other credential types such as **`HttpHeaderCredentials`**. Do not force Basic auth on a service that accepts only a bearer token header. Follow the repository provider's official guide and keep secrets outside source.
 
-**Không bật allowInsecureProtocol=true** chỉ để bỏ một lỗi HTTPS trong pipeline production; sửa server certificate/truststore hoặc kết nối đúng endpoint.
+**Never set `allowInsecureProtocol=true`** just to bypass an HTTPS error in a production pipeline; fix the server certificate/truststore or connect to the proper endpoint.
 
-### 8.4. Snapshot vs release URL
+### 8.4. Snapshot vs. release URL
 
-Các tổ chức thường tách:
+Organizations typically separate:
 
 ~~~text
 https://repo.example.invalid/maven/snapshots/
 https://repo.example.invalid/maven/releases/
 ~~~
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ~~~groovy
 publishing {
@@ -1003,85 +1003,85 @@ publishing {
 }
 ~~~
 
-Đoạn này là **phương án thay thế**, không cần chèn đồng thời vào bài lab file-based repo. Khi gọi một repository có tên company, credentials properties tương ứng là **companyUsername/companyPassword**.
+This is an **alternative approach**—do not paste it alongside the file-based repo lab. When naming a repository `company`, the corresponding credential properties are **`companyUsername`/`companyPassword`**.
 
-**Giới hạn:** Snapshot/release routing không tự tạo các repository đích; server URLs phải tồn tại và tài khoản có quyền. Nhiều repository managers cấm overwrite release version nhưng cho phép snapshot publish nhiều build. Hãy tuân thủ policy server.
+**Limitation:** Snapshot/release routing does not create the target repositories; the server URLs must exist and the account must have permissions. Many repository managers forbid overwriting release versions while allowing multiple snapshot builds. Follow server policy.
 
-### 8.5. Maven Central hiện hành là quy trình riêng
+### 8.5. Current Maven Central has its own workflow
 
-Gradle User Manual ghi nhận **Maven Central không còn hỗ trợ legacy OSSRH/Maven Deploy protocol từ 30/06/2025**. Vì vậy khi cần phát hành lên Maven Central, hãy dùng **plugin/quy trình phù hợp với Central Portal hiện hành**, đủ POM metadata, license, developer/SCM info, sources/Javadoc, signing và xác minh tài khoản.
+The Gradle User Manual notes that **Maven Central no longer supports the legacy OSSRH/Maven Deploy protocol as of June 30, 2025**. Therefore, when publishing to Maven Central, use **a plugin/workflow compatible with the current Central Portal**, with full POM metadata, license, developer/SCM info, sources/Javadoc, signing, and account verification.
 
-**Không khẳng định** cứ cấu hình maven-publish đến một OSSRH endpoint cũ là có thể phát hành public artifact. Bài lab chỉ dùng Maven Local và file repo, không đưa ra thao tác upload Maven Central thật.
+**Do not claim** that merely pointing `maven-publish` at an old OSSRH endpoint can publish public artifacts. This lab uses only Maven Local and a file repo, and does not perform a live Maven Central upload.
 
-## 9. Versioning, immutable releases và rủi ro ghi đè
+## 9. Versioning, immutable releases, and overwrite risks
 
-### 9.1. Maven Local có thể bị ghi đè cùng version
+### 9.1. Maven Local can be overwritten at the same version
 
-Bạn publish:
+You publish:
 
 ~~~text
 edu.example:greeting-kit:1.0.0
 ~~~
 
-rồi sửa code nhưng vẫn giữ **version = '1.0.0'** và chạy lại publishToMavenLocal. File local có thể đổi bytes dưới **cùng coordinates**, làm consumer khác nhau trên hai máy nhận **hai implementation**.
+then modify the code while keeping **`version = '1.0.0'`** and re-run `publishToMavenLocal`. Local files change bytes under **the same coordinates**, causing consumers on two machines to receive **two different implementations**.
 
-Đây là nguyên nhân phổ biến của:
+This is a common root cause of:
 - "Works on my machine".
-- Local test pass nhưng CI remote fail.
-- Source/Javadoc đính kèm không khớp binary release.
-- Dependency cache bị lệch với artifact mới ghi đè.
-- Debug khó tái hiện vì Git version và Maven coordinates không nói đúng bytes.
+- Local tests pass while CI remote fails.
+- Attached sources/Javadoc do not match the release binary.
+- Dependency cache diverges from the newly overwritten artifact.
+- Hard-to-reproduce bugs because Git version and Maven coordinates disagree on bytes.
 
-**Chính sách tốt:** Đổi version khi phát hành release mới, dùng -SNAPSHOT cho phát triển theo chính sách tổ chức, không tái phát hành release binary khác nội dung dưới cùng tọa độ.
+**Good policy:** Bump the version when publishing a new release, use `-SNAPSHOT` for development per organizational policy, and never republish a release binary with different contents under the same coordinates.
 
-### 9.2. Repository server có thể chặn redeploy releases
+### 9.2. Repository servers may block release redeploys
 
-Một repository manager có thể:
-- Cho upload lần đầu.
-- Từ chối 409 Conflict khi group/artifact/version đã tồn tại.
-- Chặn overwrite release versions.
-- Yêu cầu artifact signing/metadata/provenance.
-- Giới hạn quyền từng nhóm hoặc từng repo.
+A repository manager may:
+- Allow the initial upload.
+- Return `409 Conflict` when `group`/`artifact`/`version` already exist.
+- Forbid overwriting release versions.
+- Require artifact signing/metadata/provenance.
+- Restrict permissions per group or per repo.
 
-Do đó **publishToMavenLocal thành công không dự đoán được publish HTTPS có thành công không**. Hai đích có cơ chế kiểm soát khác nhau.
+Consequently, **`publishToMavenLocal` succeeding does not predict whether HTTPS `publish` will succeed**. Both targets enforce different controls.
 
-### 9.3. Một artifact version cần gắn với một source commit
+### 9.3. Every artifact version must map to one source commit
 
-Một release ổn định nên lưu:
+A stable release should record:
 - Git commit/tag,
 - Gradle Wrapper/JDK versions,
-- build/test results và CI run ID,
-- SHA256/digest của artifacts,
-- Publication coordinates,
-- Repository URL và publish timestamp,
-- Signing/provenance details theo chính sách.
+- build/test results and CI run ID,
+- SHA-256/digest of the artifacts,
+- publication coordinates,
+- repository URL and publish timestamp,
+- signing/provenance details per policy.
 
-Những thông tin này giúp trả lời “JAR này đến từ commit nào?”. Maven Local mặc định không cung cấp hệ thống phê duyệt/provenance tương đương repository manager.
+This information answers "Which commit produced this JAR?". Maven Local by default offers no approval/provenance system comparable to a repository manager.
 
-### 9.4. Snapshot không thay thế integration versioning
+### 9.4. Snapshots do not replace integration versioning
 
--SNAPSHOT chỉ là **version convention**, không tự làm mọi library binary tương thích. Maven snapshot repositories có thể có metadata/timestamp handling riêng. Consumer có thể cache metadata theo rules và không lập tức thấy snapshot vừa publish.
+`-SNAPSHOT` is only a **version convention**, not a guarantee that library binaries remain compatible. Maven snapshot repositories may have specific metadata/timestamp handling. Consumers may cache metadata per rules and not immediately see a newly published snapshot.
 
-Khi cần kiểm tra một build cụ thể, kiểm tra snapshot version, repository state và Gradle refresh policy; không giải quyết bằng cách xóa toàn bộ ~/.gradle hoặc đổi version một cách tùy tiện.
+When investigating a specific build, inspect the snapshot version, repository state, and Gradle refresh policy; do not solve it by wiping all of `~/.gradle` or arbitrarily changing versions.
 
-## 10. Publishing metadata và tính tương thích của consumer
+## 10. Publishing metadata and consumer compatibility
 
-### 10.1. POM là gì?
+### 10.1. What is a POM?
 
-Gradle tạo **Maven POM** mô tả:
-- groupId, artifactId, version.
-- Tên/mô tả và metadata khác nếu khai báo.
-- Dependencies được publish từ Java component.
-- Các thông tin license, developers, SCM nếu khai báo.
-- Packaging và những cấu trúc Maven cần thiết.
+Gradle generates a **Maven POM** describing:
+- `groupId`, `artifactId`, `version`.
+- Name/description and other declared metadata.
+- Dependencies published from the Java component.
+- License, developers, and SCM details if declared.
+- Packaging and required Maven structures.
 
-Gradle Module Metadata có thể bổ sung thông tin **variants, attributes, capabilities và rich dependency constraints** mà POM không biểu diễn đầy đủ.
+Gradle Module Metadata can add **variants, attributes, capabilities, and rich dependency constraints** that a POM cannot fully represent.
 
-**Không nên chỉ upload một .jar thủ công lên HTTP server** mà bỏ POM/Module Metadata rồi tuyên bố đây là publication Maven hoàn chỉnh. Consumer resolution có thể cần metadata để biết dependencies đúng.
+**Never manually upload just a `.jar` to an HTTP server** without a POM/Module Metadata and declare it a complete Maven publication. Consumer resolution relies on metadata to resolve dependencies accurately.
 
-### 10.2. from components.java là cấu hình chuẩn
+### 10.2. `from components.java` is the standard configuration
 
-Trong java-library:
+In `java-library`:
 
 ~~~groovy
 publishing {
@@ -1093,21 +1093,21 @@ publishing {
 }
 ~~~
 
-Java component mang các artifacts và dependency variants theo plugin. Khi bạn bật **withSourcesJar()/withJavadocJar()**, documentation variants được thêm vào component và Maven publication sẽ có các classifiers sources/javadoc tương ứng.
+The Java component brings artifacts and dependency variants defined by the plugin. When you enable **`withSourcesJar()`/`withJavadocJar()`**, documentation variants are added to the component and the Maven publication receives the corresponding `sources`/`javadoc` classifiers.
 
-Nếu thay bằng cách thủ công:
+If replaced with manual attachment:
 
 ~~~groovy
 artifact tasks.named('jar')
 ~~~
 
-bạn cần tự chịu trách nhiệm nhiều phần metadata/variants. Với Java library thông thường, **from components.java** giúp tránh sai sót.
+you become responsible for much of the metadata and variants yourself. For standard Java libraries, **`from components.java`** prevents mistakes.
 
-### 10.3. Direct dependencies và resolved versions
+### 10.3. Direct dependencies vs. resolved versions
 
-Theo Gradle Maven Publish Plugin, mặc định **published dependency versions** đến từ những **declared versions** trong build script, không nhất thiết là versions thực tế được resolve sau conflict rules/constraints. Khi cần publish resolved versions có kiểm soát, có thể dùng **versionMapping**.
+Per the Gradle Maven Publish Plugin, by default **published dependency versions** come from **declared versions** in the build script, not necessarily the actual resolved versions after conflict rules/constraints. When you need to publish resolved versions in a controlled way, you can use **`versionMapping`**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~groovy
 publishing {
@@ -1127,23 +1127,23 @@ publishing {
 }
 ~~~
 
-Đoạn này chỉ có ý nghĩa với module có dependencies ngoài và chính sách publication rõ ràng; **không cần** trong lab chỉ dùng JDK types. Đây là phần quan trọng khi có dependency locking hoặc dynamic versions: publishToMavenLocal và remote publish dùng **cùng publication metadata đã định nghĩa**, nên cả hai có thể giống lỗi POM nếu build cấu hình sai.
+This snippet is meaningful only for modules with external dependencies and an explicit publication policy; **it is unnecessary** in a lab using only JDK types. This matters when using dependency locking or dynamic versions: `publishToMavenLocal` and remote `publish` use **the same defined publication metadata**, so both will share any POM configuration errors.
 
-### 10.4. Test consumer là phép kiểm tra end-to-end
+### 10.4. Consumer tests are the end-to-end check
 
-Một file tồn tại tại Maven Local hoặc HTTP repository **chưa đủ** nếu:
-- POM ghi sai group/artifact/version.
-- Binary JAR thiếu classes hoặc chứa Java version không tương thích.
-- API dependencies không được đưa vào POM đúng scope.
-- Sources/Javadoc classifiers bị đính kèm sai version.
-- Repository credentials/content filters không cho consumer tải.
-- Consumer nhận module variant khác kỳ vọng.
+A file existing in Maven Local or an HTTP repository **is not enough** if:
+- The POM lists the wrong `group`/`artifact`/`version`.
+- The binary JAR lacks classes or targets an incompatible Java version.
+- API dependencies are missing or in the wrong POM scope.
+- Sources/Javadoc classifiers are attached with the wrong version.
+- Repository credentials/content filters prevent consumers from downloading.
+- Consumers resolve a different module variant than expected.
 
-Bài lab dùng **consumer độc lập** để kiểm chứng đúng interface. Trong CI thật, cần chạy consumer trên **clean environment** và repository đích thực tế, tránh Maven Local cũ che artifacts.
+This lab uses an **independent consumer** to verify the interface. In real CI, run consumers in a **clean environment** against the actual target repository, avoiding stale Maven Local artifacts masking missing publishes.
 
-## 11. Mô hình CI an toàn: thử local rồi publish remote
+## 11. Safe CI pattern: test locally then publish remotely
 
-Một pipeline release gợi ý:
+A suggested release pipeline:
 
 ~~~text
 Git commit/tag
@@ -1158,7 +1158,7 @@ compile + test + code quality + checks
 generate publication artifacts/POM/metadata
     |
     v
-publish vào file repo / staging (dry-run safety)
+publish to file repo / staging (dry-run safety)
     |
     v
 validate artifacts & clean consumer
@@ -1167,61 +1167,61 @@ validate artifacts & clean consumer
 approve release + credentials
     |
     v
-publish đúng HTTPS release repository
+publish to exact HTTPS release repository
     |
     v
-verify server storage + resolve consumer từ server
+verify server storage + resolve consumer from server
     |
     v
 record release artifacts, checksums, provenance
 ~~~
 
-**Không bắt buộc publishToMavenLocal là bước của CI release**. Nó đặc biệt phù hợp với việc developer kiểm tra tích hợp **trên cùng máy**. CI nên dùng clean, isolated workspace, staging repository hoặc remote artifact manager có traceable logs.
+**`publishToMavenLocal` does not have to be a step in CI release.** It is primarily suited for developers testing integration **on the same machine**. CI should use clean, isolated workspaces, staging repositories, or remote artifact managers with traceable logs.
 
-### 11.1. Preflight trước remote upload
+### 11.1. Preflight before remote upload
 
-1. **Coordinates** đúng group/artifact/version?
-2. **Version** được phép publish, không trùng immutable release?
-3. **Repository URL** đúng snapshot/release target?
-4. **Task graph** chỉ chứa intended publication/repository?
-5. **Credentials** có quyền tối thiểu cần thiết, không in plaintext?
-6. **Artifacts/POM/.module** tồn tại và có nội dung đúng?
-7. **JDK/Gradle** versions khớp policy?
-8. **Unit/integration tests** đã chạy theo yêu cầu, không chỉ build cache hit khi cần fresh verification?
-9. **License/NOTICE/signatures** đã đúng theo kho nhận?
-10. **Dependency versions** và lock state được review?
-11. **Signing keys** có được bảo vệ không?
-12. **Publication identity** gắn đúng commit/tag/CI job?
-13. **Consumer thử nghiệm** resolve được artifact từ staging?
-14. Có quy trình rollback/quarantine nếu server nhận artifact lỗi?
-15. Không publish cùng version với bytes khác nếu release bất biến?
+1. Are **coordinates** (`group`/`artifact`/`version`) accurate?
+2. Is the **version** permitted to publish, not colliding with an immutable release?
+3. Is the **repository URL** the right snapshot/release target?
+4. Does the **task graph** target only the intended publication/repository?
+5. Do **credentials** have least-privilege permissions and stay unprinted in plaintext?
+6. Do **artifacts/POM/`.module`** exist with accurate contents?
+7. Do **JDK/Gradle** versions match policy?
+8. Have required **unit/integration tests** executed, not just a stale cache hit when fresh verification is needed?
+9. Are **license/NOTICE/signatures** compliant with the receiving repo?
+10. Have **dependency versions** and lock states been reviewed?
+11. Are **signing keys** protected?
+12. Is **publication identity** tied to the right commit/tag/CI job?
+13. Can a **test consumer** resolve the artifact from staging?
+14. Is there a rollback/quarantine process if the server receives a bad artifact?
+15. Are you avoiding republishing different bytes under the same immutable release version?
 
-### 11.2. CI không nên upload bằng lệnh publish mơ hồ
+### 11.2. CI should not upload via ambiguous `publish`
 
-Một ví dụ job release đã kiểm tra đủ điều kiện:
+Example of a release job after all prerequisites pass:
 
 ~~~bash
 ./gradlew clean check
 ./gradlew publishMavenJavaPublicationToCompanyReleasesRepository
 ~~~
 
-Câu lệnh thứ hai chỉ đúng khi build có **companyReleases** repository với **URL thật**, credentials hợp lệ và MavenPublication mavenJava. Không chép lệnh vào máy thật nếu chưa có pipeline permissions/approval.
+The second command is valid only when the build has a **`companyReleases`** repository with a **real URL**, valid credentials, and a `mavenJava` `MavenPublication`. Do not copy this onto a real machine without pipeline permissions/approval.
 
-**Lợi ích của named task:** Một build có repositories staging, snapshots, releases, internal; lệnh **publish** có thể nhắm tất cả, còn named task chỉ nhắm một.
+**Advantage of the named task:** A build may define `staging`, `snapshots`, `releases`, and `internal` repositories; **`publish`** could target all of them, whereas the named task targets strictly one.
 
-### 11.3. Không dùng publishToMavenLocal để “điền dependency” cho CI
+### 11.3. Do not use `publishToMavenLocal` to "populate dependencies" for CI
 
-Nếu CI cần artifact do một module khác tạo, có các lựa chọn rõ hơn:
-- **Composite build/project dependency** khi module nằm cùng source workspace.
-- **Published snapshot/staging repository** có quyền và version.
-- **CI artifact handoff** giữa stages nếu pipeline cho phép, kèm metadata hợp lệ.
-- **Isolated file-based Maven repository** được tạo trong job (khác với Maven Local dùng chung).
+If CI needs an artifact built by another module, cleaner options exist:
+- **Composite build/project dependency** when modules live in the same source workspace.
+- **Published snapshot/staging repository** with explicit permissions and versioning.
+- **CI artifact handoff** between stages when supported by the pipeline, with valid metadata.
+- **Isolated file-based Maven repository** created within the job (distinct from shared Maven Local).
 
-Tự populate ~/.m2/repository rồi dựa vào nó trong production build có thể làm mất tính hermetic/reproducibility và khiến những runner khác không tái hiện được.
+Populating `~/.m2/repository` and relying on it in production builds breaks hermeticity/reproducibility and prevents other runners from reproducing the build.
 
 ### 11.4. Multi-project publishing
 
-Giả sử:
+Suppose:
 
 ~~~text
 root/
@@ -1230,294 +1230,294 @@ root/
 └── app/
 ~~~
 
-Mỗi project có thể tạo **MavenPublication** riêng. Một task theo đường dẫn project:
+Each project can declare its own **`MavenPublication`**. A project-scoped task:
 
 ~~~bash
 ./gradlew :core:publishToMavenLocal
 ./gradlew :api:publishMavenJavaPublicationToCompanyReleasesRepository
 ~~~
 
-không tương đương với publish mọi modules. Xác định **nơi khai báo maven-publish** và **task path** trên từng subproject.
+is not equivalent to publishing all modules. Identify **where `maven-publish` is declared** and the exact **task path** per subproject.
 
-Khi modules có dependency project(':core'), Gradle Maven Publish Plugin có thể thể hiện Maven coordinates của dependency trong metadata, nhưng consumer chỉ resolve được nếu cả upstream modules cần thiết cũng đã publish/được cung cấp. **Không upload chỉ app JAR rồi mặc định remote đã có tất cả project dependencies**.
+When modules depend on `project(':core')`, the Gradle Maven Publish Plugin expresses the dependency's Maven coordinates in metadata, yet consumers can resolve it only if all required upstream modules are also published/available. **Do not upload only the `:app` JAR and assume the remote already has all project dependencies.**
 
-### 11.5. Publish remote xong phải xác minh độc lập
+### 11.5. Verify independently after remote publishing
 
-Một upload task SUCCESS là tín hiệu tốt nhưng chưa phải xác minh đầy đủ. Có thể kiểm tra:
-- Giao diện/API repository manager thấy đúng group/artifact/version.
-- File JAR/POM/.module/classifiers và checksums xuất hiện.
-- Server không thay đổi metadata đáng ngờ.
-- Một clean consumer **không dùng mavenLocal()** có thể resolve đúng version.
-- Consumer compile/run đúng Java/JDK version đã công bố.
-- Repository access policy cho nhóm nhận đã được cấu hình.
+A `SUCCESS` upload task is a good signal, but not complete verification. You can check:
+- Repository manager UI/API shows the right `group`/`artifact`/`version`.
+- JAR/POM/`.module`/classifiers and checksums appear.
+- The server did not unexpectedly alter metadata.
+- A clean consumer **not using `mavenLocal()`** can resolve the exact version.
+- The consumer compiles/runs on the published Java/JDK version.
+- Repository read access policy for target consumers is configured.
 
-**Đừng chỉ kiểm tra POM bằng cách tải JAR một URL đoán ra** rồi kết luận Gradle metadata cũng đúng. Consumer test là phép đo có ý nghĩa hơn.
+**Do not check only the POM by curling a guessed JAR URL** and conclude Gradle metadata is right too. A consumer test is a much more meaningful measurement.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common errors and how to resolve them
 
-### Lỗi 1 — Đã chạy publishToMavenLocal nhưng đồng nghiệp không thấy artifact
+### Error 1 — Ran `publishToMavenLocal`, yet teammates cannot see the artifact
 
-**Nguyên nhân:** Maven Local thuộc máy/user đang chạy; không chia sẻ tự động.
+**Cause:** Maven Local belongs to the local machine/user; it is not shared automatically.
 
-**Cách sửa:** Publish vào repository tập trung được cấu hình trong publishing.repositories, cung cấp URL và quyền đọc cho consumer. Không chép ngẫu nhiên thư mục .m2 của developer lên server.
+**Fix:** Publish to a centralized repository configured in `publishing.repositories` and grant read URL/access to consumers. Never randomly copy a developer's `.m2` directory onto a server.
 
-### Lỗi 2 — Chạy publish nhưng không thấy file ở ~/.m2
+### Error 2 — Ran `publish`, yet no files appear in `~/.m2`
 
-**Nguyên nhân:** **publish không tự thực thi publishToMavenLocal**.
+**Cause:** **`publish` does not automatically execute `publishToMavenLocal`**.
 
-**Cách sửa:** Nếu thực sự muốn install local, gọi publishToMavenLocal. Nếu mục tiêu remote, hãy kiểm tra publishing.repositories.
+**Fix:** If local installation is genuinely wanted, invoke `publishToMavenLocal`. If remote upload was intended, check `publishing.repositories`.
 
-### Lỗi 3 — publish thành công nhưng artifact chưa ở remote
+### Error 3 — `publish` succeeded, yet the artifact is not on the remote
 
-**Nguyên nhân:** Repo target là **file path** hoặc không có publishing.repositories thực sự.
+**Cause:** The target repo is a **file path** or `publishing.repositories` has no real remote destination.
 
-**Cách sửa:** Xem repository URL và task graph; repo dạng file:// là local staging. Khi dùng HTTPS thật, kiểm tra logs và server artifact listing.
+**Fix:** Inspect the repository URL and task graph; `file://` repos are local staging. With a real HTTPS repo, check logs and the server's artifact listing.
 
-### Lỗi 4 — Không thấy task publishToMavenLocal
+### Error 4 — Task `publishToMavenLocal` not found
 
-**Nguyên nhân:** Chưa áp **maven-publish**, hoặc chưa tạo MavenPublication phù hợp.
+**Cause:** **`maven-publish`** is not applied, or no `MavenPublication` was created.
 
-**Cách sửa:** Kiểm tra plugins { id 'maven-publish' }, publishing.publications, và ./gradlew tasks --all. Không giải quyết bằng việc thêm mavenLocal() vào repositories đọc dependency.
+**Fix:** Check `plugins { id 'maven-publish' }`, `publishing.publications`, and `./gradlew tasks --all`. Do not try to fix this by adding `mavenLocal()` to dependency resolution `repositories`.
 
-### Lỗi 5 — Đã có MavenPublication nhưng publish không upload gì
+### Error 5 — `MavenPublication` exists, yet `publish` uploads nothing
 
-**Nguyên nhân:** Chưa có destination trong publishing.repositories, hoặc task không được gọi cho đúng project.
+**Cause:** No destination in `publishing.repositories`, or the task was not invoked for the right project.
 
-**Cách sửa:** Khai báo MavenArtifactRepository có URL, kiểm tra publishMavenJavaPublicationTo...Repository và dùng đúng task path.
+**Fix:** Declare a `MavenArtifactRepository` with a URL, check `publishMavenJavaPublicationTo...Repository`, and use the right project task path.
 
-### Lỗi 6 — Consumer không tìm thấy module trong Maven Local
+### Error 6 — Consumer cannot find the module in Maven Local
 
-**Nguyên nhân:** Khác user/Maven Local path, tọa độ sai, version khác hoặc consumer không khai báo mavenLocal().
+**Cause:** Different user/Maven Local path, wrong coordinates, different version, or consumer did not declare `mavenLocal()`.
 
-**Cách sửa:** Kiểm tra location precedence, filesystem path, POM/JAR, và consumer repositories. Đừng assume path ~/.m2 nếu system property/settings đã override.
+**Fix:** Check location precedence, filesystem path, POM/JAR, and consumer repositories. Do not assume `~/.m2` if a system property or Maven settings overrode it.
 
-### Lỗi 7 — Consumer local chạy được, CI không chạy được
+### Error 7 — Consumer works locally, fails in CI
 
-**Nguyên nhân:** Developer có artifact tự publish vào Maven Local; CI clean runner không có nó.
+**Cause:** Developer has a self-published artifact in Maven Local; the clean CI runner does not.
 
-**Cách sửa:** Publish vào shared/staging repository và để CI resolve từ đó; không dựa vào trạng thái ẩn của máy developer.
+**Fix:** Publish to a shared/staging repository and have CI resolve from there; do not rely on hidden developer machine state.
 
-### Lỗi 8 — HTTP 401 Unauthorized
+### Error 8 — HTTP 401 Unauthorized
 
-**Nguyên nhân:** Thiếu/sai credentials, token hết hạn hoặc scheme auth sai.
+**Cause:** Missing/incorrect credentials, expired token, or wrong auth scheme.
 
-**Cách sửa:** Kiểm tra repository name và Gradle properties tương ứng, secret manager, token scope và authentication type. Không in password trong build logs để debug.
+**Fix:** Check repository name and corresponding Gradle properties, secret manager, token scope, and authentication type. Never print passwords in build logs to debug.
 
-### Lỗi 9 — HTTP 403 Forbidden
+### Error 9 — HTTP 403 Forbidden
 
-**Nguyên nhân:** Credentials được nhận nhưng user/token không có quyền publish vào path/repository, hoặc repo policy cấm thao tác.
+**Cause:** Credentials accepted, yet the user/token lacks permission to publish to that path/repository, or repo policy forbids the action.
 
-**Cách sửa:** Kiểm tra ACL/role, repository target và endpoint path; yêu cầu quyền phù hợp, không tự đổi sang public/anonymous upload.
+**Fix:** Check ACLs/roles, repository target, and endpoint path; request proper permissions rather than switching to public/anonymous upload.
 
-### Lỗi 10 — HTTP 404 Not Found
+### Error 10 — HTTP 404 Not Found
 
-**Nguyên nhân:** URL sai, endpoint publishing khác URL browser/download, repository không tồn tại hoặc path bị proxy rewrites.
+**Cause:** Wrong URL, publishing endpoint differs from browser/download URL, repository does not exist, or path rewritten by proxy.
 
-**Cách sửa:** Kiểm tra documented deployment endpoint của Nexus/Artifactory/hosting service, dùng đúng releases/snapshots URL.
+**Fix:** Check the documented deployment endpoint of Nexus/Artifactory/hosting service and use the exact releases/snapshots URL.
 
-### Lỗi 11 — HTTP 409 Conflict hoặc server cấm redeploy
+### Error 11 — HTTP 409 Conflict or server forbids redeploy
 
-**Nguyên nhân:** Release version đã tồn tại và repository bất biến, hoặc policy snapshots/releases không phù hợp.
+**Cause:** Release version already exists in an immutable repository, or snapshot/release policy mismatch.
 
-**Cách sửa:** Không ghi đè release; chọn version mới, điều chỉnh repo policy theo quy trình được phép, xác minh tọa độ trước khi upload.
+**Fix:** Never overwrite releases; pick a new version, adjust repo policy via approved process, and verify coordinates before uploading.
 
-### Lỗi 12 — credentials bị yêu cầu cả khi chỉ chạy build local
+### Error 12 — Credentials demanded even for a local build
 
-**Nguyên nhân:** Build script có logic tự get secrets sớm hoặc task publishing tới repo được thêm vào graph ngoài ý muốn.
+**Cause:** Build script eagerly reads secrets at configuration time, or a remote publishing task was pulled into the graph unintentionally.
 
-**Cách sửa:** Dùng credentials(PasswordCredentials) lazy lookup theo repo name, không tự gọi providers...get() bắt buộc trong configuration nếu không cần. Kiểm tra task graph và build logic/plugin callbacks.
+**Fix:** Use lazy `credentials(PasswordCredentials)` lookup by repo name, and avoid calling `providers...get()` unconditionally during configuration when unneeded. Inspect the task graph and build logic/plugin callbacks.
 
-### Lỗi 13 — Source/Javadoc không có trong publication
+### Error 13 — Sources/Javadoc missing from publication
 
-**Nguyên nhân:** Chưa gọi withSourcesJar()/withJavadocJar() hoặc publication không dùng from components.java.
+**Cause:** `withSourcesJar()`/`withJavadocJar()` not called, or publication does not use `from components.java`.
 
-**Cách sửa:** Cấu hình java extension và Java component đúng, kiểm tra tasks sourcesJar/javadocJar, metadata và files sau publish. Không đính kèm trùng khi chúng đã là variants của component.
+**Fix:** Configure the `java` extension and Java component properly, then check `sourcesJar`/`javadocJar` tasks, metadata, and published files. Do not attach them twice when already component variants.
 
-### Lỗi 14 — POM thiếu dependency hoặc version khác kỳ vọng
+### Error 14 — POM lacks dependencies or has unexpected versions
 
-**Nguyên nhân:** Publication bị dựng thủ công, versionMapping chưa đúng, dependency scope api/implementation sai hoặc metadata từ Java component không được dùng.
+**Cause:** Manual publication setup, incorrect `versionMapping`, wrong `api`/`implementation` scope, or Java component metadata bypassed.
 
-**Cách sửa:** Dùng from components.java, review generated POM, xem các dependency declarations/constraints và versionMapping khi cần.
+**Fix:** Use `from components.java`, review the generated POM, and inspect dependency declarations/constraints and `versionMapping` if needed.
 
-### Lỗi 15 — Cùng version nhưng consumer nhận JAR cũ
+### Error 15 — Same version yet consumer receives an old JAR
 
-**Nguyên nhân:** Maven Local đã ghi đè, build caches/repository metadata caches, server có bản cũ, repository order hoặc version release bị tái sử dụng.
+**Cause:** Overwritten Maven Local, build/repository metadata caches, stale server copy, repository ordering, or reused release version.
 
-**Cách sửa:** So sánh SHA256/byte content, xác định nguồn artifact, đổi version đúng khi release mới; không xóa caches mù quáng hoặc cố tiếp tục deploy release cùng version.
+**Fix:** Compare SHA-256/byte contents, trace the artifact source, and bump the version for new releases; never wipe caches blindly or keep redeploying the same release version.
 
-### Lỗi 16 — mavenLocal() đứng trước Maven Central gây kết quả khác máy
+### Error 16 — `mavenLocal()` before Maven Central causes inconsistent machines
 
-**Nguyên nhân:** Local module trùng tọa độ được ưu tiên resolve theo repository order.
+**Cause:** Matching local coordinates take precedence according to repository order.
 
-**Cách sửa:** Hạn chế Maven Local trong consumer demo, không đưa mặc định vào production/CI, sử dụng content filters hoặc remote repository thống nhất.
+**Fix:** Restrict Maven Local to demo consumers, keep it out of production/CI by default, and use content filters or unified remote repositories.
 
-### Lỗi 17 — Một lần publish upload vào nhiều repos ngoài ý muốn
+### Error 17 — Single `publish` uploads to multiple repos unintentionally
 
-**Nguyên nhân:** Aggregate task publish nhắm tất cả configured publishing repositories.
+**Cause:** Aggregate `publish` targets every configured publishing repository.
 
-**Cách sửa:** Dùng named task publish<Publication>PublicationTo<Repository>Repository hoặc tổ chức tasks/policies rõ ràng. Kiểm tra publish --dry-run trước khi release.
+**Fix:** Use named task `publish<Publication>PublicationTo<Repository>Repository` or clear task/policy guards. Run `publish --dry-run` before releasing.
 
-### Lỗi 18 — Một file-based Maven repository bị tưởng là remote
+### Error 18 — File-based Maven repository mistaken for a remote
 
-**Nguyên nhân:** Nhìn chữ publish hoặc MavenArtifactRepository mà không xem URL.
+**Cause:** Seeing the word `publish` or `MavenArtifactRepository` without checking the URL.
 
-**Cách sửa:** Phân biệt **file:// hoặc local filesystem path** với **https://**. Lab publish vào build/demo-repo hoàn toàn local.
+**Fix:** Distinguish **`file://` or local filesystem path** from **`https://`**. The lab publishes to `build/demo-repo`, which is completely local.
 
-### Lỗi 19 — Gradle Maven Local không có checksum files
+### Error 19 — Gradle Maven Local lacks checksum files
 
-**Nguyên nhân:** Gradle publishToMavenLocal không tạo checksum files theo tài liệu.
+**Cause:** Gradle `publishToMavenLocal` does not generate checksum files per documentation.
 
-**Cách sửa:** Nếu cần kiểm tra checksum sidecars, publish thử vào file-based Maven repository hoặc remote staging phù hợp; không coi khác biệt này là lỗi publication.
+**Fix:** If you need to verify checksum sidecars, test publishing to a file-based Maven repository or an appropriate remote staging repo; do not treat this difference as a publication bug.
 
-### Lỗi 20 — Maven Central từ chối generic deploy
+### Error 20 — Maven Central rejects generic deploy
 
-**Nguyên nhân:** Central Portal hiện đại không dùng legacy OSSRH deployment protocol như các ví dụ cũ.
+**Cause:** Modern Central Portal does not use the legacy OSSRH deployment protocol shown in older examples.
 
-**Cách sửa:** Chọn quy trình/plugin Central hiện hành, ký artifacts, hoàn tất POM/metadata/license và kiểm tra release requirements.
+**Fix:** Choose the current Central Portal workflow/plugin, sign artifacts, complete POM/metadata/license fields, and verify release requirements.
 
-### Lỗi 21 — Artifact đã lên server nhưng consumer không resolve được
+### Error 21 — Artifact is on the server yet consumer cannot resolve it
 
-**Nguyên nhân:** Repository read credentials khác publish credentials, POM/module metadata hỏng, content filters/mirror/proxy sai, dependencies chưa được publish hoặc Java bytecode không tương thích.
+**Cause:** Repository read credentials differ from publish credentials, broken POM/module metadata, wrong content filters/mirror/proxy, unpublished dependencies, or incompatible Java bytecode.
 
-**Cách sửa:** Kiểm tra consumer từ một clean workspace, đúng repository URL và quyền đọc; chạy dependencies/dependencyInsight khi phù hợp và xem server access logs.
+**Fix:** Test the consumer from a clean workspace with the right repository URL and read permissions; run `dependencies`/`dependencyInsight` as needed and inspect server access logs.
 
-## 13. Mẫu quyết định thực tế
+## 13. Practical decision matrix
 
-| Tình huống | Nên chọn |
+| Situation | Recommended choice |
 |---|---|
-| Developer thử library với một app khác **trên cùng laptop** | **publishToMavenLocal**, consumer demo dùng mavenLocal() có kiểm soát |
-| Muốn kiểm tra files/checksums/POM trước upload mà không cần server | **publish** vào một **file-based Maven repo** trong build/ hoặc workspace staging |
-| Team cần dùng chung internal library | **publish** vào internal HTTPS Maven repository và cung cấp consumer read access |
-| CI release chính thức | Validate, sign theo policy, publish tới đúng named remote release task |
-| Multi-repository build chỉ muốn upload một đích | Dùng **specific publish...To...Repository task**, tránh aggregate publish |
-| Muốn kiểm tra một dependency nội bộ mà không xuất bản lên server | Composite/project dependency hoặc isolated staging repository có provenance |
-| Release lên Maven Central | Dùng quy trình/plugin Central Portal hiện hành, không phụ thuộc OSSRH cũ |
-| Muốn build CI tái lập được | Tránh mavenLocal(); dùng remote repository được quản lý, pin version và xác minh artifacts |
-| Cần kiểm tra published module source/API | MavenPublication từ components.java và consumer clean workspace |
-| Đang debug 401/403/409 | Kiểm tra credentials/ACL/version/repo policy, không đổi sang anonymous/insecure |
+| Developer tests a library with another app **on the same laptop** | **`publishToMavenLocal`**, demo consumer using `mavenLocal()` deliberately |
+| Want to inspect files/checksums/POM before upload without a server | **`publish`** to a **file-based Maven repo** in `build/` or workspace staging |
+| Team needs to share an internal library | **`publish`** to an internal HTTPS Maven repository and grant consumer read access |
+| Official CI release | Validate, sign per policy, publish via the exact named remote release task |
+| Multi-repository build needing only one destination | Use the **specific `publish...To...Repository` task**, avoiding aggregate `publish` |
+| Want to test an internal dependency without publishing to a server | Composite/project dependency or isolated staging repository with provenance |
+| Releasing to Maven Central | Use current Central Portal workflow/plugin, not legacy OSSRH |
+| Want reproducible CI builds | Avoid `mavenLocal()`; use managed remote repositories, pinned versions, and artifact verification |
+| Need to verify published module sources/API | `MavenPublication` from `components.java` and a clean consumer workspace |
+| Debugging 401/403/409 | Inspect credentials/ACLs/version/repo policy; never switch to anonymous/insecure |
 
-## 14. Checklist kiến thức trước khi bấm Publish
+## 14. Pre-publish knowledge checklist
 
-**Về build và publication:**
+**Build and publication:**
 
-1. Đã tạo đúng MavenPublication, ví dụ mavenJava?
-2. Có group, artifactId, version chính xác không?
-3. Java component và dependency metadata đúng với consumer chưa?
-4. Binary/sources/Javadoc files có cùng commit/version không?
-5. Generated POM/.module có được inspect không?
-6. Test/build checks cần thiết đã PASS chưa?
+1. Is the right `MavenPublication` created (e.g., `mavenJava`)?
+2. Are `group`, `artifactId`, and `version` accurate?
+3. Do the Java component and dependency metadata match consumer needs?
+4. Do binary/sources/Javadoc files come from the same commit and version?
+5. Were the generated POM and `.module` inspected?
+6. Have required test/build checks PASSED?
 
-**Về đích và Gradle task:**
+**Destination and Gradle task:**
 
-7. Đích là **Maven Local**, **file repo** hay **remote HTTPS**?
-8. Đã đọc đúng publishing.repositories thay vì project repositories?
-9. Lệnh publish có thể nhắm **nhiều repos** không?
-10. Có dùng task cụ thể nếu chỉ muốn một repo không?
-11. Đã dùng --dry-run để xem task graph khi có rủi ro upload nhầm chưa?
-12. Maven Local path có bị override bởi settings/system property không?
+7. Is the target **Maven Local**, a **file repo**, or **remote HTTPS**?
+8. Did you check `publishing.repositories` rather than project `repositories`?
+9. Could `publish` target **multiple repos**?
+10. Are you using a specific task if you only want one repo?
+11. Did you run `--dry-run` to inspect the task graph when accidental uploads are a risk?
+12. Is the Maven Local path overridden by settings or system properties?
 
-**Về bảo mật và release:**
+**Security and release:**
 
-13. Credentials có ở Gradle properties/secret manager chứ không hardcode?
-14. HTTPS/certificate/proxy phù hợp môi trường?
-15. Repository server có cho overwrite release không?
-16. Snapshot/release route có chọn đúng theo version?
-17. Signing/checksum/notice/license policy có được đáp ứng?
-18. Có quyền publish đúng module path, không dùng token quá rộng?
+13. Are credentials in Gradle properties/secret manager rather than hardcoded?
+14. Are HTTPS/certificates/proxies appropriate for the environment?
+15. Does the repository server allow release overwrites?
+16. Is snapshot/release routing selected properly by version?
+17. Are signing/checksum/notice/license policies met?
+18. Are permissions scoped strictly to the right module path without overly broad tokens?
 
-**Về xác minh kết quả:**
+**Verification of results:**
 
-19. Artifact/POM/.module có thật tại destination không?
-20. Consumer đọc **đúng đích** và đúng coordinates?
-21. Consumer sạch không phụ thuộc Maven Local trên laptop?
-22. Có ghi lại artifact hashes và source commit cho release?
-23. Nếu publish failed, có xác minh upload partial trước khi retry không?
-24. Có cách rollback/quarantine artifact lỗi thay vì ghi đè bí mật cùng version?
+19. Do the artifact/POM/`.module` actually exist at the destination?
+2. Does the consumer read from **the right destination** and right coordinates?
+21. Is the clean consumer independent of Maven Local on a laptop?
+22. Are artifact hashes and source commit recorded for the release?
+23. If a publish failed, did you check for partial uploads before retrying?
+24. Is there a rollback/quarantine plan for bad artifacts instead of silently overwriting the same version?
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-**Bài 1.** Trong một project có publication mavenJava và publishing.repositories trống, chạy publishToMavenLocal có cần thêm mavenLocal() vào publishing.repositories mới hoạt động không?
+**Exercise 1.** In a project with publication `mavenJava` and an empty `publishing.repositories`, does running `publishToMavenLocal` require adding `mavenLocal()` to `publishing.repositories` to work?
 
-**Bài 2.** Cùng project đó, chạy ./gradlew publish sẽ tự upload tới Maven Central không? Vì sao?
+**Exercise 2.** In that same project, will running `./gradlew publish` automatically upload to Maven Central? Why or why not?
 
-**Bài 3.** Một project có publishing.repositories.maven URL trỏ đến build/demo-repo. Chạy publish có được gọi là remote upload không?
+**Exercise 3.** A project has `publishing.repositories.maven` URL pointing to `build/demo-repo`. Is running `publish` considered a remote upload?
 
-**Bài 4.** Một consumer muốn tải module edu.example:greeting-kit:1.0.0 mà publisher vừa cài bằng publishToMavenLocal. Consumer phải cấu hình repository nào?
+**Exercise 4.** A consumer wants to resolve `edu.example:greeting-kit:1.0.0` that the publisher just installed with `publishToMavenLocal`. Which repository must the consumer configure?
 
-**Bài 5.** Vì sao consumer trên laptop A tải được một module qua mavenLocal(), nhưng laptop B không thấy?
+**Exercise 5.** Why can a consumer on laptop A resolve a module via `mavenLocal()`, while laptop B cannot find it?
 
-**Bài 6.** Tên publication mavenJava và repository stagingDirectory tạo task cụ thể nào?
+**Exercise 6.** Which specific task do publication `mavenJava` and repository `stagingDirectory` generate?
 
-**Bài 7.** publish và publishToMavenLocal khác nhau thế nào về task dependencies?
+**Exercise 7.** How do `publish` and `publishToMavenLocal` differ in task dependencies?
 
-**Bài 8.** Vì sao thêm repositories { mavenCentral() } trong publisher không cấp quyền upload lên Maven Central?
+**Exercise 8.** Why does adding `repositories { mavenCentral() }` in the publisher not grant upload permission to Maven Central?
 
-**Bài 9.** Nếu một Maven Local có module 1.0.0 với bytes khác remote 1.0.0, vì sao consumer với mavenLocal() đứng đầu có thể dùng sai bản?
+**Exercise 9.** If Maven Local contains module `1.0.0` with different bytes from remote `1.0.0`, why can a consumer with `mavenLocal()` listed first pick the wrong copy?
 
-**Bài 10.** Trong bài lab, lệnh nào ghi library vào ~/.m2/repository và lệnh nào ghi vào build/demo-repo?
+**Exercise 10.** In the lab, which command writes the library to `~/.m2/repository` and which writes to `build/demo-repo`?
 
-**Bài 11.** Người dùng chạy jar nhưng tìm POM trong Maven Local không có. Có phải Gradle lỗi không?
+**Exercise 11.** A user runs `jar` and looks for the POM in Maven Local, finding nothing. Is Gradle broken?
 
-**Bài 12.** Tại sao một remote HTTPS repository cần credentials nhưng publishToMavenLocal trên cùng build có thể không cần remote credentials?
+**Exercise 12.** Why does a remote HTTPS repository need credentials while `publishToMavenLocal` in the same build may not need remote credentials?
 
-**Bài 13.** Với repo name companyReleases và credentials(PasswordCredentials), những tên Gradle properties nào cần cung cấp?
+**Exercise 13.** For repo name `companyReleases` and `credentials(PasswordCredentials)`, which Gradle property names must be supplied?
 
-**Bài 14.** Với repo name companyReleases, lệnh cụ thể để chỉ upload mavenJava vào đó là gì?
+**Exercise 14.** For repo name `companyReleases`, what is the exact command to upload only `mavenJava` there?
 
-**Bài 15.** Tại sao publishToMavenLocal không đủ để xác minh checksum sidecars của một publication remote?
+**Exercise 15.** Why is `publishToMavenLocal` insufficient to verify checksum sidecars of a remote publication?
 
-**Bài 16.** Nếu publish thành công vào file repo nhưng consumer không resolve, bạn sẽ kiểm tra những file/đường dẫn nào?
+**Exercise 16.** If publishing to a file repo succeeds yet the consumer fails to resolve, which files/paths should you inspect?
 
-**Bài 17.** Khi project có hai repositories là staging và releases, chạy task publish có thể upload vào bao nhiêu đích?
+**Exercise 17.** When a project has two repositories (`staging` and `releases`), how many targets can running `publish` upload to?
 
-**Bài 18.** Vì sao nên tăng version thay vì ghi đè 1.0.0 ở release repository?
+**Exercise 18.** Why should you bump the version instead of overwriting `1.0.0` in a release repository?
 
-**Bài 19.** Sau khi publish một library Java, vì sao cần kiểm tra consumer từ workspace sạch chứ không chỉ dựa vào build/libs/*.jar?
+**Exercise 19.** After publishing a Java library, why test a consumer from a clean workspace instead of relying solely on `build/libs/*.jar`?
 
-**Bài 20.** Một repository manager trả HTTP 409 khi publish release. Điều này thường biểu thị gì và nên xử lý ra sao?
+**Exercise 20.** A repository manager returns HTTP 409 when publishing a release. What does this usually indicate and how should you handle it?
 
-**Bài 21.** Tại sao một GitHub Actions/CI runner không nên phụ thuộc vào ~/.m2/repository của developer?
+**Exercise 21.** Why should a GitHub Actions/CI runner not depend on a developer's `~/.m2/repository`?
 
-**Bài 22.** Maven Central hiện hành có nên publish bằng legacy OSSRH deploy protocol như tài liệu trước năm 2025 không?
+**Exercise 22.** Should modern Maven Central releases use the legacy OSSRH deploy protocol from pre-2025 guides?
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. **Không.** Maven Publish Plugin tự tạo PublishToMavenLocal tasks cho Maven publications.
-2. **Không.** publish nhắm publishing.repositories; không có đích thì không tự gửi Maven Central.
-3. **Không.** Đó là repository local filesystem được cấu hình làm đích publish.
-4. Consumer thêm **repositories { mavenLocal() }** trong bối cảnh demo, với cùng Maven Local.
-5. Maven Local thuộc **máy/user**, không phải shared server.
-6. **publishMavenJavaPublicationToStagingDirectoryRepository**.
-7. publish gom tasks publication→configured repositories; publishToMavenLocal gom tasks publication→Maven Local.
-8. mavenCentral() là **dependency resolution repository**, không phải publish endpoint/authentication.
-9. Local repo có thể override resolution theo thứ tự repositories, gây khác biệt giữa máy.
-10. **publishToMavenLocal** ghi Maven Local; **publish** với stagingDirectory ghi build/demo-repo.
-11. **Không.** jar chỉ tạo JAR trong workspace, không tự publish POM.
-12. Maven Local là local filesystem; credentials của named remote repo chỉ cần khi task dùng remote target được yêu cầu.
-13. **companyReleasesUsername** và **companyReleasesPassword**, có thể thông qua ORG_GRADLE_PROJECT_... environment variables.
-14. **publishMavenJavaPublicationToCompanyReleasesRepository**.
-15. Theo Gradle docs, Maven Local publication không tạo checksum files tương tự repository publishing.
-16. Kiểm tra group/artifact/version path, JAR/POM/.module/classifiers, consumer repository URL và project properties, dependency metadata.
-17. **Hai** đích nếu cả hai được cấu hình và có publication thích hợp.
-18. Bảo toàn tính immutable và reproducibility, tránh khác bytes dưới cùng coordinates.
-19. Consumer sạch xác nhận coordinates, metadata, read permissions và classpath độc lập với local outputs.
-20. Thường là conflict/đã có version hoặc policy cấm redeploy; chọn version mới, kiểm tra repository policy.
-21. Maven Local của developer không chuyển tự động sang CI và có thể chứa artifact đã bị ghi đè.
-22. **Không.** Dùng workflow/plugin hiện hành theo Central Portal.
+1. **No.** The Maven Publish Plugin automatically creates `PublishToMavenLocal` tasks for Maven publications.
+2. **No.** `publish` targets `publishing.repositories`; with no destination configured, it does not automatically send to Maven Central.
+3. **No.** That is a local filesystem repository configured as the publish destination.
+4. The consumer adds **`repositories { mavenLocal() }`** in the demo context, using the same Maven Local.
+5. Maven Local is **per-machine/per-user**, not a shared server.
+6. **`publishMavenJavaPublicationToStagingDirectoryRepository`**.
+7. `publish` aggregates `publication->configured repositories` tasks; `publishToMavenLocal` aggregates `publication->Maven Local` tasks.
+8. `mavenCentral()` is a **dependency resolution repository**, not a publish endpoint or authentication config.
+9. The local repo can override resolution via repository order, causing differences across machines.
+10. **`publishToMavenLocal`** writes to Maven Local; **`publish`** with `stagingDirectory` writes to `build/demo-repo`.
+11. **No.** `jar` only builds the JAR in the workspace and does not publish a POM.
+12. Maven Local is local filesystem; credentials for a named remote repo are needed only when a task targeting that remote repo is requested.
+13. **`companyReleasesUsername`** and **`companyReleasesPassword`**, optionally via `ORG_GRADLE_PROJECT_...` environment variables.
+14. **`publishMavenJavaPublicationToCompanyReleasesRepository`**.
+15. Per Gradle docs, Maven Local publication does not generate checksum files like repository publishing.
+16. Check the `group/artifact/version` path, JAR/POM/`.module`/classifiers, consumer repository URL and project properties, and dependency metadata.
+17. **Two** targets if both are configured with an appropriate publication.
+18. To preserve immutability and reproducibility, avoiding different bytes under the same coordinates.
+19. A clean consumer verifies coordinates, metadata, read permissions, and a classpath independent of local build outputs.
+20. Usually a conflict/existing version or a policy forbidding redeploys; choose a new version and check repository policy.
+21. A developer's Maven Local does not transfer automatically to CI and may hold overwritten artifacts.
+22. **No.** Use the current Central Portal workflow/plugin.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Gradle User Manual — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): MavenPublication, publish, publishToMavenLocal, tasks, publication/repository mapping, checksum khác biệt, current Maven Central note.
-- [Gradle User Manual — Publishing Overview](https://docs.gradle.org/current/userguide/publishing_overview.html): publishing components, artifacts và Maven/Ivy repositories.
-- [Gradle User Manual — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): đọc dependencies, local/remote repositories và thứ tự resolve.
-- [Gradle User Manual — Supported Repository Types](https://docs.gradle.org/current/userguide/supported_repository_types.html): Maven Local location/nhược điểm khi dùng cho production.
-- [Gradle User Manual — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): HTTPS, authentication và credentials(PasswordCredentials).
-- [Gradle User Manual — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): credentials, trust và repository policies.
-- [Gradle API — RepositoryHandler.mavenLocal](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/dsl/RepositoryHandler.html): thứ tự xác định Maven Local path.
-- [Gradle API — MavenPublication](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/MavenPublication.html): identity, artifacts, pom, versionMapping.
-- [Gradle API — PublishToMavenLocal](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/tasks/PublishToMavenLocal.html): nhiệm vụ xuất bản Maven Local.
-- [Gradle API — PublishToMavenRepository](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/tasks/PublishToMavenRepository.html): nhiệm vụ xuất bản Maven repository đích.
-- [Gradle User Manual — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): java-library component và dependencies metadata.
-- [Gradle User Manual — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): cố định phiên bản Gradle cho build/release.
+- [Gradle User Manual — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, `publish`, `publishToMavenLocal`, tasks, publication/repository mapping, checksum differences, current Maven Central note.
+- [Gradle User Manual — Publishing Overview](https://docs.gradle.org/current/userguide/publishing_overview.html): publishing components, artifacts, and Maven/Ivy repositories.
+- [Gradle User Manual — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): reading dependencies, local/remote repositories, and resolution order.
+- [Gradle User Manual — Supported Repository Types](https://docs.gradle.org/current/userguide/supported_repository_types.html): Maven Local location and caveats for production use.
+- [Gradle User Manual — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): HTTPS, authentication, and `credentials(PasswordCredentials)`.
+- [Gradle User Manual — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): credentials, trust, and repository policies.
+- [Gradle API — RepositoryHandler.mavenLocal](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/dsl/RepositoryHandler.html): Maven Local path resolution order.
+- [Gradle API — MavenPublication](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/MavenPublication.html): identity, artifacts, `pom`, `versionMapping`.
+- [Gradle API — PublishToMavenLocal](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/tasks/PublishToMavenLocal.html): Maven Local publishing task.
+- [Gradle API — PublishToMavenRepository](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/tasks/PublishToMavenRepository.html): target Maven repository publishing task.
+- [Gradle User Manual — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `java-library` component and dependency metadata.
+- [Gradle User Manual — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinning the Gradle version for builds and releases.
 
-**Ghi nhớ:** **publishToMavenLocal** cài mọi Maven publications của project vào Maven Local của máy, hữu ích cho thử nghiệm consumer tại chỗ nhưng không chia sẻ tự động. **publish** gửi publications đến các destinations trong **publishing.repositories**, có thể là **file-based repository** hoặc **HTTPS server**; nó **không tự publishToMavenLocal**. Dùng named publish task khi chỉ muốn một nơi nhận, dùng credentials và version policy đúng khi upload remote, kiểm tra POM/JAR/metadata tại đích và xác minh bằng consumer sạch. Không để mavenLocal() trở thành nguồn phụ thuộc ẩn trong production/CI.
+**Remember:** **`publishToMavenLocal`** installs all Maven publications of a project into the machine's Maven Local, useful for local consumer testing yet never shared automatically. **`publish`** sends publications to destinations in **`publishing.repositories`**, whether a **file-based repository** or an **HTTPS server**; it **does not automatically `publishToMavenLocal`**. Use the named publish task when targeting a single destination, apply proper credentials and versioning policies for remote uploads, verify POM/JAR/metadata at the destination, and validate with a clean consumer. Never allow `mavenLocal()` to become a hidden dependency source in production or CI.

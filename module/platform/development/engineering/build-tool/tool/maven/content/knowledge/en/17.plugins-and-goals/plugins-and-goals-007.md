@@ -1,28 +1,28 @@
-# Dùng help:describe để đọc goal, tham số và yêu cầu thực thi trong Maven
+# Using help:describe to Inspect Goals, Parameters, and Execution Requirements in Maven
 
-## 1. Tại sao cần tra cứu metadata của plugin?
+## 1. Why Look Up Plugin Metadata?
 
-Khi chạy Maven, các bước như biên dịch Java, kiểm thử, xử lý resources, đóng gói JAR hoặc triển khai artifact được thực hiện chủ yếu thông qua **plugin goals**. Mỗi plugin có nhiều goal, mỗi goal lại có **tham số riêng**, các giá trị mặc định và yêu cầu riêng khi thực thi. Chỉ đọc tên goal không đủ để biết một flag có hợp lệ hay không.
+When running Maven, steps such as compiling Java, testing, processing resources, packaging JARs, or deploying artifacts are carried out primarily through **plugin goals**. Each plugin has multiple goals, and each goal has its own **parameters**, default values, and execution requirements. Simply reading a goal name is not enough to know whether a flag is valid.
 
-Ví dụ bạn muốn:
-- biết `compiler:compile` nhận `<release>` hay `<source>`, kiểu giá trị của chúng và cách truyền bằng `-D`;
-- tìm goal nào được cung cấp bởi `maven-compiler-plugin`;
-- biết goal cần một Maven project, cần resolve dependencies hay không;
-- xác định goal có default lifecycle phase, có hỗ trợ parallel build và có phải aggregator không;
-- phân biệt “goal được mô tả” với “goal đã được Maven thực sự chạy”;
-- giải thích khác biệt giữa phiên bản plugin đang đọc tài liệu và phiên bản thật trong dự án.
+For example, you might want to:
+- know whether `compiler:compile` accepts `<release>` or `<source>`, their value types, and how to pass them via `-D`;
+- find which goals are provided by `maven-compiler-plugin`;
+- know whether a goal requires a Maven project or dependency resolution;
+- check if a goal has a default lifecycle phase, supports parallel builds, and is an aggregator;
+- distinguish a "described goal" from a "goal Maven actually ran";
+- explain discrepancies between the plugin version whose docs you are reading and the actual version in your project.
 
-Maven Help Plugin có goal **`help:describe`** để tra cứu mô tả plugin hoặc một goal (Mojo). Nó đọc metadata mà plugin công bố, bao gồm **goals, parameters và các execution requirements**. Đây là một bước tra cứu trước khi chỉnh POM hoặc khi tìm hiểu vì sao lệnh Maven không hoạt động như dự kiến.
+Maven Help Plugin provides the **`help:describe`** goal to inspect the description of a plugin or a single goal (Mojo). It reads metadata published by the plugin, including **goals, parameters, and execution requirements**. This is a lookup step before editing a POM or when investigating why a Maven command behaves unexpectedly.
 
-> **Nguyên tắc cốt lõi:** chạy `help:describe` là **đọc thông tin**. Nó **không thực thi goal** được mô tả; muốn biên dịch, chạy test hoặc package thì phải gọi phase/goal thật bằng một lệnh riêng.
+> **Core rule:** running `help:describe` is **reading information**. It **does not execute the described goal**; to compile, run tests, or package, you must invoke the actual phase/goal in a separate command.
 
-Bài này dùng Maven 3.9.x, Maven Help Plugin 3.5.2, Maven Compiler Plugin 3.13.0 và Java 17 để có tên phiên bản cụ thể, nhưng cách tra cứu có thể áp dụng cho nhiều plugin khác.
+This lesson uses Maven 3.9.x, Maven Help Plugin 3.5.2, Maven Compiler Plugin 3.13.0, and Java 17 for concrete version numbers, though the lookup technique applies across many plugins.
 
-## 2. Những khái niệm cần phân biệt trước khi dùng help:describe
+## 2. Concepts to Distinguish Before Using `help:describe`
 
-### 2.1. Plugin là artifact; goal là thao tác do plugin cung cấp
+### 2.1. A Plugin Is an Artifact; a Goal Is an Operation Provided by the Plugin
 
-Plugin có tọa độ Maven, ví dụ:
+A plugin has Maven coordinates, for example:
 
 ```text
 groupId    = org.apache.maven.plugins
@@ -30,156 +30,156 @@ artifactId = maven-compiler-plugin
 version    = 3.13.0
 ```
 
-Plugin này có các goal như `compiler:compile` (biên dịch source chính) và `compiler:testCompile` (biên dịch test source). Goal còn được gọi là **Mojo** (*Maven plain Old Java Object*) trong ngữ cảnh Maven plugin descriptors.
+This plugin has goals such as `compiler:compile` (compiling main sources) and `compiler:testCompile` (compiling test sources). A goal is also called a **Mojo** (*Maven plain Old Java Object*) in the context of Maven plugin descriptors.
 
-Cú pháp gọi goal trực tiếp bằng prefix:
+Syntax to invoke a goal directly by prefix:
 
 ```bash
 mvn compiler:compile
 ```
 
-Cú pháp ghim tọa độ đầy đủ:
+Syntax pinning full coordinates:
 
 ```bash
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile
 ```
 
-Với dạng prefix ngắn `compiler:compile`, Maven phải phân giải plugin prefix và version theo cấu hình/metadata đang có. Dạng đầy đủ hữu ích khi muốn tái lập một lỗi ở đúng plugin version.
+With the short prefix `compiler:compile`, Maven must resolve the plugin prefix and version from current configuration/metadata. Full coordinates are useful when reproducing an issue on an exact plugin version.
 
-### 2.2. Goal không đồng nghĩa lifecycle phase
+### 2.2. A Goal Is Not Synonymous with a Lifecycle Phase
 
-`compile` là **phase của default build lifecycle**; `compiler:compile` là **goal thuộc Compiler Plugin**.
+`compile` is a **phase of the default build lifecycle**; `compiler:compile` is a **goal belonging to Compiler Plugin**.
 
 ```bash
 mvn compile
 ```
 
-yêu cầu Maven chạy các phase đến `compile`, bao gồm các goal được lifecycle mapping và POM gắn vào các phase thích hợp. Với project `packaging=jar` thông thường, một phần của bước này là `compiler:compile`.
+asks Maven to run phases up to `compile`, including goals bound by lifecycle mapping and the POM to the appropriate phases. For a typical `packaging=jar` project, part of this step is `compiler:compile`.
 
-Ngược lại:
+Conversely:
 
 ```bash
 mvn compiler:compile
 ```
 
-gọi goal compiler trực tiếp, không nhất thiết chạy tất cả những phase trước đó như khi gọi `mvn compile`. Nếu project cần tạo source/resource trước compile, kết quả hai cách có thể khác.
+invokes the compiler goal directly, without necessarily running all preceding phases as `mvn compile` does. If a project needs source/resource generation before compiling, results of the two approaches can differ.
 
-**`help:describe` hỗ trợ cả hai hướng tìm hiểu:**
-- `-Dcmd=compile`: hỏi về **phase** và lifecycle mapping theo project/packaging.
-- `-Dcmd=compiler:compile`: hỏi về **plugin goal**.
-- `-Dplugin=compiler -Dgoal=compile`: chọn đúng goal bên trong một plugin cụ thể.
+**`help:describe` supports both directions of lookup:**
+- `-Dcmd=compile`: asks about the **phase** and lifecycle mapping for the project/packaging.
+- `-Dcmd=compiler:compile`: asks about the **plugin goal**.
+- `-Dplugin=compiler -Dgoal=compile`: selects the exact goal inside a specific plugin.
 
-### 2.3. Plugin descriptor, effective POM và runtime là ba nguồn khác nhau
+### 2.3. Plugin Descriptor, Effective POM, and Runtime Are Three Different Sources
 
-Có ba câu hỏi riêng:
+There are three separate questions:
 
-1. **Goal có khả năng gì?** Xem `help:describe` và goal documentation của đúng plugin version.
-2. **Project đang cấu hình gì?** Xem `help:effective-pom`, parent, profile, `pluginManagement` và `<build><plugins>`.
-3. **Lần build thực sự làm gì?** Xem Maven execution log, test reports, output files và lỗi thực tế.
+1. **What can the goal do?** Check `help:describe` and goal documentation for the exact plugin version.
+2. **What is the project configuring?** Check `help:effective-pom`, parent, profiles, `pluginManagement`, and `<build><plugins>`.
+3. **What did the build actually do?** Check Maven execution logs, test reports, output files, and actual errors.
 
-Một plugin có parameter `release` không có nghĩa project đang đặt `release=17`; và một project đặt `release=17` không bảo đảm JDK hiện tại đủ mới để biên dịch. Không dùng một công cụ để thay thế tất cả những bằng chứng khác.
+A plugin having a `release` parameter does not mean the project sets `release=17`; and a project setting `release=17` does not guarantee the current JDK is new enough to compile it. Do not use one tool as a substitute for all other evidence.
 
-## 3. Lệnh help:describe đầy đủ và các tham số của chính nó
+## 3. Complete `help:describe` Command and Its Own Parameters
 
-Maven Help Plugin 3.5.2 cung cấp goal:
+Maven Help Plugin 3.5.2 provides the goal:
 
 ```text
 org.apache.maven.plugins:maven-help-plugin:3.5.2:describe
 ```
 
-Cách gọi ngắn:
+Short invocation:
 
 ```bash
 mvn help:describe -Dplugin=compiler
 ```
 
-Cách gọi đủ tọa độ để ghim version Help Plugin:
+Full coordinates pinning the Help Plugin version:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=compiler
 ```
 
-**Phân biệt hai phiên bản:** `maven-help-plugin:3.5.2` là **công cụ đang mô tả**, còn `maven-compiler-plugin:3.13.0` là **plugin được mô tả**. Ghim cả hai giúp tránh trả lời nhầm khi nhiều bản plugin cùng tồn tại trong local repository.
+**Distinguish the two versions:** `maven-help-plugin:3.5.2` is **the tool doing the describing**, while `maven-compiler-plugin:3.13.0` is **the plugin being described**. Pinning both avoids misleading answers when multiple versions of a plugin coexist in the local repository.
 
-### 3.1. Bảng tham số của help:describe
+### 3.1. Parameter Table for `help:describe`
 
-| Tham số truyền vào goal describe | Ý nghĩa | Ví dụ |
+| Parameter passed to describe goal | Meaning | Example |
 | --- | --- | --- |
-| `-Dplugin=...` | Xác định plugin bằng prefix, `groupId:artifactId` hoặc `groupId:artifactId:version` | `-Dplugin=compiler` |
-| `-Dgoal=...` | Chỉ xem một goal thuộc plugin đã chỉ định | `-Dgoal=compile` |
-| `-Ddetail=true` | Xem thông tin chi tiết hơn, nhất là parameters và requirements | `-Ddetail=true` |
-| `-Dminimal=true` | Yêu cầu báo cáo gọn hơn | `-Dminimal=true` |
-| `-Dcmd=...` | Mô tả một Maven command: phase, lifecycle hoặc goal | `-Dcmd=compile` |
-| `-DgroupId=...` | GroupId của plugin, dùng cùng artifactId | `-DgroupId=org.apache.maven.plugins` |
-| `-DartifactId=...` | ArtifactId của plugin, dùng cùng groupId | `-DartifactId=maven-compiler-plugin` |
-| `-Dversion=...` | Version plugin được mô tả khi chỉ định groupId/artifactId riêng | `-Dversion=3.13.0` |
-| `-Doutput=...` | Ghi báo cáo mô tả vào file UTF-8 thay vì in ra console | `-Doutput=compiler-describe.txt` |
+| `-Dplugin=...` | Identifies plugin by prefix, `groupId:artifactId`, or `groupId:artifactId:version` | `-Dplugin=compiler` |
+| `-Dgoal=...` | Shows only one goal belonging to the specified plugin | `-Dgoal=compile` |
+| `-Ddetail=true` | Shows detailed information, especially parameters and requirements | `-Ddetail=true` |
+| `-Dminimal=true` | Requests a more concise report | `-Dminimal=true` |
+| `-Dcmd=...` | Describes a Maven command: phase, lifecycle, or goal | `-Dcmd=compile` |
+| `-DgroupId=...` | GroupId of the plugin, used together with artifactId | `-DgroupId=org.apache.maven.plugins` |
+| `-DartifactId=...` | ArtifactId of the plugin, used together with groupId | `-DartifactId=maven-compiler-plugin` |
+| `-Dversion=...` | Version of the plugin to describe when specifying groupId/artifactId separately | `-Dversion=3.13.0` |
+| `-Doutput=...` | Writes description output to a UTF-8 file instead of console stdout | `-Doutput=compiler-describe.txt` |
 
-Không bắt buộc cung cấp đồng thời `-Dplugin` và bộ `-DgroupId/-DartifactId/-Dversion`. Chọn **một cách xác định plugin** rõ ràng.
+You do not need to supply both `-Dplugin` and `-DgroupId/-DartifactId/-Dversion` at the same time. Pick **one clear way to identify the plugin**.
 
-Các tên `plugin`, `goal`, `detail`, `cmd` là **tham số của Maven Help Plugin's describe goal**. Chúng không phải các tham số `release`, `fork` hoặc `outputDirectory` của Compiler Plugin. Đừng nhầm **công cụ mô tả** với **goal được mô tả**.
+The names `plugin`, `goal`, `detail`, and `cmd` are **parameters of Maven Help Plugin's describe goal**. They are not parameters like `release`, `fork`, or `outputDirectory` of Compiler Plugin. Do not confuse **the describing tool** with **the described goal**.
 
-### 3.2. Ba cách tra cứu cùng một plugin
+### 3.2. Three Ways to Look Up the Same Plugin
 
-**Dạng ngắn theo prefix:**
+**Short prefix form:**
 
 ```bash
 mvn help:describe -Dplugin=compiler
 ```
 
-Nhanh và tiện nhưng có thể chọn plugin version tùy project/plugin prefix resolution. Không dùng kết quả làm chứng cứ cho một version cụ thể nếu chưa xem đầu output.
+Quick and convenient, though it may pick a plugin version depending on project/prefix resolution. Do not treat the output as evidence for a specific version without checking the header of the output.
 
-**Dạng group/artifact/version tách trường:**
+**Separate group/artifact/version fields:**
 
 ```bash
 mvn help:describe -DgroupId=org.apache.maven.plugins -DartifactId=maven-compiler-plugin -Dversion=3.13.0
 ```
 
-Thích hợp khi đã biết tọa độ plugin.
+Suitable when plugin coordinates are already known.
 
-**Dạng ghim cả hai plugin versions và chọn goal:**
+**Pinning both plugin versions and selecting a goal:**
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=compile -Ddetail=true
 ```
 
-Đây là lệnh chính của bài. Dấu nháy quanh `-Dplugin=...` cũng phù hợp trên Linux/macOS và giúp tránh một số vấn đề truyền đối số của PowerShell. Lệnh này sẽ **mô tả** `compiler:compile` ở phiên bản 3.13.0, chứ không thực hiện biên dịch.
+This is the main command of the lesson. Quoting `"-Dplugin=..."` works on Linux/macOS and avoids argument-parsing quirks in PowerShell. This command **describes** `compiler:compile` at version 3.13.0 without performing compilation.
 
-## 4. Đọc từ tổng quan plugin đến một goal cụ thể
+## 4. Reading from Plugin Overview Down to a Specific Goal
 
-### Bước 1: xem toàn bộ goals
+### Step 1: View all goals
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0"
 ```
 
-Kết quả sẽ có thông tin plugin identity, goal prefix, mô tả và các goal mà descriptor công bố. Điều cần rút ra: plugin nào, version nào, và **goal nào thực sự tồn tại**. Một số plugin có nhiều goal nhưng không có nghĩa toàn bộ chúng chạy trong mọi lifecycle.
+The output displays plugin identity, goal prefix, description, and the goals published by the descriptor. Key takeaway: which plugin, which version, and **which goals actually exist**. A plugin may have several goals without all of them running in every lifecycle.
 
-### Bước 2: giới hạn vào đúng goal
+### Step 2: Narrow down to the exact goal
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=compile
 ```
 
-Đây là cách tránh phải đọc metadata của cả plugin khi bạn chỉ cần `compile`. Nếu muốn mô tả goal biên dịch test, thay `-Dgoal=compile` bằng `-Dgoal=testCompile`; hai goal liên quan nhưng yêu cầu, source roots và output có thể khác.
+This avoids reading metadata for the entire plugin when you only need `compile`. To describe the test compilation goal, replace `-Dgoal=compile` with `-Dgoal=testCompile`; the two goals are related, yet their requirements, source roots, and outputs differ.
 
-### Bước 3: bật chi tiết
+### Step 3: Enable details
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=compile -Ddetail=true
 ```
 
-Tùy descriptor và phiên bản công cụ, kết quả chi tiết có thể cho biết:
-- tên và mô tả của goal;
-- các thuộc tính như **requires project**, **requires dependency resolution**, **default phase**, **thread-safe** và **aggregator** khi được khai báo;
-- danh sách **parameters**, types, required/default values, user properties;
-- metadata từ version nào parameter xuất hiện, và thông tin khác nếu plugin công bố.
+Depending on the descriptor and tool version, detailed output can show:
+- goal name and description;
+- attributes such as **requires project**, **requires dependency resolution**, **default phase**, **thread-safe**, and **aggregator** when declared;
+- list of **parameters**, types, required/default values, user properties;
+- `Since` metadata indicating when a parameter was introduced, and other info published by the plugin.
 
-**Đừng kỳ vọng từng phiên bản plugin in chính xác các nhãn giống nhau**. Dựa vào ý nghĩa của trường, không sao chép một khối “output chính xác” từ phiên bản cũ làm tiêu chuẩn.
+**Do not expect every plugin version to print identical labels.** Rely on the meaning of each field rather than copying an "exact output" block from an old version as a rigid template.
 
-### Bước 4: tìm đúng vị trí cấu hình
+### Step 4: Find the right configuration location
 
-Nếu thấy Compiler Plugin parameter `release` hỗ trợ user property `maven.compiler.release`, có thể chọn một trong các cách cấu hình POM:
+If you see that Compiler Plugin's `release` parameter supports user property `maven.compiler.release`, you can pick one of the POM configuration options:
 
 ```xml
 <properties>
@@ -187,7 +187,7 @@ Nếu thấy Compiler Plugin parameter `release` hỗ trợ user property `maven
 </properties>
 ```
 
-hoặc plugin configuration:
+or plugin configuration:
 
 ```xml
 <build>
@@ -204,13 +204,13 @@ hoặc plugin configuration:
 </build>
 ```
 
-Đây là **hai đoạn XML riêng biệt**, không phải hai POM hoàn chỉnh. Chỉ dùng một nguồn cấu hình rõ ràng trong ví dụ thực hành để tránh khó phân biệt priority. User property thường cho phép chạy `mvn -Dmaven.compiler.release=17 compile`.
+These are **two separate XML snippets**, not two complete POMs. Use a single clear configuration source in hands-on examples to avoid precedence confusion. User properties also usually allow running `mvn -Dmaven.compiler.release=17 compile`.
 
-## 5. Cách đọc từng trường parameter: không đoán từ tên
+## 5. How to Read Each Parameter Field: Do Not Guess from Names
 
-### 5.1. Parameter name và XML element
+### 5.1. Parameter Name and XML Element
 
-Tên parameter là điểm bắt đầu để viết `<configuration>` của goal. Ví dụ `release` được biểu diễn là:
+The parameter name is the starting point for writing the goal's `<configuration>`. For instance, `release` is written as:
 
 ```xml
 <configuration>
@@ -218,177 +218,177 @@ Tên parameter là điểm bắt đầu để viết `<configuration>` của goa
 </configuration>
 ```
 
-Nhưng không phải tất cả parameters đều nhận một chuỗi đơn; list/map/file/boolean có cấu trúc khác. Xem **Parameter Details** và ví dụ của **đúng plugin version** khi cấu hình nested elements.
+However, not all parameters take a single string; lists/maps/files/booleans have different structures. Check **Parameter Details** and examples for the **exact plugin version** when configuring nested elements.
 
-### 5.2. Type có ý nghĩa gì?
+### 5.2. What Does Type Mean?
 
-Bảng thường gặp:
+Common table:
 
-| Type trong metadata | Cách hiểu |
+| Type in metadata | How to interpret |
 | --- | --- |
-| `String` | Giá trị chuỗi; có thể vẫn phải hợp lệ theo một tập giá trị |
+| `String` | String value; may still need to match a valid set of values |
 | `boolean` | true/false |
-| `File` | Đường dẫn file hoặc thư mục |
-| `List<String>` | Nhiều phần tử chuỗi, cần đúng cấu trúc XML mà plugin yêu cầu |
-| `int` hoặc số khác | Giá trị số; có thể bị giới hạn phạm vi |
-| `Map` / object | Cấu trúc phức hợp, phải đọc tài liệu |
+| `File` | File or directory path |
+| `List<String>` | Multiple string items, requiring the exact XML nesting expected by the plugin |
+| `int` or other numeric | Numeric value; may have valid range constraints |
+| `Map` / object | Complex structure; check documentation |
 
-Type **không có nghĩa plugin tự validate mọi giá trị trước khi build**. Ví dụ parameter kiểu String không chấp nhận mọi nội dung String về mặt nghiệp vụ; `release=banana` vẫn không phải lựa chọn hợp lệ để biên dịch Java.
+Type **does not mean the plugin validates every value before the build**. For example, a `String`-typed parameter does not accept any arbitrary string semantically; `release=banana` is still invalid for compiling Java.
 
-### 5.3. Required không đồng nghĩa bắt buộc truyền -D
+### 5.3. Required Does Not Mean You Must Pass `-D`
 
-Một parameter có thể được đánh dấu `Required: Yes` nhưng lại có **Default** lấy từ Maven model. Ví dụ `outputDirectory` của compiler goal có thể sử dụng expression từ project. Điều đó có nghĩa goal cần giá trị sau khi Maven đánh giá cấu hình, **không phải** bạn phải cung cấp `-DoutputDirectory` mỗi lần chạy.
+A parameter can be marked `Required: Yes` yet have a **Default** resolved from the Maven model. For example, `outputDirectory` of the compiler goal can use an expression from the project. That means the goal needs a value after Maven evaluates configuration—**not** that you must pass `-DoutputDirectory` on every run.
 
-Giá trị có thể đến từ:
-- giá trị mặc định trong descriptor;
-- `project.build.outputDirectory` hoặc Maven project model;
-- `<configuration>` trong POM/parent/plugin execution;
-- profile/user properties và các nguồn khác theo quy tắc Maven.
+Values can come from:
+- default values in the descriptor;
+- `project.build.outputDirectory` or the Maven project model;
+- `<configuration>` in the POM/parent/plugin execution;
+- profiles/user properties and other sources per Maven rules.
 
-Ngược lại, `Required: No` không cam kết goal luôn chạy được với mọi môi trường khi không truyền tham số. Nó vẫn có thể cần file input, JDK hoặc service bên ngoài.
+Conversely, `Required: No` does not guarantee the goal always runs in any environment without parameters. It may still require input files, a JDK, or external services.
 
-### 5.4. Default: hằng số hoặc biểu thức cần giải quyết
+### 5.4. Default: Constant or Expression to Resolve
 
-Metadata có thể có default là biểu thức, chẳng hạn:
+Metadata can specify a default expression, such as:
 
 ```text
 Parameter: outputDirectory
 Default: ${project.build.outputDirectory}
 ```
 
-Đây là **bản diễn giải trường metadata**, không khẳng định help:describe luôn in đúng hai dòng này. Maven còn phải nội suy `${project.build.outputDirectory}` trong ngữ cảnh POM thật (đối với project JAR thông dụng, thường hướng tới `target/classes`).
+This is a **paraphrase of metadata fields**, not a claim that `help:describe` always prints those exact two lines. Maven still has to interpolate `${project.build.outputDirectory}` in the real POM context (for standard JAR projects, typically resolving to `target/classes`).
 
-**Default không nhất thiết là giá trị cuối cùng**. Nếu POM override output directory hoặc plugin configuration, giá trị thực tế khi goal chạy có thể khác.
+**Default is not necessarily the final value.** If the POM overrides the output directory or plugin configuration, the effective runtime value when the goal runs may differ.
 
-### 5.5. User Property: tên đúng sau -D
+### 5.5. User Property: Exact Name After `-D`
 
-Compiler Plugin goal `compile` công bố parameter `release` với user property `maven.compiler.release`. Vì vậy có thể gọi:
+Compiler Plugin's `compile` goal publishes parameter `release` with user property `maven.compiler.release`. Thus you can run:
 
 ```bash
 mvn -Dmaven.compiler.release=17 compile
 ```
 
-**Không tự suy luận `-Drelease=17` cũng hoạt động**. Để cấu hình bằng CLI, dùng đúng tên **User Property** do plugin công bố. Một số parameters không có user property độc lập; khi đó bạn cần cấu hình trong POM/plugin phù hợp, không tự bịa cờ dòng lệnh.
+**Do not assume `-Drelease=17` also works.** For CLI configuration, use the exact **User Property** published by the plugin. Some parameters have no standalone user property; in those cases configure them in the POM/plugin rather than inventing CLI flags.
 
-### 5.6. Since, deprecated và plugin version
+### 5.6. Since, Deprecated, and Plugin Version
 
-Nếu parameter có trường `Since`, kiểm tra version plugin bạn đang dùng đã hỗ trợ chưa. Nếu parameter được đánh dấu deprecated, đọc lời giải thích/thay thế. Trang tài liệu Compiler Plugin mới có thể mô tả thêm parameters không có ở bản 3.13.0; luôn **ghim version trong lệnh `help:describe`** và ưu tiên tài liệu khớp version.
+If a parameter lists a `Since` field, verify that your plugin version supports it. If a parameter is marked deprecated, read the explanation/replacement. Newer Compiler Plugin doc pages may describe parameters absent from 3.13.0; always **pin the version in `help:describe`** and prefer version-matched documentation.
 
-Khi nâng plugin version, kiểm tra plugin requirements (Maven/JDK), các tham số bị đổi và compatibility trước khi dùng tính năng mới.
+When upgrading a plugin version, review plugin requirements (Maven/JDK), changed parameters, and compatibility before adopting new features.
 
-## 6. Yêu cầu thực thi của goal: đọc và hiểu đúng
+## 6. Execution Requirements of a Goal: Reading and Understanding Properly
 
-Đây là phần trọng tâm thứ hai của đề bài, bên cạnh parameters.
+This is the second central part of the topic alongside parameters.
 
-### 6.1. Requires a Maven project
+### 6.1. Requires a Maven Project
 
-Nếu metadata cho biết `Requires a Maven project to be executed`, goal cần một POM/ngữ cảnh project phù hợp. `compiler:compile` có yêu cầu đó.
+If metadata states `Requires a Maven project to be executed`, the goal needs a POM/project context. `compiler:compile` has this requirement.
 
-Đừng chạy `compiler:compile` ở thư mục rỗng rồi mong Maven tự đi tìm mọi file `.java` trên máy. Goal compiler còn cần source roots, output directories và thông tin project liên quan.
+Do not run `compiler:compile` in an empty directory expecting Maven to hunt down every `.java` file on your machine. The compiler goal also needs source roots, output directories, and project context.
 
-**Một số goal của Maven Help Plugin** có thể tra cứu metadata mà không cần project cụ thể, nhưng điều đó **không đồng nghĩa** goal mà nó đang mô tả cũng không cần project.
+**Some Maven Help Plugin goals** can look up metadata without a project, yet that **does not mean** the goal being described also requires no project.
 
-### 6.2. Requires dependency resolution
+### 6.2. Requires Dependency Resolution
 
-Goal `compiler:compile` có yêu cầu giải quyết project dependencies trong scope `compile` trước khi thực thi phần biên dịch. Nghĩa là Maven phải có những JAR phù hợp cho compile classpath, nếu project cần.
+The `compiler:compile` goal requires resolving project dependencies in the `compile` scope before executing compilation. That means Maven must obtain the JARs needed for the compile classpath, if the project declares any.
 
-Hệ quả:
-- repository không truy cập được hoặc dependency sai tọa độ có thể làm build thất bại trước khi thực sự biên dịch;
-- mô tả “scope compile” không có nghĩa plugin trở thành dependency compile của ứng dụng;
-- Maven plugin có **plugin classpath** riêng, còn ứng dụng có **project dependency graph** riêng;
-- goal khác có thể yêu cầu scope test hoặc yêu cầu khác, không được mặc định dùng giống compiler goal.
+Consequences:
+- an unreachable repository or bad dependency coordinates can fail the build before compilation begins;
+- "scope compile" does not make the plugin itself a compile dependency of the application;
+- a Maven plugin has its own **plugin classpath**, while the application has its own **project dependency graph**;
+- other goals may require `test` scope or different resolution, so do not assume all goals behave like the compiler goal.
 
-`help:describe` giúp đọc yêu cầu resolution; để biết **những dependency cụ thể nào được chọn**, dùng `dependency:tree`.
+`help:describe` shows resolution requirements; to see **which specific dependencies are chosen**, run `dependency:tree`.
 
-### 6.3. Default lifecycle phase không chứng minh goal tự chạy trong mọi project
+### 6.3. Default Lifecycle Phase Does Not Prove Automatic Execution in Every Project
 
-Metadata compiler goal có thể cho biết default phase là `compile`. Nhưng **một goal có default phase** và **một packaging lifecycle mapping gắn goal ấy** là hai khái niệm liên quan nhưng không giống nhau.
+Compiler goal metadata may state a default phase of `compile`. However, **a goal having a default phase** and **a packaging lifecycle mapping binding that goal** are related but distinct concepts.
 
-Với một project `packaging=jar` thông thường, `mvn compile` gọi compiler goal theo mapping. Với project `packaging=pom` hoặc custom packaging, mapping và executions có thể khác.
+For a standard `packaging=jar` project, `mvn compile` invokes the compiler goal via the mapping. For `packaging=pom` or custom packagings, mappings and executions can differ.
 
-Vì vậy hãy dùng:
-- `help:describe -Dcmd=compile` để xem thông tin phase trong context của project;
-- `help:effective-pom` để xem plugin executions;
-- Maven logs để biết chính xác goal nào đã chạy trong build.
+Therefore use:
+- `help:describe -Dcmd=compile` to inspect phase information in the project's context;
+- `help:effective-pom` to inspect plugin executions;
+- Maven logs to verify exactly which goals ran in a build.
 
-### 6.4. Thread-safe là thông tin về goal, không phải chứng nhận toàn hệ thống
+### 6.4. Thread-Safe Is Information About the Goal, Not a System-Wide Guarantee
 
-Maven Compiler Plugin goal `compile` được mô tả là thread-safe và hỗ trợ parallel builds. Điều đó giúp Maven quản lý reactor khi dùng `-T`, nhưng **không có nghĩa** các goal khác, custom scripts, annotation processors hoặc resource bên ngoài trong cùng build đều thread-safe.
+Maven Compiler Plugin's `compile` goal is described as thread-safe and supports parallel builds. This helps Maven manage the reactor with `-T`, yet **it does not mean** other goals, custom scripts, annotation processors, or external resources in the same build are thread-safe.
 
-Một goal không đánh dấu thread-safe có thể gây cảnh báo khi build parallel. Không nên bật `-T` chỉ vì riêng compiler goal có metadata tích cực. Phải xét toàn bộ lifecycle và dependency graph.
+A goal not marked thread-safe can trigger warnings in parallel builds. Do not enable `-T` solely because the compiler goal has positive metadata. Evaluate the entire lifecycle and dependency graph.
 
-### 6.5. Aggregator không phải aggregator POM
+### 6.5. Aggregator Is Not an Aggregator POM
 
-Một plugin goal có thể được đánh dấu **aggregator**. Help Plugin `help:describe` được công bố là aggregator goal; goal đó có semantics ở mức tổng hợp reactor. Trong khi đó **aggregator POM** là POM có `<modules>`.
+A plugin goal can be marked **aggregator**. Help Plugin's `help:describe` is published as an aggregator goal; that goal has reactor-wide aggregation semantics. Meanwhile, an **aggregator POM** is a POM with `<modules>`.
 
-Đừng nhầm:
-- `aggregator=true` ở plugin descriptor;
-- `<packaging>pom</packaging>` và `<modules>` ở project;
+Do not confuse:
+- `aggregator=true` in a plugin descriptor;
+- `<packaging>pom</packaging>` and `<modules>` in a project;
 - `requiresProject=true`;
 - `threadSafe=true`.
 
-Đây là các thuộc tính riêng. Một aggregator goal không có nghĩa nó sẽ biên dịch tất cả module giống `mvn compile`.
+These are separate attributes. An aggregator goal does not mean it compiles every module like `mvn compile`.
 
-### 6.6. Metadata không bao quát mọi yêu cầu ngoại vi
+### 6.6. Metadata Does Not Cover All External Prerequisites
 
-`help:describe` không thể xác minh mọi tiền đề ngoài Maven:
-- JDK/toolchain cần có phiên bản phù hợp;
-- goal deploy có thể cần credentials/quyền repository;
-- integration test có thể cần container/service/database;
-- goal xử lý file có thể cần input path tồn tại;
-- môi trường CI có thể thiếu variables hoặc quyền ghi.
+`help:describe` cannot verify external prerequisites outside Maven:
+- JDK/toolchains must have compatible versions;
+- deploy goals may require repository credentials/permissions;
+- integration tests may need containers/services/databases;
+- file-processing goals may require input paths to exist;
+- CI environments may lack variables or write permissions.
 
-**Đọc requirements là bước đầu, không thay thế chạy thử**. Với plugin đặc thù, luôn đọc tài liệu plugin version và kiểm tra môi trường thật.
+**Reading requirements is a first step, not a substitute for running tests.** For specialized plugins, always read version-specific plugin docs and verify the real environment.
 
-## 7. -Dcmd giúp phân biệt phase, lifecycle và plugin goal
+## 7. `-Dcmd` Helps Distinguish Phases, Lifecycles, and Plugin Goals
 
-### 7.1. Mô tả phase `compile`
+### 7.1. Describing the `compile` Phase
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dcmd=compile
 ```
 
-Lệnh này yêu cầu mô tả phase `compile` trong context project/packaging. Nó có thể hiển thị lifecycle và goal được mapping; **nó không chạy compiler**.
+This command asks for a description of the `compile` phase in the project/packaging context. It can display the lifecycle and mapped goals; **it does not run the compiler**.
 
-### 7.2. Mô tả goal `compiler:compile`
+### 7.2. Describing the `compiler:compile` Goal
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dcmd=compiler:compile" -Ddetail=true
 ```
 
-Đây là cách hỏi một Maven goal qua dạng command. Khi muốn kiểm soát phiên bản Compiler Plugin rõ ràng hơn, dùng `-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile` như mục 3.
+This queries a Maven goal using command syntax. When you want tighter control over the Compiler Plugin version, use `-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile` as shown in Section 3.
 
-### 7.3. Mô tả lifecycle `clean`
+### 7.3. Describing the `clean` Lifecycle
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dcmd=clean
 ```
 
-Maven có thể giải thích clean lifecycle với `pre-clean`, `clean` và `post-clean`. Lệnh trên **không xóa** `target`. Lệnh thực thi là:
+Maven can explain the clean lifecycle with `pre-clean`, `clean`, and `post-clean`. The command above **does not delete** `target`. The executing command is:
 
 ```bash
 mvn clean
 ```
 
-Đó là hai hành động hoàn toàn khác nhau. Không nên nhầm việc dùng Help Plugin với việc chạy lifecycle chỉ vì cả hai chứa tên `clean`.
+Those are two completely different actions. Do not confuse using Help Plugin with running a lifecycle merely because both contain the word `clean`.
 
-### 7.4. Tự đọc tham số của chính help:describe
+### 7.4. Reading the Parameters of `help:describe` Itself
 
-`help:describe` là một goal, nên cũng có metadata của chính nó. Dùng:
+`help:describe` is itself a goal, so it also has metadata. Run:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:help -Ddetail=true -Dgoal=describe
 ```
 
-Goal `help:help` (ở đây gọi bằng tọa độ đầy đủ) cung cấp tài liệu tham số cho các goal **trong Help Plugin**. Khi mục tiêu là xem Compiler Plugin, dùng `help:describe` với `-Dplugin=compiler`.
+The `help:help` goal (invoked here by full coordinates) documents parameters for goals **inside Help Plugin**. When the target is inspecting Compiler Plugin, use `help:describe` with `-Dplugin=compiler`.
 
-Một số plugin cũng có goal `plugin-prefix:help` riêng, nhưng không nên mặc định tất cả plugin hỗ trợ cùng loại help goal. `help:describe` là cách chung để tra cứu plugin descriptor.
+Some plugins also provide their own `plugin-prefix:help` goal, though you should not assume every plugin supports an identical help goal. `help:describe` is the general mechanism for inspecting plugin descriptors.
 
-## 8. Thực hành đầy đủ: Maven 3.9.x + Java 17
+## 8. Complete Hands-On Lab: Maven 3.9.x + Java 17
 
-Ta tạo project đơn giản với một `pom.xml` và một Java class. Mục đích không chỉ là làm Hello World mà là thấy rõ sự khác nhau giữa **mô tả goal**, **chạy phase compile** và **chạy code đã biên dịch**.
+We create a simple project with a `pom.xml` and a Java class. The goal is not just Hello World, but clearly seeing the difference between **describing a goal**, **running the compile phase**, and **running compiled code**.
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory Structure
 
 ```text
 describe-lab/
@@ -402,9 +402,9 @@ describe-lab/
                         └── App.java
 ```
 
-Mở terminal ở thư mục `describe-lab`. Cần Maven 3.9.x và JDK 17+, kết nối repository khi phải tải plugin lần đầu.
+Open a terminal in `describe-lab`. Requires Maven 3.9.x and JDK 17+, with repository access to download plugins on the first run.
 
-### 8.2. Tệp `pom.xml` hoàn chỉnh
+### 8.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -434,14 +434,14 @@ Mở terminal ở thư mục `describe-lab`. Cần Maven 3.9.x và JDK 17+, kế
 </project>
 ```
 
-Giải thích:
-- `packaging=jar` chọn lifecycle mapping thông dụng.
-- `maven.compiler.release=17` yêu cầu compile theo Java 17 khi JDK hỗ trợ.
-- `maven-compiler-plugin:3.13.0` ghim version đúng với goal sẽ tra cứu.
-- Không cần khai báo thư viện ngoài vì code sử dụng JDK.
-- Mã POM này **không tự chạy** khi bạn gọi `help:describe`; nó là ngữ cảnh của các lệnh Maven.
+Explanation:
+- `packaging=jar` selects standard lifecycle mappings.
+- `maven.compiler.release=17` requests compilation targeting Java 17 when supported by the JDK.
+- `maven-compiler-plugin:3.13.0` pins the exact version matching the goal we will inspect.
+- No external libraries are needed because the code uses the JDK.
+- This POM **does not execute compilation by itself** when you run `help:describe`; it simply provides the project context for Maven commands.
 
-### 8.3. Tệp `src/main/java/com/example/describe/App.java`
+### 8.3. File `src/main/java/com/example/describe/App.java`
 
 ```java
 package com.example.describe;
@@ -456,118 +456,118 @@ public final class App {
 }
 ```
 
-Đây là một class Java 17 hoàn chỉnh có `main(String[] args)`. Path source khớp package và tên class. Sau khi biên dịch thành công, file bytecode thường nằm dưới `target/classes/com/example/describe/App.class`.
+This is a complete Java 17 class with `main(String[] args)`. The source path matches the package and class name. After successful compilation, bytecode normally resides under `target/classes/com/example/describe/App.class`.
 
-### 8.4. Bước 1 — xác định Maven và Java phiên bản nào đang chạy
+### 8.4. Step 1 — Check Which Maven and Java Versions Are Running
 
 ```bash
 mvn -version
 ```
 
-Nếu Maven đang dùng JDK 11 mà POM đòi `release=17`, compiler có thể lỗi vì JDK không hỗ trợ target này, trừ khi có toolchain/compiler cấu hình riêng. **Đây là lỗi môi trường biên dịch, không phải lỗi `help:describe`.**
+If Maven is running on JDK 11 while the POM requests `release=17`, the compiler may fail because that JDK does not support that target, unless a toolchain or custom compiler is configured. **That is a compile-environment error, not a `help:describe` error.**
 
-### 8.5. Bước 2 — mô tả Compiler Plugin, chưa biên dịch
+### 8.5. Step 2 — Describe Compiler Plugin Without Compiling Yet
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=compile -Ddetail=true
 ```
 
-Hãy tìm thông tin dạng:
+Look for information like:
 
-| Điều cần tìm | Ý nghĩa |
+| Item to look for | Meaning |
 | --- | --- |
-| `maven-compiler-plugin:3.13.0` | Chính xác plugin version đang mô tả |
-| `compile` | Goal đang mô tả |
-| Requires project | Có, goal cần Maven project |
+| `maven-compiler-plugin:3.13.0` | Exact plugin version being described |
+| `compile` | Goal being described |
+| Requires project | Yes, the goal requires a Maven project |
 | Requires dependency resolution | Scope `compile` |
 | Default phase | `compile` |
-| Thread-safe | Goal công bố hỗ trợ parallel execution |
-| `release` | Parameter của compiler goal |
-| `maven.compiler.release` | User property cho parameter `release` |
-| `outputDirectory` | Nơi class output được ghi, thường từ project model |
+| Thread-safe | Goal declares support for parallel execution |
+| `release` | Parameter of the compiler goal |
+| `maven.compiler.release` | User property for the `release` parameter |
+| `outputDirectory` | Where compiled class output is written, usually from the project model |
 
-Đây là **bảng diễn giải metadata kỳ vọng**, không phải bản chép nguyên văn log. Dạng hiển thị phụ thuộc Help Plugin và descriptor/version Compiler Plugin.
+This is an **expected metadata interpretation table**, not a verbatim copy of logs. Display formatting depends on Help Plugin and the Compiler Plugin descriptor/version.
 
-**Lưu ý:** dù lệnh mô tả thành công, nó **không sinh ra** `App.class`. Nếu thư mục `target/classes` đã có từ lần build cũ, cần phân biệt dữ liệu cũ với kết quả của thao tác hiện tại.
+**Note:** even if the describe command succeeds, it **does not produce** `App.class`. If `target/classes` already exists from a previous build, distinguish old data from the result of the current operation.
 
-### 8.6. Bước 3 — so sánh phase và goal
+### 8.6. Step 3 — Compare Phase and Goal
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dcmd=compile
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dcmd=compiler:compile" -Ddetail=true
 ```
 
-Lệnh đầu hỏi thông tin **phase compile**, lệnh sau hỏi **goal compiler:compile**. Cả hai đều là lệnh tra cứu; không thay thế `mvn compile`.
+The first command queries the **`compile` phase**; the second queries the **`compiler:compile` goal**. Both are lookup commands; neither replaces `mvn compile`.
 
-### 8.7. Bước 4 — thực sự biên dịch
+### 8.7. Step 4 — Actually Compile
 
 ```bash
 mvn clean compile
 ```
 
-Maven chạy clean lifecycle và default lifecycle đến `compile`; ở ví dụ này compiler biên dịch `App.java` và tạo `target/classes/com/example/describe/App.class` nếu build thành công.
+Maven runs the clean lifecycle and the default lifecycle up to `compile`; in this example, the compiler compiles `App.java` and creates `target/classes/com/example/describe/App.class` on a successful build.
 
-### 8.8. Bước 5 — chạy Java và xem stdout chính xác
+### 8.8. Step 5 — Run Java and Observe Exact stdout
 
 ```bash
 java -cp target/classes com.example.describe.App
 ```
 
-Dòng **stdout chỉ của lệnh Java**:
+**Stdout from the Java command alone:**
 
 ```text
 Hello, Maven help:describe!
 ```
 
-Log `mvn clean compile` có thể khác nhau tùy Maven/JDK/cache và tình trạng repository. **Dòng trên không phải toàn bộ stdout của Maven**; nó là kết quả trực tiếp của `System.out.println` trong Java.
+Logs from `mvn clean compile` can vary depending on Maven/JDK/cache and repository state. **The line above is not the full stdout of Maven**; it is the direct output of `System.out.println` in Java.
 
-### 8.9. Bước 6 — dùng đúng tên user property
+### 8.9. Step 6 — Use the Exact User Property Name
 
-Metadata của `release` cung cấp user property `maven.compiler.release`. Có thể dùng:
+Metadata for `release` exposes user property `maven.compiler.release`. You can run:
 
 ```bash
 mvn -Dmaven.compiler.release=17 clean compile
 ```
 
-Ở POM trên, property vốn đã là 17 nên ví dụ này không tạo khác biệt có thể nhìn thấy; nó nhằm minh họa **cách dùng tên user property đúng**. Đừng dùng `-Drelease=17` chỉ vì parameter tên `release`.
+In the POM above, the property is already 17, so this example produces no visible difference; it illustrates **using the right user property name**. Never use `-Drelease=17` merely because the parameter is named `release`.
 
-Nếu đổi release thành 21 trên JDK 17, có thể gặp lỗi `release version 21 not supported`. Không xem đó là mâu thuẫn của Help Plugin: mô tả metadata không đảm bảo compiler/JDK đang có đủ khả năng.
+If you change release to 21 on JDK 17, you may encounter `release version 21 not supported`. Do not treat that as a contradiction in Help Plugin: describing metadata does not guarantee your installed compiler/JDK supports that target.
 
-## 9. Lưu mô tả vào file và xem effective configuration
+## 9. Saving Descriptions to a File and Checking Effective Configuration
 
-### 9.1. Dùng -Doutput
+### 9.1. Using `-Doutput`
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=compile -Ddetail=true -Doutput=compiler-describe.txt
 ```
 
-`-Doutput` yêu cầu Help Plugin ghi mô tả ra file `compiler-describe.txt` bằng UTF-8. File đó là **tài liệu đầu ra của Help Plugin**, không phải source/build artifact của Compiler Plugin. Nếu plugin không in phần mô tả dài ra console khi có `-Doutput`, hãy mở file đã chỉ định.
+`-Doutput` instructs Help Plugin to write the description to `compiler-describe.txt` in UTF-8. That file is a **documentation output of Help Plugin**, not a source/build artifact of Compiler Plugin. If the plugin does not print the long description to the console when `-Doutput` is set, open the specified file.
 
-### 9.2. Xem effective POM
+### 9.2. Inspecting the Effective POM
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-`help:effective-pom` cho biết POM sau parent/profile/interpolation và cấu hình build phù hợp. Ở ví dụ, tìm `maven-compiler-plugin` version `3.13.0` và property `maven.compiler.release`.
+`help:effective-pom` shows the POM after parent/profile/interpolation and relevant build configuration. In the example, look for `maven-compiler-plugin` version `3.13.0` and property `maven.compiler.release`.
 
-So sánh:
-- **`help:describe`:** goal hỗ trợ gì, các parameter/requirements nào tồn tại?
-- **`help:effective-pom`:** project đã cấu hình/nhận version/plugin/values gì?
-- **`mvn -X compile`:** Maven thực sự chọn plugin/execution configuration như thế nào? Log debug rất dài và có thể chứa thông tin hạ tầng, cần lọc trước khi chia sẻ.
+Comparison:
+- **`help:describe`:** what does the goal support, and what parameters/requirements exist?
+- **`help:effective-pom`:** what has the project configured/inherited for versions/plugins/values?
+- **`mvn -X compile`:** how did Maven actually select plugin/execution configurations? Debug logs are very long and can expose infrastructure info, so redact before sharing.
 
-### 9.3. Plugin version được mô tả khác với plugin version thực thi
+### 9.3. Described Plugin Version Differs from Executed Plugin Version
 
-Bạn có thể dùng `help:describe` để đọc Compiler Plugin 3.13.0 dù project thực tế đang chạy version khác. Vì thế:
-1. Lấy version thực tế từ `help:effective-pom` hoặc Maven build log.
-2. Truyền **đúng version đó** trong `-Dplugin=groupId:artifactId:version`.
-3. Nếu có hướng dẫn dùng option mới, xác minh option đã tồn tại ở version đang chạy.
+You can run `help:describe` on Compiler Plugin 3.13.0 even if your project actually runs a different version. Therefore:
+1. Obtain the actual version from `help:effective-pom` or Maven build logs.
+2. Pass **that exact version** in `-Dplugin=groupId:artifactId:version`.
+3. If a guide suggests a new option, verify the option already exists in the version you are running.
 
-`mvn -version` chỉ cho biết Maven/JDK, không tự nói compiler plugin version.
+`mvn -version` only reports Maven/JDK; it does not report the compiler plugin version.
 
-## 10. Plugin execution trong POM khác metadata goal
+## 10. POM Plugin Executions Differ from Goal Metadata
 
-Trong POM, plugin có thể được cấu hình ở cấp chung hoặc theo từng execution:
+In a POM, a plugin can be configured at the plugin level or per execution:
 
 ```xml
 <plugin>
@@ -589,122 +589,122 @@ Trong POM, plugin có thể được cấu hình ở cấp chung hoặc theo t�
 </plugin>
 ```
 
-Đây là **đoạn minh họa cấu trúc execution**, không dán vào POM runnable ở mục 8. Với `packaging=jar` mặc định, compiler goal vốn đã được mapping vào phase compile; thêm một execution nữa có thể làm compilation được yêu cầu thêm lần nữa.
+This is an **illustrative execution structure snippet**; do not paste it into the runnable POM in Section 8. With default `packaging=jar`, the compiler goal is already mapped to the compile phase; adding another execution can trigger compilation an extra time.
 
-`help:describe` có thể cho biết parameter `showWarnings` thuộc goal nào và User Property nào, nhưng **không tự cho bạn biết mọi execution được merge thế nào trong project**. Phải xem `help:effective-pom` và log lifecycle nếu muốn hiểu số lần goal chạy.
+`help:describe` can show which goal and User Property `showWarnings` belongs to, yet it **does not automatically tell you how all executions merge in your project**. Inspect `help:effective-pom` and lifecycle logs to see how many times a goal runs.
 
-### 10.1. Goal có thể có default phase mà vẫn chưa được bind tự động
+### 10.1. A Goal Can Have a Default Phase Yet Still Not Be Automatically Bound
 
-Default phase trong descriptor là **metadata của goal**. Việc Maven chạy goal lúc nào còn liên quan packaging lifecycle mappings và những `<execution>` trong POM. Vì vậy khi chạy `mvn verify`, đừng đọc default phase của một plugin rồi khẳng định nó chắc chắn có mặt trong mọi project.
+The default phase in the descriptor is **goal metadata**. When Maven runs a goal depends on packaging lifecycle mappings and `<execution>` elements in the POM. Therefore, when running `mvn verify`, do not read a plugin's default phase and assume it is definitely present in every project.
 
-### 10.2. Các goal trong cùng một plugin có thể khác metadata
+### 10.2. Goals Within the Same Plugin Can Have Different Metadata
 
-`compiler:compile` và `compiler:testCompile` đều là goal của Compiler Plugin nhưng xử lý source roots/dependencies và output khác nhau. Nếu cần config test compiler, hãy mô tả riêng:
+`compiler:compile` and `compiler:testCompile` are both Compiler Plugin goals, yet they handle different source roots, dependencies, and outputs. If configuring the test compiler, describe it separately:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:describe "-Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0" -Dgoal=testCompile -Ddetail=true
 ```
 
-Đừng lấy danh sách parameters của `compile` rồi giả định `testCompile` hoàn toàn tương đồng. Với những plugin có nhiều goals, luôn lưu **plugin GAV và goal cụ thể** trong tài liệu/issue.
+Do not take `compile`'s parameter list and assume `testCompile` is completely identical. For plugins with multiple goals, always record **both plugin GAV and specific goal** in docs/issues.
 
-## 11. Lỗi thường gặp khi dùng help:describe
+## 11. Common Errors When Using `help:describe`
 
-| Triệu chứng | Cách kiểm tra và xử lý |
+| Symptom | How to check and resolve |
 | --- | --- |
-| `No plugin found for prefix 'compiler'` | Prefix resolution không tìm được plugin; thử GAV đầy đủ |
-| `Plugin ... could not be resolved` | Kiểm tra GAV/version, repository, mirror, proxy, credentials, offline/cache |
-| Mô tả quá ngắn | Thêm `-Dgoal=... -Ddetail=true` |
-| Output quá dài | Chọn đúng goal bằng `-Dgoal=...`; tránh mô tả toàn bộ plugin |
-| Chỉ truyền `-Dgoal=compile` | Cần plugin để biết goal compile thuộc plugin nào |
-| Nhầm `-Dcmd=compile` và `-Dgoal=compile` | `cmd` mô tả phase/command; `goal` mô tả goal trong plugin đã chọn |
-| Mô tả bản 3.13.0 nhưng build dùng bản khác | Xem effective POM, pluginManagement, parent và Maven log |
-| `-Dmaven.compiler.release=17` vẫn lỗi target | Kiểm tra JDK/toolchains và plugin version đang chạy |
-| `-Drelease=17` không tác động | Phải dùng đúng User Property, ví dụ `maven.compiler.release` |
-| Required: Yes nhưng không truyền `-D` | Có thể parameter có default expression hoặc được inject từ model |
-| Mô tả `outputDirectory` khác đường dẫn thấy ở build | Có thể project override outputDirectory hoặc plugin configuration |
-| `help:describe` thành công nhưng chưa có class | Đúng, lệnh mô tả **không thực thi** `compiler:compile` |
-| Gọi goal trực tiếp khác gọi phase | `mvn compiler:compile` không tương đương mọi bước của `mvn compile` |
-| `-Doutput=...` không in mô tả trên terminal | Kết quả đang được ghi vào file |
-| PowerShell truyền `-D...` gây lỗi parse | Thử bao trọn đối số như `"-Dplugin=..."` |
-| Có thông tin thread-safe nhưng `-T` vẫn cảnh báo | Các plugin/goals khác trong build có thể không thread-safe |
-| Plugin docs mới có parameter mà lệnh mô tả không thấy | Bạn đang dùng plugin version cũ; so khớp đúng version |
-| Project nhiều module khó phân biệt context | Dùng `-f path/to/pom.xml` khi cần và xem mục aggregator/phase |
-| `help:effective-pom` không in default parameter của plugin | Effective POM không phải bản sao plugin descriptor; cần cả hai lệnh |
-| Lỗi mạng khi mô tả plugin dù không build | `help:describe` có thể phải tải Help Plugin hoặc metadata plugin được mô tả |
+| `No plugin found for prefix 'compiler'` | Prefix resolution could not locate plugin; try full GAV |
+| `Plugin ... could not be resolved` | Check GAV/version, repository, mirror, proxy, credentials, offline/cache |
+| Description is too brief | Add `-Dgoal=... -Ddetail=true` |
+| Output is too long | Target a specific goal with `-Dgoal=...`; avoid describing the whole plugin |
+| Passed only `-Dgoal=compile` | `-Dplugin` is needed so Maven knows which plugin owns `compile` |
+| Confused `-Dcmd=compile` and `-Dgoal=compile` | `cmd` describes phase/command; `goal` describes a goal in a selected plugin |
+| Described 3.13.0 but build uses another version | Check effective POM, pluginManagement, parent, and Maven logs |
+| `-Dmaven.compiler.release=17` still fails target check | Check JDK/toolchains and running plugin version |
+| `-Drelease=17` has no effect | Must use the right User Property, e.g., `maven.compiler.release` |
+| Required: Yes even without passing `-D` | Parameter may have a default expression or model injection |
+| Described `outputDirectory` differs from build path | Project may override outputDirectory or plugin configuration |
+| `help:describe` succeeds yet no `.class` exists | Expected: describe **does not execute** `compiler:compile` |
+| Direct goal invocation differs from phase invocation | `mvn compiler:compile` is not equivalent to all steps of `mvn compile` |
+| `-Doutput=...` prints no description in terminal | Output was written to the file |
+| PowerShell `-D...` causes parse errors | Quote the full argument like `"-Dplugin=..."` |
+| Shows thread-safe yet `-T` still warns | Other plugins/goals in the build may not be thread-safe |
+| New plugin docs list a parameter not shown by describe | You are running an older plugin version; match versions |
+| Multi-module project context is unclear | Use `-f path/to/pom.xml` when needed and check aggregator/phase |
+| `help:effective-pom` omits plugin default parameters | Effective POM is not a copy of the plugin descriptor; use both |
+| Network error while describing without building | `help:describe` may need to download Help Plugin or the described plugin's metadata |
 
-### 11.1. Vì sao help:describe có thể thất bại trong chế độ offline?
+### 11.1. Why Can `help:describe` Fail in Offline Mode?
 
-`help:describe` không chạy Compiler Plugin, nhưng nó vẫn cần **phân giải Help Plugin và thông tin plugin được mô tả**. Nếu các artifact cần thiết chưa có trong local repository, chạy offline `-o` có thể lỗi. Đây là vấn đề resolution/cache, không phải thiếu source Java.
+`help:describe` does not execute Compiler Plugin, yet it still needs to **resolve Help Plugin and metadata for the described plugin**. If required artifacts are absent from the local repository, running offline `-o` can fail. This is a resolution/cache issue, not missing Java sources.
 
-Kiểm tra mạng, mirror/proxy/repository, plugin version và settings; nếu phải debug sâu, dùng `mvn -e` hoặc `-X` có chọn lọc. Không chia sẻ nguyên log có credentials, đường dẫn nội bộ hoặc token.
+Check network, mirrors/proxies/repositories, plugin versions, and settings; if deeper debugging is needed, run `mvn -e` or `-X` selectively. Do not share raw logs containing credentials, internal paths, or tokens.
 
-### 11.2. Đừng dựa vào một phần output để kết luận goal an toàn
+### 11.2. Do Not Rely on Partial Output to Conclude a Goal Is Safe
 
-Một goal metadata cho biết `threadSafe=true` không có nghĩa tất cả plugin trong reactor thread-safe. `Required: No` cũng không có nghĩa goal không cần JDK, file hoặc service. `Default phase=compile` không có nghĩa mọi project đóng gói `pom` sẽ compile code.
+Goal metadata showing `threadSafe=true` does not mean every plugin in the reactor is thread-safe. `Required: No` does not mean the goal needs no JDK, files, or services. `Default phase=compile` does not mean every `pom`-packaged project will compile code.
 
-Luôn kết hợp:
-1. Metadata goal từ `help:describe`.
-2. Cấu hình project từ `help:effective-pom`.
-3. Plugin docs đúng version.
-4. Kết quả Maven thực thi và test đại diện.
+Always combine:
+1. Goal metadata from `help:describe`.
+2. Project configuration from `help:effective-pom`.
+3. Version-matched plugin docs.
+4. Actual Maven execution and representative tests.
 
-## 12. Quy trình thực tế khi đọc một plugin goal chưa biết
+## 12. Practical Workflow When Reading an Unfamiliar Plugin Goal
 
-1. **Ghi đúng plugin GAV và goal từ log lỗi hoặc POM.** Đừng chỉ dựa vào tên prefix.
-2. **Xem plugin overview** bằng `help:describe -Dplugin=groupId:artifactId:version`.
-3. **Xem goal chi tiết** bằng `-Dgoal=... -Ddetail=true`.
-4. **Ghi các parameter quan trọng**: Name, Type, Required, Default, User Property, Since, deprecated nếu có.
-5. **Ghi các execution requirements**: Requires Project, Requires Dependency Resolution, Default Phase, Thread-safe, Aggregator nếu được công bố.
-6. **Đọc effective POM** của đúng module để tìm cấu hình và executions đã áp dụng.
-7. **Thử một thay đổi nhỏ**, dùng CLI user property đúng hoặc plugin configuration được tài liệu hỗ trợ.
-8. **Chạy lifecycle/goal thực tế**, kiểm tra class output, test reports và hành vi của ứng dụng.
-9. **Ghi lại lý do và phiên bản** để đồng đội/CI có thể lặp lại kết quả.
+1. **Record the exact plugin GAV and goal from the error log or POM.** Do not rely solely on prefix names.
+2. **Inspect the plugin overview** using `help:describe -Dplugin=groupId:artifactId:version`.
+3. **Inspect the goal in detail** using `-Dgoal=... -Ddetail=true`.
+4. **Note key parameters**: Name, Type, Required, Default, User Property, Since, deprecated if any.
+5. **Note execution requirements**: Requires Project, Requires Dependency Resolution, Default Phase, Thread-safe, Aggregator if published.
+6. **Read the effective POM** of the right module to locate applied configs and executions.
+7. **Test one small change** using the right CLI user property or documented plugin configuration.
+8. **Run the actual lifecycle/goal**, checking class outputs, test reports, and application behavior.
+9. **Document the rationale and versions** so teammates/CI can reproduce the outcome.
 
-Với plugin đặc thù yêu cầu database, Docker, network hoặc deploy credentials, thêm một bước kiểm tra các yêu cầu ngoại vi của plugin docs. Không dùng Help Plugin như công cụ xác minh trạng thái các service ấy.
+For specialized plugins requiring databases, Docker, network, or deploy credentials, add a step checking external prerequisites in plugin docs. Do not use Help Plugin to verify the status of those services.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-**Bài tập 1:** Lệnh nào tra cứu và lệnh nào thực thi?
+**Exercise 1:** Which command inspects metadata and which executes?
 
 ```bash
 mvn help:describe -Dplugin=compiler -Dgoal=compile -Ddetail=true
 mvn compile
 ```
 
-Đáp án: lệnh đầu **mô tả**, lệnh sau **thực thi lifecycle đến compile**.
+Answer: the first **describes**; the second **executes the lifecycle up to compile**.
 
-**Bài tập 2:** Bạn thấy parameter `release` có User Property `maven.compiler.release`. Muốn đặt Java 17, nên dùng `-Drelease=17` hay `-Dmaven.compiler.release=17`? Đáp án: **`-Dmaven.compiler.release=17`**.
+**Exercise 2:** You see parameter `release` has User Property `maven.compiler.release`. To set Java 17, should you use `-Drelease=17` or `-Dmaven.compiler.release=17`? Answer: **`-Dmaven.compiler.release=17`**.
 
-**Bài tập 3:** Parameter `outputDirectory` được đánh dấu required nhưng có default expression từ project. Bạn có bắt buộc nhập `-DoutputDirectory` mỗi lần? **Không**, Maven có thể tính giá trị từ model/config.
+**Exercise 3:** Parameter `outputDirectory` is marked required yet has a default expression from the project. Must you enter `-DoutputDirectory` every time? **No**, Maven can compute the value from the model/config.
 
-**Bài tập 4:** `-Dcmd=compile` hỏi thông tin gì? **Một phase**. `-Dcmd=compiler:compile` hỏi thông tin gì? **Một plugin goal**.
+**Exercise 4:** What does `-Dcmd=compile` ask about? **A phase**. What does `-Dcmd=compiler:compile` ask about? **A plugin goal**.
 
-**Bài tập 5:** Goal compiler:compile yêu cầu dependency resolution scope compile. Điều đó có nghĩa Maven sẽ dùng toàn bộ các JAR tồn tại trong `~/.m2`? **Không**; chỉ những dependency được project phân giải cho scope phù hợp.
+**Exercise 5:** Goal `compiler:compile` requires dependency resolution for scope `compile`. Does that mean Maven puts every JAR in `~/.m2` on the classpath? **No**; only dependencies resolved by the project for the appropriate scope.
 
-**Bài tập 6:** Một goal thread-safe có bảo đảm mọi custom script trong build an toàn khi chạy `mvn -T 4` không? **Không**.
+**Exercise 6:** Does a thread-safe goal guarantee every custom script in the build is safe with `mvn -T 4`? **No**.
 
-**Bài tập 7:** Lệnh `help:describe` mô tả Compiler Plugin version 3.13.0 nhưng build log hiện 3.12.1. Kết quả mô tả có chắc phản ánh plugin đang thực thi không? **Không**; phải mô tả đúng version thực tế.
+**Exercise 7:** `help:describe` describes Compiler Plugin version 3.13.0, while build logs show 3.12.1. Does the description reliably reflect the executing plugin? **No**; describe the exact active version.
 
-**Bài tập 8:** Chạy `-Dgoal=testCompile -Ddetail=true` cho cùng Compiler Plugin 3.13.0. So sánh source roots, dependency resolution và output với `compile`. Tại sao không nên sao chép config hai goal mà không kiểm tra?
+**Exercise 8:** Run `-Dgoal=testCompile -Ddetail=true` for the same Compiler Plugin 3.13.0. Compare source roots, dependency resolution, and outputs with `compile`. Why should you not copy configuration between the two goals without checking?
 
-## 14. Checklist trước khi thay plugin configuration
+## 14. Checklist Before Changing Plugin Configuration
 
-- [ ] Đã biết đúng **plugin groupId:artifactId:version** và goal.
-- [ ] Đã gọi `help:describe` với `-Dgoal=... -Ddetail=true`.
-- [ ] Đã phân biệt Name, Type, Required, Default, User Property và Since của parameter.
-- [ ] Đã đọc Requires Project, dependency resolution, phase, thread-safe và aggregator nếu plugin công bố.
-- [ ] Đã đối chiếu `help:effective-pom` trong đúng module.
-- [ ] Đã dùng đúng tên `-Duser.property`, không đoán từ tên XML.
-- [ ] Đã phân biệt **mô tả goal** với **thực thi goal hoặc lifecycle phase**.
-- [ ] Đã kiểm tra Maven/JDK/toolchains và khả năng phân giải artifacts.
-- [ ] Đã chạy build/test thực tế sau khi thay cấu hình.
-- [ ] Đã lọc dữ liệu nhạy cảm trước khi chia sẻ logs hoặc output files.
+- [ ] Know the exact **plugin `groupId:artifactId:version`** and goal.
+- [ ] Invoked `help:describe` with `-Dgoal=... -Ddetail=true`.
+- [ ] Distinguished Name, Type, Required, Default, User Property, and Since for parameters.
+- [ ] Checked Requires Project, dependency resolution, phase, thread-safe, and aggregator if published by the plugin.
+- [ ] Cross-checked `help:effective-pom` in the exact module.
+- [ ] Used the exact `-Duser.property` name rather than guessing from XML names.
+- [ ] Distinguished **describing a goal** from **executing a goal or lifecycle phase**.
+- [ ] Verified Maven/JDK/toolchains and artifact resolution.
+- [ ] Ran actual build/tests after changing configuration.
+- [ ] Redacted sensitive data before sharing logs or output files.
 
-**Ghi nhớ trọng tâm:** `help:describe` trả lời “**Goal này có những tham số, default và yêu cầu thực thi nào?**”. `help:effective-pom` trả lời “**Project đã cấu hình gì?**”. Còn chạy Maven và kiểm thử trả lời “**Build thực sự làm gì?**”. Biết dùng cả ba sẽ giúp bạn tránh đoán sai plugin parameters, lifecycle bindings và execution requirements.
+**Key takeaway:** `help:describe` answers "**What parameters, defaults, and execution requirements does this goal have?**" `help:effective-pom` answers "**What did the project configure?**" Running Maven and tests answers "**What does the build actually do?**" Knowing how to use all three prevents guessing wrong plugin parameters, lifecycle bindings, and execution requirements.
 
-### Tài liệu Apache Maven chính thức
+### Official Apache Maven Documentation
 
-- [Maven Help Plugin — help:describe và các tham số](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html)
+- [Maven Help Plugin — help:describe and its parameters](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html)
 - [Maven Help Plugin — Configuring Describe Goal](https://maven.apache.org/plugins/maven-help-plugin/examples/describe-configuration.html)
 - [Maven Help Plugin — Usage](https://maven.apache.org/plugins/maven-help-plugin/usage.html)
 - [Maven Compiler Plugin — compiler:compile goal](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html)

@@ -1,16 +1,16 @@
-# Phạm vi yêu cầu và dữ liệu ngữ cảnh khi chuyển sang tác vụ nền
+# Request Scope and Context Data When Handing Off to Background Tasks
 
-Trong ứng dụng Java sử dụng **Dependency Injection (DI)**, một request HTTP có thể tạo ra nhiều đối tượng có vòng đời ngắn: thông tin người dùng, tenant hiện hành, request ID, transaction, đối tượng request-scoped hoặc một connection đang sử dụng. Khi xử lý đồng bộ, các đối tượng này thường còn hợp lệ trong khoảng thời gian request hoạt động. Nhưng nếu service chuyển một công việc sang `Executor`, `CompletableFuture` hoặc hàng đợi tác vụ nền, **request có thể đã kết thúc trước khi công việc bắt đầu**.
+In Java applications using **Dependency Injection (DI)**, an HTTP request can create many short-lived objects: user details, current tenant, request ID, transaction, request-scoped objects, or an active connection. During synchronous processing, these objects usually remain valid for the duration of the request. However, if a service hands work off to an `Executor`, `CompletableFuture`, or background task queue, **the request may already have ended before the work starts**.
 
-Một sai lầm phổ biến là đưa nguyên `HttpServletRequest`, `RequestContext` mutable, bean request-scoped hoặc `ThreadLocal` cho worker và mặc nhiên cho rằng chúng vẫn hợp lệ. Kết quả có thể là thiếu ngữ cảnh, đọc dữ liệu của request khác, sử dụng resource đã đóng hoặc rò rỉ dữ liệu nhạy cảm.
+A common mistake is passing the entire `HttpServletRequest`, mutable `RequestContext`, request-scoped bean, or `ThreadLocal` to the worker and assuming they stay valid. The result can be missing context, reading another request's data, using a closed resource, or leaking sensitive data.
 
-Bài này thuộc chương **Đồng thời và bất đồng bộ** của module **DEPENDENCY_INJECTION**. Ta học cách xác định ranh giới **request scope**, chuyển **dữ liệu ngữ cảnh tối thiểu** sang tác vụ nền qua đối tượng bất biến, quản lý scope và vòng đời của executor bằng **composition root**, đồng thời kiểm thử bằng **Java thuần** trước khi dựa vào cơ chế context propagation của DI container.
+This lesson belongs to the **Concurrency and Asynchrony** chapter of the **DEPENDENCY_INJECTION** module. We learn how to define the **request scope** boundary, pass **minimal context data** to background tasks via immutable objects, manage executor scope and lifecycle through the **composition root**, and test with **plain Java** before relying on a DI container's context propagation mechanisms.
 
-## 1. Request scope kết thúc ở đâu?
+## 1. Where does request scope end?
 
-**Scope** mô tả phạm vi tồn tại và tái sử dụng một đối tượng theo quy tắc của ứng dụng/container. Với request scope, instance thường gắn với một request hoặc ngữ cảnh xử lý request tương ứng. Khi request kết thúc, các dependency chỉ hợp lệ trong scope đó không nên được tác vụ nền tiếp tục sử dụng nếu không có cơ chế quản lý mới phù hợp.
+**Scope** describes the lifetime and reuse rules of an object as defined by the application or container. With request scope, an instance is typically tied to a single request or its corresponding request-processing context. Once the request ends, dependencies valid only in that scope should not continue to be used by a background task without an appropriate new lifecycle mechanism.
 
-Xét trình tự sau:
+Consider this sequence:
 
 ```mermaid
 sequenceDiagram
@@ -26,108 +26,108 @@ sequenceDiagram
     Note over Worker: Original request-scoped objects may be invalid
 ```
 
-Điểm cần nhớ: **việc gọi `submit(...)` không kéo dài vòng đời của request**. Một future trả về có thể chưa hoàn tất khi request đã được đóng; worker có thể chạy trên thread khác hoặc sau một khoảng trễ.
+Key point: **calling `submit(...)` does not extend the request's lifetime**. A returned future may still be incomplete when the request has already been closed; the worker may run on another thread or after a delay.
 
-### 1.1. Phân biệt scope, thread và tác vụ
+### 1.1. Distinguishing scope, thread, and task
 
-| Khái niệm | Ý nghĩa | Lưu ý khi chuyển sang worker |
+| Concept | Meaning | Note when handing off to a worker |
 | --- | --- | --- |
-| Request scope | Vòng đời gắn với request/ngữ cảnh đang hoạt động | Không mặc định còn hoạt động sau khi request trả kết quả |
-| Thread | Luồng Java thực thi một đoạn mã | Pool có thể tái sử dụng một thread cho nhiều request |
-| `ThreadLocal<T>` | Dữ liệu gắn với **thread cụ thể** | Không tự động xuất hiện trên thread khác; có thể rò sang tác vụ kế tiếp nếu không dọn |
-| Task context | Dữ liệu tối thiểu cần cho một tác vụ | Có thể sao chép thành value object độc lập với request |
-| DI scope | Quy tắc container cấp instance trong context | Không được suy rằng scope tự lan theo mọi executor |
-| Transaction/connection | Resource hoặc đơn vị công việc có vòng đời riêng | Không chuyển nguyên transaction đang mở giữa các tác vụ |
+| Request scope | Lifetime tied to the active request/context | Not guaranteed to remain active after the request returns a response |
+| Thread | Java thread executing a piece of code | A pool may reuse one thread across many requests |
+| `ThreadLocal<T>` | Data attached to a **specific thread** | Does not automatically appear on another thread; can leak to the next task if not cleared |
+| Task context | Minimal data needed for a single task | Can be copied into a value object independent of the request |
+| DI scope | Container rule for supplying instances within a context | Do not infer that scope propagates across every executor |
+| Transaction/connection | Resource or unit of work with its own lifecycle | Do not transfer an open transaction between tasks |
 
-**Request scope không đồng nghĩa với thread scope.** Một HTTP request có thể được xử lý qua nhiều bước bất đồng bộ, trong khi một thread pool có thể phục vụ nhiều request nối tiếp. Một cơ chế framework có thể hỗ trợ truyền context theo quy tắc riêng, nhưng không nên suy đoán rằng mọi đối tượng request-scoped, transaction và quyền bảo mật sẽ được chuyển đúng chỉ vì DI container đang hoạt động.
+**Request scope is not synonymous with thread scope.** An HTTP request may span multiple asynchronous steps, while a thread pool may serve many sequential requests. A framework mechanism may support context propagation according to its own rules, yet you must not assume all request-scoped objects, transactions, and security permissions transfer properly merely because a DI container is running.
 
-## 2. Phân loại thông tin trước khi chuyển giao
+## 2. Classifying information before handoff
 
-Một bài thiết kế tốt không hỏi “làm sao truyền cả request cho worker?” mà hỏi: **worker cần chính xác dữ liệu nào để thực hiện công việc, và dữ liệu ấy còn hợp lệ trong bao lâu?**
+Good design does not ask "how do I pass the entire request to the worker?" but asks: **what exact data does the worker need to do its job, and how long does that data remain valid?**
 
-Ví dụ tác vụ nền ghi dấu vết xác nhận đặt chỗ có thể chỉ cần:
+For example, a background task recording a booking confirmation audit trail might only need:
 
-- `requestId`: để liên kết log/sự kiện với request gốc;
-- `tenantId`: để xác định phạm vi dữ liệu cần xử lý;
-- `bookingId`: định danh công việc.
+- `requestId`: to correlate logs/events with the originating request;
+- `tenantId`: to identify the data partition to process;
+- `bookingId`: the job identifier.
 
-Không cần truyền cookie, token đăng nhập, session HTTP, đối tượng request gốc, transaction hoặc toàn bộ hồ sơ người dùng.
+There is no need to pass cookies, login tokens, the HTTP session, the original request object, the transaction, or the entire user profile.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý phù hợp |
+| Data group | Examples | Appropriate handling |
 | --- | --- | --- |
-| Giá trị bất biến cần thiết | `requestId`, `tenantId`, `bookingId` | Sao chép sang `TaskContext` rõ ràng |
-| Dữ liệu lớn hoặc mutable | `Map` của request, entity đang được chỉnh sửa | Chỉ lấy trường cần dùng; cân nhắc truyền ID để worker đọc lại |
-| Bean sống theo request | request-scoped resolver, request context object | Không giữ trực tiếp qua ranh giới; chụp giá trị cần thiết khi scope hợp lệ |
-| `ThreadLocal`/MDC | Correlation ID gắn với thread | Chuyển rõ giá trị; chỉ thiết lập lại MDC có kiểm soát nếu cần và luôn cleanup |
-| Security principal/token | User identity, quyền truy cập, credential | Tối thiểu hóa; kiểm tra quyền ở đúng ranh giới, không sao chép secret tùy tiện |
-| Transaction/ORM session | `Connection`, `EntityManager`, unit of work | Không chia sẻ transaction đang mở; worker tạo phạm vi giao dịch của chính nó |
-| Đối tượng phục vụ logic chung | Policy bất biến, client thread-safe | Có thể tiêm vào worker theo scope thích hợp, do owner quản lý |
+| Essential immutable values | `requestId`, `tenantId`, `bookingId` | Copy into an explicit `TaskContext` |
+| Large or mutable data | Request `Map`, entity being edited | Extract only needed fields; consider passing IDs so the worker reloads them |
+| Request-scoped beans | Request-scoped resolver, request context object | Do not retain directly across the boundary; capture needed values while scope is active |
+| `ThreadLocal`/MDC | Thread-bound correlation ID | Pass values explicitly; re-install MDC under strict control if needed and always clean up |
+| Security principal/token | User identity, permissions, credentials | Minimize; check permissions at the right boundary, never copy secrets arbitrarily |
+| Transaction/ORM session | `Connection`, `EntityManager`, unit of work | Do not share open transactions; worker creates its own transaction boundary |
+| Shared logic collaborators | Immutable policy, thread-safe client | Can be injected into the worker at the proper scope, managed by its owner |
 
-### 2.1. Chụp snapshot không phải sao chép object graph
+### 2.1. Capturing a snapshot is not copying the whole object graph
 
-Một **snapshot** có thể là đối tượng Java bất biến chứa vài chuỗi/ID đã được validate. Nó không nên giữ tham chiếu ngầm đến `HttpServletRequest` hoặc `RequestContext` mutable. Nếu snapshot chứa `List`, `Map` hoặc một kiểu mutable, cần sao chép phòng thủ (defensive copy) và không phát tán tham chiếu có thể bị sửa sau khi enqueue.
+A **snapshot** can be an immutable Java object holding a few validated strings/IDs. It should not hold hidden references to `HttpServletRequest` or a mutable `RequestContext`. If a snapshot includes a `List`, `Map`, or mutable type, make a defensive copy and avoid exposing references that could be mutated after enqueueing.
 
-Không có quy tắc “mọi trường của request đều được chuyển đi”. Càng ít dữ liệu, tác vụ nền càng ít bị ràng buộc vào thời gian sống của request, giảm rủi ro rò dữ liệu và dễ kiểm thử.
+There is no rule that "every field of the request must be forwarded." The less data you carry, the less the background task is coupled to the request's lifetime, reducing leak risks and easing testing.
 
-### 2.2. ID của tenant không tự thay thế kiểm tra quyền
+### 2.2. A tenant ID does not replace authorization checks
 
-Worker có thể cần `tenantId` để chọn phân vùng dữ liệu, nhưng chỉ đưa ID vào message **không chứng minh người gọi được phép thao tác trên tenant đó**. Quy tắc nghiệp vụ có thể yêu cầu kiểm tra quyền trước khi enqueue, kiểm tra lại khi thực thi, hoặc cả hai — đặc biệt với công việc chờ lâu, retry hoặc được xử lý ở tiến trình khác.
+A worker may need `tenantId` to select a data partition, yet merely placing an ID in a message **does not prove the caller is allowed to act on that tenant**. Business rules may require checking permissions before enqueueing, re-checking at execution time, or both—especially for long-queued jobs, retries, or cross-process execution.
 
-Đừng truyền token sống ngắn hoặc toàn bộ `SecurityContext` rồi coi đó là quyền vĩnh viễn. Dữ liệu bảo mật và quyết định ủy quyền cần tuân theo chính sách hệ thống, hạn sử dụng và mức độ nhạy cảm.
+Do not pass short-lived tokens or the whole `SecurityContext` and treat it as permanent authorization. Security data and authorization decisions must follow system policies, expirations, and sensitivity levels.
 
-## 3. Các cách làm dễ gây lỗi
+## 3. Error-prone approaches
 
-### 3.1. Capture trực tiếp một request-scoped object
+### 3.1. Directly capturing a request-scoped object
 
 ```java
-// Ví dụ PHẢN DIỆN, chỉ minh họa lỗi thiết kế:
+// COUNTEREXAMPLE, illustrating a design bug only:
 void submitBad(RequestData request, Executor executor) {
     executor.execute(() -> {
-        // Lambda giữ request ở heap, nhưng không kéo dài scope hợp lệ.
+        // The lambda retains request on the heap, yet does not extend its valid scope.
         audit.write(request.getTenantId(), request.getRequestId());
     });
 }
 ```
 
-`RequestData` và `audit` là các kiểu/biến giả định, không thuộc chương trình chạy ở phần 5. Nếu request đã bị đóng, `getTenantId()` có thể báo lỗi hoặc trả trạng thái không còn đáng tin. Việc lambda vẫn giữ tham chiếu Java **không** có nghĩa resource bên trong chưa đóng.
+`RequestData` and `audit` are hypothetical types/variables, not part of the runnable program in Section 5. If the request has already closed, `getTenantId()` may fail or return unreliable state. Having the lambda keep a Java reference **does not** mean underlying resources are still open.
 
-### 3.2. Dựa vào `ThreadLocal` như thể context tự đi theo tác vụ
+### 3.2. Relying on `ThreadLocal` as if context follows the task
 
 ```java
 static final ThreadLocal<String> CURRENT_TENANT = new ThreadLocal<>();
 
-// Thread xử lý request:
+// Request-handling thread:
 CURRENT_TENANT.set("tenant-a");
 executor.execute(() -> {
-    String tenant = CURRENT_TENANT.get(); // Có thể là null ở worker.
+    String tenant = CURRENT_TENANT.get(); // May be null on the worker.
 });
 CURRENT_TENANT.remove();
 ```
 
-`ThreadLocal` gắn với **thread hiện tại**, không tự sao chép sang thread trong pool. Ngay cả khi môi trường cho phép context propagation, phải xác định cơ chế sử dụng và cleanup. Với thread pool, quên `remove()` khi thiết lập context cho worker có thể khiến tác vụ tiếp theo trên cùng thread nhìn thấy dữ liệu của tác vụ trước.
+`ThreadLocal` is bound to the **current thread**, not automatically copied to pool threads. Even when an environment supports context propagation, you must understand its usage and cleanup mechanisms. With thread pools, forgetting `remove()` when setting worker context can expose the previous task's data to the next task on the same thread.
 
-`InheritableThreadLocal` cũng không phải giải pháp tổng quát cho pool: thread thường được tạo và tái sử dụng ở thời điểm khác với request, nên dữ liệu kế thừa có thể không phản ánh request hiện hành. Hạn chế dựa vào ambient context cho nghiệp vụ cần kiểm soát rõ tenant/user.
+`InheritableThreadLocal` is also not a general solution for pools: threads are typically created and reused outside the request lifecycle, so inherited values may not reflect the active request. Avoid relying on ambient context for business logic that demands strict tenant/user control.
 
-### 3.3. Chuyển transaction hoặc connection đang mở sang background task
+### 3.3. Passing an open transaction or connection to a background task
 
-Một transaction thường có ranh giới commit/rollback và có thể gắn với thread hoặc request theo thư viện đang dùng. Nếu request trả kết quả trong khi worker còn dùng connection, caller có thể đóng/trả connection về pool trước. Nếu worker xử lý sau, nó có thể sử dụng resource không còn hợp lệ.
+A transaction typically has commit/rollback boundaries and may be bound to a thread or request by the library in use. If the request returns while the worker is still using the connection, the caller may close or return the connection to the pool first. When the worker runs later, it may touch an invalid resource.
 
-Thay vì truyền transaction, hãy truyền **dữ liệu/ID cần xử lý**, để worker mở transaction mới theo hợp đồng của adapter, commit/rollback và kết thúc vòng đời tại worker. Không mặc định một `EntityManager`, session ORM hoặc connection có thể truy cập đồng thời từ hai thread.
+Instead of passing the transaction, pass the **data/IDs to process** so the worker opens a new transaction per the adapter's contract, commits/rolls back, and ends its lifecycle inside the worker. Never assume an `EntityManager`, ORM session, or connection can be accessed concurrently from two threads.
 
-## 4. Thiết kế lắp ghép an toàn: snapshot trước, xử lý sau
+## 4. Safe wiring design: snapshot first, process later
 
-Một cách thiết kế phù hợp với **constructor injection** là:
+A design aligned with **constructor injection** works as follows:
 
-1. Tầng request đang hoạt động đọc những dữ liệu cần thiết và tạo `TaskContext` bất biến.
-2. Tầng điều phối gọi `BackgroundBookingService.schedule(context, bookingId)`.
-3. `BackgroundBookingService` sử dụng một `Executor` được tiêm từ composition root, không tự tạo thread mỗi lần request.
-4. Worker nhận **TaskContext dạng giá trị**, không giữ request-scoped bean.
-5. Adapter dùng trong worker có scope và thread-safety thích hợp; các resource ngắn hạn được tạo/đóng trong scope xử lý của worker.
-6. Chủ sở hữu executor đóng nó khi ứng dụng kết thúc, theo chính sách dừng nhận việc và chờ công việc còn lại.
+1. The active request layer reads required data and creates an immutable `TaskContext`.
+2. The coordinator invokes `BackgroundBookingService.schedule(context, bookingId)`.
+3. `BackgroundBookingService` uses an `Executor` injected from the composition root rather than creating threads per request.
+4. The worker receives **TaskContext by value**, holding no request-scoped beans.
+5. Adapters used by the worker have suitable scope and thread safety; short-lived resources are opened and closed within the worker's execution scope.
+6. The executor's owner shuts it down when the application stops, following a policy to stop accepting work and drain remaining tasks.
 
 ```mermaid
 flowchart LR
-    Req["RequestScope còn hoạt động"] -->|"capture()"| Snapshot["TaskContext bất biến"]
+    Req["Active RequestScope"] -->|"capture()"| Snapshot["Immutable TaskContext"]
     Snapshot --> Controller["BookingEndpoint"]
     Controller --> Service["BackgroundBookingService"]
     Root["Composition root"] --> Executor["Executor"]
@@ -138,15 +138,15 @@ flowchart LR
     Task --> Trail
 ```
 
-**Tách việc tạo dependency khỏi việc sử dụng dependency:** controller không cần biết loại executor, worker không tự lấy `HttpServletRequest`, còn composition root chọn executor và adapter. Khi nâng cấp sang DI container, những hợp đồng và test Java thuần vẫn giữ được.
+**Separate dependency creation from dependency use:** the controller does not need to know the executor type, the worker never fetches `HttpServletRequest`, and the composition root chooses the executor and adapter. When upgrading to a DI container, these plain Java contracts and tests carry straight over.
 
-## 5. Ví dụ Java 11 hoàn chỉnh: chuyển snapshot sang worker
+## 5. Complete Java 11 example: passing a snapshot to the worker
 
-Ví dụ sau dùng một `RequestScope` **tự mô phỏng bằng Java thuần**. Đây không phải request scope của Servlet, Jakarta CDI hay Spring; mục đích là làm rõ ngữ nghĩa **hết hạn sau `close()`**. `TaskContext` bất biến được tạo khi request còn hoạt động và có thể dùng độc lập sau đó.
+The following example uses a **plain-Java simulated `RequestScope`**. It is not the request scope of Servlets, Jakarta CDI, or Spring; its purpose is to clarify **expiration after `close()`**. An immutable `TaskContext` is created while the request is active and remains usable independently afterward.
 
-`BackgroundBookingService` nhận `Executor` và `AuditTrail` qua constructor. `CompletableFuture.runAsync(...)` đưa công việc vào executor; lỗi khi thực thi được phản ánh qua future. `BookingEndpoint` đóng vai tầng request: nó chỉ lấy snapshot và chuyển cho service.
+`BackgroundBookingService` receives `Executor` and `AuditTrail` via its constructor. `CompletableFuture.runAsync(...)` submits work to the executor; execution failures surface through the future. `BookingEndpoint` acts as the request layer: it only captures the snapshot and hands it to the service.
 
-Lưu mã vào **`RequestAsyncExample.java`**:
+Save the code in **`RequestAsyncExample.java`**:
 
 ```java
 import java.util.List;
@@ -170,7 +170,7 @@ public final class RequestAsyncExample {
         return text;
     }
 
-    // Mô phỏng đối tượng chỉ hợp lệ trong thời gian request hoạt động.
+    // Simulates an object valid only while the request is active.
     public static final class RequestScope implements AutoCloseable {
         private final String requestId;
         private final String tenantId;
@@ -194,7 +194,7 @@ public final class RequestAsyncExample {
         }
     }
 
-    // Chỉ chứa các dữ liệu cần thiết và bất biến của tác vụ.
+    // Holds only essential, immutable task data.
     public static final class TaskContext {
         private final String requestId;
         private final String tenantId;
@@ -217,7 +217,7 @@ public final class RequestAsyncExample {
         void record(TaskContext context, String bookingId);
     }
 
-    // Adapter minh họa hỗ trợ nhiều worker thêm sự kiện đồng thời.
+    // Illustrative adapter supporting concurrent appends from multiple workers.
     public static final class InMemoryAuditTrail implements AuditTrail {
         private final List<String> events = new CopyOnWriteArrayList<>();
 
@@ -263,13 +263,13 @@ public final class RequestAsyncExample {
         public CompletableFuture<Void> confirm(
                 RequestScope request, String bookingId) {
             Objects.requireNonNull(request, "request");
-            // Snapshot được lấy trước khi rời khỏi request scope.
+            // Capture snapshot before leaving the request scope.
             return background.schedule(request.capture(), bookingId);
         }
     }
 
     public static void main(String[] args) throws Exception {
-        // Composition root sở hữu executor và chịu trách nhiệm shutdown.
+        // Composition root owns the executor and is responsible for shutdown.
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             InMemoryAuditTrail auditTrail = new InMemoryAuditTrail();
@@ -281,9 +281,9 @@ public final class RequestAsyncExample {
             try (RequestScope request =
                     new RequestScope("req-101", "tenant-a")) {
                 completion = endpoint.confirm(request, "BK-101");
-            } // Scope của request đã đóng.
+            } // Request scope is now closed.
 
-            // main() chờ completion chỉ để trình diễn kết quả ổn định.
+            // main() awaits completion only for deterministic demo output.
             completion.get(3, TimeUnit.SECONDS);
             System.out.println(auditTrail.events());
         } finally {
@@ -296,38 +296,38 @@ public final class RequestAsyncExample {
 }
 ```
 
-Chạy với JDK 11 trở lên:
+Run with JDK 11 or later:
 
 ```bash
 javac RequestAsyncExample.java
 java RequestAsyncExample
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [tenant-a|req-101|BK-101]
 ```
 
-Điểm quan trọng không phải `newSingleThreadExecutor()` mà là **worker chỉ giữ `TaskContext`**. Request đã đóng trước khi `main()` chờ future hoàn thành; dù executor xử lý sớm hay muộn, worker không cần truy cập `RequestScope`. `CopyOnWriteArrayList` được dùng để việc ghi/đọc danh sách sự kiện có cơ chế đồng thời phù hợp cho ví dụ nhỏ; đây không phải lựa chọn tối ưu cho luồng ghi có tần suất rất cao.
+What matters is not `newSingleThreadExecutor()`, but that **the worker holds only `TaskContext`**. The request closed before `main()` awaited future completion; regardless of whether the executor processes early or late, the worker never needs `RequestScope`. `CopyOnWriteArrayList` provides suitable concurrency for appending/reading events in this small example; it is not the optimal choice for high-frequency writes.
 
-### 5.1. Đừng nhầm “đã enqueue” với “đã hoàn thành”
+### 5.1. Do not confuse "enqueued" with "completed"
 
-`endpoint.confirm(...)` trả `CompletableFuture<Void>` khi công việc đã được lên lịch thành công; điều đó **không bảo đảm công việc đã ghi audit xong**. Nếu executor từ chối nhận việc (ví dụ lúc shutdown), lời gọi có thể ném `RejectedExecutionException` ngay lúc submit. Nếu adapter ném lỗi **trong lúc chạy**, future có thể hoàn tất ngoại lệ; caller cần quan sát theo chính sách.
+`endpoint.confirm(...)` returns `CompletableFuture<Void>` once work is scheduled; that **does not guarantee the audit write has finished**. If the executor rejects the task (e.g., during shutdown), the call can throw `RejectedExecutionException` immediately upon submission. If the adapter throws **at runtime**, the future completes exceptionally; callers must observe it per policy.
 
-Trong ví dụ, `completion.get(...)` được dùng ở `main()` để chương trình không kết thúc trước khi có kết quả. Trong dịch vụ HTTP không đồng bộ thật, có thể trả một response thể hiện yêu cầu đã được tiếp nhận và theo dõi tiến trình theo ID. **Đừng tuyên bố tác vụ đã thành công chỉ vì nó được đưa vào executor.**
+In this example, `completion.get(...)` is used in `main()` so the program does not exit before producing output. In a real async HTTP service, you might return an accepted response and track progress by ID. **Do not claim a task succeeded merely because it was handed to an executor.**
 
-### 5.2. Lifetime của executor thuộc composition root
+### 5.2. Executor lifetime belongs to the composition root
 
-`BackgroundBookingService` nhận một `Executor` đã được tạo; nó **không** gọi `shutdown()` sau mỗi request. Trong mô hình trên, `main()` sở hữu `ExecutorService` và đóng nó sau khi ngừng sử dụng. Nếu có nhiều service dùng chung executor, một service tự đóng pool có thể ảnh hưởng các service còn lại.
+`BackgroundBookingService` receives an already-created `Executor`; it **does not** call `shutdown()` after each request. In the model above, `main()` owns the `ExecutorService` and closes it after use. If multiple services share an executor, one service closing the pool breaks the others.
 
-Ví dụ này dùng một executor đơn giản để dạy DI. Ứng dụng server cần lựa chọn loại pool, giới hạn hàng đợi, chính sách từ chối, shutdown và chờ tác vụ phù hợp với tải thực tế. `Executors.newSingleThreadExecutor()` không phải cấu hình mặc định khuyến nghị cho mọi workload; một hàng đợi có thể tăng không giới hạn nếu tốc độ nhận việc lớn hơn tốc độ xử lý.
+This example uses a simple executor to teach DI. Server applications must choose pool sizing, queue bounds, rejection policies, shutdown, and waiting behavior suited to actual load. `Executors.newSingleThreadExecutor()` is not a recommended default for every workload; an unbounded queue can grow without limit if submission outpaces processing.
 
-## 6. Kiểm tra bất đồng bộ mà không cần `sleep()` hay server
+## 6. Testing asynchrony without `sleep()` or a server
 
-Unit test không cần chạy trên thread thật chỉ để kiểm tra **cách chuyển giao context**. Ta có thể tiêm một `Executor` thử nghiệm **xếp Runnable vào hàng đợi**, rồi chủ động chạy công việc sau khi request đã đóng. Nhờ vậy, thời điểm thực thi hoàn toàn xác định và không phụ thuộc timing của hệ điều hành.
+Unit tests do not need real threads just to verify **context handoff**. We can inject a test `Executor` that **queues `Runnable`s**, then explicitly run the work after the request has closed. Execution timing is thus completely deterministic and independent of OS scheduling.
 
-Tạo tệp **`RequestAsyncCheck.java`** cạnh ví dụ trên:
+Create **`RequestAsyncCheck.java`** alongside the example above:
 
 ```java
 import java.util.ArrayDeque;
@@ -341,7 +341,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
 public final class RequestAsyncCheck {
-    // Test double cho Executor: chỉ chạy khi test chủ động gọi runNext().
+    // Test double for Executor: runs only when the test calls runNext().
     static final class QueuedExecutor implements Executor {
         private final Queue<Runnable> tasks = new ArrayDeque<>();
 
@@ -387,7 +387,7 @@ public final class RequestAsyncCheck {
                 "Work should be queued, not executed");
         }
 
-        // Request đã đóng, giờ mới thực thi tác vụ.
+        // Request is now closed; execute the task afterward.
         executor.runNext();
         future.join();
         check(audit.events().equals(List.of("tenant-a|req-1|BK-1")),
@@ -490,7 +490,7 @@ public final class RequestAsyncCheck {
         List<String> seen = new ArrayList<>();
         RequestAsyncExample.BookingEndpoint endpoint =
             endpoint(executor, (context, id) -> {
-                // Đang thực thi khi ThreadLocal của request không còn.
+                // Executing when the request's ThreadLocal is gone.
                 check(ambient.get() == null,
                     "Worker must not depend on ambient request state");
                 seen.add(context.tenantId() + ":" + id);
@@ -546,55 +546,55 @@ public final class RequestAsyncCheck {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac RequestAsyncExample.java RequestAsyncCheck.java
 java RequestAsyncCheck
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: 7 request-context async checks
 ```
 
-### 6.1. Ý nghĩa của từng phép kiểm
+### 6.1. Meaning of each check
 
-| Phép kiểm | Điều được chứng minh | Giới hạn |
+| Check | What is proven | Limitation |
 | --- | --- | --- |
-| `snapshotSurvivesRequestEnd` | Task chạy **sau** khi request đóng vẫn dùng được snapshot | Không chứng minh worker chạy khác thread trong test |
-| `closedRequestCannotBeCaptured` | Scope đã đóng không được dùng để tạo công việc mới | Chỉ là quy tắc của `RequestScope` mô phỏng |
-| `differentRequestsRemainIsolated` | Hai tác vụ giữ tenant/request ID riêng | Không thay thế kiểm thử phân quyền |
-| `invalidIdIsRejectedBeforeEnqueue` | Dữ liệu sai không tiêu tốn lượt xếp hàng | Không kiểm tra mọi quy tắc nghiệp vụ |
-| `failureIsVisibleThroughFuture` | Lỗi adapter được phản ánh vào future | Caller production vẫn cần chính sách theo dõi/retry |
-| `backgroundDoesNotNeedAmbientThreadLocal` | Sau cleanup `ThreadLocal`, worker vẫn có đủ dữ liệu | Không phải test tự động cho framework propagation |
-| `rejectedExecutorIsObservable` | Khi executor từ chối, caller biết việc chưa được nhận | Không mô phỏng đầy đủ quá tải thật |
+| `snapshotSurvivesRequestEnd` | Task running **after** request closes still uses the snapshot | Does not prove worker runs on a different thread in this test |
+| `closedRequestCannotBeCaptured` | Closed scope cannot be used to spawn new work | Specific to the simulated `RequestScope` rule |
+| `differentRequestsRemainIsolated` | Two tasks keep distinct tenant/request IDs | Does not replace authorization testing |
+| `invalidIdIsRejectedBeforeEnqueue` | Bad input does not consume queue capacity | Does not validate all business rules |
+| `failureIsVisibleThroughFuture` | Adapter error surfaces on the future | Production callers still need monitoring/retry policies |
+| `backgroundDoesNotNeedAmbientThreadLocal` | After `ThreadLocal` cleanup, worker still has all data | Not an automated test for framework propagation |
+| `rejectedExecutorIsObservable` | When executor rejects, caller learns work was not accepted | Does not fully simulate real overload |
 
-Ở đây `QueuedExecutor` không tạo thread mới, vì mục tiêu unit test là **kiểm soát thời điểm chạy và nội dung context**, không phải đo hiệu năng hay tính đúng đắn của scheduler JDK. Đây là ưu điểm của việc tiêm `Executor` qua constructor thay vì gọi trực tiếp `Executors.new...` trong `BookingEndpoint`.
+Here `QueuedExecutor` spawns no new threads because the unit test's goal is to **control execution timing and context contents**, not benchmark performance or test the JDK scheduler. This is the advantage of injecting `Executor` via constructor instead of calling `Executors.new...` directly inside `BookingEndpoint`.
 
-Các phép kiểm tra chủ động ném `AssertionError` qua `check(...)`, nên không cần cờ `-ea`. Ví dụ dùng `CompletableFuture.join()` trên những future đã hoàn tất nhờ `runNext()`, tránh test bị treo hoặc cần `Thread.sleep(...)`.
+The checks explicitly throw `AssertionError` via `check(...)`, so `-ea` is not needed. The example calls `CompletableFuture.join()` on futures already completed by `runNext()`, avoiding hanging tests or `Thread.sleep(...)`.
 
-## 7. DI, scope và ownership khi công việc chạy trên executor
+## 7. DI, scope, and ownership when work runs on an executor
 
-DI không chỉ chọn **loại executor** mà còn phải quyết định **ai sở hữu executor và các dependency được worker dùng**.
+DI does not only choose the **executor type**, it must also define **who owns the executor and the dependencies used by workers**.
 
-| Dependency | Phạm vi phù hợp trong ví dụ | Ai tạo/đóng? |
+| Dependency | Appropriate scope in the example | Who creates/closes? |
 | --- | --- | --- |
-| `RequestScope` | Một request | Tầng request tạo/đóng sau khi xử lý request |
-| `TaskContext` | Một lần enqueue/tác vụ | Snapshot immutable, không cần `close()` |
-| `BookingEndpoint` | Có thể tái sử dụng nếu không giữ state request | Composition root/container quản lý |
-| `BackgroundBookingService` | Có thể dùng chung nếu collaborator đáp ứng điều kiện đồng thời | Composition root/container cấp |
-| `ExecutorService` | Thường dùng chung theo một nhóm workload | Owner ứng dụng tạo, giới hạn tải và shutdown |
-| `AuditTrail` | Tùy adapter, có thể dùng chung nếu thread-safe | Owner ứng dụng/container quản lý client/resource |
-| Connection/transaction của worker | Theo từng công việc/transaction | Worker hoặc tầng transaction quản lý theo hợp đồng |
+| `RequestScope` | Single request | Request layer creates/closes after handling the request |
+| `TaskContext` | Single enqueue/task | Immutable snapshot, no `close()` needed |
+| `BookingEndpoint` | Reusable if stateless per request | Managed by composition root/container |
+| `BackgroundBookingService` | Shareable if collaborators satisfy concurrency rules | Supplied by composition root/container |
+| `ExecutorService` | Usually shared per workload group | Application owner creates, bounds load, and shuts down |
+| `AuditTrail` | Depends on adapter; shareable if thread-safe | Application owner/container manages clients/resources |
+| Worker's connection/transaction | Per job/transaction | Worker or transaction layer manages per contract |
 
-### 7.1. Không biến singleton thành nơi giữ request state
+### 7.1. Do not turn a singleton into storage for request state
 
-Một service dùng chung có thể an toàn nếu nó chỉ giữ dependency phù hợp như executor, adapter thread-safe và policy bất biến. Trái lại, nếu service có trường mutable `currentTenant` rồi ghi nó mỗi lần xử lý request, nhiều request đồng thời có thể ghi đè lẫn nhau.
+A shared service can be safe if it only holds suitable dependencies such as an executor, thread-safe adapters, and immutable policies. Conversely, if a service has a mutable `currentTenant` field overwritten on each request, concurrent requests overwrite one another.
 
 ```java
-// PHẢN DIỆN: service được dùng chung, tenant thay đổi theo request.
+// COUNTEREXAMPLE: shared service, tenant mutated per request.
 final class UnsafeBackgroundService {
     private String currentTenant;
 
@@ -604,28 +604,28 @@ final class UnsafeBackgroundService {
 }
 ```
 
-Ví dụ này chỉ minh họa nguy cơ mutable state, không phải chương trình đầy đủ. Thay vì giữ request state trong field của singleton, hãy truyền `TaskContext` theo **tham số từng lời gọi** và đóng gói nó vào runnable của chính tác vụ. Nhưng điều đó cũng không tự làm mọi adapter thread-safe: các tài nguyên dùng chung vẫn cần kiểm tra an toàn đồng thời.
+This snippet only illustrates the hazard of mutable state, not a full program. Instead of keeping request state in a singleton field, pass `TaskContext` as a **per-call parameter** and capture it in the task's runnable. Even that does not automatically make all adapters thread-safe: shared resources still require concurrency verification.
 
-### 7.2. Vòng đời của worker không phụ thuộc vòng đời của HTTP request
+### 7.2. Worker lifetime is independent of HTTP request lifetime
 
-Khi đã tách snapshot, worker có thể chạy sau khi request trả kết quả. Tuy nhiên, ứng dụng vẫn phải quyết định xử lý công việc còn chờ khi shutdown. Một tác vụ đang chạy trong `ExecutorService` của tiến trình **không có bảo đảm bền vững nếu tiến trình bị dừng hoặc crash**.
+Once a snapshot is extracted, the worker can run after the request returns a response. Still, the application must decide how to handle queued jobs during shutdown. A task running inside a process-local `ExecutorService` **has no durability guarantee if the process stops or crashes**.
 
-Nếu nghiệp vụ yêu cầu “một khi đã tiếp nhận thì phải xử lý được dù server restart”, hãy cân nhắc **hàng đợi bền vững, outbox, job store và cơ chế retry/idempotency**. Tác vụ Java trong bộ nhớ thích hợp cho demo hoặc workload cho phép mất công việc theo chính sách. Không dùng kết quả `execute(...)` thành công làm bằng chứng rằng dữ liệu đã được lưu bền vững.
+If the business requires "once accepted, it must still complete even if the server restarts," consider **durable queues, outbox patterns, job stores, and retry/idempotency mechanisms**. In-memory Java tasks suit demos or workloads where losing in-flight jobs is acceptable by policy. Never treat a successful `execute(...)` call as proof that data is durably persisted.
 
-## 8. Context propagation tự động: khi nào hữu ích, khi nào không đủ?
+## 8. Automatic context propagation: when is it useful, and when is it insufficient?
 
-Một số framework/runtime có cơ chế truyền các phần context nhất định qua executor do framework quản lý, chẳng hạn trace/correlation metadata, security context hoặc context liên quan đến request. Nhưng **phạm vi thực tế phải được xác minh theo loại context, runtime và cách tạo task**.
+Some frameworks/runtimes provide mechanisms to propagate parts of context across framework-managed executors—such as trace/correlation metadata, security context, or request-related context. Yet **actual coverage must be verified per context type, runtime, and task creation method**.
 
-Tránh giả định chung:
+Avoid blanket assumptions:
 
-- Jakarta CDI có `@RequestScoped` không có nghĩa mọi `CompletableFuture.runAsync(...)` tự duy trì request context. Nếu một worker cần bean theo context, phải bảo đảm context hợp lệ/được kích hoạt theo quy tắc của runtime; tốt hơn là tách phần dữ liệu cần dùng khi có thể.
-- Trong Spring, request scope hoặc security context có thể gắn với request/thread và dùng proxy/holder. Chuyển sang executor tự tạo mà không có cơ chế propagation được cấu hình không bảo đảm worker thấy cùng ngữ cảnh.
-- `ThreadLocal` và MDC chủ yếu phục vụ gắn metadata với thread. Nếu cần lập lại context để ghi log, thiết lập nó trong một phạm vi có `try/finally` và khôi phục/xóa sau khi chạy để không rò sang task tiếp theo.
-- Ngay cả khi trace ID được truyền thành công, điều đó **không có nghĩa** transaction, HTTP session hay quyền truy cập được chuyển giao và còn hiệu lực.
+- Jakarta CDI having `@RequestScoped` does not mean every `CompletableFuture.runAsync(...)` automatically maintains request context. If a worker needs contextual beans, that context must be active/valid per runtime rules; extracting needed data beforehand is better whenever possible.
+- In Spring, request scope or security context may be tied to the request/thread via proxies/holders. Hopping to a custom executor without configured propagation does not guarantee workers see the same context.
+- `ThreadLocal` and MDC mainly attach metadata to threads. If logging context must be restored, set it inside a `try/finally` scope and restore/clear afterward so it never leaks to the next task.
+- Even when a trace ID propagates successfully, that **does not mean** transactions, HTTP sessions, or access permissions were transferred and remain valid.
 
-### 8.1. Nếu cần MDC cho log
+### 8.1. When MDC is needed for logging
 
-Có thể viết một adapter ở ranh giới executor: nhận `TaskContext` bất biến, thiết lập correlation metadata trước khi gọi task và dọn sạch sau đó. Mã sau là **pseudocode**, không thuộc Java SE:
+You can write an adapter at the executor boundary: receive an immutable `TaskContext`, install correlation metadata before running the task, and clean up afterward. The code below is **pseudocode**, not Java SE:
 
 ```text
 submit(taskContext, action):
@@ -639,64 +639,64 @@ submit(taskContext, action):
     })
 ```
 
-Không cần đưa nguyên `HttpServletRequest` vào adapter này. Hãy giữ context logging ở mức **dữ liệu tối thiểu**, không ghi token hoặc thông tin nhạy cảm. Nếu hệ thống đã có thư viện context propagation phù hợp, có thể sử dụng nó thay vì tự cài đặt, nhưng vẫn cần test việc cleanup và tính đúng đắn theo runtime.
+Do not pass the whole `HttpServletRequest` into this adapter. Keep logging context to **minimal data**, never logging tokens or sensitive details. If your system already has a suitable context propagation library, use it instead of rolling your own, while still testing cleanup and runtime behavior.
 
-### 8.2. Hệ thống phân tán nên mang context trong message rõ ràng
+### 8.2. Distributed systems should carry context explicitly in messages
 
-Khi tác vụ chạy ở tiến trình khác, mọi đối tượng Java theo request đều không thể được truyền trực tiếp. Message nên chứa định danh công việc, trace/correlation ID, tenant hoặc dữ liệu nghiệp vụ cần thiết theo schema được version hóa. Không đưa nguyên object graph của DI container vào message và không coi việc có tenant ID là đã xác minh quyền.
+When a task runs in another process, no per-request Java objects can be passed directly. Messages should carry the job identifier, trace/correlation ID, tenant, or required business data under a versioned schema. Do not serialize a DI container's object graph into messages, and never treat the presence of a tenant ID as verified authorization.
 
-Các dữ liệu trong message cần được validate ở phía nhận; có thể phải kiểm tra lại quyền hoặc trạng thái booking. Nếu message bị xử lý nhiều lần do retry, worker phải có chiến lược idempotent hoặc deduplication tùy bảo đảm giao nhận của hệ thống.
+Message payloads must be validated on the receiving side; permissions or booking state may need re-verification. If messages can be redelivered due to retries, workers need idempotency or deduplication strategies aligned with the delivery guarantees.
 
-## 9. Lỗi và quá tải: lựa chọn khi enqueue khác với lựa chọn khi execute
+## 9. Errors and overload: enqueue-time choices differ from execution-time choices
 
-Có hai thời điểm báo lỗi đáng phân biệt:
+Distinguish two failure moments:
 
-1. **Lúc gửi tác vụ:** validate request, capture context và cố đưa runnable vào executor. Có thể bị từ chối do shutdown hoặc chính sách giới hạn tải.
-2. **Lúc thực thi:** worker gọi adapter và có thể thất bại do lỗi nghiệp vụ hoặc tài nguyên ngoài.
+1. **At task submission:** validate the request, capture context, and attempt to submit the runnable to the executor. May be rejected due to shutdown or load-limiting policies.
+2. **At execution:** the worker calls the adapter and may fail due to business errors or external resources.
 
-Trong ví dụ `CompletableFuture.runAsync(...)`, lỗi runtime được ghi nhận trên future; nó không tự hiển thị cho HTTP client nếu caller đã trả response và bỏ quên future. Ứng dụng thực tế cần cơ chế quan sát completion, ghi metric/log đúng mức, cập nhật trạng thái job, retry hoặc trả kết quả theo giao thức phù hợp.
+In the `CompletableFuture.runAsync(...)` example, runtime failures are recorded on the future; they do not automatically appear to the HTTP client if the caller already sent a response and discarded the future. Real applications need mechanisms to observe completion, emit metrics/logs appropriately, update job state, retry, or notify callers per protocol.
 
-| Rủi ro | Biện pháp thiết kế |
+| Risk | Design countermeasure |
 | --- | --- |
-| Request kết thúc trước khi worker chạy | Snapshot bất biến trước khi enqueue; không giữ bean request-scoped |
-| Thread pool dùng lại thread và rò `ThreadLocal` | Không dựa vào ambient context; cleanup trong `finally` nếu cần |
-| Context chứa bí mật quá rộng | Chỉ truyền ID/trường cần thiết, kiểm soát quyền ở ranh giới thích hợp |
-| Queue quá tải | Giới hạn số tác vụ, chính sách từ chối/backpressure, metric rõ ràng |
-| Task ném exception nhưng caller không theo dõi | Quan sát future hoặc quản lý job state/error channel |
-| Worker chạy lại do retry | Xác định idempotency và xử lý trùng lặp |
-| Request transaction đã đóng | Worker có transaction độc lập và owner quản lý commit/rollback |
-| Shutdown khi task còn chạy | Quy định draining, timeout, cancellation và cleanup |
-| Job cần tồn tại qua restart | Dùng cơ chế lưu công việc bền vững thay vì chỉ executor trong bộ nhớ |
+| Request ends before worker runs | Immutable snapshot before enqueue; hold no request-scoped beans |
+| Thread pool reuses threads and leaks `ThreadLocal` | Do not rely on ambient context; clean up in `finally` if required |
+| Context holds overly broad secrets | Pass only needed IDs/fields; enforce authorization at proper boundaries |
+| Queue overload | Bound task count, rejection/backpressure policies, clear metrics |
+| Task throws exception unobserved by caller | Monitor future or maintain job state/error channel |
+| Worker re-runs on retry | Define idempotency and duplicate handling |
+| Request transaction already closed | Worker uses an independent transaction with owner-managed commit/rollback |
+| Shutdown while tasks remain running | Define draining, timeouts, cancellation, and cleanup |
+| Job must survive restarts | Use durable job storage rather than an in-memory executor alone |
 
-Một lưu ý về **cancellation**: `CompletableFuture.cancel(...)` không nên bị hiểu là tự động dừng mọi tác vụ I/O đang chạy; cách dừng thực tế phụ thuộc implementation, cơ chế interruption và hợp đồng của adapter. Nếu hệ thống cần hủy công việc, hãy xây dựng protocol hợp tác hủy rõ ràng.
+A note on **cancellation**: `CompletableFuture.cancel(...)` must not be assumed to automatically halt ongoing I/O tasks; actual stopping behavior depends on the implementation, interruption handling, and adapter contract. If the system needs job cancellation, build an explicit cooperative cancellation protocol.
 
-## 10. Quy trình áp dụng trong dự án có DI
+## 10. Workflow for applying this in DI projects
 
-1. **Xác định ranh giới request và worker.** Worker có thể bắt đầu sau khi response đã trả hay không? Có thể chạy ở thread hoặc tiến trình khác không?
-2. **Liệt kê dữ liệu cần thiết.** Chỉ giữ ID và giá trị tối thiểu; không giữ trực tiếp request/session/transaction.
-3. **Chụp immutable `TaskContext` khi request hợp lệ.** Validate kiểu dữ liệu và cân nhắc yêu cầu bảo mật trước khi xếp hàng.
-4. **Định nghĩa hợp đồng worker.** Ví dụ `schedule(TaskContext, bookingId)` trả future hoặc job ID theo nhu cầu nghiệp vụ.
-5. **Tiêm executor và adapter bằng constructor.** Composition root/container quyết định loại pool, scope, thread safety và owner.
-6. **Quản lý resource tại scope của worker.** Mỗi transaction/connection ngắn hạn được mở và đóng đúng nơi; không vay resource đã hết hạn từ request.
-7. **Tách lỗi enqueue khỏi lỗi execute.** Thiết kế chính sách từ chối, theo dõi completion, retry và bảo đảm trả lời HTTP đúng nghĩa.
-8. **Kiểm thử Java thuần với executor có thể điều khiển.** Đóng request trước khi chạy task; xác minh không rò context, lỗi future, xác thực đầu vào và submit rejection.
-9. **Kiểm thử tích hợp framework nếu dùng context propagation.** Xác nhận đúng loại context và cleanup trên runtime/worker pool thực.
-10. **Xác định độ bền cần thiết.** Nếu không được mất tác vụ khi restart, dùng hàng đợi/job store bền vững và idempotency.
+1. **Identify request and worker boundaries.** Can the worker start after the response is sent? Could it run on another thread or process?
+2. **List required data.** Keep only IDs and minimal values; never retain requests/sessions/transactions directly.
+3. **Capture immutable `TaskContext` while the request is valid.** Validate types and consider security checks before queueing.
+4. **Define the worker contract.** For example, `schedule(TaskContext, bookingId)` returning a future or job ID per business needs.
+5. **Inject the executor and adapters via constructor.** Composition root/container decides pool type, scope, thread safety, and owner.
+6. **Manage resources in the worker's scope.** Short-lived transactions/connections are opened and closed in the right place; never borrow expired request resources.
+7. **Separate enqueue failures from execution failures.** Design rejection policies, completion tracking, retries, and accurate HTTP responses.
+8. **Test in plain Java with a controllable executor.** Close the request before running tasks; assert no context leaks, future errors, input validation, and submission rejection.
+9. **Add framework integration tests when using context propagation.** Confirm the exact context types and cleanup on a real runtime/worker pool.
+10. **Determine required durability.** If jobs cannot be lost across restarts, use durable queues/job stores and idempotency.
 
-### Bài tập thực hành
+### Practice exercise
 
-Một ứng dụng đặt chỗ có controller nhận HTTP request và tiêm `@RequestScoped BookingRequestContext`, trong đó chứa `tenantId`, `requestId` và một connection của transaction đang mở. Controller muốn gửi email xác nhận bằng `CompletableFuture.runAsync(...)` rồi trả `202 Accepted` ngay.
+A booking application has a controller receiving HTTP requests and injecting `@RequestScoped BookingRequestContext`, which holds `tenantId`, `requestId`, and an open transaction connection. The controller wants to send a confirmation email via `CompletableFuture.runAsync(...)` and return `202 Accepted` immediately.
 
-Hãy thiết kế lại theo các câu hỏi:
+Redesign it according to these questions:
 
-1. **Những trường nào được chụp thành snapshot?** Có nên truyền nguyên bean `BookingRequestContext` hoặc connection không?
-2. **Ai là owner của executor?** Nếu `EmailService` và `AuditService` cùng dùng pool, chúng có nên tự shutdown sau mỗi lời gọi không?
-3. **Worker cần một database transaction mới** hay có thể tiếp tục dùng transaction request đã đóng?
-4. **Khi executor từ chối enqueue**, HTTP response nên báo “đã tiếp nhận” hay báo lỗi nhận việc theo giao thức đã định?
-5. **Nếu gửi email thất bại sau khi HTTP trả `202`**, client/nhân viên vận hành sẽ biết kết quả qua đâu?
-6. **Nếu server restart ngay sau `202`**, công việc có được bảo đảm tồn tại không? Nếu bắt buộc có, cần bổ sung cơ chế nào?
-7. **Unit test không dùng framework** nào chứng minh task chạy sau khi request đóng vẫn có đúng tenant và request ID?
+1. **Which fields should be captured into a snapshot?** Should you pass the `BookingRequestContext` bean or connection directly?
+2. **Who owns the executor?** If `EmailService` and `AuditService` share the pool, should they call `shutdown()` after each invocation?
+3. **Does the worker need a new database transaction**, or can it keep using the request's closed transaction?
+4. **When the executor rejects the enqueue**, should the HTTP response report "accepted" or report a task-acceptance failure per the defined protocol?
+5. **If sending email fails after HTTP returns `202`**, how will the client or operators learn the outcome?
+6. **If the server restarts right after `202`**, is the job guaranteed to survive? If required, what mechanism must be added?
+7. **What framework-free unit test** proves that a task running after the request closes still has the correct tenant and request ID?
 
-Một hướng giải: controller kiểm tra điều kiện cần thiết rồi tạo `TaskContext(tenantId, requestId)` bất biến và truyền thêm booking ID; worker nhận sender/repository thích hợp qua DI, tự quản lý transaction theo từng job. Composition root sở hữu executor và quyết định shutdown. Nếu yêu cầu gửi bền vững, dùng outbox/job queue thay vì chỉ lưu Runnable trong bộ nhớ; trạng thái job và lỗi phải được theo dõi. Unit test dùng queued executor có thể điều khiển; integration test kiểm tra context propagation/transaction của framework và adapter thực tế.
+One solution direction: the controller validates preconditions, builds an immutable `TaskContext(tenantId, requestId)`, and passes the booking ID; the worker receives the proper sender/repository via DI and manages its own per-job transaction. The composition root owns the executor and decides shutdown. If durable delivery is required, use an outbox/job queue instead of keeping Runnables in memory; track job status and errors. Unit tests use a controllable queued executor; integration tests verify framework context propagation/transactions and real adapters.
 
-**Ghi nhớ:** **Kết thúc HTTP request không có nghĩa tác vụ nền đã hoàn thành, và việc tiêm một dependency không làm request scope của nó sống mãi.** Hãy chuyển **dữ liệu ngữ cảnh tối thiểu, bất biến và được kiểm tra** sang worker; giữ transaction và tài nguyên ngắn hạn trong scope của chính worker; cấp executor và adapter qua constructor từ composition root. Nhờ vậy, Dependency Injection tiếp tục giúp tách việc tạo khỏi sử dụng ngay cả khi luồng xử lý vượt qua ranh giới thread, request hoặc tiến trình.
+**Key takeaway:** **Finishing an HTTP request does not mean background tasks have finished, and injecting a dependency does not keep its request scope alive forever.** Pass **minimal, immutable, validated context data** to workers; keep transactions and short-lived resources within the worker's own scope; supply executors and adapters through constructors from the composition root. Thus, Dependency Injection continues separating creation from usage even when execution crosses thread, request, or process boundaries.

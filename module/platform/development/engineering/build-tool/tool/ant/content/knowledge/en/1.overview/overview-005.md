@@ -1,30 +1,30 @@
-# Ant, Make, Maven và Gradle: khác biệt về mô hình và phạm vi sử dụng
+# Ant, Make, Maven, and Gradle: Differences in Model and Scope of Use
 
-## 1. Build tool làm nhiệm vụ gì?
+## 1. What Does a Build Tool Do?
 
-Build tool tự động hóa các bước biến mã nguồn và tài nguyên của dự án thành sản phẩm có thể kiểm thử, phân phối hoặc triển khai. Tùy dự án, quy trình này có thể gồm:
+A build tool automates the steps that turn a project's source code and resources into a product that can be tested, distributed, or deployed. Depending on the project, this process may include:
 
-- Biên dịch mã nguồn.
-- Tải và quản lý thư viện phụ thuộc.
-- Chạy kiểm thử và các bước kiểm tra chất lượng.
-- Đóng gói thành executable, thư viện, JAR, WAR hoặc sản phẩm khác.
-- Tạo tài liệu, sinh mã, sao chép tài nguyên và chuẩn bị bản phát hành.
+- Compiling source code.
+- Downloading and managing dependent libraries.
+- Running tests and quality checks.
+- Packaging into an executable, library, JAR, WAR, or other artifact.
+- Generating documentation, generating code, copying resources, and preparing releases.
 
-Build tool không nhất thiết là compiler. Chẳng hạn, Make có thể gọi GCC hoặc Clang; Ant, Maven và Gradle có thể gọi Java compiler. Build tool mô tả **công việc nào cần chạy, phụ thuộc vào công việc nào và khi nào cần chạy lại**. Compiler chỉ thực hiện một phần công việc trong quy trình đó.
+A build tool is not necessarily a compiler. For instance, Make can invoke GCC or Clang; Ant, Maven, and Gradle can invoke the Java compiler. A build tool describes **which tasks need to run, what tasks they depend on, and when they need to run again**. The compiler performs only one part of that process.
 
-Make, Ant, Maven và Gradle đều có thể tự động hóa build, nhưng chúng xuất phát từ những mô hình khác nhau. Vì vậy, chúng phù hợp với những kiểu dự án và mức độ chuẩn hóa khác nhau.
+Make, Ant, Maven, and Gradle can all automate builds, but they originate from different models. Therefore, they fit different types of projects and different levels of standardization.
 
-## 2. Make: mô hình mục tiêu và phụ thuộc giữa các tệp
+## 2. Make: Target and File-Dependency Model
 
-Make xuất phát từ nhu cầu xây dựng chương trình bằng cách theo dõi quan hệ phụ thuộc giữa các tệp. Một quy tắc thường có ba phần:
+Make originated from the need to build programs by tracking dependency relationships between files. A rule typically has three parts:
 
-- **Target**: tệp hoặc mục tiêu cần tạo.
-- **Prerequisites**: các tệp mà target phụ thuộc vào.
-- **Recipe**: lệnh shell dùng để tạo hoặc cập nhật target.
+- **Target**: the file or goal to be created.
+- **Prerequisites**: the files that the target depends on.
+- **Recipe**: the shell commands used to create or update the target.
 
-Make so sánh thời điểm sửa đổi của target và các prerequisite. Nếu target chưa tồn tại hoặc một prerequisite mới hơn target, recipe tương ứng sẽ được chạy. Nhờ vậy, một lần build sau thường chỉ phải xử lý những phần có thay đổi.
+Make compares the modification timestamps of the target and its prerequisites. If the target does not yet exist or a prerequisite is newer than the target, the corresponding recipe is executed. Consequently, a subsequent build usually only needs to process the parts that changed.
 
-Ví dụ Makefile cho một chương trình C nhỏ:
+Example Makefile for a small C program:
 
 ```make
 CC ?= cc
@@ -44,30 +44,30 @@ clean:
 	rm -f hello main.o util.o
 ```
 
-Khi chạy `make`, Make đọc quan hệ phụ thuộc, xác định những target cần cập nhật rồi chạy recipe. Nếu chỉ sửa `util.c`, Make có thể biên dịch lại `util.o` và liên kết lại chương trình mà không cần biên dịch lại `main.o`.
+When running `make`, Make reads the dependency relationships, determines which targets need updating, and then executes the recipes. If only `util.c` is modified, Make can recompile `util.o` and relink the program without recompiling `main.o`.
 
-**Điểm mạnh**
+**Strengths**
 
-- Mô hình đơn giản, trực tiếp và hiệu quả với quan hệ phụ thuộc ở mức tệp.
-- Phù hợp với C/C++, thư viện native, công cụ hệ thống và các dự án cần gọi lệnh tùy biến.
-- Có mặt rộng rãi trên môi trường Unix-like và thường được dùng trong các chuỗi công cụ native.
+- Simple, direct, and effective model for file-level dependency relationships.
+- Well suited for C/C++, native libraries, system tools, and projects needing custom command invocations.
+- Widely available on Unix-like environments and commonly used in native toolchains.
 
-**Giới hạn**
+**Limitations**
 
-- Make không cung cấp sẵn một hệ thống quản lý dependency Maven Central hay một lifecycle Java chuẩn.
-- Người viết Makefile phải mô tả quan hệ phụ thuộc đủ chính xác. Nếu bỏ sót header, generated file hoặc một đầu vào khác, build tăng dần có thể cho kết quả sai.
-- Recipe thường là lệnh shell, nên khác biệt giữa môi trường có thể ảnh hưởng đến tính di động.
-- Khi dự án lớn, nhiều cấu hình và nhiều nền tảng, Makefile có thể trở nên khó tổ chức và bảo trì.
+- Make does not provide a built-in Maven Central dependency management system or a standard Java lifecycle.
+- Makefile authors must describe dependency relationships accurately enough. If a header, generated file, or other input is omitted, incremental builds can produce incorrect results.
+- Recipes are usually shell commands, so differences across environments can affect portability.
+- When a project grows large with many configurations and platforms, Makefiles can become difficult to organize and maintain.
 
-Make tập trung vào câu hỏi: **tệp đầu ra này phụ thuộc vào những đầu vào nào, và cần chạy lệnh gì để tạo nó?**
+Make focuses on the question: **which inputs does this output file depend on, and what commands need to run to produce it?**
 
-## 3. Apache Ant: mô hình target và task
+## 3. Apache Ant: Target and Task Model
 
-Ant được xây dựng trên nền Java và mô tả quy trình build trong tệp XML, thường là `build.xml`. Một project có nhiều **target**; mỗi target chứa một chuỗi **task** và có thể khai báo target khác phải chạy trước bằng thuộc tính `depends`.
+Ant is built on Java and describes the build process in an XML file, usually `build.xml`. A project has multiple **targets**; each target contains a sequence of **tasks** and can declare other targets that must run first using the `depends` attribute.
 
-Ant cung cấp các task cho những việc phổ biến như biên dịch Java, tạo JAR, sao chép tệp, xóa thư mục và chạy chương trình. Người viết build file chủ động chỉ định các bước và thứ tự thực hiện.
+Ant provides tasks for common operations such as compiling Java, creating JARs, copying files, deleting directories, and running programs. The build file author explicitly specifies the steps and execution order.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="hello" default="jar" basedir=".">
@@ -95,30 +95,30 @@ Ví dụ:
 </project>
 ```
 
-Lệnh `ant jar` chạy target `compile` trước, sau đó chạy các task trong target `jar`. Các task trong cùng target được thực hiện theo thứ tự khai báo.
+The `ant jar` command runs the `compile` target first, then runs the tasks in the `jar` target. Tasks within the same target are executed in their order of declaration.
 
-Ant có thể biểu diễn quan hệ phụ thuộc giữa các target, nhưng trọng tâm của nó là **điều phối target và task do người viết khai báo**. Nó không tự áp đặt một lifecycle Java và cấu trúc thư mục chuẩn như Maven. Ant core cũng không có hệ thống quản lý dependency thư viện tích hợp tương đương Maven; dự án có thể bổ sung Apache Ivy hoặc cơ chế khác.
+Ant can express dependency relationships between targets, but its focus is **orchestrating targets and tasks declared by the author**. It does not enforce a standard Java lifecycle and directory structure like Maven. Ant core also lacks a built-in library dependency management system equivalent to Maven; projects can add Apache Ivy or another mechanism.
 
-**Điểm mạnh**
+**Strengths**
 
-- Linh hoạt khi cần quy trình build riêng, nhiều bước xử lý tệp hoặc tích hợp công cụ bên ngoài.
-- Phù hợp với các dự án Java cũ đã có build file Ant và các quy trình khó chuyển ngay sang mô hình chuẩn.
-- Các task XML có thể đọc được và dễ ghép thành quy trình rõ ràng.
+- Flexible when needing a custom build process, many file processing steps, or integration with external tools.
+- Suitable for legacy Java projects that already have Ant build files and processes that are difficult to migrate immediately to a standard model.
+- XML tasks are readable and easy to compose into a clear process.
 
-**Giới hạn**
+**Limitations**
 
-- XML có thể dài và lặp lại nhiều cấu hình khi dự án lớn.
-- Người viết phải tự thiết kế phần lớn quy ước, cấu trúc thư mục và quy trình.
-- Quản lý thư viện, phiên bản và dependency bắc cầu cần công cụ hoặc cấu hình bổ sung.
-- Nhiều dự án tự xây dựng cách tổ chức khác nhau, khiến việc chuyển đổi và dùng chung quy ước khó hơn.
+- XML can become verbose and repeat a lot of configuration as a project grows.
+- Authors must design most conventions, directory structures, and processes themselves.
+- Managing libraries, versions, and transitive dependencies requires additional tools or configuration.
+- Different projects invent different organizational styles, making switching and sharing conventions harder.
 
-Ant tập trung vào câu hỏi: **quy trình build gồm những target và task nào, và chúng cần chạy theo thứ tự nào?**
+Ant focuses on the question: **which targets and tasks make up the build process, and in what order do they need to run?**
 
-## 4. Maven: mô hình project khai báo và lifecycle chuẩn
+## 4. Maven: Declarative Project Model and Standard Lifecycle
 
-Maven hướng đến việc chuẩn hóa cách mô tả và build dự án, đặc biệt trong hệ sinh thái Java. Thông tin dự án được khai báo trong `pom.xml` (Project Object Model), gồm tọa độ artifact, phiên bản, dependency, plugin và cấu hình build.
+Maven aims to standardize how projects are described and built, especially in the Java ecosystem. Project information is declared in `pom.xml` (Project Object Model), including artifact coordinates, version, dependencies, plugins, and build configuration.
 
-Maven cung cấp cấu trúc thư mục mặc định, chẳng hạn:
+Maven provides a default directory structure, such as:
 
 ```text
 src/
@@ -130,15 +130,15 @@ src/
     └── resources/
 ```
 
-Dự án có thể dùng cấu trúc mặc định mà không cần khai báo lại mọi đường dẫn. Maven cũng có các lifecycle với những phase tiêu chuẩn. Một phần lifecycle mặc định thường gặp là:
+A project can use the default structure without redeclaring every path. Maven also has lifecycles with standard phases. A commonly encountered part of the default lifecycle is:
 
 ```text
 validate → compile → test → package → verify → install → deploy
 ```
 
-Khi chạy `mvn package`, Maven thực hiện các phase đứng trước trong lifecycle tương ứng rồi đóng gói sản phẩm. Các plugin gắn goal vào những phase để thực hiện việc cụ thể, ví dụ biên dịch, chạy test hoặc tạo JAR.
+When running `mvn package`, Maven executes the preceding phases in the corresponding lifecycle and then packages the artifact. Plugins bind goals to phases to perform specific work, such as compiling, running tests, or creating a JAR.
 
-Ví dụ POM tối giản:
+Minimal POM example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -159,30 +159,30 @@ Ví dụ POM tối giản:
 </project>
 ```
 
-Dependency được khai báo bằng tọa độ như `groupId`, `artifactId` và `version`. Maven tải artifact từ repository, lưu vào local repository và tự giải quyết các dependency bắc cầu theo quy tắc của nó. Nhờ vậy, người viết không phải tự tải từng JAR rồi thêm thủ công vào classpath.
+Dependencies are declared using coordinates such as `groupId`, `artifactId`, and `version`. Maven downloads artifacts from repositories, stores them in the local repository, and resolves transitive dependencies automatically according to its rules. As a result, authors do not have to download individual JARs and add them manually to the classpath.
 
-**Điểm mạnh**
+**Strengths**
 
-- Quy ước rõ ràng giúp dự án Java có cấu trúc quen thuộc giữa các nhóm.
-- Lifecycle tiêu chuẩn giúp người khác dễ hiểu các lệnh build và kết quả mong đợi.
-- Quản lý dependency, phiên bản, repository và dependency bắc cầu được tích hợp.
-- Hệ sinh thái plugin lớn, phù hợp với thư viện, ứng dụng và dịch vụ Java có quy trình tương đối chuẩn.
+- Clear conventions give Java projects a familiar structure across teams.
+- Standard lifecycles make build commands and expected results easy for others to understand.
+- Dependency, version, repository, and transitive dependency management is built in.
+- Large plugin ecosystem, suited for Java libraries, applications, and services with relatively standard processes.
 
-**Giới hạn**
+**Limitations**
 
-- Cấu trúc và lifecycle chuẩn có thể gây khó chịu khi dự án có quy trình đặc biệt hoặc cần điều phối nhiều bước không theo mô hình Maven.
-- Việc tùy chỉnh sâu thường phải hiểu cách plugin và goal được gắn vào lifecycle.
-- POM XML có thể dài khi có nhiều profile, plugin hoặc cấu hình kế thừa.
+- The standard structure and lifecycle can feel restrictive when a project has a specialized process or needs to orchestrate many steps that do not fit Maven's model.
+- Deep customization often requires understanding how plugins and goals attach to the lifecycle.
+- POM XML can grow long when there are many profiles, plugins, or inherited configurations.
 
-Maven tập trung vào câu hỏi: **dự án này là artifact nào, cần dependency nào và phải đi qua lifecycle chuẩn nào để tạo ra artifact đó?**
+Maven focuses on the question: **which artifact is this project, which dependencies does it need, and which standard lifecycle must it go through to produce that artifact?**
 
-## 5. Gradle: mô hình task graph và build logic có thể mở rộng
+## 5. Gradle: Task Graph Model and Extensible Build Logic
 
-Gradle kết hợp khả năng điều phối task với hệ thống plugin và quản lý dependency. Build logic thường được viết trong `build.gradle` bằng Groovy DSL hoặc `build.gradle.kts` bằng Kotlin DSL.
+Gradle combines task orchestration with a plugin system and dependency management. Build logic is typically written in `build.gradle` using the Groovy DSL or `build.gradle.kts` using the Kotlin DSL.
 
-Plugin bổ sung task, cấu hình và quy ước cho loại dự án tương ứng. Ví dụ Java plugin tạo các source set và những task quen thuộc như `compileJava`, `test`, `jar` và `build`. Người viết có thể khai báo dependency, cấu hình task có sẵn hoặc tạo task riêng.
+Plugins add tasks, configurations, and conventions for the corresponding project type. For example, the Java plugin creates source sets and familiar tasks such as `compileJava`, `test`, `jar`, and `build`. Authors can declare dependencies, configure existing tasks, or create custom tasks.
 
-Ví dụ `build.gradle` dùng Groovy DSL:
+Example `build.gradle` using the Groovy DSL:
 
 ```groovy
 plugins {
@@ -205,74 +205,73 @@ tasks.test {
 }
 ```
 
-Khi chạy `gradle build`, Gradle xác định task graph cần thực hiện dựa trên task được yêu cầu và các quan hệ phụ thuộc giữa chúng. Với Java plugin, task `build` tổng hợp các công việc cần thiết để kiểm tra và tạo sản phẩm.
+When running `gradle build`, Gradle determines the task graph to execute based on the requested task and the dependency relationships between them. With the Java plugin, the `build` task aggregates the work needed to verify and produce the artifact.
 
-Gradle phân biệt hai phần quan trọng:
+Gradle distinguishes two important phases:
 
-1. **Configuration**: đọc build script, áp dụng plugin và cấu hình các task để xác định graph cần chạy.
-2. **Execution**: thực thi những task trong graph đã xác định.
+1. **Configuration**: reading build scripts, applying plugins, and configuring tasks to determine the graph to run.
+2. **Execution**: executing the tasks in the determined graph.
 
-Gradle có thể bỏ qua task đã up-to-date khi đầu vào và đầu ra không thay đổi; build cache còn cho phép tái sử dụng kết quả phù hợp giữa các lần build hoặc môi trường được cấu hình để chia sẻ cache. Khả năng này hữu ích với dự án nhiều module và build lớn.
+Gradle can skip tasks that are already up-to-date when inputs and outputs have not changed; the build cache also allows reusing eligible outputs across builds or environments configured to share a cache. This capability is useful for multi-module projects and large builds.
 
-**Điểm mạnh**
+**Strengths**
 
-- Linh hoạt: có thể dùng quy ước có sẵn của plugin rồi mở rộng khi dự án cần.
-- Hỗ trợ dependency management và dependency bắc cầu.
-- Có các cơ chế incremental build, build cache và task graph để tối ưu build.
-- Phù hợp với dự án JVM nhiều module, Android và các quy trình build cần tùy biến cao.
-- Groovy DSL và Kotlin DSL cho phép mô tả build logic có cấu trúc và tái sử dụng.
+- Flexible: can use conventions provided by plugins and extend them when the project needs it.
+- Supports dependency management and transitive dependencies.
+- Provides incremental builds, build cache, and task graph mechanisms to optimize builds.
+- Well suited for multi-module JVM projects, Android, and highly customizable build processes.
+- Groovy DSL and Kotlin DSL allow describing build logic in a structured and reusable way.
 
-**Giới hạn**
+**Limitations**
 
-- Độ linh hoạt lớn đồng nghĩa với việc người viết cần hiểu plugin, task graph và các giai đoạn của Gradle.
-- Build script có thể trở thành chương trình phức tạp nếu chứa quá nhiều logic nghiệp vụ hoặc cấu hình tự viết.
-- Cần chú ý cách viết task và khai báo đầu vào/đầu ra để incremental build và build cache hoạt động chính xác.
-- Plugin và phiên bản Gradle cần được quản lý nhất quán để tránh khác biệt giữa máy lập trình và CI.
+- High flexibility means authors need to understand plugins, the task graph, and Gradle's phases.
+- Build scripts can turn into complex programs if they contain too much business logic or custom configuration.
+- Care must be taken in writing tasks and declaring inputs/outputs so incremental builds and build caching work accurately.
+- Plugins and Gradle versions must be managed consistently to avoid discrepancies between developer machines and CI.
 
-Gradle tập trung vào câu hỏi: **task nào cần chạy, task phụ thuộc vào task nào, và làm thế nào cấu hình hoặc mở rộng graph đó cho dự án?**
+Gradle focuses on the question: **which tasks need to run, which tasks depend on which, and how should that graph be configured or extended for the project?**
 
-## 6. So sánh trực tiếp
+## 6. Direct Comparison
 
-| Tiêu chí | Make | Ant | Maven | Gradle |
+| Criterion | Make | Ant | Maven | Gradle |
 |---|---|---|---|---|
-| Mô hình chính | Target và dependency giữa các tệp | Target chứa các task | Project model và lifecycle | Task graph và plugin |
-| Tệp cấu hình thường gặp | `Makefile` | `build.xml` | `pom.xml` | `build.gradle` hoặc `build.gradle.kts` |
-| Cách mô tả build | Quy tắc và recipe chạy bằng shell | Task XML được sắp xếp trong target | Khai báo project, dependency và plugin | DSL cấu hình plugin, dependency và task |
-| Cách quyết định công việc | So sánh target với prerequisite, thường dựa trên thời gian sửa đổi | Chạy target và task theo quan hệ phụ thuộc, thứ tự khai báo | Chạy các phase trong lifecycle và goal của plugin | Tạo task graph rồi thực thi các task cần thiết |
-| Quản lý dependency thư viện | Không tích hợp sẵn | Cần công cụ hoặc cơ chế bổ sung, ví dụ Ivy | Tích hợp sẵn, hỗ trợ dependency bắc cầu | Tích hợp sẵn, hỗ trợ dependency bắc cầu |
-| Quy ước mặc định | Ít | Ít | Nhiều, đặc biệt cho Java | Do plugin cung cấp và có thể mở rộng |
-| Thế mạnh tiêu biểu | Build native, quan hệ phụ thuộc tệp | Quy trình tùy biến, dự án Java cũ | Dự án Java theo quy ước chuẩn | Dự án nhiều module và build logic phức tạp |
+| Primary model | Targets and dependencies between files | Targets containing tasks | Project model and lifecycle | Task graph and plugins |
+| Common config file | `Makefile` | `build.xml` | `pom.xml` | `build.gradle` or `build.gradle.kts` |
+| How builds are described | Rules and recipes executed by shell | XML tasks arranged inside targets | Declarative project, dependencies, and plugins | DSL configuring plugins, dependencies, and tasks |
+| How work is decided | Compares target against prerequisites, usually based on modification timestamps | Runs targets and tasks by dependency relationships and declaration order | Runs phases in the lifecycle and plugin goals | Builds a task graph and executes required tasks |
+| Library dependency management | Not built-in | Requires additional tool or mechanism, e.g., Ivy | Built-in, supports transitive dependencies | Built-in, supports transitive dependencies |
+| Default conventions | Few | Few | Many, especially for Java | Provided by plugins and extensible |
+| Typical strengths | Native builds, file-level dependencies | Custom processes, legacy Java projects | Java projects following standard conventions | Multi-module projects and complex build logic |
 
-Có thể nhìn sự khác biệt qua bốn đơn vị tổ chức:
+You can view the difference through four organizational units:
 
-- Make tổ chức công việc quanh **tệp đầu ra**.
-- Ant tổ chức công việc quanh **target và chuỗi task**.
-- Maven tổ chức công việc quanh **project model và lifecycle**.
-- Gradle tổ chức công việc quanh **task graph do plugin và build logic tạo ra**.
+- Make organizes work around **output files**.
+- Ant organizes work around **targets and task sequences**.
+- Maven organizes work around **the project model and lifecycle**.
+- Gradle organizes work around **the task graph created by plugins and build logic**.
 
-Đây là khác biệt về trọng tâm, không phải ranh giới tuyệt đối. Chẳng hạn, Ant cũng có quan hệ phụ thuộc giữa target; Gradle cũng có quy ước thư mục và lifecycle do plugin cung cấp.
+This is a difference in focus, not an absolute boundary. For instance, Ant also has dependency relationships between targets; Gradle also has directory conventions and lifecycles provided by plugins.
 
-## 7. Chọn công cụ theo phạm vi sử dụng
+## 7. Choosing a Tool by Scope of Use
 
-**Chọn Make khi** dự án chủ yếu cần điều phối compiler và các công cụ native, quan hệ phụ thuộc ở mức tệp là trọng tâm, hoặc hệ sinh thái hiện tại đã dùng Make. Với dự án C/C++ lớn, Make cũng có thể là một phần trong chuỗi công cụ được sinh cấu hình từ một hệ thống build cấp cao hơn.
+**Choose Make when** the project mainly needs to orchestrate compilers and native tools, file-level dependencies are central, or the existing ecosystem already uses Make. For large C/C++ projects, Make can also be part of a toolchain whose configuration is generated by a higher-level build system.
 
-**Chọn Ant khi** dự án đã có build file Ant ổn định, cần duy trì hệ thống Java cũ hoặc có nhiều bước xử lý đặc thù được mô tả thuận tiện bằng task. Nếu dự án mới cần quản lý dependency và quy ước Java tiêu chuẩn, nên đánh giá Maven hoặc Gradle trước khi chọn Ant.
+**Choose Ant when** the project already has a stable Ant build file, needs to maintain a legacy Java system, or has many specialized processing steps conveniently described by tasks. If a new project needs dependency management and standard Java conventions, evaluate Maven or Gradle before choosing Ant.
 
-**Chọn Maven khi** dự án Java có cấu trúc tương đối chuẩn, nhóm muốn một lifecycle thống nhất, dependency được quản lý tập trung và thành viên mới có thể làm quen bằng các lệnh quen thuộc như `mvn test`, `mvn package` hoặc `mvn install`.
+**Choose Maven when** a Java project has a relatively standard structure, the team wants a unified lifecycle, dependencies are managed centrally, and new members can get up to speed using familiar commands like `mvn test`, `mvn package`, or `mvn install`.
 
-**Chọn Gradle khi** dự án cần kết hợp quy ước với khả năng tùy biến, có nhiều module, dùng Android hoặc cần tối ưu thời gian build bằng incremental execution và build cache. Gradle cũng phù hợp khi build logic là một phần đáng kể của hệ thống tự động hóa.
+**Choose Gradle when** the project needs to combine conventions with customizability, has multiple modules, targets Android, or needs to optimize build times with incremental execution and build caching. Gradle also fits when build logic is a substantial part of the automation system.
 
-Khi một dự án đã hoạt động ổn định, hệ sinh thái plugin, quy trình CI và kiến thức của nhóm cũng là yếu tố quan trọng. Chuyển công cụ chỉ vì một công cụ mới có nhiều tính năng hơn có thể tạo ra chi phí bảo trì lớn hơn lợi ích nhận được.
+When a project is already running stably, the plugin ecosystem, CI pipeline, and team expertise are also important factors. Switching tools just because a newer tool has more features can create maintenance costs greater than the benefits gained.
 
-## 8. Những điểm cần giữ ổn định trong mọi build
+## 8. Things to Keep Stable in Every Build
 
-Dù dùng công cụ nào, một build đáng tin cậy cần kiểm soát được các đầu vào ảnh hưởng đến kết quả:
+Regardless of which tool is used, a reliable build needs to control the inputs that affect the outcome:
 
-- **Phiên bản công cụ**: thống nhất phiên bản JDK, compiler, build tool và plugin. Với Maven hoặc Gradle, wrapper giúp nhóm và CI dùng cùng phiên bản build tool.
-- **Dependency**: khai báo phiên bản có chủ đích, tránh phụ thuộc vào JAR được cài thủ công trên một máy.
-- **Đầu vào và đầu ra**: mô tả đầy đủ các tệp hoặc cấu hình mà một bước build sử dụng. Điều này đặc biệt quan trọng với Make và các task incremental của Gradle.
-- **Môi trường chạy**: hạn chế giả định về thư mục hiện tại, biến môi trường, shell hoặc công cụ chỉ có trên máy cá nhân.
-- **Kiểm thử trên CI**: chạy cùng quy trình build trong môi trường tự động để phát hiện sớm khác biệt giữa máy phát triển và môi trường tích hợp.
+- **Tool versions**: standardize JDK, compiler, build tool, and plugin versions. With Maven or Gradle, wrappers help teams and CI use the same build tool version.
+- **Dependencies**: declare versions intentionally, avoiding reliance on JARs manually installed on a single machine.
+- **Inputs and outputs**: completely describe the files or configurations a build step uses. This is especially important for Make and Gradle incremental tasks.
+- **Execution environment**: avoid assumptions about the working directory, environment variables, shell, or tools that exist only on a personal machine.
+- **Testing on CI**: run the same build process in an automated environment to detect discrepancies between developer machines and integration environments early.
 
-Một build script tốt giúp người khác hiểu cách tạo sản phẩm, chạy lại được quy trình và xác định được nguyên nhân khi kết quả thay đổi. Việc chọn Make, Ant, Maven hay Gradle nên bắt đầu từ mô hình build và phạm vi dự án, sau đó mới cân nhắc cú pháp hoặc mức độ quen thuộc của từng công cụ.
-
+A good build script helps others understand how artifacts are created, lets the process be re-run, and pinpoints causes when outputs change. Choosing Make, Ant, Maven, or Gradle should start from the build model and project scope, and only then consider syntax or familiarity with each tool.

@@ -1,84 +1,84 @@
-# Giới hạn phạm vi và vòng đời của trạng thái
+# Limiting Scope and Lifetime of State
 
-Trong chương **Dữ liệu và trạng thái** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta xem xét một quyết định thiết kế có ảnh hưởng lớn đến chất lượng mã nguồn: **một trạng thái nên được nhìn thấy ở đâu, được ai sở hữu và tồn tại trong bao lâu?**
+In the **Data and State** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine a design decision with major impact on code quality: **where should a piece of state be visible, who owns it, and how long should it live?**
 
-Module này hướng đến việc hiểu những thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Trạng thái đặt sai phạm vi có thể khiến kết quả của một thao tác phụ thuộc vào yêu cầu trước đó, dữ liệu bị rò rỉ giữa người dùng, bài kiểm thử không ổn định hoặc nhiều luồng ghi đè nhau. Ngược lại, cố loại bỏ mọi trạng thái có thể tạo ra tính toán lặp lại, mất thông tin cần thiết và khiến vòng đời nghiệp vụ khó thể hiện.
+This module focuses on understanding the properties that make source code **reliable, understandable, and easy to change**. State placed in the wrong scope can make an operation's result depend on a previous request, leak data between users, make tests flaky, or cause threads to overwrite each other. Conversely, trying to eliminate all state can cause redundant recomputation, loss of essential information, and difficulty expressing business lifecycles.
 
-Nguyên tắc xuất phát hữu ích là:
+A useful starting principle is:
 
-> **Chỉ giữ trạng thái trong phạm vi nhỏ nhất và trong khoảng thời gian ngắn nhất vẫn đáp ứng đúng yêu cầu; nêu rõ ai sở hữu việc đọc, thay đổi và kết thúc trạng thái đó.**
+> **Keep state in the smallest scope and for the shortest lifetime that still satisfies the requirements; state explicitly who owns reading, mutating, and ending that state.**
 
-Đây là nguyên tắc để cân nhắc theo bối cảnh, không phải yêu cầu mọi biến đều phải là biến cục bộ.
+This is a principle to weigh against context, not a demand that every variable be a local variable.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **dữ liệu**, **trạng thái thay đổi được**, **phạm vi truy cập**, **vòng đời** và **quyền sở hữu**.
-2. Chọn vị trí thích hợp cho dữ liệu tạm, trạng thái của một yêu cầu, một phiên, một đối tượng, ứng dụng hoặc trạng thái cần lưu bền.
-3. Giải thích vì sao giữ thông tin của request trong field của service dùng chung gây rủi ro khi xử lý đồng thời.
-4. Viết mã Java truyền đầu vào tường minh, giới hạn biến cục bộ và tránh các phụ thuộc vào trạng thái ngầm không cần thiết.
-5. Xác định khi nào trạng thái dùng chung thực sự cần thiết và cách bảo vệ bất biến của nó.
-6. Quản lý vòng đời tài nguyên, cache, dữ liệu bất đồng bộ và các giá trị gắn với luồng thực thi.
-7. Thiết kế kiểm thử nhằm phát hiện trạng thái rò rỉ, tồn tại quá lâu, kết thúc quá sớm hoặc cập nhật không an toàn.
+1. Distinguish **data**, **mutable state**, **access scope**, **lifetime**, and **ownership**.
+2. Choose appropriate locations for temporary data, per-request state, session state, object state, application state, or durable persisted state.
+3. Explain why storing request information in fields of a shared service creates risks under concurrent processing.
+4. Write Java code that passes inputs explicitly, limits local variables, and avoids unnecessary implicit state dependencies.
+5. Identify when shared state is genuinely necessary and how to protect its invariants.
+6. Manage the lifecycles of resources, caches, asynchronous data, and values tied to execution threads.
+7. Design tests to detect state leaks, state living too long, state ending too early, or unsafe updates.
 
-## 2. Trước tiên: trạng thái, phạm vi và vòng đời không phải một khái niệm
+## 2. First: State, Scope, and Lifetime Are Not the Same Concept
 
-**Dữ liệu** là những giá trị chương trình xử lý: đơn hàng, ngày hết hạn, tổng tiền, mã khách hàng. **Trạng thái** thường chỉ những dữ liệu đang thể hiện tình hình hiện tại của một đối tượng hoặc hệ thống, và có thể thay đổi qua thời gian: số lượng còn trong kho, tiến độ đơn hàng, khách đang đăng nhập, tổng số tiền đã giữ chỗ.
+**Data** consists of the values a program processes: orders, expiration dates, totals, customer IDs. **State** usually refers to data representing the current situation of an object or system, which can change over time: remaining warehouse stock, order progress, currently logged-in customer, total reserved amount.
 
-Một giá trị không thay đổi cũng có thể mô tả một *ảnh chụp trạng thái* tại một thời điểm. Điều ta cần phân tích là **giá trị đó được tạo, truy cập, chia sẻ, thay đổi và hủy bỏ như thế nào**.
+An unchanging value can also describe a *state snapshot* at a point in time. What we need to analyze is **how that value is created, accessed, shared, modified, and discarded**.
 
-### 2.1. Ba câu hỏi cần tách biệt
+### 2.1. Three Questions to Separate
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 | --- | --- | --- |
-| **Phạm vi (scope)** | Phần mã nào có thể truy cập tên biến hoặc tham chiếu này? | Biến `subtotal` được khai báo bên trong một phương thức. |
-| **Vòng đời (lifetime)** | Giá trị hoặc đối tượng cần tồn tại đến khi nào? | Giỏ hàng có thể cần tồn tại qua nhiều HTTP request trong cùng phiên mua sắm. |
-| **Quyền sở hữu (ownership)** | Thành phần nào chịu trách nhiệm tạo, thay đổi, chia sẻ và kết thúc trạng thái? | Repository chịu trách nhiệm lưu đơn hàng; service nghiệp vụ điều phối thay đổi trạng thái đơn. |
+| **Scope** | Which parts of code can access this variable name or reference? | A `subtotal` variable declared inside a method. |
+| **Lifetime** | How long must the value or object continue to exist? | A cart may need to persist across multiple HTTP requests in one shopping session. |
+| **Ownership** | Which component is responsible for creating, mutating, sharing, and ending the state? | A repository is responsible for persisting orders; a domain service coordinates order state transitions. |
 
-Trong Java, **phạm vi từ vựng** của một biến cục bộ kết thúc khi rời khối khai báo, nhưng **đối tượng được biến đó tham chiếu có thể tiếp tục tồn tại** nếu tham chiếu đã được trả về hoặc lưu ở nơi khác.
+In Java, the **lexical scope** of a local variable ends upon leaving its declaring block, yet **the object that variable referenced can continue living** if the reference was returned or stored elsewhere.
 
 ~~~java
 import java.util.ArrayList;
 import java.util.List;
 
 static List<String> createSkuList() {
-    List<String> result = new ArrayList<>(); // tên biến chỉ dùng trong hàm
+    List<String> result = new ArrayList<>(); // variable name used only inside the method
     result.add("SKU-100");
-    return result; // đối tượng List tiếp tục được bên gọi giữ tham chiếu
+    return result; // caller continues holding a reference to the List object
 }
 ~~~
 
-Không nên đồng nhất “biến cục bộ” với “đối tượng chắc chắn bị hủy ngay sau khi hàm kết thúc”. Bộ thu gom rác Java quyết định thu hồi bộ nhớ khi đối tượng không còn có thể truy cập, và thời điểm thu hồi không được bảo đảm ngay lập tức.
+Do not equate "local variable" with "object guaranteed to be destroyed right when the method returns." Java's garbage collector decides when to reclaim memory once an object becomes unreachable, and reclamation timing is not guaranteed to be immediate.
 
-### 2.2. Trạng thái không luôn là thứ cần xóa bỏ
+### 2.2. State Is Not Always Something to Eliminate
 
-Một biến đếm vòng lặp, một giao dịch đang thực hiện hay một trạng thái đơn hàng đang chờ thanh toán đều có mục đích chính đáng. Vấn đề nảy sinh khi phạm vi và vòng đời **lớn hơn nhu cầu**, hoặc **không rõ ai có quyền thay đổi**.
+A loop counter, an in-progress transaction, or an order awaiting payment all serve legitimate purposes. Problems arise when scope and lifetime are **broader than needed**, or when **it is unclear who has permission to mutate**.
 
-Ví dụ: tổng tiền đơn hàng có thể là dữ liệu cục bộ chỉ cần cho một phép tính. Nhưng trạng thái “đã thanh toán” phải được lưu bền để những request và tiến trình sau biết đơn hàng hiện ở bước nào.
+For example, an order total may be local data needed only for a single calculation. Yet the "paid" status must be durably stored so subsequent requests and processes know which step the order is currently at.
 
-## 3. Chọn phạm vi phù hợp với thời gian sống của dữ liệu
+## 3. Matching Scope to Data Lifetime
 
-Bảng dưới đây là khung tham khảo khi thiết kế Java, không phải sơ đồ bắt buộc cho mọi ứng dụng.
+The table below is a Java design reference framework, not a mandatory template for every application.
 
-| Loại thông tin | Phạm vi và vòng đời thường phù hợp | Rủi ro nếu giữ quá lâu hoặc chia sẻ sai |
+| Information kind | Usually appropriate scope and lifetime | Risk if kept too long or shared improperly |
 | --- | --- | --- |
-| Biến trung gian của phép tính | Một biểu thức, khối hoặc lần gọi phương thức. | Giá trị cũ ảnh hưởng lần tính tiếp theo; khó tái hiện lỗi. |
-| Dữ liệu của một HTTP request | Dữ liệu truyền qua tham số, request context có vòng đời kiểm soát. | Dữ liệu request A lẫn sang request B. |
-| Giỏ hàng đang sử dụng | Phiên người dùng hoặc dữ liệu lưu bền gắn với định danh giỏ. | Rò rỉ người dùng, mất giỏ khi phiên kết thúc, tích tụ dữ liệu bỏ quên. |
-| Cấu hình chỉ đọc | Trường `final` hoặc đối tượng cấu hình dùng chung, có chính sách cập nhật. | Nhiều phiên bản cấu hình mâu thuẫn; không biết khi nào thay đổi có hiệu lực. |
-| Bộ đếm/quota dùng chung trong một tiến trình | Đối tượng có chủ sở hữu và cơ chế đồng bộ. | Lost update, race condition, đọc trạng thái thiếu nhất quán. |
-| Trạng thái nghiệp vụ cần tồn tại sau restart | Database hoặc hệ lưu trữ bền theo hợp đồng. | Mất trạng thái khi ứng dụng khởi động lại hoặc mở rộng nhiều máy. |
-| Kết nối, stream, file handle | Từ lúc mở đến lúc sử dụng xong, đóng đúng lúc. | Rò rỉ tài nguyên, giữ khóa hoặc kết nối lâu hơn cần thiết. |
-| Dữ liệu cache | Khoảng thời gian và kích thước giới hạn theo chính sách. | Dữ liệu lỗi thời, tiêu tốn bộ nhớ, khó xác định nguồn sự thật. |
+| Intermediate calculation variable | A single expression, block, or method invocation. | Old values affect the next calculation; hard to reproduce bugs. |
+| Single HTTP request data | Passed via parameters, or a request context with controlled lifetime. | Request A's data leaks into Request B. |
+| Active shopping cart | User session or durable storage tied to a cart identifier. | Cross-user leaks, lost carts when sessions end, accumulation of abandoned data. |
+| Read-only configuration | `final` field or shared config object with an update policy. | Conflicting config versions; unclear when changes take effect. |
+| Shared in-process counter/quota | Object with clear owner and synchronization mechanism. | Lost updates, race conditions, inconsistent state reads. |
+| Business state needing to survive restarts | Database or durable storage per contract. | State lost on application restart or multi-node scaling. |
+| Connections, streams, file handles | From opening until finished using, closed promptly. | Resource leaks, holding locks or connections longer than necessary. |
+| Cached data | Bounded duration and size per policy. | Stale data, excessive memory consumption, unclear source of truth. |
 
-Càng nhiều nơi có quyền đọc và ghi một trạng thái, càng cần giải thích rõ **bất biến**, **điểm đồng bộ**, **thời điểm cập nhật** và **cách khôi phục** nếu thao tác thất bại.
+The more places allowed to read and write a piece of state, the more clearly you must explain its **invariants**, **synchronization points**, **update timing**, and **recovery strategy** if an operation fails.
 
-## 4. Giữ trạng thái tạm trong phạm vi nhỏ: ví dụ tính giảm giá
+## 4. Keeping Temporary State in a Small Scope: Discount Calculation Example
 
-Giả sử quy tắc là: khách hàng được giảm 10% tiền hàng khi dùng mã `SAVE10`; không có mã đúng thì không giảm. Tổng tiền không âm và được tính bằng đơn vị tiền nhỏ nhất.
+Suppose the rule is: customers get a 10% item discount when using code `SAVE10`; without the valid code, there is no discount. Amounts are non-negative and computed in the smallest currency unit.
 
-### 4.1. Dùng field cho dữ liệu chỉ cần trong một lần gọi
+### 4.1. Using a Field for Data Needed Only in One Call
 
 ~~~java
 final class MutableCheckoutService {
@@ -97,26 +97,26 @@ final class MutableCheckoutService {
 }
 ~~~
 
-Nếu `MutableCheckoutService` là một đối tượng dùng chung giữa các request, field `lastCouponCode` tạo trạng thái dùng chung **không có lý do nghiệp vụ**. Nó làm kết quả một request có khả năng phụ thuộc vào request khác khi hai lời gọi chạy đồng thời.
+If `MutableCheckoutService` is an object shared across requests, the `lastCouponCode` field creates shared state **with no business reason**. It makes one request's outcome potentially depend on another request when two calls execute concurrently.
 
-Ví dụ một lịch thực thi có thể xảy ra:
+An example of a possible execution interleaving:
 
 ~~~text
 Request A                    Request B
 ---------                    ---------
-ghi lastCouponCode=SAVE10
-                             ghi lastCouponCode=null
-đọc lastCouponCode=null
-→ A không nhận giảm giá
+writes lastCouponCode=SAVE10
+                             writes lastCouponCode=null
+reads lastCouponCode=null
+-> A gets no discount
 ~~~
 
-Trong thực tế còn có các vấn đề về thứ tự nhìn thấy giá trị giữa luồng vì field này không được đồng bộ. Dù ứng dụng hiện chỉ chạy một luồng, trạng thái thừa vẫn gây khó khăn khi thay đổi kiến trúc hoặc kiểm thử.
+In practice there are also cross-thread visibility issues because this field is unsynchronized. Even if the application currently runs single-threaded, unnecessary state complicates architectural changes and testing.
 
-Không cần thêm `synchronized` chỉ để bảo vệ một field vốn **không cần tồn tại**.
+Do not add `synchronized` merely to protect a field that **should not exist in the first place**.
 
-### 4.2. Truyền dữ liệu tường minh và tính bằng biến cục bộ
+### 4.2. Passing Data Explicitly and Computing with Local Variables
 
-Ví dụ Java 17+ với `record`:
+Java 17+ example with `record`:
 
 ~~~java
 import java.util.Objects;
@@ -145,11 +145,11 @@ final class CheckoutService {
 }
 ~~~
 
-Với cùng đầu vào, phép tính cho cùng kết quả; không có field nào nhớ request trước. `couponCode` có thể là `null`: phép gọi `"SAVE10".equals(null)` trả về `false`. Tiền không âm được kiểm tra ngay khi tạo `CheckoutRequest`; ở đây giả định đối tượng request chỉ được khởi tạo qua constructor đã kiểm tra.
+Given the same input, the calculation yields the same output; no field remembers the prior request. `couponCode` may be `null`: calling `"SAVE10".equals(null)` returns `false`. Non-negative amounts are checked right when constructing `CheckoutRequest`; here we assume request objects are created only through the validated constructor.
 
-Các giá trị `subtotal` và `discount` chỉ có ý nghĩa trong một lần tính, nên biến cục bộ là lựa chọn hợp lý. Không phải mọi phương thức đều phải “thuần túy”, nhưng logic tính toán độc lập với trạng thái ngầm thường **dễ kiểm thử và dễ thay đổi hơn**.
+The values `subtotal` and `discount` have meaning only within one calculation, making local variables the right choice. Not every method must be "pure," yet calculation logic independent of hidden state is generally **easier to test and easier to change**.
 
-### 4.3. Kiểm thử cách hai request tách biệt
+### 4.3. Testing How Two Requests Stay Isolated
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -180,13 +180,13 @@ class CheckoutServiceTest {
 }
 ~~~
 
-Test minh họa rằng service đã sửa **không giữ thông tin từ lần gọi trước**. Tuy nhiên, test tuần tự này không đủ để chứng minh một implementation có field dùng chung sẽ an toàn khi chạy nhiều luồng. Những rủi ro đồng thời cần được xem xét thêm bằng lập luận và kiểm thử phù hợp.
+The test shows that the revised service **does not retain information from a previous call**. However, this sequential test is not enough to prove that an implementation with shared fields is thread-safe. Concurrency risks need further analysis and appropriate testing.
 
-## 5. Phân biệt biến cục bộ, field của đối tượng và trạng thái dùng chung
+## 5. Distinguishing Local Variables, Object Fields, and Shared State
 
-Trong Java, ba cách giữ dữ liệu dưới đây mang ý nghĩa khác nhau.
+In Java, these three ways of holding data carry different meanings.
 
-### 5.1. Biến cục bộ và tham số
+### 5.1. Local Variables and Parameters
 
 ~~~java
 static long finalPrice(long subtotal, long shippingFee) {
@@ -195,11 +195,11 @@ static long finalPrice(long subtotal, long shippingFee) {
 }
 ~~~
 
-`subtotal`, `shippingFee` và `total` thuộc một lần gọi. Nếu phương thức chỉ dùng các biến cục bộ và không đụng tới trạng thái dùng chung, những lần gọi khác nhau không ghi đè trực tiếp lên cùng các biến này.
+`subtotal`, `shippingFee`, and `total` belong to one invocation. If a method uses only local variables and touches no shared state, separate calls do not directly overwrite each other's variables.
 
-Nhưng **tham chiếu cục bộ vẫn có thể trỏ tới đối tượng mutable được chia sẻ**. Ví dụ, một phương thức nhận `List` rồi gọi `list.add(...)` vẫn thay đổi dữ liệu bên ngoài dù không có field.
+Yet **a local reference can still point to a shared mutable object**. For example, a method taking a `List` and calling `list.add(...)` still mutates external data despite having no fields.
 
-### 5.2. Field của đối tượng
+### 5.2. Object Fields
 
 ~~~java
 final class OrderDraft {
@@ -218,11 +218,11 @@ final class OrderDraft {
 }
 ~~~
 
-Ở đây field `subtotalCents` là **trạng thái có mục đích**: một bản nháp đơn hàng phải nhớ giá trị giữa các lần gọi `addItem`. Nếu đối tượng chỉ được dùng bởi một luồng và không chia sẻ ra ngoài, thiết kế này có thể phù hợp.
+Here the `subtotalCents` field is **purposeful state**: an order draft must remember its accumulated value across `addItem` calls. If the object is used by only one thread and not shared externally, this design can fit well.
 
-Nếu cùng một `OrderDraft` được chia sẻ và thay đổi từ nhiều luồng, mã chưa bảo đảm an toàn đồng thời. Việc có field không tự động sai; cần xác định **ai có thể giữ tham chiếu và gọi phương thức khi nào**.
+If the same `OrderDraft` is shared and mutated across multiple threads, the code does not ensure concurrency safety. Having a field is not automatically wrong; you must define **who can hold a reference and when methods may be called**.
 
-### 5.3. Field static
+### 5.3. Static Fields
 
 ~~~java
 final class PricingDefaults {
@@ -230,43 +230,43 @@ final class PricingDefaults {
 }
 ~~~
 
-Một hằng số `static final` kiểu nguyên thủy là thông tin dùng chung **bất biến** trong ví dụ này, có thể hợp lý khi nhiều nơi cần đọc cùng giá trị chính sách.
+A primitive `static final` constant is **immutable** shared information in this example, reasonable when many places need to read the same policy value.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 final class RequestState {
-    static String currentCustomerId; // Không gắn với một request cụ thể
+    static String currentCustomerId; // Not tied to a specific request
 }
 ~~~
 
-Một field `static` mutable như `currentCustomerId` làm nhiều lời gọi trong cùng một vùng class loader có thể tranh nhau đọc và ghi thông tin của các khách hàng khác nhau. Nó còn khiến test dễ ảnh hưởng nhau nếu không dọn trạng thái.
+A mutable `static` field like `currentCustomerId` lets multiple calls in the same class-loader scope race to read and write different customers' information. It also causes tests to interfere with one another unless state is cleaned up.
 
-**Không nên hiểu rằng `static final` luôn tạo đối tượng bất biến.** Với `static final List<String>`, chỉ có tham chiếu không thể gán lại; các phần tử trong danh sách vẫn có thể bị thêm hoặc xóa nếu đối tượng là danh sách mutable.
+**Do not assume `static final` always creates an immutable object.** With `static final List<String>`, only the reference cannot be reassigned; list elements can still be added or removed if the object is a mutable list.
 
-### 5.4. Bảng quyết định nhanh
+### 5.4. Quick Decision Table
 
-| Dữ liệu | Vị trí thường ưu tiên | Lý do |
+| Data | Usually preferred location | Reason |
 | --- | --- | --- |
-| Kết quả trung gian của một lần tính | Biến cục bộ | Không cần chia sẻ và có vòng đời ngắn. |
-| Ngày hiện tại dùng tính quy tắc | Tham số hoặc đối tượng clock được truyền vào | Dễ kiểm thử và tránh phụ thuộc thời gian ngầm. |
-| Trạng thái của một bản nháp cụ thể | Field thuộc đối tượng bản nháp | Trạng thái đi cùng đúng đối tượng chịu trách nhiệm. |
-| Giá trị cấu hình ổn định, chỉ đọc | Đối tượng cấu hình bất biến được chia sẻ | Tránh tạo lại không cần thiết và thống nhất cách dùng. |
-| Trạng thái của mỗi request | Tham số/đối tượng request riêng | Không trộn request này với request khác. |
-| Bộ đếm dùng chung cần cập nhật | Thành phần có chủ sở hữu và cơ chế đồng bộ | Bảo vệ bất biến khi nhiều bên thay đổi. |
+| Intermediate result of one calculation | Local variable | Needs no sharing and has a short lifetime. |
+| Current date used for rule evaluation | Parameter or injected clock object | Easy to test and avoids hidden time dependencies. |
+| State of a specific draft | Field belonging to the draft object | State lives with the exact object responsible for it. |
+| Stable, read-only configuration value | Shared immutable config object | Avoids unnecessary recreation and unifies usage. |
+| Per-request state | Parameter / dedicated request object | Prevents mixing one request with another. |
+| Shared counter needing updates | Component with clear owner and synchronization | Protects invariants when multiple callers mutate. |
 
-## 6. Khi trạng thái chia sẻ là cần thiết: bảo vệ bất biến
+## 6. When Shared State Is Necessary: Protecting Invariants
 
-Có những trường hợp trạng thái phải tồn tại qua nhiều thao tác, ví dụ giới hạn số chỗ được đặt trước trong một tiến trình. Khi đó, mục tiêu không phải xóa field, mà là **giới hạn người có thể sửa và bảo đảm thao tác cập nhật nhất quán**.
+There are cases where state must span multiple operations, such as limiting reserved seats within a process. Then the goal is not deleting the field, but **restricting who can modify it and ensuring updates are consistent**.
 
-Giả sử ta quản lý một hạn mức trong bộ nhớ của **một đối tượng**, với các điều kiện:
+Suppose we manage an in-memory quota on **one object**, with these conditions:
 
-- `limit` không âm và được thiết lập khi tạo.
-- Mỗi lượt giữ chỗ có số lượng dương.
-- Tổng `reserved` luôn nằm trong khoảng từ 0 đến `limit`.
-- Một lượt chỉ được chấp nhận nếu sau khi cộng không vượt giới hạn.
+- `limit` is non-negative and set at creation.
+- Each reservation has a positive quantity.
+- Total `reserved` stays between 0 and `limit`.
+- A reservation is accepted only if adding it does not exceed the limit.
 
-### 6.1. Lỗi đọc rồi ghi trong hai bước không nguyên tử
+### 6.1. Non-Atomic Two-Step Read-Then-Write Bug
 
 ~~~java
 final class UnsafeQuota {
@@ -287,11 +287,11 @@ final class UnsafeQuota {
 }
 ~~~
 
-Ngoài việc thiếu kiểm tra đầu vào và nguy cơ tràn số, phương thức trên có một lỗi đồng thời: hai luồng cùng đọc `reserved` trước khi ghi, rồi đều trả về thành công. Ví dụ `limit = 10`, `reserved = 0`; mỗi luồng muốn đặt 7. Cả hai có thể thấy đủ chỗ.
+Besides lacking input validation and risking numeric overflow, this method has a concurrency bug: two threads both read `reserved` before writing, and both return true. For example, `limit = 10`, `reserved = 0`; each thread wants to reserve 7. Both see enough room.
 
-Nếu một luồng ghi đè kết quả của luồng kia, tổng trên field có thể hiển thị 7 nhưng **hai lời đặt chỗ đều được chấp nhận**; hệ thống đã hứa cấp 14 chỗ trong khi chỉ có 10.
+If one thread overwrites the other's result, the field may show 7 yet **both reservations were accepted**; the system promised 14 seats when only 10 existed.
 
-### 6.2. Đóng gói thao tác cập nhật và đồng bộ đúng phạm vi
+### 6.2. Encapsulating Updates and Synchronizing the Right Scope
 
 ~~~java
 final class ReservationQuota {
@@ -310,9 +310,9 @@ final class ReservationQuota {
             throw new IllegalArgumentException("Quantity must be positive");
         }
 
-        // Bất biến: 0 <= reserved <= limit.
-        // Phép trừ chỉ được thực hiện với hai giá trị không âm,
-        // và reserved không lớn hơn limit.
+        // Invariant: 0 <= reserved <= limit.
+        // Subtraction runs only on two non-negative values,
+        // and reserved never exceeds limit.
         if (quantity > limit - reserved) {
             return false;
         }
@@ -327,9 +327,9 @@ final class ReservationQuota {
 }
 ~~~
 
-`synchronized` bảo vệ cả thao tác **kiểm tra và cập nhật** trên cùng một đối tượng; không chỉ bảo vệ từng phép đọc hoặc ghi riêng lẻ. Với các tiền điều kiện và bất biến đã nêu, `limit - reserved` không âm và không tràn `long`; phép cộng sau khi kiểm tra cũng không vượt `limit`.
+`synchronized` protects the entire **check-and-update** operation on the same object, not just individual reads or writes. Given the stated preconditions and invariants, `limit - reserved` is non-negative and cannot overflow `long`; the post-check addition also cannot exceed `limit`.
 
-Sử dụng:
+Usage:
 
 ~~~java
 var quota = new ReservationQuota(10);
@@ -338,19 +338,19 @@ boolean second = quota.tryReserve(7);  // false
 long used = quota.reserved();          // 7
 ~~~
 
-**Giới hạn của ví dụ:** đây chỉ là quota trong bộ nhớ của một instance Java. Nó không xử lý việc khởi động lại tiến trình, nhiều instance ứng dụng, cập nhật database hay hoàn tác reservation. Trong hệ thống có nhiều máy hoặc dữ liệu phải tồn tại lâu dài, cần cơ chế nhất quán ở **nơi trạng thái thực sự được lưu**, chẳng hạn giao dịch hoặc cập nhật có điều kiện nguyên tử trong database phù hợp.
+**Limitations of this example:** this is only an in-memory quota inside one Java instance. It does not handle process restarts, multiple application instances, database updates, or reservation rollbacks. In multi-node systems or when data must endure, consistency mechanisms belong **where the true state is stored**, such as database transactions or atomic conditional updates.
 
-### 6.3. Vì sao chỉ dùng AtomicLong không đủ trong mọi trường hợp?
+### 6.3. Why `AtomicLong` Alone Is Not Always Enough
 
-Thay `reserved` bằng `AtomicLong` có thể làm phép cộng đơn lẻ nguyên tử, nhưng đoạn “**đọc trạng thái → kiểm tra ngưỡng → cộng**” vẫn là một thao tác ghép. Nếu tách thành hai lời gọi `get()` rồi `addAndGet()` mà không có cơ chế phối hợp, hai luồng vẫn có thể cùng vượt qua bước kiểm tra.
+Replacing `reserved` with `AtomicLong` makes a single addition atomic, yet "**read state -> check threshold -> add**" remains a compound operation. Splitting it into `get()` followed by `addAndGet()` without coordination still allows two threads to pass the check simultaneously.
 
-Có thể dùng vòng lặp compare-and-set với các điều kiện phù hợp, hoặc `synchronized` như trên. Lựa chọn phụ thuộc yêu cầu về hiệu năng, contention, phạm vi chia sẻ và khả năng bảo trì. **Cần bảo vệ bất biến toàn bộ, không chỉ từng phép gán.**
+You can use a compare-and-set loop with proper conditions, or `synchronized` as above. The choice depends on performance needs, contention, sharing scope, and maintainability. **Protect the full invariant, not just individual assignments.**
 
-## 7. Bất biến của dữ liệu: giảm nhu cầu đồng bộ khi có thể
+## 7. Data Immutability: Reducing Synchronization Needs Where Possible
 
-Không phải mọi dữ liệu phải được sửa tại chỗ. Khi người dùng cần một kết quả từ một thời điểm cụ thể, **ảnh chụp bất biến** thường dễ hiểu hơn chia sẻ một collection mutable.
+Not all data must be mutated in place. When consumers need a result from a specific instant, an **immutable snapshot** is usually easier to reason about than sharing a mutable collection.
 
-### 7.1. Không trả trực tiếp collection nội bộ có thể sửa
+### 7.1. Do Not Return an Internal Mutable Collection Directly
 
 ~~~java
 final class Cart {
@@ -358,14 +358,14 @@ final class Cart {
             new java.util.ArrayList<>();
 
     java.util.List<String> skuIds() {
-        return skuIds; // Bên gọi có thể thêm/xóa mà Cart không kiểm soát
+        return skuIds; // Callers can add/remove without Cart's control
     }
 }
 ~~~
 
-Khi trả về chính danh sách mutable nội bộ, bên gọi có thể thay đổi trạng thái mà không đi qua quy tắc của `Cart`. Lúc đó rất khó biết **ai là chủ sở hữu thay đổi**.
+Returning the internal mutable list directly lets callers alter state without going through `Cart`'s rules. Then it becomes very hard to know **who owns the changes**.
 
-### 7.2. Tạo snapshot có hợp đồng rõ
+### 7.2. Creating a Snapshot with a Clear Contract
 
 ~~~java
 import java.util.List;
@@ -385,30 +385,30 @@ original.add("SKU-100");
 var snapshot = new CartSnapshot(original);
 original.add("SKU-200");
 
-// snapshot.skuIds() chỉ có "SKU-100".
-// snapshot.skuIds().add("SKU-300") ném UnsupportedOperationException.
+// snapshot.skuIds() contains only "SKU-100".
+// snapshot.skuIds().add("SKU-300") throws UnsupportedOperationException.
 ~~~
 
-`List.copyOf` tạo danh sách không thể sửa qua API của danh sách và không phụ thuộc vào việc sửa danh sách `original` sau đó. Trong ví dụ, các phần tử `String` cũng bất biến.
+`List.copyOf` produces a list that cannot be modified via the list API and does not depend on later edits to `original`. In this example, the `String` elements are also immutable.
 
-**Phạm vi bảo đảm:** nếu danh sách chứa các đối tượng **mutable**, `List.copyOf` không tự sao chép sâu từng đối tượng. Bản ghi `record` cũng không tự bảo đảm toàn bộ đồ thị đối tượng bất biến. Khi yêu cầu snapshot hoàn toàn độc lập, cần quyết định cách sao chép/đóng gói cả phần tử.
+**Scope of guarantee:** if the list holds **mutable** objects, `List.copyOf` does not automatically deep-copy each object. A `record` also does not automatically make the entire object graph immutable. When a fully independent snapshot is required, decide how elements are copied or encapsulated too.
 
-### 7.3. Phân biệt final và immutable
+### 7.3. Distinguishing `final` and Immutable
 
-`final` với biến tham chiếu chỉ ngăn việc gán lại biến đó, không ngăn sửa đối tượng đang trỏ tới:
+`final` on a reference variable only prevents reassigning that variable, not mutating the referenced object:
 
 ~~~java
 final java.util.List<String> items = new java.util.ArrayList<>();
-items.add("SKU-100"); // Hợp lệ: tham chiếu final, List vẫn mutable.
+items.add("SKU-100"); // Valid: final reference, List is still mutable.
 ~~~
 
-Bất biến hữu ích khi chia sẻ dữ liệu, nhưng cũng có chi phí tạo bản sao và giữ nhiều phiên bản trong bộ nhớ. Với dữ liệu lớn và thay đổi thường xuyên, cần cân nhắc mô hình ownership, cấu trúc dữ liệu hoặc cơ chế đồng bộ thích hợp.
+Immutability helps when sharing data, yet carries the cost of copying and retaining multiple versions in memory. For large, frequently changing data, weigh ownership models, data structures, or suitable synchronization mechanisms.
 
-## 8. Vòng đời của tài nguyên: ngắn và có điểm kết thúc rõ
+## 8. Resource Lifetime: Short and with Clear Endpoints
 
-Một stream, kết nối database, khóa hoặc file handle không giống đối tượng dữ liệu thông thường. Việc không còn sử dụng biến tham chiếu **không đồng nghĩa tài nguyên ngoài JVM được giải phóng ngay**.
+A stream, database connection, lock, or file handle is unlike ordinary data objects. Dropping references to a variable **does not mean external resources outside the JVM are freed immediately**.
 
-### 8.1. Đọc file và đóng tài nguyên đúng lúc
+### 8.1. Reading Files and Closing Resources Promptly
 
 ~~~java
 import java.io.IOException;
@@ -424,75 +424,75 @@ static String firstLine(Path file) throws IOException {
 }
 ~~~
 
-Khối `try-with-resources` bảo đảm gọi `close()` khi ra khỏi khối, bao gồm khi `return` hoặc khi có ngoại lệ phát sinh. Điều đó giúp vòng đời tài nguyên phù hợp với phạm vi sử dụng. Trong thực tế, việc đóng vẫn có thể phát sinh ngoại lệ; Java có cơ chế xử lý ngoại lệ bị che (*suppressed exceptions*) khi cần chẩn đoán.
+`try-with-resources` guarantees calling `close()` upon exiting the block, including on `return` or when an exception occurs. That aligns resource lifetime with usage scope. In practice, closing can still throw exceptions; Java provides *suppressed exceptions* when diagnosing such failures.
 
-### 8.2. Đừng lưu tài nguyên ngắn hạn vào field sống quá lâu
+### 8.2. Do Not Store Short-Lived Resources in Long-Lived Fields
 
-Nếu một service dùng chung mở kết nối trong constructor rồi giữ mãi mà không quản lý vòng đời, có thể gặp kết nối hết hạn, hết số lượng kết nối khả dụng hoặc khó khôi phục sau sự cố. Với ứng dụng sử dụng connection pool, đối tượng `Connection` lấy ra thường phải được đóng/trả về pool theo hợp đồng ngay sau khi dùng xong.
+If a shared service opens a connection in its constructor and holds it indefinitely without lifecycle management, it risks expired connections, connection pool exhaustion, or hard recovery after outages. In applications using a connection pool, a borrowed `Connection` normally must be closed/returned to the pool per contract immediately after use.
 
-**Đừng dựa vào garbage collector để đóng kết nối, stream hay tài nguyên nghiệp vụ**. Tài nguyên cần có điểm hoàn tất rõ ràng, tương ứng với transaction, lần đọc hoặc công việc cụ thể.
+**Never rely on the garbage collector to close connections, streams, or business resources.** Resources need explicit completion points tied to a specific transaction, read, or unit of work.
 
-### 8.3. Vòng đời quá ngắn cũng gây lỗi
+### 8.3. Too Short a Lifetime Also Causes Bugs
 
-Nếu đóng stream ngay khi trả về một đối tượng còn cần đọc dữ liệu từ stream, người dùng của đối tượng có thể nhận lỗi vì tài nguyên đã đóng. Tương tự, kết thúc transaction trước khi toàn bộ cập nhật cần tính nguyên tử hoàn tất có thể làm sai hành vi.
+If you close a stream right before returning an object that still needs to read from that stream, consumers may fail because the resource is already closed. Likewise, ending a transaction before all updates requiring atomicity finish can break behavior.
 
-Do đó, “càng ngắn càng tốt” phải được hiểu là **ngắn nhất nhưng vẫn đủ cho hành vi được cam kết**.
+Therefore, "as short as possible" must mean **the shortest lifetime that still suffices for the committed behavior**.
 
-## 9. Cache: trạng thái tồn tại lâu hơn phép tính để đổi lấy hiệu năng
+## 9. Caches: State Outliving Computation in Exchange for Performance
 
-Cache lưu kết quả trước đó nhằm giảm truy vấn hoặc tính toán lặp lại. Khác với biến cục bộ, cache được cố tình giữ qua nhiều lời gọi và có thể chia sẻ.
+A cache stores prior results to reduce repeated queries or computations. Unlike local variables, a cache is deliberately kept across calls and may be shared.
 
-Một cache đúng đắn cần trả lời ít nhất năm câu hỏi:
+A sound cache must answer at least five questions:
 
-1. **Nguồn sự thật là gì?** Khi cache khác dữ liệu gốc, ưu tiên nguồn nào?
-2. **Khóa cache là gì?** Có đủ phân biệt người dùng, loại tiền, vùng địa lý, phiên bản chính sách hoặc các yếu tố ảnh hưởng kết quả không?
-3. **Khi nào hết hiệu lực?** Dữ liệu thay đổi theo TTL, sự kiện cập nhật hay chủ động xóa?
-4. **Giới hạn kích thước ở đâu?** Có tối đa số phần tử, dung lượng hoặc phương thức giải phóng không?
-5. **Ai được quyền cập nhật?** Có cách bảo vệ truy cập đồng thời và ngăn ghi đè dữ liệu mới bằng dữ liệu cũ không?
+1. **What is the source of truth?** When the cache diverges from underlying data, which wins?
+2. **What is the cache key?** Does it sufficiently distinguish user, currency, region, policy version, or other factors affecting the result?
+3. **When does it become invalid?** Does data expire via TTL, update events, or explicit eviction?
+4. **Where is the size bound?** Is there a max item count, memory cap, or eviction policy?
+5. **Who may update it?** Is concurrent access protected, and are newer entries protected from being overwritten by stale ones?
 
-Ví dụ, cache phí giao hàng chỉ theo `productId` sẽ sai nếu phí còn phụ thuộc tỉnh thành và phiên bản chính sách. Cùng một mã hàng nhưng hai người dùng ở hai khu vực có thể cần hai kết quả khác nhau.
+For example, caching shipping fees solely by `productId` will fail if fees also depend on province and policy version. The same SKU for two users in two regions may require two different results.
 
-### 9.1. TTL không tự giải quyết mọi vấn đề
+### 9.1. TTL Does Not Solve Everything by Itself
 
-TTL (*time to live*) quy định sau bao lâu một mục cache bị coi là hết hạn. TTL giảm khoảng thời gian dữ liệu có thể cũ, nhưng trong khoảng thời gian còn hiệu lực vẫn có thể trả kết quả lỗi thời. Các giá trị thực tế phải dựa vào yêu cầu nhất quán của nghiệp vụ.
+TTL (*time to live*) defines how long before a cached item is considered expired. TTL shrinks the staleness window, yet within the valid window stale results can still be served. Practical TTL values must follow business consistency requirements.
 
-Đối với tồn kho hoặc hạn mức thanh toán, nhiều quyết định cần kiểm tra lại **tại nguồn có khả năng cập nhật nguyên tử**, thay vì chỉ dựa vào cache có thể lỗi thời.
+For inventory or payment limits, many decisions must re-verify **at a source capable of atomic updates**, rather than relying solely on a potentially stale cache.
 
-### 9.2. Cache chia sẻ cần ranh giới người dùng
+### 9.2. Shared Caches Need User Boundaries
 
-Nếu dữ liệu chứa thông tin của từng tài khoản, khóa cache và chính sách truy cập phải bảo đảm không lấy nhầm dữ liệu của người khác. Cache biến `static Map<String, Object>` không giới hạn kích thước và không có quy tắc hết hạn có thể vừa làm rò rỉ thông tin vừa giữ bộ nhớ quá lâu.
+If cached data holds per-account information, cache keys and access policies must prevent serving another user's data. An unbounded `static Map<String, Object>` cache with no expiration rules can both leak information and retain memory indefinitely.
 
-Bộ nhớ cache không tự mang tính bền vững: khi tiến trình khởi động lại, dữ liệu có thể mất. Chỉ dùng cache để lưu trạng thái bắt buộc không mất sẽ gây lỗi.
+In-memory caches are not inherently durable: on process restart, data may be lost. Using only a cache to hold state that must never be lost will cause bugs.
 
-## 10. Request, session và trạng thái lưu bền
+## 10. Request, Session, and Persisted State
 
-Ba vòng đời này thường bị nhầm lẫn trong ứng dụng web.
+These three lifetimes are frequently confused in web applications.
 
-### 10.1. Dữ liệu một request
+### 10.1. Single-Request Data
 
-Dữ liệu như filter tìm kiếm, mã phiếu giảm giá vừa gửi hoặc tham số truy vấn thường chỉ cần tồn tại trong một request. Cách đơn giản là truyền qua DTO, tham số hoặc đối tượng ngữ cảnh có vòng đời được quản lý.
+Data such as search filters, a submitted coupon code, or query parameters usually need to live only for one request. A simple approach is passing them via DTOs, parameters, or a lifecycle-managed context object.
 
-Một service sử dụng chung trong nhiều request **không nên cất `currentUserId` vào field mutable**, vì các request có thể đồng thời hoặc chạy xen kẽ.
+A service shared across multiple requests **must not stash `currentUserId` in a mutable field**, because requests can run concurrently or interleave.
 
-### 10.2. Dữ liệu một phiên
+### 10.2. Session Data
 
-Giỏ hàng đang thao tác hoặc lựa chọn tạm thời có thể cần qua nhiều request. Cần xác định **phiên kết thúc khi nào**, cách hết hạn, giới hạn lưu trữ và cách xử lý khi phiên không còn hợp lệ.
+An active shopping cart or temporary choices may need to span multiple requests. You must define **when the session ends**, expiration rules, storage limits, and behavior when a session becomes invalid.
 
-Đặc biệt, không nên mặc định “session = một luồng Java”: server thường dùng thread pool và mỗi request của cùng người dùng có thể được phục vụ bởi các luồng khác nhau.
+In particular, never assume "one session = one Java thread": servers normally use thread pools, and consecutive requests from the same user can be served by different threads.
 
-### 10.3. Dữ liệu cần tồn tại lâu dài
+### 10.3. Data That Must Endure Long-Term
 
-Trạng thái đơn hàng, giao dịch tài chính và lịch sử thanh toán thường cần được lưu vào hệ thống bền vững. Với loại dữ liệu này, vòng đời dài hơn vòng đời của một đối tượng Java hoặc một server process.
+Order status, financial transactions, and payment history typically must be saved in durable storage. For this kind of data, lifetime exceeds that of a Java object or server process.
 
-Một quyết định cập nhật quan trọng thường phải có **ranh giới giao dịch** và quy tắc khi xung đột. Một field `synchronized` trong JVM không thay thế được giao dịch database khi ứng dụng chạy nhiều instance hoặc được khởi động lại.
+An important update decision usually needs a **transaction boundary** and conflict rules. A `synchronized` field in a JVM cannot replace database transactions when an application runs across multiple instances or restarts.
 
-## 11. Luồng thực thi và công việc bất đồng bộ: đừng để trạng thái ẩn đi lạc
+## 11. Execution Threads and Async Work: Do Not Let Hidden State Stray
 
-### 11.1. ThreadLocal chỉ gắn với luồng, không tự gắn với request
+### 11.1. `ThreadLocal` Is Bound to a Thread, Not Automatically to a Request
 
-`ThreadLocal<T>` cho mỗi thread có một giá trị riêng, nhưng nó không tự biết vòng đời request. Trong server dùng thread pool, một luồng có thể được dùng lại cho nhiều request.
+`ThreadLocal<T>` gives each thread its own value, yet knows nothing about request lifecycles. In servers using thread pools, one thread can be reused across many requests.
 
-Nếu sử dụng để truyền metadata ngắn hạn, phải quản lý dọn dẹp rõ ràng:
+If used to carry short-lived metadata, cleanup must be managed explicitly:
 
 ~~~java
 final class TraceContext {
@@ -513,14 +513,14 @@ final class TraceContext {
 }
 ~~~
 
-`remove()` trong `finally` ngăn giá trị của công việc cũ còn nằm lại trên thread được tái sử dụng. Ví dụ này minh họa cách quản lý vòng đời, không phải khuyến nghị dùng `ThreadLocal` cho mọi dữ liệu nghiệp vụ.
+`remove()` inside `finally` prevents values from old work from lingering on a reused thread. This example illustrates lifecycle management, not a recommendation to put all business data in `ThreadLocal`.
 
-**Lưu ý:** `ThreadLocal` thông thường **không tự truyền giá trị** sang các luồng khác được dùng bởi `CompletableFuture` hoặc executor. Nếu công việc cần metadata, ưu tiên truyền dữ liệu rõ qua tham số, hoặc dùng cơ chế truyền ngữ cảnh của framework có quy tắc rõ ràng.
+**Note:** plain `ThreadLocal` **does not automatically propagate values** to other threads used by `CompletableFuture` or executors. When tasks need metadata, prefer passing data explicitly via parameters, or use framework context-propagation mechanisms with clear rules.
 
-### 11.2. Công việc bất đồng bộ có thể sống lâu hơn request
+### 11.2. Async Work Can Outlive the Request
 
 ~~~java
-// Ý tưởng: tạo một bản dữ liệu bất biến dành riêng cho công việc nền.
+// Idea: create an immutable data packet dedicated to background work.
 record EmailJob(String recipient, String orderId) {}
 
 static java.util.concurrent.CompletableFuture<Void> sendLater(
@@ -531,131 +531,130 @@ static java.util.concurrent.CompletableFuture<Void> sendLater(
 }
 ~~~
 
-Trong ví dụ, `sendEmail(job)` là phương thức giả định. Điều cần chú ý là công việc nền nên nhận **những dữ liệu nó thực sự cần**, với quyền sở hữu và thời hạn phù hợp. Không nên giữ trực tiếp một request object chứa tài nguyên hoặc thông tin chỉ còn hợp lệ trong luồng HTTP.
+In this example, `sendEmail(job)` is a placeholder method. The key point is that background work should receive **the exact data it needs**, with appropriate ownership and lifetime. Do not hold a direct reference to a request object containing resources or data valid only during the HTTP thread.
 
-Cần quyết định ai theo dõi việc hoàn tất, timeout, hủy, retry và xử lý khi tiến trình chết trước lúc công việc xong. Một `CompletableFuture` trong bộ nhớ không tự bảo đảm tác vụ sẽ được thực hiện sau khi ứng dụng khởi động lại; công việc quan trọng có thể cần hàng đợi bền hoặc cơ chế lưu trữ khác.
+You must decide who monitors completion, timeouts, cancellation, retries, and recovery if the process dies before the work finishes. An in-memory `CompletableFuture` does not guarantee execution after an application restart; critical work may need a durable queue or other persistence mechanism.
 
-## 12. Thời điểm chuyển trạng thái và bất biến nghiệp vụ
+## 12. State Transition Timing and Business Invariants
 
-Phạm vi và vòng đời trở nên quan trọng đặc biệt khi hệ thống quản lý **các trạng thái có ý nghĩa nghiệp vụ**.
+Scope and lifetime become especially critical when a system manages **business-meaningful states**.
 
-Giả sử đơn hàng có các trạng thái `CREATED`, `PAID` và `CANCELLED`. Đặc tả có thể chỉ cho phép:
+Suppose an order has statuses `CREATED`, `PAID`, and `CANCELLED`. The specification may allow only:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CREATED
-    CREATED --> PAID: thanh toán thành công
-    CREATED --> CANCELLED: hủy hợp lệ
+    CREATED --> PAID: payment succeeded
+    CREATED --> CANCELLED: valid cancellation
     PAID --> [*]
     CANCELLED --> [*]
 ~~~
 
-Nếu nghiệp vụ cho phép hoàn tiền sau khi thanh toán, cần thêm trạng thái và chuyển tiếp tương ứng; sơ đồ trên chỉ minh họa một đặc tả đơn giản, không phải mô hình đủ cho mọi hệ thống bán hàng.
+If business rules allow refunds after payment, add corresponding states and transitions; the diagram above illustrates only a simple spec, not a complete model for every commerce system.
 
-Khi thực thi, cần phân biệt:
+During implementation, distinguish:
 
-- **Trạng thái cục bộ:** kết quả kiểm tra “đủ điều kiện thanh toán?” trong một lần gọi.
-- **Trạng thái bền:** đơn hàng hiện đang ở `PAID` hay `CANCELLED`.
-- **Sự kiện:** “thanh toán thành công” là thông tin về một chuyển tiếp đã xảy ra.
-- **Bất biến:** một đơn đã `CANCELLED` không được vô tình chuyển sang `PAID` nếu đặc tả không cho phép.
+- **Local state:** the result of checking "eligible for payment?" inside a single call.
+- **Persisted state:** whether the order is currently `PAID` or `CANCELLED`.
+- **Event:** "payment succeeded" is information about a transition that occurred.
+- **Invariant:** an order already `CANCELLED` must not accidentally transition to `PAID` if the spec forbids it.
 
-Nếu nhiều request cùng thay đổi một đơn hàng, kiểm tra trạng thái rồi cập nhật phải có cơ chế đồng bộ ở **nơi lưu trạng thái cuối cùng**. Mỗi request tạo object cục bộ đúng không đủ để bảo vệ bất biến khi cả hai cùng đọc một phiên bản dữ liệu cũ.
+If multiple requests modify the same order concurrently, checking state then updating must be synchronized **where final state is stored**. Each request constructing a valid local object is not enough to uphold invariants when both read the same stale version.
 
-## 13. Các lỗi phổ biến khi phạm vi và vòng đời không khớp
+## 13. Common Bugs When Scope and Lifetime Mismatch
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra và cải thiện |
+| Symptom | Possible cause | How to investigate and fix |
 | --- | --- | --- |
-| Người dùng B nhận kết quả có dữ liệu người dùng A. | Service dùng chung giữ dữ liệu request trong field hoặc cache dùng sai khóa. | Truy dấu nơi giữ trạng thái, chuyển dữ liệu request thành tham số, kiểm tra khóa cache và quyền truy cập. |
-| Test đỗ khi chạy riêng nhưng trượt khi chạy cùng bộ. | Biến `static` mutable, singleton test fixture hoặc cache không được reset. | Cô lập dữ liệu, làm rõ vòng đời fixture, hạn chế trạng thái chia sẻ. |
-| Hai thao tác cùng báo thành công nhưng vượt hạn mức. | Kiểm tra rồi cập nhật không nguyên tử. | Xác định bất biến, đồng bộ ở đúng phạm vi hoặc dùng giao dịch/cập nhật nguyên tử. |
-| Cấu hình đã thay đổi nhưng ứng dụng vẫn dùng giá trị cũ. | Cache thiếu vô hiệu hóa hoặc snapshot sống quá lâu. | Xác định thời điểm hiệu lực, phiên bản và cơ chế refresh. |
-| Bộ nhớ tăng liên tục khi ứng dụng chạy lâu. | Collection dùng chung không giới hạn, listener/ThreadLocal không được dọn. | Kiểm tra tham chiếu còn giữ, áp dụng giới hạn và dọn theo vòng đời. |
-| Đọc file hoặc truy vấn bị lỗi vì tài nguyên đã đóng. | Đóng resource trước khi người nhận xử lý xong. | Thiết kế lại quyền sở hữu tài nguyên, giữ phạm vi mở đủ cho thao tác. |
-| Một tác vụ nền không có dữ liệu cần thiết. | Dữ liệu chỉ nằm trong thread hoặc request vừa kết thúc. | Truyền snapshot đầu vào và định nghĩa thời hạn công việc. |
-| Dữ liệu mất sau khi restart. | Trạng thái quan trọng chỉ lưu trong instance hoặc cache. | Đưa trạng thái cần bền vào kho dữ liệu phù hợp. |
+| User B receives results containing User A's data. | Shared service stores request data in a field, or cache uses the wrong key. | Trace where state is held, convert request data into parameters, inspect cache keys and access checks. |
+| Tests pass alone but fail when run as a suite. | Mutable `static` variables, singleton test fixtures, or unreset caches. | Isolate data, clarify fixture lifecycle, limit shared state. |
+| Two operations both report success while exceeding a quota. | Non-atomic check-then-update. | Identify invariants, synchronize at the right scope, or use transactions/atomic updates. |
+| Config changed, yet app still uses old values. | Cache lacks invalidation or snapshot lives too long. | Define effective timing, versioning, and refresh mechanisms. |
+| Memory grows steadily over long uptime. | Unbounded shared collections, uncleaned listeners/`ThreadLocal`. | Inspect retained references, apply bounds, and clean up per lifecycle. |
+| File read or query fails because resource is closed. | Resource closed before consumer finishes processing. | Redesign resource ownership; keep scope open long enough for the operation. |
+| A background task lacks required data. | Data lived only in the ended thread or request. | Pass an input snapshot and define task lifetime. |
+| Data disappears after restart. | Critical state stored only in instance memory or cache. | Move state needing durability into a suitable persistent store. |
 
-**Cùng một biểu hiện có thể có nhiều nguyên nhân.** Trước khi đổi cấu trúc mã, nên tái hiện đường đi dữ liệu và nơi phát sinh thay đổi thật sự.
+**One symptom can have multiple causes.** Before restructuring code, trace the real data flow and where mutations actually originate.
 
-## 14. Khi nào nên thu hẹp, khi nào nên giữ trạng thái lâu hơn?
+## 14. When to Narrow vs. When to Keep State Longer?
 
-Không nên hiểu nguyên tắc “vòng đời ngắn” như một tối ưu tuyệt đối.
+Do not treat "short lifetime" as an absolute optimization.
 
-| Lựa chọn | Lợi ích | Chi phí hoặc rủi ro |
+| Choice | Benefits | Costs or risks |
 | --- | --- | --- |
-| Biến cục bộ / hàm ít tác dụng phụ | Dễ hiểu đầu vào–đầu ra, giảm ảnh hưởng giữa các lần gọi. | Có thể cần tính toán lại; không giữ được tiến độ qua nhiều thao tác. |
-| Snapshot bất biến | Dễ chia sẻ và so sánh phiên bản dữ liệu. | Tốn bộ nhớ và công sức sao chép, có thể lỗi thời. |
-| State của đối tượng riêng | Thể hiện rõ vòng đời của một thực thể hoặc tác vụ. | Cần kiểm soát ai giữ tham chiếu và ai được thay đổi. |
-| State dùng chung trong tiến trình | Có thể cập nhật nhanh, tránh nhiều bản sao. | Đồng bộ, tranh chấp, phụ thuộc thứ tự, không bền khi restart. |
-| Cache | Giảm tính toán hoặc truy cập dịch vụ ngoài. | Cần invalidation, giới hạn, bảo mật và quy tắc nhất quán. |
-| Lưu bền | Dữ liệu sống qua restart, nhiều process cùng truy cập được. | Giao dịch, độ trễ, schema, xung đột và vận hành phức tạp hơn. |
+| Local variables / low-side-effect functions | Clear input–output, minimal cross-call interference. | May require recomputation; cannot preserve progress across operations. |
+| Immutable snapshots | Easy to share and compare versions. | Memory and copy overhead; can become stale. |
+| Per-object state | Clearly models an entity's or task's lifecycle. | Must control who holds references and who may mutate. |
+| In-process shared state | Fast updates, avoids multiple copies. | Synchronization, contention, order dependence, lost on restart. |
+| Cache | Cuts recomputation or external service calls. | Needs invalidation, bounds, security, and consistency rules. |
+| Durable persistence | Survives restarts, accessible across processes. | Transactions, latency, schema, conflicts, and operational complexity. |
 
-Với cấu hình ít thay đổi, giữ object bất biến dùng chung giúp giảm cấp phát mà vẫn dễ suy luận. Với biến tạm của một phép tính đơn giản, tạo một field chỉ để “dùng lại bộ nhớ” thường không đem lại lợi ích có ý nghĩa so với chi phí bảo trì và đồng thời.
+For rarely changing config, keeping a shared immutable object cuts allocations while staying easy to reason about. For temporary variables in a simple calculation, turning them into fields just to "reuse memory" rarely yields meaningful benefits compared to maintenance and concurrency costs.
 
-Mục tiêu là **đúng vòng đời và đúng quyền sở hữu**, không phải tối thiểu hóa số field bằng mọi giá.
+The goal is **the right lifetime and the right ownership**, not minimizing field counts at all costs.
 
-## 15. Quy trình thiết kế và review trạng thái
+## 15. Process for Designing and Reviewing State
 
-Khi gặp một field mutable mới, một cache hoặc một biến toàn cục trong pull request, có thể đặt các câu hỏi theo trình tự:
+When encountering a new mutable field, cache, or global variable in a pull request, ask in sequence:
 
-**Bước 1 — Xác định ý nghĩa.** Giá trị biểu diễn điều gì? Nó là dữ liệu tạm, trạng thái nghiệp vụ hay tài nguyên? Bất biến nào phải được giữ?
+**Step 1 — Identify meaning.** What does the value represent? Is it temporary data, business state, or a resource? What invariants must hold?
 
-**Bước 2 — Xác định vòng đời cần thiết.** Dữ liệu chỉ cần đến cuối phép tính, cuối request, cuối session, hết công việc nền hay sau khi ứng dụng khởi động lại?
+**Step 2 — Determine required lifetime.** Is the data needed only until the end of the calculation, end of request, end of session, end of background work, or across application restarts?
 
-**Bước 3 — Xác định chủ sở hữu.** Ai tạo? Ai đọc? Ai sửa? Ai có trách nhiệm dọn? Nếu nhiều bên sửa, có một nơi chịu trách nhiệm kiểm tra điều kiện cập nhật không?
+**Step 3 — Identify the owner.** Who creates it? Who reads it? Who mutates it? Who cleans it up? If multiple parties mutate, is there one authoritative place enforcing update conditions?
 
-**Bước 4 — Xác định phạm vi truy cập.** Có thể chuyển từ `static`/field sang tham số hoặc biến cục bộ không? Có nên trả snapshot hoặc giá trị kết quả thay vì cho bên gọi sửa collection nội bộ không?
+**Step 4 — Determine access scope.** Can a `static`/field be turned into a parameter or local variable? Should a snapshot or result value be returned instead of letting callers mutate an internal collection?
 
-**Bước 5 — Phân tích đồng thời và lỗi.** Có hai thao tác cùng chạm trạng thái không? Cần bảo đảm nguyên tử, rollback, idempotency, retry hoặc khả năng khôi phục khi gián đoạn không?
+**Step 5 — Analyze concurrency and failures.** Can two operations touch the state at once? Are atomicity, rollback, idempotency, retries, or crash recovery needed?
 
-**Bước 6 — Chọn bằng chứng phù hợp.** Test cô lập request, kiểm tra bất biến, kiểm thử đồng thời và tích hợp với kho lưu trữ. Khi cần, theo dõi độ lớn cache và số tài nguyên còn mở.
+**Step 6 — Choose appropriate evidence.** Request-isolation tests, invariant checks, concurrency tests, and storage integration tests. Where relevant, monitor cache size and open resource counts.
 
-**Bước 7 — Đánh giá chi phí thay đổi.** Quy tắc giữ trạng thái đã đủ rõ để người khác sửa không? Có thêm tầng trừu tượng hoặc cơ chế đồng bộ phức tạp chỉ để giải quyết một biến tạm không?
+**Step 7 — Assess cost of change.** Are state-maintenance rules clear enough for others to edit safely? Was a complex abstraction or synchronization layer added just to solve a temporary variable?
 
-### 15.1. Ví dụ lập luận trong code review
+### 15.1. Example Reasoning in a Code Review
 
-> “`couponCode` thuộc từng request và chỉ được dùng khi tính giảm giá. Đưa nó vào field của `CheckoutService` khiến các request có thể ảnh hưởng nhau. Tôi truyền `CheckoutRequest` vào phương thức, tính `discount` cục bộ và trả kết quả. Test lần lượt hai request với mã khác nhau giúp bảo vệ tính độc lập; luồng tính toán không còn trạng thái ngầm cần đồng bộ.”
+> "`couponCode` belongs to each request and is used only when calculating the discount. Storing it in a `CheckoutService` field lets requests interfere with one another. I passed `CheckoutRequest` into the method, computed `discount` locally, and returned the result. Testing two consecutive requests with different codes protects independence; the calculation flow no longer holds hidden state requiring synchronization."
 
-Lập luận đó thể hiện **đúng phạm vi của dữ liệu, nguyên nhân của lỗi tiềm ẩn và bằng chứng kiểm tra**. Nó hữu ích hơn lý do chung chung “không nên dùng field”.
+That argument states **the exact data scope, the root cause of the potential bug, and verification evidence**. It is far more useful than a generic "don't use fields."
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-Một hệ thống đặt vé triển khai ba instance ứng dụng. Mỗi instance có một biến `static int remainingSeats = 100`. Khi có yêu cầu mua vé, service đọc `remainingSeats`; nếu còn chỗ thì trừ đi và trả thành công. Ứng dụng đôi khi khởi động lại để triển khai phiên bản mới.
+A ticket booking system deploys three application instances. Each instance has a `static int remainingSeats = 100` variable. On a purchase request, the service reads `remainingSeats`; if seats remain, it subtracts and returns success. The application occasionally restarts to deploy new versions.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vấn đề nào xuất hiện nếu hai request đến cùng một instance đồng thời?
-2. Vấn đề nào xuất hiện nếu hai request được xử lý ở hai instance khác nhau?
-3. Điều gì xảy ra với `remainingSeats` sau khi một instance khởi động lại?
-4. Nên đặt trạng thái tồn kho vé ở đâu và cần tính chất cập nhật nào?
-5. Nên lưu dữ liệu nào trong biến cục bộ của một request?
+1. What problem occurs if two requests hit the same instance concurrently?
+2. What problem occurs if two requests are handled by two different instances?
+3. What happens to `remainingSeats` after an instance restarts?
+4. Where should ticket inventory state live and what update properties are needed?
+5. Which data should stay in local variables of a single request?
 
-**Gợi ý phân tích:**
+**Analysis hints:**
 
-- Trên cùng instance, hai luồng có thể cùng đọc một giá trị và cập nhật không nguyên tử. `static` không khiến phép “kiểm tra rồi trừ” trở nên an toàn.
-- Các instance giữ các bản sao khác nhau, nên không có một tổng số ghế thống nhất. `synchronized` chỉ trong từng JVM không giải quyết được vấn đề giữa ba instance.
-- Sau restart, field được khởi tạo lại, làm mất thông tin đã bán; dựa vào nó có thể dẫn đến bán vượt số ghế.
-- Trạng thái tồn kho thực nên nằm ở nơi lưu bền và cung cấp cơ chế **cập nhật có điều kiện nguyên tử** hoặc giao dịch/khóa phù hợp. Cần thiết kế cách tránh xử lý trùng yêu cầu và cách khôi phục khi thanh toán thất bại.
-- Mã vé đang đặt, số lượng yêu cầu và kết quả kiểm tra tạm của từng request có thể tồn tại cục bộ, nhưng quyết định ghi nhận bán vé phải được xác nhận tại nguồn dữ liệu có thẩm quyền.
+- On the same instance, two threads can read the same value and update non-atomically. `static` does not make "check then subtract" safe.
+- Instances hold separate copies, so there is no unified seat count. `synchronized` per JVM does not solve the cross-instance problem across three instances.
+- After a restart, the field resets, losing sold-count state; relying on it can oversell seats.
+- True inventory state should reside in durable storage offering **atomic conditional updates** or proper transactions/locks. Design duplicate-request prevention and recovery when payment fails.
+- Requested ticket IDs, requested quantity, and temporary check results for a single request can live locally, while the decision to record a ticket sale must be confirmed at the authoritative data source.
 
-## 17. Checklist áp dụng hằng ngày
+## 17. Daily Application Checklist
 
-- [ ] Tôi biết từng trạng thái tồn tại để phục vụ quy tắc nào và phải giữ bất biến gì.
-- [ ] Phạm vi truy cập và vòng đời của trạng thái được xác định riêng, không suy diễn từ loại biến.
-- [ ] Giá trị chỉ dùng trong một phép tính được giữ cục bộ hoặc truyền bằng tham số khi phù hợp.
-- [ ] Dữ liệu request không nằm trong field mutable của service dùng chung.
-- [ ] Những object chia sẻ có hợp đồng rõ về khả năng thay đổi và quyền sở hữu.
-- [ ] Collection hoặc đối tượng trả ra ngoài không vô tình cho phép sửa trạng thái nội bộ.
-- [ ] Khi cần chia sẻ trạng thái mutable, thao tác kiểm tra và cập nhật bảo vệ **toàn bộ bất biến**.
-- [ ] Đã xét phạm vi một process, nhiều process và yêu cầu lưu bền qua restart.
-- [ ] Cache có khóa đúng, chính sách hết hạn/vô hiệu hóa và giới hạn kích thước.
-- [ ] ThreadLocal hoặc ngữ cảnh tạm được dọn đúng lúc, đặc biệt khi dùng thread pool.
-- [ ] Công việc bất đồng bộ nhận dữ liệu đủ dùng và có chính sách hoàn tất, retry hoặc khôi phục.
-- [ ] Stream, connection và tài nguyên ngoài JVM có điểm đóng rõ ràng.
-- [ ] Test kiểm tra việc không rò rỉ trạng thái giữa lần gọi và các trường hợp đồng thời/ràng buộc dữ liệu có rủi ro.
+- [ ] I know which rule each piece of state serves and which invariants it must uphold.
+- [ ] Access scope and lifetime of state are determined separately, not inferred from variable syntax.
+- [ ] Values used in a single calculation stay local or are passed as parameters where suitable.
+- [ ] Request data is not stored in mutable fields of shared services.
+- [ ] Shared objects have clear contracts on mutability and ownership.
+- [ ] Returned collections or objects do not accidentally permit mutating internal state.
+- [ ] When mutable state must be shared, check-and-update operations protect **full invariants**.
+- [ ] Single-process, multi-process, and survival-across-restart requirements have been considered.
+- [ ] Caches have proper keys, expiration/invalidation policies, and size bounds.
+- [ ] `ThreadLocal` or temporary contexts are cleaned up promptly, especially with thread pools.
+- [ ] Async jobs receive sufficient data and have completion, retry, or recovery policies.
+- [ ] Streams, connections, and off-JVM resources have explicit closing points.
+- [ ] Tests verify no cross-call state leaks as well as risky concurrency/data constraints.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Giới hạn phạm vi** giúp giảm số nơi có thể tác động lên trạng thái. **Giới hạn vòng đời** giúp ngăn dữ liệu cũ, tài nguyên và thông tin người dùng bị giữ lại ngoài nhu cầu. **Quyền sở hữu rõ ràng** cho biết ai được thay đổi, ai bảo vệ bất biến và ai chịu trách nhiệm kết thúc trạng thái.
+**Limiting scope** reduces how many places can affect state. **Limiting lifetime** prevents stale data, resources, and user info from lingering beyond need. **Clear ownership** defines who may change state, who protects invariants, and who ends the state.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, đây là các quyết định thiết kế quan trọng để mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ưu tiên biến cục bộ và dữ liệu truyền tường minh cho tính toán ngắn hạn; dùng trạng thái của đối tượng, cache hoặc lưu bền khi nghiệp vụ thực sự cần; và khi chia sẻ trạng thái mutable, hãy bảo vệ bất biến đúng ở ranh giới mà dữ liệu được sở hữu. Thiết kế tốt không loại bỏ trạng thái, mà khiến **vòng đời và trách nhiệm của nó có thể nhìn thấy, kiểm tra và bảo trì được**.
-
+In **CODE_QUALITY_FUNDAMENTALS**, these are crucial design decisions for making code **reliable, understandable, and easy to change**. Prefer local variables and explicit parameters for short-term computations; use object state, caches, or durable persistence when business rules genuinely require them; and when sharing mutable state, protect invariants right at the boundary where data is owned. Good design does not eliminate state—it makes **state's lifetime and responsibilities visible, testable, and maintainable**.

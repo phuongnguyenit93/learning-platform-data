@@ -1,10 +1,10 @@
-# Bảng ký hiệu
+# Symbol Tables
 
-Trong quá trình phân tích một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), parser có thể nhận diện một đoạn văn bản là tên của thực thể, thuộc tính, biến, kiểu dữ liệu hay hành động. Tuy nhiên, nhận diện được một tên chưa đủ để biết tên đó đang tham chiếu đến khai báo nào, có tồn tại trong phạm vi hiện tại hay có được phép sử dụng ở vị trí đó hay không.
+During the analysis of a Domain-Specific Language (DSL), the parser can recognize a piece of text as the name of an entity, property, variable, data type, or action. However, recognizing a name is not enough to know which declaration that name refers to, whether it exists in the current scope, or whether it is permitted to be used at that location.
 
-**Bảng ký hiệu (symbol table)** là cấu trúc dữ liệu mà trình biên dịch hoặc bộ phân tích DSL dùng để lưu thông tin về các tên đã khai báo và tra cứu chúng khi gặp một tham chiếu. Bảng ký hiệu hỗ trợ phân giải tên (name resolution), kiểm tra phạm vi, phát hiện khai báo trùng, xác định kiểu và kiểm tra các quy tắc ngữ nghĩa.
+A **symbol table** is the data structure that a compiler or DSL analyzer uses to store information about declared names and look them up when encountering a reference. The symbol table supports name resolution, scope checking, duplicate declaration detection, type determination, and semantic rule verification.
 
-Ví dụ, trong một DSL mô hình miền:
+For example, in a domain-modeling DSL:
 
 ~~~text
 entity Customer {
@@ -18,24 +18,24 @@ query activeCustomers {
 }
 ~~~
 
-Khi xử lý đoạn này, hệ thống cần biết Customer là thực thể nào, id và name là các thuộc tính được khai báo bên trong thực thể đó, String và CustomerId là kiểu nào, và Customer.active có trỏ đến một thuộc tính tồn tại hay không. Bảng ký hiệu lưu thông tin khai báo và cung cấp quy tắc tra cứu để trả lời những câu hỏi đó.
+When processing this snippet, the system needs to know which entity `Customer` is, that `id` and `name` are properties declared inside that entity, which types `String` and `CustomerId` are, and whether `Customer.active` points to an existing property. The symbol table stores declaration information and provides lookup rules to answer those questions.
 
-Bảng ký hiệu là một thành phần của quá trình phân tích ngữ nghĩa. Cách tổ chức nó phụ thuộc vào cú pháp, mô hình phạm vi và yêu cầu của DSL; không có một cấu trúc duy nhất phù hợp với mọi ngôn ngữ.
+The symbol table is a component of semantic analysis. How it is organized depends on the syntax, scoping model, and requirements of the DSL; there is no single structure that fits every language.
 
-## 1. Bảng ký hiệu là gì?
+## 1. What Is a Symbol Table?
 
-Bảng ký hiệu là một cấu trúc ánh xạ tên (name) đến thông tin mô tả ký hiệu (symbol) tương ứng. Ký hiệu có thể đại diện cho:
+A symbol table is a structure that maps names to information describing the corresponding symbols. A symbol can represent:
 
-- Thực thể, lớp hoặc kiểu dữ liệu.
-- Thuộc tính, trường hoặc biến.
-- Hàm, thao tác hoặc hành động.
-- Tham số của hàm hay bước quy trình.
-- Bí danh (alias) trong truy vấn.
-- Không gian tên, mô-đun hoặc tài nguyên được nhập vào.
+- An entity, class, or data type.
+- A property, field, or variable.
+- A function, operation, or action.
+- A parameter of a function or workflow step.
+- An alias in a query.
+- A namespace, module, or imported resource.
 
-Một bản ghi ký hiệu thường chứa tên và loại khai báo, đồng thời có thể lưu kiểu dữ liệu, phạm vi, vị trí khai báo, quyền truy cập và các metadata khác.
+A symbol record typically contains the name and declaration kind, and may also store data type, scope, declaration location, access permissions, and other metadata.
 
-Ví dụ, sau khi phân tích khai báo:
+For example, after parsing the declaration:
 
 ~~~text
 entity Customer {
@@ -44,22 +44,22 @@ entity Customer {
 }
 ~~~
 
-hệ thống có thể lưu thông tin khái quát:
+the system can store high-level information:
 
-| Tên | Loại ký hiệu | Kiểu hoặc thông tin liên quan | Phạm vi |
+| Name | Symbol Kind | Type or Related Information | Scope |
 | --- | --- | --- | --- |
-| Customer | Entity | Kiểu thực thể Customer | Mô-đun hiện tại |
-| id | Property | CustomerId | Bên trong Customer |
-| name | Property | String | Bên trong Customer |
-| CustomerId | Type | Kiểu định danh | Mô-đun hoặc namespace được khai báo |
+| Customer | Entity | Entity type Customer | Current module |
+| id | Property | CustomerId | Inside Customer |
+| name | Property | String | Inside Customer |
+| CustomerId | Type | Identifier type | Declared module or namespace |
 
-Bảng trên chỉ minh họa. Một triển khai có thể lưu ký hiệu thuộc tính trong bảng con của Customer, hoặc dùng một bảng chung với khóa phạm vi. Điều quan trọng là hệ thống giữ được mối quan hệ giữa khai báo và phạm vi mà khai báo có hiệu lực.
+The table above is illustrative only. An implementation may store property symbols in a subtable of `Customer`, or use a shared table with a scope key. What matters is that the system preserves the relationship between a declaration and the scope in which the declaration is effective.
 
-### 1.1. Symbol và identifier không giống nhau
+### 1.1. Symbols and Identifiers Are Not the Same
 
-**Identifier (định danh)** là chuỗi token dùng để đặt tên trong văn bản DSL. **Symbol (ký hiệu)** là đối tượng ngữ nghĩa đại diện cho một khai báo sau khi hệ thống đã nhận diện và xử lý nó.
+An **identifier** is a token string used for naming in DSL text. A **symbol** is a semantic object representing a declaration after the system has recognized and processed it.
 
-Ví dụ, hai lần xuất hiện của Customer trong:
+For example, the two occurrences of `Customer` in:
 
 ~~~text
 entity Customer {
@@ -71,15 +71,15 @@ query customers {
 }
 ~~~
 
-là hai token định danh ở hai vị trí văn bản. Trong quá trình phân giải tên, tham chiếu Customer trong truy vấn được liên kết với ký hiệu của khai báo entity Customer.
+are two identifier tokens at two textual locations. During name resolution, the reference `Customer` in the query is bound to the symbol of the `entity Customer` declaration.
 
-Parser có thể tạo node AST chứa tên Customer dưới dạng chuỗi, nhưng bước name resolution cần tìm ký hiệu tương ứng và gắn tham chiếu đó vào node. Từ đó, các bước sau có thể dùng cùng một danh tính ký hiệu thay vì liên tục so sánh chuỗi.
+The parser may create an AST node containing the name `Customer` as a string, but the name resolution step needs to find the corresponding symbol and attach that reference to the node. From then on, subsequent steps can use the same symbol identity instead of repeatedly comparing strings.
 
-### 1.2. Bảng ký hiệu không chỉ lưu tên
+### 1.2. A Symbol Table Stores More Than Names
 
-Nếu bảng chỉ lưu rằng Customer tồn tại, hệ thống vẫn chưa đủ thông tin để kiểm tra các thao tác. Nó thường cần biết Customer là entity hay hàm, thuộc tính name có kiểu gì, ký hiệu có truy cập được ở vị trí hiện tại không và khai báo nằm ở đâu.
+If the table only stores that `Customer` exists, the system still lacks sufficient information to check operations. It typically needs to know whether `Customer` is an entity or a function, what type the `name` property has, whether the symbol is accessible at the current location, and where the declaration resides.
 
-Một cấu trúc ký hiệu tổng quát có thể gồm:
+A general symbol structure might include:
 
 ~~~text
 Symbol
@@ -92,13 +92,13 @@ Symbol
   metadata
 ~~~
 
-Không phải mọi ký hiệu đều có mọi trường. Ví dụ, một alias trong truy vấn có thể có kiểu suy ra từ nguồn dữ liệu; một hàm có thể có danh sách kiểu tham số và kiểu trả về; một entity có thể trỏ đến danh sách thuộc tính.
+Not every symbol has every field. For example, an alias in a query may have its type inferred from a data source; a function may have a list of parameter types and a return type; an entity may point to a list of properties.
 
-## 2. Vai trò của bảng ký hiệu trong phân giải tên
+## 2. Role of the Symbol Table in Name Resolution
 
-Phân giải tên là quá trình xác định một tên được dùng trong chương trình tham chiếu đến khai báo nào. Bảng ký hiệu là cơ chế tra cứu trung tâm của quá trình này.
+Name resolution is the process of determining which declaration a name used in a program refers to. The symbol table is the central lookup mechanism of this process.
 
-Xét ví dụ:
+Consider an example:
 
 ~~~text
 entity Product {
@@ -111,77 +111,77 @@ query expensiveProducts {
 }
 ~~~
 
-Parser có thể nhận diện Product và price là identifier. Name resolver cần thực hiện các bước:
+The parser can recognize `Product` and `price` as identifiers. The name resolver needs to perform these steps:
 
-1. Tra cứu Product trong phạm vi có thể truy cập.
-2. Xác nhận ký hiệu tìm được là một entity hoặc kiểu dữ liệu có thể dùng sau from.
-3. Tạo phạm vi truy vấn với các thuộc tính có thể truy cập từ nguồn Product.
-4. Tra cứu price trong phạm vi truy vấn.
-5. Liên kết tham chiếu price với thuộc tính Product.price.
-6. Chuyển thông tin kiểu Decimal cho bước kiểm tra biểu thức price > 100.
+1. Look up `Product` in accessible scopes.
+2. Confirm that the found symbol is an entity or data type usable after `from`.
+3. Create a query scope containing properties accessible from the `Product` source.
+4. Look up `price` in the query scope.
+5. Bind the reference `price` to the `Product.price` property.
+6. Pass the `Decimal` type information to the checking step for the expression `price > 100`.
 
-Nếu không tìm thấy Product, hệ thống báo tên chưa được khai báo hoặc không thể truy cập. Nếu tìm thấy Product nhưng không có price, hệ thống báo thuộc tính không tồn tại. Nếu price có kiểu không hỗ trợ phép so sánh với 100, đó là lỗi kiểu sau khi tên đã được phân giải.
+If `Product` is not found, the system reports an undeclared or inaccessible name. If `Product` is found but does not have `price`, the system reports a non-existent property. If `price` has a type that does not support comparison with `100`, that is a type error after the name has been resolved.
 
-### 2.1. Quy trình từ văn bản đến ký hiệu
+### 2.1. Pipeline from Text to Symbols
 
-Một pipeline đơn giản:
+A simple pipeline:
 
 ~~~text
-Văn bản DSL
+DSL text
     |
     v
 Lexer
     |
     v
-Token
+Tokens
     |
     v
 Parser
     |
     v
-AST (tên vẫn có thể là chuỗi)
+AST (names may still be strings)
     |
     v
-Thu thập khai báo
+Declaration collection
     |
     v
-Bảng ký hiệu / Scope
+Symbol table / Scope
     |
     v
-Phân giải tham chiếu
+Reference resolution
     |
     v
-Kiểm tra kiểu và ngữ nghĩa
+Type and semantic checking
     |
     v
-Mô hình đã liên kết
+Bound model
 ~~~
 
-Thứ tự chính xác có thể khác. Một parser có thể đồng thời xây dựng bảng ký hiệu đối với ngôn ngữ đơn giản; một compiler khác tách hoàn toàn parsing và semantic analysis. Dù tổ chức thế nào, cần phân biệt việc nhận diện cú pháp với việc xác định một tên tham chiếu đến khai báo nào.
+The exact order may vary. A parser can simultaneously build the symbol table for simple languages; another compiler completely separates parsing and semantic analysis. Regardless of how it is organized, syntactic recognition must be distinguished from determining which declaration a name refers to.
 
-### 2.2. Phân giải tên và kiểm tra kiểu
+### 2.2. Name Resolution and Type Checking
 
-Hai công việc này thường diễn ra gần nhau nhưng không đồng nghĩa:
+These two tasks often happen close together but are not synonymous:
 
-- **Name resolution:** xác định tên nào liên kết với khai báo nào.
-- **Type checking:** xác định kiểu của ký hiệu và kiểm tra cách sử dụng có phù hợp hay không.
+- **Name resolution:** determines which name binds to which declaration.
+- **Type checking:** determines the type of a symbol and checks whether its usage is compatible.
 
-Ví dụ:
+For example:
 
 ~~~text
 property retryCount: Integer
 retryCount = "many"
 ~~~
 
-Nếu retryCount đã được phân giải thành thuộc tính có kiểu Integer, phép gán chuỗi many là lỗi kiểu. Nếu retryCount chưa được khai báo, lỗi xảy ra ở bước phân giải tên trước đó.
+If `retryCount` has been resolved to a property of type `Integer`, assigning the string `"many"` is a type error. If `retryCount` has not been declared, the error occurs in the earlier name resolution step.
 
-Bảng ký hiệu cung cấp thông tin để cả hai bước sử dụng, nhưng việc tra cứu tên thành công không có nghĩa biểu thức đã hợp lệ về kiểu.
+The symbol table provides information used by both steps, but a successful name lookup does not mean the expression is type-valid.
 
-## 3. Phạm vi (scope) và các bảng ký hiệu lồng nhau
+## 3. Scopes and Nested Symbol Tables
 
-Một DSL thường có nhiều phạm vi. Tên được khai báo trong một phạm vi có thể chỉ dùng được bên trong phạm vi đó, trong khi một số tên khác có thể truy cập từ nhiều nơi.
+A DSL typically has multiple scopes. A name declared in one scope may only be usable inside that scope, while some other names can be accessed from many places.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Order {
@@ -193,9 +193,9 @@ entity Order {
 }
 ~~~
 
-Order có phạm vi ở cấp mô-đun. id thuộc phạm vi của entity Order. taxRate chỉ có thể được dùng trong operation calculateTotal, nếu DSL áp dụng quy tắc phạm vi lồng nhau thông thường.
+`Order` has module-level scope. `id` belongs to the scope of entity `Order`. `taxRate` can only be used inside the `calculateTotal` operation, if the DSL applies standard nested scoping rules.
 
-Có thể hình dung cấu trúc:
+The structure can be visualized as:
 
 ~~~text
 ModuleScope
@@ -204,19 +204,19 @@ ModuleScope
               └── taxRate
 ~~~
 
-Mỗi phạm vi có thể có bảng ký hiệu riêng và một liên kết đến phạm vi cha.
+Each scope can have its own symbol table and a link to its parent scope.
 
-### 3.1. Phạm vi toàn cục hoặc mô-đun
+### 3.1. Global or Module Scope
 
-Phạm vi cấp cao nhất thường chứa các khai báo có thể được tham chiếu từ những phần khác trong cùng mô-đun:
+The top-level scope usually holds declarations that can be referenced from other parts of the same module:
 
-- Entity và type.
-- Query hoặc workflow được đặt tên.
-- Hằng số.
-- Hàm hoặc action được công bố.
-- Namespace và import.
+- Entities and types.
+- Named queries or workflows.
+- Constants.
+- Publicly exposed functions or actions.
+- Namespaces and imports.
 
-Ví dụ:
+For example:
 
 ~~~text
 constant DEFAULT_CURRENCY = "VND"
@@ -227,11 +227,11 @@ entity Order { ... }
 workflow processOrder { ... }
 ~~~
 
-Khi một query tham chiếu Order, resolver tra cứu trong phạm vi mô-đun hoặc phạm vi được nhập.
+When a query references `Order`, the resolver looks it up in the module scope or imported scopes.
 
-### 3.2. Phạm vi của kiểu hoặc entity
+### 3.2. Type or Entity Scope
 
-Một entity có thể tạo phạm vi chứa các thuộc tính và operation của nó:
+An entity can create a scope containing its properties and operations:
 
 ~~~text
 entity Customer {
@@ -244,13 +244,13 @@ entity Customer {
 }
 ~~~
 
-Tên id, name và displayName được tra cứu trong phạm vi Customer, tùy quy tắc truy cập của DSL.
+The names `id`, `name`, and `displayName` are looked up in the `Customer` scope, depending on the DSL's access rules.
 
-Cần phân biệt thành viên của entity với tên ở cấp mô-đun. Một thuộc tính name trong Customer không tự động trở thành tên toàn cục có thể dùng ở mọi nơi.
+Members of an entity must be distinguished from module-level names. A `name` property in `Customer` does not automatically become a global name usable everywhere.
 
-### 3.3. Phạm vi khối và phạm vi cục bộ
+### 3.3. Block Scope and Local Scope
 
-Một workflow hoặc biểu thức có thể tạo phạm vi riêng cho biến, tham số và alias:
+A workflow or expression can create its own scope for variables, parameters, and aliases:
 
 ~~~text
 workflow processOrder {
@@ -264,15 +264,15 @@ workflow processOrder {
 }
 ~~~
 
-Nếu mỗi step là một scope riêng, isValid không thể được tham chiếu trực tiếp trong charge. Muốn truyền dữ liệu giữa các bước, DSL cần cú pháp output/input hoặc một cơ chế chia sẻ được định nghĩa rõ.
+If each step is a separate scope, `isValid` cannot be directly referenced inside `charge`. To pass data between steps, the DSL needs output/input syntax or a well-defined sharing mechanism.
 
-Phạm vi là quy tắc ngôn ngữ, không phải hệ quả tự động của cách thụt lề hoặc cách viết dấu ngoặc. Cần ghi rõ cấu trúc nào tạo scope mới.
+Scope is a language rule, not an automatic consequence of indentation or how braces are written. Which constructs create a new scope must be explicitly documented.
 
-### 3.4. Tra cứu từ phạm vi trong ra ngoài
+### 3.4. Inner-to-Outer Scope Lookup
 
-Một quy tắc phổ biến là tra cứu tên trong phạm vi hiện tại trước, rồi lần lượt tìm ở phạm vi cha cho đến khi tìm thấy hoặc hết phạm vi.
+A common rule is to look up a name in the current scope first, then sequentially search in parent scopes until found or scopes are exhausted.
 
-Ví dụ:
+For example:
 
 ~~~text
 ModuleScope:
@@ -285,19 +285,19 @@ StepScope:
   action = "send"
 ~~~
 
-Trong StepScope:
+In `StepScope`:
 
-- action được tìm thấy ở StepScope.
-- timeout không có trong StepScope nên được tìm ở WorkflowScope; kết quả là 10.
-- Nếu WorkflowScope không khai báo timeout, resolver tiếp tục tìm ở ModuleScope; kết quả là 30.
+- `action` is found in `StepScope`.
+- `timeout` is not in `StepScope`, so it is looked up in `WorkflowScope`; the result is `10`.
+- If `WorkflowScope` did not declare `timeout`, the resolver continues searching in `ModuleScope`; the result is `30`.
 
-Quy tắc này thường được gọi là lexical scope lookup hoặc lexical name resolution khi phạm vi được xác định bởi cấu trúc văn bản.
+This rule is commonly called lexical scope lookup or lexical name resolution when scopes are determined by textual structure.
 
-## 4. Shadowing và khai báo trùng
+## 4. Shadowing and Duplicate Declarations
 
-Khi phạm vi lồng nhau, một tên trong phạm vi con có thể che khuất tên cùng tên ở phạm vi cha. Hiện tượng này được gọi là **shadowing**.
+When scopes are nested, a name in a child scope can hide the same name in a parent scope. This phenomenon is called **shadowing**.
 
-Ví dụ:
+For example:
 
 ~~~text
 constant timeout = 30
@@ -311,14 +311,14 @@ workflow processOrder {
 }
 ~~~
 
-Nếu DSL cho phép shadowing, timeout bên trong workflow tham chiếu đến biến cục bộ có giá trị 10. Hằng số cấp mô-đun có giá trị 30 vẫn tồn tại nhưng bị che khuất trong phạm vi đó.
+If the DSL allows shadowing, `timeout` inside the workflow references the local variable with value `10`. The module-level constant with value `30` still exists but is hidden within that scope.
 
-### 4.1. Shadowing khác với khai báo trùng
+### 4.1. Shadowing Differs from Duplicate Declarations
 
-- **Shadowing:** hai khai báo cùng tên nằm trong các phạm vi lồng nhau khác nhau; khai báo gần hơn được chọn theo quy tắc lookup.
-- **Duplicate declaration:** hai khai báo cùng tên xuất hiện trong cùng một phạm vi mà DSL không cho phép.
+- **Shadowing:** two declarations with the same name reside in different nested scopes; the closer declaration is selected by lookup rules.
+- **Duplicate declaration:** two declarations with the same name appear in the same scope where the DSL forbids it.
 
-Ví dụ khai báo trùng:
+Example of a duplicate declaration:
 
 ~~~text
 entity Customer {
@@ -327,28 +327,28 @@ entity Customer {
 }
 ~~~
 
-Nếu một entity không cho phép hai thuộc tính cùng tên, resolver hoặc declaration checker phải báo lỗi tại khai báo thứ hai.
+If an entity does not allow two properties with the same name, the resolver or declaration checker must report an error at the second declaration.
 
-Một DSL có thể cho phép overload hoặc nhiều namespace riêng, vì vậy “trùng tên” phải được xác định theo loại ký hiệu và không gian tên. Hai hàm cùng tên nhưng khác danh sách tham số có thể hợp lệ nếu ngôn ngữ hỗ trợ overload; hai thuộc tính cùng tên trong một entity thường không hợp lệ.
+A DSL may allow overloading or multiple separate namespaces, so "duplicate name" must be defined according to symbol kind and namespace. Two functions with the same name but different parameter lists may be valid if the language supports overloading; two properties with the same name in an entity are usually invalid.
 
-### 4.2. Có nên cho phép shadowing?
+### 4.2. Should Shadowing Be Allowed?
 
-Shadowing có thể giúp đặt tên cục bộ tự nhiên hơn, nhưng cũng có thể làm người đọc khó biết một tên đang tham chiếu đến khai báo nào.
+Shadowing can make local naming feel more natural, but it can also make it hard for readers to tell which declaration a name refers to.
 
-DSL có thể chọn một trong các chính sách:
+A DSL can choose one of the following policies:
 
-- Cấm shadowing hoàn toàn.
-- Cho phép shadowing giữa các scope lồng nhau.
-- Chỉ cho phép shadowing với một số loại ký hiệu.
-- Cho phép nhưng phát cảnh báo khi tên cục bộ che khuất tên quan trọng.
+- Forbid shadowing completely.
+- Allow shadowing across nested scopes.
+- Allow shadowing only for certain symbol kinds.
+- Allow it but emit a warning when a local name hides an important name.
 
-Dù chọn chính sách nào, thông báo lỗi và công cụ editor nên giúp người dùng xác định khai báo được tham chiếu.
+Whichever policy is chosen, error messages and editor tools should help users identify the referenced declaration.
 
-## 5. Nội dung của một symbol record
+## 5. Contents of a Symbol Record
 
-Một bảng ký hiệu hữu ích cần lưu đủ thông tin để thực hiện các bước phân tích tiếp theo. Cấu trúc cụ thể nên phản ánh những khái niệm mà DSL hỗ trợ.
+A useful symbol table needs to store enough information to carry out subsequent analysis steps. The specific structure should reflect the concepts the DSL supports.
 
-Ví dụ, một symbol record tổng quát:
+For example, a general symbol record:
 
 ~~~java
 record Symbol(
@@ -361,48 +361,48 @@ record Symbol(
 ) {}
 ~~~
 
-Các trường có thể được hiểu như sau:
+The fields can be understood as follows:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| name | Tên khai báo |
-| kind | Loại ký hiệu: entity, property, variable, function... |
-| type | Kiểu dữ liệu hoặc kiểu trả về, nếu có |
-| declaringScope | Phạm vi chứa khai báo |
-| location | Vị trí nguồn để báo lỗi hoặc điều hướng |
-| visibility | Quy tắc truy cập nếu DSL hỗ trợ |
+| name | Declared name |
+| kind | Symbol kind: entity, property, variable, function... |
+| type | Data type or return type, if applicable |
+| declaringScope | Scope containing the declaration |
+| location | Source location for error reporting or navigation |
+| visibility | Access rule if supported by the DSL |
 
-Một số ký hiệu cần thêm metadata:
+Some symbols require additional metadata:
 
-- Hàm: danh sách kiểu tham số, kiểu trả về, thông tin overload.
-- Entity: danh sách thành viên, kiểu cha, khóa định danh.
-- Property: multiplicity, default value, constraint, khả năng ghi.
-- Action: quyền thực thi, schema tham số, tác động phụ.
-- Alias: nguồn dữ liệu hoặc biểu thức được đặt tên.
-- Module: namespace, đường dẫn nguồn và các import.
+- Function: list of parameter types, return type, overload information.
+- Entity: member list, parent type, identifier key.
+- Property: multiplicity, default value, constraints, writability.
+- Action: execution permissions, parameter schema, side effects.
+- Alias: data source or named expression.
+- Module: namespace, source path, and imports.
 
-Không nên ép mọi metadata vào một bản ghi lớn với nhiều trường null. Có thể dùng kiểu symbol riêng theo từng loại hoặc một cấu trúc chung kết hợp dữ liệu chuyên biệt.
+Do not force all metadata into one giant record with many null fields. Separate symbol types per kind or a common structure combined with specialized data can be used.
 
-### 5.1. Loại ký hiệu (symbol kind)
+### 5.1. Symbol Kind
 
-Loại ký hiệu giúp resolver và checker biết một tên được phép xuất hiện ở vị trí nào.
+The symbol kind helps the resolver and checker know where a name is allowed to appear.
 
-| Loại ký hiệu | Có thể xuất hiện ở vị trí |
+| Symbol Kind | Can Appear In Positions For |
 | --- | --- |
-| Entity | Nguồn dữ liệu, kiểu tham chiếu, quan hệ |
-| Property | Biểu thức truy cập thuộc tính |
-| Type | Khai báo kiểu và chú thích kiểu |
-| Function | Biểu thức gọi hàm |
-| Workflow | Tham chiếu đến quy trình |
-| Action | Bước thực thi hoặc lời gọi action |
-| Variable | Biểu thức trong phạm vi khai báo |
-| Constant | Biểu thức giá trị |
+| Entity | Data sources, reference types, relations |
+| Property | Property access expressions |
+| Type | Type declarations and type annotations |
+| Function | Function call expressions |
+| Workflow | Process references |
+| Action | Execution steps or action calls |
+| Variable | Expressions within declaration scope |
+| Constant | Value expressions |
 
-Nếu DSL gặp Customer ở vị trí yêu cầu một entity nhưng tra cứu được một function tên Customer, hệ thống cần báo sai loại ký hiệu thay vì coi như tên không tồn tại.
+If the DSL encounters `Customer` in a position requiring an entity but looks up a function named `Customer`, the system should report an incorrect symbol kind rather than treating the name as non-existent.
 
-### 5.2. Vị trí khai báo
+### 5.2. Declaration Location
 
-Lưu vị trí nguồn của khai báo giúp thông báo lỗi có ích:
+Storing the source location of a declaration makes error messages helpful:
 
 ~~~text
 entity Customer {
@@ -411,41 +411,41 @@ entity Customer {
 }
 ~~~
 
-Thông báo có thể chỉ ra dòng khai báo thứ hai là trùng và liên kết đến khai báo đầu tiên. Vị trí có thể gồm tệp, dòng, cột hoặc khoảng ký tự trong nguồn.
+The message can point to the line of the second declaration as a duplicate and link back to the first declaration. A location can include file, line, column, or character span in the source.
 
-Khi DSL hỗ trợ nhiều tệp, vị trí nguồn còn giúp điều hướng từ một tham chiếu đến định nghĩa tương ứng.
+When the DSL supports multiple files, source locations also enable navigating from a reference to the corresponding definition.
 
-## 6. Cấu trúc dữ liệu để triển khai bảng ký hiệu
+## 6. Data Structures for Implementing Symbol Tables
 
-Bảng ký hiệu có thể được triển khai bằng nhiều cấu trúc. Lựa chọn phụ thuộc kích thước mô hình, yêu cầu tra cứu, phạm vi và khả năng cập nhật.
+A symbol table can be implemented with several data structures. The choice depends on model size, lookup requirements, scoping, and mutability.
 
-### 6.1. Hash map
+### 6.1. Hash Map
 
-Một lựa chọn phổ biến là ánh xạ từ tên sang symbol bằng hash map:
+A common option is mapping from name to symbol using a hash map:
 
 ~~~java
 Map<String, Symbol> symbols = new HashMap<>();
 ~~~
 
-Tra cứu trung bình thường có độ phức tạp gần O(1), phù hợp cho phần lớn DSL có tập tên tương đối lớn.
+Average lookup typically has complexity close to O(1), suitable for most DSLs with relatively large sets of names.
 
-Ưu điểm:
+Advantages:
 
-- Cài đặt đơn giản.
-- Tra cứu nhanh trong trường hợp thông thường.
-- Dễ kiểm tra tên đã tồn tại trước khi khai báo mới.
+- Simple to implement.
+- Fast lookup in the common case.
+- Easy to check if a name already exists before adding a new declaration.
 
-Hạn chế:
+Limitations:
 
-- Không tự biểu diễn scope lồng nhau.
-- Không lưu được nhiều ký hiệu cùng tên nếu không thiết kế thêm namespace hoặc overload set.
-- Không tự cung cấp thứ tự ưu tiên tra cứu.
+- Does not inherently represent nested scopes.
+- Cannot store multiple symbols with the same name without designing additional namespaces or overload sets.
+- Does not inherently provide lookup precedence order.
 
-Vì vậy, hash map thường là thành phần bên trong một Scope thay vì toàn bộ giải pháp.
+Therefore, a hash map is usually an internal component inside a `Scope` rather than the entire solution.
 
-### 6.2. Stack các scope
+### 6.2. Stack of Scopes
 
-Một cách triển khai đơn giản là giữ stack các bảng ký hiệu. Khi vào block, tạo scope mới và đẩy lên stack; khi rời block, loại scope đó ra.
+A straightforward implementation maintains a stack of symbol tables. When entering a block, a new scope is created and pushed onto the stack; when leaving the block, that scope is popped.
 
 ~~~text
 push ModuleScope
@@ -462,13 +462,13 @@ push ModuleScope
 pop ModuleScope
 ~~~
 
-Tra cứu bắt đầu ở scope trên cùng rồi đi xuống các scope bên dưới theo thứ tự gần đến xa.
+Lookup starts at the top scope and walks down the scopes beneath it from nearest to farthest.
 
-Cách này phù hợp với parser một lượt và ngôn ngữ có phạm vi lồng nhau theo cấu trúc. Tuy nhiên, nếu cần phân giải tham chiếu đến khai báo xuất hiện phía sau hoặc cần giữ nhiều scope cho editor, có thể cần cấu trúc bền vững hơn.
+This approach suits single-pass parsers and languages with structurally nested scopes. However, if references to declarations appearing later must be resolved or multiple scopes need to be retained for an editor, a more persistent structure may be required.
 
-### 6.3. Scope có liên kết đến scope cha
+### 6.3. Scope with Parent Scope Link
 
-Một mô hình phổ biến là mỗi scope giữ một map cục bộ và một tham chiếu đến scope cha:
+A common model is that each scope holds a local map and a reference to its parent scope:
 
 ~~~text
 Scope
@@ -476,18 +476,18 @@ Scope
   symbols: Map<Name, Symbol>
 ~~~
 
-Phương thức lookup:
+Lookup method:
 
-1. Tìm tên trong map của scope hiện tại.
-2. Nếu tìm thấy, trả về symbol.
-3. Nếu không, gọi lookup trên scope cha.
-4. Nếu không còn scope cha, báo không tìm thấy.
+1. Search for the name in the current scope's map.
+2. If found, return the symbol.
+3. Otherwise, call lookup on the parent scope.
+4. If there is no parent scope left, report not found.
 
-Cấu trúc này thể hiện rõ lexical scope và dễ tạo scope con độc lập.
+This structure clearly represents lexical scope and makes it easy to create independent child scopes.
 
-### 6.4. Cây hoặc đồ thị namespace
+### 6.4. Namespace Tree or Graph
 
-Khi DSL hỗ trợ namespace, package hoặc module lồng nhau, có thể tổ chức các phạm vi thành cây:
+When a DSL supports nested namespaces, packages, or modules, scopes can be organized as a tree:
 
 ~~~text
 root
@@ -499,17 +499,17 @@ root
       └── Payment
 ~~~
 
-Tên đầy đủ của một ký hiệu có thể là sales.Customer hoặc billing.Payment. Cấu trúc namespace giúp tránh xung đột tên giữa các mô-đun.
+The qualified name of a symbol can be `sales.Customer` or `billing.Payment`. A namespace structure prevents name collisions across modules.
 
-Một hệ thống có dependency giữa module có thể có đồ thị tham chiếu thay vì cây thuần túy. Khi đó, quy tắc import, visibility và phát hiện chu trình phụ thuộc cần được định nghĩa riêng.
+A system with inter-module dependencies may form a reference graph rather than a pure tree. In that case, import rules, visibility, and dependency cycle detection must be defined separately.
 
-## 7. Phân giải tên theo phạm vi
+## 7. Scope-Based Name Resolution
 
-Một resolver cần có quy tắc xác định nơi bắt đầu tra cứu, thứ tự tra cứu và cách xử lý khi có nhiều kết quả.
+A resolver needs rules specifying where lookup begins, the lookup order, and how to handle multiple results.
 
-### 7.1. Tra cứu tên đơn giản
+### 7.1. Simple Name Lookup
 
-Với tên không có qualifier, quy tắc phổ biến là tìm từ phạm vi gần nhất ra ngoài:
+For unqualified names, the common rule is to search from the nearest scope outward:
 
 ~~~text
 Module
@@ -522,33 +522,33 @@ Step
   use region
 ~~~
 
-Trong Step, region được phân giải thành biến của Workflow nếu không có khai báo cùng tên trong Step.
+In `Step`, `region` resolves to the `Workflow` variable if there is no declaration with the same name in `Step`.
 
-### 7.2. Tra cứu tên có qualifier
+### 7.2. Qualified Name Lookup
 
-Một tên có qualifier chỉ rõ đường dẫn đến thành viên:
+A qualified name explicitly specifies the path to a member:
 
 ~~~text
 Customer.address.city
 sales.Order.status
 ~~~
 
-Resolver có thể xử lý từng phần:
+The resolver can process it segment by segment:
 
-1. Phân giải Customer hoặc namespace sales.
-2. Kiểm tra ký hiệu đó có cho phép truy cập thành viên hay không.
-3. Tra cứu address hoặc Order.
-4. Tiếp tục phân giải city hoặc status trong kiểu của thành phần trước.
+1. Resolve `Customer` or the `sales` namespace.
+2. Check whether that symbol allows member access.
+3. Look up `address` or `Order`.
+4. Continue resolving `city` or `status` within the type of the preceding segment.
 
-Với Customer.address.city, nếu address có kiểu Address, bước tiếp theo tra cứu city trong phạm vi thành viên của Address.
+For `Customer.address.city`, if `address` has type `Address`, the next step looks up `city` in the member scope of `Address`.
 
-Nếu một thành phần không tồn tại hoặc không phải loại có thành viên, báo lỗi tại đúng đoạn tham chiếu. Không nên chỉ trả về lỗi “không tìm thấy toàn bộ tên” vì điều đó làm khó xác định nguyên nhân.
+If a segment does not exist or is not a type with members, report the error at that exact segment of the reference. Avoid simply returning an error saying "full name not found", as that makes identifying the cause difficult.
 
-### 7.3. Tên tương đối và tên đầy đủ
+### 7.3. Relative Names and Qualified Names
 
-DSL có thể cho phép dùng tên tương đối trong namespace hiện tại và tên đầy đủ khi cần tránh mơ hồ.
+A DSL may allow using relative names inside the current namespace and qualified names when disambiguation is needed.
 
-Ví dụ:
+For example:
 
 ~~~text
 namespace sales {
@@ -564,15 +564,15 @@ namespace support {
 }
 ~~~
 
-Customer có thể mơ hồ trong namespace gốc hoặc trong một phạm vi nhập nhiều module. Tên đầy đủ sales.Customer chỉ rõ ký hiệu cần tham chiếu.
+`Customer` may be ambiguous in the root namespace or in a scope importing multiple modules. The qualified name `sales.Customer` specifies the exact symbol to reference.
 
-Cần quy định dấu phân cách namespace, quy tắc alias và việc tên đầy đủ có bỏ qua import hay không.
+The namespace separator, alias rules, and whether qualified names bypass imports must be defined.
 
-## 8. Import, namespace và visibility
+## 8. Imports, Namespaces, and Visibility
 
-DSL nhiều mô-đun cần cách sử dụng khai báo từ nơi khác. Bảng ký hiệu thường phối hợp với hệ thống import và namespace để phân giải tên xuyên tệp.
+Multi-module DSLs need a way to use declarations from elsewhere. The symbol table usually works together with the import and namespace system to resolve names across files.
 
-Ví dụ:
+For example:
 
 ~~~text
 import sales.Customer
@@ -585,53 +585,53 @@ workflow registerPayment {
 }
 ~~~
 
-Các câu lệnh trên là cú pháp giả định. Hệ thống cần xác định:
+The statements above use hypothetical syntax. The system needs to determine:
 
-- Import một ký hiệu hay toàn bộ namespace.
-- Alias được thêm vào scope nào.
-- Import trùng tên được xử lý ra sao.
-- Có import vòng giữa các module không.
-- Ký hiệu có được export hoặc public không.
-- Tên private có thể được tham chiếu từ module khác không.
+- Whether an import brings in a single symbol or an entire namespace.
+- Which scope aliases are added to.
+- How duplicate-name imports are handled.
+- Whether circular imports between modules exist.
+- Whether symbols are exported or public.
+- Whether private names can be referenced from other modules.
 
 ### 8.1. Visibility
 
-Visibility (phạm vi truy cập) quy định nơi một ký hiệu được phép sử dụng:
+Visibility defines where a symbol is permitted to be used:
 
-- Public: có thể được module khác truy cập nếu đã import.
-- Internal hoặc module-private: chỉ dùng trong module.
-- Private: chỉ dùng trong phạm vi khai báo hoặc kiểu chứa nó.
-- Protected: có thể dùng trong một phạm vi kế thừa nếu DSL hỗ trợ.
+- Public: accessible by other modules if imported.
+- Internal or module-private: used only within the module.
+- Private: used only within the declaring scope or containing type.
+- Protected: usable within an inheritance hierarchy if the DSL supports it.
 
-Không phải DSL nào cũng cần mọi mức visibility. Nếu DSL mô tả cấu hình đơn giản, có thể chỉ cần phạm vi mô-đun và phạm vi khối.
+Not every DSL needs all visibility levels. If a DSL describes simple configuration, module scope and block scope may suffice.
 
-Resolver cần phân biệt ký hiệu tồn tại nhưng không truy cập được với ký hiệu hoàn toàn không tồn tại. Thông báo phù hợp giúp người dùng biết cần export hoặc import thay vì đổi tên.
+The resolver needs to distinguish a symbol that exists but is inaccessible from a symbol that does not exist at all. Appropriate messages help users know to export or import rather than rename.
 
-### 8.2. Alias và xung đột import
+### 8.2. Aliases and Import Conflicts
 
-Giả sử hai module đều có entity Customer:
+Suppose two modules both have an entity `Customer`:
 
 ~~~text
 import retail.Customer
 import crm.Customer
 ~~~
 
-Nếu DSL đưa cả hai vào cùng namespace, tên Customer trở nên mơ hồ. Có thể yêu cầu tên đầy đủ hoặc alias:
+If the DSL places both into the same namespace, the name `Customer` becomes ambiguous. A qualified name or alias can be required:
 
 ~~~text
 import retail.Customer as RetailCustomer
 import crm.Customer as CRMCustomer
 ~~~
 
-Khi đó, bảng ký hiệu trong scope hiện tại có thể chứa RetailCustomer và CRMCustomer, mỗi tên liên kết đến symbol gốc tương ứng.
+Then, the symbol table in the current scope can contain `RetailCustomer` and `CRMCustomer`, each bound to its respective original symbol.
 
-Alias thường không tạo một khai báo miền mới. Nó tạo một tên bổ sung trỏ đến ký hiệu đã có. Cần giữ được danh tính gốc để báo lỗi và điều hướng đến đúng định nghĩa.
+An alias usually does not create a new domain declaration. It creates an additional name pointing to an existing symbol. The original identity must be preserved for error reporting and navigating to the right definition.
 
-## 9. Forward reference và nhiều lượt phân tích
+## 9. Forward References and Multi-Pass Analysis
 
-Một câu hỏi quan trọng là DSL có cho phép tham chiếu đến khai báo xuất hiện phía sau hay không.
+An important question is whether the DSL allows referencing a declaration that appears later.
 
-Ví dụ:
+For example:
 
 ~~~text
 relation places {
@@ -643,15 +643,15 @@ entity Customer { ... }
 entity Order { ... }
 ~~~
 
-Nếu DSL cho phép forward reference, resolver không thể chỉ tra cứu các khai báo đã gặp trước đó trong một lượt đơn giản. Có thể dùng quy trình nhiều lượt.
+If the DSL allows forward references, the resolver cannot merely look up previously encountered declarations in a single simple pass. A multi-pass workflow can be used.
 
-### 9.1. Hai lượt cơ bản
+### 9.1. Basic Two-Pass Approach
 
-**Lượt 1 — Thu thập khai báo:** duyệt các khai báo cấp cao nhất, tạo symbol cho entity, type, workflow và module. Chưa cần phân giải toàn bộ tham chiếu thành viên.
+**Pass 1 — Collect declarations:** traverse top-level declarations, creating symbols for entities, types, workflows, and modules. Member references do not all need to be resolved yet.
 
-**Lượt 2 — Phân giải và kiểm tra:** xử lý các tham chiếu trong quan hệ, thuộc tính, biểu thức và thân workflow bằng bảng ký hiệu đã có.
+**Pass 2 — Resolve and check:** process references in relations, properties, expressions, and workflow bodies using the populated symbol table.
 
-Luồng:
+Flow:
 
 ~~~text
 Source files
@@ -672,13 +672,13 @@ Pass 2: Resolve references
 Type checking and validation
 ~~~
 
-Cách này hỗ trợ forward reference và giúp phát hiện khai báo trùng trước khi kiểm tra các tham chiếu.
+This approach supports forward references and helps detect duplicate declarations before checking references.
 
-### 9.2. Chu trình phụ thuộc
+### 9.2. Dependency Cycles
 
-Nếu các khai báo tham chiếu lẫn nhau, chẳng hạn hai kiểu có quan hệ qua lại, DSL cần quyết định chu trình nào được phép.
+If declarations reference one another, such as two types with mutual relations, the DSL needs to decide which cycles are permitted.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Employee {
@@ -690,44 +690,44 @@ entity Department {
 }
 ~~~
 
-Đây có thể là các tham chiếu hợp lệ vì kiểu đã được thu thập trước. Nhưng nếu giá trị mặc định hoặc biểu thức khởi tạo của hai thuộc tính phụ thuộc vòng nhau, runtime có thể không đánh giá được.
+These can be valid references because types were collected beforehand. However, if default values or initialization expressions of two properties mutually depend on each other, the runtime may not be able to evaluate them.
 
-Cần phân biệt chu trình tham chiếu kiểu với chu trình phụ thuộc tính toán. Bảng ký hiệu giúp nhận diện các liên kết; bước kiểm tra đồ thị phụ thuộc xác định chu trình nào hợp lệ.
+Type-reference cycles must be distinguished from computation-dependency cycles. The symbol table helps identify links; a dependency graph checking step determines which cycles are valid.
 
-## 10. Overloading và nhiều ký hiệu cùng tên
+## 10. Overloading and Multiple Symbols with the Same Name
 
-Một số DSL cho phép nhiều hàm hoặc action cùng tên nhưng khác chữ ký. Đây là overloading.
+Some DSLs allow multiple functions or actions with the same name but different signatures. This is overloading.
 
-Ví dụ:
+For example:
 
 ~~~text
 function format(value: Date): String
 function format(value: Decimal): String
 ~~~
 
-Một bảng ký hiệu đơn giản ánh xạ tên format đến đúng một symbol sẽ không đủ. Thay vào đó, symbol table có thể lưu một overload set gồm nhiều hàm.
+A simple symbol table mapping the name `format` to a single symbol will not suffice. Instead, the symbol table can store an overload set containing multiple functions.
 
-Khi gặp lời gọi:
+When encountering a call:
 
 ~~~text
 format(order.total)
 ~~~
 
-resolver trước tiên tìm tập hàm format, sau đó dùng kiểu của đối số để chọn overload phù hợp. Đây là quá trình phân giải overload, có thể kết hợp với type inference và type checking.
+the resolver first locates the set of `format` functions, then uses the argument type to select the appropriate overload. This is overload resolution, which can combine with type inference and type checking.
 
-Cần định nghĩa:
+It is necessary to define:
 
-- Hai hàm được xem là khác nhau dựa trên tên, số lượng tham số hay kiểu tham số?
-- Có hỗ trợ tham số mặc định hoặc tham số có tên không?
-- Có chuyển kiểu ngầm định không?
-- Nếu nhiều overload cùng phù hợp, chọn theo quy tắc nào?
-- Nếu không có overload phù hợp, thông báo lỗi cần liệt kê những chữ ký nào?
+- Are two functions considered distinct based on name, parameter count, or parameter types?
+- Are default parameters or named parameters supported?
+- Are implicit type conversions performed?
+- If multiple overloads match equally well, by what rule is one chosen?
+- If no overload matches, which signatures should the error message list?
 
-Không nên nhầm overload với shadowing. Overload thường là nhiều khai báo hợp lệ trong cùng một tập tên; shadowing là khai báo trong scope gần hơn che khuất khai báo ở scope ngoài.
+Overloading should not be confused with shadowing. Overloading usually involves multiple valid declarations in the same name set; shadowing is a declaration in a nearer scope hiding a declaration in an outer scope.
 
-## 11. Ví dụ triển khai bảng ký hiệu với Java
+## 11. Example Symbol Table Implementation in Java
 
-Một cách triển khai đơn giản là tạo lớp Scope chứa map cục bộ và tham chiếu đến scope cha.
+A simple implementation creates a `Scope` class holding a local map and a reference to a parent scope.
 
 ~~~java
 import java.util.HashMap;
@@ -768,7 +768,7 @@ final class Scope {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 Scope moduleScope = new Scope(null);
@@ -780,17 +780,17 @@ queryScope.define(new Symbol("customer", "ALIAS", "Customer"));
 Optional<Symbol> result = queryScope.lookup("Customer");
 ~~~
 
-lookup("Customer") không tìm thấy tên trong queryScope, nên tiếp tục tra cứu ở moduleScope và nhận symbol của entity Customer.
+`lookup("Customer")` does not find the name in `queryScope`, so it continues looking up in `moduleScope` and receives the symbol for the `Customer` entity.
 
-Đây là ví dụ nền tảng. Một triển khai thực tế cần bổ sung source location, namespace, visibility, loại ký hiệu có kiểu cụ thể, overload, import và thông báo khai báo trùng. Ngoài ra, tên có thể cần được chuẩn hóa theo quy tắc phân biệt hoa thường của DSL.
+This is a foundational example. A practical implementation needs to add source location, namespace, visibility, typed symbol kinds, overloading, imports, and duplicate declaration reporting. Additionally, names may need to be normalized according to the DSL's case-sensitivity rules.
 
-### 11.1. Phát hiện khai báo trùng
+### 11.1. Detecting Duplicate Declarations
 
-Phương thức define ở trên chỉ kiểm tra map cục bộ. Đây thường là hành vi mong muốn nếu DSL cho phép một scope con che khuất scope cha.
+The `define` method above only checks the local map. This is usually the desired behavior if the DSL allows a child scope to shadow a parent scope.
 
-Nếu DSL cấm shadowing, trước khi thêm ký hiệu mới cần tra cứu cả chuỗi scope cha. Nếu tìm thấy tên đã tồn tại, hệ thống có thể từ chối khai báo hoặc phát cảnh báo theo chính sách.
+If the DSL forbids shadowing, before adding a new symbol the entire parent scope chain must be searched. If an existing name is found, the system can reject the declaration or emit a warning according to policy.
 
-Cần giữ vị trí khai báo đầu tiên để thông báo có thể chỉ ra cả hai nơi:
+The first declaration's location should be retained so the message can point to both places:
 
 ~~~text
 Duplicate property 'id'.
@@ -798,17 +798,17 @@ First declared at Customer.dsl:4:12.
 Declared again at Customer.dsl:7:12.
 ~~~
 
-### 11.2. Không dùng chuỗi làm danh tính lâu dài
+### 11.2. Do Not Use Strings as Long-Term Identity
 
-Ví dụ trên dùng tên làm khóa tra cứu cho dễ hiểu. Trong compiler lớn hơn, nên tạo Symbol ID hoặc giữ object reference đến symbol đã phân giải. Điều này giúp xử lý đổi tên, nhiều module, overload và các tên trùng ở scope khác nhau.
+The example above uses the name as a lookup key for clarity. In a larger compiler, a Symbol ID should be generated or an object reference kept to the resolved symbol. This helps handle renaming, multiple modules, overloading, and duplicate names across different scopes.
 
-Sau khi resolver liên kết một node AST với symbol, các bước sau nên sử dụng liên kết đó thay vì tra cứu lại bằng chuỗi.
+Once the resolver binds an AST node to a symbol, subsequent passes should use that binding instead of looking up by string again.
 
-## 12. Bảng ký hiệu trong DSL mô hình miền
+## 12. Symbol Tables in Domain-Modeling DSLs
 
-Đối với DSL mô hình miền, bảng ký hiệu thường cần hỗ trợ nhiều loại khai báo và quan hệ giữa chúng.
+For domain-modeling DSLs, the symbol table typically needs to support multiple kinds of declarations and the relationships between them.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Customer {
@@ -828,35 +828,35 @@ relation places {
 }
 ~~~
 
-Bảng ký hiệu có thể tổ chức theo các phạm vi:
+The symbol table can be organized into scopes:
 
-- Module scope chứa Customer, Order và places.
-- Customer scope chứa id và name.
-- Order scope chứa id, customer và total.
-- Relation scope hoặc record quan hệ chứa hai đầu from và to.
+- Module scope contains `Customer`, `Order`, and `places`.
+- `Customer` scope contains `id` and `name`.
+- `Order` scope contains `id`, `customer`, and `total`.
+- Relation scope or relation record contains both the `from` and `to` ends.
 
-Khi kiểm tra property customer: Customer, resolver tìm Customer trong type namespace. Khi kiểm tra quan hệ places, resolver xác nhận hai đầu trỏ đến entity hợp lệ và multiplicity đúng cú pháp.
+When checking `property customer: Customer`, the resolver looks up `Customer` in the type namespace. When checking the `places` relation, the resolver verifies that both ends point to valid entities and that multiplicity has valid syntax.
 
-### 12.1. Namespace theo loại ký hiệu
+### 12.1. Namespaces by Symbol Kind
 
-Một DSL có thể có namespace riêng cho kiểu, biến và action. Khi đó cùng tên có thể xuất hiện ở nhiều namespace:
+A DSL can have separate namespaces for types, variables, and actions. Then the same name can appear in multiple namespaces:
 
 ~~~text
 entity Report { ... }
 function Report() { ... }
 ~~~
 
-Có hợp lệ hay không phụ thuộc quy tắc ngôn ngữ. Nếu tách namespace, lookup cần biết vị trí đang yêu cầu loại ký hiệu nào:
+Whether this is valid depends on language rules. If namespaces are separated, lookup needs to know which symbol kind the position requires:
 
-- Type lookup tìm entity hoặc type.
-- Value lookup tìm biến, constant hoặc property.
-- Callable lookup tìm function hoặc action.
+- Type lookup finds entities or types.
+- Value lookup finds variables, constants, or properties.
+- Callable lookup finds functions or actions.
 
-Cách này có thể giảm xung đột, nhưng tăng độ phức tạp. Chỉ nên dùng khi có nhu cầu rõ ràng và tài liệu hóa cách phân giải.
+This approach can reduce conflicts, though it increases complexity. It should only be used when clearly needed and with documented resolution rules.
 
-### 12.2. Alias trong truy vấn
+### 12.2. Aliases in Queries
 
-Một truy vấn có thể đặt alias cho nguồn dữ liệu:
+A query can assign aliases to data sources:
 
 ~~~text
 query orderCustomers {
@@ -866,15 +866,15 @@ query orderCustomers {
 }
 ~~~
 
-Trong phạm vi truy vấn, o và c là các alias. Symbol table cần liên kết chúng với nguồn dữ liệu tương ứng và kiểu của nguồn. Khi phân giải o.total, resolver tra cứu total trong kiểu Order; khi phân giải c.name, resolver tra cứu name trong kiểu Customer.
+Within the query scope, `o` and `c` are aliases. The symbol table needs to bind them to the corresponding data sources and source types. When resolving `o.total`, the resolver looks up `total` in the `Order` type; when resolving `c.name`, the resolver looks up `name` in the `Customer` type.
 
-Nếu hai alias trùng tên trong cùng scope, hệ thống phải báo lỗi. Nếu alias nằm trong các subquery có scope riêng, tên có thể được che khuất theo quy tắc đã định nghĩa.
+If two aliases have the same name in the same scope, the system must report an error. If aliases reside in subqueries with their own scopes, names can be shadowed according to defined rules.
 
-## 13. Chẩn đoán lỗi từ bảng ký hiệu
+## 13. Diagnostics from the Symbol Table
 
-Bảng ký hiệu hỗ trợ tạo ra nhiều loại chẩn đoán ngữ nghĩa.
+The symbol table supports generating many kinds of semantic diagnostics.
 
-### 13.1. Tên chưa được khai báo
+### 13.1. Undeclared Name
 
 ~~~text
 query orders {
@@ -883,9 +883,9 @@ query orders {
 }
 ~~~
 
-Nếu customerName không tồn tại trong scope truy vấn, resolver báo tên không được khai báo hoặc thuộc tính không tồn tại trong kiểu nguồn.
+If `customerName` does not exist in the query scope, the resolver reports an undeclared name or a property that does not exist on the source type.
 
-### 13.2. Khai báo trùng
+### 13.2. Duplicate Declaration
 
 ~~~text
 entity Customer {
@@ -894,9 +894,9 @@ entity Customer {
 }
 ~~~
 
-Resolver phát hiện id đã có trong cùng scope và báo vị trí của khai báo đầu tiên.
+The resolver detects that `id` already exists in the same scope and reports the location of the first declaration.
 
-### 13.3. Sai loại ký hiệu
+### 13.3. Wrong Symbol Kind
 
 ~~~text
 function calculateTotal() { ... }
@@ -906,107 +906,107 @@ entity Order {
 }
 ~~~
 
-Nếu vị trí kiểu yêu cầu một Type nhưng tên được phân giải thành Function, hệ thống nên báo sai loại ký hiệu. Đây không phải trường hợp đơn giản là tên không tồn tại.
+If a type position requires a `Type` but the name resolves to a `Function`, the system should report an incorrect symbol kind. This is not simply a case of a non-existent name.
 
-### 13.4. Không đủ quyền truy cập
+### 13.4. Insufficient Access Permissions
 
-Nếu một property là private nhưng được tham chiếu từ module khác, resolver có thể tìm thấy symbol nhưng từ chối truy cập. Thông báo nên nói rõ tên tồn tại nhưng không khả dụng trong phạm vi hiện tại.
+If a property is `private` but referenced from another module, the resolver may find the symbol yet deny access. The message should state clearly that the name exists but is unavailable in the current scope.
 
-### 13.5. Tên mơ hồ
+### 13.5. Ambiguous Name
 
-Nếu hai import đưa vào cùng một tên Customer, resolver có thể tìm thấy nhiều ứng viên. Hệ thống cần báo mơ hồ và gợi ý tên đầy đủ hoặc alias.
+If two imports introduce the same name `Customer`, the resolver may find multiple candidates. The system needs to report ambiguity and suggest a qualified name or alias.
 
-Thông báo lỗi hữu ích nên chứa vị trí tham chiếu, tên đã tra cứu, phạm vi đang xét và các khai báo liên quan khi có thể.
+Useful error messages should include the reference location, the looked-up name, the scope under consideration, and related declarations when possible.
 
-## 14. Bảng ký hiệu và công cụ IDE
+## 14. Symbol Tables and IDE Tooling
 
-Bảng ký hiệu không chỉ hữu ích khi biên dịch. Editor và Language Server có thể dùng cùng thông tin để cung cấp trải nghiệm hỗ trợ người viết DSL.
+The symbol table is not only useful during compilation. Editors and Language Servers can use the same information to provide authoring assistance for DSL users.
 
-Một số tính năng:
+Some features:
 
-- **Go to definition:** từ một tham chiếu, điều hướng đến khai báo được resolver liên kết.
-- **Find references:** tìm mọi nơi đang tham chiếu một symbol.
-- **Rename:** đổi tên khai báo và cập nhật các tham chiếu đúng symbol.
-- **Autocomplete:** gợi ý tên có thể truy cập trong scope hiện tại.
-- **Hover information:** hiển thị loại, kiểu và tài liệu của symbol.
-- **Diagnostics:** gạch chân tên chưa khai báo, trùng tên hoặc không đủ quyền.
-- **Refactoring:** di chuyển khai báo, đổi namespace hoặc trích xuất thành module.
+- **Go to definition:** from a reference, navigate to the declaration linked by the resolver.
+- **Find references:** locate every place referencing a symbol.
+- **Rename:** rename a declaration and update references to the exact same symbol.
+- **Autocomplete:** suggest accessible names in the current scope.
+- **Hover information:** display the symbol's kind, type, and documentation.
+- **Diagnostics:** underline undeclared names, duplicate names, or insufficient permissions.
+- **Refactoring:** move declarations, change namespaces, or extract into modules.
 
-Để hỗ trợ những tính năng này, hệ thống cần giữ vị trí nguồn và liên kết AST-to-symbol. Nếu chỉ lưu tên dưới dạng chuỗi mà không giữ danh tính và nguồn gốc, thao tác rename có thể sửa nhầm các tên trùng ở phạm vi khác.
+To support these features, the system must preserve source locations and AST-to-symbol bindings. If names are stored only as strings without preserving identity and origin, a rename operation may mistakenly alter colliding names in other scopes.
 
-### 14.1. Cập nhật gia tăng
+### 14.1. Incremental Updates
 
-Trong editor, người dùng có thể sửa một dòng trong tệp lớn. Phân tích lại toàn bộ dự án sau mỗi ký tự có thể tốn kém.
+In an editor, users may edit a single line in a large file. Re-analyzing the entire project after every keystroke can be expensive.
 
-Một hệ thống phân tích gia tăng (incremental analysis) có thể:
+An incremental analysis system can:
 
-1. Xác định module hoặc phạm vi bị ảnh hưởng.
-2. Cập nhật các khai báo thay đổi trong bảng ký hiệu.
-3. Tái phân giải những tham chiếu phụ thuộc.
-4. Giữ lại kết quả phân tích không bị ảnh hưởng.
-5. Cập nhật diagnostics và gợi ý trong editor.
+1. Identify affected modules or scopes.
+2. Update changed declarations in the symbol table.
+3. Re-resolve dependent references.
+4. Retain unaffected analysis results.
+5. Update diagnostics and suggestions in the editor.
 
-Đây là yêu cầu nâng cao; DSL nhỏ chạy theo batch có thể không cần tối ưu này. Tuy nhiên, thiết kế symbol identity và dependency ngay từ đầu sẽ giúp mở rộng công cụ về sau.
+This is an advanced requirement; small DSLs running in batch mode may not need this optimization. However, designing symbol identity and dependencies from the start makes tooling easier to extend later.
 
-## 15. Những vấn đề cần chú ý khi thiết kế bảng ký hiệu
+## 15. Considerations When Designing a Symbol Table
 
-**Phân biệt scope với namespace.** Scope quy định nơi một tên có hiệu lực; namespace tổ chức và định danh nhóm tên. Chúng có thể liên quan nhưng không nhất thiết là một khái niệm.
+**Distinguish scope from namespace.** Scope defines where a name is effective; namespace organizes and identifies groups of names. They may be related but are not necessarily the same concept.
 
-**Không đồng nhất tên với symbol.** Hai khai báo có thể cùng tên trong hai scope khác nhau. Mỗi khai báo cần danh tính riêng.
+**Do not equate names with symbols.** Two declarations can have the same name in two different scopes. Each declaration needs its own identity.
 
-**Xác định rõ quy tắc shadowing.** Nếu không có quy tắc, resolver có thể chọn một khai báo không như người dùng mong đợi.
+**Define shadowing rules clearly.** Without explicit rules, the resolver may pick a declaration unexpected by users.
 
-**Xử lý forward reference có chủ đích.** Nếu cho phép tham chiếu phía trước, cần thu thập khai báo trước khi phân giải tham chiếu hoặc dùng cơ chế trì hoãn phù hợp.
+**Handle forward references deliberately.** If forward references are allowed, collect declarations before resolving references or use an appropriate deferral mechanism.
 
-**Phân biệt tên không tồn tại với tên không truy cập được.** Hai lỗi có nguyên nhân và cách sửa khác nhau.
+**Distinguish non-existent names from inaccessible names.** The two errors have different causes and different fixes.
 
-**Xử lý overload riêng.** Một tên có thể ánh xạ đến một nhóm callable thay vì một symbol đơn.
+**Handle overloading separately.** A name may map to a group of callables rather than a single symbol.
 
-**Giữ source location.** Thông tin vị trí giúp báo lỗi, điều hướng và refactoring.
+**Preserve source locations.** Location information aids error reporting, navigation, and refactoring.
 
-**Không để thứ tự duyệt tệp quyết định ngữ nghĩa ngoài đặc tả.** Nếu nhiều module khai báo cùng tên, quy tắc import và namespace phải xác định kết quả một cách ổn định.
+**Do not let file traversal order determine semantics outside the specification.** If multiple modules declare the same name, import and namespace rules must determine the result deterministically.
 
-**Giới hạn phạm vi lookup.** Không nên tìm kiếm toàn bộ mọi symbol khi DSL yêu cầu tên chỉ có hiệu lực trong một scope. Lookup quá rộng có thể vô tình cho phép tham chiếu ngoài ý muốn.
+**Limit lookup scope.** Do not search across all symbols globally when the DSL requires a name to be effective only within one scope. Overly broad lookups can inadvertently allow unintended references.
 
-## 16. Quy trình xây dựng và sử dụng bảng ký hiệu
+## 16. Process for Building and Using a Symbol Table
 
-Khi triển khai name resolution cho DSL, có thể thực hiện theo trình tự sau:
+When implementing name resolution for a DSL, the following sequence can be used:
 
-### Bước 1: Xác định các loại khai báo
+### Step 1: Identify declaration kinds
 
-Liệt kê entity, type, property, variable, function, action, workflow, alias và các loại tên khác mà DSL hỗ trợ.
+List entities, types, properties, variables, functions, actions, workflows, aliases, and other name kinds supported by the DSL.
 
-### Bước 2: Xác định quy tắc phạm vi
+### Step 2: Define scoping rules
 
-Quyết định cấu trúc nào tạo scope mới, phạm vi nào lồng nhau, khai báo nào được export và cách import hoạt động.
+Decide which constructs create new scopes, which scopes nest, which declarations are exported, and how imports work.
 
-### Bước 3: Thiết kế bản ghi symbol
+### Step 3: Design the symbol record
 
-Chọn thông tin cần lưu như tên, loại, kiểu, vị trí khai báo, phạm vi và metadata riêng của từng loại ký hiệu.
+Choose what information to store such as name, kind, type, declaration location, scope, and symbol-kind-specific metadata.
 
-### Bước 4: Chọn cấu trúc lưu trữ
+### Step 4: Choose storage structures
 
-Dùng map cho lookup cục bộ; kết hợp scope cha, stack hoặc namespace tree tùy yêu cầu. Nếu cần overload, lưu tập ứng viên cho cùng một tên.
+Use maps for local lookup; combine parent scopes, stacks, or namespace trees as needed. If overloading is needed, store a candidate set for the same name.
 
-### Bước 5: Thu thập khai báo
+### Step 5: Collect declarations
 
-Duyệt AST, tạo symbol và phát hiện khai báo trùng trong phạm vi. Nếu hỗ trợ forward reference, thu thập đủ khai báo trước khi phân giải tham chiếu.
+Traverse the AST, create symbols, and detect duplicate declarations within a scope. If forward references are supported, collect all declarations before resolving references.
 
-### Bước 6: Phân giải tham chiếu
+### Step 6: Resolve references
 
-Với mỗi identifier trong vị trí tham chiếu, tra cứu theo quy tắc scope, namespace, import và visibility. Gắn tham chiếu AST với symbol đã tìm được.
+For each identifier in a reference position, look it up according to scope, namespace, import, and visibility rules. Bind the AST reference to the found symbol.
 
-### Bước 7: Kiểm tra loại và kiểu
+### Step 7: Check kind and type
 
-Xác minh symbol phù hợp với vị trí sử dụng; sau đó kiểm tra kiểu, tham số, quan hệ và ràng buộc miền.
+Verify that the symbol fits the usage position; then check types, parameters, relations, and domain constraints.
 
-### Bước 8: Báo lỗi và lưu liên kết
+### Step 8: Report errors and store bindings
 
-Giữ vị trí nguồn, thông tin khai báo và ứng viên liên quan để tạo diagnostics có thể hành động. Lưu liên kết symbol cho các bước sinh mã, thực thi và công cụ IDE.
+Keep source locations, declaration info, and related candidates to generate actionable diagnostics. Store symbol bindings for code generation, execution, and IDE tools.
 
-## 17. Ví dụ tổng hợp: phân giải tên trong DSL đơn hàng
+## 17. Comprehensive Example: Name Resolution in an Order DSL
 
-Xét DSL:
+Consider the DSL:
 
 ~~~text
 namespace sales {
@@ -1036,7 +1036,7 @@ namespace sales {
 }
 ~~~
 
-Khi xây dựng bảng ký hiệu, có thể có các scope:
+When building the symbol table, the scopes can be:
 
 ~~~text
 RootScope
@@ -1055,21 +1055,20 @@ RootScope
                  └── taxRate
 ~~~
 
-Khi phân giải Customer trong kiểu của Order.customer, resolver tra cứu trong namespace sales và tìm entity Customer.
+When resolving `Customer` in the type of `Order.customer`, the resolver looks it up in the `sales` namespace and finds the `Customer` entity.
 
-Khi xử lý taxRate trong step calculate, tên chỉ được tìm thấy trong scope của step đó. Nếu step validate tham chiếu taxRate, resolver không tìm thấy nó trong phạm vi hợp lệ, trừ khi DSL định nghĩa một cơ chế truyền dữ liệu riêng.
+When processing `taxRate` in the `calculate` step, the name is found only within that step's scope. If the `validate` step references `taxRate`, the resolver does not find it in a valid scope unless the DSL defines a separate data-passing mechanism.
 
-Nếu hai entity cùng namespace đều khai báo id, điều đó hợp lệ vì mỗi id thuộc một entity scope riêng. Nếu Order khai báo property id hai lần, đó là duplicate declaration trong cùng scope và cần báo lỗi.
+If two entities in the same namespace both declare `id`, that is valid because each `id` belongs to a separate entity scope. If `Order` declares `property id` twice, that is a duplicate declaration in the same scope and must produce an error.
 
-Nếu một action validateCustomer được import từ module khác, resolver cần xác minh import đã tạo alias hoặc đưa action đó vào phạm vi truy cập. Nếu tên tồn tại nhưng action không được export, lỗi là visibility chứ không phải tên chưa khai báo.
+If a `validateCustomer` action is imported from another module, the resolver needs to verify that the import created an alias or brought that action into accessible scope. If the name exists but the action is not exported, the error is a visibility error rather than an undeclared name.
 
-Ví dụ này cho thấy bảng ký hiệu kết nối tên với cấu trúc mô hình miền, hỗ trợ kiểm tra quan hệ và giữ ranh giới giữa các phạm vi.
+This example shows how the symbol table connects names to the domain model structure, supports relationship checking, and preserves boundaries between scopes.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Bảng ký hiệu là cấu trúc lưu thông tin về các khai báo để hệ thống phân giải tên và kiểm tra ngữ nghĩa của DSL. Nó thường lưu tên, loại ký hiệu, kiểu, phạm vi, vị trí khai báo và metadata cần thiết cho các bước sau.
+A symbol table is the structure that stores information about declarations so the system can resolve names and check DSL semantics. It typically stores name, symbol kind, type, scope, declaration location, and metadata needed by subsequent phases.
 
-Một bảng ký hiệu hữu ích phải làm việc cùng mô hình scope, namespace, import và quy tắc visibility. Với phạm vi lồng nhau, resolver thường tra cứu từ scope gần nhất ra ngoài; với forward reference, có thể cần thu thập khai báo trước rồi mới phân giải tham chiếu. Shadowing, khai báo trùng, overload và tên mơ hồ cần được xử lý theo quy tắc được đặc tả rõ ràng.
+A useful symbol table must work alongside the scope model, namespaces, imports, and visibility rules. With nested scopes, the resolver usually looks up from the nearest scope outward; with forward references, declarations may need to be collected first before resolving references. Shadowing, duplicate declarations, overloading, and ambiguous names must be handled according to clearly specified rules.
 
-Khi thiết kế DSL, hãy bắt đầu từ các loại tên mà ngôn ngữ hỗ trợ và xác định chính xác nơi mỗi tên có hiệu lực. Sau đó chọn cấu trúc lưu trữ phù hợp, giữ liên kết giữa AST và symbol, đồng thời cung cấp thông báo lỗi có vị trí và nguyên nhân. Bảng ký hiệu được thiết kế tốt giúp parser, bộ kiểm tra kiểu, runtime và công cụ IDE cùng hiểu một tên theo một ý nghĩa nhất quán.
-
+When designing a DSL, start from the name kinds the language supports and define precisely where each name is effective. Then choose appropriate storage structures, preserve links between the AST and symbols, and provide error messages with locations and causes. A well-designed symbol table helps the parser, type checker, runtime, and IDE tools interpret a name with one consistent meaning.

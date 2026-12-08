@@ -1,107 +1,107 @@
-# Thiết kế phản hồi khi thao tác thất bại
+# Designing Responses for Failed Operations
 
-Trong ứng dụng **Model–View–Controller (MVC)**, thao tác thất bại là một phần bình thường của luồng sử dụng. Người dùng có thể gửi form thiếu dữ liệu, ISBN đã tồn tại, mở một cuốn sách đã bị xóa, không có quyền sửa hoặc lưu một phiên bản dữ liệu đã cũ. Hệ thống cần nhận diện đúng nguyên nhân, giữ lại thông tin người dùng cần, trả về trạng thái phù hợp và hướng dẫn bước tiếp theo mà không để lộ chi tiết nội bộ.
+In a **Model–View–Controller (MVC)** application, failed operations are a normal part of the usage flow. Users may submit a form with missing fields, an ISBN that already exists, open a deleted book, lack edit permission, or save a stale version of data. The system must accurately identify the cause, preserve data the user needs, return an appropriate status, and guide the next step without exposing internal details.
 
-Bài thực hành thuộc chương **Thực hành** của module **MODEL_VIEW_CONTROLLER**. Người học xây dựng phản hồi lỗi cho một ứng dụng quản lý sách dùng Spring MVC. Bài tập đi qua lỗi binding và validation, lỗi nghiệp vụ, lỗi tài nguyên, phân quyền, xung đột cập nhật và lỗi hạ tầng. Trọng tâm là phân chia trách nhiệm: Controller tiếp nhận request và điều phối; application/domain layer xác định kết quả nghiệp vụ; View trình bày lỗi có thể sửa; exception handler ánh xạ lỗi ở ranh giới web; logging lưu dấu vết kỹ thuật an toàn.
+This hands-on exercise belongs to the **Hands-on Exercise** chapter of the **MODEL_VIEW_CONTROLLER** module. Learners build error responses for a book management application using Spring MVC. The exercise walks through binding and validation errors, business errors, resource errors, authorization, update conflicts, and infrastructure errors. The focus is on separating responsibilities: the Controller receives requests and coordinates; the application/domain layer determines business outcomes; the View presents fixable errors; exception handlers map errors at the web boundary; and logging records technical traces safely.
 
-## 1. Tình huống thực hành
+## 1. Practice Scenario
 
-Một thủ thư đang sửa thông tin cuốn sách có mã BK-204. Form gồm tiêu đề, ISBN, tác giả, danh mục, giá, mô tả và version. Khi gửi form, một trong các tình huống sau có thể xảy ra:
+A librarian is editing a book with code BK-204. The form includes title, ISBN, author, category, price, description, and version. Upon submission, one of the following scenarios may occur:
 
-1. Tiêu đề bị bỏ trống hoặc giá không hợp lệ.
-2. ISBN đã được một cuốn sách khác sử dụng.
-3. Tác giả hoặc danh mục đã bị ngừng hoạt động.
-4. Cuốn sách không tồn tại hoặc thuộc thư viện khác.
-5. Người dùng không có quyền sửa cuốn sách.
-6. Một thủ thư khác đã sửa cuốn sách sau khi form được mở.
-7. Database tạm thời không truy cập được.
+1. The title is left blank or the price is invalid.
+2. The ISBN is already used by another book.
+3. The author or category has been deactivated.
+4. The book does not exist or belongs to another library.
+5. The user lacks permission to edit the book.
+6. Another librarian updated the book after the form was opened.
+7. The database is temporarily unreachable.
 
-Không nên trả cùng một thông báo “Có lỗi xảy ra” cho tất cả tình huống. Mỗi loại lỗi cần cách xử lý khác nhau:
+You must not return the same generic "An error occurred" message for all scenarios. Each error type requires different handling:
 
-- Lỗi người dùng có thể sửa cần chỉ rõ trường hoặc điều kiện chưa đạt.
-- Lỗi tài nguyên cần phản hồi 404 hoặc trang không tìm thấy.
-- Lỗi quyền cần phản hồi từ chối truy cập.
-- Lỗi xung đột cần giải thích dữ liệu đã thay đổi và hướng dẫn tải lại.
-- Lỗi hạ tầng cần thông báo dịch vụ tạm thời không khả dụng, đồng thời ghi log để đội vận hành điều tra.
+- User-fixable errors must pinpoint the specific field or unmet condition.
+- Resource errors must return 404 or a not-found page.
+- Permission errors must return an access-denied response.
+- Conflict errors must explain that the data changed and instruct the user to reload.
+- Infrastructure errors must show a temporary service-unavailable notice while logging details for operations staff to investigate.
 
-### 1.1. Kết quả cần đạt
+### 1.1. Expected Outcomes
 
-Sau bài thực hành, người học có thể:
+After this exercise, learners will be able to:
 
-- Phân loại lỗi theo nguồn phát sinh và khả năng người dùng khắc phục.
-- Giữ dữ liệu form khi validation hoặc quy tắc nghiệp vụ thất bại.
-- Hiển thị lỗi tại trường và lỗi chung của form.
-- Ánh xạ lỗi tài nguyên, quyền, xung đột và lỗi hạ tầng sang response phù hợp.
-- Tách thông báo cho người dùng khỏi exception message kỹ thuật.
-- Dùng Post/Redirect/Get sau thao tác thành công.
-- Ghi log có correlation ID mà không lưu dữ liệu nhạy cảm.
-- Kiểm thử cả hành vi Controller lẫn use case và exception mapping.
+- Classify errors by origin and whether the user can resolve them.
+- Preserve form input when validation or business rules fail.
+- Display field-level errors and global form errors.
+- Map resource, permission, conflict, and infrastructure errors to appropriate responses.
+- Separate user-facing messages from technical exception messages.
+- Use Post/Redirect/Get after successful operations.
+- Write logs with correlation IDs without storing sensitive data.
+- Test Controller behavior as well as use cases and exception mapping.
 
-## 2. Phân loại lỗi trước khi thiết kế phản hồi
+## 2. Classifying Errors Before Designing Responses
 
-Hãy bắt đầu bằng việc phân loại lỗi. Một lỗi không nên được quyết định cách xử lý chỉ dựa trên tên exception; cần xét nó xảy ra ở tầng nào, người dùng có thể làm gì và trạng thái hệ thống hiện tại ra sao.
+Start by classifying errors. How an error is handled should not be decided solely from its exception name; consider which layer raised it, what the user can do, and the current system state.
 
-| Nhóm lỗi | Ví dụ | Phản hồi HTML | HTTP/API thường dùng |
+| Error Group | Example | HTML Response | Typical HTTP/API Status |
 |---|---|---|---|
-| Binding | UUID không parse được, giá trị số sai định dạng | Giữ form và báo trường không hợp lệ | 400 |
-| Validation | Tiêu đề rỗng, giá âm | Hiển thị lỗi cạnh trường | 400 hoặc 422 theo hợp đồng |
-| Business rule | ISBN đã tồn tại, sách đang được mượn | Hiển thị lỗi có thể xử lý trong form | 409 hoặc lỗi form |
-| Not found | ID sách không tồn tại | Trang 404 | 404 |
-| Forbidden | Không có quyền sửa sách | Trang từ chối truy cập | 403 |
-| Conflict/stale data | Version trong form đã cũ | Trang xung đột, yêu cầu tải lại | 409 |
-| Rate limit | Gửi quá nhiều request | Thông báo thử lại sau | 429 |
-| Dependency/infrastructure | Database hoặc dịch vụ ngoài ngừng hoạt động | Trang lỗi tạm thời | 503 nếu thực sự tạm thời |
-| Unexpected | Lỗi lập trình chưa dự đoán | Trang lỗi chung | 500 |
+| Binding | Unparseable UUID, malformed number | Keep form and report invalid field | 400 |
+| Validation | Blank title, negative price | Show error next to field | 400 or 422 per contract |
+| Business rule | Duplicate ISBN, book currently borrowed | Show actionable error in form | 409 or form error |
+| Not found | Non-existent book ID | 404 page | 404 |
+| Forbidden | No permission to edit book | Access denied page | 403 |
+| Conflict/stale data | Form version is outdated | Conflict page, prompt reload | 409 |
+| Rate limit | Too many requests sent | Retry-later message | 429 |
+| Dependency/infrastructure | Database or external service down | Temporary error page | 503 if genuinely temporary |
+| Unexpected | Unforeseen programming bug | Generic error page | 500 |
 
-Mã HTTP là một phần của hợp đồng. Không nên dùng 200 cho mọi lỗi chỉ vì trang lỗi vẫn render được. Với form validation thông thường, ứng dụng HTML có thể render lại trang form với 200; API thường trả 400 hoặc 422 theo quy ước đã công bố. Lỗi not found, forbidden, conflict và unexpected cần status tương ứng.
+HTTP status codes are part of the contract. Do not return 200 for every error merely because an error page renders. For standard form validation, HTML applications may re-render the form page with 200; APIs typically return 400 or 422 per published conventions. Not found, forbidden, conflict, and unexpected errors require matching statuses.
 
-### 2.1. Lỗi có thể sửa và lỗi không thể sửa tại form hiện tại
+### 2.1. Fixable vs. Unfixable Errors on the Current Form
 
-Có thể chia tiếp theo hành động của người dùng:
+Errors can be further grouped by user action:
 
-- **Có thể sửa ngay:** tiêu đề trống, ISBN sai định dạng, giá âm.
-- **Cần thay đổi lựa chọn:** tác giả đã ngừng hoạt động, ISBN trùng.
-- **Cần tải lại hoặc liên hệ người quản trị:** dữ liệu đã thay đổi, quyền không đủ.
-- **Không thể tự khắc phục:** database tạm ngừng hoạt động, lỗi hệ thống.
+- **Immediately fixable:** blank title, malformed ISBN, negative price.
+- **Requires changing selection:** inactive author, duplicate ISBN.
+- **Requires reloading or contacting an administrator:** stale data, insufficient permissions.
+- **Cannot be self-resolved:** database outage, system error.
 
-Phân loại này giúp View đưa ra hướng dẫn có ích thay vì chỉ hiển thị mã lỗi.
+This classification helps the View provide useful guidance instead of merely displaying error codes.
 
-## 3. Luồng xử lý lỗi trong MVC
+## 3. Error Handling Flow in MVC
 
-Trong MVC, lỗi có thể phát sinh ở nhiều tầng:
+In MVC, errors can originate across multiple layers:
 
-- Spring binding không chuyển đổi được dữ liệu HTTP.
-- Bean Validation phát hiện dữ liệu không hợp lệ.
-- Application service phát hiện vi phạm quy tắc nghiệp vụ.
-- Repository không tìm thấy tài nguyên hoặc gặp constraint.
-- Security layer từ chối quyền.
-- Hạ tầng không phản hồi.
+- Spring binding cannot convert HTTP data.
+- Bean Validation detects invalid input.
+- The application service detects a business rule violation.
+- The repository does not find a resource or hits a constraint.
+- The security layer denies permission.
+- Infrastructure stops responding.
 
-Controller và exception handler nằm ở ranh giới web, nơi lỗi được chuyển thành phản hồi phù hợp với HTML hoặc JSON. Không đưa logic nghiệp vụ vào View để tự đoán lỗi.
+The Controller and exception handlers sit at the web boundary, where errors are converted into suitable HTML or JSON responses. Do not put business logic into the View to guess errors.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi form"] --> B["Controller binding"]
-    B --> C{"Binding / validation hợp lệ?"}
-    C -->|Không| V["Gắn lỗi vào form"]
-    V --> R["Render lại form và giữ input"]
-    C -->|Có| U["Gọi application use case"]
-    U --> D{"Use case thành công?"}
-    D -->|Có| P["Redirect sau POST"]
-    P --> S["GET trang kết quả"]
-    D -->|Lỗi nghiệp vụ| E["Ánh xạ lỗi nghiệp vụ"]
-    D -->|Không tìm thấy / quyền| H["Exception handler / security handler"]
-    D -->|Lỗi hạ tầng| I["Log kỹ thuật + phản hồi an toàn"]
+    A["User submits form"] --> B["Controller binding"]
+    B --> C{"Binding / validation valid?"}
+    C -->|No| V["Attach errors to form"]
+    V --> R["Re-render form and preserve input"]
+    C -->|Yes| U["Call application use case"]
+    U --> D{"Use case succeeded?"}
+    D -->|Yes| P["Redirect after POST"]
+    P --> S["GET result page"]
+    D -->|Business error| E["Map business error"]
+    D -->|Not found / permission| H["Exception handler / security handler"]
+    D -->|Infrastructure error| I["Technical log + safe response"]
     E --> R
-    H --> X["Trang lỗi / HTTP status"]
+    H --> X["Error page / HTTP status"]
     I --> X
 ~~~
 
-Một nguyên tắc hữu ích: lỗi được xử lý gần nơi có đủ ngữ cảnh để quyết định. Binding error thuộc web adapter; quy tắc nghiệp vụ thuộc application/domain; lỗi kỹ thuật được chuyển đổi ở adapter hạ tầng; việc biến chúng thành HTML hoặc HTTP response thuộc web boundary.
+A useful principle: handle errors close to where sufficient context exists to decide. Binding errors belong to the web adapter; business rules belong to application/domain; technical errors are translated at infrastructure adapters; turning them into HTML or HTTP responses belongs to the web boundary.
 
-## 4. Thiết kế form và dữ liệu lỗi
+## 4. Designing the Form and Error Data
 
-Giả sử form sửa sách có các trường sau:
+Suppose the edit-book form has the following fields:
 
 ~~~java
 public record UpdateBookForm(
@@ -135,40 +135,40 @@ public record UpdateBookForm(
 ) {}
 ~~~
 
-Request object chỉ chứa field người dùng được phép thay đổi. Không bind trực tiếp JPA entity vì client có thể gửi thêm tenantId, ownerId, published hoặc field nội bộ khác.
+The request object includes only fields the user is permitted to modify. Never bind directly to a JPA entity, because clients could send extra fields like tenantId, ownerId, published, or other internal properties.
 
-### 4.1. Field error và global error
+### 4.1. Field Errors and Global Errors
 
-- **Field error** gắn với một trường cụ thể, ví dụ ISBN trùng.
-- **Global/object error** áp dụng cho toàn form, ví dụ sách không thể chuyển danh mục vì đang có giao dịch đang mở.
-- **System error** không nên gắn vào một trường giả; nó cần trang lỗi hoặc thông báo chung.
+- **Field error** attaches to a specific field, such as a duplicate ISBN.
+- **Global/object error** applies to the whole form, such as a book that cannot switch categories because an open transaction exists.
+- **System error** must not be attached to a fake field; it needs an error page or a general notice.
 
-Spring BindingResult có thể lưu cả field error và object error:
+Spring's BindingResult can store both field errors and object errors:
 
 ~~~java
 errors.rejectValue(
     "isbn",
     "book.isbn.duplicate",
-    "ISBN này đã được sử dụng."
+    "This ISBN is already in use."
 );
 
 errors.reject(
     "book.update.conflict",
-    "Thông tin sách không thể cập nhật ở trạng thái hiện tại."
+    "Book details cannot be updated in the current state."
 );
 ~~~
 
-Trong ứng dụng thật, nên dùng message code và MessageSource để hỗ trợ localization. Thông điệp mặc định ở ví dụ chỉ giúp minh họa.
+In a real application, use message codes and MessageSource to support localization. Default messages in these examples are for illustration.
 
-### 4.2. Không xóa dữ liệu người dùng đã nhập
+### 4.2. Preserving User-Entered Data
 
-Khi form lỗi, render lại chính View với form object và BindingResult hiện tại. Nạp lại các dữ liệu tham chiếu như danh sách tác giả và danh mục. Không tạo một form rỗng mới sau khi validation thất bại.
+When the form has errors, re-render the same View with the current form object and BindingResult. Reload reference data such as the author and category lists. Do not instantiate a fresh empty form after validation fails.
 
-Nếu dùng redirect sau validation lỗi, cần một cơ chế lưu form state và lỗi riêng. Với MVC server-side thông thường, trả trực tiếp View là cách đơn giản để giữ BindingResult.
+If you redirect after a validation error, you need a separate mechanism to persist form state and errors. In standard server-side MVC, returning the View directly is the simplest way to retain BindingResult.
 
-## 5. Xử lý lỗi binding và Bean Validation trong Controller
+## 5. Handling Binding and Bean Validation Errors in the Controller
 
-Một Controller action cập nhật có thể viết như sau:
+An update Controller action can be written as follows:
 
 ~~~java
 @PostMapping("/{id}")
@@ -190,7 +190,7 @@ public String update(
         errors.rejectValue(
             "isbn",
             "book.isbn.duplicate",
-            "ISBN này đã được sử dụng."
+            "This ISBN is already in use."
         );
         populateEditOptions(model);
         return "books/edit";
@@ -198,39 +198,39 @@ public String update(
         errors.rejectValue(
             "authorId",
             "book.author.inactive",
-            "Tác giả đã ngừng hoạt động. Hãy chọn tác giả khác."
+            "This author is inactive. Please choose another author."
         );
         populateEditOptions(model);
         return "books/edit";
     }
 
-    redirect.addFlashAttribute("message", "Đã cập nhật sách.");
+    redirect.addFlashAttribute("message", "Book updated.");
     return "redirect:/books/" + id;
 }
 ~~~
 
-BindingResult phải đứng ngay sau tham số được validate. Nếu đặt một tham số khác giữa form và BindingResult, Spring MVC có thể không liên kết lỗi theo cách mong muốn.
+BindingResult must immediately follow the validated parameter. Placing another parameter between the form and BindingResult can prevent Spring MVC from binding errors as expected.
 
-Trong ví dụ, lỗi ISBN trùng và tác giả không hoạt động được chuyển thành lỗi trường vì người dùng có thể sửa form. Các lỗi không thuộc phạm vi form, như tài nguyên không tồn tại hoặc không có quyền, nên được xử lý ở handler phù hợp.
+In this example, duplicate ISBN and inactive author are converted into field errors because the user can correct them on the form. Errors outside form scope, such as missing resources or insufficient permissions, should be handled by appropriate handlers.
 
-### 5.1. Không bắt mọi exception trong Controller
+### 5.1. Do Not Catch Every Exception in the Controller
 
-Không nên viết:
+Avoid writing:
 
 ~~~java
 try {
     bookCommands.update(command);
 } catch (Exception ex) {
-    errors.reject("error.general", "Có lỗi xảy ra.");
+    errors.reject("error.general", "An error occurred.");
     return "books/edit";
 }
 ~~~
 
-Cách này biến mọi lỗi thành lỗi form, kể cả database unavailable, bug lập trình hoặc lỗi bảo mật. Nó còn che giấu nguyên nhân và khiến hệ thống có thể trả status sai.
+This turns every error into a form error, including database unavailability, programming bugs, or security errors. It also hides the root cause and can make the system return the wrong status code.
 
-Chỉ bắt những lỗi nghiệp vụ đã biết và có hành động khắc phục phù hợp tại form. Các lỗi còn lại cần được xử lý ở ranh giới thích hợp.
+Catch only known business exceptions that have appropriate corrective actions on the form. All remaining errors must be handled at the proper boundary.
 
-### 5.2. Nạp lại dữ liệu tham chiếu khi render form lỗi
+### 5.2. Reloading Reference Data When Re-rendering an Error Form
 
 ~~~java
 private void populateEditOptions(Model model) {
@@ -239,13 +239,13 @@ private void populateEditOptions(Model model) {
 }
 ~~~
 
-Method này chỉ minh họa. Có thể đưa logic nạp dữ liệu form vào một helper/facade riêng nếu nhiều Controller cùng dùng. Đảm bảo không ghi đè attribute form hoặc BindingResult đã được Spring đặt trong Model.
+This method is illustrative. Form data population logic can be moved into a separate helper/facade if shared by multiple Controllers. Ensure you do not overwrite the form attribute or BindingResult that Spring already placed in the Model.
 
-## 6. Xử lý lỗi nghiệp vụ ở application/domain layer
+## 6. Handling Business Errors in the Application/Domain Layer
 
-Quy tắc nghiệp vụ phải được bảo vệ dù use case được gọi từ MVC, REST hay message consumer. Ví dụ, ISBN không được trùng trong cùng phạm vi thư viện.
+Business rules must be enforced whether the use case is invoked from MVC, REST, or a message consumer. For instance, ISBNs must be unique within the same library scope.
 
-Một application service có thể kiểm tra:
+An application service can perform checks like:
 
 ~~~java
 @Transactional
@@ -272,30 +272,30 @@ public void update(UpdateBookCommand command) {
 }
 ~~~
 
-Đây là ví dụ rút gọn. Kiểm tra trùng ở application service cần được hỗ trợ bởi unique constraint phù hợp trong database để tránh hai request đồng thời cùng vượt qua bước kiểm tra. Nếu constraint bị vi phạm, adapter persistence cần chuyển lỗi kỹ thuật thành lỗi nghiệp vụ đã biết ở ranh giới phù hợp.
+This is a condensed example. Duplicate checking in the application service must be backed by an appropriate unique constraint in the database so two concurrent requests cannot both slip past the check. If the constraint is violated, the persistence adapter must translate the technical error into a known business exception at the proper boundary.
 
-### 6.1. Exception nên biểu diễn ý nghĩa, không mang HTTP
+### 6.1. Exceptions Should Express Meaning, Not HTTP
 
-Các exception như BookNotFoundException, DuplicateIsbnException, InactiveAuthorException hoặc StaleBookUpdateException mô tả kết quả ứng dụng. Không nên để domain/application layer ném ResponseStatusException, HttpStatus hoặc ModelAndView nếu mục tiêu là giữ use case độc lập với web.
+Exceptions such as BookNotFoundException, DuplicateIsbnException, InactiveAuthorException, or StaleBookUpdateException describe application outcomes. Do not let the domain/application layer throw ResponseStatusException, HttpStatus, or ModelAndView if the goal is to keep use cases web-independent.
 
-Web adapter quyết định một lỗi ứng dụng trở thành trang HTML, redirect, 404, 409 hay JSON Problem Detail.
+The web adapter decides whether an application error becomes an HTML page, a redirect, 404, 409, or a JSON Problem Detail.
 
-### 6.2. Constraint database vẫn cần thiết
+### 6.2. Database Constraints Remain Necessary
 
-Một truy vấn existsByIsbn không bảo đảm duy nhất khi có hai request cùng lúc:
+An existsByIsbn query does not guarantee uniqueness under concurrent requests:
 
-1. Request A kiểm tra ISBN chưa tồn tại.
-2. Request B cũng kiểm tra ISBN chưa tồn tại.
-3. Cả hai cùng insert.
-4. Database có thể nhận cả hai nếu không có unique constraint.
+1. Request A checks and finds the ISBN does not exist.
+2. Request B also checks and finds the ISBN does not exist.
+3. Both insert.
+4. The database may accept both if no unique constraint exists.
 
-Đặt unique constraint theo phạm vi nghiệp vụ (ví dụ tenant + ISBN), sau đó chuyển lỗi constraint có tên xác định thành DuplicateIsbnException. Không phân tích mọi chuỗi exception database để suy đoán lỗi; adapter nên nhận diện constraint cụ thể.
+Define a unique constraint matching the business scope (for example, tenant + ISBN), then map the specifically named constraint violation to DuplicateIsbnException. Do not parse arbitrary database exception text to guess errors; the adapter should identify specific constraints.
 
-## 7. Xử lý not found, forbidden và conflict bằng exception handler
+## 7. Handling Not Found, Forbidden, and Conflict via Exception Handlers
 
-Các lỗi không thể sửa bằng cách thay một field thường được xử lý ở cấp request.
+Errors that cannot be fixed by changing a single field are usually handled at the request level.
 
-### 7.1. HTML exception handler
+### 7.1. HTML Exception Handler
 
 ~~~java
 @ControllerAdvice(assignableTypes = BookController.class)
@@ -314,33 +314,33 @@ public class BookPageExceptionHandler {
         result.setStatus(HttpStatus.CONFLICT);
         result.addObject(
             "message",
-            "Sách đã được cập nhật bởi người khác. Hãy tải lại trước khi sửa tiếp."
+            "This book was updated by someone else. Please reload before continuing."
         );
         return result;
     }
 }
 ~~~
 
-Handler có thể giới hạn theo Controller hoặc package để tránh ảnh hưởng đến những phần khác của ứng dụng. Với lỗi forbidden do Spring Security chặn trước khi request vào Controller, cần cấu hình AccessDeniedHandler hoặc AccessDeniedException flow phù hợp; ControllerAdvice không phải lúc nào cũng là nơi nhận lỗi security filter chain.
+Handlers can be scoped to specific Controllers or packages to avoid affecting unrelated parts of the application. For forbidden errors intercepted by Spring Security before reaching a Controller, configure an AccessDeniedHandler or AccessDeniedException flow accordingly; ControllerAdvice does not always receive errors from the security filter chain.
 
-### 7.2. Không để exception message kỹ thuật xuất hiện trong trang lỗi
+### 7.2. Never Expose Technical Exception Messages on Error Pages
 
-Không đưa exception.getMessage() trực tiếp ra View nếu exception có thể chứa SQL, tên bảng, đường dẫn file, token hoặc dữ liệu nội bộ. Hãy dùng message code hoặc nội dung an toàn do ứng dụng định nghĩa.
+Never pass exception.getMessage() directly to the View if the exception might contain SQL, table names, file paths, tokens, or internal data. Use message codes or safe application-defined messages.
 
-Ví dụ thông báo tốt:
+Examples of good messages:
 
-- “Không tìm thấy cuốn sách này.”
-- “Bạn không có quyền sửa cuốn sách này.”
-- “Dữ liệu đã được cập nhật bởi người khác. Hãy tải lại trang.”
-- “Dịch vụ đang tạm thời không khả dụng. Vui lòng thử lại sau.”
+- "This book could not be found."
+- "You do not have permission to edit this book."
+- "The data was updated by someone else. Please reload the page."
+- "The service is temporarily unavailable. Please try again later."
 
-Thông tin kỹ thuật đầy đủ được ghi trong log có kiểm soát.
+Full technical details belong in controlled logs.
 
-## 8. Trả lỗi phù hợp cho REST API
+## 8. Returning Appropriate Errors for REST APIs
 
-HTML form và REST API có cách trình bày khác nhau. Không trả template HTML cho API hoặc serialize exception thành JSON tùy tiện.
+HTML forms and REST APIs present errors differently. Never return an HTML template to an API or arbitrarily serialize exceptions into JSON.
 
-Spring hỗ trợ ProblemDetail theo RFC 9457 trong các phiên bản phù hợp. Ví dụ:
+Spring supports ProblemDetail per RFC 9457 in compatible versions. Example:
 
 ~~~java
 @RestControllerAdvice
@@ -352,9 +352,9 @@ public class BookApiExceptionHandler {
     ) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.NOT_FOUND,
-            "Không tìm thấy cuốn sách được yêu cầu."
+            "The requested book could not be found."
         );
-        problem.setTitle("Không tìm thấy sách");
+        problem.setTitle("Book not found");
         problem.setType(URI.create("https://api.example.test/problems/book-not-found"));
         problem.setInstance(URI.create(request.getRequestURI()));
         problem.setProperty("code", "BOOK_NOT_FOUND");
@@ -364,110 +364,110 @@ public class BookApiExceptionHandler {
 }
 ~~~
 
-Ví dụ minh họa cấu trúc; domain exception không cần được truyền vào response nếu handler không dùng nó. Trong thực tế, URL type nên là định danh tài liệu lỗi do API quản lý, không nhất thiết phải trỏ đến domain .test.
+This example illustrates the structure; the domain exception does not need to be passed into the response if the handler does not use it. In production, the type URL should be an API-managed error documentation identifier, not necessarily pointing to a .test domain.
 
-Một response lỗi có thể trông như sau:
+An error response might look like this:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/book-not-found",
-  "title": "Không tìm thấy sách",
+  "title": "Book not found",
   "status": 404,
-  "detail": "Không tìm thấy cuốn sách được yêu cầu.",
+  "detail": "The requested book could not be found.",
   "instance": "/api/books/204",
   "code": "BOOK_NOT_FOUND"
 }
 ~~~
 
-Không trả stack trace hoặc SQL trong detail. Với validation error, có thể thêm một property errors chứa danh sách field, message code và thông báo an toàn. Hãy giữ cấu trúc nhất quán để client có thể xử lý theo code, thay vì phân tích câu chữ.
+Never return stack traces or SQL in detail. For validation errors, you can include an errors property listing field names, message codes, and safe messages. Keep the structure consistent so clients can handle errors by code instead of parsing prose.
 
-## 9. Bản đồ lỗi và status code
+## 9. Error and Status Code Mapping
 
-Một hợp đồng response có thể dùng quy ước:
+A response contract can follow this convention:
 
-| Trường hợp | HTML | API | Ghi chú |
+| Scenario | HTML | API | Notes |
 |---|---|---|---|
-| Form validation | Render form, thường 200 | 400 hoặc 422 | Giữ field errors |
-| Tài nguyên không tồn tại | Trang 404 | 404 | Không lộ tài nguyên ngoài quyền nếu chính sách dùng 404 |
-| Không đủ quyền | Trang 403 | 403 | Security handler có thể xử lý trước MVC |
-| ISBN trùng | Lỗi form | 409 | Conflict với trạng thái hiện tại |
-| Stale version | Trang conflict 409 | 409 | Người dùng cần tải lại và đối chiếu |
-| Request sai cú pháp | Trang lỗi request hoặc form | 400 | Ví dụ UUID/enum không parse được |
-| Quá nhiều request | Trang/thông báo giới hạn | 429 | Có thể gửi Retry-After |
-| Dependency tạm ngừng | Trang tạm thời không khả dụng | 503 | Chỉ dùng khi thực sự là lỗi dịch vụ tạm thời |
-| Lỗi không dự kiến | Trang 500 | 500 | Mã tham chiếu để hỗ trợ |
+| Form validation | Re-render form, usually 200 | 400 or 422 | Preserve field errors |
+| Resource not found | 404 page | 404 | Avoid leaking unauthorized resources if policy uses 404 |
+| Insufficient permission | 403 page | 403 | Security handler may handle before MVC |
+| Duplicate ISBN | Form error | 409 | Conflict with current state |
+| Stale version | 409 conflict page | 409 | User must reload and compare |
+| Malformed syntax request | Request or form error page | 400 | E.g., unparseable UUID/enum |
+| Too many requests | Rate-limit page/notice | 429 | May send Retry-After |
+| Dependency outage | Temporarily unavailable page | 503 | Use only for genuine temporary service outages |
+| Unexpected error | 500 page | 500 | Reference code for support |
 
-Status code phải nhất quán trong toàn API. Không dùng 500 cho lỗi người dùng nhập sai, và không dùng 200 cho API chỉ vì đã tạo được một JSON chứa nội dung lỗi.
+Status codes must be consistent across the API. Do not use 500 for invalid user input, and do not return 200 for an API solely because an error JSON payload was constructed.
 
-## 10. Giữ input, hiển thị lỗi và hỗ trợ accessibility
+## 10. Preserving Input, Showing Errors, and Accessibility Support
 
-Một trang form lỗi cần cho người dùng biết:
+An error form page should tell the user:
 
-- Trường nào sai.
-- Vì sao giá trị không hợp lệ.
-- Cách sửa.
-- Form có giữ lại dữ liệu đã nhập hay không.
-- Lỗi áp dụng cho một trường hay toàn bộ thao tác.
+- Which field is invalid.
+- Why the value is invalid.
+- How to fix it.
+- Whether the form preserved their entered input.
+- Whether the error applies to a single field or the entire operation.
 
-Ví dụ HTML:
+HTML example:
 
 ~~~html
 <div role="alert" aria-labelledby="error-summary-title">
-  <h2 id="error-summary-title">Có 2 lỗi cần sửa</h2>
+  <h2 id="error-summary-title">There are 2 errors to fix</h2>
   <ul>
-    <li><a href="#title">Tiêu đề không được để trống</a></li>
-    <li><a href="#isbn">ISBN này đã được sử dụng</a></li>
+    <li><a href="#title">Title must not be blank</a></li>
+    <li><a href="#isbn">This ISBN is already in use</a></li>
   </ul>
 </div>
 
-<label for="title">Tiêu đề</label>
+<label for="title">Title</label>
 <input id="title" name="title" aria-invalid="true"
        aria-describedby="title-error" />
-<p id="title-error">Vui lòng nhập tiêu đề sách.</p>
+<p id="title-error">Please enter a book title.</p>
 ~~~
 
-Trong template thật, giá trị input cần được bind lại từ form object. Mỗi lỗi cần được liên kết với input qua aria-describedby; dùng aria-invalid="true" cho trường lỗi. Error summary nên có liên kết đến từng trường để người dùng bàn phím có thể di chuyển nhanh.
+In a real template, input values must be bound back from the form object. Each error should be linked to its input via aria-describedby; use aria-invalid="true" on erroneous fields. The error summary should link to each field so keyboard users can navigate quickly.
 
-Khi submit lỗi, có thể đưa focus đến heading của error summary hoặc trường lỗi đầu tiên theo hành vi đã thiết kế. Không chỉ đổi viền thành màu đỏ; phải có thông báo bằng văn bản. Nếu form dài, giữ vị trí người dùng dễ tìm lại trường cần sửa.
+On failed submission, you can move focus to the error summary heading or the first invalid field per design conventions. Never rely solely on turning borders red; provide text messages. On long forms, preserve scroll/context so users can easily locate fields needing correction.
 
-## 11. Post/Redirect/Get và thông báo sau thao tác
+## 11. Post/Redirect/Get and Post-Operation Notices
 
-Khi thao tác ghi thành công, dùng Post/Redirect/Get (PRG):
+When a write operation succeeds, use Post/Redirect/Get (PRG):
 
-1. Browser gửi POST.
-2. Controller gọi use case.
-3. Use case thành công.
-4. Controller redirect đến GET.
-5. GET hiển thị kết quả cùng flash message.
+1. Browser sends POST.
+2. Controller calls the use case.
+3. Use case succeeds.
+4. Controller redirects to GET.
+5. GET renders the result with a flash message.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant UseCase as UpdateBook
     participant DB as Database
 
-    User->>Browser: Gửi form sửa sách
+    User->>Browser: Submit edit book form
     Browser->>Controller: POST /books/BK-204
     Controller->>UseCase: update(command)
     UseCase->>DB: UPDATE
-    DB-->>UseCase: Thành công
-    UseCase-->>Controller: Kết quả
+    DB-->>UseCase: Success
+    UseCase-->>Controller: Result
     Controller-->>Browser: Redirect /books/BK-204
     Browser->>Controller: GET /books/BK-204
-    Controller-->>Browser: Trang chi tiết + thông báo
+    Controller-->>Browser: Detail page + notice
 ~~~
 
-PRG giúp refresh trang kết quả không gửi lại POST theo cách thông thường. Nó không thay thế idempotency: người dùng có thể nhấn submit nhiều lần hoặc client có thể retry khi mất kết nối. Với thao tác tạo, cần unique constraint hoặc idempotency key nếu việc thực thi lặp có thể gây tác dụng phụ.
+PRG prevents refreshing the result page from resubmitting POST in normal usage. It does not replace idempotency: users may double-click submit or clients may retry on lost connections. For creation operations, use unique constraints or idempotency keys if repeated execution causes unwanted side effects.
 
-Không redirect sau lỗi validation nếu cần giữ BindingResult và dữ liệu form. Nếu dùng redirect cho lỗi nghiệp vụ, phải có cơ chế lưu lỗi/form state rõ ràng, chẳng hạn flash attributes có giới hạn và không chứa dữ liệu nhạy cảm.
+Do not redirect after validation errors if you need to keep BindingResult and form data. If redirecting for business errors, design an explicit mechanism to carry errors/form state, such as bounded flash attributes containing no sensitive data.
 
-## 12. Lỗi cập nhật đồng thời
+## 12. Concurrent Update Errors
 
-Giả sử hai thủ thư mở cùng một form sửa. Người thứ nhất lưu thành công. Người thứ hai gửi dữ liệu cũ sau đó. Hệ thống cần phát hiện stale update thay vì âm thầm ghi đè.
+Suppose two librarians open the same edit form. The first saves successfully. The second submits stale data afterward. The system must detect the stale update instead of silently overwriting it.
 
-JPA hỗ trợ optimistic locking:
+JPA supports optimistic locking:
 
 ~~~java
 @Entity
@@ -480,39 +480,39 @@ public class BookEntity {
 }
 ~~~
 
-Form gửi version đã đọc:
+The form submits the version that was read:
 
 ~~~html
 <input type="hidden" name="version" value="7" />
 ~~~
 
-Application service so sánh version từ form với version hiện tại; @Version tiếp tục bảo vệ cuộc đua xảy ra giữa lúc entity được tải và lúc transaction ghi. Khi version đã cũ, ném StaleBookUpdateException và chuyển thành 409 hoặc trang conflict.
+The application service compares the form version against the current version; @Version continues guarding against races occurring between loading the entity and committing the transaction. When the version is stale, throw StaleBookUpdateException and translate it to 409 or a conflict page.
 
-Không tự động retry một thao tác cập nhật stale bằng cách ghi lại cùng dữ liệu lên bản mới nhất. Người dùng cần xem nội dung đã thay đổi và quyết định áp dụng lại.
+Do not automatically retry a stale update by reapplying the same data onto the latest version. The user must review the changed content and decide whether to reapply their edits.
 
-## 13. Ghi log và correlation ID
+## 13. Logging and Correlation IDs
 
-Phản hồi người dùng cần ngắn gọn và an toàn. Log nội bộ cần đủ dữ liệu để điều tra.
+User-facing responses must be concise and safe. Internal logs need sufficient detail for investigation.
 
-Nên ghi:
+What to log:
 
-- Correlation ID hoặc trace ID.
-- Tên use case/route và HTTP method.
-- Mã lỗi ổn định.
-- Loại exception.
-- User ID hoặc tenant ID theo chính sách log và quyền riêng tư.
-- Thời điểm và thông tin dependency cần thiết.
-- Stack trace cho lỗi bất ngờ ở mức log phù hợp.
+- Correlation ID or trace ID.
+- Use case/route name and HTTP method.
+- Stable error code.
+- Exception type.
+- User ID or tenant ID according to logging and privacy policies.
+- Timestamp and relevant dependency details.
+- Stack trace for unexpected errors at the appropriate log level.
 
-Không ghi:
+What NOT to log:
 
-- Password, session cookie, access token hoặc CSRF token.
-- Toàn bộ form có thể chứa dữ liệu cá nhân.
-- Bí mật tenant hoặc dữ liệu nhạy cảm.
-- SQL có bind value nhạy cảm.
-- Nội dung exception database chưa được lọc.
+- Passwords, session cookies, access tokens, or CSRF tokens.
+- Entire forms that may contain personal data.
+- Tenant secrets or sensitive data.
+- SQL containing sensitive bind values.
+- Unfiltered database exception contents.
 
-Ví dụ:
+Example:
 
 ~~~java
 log.warn(
@@ -523,7 +523,7 @@ log.warn(
 );
 ~~~
 
-Với lỗi bất ngờ:
+For unexpected errors:
 
 ~~~java
 log.error(
@@ -533,125 +533,125 @@ log.error(
 );
 ~~~
 
-Không log và trả exception message kỹ thuật cho người dùng cùng lúc. Correlation ID có thể được trả trong trang lỗi hoặc response header để hỗ trợ tra cứu, nhưng không nên chứa thông tin bí mật.
+Never simultaneously log and return technical exception messages to users. A correlation ID can be included on the error page or in a response header to aid support lookup, provided it contains no secrets.
 
-## 14. Khi nào cho phép thử lại?
+## 14. When Should Retries Be Allowed?
 
-Không phải lỗi nào cũng nên có nút “Thử lại”.
+Not every error warrants a "Try again" button.
 
-| Lỗi | Có nên retry? | Hành động phù hợp |
+| Error | Should Retry? | Appropriate Action |
 |---|---|---|
-| Validation | Không | Sửa input |
-| ISBN trùng | Không | Chọn ISBN khác hoặc mở bản ghi hiện có |
-| Not found | Không | Quay lại danh sách hoặc tìm lại |
-| Forbidden | Không | Liên hệ quản trị viên nếu cần quyền |
-| Stale update | Không tự retry | Tải lại, so sánh và sửa lại |
-| Timeout khi đọc | Có thể | Retry có giới hạn và backoff |
-| Timeout khi ghi | Chỉ khi có idempotency/kiểm tra kết quả | Tra cứu trạng thái trước khi gửi lại |
-| 429 | Có thể sau thời gian được chỉ định | Tôn trọng Retry-After |
-| 503 | Có điều kiện | Chỉ retry request an toàn/idempotent hoặc có idempotency key; dùng backoff và jitter |
+| Validation | No | Fix input |
+| Duplicate ISBN | No | Choose another ISBN or open existing record |
+| Not found | No | Return to list or search again |
+| Forbidden | No | Contact administrator if access is needed |
+| Stale update | No automatic retry | Reload, compare, and edit again |
+| Read timeout | Yes | Bounded retry with backoff |
+| Write timeout | Only with idempotency/result check | Check state before resending |
+| 429 | Yes, after indicated delay | Respect Retry-After |
+| 503 | Conditionally | Retry only safe/idempotent requests or with an idempotency key; use backoff and jitter |
 
-Timeout khi ghi có trạng thái không chắc chắn: server có thể đã commit nhưng response bị mất. Gửi lại ngay có thể tạo bản ghi trùng hoặc lặp tác dụng phụ. Cần idempotency key, unique business key hoặc cơ chế tra cứu kết quả trước khi retry.
+Write timeouts have uncertain outcomes: the server may have committed while the response was lost. Immediately resending can create duplicate records or repeated side effects. Require idempotency keys, unique business keys, or a result lookup mechanism before retrying.
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercise
 
-Hãy triển khai phản hồi lỗi cho chức năng sửa sách tại /books/{id}.
+Implement error responses for the edit-book feature at /books/{id}.
 
-### Phần A — Tạo các trường hợp lỗi
+### Part A — Construct the Error Scenarios
 
-Chuẩn bị dữ liệu test và tạo các tình huống:
+Prepare test data and trigger these situations:
 
-1. Tiêu đề rỗng.
-2. ISBN sai định dạng.
-3. ISBN trùng với một sách khác.
-4. Tác giả được chọn đã ngừng hoạt động.
-5. ID sách không tồn tại.
-6. Người dùng không có quyền sửa.
-7. Version trong form đã cũ.
-8. Database không khả dụng.
+1. Blank title.
+2. Malformed ISBN.
+3. ISBN colliding with another book.
+4. Selected author is inactive.
+5. Non-existent book ID.
+6. User lacks edit permission.
+7. Outdated version in form.
+8. Database unavailable.
 
-### Phần B — Thiết kế phản hồi
+### Part B — Design the Responses
 
-Với mỗi tình huống, xác định:
+For each scenario, determine:
 
-- Lỗi phát sinh ở tầng nào?
-- Người dùng có thể tự khắc phục không?
-- Có cần giữ lại form không?
-- Field error hay global error?
-- HTTP status hoặc trang nào được trả?
-- Có cần ghi log không?
-- Có thể retry không?
+- Which layer raises the error?
+- Can the user fix it themselves?
+- Should the form be preserved?
+- Field error or global error?
+- Which HTTP status or page is returned?
+- Should it be logged?
+- Is retrying allowed?
 
-Ghi kết quả vào bảng:
+Record your answers in a table:
 
-| Tình huống | Tầng phát sinh | Giữ form? | Phản hồi | Status | Retry? |
+| Scenario | Originating Layer | Keep Form? | Response | Status | Retry? |
 |---|---|---|---|---:|---|
-| Tiêu đề rỗng | Binding/validation | Có | Lỗi tại trường | 200 HTML / 422 API | Không |
-| ISBN trùng | Application/domain | Có | Lỗi tại ISBN | 200 HTML / 409 API | Không |
-| Sách không tồn tại | Application/query | Không | Trang/response 404 | 404 | Không |
-| Không có quyền | Security/application | Không | Trang/response 403 | 403 | Không |
-| Version cũ | Application/persistence | Không hoặc form conflict | Yêu cầu tải lại | 409 | Không tự retry |
-| Database tạm ngừng | Infrastructure | Không tự gửi lại form | Trang lỗi tạm thời | 503 | Có điều kiện |
+| Blank title | Binding/validation | Yes | Field error | 200 HTML / 422 API | No |
+| Duplicate ISBN | Application/domain | Yes | Error on ISBN | 200 HTML / 409 API | No |
+| Book not found | Application/query | No | 404 page/response | 404 | No |
+| Insufficient permission | Security/application | No | 403 page/response | 403 | No |
+| Stale version | Application/persistence | No or conflict form | Prompt reload | 409 | No automatic retry |
+| Database outage | Infrastructure | Do not auto-resubmit form | Temporary error page | 503 | Conditionally |
 
-### Phần C — Cài đặt
+### Part C — Implementation
 
-- Tạo request DTO với Bean Validation.
-- Viết Controller action giữ form và danh sách tác giả/danh mục khi lỗi.
-- Chuyển lỗi nghiệp vụ có thể sửa thành field/global error.
-- Viết ControllerAdvice cho not found và stale update.
-- Viết RestControllerAdvice nếu có API JSON.
-- Cấu hình Security handler cho forbidden.
-- Dùng PRG sau khi cập nhật thành công.
-- Thêm correlation ID vào log và response lỗi nếu phù hợp.
-- Không trả exception message hoặc stack trace ra View/API.
+- Create a request DTO with Bean Validation.
+- Write a Controller action preserving the form and author/category lists on error.
+- Convert fixable business errors into field/global errors.
+- Write ControllerAdvice for not found and stale updates.
+- Write RestControllerAdvice if a JSON API exists.
+- Configure Security handlers for forbidden.
+- Use PRG after successful updates.
+- Add correlation IDs to logs and error responses where appropriate.
+- Never return exception messages or stack traces to Views/APIs.
 
-### Phần D — Kiểm thử
+### Part D — Testing
 
-- Test form giữ lại input khi validation lỗi.
-- Test lỗi ISBN trùng được gắn vào đúng field.
-- Test lỗi tài nguyên trả 404.
-- Test quyền bị từ chối trả 403.
-- Test stale update trả 409.
-- Test lỗi bất ngờ không lộ chi tiết nội bộ.
-- Test thành công redirect theo PRG.
-- Test API trả Problem Detail có code ổn định.
-- Test không tự retry thao tác ghi không idempotent.
+- Test that the form preserves input on validation errors.
+- Test that duplicate ISBN errors attach to the right field.
+- Test that missing resources return 404.
+- Test that denied permissions return 403.
+- Test that stale updates return 409.
+- Test that unexpected errors do not leak internal details.
+- Test that success redirects via PRG.
+- Test that the API returns Problem Detail with stable codes.
+- Test against automatically retrying non-idempotent writes.
 
-## 16. Tiêu chí nghiệm thu
+## 16. Acceptance Criteria
 
-Bài thực hành được xem là hoàn thành khi:
+The exercise is considered complete when:
 
-- [ ] Lỗi binding và validation được hiển thị đúng trường.
-- [ ] Dữ liệu hợp lệ người dùng đã nhập được giữ lại khi form lỗi.
-- [ ] Danh sách tác giả/danh mục vẫn được nạp khi render lại form.
-- [ ] Lỗi ISBN trùng được chuyển thành lỗi nghiệp vụ có thể hiểu.
-- [ ] Not found, forbidden, conflict và unexpected error được phân biệt.
-- [ ] Status HTTP phù hợp với từng loại lỗi.
-- [ ] HTML và API có cách biểu diễn lỗi riêng.
-- [ ] Exception message kỹ thuật không bị lộ.
-- [ ] Lỗi cập nhật đồng thời yêu cầu người dùng tải lại.
-- [ ] Log có correlation ID và không chứa secret hoặc toàn bộ dữ liệu form.
-- [ ] POST thành công dùng PRG.
-- [ ] Có test cho các trường hợp chính và luồng thành công.
+- [ ] Binding and validation errors appear on the right fields.
+- [ ] Valid user-entered data is preserved when the form has errors.
+- [ ] Author/category lists are still loaded when re-rendering the form.
+- [ ] Duplicate ISBN errors are translated into understandable business errors.
+- [ ] Not found, forbidden, conflict, and unexpected errors are clearly distinguished.
+- [ ] HTTP statuses match each error category.
+- [ ] HTML and APIs have distinct error representations.
+- [ ] Technical exception messages are never leaked.
+- [ ] Concurrent update errors instruct the user to reload.
+- [ ] Logs include correlation IDs without secrets or full form dumps.
+- [ ] Successful POST uses PRG.
+- [ ] Tests cover key error cases and the success flow.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Trả một thông báo chung cho mọi lỗi | Người dùng không biết cách sửa | Phân loại lỗi và hướng dẫn cụ thể |
-| Bắt Exception rồi trả về form | Che giấu lỗi hạ tầng và bug | Chỉ xử lý lỗi nghiệp vụ đã biết |
-| Redirect sau validation lỗi | Mất BindingResult và dữ liệu form | Render lại cùng View |
-| Không nạp lại select options | Form lỗi không thể sử dụng tiếp | Nạp lại dữ liệu tham chiếu |
-| Đưa exception message ra giao diện | Lộ SQL, schema hoặc dữ liệu nội bộ | Message code an toàn |
-| Dùng 200 cho mọi API error | Client không thể phân loại response | Dùng status HTTP phù hợp |
-| Dùng 500 cho lỗi input | Ghi nhận sai bản chất lỗi | 400/422 hoặc lỗi form |
-| Dùng GET để thay đổi dữ liệu | Request ngoài ý muốn có thể gây tác dụng phụ | Dùng method thay đổi trạng thái và CSRF |
-| Tự retry stale update | Ghi đè dữ liệu người khác | Yêu cầu tải lại và đối chiếu |
-| Log toàn bộ form | Lưu dữ liệu nhạy cảm ngoài mục đích | Log mã lỗi và correlation ID |
-| Chỉ test trang lỗi | Bỏ sót lỗi binding, quyền và use case | Test theo tầng và end-to-end |
+| Returning one generic message for all errors | Users do not know how to fix the issue | Classify errors and give specific guidance |
+| Catching Exception and returning to the form | Hides infrastructure errors and bugs | Handle only known business errors |
+| Redirecting after validation error | Loses BindingResult and form data | Re-render the same View |
+| Forgetting to reload select options | Error form cannot be used further | Reload reference data |
+| Exposing exception messages in UI | Leaks SQL, schema, or internal details | Safe message codes |
+| Returning 200 for all API errors | Clients cannot classify responses | Use proper HTTP statuses |
+| Returning 500 for input errors | Misrepresents error nature | 400/422 or form error |
+| Using GET to modify data | Unintended requests cause side effects | Use state-changing methods and CSRF |
+| Auto-retrying stale updates | Overwrites another user's changes | Prompt reload and comparison |
+| Logging entire form payloads | Stores sensitive data unnecessarily | Log error codes and correlation IDs |
+| Testing only error pages | Misses binding, permission, and use case errors | Test by layer and end-to-end |
 
-## 18. Kết luận
+## 18. Conclusion
 
-Thiết kế phản hồi khi thao tác thất bại là một phần của hợp đồng MVC. Controller tiếp nhận và điều phối; application/domain xác định kết quả nghiệp vụ; exception handler và security handler ánh xạ lỗi ở ranh giới web; View hoặc API trình bày thông tin phù hợp. Lỗi có thể sửa cần giữ dữ liệu và chỉ rõ cách khắc phục, còn lỗi quyền, tài nguyên, xung đột và hạ tầng cần status và hướng xử lý riêng.
+Designing responses for failed operations is part of the MVC contract. The Controller receives and coordinates; application/domain determines business outcomes; exception handlers and security handlers map errors at the web boundary; and the View or API presents appropriate information. Fixable errors must preserve data and clarify how to resolve them, while permission, resource, conflict, and infrastructure errors require distinct statuses and handling paths.
 
-Khi phân loại lỗi rõ ràng, không bắt mọi exception trong Controller, không để lộ chi tiết nội bộ và kiểm thử cả luồng thành công lẫn thất bại, ứng dụng trở nên dễ sử dụng và dễ vận hành hơn.
+When errors are clearly classified, broad exception catching in Controllers is avoided, internal details are never leaked, and both success and failure paths are tested, the application becomes much easier to use and operate.

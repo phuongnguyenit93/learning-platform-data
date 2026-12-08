@@ -1,50 +1,50 @@
-# Độ phức tạp và phân bố các điểm khó hiểu
+# Complexity and Distribution of Hard-to-Understand Areas
 
-Một dự án Java có hàng trăm phương thức. Công cụ phân tích báo độ phức tạp trung bình khá thấp, nhưng mỗi lần sửa chức năng hoàn tiền, nhóm vẫn mất nhiều ngày để hiểu các nhánh điều kiện và xử lý hồi quy. Trong khi đó, một phương thức parser rất dài ở thư viện nội bộ gần như không thay đổi trong nhiều năm lại thường đứng đầu bảng xếp hạng độ phức tạp. Nếu chỉ nhìn một điểm số trung bình hoặc chọn phương thức có điểm lớn nhất để refactor, nhóm có thể đầu tư sai chỗ.
+A Java project has hundreds of methods. An analysis tool reports a fairly low average complexity, yet every time the team modifies the refund feature, they spend days untangling conditional branches and dealing with regressions. Meanwhile, a very long parser method in an internal library that has barely changed in years consistently tops the complexity leaderboard. Looking only at an average score—or picking the highest-scoring method to refactor—can lead the team to invest in the wrong place.
 
-Vấn đề không chỉ là **mã phức tạp đến mức nào**, mà còn là **độ phức tạp tập trung ở đâu, có thường xuyên bị tác động không và ảnh hưởng thế nào tới công việc thực tế**.
+The issue is not just **how complex the code is**, but **where complexity is concentrated, how often it is touched, and how it affects real work**.
 
-Trong chương **Chỉ số chất lượng** của module `CODE_QUALITY_FUNDAMENTALS`, việc đo lường được sử dụng để hiểu những yếu tố khiến mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Các chỉ số như cyclomatic complexity, độ sâu lồng nhau, kích thước phương thức hoặc tần suất sửa đổi có thể cung cấp dấu hiệu về điểm khó hiểu. Nhưng chúng chỉ là **tín hiệu để điều tra**, không phải một phép đo duy nhất cho chất lượng phần mềm.
+In the **Quality Metrics** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, measurement is used to understand what makes source code **reliable, understandable, and easy to change**. Metrics such as cyclomatic complexity, nesting depth, method size, or change frequency provide signals about hard-to-understand spots. Yet they are only **signals to investigate**, not a single score for software quality.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt độ phức tạp điều khiển, độ phức tạp nhận thức, độ phức tạp cấu trúc và độ phức tạp nghiệp vụ.
-- Hiểu các chỉ số phổ biến và giới hạn của chúng trong Java.
-- Đọc **phân bố** chỉ số theo phương thức, lớp, package thay vì chỉ nhìn trung bình của toàn dự án.
-- Nhận diện **hotspot** bằng cách kết hợp mức khó hiểu với tần suất thay đổi, lỗi và mức độ quan trọng của chức năng.
-- Phân tích một đoạn Java nhiều nhánh, refactor có kiểm soát và kiểm tra hành vi vẫn tương đương.
-- Thiết kế một bảng theo dõi chất lượng có thể dùng cho quyết định bảo trì, tránh “làm đẹp điểm số” mà không cải thiện thực tế.
+- Distinguish control complexity, cognitive complexity, structural complexity, and business complexity.
+- Understand common complexity metrics and their limitations in Java.
+- Read metric **distributions** by method, class, and package rather than relying solely on project-wide averages.
+- Identify **hotspots** by combining comprehension difficulty with change frequency, defect history, and feature criticality.
+- Analyze a multi-branch Java snippet, refactor it in a controlled way, and verify behavioral equivalence.
+- Design a quality tracking table useful for maintenance decisions without "gaming scores" that fail to improve reality.
 
-## 1. Độ phức tạp có nhiều chiều
+## 1. Complexity Has Multiple Dimensions
 
-Không có một con số duy nhất mô tả đầy đủ việc đọc, hiểu và thay đổi mã.
+No single number fully captures reading, understanding, and changing code.
 
-| Chiều phức tạp | Câu hỏi chính | Dấu hiệu thường quan sát |
+| Complexity dimension | Core question | Commonly observed signs |
 | --- | --- | --- |
-| **Luồng điều khiển** | Có bao nhiêu lựa chọn và nhánh cần xét? | `if`, `switch`, vòng lặp, đường thoát, điều kiện kết hợp |
-| **Nhận thức** | Người đọc phải ghi nhớ bao nhiêu trạng thái và ngữ cảnh cùng lúc? | Lồng nhiều tầng, tên thiếu nghĩa, điều kiện phủ định, luồng khó theo |
-| **Dữ liệu và trạng thái** | Có bao nhiêu tổ hợp trạng thái hoặc bất biến liên quan? | Cờ boolean, nullable state, mutable state, chuyển trạng thái |
-| **Cấu trúc** | Muốn hiểu một hành vi phải qua bao nhiêu thành phần? | Gọi nhiều tầng, phụ thuộc vòng, coupling, fan-out lớn |
-| **Nghiệp vụ** | Bản thân bài toán có bao nhiêu quy tắc thực sự? | Thuế, phân quyền, chính sách giá, ngoại lệ theo quốc gia |
-| **Vận hành** | Hành vi phụ thuộc bao nhiêu hệ thống hoặc điều kiện bên ngoài? | Database, mạng, concurrency, retry, transaction |
+| **Control flow** | How many choices and branches must be considered? | `if`, `switch`, loops, exit paths, compound conditions |
+| **Cognitive** | How much state and context must a reader hold in mind at once? | Deep nesting, unclear names, negated conditions, hard-to-follow flow |
+| **Data and state** | How many state combinations or invariants are involved? | Boolean flags, nullable state, mutable state, state transitions |
+| **Structural** | How many components must be traversed to understand one behavior? | Multi-layer calls, circular dependencies, coupling, high fan-out |
+| **Business domain** | How many actual rules exist in the problem itself? | Taxes, authorization, pricing policies, country-specific exceptions |
+| **Operational** | How many external systems or conditions does behavior depend on? | Databases, networks, concurrency, retries, transactions |
 
-Độ phức tạp **vốn có** của nghiệp vụ không thể biến mất chỉ bằng cách chia phương thức. Ví dụ tính thuế đa quốc gia đòi hỏi nhiều quy tắc thực; tách chúng thành các thành phần có tên rõ có thể giúp hiểu tốt hơn, nhưng không làm mất các quy tắc ấy.
+The **essential** complexity of a business domain does not vanish simply by splitting methods. Multi-country tax calculation genuinely requires many real rules; separating them into clearly named components improves readability without eliminating the rules themselves.
 
-Ngược lại, độ phức tạp **do thiết kế tạo thêm** có thể giảm: cờ truyền qua nhiều tầng, các nhánh kiểm tra lặp lại, tên `process()` khó hiểu hoặc một máy thực thi quy tắc tổng quát cho bài toán nhỏ.
+By contrast, **accidental** complexity introduced by design can be reduced: flags passed down multiple layers, repeated validation branches, vague `process()` names, or a generic rule engine built for a tiny problem.
 
-Đây là lý do một chỉ số có thể hữu ích nhưng không đủ: mã ít nhánh vẫn có thể khó hiểu vì phụ thuộc ẩn, còn mã nhiều nhánh có thể là một bảng chuyển trạng thái được tổ chức tốt.
+This is why a single metric can help yet remain insufficient: code with few branches can still be cryptic due to hidden dependencies, while code with many branches can be a cleanly organized state-transition table.
 
-## 2. Cyclomatic complexity: dấu hiệu về số đường đi điều khiển
+## 2. Cyclomatic Complexity: A Signal of Control-Flow Paths
 
-**Cyclomatic complexity** thường được dùng để ước lượng độ phức tạp của luồng điều khiển. Ở mức khái niệm, với đồ thị luồng điều khiển liên thông phù hợp, có thể biểu diễn:
+**Cyclomatic complexity** is commonly used to estimate control-flow complexity. Conceptually, for a properly connected control-flow graph, it can be expressed as:
 
 \[
 V(G) = E - N + 2
 \]
 
-Trong đó `E` là số cạnh và `N` là số nút của đồ thị. Với một số dạng chương trình có cấu trúc, cách đếm trực quan là bắt đầu từ 1 rồi cộng những điểm quyết định làm tăng số đường đi độc lập.
+Where `E` is the number of edges and `N` is the number of nodes in the graph. For certain structured programs, an intuitive counting approach starts at 1 and adds decision points that increase the number of linearly independent paths.
 
-Xét phương thức Java:
+Consider this Java method:
 
 ```java
 boolean shouldNotify(Order order) {
@@ -60,16 +60,16 @@ boolean shouldNotify(Order order) {
 }
 ```
 
-Theo cách đếm minh họa **1 điểm cơ sở + 2 câu lệnh `if`**, cyclomatic complexity là **3**. Người đọc có thể cần xem các nhánh “đã hủy”, “đạt ngưỡng” và “không đạt ngưỡng nhưng VIP” khi kiểm thử.
+Under an illustrative rule of **1 base + 2 `if` statements**, cyclomatic complexity is **3**. Readers may need to inspect the "cancelled," "meets threshold," and "below threshold but VIP" cases during testing.
 
-Điểm quan trọng:
+Key points:
 
-- Cyclomatic complexity liên quan đến **cấu trúc đường đi**, không nói một nhánh có khó hiểu về nghiệp vụ hay không.
-- Điểm cao có thể gợi ý nơi cần kiểm tra nhiều tình huống hơn, nhưng **không có quy tắc “điểm là N thì chỉ cần N test”**. Các điều kiện kết hợp, ngoại lệ, dữ liệu và bất biến có thể đòi hỏi test khác.
-- Công cụ có thể khác nhau ở cách đếm toán tử `&&`/`||`, `switch`, biểu thức điều kiện, ngoại lệ hoặc cú pháp ngôn ngữ. Phải đọc định nghĩa chỉ số của công cụ trước khi so sánh.
-- Cộng điểm giữa các phương thức hoặc phiên bản chỉ có nghĩa khi cùng định nghĩa, cùng phạm vi đo và điều kiện tương đương.
+- Cyclomatic complexity reflects **path structure**, not whether a branch is business-wise hard to understand.
+- A high score suggests examining more scenarios, yet **there is no rule saying "score N means N tests suffice."** Compound conditions, exceptions, data values, and invariants can require additional tests.
+- Tools differ on how they count `&&`/`||`, `switch`, conditional expressions, exceptions, or language constructs. Read your tool's metric definition before comparing numbers.
+- Comparing or summing scores across methods or versions only makes sense under the same definition, scope, and conditions.
 
-### Một ví dụ có nhiều nhánh hơn
+### An Example With More Branches
 
 ```java
 long deliveryFee(Order order) {
@@ -89,15 +89,15 @@ long deliveryFee(Order order) {
 }
 ```
 
-Theo quy ước đếm đơn giản trên: cơ sở 1 + bốn `if` = **5**. Đếm này hữu ích để mô tả cấu trúc, nhưng điều quan trọng hơn là **thứ tự ưu tiên**: đơn hàng vùng xa trả 60.000 VND trước khi xét VIP và ngưỡng miễn phí. Đảo thứ tự hai nhánh có thể đổi hành vi mà điểm cyclomatic vẫn bằng 5.
+Under the simple convention above: base 1 + four `if` statements = **5**. This count helps describe structure, yet **precedence order** matters more: remote-area orders pay 60,000 VND before VIP status or the free-shipping threshold is checked. Swapping two branches changes behavior while leaving cyclomatic complexity at 5.
 
-Vì vậy, một thay đổi giữ nguyên điểm complexity chưa chắc giữ nguyên logic.
+Thus, an edit that preserves the complexity score does not guarantee preserved logic.
 
-## 3. Cognitive complexity: mức khó theo dõi luồng khi đọc
+## 3. Cognitive Complexity: How Hard Flow Is to Follow When Reading
 
-Cyclomatic complexity chủ yếu quan sát đồ thị điều khiển. **Cognitive complexity** cố gắng phản ánh khó khăn khi người đọc phải theo nhiều nhánh và mức lồng nhau. Các công cụ có thể áp dụng quy tắc tính điểm riêng; không nên tự khẳng định một con số chính xác nếu chưa dùng định nghĩa của công cụ cụ thể.
+Cyclomatic complexity mainly examines the control-flow graph. **Cognitive complexity** attempts to reflect the mental effort required when a reader must follow multiple branches and nesting levels. Tools apply their own scoring rules; do not assert an exact number without using a specific tool's definition.
 
-Xem phương thức sau:
+Consider this method:
 
 ```java
 String refundStatus(RefundRequest request) {
@@ -118,9 +118,9 @@ String refundStatus(RefundRequest request) {
 }
 ```
 
-Người đọc phải giữ ngữ cảnh của nhiều `if` lồng nhau để hiểu nhánh ở mức sâu nhất. Mỗi lần xuống sâu là thêm điều kiện ngầm: “đã thu tiền, chưa hoàn, còn hạn…”.
+The reader must hold the context of multiple nested `if` statements to understand the deepest branch. Each level deeper adds an implicit condition: "captured, not yet refunded, within window..."
 
-Một phiên bản sử dụng **guard clauses** diễn đạt thứ tự kiểm tra bằng các điều kiện loại trừ sớm:
+A version using **guard clauses** expresses the check order via early-exclusion conditions:
 
 ```java
 String refundStatus(RefundRequest request) {
@@ -141,184 +141,184 @@ String refundStatus(RefundRequest request) {
 }
 ```
 
-Hai phiên bản có **cùng bốn câu lệnh `if`** theo cách đếm đơn giản, nhưng phiên bản sau không yêu cầu theo dõi nhiều mức lồng nhau. Đây là ví dụ vì sao một chỉ số nhận thức có thể bổ sung thông tin mà cyclomatic complexity bỏ sót.
+Both versions have the **same four `if` statements** under simple counting, yet the second avoids tracking four levels of nesting. This illustrates how a cognitive metric can surface information cyclomatic complexity misses.
 
-Lưu ý:
+Note:
 
-- Các đoạn mã là minh họa; kiểu `RefundRequest` và hợp đồng sẽ được định nghĩa đầy đủ ở phần thực hành.
-- Không phải mọi `if` lồng nhau đều xấu. Có trường hợp cấu trúc phân cấp phản ánh chính xác mối quan hệ nghiệp vụ và dễ đọc hơn guard clauses.
-- Giảm mức lồng nhau chỉ có giá trị khi **thứ tự kiểm tra, tác dụng phụ và ngoại lệ được giữ đúng**.
+- These snippets are illustrative; the `RefundRequest` type and contract are fully defined in the hands-on section.
+- Not every nested `if` is bad. Sometimes a hierarchical structure accurately mirrors domain relationships and reads better than guard clauses.
+- Flattening nesting is only valuable when **check order, side effects, and exceptions remain accurate**.
 
-## 4. Độ sâu lồng nhau, kích thước và số lượng phụ thuộc
+## 4. Nesting Depth, Size, and Dependency Counts
 
-Ngoài hai loại complexity trên, các số đo khác giúp nêu câu hỏi về khả năng bảo trì:
+Beyond those two complexity metrics, other measurements prompt maintainability questions:
 
-| Chỉ số | Có thể gợi ý điều gì? | Điều nó không chứng minh |
+| Metric | What can it suggest? | What it does not prove |
 | --- | --- | --- |
-| **Độ sâu lồng nhau lớn nhất** | Người đọc phải giữ nhiều điều kiện cùng lúc | Không chứng minh mọi lồng nhau đều khó hiểu |
-| **Độ dài phương thức / số dòng** | Nhiều trách nhiệm hoặc nhiều chi tiết trong một chỗ | Mã dài chưa chắc phức tạp; bảng dữ liệu có thể dài mà rõ |
-| **Số tham số** | API đòi hỏi nhiều đầu vào, có thể thiếu mô hình | Hàm có nhiều tham số không tự động sai |
-| **Fan-out / số phụ thuộc** | Một thành phần phải biết nhiều dịch vụ/lớp khác | Các phụ thuộc có thể là ranh giới nghiệp vụ hợp lý |
-| **Fan-in / số nơi gọi** | Thay đổi một thành phần có thể ảnh hưởng rộng | Nhiều nơi dùng có thể là tái sử dụng tốt |
-| **Duplication** | Một quy tắc bị sao chép dễ lệch khi sửa | Những đoạn giống cú pháp chưa chắc có cùng lý do thay đổi |
-| **Churn / tần suất thay đổi** | Vùng mã bị chỉnh sửa thường xuyên | Churn cao có thể do phát triển chủ động, không phải lỗi |
-| **Bug history / sự cố** | Vùng mã có lỗi đã quan sát | Ít lỗi được báo có thể do ít người sử dụng hoặc thiếu giám sát |
+| **Max nesting depth** | Readers must keep multiple conditions in mind at once | Does not prove all nesting is hard to read |
+| **Method length / lines** | Multiple responsibilities or lots of detail in one place | Long code is not automatically complex; data tables can be long yet clear |
+| **Parameter count** | API requires many inputs, possibly missing a domain model | Many parameters are not automatically wrong |
+| **Fan-out / dependency count** | A component knows about many other services/classes | Dependencies may represent sensible business boundaries |
+| **Fan-in / caller count** | Changing a component can have wide blast radius | Many callers can indicate good reuse |
+| **Duplication** | A copied rule can drift out of sync during edits | Syntactically similar blocks need not share the same reason to change |
+| **Churn / change frequency** | Code area edited often | High churn can mean active feature growth, not poor code |
+| **Bug / incident history** | Area with observed failures | Few reported bugs may stem from low usage or weak monitoring |
 
-Các chỉ số khác nhau có thể xung đột. Một phương thức 80 dòng chứa tên rõ và nhiều trường hợp nhỏ có thể dễ hiểu hơn một pipeline 10 dòng chuyển qua tám lớp tổng quát với `Object` và `Map`.
+Metrics can conflict. An 80-line method with clear names and small cases can be easier to grasp than a 10-line pipeline routing through eight generic classes using `Object` and `Map`.
 
-Đừng chỉ đếm dòng, tên lớp hoặc số lệnh `if` rồi kết luận mã tốt/xấu. Hãy luôn hỏi **thao tác bảo trì nào đang bị cản trở** và chỉ số nào có thể giúp điều tra nguyên nhân.
+Never count lines, class names, or `if` statements and declare code good or bad. Always ask **which maintenance task is being hindered** and which metric helps investigate why.
 
-## 5. Phân bố quan trọng hơn một giá trị trung bình
+## 5. Distribution Matters More Than a Single Average
 
-Giả sử hai module đều có cyclomatic complexity **trung bình bằng 3** trên sáu phương thức:
+Suppose two modules both have an **average cyclomatic complexity of 3** across six methods:
 
 ```text
 Module A: 3, 3, 3, 3, 3, 3
 Module B: 1, 1, 1, 1, 1, 13
 
-Trung bình A = (3+3+3+3+3+3)/6 = 3
-Trung bình B = (1+1+1+1+1+13)/6 = 3
+Mean A = (3+3+3+3+3+3)/6 = 3
+Mean B = (1+1+1+1+1+13)/6 = 3
 ```
 
-Nếu chỉ xem trung bình, hai module giống nhau. Nhưng module B chứa một phương thức có nhiều nhánh, có thể là điểm cần xem kỹ. Module A trải độ phức tạp đều qua các phương thức nhỏ.
+Looking only at the mean, both modules appear identical. Yet Module B contains one method with many branches that likely warrants close inspection, whereas Module A spreads complexity evenly across small methods.
 
-Một ví dụ tám phương thức khác:
+Another example with eight methods:
 
 ```text
-Điểm cyclomatic đã đo (giả định):
+Measured cyclomatic scores (hypothetical):
 2, 2, 3, 3, 4, 4, 5, 25
 
-Tổng điểm = 48
-Trung bình = 6
-Trung vị = (3 + 4) / 2 = 3,5
-Phương thức lớn nhất = 25 điểm
-Tỷ phần của phương thức lớn nhất = 25 / 48 ≈ 52,1%
+Sum = 48
+Mean = 6
+Median = (3 + 4) / 2 = 3.5
+Max method = 25 points
+Share of largest method = 25 / 48 ≈ 52.1%
 ```
 
-Chỉ một phương thức đóng góp hơn một nửa tổng điểm trong ví dụ này. Đây là dấu hiệu **phân bố lệch**: phần khó có thể tập trung vào rất ít vị trí.
+A single method accounts for over half of the total score here. This shows a **skewed distribution**: difficulty is concentrated in very few spots.
 
-Tuy nhiên, `25/48` là **tỷ phần của tổng điểm số đo** theo quy ước, **không phải** “52,1% độ khó hiểu của hệ thống” hay xác suất gây lỗi. Tổng điểm cyclomatic không có đơn vị vật lý tương ứng với mức đau đầu của người đọc.
+However, `25/48` is the **share of the summed metric convention**, **not** "52.1% of system incomprehensibility" or failure probability. Summed cyclomatic points have no physical unit matching a reader's mental strain.
 
-### Những phép tóm tắt hữu ích khi đọc phân bố
+### Useful Summaries When Reading Distributions
 
-- **Trung vị:** giá trị điển hình, ít bị một vài điểm cực lớn kéo lên so với trung bình.
-- **Phân vị p90/p95:** cho biết mức điểm ở vùng đuôi phân bố; cần thống nhất phương pháp nội suy nếu các công cụ khác nhau.
-- **Giá trị lớn nhất / top-N:** nêu vị trí cần đọc thủ công.
-- **Số và tỷ lệ phương thức vượt ngưỡng:** hỗ trợ theo dõi sự xuất hiện của vùng rủi ro theo quy ước đã thống nhất.
-- **Tỷ phần điểm nằm trong top 10% phương thức:** giúp quan sát mức tập trung; phải so sánh với chính nó theo thời gian và giữ cùng định nghĩa.
-- **Đường phân bố/histogram:** cho biết có nhiều phương thức phức tạp vừa hay chỉ một vài ngoại lệ.
+- **Median:** typical value, less pulled up by a few extreme outliers than the mean.
+- **p90/p95 percentiles:** indicate scores in the upper tail; align on interpolation methods if tools differ.
+- **Maximum / top-N:** pinpoint specific locations for manual reading.
+- **Count and share of methods over threshold:** track emergence of risky regions under an agreed convention.
+- **Share of points in top 10% of methods:** observe concentration; compare only against itself over time using the same definition.
+- **Histogram / distribution curve:** reveal whether many methods are moderately complex or just a few outliers exist.
 
-Phân vị ở mẫu rất nhỏ dễ bị tác động bởi một phương thức. Vì vậy, ở module chỉ có 6–8 phương thức, danh sách từng điểm có thể có ích hơn biểu đồ p95 trông “chính xác” nhưng thiếu thông tin.
+On tiny samples, percentiles are easily swayed by one method. In a module with 6–8 methods, listing every score is more informative than a seemingly "precise" p95 chart.
 
-## 6. Vẽ bản đồ các điểm khó hiểu thay vì một điểm số toàn dự án
+## 6. Mapping Hard-to-Understand Areas Instead of One Project Score
 
-Một dashboard tốt giúp người bảo trì đi từ **số đo → vị trí → nguyên nhân → quyết định**.
+A good dashboard guides maintainers from **measurement → location → root cause → decision**.
 
-Ví dụ báo cáo giả định:
+Hypothetical report example:
 
-| Vị trí | Cyclomatic | Độ sâu lồng tối đa | Thay đổi trong 90 ngày | Lỗi đã ghi nhận | Nhận xét cần xác minh |
+| Location | Cyclomatic | Max nesting depth | Changes in 90 days | Recorded defects | Note to verify |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `RefundPolicy.decide` | 18 | 5 | 14 | 3 | Có nhiều nhánh và thay đổi liên tục |
-| `LegacyCsvParser.parse` | 31 | 4 | 0 | 0 | Điểm cao nhưng ổn định, có thể là logic định dạng khó tránh |
-| `PromotionService.apply` | 12 | 3 | 21 | 2 | Quy tắc biến động, nguy cơ hồi quy |
-| `HealthController.ping` | 1 | 0 | 8 | 0 | Thay đổi nhiều nhưng logic rất đơn giản |
-| `OrderRepository.findPage` | 4 | 1 | 17 | 1 | Điểm nhánh thấp; cần xem SQL, I/O và quyền truy cập |
+| `RefundPolicy.decide` | 18 | 5 | 14 | 3 | Many branches and continuous changes |
+| `LegacyCsvParser.parse` | 31 | 4 | 0 | 0 | High score but stable; likely unavoidable format logic |
+| `PromotionService.apply` | 12 | 3 | 21 | 2 | Volatile rules, regression risk |
+| `HealthController.ping` | 1 | 0 | 8 | 0 | Frequent edits, very simple logic |
+| `OrderRepository.findPage` | 4 | 1 | 17 | 1 | Low branch score; inspect SQL, I/O, and authorization |
 
-**Mọi số liệu trong bảng đều là ví dụ giả định để luyện đọc chỉ số**, không phải báo cáo của repository thực.
+**Every number in this table is a hypothetical example for practicing metric reading**, not a report from a real repository.
 
-Một thứ tự điều tra hợp lý có thể là:
+A sensible investigation order could be:
 
-1. Xem `RefundPolicy.decide` và `PromotionService.apply` vì vừa có độ phức tạp đáng kể vừa thường xuyên thay đổi và đã có lỗi.
-2. Chưa vội refactor `LegacyCsvParser.parse` chỉ vì điểm cao; cần xem yêu cầu thay đổi, test và rủi ro trong tương lai.
-3. Với `OrderRepository.findPage`, điểm cyclomatic thấp không loại trừ truy vấn chậm, SQL phức tạp hoặc rủi ro phân quyền.
+1. Inspect `RefundPolicy.decide` and `PromotionService.apply`, as both combine notable complexity with frequent changes and recorded bugs.
+2. Do not rush to refactor `LegacyCsvParser.parse` just for its high score; check upcoming change needs, tests, and future risk.
+3. For `OrderRepository.findPage`, low cyclomatic complexity does not rule out slow queries, intricate SQL, or authorization flaws.
 
-**Hotspot** không nhất thiết là phương thức đứng đầu mỗi bảng. Đó thường là vị trí mà **độ khó kỹ thuật trùng với áp lực thay đổi hoặc tác động nghiệp vụ**, khiến nhóm thường xuyên trả chi phí bảo trì.
+A **hotspot** is not automatically the top row of any single table. It is typically where **technical difficulty meets change pressure or business impact**, causing the team to repeatedly pay maintenance costs.
 
-### Quan sát ở nhiều cấp
+### Observing Across Levels
 
 ```text
 Repository
     |
-    +-- Module/package: khu vực nào có đuôi phức tạp rõ?
+    +-- Module/package: which area has a clear complexity tail?
     |       |
-    |       +-- Class: nhiều phương thức phức tạp tập trung không?
+    |       +-- Class: are multiple complex methods concentrated here?
     |               |
-    |               +-- Method: những nhánh và trạng thái nào khó hiểu?
+    |               +-- Method: which branches and states are hard to follow?
     |
-    +-- Lịch sử thay đổi: file/class nào bị sửa thường xuyên?
+    +-- Change history: which files/classes are edited frequently?
     |
-    +-- Nghiệp vụ: luồng nào nhạy với lỗi, tiền hoặc quyền?
+    +-- Domain impact: which flows are sensitive to errors, money, or permissions?
 ```
 
-Không cần đặt mọi số liệu thành một “điểm chất lượng tổng hợp” thiếu giải thích. Bản đồ thường hữu ích hơn khi cho phép drill-down và giữ thông tin từng chỉ số.
+There is no need to collapse everything into an unexplained "composite quality score." Maps work better when you can drill down while keeping individual metrics visible.
 
-## 7. Kết hợp độ phức tạp với tần suất thay đổi
+## 7. Combining Complexity With Change Frequency
 
-Một phương pháp thực dụng là xem hai trục:
+A pragmatic approach looks at two axes:
 
-- **Mức phức tạp hoặc khó hiểu:** số liệu tĩnh, kết hợp đánh giá của người đọc.
-- **Tần suất thay đổi (*churn*):** số lần sửa, phạm vi thay đổi hoặc lịch sử chỉnh sửa trong một khoảng thời gian xác định.
+- **Complexity or comprehension difficulty:** static measurements combined with reader assessment.
+- **Change frequency (*churn*):** edit counts, change scope, or revision history over a defined period.
 
-Ma trận ưu tiên mang tính định hướng:
+Directional prioritization matrix:
 
-| | Ít thay đổi | Thay đổi thường xuyên |
+| | Infrequent changes | Frequent changes |
 | --- | --- | --- |
-| **Độ phức tạp thấp** | Theo dõi thông thường | Giữ test và hợp đồng rõ khi thay đổi |
-| **Độ phức tạp cao** | Xem rủi ro khi phải sửa; chưa chắc ưu tiên ngay | Ứng viên tốt để điều tra, tăng kiểm thử và cải thiện thiết kế |
+| **Low complexity** | Routine monitoring | Keep tests and contracts clear when modifying |
+| **High complexity** | Assess risk when changes become necessary; not necessarily urgent | Strong candidate for investigation, stronger tests, and design improvement |
 
-Mã phức tạp nhưng ổn định có thể gây ít chi phí hằng ngày hơn mã phức tạp mà mỗi tuần đều phải sửa. Ngược lại, một bộ giải mã định dạng bảo mật hiếm thay đổi vẫn có thể cần ưu tiên kiểm tra nếu một lỗi ở đó gây hậu quả nghiêm trọng.
+Complex but stable code may cost less day-to-day than complex code edited every week. Conversely, a rarely edited security format decoder may still warrant priority inspection if a single bug there has severe consequences.
 
-### Dùng lịch sử Git có giới hạn
+### Using Git History With Limits
 
-Lịch sử version control có thể chỉ ra file nào thay đổi thường xuyên, nhưng có những cạm bẫy:
+Version control history shows which files change often, with caveats:
 
-- Một commit format toàn dự án có thể làm churn tăng mạnh mà không có thay đổi logic.
-- Rename/move có thể làm lịch sử file đứt đoạn nếu phương pháp truy xuất không theo dõi đổi tên.
-- Git ghi thay đổi chủ yếu theo file/diff; quy kết chính xác churn cho **một phương thức** thường cần phân tích bổ sung, không thể suy ra chỉ từ `git log --stat`.
-- File lớn dễ bị chạm hơn file nhỏ; có thể cần xem tỷ lệ, phạm vi và mục đích thay đổi.
-- Số commit phụ thuộc cách nhóm squash/merge và chia công việc; không phải thước đo phổ quát.
-- “Không có commit” không đồng nghĩa “không rủi ro”, đặc biệt ở mã quan trọng nhưng ít được thử thách.
+- A repo-wide formatting commit spikes churn without logic changes.
+- Renames/moves can break file history if retrieval does not track renames.
+- Git records edits mainly by file/diff; attributing churn accurately to **one method** needs extra analysis beyond `git log --stat`.
+- Large files naturally get touched more than small files; check change proportions, scope, and intent.
+- Commit counts depend on squashing/merging habits and task slicing; not a universal yardstick.
+- "Zero commits" does not mean "zero risk," especially in critical yet rarely exercised code.
 
-Giả sử đo trên 90 ngày, cần ghi rõ cửa sổ thời gian, phạm vi file, có loại commit định dạng và mã sinh tự động hay không. Đừng đem con số “20 lần sửa” từ hai nhóm có cách commit khác hẳn so trực tiếp rồi kết luận nhóm nào viết mã kém.
+If measuring over 90 days, state the window, file scope, and whether formatting commits or generated code were excluded. Never directly compare "20 edits" across two teams with totally different commit workflows and declare one team writes worse code.
 
-## 8. Tác động nghiệp vụ, test và lịch sử lỗi thay đổi cách ưu tiên
+## 8. Business Impact, Tests, and Defect History Change Priorities
 
-Độ phức tạp là một yếu tố; rủi ro thực tế còn phụ thuộc hậu quả khi lỗi xảy ra và khả năng phát hiện lỗi.
+Complexity is one factor; real risk also depends on the consequences of failure and the ability to catch bugs.
 
-Ví dụ:
+Examples:
 
-- Một phương thức xử lý quyền truy cập có cyclomatic complexity 8 nhưng chỉ một lỗi có thể làm lộ dữ liệu.
-- Một bộ định dạng chuỗi có điểm 25, chỉ dùng nội bộ và có test bao phủ tốt.
-- Một hàm tính chiết khấu điểm 12, thay đổi mỗi tuần và thường bị regression.
-- Một pipeline có ít nhánh nhưng cập nhật nhiều bảng không có transaction.
+- An access-control method with cyclomatic complexity 8 where one bug exposes private data.
+- A string formatter scoring 25, used only internally with thorough test coverage.
+- A discount function scoring 12, edited weekly with frequent regressions.
+- A pipeline with few branches that updates multiple tables without a transaction.
 
-Nếu chỉ chọn **điểm complexity lớn nhất**, ta có thể bỏ qua điểm rủi ro thực sự.
+Picking only the **highest complexity score** can miss the actual highest risk.
 
-Một bảng điều tra hữu ích có thể giữ những trường sau:
+A helpful investigation table might track:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| Complexity | Có nhiều quyết định, lồng nhau hoặc phụ thuộc khó theo không? |
-| Churn | Có bị chỉnh sửa thường xuyên ở giai đoạn gần đây không? |
-| Lỗi | Có sự cố hoặc lỗi hồi quy đã quan sát không? |
-| Tác động | Sai sót ảnh hưởng tiền, dữ liệu, quyền hay chỉ hiển thị? |
-| Test | Có bài test mô tả những nhánh và bất biến quan trọng không? |
-| Ownership | Có người hiểu và duy trì rõ ràng không? |
-| Kế hoạch | Chức năng có sắp thay đổi lớn không? |
+| Complexity | Are there many decisions, deep nesting, or hard-to-follow dependencies? |
+| Churn | Has it been modified often recently? |
+| Defects | Have incidents or regressions been observed? |
+| Impact | Do errors affect money, data, permissions, or only UI display? |
+| Tests | Do tests describe key branches and invariants? |
+| Ownership | Is maintenance responsibility clear and understood? |
+| Roadmap | Is major change planned for this feature soon? |
 
-Không nhất thiết nhân các cột thành một điểm rủi ro. Nếu nhóm có một công thức xếp hạng nội bộ, cần công khai trọng số và kiểm chứng bằng các trường hợp thực. Một phép nhân `complexity × churn` có thể giúp tạo danh sách ban đầu nhưng không thể thay thế đánh giá tác động nghiệp vụ.
+You do not need to multiply columns into a single risk score. If a team uses an internal ranking formula, publish the weights and validate them against real cases. Multiplying `complexity × churn` can seed an initial list, but never replaces assessing business impact.
 
-## 9. Ví dụ thực hành Java: từ lồng nhau sang luồng quyết định rõ
+## 9. Hands-On Java Example: From Deep Nesting to Clear Decision Flow
 
-Giả sử hệ thống có quy tắc hoàn tiền đơn giản:
+Suppose a system has simple refund rules:
 
-- Chỉ xét hoàn tiền cho giao dịch đã thu tiền.
-- Không hoàn hai lần.
-- Chỉ hoàn trong thời hạn quy định.
-- Khoản hoàn **lớn hơn** 1.000.000 VND cần quản lý phê duyệt.
-- Khoản hoàn bằng đúng 1.000.000 VND **không** cần bước phê duyệt bổ sung.
+- Only captured payments are eligible for refund.
+- Do not refund twice.
+- Only refund within the allowed window.
+- Refunds **over** 1,000,000 VND require manager approval.
+- Refunds of **exactly** 1,000,000 VND do **not** require extra approval.
 
-Mô hình dữ liệu và kết quả:
+Data model and decision enum:
 
 ```java
 record RefundRequest(
@@ -344,7 +344,7 @@ enum RefundDecision {
 }
 ```
 
-Một bản đầu với nhiều tầng lồng nhau:
+Initial version with multiple nested levels:
 
 ```java
 final class LegacyRefundPolicy {
@@ -367,7 +367,7 @@ final class LegacyRefundPolicy {
 }
 ```
 
-Ta có thể viết lại theo những điều kiện loại trừ sớm:
+We can rewrite it with early-exclusion guard clauses:
 
 ```java
 final class RefundPolicy {
@@ -392,37 +392,37 @@ final class RefundPolicy {
 }
 ```
 
-Bản sau có những ưu điểm có thể quan sát:
+The revised version has observable advantages:
 
-- Các **lý do từ chối** xuất hiện theo thứ tự ưu tiên; người đọc không phải giữ bốn tầng điều kiện.
-- Ngưỡng có tên và đơn vị `VND`.
-- Mỗi nhánh trả một giá trị `RefundDecision` rõ ý nghĩa, không dùng chuỗi tự do.
-- Có thể thêm test ngay tại ranh giới `1_000_000L` và `1_000_001L`.
+- **Rejection reasons** appear in priority order; readers do not hold four nested conditions in mind.
+- The threshold is named with its `VND` unit.
+- Each branch returns a meaningful `RefundDecision` enum instead of free-form strings.
+- Tests can target the `1_000_000L` and `1_000_001L` boundary directly.
 
-Cả hai vẫn có **bốn `if`**; do đó, theo cách tính cyclomatic đơn giản ở phần đầu, điểm **không nhất thiết giảm**. Tuy nhiên, độ sâu lồng giảm và cách đọc luồng nghiệp vụ có thể rõ hơn.
+Both still contain **four `if` statements**; under the simple cyclomatic rule shown earlier, the score **does not necessarily drop**. Yet nesting depth decreases and the business flow becomes clearer.
 
-Đây là một bài học quan trọng: **refactor thành công không bắt buộc mọi chỉ số cùng giảm**.
+Here is a key lesson: **a successful refactor does not require every metric to go down**.
 
-### Refactor có thể làm đổi hành vi nếu không kiểm tra biên
+### Refactoring Can Alter Behavior If Boundaries Are Not Checked
 
-Nếu viết `amountVnd() >= APPROVAL_THRESHOLD_VND` thay vì `>`, khoản hoàn bằng đúng 1.000.000 VND sẽ phải xin phê duyệt, trái với yêu cầu đã nêu. Điểm complexity có thể vẫn y nguyên.
+Writing `amountVnd() >= APPROVAL_THRESHOLD_VND` instead of `>` would force an exact 1,000,000 VND refund to require approval, violating the stated requirement. Complexity score stays identical.
 
-Tương tự, đổi thứ tự kiểm tra `alreadyRefunded` và `withinRefundWindow` có thể thay lý do từ chối mà API trả ra. Khi lý do là một phần hợp đồng, không được coi đó là thay đổi thuần cấu trúc.
+Similarly, swapping the check order of `alreadyRefunded` and `withinRefundWindow` changes which rejection reason the API returns. When the reason is part of the contract, this is not a purely structural change.
 
-## 10. Kiểm chứng tính tương đương và bao phủ các nhánh
+## 10. Verifying Equivalence and Branch Coverage
 
-Một bộ test theo hành vi nên xác nhận các trường hợp quan trọng:
+A behavior-oriented test suite should confirm key scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Giao dịch chưa thu tiền | `NOT_CAPTURED` |
-| Đã thu tiền nhưng đã hoàn | `ALREADY_REFUNDED` |
-| Chưa hoàn nhưng hết hạn | `EXPIRED` |
-| Hợp lệ, số tiền 1.000.000 VND, chưa được duyệt | `APPROVED` |
-| Hợp lệ, số tiền 1.000.001 VND, chưa được duyệt | `NEEDS_APPROVAL` |
-| Hợp lệ, số tiền lớn, đã được duyệt | `APPROVED` |
+| Payment not captured | `NOT_CAPTURED` |
+| Captured but already refunded | `ALREADY_REFUNDED` |
+| Not refunded but expired | `EXPIRED` |
+| Valid, 1,000,000 VND, unapproved | `APPROVED` |
+| Valid, 1,000,001 VND, unapproved | `NEEDS_APPROVAL` |
+| Valid, large amount, approved | `APPROVED` |
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -471,55 +471,55 @@ class RefundPolicyTest {
 }
 ```
 
-Vòng lặp cuối kiểm tra **48 tổ hợp** của bốn cờ boolean và ba mức tiền được chọn (2 × 2 × 2 × 2 × 3). Nó tạo bằng chứng về tính tương đương **trên tập đã thử**, không phải chứng minh mọi giá trị `long` và mọi tình huống ngoài phạm vi đều tương đương.
+The final loop checks **48 combinations** of four boolean flags and three selected amounts (2 × 2 × 2 × 2 × 3). It provides equivalence evidence **over the tested set**, not mathematical proof across every `long` value and out-of-scope scenario.
 
-Sự có mặt của test này **không tự làm điểm complexity trong production giảm**. Đừng “tối ưu điểm” bằng cách bỏ đi những trường hợp test thiết yếu. Mục tiêu là giảm rủi ro khi sửa mã, không giảm số điều kiện trong bộ kiểm thử.
+The existence of this test **does not lower production complexity scores**. Never "optimize scores" by dropping essential test cases. The goal is reducing change risk, not reducing conditions inside tests.
 
-### Nhận thức về coverage
+### Coverage Awareness
 
-- **Line coverage:** dòng nào được thực thi trong test.
-- **Branch coverage:** những nhánh quyết định nào được đi qua.
-- **Mutation testing:** thay đổi có chủ đích một phần logic để xem test có phát hiện hay không.
-- **Kiểm thử theo bất biến nghiệp vụ:** xác nhận các điều kiện mà hệ thống phải luôn giữ đúng.
+- **Line coverage:** which lines executed during tests.
+- **Branch coverage:** which decision branches were traversed.
+- **Mutation testing:** intentionally mutating logic to verify tests catch the change.
+- **Business-invariant testing:** verifying conditions the system must always uphold.
 
-Coverage cao không tự bảo đảm đúng. Test có thể đi qua mọi nhánh mà không assert kết quả quan trọng. Với một đoạn code phức tạp, cần dựa trên quy tắc nghiệp vụ, các giá trị biên và rủi ro để thiết kế ca kiểm thử.
+High coverage alone does not guarantee correctness. Tests can traverse every branch without asserting key outcomes. For complex code, design test cases from business rules, boundaries, and risks.
 
-## 11. Đo lại sau refactor: đừng chỉ tìm một con số thấp hơn
+## 11. Re-Measuring After Refactoring: Do Not Chase Only a Lower Number
 
-Sau khi sửa `RefundPolicy`, một bảng đối chiếu có thể trông như sau:
+After updating `RefundPolicy`, a comparison table might look like this:
 
-| Chỉ số/quan sát | Trước | Sau | Cách diễn giải |
+| Metric/observation | Before | After | Interpretation |
 | --- | --- | --- | --- |
-| Số `if` trực tiếp | 4 | 4 | Điểm cyclomatic theo quy tắc minh họa không đổi |
-| Độ sâu lồng tối đa của `if` | 4 | 1 | Giảm ngữ cảnh lồng nhau |
-| Tên ngưỡng tiền | Literal ở điều kiện | `APPROVAL_THRESHOLD_VND` | Quy tắc và đơn vị dễ tìm hơn |
-| Kết quả | `RefundDecision` | `RefundDecision` | Hợp đồng giữ nguyên |
-| Test các trường hợp chính | Cần xác nhận baseline | Có test ranh giới và tương đương | Bằng chứng về hành vi tốt hơn |
-| Độ dễ hiểu | Cần review thực tế | Cần review thực tế | Không suy ra từ các con số trên |
+| Direct `if` count | 4 | 4 | Cyclomatic score under illustrative rule unchanged |
+| Max `if` nesting depth | 4 | 1 | Reduced nested context |
+| Threshold naming | Inline literal | `APPROVAL_THRESHOLD_VND` | Rule and unit easier to locate |
+| Return type | `RefundDecision` | `RefundDecision` | Contract preserved |
+| Key scenario tests | Baseline needed confirmation | Boundary and equivalence tests added | Better behavioral evidence |
+| Understandability | Needs real review | Needs real review | Cannot be inferred from the numbers above |
 
-Bảng phản ánh **cấu trúc của ví dụ**, không phải kết quả một công cụ phân tích cụ thể. Nếu công cụ tính cognitive complexity, hãy đo bằng cùng công cụ/phiên bản và ghi nhận kết quả thực, không tự điền điểm ước đoán.
+This table reflects the **example's structure**, not output from a specific static analyzer. If a tool computes cognitive complexity, measure with the exact same tool/version and record real output rather than guessing scores.
 
-Đánh giá đúng sau refactor gồm:
+A proper post-refactor check asks:
 
-1. Các hành vi quan trọng và thứ tự ưu tiên có được giữ không?
-2. Người đọc mới có hiểu nhanh vì sao hoàn tiền bị từ chối không?
-3. Khi thêm một quy tắc mới, có nơi sửa rõ ràng không?
-4. Số điểm nóng ở phạm vi module có giảm, giữ nguyên hay chỉ chuyển sang file khác?
-5. Test và hợp đồng lỗi có trở nên dễ duy trì hơn không?
+1. Are critical behaviors and precedence preserved?
+2. Can a new reader quickly see why a refund is rejected?
+3. When adding a new rule, is there a clear place to edit?
+4. Did hotspots across the module shrink, stay flat, or merely move to another file?
+5. Have tests and error contracts become easier to maintain?
 
-Không nên chia một phương thức thành mười helper chỉ để hạ điểm mỗi helper nếu người đọc giờ phải nhảy qua mười file mới hiểu được một quyết định.
+Do not split one method into ten helpers just to lower each helper's score if readers now jump across ten files to trace one decision.
 
-## 12. Cảnh giác với việc “dịch chuyển” độ phức tạp
+## 12. Beware of "Shifting" Complexity Elsewhere
 
-Một phép refactor có thể biến:
+A refactor can turn:
 
 ```text
 OrderService.calculate()
-    - nhiều if
-    - hiểu ngay trong một file
+    - multiple ifs
+    - understood immediately in one file
 ```
 
-thành:
+into:
 
 ```text
 OrderService.calculate()
@@ -527,80 +527,80 @@ OrderService.calculate()
        -> PolicyRegistry
           -> RuleDispatcher
              -> RuleEvaluator
-                -> các điều kiện nghiệp vụ
+                -> business conditions
 ```
 
-Điểm complexity của `OrderService.calculate()` giảm nhưng **độ gián tiếp** và tổng số khái niệm cần đọc có thể tăng.
+The complexity score of `OrderService.calculate()` drops while **indirection** and total concepts needed to understand the flow can increase.
 
-Do đó, khi theo dõi cải tiến nên nhìn:
+Therefore, when tracking improvements, inspect:
 
-- Chỉ số ở **phương thức đã sửa**.
-- Phân bố ở **class, package hoặc luồng nghiệp vụ liên quan**.
-- Số đường đi qua các lớp, dependency và cấu hình để tìm một quy tắc.
-- Việc thay đổi yêu cầu mới có phải sửa nhiều nơi hơn không.
-- Cảm nhận có kiểm chứng qua review hoặc một bài tập bảo trì thực tế.
+- Metrics in the **modified method**.
+- Distribution across the **class, package, or related business flow**.
+- Number of hops across classes, dependencies, and configuration to locate a rule.
+- Whether new requirement changes now touch more places.
+- Perceived clarity verified through reviews or real maintenance tasks.
 
-Đây là lý do không thể chỉ treo ngưỡng “mọi phương thức phải dưới 10” rồi coi đạt ngưỡng là đủ. Ngưỡng có thể giúp báo động, nhưng **việc tối ưu riêng điểm số** dễ khuyến khích chia nhỏ hình thức mà không giải quyết độ phức tạp ở cấp hệ thống.
+That is why you cannot simply post "every method must be under 10" and call it done. Thresholds can alert you, yet **optimizing scores in isolation** encourages cosmetic splitting without solving system-level complexity.
 
-### Complexity “thấp” có thể che giấu rủi ro lớn
+### "Low" Complexity Can Hide Major Risks
 
-Một repository method chỉ có một câu gọi SQL có thể chứa truy vấn nhiều join và nhánh nghiệp vụ ở database. Một lời gọi HTTP chỉ một dòng có thể kết nối dịch vụ không ổn định và cần xử lý trạng thái không chắc chắn.
+A repository method with a single SQL call can contain multi-join queries and business branches inside the database. A one-line HTTP call can contact an unstable service requiring uncertain state handling.
 
-Chỉ số dựa trên cú pháp Java không nhìn hết độ phức tạp của query plan, schema, retry, timeout hay sự phụ thuộc giữa các dịch vụ. Cần kết hợp công cụ đo ở đúng tầng.
+Java syntax metrics miss the complexity of query plans, schemas, retries, timeouts, or cross-service dependencies. Combine measurements at the appropriate layers.
 
-## 13. Dùng chỉ số để ưu tiên công việc, không để xếp hạng con người
+## 13. Use Metrics to Prioritize Work, Not Rank People
 
-Một cách dùng chỉ số có ích:
+A constructive workflow with metrics:
 
-1. Chọn top các phương thức có đuôi complexity cao.
-2. Kết hợp với churn, lỗi đã ghi nhận và dự kiến thay đổi.
-3. Đọc một số ví dụ tiêu biểu với người hiểu nghiệp vụ.
-4. Xác định loại rủi ro: nhiều nhánh, nhiều trạng thái, coupling hoặc dữ liệu thiếu hợp đồng.
-5. Quyết định hành động nhỏ nhất: thêm test, đổi tên, tách trách nhiệm, đơn giản hóa điều kiện hoặc giữ nguyên vì hợp lý.
-6. Đo và đánh giá lại khi có thay đổi thực.
+1. Pick top methods in the high-complexity tail.
+2. Combine with churn, recorded bugs, and upcoming change plans.
+3. Read representative examples with someone who understands the domain.
+4. Identify the risk type: branching, state explosion, coupling, or missing contracts.
+5. Choose the smallest helpful action: add tests, rename, split responsibilities, simplify conditions, or keep intact if justified.
+6. Re-measure and re-evaluate when real changes happen.
 
-Không nên dùng cyclomatic complexity hoặc số dòng làm **KPI năng suất cá nhân**. Những con số này chịu ảnh hưởng loại công việc, phân chia trách nhiệm, framework và lịch sử mã. Người nhận xử lý hệ thống cũ phức tạp có thể làm chất lượng tốt hơn mà điểm complexity của module vẫn cao trong một thời gian.
+Never use cyclomatic complexity or line counts as **individual productivity KPIs**. These figures depend on task type, responsibility boundaries, frameworks, and code history. Someone cleaning up a complex legacy subsystem can deliver huge quality gains while the module's complexity score stays elevated for some time.
 
-Khi đặt mục tiêu “điểm càng thấp càng tốt”, người viết có thể né khai báo logic cần thiết hoặc tách nhỏ để làm đẹp số. Mục tiêu chất lượng đúng hơn là **giảm nguy cơ lỗi và chi phí thay đổi ở những nơi quan trọng**.
+Setting "lowest score wins" incentivizes hiding necessary logic or over-fragmenting code to look good. The true quality goal is **reducing defect risk and change cost in areas that matter**.
 
-### Ngưỡng cảnh báo nên là chính sách địa phương
+### Alert Thresholds Should Be Local Policy
 
-Một nhóm có thể chọn ngưỡng cảnh báo của công cụ khi code mới vượt mức đã thống nhất. Nhưng ngưỡng phải được:
+A team can configure tool warning thresholds when new code exceeds an agreed level. Thresholds should be:
 
-- Hiểu theo **định nghĩa và phiên bản công cụ**.
-- Áp dụng đúng phạm vi (mã sản xuất, bỏ generated code nếu phù hợp).
-- Xem như tín hiệu cần review, không tự kết luận sai.
-- Điều chỉnh khi nhận thấy quá nhiều báo động giả hoặc bỏ sót vùng rủi ro.
-- Xem xét trường hợp đặc biệt có lý do nghiệp vụ rõ.
+- Interpreted per **tool definition and version**.
+- Applied to the right scope (production code, excluding generated code where appropriate).
+- Treated as signals to review, not automatic proof of bad code.
+- Adjusted when producing too many false alarms or missing risky areas.
+- Open to documented exceptions for clear business reasons.
 
-Không có một ngưỡng cyclomatic/cognitive duy nhất đúng cho mọi dự án Java.
+No single cyclomatic/cognitive threshold fits every Java project.
 
-## 14. Thu thập và trình bày dữ liệu để theo dõi xu hướng
+## 14. Collecting and Presenting Data to Track Trends
 
-Một báo cáo định kỳ có thể nhóm theo module:
+A periodic report can group by module:
 
-| Module | Số phương thức được đo | Trung vị | p90 | Số phương thức vượt ngưỡng | Hotspot cần xem |
+| Module | Methods measured | Median | p90 | Methods over threshold | Hotspot to inspect |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Checkout | 120 | 2 | 9 | 7 | Chính sách miễn phí và giao hàng |
-| Payments | 90 | 3 | 11 | 9 | Chuyển trạng thái thanh toán |
-| Reports | 150 | 2 | 7 | 5 | Bộ lọc dữ liệu báo cáo |
+| Checkout | 120 | 2 | 9 | 7 | Free-shipping and delivery policies |
+| Payments | 90 | 3 | 11 | 9 | Payment state transitions |
+| Reports | 150 | 2 | 7 | 5 | Report data filters |
 
-Bảng là **minh họa**, không phải số đo của repository. Nếu nhóm muốn so sánh xu hướng theo tuần, cần giữ cùng phạm vi và cách đếm, hoặc ghi chú rõ khi đổi phiên bản công cụ.
+This table is **illustrative**, not measured from a repository. To compare weekly trends, keep scope and counting consistent, or annotate clearly when analyzer versions change.
 
-Ngoài ảnh chụp tĩnh, có thể theo dõi:
+Beyond static snapshots, track:
 
-- **Số hotspot mới phát sinh** trong mã đang thay đổi.
-- **Số hotspot đã cải thiện** nhưng còn được kiểm thử và review.
-- **Phân bố complexity của mã mới** so với mã cũ, tránh chỉ đếm tổng.
-- **Mối liên hệ giữa hotspot và lỗi hồi quy** trong một khoảng thời gian.
-- **Phần mã bị thay đổi thường xuyên nhưng thiếu test hành vi**.
+- **New hotspots emerging** in actively changing code.
+- **Improved hotspots** alongside their test and review coverage.
+- **Complexity distribution of new code** vs. legacy code, avoiding raw totals alone.
+- **Relationship between hotspots and regression bugs** over a period.
+- **Frequently edited code lacking behavioral tests**.
 
-Cần phân biệt **thay đổi do mã** với **thay đổi do phép đo**. Khi nâng phiên bản analyzer, một số loại cú pháp có thể được chấm điểm khác; hãy ghi dấu mốc thay đổi công cụ để biểu đồ không tạo ra kết luận sai.
+Distinguish **code changes** from **measurement changes**. Upgrading an analyzer can score certain syntax differently; mark tool changes on charts so trends do not mislead.
 
-### Gợi ý biểu đồ phân bố
+### Suggested Distribution Chart
 
 ```text
-Số phương thức theo khoảng cyclomatic (ví dụ giả định)
+Methods by cyclomatic complexity range (hypothetical example)
 
 1–3      ############################  56
 4–6      ##########                    20
@@ -608,121 +608,121 @@ Số phương thức theo khoảng cyclomatic (ví dụ giả định)
 11–20    ####                           8
 >20      ##                             4
 
-Tổng: 100 phương thức
+Total: 100 methods
 ```
 
-Biểu đồ cho thấy phần lớn phương thức ở mức thấp, một đuôi nhỏ có điểm cao. Từ đây có thể mở danh sách 12 phương thức trên 10 điểm và kết hợp với churn, phạm vi nghiệp vụ.
+The chart shows most methods stay low while a small tail scores high. From here, inspect the 12 methods above 10 alongside churn and business scope.
 
-Đừng xem biểu đồ như một bảng xếp hạng lỗi; nó là cách tìm **điểm nên đọc kỹ trước**.
+Do not treat the chart as a bug ranking; it is a guide to **where to read closely first**.
 
-## 15. Quy trình kiểm tra và cải thiện một hotspot
+## 15. Workflow for Inspecting and Improving a Hotspot
 
-Giả sử `RefundPolicy.decide` có điểm cao, thay đổi liên tục và thường phát sinh lỗi. Có thể thực hiện quy trình:
+Suppose `RefundPolicy.decide` scores high, changes continuously, and produces bugs. Follow this workflow:
 
-### Bước 1: Xác nhận dữ liệu đo
+### Step 1: Verify Measurement Data
 
-Đảm bảo tên phương thức, phạm vi đo, phiên bản analyzer và lịch sử thay đổi đều đúng. Không bắt đầu refactor từ một kết quả chỉ có tên file và con số.
+Confirm method name, scope, analyzer version, and change history are accurate. Never start refactoring from just a filename and a number.
 
-### Bước 2: Đọc luồng và mô tả quy tắc
+### Step 2: Read Flow and Map Rules
 
-Vẽ hoặc liệt kê các quyết định: giao dịch có thu tiền chưa, đã hoàn chưa, còn hạn không, vượt ngưỡng phê duyệt không. Xác định **thứ tự ưu tiên và đầu vào bất hợp lệ**.
+Diagram or list the decisions: payment captured, already refunded, within window, exceeds approval threshold. Identify **precedence order and invalid inputs**.
 
-### Bước 3: Chọn hành động theo nguyên nhân
+### Step 3: Choose Action Based on Root Cause
 
-- Nếu chỉ khó đọc do lồng nhau: cân nhắc guard clauses.
-- Nếu điều kiện lặp lại ở nhiều nơi: đặt tên và gom quy tắc chung.
-- Nếu nhiều trạng thái có thể kết hợp vô nghĩa: cân nhắc enum/kiểu miền.
-- Nếu một phương thức vừa quyết định vừa làm I/O: tách ranh giới cho kiểm thử.
-- Nếu có nhiều thuật toán thay đổi độc lập: xem chiến lược/tách trách nhiệm phù hợp.
+- If unreadable solely from nesting: consider guard clauses.
+- If conditions repeat across places: name and centralize shared rules.
+- If multiple booleans create impossible combinations: consider enums/domain types.
+- If one method mixes decisions and I/O: separate boundaries for testability.
+- If multiple algorithms vary independently: consider strategy or responsibility extraction.
 
-### Bước 4: Cố định hành vi trước khi sửa
+### Step 4: Pin Down Behavior Before Editing
 
-Viết test ở nhánh quan trọng, giá trị biên, trường hợp lỗi và tác dụng phụ. Khi cần, ghi nhận hành vi hiện tại để phân biệt refactor với thay đổi nghiệp vụ có chủ đích.
+Write tests covering key branches, boundary values, error cases, and side effects. Document current behavior when needed to separate refactoring from intentional business changes.
 
-### Bước 5: Refactor nhỏ và đo lại
+### Step 5: Refactor Incrementally and Re-Measure
 
-Dùng cùng analyzer; kiểm tra điểm phương thức và phân bố vùng liên quan. Nếu một điểm giảm nhưng tổng coupling tăng, chưa chắc là cải tiến.
+Run the same analyzer; check method score and related module distribution. If one method's score drops while overall coupling rises, it may not be an improvement.
 
-### Bước 6: Đánh giá kết quả bảo trì
+### Step 6: Evaluate Maintenance Outcome
 
-Nhờ một người khác đọc đoạn mới, thử mô phỏng một yêu cầu sắp tới hoặc xem số nơi phải sửa. Test pass và complexity giảm là bằng chứng hữu ích nhưng không thay thế đánh giá khả năng hiểu.
+Have someone else read the updated code, walk through an upcoming requirement, or count files touched. Passing tests and lower complexity are useful evidence, but do not replace comprehension checks.
 
-### Bước 7: Ghi quyết định
+### Step 7: Record the Decision
 
-Có thể giữ nguyên một phương thức phức tạp nếu đó là mô tả rõ ràng nhất của bảng chuyển trạng thái và có test đủ tốt. Việc **cố ý giữ lại** sau khi đánh giá là quyết định hợp lệ, không phải thất bại.
+You may intentionally keep a complex method if it is the clearest expression of a state-transition table and has strong tests. **Intentionally keeping code intact** after review is a valid engineering decision, not a failure.
 
-## 16. Những cách diễn giải chỉ số sai thường gặp
+## 16. Common Misinterpretations of Complexity Metrics
 
-**“Độ phức tạp trung bình thấp nên mã dễ bảo trì.”** Trung bình che một vài hotspot ở đuôi phân bố.
+**"Low average complexity means maintainable code."** Averages hide a handful of hotspots in the tail of the distribution.
 
-**“Phương thức có điểm cao nhất chắc chắn nên sửa trước.”** Cần xét churn, mức độ quan trọng, test và lịch thay đổi; có khi nó ổn định và ít rủi ro.
+**"The highest-scoring method must be fixed first."** Factor in churn, criticality, tests, and roadmap; it may be stable and low risk.
 
-**“Cyclomatic complexity cao nghĩa là có chính xác bấy nhiêu trường hợp test.”** Chỉ số mô tả đồ thị, không bao trùm dữ liệu, bất biến và điều kiện kết hợp.
+**"High cyclomatic complexity means exact test count equals that score."** The metric describes control paths, not data values, invariants, or compound conditions.
 
-**“Mọi công cụ tính cyclomatic/cognitive giống nhau.”** Cách đếm phụ thuộc định nghĩa và phiên bản; so sánh phải có điều kiện.
+**"All tools calculate cyclomatic/cognitive complexity the same way."** Counts depend on definitions and versions; comparisons require matching conditions.
 
-**“Càng ít `if` càng tốt.”** Một `switch` rõ nghĩa hoặc guard clauses có thể là biểu đạt đúng. Thay nhiều `if` bằng ánh xạ chuỗi/registry chưa chắc giảm khó hiểu.
+**"Fewer `if` statements are always better."** A clear `switch` or guard clauses can be the right expression. Replacing `if` blocks with string maps/registries does not guarantee clarity.
 
-**“Chia phương thức đủ nhỏ thì hệ thống hết phức tạp.”** Logic có thể chỉ chuyển từ một nơi sang nhiều lớp trung gian.
+**"Splitting methods small enough eliminates complexity."** Logic may simply move from one file into many indirection layers.
 
-**“Coverage cao chứng minh mã không còn rủi ro.”** Coverage là tín hiệu về phần mã được thực thi; tính đúng còn phụ thuộc assertion, dữ liệu và bất biến được kiểm thử.
+**"High coverage proves code has no risk."** Coverage signals executed code; correctness depends on assertions, data, and tested invariants.
 
-**“File thay đổi nhiều là code kém.”** Một vùng mã thay đổi vì chức năng đang phát triển cũng có churn cao; cần phân biệt mục đích sửa và ảnh hưởng thực tế.
+**"Frequently changed files mean bad code."** Active feature areas naturally have high churn; separate change purpose from real impact.
 
-**“Số liệu tăng sau khi nâng công cụ nghĩa là chất lượng giảm.”** Trước tiên kiểm tra xem định nghĩa đo có đổi không.
+**"Metrics jumping after a tool upgrade mean quality dropped."** First verify whether measurement definitions changed.
 
-**“Có thể dùng metrics để đánh giá từng lập trình viên.”** Các chỉ số mã không phản ánh trực tiếp kỹ năng, mức độ khó của nhiệm vụ hay tác động của người đó.
+**"Metrics can evaluate individual developers."** Code metrics do not directly capture skill, task difficulty, or a person's broader impact.
 
-**“Đạt ngưỡng chất lượng là hoàn thành.”** Ngưỡng chỉ là hàng rào hỗ trợ; các luồng có rủi ro nghiệp vụ vẫn cần test, review và thiết kế đúng.
+**"Passing quality thresholds means we are done."** Thresholds are supporting guardrails; high-risk flows still demand proper tests, reviews, and design.
 
-## 17. Bài tập tình huống
+## 17. Case Study Exercises
 
-### Tình huống A: cùng điểm trung bình, phân bố rất khác
+### Scenario A: Same Average, Very Different Distributions
 
-Module A có điểm theo phương thức: `3, 3, 3, 3, 3, 3`. Module B có `1, 1, 1, 1, 1, 13`.
+Module A method scores: `3, 3, 3, 3, 3, 3`. Module B scores: `1, 1, 1, 1, 1, 13`.
 
-Hãy tính trung bình, trung vị và điểm lớn nhất của hai module. Vì sao việc chỉ dùng trung bình có thể khiến nhóm bỏ qua một điểm cần xem? Bạn sẽ hỏi thêm điều gì trước khi ưu tiên module B?
+Compute the mean, median, and max for both modules. Why can relying solely on the mean miss a spot worth inspecting? What else would you ask before prioritizing Module B?
 
-### Tình huống B: parser phức tạp nhưng ổn định
+### Scenario B: Complex Yet Stable Parser
 
-Một parser có cyclomatic 28, ít thay đổi trong hai năm, có bộ test tốt và chưa có sự cố được ghi nhận. Một policy khác chỉ có điểm 12 nhưng thay hàng tuần và liên tục có lỗi hồi quy.
+A parser has cyclomatic complexity 28, rarely changed in two years, strong tests, and zero recorded incidents. Another policy scores 12 but changes weekly with recurring regressions.
 
-Hãy chọn nơi điều tra trước theo **tác động, áp lực thay đổi và bằng chứng**, không chỉ điểm lớn nhất. Trong điều kiện nào parser vẫn cần ưu tiên kiểm tra?
+Choose which to inspect first based on **impact, change pressure, and evidence**, not the highest raw score. Under what conditions should the parser still be prioritized?
 
-### Tình huống C: giảm điểm nhưng tăng phụ thuộc
+### Scenario C: Lower Score, Higher Dependencies
 
-Một phương thức 150 dòng có điểm 20 được tách thành 15 helper qua nhiều lớp. Mỗi helper có điểm dưới 5, nhưng một thay đổi nghiệp vụ bây giờ cần sửa 8 file và cấu hình registry.
+A 150-line method scoring 20 is split into 15 helpers across multiple classes. Every helper scores under 5, yet a single business edit now requires updating 8 files and a registry config.
 
-Hãy phân tích điểm số ở cấp phương thức có đang che độ phức tạp cấu trúc hay không. Đề xuất những chỉ số và bài tập review để kiểm tra khả năng bảo trì thật.
+Analyze whether method-level scores are masking structural complexity. Propose metrics and review checks to assess true maintainability.
 
-### Tình huống D: refactor quy tắc hoàn tiền
+### Scenario D: Refactoring Refund Rules
 
-Từ `LegacyRefundPolicy`, hãy viết lại bằng guard clauses, giữ nguyên thứ tự từ chối và ranh giới 1.000.000 VND. Viết test cho giao dịch chưa thu tiền, đã hoàn, hết hạn, chưa duyệt khoản lớn và khoản đúng ngưỡng. Chỉ ra chỉ số nào có thể giảm và chỉ số nào có thể giữ nguyên.
+Starting from `LegacyRefundPolicy`, rewrite it with guard clauses while preserving rejection order and the 1,000,000 VND threshold. Write tests for uncaptured payments, already refunded, expired, large unapproved amounts, and exact threshold amounts. Point out which metrics might drop and which might stay unchanged.
 
-### Tình huống E: chương trình có coverage cao nhưng vẫn lỗi
+### Scenario E: High Coverage With a Bug Still Present
 
-Một hàm tính giá có 100% line coverage và 90% branch coverage. Khi chương trình chạy, đơn đúng 500.000 VND bị tính phí sai vì điều kiện dùng `>` thay vì `>=`.
+A pricing method has 100% line coverage and 90% branch coverage. In production, orders of exactly 500,000 VND are charged wrongly because the condition used `>` instead of `>=`.
 
-Hãy giải thích vì sao coverage không chứng minh đúng và bổ sung test biên thế nào. Cyclomatic complexity của hàm có cần thay đổi để sửa lỗi không?
+Explain why coverage failed to prove correctness and how to add boundary tests. Does the method's cyclomatic complexity need to change to fix the bug?
 
-### Tình huống F: bảng xếp hạng phức tạp của nhiều nhóm
+### Scenario F: Cross-Team Complexity Leaderboard
 
-Một dashboard so số commit, complexity và số bug của ba nhóm, rồi định xếp hạng năng suất từng người. Một nhóm bảo trì hệ thống thanh toán cũ, một nhóm phát triển giao diện mới và một nhóm làm mã sinh tự động.
+A dashboard compares commit counts, complexity, and bug counts across three teams to rank individual productivity. One team maintains a legacy payment system, one builds new UI, and one works with generated code.
 
-Hãy nêu những yếu tố gây sai lệch trong phép so sánh. Thiết kế lại mục tiêu dashboard theo hướng giúp tìm **hotspot bảo trì** và hỗ trợ quyết định cải tiến, thay vì chấm điểm con người.
+List factors distorting the comparison. Redesign the dashboard's goal toward finding **maintenance hotspots** and guiding improvements instead of grading people.
 
-Với mỗi tình huống, hãy diễn giải theo chuỗi: **số đo → phân bố → bối cảnh thay đổi → rủi ro nghiệp vụ → kiểm tra thủ công → hành động và cách xác minh**.
+For each scenario, reason through the chain: **metric → distribution → change context → business risk → manual inspection → action and verification**.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Độ phức tạp và phân bố các điểm khó hiểu** nên được dùng để tạo bản đồ hỗ trợ bảo trì, không phải bảng thành tích dựa trên một con số.
+**Complexity and distribution of hard-to-understand spots** should build a map supporting maintenance, not a single-number scoreboard.
 
-- Cyclomatic complexity phản ánh cấu trúc luồng điều khiển; cognitive complexity cố phản ánh chi phí đọc, đặc biệt khi có lồng nhau.
-- Kích thước, độ sâu, coupling, churn, lỗi và test bổ sung những chiều mà một chỉ số đơn lẻ không thấy.
-- Trung bình có thể che một số ít phương thức rất phức tạp. Hãy xem trung vị, đuôi phân bố, top-N và vị trí cụ thể.
-- Ưu tiên điều tra những nơi vừa khó hiểu vừa **thường xuyên thay đổi hoặc có tác động lớn**, thay vì chạy theo điểm cao nhất.
-- Giữ định nghĩa công cụ, phạm vi và thời gian đo nhất quán; mọi số liệu phải có nguồn và bối cảnh.
-- Refactor để làm quy tắc dễ hiểu và ít rủi ro hơn, không chỉ để kéo điểm xuống. Bảo vệ hành vi bằng test và xem tác động ở cấp luồng nghiệp vụ.
-- Dùng metrics như tín hiệu trao đổi trong nhóm; không suy trực tiếp chất lượng cá nhân hay xác suất lỗi từ điểm số.
+- Cyclomatic complexity reflects control-flow structure; cognitive complexity tries to reflect reading effort, especially nesting.
+- Size, nesting depth, coupling, churn, defects, and tests add dimensions a single metric misses.
+- Averages can hide a few highly complex methods. Inspect medians, distribution tails, top-N, and specific locations.
+- Prioritize inspecting areas that are both hard to understand and **frequently changing or high-impact**, rather than chasing the highest score.
+- Keep tool definitions, scopes, and timeframes consistent; every metric needs a source and context.
+- Refactor to make rules clearer and safer, not merely to pull scores down. Protect behavior with tests and evaluate impact across the business flow.
+- Use metrics as conversation signals within the team; never infer individual ability or bug probability straight from a score.
 
-Mục tiêu cuối cùng là biết **đoạn mã nào đang làm việc thay đổi trở nên khó khăn, vì sao nó khó và hành động nào thực sự cải thiện được tình hình**. Một tập chỉ số có giới hạn được hiểu đúng sẽ giúp nhóm tìm được những điểm đó sớm hơn.
+The ultimate goal is knowing **which code makes changes hard, why it is hard, and what action genuinely improves it**. A well-understood, bounded set of metrics helps teams locate those spots sooner.

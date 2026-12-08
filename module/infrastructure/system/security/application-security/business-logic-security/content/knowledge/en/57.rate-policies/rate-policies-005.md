@@ -1,153 +1,153 @@
-# Rate policy exception: quản lý ngoại lệ giới hạn tốc độ an toàn
+# Rate policy exception: managing rate limit exceptions safely
 
-## 1. Ngoại lệ là một quyết định nghiệp vụ có giới hạn
+## 1. An Exception Is a Bounded Business Decision
 
-Trong chương **Rate Policies**, rate policy exception là một quyết định cho phép áp dụng giới hạn tốc độ khác với chính sách mặc định trong một phạm vi cụ thể. Ví dụ: tăng tốc độ nhập dữ liệu cho một đối tác trong 15 phút, hỗ trợ một đợt chuyển đổi đã lên lịch hoặc cấp thêm năng lực tạm thời cho một tác vụ được phê duyệt.
+In the **Rate Policies** chapter, a rate policy exception is a decision allowing a rate limit different from the default policy to apply within a specific scope. For example: increasing data import throughput for a partner for 15 minutes, supporting a scheduled migration, or temporarily granting extra capacity for an approved task.
 
-Ngoại lệ không chỉ là cấu hình hiệu năng. Nó thay đổi khả năng tạo hành động, chiếm tài nguyên và tác động đến người dùng khác, nên phải được bảo vệ như một quyền nhạy cảm.
+An exception is not merely a performance setting. It alters the capacity to generate actions, consume resources, and affect other users, so it must be protected like a sensitive privilege.
 
-Ví dụ xuyên suốt:
+Running example:
 
 ~~~text
 Tenant: ACME
-Chủ thể: ứng dụng tích hợp CRM_SYNC
-Hành động: IMPORT_CUSTOMERS
-Mặc định: 10 request/giây, burst 20
-Ngoại lệ: 30 request/giây, burst 60
-Thời gian: 15 phút
-Phạm vi thay đổi: bucket tốc độ theo ứng dụng và hành động này
+Subject: integration application CRM_SYNC
+Action: IMPORT_CUSTOMERS
+Default: 10 requests/second, burst 20
+Exception: 30 requests/second, burst 60
+Duration: 15 minutes
+Change scope: rate bucket for this application and action
 
-Các kiểm soát vẫn giữ:
-  Quyền nhập dữ liệu vào dự án đích
-  Trần chung của tenant
-  Giới hạn tốc độ theo số bản ghi
-  Quota tổng số bản ghi trong kỳ
-  Giới hạn tác vụ đồng thời
-  Trần bảo vệ của nền tảng
+Controls that remain active:
+  Permission to import data into the target project
+  Shared tenant ceiling
+  Record-count rate limit
+  Total period record quota
+  Concurrent job limit
+  Platform protection ceiling
 ~~~
 
-Tăng tốc độ request không có nghĩa được nhập dữ liệu ngoài quyền hoặc bỏ giới hạn khối lượng công việc. Nếu mỗi request chứa nhiều bản ghi, bộ kiểm soát theo số bản ghi vẫn có thể là nút giới hạn thực tế.
+Increasing request rate does not mean importing data without authorization or bypassing workload limits. If each request contains many records, the record-count controller may still be the actual bottleneck.
 
-Mục tiêu của bài là thiết kế ngoại lệ sao cho có thể cấp đúng, áp dụng đúng, hết hạn đúng và thu hồi được; đồng thời ngăn client, retry hoặc thay đổi cấu hình biến nó thành đường bỏ qua các quy tắc nghiệp vụ.
+The goal of this lesson is to design exceptions so they can be granted properly, enforced properly, expired properly, and revoked, while preventing clients, retries, or configuration changes from turning them into a bypass around business rules.
 
-## 2. Phân biệt ngoại lệ với các cơ chế gần giống
+## 2. Distinguishing Exceptions from Similar Mechanisms
 
-| Cơ chế | Ý nghĩa | Ràng buộc quan trọng |
+| Mechanism | Meaning | Key Constraint |
 | --- | --- | --- |
-| Chính sách mặc định | Giới hạn thông thường cho một loại chủ thể và hành động | Phải có nguồn cấu hình tin cậy |
-| Ngoại lệ tạm thời | Thay một phần tham số trong phạm vi đã duyệt | Có chủ thể, mức trần, thời gian và lý do |
-| Thay đổi gói hoặc hợp đồng | Điều chỉnh quyền dài hạn | Đi qua luồng thương mại và quyền tương ứng |
-| Quota | Tổng quyền tiêu thụ tài nguyên theo một phạm vi/kỳ | Không tự tăng chỉ vì tốc độ tăng |
-| Concurrency limit | Số công việc cùng hoạt động | Không tương đương request/giây |
-| Miễn kiểm tra tùy ý | Bỏ qua toàn bộ kiểm soát | Không phải mô hình ngoại lệ có giới hạn |
+| Default policy | Normal limit for a type of subject and action | Must come from a trusted configuration source |
+| Temporary exception | Modifies a subset of parameters within an approved scope | Has subject, ceiling, duration, and justification |
+| Plan or contract change | Adjusts long-term entitlements | Goes through commercial workflows and matching permissions |
+| Quota | Total resource consumption entitlement over a scope/period | Does not automatically increase merely because rate increased |
+| Concurrency limit | Number of concurrently active jobs | Not equivalent to requests/second |
+| Arbitrary exemption | Skips all controls | Not a bounded exception model |
 
-Một cách triển khai nguy hiểm là thêm `if (isVip) return ALLOW;` trước mọi kiểm tra. Cách đó không cho biết bỏ qua giới hạn nào, đến khi nào hoặc ai đã duyệt.
+A dangerous implementation is adding `if (isVip) return ALLOW;` before all checks. That approach does not specify which limits are bypassed, until when, or who approved it.
 
-Trong bài, ngoại lệ là một **thay đổi tham số có phạm vi** của policy được chọn. Nó không tạo kết quả allow vô điều kiện.
+In this lesson, an exception is a **scoped parameter override** of the selected policy. It does not produce an unconditional allow result.
 
-### 2.1. Request rate và chi phí nghiệp vụ
+### 2.1. Request Rate vs. Business Cost
 
-Nếu mỗi request nhập tối đa 100 bản ghi, giới hạn 30 request/giây có thể tương ứng một lượng công việc lớn hơn nhiều so với request chỉ đọc một bản ghi.
+If each import request accepts up to 100 records, a 30 requests/second limit can correspond to a far larger workload than a request reading a single record.
 
-Cần phân biệt các meter:
+Distinguish the meters:
 
 ~~~text
-REQUEST_ATTEMPTS      : số lần gọi API
-CUSTOMER_IMPORT_ITEMS : số bản ghi được tiếp nhận xử lý
-ACTIVE_IMPORT_JOBS    : số tác vụ đang hoạt động
-PERIOD_IMPORT_QUOTA   : tổng số bản ghi trong kỳ
+REQUEST_ATTEMPTS      : number of API calls
+CUSTOMER_IMPORT_ITEMS : number of records admitted for processing
+ACTIVE_IMPORT_JOBS    : number of currently active jobs
+PERIOD_IMPORT_QUOTA   : total records in the period
 ~~~
 
-Ngoại lệ trên `REQUEST_ATTEMPTS` không thay đổi các meter khác trừ khi có quyết định riêng được phép. Batch, tham số lọc hoặc loại tác vụ không được dùng để biến một request được nới tốc độ thành công việc không giới hạn.
+An exception on `REQUEST_ATTEMPTS` does not alter other meters unless an explicit separate decision permits it. Batches, filter parameters, or job types must not turn a rate-raised request into unbounded work.
 
-## 3. Business invariants của một ngoại lệ
+## 3. Business Invariants of an Exception
 
-### 3.1. Đúng chủ thể, đúng hành động, đúng phạm vi
+### 3.1. Right Subject, Right Action, Right Scope
 
-Một ngoại lệ chỉ có hiệu lực khi đồng thời khớp:
+An exception is valid only when all of the following match simultaneously:
 
 ~~~text
 tenant
-subject hoặc service identity
+subject or service identity
 action/policy dimension
-resource scope nếu có
-phiên bản chính sách được phê duyệt
-khoảng thời gian hiệu lực
-trạng thái phê duyệt và thu hồi
+resource scope if applicable
+approved policy version
+validity time window
+approval and revocation state
 ~~~
 
-Ngoại lệ của CRM_SYNC không mặc nhiên áp dụng cho mọi ứng dụng trong ACME. Ngoại lệ cho nhập dữ liệu không áp dụng cho xuất dữ liệu hoặc thay quyền quản trị.
+An exception for CRM_SYNC does not automatically apply to every application in ACME. An exception for importing data does not apply to exporting data or changing admin permissions.
 
-Đối với tài nguyên cụ thể, quyền trên đối tượng vẫn được kiểm tra riêng. Khớp policy exception không chứng minh actor được thao tác tài nguyên đó.
+For specific resources, object-level authorization is still checked independently. Matching a policy exception does not prove the actor is allowed to operate on that resource.
 
-### 3.2. Chỉ thay đổi chiều chính sách đã được duyệt
+### 3.2. Only Modify the Approved Policy Dimension
 
-Quyết định cuối cùng có dạng:
+The final decision has the form:
 
 ~~~text
 allow =
-    xác thực hợp lệ
-    AND quyền trên đối tượng hợp lệ
-    AND trạng thái nghiệp vụ cho phép
-    AND quota còn đủ
-    AND concurrency được phép
-    AND mọi rate policy bắt buộc đều cho phép
+    valid authentication
+    AND valid object-level authorization
+    AND business state permits
+    AND sufficient remaining quota
+    AND concurrency permitted
+    AND all mandatory rate policies allow
 ~~~
 
-Ngoại lệ chỉ biến đổi policy thuộc chiều được cấp. Các kiểm soát còn lại tiếp tục được áp dụng theo phiên bản hiện hành.
+An exception transforms only the policy in the granted dimension. Remaining controls continue to apply under their current versions.
 
-Không lấy một giá trị min giữa các giới hạn khác đơn vị rồi cho rằng đã kết hợp đúng. Request/giây, bản ghi/giây và số job đồng thời cần những phép kiểm tra tương ứng.
+Do not take a minimum across limits with different units and assume they are properly combined. Requests/second, records/second, and concurrent jobs each require their corresponding checks.
 
-### 3.3. Có trần và thời hạn rõ ràng
+### 3.3. Clear Ceilings and Expiration
 
-Một ngoại lệ hữu hạn dùng khoảng:
+A bounded exception uses the interval:
 
 ~~~text
 starts_at <= decision_time < expires_at
 ~~~
 
-Tại đúng `expires_at`, ngoại lệ không còn được chọn. Worker cập nhật trạng thái chưa chạy không được kéo dài khoảng đó.
+At exactly `expires_at`, the exception is no longer selected. Status-update workers that have not yet run must not extend that window.
 
-Các tham số cần có giới hạn theo chính sách quản lý ngoại lệ:
+Parameters require bounds under the exception management policy:
 
-- Tốc độ tối đa và burst tối đa.
-- Thời lượng tối đa.
-- Phạm vi chủ thể và hành động được phép cấp.
-- Tổng mức tăng có thể chấp nhận cho tenant hoặc nhóm dịch vụ.
-- Người có thẩm quyền duyệt theo mức tăng và rủi ro.
+- Maximum rate and maximum burst.
+- Maximum duration.
+- Eligible subject and action scopes.
+- Maximum total increase acceptable for a tenant or service group.
+- Approval authority matched to the increase size and risk.
 
-Không diễn giải ngày hết hạn bị thiếu thành “không bao giờ hết hạn”. Một nhu cầu dài hạn nên được quản lý như thay đổi chính sách hoặc quyền chính thức, không bằng chuỗi ngoại lệ vô hạn không được xem xét.
+Do not interpret a missing expiration date as "never expires". Long-term needs should be managed as formal policy or entitlement changes, not via unreviewed chains of indefinite exceptions.
 
-### 3.4. Thay đổi không tạo thêm ngân sách ngoài quyết định
+### 3.4. Changes Must Not Mint Extra Budget Outside the Decision
 
-Cấp lại, bật tắt hoặc đổi revision của ngoại lệ không được tự làm đầy bucket. Nếu mỗi thay đổi policy tạo một bucket mới đầy token, người có khả năng yêu cầu nhiều ngoại lệ có thể liên tục nhận burst mới.
+Re-issuing, toggling, or changing an exception's revision must not automatically refill the bucket. If every policy change creates a fresh bucket full of tokens, someone able to request multiple exceptions can continuously obtain new bursts.
 
-Một request cũng không được chọn ngoại lệ nào còn nhiều token nhất hoặc cộng dồn mọi ngoại lệ đang khớp.
+Nor may a request pick whichever matching exception still has the most tokens left, or stack all matching exceptions together.
 
-Bộ đếm phải có danh tính ổn định theo meter và phạm vi nghiệp vụ. Revision và exception ID phục vụ quyết định chính sách, không mặc nhiên trở thành cách tạo một số dư mới.
+Counters must have a stable identity by meter and business scope. Revisions and exception IDs serve policy resolution, not as a backdoor to create a new balance.
 
-### 3.5. Quyết định có thể truy vết
+### 3.5. Decisions Must Be Traceable
 
-Mỗi ngoại lệ cần liên kết được:
+Each exception must link:
 
-- Ai đề nghị, ai duyệt và theo quyền nào.
-- Nội dung và phiên bản đã duyệt.
-- Thời gian bắt đầu, kết thúc và thu hồi.
-- Policy nguồn cùng các trần bắt buộc.
-- Các điểm thực thi đã nhận revision nào.
-- Các quyết định sử dụng ngoại lệ hoặc bị từ chối.
+- Who requested it, who approved it, and under what authority.
+- Approved content and version.
+- Start, end, and revocation timestamps.
+- Source policy along with mandatory ceilings.
+- Which revision each enforcement point received.
+- Decisions that applied or rejected the exception.
 
-Một chuỗi ghi chú “đã đồng ý tăng rate” không đủ xác định chính xác mức tăng và phạm vi đã được phép.
+A free-text note like "agreed to raise rate" is insufficient to specify the exact increase and permitted scope.
 
-## 4. Ranh giới tin cậy và mô hình đe dọa
+## 4. Trust Boundaries and Threat Model
 
-### 4.1. Client không được tự chọn trạng thái được miễn
+### 4.1. Clients Must Not Self-Select Exempt Status
 
-Các trường sau không phải bằng chứng:
+The following fields are not evidence:
 
 ~~~json
 {
-  "tenantId": "tenant-khac",
+  "tenantId": "other-tenant",
   "isInternal": true,
   "isVip": true,
   "rateLimitExempt": true,
@@ -157,119 +157,119 @@ Các trường sau không phải bằng chứng:
 }
 ~~~
 
-Client có thể yêu cầu một mức tăng, nhưng giá trị được phê duyệt và dùng để thực thi phải do server xác định từ dữ liệu có thẩm quyền.
+Clients may request an increase, but the approved value used for enforcement must be determined by the server from authoritative data.
 
-Một header `X-Rate-Exception: true` hoặc exception ID trong request không tự làm ngoại lệ hợp lệ. Resolver phải tự đối chiếu actor, tenant, action, scope và thời gian.
+A header `X-Rate-Exception: true` or an exception ID in the request does not make an exception valid. The resolver must independently verify actor, tenant, action, scope, and time.
 
-Nếu dùng IP làm một chiều nhận diện, chỉ dùng địa chỉ được xác định qua ingress/proxy tin cậy với quy tắc xử lý header rõ ràng. Không dùng một `X-Forwarded-For` do người gọi tùy ý gửi làm căn cứ cấp ngoại lệ.
+If IP is used as an identifying dimension, rely only on addresses determined through trusted ingress/proxies with clear header-handling rules. Do not use an arbitrary caller-sent `X-Forwarded-For` as grounds to grant an exception.
 
-### 4.2. Control plane và data plane có quyền khác nhau
+### 4.2. Control Plane and Data Plane Have Different Privileges
 
-**Control plane** tạo, phê duyệt, thay đổi và thu hồi ngoại lệ.
+The **control plane** creates, approves, modifies, and revokes exceptions.
 
-**Data plane** áp dụng chính sách cho các request hoặc công việc thực tế.
+The **data plane** applies policies to actual requests or jobs.
 
-Service được gọi API nhập dữ liệu không mặc nhiên được sửa policy giới hạn tốc độ. Người hỗ trợ xem cấu hình cũng không mặc nhiên được duyệt ngoại lệ.
+A service permitted to call the data import API is not automatically permitted to modify rate-limit policies. Support staff who can view configurations are not automatically permitted to approve exceptions.
 
-| Chủ thể | Khả năng minh họa | Điều kiện |
+| Principal | Illustrative Capability | Condition |
 | --- | --- | --- |
-| Người vận hành tenant | Đề nghị tăng rate | Đúng tenant và ứng dụng quản lý |
-| Người duyệt | Duyệt trong thẩm quyền | Đúng phạm vi, mức tăng và thời lượng |
-| Bộ thực thi | Đọc policy và tiêu thụ token | Không tự mở rộng spec đã duyệt |
-| Người ứng cứu | Thu hồi hoặc xử lý ngoại lệ khẩn | Có quyền chuyên biệt và audit |
-| Kiểm toán viên | Đọc quyết định và lịch sử | Có quyền đọc phạm vi liên quan |
+| Tenant operator | Request rate increase | Valid tenant and managed application |
+| Approver | Approve within authority | Valid scope, increase ceiling, and duration |
+| Enforcer | Read policy and consume tokens | Cannot widen the approved spec |
+| Responder | Revoke or handle emergency exceptions | Dedicated authority and audit |
+| Auditor | Read decisions and history | Read permission for relevant scope |
 
-Nếu chính sách yêu cầu tách người đề nghị và người duyệt, phải kiểm tra quan hệ đó trong lệnh phê duyệt. Có hai tên role khác nhau nhưng cùng một người thực hiện vẫn có thể vi phạm yêu cầu phân tách.
+If policy requires separation between requester and approver, enforce that relationship in the approval command. Two different role names held by the same person can still violate separation-of-duties requirements.
 
-### 4.3. Các hành vi lạm dụng điển hình
+### 4.3. Typical Abuse Behaviors
 
-| Hành vi | Lỗ hổng có thể bị khai thác | Kiểm soát |
+| Behavior | Exploitable Vulnerability | Control |
 | --- | --- | --- |
-| Đổi tenant hoặc subject | Ngoại lệ tra chỉ bằng ID | Phân quyền và khóa phạm vi tenant |
-| Gửi header nội bộ giả | Tin đầu vào từ client | Danh tính được xác thực, ingress tin cậy |
-| Dùng ngoại lệ nhập cho API khác | Match URL hoặc prefix quá rộng | Action/policy key chuẩn hóa phía server |
-| Xin nhiều ngoại lệ nhỏ | Cộng dồn hoặc chọn mức lớn nhất tùy ý | Quy tắc chồng lấp và ngân sách tổng |
-| Bật tắt liên tục | Mỗi revision tạo bucket đầy | Meter key ổn định và chuyển trạng thái bảo toàn |
-| Đổi API key | Bucket chỉ gắn với credential ngắn hạn | Chủ thể nghiệp vụ ổn định và trần cấp cha |
-| Sửa sau duyệt | Dấu duyệt không gắn nội dung | Spec bất biến hoặc revision/hash được duyệt |
-| Gọi lúc cache lỗi | Fail-open thành bỏ mọi kiểm tra | Fallback đã định nghĩa, giữ trần bắt buộc |
-| Gửi lại approve/extend | Retry cộng thêm thời hạn | Idempotency và định danh nghiệp vụ |
-| Hết hạn nhưng node giữ cache | Chỉ dựa trạng thái APPROVED | Predicate thời gian và kiểm soát phiên bản |
+| Swapping tenant or subject | Exception looked up by ID alone | Authorization and tenant-scope binding |
+| Sending spoofed internal headers | Trusting client input | Authenticated identity, trusted ingress |
+| Using import exception for another API | Overly broad URL or prefix matching | Server-canonicalized action/policy keys |
+| Requesting many small exceptions | Stacking or arbitrarily picking highest limit | Overlap rules and aggregate budgets |
+| Toggling on/off repeatedly | Each revision creates a full bucket | Stable meter key and state-preserving transitions |
+| Rotating API keys | Bucket bound only to short-lived credential | Stable business subject and parent ceilings |
+| Editing after approval | Approval sign-off not bound to content | Immutable spec or approved revision/hash |
+| Calling during cache errors | Fail-open skips all checks | Defined fallback preserving mandatory ceilings |
+| Resending approve/extend | Retries keep adding duration | Idempotency and business identity |
+| Expired yet node holds cache | Relying solely on APPROVED status | Time predicate and version control |
 
-### 4.4. Chuẩn hóa hành động trước khi match
+### 4.4. Canonicalize Actions Before Matching
 
-Một hành động nghiệp vụ có thể đi qua nhiều route, phiên bản API hoặc tác vụ nền. Nếu từng route dùng policy key khác nhau, người gọi có thể chia tải qua các đường tương đương.
+A business action can traverse multiple routes, API versions, or background tasks. If each route uses a different policy key, callers can split load across equivalent paths.
 
-Server nên ánh xạ request đã được phân loại sang action và meter chuẩn. Nội dung request có thể ảnh hưởng trọng số nhưng không được tự đặt tên meter để tránh bucket đang bị giới hạn.
+The server should map classified requests to canonical actions and meters. Request content can affect weights, but must not rename meters to dodge a throttled bucket.
 
-Không dùng một chuỗi URL chưa chuẩn hóa, một tên action do client khai báo hoặc một nhãn debug làm nguồn duy nhất cho quyết định ngoại lệ.
+Do not use an unnormalized URL string, a client-declared action name, or a debug label as the sole source for exception decisions.
 
-## 5. Vòng đời, phê duyệt và thay đổi ngoại lệ
+## 5. Lifecycle, Approval, and Modification of Exceptions
 
-### 5.1. State machine của quyết định
+### 5.1. Decision State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING: Gửi đề nghị
-    PENDING --> APPROVED: Duyệt spec cụ thể
-    PENDING --> REJECTED: Từ chối
-    APPROVED --> REVOKED: Thu hồi
-    APPROVED --> EXPIRED: Ghi nhận đã hết hạn
+    DRAFT --> PENDING: Submit request
+    PENDING --> APPROVED: Approve specific spec
+    PENDING --> REJECTED: Reject
+    APPROVED --> REVOKED: Revoke
+    APPROVED --> EXPIRED: Record expiration
     REJECTED --> [*]
     REVOKED --> [*]
     EXPIRED --> [*]
 ~~~
 
-`APPROVED` không đồng nghĩa có hiệu lực ở mọi thời điểm. Một ngoại lệ đã duyệt nhưng chưa đến `starts_at` không được dùng; ngoại lệ qua `expires_at` cũng không được dùng dù trạng thái chưa đổi.
+`APPROVED` does not mean active at all times. An approved exception before `starts_at` must not be used; an exception past `expires_at` must also not be used even if its status field has not yet changed.
 
-Việc triển khai xuống điểm thực thi có tiến độ riêng. “Đã duyệt trong database” và “mọi điểm thực thi đã nhận policy” không phải cùng một sự kiện.
+Propagation to enforcement points has its own timeline. "Approved in the database" and "all enforcement points have received the policy" are not the same event.
 
-### 5.2. Phê duyệt phải gắn với spec đầy đủ
+### 5.2. Approval Must Bind to the Full Spec
 
-Spec cần bao gồm tối thiểu:
+The spec must include at minimum:
 
 ~~~text
 tenant, subject, action, scope
 policy dimension
 base policy revision
-rate, burst và đơn vị
+rate, burst, and units
 starts_at, expires_at
-lý do và căn cứ năng lực
-các giới hạn có thể và không thể nới
+reason and capacity justification
+which limits can and cannot be relaxed
 ~~~
 
-Một dấu duyệt chỉ trên exception ID là không đủ nếu các trường trên còn được sửa trực tiếp.
+An approval stamp on the exception ID alone is insufficient if the fields above can still be edited directly.
 
-Có thể lưu một hash của spec chuẩn hóa cùng revision được duyệt. Hash giúp ràng buộc nội dung trong quy trình; nó không thay thế phân quyền, bảo vệ đường ghi hoặc chứng minh một actor bất kỳ có thẩm quyền duyệt.
+A hash of the canonicalized spec can be stored alongside the approved revision. Hashing binds content within the workflow; it does not replace authorization, write-path protection, or proving any given actor has approval authority.
 
-### 5.3. Sửa nội dung sau duyệt
+### 5.3. Modifying Content After Approval
 
-Nếu thay subject, action, rate, burst hoặc thời hạn:
+If subject, action, rate, burst, or expiration changes:
 
-1. Tạo revision/spec mới hoặc một quyết định mới.
-2. Đánh giá lại mức trần và thẩm quyền.
-3. Duyệt đúng nội dung mới.
-4. Kích hoạt theo quy tắc thay thế đã thiết kế.
-5. Giữ lịch sử của revision cũ.
+1. Create a new revision/spec or a new decision.
+2. Re-evaluate ceilings and approval authority.
+3. Approve the exact new content.
+4. Activate per the designed replacement rules.
+5. Retain history of the old revision.
 
-Không sửa `expires_at` tại chỗ mà vẫn giữ bằng chứng “đã duyệt” cũ như thể không có gì thay đổi.
+Do not mutate `expires_at` in place while keeping the old "approved" proof as if nothing changed.
 
-Gia hạn là một thay đổi cần thẩm quyền. Retry cùng lệnh gia hạn không được cộng thêm một khoảng thời gian mỗi lần.
+Extensions are changes requiring authority. Retrying the same extend command must not add another time increment each time.
 
-### 5.4. Phê duyệt không phải quyền dùng một lần
+### 5.4. Approval Is Not a Single-Use Entitlement
 
-Một ngoại lệ rate thường được dùng cho nhiều request trong khoảng hiệu lực. Không cần “tiêu thụ phê duyệt” sau request đầu tiên như một lệnh thanh toán một lần.
+A rate exception typically applies across many requests during its validity window. Do not "consume the approval" after the first request like a one-time payment command.
 
-Điều cần chống lặp là thao tác tạo, duyệt, gia hạn và các quyền lợi tăng ngân sách riêng nếu có. Việc sử dụng nhiều request vẫn bị kiểm soát bởi tốc độ, burst, quota và các giới hạn liên quan.
+What requires deduplication are operations to create, approve, extend, and any separate budget-increase grants if applicable. Using multiple requests remains governed by rate, burst, quotas, and related limits.
 
-Nhầm hai mô hình có thể gây hai lỗi ngược nhau: ngoại lệ hết tác dụng sau request đầu, hoặc một phê duyệt duy nhất được dùng để tạo vô hạn ngoại lệ mới.
+Confusing the two models causes opposite bugs: either the exception stops working after the first request, or a single approval is reused to spawn endless new exceptions.
 
-## 6. Mô hình dữ liệu và lệnh quản lý
+## 6. Data Model and Management Commands
 
-### 6.1. Một spec tối thiểu
+### 6.1. A Minimal Spec
 
-Lược đồ PostgreSQL minh họa cho ngoại lệ theo tenant, subject, action và một chiều policy:
+Illustrative PostgreSQL schema for exceptions by tenant, subject, action, and one policy dimension:
 
 ~~~sql
 CREATE TABLE rate_policy_exception (
@@ -308,29 +308,29 @@ CREATE TABLE rate_policy_exception (
 );
 ~~~
 
-Lược đồ ví dụ chọn chính sách tách người đề nghị và người duyệt. Nếu sản phẩm có quy tắc khác, phải mô hình hóa quyền tương ứng, không bỏ kiểm tra chỉ để một lệnh cụ thể chạy được.
+This example schema enforces separation between requester and approver. If the product follows different rules, model the corresponding authorization rather than dropping checks merely to make a particular command run.
 
-Các mức tối đa, thời lượng tối đa, tư cách người duyệt, resource scope và quyền với subject vẫn cần kiểm tra từ chính sách server. Khóa ngoại ghép cần giữ các quan hệ trong tenant phù hợp.
+Maximum limits, maximum duration, approver eligibility, resource scope, and subject permissions still require server-side policy checks. Composite foreign keys should preserve tenant-scoped relationships appropriately.
 
-Không dùng kiểu số thực nhị phân cho tham số nếu cần tính token chính xác theo đơn vị nhỏ nhất. Bộ thực thi có thể dùng fixed-point hoặc một biểu diễn số có độ chính xác đã định nghĩa.
+Do not use binary floating-point types for parameters if tokens must be computed accurately in smallest units. The enforcer can use fixed-point or a numeric representation with defined precision.
 
-### 6.2. Lệnh duyệt phải là một transaction
+### 6.2. The Approval Command Must Be a Transaction
 
-Luồng tham chiếu:
+Reference flow:
 
-1. Xác thực actor và quyền duyệt trong tenant.
-2. Nhận quyền xử lý idempotency.
-3. Khóa policy scope hoặc bản ghi điều phối cho phạm vi liên quan.
-4. Khóa exception và kiểm tra revision/trạng thái.
-5. Kiểm tra spec, giới hạn quản lý ngoại lệ và các ngoại lệ chồng lấp.
-6. Lưu bằng chứng duyệt đúng spec.
-7. Ghi revision policy mới và outbox triển khai.
-8. Ghi audit và kết quả idempotency.
-9. Commit rồi mới trả kết quả.
+1. Authenticate actor and verify approval authority within the tenant.
+2. Acquire idempotency processing ownership.
+3. Lock the policy scope or coordination record for the relevant scope.
+4. Lock the exception and verify revision/state.
+5. Validate spec, exception ceilings, and overlapping exceptions.
+6. Persist approval proof bound to the exact spec.
+7. Record the new policy revision and deployment outbox entry.
+8. Write audit and idempotency result.
+9. Commit before returning the result.
 
-Khóa riêng exception không ngăn hai exception khác ID được duyệt đồng thời cho cùng phạm vi. Cần một điểm điều phối chung hoặc ràng buộc tương đương để bảo vệ quy tắc chồng lấp và ngân sách tổng.
+Locking only the exception row does not prevent two exceptions with different IDs from being approved concurrently for the same scope. A shared coordination point or equivalent constraint is required to enforce overlap rules and total budgets.
 
-### 6.3. Mã giả tầng lệnh
+### 6.3. Command-Layer Pseudocode
 
 ~~~java
 ApprovalResult approve(Actor actor, ApproveExceptionCommand cmd, String key) {
@@ -377,6 +377,6 @@ ApprovalResult approve(Actor actor, ApproveExceptionCommand cmd, String key) {
 }
 ~~~
 
-Đây là mã giả. Các repository phải thật sự thực hiện giao thức khóa và tenant scope được mô tả. Nếu đọc scope trước khi khóa, cần kiểm tra nó không thay đổi như trong ví dụ; một thiết kế khác có thể dùng scope bất biến ngay từ khi tạo.
+This is pseudocode. Repositories must genuinely implement the described locking protocol and tenant scoping. If scope is read before locking, verify it has not changed as shown; an alternative design can make scope immutable from creation.
 
-Lời gọi ra hệ thống enforcement không nằm trong transaction SQL. Outbox làm thay đổi có thể chuyển giao và retry, nhưng không làm mọi điểm thực thi cập nhật tức thời.
+Calls to the enforcement system stay outside the SQL transaction. The outbox makes updates deliverable and retryable, but it does not make every enforcement point update instantaneously.

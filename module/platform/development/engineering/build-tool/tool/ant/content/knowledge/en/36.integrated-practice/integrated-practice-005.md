@@ -1,31 +1,31 @@
-# Thực hành: Tạo báo cáo JUnit Platform và đo độ bao phủ bằng công cụ ngoài với Apache Ant
+# Practice: Generating JUnit Platform Reports and Measuring Coverage with External Tools in Apache Ant
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Apache Ant có thể biên dịch source Java, gọi chương trình khác và gom file đầu ra vào các thư mục xác định. Tuy nhiên, **Ant không tự tạo dữ liệu về độ bao phủ mã nguồn**. Muốn vừa biết test nào đạt/thất bại, vừa biết phần mã nào được test thực thi, ta kết hợp:
+Apache Ant can compile Java sources, invoke external programs, and gather output files into defined directories. However, **Ant does not natively generate source code coverage data**. To know both which tests passed/failed and which parts of the code were executed by tests, we combine:
 
-- **JUnit Platform Console**: tìm và chạy các bài kiểm thử JUnit Jupiter, xuất **JUnit XML** để người dùng và nền tảng CI đọc kết quả.
-- **JaCoCo Java agent**: gắn vào JVM chạy test để thu dữ liệu thực thi dạng nhị phân `jacoco.exec`.
-- **JaCoCo CLI**: đọc `jacoco.exec` cùng classfiles và sourcefiles, tạo **coverage HTML, XML, CSV**.
-- **Apache Ant**: tổ chức target theo thứ tự, quản lý classpath, đường dẫn và chuyển kết quả test thành exit code cho CI.
+- **JUnit Platform Console**: discovers and runs JUnit Jupiter tests, outputting **JUnit XML** for developers and CI platforms to parse results.
+- **JaCoCo Java agent**: attaches to the test JVM to record binary execution data into `jacoco.exec`.
+- **JaCoCo CLI**: reads `jacoco.exec` alongside classfiles and sourcefiles to produce **HTML, XML, and CSV coverage reports**.
+- **Apache Ant**: sequences targets, manages classpaths and paths, and turns test outcomes into CI exit codes.
 
-Khi hoàn thành, một lệnh sẽ tạo cả hai nhóm báo cáo:
+When complete, a single command generates both sets of reports:
 
 ```bash
 ant -f build.xml clean verify
 ```
 
-| Nhóm đầu ra | Ví dụ | Nội dung |
+| Output Group | Example | Contents |
 |---|---|---|
-| **Báo cáo kết quả test** | `artifacts/reports/junit/TEST-*.xml` | Test case nào chạy, đạt, thất bại, thời lượng và lỗi. |
-| **Báo cáo coverage** | `artifacts/coverage/html/index.html` | Phần mã đã/ chưa chạy, theo package, class và source line. |
-| **Coverage cho máy đọc** | `artifacts/coverage/jacoco.xml` | Các counter JaCoCo để đưa vào dashboard CI/quality tool. |
-| **Dữ liệu trung gian** | `artifacts/coverage/jacoco.exec` | Dữ liệu do agent thu, dùng để dựng báo cáo. |
+| **Test result reports** | `artifacts/reports/junit/TEST-*.xml` | Which test cases ran, passed, failed, duration, and errors. |
+| **Coverage report** | `artifacts/coverage/html/index.html` | Executed vs. missed code by package, class, and source line. |
+| **Machine-readable coverage** | `artifacts/coverage/jacoco.xml` | JaCoCo counters for CI dashboards and quality tools. |
+| **Intermediate data** | `artifacts/coverage/jacoco.exec` | Agent-collected execution data used to generate reports. |
 
-**Test pass không có nghĩa coverage cao; coverage cao không chứng minh assertion đúng.** Hai phép quan sát bổ sung cho nhau. Đây là bài thực hành điều phối công cụ trong Ant, nên các thư viện và phiên bản công cụ cần được cung cấp rõ ràng, không giả định Ant đã cài sẵn JaCoCo.
+**Passing tests do not imply high coverage; high coverage does not prove assertions are correct.** These two observations complement each other. Since this exercise focuses on orchestrating tools in Ant, tool libraries and versions must be explicitly supplied rather than assuming Ant ships with JaCoCo preinstalled.
 
 ```text
-Source + JUnit test + JAR công cụ cố định phiên bản
+Sources + JUnit tests + Version-pinned tool JARs
                         |
                         v
                 Ant compile-main
@@ -34,8 +34,8 @@ Source + JUnit test + JAR công cụ cố định phiên bản
                 Ant compile-tests
                         |
                         v
-             JVM chạy JUnit Platform
-             (có JaCoCo Java agent)
+             JVM running JUnit Platform
+             (with JaCoCo Java agent)
                  /             \
                 v               v
          JUnit XML          jacoco.exec
@@ -47,14 +47,14 @@ Source + JUnit test + JAR công cụ cố định phiên bản
                      Coverage HTML/XML/CSV
                                 |
                                 v
-                Ant verify kiểm tra exit code
+                Ant verify checks exit code
 ```
 
-## 2. Môi trường và các JAR cần chuẩn bị
+## 2. Environment and Required JARs
 
-Ví dụ dùng **JDK 17**, **Apache Ant 1.10.x** có hỗ trợ `<javac release="17">`, **JUnit Platform Console Standalone 1.10.2** và **JaCoCo 0.8.12**. Đây là các phiên bản minh họa được ghim để tái hiện thực hành; trước khi áp dụng vào dự án mới, hãy kiểm tra phiên bản JDK, Ant, JUnit và JaCoCo đang được tổ chức hỗ trợ, thay vì coi đây là bản mới nhất.
+This example uses **JDK 17**, **Apache Ant 1.10.x** supporting `<javac release="17">`, **JUnit Platform Console Standalone 1.10.2**, and **JaCoCo 0.8.12**. These are pinned illustrative versions for reproducing the exercise; before adopting them in a new project, check which JDK, Ant, JUnit, and JaCoCo versions your organization supports rather than treating these as the latest releases.
 
-Các tọa độ Maven:
+Maven coordinates:
 
 ```text
 org.junit.platform:junit-platform-console-standalone:1.10.2
@@ -62,7 +62,7 @@ org.jacoco:org.jacoco.agent:0.8.12:runtime
 org.jacoco:org.jacoco.cli:0.8.12:nodeps
 ```
 
-Đặt file đã tải ở:
+Place downloaded files at:
 
 ```text
 tools/
@@ -73,7 +73,7 @@ tools/
     └── org.jacoco.cli-0.8.12-nodeps.jar
 ```
 
-Có thể lấy các JAR này từ kho Maven Central. Với máy có Bash và `curl`, các lệnh sau tạo đúng cấu trúc trên:
+These JARs can be retrieved from Maven Central. On systems with Bash and `curl`, the following commands create the exact structure above:
 
 ```bash
 mkdir -p tools/junit tools/jacoco
@@ -91,11 +91,11 @@ curl -fL --retry 3 \
   https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.12/org.jacoco.cli-0.8.12-nodeps.jar
 ```
 
-Lệnh tải chỉ là cách chuẩn bị thủ công. Trong CI thật, nên dùng kho dependency đáng tin cậy, khóa phiên bản và **xác minh checksum** trước khi chạy; tránh tải artifact theo nhãn `latest`. JaCoCo **agent** có nhiệm vụ đo trong JVM, còn JaCoCo **CLI** dựng báo cáo từ dữ liệu đã đo. Không thể thay một JAR cho JAR kia.
+Download commands are only manual preparation steps. In real CI, use a trusted dependency repository, lock versions, and **verify checksums** before execution; avoid fetching artifacts tagged `latest`. The JaCoCo **agent** instruments execution inside the JVM, while the JaCoCo **CLI** generates reports from collected data. Neither JAR can substitute for the other.
 
-## 3. Cấu trúc dự án và bài kiểm thử JUnit Jupiter
+## 3. Project Structure and JUnit Jupiter Tests
 
-Cây file ban đầu:
+Initial file tree:
 
 ```text
 ant-junit-coverage/
@@ -129,7 +129,7 @@ public final class DiscountCalculator {
 }
 ```
 
-Phương thức có hai đường đi: khách hàng thành viên được giảm giá, khách thường giữ giá gốc. Ta có thể đo **branch coverage** bằng cách kiểm tra cả hai trường hợp.
+The method has two branches: member customers receive a discount, while regular customers pay the original price. We can observe **branch coverage** by testing both cases.
 
 File `src/test/java/example/DiscountCalculatorTest.java`:
 
@@ -154,26 +154,26 @@ class DiscountCalculatorTest {
 }
 ```
 
-Đây là **JUnit Jupiter** (`org.junit.jupiter.api`) chạy trên JUnit Platform. JAR Console Standalone chứa API, engine và launcher cần cho ví dụ. Không dùng task `<junit>` truyền thống của Ant rồi mặc định nó sẽ chạy JUnit 5: task đó chủ yếu dành cho cơ chế JUnit cũ. Ant cũng có task `<junitlauncher>` cho JUnit Platform ở các bản phù hợp, nhưng bài này dùng **ConsoleLauncher như công cụ ngoài** để thấy rõ cách Ant truyền classpath, tham số báo cáo và JaCoCo agent.
+This is **JUnit Jupiter** (`org.junit.jupiter.api`) running on JUnit Platform. The Console Standalone JAR provides the API, engine, and launcher needed for this example. Do not use Ant's traditional `<junit>` task expecting it to run JUnit 5 by default: that task is primarily designed for older JUnit mechanisms. Ant also offers `<junitlauncher>` for JUnit Platform in newer versions, but this lesson uses **ConsoleLauncher as an external tool** to clearly show how Ant passes classpaths, reporting flags, and the JaCoCo agent.
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 /build/
 /artifacts/
 ```
 
-`build/` chứa class biên dịch; `artifacts/` chứa báo cáo do job tạo. Không commit các đầu ra có thể sinh lại vào repository. Thư mục `tools/` là đầu vào chứa công cụ đã được chuẩn bị; quy định riêng của dự án sẽ quyết định tải trên CI hay lưu vào kho artifact/dependency nội bộ.
+`build/` holds compiled classes; `artifacts/` holds job-generated reports. Never commit regenerable outputs to the repository. `tools/` holds pre-provisioned tool inputs; project policy determines whether CI downloads them on demand or stores them in an internal artifact/dependency store.
 
-## 4. Viết `build.xml` hoàn chỉnh
+## 4. Writing the Complete `build.xml`
 
-Các target được thiết kế sao cho **ngay cả khi test assertion thất bại, JaCoCo vẫn có cơ hội dựng báo cáo**, sau đó Ant mới trả lỗi cho CI. File minh họa:
+Targets are structured so that **even when a test assertion fails, JaCoCo still gets a chance to generate reports** before Ant returns an error to CI. Example file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-junit-coverage" default="verify" basedir=".">
 
-    <!-- Source và JAR công cụ -->
+    <!-- Sources and tool JARs -->
     <property name="src.main.dir" location="src/main/java"/>
     <property name="src.test.dir" location="src/test/java"/>
     <property name="junit.console.jar"
@@ -183,12 +183,12 @@ Các target được thiết kế sao cho **ngay cả khi test assertion thất 
     <property name="jacoco.cli.jar"
               location="tools/jacoco/org.jacoco.cli-0.8.12-nodeps.jar"/>
 
-    <!-- File class trung gian -->
+    <!-- Intermediate class files -->
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="test.classes.dir" location="${build.dir}/test-classes"/>
 
-    <!-- Báo cáo có thể tải/lưu từ CI -->
+    <!-- Reports for CI upload/archival -->
     <property name="artifacts.dir" location="artifacts"/>
     <property name="junit.reports.dir"
               location="${artifacts.dir}/reports/junit"/>
@@ -202,7 +202,7 @@ Các target được thiết kế sao cho **ngay cả khi test assertion thất 
     <property name="coverage.csv.file"
               location="${coverage.dir}/jacoco.csv"/>
 
-    <!-- Kiểm tra dependencies trước khi biên dịch. -->
+    <!-- Check dependencies before compiling. -->
     <target name="check-tools">
         <available file="${junit.console.jar}" type="file"
                    property="junit.console.exists"/>
@@ -211,11 +211,11 @@ Các target được thiết kế sao cho **ngay cả khi test assertion thất 
         <available file="${jacoco.cli.jar}" type="file"
                    property="jacoco.cli.exists"/>
         <fail unless="junit.console.exists"
-              message="Thiếu JUnit Platform Console Standalone JAR"/>
+              message="Missing JUnit Platform Console Standalone JAR"/>
         <fail unless="jacoco.agent.exists"
-              message="Thiếu JaCoCo runtime agent JAR"/>
+              message="Missing JaCoCo runtime agent JAR"/>
         <fail unless="jacoco.cli.exists"
-              message="Thiếu JaCoCo CLI nodeps JAR"/>
+              message="Missing JaCoCo CLI nodeps JAR"/>
     </target>
 
     <target name="prepare" depends="check-tools">
@@ -248,7 +248,7 @@ Các target được thiết kế sao cho **ngay cả khi test assertion thất 
         </javac>
     </target>
 
-    <!-- Chạy JUnit Platform trong JVM riêng có JaCoCo agent. -->
+    <!-- Run JUnit Platform in a forked JVM with JaCoCo agent. -->
     <target name="run-tests" depends="compile-tests">
         <java classname="org.junit.platform.console.ConsoleLauncher"
               fork="true"
@@ -272,12 +272,12 @@ Các target được thiết kế sao cho **ngay cả khi test assertion thất 
         </java>
     </target>
 
-    <!-- Dùng CLI để đổi jacoco.exec thành báo cáo đọc được. -->
+    <!-- Use CLI to convert jacoco.exec into readable reports. -->
     <target name="coverage-report" depends="run-tests">
         <available file="${jacoco.exec.file}" type="file"
                    property="jacoco.exec.exists"/>
         <fail unless="jacoco.exec.exists"
-              message="Thiếu jacoco.exec: xem trạng thái JVM test/agent"/>
+              message="Missing jacoco.exec: check test JVM/agent status"/>
 
         <java jar="${jacoco.cli.jar}"
               fork="true"
@@ -297,13 +297,13 @@ Các target được thiết kế sao cho **ngay cả khi test assertion thất 
         </java>
     </target>
 
-    <!-- Test không đạt => báo lỗi cho CI sau khi thử sinh report. -->
+    <!-- Failing tests => report error to CI after attempting report generation. -->
     <target name="verify" depends="coverage-report">
         <condition property="tests.passed">
             <equals arg1="${tests.exit.code}" arg2="0"/>
         </condition>
         <fail unless="tests.passed"
-              message="JUnit Platform thất bại hoặc không tìm thấy test"/>
+              message="JUnit Platform failed or no tests were found"/>
         <echo message="JUnit XML: ${junit.reports.dir}"/>
         <echo message="Coverage HTML: ${coverage.html.dir}/index.html"/>
     </target>
@@ -315,46 +315,46 @@ Các target được thiết kế sao cho **ngay cả khi test assertion thất 
 </project>
 ```
 
-Ví dụ cố ý dùng `location` cho đường dẫn và các `<arg>` riêng lẻ. Ant sẽ xử lý path của Java classpath theo hệ điều hành đang chạy, thay vì phải tự ghép dấu `;` trên Windows hoặc `:` trên Linux/macOS. Mọi đầu ra được dẫn xuất từ `basedir`; không hardcode thư mục của một máy phát triển.
+The example intentionally uses `location` for paths and separate `<arg>` elements. Ant handles OS-specific Java classpath formatting automatically instead of manually joining `;` on Windows or `:` on Linux/macOS. Every output path derives from `basedir`; no developer machine directories are hardcoded.
 
-### 4.1. Compile main và test cần classpath khác nhau
+### 4.1. Compiling Main and Test Code Requires Different Classpaths
 
-Mã nguồn chính `DiscountCalculator.java` không phụ thuộc JUnit, nên target `compile-main` chỉ cần JDK. Target `compile-tests` cần cả class ứng dụng và JUnit API để biên dịch các import như `org.junit.jupiter.api.Test`. Vì JAR Console Standalone trong ví dụ có JUnit API, nó được đưa vào classpath test.
+The production source `DiscountCalculator.java` has no JUnit dependency, so `compile-main` needs only the JDK. `compile-tests` needs both application classes and JUnit APIs to compile imports such as `org.junit.jupiter.api.Test`. Because the Console Standalone JAR includes JUnit APIs, it is placed on the test classpath.
 
-`debug="true"` và `debuglevel="lines,source"` giúp compiler lưu thông tin số dòng trong file class. Nhờ đó JaCoCo có thể liên kết bytecode với source để tô màu line coverage trên trang HTML. Nếu class được biên dịch thiếu thông tin dòng, số liệu instruction có thể còn nhưng HTML không thể hiện số dòng như mong muốn.
+`debug="true"` and `debuglevel="lines,source"` instruct the compiler to embed line-number information into class files. This allows JaCoCo to map bytecode back to source lines and highlight line coverage in HTML reports. If classes are compiled without line info, instruction metrics may still appear, while HTML source line highlighting will not render as expected.
 
-### 4.2. Vì sao JVM chạy test phải được fork?
+### 4.2. Why Must the Test JVM Be Forked?
 
-JaCoCo thu coverage theo cơ chế **Java instrumentation agent**, được JVM nạp bằng tùy chọn:
+JaCoCo collects coverage using a **Java instrumentation agent**, loaded by the JVM via:
 
 ```text
--javaagent:<đường-dẫn-agent.jar>=destfile=<đường-dẫn-jacoco.exec>,append=false
+-javaagent:<path-to-agent.jar>=destfile=<path-to-jacoco.exec>,append=false
 ```
 
-Target `run-tests` đặt `fork="true"` để JVM test được khởi động với agent riêng. Nếu chỉ gắn agent cho tiến trình Ant mà test chạy trong JVM khác, dữ liệu thu được sẽ không phản ánh chương trình cần kiểm tra.
+The `run-tests` target sets `fork="true"` so the test JVM starts with its own agent. Attaching the agent only to Ant's process while tests run in a separate JVM would mean collected data does not reflect the program under test.
 
-Tham số `destfile` chỉ nơi ghi `jacoco.exec`. `append=false` giúp tránh trộn số liệu của lượt chạy hiện tại với lượt cũ; lệnh `clean verify` còn xóa toàn bộ báo cáo cũ trước khi tạo lại. `jacoco.exec` là **dữ liệu nhị phân**, không phải XML hoặc HTML. JaCoCo thường ghi file lúc JVM kết thúc bình thường; nếu tiến trình bị kill hoặc crash, báo cáo có thể thiếu.
+The `destfile` parameter specifies where `jacoco.exec` is written. `append=false` avoids mixing data from the current run with older runs; `clean verify` also deletes all prior reports before regenerating them. `jacoco.exec` is **binary data**, not XML or HTML. JaCoCo normally flushes the file when the JVM exits normally; if the process is killed or crashes, the report data may be incomplete.
 
-### 4.3. JUnit Platform tạo test report như thế nào?
+### 4.3. How Does JUnit Platform Generate Test Reports?
 
-Các đối số của ConsoleLauncher là:
+ConsoleLauncher arguments:
 
 ```text
 execute
 --scan-class-path
 --fail-if-no-tests
---reports-dir <đường-dẫn>
+--reports-dir <path>
 ```
 
-`execute` là lệnh chạy test trong ConsoleLauncher của phiên bản minh họa. `--scan-class-path` tìm các lớp test trên classpath. `--fail-if-no-tests` tránh tình huống pipeline xanh dù không phát hiện một bài kiểm thử nào. `--reports-dir` đặt vị trí ghi test report XML.
+`execute` is the test execution subcommand in this ConsoleLauncher version. `--scan-class-path` discovers test classes on the classpath. `--fail-if-no-tests` prevents a pipeline from turning green when zero tests were discovered. `--reports-dir` sets the output directory for XML test reports.
 
-File XML thường mang dạng `TEST-*.xml`; tên cụ thể phụ thuộc engine/listener và phiên bản, nên CI nên cấu hình glob thích hợp. Nếu launcher không tìm thấy test do tên package, classpath hoặc test engine sai, cần xử lý nguyên nhân thay vì coi “0 test, 0 failure” là thành công.
+XML files typically follow the pattern `TEST-*.xml`; exact filenames depend on the engine/listener and version, so CI should configure an appropriate glob. If the launcher discovers no tests due to wrong package names, classpath, or test engine, fix the root cause instead of treating "0 tests, 0 failures" as success.
 
-Vì task `<java>` sử dụng `resultproperty="tests.exit.code"` và `failonerror="false"`, Ant **ghi lại exit code** nhưng không dừng ngay nếu một assertion thất bại. Các target phụ thuộc tiếp theo vẫn có thể tạo coverage. Target `verify` cuối cùng so sánh mã thoát với `0` và gọi `<fail>` khi test không đạt; vì vậy trạng thái CI không bị che giấu.
+Because `<java>` uses `resultproperty="tests.exit.code"` and `failonerror="false"`, Ant **captures the exit code** without halting immediately on assertion failures. Subsequent dependent targets can still generate coverage reports. Finally, `verify` compares the exit code to `0` and calls `<fail>` if tests failed, ensuring CI status is never hidden.
 
-### 4.4. JaCoCo CLI cần nhiều hơn `jacoco.exec`
+### 4.4. JaCoCo CLI Needs More Than `jacoco.exec`
 
-`jacoco.exec` chỉ chứa dữ liệu thực thi; CLI cần đọc file class để xác định class/method/line/branch nào được bao phủ. Lệnh tương đương:
+`jacoco.exec` holds execution probes only; the CLI must read classfiles to determine which classes, methods, lines, and branches were covered. Equivalent command:
 
 ```text
 java -jar org.jacoco.cli-0.8.12-nodeps.jar report jacoco.exec
@@ -365,20 +365,20 @@ java -jar org.jacoco.cli-0.8.12-nodeps.jar report jacoco.exec
      --csv artifacts/coverage/jacoco.csv
 ```
 
-| Đối số | Tác dụng |
+| Argument | Effect |
 |---|---|
-| `report jacoco.exec` | Phân tích dữ liệu từ agent. |
-| `--classfiles build/classes` | Cung cấp bytecode của **ứng dụng** tương ứng với lần chạy test. |
-| `--sourcefiles src/main/java` | Cung cấp mã nguồn để hiển thị line coverage. |
-| `--html ...` | Sinh report web, có trang `index.html`. |
-| `--xml ...` | Sinh report máy đọc để tích hợp dashboard/CI. |
-| `--csv ...` | Sinh số liệu ở dạng bảng CSV. |
+| `report jacoco.exec` | Analyzes execution data from the agent. |
+| `--classfiles build/classes` | Supplies **application** bytecode matching the test run. |
+| `--sourcefiles src/main/java` | Supplies source code to display line-level coverage. |
+| `--html ...` | Generates web report containing `index.html`. |
+| `--xml ...` | Generates machine-readable report for CI/dashboard integration. |
+| `--csv ...` | Generates tabular metrics in CSV format. |
 
-Ta cố ý **không** truyền `build/test-classes` vào `--classfiles`, vì mục tiêu là đo độ bao phủ mã ứng dụng, không tính cả lớp test vào mẫu số. Với một module thực tế có nhiều thư mục class, khai báo đúng các đầu ra ứng dụng tương ứng. Nếu classfiles khác phiên bản class đã chạy, kết quả không đáng tin cậy.
+We intentionally **omit** `build/test-classes` from `--classfiles`, because the goal is measuring coverage of application code, not counting test classes in the denominator. In a real multi-module setup, pass the corresponding application class outputs. If classfiles differ from the bytecode that actually executed, results become unreliable.
 
-## 5. Chạy thực hành và tìm báo cáo
+## 5. Running the Practice and Locating Reports
 
-Từ gốc repository:
+From the repository root:
 
 ```bash
 ant -version
@@ -386,7 +386,7 @@ java -version
 ant -f build.xml clean verify
 ```
 
-Sau lượt chạy thông thường, có thể thấy:
+After a normal run, you will find:
 
 ```text
 build/
@@ -395,7 +395,7 @@ build/
 
 artifacts/
 ├── reports/junit/
-│   └── TEST-*.xml                  # tên thực tế tùy engine/listener
+│   └── TEST-*.xml                  # actual filename depends on engine/listener
 └── coverage/
     ├── jacoco.exec
     ├── jacoco.xml
@@ -405,11 +405,11 @@ artifacts/
         └── ...
 ```
 
-Mở `artifacts/coverage/html/index.html` bằng trình duyệt để đi từ tổng quan xuống package, class và source line. Đọc `artifacts/reports/junit/TEST-*.xml` bằng editor hoặc import vào CI để thấy số test, thời lượng và các failure. Đừng nhầm JUnit XML với `jacoco.xml`: chúng là **hai schema khác nhau** và được các công cụ khác nhau tiêu thụ.
+Open `artifacts/coverage/html/index.html` in a browser to drill down from overview to package, class, and source line. Inspect `artifacts/reports/junit/TEST-*.xml` in an editor or import it into CI to view test counts, durations, and failures. Do not confuse JUnit XML with `jacoco.xml`: they are **two different schemas** consumed by different tools.
 
-### 5.1. Thử một test thất bại
+### 5.1. Testing a Failing Test Case
 
-Đổi tạm assertion:
+Temporarily change an assertion:
 
 ```java
 @Test
@@ -418,43 +418,43 @@ void appliesDiscountToMember() {
 }
 ```
 
-Sau đó chạy lại `ant -f build.xml clean verify`. Kết quả thực tế là `90` nên test thất bại. Với thiết kế target đã chọn:
+Then re-run `ant -f build.xml clean verify`. The actual result is `90`, so the test fails. With the chosen target design:
 
-1. JUnit Platform báo failure và cố ghi XML.
-2. `run-tests` ghi exit code khác `0` vào property thay vì dừng ngay.
-3. `coverage-report` cố tạo JaCoCo HTML/XML từ dữ liệu agent.
-4. `verify` mới trả lỗi cho Ant/CI, giúp job hiển thị trạng thái thất bại chính xác.
+1. JUnit Platform reports a failure and attempts to write XML.
+2. `run-tests` stores the non-zero exit code in a property instead of aborting right away.
+3. `coverage-report` attempts to produce JaCoCo HTML/XML from agent data.
+4. `verify` then returns an error to Ant/CI, ensuring the job reports failure accurately.
 
-Khôi phục assertion về `90` sau khi quan sát. Nếu lỗi xảy ra từ trước khi test JVM chạy — chẳng hạn thiếu JAR, lỗi compiler, lỗi kích hoạt agent — thì `jacoco.exec` hoặc XML có thể chưa tồn tại. Không nên giả định mọi failure đều tạo đủ hai báo cáo; log của Ant/CI khi đó là nguồn chẩn đoán đầu tiên.
+Restore the assertion to `90` after observing. If an error occurs before the test JVM runs—such as a missing JAR, compiler error, or agent startup failure—`jacoco.exec` or XML files may not exist. Never assume every failure produces both reports; Ant/CI logs remain the primary diagnostic source in those cases.
 
-## 6. Đo branch coverage thay vì chỉ nhìn test PASS
+## 6. Measuring Branch Coverage Rather Than Only Checking Test PASS
 
-Trong `DiscountCalculator.finalPrice` có một nhánh `if (member)` với kết quả đúng và sai. Hai test ban đầu cho phép quan sát cả hai đường đi. Hãy tạm bỏ test `keepsPriceForRegularCustomer`, giữ một test thành viên, rồi chạy:
+`DiscountCalculator.finalPrice` contains an `if (member)` branch with true and false outcomes. The two initial tests exercise both paths. Temporarily remove `keepsPriceForRegularCustomer`, keeping only the member test, and run:
 
 ```bash
 ant -f build.xml clean verify
 ```
 
-JUnit có thể vẫn báo PASS vì test còn lại đúng, nhưng nhánh dành cho khách thường không được thực thi. Trang HTML coverage sẽ cho thấy vùng code còn thiếu. Khôi phục test thứ hai, chạy lại build sạch và so sánh các counter.
+JUnit still reports PASS because the remaining test succeeds, yet the regular-customer branch was never executed. The HTML coverage page highlights the uncovered code region. Restore the second test, run a clean build again, and compare counters.
 
-Các chỉ số JaCoCo phổ biến:
+Common JaCoCo metrics:
 
-| Counter | Điều được đo | Ý nghĩa |
+| Counter | What Is Measured | Meaning |
 |---|---|---|
-| **INSTRUCTION** | Instruction bytecode đã/chưa được thực thi | Thể hiện mức độ thực thi theo JVM bytecode. |
-| **LINE** | Dòng source được liên kết với instruction đã/chưa chạy | Giúp tìm dòng chưa được test đi qua. |
-| **BRANCH** | Nhánh quyết định đã/chưa đi qua | Một `if` có thể được chạy nhưng chỉ theo một hướng. |
-| **METHOD** | Method được gọi hoặc không | Dễ tìm những method chưa được kích hoạt. |
-| **CLASS** | Class đã/chưa được thực thi | Bao phủ theo phạm vi class. |
-| **COMPLEXITY** | Độ phức tạp chu trình và phần được bao phủ theo mô hình JaCoCo | Gợi ý khu vực có nhiều trường hợp logic cần kiểm thử. |
+| **INSTRUCTION** | Executed vs. missed bytecode instructions | Shows execution coverage at JVM bytecode level. |
+| **LINE** | Source lines linked to executed/missed instructions | Helps locate lines never reached by tests. |
+| **BRANCH** | Decision branches taken/missed | An `if` statement may execute, yet only follow one path. |
+| **METHOD** | Methods invoked or never invoked | Quickly reveals unexercised methods. |
+| **CLASS** | Classes executed/not executed | Coverage at class granularity. |
+| **COMPLEXITY** | Cyclomatic complexity and covered portion per JaCoCo's model | Highlights logic-heavy areas needing thorough testing. |
 
-Ví dụ **giả định** một đoạn `jacoco.xml` có counter:
+Suppose a **hypothetical** `jacoco.xml` snippet contains the counter:
 
 ```xml
 <counter type="LINE" missed="2" covered="6"/>
 ```
 
-Tỷ lệ tương ứng là:
+The corresponding ratio is:
 
 ```text
 covered / (covered + missed) * 100
@@ -462,39 +462,39 @@ covered / (covered + missed) * 100
        = 75%
 ```
 
-Các số này chỉ minh họa công thức, **không phải dự báo chính xác coverage của ví dụ Java**. Compiler, cấu trúc bytecode và cách JaCoCo tính counter quyết định số liệu thực tế. Không tính coverage bằng số dòng văn bản của file Java một cách thủ công.
+These numbers illustrate the formula only, **not an exact prediction of coverage for the Java example**. The compiler, bytecode structure, and JaCoCo's counter calculations determine actual figures. Do not compute coverage manually by counting text lines in Java files.
 
-**100% line coverage không nhất thiết là 100% branch coverage.** Một dòng chứa điều kiện có thể được chạy mà chưa đi qua tất cả kết quả true/false. Ngay cả 100% các counter cũng không tự khẳng định nghiệp vụ đúng: test có thể thiếu assertion về giá trị biên, exception hoặc điều kiện đồng thời.
+**100% line coverage does not guarantee 100% branch coverage.** A line containing a conditional can execute without traversing both true and false outcomes. Even 100% across all counters does not prove business logic is correct: tests might still lack boundary assertions, exception checks, or concurrency cases.
 
-## 7. Đồng nhất phiên bản class và dữ liệu coverage
+## 7. Keeping Class Versions and Coverage Data Consistent
 
-JaCoCo agent đo các class thực sự được JVM nạp. Khi sinh báo cáo, CLI đọc classfiles để ánh xạ các probe, dòng và nhánh. Nếu bạn **thay source, biên dịch lại class sau khi test nhưng trước khi sinh report**, `jacoco.exec` có thể không còn khớp với bytecode mới.
+The JaCoCo agent instruments the exact classes loaded by the JVM. When generating reports, the CLI reads classfiles to map probes, lines, and branches. If you **modify sources and recompile classes after running tests but before generating the report**, `jacoco.exec` may no longer match the new bytecode.
 
-Quy trình an toàn cho một lượt build:
+Safe workflow for a single build run:
 
 ```text
-clean output cũ
+clean old outputs
       |
       v
-compile source và test
+compile sources and tests
       |
       v
-chạy test với JaCoCo agent
+run tests with JaCoCo agent
       |
       v
-đọc chính classfiles vừa được chạy để sinh report
+read exact classfiles that were executed to generate report
       |
       v
-kiểm tra test gate và lưu artifact của cùng một run
+check test gate and save artifacts from the same run
 ```
 
-Với nhiều module, chọn đúng classfiles của từng module; nếu gộp nhiều `.exec`, phải quản lý phiên bản, tiến trình và cách merge. Trong ví dụ, `append=false` cùng `clean` tránh việc kết quả cũ làm sai lệch số liệu.
+With multiple modules, point to each module's matching classfiles; when merging multiple `.exec` files, manage versions, processes, and merge steps carefully. In this example, `append=false` combined with `clean` prevents old data from skewing metrics.
 
-JaCoCo chỉ quan sát **JVM được gắn agent**. Nếu test kích hoạt ứng dụng trên một server JVM khác hoặc tạo child process chạy mã cần đo, agent của JVM chạy ConsoleLauncher không tự theo dõi toàn bộ mã ở tiến trình đó. Để đo server, cần instrument đúng tiến trình chạy server và thiết kế thu thập dữ liệu tương ứng.
+JaCoCo only observes **JVMs attached to the agent**. If a test launches the application on another server JVM or spawns a child process running code under test, the ConsoleLauncher JVM's agent does not automatically track code in that external process. To measure a server, instrument the server process itself and design corresponding data collection.
 
-## 8. Đưa báo cáo lên CI/CD
+## 8. Publishing Reports in CI/CD
 
-Khi chạy pipeline, nên lưu XML JUnit và báo cáo JaCoCo dưới dạng artifact ngay cả khi test thất bại. Ví dụ một phần workflow GitHub Actions sau khi repository hoặc bước trước đã chuẩn bị đúng ba JAR trong `tools/`:
+In pipelines, archive JUnit XML and JaCoCo reports as artifacts even when tests fail. Below is an example GitHub Actions workflow snippet assuming the repository or an earlier step already provisioned the three JARs into `tools/`:
 
 ```yaml
 name: Ant JUnit Platform Coverage
@@ -522,8 +522,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ant
 
-      # Bước provision riêng cần đặt 3 JAR đã ghim phiên bản
-      # vào tools/ trước bước Ant dưới đây.
+      # A separate provisioning step must place the 3 pinned JARs
+      # into tools/ before the Ant step below.
 
       - name: Run JUnit and generate coverage
         run: ant -f build.xml clean verify
@@ -540,13 +540,13 @@ jobs:
           retention-days: 14
 ```
 
-`always()` cho phép **cố upload** artifact dù bước Ant trước đó đã báo lỗi. Điều này không làm job test thành công giả. Tuy nhiên runner bị kill, hết dung lượng hoặc chưa tạo được file thì vẫn có thể không có báo cáo để upload. Tên artifact chứa run ID và attempt để phân biệt các lần chạy; matrix nhiều OS/JDK cần bổ sung tên cấu hình tương ứng.
+`always()` lets the job **attempt artifact upload** even if the earlier Ant step failed. This does not falsely mark a failing test job as successful. However, if the runner is killed, runs out of disk space, or fails before creating files, reports may still be absent. Artifact names include run ID and attempt to distinguish runs; multi-OS/JDK matrices should append matrix labels accordingly.
 
-Đoạn workflow sử dụng Ubuntu và giả định JAR công cụ đã có ở vị trí được yêu cầu; khi áp dụng thực tế, thêm bước tải và xác minh checksum cụ thể của dự án. Không đặt `continue-on-error: true` cho bước test chỉ để CI xanh.
+The workflow snippet uses Ubuntu and assumes tool JARs exist at the expected paths; in real usage, add a download and checksum verification step tailored to your project. Never set `continue-on-error: true` on the test step just to keep CI green.
 
-**Upload file không đồng nghĩa hệ thống CI tự đọc số liệu.** CI cần một JUnit XML publisher đọc `artifacts/reports/junit/TEST-*.xml`, và một JaCoCo/XML coverage importer nếu muốn hiện coverage trong dashboard. Chỉ dùng cùng tên “XML” không có nghĩa `jacoco.xml` là JUnit XML.
+**Uploading files does not automatically mean CI parses the metrics.** CI needs a JUnit XML publisher reading `artifacts/reports/junit/TEST-*.xml`, and a JaCoCo/XML coverage importer if you want coverage displayed in dashboards. Both sharing ".xml" extensions does not make `jacoco.xml` a JUnit XML file.
 
-Ví dụ trong GitLab CI, phần cấu hình artifact của job:
+Example GitLab CI job artifact configuration:
 
 ```yaml
 artifacts:
@@ -559,48 +559,48 @@ artifacts:
   expire_in: 14 days
 ```
 
-Trên Jenkins, bước `junit` có thể đọc `artifacts/reports/junit/TEST-*.xml`; `archiveArtifacts` lưu HTML/XML JaCoCo, và plugin coverage phù hợp có thể phân tích `jacoco.xml`. Các cấu hình import coverage cụ thể tùy phiên bản và plugin đang cài.
+In Jenkins, the `junit` step can parse `artifacts/reports/junit/TEST-*.xml`; `archiveArtifacts` saves JaCoCo HTML/XML, and an appropriate coverage plugin can analyze `jacoco.xml`. Exact coverage import configurations depend on installed plugin versions.
 
-## 9. Có cần đặt ngưỡng coverage không?
+## 9. Should Coverage Thresholds Be Enforced?
 
-**Đo** coverage và **bắt build thất bại khi coverage dưới ngưỡng** là hai công việc riêng. Ví dụ Ant ở trên tạo số liệu, nhưng chưa đặt ngưỡng như 80% branch coverage. Có thể bổ sung một tool kiểm tra coverage hoặc JaCoCo Ant tasks nếu dự án thực sự cần quality gate; lựa chọn ngưỡng nên có lý do.
+**Measuring** coverage and **failing the build below a threshold** are two separate concerns. The Ant example above produces metrics without enforcing a gate such as 80% branch coverage. You can add a coverage checker or JaCoCo Ant tasks if the project truly needs a quality gate; threshold choices should be justified.
 
-Khi đặt quality gate, cần trả lời:
+When defining a quality gate, decide:
 
-- Đo toàn bộ repository hay chỉ mã mới thay đổi?
-- Dùng instruction, line, branch hay nhiều counter?
-- Có những file generated/bootstrap cần loại trừ vì không mang logic cần test không?
-- Có yêu cầu tối thiểu số test? Có xử lý lỗi thiếu `jacoco.exec` rõ ràng không?
-- Chính sách cho test fail và coverage thấp có khác nhau không?
+- Measure the entire repository or only newly changed code?
+- Gate on instruction, line, branch, or multiple counters?
+- Should generated/bootstrap files be excluded because they contain no testable logic?
+- Is there a minimum test count? Is a missing `jacoco.exec` handled explicitly?
+- Do policies differ between failing tests and low coverage?
 
-Không lấy một tỷ lệ mặc định làm tiêu chuẩn chung cho mọi sản phẩm. **Chất lượng assertion và các tình huống nghiệp vụ được kiểm tra** mới là mục tiêu, coverage là tín hiệu hỗ trợ phát hiện phần mã chưa được đi qua.
+Never adopt an arbitrary percentage as a universal standard across all products. **Assertion quality and tested business scenarios** are the true goals; coverage is a diagnostic signal highlighting unexercised code paths.
 
-## 10. Lỗi thường gặp và hướng xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `ClassNotFoundException: org.junit.platform.console.ConsoleLauncher` | JAR Console Standalone thiếu hoặc classpath sai | Kiểm tra `junit.console.jar`. |
-| Test không được phát hiện | Sai classpath, package, engine hoặc build không có test | Kiểm tra `test-classes`, `--scan-class-path` và `--fail-if-no-tests`. |
-| Test không biên dịch được vì `org.junit.jupiter.api` | Chưa đưa JUnit API vào compile-test classpath | Thêm Console Standalone JAR vào `<javac>` của test. |
-| JVM báo lỗi `-javaagent` | Dùng nhầm JAR CLI, agent thiếu hoặc không tương thích | Dùng đúng `org.jacoco.agent-...-runtime.jar`. |
-| Không có `jacoco.exec` | Agent không gắn vào JVM test, tiến trình bị kill hoặc path sai | Kiểm tra `fork="true"`, `<jvmarg>`, `destfile`. |
-| Có XML JUnit nhưng coverage bằng 0 | Agent không quan sát JVM chạy mã ứng dụng, chọn sai classfiles | Gắn agent đúng JVM và so classfiles với bản đã chạy. |
-| HTML không tô màu dòng source | Class thiếu debug line info hoặc `--sourcefiles` sai | Biên dịch với debug, chỉ đúng source path. |
-| Coverage báo class không khớp | Dùng classfiles khác commit/lần biên dịch | Chạy lại `clean verify`, không thay bytecode giữa test và report. |
-| Test fail nhưng không có coverage report | Ant dừng ở bước chạy test | Ghi exit code bằng `resultproperty`, fail sau target report. |
-| Build có 0 test nhưng vẫn xanh | Thiếu điều kiện phát hiện 0 test | Sử dụng `--fail-if-no-tests` và kiểm tra discovery. |
-| CI lưu file XML nhưng không hiện kết quả | Chỉ upload artifact, chưa cấu hình parser | Thiết lập publisher JUnit và JaCoCo riêng. |
-| JaCoCo không đọc được bytecode | JaCoCo quá cũ so với Java bytecode | Chọn phiên bản JaCoCo hỗ trợ toolchain. |
+| `ClassNotFoundException: org.junit.platform.console.ConsoleLauncher` | Missing Console Standalone JAR or wrong classpath | Check `junit.console.jar`. |
+| No tests discovered | Wrong classpath, package, engine, or build has no tests | Check `test-classes`, `--scan-class-path`, and `--fail-if-no-tests`. |
+| Tests fail to compile on `org.junit.jupiter.api` | JUnit API omitted from `compile-test` classpath | Add Console Standalone JAR to test `<javac>`. |
+| JVM fails on `-javaagent` | Wrongly used CLI JAR, missing agent, or incompatible version | Use `org.jacoco.agent-...-runtime.jar`. |
+| Missing `jacoco.exec` | Agent not attached to test JVM, process killed, or wrong path | Check `fork="true"`, `<jvmarg>`, and `destfile`. |
+| JUnit XML present but coverage is 0 | Agent did not instrument test JVM or wrong classfiles selected | Attach agent to test JVM and match classfiles to executed bytecode. |
+| HTML does not highlight source lines | Classes compiled without debug line info or wrong `--sourcefiles` | Compile with debug info and verify source path. |
+| Coverage reports mismatched classes | Classfiles come from a different commit/compile pass | Run `clean verify`; do not alter bytecode between test and report. |
+| Tests fail with no coverage report | Ant halted at test execution step | Capture exit code with `resultproperty`; fail after report target. |
+| Build passes with 0 tests | Missing zero-test detection | Use `--fail-if-no-tests` and inspect discovery. |
+| CI saves XML files without displaying results | Artifacts uploaded without parser configured | Configure separate JUnit and JaCoCo publishers. |
+| JaCoCo cannot read bytecode | JaCoCo version too old for Java bytecode target | Upgrade JaCoCo to match the toolchain. |
 
-Một sai lầm quan trọng là chạy test xong rồi **tái biên dịch source trước khi tạo coverage**: XML JUnit vẫn có thể đúng nhưng bản đồ JaCoCo không còn khớp class đã được instrument. Một sai lầm khác là đưa cả `build/test-classes` vào `--classfiles`, làm báo cáo đo cả phần mã kiểm thử thay vì chỉ mã ứng dụng.
+A critical mistake is running tests and then **recompiling sources before generating coverage**: JUnit XML might still look fine, yet JaCoCo's mapping no longer matches the instrumented classes. Another mistake is passing `build/test-classes` to `--classfiles`, causing the report to measure test code alongside application code.
 
-## 11. Bài thực hành củng cố
+## 11. Consolidation Exercises
 
-1. Tạo hai file Java ở mục 3 và đặt ba JAR công cụ vào đúng thư mục.
-2. Chạy `ant -f build.xml clean verify`. Mở báo cáo JUnit XML và JaCoCo HTML để phân biệt trạng thái test với coverage.
-3. Xóa tạm test nhánh khách thường, chạy lại build sạch, quan sát branch coverage. Sau đó khôi phục test.
-4. Đổi expected của test thành một kết quả sai, chạy lại. Kiểm tra JUnit XML có failure và target `verify` trả lỗi sau khi JaCoCo cố xuất báo cáo.
-5. Tạo tình huống launcher không tìm thấy test để quan sát `--fail-if-no-tests`; giải quyết classpath/discovery thay vì chấp nhận một lần chạy 0 test.
-6. Đưa hai loại XML và HTML lên CI với bước upload chạy sau test fail; phân biệt việc **lưu báo cáo** với việc **công bố kết quả test và coverage lên giao diện CI**.
+1. Create the two Java files from Section 3 and place the three tool JARs in the proper directories.
+2. Run `ant -f build.xml clean verify`. Open both the JUnit XML and JaCoCo HTML reports to distinguish test status from coverage metrics.
+3. Temporarily remove the regular-customer test, run a clean build, and inspect branch coverage. Then restore the test.
+4. Change an expected value in a test to an incorrect result and re-run. Verify JUnit XML records a failure and `verify` fails after JaCoCo attempts to generate reports.
+5. Create a situation where the launcher discovers zero tests to observe `--fail-if-no-tests`; fix the classpath/discovery instead of accepting a zero-test run.
+6. Upload both XML and HTML outputs in CI with an upload step running even after test failure; distinguish **archiving reports** from **publishing test and coverage results to the CI UI**.
 
-Qua bài thực hành, người học nắm được chuỗi trách nhiệm: **JUnit Platform chạy kiểm thử và xuất JUnit XML; JaCoCo agent thu dữ liệu thực thi; JaCoCo CLI tạo báo cáo coverage; Ant điều phối, giữ đúng đường dẫn và trả đúng trạng thái thành/bại cho CI**. Đây là nền tảng để mở rộng sang dự án nhiều module, chạy test trên nhiều JDK và đặt quality gate có căn cứ.
+Through this exercise, learners master the chain of responsibilities: **JUnit Platform executes tests and outputs JUnit XML; the JaCoCo agent records execution data; the JaCoCo CLI builds coverage reports; Ant orchestrates execution, preserves paths, and returns accurate pass/fail status to CI**. This forms a foundation for scaling to multi-module projects, multi-JDK test matrices, and well-reasoned quality gates.

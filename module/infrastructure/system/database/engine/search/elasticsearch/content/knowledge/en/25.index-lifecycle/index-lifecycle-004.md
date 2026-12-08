@@ -1,192 +1,192 @@
-# Data tier, tier preference và phân bổ dữ liệu theo nhu cầu truy cập trong Elasticsearch
+# Data Tiers, Tier Preference, and Data Allocation by Access Pattern in Elasticsearch
 
-Một hệ thống ghi log có thể nhận dữ liệu liên tục trong vài ngày đầu, sau đó chỉ thỉnh thoảng cần tra cứu và cuối cùng giữ lại để tuân thủ thời hạn lưu trữ. Nếu mọi shard đều nằm trên cùng loại máy, hệ thống phải trả chi phí lưu trữ hiệu năng cao cho cả dữ liệu ít được truy cập. Elasticsearch giải quyết bài toán này bằng **data tiers**: phân nhóm node theo đặc tính lưu trữ và truy cập, rồi điều phối shard tới tier phù hợp.
+A logging system may receive continuous writes during the first few days, then need only occasional lookups, and eventually be retained to satisfy retention compliance. If every shard resides on the same machine class, the system pays for high-performance storage even for rarely accessed data. Elasticsearch solves this problem with **data tiers**: grouping nodes by storage and access characteristics, then routing shards to the appropriate tier.
 
-Các tier thường gặp gồm **hot**, **warm**, **cold** và **frozen** cho dữ liệu chuỗi thời gian; **content** dành cho dữ liệu không theo chu kỳ thời gian. Index setting **index.routing.allocation.include._tier_preference** xác định thứ tự tier mà shard nên sử dụng. Index Lifecycle Management (ILM) có thể tự cập nhật lựa chọn này khi index chuyển qua các phase trong vòng đời.
+Common tiers include **hot**, **warm**, **cold**, and **frozen** for time-series data, and **content** for non-time-series data. The index setting **`index.routing.allocation.include._tier_preference`** specifies the ordered list of tiers a shard should use. Index Lifecycle Management (ILM) can update this preference automatically as an index moves through lifecycle phases.
 
-Bài học thuộc chương **Vòng đời dữ liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào cách bố trí dữ liệu theo tần suất truy cập, lựa chọn tier, điều phối shard và kết hợp data tier với ILM.
+This lesson belongs to the **Index Lifecycle** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document indexing, full-text search, and analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—as well as shard administration, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This lesson focuses on placing data by access frequency, choosing tiers, routing shards, and combining data tiers with ILM.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mục đích của data tier và vai trò của từng tier.
-2. Phân biệt data_hot, data_warm, data_cold, data_frozen và data_content.
-3. Khai báo node roles để đưa node vào tier phù hợp.
-4. Đọc và cấu hình _tier_preference.
-5. Hiểu thứ tự ưu tiên và cơ chế fallback giữa các tier.
-6. Phân biệt tier preference với allocation filter tùy chỉnh.
-7. Giải thích ILM chuyển index giữa các tier theo phase.
-8. Hiểu cách searchable snapshots hỗ trợ cold và frozen tier.
-9. Theo dõi shard allocation và chẩn đoán shard không được phân bổ.
-10. Thiết kế tier theo yêu cầu truy cập, dung lượng, độ sẵn sàng và chi phí.
+1. Explain the purpose of data tiers and the role of each tier.
+2. Distinguish between `data_hot`, `data_warm`, `data_cold`, `data_frozen`, and `data_content`.
+3. Declare node roles to place nodes into the proper tier.
+4. Read and configure `_tier_preference`.
+5. Understand tier priority ordering and fallback behavior.
+6. Distinguish tier preference from custom allocation filters.
+7. Explain how ILM transitions indices across tiers by phase.
+8. Understand how searchable snapshots support cold and frozen tiers.
+9. Monitor shard allocation and diagnose unassigned shards.
+10. Design tiers according to access patterns, capacity, availability, and cost.
 
-## 2. Data tier giải quyết vấn đề gì?
+## 2. What problem do data tiers solve?
 
-Một cluster có thể lưu nhiều nhóm dữ liệu với yêu cầu rất khác nhau:
+A cluster can store multiple datasets with very different requirements:
 
-- Log mới cần ghi liên tục và được dashboard truy vấn thường xuyên.
-- Log của tháng trước chủ yếu được đọc, ít khi cập nhật.
-- Log cũ chỉ được mở khi điều tra sự cố.
-- Dữ liệu lịch sử cần giữ lâu nhưng có thể chấp nhận thời gian truy cập dài hơn.
-- Hồ sơ sản phẩm hoặc dữ liệu danh mục không có vòng đời hot-to-cold giống log.
+- Fresh logs require continuous writes and frequent dashboard queries.
+- Last month's logs are mostly read, with rare updates.
+- Older logs are only opened during incident investigations.
+- Historical data must be kept long-term, where longer access times are acceptable.
+- Product profiles or catalog data do not follow a log-like hot-to-cold lifecycle.
 
-Nếu tất cả dữ liệu cùng dùng node SSD hiệu năng cao, chi phí tăng. Nếu tất cả dữ liệu dùng storage chậm, ingest và truy vấn nóng bị ảnh hưởng. Data tier cho phép phân nhóm node và đặt shard vào nhóm phù hợp với workload.
+If all data uses high-performance SSD nodes, costs rise. If all data uses slow storage, hot ingestion and queries suffer. Data tiers allow grouping nodes and placing shards on the group suited to the workload.
 
-Data tier là cách tổ chức **nơi lưu shard**. Nó không thay đổi cú pháp truy vấn, analyzer hay nội dung document. Khi shard được chuyển sang tier khác, ứng dụng vẫn tìm dữ liệu qua index, alias hoặc data stream như trước.
+Data tiers organize **where shards are stored**. They do not change query syntax, analyzers, or document contents. When a shard moves to another tier, applications still query data through the index, alias, or data stream as before.
 
-## 3. Các loại data tier
+## 3. Types of data tiers
 
-| Tier | Vai trò | Kiểu truy cập | Đặc điểm hạ tầng thường gặp |
+| Tier | Role | Access pattern | Typical infrastructure characteristics |
 |---|---|---|---|
-| Hot | Dữ liệu mới, đang ingest và được đọc thường xuyên | Đọc/ghi nhiều | CPU, RAM và storage nhanh; tối ưu I/O |
-| Warm | Dữ liệu đã ổn định, chủ yếu đọc | Đọc nhiều hơn ghi | Storage dung lượng lớn, hiệu năng thấp hơn hot |
-| Cold | Dữ liệu ít truy cập, vẫn cần tìm kiếm khi cần | Đọc không thường xuyên | Có thể dùng searchable snapshots và shared storage |
-| Frozen | Dữ liệu lịch sử rất ít truy cập | Đọc hiếm, chấp nhận latency cao hơn | Fully mounted searchable snapshots, tận dụng shared storage và cache |
-| Content | Dữ liệu không theo chu kỳ thời gian | Phụ thuộc ứng dụng | Tier tổng quát cho index nội dung như catalog hoặc hồ sơ |
+| Hot | Newest data, actively ingested and frequently read | Heavy read/write | Fast CPU, RAM, and storage; optimized for I/O |
+| Warm | Stabilized data, mostly read | More reads than writes | Higher-capacity storage, lower performance than hot |
+| Cold | Infrequently accessed data, still searchable when needed | Infrequent reads | Can use searchable snapshots and shared storage |
+| Frozen | Historical data very rarely accessed | Rare reads, higher latency acceptable | Fully mounted searchable snapshots, leveraging shared storage and cache |
+| Content | Non-time-series data | Application-dependent | General-purpose tier for content indices like catalogs or profiles |
 
-Các tier không phải năm mức retention bắt buộc. Một hệ thống có thể chỉ dùng hot và warm; một hệ thống khác có thể dùng hot, warm, cold và frozen. Content tier thường phục vụ index không phải time-series và không nhất thiết phải chuyển qua các phase theo tuổi dữ liệu.
+Tiers are not five mandatory retention levels. One system may only use hot and warm; another may use hot, warm, cold, and frozen. The content tier typically serves non-time-series indices and does not necessarily transition through phases by data age.
 
 ### 3.1. Hot tier
 
-Hot tier nhận dữ liệu mới và thường có workload ingest, update, search cao. Đây thường là tier cần storage có IOPS và throughput tốt.
+The hot tier receives new data and usually handles high ingest, update, and search workloads. It typically requires storage with strong IOPS and throughput.
 
-Ví dụ:
+Examples:
 
-- Log của 1–7 ngày gần nhất.
-- Metrics đang được dashboard theo dõi.
-- Event stream có tốc độ ghi cao.
+- Logs from the last 1–7 days.
+- Metrics actively monitored on dashboards.
+- High-write event streams.
 
-Hot tier cần đủ dung lượng cho primary shard, replica, rollover và tăng trưởng dữ liệu. Nếu hot tier đầy, shard mới hoặc shard được di chuyển có thể không phân bổ được do disk watermark hoặc thiếu node phù hợp.
+The hot tier needs sufficient capacity for primary shards, replicas, rollover, and data growth. If the hot tier fills up, new or migrating shards may fail to allocate due to disk watermarks or lack of eligible nodes.
 
 ### 3.2. Warm tier
 
-Warm tier lưu dữ liệu đã ít thay đổi. Với time-series index, ILM thường chuyển index sang read-only trước khi chuyển tới warm tier. Có thể cân nhắc force merge hoặc shrink khi phù hợp với workload.
+The warm tier stores data that changes infrequently. For time-series indices, ILM typically marks indices read-only before moving them to the warm tier. You can consider force merge or shrink when suited to the workload.
 
-Ví dụ:
+Examples:
 
-- Log từ 7 đến 30 ngày.
-- Metrics tháng trước.
-- Dữ liệu điều tra vẫn cần truy vấn nhanh vừa phải.
+- Logs aged 7 to 30 days.
+- Last month's metrics.
+- Investigation data still requiring moderately fast queries.
 
-Warm tier thường dùng storage dung lượng cao hơn và ít đắt hơn hot tier. Việc chuyển shard cần tính đến số replica, kích thước shard và khả năng phục vụ truy vấn.
+The warm tier typically uses higher-capacity, less expensive storage than the hot tier. Moving shards must account for replica count, shard size, and query serving capacity.
 
 ### 3.3. Cold tier
 
-Cold tier dành cho dữ liệu ít được truy cập nhưng vẫn cần khả năng tìm kiếm. Có thể dùng searchable snapshots để lưu bản dữ liệu trên repository dùng chung và giữ cache cục bộ trên node.
+The cold tier is for infrequently accessed data that still needs searchability. Searchable snapshots can be used to store data on a shared repository while maintaining local caches on nodes.
 
-Ở cold phase, searchable snapshot thường được mount ở chế độ partially mounted. Cách này giảm lượng dữ liệu phải giữ trên local storage nhưng có thể làm tăng latency khi cần đọc segment chưa có trong cache.
+In the cold phase, searchable snapshots are typically mounted in partially mounted mode. This reduces the amount of data kept on local storage, though latency can rise when reading segments not yet cached.
 
-Nếu không dùng searchable snapshots, hãy thiết kế node và storage cold theo đúng yêu cầu dung lượng, độ bền và hiệu năng; kiểm tra khả năng hỗ trợ của phiên bản và license đang triển khai.
+If not using searchable snapshots, size cold nodes and storage for capacity, durability, and performance; verify support for your running version and license.
 
 ### 3.4. Frozen tier
 
-Frozen tier dành cho dữ liệu lịch sử rất ít được truy cập. Nó sử dụng fully mounted searchable snapshots: dữ liệu chính được đọc từ snapshot repository, còn node dùng cache để phục vụ truy vấn.
+The frozen tier is for historical data very rarely accessed. It uses fully mounted searchable snapshots: primary data is read from the snapshot repository while nodes use cache to serve queries.
 
-Frozen tier phù hợp với truy vấn điều tra hoặc compliance hiếm gặp. Truy vấn có thể chậm hơn hot/warm vì cache không chứa sẵn mọi segment và dữ liệu cần đọc từ shared storage.
+The frozen tier suits rare investigative or compliance queries. Queries can be slower than hot/warm because cache does not hold every segment and data must be fetched from shared storage.
 
-Searchable snapshots và các khả năng liên quan phụ thuộc phiên bản Elasticsearch, cấu hình repository và license. Hãy xác minh điều kiện triển khai trước khi xây lifecycle policy dựa trên chúng.
+Searchable snapshots and related features depend on Elasticsearch version, repository setup, and license. Verify deployment prerequisites before building lifecycle policies around them.
 
 ### 3.5. Content tier
 
-Content tier dành cho dữ liệu không phải time-series, chẳng hạn:
+The content tier is for non-time-series data, such as:
 
-- Catalog sản phẩm.
-- Hồ sơ khách hàng.
-- Nội dung bài viết.
-- Dữ liệu tham chiếu và metadata nghiệp vụ.
+- Product catalogs.
+- Customer profiles.
+- Articles and editorial content.
+- Reference data and business metadata.
 
-Content tier thường dùng cho index có thời gian tồn tại dài và workload tìm kiếm tương đối ổn định. Nếu dữ liệu nội dung có vòng đời khác nhau, có thể dùng nhiều index/template hoặc allocation policy riêng thay vì giả định mọi index phải đi qua hot, warm, cold và frozen.
+The content tier typically serves long-lived indices with relatively steady search workloads. If content data has differing lifecycles, use multiple indices/templates or dedicated allocation policies rather than assuming every index passes through hot, warm, cold, and frozen.
 
-## 4. Node roles xác định tier
+## 4. Node roles define tiers
 
-Elasticsearch xác định node thuộc tier nào thông qua node roles. Vai trò được cấu hình trong elasticsearch.yml hoặc cấu hình node tương ứng.
+Elasticsearch determines which tier a node belongs to via node roles. Roles are configured in `elasticsearch.yml` or the corresponding node configuration.
 
-Ví dụ node chuyên hot:
+Example dedicated hot node:
 
 ~~~yaml
 node.roles: [ data_hot ]
 ~~~
 
-Node chuyên warm:
+Dedicated warm node:
 
 ~~~yaml
 node.roles: [ data_warm ]
 ~~~
 
-Node chuyên cold:
+Dedicated cold node:
 
 ~~~yaml
 node.roles: [ data_cold ]
 ~~~
 
-Node chuyên frozen:
+Dedicated frozen node:
 
 ~~~yaml
 node.roles: [ data_frozen ]
 ~~~
 
-Node content:
+Content node:
 
 ~~~yaml
 node.roles: [ data_content ]
 ~~~
 
-Một node có thể mang nhiều role nếu thiết kế cluster yêu cầu, nhưng production thường tách dedicated master nodes khỏi data nodes để giảm tranh chấp tài nguyên. Ví dụ node master chuyên dụng:
+A single node can hold multiple roles if cluster design requires it, though production environments commonly separate dedicated master nodes from data nodes to reduce resource contention. Example dedicated master node:
 
 ~~~yaml
 node.roles: [ master ]
 ~~~
 
-Khi thay đổi node roles, cần thực hiện theo quy trình cấu hình và restart node phù hợp. Không chỉnh role của toàn cluster cùng lúc nếu việc đó có thể làm mất quorum master hoặc khiến một tier không còn node phục vụ shard.
+When changing node roles, follow proper configuration and node restart procedures. Do not alter roles across the entire cluster at once if doing so risks losing master quorum or leaving a tier without nodes to serve shards.
 
-### 4.1. Kiểm tra roles của node
+### 4.1. Checking node roles
 
 ~~~http
 GET /_nodes?filter_path=nodes.*.name,nodes.*.roles
 ~~~
 
-Response cho biết node name và danh sách roles. Kiểm tra cluster có node trong tier mà index đang yêu cầu hay không trước khi thay đổi tier preference.
+The response lists node names and role arrays. Verify the cluster has nodes in the tier an index requires before changing tier preferences.
 
-### 4.2. Một tier phải có tài nguyên phù hợp
+### 4.2. A tier must have appropriate resources
 
-Nếu index yêu cầu data_warm nhưng cluster không có node role data_warm, shard có thể không được phân bổ vào tier mong muốn. Với preference có fallback, Elasticsearch có thể dùng tier tiếp theo trong danh sách khi tier ưu tiên không khả dụng.
+If an index requires `data_warm` but the cluster has no `data_warm` nodes, shards cannot be allocated to the desired tier. With a preference that includes fallbacks, Elasticsearch can use the next tier in the list when the preferred tier is unavailable.
 
-Đừng tạo policy chuyển dữ liệu sang cold/frozen trước khi chuẩn bị node hoặc searchable snapshot repository tương ứng.
+Do not create policies that transition data to cold/frozen before preparing the corresponding nodes or searchable snapshot repository.
 
 ## 5. Tier preference (_tier_preference)
 
-Tier preference là index setting có tên đầy đủ:
+Tier preference is an index setting whose full name is:
 
-**index.routing.allocation.include._tier_preference**
+**`index.routing.allocation.include._tier_preference`**
 
-Giá trị là danh sách tier theo thứ tự ưu tiên, phân tách bằng dấu phẩy. Elasticsearch ưu tiên tier đứng đầu; các tier phía sau là lựa chọn fallback theo thứ tự khi tier trước không khả dụng.
+Its value is a comma-separated list of tiers in priority order. Elasticsearch prefers the first tier; subsequent tiers act as ordered fallbacks when earlier tiers are unavailable.
 
-Trong cấu hình tier tiêu chuẩn, index time-series thường được ưu tiên vào hot tier, còn index nội dung thường được ưu tiên vào content tier. Hãy đọc setting thực tế và index template vì template hoặc policy riêng có thể đặt giá trị khác.
+In standard tier configurations, time-series indices typically default to the hot tier, while content indices default to the content tier. Inspect actual settings and index templates because specific templates or policies may set different values.
 
-Một số giá trị thường gặp:
+Common values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| data_hot | Ưu tiên hot tier |
-| data_warm,data_hot | Ưu tiên warm, fallback hot |
-| data_cold,data_warm,data_hot | Ưu tiên cold, rồi warm, cuối cùng hot |
-| data_frozen | Yêu cầu frozen tier |
-| data_content | Đưa index content vào content tier |
+| `data_hot` | Prefer hot tier |
+| `data_warm,data_hot` | Prefer warm, fall back to hot |
+| `data_cold,data_warm,data_hot` | Prefer cold, then warm, finally hot |
+| `data_frozen` | Require frozen tier |
+| `data_content` | Place content index on content tier |
 
-Tier preference không phải retention policy. Nó không tự xóa dữ liệu, không quyết định thời điểm rollover và không tự tạo snapshot. Nó chỉ hướng dẫn allocation nơi shard nên được đặt.
+Tier preference is not a retention policy. It does not delete data, decide when to roll over, or create snapshots. It only guides allocation on where shards should be placed.
 
-### 5.1. Xem tier preference hiện tại
+### 5.1. Viewing current tier preference
 
 ~~~http
 GET /logs-000001/_settings?flat_settings=true&include_defaults=true
 ~~~
 
-Tìm setting index.routing.allocation.include._tier_preference. Với data stream/time-series index, ILM có thể quản lý giá trị này theo lifecycle phase.
+Look for `index.routing.allocation.include._tier_preference`. For data streams and time-series indices, ILM can manage this value according to lifecycle phase.
 
-### 5.2. Cấu hình tier preference thủ công
+### 5.2. Manually configuring tier preference
 
-Ví dụ chuyển index sang warm và cho phép fallback về hot:
+Example moving an index to warm while allowing fallback to hot:
 
 ~~~http
 PUT /logs-000001/_settings
@@ -195,43 +195,43 @@ PUT /logs-000001/_settings
 }
 ~~~
 
-Elasticsearch sẽ điều phối shard theo preference mới khi allocation có thể thực hiện. Việc di chuyển không nhất thiết hoàn tất ngay; còn phụ thuộc node đủ điều kiện, disk watermark, replica, shard recovery và các allocation decider khác.
+Elasticsearch relocates shards according to the new preference when allocation permits. Movement is not necessarily instantaneous; it depends on eligible nodes, disk watermarks, replicas, shard recovery, and other allocation deciders.
 
-### 5.3. Fallback không phải bảo đảm mọi shard sẽ được phân bổ
+### 5.3. Fallback does not guarantee every shard allocates
 
-Tier preference không vượt qua các điều kiện allocation khác. Shard vẫn có thể unassigned nếu:
+Tier preference does not override other allocation constraints. A shard can still remain unassigned if:
 
-- Không có node ở các tier được liệt kê.
-- Disk watermark ngăn phân bổ.
-- Allocation awareness hoặc filter khác không cho phép node.
-- Không đủ node độc lập để đặt replica.
-- Shard recovery hoặc cluster state đang có vấn đề.
+- No nodes exist in the listed tiers.
+- Disk watermarks block allocation.
+- Allocation awareness or other filters disallow the node.
+- There are not enough distinct nodes to place replicas.
+- Shard recovery or cluster state has issues.
 
-Nếu shard không di chuyển, dùng allocation explain để xác định decider từ chối. Không kết luận chỉ dựa trên giá trị _tier_preference.
+If a shard does not move, use allocation explain to identify which decider rejected it. Do not draw conclusions solely from `_tier_preference`.
 
-### 5.4. Cẩn trọng với index do ILM quản lý
+### 5.4. Caution with ILM-managed indices
 
-ILM có thể tự cập nhật tier preference khi index đi qua warm, cold hoặc frozen phase. Tránh sửa thủ công _tier_preference trên index do ILM quản lý vì lần chạy lifecycle tiếp theo có thể ghi lại lựa chọn theo policy.
+ILM updates tier preference automatically as indices move through warm, cold, or frozen phases. Avoid manually editing `_tier_preference` on ILM-managed indices because the next lifecycle execution may overwrite it according to policy.
 
-Nếu cần thay đổi cách phân bổ, sửa ILM policy hoặc cấu hình node/tier thay vì duy trì hai nguồn điều khiển mâu thuẫn.
+If allocation behavior must change, modify the ILM policy or node/tier configuration instead of maintaining two conflicting control sources.
 
-## 6. Tier preference và allocation filter tùy chỉnh
+## 6. Tier preference and custom allocation filters
 
-Tier preference dùng node roles tiêu chuẩn. Elasticsearch cũng hỗ trợ allocation filtering dựa trên node attributes hoặc các điều kiện include/require/exclude.
+Tier preference relies on standard node roles. Elasticsearch also supports allocation filtering based on node attributes using `include`, `require`, or `exclude` conditions.
 
-Ví dụ cấu hình node attribute:
+Example node attribute configuration:
 
 ~~~yaml
 node.attr.storage_class: fast
 ~~~
 
-Một node khác có thể khai báo:
+Another node may declare:
 
 ~~~yaml
 node.attr.storage_class: capacity
 ~~~
 
-Sau đó yêu cầu index chỉ phân bổ lên node có storage_class fast:
+You can then require an index to allocate only onto nodes with `storage_class` set to `fast`:
 
 ~~~http
 PUT /orders/_settings
@@ -240,46 +240,46 @@ PUT /orders/_settings
 }
 ~~~
 
-Các filter có thể hữu ích khi cần phân vùng theo rack, zone, loại thiết bị hoặc yêu cầu vận hành riêng. Tuy nhiên, filter require có thể thu hẹp tập node tới mức không còn node hợp lệ.
+Filters help when partitioning by rack, zone, hardware class, or specific operational constraints. However, `require` filters can narrow the eligible node set until no valid nodes remain.
 
-### 6.1. So sánh hai cơ chế
+### 6.1. Comparing the two mechanisms
 
-| Cơ chế | Điều khiển theo | Ví dụ |
+| Mechanism | Controls by | Example |
 |---|---|---|
-| _tier_preference | Vai trò data tier của node | data_warm,data_hot |
-| require/include/exclude | Node attributes và điều kiện allocation | storage_class=fast |
-| Allocation awareness | Vị trí/topology của node | zone, rack |
+| `_tier_preference` | Node data tier role | `data_warm,data_hot` |
+| `require`/`include`/`exclude` | Node attributes and allocation rules | `storage_class=fast` |
+| Allocation awareness | Node location/topology | `zone`, `rack` |
 
-Các điều kiện allocation được áp dụng đồng thời. Một index có thể yêu cầu tier warm nhưng cũng yêu cầu một attribute chỉ tồn tại trên hot nodes; khi đó không có node nào thỏa cả hai điều kiện và shard sẽ không được phân bổ như mong muốn.
+Allocation conditions apply simultaneously. An index might request the warm tier while also requiring an attribute present only on hot nodes; in that case, no node satisfies both conditions and shards fail to allocate as intended.
 
-### 6.2. Khi nào dùng custom allocation filter?
+### 6.2. When to use custom allocation filters?
 
-Ưu tiên data tier khi mục tiêu là phân tầng hot/warm/cold/frozen/content. Dùng custom attributes khi cần ràng buộc bổ sung như:
+Prefer data tiers for hot/warm/cold/frozen/content tiering. Use custom attributes when additional constraints are needed, such as:
 
-- Phân tán replica giữa availability zone.
-- Đưa một nhóm index tới node có thiết bị đặc thù.
-- Tách workload theo tenant hoặc nhóm ứng dụng.
-- Tuân thủ quy tắc đặt dữ liệu theo rack/region.
+- Spreading replicas across availability zones.
+- Directing specific indices to nodes with specialized hardware.
+- Isolating workloads by tenant or application group.
+- Enforcing rack/region placement rules.
 
-Không dùng custom attribute để tự mô phỏng toàn bộ data tier nếu node roles tiêu chuẩn đã đáp ứng nhu cầu.
+Do not use custom attributes to manually re-implement data tiers when standard node roles already meet your needs.
 
-## 7. Data tier kết hợp với Index Lifecycle Management
+## 7. Combining data tiers with Index Lifecycle Management
 
-Data tier quyết định nơi shard có thể được đặt. ILM quyết định **khi nào** index chuyển phase và có những hành động nào được thực hiện trong mỗi phase.
+Data tiers determine where shards can be placed. ILM determines **when** an index transitions phases and which actions run in each phase.
 
-Với time-series index, ILM thường dùng:
+For time-series indices, ILM typically uses:
 
-- Hot phase: ingest và rollover.
-- Warm phase: read-only, force merge hoặc shrink khi phù hợp; chuyển sang warm tier.
-- Cold phase: giảm chi phí lưu trữ và có thể tạo searchable snapshot.
-- Frozen phase: dùng fully mounted searchable snapshot cho dữ liệu rất ít truy cập.
-- Delete phase: xóa index khi hết thời hạn lưu trữ.
+- Hot phase: ingest and rollover.
+- Warm phase: read-only, force merge or shrink when appropriate; move to the warm tier.
+- Cold phase: reduce storage costs and optionally create a searchable snapshot.
+- Frozen phase: use fully mounted searchable snapshots for very rarely accessed data.
+- Delete phase: delete the index upon retention expiry.
 
-Trong warm/cold/frozen phase, ILM có thể tự thực hiện migrate action để cập nhật _tier_preference theo tier của phase. Không cần tự viết script di chuyển shard trong mỗi lần rollover.
+In warm/cold/frozen phases, ILM can automatically run the `migrate` action to update `_tier_preference` to match the phase's tier. You do not need custom scripts to move shards after every rollover.
 
-### 7.1. Tạo ILM policy minh họa
+### 7.1. Creating an illustrative ILM policy
 
-Ví dụ policy cho log:
+Example policy for logs:
 
 ~~~http
 PUT /_ilm/policy/app-logs-lifecycle
@@ -330,13 +330,13 @@ PUT /_ilm/policy/app-logs-lifecycle
 }
 ~~~
 
-Đây là policy minh họa cho cluster đã đăng ký snapshot repository my_repository và có quyền sử dụng searchable snapshots. Cold phase tạo searchable snapshot partially mounted; frozen phase sử dụng fully mounted snapshot. Nếu môi trường không dùng searchable snapshots, hãy thiết kế cold/frozen lifecycle theo khả năng được cấp phép và cấu hình của phiên bản đang chạy.
+This example policy assumes the cluster has registered the `my_repository` snapshot repository and is licensed for searchable snapshots. The cold phase creates a partially mounted searchable snapshot; the frozen phase uses a fully mounted snapshot. If your environment does not use searchable snapshots, design cold/frozen lifecycles according to your licensed and configured features.
 
-min_age của phase sau rollover được tính theo mốc thời gian rollover của index. Hãy kiểm tra policy và lifecycle explain trên cluster thật trước khi chọn thời hạn cho dữ liệu nghiệp vụ.
+`min_age` for phases after rollover is measured from the index's rollover timestamp. Validate the policy and lifecycle explain on an actual cluster before selecting business retention deadlines.
 
-### 7.2. Gắn policy vào data stream bằng index template
+### 7.2. Attaching the policy to a data stream via an index template
 
-Ví dụ template cho data stream app-logs-prod:
+Example template for the `app-logs-prod` data stream:
 
 ~~~http
 PUT /_index_template/app-logs-template
@@ -366,7 +366,7 @@ PUT /_index_template/app-logs-template
 }
 ~~~
 
-Sau khi template được tạo, ghi event vào data stream:
+Once the template is created, write an event to the data stream:
 
 ~~~http
 POST /app-logs-prod/_doc
@@ -379,91 +379,91 @@ POST /app-logs-prod/_doc
 }
 ~~~
 
-Data stream tạo backing index và ILM quản lý lifecycle của các backing index theo policy gắn trong template. Ứng dụng ghi vào tên data stream; không cần tự chọn backing index hoặc tier cho từng event.
+The data stream creates backing indices, and ILM manages their lifecycle according to the template's attached policy. Applications write to the data stream name without choosing backing indices or tiers per event.
 
-### 7.3. ILM và tier preference phối hợp
+### 7.3. Coordination between ILM and tier preference
 
-Khi index chuyển phase, ILM chạy các action của phase và migrate action để đặt tier preference tương ứng. Ví dụ:
+When an index transitions phases, ILM executes phase actions and the `migrate` action to set the corresponding tier preference. Example:
 
-| Phase | Tier mong muốn | Mục tiêu |
+| Phase | Target tier | Goal |
 |---|---|---|
-| Hot | data_hot | Ingest và truy vấn thường xuyên |
-| Warm | data_warm, có thể fallback data_hot | Lưu dữ liệu ổn định, chủ yếu đọc |
-| Cold | data_cold, có thể fallback theo policy | Lưu trữ ít truy cập |
-| Frozen | data_frozen | Lưu lịch sử rất ít truy cập |
+| Hot | `data_hot` | Frequent ingest and queries |
+| Warm | `data_warm`, optional fallback `data_hot` | Stable data, mostly reads |
+| Cold | `data_cold`, optional fallback per policy | Infrequently accessed storage |
+| Frozen | `data_frozen` | Very rarely accessed historical storage |
 
-Giá trị thực tế của _tier_preference do ILM và phiên bản cluster quản lý. Hãy xem settings của index sau khi phase chuyển trạng thái để xác nhận, thay vì giả định policy đã di chuyển shard ngay lập tức.
+The actual `_tier_preference` value is managed by ILM and the cluster version. Check index settings after a phase transition to confirm rather than assuming the policy moved shards instantaneously.
 
-### 7.4. Xem trạng thái ILM
+### 7.4. Viewing ILM status
 
 ~~~http
 GET /app-logs-prod/_ilm/explain
 ~~~
 
-Response cho biết lifecycle policy, phase, action, step hiện tại và thời điểm chuyển phase. Nếu index đang chờ, đọc step và thông tin lỗi trước khi thay đổi policy.
+The response shows the lifecycle policy, phase, current action/step, and transition timestamps. If an index is waiting, inspect the step and error info before editing the policy.
 
-## 8. Searchable snapshots trong cold và frozen tier
+## 8. Searchable snapshots in cold and frozen tiers
 
-Searchable snapshots cho phép tìm kiếm trực tiếp trên dữ liệu đã snapshot mà không cần giữ toàn bộ shard data trên local storage của node như index thông thường.
+Searchable snapshots allow searching directly against snapshot data without keeping full shard copies on node local storage like regular indices.
 
-### 8.1. Partially mounted snapshot
+### 8.1. Partially mounted snapshots
 
-Cold phase thường dùng partially mounted searchable snapshot. Elasticsearch có thể dùng local cache để giữ các phần dữ liệu được truy cập thường xuyên, còn segment chưa có trong cache được đọc từ snapshot repository.
+The cold phase commonly uses partially mounted searchable snapshots. Elasticsearch uses local cache to retain frequently accessed portions, while uncached segments are fetched from the snapshot repository.
 
-Điều này giảm yêu cầu local disk nhưng latency có thể thay đổi tùy cache hit, tốc độ repository và pattern truy vấn.
+This reduces local disk requirements, though latency can fluctuate depending on cache hit rate, repository speed, and query patterns.
 
-### 8.2. Fully mounted snapshot
+### 8.2. Fully mounted snapshots
 
-Frozen phase dùng fully mounted searchable snapshot. Dữ liệu chủ yếu được đọc từ repository với cache cục bộ; node frozen được thiết kế cho workload này.
+The frozen phase uses fully mounted searchable snapshots. Data is primarily read from the repository with local caching; frozen nodes are designed for this workload.
 
-Không nên đặt workload truy vấn tương tác có SLA rất thấp lên frozen tier nếu chưa benchmark với kích thước dữ liệu và cache thực tế.
+Do not route interactive query workloads with very tight SLAs onto the frozen tier without benchmarking with realistic data sizes and cache footprints.
 
-### 8.3. Snapshot repository là điều kiện cần
+### 8.3. Snapshot repository prerequisites
 
-Trước khi policy dùng searchable_snapshot:
+Before a policy uses `searchable_snapshot`:
 
-1. Đăng ký snapshot repository được cluster hỗ trợ.
-2. Xác minh tất cả node cần truy cập repository có cấu hình và quyền phù hợp.
-3. Kiểm thử snapshot/restore.
-4. Xác nhận license và tính năng searchable snapshots.
-5. Ước lượng dung lượng repository, network và cache.
+1. Register a cluster-supported snapshot repository.
+2. Verify all nodes needing repository access have valid configuration and permissions.
+3. Test snapshot/restore.
+4. Confirm license and searchable snapshot feature support.
+5. Estimate repository capacity, network bandwidth, and cache sizing.
 
-Snapshot repository phải được quản lý như một phần hạ tầng lưu trữ bền vững. Không xóa snapshot hoặc repository đang được index searchable snapshot sử dụng.
+The snapshot repository must be managed as durable storage infrastructure. Never delete snapshots or unregister repositories actively used by mounted searchable snapshot indices.
 
-## 9. Phân bổ shard theo yêu cầu truy cập
+## 9. Allocating shards by access requirements
 
-Khi thiết kế tier, hãy bắt đầu từ workload và yêu cầu dịch vụ thay vì chỉ dựa trên tuổi dữ liệu.
+When designing tiers, start from workload and service requirements rather than data age alone.
 
-| Yêu cầu | Tier gợi ý | Điều cần xác nhận |
+| Requirement | Suggested tier | What to verify |
 |---|---|---|
-| Ingest liên tục, dashboard real-time | Hot | IOPS, CPU, RAM, shard size |
-| Báo cáo trong vài tuần gần đây | Warm | Search latency, read-only, replica |
-| Điều tra dữ liệu vài tháng trước | Cold | Snapshot repository, cache, latency |
-| Tra cứu lịch sử hiếm, retention dài | Frozen | Shared storage, cache, license |
-| Catalog và hồ sơ không phải time-series | Content | Search workload và dung lượng |
+| Continuous ingest, real-time dashboards | Hot | IOPS, CPU, RAM, shard size |
+| Reports over recent weeks | Warm | Search latency, read-only, replicas |
+| Investigating data from months ago | Cold | Snapshot repository, cache, latency |
+| Rare historical lookups, long retention | Frozen | Shared storage, cache, license |
+| Non-time-series catalogs and profiles | Content | Search workload and capacity |
 
-### 9.1. Dung lượng và shard size
+### 9.1. Capacity and shard size
 
-Đừng chỉ tính tổng dung lượng index. Cần xem:
+Do not calculate total index size alone. Review:
 
-- Số primary shard và replica.
-- Kích thước từng shard.
-- Tốc độ tăng dữ liệu.
-- Dung lượng trống cần giữ cho recovery và merge.
-- Disk watermark.
-- Thời gian di chuyển shard giữa node.
+- Primary shard and replica counts.
+- Individual shard size.
+- Data growth rate.
+- Free space needed for recovery and merges.
+- Disk watermarks.
+- Shard movement time across nodes.
 
-Một index quá nhiều shard nhỏ làm tăng overhead cluster. Một shard quá lớn làm recovery, relocation và force merge lâu hơn. Chọn shard size theo benchmark và hướng dẫn vận hành phù hợp với workload.
+Too many small shards increase cluster overhead. Oversized shards slow recovery, relocation, and force merges. Choose shard sizes based on benchmarks and operational guidelines suited to your workload.
 
-### 9.2. Replica và độ sẵn sàng
+### 9.2. Replicas and availability
 
-Replica giúp tăng khả năng chịu lỗi và có thể tăng năng lực đọc, nhưng cũng làm tăng dung lượng và chi phí di chuyển shard. Tier preference áp dụng cho allocation của primary và replica; cần đủ node hợp lệ để đặt các bản sao theo quy tắc allocation awareness.
+Replicas improve fault tolerance and can scale read capacity, but increase disk usage and shard movement costs. Tier preference applies to both primary and replica allocation; enough eligible nodes are required to satisfy allocation awareness rules.
 
-Không giảm replica chỉ để ép shard vào một tier khi điều đó làm mất mức sẵn sàng mà ứng dụng yêu cầu.
+Do not drop replicas just to force shards onto a tier if doing so violates application availability requirements.
 
-### 9.3. Availability zone và allocation awareness
+### 9.3. Availability zones and allocation awareness
 
-Nếu cluster chạy trên nhiều zone, cấu hình awareness để Elasticsearch phân tán shard theo topology. Ví dụ node có attribute zone:
+If a cluster spans multiple zones, configure awareness so Elasticsearch spreads shards across topology. For example, nodes with a `zone` attribute:
 
 ~~~yaml
 node.attr.zone: zone-a
@@ -480,37 +480,37 @@ PUT /_cluster/settings
 }
 ~~~
 
-Allocation awareness và tier preference giải quyết hai chiều khác nhau: tier chọn nhóm node theo workload/storage; awareness giúp phân bố bản sao theo vị trí để tăng khả năng chịu lỗi.
+Allocation awareness and tier preference address two orthogonal dimensions: tiers select node groups by workload/storage, while awareness distributes copies across locations for fault tolerance.
 
-## 10. Theo dõi node, tier và shard allocation
+## 10. Monitoring nodes, tiers, and shard allocation
 
-Không nên thay đổi tier preference khi chưa biết shard hiện nằm ở đâu và node nào đủ điều kiện.
+Do not change tier preferences without knowing where shards currently live and which nodes are eligible.
 
-### 10.1. Xem node và roles
+### 10.1. View nodes and roles
 
 ~~~http
 GET /_cat/nodes?v&h=name,node.role,heap.percent,disk.used_percent
 ~~~
 
-Kiểm tra node roles và tình trạng tài nguyên.
+Verify node roles and resource health.
 
-### 10.2. Xem dung lượng allocation
+### 10.2. View allocation capacity
 
 ~~~http
 GET /_cat/allocation?v
 ~~~
 
-Response cho biết shard count và dung lượng theo node. Dùng để nhận biết tier nào đang gần đầy hoặc có phân bổ không đồng đều.
+The response shows shard counts and disk usage per node. Use it to spot tiers approaching capacity or uneven shard distribution.
 
-### 10.3. Xem shard của index
+### 10.3. View shards of an index
 
 ~~~http
 GET /_cat/shards/logs-000001?v
 ~~~
 
-Kiểm tra primary/replica, trạng thái shard và node đang giữ shard.
+Verify primary/replica status, shard state, and host nodes.
 
-### 10.4. Giải thích vì sao shard không được phân bổ
+### 10.4. Explain why a shard is unassigned
 
 ~~~http
 GET /_cluster/allocation/explain
@@ -521,128 +521,128 @@ GET /_cluster/allocation/explain
 }
 ~~~
 
-Allocation explain trả các decider và lý do node được hoặc không được chọn. Đọc phần node_allocation_decisions, deciders và thông tin cấp shard để tìm điều kiện đang chặn.
+Allocation explain lists deciders and why nodes were accepted or rejected. Inspect `node_allocation_decisions`, `deciders`, and shard-level details to find blocking conditions.
 
-### 10.5. Xem tier preference
+### 10.5. View tier preference
 
 ~~~http
 GET /logs-000001/_settings?flat_settings=true&include_defaults=true
 ~~~
 
-Đối chiếu _tier_preference với node roles thực tế. Nếu index do ILM quản lý, xem thêm ILM explain để hiểu phase hiện tại.
+Compare `_tier_preference` against actual node roles. If the index is ILM-managed, also check ILM explain to understand its current phase.
 
-## 11. Chẩn đoán vấn đề phân bổ
+## 11. Diagnosing allocation issues
 
-### 11.1. Tier đích không có node
+### 11.1. Target tier has no nodes
 
-Triệu chứng: shard không thể chuyển tới tier được ưu tiên.
+Symptom: shards cannot transition to the preferred tier.
 
-Kiểm tra:
+Check:
 
-- Node role có đúng không?
-- Node đã join cluster chưa?
-- Có node nào trong tier còn hoạt động không?
-- Tier preference có fallback không?
+- Are node roles configured properly?
+- Have the nodes joined the cluster?
+- Are any nodes in that tier still healthy?
+- Does the tier preference include fallbacks?
 
-Nếu tier không có node và preference không có tier fallback phù hợp, shard có thể unassigned.
+If the tier has no nodes and the preference lacks an eligible fallback tier, shards can become unassigned.
 
-### 11.2. Disk watermark ngăn allocation
+### 11.2. Disk watermarks block allocation
 
-Node trong tier có thể tồn tại nhưng disk vượt ngưỡng cho phép. Kiểm tra:
+Nodes in the tier may exist, yet their disks exceed allowed watermarks. Check:
 
 ~~~http
 GET /_cat/allocation?v
 GET /_cluster/settings?include_defaults=true&flat_settings=true
 ~~~
 
-Không hạ watermark chỉ để ép shard vào node đầy. Hãy giải phóng dung lượng, mở rộng tier hoặc điều chỉnh retention/rollover theo quy trình vận hành.
+Do not lower watermarks merely to cram shards onto full nodes. Free up space, expand the tier, or adjust retention/rollover according to operational procedures.
 
-### 11.3. Custom filter xung đột tier
+### 11.3. Custom filters conflict with tier
 
-Nếu index có require.storage_class=fast nhưng tier warm chỉ có node storage_class=capacity, shard không thỏa đồng thời hai điều kiện.
+If an index specifies `require.storage_class=fast` while warm tier nodes carry `storage_class=capacity`, shards cannot satisfy both constraints simultaneously.
 
-Đọc allocation explain để xác định decider filter hoặc data_tier. Sửa filter theo mục tiêu thực tế hoặc chuẩn hóa attribute trên node phù hợp.
+Read allocation explain to identify the blocking `filter` or `data_tier` decider. Fix filters to match actual goals or standardize node attributes appropriately.
 
-### 11.4. Replica không đủ node
+### 11.4. Insufficient nodes for replicas
 
-Nếu một index có primary và replica nhưng tier chỉ có một node đủ điều kiện, replica không thể được đặt cùng node với primary. Cần thêm node, giảm replica chỉ khi chấp nhận rủi ro hoặc điều chỉnh awareness đúng thiết kế.
+If an index has a primary and replica but the tier has only one eligible node, the replica cannot sit on the same node as its primary. Add nodes, reduce replicas only if the risk is acceptable, or adjust awareness rules properly.
 
-### 11.5. ILM đang chờ
+### 11.5. ILM is waiting
 
-Nếu ILM không chuyển index:
+If ILM does not move an index:
 
 ~~~http
 GET /logs-*/_ilm/explain
 ~~~
 
-Kiểm tra phase/action/step, lỗi gần nhất, điều kiện rollover và trạng thái allocation. Không tự sửa _tier_preference để che lỗi policy; xử lý nguyên nhân tại ILM hoặc hạ tầng.
+Inspect `phase/action/step`, recent errors, rollover conditions, and allocation status. Do not manually override `_tier_preference` to mask policy errors; fix the underlying cause in ILM or infrastructure.
 
-## 12. Tier preference không phải search preference
+## 12. Tier preference is not search preference
 
-Hai khái niệm có tên gần giống nhau nhưng khác mục đích:
+Two similarly named concepts serve completely different purposes:
 
-| Khái niệm | Phạm vi | Mục đích |
+| Concept | Scope | Purpose |
 |---|---|---|
-| _tier_preference | Index allocation setting | Chọn tier để đặt shard |
-| Search preference | Tham số của Search API | Điều khiển shard copy/route được ưu tiên cho một search request |
+| `_tier_preference` | Index allocation setting | Selects tiers for placing shards |
+| Search preference | Search API parameter | Controls which shard copies/routes are preferred for a search request |
 
-Ví dụ Search API có preference=_local không di chuyển shard sang hot hoặc warm. Nó chỉ ảnh hưởng cách chọn shard copy cho request đó.
+For example, passing `preference=_local` to the Search API does not move shards to hot or warm. It only affects shard copy selection for that query.
 
-Tương tự, routing trong Search API có thể giới hạn shard theo routing key; nó không thay thế tier preference.
+Similarly, `routing` in the Search API narrows shards by routing key; it does not replace tier preference.
 
-## 13. Hiệu năng và chi phí khi chuyển tier
+## 13. Performance and cost during tier transitions
 
-Chuyển shard giữa tier là hoạt động vận hành có chi phí:
+Moving shards between tiers has operational costs:
 
-- Shard recovery đọc và truyền dữ liệu giữa các node.
-- Disk I/O và network có thể tăng.
-- Cache ở node đích cần thời gian nóng lên.
-- Search latency có thể thay đổi sau relocation.
-- Snapshot/restore có thể chiếm băng thông repository.
+- Shard recovery reads and transfers data across nodes.
+- Disk I/O and network utilization can spike.
+- Caches on target nodes take time to warm up.
+- Search latency may shift after relocation.
+- Snapshot/restore traffic can consume repository bandwidth.
 
-Lập lịch rollover và migration phù hợp với tải ingest. Tránh chuyển đồng loạt quá nhiều shard nếu cluster không đủ network/disk throughput.
+Schedule rollovers and migrations in line with ingest loads. Avoid moving too many shards simultaneously if the cluster lacks sufficient network or disk throughput.
 
-### 13.1. Tối ưu hot tier
+### 13.1. Optimizing the hot tier
 
-- Giữ primary shard có kích thước hợp lý.
-- Theo dõi ingest rate và indexing pressure.
-- Dành headroom cho rollover và relocation.
-- Tránh force merge khi index vẫn đang ghi liên tục.
+- Keep primary shards reasonably sized.
+- Monitor ingest rate and indexing pressure.
+- Leave headroom for rollover and relocation.
+- Avoid force merging while an index still receives continuous writes.
 
-### 13.2. Tối ưu warm tier
+### 13.2. Optimizing the warm tier
 
-- Chuyển index sang read-only trước các thao tác phù hợp.
-- Force merge khi lợi ích về segment/merge cost phù hợp với workload.
-- Cân nhắc shrink nếu số shard hiện tại quá lớn và điều kiện shrink được đáp ứng.
-- Giữ đủ replica và node cho yêu cầu availability.
+- Set indices read-only before running post-ingest optimizations.
+- Force merge when segment/merge savings justify the cost for the workload.
+- Consider shrink if the current shard count is excessive and shrink requirements are met.
+- Keep enough replicas and nodes for availability needs.
 
-### 13.3. Tối ưu cold/frozen
+### 13.3. Optimizing cold/frozen
 
-- Đo latency từ repository thực tế.
-- Theo dõi cache hit/miss và network.
-- Đặt query timeout phù hợp với loại workload.
-- Không dùng frozen cho dashboard cần phản hồi nhanh.
-- Bảo đảm snapshot repository có độ bền và khả năng phục hồi phù hợp.
+- Measure latency against the actual repository.
+- Monitor cache hit/miss ratios and network throughput.
+- Configure query timeouts suited to the workload type.
+- Do not use frozen for dashboards requiring fast responses.
+- Ensure the snapshot repository meets durability and recovery requirements.
 
-## 14. Thiết kế chính sách theo nhóm dữ liệu
+## 14. Designing policies by data group
 
-Không phải mọi index đều nên dùng chung một ILM policy. Hãy phân nhóm theo mục đích:
+Not every index should share the same ILM policy. Group datasets by purpose:
 
-| Nhóm dữ liệu | Ví dụ vòng đời | Chính sách gợi ý |
+| Data group | Example lifecycle | Suggested policy |
 |---|---|---|
-| Application logs | Ghi nhanh, đọc nhiều vài ngày, giữ lịch sử lâu | Hot → warm → cold/frozen → delete |
-| Metrics | Ghi đều, truy vấn theo thời gian, có thể downsample | Hot → warm/cold, retention theo nhu cầu |
-| Audit events | Cần giữ theo compliance, truy cập không đều | Hot → warm/cold, snapshot và retention chặt |
-| Product catalog | Cập nhật thường xuyên, tìm kiếm liên tục | Content tier, cập nhật theo index/template |
-| Reference data | Ít thay đổi, đọc nhiều | Content tier hoặc tier phù hợp với SLA |
+| Application logs | Fast writes, heavy reads for a few days, long history | Hot → warm → cold/frozen → delete |
+| Metrics | Steady writes, time-based queries, downsample-eligible | Hot → warm/cold, retention as required |
+| Audit events | Compliance retention, irregular access | Hot → warm/cold, snapshots and strict retention |
+| Product catalog | Frequent updates, continuous search | Content tier, updated via index/template |
+| Reference data | Rarely changed, heavily read | Content tier or SLA-appropriate tier |
 
-Với audit/compliance, thời hạn lưu trữ và khả năng phục hồi cần được xác định theo yêu cầu tổ chức. Không xóa index chỉ vì đã tới phase delete nếu retention requirement chưa cho phép.
+For audit/compliance data, retention durations and recovery guarantees must follow organizational requirements. Never delete an index simply because it reached a delete phase if retention obligations prohibit deletion.
 
-## 15. Tích hợp Java API Client và Spring Data Elasticsearch
+## 15. Java API Client and Spring Data Elasticsearch integration
 
-Ứng dụng ingest dữ liệu time-series thường ghi vào data stream hoặc write alias. Ứng dụng không cần tự chọn backing index và tier ở mỗi lần ghi; ILM quản lý rollover và allocation.
+Applications ingesting time-series data typically write to a data stream or write alias. Applications do not select backing indices or tiers per write; ILM handles rollover and allocation.
 
-Ví dụ ghi event vào data stream bằng Java API Client:
+Example writing an event to a data stream using the Java API Client:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -666,106 +666,106 @@ public class LogIngestService {
 }
 ~~~
 
-Request ghi vào tên data stream. Index template gắn ILM policy; các backing index được rollover và chuyển tier theo lifecycle.
+Requests write to the data stream name. The index template attaches the ILM policy; backing indices roll over and move across tiers according to lifecycle rules.
 
-Với Spring Data Elasticsearch, có thể dùng repository hoặc ElasticsearchOperations để ghi document vào data stream/alias theo cấu hình mapping tương ứng. Node roles, tier preference và ILM policy là cấu hình cluster/index, nên quản lý qua deployment config hoặc Elasticsearch APIs thay vì gắn vào từng entity.
+With Spring Data Elasticsearch, repositories or `ElasticsearchOperations` can write documents to a data stream/alias configured with matching mappings. Node roles, tier preferences, and ILM policies are cluster/index configurations, so manage them via deployment configuration or Elasticsearch APIs rather than embedding them inside entity models.
 
-### 15.1. Khi ứng dụng cần tạo index thủ công
+### 15.1. When applications create indices manually
 
-Nếu ứng dụng quản lý index ngoài data stream, việc đặt tier preference cần được quản lý tập trung và phối hợp với ILM. Tránh để mỗi service tự ghi đè _tier_preference theo logic riêng, vì có thể xung đột với lifecycle policy và tạo allocation khó dự đoán.
+If an application manages indices outside a data stream, tier preference settings should be managed centrally and coordinated with ILM. Avoid letting individual services override `_tier_preference` with ad-hoc logic, which can conflict with lifecycle policies and produce unpredictable allocation.
 
-## 16. Quy trình triển khai data tier
+## 16. Data tier implementation workflow
 
-Một quy trình triển khai an toàn:
+A safe deployment workflow:
 
-1. Phân loại index theo workload: time-series, content, audit hoặc reference.
-2. Xác định tần suất ingest, đọc, SLA latency và retention.
-3. Chọn tier và thiết kế node roles.
-4. Chuẩn bị storage, network, replica và allocation awareness.
-5. Xác nhận tier preference mặc định hoặc cấu hình riêng.
-6. Tạo ILM policy phù hợp cho nhóm time-series.
-7. Gắn policy qua index template/data stream.
-8. Kiểm thử rollover và migration trên dữ liệu mẫu.
-9. Theo dõi shard allocation, disk watermark và ILM explain.
-10. Benchmark search latency sau khi chuyển tier.
-11. Kiểm thử snapshot/restore nếu dùng searchable snapshots.
-12. Hoàn thiện cảnh báo và quy trình rollback.
+1. Classify indices by workload: time-series, content, audit, or reference.
+2. Determine ingest rates, read patterns, latency SLAs, and retention.
+3. Choose tiers and design node roles.
+4. Prepare storage, networking, replicas, and allocation awareness.
+5. Confirm default tier preferences or custom configurations.
+6. Create tailored ILM policies for time-series groups.
+7. Attach policies via index templates/data streams.
+8. Test rollover and migration with sample data.
+9. Monitor shard allocation, disk watermarks, and ILM explain.
+10. Benchmark search latency after tier transitions.
+11. Test snapshot/restore if using searchable snapshots.
+12. Finalize alerting and rollback procedures.
 
-## 17. Bài tập thực hành
+## 17. Hands-on exercises
 
-### Bài 1 — Nhận diện node roles
+### Exercise 1 — Identify node roles
 
-Tạo hoặc kiểm tra node có role data_hot, data_warm và data_content. Gọi Nodes API để xem roles.
+Create or inspect nodes having `data_hot`, `data_warm`, and `data_content` roles. Call the Nodes API to inspect roles.
 
-**Kết quả mong đợi:** hiểu role của node quyết định tier mà node tham gia.
+**Expected outcome:** understand that node roles determine which tier a node joins.
 
-### Bài 2 — Tier preference thủ công
+### Exercise 2 — Manual tier preference
 
-Tạo index thử nghiệm và đặt _tier_preference thành data_warm,data_hot. Quan sát shard allocation trước/sau.
+Create a test index and set `_tier_preference` to `data_warm,data_hot`. Observe shard allocation before and after.
 
-**Kết quả mong đợi:** hiểu thứ tự ưu tiên và fallback.
+**Expected outcome:** understand priority ordering and fallback behavior.
 
-### Bài 3 — Thử tier không có node
+### Exercise 3 — Test a tier without nodes
 
-Trong cluster lab, đặt preference vào tier không có node và kiểm tra allocation explain. Khôi phục preference sau thử nghiệm.
+In a lab cluster, set preference to a tier with no nodes and inspect allocation explain. Restore the preference afterward.
 
-**Kết quả mong đợi:** đọc được nguyên nhân shard không được phân bổ.
+**Expected outcome:** read the decider reasons explaining why shards are unassigned.
 
-### Bài 4 — Custom allocation filter
+### Exercise 4 — Custom allocation filter
 
-Gắn node attribute storage_class và dùng require.storage_class cho một index. So sánh với _tier_preference.
+Assign a `storage_class` node attribute and apply `require.storage_class` to an index. Compare with `_tier_preference`.
 
-**Kết quả mong đợi:** hiểu hai điều kiện có thể kết hợp và gây xung đột.
+**Expected outcome:** understand how two constraints combine and can conflict.
 
-### Bài 5 — ILM hot/warm
+### Exercise 5 — Hot/warm ILM
 
-Tạo policy rollover ở hot, chuyển warm sau một khoảng thời gian, sau đó kiểm tra ILM explain và tier preference.
+Create a policy that rolls over in hot and transitions to warm after a short delay, then inspect ILM explain and tier preference.
 
-**Kết quả mong đợi:** hiểu ILM quản lý vòng đời và migration.
+**Expected outcome:** understand how ILM manages lifecycle and tier migration.
 
-### Bài 6 — Data stream
+### Exercise 6 — Data stream
 
-Tạo index template có data_stream và lifecycle policy. Ghi event qua data stream rồi kiểm tra backing index.
+Create an index template with `data_stream` and a lifecycle policy. Write events through the data stream and inspect backing indices.
 
-**Kết quả mong đợi:** ứng dụng ghi vào tên stream trong khi ILM quản lý backing index.
+**Expected outcome:** applications write to the stream name while ILM manages backing indices.
 
-### Bài 7 — Searchable snapshots
+### Exercise 7 — Searchable snapshots
 
-Trong môi trường có license và repository phù hợp, thử cold/frozen searchable snapshot. Đo latency và quan sát cache.
+In an environment with an eligible license and repository, test cold/frozen searchable snapshots. Measure latency and observe caching.
 
-**Kết quả mong đợi:** hiểu trade-off local storage, shared storage và truy vấn.
+**Expected outcome:** understand trade-offs across local storage, shared storage, and query performance.
 
-### Bài 8 — Chẩn đoán allocation
+### Exercise 8 — Diagnose allocation
 
-Tạo điều kiện khiến shard không thể chuyển tier, sau đó dùng _cluster/allocation/explain, _cat/allocation và ILM explain để tìm nguyên nhân.
+Create a condition preventing a shard from moving tiers, then use `_cluster/allocation/explain`, `_cat/allocation`, and ILM explain to identify the cause.
 
-**Kết quả mong đợi:** chẩn đoán bằng allocation decider thay vì sửa setting ngẫu nhiên.
+**Expected outcome:** diagnose using allocation deciders rather than tweaking settings blindly.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Data tier giải quyết vấn đề vận hành nào?
-2. Hot tier phù hợp với workload nào?
-3. Warm tier thường lưu dữ liệu ở trạng thái nào?
-4. Cold tier khác frozen tier ra sao?
-5. Content tier phù hợp với loại index nào?
-6. Node roles xác định tier bằng cách nào?
-7. data_hot và data_content khác nhau thế nào?
-8. _tier_preference là index setting nào?
-9. Danh sách tier preference được xử lý theo thứ tự ra sao?
-10. Fallback có bảo đảm shard luôn được phân bổ không?
-11. Vì sao custom allocation filter có thể xung đột tier preference?
-12. ILM migrate action liên quan _tier_preference thế nào?
-13. Khi nào cần searchable snapshots?
-14. Partially mounted và fully mounted snapshot khác nhau thế nào?
-15. Vì sao frozen tier có thể có latency cao hơn?
-16. routing hoặc search preference có thay đổi tier allocation không?
-17. Allocation explain giúp chẩn đoán điều gì?
-18. Disk watermark có thể ảnh hưởng migration ra sao?
-19. Vì sao cần tính replica và awareness khi thiết kế tier?
-20. Ứng dụng Java nên ghi vào data stream hay backing index?
+1. What operational problem do data tiers solve?
+2. Which workloads suit the hot tier?
+3. In what state is data typically stored in the warm tier?
+4. How does the cold tier differ from the frozen tier?
+5. Which types of indices suit the content tier?
+6. How do node roles determine tiers?
+7. How do `data_hot` and `data_content` differ?
+8. What index setting is `_tier_preference`?
+9. In what order is a tier preference list evaluated?
+10. Does fallback guarantee that a shard will always be allocated?
+11. Why can custom allocation filters conflict with tier preference?
+12. How does the ILM `migrate` action relate to `_tier_preference`?
+13. When are searchable snapshots needed?
+14. How do partially mounted and fully mounted snapshots differ?
+15. Why can the frozen tier exhibit higher latency?
+16. Do routing or search preferences alter tier allocation?
+17. What does allocation explain help diagnose?
+18. How can disk watermarks affect tier migrations?
+19. Why must replicas and awareness be factored into tier design?
+20. Should a Java application write to a data stream or directly to a backing index?
 
-## 19. Ghi nhớ
+## 19. Key takeaway
 
-Data tier phân nhóm node theo workload và đặc tính lưu trữ: **hot** cho dữ liệu mới, ghi/đọc thường xuyên; **warm** cho dữ liệu ổn định, chủ yếu đọc; **cold** cho dữ liệu ít truy cập; **frozen** cho dữ liệu lịch sử rất ít truy cập qua fully mounted searchable snapshots; **content** cho dữ liệu không theo chu kỳ thời gian.
+Data tiers group nodes by workload and storage characteristics: **hot** for newest data with frequent writes/reads; **warm** for stabilized, mostly-read data; **cold** for infrequently accessed data; **frozen** for rarely accessed historical data via fully mounted searchable snapshots; and **content** for non-time-series data.
 
-_tier_preference xác định thứ tự tier mà shard ưu tiên sử dụng. Node roles cung cấp năng lực cho từng tier; allocation filters và awareness bổ sung ràng buộc về thuộc tính hoặc topology. ILM điều khiển thời điểm chuyển phase và có thể tự cập nhật tier preference. Hãy thiết kế từ access pattern, SLA, retention, replica và dung lượng; theo dõi allocation explain, ILM explain và latency sau mỗi lần chuyển tier.
+`_tier_preference` specifies the ordered tiers a shard prefers. Node roles supply capacity for each tier; allocation filters and awareness add attribute or topology constraints. ILM controls when phases transition and updates tier preference automatically. Design from access patterns, SLAs, retention, replicas, and capacity; monitor allocation explain, ILM explain, and query latency after every tier transition.

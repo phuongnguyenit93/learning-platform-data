@@ -1,23 +1,23 @@
-# Tham số hóa cấu hình theo môi trường mà không nhân bản quy trình
+# Parameterizing Configuration by Environment Without Duplicating Workflows
 
-Một dự án Java thường được build và chạy trong nhiều môi trường: máy lập trình viên, môi trường kiểm thử, CI, staging và production. Mỗi môi trường có thể dùng endpoint, tên artifact, thông tin kết nối hoặc một số tùy chọn khác nhau. Nếu tạo một bộ script riêng cho từng môi trường, quy trình sẽ nhanh chóng bị phân nhánh: sửa bước compile ở môi trường này nhưng quên sửa ở môi trường khác, hoặc một môi trường chạy thêm bước kiểm tra mà môi trường còn lại không có.
+A Java project is commonly built and run across multiple environments: developer workstations, test environments, CI, staging, and production. Each environment may use different endpoints, artifact names, connection details, or options. Creating a separate set of scripts for each environment quickly causes the workflow to diverge: a compile step gets updated in one environment and forgotten in another, or one environment runs an extra check that the others omit.
 
-**Tham số hóa cấu hình** là cách giữ một quy trình build chung, đồng thời cung cấp giá trị đầu vào khác nhau theo môi trường. Build script định nghĩa các bước cần làm một lần; mỗi lần chạy chỉ truyền hoặc đọc các giá trị cấu hình tương ứng.
+**Configuration parameterization** is the practice of keeping a single shared build workflow while supplying different input values per environment. The build script defines the steps once; each run simply passes or reads the corresponding configuration values.
 
-Ví dụ, cùng một lệnh build có thể dùng cấu hình `local` trên máy cá nhân và `ci` trong pipeline. Tác vụ vẫn là `build`, `test`, `package`; các giá trị như tên môi trường, endpoint hoặc tùy chọn kiểm tra được cung cấp từ bên ngoài.
+For example, the same build command can use `local` configuration on a personal machine and `ci` in a pipeline. The tasks remain `build`, `test`, and `package`; values such as environment name, endpoint, or check options are supplied externally.
 
-## 1. Vì sao cần tham số hóa cấu hình?
+## 1. Why Parameterize Configuration?
 
-Giả sử dự án có ba môi trường:
+Suppose a project has four environments:
 
-| Môi trường | Mục đích | Một số giá trị có thể khác |
+| Environment | Purpose | Values That May Differ |
 |---|---|---|
-| `local` | Lập trình viên chạy trên máy cá nhân | Endpoint localhost, log chi tiết, dữ liệu thử nghiệm |
-| `ci` | Build và kiểm thử tự động | Chạy kiểm tra nghiêm ngặt, endpoint mock, không cần thao tác thủ công |
-| `staging` | Kiểm tra trước khi phát hành | Endpoint staging, cấu hình tích hợp staging |
-| `production` | Phục vụ người dùng thật | Endpoint production, thông tin xác thực do hệ thống triển khai cung cấp |
+| `local` | Developer runs on a personal machine | `localhost` endpoints, verbose logging, test data |
+| `ci` | Automated build and testing | Strict checks enabled, mock endpoints, no manual interaction |
+| `staging` | Pre-release verification | Staging endpoints, staging integration configuration |
+| `production` | Serving real users | Production endpoints, credentials supplied by the deployment system |
 
-Một cách tổ chức kém linh hoạt là tạo các script riêng:
+An inflexible way to organize this is creating separate scripts:
 
 ```text
 build-local.gradle
@@ -26,9 +26,9 @@ build-staging.gradle
 build-production.gradle
 ```
 
-Mỗi script có thể dần chứa những bản sao của cùng một quy trình. Khi thêm bước kiểm tra hoặc sửa cách đóng gói, phải cập nhật tất cả bản sao và bảo đảm chúng không lệch nhau.
+Each script gradually accumulates duplicate copies of the same workflow. Whenever a check is added or packaging changes, all copies must be updated and kept in sync.
 
-Một cách dễ bảo trì hơn là giữ một build script và truyền cấu hình:
+A more maintainable approach is keeping one build script and passing configuration:
 
 ```text
                  targetEnvironment
@@ -39,45 +39,45 @@ Một cách dễ bảo trì hơn là giữ một build script và truyền cấu
              |           |           |
              +-----------+-----------+
                          |
-                 Cùng task graph
+                 Same task graph
                          |
                compile -> test -> package
 ```
 
-Build script có thể dùng một giá trị cấu hình để chọn endpoint hoặc mức kiểm tra. Các task và thứ tự thực hiện vẫn được khai báo một lần.
+The build script can use a configuration value to pick an endpoint or check level. Tasks and execution order are still declared once.
 
-## 2. Phân biệt cấu hình build với cấu hình runtime
+## 2. Distinguishing Build Configuration from Runtime Configuration
 
-Trước khi tham số hóa, cần xác định giá trị đó thuộc về quá trình build hay thuộc về ứng dụng khi chạy.
+Before parameterizing, determine whether a value belongs to the build process or to the application at runtime.
 
-**Cấu hình build** điều khiển cách build tool làm việc, ví dụ:
+**Build configuration** controls how the build tool operates, for example:
 
-- Phiên bản hoặc đường dẫn công cụ cần dùng.
-- Có bật một bước kiểm tra đặc biệt hay không.
-- Thư mục hoặc tên artifact đầu ra.
-- Thông số của code generator.
-- Endpoint của dịch vụ mà một task build cần gọi.
-- Thông tin xác thực để publish artifact.
+- Version or path of a tool to use.
+- Whether to enable a special verification step.
+- Output artifact directory or name.
+- Parameters for a code generator.
+- Service endpoint that a build task needs to call.
+- Credentials for publishing artifacts.
 
-**Cấu hình runtime** điều khiển hành vi ứng dụng sau khi JVM khởi chạy, ví dụ:
+**Runtime configuration** controls application behavior after the JVM starts, for example:
 
-- URL database mà ứng dụng kết nối.
-- Port HTTP.
-- Mức log của ứng dụng.
-- Feature flag.
-- Tên hàng đợi hoặc dịch vụ mà ứng dụng sử dụng.
+- Database URL the application connects to.
+- HTTP port.
+- Application log level.
+- Feature flags.
+- Queue or service names the application uses.
 
-Hai loại có thể liên quan nhưng không nên tự động trộn lẫn. Nếu ứng dụng có thể dùng cùng một JAR ở staging và production, thường nên cung cấp cấu hình runtime khi triển khai thay vì build hai JAR khác nhau chỉ vì endpoint hoặc mật khẩu khác nhau.
+The two categories can be related, but they should not be mixed indiscriminately. If the application can use the same JAR in staging and production, prefer supplying runtime configuration at deployment time instead of building two different JARs solely because an endpoint or password differs.
 
-Ví dụ, một ứng dụng Spring Boot có thể đọc `SPRING_DATASOURCE_URL` khi chạy. Giá trị đó không nhất thiết phải được truyền vào Gradle. Build tool chỉ cần biên dịch và đóng gói ứng dụng; hệ thống triển khai cung cấp endpoint database cho tiến trình JVM.
+For example, a Spring Boot application can read `SPRING_DATASOURCE_URL` at runtime. That value does not necessarily need to be passed to Gradle. The build tool only needs to compile and package the application; the deployment system supplies the database endpoint to the JVM process.
 
-Ngược lại, nếu một task Gradle cần endpoint để tải schema trước khi sinh source, endpoint đó là input của task build và cần được truyền cho task theo cách có thể quan sát, kiểm soát và kiểm tra.
+Conversely, if a Gradle task needs an endpoint to download a schema before generating sources, that endpoint is a build task input and must be passed to the task in an observable, controllable, and verifiable way.
 
-## 3. Tham số hóa bằng Gradle project properties
+## 3. Parameterizing with Gradle Project Properties
 
-Gradle hỗ trợ project property để truyền giá trị cấu hình vào build. Có thể khai báo giá trị mặc định và cho phép người chạy ghi đè bằng tùy chọn `-P`.
+Gradle supports project properties for passing configuration values into a build. You can declare a default value and allow the caller to override it with the `-P` option.
 
-Ví dụ:
+Example:
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -92,36 +92,36 @@ tasks.register('showBuildEnvironment') {
 }
 ```
 
-Trong đó:
+Where:
 
-- `providers.gradleProperty('targetEnvironment')` tạo một `Provider` đọc project property có tên `targetEnvironment`.
-- `orElse('local')` cung cấp giá trị mặc định khi property chưa được truyền.
-- `inputs.property(...)` khai báo giá trị là input của task.
-- `get()` lấy giá trị khi task action thực thi.
+- `providers.gradleProperty('targetEnvironment')` creates a `Provider` reading the project property named `targetEnvironment`.
+- `orElse('local')` supplies a default value when no property is passed.
+- `inputs.property(...)` declares the value as a task input.
+- `get()` retrieves the value when the task action executes.
 
-Chạy với mặc định:
+Run with default:
 
 ```bash
 ./gradlew showBuildEnvironment
 ```
 
-Chạy với môi trường staging:
+Run with staging environment:
 
 ```bash
 ./gradlew showBuildEnvironment -PtargetEnvironment=staging
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat showBuildEnvironment -PtargetEnvironment=staging
 ```
 
-Build script không cần bản sao riêng cho staging. Người chạy chỉ thay đổi giá trị đầu vào.
+The build script does not need a separate copy for staging. The caller simply changes the input value.
 
-### 3.1. Dùng project property trong nhiều task
+### 3.1. Using a Project Property Across Multiple Tasks
 
-Một property có thể được dùng bởi nhiều task trong cùng project. Ví dụ, generator và task tạo metadata có thể cùng cần biết môi trường mục tiêu.
+One property can be shared by multiple tasks in the same project. For instance, a generator and a metadata task might both need to know the target environment.
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -145,33 +145,33 @@ tasks.register('verifyBuildConfiguration') {
 }
 ```
 
-Hai task dùng cùng một nguồn cấu hình, vì vậy không phải truyền một biến riêng cho từng task hoặc sao chép logic theo môi trường.
+Both tasks consume the same configuration source, avoiding per-task variables or duplicating per-environment logic.
 
-### 3.2. Lưu giá trị mặc định trong `gradle.properties`
+### 3.2. Storing Defaults in `gradle.properties`
 
-Có thể đặt project property mặc định trong `gradle.properties`:
+Default project properties can be placed in `gradle.properties`:
 
 ```properties
 targetEnvironment=local
 ```
 
-Gradle có thể đọc `gradle.properties` ở những vị trí cấu hình được hỗ trợ, trong đó thường dùng file ở project root hoặc Gradle User Home. File ở project root phù hợp với cấu hình mặc định không nhạy cảm và có thể chia sẻ trong repository.
+Gradle can read `gradle.properties` from supported configuration locations, commonly the project root or Gradle User Home. The file at the project root is suitable for non-sensitive default configuration shareable in the repository.
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew showBuildEnvironment -PtargetEnvironment=ci
 ```
 
-giá trị truyền từ command line được dùng cho lần chạy đó. Không cần sửa file mặc định để chuyển qua lại giữa các môi trường.
+the value passed on the command line is used for that run. You do not need to edit the default file to switch between environments.
 
-Không nên lưu mật khẩu, token hoặc private key vào `gradle.properties` được commit. Nếu cần giá trị bí mật, dùng secret store của CI hoặc biến môi trường được bảo vệ.
+Do not store passwords, tokens, or private keys in a committed `gradle.properties`. If secret values are needed, use a CI secret store or protected environment variables.
 
-## 4. Đọc biến môi trường bằng Provider API
+## 4. Reading Environment Variables with the Provider API
 
-Một số cấu hình được cung cấp bởi hệ điều hành, container hoặc CI. Gradle có thể đọc chúng qua `providers.environmentVariable(...)`.
+Some configuration is supplied by the operating system, container, or CI. Gradle can read it via `providers.environmentVariable(...)`.
 
-Ví dụ:
+Example:
 
 ```groovy
 def deploymentRegion = providers.environmentVariable('DEPLOYMENT_REGION')
@@ -186,62 +186,62 @@ tasks.register('showDeploymentRegion') {
 }
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 DEPLOYMENT_REGION=ap-southeast-1 ./gradlew showDeploymentRegion
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $env:DEPLOYMENT_REGION = 'ap-southeast-1'
 .\gradlew.bat showDeploymentRegion
 ```
 
-Trên Windows CMD:
+On Windows CMD:
 
 ```bat
 set DEPLOYMENT_REGION=ap-southeast-1
 gradlew.bat showDeploymentRegion
 ```
 
-Biến môi trường được truyền vào tiến trình Gradle. Build script dùng Provider API để đọc nó khi cần.
+The environment variable is passed into the Gradle process. The build script uses the Provider API to read it when needed.
 
-### 4.1. Project property và environment variable khác nhau
+### 4.1. Project Properties and Environment Variables Are Different
 
-| Nguồn | Cách đọc trong Gradle | Cách truyền thường gặp | Dùng khi nào |
+| Source | How to Read in Gradle | Common Way to Pass | When to Use |
 |---|---|---|---|
-| Gradle project property | `providers.gradleProperty('name')` | `-Pname=value`, `gradle.properties`, hoặc `ORG_GRADLE_PROJECT_name` | Tham số build do dự án định nghĩa |
-| Environment variable | `providers.environmentVariable('NAME')` | Shell, CI, container hoặc hệ điều hành | Giá trị được môi trường tiến trình cung cấp |
-| JVM system property | `providers.systemProperty('name')` | `-Dname=value` | Tùy chọn dành cho JVM/tiến trình Gradle hoặc hệ thống Java liên quan |
+| Gradle project property | `providers.gradleProperty('name')` | `-Pname=value`, `gradle.properties`, or `ORG_GRADLE_PROJECT_name` | Project-defined build parameters |
+| Environment variable | `providers.environmentVariable('NAME')` | Shell, CI, container, or OS | Values provided by the process environment |
+| JVM system property | `providers.systemProperty('name')` | `-Dname=value` | Options for the JVM/Gradle process or related Java systems |
 
-Không nên chọn nguồn chỉ vì cú pháp ngắn. Hãy xác định ai sở hữu giá trị và cách triển khai cung cấp nó. Project property thường tiện cho tùy chọn build; environment variable phù hợp với cấu hình do hệ thống hoặc CI quản lý; system property nên dùng khi API hoặc công cụ cụ thể yêu cầu.
+Do not choose a source merely for shorter syntax. Identify who owns the value and how deployment supplies it. Project properties are often convenient for build options; environment variables suit system- or CI-managed configuration; system properties should be used when a specific API or tool requires them.
 
-Gradle cũng hỗ trợ biến môi trường có tiền tố `ORG_GRADLE_PROJECT_` để cung cấp project property. Ví dụ, `ORG_GRADLE_PROJECT_targetEnvironment=ci` có thể được đọc bằng `providers.gradleProperty('targetEnvironment')`. Cách này hữu ích trong CI khi muốn cấu hình project property mà không phải đưa giá trị vào command line.
+Gradle also supports environment variables prefixed with `ORG_GRADLE_PROJECT_` to supply project properties. For example, `ORG_GRADLE_PROJECT_targetEnvironment=ci` can be read with `providers.gradleProperty('targetEnvironment')`. This is useful in CI when configuring project properties without placing values on the command line.
 
-### 4.2. Tránh đọc môi trường tùy tiện trong build script
+### 4.2. Avoid Arbitrary Environment Reads in Build Scripts
 
-Trong build script cũ có thể gặp:
+Legacy build scripts sometimes contain:
 
 ```groovy
 def target = System.getenv('TARGET_ENVIRONMENT') ?: 'local'
 ```
 
-Đoạn này đọc biến môi trường trực tiếp trong configuration phase. Với build hiện đại, nên ưu tiên Provider API:
+This reads the environment variable directly during the configuration phase. In modern builds, prefer the Provider API:
 
 ```groovy
 def target = providers.environmentVariable('TARGET_ENVIRONMENT')
     .orElse('local')
 ```
 
-Provider giúp trì hoãn việc lấy giá trị và tích hợp tốt hơn với mô hình cấu hình lazy của Gradle. Khi dùng giá trị làm input của task, hãy truyền provider vào input property để Gradle biết task phụ thuộc vào giá trị đó.
+Providers defer value retrieval and integrate better with Gradle's lazy configuration model. When using a value as a task input, pass the provider into an input property so Gradle knows the task depends on that value.
 
-## 5. Kết hợp mặc định, lựa chọn môi trường và xác thực
+## 5. Combining Defaults, Environment Selection, and Validation
 
-Một property có thể được truyền sai, ví dụ `stagin` thay vì `staging`. Nếu build script âm thầm dùng giá trị không hợp lệ, artifact có thể được tạo với cấu hình ngoài dự kiến.
+A property can be mistyped, such as `stagin` instead of `staging`. If the build script silently accepts an invalid value, an artifact could be produced with unintended configuration.
 
-Nên xác thực giá trị trước khi thực hiện tác vụ phụ thuộc vào nó.
+Validate values before executing work that depends on them.
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -267,7 +267,7 @@ tasks.register('validateTargetEnvironment') {
 }
 ```
 
-Task sử dụng `GradleException` để dừng build với thông báo rõ ràng khi giá trị không hợp lệ. Có thể nối nó vào task cần cấu hình đã được xác thực:
+The task uses `GradleException` to fail the build with a clear message when the value is invalid. It can be wired to the task that requires validated configuration:
 
 ```groovy
 tasks.named('build') {
@@ -275,11 +275,11 @@ tasks.named('build') {
 }
 ```
 
-Nếu chỉ một task cần giá trị đó, nên nối validation vào task đó thay vì bắt mọi tác vụ không liên quan đều phải chạy validation.
+If only one task needs that value, wire validation to that task instead of forcing unrelated tasks to run validation.
 
-### 5.1. Ánh xạ môi trường thành cấu hình
+### 5.1. Mapping an Environment to Configuration
 
-Thay vì viết một nhánh build script cho mỗi môi trường, có thể ánh xạ tên môi trường thành một tập giá trị cấu hình.
+Instead of writing a separate build script branch per environment, map the environment name to a set of configuration values.
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -311,13 +311,13 @@ tasks.register('showApiTarget') {
 }
 ```
 
-Ở đây, quy trình task không thay đổi. Chỉ có giá trị `apiBaseUrl` được ánh xạ từ tên môi trường. Bảng cấu hình chỉ chứa giá trị không nhạy cảm; thông tin xác thực cần được lấy từ nguồn bí mật riêng.
+Here, the task workflow does not change. Only the `apiBaseUrl` value is mapped from the environment name. The configuration table holds only non-sensitive values; credentials must come from a separate secret source.
 
-Với dự án lớn, có thể đặt phần ánh xạ trong convention plugin hoặc một lớp cấu hình dùng chung. Tránh để nhiều module tự định nghĩa những bảng môi trường gần giống nhau vì chúng có thể lệch theo thời gian.
+For large projects, place the mapping in a convention plugin or shared configuration class. Avoid letting multiple modules define near-identical environment maps that can drift out of sync over time.
 
-## 6. Dùng một task graph chung cho nhiều môi trường
+## 6. Using a Shared Task Graph Across Environments
 
-Mục tiêu của tham số hóa là giữ một luồng công việc thống nhất. Ví dụ, cùng một task `verifyDeploymentInputs` có thể kiểm tra cấu hình cho môi trường local, staging hoặc production:
+The goal of parameterization is keeping a unified workflow. For example, the same `verifyDeploymentInputs` task can validate configuration for local, staging, or production:
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -329,7 +329,7 @@ tasks.register('verifyDeploymentInputs') {
     doLast {
         def environment = targetEnvironment.get()
         println "Verifying deployment inputs for ${environment}"
-        // Kiểm tra các giá trị phù hợp với môi trường đã chọn.
+        // Check values appropriate for the selected environment.
     }
 }
 
@@ -338,7 +338,7 @@ tasks.named('check') {
 }
 ```
 
-Các lệnh sau dùng cùng task và cùng task graph:
+The following commands use the same task and the same task graph:
 
 ```bash
 ./gradlew check -PtargetEnvironment=local
@@ -346,13 +346,13 @@ Các lệnh sau dùng cùng task và cùng task graph:
 ./gradlew check -PtargetEnvironment=staging
 ```
 
-Điều khác nhau là input cấu hình. Task graph không cần được nhân bản thành `checkLocal`, `checkCi` và `checkStaging` nếu các bước công việc về bản chất giống nhau.
+What differs is the configuration input. The task graph does not need to be duplicated into `checkLocal`, `checkCi`, and `checkStaging` when the underlying steps are essentially the same.
 
-### 6.1. Khi nào được phép có điều kiện theo môi trường?
+### 6.1. When Are Environment-Specific Conditionals Allowed?
 
-Tham số hóa không có nghĩa mọi môi trường bắt buộc phải thực hiện chính xác mọi thao tác. Ví dụ, chỉ môi trường production mới có bước ký artifact, hoặc chỉ CI mới tạo báo cáo coverage. Tuy nhiên, điều kiện nên được thể hiện rõ và tập trung.
+Parameterization does not mean every environment must execute the exact same operations. For instance, only production might run an artifact signing step, or only CI might generate coverage reports. However, conditions should be explicit and centralized.
 
-Ví dụ một task có thể được bật có điều kiện:
+Example of a task enabled conditionally:
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -369,15 +369,15 @@ tasks.register('signReleaseArtifact') {
 }
 ```
 
-`onlyIf` quyết định task action có được thực hiện hay không khi task đã nằm trong graph. Nó không thay thế dependency và không tự bảo đảm rằng các input bắt buộc đã tồn tại. Với tác vụ nhạy cảm như ký hoặc publish, cần kiểm tra thêm credential và điều kiện phát hành.
+`onlyIf` decides whether the task action executes once the task is in the graph. It does not replace dependencies and does not guarantee that required inputs exist. For sensitive operations like signing or publishing, also validate credentials and release conditions.
 
-Nếu các môi trường có quy trình thực sự khác nhau, có thể có task chuyên biệt cho từng thao tác. Nhưng hãy giữ các bước chung ở một nơi và chỉ phân nhánh ở điểm có khác biệt thực chất. Không sao chép toàn bộ build pipeline chỉ vì một vài tham số khác nhau.
+If environments genuinely require different workflows, dedicated tasks can exist for those operations. Keep common steps in one place and branch only where substantive differences exist. Do not duplicate an entire build pipeline just because a few parameters differ.
 
-## 7. Đưa cấu hình vào task input để hỗ trợ build chính xác
+## 7. Declaring Configuration as Task Inputs for Correct Builds
 
-Gradle dùng input và output để quyết định task có cần chạy lại không. Nếu task sử dụng một property nhưng không khai báo nó là input, Gradle có thể không nhận ra rằng kết quả cần được tạo lại khi giá trị thay đổi.
+Gradle uses inputs and outputs to decide whether a task needs to re-run. If a task uses a property without declaring it as an input, Gradle may fail to detect that outputs must be regenerated when the value changes.
 
-Ví dụ task tạo file metadata theo môi trường:
+Example of a task generating an environment-specific metadata file:
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -397,16 +397,16 @@ tasks.register('generateBuildMetadata') {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew generateBuildMetadata -PtargetEnvironment=local
 ./gradlew generateBuildMetadata -PtargetEnvironment=staging
 ```
 
-Khi giá trị input thay đổi, Gradle có thể xác định task không còn up-to-date và cần thực thi lại. Nếu task không khai báo `targetEnvironment` là input, việc thay đổi giá trị có thể không được phản ánh đúng trong up-to-date check.
+When the input value changes, Gradle can detect that the task is no longer up-to-date and needs to re-run. If the task did not declare `targetEnvironment` as an input, changing the value might not be reflected accurately in up-to-date checks.
 
-Với task type riêng, nên dùng property có kiểu và annotation tương ứng:
+For custom task types, use typed properties and matching annotations:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -440,13 +440,13 @@ tasks.register('generateEnvironmentMetadata', GenerateEnvironmentMetadata) {
 }
 ```
 
-Ví dụ task type trên cho thấy cách mô tả cấu hình bằng `@Input` và file tạo ra bằng `@OutputFile`. Trong build logic thực tế, nên đặt task type trong convention plugin hoặc build logic dùng chung thay vì khai báo nhiều class task trong các build script rời rạc.
+The task type example shows how to model configuration with `@Input` and generated files with `@OutputFile`. In real build logic, place task types in a convention plugin or shared build logic rather than declaring many task classes inside scattered build scripts.
 
-## 8. Tham số hóa thông tin bí mật an toàn
+## 8. Parameterizing Secrets Safely
 
-Các giá trị như API token, mật khẩu repository, signing key và credential không nên được lưu trong file build được commit hoặc ghi trực tiếp vào log.
+Values such as API tokens, repository passwords, signing keys, and credentials must not be stored in committed build files or written directly to logs.
 
-Có thể đọc secret từ environment variable:
+Secrets can be read from environment variables:
 
 ```groovy
 def publishToken = providers.environmentVariable('PUBLISH_TOKEN')
@@ -459,46 +459,46 @@ tasks.register('publishInternalArtifact') {
             throw new GradleException('PUBLISH_TOKEN is required for publishing')
         }
 
-        // Truyền token cho API/client publish theo cách an toàn.
-        // Không in token ra console.
+        // Pass token securely to the publish API/client.
+        // Do not print the token to the console.
         println 'Publishing with configured credentials'
     }
 }
 ```
 
-Hệ thống CI nên lưu `PUBLISH_TOKEN` trong secret store và chỉ cấp cho job cần publish. Trên máy cá nhân, có thể cấu hình biến môi trường trong phiên shell hoặc cơ chế quản lý credential của tổ chức.
+The CI system should store `PUBLISH_TOKEN` in a secret store and expose it only to jobs that need to publish. On a personal machine, configure the environment variable in the shell session or through your organization's credential management mechanism.
 
-Không nên:
+Avoid:
 
-- Commit token hoặc mật khẩu vào `gradle.properties`, `build.gradle` hay file YAML công khai.
-- Truyền secret trực tiếp trong lệnh `-Ptoken=...` nếu command line có thể xuất hiện trong shell history hoặc process listing.
-- In toàn bộ environment hoặc toàn bộ project properties ra log để debug.
-- Đưa secret vào artifact, generated source hoặc metadata được phân phối.
-- Dùng một credential production cho mọi task hoặc mọi môi trường khi không cần thiết.
+- Committing tokens or passwords into `gradle.properties`, `build.gradle`, or public YAML files.
+- Passing secrets directly in `-Ptoken=...` if the command line can appear in shell history or process listings.
+- Printing the entire environment or all project properties to logs for debugging.
+- Embedding secrets into artifacts, generated sources, or distributed metadata.
+- Using a production credential across all tasks or environments when unnecessary.
 
-Nếu dùng biến `ORG_GRADLE_PROJECT_publishToken`, Gradle có thể cung cấp nó như project property. Tuy nhiên, việc lưu trữ và cấp biến vẫn phải tuân theo chính sách bảo vệ secret của CI hoặc môi trường triển khai.
+If using `ORG_GRADLE_PROJECT_publishToken`, Gradle can expose it as a project property. However, storing and provisioning the variable must still follow CI or deployment secret-protection policies.
 
-## 9. Phân biệt tham số hóa với việc nhân bản task
+## 9. Distinguishing Parameterization from Task Duplication
 
-Khi môi trường khác nhau, đôi khi người viết build script tạo nhiều task:
+When environments differ, build script authors sometimes create multiple tasks:
 
 ```groovy
 tasks.register('buildLocal') {
-    // Quy trình build local
+    // Local build workflow
 }
 
 tasks.register('buildStaging') {
-    // Bản sao quy trình build staging
+    // Copy of staging build workflow
 }
 
 tasks.register('buildProduction') {
-    // Bản sao quy trình build production
+    // Copy of production build workflow
 }
 ```
 
-Nếu ba task chỉ khác nhau ở endpoint, tên môi trường hoặc một vài flag, cấu hình trên làm tăng số lượng logic cần bảo trì.
+If the three tasks only differ by endpoint, environment name, or a few flags, that setup increases the amount of logic to maintain.
 
-Thay vào đó, có thể dùng một task và một property:
+Instead, use one task and one property:
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -509,12 +509,12 @@ tasks.register('buildForTarget') {
 
     doLast {
         println "Building for ${targetEnvironment.get()}"
-        // Cùng quy trình, sử dụng giá trị cấu hình đã chọn.
+        // Same workflow, using the selected configuration value.
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew buildForTarget -PtargetEnvironment=local
@@ -522,15 +522,15 @@ Chạy:
 ./gradlew buildForTarget -PtargetEnvironment=production
 ```
 
-Task graph vẫn được khai báo một lần. Nếu cần task chuyên biệt cho thao tác publish hoặc deploy, hãy giữ chúng riêng nhưng tái sử dụng logic và cấu hình chung, thay vì sao chép toàn bộ quy trình build.
+The task graph remains declared once. If specialized tasks are needed for publishing or deploying, keep them separate while reusing shared logic and configuration instead of copying the entire build workflow.
 
-## 10. Cấu hình theo môi trường trong Maven
+## 10. Environment-Based Configuration in Maven
 
-Maven hỗ trợ property và profile để thay đổi một phần cấu hình theo điều kiện.
+Maven supports properties and profiles to conditionally alter parts of the configuration.
 
-### 10.1. Dùng property
+### 10.1. Using Properties
 
-Trong `pom.xml`:
+In `pom.xml`:
 
 ```xml
 <properties>
@@ -538,17 +538,17 @@ Trong `pom.xml`:
 </properties>
 ```
 
-Có thể ghi đè property khi chạy Maven:
+You can override the property when running Maven:
 
 ```bash
 mvn verify -Dtarget.environment=staging
 ```
 
-Property có thể được dùng trong cấu hình plugin hoặc những vị trí Maven hỗ trợ interpolation.
+Properties can be used in plugin configuration or places where Maven supports interpolation.
 
-### 10.2. Dùng profile
+### 10.2. Using Profiles
 
-Profile gom một nhóm cấu hình được kích hoạt theo điều kiện hoặc theo tên:
+Profiles group configuration activated by condition or by name:
 
 ```xml
 <profiles>
@@ -570,99 +570,99 @@ Profile gom một nhóm cấu hình được kích hoạt theo điều kiện ho
 </profiles>
 ```
 
-Kích hoạt profile:
+Activate a profile:
 
 ```bash
 mvn verify -Pstaging
 ```
 
-Hoặc:
+Or:
 
 ```bash
 mvn verify -Pproduction
 ```
 
-Profile cho phép gom những khác biệt cần thiết. Tuy nhiên, nếu mỗi profile chứa một bản sao đầy đủ của plugin executions hoặc dependency graph, dự án vẫn có nguy cơ phân nhánh quy trình. Nên giữ các bước chung ở phần cấu hình chung và chỉ đặt các giá trị khác biệt trong profile.
+Profiles allow grouping necessary differences. However, if each profile contains a full copy of plugin executions or the dependency graph, the project still risks workflow divergence. Keep shared steps in common configuration and place only differing values inside profiles.
 
-### 10.3. So sánh Gradle và Maven
+### 10.3. Comparing Gradle and Maven
 
-| Nhu cầu | Gradle | Maven |
+| Need | Gradle | Maven |
 |---|---|---|
-| Truyền tham số build | `-Pname=value` | `-Dname=value` |
-| Giá trị mặc định | `gradle.properties`, `Provider.orElse(...)` | `<properties>` trong POM |
-| Đọc biến môi trường | `providers.environmentVariable(...)` | `${env.NAME}` trong các vị trí Maven hỗ trợ |
-| Cấu hình theo profile | Có thể ánh xạ property sang cấu hình | Maven profile |
-| Giữ quy trình chung | Task graph và task dùng chung | Lifecycle/plugin executions dùng chung |
-| Khai báo input để kiểm tra output | Task input/output properties | Plugin goal parameters và cơ chế incremental của plugin |
+| Pass build parameters | `-Pname=value` | `-Dname=value` |
+| Default values | `gradle.properties`, `Provider.orElse(...)` | `<properties>` in POM |
+| Read environment variables | `providers.environmentVariable(...)` | `${env.NAME}` where Maven supports it |
+| Profile-based configuration | Map property to configuration | Maven profiles |
+| Keep shared workflow | Shared task graph and tasks | Shared lifecycle/plugin executions |
+| Declare inputs for output checks | Task input/output properties | Plugin goal parameters and plugin incremental mechanisms |
 
-Gradle và Maven có cách mô hình hóa build khác nhau, nhưng nguyên tắc giống nhau: giữ logic chung ở một nơi, truyền giá trị khác nhau từ môi trường, và chỉ tạo nhánh khi quy trình thực sự khác.
+Gradle and Maven model builds differently, but the principle is the same: keep shared logic in one place, pass differing values from the environment, and branch only when the workflow truly differs.
 
-## 11. Tránh để môi trường làm build mất tính tái lập
+## 11. Preventing Environments from Breaking Build Reproducibility
 
-Một build có thể cho ra artifact khác nhau nếu cùng source code nhưng nhận các tham số khác nhau. Điều đó đôi khi là chủ đích, nhưng cần được kiểm soát.
+A build may produce different artifacts from the same source code if given different parameters. Sometimes that is intentional, but it must be controlled.
 
-Ví dụ, nếu task tạo metadata ghi tên môi trường vào JAR, artifact staging và production sẽ khác nhau. Nếu mục tiêu là build một artifact duy nhất rồi promote qua các môi trường, không nên nhúng endpoint hoặc tên môi trường vào bytecode/resource của artifact. Hãy truyền runtime configuration khi triển khai.
+For example, if a metadata-generating task writes the environment name into the JAR, staging and production artifacts will differ. If the goal is to build a single artifact and promote it across environments, do not bake endpoints or environment names into the artifact's bytecode or resources. Supply runtime configuration at deployment time.
 
-Các nguyên tắc cần cân nhắc:
+Principles to consider:
 
-- Khai báo rõ những property nào ảnh hưởng đến output của task.
-- Dùng giá trị mặc định xác định được, tránh phụ thuộc ngầm vào trạng thái máy cá nhân.
-- Không đọc thời gian hiện tại, hostname hoặc biến môi trường tùy tiện để tạo output nếu chúng không được khai báo là input.
-- Giữ dependency và toolchain được kiểm soát để cùng đầu vào tạo ra kết quả nhất quán.
-- Không đưa secret vào output hoặc log.
-- Ghi nhận tham số build quan trọng trong log an toàn hoặc metadata không nhạy cảm khi cần truy vết.
+- Explicitly declare which properties affect task outputs.
+- Use deterministic defaults and avoid implicit dependence on personal machine state.
+- Do not read current time, hostname, or arbitrary environment variables to produce output unless declared as inputs.
+- Keep dependencies and toolchains controlled so identical inputs produce consistent results.
+- Never place secrets into outputs or logs.
+- Record important build parameters in safe logs or non-sensitive metadata when traceability is needed.
 
-### 11.1. Cấu hình thay đổi có thể làm task chạy lại
+### 11.1. Configuration Changes Can Trigger Task Re-Execution
 
-Nếu task tạo output dựa trên `targetEnvironment`, property đó phải được khai báo là input. Khi staging chuyển sang production, Gradle cần biết đây là một đầu vào khác để không tái sử dụng output không phù hợp.
+If a task generates outputs based on `targetEnvironment`, that property must be declared as an input. When `staging` changes to `production`, Gradle needs to know this is a different input so it does not reuse an inappropriate output.
 
-Ngược lại, nếu một giá trị chỉ dùng khi ứng dụng chạy và không ảnh hưởng đến build artifact, không cần đưa nó thành input của task build. Việc phân biệt đúng build-time và runtime giúp giữ cache hiệu quả và artifact có thể tái sử dụng.
+Conversely, if a value is only used when the application runs and does not affect the build artifact, do not make it a build task input. Properly separating build-time and runtime configuration keeps caching effective and artifacts reusable.
 
-### 11.2. Configuration cache và Provider API
+### 11.2. Configuration Cache and the Provider API
 
-Gradle configuration cache lưu kết quả configuration phase để giảm chi phí cấu hình ở những lần chạy sau. Đọc môi trường trực tiếp hoặc truy cập trạng thái bên ngoài trong configuration phase theo cách không được Gradle quản lý có thể làm build không tương thích với configuration cache.
+Gradle's configuration cache stores configuration phase results to reduce configuration overhead on subsequent runs. Reading the environment directly or accessing external state during the configuration phase in ways Gradle does not track can make a build incompatible with the configuration cache.
 
-Provider API giúp biểu diễn giá trị cấu hình một cách lazy và rõ nguồn. Nên tránh đọc trực tiếp `System.getenv()` hoặc `System.getProperty()` trong các đoạn cấu hình tùy tiện; dùng `providers.environmentVariable`, `providers.gradleProperty` và `providers.systemProperty` khi phù hợp.
+The Provider API expresses configuration values lazily and tracks their sources. Avoid calling `System.getenv()` or `System.getProperty()` directly in arbitrary configuration blocks; use `providers.environmentVariable`, `providers.gradleProperty`, and `providers.systemProperty` where appropriate.
 
-Ví dụ chạy thử configuration cache:
+Example testing the configuration cache:
 
 ```bash
 ./gradlew build --configuration-cache
 ```
 
-Nếu Gradle báo task hoặc build script chưa tương thích, đọc thông báo cụ thể và điều chỉnh cách truy cập dữ liệu. Không phải mọi plugin hoặc task cũ đều hỗ trợ configuration cache ngay lập tức.
+If Gradle reports that a task or build script is incompatible, read the specific diagnostic message and adjust data access accordingly. Not all legacy plugins or tasks support the configuration cache immediately.
 
-## 12. Không nhầm profile môi trường với source set hoặc variant
+## 12. Do Not Confuse Environment Profiles with Source Sets or Variants
 
-Một số dự án có `main`, `test`, `integrationTest` hoặc các variant do plugin tạo ra. Đây là các cấu trúc tổ chức mã nguồn và sản phẩm build, không đồng nghĩa với môi trường triển khai như local, staging hay production.
+Some projects have `main`, `test`, `integrationTest`, or plugin-created variants. These are structures for organizing source code and build outputs, not deployment environments like `local`, `staging`, or `production`.
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 |---|---|---|
-| Environment | `local`, `staging`, `production` | Giá trị cấu hình cho một nơi chạy hoặc triển khai |
-| Source set | `main`, `test` | Tổ chức source/resource và classpath trong Gradle |
-| Build variant | Một biến thể artifact do plugin hoặc mô hình build định nghĩa | Tạo sản phẩm khác nhau theo thuộc tính build |
-| Task | `compileJava`, `test`, `jar` | Thực hiện một công việc trong build |
+| Environment | `local`, `staging`, `production` | Configuration values for an execution or deployment target |
+| Source set | `main`, `test` | Organizes sources/resources and classpaths in Gradle |
+| Build variant | An artifact variant defined by a plugin or build model | Produces different artifacts based on build attributes |
+| Task | `compileJava`, `test`, `jar` | Performs a unit of work in the build |
 
-Không nên tạo source set riêng cho staging và production chỉ vì endpoint khác nhau. Source set phù hợp khi có mã nguồn hoặc classpath thực sự khác nhau. Nếu chỉ khác giá trị cấu hình, property hoặc runtime configuration thường đơn giản hơn.
+Do not create separate source sets for staging and production merely because endpoints differ. Source sets are appropriate when source code or classpaths genuinely differ. If only configuration values differ, properties or runtime configuration are usually simpler.
 
-## 13. Quy trình triển khai cấu hình đa môi trường
+## 13. Workflow for Implementing Multi-Environment Configuration
 
-Khi đưa tham số hóa vào một dự án, có thể thực hiện theo các bước:
+When introducing parameterization to a project, follow these steps:
 
-1. **Liệt kê các môi trường cần hỗ trợ:** xác định local, CI, staging, production và mục đích từng môi trường.
-2. **Phân loại giá trị:** xác định giá trị thuộc build-time hay runtime; đánh dấu secret và dữ liệu không nhạy cảm.
-3. **Chọn nguồn cấu hình:** project property, environment variable, system property, file cấu hình hoặc secret store.
-4. **Đặt mặc định hợp lý:** ví dụ local cho phát triển, nhưng không dùng mặc định production cho thao tác có tác dụng phụ.
-5. **Xác thực đầu vào:** từ chối tên môi trường hoặc giá trị không hợp lệ với thông báo rõ ràng.
-6. **Tái sử dụng task và logic chung:** chỉ thay đổi tham số, không nhân bản toàn bộ quy trình.
-7. **Khai báo input/output:** bảo đảm Gradle biết cấu hình nào ảnh hưởng đến output và cache.
-8. **Bảo vệ secret:** lấy credential từ CI hoặc môi trường an toàn, không commit và không ghi log.
-9. **Kiểm thử từng môi trường:** chạy cùng task với các giá trị khác nhau và xác nhận output/behavior đúng.
-10. **Xem xét khả năng promote artifact:** nếu có thể, build một artifact rồi cung cấp cấu hình runtime theo môi trường triển khai.
+1. **List supported environments:** identify local, CI, staging, production, and each environment's purpose.
+2. **Classify values:** distinguish build-time from runtime values; flag secrets vs. non-sensitive data.
+3. **Choose configuration sources:** project properties, environment variables, system properties, config files, or secret stores.
+4. **Set sensible defaults:** e.g., `local` for development, while never defaulting to `production` for operations with side effects.
+5. **Validate inputs:** reject invalid environment names or values with clear error messages.
+6. **Reuse shared tasks and logic:** change only parameters, not duplicate entire workflows.
+7. **Declare inputs/outputs:** ensure Gradle knows which configuration affects outputs and caching.
+8. **Protect secrets:** obtain credentials from CI or a secure environment; never commit or log them.
+9. **Test each environment:** run the same task with different values and verify outputs/behavior.
+10. **Consider artifact promotion:** where possible, build one artifact and supply runtime configuration per deployment environment.
 
-## 14. Ví dụ sử dụng cùng một quy trình cho local và CI
+## 14. Example Using One Workflow for Local and CI
 
-Giả sử dự án có task kiểm tra metadata và chạy test. Máy lập trình viên dùng `local`; pipeline truyền `ci`. Build script có thể được tổ chức như sau:
+Suppose a project has a metadata verification task and tests. Developer machines use `local`; the pipeline passes `ci`. The build script can be organized as:
 
 ```groovy
 plugins {
@@ -683,10 +683,10 @@ tasks.register('verifyEnvironmentConfiguration') {
 
         if (strictChecks.get()) {
             println 'Running strict CI checks'
-            // Bật các kiểm tra cần thiết cho CI.
+            // Enable checks required for CI.
         } else {
             println 'Running local checks'
-            // Cùng quy trình, với mức kiểm tra phù hợp.
+            // Same workflow, with appropriate check level.
         }
     }
 }
@@ -696,46 +696,46 @@ tasks.named('check') {
 }
 ```
 
-Chạy local:
+Local run:
 
 ```bash
 ./gradlew check
 ```
 
-Chạy CI:
+CI run:
 
 ```bash
 ./gradlew check -PtargetEnvironment=ci
 ```
 
-Pipeline có thể truyền `targetEnvironment=ci` qua project property hoặc biến môi trường `ORG_GRADLE_PROJECT_targetEnvironment`. Cả hai lần chạy dùng cùng build script và cùng task lifecycle. Task đọc giá trị đầu vào và thực hiện phần cấu hình phù hợp.
+The pipeline can pass `targetEnvironment=ci` via a project property or the `ORG_GRADLE_PROJECT_targetEnvironment` environment variable. Both runs use the same build script and the same task lifecycle. The task reads the input value and applies the corresponding configuration.
 
-Trong dự án thật, các kiểm tra CI nghiêm ngặt nên được biểu diễn bằng task riêng có output/input rõ ràng khi phù hợp, thay vì chỉ in thông báo. Ví dụ này tập trung minh họa cách một tham số điều khiển hành vi mà không cần nhân bản pipeline.
+In real projects, strict CI checks should be modeled as dedicated tasks with clear inputs/outputs where appropriate, rather than just printing messages. This example focuses on illustrating how one parameter controls behavior without duplicating the pipeline.
 
-## 15. Những lỗi thường gặp khi tham số hóa
+## 15. Common Mistakes When Parameterizing
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Gradle luôn dùng giá trị mặc định | Tên property sai, truyền sai cú pháp hoặc đọc nhầm nguồn | Kiểm tra `-P`, tên biến môi trường và Provider API |
-| Môi trường staging bị chọn thành `stagin` | Không xác thực giá trị đầu vào | Dùng danh sách giá trị được phép và báo lỗi rõ ràng |
-| Task không chạy lại khi property thay đổi | Giá trị cấu hình chưa được khai báo là task input | Thêm `inputs.property` hoặc `@Input` |
-| Mỗi môi trường có một bản build script riêng | Quy trình và cấu hình bị trộn lẫn | Tách logic chung khỏi tham số môi trường |
-| Secret xuất hiện trong log | In property/environment hoặc truyền secret trên command line | Dùng secret store và tránh log giá trị bí mật |
-| Artifact production chứa endpoint staging | Giá trị môi trường bị nhúng vào output không đúng mục đích | Phân biệt build-time và runtime configuration |
-| Configuration cache không dùng được | Truy cập trạng thái môi trường trực tiếp trong configuration phase | Ưu tiên Provider API và xử lý theo chẩn đoán Gradle |
-| Máy cá nhân build được nhưng CI thiếu cấu hình | Giá trị chỉ tồn tại trong shell hoặc file local | Khai báo biến/project property trong CI job |
-| Profile Maven làm thay đổi quá nhiều bước | Plugin executions hoặc dependency bị sao chép giữa các profile | Đưa phần chung ra ngoài profile, chỉ giữ khác biệt cần thiết |
+| Gradle always uses the default value | Misspelled property name, wrong flag syntax, or reading from the wrong source | Verify `-P`, environment variable name, and Provider API |
+| Staging environment typed as `stagin` | Input values are not validated | Use a list of allowed values and fail with a clear error |
+| Task does not re-run when property changes | Configuration value not declared as a task input | Add `inputs.property` or `@Input` |
+| Each environment has its own build script copy | Workflow and configuration are mixed together | Separate shared logic from environment parameters |
+| Secret appears in logs | Printing properties/environment or passing secrets on the command line | Use a secret store and avoid logging sensitive values |
+| Production artifact contains staging endpoint | Environment values baked into outputs improperly | Separate build-time and runtime configuration |
+| Configuration cache cannot be used | Direct environment state access during the configuration phase | Prefer the Provider API and follow Gradle diagnostics |
+| Local machine builds, CI misses configuration | Values exist only in local shell or local files | Declare variables/project properties in the CI job |
+| Maven profile alters too many steps | Plugin executions or dependencies duplicated across profiles | Move shared configuration outside profiles, keeping only necessary differences |
 
-## 16. Những nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-- Giữ một quy trình build chung và truyền giá trị khác nhau từ bên ngoài.
-- Dùng `providers.gradleProperty`, `providers.environmentVariable` hoặc `providers.systemProperty` để đọc đúng loại cấu hình.
-- Đặt mặc định rõ ràng và xác thực tên môi trường trước khi thực hiện thao tác quan trọng.
-- Khai báo property ảnh hưởng đến output là task input để Gradle kiểm tra up-to-date và cache chính xác.
-- Tách build-time configuration khỏi runtime configuration; ưu tiên dùng cùng một artifact nếu khác biệt chỉ là endpoint hoặc credential khi ứng dụng chạy.
-- Không commit hoặc ghi log secret; lấy credential từ hệ thống quản lý bí mật của CI/môi trường triển khai.
-- Không nhân bản task graph hoặc build script chỉ vì vài giá trị khác nhau.
-- Chỉ tạo nhánh quy trình khi môi trường thực sự có công việc khác biệt.
-- Với Maven, giữ plugin execution chung và dùng property/profile cho những khác biệt cần thiết.
+- Keep one shared build workflow and supply differing values externally.
+- Use `providers.gradleProperty`, `providers.environmentVariable`, or `providers.systemProperty` to read the right configuration type.
+- Set explicit defaults and validate environment names before performing critical operations.
+- Declare properties affecting outputs as task inputs so Gradle checks up-to-date status and caches accurately.
+- Separate build-time configuration from runtime configuration; prefer reusing the same artifact if differences are only runtime endpoints or credentials.
+- Never commit or log secrets; obtain credentials from CI or deployment secret management.
+- Do not duplicate task graphs or build scripts just because a few values differ.
+- Branch the workflow only when an environment genuinely has different work.
+- In Maven, keep shared plugin executions and use properties/profiles for necessary differences.
 
-Tham số hóa giúp build script mô tả quy trình một lần, còn môi trường cung cấp dữ liệu phù hợp cho lần chạy đó. Khi nguồn cấu hình, mặc định, input/output và ranh giới secret được xác định rõ, dự án có thể hỗ trợ nhiều môi trường mà không tạo ra nhiều bản sao của cùng một quy trình.
+Parameterization lets a build script describe a workflow once while the environment supplies appropriate data for that run. When configuration sources, defaults, inputs/outputs, and secret boundaries are clearly defined, a project can support multiple environments without creating multiple copies of the same workflow.

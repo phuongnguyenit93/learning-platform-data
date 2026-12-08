@@ -1,36 +1,36 @@
-# Mô phỏng timeout sau khi cổng thanh toán đã nhận giao dịch
+# Simulating a Timeout After the Payment Gateway Has Accepted a Transaction
 
-## 1. Mục tiêu
+## 1. Objective
 
-Trong hệ thống Microservices, một thao tác thanh toán thường đi qua nhiều thành phần: client, API Gateway, Order Service, Payment Service, ngân hàng hoặc cổng thanh toán bên ngoài, rồi quay lại hệ thống qua response đồng bộ hoặc webhook bất đồng bộ.
+In a Microservices system, a payment operation typically traverses multiple components: client, API Gateway, Order Service, Payment Service, bank or external payment gateway, and back to the system via synchronous responses or asynchronous webhooks.
 
-Một tình huống rất dễ xảy ra là Payment Service gửi lệnh thanh toán và gateway đã nhận, thậm chí đã chuyển tiếp yêu cầu tới ngân hàng, nhưng response bị mất trên đường về. Payment Service hết thời gian chờ và chỉ nhìn thấy timeout. Nó không thể kết luận rằng giao dịch thất bại.
+A very common failure scenario occurs when Payment Service sends a payment request and the gateway accepts it—even forwarding it to the bank—but the response is lost on the return path. Payment Service hits its wait deadline and observes only a timeout. It cannot conclude that the transaction failed.
 
-Đây là **kết quả không xác định (ambiguous outcome)**: lệnh có thể chưa được xử lý, đang xử lý, đã thành công hoặc đã thất bại; phía gọi chưa có đủ bằng chứng để phân biệt.
+This is an **ambiguous outcome**: the request might not have been processed yet, might still be processing, might have succeeded, or might have failed; the caller lacks sufficient evidence to distinguish among these cases.
 
-Nếu service lập tức gửi một lệnh thanh toán mới với định danh khác, khách hàng có thể bị trừ tiền hai lần. Nếu service đánh dấu thất bại dù gateway đã thu tiền, đơn hàng và payment ledger sẽ lệch nhau. Nếu service giữ request chờ vô hạn, tài nguyên bị chiếm dụng và người dùng không biết trạng thái.
+If the service immediately sends a new payment command with a different identifier, the customer may be charged twice. If the service marks the payment failed while the gateway collected funds, the order and payment ledger diverge. If the service holds the request open indefinitely, resources are exhausted and the user has no status visibility.
 
-Bài học này mô phỏng timeout xảy ra **sau khi gateway đã nhận giao dịch**, rồi thiết kế cách xử lý an toàn. Trọng tâm là:
+This lesson simulates a timeout occurring **after the gateway has accepted the transaction**, and designs safe handling around it. The focus is on:
 
-- Phân biệt timeout trước khi gửi, trong lúc gửi và sau khi gateway đã nhận.
-- Hiểu vì sao timeout không đồng nghĩa giao dịch thất bại.
-- Thiết kế trạng thái thanh toán có trạng thái UNKNOWN/PENDING và chuyển trạng thái hợp lệ.
-- Dùng idempotency key ổn định cho cùng một ý định thanh toán.
-- Tra cứu trạng thái giao dịch bằng merchant reference hoặc provider transaction ID.
-- Xử lý webhook, polling, duplicate notification và sự kiện đến sai thứ tự.
-- Tách trạng thái Order khỏi trạng thái Payment và xác định nguồn sự thật.
-- Dùng transactional outbox, saga và reconciliation để xử lý workflow phân tán.
-- Xây mô phỏng gateway có khả năng nhận lệnh rồi làm mất response.
-- Kiểm thử retry, crash, duplicate request, delayed callback và recovery.
-- Theo dõi rủi ro tài chính bằng business metrics, audit trail và cảnh báo.
+- Distinguishing timeouts before sending, during sending, and after gateway acceptance.
+- Understanding why a timeout does not equal transaction failure.
+- Designing payment states with `UNKNOWN`/`PENDING` and valid state transitions.
+- Using stable idempotency keys for a single payment intent.
+- Querying transaction status using a merchant reference or provider transaction ID.
+- Handling webhooks, polling, duplicate notifications, and out-of-order events.
+- Separating Order state from Payment state and defining the source of truth.
+- Using transactional outbox, sagas, and reconciliation for distributed workflows.
+- Building a mock gateway capable of accepting a command and dropping the response.
+- Testing retries, crashes, duplicate requests, delayed callbacks, and recovery.
+- Monitoring financial risk with business metrics, audit trails, and alerts.
 
-Ví dụ sử dụng Java/Spring Boot, REST API và một cổng thanh toán giả lập. Các trạng thái, endpoint và đoạn code là mô hình học tập; hợp đồng thật phải tuân theo tài liệu của nhà cung cấp thanh toán, chính sách ngân hàng, quy định bảo mật và quy trình tài chính của tổ chức.
+Examples use Java/Spring Boot, REST APIs, and a mock payment gateway. States, endpoints, and code snippets are learning models; real contracts must follow payment provider documentation, banking policies, security regulations, and organizational finance procedures.
 
-## 2. Kịch bản thực tế
+## 2. Realistic Scenario
 
-Một khách hàng bấm nút Thanh toán cho đơn hàng ORD-1001 trị giá 250.000 VND.
+A customer clicks Pay for order `ORD-1001` worth 250,000 VND.
 
-Luồng ban đầu:
+Initial flow:
 
 ~~~text
 Customer
@@ -52,71 +52,71 @@ Payment Gateway
 Bank / Card Network
 ~~~
 
-Tại thời điểm 10:00:00, Payment Service gửi yêu cầu tạo charge. Gateway nhận request, ghi nhận merchant reference và chuyển giao dịch tới hệ thống thanh toán. Nhưng response HTTP bị mất do network interruption. Payment Service chờ 3 giây rồi timeout.
+At 10:00:00, Payment Service sends a charge request. The gateway receives the request, records the merchant reference, and forwards the transaction to the payment network. However, the HTTP response is lost due to a network interruption. Payment Service waits 3 seconds and times out.
 
-Điều mà Payment Service biết:
+What Payment Service knows:
 
-- Nó đã gửi request.
-- Kết nối đã timeout.
-- Nó không nhận được response cuối cùng.
-- Nó chưa có bằng chứng gateway từ chối hoặc hoàn tất giao dịch.
+- It sent the request.
+- The connection timed out.
+- It received no final response.
+- It has no proof that the gateway rejected or completed the transaction.
 
-Điều mà Payment Service **không thể suy ra**:
+What Payment Service **cannot infer**:
 
-- Gateway chưa nhận request.
-- Ngân hàng chưa xử lý.
-- Khách hàng chưa bị trừ tiền.
-- Giao dịch chắc chắn thất bại.
+- The gateway never received the request.
+- The bank did not process it.
+- The customer was not charged.
+- The transaction definitely failed.
 
-Timeline minh họa:
+Illustrative timeline:
 
-| Thời điểm | Sự kiện | Góc nhìn của Payment Service |
+| Timestamp | Event | Payment Service Perspective |
 |---|---|---|
-| 10:00:00.000 | Bắt đầu gửi charge request | Đang gửi |
-| 10:00:00.120 | Gateway nhận request | Chưa biết |
-| 10:00:00.250 | Gateway tạo provider transaction | Chưa biết |
-| 10:00:00.600 | Ngân hàng chấp thuận | Chưa biết |
-| 10:00:00.700 | Gateway chuẩn bị response | Chưa biết |
-| 10:00:03.000 | Client timeout | Chỉ biết kết quả không xác định |
-| 10:00:04.000 | Gateway gửi webhook | Có thể chưa nhận được |
-| 10:00:05.000 | Payment Service tra cứu trạng thái | Có thể xác minh được |
-| 10:00:06.000 | Payment Service cập nhật PAID | Khi đã có bằng chứng hợp lệ |
+| 10:00:00.000 | Begins sending charge request | Sending |
+| 10:00:00.120 | Gateway receives request | Unknown |
+| 10:00:00.250 | Gateway creates provider transaction | Unknown |
+| 10:00:00.600 | Bank approves | Unknown |
+| 10:00:00.700 | Gateway prepares response | Unknown |
+| 10:00:03.000 | Client times out | Knows only that outcome is unknown |
+| 10:00:04.000 | Gateway sends webhook | May not have arrived yet |
+| 10:00:05.000 | Payment Service queries status | Can verify outcome |
+| 10:00:06.000 | Payment Service updates to `PAID` | Once valid evidence is obtained |
 
-Đây là ví dụ về thứ tự sự kiện. Trong hệ thống thật, webhook có thể đến trước timeout, sau timeout, lặp lại nhiều lần hoặc không đến; response đồng bộ và webhook có thể cạnh tranh cập nhật cùng một payment.
+This is one example event order. In real systems, webhooks can arrive before the timeout, after the timeout, multiple times, or never; synchronous responses and webhooks can race to update the same payment.
 
-## 3. Phân biệt timeout và thất bại nghiệp vụ
+## 3. Distinguishing Timeouts From Business Failures
 
-Timeout là một kết quả ở tầng giao tiếp: caller không nhận được phản hồi trong deadline đã đặt. Nó không mô tả chắc chắn trạng thái nghiệp vụ ở phía server.
+A timeout is a communication-layer observation: the caller did not receive a reply within its deadline. It does not definitively describe server-side business state.
 
-Có thể chia thành các trường hợp:
+Cases can be classified as:
 
-| Tình huống | Điều caller biết | Rủi ro |
+| Situation | What the Caller Knows | Risk |
 |---|---|---|
-| Timeout trước khi request rời client | Có thể request chưa được gửi | Thấp hơn, nhưng cần biết client/network semantics |
-| Connect timeout | Không thiết lập được kết nối tới peer | Thường chưa gửi application request, nhưng cần xác minh tầng mạng/proxy |
-| Write timeout | Có thể một phần hoặc toàn bộ request đã được gửi | Kết quả không chắc chắn |
-| Read timeout sau khi gửi | Peer có thể đã nhận và xử lý request | Có thể đã tạo giao dịch |
-| Gateway trả 4xx validation | Gateway từ chối theo contract | Có thể kết luận lỗi request nếu response đáng tin cậy |
-| Gateway trả 5xx | Có thể lỗi trước hoặc sau khi xử lý | Không tự động coi là chưa có side effect |
-| Gateway trả 202 Accepted | Gateway đã nhận xử lý bất đồng bộ | Chưa có kết quả thanh toán cuối cùng |
-| Gateway trả success cuối cùng | Có bằng chứng theo contract của provider | Vẫn cần lưu và đối soát |
+| Timeout before request leaves client | Request likely not sent | Lower, though client/network semantics must be verified |
+| Connect timeout | Could not establish connection to peer | Application request usually not sent; verify network/proxy layer |
+| Write timeout | Part or all of the request may have been sent | Uncertain outcome |
+| Read timeout after sending | Peer may have received and processed the request | Transaction may have been created |
+| Gateway returns 4xx validation | Gateway rejected per contract | Can conclude request error if response is trustworthy |
+| Gateway returns 5xx | Error may have occurred before or after processing | Do not automatically assume no side effect occurred |
+| Gateway returns 202 Accepted | Gateway accepted for asynchronous processing | No final payment outcome yet |
+| Gateway returns final success | Evidence per provider contract | Still must persist and reconcile |
 
-Không phải mọi HTTP 5xx đều mang cùng semantics. Một gateway có thể commit giao dịch rồi lỗi khi tạo response, hoặc một reverse proxy có thể trả 502 dù backend đã hoàn tất. Phải đọc contract và khả năng truy vấn trạng thái của provider.
+Not all HTTP 5xx codes carry identical semantics. A gateway may commit a transaction and fail while serializing the response, or a reverse proxy may return 502 even though the backend completed. Read the provider's contract and status-lookup capabilities carefully.
 
-### 3.1. Timeout là trạng thái quan sát, không phải trạng thái thanh toán
+### 3.1. Timeout Is an Observed Result, Not a Payment State
 
-Có thể mô hình hóa riêng:
+Model them separately:
 
-- **Transport result:** SUCCESS_RESPONSE, DEFINITE_REJECTION, TIMEOUT, CONNECTION_ERROR.
-- **Payment business state:** CREATED, SUBMITTED, PENDING, AUTHORIZED, CAPTURED, FAILED, CANCELLED, REFUNDED, UNKNOWN/REQUIRES_RECONCILIATION.
+- **Transport result:** `SUCCESS_RESPONSE`, `DEFINITE_REJECTION`, `TIMEOUT`, `CONNECTION_ERROR`.
+- **Payment business state:** `CREATED`, `SUBMITTED`, `PENDING`, `AUTHORIZED`, `CAPTURED`, `FAILED`, `CANCELLED`, `REFUNDED`, `UNKNOWN`/`REQUIRES_RECONCILIATION`.
 
-Một transport timeout không nên tự động map thành payment FAILED. Payment có thể được đặt vào PENDING/UNKNOWN để tiếp tục xác minh.
+A transport timeout must not automatically map to payment `FAILED`. Payment can be placed in `PENDING`/`UNKNOWN` for subsequent verification.
 
-## 4. Trạng thái thanh toán và state machine
+## 4. Payment States and State Machine
 
-Một state machine rõ ràng giúp ngăn các chuyển trạng thái sai.
+An explicit state machine prevents invalid state transitions.
 
-Ví dụ:
+Example:
 
 ~~~text
 CREATED
@@ -151,35 +151,35 @@ CAPTURED
    +------> REFUNDED
 ~~~
 
-Các trạng thái có ý nghĩa:
+State meanings:
 
-- CREATED: payment intent đã được tạo nội bộ nhưng chưa gửi provider.
-- SUBMITTED: đã bắt đầu gửi lệnh tới provider.
-- PENDING: provider xác nhận đang xử lý hoặc chưa có kết quả cuối.
-- UNKNOWN: caller mất khả năng xác định kết quả; cần query/reconciliation.
-- AUTHORIZED: tiền được cấp phép/giữ hạn mức nhưng chưa nhất thiết đã capture.
-- CAPTURED/PAID: giao dịch đã được capture/thu tiền theo semantics provider.
-- FAILED: provider xác nhận giao dịch thất bại cuối cùng theo contract.
-- VOIDED/CANCELLED: authorization hoặc giao dịch được hủy theo quy trình.
-- PARTIALLY_REFUNDED: một phần số tiền đã được hoàn.
-- REFUNDED: đã hoàn theo điều kiện được định nghĩa.
+- `CREATED`: payment intent created internally, not yet sent to provider.
+- `SUBMITTED`: dispatch to provider has started.
+- `PENDING`: provider confirmed processing or final result is pending.
+- `UNKNOWN`: caller lost visibility into outcome; query/reconciliation required.
+- `AUTHORIZED`: funds authorized/held, not necessarily captured yet.
+- `CAPTURED`/`PAID`: transaction captured/settled per provider semantics.
+- `FAILED`: provider confirmed terminal failure per contract.
+- `VOIDED`/`CANCELLED`: authorization or transaction cancelled per workflow.
+- `PARTIALLY_REFUNDED`: part of the amount has been refunded.
+- `REFUNDED`: refunded according to defined rules.
 
-Không gộp AUTHORIZED và CAPTURED nếu nghiệp vụ có hai bước. Với một số phương thức thanh toán, provider có trạng thái khác; mapping phải được xây theo tài liệu chính thức.
+Do not merge `AUTHORIZED` and `CAPTURED` if the business uses two steps. For certain payment methods, providers expose different states; build mappings strictly from official documentation.
 
-### 4.1. UNKNOWN không có nghĩa là trạng thái cuối
+### 4.1. `UNKNOWN` Is Not a Terminal State
 
-UNKNOWN mô tả sự thiếu chắc chắn ở phía hệ thống của merchant. Nó thường phải dẫn đến một quy trình xác minh:
+`UNKNOWN` represents uncertainty on the merchant system's side. It must trigger a verification workflow:
 
-1. Tra cứu provider bằng merchant reference hoặc provider transaction ID.
-2. Nếu provider báo PENDING, giữ trạng thái và lên lịch kiểm tra lại theo policy.
-3. Nếu provider báo success, xác minh amount, currency, merchant account và reference rồi cập nhật.
-4. Nếu provider báo definitive failure, cập nhật FAILED.
-5. Nếu provider không tìm thấy giao dịch, không lập tức gửi charge mới; cần xem semantics lookup, consistency delay và khả năng request đầu chưa được index.
-6. Nếu hết thời gian xử lý mà vẫn không rõ, đưa vào reconciliation/manual review theo risk tier.
+1. Query the provider using the merchant reference or provider transaction ID.
+2. If the provider reports `PENDING`, retain state and schedule another check per policy.
+3. If the provider reports success, verify amount, currency, merchant account, and reference before updating.
+4. If the provider reports definitive failure, update to `FAILED`.
+5. If the provider does not find the transaction, do not immediately send a new charge; check lookup semantics, consistency delays, and whether the first request is not yet indexed.
+6. If the processing window expires with the outcome still unclear, escalate to reconciliation/manual review by risk tier.
 
-### 4.2. Không cho phép chuyển trạng thái tùy tiện
+### 4.2. Forbid Arbitrary State Transitions
 
-Ví dụ không hợp lệ:
+Invalid examples:
 
 ~~~text
 CAPTURED -> FAILED
@@ -187,33 +187,33 @@ REFUNDED -> CAPTURED
 FAILED_FINAL -> AUTHORIZED
 ~~~
 
-Một webhook đến trễ không được phép đưa trạng thái từ REFUNDED trở lại CAPTURED chỉ vì event timestamp cũ hơn. Cần state transition rules, provider sequence/version hoặc truy vấn trạng thái authoritative.
+A late webhook must never revert `REFUNDED` back to `CAPTURED` simply because its event timestamp is older. Enforce state transition rules, provider sequences/versions, or authoritative status lookups.
 
-## 5. Thiết kế dữ liệu payment intent
+## 5. Payment Intent Data Design
 
-Không nên dùng một boolean paid=true/false để mô tả toàn bộ lifecycle. Một record payment intent có thể gồm:
+Do not use a single boolean `paid=true/false` to represent the entire lifecycle. A payment intent record can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| payment_id | ID nội bộ duy nhất |
-| order_id | Đơn hàng liên quan |
-| merchant_reference | Reference ổn định gửi tới provider |
-| idempotency_key | Khóa chống tạo giao dịch trùng |
-| provider | Tên gateway/provider |
-| provider_transaction_id | ID giao dịch provider trả về nếu đã biết |
-| amount_minor | Số tiền ở đơn vị nhỏ nhất theo currency |
-| currency | Mã tiền tệ |
-| status | Trạng thái nghiệp vụ hiện tại |
-| attempt_count | Số lần gửi/kiểm tra theo semantics |
-| last_transport_result | Kết quả giao tiếp gần nhất |
-| submitted_at | Thời điểm gửi |
-| last_checked_at | Lần cuối truy vấn trạng thái |
-| next_reconcile_at | Thời điểm dự kiến kiểm tra lại |
-| provider_status | Trạng thái thô theo provider |
-| version | Version optimistic locking |
-| created_at / updated_at | Mốc thời gian nội bộ |
+| `payment_id` | Unique internal ID |
+| `order_id` | Associated order |
+| `merchant_reference` | Stable reference sent to provider |
+| `idempotency_key` | Key preventing duplicate transactions |
+| `provider` | Gateway/provider name |
+| `provider_transaction_id` | Transaction ID returned by provider once known |
+| `amount_minor` | Amount in currency's smallest minor unit |
+| `currency` | Currency code |
+| `status` | Current business state |
+| `attempt_count` | Number of dispatch/check attempts per semantics |
+| `last_transport_result` | Most recent communication outcome |
+| `submitted_at` | Submission timestamp |
+| `last_checked_at` | Last status query timestamp |
+| `next_reconcile_at` | Scheduled next verification timestamp |
+| `provider_status` | Raw status reported by provider |
+| `version` | Optimistic locking version |
+| `created_at` / `updated_at` | Internal timestamps |
 
-Cần lưu attempt riêng nếu muốn giữ lịch sử nhiều lần giao tiếp:
+Store individual attempts separately to preserve history across multiple communication attempts:
 
 ~~~text
 payment_attempts
@@ -230,19 +230,19 @@ payment_attempts
   correlation_id
 ~~~
 
-Không ghi PAN, CVV, raw authorization headers, access token hoặc dữ liệu nhạy cảm của thẻ vào bảng này. Lưu tokenized payment method reference theo contract và PCI/security policy.
+Never write PAN, CVV, raw authorization headers, access tokens, or sensitive card data into this table. Store tokenized payment method references per contract and PCI/security policy.
 
-### 5.1. Amount và currency
+### 5.1. Amount and Currency
 
-Không dùng floating-point cho tiền. Lưu amount theo minor units hoặc decimal representation có scale được định nghĩa rõ. Currency có số chữ số thập phân khác nhau; không mặc định mọi currency đều có hai chữ số.
+Never use floating-point types for money. Store amounts as minor units or fixed-scale decimals with explicit precision. Currencies vary in decimal places; never assume every currency has two decimal digits.
 
-Ví dụ 250.000 VND có thể biểu diễn amount_minor=250000 nếu quy ước VND không dùng fractional minor unit trong ứng dụng. Quy tắc phải được chuẩn hóa theo currency.
+For instance, 250,000 VND can be represented as `amount_minor=250000` if the application treats VND as having no fractional minor units. Rules must be standardized per currency.
 
-## 6. Idempotency key: cùng một ý định, một giao dịch logic
+## 6. Idempotency Keys: One Intent, One Logical Transaction
 
-**Idempotency** cho phép cùng một thao tác được gửi lại nhiều lần nhưng không tạo thêm side effect ngoài ý muốn.
+**Idempotency** allows the same operation to be retried multiple times without creating unintended extra side effects.
 
-Ví dụ merchant gửi:
+For example, the merchant sends:
 
 ~~~http
 POST /charges
@@ -256,66 +256,66 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu request đầu đã được provider nhận nhưng response bị mất, merchant retry với **cùng key và cùng payload semantics**. Provider có thể trả lại kết quả của lần xử lý đầu thay vì tạo charge thứ hai, nếu contract idempotency của họ hỗ trợ và key còn trong retention window.
+If the first request was received by the provider but the response was lost, the merchant retries with **the same key and identical payload semantics**. The provider can return the result of the first execution instead of creating a second charge, provided its idempotency contract supports it and the key remains within its retention window.
 
-### 6.1. Quy tắc sử dụng key
+### 6.1. Key Usage Rules
 
-- Sinh key trước khi gửi lệnh đầu tiên.
-- Lưu key bền vững cùng payment intent trước khi gọi gateway.
-- Dùng lại cùng key cho retry của cùng một ý định.
-- Không tạo key mới chỉ vì timeout.
-- Ràng buộc key với merchant/account, operation và payload fingerprint theo contract.
-- Nếu cùng key nhưng amount/currency/order khác, từ chối và điều tra.
-- Xác định retention period của provider.
-- Không tái sử dụng key cho một lần thanh toán mới sau khi intent cũ đã kết thúc.
-- Không dùng order_id đơn thuần nếu một order có thể có nhiều payment attempts hợp lệ.
+- Generate the key before sending the first request.
+- Durably persist the key alongside the payment intent before calling the gateway.
+- Reuse the same key for retries of the same intent.
+- Never generate a new key merely because of a timeout.
+- Bind the key to merchant/account, operation, and payload fingerprint per contract.
+- If the same key arrives with a different amount/currency/order, reject and investigate.
+- Know the provider's key retention period.
+- Never reuse a key for a new payment attempt after the prior intent reached a terminal state.
+- Never use bare `order_id` if an order can legitimately have multiple payment attempts.
 
-Một order có thể có lần thanh toán đầu thất bại cuối cùng, rồi khách hàng chủ động thử phương thức khác. Đó là ý định mới và có thể cần key mới, liên kết với payment intent mới, sau khi trạng thái attempt trước được xác định.
+An order's first payment attempt may definitively fail, after which the customer initiates another payment method. That is a new intent requiring a new key tied to a new payment intent once the prior attempt's state is settled.
 
-### 6.2. Merchant-side idempotency
+### 6.2. Merchant-Side Idempotency
 
-Không chỉ dựa vào gateway. Payment Service nên có unique constraint hoặc cơ chế lock để ngăn hai request đồng thời tạo hai payment intent cho cùng một ý định nghiệp vụ.
+Do not rely solely on the gateway. Payment Service should enforce unique constraints or locks so two concurrent requests cannot create two payment intents for the same business intent.
 
-Ví dụ constraint khái niệm:
+Conceptual constraint example:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_payment_merchant_reference
 ON payments (merchant_account_id, merchant_reference);
 ~~~
 
-Có thể thêm unique key cho idempotency scope. Chọn uniqueness theo contract nghiệp vụ: một order có thể cho phép nhiều lần thanh toán, nhưng không cho phép hai charge active cùng cho một attempt.
+You can add unique keys for idempotency scopes. Choose uniqueness based on business contracts: an order may allow multiple sequential payment attempts, but never two active charges for the same attempt.
 
-### 6.3. Payload fingerprint
+### 6.3. Payload Fingerprint
 
-Nếu key đã tồn tại mà client gửi payload khác, không trả kết quả cũ một cách mù quáng. Tính fingerprint trên các trường nghiệp vụ quan trọng như merchant, order, amount, currency, operation và payment method token reference; nếu khác thì trả conflict theo API contract.
+If a key already exists and the client sends a different payload, do not blindly return the old result. Compute a fingerprint over key business fields such as merchant, order, amount, currency, operation, and payment method token reference; if mismatched, return a conflict per API contract.
 
-Không hash raw secret/token rồi ghi ra logs. Fingerprint cần tránh lộ dữ liệu nhạy cảm và có versioned canonicalization.
+Never hash raw secrets/tokens and print them to logs. Fingerprints must avoid leaking sensitive data and use versioned canonicalization.
 
-## 7. Quy trình xử lý khi timeout sau khi gửi
+## 7. Workflow When a Timeout Occurs After Sending
 
-Một luồng an toàn:
+A safe flow:
 
 ~~~text
-1. Client gửi CreatePayment với client idempotency key
+1. Client sends CreatePayment with client idempotency key
                  |
                  v
-2. Payment Service tạo Payment Intent = CREATED
+2. Payment Service creates Payment Intent = CREATED
                  |
                  v
-3. Lưu merchant reference + provider idempotency key
+3. Persist merchant reference + provider idempotency key
                  |
                  v
-4. Đổi trạng thái thành SUBMITTED và gửi gateway
+4. Transition state to SUBMITTED and call gateway
                  |
                  v
-5. Read timeout sau khi gateway có thể đã nhận
+5. Read timeout after gateway may have received request
                  |
                  v
-6. Lưu transport result = TIMEOUT
+6. Save transport result = TIMEOUT
    Payment state = UNKNOWN/PENDING
                  |
                  v
-7. Trả response có payment_id và status=PENDING
+7. Return response with payment_id and status=PENDING
                  |
                  v
 8. Background reconciler / webhook / status query
@@ -331,14 +331,14 @@ Một luồng an toàn:
         +--------+---------+
                  |
                  v
-          Cập nhật Order
+          Update Order
 ~~~
 
-Điểm quan trọng: không giữ HTTP request tới client mở vô thời hạn để đợi provider. Có thể trả 202 Accepted hoặc response trạng thái đang xử lý với payment resource URL. Việc dùng 202 hay 200 tùy API contract; điều cần giữ là biểu diễn rõ trạng thái chưa có kết quả cuối.
+Key rule: do not hold the client's HTTP request open indefinitely waiting for the provider. Return `202 Accepted` or an in-progress status response with a payment resource URL. Whether to use 202 or 200 depends on the API contract; what matters is explicitly representing that the final outcome is not yet known.
 
-### 7.1. Response API cho client
+### 7.1. API Response to Client
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -354,22 +354,22 @@ Content-Type: application/json
 }
 ~~~
 
-Client có thể polling GET payment status hoặc nhận cập nhật qua cơ chế phù hợp. Không nên hiển thị "Thanh toán thất bại" nếu backend chỉ biết timeout. UI có thể thông báo "Đang xác nhận kết quả thanh toán" và ngăn người dùng tạo một payment intent khác ngoài ý muốn.
+Clients can poll `GET` payment status or receive updates via an appropriate mechanism. Never display "Payment failed" when the backend only observed a timeout. The UI can state "Confirming payment result" and prevent the user from unintentionally submitting another payment intent.
 
-### 7.2. Không để client tự quyết định retry một charge mới
+### 7.2. Do Not Let Clients Decide to Retry a New Charge
 
-Nếu client mất response của Payment Service, client cũng có thể gửi lại request tạo payment. Merchant API phải nhận diện cùng client idempotency key và trả cùng payment intent. Không dựa vào UI disable button làm cơ chế chống duplicate.
+If the client loses Payment Service's response, the client may resend the payment creation request. The Merchant API must recognize the same client idempotency key and return the existing payment intent. Never rely solely on disabling a UI button for deduplication.
 
-## 8. Query trạng thái giao dịch với provider
+## 8. Querying Transaction Status With the Provider
 
-Nếu provider có endpoint truy vấn, sử dụng merchant reference hoặc provider transaction ID:
+If the provider exposes a query endpoint, query by merchant reference or provider transaction ID:
 
 ~~~http
 GET /transactions/by-reference/ORD-1001-PAY-1
 Authorization: Bearer ...
 ~~~
 
-Kết quả minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -382,31 +382,31 @@ Kết quả minh họa:
 }
 ~~~
 
-Đây là response giả lập. Provider thật có thể trả PENDING, AUTHORIZED, SETTLED, DECLINED hoặc trạng thái riêng.
+This is a simulated response. Real providers may return `PENDING`, `AUTHORIZED`, `SETTLED`, `DECLINED`, or provider-specific statuses.
 
-### 8.1. Kiểm tra response trước khi cập nhật
+### 8.1. Validate the Response Before Updating
 
-Không chỉ nhìn status. Xác minh:
+Do not check only status. Verify:
 
-- Provider/account đúng.
-- Merchant reference khớp payment intent.
-- Provider transaction ID được liên kết đúng.
-- Amount và currency khớp.
-- Order/payment attempt đúng.
-- Operation type đúng: authorize, capture, refund hay void.
-- Status transition hợp lệ.
-- Response có chữ ký/transport security theo contract.
-- Dữ liệu không phải stale result đã bị một trạng thái mới hơn thay thế.
+- Correct provider/account.
+- Merchant reference matches the payment intent.
+- Provider transaction ID links accurately.
+- Amount and currency match.
+- Correct order/payment attempt.
+- Correct operation type: authorize, capture, refund, or void.
+- Valid status transition.
+- Response meets signature/transport security requirements per contract.
+- Data is not a stale result already superseded by a newer state.
 
-### 8.2. Lookup trả NOT_FOUND không có nghĩa chắc chắn request đầu chưa tới
+### 8.2. Lookup Returning `NOT_FOUND` Does Not Prove the Request Never Arrived
 
-Một số provider có độ trễ giữa lúc nhận request và lúc giao dịch xuất hiện trong query API. Nếu lookup quá sớm trả NOT_FOUND, không nên tạo charge mới ngay. Cần hiểu consistency delay, query semantics, retention và provider-specific idempotency.
+Some providers have an indexing delay between accepting a request and exposing it in the query API. If an early lookup returns `NOT_FOUND`, do not immediately submit a new charge. Understand consistency delays, query semantics, retention, and provider-specific idempotency.
 
-Có thể tiếp tục query sau backoff hoặc chờ webhook trong một cửa sổ có giới hạn. Nếu provider bảo đảm NOT_FOUND có nghĩa chưa nhận giao dịch, hãy dựa trên contract đã xác minh.
+Continue querying with backoff or wait for a webhook within a bounded window. Only rely on `NOT_FOUND` meaning "never received" if the provider's verified contract explicitly guarantees it.
 
-## 9. Webhook: nhận kết quả bất đồng bộ
+## 9. Webhooks: Receiving Asynchronous Results
 
-Gateway có thể gửi webhook khi giao dịch hoàn tất:
+The gateway may send a webhook once the transaction finishes:
 
 ~~~http
 POST /webhooks/payment-provider
@@ -414,7 +414,7 @@ Content-Type: application/json
 X-Provider-Signature: ...
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -428,44 +428,44 @@ Payload minh họa:
 }
 ~~~
 
-Webhook có thể đến:
+A webhook may arrive:
 
-- Trước khi Payment Service nhận timeout.
-- Sau khi client đã nhận PENDING.
-- Nhiều lần do provider retry.
-- Trễ hơn một event khác.
-- Trong lúc service đang deploy/restart.
-- Sau khi người dùng đã rời trang checkout.
+- Before Payment Service hits its timeout.
+- After the client already received `PENDING`.
+- Multiple times due to provider retries.
+- Out of order relative to another event.
+- During a service deploy/restart.
+- After the user has left the checkout page.
 
-### 9.1. Xác thực webhook
+### 9.1. Verifying Webhooks
 
-Trước khi tin payload:
+Before trusting the payload:
 
-1. Xác minh chữ ký theo đúng thuật toán và canonical payload của provider.
-2. Kiểm tra timestamp/replay protection theo contract.
-3. Xác định merchant account và environment.
-4. Kiểm tra event ID và deduplication.
-5. Xác minh amount, currency, merchant reference.
-6. Không tin IP allowlist như lớp duy nhất nếu provider có signature verification.
-7. Không ghi raw secret/signature/token vào log.
-8. Lưu audit evidence theo chính sách.
+1. Verify the signature using the provider's exact algorithm and canonical payload.
+2. Check timestamp/replay protection per contract.
+3. Identify the merchant account and environment.
+4. Check event ID and deduplicate.
+5. Verify amount, currency, and merchant reference.
+6. Never rely solely on an IP allowlist if the provider supports signature verification.
+7. Never log raw secrets/signatures/tokens.
+8. Store audit evidence per policy.
 
-Không cập nhật payment chỉ vì một request có JSON giống webhook. Endpoint công khai phải xử lý authentication, body size, replay và rate limiting.
+Never update a payment simply because an incoming request contains webhook-shaped JSON. Public webhook endpoints must enforce authentication, body-size limits, replay protection, and rate limiting.
 
-### 9.2. Trả acknowledgement nhanh
+### 9.2. Acknowledge Quickly
 
-Webhook handler nên:
+A webhook handler should:
 
-- Xác minh chữ ký và cấu trúc.
-- Lưu event hoặc enqueue xử lý bền vững.
-- Trả acknowledgement theo contract trong thời gian ngắn.
-- Xử lý domain state transition bất đồng bộ nếu cần.
+- Verify signature and structure.
+- Persist the event or enqueue durable processing.
+- Return the acknowledgement expected by the contract quickly.
+- Execute domain state transitions asynchronously if needed.
 
-Nếu handler làm nhiều việc đồng bộ rồi timeout, provider có thể gửi lại event. Duplicate webhook là hành vi bình thường cần được xử lý an toàn.
+If a handler performs slow synchronous work and times out, the provider will retry the event. Duplicate webhooks are normal and must be handled safely.
 
-### 9.3. Deduplicate event
+### 9.3. Deduplicating Events
 
-Lưu event ID với unique constraint theo provider/account:
+Persist event IDs with a unique constraint per provider/account:
 
 ~~~sql
 CREATE TABLE payment_webhook_events (
@@ -478,25 +478,25 @@ CREATE TABLE payment_webhook_events (
 );
 ~~~
 
-Schema chỉ minh họa. Không nhất thiết lưu toàn bộ payload nhạy cảm. Nếu cùng event ID xuất hiện lại, không áp dụng side effect lần nữa; có thể cập nhật received counter/last seen trong audit.
+Illustrative schema. Do not necessarily store entire sensitive payloads. If the same event ID reappears, do not re-apply side effects; you may increment received counters or update last-seen timestamps in audit records.
 
-### 9.4. Webhook đến sai thứ tự
+### 9.4. Out-of-Order Webhooks
 
-Ví dụ:
+Example:
 
 ~~~text
 10:01 payment.pending
 10:02 payment.captured
-10:03 payment.pending (duplicate hoặc delayed)
+10:03 payment.pending (duplicate or delayed)
 ~~~
 
-Không để event pending đến trễ làm payment quay lại PENDING. Dùng event sequence/version nếu provider cung cấp; nếu không, query trạng thái authoritative và áp dụng transition rules. Event timestamp không luôn đủ để quyết định vì clock và delivery ordering có thể khác nhau.
+Do not let a late pending event regress the payment back to `PENDING`. Use event sequences/versions if provided by the gateway; otherwise query authoritative state and apply transition guards. Event timestamps alone are unreliable because clocks and delivery ordering can differ.
 
-## 10. Payment state machine và Order state machine là hai thứ khác nhau
+## 10. Payment State Machine and Order State Machine Are Distinct
 
-Order Service sở hữu vòng đời đơn hàng; Payment Service sở hữu trạng thái giao dịch thanh toán.
+Order Service owns the order lifecycle; Payment Service owns payment transaction state.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order:
@@ -510,32 +510,32 @@ CREATED -> SUBMITTED -> UNKNOWN -> CAPTURED
                              +----> FAILED
 ~~~
 
-Order có thể ở PAYMENT_PENDING trong khi payment chưa rõ kết quả. Không nhất thiết phải hủy order ngay sau timeout.
+An Order can stay in `PAYMENT_PENDING` while payment outcome is uncertain. You do not necessarily cancel the order immediately upon timeout.
 
-Một command Capture thành công có thể làm Payment chuyển CAPTURED; Payment Service phát PaymentCaptured event; Order Service nhận event và chuyển Order sang CONFIRMED theo domain rules.
+A successful Capture command moves Payment to `CAPTURED`; Payment Service emits `PaymentCaptured`; Order Service consumes the event and transitions Order to `CONFIRMED` per domain rules.
 
-Không để Order Service tự sửa bảng payments, và Payment Service không tự ghi bảng orders của Order Service. Giao tiếp qua API/commands/events theo contract.
+Do not let Order Service modify the `payments` table directly, nor let Payment Service write to Order Service's `orders` table. Communicate via APIs/commands/events per contract.
 
-### 10.1. Không xác nhận đơn hàng quá sớm
+### 10.1. Do Not Confirm Orders Prematurely
 
-Nếu đơn hàng chỉ được CONFIRMED sau khi thanh toán đã capture, thì trạng thái UNKNOWN phải giữ order ở trạng thái chờ. Nếu nghiệp vụ cho phép reserve inventory trước payment, cần TTL/compensation để giải phóng reservation khi payment thất bại cuối cùng.
+If an order is `CONFIRMED` only after payment capture, `UNKNOWN` must keep the order pending. If business rules allow reserving inventory before payment, enforce TTLs/compensation to release reservations when payment definitively fails.
 
-### 10.2. Read model và UX
+### 10.2. Read Models and UX
 
-UI có thể hiển thị:
+The UI can display:
 
-- Đang chờ xác nhận.
-- Đã thanh toán.
-- Thanh toán thất bại.
-- Cần hỗ trợ/xác minh.
+- Awaiting confirmation.
+- Paid.
+- Payment failed.
+- Requires support/verification.
 
-Không hiển thị trạng thái chắc chắn khi backend chỉ có kết quả không xác định. Cung cấp payment status endpoint và hướng dẫn người dùng không gửi thêm payment intent cho cùng đơn trong lúc đang xác minh.
+Never display a definitive state when the backend has only an unknown outcome. Provide a payment status endpoint and instruct users not to submit another payment intent for the same order while verification is underway.
 
-## 11. Transactional outbox và phát Payment events
+## 11. Transactional Outbox and Emitting Payment Events
 
-Sau khi Payment Service cập nhật trạng thái trong database, nó có thể cần phát event cho Order Service. Ghi DB và publish broker trực tiếp là dual-write: DB có thể commit nhưng broker publish fail, hoặc event được phát rồi transaction rollback.
+After Payment Service updates state in its database, it may need to notify Order Service. Writing to DB and publishing directly to a broker is a dual-write: DB may commit while broker publishing fails, or an event may publish before the DB transaction rolls back.
 
-Transactional outbox ghi payment state và event trong cùng database transaction:
+Transactional outbox records payment state and the event in the same DB transaction:
 
 ~~~text
 Payment Service transaction
@@ -555,7 +555,7 @@ Message broker
 Order Service consumer
 ~~~
 
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -571,17 +571,17 @@ Ví dụ event:
 }
 ~~~
 
-Event ID phải ổn định qua retry. Consumer Order Service cần idempotent; nếu event được gửi lại, order không được xác nhận hai lần hoặc tạo thêm side effect.
+Event IDs must remain stable across retries. Order Service consumers must be idempotent; if the event is redelivered, the order must not be confirmed twice or trigger duplicate side effects.
 
-### 11.1. Transaction boundary
+### 11.1. Transaction Boundaries
 
-Webhook event được xác minh và payment state được cập nhật trong một transaction nội bộ. Outbox row được ghi cùng transaction. Relay phát sau commit.
+Verify webhook events and update payment state inside one internal transaction, inserting the outbox row in the same transaction. The relay publishes after commit.
 
-Không giữ DB transaction mở trong lúc gọi provider hoặc đợi webhook. Network calls không nên nằm trong một transaction database dài vì sẽ giữ connection/locks và không tạo atomicity xuyên provider.
+Never keep a DB transaction open while calling the provider or awaiting webhooks. Network calls do not belong inside long-running DB transactions, as they tie up connections/locks without creating cross-provider atomicity.
 
-## 12. Saga và compensation
+## 12. Sagas and Compensation
 
-Payment workflow thường có nhiều service và side effects:
+Payment workflows often involve multiple services and side effects:
 
 ~~~text
 Create Order
@@ -599,86 +599,86 @@ Capture Payment
 Confirm Order
 ~~~
 
-Nếu một bước thất bại, không thể rollback toàn bộ hệ thống bằng một database transaction duy nhất. Saga biểu diễn chuỗi local transactions và compensation actions.
+If a step fails, you cannot roll back the entire system with one database transaction. A Saga models a chain of local transactions and compensating actions.
 
-Ví dụ:
+Example:
 
-| Bước | Hành động | Compensation có thể có |
+| Step | Action | Possible Compensation |
 |---|---|---|
-| 1 | Tạo order PENDING | Hủy order nếu chưa có side effect khác |
+| 1 | Create `PENDING` order | Cancel order if no other side effects exist |
 | 2 | Reserve inventory | Release reservation |
 | 3 | Authorize payment | Void authorization |
-| 4 | Capture payment | Refund theo chính sách; không phải rollback DB đơn giản |
-| 5 | Confirm order | Có thể chuyển sang remediation nếu bước sau lỗi |
+| 4 | Capture payment | Refund per policy; not a simple DB rollback |
+| 5 | Confirm order | Transition to remediation if a later step fails |
 
-Refund không phải rollback hoàn hảo. Nó là một giao dịch tài chính mới, có phí, độ trễ và khả năng thất bại riêng.
+A refund is not a perfect rollback. It is a new financial transaction with its own fees, latency, and failure modes.
 
-### 12.1. Khi payment outcome UNKNOWN
+### 12.1. When Payment Outcome Is `UNKNOWN`
 
-Không chạy compensation như thể payment đã thất bại. Trước tiên phải xác minh trạng thái. Nếu release inventory quá sớm trong khi payment đã capture, hệ thống có thể thu tiền nhưng không còn hàng.
+Do not run compensation as though payment had failed. Verify the outcome first. Releasing inventory too early while payment actually captured leaves the system holding funds without stock.
 
-Một policy có thể giữ reservation trong một khoảng thời gian, kéo dài reservation khi status pending theo giới hạn, rồi chuyển sang reconciliation/manual review nếu quá hạn.
+Policy may hold reservations for a bounded duration, extend reservations within limits while status is pending, and escalate to reconciliation/manual review if overdue.
 
-### 12.2. Orchestration và choreography
+### 12.2. Orchestration and Choreography
 
-- Orchestration: một coordinator theo dõi bước và quyết định command tiếp theo.
-- Choreography: các service phản ứng với domain events.
+- Orchestration: a coordinator tracks steps and decides the next command.
+- Choreography: services react to domain events.
 
-Với payment có rủi ro cao, orchestration thường giúp quan sát workflow state và timeout rõ hơn. Choreography có thể giảm coupling điều phối nhưng cần correlation, idempotency và cách nhìn toàn bộ saga. Chọn theo độ phức tạp và khả năng vận hành.
+For high-risk payments, orchestration usually clarifies workflow state and timeouts. Choreography can reduce coordinator coupling, but requires correlation, idempotency, and end-to-end saga visibility. Choose based on complexity and operational capability.
 
-## 13. Retry an toàn và retry không an toàn
+## 13. Safe vs. Unsafe Retries
 
-Không phải request nào cũng nên retry giống nhau.
+Not all requests should be retried identically.
 
-| Operation | Retry khi timeout? | Điều kiện |
+| Operation | Retry on Timeout? | Conditions |
 |---|---|---|
-| GET payment status | Thường có | Timeout/backoff, giới hạn tải |
-| POST charge | Chỉ khi cùng idempotency key và provider contract cho phép | Payload không đổi, key còn hiệu lực |
-| POST authorize | Có điều kiện | Idempotency và trạng thái chưa rõ được xử lý |
-| POST capture | Có điều kiện | Key ổn định, provider lookup và amount kiểm tra |
-| POST refund | Rất thận trọng | Refund intent riêng, idempotency và reconciliation |
-| Webhook acknowledgement | Provider sẽ retry theo contract | Handler dedupe event |
-| Internal status update | Có thể | Optimistic locking và idempotent transition |
+| `GET` payment status | Usually yes | Timeout/backoff, load limits |
+| `POST` charge | Only with identical idempotency key and provider contract support | Unchanged payload, key still valid |
+| `POST` authorize | Conditionally | Idempotency and unknown-outcome handling in place |
+| `POST` capture | Conditionally | Stable key, provider lookup, and amount verified |
+| `POST` refund | Very cautiously | Dedicated refund intent, idempotency, and reconciliation |
+| Webhook acknowledgement | Provider retries per contract | Handler deduplicates events |
+| Internal status update | Yes | Optimistic locking and idempotent transitions |
 
-### 13.1. Retry budget và backoff
+### 13.1. Retry Budget and Backoff
 
-Không retry liên tục mỗi 100 ms. Một policy minh họa:
+Do not tight-loop retries every 100 ms. Illustrative policy:
 
 ~~~text
-Attempt 1: gửi charge với idempotency key K
-Timeout: chuyển payment sang UNKNOWN
-Sau 2 giây: query status
-Sau 5 giây: query status
-Sau 15 giây: query status
-Sau 30 giây: query status
-Sau đó: backoff tăng dần, có jitter và giới hạn
+Attempt 1: send charge with idempotency key K
+Timeout: transition payment to UNKNOWN
+After 2 seconds: query status
+After 5 seconds: query status
+After 15 seconds: query status
+After 30 seconds: query status
+Thereafter: increasing backoff with jitter and cap
 ~~~
 
-Đây là lịch ví dụ. Tần suất phải theo rate limits, provider SLA, payment risk và deadline nghiệp vụ. Tra cứu trạng thái thường an toàn hơn gửi lại charge, nhưng cũng phải có giới hạn để không làm quá tải provider.
+This is an illustrative schedule. Cadence must respect rate limits, provider SLAs, payment risk, and business deadlines. Status lookups are generally safer than resending charges, yet still require caps to avoid overloading the provider.
 
-### 13.2. Không tạo key mới khi retry
+### 13.2. Never Generate a New Key on Retry
 
-Lỗi nghiêm trọng:
+Critical mistake:
 
 ~~~text
 Timeout request #1 -> idempotency key A
 Retry request #2   -> idempotency key B
 ~~~
 
-Provider có thể coi đó là hai giao dịch khác nhau. Cách đúng khi cùng một payment intent:
+The provider treats these as two separate transactions. Correct handling for the same payment intent:
 
 ~~~text
 Request #1 -> key A
 Retry #2   -> key A
 Retry #3   -> key A
-Status lookup -> merchant reference của intent A
+Status lookup -> merchant reference of intent A
 ~~~
 
-Một payment intent mới chỉ được tạo sau khi intent cũ có trạng thái terminal phù hợp và nghiệp vụ cho phép thử lại.
+A new payment intent may be created only after the old intent reaches an appropriate terminal state and the business allows another attempt.
 
-## 14. Thiết kế API Payment Service
+## 14. Designing the Payment Service API
 
-Một API minh họa:
+Illustrative API:
 
 ~~~text
 POST /api/payments
@@ -690,7 +690,7 @@ POST /api/payments/{paymentId}/refunds
 POST /webhooks/{provider}
 ~~~
 
-### 14.1. Tạo payment intent
+### 14.1. Creating a Payment Intent
 
 Request:
 
@@ -709,7 +709,7 @@ Header:
 Idempotency-Key: checkout-ORD-1001-attempt-1
 ~~~
 
-Response ban đầu có thể là:
+Initial response might be:
 
 ~~~json
 {
@@ -719,7 +719,7 @@ Response ban đầu có thể là:
 }
 ~~~
 
-Nếu kết quả mơ hồ:
+If the outcome is ambiguous:
 
 ~~~json
 {
@@ -731,25 +731,25 @@ Nếu kết quả mơ hồ:
 }
 ~~~
 
-Không trả provider stack trace hoặc raw gateway response nhạy cảm cho client.
+Never return provider stack traces or sensitive raw gateway responses to clients.
 
-### 14.2. Tra cứu payment
+### 14.2. Querying a Payment
 
-GET status nên trả:
+`GET` status should return:
 
-- Payment ID và Order ID theo quyền truy cập.
-- Status hiện tại.
-- Amount/currency theo policy.
-- Thời điểm cập nhật.
-- Một mã reason có thể hiển thị.
-- Retry-after hoặc thông tin polling nếu phù hợp.
-- Không trả token, PAN hoặc raw provider credential.
+- Payment ID and Order ID subject to authorization.
+- Current status.
+- Amount/currency per policy.
+- Last updated timestamp.
+- A display-safe reason code.
+- Retry-after or polling guidance if appropriate.
+- Never return tokens, PAN, or raw provider credentials.
 
-Client cần authorization theo order/payment ownership. Không để đoán payment ID là có thể xem trạng thái giao dịch của người khác.
+Clients need authorization checked against order/payment ownership. Never allow someone guessing a payment ID to inspect another customer's transaction status.
 
-## 15. Java/Spring: mô hình domain tối giản
+## 15. Java/Spring: Minimal Domain Model
 
-Ví dụ enum:
+Example enum:
 
 ~~~java
 public enum PaymentStatus {
@@ -766,7 +766,7 @@ public enum PaymentStatus {
 }
 ~~~
 
-Payment aggregate có thể chứa:
+A Payment aggregate snapshot can include:
 
 ~~~java
 public record PaymentSnapshot(
@@ -782,9 +782,9 @@ public record PaymentSnapshot(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. Trong ứng dụng thực, cần entity/value object, currency type, versioning, audit và quy tắc chuyển trạng thái.
+This is an illustrative model. Real applications require entities/value objects, currency types, versioning, audits, and transition rules.
 
-### 15.1. State transition method
+### 15.1. State Transition Method
 
 ~~~java
 public Payment markUnknown(String reason) {
@@ -802,11 +802,11 @@ public Payment markUnknown(String reason) {
 }
 ~~~
 
-Code minh họa không đủ để xử lý mọi race. Cần xác định provider sequence/version, state transition matrix và optimistic locking. Một trạng thái terminal có thể cần adjustment/refund flow thay vì sửa ngược trạng thái.
+Illustrative code does not cover every race condition. Define provider sequences/versions, a full state transition matrix, and optimistic locking. Terminal states may require adjustment/refund flows rather than reversing state.
 
-### 15.2. Gửi request tới gateway
+### 15.2. Sending the Request to the Gateway
 
-Pseudo-code:
+Pseudocode:
 
 ~~~java
 public PaymentSubmissionResult submit(PaymentIntent intent) {
@@ -829,35 +829,35 @@ public PaymentSubmissionResult submit(PaymentIntent intent) {
 }
 ~~~
 
-Không nên chỉ bắt một loại exception. HTTP client có thể phát nhiều exception cho connect, write, read, pool acquire và cancellation. Adapter cần phân loại theo semantics thực của thư viện và giữ evidence về request phase khi có thể.
+Do not catch only one exception type. HTTP clients raise distinct exceptions for connect, write, read, pool acquisition, and cancellation. Adapters should classify by the client library's true semantics and preserve evidence of the request phase where possible.
 
-### 15.3. Không giữ transaction database trong lúc gọi gateway
+### 15.3. Do Not Hold a Database Transaction While Calling the Gateway
 
-Một use case an toàn hơn thường chia thành:
+A safer use case splits into phases:
 
-1. Transaction A: tạo payment intent và idempotency record, commit.
-2. Gửi provider request ngoài transaction.
-3. Transaction B: lưu transport result/provider reference và outbox/event nếu có trạng thái chắc chắn.
-4. Nếu timeout, lưu UNKNOWN/PENDING và lên lịch reconciliation.
-5. Nếu process crash giữa các bước, background worker có thể tiếp tục từ trạng thái bền vững.
+1. Transaction A: create payment intent and idempotency record, commit.
+2. Send provider request outside the transaction.
+3. Transaction B: store transport result/provider reference and outbox event if a definite state is reached.
+4. On timeout, store `UNKNOWN`/`PENDING` and schedule reconciliation.
+5. If the process crashes between steps, a background worker resumes from durable state.
 
-Cần thiết kế crash recovery cho trạng thái SUBMITTED mà process chết trước khi lưu kết quả. Không để payment intent mắc kẹt vô hạn.
+Design crash recovery for `SUBMITTED` intents where the process died before persisting a result. Never allow payment intents to remain stuck forever.
 
-## 16. Mô phỏng gateway nhận request rồi làm mất response
+## 16. Simulating a Gateway That Accepts the Request and Drops the Response
 
-Đây là phần thực hành chính. Ta cần một gateway giả lập với behavior có thể điều khiển:
+This is the core hands-on part. We need a mock gateway with controllable behavior:
 
-- Nhận request charge.
-- Lưu giao dịch vào bộ nhớ hoặc database giả.
-- Tạo transaction ID.
-- Chuyển trạng thái thành CAPTURED hoặc PENDING.
-- Không trả response HTTP về caller trong một kịch bản.
-- Vẫn cho phép query transaction bằng merchant reference.
-- Gửi webhook sau một khoảng trễ.
-- Có thể phát webhook duplicate.
-- Có thể trả response bình thường ở kịch bản khác.
+- Accepts charge requests.
+- Persists transactions in memory or a mock database.
+- Generates a transaction ID.
+- Sets status to `CAPTURED` or `PENDING`.
+- Drops/withholds the HTTP response in a chosen scenario.
+- Allows querying transactions by merchant reference.
+- Sends webhooks after a delay.
+- Can emit duplicate webhooks.
+- Can return normal responses in other scenarios.
 
-Mô hình:
+Model:
 
 ~~~text
 Payment Service
@@ -877,24 +877,24 @@ Mock Gateway
      +-- GET /mock/transactions/by-reference/{ref}
 ~~~
 
-### 16.1. Các chế độ lỗi của mock gateway
+### 16.1. Mock Gateway Failure Modes
 
-| Mode | Hành vi | Mục đích |
+| Mode | Behavior | Purpose |
 |---|---|---|
-| NORMAL | Nhận request, trả success | Baseline |
-| REJECT | Trả definitive decline | Kiểm thử FAILED |
-| ACCEPT_PENDING | Nhận request, trả pending | Async flow |
-| ACCEPT_DROP_RESPONSE | Lưu charge rồi đóng/giữ kết nối để client timeout | Tình huống chính |
-| DROP_BEFORE_ACCEPT | Không ghi nhận giao dịch, không trả response | Phân biệt failure trước acceptance |
-| DELAY_RESPONSE | Xử lý xong nhưng trả response sau deadline | Timeout sau processing |
-| DUPLICATE_WEBHOOK | Gửi cùng event nhiều lần | Deduplication |
-| OUT_OF_ORDER_WEBHOOK | Gửi event sai thứ tự | State transition |
-| QUERY_DELAY | Lookup ban đầu trả pending/not found theo contract mô phỏng | Eventual consistency |
-| PROVIDER_5XX_AFTER_ACCEPT | Đã ghi giao dịch nhưng trả 5xx | Ambiguous HTTP error |
+| `NORMAL` | Accepts request, returns success | Baseline |
+| `REJECT` | Returns definitive decline | Testing `FAILED` |
+| `ACCEPT_PENDING` | Accepts request, returns pending | Async flow |
+| `ACCEPT_DROP_RESPONSE` | Persists charge then closes/holds connection to trigger client timeout | Primary scenario |
+| `DROP_BEFORE_ACCEPT` | Does not record transaction, returns no response | Distinguishing pre-acceptance failure |
+| `DELAY_RESPONSE` | Finishes processing but replies past deadline | Post-processing timeout |
+| `DUPLICATE_WEBHOOK` | Sends the same event multiple times | Deduplication |
+| `OUT_OF_ORDER_WEBHOOK` | Sends events out of sequence | State transitions |
+| `QUERY_DELAY` | Initial lookup returns pending/not found per simulated contract | Eventual consistency |
+| `PROVIDER_5XX_AFTER_ACCEPT` | Persists transaction then returns 5xx | Ambiguous HTTP error |
 
-Trong chế độ ACCEPT_DROP_RESPONSE, mock gateway phải ghi transaction trước khi làm caller timeout. Nếu chỉ sleep trước khi ghi transaction, ta đang mô phỏng một tình huống khác.
+In `ACCEPT_DROP_RESPONSE` mode, the mock gateway must persist the transaction before causing the caller to time out. Merely sleeping before persisting simulates a different scenario.
 
-### 16.2. Pseudocode mock gateway
+### 16.2. Mock Gateway Pseudocode
 
 ~~~java
 @PostMapping("/mock/charges")
@@ -919,62 +919,62 @@ public ResponseEntity<?> charge(
 }
 ~~~
 
-Đây là pseudocode; HTTP status 599 chỉ minh họa một cách mô phỏng proxy error, không phải status chuẩn của gateway. Trong integration test, có thể dùng mock server, fault-injection proxy hoặc server đóng socket sau khi persist để mô phỏng chính xác việc response bị mất.
+This is pseudocode; HTTP status 599 merely illustrates simulating a proxy error, not a standard gateway status. In integration tests, use a mock server, fault-injection proxy, or socket reset after persistence to accurately simulate a lost response.
 
-### 16.3. Query endpoint
+### 16.3. Query Endpoint
 
 ~~~http
 GET /mock/transactions/by-reference/ORD-1001-PAY-1
 ~~~
 
-Nếu gateway đã nhận, endpoint trả lại cùng transaction ID và trạng thái. Payment Service đối chiếu reference, amount và currency trước khi cập nhật payment.
+If the gateway received the transaction, the endpoint returns the same transaction ID and status. Payment Service verifies reference, amount, and currency before updating the payment.
 
-### 16.4. Không dùng sleep làm mô hình duy nhất
+### 16.4. Do Not Rely Solely on Fixed Sleeps
 
-Sleep cố định có thể mô phỏng response chậm, nhưng không mô phỏng đầy đủ việc connection bị reset sau khi server commit. Hãy phân biệt:
+Fixed sleeps simulate slow responses, not connection resets after server commit. Distinguish:
 
-- Server xử lý chậm nhưng response cuối cùng vẫn tới.
-- Server commit rồi đóng socket.
-- Proxy timeout nhưng upstream tiếp tục xử lý.
-- Request không tới server.
-- Server nhận nhưng chưa commit.
+- Server processes slowly, yet the response eventually arrives.
+- Server commits, then closes the socket.
+- Proxy times out while upstream finishes processing.
+- Request never reaches the server.
+- Server receives request without committing yet.
 
-Fault injection nên đặt ở đúng boundary để bài tập phản ánh đúng failure mode.
+Fault injection should be placed at the exact boundary so the exercise reflects the true failure mode.
 
-## 17. Một test case end-to-end
+## 17. An End-to-End Test Case
 
 Scenario:
 
-- Order ORD-1001 được tạo.
-- Payment intent pay-789 có merchant reference ORD-1001-PAY-1.
-- Mock gateway chạy mode ACCEPT_DROP_RESPONSE.
-- Gateway lưu charge CAPTURED rồi đóng kết nối.
-- Payment Service timeout sau 3 giây.
-- Payment state chuyển UNKNOWN/PENDING.
-- Order vẫn PAYMENT_PENDING.
-- Reconciler query gateway bằng merchant reference.
-- Gateway trả CAPTURED, transaction ID gw-txn-8831.
-- Payment Service xác minh amount/currency/reference.
-- Payment chuyển CAPTURED và ghi outbox event.
-- Order Service nhận PaymentCaptured và chuyển CONFIRMED.
-- Webhook duplicate đến sau đó, không tạo side effect lần hai.
+- Order `ORD-1001` is created.
+- Payment intent `pay-789` has merchant reference `ORD-1001-PAY-1`.
+- Mock gateway runs in `ACCEPT_DROP_RESPONSE` mode.
+- Gateway persists charge `CAPTURED` and drops the connection.
+- Payment Service times out after 3 seconds.
+- Payment state transitions to `UNKNOWN`/`PENDING`.
+- Order remains `PAYMENT_PENDING`.
+- Reconciler queries gateway by merchant reference.
+- Gateway returns `CAPTURED`, transaction ID `gw-txn-8831`.
+- Payment Service verifies amount/currency/reference.
+- Payment transitions to `CAPTURED` and writes outbox event.
+- Order Service receives `PaymentCaptured` and transitions to `CONFIRMED`.
+- A duplicate webhook arrives later without causing a second side effect.
 
-Expected result:
+Expected results:
 
-| Thành phần | Kết quả mong đợi |
+| Component | Expected Outcome |
 |---|---|
-| Mock gateway | Chỉ một charge cho idempotency key |
-| Payment Service | Một payment intent, trạng thái cuối CAPTURED |
-| Order Service | Order CONFIRMED một lần |
-| Outbox | Một logical PaymentCaptured event |
-| Consumer | Duplicate event được deduplicate |
-| UI | Không hiển thị thất bại khi kết quả chưa rõ |
-| Reconciliation | Không có mismatch amount/currency/reference |
-| Audit | Lưu được timeout và bằng chứng query/webhook |
+| Mock gateway | Exactly one charge for the idempotency key |
+| Payment Service | One payment intent, final status `CAPTURED` |
+| Order Service | Order `CONFIRMED` once |
+| Outbox | One logical `PaymentCaptured` event |
+| Consumer | Duplicate event deduplicated |
+| UI | Does not show failure while outcome is unknown |
+| Reconciliation | Zero amount/currency/reference mismatches |
+| Audit | Timeout and query/webhook evidence recorded |
 
-## 18. Kiểm thử bằng curl hoặc HTTP client
+## 18. Testing With `curl` or an HTTP Client
 
-Tạo payment intent:
+Create a payment intent:
 
 ~~~bash
 curl -i -X POST http://localhost:8080/api/payments \
@@ -988,13 +988,13 @@ curl -i -X POST http://localhost:8080/api/payments \
   }'
 ~~~
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~bash
 curl -i http://localhost:8080/api/payments/pay-789
 ~~~
 
-Gửi lại cùng request với cùng key:
+Resend the same request with the same key:
 
 ~~~bash
 curl -i -X POST http://localhost:8080/api/payments \
@@ -1008,36 +1008,36 @@ curl -i -X POST http://localhost:8080/api/payments \
   }'
 ~~~
 
-Kết quả mong đợi là cùng payment intent, không tạo thêm charge. ID trong ví dụ chỉ minh họa; endpoint và payload phải khớp ứng dụng thực hành.
+The expected result is the same payment intent without creating an additional charge. Example IDs are illustrative; endpoints and payloads must match your test application.
 
-## 19. Test case cần có
+## 19. Required Test Cases
 
-| Test | Kịch bản | Assertion |
+| Test | Scenario | Assertion |
 |---|---|---|
-| T01 | Gateway success response | Payment CAPTURED, Order chuyển đúng |
-| T02 | Gateway decline rõ ràng | Payment FAILED, không retry charge |
-| T03 | Timeout trước acceptance | Reconcile xác định không có giao dịch theo contract |
-| T04 | Gateway accept rồi drop response | Payment UNKNOWN/PENDING, không tạo charge mới |
-| T05 | Retry cùng idempotency key | Một provider transaction |
-| T06 | Retry bằng key mới khi intent cũ UNKNOWN | Bị chặn hoặc yêu cầu xác minh |
-| T07 | Lookup trả PENDING | Payment tiếp tục chờ |
-| T08 | Lookup trả CAPTURED | Payment chuyển CAPTURED sau validation |
-| T09 | Webhook success tới trước query | State cập nhật idempotent |
-| T10 | Webhook duplicate | Không nhân đôi side effect |
-| T11 | Webhook đến sai thứ tự | Không rollback state terminal |
-| T12 | Webhook signature sai | Từ chối, không đổi payment |
-| T13 | Amount/currency mismatch | Quarantine/alert, không mark paid |
-| T14 | Payment Service crash sau provider accept | Recovery bằng idempotency/query |
-| T15 | Broker outage khi ghi outbox | Payment state và outbox vẫn atomic |
-| T16 | Consumer crash trước ack | Duplicate event được xử lý an toàn |
-| T17 | Reconciler chạy hai lần đồng thời | Không tạo side effect trùng |
-| T18 | Provider query rate limit | Backoff và alert đúng |
-| T19 | Payment capture rồi refund | State history đúng, không ghi đè |
-| T20 | Order hết reservation khi payment pending | Compensation theo policy, không mất dấu payment |
+| T01 | Gateway success response | Payment `CAPTURED`, Order transitions properly |
+| T02 | Explicit gateway decline | Payment `FAILED`, no charge retry |
+| T03 | Timeout before acceptance | Reconciliation confirms no transaction per contract |
+| T04 | Gateway accepts then drops response | Payment `UNKNOWN`/`PENDING`, no new charge created |
+| T05 | Retry with same idempotency key | Single provider transaction |
+| T06 | Retry with new key while old intent `UNKNOWN` | Blocked or requires verification |
+| T07 | Lookup returns `PENDING` | Payment continues waiting |
+| T08 | Lookup returns `CAPTURED` | Payment transitions to `CAPTURED` after validation |
+| T09 | Success webhook arrives before query | State updates idempotently |
+| T10 | Duplicate webhook | No duplicated side effects |
+| T11 | Out-of-order webhook | Does not roll back terminal state |
+| T12 | Invalid webhook signature | Rejected, payment unchanged |
+| T13 | Amount/currency mismatch | Quarantined/alerted, not marked paid |
+| T14 | Payment Service crashes after provider accepts | Recovered via idempotency/query |
+| T15 | Broker outage when writing outbox | Payment state and outbox stay atomic |
+| T16 | Consumer crashes before ack | Duplicate event handled safely |
+| T17 | Two reconcilers run concurrently | No duplicate side effects |
+| T18 | Provider query rate limited | Proper backoff and alert |
+| T19 | Payment captured then refunded | Accurate state history, no overwrites |
+| T20 | Order reservation expires while payment pending | Compensated per policy without losing payment trace |
 
-## 20. Reconciler: xử lý payment chưa rõ kết quả
+## 20. Reconciler: Resolving Payments With Unknown Outcomes
 
-Một background worker có thể quét những payment cần xác minh:
+A background worker can scan payments needing verification:
 
 ~~~sql
 SELECT payment_id
@@ -1048,54 +1048,54 @@ ORDER BY next_reconcile_at
 LIMIT 100;
 ~~~
 
-Đây là SQL minh họa; production cần index, locking/claim strategy và giới hạn concurrency. Nhiều worker không nên đồng thời query cùng một payment quá mức.
+Illustrative SQL; production requires indexes, locking/claiming strategies, and concurrency caps. Multiple workers must not repeatedly query the same payment concurrently.
 
-Một vòng xử lý:
+One processing cycle:
 
-1. Claim payment bằng optimistic locking hoặc row lease.
-2. Đọc merchant reference/provider transaction ID.
+1. Claim payment via optimistic locking or row lease.
+2. Read merchant reference/provider transaction ID.
 3. Query provider status.
-4. Xác minh account, amount, currency, operation và reference.
-5. Áp dụng state transition nếu kết quả authoritative.
-6. Lưu query attempt, timestamp và evidence.
-7. Ghi outbox event cùng transaction khi business state đổi.
-8. Tính next reconcile time nếu vẫn pending.
-9. Đưa vào manual review khi quá SLA hoặc có mismatch.
-10. Release lease và ghi metrics.
+4. Verify account, amount, currency, operation, and reference.
+5. Apply state transition if the result is authoritative.
+6. Persist query attempt, timestamp, and evidence.
+7. Write outbox event in the same transaction when business state changes.
+8. Schedule next reconcile time if still pending.
+9. Route to manual review if SLA expires or mismatches occur.
+10. Release lease and emit metrics.
 
-### 20.1. Không query provider quá dày
+### 20.1. Do Not Poll the Provider Too Aggressively
 
-Nếu hàng nghìn payment cùng timeout, polling mỗi giây có thể làm provider quá tải. Dùng backoff, jitter, concurrency cap, circuit breaker và rate limit. Ưu tiên webhook nếu provider hỗ trợ đáng tin cậy, nhưng vẫn giữ reconciliation vì webhook có thể mất hoặc bị trễ.
+If thousands of payments time out simultaneously, polling every second can overwhelm the provider. Use backoff, jitter, concurrency caps, circuit breakers, and rate limits. Prefer webhooks if reliable on the provider side, while retaining reconciliation because webhooks can still be lost or delayed.
 
-### 20.2. Lease và concurrency
+### 20.2. Leases and Concurrency
 
-Có thể dùng SELECT FOR UPDATE SKIP LOCKED hoặc claim token/lease để phân chia payment giữa workers. Cần lease expiration để worker crash không giữ payment mãi. Update phải dùng version để tránh kết quả cũ ghi đè trạng thái mới do webhook.
+Use `SELECT FOR UPDATE SKIP LOCKED` or claim tokens/leases to distribute work across workers. Enforce lease expiration so a crashed worker does not hold payments indefinitely. Updates must check version to prevent stale results from overwriting newer webhook updates.
 
-## 21. Webhook và reconciler chạy đồng thời
+## 21. Concurrent Webhook and Reconciler Execution
 
-Một race condition:
+A race condition:
 
 ~~~text
-Worker A: query provider -> thấy CAPTURED
-Worker B: nhận webhook -> thấy CAPTURED
+Worker A: query provider -> sees CAPTURED
+Worker B: receive webhook -> sees CAPTURED
 Worker A: update payment
 Worker B: update payment
 ~~~
 
-Cả hai có thể cùng cố phát PaymentCaptured. Cần state transition và event emission atomically:
+Both might try to emit `PaymentCaptured`. Make state transitions and event emission atomic:
 
-- Đọc current state/version.
-- Xác định transition có thực sự thay đổi state không.
-- Update với optimistic lock.
-- Chỉ tạo outbox event nếu transition thành công lần đầu.
-- Unique key hoặc dedup logic bảo vệ logical event.
-- Consumer downstream idempotent.
+- Read current state/version.
+- Check whether the transition actually changes state.
+- Update with an optimistic lock.
+- Emit an outbox event only on the first successful transition.
+- Protect logical events with unique keys or dedup logic.
+- Keep downstream consumers idempotent.
 
-Không tạo event chỉ vì handler chạy; tạo event vì **một transition nghiệp vụ mới đã được commit**.
+Do not emit an event just because a handler ran; emit it because **a new business transition committed**.
 
-### 21.1. Compare-and-set
+### 21.1. Compare-and-Set
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~sql
 UPDATE payments
@@ -1108,11 +1108,11 @@ WHERE payment_id = :payment_id
   AND version = :expected_version;
 ~~~
 
-Nếu số dòng cập nhật bằng 0, một worker khác có thể đã thay đổi state; cần đọc lại và xử lý theo trạng thái mới. Outbox event phải được insert trong cùng transaction với update thành công.
+If affected rows equal 0, another worker already updated state; reload and handle according to the new state. Outbox event insertion must happen in the same transaction as the successful update.
 
-## 22. Audit trail và bằng chứng tài chính
+## 22. Audit Trail and Financial Evidence
 
-Một payment cần lịch sử có thể giải thích:
+Every payment needs an explainable history:
 
 ~~~text
 10:00:00 Payment intent created
@@ -1127,69 +1127,69 @@ Một payment cần lịch sử có thể giải thích:
 10:00:06 Order consumer processed event
 ~~~
 
-Audit trail nên ghi:
+Audit trails should record:
 
 - Actor/system component.
-- Correlation ID và payment ID.
-- Provider reference/transaction ID đã mask hoặc theo policy.
+- Correlation ID and payment ID.
+- Masked or policy-compliant provider reference/transaction ID.
 - Event/action type.
 - Before/after state.
-- Timestamp và source evidence.
+- Timestamp and source evidence.
 - Decision reason.
-- Idempotency key reference/hash phù hợp.
-- Manual override/approver nếu có.
+- Suitable idempotency key reference/hash.
+- Manual override/approver if applicable.
 
-Không sửa lịch sử bằng cách ghi đè một trạng thái cũ. Nếu có điều chỉnh tài chính, tạo record/event adjustment riêng với lý do và quyền phê duyệt.
+Never overwrite history by mutating old states in place. For financial adjustments, create distinct adjustment records/events with reasons and approvals.
 
-## 23. Reconciliation với báo cáo của provider
+## 23. Reconciliation Against Provider Reports
 
-Ngoài query từng transaction, tổ chức thường cần đối soát theo batch/settlement report:
+Beyond per-transaction queries, organizations typically reconcile against batch/settlement reports:
 
-- Giao dịch merchant đã ghi CAPTURED.
-- Giao dịch provider ghi thành công.
-- Amount/currency/fee/settlement status.
-- Refund/void/chargeback.
-- Transaction chưa match.
-- Duplicate hoặc missing records.
-- Cutoff/timezone và settlement date.
+- Transactions recorded as `CAPTURED` by the merchant.
+- Transactions reported as successful by the provider.
+- Amounts, currencies, fees, and settlement status.
+- Refunds, voids, and chargebacks.
+- Unmatched transactions.
+- Duplicate or missing records.
+- Cutoffs, timezones, and settlement dates.
 
-Ba nhóm mismatch điển hình:
+Three typical mismatch categories:
 
-1. Merchant ghi PENDING/UNKNOWN nhưng provider CAPTURED.
-2. Merchant ghi CAPTURED nhưng provider không có giao dịch hoặc đã reversed.
-3. Cùng merchant reference nhưng amount/currency/transaction ID khác nhau.
+1. Merchant recorded `PENDING`/`UNKNOWN`, while provider recorded `CAPTURED`.
+2. Merchant recorded `CAPTURED`, while provider has no record or reversed it.
+3. Same merchant reference, but differing amount, currency, or transaction ID.
 
-Đối soát không nên tự động sửa mọi mismatch. Đưa vào queue điều tra, xác định nguồn authoritative, lưu evidence và dùng workflow điều chỉnh được audit. Với payment, dữ liệu ngân hàng/provider và ledger nội bộ cần được so khớp theo settlement semantics chứ không chỉ timestamp request.
+Reconciliation should not auto-fix every mismatch. Route discrepancies to an investigation queue, establish the authoritative source, preserve evidence, and execute audited adjustment workflows. For payments, bank/provider records and internal ledgers must match on settlement semantics, not merely request timestamps.
 
-## 24. UX và thông điệp cho khách hàng
+## 24. UX and Customer Messaging
 
-Khi payment đang UNKNOWN/PENDING:
+When a payment is `UNKNOWN`/`PENDING`:
 
-- Hiển thị rõ đang xác minh kết quả.
-- Không thông báo thất bại khi chưa có bằng chứng.
-- Không khuyến khích bấm thanh toán lại bằng một intent mới.
-- Cung cấp mã tham chiếu hỗ trợ.
-- Cho phép xem trạng thái đơn/thanh toán.
-- Cập nhật khi webhook/reconciler xác nhận.
-- Nếu quá thời gian kỳ vọng, hướng dẫn liên hệ hỗ trợ theo quy trình.
-- Không hiển thị thông tin thẻ hoặc raw provider response.
+- Clearly indicate the result is being verified.
+- Never report failure without proof.
+- Discourage clicking pay again with a new intent.
+- Provide a support reference code.
+- Allow viewing order/payment status.
+- Update the view once webhook/reconciler confirms.
+- If expected time elapses, direct the user to support per procedure.
+- Never expose card details or raw provider responses.
 
-Ví dụ:
+Example:
 
 ~~~text
-Chúng tôi đã nhận yêu cầu thanh toán và đang xác minh kết quả với cổng thanh toán.
-Bạn chưa cần thực hiện lại giao dịch.
-Mã tham chiếu: ORD-1001-PAY-1.
-Vui lòng kiểm tra trạng thái đơn hàng sau ít phút.
+We have received your payment request and are confirming the result with the payment gateway.
+You do not need to submit the transaction again.
+Reference code: ORD-1001-PAY-1.
+Please check your order status in a few minutes.
 ~~~
 
-Nội dung thật cần phù hợp chính sách hỗ trợ và thời gian xử lý của provider. Không hứa chắc giao dịch sẽ thành công hoặc hoàn tiền trong thời gian chưa được xác nhận.
+Actual copy must match support policies and provider processing times. Never promise success or a refund before the outcome is verified.
 
-## 25. Timeout, deadline và connection pool
+## 25. Timeouts, Deadlines, and Connection Pools
 
-Đặt timeout quá dài khiến request giữ connection/thread trong thời gian không cần thiết. Đặt quá ngắn có thể tạo nhiều kết quả UNKNOWN dù provider xử lý bình thường.
+Setting timeouts too long holds connections/threads unnecessarily. Setting them too short generates excessive `UNKNOWN` outcomes even when the provider is healthy.
 
-Cần phân biệt:
+Distinguish:
 
 - Connection pool acquire timeout.
 - DNS lookup timeout.
@@ -1202,7 +1202,7 @@ Cần phân biệt:
 - Webhook delivery delay.
 - Reconciliation SLA.
 
-Ví dụ:
+Example:
 
 ~~~text
 Payment API request deadline: 4 seconds
@@ -1213,128 +1213,128 @@ Response serialization:       100 ms
 Remaining margin:             1.1 seconds
 ~~~
 
-Đây là budget minh họa. Cần đo latency distribution và provider SLA. Nếu provider xử lý bất đồng bộ, response có thể chỉ xác nhận acceptance; không cần giữ HTTP connection tới khi giao dịch capture xong.
+This is an illustrative budget. Measure latency distributions and provider SLAs. If the provider operates asynchronously, the response may merely confirm acceptance; there is no need to hold an HTTP connection until capture completes.
 
-### 25.1. Timeout không phải retry budget
+### 25.1. Timeout Is Not a Retry Budget
 
-Tăng timeout lên 30 giây không giải quyết ambiguous outcome. Có thể chỉ làm client chờ lâu hơn. Dù timeout 3 giây hay 30 giây, nếu connection mất sau khi provider commit thì caller vẫn không biết kết quả.
+Raising a timeout to 30 seconds does not eliminate ambiguous outcomes—it just makes clients wait longer. Whether the timeout is 3 seconds or 30 seconds, if the connection drops after the provider commits, the caller still does not know the outcome.
 
-## 26. Circuit breaker và rate limiting
+## 26. Circuit Breakers and Rate Limiting
 
-Nếu provider đang chậm, nhiều request cùng chờ có thể làm cạn connection pool. Circuit breaker giúp ngăn gửi thêm request mới khi failure rate vượt policy. Tuy nhiên:
+When a provider slows down, many waiting requests can exhaust connection pools. A circuit breaker stops sending new requests when failure rates breach policy. However:
 
-- Không được coi circuit open là payment FAILED.
-- Không tạo idempotency key mới khi breaker đóng/mở.
-- Giữ payment intent ở trạng thái phù hợp và lên lịch xử lý.
-- Query status có thể có quota riêng với charge requests.
-- Circuit breaker cho charge và status query có thể cần tách.
-- Khi provider hồi phục, không xả toàn bộ backlog cùng lúc.
+- Never treat an open circuit as payment `FAILED`.
+- Never generate a new idempotency key when the breaker opens or closes.
+- Keep payment intents in an appropriate state and schedule processing.
+- Status queries may have separate quotas from charge requests.
+- Charge and status-query circuit breakers may need to be separate.
+- When the provider recovers, do not flush the entire backlog simultaneously.
 
-Rate limit phải phân biệt create/charge, status lookup, capture và refund. Một provider có thể áp quota riêng cho từng endpoint.
+Rate limits must distinguish create/charge, status lookup, capture, and refund. Providers often enforce separate quotas per endpoint.
 
-## 27. Security và bảo vệ dữ liệu thanh toán
+## 27. Security and Protecting Payment Data
 
-Môi trường mô phỏng không nên dùng thẻ thật hoặc credential production. Dùng provider sandbox/mock, token giả và dữ liệu test.
+Simulated environments must never use real cards or production credentials. Use provider sandboxes/mocks, fake tokens, and test data.
 
-Các yêu cầu:
+Requirements:
 
-- Không lưu CVV hoặc full card data.
-- Tokenize payment method theo provider.
-- Giới hạn quyền service account.
-- TLS và xác minh chứng thư.
-- Xác minh chữ ký webhook.
-- Secret manager và rotation.
-- Không log raw request/response có dữ liệu nhạy cảm.
-- Mask provider transaction identifiers khi cần.
-- Audit mọi thao tác refund/void/manual override.
-- Kiểm soát quyền xem payment status.
-- Không để client tự truyền amount có quyền quyết định; lấy amount từ order đã được xác thực.
-- Ràng buộc merchant reference và order ownership.
+- Never store CVV or full card data.
+- Tokenize payment methods per provider.
+- Restrict service account permissions.
+- Enforce TLS and certificate verification.
+- Verify webhook signatures.
+- Use secret managers and rotation.
+- Never log raw requests/responses containing sensitive data.
+- Mask provider transaction identifiers where needed.
+- Audit all refunds, voids, and manual overrides.
+- Enforce authorization on viewing payment status.
+- Never trust authoritative amounts sent by clients; derive amounts from verified orders.
+- Bind merchant references to order ownership.
 
-### 27.1. Amount phải do server xác định
+### 27.1. Server-Determined Amounts
 
-Không tin amount do trình duyệt gửi lại khi thanh toán. Order Service hoặc một nguồn dữ liệu có thẩm quyền phải xác định tổng tiền, currency, discount, tax và shipping theo contract. Payment Service kiểm tra số tiền với payment intent/order snapshot.
+Never trust an amount resubmitted by a browser during payment. Order Service or an authoritative source must determine total, currency, discounts, taxes, and shipping per contract. Payment Service validates amounts against the payment intent/order snapshot.
 
-Nếu gateway callback báo amount khác, không tự cập nhật theo callback. Quarantine và điều tra.
+If a gateway callback reports a different amount, do not automatically update to match the callback. Quarantine and investigate.
 
-## 28. Observability cho payment timeout
+## 28. Observability for Payment Timeouts
 
-Metrics cần phân biệt timeout, kết quả mơ hồ và kết quả cuối cùng.
+Metrics must distinguish timeouts, ambiguous outcomes, and final outcomes.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| payment_submission_total | Số lần gửi lệnh theo provider/result |
-| payment_submission_timeout_total | Số transport timeout |
-| payment_unknown_current | Số payment đang UNKNOWN |
-| payment_pending_age_seconds | Tuổi của payment pending |
-| payment_status_query_total | Số lần query provider |
-| payment_status_query_latency | Latency query |
-| payment_webhook_received_total | Số webhook nhận được |
-| payment_webhook_duplicate_total | Số event duplicate |
-| payment_webhook_invalid_signature_total | Webhook không xác thực |
-| payment_reconciliation_mismatch_total | Mismatch trong đối soát |
-| payment_recovery_duration_seconds | Thời gian từ UNKNOWN tới trạng thái xác định |
-| payment_duplicate_charge_detected_total | Charge trùng được phát hiện |
+| `payment_submission_total` | Submission count by provider/result |
+| `payment_submission_timeout_total` | Transport timeouts |
+| `payment_unknown_current` | Current payments in `UNKNOWN` |
+| `payment_pending_age_seconds` | Age of pending payments |
+| `payment_status_query_total` | Provider status queries |
+| `payment_status_query_latency` | Query latency |
+| `payment_webhook_received_total` | Webhooks received |
+| `payment_webhook_duplicate_total` | Duplicate webhook events |
+| `payment_webhook_invalid_signature_total` | Unauthenticated webhooks |
+| `payment_reconciliation_mismatch_total` | Reconciliation mismatches |
+| `payment_recovery_duration_seconds` | Time from `UNKNOWN` to definite state |
+| `payment_duplicate_charge_detected_total` | Duplicate charges detected |
 
-Label nên có cardinality thấp như provider, operation, result class và environment. Không đưa payment_id, order_id, card token hoặc merchant reference vào metric label. Các ID cụ thể có thể dùng trong logs/traces có access control.
+Labels should have low cardinality such as provider, operation, result class, and environment. Never place `payment_id`, `order_id`, card tokens, or merchant references in metric labels. Specific IDs belong in access-controlled logs/traces.
 
-### 28.1. Dashboard
+### 28.1. Dashboards
 
-Một dashboard hữu ích hiển thị:
+A useful dashboard shows:
 
-- Submission rate và timeout ratio.
-- Số payment UNKNOWN/PENDING theo tuổi.
-- Phân bố provider response codes.
+- Submission rate and timeout ratio.
+- `UNKNOWN`/`PENDING` payments by age.
+- Distribution of provider response codes.
 - Webhook delivery delay.
-- Status lookup lag và rate limit.
-- Capture/decline rate.
+- Status lookup lag and rate limits.
+- Capture/decline rates.
 - Duplicate charge signals.
 - Reconciliation mismatches.
-- Outbox lag và consumer lag.
+- Outbox lag and consumer lag.
 - Payment-to-order consistency.
-- Số manual reviews và backlog age.
+- Manual review counts and backlog age.
 
-### 28.2. Alert theo tuổi và tác động
+### 28.2. Age- and Impact-Based Alerting
 
-Một alert "payment timeout > 0" có thể quá nhạy. Nên phân loại:
+An alert on "payment timeout > 0" is overly noisy. Categorize instead:
 
-- Tăng đột biến timeout ratio.
-- Payment UNKNOWN quá thời gian provider SLA.
-- UNKNOWN backlog tăng liên tục.
+- Sharp spike in timeout ratio.
+- Payment remaining `UNKNOWN` past provider SLA.
+- Continuously growing `UNKNOWN` backlog.
 - Webhook signature failures.
-- Amount/currency mismatch.
-- Duplicate charge suspected.
-- Reconciliation batch chưa hoàn tất.
-- Outbox event không được publish.
-- Provider status query rate limit.
+- Amount/currency mismatches.
+- Suspected duplicate charges.
+- Incomplete reconciliation batches.
+- Unpublished outbox events.
+- Provider status-query rate limiting.
 
-Một giao dịch mismatch tài chính có thể cần alert ngay dù số lượng nhỏ; timeout transient tự phục hồi trong vài giây có thể chỉ cần metric/tracing. Severity theo risk và customer impact.
+A single financial mismatch may warrant immediate paging, whereas transient timeouts recovering in seconds may only require metrics/tracing. Set severity by risk and customer impact.
 
-## 29. Incident response khi không xác định được kết quả
+## 29. Incident Response When Outcomes Are Uncertain
 
-Khi nhiều payment bị UNKNOWN:
+When many payments enter `UNKNOWN`:
 
-1. Xác nhận provider nào và operation nào bị ảnh hưởng.
-2. Dừng rollout/config change có liên quan nếu cần.
-3. Giữ nguyên idempotency keys và merchant references.
-4. Không gửi charge mới bằng key mới cho cùng intent.
-5. Kiểm tra provider status page và API health.
-6. Xem số lượng payment UNKNOWN theo thời gian/amount.
-7. Query status với concurrency/rate limit phù hợp.
-8. Đối chiếu webhook logs, signatures và event IDs.
-9. Bảo đảm Order không được xác nhận khi payment chưa đủ bằng chứng.
-10. Kiểm tra inventory reservations và TTL.
-11. Mở reconciliation/manual review cho giao dịch quá hạn hoặc mismatch.
-12. Cập nhật khách hàng qua kênh đã quy định.
-13. Khi provider phục hồi, xử lý backlog có kiểm soát.
-14. Reconcile với settlement report.
-15. Ghi timeline, impact và corrective actions.
+1. Identify which provider and operation are affected.
+2. Halt related rollouts/config changes if needed.
+3. Preserve idempotency keys and merchant references.
+4. Never issue new charges with new keys for the same intent.
+5. Check provider status pages and API health.
+6. Inspect `UNKNOWN` volume by time and amount.
+7. Query status within safe concurrency/rate limits.
+8. Cross-check webhook logs, signatures, and event IDs.
+9. Ensure Orders are not confirmed while payment lacks evidence.
+10. Check inventory reservations and TTLs.
+11. Open reconciliation/manual review for overdue or mismatched transactions.
+12. Communicate with customers via approved channels.
+13. Drain backlogs gradually once the provider recovers.
+14. Reconcile against settlement reports.
+15. Document timeline, impact, and corrective actions.
 
-Không dùng thao tác bulk "mark all unknown as failed" để giải phóng backlog. Đây là hành động có thể gây sai lệch tài chính.
+Never run bulk operations like "mark all unknown as failed" to clear a backlog. That risks severe financial discrepancies.
 
-## 30. Thiết kế lab với Docker Compose
+## 30. Designing a Lab With Docker Compose
 
-Một môi trường học tập có thể gồm:
+A learning environment might include:
 
 ~~~text
 payment-lab/
@@ -1369,7 +1369,7 @@ Payment Service ---- Payment DB
              Order consumer
 ~~~
 
-Mock gateway cần có endpoint điều khiển mode trong môi trường test, ví dụ:
+The mock gateway needs a scenario control endpoint in test environments, e.g.:
 
 ~~~text
 POST /admin/scenario
@@ -1380,26 +1380,26 @@ POST /admin/scenario
 }
 ~~~
 
-Admin endpoint chỉ được expose trong profile test/local và không được đưa vào production build public. Có thể dùng một mock server riêng thay vì tự viết gateway nếu công cụ hỗ trợ fault injection đủ chính xác.
+Admin endpoints must be exposed only in test/local profiles and excluded from public production builds. A dedicated mock server can be used instead of building a custom gateway if it supports accurate fault injection.
 
-### 30.1. Data store mock gateway
+### 30.1. Mock Gateway Data Store
 
-Mock gateway cần lưu:
+The mock gateway must persist:
 
 - idempotency key.
 - merchant reference.
 - provider transaction ID.
 - amount/currency.
 - provider status.
-- event IDs đã gửi.
-- thời điểm accept/process/callback.
-- mode của scenario.
+- sent event IDs.
+- accept/process/callback timestamps.
+- scenario mode.
 
-Khi cùng idempotency key được gửi lại với payload tương đương, trả cùng logical transaction. Nếu payload khác, trả conflict để bài test phát hiện bug.
+When the same idempotency key is resent with an equivalent payload, return the same logical transaction. If the payload differs, return a conflict so tests catch bugs.
 
-## 31. Ví dụ test với WireMock hoặc fault-injection proxy
+## 31. Example Tests With WireMock or a Fault-Injection Proxy
 
-Có thể dùng WireMock để mô phỏng response delay hoặc status code, nhưng delay response không hoàn toàn giống việc server đã commit rồi đóng socket. Một server giả lập có state hoặc fault-injection proxy ở giữa sẽ giúp tái hiện chính xác hơn.
+WireMock can simulate delayed responses or status codes, though delaying a response is not identical to a server committing and closing the socket. A stateful mock server or inline fault-injection proxy reproduces this more faithfully.
 
 Test sequence:
 
@@ -1431,269 +1431,269 @@ Then:
   Order becomes CONFIRMED once
 ~~~
 
-### 31.1. Kiểm tra duplicate
+### 31.1. Duplicate Testing
 
-Gửi cùng webhook hai lần. Kết quả:
+Deliver the same webhook twice. Expected results:
 
-- Event ID chỉ được xử lý logic một lần.
-- Payment state không thay đổi lần hai.
-- Outbox không tạo event business mới lần hai.
-- Order consumer không xác nhận lại hoặc gửi notification trùng.
-- Audit vẫn có thể ghi nhận webhook duplicate đã nhận.
+- Event ID processed logically once.
+- Payment state does not change a second time.
+- Outbox does not emit a second business event.
+- Order consumer does not re-confirm or send duplicate notifications.
+- Audit log can still note receipt of the duplicate webhook.
 
-### 31.2. Kiểm tra crash recovery
+### 31.2. Crash Recovery Testing
 
-Cho Payment Service crash sau khi gateway nhận charge nhưng trước khi lưu response. Khi restart:
+Crash Payment Service after the gateway accepts the charge but before persisting the response. Upon restart:
 
-- Payment intent vẫn tồn tại.
-- Idempotency key vẫn bền vững.
-- Worker tìm được intent SUBMITTED/UNKNOWN quá hạn.
-- Query gateway bằng merchant reference.
-- Cập nhật trạng thái và phát event theo transaction.
-- Không gửi charge mới với key khác.
+- Payment intent still exists.
+- Idempotency key remains durable.
+- Worker finds overdue `SUBMITTED`/`UNKNOWN` intent.
+- Queries gateway by merchant reference.
+- Updates state and emits events transactionally.
+- Never sends a new charge with a different key.
 
-## 32. Các failure mode nâng cao
+## 32. Advanced Failure Modes
 
-### 32.1. Gateway nhận request nhưng chưa commit
+### 32.1. Gateway Received Request Without Committing Yet
 
-Caller timeout; query ngay trả PENDING hoặc NOT_FOUND. Cần chờ theo provider contract, không gửi charge mới chỉ vì lookup chưa thấy.
+Caller times out; immediate lookup returns `PENDING` or `NOT_FOUND`. Wait per provider contract rather than sending a new charge merely because lookup did not find it yet.
 
-### 32.2. Gateway commit capture nhưng webhook bị mất
+### 32.2. Gateway Commits Capture, Webhook Is Lost
 
-Reconciler và settlement report là cơ chế dự phòng. Webhook không phải nguồn duy nhất để biết kết quả.
+Reconciler and settlement reports serve as the safety net. Webhooks are never the sole source of truth for outcomes.
 
-### 32.3. Gateway gửi webhook trước response
+### 32.3. Gateway Sends Webhook Before Response
 
-Webhook chuyển payment CAPTURED, sau đó HTTP response cũ báo PENDING. State transition phải ngăn response cũ ghi đè kết quả mới. Dùng version/sequence hoặc query authoritative.
+The webhook transitions payment to `CAPTURED`, then a stale HTTP response reports `PENDING`. State transitions must prevent stale responses from overwriting newer outcomes, using versions/sequences or authoritative lookups.
 
-### 32.4. Payment Service crash sau commit nhưng trước publish
+### 32.4. Payment Service Crashes After Commit, Before Publish
 
-Transactional outbox bảo đảm event còn trong DB để relay phát lại. Consumer cần dedupe.
+Transactional outbox ensures the event remains in the DB for relay publication. Consumers must deduplicate.
 
-### 32.5. Client retry đồng thời
+### 32.5. Concurrent Client Retries
 
-Hai request cùng idempotency key tới hai replica. Cần unique constraint/atomic claim để chỉ một payment intent và một logical provider operation được tạo.
+Two requests with the same idempotency key hit two replicas. Unique constraints/atomic claims ensure only one payment intent and one logical provider operation are created.
 
-### 32.6. Provider idempotency key hết hạn
+### 32.6. Provider Idempotency Key Expires
 
-Nếu provider chỉ giữ key trong một khoảng thời gian, retry sau thời hạn có thể tạo giao dịch mới. Trước khi gửi lại, phải query theo merchant reference hoặc dùng quy trình provider-specific. Không giả định idempotency là vĩnh viễn.
+If a provider retains keys only for a bounded period, retrying after expiration can create a new transaction. Before resending, query by merchant reference or follow provider-specific procedures. Never assume idempotency lasts forever.
 
-### 32.7. Query status cũng timeout
+### 32.7. Status Query Also Times Out
 
-Không kết luận payment thất bại. Giữ UNKNOWN, backoff, giới hạn query và tăng tuổi backlog metric. Khi quá SLA, đưa vào reconciliation/manual review.
+Do not conclude payment failed. Stay in `UNKNOWN`, apply backoff, cap queries, and track backlog age metrics. When SLA expires, escalate to reconciliation/manual review.
 
-### 32.8. Provider báo CAPTURED nhưng amount sai
+### 32.8. Provider Reports `CAPTURED` With Wrong Amount
 
-Không mark order paid theo amount khác. Quarantine, alert và xử lý theo quy trình tài chính.
+Never mark an order paid for a mismatched amount. Quarantine, alert, and resolve through finance procedures.
 
-### 32.9. Refund trong lúc capture chưa rõ
+### 32.9. Refund Requested While Capture Is Unknown
 
-Không tạo refund mới nếu chưa xác định charge có tồn tại và trạng thái có thể refund. Truy vấn giao dịch, xác nhận capture, rồi tạo refund intent riêng có idempotency key riêng.
+Never issue a new refund before confirming whether the charge exists and is refundable. Query the transaction, confirm capture, and create a separate refund intent with its own idempotency key.
 
-### 32.10. Hai provider callback mâu thuẫn
+### 32.10. Two Conflicting Provider Callbacks
 
-Lưu cả evidence, query provider authoritative và không chọn event đến sau theo timestamp một cách mù. Có thể cần manual review nếu trạng thái không thể giải thích.
+Preserve all evidence, query the provider authoritatively, and never blindly pick the latest arrival by timestamp. Escalate to manual review if state cannot be explained.
 
-## 33. Các quyết định thiết kế cần ghi lại
+## 33. Design Decisions to Document
 
-Một ADR cho payment timeout nên trả lời:
+An ADR for payment timeouts should answer:
 
-- Provider có idempotency contract không? Scope và retention bao lâu?
-- Merchant reference được tạo và lưu thế nào?
-- Endpoint query status có consistency delay không?
-- Webhook có signature, event ID, sequence và retry policy gì?
-- State mapping provider -> domain ra sao?
-- Timeout nào khiến outcome UNKNOWN?
-- Khi nào retry request, khi nào chỉ query?
-- Polling schedule và rate limit?
-- Khi nào chuyển manual review?
-- Order và inventory xử lý PENDING thế nào?
-- Ai là authoritative owner của payment?
-- Outbox/event contract ra sao?
-- Reconciliation report nào được dùng?
-- Amount/currency validation thế nào?
-- Audit và retention policy?
-- Runbook và on-call ownership?
-- Customer communication?
-- Rollback/forward-fix khi provider behavior thay đổi?
+- Does the provider offer an idempotency contract? What are its scope and retention?
+- How is the merchant reference generated and persisted?
+- Does the status query endpoint have consistency lag?
+- What are the webhook's signature, event ID, sequence, and retry policies?
+- How do provider states map to domain states?
+- Which timeouts yield an `UNKNOWN` outcome?
+- When do we retry a request versus only querying status?
+- What are the polling schedule and rate limits?
+- When do we escalate to manual review?
+- How do Order and Inventory handle `PENDING`?
+- Who is the authoritative owner of payment state?
+- What is the outbox/event contract?
+- Which reconciliation reports are used?
+- How are amount/currency validations enforced?
+- What are the audit and retention policies?
+- What are the runbooks and on-call ownership?
+- What is the customer communication copy?
+- What is the rollback/forward-fix plan if provider behavior changes?
 
-Không nên để các quyết định quan trọng chỉ tồn tại trong code hoặc trong trí nhớ của người trực.
+Critical decisions must not live only in code or in an on-call engineer's head.
 
-## 34. Bài tập tình huống
+## 34. Scenario Exercises
 
-### Bài 1 — Gateway đã nhận, response mất
+### Exercise 1 — Gateway Accepted, Response Lost
 
-Gateway ghi charge thành công nhưng Payment Service read timeout sau 3 giây.
+Gateway records a successful charge, but Payment Service hits a read timeout after 3 seconds.
 
-**Câu hỏi:** Có được đánh dấu FAILED không?
+**Question:** May it be marked `FAILED`?
 
-**Đáp án:** Không. Kết quả chưa xác định. Đặt UNKNOWN/PENDING, giữ merchant reference/idempotency key và truy vấn provider hoặc chờ webhook.
+**Answer:** No. The outcome is unknown. Set `UNKNOWN`/`PENDING`, retain the merchant reference/idempotency key, and query the provider or await webhooks.
 
-### Bài 2 — Retry với key mới
+### Exercise 2 — Retrying With a New Key
 
-Request đầu dùng key K1, timeout. Client gửi lại cùng order nhưng tạo key K2.
+First request uses key `K1` and times out. Client resends for the same order with a new key `K2`.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Đáp án:** Provider có thể tạo charge thứ hai vì K2 là operation mới. Merchant API phải giữ key ổn định cho cùng intent và chống duplicate ở phía mình.
+**Answer:** The provider may create a second charge because `K2` looks like a new operation. Merchant APIs must preserve a stable key per intent and deduplicate internally.
 
-### Bài 3 — Query NOT_FOUND
+### Exercise 3 — Query Returns `NOT_FOUND`
 
-Ngay sau timeout, status API trả NOT_FOUND.
+Immediately after timeout, the status API returns `NOT_FOUND`.
 
-**Câu hỏi:** Có gửi charge lại với key mới không?
+**Question:** Should a new charge be sent with a new key?
 
-**Đáp án:** Không mặc định. Xác minh query consistency và contract provider. Có thể giao dịch chưa được index hoặc request đang xử lý. Tiếp tục xác minh theo policy.
+**Answer:** Not by default. Check query consistency guarantees and provider contracts. The transaction may not be indexed yet or may still be in flight. Continue verifying per policy.
 
-### Bài 4 — Webhook duplicate
+### Exercise 4 — Duplicate Webhooks
 
-Provider gửi payment.captured ba lần với cùng event ID.
+Provider sends `payment.captured` three times with the same event ID.
 
-**Câu hỏi:** Hệ thống cần tạo bao nhiêu logical state transition và event?
+**Question:** How many logical state transitions and events should the system emit?
 
-**Đáp án:** Một transition từ trạng thái chưa capture sang CAPTURED và một logical PaymentCaptured event. Các delivery duplicate chỉ được ghi nhận/deduplicate.
+**Answer:** One transition from non-captured to `CAPTURED` and one logical `PaymentCaptured` event. Duplicate deliveries are only logged/deduplicated.
 
-### Bài 5 — Webhook sai chữ ký
+### Exercise 5 — Invalid Webhook Signature
 
-Một request có payload đúng nhưng chữ ký sai.
+A request has a valid-looking payload, but the signature fails verification.
 
-**Câu hỏi:** Có cập nhật payment không?
+**Question:** Should payment state be updated?
 
-**Đáp án:** Không. Reject/quarantine theo security policy, ghi metrics/audit an toàn và không tin payload.
+**Answer:** No. Reject/quarantine per security policy, emit safe metrics/audits, and never trust the payload.
 
-### Bài 6 — Response cũ đến sau webhook
+### Exercise 6 — Stale Response Arrives After Webhook
 
-Webhook đã xác nhận CAPTURED; sau đó HTTP response cũ báo PENDING.
+Webhook already confirmed `CAPTURED`; afterward, an old HTTP response reports `PENDING`.
 
-**Câu hỏi:** Trạng thái cuối nên là gì?
+**Question:** What should the final state be?
 
-**Đáp án:** Không được downgrade CAPTURED về PENDING. State machine và provider sequence/query authoritative phải bảo vệ transition.
+**Answer:** Never downgrade `CAPTURED` to `PENDING`. State machines and provider sequences/authoritative lookups must guard transitions.
 
-### Bài 7 — Hai replica xử lý cùng intent
+### Exercise 7 — Two Replicas Handle the Same Intent
 
-Hai Payment Service replicas cùng nhận request retry với cùng idempotency key.
+Two Payment Service replicas receive retry requests with the same idempotency key concurrently.
 
-**Câu hỏi:** Chỉ dùng kiểm tra SELECT trước INSERT có đủ không?
+**Question:** Is checking with `SELECT` before `INSERT` sufficient?
 
-**Đáp án:** Không, vì race condition. Cần unique constraint/atomic claim/transaction và xử lý duplicate key bằng cách đọc lại intent đã tồn tại.
+**Answer:** No, due to race conditions. You need unique constraints/atomic claims/transactions and must handle duplicate-key errors by reading back the existing intent.
 
-### Bài 8 — Payment capture, Order consumer lỗi
+### Exercise 8 — Payment Captured, Order Consumer Down
 
-Payment CAPTURED và outbox đã commit, nhưng Order Service đang down.
+Payment is `CAPTURED` and the outbox committed, while Order Service is down.
 
-**Câu hỏi:** Có nên hoàn tiền ngay không?
+**Question:** Should a refund be issued immediately?
 
-**Đáp án:** Không tự động. Event được giữ/retry qua broker/outbox, Order Service phục hồi và xử lý idempotent. Chỉ compensation nếu business policy và timeout workflow yêu cầu sau khi đánh giá đầy đủ.
+**Answer:** Not automatically. Events persist and retry via broker/outbox; Order Service recovers and processes idempotently. Compensate only if business policy and workflow timeouts mandate it after full evaluation.
 
-### Bài 9 — Reservation hết hạn
+### Exercise 9 — Reservation Expires
 
-Inventory reservation hết TTL trong lúc payment UNKNOWN; sau đó gateway xác nhận CAPTURED.
+Inventory reservation TTL expires while payment is `UNKNOWN`; afterward, the gateway confirms `CAPTURED`.
 
-**Câu hỏi:** Cần xử lý gì?
+**Question:** What must happen?
 
-**Đáp án:** Workflow cần compensation/remediation: thử reserve lại nếu có hàng, xử lý fulfillment thay thế hoặc refund theo policy. Không giả định reservation và payment tự đồng bộ.
+**Answer:** Workflow needs compensation/remediation: attempt re-reservation if stock remains, handle alternate fulfillment, or refund per policy. Never assume reservations and payments stay synchronized automatically.
 
-### Bài 10 — Provider idempotency retention hết hạn
+### Exercise 10 — Provider Idempotency Retention Expires
 
-Payment UNKNOWN đã tồn tại lâu hơn thời hạn provider giữ key.
+Payment has been `UNKNOWN` longer than the provider retains idempotency keys.
 
-**Câu hỏi:** Có thể retry charge bằng key cũ không?
+**Question:** Is it safe to retry the charge with the old key?
 
-**Đáp án:** Không giả định. Query bằng merchant reference, đối soát provider report và áp dụng manual review nếu cần. Retry có thể tạo giao dịch mới sau khi idempotency record hết hạn.
+**Answer:** Do not assume so. Query by merchant reference, reconcile against provider reports, and route to manual review if needed. Retrying after key expiration can create a duplicate transaction.
 
-### Bài 11 — Amount mismatch
+### Exercise 11 — Amount Mismatch
 
-Merchant gửi 250.000 VND nhưng webhook báo 2.500.000 VND.
+Merchant submitted 250,000 VND, but the webhook reports 2,500,000 VND.
 
-**Câu hỏi:** Có mark PAID không?
+**Question:** Should it be marked `PAID`?
 
-**Đáp án:** Không. Xác minh transaction, merchant account, currency/scale và provider evidence; quarantine và escalation.
+**Answer:** No. Verify the transaction, merchant account, currency/scale, and provider evidence; quarantine and escalate.
 
-### Bài 12 — Status lookup bị rate limit
+### Exercise 12 — Status Lookup Rate Limited
 
-Hàng nghìn payment UNKNOWN cùng query provider và nhận 429.
+Thousands of `UNKNOWN` payments query the provider simultaneously and receive `429`.
 
-**Câu hỏi:** Cần điều chỉnh gì?
+**Question:** What adjustments are needed?
 
-**Đáp án:** Backoff/jitter, concurrency cap, circuit breaker cho query, phân loại priority theo tuổi/risk và tiếp tục nhận webhook. Không tạo thêm charge requests.
+**Answer:** Add backoff/jitter, concurrency caps, a circuit breaker for queries, priority ordering by age/risk, and continue accepting webhooks. Never generate new charge requests.
 
-## 35. Checklist production cho ambiguous payment outcome
+## 35. Production Checklist for Ambiguous Payment Outcomes
 
-### Trước khi gửi giao dịch
+### Before Dispatching a Transaction
 
-- [ ] Payment intent được lưu bền vững trước provider call.
-- [ ] Merchant reference ổn định và unique theo nghiệp vụ.
-- [ ] Idempotency key được sinh và lưu trước request đầu.
-- [ ] Amount/currency lấy từ nguồn nghiệp vụ có thẩm quyền.
-- [ ] Payment attempt và correlation ID được ghi.
-- [ ] Provider/account và operation type được xác định.
-- [ ] Timeout budget và retry policy được document.
+- [ ] Payment intent is durably persisted prior to calling the provider.
+- [ ] Merchant reference is stable and business-unique.
+- [ ] Idempotency key is generated and persisted before the first request.
+- [ ] Amount/currency are sourced from an authoritative business record.
+- [ ] Payment attempt and correlation ID are recorded.
+- [ ] Provider/account and operation type are identified.
+- [ ] Timeout budgets and retry policies are documented.
 
-### Khi timeout
+### On Timeout
 
-- [ ] Phân biệt connect/write/read/overall timeout nếu có thể.
-- [ ] Không map timeout thành definitive FAILED.
-- [ ] Đặt UNKNOWN/PENDING và giữ nguyên idempotency key.
-- [ ] Trả response trạng thái chưa xác định cho client.
-- [ ] Không tự động tạo intent/key mới.
-- [ ] Ghi audit evidence và metrics.
-- [ ] Lên lịch query/webhook reconciliation.
+- [ ] Connect/write/read/overall timeouts are distinguished where possible.
+- [ ] Timeouts are never mapped directly to definitive `FAILED`.
+- [ ] State becomes `UNKNOWN`/`PENDING` while preserving the idempotency key.
+- [ ] Client receives an uncertain/in-progress status response.
+- [ ] No new intent/key is automatically created.
+- [ ] Audit evidence and metrics are recorded.
+- [ ] Query/webhook reconciliation is scheduled.
 
-### Khi nhận kết quả
+### When Results Arrive
 
-- [ ] Webhook signature được xác minh.
-- [ ] Event ID được deduplicate.
-- [ ] Merchant reference, transaction ID, amount và currency khớp.
-- [ ] State transition hợp lệ và chống stale event.
-- [ ] DB state và outbox được commit atomically.
-- [ ] Consumer downstream idempotent.
-- [ ] Order/inventory workflow được cập nhật đúng.
-- [ ] UI phản ánh đúng trạng thái cuối.
+- [ ] Webhook signatures are verified.
+- [ ] Event IDs are deduplicated.
+- [ ] Merchant reference, transaction ID, amount, and currency match.
+- [ ] State transitions are valid and guarded against stale events.
+- [ ] DB state and outbox commit atomically.
+- [ ] Downstream consumers are idempotent.
+- [ ] Order/inventory workflows update accurately.
+- [ ] UI reflects accurate final states.
 
-### Khi vận hành
+### In Operations
 
-- [ ] Có reconciler và retry schedule có backoff.
-- [ ] Có rate limit/concurrency control cho provider.
-- [ ] Có alert theo UNKNOWN age/backlog và mismatch.
-- [ ] Có settlement reconciliation.
-- [ ] Có manual review và quyền phê duyệt.
-- [ ] Có runbook cho provider outage.
-- [ ] Có cơ chế phục hồi sau process crash.
-- [ ] Có audit trail bất biến theo chính sách.
-- [ ] Không log dữ liệu thẻ hoặc secret.
-- [ ] Đã kiểm thử duplicate, out-of-order, timeout và idempotency expiry.
+- [ ] Reconciler and backoff retry schedules exist.
+- [ ] Rate limits/concurrency controls protect provider endpoints.
+- [ ] Alerts exist for `UNKNOWN` age/backlog and mismatches.
+- [ ] Settlement reconciliation is in place.
+- [ ] Manual review and approval workflows exist.
+- [ ] Runbooks cover provider outages.
+- [ ] Crash recovery handles in-flight `SUBMITTED` states.
+- [ ] Immutable audit trail follows policy.
+- [ ] No card data or secrets are logged.
+- [ ] Duplicates, out-of-order events, timeouts, and idempotency expiry are tested.
 
-## 36. Những sai lầm thường gặp
+## 36. Common Mistakes
 
-1. **Coi timeout là thất bại:** có thể bỏ sót giao dịch đã được capture.
-2. **Retry với key mới:** tạo duplicate charge.
-3. **Chỉ dựa vào HTTP status:** proxy 5xx không chứng minh provider chưa commit.
-4. **Không lưu payment intent trước khi gọi gateway:** crash làm mất merchant reference và key.
-5. **Không có status lookup:** hệ thống không thể tự xác minh kết quả mơ hồ.
-6. **Chỉ dựa vào webhook:** callback có thể trễ, duplicate hoặc mất.
-7. **Không verify webhook signature:** attacker có thể giả payment success.
-8. **Không deduplicate webhook:** gửi PaymentCaptured nhiều lần.
-9. **Cho event cũ ghi đè state mới:** payment bị downgrade sai.
-10. **Order và Payment cùng ghi database:** phá vỡ ownership.
-11. **Giữ transaction DB mở khi gọi provider:** giữ lock/connection lâu nhưng không tạo atomicity.
-12. **Không có outbox:** DB commit nhưng event có thể mất.
-13. **Tin exactly-once của broker:** side effects ngoài broker vẫn có thể lặp.
-14. **Không xử lý provider idempotency expiry:** retry muộn có thể tạo charge mới.
-15. **Query provider quá dày:** tạo thêm tải trong lúc provider đang sự cố.
-16. **Không đối soát settlement:** mismatch tài chính tồn tại lâu.
-17. **Đánh dấu order CONFIRMED khi payment UNKNOWN:** nghiệp vụ được coi là hoàn tất dù chưa có bằng chứng.
-18. **Giải phóng inventory quá sớm:** payment có thể capture sau đó.
-19. **Refund khi chưa biết charge có tồn tại:** có thể tạo workflow sai hoặc không thể thực hiện.
-20. **Chỉ đo latency, không đo correctness:** hệ thống nhanh nhưng thu tiền sai vẫn là sự cố nghiêm trọng.
+1. **Treating timeouts as failures:** risks overlooking captured transactions.
+2. **Retrying with a new key:** creates duplicate charges.
+3. **Trusting HTTP status alone:** proxy 5xx errors do not prove the provider never committed.
+4. **Failing to persist payment intent before calling the gateway:** crashes lose the merchant reference and key.
+5. **Lacking status lookups:** the system cannot resolve ambiguous outcomes on its own.
+6. **Relying solely on webhooks:** callbacks can be delayed, duplicated, or lost.
+7. **Skipping webhook signature verification:** attackers can spoof payment successes.
+8. **Not deduplicating webhooks:** emits `PaymentCaptured` multiple times.
+9. **Letting stale events overwrite newer states:** wrongly downgrades payments.
+10. **Sharing DB writes between Order and Payment:** breaks ownership.
+11. **Holding DB transactions open during provider calls:** holds locks/connections without providing atomicity.
+12. **Lacking an outbox:** DB commits while events can be lost.
+13. **Trusting broker exactly-once:** external side effects can still repeat.
+14. **Ignoring provider idempotency expiration:** late retries can create new charges.
+15. **Polling the provider too aggressively:** piles extra load onto a struggling provider.
+16. **Skipping settlement reconciliation:** financial mismatches linger undetected.
+17. **Confirming orders while payment is `UNKNOWN`:** treats business transactions as done without proof.
+18. **Releasing inventory too early:** payment may capture afterward.
+19. **Refunding before confirming charge existence:** causes invalid or impossible workflows.
+20. **Measuring only latency and not correctness:** a fast system that mischarges funds is still a severe incident.
 
-## 37. Ghi nhớ
+## 37. Key Takeaways
 
-Khi Payment Service timeout sau khi gửi request, nó chỉ biết rằng không nhận được response đúng hạn. Gateway có thể chưa nhận, đang xử lý, đã từ chối hoặc đã thu tiền. **Không có response không đồng nghĩa không có giao dịch.**
+When Payment Service times out after sending a request, it knows only that no response arrived on time. The gateway may never have received it, may still be processing it, may have declined it, or may have already collected funds. **No response does not mean no transaction.**
 
-Cách xử lý an toàn bắt đầu bằng payment intent bền vững, merchant reference và idempotency key ổn định. Timeout tạo trạng thái UNKNOWN/PENDING, không tự động tạo một charge mới. Hệ thống dùng status lookup, webhook và reconciliation để tìm bằng chứng authoritative; mọi kết quả phải được xác minh về merchant, reference, amount, currency và operation.
+Safe handling begins with durable payment intents, merchant references, and stable idempotency keys. Timeouts produce `UNKNOWN`/`PENDING` rather than automatically creating new charges. The system uses status lookups, webhooks, and reconciliation to gather authoritative evidence; every result must be validated against merchant, reference, amount, currency, and operation.
 
-Payment và Order có state machine/ownership riêng. Khi payment được xác nhận, transactional outbox giúp phát event bền vững; consumers phải idempotent. Saga/compensation xử lý các bước liên quan như inventory reservation, order confirmation và refund. Rollback hoặc retry cần xem xét cả side effects đã commit, không chỉ HTTP connection.
+Payment and Order have distinct state machines and ownership. Once payment is confirmed, a transactional outbox guarantees durable event publication, and consumers must be idempotent. Sagas/compensation manage related steps such as inventory reservation, order confirmation, and refunds. Rollbacks and retries must account for committed side effects, not just HTTP connections.
 
-Mô phỏng gateway nhận charge rồi làm mất response là bài kiểm tra quan trọng cho distributed systems. Hãy kiểm tra duplicate requests, webhook lặp/sai thứ tự, process crash, provider outage, idempotency expiry và reconciliation backlog. Theo dõi số payment UNKNOWN, tuổi pending, webhook delay, mismatch và duplicate charge signals.
+Simulating a gateway accepting a charge and dropping the response is an essential distributed systems test. Test duplicate requests, duplicated/out-of-order webhooks, process crashes, provider outages, idempotency expiry, and reconciliation backlogs. Monitor `UNKNOWN` payment counts, pending ages, webhook delays, mismatches, and duplicate-charge signals.
 
-**Nguyên tắc cốt lõi: khi kết quả thanh toán không rõ, giữ nguyên một ý định thanh toán với cùng idempotency key, xác minh trạng thái bằng nguồn có thẩm quyền, và chỉ chuyển Order/Payment sang trạng thái cuối khi có bằng chứng nghiệp vụ hợp lệ.**
+**Core principle: when a payment outcome is unknown, preserve a single payment intent with the same idempotency key, verify state through authoritative sources, and transition Order/Payment to final states only with valid business evidence.**

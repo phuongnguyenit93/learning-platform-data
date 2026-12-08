@@ -1,341 +1,341 @@
-# Phân biệt hoạt động hiện tại với chính sách và mục tiêu mong muốn
+# Distinguishing Current Activity from Policies and Desired Outcomes
 
-Trong Domain-Driven Design (DDD), khám phá nghiệp vụ bắt đầu bằng việc hiểu cách tổ chức đang vận hành, cách mọi người đưa ra quyết định và kết quả mà họ muốn đạt được. Ba nội dung này có liên quan nhưng không đồng nghĩa:
+In Domain-Driven Design (DDD), domain discovery begins with understanding how the organization currently operates, how people make decisions, and what outcomes they want to achieve. These three aspects are related, yet not synonymous:
 
-- **Hoạt động hiện tại** mô tả những gì đang thực sự diễn ra trong công việc.
-- **Chính sách** mô tả nguyên tắc hoặc tiêu chí chi phối cách đưa ra quyết định.
-- **Mục tiêu mong muốn** mô tả kết quả cần đạt trong tương lai.
+- **Current activity** describes what is actually happening in day-to-day work.
+- **Policy** describes principles or criteria governing how decisions are made.
+- **Desired outcome** describes the result to be achieved in the future.
 
-Nếu trộn lẫn ba nội dung, đội phát triển dễ biến một thói quen tạm thời thành quy tắc nghiệp vụ, hiểu nhầm một quy định chưa được thực thi thành hành vi thực tế, hoặc xây dựng phần mềm để tự động hóa quy trình hiện tại dù quy trình đó đang có vấn đề. Phân biệt chúng giúp đội phát triển và chuyên gia nghiệp vụ thống nhất vấn đề cần giải quyết trước khi bàn đến giải pháp.
+Mixing the three makes it easy for developers to turn a temporary habit into a business rule, mistake an unenforced regulation for actual behavior, or build software to automate the current workflow even when that workflow is flawed. Separating them helps developers and domain experts agree on the problem to solve before discussing solutions.
 
-## 1. Ba góc nhìn cần tách biệt
+## 1. Three Perspectives to Keep Separate
 
-### Hoạt động hiện tại: điều gì đang thực sự xảy ra?
+### Current Activity: What Is Actually Happening?
 
-Hoạt động hiện tại (current activity hoặc as-is) là mô tả dựa trên bằng chứng về cách công việc được thực hiện ở thời điểm khảo sát. Nó bao gồm người tham gia, sự kiện khởi đầu, trình tự công việc, thông tin được sử dụng, các lần bàn giao, kết quả, ngoại lệ và cách xử lý khi có sự cố.
+Current activity (as-is) is an evidence-based description of how work is performed at the time of investigation. It includes participants, triggering events, work sequence, information used, handoffs, outcomes, exceptions, and incident handling.
 
-Khi tìm hiểu hoạt động hiện tại, hãy ghi nhận cả quy trình chính thức lẫn cách nhân viên thực sự hoàn thành công việc. Một quy trình trên tài liệu có thể nói rằng yêu cầu được xử lý tự động, trong khi nhân viên vẫn phải tải bảng tính về, gọi điện xác minh và nhập lại dữ liệu. Những thao tác thủ công đó là một phần của thực tế cần được khám phá.
+When exploring current activity, record both the formal workflow and how staff actually get the job done. A documented process might state that requests are processed automatically, while staff still have to download spreadsheets, make verification calls, and re-enter data. Those manual steps are part of the reality that needs to be discovered.
 
-Hoạt động hiện tại trả lời các câu hỏi:
+Current activity answers these questions:
 
-- Ai thực hiện công việc và ai chịu trách nhiệm cho kết quả?
-- Điều gì khiến công việc bắt đầu?
-- Người thực hiện nhận thông tin từ đâu và tạo ra kết quả gì?
-- Các bước diễn ra theo thứ tự nào? Có bước nào diễn ra song song không?
-- Công việc được chuyển giữa những vai trò hoặc bộ phận nào?
-- Trường hợp bình thường và trường hợp ngoại lệ khác nhau ra sao?
-- Có thao tác thủ công, bảng tính, tin nhắn hoặc hệ thống phụ nào đang được dùng không?
-- Có bao nhiêu trường hợp thất bại, bị trả lại hoặc phải xử lý lại?
+- Who performs the work and who is accountable for the outcome?
+- What causes the work to start?
+- Where do practitioners get information and what outputs do they produce?
+- In what sequence do steps occur? Do any steps run in parallel?
+- Between which roles or departments is work handed off?
+- How do normal cases and exception cases differ?
+- Are manual operations, spreadsheets, messages, or shadow systems being used?
+- How many cases fail, bounce back, or require rework?
 
-Một mô tả tốt về hiện trạng có thể được kiểm chứng bằng một trường hợp cụ thể, quan sát tại nơi làm việc, hồ sơ giao dịch, nhật ký hệ thống hoặc số liệu vận hành. Câu nói như “bộ phận luôn kiểm tra trong ngày” vẫn chỉ là giả thuyết cho đến khi có dữ liệu hoặc ví dụ xác nhận.
+A good description of the current state can be verified with a concrete case, workplace observation, transaction records, system logs, or operational metrics. Statements like "the department always checks on the same day" remain hypotheses until data or examples confirm them.
 
-### Chính sách: quyết định được định hướng như thế nào?
+### Policy: How Are Decisions Guided?
 
-Chính sách (policy) là nguyên tắc, tiêu chí hoặc định hướng mà tổ chức sử dụng để quyết định nên làm gì trong một tình huống. Chính sách có thể được ghi trong quy định, hợp đồng, hướng dẫn nội bộ hoặc chỉ tồn tại dưới dạng kinh nghiệm truyền miệng.
+A policy is a principle, criterion, or guideline an organization uses to decide what to do in a situation. Policies may be written in regulations, contracts, internal guidelines, or exist only as word-of-mouth experience.
 
-Chính sách thường xuất hiện tại một điểm cần lựa chọn: chấp nhận hay từ chối, ưu tiên trường hợp nào, ai được quyền phê duyệt, mức giá nào được áp dụng, hoặc khi nào cần chuyển cấp xử lý. Một chính sách có thể được diễn đạt ở mức định hướng, sau đó cụ thể hóa thành các quy tắc nghiệp vụ có thể kiểm tra.
+Policies typically surface at decision points: accept or reject, which case to prioritize, who has approval authority, which price tier applies, or when escalation is needed. A policy can be expressed at a directional level, then concretized into testable business rules.
 
-Ví dụ:
+Example:
 
-- Định hướng: ưu tiên khách hàng bị gián đoạn dịch vụ lâu hơn.
-- Quy tắc cụ thể: yêu cầu có thời gian gián đoạn trên bốn giờ được xếp vào nhóm ưu tiên cao.
-- Quyền quyết định: trưởng ca được phép phê duyệt khoản bồi hoàn dưới một ngưỡng đã quy định.
+- Direction: prioritize customers experiencing longer service interruptions.
+- Concrete rule: requests with interruption duration over four hours are placed in the high-priority group.
+- Decision authority: shift leads may approve reimbursements below a specified threshold.
 
-Khi khảo sát, cần phân biệt **chính sách được công bố**, **chính sách đang được áp dụng** và **cách nhân viên thực sự quyết định**. Ba điều này có thể không trùng nhau. Nhân viên có thể chưa biết quy định mới, hệ thống có thể chưa hỗ trợ quy định, hoặc người quản lý có thể cho phép ngoại lệ. Không nên kết luận một chính sách đang có hiệu lực chỉ vì nó xuất hiện trong tài liệu; cũng không nên kết luận một hành vi lặp lại là chính sách nếu chưa xác minh căn cứ và thẩm quyền.
+During investigation, distinguish **published policy**, **actively enforced policy**, and **how staff actually decide**. These three may not align. Staff might not know a new regulation, the system might not support it yet, or managers might grant exceptions. Do not conclude a policy is in effect simply because it appears in documentation; nor conclude a repeated behavior is a policy without verifying its basis and authority.
 
-Chính sách trả lời các câu hỏi:
+Policy answers these questions:
 
-- Tiêu chí nào được dùng để ra quyết định?
-- Quy tắc này áp dụng cho đối tượng và tình huống nào?
-- Ai có thẩm quyền quyết định hoặc cho phép ngoại lệ?
-- Khi nhiều tiêu chí xung đột, tiêu chí nào được ưu tiên?
-- Chính sách xuất phát từ luật, hợp đồng, cam kết với khách hàng hay lựa chọn kinh doanh?
-- Chính sách có hiệu lực từ khi nào, do ai quản lý và được xem xét lại ra sao?
-- Có ví dụ nào cho thấy chính sách được áp dụng khác nhau giữa các nhóm hoặc kênh không?
+- What criteria are used to make decisions?
+- To which subjects and situations does this rule apply?
+- Who holds authority to decide or grant exceptions?
+- When multiple criteria conflict, which criterion takes priority?
+- Does the policy stem from law, contracts, customer commitments, or business choice?
+- Since when has the policy been effective, who manages it, and how is it reviewed?
+- Are there examples showing the policy is applied differently across teams or channels?
 
-### Mục tiêu mong muốn: tổ chức muốn đạt kết quả gì?
+### Desired Outcome: What Result Does the Organization Want?
 
-Mục tiêu mong muốn (desired outcome hoặc to-be outcome) mô tả trạng thái hoặc kết quả mà các bên liên quan muốn đạt được. Mục tiêu giải thích vì sao cần thay đổi. Nó có thể liên quan đến khách hàng, doanh thu, chi phí, chất lượng, tốc độ, rủi ro, khả năng tuân thủ hoặc trải nghiệm của nhân viên.
+A desired outcome (to-be outcome) describes the state or result stakeholders want to achieve. Goals explain why change is needed. They may relate to customers, revenue, cost, quality, speed, risk, compliance, or staff experience.
 
-Mục tiêu nên được diễn đạt bằng kết quả có thể quan sát hoặc đo lường. “Xây dựng màn hình tự phục vụ” là một ý tưởng giải pháp. “Khách hàng có thể gửi yêu cầu hoàn trả mà không cần gọi tổng đài, và nhận được quyết định trong vòng một ngày làm việc” mô tả kết quả mong muốn rõ hơn.
+Goals should be phrased in terms of observable or measurable outcomes. "Build a self-service screen" is a solution idea. "Customers can submit return requests without calling support, and receive a decision within one business day" describes the desired outcome much more clearly.
 
-Một mục tiêu hữu ích thường nêu:
+A useful goal typically states:
 
-- **Đối tượng hưởng lợi:** khách hàng, nhân viên, đối tác hay tổ chức.
-- **Kết quả cần cải thiện:** thời gian xử lý, tỷ lệ lỗi, chi phí, mức độ hài lòng hoặc chỉ số khác.
-- **Mức hiện tại và mức đích:** có số liệu nền để biết khoảng cách cần thu hẹp.
-- **Phạm vi và thời hạn:** nhóm nghiệp vụ, kênh, loại giao dịch và thời điểm cần đạt.
-- **Ràng buộc hoặc giới hạn:** chất lượng, an toàn, tuân thủ, ngân sách và rủi ro không được đánh đổi.
+- **Beneficiary:** customers, staff, partners, or the organization.
+- **Outcome to improve:** processing time, error rate, cost, satisfaction level, or another metric.
+- **Current level and target level:** having baseline figures to know the gap to close.
+- **Scope and deadline:** business unit, channel, transaction type, and target timeframe.
+- **Constraints or limits:** quality, safety, compliance, budget, and risk that cannot be traded off.
 
-Không phải mục tiêu nào cũng có thể định lượng ngay từ đầu. Khi chưa có dữ liệu, hãy ghi rõ giả định và xác định cách thu thập số liệu nền. Tránh tự đặt con số để làm mục tiêu trông có vẻ cụ thể.
+Not every goal can be quantified right from the start. When data is lacking, document assumptions explicitly and determine how to collect baseline metrics. Avoid inventing numbers just to make a goal look concrete.
 
-## 2. So sánh ba nội dung
+## 2. Comparing the Three Perspectives
 
-| Góc nhìn | Trọng tâm | Câu hỏi chính | Bằng chứng thường dùng |
+| Perspective | Focus | Key Question | Common Evidence |
 |---|---|---|---|
-| Hoạt động hiện tại | Hành vi và luồng công việc đang diễn ra | Chuyện gì thực sự xảy ra? | Quan sát, hồ sơ, nhật ký, phỏng vấn theo trường hợp cụ thể |
-| Chính sách | Nguyên tắc và tiêu chí ra quyết định | Vì sao quyết định đó được đưa ra? | Quy định, hợp đồng, bảng quyết định, ví dụ phê duyệt và từ chối |
-| Mục tiêu mong muốn | Kết quả cần đạt trong tương lai | Thành công sẽ trông như thế nào? | Chỉ số mục tiêu, nhu cầu của bên liên quan, cam kết và tiêu chí nghiệm thu |
+| Current activity | Ongoing behavior and workflows | What actually happens? | Observation, records, logs, scenario-based interviews |
+| Policy | Decision principles and criteria | Why was that decision made? | Regulations, contracts, decision tables, approval/rejection examples |
+| Desired outcome | Future result to achieve | What will success look like? | Target metrics, stakeholder needs, commitments, acceptance criteria |
 
-Có thể ghi nhớ bằng ba câu hỏi: **đang làm gì**, **dựa vào đâu để quyết định**, và **muốn đạt điều gì**. Một phát biểu có thể chứa cả ba nội dung; khi đó hãy tách nó thành các phát biểu nhỏ để mỗi phát biểu có thể được xác minh riêng.
+You can remember this via three questions: **what is being done**, **on what basis are decisions made**, and **what do we want to achieve**. A single statement can contain all three; when it does, split it into smaller statements so each can be verified separately.
 
-## 3. Ví dụ: khám phá nghiệp vụ hoàn trả đơn hàng
+## 3. Example: Discovering the Order Return Process
 
-Giả sử một cửa hàng trực tuyến muốn cải thiện việc tiếp nhận và xử lý yêu cầu hoàn trả. Trong buổi trao đổi, các bên nói:
+Suppose an online store wants to improve receiving and handling return requests. During a discussion, stakeholders say:
 
-> Khách hàng gọi tổng đài trong vòng bảy ngày, nhân viên kiểm tra đơn hàng rồi gửi yêu cầu cho kho. Chúng ta muốn hoàn tất tự động trong ngày.
+> Customers call support within seven days, staff check the order and send a request to the warehouse. We want same-day automated completion.
 
-Phát biểu này có vẻ đơn giản nhưng chứa nhiều loại thông tin. Hãy phân tách và xác minh từng phần.
+This statement looks simple yet contains multiple types of information. Let us separate and verify each part.
 
-### 3.1. Ghi nhận hoạt động đang diễn ra
+### 3.1. Recording Current Activity
 
-Quan sát một số yêu cầu gần đây cho thấy:
+Observing several recent requests shows:
 
-1. Khách hàng gọi tổng đài hoặc gửi biểu mẫu trên website.
-2. Nhân viên hỗ trợ tìm đơn hàng bằng mã đơn.
-3. Nhân viên kiểm tra lý do hoàn trả và ghi chú tình trạng sản phẩm do khách mô tả.
-4. Nếu chưa rõ tình trạng đơn hàng, nhân viên nhắn cho kho để xác minh.
-5. Nhân viên nhập kết quả vào một bảng theo dõi chung.
-6. Kho nhận hàng, kiểm tra sản phẩm và phản hồi kết quả.
-7. Nhân viên hỗ trợ thông báo kết quả cho khách hàng và chuyển yêu cầu hoàn tiền sang bộ phận liên quan.
+1. Customer calls support or submits a form on the website.
+2. Support staff look up the order by order ID.
+3. Support staff check the return reason and note the product condition described by the customer.
+4. If order status is unclear, staff message the warehouse to verify.
+5. Support staff enter the result into a shared tracking spreadsheet.
+6. Warehouse receives the goods, inspects the product, and sends back the result.
+7. Support staff notify the customer of the outcome and forward the refund request to the relevant department.
 
-Đây là mô tả hiện trạng, chưa phải kết luận rằng mọi bước đều cần thiết. Cần tiếp tục khảo sát các trường hợp khác: khách nhận sai sản phẩm, sản phẩm bị hỏng khi giao, đơn hàng đã thanh toán một phần, khách không có mã đơn hoặc kho chưa xác nhận được tình trạng hàng.
+This is a current-state description, not a conclusion that every step is necessary. Continue examining other cases: customer received the wrong item, item damaged during delivery, partially paid order, customer lacks order ID, or warehouse cannot yet confirm item condition.
 
-### 3.2. Tìm chính sách đứng sau các quyết định
+### 3.2. Finding Policies Behind Decisions
 
-Trong luồng trên có một số điểm cần ra quyết định:
+In the flow above, several decision points appear:
 
-- Yêu cầu có đủ điều kiện hoàn trả không?
-- Trường hợp sản phẩm bị hỏng được xử lý khác với trường hợp khách đổi ý như thế nào?
-- Ai được quyền chấp nhận yêu cầu khi thông tin chưa đầy đủ?
-- Khi nào phải chờ kho kiểm tra?
-- Ai được quyền phê duyệt ngoại lệ?
+- Is the request eligible for return?
+- How is a damaged product handled differently from a customer changing their mind?
+- Who has authority to accept a request when information is incomplete?
+- When must it wait for warehouse inspection?
+- Who has authority to approve exceptions?
 
-Qua trao đổi và đối chiếu tài liệu, đội có thể phát hiện các quy tắc hiện hành như:
+Through discussions and document review, the team may discover active rules such as:
 
-- Yêu cầu thông thường được tiếp nhận trong vòng bảy ngày kể từ khi khách nhận hàng.
-- Sản phẩm đã qua sử dụng không đủ điều kiện theo chính sách hoàn trả thông thường.
-- Sản phẩm giao sai hoặc bị hỏng cần được xem xét theo chính sách xử lý lỗi giao hàng.
-- Nhân viên hỗ trợ chỉ được phê duyệt trực tiếp các trường hợp đáp ứng đầy đủ điều kiện; trường hợp ngoại lệ phải chuyển quản lý.
+- Standard requests are accepted within seven days of customer receipt.
+- Used products are ineligible under standard return policy.
+- Incorrectly delivered or damaged items must be reviewed under the delivery error handling policy.
+- Support staff may directly approve cases meeting all conditions; exceptions must be escalated to a manager.
 
-Đây là các quy tắc cần được xác nhận với người có thẩm quyền và bằng chứng phù hợp. Nếu tài liệu nói thời hạn là bảy ngày nhưng nhân viên đang áp dụng mười ngày, cần ghi nhận sự khác biệt và tìm hiểu nguyên nhân. Đừng âm thầm chọn một con số làm “sự thật”.
+These rules must be confirmed with an authorized person and appropriate evidence. If documentation states a seven-day window while staff apply ten days, record the difference and investigate why. Do not quietly pick one number as "truth."
 
-### 3.3. Diễn đạt mục tiêu thành kết quả
+### 3.3. Expressing Goals as Outcomes
 
-“Hoàn tất tự động trong ngày” chưa đủ rõ. Hoàn tất ở đây là tiếp nhận yêu cầu, quyết định đủ điều kiện, nhận hàng, kiểm tra hay hoàn tiền? Có loại hoàn trả nào được xử lý tự động? Chỉ số nào bảo đảm tốc độ không làm giảm khả năng kiểm soát gian lận?
+"Same-day automated completion" is not clear enough. Does completion here mean request intake, eligibility decision, receiving goods, inspection, or refunding? Which return types are processed automatically? Which metrics ensure speed does not compromise fraud control?
 
-Một mục tiêu rõ hơn có thể là:
+A clearer goal might be:
 
-> Trong phạm vi các yêu cầu hoàn trả tiêu chuẩn có đủ dữ liệu, khách hàng nhận được quyết định đủ điều kiện trong vòng một ngày làm việc. Các trường hợp cần kiểm tra hàng hóa hoặc phê duyệt ngoại lệ được chuyển đến đúng nhóm phụ trách, có trạng thái và lý do chờ rõ ràng.
+> Within the scope of standard return requests with complete data, customers receive an eligibility decision within one business day. Cases requiring goods inspection or exception approval are routed to the right responsible group with clear status and waiting reason.
 
-Sau khi có số liệu nền, tổ chức có thể bổ sung tỷ lệ yêu cầu tiêu chuẩn được quyết định đúng hạn, thời gian xử lý trung vị, tỷ lệ quyết định phải sửa lại và tỷ lệ thất thoát do hoàn trả sai. Các chỉ số này giúp đánh giá kết quả mà không khuyến khích nhân viên chỉ đóng yêu cầu cho nhanh.
+Once baseline data exists, the organization can add the percentage of standard requests decided on time, median processing time, percentage of decisions revised, and loss rate from improper returns. These metrics evaluate results without incentivizing staff just to close tickets quickly.
 
-### 3.4. Đặt ba góc nhìn cạnh nhau
+### 3.4. Placing the Three Perspectives Side by Side
 
-| Nội dung | Kết quả khám phá |
+| Aspect | Discovery Result |
 |---|---|
-| Hiện trạng | Tổng đài tiếp nhận, nhân viên kiểm tra thủ công, kho xác minh, dữ liệu được theo dõi qua bảng chung và kết quả được thông báo cho khách |
-| Chính sách hiện hành | Thời hạn tiếp nhận, điều kiện tình trạng sản phẩm, cách xử lý hàng lỗi và thẩm quyền phê duyệt ngoại lệ |
-| Mục tiêu | Rút ngắn thời gian ra quyết định cho yêu cầu tiêu chuẩn, theo dõi rõ các trường hợp cần kiểm tra hoặc phê duyệt |
-| Khoảng cách cần giải quyết | Dữ liệu phân tán, phụ thuộc vào xác minh thủ công, chưa có trạng thái thống nhất và chưa rõ cách đo thời gian xử lý |
+| Current state | Support intakes via hotline, staff check manually, warehouse verifies, data tracked via shared sheet, outcome communicated to customer |
+| Active policy | Intake deadline, product condition criteria, defective item handling, exception approval authority |
+| Goal | Shorten decision time for standard requests; clearly track cases needing inspection or approval |
+| Gap to address | Fragmented data, reliance on manual verification, lack of unified statuses, unclear processing time measurement |
 
-Tách biệt ba góc nhìn cho thấy vấn đề có thể nằm ở chất lượng dữ liệu, điểm bàn giao, quyền quyết định hoặc khả năng theo dõi. Chỉ sau khi hiểu rõ các nguyên nhân này, đội mới có cơ sở đánh giá giải pháp như tự động kiểm tra điều kiện, tích hợp kho hay bổ sung trạng thái xử lý.
+Separating the three perspectives shows the problem may lie in data quality, handoff points, decision authority, or trackability. Only after understanding these causes does the team have a basis to evaluate solutions like automated eligibility checks, warehouse integration, or adding processing statuses.
 
-## 4. Quy trình khám phá và xác minh
+## 4. Discovery and Verification Workflow
 
-### Bước 1: Chọn một phạm vi nghiệp vụ cụ thể
+### Step 1: Select a Concrete Business Scope
 
-Không bắt đầu bằng câu hỏi quá rộng như “quy trình hoàn trả hoạt động thế nào?”. Hãy xác định điểm bắt đầu, điểm kết thúc, loại giao dịch, kênh và nhóm tham gia. Có thể bắt đầu bằng một trường hợp phổ biến rồi mở rộng sang ngoại lệ.
+Do not start with overly broad questions like "how does the return process work?". Define start point, end point, transaction type, channel, and participating teams. You can start with a common case and then expand to exceptions.
 
-Phạm vi rõ giúp các bên nói về cùng một loại công việc. Nếu yêu cầu hoàn trả do khách đổi ý và yêu cầu do cửa hàng giao sai có chính sách khác nhau, hãy ghi nhận chúng thành các nhánh riêng.
+Clear scope ensures parties talk about the same kind of work. If returns due to buyer's remorse and returns due to store shipping errors follow different policies, record them as separate branches.
 
-### Bước 2: Thu thập bằng chứng về hiện trạng
+### Step 2: Gather Evidence of Current State
 
-Kết hợp phỏng vấn với quan sát và dữ liệu thực tế. Yêu cầu người tham gia kể lại một trường hợp vừa xử lý thay vì chỉ mô tả quy trình lý tưởng. Theo dấu trường hợp đó từ lúc phát sinh đến khi kết thúc, bao gồm cả thao tác ngoài hệ thống.
+Combine interviews with observation and real data. Ask participants to recount a recently handled case rather than describing an ideal workflow. Trace that case from occurrence to completion, including off-system steps.
 
-Ghi rõ đâu là sự kiện đã xảy ra, đâu là nhận định của người được phỏng vấn và đâu là giả định của nhóm. Khi có mâu thuẫn, giữ lại cả hai phiên bản cùng nguồn thông tin để tiếp tục xác minh.
+Clearly record what is an observed event, what is an interviewee's opinion, and what is a team assumption. When contradictions arise, preserve both versions along with their information sources for continued verification.
 
-### Bước 3: Đánh dấu các điểm ra quyết định
+### Step 3: Mark Decision Points
 
-Trong luồng công việc, tìm những chỗ người thực hiện phải chọn một hướng xử lý. Với mỗi điểm, ghi lại đầu vào, tiêu chí, người có thẩm quyền, kết quả và cách xử lý ngoại lệ.
+In the workflow, locate where operators must pick a processing path. For each point, record inputs, criteria, authorized person, outcomes, and exception handling.
 
-Một bảng quyết định đơn giản có thể giúp phát hiện quy tắc thiếu rõ ràng:
+A simple decision table can help expose unclear rules:
 
-| Điều kiện | Kết quả dự kiến | Người hoặc vai trò quyết định | Cần xác minh |
+| Condition | Expected Outcome | Deciding Person or Role | Needs Verification |
 |---|---|---|---|
-| Đủ thời hạn và sản phẩm đáp ứng điều kiện | Tiếp nhận yêu cầu tiêu chuẩn | Nhân viên hỗ trợ hoặc hệ thống theo thẩm quyền | Có cần kiểm tra thêm loại sản phẩm không? |
-| Sản phẩm giao sai hoặc bị hỏng | Chuyển sang chính sách xử lý lỗi giao hàng | Nhóm hỗ trợ theo quy định | Bằng chứng nào được chấp nhận? |
-| Thiếu dữ liệu hoặc có ngoại lệ | Chuyển cấp để xem xét | Quản lý có thẩm quyền | Thời hạn phản hồi và quyền phê duyệt là gì? |
+| Within deadline and item meets condition | Accept standard request | Support staff or system per authority | Is additional product category checking needed? |
+| Incorrectly delivered or damaged item | Route to delivery error handling policy | Support team per regulation | What evidence is accepted? |
+| Missing data or exception present | Escalate for review | Authorized manager | What are the response SLA and approval limits? |
 
-Bảng trên chỉ minh họa cách đặt câu hỏi, không phải chính sách mặc định cho mọi doanh nghiệp. Quy tắc thực tế phải được xác nhận với chuyên gia nghiệp vụ.
+The table above only illustrates how to ask questions, not a default policy for every enterprise. Actual rules must be confirmed with domain experts.
 
-### Bước 4: Làm rõ chính sách và các xung đột
+### Step 4: Clarify Policies and Conflicts
 
-Đối chiếu lời giải thích của nhân viên với quy định, hợp đồng, biểu mẫu, cấu hình hệ thống và ví dụ giao dịch. Xác định chính sách nào đang có hiệu lực, chính sách nào đã lỗi thời, ai có quyền thay đổi và ngoại lệ được ghi nhận ở đâu.
+Cross-check staff explanations against regulations, contracts, forms, system configurations, and sample transactions. Identify which policies are active, which are outdated, who can change them, and where exceptions are recorded.
 
-Nếu hai bộ phận áp dụng tiêu chí khác nhau, đừng gộp chúng thành một quy tắc trung bình. Hãy tìm hiểu xem sự khác biệt đến từ phạm vi, kênh, loại khách hàng, thời điểm hiệu lực hay xung đột chưa được giải quyết.
+If two departments apply different criteria, do not merge them into an average rule. Investigate whether the difference comes from scope, channel, customer type, effective date, or an unresolved conflict.
 
-### Bước 5: Xác định mục tiêu và cách đo
+### Step 5: Define Goals and Measurement
 
-Hỏi các bên liên quan điều gì cần cải thiện và vì sao. Phân biệt mục tiêu với giải pháp được đề xuất. Sau đó xác định chỉ số nền, mức đích, thời hạn và các điều kiện bảo vệ chất lượng.
+Ask stakeholders what needs improvement and why. Distinguish goals from proposed solutions. Then define baseline metrics, target levels, deadlines, and quality guardrails.
 
-Ví dụ, giảm thời gian xử lý cần đi cùng tỷ lệ quyết định chính xác và tỷ lệ yêu cầu bị mở lại. Nếu chỉ đo tốc độ, đội có thể tạo động lực đóng hồ sơ sớm dù vấn đề của khách hàng chưa được giải quyết.
+For example, reducing processing time needs to pair with decision accuracy rate and request reopen rate. Measuring speed alone may incentivize closing records early even though the customer's issue remains unsolved.
 
-### Bước 6: Kiểm tra lại bằng tình huống cụ thể
+### Step 6: Re-Verify with Concrete Scenarios
 
-Đưa mô tả hiện trạng, chính sách và mục tiêu trở lại với chuyên gia nghiệp vụ. Dùng cả trường hợp bình thường, trường hợp biên và trường hợp ngoại lệ. Hỏi xem mỗi trường hợp đã được mô tả đúng chưa, quy tắc nào còn mơ hồ và ai có quyền xác nhận.
+Bring the descriptions of current state, policies, and goals back to domain experts. Use normal cases, boundary cases, and exception cases. Ask whether each case is described accurately, which rules remain vague, and who holds authority to confirm.
 
-Một mô hình chỉ có giá trị khi người hiểu nghiệp vụ nhận ra công việc của họ trong đó và có thể chỉ ra điểm chưa đúng.
+A model is only valuable when people who understand the business recognize their work in it and can point out inaccuracies.
 
-## 5. Kỹ thuật đặt câu hỏi để không trộn lẫn dữ kiện
+## 5. Questioning Techniques to Avoid Mixing Facts
 
-| Mục đích | Câu hỏi nên dùng | Câu hỏi cần hỏi tiếp |
+| Purpose | Recommended Question | Follow-Up Question |
 |---|---|---|
-| Hiểu hiện trạng | “Ở lần gần nhất, anh/chị đã xử lý trường hợp này như thế nào?” | “Có hồ sơ hoặc ví dụ nào để cùng xem lại không?” |
-| Tìm ngoại lệ | “Khi thông tin thiếu hoặc hai hệ thống khác nhau thì chuyện gì xảy ra?” | “Ai xử lý và kết quả được ghi ở đâu?” |
-| Tìm chính sách | “Tiêu chí nào khiến yêu cầu được chấp nhận hoặc từ chối?” | “Quy định nằm ở đâu, ai phê duyệt và có ngoại lệ nào?” |
-| Kiểm tra việc áp dụng | “Quy tắc này có được áp dụng giống nhau ở mọi kênh không?” | “Có trường hợp nào làm khác không, vì sao?” |
-| Làm rõ mục tiêu | “Nếu thay đổi thành công, khách hàng hoặc nhân viên sẽ nhận thấy điều gì?” | “Đo bằng chỉ số nào và hiện tại là bao nhiêu?” |
-| Tách mục tiêu khỏi giải pháp | “Kết quả nào khiến anh/chị đề xuất chức năng này?” | “Nếu không có chức năng đó, kết quả mong muốn vẫn có thể đạt bằng cách nào?” |
+| Understand current state | "The most recent time, how did you handle this case?" | "Is there a record or example we can review together?" |
+| Find exceptions | "When information is missing or two systems disagree, what happens?" | "Who handles it and where is the result recorded?" |
+| Find policies | "What criteria make a request accepted or rejected?" | "Where is the rule documented, who approves it, and what exceptions exist?" |
+| Check enforcement | "Is this rule applied the same way across all channels?" | "Are there cases done differently, and why?" |
+| Clarify goals | "If the change succeeds, what will customers or staff notice?" | "Which metric measures it, and what is the current number?" |
+| Separate goal from solution | "What outcome led you to propose this feature?" | "Without that feature, how else could the desired outcome be achieved?" |
 
-Tránh hỏi dẫn dắt như “Có phải hệ thống cần tự động phê duyệt tất cả không?”. Câu hỏi này đã giả định giải pháp và có thể khiến người trả lời bỏ qua các ràng buộc quan trọng. Hãy hỏi về quyết định, tiêu chí và kết quả trước.
+Avoid leading questions like "Should the system auto-approve everything?". That question presupposes a solution and can cause respondents to overlook important constraints. Ask about decisions, criteria, and outcomes first.
 
-## 6. Ghi chép để giữ được nguồn gốc thông tin
+## 6. Note-Taking to Preserve Information Provenance
 
-Một bản ghi khám phá nên giúp người đọc biết phát biểu nào mô tả hiện trạng, phát biểu nào là chính sách và phát biểu nào là mục tiêu. Có thể dùng cấu trúc sau cho từng phát hiện:
+A discovery record should let readers tell which statement describes current state, which is policy, and which is goal. You can use the following structure per finding:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| ID | Mã tham chiếu duy nhất của phát hiện |
-| Loại | Hoạt động hiện tại, chính sách hiện hành, chính sách đề xuất, mục tiêu hoặc giả định |
-| Phát biểu | Một câu ngắn, rõ nghĩa và có thể kiểm chứng |
-| Phạm vi | Loại giao dịch, kênh, nhóm hoặc thời gian áp dụng |
-| Nguồn | Người xác nhận, tài liệu, hồ sơ hoặc quan sát |
-| Ví dụ | Trường hợp minh họa hoặc phản ví dụ |
-| Mức tin cậy | Đã xác nhận, đang tranh luận hoặc chưa có bằng chứng |
-| Người xác nhận | Vai trò có trách nhiệm xác nhận nội dung |
-| Câu hỏi còn mở | Thông tin cần làm rõ và người phụ trách |
+| ID | Unique reference code for the finding |
+| Type | Current activity, active policy, proposed policy, goal, or assumption |
+| Statement | One short, clear, verifiable sentence |
+| Scope | Transaction type, channel, group, or effective timeframe |
+| Source | Confirming person, document, record, or observation |
+| Example | Illustrative case or counter-example |
+| Confidence level | Confirmed, disputed, or lacking evidence |
+| Confirming owner | Role responsible for confirming content |
+| Open questions | Information needing clarification and assigned owner |
 
-Ví dụ về cách ghi:
+Example entry:
 
-| Loại | Phát biểu | Nguồn và trạng thái |
+| Type | Statement | Source and Status |
 |---|---|---|
-| Hoạt động hiện tại | Nhân viên hỗ trợ ghi yêu cầu hoàn trả vào bảng theo dõi chung sau khi tìm thấy đơn hàng | Quan sát ba hồ sơ; đã xác nhận trong phạm vi kênh tổng đài |
-| Chính sách hiện hành | Yêu cầu hoàn trả thông thường phải được gửi trong bảy ngày kể từ khi nhận hàng | Tài liệu chính sách; cần xác nhận phiên bản đang có hiệu lực |
-| Mục tiêu | Yêu cầu tiêu chuẩn nhận quyết định đủ điều kiện trong một ngày làm việc | Đề xuất của chủ nghiệp vụ; cần thống nhất chỉ số nền và phạm vi |
+| Current activity | Support staff log return requests in a shared tracking sheet after finding the order | Observed three records; confirmed within call-center channel scope |
+| Active policy | Standard return requests must be submitted within seven days of delivery | Policy document; need to confirm active version |
+| Goal | Standard requests receive eligibility decision within one business day | Proposed by business owner; need to agree on baseline and scope |
 
-Không nên xóa một phát hiện khi có ý kiến trái chiều. Hãy ghi rõ ai đưa ra ý kiến, phạm vi họ nói đến và bằng chứng hiện có. Việc giữ lại khác biệt giúp đội nhận diện câu hỏi cần quyết định thay vì che giấu chúng trong một mô tả tưởng như thống nhất.
+Do not delete a finding when dissenting views exist. Clearly record who voiced the view, the scope they spoke of, and available evidence. Preserving differences helps the team spot questions needing decision instead of hiding them under an illusion of consensus.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Confusions
 
-### Nhầm quy trình trên tài liệu với hoạt động thực tế
+### Confusing Documented Workflow with Actual Activity
 
-Tài liệu có thể đã lỗi thời hoặc mô tả quy trình chuẩn trong khi nhân viên phải xử lý nhiều ngoại lệ. Hãy theo dấu giao dịch thực tế và ghi lại chênh lệch giữa quy định với thực hành.
+Documentation can be outdated or describe the standard workflow while staff handle many exceptions. Trace real transactions and record gaps between regulations and practice.
 
-### Nhầm thói quen với chính sách
+### Confusing Habit with Policy
 
-Một nhân viên luôn gọi quản lý trước khi xử lý có thể đang tuân theo chính sách, nhưng cũng có thể chỉ làm vậy vì hệ thống thiếu thông tin. Hãy xác minh căn cứ, thẩm quyền và phạm vi áp dụng trước khi biến hành vi đó thành quy tắc.
+A staff member who always calls a manager before proceeding might be following policy, or might only be doing so because the system lacks information. Verify basis, authority, and applicability scope before turning that behavior into a rule.
 
-### Nhầm chính sách được viết với chính sách đang có hiệu lực
+### Confusing Written Policy with Active Policy
 
-Một tài liệu có thể chưa được cập nhật, chưa được truyền đạt hoặc không còn được áp dụng. Kiểm tra chủ sở hữu, phiên bản, ngày hiệu lực và ví dụ thực tế.
+A document may not be updated, communicated, or enforced anymore. Check owner, version, effective date, and real examples.
 
-### Nhầm mục tiêu với chức năng
+### Confusing Goal with Feature
 
-“Có dashboard”, “tự động gửi email” hay “tích hợp hệ thống kho” là ý tưởng giải pháp. Hãy tìm kết quả nghiệp vụ mà chức năng đó cần hỗ trợ, rồi mới đánh giá giải pháp.
+"Have a dashboard," "auto-send email," or "integrate warehouse system" are solution ideas. Find the business outcome that feature needs to support, then evaluate solutions.
 
-### Đặt mục tiêu mà không có chỉ số bảo vệ
+### Setting Goals Without Guardrail Metrics
 
-Tăng tốc độ xử lý có thể làm tăng sai sót hoặc rủi ro. Cần xem xét đồng thời chỉ số kết quả và các giới hạn về chất lượng, tuân thủ, chi phí hoặc trải nghiệm.
+Increasing processing speed can increase errors or risk. Examine outcome metrics alongside limits on quality, compliance, cost, or experience.
 
-### Gộp các chính sách khác nhau thành một quy tắc chung
+### Merging Different Policies into One Generic Rule
 
-Các loại giao dịch, nhóm khách hàng hoặc khu vực có thể chịu những điều kiện khác nhau. Giữ rõ phạm vi và ngày hiệu lực để mô hình không áp dụng nhầm quy tắc.
+Transaction types, customer groups, or regions may carry different conditions. Keep scope and effective dates clear so the model does not apply the wrong rule.
 
-### Vội thiết kế mô hình phần mềm
+### Rushing into Software Model Design
 
-Khi chưa thống nhất thuật ngữ, phạm vi và chính sách, việc tạo entity, service hoặc trạng thái kỹ thuật quá sớm dễ đóng băng một cách hiểu chưa được xác minh. Hãy hoàn thành khám phá và làm rõ các điểm bất đồng trước khi chuyển sang thiết kế chiến thuật.
+Before agreeing on terms, scope, and policies, creating entities, services, or technical states too early easily freezes an unverified understanding. Finish discovery and clarify disagreements before moving into tactical design.
 
-## 8. Liên hệ với Domain-Driven Design
+## 8. Connection to Domain-Driven Design
 
-DDD hướng đến việc xây dựng mô hình miền phản ánh hiểu biết nghiệp vụ đã được kiểm chứng. Việc tách hiện trạng, chính sách và mục tiêu hỗ trợ trực tiếp cho quá trình này:
+DDD aims to build a domain model reflecting verified business understanding. Separating current state, policies, and goals directly supports this process:
 
-- **Ngôn ngữ chung (Ubiquitous Language):** các bên thống nhất ý nghĩa của những thuật ngữ như “yêu cầu hoàn trả”, “đủ điều kiện”, “ngoại lệ”, “đã tiếp nhận” và “đã hoàn tiền”. Cùng một từ không nên bị dùng cho nhiều trạng thái khác nhau mà không giải thích.
-- **Khám phá miền (Domain Discovery):** hiện trạng cho biết công việc và sự kiện đang diễn ra; chính sách cho biết logic nghiệp vụ đứng sau quyết định; mục tiêu cho biết lý do cần thay đổi.
-- **Thiết kế chiến lược (Strategic Design):** khác biệt về chính sách, trách nhiệm và ngôn ngữ giữa các nhóm có thể là tín hiệu để xem xét ranh giới miền hoặc bounded context. Không nên suy ra bounded context chỉ từ sơ đồ phòng ban.
-- **Thiết kế chiến thuật (Tactical Design):** sau khi chính sách được xác nhận, đội mới quyết định cách biểu diễn các khái niệm và quy tắc trong mô hình miền, chẳng hạn entity, value object, aggregate hoặc domain service. Việc một chính sách có trở thành một đối tượng hay dịch vụ riêng hay không phụ thuộc vào trách nhiệm và quy tắc thực tế của miền.
-- **Domain Event:** sự kiện như “Yêu cầu hoàn trả đã được gửi” hoặc “Yêu cầu hoàn trả đã được phê duyệt” mô tả điều đã xảy ra. Sự kiện giúp tái dựng luồng nghiệp vụ, nhưng bản thân tên sự kiện không giải thích chính sách nào khiến quyết định được đưa ra.
+- **Ubiquitous Language:** parties agree on the meaning of terms like "return request," "eligible," "exception," "received," and "refunded." The same word should not be used for multiple distinct states without explanation.
+- **Domain Discovery:** current state shows ongoing work and events; policy shows business logic behind decisions; goals show why change is needed.
+- **Strategic Design:** differences in policies, responsibilities, and language across teams can be signals to examine domain or bounded context boundaries. Do not deduce bounded contexts solely from an org chart.
+- **Tactical Design:** after policies are confirmed, the team decides how to represent concepts and rules in the domain model, such as entities, value objects, aggregates, or domain services. Whether a policy becomes a separate object or service depends on actual responsibilities and rules in the domain.
+- **Domain Event:** events like "Return Request Submitted" or "Return Request Approved" describe what happened. Events help reconstruct business flows, though an event name alone does not explain which policy caused the decision.
 
-Có thể hình dung mối quan hệ giữa ba góc nhìn như sau:
+The relationship between the three perspectives can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Quan sát công việc và trường hợp thực tế"] --> B["Mô tả hoạt động hiện tại"]
-    C["Quy định, tiêu chí và thẩm quyền"] --> D["Xác minh chính sách"]
-    E["Nhu cầu và kết quả cần đạt"] --> F["Xác định mục tiêu"]
-    B --> G["Đối chiếu khoảng cách và vấn đề"]
+    A["Observe work and real cases"] --> B["Describe current activity"]
+    C["Regulations, criteria, and authority"] --> D["Verify policies"]
+    E["Needs and outcomes to achieve"] --> F["Define goals"]
+    B --> G["Compare gaps and problems"]
     D --> G
     F --> G
-    G --> H["Thống nhất hiểu biết nghiệp vụ"]
-    H --> I["Làm cơ sở cho mô hình miền và thiết kế"]
+    G --> H["Align business understanding"]
+    H --> I["Form basis for domain model and design"]
 ~~~
 
-Mục tiêu mong muốn không tự động trở thành chính sách. Tổ chức có thể cần thay đổi chính sách để đạt mục tiêu, nhưng thay đổi đó phải được người có thẩm quyền quyết định. Tương tự, mô hình phần mềm không nên mô tả một quy tắc là hiện hành nếu các bên vẫn đang tranh luận về hiệu lực của nó.
+A desired outcome does not automatically become policy. The organization may need to change policy to reach the goal, yet that change must be decided by someone with authority. Likewise, the software model should not represent a rule as active if parties are still debating its validity.
 
-## 9. Mẫu đầu ra sau một vòng khám phá
+## 9. Output Template After a Discovery Round
 
-Trước khi kết thúc một vòng khám phá, đội nên có tối thiểu:
+Before concluding a discovery round, the team should have at a minimum:
 
-1. **Phạm vi khảo sát:** điểm bắt đầu, điểm kết thúc, loại trường hợp và nhóm tham gia.
-2. **Bản mô tả hiện trạng:** các bước, vai trò, thông tin, sự kiện, điểm bàn giao và ngoại lệ có bằng chứng.
-3. **Danh sách chính sách:** nội dung, phạm vi, nguồn, người có thẩm quyền, ngày hiệu lực và các điểm chưa thống nhất.
-4. **Mục tiêu mong muốn:** đối tượng hưởng lợi, kết quả, chỉ số nền, mức đích, thời hạn và ràng buộc.
-5. **Khoảng cách và vấn đề:** nơi hiện trạng hoặc chính sách hiện hành chưa đáp ứng mục tiêu.
-6. **Giả định và câu hỏi mở:** nội dung chưa được xác minh, người cần xác nhận và bước tiếp theo.
+1. **Investigation scope:** start point, end point, case types, and participating groups.
+2. **Current-state description:** steps, roles, information, events, handoff points, and exceptions with evidence.
+3. **Policy list:** content, scope, source, authorized owner, effective date, and unresolved points.
+4. **Desired outcomes:** beneficiaries, results, baseline metrics, target levels, deadlines, and constraints.
+5. **Gaps and problems:** where current state or active policies fail to meet goals.
+6. **Assumptions and open questions:** unverified content, confirming owners, and next steps.
 
-Có thể dùng mẫu ngắn sau trong buổi làm việc:
+A short template can be used in working sessions:
 
 ~~~text
-Phạm vi:
+Scope:
 
-HOẠT ĐỘNG HIỆN TẠI
-- Sự kiện bắt đầu:
-- Các vai trò tham gia:
-- Các bước thực tế:
-- Ngoại lệ và cách xử lý:
-- Bằng chứng:
+CURRENT ACTIVITY
+- Triggering event:
+- Participating roles:
+- Actual steps:
+- Exceptions and handling:
+- Evidence:
 
-CHÍNH SÁCH
-- Quyết định cần đưa ra:
-- Tiêu chí và quy tắc:
-- Người có thẩm quyền:
-- Nguồn và ngày hiệu lực:
-- Ngoại lệ hoặc xung đột:
+POLICY
+- Decision to make:
+- Criteria and rules:
+- Authorized person:
+- Source and effective date:
+- Exceptions or conflicts:
 
-MỤC TIÊU MONG MUỐN
-- Đối tượng hưởng lợi:
-- Kết quả cần đạt:
-- Chỉ số nền và mức đích:
-- Thời hạn:
-- Ràng buộc cần giữ:
+DESIRED OUTCOME
+- Beneficiary:
+- Outcome to achieve:
+- Baseline and target metrics:
+- Deadline:
+- Constraints to preserve:
 
-KHOẢNG CÁCH VÀ CÂU HỎI MỞ
-- Vấn đề đã xác nhận:
-- Giả định cần kiểm chứng:
-- Người chịu trách nhiệm xác nhận:
+GAPS AND OPEN QUESTIONS
+- Confirmed problems:
+- Assumptions to verify:
+- Person accountable for confirmation:
 ~~~
 
-## 10. Tiêu chí tự kiểm tra
+## 10. Self-Check Criteria
 
-Một kết quả khám phá đủ rõ để chuyển sang bước mô hình hóa khi người đọc có thể trả lời được:
+A discovery result is clear enough to advance to modeling when readers can answer:
 
-- Mô tả hiện trạng có dựa trên trường hợp hoặc dữ liệu thực tế không?
-- Đã phân biệt quy trình chính thức với cách công việc đang được thực hiện chưa?
-- Mỗi chính sách có phạm vi, nguồn và người có thẩm quyền xác nhận chưa?
-- Những nơi chính sách và thực hành khác nhau có được ghi lại không?
-- Mục tiêu mô tả kết quả nghiệp vụ hay chỉ liệt kê chức năng dự kiến?
-- Có chỉ số hoặc cách thu thập dữ liệu để đánh giá tiến triển không?
-- Các giả định, mâu thuẫn và câu hỏi còn mở có được công khai không?
-- Các bên liên quan có cùng hiểu những thuật ngữ quan trọng không?
+- Is the current-state description grounded in real cases or data?
+- Has the formal workflow been distinguished from how work is actually carried out?
+- Does each policy have a scope, source, and authorized confirming owner?
+- Are places where policy and practice diverge documented?
+- Does the goal describe a business outcome or merely list proposed features?
+- Are there metrics or data collection plans to evaluate progress?
+- Are assumptions, contradictions, and open questions made explicit?
+- Do stakeholders share the same understanding of key terms?
 
-Nếu chưa trả lời được, hãy tiếp tục khám phá hoặc ghi rõ mức độ chưa chắc chắn. Một mô hình miền tốt bắt đầu từ hiểu biết trung thực về nghiệp vụ: điều gì đang xảy ra, quyết định dựa trên nguyên tắc nào và tổ chức muốn đạt kết quả gì.
+If not yet answerable, continue discovery or clearly note the level of uncertainty. A good domain model begins with an honest understanding of the business: what is happening, on what principles decisions rest, and what outcome the organization wants to achieve.

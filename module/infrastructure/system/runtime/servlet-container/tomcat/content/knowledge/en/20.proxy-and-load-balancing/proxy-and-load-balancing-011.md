@@ -1,16 +1,16 @@
-# Đường dẫn ứng dụng, rewrite và xử lý context path
+# Application Paths, Rewrites, and Context Path Handling
 
-Khi một ứng dụng Java chạy dưới dạng WAR trên Apache Tomcat, đường dẫn mà người dùng nhìn thấy trong trình duyệt có thể khác với đường dẫn Tomcat nhận được. Ví dụ browser truy cập `https://shop.example.test/store/cart`, reverse proxy chuyển request vào `http://tomcat.internal:8080/shop/cart`, còn WAR nằm ở Context `/shop`. Nếu không thống nhất cách xử lý, trang chính có thể tải thành công nhưng redirect, cookie, CSS, JavaScript, OAuth callback và WebSocket lại hỏng.
+When a Java application runs as a WAR on Apache Tomcat, the path a user sees in their browser may differ from the path Tomcat receives. For example, the browser visits `https://shop.example.test/store/cart`, the reverse proxy forwards to `http://tomcat.internal:8080/shop/cart`, and the WAR is deployed at Context `/shop`. Unless handled consistently, the landing page may load fine while redirects, cookies, CSS, JavaScript, OAuth callbacks, and WebSockets break.
 
-Vấn đề không chỉ ở một dòng cấu hình `proxy_pass`. Reverse proxy có thể đổi Host, kết thúc TLS, rewrite path hoặc chuyển traffic đến một Tomcat node khác. Framework xây URL dựa trên Servlet API, trong khi trình duyệt chỉ biết public URL. Nếu public prefix không khớp Context path nội bộ, cần xử lý **cả chiều request lẫn chiều response**.
+The issue goes beyond a single `proxy_pass` line. A reverse proxy can alter `Host`, terminate TLS, rewrite paths, or route traffic across Tomcat nodes. Frameworks generate URLs via the Servlet API, while browsers know only the public URL. Whenever the public prefix differs from the internal Context path, you must coordinate **both inbound requests and outbound responses**.
 
-Bài học thuộc chương **Proxy và cân bằng tải** của module vận hành Apache Tomcat. Mục tiêu là hiểu rõ các lớp đường dẫn, so sánh cách rewrite của Nginx/Apache HTTP Server, xử lý scheme/host/port bằng proxy-aware configuration, bảo vệ session/cookie, kiểm thử prefix migration và xây runbook trước production.
+This lesson belongs to the **Proxy and Load Balancing** chapter of the Apache Tomcat operations module. Its goal is to clarify every path layer, compare Nginx and Apache HTTP Server rewrite semantics, align scheme/host/port with proxy-aware configs, protect sessions/cookies, test prefix migrations, and build a pre-production runbook.
 
-> **Nguyên tắc:** Ưu tiên public path prefix **trùng với Context path** của Tomcat. Nếu buộc phải khác nhau, phải cấu hình application/framework nhận biết external base URL và kiểm thử redirect, cookie Path, link, asset, callback và WebSocket. `X-Forwarded-Prefix` tự nó không đổi giá trị `request.getContextPath()` của Tomcat.
+> **Principle:** Prefer matching the public path prefix **directly to Tomcat's Context path**. If they must differ, configure the application/framework to know its external base URL and thoroughly test redirects, cookie `Path`, links, assets, callbacks, and WebSockets. `X-Forwarded-Prefix` alone does not change Tomcat's `request.getContextPath()`.
 
-## 1. Các loại đường dẫn trong một request
+## 1. Types of paths in a request
 
-Ví dụ topology:
+Topology example:
 
 ~~~text
 Browser
@@ -30,57 +30,57 @@ shop.war -> Context path /shop
 Servlet mapped /products/*
 ~~~
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 |---|---|---|
-| Public origin | `https://shop.example.test` | Scheme, host và port trình duyệt kết nối |
-| Public prefix | `/shop` | Tiền tố URL phía browser |
-| Backend origin | `http://127.0.0.1:8080` | Địa chỉ proxy dùng để kết nối Tomcat |
-| Tomcat Context path | `/shop` | Đường dẫn ứng dụng bên trong Host |
-| Servlet mapping | `/products/*` | Pattern chọn Servlet |
-| Servlet path | `/products` | Phần route khớp Servlet |
-| Path info | `/12` | Phần sau Servlet path khi mapping dạng prefix |
-| Query string | `currency=VND` | Tham số request, không thuộc Context path |
-| Root Context | `/` trên browser | Context path trong Servlet API là chuỗi rỗng |
+| Public origin | `https://shop.example.test` | Scheme, host, and port the browser connects to |
+| Public prefix | `/shop` | Browser-facing URL path prefix |
+| Backend origin | `http://127.0.0.1:8080` | Address the proxy uses to reach Tomcat |
+| Tomcat Context path | `/shop` | Application path inside the Tomcat Host |
+| Servlet mapping | `/products/*` | Pattern selecting a Servlet |
+| Servlet path | `/products` | Portion matching the Servlet mapping |
+| Path info | `/12` | Remainder after Servlet path under prefix mappings |
+| Query string | `currency=VND` | Request parameters, outside Context path |
+| Root Context | `/` in browser | `getContextPath()` returns the empty string `""` |
 
-Public origin và Context path là hai khái niệm độc lập. Đổi `http` thành `https` khác với đổi `/shop` thành `/store`. Mỗi thay đổi cần xử lý tại tầng thích hợp.
+Public origin and Context path are independent concepts. Changing `http` to `https` is separate from changing `/shop` to `/store`. Each change must be handled at the appropriate layer.
 
-### 1.1. Vì sao sự khác biệt này quan trọng?
+### 1.1. Why does this distinction matter?
 
-Với `shop.war`, ứng dụng thường xây link bằng `request.getContextPath() + "/cart"` để nhận `/shop/cart`. Nếu proxy công khai `/store` mà Tomcat vẫn có Context `/shop`, link ứng dụng tự tạo có thể trỏ về `/shop/cart` — không còn đúng với public route.
+With `shop.war`, apps commonly construct links via `request.getContextPath() + "/cart"` to emit `/shop/cart`. If the proxy exposes `/store` publicly while Tomcat stays at Context `/shop`, app-generated links still point to `/shop/cart`—no longer matching the public route.
 
-Đây là nguyên nhân của lỗi “GET trang đầu thành công, click link hoặc login thì 404” rất điển hình.
+This is the classic cause of "initial GET loads 200, but clicking any link or logging in gives 404."
 
-## 2. Tomcat gắn Context path với WAR như thế nào?
+## 2. How Tomcat maps Context paths to WARs
 
-Trong cách deploy tiêu chuẩn ở một Host:
+Under standard Host deployment:
 
-| Tên artifact/descriptor | Context path thông thường |
+| Artifact / descriptor name | Typical Context path |
 |---|---|
 | `shop.war` | `/shop` |
 | `ROOT.war` | Root application `/` |
 | `reports.war` | `/reports` |
-| `shop##002.war` | `/shop`, version `002` dùng cho parallel deployment |
-| `shop.xml` trong cấu hình Context của Host | `/shop` |
+| `shop##002.war` | `/shop`, version `002` for parallel deployment |
+| `shop.xml` in Host Context config dir | `/shop` |
 
-Tên file/folder theo quy tắc Tomcat và Context descriptor quyết định đường dẫn trong cách deploy tự động. Không nên đổi `path` trong `META-INF/context.xml` rồi kỳ vọng nó ghi đè được mọi kiểu deploy.
+Artifact/directory naming conventions and Context descriptors determine paths in auto-deployment. Avoid changing `path` inside `META-INF/context.xml` expecting it to override every deployment mode.
 
-Ví dụ descriptor bên ngoài:
+External descriptor example:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/shop.xml
 ~~~
 
-Nội dung minh họa:
+Illustrative content:
 
 ~~~xml
 <Context docBase="/opt/releases/shop-2.4.0.war" />
 ~~~
 
-Cấu hình chỉ là fragment. Cần kiểm tra `appBase`, `autoDeploy`, `deployOnStartup` và tránh một WAR bị deploy hai lần vì vừa nằm trong appBase vừa được tham chiếu bởi descriptor khác.
+This snippet is partial. Verify `appBase`, `autoDeploy`, and `deployOnStartup`, and make sure the same WAR is not deployed twice by both sitting in `appBase` and being referenced by a separate descriptor.
 
-### 2.1. ROOT.war có Context path rỗng
+### 2.1. `ROOT.war` has an empty Context path
 
-Nếu ứng dụng là `ROOT.war` thì trình duyệt truy cập `/`, nhưng:
+For `ROOT.war`, browsers visit `/`, while:
 
 ~~~java
 String path = request.getContextPath();
@@ -88,28 +88,28 @@ String path = request.getContextPath();
 // shop.war: "/shop"
 ~~~
 
-Vì thế, code:
+Therefore:
 
 ~~~java
 String loginUrl = request.getContextPath() + "/login";
 ~~~
 
-hoạt động ở cả root lẫn `/shop`. Không dùng `"/" + getContextPath()` mà không kiểm soát vì dễ tạo double slash.
+works cleanly for both root and `/shop`. Avoid writing `"/" + getContextPath()` carelessly, as it produces double slashes.
 
-### 2.2. Parallel deployment không đổi path bên ngoài
+### 2.2. Parallel deployment does not change external paths
 
-`shop##002.war` là version deployment, không có nghĩa browser phải mở `/shop##002`. Proxy vẫn route `/shop/...`. Nếu rollout nhiều version cùng Context, kiểm tra chiến lược session, affinity và cleanup theo Tomcat, không sửa URL để mang version.
+`shop##002.war` is a versioned deployment—browsers do not visit `/shop##002`. The proxy still routes `/shop/...`. When rolling out parallel versions on one Context, inspect session strategies, affinity, and cleanup per Tomcat docs rather than putting versions into URLs.
 
-## 3. Servlet API nhìn thấy đường dẫn nào?
+## 3. Which paths does the Servlet API see?
 
-Với request:
+For the request:
 
 ~~~http
 GET /shop/products/detail/12?currency=VND HTTP/1.1
 Host: shop.example.test
 ~~~
 
-và Servlet mapped `/products/*`:
+and a Servlet mapped to `/products/*`:
 
 ~~~java
 String uri = request.getRequestURI();       // "/shop/products/detail/12"
@@ -119,78 +119,78 @@ String info = request.getPathInfo();        // "/detail/12"
 String query = request.getQueryString();    // "currency=VND"
 ~~~
 
-`getServletPath()` và `getPathInfo()` thay đổi theo mapping; `getPathInfo()` có thể `null`.
+`getServletPath()` and `getPathInfo()` vary by mapping; `getPathInfo()` can be `null`.
 
-Những điểm dễ sai:
+Common pitfalls:
 
-- `getRequestURI()` là path của request theo Servlet API, không phải URL đầy đủ có scheme và host.
-- `getRequestURL()` tái tạo một URL theo thông tin Tomcat nhận được; nếu chưa xử lý proxy, nó có thể chứa `http`/`8080`.
-- `getContextPath()` là Context path nội bộ; không tự đọc `X-Forwarded-Prefix`.
-- `getServerName()`/`getServerPort()` và `getScheme()` cần cấu hình đúng khi TLS nằm ở proxy.
-- `getPathInfo()` không tự chứng minh dữ liệu an toàn để mở file hoặc đã được phân quyền.
+- `getRequestURI()` is the request path in the Servlet API, not a full URL with scheme and host.
+- `getRequestURL()` reconstructs a URL from Tomcat's view; without proxy configuration, it may contain `http`/`8080`.
+- `getContextPath()` is the internal Context path; it does not read `X-Forwarded-Prefix` automatically.
+- `getServerName()`/`getServerPort()` and `getScheme()` need proper configuration when TLS terminates at the proxy.
+- `getPathInfo()` is untrusted user input—never assume it is safe for filesystem reads or already authorized.
 
-### 3.1. Tạo link và redirect theo Context
+### 3.1. Building Context-aware links and redirects
 
-Một Servlet có thể làm:
+A Servlet may run:
 
 ~~~java
 String destination = request.getContextPath() + "/login";
 response.sendRedirect(destination);
 ~~~
 
-Cách này phù hợp khi public path trùng Context path. Không hardcode:
+This works cleanly when the public path matches the Context path. Never hardcode:
 
 ~~~java
-// SAI nếu app triển khai dưới /shop:
+// WRONG if app is deployed under /shop:
 response.sendRedirect("/login");
 
-// SAI nếu vô tình lộ internal origin:
+// WRONG if leaking internal origin:
 response.sendRedirect("http://tomcat.internal:8080/shop/login");
 ~~~
 
-Nếu public prefix khác Context, hãy xác định public base URL/framework prefix được tin cậy thay vì chỉ thay string trong một Servlet.
+If public prefixes differ from the Context, configure a trusted public base URL or framework prefix rather than patching strings in one Servlet.
 
-### 3.2. JSP và template
+### 3.2. JSPs and templates
 
-Mã HTML hardcode root có thể làm ứng dụng hỏng sau khi đưa dưới Context:
+HTML hardcoding root breaks once deployed under a Context:
 
 ~~~html
-<a href="/cart">Giỏ hàng</a>
+<a href="/cart">Shopping Cart</a>
 <script src="/assets/app.js"></script>
 ~~~
 
-Nếu dùng JSP expression và public prefix khớp Context, ví dụ:
+With JSP expressions when public prefix matches Context:
 
 ~~~jsp
-<a href="${pageContext.request.contextPath}/cart">Giỏ hàng</a>
+<a href="${pageContext.request.contextPath}/cart">Shopping Cart</a>
 <script src="${pageContext.request.contextPath}/assets/app.js"></script>
 ~~~
 
-Khi xử lý dữ liệu không tin cậy trong HTML cần escaping phù hợp. Với template engine/framework, ưu tiên URL helper dành cho context path thay vì ghép HTML thủ công.
+Escape untrusted data properly when rendering HTML. In template engines/frameworks, prefer context-aware URL helpers over manual HTML string concatenation.
 
-## 4. Phân biệt giữ nguyên path và đổi prefix
+## 4. Preserving paths vs. changing prefixes
 
-Hai mô hình:
+Two models:
 
 ~~~mermaid
 flowchart LR
-    A["Browser /shop/cart"] --> B["Proxy giữ /shop/cart"]
+    A["Browser /shop/cart"] --> B["Proxy preserves /shop/cart"]
     B --> C["Tomcat Context /shop"]
-    D["Browser /store/cart"] --> E["Proxy đổi thành /shop/cart"]
+    D["Browser /store/cart"] --> E["Proxy rewrites to /shop/cart"]
     E --> C
     C --> F["Servlet getContextPath() = /shop"]
-    F --> G["Link/redirect có thể sai nếu public là /store"]
+    F --> G["Links/redirects can break if public is /store"]
 ~~~
 
-**Giữ nguyên prefix**: dễ làm đúng với Servlet, cookie, SPA và OAuth.
+**Preserve the prefix:** easiest to keep accurate across Servlets, cookies, SPAs, and OAuth.
 
-**Đổi prefix**: yêu cầu xử lý request routing và response URL. Proxy chuyển đúng request không đồng nghĩa application biết được public base URL.
+**Change the prefix:** requires managing both inbound routing and outbound URLs. Getting the inbound request to Tomcat is only half the work—it does not teach the app its public base URL.
 
-## 5. Nginx proxy_pass: dấu slash cuối rất quan trọng
+## 5. Nginx `proxy_pass`: trailing slashes matter critically
 
-Nginx có quy tắc khác nhau khi `proxy_pass` có hoặc không có phần URI.
+Nginx follows different rules depending on whether `proxy_pass` includes a URI component.
 
-### 5.1. Không có URI sau upstream
+### 5.1. No URI after the upstream
 
 ~~~nginx
 location /shop/ {
@@ -198,9 +198,9 @@ location /shop/ {
 }
 ~~~
 
-Với prefix location bình thường, request `/shop/cart` tiếp tục thành `/shop/cart` ở upstream.
+With a normal prefix location, `/shop/cart` passes through to the upstream as `/shop/cart`.
 
-### 5.2. Có URI sau upstream
+### 5.2. With a URI after the upstream
 
 ~~~nginx
 location /store/ {
@@ -208,45 +208,45 @@ location /store/ {
 }
 ~~~
 
-Với prefix location bình thường, phần path khớp `/store/` được thay bằng `/shop/`.
+With a normal prefix location, the matched `/store/` prefix is replaced by `/shop/`:
 
 ~~~text
 Browser: /store/products/12
 Tomcat:  /shop/products/12
 ~~~
 
-### 5.3. Một dấu slash có thể làm mất Context
+### 5.3. One stray slash can strip the Context
 
 ~~~nginx
-# Không có URI, giữ /shop/...
+# No URI: preserves /shop/...
 location /shop/ {
     proxy_pass http://127.0.0.1:8080;
 }
 
-# Có URI "/" nên thay /shop/ thành /.
+# URI "/" present: replaces /shop/ with /.
 location /shop/ {
     proxy_pass http://127.0.0.1:8080/;
 }
 ~~~
 
-Cấu hình thứ hai có thể chuyển `/shop/cart` thành `/cart`. Nếu WAR là `shop.war` ở `/shop`, Tomcat không nhận đúng Context. Cấu hình thứ hai chỉ có thể phù hợp khi backend chạy ROOT hoặc có routing khác được thiết kế rõ.
+The second snippet turns `/shop/cart` into `/cart`. If `shop.war` lives at `/shop`, Tomcat misses the Context. The second form fits only when the backend runs as `ROOT` or another explicitly designed routing scheme.
 
-### 5.4. Bảng so sánh
+### 5.4. Comparison table
 
-Giả sử browser yêu cầu `/store/a?id=1`:
+Assume the browser requests `/store/a?id=1`:
 
-| Nginx location | proxy_pass | Upstream URI thông thường |
+| Nginx `location` | `proxy_pass` | Typical upstream URI |
 |---|---|---|
 | `/store/` | `http://tomcat:8080` | `/store/a?id=1` |
 | `/store/` | `http://tomcat:8080/` | `/a?id=1` |
 | `/store/` | `http://tomcat:8080/shop/` | `/shop/a?id=1` |
 | `/store/` | `http://tomcat:8080/store/` | `/store/a?id=1` |
 
-Các ví dụ dành cho prefix location thông thường, chưa tính rewrite, regex/named location hoặc internal redirect. Hãy kiểm tra URI thật được gửi đến Tomcat.
+These apply to standard prefix locations without rewrites, regex/named locations, or internal redirects. Always inspect the exact URI arriving at Tomcat.
 
-## 6. Nginx mẫu: public /shop khớp backend /shop
+## 6. Nginx example: public `/shop` matching backend `/shop`
 
-Ví dụ `shop.war` ở `/shop`, public origin là `https://shop.example.test`, Nginx và Tomcat cùng host:
+Example with `shop.war` at `/shop`, public origin `https://shop.example.test`, Nginx and Tomcat co-located:
 
 ~~~nginx
 server {
@@ -269,39 +269,39 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Port 443;
 
-        # Nginx là edge trực tiếp; không tin client-supplied XFF.
+        # Nginx is the direct edge; do not trust client-supplied XFF.
         proxy_set_header X-Forwarded-For $remote_addr;
     }
 }
 ~~~
 
-Đây là fragment cần ghép với TLS, timeout, logging và firewall thực tế.
+Combine this fragment with production TLS, timeouts, logging, and firewall rules.
 
-Điểm cần hiểu:
+Key details:
 
-- `proxy_pass` không có URI nên giữ `/shop/...`.
-- `Host` cố định trong ví dụ một vhost; nếu có nhiều domain hợp lệ thì áp dụng allowlist thích hợp.
-- Proxy ghi đè forwarded metadata từ phía client không tin cậy.
-- `X-Forwarded-For $remote_addr` phù hợp với một edge trực tiếp; proxy chain nhiều tầng phải có cơ chế tin cậy riêng.
-- `/shop` được canonicalize thành `/shop/`; kiểm thử 308 với POST/PUT nếu client có thể gửi tới đường dẫn đó.
-- Connector 8080 phải được giới hạn vào loopback/private network, không public Internet.
+- `proxy_pass` has no URI, keeping `/shop/...`.
+- `Host` is fixed in this single-vhost example; multi-domain setups require a proper allowlist.
+- Proxy overwrites forwarded metadata from untrusted clients.
+- `X-Forwarded-For $remote_addr` suits a direct edge; multi-tier proxy chains require their own trust design.
+- `/shop` canonicalizes to `/shop/`; test `308` behavior if clients ever `POST`/`PUT` to `/shop`.
+- Connector 8080 must stay restricted to loopback/private network, never exposed to the Internet.
 
-### 6.1. Ma trận route tối thiểu
+### 6.1. Minimum route matrix
 
 ~~~text
-Public /shop/             -> Tomcat /shop/
-Public /shop/login        -> Tomcat /shop/login
-Public /shop/cart         -> Tomcat /shop/cart
+Public /shop/              -> Tomcat /shop/
+Public /shop/login         -> Tomcat /shop/login
+Public /shop/cart          -> Tomcat /shop/cart
 Public /shop/assets/app.js -> Tomcat /shop/assets/app.js
-Public /shop/api/orders   -> Tomcat /shop/api/orders
-Public /other-app/        -> Không nên được route nếu không có phép
+Public /shop/api/orders    -> Tomcat /shop/api/orders
+Public /other-app/         -> Must not route unless permitted
 ~~~
 
-Không dựa vào một `GET /shop/` trả 200 để kết luận toàn bộ ứng dụng hoạt động.
+Never conclude the entire application works just because `GET /shop/` returns `200`.
 
-## 7. Nginx mẫu: public /store nhưng Tomcat vẫn /shop
+## 7. Nginx example: public `/store` while Tomcat remains `/shop`
 
-Nếu bắt buộc đổi prefix:
+When changing the prefix is unavoidable:
 
 ~~~nginx
 location = /store {
@@ -317,54 +317,54 @@ location /store/ {
 }
 ~~~
 
-Chiều request đi đúng, nhưng Servlet vẫn thấy:
+Inbound requests land in the right place, yet Servlets still see:
 
 ~~~text
 request.getContextPath() => /shop
 ~~~
 
-Một ứng dụng dùng context path để tạo link có thể trả `/shop/checkout` và browser không đi được vào `/store/checkout`.
+Any code building links from `getContextPath()` emits `/shop/checkout`, which fails on `/store/checkout`.
 
-### 7.1. Những thành phần response phải sửa cùng
+### 7.1. Response pieces that must also adapt
 
-| Thành phần | Rủi ro khi public /store, backend /shop |
+| Component | Risk when public is `/store`, backend is `/shop` |
 |---|---|
-| `Location` | Redirect về `/shop/login` hoặc host nội bộ |
-| `Set-Cookie Path` | Browser không gửi cookie Path `/shop` trên request `/store` |
-| HTML `href/src/action` | Link, form và assets sai prefix |
-| SPA API URL | JavaScript gọi `/shop/api/...` |
-| OAuth/OIDC redirect URI | IdP thấy callback URI không khớp |
-| WebSocket URL | Browser gọi `/shop/ws` thay vì `/store/ws` |
-| Cache/CDN | Response cũ chứa URL không còn hợp lệ |
-| Cookie scope | Các app cùng origin có thể va chạm cookie sau rewrite |
+| `Location` | Redirects to `/shop/login` or internal host |
+| `Set-Cookie Path` | Browsers omit cookies scoped to `/shop` on `/store` requests |
+| HTML `href`/`src`/`action` | Links, forms, and assets emit wrong prefix |
+| SPA API URLs | JavaScript calls `/shop/api/...` |
+| OAuth/OIDC redirect URI | IdP sees callback URI mismatch |
+| WebSocket URL | Browser connects to `/shop/ws` instead of `/store/ws` |
+| Cache/CDN | Cached responses retain invalid URLs |
+| Cookie scope | Co-hosted apps on same origin may collide after rewrites |
 
-### 7.2. proxy_redirect, proxy_cookie_path là biện pháp từng phần
+### 7.2. `proxy_redirect` and `proxy_cookie_path` are partial measures
 
 ~~~nginx
 location /store/ {
     proxy_pass http://127.0.0.1:8080/shop/;
 
-    # Ví dụ backend trả Location tuyệt đối từ internal origin.
+    # Example if backend returns absolute Location from internal origin.
     proxy_redirect http://127.0.0.1:8080/shop/ /store/;
 
-    # Đổi cookie Path; không đổi URL trong HTML/JSON.
+    # Rewrites cookie Path; does not rewrite URLs inside HTML/JSON.
     proxy_cookie_path /shop /store;
 }
 ~~~
 
-Hạn chế:
+Limitations:
 
-- `proxy_redirect` chỉ xử lý một số response header redirect, không rewrite HTML/JavaScript.
-- Rule trên chỉ khớp một dạng `Location`. Nếu backend đã sinh `https://shop.example.test/shop/login`, phải phân tích lại response.
-- `proxy_cookie_path` chỉ sửa `Set-Cookie Path`, không sửa link hay tên cookie.
-- Redirect tương đối `Location: /shop/login` có thể cần xử lý riêng.
-- Regex thay thế body rộng dễ làm hỏng JS, chữ ký, cache hoặc dữ liệu nghiệp vụ.
+- `proxy_redirect` rewrites only select redirect response headers—not HTML or JavaScript.
+- That rule matches only one `Location` form; if the backend emits `https://shop.example.test/shop/login`, test and adjust accordingly.
+- `proxy_cookie_path` alters `Set-Cookie Path` only—not links or cookie names.
+- Relative redirects like `Location: /shop/login` may need explicit handling.
+- Broad body-rewrite regexes risk corrupting JS, signatures, caches, or business payloads.
 
-**Nếu có quyền lựa chọn, triển khai ứng dụng dưới Context `/store` sẽ đơn giản và bền vững hơn**.
+**Whenever you have the choice, deploying the app under Context `/store` is simpler and more durable.**
 
-## 8. Apache httpd: ProxyPass và ProxyPassReverse
+## 8. Apache httpd: `ProxyPass` and `ProxyPassReverse`
 
-Apache HTTP Server dùng `mod_proxy`/`mod_proxy_http` để reverse proxy. Ví dụ public và backend cùng prefix:
+Apache HTTP Server uses `mod_proxy`/`mod_proxy_http` for reverse proxying. Example with matching public and backend prefixes:
 
 ~~~apache
 <VirtualHost *:443>
@@ -384,16 +384,16 @@ Apache HTTP Server dùng `mod_proxy`/`mod_proxy_http` để reverse proxy. Ví d
 </VirtualHost>
 ~~~
 
-Cần bật module đúng, cấu hình default vhost, TLS và kiểm soát Host header từ client.
+Ensure required modules are enabled, configure a default vhost, TLS, and validate client `Host` headers.
 
-### 8.1. Hai directive làm những việc khác nhau
+### 8.1. Two directives with distinct jobs
 
-- `ProxyPass` định nghĩa request mapping.
-- `ProxyPassReverse` sửa một số redirect response headers như `Location`, `Content-Location` hoặc `URI` để không dẫn browser về upstream.
-- `ProxyPassReverse` không sửa URL trong HTML body, CSS, JSON hoặc JS.
-- `ProxyPassReverseCookiePath` và `ProxyPassReverseCookieDomain` dùng khi cần sửa cookie path/domain.
+- `ProxyPass` defines inbound request mapping.
+- `ProxyPassReverse` rewrites redirect response headers (`Location`, `Content-Location`, `URI`) so browsers do not get redirected to the upstream.
+- `ProxyPassReverse` never alters URLs inside HTML bodies, CSS, JSON, or JS.
+- `ProxyPassReverseCookiePath` and `ProxyPassReverseCookieDomain` rewrite cookie path/domain when needed.
 
-Ví dụ public `/store` vào backend `/shop`:
+Example mapping public `/store` to backend `/shop`:
 
 ~~~apache
 ProxyPass        "/store/" "http://127.0.0.1:8080/shop/"
@@ -401,21 +401,21 @@ ProxyPassReverse "/store/" "http://127.0.0.1:8080/shop/"
 ProxyPassReverseCookiePath "/shop" "/store"
 ~~~
 
-Đừng kết luận mọi thứ đã an toàn chỉ vì có `ProxyPassReverse`. Cần kiểm tra HTML, SPA, SSO, session và redirect thực tế.
+Never assume `ProxyPassReverse` makes everything work automatically. Test HTML links, SPAs, SSO, sessions, and live redirects.
 
-### 8.2. ProxyPreserveHost có điều kiện an toàn
+### 8.2. Safety condition on `ProxyPreserveHost`
 
-`ProxyPreserveHost On` chuyển Host của client đến Tomcat. Hữu ích khi application cần public host, nhưng nếu proxy chấp nhận mọi Host tùy ý, ứng dụng có thể tạo password reset link hoặc redirect tới domain của attacker. Dùng vhost/Host allowlist ở edge.
+`ProxyPreserveHost On` passes the client's `Host` to Tomcat. This helps when the app needs the public host, yet if the proxy accepts arbitrary `Host` values, the app can generate password-reset links or redirects pointing to an attacker domain. Enforce vhost/`Host` allowlists at the edge.
 
-## 9. TLS termination ảnh hưởng scheme, host và port
+## 9. TLS termination affects scheme, host, and port
 
-Cấu trúc phổ biến:
+Common layout:
 
 ~~~text
 Browser --HTTPS:443--> Reverse proxy --HTTP:8080--> Tomcat
 ~~~
 
-Nếu Tomcat chưa được proxy-aware, ứng dụng có thể thấy:
+If Tomcat is not proxy-aware, the app sees:
 
 ~~~text
 getScheme()      = http
@@ -424,21 +424,21 @@ getServerName()  = tomcat.internal
 getServerPort()  = 8080
 ~~~
 
-Hệ quả:
+Consequences:
 
-- Redirect tới `http://tomcat.internal:8080`.
-- Tạo OAuth callback URI sai.
-- Cookie `Secure` không được cấp đúng trong một số framework/config.
-- Tạo absolute link với host nội bộ.
-- WebSocket dùng `ws://` thay vì `wss://`.
+- Redirects to `http://tomcat.internal:8080`.
+- Broken OAuth callback URIs.
+- `Secure` cookies not issued properly under certain frameworks/configs.
+- Absolute links exposing internal hosts.
+- WebSocket URLs using `ws://` instead of `wss://`.
 
-`proxy_pass` không tự sửa tất cả giá trị Servlet API. Cần cấu hình proxy-aware tại Tomcat hoặc framework.
+`proxy_pass` alone does not fix Servlet API values. Configure proxy awareness in Tomcat or the framework.
 
-## 10. RemoteIpValve và các header chuyển tiếp
+## 10. `RemoteIpValve` and forwarding headers
 
-Tomcat 10.1 có `org.apache.catalina.valves.RemoteIpValve` để diễn giải metadata do reverse proxy tin cậy đặt.
+Tomcat 10.1 includes `org.apache.catalina.valves.RemoteIpValve` to interpret metadata set by trusted reverse proxies.
 
-Fragment minh họa:
+Illustrative fragment:
 
 ~~~xml
 <Host name="localhost" appBase="webapps">
@@ -451,11 +451,11 @@ Fragment minh họa:
 </Host>
 ~~~
 
-Đây không phải `server.xml` hoàn chỉnh. Tùy hạ tầng, Valve có thể được đặt ở Engine/Host/Context với phạm vi phù hợp.
+This is not a full `server.xml`. Depending on architecture, place the Valve on `Engine`, `Host`, or `Context` with appropriate scope.
 
-### 10.1. Chỉ tin proxy đã được xác minh
+### 10.1. Trust only verified proxies
 
-Bên ngoài Internet có thể tự gửi:
+Internet clients can send forged headers themselves:
 
 ~~~http
 X-Forwarded-For: 127.0.0.1
@@ -463,35 +463,35 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: admin.example.test
 ~~~
 
-Vì thế:
+Therefore:
 
-1. Chặn client trực tiếp đến Connector nội bộ.
-2. Edge ghi đè forwarded headers do client gửi, không chuyển nguyên xi.
-3. Cấu hình `internalProxies`/`trustedProxies` dựa vào IP/subnet và topology thật.
-4. Không bật `internalProxies=".*"` để tin mọi nguồn.
-5. Test chuỗi nhiều proxy, IPv4/IPv6 và tình huống spoofed header.
-6. Không dùng forwarded client IP chưa xác thực làm căn cứ duy nhất cho admin authorization.
+1. Block clients from reaching internal Connectors directly.
+2. Edge overwrites client-sent forwarded headers rather than forwarding them verbatim.
+3. Configure `internalProxies`/`trustedProxies` to match real proxy IPs/subnets and topology.
+4. Never set `internalProxies=".*"` to trust every source.
+5. Test multi-proxy chains, IPv4/IPv6, and spoofed headers.
+6. Never rely on unverified forwarded client IPs alone for admin authorization.
 
-### 10.2. X-Forwarded-Prefix không đổi Tomcat Context path
+### 10.2. `X-Forwarded-Prefix` does not change Tomcat's Context path
 
-`RemoteIpValve` không tự biến `request.getContextPath()` từ `/shop` thành `/store` dựa trên `X-Forwarded-Prefix`. Một số framework hỗ trợ external-prefix awareness, nhưng cách dùng là framework-specific và cần kiểm thử.
+`RemoteIpValve` does not turn `request.getContextPath()` from `/shop` into `/store` based on `X-Forwarded-Prefix`. Some frameworks offer external-prefix support, but it is framework-specific and must be tested.
 
-Nếu proxy đổi prefix:
+If the proxy shifts the prefix:
 
 ~~~text
 X-Forwarded-Prefix: /store
 Tomcat Context:     /shop
 ~~~
 
-thì việc một header tồn tại không đảm bảo mọi JSP/Servlet/framework sẽ tạo link `/store`.
+having the header present does not guarantee JSPs, Servlets, or frameworks will emit `/store` links.
 
-### 10.3. hostHeader và portHeader
+### 10.3. `hostHeader` and `portHeader`
 
-RemoteIpValve có thể được cấu hình đọc forwarded host/port theo contract. Nếu dùng `hostHeader="x-forwarded-host"`, proxy phải giới hạn giá trị host. Không tạo URL nhạy cảm từ Host chưa được allowlist.
+`RemoteIpValve` can read forwarded host/port per contract. When enabling `hostHeader="x-forwarded-host"`, ensure the proxy restricts allowed host values. Never generate sensitive URLs from un-allowlisted hosts.
 
-## 11. Connector proxyName, proxyPort, scheme và secure
+## 11. Connector `proxyName`, `proxyPort`, `scheme`, and `secure`
 
-Khi ứng dụng chỉ có **một public origin cố định**, có thể đặt các thuộc tính proxy trong HTTP Connector:
+When an app serves **one fixed public origin**, you can set proxy attributes directly on the HTTP Connector:
 
 ~~~xml
 <Connector address="127.0.0.1"
@@ -503,85 +503,85 @@ Khi ứng dụng chỉ có **một public origin cố định**, có thể đặ
            secure="true" />
 ~~~
 
-| Thuộc tính | Chức năng |
+| Attribute | Function |
 |---|---|
-| `address` | Interface mà Connector bind |
-| `proxyName` | Public host được trình bày cho request |
+| `address` | Interface the Connector binds to |
+| `proxyName` | Public host exposed on requests |
 | `proxyPort` | Public port |
-| `scheme` | Scheme cho Servlet API |
-| `secure` | Trạng thái secure cho Servlet API |
+| `scheme` | Scheme reported by Servlet API |
+| `secure` | Secure flag reported by Servlet API |
 
-Nếu Tomcat chạy khác máy Nginx, `address="127.0.0.1"` không dùng được; cần bind private IP và firewall. Với nhiều public origin/scheme chung Connector, cấu hình tĩnh có thể sai; phải thiết kế forwarded metadata dựa trên trust boundaries.
+If Tomcat runs on a different machine from Nginx, `address="127.0.0.1"` will not work; bind a private IP with firewalling. Across multiple public origins/schemes on one Connector, static settings become wrong; design dynamic forwarded metadata with proper trust boundaries.
 
-Không đặt `secure=true` để “mã hóa” một đường truyền HTTP public đang không có TLS. Thuộc tính chỉ thay đổi biểu diễn request; an toàn đường truyền do TLS và hạ tầng đảm nhiệm.
+Never set `secure=true` to "encrypt" plaintext public HTTP. These attributes only change request representation; real transport protection comes from TLS and network security.
 
-## 12. Redirect và Location trong hệ thống nhiều tầng
+## 12. Redirects and `Location` across multi-tier systems
 
-Redirect có thể được tạo bởi:
+Redirects can be emitted by:
 
-- Nginx hoặc Apache HTTP Server.
-- Tomcat Mapper khi thêm slash cuối.
+- Nginx or Apache HTTP Server.
+- Tomcat Mapper appending a trailing slash.
 - Servlet `sendRedirect()`.
-- Security framework chuyển sang login.
-- OIDC/OAuth2 client.
-- Router/frontend khi canonicalize URL.
+- Security frameworks redirecting to login.
+- OIDC/OAuth2 clients.
+- Frontend/router URL canonicalization.
 
-### 12.1. Quan sát từng bước redirect
+### 12.1. Inspecting redirects step by step
 
 ~~~bash
-# Chỉ xem response headers.
+# Inspect response headers only.
 curl --head --silent --show-error \
   https://shop.example.test/shop/
 
-# Xem chuỗi redirect.
+# Trace redirect chain.
 curl --location --verbose \
   https://shop.example.test/shop/
 ~~~
 
-Những giá trị `Location` cần phân biệt:
+`Location` values to distinguish:
 
 ~~~text
 Location: /shop/login
 Location: https://shop.example.test/shop/login
 
-# Dấu hiệu cấu hình sai:
+# Signs of misconfiguration:
 Location: http://tomcat.internal:8080/shop/login
-Location: /shop/login  (sai nếu public chỉ cho phép /store)
+Location: /shop/login  (wrong if public route allows only /store)
 ~~~
 
-Nếu proxy redirect `/shop` → `/shop/` còn app redirect ngược lại, có thể gây vòng lặp.
+If the proxy redirects `/shop` → `/shop/` while the app redirects the reverse direction, a loop results.
 
-### 12.2. Chọn public base URL cho link nhạy cảm
+### 12.2. Picking a public base URL for sensitive links
 
-Password reset link, SSO callback và email confirmation nên dùng một canonical public origin/path đã được cấu hình hoặc validated allowlist. Không tự tin `request.getServerName()` nếu proxy cho phép client đặt Host bất kỳ.
+Password-reset links, SSO callbacks, and email confirmations should rely on a configured canonical public origin/path or a validated allowlist. Never trust `request.getServerName()` blindly if the proxy lets clients supply arbitrary `Host` headers.
 
-## 13. Session cookie và Path khi rewrite prefix
+## 13. Session cookies and `Path` when rewriting prefixes
 
-Cookie `JSESSIONID` có thuộc tính `Path` để browser quyết định đường dẫn nào được gửi kèm cookie.
+`JSESSIONID` carries a `Path` telling browsers which URLs should include the cookie:
 
 ~~~http
 Set-Cookie: JSESSIONID=REDACTED; Path=/shop; Secure; HttpOnly
 ~~~
 
-Nếu public là `/store`, cookie `Path=/shop` sẽ **không** được gửi trên request `/store/cart`. Triệu chứng là login lại liên tục, mất session hoặc cookie mới xuất hiện ở từng request.
+If public URLs start with `/store`, a `Path=/shop` cookie **will not** be sent on `/store/cart` requests. Symptoms include repeated login prompts, lost sessions, or a brand-new session cookie on every request.
 
-### 13.1. Chọn cách sửa đúng
+### 13.1. Choosing the right fix
 
-- Tốt nhất: Context path khớp public path, cookie Path tự nhiên hợp lệ.
-- Nếu prefix khác: cấu hình app cookie path theo public path hoặc rewrite `Set-Cookie Path` ở proxy theo policy.
-- Kiểm tra `Domain`, `Secure`, `HttpOnly` và `SameSite`.
-- Tránh nới mọi cookie Path thành `/` nếu không cần, vì cookie có thể sang các Context khác.
-- Nếu nhiều ứng dụng cùng origin dùng tên `JSESSIONID`, kiểm tra xung đột cookie Path/name.
+- Best option: align Context path with public path so cookie `Path` matches naturally.
+- If prefixes must differ: configure the app's cookie path to match the public prefix or rewrite `Set-Cookie Path` at the proxy per policy.
+- Verify `Domain`, `Secure`, `HttpOnly`, and `SameSite`.
+- Avoid widening every cookie's `Path` to `/` unnecessarily, which leaks cookies into sibling Contexts.
+- If multiple apps on one origin share the name `JSESSIONID`, watch for cookie `Path`/name collisions.
 
-**Không bật URL session rewriting `;jsessionid=...` để bù cho cookie Path sai**. Điều đó đưa session ID vào URL, tăng rủi ro lộ qua log, history, Referer và bookmark.
+**Never enable `;jsessionid=...` URL session rewriting to compensate for a broken cookie `Path`.** Putting session IDs in URLs risks leakage via logs, browser history, `Referer`, and bookmarks.
 
-### 13.2. Sticky session khác path rewriting
+### 13.2. Sticky sessions differ from path rewriting
 
-Load balancer có thể dùng sticky session để gửi client trở lại một Tomcat node. Nó không sửa cookie Path hoặc URL. `jvmRoute` và route suffix của session ID dùng cho affinity trong một số cấu hình, không phải prefix URL public.
+Load balancers use sticky sessions to pin clients to one Tomcat node—they do not rewrite cookie `Path` or URLs. `jvmRoute` and session ID route suffixes support affinity in compatible setups, not public URL prefixes.
 
-## 14. Tài nguyên tĩnh và SPA base path
+## 14. Static assets and SPA base paths
 
-Một trang index có thể hoạt động nhưng phần còn lại 404:
+An index page may render `200` while everything else returns `404`:
 
 ~~~text
 GET /store/             -> 200
@@ -591,100 +591,100 @@ GET /shop/api/orders    -> 404
 GET /shop/ws            -> 404
 ~~~
 
-### 14.1. Relative URL và dấu slash cuối
+### 14.1. Relative URLs and trailing slashes
 
-Trong HTML:
+In HTML:
 
 ~~~html
 <script src="assets/app.js"></script>
 ~~~
 
-Browser có thể resolve khác nhau:
+Browsers resolve relative references differently depending on the trailing slash:
 
-- Trang `/shop/` → `/shop/assets/app.js`.
-- Trang `/shop` → `/assets/app.js`, vì `shop` trông như tên tài nguyên cuối.
+- Page `/shop/` → `/shop/assets/app.js`.
+- Page `/shop` → `/assets/app.js`, treating `shop` as a leaf resource name.
 
-Hãy có canonical policy rõ ràng cho `/shop` và `/shop/`. Kiểm tra các mã redirect 301/302/307/308, đặc biệt POST/PUT và cache.
+Maintain an explicit canonical redirect policy for `/shop` vs. `/shop/`. Test `301`/`302`/`307`/`308` behavior, especially with `POST`/`PUT` and caching.
 
-### 14.2. SPA có nhiều base path
+### 14.2. SPAs with configurable base paths
 
-React/Vue/Angular và build tool có thể có router basename, asset public path, API base URL và service-worker scope riêng. Đổi proxy prefix mà không đổi cấu hình này có thể hỏng lazy-load chunk, deep link hoặc trang login.
+React/Vue/Angular apps and bundlers have router basenames, asset public paths, API base URLs, and service-worker scopes. Changing a proxy prefix without updating those breaks lazy-loaded chunks, deep links, or login pages.
 
-Với SPA deep link `/shop/orders/12`, reload browser sẽ gửi request HTTP đến backend. Nếu server không có fallback được cấu hình, route client-side có thể 404. Fallback phải có kiểm soát, tránh nuốt API và static resource, không bỏ qua authorization.
+For SPA deep links like `/shop/orders/12`, browser reloads send HTTP requests to the backend. Without a configured fallback, client routes return `404`. Configure history fallbacks carefully so they never swallow APIs or static files and never bypass authorization.
 
-## 15. OAuth/OIDC, SSO và URL callback
+## 15. OAuth/OIDC, SSO, and callback URLs
 
-OAuth/OIDC/SAML thường đăng ký callback URL chính xác tại identity provider. Ví dụ:
+OAuth/OIDC/SAML providers enforce exact registered callback URLs. Example:
 
 ~~~text
-Đã đăng ký:
+Registered:
 https://shop.example.test/shop/login/oauth2/code/idp
 
-Bị application sinh sai:
+Generated wrongly by app:
 http://tomcat.internal:8080/shop/login/oauth2/code/idp
 
-Hoặc sau đổi prefix public:
+Or after public prefix change:
 https://shop.example.test/shop/login/oauth2/code/idp
-(thực tế public phải là /store/...)
+(when public route actually expects /store/...)
 ~~~
 
-Các chỗ cần rà soát:
+Checklist of places to review:
 
 - Login redirect URI.
-- Logout/post-logout URL.
-- Callback cho OAuth/OIDC/SAML.
-- Password reset và email link.
-- Cookie `SameSite` liên quan cross-site auth.
-- CSRF state/session cookie.
-- Webhook callback URL.
-- Application base URI của framework.
+- Logout / post-logout URLs.
+- OAuth/OIDC/SAML callbacks.
+- Password-reset and email links.
+- Cookie `SameSite` settings for cross-site auth flows.
+- CSRF state/session cookies.
+- Webhook callback URLs.
+- Framework application base URI.
 
-Không dùng `X-Forwarded-Host` hoặc `X-Forwarded-Prefix` chưa xác thực để xây link nhạy cảm.
+Never build sensitive links from unverified `X-Forwarded-Host` or `X-Forwarded-Prefix` headers.
 
-## 16. Cân bằng tải nhiều Tomcat node
+## 16. Load balancing across multiple Tomcat nodes
 
-Một load balancer có thể phân phối:
+A load balancer may distribute traffic as:
 
 ~~~mermaid
 flowchart LR
     C["Browser /shop/*"] --> L["Load balancer"]
     L --> A["Tomcat A: /shop"]
     L --> B["Tomcat B: /shop"]
-    A --> S["Session store/replication nếu cần"]
+    A --> S["Session store/replication if needed"]
     B --> S
 ~~~
 
-Tất cả node phải nhất quán về:
+All nodes must stay identical across:
 
 - Context path.
-- WAR version/feature compatibility.
-- Health endpoint và readiness semantics.
+- WAR version / feature compatibility.
+- Health endpoints and readiness semantics.
 - Cookie/session settings.
 - Proxy-aware scheme/host/port.
-- Session affinity hoặc session replication/shared store.
-- Redirect, static asset và API base.
+- Session affinity or session replication/shared store.
+- Redirects, static assets, and API bases.
 
-Nếu node A có `/shop` còn B có `/store`, lỗi 404 có thể xuất hiện từng lúc theo thuật toán cân bằng tải.
+If node A serves `/shop` while node B serves `/store`, intermittent `404`s appear depending on LB routing.
 
-### 16.1. Drain khi deploy
+### 16.1. Draining during deploys
 
-1. Đưa một node khỏi load balancer.
-2. Cho request đang chạy hoàn tất trong thời hạn được đặt.
-3. Deploy WAR đúng Context, đợi startup và kiểm tra readiness.
-4. Kiểm tra redirect, login/cookie, assets và callback.
-5. Đưa node trở lại pool khi PASS.
-6. Lặp với các node khác; theo dõi session behavior và latency.
+1. Remove one node from the load balancer.
+2. Let in-flight requests finish within a bounded window.
+3. Deploy the WAR to the exact Context, wait for startup, and verify readiness.
+4. Test redirects, login/cookies, assets, and callbacks.
+5. Return the node to the pool once checks PASS.
+6. Repeat for remaining nodes while monitoring session behavior and latency.
 
-Một 200 từ Tomcat Connector không đủ để chứng minh ứng dụng đã sẵn sàng.
+A `200` from the Tomcat Connector alone does not prove the app is ready.
 
-## 17. WebSocket đi qua proxy và prefix
+## 17. WebSockets through proxies and prefixes
 
-Tomcat có thể phục vụ WebSocket endpoint như `/shop/ws`. Khi browser dùng HTTPS, kết nối WebSocket từ frontend thường dùng `wss://`.
+Tomcat can serve WebSocket endpoints such as `/shop/ws`. When browsers use HTTPS, frontend WebSocket connections normally use `wss://`.
 
-Nginx hỗ trợ nâng cấp HTTP/1.1 bằng headers thích hợp:
+Nginx handles HTTP/1.1 upgrades with the right headers:
 
 ~~~nginx
-# Khối map thuộc scope http, không nằm trong location.
+# map belongs in http scope, not inside location.
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
@@ -708,157 +708,157 @@ server {
 }
 ~~~
 
-Chọn timeout theo heartbeat/lifecycle thực tế, không bật tùy tiện. Nếu public URL đổi `/store/ws` nhưng backend là `/shop/ws`, proxy và frontend phải đồng bộ cả path lẫn scheme. Không kỳ vọng redirect HTTP tự sửa WebSocket handshake một cách ổn định.
+Set timeouts around actual heartbeat/lifecycle behavior rather than arbitrarily. If the public URL uses `/store/ws` while the backend uses `/shop/ws`, align both path and scheme across proxy and frontend. Do not rely on HTTP redirects to repair WebSocket handshakes reliably.
 
-## 18. Tomcat RewriteValve khác reverse proxy rewrite
+## 18. Tomcat `RewriteValve` vs. reverse proxy rewrites
 
-Tomcat có `org.apache.catalina.valves.rewrite.RewriteValve` để thực hiện rewrite/redirect ở cấp container. Đừng nhầm nó với:
+Tomcat provides `org.apache.catalina.valves.rewrite.RewriteValve` for container-level rewrites/redirects. Do not confuse it with:
 
-- `ProxyPass` hoặc Nginx `proxy_pass`: rewrite ở reverse proxy.
-- Framework router: mapping trong ứng dụng.
-- Servlet URL encoding: có thể gắn session ID vào URL khi tracking mode cho phép.
+- `ProxyPass` or Nginx `proxy_pass`: rewriting at the reverse proxy.
+- Framework routers: internal application routing.
+- Servlet URL encoding: embedding session IDs in URLs when tracking modes permit.
 
-Nếu proxy đã đổi `/store` → `/shop`, thêm RewriteValve đổi `/shop` → `/store` có thể tạo loop hoặc khiến Tomcat map nhầm Context.
+If the proxy already rewrites `/store` → `/shop`, adding a `RewriteValve` rewriting `/shop` → `/store` can create loops or break Context mapping.
 
-Trước khi dùng RewriteValve:
+Before using `RewriteValve`:
 
-1. Xác định Valve đặt ở Host hay Context.
-2. Xác định rule nhận path dạng nào tại scope đó.
-3. Xác định điều kiện, thứ tự, query string và redirect semantics.
-4. Kiểm tra login/security constraints và static resource.
-5. Không copy cú pháp Apache `mod_rewrite` mà không đối chiếu tài liệu Tomcat.
-6. Viết regression test xuyên qua cả proxy và container.
+1. Decide whether the Valve belongs on `Host` or `Context`.
+2. Verify what path format rules receive at that scope.
+3. Verify conditions, ordering, query strings, and redirect semantics.
+4. Test login/security constraints and static assets.
+5. Never copy Apache `mod_rewrite` syntax blindly without checking Tomcat docs.
+6. Write regression tests covering both proxy and container together.
 
-Ưu tiên một nơi làm chủ mapping canonical thay vì đặt nhiều bộ rewrite không có người chịu trách nhiệm.
+Prefer one canonical mapping owner rather than stacking unowned rewrite rules.
 
-## 19. Bảo mật khi proxy và Tomcat chuẩn hóa URL khác nhau
+## 19. Security risks when proxy and Tomcat normalize URLs differently
 
-Các dấu `..`, percent encoding và path parameter có thể được xử lý khác nhau:
+Dot segments (`..`), percent-encoding, and path parameters can be parsed differently across hops:
 
-| URI ví dụ trong lab | Rủi ro |
+| Lab probe URI | Risk |
 |---|---|
 | `/shop/../admin` | Dot-segment normalization |
-| `/shop/%2e%2e/admin` | Encoded dot |
-| `/shop/a%2fb` | Encoded slash đổi ranh giới segment |
+| `/shop/%2e%2e/admin` | Encoded dots |
+| `/shop/a%2fb` | Encoded slash shifting segment boundaries |
 | `/shop/a%5cb` | Backslash ambiguity |
-| `/shop//admin` | Double slash |
-| `/shop/..;v=1/admin` | Semicolon path parameter mismatch |
+| `/shop//admin` | Double slashes |
+| `/shop/..;v=1/admin` | Semicolon path-parameter mismatch |
 | `/shop/%252e%252e%252fadmin` | Double decoding |
-| `/SHOP/admin` | Case-sensitive/case-insensitive behavior |
-| `/shop;jsessionid=.../admin` | Session token trong path và mapping differences |
+| `/SHOP/admin` | Case-sensitive vs. case-insensitive matching |
+| `/shop;jsessionid=.../admin` | Path session token vs. route matching |
 
-Chỉ dùng probe ở lab hoặc hệ thống được phép kiểm thử. Cấu hình Tomcat HTTP Connector như `allowBackslash`, `encodedSolidusHandling` và `encodedReverseSolidusHandling` cần phù hợp với policy proxy. Nếu proxy chặn route trên chuỗi chưa normalize nhưng Tomcat map sang tài nguyên khác, có thể phát sinh bypass.
+Run such probes strictly in authorized labs or test environments. Align Tomcat HTTP Connector options like `allowBackslash`, `encodedSolidusHandling`, and `encodedReverseSolidusHandling` with your proxy's policy. If the proxy enforces route rules on unnormalized paths while Tomcat resolves a different resource, authorization bypasses can occur.
 
-**Đừng dùng quy tắc proxy path làm lớp authorization duy nhất.** Resource nhạy cảm phải có role/ACL check ở container hoặc ứng dụng, và Manager/Host Manager phải nằm sau network control riêng.
+**Never rely on proxy path rules as your sole authorization control.** Sensitive resources must enforce role/ACL checks inside the container or application, and Manager/Host Manager must sit behind dedicated network controls.
 
-## 20. Header forwarding trong topology nhiều proxy
+## 20. Header forwarding in multi-proxy topologies
 
-Topology có thể gồm:
+Topologies may look like:
 
 ~~~text
 Browser -> CDN -> WAF -> Ingress -> Nginx -> Tomcat
 ~~~
 
-Các header thường gặp:
+Common headers:
 
-| Header | Mục đích | Điều cần nhớ |
+| Header | Purpose | Key reminder |
 |---|---|---|
-| `X-Forwarded-For` | Client/proxy IP chain | Chỉ tin hop đã xác minh |
-| `X-Forwarded-Proto` | Client scheme | Edge phải đặt lại theo kết nối đã xác thực |
-| `X-Forwarded-Host` | Public host | Kiểm soát host allowlist, tránh header injection |
-| `X-Forwarded-Port` | Public port | Đồng bộ scheme và origin |
-| `X-Forwarded-Prefix` | Prefix public theo một số framework | Tomcat không tự biến nó thành Context path |
-| `Forwarded` | Chuẩn RFC 7239 | Hỗ trợ tùy proxy/framework/config |
+| `X-Forwarded-For` | Client/proxy IP chain | Trust only verified hops |
+| `X-Forwarded-Proto` | Client scheme | Edge must overwrite from verified connection |
+| `X-Forwarded-Host` | Public host | Enforce host allowlists; prevent header injection |
+| `X-Forwarded-Port` | Public port | Stay aligned with scheme and origin |
+| `X-Forwarded-Prefix` | Public prefix for select frameworks | Tomcat does not turn it into Context path |
+| `Forwarded` | RFC 7239 standard | Support depends on proxy/framework/config |
 
-Nếu Nginx nhận `X-Forwarded-Proto` từ CDN có TLS rồi tự dùng `$scheme` của kết nối HTTP nội bộ, nó có thể ghi sai `http`. Nếu tin trực tiếp header từ Internet, lại có rủi ro spoofing. Cần mô hình edge trusted hop rõ ràng, ghi đè header ở biên không tin cậy và test từng chặng.
+If Nginx receives `X-Forwarded-Proto` from a TLS-terminating CDN and overwrites it using its internal HTTP `$scheme`, it mistakenly sends `http`. Conversely, blindly trusting Internet-facing headers enables spoofing. Define a clear trusted-hop model, overwrite untrusted headers at the boundary, and test hop by hop.
 
-## 21. Troubleshooting: tìm tầng nào đổi path
+## 21. Troubleshooting: locating which layer changed the path
 
-Khi gặp lỗi 404, mất login hoặc redirect loop, đối chiếu theo lớp:
+When hitting `404`s, login drops, or redirect loops, inspect layer by layer:
 
-| Tầng | Dữ liệu cần thu thập |
+| Layer | Data to collect |
 |---|---|
-| Browser | Address URL, `Location`, `Set-Cookie`, network waterfall, WS handshake |
-| CDN/WAF | Public URI, edge redirect/cache, status |
-| Proxy | URI nhận vào, upstream URI, upstream status, target node |
-| Tomcat | Context path, request scheme/name/port, Context startup log |
-| App | Servlet mapping, base URL, route, release ID |
+| Browser | Address bar URL, `Location`, `Set-Cookie`, network waterfall, WS handshake |
+| CDN/WAF | Public URI, edge redirects/cache hits, status |
+| Proxy | Inbound URI, upstream URI, upstream status, target node |
+| Tomcat | Context path, request scheme/name/port, Context startup logs |
+| App | Servlet mapping, base URL, routes, release ID |
 | Session | Cookie name/path/domain, sticky routing/replication |
-| IdP | Redirect URI đã đăng ký và callback thực tế |
+| IdP | Registered redirect URI vs. live callback |
 | Deploy | WAR name, Context descriptor, version/digest |
 
-### 21.1. Bảng sự cố thường gặp
+### 21.1. Common failure table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách sửa |
+| Symptom | Likely cause | Fix |
 |---|---|---|
-| `/shop/` 404 nhưng Tomcat direct 200 | Proxy bỏ prefix, chuyển `/shop/x` thành `/x` | Kiểm tra URI trong `proxy_pass` |
-| `/shop` và `/shop/` khác nhau | Trailing slash và relative asset URL | Canonical redirect có kiểm soát |
-| HTML 200, JS/CSS 404 | Asset path hardcode hoặc SPA base sai | Dùng public base/context-aware paths |
-| Login vòng lặp | Cookie Path/Domain/Secure/SameSite không khớp | Kiểm tra `Set-Cookie` và `Cookie` |
-| Redirect về `http://...:8080` | Tomcat chưa proxy-aware | RemoteIpValve/Connector và trusted headers |
-| Redirect về `/shop` khi public `/store` | Context path nội bộ khác prefix | Đổi Context hoặc cấu hình external base URL |
-| OAuth callback mismatch | Wrong public scheme/host/path | Chỉnh callback/SSO base URL |
-| WebSocket 400/404 | Sai path hoặc thiếu Upgrade headers | Kiểm tra wss/route/Upgrade |
-| Lỗi xuất hiện ngẫu nhiên | Node có Context path/version khác nhau | So sánh mọi node và affinity |
-| Nhiều JSESSIONID cùng host | Cookie Path/name va chạm | Thiết kế isolation và cleanup cookie |
-| Redirect loop | Proxy/app đổi slash, scheme hoặc prefix ngược nhau | Phân tích từng `Location` |
-| Route admin bị bypass | URL normalization không thống nhất | Kiểm tra authorization cuối, proxy/Tomcat config |
+| `/shop/` returns 404 via proxy, 200 directly | Proxy strips prefix, turning `/shop/x` into `/x` | Fix URI on `proxy_pass` |
+| `/shop` and `/shop/` behave differently | Trailing slash and relative asset URLs | Controlled canonical redirect |
+| HTML returns 200, JS/CSS return 404 | Hardcoded root asset paths or wrong SPA base | Use public base / context-aware paths |
+| Login loops | Cookie `Path`/`Domain`/`Secure`/`SameSite` mismatch | Inspect `Set-Cookie` and `Cookie` |
+| Redirect to `http://...:8080` | Tomcat not proxy-aware | `RemoteIpValve`/Connector and trusted headers |
+| Redirect to `/shop` when public is `/store` | Internal Context differs from prefix | Align Context or configure external base URL |
+| OAuth callback mismatch | Wrong public scheme/host/path | Align callback/SSO base URL |
+| WebSocket 400/404 | Wrong path or missing `Upgrade` headers | Check `wss`/route/`Upgrade` |
+| Intermittent failures | Nodes have divergent Context paths/versions | Compare all nodes and check affinity |
+| Multiple `JSESSIONID`s on same host | Cookie `Path`/name collision | Isolate paths and clean up cookies |
+| Redirect loops | Proxy and app fight over slash, scheme, or prefix | Trace every `Location` header |
+| Admin route bypassed | URL normalization mismatch | Enforce final authorization in app; align proxy/Tomcat configs |
 
-Không ghi raw cookie, Authorization, session ID hoặc query chứa token vào báo cáo chẩn đoán.
+Never include raw cookies, `Authorization`, session IDs, or tokenized queries in diagnostic reports.
 
-### 21.2. Quan sát redirect bằng curl
+### 21.2. Inspecting redirects with `curl`
 
 ~~~bash
-# Không bỏ xác minh TLS.
+# Do not skip TLS verification.
 curl --head --silent --show-error \
   https://shop.example.test/shop/
 
 curl --location --verbose \
   https://shop.example.test/shop/
 
-# Test URI normalization: chỉ trong lab được phép.
+# URI normalization test: authorized labs only.
 curl --path-as-is --include \
   https://shop.example.test/shop/../admin
 ~~~
 
-`curl -k`/`--insecure` không nên dùng để hợp thức hóa certificate lỗi trong production.
+Never use `curl -k`/`--insecure` to excuse invalid certificates in production.
 
-## 22. Rollout khi đổi public prefix
+## 22. Rolling out a public prefix change
 
-Giả sử yêu cầu đổi từ `/shop` sang `/store`.
+Suppose requirements change the public prefix from `/shop` to `/store`.
 
-### 22.1. Ba phương án
+### 22.1. Three strategies
 
-**A. Đổi Context để khớp public.** Deploy WAR/descriptor ở `/store` và để proxy giữ nguyên prefix. Dễ vận hành lâu dài, nhưng phải kiểm tra những client đang dùng URL cũ.
+**A. Change Context to match public.** Deploy the WAR/descriptor at `/store` and have the proxy pass prefixes unchanged. Simplest long-term operations, though legacy client URLs must be accounted for.
 
-**B. Giữ Context và cấu hình external prefix.** Proxy map `/store` → `/shop`, ứng dụng/framework phải tạo mọi link/redirect/cookie theo `/store`. Phức tạp hơn, đặc biệt với JSP, SPA và SSO.
+**B. Keep Context and configure external prefix.** Proxy maps `/store` → `/shop`, while app/framework builds all links, redirects, and cookies under `/store`. More complex, especially across JSPs, SPAs, and SSO.
 
-**C. Tạo compatibility redirect.** Chuyển dần URL cũ sang public path mới. Chú ý cache 301/308 lâu dài, POST/PUT, webhook không theo redirect và session đang hoạt động.
+**C. Add compatibility redirects.** Gradually steer old URLs to the new public path. Watch out for permanent `301`/`308` caching, `POST`/`PUT`/webhooks that ignore redirects, and active sessions.
 
-### 22.2. Trình tự an toàn
+### 22.2. Safe rollout sequence
 
-1. Liệt kê mọi public route, callback, asset và client integration.
-2. Quyết định canonical origin/prefix và ai sở hữu mapping.
-3. Chuẩn bị bản cập nhật proxy/app/IdP/cookie nhất quán.
-4. Deploy staging gần production với TLS và proxy chain thật.
-5. Kiểm thử redirect, session, deep-link, API, WS và security.
-6. Dùng canary/rolling rollout với các node cùng Context/version.
-7. Có artifact và proxy config rollback, cân nhắc session migration.
-8. Theo dõi 3xx/4xx/5xx, login failure, callback và asset load.
-9. Xác minh alias/redirect cũ trước khi xóa.
-10. Cập nhật runbook và ma trận route cho đội vận hành.
+1. Inventory every public route, callback, asset, and client integration.
+2. Decide canonical origin/prefix and mapping ownership.
+3. Prepare coordinated proxy/app/IdP/cookie updates.
+4. Deploy to production-like staging with real TLS and proxy chains.
+5. Verify redirects, sessions, deep links, APIs, WebSockets, and security.
+6. Use canary/rolling rollout keeping nodes consistent on Context/version.
+7. Retain rollback artifacts/proxy configs and plan session transition.
+8. Monitor 3xx/4xx/5xx, login errors, callbacks, and asset loads.
+9. Verify legacy aliases/redirects before retiring them.
+10. Update operations runbooks and route matrices.
 
-## 23. Bài lab: quan sát Context path dưới proxy
+## 23. Lab: observing Context paths behind a proxy
 
-Dùng Tomcat 10.1, Java 17/21 và Nginx trong lab. Triển khai `shop.war` với các endpoint:
+Use Tomcat 10.1, Java 17/21, and Nginx in a lab. Deploy `shop.war` exposing:
 
-- `/shop/`: trang HTML chứa link `cart` và static assets.
-- `/shop/login`: redirect thử nghiệm và cookie session test.
-- `/shop/assets/app.js`: tài nguyên tĩnh.
+- `/shop/`: HTML page containing a `cart` link and static assets.
+- `/shop/login`: test redirect and session cookie endpoint.
+- `/shop/assets/app.js`: static asset.
 - `/shop/health/ready`: readiness endpoint.
-- `/shop/debug-path`: chỉ in scheme/name/port/Context path, không in token.
+- `/shop/debug-path`: prints only scheme/name/port/Context path—never tokens.
 
-### Bước 1: Servlet quan sát an toàn trong lab
+### Step 1: Safe lab observation Servlet
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -885,9 +885,9 @@ public class PathDebugServlet extends HttpServlet {
 }
 ~~~
 
-Đây chỉ là endpoint chẩn đoán lab. Không public nó trong production.
+This is a lab-only diagnostic endpoint. Never expose it in production.
 
-### Bước 2: Giữ prefix đúng
+### Step 2: Keep matching prefix
 
 ~~~nginx
 location /shop/ {
@@ -897,7 +897,7 @@ location /shop/ {
 }
 ~~~
 
-Khi Tomcat proxy-aware, kết quả mong đợi:
+With proxy-aware Tomcat, expected output:
 
 ~~~text
 scheme=https
@@ -908,9 +908,9 @@ context=/shop
 servlet=/debug-path
 ~~~
 
-Nếu còn `http`/`8080`, rà soát forwarded metadata và Connector. Nếu dùng `ROOT.war`, Context path là chuỗi rỗng.
+If `http`/`8080` appears, inspect forwarded metadata and Connector config. If deployed as `ROOT.war`, `context` is empty string.
 
-### Bước 3: Tạo trường hợp prefix khác
+### Step 3: Introduce a mismatched prefix
 
 ~~~nginx
 location /store/ {
@@ -918,11 +918,11 @@ location /store/ {
 }
 ~~~
 
-Truy cập `/store/debug-path`. Tomcat vẫn trả `context=/shop`. Quan sát HTML link, cookie Path và redirect; ghi lại vị trí còn chứa `/shop` công khai.
+Visit `/store/debug-path`. Tomcat still returns `context=/shop`. Inspect HTML links, cookie `Path`, and redirects; note every place still leaking `/shop`.
 
-### Bước 4: Sửa theo phương án rõ ràng
+### Step 4: Fix cleanly
 
-Thử deploy WAR với Context `/store` và chỉnh proxy:
+Redeploy the WAR at Context `/store` and align the proxy:
 
 ~~~nginx
 location /store/ {
@@ -930,9 +930,9 @@ location /store/ {
 }
 ~~~
 
-Nếu muốn giữ backend `/shop`, phải thử framework external-base-URL handling và kiểm tra toàn bộ response thay vì chỉ thêm header `X-Forwarded-Prefix`.
+If keeping backend `/shop`, configure and test your framework's external-base-URL support across all responses rather than merely sending `X-Forwarded-Prefix`.
 
-### Bước 5: Kiểm tra response, session và security
+### Step 5: Verify responses, sessions, and security
 
 ~~~bash
 curl --include --silent --show-error \
@@ -941,96 +941,95 @@ curl --include --silent --show-error \
 curl --location --verbose \
   https://shop.example.test/store/login
 
-# Probe chỉ thực hiện trên lab có phép.
+# Probe only in authorized labs.
 curl --path-as-is --include \
   https://shop.example.test/store/../admin
 ~~~
 
-Dùng browser Developer Tools để xem `Location`, `Set-Cookie`, `Cookie`, asset, WebSocket và OAuth callback nếu có. Redact session ID khi lưu kết quả.
+Use browser DevTools to verify `Location`, `Set-Cookie`, `Cookie`, assets, WebSockets, and OAuth callbacks. Redact session IDs before saving outputs.
 
-### Bước 6: Ma trận nghiệm thu
+### Step 6: Acceptance matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| `/store` và `/store/` | Canonical URL đúng, không loop |
-| Deep-link | Không mất Context/public prefix |
-| Redirect | `Location` theo public origin/path |
-| HTML link và form | Không trỏ vào backend prefix |
-| CSS/JS/chunk | 200 và content type đúng |
-| Login/logout | Cookie Path/Domain/Secure phù hợp |
-| SSO | Redirect/callback URI đúng |
-| WebSocket | `wss://` và path đúng |
-| Nhiều Tomcat node | Cùng Context path, release ID |
-| URL encoded/traversal | Không bypass route/authorization |
-| Readiness/rollback | Có kế hoạch và test PASS |
+| `/store` and `/store/` | Valid canonical URL, no loops |
+| Deep links | No lost Context/public prefix |
+| Redirects | `Location` uses public origin/path |
+| HTML links and forms | Never point to backend prefix |
+| CSS/JS/chunks | `200` with right Content-Type |
+| Login/logout | Accurate cookie `Path`/`Domain`/`Secure` |
+| SSO | Accurate redirect/callback URI |
+| WebSocket | Accurate `wss://` and path |
+| Multiple Tomcat nodes | Identical Context path and release ID |
+| Encoded URLs/traversal | No route or authorization bypass |
+| Readiness/rollback | Plan exists and tests PASS |
 
-## 24. Checklist production
+## 24. Production checklist
 
-### URL, proxy và Tomcat
+### URLs, proxy, and Tomcat
 
-- [ ] Canonical public origin và prefix được ghi trong release/config.
-- [ ] Context path xác nhận trên mọi node, bao gồm ROOT nếu có.
-- [ ] `proxy_pass`/`ProxyPass` được kiểm tra chính xác cả dấu slash cuối.
-- [ ] Nếu public prefix khác Context, app/framework tạo response URL đúng public path.
-- [ ] Không có rewrite kép gây loop hoặc map nhầm Context.
-- [ ] Proxy không expose Manager/Host Manager ngoài mạng quản trị.
-- [ ] Encoded separator, semicolon và path normalization được kiểm thử.
+- [ ] Canonical public origin and prefix documented in release/config.
+- [ ] Context path verified on every node, including `ROOT` if applicable.
+- [ ] `proxy_pass`/`ProxyPass` checked carefully including trailing slashes.
+- [ ] If public prefix differs from Context, app/framework builds response URLs for public paths.
+- [ ] No double rewrites causing loops or broken Context mappings.
+- [ ] Proxy does not expose Manager/Host Manager outside management networks.
+- [ ] Encoded separators, semicolons, and path normalization tested.
 
-### Scheme, host và security
+### Scheme, host, and security
 
-- [ ] HTTPS có chứng chỉ hợp lệ tại public origin.
-- [ ] `getScheme()`, `isSecure()`, `getServerName()`, `getServerPort()` phản ánh giá trị mong đợi.
-- [ ] Proxy ghi đè forwarded headers từ client không tin cậy.
-- [ ] `RemoteIpValve`/Connector proxy attributes phù hợp topology.
-- [ ] Host allowlist ngăn host-header injection.
-- [ ] `X-Forwarded-Prefix` không được coi là tự thay Context path.
-- [ ] Có authorization ở application/container, không chỉ proxy route.
+- [ ] Public origin uses HTTPS with valid certificates.
+- [ ] `getScheme()`, `isSecure()`, `getServerName()`, `getServerPort()` match expected public values.
+- [ ] Proxy overwrites forwarded headers from untrusted clients.
+- [ ] `RemoteIpValve` / Connector proxy attributes fit topology.
+- [ ] Host allowlist blocks host-header injection.
+- [ ] `X-Forwarded-Prefix` is never assumed to change Context path automatically.
+- [ ] Authorization enforced at application/container, not just proxy routes.
 
-### Response và session
+### Responses and sessions
 
-- [ ] `Location` không chứa backend host/port/path.
-- [ ] Cookie `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite` chính xác.
-- [ ] Không dùng URL session rewriting để sửa cookie lỗi.
-- [ ] HTML, form, JS API base và SPA router đúng public prefix.
-- [ ] OAuth/SSO callback và logout URL đã kiểm thử.
-- [ ] WebSocket endpoint, Upgrade headers và timeout phù hợp.
-- [ ] CDN/cache không lưu link chứa internal path hoặc session token.
+- [ ] `Location` never leaks backend host/port/path.
+- [ ] Cookie `Path`, `Domain`, `Secure`, `HttpOnly`, and `SameSite` are accurate.
+- [ ] URL session rewriting is not used to mask broken cookie paths.
+- [ ] HTML, forms, JS API bases, and SPA routers use the right public prefix.
+- [ ] OAuth/SSO callbacks and logout URLs tested.
+- [ ] WebSocket endpoints, `Upgrade` headers, and timeouts align.
+- [ ] CDNs/caches never store internal paths or session tokens.
 
-### Release và vận hành
+### Releases and operations
 
-- [ ] Node backend dùng Context/version thống nhất.
-- [ ] Sticky session/replication được thiết kế độc lập với path rewrite.
-- [ ] Có canary, drain, health check, smoke test và rollback.
-- [ ] Log và metric phân biệt route public, upstream, target node mà không lộ token.
-- [ ] Ma trận test URL/slash/prefix và runbook được duy trì khi nâng cấp proxy/Tomcat.
+- [ ] Backend nodes run uniform Contexts and versions.
+- [ ] Sticky sessions/replication designed independently from path rewrites.
+- [ ] Canary, drain, health checks, smoke tests, and rollback in place.
+- [ ] Logs and metrics capture public route, upstream, and target node without leaking tokens.
+- [ ] URL/slash/prefix test matrix and runbook maintained across proxy/Tomcat upgrades.
 
-## 25. Kết quả cần đạt sau bài học
+## 25. Outcomes to achieve after this lesson
 
-Người học cần có thể:
+Learners should be able to:
 
-1. Phân biệt public origin, public prefix, Tomcat Context path, Servlet mapping và path info.
-2. Suy ra Context thông thường từ tên WAR/descriptor, hiểu ROOT và parallel deployment.
-3. Dự đoán request URI của Nginx `proxy_pass` có và không có URI phía sau upstream.
-4. Cấu hình Apache `ProxyPass`/`ProxyPassReverse` đúng scope và hiểu giới hạn khi sửa response.
-5. Căn chỉnh scheme/host/port qua `RemoteIpValve` hoặc Connector proxy attributes.
-6. Giải thích vì sao `X-Forwarded-Prefix` không mặc định sửa `getContextPath()`.
-7. Kiểm tra redirect, cookie Path, asset, SPA, SSO callback và WebSocket khi chuyển prefix.
-8. Phân biệt rewrite với load balancing, sticky session và session replication.
-9. Nhận diện URL normalization mismatch và bảo vệ authorization ở điểm phục vụ resource.
-10. Xây ma trận nghiệm thu, rollout và rollback khi đổi Context path trong production.
+1. Distinguish public origin, public prefix, Tomcat Context path, Servlet mapping, and path info.
+2. Infer standard Contexts from WAR/descriptor names, understanding `ROOT` and parallel deployment.
+3. Predict request URIs produced by Nginx `proxy_pass` with and without upstream URIs.
+4. Configure Apache `ProxyPass`/`ProxyPassReverse` accurately and know their limits on response bodies.
+5. Align scheme/host/port via `RemoteIpValve` or Connector proxy attributes.
+6. Explain why `X-Forwarded-Prefix` does not alter `getContextPath()` by default.
+7. Verify redirects, cookie `Path`, assets, SPAs, SSO callbacks, and WebSockets across prefix shifts.
+8. Separate path rewriting from load balancing, sticky sessions, and session replication.
+9. Recognize URL normalization mismatches and enforce authorization at the resource layer.
+10. Build acceptance matrices, rollouts, and rollbacks when changing Context paths in production.
 
-Điều cần nhớ: **Proxy chuyển request đến đúng Servlet chỉ giải quyết một nửa bài toán.** Ứng dụng còn phải trả về mọi URL, redirect và cookie theo public path mà trình duyệt thực sự sử dụng, với quyền truy cập và chính sách mạng nhất quán trên mọi node.
+Key reminder: **Having the proxy route inbound requests to the right Servlet solves only half the problem.** The application must also emit every URL, redirect, and cookie for the public path browsers actually visit, backed by consistent access controls and network policies across all nodes.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 — Proxy Support How-To](https://tomcat.apache.org/tomcat-10.1-doc/proxy-howto.html): proxyName, proxyPort, scheme/secure và proxy integration.
-- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): appBase, autoDeploy và Host behavior.
-- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context descriptors và session cookie.
-- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): request parsing và proxy attributes.
-- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): RemoteIpValve và trusted proxy handling.
-- [Apache Tomcat 10.1 — Rewrite Valve](https://tomcat.apache.org/tomcat-10.1-doc/rewrite.html): rule rewrite và redirect trong container.
+- [Apache Tomcat 10.1 — Proxy Support How-To](https://tomcat.apache.org/tomcat-10.1-doc/proxy-howto.html): `proxyName`, `proxyPort`, `scheme`/`secure`, and proxy integration.
+- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): `appBase`, `autoDeploy`, and Host behavior.
+- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context descriptors and session cookies.
+- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): request parsing and proxy attributes.
+- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): `RemoteIpValve` and trusted proxy handling.
+- [Apache Tomcat 10.1 — Rewrite Valve](https://tomcat.apache.org/tomcat-10.1-doc/rewrite.html): container-level rewrite and redirect rules.
 - [Apache Tomcat 10.1 — Cluster How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html): node/session routing.
-- [Nginx — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): proxy_pass, proxy_redirect, proxy_cookie_path.
-- [Apache HTTP Server 2.4 — mod_proxy](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html): ProxyPass, ProxyPassReverse, cookie Path rewriting.
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Context path, Servlet mapping và redirect behavior.
-
+- [Nginx — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_pass`, `proxy_redirect`, `proxy_cookie_path`.
+- [Apache HTTP Server 2.4 — mod_proxy](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html): `ProxyPass`, `ProxyPassReverse`, cookie `Path` rewriting.
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): Context path, Servlet mapping, and redirect behavior.

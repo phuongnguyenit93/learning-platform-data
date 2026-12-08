@@ -1,39 +1,39 @@
-# Tái sử dụng ca sử dụng từ HTTP, tác vụ nền, CLI hoặc xử lý theo lô
+# Reusing Use Cases from HTTP, Background Jobs, CLI, or Batch Processing
 
-Trong chương **Tầng ứng dụng**, bài học này tập trung vào cách nhiều điểm khởi đầu khác nhau cùng sử dụng một ca sử dụng của ứng dụng. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là tổ chức phần mềm theo kiến trúc phân tầng: tầng trình bày tiếp nhận tương tác bên ngoài, tầng ứng dụng điều phối ca sử dụng, thành phần nghiệp vụ bảo vệ quy tắc và tầng truy cập dữ liệu làm việc với cơ chế lưu trữ.
+In the **Application Layer** chapter, this lesson focuses on how multiple entry points share a single application use case. Within the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, the goal is organizing software using layered architecture: the presentation layer receives external interactions, the application layer orchestrates use cases, business components protect rules, and the data access layer works with storage mechanisms.
 
-Một chức năng nghiệp vụ có thể được kích hoạt bởi request HTTP, lịch chạy tự động, lệnh dòng lệnh (CLI), message hoặc một tệp dữ liệu cần xử lý theo lô. Nếu mỗi cách khởi chạy tự viết lại quy tắc và trình tự xử lý, hệ thống sẽ có nhiều phiên bản của cùng một hành vi. Khi quy tắc thay đổi, các phiên bản đó dễ lệch nhau. Tầng ứng dụng giải quyết vấn đề bằng cách cung cấp hợp đồng ca sử dụng để các adapter đầu vào khác nhau gọi chung.
+A business capability may be triggered by an HTTP request, a scheduled job, a command-line interface (CLI), a message, or a data file for batch processing. If each trigger re-implements the rules and processing sequence on its own, the system ends up with multiple versions of the same behavior. When rules change, those versions easily drift apart. The application layer solves this by providing a use case contract that different input adapters invoke in common.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ca sử dụng với giao thức hoặc cơ chế khởi chạy nó.
-- Thiết kế một hợp đồng ứng dụng có thể được gọi từ HTTP, tác vụ nền, CLI và batch.
-- Tổ chức các adapter để chuyển dữ liệu đầu vào và ngữ cảnh người gọi thành command phù hợp.
-- Xử lý nhất quán giao dịch, quyền truy cập, retry, idempotency và lỗi ở từng kiểu khởi chạy.
-- Kiểm thử ca sử dụng độc lập với adapter, đồng thời kiểm tra riêng việc ánh xạ của từng adapter.
+- Distinguish a use case from the protocol or mechanism that triggers it.
+- Design an application contract callable from HTTP, background jobs, CLI, and batch processing.
+- Organize adapters to translate input data and caller context into appropriate commands.
+- Handle transactions, access permissions, retries, idempotency, and errors consistently across trigger types.
+- Test use cases independently of adapters while separately verifying each adapter's mapping.
 
-## 1. Ca sử dụng độc lập với điểm khởi đầu
+## 1. Use Cases Are Independent of Entry Points
 
-Ca sử dụng mô tả một mục tiêu mà ứng dụng cần thực hiện, chẳng hạn phê duyệt đơn hàng, ghi nhận thanh toán, phát hành hóa đơn hoặc cập nhật hồ sơ. Nó không đồng nghĩa với một endpoint, một lệnh CLI hay một phương thức được bộ lập lịch gọi.
+A use case describes a goal the application must accomplish, such as approving an order, recording a payment, issuing an invoice, or updating a profile. It is not synonymous with an endpoint, a CLI command, or a method invoked by a scheduler.
 
-Ví dụ, mục tiêu **phê duyệt một đơn hàng** có thể được khởi chạy theo nhiều cách:
+For example, the goal of **approving an order** can be triggered in several ways:
 
-- Nhân viên gửi request HTTP từ màn hình quản trị.
-- Một tác vụ nền tự động xử lý những đơn đủ điều kiện sau thời hạn.
-- Nhân viên vận hành chạy lệnh CLI để xử lý một đơn cụ thể.
-- Một chương trình batch đọc danh sách mã đơn từ tệp và xử lý từng dòng.
+- A staff member sends an HTTP request from an admin screen.
+- A background job automatically processes eligible orders after a deadline.
+- An operator runs a CLI command to process a specific order.
+- A batch program reads a list of order IDs from a file and processes each line.
 
-Nếu cả bốn cách đều yêu cầu ứng dụng thực hiện cùng một hành vi phê duyệt, chúng nên gọi cùng hợp đồng ca sử dụng. Adapter chịu trách nhiệm hiểu cách nhận dữ liệu của nó, xác định người khởi chạy và chuyển dữ liệu thành đầu vào ứng dụng. Ca sử dụng chịu trách nhiệm điều phối quy trình và bảo đảm các quy tắc cần thiết được thực hiện.
+If all four paths ask the application to execute the exact same approval behavior, they should call the same use case contract. Each adapter is responsible for understanding how it receives data, identifying the initiator, and translating data into application inputs. The use case is responsible for orchestrating the workflow and ensuring required rules are enforced.
 
-Điều được tái sử dụng là **hành vi ứng dụng**, không phải request HTTP, controller, câu lệnh CLI hay định dạng tệp. Một tác vụ nền không cần gọi vòng lại endpoint HTTP của chính hệ thống. Nó có thể gọi trực tiếp hợp đồng ứng dụng trong cùng tiến trình. Tương tự, batch không nên sao chép logic phê duyệt vào vòng lặp đọc tệp.
+What is reused is **application behavior**, not HTTP requests, controllers, CLI commands, or file formats. A background job does not need to loop back and call the system's own HTTP endpoint. It can invoke the application contract directly in the same process. Likewise, a batch processor should not copy approval logic into its file-reading loop.
 
-Không nên ép hai yêu cầu khác ý nghĩa vào cùng một ca sử dụng chỉ vì chúng có vài bước giống nhau. Ví dụ, phê duyệt thủ công và tự động phê duyệt có thể có chính sách, thẩm quyền hoặc điều kiện khác nhau. Khi đó, chúng có thể là hai ca sử dụng riêng nhưng cùng gọi một quy tắc nghiệp vụ hoặc thành phần dùng chung. Chỉ dùng chung một hợp đồng khi mục tiêu và cam kết của thao tác thực sự giống nhau.
+Do not force two requests with different meanings into the same use case simply because they share a few steps. For instance, manual approval and auto-approval might have different policies, authority, or preconditions. In that case, they can be two separate use cases that call a shared business rule or common component. Share a single contract only when the operation's goal and guarantees are truly the same.
 
-## 2. Hợp đồng ca sử dụng trong tầng ứng dụng
+## 2. Use Case Contracts in the Application Layer
 
-Hợp đồng ứng dụng mô tả thao tác bằng ngôn ngữ của ứng dụng. Nó không nên phụ thuộc vào `HttpServletRequest`, `ResponseEntity`, `CommandLineRunner`, định dạng CSV hay annotation của bộ lập lịch.
+An application contract describes an operation in the language of the application. It should not depend on `HttpServletRequest`, `ResponseEntity`, `CommandLineRunner`, CSV formats, or scheduler annotations.
 
-Ví dụ, ca sử dụng phê duyệt đơn hàng có thể được biểu diễn như sau:
+For example, the approve-order use case can be expressed as follows:
 
 ~~~java
 import java.util.UUID;
@@ -57,11 +57,11 @@ public interface ApproveOrder {
 }
 ~~~
 
-`ApproveOrderCommand` chứa dữ liệu mà ca sử dụng cần: đơn hàng nào được phê duyệt, ai thực hiện và lý do. `ActorId` là định danh theo ngôn ngữ ứng dụng, không phải đối tượng principal của Spring Security. `ApprovalResult` mô tả kết quả theo ngữ nghĩa của ứng dụng, không phải HTTP response hay dòng xuất của CLI.
+`ApproveOrderCommand` holds the data the use case needs: which order is approved, who performs it, and the reason. `ActorId` is an identifier in the application's language, not a Spring Security principal object. `ApprovalResult` describes the outcome in application semantics, not an HTTP response or CLI output line.
 
-Không phải mọi ca sử dụng đều cần `actorId` hoặc `reason`. Chỉ đưa chúng vào command khi chúng có ý nghĩa đối với kiểm tra quyền, kiểm toán hoặc quy tắc nghiệp vụ. Các giá trị như mã tương quan, tenant hoặc thời điểm thực thi cũng chỉ nên được truyền vào khi ứng dụng thực sự cần; tránh biến command thành một túi chứa toàn bộ header và metadata của giao thức.
+Not every use case needs `actorId` or `reason`. Include them in the command only when they are meaningful for permission checks, auditing, or business rules. Values such as correlation ID, tenant, or execution timestamp should also be passed in only when the application actually needs them; avoid turning commands into bags carrying every protocol header and metadata field.
 
-Một triển khai dịch vụ ứng dụng có thể điều phối các thành phần như sau:
+An application service implementation can coordinate components like this:
 
 ~~~java
 import java.time.Clock;
@@ -97,33 +97,33 @@ class ApproveOrderService implements ApproveOrder {
 }
 ~~~
 
-Đây là ví dụ minh họa; `OrderRepository`, `ApprovalAuthorization`, `Order` và `Clock` là các kiểu thuộc hợp đồng hoặc mô hình mà dự án định nghĩa. Điểm chính là dịch vụ ứng dụng điều phối việc tải đơn, kiểm tra quyền, gọi hành vi nghiệp vụ và lưu kết quả trong một đơn vị công việc phù hợp. `@Transactional` là cách Spring thường được dùng để đặt ranh giới giao dịch cho thao tác lưu trữ cục bộ; dự án dùng framework khác có thể áp dụng cơ chế tương đương.
+This is an illustrative example; `OrderRepository`, `ApprovalAuthorization`, `Order`, and `Clock` are contract or model types defined by the project. The main point is that the application service orchestrates loading the order, checking permissions, invoking business behavior, and saving the result within an appropriate unit of work. `@Transactional` is how Spring typically sets transaction boundaries for local persistence operations; projects using other frameworks can apply an equivalent mechanism.
 
-Tầng ứng dụng không cần biết ai đã gửi HTTP, lệnh CLI có tên gì hay batch đang đọc tệp nào. Nó nhận command và thực hiện ca sử dụng theo hợp đồng đã định.
+The application layer does not need to know who sent an HTTP request, what the CLI command is named, or which file a batch job is reading. It receives a command and executes the use case per the defined contract.
 
-## 3. Sơ đồ nhiều adapter gọi chung một ca sử dụng
+## 3. Diagram of Multiple Adapters Sharing One Use Case
 
-Các adapter đầu vào chuyển dữ liệu riêng của chúng thành cùng một command:
+Input adapters convert their own data formats into the same command:
 
 ~~~mermaid
 flowchart TD
-    H[HTTP Controller] -->|ApproveOrderCommand| U[Hợp đồng ApproveOrder]
+    H[HTTP Controller] -->|ApproveOrderCommand| U[ApproveOrder contract]
     S[Scheduled Job] -->|ApproveOrderCommand| U
     C[CLI Command] -->|ApproveOrderCommand| U
-    B[Batch Importer] -->|ApproveOrderCommand cho từng dòng| U
+    B[Batch Importer] -->|ApproveOrderCommand per line| U
     U --> A[ApproveOrderService]
-    A --> P[Kiểm tra quyền và quy tắc nghiệp vụ]
+    A --> P[Check permissions and business rules]
     A --> R[OrderRepository]
-    R --> D[(Cơ sở dữ liệu)]
+    R --> D[(Database)]
 ~~~
 
-Trong ứng dụng phân tầng, các adapter thường thuộc vùng trình bày hoặc vùng tích hợp đầu vào; dịch vụ ca sử dụng thuộc tầng ứng dụng. Repository và adapter lưu trữ là các thành phần được tầng ứng dụng sử dụng qua hợp đồng phù hợp. Vị trí package hoặc module cụ thể có thể khác nhau, miễn là hướng phụ thuộc và quyền sở hữu hợp đồng được làm rõ.
+In a layered application, these adapters typically belong to the presentation area or inbound integration area; the use case service belongs to the application layer. Repositories and storage adapters are components used by the application layer through appropriate contracts. Specific package or module placements may vary, as long as dependency directions and contract ownership are clear.
 
-Các tầng logic này có thể chạy trong cùng một ứng dụng Spring. Việc có nhiều adapter đầu vào không bắt buộc phải tách thành nhiều dịch vụ hoặc tiến trình. Ngược lại, nếu sau này cần triển khai CLI hoặc worker ở tiến trình riêng, hợp đồng ứng dụng và cách trao đổi thông điệp có thể được đóng gói ở ranh giới phù hợp.
+These logical layers can run inside the same Spring application. Having multiple input adapters does not require splitting into multiple services or processes. Conversely, if you later need to deploy the CLI or worker in a separate process, the application contract and message exchange can be packaged at an appropriate boundary.
 
-## 4. Adapter HTTP: chuyển request thành command
+## 4. HTTP Adapter: Converting Requests into Commands
 
-Controller nhận dữ liệu theo hợp đồng HTTP, lấy danh tính đã xác thực và chuyển đổi thành command. Ví dụ:
+The controller receives data under the HTTP contract, obtains the authenticated identity, and converts it into a command. For example:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -162,13 +162,13 @@ class OrderApprovalController {
 }
 ~~~
 
-`OperatorPrincipal` là kiểu principal của ứng dụng được hệ thống bảo mật cung cấp sau khi xác thực. Controller không lấy `actorId` từ body do client tự khai báo. Nó chuyển dữ liệu HTTP thành command, gọi ca sử dụng rồi ánh xạ kết quả thành response. Controller không tự tải đơn, kiểm tra điều kiện phê duyệt hoặc ghi dữ liệu.
+`OperatorPrincipal` is an application principal type supplied by the security system after authentication. The controller does not take `actorId` from a client-declared body field. It converts HTTP data into a command, calls the use case, and maps the result into a response. The controller does not load orders, check approval conditions, or write data itself.
 
-HTTP adapter còn có thể kiểm tra cú pháp request và ánh xạ lỗi ứng dụng thành status code. Những chi tiết đó thuộc hợp đồng HTTP; chúng không nên làm thay đổi ý nghĩa của `ApproveOrderCommand`.
+The HTTP adapter can also validate request syntax and map application errors to status codes. Those details belong to the HTTP contract; they should not alter the meaning of `ApproveOrderCommand`.
 
-## 5. Adapter cho tác vụ nền và lịch chạy
+## 5. Adapter for Background Jobs and Schedules
 
-Một scheduled job có thể tìm các đơn đã đến hạn và gọi cùng ca sử dụng cho từng đơn. Việc tìm danh sách có thể được thực hiện qua một query/use case riêng, để job không truy cập trực tiếp bảng hoặc repository nội bộ:
+A scheduled job can find due orders and invoke the same use case for each order. Finding the list can be done via a separate query/use case so the job does not access internal tables or repositories directly:
 
 ~~~java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -204,15 +204,15 @@ class AutoApprovalJob {
 }
 ~~~
 
-`FindOrdersDueForApproval` là một hợp đồng đọc riêng, còn `ApproveOrder` thực hiện từng thao tác phê duyệt. Job chỉ điều phối lịch chạy và truyền danh tính hệ thống đã được cấu hình. Việc tự động phê duyệt chỉ phù hợp khi chính sách nghiệp vụ cho phép; không nên dùng actor hệ thống để bỏ qua các điều kiện hoặc quyền cần được kiểm tra.
+`FindOrdersDueForApproval` is a separate read contract, while `ApproveOrder` executes each approval operation. The job only orchestrates the schedule and passes the configured system identity. Auto-approval is only appropriate when business policy permits it; a system actor must not be used to bypass conditions or permissions that ought to be checked.
 
-Trong môi trường thật, job cần có giới hạn số bản ghi, phân trang hoặc checkpoint, ghi nhận kết quả và xử lý lỗi theo từng đơn. Nếu một đơn thất bại tạm thời, có thể lên lịch thử lại; lỗi do vi phạm quy tắc thường cần được ghi nhận để xử lý thay vì lặp vô hạn. Khi nhiều worker có thể chạy đồng thời, cần cơ chế nhận việc hoặc khóa phù hợp để tránh xử lý cạnh tranh.
+In a production environment, the job needs record limits, pagination or checkpoints, outcome recording, and per-order error handling. If an order fails transiently, a retry can be scheduled; errors caused by rule violations typically need to be recorded for handling rather than retried infinitely. When multiple workers can run concurrently, an appropriate work-claiming or locking mechanism is needed to prevent racing execution.
 
-Tác vụ nền có thể được kích hoạt bởi scheduler, message broker hoặc một sự kiện nội bộ. Adapter tương ứng vẫn chuyển thông điệp thành command của ca sử dụng. Với message có khả năng được giao lại, cần giả định rằng cùng một thông điệp có thể đến nhiều lần và thiết kế thao tác an toàn khi lặp.
+Background jobs can be triggered by a scheduler, message broker, or internal event. The corresponding adapter still converts the message into a use case command. For messages that may be redelivered, assume the same message can arrive multiple times and design the operation to be safe when repeated.
 
-## 6. Adapter CLI: chuyển đối số thành command
+## 6. CLI Adapter: Converting Arguments into Commands
 
-CLI thường nhận mã đơn và lý do từ đối số hoặc prompt tương tác. Sau khi kiểm tra cú pháp và xác định người vận hành, adapter gọi cùng hợp đồng:
+A CLI typically receives order ID and reason from arguments or interactive prompts. After syntax validation and operator identification, the adapter calls the same contract:
 
 ~~~java
 import java.util.UUID;
@@ -238,11 +238,11 @@ class ApproveOrderCli {
 }
 ~~~
 
-Đây là phần thân của một adapter CLI; thư viện như Spring Shell, picocli hoặc bộ phân tích đối số khác có thể gọi phương thức này. Adapter chịu trách nhiệm hiển thị thông báo và chọn exit code. Nó không cần tái tạo quy tắc phê duyệt. `authenticatedOperator` phải đến từ cơ chế xác thực phù hợp với môi trường vận hành, không nên mặc định rằng mọi người có thể truyền một chuỗi actor tùy ý.
+This is the body of a CLI adapter; libraries like Spring Shell, picocli, or another argument parser can call this method. The adapter is responsible for printing messages and choosing exit codes. It does not need to re-implement approval rules. `authenticatedOperator` must come from an authentication mechanism suited to the operational environment; never assume anyone can simply pass an arbitrary actor string.
 
-## 7. Adapter batch: gọi ca sử dụng cho từng bản ghi
+## 7. Batch Adapter: Invoking the Use Case per Record
 
-Batch thường đọc dữ liệu từ CSV, spreadsheet đã xuất, tệp trao đổi hoặc nguồn dữ liệu khác. Adapter phân tích từng bản ghi, kiểm tra định dạng, ánh xạ thành command rồi gọi cùng ca sử dụng:
+Batch processors commonly read data from CSVs, exported spreadsheets, interchange files, or other data sources. The adapter parses each record, validates format, maps it into a command, and invokes the same use case:
 
 ~~~java
 import java.util.UUID;
@@ -252,7 +252,7 @@ for (var row : approvalFile.rows()) {
     try {
         orderId = UUID.fromString(row.orderId());
     } catch (IllegalArgumentException invalidRow) {
-        report.invalid(row.lineNumber(), "Mã đơn không hợp lệ");
+        report.invalid(row.lineNumber(), "Invalid order ID");
         continue;
     }
 
@@ -266,93 +266,93 @@ for (var row : approvalFile.rows()) {
 }
 ~~~
 
-Ví dụ trên chỉ minh họa cách ánh xạ và phân loại lỗi; kiểu `approvalFile`, `batchActor` và `report` do adapter định nghĩa. Một batch có thể tiếp tục với bản ghi sai định dạng hoặc bị từ chối theo nghiệp vụ, đồng thời tổng hợp kết quả để người vận hành biết dòng nào thành công và dòng nào cần xử lý.
+The snippet above only illustrates mapping and error classification; `approvalFile`, `batchActor`, and `report` types are defined by the adapter. A batch job can continue past malformed or business-rejected records while summarizing results so operators know which lines succeeded and which need attention.
 
-Không nên bắt mọi exception rồi bỏ qua. Lỗi cấu hình, mất kết nối cơ sở dữ liệu hoặc lỗi lập trình có thể cần dừng batch để tránh tạo báo cáo thành công giả. Hãy phân biệt lỗi dữ liệu từng dòng, lỗi nghiệp vụ có thể ghi nhận và lỗi hạ tầng cần retry hoặc dừng tiến trình.
+Do not catch every exception and ignore it. Configuration errors, lost database connections, or programming bugs may require halting the batch to avoid generating a false success report. Distinguish per-line data errors, recordable business rejections, and infrastructure failures requiring retries or halting the process.
 
-Với tập dữ liệu lớn, xử lý từng bản ghi trong một giao dịch riêng có thể phù hợp hơn một giao dịch bao trùm toàn bộ tệp. Cũng có thể gom theo chunk để cân bằng hiệu năng và khả năng phục hồi. Lựa chọn phụ thuộc vào yêu cầu nguyên tử: toàn bộ tệp phải thành công, từng dòng độc lập hay từng nhóm dòng là một đơn vị công việc. Nếu tiến trình dừng giữa chừng, checkpoint hoặc khóa chống lặp giúp tiếp tục mà không xử lý sai dữ liệu đã hoàn tất.
+For large datasets, processing each record in its own transaction may suit better than one transaction wrapping the entire file. Chunking can also balance performance and recoverability. The choice depends on atomicity requirements: the whole file must succeed, each line is independent, or each group of lines is a unit of work. If the process stops midway, checkpoints or deduplication keys help resume without reprocessing completed data incorrectly.
 
-## 8. Các quy tắc cần giữ khi tái sử dụng ca sử dụng
+## 8. Rules to Preserve When Reusing Use Cases
 
-### Ngữ cảnh người gọi và phân quyền
+### Caller Context and Authorization
 
-HTTP có thể nhận danh tính từ session hoặc token; CLI có thể dùng tài khoản vận hành; scheduled job dùng service account; batch có thể chạy dưới danh tính của người tải tệp hoặc tài khoản hệ thống. Adapter chịu trách nhiệm xác thực nguồn danh tính và chuyển định danh đáng tin cậy vào command khi ứng dụng cần.
+HTTP may obtain identity from a session or token; CLI may use an operator account; scheduled jobs use a service account; batch jobs may run under the uploader's identity or a system account. Each adapter is responsible for authenticating the identity source and passing a trustworthy identifier into the command when the application needs it.
 
-Không nên chỉ dựa vào filter bảo mật của HTTP để bảo vệ quy tắc quan trọng. Cùng ca sử dụng có thể được gọi từ CLI hoặc scheduler, nơi không có HTTP filter. Quyền thực hiện hành động và điều kiện nghiệp vụ cần được kiểm tra tại ranh giới phù hợp trong ứng dụng hoặc mô hình nghiệp vụ. Adapter vẫn có thể có thêm kiểm tra riêng, ví dụ quyền truy cập endpoint hoặc quyền sử dụng lệnh quản trị.
+Do not rely solely on HTTP security filters to protect critical rules. The same use case may be invoked from a CLI or scheduler, where no HTTP filter exists. Action permissions and business conditions need to be checked at the appropriate boundary inside the application or business model. Adapters can still enforce extra checks of their own, such as endpoint access or admin command privileges.
 
-### Giao dịch và phạm vi nguyên tử
+### Transactions and Atomicity Scope
 
-Với một thao tác đơn lẻ, ranh giới giao dịch thường đặt quanh ca sử dụng để các thay đổi lưu trữ cần thiết cùng thành công hoặc cùng rollback. Khi batch gọi ca sử dụng nhiều lần, mỗi lần gọi có thể là một giao dịch riêng hoặc một chunk có giao dịch riêng. Không nên mặc định giữ một giao dịch duy nhất cho hàng nghìn bản ghi vì nó có thể khóa dữ liệu lâu, tăng bộ nhớ và khiến rollback rất tốn kém.
+For a single operation, the transaction boundary usually wraps the use case so needed storage changes succeed or roll back together. When a batch calls a use case many times, each call can be its own transaction or a chunk can share a transaction. Avoid keeping a single transaction open for thousands of records by default, as it can hold locks too long, inflate memory usage, and make rollbacks very expensive.
 
-Nếu ca sử dụng phải gọi dịch vụ bên ngoài qua mạng, cần cân nhắc không giữ transaction cơ sở dữ liệu mở trong suốt thời gian chờ mạng. Có thể tách bước trao đổi bên ngoài khỏi bước cập nhật cục bộ, dùng outbox/inbox hoặc một quy trình nhiều bước khi cần độ tin cậy cao. Giao dịch cơ sở dữ liệu cục bộ không tự động bảo đảm một thao tác phân tán được thực hiện đúng một lần.
+If a use case must call an external service over the network, consider not holding the database transaction open during network waits. External exchange steps can be separated from local updates, using outbox/inbox or a multi-step workflow when high reliability is required. A local database transaction does not automatically guarantee a distributed operation executes once.
 
-### Idempotency, retry và xử lý đồng thời
+### Idempotency, Retries, and Concurrency Handling
 
-Scheduler, message broker và batch có thể chạy lại sau timeout hoặc sự cố. Một thao tác nên xác định hành vi khi nhận cùng yêu cầu nhiều lần. Ví dụ, phê duyệt một đơn đã được phê duyệt có thể trả lại kết quả hiện tại nếu đó là quy ước đã chọn; hoặc trả xung đột nếu lần gọi lặp phải được coi là lỗi. Điều quan trọng là hành vi phải rõ và nhất quán.
+Schedulers, message brokers, and batches may re-run after timeouts or crashes. An operation should define its behavior when receiving the same request multiple times. For instance, approving an already-approved order can return the current result if that is the chosen convention, or return a conflict if duplicate calls must be treated as errors. What matters is that the behavior is explicit and consistent.
 
-Nếu cần bảo đảm chống lặp ở mức lưu trữ, chỉ kiểm tra trạng thái trong bộ nhớ là chưa đủ. Có thể dùng khóa duy nhất, optimistic locking, bản ghi idempotency hoặc cơ chế claim công việc có thời hạn. Khi nhiều worker cùng xử lý một đơn, cần bảo vệ chuyển trạng thái để không ghi đè kết quả hoặc phát sinh tác dụng phụ hai lần.
+If duplicate prevention is required at the storage level, checking state in memory alone is insufficient. Unique keys, optimistic locking, idempotency records, or leased work claiming can be used. When multiple workers process an order simultaneously, protect state transitions so outcomes are not overwritten or side effects triggered twice.
 
-Retry chỉ nên áp dụng cho lỗi có khả năng hồi phục, với giới hạn số lần, khoảng chờ và quan sát được. Lỗi nghiệp vụ như đơn không đủ điều kiện không tự biến mất khi thử lại liên tục. Cần tách retry kỹ thuật khỏi yêu cầu người dùng sửa dữ liệu hoặc xin phê duyệt khác.
+Retries should apply only to recoverable errors, with bounded attempts, backoff intervals, and observability. Business errors such as an ineligible order do not disappear on repeated retries. Separate technical retries from asking users to fix data or seek different approval.
 
-### Kết quả và lỗi theo từng adapter
+### Outcomes and Errors per Adapter
 
-Ca sử dụng trả kết quả theo ngôn ngữ ứng dụng. Mỗi adapter quyết định cách trình bày kết quả đó:
+The use case returns outcomes in the language of the application. Each adapter decides how to present that outcome:
 
-| Adapter | Kết quả thành công | Lỗi cần thể hiện |
+| Adapter | Success Outcome | Errors to Express |
 |---|---|---|
-| HTTP | Response body và status code | Ánh xạ lỗi đầu vào, quyền và nghiệp vụ thành mã HTTP theo API. |
-| Scheduled job | Log, metric, trạng thái lần chạy | Ghi nhận lỗi từng mục, retry lỗi tạm thời hoặc đánh dấu lần chạy thất bại. |
-| CLI | Thông báo cho người vận hành và exit code | Thông báo dễ hiểu; exit code khác 0 khi lệnh thất bại theo hợp đồng CLI. |
-| Batch | Báo cáo tổng hợp và kết quả từng dòng | Phân loại dòng lỗi, cho phép tiếp tục hoặc dừng theo chính sách batch. |
+| HTTP | Response body and status code | Map input, permission, and business errors to HTTP codes per API |
+| Scheduled job | Logs, metrics, run status | Record per-item errors, retry transient errors, or mark run failed |
+| CLI | Operator message and exit code | Clear message; non-zero exit code when command fails per CLI contract |
+| Batch | Summary report and per-line status | Classify failed lines, allow continuing or halting per batch policy |
 
-Không đưa `ResponseEntity`, exit code hoặc cấu trúc báo cáo CSV vào kết quả của ca sử dụng. Việc chuyển đổi ở adapter giúp một ca sử dụng không bị gắn với một kiểu trình bày cụ thể.
+Do not put `ResponseEntity`, exit codes, or CSV report structures into the use case's return value. Translating at the adapter prevents a use case from being coupled to one presentation style.
 
-### Theo dõi và kiểm toán
+### Tracing and Auditing
 
-Khi cùng ca sử dụng được gọi từ nhiều nguồn, log cần giúp xác định nguồn khởi chạy, actor, mã tương quan và đối tượng được xử lý. Hãy truyền context cần thiết một cách tường minh hoặc dùng cơ chế context được kiểm soát. Không nên đọc ngầm dữ liệu từ thread-local HTTP request trong dịch vụ ứng dụng, vì scheduler và batch có thể không có request.
+When the same use case is invoked from multiple sources, logs need to help identify the trigger source, actor, correlation ID, and target object. Pass needed context explicitly or use a controlled context mechanism. Do not implicitly read thread-local HTTP request data inside an application service, because schedulers and batches may have no request.
 
-Các hành động quan trọng nên ghi nhận actor và kết quả kiểm toán ở nơi đáng tin cậy. Nếu cần phát sự kiện sau khi lưu dữ liệu, hãy cân nhắc transactional outbox để tránh trường hợp dữ liệu đã commit nhưng message không được gửi hoặc message được gửi trước khi transaction rollback.
+Important actions should record the actor and audit outcomes in a reliable store. If events must be emitted after persisting data, consider a transactional outbox to avoid cases where data commits without sending the message or a message is sent before a transaction rolls back.
 
-## 9. Khi nào nên tách thành ca sử dụng khác?
+## 9. When Should a Use Case Be Split?
 
-Không phải mọi điểm khởi đầu đều nên gọi cùng một phương thức. Hãy tách ca sử dụng nếu mục tiêu, quy tắc, quyền hoặc cam kết của chúng khác nhau đáng kể. Một vài ví dụ:
+Not every entry point should call the exact same method. Split use cases if their goals, rules, permissions, or guarantees differ significantly. A few examples:
 
-- `ApproveOrder` do nhân viên thực hiện có thể yêu cầu quyền quản lý và lý do phê duyệt.
-- `AutoApproveEligibleOrders` có thể là ca sử dụng riêng, áp dụng chính sách tự động và actor hệ thống; nó có thể gọi `ApproveOrder` cho từng đơn nếu ngữ nghĩa thực sự tương thích.
-- `ImportOrders` có thể chịu trách nhiệm điều phối một quy trình nhập dữ liệu, tổng hợp lỗi và checkpoint; từng đơn hợp lệ sau khi chuyển đổi có thể được chuyển tới ca sử dụng tạo đơn phù hợp.
-- `RetryFailedNotifications` là thao tác khác với việc gửi một thông báo lần đầu, vì chính sách retry và trạng thái cần kiểm soát khác nhau.
+- `ApproveOrder` performed by staff may require management permissions and an approval reason.
+- `AutoApproveEligibleOrders` can be a separate use case applying automatic policies and a system actor; it may invoke `ApproveOrder` per order if semantics are genuinely compatible.
+- `ImportOrders` can be responsible for orchestrating an import workflow, aggregating errors, and checkpointing; each valid order after parsing can be passed to the appropriate create-order use case.
+- `RetryFailedNotifications` is a different operation from sending a notification the first time, because retry policies and tracked state differ.
 
-Tách ca sử dụng không có nghĩa phải sao chép quy tắc. Những quy tắc nghiệp vụ chung có thể được đặt trong mô hình nghiệp vụ hoặc một dịch vụ miền phù hợp. Tầng ứng dụng điều phối chúng theo từng mục tiêu. Không nên tạo một phương thức tổng quát với hàng loạt cờ như `isScheduled`, `isBatch`, `isCli` nếu các cờ đó khiến cùng một thao tác có nhiều nhánh hành vi khó hiểu.
+Splitting use cases does not mean duplicating rules. Shared business rules can live in the business model or an appropriate domain service. The application layer orchestrates them per goal. Do not build one generic method full of flags like `isScheduled`, `isBatch`, `isCli` if those flags force a single operation into confusing behavioral branches.
 
-## 10. Kiểm thử khả năng tái sử dụng
+## 10. Testing Reusability
 
-Nên kiểm thử tầng ứng dụng qua hợp đồng ca sử dụng, không cần dựng HTTP server, shell hoặc scheduler để xác nhận quy tắc chính:
+The application layer should be tested through use case contracts without starting an HTTP server, shell, or scheduler to verify core rules:
 
-| Phạm vi kiểm thử | Nội dung | Ví dụ |
+| Test Scope | Focus | Example |
 |---|---|---|
-| Unit test ca sử dụng | Điều phối, quyền và quy tắc nghiệp vụ | Đơn hợp lệ chuyển sang trạng thái đã phê duyệt; actor không có quyền bị từ chối. |
-| Test idempotency | Gọi lặp có hành vi xác định | Phê duyệt lại cùng đơn trả kết quả đã định và không tạo tác dụng phụ trùng. |
-| Test adapter HTTP | Ánh xạ request/principal thành command | Mã đơn, actor và lý do được chuyển đúng; lỗi ứng dụng thành response đúng. |
-| Test scheduled job | Chọn và gọi các mục đến hạn | Job truyền actor hệ thống, giới hạn số mục và ghi nhận lỗi theo chính sách. |
-| Test CLI | Phân tích đối số và định dạng kết quả | Mã đơn sai bị từ chối; thành công trả thông báo và exit code phù hợp. |
-| Test batch | Ánh xạ từng dòng và phục hồi | Dòng sai được báo cáo, dòng hợp lệ được xử lý; checkpoint tránh xử lý lại ngoài ý muốn. |
+| Use case unit tests | Orchestration, permissions, and business rules | Valid order transitions to approved; unauthorized actor is rejected |
+| Idempotency tests | Repeated calls have deterministic behavior | Re-approving the same order returns the defined outcome without duplicate side effects |
+| HTTP adapter tests | Mapping request/principal to command | Order ID, actor, and reason are passed properly; application errors become proper responses |
+| Scheduled job tests | Selecting and invoking due items | Job passes system actor, limits item count, and logs errors per policy |
+| CLI tests | Parsing arguments and formatting output | Invalid order ID is rejected; success prints message and returns proper exit code |
+| Batch tests | Mapping each line and recovery | Invalid lines are reported, valid lines are processed; checkpoints prevent unintended reprocessing |
 
-Một dấu hiệu tốt là unit test của `ApproveOrderService` không cần thay đổi khi thêm một adapter CLI hoặc batch. Khi thêm adapter, phần cần kiểm thử chủ yếu là cách adapter chuyển đầu vào, actor và kết quả. Nếu phải sửa ca sử dụng chỉ vì đổi định dạng CSV hoặc đổi tên HTTP header, có thể hợp đồng ứng dụng đang bị rò rỉ chi tiết của adapter.
+A good sign is that unit tests for `ApproveOrderService` do not need changes when adding a CLI or batch adapter. When adding an adapter, testing mainly covers how the adapter converts inputs, actor, and results. If you have to modify the use case just because a CSV format or HTTP header name changed, adapter details may be leaking into the application contract.
 
-## 11. Tự rà soát thiết kế
+## 11. Design Self-Review
 
-Khi muốn gọi một chức năng từ nhiều nguồn, hãy tự hỏi:
+When wanting to invoke a capability from multiple sources, ask yourself:
 
-1. Các nguồn khởi chạy có thực sự yêu cầu cùng một mục tiêu và cùng cam kết nghiệp vụ không?
-2. Có một hợp đồng ứng dụng rõ ràng để mọi adapter gọi trực tiếp không?
-3. Command có chứa dữ liệu cần thiết cho ca sử dụng và tránh phụ thuộc vào HTTP, CLI hoặc định dạng tệp không?
-4. Danh tính người gọi có được xác thực ở adapter và kiểm tra quyền ở vị trí phù hợp không?
-5. Phạm vi giao dịch, retry, idempotency và xử lý đồng thời đã phù hợp với request đơn lẻ hay batch chưa?
-6. Mỗi adapter có cách thể hiện kết quả và lỗi riêng mà không làm thay đổi hợp đồng ứng dụng không?
-7. Có thể kiểm thử ca sử dụng độc lập với cách khởi chạy không?
+1. Do the trigger sources truly require the same goal and business guarantees?
+2. Is there a clear application contract for all adapters to invoke directly?
+3. Does the command contain the data the use case needs while avoiding HTTP, CLI, or file-format dependencies?
+4. Is caller identity authenticated at the adapter and authorization checked in the right place?
+5. Are transaction scope, retries, idempotency, and concurrency handling suited to single requests vs. batches?
+6. Does each adapter have its own way of presenting results and errors without changing the application contract?
+7. Can the use case be tested independently of how it is triggered?
 
-Nếu một adapter phải gọi endpoint nội bộ qua HTTP chỉ để dùng lại nghiệp vụ, hãy xem xét gọi hợp đồng ứng dụng trực tiếp khi chúng ở cùng ranh giới triển khai. Nếu nhiều adapter đang sao chép quy tắc, hãy đưa quy tắc về đúng ca sử dụng hoặc mô hình nghiệp vụ. Nếu các hành vi khác mục tiêu, hãy tách ca sử dụng thay vì ép chúng vào một API chung.
+If an adapter has to call an internal endpoint over HTTP just to reuse business logic, consider calling the application contract directly when they share a deployment boundary. If multiple adapters are duplicating rules, move those rules into the appropriate use case or business model. If behaviors have different goals, split use cases rather than forcing them into a shared API.
 
-## Kết luận
+## Conclusion
 
-Tầng ứng dụng giúp nhiều điểm khởi đầu dùng chung hành vi bằng cách công bố hợp đồng ca sử dụng độc lập với giao thức. HTTP, scheduler, CLI và batch chuyển dữ liệu riêng của chúng thành command, cung cấp ngữ cảnh người gọi đáng tin cậy rồi gọi cùng hợp đồng khi mục tiêu nghiệp vụ giống nhau. Tầng ứng dụng điều phối quy tắc và giao dịch; từng adapter xử lý cách nhận dữ liệu, xác thực ở ranh giới, hiển thị kết quả và phục hồi lỗi theo đặc thù của nó. Thiết kế này giảm trùng lặp, giữ hành vi nhất quán và cho phép bổ sung cách khởi chạy mới mà không phải viết lại ca sử dụng.
+The application layer lets multiple entry points share behavior by exposing protocol-independent use case contracts. HTTP, schedulers, CLI, and batch jobs convert their own data into commands, supply trustworthy caller context, and invoke the same contract when business goals align. The application layer orchestrates rules and transactions; each adapter handles receiving input, boundary authentication, presenting outcomes, and error recovery specific to its channel. This design reduces duplication, keeps behavior consistent, and allows adding new triggers without rewriting the use case.

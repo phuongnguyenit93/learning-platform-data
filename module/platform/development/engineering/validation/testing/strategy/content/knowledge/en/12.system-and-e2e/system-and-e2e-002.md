@@ -1,574 +1,574 @@
-# Chọn luồng cốt lõi từ góc nhìn người dùng hoặc tác nhân bên ngoài
+# Selecting Core Flows from the User or External Actor Perspective
 
-**Chương:** Hệ thống và E2E  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** System and E2E  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Kiểm thử hệ thống và kiểm thử đầu cuối (end-to-end, E2E) giúp đánh giá phần mềm trong một bối cảnh gần với cách nó được sử dụng thực tế. Thay vì chỉ gọi một hàm hoặc kiểm tra một thành phần riêng lẻ, nhóm theo dõi một luồng có ý nghĩa từ lúc người dùng hoặc một tác nhân bên ngoài khởi tạo hành động cho đến khi hệ thống tạo ra kết quả cần thiết.
+System testing and end-to-end (E2E) testing evaluate software in a context close to how it is actually used. Instead of calling a single function or testing an isolated component, the team follows a meaningful flow from the moment a user or external actor initiates an action until the system produces the required outcome.
 
-Tuy nhiên, không phải mọi thao tác đều cần một kịch bản E2E. Nếu cố gắng tự động hóa mọi đường đi, bộ kiểm thử sẽ chậm, khó bảo trì và dễ hỏng do những thay đổi nhỏ ở giao diện hoặc môi trường. Nếu chỉ chọn luồng dễ chạy, nhóm có thể bỏ qua các hành trình tạo giá trị chính, các điểm tích hợp quan trọng hoặc những tình huống có hậu quả nghiêm trọng.
+However, not every operation requires an E2E scenario. Trying to automate every path makes the test suite slow, hard to maintain, and fragile against minor UI or environment changes. Conversely, choosing only easy-to-run flows can miss primary value-creating journeys, critical integration points, or scenarios with severe consequences.
 
-Bài học này trình bày cách nhận diện tác nhân, lập bản đồ hành trình, đánh giá mức quan trọng và chọn các luồng cốt lõi cần kiểm thử ở cấp hệ thống hoặc E2E. Mục tiêu là xây dựng một tập kịch bản nhỏ nhưng có giá trị chứng minh rõ ràng đối với người dùng, nghiệp vụ và các hệ thống phụ thuộc.
+This lesson presents how to identify actors, map journeys, assess criticality, and select core flows to test at the system or E2E level. The goal is to build a small suite of scenarios that provide clear evidentiary value for users, the business, and dependent systems.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kiểm thử hệ thống và kiểm thử đầu cuối theo phạm vi cần xác minh.
-- Nhận diện người dùng, hệ thống bên ngoài và các tác nhân khởi tạo luồng.
-- Mô tả hành trình từ mục tiêu của tác nhân đến kết quả quan sát được.
-- Chọn luồng cốt lõi dựa trên giá trị nghiệp vụ, mức sử dụng, rủi ro và phụ thuộc.
-- Xác định luồng chính, luồng thay thế, tình huống lỗi và ranh giới cần bao phủ.
-- Thiết kế kịch bản E2E ổn định, có dữ liệu và tiêu chí kết quả rõ ràng.
-- Duy trì tập luồng kiểm thử khi sản phẩm hoặc hành vi người dùng thay đổi.
+- Distinguish system testing and end-to-end testing by the scope to verify.
+- Identify users, external systems, and actors that initiate flows.
+- Describe journeys from the actor's goal to observable outcomes.
+- Select core flows based on business value, usage, risk, and dependencies.
+- Define primary flows, alternative flows, error scenarios, and boundaries to cover.
+- Design stable E2E scenarios with clear data and outcome criteria.
+- Maintain the test flow inventory as the product or user behavior changes.
 
-## 1. Kiểm thử hệ thống và E2E nhìn vào hành vi tổng thể
+## 1. System testing and E2E look at overall behavior
 
-### 1.1. Kiểm thử hệ thống (system testing)
+### 1.1. System testing
 
-Kiểm thử hệ thống đánh giá một hệ thống hoàn chỉnh hoặc một cấu hình hệ thống đã tích hợp so với các yêu cầu chức năng và phi chức năng. Phạm vi có thể bao gồm nhiều dịch vụ, giao diện, cơ sở dữ liệu, cấu hình và thành phần hạ tầng thuộc sản phẩm.
+System testing evaluates a complete system or an integrated system configuration against functional and non-functional requirements. The scope may include multiple services, interfaces, databases, configurations, and infrastructure components belonging to the product.
 
-Kiểm thử hệ thống có thể xác minh:
+System testing can verify:
 
-- Các chức năng hoạt động đúng khi các thành phần được tích hợp.
-- Hệ thống đáp ứng các yêu cầu hiệu năng, bảo mật, khả năng sử dụng và độ tin cậy đã chọn.
-- Các luồng nghiệp vụ và trạng thái được xử lý đúng trong cấu hình triển khai dự kiến.
-- Hệ thống xử lý phù hợp khi dịch vụ phụ thuộc hoặc môi trường gặp lỗi.
+- Functions work properly when components are integrated.
+- The system meets selected performance, security, usability, and reliability requirements.
+- Business flows and states are handled properly in the expected deployment configuration.
+- The system handles dependent service or environment failures appropriately.
 
-Kiểm thử hệ thống thường do nhóm kiểm thử thực hiện trên môi trường được kiểm soát. Kịch bản có thể bắt đầu từ API, giao diện, dòng lệnh, thông điệp hoặc một điểm vào khác, tùy mục tiêu xác minh.
+System testing is typically executed by the testing team in a controlled environment. Scenarios may start from an API, UI, command line, message, or another entry point, depending on the verification goal.
 
-### 1.2. Kiểm thử đầu cuối (end-to-end testing)
+### 1.2. End-to-end testing
 
-Kiểm thử E2E xác minh một hành trình xuyên suốt từ điểm khởi đầu có ý nghĩa đối với tác nhân đến kết quả cuối cùng, đi qua các thành phần và ranh giới liên quan. Hành trình thường phản ánh một nhiệm vụ thực tế như đặt hàng, đăng ký tài khoản, chuyển tiền, gửi hồ sơ hoặc đồng bộ một giao dịch từ hệ thống đối tác.
+E2E testing verifies a continuous journey from a starting point meaningful to an actor through to the final outcome, crossing relevant components and boundaries. Journeys typically reflect a real-world task such as placing an order, registering an account, transferring funds, submitting an application, or syncing a transaction from a partner system.
 
-Một kịch bản E2E thường trả lời:
+An E2E scenario typically answers:
 
-- Ai hoặc hệ thống nào khởi tạo hành động?
-- Tác nhân đang cố hoàn thành mục tiêu gì?
-- Hệ thống nhận đầu vào qua giao diện hoặc giao thức nào?
-- Những thành phần hoặc dịch vụ nào tham gia?
-- Kết quả cuối nào chứng minh mục tiêu đã hoàn tất?
-- Có tác dụng phụ nào cần xác minh, chẳng hạn bản ghi, thông báo hoặc trạng thái ở hệ thống khác?
+- Who or which system initiates the action?
+- What goal is the actor trying to complete?
+- Through which interface or protocol does the system receive input?
+- Which components or services participate?
+- What final outcome proves the goal is complete?
+- Are there side effects to verify, such as records, notifications, or state in other systems?
 
-Ví dụ, một hành trình mua hàng có thể bắt đầu khi khách hàng tìm sản phẩm, thêm vào giỏ, nhập địa chỉ, áp dụng mã giảm giá, thanh toán và nhận xác nhận đơn hàng. Kịch bản có giá trị khi xác minh được cả kết quả người dùng nhìn thấy và trạng thái nghiệp vụ được lưu đúng.
+For example, a purchasing journey may start when a customer searches for a product, adds it to the cart, enters an address, applies a discount code, pays, and receives order confirmation. The scenario is valuable when it verifies both the outcome visible to the user and that the business state is saved properly.
 
-### 1.3. Quan hệ giữa hai loại kiểm thử
+### 1.3. Relationship between the two test types
 
-Hai khái niệm có vùng giao nhau và cách gọi có thể khác nhau giữa các tổ chức. Kiểm thử hệ thống thường nhấn mạnh việc đánh giá sản phẩm đã tích hợp so với yêu cầu hệ thống. E2E nhấn mạnh hành trình xuyên suốt từ một điểm vào đến kết quả. Một kịch bản E2E thường là một phần của bộ kiểm thử hệ thống, nhưng kiểm thử hệ thống còn có thể bao gồm các bài kiểm tra không mô phỏng một hành trình người dùng đầy đủ, chẳng hạn đo tải, kiểm tra phục hồi hoặc xác minh cấu hình.
+The two concepts overlap, and terminology can vary across organizations. System testing emphasizes evaluating the integrated product against system requirements. E2E emphasizes an end-to-end journey from an entry point to an outcome. An E2E scenario is often part of the system test suite, while system testing can also include checks that do not simulate a full user journey—such as load measurement, recovery checks, or configuration verification.
 
-Điểm quan trọng là mô tả rõ phạm vi và mục tiêu của từng kịch bản. Đừng dựa vào tên “system” hay “E2E” để suy đoán một bài kiểm thử đã bao phủ điều gì.
+The key is to clearly describe the scope and objective of each scenario. Do not rely on the label "system" or "E2E" to guess what a test covers.
 
-## 2. Bắt đầu từ tác nhân và mục tiêu
+## 2. Starting from actors and goals
 
-Tác nhân (actor) là người dùng, vai trò hoặc hệ thống bên ngoài tương tác với hệ thống đang kiểm thử để đạt một mục tiêu. Tác nhân có thể là con người, dịch vụ đối tác, thiết bị, bộ lập lịch hoặc một hệ thống khác gửi yêu cầu.
+An actor is a user, role, or external system that interacts with the system under test to achieve a goal. An actor may be a human, partner service, device, scheduler, or another system sending requests.
 
-### 2.1. Các loại tác nhân thường gặp
+### 2.1. Common types of actors
 
-- **Người dùng cuối:** khách hàng, nhân viên, quản trị viên hoặc người vận hành.
-- **Vai trò nghiệp vụ:** nhân viên phê duyệt, nhân viên hỗ trợ, kế toán hoặc người kiểm soát giao dịch.
-- **Hệ thống bên ngoài:** cổng thanh toán, dịch vụ định danh, hệ thống vận chuyển, nhà cung cấp email hoặc nền tảng dữ liệu.
-- **Tác nhân tự động:** bộ lập lịch, webhook, tiến trình nền hoặc thiết bị gửi sự kiện.
-- **Hệ thống tiêu thụ dữ liệu:** ứng dụng khác gọi API hoặc đọc sự kiện do sản phẩm phát ra.
+- **End users:** customers, employees, administrators, or operators.
+- **Business roles:** approvers, support staff, accountants, or transaction controllers.
+- **External systems:** payment gateways, identity providers, shipping systems, email providers, or data platforms.
+- **Automated actors:** schedulers, webhooks, background processes, or event-emitting devices.
+- **Data-consuming systems:** other applications calling APIs or reading events emitted by the product.
 
-Một hệ thống có thể có nhiều tác nhân với quyền và mục tiêu khác nhau. Khách hàng muốn hoàn tất thanh toán; nhân viên hỗ trợ muốn tra cứu trạng thái; cổng thanh toán muốn gửi kết quả giao dịch; tiến trình nền muốn đối soát các giao dịch chưa rõ kết quả. Mỗi tác nhân có thể tạo ra một luồng quan trọng riêng.
+A system may have multiple actors with different permissions and goals. A customer wants to complete payment; a support agent wants to look up status; a payment gateway wants to send transaction results; a background job wants to reconcile unresolved transactions. Each actor can drive its own critical flow.
 
-### 2.2. Mô tả mục tiêu thay vì liệt kê màn hình
+### 2.2. Describing goals instead of listing screens
 
-Một hành trình nên được mô tả theo mục tiêu mà tác nhân cần đạt, không chỉ theo các màn hình hoặc nút bấm. Ví dụ:
+A journey should be described by the goal the actor needs to achieve, not merely by screens or buttons. For example:
 
-| Mô tả theo giao diện | Mô tả theo mục tiêu của tác nhân |
+| UI-based description | Actor-goal-based description |
 |---|---|
-| Mở trang sản phẩm, bấm nút mua, mở giỏ hàng | Khách hàng chọn sản phẩm và tạo đơn hàng hợp lệ |
-| Mở trang quản trị, nhập mã đơn, bấm cập nhật | Nhân viên xác nhận đơn đã được giao sau khi có bằng chứng hợp lệ |
-| Gửi POST đến endpoint callback | Cổng thanh toán thông báo kết quả giao dịch để cửa hàng cập nhật trạng thái |
-| Chạy một job lúc nửa đêm | Bộ lập lịch khởi tạo quá trình đối soát các giao dịch chưa có kết quả cuối |
+| Open product page, click buy button, open cart | Customer selects a product and creates a valid order |
+| Open admin page, enter order ID, click update | Staff confirms order delivery after valid proof |
+| Send POST to callback endpoint | Payment gateway notifies transaction result so store updates state |
+| Run a job at midnight | Scheduler initiates reconciliation of transactions without final results |
 
-Mô tả theo mục tiêu ổn định hơn khi bố cục giao diện thay đổi và giúp nhóm hiểu kết quả nghiệp vụ cần chứng minh. Các bước giao diện vẫn cần thiết khi thiết kế tự động hóa E2E qua trình duyệt, nhưng không nên là định nghĩa duy nhất của hành trình.
+Goal-based descriptions stay more stable when UI layouts change and help the team understand the business outcome that needs to be proven. UI steps remain necessary when designing browser-based E2E automation, but should not be the sole definition of the journey.
 
-### 2.3. Xác định ranh giới hệ thống
+### 2.3. Defining system boundaries
 
-Trước khi chọn luồng, hãy xác định hệ thống đang kiểm thử gồm những thành phần nào và thành phần nào được coi là bên ngoài. Một tác nhân có thể tương tác qua giao diện web, API, hàng đợi hoặc webhook. Một dịch vụ thanh toán có thể nằm ngoài quyền kiểm soát của nhóm, nhưng phản hồi của nó vẫn là một phần quan trọng trong hành trình.
+Before selecting flows, determine which components belong to the system under test and which are considered external. An actor may interact via web UI, API, queue, or webhook. A payment service may lie outside the team's control, yet its responses remain a critical part of the journey.
 
-Ranh giới rõ giúp quyết định:
+Clear boundaries help decide:
 
-- Thành phần nào phải chạy thật trong môi trường kiểm thử.
-- Thành phần nào có thể được giả lập trong một số kịch bản.
-- Hợp đồng nào cần xác minh riêng.
-- Trạng thái nào cần quan sát để chứng minh kết quả.
-- Trách nhiệm xử lý lỗi nằm ở hệ thống nào.
+- Which components must run live in the test environment.
+- Which components can be simulated in certain scenarios.
+- Which contracts need separate verification.
+- Which states must be observed to prove outcomes.
+- Which system holds responsibility for error handling.
 
-Không nên gọi một kịch bản là E2E nếu phần lớn hành trình quan trọng bị thay bằng mock mà không nêu rõ giới hạn. Một kịch bản dùng sandbox hoặc dịch vụ mô phỏng vẫn có thể hữu ích, nhưng cần ghi chính xác ranh giới được kiểm tra và phần nào chưa được xác minh với hệ thống thật.
+Do not call a scenario E2E if most of the critical journey is replaced by mocks without stating the limitations. A scenario using a sandbox or simulated service can still be useful, provided you document the exact boundary tested and what has not been verified against the real system.
 
-## 3. Lập bản đồ hành trình và các luồng nghiệp vụ
+## 3. Mapping journeys and business flows
 
-Sau khi xác định tác nhân và ranh giới, hãy mô tả các hành trình có ý nghĩa. Có thể dùng use case, user journey, sơ đồ hoạt động, sơ đồ tuần tự hoặc bảng sự kiện.
+After identifying actors and boundaries, describe the meaningful journeys. You can use use cases, user journeys, activity diagrams, sequence diagrams, or event tables.
 
-### 3.1. Cấu trúc của một hành trình
+### 3.1. Structure of a journey
 
-Một mô tả hành trình hữu ích thường gồm:
+A useful journey description typically includes:
 
-1. **Tác nhân:** ai hoặc hệ thống nào khởi tạo luồng.
-2. **Mục tiêu:** kết quả tác nhân muốn đạt.
-3. **Điều kiện trước:** trạng thái, quyền, dữ liệu và cấu hình cần có.
-4. **Kích hoạt:** hành động hoặc sự kiện bắt đầu luồng.
-5. **Luồng chính:** các bước hoặc tương tác dẫn đến kết quả thông thường.
-6. **Luồng thay thế:** lựa chọn hợp lệ khác có thể dẫn đến cùng mục tiêu.
-7. **Luồng ngoại lệ:** điều gì xảy ra khi dữ liệu sai, phụ thuộc lỗi hoặc quyền không đủ.
-8. **Kết quả sau cùng:** trạng thái, dữ liệu, thông báo hoặc sự kiện có thể quan sát.
-9. **Rủi ro và phụ thuộc:** điều gì có thể làm luồng thất bại hoặc gây hậu quả đáng kể.
+1. **Actor:** who or which system initiates the flow.
+2. **Goal:** the outcome the actor wants to achieve.
+3. **Preconditions:** required state, permissions, data, and configuration.
+4. **Trigger:** action or event that starts the flow.
+5. **Main flow:** steps or interactions leading to the normal outcome.
+6. **Alternative flows:** other valid choices that can lead to the same goal.
+7. **Exception flows:** what happens when data is wrong, dependencies fail, or permissions are insufficient.
+8. **Postconditions:** observable state, data, notifications, or events.
+9. **Risks and dependencies:** what could cause the flow to fail or produce significant consequences.
 
-Không phải kịch bản nào cũng cần tài liệu dài. Với luồng đơn giản, một bảng ngắn có thể đủ. Với hành trình có nhiều vai trò hoặc nhánh, sơ đồ giúp nhìn ra điều kiện và phụ thuộc bị bỏ sót.
+Not every scenario needs lengthy documentation. For simple flows, a short table may suffice. For journeys with multiple roles or branches, diagrams help expose overlooked conditions and dependencies.
 
-### 3.2. Ví dụ hành trình đặt hàng
+### 3.2. Example ordering journey
 
-**Tác nhân:** Khách hàng đã đăng nhập.
+**Actor:** Logged-in customer.
 
-**Mục tiêu:** Đặt mua sản phẩm còn hàng và nhận xác nhận đơn hàng.
+**Goal:** Order an in-stock product and receive order confirmation.
 
-**Điều kiện trước:** tài khoản đang hoạt động; sản phẩm có thể bán; môi trường thanh toán thử nghiệm sẵn sàng.
+**Preconditions:** active account; product available for sale; test payment environment ready.
 
-**Luồng chính:**
+**Main flow:**
 
-1. Khách hàng tìm và chọn sản phẩm.
-2. Thêm sản phẩm vào giỏ với số lượng hợp lệ.
-3. Nhập địa chỉ giao hàng và chọn phương thức vận chuyển.
-4. Áp dụng mã giảm giá nếu đủ điều kiện.
-5. Xác nhận tổng tiền và gửi yêu cầu đặt hàng.
-6. Hoàn tất thanh toán qua cổng thử nghiệm.
-7. Nhận xác nhận đơn hàng và xem trạng thái đơn.
+1. Customer searches for and selects a product.
+2. Adds product to cart with a valid quantity.
+3. Enters shipping address and selects shipping method.
+4. Applies discount code if eligible.
+5. Confirms total amount and submits order request.
+6. Completes payment via test gateway.
+7. Receives order confirmation and views order status.
 
-**Luồng thay thế:** khách hàng không dùng mã giảm giá; chọn phương thức vận chuyển khác; thanh toán bằng một phương thức được hỗ trợ khác.
+**Alternative flows:** customer does not use a discount code; selects a different shipping method; pays using another supported method.
 
-**Luồng ngoại lệ:** mã giảm giá hết hạn; tồn kho thay đổi trước khi xác nhận; cổng thanh toán từ chối hoặc timeout; khách hàng gửi lại yêu cầu.
+**Exception flows:** discount code expired; inventory changes before confirmation; payment gateway declines or times out; customer resubmits request.
 
-**Kết quả mong đợi:** đơn hàng được tạo với chi tiết và tổng tiền đúng; chỉ một giao dịch thanh toán hợp lệ được ghi nhận; trạng thái đơn phản ánh kết quả giao dịch; khách hàng nhận thông báo phù hợp.
+**Expected outcome:** order is created with accurate details and total; only one valid payment transaction is recorded; order status reflects transaction result; customer receives appropriate notification.
 
-### 3.3. Ví dụ hành trình do hệ thống bên ngoài khởi tạo
+### 3.3. Example journey initiated by an external system
 
-**Tác nhân:** cổng thanh toán gửi webhook đến cửa hàng.
+**Actor:** payment gateway sending a webhook to the store.
 
-**Mục tiêu:** thông báo kết quả thanh toán để cửa hàng cập nhật giao dịch và đơn hàng.
+**Goal:** notify payment result so the store updates the transaction and order.
 
-**Điều kiện trước:** giao dịch đã được tạo; endpoint callback được cấu hình; khóa xác minh chữ ký đã sẵn sàng.
+**Preconditions:** transaction already created; callback endpoint configured; signature verification key ready.
 
-**Luồng chính:**
+**Main flow:**
 
-1. Cổng thanh toán gửi callback có mã giao dịch và trạng thái.
-2. Cửa hàng xác minh chữ ký và định danh giao dịch.
-3. Hệ thống kiểm tra callback có phù hợp với trạng thái hiện tại không.
-4. Cửa hàng cập nhật trạng thái giao dịch và đơn hàng theo quy tắc.
-5. Endpoint trả phản hồi xác nhận đã tiếp nhận.
+1. Payment gateway sends callback with transaction ID and status.
+2. Store verifies signature and transaction identifier.
+3. System checks whether callback matches current state.
+4. Store updates transaction and order status per rules.
+5. Endpoint returns acknowledgment response.
 
-**Luồng ngoại lệ:** chữ ký không hợp lệ; callback trùng; callback đến sai thứ tự; giao dịch không tồn tại; cơ sở dữ liệu tạm thời không khả dụng.
+**Exception flows:** invalid signature; duplicate callback; out-of-order callback; nonexistent transaction; database temporarily unavailable.
 
-**Kết quả mong đợi:** callback hợp lệ được xử lý an toàn; callback giả mạo bị từ chối; callback lặp không tạo giao dịch trùng hoặc làm trạng thái lùi về trạng thái cũ; lỗi tạm thời có thể được thử lại hoặc đối soát theo hợp đồng.
+**Expected outcome:** valid callbacks are processed safely; forged callbacks are rejected; duplicate callbacks do not create duplicate transactions or revert state to an older status; transient failures can be retried or reconciled per contract.
 
-Hành trình này không có thao tác của con người nhưng vẫn là luồng E2E quan trọng vì nó bắt đầu từ một tác nhân bên ngoài và ảnh hưởng trực tiếp đến trạng thái nghiệp vụ.
+This journey involves no human interaction yet remains an important E2E flow because it originates from an external actor and directly affects business state.
 
-## 4. Xác định luồng nào là cốt lõi
+## 4. Identifying which flows are core
 
-Không thể tự động hóa mọi hành trình ở cấp E2E với cùng độ sâu. Cần chọn các luồng có giá trị chứng minh cao nhất dựa trên mục tiêu sản phẩm và rủi ro.
+It is impossible to automate every journey at the E2E level with equal depth. Select flows with the highest evidentiary value based on product goals and risks.
 
-### 4.1. Giá trị nghiệp vụ
+### 4.1. Business value
 
-Ưu tiên luồng trực tiếp tạo ra hoặc bảo vệ giá trị chính của sản phẩm. Ví dụ:
+Prioritize flows that directly create or protect the core value of the product. For example:
 
-- Với cửa hàng trực tuyến: tìm sản phẩm, đặt hàng, thanh toán, hủy và hoàn tiền.
-- Với hệ thống ngân hàng: đăng nhập, xem số dư, chuyển tiền và tra cứu giao dịch.
-- Với nền tảng tuyển dụng: tạo hồ sơ, đăng tuyển, ứng tuyển và xử lý hồ sơ.
-- Với hệ thống quản lý nội bộ: tạo yêu cầu, phê duyệt, thực hiện và ghi nhận kết quả.
+- For an online store: searching products, placing orders, paying, canceling, and refunding.
+- For a banking system: logging in, viewing balances, transferring funds, and looking up transactions.
+- For a recruiting platform: creating profiles, posting jobs, applying, and processing applications.
+- For an internal management system: creating requests, approving, executing, and recording results.
 
-Một luồng ít được dùng vẫn có thể là cốt lõi nếu nó có tác động pháp lý, tài chính hoặc vận hành lớn.
+An infrequently used flow can still be core if it carries high legal, financial, or operational impact.
 
-### 4.2. Tần suất và phạm vi sử dụng
+### 4.2. Usage frequency and reach
 
-Luồng được sử dụng thường xuyên có nhiều cơ hội ảnh hưởng đến người dùng. Tuy nhiên, tần suất không phải tiêu chí duy nhất. Một luồng quản trị hiếm khi chạy nhưng có quyền thay đổi dữ liệu diện rộng có thể cần ưu tiên cao.
+Frequently used flows have more opportunities to impact users. However, frequency is not the only criterion. A rarely executed admin flow with broad data-modification privileges may warrant high priority.
 
-Hãy dùng dữ liệu phân tích sản phẩm, log vận hành, báo cáo hỗ trợ và trao đổi với chủ sản phẩm để hiểu mức sử dụng. Nếu chưa có dữ liệu, ghi rõ đây là giả định và xác minh sau khi có số liệu.
+Use product analytics, operational logs, support reports, and discussions with product owners to understand usage. If data is unavailable, note assumptions explicitly and verify once metrics arrive.
 
-### 4.3. Hậu quả khi luồng thất bại
+### 4.3. Consequences of flow failure
 
-Đánh giá hậu quả đối với:
+Assess consequences across:
 
-- Người dùng không thể hoàn thành nhiệm vụ.
-- Dữ liệu bị mất, sai hoặc không nhất quán.
-- Tiền, quyền truy cập hoặc thông tin nhạy cảm bị xử lý sai.
-- Nghĩa vụ hợp đồng, pháp lý hoặc quy định bị vi phạm.
-- Hoạt động vận hành bị gián đoạn hoặc cần xử lý thủ công.
-- Các hệ thống phụ thuộc nhận dữ liệu sai và lan truyền lỗi.
+- Users unable to complete tasks.
+- Data lost, corrupted, or inconsistent.
+- Money, access rights, or sensitive information mishandled.
+- Contractual, legal, or regulatory obligations violated.
+- Operations disrupted or requiring manual intervention.
+- Dependent systems receiving bad data and propagating errors.
 
-Luồng có hậu quả nghiêm trọng cần được kiểm thử ngay cả khi tần suất thấp.
+Flows with severe consequences need testing even at low frequency.
 
-### 4.4. Độ phức tạp và số ranh giới tích hợp
+### 4.4. Complexity and number of integration boundaries
 
-Luồng đi qua nhiều dịch vụ, giao thức, vai trò hoặc kho dữ liệu có nhiều điểm có thể thất bại. Các ranh giới như cổng thanh toán, dịch vụ định danh, hệ thống vận chuyển và webhook thường cần được xem xét riêng.
+Flows crossing multiple services, protocols, roles, or data stores have more potential points of failure. Boundaries such as payment gateways, identity services, shipping systems, and webhooks often require dedicated attention.
 
-Số lượng thành phần lớn không tự động làm một luồng quan trọng hơn. Hãy xác định ranh giới nào mang rủi ro và kết quả nào cần chứng minh.
+A large component count does not automatically make a flow more critical. Identify which boundaries carry risk and what outcomes need to be proven.
 
-### 4.5. Khả năng đại diện
+### 4.5. Representativeness
 
-Một luồng có thể đại diện cho nhiều chức năng dùng chung. Ví dụ, hành trình đăng nhập có thể xác minh xác thực, quản lý phiên, điều hướng và quyền truy cập cơ bản. Tuy nhiên, không nên giả định một hành trình đại diện đã bao phủ mọi vai trò, mọi phương thức xác thực hoặc mọi thiết bị.
+One flow can represent multiple shared capabilities. For instance, a login journey can verify authentication, session management, navigation, and basic authorization. Still, do not assume one representative journey covers all roles, authentication methods, or devices.
 
-Chọn các luồng có thể cung cấp bằng chứng cho nhiều yêu cầu quan trọng mà vẫn có mục tiêu rõ ràng. Tránh ghép quá nhiều mục tiêu vào một kịch bản khiến thất bại khó chẩn đoán.
+Choose flows that provide evidence for multiple important requirements while keeping clear objectives. Avoid packing too many goals into one scenario, which makes failures hard to diagnose.
 
-## 5. Dùng ma trận để xếp hạng ứng viên E2E
+## 5. Using a matrix to rank E2E candidates
 
-Nhóm có thể đánh giá các hành trình theo thang điểm định tính hoặc bán định lượng. Một cách đơn giản là chấm mỗi tiêu chí từ 1 đến 5:
+Teams can evaluate journeys on a qualitative or semi-quantitative scale. A simple method is scoring each criterion from 1 to 5:
 
-| Tiêu chí | Câu hỏi | Điểm cao thể hiện |
+| Criterion | Question | What a high score indicates |
 |---|---|---|
-| Giá trị nghiệp vụ | Luồng có trực tiếp hỗ trợ mục tiêu sản phẩm không? | Luồng tạo hoặc bảo vệ giá trị chính |
-| Mức sử dụng | Người dùng hoặc hệ thống có thực hiện thường xuyên không? | Tần suất hoặc phạm vi sử dụng lớn |
-| Hậu quả thất bại | Điều gì xảy ra nếu luồng không hoạt động hoặc cho kết quả sai? | Tổn thất, rủi ro hoặc ảnh hưởng nghiêm trọng |
-| Rủi ro tích hợp | Luồng có nhiều phụ thuộc hoặc ranh giới dễ lỗi không? | Có nhiều điểm tích hợp quan trọng |
-| Khả năng phát hiện muộn | Lỗi có dễ bị bỏ qua nếu chỉ kiểm thử ở tầng thấp không? | Cần xác minh hành vi xuyên suốt |
+| Business value | Does the flow directly support product goals? | Flow creates or protects primary value |
+| Usage level | Do users or systems execute it frequently? | High frequency or wide usage reach |
+| Failure consequence | What happens if the flow fails or gives wrong results? | Severe loss, risk, or impact |
+| Integration risk | Does the flow have many dependencies or error-prone boundaries? | Multiple critical integration points |
+| Late detectability | Are defects easily missed if tested only at lower layers? | Requires end-to-end behavior verification |
 
-Ví dụ xếp hạng sơ bộ:
+Example preliminary ranking:
 
-| Hành trình | Giá trị | Mức sử dụng | Hậu quả | Tích hợp | Khó phát hiện ở tầng thấp | Nhận định |
+| Journey | Value | Usage | Consequence | Integration | Hard to catch at lower layers | Assessment |
 |---|---:|---:|---:|---:|---:|---|
-| Khách hàng đặt và thanh toán đơn | 5 | 5 | 5 | 5 | 4 | Ưu tiên rất cao |
-| Khách hàng cập nhật ảnh đại diện | 2 | 3 | 1 | 2 | 1 | Ưu tiên thấp hơn |
-| Cổng thanh toán gửi callback | 5 | 4 | 5 | 5 | 5 | Ưu tiên rất cao |
-| Nhân viên xem báo cáo tổng hợp | 3 | 3 | 3 | 3 | 2 | Cân nhắc theo rủi ro dữ liệu |
-| Quản trị viên thay đổi quyền người dùng | 4 | 2 | 5 | 3 | 4 | Ưu tiên cao dù tần suất thấp |
+| Customer places and pays for order | 5 | 5 | 5 | 5 | 4 | Very high priority |
+| Customer updates profile avatar | 2 | 3 | 1 | 2 | 1 | Lower priority |
+| Payment gateway sends callback | 5 | 4 | 5 | 5 | 5 | Very high priority |
+| Staff views summary report | 3 | 3 | 3 | 3 | 2 | Consider based on data risk |
+| Admin changes user permissions | 4 | 2 | 5 | 3 | 4 | High priority despite low frequency |
 
-Điểm số trong bảng chỉ minh họa cách thảo luận. Nếu nhóm cộng điểm hoặc nhân trọng số, cần công bố cách tính và giả định. Không dùng điểm tổng để bù trừ cho yêu cầu bắt buộc hoặc rủi ro nghiêm trọng. Hãy ghi lý do xếp hạng và người chịu trách nhiệm quyết định.
+Scores in the table only illustrate how to structure discussions. If the team sums or weights scores, publish the formula and assumptions. Do not use a total score to trade off mandatory requirements or critical risks. Record the rationale and decision owner.
 
-### 5.1. Xác định bộ luồng tối thiểu
+### 5.1. Defining the minimum flow set
 
-Sau khi xếp hạng, chọn một tập luồng đáp ứng các mục tiêu chính:
+After ranking, select a set of flows covering primary objectives:
 
-- Bao phủ các nhiệm vụ tạo giá trị cốt lõi.
-- Bao phủ tác nhân và vai trò có quyền khác nhau.
-- Bao phủ ranh giới tích hợp quan trọng.
-- Bao phủ ít nhất các kết quả thành công và một số tình huống thất bại có hậu quả cao.
-- Bao phủ các yêu cầu phi chức năng quan trọng ở cấp hệ thống bằng các bài kiểm tra phù hợp.
+- Cover core value-creating tasks.
+- Cover actors and roles with distinct permissions.
+- Cover critical integration boundaries.
+- Cover at least success outcomes and selected high-consequence failure scenarios.
+- Cover key non-functional requirements at the system level with appropriate checks.
 
-Không cần tạo một test E2E cho từng tổ hợp dữ liệu. Nhiều tổ hợp phù hợp hơn với unit test, API test hoặc integration test. E2E nên xác minh hành trình đại diện và kết quả tổng thể.
+You do not need an E2E test for every data combination. Many combinations fit unit tests, API tests, or integration tests better. E2E should verify representative journeys and overall outcomes.
 
-## 6. Chọn luồng chính, thay thế và ngoại lệ
+## 6. Selecting main, alternative, and exception flows
 
-Một hành trình cốt lõi không chỉ có đường thành công. Nhóm cần xác định các nhánh nào phải được xác minh xuyên suốt và nhánh nào nên được kiểm tra ở tầng khác.
+A core journey consists of more than its happy path. The team must decide which branches must be verified end-to-end and which should be tested at other layers.
 
-### 6.1. Luồng chính (happy path)
+### 6.1. Main flow (happy path)
 
-Luồng chính là con đường thông thường khi điều kiện và phụ thuộc đều đáp ứng. Đây thường là kịch bản E2E đầu tiên vì nó xác minh khả năng hoàn thành nhiệm vụ từ đầu đến cuối.
+The main flow is the standard path when conditions and dependencies are met. It is usually the first E2E scenario because it verifies task completion from start to finish.
 
-Ví dụ đặt hàng thành công:
+Example successful order:
 
-- Khách hàng đăng nhập.
-- Chọn sản phẩm còn hàng.
-- Xác nhận địa chỉ và phương thức giao hàng.
-- Thanh toán thành công.
-- Nhận mã đơn hàng và trạng thái đã xác nhận.
+- Customer logs in.
+- Selects an in-stock product.
+- Confirms shipping address and delivery method.
+- Completes payment successfully.
+- Receives order ID and confirmed status.
 
-Kịch bản cần xác minh kết quả cuối và các tác dụng phụ quan trọng, chẳng hạn đơn hàng chỉ được tạo một lần và giao dịch gắn đúng đơn hàng.
+The scenario must verify the final outcome and critical side effects—such as the order being created only once and the transaction linking to the right order.
 
-### 6.2. Luồng thay thế (alternative flow)
+### 6.2. Alternative flow
 
-Luồng thay thế là một cách hợp lệ khác để đạt cùng mục tiêu. Ví dụ khách hàng dùng ví điện tử thay cho thẻ, chọn nhận tại cửa hàng thay cho giao hàng hoặc dùng địa chỉ đã lưu thay cho nhập địa chỉ mới.
+An alternative flow is another valid way to achieve the same goal. Examples include using an e-wallet instead of a card, choosing store pickup instead of delivery, or using a saved address instead of entering a new one.
 
-Chỉ đưa luồng thay thế vào E2E khi nó đại diện cho hành vi quan trọng hoặc có rủi ro khác biệt. Nếu hai phương thức chỉ khác cách gọi API nhưng dùng cùng logic nghiệp vụ, có thể kiểm tra chi tiết ở contract hoặc integration test và giữ một luồng đại diện ở E2E.
+Include an alternative flow in E2E only when it represents important behavior or distinct risk. If two methods differ only in how an API is called while sharing the same business logic, test the details in contract or integration tests and keep one representative flow in E2E.
 
-### 6.3. Luồng ngoại lệ (exception flow)
+### 6.3. Exception flow
 
-Luồng ngoại lệ xảy ra khi điều kiện không đáp ứng hoặc một phụ thuộc gặp lỗi. Ví dụ:
+An exception flow occurs when preconditions are not met or a dependency fails. Examples:
 
-- Người dùng không đủ quyền.
-- Tồn kho thay đổi trước khi xác nhận đơn.
-- Thanh toán bị từ chối.
-- Dịch vụ bên ngoài timeout.
-- Callback được gửi lặp hoặc sai thứ tự.
-- Phiên đăng nhập hết hạn giữa hành trình.
+- User lacks sufficient permissions.
+- Inventory changes before order confirmation.
+- Payment is declined.
+- External service times out.
+- Callback is sent repeatedly or out of order.
+- Login session expires mid-journey.
 
-Hãy chọn các ngoại lệ có tác động đáng kể hoặc ảnh hưởng đến trạng thái xuyên suốt. Những biến thể dữ liệu nhỏ, nhiều trường hợp biên hoặc lỗi nội bộ của một hàm thường phù hợp hơn với tầng kiểm thử thấp hơn.
+Select exceptions with significant impact or cross-cutting state implications. Minor data variations, numerous edge cases, or internal function errors usually belong at lower test layers.
 
-### 6.4. Hủy, thử lại và phục hồi
+### 6.4. Cancellation, retry, and recovery
 
-Một hành trình thực tế có thể bị gián đoạn. Hãy xác định tác nhân có thể hủy, quay lại, thử lại hoặc tiếp tục từ trạng thái trước hay không. Kiểm tra rằng hành động lặp không tạo dữ liệu trùng và việc phục hồi không làm sai trạng thái.
+Real-world journeys can be interrupted. Determine whether the actor can cancel, go back, retry, or resume from a prior state. Verify that repeated actions do not create duplicate data and recovery does not corrupt state.
 
-Ví dụ, sau khi người mua bấm thanh toán nhưng trình duyệt không nhận được phản hồi, người dùng có thể tải lại trang hoặc gửi lại yêu cầu. Hệ thống cần hiển thị trạng thái phù hợp và tránh tạo giao dịch mới nếu thao tác trước đã được xử lý.
+For example, after a buyer clicks pay and the browser receives no response, the user may refresh the page or resubmit the request. The system must display the appropriate status and avoid creating a new transaction if the previous action was already processed.
 
-## 7. Thiết kế một kịch bản E2E có tiêu chí rõ
+## 7. Designing an E2E scenario with clear criteria
 
-Một kịch bản E2E cần có đủ thông tin để người khác hiểu mục tiêu, chạy lại và đánh giá kết quả.
+An E2E scenario needs enough detail for others to understand the objective, rerun it, and evaluate outcomes.
 
-### 7.1. Các trường thông tin nên có
+### 7.1. Recommended fields
 
-- **Mã và tên:** định danh duy nhất và mô tả mục tiêu.
-- **Tác nhân:** vai trò hoặc hệ thống khởi tạo.
-- **Mục tiêu nghiệp vụ:** điều tác nhân cần hoàn thành.
-- **Phạm vi hệ thống:** các thành phần và dịch vụ tham gia.
-- **Điều kiện trước:** trạng thái tài khoản, cấu hình, dữ liệu và môi trường.
-- **Các bước chính:** hành động hoặc sự kiện theo trình tự.
-- **Kết quả mong đợi:** trạng thái cuối và thông tin quan sát được.
-- **Bằng chứng:** mã giao dịch, log, báo cáo, sự kiện hoặc ảnh chụp phù hợp.
-- **Dọn dẹp:** cách khôi phục dữ liệu và trạng thái để lần chạy sau độc lập.
-- **Rủi ro và giới hạn:** phụ thuộc nào được giả lập, tình huống nào chưa được bao phủ.
+- **ID and name:** unique identifier and description of the objective.
+- **Actor:** initiating role or system.
+- **Business goal:** what the actor needs to accomplish.
+- **System scope:** participating components and services.
+- **Preconditions:** account state, configuration, data, and environment.
+- **Main steps:** actions or events in sequence.
+- **Expected results:** final state and observable information.
+- **Evidence:** transaction ID, logs, reports, events, or appropriate screenshots.
+- **Cleanup:** how data and state are restored so subsequent runs remain independent.
+- **Risks and limitations:** which dependencies are simulated and which situations remain uncovered.
 
-### 7.2. Ví dụ: khách hàng hoàn tất một đơn hàng
+### 7.2. Example: customer completes an order
 
-| Thành phần | Mô tả |
+| Field | Description |
 |---|---|
-| Mã | `E2E-ORDER-001` |
-| Tác nhân | Khách hàng đã đăng nhập |
-| Mục tiêu | Đặt một sản phẩm và thanh toán thành công |
-| Điều kiện trước | Sản phẩm có tồn kho; tài khoản thử nghiệm hoạt động; sandbox thanh toán sẵn sàng |
-| Bước 1 | Mở trang sản phẩm và thêm một đơn vị vào giỏ |
-| Bước 2 | Chọn địa chỉ và phương thức giao hàng hợp lệ |
-| Bước 3 | Xác nhận tổng tiền và gửi yêu cầu đặt hàng |
-| Bước 4 | Hoàn tất thanh toán bằng phương thức thử nghiệm |
-| Bước 5 | Mở trang đơn hàng và kiểm tra xác nhận |
-| Kết quả mong đợi | Một đơn hàng được tạo; tổng tiền đúng; giao dịch thành công liên kết đúng đơn; trạng thái đơn phù hợp; xác nhận được hiển thị hoặc gửi theo yêu cầu |
-| Bằng chứng | Mã đơn, mã giao dịch sandbox, trạng thái cuối và liên kết báo cáo lần chạy |
+| ID | `E2E-ORDER-001` |
+| Actor | Logged-in customer |
+| Goal | Order a product and pay successfully |
+| Preconditions | Product in stock; active test account; payment sandbox ready |
+| Step 1 | Open product page and add one unit to cart |
+| Step 2 | Select valid shipping address and delivery method |
+| Step 3 | Confirm total amount and submit order request |
+| Step 4 | Complete payment using test payment method |
+| Step 5 | Open order page and verify confirmation |
+| Expected results | One order created; total amount accurate; successful transaction links to right order; order status accurate; confirmation displayed or sent as required |
+| Evidence | Order ID, sandbox transaction ID, final status, and run report link |
 
-Kịch bản này xác minh hành trình của khách hàng. Các phép tính chi tiết về thuế, phí và chiết khấu vẫn nên được kiểm tra kỹ bằng unit test; E2E xác minh rằng kết quả được hiển thị và lưu đúng trong luồng tích hợp.
+This scenario verifies the customer's journey. Detailed calculations for tax, fees, and discounts should still be thoroughly checked with unit tests; E2E verifies that the result is displayed and saved properly across the integrated flow.
 
-### 7.3. Ví dụ: hệ thống nhận callback thanh toán
+### 7.3. Example: system receives payment callback
 
-| Thành phần | Mô tả |
+| Field | Description |
 |---|---|
-| Mã | `E2E-PAYMENT-002` |
-| Tác nhân | Cổng thanh toán sandbox |
-| Mục tiêu | Thông báo giao dịch thành công để cửa hàng cập nhật đơn hàng |
-| Điều kiện trước | Có giao dịch đang chờ; endpoint callback và khóa xác minh được cấu hình |
-| Bước 1 | Sandbox gửi callback hợp lệ cho giao dịch |
-| Bước 2 | Cửa hàng xác minh chữ ký và định danh giao dịch |
-| Bước 3 | Cửa hàng cập nhật giao dịch và đơn hàng |
-| Bước 4 | Gửi lại cùng callback để kiểm tra xử lý lặp an toàn |
-| Kết quả mong đợi | Giao dịch và đơn hàng có trạng thái phù hợp; callback lặp không tạo giao dịch thứ hai hoặc gửi thông báo trùng; endpoint trả phản hồi theo hợp đồng |
-| Bằng chứng | Payload đã loại bỏ dữ liệu nhạy cảm, mã giao dịch, log tương quan và trạng thái đọc lại |
+| ID | `E2E-PAYMENT-002` |
+| Actor | Sandbox payment gateway |
+| Goal | Notify successful transaction so the store updates the order |
+| Preconditions | Pending transaction exists; callback endpoint and verification key configured |
+| Step 1 | Sandbox sends valid callback for the transaction |
+| Step 2 | Store verifies signature and transaction identifier |
+| Step 3 | Store updates transaction and order |
+| Step 4 | Resend the same callback to verify safe duplicate handling |
+| Expected results | Transaction and order have appropriate status; duplicate callback creates no second transaction or duplicate notification; endpoint returns response per contract |
+| Evidence | Sanitized payload, transaction ID, correlation logs, and re-read state |
 
-Nếu sandbox không hỗ trợ gửi callback trùng theo cách kiểm soát, có thể dùng một công cụ kiểm thử hợp đồng hoặc bộ phát sự kiện được kiểm soát cho nhánh đó. Cần ghi rõ phần nào được thực hiện qua sandbox và phần nào dùng mô phỏng.
+If the sandbox does not support sending controlled duplicate callbacks, use a contract testing tool or controlled event emitter for that branch. Clearly document what runs through the sandbox versus what uses simulation.
 
-## 8. Xác định kết quả có thể quan sát
+## 8. Defining observable outcomes
 
-Một kịch bản E2E không thể kết luận đạt chỉ vì không có lỗi hiển thị trên trình duyệt. Nhiều sai lệch chỉ xuất hiện ở trạng thái lưu trữ, hệ thống phụ thuộc hoặc tác dụng phụ.
+An E2E scenario cannot be deemed passed solely because no errors appeared in the browser. Many discrepancies only show up in persisted state, dependent systems, or side effects.
 
-Tùy luồng, kết quả có thể gồm:
+Depending on the flow, outcomes may include:
 
-- Thông báo hoặc trạng thái người dùng nhìn thấy.
-- Mã định danh nghiệp vụ như mã đơn hàng, mã hồ sơ hoặc mã giao dịch.
-- Trạng thái cuối trong hệ thống và các bản ghi liên quan.
-- Sự kiện hoặc thông điệp được phát ra đúng số lần.
-- Phản hồi từ hệ thống bên ngoài và trạng thái đối soát.
-- Log hoặc số liệu có mã tương quan để truy vết.
-- Thời gian hoàn tất hoặc tỷ lệ thành công nếu đó là yêu cầu chất lượng.
+- Messages or statuses visible to the user.
+- Business identifiers such as order ID, application ID, or transaction ID.
+- Final system state and related records.
+- Events or messages emitted the exact expected number of times.
+- Responses from external systems and reconciliation state.
+- Logs or metrics carrying a correlation ID for traceability.
+- Completion time or success rate when specified as quality requirements.
 
-Hãy chọn oracle kiểm thử (test oracle) phù hợp: nguồn hoặc quy tắc dùng để xác định kết quả đúng. Ví dụ, nội dung trên giao diện có thể được đối chiếu với API đọc đơn hàng; trạng thái giao dịch có thể được đối chiếu với bản ghi nghiệp vụ và phản hồi sandbox. Không nên dựa vào cùng một thành phần có lỗi để vừa tạo kết quả vừa làm nguồn duy nhất xác nhận kết quả.
+Choose an appropriate test oracle: the source or rule used to determine correctness. For example, UI content can be cross-checked against an order-read API; transaction status can be checked against business records and sandbox responses. Do not rely on the same potentially faulty component to both produce the outcome and serve as the sole verification source.
 
-### 8.1. Tránh xác minh quá nông
+### 8.1. Avoiding shallow verification
 
-Ví dụ, chỉ kiểm tra thông báo “Thanh toán thành công” có thể bỏ sót trường hợp:
+For example, checking only for a "Payment successful" message can miss cases where:
 
-- Không có giao dịch được lưu.
-- Giao dịch được gắn nhầm đơn hàng.
-- Một giao dịch bị ghi hai lần.
-- Đơn hàng vẫn ở trạng thái chờ thanh toán.
-- Thông báo được gửi lặp.
+- No transaction was saved.
+- The transaction was attached to the wrong order.
+- A transaction was recorded twice.
+- The order remained in awaiting-payment status.
+- Notifications were sent repeatedly.
 
-Với luồng có tác động tài chính, cần kiểm tra các trạng thái và liên kết dữ liệu quan trọng, không chỉ nội dung giao diện.
+For financially impactful flows, check key states and data links, not just UI text.
 
-### 8.2. Tránh phụ thuộc vào chi tiết giao diện không ổn định
+### 8.2. Avoiding reliance on unstable UI details
 
-Khi tự động hóa qua trình duyệt, nên định vị phần tử theo vai trò, nhãn hoặc thuộc tính ổn định mà sản phẩm cung cấp. Tránh phụ thuộc vào vị trí pixel, cấu trúc DOM quá sâu hoặc thời gian chờ cố định không có căn cứ. Nếu mục tiêu là xác minh API hoặc trạng thái nghiệp vụ, có thể dùng API hoặc giao diện quan sát phù hợp thay vì thao tác qua UI cho mọi bước.
+When automating via browser, locate elements by role, label, or stable attributes provided by the product. Avoid relying on pixel positions, overly deep DOM structures, or arbitrary fixed wait times. If the goal is verifying API or business state, use APIs or suitable observation interfaces instead of driving every step through the UI.
 
-Việc dùng API để kiểm tra hậu điều kiện không làm mất giá trị của hành trình E2E qua UI, miễn là điểm khởi đầu và phạm vi tương tác vẫn phản ánh mục tiêu cần xác minh. Hãy ghi rõ cách tạo hành động và cách quan sát kết quả.
+Using APIs to check postconditions does not diminish a UI-based E2E journey, provided the entry point and interaction scope still reflect the verification objective. Document how actions are triggered and how outcomes are observed.
 
-## 9. Chọn ranh giới thực và mô phỏng phụ thuộc
+## 9. Choosing real boundaries vs. simulated dependencies
 
-Một luồng E2E thường đi qua nhiều hệ thống, nhưng không nhất thiết phải phụ thuộc vào tất cả dịch vụ sản xuất trong mọi lần chạy. Cần cân bằng giữa tính đại diện và độ ổn định.
+An E2E flow often crosses multiple systems, but it does not have to depend on every production-like service in every run. Balance representativeness against stability.
 
-### 9.1. Khi nên dùng thành phần thật
+### 9.1. When to use real components
 
-Ưu tiên thành phần thật trong môi trường kiểm thử khi mục tiêu cần xác minh phụ thuộc vào hành vi của nó, ví dụ:
+Prefer real components in the test environment when the verification goal depends on their actual behavior, such as:
 
-- Tích hợp ứng dụng với cơ sở dữ liệu và migration.
-- Xác thực, phân quyền và quản lý phiên.
-- Cấu hình định tuyến, gateway hoặc cơ chế xác minh chữ ký.
-- Luồng ghi dữ liệu và giao tiếp giữa các dịch vụ thuộc quyền kiểm soát.
-- Hành vi của message broker nếu thứ tự hoặc xác nhận thông điệp là yêu cầu.
+- Application integration with databases and migrations.
+- Authentication, authorization, and session management.
+- Routing rules, gateways, or signature verification mechanisms.
+- Data write flows and communication between owned services.
+- Message broker behavior when message ordering or acknowledgment is required.
 
-### 9.2. Khi có thể dùng sandbox hoặc mô phỏng
+### 9.2. When sandbox or simulation is appropriate
 
-Sandbox hoặc mô phỏng có thể phù hợp khi:
+Sandboxes or simulation may be appropriate when:
 
-- Dịch vụ ngoài có chi phí hoặc giới hạn gọi cao.
-- Không thể tạo giao dịch thật trong kiểm thử tự động.
-- Cần tái tạo lỗi hiếm như timeout, từ chối hoặc phản hồi sai định dạng.
-- Cần kết quả ổn định và có thể lặp lại.
-- Dịch vụ bên ngoài không cung cấp môi trường thử nghiệm đủ tin cậy.
+- External services carry high cost or strict rate limits.
+- Real transactions cannot be created in automated tests.
+- Rare failures such as timeouts, rejections, or malformed responses must be reproduced.
+- Stable, repeatable results are needed.
+- External services lack a sufficiently reliable test environment.
 
-Mô phỏng phải bám sát hợp đồng đã thống nhất và được kiểm tra riêng. Một mock tự tạo có thể không phản ánh chính xác hành vi nhà cung cấp. Vì vậy, nên có một số kiểm thử hợp đồng hoặc kiểm thử sandbox để xác minh tương thích, cùng với các kịch bản mô phỏng lỗi.
+Simulations must adhere closely to the agreed contract and be verified separately. A homegrown mock may not accurately reflect provider behavior. Maintain a set of contract or sandbox tests to verify compatibility alongside fault-simulation scenarios.
 
-### 9.3. Ghi rõ giới hạn phạm vi
+### 9.3. Documenting scope limitations
 
-Trong báo cáo, nêu rõ:
+In reports, state clearly:
 
-- Thành phần nào chạy thật.
-- Thành phần nào dùng sandbox, stub hoặc fake.
-- Hợp đồng nào đã được xác minh.
-- Những hành vi nào của nhà cung cấp chưa được kiểm tra.
-- Rủi ro còn lại và hoạt động xác minh bổ sung nếu cần.
+- Which components ran live.
+- Which components used a sandbox, stub, or fake.
+- Which contracts have been verified.
+- Which provider behaviors were not tested.
+- Residual risks and supplemental verification activities if needed.
 
-Điều này giúp người đọc không hiểu nhầm một kịch bản chạy thành công với sandbox là bằng chứng đầy đủ cho mọi tình huống trên hệ thống sản xuất.
+This prevents readers from mistaking a passing sandbox scenario for complete proof across all production scenarios.
 
-## 10. Dữ liệu, tài khoản và môi trường cho luồng E2E
+## 10. Data, accounts, and environments for E2E flows
 
-Luồng E2E thường chạm đến nhiều thành phần và tạo ra trạng thái lâu dài. Nếu dữ liệu dùng chung hoặc môi trường không ổn định, kết quả có thể khó tái lập.
+E2E flows often touch multiple components and create long-lived state. Shared data or unstable environments make results hard to reproduce.
 
-### 10.1. Dữ liệu riêng cho mỗi lần chạy
+### 10.1. Isolated data per run
 
-Nên tạo dữ liệu có định danh riêng cho mỗi lần chạy hoặc mỗi worker:
+Generate data with unique identifiers per run or per worker:
 
-- Tài khoản thử nghiệm theo vai trò.
-- Sản phẩm và tồn kho được chuẩn bị có kiểm soát.
-- Mã khuyến mãi với thời hạn rõ ràng.
-- Đơn hàng và giao dịch dùng mã tương quan duy nhất.
-- Địa chỉ, phương thức giao hàng và phương thức thanh toán thử nghiệm.
+- Role-based test accounts.
+- Products and inventory prepared under control.
+- Promotional codes with clear validity windows.
+- Orders and transactions using unique correlation IDs.
+- Test addresses, shipping methods, and payment methods.
 
-Tránh để nhiều kịch bản đồng thời sửa cùng một tài khoản, mã giảm giá hoặc sản phẩm nếu không có cơ chế cô lập. Dọn dẹp dữ liệu sau khi chạy hoặc dùng dữ liệu có vòng đời được quản lý.
+Avoid having concurrent scenarios modify the same account, discount code, or product without isolation mechanisms. Clean up data after execution or use lifecycle-managed data.
 
-### 10.2. Quản lý tài khoản và bí mật
+### 10.2. Managing accounts and secrets
 
-Tài khoản thử nghiệm cần quyền tối thiểu đủ để thực hiện luồng. Bí mật truy cập phải được lưu trong cơ chế quản lý bí mật của môi trường, không ghi trong mã nguồn, log hoặc báo cáo. Với luồng quản trị, cần dùng tài khoản riêng và xác minh quyền thực tế.
+Test accounts should have the minimum privileges required to execute the flow. Access secrets must reside in the environment's secret management system—never hardcoded in source code, logs, or reports. For administrative flows, use dedicated accounts and verify actual permissions.
 
-### 10.3. Kiểm soát thời gian và tác vụ nền
+### 10.3. Controlling time and background jobs
 
-Một hành trình có thể phụ thuộc vào email, webhook, hàng đợi hoặc tác vụ chạy theo lịch. Thay vì chờ một khoảng thời gian cố định dài, hãy chờ một điều kiện có thể quan sát với thời hạn tối đa rõ ràng. Nếu hệ thống xử lý bất đồng bộ, cần xác định trạng thái trung gian và điều kiện kết thúc.
+A journey may rely on email, webhooks, queues, or scheduled jobs. Rather than waiting a long fixed interval, wait for an observable condition with a clear maximum deadline. If the system processes asynchronously, define intermediate states and termination criteria.
 
-Với tác vụ theo lịch, có thể cung cấp cơ chế kích hoạt trong môi trường kiểm thử hoặc điều khiển đồng hồ nếu kiến trúc hỗ trợ. Cần kiểm tra hành vi thực của bộ lập lịch ở phạm vi phù hợp, nhưng tránh làm bộ test phụ thuộc vào thời điểm đồng hồ thật một cách khó kiểm soát.
+For scheduled jobs, provide a trigger mechanism in the test environment or clock control if the architecture supports it. Verify actual scheduler behavior within an appropriate scope, but avoid tying the test suite uncontrollably to real-world wall-clock timing.
 
-### 10.4. Dọn dẹp và khôi phục
+### 10.4. Cleanup and restoration
 
-Sau khi chạy, xóa hoặc vô hiệu hóa dữ liệu thử nghiệm theo chính sách, giải phóng tài nguyên và khôi phục cấu hình dùng chung. Nếu không thể dọn dẹp hoàn toàn, cần dùng tiền tố định danh và quy trình thu gom rõ ràng. Không để một lần chạy thất bại làm hỏng dữ liệu của lần chạy sau.
+After execution, delete or disable test data per policy, release resources, and restore shared configuration. If complete cleanup is impossible, use identifier prefixes and a clear garbage-collection process. Never let a failed run corrupt data for subsequent runs.
 
-## 11. Tổ chức bộ kiểm thử hệ thống và E2E
+## 11. Organizing the system and E2E test suite
 
-Một bộ kiểm thử tốt không chỉ là danh sách các kịch bản được chọn. Nó cần có cấu trúc để nhóm biết luồng nào chạy ở thời điểm nào, luồng nào chặn phát hành và cách xử lý khi một phụ thuộc không sẵn sàng.
+A good test suite is more than a list of selected scenarios. It needs structure so the team knows which flows run when, which block release, and how to handle unavailable dependencies.
 
-### 11.1. Phân nhóm theo mục tiêu
+### 11.1. Grouping by objective
 
-Có thể tổ chức theo các nhóm:
+Tests can be organized into groups:
 
-- **Smoke test:** một số kiểm tra nhanh để xác nhận bản dựng và môi trường đủ sẵn sàng cho kiểm thử sâu hơn.
-- **Luồng cốt lõi:** hành trình chính tạo giá trị cho người dùng hoặc hệ thống bên ngoài.
-- **Luồng quyền hạn:** hành động quan trọng theo vai trò, bao gồm cả trường hợp bị từ chối.
-- **Luồng tích hợp:** trao đổi với các hệ thống bên ngoài hoặc dịch vụ quan trọng.
-- **Luồng phục hồi:** thử lại, hủy, timeout, callback lặp và tiếp tục sau lỗi.
-- **Kiểm thử phi chức năng:** hiệu năng, bảo mật, khả năng sử dụng, khả năng tương thích và độ tin cậy ở cấp hệ thống.
+- **Smoke tests:** quick checks confirming the build and environment are ready for deeper testing.
+- **Core flows:** primary journeys creating value for users or external systems.
+- **Authorization flows:** key role-based actions, including denied cases.
+- **Integration flows:** exchanges with external systems or critical services.
+- **Recovery flows:** retries, cancellations, timeouts, duplicate callbacks, and resumption after errors.
+- **Non-functional tests:** performance, security, usability, compatibility, and reliability at the system level.
 
-Không phải mọi nhóm đều cần được triển khai dưới dạng E2E UI. Một số bài kiểm tra cấp hệ thống phù hợp hơn với API, công cụ tải, công cụ bảo mật hoặc kiểm tra vận hành.
+Not every group needs browser UI E2E implementation. Some system-level checks fit APIs, load tools, security tools, or operational checks better.
 
-### 11.2. Phân tầng thời gian chạy
+### 11.2. Tiering by execution schedule
 
-Ví dụ về cách sắp xếp:
+Example arrangement:
 
-| Thời điểm | Nhóm kiểm thử | Mục tiêu |
+| Timing | Test group | Objective |
 |---|---|---|
-| Sau triển khai môi trường | Smoke test | Xác nhận hệ thống và phụ thuộc chính sẵn sàng |
-| Mỗi bản dựng ứng viên | Một số luồng cốt lõi ngắn | Phát hiện nhanh lỗi làm hỏng hành trình quan trọng |
-| Theo lịch hoặc trước phát hành | Bộ E2E mở rộng và system test | Bao phủ vai trò, nhánh thay thế và rủi ro cao |
-| Theo kế hoạch chuyên biệt | Hiệu năng, bảo mật, phục hồi và tương thích | Đánh giá thuộc tính chất lượng cần điều kiện riêng |
+| Post environment deployment | Smoke tests | Confirm system and key dependencies are ready |
+| Every release candidate build | Short core flows | Quickly catch defects breaking critical journeys |
+| Scheduled or pre-release | Extended E2E and system tests | Cover roles, alternative branches, and high risks |
+| Dedicated schedule | Performance, security, recovery, and compatibility | Evaluate quality attributes requiring special conditions |
 
-Các luồng chặn phát hành phải được xác định trước. Nếu một dịch vụ ngoài không sẵn sàng, nhóm cần phân biệt test bị chặn do môi trường với lỗi sản phẩm; không tự động đánh dấu đạt.
+Release-blocking flows must be defined upfront. If an external service is unavailable, distinguish environment-blocked tests from product defects; never automatically mark blocked tests as passed.
 
-### 11.3. Giữ mỗi kịch bản có một mục tiêu chính
+### 11.3. Keeping each scenario focused on one primary objective
 
-Một kịch bản có thể kiểm tra nhiều kết quả liên quan, nhưng nên có một mục tiêu chính. Nếu một kịch bản vừa đăng ký, vừa mua hàng, vừa hoàn tiền, vừa thay đổi quyền, khi thất bại sẽ khó xác định phần nào gây lỗi. Hãy chia thành các hành trình độc lập và tái sử dụng bước chuẩn bị khi phù hợp.
+A scenario can verify multiple related outcomes, yet it should have one primary objective. If a single scenario registers an account, places an order, processes a refund, and changes permissions, failures become hard to pinpoint. Split into independent journeys and reuse setup steps where appropriate.
 
-### 11.4. Không nhân bản cùng một kiểm tra ở nhiều tầng
+### 11.4. Avoiding duplicating the same checks across layers
 
-Một số hành vi cần được kiểm tra ở nhiều tầng vì mỗi tầng cung cấp bằng chứng khác nhau. Tuy nhiên, không nên lặp lại hàng trăm tổ hợp dữ liệu ở E2E nếu chúng đã được kiểm tra tốt ở unit hoặc API test. Giữ E2E cho hành trình và tích hợp có ý nghĩa, dùng tầng thấp hơn để kiểm tra chi tiết.
+Some behaviors need verification at multiple layers because each layer provides different evidence. However, do not repeat hundreds of data combinations in E2E when unit or API tests already cover them well. Reserve E2E for meaningful journeys and integrations, using lower layers for detailed checks.
 
-## 12. Đánh giá độ ổn định và khả năng bảo trì
+## 12. Evaluating stability and maintainability
 
-E2E thường có nhiều phụ thuộc hơn các tầng kiểm thử thấp. Bộ kiểm thử có thể trở nên không đáng tin nếu phụ thuộc vào dữ liệu chia sẻ, thời gian chờ cứng, trạng thái môi trường hoặc chi tiết giao diện thay đổi thường xuyên.
+E2E tests typically have more dependencies than lower test layers. Suites become unreliable when tied to shared data, hardcoded waits, volatile environment states, or frequently changing UI details.
 
-### 12.1. Tránh chờ theo thời gian cố định
+### 12.1. Avoiding fixed wait times
 
-Thay vì luôn chờ 10 giây sau khi bấm nút, hãy chờ trạng thái cụ thể như mã đơn hàng xuất hiện, API trả về trạng thái cuối hoặc sự kiện được ghi nhận. Đặt thời hạn tối đa và cung cấp thông tin chẩn đoán khi hết thời gian.
+Instead of always waiting 10 seconds after clicking a button, wait for a specific state such as the order ID appearing, the API returning a final status, or the event being recorded. Set a maximum timeout and provide diagnostic details upon expiration.
 
-### 12.2. Xử lý tính bất đồng bộ
+### 12.2. Handling asynchrony
 
-Với webhook, email hoặc hàng đợi, kết quả có thể đến sau hành động khởi tạo. Kịch bản cần xác định điều kiện hoàn tất và cách truy vấn trạng thái. Không nên kiểm tra ngay lập tức rồi kết luận thất bại nếu hệ thống được thiết kế để xử lý bất đồng bộ.
+With webhooks, email, or queues, results may arrive after the initiating action. Scenarios must define completion conditions and how state is queried. Do not check immediately and declare failure when the system is designed for asynchronous processing.
 
-### 12.3. Theo dõi test không ổn định
+### 12.3. Tracking unstable tests
 
-Flaky test là kiểm thử có thể lúc đạt, lúc thất bại dù mã và điều kiện đầu vào không thay đổi đáng kể. Nguyên nhân thường gồm race condition, dữ liệu dùng chung, phụ thuộc mạng, đồng hồ, thứ tự chạy hoặc locator giao diện không ổn định.
+A flaky test passes and fails inconsistently despite unchanged code and inputs. Common causes include race conditions, shared data, network dependencies, clocks, execution order, or brittle UI locators.
 
-Hãy ghi nhận số lần chạy, môi trường, log, ảnh chụp và mã tương quan. Phân loại nguyên nhân, giao người xử lý và theo dõi thời hạn. Không nên chạy lại vô hạn cho đến khi test xanh rồi bỏ qua thất bại đầu tiên.
+Record run counts, environments, logs, screenshots, and correlation IDs. Classify root causes, assign owners, and track resolution deadlines. Do not blindly rerun until green and ignore the initial failure.
 
-### 12.4. Bảo trì khi giao diện thay đổi
+### 12.4. Maintaining tests when UI changes
 
-Nếu mục tiêu là xác minh nhiệm vụ người dùng, hãy ưu tiên locator theo vai trò và nhãn có ý nghĩa. Khi giao diện thay đổi nhưng hành vi nghiệp vụ không đổi, chỉ cập nhật phần tương tác cần thiết. Nếu hành trình hoặc kết quả nghiệp vụ thay đổi, cần rà soát lại mục tiêu và tiêu chí của kịch bản.
+If the objective is verifying a user task, prefer locators based on meaningful roles and labels. When the UI changes while business behavior stays constant, update only the necessary interaction layer. If the journey or business outcome changes, revisit the scenario's objective and criteria.
 
-## 13. Duy trì bản đồ luồng theo thay đổi sản phẩm
+## 13. Maintaining the flow map as the product evolves
 
-Danh sách luồng cốt lõi không cố định mãi mãi. Sản phẩm có thể thêm tác nhân, thay đổi quy trình, tích hợp nhà cung cấp mới hoặc chuyển một nhiệm vụ sang kênh khác.
+The core flow list is not static forever. The product may add actors, change workflows, integrate new providers, or shift tasks to another channel.
 
-Hãy xem xét bản đồ luồng khi:
+Review the flow map when:
 
-- Có tính năng mới hoặc thay đổi hành trình chính.
-- Có vai trò hoặc quyền hạn mới.
-- Thêm, bỏ hoặc thay thế hệ thống bên ngoài.
-- Dữ liệu sử dụng cho thấy một luồng mới trở nên quan trọng.
-- Sự cố thực tế cho thấy một luồng chưa được kiểm thử hoặc một nhánh bị bỏ sót.
-- Cam kết chất lượng, quy định hoặc rủi ro thay đổi.
+- New features or changes to primary journeys occur.
+- New roles or permissions are introduced.
+- External systems are added, removed, or replaced.
+- Usage data shows a new flow has become critical.
+- Production incidents reveal an untested flow or missed branch.
+- Quality commitments, regulations, or risks change.
 
-Với mỗi luồng, duy trì chủ sở hữu, mức ưu tiên, môi trường, trạng thái tự động hóa và ngày rà soát gần nhất. Khi loại bỏ một kịch bản, ghi lý do và xác định bằng chứng nào khác đang bảo vệ hành vi đó.
+For each flow, maintain an owner, priority level, environment, automation status, and last review date. When retiring a scenario, document the reason and identify what other evidence protects that behavior.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-### 14.1. Chọn kịch bản theo màn hình thay vì mục tiêu
+### 14.1. Selecting scenarios by screen instead of goal
 
-Một danh sách thao tác giao diện có thể bỏ qua lý do người dùng thực hiện chúng và kết quả nghiệp vụ cần đạt. Hãy bắt đầu từ tác nhân và mục tiêu, sau đó mới quyết định cách tương tác.
+A list of UI interactions can overlook why users perform them and what business outcome must be reached. Start from actors and goals before deciding how to interact.
 
-### 14.2. Chỉ kiểm tra người dùng cuối
+### 14.2. Testing only end users
 
-Webhook, bộ lập lịch, dịch vụ đối tác và ứng dụng tiêu thụ API cũng là tác nhân. Nếu chúng tạo hoặc thay đổi trạng thái quan trọng, cần đưa luồng của chúng vào bản đồ kiểm thử.
+Webhooks, schedulers, partner services, and API-consuming applications are also actors. If they create or modify critical state, include their flows in the test map.
 
-### 14.3. Chỉ kiểm tra đường thành công
+### 14.3. Testing only the happy path
 
-Luồng thành công xác minh khả năng hoàn thành nhiệm vụ, nhưng không bao phủ từ chối, timeout, thử lại, hủy hoặc phục hồi. Chọn các ngoại lệ có hậu quả đáng kể và kiểm tra ở tầng phù hợp.
+Happy paths verify task completion, but miss rejections, timeouts, retries, cancellations, or recovery. Select high-consequence exceptions and test them at the appropriate layer.
 
-### 14.4. Dùng một kịch bản E2E để chứng minh mọi thứ
+### 14.4. Using one E2E scenario to prove everything
 
-Một hành trình mua hàng thành công không chứng minh mọi phép tính, mọi quyền và mọi tổ hợp dữ liệu đều đúng. Cần kết hợp unit, API, integration, contract, system và E2E test theo mục tiêu.
+A successful purchase journey does not prove every calculation, permission, and data combination is correct. Combine unit, API, integration, contract, system, and E2E tests according to objectives.
 
-### 14.5. Giả lập quá nhiều nhưng vẫn tuyên bố bao phủ toàn bộ
+### 14.5. Simulating too much while claiming full coverage
 
-Nếu cổng thanh toán, cơ sở dữ liệu hoặc hệ thống định danh đều được mock, kịch bản không chứng minh các ranh giới đó hoạt động thật. Ghi rõ phần mô phỏng và bổ sung kiểm thử hợp đồng hoặc sandbox phù hợp.
+If the payment gateway, database, and identity system are all mocked, the scenario does not prove those boundaries work in reality. Document what is simulated and supplement with contract or sandbox tests as appropriate.
 
-### 14.6. Chọn luồng chỉ vì dễ tự động hóa
+### 14.6. Selecting flows merely because they are easy to automate
 
-Luồng đơn giản và ổn định có thể hữu ích cho smoke test, nhưng không nên chiếm hết nguồn lực nếu các rủi ro lớn hơn nằm ở luồng khác. Xếp hạng theo giá trị và hậu quả, không chỉ theo độ dễ viết test.
+Simple, stable flows can serve smoke tests, yet they should not consume all resources while larger risks lie elsewhere. Rank by value and consequence, not ease of scripting.
 
-### 14.7. Chỉ kiểm tra thông báo thành công
+### 14.7. Checking only success notifications
 
-Thông báo trên giao diện không đủ chứng minh dữ liệu và tác dụng phụ đúng. Hãy kiểm tra trạng thái cuối, liên kết định danh và các sự kiện quan trọng.
+UI notifications alone are insufficient to prove data and side effects are accurate. Verify final states, identifier links, and key events.
 
-### 14.8. Để dữ liệu test phụ thuộc lẫn nhau
+### 14.8. Letting test data depend on other tests
 
-Kịch bản chạy trước có thể làm thay đổi tồn kho, mã giảm giá hoặc tài khoản khiến kịch bản sau thất bại. Tạo dữ liệu riêng, cô lập trạng thái và dọn dẹp rõ ràng.
+Earlier scenarios may alter inventory, discount codes, or accounts, causing later scenarios to fail. Create dedicated data, isolate state, and enforce clear cleanup.
 
-## 15. Danh sách rà soát khi chọn luồng cốt lõi
+## 15. Checklist for selecting core flows
 
-Trước khi đưa một hành trình vào bộ kiểm thử hệ thống hoặc E2E, hãy kiểm tra:
+Before adding a journey to the system or E2E test suite, verify:
 
-- [ ] Tác nhân và mục tiêu nghiệp vụ được xác định rõ.
-- [ ] Ranh giới hệ thống và các thành phần tham gia được mô tả.
-- [ ] Điều kiện trước, luồng chính và kết quả cuối có thể quan sát.
-- [ ] Luồng thay thế và ngoại lệ có hậu quả cao đã được xem xét.
-- [ ] Giá trị nghiệp vụ, mức sử dụng và hậu quả thất bại được đánh giá.
-- [ ] Các ranh giới tích hợp quan trọng được xác định.
-- [ ] Tầng kiểm thử được chọn phù hợp với câu hỏi cần chứng minh.
-- [ ] Thành phần thật, sandbox và mô phỏng được phân biệt rõ.
-- [ ] Dữ liệu, tài khoản, thời gian và môi trường có thể tái lập.
-- [ ] Kết quả được xác minh qua nguồn bằng chứng phù hợp, không chỉ qua thông báo giao diện.
-- [ ] Kịch bản có mục tiêu chính, thời hạn và thông tin chẩn đoán rõ.
-- [ ] Có chủ sở hữu và điều kiện rà soát lại khi sản phẩm thay đổi.
+- [ ] Actor and business goal are clearly defined.
+- [ ] System boundary and participating components are described.
+- [ ] Preconditions, main flow, and observable final outcome exist.
+- [ ] Alternative flows and high-consequence exceptions are considered.
+- [ ] Business value, usage level, and failure consequences are evaluated.
+- [ ] Critical integration boundaries are identified.
+- [ ] Selected test layer matches the question requiring proof.
+- [ ] Real components, sandboxes, and simulations are clearly distinguished.
+- [ ] Data, accounts, time, and environments are reproducible.
+- [ ] Outcomes are verified via appropriate evidence sources, not solely UI messages.
+- [ ] Scenario has a clear primary goal, deadline, and diagnostic information.
+- [ ] Ownership and review triggers when the product changes are defined.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Chọn luồng cốt lõi cho kiểm thử hệ thống và E2E cần bắt đầu từ tác nhân và mục tiêu mà họ muốn đạt, bao gồm cả người dùng, vai trò nghiệp vụ và hệ thống bên ngoài. Nhóm cần xác định ranh giới hệ thống, mô tả hành trình chính cùng các nhánh có ý nghĩa, rồi xếp hạng theo giá trị nghiệp vụ, mức sử dụng, hậu quả thất bại và rủi ro tích hợp.
+Selecting core flows for system and E2E testing must start from actors and the goals they want to achieve—including human users, business roles, and external systems. Teams should define system boundaries, describe main journeys along with meaningful branches, and rank candidates by business value, usage, failure consequences, and integration risk.
 
-Một bộ E2E có giá trị không cần chứa mọi tổ hợp dữ liệu. Nó cần chứng minh các hành trình quan trọng từ điểm khởi đầu đến kết quả cuối bằng dữ liệu, môi trường và oracle phù hợp. Kết hợp các luồng E2E đại diện với unit, integration, contract và các kiểm thử hệ thống chuyên biệt sẽ tạo bằng chứng đầy đủ hơn mà vẫn giữ bộ kiểm thử ổn định và có thể bảo trì.
+A valuable E2E suite does not need every data combination. It needs to prove critical journeys from entry point to final outcome using appropriate data, environments, and oracles. Combining representative E2E flows with unit, integration, contract, and specialized system tests yields stronger evidence while keeping the test suite stable and maintainable.

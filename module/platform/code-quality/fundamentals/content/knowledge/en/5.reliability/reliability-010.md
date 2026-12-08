@@ -1,123 +1,123 @@
-# Khôi phục và quan sát thất bại trong phạm vi trách nhiệm của mã
+# Failure Recovery and Observability Within Code Boundaries
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Độ tin cậy** của module **CODE_QUALITY_FUNDAMENTALS**, câu hỏi trọng tâm là: khi một thao tác thất bại, mã nguồn có thể làm gì để giảm tác động, giữ dữ liệu nhất quán và giúp con người tìm được nguyên nhân? Đây là một phần của mục tiêu **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**.
+In the **Reliability** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the central question is: when an operation fails, what can source code do to reduce impact, keep data consistent, and help humans locate the cause? This supports the goal of **understanding the attributes that determine whether source code is reliable, understandable, and easy to change**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **phát hiện thất bại**, **khôi phục** và **quan sát thất bại** ở ranh giới của một thành phần mã.
-- Chọn phản ứng phù hợp cho lỗi nghiệp vụ, lỗi tạm thời và lỗi không thể tự xử lý.
-- Giải thích điều kiện sử dụng retry, timeout, fallback, idempotency và cơ chế giữ trạng thái nhất quán.
-- Thiết kế đường xử lý lỗi Java có hành vi rõ ràng, dễ kiểm thử và đủ tín hiệu chẩn đoán.
-- Nhận biết giới hạn: một hàm có thể phục hồi một số tình huống, nhưng không thể tự bảo đảm độ tin cậy của cả hệ thống.
+- Distinguish **failure detection**, **recovery**, and **failure observability** at a code component's boundary.
+- Choose appropriate responses for business errors, transient errors, and errors that cannot self-heal.
+- Explain conditions for using retries, timeouts, fallbacks, idempotency, and state-consistency mechanisms.
+- Design Java error-handling paths with clear behavior, easy testability, and sufficient diagnostic signals.
+- Recognize limits: a function can recover from certain scenarios, yet cannot single-handedly guarantee reliability for the entire system.
 
-## 2. Thất bại, khôi phục và quan sát nghĩa là gì?
+## 2. What Do Failure, Recovery, and Observability Mean?
 
-Trong thực tế, **thất bại (failure)** là khi một thao tác không tạo ra kết quả hoặc không đáp ứng hợp đồng mong đợi. Nguyên nhân có thể đến từ dữ liệu đầu vào, lỗi lập trình, tài nguyên cạn kiệt, kết nối mạng hoặc dịch vụ phụ thuộc.
+In practice, a **failure** occurs when an operation does not produce an outcome or fails to meet its expected contract. Causes can stem from input data, programming bugs, resource exhaustion, network links, or dependent services.
 
-**Khôi phục (recovery)** là đưa xử lý trở lại một trạng thái được chấp nhận theo yêu cầu, hoặc dừng có kiểm soát khi không thể tiếp tục an toàn. Khôi phục không nhất thiết có nghĩa là “làm cho mọi thứ thành công”: từ chối một giao dịch sai, hủy một phần thay đổi và trả lỗi rõ ràng có thể là cách xử lý đúng.
+**Recovery** means bringing processing back to an acceptable state per requirements, or stopping cleanly when continuing is unsafe. Recovery does not necessarily mean "making everything succeed": rejecting an invalid transaction, rolling back partial changes, and returning a clear error can be the right handling.
 
-**Quan sát thất bại (failure observability)** là tạo và duy trì các tín hiệu cho phép nhóm phát triển và vận hành biết *đã xảy ra điều gì, tại đâu, với mức ảnh hưởng nào*; bao gồm log, metric, trace, trạng thái kết quả và nguyên nhân lỗi được truyền qua các tầng.
+**Failure observability** means generating and preserving signals that let engineering and operations know *what happened, where, and with what impact*; including logs, metrics, traces, outcome statuses, and error causes propagated across layers.
 
-Ba bước này liên quan nhau nhưng có mục đích riêng:
+These three steps are related yet serve distinct purposes:
 
-| Khả năng | Câu hỏi | Kết quả mong đợi |
+| Capability | Question | Expected outcome |
 | --- | --- | --- |
-| Phát hiện | Thao tác nào không đạt hợp đồng? | Nhận ra loại lỗi tại ranh giới phù hợp. |
-| Khôi phục | Có cách tiếp tục an toàn hay cần dừng? | Trả dữ liệu hợp lệ, fallback có điều kiện, hoàn tác hoặc thất bại rõ ràng. |
-| Quan sát | Người khác có nhận ra và điều tra được không? | Có trạng thái, nguyên nhân và tín hiệu đo được, không che giấu lỗi. |
+| Detection | Which operation failed to meet its contract? | Recognize the error category at the right boundary. |
+| Recovery | Is there a safe way to continue, or should we stop? | Return valid data, conditional fallback, undo, or fail explicitly. |
+| Observability | Can others notice and investigate it? | Statuses, causes, and measurable signals without hiding failures. |
 
-Ví dụ, dịch vụ hiển thị mô tả sản phẩm không kết nối được nguồn dữ liệu. Nếu yêu cầu cho phép dùng bản lưu tạm còn mới, mã có thể trả bản lưu và đánh dấu **chế độ suy giảm (degraded)**. Nếu bản lưu quá cũ, cần trả lỗi. Cả hai trường hợp đều phải được ghi nhận để đội phụ trách không lầm tưởng rằng nguồn dữ liệu đang hoạt động bình thường.
+For example, a product-description display service cannot reach its data source. If requirements permit a fresh temporary cache, code can return the cached copy and mark **degraded mode**. If the cache is too stale, return an error. Both cases must be recorded so maintainers do not mistakenly think the primary source is healthy.
 
-## 3. Ranh giới trách nhiệm của mã
+## 3. Boundaries of Code Responsibility
 
-Chất lượng mã nguồn giúp giảm xác suất lỗi và giới hạn tác động của một số lỗi, nhưng một hàm không thể tự giải quyết mất điện trung tâm dữ liệu, sự cố DNS toàn khu vực hay chính sách nghiệp vụ chưa được làm rõ.
+Code quality lowers failure probability and limits the blast radius of certain errors, yet a single function cannot fix a datacenter power outage, a regional DNS incident, or ambiguous business policies.
 
-| Tình huống | Việc mã có thể và nên làm | Phần cần phối hợp ngoài hàm |
+| Situation | What code can and should do | What requires coordination outside the function |
 | --- | --- | --- |
-| Tham số sai hợp đồng | Kiểm tra đầu vào, trả lỗi có ý nghĩa; không thử lại vô ích. | Làm rõ đặc tả, kiểm tra dữ liệu ở nguồn gửi. |
-| Dịch vụ phụ thuộc tạm thời lỗi | Timeout, retry có giới hạn khi an toàn, fallback theo quy tắc. | Giám sát tình trạng phụ thuộc, điều chỉnh năng lực hoặc xử lý sự cố. |
-| Ghi dữ liệu thất bại giữa chừng | Giao dịch, rollback hoặc thiết kế nhất quán phù hợp; tránh công bố thành công giả. | Thiết kế cơ sở dữ liệu, cơ chế sao lưu và phục hồi dữ liệu. |
-| Tải tăng đột biến | Giới hạn công việc, từ chối sớm có kiểm soát, tránh hàng đợi vô hạn. | Cân bằng tải, điều chỉnh tài nguyên, chính sách năng lực. |
-| Lỗi logic chưa được biết trước | Giữ ngữ cảnh lỗi, bảo vệ bất biến và để lỗi đến ranh giới có thể xử lý. | Điều tra, sửa mã, kiểm thử hồi quy, phát hành bản sửa. |
+| Input violates contract | Validate input, return meaningful error; avoid pointless retries. | Clarify specs, validate data at the source. |
+| Dependency temporarily failing | Timeouts, bounded retries when safe, rule-based fallback. | Monitor dependency health, adjust capacity, or handle incidents. |
+| Write fails mid-way | Transactions, rollback, or proper consistency design; never fake success. | Database design, backups, and data recovery procedures. |
+| Traffic spikes suddenly | Limit workload, fail fast under control, avoid unbounded queues. | Load balancing, resource scaling, capacity policies. |
+| Unanticipated logic bug | Preserve error context, protect invariants, let error reach a handling boundary. | Investigate, patch code, regression test, deploy fix. |
 
-**Phạm vi trách nhiệm** nên được thể hiện bằng hợp đồng của thành phần: thành phần được phép tự xử lý lỗi nào, kết quả suy giảm có thể chấp nhận đến đâu, lỗi nào phải báo lên và ai chịu trách nhiệm đối với trạng thái dữ liệu.
+**Scope of responsibility** should be expressed in the component contract: which errors the component may handle itself, how much degradation is acceptable, which errors must escalate, and who owns data state.
 
-Một đường xử lý lỗi có thể mô tả như sau:
+An error-handling path can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A[Thao tác bắt đầu] --> B{Đạt hợp đồng?}
-    B -->|Có| C[Trả kết quả thành công]
-    B -->|Không| D[Phân loại thất bại]
-    D --> E{Có phục hồi an toàn?}
-    E -->|Có| F[Thử lại có giới hạn hoặc fallback]
-    F --> G{Kết quả hợp lệ?}
-    G -->|Có| H[Trả kết quả và ghi nhận chế độ phục hồi]
-    G -->|Không| I[Trả lỗi có ngữ cảnh]
-    E -->|Không| I
-    D --> J[Phát tín hiệu quan sát]
+    A[Operation starts] --> B{Contract met?}
+    B -->|Yes| C[Return success result]
+    B -->|No| D[Classify failure]
+    D --> E{Safe recovery possible?}
+    E -->|Yes| F[Bounded retry or fallback]
+    F --> G{Valid result?}
+    G -->|Yes| H[Return result and record recovery mode]
+    G -->|No| I[Return contextual error]
+    E -->|No| I
+    D --> J[Emit observability signals]
     H --> J
     I --> J
 ```
 
-Sơ đồ chỉ mô tả luồng quyết định. Trên thực tế, các tín hiệu thường được phát ra ngay tại thời điểm phát hiện lỗi, khi thử lại, khi fallback và khi thao tác kết thúc.
+This diagram depicts decision flow. In practice, signals are typically emitted right at failure detection, during retries, on fallback, and when the operation concludes.
 
-## 4. Phân loại lỗi trước khi chọn hành động
+## 4. Classify Errors Before Choosing an Action
 
-Không phải mọi ngoại lệ đều nên được bắt và thử lại.
+Not every exception should be caught and retried.
 
-| Loại tình huống | Ví dụ | Cách xử lý thường phù hợp |
+| Situation type | Example | Typically appropriate handling |
 | --- | --- | --- |
-| **Sai quy tắc hoặc đầu vào** | Mã sản phẩm trống, số lượng âm | Từ chối rõ ràng; sửa đầu vào hoặc yêu cầu. |
-| **Kết quả nghiệp vụ hợp lệ** | Không tìm thấy sản phẩm | Trả kết quả vắng mặt hoặc lỗi nghiệp vụ được định nghĩa; không coi mọi trường hợp là sự cố hạ tầng. |
-| **Lỗi tạm thời (transient)** | Timeout mạng, HTTP 503 từ phụ thuộc | Có thể thử lại nếu thao tác an toàn, với thời hạn và số lần giới hạn. |
-| **Lỗi kéo dài hoặc không thể tự giải quyết** | Sai thông tin xác thực, schema không tương thích | Dừng và truyền lỗi; không lặp vô hạn. |
-| **Kết quả không xác định** | Gửi lệnh thanh toán rồi mất kết nối trước khi nhận phản hồi | Cần đối soát hoặc idempotency; không tự suy ra giao dịch thất bại. |
-| **Lỗi lập trình** | Giả định sai, `NullPointerException` ngoài dự kiến | Giữ ngữ cảnh, báo lỗi và sửa nguyên nhân; tránh nuốt ngoại lệ. |
+| **Rule or input violation** | Blank product code, negative quantity | Reject clearly; fix input or request. |
+| **Valid business outcome** | Product not found | Return absent result or defined business error; do not treat every case as infrastructure failure. |
+| **Transient error** | Network timeout, HTTP 503 from dependency | May retry if operation is safe, within time and attempt limits. |
+| **Persistent or unrecoverable error** | Invalid credentials, incompatible schema | Stop and propagate error; never loop indefinitely. |
+| **Undetermined outcome** | Sent payment command, lost connection before response | Need reconciliation or idempotency; never deduce transaction failed. |
+| **Programming bug** | Wrong assumption, unexpected `NullPointerException` | Preserve context, report error, fix root cause; avoid swallowing exceptions. |
 
-Điều quan trọng nhất là **phân biệt lỗi có thể phục hồi với lỗi không nên phục hồi**. Chẳng hạn, thử lại một phép đọc dữ liệu không có tác dụng phụ thường có rủi ro thấp hơn thử lại lệnh chuyển tiền. Với lệnh có tác dụng phụ, timeout có thể xuất hiện *sau khi* hệ thống nhận lệnh; gửi lại thiếu kiểm soát có thể tạo thao tác trùng.
+Most importantly, **distinguish recoverable errors from errors that should not be retried**. For example, retrying a side-effect-free read carries far lower risk than retrying a money transfer. For commands with side effects, timeouts can occur *after* the remote system accepted the command; uncontrolled resending can create duplicate actions.
 
-## 5. Những cơ chế phục hồi thường dùng
+## 5. Common Recovery Mechanisms
 
-### 5.1. Timeout và giới hạn thời gian
+### 5.1. Timeouts and time limits
 
-Nếu một lời gọi bên ngoài có thể chờ vô hạn, luồng xử lý, kết nối hoặc tài nguyên của hệ thống có thể bị giữ lâu hơn mức cho phép. **Timeout** đặt một giới hạn cho việc chờ; ở luồng nhiều bước nên có **ngân sách thời gian tổng thể (deadline)** để các lần thử không vượt quá hạn của yêu cầu.
+If an external call can wait indefinitely, threads, connections, or system resources may be held past acceptable bounds. **Timeouts** cap waiting time; multi-step flows need an **overall time budget (deadline)** so retries never exceed the request's limit.
 
-Timeout giúp hệ thống ngừng chờ, nhưng **không chứng minh bên nhận chưa thực hiện thao tác**. Đặc biệt với thao tác ghi, cần kiểm tra kết quả bằng khóa idempotency, truy vấn trạng thái hoặc cơ chế đối soát.
+Timeouts stop the caller from waiting, yet **do not prove the receiver never executed the operation**. Especially for writes, verify outcomes via idempotency keys, status queries, or reconciliation.
 
-### 5.2. Retry có kiểm soát
+### 5.2. Controlled retries
 
-Retry hữu ích cho lỗi tạm thời khi thao tác có thể lặp lại an toàn. Hãy giới hạn số lần, tổng thời gian và nhóm lỗi được phép thử lại. Khi nhiều yêu cầu cùng lỗi, cần tính đến **backoff** và **jitter** để tránh dồn thêm tải lên phụ thuộc đang gặp sự cố. Đừng thử lại lỗi xác thực hoặc dữ liệu đầu vào sai.
+Retries help with transient errors when operations can repeat safely. Cap attempt counts, total duration, and eligible error types. When many requests fail together, factor in **backoff** and **jitter** to avoid piling load onto a struggling dependency. Never retry authentication failures or invalid input data.
 
-### 5.3. Fallback và suy giảm có chủ đích
+### 5.3. Fallbacks and deliberate degradation
 
-Fallback dùng phương án thay thế khi nguồn chính thất bại: dữ liệu lưu tạm, câu trả lời tối giản hoặc tính năng tạm thời không khả dụng. Chỉ dùng khi **nghiệp vụ cho phép**. Một bản mô tả sản phẩm cũ vài phút có thể chấp nhận được ở màn hình giới thiệu; một mức giá thanh toán cũ có thể gây sai tiền.
+Fallbacks supply an alternative when the primary source fails: cached data, a minimal answer, or a temporarily disabled feature. Use only when **business rules allow**. Product descriptions a few minutes old may be fine on a catalog screen; stale checkout prices can cause billing errors.
 
-Kết quả fallback nên mang thông tin đủ để bên gọi biết đây là kết quả suy giảm. Nếu âm thầm dùng dữ liệu cũ và trả về như dữ liệu vừa cập nhật, hệ thống có thể “trông ổn” trong khi đang sai.
+Fallback outputs should carry metadata letting callers see the result is degraded. Silently serving stale data as fresh makes the system "look fine" while serving wrong facts.
 
-### 5.4. Giữ trạng thái nhất quán
+### 5.4. Keeping state consistent
 
-Trước khi thử khôi phục, mã phải biết thao tác đã thay đổi trạng thái đến đâu. Với thay đổi trong một cơ sở dữ liệu, transaction có thể hỗ trợ commit hoặc rollback theo ranh giới phù hợp. Với nhiều hệ thống độc lập, một transaction cục bộ **không tự bao phủ** tất cả; có thể cần outbox, idempotency, đối soát hoặc cơ chế bù trừ được thiết kế rõ.
+Before attempting recovery, code must know how far state mutations went. For changes within one database, transactions support commit or rollback along proper boundaries. Across independent systems, a local transaction **cannot automatically cover everything**; explicit outbox, idempotency, reconciliation, or compensation designs may be needed.
 
-Không hứa hẹn “thực hiện đúng một lần” chỉ vì có retry hay hàng đợi. Khi xử lý lại thông điệp, mã cần có quy tắc nhận biết và xử lý các lần thực thi trùng.
+Never promise "exactly once execution" merely because retries or queues exist. When reprocessing messages, code needs rules to recognize and handle duplicate executions.
 
-### 5.5. Giải phóng tài nguyên và dừng an toàn
+### 5.5. Releasing resources and stopping safely
 
-Dù thao tác thành công hay thất bại, cần đóng tài nguyên đúng cách, chẳng hạn qua `try-with-resources` với `AutoCloseable`. Khi không thể tiếp tục, hãy trả lỗi có ngữ cảnh và để tầng có trách nhiệm quyết định phản hồi; không trả giá trị mặc định có thể bị hiểu nhầm là dữ liệu hợp lệ.
+Whether an operation succeeds or fails, close resources properly, such as with `try-with-resources` for `AutoCloseable`. When unable to proceed, return a contextual error and let the responsible layer decide the response; never return default values mistakable for valid data.
 
-## 6. Ví dụ Java: đọc dữ liệu sản phẩm với fallback quan sát được
+## 6. Java Example: Reading Product Data with Observable Fallback
 
-Giả sử một màn hình hiển thị **tên sản phẩm** từ dịch vụ danh mục bên ngoài. Quy tắc được xác định trước:
+Suppose a screen displays a **product name** from an external catalog service. Predefined rules:
 
-- Nếu đọc từ nguồn chính thành công, dùng dữ liệu mới.
-- Nếu nguồn chính gặp **lỗi tạm thời**, cho phép tối đa **hai lần gọi** trong minh họa.
-- Sau hai lần thất bại, chỉ dùng ảnh chụp cache có tuổi **không quá 5 phút**, và đánh dấu nguồn `CACHE`.
-- Nếu không có cache đủ mới, ném ngoại lệ để tầng gọi trả lỗi phù hợp.
-- Cache ở đây dùng cho **dữ liệu hiển thị**; không suy rộng chính sách này sang giá thanh toán, tồn kho hoặc dữ liệu bảo mật.
+- If reading from the primary source succeeds, use fresh data.
+- If the primary source hits a **transient error**, allow up to **two calls** in this illustration.
+- After two failures, use a cache snapshot **no older than 5 minutes**, and tag the source as `CACHE`.
+- If no sufficiently fresh cache exists, throw an exception so the calling layer returns an appropriate error.
+- Caching here applies to **display data**; do not extrapolate this policy to payment prices, inventory, or security data.
 
-Ví dụ dùng **Java 17** và tách ba ranh giới phụ thuộc: gọi từ xa, đọc cache và ghi nhận tín hiệu quan sát.
+Example using **Java 17**, separating three dependency boundaries: remote call, cache read, and observability signals.
 
 ```java
 import java.time.Clock;
@@ -227,22 +227,22 @@ public final class CatalogReadService {
 }
 ```
 
-**Đọc đoạn mã theo trách nhiệm:**
+**Reading the code by responsibility:**
 
-1. `lookup` chỉ bắt `TemporaryRemoteFailure` để xử lý lỗi đã được phân loại là tạm thời; ngoại lệ dữ liệu không hợp lệ và lỗi lập trình không bị âm thầm đổi thành fallback.
-2. Chỉ có tối đa hai lời gọi đến nguồn chính. Nếu lời gọi thứ hai thành công thì nhận kết quả `REMOTE`.
-3. Điều kiện tuổi cache được đo bằng `Clock` truyền vào, giúp kiểm thử ranh giới thời gian; snapshot có thời điểm trong tương lai cũng bị từ chối để tránh chấp nhận dữ liệu với tuổi âm.
-4. Kết quả có `Origin.CACHE` để bên gọi quyết định hiển thị cảnh báo hoặc truyền trạng thái suy giảm theo hợp đồng giao diện.
-5. Nếu không có dữ liệu đủ mới, hàm ném `CatalogUnavailable` với nguyên nhân ban đầu, không trả về một sản phẩm giả hay chuỗi trống.
-6. Có tín hiệu riêng khi lỗi gọi từ xa, khi dùng fallback và khi thất bại cuối cùng; nhờ vậy tỷ lệ “thành công do cache” không bị tính nhầm thành hệ thống phụ thuộc hoàn toàn khỏe mạnh.
+1. `lookup` catches only `TemporaryRemoteFailure` to handle errors classified as transient; invalid-input and programming bugs are never silently converted to fallbacks.
+2. At most two calls go to the primary source. If the second call succeeds, `REMOTE` is returned.
+3. Cache age is measured using the injected `Clock`, enabling deterministic boundary tests; future-dated snapshots are also rejected to avoid accepting negative ages.
+4. Results include `Origin.CACHE` so callers can display warnings or propagate degraded status per UI contract.
+5. Without sufficiently fresh data, it throws `CatalogUnavailable` preserving the initial cause rather than returning a fake product or empty string.
+6. Separate signals track remote failures, fallback usage, and final unavailability, ensuring "cache-backed success" is never mistaken for a healthy dependency.
 
-**Giới hạn có chủ đích của ví dụ:** `RemoteCatalog` là adapter cho phép đọc lại an toàn. Adapter thực tế phải cấu hình timeout, phân loại chính xác lỗi từ HTTP/client và tuân thủ deadline. Hai lần thử ngay lập tức ở đây chỉ để minh họa ranh giới; môi trường thực cần cân nhắc backoff, jitter, retry budget và mức tải. Mẫu không triển khai việc làm mới cache, vì đó là một trách nhiệm riêng cần hợp đồng vòng đời và kiểm thử. Lỗi của chính hệ thống cache hoặc hệ thống ghi metric cần được xử lý/quan sát ở ranh giới thích hợp của ứng dụng; đừng mặc định mọi lỗi đều có thể che giấu.
+**Intentional limits of the example:** `RemoteCatalog` is an adapter allowing safe repeated reads. Real adapters must configure timeouts, accurately classify HTTP/client errors, and respect deadlines. Two immediate retries here only illustrate the boundary; production environments need backoff, jitter, retry budgets, and load considerations. This sample omits cache population/refresh, which is a separate responsibility needing its own lifecycle contract and tests. Failures in the cache or metrics subsystem itself must be handled/observed at appropriate app boundaries; never assume all errors can be hidden.
 
-## 7. Kiểm thử sự phục hồi và khả năng quan sát
+## 7. Testing Recovery and Observability
 
-Một bài kiểm thử đường thành công là chưa đủ. Ta phải chủ động **tạo thất bại** để xem mã phản ứng theo hợp đồng hay không. Việc tiêm phụ thuộc qua interface và dùng `Clock` giúp kiểm thử ổn định mà không cần một dịch vụ mạng thật.
+Happy-path tests alone are insufficient. We must deliberately **inject failures** to verify code obeys its contract. Dependency injection via interfaces and `Clock` keeps tests deterministic without real network services.
 
-Ví dụ JUnit 5 cho hai trường hợp: nguồn chính lỗi hai lần, cache còn mới; và cache đã quá hạn.
+JUnit 5 example for two cases: primary source fails twice with a fresh cache, and cache is too old.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -278,7 +278,7 @@ class CatalogReadServiceTest {
         };
         CatalogReadService.SnapshotCache cache = sku ->
             Optional.of(new CatalogReadService.Snapshot(
-                new CatalogReadService.ProductCard("Sổ tay"),
+                new CatalogReadService.ProductCard("Notebook"),
                 NOW.minusSeconds(4 * 60)
             ));
         var service = new CatalogReadService(
@@ -287,7 +287,7 @@ class CatalogReadServiceTest {
 
         var result = service.lookup("SKU-1");
         assertEquals(CatalogReadService.Origin.CACHE, result.origin());
-        assertEquals("Sổ tay", result.card().name());
+        assertEquals("Notebook", result.card().name());
         assertEquals(2, calls.get());
     }
 
@@ -298,7 +298,7 @@ class CatalogReadServiceTest {
         };
         CatalogReadService.SnapshotCache cache = sku ->
             Optional.of(new CatalogReadService.Snapshot(
-                new CatalogReadService.ProductCard("Sổ tay"),
+                new CatalogReadService.ProductCard("Notebook"),
                 NOW.minusSeconds(6 * 60)
             ));
         var service = new CatalogReadService(
@@ -311,77 +311,77 @@ class CatalogReadServiceTest {
 }
 ```
 
-Hai ca trên minh họa các nhánh quan trọng; **chưa chứng minh toàn bộ thiết kế đúng**. Một bộ kiểm thử đủ tin cậy cần xét thêm:
+These two cases illustrate key branches; **they do not prove the entire design works**. A trustworthy test suite should also cover:
 
-| Kịch bản | Hành vi cần xác nhận |
+| Scenario | Behavior to confirm |
 | --- | --- |
-| Nguồn chính thành công ngay | Trả `REMOTE`; không cần cache fallback. |
-| Nguồn chính lỗi một lần rồi thành công | Không gọi lần thứ ba, không dùng fallback. |
-| Cache có tuổi đúng 5 phút | Được chấp nhận theo điều kiện `<= 5 phút`. |
-| Cache 5 phút cộng một phần thời gian | Bị từ chối; không dùng dữ liệu quá hạn. |
-| Cache trống hoặc thời điểm cache nằm trong tương lai | Thất bại rõ ràng. |
-| Đầu vào sai, `RemoteCatalog` ném lỗi không thuộc loại tạm thời | Không retry và không biến lỗi thành thành công giả. |
-| Nguồn chính lỗi và cache hợp lệ | Bộ đếm lỗi gọi từ xa và bộ đếm fallback cùng phản ánh đúng tình huống. |
-| Nguồn chính lỗi và không thể fallback | Bộ đếm unavailable tăng, ngoại lệ giữ nguyên nhân. |
+| Primary source succeeds immediately | Returns `REMOTE`; no cache fallback needed. |
+| Primary fails once then succeeds | No third call made, no fallback used. |
+| Cache age is exactly 5 minutes | Accepted under `<= 5 minutes` rule. |
+| Cache is 5 minutes plus a fraction older | Rejected; expired data not served. |
+| Empty cache or future timestamp | Fails clearly. |
+| Bad input or `RemoteCatalog` throws non-transient error | No retry and no conversion into fake success. |
+| Primary fails and cache is valid | Remote failure counter and fallback counter both reflect the event. |
+| Primary fails and fallback is impossible | Unavailable counter increments, exception preserves cause. |
 
-Một kiểm thử riêng cần dùng **fake observability** có bộ đếm thật thay cho `noOpSignals()` để chứng minh tên metric và số lần ghi phù hợp. Khi tích hợp HTTP và cache thật, cần thêm kiểm thử timeout, lỗi kết nối, trường hợp client phân loại nhầm HTTP 4xx/5xx và cách phản hồi của tầng API.
+A dedicated test should use a **fake observability** double with real counters instead of `noOpSignals()` to verify metric names and emission counts. When integrating real HTTP and caches, add tests for timeouts, connection errors, misclassified HTTP 4xx/5xx responses, and API-layer responses.
 
-## 8. Log, metric và trace: quan sát đủ mà không gây nhiễu
+## 8. Logs, Metrics, and Traces: Observing Enough Without Noise
 
-Một ngoại lệ được bắt thành công chưa đủ nếu không ai biết hệ thống đang phải dùng đường phục hồi. Ba nhóm tín hiệu thường phối hợp với nhau:
+Catching an exception is not enough if nobody knows the system fell back to recovery paths. Three signal types typically work together:
 
-| Tín hiệu | Dùng để trả lời | Ví dụ tại ranh giới mã |
+| Signal | Answers | Example at code boundary |
 | --- | --- | --- |
-| **Log có cấu trúc** | Lỗi cụ thể nào vừa xảy ra, có ngữ cảnh gì? | Tên thao tác, loại lỗi, số lần thử, `traceId`, nguồn phụ thuộc. |
-| **Metric** | Mức độ và xu hướng thất bại ra sao? | Tốc độ `catalog_remote_attempt_failed`, `catalog_fallback_used`, `catalog_unavailable`. |
-| **Trace phân tán** | Lỗi phát sinh ở bước nào trong chuỗi gọi? | Span của request và lần gọi danh mục, thời gian chờ, trạng thái. |
+| **Structured logs** | What exact failure just happened and in what context? | Operation name, error type, attempt count, `traceId`, dependency source. |
+| **Metrics** | What is the rate and trend of failures? | Rate of `catalog_remote_attempt_failed`, `catalog_fallback_used`, `catalog_unavailable`. |
+| **Distributed traces** | Which step in the call chain originated the failure? | Spans for the request and catalog call, wait duration, status. |
 
-Nên dùng **tên metric ổn định** và nhãn có tập giá trị giới hạn như `outcome=remote|cache|error`, `dependency=catalog`, `error_type=timeout|unavailable`. Không đưa `sku`, email, token hoặc mã yêu cầu ngẫu nhiên vào nhãn metric vì dễ tăng cardinality và lộ dữ liệu. Thông tin chi tiết có thể đặt trong log/trace với quy tắc bảo vệ dữ liệu phù hợp.
+Use **stable metric names** and bounded-cardinality labels such as `outcome=remote|cache|error`, `dependency=catalog`, `error_type=timeout|unavailable`. Never put `sku`, email, tokens, or random request IDs into metric labels, as that explodes cardinality and leaks data. Detailed context belongs in controlled logs/traces subject to data protection rules.
 
-Khi ghi log, giữ **nguyên nhân gốc** hoặc chuỗi nguyên nhân, ghi mức nghiêm trọng theo tác động và tận dụng `traceId` từ ngữ cảnh request. Tránh ghi toàn bộ nội dung yêu cầu, bí mật hoặc thông tin cá nhân. Một lỗi tạm thời được phục hồi có thể là tín hiệu mức cảnh báo; lỗi cuối cùng làm yêu cầu thất bại cần được ghi nhận ở ranh giới trả lỗi, tránh mỗi tầng cùng ghi stack trace khiến log trùng lặp.
+When logging, keep the **root cause** or cause chain, assign severity matching impact, and attach `traceId` from request context. Avoid logging full request bodies, secrets, or personal info. A recovered transient failure may warrant warning level; a final failure failing the request should be logged at the error-returning boundary, avoiding duplicate stack traces at every layer.
 
-Ví dụ, một lần gọi danh mục thất bại nhưng fallback thành công nên xuất hiện trong **chỉ số phụ thuộc đang lỗi** và **chỉ số suy giảm**. Tỷ lệ request trả HTTP 200 một mình sẽ che giấu rủi ro này. Ngược lại, báo động cho mọi lần thử lỗi đơn lẻ có thể gây nhiễu; nên đánh giá theo tỷ lệ, thời gian kéo dài và tác động đến các mục tiêu dịch vụ.
+For instance, a failed catalog call rescued by fallback should still appear in **dependency failure metrics** and **degradation metrics**. HTTP 200 rates alone would hide this risk. Conversely, paging on every single failed attempt creates noise; evaluate by rates, duration, and impact on service objectives.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-**Nuốt ngoại lệ rồi trả giá trị giả.** Đoạn `catch (Exception e) { return 0; }` có thể khiến `0` bị hiểu là giá hợp lệ hay số lượng tồn kho thật. Khi không có giá trị thay thế được chấp nhận theo hợp đồng, hãy trả lỗi rõ ràng.
+**Swallowing exceptions and returning fake values.** `catch (Exception e) { return 0; }` lets `0` be misread as a valid price or real stock level. When no substitute value fits the contract, fail explicitly.
 
-**Retry mọi ngoại lệ.** Dữ liệu sai, quyền truy cập bị từ chối hoặc lỗi lập trình hiếm khi được khắc phục nhờ thử lại. Retry không giới hạn có thể làm cạn tài nguyên và khuếch đại sự cố.
+**Retrying every exception.** Invalid data, denied access, or programming bugs rarely heal on retry. Unbounded retries exhaust resources and amplify incidents.
 
-**Coi timeout của lệnh ghi là thất bại chắc chắn.** Bên nhận có thể đã ghi dữ liệu rồi mất kết nối ở chiều phản hồi. Cần idempotency key và cơ chế xác minh trạng thái, nhất là với thanh toán và tác vụ có tác dụng phụ.
+**Treating write timeouts as definite failures.** The receiver may have committed data and lost the return packet. Use idempotency keys and state verification, especially for payments and side-effecting tasks.
 
-**Fallback dữ liệu cũ mà không đánh dấu.** Trải nghiệm có vẻ hoạt động, nhưng người dùng hoặc dịch vụ khác có thể ra quyết định dựa trên dữ liệu lỗi thời. Chính sách độ mới và trạng thái suy giảm phải rõ ràng.
+**Serving stale fallback data unmarked.** The UI appears to work, yet users or services make decisions on outdated facts. Freshness rules and degraded states must be explicit.
 
-**Ghi log quá nhiều hoặc thiếu ngữ cảnh.** In cùng một lỗi ở năm tầng làm khó điều tra; chỉ in `"failed"` không có trace hay loại lỗi cũng không đủ. Cần chọn vị trí quan sát và thông tin có ý nghĩa.
+**Logging too much or lacking context.** Printing the same error across five layers clutters investigation; printing `"failed"` with no trace or error type helps nobody. Pick proper observation points and meaningful fields.
 
-**Đo thành công bằng HTTP 200.** Request có thể thành công nhờ fallback liên tục trong khi phụ thuộc chính đã hỏng. Cần đo tỷ lệ fallback và lỗi chưa phục hồi.
+**Measuring success by HTTP 200.** Requests can return 200 via continuous fallback while the core dependency is broken. Measure fallback rates and unrecovered errors.
 
-**Giả định cơ chế của thư viện bảo đảm độ tin cậy.** Thêm một annotation retry/circuit breaker mà chưa xác định idempotency, deadline, giới hạn tải và hành vi khi thất bại có thể tạo thêm lỗi.
+**Assuming library annotations guarantee reliability.** Slapping on a retry or circuit-breaker annotation without designing idempotency, deadlines, load bounds, and failure behavior can introduce new bugs.
 
-## 10. Quy trình thực hành tại một ranh giới mã
+## 10. Practical Checklist at a Code Boundary
 
-Khi review một đoạn mã gọi sang dịch vụ khác, xử lý thông điệp hoặc thay đổi dữ liệu, hãy lần lượt:
+When reviewing code that calls another service, handles messages, or mutates data, walk through:
 
-1. **Nêu hợp đồng:** thao tác thành công được định nghĩa thế nào? Khi thất bại, tầng gọi mong đợi giá trị rỗng, lỗi nghiệp vụ, kết quả suy giảm hay ngoại lệ?
-2. **Liệt kê kiểu lỗi có khả năng xảy ra:** đầu vào, timeout, ngắt kết nối, HTTP lỗi, dữ liệu thiếu, lưu trữ lỗi, chạy lặp và lỗi lập trình.
-3. **Chọn cơ chế theo từng loại:** từ chối, retry giới hạn, fallback có điều kiện, rollback, idempotency hoặc đẩy lỗi lên tầng chịu trách nhiệm.
-4. **Bảo vệ trạng thái và thời gian:** xác nhận tác dụng phụ có thể lặp an toàn, tài nguyên được giải phóng và mọi nỗ lực đều nằm trong ngân sách thời gian/tải.
-5. **Thiết kế tín hiệu quan sát:** có kết quả cuối, nguyên nhân, số lần thử, trạng thái fallback và liên kết trace; tránh log dữ liệu nhạy cảm.
-6. **Kiểm thử bằng cách tạo lỗi:** tiêm ngoại lệ, dùng clock cố định, làm sai lệch thời điểm, cho phụ thuộc trả lỗi tạm thời và kiểm tra số lần thử cùng metric.
-7. **Kiểm tra kết quả ngoài thành phần:** xác nhận tầng API hoặc worker phản hồi hợp lý, metric phản ánh tình trạng thật và có người nhận cảnh báo khi ngưỡng bị vượt.
+1. **State the contract:** how is success defined? On failure, does the caller expect empty, business error, degraded result, or exception?
+2. **List likely failure modes:** input, timeout, disconnect, HTTP error, missing data, storage failure, replay, and programming bugs.
+3. **Choose handling per category:** reject, bounded retry, conditional fallback, rollback, idempotency, or escalate to the responsible layer.
+4. **Protect state and time:** verify side effects are safe to repeat, resources are released, and all work stays within time/load budgets.
+5. **Design observability:** capture final outcome, cause, attempts, fallback status, and trace link; never log sensitive data.
+6. **Test by injecting faults:** throw exceptions, fix the `Clock`, skew timestamps, simulate transient dependency errors, and assert attempt counts and metrics.
+7. **Verify beyond the component:** confirm the API layer or worker responds sensibly, metrics reflect reality, and alerts reach owners when thresholds breach.
 
-Các bước này giúp mã **đáng tin cậy** hơn mà vẫn **dễ hiểu và dễ thay đổi**: trách nhiệm được phân biệt, ranh giới lỗi rõ ràng và hành vi có thể kiểm chứng bằng thử nghiệm.
+These steps make code **more reliable** while staying **understandable and easy to change**: responsibilities stay separated, failure boundaries clear, and behavior verifiable through tests.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao việc bắt được ngoại lệ và trả về một giá trị bất kỳ chưa được xem là khôi phục thành công?
-2. Khi một yêu cầu đọc dữ liệu thất bại ba lần rồi dùng cache, cần những tín hiệu nào để người vận hành biết đang xảy ra suy giảm?
-3. Nếu gọi cổng thanh toán bị timeout, vì sao không nên tự động gửi lại một yêu cầu mới với mã giao dịch khác?
-4. Trong ví dụ Java, điều gì xảy ra khi cache đã quá 5 phút? Nếu nguồn chính ném ngoại lệ lập trình thay vì `TemporaryRemoteFailure`, có nên dùng fallback không?
-5. Vì sao metric chứa `sku` làm nhãn có thể gây vấn đề, dù thông tin này rất hữu ích khi điều tra một sản phẩm cụ thể?
+1. Why does catching an exception and returning any value not count as successful recovery?
+2. When a data read fails three times and falls back to cache, which signals tell operators degradation is occurring?
+3. If calling a payment gateway times out, why shouldn't code automatically send a new request with a different transaction ID?
+4. In the Java example, what happens when the cache is older than 5 minutes? If the primary source throws a programming bug instead of `TemporaryRemoteFailure`, should fallback run?
+5. Why can including `sku` as a metric label cause problems, even though it is very useful when investigating a specific product?
 
-**Gợi ý:** (1) Kết quả phải đáp ứng hợp đồng và không che giấu sai lệch; nếu không thể phục hồi cần dừng rõ ràng. (2) Cần số lần lỗi phụ thuộc, tỷ lệ fallback, trạng thái cuối cùng và ngữ cảnh trace/log. (3) Lệnh đầu có thể đã hoàn tất, tạo yêu cầu mới có thể dẫn đến xử lý trùng; phải dùng idempotency và đối soát. (4) Ném `CatalogUnavailable` khi không có cache hợp lệ; lỗi lập trình không thuộc nhóm fallback của ví dụ. (5) Nó tạo rất nhiều tổ hợp nhãn, tăng chi phí hệ thống metric và có thể lộ dữ liệu; nên đặt chi tiết ở log/trace có kiểm soát.
+**Hints:** (1) Outcomes must satisfy the contract without hiding errors; if unable to recover, stop explicitly. (2) Dependency failure counts, fallback rate, final outcome, and trace/log context. (3) The first command may have completed, so a new request risks duplicate processing; use idempotency and reconciliation. (4) Throws `CatalogUnavailable` when no valid cache exists; programming bugs are outside the example's fallback scope. (5) It creates huge label combinations, drives up metric storage cost, and can leak data; keep details in controlled logs/traces.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Khôi phục thất bại đúng nghĩa là **tiếp tục an toàn theo hợp đồng hoặc dừng có kiểm soát**, đồng thời phát tín hiệu để có thể nhận biết và điều tra. Mã chịu trách nhiệm phân loại lỗi, giữ bất biến, giới hạn retry, áp dụng fallback khi được cho phép, và cung cấp thông tin quan sát tại ranh giới của mình. Độ tin cậy của sản phẩm còn phụ thuộc vào dữ liệu, hạ tầng, cấu hình, vận hành và các dịch vụ bên ngoài; vì vậy cần kiểm thử đường lỗi và quan sát kết quả toàn hệ thống. Một đoạn mã tốt làm cho **thành công, suy giảm và thất bại** đều rõ ràng và có thể kiểm chứng.
+True failure recovery means **continuing safely per contract or stopping under control**, while emitting signals so issues can be noticed and investigated. Code is responsible for classifying errors, preserving invariants, bounding retries, applying fallbacks when permitted, and supplying observability at its boundary. Product reliability also depends on data, infrastructure, configuration, operations, and external services; therefore test failure paths and observe system-wide outcomes. Well-designed code makes **success, degradation, and failure** all explicit and verifiable.

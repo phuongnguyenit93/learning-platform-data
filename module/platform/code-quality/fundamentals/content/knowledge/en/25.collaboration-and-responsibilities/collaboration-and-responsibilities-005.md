@@ -1,278 +1,278 @@
-# Duy trì tri thức khi thay đổi người phụ trách
+# Preserving Knowledge Across Ownership Transitions
 
-Trong chương **Cộng tác và trách nhiệm** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách giữ cho một phần mềm tiếp tục được hiểu, vận hành và thay đổi an toàn khi người đang phụ trách một thành phần rời nhóm, chuyển sang nhiệm vụ khác hoặc bàn giao cho đồng nghiệp.
+In the **Collaboration and Responsibilities** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore how to keep software understandable, operable, and safely changeable when the person responsible for a component leaves the team, moves to another assignment, or hands off duties to a colleague.
 
-Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Những thuộc tính này không chỉ nằm trong các dòng code. Chúng còn phụ thuộc vào việc nhóm có hiểu vì sao một quyết định được đưa ra, biết cách kiểm tra hành vi, tìm được cấu hình, xử lý sự cố và xác định ai có quyền quyết định khi yêu cầu thay đổi.
+The module’s goal is to understand the attributes that determine whether source code is **reliable, understandable, and changeable**. Those attributes do not reside solely in lines of code. They also depend on whether the team understands why a decision was made, knows how to verify behavior, can locate configuration, handles incidents, and identifies who holds decision authority when requirements change.
 
-Một hệ thống có thể build thành công nhưng vẫn rất khó tiếp quản nếu chỉ một người biết cách triển khai, hiểu dữ liệu cũ, nhớ các ngoại lệ của khách hàng hoặc biết vì sao một đoạn logic không được sửa. Khi người đó chuyển công việc, nhóm có thể mất nhiều tuần để khôi phục bối cảnh, lặp lại điều tra cũ hoặc vô tình phá một giả định quan trọng.
+A system may build cleanly and still be very hard to take over if only one person knows how to deploy it, understands legacy data, remembers customer exceptions, or knows why a block of logic must not be changed. When that person moves on, the team can lose weeks recovering context, repeat old investigations, or accidentally break a critical assumption.
 
-> **Duy trì tri thức không có nghĩa ghi lại mọi điều một người biết. Đó là làm cho thông tin cần thiết để hiểu, thay đổi, kiểm thử và vận hành một thành phần có thể được tìm thấy, kiểm chứng và tiếp tục cập nhật bởi người khác.**
+> **Preserving knowledge does not mean writing down everything one person knows. It means making the information needed to understand, change, test, and operate a component discoverable, verifiable, and continuously maintainable by others.**
 
-Bài này trình bày cách nhận diện tri thức có nguy cơ bị mất, tổ chức bàn giao theo mức rủi ro, dùng code/test/tài liệu làm nguồn tri thức có thể kiểm chứng, xác nhận người nhận đã tiếp quản được công việc và xử lý các tình huống chuyển giao đột ngột.
+This lesson presents how to identify knowledge at risk of being lost, structure handoffs by risk level, use code/tests/documentation as verifiable knowledge sources, confirm that the recipient can actually perform the work, and handle abrupt transitions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao thay đổi người phụ trách có thể làm tăng rủi ro bảo trì dù mã nguồn không đổi.
-2. Phân biệt **quyền sở hữu**, **trách nhiệm vận hành**, **kiến thức ngữ cảnh** và **quyền quyết định**.
-3. Nhận diện tri thức ngầm có nguy cơ tập trung ở một người hoặc một nhóm nhỏ.
-4. Lập bản đồ tri thức cần bàn giao theo thành phần, rủi ro và công việc thực tế.
-5. Chọn hình thức chuyển giao phù hợp: tài liệu, walkthrough, pair programming, shadowing và reverse shadowing.
-6. Dùng test, ADR, runbook, dashboard và lịch sử thay đổi để giúp người mới xác minh thông tin.
-7. Bảo đảm quyền truy cập, thông tin vận hành và trách nhiệm hỗ trợ được chuyển giao an toàn.
-8. Thiết kế tiêu chí hoàn tất bàn giao dựa trên khả năng thực hiện nhiệm vụ, không chỉ dựa vào việc đã gửi tài liệu.
-9. Duy trì tri thức sau bàn giao bằng review, cập nhật tài liệu và chia sẻ kiến thức trong công việc thường ngày.
+1. Explain why ownership transitions increase maintenance risk even when source code does not change.
+2. Distinguish **ownership**, **operational responsibility**, **contextual knowledge**, and **decision authority**.
+3. Identify tacit knowledge at risk of concentrating in a single person or small group.
+4. Map the knowledge requiring handoff by component, risk, and real tasks.
+5. Select appropriate transfer formats: documentation, walkthroughs, pair programming, shadowing, and reverse shadowing.
+6. Use tests, ADRs, runbooks, dashboards, and change history to help newcomers verify information.
+7. Ensure access permissions, operational info, and support responsibilities transfer safely.
+8. Design handoff completion criteria based on task execution capability rather than merely sending documents.
+9. Maintain knowledge post-handoff through reviews, doc updates, and everyday knowledge sharing.
 
-## 2. Vì sao thay đổi người phụ trách tạo rủi ro?
+## 2. Why Do Ownership Transitions Create Risk?
 
-Một thành phần phần mềm thường tích lũy nhiều loại hiểu biết:
+A software component accumulates several kinds of knowledge over time:
 
-- **Tri thức về hành vi:** hệ thống cần làm gì trong điều kiện bình thường và ngoại lệ.
-- **Tri thức về thiết kế:** vì sao chọn kiến trúc, thuật toán hoặc ranh giới module hiện tại.
-- **Tri thức về dữ liệu:** ý nghĩa field, trạng thái, dữ liệu lịch sử và quy tắc chuyển đổi.
-- **Tri thức vận hành:** cách deploy, rollback, giám sát, khôi phục và xử lý cảnh báo.
-- **Tri thức về phụ thuộc:** service, thư viện, nhóm khác, nhà cung cấp hoặc client bên ngoài.
-- **Tri thức về quy trình:** ai phê duyệt, khi nào cần security review, thay đổi nào phải phối hợp.
-- **Tri thức về lịch sử:** những phương án đã thử, sự cố từng gặp và giả định đã bị bác bỏ.
+- **Behavioral knowledge:** what the system must do in normal and exception conditions.
+- **Design knowledge:** why the current architecture, algorithms, or module boundaries were chosen.
+- **Data knowledge:** meanings of fields, states, historical data, and conversion rules.
+- **Operational knowledge:** how to deploy, roll back, monitor, recover, and triage alerts.
+- **Dependency knowledge:** services, libraries, other teams, vendors, or external clients.
+- **Process knowledge:** who approves, when security review is required, which changes need coordination.
+- **Historical knowledge:** approaches already tried, past incidents, and disproven assumptions.
 
-Một phần thông tin nằm trong code, test và tài liệu. Một phần chỉ tồn tại trong kinh nghiệm của người đã nhiều lần xử lý hệ thống.
+Part of this information lives in code, tests, and documentation. Another part lives only in the experience of people who have operated and modified the system repeatedly.
 
-### 2.1. Những rủi ro thường xuất hiện
+### 2.1. Common Risks That Emerge
 
-| Rủi ro | Biểu hiện | Hậu quả có thể xảy ra |
+| Risk | Symptom | Potential Consequence |
 | --- | --- | --- |
-| **Tri thức tập trung** | Chỉ một người biết cách thay đổi một module. | Công việc bị chặn khi người đó vắng mặt. |
-| **Bối cảnh bị mất** | Không ai biết lý do một giới hạn hoặc workaround tồn tại. | Nhóm lặp lại điều tra hoặc xóa nhầm một bảo vệ quan trọng. |
-| **Vận hành không có người nhận** | Không rõ ai xử lý alert, deploy hoặc rollback. | Sự cố kéo dài và trách nhiệm bị bỏ trống. |
-| **Tài liệu lỗi thời** | Runbook hoặc sơ đồ không còn khớp hệ thống. | Người mới làm theo hướng dẫn sai. |
-| **Quyền truy cập không đầy đủ** | Người nhận không có quyền đọc log, deploy hoặc xem dashboard cần thiết. | Bàn giao trên giấy nhưng không thể thực hiện công việc. |
-| **Quyết định không rõ** | Không biết ai có quyền chấp nhận thay đổi API hoặc dữ liệu. | Chậm trễ, quyết định mâu thuẫn hoặc rủi ro không được đánh giá. |
+| **Concentrated knowledge** | Only one person knows how to modify a module. | Work stalls whenever that person is away. |
+| **Lost context** | Nobody knows why a limit or workaround exists. | Team repeats investigations or accidentally deletes an important safeguard. |
+| **Unowned operations** | Unclear who handles alerts, deploys, or rollbacks. | Incidents drag out and accountability falls into gaps. |
+| **Stale documentation** | Runbooks or diagrams no longer match the live system. | Newcomers follow inaccurate steps. |
+| **Insufficient access** | Recipient lacks permission to read logs, deploy, or view key dashboards. | Handoff succeeds on paper while work remains blocked. |
+| **Unclear decision authority** | Unclear who can approve API or data changes. | Delays, conflicting decisions, or unassessed risks. |
 
-### 2.2. Người rời đi không phải nguyên nhân duy nhất
+### 2.2. Departures Are Not the Only Cause
 
-Tri thức có thể bị mất do đổi nhóm, nghỉ phép dài ngày, luân chuyển trách nhiệm, thuê ngoài kết thúc hợp đồng, tổ chức tái cấu trúc hoặc một module được chuyển sang đội khác.
+Knowledge can also be lost during team transfers, extended leave, role rotations, ending contractor engagements, organizational restructuring, or moving a module to another team.
 
-Vấn đề cốt lõi là **hệ thống và quy trình có phụ thuộc quá nhiều vào hiểu biết cá nhân hay không**. Không nên quy trách nhiệm cho người chuyển đi vì chưa viết đủ tài liệu nếu tổ chức chưa dành thời gian, quyền hạn và cơ chế để duy trì tri thức.
+The core issue is **whether systems and workflows depend too heavily on individual memory**. Do not blame a departing person for not writing enough docs if the organization never allocated time, authority, or mechanisms to preserve knowledge.
 
-## 3. Phân biệt quyền sở hữu và tri thức
+## 3. Distinguishing Ownership from Knowledge
 
-Hai khái niệm thường bị trộn lẫn:
+Two concepts are frequently conflated:
 
-- **Ownership (quyền sở hữu):** nhóm hoặc vai trò chịu trách nhiệm về kết quả, sức khỏe và các quyết định trong phạm vi thành phần.
-- **Knowledge (tri thức):** khả năng giải thích hành vi, bối cảnh, giới hạn và cách làm việc với thành phần đó.
+- **Ownership:** the team or role accountable for outcomes, health, and decisions within a component’s scope.
+- **Knowledge:** the ability to explain behavior, context, limits, and how to work safely with that component.
 
-Một người có thể hiểu rất rõ một hệ thống nhưng không còn là người có quyền phê duyệt thay đổi. Ngược lại, người vừa nhận ownership có thể chưa hiểu hết các quyết định cũ.
+Someone may understand a system deeply yet no longer hold approval authority. Conversely, a newly assigned owner may not yet understand every legacy decision.
 
-| Câu hỏi | Quyền sở hữu trả lời | Tri thức trả lời |
+| Question | Ownership Answers | Knowledge Answers |
 | --- | --- | --- |
-| Ai chịu trách nhiệm khi service có sự cố? | Nhóm/vai trò on-call hoặc owner. | Người đó biết tìm log và xử lý thế nào. |
-| Ai chấp thuận thay đổi hợp đồng? | Người hoặc nhóm có quyền quyết định. | Người hiểu client và tác động tương thích. |
-| Ai cập nhật runbook? | Owner được giao trách nhiệm. | Người biết thao tác và giới hạn hiện tại. |
-| Ai có thể review PR? | Quy tắc phân công review. | Người hiểu ngữ nghĩa và rủi ro của thay đổi. |
+| Who is accountable when the service has an incident? | On-call team/role or owner. | That person knows where to find logs and how to mitigate. |
+| Who approves contract changes? | Person or group with decision authority. | Person who understands clients and compatibility impact. |
+| Who updates the runbook? | Assigned owner. | Person who knows current procedures and limits. |
+| Who can review PRs? | Review assignment rules. | Person who understands semantics and change risks. |
 
-**Bàn giao ownership mà không chuyển tri thức** khiến người nhận chịu trách nhiệm nhưng thiếu khả năng hành động. **Chuyển tài liệu mà không chuyển quyền quyết định** khiến người nhận hiểu vấn đề nhưng không biết ai có thể chấp thuận giải pháp.
+**Handing off ownership without transferring knowledge** leaves the recipient accountable without the ability to act. **Handing off documents without transferring decision authority** lets the recipient understand the problem without knowing who can approve solutions.
 
-Cần chuyển cả hai phần theo cách rõ ràng.
+Both must be transferred explicitly.
 
-## 4. Tri thức tường minh và tri thức ngầm
+## 4. Explicit Knowledge vs. Tacit Knowledge
 
-### 4.1. Tri thức tường minh (*explicit knowledge*)
+### 4.1. Explicit Knowledge
 
-Là thông tin có thể đọc, tìm và kiểm tra trong một nguồn cụ thể:
+Information that can be read, searched, and verified in a concrete source:
 
-- README và hướng dẫn bắt đầu.
-- Sơ đồ kiến trúc và dependency.
-- ADR ghi quyết định cùng lý do.
-- JavaDoc, comment giải thích bất biến.
-- Unit/integration/contract test.
-- Runbook và hướng dẫn triển khai.
-- Dashboard, alert và định nghĩa metric.
-- API/event schema, migration và ví dụ dữ liệu.
-- Lịch sử PR, issue và incident report.
+- READMEs and getting-started guides.
+- Architecture and dependency diagrams.
+- ADRs recording decisions and rationale.
+- JavaDoc and comments explaining invariants.
+- Unit, integration, and contract tests.
+- Runbooks and deployment guides.
+- Dashboards, alerts, and metric definitions.
+- API/event schemas, migrations, and data examples.
+- PR, issue, and incident report history.
 
-Tri thức tường minh giúp người khác tiếp cận mà không cần hỏi tác giả, nhưng chỉ có ích khi **đúng, dễ tìm và được duy trì**.
+Explicit knowledge lets others ramp up without interrupting authors, yet it only helps when it is **accurate, discoverable, and maintained**.
 
-### 4.2. Tri thức ngầm (*tacit knowledge*)
+### 4.2. Tacit Knowledge
 
-Là hiểu biết hình thành qua kinh nghiệm và khó diễn đạt đầy đủ thành tài liệu:
+Understanding built through experience that is hard to capture completely in prose:
 
-- Biết log nào thường xuất hiện trước một sự cố.
-- Nhận ra một cảnh báo thường là dấu hiệu của lỗi upstream.
-- Biết dữ liệu staging không đại diện cho một nhóm khách hàng đặc biệt.
-- Hiểu vì sao một lần deploy cần chờ job đồng bộ hoàn tất.
-- Biết nhóm phụ thuộc thường phản hồi qua kênh hoặc quy trình nào.
-- Nhận ra một thay đổi nhỏ có thể tác động đến báo cáo lịch sử.
+- Knowing which log lines typically precede an outage.
+- Recognizing an alert is usually a symptom of an upstream failure.
+- Knowing staging data does not represent a special customer segment.
+- Understanding why a deploy must wait for a sync job to finish.
+- Knowing which channel or workflow a dependent team actually responds on.
+- Recognizing a small change could affect historical reporting.
 
-Không thể chuyển toàn bộ tri thức ngầm bằng cách gửi một file. Cần **quan sát, cùng thực hiện, giải thích quyết định và để người nhận thực hành lại**.
+You cannot transfer all tacit knowledge by emailing a file. It requires **observing, working together, explaining decisions, and having the recipient practice**.
 
-### 4.3. Biến tri thức quan trọng thành thông tin có thể kiểm chứng
+### 4.3. Turning Critical Tacit Knowledge Into Verifiable Information
 
-Không phải mọi kinh nghiệm đều cần viết thành tài liệu dài. Hãy chọn những hiểu biết có thể ảnh hưởng đến quyết định hoặc gây rủi ro:
+Not every piece of experience needs a long document. Select insights that affect decisions or carry real risk:
 
-| Tri thức ngầm | Cách làm rõ |
+| Tacit Knowledge | How to Make It Explicit |
 | --- | --- |
-| “Đừng chạy job này hai lần cùng lúc.” | Ghi điều kiện concurrency, hậu quả và cách kiểm tra trạng thái job. |
-| “Khách hàng cũ có mã vùng đặc biệt.” | Mô tả quy tắc dữ liệu, test mẫu đã ẩn danh và nơi xác minh. |
-| “Rollback không an toàn sau migration này.” | Ghi rõ điểm không thể đảo ngược, phương án forward-fix và yêu cầu backup. |
-| “Alert này thường do queue upstream.” | Liên kết dashboard, trace và các bước phân biệt nguyên nhân. |
-| “Không được tính lại hóa đơn bằng giá hiện tại.” | Ghi bất biến nghiệp vụ và test bảo vệ snapshot lịch sử. |
+| “Never run this job twice at the same time.” | Document concurrency constraints, consequences, and how to check job state. |
+| “Legacy customers have special region codes.” | Describe data rules, anonymized test fixtures, and where to verify. |
+| “Rollback is unsafe after this migration.” | State the point of no return, forward-fix options, and backup requirements. |
+| “This alert usually comes from the upstream queue.” | Link dashboards, traces, and steps to distinguish root causes. |
+| “Never recalculate invoices using current prices.” | Document the business invariant and tests protecting historical snapshots. |
 
-Mục tiêu là giúp người tiếp quản **kiểm chứng và hành động**, không yêu cầu họ tin vào một lời truyền miệng.
+The goal is to enable the new owner to **verify and act**, rather than trusting word of mouth.
 
-## 5. Bắt đầu bằng bản đồ tri thức và rủi ro
+## 5. Starting with a Knowledge and Risk Map
 
-Trước khi bàn giao, cần biết phạm vi nào đang được chuyển giao. Một danh sách tên file không đủ vì một module có thể phụ thuộc vào quy trình, dữ liệu và nhóm bên ngoài.
+Before handing off, clarify what is actually being transferred. A list of filenames is insufficient because a module often depends on external processes, data, and other teams.
 
-### 5.1. Lập bản đồ theo thành phần và nhiệm vụ
+### 5.1. Mapping by Component and Task
 
-| Phạm vi | Điều người nhận cần biết | Bằng chứng hoặc nguồn |
+| Area | What the Recipient Needs to Know | Evidence or Source |
 | --- | --- | --- |
-| Hành vi nghiệp vụ | Đầu vào, đầu ra, quy tắc, ngoại lệ và bất biến. | Spec, test, ví dụ đã xác nhận. |
-| Kiến trúc | Thành phần gọi nhau, ranh giới và phụ thuộc. | Sơ đồ, ADR, cấu hình. |
-| Code | Điểm bắt đầu, nơi sở hữu logic và convention quan trọng. | Package, class, JavaDoc, PR. |
-| Test | Cách chạy, test nào bảo vệ rủi ro nào. | Build task, test suite, CI report. |
-| Dữ liệu | Schema, ownership, migration và dữ liệu lịch sử. | DDL, migration, data dictionary. |
-| Vận hành | Deploy, rollback, health, alert và khôi phục. | Runbook, dashboard, release record. |
-| Bảo mật | Trust boundary, role, secret và quyền cần thiết. | Threat model, access policy, security review. |
-| Phối hợp | Nhóm phụ thuộc, SLA, quy trình phê duyệt. | Service catalog, issue, contact rota. |
+| Business behavior | Inputs, outputs, rules, exceptions, invariants. | Specs, tests, verified examples. |
+| Architecture | Calling components, boundaries, dependencies. | Diagrams, ADRs, configuration. |
+| Code | Entry points, where logic lives, key conventions. | Packages, classes, JavaDoc, PRs. |
+| Tests | How to run them, which tests guard which risks. | Build tasks, test suites, CI reports. |
+| Data | Schemas, ownership, migrations, historical data. | DDL, migrations, data dictionary. |
+| Operations | Deploy, rollback, health, alerts, recovery. | Runbooks, dashboards, release records. |
+| Security | Trust boundaries, roles, secrets, required permissions. | Threat model, access policy, security reviews. |
+| Coordination | Dependent teams, SLAs, approval workflows. | Service catalog, issues, contact rotas. |
 
-### 5.2. Ưu tiên theo mức rủi ro
+### 5.2. Prioritizing by Risk Level
 
-Không cần bàn giao tất cả module với độ sâu như nhau. Có thể ưu tiên:
+Not every module needs the same handoff depth. Prioritize:
 
-- Thành phần đang có incident hoặc nhiều thay đổi chưa hoàn tất.
-- Module liên quan thanh toán, quyền truy cập, dữ liệu nhạy cảm hoặc giao dịch.
-- Service không có người thay thế hiểu cách vận hành.
-- Thành phần có deploy/migration khó rollback.
-- Hợp đồng với client hoặc vendor bên ngoài.
-- Công việc có deadline hoặc quyết định đang chờ.
+- Components with active incidents or unfinished changes.
+- Modules handling payments, access control, sensitive data, or transactions.
+- Services with no backup person who understands operations.
+- Components with hard-to-rollback deploys or migrations.
+- Contracts with external clients or vendors.
+- Work with approaching deadlines or pending decisions.
 
-Một module ổn định, ít tác động và có test tốt có thể cần một walkthrough ngắn. Một hệ thống dữ liệu quan trọng cần nhiều phiên thực hành và xác nhận.
+A stable, low-impact module with strong tests may only need a brief walkthrough. A critical data system requires multiple hands-on sessions and verification.
 
-### 5.3. Không dùng số lượng file làm thước đo độ phức tạp bàn giao
+### 5.3. Never Use File Count as a Proxy for Handoff Complexity
 
-Một service có 30 file có thể có hợp đồng rất đơn giản. Một job định kỳ chỉ có một class nhưng liên quan tới dữ liệu tài chính, lịch chạy, quyền truy cập và quy trình khôi phục. **Độ sâu bàn giao phải theo rủi ro và công việc**, không theo số file.
+A 30-file service may have a very simple contract. A scheduled job with a single class might touch financial data, cron timing, access permissions, and recovery procedures. **Handoff depth must follow risk and operational tasks**, not file count.
 
-## 6. Một quy trình bàn giao có thể kiểm chứng
+## 6. A Verifiable Handoff Process
 
-Một quy trình thực tế có thể gồm bảy giai đoạn:
+A practical process can follow seven stages:
 
 ~~~text
-Xác định phạm vi và rủi ro
+Define scope and risks
           |
           v
-Chọn người nhận và quyền quyết định
+Select recipient and decision authority
           |
           v
-Thu thập nguồn tri thức hiện có
+Gather existing knowledge sources
           |
           v
-Walkthrough + cùng thực hiện nhiệm vụ
+Walkthrough + execute tasks together
           |
           v
-Người nhận thực hành lại (reverse shadow)
+Recipient practices independently (reverse shadow)
           |
           v
-Xác nhận ownership và công việc còn mở
+Confirm ownership and open work items
           |
           v
-Theo dõi sau chuyển giao và cập nhật tri thức
+Follow up post-transition and update knowledge
 ~~~
 
-### 6.1. Xác định thời gian và phạm vi
+### 6.1. Define Timeline and Scope
 
-Trước hết làm rõ:
+Clarify up front:
 
-- Ngày người cũ ngừng phụ trách.
-- Thời gian overlap có thể dành cho chuyển giao.
-- Các service/module nằm trong phạm vi.
-- Việc nào đang triển khai, việc nào chờ quyết định.
-- Ai nhận trách nhiệm kỹ thuật và vận hành.
-- Những phần cần người khác hỗ trợ chuyên môn.
+- Date the outgoing owner steps off.
+- Overlap time available for handoff.
+- Services/modules in scope.
+- Work currently in flight and pending decisions.
+- Who assumes technical and operational accountability.
+- Where specialist support from others is needed.
 
-Nếu thời gian bàn giao ngắn, chọn nhiệm vụ quan trọng nhất và ghi lại những phần chưa chuyển được để có kế hoạch giảm rủi ro.
+If overlap time is short, prioritize the highest-risk tasks and document untransferred gaps with a risk-mitigation plan.
 
-### 6.2. Thu thập nguồn tri thức trước buổi trao đổi
+### 6.2. Gather Knowledge Sources Before Meeting
 
-Người bàn giao nên chuẩn bị link tới README, ADR, runbook, test, dashboard, PR/issue và incident report có liên quan. Tránh bắt đầu buổi họp bằng việc chia sẻ màn hình rồi tìm file ngẫu nhiên.
+The outgoing owner should prepare links to relevant READMEs, ADRs, runbooks, tests, dashboards, PRs/issues, and incident reports. Avoid starting a meeting by sharing a screen and hunting for files at random.
 
-Người nhận nên đọc trước các nguồn này và ghi lại câu hỏi. Cách làm đó giúp thời gian trao đổi tập trung vào **bối cảnh chưa thể hiểu chỉ bằng tài liệu**.
+The recipient should review those sources beforehand and jot down questions. That keeps live sessions focused on **context that documentation alone cannot convey**.
 
-### 6.3. Walkthrough theo nhiệm vụ thật
+### 6.3. Walkthrough Around Real Tasks
 
-Thay vì đi qua từng package, hãy chọn các nhiệm vụ:
+Instead of touring packages one by one, walk through real tasks:
 
-- Làm sao thêm một quy tắc nghiệp vụ?
-- Làm sao chạy test và biết test nào cần chạy?
-- Làm sao kiểm tra một request thất bại?
-- Làm sao deploy một phiên bản mới?
-- Nếu migration lỗi thì phải làm gì?
-- Thay đổi API ảnh hưởng client nào?
-- Khi nào cần hỏi nhóm phụ thuộc hoặc xin phê duyệt?
+- How do you add a business rule?
+- How do you run tests and know which ones apply?
+- How do you trace a failing request?
+- How do you deploy a new version?
+- What do you do if a migration fails?
+- Which clients break if an API changes?
+- When must you consult a dependent team or request approval?
 
-Người bàn giao giải thích **vì sao** thực hiện từng bước, điều kiện dừng và dấu hiệu thành công.
+The outgoing owner explains **why** each step happens, stop conditions, and signs of success.
 
-### 6.4. Người nhận thực hành lại
+### 6.4. Recipient Practices Independently
 
-Sau walkthrough, người nhận tự thực hiện một nhiệm vụ đại diện trong khi người cũ quan sát. Ví dụ: sửa một test, tra một trace, tạo một thay đổi nhỏ hoặc diễn tập quy trình rollback trên môi trường an toàn.
+After the walkthrough, the recipient executes a representative task while the outgoing owner observes—for example, fixing a test, tracing a request, making a small change, or rehearsing a rollback in a safe environment.
 
-Đây là cách phát hiện sớm khoảng trống giữa “đã nghe giải thích” và “có thể tự làm”.
+This exposes gaps early between “heard the explanation” and “can do it independently.”
 
-### 6.5. Xác nhận ownership và điểm hỗ trợ
+### 6.5. Confirm Ownership and Support Channels
 
-Ghi rõ ngày chuyển giao, nhóm/vai trò owner mới, reviewer hoặc người hỗ trợ, kênh escalation và quyết định còn chờ. Một người nhận mới không nhất thiết phải biết mọi thứ ngay, nhưng phải biết **ai có thể giúp và khi nào cần gọi hỗ trợ**.
+Record the transition date, new owner team/role, backup reviewers or helpers, escalation channels, and pending decisions. A new owner does not need to know everything immediately, yet they must know **who can help and when to call for support**.
 
-## 7. Các hình thức chia sẻ tri thức và khi nào nên dùng
+## 7. Knowledge-Sharing Formats and When to Use Them
 
-| Hình thức | Mục đích | Phù hợp khi | Giới hạn |
+| Format | Purpose | Best When | Limitations |
 | --- | --- | --- | --- |
-| **Tài liệu hướng dẫn** | Giữ thông tin có thể tìm và đọc lại. | Quy trình lặp lại, hợp đồng, cấu hình. | Dễ lỗi thời nếu không có owner. |
-| **Walkthrough** | Giải thích bối cảnh và quyết định. | Hệ thống có nhiều giả định ngầm. | Người nhận có thể chỉ nghe thụ động. |
-| **Pair programming** | Cùng thực hiện thay đổi thật. | Logic phức tạp, test khó hoặc code ít người hiểu. | Tốn thời gian đồng thời của hai người. |
-| **Shadowing** | Người mới quan sát người cũ làm việc. | Incident, deploy, review hoặc vận hành. | Người mới chưa chứng minh khả năng tự làm. |
-| **Reverse shadowing** | Người mới thực hiện, người cũ quan sát và góp ý. | Kiểm tra khả năng tiếp quản. | Cần môi trường an toàn và phạm vi phù hợp. |
-| **Bài tập diễn tập** | Kiểm tra phản ứng trước tình huống. | Rollback, phục hồi, sự cố, migration. | Phải cập nhật theo hệ thống thực. |
-| **ADR/decision log** | Giữ lý do và đánh đổi của quyết định. | Kiến trúc hoặc hợp đồng có ảnh hưởng dài hạn. | Không thay thế hướng dẫn thao tác. |
+| **Written guides** | Preserve searchable, repeatable info. | Recurring procedures, contracts, config. | Quickly goes stale without an owner. |
+| **Walkthrough** | Explain context and past decisions. | System has many implicit assumptions. | Recipient may remain a passive listener. |
+| **Pair programming** | Execute a real change together. | Complex logic, tricky tests, unfamiliar code. | Requires simultaneous time from two people. |
+| **Shadowing** | Newcomer observes experienced owner working. | Incidents, deploys, reviews, operations. | Newcomer has not yet proven independence. |
+| **Reverse shadowing** | Newcomer drives while owner observes and advises. | Verifying readiness to take over. | Requires safe environment and clear scope. |
+| **Game-day drills** | Test response under simulated scenarios. | Rollback, recovery, outages, migrations. | Must stay aligned with the live system. |
+| **ADR/decision log** | Record rationale and trade-offs. | Long-lived architectural or contract choices. | Does not replace step-by-step operational guides. |
 
-Một buổi bàn giao tốt thường kết hợp nhiều hình thức. Tài liệu giúp giữ thông tin; walkthrough giải thích bối cảnh; reverse shadowing xác minh người nhận đã hiểu đủ để hành động.
+A strong handoff combines formats. Docs preserve facts; walkthroughs explain context; reverse shadowing verifies the recipient understands enough to act.
 
-## 8. Những nguồn tri thức cần giữ trong repository
+## 8. Knowledge Sources to Keep Inside the Repository
 
-### 8.1. README và hướng dẫn bắt đầu
+### 8.1. README and Getting-Started Guides
 
-README của module nên giúp người mới trả lời nhanh:
+A module README should let newcomers answer quickly:
 
-- Thành phần này giải quyết vấn đề gì?
-- Điểm bắt đầu của code nằm ở đâu?
-- Cần công cụ và cấu hình nào?
-- Chạy build và test bằng cách nào?
-- Link tới tài liệu kiến trúc, API và runbook ở đâu?
-- Nhóm nào sở hữu thành phần?
+- What problem does this component solve?
+- Where are the code entry points?
+- What tools and configuration are required?
+- How do you build and run tests?
+- Where are links to architecture docs, API specs, and runbooks?
+- Which team owns this component?
 
-README không nên chứa toàn bộ runbook hoặc mọi quyết định. Nó nên đóng vai trò **cửa vào** tới nguồn đúng.
+A README should not hold an entire runbook or every decision. It should act as the **front door** to authoritative sources.
 
-### 8.2. ADR giữ lý do của quyết định
+### 8.2. ADRs Preserve Decision Rationale
 
-Một ADR (*Architecture Decision Record*) có thể ghi:
+An ADR (*Architecture Decision Record*) can capture:
 
-- Bối cảnh và vấn đề.
-- Các phương án đã cân nhắc.
-- Quyết định được chọn.
-- Lý do và đánh đổi.
-- Hệ quả, giới hạn và điều kiện xem lại.
+- Context and problem.
+- Options considered.
+- Chosen decision.
+- Rationale and trade-offs.
+- Consequences, limits, and review triggers.
 
-Ví dụ: vì sao service lưu snapshot phí vận chuyển tại thời điểm tạo đơn thay vì tính lại theo chính sách hiện tại. Nếu chỉ nhìn code, người mới có thể nghĩ đây là dữ liệu dư thừa và xóa nó.
+For instance: why the service stores a snapshot of the shipping fee at order creation instead of recalculating under current policy. Looking only at code, a newcomer might assume the column is redundant and delete it.
 
-### 8.3. Test là tài liệu có thể thực thi
+### 8.3. Tests Are Executable Documentation
 
-Một test có tên rõ và assertion có ý nghĩa thể hiện ví dụ về hành vi:
+A well-named test with meaningful assertions demonstrates expected behavior:
 
 ~~~java
 @Test
 void invoiceKeepsShippingFeeCalculatedAtOrderCreation() {
-    // Ví dụ: hóa đơn lịch sử dùng khoản phí đã chốt,
-    // không tính lại bằng chính sách hiện hành.
+    // Example: historical invoices use the locked fee,
+    // not recalculated under the current policy.
     Order order = orderWithStoredShippingFee(30_000L);
     ShippingPolicy currentPolicy = freeShippingForEveryTier();
 
@@ -282,65 +282,65 @@ void invoiceKeepsShippingFeeCalculatedAtOrderCreation() {
 }
 ~~~
 
-Đoạn mã là ví dụ minh họa một hợp đồng lịch sử. Tên helper và lớp service đại diện cho mô hình giả định; trong dự án thật, test cần phản ánh chính xác API và dữ liệu hiện có.
+This snippet illustrates a historical contract. Helper names and service classes represent a hypothetical model; in a real project, tests must match actual APIs and data.
 
-Test có thể phát hiện khi hành vi thay đổi, nhưng không tự giải thích mọi lý do kiến trúc. **Kết hợp test với ADR và tài liệu nghiệp vụ** giúp người nhận hiểu cả điều gì phải giữ và vì sao.
+Tests catch behavioral drift, yet they cannot explain every architectural reason by themselves. **Combining tests with ADRs and domain docs** helps the recipient see both what must hold and why.
 
-### 8.4. JavaDoc và comment
+### 8.4. JavaDoc and Comments
 
-JavaDoc nên mô tả hợp đồng người gọi cần biết: ý nghĩa tham số, đơn vị, giá trị trả về, ngoại lệ và giới hạn. Comment trong code nên giải thích bất biến, lý do hoặc workaround khó suy ra.
+JavaDoc should state the contract callers rely on: parameter meanings, units, return values, exceptions, and limits. Inline comments should explain invariants, rationale, or non-obvious workarounds.
 
-Tránh comment lặp lại cú pháp. Ví dụ “tăng i lên 1” không thêm nhiều tri thức; nhưng “phải xử lý event theo thứ tự sequence vì downstream dùng sequence để loại bản trùng” có thể rất quan trọng.
+Avoid comments that repeat syntax. “Increment i by 1” adds no knowledge, whereas “events must be processed in sequence order because downstream uses sequence numbers for deduplication” can prevent an outage.
 
-### 8.5. Lịch sử PR và issue
+### 8.5. PR and Issue History
 
-PR có thể giữ bối cảnh của thay đổi cụ thể, review discussion và các phương án đã bị từ chối. Issue có thể giữ công việc còn mở, người phụ thuộc và tiêu chí chấp nhận.
+PRs preserve context on specific changes, review threads, and rejected alternatives. Issues track open work, dependencies, and acceptance criteria.
 
-Tuy nhiên, lịch sử PR không nên là nơi duy nhất chứa hợp đồng hiện tại. Người mới cần một đường dẫn từ README/ADR/test tới quyết định quan trọng, thay vì phải tìm kiếm hàng trăm cuộc thảo luận.
+However, PR history should never be the *only* home for current contracts. Newcomers need direct links from READMEs, ADRs, and tests to key decisions rather than digging through hundreds of closed threads.
 
-## 9. Runbook và tri thức vận hành
+## 9. Runbooks and Operational Knowledge
 
-Một module có thể dễ sửa trong IDE nhưng khó vận hành nếu không ai biết cách triển khai hoặc phục hồi.
+A module can be pleasant to edit in an IDE yet hazardous to operate if nobody knows how to deploy or recover it.
 
-Runbook nên nêu rõ:
+A runbook should specify:
 
-1. **Phạm vi:** service, môi trường và phiên bản áp dụng.
-2. **Điều kiện trước:** quyền cần thiết, dependency, trạng thái hệ thống.
-3. **Thao tác:** các bước theo thứ tự, lệnh hoặc đường dẫn công cụ.
-4. **Kết quả mong đợi:** log, health check hoặc trạng thái xác nhận.
-5. **Dấu hiệu thất bại:** timeout, alert, lỗi cấu hình và cách phân loại.
-6. **Khôi phục:** rollback, forward-fix, retry hoặc cách dừng an toàn.
-7. **Escalation:** nhóm/vai trò liên hệ khi vượt phạm vi.
-8. **Cập nhật:** owner và lần xác minh gần nhất.
+1. **Scope:** applicable services, environments, and versions.
+2. **Preconditions:** required permissions, dependencies, system state.
+3. **Steps:** ordered instructions, commands, or tool links.
+4. **Expected outcomes:** logs, health checks, or confirmation signals.
+5. **Failure modes:** timeouts, alerts, config errors, and triage steps.
+6. **Recovery:** rollback, forward-fix, retries, or safe shutdown.
+7. **Escalation:** who to contact when issues exceed scope.
+8. **Maintenance:** owner and last verified date.
 
-### 9.1. Phân biệt thao tác thường ngày và khôi phục khẩn cấp
+### 9.1. Distinguishing Routine Operations from Emergency Recovery
 
-Hướng dẫn deploy bình thường không đủ thay thế runbook sự cố. Người tiếp quản cần biết:
+Normal deploy docs do not replace an incident runbook. A new owner must know:
 
-- Có thể rollback ứng dụng nhưng không rollback schema hay không?
-- Một job có idempotent không?
-- Có cần tạm dừng consumer trước khi sửa dữ liệu?
-- Dữ liệu nào cần backup?
-- Khi nào không được retry vì có thể tạo giao dịch trùng?
-- Alert nào cần gọi on-call khác?
+- Can the application roll back without rolling back the schema?
+- Is a job idempotent?
+- Must consumers be paused before repairing data?
+- Which data needs backing up first?
+- When must a step *not* be retried because it could duplicate transactions?
+- Which alerts require paging another on-call team?
 
-Những câu trả lời này phải được xác minh bằng diễn tập hoặc lịch sử sự cố, không chỉ ghi theo trí nhớ.
+Verify these answers through drills or incident reviews rather than relying on memory.
 
-### 9.2. Không ghi secret trực tiếp trong tài liệu
+### 9.2. Never Store Secrets Directly in Documentation
 
-Runbook có thể nói cách truy cập secret manager hoặc cách xin quyền, nhưng không được chứa mật khẩu, token, private key hoặc dữ liệu khách hàng. Việc bàn giao phải chuyển **quyền truy cập qua cơ chế được phê duyệt**, không gửi bí mật qua chat hay tài liệu.
+Runbooks may explain how to access a secret manager or request permissions, but must never contain passwords, tokens, private keys, or customer data. Handoffs must transfer **access through approved authorization workflows**, never by pasting credentials in chat or docs.
 
-## 10. Bàn giao code: từ bản đồ package tới luồng nghiệp vụ
+## 10. Code Handoff: From Package Map to Business Flow
 
-Người mới thường không cần nghe giải thích mọi class. Họ cần biết cách đi từ một yêu cầu tới nơi quyết định hành vi.
+Newcomers rarely need a tour of every class. They need to trace how a request travels to where behavior is decided.
 
-Một walkthrough code có thể theo đường:
+A code walkthrough can trace:
 
 ~~~text
-Yêu cầu / API / Event
+Request / API / Event
           |
           v
-Controller hoặc Consumer
+Controller or Consumer
           |
           v
 Application Service
@@ -352,38 +352,38 @@ Domain Policy / Model
 Repository / External Gateway
           |
           v
-Kết quả, event hoặc trạng thái được lưu
+Outcome, emitted event, or persisted state
           |
           v
-Test bảo vệ hợp đồng
+Tests guarding the contract
 ~~~
 
-Đây là sơ đồ khái niệm; một dự án có thể tổ chức khác. Hãy giải thích các ranh giới thật của hệ thống, chứ không ép mọi codebase vào cùng một kiến trúc.
+This is a conceptual flow; real projects may organize layers differently. Explain the system’s actual boundaries rather than forcing every codebase into one template.
 
-### 10.1. Những câu hỏi cần trả lời khi bàn giao một luồng
+### 10.1. Questions to Answer When Handing Off a Flow
 
-- Đầu vào đến từ đâu và đã được xác thực ở đâu?
-- Thành phần nào sở hữu quy tắc nghiệp vụ?
-- Dữ liệu nào là nguồn sự thật?
-- Tác dụng phụ xảy ra ở đâu?
-- Transaction hoặc idempotency được bảo vệ thế nào?
-- Lỗi được chuyển đổi và trả cho client ra sao?
-- Test nào bảo vệ đường thành công và đường thất bại?
-- Có một consumer hoặc job khác dùng cùng dữ liệu không?
+- Where does input arrive and where is it validated?
+- Which component owns the business rules?
+- Which data store is the source of truth?
+- Where do side effects occur?
+- How are transactions or idempotency enforced?
+- How are errors translated and returned to callers?
+- Which tests guard happy paths and failure paths?
+- Do other consumers or jobs share the same data?
 
-Người nhận nên tự lần theo một request hoặc event thật trên môi trường dev, sau đó giải thích lại luồng bằng lời của mình.
+Have the recipient trace a real request or event in a dev environment and explain the flow back in their own words.
 
-## 11. Ví dụ Java: bàn giao một chính sách vận chuyển
+## 11. Java Example: Handing Off a Shipping Fee Policy
 
-Giả sử một nhóm sở hữu module tính phí vận chuyển. Người phụ trách cũ hiểu rõ ba điều mà code đơn thuần chưa làm nổi bật:
+Suppose a team owns a shipping-fee module. The outgoing maintainer knows three nuances that raw code alone does not highlight:
 
-1. Phí dự tính dùng chính sách hiện tại.
-2. Hóa đơn đã chốt phải giữ phí tại thời điểm tạo đơn.
-3. Thay đổi ngưỡng phải được kiểm tra ở đúng dưới và đúng ngưỡng.
+1. Estimated fees use the current policy.
+2. Finalized invoices must keep the fee locked at order creation.
+3. Threshold changes must be tested right below and right at the boundary.
 
-Nếu chỉ bàn giao class tính phí mà không truyền những quy tắc này, người mới có thể vô tình dùng logic dự tính để tính lại hóa đơn lịch sử.
+Handing over the calculator class without passing along these rules risks a newcomer reusing estimation logic to recalculate historical invoices.
 
-### 11.1. Hợp đồng được mô tả bằng code và test
+### 11.1. Contract Expressed in Code and Tests
 
 ~~~java
 enum CustomerTier {
@@ -414,9 +414,9 @@ final class ShippingPolicy {
 }
 ~~~
 
-Đoạn code minh họa phép tính dự kiến. Nó không bao gồm database, cấu hình theo thời gian hoặc chính sách thực tế của một sản phẩm.
+This snippet illustrates the estimation calculation. It omits databases, time-effective config, or full product rules.
 
-Test thể hiện sự khác nhau giữa phí dự tính và khoản phí đã chốt:
+A test showing the distinction between estimated fees and locked invoice fees:
 
 ~~~java
 @Test
@@ -432,387 +432,386 @@ void historicalInvoiceUsesStoredFeeAfterPolicyChanges() {
 }
 ~~~
 
-Test minh họa hai giá trị có vòng đời khác nhau. Trong ứng dụng thật, cần xác minh invoice lấy phí đã lưu từ persistence và không vô tình gọi lại policy hiện hành.
+This test illustrates two values with distinct lifecycles. In a real application, verify that invoices read stored fees from persistence rather than accidentally calling the current policy.
 
-### 11.2. Nội dung người phụ trách cũ cần bàn giao
+### 11.2. What the Outgoing Owner Should Hand Off
 
-| Chủ đề | Thông tin cần truyền | Người nhận xác minh bằng cách nào |
+| Topic | Information to Transfer | How the Recipient Verifies |
 | --- | --- | --- |
-| Chính sách hiện tại | Ngưỡng STANDARD/PREMIUM và đơn vị tiền. | Đọc policy và test giá trị biên. |
-| Phí dự tính | Tính theo chính sách hiện hành. | Chạy test hoặc luồng preview trên dev. |
-| Hóa đơn lịch sử | Giữ phí đã chốt tại thời điểm tạo đơn. | Kiểm tra persistence mapping và test invoice. |
-| Cấu hình | Nguồn cấu hình, cách rollout và version. | Tìm cấu hình môi trường và quy trình deploy. |
-| Thay đổi ngưỡng | Test dưới, đúng ngưỡng và trên ngưỡng. | Tạo PR nhỏ và review test. |
-| Sự cố | Dấu hiệu khi phí preview và invoice không khớp. | Xem dashboard/log đã ẩn dữ liệu nhạy cảm. |
+| Current policy | STANDARD/PREMIUM thresholds and currency units. | Read policy and boundary tests. |
+| Estimated fee | Computed using active policy. | Run tests or preview flow in dev. |
+| Historical invoices | Preserve fee locked at order creation. | Inspect persistence mapping and invoice tests. |
+| Configuration | Config source, rollout method, versioning. | Locate environment config and deploy workflow. |
+| Threshold changes | Test below, at, and above threshold. | Open a small PR and review tests. |
+| Incidents | Symptoms when preview and invoice fees diverge. | Inspect scrubbed dashboards/logs. |
 
-### 11.3. Reverse shadowing
+### 11.3. Reverse Shadowing
 
-Người nhận được yêu cầu thêm một hạng khách hàng mới trên nhánh thử nghiệm. Họ phải:
+Ask the recipient to add a new customer tier on a test branch. They should:
 
-1. Tìm nơi khai báo hạng.
-2. Tìm nơi sở hữu ngưỡng phí.
-3. Xác định dữ liệu cấu hình cần cập nhật.
-4. Thêm test cho đúng dưới và đúng ngưỡng.
-5. Xác định ảnh hưởng tới preview và invoice.
-6. Nêu các gate cần chạy trước merge.
-7. Giải thích cách rollback nếu cấu hình mới gây lỗi.
+1. Locate where customer tiers are declared.
+2. Locate where fee thresholds are owned.
+3. Identify configuration data needing updates.
+4. Add tests right below and right at the threshold.
+5. Determine impact on previews and invoices.
+6. List gates required before merge.
+7. Explain how to roll back if the new config fails.
 
-Người phụ trách cũ quan sát và chỉ can thiệp khi có nguy cơ hoặc hiểu sai hợp đồng. Nếu người nhận không thể làm được, nhóm biết chính xác **phần tri thức nào còn thiếu**.
+The outgoing owner observes and steps in only if there is a risk or contract misunderstanding. Wherever the recipient gets stuck reveals **the exact knowledge gap still missing**.
 
-## 12. Bàn giao công việc đang mở và quyết định đang chờ
+## 12. Handing Off Open Work and Pending Decisions
 
-Người tiếp quản cần hiểu không chỉ hệ thống hiện tại mà cả những cam kết chưa hoàn tất.
+A new owner needs to understand not only the live system, but also unfinished commitments.
 
-Một danh sách bàn giao nên phân loại:
+A handoff inventory should categorize:
 
-| Trạng thái | Nội dung cần ghi |
+| Status | Information to Record |
 | --- | --- |
-| **Đang thực hiện** | PR, nhánh, mục tiêu, phần đã xong, phần còn lại, test chưa chạy. |
-| **Đang review** | Người review, câu hỏi chưa giải quyết, quyết định đang chờ. |
-| **Đang bị chặn** | Phụ thuộc bên ngoài, quyền cần cấp, deadline và cách escalation. |
-| **Đã thống nhất nhưng chưa triển khai** | ADR, kế hoạch rollout, điều kiện phát hành. |
-| **Nợ kỹ thuật đã ghi nhận** | Tác động, bằng chứng, owner, ưu tiên và trigger xem lại. |
-| **Sự cố theo dõi** | Trạng thái khắc phục, dữ liệu cần xác minh, hành động hậu sự cố. |
-| **Cam kết với bên khác** | API compatibility, lịch migration, hỗ trợ client hoặc vendor. |
+| **In progress** | PRs, branches, goals, completed parts, remaining work, unrun tests. |
+| **In review** | Reviewers, open questions, pending decisions. |
+| **Blocked** | External dependencies, needed permissions, deadlines, escalation path. |
+| **Agreed but undeployed** | ADRs, rollout plans, release conditions. |
+| **Tracked technical debt** | Impact, evidence, owner, priority, review triggers. |
+| **Monitored incidents** | Mitigation status, data to verify, post-incident actions. |
+| **External commitments** | API compatibility, migration schedules, client/vendor support. |
 
-### 12.1. Không bàn giao chỉ bằng danh sách link
+### 12.1. Never Hand Off Just a List of Links
 
-Một danh sách 40 issue mà không nêu issue nào quan trọng, issue nào đã lỗi thời và issue nào đang chặn release sẽ tạo thêm công việc cho người nhận.
+Dumping 40 issues without noting which are urgent, which are stale, and which block a release creates work rather than clarity.
 
-Nên có một bản tóm tắt ngắn:
+Include a brief summary:
 
-- Ba việc cần xử lý trước.
-- Các deadline hoặc mốc phụ thuộc.
-- Những quyết định cần xin phê duyệt.
-- Các giả định chưa xác minh.
-- Những vấn đề có thể chờ.
-- Người/nhóm có thể hỗ trợ từng việc.
+- Top three priorities to handle first.
+- Upcoming deadlines or dependency milestones.
+- Decisions awaiting approval.
+- Unverified assumptions.
+- Items safe to defer.
+- People or teams who can help with each item.
 
-## 13. Quyền truy cập và trách nhiệm vận hành phải được chuyển riêng
+## 13. Access Permissions and Operational Duty Must Transfer Explicitly
 
-Một người mới có thể hiểu hệ thống nhưng chưa có quyền truy cập môi trường, log hoặc dashboard. Điều này làm bàn giao không hoàn tất.
+Someone may understand a service completely yet lack permissions for environments, logs, or dashboards—leaving the handoff incomplete.
 
-Hãy kiểm tra các nhóm quyền cần thiết:
+Verify required access groups:
 
-- Repository và CI/CD.
-- Issue tracker và tài liệu kiến trúc.
-- Dashboard, logs, traces và alert.
-- Môi trường dev/staging phù hợp.
-- Quyền triển khai hoặc yêu cầu người có thẩm quyền triển khai.
-- Secret manager theo nguyên tắc quyền tối thiểu.
-- Database read-only hoặc quyền vận hành được phê duyệt.
-- Kênh on-call và escalation.
+- Repositories and CI/CD.
+- Issue trackers and architecture docs.
+- Dashboards, logs, traces, and alerts.
+- Appropriate dev/staging environments.
+- Deploy permissions or authority to request deploys.
+- Secret manager under least privilege.
+- Read-only database or approved operational roles.
+- On-call and escalation channels.
 
-### 13.1. Nguyên tắc quyền tối thiểu
+### 13.1. Principle of Least Privilege
 
-Không cấp toàn bộ quyền production chỉ để người nhận “đỡ bị chặn”. Quyền cần phù hợp vai trò, được cấp qua quy trình, có audit và được thu hồi khi không còn cần.
+Never grant full production admin rights merely so the recipient “won’t get blocked.” Permissions must fit the role, go through approval workflows, be audited, and be revoked when no longer needed.
 
-Nếu một thao tác yêu cầu quyền đặc biệt, runbook nên nêu **cách xin quyền và ai phê duyệt**, không chứa token hoặc hướng dẫn chia sẻ credential.
+If an operation needs elevated access, the runbook should document **how to request access and who approves it**, never shared credentials.
 
-### 13.2. Chuyển giao trách nhiệm on-call
+### 13.2. Transferring On-Call Responsibilities
 
-Cần xác định:
+Specify:
 
-- Ngày/giờ bắt đầu và kết thúc lịch trực.
-- Alert nào thuộc phạm vi service.
-- Mức độ sự cố và thời gian phản hồi theo chính sách nhóm.
-- Kênh liên hệ và escalation.
-- Runbook nào đã được diễn tập.
-- Ai là backup khi owner chính không sẵn sàng.
+- Rotation start and end dates/times.
+- Which alerts belong to the service.
+- Severity levels and response times under team policy.
+- Contact and escalation channels.
+- Which runbooks have been rehearsed.
+- Who serves as backup when the primary owner is unavailable.
 
-Không nên đưa người mới vào lịch trực chỉ vì đã tham gia một buổi giới thiệu. Họ cần có quyền, hiểu quy trình và biết khi nào phải gọi hỗ trợ.
+Never put a newcomer on call solely because they attended an overview meeting. They need access, workflow familiarity, and clarity on when to escalate.
 
-## 14. Bàn giao khi không có thời gian overlap
+## 14. Handoffs with Zero Overlap
 
-Đôi khi người phụ trách nghỉ đột xuất hoặc chuyển việc ngay. Không thể yêu cầu một phiên bàn giao hoàn hảo trong mọi tình huống.
+Sometimes a maintainer departs unexpectedly or switches roles immediately. A perfect handoff is not always possible.
 
-Khi overlap không có, hãy giảm rủi ro theo thứ tự:
+Without overlap, reduce risk in order:
 
-1. Xác định service/module đang có tác động lớn nhất.
-2. Tìm owner nhóm, reviewer gần đây và người on-call hiện tại.
-3. Đọc README, ADR, runbook, test, incident report và lịch sử deploy.
-4. Xác minh quyền truy cập và kênh hỗ trợ.
-5. Tạm hoãn thay đổi không cần thiết nếu chưa hiểu tác động.
-6. Diễn tập các thao tác quan trọng trên môi trường an toàn.
-7. Ghi các khoảng trống tri thức và giao người xử lý.
-8. Bổ sung người thứ hai hiểu module để giảm phụ thuộc đơn lẻ.
+1. Identify the highest-impact services/modules.
+2. Locate team owners, recent reviewers, and current on-call responders.
+3. Read READMEs, ADRs, runbooks, tests, incident reports, and deploy history.
+4. Verify access permissions and support channels.
+5. Defer non-essential changes until impact is understood.
+6. Rehearse critical procedures in a safe environment.
+7. Document knowledge gaps and assign owners to close them.
+8. Add a second person familiar with the module to eliminate single-point dependency.
 
-### 14.1. Tìm tri thức từ dấu vết còn lại
+### 14.1. Recovering Knowledge from Existing Artifacts
 
-Nếu người cũ không thể trả lời, có thể khôi phục bối cảnh từ:
+When the former maintainer cannot answer questions, reconstruct context from:
 
-- ADR và PR đã merge.
-- Test và commit history.
-- Incident/postmortem.
-- Log/trace đã được phân quyền.
-- Schema và migration.
-- Dashboard và alert definition.
-- Tài liệu client hoặc vendor.
-- Trao đổi review có liên kết tới thay đổi.
+- ADRs and merged PRs.
+- Tests and commit history.
+- Incident/postmortem records.
+- Authorized logs and traces.
+- Schemas and migrations.
+- Dashboard and alert definitions.
+- Client or vendor documentation.
+- Review threads linked to past changes.
 
-Cần phân biệt **điều tài liệu xác nhận** với **giả thuyết người mới suy ra**. Nếu không rõ, hãy ghi rõ câu hỏi và tìm người có thẩm quyền xác nhận trước khi thay đổi rủi ro cao.
+Distinguish **facts confirmed by artifacts** from **hypotheses inferred by newcomers**. Whenever uncertain, write down the question and seek confirmation from someone with authority before making high-risk changes.
 
-## 15. Duy trì tri thức sau khi bàn giao
+## 15. Maintaining Knowledge After Handoff
 
-Bàn giao không phải một cuộc họp kết thúc là xong. Sau khi nhận ownership, người mới sẽ phát hiện các giả định thiếu, link hỏng hoặc quy trình không còn đúng.
+Handoff does not end when a meeting wraps up. Once the new owner takes over, they will uncover missing assumptions, broken links, or outdated steps.
 
-Một nhịp duy trì có thể gồm:
+A maintenance cadence can include:
 
-- Trong tuần đầu: thực hiện một thay đổi nhỏ, chạy test và walkthrough vận hành.
-- Sau một chu kỳ phát hành: xem lại runbook, alert và các điểm chưa rõ.
-- Sau incident đầu tiên: cập nhật tri thức từ điều vừa học.
-- Khi có thay đổi API/schema: cập nhật contract, migration note và hướng dẫn client.
-- Khi có quyết định kiến trúc mới: tạo hoặc cập nhật ADR.
-- Theo định kỳ phù hợp: kiểm tra owner, quyền truy cập và các tài liệu trọng yếu.
+- First week: ship one small change, run tests, and walk through operations.
+- After one release cycle: revisit runbooks, alerts, and remaining unclear areas.
+- After the first incident: capture lessons learned in shared knowledge.
+- On API/schema changes: update contracts, migration notes, and client guides.
+- On new architectural choices: create or update ADRs.
+- Periodically as appropriate: audit owners, access, and critical docs.
 
-Không cần lên lịch họp định kỳ cho mọi module nếu không có giá trị. Có thể dùng **sự kiện thay đổi** làm trigger cập nhật tài liệu.
+You do not need recurring meetings for every module if they add no value. Use **change events** as triggers to update documentation.
 
-### 15.1. Cập nhật tri thức trong cùng PR
+### 15.1. Updating Knowledge in the Same PR
 
-Khi thay đổi một hợp đồng, PR nên xem xét:
+When changing a contract, the PR should check:
 
-- Test có phản ánh hành vi mới?
-- JavaDoc/comment có còn đúng?
-- README hoặc ví dụ API có thay đổi?
-- Runbook có thao tác mới?
-- ADR có cần ghi quyết định?
-- Dashboard/alert có ngưỡng mới?
-- Người trực có cần biết thay đổi vận hành?
+- Do tests reflect the new behavior?
+- Are JavaDoc/comments still accurate?
+- Did README or API examples change?
+- Does the runbook gain new steps?
+- Should an ADR record the decision?
+- Do dashboards/alerts need new thresholds?
+- Do on-call responders need to know operational changes?
 
-Không phải mỗi PR cần sửa mọi loại tài liệu. Nhưng người review nên biết **nguồn tri thức nào chịu ảnh hưởng** và ghi lý do nếu không cần cập nhật.
+Not every PR updates every document. Reviewers should know **which knowledge sources are affected** and note why if no update is needed.
 
-## 16. Đo khả năng duy trì tri thức mà không xếp hạng cá nhân
+## 16. Measuring Knowledge Sustainability Without Ranking Individuals
 
-Có thể dùng một số tín hiệu ở cấp nhóm hoặc thành phần:
+Team- or component-level signals can help:
 
-| Tín hiệu | Câu hỏi hỗ trợ | Giới hạn |
+| Signal | Helpful Question | Limitation |
 | --- | --- | --- |
-| Số người có thể thực hiện nhiệm vụ quan trọng | Tri thức có tập trung ở một người không? | Số người biết tên module không đồng nghĩa có thể vận hành. |
-| Tỷ lệ runbook trọng yếu được xác minh | Hướng dẫn có còn phù hợp? | Có tài liệu không chứng minh người đọc làm được. |
-| Thời gian để người mới thực hiện thay đổi nhỏ | Khả năng tiếp quản có cải thiện không? | Phụ thuộc độ khó và kinh nghiệm cá nhân. |
-| Số câu hỏi/chặn do thiếu bối cảnh | Khoảng trống tri thức nằm ở đâu? | Hỏi nhiều có thể là dấu hiệu người mới cẩn thận. |
-| Số thao tác vận hành được diễn tập | Quy trình khẩn cấp có thể thực hiện không? | Diễn tập không bao phủ mọi tình huống thật. |
-| Tỷ lệ issue bàn giao có owner/trạng thái rõ | Công việc còn mở có được quản lý? | Trạng thái có thể lỗi thời nếu không cập nhật. |
+| Number of people able to execute key tasks | Is knowledge concentrated in one person? | Knowing a module's name does not mean able to operate it. |
+| Percentage of critical runbooks verified | Are guides still accurate? | Having a doc does not prove a reader can execute it. |
+| Time for a newcomer to make a small change | Is ramp-up improving? | Depends on task difficulty and prior experience. |
+| Questions/blocks due to missing context | Where are the knowledge gaps? | Asking more questions can reflect careful engineering. |
+| Operational procedures drilled | Can emergency workflows run? | Drills cannot cover every real failure mode. |
+| Handoff issues with clear owners/status | Is open work tracked? | Statuses go stale if not updated. |
 
-Không dùng các chỉ số này để xếp hạng người cũ hoặc người mới. Mục tiêu là **tìm điểm phụ thuộc của hệ thống vào một cá nhân và cải thiện khả năng phục hồi của nhóm**.
+Never use these signals to rank outgoing or incoming staff. The goal is to **spot single-person dependencies and improve team resilience**.
 
-### 16.1. Tránh tối ưu một con số
+### 16.1. Avoid Optimizing One Number
 
-Tăng số người có quyền truy cập không tự làm tăng tri thức. Viết thêm 50 trang tài liệu không chứng minh người mới có thể xử lý sự cố. Giảm thời gian onboarding có thể do phạm vi bàn giao bị cắt bớt.
+Adding more people with access permissions does not create knowledge. Writing 50 extra pages of docs does not prove a newcomer can handle an outage. Shrinking onboarding time could simply mean cutting handoff scope.
 
-Hãy kết hợp số liệu với bài tập thực tế, review của người nhận và kết quả công việc sau chuyển giao.
+Combine metrics with practical exercises, recipient feedback, and post-transition outcomes.
 
-## 17. Những lỗi thường gặp khi bàn giao
+## 17. Common Handoff Mistakes
 
-### 17.1. Chỉ có một buổi trình bày
+### 17.1. Relying on One Presentation
 
-Người mới nghe hết kiến trúc nhưng chưa tự chạy test, sửa code hoặc xem log. Khi gặp nhiệm vụ thật, họ không biết bắt đầu ở đâu.
+The newcomer hears an architecture talk without ever running tests, editing code, or inspecting logs. When a real task arrives, they have no idea where to begin.
 
-**Cải thiện:** thêm reverse shadowing và nhiệm vụ thực hành có phạm vi an toàn.
+**Improvement:** add reverse shadowing and scoped hands-on tasks.
 
-### 17.2. Tài liệu quá dài nhưng không có đường vào
+### 17.2. Long Docs with No Entry Point
 
-Thông tin nằm rải rác trong nhiều trang, không có README hoặc index chỉ ra nguồn nào là hiện hành.
+Information is scattered across pages with no README or index pointing to what is current.
 
-**Cải thiện:** tạo trang bắt đầu ngắn, link tới nguồn có thẩm quyền và ghi owner.
+**Improvement:** create a concise entry page linking to authoritative sources and listing owners.
 
-### 17.3. Chuyển giao thông tin nhưng không chuyển trách nhiệm
+### 17.3. Transferring Info Without Transferring Accountability
 
-Người cũ giải thích hệ thống, nhưng không ai xác nhận owner mới, lịch trực hoặc quyền phê duyệt.
+The outgoing owner explains the system, yet nobody confirms the new owner, on-call rotation, or approval rights.
 
-**Cải thiện:** ghi ngày hiệu lực, vai trò, backup và escalation.
+**Improvement:** record effective dates, roles, backups, and escalation paths.
 
-### 17.4. Chuyển quyền quá rộng để tránh chậm trễ
+### 17.4. Over-Granting Permissions to Avoid Friction
 
-Người nhận được cấp quyền admin hoặc credential dùng chung mà không cần thiết.
+The recipient receives shared admin accounts or broad permissions unnecessarily.
 
-**Cải thiện:** cấp theo vai trò, audit, thời hạn và quy trình secret manager.
+**Improvement:** grant role-based, audited, time-bound access via secret management workflows.
 
-### 17.5. Giữ mọi quyết định trong chat riêng
+### 17.5. Keeping Decisions in Private Chat
 
-Một người nhớ lý do nhưng không có ADR hoặc link trong issue. Khi họ rời nhóm, không ai tìm được bối cảnh.
+One person remembers why something exists, with no ADR or issue link. When they leave, context vanishes.
 
-**Cải thiện:** ghi lại quyết định có tác động dài hạn vào nguồn tri thức của dự án.
+**Improvement:** record long-impact decisions in project knowledge repositories.
 
-### 17.6. Không phân biệt dữ liệu hiện tại với dữ liệu lịch sử
+### 17.6. Failing to Separate Current Data from Historical Data
 
-Người mới dùng chính sách hiện hành để tính lại hóa đơn cũ hoặc diễn giải lại trạng thái cũ.
+A newcomer applies current policy to recalculate old invoices or reinterpret historical states.
 
-**Cải thiện:** ghi rõ snapshot, version và thời điểm hiệu lực trong hợp đồng dữ liệu.
+**Improvement:** document snapshots, versions, and effective dates in data contracts.
 
-### 17.7. Coi việc gửi tài liệu là tiêu chí hoàn thành
+### 17.7. Treating Document Delivery as Done
 
-Người nhận chưa mở được dashboard, chưa chạy được test hoặc chưa biết rollback nhưng ticket bàn giao đã đóng.
+The recipient still cannot open dashboards, run tests, or execute rollbacks, yet the handoff ticket is closed.
 
-**Cải thiện:** xác nhận bằng nhiệm vụ người nhận tự thực hiện và bằng chứng kết quả.
+**Improvement:** verify completion via tasks executed by the recipient with concrete evidence.
 
-## 18. Mẫu kế hoạch bàn giao có thể dùng trong nhóm
+## 18. Reusable Handoff Plan Template
 
 ~~~markdown
-# Kế hoạch bàn giao: <thành phần / phạm vi>
+# Handoff Plan: <component / scope>
 
-## 1. Thông tin chuyển giao
-- Owner hiện tại:
-- Owner tiếp nhận:
-- Nhóm chịu trách nhiệm:
-- Ngày hiệu lực:
-- Thời gian overlap:
+## 1. Transition Details
+- Current owner:
+- Incoming owner:
+- Accountable team:
+- Effective date:
+- Overlap window:
 - Backup / escalation:
 
-## 2. Phạm vi
+## 2. Scope
 - Service / module:
-- API / event / database:
-- Môi trường:
-- Phụ thuộc bên ngoài:
-- Phần ngoài phạm vi:
+- APIs / events / databases:
+- Environments:
+- External dependencies:
+- Out of scope:
 
-## 3. Tri thức cần tiếp quản
-- Hành vi và bất biến:
-- Kiến trúc và ADR:
-- Code entry point:
-- Test và lệnh chạy:
-- Cấu hình và dữ liệu:
-- Runbook / dashboard / alert:
-- Bảo mật và quyền truy cập:
-- Quy trình review / release:
+## 3. Knowledge to Transfer
+- Behavior and invariants:
+- Architecture and ADRs:
+- Code entry points:
+- Tests and run commands:
+- Config and data:
+- Runbooks / dashboards / alerts:
+- Security and access permissions:
+- Review / release workflow:
 
-## 4. Công việc đang mở
-- PR / issue:
-- Incident / follow-up:
-- Quyết định đang chờ:
-- Deadline / dependency:
-- Rủi ro đã biết:
-- Nợ kỹ thuật:
+## 4. Open Work
+- PRs / issues:
+- Incidents / follow-ups:
+- Pending decisions:
+- Deadlines / dependencies:
+- Known risks:
+- Technical debt:
 
-## 5. Hoạt động chuyển giao
-- [ ] Người nhận đã đọc nguồn tri thức chính.
-- [ ] Walkthrough luồng nghiệp vụ đã hoàn tất.
-- [ ] Người nhận tự chạy build và test.
-- [ ] Người nhận thực hiện một thay đổi mẫu.
-- [ ] Người nhận tra cứu dashboard/log.
-- [ ] Runbook quan trọng đã được diễn tập.
-- [ ] Quyền truy cập đã được xác minh.
-- [ ] Owner, backup và escalation đã rõ.
+## 5. Handoff Activities
+- [ ] Recipient read primary knowledge sources.
+- [ ] Business flow walkthrough completed.
+- [ ] Recipient ran build and tests independently.
+- [ ] Recipient completed a sample change.
+- [ ] Recipient inspected dashboards/logs.
+- [ ] Critical runbooks rehearsed.
+- [ ] Access permissions verified.
+- [ ] Owner, backup, and escalation confirmed.
 
-## 6. Khoảng trống còn lại
-- Nội dung chưa xác minh:
-- Rủi ro tạm thời:
-- Người xử lý:
-- Thời hạn / trigger xem lại:
+## 6. Remaining Gaps
+- Unverified items:
+- Temporary risk:
+- Assigned owner:
+- Deadline / review trigger:
 
-## 7. Xác nhận
-- Người bàn giao:
-- Người tiếp nhận:
-- Đại diện nhóm:
-- Ngày xác nhận:
-- Điều kiện còn mở:
+## 7. Sign-off
+- Outgoing owner:
+- Incoming owner:
+- Team representative:
+- Confirmation date:
+- Open conditions:
 ~~~
 
-Mẫu này là điểm bắt đầu. Với một thư viện nhỏ, có thể chỉ cần README, test và người review backup. Với service thanh toán hoặc dữ liệu quan trọng, cần thêm runbook, migration, quyền truy cập và diễn tập khôi phục.
+This template is a starting point. A small library may need only a README, tests, and a backup reviewer. A payment service or critical data store requires runbooks, migrations, permissions, and recovery drills.
 
-## 19. Kịch bản thực hành: tiếp quản một service trong năm ngày
+## 19. Practice Scenario: Taking Over a Service in Five Days
 
-Giả sử một kỹ sư mới nhận ownership của service báo giá. Đây là kế hoạch minh họa có thể điều chỉnh theo quy mô và mức rủi ro.
+Suppose an engineer assumes ownership of the quoting service. Here is an illustrative plan adaptable by size and risk.
 
-| Ngày | Hoạt động | Bằng chứng cần có |
+| Day | Activity | Required Evidence |
 | --- | --- | --- |
-| **Ngày 1** | Đọc README, kiến trúc, ADR, API contract và danh sách issue. | Vẽ lại luồng chính, liệt kê câu hỏi chưa rõ. |
-| **Ngày 2** | Pair walkthrough một thay đổi nhỏ và chạy test. | Tự chạy được build/unit test, hiểu test quan trọng. |
-| **Ngày 3** | Reverse shadow: người mới sửa một chính sách trong branch thử nghiệm. | PR nhỏ có test, giải thích được phạm vi ảnh hưởng. |
-| **Ngày 4** | Diễn tập tra log, dashboard và một runbook không phá hủy. | Tìm đúng tín hiệu và nêu bước escalation. |
-| **Ngày 5** | Review công việc mở, quyền truy cập, lịch release và trách nhiệm. | Kế hoạch 30 ngày, owner/backup và khoảng trống được ghi rõ. |
+| **Day 1** | Read README, architecture, ADRs, API contracts, and open issues. | Sketch main flow and list unclear questions. |
+| **Day 2** | Pair walkthrough of a small change and run tests. | Run build/unit tests independently; understand key tests. |
+| **Day 3** | Reverse shadow: modify a policy on a test branch. | Small PR with tests; explain blast radius. |
+| **Day 4** | Practice inspecting logs, dashboards, and a non-destructive runbook. | Locate right signals and state escalation steps. |
+| **Day 5** | Review open work, access permissions, release schedule, and accountability. | 30-day plan, owner/backup, and gaps documented. |
 
-Không nên coi năm ngày là chuẩn bắt buộc. Một module ít rủi ro có thể tiếp quản nhanh hơn; một hệ thống có migration phức tạp, nhiều client hoặc yêu cầu bảo mật có thể cần nhiều tuần.
+Do not treat five days as a universal mandate. A low-risk module may take less time; a system with complex migrations, many clients, or security requirements may take several weeks.
 
-## 20. Khi nào có thể xem bàn giao là hoàn tất?
+## 20. When Is a Handoff Considered Complete?
 
-Không có một checklist chung đảm bảo mọi người đã biết mọi thứ. Tuy nhiên, có thể xác nhận bàn giao khi:
+No single checklist guarantees everyone knows everything. Still, handoff can be confirmed when:
 
-1. **Ownership rõ:** nhóm và vai trò chịu trách nhiệm đã được xác nhận.
-2. **Nguồn tri thức tìm được:** người nhận biết nơi xem hợp đồng, test, quyết định và runbook.
-3. **Nhiệm vụ cơ bản tự thực hiện được:** build, test, thay đổi nhỏ và review theo quy trình.
-4. **Vận hành có hỗ trợ:** người nhận biết cách theo dõi, escalation và khôi phục trong phạm vi đã diễn tập.
-5. **Quyền truy cập phù hợp:** không thiếu quyền cần thiết và không có quyền thừa.
-6. **Công việc còn mở có chủ sở hữu:** issue, incident, PR và quyết định chờ không bị bỏ quên.
-7. **Khoảng trống được ghi nhận:** điều chưa biết có người xử lý và thời hạn hoặc trigger xem lại.
-8. **Tri thức có người duy trì:** sau ngày chuyển giao, tài liệu và test tiếp tục được cập nhật.
+1. **Ownership is clear:** accountable team and roles are confirmed.
+2. **Knowledge is discoverable:** recipient knows where contracts, tests, decisions, and runbooks live.
+3. **Core tasks are executable:** recipient can build, test, make a small change, and follow review workflows.
+4. **Operations are supported:** recipient knows how to monitor, escalate, and recover within drilled scope.
+5. **Access is right-sized:** neither missing necessary permissions nor holding excess privileges.
+6. **Open work is owned:** issues, incidents, PRs, and pending decisions are not orphaned.
+7. **Gaps are logged:** unknowns have assigned owners and deadlines or review triggers.
+8. **Knowledge stays maintained:** post-handoff, docs and tests continue to be updated.
 
-Bàn giao hoàn tất không có nghĩa người nhận đã thay thế hoàn toàn kinh nghiệm của người cũ. Nó có nghĩa **người nhận có thể chịu trách nhiệm trong phạm vi đã xác định, biết giới hạn của mình và biết cách tìm hỗ trợ**.
+A completed handoff does not mean the recipient immediately matches all of the former maintainer’s experience. It means **the recipient can own defined responsibilities, knows their limits, and knows how to get help**.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-### Tình huống A: chỉ một người biết deploy
+### Scenario A: Only One Person Knows How to Deploy
 
-Một service có README và unit test đầy đủ, nhưng chỉ một kỹ sư biết cấu hình secret, chạy migration và rollback production.
+A service has a solid README and unit tests, yet only one engineer knows how to configure secrets, run migrations, and roll back production.
 
-**Câu hỏi:** tài liệu hiện tại đã đủ để bàn giao chưa?
+**Question:** Is current documentation sufficient for handoff?
 
-**Gợi ý:** chưa. Cần runbook deploy/migration/rollback, quyền được cấp qua quy trình, diễn tập trên môi trường an toàn và owner/backup on-call. Unit test không chứng minh quy trình vận hành.
+**Hint:** No. You need deploy/migration/rollback runbooks, properly approved permissions, safe-environment drills, and an on-call owner/backup. Unit tests do not verify operational procedures.
 
-### Tình huống B: người cũ giải thích rất nhiều nhưng không có ADR
+### Scenario B: Outgoing Owner Explains Everything Verbally Without ADRs
 
-Người phụ trách cũ nhớ vì sao service giữ snapshot giá tại thời điểm đặt hàng, nhưng code không có comment và tài liệu không nói lý do.
+The former maintainer remembers why the service snapshots prices at order placement, yet the code lacks comments and docs omit the rationale.
 
-**Câu hỏi:** nên chuyển tri thức này thành gì?
+**Question:** What should this knowledge become?
 
-**Gợi ý:** ghi bất biến trong tài liệu nghiệp vụ hoặc ADR, liên kết tới test chứng minh hóa đơn lịch sử giữ giá đã chốt. Không cần ghi lại toàn bộ cuộc trò chuyện, chỉ giữ quyết định và hệ quả quan trọng.
+**Hint:** Record the invariant in domain docs or an ADR and link to tests proving historical invoices keep locked prices. Do not transcribe the whole conversation—capture the decision and key consequences.
 
-### Tình huống C: người mới có quyền admin
+### Scenario C: Newcomer Given Shared Admin Access
 
-Để tránh phải chờ cấp quyền, người tiếp quản được chia sẻ tài khoản admin production dùng chung.
+To avoid waiting for access requests, the new owner is given shared production admin credentials.
 
-**Câu hỏi:** đây có phải cách bàn giao hợp lý?
+**Question:** Is this a sound handoff practice?
 
-**Gợi ý:** không. Cần tài khoản định danh, quyền tối thiểu, secret manager, audit và phê duyệt theo vai trò. Bàn giao quyền truy cập phải có thể kiểm soát và thu hồi.
+**Hint:** No. Use named accounts, least privilege, secret management, auditing, and role-based approvals. Access transfer must remain auditable and revocable.
 
-### Tình huống D: module có hai người biết nhưng cả hai cùng rời nhóm
+### Scenario D: Two People Know the Module, Yet Both Leave Together
 
-Bảng ownership ghi hai tên, nhưng không ai khác biết quy trình khôi phục dữ liệu.
+The ownership table lists two names, yet nobody else knows the data recovery workflow.
 
-**Câu hỏi:** chỉ số “hai người sở hữu” có đủ chứng minh rủi ro thấp không?
+**Question:** Does “two listed owners” prove risk is low?
 
-**Gợi ý:** không. Cần kiểm tra khả năng thực hiện nhiệm vụ và backup thực tế. Ownership trên bảng không đồng nghĩa tri thức đã phân tán.
+**Hint:** No. Verify practical task execution and real backup capability. Names in a table do not mean knowledge is actually distributed.
 
-### Tình huống E: người mới không trả lời được mọi câu hỏi
+### Scenario E: Newcomer Cannot Answer Every Question
 
-Sau một tuần, người nhận có thể sửa logic và chạy test nhưng chưa tự xử lý được incident hiếm.
+After one week, the recipient can edit logic and run tests but cannot handle rare incidents solo.
 
-**Câu hỏi:** có phải bàn giao thất bại?
+**Question:** Has the handoff failed?
 
-**Gợi ý:** không nhất thiết. Xác định phạm vi trực và mức rủi ro, bảo đảm có người hỗ trợ, runbook và đường escalation. Ghi phần chưa thực hành để lên kế hoạch diễn tập tiếp theo.
+**Hint:** Not necessarily. Define on-call scope and risk levels, ensure backup support, runbooks, and escalation paths, and schedule follow-up drills for unpracticed scenarios.
 
-### Tình huống F: tài liệu và code mâu thuẫn
+### Scenario F: Docs and Code Disagree
 
-ADR cũ nói dùng ngưỡng phí trước chiết khấu, còn code và test hiện tại áp dụng sau chiết khấu.
+An old ADR states the fee threshold applies before discounts, while current code and tests apply it after discounts.
 
-**Câu hỏi:** người mới nên làm gì trước khi sửa?
+**Question:** What should the newcomer do before editing?
 
-**Gợi ý:** không tự chọn một nguồn theo cảm giác. Kiểm tra yêu cầu hiện hành, lịch sử thay đổi và owner nghiệp vụ; ghi nhận mâu thuẫn, xác nhận hợp đồng rồi cập nhật tài liệu/test/code đồng bộ.
+**Hint:** Do not pick one source by intuition. Check current requirements, change history, and the business owner; log the discrepancy, confirm the contract, then update docs, tests, and code together.
 
-## 22. Checklist duy trì tri thức khi thay đổi người phụ trách
+## 22. Knowledge Continuity Checklist for Ownership Transitions
 
-- [ ] Phạm vi service/module và mức rủi ro đã được xác định.
-- [ ] Owner mới, nhóm chịu trách nhiệm, backup và quyền quyết định đã rõ.
-- [ ] Người nhận biết nguồn sự thật của hành vi, cấu hình và dữ liệu.
-- [ ] README có đường dẫn tới ADR, test, API contract và runbook.
-- [ ] Các quyết định dài hạn có lý do, đánh đổi và điều kiện xem lại.
-- [ ] Test quan trọng được giải thích và có thể chạy lại.
-- [ ] Người nhận đã thực hiện ít nhất một nhiệm vụ đại diện.
-- [ ] Runbook deploy, rollback và incident đã được xem xét/diễn tập theo rủi ro.
-- [ ] Dashboard, alert, log và quyền truy cập đã được xác minh.
-- [ ] Không có secret hoặc dữ liệu nhạy cảm bị sao chép vào tài liệu bàn giao.
-- [ ] PR, issue, incident, deadline và quyết định chờ có owner mới.
-- [ ] Các phụ thuộc bên ngoài và quy trình escalation đã rõ.
-- [ ] Giả định chưa xác minh được ghi riêng với điều đã được chứng minh.
-- [ ] Người nhận biết giới hạn quyền hạn và khi nào cần hỗ trợ.
-- [ ] Tài liệu có owner và được cập nhật khi code/hợp đồng thay đổi.
-- [ ] Việc bàn giao được xác nhận bằng khả năng thực hiện, không chỉ bằng danh sách tài liệu đã gửi.
+- [ ] Service/module scope and risk level are defined.
+- [ ] New owner, accountable team, backup, and decision authority are clear.
+- [ ] Recipient knows authoritative sources for behavior, config, and data.
+- [ ] README links to ADRs, tests, API contracts, and runbooks.
+- [ ] Long-lived decisions record rationale, trade-offs, and review triggers.
+- [ ] Critical tests are explained and runnable.
+- [ ] Recipient completed at least one representative task.
+- [ ] Deploy, rollback, and incident runbooks reviewed/drilled proportionally to risk.
+- [ ] Dashboards, alerts, logs, and access permissions verified.
+- [ ] No secrets or sensitive data copied into handoff docs.
+- [ ] Open PRs, issues, incidents, deadlines, and pending decisions have new owners.
+- [ ] External dependencies and escalation workflows are clear.
+- [ ] Unverified assumptions are separated from proven facts.
+- [ ] Recipient knows authority limits and when to ask for support.
+- [ ] Docs have an owner and stay updated when code/contracts change.
+- [ ] Handoff completion is confirmed by execution ability, not merely sending doc lists.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Duy trì tri thức khi thay đổi người phụ trách** là điều kiện để hệ thống tiếp tục được bảo trì an toàn qua thay đổi nhân sự và tổ chức. Code, test, ADR, README, runbook và lịch sử thay đổi đều có thể giữ tri thức, nhưng mỗi nguồn chỉ có ích khi người nhận biết tìm ở đâu, hiểu giới hạn và kiểm chứng được nội dung.
+**Preserving knowledge across ownership transitions** enables a system to be maintained safely across personnel and organizational changes. Code, tests, ADRs, READMEs, runbooks, and change history can all retain knowledge, yet each source helps only when the recipient knows where to find it, understands its limits, and can verify its content.
 
-Một cuộc bàn giao tốt kết hợp **tài liệu dễ tìm, giải thích bối cảnh, thực hành cùng nhau, reverse shadowing, quyền truy cập phù hợp và xác nhận ownership**. Nó cũng ghi rõ những điều chưa biết, việc còn mở và người hỗ trợ khi có sự cố.
+An effective handoff combines **discoverable documentation, contextual explanation, joint practice, reverse shadowing, appropriate access, and confirmed ownership**. It also records unknowns, open work, and escalation contacts.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã không chỉ được quyết định bởi người viết hiện tại. Một hệ thống **đáng tin cậy, dễ hiểu và dễ thay đổi** phải cho phép người tiếp theo tìm ra quyết định quan trọng, kiểm tra hành vi, thực hiện thay đổi và vận hành có trách nhiệm mà không phụ thuộc hoàn toàn vào trí nhớ của một cá nhân.
-
+In **CODE_QUALITY_FUNDAMENTALS**, code quality is not determined solely by its current author. A **reliable, understandable, and changeable** system lets the next person locate key decisions, verify behavior, deliver changes, and operate responsibly without depending entirely on one individual’s memory.

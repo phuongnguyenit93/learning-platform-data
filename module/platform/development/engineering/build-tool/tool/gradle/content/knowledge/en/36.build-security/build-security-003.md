@@ -1,32 +1,32 @@
-# Ngăn dependency confusion bằng repository policy và content filter
+# Preventing Dependency Confusion with Repository Policies and Content Filters
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** An toàn build
+**Topic:** Build Tool Gradle  
+**Knowledge Group:** Build Security
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **dependency confusion**, **repository shadowing**, **namespace/package squatting** và nguy cơ rò rỉ tên module nội bộ ra public repositories.
-2. Hiểu cách Gradle tra cứu **group:artifact:version (GAV)** theo thứ tự repositories, chọn metadata/artifact từ nguồn nào và vì sao thứ tự khai báo không phải một biện pháp bảo vệ đủ mạnh.
-3. Phân biệt **repositories của project dependencies**, **pluginManagement repositories**, **buildscript classpath repositories**, **publishing repositories** và repositories của **included builds**.
-4. Dùng **dependencyResolutionManagement** trong settings.gradle để tập trung repository declarations; so sánh **PREFER_PROJECT**, **PREFER_SETTINGS** và **FAIL_ON_PROJECT_REPOS**.
-5. Dùng **content { includeGroup, includeGroupByRegex, includeModule, excludeGroup, excludeModule }** đúng phạm vi và hiểu vì sao filter include trên một repository **không cấm** repository khác cung cấp cùng namespace.
-6. Dùng **exclusiveContent { forRepository {...}; filter {...} }** để giữ một internal group độc quyền ở một trusted repository, không fallback sang repository kém tin cậy.
-7. Tạo **bài lab Gradle Groovy DSL + Java 17** với hai Maven repositories cục bộ có cùng GAV nhưng JAR trả kết quả khác nhau; kiểm chứng sự khác biệt giữa cấu hình thiếu bảo vệ và cấu hình an toàn mà không tải hay thực thi mã độc thật.
-8. Phân biệt **mavenLocal()**, Maven Central, artifact proxy, private Maven registry và remote plugin repository về độ tin cậy; tránh làm Gradle vô tình lấy local/public artifact thay internal release.
-9. Hiểu **repository stickiness** trong Gradle dependency cache và vì sao đổi thứ tự repositories không luôn lập tức đổi artifact đã resolve; biết thiết kế thí nghiệm sạch với Gradle User Home riêng.
-10. Bổ sung **dependency locking**, **dependency verification (SHA-256/PGP)**, fixed versions, HTTPS, credential management, quyền publish và kiểm soát CI nhằm bảo vệ nhiều lớp.
-11. Biết repository filter **không phải** dependency vulnerability scanner, không kiểm tra toàn vẹn bytes và không ngăn một người có quyền publish vào trusted repository đưa artifact sai.
-12. Lập runbook khi private repository bị lỗi/missing artifact: **fail closed**, không tự fallback sang public repository có GAV trùng.
-13. Chẩn đoán các lỗi: module not found, wrong group regex, plugin marker không resolve, project repository bị chặn, transitive dependencies thiếu repo, cached artifact cũ, verification mismatch và dependency locking conflict.
-14. Thiết kế checklist và bài kiểm thử CI chứng minh nhóm nội bộ không thể được tải từ public repositories trong **đúng từng resolution scope**.
+1. Explain **dependency confusion**, **repository shadowing**, **namespace/package squatting**, and the risk of leaking internal module names to public repositories.
+2. Understand how Gradle searches **group:artifact:version (GAV)** across repositories in order, which source it selects metadata/artifacts from, and why declaration order alone is not a sufficient safeguard.
+3. Distinguish **project dependency repositories**, **pluginManagement repositories**, **buildscript classpath repositories**, **publishing repositories**, and repositories of **included builds**.
+4. Use **dependencyResolutionManagement** in `settings.gradle` to centralize repository declarations; compare **PREFER_PROJECT**, **PREFER_SETTINGS**, and **FAIL_ON_PROJECT_REPOS**.
+5. Use **content { includeGroup, includeGroupByRegex, includeModule, excludeGroup, excludeModule }** within its proper scope and understand why an include filter on one repository **does not forbid** another repository from serving the same namespace.
+6. Use **exclusiveContent { forRepository {...}; filter {...} }** to keep an internal group exclusive to a trusted repository without falling back to a less-trusted repository.
+7. Build a **Gradle Groovy DSL + Java 17 lab** with two local Maven repositories holding the same GAV whose JARs return different results; verify the difference between an unprotected configuration and a secure one without downloading or executing real malware.
+8. Distinguish **mavenLocal()**, Maven Central, artifact proxies, private Maven registries, and remote plugin repositories in terms of trustworthiness; avoid letting Gradle accidentally pull local/public artifacts instead of internal releases.
+9. Understand **repository stickiness** in the Gradle dependency cache and why changing repository order does not always immediately change the resolved artifact; know how to design clean experiments with separate Gradle User Homes.
+10. Add **dependency locking**, **dependency verification (SHA-256/PGP)**, fixed versions, HTTPS, credential management, publish permissions, and CI controls for defense in depth.
+11. Recognize that a repository filter is **not** a dependency vulnerability scanner, does not verify byte integrity, and does not stop someone with publish rights to a trusted repository from uploading the wrong artifact.
+12. Create a runbook for when a private repository errors out or is missing an artifact: **fail closed**, never automatically fall back to a public repository with a colliding GAV.
+13. Diagnose issues: module not found, wrong group regex, unresolved plugin marker, blocked project repository, transitive dependencies missing a repo, stale cached artifact, verification mismatch, and dependency locking conflict.
+14. Design a checklist and CI tests proving internal groups cannot be fetched from public repositories in **each individual resolution scope**.
 
-**Nguyên tắc trung tâm:** Mỗi **namespace nội bộ** phải có **nguồn cung được phép rõ ràng**. Chỉ khai báo trusted repository trước public repository không đủ: thứ tự và trạng thái cache có thể thay đổi, còn internal artifact tạm thời không có ở trusted repo có thể bị truy vấn ở public. Hãy khóa nguồn theo **repository content policy**, tốt nhất dùng **exclusive content** khi ownership thật sự độc quyền; tập trung policy ở settings, kiểm tra plugin/buildscript scopes riêng và kết hợp verification/locking để có defense in depth.
+**Central principle:** Every **internal namespace** must have an **explicitly authorized source**. Simply declaring a trusted repository before a public repository is not enough: order and cache state can change, and an internal artifact temporarily missing from the trusted repo can be queried on the public one. Lock down sources using **repository content policy**, preferably **exclusive content** when ownership is truly exclusive; centralize policy in settings, audit plugin/buildscript scopes separately, and combine with verification/locking for defense in depth.
 
-## 1. Dependency confusion là gì?
+## 1. What Is Dependency Confusion?
 
-Một dependency Maven/Gradle thường được yêu cầu bằng tọa độ:
+A Maven/Gradle dependency is usually requested by coordinates:
 
 ~~~text
 group:artifact:version
@@ -34,40 +34,40 @@ group:artifact:version
 com.acme.internal:auth-client:2.4.0
 ~~~
 
-Tọa độ đó **không tự kèm theo chứng chỉ** chứng minh ai sở hữu namespace. Nếu build có nhiều repositories, một nguồn kém tin cậy có thể cũng chứa module mang đúng GAV, hoặc một tên trông giống GAV chuẩn. Kịch bản:
+Those coordinates **do not carry a certificate** proving who owns the namespace. If a build has multiple repositories, a less-trusted source may also host a module with that exact GAV, or a name that looks similar to a legitimate GAV. Scenario:
 
-1. Tổ chức có thư viện riêng **com.acme.internal:auth-client:2.4.0** trong private Maven registry.
-2. Build vô tình dùng public repository song song với private registry mà không lọc namespace.
-3. Tên internal artifact bị lộ qua logs/CI, tài liệu, metadata hoặc những truy vấn tới public repository.
-4. Một nguồn không được ủy quyền cung cấp artifact với cùng coordinates, hoặc một version dùng trong dynamic selection.
-5. Khi lookup/routing sai, Gradle có thể resolve nhầm metadata/JAR, làm build sử dụng nội dung không đáng tin.
+1. An organization has a private library **com.acme.internal:auth-client:2.4.0** in its private Maven registry.
+2. The build inadvertently configures a public repository alongside the private registry without namespace filtering.
+3. Internal artifact names leak through CI/logs, docs, metadata, or queries sent to the public repository.
+4. An unauthorized source supplies an artifact at the same coordinates, or a version used in dynamic selection.
+5. When lookup/routing is wrong, Gradle may resolve the wrong metadata/JAR, causing the build to consume untrusted content.
 
-**Repository shadowing** là tình huống một source không mong muốn cung cấp cùng module coordinates và chiếm precedence. **Name/package squatting** còn có biến thể cố tạo namespace gần giống tên hợp lệ để đánh lừa người khai báo dependencies. **Version confusion** có thể xảy ra khi dynamic selector mở rộng tập candidate versions.
+**Repository shadowing** is when an unwanted source provides the same module coordinates and takes precedence. **Name/package squatting** also includes variants that craft namespaces close to legitimate names to trick dependency authors. **Version confusion** can occur when dynamic selectors widen the candidate version set.
 
-Trong bài học này, “artifact không tin cậy” chỉ là **JAR vô hại in chuỗi SHADOW_PUBLIC**, dùng để chứng minh nguy cơ lựa chọn sai nguồn. Không dùng payload gây hại hoặc artifact từ nguồn công cộng thật.
+In this lesson, the "untrusted artifact" is merely a **harmless JAR printing the string SHADOW_PUBLIC**, used to demonstrate the risk of wrong source selection. No harmful payloads or real public-registry artifacts are used.
 
-### 1.1. Ba tài sản cần bảo vệ
+### 1.1. Three Assets to Protect
 
-| Tài sản | Nguy cơ | Phản ứng đúng |
+| Asset | Risk | Correct Response |
 |---|---|---|
-| **Tên private GAV** | Public repo nhận được truy vấn tên module nội bộ | Filter để Gradle không hỏi public repo về group nội bộ |
-| **Artifact bytes** | Nhận JAR sai dù GAV đúng | Exclusive source, verification SHA-256/PGP, trusted publishing |
-| **Dependency graph** | Version/plugin/metadata sai hoặc transitive dependency bị điều hướng | Pinned versions/locking, review changes, repository policy ở mọi scope |
+| **Private GAV names** | Public repo receives queries for internal module names | Filter so Gradle never asks public repos about internal groups |
+| **Artifact bytes** | Receiving the wrong JAR despite matching GAV | Exclusive source, SHA-256/PGP verification, trusted publishing |
+| **Dependency graph** | Wrong version/plugin/metadata or redirected transitive dependency | Pinned versions/locking, review changes, repository policy in every scope |
 
-**Không xem một gói từ private repository mặc định an toàn tuyệt đối.** Nếu credentials bị lộ hoặc registry bị xâm nhập, content filter vẫn dẫn bạn tới chính nguồn đã bị xâm phạm. Vì vậy phải dùng nhiều lớp kiểm soát.
+**Do not treat a package from a private repository as inherently safe.** If credentials leak or the registry is compromised, a content filter will still route you to that compromised source. Multiple layers of control are required.
 
-### 1.2. Điều gì làm dependency confusion khác lỗ hổng thư viện?
+### 1.2. What Distinguishes Dependency Confusion from Library Vulnerabilities?
 
-- Dependency confusion: **mình đã tải đúng package/nguồn chưa?**
-- Integrity/provenance verification: **bytes và chữ ký có khớp bản được tin cậy không?**
-- Vulnerability scanning: **thư viện đúng tác giả đó có CVE hoặc nguy cơ đã biết không?**
-- License/compliance: **có được phép phân phối/sử dụng thư viện không?**
+- Dependency confusion: **did we fetch the package from the right source?**
+- Integrity/provenance verification: **do the bytes and signature match a trusted release?**
+- Vulnerability scanning: **does that legitimate author's library have known CVEs or risks?**
+- License/compliance: **are we permitted to distribute/use the library?**
 
-Một JAR có SHA-256 đúng với artifact đã whitelist vẫn có thể chứa CVE. Một JAR không có CVE được công bố vẫn có thể đến sai nguồn. Repository policy giải quyết câu hỏi **routing và ownership**, không thay các cơ chế khác.
+A JAR whose SHA-256 matches a whitelisted artifact can still contain a CVE. A JAR with no published CVE can still come from the wrong source. Repository policy solves **routing and ownership**, not the other concerns.
 
-## 2. Gradle tìm dependency trong repositories như thế nào?
+## 2. How Does Gradle Search Repositories for Dependencies?
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -78,74 +78,74 @@ repositories {
 }
 ~~~
 
-Khi Gradle cần module version cố định, nó lần lượt kiểm tra repositories được phép. Nếu tìm thấy module metadata ở repository đầu, Gradle thường dùng repository đó làm nguồn cho artifacts thuộc module, thay vì chọn JAR tuỳ ý ở repo tiếp theo. Thứ tự repositories **có tác động đến kết quả**.
+When Gradle needs a fixed module version, it checks allowed repositories in order. If it finds module metadata in the first repository, Gradle typically uses that repository as the source for artifacts belonging to that module, rather than arbitrarily fetching the JAR from a later repo. Repository order **affects the outcome**.
 
-Với dynamic versions, Gradle có thể cần khảo sát metadata các versions từ nhiều repositories trước khi quyết định version, nên không được suy luận thuật toán luôn dừng ở lần tìm thấy artifact đầu tiên trong mọi chế độ.
+For dynamic versions, Gradle may need to inspect version metadata across multiple repositories before choosing a version, so you cannot assume the algorithm always stops at the first artifact found in all modes.
 
-**Quan trọng:** Nếu trusted repo không chứa GAV được yêu cầu, source khác không bị filter vẫn có thể được hỏi. Đây chính là lý do **“internal repo trước Maven Central” không phải hàng rào an toàn đủ mạnh**.
+**Important:** If the trusted repo lacks the requested GAV, another unfiltered source can still be queried. That is why **"internal repo before Maven Central" is not a strong enough barrier**.
 
-### 2.1. Một sơ đồ lỗi policy
+### 2.1. A Policy Failure Diagram
 
 ~~~text
 Dependency request:
     com.acme.internal:auth-client:2.4.0
                 |
                 v
-  PRIVATE REPO (đặt đầu)
+  PRIVATE REPO (listed first)
           module missing
                 |
                 v
-  PUBLIC REPO (không filter)
+  PUBLIC REPO (unfiltered)
           same GAV exists
                 |
                 v
-  Artifact được chọn từ PUBLIC  ← dependency confusion
+  Artifact selected from PUBLIC  ← dependency confusion
 ~~~
 
-Nếu public repository đứng trước private và chứa GAV, shadowing còn dễ hình dung hơn. Nhưng đổi thứ tự chỉ giảm một số tình huống, không sửa gốc rễ.
+If the public repository precedes the private one and holds the GAV, shadowing is even easier to picture. Changing order only reduces some cases without fixing the root cause.
 
-### 2.2. Thứ tự không đồng nghĩa version ưu tiên tuyệt đối
+### 2.2. Order Does Not Mean Absolute Version Preference
 
-Một quy tắc sai là “Gradle luôn chọn version cao nhất ở mọi repository” hoặc “Gradle sẽ chuyển repo nếu JAR thiếu sau khi đã tìm thấy POM”. Với version cố định có metadata, Gradle gắn source repository; artifact được lấy từ nguồn đã cung cấp metadata. Dynamic version selectors, repository metadata và dependency conflict selection là các bước bổ sung với quy tắc riêng.
+A common misconception is "Gradle always picks the highest version across all repositories" or "Gradle switches repos if the JAR is missing after finding a POM." For a fixed version with metadata, Gradle pins the source repository; the artifact is fetched from the source that supplied the metadata. Dynamic version selectors, repository metadata, and dependency conflict resolution are additional steps with their own rules.
 
-**Không dùng resolutionStrategy.force để sửa sai repository routing**. Force có thể khóa version, nhưng không bảo đảm GAV/version được lấy từ trusted repository.
+**Do not use `resolutionStrategy.force` to fix wrong repository routing.** Force can lock a version, but does not ensure the GAV/version came from a trusted repository.
 
-### 2.3. Dependency cache có ghi nhớ nguồn
+### 2.3. The Dependency Cache Remembers the Source
 
-Gradle lưu metadata/cache của modules **theo repository origin**. Khi một artifact đã được resolve từ một repository, Gradle có cơ chế **repository stickiness** nhằm hạn chế đổi nguồn ngoài ý muốn.
+Gradle stores module metadata/caches **per repository origin**. Once an artifact is resolved from a repository, Gradle applies **repository stickiness** to prevent unintended source switching.
 
-Hệ quả:
-- Vừa sửa settings.gradle nhưng Gradle vẫn báo/hiển thị trạng thái cũ có thể do cache.
-- Dùng **--refresh-dependencies** hỗ trợ refresh metadata nhưng không phải “công tắc bỏ mọi repository provenance”.
-- Để kiểm chứng chính sách trong lab, nên dùng **hai Gradle User Home riêng** hoặc môi trường clean, rồi quan sát artifact thực.
-- Không xóa toàn bộ ~/.gradle của máy đang làm việc như một phương án mặc định.
+Consequences:
+- Editing `settings.gradle` and still seeing the old state can be caused by caching.
+- `--refresh-dependencies` refreshes metadata, but is not an "off switch for all repository provenance."
+- To verify policies in a lab, use **two separate Gradle User Homes** or clean environments, and observe the actual artifact.
+- Do not delete your entire `~/.gradle` on a working machine as a default workaround.
 
-**Thay đổi repository policy là một thay đổi supply-chain**, cần được review và kiểm thử trong clean CI environment.
+**A repository policy change is a supply-chain change** and must be reviewed and tested in a clean CI environment.
 
-## 3. Repository scopes: một policy không bao phủ mọi nơi
+## 3. Repository Scopes: One Policy Does Not Cover Everything
 
-Gradle dùng những nơi khai báo repositories khác nhau:
+Gradle uses distinct places to declare repositories:
 
-| Scope | Cách khai báo | Được dùng để tìm |
+| Scope | How it is declared | Used to resolve |
 |---|---|---|
-| **Project dependencies** | dependencyResolutionManagement.repositories trong settings hoặc repositories trong build.gradle | Các dependencies ở implementation/api/runtimeOnly/testImplementation... |
-| **Plugin DSL** | pluginManagement.repositories trong settings | Plugin markers và plugin implementation dependencies trong plugin resolution |
-| **Legacy buildscript classpath** | buildscript { repositories {...} dependencies { classpath ... } } | Buildscript/plugin classpath legacy |
-| **Publishing destination** | publishing { repositories {...} } | Nơi **upload** artifacts, không phải nơi resolve consumer dependencies |
-| **Included build** | settings.gradle của build đó | Dependencies/plugins thuộc included build theo cấu trúc riêng |
-| **Init scripts / enterprise policy** | Gradle initialization/enterprise configuration | Có thể thêm repositories hoặc thay build behavior theo quy tắc riêng |
+| **Project dependencies** | `dependencyResolutionManagement.repositories` in settings or `repositories` in `build.gradle` | Dependencies in `implementation`/`api`/`runtimeOnly`/`testImplementation`... |
+| **Plugin DSL** | `pluginManagement.repositories` in settings | Plugin markers and plugin implementation dependencies during plugin resolution |
+| **Legacy buildscript classpath** | `buildscript { repositories {...} dependencies { classpath ... } }` | Legacy buildscript/plugin classpath |
+| **Publishing destination** | `publishing { repositories {...} }` | Where to **upload** artifacts, not where to resolve consumer dependencies |
+| **Included build** | That build's `settings.gradle` | Dependencies/plugins belonging to the included build under its own structure |
+| **Init scripts / enterprise policy** | Gradle initialization/enterprise configuration | Can add repositories or alter build behavior under separate rules |
 
-**Sai lầm nguy hiểm:** Tạo content filter ở dependencyResolutionManagement rồi tuyên bố mọi plugin classpath và buildSrc/included builds đã an toàn. Plugin management là **resolution scope riêng**; buildscript repositories và các build khác cũng cần audit theo Gradle version và cấu hình tổ chức.
+**Dangerous mistake:** adding a content filter in `dependencyResolutionManagement` and declaring every plugin classpath and `buildSrc`/included build safe. Plugin management is a **separate resolution scope**; buildscript repositories and other builds must also be audited per Gradle version and organizational setup.
 
-### 3.1. Repository được khai báo trong build.gradle có thể vượt policy
+### 3.1. Repositories Declared in `build.gradle` Can Override Policy
 
-Mặc định, Gradle 9.9 dùng repository mode **PREFER_PROJECT**: repositories ở project có thể ghi đè ưu tiên repository policy đặt trong settings. Một developer hoặc third-party plugin có thể khai báo thêm nguồn mà người review settings chưa nhìn thấy.
+By default, Gradle 9.9 uses the **PREFER_PROJECT** repository mode: repositories at the project level can override the repository policy set in settings. A developer or third-party plugin can add sources that someone reviewing settings never saw.
 
-Để có quyền kiểm soát rõ, **tập trung repository policy tại settings.gradle** và chọn mode thích hợp.
+For clear control, **centralize repository policy in `settings.gradle`** and choose an appropriate mode.
 
-## 4. Central repository policy bằng dependencyResolutionManagement
+## 4. Centralizing Repository Policy with dependencyResolutionManagement
 
-**settings.gradle** (Groovy DSL) có thể khai báo:
+**settings.gradle** (Groovy DSL) can declare:
 
 ~~~groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -159,44 +159,44 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Trong production, mavenCentral() chỉ là ví dụ public source. Nếu có internal namespaces, phải bổ sung trusted repo và content rules trước khi coi policy an toàn.
+In production, `mavenCentral()` is only an example public source. If internal namespaces exist, you must add trusted repos and content rules before considering the policy safe.
 
-### 4.1. Ba chế độ repository management
+### 4.1. Three Repository Management Modes
 
-| Mode | Hành vi | Phù hợp |
+| Mode | Behavior | Best For |
 |---|---|---|
-| **PREFER_PROJECT** | Mặc định: project repositories ưu tiên; settings policy có thể bị override | Legacy builds hoặc project cần repositories riêng, nhưng ít phù hợp kiểm soát tập trung |
-| **PREFER_SETTINGS** | Settings repositories ưu tiên; nếu project/plugin khai báo repo khác, Gradle cảnh báo | Giai đoạn migration ít gây vỡ build hơn |
-| **FAIL_ON_PROJECT_REPOS** | Repository khai báo ở project hoặc bởi project plugin gây lỗi cấu hình | Policy enforce chặt cho multi-project build |
+| **PREFER_PROJECT** | Default: project repositories take precedence; settings policy can be overridden | Legacy builds or projects needing custom repos, poorly suited for central governance |
+| **PREFER_SETTINGS** | Settings repositories take precedence; if a project/plugin declares another repo, Gradle warns | Migration phase with less build breakage |
+| **FAIL_ON_PROJECT_REPOS** | A repository declared in a project or by a project plugin causes a configuration error | Strict policy enforcement for multi-project builds |
 
-**Khuyến nghị với build nội bộ đã kiểm soát được:** **FAIL_ON_PROJECT_REPOS** và một danh sách sources/filters đã được review. Dùng PREFER_SETTINGS làm bước chuyển tiếp nếu phải quan sát những plugin đang tự thêm repositories trước khi sửa.
+**Recommendation for governed internal builds:** **FAIL_ON_PROJECT_REPOS** with a reviewed list of sources/filters. Use `PREFER_SETTINGS` as a transitional step when you need to observe which plugins are injecting repositories before fixing them.
 
-### 4.2. Tại sao fail là tốt hơn silent override?
+### 4.2. Why Failing Is Better Than Silent Override
 
-Nếu ai đó thêm:
+If someone adds:
 
 ~~~groovy
-// consumer/build.gradle — sai khi settings đã enforce repositories.
+// consumer/build.gradle — invalid when settings enforce repositories.
 repositories {
     mavenCentral()
 }
 ~~~
 
-và settings đang FAIL_ON_PROJECT_REPOS, Gradle sẽ báo lỗi về repository được thêm từ project. Đó là **tín hiệu policy hoạt động**, không phải lý do để tắt mode ngay.
+while settings enforce `FAIL_ON_PROJECT_REPOS`, Gradle reports an error about the project-added repository. That is a **signal the policy is working**, not a reason to immediately turn off the mode.
 
-Nếu một plugin bên thứ ba tự inject Maven repository, cần:
-- Nâng cấp/sửa plugin hoặc loại repo injection.
-- Đưa source hợp lệ vào settings policy.
-- Kiểm tra plugin có cấu hình private/public routing cần thiết không.
-- Không thay FAIL_ON_PROJECT_REPOS thành PREFER_PROJECT chỉ để build xanh mà bỏ qua kiểm soát.
+If a third-party plugin injects a Maven repository itself, you should:
+- Upgrade/fix the plugin or remove the repo injection.
+- Add valid sources to the settings policy.
+- Check whether the plugin has the necessary private/public routing options.
+- Never switch `FAIL_ON_PROJECT_REPOS` to `PREFER_PROJECT` just to get a green build by bypassing controls.
 
-### 4.3. Mode này không tự whitelist namespaces
+### 4.3. This Mode Does Not Automatically Allowlist Namespaces
 
-**FAIL_ON_PROJECT_REPOS chặn project tự thêm repositories**; nó không phân chia namespace nào được dùng ở repo nào nếu settings.repositories vẫn chứa public và private mà không filter. Cần cả **centralization** lẫn **content policy**.
+**`FAIL_ON_PROJECT_REPOS` blocks projects from adding repositories**; it does not partition which namespace goes to which repo if `settings.repositories` still lists both public and private repos without filters. You need both **centralization** and **content policy**.
 
-## 5. content filter: kiểm soát repository được hỏi
+## 5. Content Filters: Controlling Which Repository Is Queried
 
-Gradle cho phép một **repository-local content filter**:
+Gradle allows a **repository-local content filter**:
 
 ~~~groovy
 repositories {
@@ -212,24 +212,24 @@ repositories {
 }
 ~~~
 
-Ý nghĩa:
-- Repository packages.example.invalid **chỉ được Gradle hỏi** khi module thuộc group com.acme.internal (bỏ qua những groups khác).
-- **Không có nghĩa Maven Central bị cấm cung cấp com.acme.internal**.
-- Nếu internal repo không có module, Maven Central vẫn có thể được tra cứu vì không có exclusivity.
-- Filter chỉ áp cho chính repository nó nằm trong.
+Meaning:
+- `packages.example.invalid` **is only queried by Gradle** when a module belongs to group `com.acme.internal` (skipping other groups).
+- **It does not mean Maven Central is forbidden from serving `com.acme.internal`.**
+- If the internal repo lacks the module, Maven Central can still be queried because there is no exclusivity.
+- The filter applies only to the repository it sits inside.
 
-Đây là khác biệt quan trọng nhất của bài.
+This is the most important distinction of the lesson.
 
-### 5.1. includeGroup và includeGroupByRegex
+### 5.1. includeGroup and includeGroupByRegex
 
 ~~~groovy
 content {
-    // Chỉ group đúng 100%, không tự gồm subgroups.
+    // Exact 100% group match; does not automatically include subgroups.
     includeGroup('com.acme.internal')
 }
 ~~~
 
-Nếu dùng nhiều groups:
+When matching multiple groups:
 
 ~~~groovy
 content {
@@ -238,7 +238,7 @@ content {
 }
 ~~~
 
-Khi cần nhóm phân cấp có chuẩn naming rõ:
+When hierarchical groups follow a clear naming convention:
 
 ~~~groovy
 content {
@@ -246,11 +246,11 @@ content {
 }
 ~~~
 
-Regex trên gồm **com.acme.internal** và những groups bắt đầu bằng **com.acme.internal.** theo cấu trúc phân đoạn. Đừng dùng regex quá rộng như **com\\.acme\\..*** nếu chỉ một số namespace thực sự do tổ chức sở hữu. **includeGroup** so khớp chính xác group; group Maven không có quan hệ cha-con được ngầm thừa kế.
+The regex above matches **com.acme.internal** and groups starting with **com.acme.internal.** on segment boundaries. Do not use overly broad regexes like **com\\.acme\\..*** if only certain namespaces are actually owned by your organization. **includeGroup** matches the exact group; Maven groups have no implicit parent-child inheritance.
 
-### 5.2. includeModule và excludeModule
+### 5.2. includeModule and excludeModule
 
-Nếu chỉ muốn một artifact cụ thể:
+If you only want a specific artifact:
 
 ~~~groovy
 content {
@@ -258,7 +258,7 @@ content {
 }
 ~~~
 
-Ngược lại, public repository có thể được cấu hình:
+Conversely, a public repository can be configured with:
 
 ~~~groovy
 mavenCentral {
@@ -269,7 +269,7 @@ mavenCentral {
 }
 ~~~
 
-Ví dụ Maven Central ở trên là một **snippet minh họa** thuộc repositories block; cú pháp đầy đủ:
+The Maven Central example above is an **illustrative snippet** belonging inside a `repositories` block; full syntax:
 
 ~~~groovy
 repositories {
@@ -281,26 +281,26 @@ repositories {
 }
 ~~~
 
-**Đừng dựa vào một blacklist không được cập nhật.** Nếu tổ chức còn group **com.acme.security**, **com.acme.build** hoặc nhiều private namespaces khác, rule chỉ exclude một group sẽ không bảo vệ tất cả.
+**Do not rely on an unmaintained blacklist.** If the organization also has groups **com.acme.security**, **com.acme.build**, or other private namespaces, a rule excluding only one group will not protect them all.
 
-### 5.3. Include vs exclude: tác động lên nhóm transitive
+### 5.3. Include vs. Exclude: Impact on Transitive Groups
 
-Một module internal có thể phụ thuộc:
+An internal module may depend on:
 
 ~~~text
 com.acme.internal:auth-client:2.4.0
   └── org.slf4j:slf4j-api:2.0.x
 ~~~
 
-Filter internal repository chỉ cho com.acme.internal **không tự loại bỏ transitive org.slf4j**. Gradle vẫn cần repository public hoặc trusted proxy cho org.slf4j. Repository policy phải cho phép từng namespace của toàn dependency graph ở một source phù hợp.
+Filtering the internal repository to only `com.acme.internal` **does not exclude transitive `org.slf4j`**. Gradle still needs a public repository or trusted proxy for `org.slf4j`. Repository policy must allow every namespace in the entire dependency graph from an appropriate source.
 
-Nếu bạn accidentally include **mọi dependency chỉ ở internal repository**, quá trình resolve transitive public libs có thể fail. Nguyên tắc là **routing theo ownership**, không phải cấm tất cả external modules.
+If you accidentally include **all dependencies only on the internal repository**, resolving transitive public libraries may fail. The principle is **routing by ownership**, not banning all external modules.
 
-## 6. exclusiveContent: bảo vệ namespace độc quyền
+## 6. exclusiveContent: Protecting Exclusive Namespaces
 
-Gradle cung cấp **exclusiveContent** để nói rõ một nhóm chỉ được resolve từ repository được chỉ định **trong cùng RepositoryHandler**.
+Gradle provides **exclusiveContent** to state clearly that a group may only be resolved from the specified repository **within the same `RepositoryHandler`**.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -319,83 +319,83 @@ repositories {
 }
 ~~~
 
-**Hiệu ứng:** Group com.acme.internal được dành độc quyền cho private repository đã khai báo trong forRepository. Gradle tự áp loại trừ tương ứng khỏi các repository khác trong cùng handler. Nếu private repository không có một internal module, Gradle phải **báo không resolve được**, thay vì âm thầm dùng module trùng tọa độ từ Maven Central.
+**Effect:** Group `com.acme.internal` is reserved exclusively for the private repository declared in `forRepository`. Gradle automatically applies corresponding exclusions to all other repositories in the same handler. If the private repository does not contain an internal module, Gradle **fails to resolve** instead of silently pulling a colliding module from Maven Central.
 
-**Đây là fail closed** — hành vi đúng đối với một namespace có owner được xác nhận.
+**This is fail closed** — the right behavior for a namespace with a confirmed owner.
 
-### 6.1. includeGroup chỉ có một chiều, exclusiveContent có hai chiều
+### 6.1. includeGroup Is One-Way; exclusiveContent Is Two-Way
 
 ~~~text
-content { includeGroup('com.acme.internal') } trên PRIVATE:
-  PRIVATE: com.acme.internal được phép
-  PUBLIC : com.acme.internal vẫn có thể được phép
-  => CÓ THỂ fallback/sai nguồn
+content { includeGroup('com.acme.internal') } on PRIVATE:
+  PRIVATE: com.acme.internal allowed
+  PUBLIC : com.acme.internal still allowed
+  => CAN fall back / pick wrong source
 
 exclusiveContent { forRepository PRIVATE; includeGroup(...) }:
-  PRIVATE: com.acme.internal được phép
-  PUBLIC : com.acme.internal bị loại trừ trong cùng scope
-  => Không fallback sang PUBLIC cho internal group
+  PRIVATE: com.acme.internal allowed
+  PUBLIC : com.acme.internal excluded in the same scope
+  => No fallback to PUBLIC for the internal group
 ~~~
 
-Nếu một build thiếu exclusiveContent nhưng áp đồng bộ:
-- Private repo includeGroup(com.acme.internal).
-- **Mọi** public repo excludeGroup(com.acme.internal).
+If a build lacks `exclusiveContent` yet consistently applies:
+- Private repo `includeGroup('com.acme.internal')`.
+- **Every** public repo `excludeGroup('com.acme.internal')`.
 
-thì kết quả routing vẫn có thể đúng. Tuy nhiên exclusiveContent biểu diễn **quy tắc ownership ở một chỗ**, giảm rủi ro thêm repository mới mà quên exclude. Trong Gradle user guide, exclusive content filtering được khuyến nghị như best practice.
+the routing outcome can still be right. However, `exclusiveContent` expresses **the ownership rule in one place**, reducing the risk of adding a new repository and forgetting to exclude the group. In the Gradle user guide, exclusive content filtering is recommended as a best practice.
 
-### 6.2. Nhiều private repositories cùng sở hữu một namespace
+### 6.2. Multiple Private Repositories Sharing Ownership of a Namespace
 
-Nếu thật sự có release và snapshot repositories cùng thuộc **một trust boundary**, có thể cần khai báo cả hai là allowed sources trong một exclusive group, kèm Maven content rules để phân biệt releases/snapshots. **Đừng chỉ độc quyền ở một repository rồi kỳ vọng release từ repository còn lại vẫn resolve.**
+If release and snapshot repositories genuinely share **the same trust boundary**, you may need to list both as allowed sources in an exclusive group, along with Maven content rules distinguishing releases/snapshots. **Do not make only one repository exclusive and expect releases from the other repository to still resolve.**
 
-Khuyến nghị về architecture:
-- Dùng một vetted internal Maven proxy/virtual repository nếu có thể.
-- Hoặc explicit authorized repositories trong exclusive content policy.
-- Có quyền publish và ACL tách biệt giữa snapshots/releases.
-- Test những dependencies thực sự được resolve, kể cả parents và transitive metadata.
+Architecture recommendations:
+- Use a single vetted internal Maven proxy/virtual repository if possible.
+- Or explicitly list authorized repositories in an exclusive content policy.
+- Separate publish permissions and ACLs between snapshots and releases.
+- Test which dependencies actually resolve, including parent POMs and transitive metadata.
 
 ### 6.3. Caveat: pluginManagement exclusiveContent
 
-Tài liệu Gradle cảnh báo: Khi dùng **exclusive content filtering trong pluginManagement.repositories** của settings.gradle, việc thêm repositories sau đó trong project **buildscript.repositories** có thể trở thành bất hợp lệ và làm build fail.
+Gradle documentation warns: when using **exclusive content filtering in `pluginManagement.repositories`** of `settings.gradle`, adding repositories later in a project's **`buildscript.repositories`** may become invalid and fail the build.
 
-Điều này cần được kế hoạch hóa khi migrate plugins legacy dùng buildscript classpath. Đừng copy block exclusiveContent từ dependencyResolutionManagement sang pluginManagement mà không kiểm tra các legacy buildscript.repositories và Gradle version thực tế.
+This must be planned for when migrating legacy plugins that use the buildscript classpath. Do not copy an `exclusiveContent` block from `dependencyResolutionManagement` into `pluginManagement` without checking legacy `buildscript.repositories` and the actual Gradle version.
 
-### 6.4. Không có exclusivity xuyên mọi build tree
+### 6.4. There Is No Cross-Build-Tree Exclusivity
 
-Một exclusiveContent block **không tự áp toàn hệ thống**:
-- dependencyResolutionManagement.repositories: project dependency resolution scope.
-- pluginManagement.repositories: plugin DSL resolution scope.
-- buildscript.repositories: khác.
-- Included build: có settings và policy riêng.
-- Maven Local, nếu được đưa vào một scope khác, vẫn là nguồn cần review.
-- Publishing destinations: thuộc loại hoạt động khác.
+An `exclusiveContent` block **does not automatically apply system-wide**:
+- `dependencyResolutionManagement.repositories`: project dependency resolution scope.
+- `pluginManagement.repositories`: plugin DSL resolution scope.
+- `buildscript.repositories`: separate.
+- Included build: has its own settings and policy.
+- Maven Local, if added in another scope, remains a source requiring review.
+- Publishing destinations: belong to a different kind of operation.
 
-**Kiểm thử source ownership trong từng scope**, không suy luận từ một settings block đã secure.
+**Test source ownership in every scope** rather than extrapolating from a single secured settings block.
 
-## 7. Bài lab không mạng: hai Maven repositories cùng GAV
+## 7. Offline Lab: Two Maven Repositories with the Same GAV
 
-Bài lab dùng **Java 17 + Gradle Groovy DSL** và hai Maven repositories trên filesystem:
-- **repos/trusted-internal** là nguồn nội bộ được cho phép.
-- **repos/public-simulated** đóng vai nguồn public kém tin cậy.
-- Cả hai chứa cùng GAV **com.example.internal:greeting-api:1.0.0**.
-- JAR từ trusted in **TRUSTED_INTERNAL**.
-- JAR từ simulated public in **SHADOW_PUBLIC**.
-- Bản “shadow” không làm gì ngoài trả một chuỗi, hoàn toàn không có mã độc.
+The lab uses **Java 17 + Gradle Groovy DSL** and two Maven repositories on the filesystem:
+- **repos/trusted-internal** is the authorized internal source.
+- **repos/public-simulated** acts as a less-trusted public source.
+- Both hold the same GAV **com.example.internal:greeting-api:1.0.0**.
+- The JAR from trusted prints **TRUSTED_INTERNAL**.
+- The JAR from simulated public prints **SHADOW_PUBLIC**.
+- The "shadow" copy does nothing except return a string, with zero malicious code.
 
-Dùng **repoMode=unsafe** cho cấu hình **cố ý không an toàn** và **repoMode=safe** cho policy có content filters/exclusiveContent. **Chỉ dùng unsafe trong lab này**, không vận hành policy đó trong project thật.
+Use **repoMode=unsafe** for the **intentionally insecure** configuration and **repoMode=safe** for the policy with content filters/`exclusiveContent`. **Use `unsafe` only in this lab**; never run that policy in a real project.
 
-### 7.1. Yêu cầu và cấu trúc
+### 7.1. Requirements and Structure
 
-Cần:
-- JDK 17 (có javac và JavaCompiler API).
-- Gradle Wrapper phù hợp Java 17 (ví dụ Gradle 9.x) hoặc Gradle đã cài để tạo Wrapper.
-- Không cần Maven Central hay internet cho artifact resolution của bài lab sau khi Wrapper có sẵn.
-- Không cần private credentials hoặc external servers.
-- Bash/Git Bash/WSL cho lệnh Linux/macOS; có lệnh PowerShell tương ứng.
+Required:
+- JDK 17 (with `javac` and the `JavaCompiler` API).
+- A Gradle Wrapper compatible with Java 17 (e.g., Gradle 9.x) or installed Gradle to generate the Wrapper.
+- No Maven Central or internet access needed for artifact resolution in this lab once the Wrapper is available.
+- No private credentials or external servers needed.
+- Bash/Git Bash/WSL for Linux/macOS commands; corresponding PowerShell commands are provided.
 
 ~~~text
 repository-defense-lab/
 ├── settings.gradle
-├── gradlew                    # nếu có Wrapper
+├── gradlew                    # if Wrapper is present
 ├── gradlew.bat
 ├── gradle/wrapper/...
 ├── consumer/
@@ -403,7 +403,7 @@ repository-defense-lab/
 │   └── src/main/java/demo/consumer/Main.java
 ├── tools/
 │   └── SeedRepositories.java
-└── repos/                     # sẽ được Java seed tool tạo
+└── repos/                     # will be generated by the Java seed tool
     ├── trusted-internal/
     │   └── com/example/internal/greeting-api/1.0.0/
     │       ├── greeting-api-1.0.0.pom
@@ -414,9 +414,9 @@ repository-defense-lab/
             └── greeting-api-1.0.0.jar
 ~~~
 
-**Tệp repos/** được tạo ở bước sau. Không cần download dependency hoặc push artifact thật lên Maven Central. Tên GAV **com.example.internal** chỉ tồn tại trong bài lab này.
+**The `repos/` files** are generated in a later step. You do not need to download dependencies or push real artifacts to Maven Central. The GAV **com.example.internal** exists only within this lab.
 
-### 7.2. settings.gradle — repository policy điều khiển bằng -P
+### 7.2. settings.gradle — Repository Policy Controlled via -P
 
 **settings.gradle** (Groovy DSL):
 
@@ -426,7 +426,7 @@ import org.gradle.api.initialization.resolve.RepositoriesMode
 rootProject.name = 'repository-defense-lab'
 include 'consumer'
 
-// Chỉ dùng repoMode=unsafe để chứng minh nguy cơ trong lab.
+// Use repoMode=unsafe only to demonstrate risk in the lab.
 def mode = gradle.startParameter.projectProperties.get('repoMode') ?: 'safe'
 
 dependencyResolutionManagement {
@@ -434,7 +434,7 @@ dependencyResolutionManagement {
 
     repositories {
         if (mode == 'unsafe') {
-            // Sai có chủ ý: source shadow đứng trước trusted.
+            // Intentionally wrong: shadow source comes before trusted.
             maven {
                 name = 'SimulatedPublic'
                 url = uri(new File(settingsDir, 'repos/public-simulated'))
@@ -448,8 +448,8 @@ dependencyResolutionManagement {
                 name = 'SimulatedPublic'
                 url = uri(new File(settingsDir, 'repos/public-simulated'))
 
-                // Defense in depth; exclusiveContent bên dưới
-                // cũng tự exclude group này ở repositories khác.
+                // Defense in depth; exclusiveContent below
+                // also excludes this group from other repositories.
                 content {
                     excludeGroup('com.example.internal')
                 }
@@ -477,16 +477,16 @@ dependencyResolutionManagement {
 }
 ~~~
 
-**Giải thích từng phần:**
-1. **-PrepoMode=...** được đọc ở settings qua Gradle start parameters. Trong ví dụ khác, Gradle property Provider cũng có thể được sử dụng nếu scope hỗ trợ; ở đây một mode cố định dễ quan sát.
-2. **FAIL_ON_PROJECT_REPOS** bảo đảm consumer không thêm repo riêng sau đó.
-3. Nhánh unsafe **cố ý** cho public-simulated đứng trước. Hai repositories đều có cùng module metadata, Gradle sẽ ưu tiên nguồn đầu.
-4. Nhánh safe loại private group khỏi public và dành private group độc quyền cho TrustedInternal.
-5. **settingsDir** dùng đường dẫn cục bộ tới nơi chứa repositories; không dùng HTTP và không truyền secrets.
-6. Cùng GAV/version trong hai sources nhưng **repository ownership** mới là điểm phân biệt.
-7. Không có pluginManagement vì consumer chỉ áp **application** là Gradle core plugin; trong production cần audit plugin DSL riêng.
+**Part-by-part explanation:**
+1. **-PrepoMode=...** is read in settings via Gradle start parameters. In other examples, a Gradle property `Provider` may also be used if the scope supports it; here a fixed mode is easy to observe.
+2. **FAIL_ON_PROJECT_REPOS** ensures `consumer` cannot add its own repos later.
+3. The `unsafe` branch **intentionally** puts `public-simulated` first. Both repositories have the same module metadata, so Gradle favors the first source.
+4. The `safe` branch excludes the private group from public and reserves the private group exclusively for `TrustedInternal`.
+5. **settingsDir** uses local paths to the repository directories; no HTTP and no secrets passed.
+6. Same GAV/version in two sources, yet **repository ownership** is the distinguishing factor.
+7. There is no `pluginManagement` because `consumer` only applies **application**, a Gradle core plugin; in production, audit the plugin DSL separately.
 
-**Lưu ý:** Đây là một lab điều khiển mode bằng -P nhằm mô phỏng lỗi. Trong production, **không nên để policy bảo mật được tắt bằng cờ -P tùy ý**; dùng settings policy cố định, reviewed và được bảo vệ bằng quyền sửa repo/CI.
+**Note:** This is a lab switching modes via `-P` to simulate a mistake. In production, **never allow a security policy to be turned off with an arbitrary `-P` flag**; use a fixed, reviewed settings policy protected by repo/CI write permissions.
 
 ### 7.3. consumer/build.gradle
 
@@ -510,7 +510,7 @@ dependencies {
 }
 ~~~
 
-**Không có repositories block** trong consumer. Gradle lấy sources từ policy trong settings.gradle. Nếu đặt repositories { mavenCentral() } ở đây, **FAIL_ON_PROJECT_REPOS** sẽ từ chối repository injection.
+**No `repositories` block** in `consumer`. Gradle takes sources from the policy in `settings.gradle`. Putting `repositories { mavenCentral() }` here causes **FAIL_ON_PROJECT_REPOS** to reject the repository injection.
 
 ### 7.4. consumer/src/main/java/demo/consumer/Main.java
 
@@ -529,11 +529,11 @@ public final class Main {
 }
 ~~~
 
-**Main.java tự nó chưa chạy được** khi chưa có greeting-api JAR trên classpath. Sau khi seed hai Maven repositories, Gradle sẽ resolve JAR đúng hoặc sai tùy policy. Public API của hai JAR giống nhau; khác biệt nằm ở **method body trả chuỗi**.
+**`Main.java` cannot run on its own** without the `greeting-api` JAR on the classpath. After seeding the two Maven repositories, Gradle will resolve either the right or wrong JAR depending on policy. The public API of both JARs is identical; the difference lies in **the method body returning a string**.
 
-### 7.5. tools/SeedRepositories.java — tạo hai artifact hoàn toàn vô hại
+### 7.5. tools/SeedRepositories.java — Creating Two Completely Harmless Artifacts
 
-Chương trình Java 17 dưới đây tạo **source file, class bytecode, JAR và Maven POM** cho cả hai repositories. Nó dùng **JavaCompiler** của JDK, không gọi shell hoặc network.
+The Java 17 program below generates **source files, class bytecode, JARs, and Maven POMs** for both repositories. It uses the JDK's **JavaCompiler**, without invoking a shell or network.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -561,7 +561,7 @@ public final class SeedRepositories {
         Files.createDirectories(source.getParent());
         Files.createDirectories(classes);
 
-        // Không có network, exec hay side effect ngoài file lab.
+        // No network, exec, or side effects outside lab files.
         String javaSource =
                 "package com.example.internal;\n"
                 + "public final class Greeting {\n"
@@ -650,19 +650,19 @@ public final class SeedRepositories {
 }
 ~~~
 
-**Rà soát Java:**
-- **ToolProvider.getSystemJavaCompiler()** cần JDK, không chỉ JRE.
-- Compiler dùng **--release 17**, biên dịch đúng class cùng package.
-- Hai JAR có **cùng class name và public API**, nhưng method origin trả hai marker khác.
-- **JarOutputStream** tạo entry com/example/internal/Greeting.class.
-- **POM** có đầy đủ modelVersion/groupId/artifactId/version/packaging.
-- Artifact nằm đúng Maven layout: group với dấu chấm đổi thành path slash, artifact/version và JAR/POM cùng tên.
-- **Không có mã độc**: class chỉ trả một String hằng. Tool này dành cho local lab, không phát hành lên remote repo.
-- Temporary compilation dirs được tạo bằng JDK temporary-directory API. Production cleanup có thể cần thêm; trong bài lab nhỏ chúng không ảnh hưởng output.
+**Java review:**
+- **ToolProvider.getSystemJavaCompiler()** requires a JDK, not just a JRE.
+- The compiler uses **--release 17**, compiling the exact class in the same package.
+- Both JARs have **the same class name and public API**, while `origin` returns two different markers.
+- **JarOutputStream** creates the entry `com/example/internal/Greeting.class`.
+- The **POM** has complete `modelVersion`/`groupId`/`artifactId`/`version`/`packaging`.
+- Artifacts follow the exact Maven layout: dotted group converted to path slashes, artifact/version, and matching JAR/POM names.
+- **No malicious code**: the class only returns a constant `String`. This tool is for a local lab, not publishing to a remote repo.
+- Temporary compilation dirs are created via the JDK temporary-directory API. Production code might add cleanup; in this small lab they do not affect the output.
 
-### 7.6. Compile và seed bằng javac/java (Linux/macOS)
+### 7.6. Compile and Seed with javac/java (Linux/macOS)
 
-Từ repository-defense-lab root:
+From the `repository-defense-lab` root:
 
 ~~~bash
 mkdir -p tools/classes
@@ -674,15 +674,15 @@ javac --release 17 -encoding UTF-8 \
 java -cp tools/classes SeedRepositories
 ~~~
 
-**Stdout chính xác của SeedRepositories.main:**
+**Exact stdout of `SeedRepositories.main`:**
 
 ~~~text
 seed=complete
 ~~~
 
-Nội dung hai Maven local repositories được tạo sau khi lệnh hoàn tất.
+The contents of both local Maven repositories are created once the command completes.
 
-### 7.7. Compile và seed trên Windows PowerShell
+### 7.7. Compile and Seed on Windows PowerShell
 
 ~~~powershell
 New-Item -ItemType Directory -Force tools\classes | Out-Null
@@ -690,17 +690,17 @@ javac --release 17 -encoding UTF-8 -d tools\classes tools\SeedRepositories.java
 java -cp tools\classes SeedRepositories
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 seed=complete
 ~~~
 
-Tệp JAR và POM ở cả hai repositories có cùng GAV nhưng class content khác nhau, được tạo hoàn toàn offline.
+The JAR and POM files in both repositories share the same GAV while having different class contents, created completely offline.
 
-### 7.8. Thử unsafe mode — minh họa repository shadowing
+### 7.8. Testing Unsafe Mode — Demonstrating Repository Shadowing
 
-Chạy trên Linux/macOS:
+Run on Linux/macOS:
 
 ~~~bash
 ./gradlew \
@@ -716,24 +716,24 @@ Windows PowerShell:
 .\gradlew.bat --gradle-user-home .gradle-home-unsafe -PrepoMode=unsafe :consumer:run --rerun-tasks --no-build-cache --quiet
 ~~~
 
-**Stdout do Java Main.main in:**
+**Stdout printed by Java `Main.main`:**
 
 ~~~text
 SHADOW_PUBLIC
 ~~~
 
-Trong unsafe mode, public-simulated đứng trước và có POM/JAR với đúng GAV, nên Gradle resolve module từ repository ấy trong môi trường mới. Đây là **lỗi routing có thể quan sát**, không phải exploit.
+In unsafe mode, `public-simulated` comes first and has a POM/JAR at the exact GAV, so Gradle resolves the module from that repository in the fresh environment. This is an **observable routing failure**, not an exploit.
 
-**Giải thích các flags:**
-- **--gradle-user-home .gradle-home-unsafe** tạo dependency cache riêng cho thí nghiệm; tránh cache đã pin source khác.
-- **--rerun-tasks** ép thực thi task thay vì dựa vào up-to-date outcome.
-- **--no-build-cache** không dùng task output cache trong thí nghiệm.
-- **--quiet** giảm logs, nhưng Java application stdout vẫn hiển thị.
-- Nếu Wrapper chưa được tải trong Gradle User Home này, lần đầu có thể cần tải Gradle distribution từ nguồn Wrapper; đây không phải truy vấn Maven external của artifact lab.
+**Flag explanations:**
+- **--gradle-user-home .gradle-home-unsafe** creates a dedicated dependency cache for the experiment; avoids a cache already pinned to another source.
+- **--rerun-tasks** forces task execution rather than relying on an up-to-date outcome.
+- **--no-build-cache** disables the task output cache for the experiment.
+- **--quiet** reduces logs, while Java application stdout still appears.
+- If the Wrapper has not yet downloaded the distribution into this Gradle User Home, the first run may download the Gradle distribution from the Wrapper source; this is not querying external Maven for the lab artifact.
 
-**Tại sao kết quả khác dù version vẫn 1.0.0?** Vì repository policy cho phép **một nguồn khác cung cấp cùng GAV** và bản source shadow đứng trước.
+**Why is the result different even though the version is still 1.0.0?** Because the repository policy allowed **another source to serve the same GAV** and the shadow source appeared first.
 
-### 7.9. Thử safe mode — chặn confusion với exclusiveContent
+### 7.9. Testing Safe Mode — Blocking Confusion with exclusiveContent
 
 Linux/macOS:
 
@@ -751,17 +751,17 @@ Windows PowerShell:
 .\gradlew.bat --gradle-user-home .gradle-home-safe -PrepoMode=safe :consumer:run --rerun-tasks --no-build-cache --quiet
 ~~~
 
-**Stdout do Java Main.main in:**
+**Stdout printed by Java `Main.main`:**
 
 ~~~text
 TRUSTED_INTERNAL
 ~~~
 
-Gradle chỉ được lấy com.example.internal từ TrustedInternal trong safe policy. Public-simulated có cùng GAV **nhưng bị filter và exclusivity loại khỏi candidates**.
+Gradle is only permitted to fetch `com.example.internal` from `TrustedInternal` under the safe policy. `public-simulated` has the same GAV **but is excluded from candidates by the filter and exclusivity**.
 
-**Quan trọng:** Hai thí nghiệm dùng Gradle User Home khác nhau để làm rõ source selection. Dùng một cache chung rồi đổi policy có thể bị ảnh hưởng bởi repository stickiness và những entry đã resolve trước đó; vì thế không dùng một log cũ làm bằng chứng cấu hình mới sai.
+**Important:** The two experiments use separate Gradle User Homes to make source selection clear. Reusing one cache and switching policies can be affected by repository stickiness and previously resolved entries; therefore, do not treat an old log as evidence that a new configuration failed.
 
-### 7.10. Kiểm tra artifacts được tạo
+### 7.10. Inspecting the Generated Artifacts
 
 Linux/macOS:
 
@@ -780,26 +780,26 @@ jar --list --file repos\trusted-internal\com\example\internal\greeting-api\1.0.0
 jar --list --file repos\public-simulated\com\example\internal\greeting-api\1.0.0\greeting-api-1.0.0.jar
 ~~~
 
-Entry cần có ở cả hai:
+Both must contain the entry:
 
 ~~~text
 com/example/internal/Greeting.class
 ~~~
 
-Chỉ xem JAR entry không phân biệt method body. Dùng execution stdout hoặc kiểm tra hashes của JAR/Class để chứng minh bytes khác nhau.
+Listing JAR entries alone does not distinguish method bodies. Use execution stdout or inspect the JAR/Class hashes to prove the bytes differ.
 
-### 7.11. Bài thử negative: private repository thiếu artifact
+### 7.11. Negative Test: Private Repository Missing the Artifact
 
-Ở safe mode, nếu TrustedInternal không có **com.example.internal:greeting-api:1.0.0**:
-- Dù public-simulated có artifact ấy, Gradle **không được fallback**.
-- Dependency resolution phải thất bại với module not found/không có nguồn phù hợp.
-- Đó là kết quả đúng của fail-closed policy.
+In safe mode, if `TrustedInternal` does not have **com.example.internal:greeting-api:1.0.0**:
+- Even though `public-simulated` has that artifact, Gradle **must not fall back**.
+- Dependency resolution must fail with module not found / no matching source.
+- That is the correct outcome of a fail-closed policy.
 
-Bài thử có thể thực hiện **trong bản sao riêng của lab**, đổi tên thư mục version của TrustedInternal rồi dùng một Gradle User Home mới cho safe mode. Sau thử, trả thư mục về và không đưa thao tác xóa này vào repo thật. Không xóa ~/.gradle của người dùng và không disable content filter để làm CI xanh giả.
+You can run this test **in a separate copy of the lab** by renaming the version directory under `TrustedInternal` and using a fresh Gradle User Home for safe mode. Afterward, restore the directory and do not commit that deletion to a real repo. Never wipe a user's `~/.gradle` and never disable content filters just to force CI green.
 
-### 7.12. Bài thử negative: chặn repositories block trong consumer
+### 7.12. Negative Test: Blocking a `repositories` Block in `consumer`
 
-Tạm thêm vào **consumer/build.gradle**:
+Temporarily add to **consumer/build.gradle**:
 
 ~~~groovy
 repositories {
@@ -807,19 +807,19 @@ repositories {
 }
 ~~~
 
-Khi chạy task bất kỳ cần configuration, Gradle phải báo lỗi do **RepositoriesMode.FAIL_ON_PROJECT_REPOS**. Đây là một kiểm thử riêng, không để block này trong lab chính.
+When running any task requiring configuration, Gradle must fail due to **RepositoriesMode.FAIL_ON_PROJECT_REPOS**. This is an isolated check; do not leave this block in the main lab.
 
-**Kết luận kiểm thử:**
-- Unsafe mode: artifact shadow được chọn → **SHADOW_PUBLIC**.
-- Safe mode: artifact trusted được chọn → **TRUSTED_INTERNAL**.
-- Safe + missing trusted artifact: **resolution fail**, không fallback.
-- Safe + consumer repositories injection: **configuration fail**.
+**Test summary:**
+- Unsafe mode: shadow artifact selected → **SHADOW_PUBLIC**.
+- Safe mode: trusted artifact selected → **TRUSTED_INTERNAL**.
+- Safe + missing trusted artifact: **resolution fails**, no fallback.
+- Safe + `consumer` repositories injection: **configuration fails**.
 
-Bốn kết quả trên kiểm tra cả **repository ownership** lẫn **policy enforcement**.
+These four outcomes verify both **repository ownership** and **policy enforcement**.
 
-## 8. Phân tích những sai lầm khi dùng content filters
+## 8. Analyzing Common Mistakes When Using Content Filters
 
-### 8.1. Chỉ include group ở private repo
+### 8.1. Only Including the Group on the Private Repo
 
 ~~~groovy
 repositories {
@@ -833,11 +833,11 @@ repositories {
 }
 ~~~
 
-**Vấn đề:** Maven Central vẫn không bị cấm cung cấp com.acme.internal. Khi private thiếu artifact, public có thể được hỏi.
+**Problem:** Maven Central is still not prohibited from serving `com.acme.internal`. When the private repo lacks an artifact, the public one can be queried.
 
-**Khắc phục:** exclusiveContent hoặc cấm group đó ở **mọi** public repo trong cùng resolution scope.
+**Fix:** `exclusiveContent` or exclude that group on **every** public repo in the same resolution scope.
 
-### 8.2. Dùng excludeGroup ở một public repo rồi thêm public repo khác
+### 8.2. Using `excludeGroup` on One Public Repo, Then Adding Another Public Repo
 
 ~~~groovy
 repositories {
@@ -853,9 +853,9 @@ repositories {
 }
 ~~~
 
-**Vấn đề:** Mirror không filter nên vẫn có thể cung cấp GAV internal. Mọi source cần thuộc một policy rõ. exclusiveContent giúp tự áp exclusions khi thêm repo mới trong cùng handler.
+**Problem:** The unfiltered mirror can still supply the internal GAV. Every source must belong to a clear policy. `exclusiveContent` automatically applies exclusions when new repos are added to the same handler.
 
-### 8.3. Regex quá rộng
+### 8.3. Overly Broad Regex
 
 ~~~groovy
 content {
@@ -863,9 +863,9 @@ content {
 }
 ~~~
 
-Regex này cho phép quá nhiều packages thuộc nhiều tổ chức/nhà phát hành khác nhau. Khi định nghĩa ownership, nên dùng exact groups hoặc regex phản ánh đúng namespace có quyền kiểm soát.
+This regex allows far too many packages from different organizations/publishers. When defining ownership, use exact groups or regexes reflecting only the namespaces you control.
 
-### 8.4. Regex quá hẹp
+### 8.4. Overly Narrow Regex
 
 ~~~groovy
 content {
@@ -873,23 +873,23 @@ content {
 }
 ~~~
 
-Không bao gồm **com.acme.internal.auth**, vì group Maven là một string chính xác. Nếu có child groups, thêm từng group hoặc dùng anchored regex hợp lý.
+This does not include **com.acme.internal.auth**, because a Maven group is an exact string. If child groups exist, add each group or use a properly anchored regex.
 
-### 8.5. Coi danh sách group là tên thư mục Maven
+### 8.5. Treating Group Names as Maven Directory Paths
 
-Gradle match **group** trong GAV, ví dụ com.acme.internal, không phải đường dẫn filesystem com/acme/internal. Đường dẫn chỉ là cách Maven repositories lưu artifact. Đừng viết includeGroup('com/acme/internal').
+Gradle matches the **group** in the GAV, such as `com.acme.internal`, not the filesystem path `com/acme/internal`. Paths are only how Maven repositories store artifacts. Do not write `includeGroup('com/acme/internal')`.
 
-### 8.6. Filter source nhưng quên transitive modules
+### 8.6. Filtering the Source While Forgetting Transitive Modules
 
-Internal POM có thể tham chiếu org.slf4j, Jackson, Guava hoặc platform BOM. Chúng cần các repositories được phép tương ứng; không đưa toàn bộ transitive dependencies về private repo nếu nguồn đó không proxy public dependencies.
+An internal POM may reference `org.slf4j`, Jackson, Guava, or a platform BOM. Those need corresponding authorized repositories; do not route all transitive dependencies exclusively to a private repo if that source does not proxy public dependencies.
 
-### 8.7. Không kiểm tra POM/Gradle metadata
+### 8.7. Ignoring POM/Gradle Metadata
 
-Artifact không chỉ là JAR. POM, parent POM, BOM và Gradle Module Metadata có thể mang dependency constraints/transitive edges. Nếu metadata đến sai nguồn, build graph có thể bị ảnh hưởng trước khi class được load.
+An artifact is not just a JAR. POMs, parent POMs, BOMs, and Gradle Module Metadata can carry dependency constraints/transitive edges. If metadata arrives from the wrong source, the build graph can be affected before any class is loaded.
 
-Vì vậy **repository source và metadata integrity** cũng thuộc supply-chain policy.
+Therefore, **repository source and metadata integrity** also belong to supply-chain policy.
 
-### 8.8. Dùng mavenLocal() vô tội vạ
+### 8.8. Using `mavenLocal()` Indiscriminately
 
 ~~~groovy
 repositories {
@@ -898,17 +898,17 @@ repositories {
 }
 ~~~
 
-Maven Local có thể chứa artifact do một build/dev install trước đó xuất bản, với cùng GAV/version nhưng khác bytes. Nó là local filesystem cache/repository, **không phải trusted corporate release registry**.
+Maven Local can hold artifacts published by an earlier local build/dev install, with the same GAV/version but different bytes. It is a local filesystem cache/repository, **not a trusted corporate release registry**.
 
-Trong CI/release:
-- Tránh thêm mavenLocal() mặc định nếu không có lý do rõ.
-- Không dùng mavenLocal() để vượt strict repository policy.
-- Nếu cần thử local publishing, nên có môi trường/test source riêng và không dùng làm căn cứ provenance production.
-- Cân nhắc repository stickiness khi artifact JAR/POM thiếu hoặc sai.
+In CI/releases:
+- Avoid adding `mavenLocal()` by default without a clear reason.
+- Do not use `mavenLocal()` to bypass strict repository policies.
+- If local publishing needs testing, use a dedicated environment/test source and never treat it as production provenance.
+- Be mindful of repository stickiness when JAR/POM files are missing or wrong.
 
-## 9. PluginManagement: plugin marker cũng có thể bị nhầm nguồn
+## 9. PluginManagement: Plugin Markers Can Also Resolve from the Wrong Source
 
-Plugins DSL dùng plugin ID và version:
+The Plugins DSL uses a plugin ID and version:
 
 ~~~groovy
 plugins {
@@ -916,9 +916,9 @@ plugins {
 }
 ~~~
 
-Gradle thường resolve plugin marker module dựa trên plugin ID rồi resolve implementation module/transitives. Đây là **resolution domain khác** với dependencies { implementation ... } của application.
+Gradle typically resolves a plugin marker module based on the plugin ID and then resolves the implementation module/transitives. This is a **different resolution domain** from an application's `dependencies { implementation ... }`.
 
-Một settings production có thể có plugin policy riêng:
+Production settings may have a dedicated plugin policy:
 
 ~~~groovy
 pluginManagement {
@@ -942,20 +942,20 @@ pluginManagement {
 }
 ~~~
 
-**Đây là snippet kiến trúc, chưa phải một lab có server thật.** Đường **.invalid** không phải endpoint hoạt động. Khi dùng thật:
-- Kiểm tra **plugin marker group** (thường liên quan plugin ID).
-- Kiểm tra **implementation module group** có thể **khác** marker group.
-- Map tất cả các groups thực sự thuộc nội bộ vào allowed sources.
-- Không đưa internal implementation module vào public repository chỉ vì marker đã được filter.
-- Audit các transient plugin dependencies và compatible repositories.
-- Chú ý caveat exclusiveContent với legacy **buildscript.repositories** như mục 6.3.
-- Khi dùng Gradle core plugins như java/application, không cần tải marker từ Plugin Portal.
+**This is an architectural snippet, not a lab with a real server.** The `.invalid` domain is not a live endpoint. In real usage:
+- Check the **plugin marker group** (usually related to the plugin ID).
+- Check the **implementation module group**, which may **differ** from the marker group.
+- Map all genuinely internal groups to allowed sources.
+- Do not leave internal implementation modules exposed to public repositories just because the marker was filtered.
+- Audit transitive plugin dependencies and compatible repositories.
+- Note the `exclusiveContent` caveat with legacy **`buildscript.repositories`** in Section 6.3.
+- When using Gradle core plugins like `java`/`application`, markers do not need to be downloaded from the Plugin Portal.
 
-**FAIL_ON_PROJECT_REPOS không thay thế pluginManagement repository policy.**
+**`FAIL_ON_PROJECT_REPOS` does not replace `pluginManagement` repository policy.**
 
-## 10. Legacy buildscript và included builds
+## 10. Legacy Buildscript and Included Builds
 
-### 10.1. buildscript repositories
+### 10.1. `buildscript` Repositories
 
 Legacy plugin application:
 
@@ -975,28 +975,28 @@ buildscript {
 }
 ~~~
 
-Đây là ví dụ minh họa, không có thật plugin endpoint. Buildscript classpath resolution không nên mặc định được coi là đã được bảo vệ chỉ vì project dependencyResolutionManagement có exclusiveContent cho một namespace.
+This is an illustrative example without a real plugin endpoint. Buildscript classpath resolution should not be assumed protected just because project `dependencyResolutionManagement` has `exclusiveContent` for a namespace.
 
-**Việc phải làm:** Khi còn legacy classpath:
-- Kiểm kê plugin artifacts và nguồn.
-- Migrate sang plugins DSL hoặc convention plugins khi phù hợp.
-- Kiểm soát buildscript.repositories và dependencies đúng scope.
-- Test compatibility với pluginManagement exclusiveContent.
-- Không thêm public fallback cho plugin nội bộ.
+**What to do:** while legacy classpaths remain:
+- Inventory plugin artifacts and sources.
+- Migrate to the `plugins` DSL or convention plugins where appropriate.
+- Govern `buildscript.repositories` and dependencies in their proper scope.
+- Test compatibility with `pluginManagement` `exclusiveContent`.
+- Never add a public fallback for internal plugins.
 
-### 10.2. Included build và build-logic
+### 10.2. Included Builds and `build-logic`
 
-Một included build như **build-logic** có settings/build scripts riêng. Nó có thể tự resolve dependencies/plugins mà project root policy không định tuyến giống hệt.
+An included build such as **`build-logic`** has its own settings/build scripts. It can resolve dependencies/plugins independently where the root project policy does not apply identically.
 
-Hãy:
-- Có chuẩn repository policy cho **từng settings.gradle** nếu included build tự chủ.
-- Đồng bộ ownership mappings bằng convention/policy phù hợp, nhưng không giả định một settings block tự lan sang mọi included build.
-- Test plugin markers, build-logic dependencies và root application dependencies.
-- Tránh đọc credentials từ hardcoded text khi shared build logic.
+Be sure to:
+- Maintain standard repository policies for **each `settings.gradle`** if included builds are autonomous.
+- Align ownership mappings via appropriate conventions/policies, without assuming one settings block automatically propagates to every included build.
+- Test plugin markers, `build-logic` dependencies, and root application dependencies.
+- Avoid reading credentials from hardcoded text in shared build logic.
 
-### 10.3. Publishing repositories khác resolution repositories
+### 10.3. Publishing Repositories Differ from Resolution Repositories
 
-Mẫu:
+Pattern:
 
 ~~~groovy
 publishing {
@@ -1010,17 +1010,17 @@ publishing {
 }
 ~~~
 
-Đây là **upload destination**, không giúp consumer tự resolve từ đúng nơi. Một tổ chức phải có cả:
-- Publish path ACL/checksums/signatures.
+This is an **upload destination**; it does not help consumers resolve from the right place. An organization must have both:
+- Publish path ACLs/checksums/signatures.
 - Consumer repository routing/exclusivity.
 - Artifact version policy.
 - Audit/review/rollback procedures.
 
-Không nhầm **maven-publish** với dependencyResolutionManagement.
+Do not confuse **`maven-publish`** with `dependencyResolutionManagement`.
 
-## 11. Quản lý credentials, HTTPS và repository permissions
+## 11. Credential Management, HTTPS, and Repository Permissions
 
-Một cấu hình production cho trusted Maven repository có thể như sau:
+A production configuration for a trusted Maven repository might look like:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -1056,37 +1056,37 @@ dependencyResolutionManagement {
 }
 ~~~
 
-**Mẫu minh họa**: thay URL .invalid bằng server chính thức và cấp properties qua CI secret manager hoặc Gradle user home riêng của developer. Nếu credentials thiếu, .get() sẽ **fail**, phù hợp một policy yêu cầu authenticated source. Với repo hỗ trợ trusted read-only anonymous access, có thể thiết kế credentials block có điều kiện rõ ràng.
+**Illustrative pattern:** replace the `.invalid` URL with the official server and provide properties via a CI secret manager or a developer's private Gradle User Home. If credentials are missing, `.get()` will **fail**, fitting a policy requiring an authenticated source. For repos supporting trusted read-only anonymous access, a clearly conditioned credentials block can be designed.
 
-**Không commit passwords vào repo**. Không log secrets, không bỏ qua certificate verification và không bật allowInsecureProtocol để tạm xử lý TLS lỗi. Đừng đặt credentials ở một artifact public report.
+**Never commit passwords to the repo.** Never log secrets, never bypass certificate verification, and never enable `allowInsecureProtocol` as a temporary TLS workaround. Never put credentials in a public artifact report.
 
-### 11.1. Quyền truy cập tối thiểu
+### 11.1. Least-Privilege Access
 
-- **Developer builds**: read artifacts, không được publish release tùy ý.
-- **CI release job**: publish theo service identity scoped tới namespace/repository/version policy.
-- **Pull requests không tin cậy**: không nhận write credentials hoặc khả năng thay đổi repo policy trên trusted pipeline.
-- **Repository administrators**: review group ownership, retention, immutability và access logs.
-- **Artifact consumers**: được quyền đọc đúng scope, không dùng publish token có quyền ghi.
-- **Signers**: giữ signing key riêng, không đặt trong public build logs/Gradle cache.
+- **Developer builds:** read artifacts; cannot arbitrarily publish releases.
+- **CI release job:** publish under a service identity scoped to namespace/repository/version policy.
+- **Untrusted pull requests:** receive neither write credentials nor the ability to alter repo policy on a trusted pipeline.
+- **Repository administrators:** review group ownership, retention, immutability, and access logs.
+- **Artifact consumers:** granted read access only to the appropriate scope; do not use write-capable publish tokens.
+- **Signers:** keep signing keys separate; never place them in public build logs/Gradle cache.
 
-### 11.2. “Internal first” cần có thêm điều kiện
+### 11.2. "Internal First" Requires Additional Conditions
 
-Ngay cả khi private repo đầu tiên:
-- Một missing artifact có thể bị fallback.
-- Có thể có thêm public repo trong plugin scope.
-- Một plugin có thể thêm project repo nếu không FAIL_ON_PROJECT_REPOS.
-- Local repository cache có thể giữ origin cũ.
-- Credentials sai/TLS lỗi không được giải quyết bằng public fallback.
+Even when the private repo comes first:
+- A missing artifact can fall back.
+- Another public repo may exist in the plugin scope.
+- A plugin can add a project repo without `FAIL_ON_PROJECT_REPOS`.
+- Local repository caches may retain an old origin.
+- Bad credentials/TLS errors must not be resolved via public fallback.
 
-Chính sách phòng thủ thực sự là **approved namespace ownership + enforced repo declaration + independent integrity validation**.
+True defensive policy is **approved namespace ownership + enforced repo declaration + independent integrity validation**.
 
-## 12. Defense in depth: locking, verification và version policy
+## 12. Defense in Depth: Locking, Verification, and Version Policy
 
-### 12.1. Dependency locking
+### 12.1. Dependency Locking
 
-Dependency locking cố định resolved versions cho các configurations đã được khóa, giảm rủi ro dynamic version drift.
+Dependency locking fixes resolved versions for locked configurations, reducing the risk of dynamic version drift.
 
-Ví dụ khai báo trên project:
+Example project declaration:
 
 ~~~groovy
 dependencyLocking {
@@ -1094,84 +1094,84 @@ dependencyLocking {
 }
 ~~~
 
-Khi khởi tạo/update locks theo workflow được kiểm soát:
+When initializing/updating locks under a controlled workflow:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-**Cần lưu ý:** Lock files không tự chứng minh artifact đến từ trusted repository hoặc bytes đúng. Cùng GAV/version có thể tồn tại ở hai repos. Locking bảo vệ **version selection**, còn exclusiveContent bảo vệ **source routing**.
+**Note:** Lockfiles do not prove an artifact came from a trusted repository or has valid bytes. The same GAV/version can exist in two repos. Locking protects **version selection**, whereas `exclusiveContent` protects **source routing**.
 
-Trong CI, không tùy tiện xóa lockfiles hoặc tự regenerate locks sau mỗi resolution error để build xanh.
+In CI, do not arbitrarily delete lockfiles or auto-regenerate locks after every resolution error just to turn a build green.
 
-### 12.2. Dependency verification
+### 12.2. Dependency Verification
 
-Gradle hỗ trợ **SHA-256 checksum** và **PGP signature verification**, qua:
+Gradle supports **SHA-256 checksums** and **PGP signature verification**, via:
 
 ~~~text
 gradle/verification-metadata.xml
 ~~~
 
-Có thể bootstrap metadata:
+Metadata can be bootstrapped with:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256,pgp
 ~~~
 
-**Cảnh báo quan trọng:** Bootstrap lấy hashes/signatures từ **artifacts đã resolve hiện tại**. Nếu một artifact shadow đã được resolve trước khi policy được sửa, metadata có thể ghi checksum của **artifact sai**. Phải review origins, PGP keys và hashes qua nguồn độc lập, không coi file sinh tự động là bằng chứng tin cậy.
+**Important warning:** Bootstrapping records hashes/signatures from **currently resolved artifacts**. If a shadow artifact was resolved before the policy was fixed, the metadata may record the checksum of the **wrong artifact**. You must review origins, PGP keys, and hashes from independent sources; never treat an auto-generated file as proof of trust.
 
-Verification có thể phát hiện nội dung byte bị đổi với cùng coordinates khi checksums đã được thiết lập đáng tin cậy; nhưng không quyết định ownership routing thay exclusiveContent.
+Verification can detect altered byte contents at the same coordinates once trusted checksums are established, but it does not determine ownership routing in place of `exclusiveContent`.
 
-### 12.3. Bộ ba phân công trách nhiệm
+### 12.3. Division of Responsibilities
 
-| Công cụ | Cái được bảo vệ | Điều không tự bảo vệ |
+| Tool | What It Protects | What It Does Not Protect Alone |
 |---|---|---|
-| **exclusiveContent/content filters** | Repository nào được phép cung cấp group/module | Artifact bytes/signature có đáng tin không |
-| **Dependency locking** | Resolved versions đã pin | Nguồn repository hoặc integrity của cùng GAV |
-| **Dependency verification** | Checksums/signatures so với trust metadata đã review | Lựa chọn namespace owner và CVEs |
-| **Vulnerability scanning** | Lỗ hổng công khai đã biết trong thư viện | GAV có đến đúng producer không |
-| **HTTPS + credentials + ACL** | Kênh truyền, authentication và quyền | Artifact từng được trusted account publish có đúng không |
-| **Fixed version + review** | Giảm dynamic/version selection bất ngờ | Shadowing của cùng fixed GAV nếu source policy sai |
+| **exclusiveContent/content filters** | Which repository may serve a group/module | Whether artifact bytes/signatures are trustworthy |
+| **Dependency locking** | Pinned resolved versions | Repository origin or integrity of the same GAV |
+| **Dependency verification** | Checksums/signatures against reviewed trust metadata | Namespace owner selection and CVEs |
+| **Vulnerability scanning** | Known public vulnerabilities in libraries | Whether the GAV came from the right producer |
+| **HTTPS + credentials + ACL** | Transport channel, authentication, and permissions | Whether an artifact published by a trusted account is legitimate |
+| **Fixed versions + review** | Reduces unexpected dynamic/version selection | Shadowing of the same fixed GAV if source policy is wrong |
 
-**Không có một công tắc thần kỳ.** Những công cụ này bổ sung cho nhau.
+**There is no single magic switch.** These tools complement one another.
 
-### 12.4. Dynamic versions và changing modules
+### 12.4. Dynamic Versions and Changing Modules
 
-Tránh phụ thuộc runtime nguy cơ cao bằng:
+Avoid high-risk runtime dependencies by preferring:
 
 ~~~groovy
 dependencies {
-    // Ưu tiên version được review:
+    // Prefer reviewed versions:
     implementation 'com.acme.internal:auth-client:2.4.0'
 }
 ~~~
 
-hơn:
+over:
 
 ~~~groovy
 dependencies {
-    // Anti-pattern cho supply-chain critical dependency:
+    // Anti-pattern for supply-chain critical dependencies:
     implementation 'com.acme.internal:auth-client:2.+'
 }
 ~~~
 
-Dynamic selectors có thể mở rộng candidate versions ở nhiều repositories; snapshots/changing modules có bytes thay đổi theo thời gian. Version locking + repository policy + verification phải được đánh giá cùng nhau.
+Dynamic selectors can widen candidate versions across repositories; snapshots/changing modules have bytes that vary over time. Version locking + repository policy + verification must be evaluated together.
 
-## 13. Một repository policy production gọn và rõ
+## 13. A Clean and Clear Production Repository Policy
 
-Giả sử tổ chức có:
-- **com.acme.internal** và các subgroups do private registry sở hữu.
-- Các thư viện public từ Maven Central.
-- Gradle plugins của tổ chức thuộc một namespace plugin riêng.
+Suppose an organization has:
+- **com.acme.internal** and subgroups owned by a private registry.
+- Public libraries from Maven Central.
+- Organizational Gradle plugins under a dedicated plugin namespace.
 
-**settings.gradle** ở build chính:
+**settings.gradle** in the main build:
 
 ~~~groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
 
 pluginManagement {
     repositories {
-        // Cần phân loại marker/implementation plugin đúng groups.
+        // Must classify plugin marker/implementation to the proper groups.
         gradlePluginPortal()
     }
 }
@@ -1204,43 +1204,43 @@ rootProject.name = 'secure-multi-module'
 include 'app'
 ~~~
 
-**Đoạn này là ví dụ kiến trúc, không chạy được khi chưa có internal Maven server.** Riêng pluginManagement ở trên chỉ cấu hình Gradle Plugin Portal; nếu tổ chức có **internal plugins**, cần thêm approved plugin repository/filters ngay tại pluginManagement như mục 9, không giả định snippet này đã bảo vệ plugin nội bộ.
+**This is an architectural example and cannot run without an internal Maven server.** In particular, `pluginManagement` above only configures the Gradle Plugin Portal; if the organization has **internal plugins**, add approved plugin repositories/filters directly in `pluginManagement` as in Section 9—do not assume this snippet protects internal plugins.
 
-Không thêm **mavenLocal()** hoặc “public fallback mirror” chưa được review. Không để child project tự thêm repositories.
+Do not add **`mavenLocal()`** or an unreviewed "public fallback mirror." Do not let child projects add repositories on their own.
 
-### 13.1. Quy tắc audit ownership
+### 13.1. Ownership Audit Table
 
-Lập bảng ngắn cho repository policy:
+Maintain a concise table for the repository policy:
 
-| Namespace | Owner | Nguồn hợp lệ | Cơ chế enforce |
+| Namespace | Owner | Authorized Source | Enforcement Mechanism |
 |---|---|---|---|
-| com.acme.internal.* | Internal platform team | Corporate releases registry | exclusiveContent |
-| com.acme.build.* | Build platform team | Internal plugin registry | pluginManagement exclusive/filter |
-| org.slf4j.* | Public upstream | Maven Central/trusted mirror | Public policy; có thể whitelist khi yêu cầu |
-| org.junit.* | Public upstream | Maven Central/trusted mirror | Public policy |
-| Unknown private group | Chưa xác định | **Không tự fallback** | Full audit và fail closed |
+| `com.acme.internal.*` | Internal platform team | Corporate releases registry | `exclusiveContent` |
+| `com.acme.build.*` | Build platform team | Internal plugin registry | `pluginManagement` exclusive/filter |
+| `org.slf4j.*` | Public upstream | Maven Central/trusted mirror | Public policy; can allowlist if required |
+| `org.junit.*` | Public upstream | Maven Central/trusted mirror | Public policy |
+| Unknown private group | Unidentified | **No automatic fallback** | Full audit and fail closed |
 
-Trong môi trường chỉ cho phép proxy nội bộ, có thể cho **mọi** public dependencies đi qua **một vetted repository manager**, nhưng vẫn cần tách namespace ownership bằng routing/permissions tại proxy và Gradle nếu policy yêu cầu.
+In environments allowing only an internal proxy, **all** public dependencies can go through **a single vetted repository manager**, while still separating namespace ownership via routing/permissions at the proxy and Gradle if policy requires.
 
-### 13.2. CI contract tests
+### 13.2. CI Contract Tests
 
-Một pipeline production nên:
-1. Chạy clean Gradle User Home để test source policy.
-2. Dùng một fixture chứa duplicate harmless GAV ở trusted/public simulated repos.
-3. Assert safe mode không chọn public copy.
-4. Assert trusted artifact missing → resolution failure, không fallback.
-5. Assert project repositories injection → configuration failure.
-6. Test plugin marker nhóm nội bộ không rơi về Plugin Portal.
-7. Test transitive public modules vẫn resolve từ allowed public source.
-8. Test dependency verification vẫn PASS với approved artifacts.
-9. Test included builds/build-logic có policy tương đương.
-10. Báo Gradle Wrapper/version, selected graph, cache state và artifacts đã verify.
+A production pipeline should:
+1. Run with a clean Gradle User Home to test source policy.
+2. Use a fixture with a duplicate harmless GAV in simulated trusted/public repos.
+3. Assert safe mode does not select the public copy.
+4. Assert missing trusted artifact → resolution failure, no fallback.
+5. Assert project repository injection → configuration failure.
+6. Test that internal-group plugin markers do not fall back to the Plugin Portal.
+7. Test that transitive public modules still resolve from an allowed public source.
+8. Test that dependency verification still PASSES with approved artifacts.
+9. Test that included builds/`build-logic` have equivalent policies.
+10. Report Gradle Wrapper/version, selected graph, cache state, and verified artifacts.
 
-**Không xây test bằng cách publish một GAV giả mạo lên Maven Central thật.** Dùng fixture Maven directories/servers cục bộ đã cô lập.
+**Never build tests by publishing a fake GAV to real Maven Central.** Use isolated local fixture Maven directories/servers.
 
-## 14. Kiểm tra nguồn và chẩn đoán dependency resolution
+## 14. Inspecting Sources and Diagnosing Dependency Resolution
 
-Một số Gradle commands hữu ích:
+Useful Gradle commands:
 
 ~~~bash
 ./gradlew :consumer:dependencies \
@@ -1257,324 +1257,324 @@ Một số Gradle commands hữu ích:
     --info --console=plain
 ~~~
 
-**Các giới hạn:**
-- **dependencies** hiển thị graph, resolved versions và dependency relationships; không phải một chứng thư provenance đầy đủ về repository origin.
-- **dependencyInsight** chỉ ra lý do chọn version/variant; nó không thay một kiểm tra được JAR bytes/source.
-- **--info** có thể cung cấp logs hữu ích về repository fetch/cache, nhưng log format khác theo Gradle version và cache hits có thể không truy vấn network.
-- **--refresh-dependencies** refresh resolution cache, không bỏ content filters hoặc thay role của dependency verification.
-- **--offline** có thể thành công bằng cached artifact cũ; thành công offline **không chứng minh repository policy mới đã được thực thi với một fresh lookup**.
+**Limitations:**
+- **`dependencies`** displays the graph, resolved versions, and dependency relationships; it is not a complete provenance certificate of repository origin.
+- **`dependencyInsight`** shows why a version/variant was chosen; it does not replace inspecting JAR bytes/sources.
+- **`--info`** can provide useful logs on repository fetches/caches, but log formats vary by Gradle version and cache hits may make no network queries.
+- **`--refresh-dependencies`** refreshes the resolution cache; it does not bypass content filters or replace dependency verification.
+- **`--offline`** can succeed using an old cached artifact; offline success **does not prove a new repository policy was enforced with a fresh lookup**.
 
-### 14.1. Cách xác định artifact thật đã được dùng
+### 14.1. Determining Which Actual Artifact Was Used
 
-Trong lab:
-- Hai JAR có method **origin()** trả marker khác nhau.
-- Chạy application và kiểm tra stdout.
-- Dùng two isolated Gradle User Homes để tránh repository stickiness che source selection.
-- So jar SHA-256 trong repositories để chứng minh bytes khác.
-- Thử negative missing trusted artifact để xác minh **không fallback**.
+In the lab:
+- The two JARs have an **`origin()`** method returning different markers.
+- Run the application and check stdout.
+- Use two isolated Gradle User Homes to keep repository stickiness from masking source selection.
+- Compare JAR SHA-256 hashes in the repositories to prove the bytes differ.
+- Run the negative missing-trusted-artifact test to verify **no fallback**.
 
-Trong production:
-- Dùng checksum/signature verification và approved provenance.
-- Kiểm tra repository access logs khi nghi ngờ.
-- Lưu dependency graph/lockfile/build scan theo policy.
-- Không chỉ nhìn xem một tọa độ có tồn tại trong ~/.gradle hay không.
+In production:
+- Use checksum/signature verification and approved provenance.
+- Inspect repository access logs when in doubt.
+- Retain dependency graphs/lockfiles/build scans per policy.
+- Do not just check whether a coordinate exists under `~/.gradle`.
 
-### 14.2. Bảo vệ khỏi “repo poisoned earlier”
+### 14.2. Protecting Against a "Previously Poisoned Repo"
 
-Nếu một build từng resolve GAV từ repo sai:
-1. Tạm cô lập CI agent/Gradle User Home bị nghi ngờ.
-2. Kiểm tra repository policy đã enforce ở đúng scope.
-3. Xác minh checksum/signature từ nguồn độc lập.
-4. Chạy thử trong clean environment với trusted source.
-5. Nếu có dấu hiệu xâm phạm, báo incident cho security/repository owners.
-6. Không tự tạo whitelist SHA-256 từ artifact nghi vấn.
-7. Review token/ACL và khả năng cache hoặc downstream binaries đã bị ảnh hưởng.
+If a build ever resolved a GAV from the wrong repo:
+1. Temporarily isolate the suspected CI agent/Gradle User Home.
+2. Verify repository policies are enforced in the right scopes.
+3. Verify checksums/signatures from an independent source.
+4. Test in a clean environment against trusted sources.
+5. If signs of compromise exist, report an incident to security/repository owners.
+6. Never generate a SHA-256 allowlist from a suspect artifact.
+7. Review tokens/ACLs and whether caches or downstream binaries were affected.
 
-Một kết quả “build lại thành công” không tự chứng minh binary đã hết bị ảnh hưởng.
+A "rebuild succeeded" result does not by itself prove a binary is unaffected.
 
-## 15. Troubleshooting thường gặp
+## 15. Common Troubleshooting
 
-### Lỗi 1 — Chỉ includeGroup ở private repo nhưng vẫn tải sai GAV
+### Error 1 — `includeGroup` Only on the Private Repo, Yet the Wrong GAV Is Still Fetched
 
-**Nguyên nhân:** includeGroup chỉ giới hạn private repo; public repo vẫn có thể cung cấp cùng group.
+**Cause:** `includeGroup` only restricts the private repo; the public repo can still provide the same group.
 
-**Cách sửa:** exclusiveContent cho private namespace hoặc exclude tương ứng ở mọi public repo.
+**Fix:** `exclusiveContent` for the private namespace or matching excludes on every public repo.
 
-### Lỗi 2 — Internal repo đứng đầu nhưng public shadow artifact vẫn được chọn
+### Error 2 — Internal Repo Listed First, Yet a Public Shadow Artifact Is Still Chosen
 
-**Nguyên nhân:** Internal repo không có metadata/version mong đợi, hoặc một source khác được chọn do thứ tự, cache/metadata hoặc dynamic resolution.
+**Cause:** The internal repo lacked the expected metadata/version, or another source was chosen due to order, cache/metadata, or dynamic resolution.
 
-**Cách sửa:** Kiểm tra routing, fixed version và repository origin; không dựa vào thứ tự. Chọn exclusiveContent và negative missing-module test.
+**Fix:** Check routing, fixed versions, and repository origin; do not rely on order. Use `exclusiveContent` and a negative missing-module test.
 
-### Lỗi 3 — Internal artifact bị thiếu nên Gradle báo module not found
+### Error 3 — Internal Artifact Is Missing So Gradle Reports Module Not Found
 
-**Nguyên nhân:** Exclusive policy hoạt động đúng nhưng trusted repo chưa publish module/version.
+**Cause:** The exclusive policy is working properly, but the trusted repo has not published that module/version.
 
-**Cách sửa:** Sửa publication/mirroring/credentials ở trusted repo. **Không** tạm bật public fallback cho internal namespace.
+**Fix:** Fix publication/mirroring/credentials in the trusted repo. **Do not** temporarily enable public fallback for an internal namespace.
 
-### Lỗi 4 — Một transitive public module không resolve
+### Error 4 — A Transitive Public Module Fails to Resolve
 
-**Nguyên nhân:** Filter vô tình cấm public group hoặc chỉ có internal repo mà không có trusted public mirror.
+**Cause:** A filter accidentally blocked a public group or only an internal repo exists without a trusted public mirror.
 
-**Cách sửa:** Đưa transitive public namespaces vào approved public/proxy source; không nới private group ra public.
+**Fix:** Route transitive public namespaces to an approved public/proxy source; do not expose private groups to public repos.
 
-### Lỗi 5 — FAIL_ON_PROJECT_REPOS làm third-party plugin fail
+### Error 5 — `FAIL_ON_PROJECT_REPOS` Breaks a Third-Party Plugin
 
-**Nguyên nhân:** Plugin tự khai báo một project repository.
+**Cause:** The plugin declares a project repository itself.
 
-**Cách sửa:** Migrate/upgrade plugin, chuyển repo vào settings policy hoặc sửa plugin; không tắt enforcement không review.
+**Fix:** Migrate/upgrade the plugin, move the repo into the settings policy, or fix the plugin; do not disable enforcement without review.
 
-### Lỗi 6 — PREFER_SETTINGS được bật nhưng vẫn có cảnh báo repo injection
+### Error 6 — `PREFER_SETTINGS` Is Enabled, Yet Repo Injection Warnings Remain
 
-**Nguyên nhân:** Project/plugin khai repo, Gradle cảnh báo và ưu tiên settings.
+**Cause:** A project/plugin declares a repo; Gradle warns and prefers settings.
 
-**Cách sửa:** Dọn khai báo để có thể lên FAIL_ON_PROJECT_REPOS; không coi warning vô hại mãi mãi.
+**Fix:** Clean up declarations so you can move to `FAIL_ON_PROJECT_REPOS`; do not treat warnings as harmless forever.
 
-### Lỗi 7 — Plugin không resolve dù application dependency bình thường
+### Error 7 — Plugin Fails to Resolve Although Application Dependencies Work Normally
 
-**Nguyên nhân:** pluginManagement.repositories là scope riêng, cần plugin marker/implementation source phù hợp.
+**Cause:** `pluginManagement.repositories` is a separate scope requiring appropriate plugin marker/implementation sources.
 
-**Cách sửa:** Kiểm tra plugin ID/version/marker GAV/group và exclusive filters của plugin scope.
+**Fix:** Check the plugin ID/version/marker GAV/group and exclusive filters in the plugin scope.
 
-### Lỗi 8 — pluginManagement exclusiveContent làm legacy buildscript.repositories lỗi
+### Error 8 — `pluginManagement` `exclusiveContent` Breaks Legacy `buildscript.repositories`
 
-**Nguyên nhân:** Caveat được Gradle docs mô tả: exclusive filter trong pluginManagement có thể khiến bổ sung buildscript repositories bất hợp lệ.
+**Cause:** Caveat documented by Gradle docs: an exclusive filter in `pluginManagement` can render subsequent `buildscript` repository additions invalid.
 
-**Cách sửa:** Centralize repositories và migrate legacy plugin, hoặc thiết kế non-exclusive content filtering khi bắt buộc; kiểm tra trade-off bảo mật.
+**Fix:** Centralize repositories and migrate legacy plugins, or design non-exclusive content filtering where mandatory; evaluate security trade-offs.
 
-### Lỗi 9 — included build vẫn truy vấn public GAV nội bộ
+### Error 9 — An Included Build Still Queries Public Registries for an Internal GAV
 
-**Nguyên nhân:** Included build có settings/repositories riêng; main settings policy không tự bảo vệ tất cả scope.
+**Cause:** Included builds have their own settings/repositories; the main settings policy does not automatically cover every scope.
 
-**Cách sửa:** Audit từng build, áp policy tương đương hoặc enterprise policy được kiểm tra kỹ.
+**Fix:** Audit each build and apply equivalent or vetted enterprise policies.
 
-### Lỗi 10 — Đổi repositories nhưng vẫn thấy artifact origin cũ
+### Error 10 — Changed Repositories Yet Still Seeing the Old Artifact Origin
 
-**Nguyên nhân:** Dependency metadata cache và repository stickiness.
+**Cause:** Dependency metadata caching and repository stickiness.
 
-**Cách sửa:** Test trong clean Gradle User Home; dùng --refresh-dependencies có chủ đích, không xóa cache toàn máy mù quáng.
+**Fix:** Test in a clean Gradle User Home; use `--refresh-dependencies` deliberately instead of blindly deleting machine-wide caches.
 
-### Lỗi 11 — mavenLocal() gây kết quả khác giữa CI và máy cá nhân
+### Error 11 — `mavenLocal()` Causes Different Results Between CI and a Personal Machine
 
-**Nguyên nhân:** Maven Local chứa artifact do local publish trước đó, với bytes/metadata không giống official source.
+**Cause:** Maven Local holds artifacts from previous local publishes with bytes/metadata differing from official sources.
 
-**Cách sửa:** Không đưa mavenLocal() vào production resolution policy nếu không có lý do rõ; isolate local publishing labs.
+**Fix:** Do not include `mavenLocal()` in production resolution policies without clear justification; isolate local publishing labs.
 
-### Lỗi 12 — dependency locking pass nhưng artifact bytes vẫn sai
+### Error 12 — Dependency Locking Passes Yet Artifact Bytes Are Still Wrong
 
-**Nguyên nhân:** Lock chỉ pin resolved version, không xác minh GAV được lấy từ source đáng tin.
+**Cause:** Locks only pin resolved versions; they do not verify that the GAV came from a trusted source.
 
-**Cách sửa:** Exclusive source + SHA-256/PGP verification đã review.
+**Fix:** Exclusive source + reviewed SHA-256/PGP verification.
 
-### Lỗi 13 — Dependency verification mismatch
+### Error 13 — Dependency Verification Mismatch
 
-**Nguyên nhân:** Artifact thật không khớp checksum đã tin cậy, do repository metadata khác, tampering, proxy rewrite hoặc local cache corruption.
+**Cause:** Actual artifact does not match trusted checksum due to different repository metadata, tampering, proxy rewrite, or local cache corruption.
 
-**Cách sửa:** Điều tra source, xác minh từ độc lập, không tự update checksum từ artifact nghi vấn để “sửa” lỗi.
+**Fix:** Investigate the source, verify independently, and never update the checksum from a suspect artifact just to "fix" the error.
 
-### Lỗi 14 — --write-verification-metadata làm build pass sau khi có shadow artifact
+### Error 14 — `--write-verification-metadata` Makes the Build Pass After a Shadow Artifact Was Resolved
 
-**Nguyên nhân:** Bootstrap ghi checksum của dependency đã resolve, kể cả copy sai nguồn.
+**Cause:** Bootstrapping records checksums of currently resolved dependencies, including copies from the wrong source.
 
-**Cách sửa:** Dừng, kiểm tra artifact source và signers, review generated metadata qua nguồn độc lập rồi mới commit.
+**Fix:** Stop, check artifact sources and signers, review generated metadata against independent sources before committing.
 
-### Lỗi 15 — Regex excludeGroupByRegex vô tình chặn public library
+### Error 15 — `excludeGroupByRegex` Accidentally Blocks a Public Library
 
-**Nguyên nhân:** Regex rộng/thiếu anchors hoặc namespace ownership nhầm.
+**Cause:** Overly broad/unanchored regex or mistaken namespace ownership.
 
-**Cách sửa:** Dùng exact includeGroup khi có thể; với regex, review kèm unit-like test cho accepted/rejected groups.
+**Fix:** Use exact `includeGroup` where possible; for regexes, review with unit-like tests for accepted/rejected groups.
 
-### Lỗi 16 — Internal group có subgroups nhưng includeGroup chỉ khớp group cha
+### Error 16 — Internal Group Has Subgroups, Yet `includeGroup` Only Matches the Parent Group
 
-**Nguyên nhân:** Group Maven là string, không có implicit hierarchy.
+**Cause:** Maven groups are strings with no implicit hierarchy.
 
-**Cách sửa:** Thêm từng group hoặc includeGroupByRegex biểu diễn subgroups rõ ràng.
+**Fix:** Add each group or use `includeGroupByRegex` explicitly expressing subgroups.
 
-### Lỗi 17 — Build offline pass nên team nghĩ policy đã an toàn
+### Error 17 — Offline Build Passes So the Team Thinks the Policy Is Safe
 
-**Nguyên nhân:** Cached artifact đã tồn tại; offline resolution không tạo một fresh network lookup.
+**Cause:** Cached artifacts already exist; offline resolution does not perform a fresh network lookup.
 
-**Cách sửa:** Chạy clean acceptance tests với isolated caches/fixture repos và test missing private artifact.
+**Fix:** Run clean acceptance tests with isolated caches/fixture repos and test missing private artifacts.
 
-### Lỗi 18 — HTTP repository hoạt động nhưng build bị downgrade bảo mật
+### Error 18 — HTTP Repository Works While Downgrading Build Security
 
-**Nguyên nhân:** Chấp nhận insecure protocol hoặc bỏ TLS verification khi gặp lỗi cấu hình.
+**Cause:** Accepting insecure protocols or skipping TLS verification when encountering configuration errors.
 
-**Cách sửa:** Dùng HTTPS/valid certificates, sửa CA/proxy/cert chain theo policy; không chấp nhận transport không bảo mật cho critical dependencies.
+**Fix:** Use HTTPS/valid certificates and fix the CA/proxy/cert chain per policy; never accept insecure transport for critical dependencies.
 
-### Lỗi 19 — Plugin implementation group nằm ngoài marker regex
+### Error 19 — Plugin Implementation Group Lies Outside the Marker Regex
 
-**Nguyên nhân:** Gradle plugin marker và implementation artifact có thể ở GAV khác group.
+**Cause:** A Gradle plugin marker and its implementation artifact can live under different GAV groups.
 
-**Cách sửa:** Inventory và filter **cả marker lẫn implementation/transitives** đúng ownership.
+**Fix:** Inventory and filter **both marker and implementation/transitives** according to ownership.
 
-### Lỗi 20 — Một repository mới được thêm vào settings rồi nguồn internal bị lộ
+### Error 20 — A New Repository Is Added to Settings and Internal Sources Leak
 
-**Nguyên nhân:** Policy chỉ exclude ở một public repo cũ, source mới không được filter.
+**Cause:** Policy only excluded an old public repo; the new source was unfiltered.
 
-**Cách sửa:** exclusiveContent cho internal groups; test namespace querying khi add repository.
+**Fix:** Use `exclusiveContent` for internal groups; test namespace querying whenever adding a repository.
 
-### Lỗi 21 — Artifact release bị ghi đè cùng GAV/version
+### Error 21 — A Release Artifact Is Overwritten at the Same GAV/Version
 
-**Nguyên nhân:** Internal registry cho phép overwrite immutable release hoặc có credential misuse.
+**Cause:** The internal registry allows overwriting immutable releases or credential misuse occurred.
 
-**Cách sửa:** Enforce immutability và publish ACL ở server; dùng verification, incident response khi mismatch.
+**Fix:** Enforce immutability and publish ACLs on the server; use verification and incident response on mismatch.
 
-### Lỗi 22 — Dynamic version 2.+ bất ngờ chọn release khác
+### Error 22 — Dynamic Version `2.+` Unexpectedly Selects Another Release
 
-**Nguyên nhân:** Dynamic selectors có thể thấy metadata versions mới, ảnh hưởng resolution graph/behavior.
+**Cause:** Dynamic selectors can see new version metadata, affecting the resolution graph/behavior.
 
-**Cách sửa:** Pin approved versions và dependency locking, tránh public source cho internal namespace.
+**Fix:** Pin approved versions and use dependency locking; keep internal namespaces off public sources.
 
-### Lỗi 23 — CI báo “build xanh” nhưng dùng artifact từ wrong scope
+### Error 23 — CI Reports a "Green Build" While Using an Artifact from the Wrong Scope
 
-**Nguyên nhân:** Tests kiểm behavior chưa đủ phân biệt source, plugin scope hoặc cache đã che thay đổi.
+**Cause:** Tests did not differentiate behavior by source, plugin scope, or caches hid the change.
 
-**Cách sửa:** Thêm policy acceptance tests, negative fallback, verification metadata và provenance reporting.
+**Fix:** Add policy acceptance tests, negative fallback tests, verification metadata, and provenance reporting.
 
-### Lỗi 24 — Repository policy kiểm soát resolve nhưng không kiểm soát publish
+### Error 24 — Repository Policy Controls Resolution but Not Publishing
 
-**Nguyên nhân:** publishing.repositories độc lập và server có quyền ghi riêng.
+**Cause:** `publishing.repositories` is independent and the server has separate write permissions.
 
-**Cách sửa:** Enforce publishing ACL/signing/immutability và review separate upload destinations.
+**Fix:** Enforce publishing ACLs/signing/immutability and review upload destinations separately.
 
-### Lỗi 25 — Dependency confusion test không tái hiện khi đổi unsafe/safe liên tiếp
+### Error 25 — Dependency Confusion Test Does Not Reproduce When Toggling Unsafe/Safe Consecutively
 
-**Nguyên nhân:** Gradle cache/repository stickiness hoặc task output caching giữ trạng thái trước đó.
+**Cause:** Gradle cache/repository stickiness or task output caching retains prior state.
 
-**Cách sửa:** Dùng isolated Gradle User Homes riêng và --rerun-tasks --no-build-cache trong lab, giữ seed artifacts giống nhau.
+**Fix:** Use separate isolated Gradle User Homes and `--rerun-tasks --no-build-cache` in the lab while keeping seed artifacts identical.
 
-## 16. Checklist khi đưa policy vào production
+## 16. Checklist Before Taking Policy to Production
 
-1. Đã có **inventory** tất cả internal group/module namespaces?
-2. Mỗi namespace có **owner** và trusted source được công bố?
-3. Có phân biệt group chính xác và subgroups cần regex không?
-4. Project repositories tập trung ở settings.gradle?
-5. repositoriesMode đã chọn FAIL_ON_PROJECT_REPOS khi tương thích?
-6. Có audit project/plugin tự inject repositories?
-7. Internal groups dùng exclusiveContent hoặc exclusions đầy đủ?
-8. Có test private missing artifact phải fail, không public fallback?
-9. Public repos không bị hỏi về internal coordinates?
-10. Transitive public dependencies vẫn resolve đúng nguồn?
-11. Plugin marker and implementation groups đã được map?
-12. pluginManagement repositories có policy độc lập?
-13. Legacy buildscript repositories đã được inventory?
-14. Included builds/build-logic đã được đánh giá riêng?
-15. Không vô tình đưa mavenLocal vào CI/release?
-16. Repository precedence không được coi là rào chắn duy nhất?
-17. HTTPS/certificates/hostnames được kiểm soát?
-18. Credentials không nằm trong repo hoặc logs?
-19. Publish identities và read identities có least privilege?
-20. Registry có release immutability và audit logs?
-21. Fixed versions/locking được dùng cho critical dependencies?
-22. Dependency verification SHA-256/PGP metadata được review?
-23. Verification bootstrap không tin các bytes từ một nguồn chưa được kiểm chứng?
-24. Có vulnerability scanning và license policy riêng?
-25. Tests thực sự chạy ở isolated cache environment khi kiểm nguồn?
-26. Có negative test chặn project repository injection?
-27. Có negative test plugin source shadowing?
-28. Có runbook xử lý dependency verification mismatch?
-29. Có baseline repo/Gradle Wrapper versions và logs cho incident?
-30. Mỗi thay đổi settings/repository policy được code review/CI gate trước khi merge?
+1. Have you **inventoried** all internal group/module namespaces?
+2. Does every namespace have a documented **owner** and trusted source?
+3. Have you distinguished exact groups from subgroups requiring regex?
+4. Are project repositories centralized in `settings.gradle`?
+5. Is `repositoriesMode` set to `FAIL_ON_PROJECT_REPOS` where compatible?
+6. Have you audited projects/plugins that inject repositories?
+7. Do internal groups use `exclusiveContent` or comprehensive exclusions?
+8. Is there a test ensuring a missing private artifact fails without public fallback?
+9. Are public repos prevented from receiving queries for internal coordinates?
+10. Do transitive public dependencies still resolve from the right sources?
+11. Are both plugin marker and implementation groups mapped?
+12. Does `pluginManagement` repositories have an independent policy?
+13. Have legacy `buildscript` repositories been inventoried?
+14. Have included builds/`build-logic` been evaluated separately?
+15. Is `mavenLocal` excluded from CI/releases unless strictly justified?
+16. Are you avoiding treating repository precedence as the sole barrier?
+17. Are HTTPS/certificates/hostnames verified?
+18. Are credentials kept out of repos and logs?
+19. Do publish identities and read identities follow least privilege?
+20. Does the registry enforce release immutability and audit logs?
+21. Are fixed versions/locking used for critical dependencies?
+22. Is SHA-256/PGP dependency verification metadata reviewed?
+23. Does verification bootstrapping avoid trusting bytes from an unverified source?
+24. Are vulnerability scanning and license policies run separately?
+25. Do tests verifying sources run in an isolated cache environment?
+26. Is there a negative test blocking project repository injection?
+27. Is there a negative test for plugin source shadowing?
+28. Is there a runbook for handling dependency verification mismatches?
+29. Are baseline repo/Gradle Wrapper versions and logs preserved for incidents?
+30. Is every settings/repository policy change gated by code review/CI before merge?
 
-## 17. Bài tập
+## 17. Exercises
 
-**Bài 1.** Dependency confusion xảy ra khi nào dù group:artifact:version vẫn giống nhau?
+**Exercise 1.** When does dependency confusion happen even when `group:artifact:version` is identical?
 
-**Bài 2.** Vì sao đặt private repository trước Maven Central chưa đủ an toàn?
+**Exercise 2.** Why is placing a private repository before Maven Central not safe enough?
 
-**Bài 3.** content { includeGroup('com.acme.internal') } trên private repo có tự cấm Maven Central chứa cùng group không?
+**Exercise 3.** Does `content { includeGroup('com.acme.internal') }` on a private repo automatically forbid Maven Central from serving that same group?
 
-**Bài 4.** exclusiveContent có ích khác content filter thông thường ở điểm nào?
+**Exercise 4.** How does `exclusiveContent` help differently from an ordinary content filter?
 
-**Bài 5.** Trong safe mode của lab, public-simulated có cùng GAV nhưng Main.main phải in gì?
+**Exercise 5.** In the lab's safe mode, `public-simulated` has the same GAV; what must `Main.main` print?
 
-**Bài 6.** Trong unsafe mode của lab, public-simulated đứng trước và có POM/JAR; Main.main in gì?
+**Exercise 6.** In the lab's unsafe mode, `public-simulated` comes first with POM/JAR; what does `Main.main` print?
 
-**Bài 7.** TrustedInternal không có artifact nhưng public-simulated có; safe mode nên fail hay fallback?
+**Exercise 7.** `TrustedInternal` lacks the artifact while `public-simulated` has it; should safe mode fail or fall back?
 
-**Bài 8.** Nếu project/build.gradle tự khai repositories khi FAIL_ON_PROJECT_REPOS, outcome gì?
+**Exercise 8.** If `project/build.gradle` declares `repositories` under `FAIL_ON_PROJECT_REPOS`, what is the outcome?
 
-**Bài 9.** So sánh PREFER_PROJECT, PREFER_SETTINGS và FAIL_ON_PROJECT_REPOS.
+**Exercise 9.** Compare `PREFER_PROJECT`, `PREFER_SETTINGS`, and `FAIL_ON_PROJECT_REPOS`.
 
-**Bài 10.** includeGroup('com.acme.internal') có tự bao gồm com.acme.internal.auth không?
+**Exercise 10.** Does `includeGroup('com.acme.internal')` automatically include `com.acme.internal.auth`?
 
-**Bài 11.** Nếu chỉ module auth-client được phép ở repo thử nghiệm, nên dùng filter nào?
+**Exercise 11.** If only the `auth-client` module is allowed from a test repo, which filter should be used?
 
-**Bài 12.** Vì sao một private repo chỉ chứa internal JAR vẫn cần có public repo/proxy cho transitive org.slf4j?
+**Exercise 12.** Why does a private repo holding only internal JARs still need a public repo/proxy for transitive `org.slf4j`?
 
-**Bài 13.** Dependency locking có đảm bảo JAR bytes/nguồn cùng GAV là tin cậy không?
+**Exercise 13.** Does dependency locking guarantee that JAR bytes/origin for a GAV are trustworthy?
 
-**Bài 14.** Dependency verification có tự chặn public repo queries cho internal groups không?
+**Exercise 14.** Does dependency verification automatically block public repo queries for internal groups?
 
-**Bài 15.** Tại sao --write-verification-metadata trên máy đã resolve shadow artifact là nguy hiểm?
+**Exercise 15.** Why is running `--write-verification-metadata` on a machine that already resolved a shadow artifact dangerous?
 
-**Bài 16.** Một dependency có CVE nhưng checksum/signature đúng: verification có phát hiện CVE không?
+**Exercise 16.** A dependency has a CVE while its checksum/signature is valid: does verification detect the CVE?
 
-**Bài 17.** Vì sao pluginManagement cần repository policy riêng?
+**Exercise 17.** Why does `pluginManagement` need its own repository policy?
 
-**Bài 18.** Có nên xem buildSrc/included builds tự động nhận hết main build repositories không?
+**Exercise 18.** Should you assume `buildSrc`/included builds automatically inherit all main build repositories?
 
-**Bài 19.** Vì sao mavenLocal có thể làm hai developer cùng checkout cho kết quả khác nhau?
+**Exercise 19.** Why can `mavenLocal` cause two developers on the same checkout to get different results?
 
-**Bài 20.** Repository stickiness là gì, nên kiểm chứng source selection bằng cách nào?
+**Exercise 20.** What is repository stickiness, and how should source selection be verified?
 
-**Bài 21.** Vì sao dùng một group regex quá rộng để include có thể tạo nguy cơ?
+**Exercise 21.** Why can an overly broad group include regex create risk?
 
-**Bài 22.** Khi HTTPS private repo gặp lỗi cert, có nên bật allowInsecureProtocol?
+**Exercise 22.** When an HTTPS private repo hits a cert error, should you enable `allowInsecureProtocol`?
 
-**Bài 23.** Tại sao các publish credentials phải tách khỏi consumer read credentials?
+**Exercise 23.** Why must publish credentials be separated from consumer read credentials?
 
-**Bài 24.** Nếu policy cho phép public fallback vì internal repo tạm down, rủi ro là gì?
+**Exercise 24.** If policy allows public fallback when the internal repo is temporarily down, what is the risk?
 
-**Bài 25.** Nêu ít nhất bốn CI acceptance tests về repository policy.
+**Exercise 25.** Name at least four CI acceptance tests for repository policy.
 
-**Bài 26.** Khi artifact verification mismatch, điều đầu tiên KHÔNG nên làm là gì?
+**Exercise 26.** On an artifact verification mismatch, what is the first thing NOT to do?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Khi build nhận metadata/artifact cùng tọa độ từ một source không được ủy quyền.
-2. Khi internal module missing/lookup order/cache khác, public vẫn có thể được hỏi.
-3. **Không.** Filter ấy chỉ áp cho private repo.
-4. **exclusiveContent** còn tự exclude namespace đã dành độc quyền khỏi repositories khác trong cùng scope.
+1. When the build receives metadata/artifacts at the same coordinates from an unauthorized source.
+2. When the internal module is missing or lookup order/cache differs, public repos can still be queried.
+3. **No.** That filter applies only to the private repo.
+4. **`exclusiveContent`** also automatically excludes the reserved namespace from other repositories in the same scope.
 5. **TRUSTED_INTERNAL**.
 6. **SHADOW_PUBLIC**.
-7. **Fail closed**, không lấy copy từ public.
-8. Configuration error do repository injection.
-9. PREFER_PROJECT ưu tiên project repo; PREFER_SETTINGS ưu tiên settings và cảnh báo; FAIL_ON_PROJECT_REPOS từ chối project repo.
-10. **Không.** includeGroup khớp group string chính xác.
-11. **includeModule('com.acme.internal','auth-client')**.
-12. Transitive dependency có group khác và phải lấy từ một approved source.
-13. **Không.** Lock pin version, không chứng minh artifact origin hoặc bytes.
-14. **Không.** Verification kiểm tra integrity/provenance theo metadata, không làm namespace routing.
-15. Có thể vô tình whitelist checksum của artifact sai.
-16. **Không.** Cần vulnerability scanning riêng.
-17. Plugin markers/implementation resolution khác project dependencies.
-18. **Không.** Audit settings/repositories của từng scope/build.
-19. Maven Local chứa những bản publish local khác bytes/metadata của registry chính thức.
-20. Gradle ghi nhớ source của resolved artifact; test bằng Gradle User Home sạch hoặc tách biệt.
-21. Cho nguồn không mong muốn được quyền cung cấp groups ngoài ownership.
-22. **Không.** Sửa chứng chỉ/TLS và authentication.
-23. Least privilege; consumer không cần quyền publish artifacts.
-24. Khi trusted repo down, public có thể shadow GAV, gây confusion.
+7. **Fail closed**; do not fetch the public copy.
+8. A configuration error due to repository injection.
+9. `PREFER_PROJECT` favors project repos; `PREFER_SETTINGS` favors settings and warns; `FAIL_ON_PROJECT_REPOS` rejects project repos.
+10. **No.** `includeGroup` matches the exact group string.
+11. **`includeModule('com.acme.internal','auth-client')`**.
+12. Transitive dependencies have different groups and must come from an approved source.
+13. **No.** Locking pins versions; it does not prove artifact origin or bytes.
+14. **No.** Verification checks integrity/provenance against metadata; it does not perform namespace routing.
+15. It can accidentally allowlist the checksum of the wrong artifact.
+16. **No.** Dedicated vulnerability scanning is needed.
+17. Plugin marker/implementation resolution is separate from project dependencies.
+18. **No.** Audit the settings/repositories of each scope/build.
+19. Maven Local holds local publishes with bytes/metadata different from the official registry.
+20. Gradle remembers the source of resolved artifacts; test using a clean or separate Gradle User Home.
+21. It grants unwanted sources the right to supply groups outside your ownership.
+22. **No.** Fix the certificate/TLS and authentication.
+23. Least privilege; consumers do not need permission to publish artifacts.
+24. When the trusted repo is down, a public repo can shadow the GAV, causing confusion.
 25. Shadow GAV safe test, private missing fail test, project injection fail, plugin marker routing, transitive public resolution, included build audit.
-26. Không tự regenerate hoặc cập nhật hash từ artifact nghi vấn để ép PASS.
+26. Do not regenerate or update the hash from the suspect artifact to force a PASS.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
-- [Gradle User Manual — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): dependency confusion, name leakage, central repository policy và content filters.
-- [Gradle User Manual — Filtering Repository Content](https://docs.gradle.org/current/userguide/filtering_repository_content.html): include/exclude groups/modules, exclusiveContent và pluginManagement caveat.
-- [Gradle User Manual — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): repositoriesMode PREFER_PROJECT/PREFER_SETTINGS/FAIL_ON_PROJECT_REPOS.
+- [Gradle User Manual — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): dependency confusion, name leakage, central repository policy, and content filters.
+- [Gradle User Manual — Filtering Repository Content](https://docs.gradle.org/current/userguide/filtering_repository_content.html): include/exclude groups/modules, `exclusiveContent`, and `pluginManagement` caveat.
+- [Gradle User Manual — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `repositoriesMode` `PREFER_PROJECT`/`PREFER_SETTINGS`/`FAIL_ON_PROJECT_REPOS`.
 - [Gradle User Manual — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories.html): Maven, Ivy, local/custom repositories.
-- [Gradle User Manual — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html): search order và metadata/artifact sourcing.
+- [Gradle User Manual — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html): search order and metadata/artifact sourcing.
 - [Gradle User Manual — Dependency Graph Resolution](https://docs.gradle.org/current/userguide/dependency_graph_resolution.html): fixed/dynamic version metadata lookup.
-- [Gradle User Manual — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): repository stickiness, source metadata cache và --refresh-dependencies.
-- [Gradle User Manual — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): SHA-256/PGP verification, bootstrap limitations và trust review.
-- [Gradle User Manual — Locking Dependency Versions](https://docs.gradle.org/current/userguide/dependency_locking.html): version locking và lockfile workflows.
-- [Gradle User Manual — Declaring Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): pluginManagement và plugin resolution scopes.
+- [Gradle User Manual — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): repository stickiness, source metadata cache, and `--refresh-dependencies`.
+- [Gradle User Manual — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): SHA-256/PGP verification, bootstrap limitations, and trust review.
+- [Gradle User Manual — Locking Dependency Versions](https://docs.gradle.org/current/userguide/dependency_locking.html): version locking and lockfile workflows.
+- [Gradle User Manual — Declaring Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): `pluginManagement` and plugin resolution scopes.
 - [Gradle User Manual — Maven Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): repository declaration, Maven/local/artifact formats.
-- [Gradle API — RepositoryContentDescriptor](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/repositories/RepositoryContentDescriptor.html): includeGroup/excludeGroup/includeModule filters.
+- [Gradle API — RepositoryContentDescriptor](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/repositories/RepositoryContentDescriptor.html): `includeGroup`/`excludeGroup`/`includeModule` filters.
 - [Gradle API — InclusiveRepositoryContentDescriptor](https://docs.gradle.org/current/javadoc/org/gradle/api/artifacts/repositories/InclusiveRepositoryContentDescriptor.html): exclusive content group/module patterns.
 - [Gradle API — RepositoriesMode](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/resolve/RepositoriesMode.html): enforcement modes.
 
-**Ghi nhớ:** **Thứ tự repositories không đủ để chống dependency confusion**. **content.includeGroup** chỉ hạn chế một repo, còn **exclusiveContent** biểu diễn ownership và loại group nội bộ khỏi các repo khác trong cùng resolution scope. Đặt project repositories trong **dependencyResolutionManagement** với **FAIL_ON_PROJECT_REPOS**, đồng thời audit **pluginManagement**, legacy buildscript và included builds riêng. Khi trusted artifact thiếu, hãy **fail closed**; không fallback public. Kết hợp version locking, checksum/PGP verification có review, HTTPS, credentials tối thiểu và CI acceptance tests. Build an toàn là build dùng **đúng module, đúng nguồn và đúng bytes**, không chỉ build chạy thành công.
+**Remember:** **Repository order alone is not enough to prevent dependency confusion.** `content.includeGroup` only restricts one repo, whereas **`exclusiveContent`** expresses ownership and excludes the internal group from other repos in the same resolution scope. Place project repositories in **`dependencyResolutionManagement`** with **`FAIL_ON_PROJECT_REPOS`**, and audit **`pluginManagement`**, legacy `buildscript`, and included builds separately. When a trusted artifact is missing, **fail closed**; do not fall back to public. Combine version locking, reviewed checksum/PGP verification, HTTPS, minimal credentials, and CI acceptance tests. A secure build is one that uses **the right module, from the right source, with the right bytes**, not merely a build that completes.

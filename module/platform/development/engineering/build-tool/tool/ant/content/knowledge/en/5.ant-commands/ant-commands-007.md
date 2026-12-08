@@ -1,95 +1,95 @@
-# Ghi nhật ký bằng -logfile và điều khiển nhập liệu bằng -noinput
+# Logging with -logfile and controlling input with -noinput
 
-Khi chạy Apache Ant từ terminal, hai tùy chọn `-logfile` và `-noinput` giúp kiểm soát cách build ghi lại thông tin và xử lý những bước cần người dùng trả lời. Chúng đặc biệt hữu ích khi build chạy trong CI, script tự động hoặc trên máy chủ không có người theo dõi trực tiếp.
+When running Apache Ant from a terminal, the two options `-logfile` and `-noinput` help control how the build records logs and handles steps requiring user responses. They are especially useful when builds run in CI, automated scripts, or on servers with no one watching interactively.
 
-- `-logfile` chỉ định tệp nhận phần nhật ký do Ant ghi trong lần chạy đó.
-- `-noinput` yêu cầu Ant không chờ dữ liệu nhập tương tác trong quá trình build.
+- `-logfile` specifies the file that receives the log written by Ant during that run.
+- `-noinput` instructs Ant not to wait for interactive input during the build.
 
-Hai tùy chọn giải quyết hai vấn đề khác nhau. Ghi log giúp xem lại điều gì đã xảy ra; tắt nhập liệu giúp một build tự động không bị treo chờ câu trả lời. Khi dùng chung, chúng tạo ra một lệnh build thuận tiện cho môi trường không tương tác.
+The two options solve two different problems. Logging lets you review what happened afterward; disabling input prevents an automated build from hanging while waiting for an answer. Combined, they form a convenient build command for non-interactive environments.
 
-## 1. Cú pháp lệnh Ant và vị trí của tùy chọn
+## 1. Ant command syntax and option placement
 
-Cấu trúc lệnh tổng quát:
+General command structure:
 
 ```text
 ant [options] [target [target2 [target3] ...]]
 ```
 
-Các tùy chọn được đặt trong phần `options`, trước tên target. Ví dụ:
+Options are placed in the `options` section, before target names. For example:
 
 ```text
 ant -noinput -logfile logs/build.log clean jar
 ```
 
-Trong lệnh này:
+In this command:
 
-1. `-noinput` yêu cầu Ant không nhận nhập liệu tương tác.
-2. `-logfile logs/build.log` chỉ định tệp ghi nhật ký.
-3. `clean` và `jar` là hai target được yêu cầu chạy theo thứ tự đã nêu, cùng với các target phụ thuộc của chúng.
+1. `-noinput` tells Ant not to accept interactive input.
+2. `-logfile logs/build.log` specifies the log file.
+3. `clean` and `jar` are the two targets requested to run in the stated order, along with their dependent targets.
 
-Ant đọc `build.xml` từ thư mục hiện tại, trừ khi bạn chỉ định build file khác bằng tùy chọn tương ứng. Vì vậy, hãy chạy lệnh ở thư mục gốc dự án hoặc chủ động chuyển tới đúng thư mục trước khi chạy.
+Ant reads `build.xml` from the current directory unless you specify another build file with the corresponding option. Therefore, run the command from the project root directory or explicitly change to the right directory before running.
 
-## 2. Ghi nhật ký vào tệp bằng -logfile
+## 2. Logging to a file with -logfile
 
-### 2.1. Công dụng
+### 2.1. Usage
 
-Mặc định, Ant hiển thị thông tin của quá trình build trên terminal. Khi dùng:
+By default, Ant displays build progress on the terminal. When using:
 
 ```text
 ant -logfile logs/build.log jar
 ```
 
-Ant ghi nhật ký của lần build vào `logs/build.log`. Điều này hữu ích khi:
+Ant writes the build log to `logs/build.log`. This is useful when:
 
-- Build có nhiều output và bạn muốn xem lại sau khi lệnh kết thúc.
-- CI cần lưu log làm bằng chứng cho một lần build.
-- Một lỗi chỉ xuất hiện thỉnh thoảng và cần giữ thông tin để phân tích.
-- Bạn muốn gửi log cho thành viên khác để cùng tìm nguyên nhân.
-- Build chạy nền hoặc chạy theo lịch, không có người quan sát terminal.
+- The build produces extensive output and you want to review it after the command finishes.
+- CI needs to store logs as evidence for a build run.
+- A bug occurs only intermittently and you need to preserve details for analysis.
+- You want to send the log to another team member to help investigate.
+- The build runs in the background or on a schedule with no one watching the terminal.
 
-Tùy chọn viết tắt của `-logfile` là `-l`. Hai cách viết sau có cùng ý nghĩa:
+The short option for `-logfile` is `-l`. Both forms below have the same meaning:
 
 ```text
 ant -logfile logs/build.log jar
 ant -l logs/build.log jar
 ```
 
-Tên tệp có thể là đường dẫn tương đối hoặc tuyệt đối. Đường dẫn tương đối được hiểu theo thư mục làm việc khi khởi chạy Ant. Nếu đường dẫn chứa dấu cách, hãy đặt nó trong dấu ngoặc kép:
+The filename can be a relative or absolute path. Relative paths are resolved from the working directory when Ant starts. If the path contains spaces, enclose it in double quotes:
 
 ```text
 ant -noinput -logfile "logs/nightly build.log" clean jar
 ```
 
-### 2.2. Tạo thư mục chứa log trước khi chạy
+### 2.2. Creating the log directory before running
 
-Ant có thể tạo tệp log, nhưng không nên giả định nó tự tạo toàn bộ thư mục cha chưa tồn tại. Hãy tạo thư mục trước:
+Ant can create the log file, but you should not assume it automatically creates all missing parent directories. Create the directory beforehand:
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force logs | Out-Null
 ant -noinput -logfile logs/build.log clean jar
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 mkdir -p logs
 ant -noinput -logfile logs/build.log clean jar
 ```
 
-Nếu thư mục `logs` chưa tồn tại, việc mở tệp log có thể thất bại trước khi build bắt đầu. Khi build chạy trong CI, hãy thêm bước tạo thư mục vào script hoặc cấu hình pipeline.
+If the `logs` directory does not yet exist, opening the log file may fail before the build even starts. When running builds in CI, add a directory-creation step to the script or pipeline configuration.
 
-### 2.3. Nội dung và vòng đời tệp log
+### 2.3. Log contents and lifecycle
 
-Log thường ghi lại các thông tin như:
+The log typically records information such as:
 
-- Tên project và target đang được thực thi.
-- Các task được gọi và thông báo do task phát ra.
-- Thông báo lỗi, cảnh báo và kết quả kết thúc build.
-- Thông tin chi tiết hơn nếu chọn mức log tương ứng.
+- The project name and targets being executed.
+- Tasks invoked and messages emitted by tasks.
+- Error messages, warnings, and the build completion status.
+- More detailed information if a corresponding log level is selected.
 
-Tệp được chỉ định là nơi Ant ghi log cho lần chạy. Không nên coi `-logfile` là cơ chế tự động lưu lịch sử nhiều lần chạy vào cùng một tệp; nội dung cũ có thể bị ghi đè khi chạy lại. Nếu cần giữ lịch sử, hãy đặt tên log riêng cho từng lần chạy, ví dụ theo ngày, số build hoặc mã job:
+The specified file is where Ant writes the log for that run. Do not treat `-logfile` as a mechanism that automatically appends multi-run history to the same file; previous contents may be overwritten when re-run. If you need to keep history, give each run a distinct log name, such as by date, build number, or job ID:
 
 ```text
 logs/
@@ -98,83 +98,83 @@ logs/
 └── build-2026-11-13-001.log
 ```
 
-Trong CI, có thể dùng biến môi trường của hệ thống CI để tạo tên tệp duy nhất. Cú pháp biến phụ thuộc nền tảng, vì vậy hãy đưa giá trị đó vào script của pipeline thay vì giả định mọi CI dùng cùng một tên biến.
+In CI, you can use environment variables provided by the CI system to generate unique filenames. Variable syntax depends on the platform, so put that logic in the pipeline script rather than assuming every CI uses the same variable names.
 
-### 2.4. -logfile không phải tùy chọn tăng độ chi tiết
+### 2.4. -logfile does not increase verbosity
 
-`-logfile` chọn nơi ghi nhật ký; nó không tự thay đổi mức độ chi tiết. Mức log được điều khiển bằng các tùy chọn khác, chẳng hạn:
+`-logfile` chooses where logs are written; it does not change the verbosity level on its own. Log level is controlled by other options, such as:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `-quiet` hoặc `-q` | Giảm lượng thông tin hiển thị theo mức quiet |
-| `-verbose` hoặc `-v` | Hiển thị thông tin chi tiết hơn |
-| `-debug` hoặc `-d` | Bật thông tin gỡ lỗi chi tiết |
-| `-logfile file` hoặc `-l file` | Chỉ định tệp nhận log |
+| `-quiet` or `-q` | Reduces displayed information to quiet level |
+| `-verbose` or `-v` | Displays more detailed information |
+| `-debug` or `-d` | Enables detailed debugging output |
+| `-logfile file` or `-l file` | Specifies the file receiving the log |
 
-Ví dụ lưu log chi tiết hơn để điều tra:
+Example saving a more detailed log for investigation:
 
 ```text
 ant -verbose -noinput -logfile logs/build-verbose.log clean jar
 ```
 
-Khi build lỗi mà log thông thường chưa đủ thông tin, có thể chạy lại với `-verbose` hoặc `-debug` để thu thập thêm chi tiết. Các mức log chi tiết có thể tạo tệp lớn hơn và chứa nhiều thông tin về đường dẫn, cấu hình hoặc lệnh được gọi; chỉ bật khi cần.
+When a build fails and normal logs lack sufficient detail, you can re-run with `-verbose` or `-debug` to collect more information. Higher verbosity levels can create larger files and expose details about paths, configuration, or invoked commands; enable them only when needed.
 
-### 2.5. Phân biệt log của Ant với output của chương trình bên ngoài
+### 2.5. Distinguishing Ant logs from external program output
 
-`-logfile` cấu hình nơi ghi nhật ký của Ant. Một build có thể gọi chương trình ngoài bằng task như `<exec>`, chạy script hoặc khởi động một công cụ khác. Cách các chương trình đó ghi stdout và stderr còn phụ thuộc vào cách task gọi chúng và cấu hình của chính chương trình.
+`-logfile` configures where Ant's log is written. A build may invoke external programs using tasks like `<exec>`, running scripts, or launching other tools. How those programs write stdout and stderr also depends on how the task invokes them and the configuration of the program itself.
 
-Nếu log thiếu thông tin từ một lệnh bên ngoài, hãy kiểm tra cấu hình task `<exec>`, đặc biệt các thuộc tính điều khiển output, error và việc chuyển output thành property. Cũng cần kiểm tra chương trình đó có ghi log riêng sang một tệp khác hay không. Không nên kết luận rằng mọi output của mọi tiến trình con đều được xử lý giống hệt thông báo do Ant phát ra.
+If logs are missing output from an external command, check the `<exec>` task configuration—especially attributes controlling output, error, and capturing output into a property. Also check whether that program writes its own log to a separate file. Do not assume all output from every child process is handled identically to messages emitted by Ant.
 
-## 3. Điều khiển nhập liệu bằng -noinput
+## 3. Controlling input with -noinput
 
-### 3.1. Vì sao cần tắt nhập liệu tương tác?
+### 3.1. Why disable interactive input?
 
-Một số build có bước cần hỏi người chạy, chẳng hạn:
+Some builds have steps that ask the runner for input, such as:
 
-- Chọn môi trường triển khai.
-- Xác nhận có tiếp tục một thao tác hay không.
-- Chọn một cấu hình hoặc biến thể build.
-- Cung cấp giá trị mà build chưa nhận được từ cấu hình.
+- Choosing a deployment environment.
+- Confirming whether to continue an operation.
+- Selecting a configuration or build variant.
+- Supplying a value the build did not receive from configuration.
 
-Trong terminal tương tác, người chạy có thể đọc câu hỏi và nhập câu trả lời. Nhưng trong CI hoặc script chạy tự động, thường không có người trả lời. Nếu build chờ nhập liệu, job có thể đứng vô thời hạn hoặc kết thúc với lỗi khi không có dữ liệu đầu vào.
+In an interactive terminal, the user can read the prompt and type an answer. In CI or automated scripts, however, there is usually no one to answer. If the build waits for input, the job may hang indefinitely or fail due to missing input.
 
-Tùy chọn:
+The option:
 
 ```text
 ant -noinput jar
 ```
 
-yêu cầu Ant không cho phép nhập liệu tương tác trong quá trình build. Đây là lựa chọn phù hợp khi muốn phát hiện sớm những target vẫn phụ thuộc vào thao tác thủ công.
+instructs Ant to disallow interactive input during the build. This is a good option when you want to detect early any targets that still rely on manual interaction.
 
-### 3.2. -noinput không tự cung cấp giá trị cho build
+### 3.2. -noinput does not supply values for the build
 
-Tắt nhập liệu không đồng nghĩa với việc Ant tự chọn một câu trả lời. Nếu target cần một property, bạn phải cung cấp giá trị đó bằng một cơ chế không tương tác, chẳng hạn:
+Disabling input does not mean Ant picks an answer automatically. If a target requires a property, you must supply that value via a non-interactive mechanism, such as:
 
-- Thuộc tính dòng lệnh với `-Dname=value`.
-- Tệp properties được nạp bởi build.
-- Giá trị mặc định được định nghĩa trong `build.xml`.
-- Biến môi trường được build đọc theo cách đã cấu hình.
+- Command-line properties with `-Dname=value`.
+- A properties file loaded by the build.
+- Default values defined in `build.xml`.
+- Environment variables read by the build as configured.
 
-Ví dụ, giả sử target triển khai cần biết môi trường đích. Có thể truyền giá trị khi gọi Ant:
+For example, suppose a deployment target needs to know the target environment. You can pass the value when invoking Ant:
 
 ```text
 ant -noinput -Ddeploy.environment=staging -logfile logs/deploy.log deploy
 ```
 
-Trong build file, property này có thể được dùng để chọn cấu hình:
+In the build file, this property can be used to choose configuration:
 
 ```xml
 <target name="deploy">
     <echo message="Deploy environment: ${deploy.environment}" />
-    <!-- Các task triển khai sử dụng cấu hình của môi trường đã chọn -->
+    <!-- Deployment tasks using the selected environment's configuration -->
 </target>
 ```
 
-Nếu property bắt buộc nhưng không được truyền vào và không có giá trị mặc định, build cần báo lỗi rõ ràng. Không nên âm thầm dùng một môi trường triển khai khác chỉ vì không có người nhập dữ liệu.
+If a property is required but neither passed in nor given a default value, the build should fail with a clear error. Do not silently fall back to another deployment environment just because no one is there to enter data.
 
-### 3.3. Làm việc với task <input>
+### 3.3. Working with the <input> task
 
-Ant có task `<input>` để yêu cầu người chạy nhập giá trị. Ví dụ:
+Ant provides the `<input>` task to prompt the user for a value. Example:
 
 ```xml
 <target name="choose-environment">
@@ -185,17 +185,17 @@ Ant có task `<input>` để yêu cầu người chạy nhập giá trị. Ví d
 </target>
 ```
 
-Khi chạy target này trong terminal tương tác, task có thể yêu cầu người dùng nhập một giá trị hợp lệ. Nếu chạy cùng target với `-noinput`, build không thể dựa vào việc người dùng gõ câu trả lời. Hành vi cụ thể khi thiếu dữ liệu phụ thuộc input handler và cách task được cấu hình; không nên giả định Ant sẽ tự chọn một môi trường.
+When running this target in an interactive terminal, the task can prompt the user to enter a valid value. If you run the same target with `-noinput`, the build cannot rely on a user typing an answer. The exact behavior when input is unavailable depends on the input handler and how the task is configured; do not assume Ant will choose an environment for you.
 
-Nếu muốn chạy tự động, hãy truyền property từ dòng lệnh:
+To run automatically, pass the property from the command line:
 
 ```text
 ant -noinput -Ddeploy.environment=staging choose-environment
 ```
 
-Khi property đã được cung cấp trước, task `<input>` có thể dùng giá trị đó thay vì yêu cầu nhập lại. Đây là cách giúp cùng một build file hoạt động trong cả môi trường phát triển và pipeline tự động.
+When the property is already supplied beforehand, the `<input>` task can use that value instead of prompting again. This helps the same build file work in both development environments and automated pipelines.
 
-Với giá trị bắt buộc, có thể kiểm tra property trước khi thực hiện bước tiếp theo. Ví dụ:
+For required values, you can validate the property before proceeding to subsequent steps. Example:
 
 ```xml
 <target name="validate-environment">
@@ -205,54 +205,54 @@ Với giá trị bắt buộc, có thể kiểm tra property trước khi thực
 
 <target name="deploy" depends="validate-environment">
     <echo message="Deploy environment: ${deploy.environment}" />
-    <!-- Các task triển khai -->
+    <!-- Deployment tasks -->
 </target>
 ```
 
-Khi gọi target `deploy`, nếu chưa cung cấp property, task `<fail>` dừng build với thông báo dễ hiểu. Trong môi trường tự động, lỗi cấu hình rõ ràng thường dễ xử lý hơn một job chờ nhập liệu.
+When invoking `deploy`, if the property has not been provided, the `<fail>` task stops the build with a clear message. In automated environments, an explicit configuration error is much easier to handle than a job waiting for input.
 
-### 3.4. -noinput không thay thế chế độ non-interactive của công cụ bên ngoài
+### 3.4. -noinput does not replace non-interactive modes of external tools
 
-Phạm vi của `-noinput` là nhập liệu do Ant quản lý. Nếu target gọi một chương trình ngoài, chẳng hạn Git, trình quản lý package, script shell hoặc công cụ triển khai, chương trình đó có thể có cơ chế prompt riêng.
+The scope of `-noinput` is input managed by Ant. If a target invokes an external program—such as Git, a package manager, a shell script, or a deployment tool—that program may have its own prompting mechanism.
 
-Ví dụ, một script được gọi bằng `<exec>` vẫn có thể chờ đọc stdin hoặc mở prompt của riêng nó. Tùy chọn `-noinput` của Ant không bảo đảm mọi chương trình con tự chuyển sang chế độ không tương tác.
+For example, a script invoked via `<exec>` may still wait to read from stdin or open its own prompt. Ant's `-noinput` option does not guarantee that every child process switches to non-interactive mode.
 
-Hãy dùng tùy chọn non-interactive hoặc batch mode do chính công cụ bên ngoài cung cấp, truyền đủ tham số cần thiết và cấu hình thông tin xác thực theo cơ chế an toàn của môi trường chạy. Nếu script tự viết có lệnh đọc stdin, hãy sửa script để nhận tham số hoặc biến môi trường và xử lý trường hợp thiếu dữ liệu.
+Use the non-interactive or batch mode flags provided by the external tool itself, pass all required arguments, and configure credentials using your runtime environment's secure mechanism. If a custom script reads from stdin, update the script to accept arguments or environment variables and handle missing inputs.
 
-## 4. Kết hợp -logfile và -noinput trong một lệnh
+## 4. Combining -logfile and -noinput in one command
 
-Trong CI hoặc script chạy theo lịch, thường nên dùng cả hai tùy chọn:
+In CI or scheduled scripts, you should usually use both options:
 
 ```text
 ant -noinput -logfile logs/build.log clean jar
 ```
 
-Lệnh này có hai mục đích:
+This command serves two purposes:
 
-- Log của Ant được lưu vào tệp để có thể kiểm tra sau khi job kết thúc.
-- Ant không chờ người dùng trả lời câu hỏi tương tác.
+- Ant's log is saved to a file for inspection after the job finishes.
+- Ant does not wait for the user to answer interactive prompts.
 
-Một ví dụ khác khi build cần chọn môi trường:
+Another example when the build needs an environment selected:
 
 ```text
 ant -noinput -Ddeploy.environment=staging -logfile logs/deploy-staging.log deploy
 ```
 
-Trong đó, giá trị `staging` được cung cấp rõ ràng qua property. Log được đặt tên theo môi trường để người vận hành dễ xác định lần triển khai tương ứng.
+Here, the value `staging` is explicitly supplied via a property. The log is named after the environment so operators can easily identify the corresponding deployment run.
 
-Nếu cần log chi tiết:
+If detailed logging is needed:
 
 ```text
 ant -verbose -noinput -Ddeploy.environment=staging -logfile logs/deploy-staging.log deploy
 ```
 
-Không nên bật `-debug` cho mọi lần build thường ngày nếu không cần thiết. Log quá chi tiết có thể khó đọc và làm tăng dung lượng lưu trữ.
+Do not enable `-debug` for every routine build unless necessary. Overly verbose logs can be hard to read and increase storage usage.
 
-## 5. Kiểm tra log và mã thoát của build
+## 5. Checking the build log and exit code
 
-Khi Ant kết thúc, hãy kiểm tra cả nội dung log và mã thoát của tiến trình. Log cho biết task nào đã chạy và lỗi xuất hiện ở đâu; mã thoát cho biết lệnh có thành công theo góc nhìn của shell hoặc CI hay không.
+When Ant finishes, inspect both the log contents and the process exit code. The log shows which tasks ran and where errors occurred; the exit code tells the shell or CI whether the command succeeded.
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 ant -noinput -logfile logs/build.log clean jar
@@ -263,7 +263,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 ant -noinput -logfile logs/build.log clean jar
@@ -272,66 +272,65 @@ tail -n 80 logs/build.log
 exit "$status"
 ```
 
-Các ví dụ giả định thư mục `logs` đã được tạo trước. Trong pipeline, hãy cấu hình bước lưu artifact log kể cả khi build thất bại; nếu chỉ tải log sau job thành công, thông tin hữu ích nhất có thể bị mất đúng lúc cần điều tra.
+These examples assume the `logs` directory has already been created. In pipelines, configure a step to archive log artifacts even when the build fails; if logs are uploaded only after a successful job, the most useful information will be lost right when you need to investigate.
 
-Khi đọc log, nên tìm thông báo lỗi đầu tiên có liên quan thay vì chỉ xem dòng cuối cùng. Dòng cuối thường chỉ báo build thất bại; nguyên nhân có thể nằm ở một task trước đó. Đối chiếu target, tên tệp, đường dẫn và thông báo exception để xác định bước gây lỗi.
+When reading logs, look for the first relevant error message instead of checking only the last line. The last line usually only reports that the build failed; the root cause may lie in an earlier task. Cross-reference target names, filenames, paths, and exception messages to pinpoint the failing step.
 
-## 6. Các tình huống sử dụng thường gặp
+## 6. Common usage scenarios
 
-| Tình huống | Cách gọi gợi ý | Mục đích |
+| Scenario | Suggested invocation | Purpose |
 |---|---|---|
-| Build trên máy cá nhân và cần giữ log | `ant -logfile logs/local.log jar` | Có thể xem lại log sau khi build |
-| CI chạy build không cần nhập liệu | `ant -noinput -logfile logs/ci.log clean jar` | Tránh Ant chờ câu trả lời tương tác |
-| Build cần chọn môi trường rõ ràng | `ant -noinput -Ddeploy.environment=staging -logfile logs/deploy.log deploy` | Truyền cấu hình trước khi chạy |
-| Điều tra lỗi khó tái hiện | `ant -verbose -noinput -logfile logs/verbose.log jar` | Thu thập thêm thông tin |
-| Build chạy theo lịch | `ant -noinput -logfile logs/nightly.log clean jar` | Có log để kiểm tra sau lần chạy tự động |
+| Local build where logs should be kept | `ant -logfile logs/local.log jar` | Allows reviewing logs after the build |
+| CI build without user input | `ant -noinput -logfile logs/ci.log clean jar` | Prevents Ant from waiting for interactive input |
+| Build requiring explicit environment selection | `ant -noinput -Ddeploy.environment=staging -logfile logs/deploy.log deploy` | Passes configuration before execution |
+| Investigating hard-to-reproduce errors | `ant -verbose -noinput -logfile logs/verbose.log jar` | Collects additional detail |
+| Scheduled build | `ant -noinput -logfile logs/nightly.log clean jar` | Provides logs to inspect after automated runs |
 
-Không nên dùng một lệnh triển khai production với giá trị mặc định tùy tiện chỉ để tránh prompt. Môi trường đích và các thông số ảnh hưởng đến thao tác quan trọng cần được xác định rõ từ cấu hình được kiểm soát.
+Do not run a production deployment command with arbitrary defaults just to avoid prompts. The target environment and parameters affecting critical operations must be explicitly determined from controlled configuration.
 
-## 7. Các lỗi và cách xử lý
+## 7. Errors and how to handle them
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ant không tạo được log | Thư mục cha chưa tồn tại hoặc tiến trình không có quyền ghi | Tạo thư mục trước và kiểm tra quyền ghi |
-| Log của lần chạy trước biến mất | Lần chạy mới ghi vào cùng tên tệp | Dùng tên log riêng theo lần chạy hoặc lưu trữ log trước khi chạy lại |
-| Log quá ít thông tin | Đang dùng mức log mặc định hoặc quiet | Thử `-verbose`; chỉ dùng `-debug` khi cần điều tra sâu |
-| Build lỗi khi dùng `-noinput` | Target vẫn cần dữ liệu nhập mà chưa có giá trị cung cấp | Truyền property bằng `-D`, property file hoặc cấu hình mặc định rõ ràng |
-| Build vẫn bị treo dù có `-noinput` | Một chương trình con hoặc script có prompt riêng | Cấu hình chế độ non-interactive của chương trình đó và kiểm tra cách nó đọc stdin |
-| Build chạy sai môi trường | Property môi trường bị thiếu hoặc dùng giá trị mặc định không phù hợp | Truyền rõ `-Ddeploy.environment=...` và xác thực trước target triển khai |
-| Log không có output mong đợi từ lệnh ngoài | Task `<exec>` hoặc chương trình con đang chuyển output sang nơi khác | Kiểm tra cấu hình output/error của task và log riêng của chương trình |
-| CI báo thành công dù log có lỗi nghiệp vụ | Script không kiểm tra mã thoát hoặc target không dừng khi gặp lỗi | Kiểm tra mã thoát, dùng `<fail>` cho điều kiện bắt buộc và cấu hình pipeline dừng khi lệnh thất bại |
+| Ant fails to create the log | Parent directory does not exist or process lacks write permission | Create the directory beforehand and verify write permissions |
+| Previous run's log disappears | New run writes to the same filename | Use per-run log filenames or archive logs before re-running |
+| Log has too little detail | Using default or quiet log level | Try `-verbose`; use `-debug` only for deep investigation |
+| Build fails when using `-noinput` | Target still requires input with no value supplied | Pass properties via `-D`, a property file, or explicit default config |
+| Build still hangs despite `-noinput` | A child process or script has its own prompt | Configure non-interactive mode on that tool and check how it reads stdin |
+| Build runs against the wrong environment | Environment property is missing or falls back to an unsuitable default | Pass `-Ddeploy.environment=...` explicitly and validate before the deploy target |
+| Log lacks expected output from an external command | `<exec>` task or child program redirects output elsewhere | Check task output/error settings and the tool's own log files |
+| CI reports success despite business errors in the log | Script ignores exit code or target does not fail on error | Check exit code, use `<fail>` for required conditions, and configure pipeline to fail on command error |
 
-## 8. Lưu ý khi lưu trữ log
+## 8. Notes on storing logs
 
-Log là dữ liệu vận hành. Nó có thể chứa tên máy, đường dẫn workspace, tên người dùng, tham số lệnh, thông tin môi trường và nội dung do task in ra. Vì vậy:
+Logs are operational data. They can contain hostnames, workspace paths, usernames, command arguments, environment details, and content printed by tasks. Therefore:
 
-- Không in mật khẩu, access token, private key hoặc thông tin xác thực vào log.
-- Giới hạn quyền đọc đối với log của các job có thông tin nội bộ.
-- Xác định thời gian lưu log phù hợp với nhu cầu điều tra và dung lượng lưu trữ.
-- Dùng tên tệp có thể liên kết với lần chạy, commit hoặc mã job.
-- Nếu log được tải lên hệ thống CI, áp dụng chính sách lưu artifact và quyền truy cập của hệ thống đó.
-- Khi chia sẻ log để nhờ hỗ trợ, loại bỏ thông tin bí mật và dữ liệu cá nhân không cần thiết.
+- Never print passwords, access tokens, private keys, or credentials to logs.
+- Restrict read permissions on logs for jobs containing internal information.
+- Set a log retention period aligned with investigation needs and storage capacity.
+- Use filenames that can be tied back to a run, commit, or job ID.
+- If logs are uploaded to a CI system, apply that system's artifact retention and access control policies.
+- When sharing logs for support, strip secrets and unnecessary personal data.
 
-Không nên dựa vào việc che thông tin trên giao diện terminal để bảo vệ secret. Nếu task đã ghi secret ra log, nội dung đó vẫn có thể nằm trong tệp và artifact được lưu trữ.
+Do not rely on terminal UI masking to protect secrets. If a task already wrote a secret to the log, that content can still remain inside saved files and artifacts.
 
-## 9. Quy trình đề xuất cho build tự động
+## 9. Recommended workflow for automated builds
 
-Một quy trình đơn giản cho CI có thể thực hiện theo thứ tự:
+A simple CI workflow can follow this sequence:
 
-1. Tạo thư mục chứa log.
-2. Chuẩn bị các property bắt buộc từ cấu hình pipeline hoặc property file.
-3. Chạy Ant với `-noinput` và `-logfile`.
-4. Kiểm tra mã thoát của tiến trình Ant.
-5. Lưu log làm artifact để có thể xem lại khi thành công hoặc thất bại.
-6. Nếu build lỗi, dùng log để xác định target và task gây lỗi.
+1. Create the log directory.
+2. Prepare required properties from pipeline configuration or a property file.
+3. Run Ant with `-noinput` and `-logfile`.
+4. Check the Ant process exit code.
+5. Save the log as an artifact so it can be reviewed on either success or failure.
+6. If the build fails, use the log to identify the failing target and task.
 
-Ví dụ lệnh cốt lõi:
+Core command example:
 
 ```text
 ant -noinput -Dbuild.environment=ci -logfile logs/ci-build.log clean jar
 ```
 
-Tên property trong ví dụ chỉ là quy ước của dự án; Ant không tự hiểu ý nghĩa của `build.environment`. Build file phải khai báo và sử dụng property đó nếu cần.
+The property name in this example is only a project convention; Ant does not automatically know what `build.environment` means. The build file must declare and use that property if needed.
 
-Khi một target cần người dùng quyết định, hãy thiết kế để giá trị có thể được truyền từ bên ngoài và kiểm tra trước khi chạy. Khi một target phát sinh thông tin cần lưu, hãy bảo đảm log được giữ lại và không chứa secret. Hai thói quen này giúp lệnh Ant hoạt động ổn định trong terminal cá nhân, script tự động và hệ thống CI.
-
+When a target requires a user decision, design it so the value can be passed externally and validated before running. When a target produces information worth keeping, ensure logs are preserved and contain no secrets. These two habits help Ant commands run reliably across local terminals, automation scripts, and CI systems.

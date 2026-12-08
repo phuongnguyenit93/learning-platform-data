@@ -1,107 +1,107 @@
-# Bảo toàn kiểu trả về và ý nghĩa giá trị trả về
+# Preserving Return Types and Return Value Semantics
 
-## 1. Vì sao “return đúng kiểu” vẫn chưa đủ?
+## 1. Why Is "Returning the Right Type" Not Enough?
 
-Trong **Aspect-Oriented Programming (AOP)**, advice can thiệp vào các **join point** được pointcut chọn. Đặc biệt với **around advice**, cơ chế có thể cho phép advice nhận kết quả của `proceed()`, trả kết quả đó về caller, thay thế nó, hoặc không gọi continuation mà tự quyết định giá trị trả về.
+In **Aspect-Oriented Programming (AOP)**, advice intercepts **join points** selected by a pointcut. Especially with **around advice**, the mechanism may allow the advice to receive the result of `proceed()`, return that result to the caller, replace it, or skip invoking the continuation and decide the return value itself.
 
-Đây là quyền rất mạnh, nhưng cũng là nguồn lỗi khó nhận ra: một method có thể **trả về một giá trị đúng kiểu ở mức ngôn ngữ** nhưng **sai hợp đồng nghiệp vụ**. Ví dụ một method trả `int` để biểu diễn số lượng:
+This is a powerful capability, yet also a source of subtle bugs: a method can **return a value of the right type at the language level** while **violating the business contract**. For instance, a method returning `int` to represent a count:
 
-- Trả `0` có thể nghĩa là *không có bản ghi phù hợp*.
-- Trả `-1` có thể là một mã trạng thái hợp lệ theo hợp đồng cũ.
-- Trả `7` có thể là số phần tử thực.
-- Ném exception có thể nghĩa là *không thể tính kết quả*, hoàn toàn khác với trả `0`.
+- Returning `0` might mean *no matching records*.
+- Returning `-1` might be a valid status code under a legacy contract.
+- Returning `7` might be the actual element count.
+- Throwing an exception might mean *unable to compute the result*, which is completely different from returning `0`.
 
-Nếu một advice gặp lỗi rồi tự ý trả `0`, kiểu `int` vẫn hợp lệ nhưng caller có thể tưởng rằng phép tính thành công và kết quả thực là không có bản ghi. Một lời gọi được **che lỗi bằng giá trị hợp lệ về mặt cú pháp** có thể nguy hiểm hơn việc ném lỗi rõ ràng.
+If an advice encounters an error and arbitrarily returns `0`, the `int` type remains valid, yet the caller may think the computation succeeded and the true result is zero records. A call that **masks a failure with a syntactically valid value** can be more dangerous than throwing an explicit error.
 
-Bài này làm rõ hai câu hỏi tách biệt:
+This lesson clarifies two separate questions:
 
-1. **Type correctness:** giá trị do advice trả có phù hợp với declared return type, runtime cast/unboxing, generic contract và abstraction của method không?
-2. **Semantic correctness:** giá trị ấy có giữ đúng ý nghĩa success, absence, failure, identity, side effect và lifecycle mà caller được hứa không?
+1. **Type correctness:** does the value returned by the advice conform to the method's declared return type, runtime casts/unboxing, generic contract, and abstraction?
+2. **Semantic correctness:** does that value preserve the intended meaning of success, absence, failure, identity, side effects, and lifecycle promised to the caller?
 
-**Nguyên tắc trung tâm:** Một advice quan sát thuần túy nên **giữ nguyên result và error của target**, trừ khi chính sách biến đổi đã được định nghĩa và kiểm thử rõ. Một advice có chủ đích thay kết quả phải giữ cả **hợp đồng kiểu lẫn hợp đồng ý nghĩa**, không chỉ làm cho compiler hết báo lỗi.
+**Core principle:** A purely observational advice should **preserve the target's result and error**, unless a transformation policy has been explicitly defined and tested. An advice that intentionally modifies the result must uphold both **the type contract and the semantic contract**, not merely satisfy the compiler.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **declared return type**, kiểu runtime, generic type, dữ liệu được trả và ý nghĩa nghiệp vụ.
-2. Phân tích around advice, after-returning, short-circuit, caching, fallback và retry trên kết quả trả về.
-3. Hiểu các trường hợp **primitive, boxed type, `void`, `null`, `Optional<T>`, collection, generic, covariant return**.
-4. Phân biệt **trả handle bất đồng bộ** với **task completion**, giữ semantics của `CompletionStage` và callback.
-5. Nhận diện lỗi do **unboxing null**, **runtime cast**, **generic erasure**, **nuốt exception**, **đổi identity** và **làm mất chính sách lỗi**.
-6. Hiểu giới hạn và hành vi của **JDK dynamic proxy/reflection**, nhưng không nhầm nó với mọi engine AOP.
-7. Thiết kế quy tắc **transparency** cho advice quan sát và **explicit transformation** cho advice thay kết quả.
-8. Chạy ví dụ Java 17 có đầu ra xác định để thấy primitive, `Optional`, `void`, future và các lỗi kiểu.
-9. Xây ma trận kiểm thử bảo toàn result/error trên happy path, failure, cache hit, async và concurrency.
+1. Distinguish **declared return type**, runtime type, generic type, returned data, and business meaning.
+2. Analyze around advice, after-returning, short-circuiting, caching, fallback, and retry over return values.
+3. Understand edge cases involving **primitives, boxed types, `void`, `null`, `Optional<T>`, collections, generics, and covariant returns**.
+4. Distinguish **returning an asynchronous handle** from **task completion**, preserving `CompletionStage` and callback semantics.
+5. Recognize bugs caused by **unboxing null**, **runtime casts**, **generic erasure**, **swallowing exceptions**, **changing identity**, and **losing error policies**.
+6. Understand the limits and behavior of **JDK dynamic proxies/reflection**, without confusing them with every AOP engine.
+7. Design **transparency** rules for observational advice and **explicit transformation** rules for result-modifying advice.
+8. Run a deterministic Java 17 example demonstrating primitives, `Optional`, `void`, futures, and type errors.
+9. Build a test matrix verifying result/error preservation across happy paths, failures, cache hits, async execution, and concurrency.
 
-Bài thuộc AOP nói chung, không dựa vào cú pháp của một sản phẩm cụ thể. Cách một engine kiểm tra type hoặc cho phép `proceed`/return transformation có thể khác nhau.
+This lesson covers AOP in general and does not rely on any specific product's syntax. How a particular engine checks types or permits `proceed`/return transformations may vary.
 
-## 2. Hợp đồng trả về thực sự gồm những lớp nào?
+## 2. What Layers Comprise a Real Return Contract?
 
-Một method có thể được mô tả ở nhiều tầng:
+A method can be described across multiple layers:
 
-| Tầng hợp đồng | Câu hỏi | Ví dụ |
+| Contract Layer | Question | Example |
 | --- | --- | --- |
-| **Declared type** | Chữ ký phương thức công bố kiểu gì? | `int count()`, `Optional<Item> find()`. |
-| **Runtime representation** | Caller/proxy nhận object nào, có cast/unbox không? | `int` có thể được biểu diễn bằng `Integer` khi đi qua reflection. |
-| **Nullability** | `null` có hợp lệ không? | `String` có thể là nullable theo hợp đồng; `Optional<T>` thường không nên là `null`. |
-| **Generic shape** | Phần tử/giá trị bên trong có kiểu hợp lệ không? | `List<String>` không nên chứa `Integer`. |
-| **Domain meaning** | Mỗi giá trị có ý nghĩa gì? | `0` = không có kết quả, không phải request thất bại. |
-| **Identity/mutability** | Có phải cùng object/reference hoặc phải bảo toàn trạng thái không? | Stream, entity, iterator, mutable DTO. |
-| **Side effects** | Target được chạy bao nhiêu lần, làm gì? | Advice cache có thể bỏ qua target; retry có thể chạy lại. |
-| **Error contract** | Lỗi là exception đồng bộ hay được mã hóa trong result? | Throw, `Result.failure`, exceptional future. |
-| **Temporal contract** | Khi nào result “sẵn sàng”? | Future return trước khi task complete. |
-| **Ownership/lifecycle** | Ai đóng, hủy hoặc giải phóng? | Stream, cursor, publisher, resource handle. |
+| **Declared type** | What type does the method signature advertise? | `int count()`, `Optional<Item> find()`. |
+| **Runtime representation** | What object does the caller/proxy receive; is there casting/unboxing? | `int` may be represented as `Integer` when passing through reflection. |
+| **Nullability** | Is `null` valid? | `String` may be nullable by contract; `Optional<T>` normally should not be `null`. |
+| **Generic shape** | Do inner elements/values have valid types? | `List<String>` should not contain an `Integer`. |
+| **Domain meaning** | What does each value mean? | `0` = no results, not a failed request. |
+| **Identity/mutability** | Must it be the same object/reference, or preserve state? | Stream, entity, iterator, mutable DTO. |
+| **Side effects** | How many times does the target run, and what does it do? | Cache advice may skip the target; retry may re-run it. |
+| **Error contract** | Are errors synchronous exceptions or encoded in the result? | Throw, `Result.failure`, exceptional future. |
+| **Temporal contract** | When is the result "ready"? | Future returns before the task completes. |
+| **Ownership/lifecycle** | Who closes, cancels, or releases it? | Stream, cursor, publisher, resource handle. |
 
-Một advice chỉ giữ được **declared type** chưa chắc giữ được các tầng còn lại.
+An advice that preserves only the **declared type** does not necessarily preserve the remaining layers.
 
-### 2.1. Ví dụ: cùng kiểu `boolean`, nghĩa khác nhau
+### 2.1. Example: Same `boolean` Type, Different Meanings
 
-Một method `boolean transfer(...)` có thể quy định:
-- `true`: chuyển thành công;
-- `false`: yêu cầu được xử lý nhưng không đủ điều kiện;
-- exception: hệ thống chưa biết liệu thao tác có commit hay không.
+A method `boolean transfer(...)` might specify:
+- `true`: transfer succeeded;
+- `false`: request was processed but lacked eligibility;
+- exception: system cannot confirm whether the operation committed.
 
-Nếu advice bắt mọi lỗi rồi trả `false`, nó đã đánh đồng **bị từ chối có chủ đích** với **hệ thống không thể xác nhận kết quả**. Compiler không phát hiện sai lệch ngữ nghĩa này.
+If an advice catches all errors and returns `false`, it equates **an intentional rejection** with **the system being unable to confirm the outcome**. The compiler cannot detect this semantic discrepancy.
 
-### 2.2. Ví dụ: cùng kiểu `List<Item>`, số lượng và thứ tự khác nhau
+### 2.2. Example: Same `List<Item>` Type, Different Count and Ordering
 
-Advice trả `Collections.emptyList()` thay cho một danh sách có dữ liệu: đúng kiểu tham chiếu nhưng sai nội dung. Advice sắp xếp lại danh sách: phần tử có thể vẫn đúng nhưng hợp đồng “giữ thứ tự nhập” bị vi phạm. Advice trả **cùng reference** thay vì bản sao hoặc ngược lại có thể ảnh hưởng caller khi collection mutable.
+An advice returning `Collections.emptyList()` in place of a populated list: right reference type, wrong contents. An advice sorting the list: elements may match, yet a "preserve insertion order" contract is broken. Returning the **same reference** instead of a copy or vice versa can affect the caller when the collection is mutable.
 
-### 2.3. Không phải mọi biến đổi đều sai
+### 2.3. Not Every Transformation Is Wrong
 
-Một **mapping/normalization advice** có thể được thiết kế để:
-- Loại dữ liệu nhạy cảm theo chính sách;
-- Chuyển một kết quả thành dạng chuẩn;
-- Trả dữ liệu từ cache;
-- Áp quy tắc fallback rõ ràng;
-- Bọc kết quả thành một abstraction khác nếu method signature cho phép.
+A **mapping/normalization advice** may be designed to:
+- Redact sensitive data per policy;
+- Convert a result into a canonical form;
+- Return data from a cache;
+- Apply an explicit fallback rule;
+- Wrap the result into another abstraction if the method signature allows it.
 
-Nhưng ở đó, **thay đổi result chính là hành vi có chủ đích**, cần được công bố, định nghĩa thứ tự và kiểm thử, không được gọi nhầm là “advice chỉ quan sát”.
+In such cases, **modifying the result is the intended behavior**—it must be published, ordered, and tested, not mislabeled as an "observation-only advice".
 
-## 3. Before, after và around khác nhau ở quyền xử lý return
+## 3. How Before, After, and Around Differ in Return Handling
 
-### 3.1. Before advice
+### 3.1. Before Advice
 
-Before advice chạy trước phần tiếp theo. Trong một mô hình đơn giản, nó **không trực tiếp nhận result của target đã hoàn thành**, bởi result chưa tồn tại. Nó có thể chuẩn bị context, kiểm tra điều kiện hoặc ném lỗi, tùy khả năng công cụ.
+Before advice runs prior to the rest of the chain. In a simple model, it **does not directly receive the completed target's result**, because the result does not yet exist. It can prepare context, check preconditions, or throw an error, depending on tool capabilities.
 
-Nếu before advice ném lỗi trước `proceed`, target có thể chưa chạy. Đó là thay đổi **execution contract**, dù không trực tiếp đổi kiểu của một giá trị trả về.
+If a before advice throws an error prior to `proceed`, the target may not have run. That alters the **execution contract**, even without directly altering a return value's type.
 
-### 3.2. After-returning advice
+### 3.2. After-Returning Advice
 
-After-returning quan sát một lần kết thúc bình thường. Nó có thể được dùng để log kiểu, tính metric hoặc phân loại success. Tuy nhiên, một số AOP API chỉ **cung cấp quyền quan sát**, không cho phép thay result chỉ bằng cách gán lại parameter nhận được. Một engine khác có thể hỗ trợ transformation rõ ràng.
+After-returning observes normal completion. It can be used to log types, record metrics, or classify successes. However, some AOP APIs only **grant read/observation access**, not allowing result replacement simply by reassigning a received parameter. Other engines may support explicit transformation.
 
-**Không suy:** “đổi biến `result` bên trong after-returning thì caller chắc chắn nhận giá trị mới”. Nếu muốn thay kết quả, phải sử dụng đúng abstraction mà engine bảo đảm có tác động lên caller, và test thực tế.
+**Do not assume:** "reassigning the `result` variable inside after-returning guarantees the caller receives the new value." To replace a result, use the exact abstraction guaranteed by the engine to affect the caller, and test it in practice.
 
-### 3.3. After-throwing advice
+### 3.3. After-Throwing Advice
 
-Nếu target ném exception đồng bộ, after-throwing có thể quan sát exception thoát khỏi join point. Nhưng nếu around advice phía trong đã bắt lỗi rồi trả fallback, tầng ngoài thấy **normal return**, không tự thấy lỗi gốc.
+If the target throws a synchronous exception, after-throwing can observe the exception escaping the join point. However, if an inner around advice catches the error and returns a fallback, outer layers see a **normal return** and do not automatically see the original error.
 
-Khi method trả future, một exception được báo **bên trong future ở completion về sau** cũng không tự trở thành exception đồng bộ thoát khỏi method invocation.
+When a method returns a future, an exception reported **inside the future upon later completion** also does not automatically become a synchronous exception thrown by the method invocation.
 
-### 3.4. Around advice
+### 3.4. Around Advice
 
-Một around advice có thể mô tả logic:
+An around advice can express logic such as:
 
 ~~~text
 around:
@@ -117,27 +117,27 @@ around:
         cleanup()
 ~~~
 
-Đây là **giả mã**, không phải cú pháp chung. Nó minh họa **transparent observer**: result được trả nguyên, lỗi được ném lại, cleanup không cố tình biến đổi outcome.
+This is **pseudocode**, not universal syntax. It illustrates a **transparent observer**: the result is returned intact, the error is rethrown, and cleanup does not intentionally alter the outcome.
 
-Nếu thay `return original` bằng `return newValue`, ta phải trả lời:
-- `newValue` có hợp lệ với declared return type?
-- `null` có hợp lệ với caller?
-- Tính bất biến/thứ tự/identity có đổi không?
-- Có làm mất lỗi hoặc tạo false success không?
-- Nếu target trả stream/future, có giữ lifecycle và cancellation không?
-- Caller đã được thông báo việc transform như một phần hợp đồng chưa?
+If `return original` is replaced with `return newValue`, you must answer:
+- Is `newValue` valid for the declared return type?
+- Is `null` valid for the caller?
+- Do immutability/ordering/identity change?
+- Does it lose errors or create false success?
+- If the target returns a stream/future, are lifecycle and cancellation preserved?
+- Has the caller been informed of the transformation as part of the contract?
 
-### 3.5. `proceed()` không phải phép bảo toàn ngữ nghĩa tự động
+### 3.5. `proceed()` Does Not Automatically Preserve Semantics
 
-Một số around advice **có thể không gọi `proceed`** (cache hit, rate limit, fallback) hoặc gọi nhiều lần (retry, nếu engine cho phép). Một advice khác có thể sửa arguments trước khi gọi tiếp. Vì vậy ngay cả khi giá trị cuối đúng kiểu, **số lần target thực thi và side effects** cũng có thể thay đổi.
+Some around advices **may skip calling `proceed`** (cache hit, rate limit, fallback) or call it multiple times (retry, if the engine permits). Another advice might mutate arguments before proceeding. Thus, even when the final value has the right type, **the target's execution count and side effects** can still change.
 
-Một advice retry không được giả định mọi method idempotent. Hai lần gọi có thể tạo hai giao dịch hoặc hai thông báo dù cuối cùng trả về cùng một `String` thành công.
+A retry advice must not assume every method is idempotent. Two invocations can create two transactions or two notifications even if both ultimately return the same success `String`.
 
-## 4. Primitive và boxed type: đúng giá trị, đúng cách biểu diễn
+## 4. Primitive and Boxed Types: Right Value, Right Representation
 
-Java có kiểu nguyên thủy như `boolean`, `byte`, `short`, `int`, `long`, `float`, `double`, `char`. Reflection/proxy thường truyền các giá trị primitive thông qua **wrapper objects** như `Integer` hoặc `Boolean` tại tầng `Object`.
+Java has primitive types such as `boolean`, `byte`, `short`, `int`, `long`, `float`, `double`, `char`. Reflection/proxies typically pass primitive values via **wrapper objects** such as `Integer` or `Boolean` at the `Object` level.
 
-Với method:
+For the method:
 
 ~~~java
 interface Counter {
@@ -145,162 +145,162 @@ interface Counter {
 }
 ~~~
 
-Một `InvocationHandler` của **JDK dynamic proxy** có thể trả `Integer.valueOf(5)` để biểu diễn `int 5`. Generated proxy thực hiện cast/unboxing phù hợp khi trả về caller. Nhưng:
+An `InvocationHandler` of a **JDK dynamic proxy** can return `Integer.valueOf(5)` to represent `int 5`. The generated proxy performs the appropriate cast/unboxing when returning to the caller. However:
 
-- Trả `null` cho method `int` làm quá trình unboxing thất bại với `NullPointerException`.
-- Trả `String "5"` cho method `int` không tự parse thành số; có thể gây `ClassCastException`.
-- Trả một wrapper **không đúng kiểu** như `Long` cho method `int` cũng không tự được coi là phép đổi kiểu primitive hợp lệ ở boundary JDK proxy.
-- Trả `Integer.valueOf(0)` là **hợp lệ về kiểu**, nhưng `0` có đúng ý nghĩa không vẫn do domain contract quyết định.
+- Returning `null` for an `int` method causes unboxing to fail with `NullPointerException`.
+- Returning `String "5"` for an `int` method is not auto-parsed into a number; it can throw `ClassCastException`.
+- Returning an **incompatible wrapper** such as `Long` for an `int` method is likewise not treated as a valid primitive conversion at the JDK proxy boundary.
+- Returning `Integer.valueOf(0)` is **type-valid**, yet whether `0` has the right meaning is still governed by the domain contract.
 
-Các điểm trên được nêu chính xác trong phạm vi **JDK dynamic proxy**. Một bytecode weaver khác có thể kiểm tra type tại compile time hoặc từ chối một transformation theo cơ chế khác; không suy rằng mọi engine đều báo đúng loại exception ở cùng chỗ.
+These points are stated specifically within the scope of **JDK dynamic proxies**. A bytecode weaver might check types at compile time or reject a transformation via a different mechanism; do not assume every engine throws the exact same exception at the exact same place.
 
-### 4.1. Cẩn thận với kiểu số
+### 4.1. Beware of Numeric Types
 
-`int` và `long` khác nhau về miền giá trị. Nếu advice tự chuyển `long` thành `int`, dữ liệu có thể tràn/thu hẹp. Nếu advice dùng `double` để thay `BigDecimal`, mất độ chính xác có thể làm sai nghiệp vụ tài chính. Chữ ký compile-time phù hợp không tự bảo đảm precision, rounding và unit semantics.
+`int` and `long` have different value ranges. If an advice converts `long` to `int`, data can overflow/narrow. If an advice uses `double` instead of `BigDecimal`, precision loss can break financial logic. Matching compile-time signatures does not automatically guarantee precision, rounding, or unit semantics.
 
-### 4.2. `boolean` không đồng nghĩa “không throw”
+### 4.2. `boolean` Does Not Mean "Never Throws"
 
-Trả `false` thay exception có thể đánh đồng một kết quả hợp lệ với việc hệ thống thất bại. Nếu API định nghĩa một sentinel như `-1`, không được đoán sentinel mới từ primitive default chỉ vì advice không biết trả gì.
+Returning `false` instead of an exception can conflate a valid outcome with a system failure. If an API defines a sentinel like `-1`, do not invent a new sentinel from a primitive default simply because the advice does not know what to return.
 
-### 4.3. Giữ nguyên `0`, `false` và `-1` khi quan sát thuần túy
+### 4.3. Preserve `0`, `false`, and `-1` During Pure Observation
 
-Một advice metrics có thể cần phân biệt:
-- Target trả `0`: bình thường, có kết quả bằng 0;
-- Target trả `-1`: bình thường nếu domain có sentinel đó;
-- Target ném lỗi: không có giá trị trả về bình thường.
+A metrics advice may need to distinguish:
+- Target returns `0`: normal, actual result is 0;
+- Target returns `-1`: normal if the domain defines that sentinel;
+- Target throws an error: no normal return value.
 
-Không tự đặt cùng nhãn “error” cho mọi số không dương, trừ khi hợp đồng method nói rõ.
+Do not automatically attach the label "error" to every non-positive number unless the method contract explicitly specifies it.
 
-## 5. `void`: không trả giá trị nghiệp vụ vẫn có hợp đồng
+## 5. `void`: Returning No Business Value Still Carries a Contract
 
-Một method `void notifyUser(...)` **không cung cấp giá trị return cho caller**. Nhưng nó có thể có side effects: ghi dữ liệu, phát event, gửi email hoặc thay đổi trạng thái.
+A `void notifyUser(...)` method **provides no return value to the caller**. Yet it can have side effects: persisting data, emitting events, sending emails, or mutating state.
 
-Trong JDK reflection, `Method.invoke` trả `null` khi method trả `void` và hoàn tất bình thường. Trong JDK dynamic proxy, `InvocationHandler` có kiểu `Object invoke(...)`; trả `null` cho `void` là cách tự nhiên.
+In JDK reflection, `Method.invoke` returns `null` when a `void` method completes normally. In a JDK dynamic proxy, `InvocationHandler` has signature `Object invoke(...)`; returning `null` for `void` is the natural convention.
 
-**Không được suy:** `null` trong tầng reflection có nghĩa target “trả một dữ liệu null”. Với `void`, caller không nhận bất kỳ giá trị nghiệp vụ nào để đọc.
+**Do not infer:** that `null` at the reflection layer means the target "returned null data". With `void`, the caller receives no business value to inspect.
 
-### 5.1. `void` vẫn có success/failure
+### 5.1. `void` Still Has Success/Failure
 
-Nếu method `void save()` ném `IOException`, around advice quan sát cần ném lại đúng lỗi theo hợp đồng. Nếu advice nuốt lỗi và return bình thường, caller có thể tưởng side effect đã thành công dù thực tế không hoàn tất.
+If `void save()` throws `IOException`, an observing around advice must rethrow the proper error per contract. If the advice swallows the error and returns normally, the caller may assume the side effect succeeded even though it never completed.
 
-### 5.2. Không nhầm “không có result” với “không có side effect”
+### 5.2. Do Not Confuse "No Result" with "No Side Effect"
 
-Một cache advice không thể mặc định bỏ qua một method `void` và trả ngay chỉ vì không có result cần cache. Target có thể đang thực hiện side effect quan trọng; skip là hành vi nghiệp vụ, không phải phép tối ưu an toàn mặc định.
+A cache advice cannot simply skip a `void` method and return immediately just because there is no return value to cache. The target may be performing crucial side effects; skipping is a behavioral change, not a safe default optimization.
 
-## 6. Reference type và `null`: có thể hợp kiểu nhưng vi phạm contract
+## 6. Reference Types and `null`: Type-Compatible Yet Contract-Violating
 
-Với kiểu tham chiếu `String`, `Customer`, `List<Item>`, `Optional<Item>` hay `CompletionStage<T>`, `null` là một reference value có thể đi qua runtime cast mà không gây `ClassCastException` ngay lập tức.
+For reference types such as `String`, `Customer`, `List<Item>`, `Optional<Item>`, or `CompletionStage<T>`, `null` is a reference value that can pass runtime casts without immediately throwing `ClassCastException`.
 
-Điều này **không chứng minh null hợp lệ về mặt API**.
+This **does not prove `null` is valid under the API**.
 
-Ví dụ một API:
+For example, an API:
 
 ~~~java
 Optional<String> find(String id);
 ~~~
 
-Có thể công bố:
+might publish:
 
-> “Luôn trả một `Optional` không-null; `Optional.empty()` nghĩa là không tìm thấy.”
+> "Always returns a non-null `Optional`; `Optional.empty()` means not found."
 
-Nếu advice khi cache miss trả `null`, lời gọi **vẫn có thể qua boundary kiểu** vì `Optional` là reference type. Nhưng caller sau đó gọi `result.isPresent()` sẽ gặp `NullPointerException` hoặc phải viết phòng vệ trái với hợp đồng. `null` và `Optional.empty()` không tương đương.
+If an advice returns `null` on a cache miss, the call **can still cross the type boundary** because `Optional` is a reference type. However, the caller subsequently invoking `result.isPresent()` will hit `NullPointerException` or be forced to write defensive code contrary to the contract. `null` and `Optional.empty()` are not equivalent.
 
-### 6.1. `Optional.empty()` không phải error
+### 6.1. `Optional.empty()` Is Not an Error
 
-Một `Optional.empty()` thường biểu diễn **không có giá trị thành công** theo API; một exception biểu diễn **không thực hiện được việc tìm kiếm** có thể là trạng thái khác. Advice không nên chuyển mọi exception thành empty chỉ vì method trả Optional.
+`Optional.empty()` typically represents **a successful absence of a value** under the API; an exception represents **an inability to perform the lookup**, which may be a distinct state. An advice should not turn every exception into empty merely because the method returns `Optional`.
 
-Ví dụ việc tra tài khoản:
-- `Optional.empty()`: tài khoản không tồn tại.
-- Exception từ storage: không thể xác định tồn tại hay không.
-- `Optional.of(account)`: có tài khoản hợp lệ.
+For instance, looking up an account:
+- `Optional.empty()`: account does not exist.
+- Exception from storage: unable to determine whether it exists.
+- `Optional.of(account)`: valid account found.
 
-Che lỗi storage bằng empty có thể dẫn đến quyết định sai như “tạo tài khoản mới vì chưa tồn tại”.
+Masking a storage failure with empty can lead to wrong decisions such as "create a new account because it does not exist yet".
 
-### 6.2. Nullable contract phải được ghi rõ
+### 6.2. Nullable Contracts Must Be Documented
 
-Một method `String title()` có thể cho phép `null` nếu không có tên, hoặc có thể hứa không-null. Advice muốn biến đổi dữ liệu phải biết điều đó; annotation nullability (nếu có) cũng chỉ là một phần của hợp đồng, cần được công cụ/QA thật sự sử dụng.
+A method `String title()` might permit `null` when untitled, or promise non-null. An advice transforming data must know this; nullability annotations (if present) are only part of the contract and must be actively honored by tooling and QA.
 
-### 6.3. `null` có thể là dữ liệu hợp lệ trong một abstraction
+### 6.3. `null` Can Be Valid Data in an Abstraction
 
-Không nên cực đoan “không bao giờ trả null”. Với API legacy, `null` có thể là sentinel được công bố. Một advice transparent observer phải **giữ nguyên null hợp lệ**; tự thay thành chuỗi rỗng hoặc object mặc định cũng là đổi semantics.
+Do not adopt an extreme rule of "never return null". In legacy APIs, `null` may be a published sentinel. A transparent observer advice must **preserve valid `null` returns**; replacing it with an empty string or default object also alters semantics.
 
-## 7. Generics, type erasure và kiểu phần tử
+## 7. Generics, Type Erasure, and Element Types
 
-Java generics thường có **type erasure** tại runtime. Method:
+Java generics generally undergo **type erasure** at runtime. The method:
 
 ~~~java
 List<String> names();
 ~~~
 
-có thể bị một around advice/reflective interceptor trả một `List<Integer>` ở tầng raw `Object` mà không có cast kiểm tra từng phần tử ngay tại boundary. Caller sau đó đọc phần tử dưới giả định `String` mới gặp lỗi.
+can have an around advice or reflective interceptor return a `List<Integer>` at the raw `Object` level without element-wise cast checks at the boundary. Only later when the caller reads an element assuming `String` does the failure occur.
 
 ~~~java
-// Minh họa không độc lập.
+// Non-standalone illustration.
 @SuppressWarnings({"rawtypes", "unchecked"})
 List<String> incorrect = (List) List.of(123);
-String first = incorrect.get(0); // có thể ClassCastException lúc đọc
+String first = incorrect.get(0); // may throw ClassCastException on read
 ~~~
 
-Đoạn này chỉ minh họa cơ chế erasure và unchecked conversion, **không phải khuyến nghị** dùng raw types. Sự tồn tại của generics trong chữ ký không bảo đảm một proxy runtime trả object đúng nội dung nếu advice cố ý dùng cast không an toàn.
+This snippet merely illustrates erasure and unchecked conversion—it is **not a recommendation** to use raw types. Having generics in a signature does not guarantee that a runtime proxy returns properly typed contents if an advice intentionally uses unsafe casts.
 
-### 7.1. Generic container có nhiều tầng cần bảo toàn
+### 7.1. Generic Containers Have Multiple Layers to Preserve
 
-Với `Map<String,List<Order>>`, hợp đồng bao gồm:
-- Key thực là `String`.
-- Values chứa `List<Order>`.
-- Quy tắc null key/value nếu được cho phép.
-- Thứ tự duyệt nếu API hứa.
+For `Map<String,List<Order>>`, the contract includes:
+- Keys are actually `String`.
+- Values contain `List<Order>`.
+- Rules on null keys/values if allowed.
+- Iteration order if promised by the API.
 - Mutability/immutability.
-- Khả năng serialization.
-- Các invariant của `Order`.
+- Serializability.
+- Invariants of `Order`.
 
-Không thể chứng minh đầy đủ bằng một `instanceof Map` duy nhất.
+This cannot be fully proven with a single `instanceof Map`.
 
-### 7.2. Type parameters phụ thuộc context
+### 7.2. Context-Dependent Type Parameters
 
-Một method generic như `<T> T decode(byte[], Class<T>)` cần duy trì quan hệ giữa đối số `Class<T>` và result `T`. Nếu advice trả object sai kiểu từ cache do dùng key chỉ theo bytes mà bỏ qua requested type, lỗi có thể xuất hiện về sau ở caller.
+A generic method like `<T> T decode(byte[], Class<T>)` must maintain the relationship between the `Class<T>` argument and the `T` result. If an advice returns an object of the wrong type from a cache because its key used only the bytes and ignored the requested type, the error may surface later at the caller.
 
-### 7.3. Covariant return types
+### 7.3. Covariant Return Types
 
-Java cho phép override method với **return type là subtype hợp lệ**. Ví dụ interface công bố `Number read()`, implementation trả `Integer`. Một advice có thể quan sát result dưới kiểu `Number` nhưng nếu lời gọi thật yêu cầu một API trả `Integer` thì không được thay bằng `Double` chỉ vì cả hai đều là `Number`.
+Java allows overriding a method with a **valid subtype return type**. For example, an interface declares `Number read()`, and the implementation returns `Integer`. An advice may observe the result as `Number`, yet if a concrete call requires the `Integer`-returning API, it must not replace it with a `Double` simply because both are `Number`.
 
-Khi viết interceptor/reflection matcher, chú ý chữ ký method quan sát, bridge methods và kiểu trả về thực; type matching của engine phụ thuộc loại join point và declaration mà nó nhìn thấy.
+When writing interceptors or reflection matchers, pay attention to the observed method signature, bridge methods, and actual return type; engine type matching depends on the join point kind and the declaration it sees.
 
-## 8. Identity, equality, mutability và ownership
+## 8. Identity, Equality, Mutability, and Ownership
 
-Ngay cả khi two values có cùng kiểu và `equals()`, caller vẫn có thể yêu cầu điều kiện mạnh hơn.
+Even when two values share the same type and `equals()`, the caller may still require stronger guarantees.
 
-### 8.1. Identity có thể là một phần của hợp đồng
+### 8.1. Identity Can Be Part of the Contract
 
-Ví dụ method `getBuffer()` trả một **buffer dùng chung do owner quản lý**. Advice tạo một buffer mới cùng nội dung thay vì trả reference gốc có thể khiến code cần identity hoặc mutation sharing bị sai.
+For instance, `getBuffer()` returns a **shared buffer managed by its owner**. An advice creating a new buffer with identical contents instead of returning the original reference can break code relying on identity or shared mutation.
 
-Ngược lại, API có thể yêu cầu **defensive copy** để caller không sửa state nội bộ. Advice thay result thành reference gốc sẽ phá tính cách ly.
+Conversely, an API may require a **defensive copy** so callers cannot mutate internal state. An advice returning the original reference breaks isolation.
 
-**Câu hỏi cần kiểm tra:** caller hứa nhận cùng instance, một bản sao độc lập, một immutable view hay chỉ một giá trị tương đương?
+**Question to verify:** was the caller promised the same instance, an independent copy, an immutable view, or merely an equivalent value?
 
-### 8.2. Collection rỗng cũng có thể khác nhau
+### 8.2. Empty Collections Can Still Differ
 
-`List.of()` và `new ArrayList<>()` đều là `List` rỗng, nhưng mutability khác nhau. Nếu caller được phép thêm phần tử, thay một mutable list bằng immutable list có thể tạo `UnsupportedOperationException` sau khi method return.
+`List.of()` and `new ArrayList<>()` are both empty `List`s, yet their mutability differs. If the caller is allowed to add elements, replacing a mutable list with an immutable list can trigger `UnsupportedOperationException` after the method returns.
 
-### 8.3. Không lén sửa object của target trong một “observer”
+### 8.3. Do Not Secretly Mutate Target Objects in an "Observer"
 
-Nếu advice log result rồi đồng thời gọi `result.clear()` hoặc mutate một DTO, dù advice cuối cùng `return result`, nghĩa của result đã đổi. “Trả đúng reference” **không đủ** để chứng minh trong suốt nếu advice làm biến đổi trạng thái của object ấy.
+If an advice logs a result and simultaneously calls `result.clear()` or mutates a DTO, even though the advice ends with `return result`, the result's meaning has changed. "Returning the right reference" is **not enough** to prove transparency if the advice mutates that object's state.
 
-### 8.4. Resource ownership
+### 8.4. Resource Ownership
 
-Một result như `InputStream`, cursor, iterator hoặc file handle có thể cần caller đóng. Advice không nên tự đóng trong `finally` ngay sau khi target return nếu caller còn cần đọc; cũng không nên giữ result/reference vô hạn trong logger/cache. Lifetime và ownership là một phần của hợp đồng trả về.
+A result such as an `InputStream`, cursor, iterator, or file handle may need to be closed by the caller. An advice must not close it in `finally` right after the target returns while the caller still needs to read it; nor should it retain the result/reference indefinitely in a logger or cache. Lifetime and ownership are part of the return contract.
 
-## 9. Proxy và reflection: nơi type error thật sự xảy ra
+## 9. Proxies and Reflection: Where Type Errors Actually Happen
 
-Với **JDK dynamic proxy**, một `InvocationHandler` thường nhận:
-- Object proxy.
-- `Method` đại diện invocation.
-- Mảng arguments.
-- Kết quả ở dạng `Object` mà handler phải trả.
+With a **JDK dynamic proxy**, an `InvocationHandler` typically receives:
+- The proxy object.
+- A `Method` representing the invocation.
+- An argument array.
+- A result of type `Object` that the handler must return.
 
-Nhiều interface methods có primitive return types. Generated proxy kiểm tra/cast/unbox kết quả `Object` theo declared return type khi trả cho caller.
+Many interface methods have primitive return types. The generated proxy checks/casts/unboxes the `Object` result to the declared return type when returning to the caller.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
 caller calls proxy.number()
@@ -326,36 +326,36 @@ reflection calls target.number()
           caller sees 7
 ~~~
 
-### 9.1. Reflective invocation bọc exception
+### 9.1. Reflective Invocation Wraps Exceptions
 
-Khi `Method.invoke(target,args)` khiến target ném exception, reflection thường ném `InvocationTargetException`, chứa exception gốc qua `getCause()` hoặc `getTargetException()`. Một handler quan sát trung thực thường **gỡ wrapper reflection** và truyền lại lỗi gốc theo quy định interface/proxy.
+When `Method.invoke(target,args)` causes the target to throw an exception, reflection typically throws `InvocationTargetException`, holding the original exception via `getCause()` or `getTargetException()`. A faithful observational handler usually **unwraps the reflection wrapper** and propagates the original error per the interface/proxy contract.
 
-Nếu handler tự ý ném một checked exception **không được khai báo** trong throws clause của interface method, JDK proxy có thể bọc bằng `UndeclaredThrowableException`. Đây là một phần của **exception contract**; ví dụ dưới chỉ dùng unchecked exceptions để tránh rối phần checked throws.
+If the handler throws a checked exception **not declared** in the interface method's `throws` clause, the JDK proxy can wrap it in `UndeclaredThrowableException`. This is part of the **exception contract**; the example below uses unchecked exceptions to avoid cluttering checked throws.
 
-### 9.2. Sai kiểu của handler có thể bị phát hiện sau khi handler return
+### 9.2. Handler Type Mismatches May Be Detected After the Handler Returns
 
-Nếu handler trả `"7"` cho method `int number()`, handler tự nó có thể hoàn tất bình thường, nhưng generated proxy gặp cast không phù hợp. Trong ví dụ Java, caller bắt `ClassCastException`.
+If a handler returns `"7"` for `int number()`, the handler itself may finish normally, yet the generated proxy hits an incompatible cast. In the Java example, the caller catches `ClassCastException`.
 
-Nếu handler trả `null`, generated proxy unbox thành primitive thất bại; caller bắt `NullPointerException`.
+If the handler returns `null`, the generated proxy fails unboxing to the primitive; the caller catches `NullPointerException`.
 
-Nếu handler trả `null` cho `Optional<String>`, runtime cast có thể thành công vì null là một reference hợp lệ về mặt JVM, nhưng **null phá vỡ semantic contract** API mong đợi một Optional object.
+If the handler returns `null` for `Optional<String>`, the runtime cast may succeed because `null` is a JVM-valid reference, yet **null violates the semantic contract** where the API expects an `Optional` object.
 
-### 9.3. Không đồng nhất JDK proxy với mọi cơ chế AOP
+### 9.3. Do Not Equate JDK Proxies with Every AOP Mechanism
 
-Một weaver làm việc tại source/bytecode có thể dùng typed advice API, kiểm tra lúc compile/load, chèn cast hoặc tạo bridge khác. Nếu công cụ cấm một loại kết quả, lỗi có thể xuất hiện sớm hơn. Nguyên tắc chung vẫn là **phải giữ kiểu và hợp đồng mà caller được hứa**, nhưng hình thức kiểm tra và loại lỗi phải dựa trên engine thật.
+A source/bytecode weaver may use a typed advice API, perform compile-time or load-time checks, insert casts, or generate different bridges. If a tool forbids a given return type, the error may surface earlier. The general principle remains **preserving the types and contracts promised to the caller**, while the exact check forms and error types depend on the actual engine.
 
-## 10. Java 17 runnable: bảo toàn và vi phạm hợp đồng ở proxy boundary
+## 10. Runnable Java 17: Preserving and Violating Contracts at the Proxy Boundary
 
-Chương trình sau dùng một interface có bốn kiểu return:
+The following program uses an interface with four return types:
 
-- `int number(String)`: primitive, `0` là giá trị thành công hợp lệ.
-- `Optional<String> find(String)`: luôn trả `Optional` không-null, empty biểu diễn không tìm thấy.
-- `CompletionStage<String> loadAsync(String)`: trả một handle, outcome có thể xuất hiện sau method return.
-- `void emit(String)`: không có result nghiệp vụ, nhưng target có side effect.
+- `int number(String)`: primitive; `0` is a valid success value.
+- `Optional<String> find(String)`: always returns a non-null `Optional`; empty represents not found.
+- `CompletionStage<String> loadAsync(String)`: returns a handle; the outcome may arrive after the method returns.
+- `void emit(String)`: no business result, yet the target has a side effect.
 
-`transparent` handler gọi đúng target, log giá trị/kiểu, đăng ký quan sát async mà **trả stage gốc**, và gỡ `InvocationTargetException` để giữ lỗi đồng bộ. Cuối chương trình dùng ba proxy cố ý sai để thấy `null` cho primitive, sai wrapper type và `null` cho `Optional`.
+The `transparent` handler invokes the target properly, logs value/type, registers async observation while **returning the original stage**, and unwraps `InvocationTargetException` to preserve synchronous errors. At the end, the program uses three intentionally buggy proxies to demonstrate `null` for a primitive, wrong wrapper type, and `null` for `Optional`.
 
-Tạo file **`AdviceReturnContractDemo.java`**:
+Create the file **`AdviceReturnContractDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -523,14 +523,14 @@ public class AdviceReturnContractDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac AdviceReturnContractDemo.java
 java AdviceReturnContractDemo
 ~~~
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ~~~text
 ADVICE enter number
@@ -568,62 +568,62 @@ BAD wrong type -> ClassCastException
 BAD Optional returned null=true
 ~~~
 
-### 10.1. Đường `int number("ZERO")`
+### 10.1. The `int number("ZERO")` Path
 
-Target trả **`int 0`**. Vì `Method.invoke` biểu diễn primitive qua wrapper ở tầng `Object`, handler ghi `Integer`, rồi trả lại đúng object ấy. Proxy unbox thành `int 0`; caller in `CALLER number=0`.
+The target returns **`int 0`**. Because `Method.invoke` represents primitives via wrappers at the `Object` level, the handler logs `Integer` and returns that exact object. The proxy unboxes it to `int 0`; the caller prints `CALLER number=0`.
 
-**Điều được bảo toàn:** số 0 không bị coi là “không có result” hoặc lỗi. Advice không ép thành `null` và không tự thay `0` bằng một số khác.
+**What was preserved:** 0 was not treated as "no result" or an error. The advice did not coerce it to `null` or replace `0` with another number.
 
-### 10.2. Đường `Optional.empty()`
+### 10.2. The `Optional.empty()` Path
 
-Target trả một object `Optional.empty()`, handler thấy kiểu runtime `Optional` rồi trả nguyên. Caller nhận đúng abstraction để biểu diễn absence.
+The target returns an `Optional.empty()` object; the handler observes runtime type `Optional` and returns it intact. The caller receives the exact abstraction representing absence.
 
-Với `find("YES")`, result là `Optional[DATA:YES]`. **Hai kết quả đều là return bình thường**, không đồng nghĩa một cái thành công và cái còn lại thất bại. Cách diễn giải absence/failure thuộc hợp đồng method.
+For `find("YES")`, the result is `Optional[DATA:YES]`. **Both results are normal returns**, not one success and one failure. Interpreting absence vs. failure belongs to the method contract.
 
-### 10.3. Đường `void emit("EVT")`
+### 10.3. The `void emit("EVT")` Path
 
-Target in `TARGET emit EVT`, tức đã thực thi side effect minh họa. Reflection trả `null` cho method `void`, nhưng handler in `type=void` dựa vào **declared return type**, không gắn nhầm nhãn “target trả null như một giá trị nghiệp vụ”.
+The target prints `TARGET emit EVT`, meaning it executed the illustrative side effect. Reflection returns `null` for `void` methods, yet the handler prints `type=void` based on the **declared return type**, avoiding mislabeling it as "target returned null as a business value".
 
-### 10.4. Đường `CompletionStage` thành công
+### 10.4. The Successful `CompletionStage` Path
 
-`loadAsync` tạo `CompletableFuture` còn pending. Handler đăng ký `whenComplete` **chỉ để quan sát** và trả `value` gốc. Caller so sánh identity `task == target.pending()` và in `true`. Lúc `target.completeSuccess("READY")`, callback log `ADVICE async success READY`, sau đó caller `join()` đọc kết quả.
+`loadAsync` creates a still-pending `CompletableFuture`. The handler registers `whenComplete` **strictly for observation** and returns the original `value`. The caller checks identity `task == target.pending()` and prints `true`. When `target.completeSuccess("READY")` runs, the callback logs `ADVICE async success READY`, and then the caller `join()`s to read the result.
 
-Trong demo tuần tự, callback không dùng hậu tố `Async` và completion do `main` kích hoạt nên stdout có thứ tự nêu trên. Không suy ra mọi callback `whenComplete` trong ứng dụng đa luồng luôn chạy trên caller thread hoặc luôn sắp trước một log ở thread khác.
+In this sequential demo, the callback does not use an `Async` suffix and completion is triggered on `main`, producing the stdout order shown above. Do not assume every `whenComplete` callback in a multithreaded application always runs on the caller thread or always orders before logs on other threads.
 
-### 10.5. Đường `CompletionStage` thất bại
+### 10.5. The Failing `CompletionStage` Path
 
-`loadAsync("ASYNC_BAD")` **return bình thường** một `CompletableFuture`. Exception xuất hiện khi `completeExceptionally` được gọi. Handler callback ghi failure, còn caller bắt `CompletionException` lúc `join()`.
+`loadAsync("ASYNC_BAD")` **returns normally** with a `CompletableFuture`. The exception occurs when `completeExceptionally` is called. The handler callback records the failure, while the caller catches `CompletionException` upon `join()`.
 
-Đây **không** phải một synchronous throw của method `loadAsync`. Around advice chỉ catch `InvocationTargetException` của `Method.invoke`; nó không tự biến completion failure thành lỗi ném trước return.
+This is **not** a synchronous throw by `loadAsync`. The around advice only catches `InvocationTargetException` from `Method.invoke`; it does not automatically turn a completion failure into an error thrown before return.
 
-### 10.6. Đường lỗi đồng bộ của `number("BAD")`
+### 10.6. The Synchronous Error Path of `number("BAD")`
 
-Target ném `IllegalArgumentException`. Reflection bọc lỗi trong `InvocationTargetException`. Handler gỡ `getCause()`, log `ADVICE throw number IllegalArgumentException` và ném lại cause. Caller thấy `IllegalArgumentException` kèm message `illegal key`.
+The target throws `IllegalArgumentException`. Reflection wraps the error in `InvocationTargetException`. The handler extracts `getCause()`, logs `ADVICE throw number IllegalArgumentException`, and rethrows the cause. The caller sees `IllegalArgumentException` with message `illegal key`.
 
-Đây là **bảo toàn exception contract**, cũng là một phần của hợp đồng return/outcome. Nếu handler tự ý return `0`, caller sẽ mất khả năng phân biệt lỗi này với `number("ZERO")` hợp lệ.
+This is **exception contract preservation**, which is also part of the return/outcome contract. If the handler arbitrarily returned `0`, the caller would lose the ability to distinguish this error from a valid `number("ZERO")`.
 
-### 10.7. Ba advice cố ý sai
+### 10.7. Three Intentionally Broken Advices
 
-**Sai primitive null:** handler cố ý trả `null` cho `int`; proxy unboxing gặp `NullPointerException`.
+**Broken primitive null:** the handler intentionally returns `null` for `int`; proxy unboxing hits `NullPointerException`.
 
-**Sai primitive wrapper type:** handler trả `String` cho `int`; generated proxy cast thất bại với `ClassCastException`.
+**Broken primitive wrapper type:** the handler returns `String` for `int`; the generated proxy cast fails with `ClassCastException`.
 
-**Sai `Optional` semantics:** handler trả `null` cho `Optional<String>`. Không có cast error ngay tại boundary vì đây là reference type, nên chương trình chứng minh `BAD Optional returned null=true`. Đây vẫn là **vi phạm hợp đồng** nếu API hứa luôn trả `Optional` không-null.
+**Broken `Optional` semantics:** the handler returns `null` for `Optional<String>`. There is no immediate cast error at the boundary because it is a reference type, so the program proves `BAD Optional returned null=true`. This is still a **contract violation** if the API promises to always return a non-null `Optional`.
 
-**Lưu ý giới hạn:** các bad proxies trong demo không gọi target, nên ngoài lỗi kiểu, chúng còn thay đổi side-effect semantics. Chúng được tạo tách biệt chỉ để minh họa vi phạm return contract.
+**Scope note:** the bad proxies in the demo do not call the target, so beyond type errors, they also alter side-effect semantics. They are constructed separately purely to illustrate return contract violations.
 
-### 10.8. Giới hạn của mã runnable
+### 10.8. Limitations of the Runnable Code
 
-- `RealService.pending` chỉ phục vụ **một future pending tại một thời điểm** trong demo tuần tự. Không dùng cấu trúc đó làm job registry production concurrent.
-- Các callbacks chỉ log, chưa có chính sách error handling cho chính instrumentation.
-- Handler không xử lý chi tiết `equals`, `hashCode`, `toString` và các default interface methods; chỉ dùng bốn methods đã công bố.
-- Không có bytecode weaving, pointcut DSL, cache/retry implementation hay kiểm chứng dynamic class loading.
-- Code dùng `Optional<String>`, `CompletableFuture` và reflection theo đúng API Java 17, nhưng không giả định một engine AOP nào có cùng thứ tự advice hay behavior riêng.
-- Mục đích ví dụ là phân biệt **runtime type safety** với **semantic safety**, không chứng minh GC hoặc thread-safe state.
+- `RealService.pending` holds only **one pending future at a time** in this sequential demo. Do not use that structure as a concurrent production job registry.
+- The callbacks only log and lack an error-handling policy for instrumentation itself.
+- The handler does not specifically handle `equals`, `hashCode`, `toString`, or default interface methods; only the four declared methods are exercised.
+- There is no bytecode weaving, pointcut DSL, cache/retry implementation, or dynamic class loading verification.
+- The code uses `Optional<String>`, `CompletableFuture`, and reflection per standard Java 17 APIs, without assuming any AOP engine shares the same advice ordering or specific behavior.
+- The example's purpose is to distinguish **runtime type safety** from **semantic safety**, not to demonstrate GC or thread-safe state.
 
-## 11. Short-circuit, cache hit và chính sách trả kết quả
+## 11. Short-Circuiting, Cache Hits, and Return Policies
 
-Một around advice có thể **không gọi `proceed`** khi cache hit:
+An around advice may **skip calling `proceed`** on a cache hit:
 
 ~~~text
 around:
@@ -635,34 +635,34 @@ around:
     return value
 ~~~
 
-Đây là giả mã. Dù cache trả về một object đúng kiểu, vẫn phải xem:
+This is pseudocode. Even if the cache returns an object of the right type, you must check:
 
-1. Cache key có chứa đủ arguments, type information, tenant và security scope không?
-2. Giá trị đã stale chưa?
-3. Nếu original target return `null` hợp lệ, cache có phân biệt “không có entry” với “entry có null” không?
-4. Nếu target trả mutable object, caller có làm thay đổi cached instance không?
-5. Nếu target có side effects, bỏ qua target có được cho phép không?
-6. Nếu result là stream/future/iterator sống theo invocation, cache handle gốc có an toàn không?
-7. Cache có phân biệt success value với exception hoặc failure state không?
-8. Nếu authorization advice nằm bên trong cache và cache short-circuit, có tạo đường bỏ qua policy không?
+1. Does the cache key include sufficient arguments, type information, tenant, and security scope?
+2. Is the value stale?
+3. If the original target legitimately returns `null`, does the cache distinguish "no entry" from "entry containing null"?
+4. If the target returns a mutable object, can the caller mutate the cached instance?
+5. If the target has side effects, is skipping the target permitted?
+6. If the result is an invocation-scoped stream/future/iterator, is caching the original handle safe?
+7. Does the cache distinguish success values from exceptions or failure states?
+8. If an authorization advice sits inside the cache and the cache short-circuits, does that create a policy bypass path?
 
-### 11.1. Không cache lỗi như giá trị thành công khi chưa có chính sách
+### 11.1. Do Not Cache Errors as Success Values Without Policy
 
-Một API phân biệt `Optional.empty()` với exception lỗi storage; nếu advice cache ghi empty khi gặp exception, những lần sau sẽ thấy “không tồn tại” dù hệ thống chỉ vừa không truy cập được storage. Nếu muốn negative caching, phải định nghĩa rõ trạng thái nào được phép cache, TTL và invalidation.
+An API distinguishes `Optional.empty()` from a storage error exception; if a caching advice stores empty upon catching an exception, subsequent calls will see "does not exist" even though storage was merely unreachable. If negative caching is desired, define explicitly which states may be cached, along with TTL and invalidation.
 
-### 11.2. Không cache resource handle tùy tiện
+### 11.2. Do Not Arbitrarily Cache Resource Handles
 
-Một `InputStream` có thể đã được caller đọc hết/đóng; trả lại cùng stream instance từ cache cho caller tiếp theo thường phá lifecycle. Tương tự, một future đã failed không tự trở thành một task mới chỉ vì caller gọi lại method; caching future có thể cố tình chia sẻ một computation, nhưng phải là hành vi được thiết kế.
+An `InputStream` may already have been read/closed by a caller; returning the same stream instance from cache to a subsequent caller normally breaks its lifecycle. Likewise, a failed future does not magically become a fresh task just because a caller invokes the method again; caching a future may intentionally share a computation, but it must be designed behavior.
 
-### 11.3. Identity và key equality
+### 11.3. Identity and Key Equality
 
-Nếu API hứa singleton-like identity cho một entity, cache có thể chủ đích giữ cùng instance. Nếu API hứa bản sao tách biệt cho mỗi caller, trả cùng mutable instance là sai dù nội dung ban đầu giống nhau.
+If an API promises singleton-like identity for an entity, a cache can intentionally return the same instance. If an API promises an isolated copy for each caller, returning the same mutable instance is wrong even if initial contents are identical.
 
-## 12. Fallback và chuyển đổi lỗi thành giá trị
+## 12. Fallbacks and Converting Errors into Values
 
-Một advice fallback có thể thay exception bằng result. Đó là một **thay đổi hợp đồng**, cần được biện minh.
+A fallback advice can replace an exception with a result. That is a **contract change** and must be justified.
 
-Ví dụ ba mức:
+Three levels illustrated:
 
 ~~~text
 (1) Target returns 0
@@ -676,38 +676,38 @@ Ví dụ ba mức:
        exceptional completion later
 ~~~
 
-Nếu fallback đưa (2) hoặc (3) về `0`, caller mất thông tin khác biệt, trừ khi API **cố ý định nghĩa** fail-closed/default result và đã ghi nhận error bằng kênh khác.
+If a fallback collapses (2) or (3) into `0`, the caller loses the distinction unless the API **explicitly defines** a fail-closed/default result and records the error via another channel.
 
-### 12.1. Phân loại failure trước khi fallback
+### 12.1. Classify Failures Before Falling Back
 
-Một fallback hợp lý có thể áp riêng cho:
-- Lỗi tạm thời từ dependency có kết quả dự phòng được công bố.
-- Cache stale được phép dùng trong một khoảng.
-- Trường hợp giá trị không có nhưng API rõ ràng coi đó là absence hợp lệ.
+A reasonable fallback may apply specifically to:
+- Transient errors from a dependency with a published fallback result.
+- Stale cache permitted within a bounded window.
+- Cases where a value is missing and the API explicitly treats that as valid absence.
 
-Nó không nên ngẫu nhiên bắt mọi `Throwable` và trả default. Những lỗi lập trình, hỏng invariant, authentication failures hoặc commit ambiguities có semantics riêng.
+It should not randomly catch all `Throwable`s and return a default. Programming bugs, invariant corruption, authentication failures, or commit ambiguities carry distinct semantics.
 
-### 12.2. Giữ nguyên cause khi ném lại
+### 12.2. Preserve `cause` When Rethrowing
 
-Nếu advice chỉ log exception rồi rethrow, ưu tiên giữ **type, cause và stack information** theo hợp đồng. Nếu chính sách phải chuyển exception, tài liệu hóa mapping và giữ cause khi phù hợp. Tránh biến một lỗi domain có thể xử lý thành một unchecked generic error vô nghĩa.
+If an advice merely logs an exception and rethrows, prefer preserving **type, cause, and stack information** per the contract. If policy requires translating the exception, document the mapping and preserve `cause` when appropriate. Avoid turning an actionable domain error into a meaningless generic unchecked error.
 
-### 12.3. Checked exceptions qua proxy
+### 12.3. Checked Exceptions Through Proxies
 
-Một interface method khai báo `throws IOException` không đồng nghĩa handler có thể tự ném **bất kỳ checked exception** nào và caller luôn nhận trực tiếp đúng loại ấy. Với JDK dynamic proxy, checked exception không khai báo/không hợp lệ qua method signature có thể được bọc trong `UndeclaredThrowableException`. Cần test thực tế nếu advice biến đổi checked errors.
+An interface method declaring `throws IOException` does not mean a handler can throw **any checked exception** and have the caller receive that exact type directly. With a JDK dynamic proxy, a checked exception not declared/compatible with the method signature may be wrapped in `UndeclaredThrowableException`. Test in practice if advice transforms checked errors.
 
-## 13. Retry: cuối cùng trả đúng giá trị vẫn có thể sai side effects
+## 13. Retries: Eventually Returning the Right Value Can Still Break Side Effects
 
-Giả sử advice retry gọi `proceed()` ba lần cho cùng logical operation và cuối cùng trả `"OK"`. Kiểu `String` hợp lệ, giá trị cuối trông đúng, nhưng có thể đã:
-- Gửi ba thông báo.
-- Ghi ba bản ghi.
-- Tạo nhiều giao dịch.
-- Thực hiện một remote action đã commit trước khi response timeout.
+Suppose a retry advice invokes `proceed()` three times for the same logical operation and finally returns `"OK"`. The `String` type is valid and the final value looks right, yet it may have:
+- Sent three notifications.
+- Inserted three records.
+- Created multiple transactions.
+- Executed a remote action that committed before the response timed out.
 
-Do đó **return contract bao gồm quan hệ giữa result và những tác động được phép**. Chỉ nên retry khi xác định idempotency, attempt boundary, timeout tổng, backoff, loại lỗi được phép thử lại và tác vụ nền có thực sự được hủy hay không.
+Therefore, **the return contract includes the relationship between the result and permitted effects**. Only retry when idempotency, attempt boundaries, overall timeout, backoff, retryable error types, and whether background work is truly cancelled have been established.
 
-### 13.1. Số lượng advice calls thay đổi theo thứ tự
+### 13.1. Advice Call Counts Vary with Ordering
 
-Với chuỗi:
+With the chain:
 
 ~~~text
 Retry(
@@ -717,7 +717,7 @@ Retry(
 )
 ~~~
 
-MetricsAttempt có thể chạy **mỗi attempt**. Với:
+`MetricsAttempt` may run **per attempt**. With:
 
 ~~~text
 MetricsLogical(
@@ -727,53 +727,53 @@ MetricsLogical(
 )
 ~~~
 
-MetricsLogical có thể chạy **một lần cho logical operation**, nếu engine cho phép Retry gọi continuation nhiều lần. Lỗi nội bộ đã được Retry xử lý có thể không thoát ra MetricsLogical; không gán nhầm một success cuối với zero attempt failures.
+`MetricsLogical` may run **once per logical operation**, if the engine allows Retry to invoke the continuation multiple times. Internal errors handled by Retry may never escape to `MetricsLogical`; do not mistake a final success for zero attempt failures.
 
-### 13.2. Retry future khác retry synchronous throw
+### 13.2. Retrying Futures Differs from Retrying Synchronous Throws
 
-Nếu method trả một future trước khi tác vụ lỗi, catch quanh `proceed()` không tự nhận completion failure. Để retry logical async work, cần compose theo future completion, tạo **attempt mới** có chủ đích, không chỉ `join()` lại cùng future đã fail.
+If a method returns a future before the task fails, a `catch` around `proceed()` will not catch completion failures. To retry logical async work, compose on future completion and intentionally create a **new attempt**, rather than merely calling `join()` again on the same failed future.
 
-## 14. `CompletionStage`: kiểu handle không nói hết outcome
+## 14. `CompletionStage`: A Handle Type Does Not Tell the Whole Outcome
 
-Một method:
+A method:
 
 ~~~java
 CompletionStage<Receipt> submitAsync(Order order);
 ~~~
 
-khai báo trả `CompletionStage<Receipt>`. Hợp đồng thường tách hai giai đoạn:
+declares a return type of `CompletionStage<Receipt>`. The contract typically separates two phases:
 
-1. **Invocation outcome:** method có return một stage hay ném lỗi ngay?
-2. **Task outcome:** stage hoàn tất success với `Receipt`, exceptionally, cancellation hoặc timeout?
+1. **Invocation outcome:** did the method return a stage or throw immediately?
+2. **Task outcome:** did the stage complete normally with a `Receipt`, exceptionally, with cancellation, or by timing out?
 
-Một handler around trả **đúng stage object** vẫn có thể là một transparent observer ở method boundary. Nếu muốn quan sát task outcome, nó cần completion hook tương ứng.
+An around handler returning **the exact stage object** can still be a transparent observer at the method boundary. To observe task outcome, it needs an appropriate completion hook.
 
-### 14.1. Stage gốc và stage phụ thuộc không luôn tương đương
+### 14.1. Original Stage and Dependent Stage Are Not Always Equivalent
 
-Trong Java:
+In Java:
 
 ~~~java
-// Mã minh họa: giả định stage và observe(...) đã được định nghĩa.
+// Illustrative code: assumes stage and observe(...) are defined.
 CompletionStage<Receipt> original = stage;
 original.whenComplete((value, failure) -> observe(value, failure));
 return original;
 ~~~
 
-Trong ví dụ này, observer đăng ký một callback và **trả stage gốc**. Method `whenComplete` lại **tạo một dependent stage**; code bỏ qua dependent stage trong minh họa.
+In this example, the observer registers a callback and **returns the original stage**. `whenComplete` itself **creates a dependent stage**; the illustrative code discards that dependent stage.
 
-Nếu đổi thành:
+If changed to:
 
 ~~~java
-// Mã minh họa: return một dependent stage.
+// Illustrative code: returns a dependent stage.
 return stage.whenComplete((value, failure) -> observe(value, failure));
 ~~~
 
-caller nhận **dependent stage**, không phải original. Nếu `observe` ném lỗi, outcome của dependent stage có thể thay đổi theo hợp đồng `whenComplete`. Đây không chỉ là chuyện kiểu vì cả hai cùng là `CompletionStage<Receipt>`; **identity và completion semantics có thể khác**.
+the caller receives the **dependent stage**, not the original. If `observe` throws an error, the dependent stage's outcome can change under `whenComplete` semantics. This is not merely a type question just because both are `CompletionStage<Receipt>`; **identity and completion semantics can differ**.
 
-### 14.2. `handle` có thể chuyển failure thành success
+### 14.2. `handle` Can Turn Failure into Success
 
 ~~~java
-// Mã minh họa.
+// Illustrative code.
 return stage.handle((value, failure) -> {
     if (failure != null) {
         return fallbackReceipt;
@@ -782,49 +782,49 @@ return stage.handle((value, failure) -> {
 });
 ~~~
 
-Đây là một transformation có chủ đích. Nếu nghiệp vụ cho phép fallback, cần công bố nghĩa của `fallbackReceipt`; nếu không, nó che failure. Ngoài ra, generic inference phải bảo đảm result type và mọi code paths cùng thuộc hợp đồng `Receipt`.
+This is an intentional transformation. If the business allows fallback, publish the meaning of `fallbackReceipt`; otherwise, it hides failures. Additionally, generic type inference must ensure the result type and all code paths conform to the `Receipt` contract.
 
-### 14.3. Không block để “biến async thành sync” khi chưa được phép
+### 14.3. Do Not Block to "Turn Async into Sync" Without Permission
 
-Một advice gọi `stage.toCompletableFuture().join()` chỉ để lấy result rồi trả value có thể:
-- Block thread không được phép block.
-- Phá latency và scheduling của caller.
-- Biến lỗi future thành `CompletionException` đồng bộ.
-- Không khớp declared return type nếu method vẫn khai báo `CompletionStage<T>`.
-- Gây deadlock trong mô hình event loop hoặc pool cạn thread.
+An advice calling `stage.toCompletableFuture().join()` merely to extract the result and return the value can:
+- Block threads that must not be blocked.
+- Break caller latency and scheduling expectations.
+- Turn future failures into synchronous `CompletionException`s.
+- Mismatch the declared return type if the method still declares `CompletionStage<T>`.
+- Cause deadlocks in event-loop models or exhausted thread pools.
 
-Nếu API đã hứa async handle, một advice quan sát thuần không nên tự biến nó thành synchronous wait.
+If an API promises an async handle, a purely observational advice should not convert it into a synchronous wait.
 
-### 14.4. Cancellation và timeout
+### 14.4. Cancellation and Timeouts
 
-Đổi future gốc thành dependent stage có thể làm **cancellation propagation** khác đi tùy abstraction. Cancel handle không tự bảo đảm worker I/O đã ngừng. Nếu caller có quyền cancel, time out, hoặc so identity của handle, một replacement cần được thiết kế theo hợp đồng đầy đủ chứ không chỉ generic type.
+Replacing the original future with a dependent stage can alter **cancellation propagation** depending on the abstraction. Cancelling a handle does not automatically guarantee worker I/O has stopped. If callers are permitted to cancel, time out, or compare handle identity, a replacement must be designed for the full contract rather than just the generic type.
 
-## 15. Stream, iterator, publisher: return type còn là giao thức sử dụng
+## 15. Streams, Iterators, Publishers: Return Types Are Also Usage Protocols
 
-Một method `Stream<Row> streamRows()` không nhất thiết tính toàn bộ dữ liệu trước khi return. Một `Iterator<T>` chỉ cung cấp phần tử khi caller gọi `next()`. Một publisher có thể lazy, chạy khi có subscriber/demand.
+A method `Stream<Row> streamRows()` does not necessarily compute all data before returning. An `Iterator<T>` provides elements only as the caller invokes `next()`. A publisher may be lazy, executing only when subscribed to with demand.
 
-### 15.1. Không tiêu thụ result chỉ để log
+### 15.1. Do Not Consume a Result Just to Log It
 
-Một advice muốn log “toàn bộ rows trả về” rồi tự thực thi terminal operation trên `Stream` có thể **tiêu thụ stream**, khiến caller không thể duyệt lại. Nó có thể giữ resource hoặc làm thay đổi side effects. Tương tự gọi `Iterator.next()` để kiểm tra có dữ liệu có thể làm mất phần tử đầu.
+An advice wanting to log "all returned rows" that executes a terminal operation on a `Stream` can **consume the stream**, preventing the caller from traversing it. It may also hold resources or alter side effects. Similarly, calling `Iterator.next()` to check if data exists can drop the first element.
 
-### 15.2. Biến stream thành list làm đổi semantics
+### 15.2. Converting a Stream to a List Changes Semantics
 
-Nếu advice gọi `toList()` rồi tạo stream mới:
-- Lazy có thể thành eager.
-- Bộ nhớ tiêu thụ khác.
-- Timing và exception xuất hiện tại thời điểm khác.
-- Resource close semantics có thể khác.
-- Trật tự và parallel behavior có thể khác.
+If an advice calls `toList()` and creates a new stream:
+- Lazy becomes eager.
+- Memory consumption changes.
+- Timing and exceptions occur at different points.
+- Resource close semantics may differ.
+- Ordering and parallel behavior may differ.
 
-Chỉ làm nếu đó là transformation được API cho phép và có test.
+Only do this if it is a transformation permitted by the API and tested.
 
-### 15.3. Publisher không có một return value duy nhất
+### 15.3. Publishers Do Not Have a Single Return Value
 
-Publisher có thể phát nhiều values, onComplete/onError hoặc cancellation. Around advice chỉ bao method tạo publisher chưa chắc bao toàn bộ subscription lifecycle. Muốn bảo toàn contract phải tính cả số lần subscribe, backpressure, ordering, terminal signals và resource cleanup.
+A publisher can emit multiple values, `onComplete`/`onError`, or cancellation. An around advice wrapping only the publisher-creation method does not necessarily wrap the entire subscription lifecycle. Preserving the contract requires accounting for subscription counts, backpressure, ordering, terminal signals, and resource cleanup.
 
-## 16. Thứ tự nhiều aspect và ý nghĩa result
+## 16. Multi-Aspect Ordering and Result Semantics
 
-Hai around advices có thể tương tác:
+Two around advices can interact:
 
 ~~~text
 Normalize(
@@ -834,7 +834,7 @@ Normalize(
 )
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Cache(
@@ -844,252 +844,252 @@ Cache(
 )
 ~~~
 
-Nếu Normalize thay đổi result, vị trí của Cache quyết định nó giữ **raw value** hay **normalized value**. Nếu cache key phụ thuộc arguments đã biến đổi hoặc identity của principal, còn nhiều ràng buộc nữa.
+If `Normalize` transforms the result, `Cache`'s position determines whether it stores the **raw value** or the **normalized value**. If the cache key depends on transformed arguments or principal identity, further constraints apply.
 
-### 16.1. Authorization trước short-circuit
+### 16.1. Authorization Before Short-Circuiting
 
-Nếu một cache advice ngoài trả ngay mà không vào authorization advice bên trong, chính sách quyền có thể bị skip. Không được kết luận một ordering đủ đảm bảo bảo mật nếu caller có đường bypass proxy/target; cần trusted boundary và test.
+If an outer cache advice returns immediately without entering an inner authorization advice, the permission policy can be skipped. Do not conclude that one ordering guarantees security if callers have a path to bypass the proxy/target; a trusted boundary and tests are required.
 
-### 16.2. Exception mapping và logging
+### 16.2. Exception Mapping and Logging
 
-Nếu một advice trong chuyển exception `E` thành fallback value, advice ngoài nhận **normal return**. Một after-throwing của tầng ngoài không tự thấy `E`. Nếu hệ thống cần metric attempt failures, phải thu ở vị trí còn quan sát được lỗi gốc.
+If an inner advice turns exception `E` into a fallback value, outer advices receive a **normal return**. An outer after-throwing advice will not automatically see `E`. If the system needs attempt-failure metrics, collect them at a point where the original error is still observable.
 
-### 16.3. Giữ logical outcome nhất quán
+### 16.3. Keeping Logical Outcomes Consistent
 
-Khi nhiều advice cùng biến đổi result, cần thiết lập thứ tự tường minh, đơn vị success/failure, và chính sách ai có quyền sửa:
+When multiple advices transform results, establish explicit ordering, units of success/failure, and policies on who may modify:
 - Result normalization.
-- Cache.
+- Caching.
 - Retry/fallback.
 - Security masking.
 - Auditing.
 - Metrics/tracing.
 
-Một pipeline biến đổi mà mỗi advice nghĩ mình là “observer” rất dễ tạo semantics không dự đoán được.
+A transformation pipeline where every advice thinks it is an "observer" easily produces unpredictable semantics.
 
-## 17. Thiết kế contract cho advice quan sát thuần
+## 17. Designing Contracts for Purely Observational Advice
 
-Một **transparent observer** có thể được đánh giá theo các invariant sau:
+A **transparent observer** can be evaluated against the following invariants:
 
-1. **Return identity:** nếu target trả object `R`, advice trả đúng `R` trừ khi API cho phép tạo equivalent wrapper.
-2. **Primitive value:** giữ nguyên `0`, `false`, negative values và mọi sentinel hợp lệ.
-3. **Nullability:** giữ `null` nếu đó là result hợp lệ; không tự chèn `null` vào API hứa non-null.
-4. **Reference content:** không mutate result/arguments ngoài mục tiêu quan sát.
-5. **Exceptional behavior:** không tự swallow, map hoặc che lỗi gốc nếu không được phép.
-6. **Execution count:** gọi continuation đúng một lần nếu observer không có chức năng skip/retry.
-7. **Temporal behavior:** không biến future/stream lazy thành synchronous/eager ngoài ý định.
-8. **Ownership:** không đóng result resource trước khi caller dùng xong.
-9. **Thread/context:** không giữ request context lâu vô hạn; dọn scope đúng khi throw/return.
-10. **Instrumentation failure:** chính sách rõ khi logger/metric sink lỗi; không vô tình thay outcome của nghiệp vụ.
-11. **Security/privacy:** không log dữ liệu nhạy cảm chỉ để ghi kiểu/giá trị.
-12. **Concurrency:** không giữ `lastResult` hoặc `startTime` trong shared mutable field gây race.
-13. **Performance:** không deep-copy/serialize toàn object graph nếu chỉ cần một metric.
-14. **Engine contract:** kiểm tra kiểu advice được phép thay result và những method/join point nó thực sự nhận.
+1. **Return identity:** if the target returns object `R`, the advice returns the exact `R` unless the API permits an equivalent wrapper.
+2. **Primitive values:** preserve `0`, `false`, negative values, and all valid sentinels.
+3. **Nullability:** preserve `null` if valid; do not inject `null` into an API promising non-null.
+4. **Reference contents:** do not mutate results/arguments beyond observational goals.
+5. **Exceptional behavior:** do not swallow, map, or mask original errors unless permitted.
+6. **Execution count:** invoke continuation exactly once if the observer has no skip/retry responsibility.
+7. **Temporal behavior:** do not unintentionally convert lazy futures/streams into synchronous/eager execution.
+8. **Ownership:** do not close result resources before the caller finishes using them.
+9. **Thread/context:** do not retain request context indefinitely; clean up scopes properly on throw/return.
+10. **Instrumentation failures:** explicit policy when logger/metric sinks fail; do not accidentally alter business outcomes.
+11. **Security/privacy:** do not log sensitive data merely to record types/values.
+12. **Concurrency:** do not store `lastResult` or `startTime` in shared mutable fields causing races.
+13. **Performance:** do not deep-copy/serialize entire object graphs just to record a single metric.
+14. **Engine contract:** verify which advice kinds are permitted to replace results and which methods/join points they actually intercept.
 
-### 17.1. Một observer không nhất thiết tuyệt đối “không có side effect”
+### 17.1. An Observer Is Not Strictly "Side-Effect-Free"
 
-Logging và metrics vốn là side effects quan sát. Cụm “transparent” ở đây nghĩa là **không cố tình đổi outcome/side effects nghiệp vụ theo hợp đồng đã công bố**. Vẫn phải xử lý rủi ro log I/O blocking, privacy, exception do instrumentation và resource usage.
+Logging and metrics are observational side effects. "Transparent" here means **not intentionally altering business outcomes or business side effects under the published contract**. You must still handle risks of blocking log I/O, privacy, instrumentation exceptions, and resource usage.
 
-### 17.2. Nếu cần thay result, công bố transformation rõ
+### 17.2. When Results Must Change, Publish the Transformation Explicitly
 
-Một advice thay result nên có hợp đồng riêng:
-- Điều kiện được thay.
-- Mapping từ original → transformed.
-- Cách xử lý `null`, absence, exception.
+A result-transforming advice should have its own contract:
+- Conditions under which modification occurs.
+- Mapping from original -> transformed.
+- Handling of `null`, absence, and exceptions.
 - Identity/mutability/ordering.
 - Async/cancellation/stream lifecycle.
-- Failure path khi transformation tự lỗi.
-- Testing chứng minh caller nhận đúng semantics.
+- Failure path when the transformation itself fails.
+- Tests proving callers receive the right semantics.
 
-## 18. Kiểm thử: không chỉ assert kiểu trả về
+## 18. Testing: Do Not Assert Only Return Types
 
-### 18.1. Ma trận test cơ bản
+### 18.1. Basic Test Matrix
 
-| Nhóm | Target | Expected từ observer | Lỗi cần phát hiện |
+| Category | Target | Expected from Observer | Bug to Catch |
 | --- | --- | --- | --- |
-| Primitive zero | `int 0` | Caller nhận `0`. | Thay bằng null hoặc default khác. |
-| Primitive false | `boolean false` | Caller nhận `false`. | Coi false là lỗi và throw. |
-| Primitive negative | `int -1` hợp lệ theo domain | Caller nhận `-1`. | Tự normalize thành 0. |
-| Primitive wrong wrapper | `int` nhưng handler trả `String` | Test xác nhận proxy báo type error. | Tin rằng `"7"` tự cast thành int. |
-| Nullable reference | `null` được phép | Giữ null. | Thay thành empty string trái contract. |
-| Non-null Optional | `Optional.empty()` | Giữ Optional object, không null. | Trả null rồi lỗi về sau. |
-| Generic collection | `List<String>` | Giữ kiểu phần tử, thứ tự và mutability. | Raw list chứa Integer. |
-| Identity-sensitive | Trả object dùng chung | Giữ same instance nếu API hứa. | Tạo copy khác identity. |
-| Defensive-copy API | Trả bản sao | Vẫn không lộ internal mutable reference. | Advice trả state gốc. |
-| Void | Side effect rồi normal return | Không invent result hay skip side effect. | Nuốt lỗi hoặc bỏ qua target. |
-| Sync exception | Target throw loại E | Caller thấy E theo contract. | Swallow/map vô cớ. |
-| Async pending | Trả stage còn pending | Caller nhận handle đúng, chưa báo task success. | Chặn join hoặc kết luận success sớm. |
-| Async exceptional | Stage fail sau return | Callback quan sát lỗi; caller nhận failure. | Biến failure thành fake success. |
-| Async identity | Stage original được hứa | Giữ original khi observer. | Trả dependent stage sai contract. |
-| Short-circuit cache | Có cached value hợp lệ | Không chạy target theo policy, value đúng. | Cache sai key/identity/permissions. |
-| Retry | Nhiều attempts | Kết quả cuối và side effects theo policy. | Lặp tác dụng không idempotent. |
-| Stream/publisher | Lazy resource | Giữ thứ tự/lifecycle/terminal signals. | Advice tiêu thụ trước caller. |
+| Primitive zero | `int 0` | Caller receives `0`. | Replaced with null or another default. |
+| Primitive false | `boolean false` | Caller receives `false`. | Treated false as error and threw. |
+| Primitive negative | Domain-valid `int -1` | Caller receives `-1`. | Normalized to 0. |
+| Primitive wrong wrapper | `int` but handler returns `String` | Test verifies proxy reports type error. | Believing `"7"` auto-casts to int. |
+| Nullable reference | Allowed `null` | Preserves null. | Replaced with empty string against contract. |
+| Non-null Optional | `Optional.empty()` | Preserves Optional object, not null. | Returned null causing later failure. |
+| Generic collection | `List<String>` | Preserves element types, order, and mutability. | Raw list containing Integer. |
+| Identity-sensitive | Returns shared object | Preserves same instance if API promises. | Created copy breaking identity. |
+| Defensive-copy API | Returns copy | Still does not expose internal mutable reference. | Advice returned original state. |
+| Void | Side effect then normal return | Does not invent result or skip side effect. | Swallowed error or skipped target. |
+| Sync exception | Target throws type E | Caller sees E per contract. | Arbitrary swallow/mapping. |
+| Async pending | Returns pending stage | Caller receives right handle, does not report task success. | Blocked on join or declared early success. |
+| Async exceptional | Stage fails after return | Callback observes error; caller sees failure. | Turned failure into fake success. |
+| Async identity | Original stage promised | Preserves original in observer. | Returned dependent stage against contract. |
+| Short-circuit cache | Valid cached value exists | Skips target per policy, value right. | Wrong cache key/identity/permissions. |
+| Retry | Multiple attempts | Final result and side effects per policy. | Repeated non-idempotent effects. |
+| Stream/publisher | Lazy resource | Preserves order/lifecycle/terminal signals. | Advice consumed before caller. |
 
-### 18.2. Test với cùng input hai đường gọi
+### 18.2. Testing Both Call Paths with the Same Input
 
-Nếu có một proxy/decorator và target gốc, test so sánh:
-- Result của `target.method(args)`.
-- Result của `proxy.method(args)`.
-- Exception/cause nếu target throw.
-- Số lần target side effects xảy ra.
-- Nếu contract yêu cầu identity, dùng `==`; nếu yêu cầu value equivalence, kiểm `equals` và semantic constraints.
+When comparing a proxy/decorator and the raw target, tests should compare:
+- Result of `target.method(args)`.
+- Result of `proxy.method(args)`.
+- Exception/cause if the target throws.
+- How many times target side effects occurred.
+- If the contract requires identity, check `==`; if it requires value equivalence, check `equals` and semantic constraints.
 
-Đối với cache/retry policy cố ý làm khác target, thay vì so tất cả bằng nhau, ghi **expected transformation** rõ theo từng nhánh.
+For cache/retry policies intentionally differing from the raw target, encode **expected transformations** per branch instead of expecting everything to match.
 
-### 18.3. Test golden path chưa đủ
+### 18.3. Happy-Path Tests Are Not Enough
 
-Một advice có thể pass với giá trị `7` nhưng fail với `0`, `null`, empty collection, exception hoặc future exceptional. Cần test **điểm biên** và negative cases.
+An advice may pass with `7` yet fail with `0`, `null`, an empty collection, an exception, or an exceptional future. Test **boundary values** and negative cases.
 
-### 18.4. Property-based/metamorphic tests
+### 18.4. Property-Based / Metamorphic Tests
 
-Nếu observer phải trong suốt, có thể kiểm tra trên nhiều inputs:
-- Khi target return bình thường, proxy return cùng value/reference theo policy.
-- Khi target throw, proxy truyền cùng exception type/cause.
-- Target được gọi đúng một lần.
-- Advice không mutate arguments hoặc result.
-- Nullable/generic contract được giữ.
+If an observer must be transparent, verify across diverse inputs:
+- When the target returns normally, the proxy returns the same value/reference per policy.
+- When the target throws, the proxy propagates the same exception type/cause.
+- The target is invoked exactly once.
+- The advice mutates neither arguments nor result.
+- Nullable/generic contracts hold.
 
-Nếu targets có nondeterminism (thời gian, random, network), dùng controlled doubles thay vì so hai lời gọi thật có thể có side effects khác nhau.
+If targets are nondeterministic (time, randomness, network), use controlled test doubles rather than comparing two real calls that may differ in side effects.
 
-### 18.5. Concurrency và async tests
+### 18.5. Concurrency and Async Tests
 
-Dùng `CompletableFuture` chưa hoàn tất rồi tự `complete`/`completeExceptionally` để test chính xác method-return và task-completion. Với threads, dùng synchronization primitives thay `Thread.sleep` đoán thời gian. Đảm bảo completion callback không giữ raw request/args lâu hơn nhu cầu, không trộn result của invocation A với B.
+Use uncompleted `CompletableFuture` instances and manually `complete`/`completeExceptionally` to test method-return vs. task-completion precisely. For threads, use synchronization primitives instead of `Thread.sleep` guesses. Ensure completion callbacks do not retain raw requests/args longer than needed and do not mix results between invocation A and B.
 
-## 19. Lỗi phổ biến khi xử lý result trong advice
+## 19. Common Mistakes When Handling Results in Advice
 
-**“Chỉ cần return cùng kiểu Java là an toàn.”** Sai. Có thể phá nullability, sentinel, identity, side effects và error meaning.
+**"Simply returning the same Java type is safe."** False. It can break nullability, sentinels, identity, side effects, and error semantics.
 
-**“Primitive int có thể được thay bằng null khi không có dữ liệu.”** Sai đối với JVM return primitive của proxy; unboxing null có thể gây NPE.
+**"A primitive `int` can be replaced with `null` when there is no data."** False for JVM primitive returns through proxies; unboxing `null` throws NPE.
 
-**“Trả String `"7"` cho method int là Java tự đổi kiểu.”** Sai trong JDK dynamic proxy; có thể ClassCastException.
+**"Returning `String` `"7"` for an `int` method makes Java auto-convert it."** False in JDK dynamic proxies; throws `ClassCastException`.
 
-**“`Optional.empty()` và null là như nhau.”** Sai. Optional là abstraction có hợp đồng không-null tùy API, null có thể phá caller.
+**"`Optional.empty()` and `null` are the same."** False. `Optional` is an abstraction with a non-null contract depending on the API; `null` breaks callers.
 
-**“Method trả Optional mà gặp exception thì trả empty cho đơn giản.”** Không nếu exception nghĩa là kết quả chưa biết do storage failure.
+**"When an `Optional`-returning method hits an exception, just return empty for simplicity."** Not if the exception means the result is unknown due to storage failure.
 
-**“Void nghĩa là không có việc gì để bảo toàn.”** Sai. Side effects và exception contract vẫn tồn tại.
+**"`void` means there is nothing to preserve."** False. Side effects and the exception contract still exist.
 
-**“Một `List<String>` luôn được runtime kiểm tra từng phần tử ngay khi proxy return.”** Sai; type erasure có thể đẩy lỗi tới lúc đọc phần tử.
+**"A `List<String>` always gets every element type-checked at runtime when the proxy returns."** False; type erasure can defer the error until an element is read.
 
-**“Result `equals()` nhau nghĩa là việc đổi reference luôn vô hại.”** Sai nếu identity, mutability hoặc ownership có ý nghĩa.
+**"Results being `equals()` means swapping the reference is harmless."** False if identity, mutability, or ownership matters.
 
-**“Advice trả chính result reference thì không thể đổi dữ liệu.”** Sai nếu advice đã mutate object trước return.
+**"An advice returning the exact result reference cannot change the data."** False if the advice mutated the object before returning it.
 
-**“Dùng `join()` trên future trong around sẽ luôn an toàn.”** Không; có thể block, deadlock hoặc đổi thời điểm lỗi.
+**"Calling `join()` on a future inside around advice is always safe."** No; it can block, deadlock, or shift failure timing.
 
-**“Stage gốc và stage từ `whenComplete` luôn có cùng hợp đồng.”** Không mặc định; callback error và identity có thể khác.
+**"The original stage and the stage from `whenComplete` always have the same contract."** Not by default; callback errors and identity may differ.
 
-**“After-returning cho phép thay return bằng cách gán một biến local.”** Không phải mọi engine đều có semantics đó.
+**"After-returning allows changing the return value by assigning a local variable."** Not every engine has those semantics.
 
-**“Bắt mọi lỗi rồi return `0` là bảo toàn kiểu.”** Có thể hợp kiểu nhưng thay lỗi thành false success.
+**"Catching all errors and returning `0` preserves types."** It may satisfy the type while turning errors into false success.
 
-**“Cache hit được phép skip mọi advice bên trong.”** Về cơ chế có thể skip; về bảo mật/semantics phải bảo đảm policy không bị bypass.
+**"A cache hit can skip all inner advices harmlessly."** Mechanically it may skip them; for security/semantics, ensure policies are not bypassed.
 
-**“Retry chỉ ảnh hưởng thời gian chờ.”** Sai; có thể lặp side effects và thay số invocation.
+**"Retry only affects wait time."** False; it can repeat side effects and change invocation counts.
 
-**“Stream chỉ là một List lười, đọc thử để log cũng được.”** Không; có thể tiêu thụ stream và làm hỏng lifecycle.
+**"A `Stream` is just a lazy `List`, fine to peek at for logging."** No; doing so can consume the stream and break its lifecycle.
 
-**“Một lần pass integration test chứng minh AOP tương thích mọi caller.”** Không; còn direct-target bypass, self-invocation, overload, generic bridges và classloader/pointcut scopes.
+**"One passing integration test proves AOP is compatible with all callers."** No; direct-target bypasses, self-invocation, overloads, generic bridges, and classloader/pointcut scopes remain.
 
-## 20. Bài tập vận dụng và đáp án
+## 20. Applied Exercises and Answers
 
-### Bài 1 — Giá trị `0`
+### Exercise 1 — The Value `0`
 
-`countActive()` trả `0` khi không có mục nào hoạt động. Around advice trả `null` để biểu diễn “không có dữ liệu”. Có đúng không?
+`countActive()` returns `0` when no items are active. An around advice returns `null` to represent "no data". Is that valid?
 
-**Đáp án:** Không. Method trả primitive int; trong JDK proxy có thể NPE do unboxing. Quan trọng hơn, `0` là **giá trị hợp lệ** phải được giữ.
+**Answer:** No. The method returns primitive `int`; in a JDK proxy this can cause NPE during unboxing. More importantly, `0` is a **valid value** that must be preserved.
 
-### Bài 2 — Che lỗi bằng `false`
+### Exercise 2 — Masking Errors with `false`
 
-`boolean isAuthorized()` ném exception vì permission service không khả dụng. Advice bắt lỗi rồi trả `false`. Điều gì thay đổi?
+`boolean isAuthorized()` throws an exception because the permission service is unavailable. An advice catches it and returns `false`. What changed?
 
-**Đáp án:** Trả `false` có thể biểu diễn từ chối có căn cứ, còn exception nghĩa là không xác minh được. Đó là mapping policy phải có chủ đích, không phải observer transparent.
+**Answer:** Returning `false` may represent an authoritative denial, whereas the exception meant authorization could not be verified. That is an intentional policy mapping, not a transparent observer.
 
-### Bài 3 — `Optional` và mất dữ liệu
+### Exercise 3 — `Optional` and Data Loss
 
-Một `Optional<Account>` được trả từ DB, DB lỗi nhưng advice return `Optional.empty()`. Caller có thể làm sai điều gì?
+An `Optional<Account>` is queried from a DB; the DB fails, yet the advice returns `Optional.empty()`. What mistake can the caller make?
 
-**Đáp án:** Caller tưởng tài khoản không tồn tại và thực hiện thao tác tạo mới hoặc xử lý sai khác. Phải phân biệt absence với inability-to-query.
+**Answer:** The caller assumes the account does not exist and proceeds to create a new account or take other wrong action. Absence must be distinguished from inability to query.
 
-### Bài 4 — Raw list
+### Exercise 4 — Raw List
 
-Advice trả `List<Integer>` qua interface khai báo `List<String>` bằng raw cast. Tại sao caller có thể chỉ lỗi khi đọc phần tử?
+An advice returns `List<Integer>` through an interface declaring `List<String>` via a raw cast. Why might the caller only fail when reading an element?
 
-**Đáp án:** Java generics erasure; cast container không bảo đảm kiểm từng element.
+**Answer:** Java generics erasure; casting the container does not enforce element-level type checks.
 
-### Bài 5 — Identity
+### Exercise 5 — Identity
 
-Method hứa trả cùng một token object cho các lời gọi; advice clone object mỗi lần. Kiểu có đúng không và hợp đồng ra sao?
+A method promises to return the exact same token object across calls; an advice clones the object each time. Is the type right, and what happens to the contract?
 
-**Đáp án:** Kiểu có thể đúng nhưng identity promise bị phá. Cần bảo toàn same reference nếu được API yêu cầu.
+**Answer:** The type may be right, yet the identity promise is broken. Preserve the same reference when required by the API.
 
-### Bài 6 — Void method bị skip
+### Exercise 6 — Skipped `void` Method
 
-Một advice cache thấy method return void nên quyết định không gọi `proceed`. Rủi ro?
+A cache advice sees a `void` return type and decides not to call `proceed`. What is the risk?
 
-**Đáp án:** Side effect của method có thể bị bỏ qua hoàn toàn; return type void không làm side effects trở nên tùy chọn.
+**Answer:** The method's side effects may be skipped completely; a `void` return type does not make side effects optional.
 
-### Bài 7 — Two futures
+### Exercise 7 — Two Futures
 
-Một handler đăng ký `whenComplete` rồi trả **dependent stage** thay stage gốc, callback đôi khi ném lỗi. Tại sao caller có thể thấy outcome khác?
+A handler registers `whenComplete` and returns the **dependent stage** instead of the original stage, and the callback occasionally throws. Why might the caller observe a different outcome?
 
-**Đáp án:** Dependent stage có thể exceptional do callback; dù generic return type giống nhau, stage identity và completion semantics khác.
+**Answer:** The dependent stage can complete exceptionally due to the callback; despite identical generic return types, stage identity and completion semantics differ.
 
-### Bài 8 — Synchronous vs asynchronous failure
+### Exercise 8 — Synchronous vs. Asynchronous Failure
 
-Method async trả future bình thường rồi future fail sau 1 giây. After-throwing dành cho invocation method có tự nhận lỗi đó không?
+An async method returns a future normally, and the future fails 1 second later. Does an after-throwing advice on the method invocation automatically observe that failure?
 
-**Đáp án:** Không. Method invocation đã return handle bình thường; cần quan sát completion nếu muốn thấy lỗi task.
+**Answer:** No. The method invocation already returned the handle normally; completion must be observed to see task errors.
 
-### Bài 9 — Retry “thành công”
+### Exercise 9 — "Successful" Retry
 
-Advice retry ghi dữ liệu hai lần vì lần đầu response timeout sau commit. Caller cuối nhận OK. Type/result đã bảo toàn toàn bộ contract chưa?
+A retry advice writes data twice because the first attempt timed out on response after committing. The caller eventually receives OK. Did the type/result preserve the entire contract?
 
-**Đáp án:** Không chắc; có thể duplicate side effects. Cần idempotency/transaction guarantees.
+**Answer:** Not necessarily; duplicate side effects may have occurred. Idempotency/transaction guarantees are needed.
 
-### Bài 10 — Stream log
+### Exercise 10 — Stream Logging
 
-Advice nhận `Stream<Order>`, gọi `count()` rồi return stream gốc. Caller gọi terminal operation sau. Rủi ro gì?
+An advice receives `Stream<Order>`, calls `count()` to log, and returns the original stream. The caller then invokes a terminal operation. What is the risk?
 
-**Đáp án:** Stream đã bị tiêu thụ, thường không thể dùng terminal operation lần hai. Advice cần quan sát mà không tiêu thụ pipeline, hoặc dùng abstraction được thiết kế rõ.
+**Answer:** The stream has already been consumed and normally cannot undergo a second terminal operation. The advice must observe without consuming the pipeline, or use a properly designed abstraction.
 
-### Bài 11 — Fallback checked exception
+### Exercise 11 — Fallback Checked Exception
 
-Interface method khai `throws IOException`, handler tự ném một checked exception khác không khai báo. Có bảo đảm caller thấy trực tiếp loại mới không?
+An interface method declares `throws IOException`, and a handler throws a different undeclared checked exception. Is the caller guaranteed to see the new type directly?
 
-**Đáp án:** Không với JDK dynamic proxy; có thể xuất hiện `UndeclaredThrowableException`. Checked error mapping phải theo method signature/proxy contract.
+**Answer:** Not with a JDK dynamic proxy; `UndeclaredThrowableException` may appear. Checked error mapping must conform to the method signature/proxy contract.
 
-### Bài 12 — Mutation dù cùng reference
+### Exercise 12 — Mutation Despite Same Reference
 
-Around advice nhận `List<String>`, gọi `clear()` rồi return chính list đó. Có phải transparent observer vì `return original`?
+An around advice receives `List<String>`, calls `clear()`, and returns that same list. Is it a transparent observer because it executed `return original`?
 
-**Đáp án:** Không. State của result đã bị thay đổi; cùng identity không có nghĩa cùng semantic value.
+**Answer:** No. The result's state was altered; same identity does not mean same semantic value.
 
-## 21. Checklist trước khi triển khai advice thao tác với result
+## 21. Checklist Before Implementing Result-Handling Advice
 
-1. **Signature:** Method declared return type là gì: primitive, reference, void, generic, future hay stream?
-2. **Type validation:** Engine/proxy kiểm tra runtime cast/unboxing ở đâu?
-3. **Nullability:** `null` hợp lệ không, Optional/Result có nghĩa riêng không?
-4. **Domain meaning:** `0`, `false`, empty, sentinel và absence được định nghĩa ra sao?
-5. **Failure:** Exception là state khác return value không, có nguyên nhân cần giữ không?
-6. **Identity:** Caller cần same instance, snapshot, defensive copy hay chỉ value equivalence?
-7. **Mutability:** Advice có mutate arguments/result hay thay ordering của collection không?
-8. **Execution count:** Advice có skip hoặc retry khiến side effects thay đổi không?
-9. **Cache:** Key đầy đủ, security scope/tenant, TTL và ownership có đúng không?
-10. **Async:** Method return-handle và task completion có phân biệt không?
-11. **Future stage:** Caller nhận original hay dependent stage; cancellation/callback failure thế nào?
-12. **Lazy result:** Stream/publisher/iterator có bị tiêu thụ trước caller không?
-13. **Resources:** Ai sở hữu handle; khi nào được close/dispose?
-14. **Exception mapping:** Có vô tình thay checked type hoặc cause không?
-15. **Ordering:** Các advice khác có transform result/failure trước hoặc sau advice này không?
-16. **Interception:** Caller có thể bypass proxy hoặc join point nằm ngoài weaving scope không?
-17. **Privacy:** Có log raw result chứa dữ liệu nhạy cảm không?
-18. **Thread safety:** Result/context có bị giữ trong shared aspect field không?
-19. **Performance:** Có deep-copy/serialize/block I/O chỉ để quan sát không?
-20. **QA:** Có test zero/false/null/empty, error, generic, identity, cache hit, async và stream?
-21. **Production evidence:** Có integration tests với đúng engine/JDK/classloader và artifact được triển khai không?
+1. **Signature:** What is the method's declared return type—primitive, reference, void, generic, future, or stream?
+2. **Type validation:** Where does the engine/proxy perform runtime casts or unboxing?
+3. **Nullability:** Is `null` allowed, and do `Optional`/`Result` carry specific meanings?
+4. **Domain meaning:** How are `0`, `false`, empty, sentinels, and absence defined?
+5. **Failure:** Are exceptions distinct from return values, and must causes be preserved?
+6. **Identity:** Does the caller expect the same instance, a snapshot, a defensive copy, or only value equivalence?
+7. **Mutability:** Does the advice mutate arguments/results or change collection ordering?
+8. **Execution count:** Does the advice skip or retry, changing side effects?
+9. **Cache:** Are keys complete with security scope/tenant, TTL, and ownership?
+10. **Async:** Are method-return handles distinguished from task completion?
+11. **Future stage:** Does the caller receive the original or a dependent stage; what about cancellation and callback errors?
+12. **Lazy results:** Could streams/publishers/iterators be consumed before the caller uses them?
+13. **Resources:** Who owns the handle, and when is it closed/disposed?
+14. **Exception mapping:** Are checked types or causes accidentally altered?
+15. **Ordering:** Do other advices transform results/failures before or after this advice?
+16. **Interception:** Can callers bypass the proxy, or is the join point outside weaving scope?
+17. **Privacy:** Are raw results containing sensitive data being logged?
+18. **Thread safety:** Are results/context stored in shared aspect fields?
+19. **Performance:** Is deep copying, serialization, or blocking I/O occurring purely for observation?
+20. **QA:** Are zero/false/null/empty, error, generic, identity, cache hit, async, and stream cases tested?
+21. **Production evidence:** Are there integration tests with the actual engine/JDK/classloader and deployed artifact?
 
-## Kết luận
+## Conclusion
 
-Trong AOP, **bảo toàn kiểu trả về** là yêu cầu tối thiểu để caller tiếp tục sử dụng method theo chữ ký, nhưng **bảo toàn ý nghĩa giá trị trả về** mới là yêu cầu đầy đủ của hợp đồng. Một advice có thể sai dù return đúng generic container, đúng class, hoặc đúng primitive wrapper: nó vẫn có thể che exception, biến `Optional.empty()` thành `null`, phá identity/mutability, làm mất side effect, tiêu thụ stream, hoặc thay future gốc bằng một dependent stage có lifecycle khác.
+In AOP, **preserving return types** is the minimum bar for callers to keep invoking methods according to their signatures, whereas **preserving return value semantics** is the full requirement of the contract. An advice can be wrong even while returning the exact right generic container, class, or primitive wrapper: it can still mask exceptions, turn `Optional.empty()` into `null`, break identity/mutability, drop side effects, consume a stream, or replace an original future with a dependent stage of differing lifecycle.
 
-Với **advice quan sát thuần túy**, ưu tiên **trả nguyên result, bảo toàn lỗi, không mutate dữ liệu và không thay số lần target chạy**. Với **advice được phép transform** như cache, fallback, retry hay normalization, phải công bố chính sách về type, nullability, error, identity, side effects, resource ownership và completion. Hãy kiểm chứng các mốc có thể thất bại — primitive unboxing, generics erasure, checked exceptions, async completion — bằng test thực tế thay vì chỉ nhìn compiler pass. Một thiết kế AOP tốt không chỉ giữ cho method “trả được gì đó”, mà giữ nguyên điều **caller có quyền tin** khi nhận kết quả ấy.
+For **purely observational advice**, prioritize **returning the original result intact, preserving errors, avoiding data mutation, and keeping the target's execution count unchanged**. For **advices permitted to transform** such as caches, fallbacks, retries, or normalization, publish policies covering types, nullability, errors, identity, side effects, resource ownership, and completion. Verify potential failure points—primitive unboxing, generic erasure, checked exceptions, async completion—with real tests rather than trusting a passing compiler. Good AOP design does not merely let a method "return something"; it upholds **what the caller is entitled to trust** upon receiving that result.

@@ -1,100 +1,100 @@
-# Identity provider trong kiến trúc ứng dụng web
+# Identity provider in web application architecture
 
-Identity Provider (IdP) là hệ thống chịu trách nhiệm xác thực danh tính và phát hành bằng chứng xác thực cho các ứng dụng tin cậy. Thay vì mỗi ứng dụng tự quản lý mật khẩu, MFA, phiên đăng nhập và quy trình khôi phục tài khoản, tổ chức có thể dùng một IdP chung để người dùng đăng nhập một lần và truy cập nhiều ứng dụng theo chính sách được kiểm soát.
+An Identity Provider (IdP) is a system responsible for authenticating identities and issuing authentication proof to trusted applications. Instead of each application managing passwords, MFA, login sessions, and account recovery workflows independently, an organization can use a shared IdP so users sign in once and access multiple applications under controlled policies.
 
-Trong trình duyệt, IdP thường tham gia vào luồng điều hướng giữa ứng dụng và miền xác thực. Ứng dụng chuyển người dùng tới IdP, IdP xác thực người dùng rồi trả kết quả về callback đã đăng ký. Những bước chuyển hướng này tạo ra ranh giới tin cậy giữa nhiều origin, cookie, token và ứng dụng. Cấu hình sai redirect URI, xác minh token không đầy đủ, lưu token không an toàn hoặc xử lý logout sai có thể làm lộ tài khoản dù IdP vẫn hoạt động bình thường.
+In the browser, an IdP typically participates in navigation flows between the application and the authentication domain. The application redirects the user to the IdP, the IdP authenticates the user, and then returns the result to a registered callback. These redirects create trust boundaries across multiple origins, cookies, tokens, and applications. Misconfiguring redirect URIs, incomplete token verification, insecure token storage, or flawed logout handling can compromise accounts even when the IdP itself functions normally.
 
-Trong module bảo mật trình duyệt, IdP cần được hiểu cùng Same-Origin Policy, cookie, CORS, CSRF, CSP và các cơ chế bảo vệ phiên. Bài học tập trung vào kiến trúc liên kết danh tính cho ứng dụng web bằng OpenID Connect (OIDC), OAuth 2.0 và SAML 2.0, đồng thời phân biệt vai trò xác thực của IdP với quyền truy cập API.
+In the browser security module, the IdP must be understood alongside the Same-Origin Policy, cookies, CORS, CSRF, CSP, and session protection mechanisms. This lesson focuses on federated identity architecture for web applications using OpenID Connect (OIDC), OAuth 2.0, and SAML 2.0, while distinguishing the IdP's authentication role from API access authorization.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt Identity Provider, Relying Party, OAuth client và Resource Server.
-- Giải thích luồng đăng nhập OIDC Authorization Code với PKCE và luồng SAML SSO.
-- Xác minh state, nonce, redirect URI, ID token, access token và chữ ký.
-- Chọn mô hình SPA, Backend for Frontend (BFF) hoặc server-rendered phù hợp.
-- Thiết kế cookie, callback, logout và quản lý phiên an toàn qua nhiều origin.
-- Vận hành metadata, signing key, JWKS, rotation, MFA và provisioning.
-- Kiểm thử các lỗi federation thường gặp mà không làm lộ thông tin xác thực.
+- Distinguish between Identity Provider, Relying Party, OAuth client, and Resource Server.
+- Explain the OIDC Authorization Code with PKCE login flow and SAML SSO flow.
+- Verify state, nonce, redirect URI, ID tokens, access tokens, and signatures.
+- Choose an appropriate SPA, Backend for Frontend (BFF), or server-rendered model.
+- Design secure cookies, callbacks, logout, and session management across multiple origins.
+- Operate metadata, signing keys, JWKS, rotation, MFA, and provisioning.
+- Test common federation flaws without exposing authentication credentials.
 
-## 1. IdP và các thành phần trong hệ thống định danh
+## 1. IdP and components in an identity system
 
-IdP quản lý hoặc liên kết danh tính người dùng, thực hiện xác thực theo chính sách và cung cấp thông tin xác thực cho ứng dụng. IdP có thể hỗ trợ mật khẩu, passkey, MFA, đăng nhập doanh nghiệp, federation với nhà cung cấp khác và quy trình khôi phục tài khoản.
+An IdP manages or federates user identities, performs authentication according to policy, and supplies identity assertions to applications. An IdP may support passwords, passkeys, MFA, enterprise login, federation with external providers, and account recovery workflows.
 
-Các vai trò quan trọng:
+Key roles:
 
-| Thành phần | Vai trò | Ví dụ trách nhiệm |
+| Component | Role | Example responsibilities |
 |---|---|---|
-| Identity Provider (IdP) | Xác thực danh tính và phát hành assertion/token | Xác minh người dùng, MFA, quản lý phiên IdP |
-| Relying Party (RP) | Ứng dụng tin cậy kết quả xác thực từ IdP | Kiểm tra ID token hoặc SAML assertion, tạo phiên ứng dụng |
-| OAuth Client | Ứng dụng yêu cầu quyền truy cập tài nguyên | Gửi authorization request và đổi authorization code |
-| Resource Server | API bảo vệ tài nguyên | Xác minh access token, scope và quyền truy cập |
-| User Agent | Trình duyệt hoặc ứng dụng người dùng điều khiển | Điều hướng, lưu cookie, xử lý callback |
-| Authorization Server | Thành phần cấp authorization grant và token theo OAuth 2.0 | Cấp authorization code/access token |
-| Directory / Identity Store | Nơi lưu hoặc liên kết hồ sơ danh tính | Tài khoản, nhóm, thuộc tính và trạng thái người dùng |
+| Identity Provider (IdP) | Authenticates identities and issues assertions/tokens | User verification, MFA, IdP session management |
+| Relying Party (RP) | Application trusting authentication results from the IdP | Validates ID token or SAML assertion, creates app session |
+| OAuth Client | Application requesting resource access permissions | Sends authorization requests and exchanges authorization codes |
+| Resource Server | API protecting resources | Verifies access tokens, scopes, and access permissions |
+| User Agent | Browser or user-controlled application | Navigates, stores cookies, handles callbacks |
+| Authorization Server | Component issuing OAuth 2.0 authorization grants and tokens | Issues authorization codes/access tokens |
+| Directory / Identity Store | Stores or links identity profiles | Accounts, groups, attributes, and user status |
 
-Một sản phẩm có thể gộp IdP và Authorization Server trong cùng nền tảng, nhưng khái niệm vẫn khác nhau. OIDC thêm lớp xác thực danh tính lên OAuth 2.0; OAuth 2.0 tự nó là framework ủy quyền, không phải giao thức đăng nhập.
+One product may combine the IdP and Authorization Server on the same platform, yet the concepts remain distinct. OIDC adds an identity authentication layer on top of OAuth 2.0; OAuth 2.0 itself is an authorization framework, not a login protocol.
 
-### 1.1. IdP không đồng nghĩa với ứng dụng
+### 1.1. The IdP is not the application
 
-Ứng dụng không nên tự suy ra danh tính chỉ từ việc browser quay về callback. Callback chỉ là điểm nhận kết quả. RP phải kiểm tra kết quả theo giao thức, xác minh chữ ký và các claim cần thiết, sau đó mới tạo phiên ứng dụng.
+An application must not infer identity merely because the browser returned to the callback. The callback is only the endpoint receiving the result. The RP must validate the result per protocol, verify signatures and required claims, and only then create an application session.
 
-Tương tự, việc IdP xác thực thành công không tự cấp quyền tới mọi tài nguyên. Resource Server vẫn phải kiểm tra access token, audience, scope, tenant và quyền nghiệp vụ. Một người dùng có thể đăng nhập thành công nhưng không có quyền xem hồ sơ hoặc thực hiện giao dịch cụ thể.
+Similarly, successful IdP authentication does not automatically grant access to all resources. The Resource Server must still verify access tokens, audience, scopes, tenant, and business permissions. A user may sign in successfully yet lack permission to view a profile or perform a specific transaction.
 
-### 1.2. Federation và Single Sign-On
+### 1.2. Federation and Single Sign-On
 
-Federation cho phép một hệ thống chấp nhận danh tính đã được xác thực bởi một hệ thống khác dựa trên quan hệ tin cậy và giao thức chung. Single Sign-On (SSO) là trải nghiệm đăng nhập một lần để truy cập nhiều ứng dụng trong phạm vi phiên và chính sách được cho phép.
+Federation allows one system to accept identities authenticated by another system based on a trust relationship and shared protocols. Single Sign-On (SSO) is the experience of signing in once to access multiple applications within permitted session and policy bounds.
 
-SSO không có nghĩa mọi ứng dụng chia sẻ cùng cookie. Cookie của `id.example.test` không tự động được gửi tới `app.example.test`; trình duyệt phân tách cookie theo domain, path, Secure, SameSite và các quy tắc khác. SSO thường hoạt động nhờ điều hướng tới IdP, nơi browser đã có phiên IdP, rồi quay lại từng RP với một kết quả xác thực mới.
+SSO does not mean all applications share the same cookie. A cookie for `id.example.test` is not automatically sent to `app.example.test`; browsers isolate cookies by domain, path, Secure, SameSite, and other rules. SSO typically works by redirecting to the IdP, where the browser already holds an IdP session, and returning to each RP with a fresh authentication result.
 
-## 2. Các giao thức thường dùng
+## 2. Commonly used protocols
 
 ### 2.1. OpenID Connect
 
-OIDC là lớp xác thực xây dựng trên OAuth 2.0. OIDC định nghĩa ID token và các endpoint/claim để RP biết người dùng đã được xác thực bởi issuer nào. ID token thường là JWT được ký bởi IdP.
+OIDC is an authentication layer built on OAuth 2.0. OIDC defines the ID token and endpoints/claims so an RP knows which issuer authenticated the user. The ID token is typically a JWT signed by the IdP.
 
-Các thành phần chính:
+Main components:
 
-- **Issuer (`iss`):** định danh IdP phát hành token.
-- **Subject (`sub`):** định danh người dùng trong phạm vi issuer.
-- **Audience (`aud`):** client hoặc RP mà ID token hướng tới.
-- **Expiration (`exp`):** thời điểm token hết hạn.
-- **Issued At (`iat`):** thời điểm token được phát hành.
-- **Nonce:** giá trị gắn authorization request với ID token để giảm nguy cơ replay/mix-up trong luồng OIDC.
-- **Authorization Code:** mã ngắn hạn được đổi lấy token tại token endpoint.
-- **Access Token:** credential dùng để truy cập Resource Server theo audience/scope được cấp.
-- **Refresh Token:** credential dùng để lấy access token mới nếu client được phép và chính sách hỗ trợ.
+- **Issuer (`iss`):** identifier of the IdP issuing the token.
+- **Subject (`sub`):** user identifier scoped to the issuer.
+- **Audience (`aud`):** client or RP for which the ID token is intended.
+- **Expiration (`exp`):** timestamp when the token expires.
+- **Issued At (`iat`):** timestamp when the token was issued.
+- **Nonce:** value binding an authorization request to an ID token to reduce replay/mix-up risks in OIDC flows.
+- **Authorization Code:** short-lived code exchanged for tokens at the token endpoint.
+- **Access Token:** credential used to access a Resource Server per granted audience/scope.
+- **Refresh Token:** credential used to obtain new access tokens if the client is permitted and policy supports it.
 
-ID token dành cho RP để xác nhận sự kiện đăng nhập và danh tính. Access token dành cho Resource Server. Không gửi ID token tới API như thể nó là access token, và không dùng access token để thay thế kiểm tra ID token trong callback đăng nhập.
+The ID token is for the RP to verify the login event and identity. The access token is for the Resource Server. Never send an ID token to an API as if it were an access token, and never use an access token to replace ID token validation in the login callback.
 
 ### 2.2. OAuth 2.0
 
-OAuth 2.0 cho phép client nhận quyền truy cập giới hạn tới tài nguyên thay mặt resource owner hoặc theo cơ chế được định nghĩa. Access token thể hiện quyền được cấp; nó không nhất thiết chứng minh người đang cầm token là người dùng nào theo ngữ nghĩa đăng nhập.
+OAuth 2.0 lets a client obtain scoped access to resources on behalf of a resource owner or via a defined grant. An access token represents granted permissions; it does not necessarily prove who is holding the token in a login-session sense.
 
-Một API cần xác minh token theo issuer, audience/resource, thời hạn, scope/role và chính sách riêng. Không chấp nhận token chỉ vì token có vẻ là JWT hoặc có chữ ký hợp lệ; chữ ký hợp lệ với issuer khác hoặc audience khác không làm token phù hợp với API.
+An API must verify tokens by issuer, audience/resource, expiration, scopes/roles, and dedicated policies. Never accept a token merely because it looks like a JWT or has a valid signature; a valid signature from a different issuer or for a different audience does not make the token valid for the API.
 
 ### 2.3. SAML 2.0
 
-SAML 2.0 thường dùng trong SSO doanh nghiệp. IdP phát hành SAML Response chứa assertion đã ký; browser chuyển response tới Assertion Consumer Service (ACS) của Service Provider (SP), thường qua HTTP-POST binding.
+SAML 2.0 is commonly used in enterprise SSO. The IdP issues a SAML Response containing a signed assertion; the browser posts the response to the Service Provider's (SP) Assertion Consumer Service (ACS), typically via HTTP-POST binding.
 
-SP phải xác minh chữ ký theo metadata/key tin cậy, issuer, audience, recipient, destination, thời hạn, `InResponseTo` và chống replay. Phân tích XML cần dùng thư viện SAML đã được kiểm chứng; không tự viết parser hoặc tự kiểm tra XML signature bằng cách tìm chuỗi trong tài liệu.
+The SP must verify the signature against trusted metadata/keys, issuer, audience, recipient, destination, validity window, `InResponseTo`, and replay protection. XML parsing must use a vetted SAML library; never write a custom parser or check XML signatures by searching strings in the document.
 
-### 2.4. Chọn giao thức
+### 2.4. Choosing a protocol
 
-| Nhu cầu | Lựa chọn thường gặp | Điểm cần kiểm soát |
+| Need | Common choice | Control points |
 |---|---|---|
-| Ứng dụng web mới cần đăng nhập và API | OIDC Authorization Code + PKCE | Token validation, redirect URI, session, API audience |
-| Ứng dụng SPA gọi API | OIDC Code + PKCE; cân nhắc BFF | Token exposure, XSS, refresh token và cookie/CSRF |
-| Tích hợp SSO doanh nghiệp hiện hữu | SAML 2.0 hoặc OIDC theo khả năng hai bên | Metadata, signing key, assertion replay và clock skew |
-| Ủy quyền truy cập API | OAuth 2.0 | Scope, audience, token lifetime và authorization tại API |
-| Dịch vụ nội bộ hoặc workload | OAuth client credentials hoặc cơ chế workload identity | Không dùng flow tương tác người dùng thay cho service identity |
+| New web application needing login and APIs | OIDC Authorization Code + PKCE | Token validation, redirect URI, session, API audience |
+| SPA calling APIs | OIDC Code + PKCE; consider BFF | Token exposure, XSS, refresh tokens, and cookies/CSRF |
+| Existing enterprise SSO integration | SAML 2.0 or OIDC per mutual support | Metadata, signing keys, assertion replay, and clock skew |
+| Delegated API access | OAuth 2.0 | Scopes, audience, token lifetime, and API authorization |
+| Internal services or workloads | OAuth client credentials or workload identity mechanisms | Do not use interactive user flows for service identity |
 
-Không chọn giao thức chỉ vì tên sản phẩm IdP hỗ trợ. Cần xét loại client, khả năng bảo vệ secret, nơi lưu phiên, kiến trúc API và mức hỗ trợ của hệ sinh thái.
+Do not choose a protocol merely because an IdP product name supports it. Evaluate client type, secret protection capability, session storage location, API architecture, and ecosystem support.
 
-## 3. Luồng OIDC Authorization Code với PKCE
+## 3. OIDC Authorization Code with PKCE flow
 
-Đối với ứng dụng web mới, Authorization Code Flow với PKCE là lựa chọn phổ biến. PKCE ràng buộc authorization code với một `code_verifier` do client tạo, giảm nguy cơ kẻ khác đổi được code bị chặn hoặc đánh cắp.
+For new web applications, the Authorization Code Flow with PKCE is the standard choice. PKCE binds the authorization code to a client-generated `code_verifier`, reducing the risk of someone else exchanging an intercepted or stolen code.
 
-Luồng tổng quát:
+Overview flow:
 
 ```mermaid
 sequenceDiagram
@@ -102,38 +102,38 @@ sequenceDiagram
     participant RP as Web App (RP)
     participant IdP as Identity Provider
     participant API as Resource Server
-    U->>RP: Mở trang cần đăng nhập
-    RP->>RP: Tạo state, nonce, code_verifier
-    RP->>U: Redirect tới authorization endpoint
+    U->>RP: Open page requiring login
+    RP->>RP: Generate state, nonce, code_verifier
+    RP->>U: Redirect to authorization endpoint
     U->>IdP: Authorization request + challenge
-    IdP->>U: Xác thực, MFA và consent nếu cần
-    IdP->>U: Redirect callback với authorization code + state
-    U->>RP: Gửi code và state tới callback
-    RP->>RP: Kiểm tra state và giao dịch đăng nhập
+    IdP->>U: Authentication, MFA, and consent if needed
+    IdP->>U: Redirect callback with authorization code + state
+    U->>RP: Send code and state to callback
+    RP->>RP: Validate state and login transaction
     RP->>IdP: Token request + code_verifier
-    IdP->>RP: ID token và access token
-    RP->>RP: Xác minh ID token, tạo session
-    RP->>U: Set-Cookie phiên ứng dụng
-    RP->>API: Gọi API với access token (nếu kiến trúc yêu cầu)
-    API->>API: Xác minh access token và quyền
-    API->>RP: Trả tài nguyên
+    IdP->>RP: ID token and access token
+    RP->>RP: Verify ID token, create session
+    RP->>U: Set-Cookie application session
+    RP->>API: Call API with access token (if architecture requires)
+    API->>API: Verify access token and permissions
+    API->>RP: Return resource
 ```
 
-Các bước chi tiết:
+Detailed steps:
 
-1. RP tạo `state` ngẫu nhiên, `nonce` ngẫu nhiên và cặp PKCE `code_verifier`/`code_challenge`.
-2. RP lưu dữ liệu giao dịch trong session hoặc kho tạm có thời hạn, ràng buộc với browser session.
-3. Browser điều hướng tới authorization endpoint với `response_type=code`, `client_id`, `redirect_uri`, `scope=openid ...`, `state`, `nonce`, `code_challenge` và `code_challenge_method=S256`.
-4. IdP xác thực người dùng theo chính sách, có thể yêu cầu MFA hoặc consent.
-5. IdP chuyển browser về redirect URI đã đăng ký với authorization code và state.
-6. RP xác minh state khớp giao dịch đang chờ và chưa được sử dụng.
-7. RP gửi code cùng `code_verifier` tới token endpoint qua kênh TLS; confidential client xác thực theo phương thức đã đăng ký.
-8. RP xác minh ID token và tạo phiên ứng dụng mới.
-9. RP chuyển người dùng tới trang đích nội bộ đã được kiểm tra an toàn.
+1. The RP generates a random `state`, random `nonce`, and a PKCE `code_verifier`/`code_challenge` pair.
+2. The RP stores transaction data in a session or short-lived temporary store bound to the browser session.
+3. The browser navigates to the authorization endpoint with `response_type=code`, `client_id`, `redirect_uri`, `scope=openid ...`, `state`, `nonce`, `code_challenge`, and `code_challenge_method=S256`.
+4. The IdP authenticates the user per policy, potentially requiring MFA or consent.
+5. The IdP redirects the browser back to the registered redirect URI with an authorization code and state.
+6. The RP verifies `state` matches a pending, unused transaction.
+7. The RP sends the code and `code_verifier` to the token endpoint over TLS; confidential clients authenticate using their registered method.
+8. The RP verifies the ID token and creates a new application session.
+9. The RP redirects the user to a validated internal destination page.
 
 ### 3.1. PKCE
 
-`code_verifier` là chuỗi ngẫu nhiên có entropy đủ lớn. `code_challenge` cho phương thức S256 là Base64URL của SHA-256 trên verifier.
+`code_verifier` is a random string with sufficient entropy. `code_challenge` for method S256 is the Base64URL encoding of the SHA-256 hash of the verifier.
 
 ```javascript
 const randomBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -146,245 +146,245 @@ const digest = await crypto.subtle.digest(
 const codeChallenge = base64UrlEncode(new Uint8Array(digest));
 ```
 
-`base64UrlEncode` ở đây là hàm helper phải loại bỏ padding `=` và thay `+` bằng `-`, `/` bằng `_`. Ví dụ chỉ minh họa việc tạo giá trị; trong ứng dụng thực tế, ưu tiên thư viện OIDC đã được kiểm chứng và API crypto của nền tảng.
+Here `base64UrlEncode` is a helper that strips `=` padding and replaces `+` with `-` and `/` with `_`. This example only illustrates value generation; in real applications, prefer vetted OIDC libraries and platform crypto APIs.
 
-PKCE không thay thế `state`, redirect URI validation hoặc xác minh ID token. Mỗi authorization request cần verifier riêng; không dùng lại verifier giữa các lần đăng nhập.
+PKCE does not replace `state`, redirect URI validation, or ID token verification. Each authorization request needs its own verifier; never reuse verifiers across login attempts.
 
-### 3.2. State và chống CSRF
+### 3.2. State and CSRF protection
 
-`state` liên kết callback với giao dịch đăng nhập mà RP đã khởi tạo. RP phải kiểm tra giá trị trả về khớp chính xác với giao dịch đang chờ, còn hiệu lực và chưa được dùng. Không chỉ kiểm tra state có tồn tại.
+`state` links the callback to the login transaction initiated by the RP. The RP must verify that the returned value matches the pending transaction exactly, is still valid, and has not been used. Do not merely check that state is present.
 
-Nếu state được lưu trong cookie hoặc session, cần ràng buộc cookie với callback flow và cân nhắc SameSite theo response mode. State nên có entropy cao và không chứa thông tin nhạy cảm hay URL đích không được kiểm tra.
+If state is stored in a cookie or session, bind the cookie to the callback flow and consider SameSite per response mode. State should have high entropy and contain no sensitive data or unvalidated target URLs.
 
 ### 3.3. Nonce
 
-`nonce` gắn ID token nhận được với authorization request. Khi RP gửi nonce, nó phải kiểm tra claim `nonce` trong ID token khớp đúng giá trị đã lưu cho giao dịch. Nonce không thay thế state: state bảo vệ liên kết giao dịch callback, còn nonce giúp phát hiện ID token bị phát lại hoặc bị đưa nhầm từ một giao dịch khác. RP cũng phải xác minh `iss` để bảo đảm token đến từ issuer đã cấu hình.
+`nonce` binds the received ID token to the authorization request. When the RP sends a nonce, it must verify that the `nonce` claim in the ID token matches the exact value stored for the transaction. Nonce does not replace state: state protects the callback transaction binding, whereas nonce helps detect ID token replay or mix-up from another transaction. The RP must also verify `iss` to ensure the token came from the configured issuer.
 
-## 4. Xác minh ID token và access token
+## 4. Verifying ID tokens and access tokens
 
-Không tin token chỉ vì nó được trả về từ callback hoặc giải mã JWT thành công. Giải mã payload không xác minh chữ ký. RP phải dùng thư viện OIDC/JWT phù hợp, metadata tin cậy và thuật toán được cho phép.
+Never trust a token merely because it came back from a callback or decoded cleanly as a JWT. Decoding a payload does not verify a signature. The RP must use an appropriate OIDC/JWT library, trusted metadata, and allowlisted algorithms.
 
-### 4.1. Kiểm tra ID token
+### 4.1. Checking ID tokens
 
-RP cần xác minh tối thiểu:
+At minimum, the RP must verify:
 
-- Chữ ký hợp lệ theo key của issuer đã cấu hình và thuật toán được cho phép.
-- `iss` khớp chính xác issuer mong đợi.
-- `aud` chứa client ID của RP.
-- Nếu `aud` có nhiều giá trị, kiểm tra `azp` theo quy tắc OIDC khi áp dụng.
-- `exp` chưa hết hạn và `iat` hợp lý; áp dụng clock skew nhỏ, có giới hạn.
-- `nonce` khớp authorization request nếu request đã gửi nonce.
-- `sub` tồn tại và được dùng làm định danh ổn định trong phạm vi issuer.
-- `auth_time`, `acr`, `amr` nếu ứng dụng có yêu cầu mức xác thực hoặc freshness cụ thể.
+- Valid signature using the configured issuer's key and an allowlisted algorithm.
+- `iss` matches the expected issuer exactly.
+- `aud` contains the RP's client ID.
+- If `aud` has multiple values, check `azp` per OIDC rules when applicable.
+- `exp` is not expired and `iat` is reasonable; apply small, bounded clock skew.
+- `nonce` matches the authorization request if the request sent a nonce.
+- `sub` is present and used as a stable identifier scoped to the issuer.
+- `auth_time`, `acr`, `amr` if the application requires specific authentication levels or freshness.
 
-Nếu RP gọi UserInfo endpoint, claim `sub` trong UserInfo response phải khớp `sub` trong ID token. Không trộn thuộc tính từ một UserInfo response không gắn đúng subject với phiên đăng nhập hiện tại.
+If the RP calls the UserInfo endpoint, the `sub` claim in the UserInfo response must match `sub` in the ID token. Do not mix attributes from a UserInfo response that does not match the current login session's subject.
 
-Không dùng email làm khóa định danh duy nhất nếu chưa xử lý đúng issuer, tính xác minh email và thay đổi địa chỉ. Cặp `(iss, sub)` thường là định danh federated ổn định cho một RP.
+Do not use email as the sole unique identifier without handling issuer, email verification status, and address changes properly. The `(iss, sub)` pair is typically the stable federated identifier for an RP.
 
-### 4.2. Kiểm tra access token ở Resource Server
+### 4.2. Checking access tokens at the Resource Server
 
-Resource Server phải xác minh token theo profile của issuer:
+The Resource Server must verify tokens per the issuer's profile:
 
-- Chữ ký hoặc cơ chế introspection phù hợp.
-- Issuer và audience/resource server chính xác.
-- `exp`, `nbf` nếu có, và thời gian phát hành hợp lệ.
-- Scope, role hoặc authorization details cần cho endpoint.
-- Tenant, subject và các ràng buộc đối tượng theo chính sách ứng dụng.
+- Valid signature or appropriate introspection mechanism.
+- Exact issuer and audience/resource server.
+- `exp`, `nbf` if present, and valid issuance time.
+- Scopes, roles, or authorization details required for the endpoint.
+- Tenant, subject, and object constraints per application policy.
 
-Nếu access token là opaque token, API có thể dùng introspection hoặc cơ chế kiểm tra được issuer hỗ trợ. Không giả định mọi access token đều là JWT.
+If the access token is an opaque token, the API can use introspection or an issuer-supported verification mechanism. Never assume all access tokens are JWTs.
 
-### 4.3. JWKS và key rotation
+### 4.3. JWKS and key rotation
 
-OIDC discovery metadata thường cung cấp `jwks_uri`, nơi RP lấy public key để xác minh chữ ký. Cache JWKS để tránh gọi IdP ở mọi request, nhưng phải hỗ trợ refresh khi gặp `kid` chưa biết và theo chính sách rotation.
+OIDC discovery metadata typically provides `jwks_uri`, from which the RP fetches public keys to verify signatures. Cache JWKS to avoid calling the IdP on every request, yet support refreshing when encountering an unknown `kid` and per rotation policy.
 
-Khi IdP xoay signing key, nên có giai đoạn overlap: public key mới xuất hiện trước khi token ký bằng key mới; key cũ được giữ đủ lâu để xác minh token còn hiệu lực. RP cần refresh JWKS có kiểm soát, tránh gọi liên tục theo `kid` tùy biến để không tạo DoS. Nếu không xác minh được chữ ký, từ chối token thay vì bỏ qua lỗi.
+When the IdP rotates signing keys, there should be an overlap period: the new public key is published before tokens are signed with the new key; the old key is retained long enough to verify still-valid tokens. The RP must refresh JWKS in a controlled manner, avoiding continuous fetches triggered by arbitrary `kid` values to prevent DoS. If a signature cannot be verified, reject the token instead of ignoring the error.
 
-## 5. Redirect URI và callback an toàn
+## 5. Secure redirect URIs and callbacks
 
-Redirect URI là ranh giới tin cậy quan trọng. Nếu IdP chuyển authorization code hoặc assertion tới một URL do kẻ tấn công kiểm soát, tài khoản có thể bị chiếm hoặc dữ liệu xác thực bị lộ.
+The redirect URI is a critical trust boundary. If the IdP sends an authorization code or assertion to an attacker-controlled URL, accounts can be hijacked or credentials leaked.
 
-Nguyên tắc:
+Principles:
 
-- Đăng ký redirect URI chính xác theo client và môi trường.
-- So khớp chính xác scheme, host, port và path; không dùng wildcard rộng.
-- Chỉ dùng HTTPS cho endpoint production.
-- Không chuyển code/token qua open redirect hoặc URL forward tùy biến.
-- Không dùng redirect URI do query parameter tùy ý điều khiển.
-- Callback phải xử lý code một lần, kiểm tra state và loại bỏ tham số nhạy cảm khỏi URL sau khi xử lý.
-- Đặt `Referrer-Policy` phù hợp để authorization code trong URL callback không bị gửi sang origin khác qua Referer.
+- Register exact redirect URIs per client and environment.
+- Match exact scheme, host, port, and path; avoid broad wildcards.
+- Use HTTPS only for production endpoints.
+- Never pass codes/tokens through open redirects or arbitrary URL forwarders.
+- Never use redirect URIs controlled by arbitrary query parameters.
+- Callbacks must process codes once, check state, and remove sensitive parameters from the URL after handling.
+- Set an appropriate `Referrer-Policy` so authorization codes in callback URLs are not leaked to other origins via Referer.
 
-Ví dụ cấu hình callback:
+Example callback configuration:
 
 ```text
 https://app.example.test/oidc/callback
 ```
 
-Không đăng ký `https://*.example.test/*` nếu IdP hoặc client không có cơ chế ràng buộc chặt. Một subdomain bị chiếm quyền có thể trở thành nơi nhận authorization code nếu wildcard quá rộng.
+Do not register `https://*.example.test/*` if the IdP or client lacks strict binding. A compromised subdomain could become a receiver of authorization codes if wildcards are overly broad.
 
-### 5.1. Kiểm soát return URL
+### 5.1. Controlling return URLs
 
-Sau đăng nhập, ứng dụng có thể cần quay về trang người dùng đang mở. Lưu đường dẫn nội bộ tương đối đã được kiểm tra trong giao dịch state/session. Không chấp nhận URL tuyệt đối tùy ý như `https://attacker.example/` hoặc dạng protocol-relative `//attacker.example/`.
+After login, the application may need to return to the page the user was viewing. Store a validated relative internal path in the state/session transaction. Never accept arbitrary absolute URLs such as `https://attacker.example/` or protocol-relative forms like `//attacker.example/`.
 
-Nếu phải hỗ trợ nhiều domain, dùng allowlist origin chính xác và kiểm tra sau khi parse URL; không chỉ kiểm tra chuỗi có chứa tên miền hợp lệ.
+If multiple domains must be supported, use an exact origin allowlist and validate after parsing the URL; never merely check whether a string contains a valid domain name.
 
-### 5.2. Callback và lịch sử trình duyệt
+### 5.2. Callbacks and browser history
 
-Authorization code trong callback URL có thời hạn ngắn và chỉ dùng một lần, nhưng vẫn là dữ liệu nhạy cảm. Sau khi xử lý, dùng redirect tới URL sạch để loại code khỏi address bar và browser history hiện tại. Không log query callback, không đưa URL đầy đủ vào analytics và không tải third-party resource trước khi loại bỏ tham số nhạy cảm.
+An authorization code in a callback URL is short-lived and single-use, yet remains sensitive data. After handling it, redirect to a clean URL to remove the code from the address bar and current browser history. Do not log callback queries, do not send full URLs to analytics, and do not load third-party resources before stripping sensitive parameters.
 
-## 6. Cookie và phiên ứng dụng qua nhiều origin
+## 6. Cookies and application sessions across multiple origins
 
-IdP và RP thường ở hai origin khác nhau. Cookie IdP chỉ thuộc phạm vi IdP; cookie RP thuộc phạm vi ứng dụng. Browser không cho JavaScript của RP đọc cookie HttpOnly của IdP, và RP không nên cố chia sẻ session cookie giữa các domain.
+IdP and RP usually reside on two different origins. IdP cookies belong to the IdP scope; RP cookies belong to the application scope. Browsers do not let RP JavaScript read HttpOnly IdP cookies, and RPs should not attempt to share session cookies across domains.
 
-Ví dụ cookie phiên ứng dụng:
+Example application session cookie:
 
 ```http
 Set-Cookie: __Host-app_session=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Thuộc tính cần xem xét:
+Attributes to consider:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `Secure` | Chỉ gửi cookie qua HTTPS trong điều kiện trình duyệt quy định |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua `document.cookie` |
-| `SameSite` | Kiểm soát cookie trong ngữ cảnh same-site/cross-site, hỗ trợ giảm CSRF |
-| `Path=/` | Đặt phạm vi path toàn ứng dụng; cần thiết cho prefix `__Host-` |
-| Không có `Domain` | Giữ cookie dạng host-only và đáp ứng prefix `__Host-` |
+| `Secure` | Sends cookie only over HTTPS under browser-specified conditions |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via `document.cookie` |
+| `SameSite` | Controls cookies in same-site/cross-site contexts, helping reduce CSRF |
+| `Path=/` | Scopes path to the entire application; required for the `__Host-` prefix |
+| No `Domain` | Keeps cookie host-only and satisfies the `__Host-` prefix |
 
-`SameSite=Lax` thường phù hợp với cookie phiên RP trong nhiều luồng top-level GET callback. Nếu dùng OIDC `response_mode=form_post`, callback là cross-site POST; cookie giao dịch có thể không được gửi với Lax. Cần thiết kế correlation transaction riêng và chỉ dùng `SameSite=None; Secure` khi thực sự cần, có CSRF protection và kiểm tra browser compatibility. Không hạ SameSite toàn bộ cookie phiên chỉ để làm callback hoạt động.
+`SameSite=Lax` usually fits RP session cookies in many top-level GET callback flows. When using OIDC `response_mode=form_post`, the callback is a cross-site POST; transaction cookies may not be sent with Lax. Design separate transaction correlation and use `SameSite=None; Secure` only when genuinely needed, paired with CSRF protection and browser compatibility testing. Do not weaken SameSite across all session cookies just to make callbacks work.
 
-### 6.1. Tạo phiên mới sau đăng nhập
+### 6.1. Issuing a new session after login
 
-Sau khi xác minh assertion/token, RP nên tạo session ID mới và vô hiệu hóa session ID trước đăng nhập để ngăn session fixation. Session nên được lưu server-side hoặc trong hệ thống session tin cậy; cookie chỉ mang giá trị opaque, khó đoán.
+After verifying the assertion/token, the RP should issue a new session ID and invalidate the pre-login session ID to prevent session fixation. Sessions should be stored server-side or in a trusted session system; the cookie carries only an opaque, unpredictable value.
 
-Không đặt ID token, access token hoặc refresh token trực tiếp vào cookie JavaScript-readable. Nếu dùng cookie chứa token, phải hiểu rõ giới hạn kích thước, CSRF, rotation, revocation và cách Resource Server nhận token. Mô hình BFF thường đơn giản hóa việc giữ token ở server.
+Do not place ID tokens, access tokens, or refresh tokens directly into JavaScript-readable cookies. If using cookies containing tokens, clearly understand size limits, CSRF, rotation, revocation, and how the Resource Server receives tokens. The BFF model generally simplifies keeping tokens on the server.
 
-## 7. SPA, BFF và server-rendered application
+## 7. SPA, BFF, and server-rendered applications
 
-Kiến trúc client ảnh hưởng tới nơi lưu token và cách browser gửi request.
+Client architecture determines where tokens live and how the browser sends requests.
 
-### 7.1. SPA là public client
+### 7.1. SPA as a public client
 
-JavaScript chạy trong browser không thể giữ client secret an toàn. SPA phải được đăng ký như public client và dùng Authorization Code + PKCE. Không nhúng client secret vào bundle, biến môi trường build hoặc source map.
+JavaScript running in the browser cannot keep a client secret confidential. SPAs must be registered as public clients and use Authorization Code + PKCE. Never embed client secrets in bundles, build environment variables, or source maps.
 
-Nếu SPA giữ access token trong memory, token vẫn có thể bị mã độc XSS đọc trong thời gian trang chạy. `localStorage` và `sessionStorage` tồn tại trong phạm vi JavaScript origin và có thể bị XSS đọc; không nên lưu refresh token dài hạn ở đó. CSP, Trusted Types, output encoding và dependency security vẫn cần thiết.
+If an SPA holds access tokens in memory, tokens can still be read by XSS malware while the page is running. `localStorage` and `sessionStorage` exist within the JavaScript origin scope and can be read by XSS; long-lived refresh tokens should not be stored there. CSP, Trusted Types, output encoding, and dependency security remain essential.
 
 ### 7.2. Backend for Frontend (BFF)
 
-BFF là backend cùng phục vụ browser, giữ access/refresh token ở phía server và cấp cookie session HttpOnly cho browser. Browser gọi BFF bằng cookie phiên; BFF gọi API bằng access token.
+A BFF is a backend co-serving the browser, keeping access/refresh tokens server-side and issuing an HttpOnly session cookie to the browser. The browser calls the BFF with the session cookie; the BFF calls APIs with access tokens.
 
 ```mermaid
 flowchart LR
-    B[Browser] -->|Cookie session| F[BFF]
+    B[Browser] -->|Session cookie| F[BFF]
     F -->|Access token| A[Resource API]
     B <-->|OIDC redirect| I[Identity Provider]
     F <-->|Code exchange / token| I
 ```
 
-Ưu điểm:
+Advantages:
 
-- Token không xuất hiện trong JavaScript runtime hoặc browser storage.
-- BFF có thể quản lý refresh token, token rotation và logout ở server.
-- Browser chỉ cần cookie session HttpOnly.
+- Tokens do not appear in the JavaScript runtime or browser storage.
+- The BFF can manage refresh tokens, token rotation, and server-side logout.
+- The browser only needs an HttpOnly session cookie.
 
-Rủi ro cần kiểm soát:
+Risks to control:
 
-- Cookie session tự động được browser gửi, nên BFF phải có CSRF protection.
-- CORS và origin cần được giới hạn nếu BFF/API khác origin.
-- BFF trở thành thành phần nhạy cảm cần hardening, rate limit, logging và HA.
-- Không trả token từ BFF về client qua endpoint debug hoặc response không cần thiết.
+- Session cookies are automatically sent by the browser, so the BFF must have CSRF protection.
+- CORS and origins must be restricted if the BFF/API use different origins.
+- The BFF becomes a sensitive component requiring hardening, rate limiting, logging, and HA.
+- Never return tokens from the BFF to the client via debug endpoints or unnecessary responses.
 
-### 7.3. Server-rendered web app
+### 7.3. Server-rendered web apps
 
-Ứng dụng server-rendered thường có thể dùng confidential client để đổi code tại backend, giữ token ở server và tạo session cookie. Client secret phải lưu trong secret manager hoặc hệ thống cấu hình bảo mật, có rotation và giới hạn quyền. Không gửi secret xuống browser.
+Server-rendered applications can typically use a confidential client to exchange codes on the backend, keep tokens on the server, and issue a session cookie. Client secrets must be stored in a secret manager or secure configuration system with rotation and access restrictions. Never send secrets to the browser.
 
-### 7.4. Chọn kiến trúc
+### 7.4. Choosing an architecture
 
-| Mô hình | Token ở đâu | Session browser | Rủi ro chính |
+| Model | Where tokens live | Browser session | Main risk |
 |---|---|---|---|
-| SPA thuần | Có thể ở memory; tránh persistent browser storage cho refresh token | Không nhất thiết có server session | XSS có thể lấy token đang dùng |
-| SPA + BFF | Server giữ token | Cookie HttpOnly | CSRF và bảo mật BFF |
-| Server-rendered | Server giữ token | Cookie HttpOnly | Secret management và session security |
+| Pure SPA | May live in memory; avoid persistent browser storage for refresh tokens | Not necessarily a server session | XSS can steal active tokens |
+| SPA + BFF | Server holds tokens | HttpOnly cookie | CSRF and BFF security |
+| Server-rendered | Server holds tokens | HttpOnly cookie | Secret management and session security |
 
-Với ứng dụng xử lý dữ liệu nhạy cảm hoặc cần refresh token dài hạn, BFF/server-side session thường giúp thu hẹp bề mặt token trong browser. Lựa chọn cuối cùng phụ thuộc năng lực vận hành và yêu cầu sản phẩm.
+For applications handling sensitive data or requiring long-lived refresh tokens, BFF/server-side sessions generally shrink the token surface in the browser. The final choice depends on operational capability and product requirements.
 
-## 8. CORS, CSRF và ranh giới origin
+## 8. CORS, CSRF, and origin boundaries
 
-OIDC redirect thường đi qua nhiều origin, nhưng redirect không làm các origin trở thành cùng một origin. Same-Origin Policy tiếp tục áp dụng. JavaScript trên RP không thể đọc nội dung trang IdP, cookie IdP hoặc response tùy ý từ IdP trừ khi có cơ chế chia sẻ rõ ràng.
+OIDC redirects often cross multiple origins, yet redirects do not merge origins into the same origin. The Same-Origin Policy continues to apply. JavaScript on the RP cannot read IdP page content, IdP cookies, or arbitrary responses from the IdP unless an explicit sharing mechanism is configured.
 
-### 8.1. CORS không phải xác thực
+### 8.1. CORS is not authentication
 
-CORS quyết định JavaScript từ origin nào được phép đọc response cross-origin. Nó không xác minh người dùng, không cấp quyền cho API và không ngăn mọi request cross-site được gửi. Resource Server phải xác minh access token và authorization độc lập.
+CORS determines which origin's JavaScript is allowed to read cross-origin responses. It does not authenticate users, grant API permissions, or stop all cross-site requests from being sent. Resource Servers must verify access tokens and authorization independently.
 
-Nếu RP gọi API khác origin, chỉ cho phép origin cần thiết. Với credentials, không dùng `Access-Control-Allow-Origin: *` cùng `Access-Control-Allow-Credentials: true`; phải trả origin cụ thể và cấu hình cookie phù hợp.
+If the RP calls an API on a different origin, permit only required origins. With credentials, never use `Access-Control-Allow-Origin: *` alongside `Access-Control-Allow-Credentials: true`; return a specific origin and configure cookies appropriately.
 
-### 8.2. CSRF trong ứng dụng dùng cookie
+### 8.2. CSRF in cookie-based applications
 
-Cookie session được browser tự động đính kèm theo quy tắc cookie. Do đó, endpoint thay đổi trạng thái phải có CSRF protection phù hợp: synchronizer token, double-submit được thiết kế đúng, kiểm tra Origin/Referer hoặc Fetch Metadata và các biện pháp theo kiến trúc.
+Session cookies are automatically attached by the browser per cookie rules. Therefore, state-changing endpoints must have appropriate CSRF protection: synchronizer tokens, properly designed double-submit cookies, Origin/Referer checks or Fetch Metadata, and architecture-appropriate controls.
 
-OIDC `state` bảo vệ callback của luồng đăng nhập; nó không tự động bảo vệ mọi POST trong ứng dụng sau khi đăng nhập. BFF cần CSRF token hoặc cơ chế tương đương cho các thao tác thay đổi trạng thái.
+OIDC `state` protects the login flow callback; it does not automatically protect every POST in the application after login. BFFs require CSRF tokens or equivalent defenses for state-changing operations.
 
-### 8.3. Login CSRF và account linking
+### 8.3. Login CSRF and account linking
 
-Kẻ tấn công có thể cố khiến nạn nhân đăng nhập vào tài khoản do kẻ tấn công kiểm soát hoặc liên kết nhầm danh tính với tài khoản hiện tại. RP phải ràng buộc callback với giao dịch bắt đầu từ browser, xác minh state/nonce, và yêu cầu xác thực lại hoặc xác nhận rõ ràng khi liên kết tài khoản IdP mới.
+Attackers may try to force a victim into logging into an attacker-controlled account or mistakenly linking an identity to the current account. The RP must bind callbacks to browser-initiated transactions, verify state/nonce, and require re-authentication or explicit confirmation when linking a new IdP account.
 
-Không tự động liên kết tài khoản chỉ vì email từ hai issuer giống nhau. Kiểm tra issuer, subject, trạng thái `email_verified` theo hợp đồng IdP và chính sách sở hữu tài khoản. Việc liên kết danh tính là thao tác nhạy cảm cần audit.
+Do not automatically link accounts solely because emails from two issuers match. Check issuer, subject, `email_verified` status per IdP contract, and account ownership policies. Identity linking is a sensitive operation requiring auditing.
 
-## 9. MFA, passkey và mức độ xác thực
+## 9. MFA, passkeys, and authentication assurance levels
 
-IdP có thể thực hiện MFA hoặc passkey. RP cần biết mức xác thực đã đạt được nếu ứng dụng yêu cầu bước xác thực mạnh, chẳng hạn thay đổi thông tin bảo mật hoặc giao dịch giá trị cao.
+The IdP may enforce MFA or passkeys. The RP needs to know what authentication level was achieved if the application requires strong verification, such as changing security settings or high-value transactions.
 
-OIDC có các claim liên quan:
+OIDC provides relevant claims:
 
-- `acr`: Authentication Context Class Reference, mô tả ngữ cảnh/mức xác thực theo thỏa thuận giữa RP và IdP.
-- `amr`: Authentication Methods References, mô tả phương thức đã dùng, nếu IdP cung cấp.
-- `auth_time`: thời điểm người dùng được xác thực, hữu ích để kiểm tra freshness.
+- `acr`: Authentication Context Class Reference, describing the authentication context/level per agreement between RP and IdP.
+- `amr`: Authentication Methods References, describing methods used, if provided by the IdP.
+- `auth_time`: timestamp when the user was authenticated, useful for freshness checks.
 
-RP phải định nghĩa rõ giá trị `acr` được chấp nhận và mapping với chính sách IdP. Không giả định mọi IdP dùng cùng một giá trị `acr` hoặc luôn phát hành `amr`.
+The RP must clearly define accepted `acr` values and map them to IdP policies. Do not assume all IdPs use identical `acr` values or always emit `amr`.
 
-Với thao tác nhạy cảm, có thể yêu cầu reauthentication hoặc step-up authentication. Kiểm tra `auth_time` và mức `acr` theo hợp đồng, không chỉ dựa vào việc người dùng đã có phiên SSO.
+For sensitive operations, require re-authentication or step-up authentication. Verify `auth_time` and `acr` levels per contract rather than relying solely on the user holding an SSO session.
 
-Passkey/WebAuthn giúp chống phishing tốt hơn mật khẩu và OTP truyền thống khi được triển khai đúng. IdP vẫn phải bảo vệ quy trình đăng ký, khôi phục, thêm authenticator và thu hồi thiết bị. RP nên nhận kết quả xác thực qua giao thức liên kết đã kiểm tra, không tự suy ra passkey đã được dùng từ giao diện browser.
+Passkeys/WebAuthn resist phishing better than passwords and traditional OTPs when properly implemented. The IdP must still protect registration, recovery, adding authenticators, and device revocation workflows. RPs should obtain authentication results via verified federation protocols rather than inferring passkey usage from browser UI.
 
-## 10. Logout và kết thúc phiên
+## 10. Logout and session termination
 
-Đăng xuất khỏi ứng dụng RP, đăng xuất khỏi IdP và kết thúc mọi phiên SSO là các hành động khác nhau.
+Logging out of an RP application, logging out of the IdP, and terminating all SSO sessions are distinct actions.
 
-- **RP local logout:** xóa session cookie và vô hiệu hóa session phía server.
-- **OIDC RP-Initiated Logout:** RP điều hướng tới end-session endpoint của IdP, có thể gửi `id_token_hint` và `post_logout_redirect_uri` theo hỗ trợ của IdP.
-- **Front-channel logout:** IdP thông báo cho RP qua browser/front-channel theo cơ chế được hỗ trợ; phụ thuộc cookie và chính sách browser.
-- **Back-channel logout:** IdP gửi logout token trực tiếp tới endpoint backend RP; RP xác minh token và kết thúc session liên quan.
-- **SAML Single Logout:** trao đổi LogoutRequest/LogoutResponse giữa SP và IdP theo cấu hình federation.
+- **RP local logout:** clears the session cookie and invalidates the server-side session.
+- **OIDC RP-Initiated Logout:** RP redirects to the IdP's end-session endpoint, optionally sending `id_token_hint` and `post_logout_redirect_uri` as supported by the IdP.
+- **Front-channel logout:** IdP notifies RPs via browser/front-channel per supported mechanisms; depends on cookies and browser policies.
+- **Back-channel logout:** IdP sends a logout token directly to the RP's backend endpoint; RP validates the token and terminates corresponding sessions.
+- **SAML Single Logout:** exchanges LogoutRequest/LogoutResponse between SP and IdP per federation config.
 
-Không giả định xóa cookie RP sẽ kết thúc phiên IdP. Người dùng có thể được đăng nhập lại ngay khi quay lại ứng dụng vì phiên IdP vẫn còn hiệu lực. Ngược lại, logout IdP không nhất thiết xóa mọi session local nếu RP không nhận và xử lý thông báo logout.
+Never assume deleting an RP cookie ends the IdP session. The user can be signed right back in upon returning to the application because the IdP session remains active. Conversely, IdP logout does not necessarily clear all local RP sessions if the RP does not receive and process logout notifications.
 
-Logout token hoặc request cần xác minh issuer, audience, thời hạn, chữ ký và chống replay theo giao thức. RP nên hỗ trợ local logout ngay cả khi IdP tạm thời không khả dụng, đồng thời xử lý rõ trạng thái federation chưa kết thúc.
+Logout tokens or requests must verify issuer, audience, expiration, signature, and replay protection per protocol. RPs should support local logout even when the IdP is temporarily unreachable, while clearly handling unfinished federation logout state.
 
-## 11. SAML SSO: kiểm tra assertion an toàn
+## 11. SAML SSO: validating assertions securely
 
-Trong SAML Web Browser SSO, browser thường chuyển SAML Response từ IdP tới ACS của SP. Assertion có thể chứa NameID, attributes, Conditions, AudienceRestriction, SubjectConfirmation và chữ ký.
+In SAML Web Browser SSO, the browser typically transmits a SAML Response from the IdP to the SP's ACS. Assertions may contain NameID, attributes, Conditions, AudienceRestriction, SubjectConfirmation, and signatures.
 
-SP cần kiểm tra:
+The SP must verify:
 
-- Chữ ký hợp lệ trên đúng phần tử assertion/response theo profile được hỗ trợ.
-- Signing certificate đến từ metadata đã được xác thực và tin cậy.
-- Issuer đúng IdP đã cấu hình.
-- AudienceRestriction chứa SP entity ID mong đợi.
-- Recipient và Destination khớp ACS/endpoint dự kiến.
-- `NotBefore`/`NotOnOrAfter` hợp lệ với clock skew có giới hạn.
-- `InResponseTo` khớp AuthnRequest còn chờ khi dùng SP-initiated SSO.
-- Assertion ID/Response ID chưa được dùng để chống replay.
-- NameID và attributes được mapping theo chính sách, không tự động cấp quyền quá mức.
+- Valid signature over the exact assertion/response element per supported profile.
+- Signing certificate comes from authenticated and trusted metadata.
+- Issuer matches the configured IdP.
+- AudienceRestriction contains the expected SP entity ID.
+- Recipient and Destination match the expected ACS/endpoint.
+- `NotBefore`/`NotOnOrAfter` are valid within bounded clock skew.
+- `InResponseTo` matches a pending AuthnRequest when using SP-initiated SSO.
+- Assertion ID/Response ID has not been used previously for replay protection.
+- NameID and attributes are mapped per policy without over-granting privileges.
 
-XML Signature Wrapping là nhóm lỗi nghiêm trọng khi parser hoặc ứng dụng xác minh một node nhưng sau đó đọc một node khác. Dùng thư viện SAML được kiểm chứng, cấu hình parser chống XXE và tuân theo profile triển khai; không tự xử lý XML bằng regex hoặc chọn assertion theo vị trí tùy ý.
+XML Signature Wrapping is a critical vulnerability class when parsers or applications verify one node yet read another node afterward. Use a vetted SAML library, configure the parser against XXE, and follow implementation profiles; never process XML with regex or pick assertions by arbitrary position.
 
-Metadata SAML có thể chứa entity ID, SSO endpoint, ACS, binding và signing/encryption certificate. Xác minh nguồn metadata, bảo vệ quy trình cập nhật và có kế hoạch rollover certificate trước khi key cũ hết hạn.
+SAML metadata can contain entity IDs, SSO endpoints, ACS URLs, bindings, and signing/encryption certificates. Verify metadata sources, protect update workflows, and plan certificate rollovers before old keys expire.
 
-## 12. Discovery, metadata và cấu hình IdP
+## 12. Discovery, metadata, and IdP configuration
 
-OIDC Discovery cho phép RP lấy metadata từ issuer đã cấu hình, thường qua `/.well-known/openid-configuration`. Metadata có thể cung cấp authorization endpoint, token endpoint, userinfo endpoint, JWKS URI, supported scopes, response types và signing algorithms.
+OIDC Discovery lets an RP retrieve metadata from a configured issuer, typically at `/.well-known/openid-configuration`. Metadata can provide authorization endpoints, token endpoints, userinfo endpoints, JWKS URIs, supported scopes, response types, and signing algorithms.
 
-Ví dụ một phần metadata:
+Partial metadata example:
 
 ```json
 {
@@ -397,148 +397,148 @@ Ví dụ một phần metadata:
 }
 ```
 
-Metadata phải được lấy từ issuer đã cấu hình và xác minh `issuer` khớp chính xác. Không cho người dùng truyền issuer tùy ý vào ứng dụng rồi tự động discovery; điều này có thể tạo SSRF hoặc tin cậy IdP giả mạo.
+Metadata must be fetched from a configured issuer and the `issuer` field verified for an exact match. Never let users pass an arbitrary issuer into the application for automatic discovery; this can create SSRF or trust a rogue IdP.
 
-Các cấu hình cần quản lý:
+Configurations to manage:
 
-- Issuer và tenant/realm.
-- Client ID và loại client (public/confidential).
-- Redirect URI và post-logout redirect URI.
-- Allowed grant/response type và PKCE method.
-- Scope, claims và mapping nhóm/role.
-- Token signing/encryption algorithm được phép.
-- JWKS refresh và key rotation.
-- Token/session lifetime, MFA và reauthentication policy.
-- CORS và endpoint browser-facing cần thiết.
+- Issuer and tenant/realm.
+- Client ID and client type (public/confidential).
+- Redirect URIs and post-logout redirect URIs.
+- Allowed grant/response types and PKCE methods.
+- Scopes, claims, and group/role mappings.
+- Permitted token signing/encryption algorithms.
+- JWKS refresh and key rotation.
+- Token/session lifetimes, MFA, and re-authentication policies.
+- Required CORS and browser-facing endpoints.
 
-Không bật grant type hoặc response mode chỉ vì thư viện hỗ trợ. Vô hiệu hóa flow cũ không cần thiết như implicit flow hoặc resource owner password credentials theo hướng dẫn bảo mật OAuth hiện đại.
+Do not enable grant types or response modes merely because a library supports them. Disable unnecessary legacy flows such as implicit flow or resource owner password credentials per modern OAuth security guidance.
 
-## 13. Quản lý tài khoản và provisioning
+## 13. Account management and provisioning
 
-IdP thường là nguồn danh tính chính, nhưng vòng đời tài khoản cần đồng bộ với ứng dụng. Các sự kiện gồm tạo tài khoản, thay đổi nhóm, khóa tài khoản, nghỉ việc, xóa tài khoản và thay đổi thuộc tính.
+The IdP is often the primary identity source, yet account lifecycles must stay synchronized with applications. Events include account creation, group changes, account locking, offboarding, account deletion, and attribute updates.
 
-Có thể dùng SCIM hoặc cơ chế provisioning khác để đồng bộ user/group từ IdP tới ứng dụng. Khi provisioning:
+SCIM or other provisioning mechanisms can sync users/groups from the IdP to the application. When provisioning:
 
-- Xác minh nguồn và quyền của provisioning client.
-- Giới hạn scope và quyền ghi.
-- Xử lý idempotency và retry để tránh tạo bản ghi trùng.
-- Có quy tắc disable/deprovision rõ ràng.
-- Audit thay đổi role/group và người khởi tạo.
-- Không cấp quyền cao chỉ dựa trên thuộc tính do người dùng tự sửa.
+- Verify the provisioning client's source and permissions.
+- Limit scopes and write permissions.
+- Handle idempotency and retries to avoid duplicate records.
+- Have clear disable/deprovision rules.
+- Audit role/group changes and their initiator.
+- Never grant elevated privileges based solely on user-editable attributes.
 
-Đăng nhập thành công không có nghĩa tài khoản vẫn được phép sử dụng ứng dụng. RP nên kiểm tra trạng thái tài khoản local, tenant, policy và quyền nghiệp vụ phù hợp; sự kiện disable cần vô hiệu hóa session/token theo khả năng hệ thống.
+Successful login does not mean an account is still authorized to use the application. The RP should check local account status, tenant, policy, and appropriate business permissions; disable events should invalidate sessions/tokens within system capabilities.
 
-## 14. Giám sát và vận hành IdP
+## 14. Monitoring and operating an IdP
 
-IdP là thành phần trọng yếu. Sự cố IdP có thể làm người dùng không đăng nhập được nhiều ứng dụng, còn lỗi cấu hình federation có thể chỉ ảnh hưởng một RP hoặc tenant.
+The IdP is a critical component. An IdP outage can block users from signing into multiple applications, while a federation misconfiguration may affect a single RP or tenant.
 
-Metric vận hành nên theo dõi:
+Operational metrics to track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Authorization success/failure rate | Tỷ lệ authorization request hoàn tất hoặc thất bại |
-| Login success rate | Tỷ lệ đăng nhập thành công theo IdP, tenant và client |
-| Token endpoint error rate | Lỗi đổi code, refresh token hoặc client authentication |
-| MFA challenge failure | Lỗi hoặc từ chối bước MFA |
-| Callback validation failure | State, nonce, issuer, audience hoặc chữ ký không hợp lệ |
-| JWKS refresh failure | RP không lấy được signing key mới |
-| Federation latency | Thời gian từ redirect tới callback và token exchange |
-| Logout completion | Tỷ lệ phiên được kết thúc theo luồng yêu cầu |
-| Provisioning lag | Độ trễ đồng bộ user/group/disable |
+| Authorization success/failure rate | Rate of completed or failed authorization requests |
+| Login success rate | Login success rate by IdP, tenant, and client |
+| Token endpoint error rate | Code exchange, refresh token, or client authentication errors |
+| MFA challenge failures | MFA step failures or rejections |
+| Callback validation failures | Invalid state, nonce, issuer, audience, or signatures |
+| JWKS refresh failures | RP unable to fetch new signing keys |
+| Federation latency | Time from redirect to callback and token exchange |
+| Logout completion | Rate of sessions terminated per requested flow |
+| Provisioning lag | Sync delay for users/groups/disables |
 
-Không ghi authorization code, ID token, access token, refresh token, assertion, cookie hoặc mật khẩu vào log. Dùng correlation ID ngẫu nhiên không chứa dữ liệu danh tính và có thời hạn; kiểm soát truy cập vào log xác thực.
+Never write authorization codes, ID tokens, access tokens, refresh tokens, assertions, cookies, or passwords to logs. Use random correlation IDs containing no identity data with bounded retention; restrict access to authentication logs.
 
-### 14.1. Cảnh báo
+### 14.1. Alerts
 
-Thiết lập cảnh báo cho:
+Set up alerts for:
 
-- Login failure tăng mạnh so với baseline.
-- Token endpoint hoặc discovery/JWKS endpoint lỗi.
-- Callback validation failure tăng bất thường.
-- Signing key sắp hết hạn hoặc key rotation thất bại.
-- Tỷ lệ MFA failure hoặc account lockout tăng đột ngột.
-- Provisioning disable bị trễ.
-- IdP latency vượt ngưỡng ảnh hưởng đăng nhập.
+- Sharp increases in login failures over baseline.
+- Token endpoint or discovery/JWKS endpoint errors.
+- Abnormal spikes in callback validation failures.
+- Expiring signing keys or failed key rotations.
+- Sudden increases in MFA failures or account lockouts.
+- Delayed disable provisioning.
+- IdP latency exceeding thresholds impacting logins.
 
-Phân biệt lỗi người dùng nhập sai thông tin, chính sách từ chối hợp lệ, lỗi browser/network và lỗi hạ tầng IdP. Không tự động khóa tài khoản chỉ vì một số lần callback hoặc request thất bại có thể do mạng.
+Distinguish user input errors, legitimate policy denials, browser/network errors, and IdP infrastructure faults. Do not automatically lock accounts solely over a few failed callbacks or requests that could be caused by network issues.
 
-## 15. Kiểm thử bảo mật tích hợp IdP
+## 15. Security testing IdP integrations
 
-Kiểm thử trên tenant và tài khoản thử nghiệm. Không thử token replay, sửa assertion hoặc đổi redirect tới hệ thống bên ngoài khi chưa được phép.
+Test on staging tenants and test accounts. Do not attempt token replay, assertion tampering, or redirect manipulation against external systems without authorization.
 
-### Bài tập A: Kiểm tra OIDC Authorization Code + PKCE
+### Exercise A: Testing OIDC Authorization Code + PKCE
 
-1. Tạo RP test client với redirect URI chính xác.
-2. Bắt đầu authorization request với state, nonce và PKCE S256.
-3. Xác minh IdP trả callback về đúng URI.
-4. Thử callback với state sai hoặc giao dịch hết hạn trong môi trường test.
-5. Đổi code với verifier đúng và xác minh ID token.
-6. Kiểm tra code không thể đổi lần thứ hai.
+1. Create a test RP client with an exact redirect URI.
+2. Initiate an authorization request with state, nonce, and PKCE S256.
+3. Verify the IdP redirects back to the exact URI.
+4. Test callbacks with wrong state or expired transactions in the test environment.
+5. Exchange the code with the right verifier and verify the ID token.
+6. Confirm a code cannot be exchanged a second time.
 
-Kết quả cần đạt: RP từ chối state sai, nonce sai, code đã dùng hoặc token có issuer/audience không hợp lệ.
+Expected result: the RP rejects invalid state, invalid nonce, reused codes, or tokens with invalid issuer/audience.
 
-### Bài tập B: Kiểm tra cookie và callback
+### Exercise B: Testing cookies and callbacks
 
-1. Quan sát cookie IdP và cookie RP trên hai origin.
-2. Xác minh cookie phiên RP có Secure, HttpOnly, SameSite và phạm vi phù hợp.
-3. Kiểm tra callback GET và `form_post` nếu ứng dụng hỗ trợ cả hai.
-4. Xác minh correlation cookie/session còn khả dụng mà không hạ chính sách toàn bộ cookie.
-5. Kiểm tra session ID được rotate sau login.
+1. Observe IdP cookies and RP cookies across both origins.
+2. Verify the RP session cookie has Secure, HttpOnly, SameSite, and appropriate scope.
+3. Test GET and `form_post` callbacks if the application supports both.
+4. Confirm correlation cookies/sessions remain functional without relaxing policies across all cookies.
+5. Verify session IDs rotate after login.
 
-Kết quả cần đạt: browser gửi đúng cookie trong từng flow và callback không chấp nhận giao dịch không được khởi tạo.
+Expected result: the browser sends the right cookies in each flow and the callback rejects uninitiated transactions.
 
-### Bài tập C: Kiểm tra token validation
+### Exercise C: Testing token validation
 
-Với token test, xác minh các trường hợp issuer sai, audience sai, token hết hạn, nonce sai, chữ ký không hợp lệ và `kid` không tồn tại. RP/API phải từ chối token theo hợp đồng và không fallback sang bỏ qua xác minh.
+With test tokens, verify cases for wrong issuer, wrong audience, expired token, wrong nonce, invalid signature, and nonexistent `kid`. The RP/API must reject tokens per contract and never fall back to skipping verification.
 
-Kết quả cần đạt: ID token chỉ được RP chấp nhận, access token chỉ được Resource Server chấp nhận theo audience/scope.
+Expected result: ID tokens are accepted only by the RP, and access tokens are accepted only by the Resource Server per audience/scope.
 
-### Bài tập D: Kiểm tra logout và provisioning
+### Exercise D: Testing logout and provisioning
 
-1. Đăng nhập vào RP test và tạo session.
-2. Thực hiện local logout và xác minh session cookie không còn dùng được.
-3. Thử RP-initiated logout nếu IdP hỗ trợ.
-4. Disable user trong IdP test hoặc gửi sự kiện provisioning.
-5. Xác minh RP xử lý trạng thái tài khoản/session theo chính sách.
+1. Log in to the test RP and establish a session.
+2. Perform local logout and verify the session cookie no longer works.
+3. Test RP-initiated logout if supported by the IdP.
+4. Disable the user in the test IdP or emit a provisioning event.
+5. Verify the RP handles account/session status per policy.
 
-Kết quả cần đạt: phân biệt được local logout, IdP logout và deprovisioning; không để session cũ tiếp tục hoạt động ngoài chính sách.
+Expected result: clear distinction between local logout, IdP logout, and deprovisioning; old sessions do not remain active outside policy.
 
-## 16. Các lỗi kiến trúc thường gặp
+## 16. Common architectural mistakes
 
-| Lỗi | Rủi ro | Biện pháp |
+| Mistake | Risk | Mitigation |
 |---|---|---|
-| Dùng OAuth như giao thức đăng nhập mà không có OIDC | Không có hợp đồng xác thực danh tính đầy đủ | Dùng OIDC hoặc profile xác thực được chuẩn hóa |
-| Dùng implicit flow cho SPA mới | Token đi qua front-channel và tăng nguy cơ lộ | Authorization Code + PKCE |
-| Không kiểm tra state | Login CSRF hoặc callback injection | Ràng buộc state với giao dịch browser |
-| Không kiểm tra nonce | ID token replay/mix-up | Lưu và xác minh nonce |
-| Redirect URI wildcard/open redirect | Code/assertion có thể bị chuyển tới origin không tin cậy | Exact redirect allowlist và kiểm tra return URL |
-| Tin JWT chỉ vì decode thành công | Chấp nhận token giả hoặc token sai audience | Xác minh chữ ký, issuer, audience, thời hạn và claim |
-| Dùng ID token gọi API | Sai mục đích token và audience | Dùng access token phù hợp Resource Server |
-| Lưu refresh token trong localStorage | XSS có thể lấy token dài hạn | BFF hoặc thiết kế token lifecycle phù hợp |
-| Cookie callback không phù hợp SameSite | Callback mất correlation/session | Thiết kế theo response mode và CSRF protection |
-| CORS được xem như authorization | API có thể vẫn bị gọi bởi client không tin cậy | Xác thực và phân quyền tại server |
-| Không xử lý logout federation | Phiên IdP hoặc RP còn hoạt động ngoài kỳ vọng | Xác định rõ local, front/back-channel và IdP logout |
-| Tin email để tự động link account | Liên kết nhầm danh tính hoặc takeover | Dùng issuer + subject và quy trình xác nhận |
-| SAML parser tự viết | XML signature wrapping, XXE và replay | Thư viện SAML đã kiểm chứng, validation đầy đủ |
+| Using OAuth as a login protocol without OIDC | Lacks a complete identity authentication contract | Use OIDC or a standardized authentication profile |
+| Using implicit flow for new SPAs | Tokens travel via front-channel, increasing exposure risk | Authorization Code + PKCE |
+| Omitting state checks | Login CSRF or callback injection | Bind state to browser transaction |
+| Omitting nonce checks | ID token replay/mix-up | Store and verify nonce |
+| Wildcard redirect URI/open redirect | Codes/assertions can be diverted to untrusted origins | Exact redirect allowlist and return URL validation |
+| Trusting JWTs merely because decoding succeeds | Accepting forged tokens or wrong-audience tokens | Verify signature, issuer, audience, expiration, and claims |
+| Using ID tokens to call APIs | Wrong token purpose and audience | Use access tokens scoped for Resource Server |
+| Storing refresh tokens in localStorage | XSS can steal long-lived tokens | BFF or appropriate token lifecycle design |
+| Callback cookies incompatible with SameSite | Callback loses correlation/session | Design around response mode and CSRF protection |
+| Treating CORS as authorization | APIs can still be called by untrusted clients | Server-side authentication and authorization |
+| Ignoring federated logout | IdP or RP sessions remain active unexpectedly | Explicitly define local, front/back-channel, and IdP logout |
+| Trusting email to auto-link accounts | Identity mis-linking or account takeover | Use issuer + subject and confirmation workflows |
+| Custom SAML parsers | XML signature wrapping, XXE, and replay | Vetted SAML libraries and full validation |
 
-## 17. Checklist kiến trúc Identity Provider
+## 17. Identity Provider architecture checklist
 
-- [ ] Issuer, tenant và metadata IdP được cấu hình từ nguồn tin cậy.
-- [ ] RP/client được đăng ký đúng loại public hoặc confidential.
-- [ ] Dùng OIDC Authorization Code + PKCE cho browser-based public client.
-- [ ] Redirect URI và post-logout redirect URI khớp chính xác allowlist.
-- [ ] State, nonce và PKCE verifier được tạo ngẫu nhiên, lưu an toàn và dùng một lần.
-- [ ] ID token được xác minh chữ ký, issuer, audience, thời hạn và nonce.
-- [ ] Access token được Resource Server xác minh audience, scope và quyền.
-- [ ] JWKS cache/refresh và signing key rotation có kế hoạch.
-- [ ] Session cookie có Secure, HttpOnly, SameSite và phạm vi phù hợp.
-- [ ] Session ID được rotate sau đăng nhập; callback loại bỏ code khỏi URL.
-- [ ] BFF/API có CSRF protection và CORS allowlist nếu cần.
-- [ ] Token và assertion không xuất hiện trong log, analytics hoặc browser storage không an toàn.
-- [ ] MFA/step-up và account linking có chính sách rõ ràng.
-- [ ] Logout, deprovisioning và session revocation có hành vi được định nghĩa.
-- [ ] SAML assertion (nếu dùng) được xác minh đầy đủ và chống replay.
-- [ ] Monitoring có metric login, token, callback, key rotation và provisioning.
-- [ ] Có test cho browser callback, token validation, cookie và logout.
+- [ ] Issuer, tenant, and IdP metadata configured from trusted sources.
+- [ ] RP/client registered accurately as public or confidential.
+- [ ] OIDC Authorization Code + PKCE used for browser-based public clients.
+- [ ] Redirect URIs and post-logout redirect URIs match an exact allowlist.
+- [ ] State, nonce, and PKCE verifier generated randomly, stored securely, and single-use.
+- [ ] ID token verified for signature, issuer, audience, expiration, and nonce.
+- [ ] Access token verified by Resource Server for audience, scope, and permissions.
+- [ ] JWKS cache/refresh and signing key rotation planned.
+- [ ] Session cookies have Secure, HttpOnly, SameSite, and proper scope.
+- [ ] Session ID rotates after login; callback strips codes from URLs.
+- [ ] BFF/APIs have CSRF protection and CORS allowlists if needed.
+- [ ] Tokens and assertions never appear in logs, analytics, or insecure browser storage.
+- [ ] MFA/step-up and account linking have explicit policies.
+- [ ] Logout, deprovisioning, and session revocation have defined behaviors.
+- [ ] SAML assertions (if used) are fully validated with replay protection.
+- [ ] Monitoring tracks login, token, callback, key rotation, and provisioning metrics.
+- [ ] Tests cover browser callbacks, token validation, cookies, and logout.
 
-IdP tạo ra một điểm xác thực dùng chung, nhưng mỗi RP vẫn phải kiểm tra kết quả liên kết và bảo vệ phiên của chính ứng dụng. Kiến trúc an toàn cần kết hợp giao thức chuẩn, redirect URI chính xác, PKCE/state/nonce, xác minh token, cookie đúng phạm vi, CSRF protection và quy trình vận hành key/metadata. Khi các ranh giới này được thiết kế rõ, SSO có thể cải thiện trải nghiệm đăng nhập mà vẫn giữ được tính toàn vẹn của danh tính và quyền truy cập.
+An IdP provides a shared authentication point, yet every RP must still validate federation results and protect its own application sessions. Secure architecture combines standard protocols, exact redirect URIs, PKCE/state/nonce, token verification, properly scoped cookies, CSRF protection, and key/metadata operational processes. When these boundaries are clearly designed, SSO improves the sign-in experience while preserving identity and access integrity.

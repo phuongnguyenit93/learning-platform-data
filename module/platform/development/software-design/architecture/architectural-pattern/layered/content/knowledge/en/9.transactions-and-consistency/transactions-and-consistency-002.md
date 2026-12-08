@@ -1,38 +1,38 @@
-# Phối hợp nhiều repository trong một giao dịch
+# Coordinating Multiple Repositories in a Single Transaction
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Giao dịch và tính nhất quán**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, nơi presentation tiếp nhận yêu cầu, application điều phối ca sử dụng, business/domain bảo vệ quy tắc và data access thực hiện thao tác lưu trữ. Trọng tâm ở đây là phối hợp nhiều repository trong cùng một giao dịch để một ca sử dụng cập nhật nhiều phần dữ liệu mà vẫn giữ được tính nhất quán.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Transactions and Consistency** chapter. The module focuses on organizing software using layered architecture, where presentation receives requests, application coordinates use cases, business/domain enforces rules, and data access performs storage operations. The focus here is coordinating multiple repositories within the same transaction so that a use case updates multiple pieces of data while preserving consistency.
 
-Một ca sử dụng thường không chỉ ghi vào một bảng. Ví dụ đặt hàng có thể cần lưu đơn hàng, cập nhật tồn kho và ghi nhận một sự kiện cần phát đi. Nếu mỗi thao tác tự commit riêng, lỗi xảy ra giữa chừng có thể để lại dữ liệu ở trạng thái chỉ hoàn thành một phần. Ranh giới giao dịch cần bao phủ toàn bộ nhóm thay đổi phải thành công hoặc thất bại cùng nhau.
+A use case often writes to more than one table. For example, placing an order may need to save the order, update inventory, and record an event to be published. If each operation commits separately, a failure partway through can leave data in a partially completed state. The transaction boundary must cover the entire group of changes that must succeed or fail together.
 
-## 1. Vì sao một ca sử dụng cần nhiều repository?
+## 1. Why Does a Use Case Need Multiple Repositories?
 
-Repository cung cấp cách đọc và ghi một loại dữ liệu hoặc một tập đối tượng. Một quy trình nghiệp vụ có thể phối hợp nhiều repository vì dữ liệu liên quan được tổ chức theo những trách nhiệm khác nhau.
+A repository provides a way to read and write a type of data or a collection of objects. A business process may coordinate multiple repositories because related data is organized by different responsibilities.
 
-Ví dụ khi đặt hàng:
+For example, when placing an order:
 
-- Đọc thông tin sản phẩm hoặc giá bán.
-- Đọc và giữ chỗ số lượng tồn kho.
-- Tạo đơn hàng và các dòng đơn hàng.
-- Ghi nhận sự kiện nghiệp vụ cần được gửi sau khi giao dịch hoàn tất.
+- Read product information or selling price.
+- Read and reserve inventory quantity.
+- Create the order and order lines.
+- Record a business event to be emitted after the transaction finishes.
 
-Có thể mỗi repository quản lý một aggregate hoặc một nhóm bảng riêng. Điều đó không có nghĩa mỗi repository phải mở một giao dịch độc lập. Nếu các thao tác cùng thuộc một đơn vị công việc và cùng sử dụng một tài nguyên giao dịch, application service có thể gọi tất cả chúng trong một transaction.
+Each repository may manage a separate aggregate or group of tables. That does not mean each repository must open an independent transaction. If the operations belong to the same unit of work and share a transactional resource, the application service can invoke all of them within a single transaction.
 
-Tính nguyên tử (atomicity) có nghĩa là nhóm thay đổi được commit cùng nhau hoặc bị rollback cùng nhau. Ví dụ, nếu không thể giữ đủ hàng thì đơn hàng không được lưu ở trạng thái đã đặt; nếu lưu đơn hàng thất bại sau khi đã cập nhật tồn kho, phần cập nhật tồn kho cũng cần được hoàn tác.
+Atomicity means the group of changes is committed together or rolled back together. For example, if sufficient stock cannot be reserved, the order must not be saved in a placed state; if saving the order fails after inventory has been updated, the inventory update must also be undone.
 
-Một giao dịch bao phủ nhiều repository hữu ích khi:
+A transaction spanning multiple repositories is useful when:
 
-- Các thay đổi cùng tạo nên một kết quả nghiệp vụ không thể tách rời.
-- Các thao tác cùng tham gia một transaction manager và một tài nguyên hỗ trợ transaction.
-- Hệ thống cần bảo đảm dữ liệu liên quan không bị commit một phần.
-- Application service có thể xác định rõ điểm bắt đầu và kết thúc của ca sử dụng.
+- The changes together form an indivisible business outcome.
+- The operations participate in the same transaction manager and a resource supporting transactions.
+- The system must ensure related data is not partially committed.
+- The application service can clearly define the start and end points of the use case.
 
-Không phải mọi thao tác của một quy trình đều cần nằm trong cùng transaction. Gửi email, gọi dịch vụ vận chuyển hoặc phát message ra broker thường có đặc tính và vòng đời riêng; cần thiết kế riêng cho các hiệu ứng bên ngoài.
+Not every operation in a process belongs in the same transaction. Sending emails, calling a shipping service, or publishing messages to a broker often have separate characteristics and lifecycles; external side effects must be designed separately.
 
-## 2. Đặt ranh giới giao dịch ở application service
+## 2. Placing Transaction Boundaries in the Application Service
 
-Application service điều phối một ca sử dụng nên thường là nơi phù hợp để xác định ranh giới transaction. Nó biết các bước nào phải thành công cùng nhau, repository nào cần được gọi và khi nào có thể kết thúc công việc.
+An application service coordinates a use case, so it is usually the appropriate place to define transaction boundaries. It knows which steps must succeed together, which repositories must be called, and when the work can conclude.
 
-Ví dụ dưới đây giả định `OrderRepository` và `InventoryRepository` cùng sử dụng một cơ sở dữ liệu và được quản lý bởi cùng transaction manager của Spring:
+The example below assumes `OrderRepository` and `InventoryRepository` use the same database and are managed by the same Spring transaction manager:
 
 ```java
 @Service
@@ -69,34 +69,34 @@ public class PlaceOrderService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. Spring bắt đầu transaction khi lời gọi đi qua proxy của `PlaceOrderService`.
-2. Application service đọc tồn kho và yêu cầu domain kiểm tra, giữ chỗ số lượng.
-3. Application service lưu thay đổi tồn kho và đơn hàng qua hai repository.
-4. Khi phương thức kết thúc bình thường, transaction manager thực hiện commit.
-5. Nếu một lỗi làm transaction phải rollback, cả hai thay đổi trong cùng transaction được hoàn tác.
+1. Spring starts a transaction when the call passes through the `PlaceOrderService` proxy.
+2. The application service reads inventory and instructs the domain to validate and reserve the quantity.
+3. The application service persists the inventory and order changes via the two repositories.
+4. When the method finishes normally, the transaction manager performs a commit.
+5. If an error forces the transaction to roll back, both changes within the same transaction are undone.
 
-Đoạn code minh họa ranh giới và thứ tự điều phối. Kiểu `findForUpdate` biểu thị một chiến lược khóa được trình bày ở phần sau; cách triển khai cụ thể tùy công nghệ lưu trữ.
+The code illustrates the boundary and coordination order. A method like `findForUpdate` indicates a locking strategy covered later; the exact implementation depends on the storage technology.
 
-Các repository không cần tự tạo transaction mới cho từng lời gọi. Với propagation mặc định `REQUIRED` của Spring, thao tác repository tham gia transaction hiện có nếu đã có một transaction phù hợp. Spring Data JPA cũng cung cấp transaction cho một số phương thức repository khi được gọi độc lập; khi được gọi bên trong application transaction, chúng thường tham gia transaction bên ngoài theo cấu hình propagation.
+Repositories do not need to create a new transaction for each call. With Spring's default `REQUIRED` propagation, a repository operation joins the existing transaction if a suitable one is already active. Spring Data JPA also provides transactions for certain repository methods when called standalone; when called inside an application transaction, they typically join the outer transaction according to the propagation configuration.
 
-### 2.1. Vì sao không đặt transaction ở từng repository?
+### 2.1. Why Not Place Transactions on Each Repository?
 
-Nếu mỗi repository tự mở và commit một transaction riêng, luồng có thể trở thành:
+If each repository opens and commits its own transaction, the flow can become:
 
-1. Repository tồn kho commit số lượng đã giảm.
-2. Repository đơn hàng bắt đầu transaction khác.
-3. Lưu đơn hàng thất bại.
-4. Tồn kho vẫn bị giảm dù không có đơn hàng tương ứng.
+1. The inventory repository commits the reduced quantity.
+2. The order repository starts a different transaction.
+3. Saving the order fails.
+4. Inventory remains decremented even though there is no corresponding order.
 
-Đây là trạng thái không nhất quán. Application service cần gom các thao tác phải cùng thành công vào một ranh giới transaction chung.
+This is an inconsistent state. The application service must group operations that must succeed together under a shared transaction boundary.
 
-Repository vẫn có thể khai báo `@Transactional` cho các thao tác được gọi độc lập hoặc đặt `readOnly = true` cho một số truy vấn. Tuy nhiên, việc quyết định một ca sử dụng cần bao phủ bao nhiêu repository nên thuộc nơi điều phối ca sử dụng. Tránh dùng `REQUIRES_NEW` một cách tùy tiện trong repository: propagation này có thể tạo transaction độc lập và commit ngay cả khi transaction bên ngoài rollback.
+A repository can still declare `@Transactional` for operations invoked standalone or set `readOnly = true` for certain queries. However, deciding how many repositories a use case spans belongs to the use-case coordinator. Avoid using `REQUIRES_NEW` arbitrarily inside repositories: this propagation can create an independent transaction and commit even when the outer transaction rolls back.
 
-### 2.2. Luồng phụ thuộc và vai trò từng tầng
+### 2.2. Dependency Flow and Layer Responsibilities
 
-Một cách tổ chức thường gặp:
+A common structure looks like this:
 
 ```text
 HTTP Controller
@@ -114,52 +114,52 @@ PlaceOrderService  (@Transactional)
               Database
 ```
 
-Controller chuyển request thành command và gọi application service. Application service quyết định phạm vi công việc. Repository che giấu chi tiết truy vấn và lưu trữ. Domain object bảo vệ các quy tắc như số lượng phải dương hoặc không được giữ chỗ vượt quá tồn kho.
+The controller converts the request into a command and invokes the application service. The application service defines the scope of work. Repositories hide query and persistence details. Domain objects enforce rules such as quantities needing to be positive or not reserving more than available stock.
 
-Transaction không làm thay trách nhiệm của các tầng. Nó bảo vệ tính nguyên tử của các thao tác lưu trữ; nó không biến một controller phức tạp thành application service tốt, cũng không thay thế các bất biến nghiệp vụ.
+Transactions do not replace layer responsibilities. They protect the atomicity of storage operations; they do not turn a complex controller into a good application service, nor do they replace business invariants.
 
-## 3. Điều kiện để nhiều repository cùng tham gia một transaction
+## 3. Conditions for Multiple Repositories to Share a Transaction
 
-Có nhiều lời gọi repository trong một phương thức chưa đủ để bảo đảm chúng thuộc cùng transaction. Cần kiểm tra các điều kiện thực tế.
+Having multiple repository calls in one method is not enough to guarantee they belong to the same transaction. Actual conditions must be checked.
 
-### 3.1. Cùng transaction manager và tài nguyên giao dịch
+### 3.1. Same Transaction Manager and Transactional Resource
 
-Trong ứng dụng Spring dùng một cơ sở dữ liệu quan hệ với JPA, các repository thường cùng tham gia transaction do một `JpaTransactionManager` quản lý nếu chúng dùng cùng persistence unit/entity manager factory phù hợp.
+In a Spring application using one relational database with JPA, repositories typically share the transaction managed by a single `JpaTransactionManager` if they use the same appropriate persistence unit/entity manager factory.
 
-Với JDBC, các thao tác cần dùng cùng transaction-bound connection do transaction manager quản lý. Nếu mỗi adapter tự tạo connection riêng hoặc tự commit, chúng có thể nằm ngoài transaction của application service.
+With JDBC, operations must use the same transaction-bound connection managed by the transaction manager. If each adapter creates its own connection or commits on its own, it may fall outside the application service's transaction.
 
-Một số trường hợp cần xem xét kỹ:
+Cases that warrant careful inspection:
 
-- Hai repository dùng cùng database nhưng được cấu hình qua hai datasource hoặc hai transaction manager khác nhau.
-- Một repository dùng JPA, repository khác dùng JDBC.
-- Một ứng dụng kết nối nhiều database độc lập.
-- Một thao tác ghi qua HTTP tới dịch vụ khác.
-- Một repository gọi stored procedure hoặc hệ thống ngoài có cơ chế commit riêng.
+- Two repositories access the same database but are configured with two different datasources or two different transaction managers.
+- One repository uses JPA while another uses JDBC.
+- An application connects to multiple independent databases.
+- An operation writes over HTTP to another service.
+- A repository calls a stored procedure or external system with its own commit mechanism.
 
-JPA và JDBC có thể cùng tham gia một transaction nếu được cấu hình để chia sẻ đúng datasource và transaction manager. Chỉ nhìn thấy cùng tên database trong cấu hình không đủ để kết luận điều đó.
+JPA and JDBC can share a transaction if configured to share the right datasource and transaction manager. Simply seeing the same database name in configuration is not sufficient to conclude this.
 
-Nếu ứng dụng có nhiều transaction manager, có thể chỉ định manager phù hợp:
+If the application has multiple transaction managers, you can specify the appropriate one:
 
 ```java
 @Transactional(transactionManager = "ordersTransactionManager")
 public void place(PlaceOrderCommand command) {
-    // Các thao tác thuộc transaction manager này
+    // Operations belonging to this transaction manager
 }
 ```
 
-Tên bean ở ví dụ chỉ mang tính minh họa. Cần chọn đúng manager mà các repository liên quan thực sự sử dụng.
+The bean name in the example is illustrative. Choose the exact manager that the relevant repositories actually use.
 
-### 3.2. Propagation và lời gọi qua proxy
+### 3.2. Propagation and Calls Through Proxies
 
-Spring thường áp dụng `@Transactional` bằng proxy. Lời gọi từ bên ngoài đi qua proxy sẽ kích hoạt transaction theo cấu hình. Một lời gọi nội bộ từ phương thức này sang phương thức khác trong cùng object (self-invocation) thường không đi qua proxy, nên annotation trên phương thức được gọi nội bộ có thể không được áp dụng như mong đợi.
+Spring typically applies `@Transactional` using proxies. External calls passing through the proxy activate the transaction according to configuration. An internal call from one method to another within the same object (self-invocation) usually does not go through the proxy, so the annotation on the called method may not be applied as expected.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
 class OrderService {
     public void submit(PlaceOrderCommand command) {
-        saveAll(command); // Lời gọi nội bộ trên cùng object
+        saveAll(command); // Internal call on the same object
     }
 
     @Transactional
@@ -169,37 +169,38 @@ class OrderService {
 }
 ```
 
-Trong cấu hình proxy mặc định, gọi `saveAll` theo cách này không kích hoạt transaction mới chỉ nhờ annotation của nó. Cách rõ ràng hơn là đặt ranh giới transaction trên phương thức application service được gọi từ bean khác, hoặc tách một trách nhiệm cần transaction thành bean riêng khi thực sự cần.
+Under default proxy configuration, calling `saveAll` this way does not start a new transaction from its annotation alone. A clearer approach is to place the transaction boundary on an application service method invoked from another bean, or extract a responsibility needing its own transaction into a separate bean when genuinely required.
 
-Một số propagation thường gặp:
+Common propagation modes:
 
-| Propagation | Hành vi | Cách dùng cần cân nhắc |
+| Propagation | Behavior | Considerations for Use |
 |---|---|---|
-| `REQUIRED` | Tham gia transaction hiện có; nếu chưa có thì tạo mới | Mặc định phù hợp cho nhiều repository trong một ca sử dụng |
-| `REQUIRES_NEW` | Tạm dừng transaction hiện tại và tạo transaction độc lập | Chỉ dùng khi dữ liệu con phải commit độc lập theo yêu cầu rõ ràng |
-| `MANDATORY` | Yêu cầu phải có transaction hiện tại | Hữu ích khi một thao tác không được gọi ngoài transaction |
-| `SUPPORTS` | Tham gia nếu có; nếu không thì chạy không transaction | Phù hợp với một số thao tác đọc tùy ngữ cảnh |
+| `REQUIRED` | Joins existing transaction; creates a new one if none exists | Default suitable for multiple repositories in one use case |
+| `REQUIRES_NEW` | Suspends current transaction and creates an independent one | Use only when child data must commit independently per explicit requirement |
+| `SUPPORTS` | Joins if active; runs non-transactionally otherwise | Suitable for certain read operations depending on context |
+| `NOT_SUPPORTED` | Suspends current transaction and runs non-transactionally | Use when work should not hold a transaction open |
+| `MANDATORY` | Requires an active transaction | Useful when an operation must never be called outside a transaction |
 
-Đừng chọn propagation chỉ để tránh lỗi kỹ thuật trước mắt. Hãy xác định dữ liệu nào phải commit cùng nhau. Nếu một repository dùng `REQUIRES_NEW`, rollback của transaction bên ngoài không thể hoàn tác phần đã commit độc lập.
+Do not pick a propagation mode merely to bypass an immediate technical error. Determine which data must commit together. If a repository uses `REQUIRES_NEW`, rolling back the outer transaction cannot undo what was committed independently.
 
-## 4. Rollback khi một repository thất bại
+## 4. Rollback When One Repository Fails
 
-Giả sử application service đã cập nhật tồn kho, sau đó lưu đơn hàng gặp lỗi ràng buộc duy nhất. Nếu cả hai thao tác nằm trong cùng transaction, rollback sẽ hoàn tác thay đổi tồn kho khi lỗi làm transaction bị rollback.
+Suppose the application service updates inventory, and then saving the order hits a unique constraint violation. If both operations are in the same transaction, rollback undoes the inventory update when the error triggers a transaction rollback.
 
-Spring mặc định đánh dấu rollback với `RuntimeException` và `Error`. Checked exception không tự động gây rollback theo mặc định phổ biến của `@Transactional`; nếu checked exception biểu thị lỗi khiến toàn bộ ca sử dụng phải thất bại, hãy khai báo rõ:
+Spring marks rollback by default on `RuntimeException` and `Error`. Checked exceptions do not automatically trigger rollback under common `@Transactional` defaults; if a checked exception represents a failure requiring the entire use case to fail, declare it explicitly:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
 public void place(PlaceOrderCommand command) throws Exception {
-    // Đọc và cập nhật qua nhiều repository
+    // Read and update across multiple repositories
 }
 ```
 
-Có thể chỉ định một loại checked exception cụ thể thay vì rollback với mọi `Exception`, tùy chính sách lỗi của ứng dụng.
+You can specify a particular checked exception type rather than rolling back on all `Exception` types, depending on the application's error policy.
 
-### 4.1. Không nuốt lỗi khi cần rollback
+### 4.1. Do Not Swallow Errors When Rollback Is Required
 
-Một lỗi thường gặp là bắt ngoại lệ, ghi log rồi tiếp tục hoặc trả kết quả bình thường:
+A common mistake is catching an exception, logging it, and continuing or returning normally:
 
 ```java
 @Transactional
@@ -209,43 +210,43 @@ public void place(PlaceOrderCommand command) {
     try {
         orderRepository.save(buildOrder(command));
     } catch (DataAccessException exception) {
-        log.error("Không thể lưu đơn hàng", exception);
-        // Trả về bình thường có thể khiến transaction không rollback
+        log.error("Could not save order", exception);
+        // Returning normally may prevent the transaction from rolling back
     }
 }
 ```
 
-Nếu ngoại lệ bị giữ lại và phương thức kết thúc bình thường, transaction có thể được commit nếu chưa bị đánh dấu rollback-only. Hãy để lỗi được truyền ra ngoài khi toàn bộ ca sử dụng phải thất bại, hoặc chủ động đánh dấu rollback-only theo API transaction phù hợp nếu có lý do cần xử lý lỗi tại chỗ.
+If the exception is caught and the method returns normally, the transaction may commit unless it has already been marked rollback-only. Let the error propagate when the entire use case must fail, or explicitly mark the transaction rollback-only via the appropriate transaction API if there is a reason to handle the error locally.
 
-Không nên bắt mọi ngoại lệ rồi chuyển thành một phản hồi thành công. Nếu cần chuyển lỗi thành kết quả nghiệp vụ, phải xác định rõ transaction có tiếp tục được hay không và trạng thái dữ liệu còn hợp lệ không.
+Do not catch every exception and turn it into a success response. If an error must be converted into a business result, determine clearly whether the transaction can proceed and whether data state remains valid.
 
-### 4.2. Lỗi có thể xuất hiện khi flush hoặc commit
+### 4.2. Errors May Surface at Flush or Commit
 
-Với JPA, một số thay đổi được theo dõi trong persistence context và SQL có thể chỉ được thực thi khi flush hoặc commit. Vì vậy, `repository.save(entity)` trả về không đồng nghĩa dữ liệu đã được commit thành công. Vi phạm unique constraint, foreign key hoặc lỗi ghi dữ liệu có thể chỉ xuất hiện ở bước flush/commit.
+With JPA, some changes are tracked in the persistence context and SQL might only execute at flush or commit time. Therefore, `repository.save(entity)` returning does not mean the data has been committed successfully. Unique constraint violations, foreign key errors, or data write failures may only appear during flush/commit.
 
-Transaction interceptor của Spring xử lý commit sau khi phương thức được gọi kết thúc. Caller chỉ nhận được kết quả thành công sau khi quá trình commit hoàn tất. Nếu cần phát hiện lỗi ràng buộc ngay trong thân phương thức, có thể gọi `flush()` tại thời điểm có chủ đích, nhưng không nên flush sau mọi thao tác chỉ để tạo cảm giác an toàn.
+Spring's transaction interceptor handles commit after the invoked method returns. The caller only receives a successful result after commit completes. If you need to detect constraint errors inside the method body, you can call `flush()` deliberately, though you should not flush after every operation just for a false sense of security.
 
-### 4.3. Rollback không đảo ngược mọi side effect
+### 4.3. Rollback Does Not Undo All Side Effects
 
-Rollback cơ sở dữ liệu không thể tự thu hồi email đã gửi, HTTP request đã tới hệ thống khác hoặc message đã được publish ra broker. Những hành động bên ngoài transaction cần được trì hoãn hoặc có cơ chế bù trừ.
+Database rollback cannot automatically recall a sent email, an HTTP request already delivered to another system, or a message already published to a broker. Actions outside the transaction must be deferred or backed by a compensation mechanism.
 
-Ví dụ, nếu đơn hàng được lưu nhưng gửi email thất bại, dữ liệu đơn hàng vẫn có thể đã commit. Nếu email được gửi trước commit rồi transaction rollback, khách hàng có thể nhận thông báo về một đơn hàng không tồn tại. Vì thế, không nên coi mọi lời gọi trong một phương thức `@Transactional` đều được database rollback.
+For example, if an order is saved but sending an email fails, order data might still commit. If the email is sent before commit and the transaction then rolls back, the customer may receive a notification about a nonexistent order. Therefore, do not assume every call inside a `@Transactional` method is rolled back by the database.
 
-## 5. Giữ tính đúng đắn khi nhiều request cập nhật cùng dữ liệu
+## 5. Maintaining Correctness When Multiple Requests Update the Same Data
 
-Một transaction nguyên tử không tự giải quyết mọi vấn đề cạnh tranh. Hai request có thể cùng đọc tồn kho là 5, mỗi request đặt 4 sản phẩm, rồi cả hai cùng ghi kết quả nếu không có kiểm soát đồng thời phù hợp.
+An atomic transaction alone does not solve all contention problems. Two requests could both read stock as 5, each order 4 items, and both write results if there is no proper concurrency control.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Atomicity:** các thao tác trong một transaction commit hoặc rollback cùng nhau.
-- **Isolation:** mức độ transaction nhìn thấy thay đổi của transaction khác.
-- **Concurrency control:** cách ngăn hai luồng đồng thời vi phạm quy tắc nghiệp vụ.
+- **Atomicity:** operations in a transaction commit or roll back together.
+- **Isolation:** the extent to which one transaction sees changes from other transactions.
+- **Concurrency control:** how concurrent threads are prevented from violating business rules.
 
-Với tồn kho, có thể dùng optimistic locking bằng cột version hoặc pessimistic locking để khóa bản ghi trong thời gian ngắn.
+For inventory, you can use optimistic locking via a version column or pessimistic locking to lock the record briefly.
 
-### 5.1. Optimistic locking
+### 5.1. Optimistic Locking
 
-Với JPA, thêm trường `@Version` vào entity giúp phát hiện cập nhật xung đột:
+With JPA, adding a `@Version` field to an entity helps detect conflicting updates:
 
 ```java
 @Entity
@@ -260,13 +261,13 @@ class InventoryEntity {
 }
 ```
 
-Nếu hai transaction cùng đọc một version và cùng cập nhật, một transaction có thể thành công; transaction còn lại nhận lỗi optimistic locking khi cập nhật version không còn khớp. Application có thể yêu cầu thử lại toàn bộ ca sử dụng theo chính sách phù hợp hoặc trả lỗi xung đột cho client.
+If two transactions read the same version and both update it, one transaction can succeed; the other receives an optimistic locking error when updating a version that no longer matches. The application can retry the entire use case under an appropriate policy or return a conflict error to the client.
 
-Không nên tự động retry mọi lỗi. Retry chỉ phù hợp khi thao tác có thể thực hiện lại an toàn, giới hạn số lần thử và không lặp side effect ngoài transaction.
+Do not automatically retry every error. Retrying is only appropriate when the operation can be safely re-executed, has bounded attempts, and does not repeat external non-transactional side effects.
 
-### 5.2. Pessimistic locking
+### 5.2. Pessimistic Locking
 
-Với thao tác giữ chỗ tồn kho cần tuần tự hóa, repository có thể khóa bản ghi khi đọc:
+For inventory reservation requiring serialization, the repository can lock the record on read:
 
 ```java
 public interface SpringDataInventoryRepository
@@ -282,23 +283,23 @@ public interface SpringDataInventoryRepository
 }
 ```
 
-Transaction giữ khóa cho đến khi commit hoặc rollback. Cách này có thể phù hợp khi tranh chấp cao và đoạn cập nhật ngắn, nhưng làm giảm mức song song và có thể gây chờ hoặc deadlock. Cần giữ transaction ngắn, khóa theo thứ tự nhất quán khi cập nhật nhiều bản ghi và xử lý timeout/lock exception.
+The transaction holds the lock until commit or rollback. This approach works well when contention is high and the update section is short, though it reduces parallelism and can cause waiting or deadlocks. Keep transactions short, acquire locks in a consistent order when updating multiple records, and handle timeout/lock exceptions.
 
-Lựa chọn optimistic hay pessimistic phụ thuộc tần suất xung đột, chi phí thử lại và khả năng của cơ sở dữ liệu. Không có một chiến lược duy nhất đúng cho mọi nghiệp vụ.
+Choosing optimistic or pessimistic locking depends on conflict frequency, retry cost, and database capabilities. There is no single strategy right for every domain.
 
-## 6. Khi nào nhiều repository không thể dùng một transaction cục bộ?
+## 6. When Can Multiple Repositories Not Share One Local Transaction?
 
-Transaction cục bộ thường bảo vệ một tài nguyên giao dịch, chẳng hạn một database thông qua một transaction manager. Nếu hai repository cùng truy cập các bảng trong cùng database và cùng transaction resource, một transaction có thể bao phủ cả hai.
+A local transaction typically protects a single transactional resource, such as one database through one transaction manager. If two repositories access tables in the same database and same transactional resource, a single transaction can cover both.
 
-Nhưng nếu repository thứ nhất ghi vào database A còn repository thứ hai ghi vào database B, một transaction manager cục bộ thông thường không thể tự bảo đảm cả hai commit hoặc rollback cùng nhau. Tương tự, gọi dịch vụ kho hàng qua HTTP không trở thành một phần của transaction JPA chỉ vì lời gọi đó nằm bên trong phương thức có `@Transactional`.
+However, if the first repository writes to database A and the second writes to database B, a standard local transaction manager cannot automatically ensure both commit or roll back together. Similarly, calling an inventory service over HTTP does not become part of a JPA transaction just because the call sits inside a `@Transactional` method.
 
-Một số hệ thống có thể dùng distributed transaction/XA với JTA và các tài nguyên hỗ trợ chuẩn tương ứng. Cách này có chi phí cấu hình, vận hành và ảnh hưởng tính sẵn sàng; không nên giả định Spring `@Transactional` mặc định đã cung cấp transaction phân tán.
+Some systems can use distributed transactions/XA with JTA and resources supporting the corresponding standard. This brings configuration and operational overhead as well as availability impacts; do not assume Spring `@Transactional` provides distributed transactions out of the box.
 
-Với kiến trúc nhiều dịch vụ hoặc nhiều database độc lập, thường cân nhắc các mẫu sau:
+For architectures with multiple independent databases or services, consider the following patterns:
 
-### 6.1. Transactional outbox
+### 6.1. Transactional Outbox
 
-Nếu một transaction cần vừa lưu dữ liệu vừa yêu cầu phát sự kiện, có thể ghi sự kiện vào bảng outbox trong cùng database và cùng transaction với dữ liệu nghiệp vụ:
+If a transaction must both save data and request event publication, you can write the event to an outbox table in the same database and same transaction as the business data:
 
 ```java
 @Transactional
@@ -312,46 +313,46 @@ public OrderId place(PlaceOrderCommand command) {
 }
 ```
 
-Một tiến trình riêng đọc các bản ghi outbox và publish lên message broker. Nếu transaction rollback, cả đơn hàng và outbox record đều không được commit. Nếu transaction commit, thông tin cần phát đi được lưu bền vững cùng dữ liệu.
+A separate process reads outbox records and publishes them to the message broker. If the transaction rolls back, neither the order nor the outbox record is committed. If the transaction commits, the information to publish is durably stored alongside the data.
 
-Dispatcher có thể publish lại khi gặp lỗi, vì vậy consumer thường cần xử lý idempotent hoặc loại trùng. Outbox không làm database và broker commit trong cùng một transaction; nó giúp không mất ý định phát sự kiện khi dữ liệu nghiệp vụ đã commit.
+The dispatcher may republish on failure, so consumers typically need idempotent handling or deduplication. An outbox does not make the database and broker commit in one transaction; it ensures the intent to emit the event is not lost once business data commits.
 
-### 6.2. Saga và hành động bù trừ
+### 6.2. Sagas and Compensating Actions
 
-Khi một quy trình đi qua nhiều dịch vụ có database riêng, mỗi dịch vụ thường commit transaction cục bộ của mình. Saga tổ chức chuỗi bước đó và định nghĩa hành động bù trừ khi bước sau thất bại.
+When a workflow spans multiple services with separate databases, each service typically commits its own local transaction. A saga orchestrates that sequence of steps and defines compensating actions when a later step fails.
 
-Ví dụ, đặt hàng có thể tạo đơn ở dịch vụ Order, giữ hàng ở Inventory, rồi yêu cầu thanh toán ở Payment. Nếu thanh toán thất bại sau khi đã giữ hàng, hệ thống phát lệnh hủy giữ hàng và chuyển đơn sang trạng thái phù hợp. Hành động bù trừ là một nghiệp vụ mới, không phải rollback vật lý của transaction trước.
+For instance, placing an order may create the order in the Order service, reserve stock in Inventory, and then request payment in Payment. If payment fails after stock has been reserved, the system issues a command to release the reservation and transitions the order to an appropriate status. A compensating action is a new business operation, not a physical rollback of the earlier transaction.
 
-Không nên dùng saga chỉ vì ứng dụng có nhiều repository. Nếu tất cả repository cùng một database và cùng transaction manager, transaction cục bộ thường đơn giản và mạnh hơn. Saga phù hợp khi ranh giới dịch vụ hoặc tài nguyên khiến không thể có một transaction nguyên tử chung.
+Do not use a saga merely because an application has multiple repositories. If all repositories share one database and transaction manager, a local transaction is usually simpler and stronger. Sagas fit when service or resource boundaries prevent a shared atomic transaction.
 
-## 7. Thiết kế transaction ngắn và có phạm vi rõ
+## 7. Designing Short, Well-Scoped Transactions
 
-Transaction dài làm giữ connection và lock lâu hơn, tăng nguy cơ timeout, deadlock và giảm thông lượng. Application service nên giới hạn transaction vào phần cần đọc/ghi nhất quán.
+Long transactions hold connections and locks longer, increasing timeout risk, deadlocks, and reduced throughput. Application services should confine transactions to the portion needing consistent reads/writes.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-- Không gọi API bên ngoài, gửi email hoặc chờ người dùng phản hồi khi đang giữ transaction.
-- Không thực hiện tính toán nặng hoặc xử lý tệp lớn trong transaction nếu có thể tách ra.
-- Đọc dữ liệu cần thiết và thực hiện các thay đổi liên quan trong một khoảng thời gian ngắn.
-- Chỉ dùng lock khi cần và giữ lock trong thời gian tối thiểu.
-- Không mở transaction mới ở từng repository nếu chúng cần commit cùng nhau.
-- Đặt `readOnly = true` cho luồng chỉ đọc khi phù hợp với công nghệ và transaction manager; đây là gợi ý tối ưu, không phải cơ chế bảo đảm mọi thao tác ghi đều bị chặn ở mọi cấu hình.
+- Do not call external APIs, send emails, or wait for user responses while holding a transaction.
+- Do not run heavy computations or large file processing inside a transaction if they can be separated.
+- Read needed data and perform related changes within a short window.
+- Only use locks when necessary and hold them for minimal duration.
+- Do not open new transactions in individual repositories if they must commit together.
+- Set `readOnly = true` on read-only flows when appropriate for the technology and transaction manager; this is an optimization hint, not a guarantee that all writes are blocked across every configuration.
 
-Với ca sử dụng có nhiều bước, hãy xác định phần nào là thay đổi dữ liệu nguyên tử và phần nào là công việc có thể thực hiện sau commit. Ranh giới rõ ràng giúp tránh giữ transaction trong lúc thực hiện tác vụ chậm.
+For multi-step use cases, identify which part is an atomic data change and which work can happen after commit. Clear boundaries avoid holding transactions during slow tasks.
 
-## 8. Kiểm thử việc phối hợp nhiều repository
+## 8. Testing Multi-Repository Coordination
 
-Unit test với mock có thể xác minh application service gọi đúng repository và xử lý kết quả, nhưng nó không chứng minh các repository thật sự tham gia cùng transaction. Cần integration test với cấu hình transaction thực tế để kiểm tra rollback và mapping.
+Unit tests with mocks can verify that an application service calls the right repositories and handles results, but they do not prove the repositories actually share the same transaction. Integration tests with real transaction configuration are needed to verify rollback and mapping.
 
-Một kịch bản kiểm thử quan trọng:
+An important test scenario:
 
-1. Tạo dữ liệu tồn kho ban đầu.
-2. Gọi ca sử dụng cập nhật tồn kho và lưu đơn hàng.
-3. Làm cho thao tác lưu đơn hàng thất bại sau khi tồn kho đã được thay đổi trong transaction.
-4. Đọc lại dữ liệu trong transaction mới.
-5. Xác minh tồn kho vẫn giữ giá trị ban đầu và không có đơn hàng được lưu.
+1. Seed initial inventory data.
+2. Invoke the use case that updates inventory and saves an order.
+3. Force the order save operation to fail after inventory has been modified in the transaction.
+4. Read the data again in a new transaction.
+5. Verify inventory retains its initial value and no order was saved.
 
-Ví dụ phác thảo:
+Illustrative skeleton:
 
 ```java
 @SpringBootTest
@@ -367,12 +368,12 @@ class PlaceOrderTransactionTest {
 
     @Test
     void rollsBackInventoryWhenOrderCannotBeSaved() {
-        // Chuẩn bị tồn kho và điều kiện khiến lưu đơn hàng thất bại.
+        // Prepare inventory and the condition causing order save to fail.
 
         assertThrows(DataIntegrityViolationException.class,
                 () -> placeOrder.place(invalidCommand()));
 
-        // Đọc lại bằng transaction mới hoặc sau khi transaction đã kết thúc.
+        // Re-read using a new transaction or after the transaction has ended.
         assertEquals(10,
                 inventoryRepository.findAvailableQuantity(productId()));
         assertFalse(orderRepository.existsById(expectedOrderId()));
@@ -380,40 +381,39 @@ class PlaceOrderTransactionTest {
 }
 ```
 
-Đây là khung minh họa; cách tạo lỗi và quản lý transaction trong test phụ thuộc schema, repository và cấu hình ứng dụng. Nếu test tự chạy bên trong một transaction do framework test mở, cần chú ý rằng transaction của test có thể che khuất thời điểm commit/rollback của service. Có thể dùng transaction mới để xác minh trạng thái sau khi lời gọi kết thúc.
+This is an illustrative outline; how failures are triggered and transactions managed in tests depend on schema, repositories, and application configuration. If a test itself runs inside a transaction opened by the test framework, note that the test transaction can obscure when the service commits/rolls back. You can use a new transaction to verify state after the call completes.
 
-Ngoài rollback, nên kiểm thử:
+In addition to rollback, you should test:
 
-- Hai repository có thực sự dùng chung transaction manager/resource.
-- Checked exception có được cấu hình rollback như mong muốn.
-- Repository nào đó có vô tình dùng `REQUIRES_NEW` hay tự commit không.
-- Lỗi optimistic/pessimistic locking được chuyển thành kết quả phù hợp.
-- Outbox record được ghi cùng dữ liệu nghiệp vụ và consumer có thể xử lý message lặp.
+- Whether the two repositories actually share the same transaction manager/resource.
+- Whether checked exceptions are configured to roll back as expected.
+- Whether any repository accidentally uses `REQUIRES_NEW` or commits on its own.
+- Whether optimistic/pessimistic locking errors are translated into appropriate outcomes.
+- Whether outbox records are written alongside business data and consumers can handle duplicate messages.
 
-## 9. Checklist khi phối hợp nhiều repository
+## 9. Checklist for Coordinating Multiple Repositories
 
-Trước khi thêm hoặc sửa một transaction, hãy trả lời các câu hỏi:
+Before adding or modifying a transaction, answer these questions:
 
-1. Những thay đổi dữ liệu nào bắt buộc phải thành công hoặc thất bại cùng nhau?
-2. Các repository có dùng chung transaction manager và tài nguyên giao dịch không?
-3. Ranh giới transaction nằm ở application service nào?
-4. Các lời gọi repository có tham gia transaction hiện tại hay tạo transaction riêng?
-5. Những ngoại lệ nào phải làm rollback? Có checked exception hoặc lỗi bị bắt rồi nuốt không?
-6. Có nguy cơ cập nhật đồng thời gây mất dữ liệu hoặc vi phạm bất biến không?
-7. Có gọi mạng, gửi email hoặc publish message trong transaction không?
-8. Nếu có nhiều database hoặc dịch vụ độc lập, cần outbox, saga hay một cơ chế phân tán khác?
-9. Integration test đã xác minh rollback trên trạng thái lưu trữ thực tế chưa?
+1. Which data changes must succeed or fail together?
+2. Do the repositories share the same transaction manager and transactional resource?
+3. In which application service does the transaction boundary reside?
+4. Do repository calls join the current transaction or create separate ones?
+5. Which exceptions must trigger rollback? Are any checked exceptions or errors caught and swallowed?
+6. Is there a risk of concurrent updates causing lost data or invariant violations?
+7. Are network calls, email sending, or message publishing occurring inside the transaction?
+8. If multiple independent databases or services are involved, is an outbox, saga, or other distributed mechanism needed?
+9. Have integration tests verified rollback against actual storage state?
 
-Nếu chưa thể trả lời các câu hỏi về transaction manager, resource và propagation, không nên suy luận rằng nhiều lời gọi repository tự động tạo thành một transaction nguyên tử.
+If you cannot yet answer questions about the transaction manager, resources, and propagation, do not assume multiple repository calls automatically form an atomic transaction.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- Application service thường là nơi phù hợp để xác định ranh giới transaction cho một ca sử dụng gọi nhiều repository.
-- Nhiều repository chỉ cùng commit/rollback khi chúng thực sự tham gia cùng transaction manager và tài nguyên giao dịch.
-- Propagation mặc định `REQUIRED` thường cho phép repository tham gia transaction hiện tại; `REQUIRES_NEW` có thể commit độc lập và làm thay đổi ngữ nghĩa rollback.
-- Spring mặc định rollback với unchecked exception và `Error`; checked exception cần cấu hình nếu cũng phải rollback.
-- JPA có thể chỉ thực thi SQL khi flush hoặc commit, nên `save()` trả về chưa chứng minh transaction đã commit.
-- Atomicity không tự giải quyết xung đột đồng thời; cân nhắc optimistic locking, pessimistic locking và mức isolation phù hợp.
-- Transaction cục bộ không tự bao phủ database khác, HTTP service, email hay message broker. Với hệ phân tán, cân nhắc outbox, saga hoặc distributed transaction khi có lý do rõ ràng.
-- Giữ transaction ngắn, tránh side effect bên ngoài trong transaction và dùng integration test để xác minh rollback thực tế.
-
+- The application service is usually the right place to define the transaction boundary for a use case calling multiple repositories.
+- Multiple repositories only commit/roll back together when they actually participate in the same transaction manager and transactional resource.
+- Default `REQUIRED` propagation usually lets repositories join the current transaction; `REQUIRES_NEW` can commit independently and alters rollback semantics.
+- Spring rolls back by default on unchecked exceptions and `Error`; checked exceptions require configuration if they must also trigger rollback.
+- JPA may only execute SQL at flush or commit time, so `save()` returning does not prove a transaction has committed.
+- Atomicity does not automatically resolve concurrency conflicts; consider optimistic locking, pessimistic locking, and appropriate isolation levels.
+- Local transactions do not automatically cover other databases, HTTP services, email, or message brokers. For distributed systems, consider outbox, sagas, or distributed transactions when clearly justified.
+- Keep transactions short, avoid external side effects inside transactions, and use integration tests to verify real rollback behavior.

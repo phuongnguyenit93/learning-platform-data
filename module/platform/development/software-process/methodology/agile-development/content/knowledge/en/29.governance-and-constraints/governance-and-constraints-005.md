@@ -1,1425 +1,1425 @@
-# Cộng tác với khách hàng khi hợp đồng hoặc cơ chế mua sắm còn cứng nhắc
+# Collaborating with Customers When Contracts or Procurement Are Rigid
 
-## 1. Tình huống mở đầu: khách hàng muốn đổi, nhưng hợp đồng đã chốt
+## 1. Opening Scenario: The Customer Wants Changes, Yet the Contract Is Locked
 
-Một đơn vị đào tạo thuê nhà cung cấp phát triển nền tảng học trực tuyến theo gói thầu có **ngân sách, thời hạn và danh sách đầu ra cố định**. Hợp đồng nêu các chức năng như đăng ký khóa học, học theo bài, báo cáo tiến độ, quản trị tài khoản và kiểm thử nghiệm thu. Sau hai Sprint, khách hàng quan sát bản dùng thử và phát hiện:
+A training organization hires a vendor to build an online learning platform under a tender with **fixed budget, fixed deadline, and a fixed deliverable list**. The contract specifies course registration, lesson playback, progress reports, account administration, and acceptance testing. After two Sprints, the customer tries a working build and notices:
 
-- Người học mới không hiểu thông báo “đăng ký đã xử lý” có nghĩa gì.
-- Một số người đăng ký xong nhưng không tìm được nút mở bài đầu tiên.
-- Bộ phận vận hành muốn ưu tiên sửa trải nghiệm này trước khi xây báo cáo thống kê.
-- Nhà cung cấp lo rằng đổi thứ tự hay thay nội dung sẽ bị coi là **không giao đúng hồ sơ mua sắm**.
-- Người làm nghiệp vụ ở phía khách hàng có thể phản hồi hàng ngày, nhưng **không có thẩm quyền sửa hợp đồng**.
+- New learners do not understand what the message "registration processed" means.
+- Some learners register yet cannot find the button to open the first lesson.
+- Operations wants to fix this experience before building summary reports.
+- The vendor fears reordering or adjusting content will look like **failing to deliver the tender specification**.
+- Business users on the client side give daily feedback, yet **hold no authority to amend the contract**.
 
-Hai phản ứng cực đoan đều có hại:
+Both extreme reactions cause harm:
 
-> “Agile là thích ứng nên cứ đổi theo yêu cầu người dùng, giấy tờ tính sau.”
+> "Agile means adapting, so just follow user requests and sort paperwork out later."
 
-và
+and
 
-> “Hợp đồng đã ký thì không được trao đổi về giải pháp mới; đến cuối dự án mới nghiệm thu.”
+> "The contract is signed so we can't discuss solution changes; wait until final acceptance."
 
-Phản ứng thứ nhất có thể gây **vi phạm nghĩa vụ, tranh chấp thanh toán, sai quyền phê duyệt hoặc thiếu dấu vết kiểm toán**. Phản ứng thứ hai có thể khiến sản phẩm giao đủ danh mục nhưng **không giải quyết vấn đề sử dụng thực tế**, đồng thời phát hiện sai lệch quá muộn để sửa.
+The first reaction risks **breaching obligations, payment disputes, invalid approvals, or missing audit trails**. The second delivers the full checklist while **failing to solve real usage problems**, surfacing mismatches far too late to fix.
 
-Trong chương **Quản trị và ràng buộc** của module **AGILE_DEVELOPMENT**, bài học này bàn về cách duy trì **cộng tác với khách hàng, phản hồi sớm, giao tăng dần và cải tiến liên tục** khi vẫn phải tuân theo hợp đồng, hồ sơ thầu, ngân sách, các chuẩn bắt buộc và người có thẩm quyền. User story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc là những công cụ giúp làm rõ giá trị **trong phạm vi cho phép**, không phải lý do bỏ nghĩa vụ.
+In the **Governance and Constraints** chapter of **AGILE_DEVELOPMENT**, this lesson examines how to sustain **customer collaboration, early feedback, incremental delivery, and continuous improvement** while respecting contracts, tender terms, budgets, mandatory standards, and decision authorities. User stories, Product Backlogs, Scrum, Kanban, XP, and flow metrics help clarify value **within permitted bounds**, never as excuses to drop obligations.
 
-**Nguyên tắc dẫn đường:** *Học sớm để quyết định tốt hơn; thực hiện mọi thay đổi trong ranh giới trách nhiệm và thẩm quyền đã được xác định.*
+**Guiding principle:** *Learn early to make better decisions; execute every change within defined responsibilities and authority.*
 
-## 2. “Cộng tác với khách hàng hơn là thương lượng hợp đồng” thực sự có nghĩa gì?
+## 2. What Does "Customer Collaboration Over Contract Negotiation" Truly Mean?
 
-Tuyên ngôn Agile nêu một trong bốn giá trị là:
+The Agile Manifesto states one of four core values:
 
-> **Cộng tác với khách hàng hơn là thương lượng hợp đồng** (*Customer collaboration over contract negotiation*).
+> **Customer collaboration over contract negotiation.**
 
-Giá trị này **không nói hợp đồng vô ích**. Nghĩa là khi đã có hợp đồng hoặc thỏa thuận, các bên vẫn cần trao đổi, cùng làm rõ vấn đề, xem phần mềm hoạt động và điều chỉnh hiểu biết; không dùng một văn bản ban đầu làm vật thay thế cho cộng tác.
+This value **never says contracts are useless**. It means once a contract or agreement exists, parties still talk, clarify problems together, inspect working software, and refine shared understanding—never using an upfront document as a substitute for collaboration.
 
-Để đọc đúng, cần nhớ cách diễn đạt của Tuyên ngôn: **những điều ở phía sau vẫn có giá trị, nhưng các điều ở phía trước được coi trọng hơn**. Vì vậy:
+To read it accurately, recall the Manifesto's phrasing: **while there is value in the items on the right, we value the items on the left more**. Therefore:
 
-1. **Hợp đồng tạo ranh giới và trách nhiệm**, đặc biệt trong mua sắm công, tổ chức lớn hoặc sản phẩm có yêu cầu pháp lý.
-2. **Cộng tác giúp các bên hiểu nhu cầu thật** và hạn chế sai lệch trước khi quá muộn.
-3. **Thay đổi cần được phân loại và phê duyệt đúng thẩm quyền**, không đồng nhất phản hồi nghiệp vụ với quyền sửa nghĩa vụ đã ký.
-4. **Giá trị sản phẩm là mục tiêu**, nhưng giá trị không được đạt bằng cách che giấu sai phạm, hạ chất lượng hay tự ý tăng chi phí.
+1. **Contracts establish boundaries and accountability**, especially in public procurement, large enterprises, or regulated products.
+2. **Collaboration surfaces real needs** and prevents costly divergence before it is too late.
+3. **Changes must be classified and approved by proper authority**, never equating business feedback with power to rewrite signed obligations.
+4. **Product value is the aim**, yet never achieved by hiding breaches, cutting quality, or raising cost unilaterally.
 
-Ví dụ, khách hàng bảo “nút xác nhận khó hiểu” là **thông tin quan trọng**. Nhóm nên tìm hiểu hành vi, xem tiêu chí hiện có, đề xuất sửa phù hợp. Nhưng yêu cầu “thêm hệ thống chứng chỉ mới ngoài phạm vi đã ký” có thể cần thủ tục bổ sung trước khi triển khai, dù người dùng rất muốn.
+For example, a customer noting "the confirmation button is confusing" is **vital product information**. The team investigates behavior, checks existing criteria, and proposes fixes within bounds. Yet requesting "a brand-new certification system outside signed scope" may require formal change procedures beforehand, regardless of user enthusiasm.
 
-### 2.1. Phân biệt ba tầng quan hệ
+### 2.1. Distinguish Three Interaction Layers
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Học hỏi sản phẩm** | Người dùng cần gì, điều nào chưa đúng? | Người học hiểu sai thông báo đăng ký |
-| **Thực hiện kỹ thuật** | Nhóm có thể thay thiết kế và kế hoạch nào trong phạm vi? | Sửa cách hiển thị trạng thái, bổ sung test theo chuẩn |
-| **Quản trị nghĩa vụ** | Điều chỉnh có làm đổi chi phí, thời hạn, phạm vi, tiêu chí nghiệm thu hay quyền dữ liệu? | Đề nghị đổi một hạng mục hợp đồng lấy hạng mục khác |
+| **Product learning** | What do users need, and what isn't working? | Learners misread the registration status |
+| **Technical execution** | Which designs and plans can change within scope? | Clarify status UI, add tests per standards |
+| **Obligation governance** | Does an adjustment alter cost, timeline, scope, acceptance criteria, or data rights? | Propose swapping one contract item for another |
 
-Ba tầng có liên hệ nhưng **không cùng một quy trình ra quyết định**. Một phát hiện ở tầng sản phẩm phải được chuyển thành lựa chọn kỹ thuật hoặc đề xuất thay đổi được phê duyệt ở tầng quản trị tương ứng.
+These three layers connect yet **do not share the same decision workflow**. Product findings must convert into permitted technical adjustments or formally approved change proposals at the right governance tier.
 
-### 2.2. Agile không là cơ chế miễn trách nhiệm
+### 2.2. Agile Is Not an Exemption from Accountability
 
-Không nên nói:
+Never claim:
 
-- “Product Owner đã đồng ý miệng, vậy hợp đồng mặc nhiên đổi.”
-- “Sprint Review đã vỗ tay nên nghiệm thu pháp lý xong.”
-- “Cứ phát hành trước để chứng minh Agile, kiểm tra quyền dữ liệu sau.”
-- “Story points tăng nên nhà cung cấp mặc nhiên được trả thêm.”
+- "The Product Owner agreed verbally, so the contract changed automatically."
+- "Everyone clapped at Sprint Review, so legal acceptance is done."
+- "Release first to prove we're Agile; verify data permissions later."
+- "Story points increased, so the vendor gets paid extra automatically."
 
-Quyền phê duyệt, thay đổi giá, thời hạn, thanh toán, nghiệm thu và xử lý tranh chấp **phụ thuộc điều khoản và quy tắc áp dụng**, không được suy từ một thuật ngữ Agile.
+Approval authority, price changes, timelines, payments, acceptance, and dispute handling **depend on actual contract terms and applicable rules**, never Agile vocabulary.
 
-## 3. Hiểu cơ chế mua sắm và chuỗi tài liệu ràng buộc
+## 3. Understanding Procurement Mechanisms and Binding Document Chains
 
-Để cộng tác hiệu quả, trước hết phải biết **văn bản nào tạo nghĩa vụ và ai được sửa nghĩa vụ đó**. Tùy tổ chức, hợp đồng có thể liên quan nhiều tài liệu:
+Effective collaboration starts with knowing **which documents create obligations and who may amend them**. Contracts often involve a stack of documents:
 
-| Tài liệu hoặc cơ chế có thể gặp | Mục đích thường thấy | Câu hỏi cần làm rõ |
+| Document or Mechanism | Typical Purpose | Questions to Clarify |
 | --- | --- | --- |
-| **Hồ sơ mời thầu / RFP / yêu cầu mua sắm** | Mô tả nhu cầu và điều kiện lựa chọn nhà cung cấp | Điều gì là bắt buộc, điều gì là mong muốn? |
-| **Hồ sơ chào thầu / đề xuất nhà cung cấp** | Mô tả giải pháp, phạm vi và cam kết | Phần nào được dẫn chiếu thành nghĩa vụ? |
-| **Hợp đồng chính / Master Agreement** | Quan hệ pháp lý và điều khoản chung | Thứ tự ưu tiên tài liệu, thay đổi, trách nhiệm? |
-| **Statement of Work (SOW) / phụ lục công việc** | Phạm vi, đầu ra, mốc, trách nhiệm | Đầu ra bắt buộc được mô tả ở cấp nào? |
-| **Tiêu chí nghiệm thu / acceptance plan** | Bằng chứng cần để chấp nhận đầu ra | Ai ký, mốc nào, cách xử lý sai lệch? |
-| **Điều kiện thanh toán / mốc nghiệm thu** | Quan hệ giữa giao hàng, chứng từ và chi trả | Sprint demo có liên quan hay không? |
-| **SLA / cam kết dịch vụ** | Mức phục vụ và cách xử lý vi phạm nếu có | Chỉ áp dụng sau vận hành hay từ giai đoạn nào? |
-| **Yêu cầu bảo mật, dữ liệu, accessibility** | Kiểm soát rủi ro và nghĩa vụ chuyên ngành | Tiêu chuẩn nào áp dụng, ai kiểm chứng? |
-| **Quy trình change control** | Đề xuất, đánh giá và phê duyệt điều chỉnh | Thay đổi nào cần văn bản, ai có quyền? |
-| **Chính sách mua sắm/kiểm toán nội bộ** | Kiểm soát chi và khả năng truy vết | Hồ sơ, phê duyệt, lưu trữ cần ra sao? |
+| **RFP / tender specifications** | Describes needs and vendor selection rules | What is mandatory vs. desired? |
+| **Vendor proposal / bid** | Describes proposed solution, scope, commitments | Which sections were incorporated as binding? |
+| **Master Agreement / main contract** | Legal relationship and general terms | Order of precedence, change rules, liability? |
+| **Statement of Work (SOW) / annex** | Scope, deliverables, milestones, duties | At what granularity are mandatory outputs specified? |
+| **Acceptance criteria / acceptance plan** | Evidence needed to accept outputs | Who signs, at which milestones, how defects are handled? |
+| **Payment terms / milestones** | Links delivery, paperwork, and payout | Does Sprint demo tie to payment or not? |
+| **SLA / service commitments** | Service levels and breach remedies | Applies post-launch or earlier? |
+| **Security, data, accessibility terms** | Risk controls and domain obligations | Which standard applies; who verifies? |
+| **Change control procedure** | Proposing, assessing, and approving changes | Which changes need written sign-off; who signs? |
+| **Internal procurement / audit policy** | Spend control and traceability | What records, approvals, and retention apply? |
 
-**Không phải hợp đồng nào cũng có đủ các tài liệu này**, và thứ tự ưu tiên pháp lý giữa chúng không giống nhau ở mọi nơi. Nhóm cần hỏi người có thẩm quyền về **bộ tài liệu thực sự đang áp dụng**, thay vì tự giả định.
+**Not every engagement has all these documents**, and legal precedence varies across organizations. Ask authorized owners **which documents actually bind the project**, rather than guessing.
 
-### 3.1. Ràng buộc không chỉ là “phạm vi đã ký”
+### 3.1. Constraints Go Beyond "Signed Scope"
 
-Một dự án có thể cố định:
+A contract may fix:
 
-- **Ngân sách hoặc giá hợp đồng**.
-- **Thời hạn/mốc giao**.
-- **Danh mục chức năng hoặc đầu ra**.
-- **Tiêu chuẩn chất lượng và điều kiện nghiệm thu**.
-- **Loại công nghệ, nơi lưu trữ dữ liệu hoặc khả năng tích hợp**.
-- **Quy trình bảo mật, phê duyệt, lưu hồ sơ và kiểm toán**.
-- **Nhân sự/chuyên môn, quyền truy cập hoặc nhà thầu phụ**.
+- **Budget or contract price.**
+- **Deadlines and delivery milestones.**
+- **Feature lists or deliverables.**
+- **Quality standards and acceptance criteria.**
+- **Technology stacks, data residency, or integration constraints.**
+- **Security, approval, record-keeping, and audit steps.**
+- **Staffing qualifications, access rights, or subcontractor rules.**
 
-Không có phép đánh đổi phổ quát rằng “đã cố định thời gian và giá thì tự do đổi phạm vi”. Nếu **phạm vi cũng ràng buộc**, nhóm không được đơn phương bỏ một hạng mục dù nghĩ hạng mục khác tạo giá trị hơn.
+There is no universal rule saying "if time and price are fixed, scope is freely swappable." When **scope is also binding**, teams cannot unilaterally drop an item just because another feels more valuable.
 
-### 3.2. Trách nhiệm xác định ranh giới
+### 3.2. Know Where Boundary Interpretation Authority Sits
 
-Developers và Product Owner có thể nhận diện sự không rõ ràng, nhưng **không nên tự đưa ra kết luận pháp lý** như “điều khoản này chắc không có hiệu lực” hoặc “khách hàng đã dùng bản demo nên xem là nghiệm thu”.
+Developers and Product Owners spot ambiguities, yet **should never issue legal conclusions** like "that clause probably doesn't apply" or "the client used the demo, so acceptance is implied."
 
-Khi hợp đồng mơ hồ hoặc ảnh hưởng lớn, cần làm việc với **người phụ trách hợp đồng, mua sắm, pháp chế và chủ thể được ủy quyền** theo tổ chức. Bài học cung cấp phương pháp phối hợp Agile, **không thay thế việc diễn giải hợp đồng của người có thẩm quyền**.
+When contract terms are ambiguous or high-impact, work with **contract managers, procurement, legal counsel, and delegated authorities**. This lesson teaches Agile collaboration—**not legal contract interpretation**.
 
-## 4. Lập bản đồ người liên quan và quyền quyết định trước khi nhận thay đổi
+## 4. Mapping Stakeholders and Decision Authority Before Accepting Changes
 
-Một điểm gây tranh chấp phổ biến là **người góp ý sản phẩm không phải người có quyền sửa hợp đồng**.
+A common source of disputes is that **people giving product feedback are not the people authorized to amend contracts**.
 
-### 4.1. Những vai trò thường gặp
+### 4.1. Common Roles
 
-| Vai trò | Điều họ thường biết hoặc chịu trách nhiệm | Điều không nên mặc định |
+| Role | What They Typically Know or Own | What Never to Assume |
 | --- | --- | --- |
-| **Người dùng cuối** | Trải nghiệm thực và nhu cầu chưa được đáp ứng | Có quyền thay đổi nghĩa vụ hợp đồng |
-| **Đại diện nghiệp vụ khách hàng** | Quy trình vận hành, ưu tiên và tiêu chí sử dụng | Có quyền ký bổ sung ngân sách |
-| **Product Owner** | Tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog nếu dùng Scrum | Mặc nhiên có quyền sửa SOW hoặc cam kết pháp lý |
-| **Developers / nhóm thực hiện** | Thiết kế, ước lượng rủi ro, tạo Increment đạt DoD | Được tự ý hạ tiêu chí nghiệm thu theo hợp đồng |
-| **Scrum Master** | Hỗ trợ áp dụng Scrum, minh bạch và cải tiến hiệu quả | Là người ký nghiệm thu hoặc xử lý pháp lý mặc định |
-| **Bên mua / procurement** | Quy trình mua sắm, hồ sơ và quyền phê duyệt áp dụng | Luôn hiểu chi tiết mọi tương tác người dùng |
-| **Contract manager / pháp chế** | Nghĩa vụ, thủ tục và giới hạn thay đổi | Có thể tự quyết định giá trị sản phẩm thay PO |
-| **Sponsor / người duyệt ngân sách** | Mục tiêu đầu tư và quyền tài chính theo phân cấp | Có thể bỏ qua kiểm soát chuyên ngành |
-| **Security, privacy, vận hành** | Điều kiện an toàn, dữ liệu, môi trường và triển khai | Mọi góp ý đều là “thay đổi phạm vi” phải trì hoãn |
-| **Nhà cung cấp / vendor lead** | Khả năng giao hàng, chi phí, phụ thuộc, hợp đồng phía bán | Được quyết định thay chủ thể phê duyệt của khách hàng |
+| **End users** | Real UX friction and unmet needs | Authority to alter contract duties |
+| **Customer business reps** | Operational workflows, priorities, usability needs | Authority to approve extra budget |
+| **Product Owner** | Maximizing product value and managing Product Backlog in Scrum | Automatic authority to rewrite SOW or legal commitments |
+| **Developers / delivery team** | Design, risk estimation, building Increments meeting DoD | Authority to relax contractual acceptance bars |
+| **Scrum Master** | Supporting Scrum adoption, transparency, effectiveness | Default signer for acceptance or legal issues |
+| **Procurement / buyer** | Purchasing rules, records, approval governance | Detailed grasp of every UX interaction |
+| **Contract manager / legal** | Obligations, change procedures, legal bounds | Ownership of daily product value calls |
+| **Sponsor / budget owner** | Investment objectives and financial authority | Authority to waive specialist safety controls |
+| **Security, privacy, operations** | Safety, data, infrastructure, release conditions | Treating every suggestion as a "scope change" to block |
+| **Vendor / delivery lead** | Delivery capacity, cost, dependencies, sell-side obligations | Authority to decide on behalf of buyer's signers |
 
-Một người có thể đảm nhiệm nhiều vai trò, nhưng **vai trò Agile và quyền ký kết pháp lý là hai khái niệm riêng**.
+One person may hold multiple hats, yet **Agile roles and legal signing authority remain distinct**.
 
-### 4.2. Ma trận thẩm quyền cho một thay đổi
+### 4.2. Authority Matrix for a Proposed Change
 
-| Loại quyết định | Ai nên chuẩn bị thông tin? | Ai cần chấp thuận theo quyền thực tế? |
+| Decision Type | Who Prepares the Facts? | Who Must Approve Under Real Authority? |
 | --- | --- | --- |
-| Làm rõ ví dụ acceptance criteria trong phạm vi đã ký | PO/đại diện nghiệp vụ + Developers | Người được giao quyền làm rõ nội dung; kiểm tra nếu ảnh hưởng nghiệm thu |
-| Thay đổi thứ tự PBI trong kế hoạch thực hiện | PO và nhóm, xem phụ thuộc | Quyền Product Backlog của PO, không làm mất mốc/đầu ra ràng buộc |
-| Chọn cấu trúc mã hoặc framework kỹ thuật trong chuẩn cho phép | Developers + chuyên gia liên quan | Trách nhiệm kỹ thuật và phê duyệt kiến trúc nếu có |
-| Bỏ hoặc thêm đầu ra đã ký | PO, bên mua, nhà cung cấp đánh giá tác động | Người có thẩm quyền thay đổi hợp đồng và quy trình mua sắm |
-| Dời hạn, đổi giá, thay mốc thanh toán | Contract manager, PM/procurement, nhà cung cấp | Chủ thể phê duyệt ngân sách/hợp đồng theo quy định |
-| Thay điều kiện bảo mật hoặc xử lý dữ liệu | Security/privacy, legal, nhóm kỹ thuật | Cơ quan/người có quyền theo chính sách và pháp luật áp dụng |
-| Ký nghiệm thu/mở thanh toán | Nhóm cung cấp bằng chứng | Người được ủy quyền ký và quy trình nghiệm thu hợp đồng |
+| Clarify acceptance examples inside signed scope | PO/business rep + Developers | Authorized content clarifier; check if acceptance criteria shift |
+| Reorder PBIs in execution plan | PO and team, checking dependencies | PO's Product Backlog authority, without breaking binding milestones/outputs |
+| Choose code structure or library within standards | Developers + relevant specialists | Technical ownership and architecture approval if applicable |
+| Drop or add a signed deliverable | PO, buyer, vendor impact assessment | Contract-change authority and procurement process |
+| Shift dates, price, or payment milestones | Contract manager, PM/procurement, vendor | Budget/contract approval authority per policy |
+| Alter security or data-processing rules | Security/privacy, legal, engineering | Authorized role under policy and applicable law |
+| Sign acceptance / release payment | Team supplies evidence | Designated acceptance signer per contract |
 
-Đây là **mẫu tư duy**, không phải ma trận phân quyền có hiệu lực cho tổ chức nào. Khi dùng thực tế, phải ghi **chức danh/người được ủy quyền, căn cứ và kênh phê duyệt**.
+This is a **thinking template**, not a binding authority chart. In practice, specify **exact titles, delegates, basis, and approval channels**.
 
-### 4.3. Vì sao một cuộc họp có PO vẫn có thể chưa đủ?
+### 4.3. Why a Meeting with the PO May Not Be Enough
 
-Product Owner có thể được giao trách nhiệm tối đa hóa giá trị nhưng **chưa được phép chi thêm hoặc thay đổi phạm vi của hợp đồng mua sắm**. Nhóm nên tìm cách để PO cộng tác thường xuyên và các quyết định vượt quyền được đưa tới bên mua/sponsor đúng thời điểm.
+A Product Owner may own value maximization yet **lack authority to add spend or alter procurement scope**. Enable regular PO collaboration while routing out-of-bounds decisions to buyers/sponsors promptly.
 
-**Không dùng việc PO “đã đồng ý” để che thiếu phê duyệt bắt buộc.** Ngược lại, không bắt PO đợi hội đồng cho những điều chỉnh hoàn toàn nằm trong quyền đã được trao.
+**Never use "the PO agreed" to bypass mandatory approvals.** Conversely, never force the PO through a committee for adjustments squarely within delegated bounds.
 
-## 5. Phân loại phản hồi: làm rõ, điều chỉnh cách thực hiện hay thay đổi hợp đồng?
+## 5. Classifying Feedback: Clarification, In-Scope Adjustment, or Contract Change?
 
-Để phản hồi không biến thành tranh cãi, hãy phân loại trước khi triển khai.
+To keep feedback from turning into conflict, classify it before building.
 
-| Loại phản hồi | Dấu hiệu | Hành động có thể phù hợp |
+| Feedback Type | Signals | Appropriate Action |
 | --- | --- | --- |
-| **Phát hiện lỗi so với nghĩa vụ hiện có** | Hành vi sai so với tiêu chí đã ký/được chấp nhận | Sửa để đáp ứng nghĩa vụ và DoD theo trách nhiệm áp dụng |
-| **Làm rõ yêu cầu còn mơ hồ** | Các bên hiểu khác nhau về thuật ngữ/điều kiện | Ghi ví dụ, xác nhận cách diễn giải với người có quyền |
-| **Cải tiến thiết kế trong phạm vi** | Thay cách trình bày mà không làm sai chức năng/chuẩn/ràng buộc | PO và Developers cân nhắc, lưu quyết định phù hợp |
-| **Đổi thứ tự triển khai** | Hoãn một PBI chưa cần ngay nhưng vẫn bảo đảm nghĩa vụ cuối | Cập nhật kế hoạch và truyền thông mốc/phụ thuộc |
-| **Thay thế một đầu ra đã cam kết** | Bỏ báo cáo A để làm dashboard B | Đánh giá thay đổi hợp đồng nếu điều khoản không cho phép hoán đổi |
-| **Bổ sung chức năng** | Thêm chứng chỉ, tích hợp mới không có trong phạm vi | Đề xuất, phân tích tác động, xin phê duyệt trước |
-| **Đổi mốc/giá/điều kiện nghiệm thu** | Dời thời hạn, đổi tiêu chí ký nhận hoặc thanh toán | Change control và quyền hợp đồng áp dụng |
-| **Yêu cầu an toàn bắt buộc** | Phát hiện lỗ hổng quyền dữ liệu, thiếu kiểm soát | Bảo vệ người dùng, thực hiện kiểm soát bắt buộc; đánh giá tác động hợp đồng nếu cần |
+| **Defect vs. existing obligation** | Behavior violates signed/agreed criteria | Fix to meet obligations and DoD per responsibilities |
+| **Clarifying ambiguity** | Parties interpret terms/conditions differently | Capture examples; confirm interpretation with authorized role |
+| **In-scope design improvement** | Changes presentation without breaking function/standards/constraints | PO and Developers evaluate; log decision cleanly |
+| **Reordering execution** | Defer a PBI briefly while still meeting final duties | Update plan and communicate milestones/dependencies |
+| **Swapping a committed deliverable** | Drop Report A to build Dashboard B | Run contract change assessment if terms disallow swaps |
+| **Adding new capability** | New certificates or integrations absent from scope | Propose, analyze impact, seek prior approval |
+| **Changing dates, price, or acceptance** | Shift deadlines, sign-off criteria, or payment triggers | Formal change control and contract authority |
+| **Mandatory safety fix** | Data-access flaw or missing mandatory control found | Protect users, implement required control; assess contract impact if needed |
 
-**Tên gọi không quyết định bản chất pháp lý.** Một nhóm có thể đặt nhãn “refinement” cho một yêu cầu tăng gấp đôi phạm vi; điều đó không biến nó thành việc trong hợp đồng. Ngược lại, sửa bug để đáp ứng tiêu chí đã ký không mặc nhiên là change request tính phí.
+**Labels do not alter legal reality.** Calling a scope-doubling feature "backlog refinement" does not put it inside the contract. Conversely, fixing a defect against signed criteria is not automatically a billable change request.
 
-### 5.1. Câu hỏi phân loại nhanh
+### 5.1. Seven Quick Triage Questions
 
-1. Hành vi mới có **thay đổi đầu ra đã cam kết** không?
-2. Có tăng hoặc giảm yêu cầu chất lượng, bảo mật, quyền dữ liệu không?
-3. Có đổi **mốc, giá, điều kiện thanh toán, trách nhiệm** không?
-4. Có ảnh hưởng tiêu chí nghiệm thu hoặc tài liệu đã được dẫn chiếu không?
-5. Có thể điều chỉnh **cách thực hiện/thứ tự** mà vẫn đáp ứng mọi nghĩa vụ không?
-6. Người đang phản hồi có quyền **làm rõ**, **ưu tiên** hay **sửa hợp đồng**?
-7. Hợp đồng có quy định ngưỡng, thủ tục hoặc quyền phê duyệt thay đổi nào?
+1. Does the new behavior **alter committed deliverables**?
+2. Does it raise or lower quality, security, or data-rights requirements?
+3. Does it shift **milestones, price, payment terms, or liabilities**?
+4. Does it touch formal acceptance criteria or referenced specifications?
+5. Can **execution order or design** adapt while meeting every obligation?
+6. Does the person giving feedback hold authority to **clarify, prioritize, or amend the contract**?
+7. What thresholds, procedures, or signers does the contract define for changes?
 
-Nếu chưa biết, nên ghi **“đang cần xác nhận phạm vi/thẩm quyền”** thay vì tự kết luận.
+When unsure, mark **"pending scope/authority confirmation"** rather than guessing.
 
-### 5.2. Không để tranh luận phạm vi chặn việc học hỏi
+### 5.2. Never Let Scope Debates Halt Learning
 
-Nhóm vẫn có thể **lắng nghe, phân tích và làm thử prototype không xâm phạm ràng buộc** để hiểu yêu cầu, nếu hoạt động được cho phép và có ngân sách/năng lực phù hợp. Nhưng **triển khai sản xuất, phát hành hoặc nhận nghĩa vụ mới** cần tuân thủ quyết định và giấy tờ cần thiết.
+Teams can still **listen, analyze, and run non-invasive prototypes** to understand needs, provided resources and permissions allow. Yet **production build, release, or new commitments** await proper approval and paperwork.
 
-## 6. Giữ Product Goal là la bàn, không biến nó thành giấy phép thay hợp đồng
+## 6. Keep the Product Goal as a Compass, Not a License to Rewrite Contracts
 
-Một Product Goal có thể là:
+A Product Goal might state:
 
-> “Người học mới có thể tự đăng ký khóa miễn phí và bắt đầu học một cách đáng tin cậy.”
+> "New learners can self-register for free courses and begin studying reliably."
 
-Mục tiêu này hỗ trợ sắp thứ tự ưu tiên các PBI và lựa chọn lát cắt có giá trị. Trong khi đó, hợp đồng có thể còn quy định một **bộ chức năng quản trị, báo cáo, tích hợp và các tiêu chí nghiệm thu khác**.
+This guides PBI ordering and valuable slicing. Meanwhile, the contract may also specify **admin features, reports, integrations, and separate acceptance criteria**.
 
-**Product Goal giúp định hướng quyết định sản phẩm; nó không tự hủy những đầu ra bắt buộc đã ký.**
+**The Product Goal steers product decisions; it does not cancel signed mandatory deliverables.**
 
-### 6.1. Phân biệt outcome với deliverable
+### 6.1. Outcome vs. Deliverable
 
-| Mục tiêu kết quả | Đầu ra hoặc khả năng có thể hỗ trợ | Bằng chứng |
+| Outcome Goal | Supporting Deliverable or Capability | Evidence |
 | --- | --- | --- |
-| Người học biết mình đã đăng ký thành công | Trạng thái xác nhận rõ ràng, API nhất quán | Usability test + acceptance/integration tests |
-| Người học mở bài đầu không bị cản | Quyền học hợp lệ, đường dẫn tới bài đầu | Hành trình dùng thật, test phân quyền |
-| Quản trị viên báo cáo đúng tiến độ | Giao diện báo cáo, dữ liệu tiến độ chính xác | Acceptance tests + đối soát dữ liệu |
-| Dữ liệu người học được bảo vệ | Xác thực, phân quyền, logging phù hợp | Kiểm thử và đánh giá an toàn áp dụng |
+| Learners know registration succeeded | Clear confirmation state, consistent API | Usability tests + acceptance/integration tests |
+| Learners open first lesson unhindered | Valid course access, clear link to first lesson | Real journey test, authorization tests |
+| Admins report progress accurately | Reporting UI, accurate progress data | Acceptance tests + data reconciliation |
+| Learner data stays protected | Authentication, authorization, clean logging | Applicable security tests and reviews |
 
-Một deliverable có thể cần thiết để đạt outcome; nhiều deliverable trong hợp đồng có thể không được thay tùy ý chỉ vì outcome ban đầu đã đạt.
+Deliverables often enable outcomes; signed contract deliverables cannot be dropped casually just because an early outcome improved.
 
-### 6.2. Mẫu trao đổi ưu tiên trong phạm vi
+### 6.2. Example Priority Update Within Scope
 
-> “Từ thử nghiệm với người học, xác nhận đăng ký chưa đủ rõ, nên rủi ro người học không mở bài đầu còn cao. Trong phạm vi chức năng đăng ký đã ký, chúng ta đề xuất làm rõ trạng thái thành công/lỗi và ưu tiên kiểm chứng luồng này ở Sprint tiếp theo. Báo cáo quản trị vẫn nằm trong danh mục bắt buộc; chúng tôi sẽ kiểm tra mốc cuối và chỉ đề xuất thay đổi văn bản nếu các mốc/đầu ra không thể giữ.”
+> "Learner testing showed registration confirmation is unclear, keeping first-lesson drop-off risk high. Within signed registration scope, we propose clarifying success/error states and verifying this flow next Sprint. Admin reporting stays in our mandatory list; we'll check final milestones and only propose written changes if dates or deliverables cannot hold."
 
-Thông điệp giữ cả **học hỏi về giá trị** lẫn **trách nhiệm với cam kết**.
+This message honors both **value learning** and **commitment accountability**.
 
-## 7. User story và backlog giúp tạo đối thoại trong giới hạn
+## 7. User Stories and Backlogs Spark Dialogue Inside Boundaries
 
-User story hữu ích vì nó khơi gợi **đối thoại và ví dụ chấp nhận**, không phải vì nó có quyền thay thế SOW.
+User stories work because they invite **conversation and acceptance examples**, not because they override an SOW.
 
-### 7.1. Từ yêu cầu hợp đồng đến user story
+### 7.1. From Contract Clause to User Story
 
-Giả sử hợp đồng nói: “Hệ thống phải cho phép người học đăng ký khóa miễn phí và xem kết quả đăng ký.”
+Suppose the contract states: "The system shall allow learners to enroll in free courses and view enrollment status."
 
-Một user story:
+A user story:
 
-> “Là người học đã đăng nhập, tôi muốn đăng ký khóa miễn phí và nhận xác nhận chính xác, để có thể bắt đầu học mà không phải đoán trạng thái.”
+> "As a signed-in learner, I want to enroll in a free course and get accurate confirmation so I can start learning without guessing status."
 
-Trong refinement, PO, Developers và đại diện nghiệp vụ đặt câu hỏi:
+In refinement, PO, Developers, and domain reps ask:
 
-- Nếu gửi hai yêu cầu gần đồng thời, có được tạo hai đăng ký đang có hiệu lực?
-- Nếu client timeout nhưng server đã ghi, phản hồi và truy vấn trạng thái phải thế nào?
-- Nếu tài khoản không có quyền, dữ liệu của người khác có được bảo vệ?
-- Người học phải thấy đường dẫn tới bài đầu ở đâu?
+- If two requests arrive concurrently, can two active enrollments be created?
+- If the client times out after the server commits, what should responses and status checks show?
+- If an account lacks access, is other learners' data protected?
+- Where should the link to the first lesson appear?
 
-Những câu hỏi này có thể **làm rõ và hoàn thiện nghĩa vụ đang có** hoặc có thể **tạo đề xuất bổ sung**. Trước khi phân loại, đừng mặc định mọi ví dụ là “scope creep” hay mọi ví dụ đều “đã bao gồm”.
+These questions either **clarify existing obligations** or **surface a new change candidate**. Before classifying, avoid labeling every example "scope creep" or "automatically included."
 
-### 7.2. Lát cắt dọc để có phản hồi sớm
+### 7.2. Vertical Slices for Early Feedback
 
-Thay vì giao “toàn bộ UI”, rồi “toàn bộ backend”, rồi “toàn bộ database”, chia những lát cắt có hành vi sử dụng được:
+Instead of delivering "all UI," then "all backend," then "all database," slice usable behaviors:
 
-1. Đăng ký khóa miễn phí theo tài khoản hợp lệ, lưu chính xác và hiển thị trạng thái.
-2. Xem danh sách khóa đã đăng ký theo quyền phù hợp.
-3. Mở bài đầu theo trạng thái đăng ký.
-4. Các báo cáo hoặc kênh thông báo bổ sung theo phạm vi và thứ tự được chấp thuận.
+1. Valid account enrolls in a free course, saves accurately, displays status.
+2. View enrolled courses per access rules.
+3. Open first lesson based on enrollment status.
+4. Additional reports or notifications per approved scope and order.
 
-Mỗi phần **được gọi Done** phải đáp ứng DoD. Các lát cắt phục vụ kiểm tra, tích hợp và nhận phản hồi sớm; **không mặc nhiên chia lại điều kiện nghiệm thu hoặc nghĩa vụ thanh toán của hợp đồng**.
+Every piece **called Done** must meet DoD. Slices enable early inspection and integration; **they do not automatically split contractual acceptance or payment terms**.
 
-### 7.3. Product Backlog có thể thay đổi mà baseline hợp đồng vẫn được bảo vệ
+### 7.3. Product Backlog Adapts While Contract Baseline Stays Protected
 
-Product Backlog trong Scrum là danh sách có thứ tự, liên tục được làm rõ về những gì cần để cải thiện sản phẩm. Thỏa thuận pháp lý có thể yêu cầu **theo dõi một baseline phạm vi** và chứng minh đầu ra.
+In Scrum, the Product Backlog is an emergent, ordered list of improvements. Legal agreements may still require **tracking a scope baseline** and proving deliverables.
 
-Một cách tổ chức thông tin có thể là:
+One tracking approach:
 
-| Mã nghĩa vụ | PBI liên quan | Hành vi cần kiểm chứng | Trạng thái | Nhận xét |
+| Obligation ID | Related PBIs | Verifiable Behavior | Status | Notes |
 | --- | --- | --- | --- | --- |
-| C-REG-01 | STORY-12, STORY-14 | Đăng ký hợp lệ, xác nhận đúng | Đang thực hiện | Chưa đạt kiểm thử timeout |
-| C-LEARN-02 | STORY-17 | Mở bài đầu theo quyền học | Chưa bắt đầu | Phụ thuộc hợp đồng API |
-| C-REPORT-03 | STORY-22, STORY-26 | Báo cáo tiến độ theo tiêu chí hợp đồng | Đã làm rõ | Mốc nghiệm thu sau |
+| C-REG-01 | STORY-12, STORY-14 | Valid registration, accurate status | In progress | Timeout test pending |
+| C-LEARN-02 | STORY-17 | Open first lesson with access rights | Not started | Depends on API contract |
+| C-REPORT-03 | STORY-22, STORY-26 | Progress reports per contract rules | Refined | Later acceptance milestone |
 
-Mã ở bảng chỉ là **minh họa**, không phải cấu trúc chuẩn Scrum. Không cần biến mỗi PBI thành một điều khoản; điều quan trọng là **có thể truy vết nghĩa vụ mà vẫn duy trì backlog theo giá trị**.
+IDs here are **illustrative**, not a Scrum standard. Never turn every PBI into a legal clause; just keep **obligations traceable while ordering the backlog by value**.
 
-## 8. Những việc có thể thích ứng mà chưa cần sửa điều khoản, nếu được phép
+## 8. Where Adaptation Is Possible Without Amending Clauses (If Permitted)
 
-Hợp đồng có thể cứng về một số yếu tố nhưng vẫn cho nhóm khoảng linh hoạt.
+Contracts may fix several dimensions while leaving the team room to adapt.
 
-| Phạm vi linh hoạt có thể có | Ví dụ | Ranh giới cần kiểm tra |
+| Potential Flex Area | Example | Boundary to Check |
 | --- | --- | --- |
-| **Thứ tự thực hiện** | Ưu tiên đăng ký trước báo cáo | Mốc giao và phụ thuộc bắt buộc |
-| **Thiết kế giao diện** | Đổi câu chữ xác nhận để người học hiểu hơn | Yêu cầu accessibility, brand, thiết kế đã phê duyệt |
-| **Cách triển khai kỹ thuật** | Dùng contract tests và CI để tích hợp sớm | Quy định công nghệ, bảo mật, kiến trúc |
-| **Mức chi tiết backlog** | Chia một hạng mục lớn thành các lát cắt dọc | Vẫn truy vết được đầu ra đã ký |
-| **Nhịp demo/thu phản hồi** | Xem Increment mỗi Sprint | Quy tắc bảo mật, truy cập và lịch nghiệm thu |
-| **Chất lượng kỹ thuật** | Thêm kiểm thử rủi ro, refactor có kiểm chứng | DoD, ngân sách và thủ tục liên quan |
-| **Trao đổi nhu cầu** | Phỏng vấn người dùng, xem prototype | Quyền dữ liệu, phê duyệt nghiên cứu nếu áp dụng |
+| **Execution order** | Build registration before reporting | Binding milestones and dependencies |
+| **UI copy / design** | Reword confirmation for learner clarity | Accessibility, brand, approved design rules |
+| **Technical implementation** | Use contract tests and CI for early integration | Tech stack, security, architecture rules |
+| **Backlog granularity** | Split a large item into vertical slices | Traceability back to signed deliverables |
+| **Demo / feedback cadence** | Inspect Increments every Sprint | Security, access, acceptance schedule rules |
+| **Technical quality** | Add risk-based tests, verified refactoring | DoD, budget, relevant procedures |
+| **User discovery** | User interviews, viewing prototypes | Data rights, research approvals if required |
 
-**Tất cả ví dụ đều cần đọc trong điều khoản cụ thể.** Một hợp đồng quy định cứng công nghệ, mẫu giao diện hoặc quy trình phê duyệt có thể giới hạn những việc vốn dễ linh hoạt ở dự án khác.
+**Every example must be checked against actual contract language.** A contract prescribing exact tech stacks, UI templates, or sign-off chains may constrain areas flexible elsewhere.
 
-### 8.1. Không coi “thay đổi nhỏ” là miễn giấy tờ
+### 8.1. Do Not Equate "Small Code Change" with "No Paperwork Needed"
 
-Một thay đổi vài dòng code có thể làm đổi ý nghĩa nghiệp vụ hoặc điều kiện an toàn, trong khi refactor lớn có thể không đổi đầu ra hợp đồng. **Phân loại theo tác động đến nghĩa vụ**, không chỉ theo story points, số dòng mã hay cảm giác “đơn giản”.
+A three-line change can alter business meaning or safety, while a huge refactor leaves deliverables untouched. **Classify by obligation impact**, not story points, line counts, or "feels simple."
 
-### 8.2. Tách nghiên cứu khỏi phát hành
+### 8.2. Keep Discovery Separate from Release
 
-Một prototype cho khách hàng xem có thể là cách học nhanh, nhưng cần ghi rõ **đây là nguyên mẫu, chưa phải Increment Done hoặc đầu ra đã được nghiệm thu** nếu chưa thỏa điều kiện tương ứng.
+Showing a prototype to a client enables fast learning, yet state explicitly **it is a prototype, not a Done Increment or accepted deliverable** unless conditions hold.
 
-## 9. Khi mọi biến thời gian, giá và phạm vi đều cố định
+## 9. When Time, Price, and Scope Are All Fixed
 
-Có dự án được mua theo kiểu “giá cố định, ngày cố định, danh mục đầu ra cố định”. Agile **không thể biến một ràng buộc không khả thi thành khả thi bằng thuật ngữ**.
+Some engagements are bought as "fixed price, fixed date, fixed deliverable list." Agile **cannot turn an unfeasible triangle into a feasible one through buzzwords**.
 
-Nếu năng lực thực tế và phát hiện mới khiến kế hoạch có rủi ro, cần đưa **bằng chứng và phương án** tới người có quyền thay vì âm thầm:
+When capacity and discoveries put the plan at risk, bring **evidence and options** to authorized owners instead of silently:
 
-- Bỏ kiểm thử bắt buộc.
-- Đánh dấu PBI chưa đạt DoD là Done.
-- Giao ít hơn mà không thông báo.
-- Dùng nhân sự hoặc chi phí ngoài quyền đã duyệt.
-- Thay điều kiện nghiệm thu sau khi phát hiện không đạt.
+- Skipping mandatory tests.
+- Marking non-DoD PBIs as Done.
+- Shipping less without notice.
+- Spending staff or budget outside approval.
+- Weakening acceptance criteria after failing them.
 
-### 9.1. Ba nhóm phương án cần phân biệt
+### 9.1. Three Option Groups to Distinguish
 
-**Nhóm A — Cải thiện cách giao trong baseline:** Chia PBI nhỏ, giảm WIP, tích hợp thường xuyên, ưu tiên những rủi ro phụ thuộc, bổ sung CI, làm rõ sớm. Không thay nghĩa vụ nếu có thể thực hiện trong phạm vi được phép.
+**Group A — Improve delivery inside baseline:** Split PBIs smaller, cut WIP, integrate often, tackle dependency risks first, strengthen CI, clarify early. Preserve obligations where feasible within rules.
 
-**Nhóm B — Điều chỉnh kế hoạch có phê duyệt trong phạm vi hiện có:** Đổi thứ tự, sắp lại mốc trung gian, huy động năng lực được phép hoặc thống nhất cách giao bằng chứng khác nếu hợp đồng và thẩm quyền cho phép.
+**Group B — Approved plan adjustments within scope:** Reorder items, adjust intermediate checkpoints, allocate permitted capacity, or agree on alternative evidence if contract and authority permit.
 
-**Nhóm C — Đề xuất thay đổi nghĩa vụ:** Khi không thể đáp ứng toàn bộ cùng các ràng buộc, chuẩn bị change request/biện pháp theo hợp đồng về phạm vi, thời gian, giá hoặc nghiệm thu. **Chỉ có hiệu lực sau khi được phê duyệt theo thủ tục tương ứng**.
+**Group C — Formal obligation change proposals:** When full constraints cannot hold together, prepare a contractual change request on scope, time, price, or acceptance. **Effective only after formal approval.**
 
-Không có quy tắc mặc định “cắt scope để giữ deadline”. Nếu scope là nghĩa vụ cứng và không có quyền cắt, cần giải quyết **bằng quản trị hợp đồng**, không bằng backlog âm thầm.
+There is no default rule saying "cut scope to hold the date." If scope is binding without unilateral cut rights, resolve it **through contract governance**, not quiet backlog edits.
 
-### 9.2. Lập dự báo có điều kiện, không báo chắc chắn giả
+### 9.2. Forecast Conditionally, Not with Fake Certainty
 
-Nếu còn 18 PBI và throughput trung bình theo các tuần gần đây là 4–5 item/tuần, phép chia chỉ là **tham khảo thô**, không tự chứng minh giao đúng hạn vì item khác kích thước, có phụ thuộc, nghiệm thu và rủi ro.
+With 18 PBIs left and recent throughput averaging 4–5 items/week, division is **a rough heuristic**, never proof of hitting the date because items vary in size, dependencies, acceptance, and risk.
 
-Khi có dữ liệu đủ đại diện, nhóm có thể dùng **phân bố throughput/cycle time** để dự báo nhiều kịch bản. Với mẫu nhỏ hoặc điều kiện không ổn định, hãy trình bày **giả định, khoảng bất định và rào cản cần tháo gỡ** thay vì bịa một xác suất chính xác.
+With representative data, use **throughput/cycle-time distributions** across scenarios. With small samples or shifting conditions, present **assumptions, uncertainty ranges, and blockers** instead of fabricating confidence percentages.
 
-### 9.3. Đàm phán minh bạch không đối lập với Agile
+### 9.3. Transparent Renegotiation Does Not Contradict Agile
 
-Một cuộc đàm phán chính thức để xử lý ràng buộc không còn khả thi có thể là **bước cần thiết để bảo vệ quan hệ hợp tác**. Giá trị Agile khuyến khích không để toàn bộ quan hệ chỉ xoay quanh điều khoản, **không cấm thương lượng khi cần**.
+Formal renegotiation when constraints prove unfeasible can **protect the partnership**. Agile values warn against letting contracts replace all collaboration—**they never forbid formal renegotiation when warranted**.
 
-## 10. Change control: biến phản hồi thành đề xuất rõ và có thể quyết định
+## 10. Change Control: Turning Feedback into Clear, Decidable Proposals
 
-Khi phản hồi ảnh hưởng nghĩa vụ hợp đồng, nhóm cần một **đường thay đổi rõ ràng**. Một change request tốt giúp người quyết định hiểu giá trị, chi phí, rủi ro và các lựa chọn, thay vì chỉ hỏi “có được sửa hay không?”.
+When feedback touches contract duties, teams need a **clear change pathway**. A strong change request gives decision-makers value, cost, risk, and options—not merely "can we change this?"
 
 ~~~mermaid
 flowchart TD
-    A["Nhận phản hồi hoặc phát hiện mới"] --> B["Ghi hành vi, tác động và bằng chứng"]
-    B --> C{"Có khả năng đổi nghĩa vụ hợp đồng?"}
-    C -->|"Chưa rõ"| D["Hỏi contract/procurement/legal đúng quyền"]
+    A["Receive feedback or new finding"] --> B["Log behavior, impact, and evidence"]
+    B --> C{"Likely to alter contract obligations?"}
+    C -->|"Unclear"| D["Consult contract/procurement/legal authority"]
     D --> C
-    C -->|"Không; trong quyền hiện tại"| E["PO/Developers xử lý qua backlog, kiểm chứng"]
-    C -->|"Có"| F["Lập đề xuất thay đổi và các phương án"]
-    F --> G["Phân tích scope, giá, mốc, chất lượng, rủi ro"]
-    G --> H["Trình chủ thể có quyền phê duyệt"]
-    H --> I{"Kết quả theo quy trình?"}
-    I -->|"Được duyệt"| J["Cập nhật baseline/tài liệu, backlog và kế hoạch"]
-    I -->|"Không duyệt"| K["Giữ nghĩa vụ hiện hành, lựa chọn phương án hợp lệ"]
-    I -->|"Cần làm rõ"| F
-    E --> L["Kiểm tra DoD, nghiệm thu và phản hồi"]
+    C -->|"No; within current authority"| E["PO/Developers handle via backlog and verify"]
+    C -->|"Yes"| F["Draft change proposal and options"]
+    F --> G["Analyze scope, price, dates, quality, risk"]
+    G --> H["Submit to authorized approver"]
+    H --> I{"Process outcome?"}
+    I -->|"Approved"| J["Update baseline/docs, backlog, and plan"]
+    I -->|"Rejected"| K["Keep current obligation; choose valid path"]
+    I -->|"Needs clarification"| F
+    E --> L["Verify DoD, acceptance, and feedback"]
     J --> L
     K --> L
 ~~~
 
-Sơ đồ là **mô hình nghiệp vụ tham khảo**, không quy định hình thức văn bản, thời hạn trả lời hay hiệu lực pháp lý của bất cứ nơi nào.
+This diagram is an **illustrative workflow**, not prescribing document forms, turnaround times, or legal effect anywhere.
 
-### 10.1. Một change request nên có gì?
+### 10.1. What Belongs in a Change Request?
 
-| Trường | Nội dung hữu ích |
+| Field | Useful Content |
 | --- | --- |
-| **Mã và ngày** | Tham chiếu thay đổi và lịch sử |
-| **Nguồn yêu cầu** | Ai nêu, dựa trên phản hồi/bằng chứng gì |
-| **Vấn đề người dùng** | Hành vi hiện tại gây ảnh hưởng gì |
-| **Baseline liên quan** | Điều khoản/hạng mục/tiêu chí đang bị tác động |
-| **Thay đổi đề xuất** | Thêm, sửa, thay thế hay bỏ điều gì |
-| **Các lựa chọn** | Giữ nguyên, thay cách thực hiện, hoặc sửa phạm vi |
-| **Phân tích tác động** | Giá, ngày, phụ thuộc, test, vận hành, bảo mật, chất lượng |
-| **Giả định và rủi ro** | Điều gì chưa biết, điều kiện hiệu lực |
-| **Người có quyền duyệt** | Thẩm quyền theo hợp đồng/quy trình |
-| **Quyết định và ngày hiệu lực** | Chấp thuận, từ chối hoặc yêu cầu bổ sung |
-| **Cập nhật theo sau** | Baseline, backlog, kế hoạch, hợp đồng, test, nghiệm thu |
+| **ID and date** | Change reference and history |
+| **Request source** | Who raised it and what evidence/feedback sparked it |
+| **User problem** | Current behavior and operational impact |
+| **Impacted baseline** | Clauses, deliverables, or criteria affected |
+| **Proposed change** | Exact additions, edits, swaps, or removals |
+| **Options** | Keep as-is, change implementation, or amend scope |
+| **Impact analysis** | Price, schedule, dependencies, tests, ops, security, quality |
+| **Assumptions and risks** | Unknowns and validity conditions |
+| **Approver** | Authority per contract/policy |
+| **Decision and effective date** | Approved, rejected, or clarification needed |
+| **Follow-on updates** | Baseline, backlog, plans, contract, tests, acceptance |
 
-Không nên biến change request thành **bộ hồ sơ quá nặng cho mọi lỗi chính tả**. Xác định ngưỡng theo quyền và tài liệu thật. Nhưng khi thay nghĩa vụ quan trọng, quy trình nhẹ quá mức có thể gây tranh chấp lớn.
+Avoid turning change control into **heavy paperwork for every typo**. Calibrate thresholds to real authority and contracts. Yet for major obligation shifts, skipping formality breeds disputes.
 
-### 10.2. Không triển khai trước rồi xin ký sau nếu chưa được phép
+### 10.2. Never Build Out-of-Scope Work First and Ask for Sign-Off Later
 
-Nếu nhà cung cấp làm một chức năng mới theo yêu cầu miệng và hy vọng nhận thanh toán về sau, cả hai bên có rủi ro: bên mua có thể không có quyền chi, còn nhà cung cấp không có căn cứ được trả.
+If a vendor builds a new feature from verbal requests hoping for later payment, both sides face risk: the buyer may lack spending authority, and the vendor lacks payment grounds.
 
-**Nguyên tắc an toàn:** Trước khi cam kết chi phí/phạm vi hoặc triển khai thay đổi có tác động hợp đồng, xác minh và đi đúng thủ tục phê duyệt. Trường hợp ứng cứu khẩn cấp cần tuân theo **cơ chế khẩn đã được ủy quyền**, không tự tạo ngoại lệ.
+**Safe rule:** Before committing extra cost/scope or shipping contract-impacting changes, confirm and follow formal approval. Emergencies follow **authorized emergency procedures**, never ad-hoc exceptions.
 
-## 11. Tận dụng phản hồi sớm mà không biến Sprint Review thành ký nghiệm thu
+## 11. Using Early Feedback Without Turning Sprint Review into Contract Sign-Off
 
-**Sprint Review** trong Scrum là dịp Scrum Team và stakeholders **kiểm tra kết quả Sprint và trao đổi điều chỉnh tiếp theo**. Đây không phải chỉ là buổi trình diễn; mục đích là cộng tác và thích ứng Product Backlog.
+**Sprint Review** in Scrum is where the Scrum Team and stakeholders **inspect Sprint outcomes and discuss adaptations**. It is not merely a demo; its goal is collaboration and adapting the Product Backlog.
 
-**Nghiệm thu theo hợp đồng** có thể đòi hồ sơ, bài kiểm thử, người ký, mẫu biên bản hoặc thủ tục khác. **Không mặc định Sprint Review = nghiệm thu pháp lý**, dù cả hai có thể dùng chung một phần bằng chứng.
+**Contractual acceptance** may require formal records, test protocols, designated signers, minutes, or separate procedures. **Never equate Sprint Review with legal acceptance**, even when both share some evidence.
 
-### 11.1. Hai vòng phản hồi chạy song song
+### 11.1. Two Parallel Feedback Loops
 
 ~~~mermaid
 flowchart LR
-    A["Nhu cầu và Product Backlog"] --> B["Sprint / lát cắt Done"]
-    B --> C["Review người dùng và stakeholder"]
-    C --> D["Học hỏi, làm rõ, ưu tiên"]
+    A["Needs and Product Backlog"] --> B["Sprint / Done slice"]
+    B --> C["User and stakeholder review"]
+    C --> D["Learn, clarify, prioritize"]
     D --> A
-    B --> E["Bằng chứng theo baseline hợp đồng"]
-    E --> F["Kiểm tra điều kiện nghiệm thu"]
-    F --> G["Quyết định của người có thẩm quyền"]
-    G --> H["Lưu hồ sơ/điều chỉnh theo quy trình"]
+    B --> E["Evidence against contract baseline"]
+    E --> F["Check acceptance criteria"]
+    F --> G["Authorized signer decision"]
+    G --> H["Archive records / adjust per process"]
     H -.-> A
 ~~~
 
-Vòng trái **học về giá trị**, vòng phải **xác minh nghĩa vụ và quyền chấp thuận**. Chúng nên chia sẻ thông tin để tránh làm lại, nhưng không bị đánh đồng.
+The left loop **learns about value**; the right loop **verifies obligations and formal sign-off**. They share evidence to avoid duplicate work without merging into one step.
 
-### 11.2. Thực hiện Review có ích khi ràng buộc cứng
+### 11.2. Running Productive Reviews Under Rigid Constraints
 
-Trước buổi Review:
+Before Review:
 
-- Xác định mục tiêu cần học, người cần phản hồi và quyền truy cập.
-- Chỉ rõ Increment nào **đã đạt DoD**, điều gì là prototype hoặc chưa Done.
-- Chuẩn bị ví dụ nghiệp vụ, trường hợp lỗi và dữ liệu thử an toàn.
-- Nêu những mục hợp đồng/tiêu chí có liên quan khi cần.
+- Clarify learning goals, participants, and access rights.
+- Mark clearly which Increments **meet DoD** vs. prototypes or unfinished work.
+- Prepare domain examples, failure cases, and safe test data.
+- Reference relevant contract items/criteria where helpful.
 
-Trong Review:
+During Review:
 
-- Cho khách hàng thử hành trình thực: đăng ký, xác nhận, mở bài.
-- Ghi quan sát và câu hỏi, không vội biến mọi góp ý thành cam kết.
-- Phân loại **lỗi, làm rõ, cải tiến trong phạm vi và thay đổi cần duyệt**.
-- Thảo luận giá trị và bước tiếp theo với Product Owner.
+- Let customers walk real journeys: register, confirm, open lesson.
+- Capture observations and questions without turning every comment into a commitment.
+- Classify **defects, clarifications, in-scope improvements, and changes needing approval**.
+- Discuss value and next steps with the Product Owner.
 
-Sau Review:
+After Review:
 
-- Ghi quyết định và việc cần xác minh.
-- Liên kết PBI hoặc đề xuất change request phù hợp.
-- Không ghi “đã nghiệm thu” nếu chưa qua thủ tục nghiệm thu áp dụng.
+- Log decisions and verification follow-ups.
+- Link PBIs or submit change requests as appropriate.
+- Never log "accepted" unless actual acceptance steps ran.
 
-### 11.3. Demo liên tục giảm rủi ro nghiệm thu cuối kỳ
+### 11.3. Continuous Demos Cut End-of-Phase Acceptance Risk
 
-Nếu hợp đồng chỉ có mốc nghiệm thu chính thức cuối giai đoạn, các buổi demo và kiểm tra trung gian vẫn có thể phát hiện **hiểu sai quy tắc nghiệp vụ** sớm. Tuy vậy, cần thống nhất **ý nghĩa pháp lý của nhận xét, xác nhận trung gian và phạm vi thử** trước khi sử dụng chúng làm căn cứ thanh toán.
+Even if the contract sets formal acceptance at phase end, regular demos and interim checks catch **misunderstood business rules early**. Agree upfront on **the legal meaning of interim comments, previews, and trial scope** so neither side treats them as billing triggers prematurely.
 
-## 12. Phân biệt acceptance criteria, Definition of Done và nghiệm thu hợp đồng
+## 12. Distinguishing Acceptance Criteria, Definition of Done, and Contractual Acceptance
 
-Ba lớp kiểm tra có thể giao nhau nhưng **không thay thế nhau**.
+Three inspection layers can overlap yet **never replace each other**.
 
-| Lớp | Câu hỏi | Vai trò thực tế |
+| Layer | Question | Practical Role |
 | --- | --- | --- |
-| **Acceptance criteria của PBI** | Hành vi cụ thể của hạng mục có đáp ứng mong đợi đã làm rõ? | Giúp đối thoại, kiểm thử nghiệp vụ |
-| **Definition of Done (DoD)** | Increment có đáp ứng các thước đo chất lượng cần thiết của sản phẩm? | Commitment chính thức của Increment trong Scrum |
-| **Contractual acceptance** | Đầu ra đã đạt điều khoản/tiêu chí và thủ tục nghiệm thu hợp đồng? | Căn cứ chấp nhận nghĩa vụ theo quyền và tài liệu áp dụng |
+| **PBI acceptance criteria** | Does this item's behavior match clarified expectations? | Drives dialogue and business testing |
+| **Definition of Done (DoD)** | Does the Increment meet product-wide quality standards? | Formal Scrum commitment for Increment |
+| **Contractual acceptance** | Does the output meet contract terms, criteria, and sign-off rules? | Basis for obligation fulfillment per applicable documents |
 
-Điều kiện **release** còn có thể khác: một Increment Done chưa chắc đã được triển khai production nếu còn yêu cầu phát hành, phê duyệt hoặc lịch vận hành.
+**Release readiness** is distinct too: a Done Increment may await operational checks, approvals, or release windows before reaching users.
 
-### 12.1. Bốn tình trạng dễ nhầm
+### 12.1. Four Common Confusions
 
-| Tình trạng | Có thể nói gì? | Không nên tuyên bố |
+| Situation | What You Can Say | What Never to Claim |
 | --- | --- | --- |
-| Story đáp ứng một số acceptance tests, chưa đạt DoD | Đã có hành vi được kiểm chứng một phần | Increment Done |
-| Increment đạt DoD, chưa qua nghiệm thu hợp đồng | Có phần sản phẩm Done theo Scrum | Hợp đồng đã được nghiệm thu |
-| Đã có biên bản nhận đầu ra nhưng có vấn đề chất lượng thực tế | Có quyết định theo hồ sơ nghiệm thu; cần xem nghĩa vụ bảo hành/xử lý | Phần mềm không thể còn lỗi |
-| Increment Done và được cho phép phát hành, nhưng chưa đưa tới người dùng | Sẵn sàng theo điều kiện đã kiểm tra | Người dùng đã nhận giá trị hoặc outcome đã cải thiện |
+| Story passes some acceptance tests, misses DoD | Partial behavior verified | Increment Done |
+| Increment meets DoD, awaiting contract acceptance | Scrum-compliant Done product increment | Contractually accepted |
+| Acceptance signed, yet real quality flaws remain | Accepted per record; check warranty/remediation duties | Software has zero defects |
+| Increment Done and approved for release, not yet live | Ready under verified conditions | Users received value or outcomes improved |
 
-### 12.2. Đừng hạ DoD để đạt mốc
+### 12.2. Never Lower DoD to Hit Milestones
 
-Trong Sprint, **chất lượng không được giảm** theo Scrum. Nếu PBI chưa đạt DoD, nó không là phần Increment Done. Nếu hợp đồng có yêu cầu an toàn hay chất lượng cao hơn DoD hiện tại, nhóm phải đáp ứng **các yêu cầu áp dụng**, không lấy DoD thấp hơn làm lý do miễn nghĩa vụ.
+In Scrum, **quality does not decrease** during a Sprint. Work failing DoD is not part of a Done Increment. If a contract sets higher security or quality bars than current DoD, teams must meet **applicable requirements**, never citing a weaker DoD as an excuse.
 
-Ngược lại, việc Product Owner hoặc khách hàng nói “chấp nhận rủi ro này” không tự cho phép thay tiêu chuẩn tổ chức, quy định dữ liệu hoặc điều khoản mà họ không có quyền sửa.
+Likewise, a PO or customer saying "we accept this risk" cannot waive organizational standards, data laws, or clauses they lack authority to change.
 
-### 12.3. Ví dụ acceptance criteria của đăng ký
+### 12.3. Example Registration Acceptance Criteria
 
 ~~~gherkin
-Tính năng: Đăng ký khóa học miễn phí
+Feature: Free course registration
 
-  Tình huống: Đăng ký và xác nhận đúng
-    Cho trước người học đã đăng nhập
-    Và khóa "Java nhập môn" đang cho phép đăng ký miễn phí
-    Và người học chưa có đăng ký đang có hiệu lực
-    Khi người học gửi yêu cầu đăng ký khóa
-    Thì hệ thống lưu đăng ký hợp lệ
-    Và người học thấy trạng thái đã đăng ký rõ ràng
+  Scenario: Valid registration and confirmation
+    Given the learner is signed in
+    And the course "Intro to Java" allows free registration
+    And the learner has no active enrollment yet
+    When the learner submits a course registration request
+    Then the system saves one valid registration
+    And the learner sees a clear registered status
 
-  Tình huống: Không tạo đăng ký trùng do yêu cầu đồng thời
-    Cho trước người học đã đăng nhập
-    Và người học chưa có đăng ký đang có hiệu lực
-    Khi hai yêu cầu đăng ký cùng khóa được gửi gần đồng thời
-    Thì hệ thống không tạo hai đăng ký đang có hiệu lực trùng nhau
-    Và phản hồi tuân theo hợp đồng API đã thống nhất
+  Scenario: Prevent duplicate active registrations on concurrent requests
+    Given the learner is signed in
+    And the learner has no active enrollment yet
+    When two registration requests for the same course arrive concurrently
+    Then the system does not create two active duplicate registrations
+    And responses follow the agreed API contract
 
-  Tình huống: Chưa chắc trạng thái lưu sau timeout
-    Cho trước dịch vụ chưa thể xác nhận kết quả lưu
-    Khi người học đăng ký khóa
-    Thì giao diện không thông báo chắc chắn đã đăng ký thành công
-    Và người học có cách kiểm tra lại trạng thái phù hợp
+  Scenario: Persistence unconfirmed after timeout
+    Given the service cannot yet confirm persistence
+    When the learner submits a registration
+    Then the UI does not falsely confirm registration succeeded
+    And the learner has a reliable way to re-check status
 
-  Tình huống: Người học không truy cập được dữ liệu của người khác
-    Cho trước tài khoản A đã đăng nhập
-    Và một đăng ký thuộc tài khoản B
-    Khi A cố truy cập dữ liệu đăng ký của B
-    Thì hệ thống từ chối theo quy tắc phân quyền
-    Và không tiết lộ thông tin riêng của B
+  Scenario: Learner cannot access another learner's data
+    Given account A is signed in
+    And a registration belongs to account B
+    When A attempts to access B's registration data
+    Then the system denies access per authorization rules
+    And does not disclose B's private details
 ~~~
 
-Gherkin là **mô tả hành vi**, không tự là bộ kiểm thử đã chạy; cần môi trường, dữ liệu, mã kiểm tra và kết quả thực tế. Các kịch bản phải được đối chiếu phạm vi, điều kiện chất lượng và quyền dữ liệu.
+Gherkin describes **expected behavior**, not executed tests; you still need test code, environments, data, and real test runs. Cross-check scenarios against scope, quality criteria, and data permissions.
 
-## 13. Truy vết nghĩa vụ thành bằng chứng mà không biến backlog thành thủ tục giấy tờ
+## 13. Tracing Obligations to Evidence Without Turning the Backlog into Bureaucracy
 
-Trong dự án có kiểm toán, khả năng **traceability** giúp chứng minh đã đáp ứng những điều đã hứa. Nhưng nếu mỗi sửa đổi nhỏ phải viết mười tài liệu rời, nhóm mất khả năng phản hồi sớm.
+In audited engagements, **traceability** proves promised duties were met. Yet writing ten separate forms per tiny edit kills fast feedback.
 
-### 13.1. Một ma trận truy vết tối thiểu
+### 13.1. A Minimal Traceability Matrix
 
-| Nghĩa vụ/tiêu chí | PBI hoặc công việc | Bằng chứng kỹ thuật | Phản hồi người dùng | Tình trạng nghiệm thu |
+| Obligation / Criterion | PBI or Work Item | Technical Evidence | User Feedback | Acceptance Status |
 | --- | --- | --- | --- | --- |
-| C-01 Đăng ký khóa hợp lệ | STORY-12 | Integration tests, kết quả DoD | Hiểu trạng thái đăng ký? | Chờ thủ tục áp dụng |
-| C-02 Chống ghi trùng dữ liệu | STORY-14 | Concurrency test, kiểm tra ràng buộc | Không gặp trạng thái lặp | Chưa kết luận |
-| C-03 Quyền học theo đăng ký | STORY-17 | Authorization tests | Mở bài đúng tài khoản | Chờ kiểm tra |
-| C-04 Báo cáo tiến độ | STORY-22 | Kiểm thử báo cáo/đối soát | Người quản trị dùng được? | Chưa tới mốc |
+| C-01 Valid course registration | STORY-12 | Integration tests, DoD checks | Understands status? | Pending formal process |
+| C-02 Duplicate-write protection | STORY-14 | Concurrency test, DB constraint checks | No duplicate status | Unconfirmed |
+| C-03 Enrollment-based lesson access | STORY-17 | Authorization tests | Opens lesson on right account | Pending check |
+| C-04 Progress reporting | STORY-22 | Report/reconciliation tests | Usable by admins? | Milestone not yet reached |
 
-Mã và tình trạng trong bảng **chỉ minh họa**. Nếu không có yêu cầu truy vết chính thức, nhóm có thể dùng bảng nhẹ; nếu tổ chức có chuẩn kiểm toán bắt buộc, cần đáp ứng đúng chuẩn đó.
+IDs and statuses are **illustrative**. Without formal audit mandates, keep linking lightweight; under strict audit regimes, meet exact applicable standards.
 
-### 13.2. Chọn chứng cứ được tạo trong quá trình làm
+### 13.2. Harvest Evidence Produced Naturally During Work
 
-Nhiều bằng chứng có thể lấy từ công việc thường ngày:
+Useful artifacts emerge naturally from daily engineering:
 
-- Pull request và lịch sử review.
-- Kết quả CI và kiểm thử.
-- Các ví dụ acceptance criteria và báo cáo test.
-- Biên bản quyết định nghiệp vụ hoặc contract.
-- Kết quả kiểm tra bảo mật/migration theo quyền.
-- Phiên bản tài liệu triển khai và release notes.
-- Phản hồi người dùng được ghi và xử lý đúng quyền dữ liệu.
+- Pull requests and review history.
+- CI runs and test results.
+- Acceptance examples and test reports.
+- Business or contract decision logs.
+- Authorized security/migration check outputs.
+- Versioned deployment notes and release notes.
+- User feedback logged and handled within data rules.
 
-Đừng mặc định những bằng chứng kỹ thuật này **tự đáp ứng yêu cầu chữ ký/hình thức pháp lý**. Cần kiểm tra điều kiện chấp nhận cụ thể.
+Never assume technical logs **automatically fulfill legal signature/form requirements**. Verify exact acceptance terms.
 
-### 13.3. Tránh hai dạng sai lệch
+### 13.3. Avoid Two Extremes
 
-- **Không truy vết:** Đến mốc nghiệm thu không biết PBI nào chứng minh điều khoản nào.
-- **Truy vết quá mức:** Mỗi task nhỏ cần quy trình riêng, làm chậm cả dòng mà không tăng khả năng kiểm chứng.
+- **Zero traceability:** Reaching acceptance unable to map PBIs to clauses.
+- **Excess traceability:** Forcing heavy workflows per tiny task, stalling flow without adding assurance.
 
-Thiết kế truy vết theo **quyết định, rủi ro và nghĩa vụ cần chứng minh**.
+Design traceability around **decisions, risks, and obligations needing proof**.
 
-## 14. Mốc giao hàng, mốc thanh toán và nhịp Sprint không nhất thiết trùng nhau
+## 14. Delivery Milestones, Payment Milestones, and Sprint Cadence Need Not Align
 
-Trong Scrum, một Sprint là khoảng thời gian cố định không quá một tháng để tạo ra **Increment có giá trị, hữu ích**. Các Sprint nối tiếp nhau giúp kiểm tra và thích ứng thường xuyên.
+In Scrum, a Sprint is a fixed timebox of one month or less creating a **valuable, useful Increment**. Continuous Sprints support regular inspection and adaptation.
 
-Trong hợp đồng mua sắm, bên mua có thể thanh toán hoặc nghiệm thu theo **mốc tài liệu, mốc hệ thống, mốc kiểm thử, bàn giao hoặc điều kiện pháp lý**. Một mốc thanh toán không mặc định đến vào cuối từng Sprint.
+In procurement, buyers may accept or pay against **document milestones, system milestones, test gates, handovers, or legal conditions**. Payment milestones do not automatically fall at every Sprint boundary.
 
-### 14.1. Ba dòng lịch khác nhau
+### 14.1. Three Distinct Calendars
 
-| Dòng lịch | Mục đích | Ví dụ |
+| Calendar | Purpose | Example |
 | --- | --- | --- |
-| **Sprint / nhịp phát triển** | Giao Increment và học thường xuyên | Hai tuần kiểm tra một kết quả tích hợp |
-| **Mốc hợp đồng** | Chứng minh nghĩa vụ/đầu ra theo tài liệu ký | Bàn giao chức năng đăng ký và báo cáo test vào một ngày đã định |
-| **Mốc thanh toán/kiểm toán** | Hồ sơ và điều kiện giải ngân | Chứng từ chấp thuận đầu ra, phê duyệt chi theo chính sách |
+| **Sprint / dev cadence** | Deliver Increments and learn regularly | Inspect an integrated slice every two weeks |
+| **Contract milestone** | Prove signed deliverables and obligations | Deliver registration capability and test report on agreed date |
+| **Payment / audit milestone** | Paperwork and disbursement conditions | Deliverable sign-off certificate, invoice approval per policy |
 
-Một Increment có thể **Done trước mốc hợp đồng**, hoặc đến mốc hợp đồng chỉ một phần Increment đã đạt DoD. Điều cần là **báo cáo đúng trạng thái và xử lý rủi ro**, không sửa nhãn để khớp lịch.
+An Increment may be **Done before a contract milestone**, or only partially Done when the date arrives. Report **true status and manage risk**, never relabeling work to match a calendar.
 
-### 14.2. Tận dụng Sprint để giảm bất định cho nghiệm thu
+### 14.2. Use Sprints to Retire Acceptance Uncertainty
 
-Một cách thực hành:
+Practical pattern:
 
-1. Với từng mốc hợp đồng, liệt kê **hành vi và bằng chứng cần có**.
-2. Chia thành những PBI nhỏ có thể đạt DoD sớm.
-3. Thử hành vi và nhận phản hồi ở mỗi Sprint.
-4. Ghi lại khoảng cách còn lại tới điều kiện nghiệm thu.
-5. Đưa rủi ro mốc/giá/phạm vi lên đúng thẩm quyền **khi còn phương án**, không chờ tới ngày cuối.
+1. For each contract milestone, list **required behaviors and evidence**.
+2. Slice into small PBIs able to hit DoD early.
+3. Verify behaviors and gather feedback every Sprint.
+4. Track the remaining gap to acceptance criteria.
+5. Escalate date/price/scope risks to authorities **while options still exist**, never on the last day.
 
-### 14.3. Không tự hứa “Sprint nào cũng được thanh toán”
+### 14.3. Never Promise "Every Sprint Triggers Payment"
 
-Nếu điều khoản không quy định thanh toán theo Increment, việc Scrum Team giao phần nhỏ thành công **không tự phát sinh quyền thanh toán**. Ngược lại, nếu hợp đồng cho phép nghiệm thu và thanh toán từng phần, nhóm có thể thiết kế bằng chứng và nhịp giao hàng để hỗ trợ, theo sự xác nhận của bộ phận hợp đồng.
+Unless terms specify incremental payouts, delivering a small Scrum Increment **creates no automatic billing right**. Where contracts allow staged acceptance and billing, structure evidence and slices accordingly with contract owners.
 
-### 14.4. Khi chất lượng chưa đạt vào ngày mốc
+### 14.4. When Quality Falls Short on Milestone Day
 
-Không được tự đổi DoD, bỏ kiểm thử hoặc trình bày prototype như đầu ra đã đủ điều kiện chỉ để đủ hồ sơ. Cần:
+Never alter DoD, skip tests, or present prototypes as compliant outputs just to clear paperwork. Instead:
 
-- Xác minh phần nào thật sự Done.
-- Ghi rõ những điều kiện còn thiếu và tác động.
-- Xem các phương án kỹ thuật/nguồn lực còn được phép.
-- Đề xuất điều chỉnh mốc hoặc cách xử lý theo **hợp đồng và thẩm quyền thực tế**.
-- Không tuyên bố được nghiệm thu hoặc được thanh toán trước khi có quyết định hợp lệ.
+- Verify what is genuinely Done.
+- List missing criteria and impacts clearly.
+- Check remaining permitted technical/capacity options.
+- Propose date or handling adjustments under **real contract terms and authority**.
+- Never claim acceptance or payout eligibility without valid authorization.
 
-## 15. Cộng tác ngay từ giai đoạn chuẩn bị mua sắm
+## 15. Collaborate Early During Procurement Preparation
 
-Sự cứng nhắc thường bắt đầu **trước khi phát triển**: một bộ yêu cầu được mô tả như thể mọi nhu cầu, rủi ro và thiết kế đã biết chắc. Khi các bên ký xong mới phát hiện hiểu sai, mỗi điều chỉnh có thể trở thành thủ tục nặng.
+Rigidity often starts **before coding**: specifications written as if every need, risk, and UI detail were already certain. Once signed, every discovery triggers heavy paperwork.
 
-### 15.1. Phân biệt nhu cầu, ràng buộc và giải pháp giả định trong RFP
+### 15.1. Separate Real Needs, Constraints, and Assumed Solutions in RFPs
 
-| Loại nội dung | Ví dụ | Cách làm rõ có ích |
+| Content Type | Example | Helpful Clarification |
 | --- | --- | --- |
-| **Nhu cầu thực** | Người học phải đăng ký và mở bài thuận lợi | Mô tả hành trình, trường hợp thành công/thất bại |
-| **Ràng buộc bắt buộc** | Quyền dữ liệu, tích hợp với hệ thống tài khoản hiện hữu | Ghi điều kiện kiểm chứng và người có quyền |
-| **Tiêu chí chọn nhà cung cấp** | Năng lực bảo mật, vận hành, hỗ trợ | Làm rõ bằng chứng cần nộp |
-| **Giải pháp đang giả định** | Bắt buộc có ba màn hình và một mẫu thông báo cụ thể | Hỏi liệu đây là yêu cầu cứng hay thiết kế có thể thay đổi |
-| **Điều chưa chắc** | Người học cần email hay chỉ xác nhận trong ứng dụng? | Đề xuất cách khảo sát sớm nếu cơ chế mua sắm cho phép |
+| **Real need** | Learners must enroll and open lessons smoothly | Describe journeys, success/failure scenarios |
+| **Mandatory constraint** | Data permissions, integration with existing auth system | State verification rules and owners |
+| **Vendor selection criteria** | Security, ops, support capability | Specify required proposal evidence |
+| **Assumed solution** | Must have three screens and one exact alert template | Ask if fixed requirement or adaptable design |
+| **Unknowns** | Do learners need email or is in-app status enough? | Propose early validation if procurement rules permit |
 
-Hồ sơ mua sắm đôi khi phải mô tả chi tiết vì quy định hoặc kiểm toán. Mục tiêu không phải yêu cầu bên mua **bỏ hết tiêu chí**, mà là làm rõ **cái gì phải được bảo đảm** và **cái gì cần được kiểm chứng khi sử dụng**.
+Procurement files often need detail for legal or audit reasons. The aim is not telling buyers **to drop all criteria**, but clarifying **what must be guaranteed** vs. **what should be validated through use**.
 
-### 15.2. Những hoạt động có thể đề xuất trước khi ký
+### 15.2. Permitted Pre-Signing Activities
 
-- Buổi làm rõ hành trình người dùng và tình huống biên.
-- Hỏi đáp nhà thầu qua kênh **chính thức** để các bên được đối xử phù hợp quy tắc mua sắm.
-- Prototype hoặc mẫu thử nếu quy trình cho phép và trách nhiệm dữ liệu rõ.
-- Xác định baseline đầu ra cùng quyền làm rõ yêu cầu.
-- Dự kiến các mốc kiểm tra trung gian không bị nhầm với nghiệm thu.
-- Làm rõ thủ tục đề xuất thay đổi và đầu mối phê duyệt.
-- Thống nhất cách lưu bằng chứng, truy vết và quyền truy cập.
+- Clarification sessions on user journeys and edge cases.
+- **Official** vendor Q&A channels keeping competitive fairness intact.
+- Prototypes or trials where rules permit and data liability is clear.
+- Defining deliverable baselines alongside clarification rights.
+- Planning interim preview checkpoints distinct from formal acceptance.
+- Clarifying change-proposal workflows and approvers upfront.
+- Agreeing on evidence storage, traceability, and access rights.
 
-**Trong mua sắm có cạnh tranh, trao đổi với riêng một nhà thầu có thể bị hạn chế.** Không tự mở kênh đặc quyền; dùng quy trình hỏi đáp, công bố hoặc tiếp xúc thị trường được phép.
+**In competitive tenders, private side chats with one bidder may be restricted.** Never open backchannels; use permitted Q&A, notices, or market engagement rules.
 
-### 15.3. Đừng cam kết khả năng chưa thể xác minh
+### 15.3. Never Commit to Unverified Capabilities
 
-Một đề xuất của nhà cung cấp có thể nói “mọi tích hợp đều hoàn tất trong hai tuần” khi chưa được tiếp cận API thật. Cách trình bày có trách nhiệm hơn là ghi **giả định, phụ thuộc và điều kiện tiếp cận** trong phạm vi quy trình cho phép, tránh tạo cam kết giả chắc chắn.
+A vendor bid might promise "all integrations finish in two weeks" before seeing real APIs. Far better to state **assumptions, dependencies, and access prerequisites** within bid rules instead of false certainty.
 
-Nếu quy trình đòi báo giá cố định trong điều kiện nhiều bất định, nhà cung cấp cần đánh giá rủi ro và lựa chọn tham gia của mình; **Agile không xóa rủi ro hợp đồng chỉ vì sau này có thể làm spike**.
+If tenders demand fixed pricing amid high uncertainty, vendors must price risk or choose whether to bid; **Agile never erases contract risk just because spikes can run later**.
 
-## 16. Sau khi đã trao thầu: cộng tác trong giới hạn thay đổi hợp lệ
+## 16. Post-Award: Collaborating Within Valid Change Bounds
 
-Sau khi hợp đồng có hiệu lực, cơ chế mua sắm có thể không cho phép đàm phán lại nhiều điều khoản, đặc biệt nếu việc sửa làm thay đổi đáng kể cơ sở cạnh tranh hoặc thẩm quyền mua sắm.
+Once awarded, procurement laws may bar renegotiating core terms—especially changes altering competitive fairness or purchasing authority.
 
-**Không có một danh sách thay đổi “luôn được phép” áp dụng mọi hợp đồng hay nơi quản lý.** Cần xác minh quy trình cụ thể.
+**No universal list of "always allowed" changes fits every contract or jurisdiction.** Verify governing procedures.
 
-### 16.1. Những việc vẫn có thể làm một cách có trách nhiệm
+### 16.1. What Teams Can Still Do Responsibly
 
-1. Duy trì đối thoại thường xuyên về **hành vi người dùng và rủi ro chất lượng**.
-2. Làm rõ yêu cầu mơ hồ thông qua người có thẩm quyền diễn giải/đối thoại.
-3. Thử giải pháp kỹ thuật trong **quyền triển khai đã được trao**.
-4. Chia PBI và đổi thứ tự nội bộ **nếu không làm hại các nghĩa vụ**.
-5. Giao Increment theo DoD và thu bằng chứng sớm.
-6. Nhận diện thay đổi ngoài phạm vi và **đưa vào change control**, không làm ngầm.
-7. Nếu một ràng buộc tạo bế tắc, trình bày sự thật và các phương án theo quy định.
+1. Maintain continuous dialogue on **user behavior and quality risks**.
+2. Clarify vague specs through authorized interpreters.
+3. Test technical designs within **delegated implementation freedom**.
+4. Split PBIs and reorder work internally **without harming commitments**.
+5. Ship DoD-compliant Increments and collect evidence early.
+6. Spot out-of-scope requests and **route via change control** rather than hiding them.
+7. When a constraint creates deadlock, present facts and compliant options.
 
-### 16.2. “Không được sửa hợp đồng” không có nghĩa “không được phản hồi”
+### 16.2. "Cannot Amend the Contract" Does Not Mean "Cannot React to Feedback"
 
-Ví dụ, hợp đồng đã quy định phải có màn hình đăng ký. Người học thử thấy câu chữ khó hiểu. Nếu chỉnh câu chữ, màu sắc, trạng thái hoặc thứ tự hiển thị **nằm trong quyền thay thiết kế và không vi phạm baseline/tiêu chí** thì nhóm có thể cải tiến theo quy trình đã thống nhất.
+Suppose the contract mandates a registration screen, and learners find the copy confusing. If adjusting labels, layout, status text, or ordering **stays within delegated design bounds without violating baselines**, improve it per agreed rules.
 
-Nếu người học đề nghị một luồng **đăng ký trả góp** vốn không có trong nghĩa vụ, đó là nhu cầu mới có thể ghi Product Backlog để cân nhắc tương lai, nhưng **chưa phải cam kết triển khai**.
+If learners ask for **installment-plan registration** outside scope, log it in the Product Backlog as a future candidate without committing delivery.
 
-### 16.3. Kiểm soát thay đổi không nên chỉ là câu trả lời “không”
+### 16.3. Change Control Should Not Just Say "No"
 
-Người phụ trách hợp đồng có thể hỗ trợ Product Owner và Developers bằng cách:
+Contract managers help the Product Owner and Developers by:
 
-- Chỉ ra ranh giới nào đang ràng buộc.
-- Làm rõ bằng chứng cần để phân loại đề xuất.
-- Giải thích người ký và bước phê duyệt.
-- Nêu những lựa chọn hợp lệ thay vì yêu cầu “đừng thay gì”.
+- Identifying exact binding boundaries.
+- Clarifying what evidence classifies a proposal.
+- Explaining signers and approval steps.
+- Surfacing permitted options instead of saying "change nothing."
 
-Tương tự, nhóm Agile nên mang đến **vấn đề, tác động và các phương án có chi phí/rủi ro**, không chỉ yêu cầu bộ phận mua sắm “linh hoạt hơn”.
+Likewise, Agile teams should bring **problems, impact analysis, and cost/risk options**, rather than simply asking procurement to "be more Agile."
 
-## 17. Thiết kế nhịp giao tiếp để giảm bất ngờ hợp đồng
+## 17. Designing Communication Cadence to Cut Contract Surprises
 
-Cộng tác không đồng nghĩa phải tăng số cuộc họp đến mức Developers không còn thời gian hoàn tất Increment. Cần một nhịp **rõ mục đích, đúng người, đúng quyền và có đầu ra**.
+Collaboration never means multiplying meetings until Developers lack time to build Increments. Establish a **purpose-driven cadence with the right people, authority, and outputs**.
 
-### 17.1. Mẫu nhịp phối hợp
+### 17.1. Sample Coordination Cadence
 
-| Hoạt động | Người liên quan | Mục đích | Đầu ra hữu ích |
+| Activity | Participants | Purpose | Useful Output |
 | --- | --- | --- | --- |
-| **Refinement** | PO, Developers, nghiệp vụ cần thiết | Làm rõ PBI và rủi ro | Ví dụ hành vi, phụ thuộc, câu hỏi cần quyết định |
-| **Sprint Review** | Scrum Team, stakeholder được mời | Kiểm tra Increment và phản hồi | Tín hiệu giá trị, câu hỏi, backlog thay đổi |
-| **Kiểm tra hợp đồng định kỳ** | Contract/procurement, phía mua/bán theo quyền | Nhìn các thay đổi và mốc ràng buộc | Quyết định, trạng thái CR, tác động và người duyệt |
-| **Kiểm tra chất lượng/vận hành** | Developers, test, security/operations | Xem DoD, lỗi, dữ liệu, rủi ro | Bằng chứng và việc cần khắc phục |
-| **Escalation theo sự kiện** | Người có quyền cho vấn đề cụ thể | Giải quyết blocker, sự cố hoặc mốc nguy hiểm | Chỉ đạo hợp lệ, ngày hiệu lực và người thực hiện |
+| **Refinement** | PO, Developers, needed domain reps | Clarify PBIs and risks | Behavior examples, dependencies, open decisions |
+| **Sprint Review** | Scrum Team, invited stakeholders | Inspect Increment and feedback | Value signals, questions, backlog updates |
+| **Periodic contract check** | Contract/procurement, buyer/seller delegates | Review changes and binding milestones | Decisions, CR status, impact, approvers |
+| **Quality / ops check** | Developers, test, security/ops | Check DoD, defects, data, risks | Evidence and remediation actions |
+| **Event-driven escalation** | Specific decision authorities | Clear blockers, incidents, or milestone threats | Valid direction, effective date, owners |
 
-Các hoạt động ngoài Scrum là **mẫu phối hợp bổ sung**, không tự trở thành Scrum events. Nếu cùng một thông tin được báo ở ba cuộc họp, cần thiết kế lại cách chia sẻ.
+Non-Scrum meetings are **supplementary coordination**, not new official Scrum events. If three meetings hear the exact same status update, redesign information sharing.
 
-### 17.2. Một cuộc trao đổi nên đóng bằng bốn câu
+### 17.2. Close Discussions with Four Questions
 
-1. **Đã quan sát điều gì?** Có bằng chứng nào?
-2. **Điều đó thay đổi dự báo hoặc rủi ro gì?**
-3. **Quyết định nào nằm trong quyền hiện tại, quyết định nào cần đưa lên?**
-4. **Ai làm bước tiếp theo, khi nào kiểm tra lại?**
+1. **What was observed?** What evidence backs it?
+2. **How does that shift forecasts or risks?**
+3. **Which choices stay within current authority, and which escalate?**
+4. **Who owns the next step, and when do we re-check?**
 
-### 17.3. Lưu “ai đã nói gì” chưa đủ, cần lưu trạng thái quyết định
+### 17.3. Logging "Who Said What" Is Not Enough—Log Decision Status
 
-Một ghi chú như “khách hàng muốn thêm email” còn thiếu:
+A note saying "client wants email added" misses:
 
-- Đây là góp ý hay yêu cầu chính thức?
-- Email có trong baseline đã ký không?
-- Người đưa yêu cầu có quyền nào?
-- Có tác động chi phí/mốc hoặc chất lượng không?
-- Nhóm đang khảo sát, chờ phê duyệt hay đã được duyệt?
+- Feedback or formal request?
+- Is email inside the signed baseline?
+- What authority does the requester hold?
+- Any cost, date, or quality impact?
+- Investigating, awaiting sign-off, or approved?
 
-**Nhận phản hồi khác với nhận cam kết.** Sổ quyết định rõ giúp bảo vệ cả khách hàng lẫn nhà cung cấp khỏi hiểu lầm.
+**Receiving feedback differs from accepting a commitment.** Clear decision logs protect both client and vendor from misunderstandings.
 
-## 18. Quản lý bất đồng giữa giá trị người dùng và phạm vi đã ký
+## 18. Managing Disagreements Between User Value and Signed Scope
 
-Một bất đồng điển hình:
+A classic clash:
 
-> Đại diện nghiệp vụ: “Người học không dùng được báo cáo hiện tại; phải đổi thiết kế.”
+> Business rep: "Learners can't use the current report; redesign it."
 >
-> Nhà cung cấp: “Đây là ngoài phạm vi, chúng tôi không làm.”
+> Vendor: "That's out of scope; we won't do it."
 >
-> Bộ phận mua sắm: “Không thể sửa hợp đồng ngay.”
+> Procurement: "We can't amend the contract now."
 
-Tranh luận chỉ quanh chữ “scope” có thể khiến mọi người **không còn nhìn vấn đề người dùng**.
+Arguing purely over the word "scope" makes everyone **lose sight of the user problem**.
 
-### 18.1. Hướng tiếp cận ba bước
+### 18.1. Three-Step Resolution Approach
 
-**Bước 1 — Cùng xác minh vấn đề:** Người học hoặc quản trị viên không làm được nhiệm vụ nào? Có bao nhiêu trường hợp, điều kiện thử và tác động gì? Sản phẩm đang đáp ứng đúng tiêu chí đã cam kết chưa?
+**Step 1 — Verify the problem jointly:** Which task fails for learners or admins? How many cases, under what test conditions, with what impact? Does the product meet committed criteria?
 
-**Bước 2 — Tách các loại giải pháp:** Có sửa bug/phần mơ hồ đã có, cải tiến thiết kế trong phạm vi, hay phải bổ sung đầu ra? Có giải pháp an toàn ít thay đổi hơn không?
+**Step 2 — Separate solution classes:** Is it fixing a defect/ambiguity already covered, improving design in-scope, or adding a new deliverable? Is there a lower-change safe fix?
 
-**Bước 3 — Ra quyết định theo quyền:** Việc trong phạm vi được đưa vào Product Backlog theo ưu tiên phù hợp; thay đổi nghĩa vụ cần đề xuất chính thức, có thể bị từ chối hoặc yêu cầu phương án khác.
+**Step 3 — Decide via authority:** In-scope items enter the Product Backlog by priority; obligation changes go through formal proposals, which may be denied or redirected.
 
-### 18.2. Tranh luận dựa trên bằng chứng
+### 18.2. Evidence-Based Dialogue
 
-| Cách nói dễ tạo đối đầu | Cách nói mở đường cộng tác |
+| Adversarial Framing | Collaborative Framing |
 | --- | --- |
-| “Khách hàng đổi ý liên tục.” | “Qua thử nghiệm, giả định ban đầu về hành trình chưa đúng ở bước nào?” |
-| “Nhà cung cấp viện hợp đồng để trốn việc.” | “Đầu ra hiện tại đã đáp ứng điều khoản nào; phần chênh cần phân loại ra sao?” |
-| “Procurement chỉ cản trở Agile.” | “Quyền nào có thể trao để làm rõ hàng ngày; điểm nào bắt buộc cần duyệt?” |
-| “Người dùng cứ đòi tính năng mới.” | “Nhu cầu phía sau là gì; có thể đáp ứng bằng phần đã có không?” |
-| “Cứ làm trước, ký sau.” | “Có phương án thử không phát sinh nghĩa vụ trước khi quyết định?” |
+| "The customer keeps changing their mind." | "From trials, which step broke our initial journey assumption?" |
+| "The vendor hides behind the contract." | "Which clauses does the output satisfy now, and how do we classify the gap?" |
+| "Procurement just blocks Agile." | "Which daily clarifications can be delegated, and which require sign-off?" |
+| "Users keep demanding new features." | "What underlying need drives this, and can existing scope satisfy it?" |
+| "Build first, sign later." | "Can we test safely without incurring obligations before deciding?" |
 
-### 18.3. Quan hệ đối tác không loại bỏ bất đối xứng quyền lực
+### 18.3. Partnership Does Not Erase Power Asymmetry
 
-Khách hàng có thể kiểm soát thanh toán, nhà cung cấp có thể kiểm soát thông tin kỹ thuật, còn người dùng ít tiếng nói. Khi có xung đột, cần **minh bạch thông tin, trách nhiệm và rủi ro**, không gây áp lực để một người ký vượt quyền hoặc một nhóm che lỗi nhằm giữ quan hệ.
+Customers control payments; vendors control technical details; end users often have the quietest voice. During conflicts, maintain **transparency of facts, duties, and risks**—never pressuring someone to sign beyond authority or hiding defects to "keep the relationship smooth."
 
-### 18.4. Không hứa điều chưa được duyệt
+### 18.4. Never Promise Unapproved Changes
 
-Một câu trả lời hữu ích:
+Helpful response:
 
-> “Chúng tôi ghi nhận việc người học cần email xác nhận. Hiện chưa xác định yêu cầu này thuộc phạm vi đã ký hay thay đổi bổ sung. Nhóm sẽ kiểm tra tiêu chí liên quan, dự báo tác động rồi trình đúng người quyết định; trước khi có kết luận, chúng tôi chưa cam kết ngày giao email.”
+> "We logged that learners need confirmation emails. We haven't confirmed yet whether this sits inside signed scope or requires an amendment. We'll check criteria, estimate impact, and route to authorized deciders; until confirmed, we cannot commit a delivery date for email."
 
-Từ chối hứa tùy tiện **không đồng nghĩa từ chối lắng nghe**.
+Refusing unapproved promises **never means refusing to listen**.
 
-## 19. Rủi ro và giả định phải được nhìn trước khi thành tranh chấp
+## 19. Surfacing Risks and Assumptions Before They Turn into Disputes
 
-Một dự án hợp đồng cứng cần **nhìn thấy bất định sớm**, đặc biệt các phụ thuộc không do Scrum Team tự kiểm soát.
+Rigid contracts demand **early visibility of uncertainty**, especially dependencies outside Scrum Team control.
 
-### 19.1. Risk/assumption log tối giản
+### 19.1. Minimal Risk and Assumption Log
 
-| Rủi ro hoặc giả định | Dấu hiệu | Tác động có thể | Hành động và người phối hợp |
+| Risk or Assumption | Signal | Potential Impact | Action and Collaborators |
 | --- | --- | --- | --- |
-| API tài khoản khách hàng chưa sẵn | Không có môi trường test hoặc hợp đồng tích hợp | Chậm luồng đăng ký, lỗi phân quyền | Xin điều kiện tiếp cận, xây contract mock có kiểm chứng |
-| Mẫu báo cáo chưa phản ánh công việc thật | Người quản trị thử thấy phải xuất tay | Đầu ra có thể bị phản đối nghiệm thu | Làm rõ ví dụ, kiểm tra baseline và đề xuất thay đổi nếu cần |
-| Dữ liệu thử chứa dữ liệu nhạy cảm | Môi trường chung chưa có kiểm soát | Rủi ro privacy/security | Dùng dữ liệu giả, xin quyền đúng quy định |
-| Mốc hợp đồng sớm hơn khả năng tích hợp | WIP và blocked time tăng, CI đỏ | Trễ nghiệm thu hoặc giảm chất lượng nếu xử lý sai | Dự báo, điều chỉnh kế hoạch, escalation sớm |
-| Người phản hồi không có quyền ký | Yêu cầu đổi phạm vi qua chat cá nhân | Tranh chấp trách nhiệm/chi phí | Làm rõ thẩm quyền, chuẩn hóa kênh quyết định |
-| Một yêu cầu được diễn giải khác nhau | Các nhóm test hai kỳ vọng trái nhau | Làm lại và tranh cãi nghiệm thu | Ví dụ chung, ghi xác nhận theo quyền |
+| Client identity API unready | No test env or integration contract | Delays registration, causes auth bugs | Request access, build verified contract mocks |
+| Report template misses real workflow | Admins must export manually in trials | Output risks acceptance rejection | Clarify examples, check baseline, propose change if needed |
+| Test environment holds sensitive data | Shared env lacks access controls | Privacy/security breach risk | Use synthetic data, request proper access rules |
+| Contract milestone precedes integration readiness | Growing WIP/blocked time, red CI | Late acceptance or pressure to cut quality | Forecast, adjust plan, escalate early |
+| Feedback giver lacks signing power | Scope changes arriving via private chat | Cost/liability disputes | Clarify authority, standardize decision channels |
+| One clause read two different ways | Teams testing conflicting behaviors | Rework and acceptance disputes | Align examples, record authorized interpretation |
 
-Rủi ro nên có **người theo dõi, tác động và cách giảm**, không chỉ nhãn đỏ/vàng/xanh.
+Risks need **owners, impact, and mitigations**—not red/amber/green tags alone.
 
-### 19.2. Phân biệt sự thật, giả định và dự báo
+### 19.2. Separate Fact, Assumption, and Forecast
 
-**Sự thật:** “Môi trường tích hợp chưa cấp quyền truy cập tới ngày được ghi nhận.”
+**Fact:** "Integration environment access has not been granted as of today."
 
-**Giả định:** “Chúng ta kỳ vọng sẽ có môi trường trước Sprint tiếp theo.”
+**Assumption:** "We expect environment access before next Sprint."
 
-**Dự báo:** “Nếu quyền tiếp cận không có trước mốc X, phần kiểm thử tích hợp khó đạt DoD theo kế hoạch.”
+**Forecast:** "If access misses date X, integration tests likely miss DoD on schedule."
 
-**Quyết định:** “Cần người có quyền xác nhận lịch cấp, hoặc chọn phương án được phê duyệt.”
+**Decision:** "Need authorized owner to confirm provisioning date or approve an alternative."
 
-Không nên trình bày dự báo như một sự kiện chắc chắn hoặc đổi một giả định thành lời hứa hợp đồng.
+Never present a forecast as certainty or turn an assumption into a contractual guarantee.
 
-### 19.3. Đưa rủi ro lên sớm không phải “báo cáo thất bại”
+### 19.3. Escalating Milestone Risk Early Is Not "Reporting Failure"
 
-Một nhóm Agile đáng tin phải có khả năng nói “mốc này có rủi ro” khi còn đủ thời gian trao đổi phạm vi và phương án. Nếu tổ chức trừng phạt mọi cảnh báo, người làm sẽ có động cơ giấu blocker đến ngày cuối.
+Trustworthy Agile teams say "this milestone is at risk" while time remains to adjust scope and options. Punishing early warnings trains people to hide blockers until launch day.
 
-Đây là vấn đề **văn hóa hợp tác và quản trị**, không chỉ khả năng ước lượng.
+This is a **collaboration culture and governance issue**, not merely estimation skill.
 
-## 20. Dữ liệu, bảo mật và quyền truy cập trong hoạt động cùng khách hàng
+## 20. Data, Security, and Access Control During Customer Trials
 
-Khách hàng muốn thử phần mềm với dữ liệu thật để nhận phản hồi, nhưng nhiều chương trình mua sắm có ràng buộc về tài khoản, quyền sử dụng dữ liệu, lưu trữ, an ninh mạng và bên thứ ba.
+Clients often want trials on real data for realistic feedback, yet procurement programs bind accounts, data usage, storage, cybersecurity, and third parties.
 
-### 20.1. Những câu hỏi trước khi mở buổi dùng thử
+### 20.1. Pre-Trial Verification Questions
 
-- Ai có quyền tham gia, dùng môi trường và xem dữ liệu?
-- Dữ liệu thử có chứa thông tin cá nhân không?
-- Có thể tạo dữ liệu giả hoặc đã loại định danh phù hợp chưa?
-- Ai có quyền cấp tài khoản, thay đổi quyền, trích xuất log?
-- Buổi thử có cần thông báo, chấp thuận hoặc đánh giá bảo mật?
-- Tài liệu/chụp màn hình được phép lưu, chia sẻ và bao lâu?
-- Có cơ chế phản hồi an toàn mà không lộ dữ liệu của người học khác?
+- Who has permission to join, access the environment, and view data?
+- Does trial data include personal information?
+- Can synthetic or properly anonymized data be used instead?
+- Who holds authority to provision accounts, change roles, and export logs?
+- Does the trial require notices, consent, or security review?
+- May screenshots/recordings be stored or shared, and for how long?
+- Are feedback channels safe from leaking other learners' data?
 
-**Không được coi việc khách hàng mời một người dùng tham gia là bằng chứng tự động rằng mọi cách thu thập, ghi hình và xử lý dữ liệu đều được phép.**
+**A customer inviting a user into a session does not automatically authorize any data collection, recording, or processing.**
 
-### 20.2. Sprint Review không phải lý do đưa dữ liệu production vào môi trường thử
+### 20.2. Sprint Review Is No Reason to Put Production Data in Staging
 
-Nếu nhóm chưa có quyền sử dụng dữ liệu thật, hãy ưu tiên dữ liệu giả có tính đại diện để kiểm chứng hành vi. Những trường hợp cần dữ liệu thực phải theo chính sách và quyền phù hợp.
+Without explicit authorization for real data, prefer representative synthetic data to verify behavior. Any use of live data must follow applicable policies and approvals.
 
-### 20.3. Công cụ cộng tác cũng là hệ thống cần kiểm soát
+### 20.3. Collaboration Tools Also Require Controls
 
-Hợp đồng, thông tin tài chính, bản ghi người học hoặc cấu hình nhạy cảm không nên được sao chép tùy tiện vào chat công khai, hệ thống quản lý công việc không được cấp phép hoặc dịch vụ AI ngoài chính sách.
+Never paste contracts, financial terms, learner records, or sensitive configs into unapproved chats, unauthorized trackers, or unvetted AI tools.
 
-Khả năng cộng tác tốt dựa trên **đường truy cập được phê duyệt**, không dựa trên việc bỏ kiểm soát để chia sẻ nhanh.
+Effective collaboration runs through **approved access channels**, never by bypassing controls for convenience.
 
-### 20.4. Thực hiện biện pháp an toàn không phải “scope creep tùy chọn”
+### 20.4. Mandatory Security Fixes Are Not "Optional Scope Creep"
 
-Nếu phát hiện một lỗ hổng phân quyền nghiêm trọng, nhóm phải xử lý theo yêu cầu an toàn áp dụng và quyền có liên quan; đồng thời xem trách nhiệm/ảnh hưởng hợp đồng nếu có. Không dùng nhãn “phát sinh ngoài scope” để trì hoãn biện pháp bảo vệ bắt buộc khi đang có rủi ro gây hại.
+If a serious authorization flaw appears, fix it per applicable security mandates and authority while reviewing contractual impact. Never label mandatory protection "out of scope" to leave active harm unaddressed.
 
-## 21. Scrum trong quan hệ khách hàng–nhà cung cấp
+## 21. Scrum in Customer–Vendor Relationships
 
-Scrum giúp làm rõ **accountabilities, artifacts và commitments**, nhưng **không tự xác định ai được ký hợp đồng**.
+Scrum clarifies **accountabilities, artifacts, and commitments**, yet **never defines legal signing authority**.
 
-### 21.1. Product Owner cần quyền sản phẩm thực, không chỉ làm người ghi yêu cầu
+### 21.1. Product Owner Needs Real Product Authority, Not Scribe Duty
 
-Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog. Quyết định về thứ tự, Product Goal và trao đổi giá trị cần được tổ chức công nhận trong phạm vi Scrum.
+The Product Owner owns maximizing product value and effective Product Backlog management. Ordering, Product Goal alignment, and value calls need organizational backing within Scrum bounds.
 
-Nếu mỗi đề xuất ưu tiên nhỏ phải qua nhiều người quản lý không có cơ chế phân quyền, một người mang danh PO nhưng không có quyền sẽ khó thực hiện trách nhiệm. Tổ chức nên:
+If tiny priority tweaks require layers of managers without delegation, a nominal PO cannot perform the accountability. Organizations should clarify:
 
-1. Làm rõ quyền **quản lý Product Backlog**.
-2. Làm rõ quyền **phân loại phản hồi và yêu cầu làm rõ**.
-3. Làm rõ ranh giới với **quyền sửa hợp đồng/chi ngân sách**.
-4. Tạo đường escalation nhanh cho quyết định vượt quyền.
+1. Authority to **manage the Product Backlog**.
+2. Authority to **triage feedback and issue clarifications**.
+3. Boundaries against **contract amendment and budget authority**.
+4. Fast escalation paths for decisions exceeding delegated limits.
 
-### 21.2. Khi nhà cung cấp và khách hàng cùng tham gia Scrum
+### 21.2. When Vendor and Customer Share One Scrum Framework
 
-Có thể có thành viên Developers từ nhà cung cấp và Product Owner ở phía khách hàng, nếu tổ chức phù hợp và trách nhiệm thực được xác lập. Nhưng **đừng tự cho rằng cơ cấu nhân sự của hợp đồng luôn trùng Scrum Team**.
+Developers from a vendor and a Product Owner from the customer can work together when organizational alignment and real authority exist. Never assume **contract org charts automatically match a Scrum Team**.
 
-Điểm cần giữ:
+Preserve:
 
-- Scrum Team có kỹ năng cần thiết để tạo Increment theo DoD.
-- Developers tự quản cách thực hiện và kế hoạch trong Sprint.
-- Product Owner giữ hướng giá trị và thứ tự Product Backlog.
-- Scrum Master hỗ trợ Scrum hiệu quả và tháo gỡ trở ngại.
-- Điều khoản hợp đồng/mua sắm được quản trị bởi người có thẩm quyền.
+- A Scrum Team with skills to deliver DoD-compliant Increments.
+- Developers self-managing execution and Sprint plans.
+- Product Owner holding value direction and Product Backlog order.
+- Scrum Master supporting Scrum effectiveness and clearing impediments.
+- Contract/procurement terms governed by authorized roles.
 
-### 21.3. Sprint Goal và Product Goal không thay baseline hợp đồng
+### 21.3. Sprint Goal and Product Goal Do Not Override Contract Baselines
 
-**Product Goal** là commitment của Product Backlog; **Sprint Goal** là commitment của Sprint Backlog; **DoD** là commitment của Increment. Những commitments này giúp Scrum Team minh bạch kết quả và hướng tới giá trị.
+**Product Goal** commits the Product Backlog; **Sprint Goal** commits the Sprint Backlog; **DoD** commits the Increment. These anchor transparency and value focus.
 
-Nhưng nếu một điều khoản bắt buộc quy định đầu ra khác, việc Scrum Team đã đạt Sprint Goal không tự chứng minh đã hoàn thành mốc hợp đồng.
+Yet when binding clauses stipulate separate outputs, hitting a Sprint Goal does not automatically satisfy a contract milestone.
 
-### 21.4. Những thay đổi trong Sprint
+### 21.4. In-Sprint Adjustments
 
-Scrum cho phép **làm rõ và thương lượng lại phạm vi với Product Owner khi học thêm**, nhưng **chất lượng không được giảm** và không thực hiện thay đổi gây nguy hiểm cho Sprint Goal.
+Scrum allows **clarifying and renegotiating scope with the Product Owner as learning occurs**, provided **quality never drops** and changes never endanger the Sprint Goal.
 
-Nếu điều chỉnh phạm vi có tác động nghĩa vụ hợp đồng, **còn cần phê duyệt hợp đồng theo quyền tương ứng**. Thương lượng backlog và sửa hợp đồng là hai hoạt động có thể liên quan nhưng không đồng nhất.
+If scope adjustments affect contractual duties, **contractual approval is also required**. Backlog negotiation and contract amendment interact yet remain distinct.
 
-### 21.5. Product Owner không “ký cho qua” DoD
+### 21.5. The Product Owner Cannot "Sign Off" Skipping DoD
 
-Nếu lỗi đăng ký trùng chưa được xử lý theo DoD, không thể gọi PBI là Increment Done chỉ vì khách hàng đang cần demo. Nếu Product Owner hoặc sponsor muốn chấp nhận một ngoại lệ chất lượng, cần xem các chuẩn bắt buộc và quyền áp dụng; **không được tạo báo cáo Done giả**.
+If duplicate-registration bugs remain open against DoD, a PBI cannot count as an Increment Done just for a client demo. Quality exceptions require checking mandatory standards and valid authority; **never falsify Done status**.
 
-## 22. Kanban, XP và Lean giúp cộng tác ít phụ thuộc hơn
+## 22. Kanban, XP, and Lean Reduce Friction Inside Fixed Bounds
 
-Ngay cả khi hợp đồng không thể thay đổi, **cách thực hiện bên trong** có thể được cải tiến trong giới hạn cho phép.
+Even when contracts cannot budge, **internal delivery mechanics** can improve inside permitted bounds.
 
-### 22.1. Kanban — làm rõ luồng và hàng chờ quyết định
+### 22.1. Kanban — Expose Flow and Decision Queues
 
-Một workflow có thể theo:
+Sample workflow:
 
 ~~~text
 Product Backlog
-   -> Làm rõ trong phạm vi
-   -> Đang phát triển
+   -> Clarify in scope
+   -> Developing
    -> Review / CI
-   -> Kiểm thử tích hợp
-   -> Done theo DoD
+   -> Integration testing
+   -> Done per DoD
 
-Song song:
-   Đề xuất cần thay đổi hợp đồng
-   -> Chờ đánh giá quyền/tác động
-   -> Được duyệt hoặc không duyệt
-   -> Nếu được duyệt, cập nhật baseline và backlog
+Parallel track:
+   Proposal needing contract change
+   -> Awaiting authority / impact review
+   -> Approved or rejected
+   -> If approved, update baseline and backlog
 ~~~
 
-Đừng để “Chờ phê duyệt thay đổi hợp đồng” lẫn với “Đang phát triển” rồi báo WIP thấp giả. Cần định nghĩa ranh giới khi đo, đồng thời tránh biến mọi ý tưởng chưa duyệt thành PBI đã cam kết.
+Never blend "Awaiting contract approval" into "Developing" or hide it to fake low WIP. Define clear boundaries while avoiding turning unapproved ideas into committed PBIs.
 
-Những chỉ số hữu ích:
+Useful metrics:
 
-- **WIP:** Có bao nhiêu công việc đã bắt đầu mà chưa Done?
-- **Work Item Age:** Những item nào tồn lâu, ở bước nào?
-- **Cycle Time:** Các item đã Done mất bao lâu?
-- **Throughput:** Bao nhiêu item thật sự Done trong một kỳ?
-- **Decision latency:** Đề xuất thay đổi mất bao lâu để nhận quyết định có thẩm quyền?
-- **Blocked time:** Bao lâu vì hợp đồng, dữ liệu, review, môi trường?
+- **WIP:** Started items not yet Done.
+- **Work Item Age:** Which items sit longest, and at which step?
+- **Cycle Time:** Elapsed time for Done items.
+- **Throughput:** Items truly Done per period.
+- **Decision latency:** Time from complete change proposal to authorized decision.
+- **Blocked time:** Time stalled on contracts, data, reviews, or environments.
 
-Nếu một quyết định nằm ở bộ phận mua sắm, Developers không thể “code nhanh hơn” để xóa hàng chờ ấy. Cần **minh bạch và gỡ đúng điểm nghẽn**.
+If a decision sits in procurement, coding faster will not clear that queue. **Make bottlenecks visible and resolve them directly.**
 
-### 22.2. XP — tăng khả năng sửa đúng trong giới hạn
+### 22.2. XP — Improve Correctness Within Constraints
 
-| Thực hành | Giá trị khi yêu cầu bị ràng buộc | Lưu ý |
+| Practice | Value Under Rigid Requirements | Caution |
 | --- | --- | --- |
-| **Test-Driven Development** | Làm rõ ví dụ và phát hiện sai lệch sớm | Không thay hợp đồng hay mọi test tích hợp |
-| **Continuous Integration** | Giảm xung đột khi nhiều thay đổi | Pipeline xanh chỉ chứng minh test đã cấu hình |
-| **Pair programming/review** | Cùng hiểu quy tắc hợp đồng/miền nghiệp vụ | Vẫn giữ quyền phê duyệt chuyên môn cần thiết |
-| **Refactoring** | Giảm chi phí sửa khi nhận phản hồi | Không tự đổi hành vi đã cam kết |
-| **Small releases** | Giao phần giá trị và học sớm | Phải đáp ứng DoD và chính sách phát hành |
-| **Simple design** | Tránh đầu tư vào giải pháp chưa cần | Không bỏ chuẩn dữ liệu/an toàn |
+| **Test-Driven Development** | Clarifies examples and catches drift early | Does not replace contract or full integration tests |
+| **Continuous Integration** | Cuts merge conflicts across concurrent work | Green CI only proves configured checks |
+| **Pair programming / review** | Aligns understanding of contract/domain rules | Still keep required specialist reviews |
+| **Refactoring** | Lowers cost of safe adjustments on feedback | Never alter committed behavior silently |
+| **Small releases** | Delivers slices and learns early | Must satisfy DoD and release policies |
+| **Simple design** | Avoids premature complexity | Never drop data/safety standards |
 
-### 22.3. Lean — nhìn giá trị toàn dòng
+### 22.3. Lean — Optimize Whole-Stream Flow
 
-Nếu hợp đồng đòi ba lần phê duyệt hợp lệ, không thể đơn phương xóa chúng. Nhưng nhóm có thể:
+If a contract mandates three valid approvals, you cannot unilaterally delete them. Yet teams can:
 
-- Gửi đúng tài liệu từ lần đầu.
-- Chuẩn bị bằng chứng trong khi phát triển.
-- Nhận diện sớm phụ thuộc dữ liệu/kiểm toán.
-- Cải tiến việc phê duyệt tự động ở bước **được phép**.
-- Tránh làm lại do diễn giải yêu cầu khác nhau.
-- Giảm WIP để không dồn quá nhiều việc cần quyết định vào một lúc.
+- Submit complete, accurate packets the first time.
+- Generate evidence continuously during build.
+- Spot data/audit dependencies early.
+- Automate repeatable checks where **permitted**.
+- Prevent rework caused by conflicting requirement interpretations.
+- Limit WIP so decision queues are not flooded at once.
 
-Tối ưu Lean không phải “bỏ mọi kiểm soát”, mà là **giảm chờ và công việc không tạo giá trị mà vẫn bảo vệ nghĩa vụ thật**.
+Lean optimization is not "delete all controls," but **cutting waits and non-value rework while protecting real duties**.
 
-## 23. Một phương pháp “hai đường” cho dự án có ràng buộc
+## 23. A "Two-Track" Pattern for Constrained Projects
 
-Với hợp đồng cứng, nhóm có thể cần **hai đường phối hợp song song**:
+Under rigid contracts, teams often coordinate **two parallel tracks**:
 
-1. **Đường học hỏi và giao sản phẩm:** Product Goal, nghiên cứu người dùng, Product Backlog, Sprint, DoD, phản hồi.
-2. **Đường quản trị nghĩa vụ:** Baseline hợp đồng, change control, phê duyệt, bằng chứng nghiệm thu, mốc và thanh toán.
+1. **Product learning and delivery track:** Product Goal, user research, Product Backlog, Sprints, DoD, feedback.
+2. **Obligation governance track:** Contract baseline, change control, approvals, acceptance evidence, milestones, payments.
 
-### 23.1. Hai đường không được tách thành hai thế giới
+### 23.1. Keep the Two Tracks Connected, Not Isolated
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng và khách hàng"] --> B["Vấn đề/outcome cần học"]
-    B --> C["Product Backlog và Increment Done"]
-    C --> D["Phản hồi về hành vi và chất lượng"]
+    A["Users and customers"] --> B["Problem/outcome to learn"]
+    B --> C["Product Backlog and Done Increment"]
+    C --> D["Behavioral and quality feedback"]
     D --> B
-    D --> E{"Có ảnh hưởng baseline?"}
-    E -->|"Không"| F["Quyết định trong quyền sản phẩm"]
+    D --> E{"Affects baseline?"}
+    E -->|"No"| F["Decide within product authority"]
     F --> C
-    E -->|"Có/chưa rõ"| G["Đánh giá và phê duyệt thay đổi"]
-    G --> H{"Được chấp thuận theo quy trình?"}
-    H -->|"Có"| I["Cập nhật nghĩa vụ, kế hoạch, backlog"]
+    E -->|"Yes / unclear"| G["Assess and route change approval"]
+    G --> H{"Approved per process?"}
+    H -->|"Yes"| I["Update duties, plan, backlog"]
     I --> C
-    H -->|"Không"| J["Giữ cam kết hiện hành; tìm phương án hợp lệ"]
+    H -->|"No"| J["Hold current commitment; pick compliant option"]
     J --> C
-    C --> K["Bằng chứng DoD/nghiệm thu theo phạm vi"]
-    K --> L["Chủ thể nghiệm thu có thẩm quyền"]
+    C --> K["DoD / acceptance evidence per scope"]
+    K --> L["Authorized acceptance signer"]
 ~~~
 
-**Một buổi Review có thể tạo dữ liệu cho cả hai đường**, nhưng không mặc định có hiệu lực thay đổi baseline hoặc ký nghiệm thu.
+**One Review session can feed both tracks**, without automatically altering baselines or granting legal sign-off.
 
-### 23.2. Tránh làm “discovery” vô hạn
+### 23.2. Avoid Open-Ended "Discovery"
 
-Nghiên cứu hành vi rất hữu ích, nhưng hợp đồng cũng có ngân sách và mốc. Một hoạt động discovery nên có:
+User discovery is valuable, yet contracts carry finite budgets and dates. Every discovery effort needs:
 
-- Câu hỏi rủi ro cụ thể.
-- Thời lượng/phạm vi được phép.
-- Dữ liệu có thể thu thập hợp pháp.
-- Bằng chứng kỳ vọng.
-- Quyết định có thể thay đổi sau khi học.
+- Specific risk question.
+- Permitted timebox/scope.
+- Lawfully collectible data.
+- Expected evidence.
+- Decision it could change.
 
-Một prototype không có mục đích ra quyết định dễ trở thành việc ngoài phạm vi, tiêu thụ thời gian mà không giúp nghĩa vụ được hoàn tất.
+An aimless prototype easily turns into unapproved scope consuming capacity without advancing obligations.
 
-### 23.3. Phản hồi không tự cập nhật kế hoạch
+### 23.3. Feedback Must Drive Concrete Decisions
 
-Sau nghiên cứu, cần chọn **giữ nguyên, làm rõ, điều chỉnh trong quyền hoặc gửi thay đổi chính thức**. Nếu mọi phát hiện đều nằm trong danh sách “xem sau” mà không ai quyết định, Agile bị biến thành nghi thức thu thập ý kiến.
+After discovery, choose **keep, clarify, adjust in-bounds, or submit a formal change**. Leaving findings in a permanent "review later" pile reduces Agile to suggestion-box theater.
 
-## 24. Tình huống xuyên suốt: hợp đồng 12 tuần cho nền tảng học trực tuyến
+## 24. End-to-End Scenario: 12-Week Online Learning Platform Contract
 
-### 24.1. Dữ kiện giả định
+### 24.1. Fictionalized Facts
 
-Một đơn vị đào tạo ký hợp đồng **12 tuần**, ngân sách cố định, gồm những đầu ra chính:
+A training body signs a **12-week, fixed-budget** contract with six baseline deliverables:
 
-| Mã tham khảo | Đầu ra được mô tả trong baseline giả định | Điều cần kiểm chứng |
+| Ref Code | Illustrative Baseline Deliverable | What Must Be Verified |
 | --- | --- | --- |
-| H-01 | Đăng ký khóa miễn phí và xác nhận trạng thái | Không ghi trùng, trạng thái rõ, quyền đúng |
-| H-02 | Mở bài đầu và theo dõi tiến độ | Người học truy cập theo quyền, không mất tiến độ |
-| H-03 | Quản lý danh sách khóa | Danh mục, tình trạng hiển thị đúng |
-| H-04 | Báo cáo tiến độ cho quản trị viên | Dữ liệu nhất quán theo tiêu chí đã ký |
-| H-05 | Quản trị tài khoản và phân quyền | Không lộ dữ liệu người dùng khác |
-| H-06 | Kiểm thử, tài liệu và bàn giao | Bằng chứng theo điều kiện nghiệm thu |
+| H-01 | Free course registration and status confirmation | Zero duplicates, clear status, proper permissions |
+| H-02 | Open first lesson and track progress | Authorized learner access, zero progress loss |
+| H-03 | Course catalog management | Accurate listings and availability states |
+| H-04 | Admin progress reporting | Consistent data per signed criteria |
+| H-05 | Account admin and role permissions | Zero cross-user data leaks |
+| H-06 | Testing, docs, and handover | Evidence per acceptance criteria |
 
-Mốc cuối và điều kiện nghiệm thu được hợp đồng quy định. Nhóm thực hiện dùng các Sprint hai tuần để phát triển tăng dần. **Mọi mã và mốc trong tình huống là dữ liệu giả định phục vụ học**, không phải hợp đồng thực.
+Final milestones and acceptance rules are fixed in the contract. Delivery uses two-week Sprints. **All codes and milestones here are educational examples**, not a real contract.
 
-### 24.2. Phản hồi sau hai Sprint
+### 24.2. Feedback After Two Sprints
 
-Khách hàng đã dùng thử Increment đăng ký:
+Testing the registration Increment reveals:
 
-- Luồng đăng ký bình thường hoạt động.
-- Người học chưa thấy rõ đường dẫn tới bài đầu.
-- Thử tình huống timeout cho thấy thông báo thành công chưa chính xác.
-- Một đại diện nghiệp vụ muốn thay H-04 bằng dashboard cá nhân hóa.
-- Người mua sắm cho biết **chưa có quyết định nào thay đổi H-04**.
+- Happy-path registration works.
+- Learners struggle to spot the link to the first lesson.
+- Timeout testing shows misleading success confirmation.
+- A client business rep wants to replace H-04 with a personalized course-recommendation dashboard.
+- Procurement states **no approval exists to alter H-04**.
 
-Nhóm cần xử lý **bốn loại thông tin khác nhau**:
+The team handles **four distinct signal types**:
 
-| Phát hiện | Phân loại sơ bộ | Bước hợp lý |
+| Finding | Initial Classification | Sensible Next Step |
 | --- | --- | --- |
-| Timeout khiến UI báo thành công sai | Có thể là **lỗi** đối với hành vi xác nhận đáng tin cậy/DoD | Tái hiện, sửa, test và xác minh nghĩa vụ |
-| Người học khó tìm đường mở bài | Cần kiểm tra trong H-02/H-01 hay yêu cầu thiết kế mới | Làm rõ với PO và người có quyền về phạm vi |
-| Dashboard cá nhân hóa thay báo cáo H-04 | Có khả năng **thay đổi đầu ra đã ký** | Phân tích tác động, change control; chưa bỏ H-04 |
-| Nghiệm thu chưa tới mốc | Không cản việc nhận phản hồi sớm | Demo theo Sprint; không ghi đã nghiệm thu pháp lý |
+| Timeout causes false success UI | Potential **defect** against reliable status / DoD | Reproduce, fix, test, verify obligation |
+| Learners miss first-lesson link | Check whether inside H-01/H-02 or new design | Clarify with PO and scope authorities |
+| Personalized dashboard replacing H-04 | Likely **deliverable substitution** | Impact analysis, change control; keep H-04 active |
+| Acceptance milestone not yet due | Does not block early user feedback | Demo per Sprint; never mark legally accepted |
 
-### 24.3. Điều chỉnh backlog mà không giấu nghĩa vụ
+### 24.3. Adjusting Backlog Without Hiding Obligations
 
-Product Owner có thể ưu tiên những PBI trong phạm vi giúp **đăng ký và mở bài đáng tin**. Developers chia lát cắt:
+The Product Owner prioritizes in-scope PBIs ensuring **reliable registration and lesson start**. Developers slice:
 
-1. Xử lý chính xác timeout và trạng thái đăng ký.
-2. Kiểm thử hai yêu cầu gần đồng thời và phân quyền.
-3. Cải thiện đường dẫn tới bài đầu theo phạm vi được xác nhận.
-4. Ghi lại yêu cầu dashboard mới dưới trạng thái **đang chờ quyết định phạm vi**.
-5. Giữ H-04 trên bảng nghĩa vụ cho đến khi có phê duyệt hợp lệ.
+1. Accurate timeout handling and registration state.
+2. Concurrent-request and authorization testing.
+3. Clearer first-lesson entry within confirmed scope.
+4. Log the dashboard request as **pending scope decision**.
+5. Keep H-04 on the obligation tracker until formally amended.
 
-Nếu quá tải hoặc mốc cuối có nguy cơ, cần đưa **dự báo và các phương án** tới người có quyền, không tự xóa H-04 khỏi kế hoạch.
+If workload threatens the final milestone, escalate **forecasts and options** to authorities—never quietly delete H-04.
 
-### 24.4. Thông báo trạng thái có trách nhiệm
+### 24.4. Responsible Status Update
 
-> “Sau hai Sprint, luồng đăng ký đã có Increment dùng thử, nhưng xử lý timeout chưa đạt chuẩn chất lượng nên phần đó chưa được coi Done. Phản hồi người học cho thấy cần làm rõ đường dẫn mở bài; nhóm đang đối chiếu với phạm vi H-01/H-02. Đề nghị thay báo cáo H-04 bằng dashboard mới có thể ảnh hưởng baseline và đang chờ đánh giá thay đổi; trước khi được duyệt, H-04 vẫn là cam kết hiện hành. Nhóm sẽ cung cấp kết quả kiểm thử và các phương án tác động mốc để người có thẩm quyền quyết định.”
+> "After two Sprints, registration has a testable Increment, yet timeout handling fails quality criteria and is not Done. Learner observation showed the first-lesson link needs clarifying against H-01/H-02. Replacing H-04 with a new dashboard affects the baseline and is awaiting change assessment; until approved, H-04 remains active commitment. We will share test results and milestone impact options for authorized decision."
 
-Thông báo không đổ lỗi, không giả rằng “gần xong” là Done và không đặt khách hàng trước việc đã rồi.
+This update avoids blame, refuses to mark "nearly done" as Done, and never surprises the client.
 
-### 24.5. Ba nhánh quyết định cho dashboard cá nhân hóa
+### 24.5. Three Decision Branches for the Personalized Dashboard
 
-**Nhánh A — Không phê duyệt thay đổi:** Nhà cung cấp tiếp tục H-04 theo baseline; ý tưởng dashboard mới có thể giữ làm nhu cầu tương lai nếu được phép.
+**Branch A — Change rejected:** Vendor delivers H-04 per baseline; dashboard idea stays logged for future consideration if allowed.
 
-**Nhánh B — Phê duyệt thay thế hợp lệ:** Cập nhật tài liệu có hiệu lực, tiêu chí nghiệm thu, giá/mốc khi có thay đổi và liên kết PBI tương ứng. Nhóm chỉ thực hiện sau khi điều kiện có hiệu lực được xác nhận.
+**Branch B — Valid amendment approved:** Update binding docs, acceptance criteria, price/dates if affected, and linked PBIs. Build only after effective approval is confirmed.
 
-**Nhánh C — Cần thêm dữ liệu:** Làm prototype hoặc nghiên cứu có mục đích **trong quyền và năng lực được chấp thuận**, ước lượng tác động rồi trình lại. Không coi việc khảo sát là cam kết chắc chắn sẽ triển khai.
+**Branch C — More data needed:** Build a bounded prototype **within permitted rights and capacity**, estimate impact, and re-submit. Never treat exploration as a delivery commitment.
 
-## 25. Tình huống thứ hai: một đề nghị tưởng nhỏ gây thay đổi lớn
+## 25. Second Scenario: A "Tiny" Request Triggering Big Shifts
 
-Khách hàng gửi yêu cầu:
+Client requests:
 
-> “Chỉ thêm nút ‘Hoàn thành khóa’ để quản trị viên đánh dấu một người đã tốt nghiệp. Chắc một ngày là xong?”
+> "Just add a 'Complete Course' button so admins can mark learners graduated. One day should cover it, right?"
 
-Về giao diện, nút bấm có thể nhỏ. Nhưng phía dưới có thể phát sinh:
+On screen, a button looks tiny. Underneath lie major questions:
 
-- Ai được quyền đánh dấu hoàn thành?
-- Hoàn thành có là một **trạng thái pháp lý/nghiệp vụ** liên quan chứng chỉ không?
-- Người học có thể phản đối hoặc sửa trạng thái?
-- Hệ thống có cần lưu dấu vết ai sửa và lúc nào?
-- Có ảnh hưởng kết quả học hoặc báo cáo đã ký?
-- Dữ liệu trước đây có cần migration?
-- Quy tắc đó thuộc đầu ra H-02/H-04 hay là chức năng mới?
+- Who is authorized to mark completion?
+- Does completion carry **legal/business standing** tied to certificates?
+- Can learners dispute or reverse statuses?
+- Must audit logs capture who changed it and when?
+- Does it affect grades or signed reports?
+- Does historical data need migration?
+- Does this belong to H-02/H-04 or constitute new scope?
 
-**Không định nghĩa phạm vi thay đổi bằng kích thước nút bấm.**
+**Never size change scope by the size of a UI button.**
 
-### 25.1. Một chuỗi xử lý đúng
+### 25.1. Proper Handling Sequence
 
-1. Ghi hành vi và quyết định nghiệp vụ mà nút đại diện.
-2. Hỏi phạm vi đã ký và tiêu chí nghiệm thu liên quan.
-3. Phân tích dữ liệu, phân quyền, audit và tác động UI/API/report.
-4. Chọn phương án: trong phạm vi, làm rõ hợp lệ, hoặc change request.
-5. Nếu ngoài phạm vi, chờ phê duyệt theo quyền trước khi cam kết.
-6. Khi được thực hiện, bổ sung kiểm thử và chứng cứ DoD/nghiệm thu.
+1. Capture the business behavior and decision the button represents.
+2. Check signed scope and related acceptance criteria.
+3. Analyze data, permissions, audit trails, and UI/API/report impacts.
+4. Classify: in-scope, valid clarification, or change request.
+5. If out of scope, await authorized approval before committing.
+6. Once authorized, add tests and DoD/acceptance evidence.
 
-### 25.2. Chống “ước lượng để vừa lòng”
+### 25.2. Resisting "People-Pleasing Estimates"
 
-Một Developer bị hỏi giữa cuộc họp có thể nói “mất một ngày” khi chưa biết ràng buộc chứng chỉ. Nên phản hồi:
+Asked mid-meeting, a Developer might blurt "one day" before knowing certificate rules. Respond instead:
 
-> “Phần giao diện có thể nhỏ, nhưng cần xác minh quyền, dữ liệu và quy tắc hoàn thành trước khi đưa ra dự báo đáng tin. Chúng tôi sẽ trả lại phân loại phạm vi, các phụ thuộc và phương án thực hiện theo quyền.”
+> "The UI piece looks small, yet we must verify permissions, data impact, and completion rules before giving a reliable forecast. We'll return with scope classification, dependencies, and options for authorized review."
 
-Đó là cộng tác chuyên nghiệp, không phải trì hoãn vô cớ.
+That is professional collaboration, not stalling.
 
-## 26. Đo việc cộng tác và quản trị để biết có thực sự cải tiến
+## 26. Measuring Collaboration and Governance to Prove Real Improvement
 
-Không nên chỉ đo số cuộc họp với khách hàng, số change request hoặc số story points. **Đo để hỗ trợ câu hỏi và quyết định**.
+Avoid measuring success by meeting counts, CR counts, or story points. **Measure to answer governance questions and guide decisions.**
 
-| Câu hỏi quản trị | Metric/tín hiệu có thể dùng | Cách diễn giải có trách nhiệm |
+| Governance Question | Candidate Metric / Signal | Responsible Interpretation |
 | --- | --- | --- |
-| Phản hồi có tới đủ sớm? | Thời gian từ Increment Done tới buổi quan sát/nhận phản hồi | Nhanh hơn chưa đủ, phải xem chất lượng phản hồi |
-| Quyết định phạm vi có nghẽn? | Tuổi CR đang chờ, thời gian ra quyết định | Phân loại theo quyền và độ phức tạp |
-| Có ít làm lại do hiểu sai? | Số/chi phí rework liên quan thay đổi diễn giải | Cần ghi nhận trung thực, không phạt người báo lỗi |
-| Nghĩa vụ có đang được đáp ứng? | Đầu ra/bằng chứng đạt theo baseline, rủi ro mốc | Không cộng task nội bộ như đã nghiệm thu |
-| Chất lượng tích hợp có tốt? | Lỗi nghiệm thu, lỗi sau phát hành, kết quả CI/DoD | Ít bug được báo không tự chứng minh chất lượng |
-| Người dùng có nhận giá trị? | Task success, activation, kết quả sử dụng theo định nghĩa | Đo theo cohort/ngữ cảnh, không đánh đồng click với value |
-| Dòng công việc có đang chờ? | WIP, Work Item Age, Cycle Time, blocked time | Không dùng để xếp hạng nhân sự |
-| Có minh bạch chi phí/rủi ro? | Chênh kế hoạch–thực tế có giải thích, quyết định đúng hạn | Không biến dự báo thành lời hứa giả |
+| Is feedback arriving early? | Time from Increment Done to observation/feedback | Speed isn't enough; check feedback quality |
+| Are scope decisions bottlenecked? | Pending CR age, decision turnaround time | Segment by authority tier and complexity |
+| Is misunderstanding rework falling? | Rework count/cost tied to spec reinterpretation | Record honestly; never punish reporting |
+| Are obligations on track? | Baseline evidence completion, milestone risks | Never count internal tasks as accepted outputs |
+| Is integration quality solid? | Acceptance bugs, escaped bugs, CI/DoD rates | Low bug reports alone never prove quality |
+| Are users getting value? | Task success, activation, defined usage outcomes | Measure by cohort/context; clicks != value |
+| Is work stalling in queues? | WIP, Work Item Age, Cycle Time, blocked time | Never rank individuals with flow stats |
+| Are cost/risk transparent? | Explained plan-vs-actual variance, timely calls | Never convert forecasts into fake guarantees |
 
-### 26.1. Ví dụ thời gian ra quyết định thay đổi
+### 26.1. Example Change-Decision Lead Time
 
-Giả sử năm CR có thời gian từ **hồ sơ hợp lệ được nộp** đến **quyết định có thẩm quyền** là:
+Suppose five CRs take from **complete packet submitted** to **authorized decision**:
 
 ~~~text
-2, 3, 5, 8, 12 ngày làm việc
+2, 3, 5, 8, 12 business days
 ~~~
 
-Trung vị là **5 ngày làm việc**; giá trị lâu nhất **12 ngày**. Điều đó có thể gợi câu hỏi: loại CR nào chờ lâu, có phụ thuộc phê duyệt, hồ sơ thiếu hay cần đánh giá bảo mật? **Không tự suy ra người duyệt làm việc chậm**.
+Median is **5 business days**; max is **12 days**. Ask: which CRs waited longest, due to multi-tier sign-offs, incomplete packets, or security reviews? **Never jump to "approvers are slow."**
 
-Nếu một CR bắt buộc có đánh giá chuyên môn phức tạp, không nên so ngang với thay đổi câu chữ đơn giản. Phân khúc số liệu theo **loại thay đổi và quyền quyết định**.
+Do not compare a complex security CR against a simple wording change. Segment by **change class and authority**.
 
-### 26.2. Khi tối ưu metric có thể gây hại
+### 26.2. When Optimizing Metrics Backfires
 
-- Ép **số CR giảm** có thể khiến người ta giấu nhu cầu mới hoặc xử lý miệng.
-- Ép **thời gian phê duyệt bằng không** có thể bỏ kiểm tra bắt buộc.
-- Ép **mọi Sprint nghiệm thu chính thức** khi hợp đồng không cho phép có thể tạo hồ sơ sai.
-- Ép **story points tăng** có thể khuyến khích hạ DoD hoặc thổi ước lượng.
-- Ép **số lỗi được báo giảm** có thể khiến lỗi không còn được ghi.
+- Pressuring **fewer CRs** drives unapproved scope underground or into verbal deals.
+- Pressuring **zero approval time** skips mandatory checks.
+- Forcing **formal acceptance every Sprint** when contracts forbid it creates invalid records.
+- Pressuring **higher story points** tempts dropping DoD or inflating estimates.
+- Pressuring **fewer reported bugs** suppresses defect logging.
 
-Guardrail nên gồm **tuân thủ nghĩa vụ, chất lượng, an toàn, quyền dữ liệu và kết quả người dùng**.
+Keep guardrails on **compliance, quality, safety, data rights, and user outcomes**.
 
-### 26.3. Dùng dữ liệu để thay đổi chính sách có căn cứ
+### 26.3. Use Data to Improve Policy on Evidence
 
-Nếu nhiều CR bị trả lại vì thiếu mẫu phân tích tác động, có thể cải tiến **checklist hồ sơ** và trao đổi sớm. Nếu việc chờ nằm ở một bước ký bắt buộc theo quyền, cần lập kế hoạch có tính tới thời gian ấy; không tự xóa bước ký.
+If CRs bounce for missing impact details, improve **submission checklists** and early syncs. If waiting stems from a mandatory legal sign-off, build that lead time into plans rather than deleting the sign-off.
 
-### 26.4. Không khẳng định nhân quả chỉ từ trước/sau
+### 26.4. Avoid Claiming Causality from Before/After Snapshots
 
-Giả sử thời gian phê duyệt trung vị giảm từ 8 xuống 4 ngày sau khi tổ chức workshop liên nhóm. Điều này **chưa chứng minh workshop gây ra toàn bộ thay đổi**: loại CR, lịch họp hoặc nhân sự phê duyệt có thể khác. Cần xem phân bố, mức độ phức tạp và nhiều kỳ.
+If median approval drops from 8 to 4 days after a cross-team workshop, **the workshop didn't necessarily cause all of it**: CR mix, meeting calendars, or approver availability may have shifted. Check distributions, complexity, and multiple periods.
 
-## 27. Những hiểu lầm thường gặp khi Agile gặp hợp đồng cứng
+## 27. Common Misconceptions When Agile Meets Rigid Contracts
 
-**1. “Agile coi trọng cộng tác nên có thể bỏ hợp đồng.”** Sai: giá trị Agile không xóa nghĩa vụ đã ký hoặc thủ tục có thẩm quyền.
+**1. "Agile values collaboration so contracts don't matter."** False: Agile values do not erase signed duties or formal procedures.
 
-**2. “Có hợp đồng cố định nghĩa là không được nhận phản hồi.”** Sai: có thể quan sát, làm rõ và cải tiến trong phạm vi, đồng thời đưa thay đổi vượt quyền qua quy trình.
+**2. "Fixed contracts prohibit gathering user feedback."** False: teams can observe, clarify, and refine within scope while routing beyond-scope changes properly.
 
-**3. “Cứ Product Owner đồng ý thì đã sửa được SOW.”** PO có trách nhiệm sản phẩm; quyền sửa SOW/hợp đồng phụ thuộc ủy quyền và quy định.
+**3. "If the Product Owner agrees, the SOW is amended."** The PO owns product priorities; SOW amendment requires legal/delegated authority.
 
-**4. “Người dùng thử thấy tốt tức đã nghiệm thu pháp lý.”** Sprint Review/usability test không tự thay thế hồ sơ và người ký nghiệm thu.
+**4. "Clients liked the trial, so legal acceptance is complete."** Sprint Reviews and usability tests never substitute for contractual acceptance records and signers.
 
-**5. “Increment Done nghĩa nhà cung cấp được thanh toán ngay.”** Quyền thanh toán và chứng từ theo điều khoản, không theo nhãn Scrum.
+**5. "Increment Done means the vendor gets paid immediately."** Payment follows contract clauses and paperwork, not Scrum labels.
 
-**6. “Hợp đồng yêu cầu chức năng nên nhóm không cần định nghĩa acceptance criteria.”** Những ví dụ cụ thể giúp phát hiện hiểu sai và kiểm chứng, miễn giữ ranh giới nghĩa vụ.
+**6. "Contract specifies features, so acceptance criteria aren't needed."** Concrete examples expose ambiguity and enable verification within contract bounds.
 
-**7. “Mọi phản hồi đều là scope creep.”** Có phản hồi phát hiện lỗi hoặc diễn giải mơ hồ đã nằm trong cam kết.
+**7. "All feedback is scope creep."** Feedback frequently uncovers defects or vague wording already inside commitments.
 
-**8. “Mọi phản hồi đều nằm trong hợp đồng vì đang làm cùng sản phẩm.”** Một tích hợp hoặc khả năng mới có thể đòi thay đổi hợp đồng.
+**8. "All feedback is included because it's the same product."** New integrations or capabilities may require formal contract amendments.
 
-**9. “Đổi scope ít hơn nhưng cùng story points là hợp lệ.”** Điểm ước lượng không đại diện quyền thay đổi đầu ra đã ký.
+**9. "Swapping equal story points is fine."** Estimation points grant zero legal right to substitute signed deliverables.
 
-**10. “Hợp đồng cố định giá/thời gian cho phép tự do đổi phạm vi.”** Có thể phạm vi cũng ràng buộc; cần kiểm tra quy định thực.
+**10. "Fixed price/time lets us swap scope freely."** Scope may also be binding; verify actual terms.
 
-**11. “Hợp đồng cố định scope thì nên bỏ Sprint Review.”** Phản hồi sớm giúp tránh giao sai; Review không nhất thiết là nghiệm thu hợp đồng.
+**11. "Fixed-scope contracts should skip Sprint Review."** Early inspection prevents building the wrong thing; Review need not equal formal acceptance.
 
-**12. “Nếu có CR thì Agile đã thất bại.”** Quản lý thay đổi minh bạch có thể là cách cộng tác có trách nhiệm trong bối cảnh ràng buộc.
+**12. "Having a CR means Agile failed."** Transparent change control is responsible collaboration under constraints.
 
-**13. “Change request chỉ cần ghi trong chat nhóm.”** Thay đổi có hiệu lực cần hình thức và người duyệt theo quyền đã xác định.
+**13. "Change requests only need a team chat message."** Binding changes require the format and signers defined by governance.
 
-**14. “Cứ xây trước và xin thanh toán sau.”** Có thể tạo công việc không được thanh toán hoặc vi phạm quy trình mua sắm.
+**14. "Build first and bill later."** Risks uncompensated work or breaching procurement laws.
 
-**15. “Một nút nhỏ chắc không ảnh hưởng hợp đồng.”** Kích thước giao diện không phản ánh quy tắc nghiệp vụ, dữ liệu, an toàn hoặc nghiệm thu.
+**15. "One tiny button won't affect the contract."** UI size never reflects business, data, safety, or acceptance impact.
 
-**16. “Nếu chưa biết điều khoản, cứ giả định là được.”** Phải xác minh với người có thẩm quyền khi tác động thực sự quan trọng.
+**16. "If terms are unclear, just assume."** Confirm high-impact clauses with authorized specialists.
 
-**17. “Bộ phận procurement là người quyết định ưu tiên mọi PBI.”** Vai trò mua sắm và trách nhiệm Product Owner cần được phân biệt.
+**17. "Procurement sets every PBI priority."** Separate purchasing governance from Product Owner backlog accountability.
 
-**18. “Product Owner không có quyền sửa hợp đồng nên không thể điều hành Product Backlog.”** Có thể phân quyền quản lý backlog trong phạm vi và có đường escalation cho quyết định vượt quyền.
+**18. "PO can't amend contracts, so PO can't run the backlog."** Delegate in-scope backlog ordering while keeping clear escalation for contract shifts.
 
-**19. “Trong Scrum, Sprint Goal đạt thì mọi điều khoản hợp đồng đã đạt.”** Sprint Goal là commitment của Sprint Backlog, không phải thủ tục nghiệm thu.
+**19. "Meeting the Sprint Goal fulfills contract clauses."** Sprint Goal commits the Sprint Backlog, not legal acceptance.
 
-**20. “Có thể gọi PBI chưa đủ test là Done để giữ mốc.”** Definition of Done bảo vệ chất lượng Increment; trong Sprint, chất lượng không được giảm.
+**20. "Mark undertested PBIs Done to protect the milestone."** Definition of Done protects Increment quality; quality never drops mid-Sprint.
 
-**21. “Kiểm thử phân quyền là việc phụ có thể để sau khi người dùng bắt đầu dùng.”** Bảo vệ dữ liệu phải tuân chuẩn áp dụng; không thể tự ý bỏ.
+**21. "Authorization tests can wait until after launch."** Data protections must meet applicable standards before exposure.
 
-**22. “Đã demo trên production thì phải dùng dữ liệu thật.”** Demo và nghiên cứu cần đúng quyền; dữ liệu giả có thể phù hợp hơn.
+**22. "Production demos require real production data."** Demos and trials need proper authorization; synthetic data is often safer.
 
-**23. “Một Product Backlog cần sao chép y nguyên từng dòng SOW.”** Nên truy vết nghĩa vụ mà vẫn tổ chức công việc theo giá trị và tính thích ứng.
+**23. "The Product Backlog must mirror every SOW line verbatim."** Keep obligations traceable while organizing work around value and adaptability.
 
-**24. “Traceability cần tách khỏi mọi công cụ phát triển, viết lại thủ công hết.”** Có thể tận dụng bằng chứng CI/test/PR, kiểm tra thêm hình thức pháp lý cần thiết.
+**24. "Traceability requires separate manual spreadsheets."** Reuse CI, test, and PR trails while confirming formal record requirements.
 
-**25. “Một thay đổi không làm tăng giá thì không cần phê duyệt.”** Nó vẫn có thể đổi nghĩa vụ, mốc, quyền dữ liệu hoặc điều kiện nghiệm thu.
+**25. "Zero-cost changes need no approval."** They can still alter obligations, dates, data rights, or acceptance terms.
 
-**26. “Nếu procurement nói không, không còn cách tạo giá trị.”** Có thể tìm lựa chọn trong baseline, cải tiến chất lượng và ghi nhu cầu mới cho đợt sau.
+**26. "If procurement says no, value stops."** Optimize inside baseline, raise quality, and log future needs for subsequent phases.
 
-**27. “Mốc thanh toán là lúc duy nhất phải tích hợp.”** Tích hợp sớm có thể giảm rủi ro, bất kể hợp đồng thanh toán theo mốc nào.
+**27. "Only integrate at billing milestones."** Early integration retires risk regardless of payout schedule.
 
-**28. “Khách hàng nên được xem mọi thông tin và dữ liệu vì họ là người mua.”** Quyền truy cập thông tin cá nhân/secret vẫn bị giới hạn bởi chính sách và quy định.
+**28. "Customers see everything because they pay."** Personal data and secrets remain bounded by privacy and security policy.
 
-**29. “Càng nhiều cuộc họp với khách hàng càng chứng minh cộng tác.”** Chất lượng quyết định và khả năng gỡ vướng quan trọng hơn tần suất họp.
+**29. "More client meetings prove better collaboration."** Decision quality and blocker removal matter more than meeting volume.
 
-**30. “Thời gian duyệt CR dài là bằng chứng người duyệt kém.”** Có thể do mức rủi ro, tài liệu thiếu, thẩm quyền nhiều cấp hoặc quy định bắt buộc.
+**30. "Slow CR approvals mean poor approvers."** Risk depth, missing analysis, multi-tier rules, or statutory duties may drive duration.
 
-**31. “Dự báo throughput là ngày giao chắc chắn.”** Dữ liệu lịch sử có bất định và không thay nghĩa vụ hợp đồng.
+**31. "Throughput forecasts are binding delivery dates."** Historical flow carries uncertainty and never alters contract dates alone.
 
-**32. “Đưa rủi ro trễ mốc lên sớm là yếu kém.”** Cảnh báo sớm giúp các bên còn phương án hợp lệ và giảm bất ngờ.
+**32. "Flagging schedule risk early shows weakness."** Early warnings preserve lawful options and reduce late shocks.
 
-**33. “Nhà cung cấp phải đáp ứng mọi góp ý để giữ quan hệ.”** Cộng tác đúng nghĩa gồm nói rõ rủi ro, giá trị, phạm vi và quyền, không nhận cam kết không có căn cứ.
+**33. "Vendors must say yes to all requests to keep goodwill."** True partnership states risks, value, bounds, and authority clearly instead of making baseless promises.
 
-**34. “Người mua sắm có thể bỏ qua quy tắc cạnh tranh để nhận ý kiến chuyên gia quen biết.”** Giai đoạn mua sắm phải tuân thủ kênh trao đổi và công bằng áp dụng, không tự mở ngoại lệ.
+**34. "Buyers can bend tender rules for informal expert previews."** Procurement must respect fair competition and official channels.
 
-**35. “Hợp đồng bảo hành là giấy phép để trì hoãn mọi lỗi tới sau nghiệm thu.”** Phân loại defect, chất lượng bắt buộc, bảo hành và xử lý sự cố phải dựa trên nghĩa vụ và mức rủi ro thực, không giấu lỗi.
+**35. "Warranty periods let us defer defects past acceptance."** Triage bugs, mandatory quality, warranty, and incidents by real obligations and risk—never hide flaws.
 
-**36. “Nếu một buổi Review vui vẻ, khách hàng sẽ không tranh chấp về sau.”** Cần lưu quyết định có thẩm quyền và bằng chứng đạt tiêu chí, không thay bằng cảm giác đồng thuận.
+**36. "A friendly Review guarantees no future disputes."** Preserve authorized decisions and objective pass evidence, never relying on warm feelings.
 
-## 28. Bài tập tình huống A: đổi đầu ra khi hợp đồng sắp tới hạn
+## 28. Case Exercise A: Swapping Deliverables Near a Contract Deadline
 
-Một doanh nghiệp mua nền tảng học trực tuyến với **thời hạn 12 tuần, giá cố định và sáu đầu ra H-01 đến H-06** như mục 24. Cuối tuần thứ tư, một buổi quan sát người học cho thấy thông báo đăng ký khó hiểu. Đại diện nghiệp vụ khách hàng muốn:
+An enterprise buys an online learning platform with **12 weeks, fixed price, and six deliverables H-01 to H-06** per Section 24. End of week four, user observation shows registration copy confuses learners. Client business reps ask to:
 
-1. Sửa thông báo và đường dẫn mở bài ngay.
-2. Bỏ báo cáo quản trị H-04 để làm dashboard gợi ý khóa học.
-3. Bổ sung email xác nhận gửi tới người học.
-4. Gọi mọi chức năng là “đã nghiệm thu từng phần” sau mỗi Sprint Review.
+1. Fix confirmation copy and first-lesson link immediately.
+2. Drop admin report H-04 to build a course-recommendation dashboard.
+3. Add learner confirmation emails.
+4. Call every feature "partially accepted" after each Sprint Review.
 
-Thông tin hiện tại:
+Current facts:
 
-- Contract manager chưa xác nhận quyền hoán đổi H-04.
-- Có lỗi timeout khiến giao diện báo thành công giả.
-- Nhóm có thể tạo prototype không dùng dữ liệu thật trong môi trường được phép.
-- Hợp đồng có thủ tục thay đổi chính thức nhưng **chưa cung cấp thời hạn phê duyệt cố định**.
-- DoD sản phẩm bao gồm kiểm thử tích hợp và những kiểm tra quyền dữ liệu áp dụng.
+- Contract manager has not approved swapping H-04.
+- A timeout bug makes UI report false success.
+- Team can build non-PII prototypes in an approved sandbox.
+- Contract has formal change procedures with **no fixed turnaround SLA**.
+- Product DoD includes integration tests and applicable data-access checks.
 
-### Câu hỏi
+### Questions
 
-1. Phân loại bốn đề nghị và lỗi timeout thành **làm rõ/lỗi/cải tiến trong phạm vi/thay đổi cần duyệt**; nêu điều còn cần xác minh.
-2. Những việc nào Scrum Team có thể ưu tiên **ngay** mà không tự sửa baseline?
-3. Vì sao không được tự bỏ H-04 chỉ vì PO và người dùng thích dashboard gợi ý hơn?
-4. Sprint Review có ý nghĩa gì nếu khách hàng chỉ nghiệm thu chính thức theo mốc?
-5. Ai cần tham gia quyết định thay thế H-04 và tác động có thể gồm những gì?
-6. Nếu chỉ có hai tuần tới mốc trung gian, cần báo rủi ro thế nào để không tạo sự chắc chắn giả?
-7. Nêu ví dụ **Gherkin** hoặc kiểm thử cần cho lỗi timeout.
-8. Nếu dashboard mới được duyệt, những thông tin/tài liệu nào cần cập nhật?
-9. Nếu dashboard bị từ chối, nhóm có còn cách học về nhu cầu người dùng không?
-10. Viết thông báo ngắn cho phía khách hàng, tách phản hồi, trạng thái Done và quyết định phạm vi.
+1. Classify the four requests and timeout bug into **clarification / defect / in-scope improvement / change needing approval**; list what needs verification.
+2. What can the Scrum Team prioritize **immediately** without rewriting the baseline?
+3. Why can't H-04 be dropped simply because PO and users prefer recommendations?
+4. What value does Sprint Review hold if formal acceptance only happens at milestones?
+5. Who must participate in replacing H-04, and what impacts could arise?
+6. With two weeks to an interim milestone, how should risks be reported without false certainty?
+7. Give a **Gherkin** or test example for the timeout bug.
+8. If the dashboard is approved, which records must update?
+9. If rejected, how can the team still learn about user needs?
+10. Draft a brief client update separating feedback, Done status, and scope decisions.
 
-### Gợi ý lời giải
+### Solution Guidance
 
-**Câu 1:** Lỗi timeout có thể là defect đối với hành vi xác nhận đáng tin và DoD; phải sửa/kiểm chứng theo trách nhiệm. Sửa thông báo/đường dẫn có thể thuộc làm rõ/cải tiến trong H-01/H-02, cần đối chiếu tiêu chí. Hoán đổi H-04 có khả năng thay đầu ra đã ký, cần change control. Email có thể là mở rộng, trừ khi baseline đã bao gồm. Nghiệm thu mỗi Sprint là thay đổi cơ chế nếu hợp đồng chưa quy định, cần xác nhận người có quyền.
+**Q1:** Timeout false-success is likely a **defect** against reliable confirmation and DoD; fix and test it. Copy/link fixes may be in-scope clarifications/improvements within H-01/H-02—verify against criteria. Swapping H-04 alters signed deliverables—requires change control. Emails likely expand scope unless baseline covers them. Per-Sprint acceptance changes contract mechanics if unspecified—verify with authorities.
 
-**Câu 2:** Tái hiện và xử lý timeout, kiểm thử phân quyền, làm rõ hành vi đăng ký/mở bài, chia lát cắt theo giá trị và tổ chức Review lấy phản hồi trong phạm vi được phép. Nếu prototype được cho phép, có thể thử để hiểu nhu cầu, nhưng không cam kết triển khai ngoài phạm vi.
+**Q2:** Reproduce/fix timeout, run auth tests, clarify registration/open-lesson flows, slice by value, and gather permitted Review feedback. If allowed, prototype safely without promising out-of-scope delivery.
 
-**Câu 3:** PO có trách nhiệm tối đa hóa giá trị và quản lý backlog, nhưng không mặc nhiên có quyền bỏ deliverable ràng buộc hợp đồng. Không được biến quyền ưu tiên công việc thành quyền thay nghĩa vụ đã ký.
+**Q3:** PO owns value and backlog ordering, yet lacks automatic authority to drop signed contract deliverables. Never equate backlog ordering with rewriting contracts.
 
-**Câu 4:** Review kiểm tra Increment, học về người dùng và thích ứng Product Backlog; nó **không tự bằng nghiệm thu pháp lý**. Những chứng cứ có thể hỗ trợ thủ tục nghiệm thu sau này nếu phù hợp.
+**Q4:** Review inspects Increments, learns from users, and adapts the Product Backlog; it **never equals legal acceptance**, though evidence can support later acceptance.
 
-**Câu 5:** Cần Product Owner/nghiệp vụ, Developers/nhà cung cấp để đánh giá và contract manager/procurement/pháp chế/sponsor theo quyền. Tác động có thể gồm giá, mốc, test, dữ liệu, vận hành, điều kiện nghiệm thu và quyền sử dụng kết quả.
+**Q5:** PO/business, Developers/vendor for impact sizing, plus contract/procurement/legal/sponsor per authority. Impacts span price, dates, tests, data, ops, acceptance rules, and IP/usage rights.
 
-**Câu 6:** Báo phần đã đạt DoD và phần còn thiếu, blocker, giả định, các lựa chọn trong baseline hoặc cần CR. Không đưa “90% sẽ đúng hạn” nếu không có cơ sở dữ liệu và mô hình phù hợp.
+**Q6:** State what meets DoD vs. gaps, blockers, assumptions, baseline options, and CR items. Avoid "90% on time" without grounded models.
 
-**Câu 7:** Khi API không xác nhận đã lưu, UI **không được báo chắc chắn thành công** và cần cách kiểm tra/truy vấn trạng thái. Phải kiểm tra tình huống timeout với dữ liệu thử thích hợp, không chỉ unit test trả thành công.
+**Q7:** When API save confirmation is missing, UI **must not claim definite success** and must offer status lookup. Test real timeout behavior with safe test data, not just happy-path unit mocks.
 
-**Câu 8:** Văn bản thay đổi và ngày hiệu lực, baseline H-04, tiêu chí nghiệm thu, mốc/giá nếu tác động, backlog, kế hoạch tích hợp, kiểm thử, tài liệu và trách nhiệm theo quyền.
+**Q8:** Amendment record and effective date, H-04 baseline, acceptance criteria, milestone/price adjustments, backlog, integration plan, tests, docs, and role duties.
 
-**Câu 9:** Có thể ghi nhu cầu tương lai, làm prototype trong quyền, thử khả năng sử dụng của báo cáo hiện tại hoặc cải thiện phần phạm vi chưa bị ràng buộc; không tự thay đổi H-04.
+**Q9:** Log future demand, run authorized prototypes, test usability of existing reports, or refine unconstrained areas—never alter H-04 unilaterally.
 
-**Câu 10 — Thông báo minh họa:**
+**Q10 — Illustrative notice:**
 
-> “Buổi quan sát cho thấy người học chưa hiểu trạng thái đăng ký và khó tìm bài đầu; nhóm đang đối chiếu cải tiến này với H-01/H-02. Luồng timeout còn chưa đạt DoD nên chưa được coi là phần Increment hoàn tất; Developers đang ưu tiên sửa và kiểm thử. Đề nghị thay H-04 bằng dashboard mới, thêm email và đổi cơ chế nghiệm thu đang cần xác nhận phạm vi/thẩm quyền; hiện chưa có quyết định sửa baseline, vì vậy chúng tôi chưa cam kết giao những thay đổi ấy. Nhóm sẽ gửi các lựa chọn và tác động để bên có thẩm quyền quyết định.”
+> "Observation showed learners misread status and miss the first lesson; we are checking these improvements against H-01/H-02. Timeout handling fails DoD and is not yet Done; Developers are prioritizing fixes and tests. Requests to swap H-04 for a dashboard, add emails, and alter acceptance rules await scope/authority review; with no baseline amendment yet, those changes remain uncommitted. We will share options and impacts for authorized decision."
 
-## 29. Bài tập tình huống B: mua sắm cạnh tranh và phản hồi người dùng
+## 29. Case Exercise B: Competitive Procurement and User Feedback
 
-Một tổ chức đang **chưa trao thầu** dự án nền tảng học trực tuyến. Hồ sơ mời thầu dự kiến yêu cầu mỗi người học phải nhận email sau đăng ký, dù khảo sát ban đầu cho thấy nhiều người học muốn xác nhận trực tiếp trong ứng dụng.
+An organization is **pre-award** on an online learning tender. Draft RFP specs mandate confirmation emails after registration, though early surveys suggest learners prefer instant in-app status.
 
-Một nhà cung cấp đề nghị có buổi trao đổi riêng với nhóm nghiệp vụ để:
+A prospective bidder offers a private session with business reps to:
 
-- Trình diễn prototype của họ.
-- Đề xuất bỏ email để giảm giá.
-- Nhận trước thông tin về tiêu chí đánh giá chưa công bố.
+- Demo their prototype.
+- Propose dropping email to lower bid price.
+- Preview unreleased scoring criteria.
 
-Bộ phận mua sắm lo rằng việc trao đổi riêng như vậy **không phù hợp quy trình cạnh tranh**.
+Procurement worries private sessions **violate competitive tender fairness**.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao đề nghị của nhà cung cấp có rủi ro, dù có thể giúp hiểu trải nghiệm người dùng?
-2. Làm thế nào để bên mua nhận phản hồi/nghiên cứu nhu cầu mà vẫn bảo đảm kênh và quyền phù hợp?
-3. Phân biệt mục tiêu outcome với giải pháp email đang giả định.
-4. Nêu ba câu hỏi nên được làm rõ **qua kênh được phép** trước khi chốt yêu cầu.
-5. Nếu email là nghĩa vụ bắt buộc theo quy định hiện có, có thể tự bỏ không?
-6. Nếu hồ sơ đã được ban hành và có thay đổi, cần lưu ý gì trước khi công bố/áp dụng?
-7. Bên bán nên phản hồi thế nào khi chưa có API/môi trường tích hợp thật để ước lượng?
-8. Nếu hợp đồng đã ký sau đó, Product Owner có tự đổi email thành xác nhận trong app không?
+1. Why is the vendor's offer risky despite potential UX insights?
+2. How can buyers gather user feedback while preserving fair channels and authority?
+3. Separate the outcome goal from the assumed email solution.
+4. List three questions to clarify via **permitted channels** before locking specs.
+5. If email is legally mandated under current rules, can it be dropped casually?
+6. If the RFP is already published and amended, what precautions apply?
+7. How should bidders respond when lacking real integration APIs/sandboxes to estimate?
+8. Post-award, can the Product Owner swap email for in-app status unilaterally?
 
-### Gợi ý lời giải
+### Solution Guidance
 
-**Câu 1:** Trao đổi riêng có thể tạo lợi thế thông tin, vượt kênh chính thức hoặc xung đột với quy tắc mua sắm. Mục đích học sản phẩm không tự làm hợp pháp mọi kênh tiếp xúc.
+**Q1:** Private meetings risk unfair information advantage, bypassing official channels, or breaching procurement law. Product learning never overrides tender legality.
 
-**Câu 2:** Dùng khảo sát/nghiên cứu người dùng do bên mua tổ chức theo quyền; công bố nội dung yêu cầu, câu hỏi–đáp hoặc hoạt động tương tác thị trường theo quy trình được phép. Nếu cần trình diễn, xác minh cách mời, đánh giá và chia sẻ thông tin công bằng.
+**Q2:** Run buyer-led user research under proper authority; publish requirements, formal Q&As, or permitted market briefings equally to all bidders. Ensure fair invitation and scoring for any demos.
 
-**Câu 3:** Outcome có thể là “người học nhận biết trạng thái đăng ký và bắt đầu học đúng”, còn email là một **giải pháp cụ thể**. Có thể tồn tại nhiều cách đạt outcome; khả năng thay email phụ thuộc yêu cầu bắt buộc.
+**Q3:** Outcome: "learners know enrollment status and start learning smoothly"; email is one **specific mechanism**. Alternatives exist, constrained by mandatory requirements.
 
-**Câu 4:** Ví dụ: Email là yêu cầu pháp lý/nghiệp vụ bắt buộc hay giải pháp đề xuất? Tiêu chí kiểm chứng “người học đã được thông báo” là gì? Khi email thất bại, trạng thái đăng ký và nghĩa vụ thông báo xử lý thế nào?
+**Q4:** E.g., Is email a mandatory legal/business duty or a suggested design? What proves "learner was notified"? If email fails, how are registration status and notice obligations handled?
 
-**Câu 5:** Không. Phải tuân nghĩa vụ áp dụng; nếu muốn thay cần thủ tục và thẩm quyền thích hợp, có thể không có lựa chọn sửa.
+**Q5:** No. Comply with binding duties; changes require formal procedure and authority, which may not allow removal.
 
-**Câu 6:** Quy trình sửa/công bố hồ sơ và đối xử với nhà thầu phải theo cơ chế áp dụng; không tự gửi thông tin quan trọng cho một bên. Bài này không thay tư vấn pháp lý hoặc mua sắm.
+**Q6:** Follow applicable addendum/publication and equal-treatment rules; never leak key info to one bidder. This lesson does not replace legal/procurement counsel.
 
-**Câu 7:** Nêu giả định, giới hạn thông tin, rủi ro tích hợp và điều kiện kiểm chứng; không tuyên bố chắc chắn chỉ dựa trên prototype.
+**Q7:** State assumptions, information limits, integration risks, and verification prerequisites; avoid false certainty from prototypes.
 
-**Câu 8:** Không mặc nhiên. PO có thể ưu tiên, làm rõ và đề xuất, nhưng thay deliverable đã ký cần xem hợp đồng và quyền phê duyệt.
+**Q8:** Not automatically. PO can prioritize, clarify, and propose, yet altering signed deliverables requires contract review and authorized sign-off.
 
-## 30. Bài tập tình huống C: mốc đã gần, chất lượng còn thiếu
+## 30. Case Exercise C: Milestone Near, Quality Incomplete
 
-Trong Sprint cuối trước mốc nghiệm thu, hệ thống đăng ký đã chạy được happy path. Tuy nhiên:
+In the final Sprint before acceptance, registration passes happy-path checks, yet:
 
-| Hạng mục | Tình trạng minh họa | Rủi ro |
+| Item | Illustrative Status | Risk |
 | --- | --- | --- |
-| Đăng ký bình thường | Test cơ bản đạt | Chưa đủ đánh giá toàn luồng |
-| Hai yêu cầu gần đồng thời | Integration test thất bại | Có thể tạo dữ liệu Active trùng |
-| Timeout khi lưu | UI báo thành công dù chưa chắc đã ghi | Người học hiểu sai trạng thái |
-| Quyền tài khoản | Còn lỗi cho phép xem bản ghi khác tài khoản | Có nguy cơ lộ dữ liệu |
-| Báo cáo quản trị | Chưa hoàn tất bộ test theo mốc | Không đủ bằng chứng nghiệm thu |
-| Hồ sơ bàn giao | Có phần đang soạn | Chưa đáp ứng toàn bộ yêu cầu theo giả định |
+| Normal registration | Basic test passes | Full flow unverified |
+| Concurrent requests | Integration test fails | Duplicate Active records possible |
+| Save timeout | UI says success despite unconfirmed write | Learners misled on status |
+| Account permissions | Bug exposes other accounts' records | Data exposure risk |
+| Admin reports | Milestone test suite incomplete | Missing acceptance proof |
+| Handover docs | Partially drafted | Incomplete against assumed specs |
 
-Đại diện kinh doanh đề nghị “ký nghiệm thu nội bộ trước rồi sửa trong bảo hành”. Nhà cung cấp lo rằng nếu không ký thì thanh toán bị chậm.
+A commercial rep proposes "sign internal acceptance now and fix under warranty." The vendor fears delayed payment otherwise.
 
-### Câu hỏi
+### Questions
 
-1. Có nên gọi toàn bộ phần mềm là Done chỉ vì happy path đã hoạt động?
-2. Những rủi ro nào cần xử lý theo yêu cầu an toàn trước khi dùng dữ liệu thật?
-3. Nếu khách hàng muốn chấp nhận rủi ro, ai có thể quyết định và giới hạn nào vẫn áp dụng?
-4. Scrum Team nên trình bày gì tại Sprint Review?
-5. Nếu hợp đồng có quy trình nghiệm thu có điều kiện hoặc xử lý sai lệch, ai phải xác minh cách áp dụng?
-6. Có thể đưa một phần Increment Done vào sử dụng trước không?
-7. Nêu ba điều cần có trong báo cáo rủi ro mốc.
-8. Vì sao nên ghi rõ sự khác nhau giữa “đã khắc phục”, “đạt DoD” và “đã nghiệm thu”?
+1. Can the software be called Done just because happy path works?
+2. Which risks require safety remediation before live user data?
+3. If the customer wants to accept risk, who decides and what bounds hold?
+4. What should the Scrum Team present at Sprint Review?
+5. If contracts allow conditional acceptance or defect cure, who verifies applicability?
+6. Can one Done Increment slice launch early?
+7. List three items required in a milestone risk report.
+8. Why separate "fixed," "meets DoD," and "accepted"?
 
-### Gợi ý lời giải
+### Solution Guidance
 
-**Câu 1:** Không. Nếu chưa đạt các tiêu chuẩn DoD áp dụng, công việc chưa là Increment Done. Happy path không chứng minh phân quyền, dữ liệu hoặc tích hợp đúng.
+**Q1:** No. Without meeting applicable DoD criteria, work is not an Increment Done. Happy path proves neither authorization, data integrity, nor full integration.
 
-**Câu 2:** Phân quyền tài khoản và tính nhất quán dữ liệu cần ưu tiên theo rủi ro; không dùng dữ liệu người học thật theo cách chưa được phép. Các biện pháp ứng cứu nếu có tác động đang diễn ra cần được thực hiện đúng quyền.
+**Q2:** Authorization and data consistency demand risk-first remediation; never expose real learner data without valid controls. Active incidents require immediate authorized response.
 
-**Câu 3:** Người có quyền theo hợp đồng, bảo mật, quyền dữ liệu và quản trị có thể quyết định trong phạm vi được phép. Không ai có thể tự ý miễn nghĩa vụ pháp lý/chuẩn bắt buộc chỉ bằng lời đồng ý miệng; cần xem điều khoản cụ thể.
+**Q3:** Contractual, security, privacy, and governance authorities decide within permitted bounds. No verbal nod waives statutory duties or mandatory standards; check exact terms.
 
-**Câu 4:** Minh bạch phần nào đạt DoD, phần nào đang thử, lỗi và tác động, phương án cải thiện và thông tin cần để Product Backlog thích ứng. Không giới thiệu phần chưa đạt DoD như Increment hoàn tất.
+**Q4:** Show clearly what meets DoD vs. trials, open defects and impacts, remediation options, and facts informing Product Backlog adaptation. Never present unfinished work as Done.
 
-**Câu 5:** Contract manager, procurement/pháp chế và người ký nghiệm thu có quyền theo quy định; không tự suy diễn “nghiệm thu có điều kiện” hoặc sửa trong bảo hành là hợp lệ.
+**Q5:** Contract managers, procurement/legal, and designated acceptance signers per rules—never assume "conditional acceptance" or warranty fixes are valid without verification.
 
-**Câu 6:** Chỉ khi phần ấy **đã đạt DoD và điều kiện phát hành/nghiệm thu liên quan cho phép**; cần xét phụ thuộc và rủi ro gây hiểu lầm. Không dùng feature flag để che một lỗi an toàn.
+**Q6:** Only when that slice **meets DoD and relevant release/contract terms permit**, checking dependencies and confusion risks. Never hide safety bugs behind flags.
 
-**Câu 7:** Bằng chứng chưa đạt, phạm vi/người dùng có thể bị ảnh hưởng, dự báo và giả định, phương án xử lý cùng quyền quyết định và mốc kiểm tra lại.
+**Q7:** Unmet evidence, affected scope/users, forecasts and assumptions, remediation options with decision rights, and next review gate.
 
-**Câu 8:** “Đã khắc phục” là hành động kỹ thuật có thể đang chờ kiểm chứng; “đạt DoD” là ngưỡng Increment theo Scrum; “đã nghiệm thu” là trạng thái quyết định theo hợp đồng. Trộn chúng dễ gây hiểu lầm và tranh chấp.
+**Q8:** "Fixed" is a technical edit possibly awaiting verification; "meets DoD" is Scrum Increment readiness; "accepted" is a contractual legal state. Mixing them breeds disputes.
 
-## 31. Mẫu thực hành: ghi một phản hồi và quyết định đúng thẩm quyền
+## 31. Practice Template: Logging Feedback and Decisions Under Proper Authority
 
-Nhóm có thể dùng một **Decision & Change Brief** ngắn. Đây là mẫu điều phối công việc, **không mặc nhiên thay biểu mẫu pháp lý của tổ chức**.
+Teams can use a brief **Decision & Change Brief** for workflow coordination—**not automatically replacing official legal forms**.
 
 ~~~text
-Mã bản ghi:
+Record ID:
   ...
 
-Nguồn phản hồi / ngày:
+Feedback source / date:
   ...
 
-Người dùng hoặc bộ phận bị ảnh hưởng:
+Affected users or teams:
   ...
 
-Vấn đề quan sát và bằng chứng:
+Observed issue and evidence:
   ...
 
-Outcome cần cải thiện:
+Outcome to improve:
   ...
 
-Nghĩa vụ / baseline / tiêu chí liên quan:
+Related obligation / baseline / criteria:
   ...
 
-Phân loại sơ bộ:
-  [ ] Lỗi so với nghĩa vụ hiện có
-  [ ] Làm rõ hoặc thiết kế trong phạm vi
-  [ ] Điều chỉnh thứ tự thực hiện
-  [ ] Thay đổi phạm vi/giá/mốc/nghiệm thu
-  [ ] Chưa rõ, cần xác minh
+Initial classification:
+  [ ] Defect vs. existing obligation
+  [ ] Clarification or in-scope design
+  [ ] Execution reordering
+  [ ] Scope / price / date / acceptance change
+  [ ] Unclear, needs verification
 
-Những phương án có thể chọn:
-  A. Giữ nguyên nghĩa vụ, cải thiện cách thực hiện:
+Candidate options:
+  A. Keep obligation, improve execution:
      ...
-  B. Thay đổi trong phạm vi đã được phép:
+  B. Adjust within permitted scope:
      ...
-  C. Đề xuất change request chính thức:
+  C. Propose formal change request:
      ...
 
-Tác động ước lượng (kèm giả định):
-  Giá/nguồn lực:
-  Ngày/mốc:
-  Chất lượng và DoD:
-  Bảo mật/quyền dữ liệu:
-  Phụ thuộc:
-  Nghiệm thu/thanh toán:
+Estimated impact (with assumptions):
+  Cost / capacity:
+  Dates / milestones:
+  Quality & DoD:
+  Security / data rights:
+  Dependencies:
+  Acceptance / payment:
 
-Người có quyền quyết định / cần tham gia:
+Authorized decision-makers / participants:
   ...
 
-Trạng thái:
-  [ ] Đang thu thập thông tin
-  [ ] Chờ xác nhận phạm vi
-  [ ] Chờ quyết định chính thức
-  [ ] Được chấp thuận theo tài liệu có hiệu lực
-  [ ] Không chấp thuận
-  [ ] Hoàn tất và đã kiểm chứng
+Status:
+  [ ] Gathering info
+  [ ] Awaiting scope confirmation
+  [ ] Awaiting formal decision
+  [ ] Approved per binding record
+  [ ] Rejected
+  [ ] Completed and verified
 
-Quyết định, căn cứ, ngày hiệu lực:
+Decision, rationale, effective date:
   ...
 
-PBI / bằng chứng / tài liệu cần cập nhật:
+PBIs / evidence / docs to update:
   ...
 
-Người theo dõi và mốc xem lại:
+Owner and review date:
   ...
 ~~~
 
-### 31.1. Ví dụ điền ngắn cho yêu cầu email
+### 31.1. Brief Filled Example for Email Request
 
-> **Phản hồi:** Người học muốn nhận email xác nhận.  
-> **Vấn đề:** Trong app, người học chưa chắc đã đăng ký xong và khó tìm lại trạng thái.  
-> **Baseline:** H-01 quy định xác nhận trạng thái; chưa thấy nghĩa vụ email rõ ràng trong thông tin đang xem.  
-> **Phân loại:** Chưa xác minh phạm vi; có thể là yêu cầu bổ sung.  
-> **Phương án A:** Làm rõ xác nhận trong app theo H-01 và kiểm thử lỗi timeout.  
-> **Phương án B:** Khảo sát email với dữ liệu thử trong quyền đã cho phép.  
-> **Phương án C:** Đề xuất thêm email, phân tích tác động và xin duyệt theo hợp đồng.  
-> **Trạng thái:** Chưa cam kết triển khai email, chờ người có quyền xác nhận.  
-> **Guardrail:** Không dùng dữ liệu người học ngoài quyền; DoD và quyền tài khoản phải được bảo vệ.
+> **Feedback:** Learners want confirmation emails.  
+> **Problem:** In-app, learners aren't sure registration finished and struggle to relocate status.  
+> **Baseline:** H-01 mandates status confirmation; no clear email duty seen in reviewed docs.  
+> **Classification:** Scope unverified; likely scope addition.  
+> **Option A:** Clarify in-app status per H-01 and test timeout handling.  
+> **Option B:** Test email concepts using synthetic data inside permitted scope.  
+> **Option C:** Propose adding email, size impact, seek contract approval.  
+> **Status:** Uncommitted for email; awaiting authorized scope confirmation.  
+> **Guardrails:** Never use learner data unlawfully; protect DoD and account permissions.
 
-### 31.2. Một agenda ngắn cho workshop khách hàng–nhà cung cấp
+### 31.2. Short Customer–Vendor Workshop Agenda
 
-| Khoảng tham khảo | Nội dung | Kết quả mong đợi |
+| Illustrative Slot | Topic | Expected Output |
 | --- | --- | --- |
-| 0–10 phút | Hành vi người dùng và vấn đề được quan sát | Thống nhất dữ kiện, chưa vội chọn giải pháp |
-| 10–20 phút | Đối chiếu nghĩa vụ, acceptance criteria và DoD | Rõ phần trong phạm vi và phần chưa chắc |
-| 20–30 phút | Các phương án và tác động | Có lựa chọn với giá/mốc/chất lượng/rủi ro |
-| 30–40 phút | Phân quyền và bước quyết định | Ai được làm ngay, việc nào cần CR |
-| 40–45 phút | Tóm tắt và mốc kiểm tra lại | Không còn cam kết miệng mơ hồ |
+| 0–10 min | Observed user behavior and problem | Shared facts before picking solutions |
+| 10–20 min | Check obligations, acceptance criteria, DoD | Clear in-scope vs. uncertain items |
+| 20–30 min | Options and impacts | Cost/date/quality/risk trade-offs |
+| 30–40 min | Authority and decision steps | Immediate actions vs. CR items |
+| 40–45 min | Summary and review checkpoint | Zero vague verbal promises |
 
-Thời lượng là **ví dụ**, không phải một sự kiện Scrum bắt buộc. Với một sự cố an toàn đang xảy ra, cần ứng cứu ngay, không chờ buổi workshop.
+Durations are **examples**, not mandatory Scrum events. Active safety incidents require immediate response, never waiting for a workshop.
 
-### 31.3. Working agreement gợi ý
+### 31.3. Suggested Working Agreement
 
-> “Chúng tôi dành thời gian xem Increment và lắng nghe người dùng thường xuyên. Mọi phản hồi được ghi thành vấn đề và lựa chọn, không tự biến thành nghĩa vụ. Product Owner và Developers làm rõ và ưu tiên trong phạm vi quyền được trao; các thay đổi ảnh hưởng hợp đồng, ngân sách, nghiệm thu hoặc quyền dữ liệu được trình đúng thẩm quyền. Chúng tôi không gọi phần chưa đạt DoD là Done, không trình demo như nghiệm thu pháp lý và không triển khai ngoài quyền đã được duyệt. Khi có rủi ro trễ mốc hoặc chất lượng, các bên thông báo sớm kèm bằng chứng và phương án.”
+> "We inspect Increments and listen to users regularly. Every piece of feedback is logged as a problem and option, never an automatic commitment. The Product Owner and Developers clarify and prioritize within delegated bounds; changes touching contracts, budgets, acceptance, or data rights route to authorized owners. We never mark non-DoD work Done, never treat demos as legal acceptance, and never ship outside approved authority. When milestone or quality risks appear, all sides surface facts and options early."
 
-## 32. Checklist cộng tác với khách hàng trong cơ chế mua sắm cứng
+## 32. Checklist for Collaborating Under Rigid Procurement
 
-### A. Hiểu ràng buộc trước khi quyết định
+### A. Understand Constraints Before Deciding
 
-1. **Nghĩa vụ:** Nhóm biết bộ tài liệu nào thực sự ràng buộc không?
-2. **Baseline:** Đã xác định phạm vi, giá, thời hạn, chất lượng và điều kiện nghiệm thu?
-3. **Thứ tự tài liệu:** Nếu mâu thuẫn, đã nhờ người có quyền làm rõ thay vì tự suy đoán?
-4. **Quyền:** Ai được làm rõ yêu cầu, ưu tiên backlog, sửa hợp đồng và ký nghiệm thu?
-5. **Mua sắm:** Kênh trao đổi, tính công bằng và hồ sơ có được tuân theo quy trình áp dụng?
-6. **Dữ liệu:** Quyền truy cập, ghi hình, lưu thông tin người dùng và công cụ cộng tác đã rõ?
+1. **Obligations:** Does the team know which documents truly bind the project?
+2. **Baseline:** Are scope, price, dates, quality, and acceptance criteria clear?
+3. **Precedence:** Where documents conflict, did authorities clarify instead of guessing?
+4. **Authority:** Who clarifies requirements, orders the backlog, amends contracts, and signs acceptance?
+5. **Procurement:** Are channels, fairness, and records compliant with tender rules?
+6. **Data:** Are access rights, recordings, user data retention, and collaboration tools governed?
 
-### B. Cộng tác và phát hiện vấn đề sớm
+### B. Collaborate and Surface Issues Early
 
-7. **Người dùng:** Có tiếp cận được người thực sự sử dụng trong phạm vi được phép?
-8. **Outcome:** Cuộc trao đổi tập trung vào kết quả người dùng, không chỉ danh sách màn hình?
-9. **User story:** Có ví dụ thành công, lỗi và tình huống biên để làm rõ?
-10. **Review:** Có nhìn phần mềm hoạt động thường xuyên, không chờ cuối dự án?
-11. **Phân biệt:** Có nêu rõ prototype, item chưa Done và Increment đã Done?
-12. **Phản hồi:** Nhóm lưu bằng chứng thay vì chỉ ghi yêu cầu giải pháp?
-13. **Không tự hứa:** Góp ý được ghi mà không tự trở thành cam kết giao hàng?
+7. **Users:** Can the team reach real users within permitted bounds?
+8. **Outcomes:** Do discussions focus on user results, not screen lists alone?
+9. **User stories:** Are success, error, and edge examples clarified cleanly?
+10. **Reviews:** Is working software inspected regularly rather than waiting until project end?
+11. **Distinctions:** Are prototypes, unfinished items, and Done Increments clearly separated?
+12. **Feedback:** Does the team record evidence rather than only solution demands?
+13. **No false promises:** Is feedback captured without silently becoming a delivery commitment?
 
-### C. Phân loại và quyết định thay đổi
+### C. Classify and Decide Changes
 
-14. **Loại phản hồi:** Lỗi, làm rõ, thiết kế trong phạm vi hay thay đổi nghĩa vụ?
-15. **Tác động:** Đã xem giá, mốc, chất lượng, dữ liệu, phụ thuộc và nghiệm thu?
-16. **Phương án:** Có lựa chọn tiếp tục trong baseline trước khi yêu cầu sửa nghĩa vụ?
-17. **Change control:** Việc vượt quyền có được chuyển đúng quy trình và người có quyền?
-18. **Thời điểm:** Chưa thực hiện nghĩa vụ bổ sung trước khi được phép?
-19. **Quyết định:** Có văn bản/hồ sơ phù hợp và ngày hiệu lực?
-20. **Truy vết:** Baseline, Product Backlog, test và tài liệu đã được đồng bộ sau quyết định?
-21. **Bị từ chối:** Nhóm có quay về phương án hợp lệ mà không giấu nhu cầu người dùng?
+14. **Feedback class:** Defect, clarification, in-scope design, or obligation change?
+15. **Impact:** Have cost, dates, quality, data, dependencies, and acceptance been assessed?
+16. **Options:** Were in-baseline options checked before requesting contract amendments?
+17. **Change control:** Do beyond-authority items route properly to signers?
+18. **Timing:** Is out-of-scope commitment held until valid approval?
+19. **Records:** Are written approvals and effective dates properly filed?
+20. **Traceability:** Are baselines, Product Backlog, tests, and docs synced afterward?
+21. **If rejected:** Does the team return to compliant options without burying user needs?
 
-### D. Chất lượng, giao hàng và nghiệm thu
+### D. Quality, Delivery, and Acceptance
 
-22. **DoD:** Mọi phần được gọi Done có đạt tiêu chuẩn chất lượng?
-23. **An toàn:** Bảo mật, quyền tài khoản, dữ liệu và các nghĩa vụ bắt buộc được giữ?
-24. **Tích hợp:** Có kiểm thử UI/API/data và trường hợp lỗi phù hợp?
-25. **Release:** Điều kiện phát hành được phân biệt với DoD?
-26. **Nghiệm thu:** Người ký và bằng chứng theo hợp đồng đã xác định?
-27. **Thanh toán:** Không suy quyền thanh toán từ demo hoặc nhãn Done?
-28. **Mốc:** Có nhìn rủi ro đủ sớm để chuẩn bị lựa chọn?
-29. **Dự báo:** Có phân biệt mục tiêu, giả định, dự báo và cam kết?
+22. **DoD:** Does every item called Done meet full quality bars?
+23. **Safety:** Are security, account permissions, data rules, and duties preserved?
+24. **Integration:** Are UI/API/data and failure paths properly tested?
+25. **Release:** Are release criteria distinguished from DoD?
+26. **Acceptance:** Are contract signers and proof clearly defined?
+27. **Payment:** Never infer billing rights from demos or Done flags?
+28. **Milestones:** Are risks spotted early enough to prepare options?
+29. **Forecasts:** Are targets, assumptions, forecasts, and commitments separated?
 
-### E. Đo và cải tiến mối quan hệ
+### E. Measure and Improve the Relationship
 
-30. **Blocked time:** Nhóm biết phụ thuộc về kỹ thuật, quyền và hợp đồng đang gây chờ ở đâu?
-31. **Quyết định:** Thời gian CR chờ có được xem theo mức phức tạp và quyền?
-32. **Làm lại:** Có đo những sai lệch do hiểu yêu cầu muộn?
-33. **Outcome:** Giao đủ đầu ra có gắn với trải nghiệm người dùng?
-34. **Guardrail:** Tốc độ không được cải thiện bằng cách hạ DoD hoặc che lỗi?
-35. **Minh bạch:** Có thể xem trạng thái nghĩa vụ mà không biến backlog thành bureaucracy?
-36. **Phản hồi:** Người dùng, Product Owner, Developers và người quản trị hợp đồng có hiểu quyết định tiếp theo?
-37. **Cải tiến:** Nhóm có sửa được hàng chờ/phụ thuộc hợp pháp thay vì lặp lại cùng rào cản?
+30. **Blocked time:** Does the team see where tech, access, or contract waits occur?
+31. **Decisions:** Is CR turnaround reviewed by complexity and authority tier?
+32. **Rework:** Is rework from late requirement misunderstanding tracked?
+33. **Outcomes:** Do shipped deliverables connect to real user experience?
+34. **Guardrails:** Is speed never bought by dropping DoD or hiding bugs?
+35. **Transparency:** Can obligation status be tracked without turning the backlog into bureaucracy?
+36. **Alignment:** Do users, PO, Developers, and contract owners understand next steps?
+37. **Improvement:** Does the team remove lawful queues/dependencies instead of hitting the same wall repeatedly?
 
-## 33. Tổng kết: cộng tác để học nhanh, quản trị để cam kết đúng
+## 33. Summary: Collaborate to Learn Fast, Govern to Commit Responsibly
 
-Agile không chỉ phù hợp với những tổ chức có hợp đồng linh hoạt. Trong môi trường mua sắm và hợp đồng cứng, các giá trị Agile vẫn giúp đội **phát hiện rủi ro sớm, hiểu người dùng, tích hợp phần mềm thường xuyên và tránh làm lại**. Nhưng khả năng thích ứng phải được thực hiện **đúng phạm vi, đúng thẩm quyền và minh bạch với nghĩa vụ thực**.
+Agile is not limited to flexible-contract environments. Under rigid procurement and fixed contracts, Agile values still help teams **spot risks early, understand users, integrate continuously, and avoid rework**. Yet adaptation must occur **within scope, under proper authority, and transparently with real obligations**.
 
-| Cách làm dễ thất bại | Cách phối hợp có trách nhiệm |
+| Failure-Prone Approach | Responsible Collaboration |
 | --- | --- |
-| Chỉ đọc hợp đồng, không gặp người dùng đến ngày nghiệm thu | Dùng Sprint Review/prototype/khảo sát theo quyền để nhận phản hồi sớm |
-| Tự thay deliverable vì nghĩ nó có giá trị hơn | Trình tác động và xin thay đổi theo quy trình khi cần |
-| Mọi góp ý đều bị từ chối là ngoài phạm vi | Phân loại lỗi, làm rõ, cải tiến trong quyền và thay đổi nghĩa vụ |
-| PO đồng ý miệng được xem là hợp đồng đã đổi | Làm rõ quyền Product Backlog và quyền ký kết riêng |
-| Nhiều technical tasks xong được báo là hoàn tất sản phẩm | Kiểm chứng Increment theo DoD và đối chiếu nghĩa vụ |
-| Sprint Review bị coi là biên bản nghiệm thu | Phân biệt kiểm tra sản phẩm và thủ tục nghiệm thu hợp đồng |
-| Chờ mốc cuối mới kiểm thử hợp đồng tích hợp | Tạo lát cắt dọc, CI, acceptance tests và bằng chứng thường xuyên |
-| Giấu rủi ro trễ mốc hoặc lỗi để giữ quan hệ | Báo sớm bằng sự kiện, dự báo, giả định và các phương án |
-| Viết mọi quyết định vào chat rồi không theo dõi | Ghi quyền, quyết định, baseline liên quan, ngày hiệu lực và người thực hiện |
-| Coi procurement là kẻ cản trở | Cùng tìm cách giảm chờ trong các quy tắc phải tuân thủ |
-| Tối ưu số CR đóng hoặc số story points | Đo thời gian ra quyết định, chất lượng, rủi ro và outcome người dùng |
-| Hạ DoD hoặc bỏ an toàn để kịp nghiệm thu | Giữ chất lượng và đưa những đánh đổi không còn khả thi lên đúng thẩm quyền |
+| Read contract only; meet users at final acceptance | Use permitted Sprint Reviews/prototypes/surveys for early feedback |
+| Swap deliverables unilaterally because they feel better | Present impact and request formal amendments when needed |
+| Reject every comment as out of scope | Separate defects, clarifications, in-bounds tweaks, and scope shifts |
+| Treat PO verbal agreement as a contract amendment | Keep Product Backlog authority distinct from legal signing power |
+| Report finished tech tasks as a complete product | Verify Increments via DoD and map against obligations |
+| Treat Sprint Review as formal acceptance | Distinguish product inspection from contractual acceptance |
+| Wait until final milestone for integration tests | Deliver vertical slices, CI, acceptance tests, and continuous proof |
+| Hide schedule or defect risks to keep peace | Escalate early with facts, forecasts, assumptions, and options |
+| Drop decisions in chat and forget them | Record authority, decision, baseline link, effective date, and owner |
+| Treat procurement as the enemy | Partner to cut queues within mandatory rules |
+| Optimize CR count or story points | Track decision latency, quality, risk, and user outcomes |
+| Cut DoD or safety to hit acceptance | Protect quality; escalate unfeasible trade-offs to authorities |
 
-**Ghi nhớ:** Vòng làm việc hữu ích là **Lắng nghe khách hàng → Quan sát hành vi thực → Làm rõ nhu cầu và nghĩa vụ → Phân loại thay đổi theo phạm vi/quyền → Giao phần giá trị nhỏ đạt DoD → Thu phản hồi và bằng chứng → Quyết định/điều chỉnh hợp lệ → Tiếp tục cải tiến**. Trong **AGILE_DEVELOPMENT**, Scrum giữ Product Goal, Product Backlog, Sprint Goal và Increment/DoD rõ ràng; Kanban giúp nhìn WIP và hàng chờ quyết định; XP hỗ trợ kiểm thử, tích hợp và refactoring để sửa sớm; Lean giúp giảm làm lại và bàn giao không tạo giá trị. **Cộng tác với khách hàng không có nghĩa bỏ thương lượng hoặc thủ tục hợp đồng; nó có nghĩa dùng hiểu biết chung và bằng chứng để các bên đưa ra cam kết đúng, thay đổi có thẩm quyền và giao sản phẩm đáng tin cậy.**
+**Remember:** A productive loop is **Listen to customers → Observe real behavior → Clarify needs and obligations → Classify changes by scope/authority → Deliver small DoD-compliant value slices → Gather feedback and evidence → Decide/adapt lawfully → Keep improving**. Within **AGILE_DEVELOPMENT**, Scrum keeps Product Goal, Product Backlog, Sprint Goal, and Increment/DoD crisp; Kanban exposes WIP and decision queues; XP drives testing, integration, and refactoring for safe fixes; Lean cuts rework and non-value handoffs. **Customer collaboration does not mean skipping negotiation or contract procedures; it means using shared understanding and evidence so all sides make sound commitments, authorized changes, and trustworthy software.**

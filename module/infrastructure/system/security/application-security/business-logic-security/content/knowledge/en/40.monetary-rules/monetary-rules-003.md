@@ -1,49 +1,49 @@
 # Credit authorization
 
-## 1. Credit authorization bảo vệ quyết định nào?
+## 1. Which decision does credit authorization protect?
 
-Trong chương **Monetary Rules** của module **Business Logic Security**, credit authorization là quyết định phía máy chủ cho phép một nghĩa vụ thanh toán cụ thể sử dụng một phần hạn mức tín dụng, kèm điều kiện về chủ thể, số tiền, tiền tệ, thời hạn và trạng thái nghiệp vụ.
+In the **Monetary Rules** chapter of the **Business Logic Security** module, credit authorization is the server-side decision permitting a specific payment obligation to consume a portion of a credit limit, subject to conditions on principal, amount, currency, expiration, and business state.
 
-Ví dụ: nhà cung cấp cho doanh nghiệp A mua hàng trả sau với hạn mức 100 triệu VND. Khi A đặt đơn hàng 30 triệu VND, hệ thống cần xác định:
+For example: a supplier grants company A a post-paid trade credit limit of 100 million VND. When A places a 30 million VND order, the system must determine:
 
-- Người thao tác có quyền mua trả sau cho đúng doanh nghiệp và đúng đơn hàng hay không.
-- Giá cuối cùng có được tính từ dữ liệu tin cậy và đã qua phê duyệt bắt buộc hay chưa.
-- Sau khi tính cả công nợ và các khoản đang giữ chỗ, doanh nghiệp còn đủ hạn mức hay không.
-- Quyết định này có bị dùng lại cho đơn khác, số tiền khác hoặc sau khi hết hạn hay không.
-- Gửi lại yêu cầu hoặc chạy đồng thời có làm giữ chỗ hay ghi nợ nhiều lần hay không.
+- Whether the actor is authorized to purchase on credit for that exact company and that exact order.
+- Whether the final price was computed from trusted data and passed mandatory approvals.
+- After accounting for outstanding debt and existing holds, whether the company still has sufficient available credit.
+- Whether this decision can be reused for another order, a different amount, or after expiration.
+- Whether retrying the request or running concurrent requests causes multiple holds or debits.
 
-Một API chỉ kiểm tra người dùng đã đăng nhập và số tiền lớn hơn 0 vẫn có thể cho phép lạm dụng nghiệp vụ. Bài học tập trung vào các bất biến, quyền theo đối tượng, state machine, transaction và idempotency để bảo vệ quyết định tài chính này.
+An API that only checks whether the user is authenticated and the amount is greater than 0 can still allow business abuse. This lesson focuses on invariants, object-level authorization, state machines, transactions, and idempotency to protect this financial decision.
 
-### 1.1. Phân biệt các khái niệm gần nhau
+### 1.1. Distinguishing related concepts
 
-| Khái niệm | Câu hỏi được trả lời | Kết quả điển hình |
+| Concept | Question answered | Typical outcome |
 | --- | --- | --- |
-| Authentication | Ai đang gửi yêu cầu? | Xác định người dùng hoặc dịch vụ |
-| Object authorization | Chủ thể này được thao tác trên tài khoản, đơn hàng nào? | Cho phép hoặc từ chối truy cập đối tượng |
-| Credit approval | Ai được cấp hoặc thay đổi hạn mức, theo quy trình nào? | Hạn mức được phê duyệt |
-| Credit authorization | Nghĩa vụ này được sử dụng bao nhiêu hạn mức vào lúc này? | Một khoản giữ chỗ có ràng buộc |
-| Capture trong mô hình nội bộ | Khi đủ điều kiện, chuyển bao nhiêu tiền đã giữ thành công nợ? | Tăng công nợ, giảm khoản giữ |
-| Release | Phần giữ chỗ nào được giải phóng? | Giảm khoản giữ, chưa thu hồi công nợ đã ghi |
-| Repayment | Khoản trả nợ hợp lệ nào được ghi nhận? | Giảm công nợ theo quy tắc kế toán của sản phẩm |
+| Authentication | Who is sending the request? | Identifies the user or service |
+| Object authorization | Which accounts or orders may this principal operate on? | Allows or denies access to the object |
+| Credit approval | Who may grant or change a credit limit, and by what workflow? | Credit limit is approved |
+| Credit authorization | How much credit may this obligation use right now? | A bound reservation/hold |
+| Capture in the internal model | When eligible, how much of the held amount becomes outstanding debt? | Increases outstanding debt, decreases holds |
+| Release | Which reserved portion is released? | Decreases holds, does not reverse already posted debt |
+| Repayment | Which valid debt repayment is recorded? | Reduces outstanding debt per product accounting rules |
 
-Trong thanh toán thẻ, authorization thường giữ một khoản trên phương thức thanh toán để capture sau; thời hạn và khả năng capture phụ thuộc nhà cung cấp, mạng thẻ và loại giao dịch. Giữ chỗ chưa đồng nghĩa đã nhận tiền về tài khoản. Xem [tài liệu Stripe về tách authorization và capture](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method).
+In card payments, an authorization typically places a hold on a payment method for later capture; expiration and capture rules depend on the provider, card network, and transaction type. Placing a hold does not mean money has been received into the account. See [Stripe documentation on placing a hold on a payment method](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method).
 
-Bài này dùng mô hình **hạn mức mua trả sau nội bộ** để giải thích các bất biến. Từ “capture” trong ví dụ nghĩa là chuyển khoản giữ sang công nợ; không tự động có nghĩa là thẻ đã được thu tiền hoặc tiền đã quyết toán.
+This lesson uses an **internal post-paid credit limit** model to explain the invariants. The word "capture" in the example means converting a hold into outstanding debt; it does not automatically mean a card was charged or funds were settled.
 
-Việc cộng điểm thưởng, phát hành store credit hoặc hoàn tiền cũng cần authorization, nhưng không được trộn các loại số dư đó vào hạn mức mua trả sau nếu sản phẩm chưa định nghĩa rõ quy tắc chuyển đổi.
+Adding loyalty points, issuing store credit, or processing refunds also require authorization, but never mix those balance types into a trade credit limit unless the product explicitly defines conversion rules.
 
-## 2. Xác định bất biến trước khi thiết kế API
+## 2. Defining invariants before designing APIs
 
-### 2.1. Hạn mức khả dụng phải tính cả khoản giữ
+### 2.1. Available credit must include holds
 
-Với một tài khoản và một loại tiền:
+For one account and one currency:
 
-- **L**: hạn mức đã được phê duyệt, còn hiệu lực.
-- **D**: công nợ đang chiếm hạn mức.
-- **R**: tổng số tiền còn được giữ bởi các authorization chưa kết thúc.
-- **A**: hạn mức khả dụng để cấp authorization mới.
+- **L**: approved, currently active credit limit.
+- **D**: outstanding debt consuming the limit.
+- **R**: total amount still reserved by non-terminal authorizations.
+- **A**: available credit for issuing new authorizations.
 
-Công thức của mô hình:
+Model formulas:
 
 ~~~text
 A = L - D - R
@@ -54,22 +54,22 @@ R >= 0
 D + R <= L
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-L = 100.000.000 VND
-D =  50.000.000 VND
-R =  20.000.000 VND
-A =  30.000.000 VND
+L = 100,000,000 VND
+D =  50,000,000 VND
+R =  20,000,000 VND
+A =  30,000,000 VND
 ~~~
 
-Yêu cầu 40 triệu phải bị từ chối, dù chỉ nhìn công nợ sẽ thấy còn 50 triệu.
+A request for 40 million must be rejected, even though looking solely at outstanding debt shows 50 million remaining.
 
-Trong mô hình bài học, việc giảm hạn mức xuống dưới D + R bị từ chối. Nếu sản phẩm cho phép tài khoản vượt hạn mức sau khi điều chỉnh chính sách, cần mô hình hóa riêng trạng thái đó, chặn cấp thêm và định nghĩa cách xử lý các nghĩa vụ hiện hữu; không âm thầm bỏ bất biến.
+In this lesson's model, reducing a limit below D + R is rejected. If a product allows an account to go over-limit after a policy adjustment, model that state explicitly, block new credit issuance, and define how existing obligations are handled; never silently drop the invariant.
 
-### 2.2. Một authorization phải gắn với một phạm vi xác định
+### 2.2. An authorization must bind to a specific scope
 
-Authorization không phải một cờ `approved = true` có thể gắn vào bất kỳ giao dịch nào. Nó phải liên kết ít nhất với:
+An authorization is not an `approved = true` flag attachable to any transaction. It must bind at least to:
 
 ~~~text
 tenant
@@ -84,64 +84,64 @@ expiry
 current state
 ~~~
 
-**Payment obligation** là nghĩa vụ thanh toán do máy chủ định danh, chẳng hạn khoản phải trả của một phiên bản đơn hàng. Hai yêu cầu HTTP khác nhau vẫn có thể đang cố thực hiện cùng một nghĩa vụ.
+A **payment obligation** is a server-identified payable obligation, such as the amount owed for one version of an order. Two different HTTP requests may still be attempting to fulfill the same obligation.
 
-Các bất biến bổ sung:
+Additional invariants:
 
-1. Tài khoản, đơn hàng và nghĩa vụ phải thuộc cùng tenant và có quan hệ nghiệp vụ hợp lệ.
-2. Số tiền được giữ phải bằng số tiền máy chủ tính cho phạm vi đã phê duyệt.
-3. Một nghĩa vụ chưa được thanh toán chỉ có tối đa một authorization đang giữ chỗ theo chính sách của bài.
-4. Tổng capture không vượt số tiền đã được giữ hợp lệ.
-5. Một nghĩa vụ chỉ được ghi công nợ một lần trong mô hình capture một lần.
-6. Release không được giải phóng lại phần đã capture hoặc đã giải phóng.
-7. Mọi thay đổi phải để lại dấu vết liên kết được với quyết định và nghĩa vụ gốc.
-8. Phản hồi thành công chỉ được trả sau khi các thay đổi liên quan đã commit.
+1. Account, order, and obligation must belong to the same tenant and have valid business relationships.
+2. The held amount must equal the server-calculated amount for the approved scope.
+3. An unpaid obligation has at most one active holding authorization under this lesson's policy.
+4. Total captured must not exceed the validly held amount.
+5. One obligation is posted to debt only once under the single-capture model.
+6. Release must never re-release an already captured or already released portion.
+7. Every change must leave a trail linking back to the decision and original obligation.
+8. A success response is returned only after relevant changes have committed.
 
-Một sản phẩm hỗ trợ giao hàng nhiều đợt có thể chia thành nhiều nghĩa vụ hoặc hỗ trợ nhiều lần capture. Cần chọn rõ mô hình; không để client tự biến một khoản thanh toán thành nhiều nghĩa vụ để vượt kiểm soát.
+A product supporting split shipments may divide an order into multiple obligations or support multiple captures. Choose the model explicitly; never let the client split one payment into multiple obligations to bypass controls.
 
-## 3. Ví dụ lạm dụng: hai đơn cùng tiêu một hạn mức
+## 3. Abuse example: two orders spending the same credit limit
 
-Giả sử:
+Suppose:
 
 ~~~text
-L = 100 triệu
-D = 70 triệu
+L = 100 million
+D = 70 million
 R = 0
-A = 30 triệu
+A = 30 million
 ~~~
 
-Hai yêu cầu, mỗi yêu cầu 20 triệu, đến gần như đồng thời:
+Two requests, each for 20 million, arrive nearly concurrently:
 
-| Thời điểm | Yêu cầu X | Yêu cầu Y |
+| Time | Request X | Request Y |
 | --- | --- | --- |
-| T1 | Đọc A = 30 triệu | |
-| T2 | | Đọc A = 30 triệu |
-| T3 | Thấy đủ hạn mức | |
-| T4 | | Thấy đủ hạn mức |
-| T5 | Tạo khoản giữ 20 triệu | |
-| T6 | | Tạo khoản giữ 20 triệu |
+| T1 | Reads A = 30 million | |
+| T2 | | Reads A = 30 million |
+| T3 | Sees sufficient credit | |
+| T4 | | Sees sufficient credit |
+| T5 | Creates 20 million hold | |
+| T6 | | Creates 20 million hold |
 
-Nếu cả hai thành công, D + R = 110 triệu. Mỗi yêu cầu riêng lẻ đều vượt qua validation, nhưng tổng thể đã vi phạm hạn mức.
+If both succeed, D + R = 110 million. Each request individually passed validation, yet together they violated the credit limit.
 
-Mẫu code dễ mắc lỗi:
+Vulnerable code pattern:
 
 ~~~java
-// Ví dụ cố ý không an toàn.
+// Intentionally unsafe example.
 if (account.availableMinor() >= requestedMinor) {
     authorizations.insert(account.id(), requestedMinor);
     account.increaseReserved(requestedMinor);
 }
 ~~~
 
-Vấn đề nằm ở khoảng trống giữa đọc, quyết định và ghi. Chỉ thêm `@Transactional` chưa đủ nếu các transaction vẫn quyết định trên dữ liệu đọc không được bảo vệ phù hợp.
+The flaw lies in the gap between read, decision, and write. Merely adding `@Transactional` is insufficient if transactions still decide based on unprotected reads.
 
-Idempotency cũng chưa giải quyết trường hợp này: X và Y có thể là hai đơn khác nhau với hai key hợp lệ. Cần bảo vệ việc phân bổ hạn mức dùng chung.
+Idempotency does not solve this case either: X and Y can be two different orders with two valid keys. Allocation of the shared credit limit must be protected.
 
-## 4. Chọn dữ liệu tin cậy và kiểm tra quyền theo đối tượng
+## 4. Choosing trusted data and checking object-level authorization
 
-### 4.1. Client yêu cầu hành động, máy chủ quyết định điều kiện
+### 4.1. The client requests the action; the server decides conditions
 
-Một request có thể có dạng:
+A request may look like:
 
 ~~~http
 POST /orders/ord-842/credit-authorizations
@@ -154,9 +154,9 @@ Content-Type: application/json
 }
 ~~~
 
-Máy chủ lấy tenant và principal từ ngữ cảnh xác thực, tải đơn hàng trong phạm vi được phép, xác định tài khoản tín dụng đã liên kết và tính lại số tiền. Nếu sản phẩm cho phép chọn tài khoản, tài khoản được chọn vẫn phải qua kiểm tra quyền và quan hệ với bên mua.
+The server extracts tenant and principal from the verified authentication context, loads the order within allowed scope, resolves the linked credit account, and recalculates the amount. If the product lets users choose an account, the chosen account must still pass authorization and buyer-relationship checks.
 
-Không nhận các trường sau làm bằng chứng:
+Never accept the following fields as proof:
 
 ~~~json
 {
@@ -168,124 +168,124 @@ Không nhận các trường sau làm bằng chứng:
 }
 ~~~
 
-Nếu API có nhận `amount` để client xác nhận số tiền đang hiển thị, máy chủ chỉ dùng nó để phát hiện lệch giá hoặc phiên bản. Giá trị đó không thay thế phép tính giá phía máy chủ.
+If the API accepts `amount` so the client confirms the displayed total, the server uses it only to detect price or version drift. That value never replaces server-side pricing calculation.
 
-Tổng tiền phải xét đúng số lượng, đơn giá, khuyến mãi, thuế, phí vận chuyển và quy tắc làm tròn của sản phẩm. Khi giá hoặc điều kiện liên quan đổi, authorization cũ không được tự động mở rộng theo.
+The total must account accurately for quantity, unit price, promotions, taxes, shipping fees, and product rounding rules. When prices or related terms change, an older authorization must not automatically expand to match.
 
-### 4.2. Quyền phải bao phủ toàn bộ chuỗi đối tượng
+### 4.2. Authorization must cover the full object chain
 
-Kiểm tra vai trò “BUYER” là chưa đủ. Cần kiểm tra quan hệ:
+Checking only the `"BUYER"` role is insufficient. Verify the full chain:
 
 ~~~text
 principal
-  -> được mua cho doanh nghiệp A
-  -> thuộc tenant T
-  -> được thao tác đơn O của doanh nghiệp A
-  -> đơn O sử dụng tài khoản tín dụng C được phép
-  -> được yêu cầu credit authorization
+  -> permitted to purchase for company A
+  -> belongs to tenant T
+  -> permitted to operate on order O of company A
+  -> order O uses permitted credit account C
+  -> permitted to request credit authorization
 ~~~
 
-Với capture, principal có thể là dịch vụ giao hàng nội bộ. Khi đó vẫn cần quyền dịch vụ, phạm vi tenant, liên kết nghĩa vụ và bằng chứng đơn đã đạt trạng thái cho phép ghi nợ. Một header tự khai `X-Internal: true` không tạo ra quyền.
+For capture, the principal might be an internal fulfillment service. Even then, service permissions, tenant scope, obligation linkage, and evidence that the order reached a debitable state are still required. A self-declared `X-Internal: true` header does not grant permission.
 
-Một authorization ID khó đoán chỉ giảm khả năng dò tìm. Nó không thay cho kiểm tra quyền khi đọc, capture, hủy hoặc trả lại kết quả idempotency.
+An unguessable authorization ID only reduces enumeration risk. It does not replace authorization checks on reads, captures, cancellations, or idempotency replay.
 
-### 4.3. Phê duyệt phải khớp với dữ liệu được thực thi
+### 4.3. Approval must match executed data
 
-Ví dụ chính sách yêu cầu đơn trên 20 triệu được quản lý phê duyệt. Bản phê duyệt cần gắn với phiên bản đơn, số tiền, tiền tệ và điều kiện quan trọng.
+For example, policy requires orders above 20 million to be approved by a manager. The approval record must bind to the order version, amount, currency, and key terms.
 
-Nếu người dùng được duyệt đơn 19 triệu rồi đổi số lượng thành 29 triệu, hệ thống phải đánh giá lại điều kiện phê duyệt. Khi cần nguyên tắc người tạo và người duyệt độc lập, máy chủ phải kiểm tra hai chủ thể thực sự khác nhau và người duyệt có thẩm quyền tương ứng.
+If a user gets a 19 million order approved and then changes quantity to 29 million, the system must re-evaluate approval requirements. When maker-checker independence is required, the server must verify that the two principals are genuinely distinct and the approver holds appropriate authority.
 
-Khuyến nghị gắn quyết định với dữ liệu giao dịch và kiểm tra trước thực thi cũng xuất hiện trong [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Cách liên kết tài khoản, nghĩa vụ và hạn mức ở đây là thiết kế minh họa cho bài học.
+Recommendations to bind authorization decisions to transaction data and verify prior to execution also appear in [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). How accounts, obligations, and limits are linked here is an illustrative design for this lesson.
 
-## 5. State machine: được làm gì sau khi giữ chỗ?
+## 5. State machine: what is allowed after placing a hold?
 
-Bài học chọn **capture một lần, có thể ít hơn số tiền đã giữ; phần còn lại được giải phóng ngay**.
+This lesson chooses **single capture, optionally less than the held amount, with any remainder released immediately**.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: Đủ quyền, đủ hạn mức, tạo khoản giữ
-    HELD --> CAPTURED: Ghi nợ một lần và giải phóng phần dư
-    HELD --> CANCELLED: Hủy hợp lệ, giải phóng toàn bộ
-    HELD --> EXPIRED: Hết hạn, giải phóng toàn bộ
+    [*] --> HELD: Authorized, sufficient credit, hold created
+    HELD --> CAPTURED: Single debit and release remainder
+    HELD --> CANCELLED: Valid cancel, release full hold
+    HELD --> EXPIRED: Expired, release full hold
     CAPTURED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Yêu cầu bị từ chối không tạo khoản giữ. Kết quả từ chối có thể được lưu trong bản ghi thao tác để xử lý retry nhất quán.
+A declined request creates no hold. The declined outcome can be stored in an operation record to handle retries consistently.
 
-### 5.1. Tác động tiền tệ của từng chuyển trạng thái
+### 5.1. Monetary impact of each state transition
 
-Gọi **h** là số tiền giữ ban đầu và **c** là số tiền capture:
+Let **h** be the initial held amount and **c** be the captured amount:
 
-| Hành động | Điều kiện chính | Thay đổi tài khoản | Kết quả authorization |
+| Action | Key condition | Account change | Authorization outcome |
 | --- | --- | --- | --- |
-| Authorize h | h > 0, đủ A, quyền và phê duyệt hợp lệ | R tăng h | HELD |
-| Capture c | HELD, chưa hết hạn, 0 < c <= h, nghĩa vụ được thực thi | R giảm h; D tăng c | CAPTURED; giải phóng h - c |
-| Cancel | HELD, người gọi có quyền hủy | R giảm h | CANCELLED |
-| Expire | HELD, thời hạn đã đến | R giảm h | EXPIRED |
-| Retry một hành động đã hoàn tất | Khớp thao tác và quyền hiện tại cho phép xem kết quả | Không thay đổi lần nữa | Trả kết quả đã ghi |
+| Authorize h | h > 0, sufficient A, valid permissions & approval | R increases by h | HELD |
+| Capture c | HELD, unexpired, 0 < c <= h, obligation fulfilled | R decreases by h; D increases by c | CAPTURED; releases h - c |
+| Cancel | HELD, caller has cancel permission | R decreases by h | CANCELLED |
+| Expire | HELD, deadline reached | R decreases by h | EXPIRED |
+| Retry completed action | Matches operation and current read permission | No repeated change | Returns recorded result |
 
-Sau khi giữ 20 triệu, capture 15 triệu:
+After holding 20 million and capturing 15 million:
 
 ~~~text
-Trước capture: D = 70, R = 20, A = 10 triệu
-Sau capture:   D = 85, R =  0, A = 15 triệu
+Before capture: D = 70, R = 20, A = 10 million
+After capture:  D = 85, R =  0, A = 15 million
 ~~~
 
-Không được vừa tăng D thêm 15 triệu vừa giữ nguyên R = 20 triệu. Cũng không được giải phóng 20 triệu rồi cộng thêm 15 triệu vào hạn mức, vì phần công nợ vẫn đang chiếm hạn mức.
+Never increase D by 15 million while leaving R = 20 million. Nor should you release 20 million and add 15 million back to available credit, because the outstanding debt still consumes the limit.
 
-### 5.2. Bất biến bảo toàn của một authorization
+### 5.2. Conservation invariant of an authorization
 
-Lưu riêng:
+Track separately:
 
 ~~~text
 authorized = captured + released + remaining
 ~~~
 
-- Khi HELD: captured = 0, released = 0, remaining = authorized.
-- Khi CAPTURED: captured > 0, released = authorized - captured, remaining = 0.
-- Khi CANCELLED hoặc EXPIRED: captured = 0, released = authorized, remaining = 0.
+- When HELD: captured = 0, released = 0, remaining = authorized.
+- When CAPTURED: captured > 0, released = authorized - captured, remaining = 0.
+- When CANCELLED or EXPIRED: captured = 0, released = authorized, remaining = 0.
 
-Đồng thời:
+At the same time:
 
 ~~~text
-account.reserved = tổng remaining của các authorization thuộc tài khoản
+account.reserved = sum of remaining across authorizations of the account
 ~~~
 
-Đây là bất biến liên bản ghi; một `CHECK` trên một dòng tài khoản không tự chứng minh được nó.
+This is a cross-record invariant; a single-row `CHECK` on the account table cannot prove it alone.
 
-Ở mô hình nhiều lần capture, phải bổ sung trạng thái và phép tính cho phần còn lại, định danh từng đợt, kiểm soát tổng đã capture và quy tắc đóng cuối cùng. Không áp dụng nguyên xi thuật toán giải phóng toàn bộ h của bài này.
+In a multi-capture model, you must add states and calculations for remaining balance, per-capture identifiers, total captured enforcement, and final close rules. Do not apply this lesson's full-h-release logic verbatim.
 
-### 5.3. Hết hạn phải kiểm tra lúc thực thi
+### 5.3. Expiration must be checked at execution time
 
-Điều kiện capture gồm:
+Capture conditions include:
 
 ~~~text
 state == HELD
 authoritativeNow < expiresAt
 ~~~
 
-Job hết hạn chỉ là cơ chế giải phóng khoản giữ. Job chưa chạy không làm authorization hết hạn trở nên hợp lệ.
+An expiration job is merely a cleanup mechanism to release holds. A job that has not run yet does not make an expired authorization valid.
 
-Nên chọn một nguồn thời gian phía máy chủ có thẩm quyền và lấy mốc thời gian quyết định sau khi có khóa cần thiết. Nếu transaction chờ khóa lâu, timestamp lấy từ đầu request có thể đã cũ. Không dùng giờ client; khi dùng thời gian database, cần hiểu hàm thời gian đang phản ánh đầu transaction hay thời điểm thực tế.
+Choose an authoritative server-side time source and take the decision timestamp after acquiring necessary locks. If a transaction waited long on a lock, a timestamp taken at request start may be stale. Never use client time; when using database time, understand whether the function reflects transaction start time or real wall-clock time.
 
-Capture và expire cùng đến phải tranh chấp trên cùng dữ liệu bảo vệ, để chỉ một chuyển trạng thái kết thúc có hiệu lực.
+Concurrent capture and expiration must contend on the same protected record so only one terminal transition takes effect.
 
-## 6. Biểu diễn tiền và dữ liệu miền
+## 6. Money representation and domain validation
 
-Trong ví dụ VND, số tiền được lưu bằng số nguyên theo đơn vị đồng. Với tiền tệ khác, dùng quy ước minor unit đã được cấu hình và kiểm tra; không mặc định mọi loại tiền có hai chữ số thập phân.
+In the VND example, amounts are stored as integers in whole dong. For other currencies, use configured and validated minor unit conventions; never assume every currency has two decimal places.
 
-Các nguyên tắc:
+Principles:
 
-- Không dùng `float` hoặc `double` làm giá trị tiền tệ có thẩm quyền.
-- Mỗi Money gồm amount và currency; không cộng hoặc so sánh trực tiếp hai loại tiền.
-- Nếu dùng `BigDecimal`, tạo từ chuỗi hoặc dữ liệu thập phân chính xác, quy định scale và thời điểm làm tròn.
-- Nếu dùng `long`, đặt giới hạn nghiệp vụ và kiểm tra tràn số khi cộng, trừ, nhân.
-- Số tiền authorize/capture phải dương; hoàn nợ là thao tác riêng, không dùng capture âm.
-- Lưu phiên bản quy tắc giá để truy vết vì sao số tiền được quyết định như vậy.
+- Never use `float` or `double` as authoritative monetary values.
+- Every Money value pairs amount and currency; never add or compare two different currencies directly.
+- If using `BigDecimal`, construct from strings or exact decimals, and specify scale and rounding points.
+- If using `long`, enforce business bounds and check for overflow on addition, subtraction, and multiplication.
+- Authorize/capture amounts must be positive; debt refunds are a separate operation, never a negative capture.
+- Store the pricing rule version to trace why the amount was determined as it was.
 
-Một kiểu dữ liệu nhỏ cho ví dụ VND:
+A small value type for the VND example:
 
 ~~~java
 record VndAmount(long minor) {
@@ -297,15 +297,15 @@ record VndAmount(long minor) {
 }
 ~~~
 
-Giới hạn một nghìn tỷ ở đây là giả định kỹ thuật của ví dụ, không phải quy định chung. Kiểu dữ liệu này không đủ cho phép trừ số dư hoặc số tiền bằng 0; các giá trị miền khác cần validation tương ứng.
+The one-trillion cap here is an engineering assumption for the example, not a universal rule. This type is insufficient for subtracting balances or representing zero; other domain values need matching validation.
 
-Trong hệ thống nhiều tiền tệ, tỷ giá và phiên bản tỷ giá phải thuộc quyết định phía máy chủ. Không dùng tổng các con số khác currency để xác định hạn mức chung.
+In multi-currency systems, exchange rates and rate versions must be server-determined decisions. Never sum numbers across different currencies to evaluate a shared credit limit.
 
-## 7. Bảo vệ ở database và trong transaction
+## 7. Protection at the database and transaction layers
 
-### 7.1. Phác thảo bảng hạn mức và authorization
+### 7.1. Sketch of credit limit and authorization tables
 
-Đoạn PostgreSQL dưới đây minh họa các ràng buộc chính, chưa phải toàn bộ schema sản phẩm:
+The PostgreSQL snippet below illustrates key constraints, not a complete production schema:
 
 ~~~sql
 CREATE TABLE credit_account (
@@ -364,15 +364,15 @@ CREATE UNIQUE INDEX one_held_authorization_per_obligation
     WHERE state = 'HELD';
 ~~~
 
-Cần bổ sung khóa ngoại tới đơn và nghĩa vụ, đồng thời đảm bảo nghĩa vụ ràng buộc đúng tài khoản, currency và phiên bản đơn. UUID tồn tại ở một bảng chưa đủ chứng minh quan hệ nghiệp vụ.
+Add foreign keys to orders and obligations, and ensure the obligation binds to the right account, currency, and order version. A UUID merely existing in another table does not prove a valid business relationship.
 
-Index trên chỉ ngăn hai dòng HELD cùng nghĩa vụ. Nó không ngăn tạo authorization mới sau khi nghĩa vụ đã CAPTURED. Vì vậy, transaction còn phải khóa nghĩa vụ, kiểm tra nó chưa hoàn tất và bảo vệ bản ghi capture bằng unique key theo nghĩa vụ.
+The index above only prevents two HELD rows for the same obligation. It does not prevent creating a new authorization after the obligation is already CAPTURED. Therefore, the transaction must also lock the obligation, verify it is not yet completed, and protect the capture record with a unique key per obligation.
 
-Khi authorization hết hạn nhưng vẫn HELD, cần chuyển trạng thái và giải phóng khoản giữ trong transaction trước khi tạo lần giữ mới. `attempt_no` do máy chủ cấp; client không được tự tăng để mở nhiều khoản giữ.
+When an authorization has expired but is still HELD, transition its state and release the hold inside the transaction before creating a new hold. `attempt_no` is assigned by the server; clients must never increment it to open multiple holds.
 
-### 7.2. Chọn một điểm tuần tự hóa cho hạn mức
+### 7.2. Choosing a serialization point for the credit limit
 
-Một cách dễ giải thích là khóa dòng tài khoản trước khi đọc số liệu dùng để quyết định:
+One easy-to-reason-about approach is locking the account row before reading decision figures:
 
 ~~~sql
 BEGIN;
@@ -383,18 +383,18 @@ WHERE tenant_id = :tenant_id
   AND account_id = :account_id
 FOR UPDATE;
 
--- Khóa nghĩa vụ liên quan, kiểm tra quyền, phiên bản và phê duyệt.
--- Kiểm tra amount > 0 và amount <= limit - outstanding - reserved.
--- Tăng reserved, tạo authorization, ghi kết quả thao tác và outbox.
+-- Lock the related obligation, verify permissions, version, and approval.
+-- Verify amount > 0 and amount <= limit - outstanding - reserved.
+-- Increase reserved, insert authorization, record operation result and outbox.
 
 COMMIT;
 ~~~
 
-Trong PostgreSQL, khóa dòng `FOR UPDATE` ngăn các thao tác ghi/khóa xung đột trên dòng đó cho tới khi transaction kết thúc. Nó không tự khóa toàn bộ quan hệ nghiệp vụ; mọi luồng cấp hạn mức phải dùng cùng cơ chế bảo vệ. Xem [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+In PostgreSQL, a `FOR UPDATE` row lock blocks conflicting writes/locks on that row until the transaction finishes. It does not automatically lock all business relationships; every credit-allocation flow must use the same protection mechanism. See [PostgreSQL: Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Với ví dụ hai yêu cầu 20 triệu, yêu cầu thứ hai phải quyết định sau khi yêu cầu thứ nhất commit: A khi đó chỉ còn 10 triệu.
+In the two 20-million requests example, the second request must decide after the first commits: A is then only 10 million.
 
-Một phương án khác là cập nhật có điều kiện:
+Another option is a conditional update:
 
 ~~~sql
 UPDATE credit_account
@@ -409,37 +409,37 @@ WHERE tenant_id = :tenant_id
 RETURNING account_id;
 ~~~
 
-Không trả dòng nào nghĩa là chưa cấp được hạn mức. Không được tiếp tục tạo authorization như thể thành công. Cập nhật này và việc tạo authorization phải ở cùng transaction; nếu insert hoặc ghi nghĩa vụ thất bại, toàn bộ thay đổi phải rollback.
+Zero rows returned means credit was not granted. Never proceed to create the authorization as if it succeeded. This update and creating the authorization must be in the same transaction; if inserting or recording the obligation fails, all changes must roll back.
 
-### 7.3. Phạm vi transaction phải bao phủ toàn bộ quyết định
+### 7.3. Transaction scope must cover the entire decision
 
-Một transaction authorize thành công cần ghi nguyên tử:
+A successful authorize transaction must atomically record:
 
-1. Kiểm tra dữ liệu quyết định đã được bảo vệ khỏi thay đổi xung đột.
-2. Tăng tổng khoản giữ của tài khoản.
-3. Tạo authorization gắn đúng nghĩa vụ và phiên bản.
-4. Ghi sự kiện hoặc bản ghi biến động để truy vết khoản giữ.
-5. Lưu kết quả idempotency.
-6. Tạo outbox event nếu cần phát thông báo ra ngoài.
+1. Verification that decision data is protected against conflicting changes.
+2. Incrementing the account's total reserved amount.
+3. Creating the authorization bound to the exact obligation and version.
+4. Recording a movement or event to trace the hold.
+5. Storing the idempotency result.
+6. Creating an outbox event if external notifications must be emitted.
 
-Nếu mọi thao tác có cùng idempotency scope, quy ước thứ tự bảo vệ có thể là:
+If all operations share an idempotency scope, a protection ordering convention can be:
 
 ~~~text
 idempotency operation -> credit account -> payment obligation -> authorization
 ~~~
 
-Các luồng cancel, capture, expire và thay đổi hạn mức phải tuân thủ thứ tự tương thích. Khi cần nhiều tài khoản, khóa theo thứ tự ID ổn định để giảm khả năng deadlock.
+Cancel, capture, expire, and credit-limit change flows must follow a compatible order. When multiple accounts are involved, lock in a stable ID order to reduce deadlocks.
 
-Không gọi dịch vụ mạng chậm trong transaction đang giữ khóa tiền tệ. Lỗi deadlock hoặc serialization cần rollback và retry có giới hạn ở cấp toàn bộ thao tác, giữ nguyên định danh nghiệp vụ.
+Never call slow network services inside a transaction holding monetary locks. Deadlock or serialization failures require rolling back and bounded retrying of the whole operation while preserving the business identifier.
 
-## 8. Phác thảo service Java: authorize có kiểm soát
+## 8. Java service sketch: controlled authorize
 
-Đây là mã giả Java theo phong cách service; các repository và policy thể hiện hợp đồng cần triển khai, không phải một ứng dụng có thể biên dịch ngay.
+This is service-style Java pseudocode; repositories and policies represent contracts to implement, not a directly compilable application.
 
 ~~~java
 @Transactional
 public AuthorizationResult authorize(Principal principal, AuthorizeCommand cmd) {
-    // Lookup này phải được giới hạn tenant và không tạo quyền từ ID client gửi.
+    // This lookup must be tenant-scoped and never derive rights from client-supplied IDs.
     OrderRef ref = orders.findAccessibleRef(principal, cmd.orderId());
     permissions.requireCreditAuthorization(principal, ref);
 
@@ -451,7 +451,7 @@ public AuthorizationResult authorize(Principal principal, AuthorizeCommand cmd) 
         cmd.paymentMethod()
     );
 
-    // Claim có unique constraint; request trùng đồng thời phải chờ hoặc retry.
+    // Claim has a unique constraint; concurrent duplicate requests must wait or retry.
     OperationClaim claim = operations.claimOrLoad(
         principal.tenantId(),
         principal.clientId(),
@@ -461,7 +461,7 @@ public AuthorizationResult authorize(Principal principal, AuthorizeCommand cmd) 
     );
 
     if (claim.completed()) {
-        return claim.savedResult(); // Quyền xem kết quả đã được kiểm tra.
+        return claim.savedResult(); // Read permission for the result has already been checked.
     }
 
     CreditAccount account = accounts.lock(
@@ -471,13 +471,13 @@ public AuthorizationResult authorize(Principal principal, AuthorizeCommand cmd) 
         principal.tenantId(), ref.obligationId()
     );
 
-    // Account binding của nghĩa vụ phải ổn định hoặc được kiểm tra lại tại đây.
+    // The obligation's account binding must be immutable or re-verified here.
     policies.requireConsistentBinding(principal, account, obligation);
     orders.requireVersionAndState(obligation, cmd.orderVersion());
     obligations.requireUnpaidAndNoActiveHold(obligation);
     account.requireActive();
 
-    // Tính từ dữ liệu nội bộ đã khóa hoặc snapshot bất biến, không gọi mạng.
+    // Compute from locked internal data or immutable snapshot, with no network calls.
     PricingSnapshot price = pricing.forLockedObligation(obligation);
     approvals.requireValidFor(principal, obligation, price);
     price.requirePositiveAndCurrency(account.currency());
@@ -504,178 +504,178 @@ public AuthorizationResult authorize(Principal principal, AuthorizeCommand cmd) 
 }
 ~~~
 
-Các điểm cần làm rõ khi triển khai:
+Points to clarify when implementing:
 
-- `claimOrLoad` phải phát hiện cùng key nhưng fingerprint khác và trả lỗi xung đột. Nó không được trả kết quả của một payload khác.
-- Mỗi `complete...` phải được lưu cùng transaction với thay đổi tương ứng.
-- Lỗi sau khi giữ hạn mức phải làm rollback mọi ghi nhận của transaction. Cấu hình rollback phải khớp loại exception thực tế.
-- Từ chối vì thiếu hạn mức là một kết quả nghiệp vụ; lưu nó cho key hiện tại giúp retry nhận cùng kết quả.
-- `requireUnpaidAndNoActiveHold` không chỉ xem một cờ nằm trên client. Nó cần dữ liệu nghĩa vụ và authorization có thẩm quyền.
-- Phê duyệt, giá và chính sách cần snapshot hoặc cơ chế version/khóa thích hợp. Kiểm tra trên bản đọc cũ rồi thực thi sau khi dữ liệu đổi vẫn tạo lỗ hổng.
+- `claimOrLoad` must detect same key with a different fingerprint and return a conflict error. It must never return the result of a different payload.
+- Every `complete...` must be saved in the same transaction as the corresponding mutation.
+- Any failure after reserving credit must roll back every write in the transaction. Rollback configuration must match actual exception types.
+- Declining due to insufficient credit is a business outcome; storing it for the current key ensures retries receive the same result.
+- `requireUnpaidAndNoActiveHold` does not merely inspect a client flag. It needs authoritative obligation and authorization records.
+- Approvals, pricing, and policies need snapshots or appropriate versioning/locking. Checking on stale reads and executing after data changes still leaves a vulnerability.
 
-Quyền được kiểm tra trước khi replay để key không trở thành cách đọc dữ liệu sau khi quyền truy cập đối tượng đã bị thu hồi.
+Permissions are checked before replaying so a key never becomes a way to read data after object access has been revoked.
 
-## 9. Capture, cancel và expire phải dùng cùng bất biến
+## 9. Capture, cancel, and expire must share the same invariants
 
-### 9.1. Capture một lần
+### 9.1. Single capture
 
-Trong cùng transaction, sau khi claim thao tác, khóa tài khoản, nghĩa vụ và authorization theo thứ tự thống nhất:
+Within the same transaction, after claiming the operation and locking account, obligation, and authorization in a consistent order:
 
 ~~~text
-1. Kiểm tra quyền capture và quan hệ tenant/account/obligation.
-2. Kiểm tra nghĩa vụ chưa được capture.
-3. Kiểm tra authorization đang HELD và chưa hết hạn.
-4. Kiểm tra phiên bản đơn, điều kiện giao hàng và chính sách capture.
-5. Tính c từ dữ liệu máy chủ; yêu cầu 0 < c <= h.
+1. Verify capture permission and tenant/account/obligation relationships.
+2. Verify obligation has not yet been captured.
+3. Verify authorization is HELD and not expired.
+4. Verify order version, fulfillment conditions, and capture policy.
+5. Compute c from server data; require 0 < c <= h.
 6. account.reserved    -= h
    account.outstanding += c
 7. authorization.captured  = c
    authorization.released  = h - c
    authorization.remaining = 0
    authorization.state     = CAPTURED
-8. Ghi capture receipt duy nhất cho nghĩa vụ, biến động và outbox.
-9. Ghi kết quả idempotency rồi commit.
+8. Record unique capture receipt for obligation, movement, and outbox.
+9. Save idempotency result and commit.
 ~~~
 
-Với trạng thái HELD của bài, h chính là remaining. Ràng buộc unique của capture receipt theo `(tenant_id, obligation_id)` bảo vệ khỏi ghi nợ lại bằng key khác hoặc authorization attempt khác.
+In the HELD state of this lesson, h equals remaining. A unique constraint on capture receipt by `(tenant_id, obligation_id)` protects against double-debiting via another key or another authorization attempt.
 
-Nếu đơn tăng giá vượt h, phải qua quy trình thay đổi được phê duyệt và cấp hạn mức bổ sung hoặc authorize lại theo chính sách. Không âm thầm capture vượt khoản giữ.
+If the order price increases beyond h, it must go through an approved change workflow and allocate additional credit or re-authorize per policy. Never silently capture beyond the held amount.
 
-Tài khoản bị SUSPENDED luôn bị chặn authorize mới trong ví dụ. Việc capture khoản giữ đã có cần chính sách rõ ràng: có thể cho phép hoàn tất nghĩa vụ đã cam kết hoặc chặn vì lý do rủi ro. Dù chọn cách nào, không để mỗi endpoint tự quyết khác nhau.
+A `SUSPENDED` account always blocks new authorizations in this example. Capturing existing holds needs an explicit policy: either allow fulfilling already committed obligations or block for risk reasons. Whichever you choose, never let each endpoint decide differently.
 
-### 9.2. Cancel và expire
+### 9.2. Cancel and expire
 
-Hai hành động đều chỉ giải phóng phần còn giữ khi trạng thái là HELD:
+Both actions release only the remaining held portion when the state is HELD:
 
 ~~~text
 account.reserved -= authorization.remaining
 authorization.released += authorization.remaining
 authorization.remaining = 0
-authorization.state = CANCELLED hoặc EXPIRED
+authorization.state = CANCELLED or EXPIRED
 ~~~
 
-Các thay đổi phải commit cùng nhau. Không giảm R dựa trên số tiền client gửi.
+Changes must commit together. Never reduce R using a client-supplied amount.
 
-Sau CAPTURED, cancel không phải hoàn nợ. Muốn giảm công nợ cần một credit note, điều chỉnh hoặc hoàn trả riêng, có quyền và bằng chứng riêng, gắn với capture gốc và giới hạn số tiền được điều chỉnh.
+After CAPTURED, cancel does not reverse debt. Reducing outstanding debt requires a credit note, adjustment, or refund with its own permissions and evidence, linked to the original capture and bounded in adjusted amount.
 
-Job expire phải an toàn khi chạy lại. Nếu capture đã thắng và commit, job không được giải phóng khoản giữ cũ lần nữa. Nếu expire đã thắng, capture phải bị từ chối hoặc đi qua quy trình authorize mới.
+Expiration jobs must be safe to rerun. If capture already won and committed, the job must not release the old hold again. If expiration already won, capture must be rejected or go through a fresh authorization workflow.
 
-## 10. Idempotency và chống lặp nghiệp vụ là hai lớp bổ sung
+## 10. Idempotency and business deduplication are two complementary layers
 
-### 10.1. Một key phải đại diện cho cùng một ý định
+### 10.1. One key must represent the same intent
 
-Có thể đặt unique key cho bảng thao tác theo:
+A unique key can be placed on the operations table over:
 
 ~~~text
 (tenant_id, client_id, operation_type, idempotency_key)
 ~~~
 
-Bản ghi nên gồm fingerprint của request đã chuẩn hóa, trạng thái xử lý, đối tượng kết quả và phản hồi đã chốt. Fingerprint bao gồm các trường ảnh hưởng ý định như order ID, order version và payment method; không chỉ hash số tiền.
+The record should include a fingerprint of the canonicalized request, processing state, result reference, and finalized response. The fingerprint covers intent-affecting fields such as order ID, order version, and payment method; never hash only the amount.
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Desired behavior |
 | --- | --- |
-| Cùng key, cùng payload, thao tác đã commit | Trả lại kết quả được phép xem, không giữ tiền lần hai |
-| Cùng key, payload khác | Từ chối xung đột |
-| Cùng key, hai request đồng thời | Chỉ một request được thực hiện; request còn lại chờ hoặc nhận trạng thái để retry |
-| Khác key, cùng nghĩa vụ đang giữ | Không tạo khoản giữ thứ hai |
-| Khác key, nghĩa vụ đã capture | Không ghi công nợ lần nữa |
-| Cùng key sau timeout không rõ commit | Tra cứu hoặc retry cùng key, không tự coi là thất bại |
-| Key cũ đã hết thời gian lưu | Ràng buộc nghĩa vụ vẫn ngăn thực thi lại sai quy tắc |
+| Same key, same payload, committed | Return result if permitted to view; do not hold funds twice |
+| Same key, different payload | Reject conflict |
+| Same key, two concurrent requests | Only one executes; the other waits or gets retryable status |
+| Different key, same obligation currently held | Do not create a second hold |
+| Different key, obligation already captured | Do not post debt again |
+| Same key after timeout with unknown commit | Query or retry with same key; do not assume failure |
+| Old key past retention period | Obligation constraints still prevent invalid re-execution |
 
-Thời gian lưu key phải phù hợp chu kỳ retry và đối soát của hệ thống. Không dùng việc key đã hết TTL làm căn cứ cho phép ghi nợ lại.
+Key retention must match the system's retry and reconciliation cycles. Never use key TTL expiration as justification to permit re-debiting.
 
-Stripe cũng mô tả việc dùng key để retry và phát hiện tham số khác nhau; chi tiết phản hồi và thời gian lưu phụ thuộc phiên bản API. Xem [Stripe: Idempotent requests](https://docs.stripe.com/api/idempotent_requests). Bảng hành vi trên là hợp đồng đề xuất cho hệ thống minh họa, cần triển khai bằng database thay vì chỉ cache trong một tiến trình.
+Stripe likewise describes using keys for retries and detecting differing parameters; exact response behavior and retention depend on API version. See [Stripe: Idempotent requests](https://docs.stripe.com/api/idempotent_requests). The behavior table above is a proposed contract for the illustrative system, implemented in the database rather than a single-process cache.
 
-### 10.2. Timeout tạo ra trạng thái chưa biết
+### 10.2. Timeouts create an unknown state
 
-Ví dụ:
+Example:
 
 ~~~text
 Client -> Server: authorize(key=K)
-Server: đã commit khoản giữ H
-Server -> Client: phản hồi bị mất
+Server: committed hold H
+Server -> Client: response lost
 Client: timeout
 ~~~
 
-Timeout không chứng minh giao dịch đã rollback. Client cần retry với K hoặc gọi endpoint tra cứu thao tác có kiểm tra quyền. Nếu tự đổi sang K2, ràng buộc nghĩa vụ vẫn phải chặn tạo H2.
+A timeout does not prove the transaction rolled back. The client should retry with K or call an authorized operation-lookup endpoint. If it switches to K2, obligation constraints must still block creating H2.
 
-Không tách việc lưu key và giữ chỗ thành hai transaction độc lập. Nếu giữ chỗ commit trước nhưng key chưa lưu, retry sẽ nhìn như thao tác mới.
+Never split saving the key and placing the hold into two independent transactions. If the hold commits first before the key is saved, a retry will look like a brand-new operation.
 
-## 11. Khi credit authorization liên quan hệ thống bên ngoài
+## 11. When credit authorization involves external systems
 
-Một database transaction nội bộ không thể tự rollback tác động đã xảy ra tại nhà cung cấp thanh toán. Cần mô hình hóa khoảng thời gian chưa biết kết quả.
+An internal database transaction cannot roll back an effect that already occurred at a payment provider. The unknown-outcome window must be modeled explicitly.
 
-Một luồng tham khảo:
+A reference flow:
 
-1. Transaction nội bộ tạo payment attempt, giữ phần hạn mức nội bộ cần thiết theo chính sách và ghi outbox.
-2. Worker gửi yêu cầu nhà cung cấp với key ổn định theo attempt và operation.
-3. Timeout chuyển attempt sang trạng thái cần xác minh, không kết luận từ chối và không tự giải phóng khoản giữ.
-4. Worker tra cứu hoặc retry theo hợp đồng nhà cung cấp.
-5. Khi có kết quả đáng tin cậy, transaction nội bộ cập nhật trạng thái, khoản giữ và outbox nhất quán.
-6. Tác vụ đối soát phát hiện chênh lệch hoặc attempt treo quá lâu.
+1. An internal transaction creates a payment attempt, reserves necessary internal credit per policy, and writes an outbox record.
+2. A worker sends the provider request with a key stable per attempt and operation.
+3. A timeout transitions the attempt to a verification-needed state, without assuming decline and without automatically releasing the hold.
+4. The worker queries or retries according to the provider's contract.
+5. Once a reliable outcome arrives, an internal transaction consistently updates status, hold, and outbox.
+6. Reconciliation jobs detect discrepancies or attempts stuck too long.
 
-Các trạng thái như `PENDING_PROVIDER` và `UNKNOWN` thuộc mô hình tích hợp mở rộng, không nằm trong state machine nội bộ tối giản ở trên. Phần giữ tương ứng phải được tính vào exposure cho tới khi có cơ sở xác định việc giải phóng là an toàn.
+States such as `PENDING_PROVIDER` and `UNKNOWN` belong to an extended integration model, outside the minimal internal state machine above. The corresponding hold must count toward exposure until there is a sound basis to release it safely.
 
-Khi nhận webhook:
+When receiving webhooks:
 
-- Xác minh chữ ký và ngữ cảnh tài khoản nhà cung cấp.
-- Deduplicate event, nhưng vẫn chống ghi nhận lặp theo operation nghiệp vụ vì nhiều event có thể nói về cùng một thay đổi.
-- So khớp provider object với đúng payment attempt, tenant, amount và currency.
-- Không cho event đến trễ đưa trạng thái đã kết thúc quay về HELD.
-- Không dùng trang redirect “thanh toán thành công” trên trình duyệt làm bằng chứng đã capture.
-- Với kết quả mâu thuẫn hoặc thiếu thông tin, tra cứu nguồn có thẩm quyền và đưa vào đối soát.
+- Verify signature and provider account context.
+- Deduplicate events, while still guarding against duplicate business postings since multiple events can describe the same change.
+- Match the provider object to the exact payment attempt, tenant, amount, and currency.
+- Never let a late event revert a terminal state back to HELD.
+- Never treat a browser "payment succeeded" redirect page as proof of capture.
+- For conflicting or incomplete results, query the authoritative source and route to reconciliation.
 
-Thời hạn giữ thẻ phải lấy từ dữ liệu/hợp đồng của nhà cung cấp, không sao chép thời hạn giả định của hạn mức nội bộ. Stripe cung cấp thông tin hết hạn capture cho các giao dịch phù hợp trong [hướng dẫn manual capture](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method).
+Card hold validity windows must come from the provider's data/contract, not copied from assumed internal credit-limit expirations. Stripe provides capture expiration details for eligible transactions in its [manual capture guide](https://docs.stripe.com/payments/place-a-hold-on-a-payment-method).
 
-## 12. Các đường lạm dụng và nơi chặn
+## 12. Abuse paths and where to block them
 
-| Đường lạm dụng | Hậu quả nếu chỉ kiểm tra đầu vào | Kiểm soát cần có |
+| Abuse path | Consequence of input-only checks | Required control |
 | --- | --- | --- |
-| Đổi account ID sang doanh nghiệp khác | Dùng hạn mức người khác | Quyền theo đối tượng và ràng buộc tenant/account/order |
-| Gửi giá thấp hơn giá thật | Được giữ ít tiền rồi nhận hàng giá cao | Tính giá phía máy chủ, ràng buộc phiên bản |
-| Duyệt giá thấp rồi sửa đơn | Bỏ qua ngưỡng phê duyệt | Approval gắn snapshot; dữ liệu đổi phải đánh giá lại |
-| Chia đơn để né ngưỡng | Né phê duyệt hoặc hạn mức theo kỳ | Nếu chính sách xét tổng, gộp theo phạm vi và kỳ do máy chủ định nghĩa |
-| Gửi nhiều key cho cùng đơn | Giữ hoặc ghi nợ nhiều lần | Ràng buộc nghĩa vụ và capture receipt duy nhất |
-| Hai đơn khác nhau chạy song song | Vượt hạn mức dùng chung | Khóa hoặc cập nhật có điều kiện trên tài khoản |
-| Capture authorization của đơn khác | Dùng lại sự chấp thuận sai mục đích | Ràng buộc authorization với nghĩa vụ và phiên bản |
-| Capture sau hết hạn | Ghi nợ dựa trên quyết định không còn hiệu lực | Kiểm tra hạn tại thời điểm quyết định |
-| Cancel lặp hoặc cancel sau capture | Cộng lại hạn mức sai | State machine và biến động nguyên tử |
-| Gửi số âm, currency khác hoặc số quá lớn | Tăng hạn mức giả, sai đơn vị, tràn số | Money type, miền giá trị và currency chính xác |
-| Mở nhiều đơn để giữ cạn hạn mức | Từ chối dịch vụ đối với bên mua | Quyền, giới hạn số khoản giữ, thời hạn và theo dõi bất thường |
-| Giả trạng thái thành công từ client/webhook | Giao hàng hoặc tăng công nợ sai | Nguồn có thẩm quyền và xác minh tích hợp |
+| Swap account ID to another company | Consuming someone else's limit | Object authorization and tenant/account/order bindings |
+| Send price lower than actual price | Small hold placed, high-value goods received | Server-side pricing calculation, version binding |
+| Approve low price then edit order | Bypassing approval threshold | Approval bound to snapshot; changes trigger re-evaluation |
+| Split orders to evade threshold | Evading approval or periodic limits | If policy checks totals, aggregate by server-defined scope and period |
+| Send multiple keys for same order | Multiple holds or debits | Obligation constraints and unique capture receipt |
+| Two different orders run in parallel | Exceeding shared credit limit | Locking or conditional update on account |
+| Capture another order's authorization | Reusing approval for wrong purpose | Bind authorization to obligation and version |
+| Capture after expiration | Debiting on an expired decision | Check expiration at decision time |
+| Repeated cancel or cancel after capture | Wrongly restoring available credit | State machine and atomic mutations |
+| Send negative amount, wrong currency, or huge number | Artificial limit inflation, unit mismatch, overflow | Money type, bounds, and exact currency enforcement |
+| Open many orders to exhaust holds | Denial of service for buyer | Permissions, max open holds, expiration, anomaly monitoring |
+| Forge success status from client/webhook | Wrongful fulfillment or debt posting | Authoritative sources and verified integrations |
 
-Rate limit giúp hạn chế lạm dụng tần suất, nhưng không thay cho bất biến tiền tệ. Một cặp yêu cầu được phép về tốc độ vẫn có thể phá hạn mức nếu transaction sai.
+Rate limiting helps curb frequency abuse, but cannot replace monetary invariants. Even a pair of requests within rate limits can break a credit limit if transactions are flawed.
 
-## 13. Kiểm thử theo chuỗi hành động và điểm lỗi
+## 13. Testing by action sequences and failure points
 
-Kiểm thử business logic cần xác minh **trạng thái cuối cùng của dữ liệu**, không chỉ mã HTTP. Những tình huống sau dành cho môi trường thử nghiệm được kiểm soát.
+Business logic tests must verify **final database state**, not just HTTP status codes. The following scenarios are intended for controlled test environments.
 
-### 13.1. Ma trận kiểm thử tối thiểu
+### 13.1. Minimal test matrix
 
-| Nhóm | Tình huống | Kết quả cần chứng minh |
+| Category | Scenario | Required outcome to verify |
 | --- | --- | --- |
-| Biên hạn mức | Số tiền đúng bằng A | Tạo đúng một khoản giữ, A về 0 |
-| Biên hạn mức | Số tiền lớn hơn A một đơn vị | Không tạo authorization, R không đổi |
-| Đầu vào | 0, số âm, quá giới hạn, currency sai | Từ chối, không phát sinh biến động |
-| Quyền | User tenant A dùng order hoặc account tenant B | Không đọc hoặc thay đổi đối tượng ngoài quyền |
-| Giá/phê duyệt | Sửa đơn sau khi duyệt | Không sử dụng quyết định cũ cho phiên bản mới |
-| Retry | Gửi cùng key và payload nhiều lần | Chỉ một khoản giữ, cùng kết quả thao tác |
-| Key conflict | Cùng key nhưng đổi order hoặc version | Xung đột, không lộ kết quả của payload khác |
-| Lặp nghiệp vụ | Hai key cho cùng nghĩa vụ | Tối đa một khoản giữ đang hoạt động |
-| Đồng thời | Hai đơn 20 triệu khi A = 30 triệu | Tối đa một thành công, tổng exposure không vượt L |
-| Capture | Giữ 20, capture 15 triệu | D tăng 15, R giảm 20, released = 5 |
-| Capture lặp | Capture cùng nghĩa vụ bằng key khác | Không tăng D lần hai |
-| Hết hạn | Job expire chưa chạy nhưng đã qua expiresAt | Capture vẫn bị từ chối |
-| Race | Capture và expire đồng thời | Một trạng thái kết thúc thắng; tiền chỉ thay đổi một lần |
-| Race | Giảm hạn mức đồng thời authorize | Không xuất hiện D + R > L trong mô hình |
-| Sự cố | Lỗi giữa tăng R và insert authorization | Rollback toàn bộ, không có khoản giữ mồ côi |
-| Sự cố | Commit xong nhưng mất response | Retry truy ra cùng kết quả, không tạo khoản giữ mới |
-| Sự cố | Worker phát outbox sau crash | Có thể gửi lại nhưng bên nhận không áp dụng lặp |
-| Tích hợp | Timeout rồi webhook thành công đến trễ | Xác minh kết quả, không authorize lại hoặc release sai |
+| Limit boundary | Amount equals A | Exactly one hold created, A drops to 0 |
+| Limit boundary | Amount exceeds A by one unit | No authorization created, R unchanged |
+| Input | 0, negative, over-bounds, wrong currency | Rejected, no movements generated |
+| Authorization | Tenant A user uses tenant B order or account | Cannot read or modify out-of-scope objects |
+| Price/approval | Edit order after approval | Old decision cannot apply to new version |
+| Retry | Same key and payload sent multiple times | Only one hold, same operation result |
+| Key conflict | Same key, changed order or version | Conflict, does not leak other payload's result |
+| Business duplicate | Two keys for the same obligation | At most one active hold |
+| Concurrency | Two 20M orders when A = 30M | At most one succeeds, total exposure never exceeds L |
+| Capture | Hold 20M, capture 15M | D increases 15, R decreases 20, released = 5 |
+| Duplicate capture | Capture same obligation with a different key | Does not increase D a second time |
+| Expiration | Expiration job has not run, past expiresAt | Capture still rejected |
+| Race | Concurrent capture and expire | One terminal state wins; money changes only once |
+| Race | Lower credit limit concurrently with authorize | Never produces D + R > L in the model |
+| Fault | Error between increasing R and inserting authorization | Full rollback, no orphaned hold |
+| Fault | Committed, then response lost | Retry retrieves same result, creates no new hold |
+| Fault | Worker republishes outbox after crash | Can redeliver, but receiver applies no duplicate |
+| Integration | Timeout followed by late success webhook | Verify outcome; neither re-authorize nor wrongly release |
 
-Với race condition, dùng nhiều transaction/kết nối database thật và một barrier để hai yêu cầu bắt đầu gần nhau. Test chỉ dùng mock repository sẽ không chứng minh được hành vi khóa hoặc unique constraint.
+For race conditions, use multiple real database transactions/connections and a barrier so two requests start together. Tests using only mock repositories cannot prove locking or unique constraint behavior.
 
-### 13.2. Các khẳng định sau mỗi kịch bản
+### 13.2. Assertions after every scenario
 
 ~~~text
 outstanding >= 0
@@ -683,52 +683,52 @@ reserved >= 0
 outstanding + reserved <= limit
 reserved == sum(authorization.remaining)
 authorization.amount == captured + released + remaining
-không có hai HELD cùng nghĩa vụ
-không có hai capture receipt cùng nghĩa vụ
-không có biến động của tenant khác
+no two HELD rows for the same obligation
+no two capture receipts for the same obligation
+no movements across tenants
 ~~~
 
-Khi so sánh số tổng hợp và chi tiết, đọc trên snapshot nhất quán hoặc tại trạng thái đã ổn định để tránh báo chênh lệch giả do đọc hai thời điểm khác nhau.
+When comparing aggregates and details, read on a consistent snapshot or in a quiescent state to avoid false discrepancies from reading at two different points in time.
 
-Có thể sinh các chuỗi authorize, retry, capture, cancel và expire để tìm thứ tự thao tác bất ngờ. Mỗi bước cần kiểm tra bất biến, nhất là quanh thời điểm commit và hết hạn.
+You can generate sequences of authorize, retry, capture, cancel, and expire to uncover unexpected operation orderings. Every step must check invariants, especially around commits and expirations.
 
-## 14. Audit, đối soát và vận hành
+## 14. Auditing, reconciliation, and operations
 
-Mỗi quyết định nên ghi đủ dữ liệu để trả lời “ai đã cho phép nghĩa vụ nào sử dụng bao nhiêu hạn mức, theo điều kiện nào”:
+Each decision should record enough data to answer "who permitted which obligation to use how much credit under what conditions":
 
-- Tenant, account, order, obligation, authorization và operation ID.
-- Principal hoặc service identity; quan hệ người tạo/người duyệt nếu áp dụng.
-- Amount, currency, phiên bản giá, phiên bản chính sách và tham chiếu phê duyệt.
-- Trạng thái trước/sau, loại biến động, thời điểm quyết định và thời điểm hết hạn.
-- Mã kết quả, lý do từ chối nội bộ, correlation ID và provider reference nếu có.
+- Tenant, account, order, obligation, authorization, and operation IDs.
+- Principal or service identity; maker/approver relationship if applicable.
+- Amount, currency, pricing version, policy version, and approval reference.
+- Before/after state, movement type, decision time, and expiration time.
+- Result code, internal rejection reason, correlation ID, and provider reference if any.
 
-Không ghi OTP, thông tin xác thực, dữ liệu thẻ đầy đủ hoặc token bí mật vào log. Thông báo phía client cần đủ để xử lý như yêu cầu duyệt lại hoặc thử lại; chi tiết rủi ro và hạn mức chỉ được cung cấp cho đối tượng có quyền xem.
+Never log OTPs, credentials, full card data, or secret tokens. Client messages should suffice for handling such as re-approval or retry; risk and credit limit details should go only to principals authorized to view them.
 
-Theo dõi các dấu hiệu:
+Monitor for signals:
 
-- Khoản giữ đã quá hạn nhưng chưa được giải phóng.
-- R khác tổng remaining, hoặc có nghĩa vụ đã capture nhưng còn HELD.
-- Tỷ lệ key conflict tăng, nhiều key cùng nghĩa vụ, nhiều lần capture bị chặn.
-- Thời gian chờ khóa, số lần retry transaction và các attempt bên ngoài chưa xác minh.
-- Chuỗi giữ rồi hủy bất thường hoặc quá nhiều đơn không hoàn tất của cùng bên mua.
+- Holds that are expired yet still unreleased.
+- R diverging from sum of remaining, or captured obligations still showing HELD.
+- Rising key conflict rates, multiple keys per obligation, repeated blocked captures.
+- Lock wait times, transaction retry counts, and unresolved external attempts.
+- Unusual hold-then-cancel patterns or excessive incomplete orders by the same buyer.
 
-Đối soát phát hiện vấn đề, không thay thế transaction đúng. Khi phát hiện chênh lệch, không tự cộng lại hạn mức theo một bản đọc đơn lẻ. Cần xác định nguồn dữ liệu có thẩm quyền, liên kết các biến động và thực hiện điều chỉnh có audit.
+Reconciliation detects issues; it does not replace proper transactions. When discrepancies appear, never blindly restore limits from a single read. Identify the authoritative source, link movements, and execute an audited adjustment.
 
-Nếu bảng tài khoản là số tổng hợp còn sổ biến động là nguồn gốc, phải quy định rõ cách dựng lại số dư và xử lý sai lệch. Không coi log ứng dụng rời rạc là sổ tiền tệ có thể dùng để tái dựng chính xác.
+If the account table stores aggregates while a movement ledger is the source of truth, explicitly define how balances are rebuilt and how discrepancies are resolved. Never treat scattered application logs as a monetary ledger capable of accurate reconstruction.
 
-## 15. Tiêu chí hoàn thành thiết kế
+## 15. Design completion criteria
 
-Một luồng credit authorization có thể được xem xét đầy đủ khi trả lời rõ các câu sau:
+A credit authorization flow can be considered thoroughly reviewed when it clearly answers:
 
-1. Định danh nghĩa vụ nào ngăn một giao dịch được thực hiện lại bằng key khác?
-2. Số tiền, currency, tài khoản và phiên bản đơn được lấy từ nguồn nào?
-3. Người gọi được phép thao tác trên từng đối tượng liên quan bằng căn cứ nào?
-4. Phê duyệt có gắn với dữ liệu thực thi và bị đánh giá lại khi dữ liệu đổi không?
-5. D + R <= L được bảo vệ ở đâu khi có nhiều request và nhiều instance?
-6. Capture, cancel và expire cạnh tranh thế nào để chỉ thay đổi tiền một lần?
-7. Retry sau timeout tra lại quyết định đã commit bằng cách nào?
-8. Trạng thái chưa biết của nhà cung cấp có giữ được exposure cho tới khi xác minh không?
-9. Quyền thay đổi hạn mức, quyền authorize và quyền capture được phân định thế nào?
-10. Có thể đối chiếu số dư, authorization và biến động để giải thích từng khoản tiền không?
+1. Which obligation identifier prevents a transaction from being re-executed under a different key?
+2. Which authoritative sources provide amount, currency, account, and order version?
+3. On what basis is the caller allowed to act on each involved object?
+4. Is approval bound to executed data and re-evaluated when data changes?
+5. Where is D + R <= L enforced across concurrent requests and multiple instances?
+6. How do capture, cancel, and expire contend so money changes only once?
+7. How does a retry after timeout retrieve the already-committed decision?
+8. Does an unknown provider state retain exposure until verified?
+9. How are limit-change permission, authorize permission, and capture permission separated?
+10. Can balances, authorizations, and movements be reconciled to explain every amount?
 
-Điểm cốt lõi của credit authorization là một quyết định có phạm vi và thời hạn, được thực thi nguyên tử trên dữ liệu có thẩm quyền. Quyết định đó chỉ bảo vệ được quy tắc nghiệp vụ khi không thể bị mở rộng sang đối tượng khác, dùng lại cho nghĩa vụ khác hoặc áp dụng nhiều lần do cạnh tranh và retry.
+The core of credit authorization is a scoped, time-bounded decision executed atomically on authoritative data. That decision only protects business rules when it cannot be stretched to other objects, reused for other obligations, or applied multiple times through races and retries.

@@ -1,118 +1,118 @@
-# Ràng buộc bảo mật, phiên bản và giấy phép khi liên kết cluster
+# Security, Version, and License Constraints When Linking Clusters
 
-Liên kết nhiều Elasticsearch cluster giúp tìm kiếm dữ liệu ở nhiều vùng, phân phối tải đọc và duy trì bản sao dữ liệu cho thảm họa. Tuy nhiên, một kết nối remote cluster chỉ hoạt động ổn định khi các cluster đáp ứng đồng thời yêu cầu về bảo mật, tương thích phiên bản, subscription và quyền truy cập. Cấu hình mạng thông suốt chưa đủ để kết luận hai cluster có thể sử dụng Cross-Cluster Search (CCS) hoặc Cross-Cluster Replication (CCR).
+Linking multiple Elasticsearch clusters enables searching data across regions, distributing read loads, and maintaining disaster recovery data copies. However, a remote cluster connection operates reliably only when clusters simultaneously satisfy requirements for security, version compatibility, subscription tier, and access permissions. Open network connectivity alone is not enough to conclude two clusters can use Cross-Cluster Search (CCS) or Cross-Cluster Replication (CCR).
 
-Bài học này tập trung vào các ràng buộc cần xác minh trước khi kết nối cluster: mô hình xác thực giữa hai đầu, TLS và remote cluster interface, cross-cluster API key, quyền của người dùng, ma trận phiên bản khác nhau giữa CCS và CCR, điều kiện subscription, giới hạn của từng loại triển khai và những dữ liệu bảo mật không được CCR sao chép.
+This lesson focuses on the constraints to verify before connecting clusters: authentication models between both ends, TLS and the remote cluster interface, cross-cluster API keys, user privileges, differing version matrices between CCS and CCR, subscription requirements, deployment-type limitations, and security data not replicated by CCR.
 
-## 1. Phân biệt CCS, CCR và remote cluster
+## 1. Distinguishing CCS, CCR, and remote clusters
 
-**Remote cluster** là cluster mà một Elasticsearch cluster khác kết nối đến để thực hiện thao tác liên cluster. Cluster khởi tạo kết nối và gửi request được gọi là *local cluster*; cluster nhận request được gọi là *remote cluster*. Một remote cluster có thể phục vụ CCS, CCR hoặc cả hai, tùy phiên bản, license, quyền và loại triển khai.
+A **remote cluster** is a cluster to which another Elasticsearch cluster connects to perform cross-cluster operations. The cluster initiating connections and sending requests is called the *local cluster*; the cluster receiving requests is the *remote cluster*. A remote cluster can serve CCS, CCR, or both, depending on version, license, privileges, and deployment type.
 
-| Khả năng | Cross-Cluster Search (CCS) | Cross-Cluster Replication (CCR) |
+| Capability | Cross-Cluster Search (CCS) | Cross-Cluster Replication (CCR) |
 |---|---|---|
-| Mục đích | Tìm kiếm trên index ở local và remote cluster trong một request | Sao chép dữ liệu từ leader index sang follower index |
-| Hướng dữ liệu | Kết quả truy vấn đi từ remote về coordinating node | Follower chủ động lấy thay đổi từ leader qua kết nối remote |
-| Ghi dữ liệu | Không ghi dữ liệu vào remote index | Ghi vào leader; follower là bản sao chỉ đọc khi đang theo dõi |
-| Trường hợp dùng | Tìm kiếm log nhiều vùng, báo cáo tập trung, truy vấn dữ liệu phân tán | Disaster recovery, data locality, tách tải đọc khỏi cluster ingest |
-| Điều kiện chính | Remote connection, quyền search, phiên bản và subscription tương thích | Remote connection, quyền replication, phiên bản, subscription và index phù hợp |
+| Purpose | Search indices across local and remote clusters in one request | Replicate data from a leader index to a follower index |
+| Data direction | Query results travel from remote back to coordinating node | Follower actively pulls changes from leader over remote connection |
+| Data writes | Does not write data to remote indices | Writes go to leader; follower is a read-only copy while following |
+| Use cases | Multi-region log search, centralized reporting, federated queries | Disaster recovery, data locality, offloading reads from ingest cluster |
+| Key prerequisites | Remote connection, search privileges, compatible versions and subscription | Remote connection, replication privileges, compatible versions, subscription, and eligible indices |
 
-Một cluster có thể dùng CCS mà không cần CCR. Ngược lại, cấu hình CCR không tự tạo ra một truy vấn hợp nhất trên các cluster. Cả hai dùng remote cluster connection nhưng có quyền, mục tiêu và giới hạn dữ liệu khác nhau.
+A cluster can use CCS without CCR. Conversely, configuring CCR does not automatically create unified querying across clusters. Both use remote cluster connections, yet have different permissions, goals, and data boundaries.
 
 ```mermaid
 flowchart TB
     subgraph CCS[Cross-Cluster Search]
-        App[Ứng dụng / Kibana] --> Local[Local coordinating cluster]
+        App[Application / Kibana] --> Local[Local coordinating cluster]
         Local --> RemoteA[Remote cluster A]
         Local --> RemoteB[Remote cluster B]
-        RemoteA --> Results[Kết quả shard]
+        RemoteA --> Results[Shard results]
         RemoteB --> Results
         Results --> Local
         Local --> App
     end
     subgraph CCR[Cross-Cluster Replication]
-        Writer[Ứng dụng ghi] --> Leader[Leader index trên cluster nguồn]
-        Leader -. Pull changes .-> Follower[Follower index trên cluster đích]
-        Reader[Ứng dụng đọc / DR] --> Follower
+        Writer[Write application] --> Leader[Leader index on source cluster]
+        Leader -. Pull changes .-> Follower[Follower index on target cluster]
+        Reader[Read application / DR] --> Follower
     end
 ```
 
-## 2. Những lớp phải tương thích
+## 2. Layers that must be compatible
 
-Trước khi tạo remote connection, kiểm tra các lớp sau:
+Before establishing a remote connection, check the following layers:
 
-1. **Elasticsearch version:** quyết định giao thức remote, API, security model và khả năng tương thích CCS/CCR.
-2. **Security model:** API key authentication hoặc TLS certificate authentication. Mô hình cũ đã bị deprecated và có phạm vi tin cậy rộng hơn.
-3. **TLS và network:** remote cluster interface, certificate authority, DNS, firewall, proxy và node role.
-4. **Subscription:** tính năng CCS/CCR và security model cần gói phù hợp; các cluster tham gia cross-cluster operations phải có subscription level tương thích.
-5. **Authorization:** cross-cluster API key đặt giới hạn tối đa ở remote; role trên local quyết định người dùng nào được truy cập phần dữ liệu đó.
-6. **Deployment type:** Serverless dùng Cross-Project Search (CPS) thay cho remote cluster connection; CCR chưa được hỗ trợ trên Serverless.
+1. **Elasticsearch version:** determines remote protocols, APIs, security models, and CCS/CCR compatibility.
+2. **Security model:** API key authentication or TLS certificate authentication. The older model is deprecated and carries broader trust scope.
+3. **TLS and networking:** remote cluster interface, certificate authority, DNS, firewalls, proxies, and node roles.
+4. **Subscription:** CCS/CCR features and security models require appropriate tiers; clusters participating in cross-cluster operations must hold compatible subscription levels.
+5. **Authorization:** cross-cluster API keys cap maximum access on the remote side; local roles govern which users can access that slice of data.
+6. **Deployment type:** Serverless uses Cross-Project Search (CPS) instead of remote cluster connections; CCR is not yet supported on Serverless.
 
-Một lỗi kết nối có thể xuất phát từ bất kỳ lớp nào. Ví dụ, TLS handshake thành công không chứng minh API key có đủ quyền; API key hợp lệ cũng không làm một cặp phiên bản không tương thích trở nên tương thích.
+A connection failure can originate at any layer. For instance, a successful TLS handshake does not prove the API key holds sufficient privileges; a valid API key also cannot make an incompatible version pair compatible.
 
-## 3. Hai mô hình bảo mật giữa các cluster
+## 3. Two inter-cluster security models
 
-Elasticsearch có hai mô hình xác thực remote cluster. Với các triển khai mới, nên dùng **API key authentication**. Mô hình TLS certificate-based cũ đã bị deprecated từ Elastic Stack 9.0.0.
+Elasticsearch offers two remote cluster authentication models. For new deployments, use **API key authentication**. The older TLS certificate-based model was deprecated starting in Elastic Stack 9.0.0.
 
 ### 3.1. API key authentication
 
-Local cluster xác thực với remote cluster bằng một **cross-cluster API key** được quản trị viên tạo trên remote cluster. Local cluster gửi key trong các request liên cluster; remote cluster kiểm tra key và chỉ cấp quyền được khai báo trong phạm vi `access` của key.
+The local cluster authenticates to the remote cluster using a **cross-cluster API key** created by an administrator on the remote cluster. The local cluster sends the key on cross-cluster requests; the remote cluster validates the key and grants only permissions declared within the key's `access` scope.
 
-Mô hình này phân quyền theo hai lớp:
+This model enforces two-layer authorization:
 
-- Remote cluster giới hạn tối đa những index và thao tác mà local cluster được phép thực hiện bằng cross-cluster API key.
-- Local cluster tiếp tục giới hạn người dùng cụ thể bằng role có remote privileges.
+- The remote cluster caps the maximum indices and actions the local cluster can perform via the cross-cluster API key.
+- The local cluster further restricts specific users via roles holding remote privileges.
 
-Quyền hiệu lực của người dùng là phần giao giữa role local và quyền của cross-cluster API key. Một superuser ở local cũng không thể mở rộng quyền vượt quá phạm vi API key trên remote. Cách này cho phép quản trị viên remote kiểm soát dữ liệu rời khỏi cluster của mình.
+A user's effective permissions are the intersection of their local role and the cross-cluster API key's permissions. Even a local superuser cannot escalate privileges beyond the remote API key's scope. This allows remote administrators to strictly control what data leaves their cluster.
 
-Cross-cluster API key không phải REST API key thông thường. Nó có loại `cross_cluster`, không dùng để xác thực trực tiếp vào REST endpoint. Quyền của key được xác định bởi trường `access`, không tự động kế thừa toàn bộ quyền của user tạo key.
+A cross-cluster API key is not an ordinary REST API key. It has type `cross_cluster` and cannot authenticate directly against REST endpoints. Key permissions are defined explicitly by the `access` field rather than automatically inheriting all privileges of the user who created it.
 
 ### 3.2. TLS certificate authentication
 
-Mô hình cũ sử dụng mutual TLS trên transport interface. Các cluster phải tin cậy lẫn nhau qua CA/certificate. User được xác thực ở local; tên role của user được chuyển sang remote và remote kiểm tra role cùng tên trong cấu hình của mình.
+The legacy model uses mutual TLS on the transport interface. Clusters must trust each other via CA/certificates. Users are authenticated locally; user role names are forwarded to the remote cluster, which evaluates identically named roles defined in its own configuration.
 
-Mô hình này có các rủi ro và chi phí vận hành:
+This model carries operational risks and overhead:
 
-- Phải duy trì mutual trust và certificate trên các node liên quan của tất cả cluster.
-- Phải tạo role cùng tên trên local và remote, dù định nghĩa quyền của mỗi bên có thể khác.
-- Superuser ở local có thể có quyền đọc rộng trên remote do cơ chế chuyển tiếp role; mô hình này chỉ phù hợp với các cluster thuộc cùng security domain.
-- Certificate-based remote cluster authentication đã deprecated từ Elastic Stack 9.0.0. Nên lập kế hoạch chuyển sang API key authentication.
+- Requires maintaining mutual trust and certificates on relevant nodes across all clusters.
+- Requires creating identically named roles on both local and remote clusters, even if each side defines permissions differently.
+- A local superuser may gain broad read access on the remote cluster via role forwarding; this model fits only clusters within the same security domain.
+- Certificate-based remote cluster authentication was deprecated in Elastic Stack 9.0.0. Plan a migration to API key authentication.
 
-Không trộn lẫn mô hình quyền của hai cách xác thực. Khi dùng API key, tạo remote privileges trên local và cross-cluster API key trên remote. Khi dùng certificate-based authentication, role names phải được cấu hình nhất quán ở cả hai phía.
+Never mix permission setups from both authentication models. When using API keys, create remote privileges locally and cross-cluster API keys remotely. When using certificate-based authentication, role names must align consistently on both sides.
 
-### 3.3. So sánh nhanh
+### 3.3. Quick comparison
 
-| Tiêu chí | API key-based | TLS certificate-based |
+| Criterion | API key-based | TLS certificate-based |
 |---|---|---|
-| Trạng thái | Được khuyến nghị | Deprecated từ 9.0.0 |
-| Phiên bản tối thiểu | Elastic Stack 8.14 ở cả hai cluster | Phụ thuộc ma trận tương thích CCS/CCR của phiên bản |
-| Kênh kết nối | Remote cluster interface, mặc định port 9443 | Transport interface, thường dùng transport port 9300 |
-| Trust TLS | Local tin CA của remote; mutual TLS không bắt buộc | Mutual TLS và trust hai chiều |
-| Authorization | Cross-cluster API key giới hạn quyền tối đa; local role thu hẹp tiếp | Forward tên role từ local; remote có role cùng tên |
-| Phạm vi tin cậy | Phân quyền chi tiết theo index và thao tác | Thích hợp hơn với các cluster cùng security domain |
-| Vận hành credential | Lưu encoded key trong Elasticsearch keystore của local | Quản lý CA, certificate, trust và role trên cả hai cluster |
+| Status | Recommended | Deprecated as of 9.0.0 |
+| Minimum version | Elastic Stack 8.14 on both clusters | Depends on version's CCS/CCR compatibility matrix |
+| Connection channel | Remote cluster interface, default port 9443 | Transport interface, typically transport port 9300 |
+| TLS trust | Local trusts remote's CA; mutual TLS not required | Mutual TLS and bidirectional trust |
+| Authorization | Cross-cluster API key caps max permissions; local roles narrow further | Forwards role names from local; remote requires identically named roles |
+| Trust boundary | Granular authorization per index and operation | Better suited for clusters in the same security domain |
+| Credential operations | Store encoded key in local Elasticsearch keystore | Manage CAs, certificates, trust, and roles on both clusters |
 
-## 4. TLS, remote cluster interface và chế độ kết nối
+## 4. TLS, remote cluster interface, and connection modes
 
 ### 4.1. Remote cluster interface
 
-API key-based model dùng remote cluster interface chuyên dụng, mặc định port `9443`. Remote cluster phải mở và bảo vệ interface này; local cluster phải tin cậy CA ký server certificate của remote. TLS xác minh danh tính server và mã hóa dữ liệu trên đường truyền. Mutual TLS không bắt buộc trong mô hình API key-based; có thể bổ sung strong identity verification khi phiên bản hỗ trợ.
+The API key-based model uses a dedicated remote cluster interface, defaulting to port `9443`. The remote cluster must expose and secure this interface; the local cluster must trust the CA signing the remote server's certificate. TLS verifies server identity and encrypts traffic in transit. Mutual TLS is optional in the API key-based model; strong identity verification can be added where supported by version.
 
-Với self-managed remote cluster, cần bật remote cluster server trên các node phù hợp, cấu hình bind/publish address và TLS certificate cho interface. Trên Elastic Cloud Hosted, remote cluster server được bật mặc định và dùng certificate công khai do platform proxy cung cấp, nên một số bước tự cấu hình CA không cần thực hiện.
+On self-managed remote clusters, enable the remote cluster server on eligible nodes and configure bind/publish addresses and TLS certificates for the interface. On Elastic Cloud Hosted, the remote cluster server is enabled by default using public certificates provided by the platform proxy, eliminating several manual CA setup steps.
 
-Tất cả node local có thể thực hiện cross-cluster communication phải có khả năng xác minh certificate remote và truy cập endpoint. Chỉ mở port trên một coordinating node không đủ nếu các node khác có thể được chọn để thực hiện cross-cluster request.
+Every local node capable of executing cross-cluster communication must be able to validate the remote certificate and reach the endpoint. Opening ports only for a single coordinating node is insufficient if other nodes can be selected to execute cross-cluster requests.
 
-### 4.2. Sniff mode và proxy mode
+### 4.2. Sniff mode and proxy mode
 
-Hai connection mode độc lập với security model:
+The two connection modes operate independently of the security model:
 
-- **Sniff mode:** local cluster kết nối seed nodes rồi khám phá các gateway/coordinating node remote. Network policy phải cho phép local node đến các địa chỉ mà remote cluster công bố.
-- **Proxy mode:** local cluster kết nối một `proxy_address`; proxy phải định tuyến được đến gateway/coordinating node của remote. Cách này phù hợp khi chỉ có một endpoint được phép đi qua firewall hoặc load balancer.
+- **Sniff mode:** the local cluster connects to seed nodes and discovers remote gateway/coordinating nodes. Network policies must allow local nodes to reach the addresses advertised by the remote cluster.
+- **Proxy mode:** the local cluster connects to a single `proxy_address`; the proxy must route to remote gateway/coordinating nodes. This suits environments allowing only a single endpoint through firewalls or load balancers.
 
-Trong cả hai mode, local coordinating node cần có node role `remote_cluster_client`. Với sniff mode, kiểm tra publish address và DNS của remote node. Với proxy mode, kiểm tra proxy routing, health check, idle connection timeout và khả năng giữ kết nối TCP lâu dài.
+In both modes, local coordinating nodes need the `remote_cluster_client` node role. For sniff mode, check remote nodes' publish addresses and DNS. For proxy mode, check proxy routing, health checks, idle connection timeouts, and support for long-lived TCP connections.
 
-### 4.3. Cấu hình tùy chọn remote cluster
+### 4.3. Configuring remote cluster options
 
-Ví dụ cấu hình alias `remote_prod` bằng sniff mode trên local cluster:
+Example configuring alias `remote_prod` via sniff mode on the local cluster:
 
 ```http
 PUT _cluster/settings
@@ -128,17 +128,17 @@ PUT _cluster/settings
 }
 ```
 
-Với proxy mode, thay `mode` và `seeds` bằng `mode: "proxy"` cùng `proxy_address` theo endpoint proxy được cung cấp. Tên alias là tên dùng trong role `remote_indices` và trong biểu thức truy vấn CCS.
+For proxy mode, replace `mode` and `seeds` with `mode: "proxy"` and `proxy_address` pointing to the provided proxy endpoint. The alias name is the identifier used in `remote_indices` roles and CCS query expressions.
 
-`skip_unavailable` cần được đặt tường minh. Từ Elasticsearch 8.15, giá trị mặc định đổi từ `false` sang `true`. Nếu đặt `true`, truy vấn có thể trả HTTP 200 nhưng bỏ qua cluster remote đang unavailable hoặc có lỗi; kết quả khi đó có thể là dữ liệu một phần. Với báo cáo tài chính hoặc truy vấn cần đủ dữ liệu, đặt `false` để request thất bại khi remote bắt buộc không truy cập được. Với dashboard chấp nhận thiếu một nguồn log tùy chọn, `true` có thể phù hợp, nhưng ứng dụng phải đọc trường `_clusters` trong response.
+Set `skip_unavailable` explicitly. Starting in Elasticsearch 8.15, the default switched from `false` to `true`. If `true`, queries can return HTTP 200 while skipping an unavailable or failing remote cluster; results may then be partial. For financial reports or queries requiring completeness, set `false` so requests fail when a required remote cluster is unreachable. For dashboards tolerating a missing optional log source, `true` may work, provided applications read `_clusters` in responses.
 
-## 5. Tạo cross-cluster API key và phân quyền
+## 5. Creating cross-cluster API keys and assigning permissions
 
-### 5.1. Tạo key trên remote cluster
+### 5.1. Creating the key on the remote cluster
 
-Quản trị viên remote tạo key bằng user có `manage_security`. Phải dùng credential của user hoặc cơ chế xác thực được hỗ trợ; không thể dùng một API key thông thường để tạo cross-cluster API key, kể cả khi key đó có quyền tương ứng.
+A remote administrator creates the key using a user holding `manage_security`. User credentials or a supported authentication mechanism must be used; an ordinary API key cannot create a cross-cluster API key, even if it holds equivalent privileges.
 
-Ví dụ key chỉ cho phép tìm kiếm index `logs-*`:
+Example key allowing search only on `logs-*` indices:
 
 ```http
 POST _security/cross_cluster/api_key
@@ -155,7 +155,7 @@ POST _security/cross_cluster/api_key
 }
 ```
 
-Ví dụ key chỉ cho phép CCR từ các leader index `orders-*`:
+Example key allowing CCR only from `orders-*` leader indices:
 
 ```http
 POST _security/cross_cluster/api_key
@@ -172,21 +172,21 @@ POST _security/cross_cluster/api_key
 }
 ```
 
-Có thể cấp cả `search` và `replication` trong cùng `access` nếu kiến trúc thực sự cần cả hai. Hãy tạo key riêng cho từng mục đích và giới hạn index pattern. Không cấp `*` chỉ để tránh phải quản lý nhiều key.
+Both `search` and `replication` can be granted in the same `access` block if your architecture truly needs both. Create dedicated keys per purpose and restrict index patterns. Never grant `*` simply to avoid managing multiple keys.
 
-Cross-cluster API key mặc định không hết hạn nếu không chỉ định expiration. Nên đặt thời hạn, lưu ID/key owner, theo dõi ngày hết hạn và lên lịch rotation trước khi key hết hạn.
+Cross-cluster API keys do not expire by default unless an expiration is specified. Set expirations, track key IDs/owners, monitor expiry dates, and schedule rotation prior to expiration.
 
-### 5.2. Lưu key trong Elasticsearch keystore của local
+### 5.2. Storing the key in the local Elasticsearch keystore
 
-Response tạo key có trường `encoded`. Lưu giá trị này vào secure setting trên mọi node local:
+The key creation response includes an `encoded` field. Store this value in the secure setting on every local node:
 
 ```shell
 bin/elasticsearch-keystore add cluster.remote.remote_prod.credentials
 ```
 
-Tên alias trong secure setting phải khớp với remote cluster alias. Không đặt encoded key trong `elasticsearch.yml`, cluster settings API, Git, shell script, log hoặc source code. Secure setting này là reloadable; sau khi cập nhật keystore trên các node, dùng Nodes reload secure settings API để nạp credential mới. Bảo đảm mọi node có thể xử lý cross-cluster request đều nhận cùng một key hợp lệ.
+The alias name in the secure setting must match the remote cluster alias. Never place encoded keys in `elasticsearch.yml`, cluster settings APIs, Git, shell scripts, logs, or source code. This secure setting is reloadable; after updating the keystore across nodes, use the Nodes reload secure settings API to load the new credentials. Ensure every node handling cross-cluster requests receives the same valid key.
 
-Ví dụ nạp lại secure settings khi keystore có password:
+Example reloading secure settings when the keystore is password-protected:
 
 ```http
 POST _nodes/reload_secure_settings
@@ -195,11 +195,11 @@ POST _nodes/reload_secure_settings
 }
 ```
 
-Không ghi password thật vào shell history hoặc tài liệu. Những kết nối đang chạy có thể tiếp tục dùng credential cũ; kiểm tra remote connection sau khi reload hoàn tất.
+Never record real passwords in shell history or documentation. Active connections may continue using old credentials; check remote connections once reload completes.
 
-### 5.3. Role local cho CCS
+### 5.3. Local roles for CCS
 
-Cross-cluster API key giới hạn tối đa index remote mà local có thể đọc. Trên local cluster, tạo role để cấp quyền cho người dùng cụ thể:
+The cross-cluster API key caps the maximum remote indices the local cluster can read. On the local cluster, create roles to grant access to specific users:
 
 ```http
 POST _security/role/remote-logs-reader
@@ -219,11 +219,11 @@ POST _security/role/remote-logs-reader
 }
 ```
 
-`monitor` trên local hữu ích cho async search và một số chức năng Kibana như Discover/Dashboards. Nếu chỉ gọi synchronous `_search` trực tiếp và không cần các tính năng đó, có thể bỏ `monitor`. `view_index_metadata` hỗ trợ các thao tác cần metadata index. Quyền remote hiệu lực vẫn bị giới hạn bởi cross-cluster API key trên remote.
+`monitor` locally helps async search and certain Kibana features like Discover/Dashboards. If calling synchronous `_search` directly without those features, `monitor` may be omitted. `view_index_metadata` supports operations needing index metadata. Effective remote permissions remain bounded by the cross-cluster API key on the remote cluster.
 
-### 5.4. Role local cho CCR
+### 5.4. Local roles for CCR
 
-Để một user local tạo follower index từ leader index ở remote, role local cần `manage_ccr` và `cross_cluster_replication` trên remote index được phép:
+For a local user to create a follower index from a remote leader index, the local role needs `manage_ccr` and `cross_cluster_replication` on allowed remote indices:
 
 ```http
 POST _security/role/remote-orders-replicator
@@ -239,13 +239,13 @@ POST _security/role/remote-orders-replicator
 }
 ```
 
-User và role này được tạo trên local cluster. Cross-cluster API key ở remote phải có replication access bao phủ các leader index cần follow. Không cần tạo cùng user trên remote trong API key model.
+This user and role are created on the local cluster. The remote cross-cluster API key must hold `replication` access covering the target leader indices. There is no need to create the same user on the remote cluster under the API key model.
 
 ## 6. Strong identity verification
 
-Từ Elastic Stack 9.3, API key-based model hỗ trợ strong identity verification. Cross-cluster API key trên remote có thể gắn `certificate_identity` pattern. Local cluster ký request bằng private key và gửi certificate identity; remote kiểm tra API key, CA trust, subject Distinguished Name (DN), chữ ký và thời hạn certificate.
+Starting in Elastic Stack 9.3, the API key-based model supports strong identity verification. A cross-cluster API key on the remote cluster can attach a `certificate_identity` pattern. The local cluster signs requests with a private key and presents its certificate identity; the remote cluster checks the API key, CA trust, subject Distinguished Name (DN), signature, and certificate validity.
 
-Ví dụ tạo key giới hạn cho một certificate identity cụ thể:
+Example creating a key restricted to a specific certificate identity:
 
 ```http
 POST _security/cross_cluster/api_key
@@ -261,240 +261,240 @@ POST _security/cross_cluster/api_key
 }
 ```
 
-Pattern DN có thể dùng regular expression. Không dùng pattern quá rộng như `CN=.*` trong production nếu không có lý do được đánh giá rủi ro. Mỗi remote alias có thể có signing configuration riêng. Strong identity verification bổ sung kiểm tra danh tính cluster gọi, không thay thế TLS trust hoặc phạm vi quyền của API key.
+The DN pattern supports regular expressions. Avoid overly broad patterns like `CN=.*` in production without a risk-assessed justification. Each remote alias can have its own signing configuration. Strong identity verification adds caller cluster identity checks without replacing TLS trust or API key permission scopes.
 
-## 7. Tương thích phiên bản cho CCS
+## 7. Version compatibility for CCS
 
-CCS có ma trận tương thích riêng. Theo tài liệu Elastic hiện hành:
+CCS has its own compatibility matrix. According to current Elastic documentation:
 
-- Local cluster có thể tìm trên remote cluster chạy phiên bản minor liền trước, cùng phiên bản hoặc minor mới hơn trong cùng major version.
-- Local cluster ở minor cuối cùng của một major có thể tìm trên các minor thuộc major kế tiếp. Ví dụ local 8.19 có thể tìm trên remote 9.x; local 8.18 chỉ tương thích với remote 9.0 trong nhánh 9.x.
-- Không suy luận rằng một cluster local ở major mới luôn tìm được cluster remote ở major cũ. Ví dụ local 9.0 không hỗ trợ tìm trên remote 8.17 hoặc 7.17.
-- Chỉ dùng tính năng tồn tại trên tất cả cluster được truy vấn. Query dùng tính năng mà remote không hỗ trợ có thể có hành vi không xác định.
+- A local cluster can search a remote cluster running the immediately preceding minor version, the same version, or any newer minor within the same major version.
+- A local cluster on the final minor of a major version can search minors of the next major version. For example, local 8.19 can search remote 9.x; local 8.18 is compatible only with remote 9.0 within the 9.x branch.
+- Do not assume a local cluster on a newer major version can always search a remote cluster on an older major version. For example, local 9.0 does not support searching remote 8.17 or 7.17.
+- Use only features present on all queried clusters. Queries invoking features unsupported on the remote cluster can exhibit undefined behavior.
 
-Ví dụ theo các phiên bản hiện hành:
+Examples from current versions:
 
-| Local cluster | Remote cluster | Kết quả theo ma trận CCS |
+| Local cluster | Remote cluster | Result per CCS matrix |
 |---|---|---|
-| 8.19 | 8.18 hoặc 8.19 | Hỗ trợ |
-| 8.19 | 9.0, 9.1 hoặc các minor 9.x mới hơn | Hỗ trợ |
-| 8.18 | 9.0 | Hỗ trợ |
-| 8.18 | 9.1 trở lên | Không hỗ trợ |
-| 9.0 | 8.17 hoặc 7.17 | Không hỗ trợ |
-| 9.3 | 9.2, 9.3 hoặc minor mới hơn trong 9.x | Hỗ trợ |
+| 8.19 | 8.18 or 8.19 | Supported |
+| 8.19 | 9.0, 9.1, or newer 9.x minors | Supported |
+| 8.18 | 9.0 | Supported |
+| 8.18 | 9.1 and above | Not supported |
+| 9.0 | 8.17 or 7.17 | Not supported |
+| 9.3 | 9.2, 9.3, or newer minors in 9.x | Supported |
 
-Đây là ví dụ từ ma trận ở thời điểm biên soạn, không phải bảng thay thế versioned documentation. Khi nâng cấp, kiểm tra cả local coordinating node và remote gateway node. Nếu dùng EQL trên các phiên bản cũ hơn 7.17.7 hoặc 8.5.1, hai cluster cần cùng version theo điều kiện riêng của EQL.
+These are examples from the matrix at the time of writing, not a substitute for versioned documentation. During upgrades, check both local coordinating nodes and remote gateway nodes. If using EQL on versions older than 7.17.7 or 8.5.1, both clusters must run the exact same version per EQL's separate constraints.
 
-## 8. Tương thích phiên bản cho CCR
+## 8. Version compatibility for CCR
 
-CCR có quy tắc khác CCS. Trong cấu hình một chiều, cluster chứa follower index (local cluster) phải chạy cùng hoặc mới hơn cluster chứa leader index (remote cluster), bao gồm cả patch version.
+CCR follows different rules than CCS. In a unidirectional setup, the cluster hosting the follower index (local cluster) must run the same version as or newer than the cluster hosting the leader index (remote cluster), including patch versions.
 
-Các quy tắc chính trong ma trận hiện hành:
+Key rules in the current matrix:
 
-- Trong cùng major version, các minor version tương thích theo ma trận CCR.
-- Local 8.x có thể follow remote 7.17 trở lên.
-- Local 9.0 có thể follow remote 8.18 trở lên.
-- Local 9.1 trở lên có thể follow remote 8.19 trở lên.
-- Patch version của local phải bằng hoặc mới hơn patch version remote. Ví dụ remote 9.4.3 yêu cầu local ít nhất 9.4.3; local 9.4.1 không đáp ứng.
+- Within the same major version, minor versions are compatible per the CCR matrix.
+- Local 8.x can follow remote 7.17 and above.
+- Local 9.0 can follow remote 8.18 and above.
+- Local 9.1 and above can follow remote 8.19 and above.
+- Local patch version must equal or exceed the remote patch version. For instance, remote 9.4.3 requires local at least 9.4.3; local 9.4.1 does not qualify.
 
-| Follower local | Leader remote tối thiểu khi qua major version |
+| Local follower | Minimum remote leader across major versions |
 |---|---|
 | 8.x | 7.17 |
 | 9.0 | 8.18 |
-| 9.1 trở lên | 8.19 |
+| 9.1 and above | 8.19 |
 
-Không áp dụng quy tắc CCS cho CCR. Trước khi nâng cấp leader hoặc follower, kiểm tra ma trận CCR và lập thứ tự nâng cấp phù hợp. Nếu cần nâng cấp cả hai cluster, phải bảo đảm follower không bị tụt dưới phiên bản tương thích trong quá trình chuyển đổi.
+Do not apply CCS rules to CCR. Before upgrading leader or follower, consult the CCR matrix and sequence upgrades properly. If upgrading both clusters, ensure the follower never drops below a compatible version during the transition.
 
-## 9. Subscription và license
+## 9. Subscriptions and licenses
 
-Cross-cluster operations phụ thuộc subscription. Ma trận Elastic hiện hành phân biệt legacy CCS, advanced CCS và CCR:
+Cross-cluster operations depend on subscription tier. Elastic's current matrix distinguishes legacy CCS, advanced CCS, and CCR:
 
-| Tính năng | Basic | Platinum | Enterprise |
+| Feature | Basic | Platinum | Enterprise |
 |---|---|---|---|
-| CCS bằng certificate-based security model, chỉ `_search` | Có | Có | Có |
-| CCS bằng advanced API-key security model, gồm ES|QL | Không | Không | Có |
-| CCR | Không | Có | Có |
+| CCS with certificate-based security model, `_search` only | Yes | Yes | Yes |
+| CCS with advanced API-key security model, including ES\|QL | No | No | Yes |
+| CCR | No | Yes | Yes |
 
-Các điều kiện cần nhớ:
+Conditions to remember:
 
-- Cross-cluster API key cần Enterprise license; API tạo/cập nhật key cũng yêu cầu `manage_security`.
-- Tính năng CCR được liệt kê ở Platinum và Enterprise. Tuy nhiên, nếu chọn mô hình xác thực API key được khuyến nghị, việc tạo cross-cluster API key vẫn yêu cầu Enterprise license. Vì vậy, không suy ra rằng CCR dùng API key có thể triển khai trên Platinum chỉ từ hàng CCR trong subscription matrix.
-- Các cluster tham gia cross-cluster operations phải ở cùng subscription level. Không chỉ kiểm tra local cluster hoặc remote cluster riêng lẻ.
-- Gold là tier đã ngừng cung cấp; Platinum hiện chỉ dành cho khách hàng hiện hữu theo ma trận công khai. Tên tier và quyền lợi có thể thay đổi theo hợp đồng hoặc thời điểm mua.
-- Với Elastic Cloud, cần xác minh plan/subscription thực tế của từng deployment. Một trial hoặc subscription ở organization không tự động chứng minh tất cả deployment được cấu hình theo cùng tier.
+- Cross-cluster API keys require an Enterprise license; the key creation/update APIs also require `manage_security`.
+- CCR is listed under Platinum and Enterprise. However, if using the recommended API key authentication model, creating cross-cluster API keys still requires an Enterprise license. Therefore, do not infer from the CCR row alone that API-key-based CCR can run on Platinum.
+- Clusters participating in cross-cluster operations must share the same subscription level. Never check only the local or remote cluster in isolation.
+- Gold is a discontinued tier; Platinum is currently for existing customers per the public matrix. Tier names and entitlements may vary by contract or purchase date.
+- For Elastic Cloud, verify the actual plan/subscription of every deployment. An organization-level trial or subscription does not automatically prove every deployment runs the same tier.
 
-Legacy certificate-based CCS có giới hạn tính năng so với advanced API-key-based CCS. Vì vậy, nếu cần ES|QL hoặc các chức năng cross-cluster mới, cần kiểm tra Enterprise subscription và API key model thay vì chỉ thấy CCS `_search` chạy được trên Basic.
+Legacy certificate-based CCS has feature limitations compared to advanced API-key-based CCS. Consequently, if you need ES|QL or newer cross-cluster capabilities, verify an Enterprise subscription and the API key model rather than assuming everything works because basic CCS `_search` runs on Basic.
 
-## 10. Ràng buộc theo loại triển khai
+## 10. Constraints by deployment type
 
-| Loại triển khai | CCS | CCR | Lưu ý |
+| Deployment type | CCS | CCR | Notes |
 |---|---|---|---|
-| Self-managed | Có | Có | Tự cấu hình remote interface, TLS, certificate, keystore, firewall và nâng cấp |
-| ECK | Có | Có | Dùng Custom Resource, Secret và certificate do operator quản lý; kiểm tra ECK/Elasticsearch compatibility |
-| Elastic Cloud Enterprise (ECE) | Có | Có | Xác minh remote endpoint, network policy, subscription và cấu hình orchestrator |
-| Elastic Cloud Hosted (ECH) | Có | Có | Remote cluster server được bật mặc định ở phía ECH; kiểm tra proxy/private connection và data transfer cost |
-| Elastic Cloud Serverless | Dùng Cross-Project Search (CPS) | Chưa hỗ trợ | Không có remote cluster connection; CPS yêu cầu project linking trong cùng organization |
+| Self-managed | Yes | Yes | Manually configure remote interface, TLS, certificates, keystores, firewalls, and upgrades |
+| ECK | Yes | Yes | Use Custom Resources, Secrets, and operator-managed certificates; check ECK/Elasticsearch compatibility |
+| Elastic Cloud Enterprise (ECE) | Yes | Yes | Verify remote endpoints, network policies, subscriptions, and orchestrator configuration |
+| Elastic Cloud Hosted (ECH) | Yes | Yes | Remote cluster server enabled by default on ECH; check proxies/private links and data transfer costs |
+| Elastic Cloud Serverless | Uses Cross-Project Search (CPS) | Not yet supported | No remote cluster connections; CPS requires project linking within the same organization |
 
-### 10.1. Cross-Project Search trên Serverless
+### 10.1. Cross-Project Search on Serverless
 
-Serverless không cung cấp remote cluster connection. Để tìm kiếm qua nhiều Serverless project, dùng Cross-Project Search (CPS). CPS có cú pháp, phạm vi mặc định và cách cấu hình khác CCS:
+Serverless does not provide remote cluster connections. To query across multiple Serverless projects, use Cross-Project Search (CPS). CPS differs from CCS in syntax, default scope, and configuration:
 
-- CPS yêu cầu liên kết project trong Elastic Cloud UI; không cần cấu hình transport remote interface.
-- CPS chỉ liên kết project trong cùng Elastic Cloud organization.
-- CPS tìm trên origin project và các project được liên kết theo phạm vi mặc định; CCS thường chỉ tìm local cluster nếu không chỉ rõ remote alias.
-- Dùng project alias trong biểu thức CPS, thay vì remote cluster alias.
-- CCR hiện được ghi nhận là chưa có trên Serverless; không thiết kế DR replication bằng CCR giữa các Serverless project.
+- CPS requires linking projects in the Elastic Cloud UI; no transport remote interface configuration is needed.
+- CPS links projects only within the same Elastic Cloud organization.
+- CPS searches the origin project and linked projects by default scope; CCS typically searches only the local cluster unless a remote alias is specified.
+- Use project aliases in CPS expressions instead of remote cluster aliases.
+- CCR is currently noted as unavailable on Serverless; do not design DR replication using CCR between Serverless projects.
 
-Không dùng hướng dẫn `cluster.remote.*`, `remote_cluster_server` hoặc cross-cluster API key cho Serverless project. Hãy dùng CPS và các cơ chế HA/DR do dịch vụ Serverless cung cấp.
+Do not apply `cluster.remote.*`, `remote_cluster_server`, or cross-cluster API key instructions to Serverless projects. Use CPS and the HA/DR mechanisms provided by the Serverless service.
 
-## 11. Dữ liệu bảo mật không được CCR sao chép
+## 11. Security data not replicated by CCR
 
-CCR tập trung vào user-generated indices. Nó không sao chép đầy đủ cấu hình cluster và dữ liệu hệ thống. Những thành phần sau cần được quản lý riêng:
+CCR focuses on user-generated indices. It does not replicate full cluster configuration or system data. The following components must be managed separately:
 
-- System indices và system data streams.
+- System indices and system data streams.
 - Machine learning jobs.
 - Index templates.
-- ILM và SLM policies.
-- User permissions, roles và role mappings.
+- ILM and SLM policies.
+- User permissions, roles, and role mappings.
 - Snapshot repository settings.
 - Cluster settings.
 - Searchable snapshot data.
 
-Điều này đặc biệt quan trọng với disaster recovery. Khi follower cluster được promote để phục vụ ứng dụng, không thể giả định user, role, API key, SSO realm, role mapping, audit settings, ILM hay repository configuration đã được đồng bộ từ leader. Cần triển khai cấu hình bảo mật độc lập trên mỗi cluster và dùng snapshot để bảo vệ Security feature state khi cần.
+This is especially critical for disaster recovery. When a follower cluster is promoted to serve applications, you cannot assume users, roles, API keys, SSO realms, role mappings, audit settings, ILM, or repository configurations were synced from the leader. Deploy security configurations independently on every cluster and use snapshots to protect Security feature states when needed.
 
-Một runbook failover nên bao gồm kiểm tra danh tính và quyền trên cluster DR, endpoint ứng dụng, network policy, alias, templates, lifecycle policies, secrets, certificate và các integration. Dữ liệu index được replicate chỉ là một phần của khả năng khôi phục dịch vụ.
+A failover runbook should verify identities and permissions on the DR cluster, application endpoints, network policies, aliases, templates, lifecycle policies, secrets, certificates, and integrations. Replicated index data is only part of service recovery.
 
-## 12. Vận hành key, certificate và quyền truy cập
+## 12. Operating keys, certificates, and access permissions
 
-### 12.1. Rotation cross-cluster API key
+### 12.1. Cross-cluster API key rotation
 
-Cross-cluster API key có thể có expiration. Theo dõi thời hạn và chủ sở hữu của key; không để một key duy nhất không hết hạn phục vụ nhiều môi trường.
+Cross-cluster API keys can carry expirations. Track key lifetimes and owners; never let one non-expiring key serve multiple environments.
 
-- Tạo key mới với phạm vi `access` tương đương hoặc hẹp hơn.
-- Cập nhật secure setting `cluster.remote.<alias>.credentials` trên tất cả local node.
-- Reload secure settings và kiểm tra remote connection.
-- Xác nhận CCS/CCR hoạt động với key mới.
-- Sau khi xác nhận, vô hiệu hóa key cũ theo quy trình quản lý key.
+- Create a new key with an equivalent or narrower `access` scope.
+- Update the `cluster.remote.<alias>.credentials` secure setting across all local nodes.
+- Reload secure settings and verify the remote connection.
+- Confirm CCS/CCR works with the new key.
+- After confirmation, invalidate the old key per key-management procedures.
 
-Cross-cluster API key có API cập nhật riêng: `PUT _security/cross_cluster/api_key/{id}`. Không dùng API update REST API key thông thường để sửa key loại `cross_cluster`. Không thể cập nhật key đã hết hạn hoặc đã bị invalidated; khi đó cần tạo key mới.
+Cross-cluster API keys have a dedicated update API: `PUT _security/cross_cluster/api_key/{id}`. Do not use the standard REST API key update API to modify `cross_cluster` keys. Expired or invalidated keys cannot be updated; create a new key instead.
 
-### 12.2. Certificate và CA rotation
+### 12.2. Certificate and CA rotation
 
-Khi CA hoặc server certificate remote thay đổi, local cluster phải tin cậy CA mới trước khi certificate cũ bị loại bỏ. Với API key model, đây là trust một chiều từ local đến remote server certificate. Với certificate-based model cũ, cần phối hợp trust hai chiều và certificate của node trên tất cả cluster.
+When the remote CA or server certificate changes, the local cluster must trust the new CA before the old certificate is retired. Under the API key model, this is unidirectional trust from local to the remote server certificate. Under the legacy certificate-based model, coordinate bidirectional trust and node certificates across all clusters.
 
-Thực hiện rotation theo giai đoạn:
+Perform rotation in stages:
 
-1. Phát hành CA/certificate mới và kiểm tra subject/SAN, thời hạn, key usage.
-2. Cập nhật trust bundle trên local node.
-3. Reload hoặc restart theo yêu cầu của setting ở phiên bản đang chạy.
-4. Xác minh remote connection và kiểm tra log TLS.
-5. Sau khi tất cả node đã dùng trust mới, mới thu hồi CA/certificate cũ.
+1. Issue the new CA/certificate and validate subject/SAN, lifetime, and key usage.
+2. Update the trust bundle on local nodes.
+3. Reload or restart as required by the setting in your running version.
+4. Verify the remote connection and inspect TLS logs.
+5. Only after all nodes use the new trust, revoke the old CA/certificate.
 
 ### 12.3. Least privilege
 
-- Tạo cross-cluster API key riêng cho CCS và CCR nếu hai tác vụ có chủ sở hữu hoặc retention khác nhau.
-- Giới hạn index pattern; tránh `*` trên remote cluster.
-- Tách role local cho nhóm đọc log, nhóm vận hành CCR và nhóm quản trị remote connection.
-- Không dùng superuser để chạy ứng dụng hoặc job định kỳ.
-- Định kỳ rà soát API key, expiration, key owner, remote privileges và role assignment.
-- Audit các thay đổi remote connection, certificate, API key và role khi deployment hỗ trợ audit logging.
+- Create separate cross-cluster API keys for CCS and CCR if the two workflows have different owners or retention needs.
+- Restrict index patterns; avoid `*` on remote clusters.
+- Separate local roles for log readers, CCR operators, and remote connection administrators.
+- Never run applications or scheduled jobs as superuser.
+- Periodically review API keys, expirations, key owners, remote privileges, and role assignments.
+- Audit changes to remote connections, certificates, API keys, and roles where audit logging is supported by your deployment.
 
-## 13. Giám sát và xử lý sự cố
+## 13. Monitoring and troubleshooting
 
-### 13.1. API giám sát
+### 13.1. Monitoring APIs
 
-Kiểm tra trạng thái remote connection:
+Check remote connection status:
 
 ```http
 GET _remote/info
 ```
 
-Response cho biết remote alias, mode, địa chỉ kết nối và trạng thái kết nối. Đối chiếu với DNS, firewall, TLS, port và node role nếu alias không connected.
+The response displays remote aliases, modes, connection addresses, and connection states. Cross-check DNS, firewalls, TLS, ports, and node roles if an alias is not connected.
 
-Với CCR, kiểm tra thống kê replication:
+For CCR, inspect replication stats:
 
 ```http
 GET _ccr/stats
 ```
 
-Ngoài ra, kiểm tra follower index, auto-follow pattern và task đang chạy bằng các CCR APIs tương ứng. Theo dõi replication lag, read/write exception, follower state, shard task và thời gian lấy checkpoint. Không coi trạng thái follower `active` là đủ nếu checkpoint không tiến triển.
+Additionally, inspect follower indices, auto-follow patterns, and active tasks using corresponding CCR APIs. Monitor replication lag, read/write exceptions, follower states, shard tasks, and checkpoint timestamps. Never consider a follower `active` status sufficient if checkpoints stop advancing.
 
-### 13.2. Triệu chứng và nguyên nhân
+### 13.2. Symptoms and causes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | Verification method |
 |---|---|---|
-| Remote alias không connected | DNS, firewall, port, remote interface chưa bật hoặc proxy không route được | `GET _remote/info`, kiểm tra TCP đến port 9443 hoặc transport port theo security model |
-| TLS handshake/certificate error | Local không trust CA remote, SAN/hostname không khớp hoặc certificate hết hạn | Kiểm tra CA bundle, server certificate, TLS logs và thời hạn |
-| `security_exception` khi search | Cross-cluster API key không có `search` access hoặc local role thiếu remote privileges | Kiểm tra key scope, alias trong role, index pattern và `read`/`view_index_metadata` |
-| API key creation bị từ chối | Thiếu `manage_security`, license không phù hợp hoặc dùng API key thường để gọi API | Kiểm tra principal, license và loại credential gọi API |
-| `remote_cluster` API key hết hạn | Key đã hết hạn, bị invalidate hoặc secure setting không đồng bộ | Tạo key mới, cập nhật keystore mọi node và reload secure settings |
-| CCS trả HTTP 200 nhưng thiếu dữ liệu | `skip_unavailable: true`, remote cluster skipped hoặc một phần shard lỗi | Kiểm tra `_clusters` và `failures`, đặt `skip_unavailable` phù hợp |
-| CCS query lỗi do feature không tồn tại | Local/remote version khác nhau hoặc query dùng API chưa được hỗ trợ ở remote | Đối chiếu version matrix và tính năng dùng trong request |
-| CCR không tạo được follower | Thiếu `manage_ccr`, thiếu remote replication scope, sai leader index hoặc version không tương thích | Kiểm tra local role, API key `replication`, leader index và CCR version matrix |
-| CCR lag tăng | Network chậm, leader tải cao, follower thiếu tài nguyên hoặc task lỗi | Xem `_ccr/stats`, node stats, task, network và follower exception |
-| Failover DR nhưng user không đăng nhập được | CCR không replicate user, role mapping, Security feature state | Triển khai security config độc lập hoặc restore snapshot Security theo runbook |
+| Remote alias not connected | DNS, firewall, port, remote interface disabled, or proxy routing issue | `GET _remote/info`, test TCP to port 9443 or transport port per security model |
+| TLS handshake/certificate error | Local does not trust remote CA, SAN/hostname mismatch, or expired certificate | Check CA bundle, server certificate, TLS logs, and expiration |
+| `security_exception` on search | Cross-cluster API key lacks `search` access or local role lacks remote privileges | Check key scope, alias in role, index pattern, and `read`/`view_index_metadata` |
+| API key creation rejected | Missing `manage_security`, incompatible license, or calling API with a regular API key | Check principal, license, and credential type calling the API |
+| `remote_cluster` API key expired | Key expired, invalidated, or secure settings out of sync | Create new key, update keystore on all nodes, and reload secure settings |
+| CCS returns HTTP 200 with missing data | `skip_unavailable: true`, remote cluster skipped, or partial shard failures | Check `_clusters` and `failures`, set `skip_unavailable` appropriately |
+| CCS query errors on missing feature | Local/remote version mismatch or query uses API unsupported on remote | Check version matrix and features used in request |
+| CCR fails to create follower | Missing `manage_ccr`, missing remote replication scope, wrong leader index, or incompatible version | Check local role, API key `replication`, leader index, and CCR version matrix |
+| Rising CCR lag | Slow network, high leader load, under-provisioned follower, or task error | Inspect `_ccr/stats`, node stats, tasks, network, and follower exceptions |
+| DR failover succeeds yet users cannot log in | CCR does not replicate users, role mappings, or Security feature state | Deploy security config independently or restore Security snapshot per runbook |
 
-### 13.3. Trình tự xử lý lỗi
+### 13.3. Troubleshooting sequence
 
-1. Ghi lại local/remote alias, phiên bản, deployment type, subscription và thời điểm phát sinh.
-2. Chạy `GET _remote/info`; xác định lỗi kết nối hay lỗi authorization.
-3. Nếu lỗi kết nối, kiểm tra remote interface, mode sniff/proxy, DNS, firewall, port và TLS trust.
-4. Nếu lỗi quyền, kiểm tra remote API key scope, local role và principal đang thực hiện request.
-5. Nếu CCS thiếu kết quả, kiểm tra `_clusters`, `skip_unavailable` và shard failures.
-6. Nếu CCR lag, kiểm tra follower state, checkpoint, replication stats, network và tài nguyên hai cluster.
-7. Nếu có thay đổi version hoặc license, đối chiếu lại ma trận chính thức của CCS/CCR và subscription của tất cả cluster.
-8. Sau khi khắc phục, kiểm tra bằng một query/follower index thử và theo dõi đủ lâu để xác nhận kết nối ổn định.
+1. Record local/remote aliases, versions, deployment types, subscriptions, and incident start time.
+2. Run `GET _remote/info`; distinguish connectivity errors from authorization errors.
+3. For connectivity errors, inspect remote interface, sniff/proxy mode, DNS, firewalls, ports, and TLS trust.
+4. For authorization errors, inspect remote API key scope, local role, and calling principal.
+5. For missing CCS results, inspect `_clusters`, `skip_unavailable`, and shard failures.
+6. For CCR lag, inspect follower state, checkpoints, replication stats, networking, and both clusters' resources.
+7. If versions or licenses changed, re-verify official CCS/CCR matrices and subscriptions across all clusters.
+8. After remediation, verify with a test query/follower index and observe long enough to confirm connection stability.
 
-## 14. Ví dụ thiết kế: CCS và CCR cho hai vùng
+## 14. Design example: CCS and CCR across two regions
 
-Giả sử hệ thống có cluster `region_a` nhận log và cluster `region_b` phục vụ người dùng ở khu vực khác. Yêu cầu là tìm kiếm log từ cả hai vùng và duy trì bản sao index đơn hàng tại vùng B để phục hồi khi vùng A gặp sự cố.
+Suppose a system has cluster `region_a` ingesting logs and cluster `region_b` serving users in another region. Requirements are to search logs across both regions and maintain a copy of the orders index in region B to recover if region A goes down.
 
-**CCS cho log:** quản trị viên `region_a` tạo cross-cluster API key với search access chỉ cho `logs-*`. `region_b` lưu encoded key trong keystore và khai báo remote alias `region_a`. Role trên `region_b` chỉ cấp remote search cho nhóm SRE; role này không cấp quyền truy cập các index khác của `region_a`.
+**CCS for logs:** the `region_a` administrator creates a cross-cluster API key with `search` access scoped solely to `logs-*`. `region_b` stores the encoded key in its keystore and configures remote alias `region_a`. A role on `region_b` grants remote search only to the SRE team; this role grants no access to other indices on `region_a`.
 
-**CCR cho đơn hàng:** `region_a` là leader, `region_b` là follower. Remote API key trên `region_a` chỉ có replication access cho `orders-*`. User trên `region_b` được cấp `manage_ccr` và `cross_cluster_replication` cho alias `region_a`. Follower được kiểm tra checkpoint và replication lag liên tục.
+**CCR for orders:** `region_a` is the leader, `region_b` is the follower. The remote API key on `region_a` grants only `replication` access for `orders-*`. Users on `region_b` hold `manage_ccr` and `cross_cluster_replication` for alias `region_a`. The follower is continuously monitored for checkpoints and replication lag.
 
-**Disaster recovery:** runbook DR triển khai role, user, API key, SSO, templates, ILM, cluster settings và endpoint ứng dụng độc lập trên `region_b`. CCR chỉ bảo đảm dữ liệu user-generated index được replicate; nó không mang toàn bộ security configuration sang vùng B. Nếu cần phục hồi Security feature state cũ, dùng snapshot/restore theo quy trình riêng và có tài khoản quản trị dự phòng.
+**Disaster recovery:** the DR runbook deploys roles, users, API keys, SSO, templates, ILM, cluster settings, and application endpoints independently on `region_b`. CCR ensures only user-generated index data is replicated; it does not carry the full security configuration to region B. If older Security feature states must be recovered, use snapshot/restore per a dedicated procedure alongside backup admin accounts.
 
-Trước khi triển khai, hai cluster phải dùng cùng subscription tier phù hợp, đáp ứng phiên bản CCS/CCR tương ứng, và network/TLS phải được kiểm thử từ các node thực sự tham gia kết nối.
+Before deploying, both clusters must share the appropriate subscription tier, meet respective CCS/CCR version rules, and have networking/TLS tested from the exact nodes participating in connections.
 
-## 15. Checklist trước khi liên kết cluster
+## 15. Pre-linking checklist
 
-**Phiên bản và subscription**
+**Versions and subscriptions**
 
-- [ ] Đã xác định rõ mục đích là CCS, CCR hay cả hai.
-- [ ] Đã ghi phiên bản đầy đủ của local và remote cluster, gồm patch version.
-- [ ] Đã kiểm tra ma trận tương thích CCS hoặc CCR riêng biệt.
-- [ ] Đã xác nhận các cluster có cùng subscription tier và tính năng cần dùng được cấp phép.
-- [ ] Đã xác định deployment là self-managed, ECK, ECE, ECH hay Serverless.
-- [ ] Nếu là Serverless, đã dùng CPS và không cấu hình remote cluster/CCR.
+- [ ] Clearly identified whether the goal is CCS, CCR, or both.
+- [ ] Recorded exact versions of local and remote clusters, including patch versions.
+- [ ] Checked CCS or CCR compatibility matrices separately.
+- [ ] Confirmed clusters share the same subscription tier and required features are licensed.
+- [ ] Identified deployment type: self-managed, ECK, ECE, ECH, or Serverless.
+- [ ] If Serverless, used CPS and avoided remote cluster/CCR configurations.
 
-**Bảo mật và kết nối**
+**Security and connectivity**
 
-- [ ] Security được bật trên các cluster và node liên quan.
-- [ ] Đã chọn API key-based model cho kết nối mới.
-- [ ] Đã xác nhận remote cluster interface và TLS CA trust.
-- [ ] Đã mở port, DNS và proxy route theo sniff/proxy mode.
-- [ ] Local coordinating node có role `remote_cluster_client`.
-- [ ] Cross-cluster API key có scope hẹp và expiration phù hợp.
-- [ ] Encoded key được lưu trong secure settings trên mọi local node.
-- [ ] Local role chỉ cấp quyền remote cần thiết.
-- [ ] Đã đặt `skip_unavailable` tường minh theo yêu cầu đầy đủ dữ liệu.
+- [ ] Security enabled on all involved clusters and nodes.
+- [ ] Selected API key-based model for new connections.
+- [ ] Verified remote cluster interface and TLS CA trust.
+- [ ] Opened ports, DNS, and proxy routes per sniff/proxy mode.
+- [ ] Local coordinating nodes carry the `remote_cluster_client` role.
+- [ ] Cross-cluster API keys have narrow scopes and suitable expirations.
+- [ ] Encoded keys stored in secure settings on all local nodes.
+- [ ] Local roles grant only required remote privileges.
+- [ ] Explicitly set `skip_unavailable` per data completeness requirements.
 
-**Vận hành và DR**
+**Operations and DR**
 
-- [ ] Có lịch rotation key/certificate và người chịu trách nhiệm.
-- [ ] Có monitoring cho remote connection, CCS partial results và CCR lag.
-- [ ] Đã kiểm tra Security feature state, role, user, SSO và policy cần triển khai độc lập trên DR cluster.
-- [ ] Đã diễn tập failover/failback và xác nhận ứng dụng truy cập được follower sau khi promote.
-- [ ] Có runbook rollback khi kết nối hoặc phân quyền gây ảnh hưởng production.
+- [ ] Key/certificate rotation schedule and owners assigned.
+- [ ] Monitoring configured for remote connections, CCS partial results, and CCR lag.
+- [ ] Audited Security feature states, roles, users, SSO, and policies needing independent DR deployment.
+- [ ] Rehearsed failover/failback and verified application access to promoted followers.
+- [ ] Rollback runbook prepared in case connectivity or permissions impact production.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Liên kết cluster là một ranh giới bảo mật và tương thích giữa hai hệ thống. API key-based authentication cung cấp phạm vi quyền rõ ràng, cho phép remote cluster giới hạn index và thao tác tối đa; local role tiếp tục thu hẹp quyền theo người dùng. TLS trên remote cluster interface vẫn cần được xác minh, dù API key model không yêu cầu mutual TLS. Certificate-based authentication đã deprecated từ 9.0 và nên được thay thế theo lộ trình có kiểm thử.
+Cluster linking establishes a security and compatibility boundary between two systems. API key-based authentication provides explicit permission scoping, allowing remote clusters to cap maximum indices and actions while local roles further narrow user privileges. TLS on the remote cluster interface still requires verification, even though the API key model does not mandate mutual TLS. Certificate-based authentication was deprecated in 9.0 and should be replaced on a tested migration path.
 
-CCS và CCR có ma trận phiên bản và subscription khác nhau. CCS hỗ trợ truy vấn phân tán; CCR sao chép user-generated index và không đồng bộ security configuration. Serverless dùng Cross-Project Search thay cho remote cluster connection và hiện chưa hỗ trợ CCR. Trước khi triển khai, hãy xác minh version, subscription, deployment, TLS, key scope, local privileges và quy trình DR; sau khi kết nối, theo dõi trạng thái remote, kết quả CCS và replication lag liên tục.
+CCS and CCR have distinct version matrices and subscription requirements. CCS supports federated queries; CCR replicates user-generated indices without syncing security configurations. Serverless uses Cross-Project Search instead of remote cluster connections and does not currently support CCR. Before deploying, verify versions, subscriptions, deployment types, TLS, key scopes, local privileges, and DR workflows; once connected, continuously monitor remote status, CCS outcomes, and replication lag.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Remote clusters](https://www.elastic.co/docs/deploy-manage/remote-clusters)
 - [Remote cluster security models](https://www.elastic.co/docs/deploy-manage/remote-clusters/security-models)

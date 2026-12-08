@@ -1,28 +1,28 @@
-# Cách ly, chia sẻ tài nguyên và ảnh hưởng của máy khách cùng hạ tầng
+# Isolation, Resource Sharing, and the Impact of Co-Located Tenants
 
-## 1. Vì sao cách ly và chia sẻ tài nguyên phải đi cùng nhau?
+## 1. Why Must Isolation and Resource Sharing Go Together?
 
-Ảo hóa cho phép nhiều máy ảo (VM), container hoặc workload cùng chạy trên một tập máy chủ vật lý. Mỗi workload có thể có hệ điều hành, tiến trình, bộ nhớ và cấu hình mạng riêng, nhưng phần cứng bên dưới thường vẫn được chia sẻ.
+Virtualization allows multiple virtual machines (VMs), containers, or workloads to run together on a shared pool of physical servers. Each workload may have its own operating system, processes, memory, and network configuration, yet the underlying hardware typically remains shared.
 
-Thiết kế này đem lại hiệu quả sử dụng tài nguyên và khả năng mở rộng. Một máy chủ có thể chạy nhiều dịch vụ thay vì dành riêng toàn bộ CPU, RAM và thiết bị cho một ứng dụng. Tuy nhiên, việc chia sẻ tạo ra hai câu hỏi quan trọng:
+This design improves resource efficiency and scalability. One server can run many services instead of dedicating all CPU, RAM, and devices to a single application. However, sharing raises two critical questions:
 
-- **Cách ly (isolation):** workload nào được phép nhìn thấy, truy cập hoặc tác động tới tài nguyên của workload khác?
-- **Chia sẻ tài nguyên (resource sharing):** nhiều workload tranh cùng CPU, bộ nhớ, lưu trữ, mạng và thiết bị vật lý thì hệ thống phân phối năng lực như thế nào?
+- **Isolation:** which workload is permitted to see, access, or affect another workload's resources?
+- **Resource sharing:** when multiple workloads compete for CPU, memory, storage, networking, and physical devices, how does the system distribute capacity?
 
-Một workload có thể được cách ly tốt về không gian thực thi nhưng vẫn bị chậm khi workload khác tiêu thụ CPU, I/O hoặc băng thông trên cùng hạ tầng. Ngược lại, một hệ thống có giới hạn tài nguyên chặt chẽ vẫn có thể có lỗ hổng cách ly nếu quyền truy cập kernel, hypervisor hoặc thiết bị được cấu hình sai.
+A workload may be well isolated in execution space yet still run slowly when another workload consumes CPU, I/O, or bandwidth on the same infrastructure. Conversely, a system with strict resource limits can still have isolation gaps if kernel, hypervisor, or device permissions are misconfigured.
 
-Bài học này xem xét cách ly và chia sẻ từ máy chủ vật lý tới VM và container, ảnh hưởng của các máy khách cùng hạ tầng, hiện tượng noisy neighbor, đo lường tranh chấp và các cách thiết kế để bảo đảm hiệu năng lẫn an toàn.
+This lesson examines isolation and sharing from physical servers down to VMs and containers, the impact of co-located tenants, the noisy neighbor phenomenon, contention measurement, and design practices to ensure both performance and security.
 
-## 2. Các lớp cách ly trong hạ tầng ảo hóa
+## 2. Isolation Layers in Virtualized Infrastructure
 
-### 2.1. Từ phần cứng tới workload
+### 2.1. From Hardware to Workloads
 
-Một hạ tầng ảo hóa điển hình có thể gồm các lớp:
+A typical virtualized infrastructure may consist of these layers:
 
-    Ứng dụng và tiến trình
+    Applications and processes
              |
              v
-    VM hoặc container
+    VM or container
              |
              v
     Guest OS / container runtime
@@ -31,621 +31,620 @@ Một hạ tầng ảo hóa điển hình có thể gồm các lớp:
     Hypervisor / host kernel
              |
              v
-    CPU, RAM, storage, NIC và thiết bị vật lý
+    Physical CPU, RAM, storage, NICs, and devices
 
-Không phải mọi kiến trúc đều có đủ các lớp giống nhau. VM thường có guest OS riêng và được quản lý bởi hypervisor; container thường dùng chung kernel của host và được cô lập bằng các cơ chế của hệ điều hành.
+Not every architecture has the exact same layers. VMs usually have separate guest OSes managed by a hypervisor; containers typically share the host kernel and are isolated using operating system mechanisms.
 
-### 2.2. Cách ly ở cấp máy ảo
+### 2.2. VM-Level Isolation
 
-Hypervisor cung cấp cho mỗi VM một tập tài nguyên ảo như vCPU, RAM, thiết bị lưu trữ và card mạng ảo. Guest OS hoạt động như thể đang chạy trên một máy riêng.
+The hypervisor provides each VM with a set of virtual resources such as vCPUs, RAM, virtual storage devices, and virtual network cards. The guest OS operates as if running on its own machine.
 
-Hypervisor kiểm soát việc VM truy cập CPU, memory mapping và thiết bị. Bộ nhớ của một VM được ánh xạ vào vùng vật lý do host quản lý; VM này không được phép tùy ý đọc RAM của VM khác nếu cơ chế cách ly hoạt động đúng.
+The hypervisor controls how a VM accesses CPU, memory mappings, and devices. A VM's memory is mapped into host-managed physical regions; one VM cannot arbitrarily read another VM's RAM if isolation mechanisms operate correctly.
 
-VM có ranh giới cách ly tương đối mạnh vì mỗi VM có kernel guest riêng. Tuy vậy, các VM vẫn chia sẻ hypervisor, CPU, RAM vật lý, storage controller, network interface và có thể cả firmware/thiết bị. Lỗi hypervisor, cấu hình passthrough sai hoặc lỗ hổng ở đường xử lý thiết bị vẫn có thể ảnh hưởng nhiều VM.
+VMs establish relatively strong isolation boundaries because each VM runs its own guest kernel. Even so, VMs still share the hypervisor, physical CPU, physical RAM, storage controllers, network interfaces, and potentially firmware/devices. Hypervisor bugs, misconfigured passthrough, or device-handling vulnerabilities can still affect multiple VMs.
 
-### 2.3. Cách ly ở cấp container
+### 2.3. Container-Level Isolation
 
-Container thường là một nhóm tiến trình chạy trên cùng kernel với host. Linux dùng nhiều cơ chế để tạo môi trường riêng:
+Containers are typically groups of processes running on the same kernel as the host. Linux uses several mechanisms to build separate environments:
 
-- **Namespaces:** tạo góc nhìn riêng về process ID, network, mount, user, IPC và một số tài nguyên khác.
-- **Control groups (cgroups):** theo dõi, giới hạn và phân phối mức sử dụng CPU, memory, I/O cùng một số tài nguyên.
-- **Capabilities:** chia nhỏ quyền quản trị của tiến trình.
-- **Seccomp:** giới hạn các system call mà tiến trình được phép gọi.
-- **SELinux/AppArmor:** áp dụng chính sách kiểm soát truy cập bổ sung.
+- **Namespaces:** create isolated views of process IDs, networking, mounts, users, IPC, and certain other resources.
+- **Control groups (cgroups):** track, limit, and distribute CPU, memory, I/O, and other resource usage.
+- **Capabilities:** partition administrative privileges of processes.
+- **Seccomp:** restrict which system calls processes are allowed to invoke.
+- **SELinux/AppArmor:** enforce additional access control policies.
 
-Namespace chủ yếu giới hạn những gì tiến trình nhìn thấy; cgroups điều khiển mức sử dụng tài nguyên. Hai nhóm cơ chế bổ sung cho nhau nhưng không tự động tạo ra ranh giới bảo mật tương đương VM trong mọi cấu hình.
+Namespaces primarily restrict what processes can see; cgroups control resource consumption levels. These two groups of mechanisms complement each other, yet do not automatically provide VM-equivalent security boundaries in all configurations.
 
-Container dùng chung kernel nên lỗi kernel hoặc quyền quá rộng có thể ảnh hưởng các container khác và host. Cần chạy với quyền tối thiểu, giới hạn capabilities, dùng profile bảo mật và cập nhật kernel/runtime.
+Because containers share a kernel, kernel bugs or overly broad privileges can affect other containers and the host. Run with least privilege, drop unnecessary capabilities, apply security profiles, and keep kernels/runtimes updated.
 
-### 2.4. Cách ly không đồng nghĩa với hiệu năng độc lập
+### 2.4. Isolation Does Not Mean Independent Performance
 
-Một VM có RAM được cấp phát riêng vẫn có thể chậm vì CPU vật lý đang bận. Container có memory limit riêng vẫn có thể chịu I/O latency cao do container khác làm đầy hàng đợi storage.
+A VM with dedicated allocated RAM can still slow down because physical CPUs are busy. A container with its own memory limit can still suffer high I/O latency because another container fills the storage queue.
 
-Cần tách biệt:
+Separate these concepts:
 
-- **Isolation boundary:** ranh giới truy cập và quyền tác động.
-- **Resource limit:** giới hạn mức sử dụng tối đa hoặc mức ưu tiên.
-- **Reservation/guarantee:** tài nguyên được giữ hoặc bảo đảm trong điều kiện xác định.
-- **Performance isolation:** mức độ workload ít bị ảnh hưởng bởi tranh chấp của workload khác.
+- **Isolation boundary:** boundary of access and ability to interfere.
+- **Resource limit:** cap on maximum usage or relative priority.
+- **Reservation/guarantee:** resources held or guaranteed under defined conditions.
+- **Performance isolation:** degree to which a workload remains unaffected by contention from other workloads.
 
-Không nên mặc định có một loại isolation thì ba loại còn lại tự động được bảo đảm.
+Do not assume having one form of isolation automatically guarantees the other three.
 
-## 3. Các tài nguyên được chia sẻ
+## 3. Shared Resources
 
 ### 3.1. CPU
 
-Nhiều VM có vCPU và nhiều container có thể cùng được lập lịch trên các CPU logic của host. Khi tổng nhu cầu vượt năng lực CPU vật lý, workload phải chờ tới lượt chạy.
+Multiple VMs with vCPUs and multiple containers can be scheduled concurrently onto host logical CPUs. When total demand exceeds physical CPU capacity, workloads wait for their turn to run.
 
-### 3.2. Bộ nhớ
+### 3.2. Memory
 
-VM có bộ nhớ guest được cấu hình, nhưng host vẫn phải cấp phát RAM vật lý. Container thường dùng chung memory pool của host và chịu các giới hạn cgroup. Cache, page table, kernel memory và bộ đệm I/O cũng tiêu thụ RAM.
+VMs have configured guest memory, yet the host must still back it with physical RAM. Containers generally share the host's memory pool under cgroup limits. Caches, page tables, kernel memory, and I/O buffers also consume RAM.
 
-### 3.3. Lưu trữ
+### 3.3. Storage
 
-Nhiều VM có thể dùng chung một storage array, SAN, NAS, NVMe pool hoặc thiết bị vật lý. Chúng có thể tranh IOPS, throughput, controller cache, queue depth và thời gian hoàn tất flush.
+Multiple VMs may share a storage array, SAN, NAS, NVMe pool, or physical device. They compete for IOPS, throughput, controller caches, queue depth, and flush completion times.
 
-### 3.4. Mạng
+### 3.4. Networking
 
-Các workload có thể chia sẻ NIC vật lý, virtual switch, uplink, router, firewall và băng thông đường truyền. Một workload gửi nhiều packet hoặc burst lớn có thể làm tăng queueing latency cho workload khác.
+Workloads may share physical NICs, virtual switches, uplinks, routers, firewalls, and link bandwidth. A workload sending high packet rates or large bursts can raise queueing latency for others.
 
-### 3.5. Cache và thiết bị khác
+### 3.5. Caches and Other Devices
 
-Các workload còn có thể chia sẻ CPU cache, memory bandwidth, memory controller, PCIe link, GPU, accelerator, thiết bị mã hóa và các bộ đệm trong hypervisor. Những tài nguyên này đôi khi không được phản ánh đầy đủ trong các quota CPU/RAM thông thường.
+Workloads can also share CPU caches, memory bandwidth, memory controllers, PCIe links, GPUs, accelerators, crypto devices, and hypervisor buffers. These resources are sometimes not fully captured by ordinary CPU/RAM quotas.
 
-| Tài nguyên | Điểm tranh chấp phổ biến | Dấu hiệu ảnh hưởng |
+| Resource | Common Contention Points | Impact Indicators |
 |---|---|---|
-| CPU | Run queue, vCPU scheduling, CPU quota | Latency tăng, throttling, steal/ready time |
-| RAM | Memory pressure, reclaim, swap, NUMA | Major fault, swap-in/out, OOM |
-| Storage | IOPS, bandwidth, queue depth, flush | I/O latency, timeout, throughput giảm |
-| Network | NIC queue, bandwidth, packet rate | Drop, retransmission, latency tăng |
-| Cache/memory bus | Cache miss, bandwidth contention | CPI tăng, throughput giảm dù CPU chưa đạt 100% |
-| GPU/accelerator | Compute queue, VRAM, device context | Job chờ, utilization và latency dao động |
+| CPU | Run queues, vCPU scheduling, CPU quotas | Rising latency, throttling, steal/ready time |
+| RAM | Memory pressure, reclaim, swap, NUMA | Major faults, swap-in/out, OOM |
+| Storage | IOPS, bandwidth, queue depth, flushes | I/O latency, timeouts, reduced throughput |
+| Network | NIC queues, bandwidth, packet rate | Drops, retransmissions, rising latency |
+| Cache/memory bus | Cache misses, bandwidth contention | Higher CPI, lower throughput even below 100% CPU |
+| GPU/accelerator | Compute queues, VRAM, device contexts | Queued jobs, fluctuating utilization and latency |
 
-## 4. CPU sharing và lập lịch vCPU
+## 4. CPU Sharing and vCPU Scheduling
 
-### 4.1. vCPU và pCPU
+### 4.1. vCPU and pCPU
 
-Một VM được cấu hình một hoặc nhiều **vCPU**. vCPU là CPU logic mà guest OS nhìn thấy; nó cần được hypervisor lập lịch lên một CPU logic vật lý (pCPU hoặc hardware thread) để thực sự chạy.
+A VM is configured with one or more **vCPUs**. A vCPU is a logical CPU seen by the guest OS; it must be scheduled by the hypervisor onto a physical logical CPU (pCPU or hardware thread) to actually execute.
 
-Nhiều vCPU có thể được cấu hình nhiều hơn số CPU logic vật lý. Đây là **CPU overcommit**. Overcommit có thể tăng mức sử dụng trung bình khi nhiều VM không hoạt động cùng lúc, nhưng nếu nhiều VM cùng cần CPU, chúng phải chờ.
+More vCPUs can be configured than physical logical CPUs. This is **CPU overcommit**. Overcommit can raise average utilization when VMs are not active simultaneously, yet when multiple VMs need CPU concurrently, they must wait.
 
-Ví dụ: host có 16 CPU logic nhưng tổng cộng cấp 32 vCPU cho các VM. Tỷ lệ 2:1 không tự động gây vấn đề; ảnh hưởng phụ thuộc mức đồng thời và nhu cầu CPU thực tế. Một host có tỷ lệ thấp vẫn có thể quá tải nếu workload liên tục bão hòa CPU.
+For example, a host has 16 logical CPUs while allocating 32 vCPUs across VMs. A 2:1 ratio does not automatically cause issues; impact depends on concurrency and actual CPU demand. Even a low-ratio host can overload if workloads continuously saturate CPUs.
 
-### 4.2. Scheduler phân phối CPU
+### 4.2. Scheduler CPU Distribution
 
-Hypervisor hoặc host scheduler quyết định vCPU/tiến trình nào được chạy, trong bao lâu và trên CPU logic nào. Chính sách có thể xét:
+The hypervisor or host scheduler decides which vCPU/process runs, for how long, and on which logical CPU. Policies may consider:
 
-- CPU shares/weight hoặc priority.
-- CPU reservation.
-- CPU limit/quota.
-- Affinity và pinning.
+- CPU shares/weights or priorities.
+- CPU reservations.
+- CPU limits/quotas.
+- Affinity and pinning.
 - NUMA locality.
 - SMT/hyper-threading topology.
-- Tình trạng CPU ready và mức tải tổng thể.
+- CPU ready state and overall load.
 
-Một VM có nhiều vCPU hơn nhu cầu không nhất thiết nhanh hơn. Nó còn có thể làm scheduler khó tìm đủ CPU đồng thời cho workload cần chạy song song, tùy kiến trúc và chính sách lập lịch.
+Giving a VM more vCPUs than needed does not necessarily make it faster. It can even make it harder for the scheduler to find enough simultaneous CPUs for parallel execution, depending on architecture and scheduling policies.
 
-### 4.3. Shares, reservation và limit
+### 4.3. Shares, Reservations, and Limits
 
-Ba khái niệm cần phân biệt:
+Distinguish three concepts:
 
-- **Shares/weight:** mức ưu tiên tương đối khi nhiều workload cùng tranh tài nguyên.
-- **Reservation:** lượng tài nguyên được giữ trước hoặc được bảo đảm theo điều kiện của nền tảng.
-- **Limit/quota:** mức sử dụng tối đa mà workload không được vượt trong một khoảng hoặc theo chính sách.
+- **Shares/weight:** relative priority when multiple workloads compete for a resource.
+- **Reservation:** amount of resource pre-reserved or guaranteed under platform conditions.
+- **Limit/quota:** maximum usage a workload cannot exceed over an interval or per policy.
 
-Shares không phải lượng CPU cố định. Khi host rảnh, workload có thể dùng nhiều hơn tỷ lệ shares tương đối. Limit có thể khiến workload bị throttling dù host còn tài nguyên nếu limit được cấu hình thấp.
+Shares are not fixed CPU amounts. When a host is idle, a workload may use more than its proportional share. Limits can throttle a workload even when the host has spare capacity if configured low.
 
-### 4.4. CPU quota và throttling trong container
+### 4.4. CPU Quota and Throttling in Containers
 
-Cgroups có thể giới hạn thời gian CPU mà một nhóm tiến trình được sử dụng trong một chu kỳ. Khi tiêu thụ hết quota trước khi chu kỳ mới bắt đầu, tiến trình bị throttled cho tới khi có quota tiếp theo.
+Cgroups can cap the CPU time a process group may consume per period. When quota is exhausted before the next period begins, processes are throttled until the quota replenishes.
 
-Ví dụ minh họa trên Linux cgroup v2:
+Illustrative Linux cgroup v2 example:
 
 ~~~text
 cpu.max = 50000 100000
 ~~~
 
-Hai số biểu thị quota 50.000 microsecond trong period 100.000 microsecond, tương đương tối đa khoảng 0,5 CPU trong dài hạn. Một tiến trình có thể chạy nhanh trên nhiều CPU trong một đoạn ngắn rồi bị throttled khi hết quota.
+The two numbers specify a 50,000-microsecond quota per 100,000-microsecond period, equivalent to roughly 0.5 CPU over time. A process may burst rapidly across multiple CPUs briefly and then get throttled once quota runs out.
 
-CPU throttling có thể làm p95/p99 latency tăng dù host vẫn còn CPU rảnh. Cần kiểm tra cả CPU usage, throttled time và quota cấu hình.
+CPU throttling can raise p95/p99 latency even when the host still has idle CPU. Inspect CPU usage, throttled time, and configured quotas together.
 
-### 4.5. CPU steal time và CPU ready
+### 4.5. CPU Steal Time and CPU Ready
 
-Trong guest Linux, **steal time** thể hiện khoảng thời gian vCPU đáng lẽ có thể chạy nhưng hypervisor đã dùng CPU vật lý cho công việc khác. Một số hypervisor còn cung cấp metric **CPU ready time** để đo thời gian vCPU sẵn sàng chạy nhưng chưa được schedule.
+Inside a Linux guest, **steal time** measures duration when a vCPU could have run, yet the hypervisor gave the physical CPU to other work. Some hypervisors also expose **CPU ready time** to measure how long a vCPU is ready to run but not yet scheduled.
 
-Hai chỉ số có tên và cách thu thập khác nhau theo nền tảng. Khi CPU usage trong guest không cao nhưng ứng dụng vẫn chậm, steal/ready time có thể giúp phát hiện tranh chấp ở host.
+Names and collection methods vary across platforms. When guest CPU usage looks moderate yet applications run slowly, steal/ready time can help uncover host contention.
 
-### 4.6. SMT và tranh chấp tài nguyên CPU
+### 4.6. SMT and CPU Resource Contention
 
-SMT (Simultaneous Multithreading) cho phép một core vật lý chạy nhiều hardware thread. Hai hardware thread cùng core chia sẻ một số tài nguyên như execution unit, cache và bandwidth.
+SMT (Simultaneous Multithreading) lets one physical core execute multiple hardware threads. Two hardware threads on the same core share execution units, caches, and bandwidth.
 
-Vì vậy, hai workload chạy trên hai logical CPU không nhất thiết có năng lực tương đương hai core vật lý độc lập. Workload nặng cùng một loại execution resource có thể làm nhau chậm hơn.
+Consequently, two workloads running on two logical CPUs do not necessarily match the capacity of two independent physical cores. Heavy workloads competing for the same execution units can slow each other down.
 
-## 5. Chia sẻ bộ nhớ và memory overcommit
+## 5. Memory Sharing and Memory Overcommit
 
-### 5.1. RAM được cấp cho VM
+### 5.1. RAM Allocated to VMs
 
-Một VM có thể được cấu hình một dung lượng RAM nhất định. Tuy nhiên, host cần có RAM vật lý để hỗ trợ các VM đang hoạt động, cùng với memory của hypervisor, kernel, cache và tiến trình quản trị.
+A VM is configured with a specific amount of RAM. However, the host needs physical RAM to back active VMs along with hypervisor, kernel, cache, and management process memory.
 
-Một số nền tảng cho phép **memory overcommit**: tổng RAM cấu hình cho VM lớn hơn RAM vật lý, dựa trên giả định rằng các VM không đồng thời dùng hết mức đã khai báo. Khi nhiều VM cùng tăng working set, host phải reclaim hoặc tìm cách giải phóng bộ nhớ.
+Some platforms permit **memory overcommit**: total configured VM RAM exceeds physical RAM, assuming VMs do not simultaneously consume all declared memory. When multiple VMs expand working sets together, the host must reclaim or free memory.
 
 ### 5.2. Ballooning
 
-Một balloon driver chạy trong guest có thể được hypervisor yêu cầu lấy bớt memory từ guest. Guest OS xem các page đó như memory đang được sử dụng bởi balloon driver, nhờ vậy hypervisor có thể thu hồi các page vật lý phía host.
+A balloon driver running in the guest can be instructed by the hypervisor to reclaim memory from the guest. The guest OS views those pages as occupied by the balloon driver, enabling the hypervisor to reclaim host physical pages.
 
-Ballooning có thể ít gây hại hơn host swap trong một số workload vì guest OS tự chọn page để reclaim theo chính sách của nó. Tuy nhiên, nếu guest đã chịu memory pressure, ballooning vẫn có thể làm ứng dụng tăng page fault hoặc swap.
+Ballooning can be less disruptive than host swapping for some workloads because the guest OS chooses which pages to reclaim per its own policies. However, if the guest is already under memory pressure, ballooning can still raise page faults or force swapping.
 
-### 5.3. Hypervisor swapping
+### 5.3. Hypervisor Swapping
 
-Nếu host thiếu RAM, hypervisor có thể swap một phần memory của VM ra storage. Khi guest cần truy cập page đã bị swap, hệ thống phải đọc page đó trở lại. Điều này tạo thêm I/O và có thể làm latency tăng mạnh.
+If the host lacks RAM, the hypervisor may swap parts of VM memory out to storage. When the guest accesses a swapped-out page, the system must read it back from disk. This adds I/O and can sharply increase latency.
 
-Host swapping khác với swap bên trong guest:
+Host swapping differs from guest swapping:
 
-- Guest swap: guest OS chuyển page của ứng dụng ra swap space mà guest quản lý.
-- Hypervisor/host swap: lớp host chuyển page backing của VM ra storage của host.
+- Guest swap: the guest OS moves application pages into swap space managed by the guest.
+- Hypervisor/host swap: the host layer moves VM backing pages out to host storage.
 
-Nếu cả hai lớp cùng swap, một lần truy cập có thể chịu nhiều tầng paging và I/O.
+If both layers swap simultaneously, one memory access can incur multiple layers of paging and I/O.
 
-### 5.4. Page sharing và deduplication
+### 5.4. Page Sharing and Deduplication
 
-Một số nền tảng có thể chia sẻ các page giống hệt nhau giữa nhiều VM để tiết kiệm RAM. Cơ chế deduplication thường cần kiểm tra page giống nhau và áp dụng copy-on-write khi một VM thay đổi nội dung.
+Some platforms share identical memory pages across multiple VMs to save RAM. Deduplication typically checks for identical pages and applies copy-on-write when any VM modifies contents.
 
-Chia sẻ page giữa các tenant có thể tạo rủi ro side-channel hoặc làm lộ thông tin về việc hai workload có dữ liệu giống nhau. Vì lý do bảo mật, nhiều nền tảng giới hạn hoặc tắt một số hình thức cross-tenant page sharing.
+Sharing pages across tenants can introduce side-channel risks or leak whether two workloads hold identical data. For security reasons, many platforms restrict or disable cross-tenant page sharing.
 
-### 5.5. Memory limit và OOM trong container
+### 5.5. Memory Limits and OOM in Containers
 
-Cgroups có thể giới hạn memory một nhóm tiến trình được dùng. Khi vượt giới hạn, kernel có thể reclaim page, từ chối allocation hoặc kích hoạt OOM killer để kết thúc một hay nhiều tiến trình trong cgroup.
+Cgroups can limit memory consumed by a process group. When exceeding limits, the kernel may reclaim pages, deny allocations, or invoke the OOM killer to terminate one or more processes in the cgroup.
 
-Trên cgroup v2, các khái niệm như `memory.high` và `memory.max` có semantics khác nhau: `memory.high` tạo áp lực/reclaim khi vượt ngưỡng, còn `memory.max` là giới hạn cứng hơn và có thể dẫn tới OOM trong cgroup nếu không reclaim đủ.
+In cgroup v2, `memory.high` and `memory.max` have distinct semantics: `memory.high` applies pressure/reclaim beyond the threshold, while `memory.max` is a hard ceiling that can trigger cgroup OOM if reclaim falls short.
 
-Đặt memory limit quá thấp có thể làm ứng dụng bị OOM dù host vẫn còn RAM. Đặt quá cao mà không có capacity planning có thể khiến nhiều container cùng tranh memory của host.
+Setting memory limits too low can cause application OOM even when the host has ample RAM. Setting them too high without capacity planning can let containers exhaust host memory together.
 
-### 5.6. NUMA locality
+### 5.6. NUMA Locality
 
-Máy chủ nhiều socket thường có kiến trúc NUMA (Non-Uniform Memory Access): mỗi CPU socket có memory controller và vùng RAM local; truy cập RAM của node khác có thể có latency cao hơn hoặc tiêu tốn interconnect bandwidth.
+Multi-socket servers usually have a NUMA (Non-Uniform Memory Access) architecture: each CPU socket has a memory controller and local RAM; accessing another node's RAM can incur higher latency or consume interconnect bandwidth.
 
-Nếu VM hoặc container được lập lịch trên CPU của một NUMA node nhưng memory lại nằm ở node khác, workload có thể chịu remote memory access. CPU pinning, memory binding và NUMA-aware placement có thể cải thiện locality, nhưng cấu hình cứng quá mức cũng làm giảm khả năng scheduler cân bằng tải.
+If a VM or container runs on CPUs of one NUMA node while its memory sits on another, the workload suffers remote memory accesses. CPU pinning, memory binding, and NUMA-aware placement can improve locality, though overly rigid settings hamper scheduler load balancing.
 
-## 6. Storage sharing và I/O contention
+## 6. Storage Sharing and I/O Contention
 
-### 6.1. Nhiều workload dùng chung storage
+### 6.1. Multiple Workloads Sharing Storage
 
-VM và container có thể cùng dùng một pool lưu trữ. Các thao tác đọc/ghi cạnh tranh:
+VMs and containers often share a storage pool. Reads and writes compete for:
 
-- IOPS (số thao tác I/O mỗi giây).
-- Throughput (byte mỗi giây).
+- IOPS (I/O operations per second).
+- Throughput (bytes per second).
 - Queue depth.
-- Controller cache.
+- Controller caches.
 - Storage network bandwidth.
-- Latency của flush/fsync.
-- Metadata và filesystem lock.
+- Flush/`fsync` latency.
+- Metadata and filesystem locks.
 
-Một workload batch scan hoặc backup có thể tạo I/O lớn, làm transaction nhỏ của workload khác bị tăng latency.
+A batch scan or backup job can generate heavy I/O, raising latency for small transactions in other workloads.
 
-### 6.2. IOPS và throughput không giống nhau
+### 6.2. IOPS and Throughput Are Not the Same
 
-IOPS quan trọng với workload có nhiều I/O nhỏ, ví dụ database random read/write. Throughput quan trọng với workload truyền các block lớn, ví dụ backup hoặc media processing.
+IOPS matters for workloads issuing many small I/Os, such as random database reads/writes. Throughput matters for workloads transferring large blocks, such as backups or media processing.
 
-Một storage pool có thể còn throughput nhưng đã đạt giới hạn IOPS, hoặc ngược lại. Chỉ xem MB/s không đủ để đánh giá khả năng đáp ứng.
+A storage pool may have spare throughput while already hitting its IOPS ceiling, or vice versa. Looking only at MB/s is insufficient to judge capacity.
 
-### 6.3. Queueing và tail latency
+### 6.3. Queueing and Tail Latency
 
-Khi nhiều workload gửi I/O tới cùng thiết bị, request phải chờ trong queue. Thời gian chờ có thể tăng nhanh khi utilization tiến gần khả năng tối đa của thiết bị.
+When multiple workloads send I/O to the same device, requests wait in queues. Wait time rises sharply as utilization approaches device saturation.
 
-Độ trễ trung bình có thể trông chấp nhận được trong khi p99 latency đã tăng đáng kể. Với database, một vài lần fsync chậm cũng có thể kéo dài commit latency và ảnh hưởng request phía trên.
+Average latency may look acceptable while p99 latency has surged. For databases, even a few slow `fsync` calls can extend commit latency and stall upstream requests.
 
-### 6.4. QoS và giới hạn I/O
+### 6.4. QoS and I/O Limits
 
-Nền tảng có thể giới hạn IOPS hoặc bandwidth theo VM, volume, cgroup hoặc storage class. QoS giúp một workload không chiếm toàn bộ năng lực storage, nhưng limit quá thấp cũng làm ứng dụng không đạt SLA.
+Platforms can cap IOPS or bandwidth per VM, volume, cgroup, or storage class. QoS keeps one workload from monopolizing storage, yet setting caps too low prevents applications from meeting SLAs.
 
-Nên đo theo từng volume/workload, không chỉ tổng storage array. Nếu nhiều volume cùng nằm trên một backend, giới hạn riêng từng volume vẫn có thể cộng dồn vượt năng lực vật lý.
+Measure per volume/workload as well as total storage array load. If multiple volumes sit on one backend, individual volume caps can still sum beyond physical capacity.
 
-## 7. Network sharing và contention
+## 7. Network Sharing and Contention
 
-### 7.1. Đường đi của packet
+### 7.1. Packet Path
 
-Packet từ một VM/container có thể đi qua virtual NIC, virtual switch, host network stack, physical NIC, switch vật lý, router hoặc firewall. Mỗi tầng có queue, processing budget và giới hạn băng thông riêng.
+Packets from a VM/container may traverse a virtual NIC, virtual switch, host network stack, physical NIC, physical switch, router, or firewall. Each layer has its own queues, processing budget, and bandwidth limits.
 
-Một workload tạo nhiều packet nhỏ có thể làm CPU network stack bận dù tổng bandwidth chưa cao. Một workload truyền bulk data có thể chiếm uplink và làm packet latency-sensitive bị xếp hàng.
+A workload generating many small packets can saturate network-stack CPUs even when total bandwidth looks low. A workload transferring bulk data can saturate uplinks and queue latency-sensitive packets behind it.
 
-### 7.2. Bandwidth và packet rate
+### 7.2. Bandwidth and Packet Rate
 
-Hai metric quan trọng:
+Two key metrics:
 
-- **Bandwidth:** lượng byte truyền trong một đơn vị thời gian.
-- **Packet rate:** số packet mỗi giây.
+- **Bandwidth:** bytes transferred per unit time.
+- **Packet rate:** packets per second.
 
-NIC có thể đạt giới hạn packet processing trước khi đạt giới hạn bit rate, nhất là với packet nhỏ. Do đó, cần theo dõi cả byte/s, packet/s, drop và queue.
+A NIC can hit packet-processing limits before bit-rate limits, especially with small packets. Monitor bytes/sec, packets/sec, drops, and queues together.
 
 ### 7.3. Network QoS
 
-QoS có thể dùng traffic shaping, policing, priority queue hoặc bandwidth reservation để phân phối năng lực uplink. Cấu hình QoS phải thống nhất giữa virtual switch và network vật lý; chỉ đặt limit ở một tầng không bảo đảm toàn tuyến.
+QoS can use traffic shaping, policing, priority queues, or bandwidth reservations to allocate uplink capacity. QoS rules must align across virtual switches and physical networks; capping at only one layer does not guarantee end-to-end protection.
 
-### 7.4. SR-IOV và passthrough
+### 7.4. SR-IOV and Passthrough
 
-SR-IOV cho phép một thiết bị vật lý cung cấp nhiều virtual function để VM truy cập gần trực tiếp phần cứng hơn, giảm một phần overhead của virtual switch. Device passthrough cũng có thể cải thiện hiệu năng cho workload chuyên biệt.
+SR-IOV lets one physical device expose multiple virtual functions so VMs access hardware more directly, bypassing part of virtual switch overhead. Device passthrough can likewise boost performance for specialized workloads.
 
-Đánh đổi gồm khả năng di chuyển VM, visibility, filtering, QoS và quản trị tập trung. Không phải mọi chính sách mạng ảo đều được áp dụng giống nhau trên đường SR-IOV/passthrough; cần xác minh khả năng của NIC, hypervisor và switch.
+Trade-offs include VM mobility, visibility, filtering, QoS, and centralized management. Not every virtual network policy applies identically on SR-IOV/passthrough paths; verify NIC, hypervisor, and switch capabilities.
 
-## 8. Noisy neighbor: máy khách gây ảnh hưởng lẫn nhau
+## 8. Noisy Neighbor: Co-Located Tenants Affecting One Another
 
-### 8.1. Khái niệm
+### 8.1. Concept
 
-**Noisy neighbor** là hiện tượng một workload dùng nhiều tài nguyên hoặc tạo tải đột biến khiến workload khác cùng chia sẻ hạ tầng bị giảm hiệu năng.
+A **noisy neighbor** is a workload consuming heavy resources or creating traffic bursts that degrade performance for other workloads sharing the same infrastructure.
 
-Ví dụ:
+Examples:
 
-- VM A chạy batch job dùng hết CPU, làm VM B tăng CPU ready time.
-- Container A ghi log lớn, làm storage queue tăng và database container B bị chậm fsync.
-- VM C truyền backup qua uplink, làm dịch vụ realtime D tăng packet latency.
-- Workload E tạo memory pressure khiến host reclaim page hoặc swap memory của VM F.
+- VM A runs a CPU-heavy batch job, raising CPU ready time for VM B.
+- Container A writes massive logs, growing storage queues and slowing `fsync` in database container B.
+- VM C pushes backups over the uplink, raising packet latency for realtime service D.
+- Workload E triggers memory pressure, causing host reclaim or swapping of VM F's memory.
 
-Noisy neighbor không nhất thiết là hành vi độc hại. Nó có thể là một workload hợp lệ nhưng không được giới hạn, dự báo hoặc bố trí tài nguyên phù hợp.
+A noisy neighbor is not necessarily malicious. It can be a legitimate workload lacking proper quotas, forecasting, or placement.
 
-### 8.2. Vì sao ảnh hưởng lan truyền?
+### 8.2. Why Do Impacts Cascade?
 
-Tài nguyên thường phụ thuộc nhau. Một workload làm tăng I/O latency có thể khiến thread của workload khác chờ I/O lâu hơn, giữ connection hoặc lock lâu hơn, làm queue ứng dụng tăng. Khi queue tăng, số request đồng thời và memory sử dụng cũng tăng.
+Resources often depend on one another. A workload raising I/O latency can cause threads in another workload to wait longer on I/O, hold connections or locks longer, and grow application queues. As queues grow, concurrent requests and memory usage rise too.
 
-Chuỗi tác động có thể là:
+An impact cascade might look like:
 
     Storage contention
           |
           v
-    Database I/O latency tăng
+    Database I/O latency rises
           |
           v
-    Transaction và connection giữ lâu
+    Transactions and connections held longer
           |
           v
-    Application queue tăng
+    Application queues grow
           |
           v
-    Memory/CPU pressure tăng
+    Memory/CPU pressure increases
           |
           v
-    End-to-end latency và error rate tăng
+    End-to-end latency and error rates rise
 
-Một điểm nghẽn nhỏ ở tầng hạ tầng có thể trở thành sự cố dịch vụ ở tầng ứng dụng nếu hệ thống không có backpressure và giới hạn concurrency.
+A small bottleneck at the infrastructure layer can turn into an application outage if the system lacks backpressure and concurrency limits.
 
-### 8.3. Phân biệt noisy neighbor và ứng dụng tự quá tải
+### 8.3. Distinguishing Noisy Neighbors from Self-Inflicted Overload
 
-Nếu một dịch vụ chậm, chưa thể kết luận ngay có noisy neighbor. Nguyên nhân có thể là:
+When a service slows down, do not immediately blame a noisy neighbor. Causes can include:
 
-- Workload tự tăng request rate.
-- Query hoặc thuật toán kém hiệu quả.
-- Thiếu index hoặc cache miss.
-- Resource limit của chính workload quá thấp.
-- Host hoặc storage dùng chung đang tranh chấp.
-- Network path hoặc dependency bên ngoài bị chậm.
+- The workload's own request rate increased.
+- Inefficient queries or algorithms.
+- Missing indexes or cache misses.
+- The workload's own resource limits are too low.
+- Shared host or storage is experiencing contention.
+- Network path or external dependencies slowed down.
 
-Cần đối chiếu metric ở cả guest/container và host/hypervisor để phân biệt.
+Correlate metrics across both guest/container and host/hypervisor to tell them apart.
 
-## 9. Isolation và bảo mật đa thuê (multi-tenancy)
+## 9. Isolation and Multi-Tenancy Security
 
-### 9.1. Ranh giới giữa các tenant
+### 9.1. Boundaries Between Tenants
 
-Trong hạ tầng multi-tenant, nhiều khách hàng hoặc nhóm ứng dụng cùng dùng một cluster hoặc máy chủ. Cách ly cần bao phủ:
+In multi-tenant infrastructure, multiple customers or application teams share a cluster or server. Isolation must cover:
 
-- Process và namespace.
-- Memory mapping và page ownership.
-- File, volume và thiết bị.
-- Network namespace, routing và policy.
-- Identity, secret và credential.
-- API quản trị hypervisor/orchestrator.
-- Quyền truy cập log, snapshot và backup.
+- Processes and namespaces.
+- Memory mappings and page ownership.
+- Files, volumes, and devices.
+- Network namespaces, routing, and policies.
+- Identities, secrets, and credentials.
+- Hypervisor/orchestrator management APIs.
+- Access to logs, snapshots, and backups.
 
-Một lỗi cấp quyền hoặc mount volume sai có thể làm tenant nhìn thấy dữ liệu của tenant khác ngay cả khi CPU/RAM được giới hạn tốt.
+A permission mistake or misconfigured volume mount can expose one tenant's data to another even when CPU/RAM are tightly capped.
 
-### 9.2. VM và container có ranh giới khác nhau
+### 9.2. VMs and Containers Have Different Boundaries
 
-VM có guest kernel riêng, nhưng vẫn phụ thuộc hypervisor và thiết bị ảo. Container dùng chung host kernel nên bề mặt tấn công qua system call và kernel interface khác.
+VMs have separate guest kernels, yet still depend on the hypervisor and virtual devices. Containers share the host kernel, yielding a different attack surface across system calls and kernel interfaces.
 
-Container không phải sandbox hoàn chỉnh chỉ vì có filesystem riêng hoặc PID namespace riêng. Mức bảo vệ phụ thuộc cấu hình user namespace, capabilities, seccomp, LSM, runtime, kernel và các cơ chế sandbox bổ sung.
+A container is not a complete sandbox merely because it has its own root filesystem or PID namespace. Protection strength depends on user namespaces, capabilities, seccomp, LSMs, runtime, kernel, and additional sandboxing layers.
 
-### 9.3. Side-channel qua tài nguyên dùng chung
+### 9.3. Side Channels via Shared Resources
 
-Một số tài nguyên chia sẻ có thể tạo kênh rò rỉ gián tiếp. Ví dụ, cache timing hoặc contention trên memory subsystem có thể tiết lộ thông tin về hoạt động của workload khác trong những điều kiện nhất định.
+Shared resources can create indirect leakage channels. For instance, cache timing or memory-subsystem contention can reveal information about another workload's activity under specific conditions.
 
-Các lớp giảm thiểu có thể gồm:
+Mitigation layers can include:
 
-- Cập nhật CPU microcode, firmware, hypervisor và kernel.
-- Dùng cơ chế mitigation do nhà cung cấp nền tảng khuyến nghị.
-- Hạn chế co-location của workload có mức nhạy cảm cao.
-- Phân vùng hoặc vô hiệu hóa một số tính năng chia sẻ khi phù hợp.
-- Dùng dedicated host hoặc dedicated accelerator cho workload cần ranh giới mạnh hơn.
+- Updating CPU microcode, firmware, hypervisor, and kernel.
+- Enabling mitigations recommended by platform vendors.
+- Restricting co-location of high-sensitivity workloads.
+- Partitioning or disabling certain sharing features where appropriate.
+- Using dedicated hosts or dedicated accelerators when stronger boundaries are needed.
 
-Không phải mọi workload đều chịu cùng rủi ro. Cần đánh giá threat model, CPU generation, hypervisor và mức nhạy cảm dữ liệu.
+Not every workload faces identical risk. Assess threat models, CPU generations, hypervisors, and data sensitivity.
 
-### 9.4. Thiết bị passthrough và DMA
+### 9.4. Device Passthrough and DMA
 
-Thiết bị có thể dùng DMA để truy cập RAM mà không cần CPU copy từng byte. IOMMU giúp giới hạn vùng memory mà thiết bị được phép DMA tới.
+Devices can use DMA to access RAM without the CPU copying every byte. An IOMMU restricts which memory regions a device may access via DMA.
 
-Khi passthrough thiết bị cho VM, cần cấu hình IOMMU và device assignment đúng. Một thiết bị hoặc nhóm thiết bị bị cô lập không đúng có thể làm suy yếu ranh giới giữa guest và host.
+When passing devices through to a VM, configure the IOMMU and device assignment accurately. An improperly isolated device or device group can weaken boundaries between guest and host.
 
-## 10. Overcommit, oversubscription và capacity planning
+## 10. Overcommit, Oversubscription, and Capacity Planning
 
-### 10.1. Overcommit là một quyết định có điều kiện
+### 10.1. Overcommit Is a Conditional Decision
 
-Overcommit nghĩa là tổng tài nguyên logic được hứa/cấp cấu hình lớn hơn tài nguyên vật lý hiện có. Nó có thể hợp lý nếu peak demand của các workload không trùng nhau. Nhưng nếu nhiều workload cùng đạt peak, hệ thống có thể thiếu tài nguyên.
+Overcommit means total logical resources promised/configured exceed available physical resources. It can work when peak demands across workloads do not overlap. If multiple workloads peak together, the system can run short on resources.
 
-Không có một tỷ lệ overcommit an toàn áp dụng cho mọi cluster. CPU, memory, storage và network có hành vi khác nhau; cần đo phân bố tải, peak, burst và yêu cầu latency.
+No single safe overcommit ratio fits every cluster. CPU, memory, storage, and networking behave differently; measure load distributions, peaks, bursts, and latency targets.
 
-### 10.2. Capacity headroom
+### 10.2. Capacity Headroom
 
-Không nên lập kế hoạch ở mức sử dụng trung bình 100%. Hệ thống cần headroom cho:
+Do not plan for 100% average utilization. Systems need headroom for:
 
-- Burst workload.
-- Background job và checkpoint.
-- Failover khi node khác hỏng.
-- Rolling upgrade và bảo trì.
-- Rebalance hoặc reschedule workload.
-- Tăng trưởng dữ liệu và traffic.
+- Workload bursts.
+- Background jobs and checkpoints.
+- Failover when another node fails.
+- Rolling upgrades and maintenance.
+- Workload rebalancing or rescheduling.
+- Data and traffic growth.
 
-Một cluster có thể đủ tài nguyên trong trạng thái bình thường nhưng không đủ khi mất một host và phải dồn workload sang các host còn lại. Capacity planning cần xét failure scenario như N+1 hoặc mức dự phòng được yêu cầu.
+A cluster may have enough capacity during normal operation yet fall short when losing a host and shifting workloads onto surviving nodes. Capacity planning must include failure scenarios such as N+1 or required redundancy margins.
 
-### 10.3. Admission control
+### 10.3. Admission Control
 
-Admission control quyết định có cho workload mới vào cluster hay không dựa trên reservation, limit, headroom và policy. Nếu chỉ dựa vào số lượng VM hoặc tổng CPU đã khai báo, hệ thống có thể nhận quá nhiều workload dù physical capacity không đủ.
+Admission control decides whether to admit new workloads into a cluster based on reservations, limits, headroom, and policies. Looking only at VM counts or declared CPU totals risks admitting more work than physical capacity can sustain.
 
-Cần kết hợp:
+Combine:
 
-- Peak và percentile utilization.
-- CPU ready/steal và throttling.
-- Memory working set, reclaim và OOM.
+- Peak and percentile utilization.
+- CPU ready/steal and throttling.
+- Memory working sets, reclaim, and OOM.
 - Storage IOPS/latency.
 - Network bandwidth/packet rate.
-- Dự phòng khi failover.
-- SLA của từng workload.
+- Failover redundancy.
+- Per-workload SLAs.
 
-### 10.4. Fairness và noisy neighbor protection
+### 10.4. Fairness and Noisy Neighbor Protection
 
-Fairness không nhất thiết là chia đều tài nguyên cho mọi workload. Một dịch vụ quan trọng có thể cần reservation hoặc priority cao hơn. Tuy nhiên, cần tránh để một tenant có thể chiếm tài nguyên không giới hạn.
+Fairness does not necessarily mean dividing resources equally across every workload. Critical services may need reservations or higher priority. However, prevent any single tenant from consuming unbounded resources.
 
-Các biện pháp gồm quotas, weights, per-tenant limits, rate limiting, queue limits, admission control và phân lớp workload theo SLA.
+Measures include quotas, weights, per-tenant limits, rate limiting, queue limits, admission control, and SLA-based workload tiering.
 
-## 11. Placement, affinity và NUMA-aware scheduling
+## 11. Placement, Affinity, and NUMA-Aware Scheduling
 
-### 11.1. Đặt workload trên host
+### 11.1. Placing Workloads on Hosts
 
-Scheduler có thể chọn host dựa trên CPU, RAM, storage, network, NUMA topology, thiết bị và failure domain. Hai VM cùng workload nhạy latency có thể cần được đặt trên host khác nhau để tránh cùng chịu một sự cố hoặc tranh chấp.
+Schedulers can select hosts based on CPU, RAM, storage, networking, NUMA topology, devices, and failure domains. Two VMs running latency-sensitive workloads may need separate hosts to avoid shared failures or contention.
 
-### 11.2. Affinity và anti-affinity
+### 11.2. Affinity and Anti-Affinity
 
-- **Affinity:** ưu tiên đặt các workload gần nhau hoặc trên cùng host/zone để giảm latency hay tận dụng cache/data locality.
-- **Anti-affinity:** yêu cầu hoặc ưu tiên đặt workload tách nhau để giảm tranh chấp hoặc tăng khả năng chịu lỗi.
+- **Affinity:** prefers placing workloads close together or on the same host/zone to lower latency or exploit cache/data locality.
+- **Anti-affinity:** requires or prefers separating workloads to cut contention or raise fault tolerance.
 
-Anti-affinity có thể giúp hai replica của một dịch vụ không cùng nằm trên một host. Nhưng nếu cluster thiếu host, policy cứng có thể làm workload không được schedule.
+Anti-affinity can keep two replicas of a service off the same host. However, if a cluster lacks hosts, strict policies can prevent workloads from scheduling.
 
-### 11.3. NUMA placement
+### 11.3. NUMA Placement
 
-Workload cần memory bandwidth cao có thể hưởng lợi khi vCPU và memory được đặt cùng NUMA node. Một VM có nhiều vCPU vượt quá một NUMA node có thể truy cập memory remote thường xuyên.
+Workloads requiring high memory bandwidth can benefit when vCPUs and memory reside on the same NUMA node. A VM with more vCPUs than one NUMA node may frequently incur remote memory accesses.
 
-Cần quan sát NUMA locality và memory bandwidth trước khi pin CPU hoặc ép memory binding. Pinning sai có thể làm scheduler mất khả năng cân bằng và khiến một node quá tải trong khi node khác rảnh.
+Inspect NUMA locality and memory bandwidth before pinning CPUs or forcing memory binding. Poor pinning prevents scheduler balancing and can overload one node while leaving another idle.
 
-### 11.4. Failure domain
+### 11.4. Failure Domains
 
-Placement cần xét các failure domain như:
+Placement should account for failure domains such as:
 
-- Process hoặc container runtime.
+- Process or container runtime.
 - VM/hypervisor host.
-- Rack và nguồn điện.
+- Rack and power feed.
 - Top-of-rack switch.
-- Storage array hoặc storage zone.
-- Availability zone hoặc region.
+- Storage array or storage zone.
+- Availability zone or region.
 
-Hai replica khác VM nhưng cùng host không bảo vệ được lỗi host. Hai replica khác host nhưng cùng storage array có thể vẫn bị ảnh hưởng khi array gặp sự cố.
+Two replicas in separate VMs on the same host do not survive a host failure. Two replicas on separate hosts sharing one storage array can still fail together if the array goes down.
 
-## 12. Resource controls trong container orchestration
+## 12. Resource Controls in Container Orchestration
 
-### 12.1. Requests và limits
+### 12.1. Requests and Limits
 
-Trong Kubernetes, resource requests và limits có vai trò khác nhau:
+In Kubernetes, resource requests and limits serve distinct roles:
 
-- **Request:** lượng tài nguyên scheduler dùng để quyết định đặt Pod trên node.
-- **Limit:** mức tối đa runtime/kernel áp dụng cho container với tài nguyên hỗ trợ giới hạn.
+- **Request:** resource amount the scheduler uses when placing a Pod onto a node.
+- **Limit:** upper bound enforced by the runtime/kernel for limitable resources.
 
-CPU limit thường được thực thi bằng quota/throttling. Memory limit thường là giới hạn cứng; vượt mức có thể khiến tiến trình bị OOM-kill. Memory request ảnh hưởng scheduling nhưng không tự bảo đảm container luôn nhận đúng lượng RAM đó trong mọi tình huống.
+CPU limits are typically enforced via quota/throttling. Memory limits are hard caps; exceeding them can trigger OOM kills. Memory requests guide scheduling, yet do not guarantee a container always receives that RAM under all node conditions.
 
-### 12.2. QoS class
+### 12.2. QoS Classes
 
-Kubernetes phân loại Pod theo cấu hình requests/limits, chẳng hạn Guaranteed, Burstable và BestEffort. QoS class ảnh hưởng thứ tự ưu tiên trong một số tình huống node thiếu tài nguyên, đặc biệt khi lựa chọn Pod để eviction.
+Kubernetes assigns Pod QoS classes—such as `Guaranteed`, `Burstable`, and `BestEffort`—based on requests/limits configuration. QoS class affects priority during node resource scarcity, particularly when selecting Pods for eviction.
 
-QoS class không thay thế capacity planning và không bảo đảm latency tuyệt đối. Pod Guaranteed vẫn có thể chậm do CPU contention, storage hoặc network dùng chung.
+QoS classes do not replace capacity planning or guarantee absolute latency. Even a `Guaranteed` Pod can slow down due to shared CPU contention, storage, or network congestion.
 
-### 12.3. Ephemeral storage và tài nguyên phụ
+### 12.3. Ephemeral Storage and Auxiliary Resources
 
-Container còn có thể tiêu thụ ephemeral storage qua writable layer, logs và emptyDir. Nếu không giới hạn/giám sát, log hoặc file tạm có thể làm node hết disk, ảnh hưởng Pod khác.
+Containers also consume ephemeral storage via writable layers, logs, and `emptyDir`. Without limits or monitoring, logs or temporary files can fill node disks and disrupt other Pods.
 
-Các tài nguyên như PID count, file descriptor, conntrack table, GPU và local cache cũng có thể trở thành điểm tranh chấp. Không chỉ CPU và RAM mới cần quota.
+Resources such as PID counts, file descriptors, conntrack tables, GPUs, and local caches can also become contention points. Quotas are needed for more than just CPU and RAM.
 
-## 13. Đo lường tranh chấp ở từng lớp
+## 13. Measuring Contention at Each Layer
 
 ### 13.1. CPU
 
-Theo dõi:
+Monitor:
 
-- Host CPU utilization theo core/socket.
+- Host CPU utilization per core/socket.
 - Guest CPU usage.
-- CPU steal time hoặc hypervisor CPU ready.
-- Run queue và scheduler latency.
+- CPU steal time or hypervisor CPU ready.
+- Run queues and scheduler latency.
 - Cgroup throttled time/periods.
-- Context switch và CPU pressure.
-- CPU frequency, thermal throttling và SMT contention nếu có.
+- Context switches and CPU pressure.
+- CPU frequency, thermal throttling, and SMT contention if applicable.
 
-CPU usage thấp trong guest không đủ chứng minh host còn CPU. Guest có thể đang chờ được hypervisor schedule.
+Low CPU usage inside a guest does not prove the host has spare CPU. The guest may simply be waiting for hypervisor scheduling.
 
 ### 13.2. Memory
 
-Theo dõi:
+Monitor:
 
-- Working set và resident memory.
+- Working set and resident memory.
 - Host free/available memory.
-- Ballooning và hypervisor swap.
+- Ballooning and hypervisor swap.
 - Guest swap-in/swap-out.
-- Major page fault.
-- Cgroup memory current/high/max events.
-- OOM kill và memory pressure.
-- NUMA local/remote memory access.
+- Major page faults.
+- Cgroup `memory.current`/`high`/`max` events.
+- OOM kills and memory pressure.
+- NUMA local/remote memory accesses.
 
-Metric memory “đã cấp phát” không luôn bằng memory đang hoạt động. Cần phân biệt reserved, committed, resident, cached và reclaimable.
+"Allocated" memory metrics do not always equal actively used memory. Distinguish reserved, committed, resident, cached, and reclaimable.
 
 ### 13.3. Storage
 
-Theo dõi:
+Monitor:
 
-- IOPS và throughput theo volume.
-- Read/write latency, đặc biệt p95/p99.
-- Queue depth và outstanding I/O.
-- fsync/flush latency.
-- Host datastore latency và guest device latency.
-- Disk utilization, cache hit và backend saturation.
+- IOPS and throughput per volume.
+- Read/write latency, especially p95/p99.
+- Queue depth and outstanding I/O.
+- `fsync`/flush latency.
+- Host datastore latency and guest device latency.
+- Disk utilization, cache hits, and backend saturation.
 
-Nếu guest thấy I/O chậm, cần so sánh thời gian trong guest với metric storage backend để xác định độ trễ nằm ở filesystem, virtual controller, host queue hay storage array.
+If a guest experiences slow I/O, compare guest timings against storage backend metrics to isolate whether delay sits in the guest filesystem, virtual controller, host queue, or storage array.
 
 ### 13.4. Network
 
-Theo dõi:
+Monitor:
 
-- Bandwidth và packet rate.
-- Queue length, drop và error.
-- Retransmission, RTT và packet loss.
+- Bandwidth and packet rate.
+- Queue lengths, drops, and errors.
+- Retransmissions, RTT, and packet loss.
 - NIC/virtual switch utilization.
-- CPU softirq/network processing.
-- Per-tenant traffic và QoS counters.
+- Softirq/network processing CPU.
+- Per-tenant traffic and QoS counters.
 
-Một đường truyền có thể chưa đạt bandwidth tối đa nhưng vẫn có packet drop hoặc latency cao do packet rate, queue hoặc CPU xử lý mạng.
+A link can stay below peak bandwidth yet suffer packet drops or high latency due to packet rate, queues, or network processing CPU limits.
 
-### 13.5. Correlation giữa host và guest
+### 13.5. Correlating Host and Guest
 
-Khi điều tra noisy neighbor, cần đồng bộ timestamp và đối chiếu:
+When investigating noisy neighbors, align timestamps and compare:
 
-1. Metric ứng dụng: request rate, p95/p99 latency, error rate.
-2. Metric guest/container: CPU, memory, I/O và network.
-3. Metric host/hypervisor: CPU ready, memory reclaim, datastore và uplink.
-4. Metric workload cùng host: workload nào tăng tải cùng thời điểm.
-5. Event vận hành: deploy, backup, migration, checkpoint hoặc batch job.
+1. Application metrics: request rate, p95/p99 latency, error rate.
+2. Guest/container metrics: CPU, memory, I/O, and network.
+3. Host/hypervisor metrics: CPU ready, memory reclaim, datastore, and uplink.
+4. Co-located workloads: which workloads spiked in load at the same time.
+5. Operational events: deployments, backups, migrations, checkpoints, or batch jobs.
 
-Không nên kết luận từ một dashboard riêng lẻ. Correlation theo thời gian và host placement giúp tìm nguồn tranh chấp.
+Never draw conclusions from an isolated dashboard. Correlating over time and host placement uncovers contention sources.
 
-## 14. Quy trình điều tra noisy neighbor
+## 14. Workflow for Investigating a Noisy Neighbor
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định thời điểm và phạm vi dịch vụ bị chậm.
-2. Đối chiếu request rate với latency để biết tải tăng hay năng lực giảm.
-3. Kiểm tra guest/container có chạm CPU quota, memory limit hoặc I/O limit không.
-4. Kiểm tra host/hypervisor có CPU ready, memory reclaim, swap hoặc queue cao không.
-5. Liệt kê workload cùng host, cùng datastore và cùng uplink.
-6. Tìm workload có burst hoặc thay đổi tải trùng thời điểm.
-7. Dùng benchmark/trace có kiểm soát để xác định resource bottleneck.
-8. Thử giảm concurrency, áp QoS, chuyển workload hoặc tăng capacity.
-9. Đo lại p95/p99 và mức sử dụng của cả workload bị ảnh hưởng lẫn workload gây tranh chấp.
-10. Ghi nhận ngưỡng cảnh báo và policy để tránh tái diễn.
+1. Identify when the slowdown began and which services are affected.
+2. Compare request rate against latency to tell higher load apart from reduced capacity.
+3. Check whether the guest/container hit CPU quotas, memory limits, or I/O limits.
+4. Check whether the host/hypervisor shows high CPU ready, memory reclaim, swap, or deep queues.
+5. List workloads sharing the same host, datastore, and uplink.
+6. Look for co-located workloads exhibiting bursts or load spikes at the same timestamp.
+7. Use controlled benchmarks/traces to confirm the resource bottleneck.
+8. Test reducing concurrency, applying QoS, migrating workloads, or adding capacity.
+9. Re-measure p95/p99 latency and utilization for both impacted and contending workloads.
+10. Update alert thresholds and policies to prevent recurrence.
 
-Nếu không có metric theo host hoặc theo tenant, có thể khó xác định workload gây ảnh hưởng. Cần bổ sung telemetry trước khi thay đổi hàng loạt cấu hình.
+Without per-host or per-tenant metrics, pinpointing the offending workload can be difficult. Add observability before applying sweeping configuration changes.
 
-## 15. Các biện pháp giảm tác động giữa workload
+## 15. Mitigating Cross-Workload Interference
 
-### 15.1. Giới hạn và ưu tiên
+### 15.1. Limits and Prioritization
 
-- Đặt CPU/memory/I/O/network quota theo nhu cầu và SLA.
-- Dùng shares/weights để ưu tiên workload quan trọng khi tranh chấp.
-- Đặt reservation cho dịch vụ cần bảo đảm năng lực.
-- Giới hạn burst hoặc concurrency của batch job.
-- Dùng admission control để ngăn cluster nhận quá nhiều workload.
+- Set CPU/memory/I/O/network quotas matching needs and SLAs.
+- Use shares/weights to prioritize critical workloads during contention.
+- Set reservations for services needing guaranteed capacity.
+- Cap burstiness or concurrency of batch jobs.
+- Use admission control to prevent cluster overload.
 
-### 15.2. Tách workload theo đặc tính
+### 15.2. Separating Workloads by Profile
 
-- Tách batch và latency-sensitive workload.
-- Tách database storage khỏi volume của backup hoặc log bulk.
-- Dùng node pool riêng cho workload CPU-intensive hoặc memory-intensive.
-- Đặt tenant nhạy cảm lên dedicated host khi threat model yêu cầu.
-- Dùng replica chuyên cho báo cáo để không ảnh hưởng replica HA.
+- Separate batch workloads from latency-sensitive workloads.
+- Separate database storage from backup or bulk log volumes.
+- Use dedicated node pools for CPU-intensive or memory-intensive workloads.
+- Place sensitive tenants on dedicated hosts when required by the threat model.
+- Use dedicated read replicas for reporting so HA replicas stay isolated.
 
-### 15.3. Giảm contention bên trong ứng dụng
+### 15.3. Reducing Contention Inside Applications
 
-- Dùng backpressure khi queue tăng.
-- Giới hạn thread pool và connection pool.
-- Batch I/O hợp lý.
-- Cache dữ liệu nóng.
-- Tránh tạo burst không cần thiết.
-- Tối ưu query, index và memory allocation.
-- Dùng timeout và retry có backoff để không khuếch đại sự cố.
+- Apply backpressure as queues grow.
+- Bound thread pools and connection pools.
+- Batch I/O sensibly.
+- Cache hot data.
+- Avoid unnecessary traffic bursts.
+- Optimize queries, indexes, and memory allocations.
+- Use timeouts and bounded retries with backoff to avoid amplifying incidents.
 
-### 15.4. Mở rộng năng lực
+### 15.4. Scaling Capacity
 
-Nếu workload thực sự vượt năng lực vật lý, quota không thể tạo thêm CPU, RAM, IOPS hay bandwidth. Cần scale out, scale up, thêm storage/network capacity hoặc giảm tải. Sau mở rộng vẫn phải kiểm tra bottleneck mới có thể chuyển sang tầng khác.
+If workloads genuinely exceed physical capacity, quotas cannot manufacture CPU, RAM, IOPS, or bandwidth. Scale out, scale up, add storage/network capacity, or shed load. After scaling, re-check whether the bottleneck shifted to another layer.
 
-## 16. Tình huống thực tế: database VM bị ảnh hưởng bởi batch job
+## 16. Real-World Scenario: Database VM Impacted by a Batch Job
 
-Một database VM có latency commit tăng từ 8 ms lên 120 ms vào đầu mỗi giờ. CPU guest chỉ khoảng 45%, RAM còn trống và query plan không thay đổi.
+A database VM's commit latency jumped from 8 ms to 120 ms at the top of every hour. Guest CPU stayed near 45%, RAM had plenty of free space, and query plans had not changed.
 
-Điều tra cho thấy một VM khác cùng datastore chạy batch export vào đúng thời điểm đó. Datastore có queue depth và write latency tăng mạnh; fsync của database phải chờ storage hoàn tất request trước đó.
+Investigation revealed another VM on the same datastore ran a scheduled batch export at that exact minute. Datastore queue depth and write latency spiked; the database's `fsync` calls waited behind the export's queued requests.
 
-Các bước xử lý:
+Remediation steps:
 
-1. Đối chiếu thời gian commit latency với datastore latency.
-2. Xác định batch export là workload cùng storage pool.
-3. Chuyển export sang cửa sổ thời gian ít tải hoặc volume riêng.
-4. Áp QoS IOPS/throughput cho batch workload.
-5. Giữ headroom cho database log flush.
-6. Đo lại p95/p99 commit latency và export throughput.
+1. Correlate commit latency timestamps with datastore latency.
+2. Identify the batch export as a co-located workload sharing the storage pool.
+3. Move the export to an off-peak window or dedicated volume.
+4. Apply IOPS/throughput QoS caps to the batch workload.
+5. Preserve headroom for database log flushes.
+6. Re-measure p95/p99 commit latency and export throughput.
 
-Tình huống này cho thấy CPU/RAM guest chưa chắc phản ánh bottleneck. Workload có thể bị ảnh hưởng bởi storage dùng chung dù tài nguyên bên trong VM còn dư.
+This scenario shows that guest CPU/RAM metrics do not always reveal the bottleneck. Workloads can suffer from shared storage contention even with spare resources inside the VM.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-**“Mỗi VM có RAM riêng nên không ảnh hưởng nhau.”** Không. VM vẫn chia sẻ CPU, storage, network, memory controller và host capacity; memory overcommit còn có thể tạo reclaim/swap.
+**"Each VM has its own RAM so they cannot affect each other."** False. VMs still share CPU, storage, network, memory controllers, and host capacity; memory overcommit can also cause reclaim/swapping.
 
-**“Container có filesystem riêng là sandbox bảo mật hoàn chỉnh.”** Không. Container dùng chung kernel host; cần namespaces, cgroups, capabilities, seccomp, LSM và cấu hình runtime phù hợp.
+**"A container with its own filesystem is a complete security sandbox."** False. Containers share the host kernel; proper namespaces, cgroups, capabilities, seccomp, LSMs, and runtime configuration are required.
 
-**“CPU overcommit 2:1 luôn an toàn.”** Không. Tác động phụ thuộc mức đồng thời và peak demand, không chỉ tỷ lệ vCPU/pCPU.
+**"2:1 CPU overcommit is always safe."** False. Impact depends on concurrency and peak demand, not just the vCPU/pCPU ratio.
 
-**“CPU usage thấp trong guest nghĩa host còn rảnh.”** Không. Guest có thể chờ hypervisor schedule; cần xem steal/ready time.
+**"Low CPU usage in the guest means the host is idle."** False. The guest may be waiting for hypervisor scheduling; check steal/ready time.
 
-**“Memory limit là lượng RAM luôn được bảo đảm.”** Không. Limit là giới hạn trên; request/reservation mới liên quan tới scheduling hoặc guarantee theo nền tảng.
+**"A memory limit is the amount of RAM always guaranteed."** False. A limit is an upper ceiling; requests/reservations govern scheduling or guarantees depending on platform.
 
-**“Tăng số vCPU luôn làm VM nhanh hơn.”** Không. Nhiều vCPU có thể làm tăng scheduling complexity và contention nếu host không đủ năng lực.
+**"Adding more vCPUs always makes a VM faster."** False. More vCPUs can increase scheduling complexity and contention if the host lacks capacity.
 
-**“Thêm replica sẽ loại bỏ noisy neighbor.”** Không. Replica vẫn dùng chung storage, network hoặc host nếu placement không tách failure domain.
+**"Adding replicas eliminates noisy neighbors."** False. Replicas still share storage, networking, or hosts unless placement separates failure domains.
 
-**“QoS ở virtual switch bảo đảm toàn tuyến mạng.”** Không. Uplink, switch vật lý và router vẫn có thể là bottleneck.
+**"QoS on the virtual switch guarantees the entire network path."** False. Uplinks, physical switches, and routers can still bottleneck.
 
-**“Noisy neighbor luôn là hành vi độc hại.”** Không. Batch job, backup hoặc workload burst hợp lệ cũng có thể gây tranh chấp.
+**"Noisy neighbors are always malicious."** False. Legitimate batch jobs, backups, or bursty workloads can cause contention too.
 
-**“Chỉ cần tăng quota là giải quyết được.”** Không. Quota cao hơn có thể làm workload khác thiếu tài nguyên; nếu tổng nhu cầu vượt capacity thì cần tăng năng lực hoặc điều chỉnh tải.
+**"Raising quotas alone solves everything."** False. Higher quotas can starve other workloads; if total demand exceeds capacity, add capacity or reduce load.
 
-## 18. Nguyên tắc thiết kế hạ tầng cách ly và chia sẻ
+## 18. Design Principles for Isolated and Shared Infrastructure
 
-Khi triển khai nhiều workload trên cùng hạ tầng:
+When running multiple workloads on shared infrastructure:
 
-1. Xác định threat model và ranh giới cách ly cần có.
-2. Chọn VM, container hoặc sandbox theo mức tin cậy và yêu cầu bảo mật.
-3. Cấp quyền tối thiểu cho process, volume, device và network.
-4. Xác định request, limit, reservation và priority cho từng tài nguyên.
-5. Đo peak demand và tương quan tải giữa các workload trước khi overcommit.
-6. Duy trì headroom cho burst, bảo trì và failover.
-7. Dùng placement/anti-affinity theo SLA và failure domain.
-8. Theo dõi CPU ready/steal, memory reclaim, storage latency và network queue.
-9. Tách workload noisy hoặc latency-sensitive khi cần.
-10. Dùng backpressure, queue limit và retry có giới hạn trong ứng dụng.
-11. Kiểm thử khi một host hoặc storage/network path bị mất.
-12. Rà soát side-channel, hypervisor/runtime update và quyền truy cập quản trị.
+1. Define the threat model and required isolation boundaries.
+2. Choose VMs, containers, or sandboxes according to trust levels and security requirements.
+3. Grant least privilege for processes, volumes, devices, and networks.
+4. Define requests, limits, reservations, and priorities per resource.
+5. Measure peak demands and load correlation across workloads before overcommitting.
+6. Maintain headroom for bursts, maintenance, and failover.
+7. Apply placement/anti-affinity aligned with SLAs and failure domains.
+8. Monitor CPU ready/steal, memory reclaim, storage latency, and network queues.
+9. Separate noisy or latency-sensitive workloads when needed.
+10. Implement backpressure, queue bounds, and bounded retries in applications.
+11. Test failure modes when losing a host or storage/network path.
+12. Review side channels, hypervisor/runtime updates, and administrative access rights.
 
-Cách ly tốt giới hạn phạm vi tác động; resource control phân phối năng lực; telemetry giúp nhận ra khi các giới hạn đó chưa đủ. Ba yếu tố cần được thiết kế cùng nhau.
+Strong isolation limits blast radius; resource controls distribute capacity; telemetry reveals when those controls fall short. All three must be designed together.
 
-## 19. Kết nối với nền tảng hệ thống máy tính
+## 19. Connecting with Computer System Foundations
 
-Cách ly và chia sẻ tài nguyên kết nối trực tiếp với các lớp nền tảng:
+Isolation and resource sharing connect directly to foundational system layers:
 
-- **CPU và lập lịch:** vCPU, pCPU, scheduler, SMT, quota và steal time quyết định thời gian thực thi.
-- **Bộ nhớ:** page mapping, ballooning, swap, cgroups và NUMA quyết định workload có thể giữ và truy cập RAM như thế nào.
-- **Lưu trữ:** queue, IOPS, flush và QoS quyết định latency của thao tác đọc/ghi.
-- **Mạng:** virtual switch, NIC queue, packet rate và shaping ảnh hưởng đường truyền giữa workload.
-- **Hệ điều hành:** namespaces, cgroups, capabilities và LSM tạo ranh giới tiến trình và tài nguyên.
-- **Ảo hóa:** hypervisor, device emulation, passthrough và VM scheduling kết nối phần cứng với máy khách.
-- **Bảo mật:** multi-tenancy, side-channel, IOMMU và least privilege bảo vệ tenant.
-- **Độ tin cậy và hiệu năng:** capacity planning, monitoring, admission control và failover quyết định hệ thống giữ SLA khi tải thay đổi hoặc thành phần gặp lỗi.
+- **CPU and scheduling:** vCPUs, pCPUs, schedulers, SMT, quotas, and steal time govern execution time.
+- **Memory:** page mappings, ballooning, swap, cgroups, and NUMA govern how workloads hold and access RAM.
+- **Storage:** queues, IOPS, flushes, and QoS govern read/write latency.
+- **Networking:** virtual switches, NIC queues, packet rates, and shaping affect traffic across workloads.
+- **Operating systems:** namespaces, cgroups, capabilities, and LSMs enforce process and resource boundaries.
+- **Virtualization:** hypervisors, device emulation, passthrough, and VM scheduling bridge hardware and guests.
+- **Security:** multi-tenancy, side channels, IOMMU, and least privilege protect tenants.
+- **Reliability and performance:** capacity planning, monitoring, admission control, and failover keep systems within SLA under shifting load or component faults.
 
-Khi một VM hoặc container chậm trên hạ tầng dùng chung, hãy lần theo cả ranh giới cách ly lẫn đường đi tài nguyên: workload được cấp gì, đang dùng bao nhiêu, phải chờ ở tầng nào và workload nào cùng chia sẻ tầng đó. Cách nhìn xuyên suốt từ ứng dụng tới host và phần cứng giúp phân biệt lỗi ứng dụng, giới hạn cấu hình và tranh chấp giữa các máy khách.
-
+When a VM or container slows down on shared infrastructure, trace both isolation boundaries and resource paths: what the workload was allocated, how much it uses, which layer it waits on, and which co-located workloads share that layer. An end-to-end view from applications to host hardware separates application bugs, configuration limits, and cross-tenant contention.

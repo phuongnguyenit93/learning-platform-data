@@ -1,78 +1,78 @@
-# Bảo toàn thứ tự thông điệp khi xử lý song song trong Netty
+# Preserving Message Ordering Under Parallel Processing in Netty
 
-## 1. Bài toán: nhận đúng thứ tự nhưng phản hồi bị đảo
+## 1. Problem: received in order, but responses arrive scrambled
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, chúng ta học xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec và transport TCP/UDP; đồng thời tránh chặn event loop, quản lý `ByteBuf`, reference counting và backpressure. Một vấn đề thực tế xuất hiện khi đưa nghiệp vụ nặng sang worker pool: **thông điệp được nhận theo thứ tự nhưng kết quả xử lý song song có thể hoàn thành theo thứ tự khác**.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we learn to build asynchronous network clients/servers with Netty, understand `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; while avoiding event-loop blocking and managing `ByteBuf`, reference counting, and backpressure. A practical problem emerges when offloading heavy business work to a worker pool: **messages are received in order, yet parallel execution can finish in a different order**.
 
-Giả sử client gửi ba yêu cầu liên tiếp trên một kết nối TCP hoặc WebSocket:
+Suppose a client sends three consecutive requests over a single TCP or WebSocket connection:
 
 ```text
-Thứ tự nhận:       A       B       C
-Thời gian xử lý:   80 ms   10 ms   25 ms
-Thứ tự hoàn tất:   B       C       A
+Receive order:      A       B       C
+Processing time:    80 ms   10 ms   25 ms
+Completion order:   B       C       A
 ```
 
-Nếu mỗi worker hoàn thành là gọi `channel.writeAndFlush(...)` ngay, client có thể nhìn thấy phản hồi `B, C, A`. Đối với chức năng tra cứu độc lập, có thể chấp nhận nếu protocol hỗ trợ correlation ID. Nhưng với giao thức yêu cầu **response đúng thứ tự request**, hoặc với cập nhật trạng thái phụ thuộc nhau, đây là lỗi tính đúng đắn.
+If each worker immediately calls `channel.writeAndFlush(...)` upon completion, the client may observe responses `B, C, A`. For independent lookup operations, this may be acceptable if the protocol supports correlation IDs. However, for protocols requiring **responses in exact request order**, or for interdependent state updates, this is a correctness bug.
 
-Ví dụ tác vụ nghiệp vụ: client gửi lần lượt `setLimit(100)` rồi `increaseLimit(20)`. Nếu hai lệnh cùng sửa một bản ghi nhưng chạy song song và commit đảo thứ tự, kết quả sai có thể xảy ra **ngay cả khi server sắp xếp lại response trước khi gửi**. Vì vậy phải phân biệt thứ tự nhận, thứ tự thực thi, thứ tự commit và thứ tự phát kết quả.
+Business task example: a client sends `setLimit(100)` followed by `increaseLimit(20)`. If both commands modify the same record in parallel and commit in reverse order, wrong results occur **even if the server reorders the responses before sending**. Thus, you must distinguish receive order, execution order, commit order, and emission order.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Hiểu các bảo đảm về thứ tự của TCP, `EventLoop` và `ChannelPipeline`, cũng như những điều chúng **không** bảo đảm.
-- Phân biệt xử lý tuần tự theo kết nối/khóa nghiệp vụ với xử lý song song nhưng phát kết quả có thứ tự.
-- Thiết kế bộ đánh số thứ tự, vùng đệm kết quả có giới hạn, timeout và backpressure.
-- Quản lý an toàn vòng đời `ByteBuf` khi bàn giao tác vụ cho worker thread.
-- Kiểm thử tình huống worker hoàn tất đảo thứ tự bằng `EmbeddedChannel` mà không phụ thuộc vào `Thread.sleep()`.
+- Understand the ordering guarantees of TCP, `EventLoop`, and `ChannelPipeline`, as well as what they **do not** guarantee.
+- Distinguish sequential processing per connection/business key from parallel processing with ordered output emission.
+- Design sequence numbering, bounded result buffers, timeouts, and backpressure.
+- Safely manage `ByteBuf` lifecycles when handing off tasks to worker threads.
+- Test out-of-order worker completion with `EmbeddedChannel` without relying on `Thread.sleep()`.
 
-## 2. Có những loại “thứ tự” nào?
+## 2. What kinds of "order" exist?
 
-| Loại thứ tự | Ví dụ | Ai cần bảo đảm? |
+| Order type | Example | Who must guarantee it? |
 | --- | --- | --- |
-| **Thứ tự byte trên một TCP stream** | Byte của A đi trước byte của B | TCP bảo đảm thứ tự byte đã giao; codec xác định ranh giới message |
-| **Thứ tự inbound message** | Decoder phát A, B, C | Pipeline của cùng Channel trong mô hình EventLoop tuần tự và codec đúng |
-| **Thứ tự bắt đầu xử lý** | Worker nhận A rồi B | Cơ chế dispatch; không tự quyết định thời điểm hoàn tất |
-| **Thứ tự hoàn tất tính toán** | B xong trước A | Không có bảo đảm khi task chạy song song |
-| **Thứ tự side effect/commit** | Ghi database A rồi B | Transaction, serial executor, phân vùng theo key hoặc giao thức nghiệp vụ |
-| **Thứ tự outbound response** | Client nhận response A, B, C | Bộ điều phối gửi và pipeline outbound |
-| **Thứ tự xuyên kết nối** | Hai client cùng sửa một tài khoản | Cơ chế phối hợp chung theo entity/key; một EventLoop riêng không giải quyết |
+| **Byte order on a TCP stream** | Bytes of A precede bytes of B | TCP guarantees delivered byte order; codec defines message boundaries |
+| **Inbound message order** | Decoder emits A, B, C | Same Channel's pipeline under sequential EventLoop model and correct codec |
+| **Execution start order** | Workers pick up A then B | Dispatch mechanism; does not determine completion time |
+| **Compute completion order** | B finishes before A | No guarantee when tasks run in parallel |
+| **Side-effect/commit order** | Database writes A then B | Transactions, serial executors, key partitioning, or business protocol |
+| **Outbound response order** | Client receives responses A, B, C | Outbound coordinator and outbound pipeline |
+| **Cross-connection order** | Two clients update one account | Shared coordination per entity/key; a single EventLoop does not solve this |
 
-**TCP là byte stream có thứ tự**, không mang ranh giới “message A”. Nếu ứng dụng dùng length-field protocol, HTTP hay WebSocket, decoder phải dựng message đúng quy tắc. Khi đã nhận ra A/B/C, mã xử lý vẫn có thể làm đảo thứ tự nếu đưa chúng sang thread pool.
+**TCP is an ordered byte stream**, carrying no "message A" boundaries. When using a length-field protocol, HTTP, or WebSocket, decoders must reconstruct messages properly. Even after A/B/C are decoded in order, business code can scramble ordering if dispatched to a thread pool.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
-// Ý tưởng minh họa; đừng gọi write trực tiếp từ worker tùy tiện.
+// Illustrative idea; do not arbitrarily call write directly from workers.
 workerPool.execute(() -> {
     Result result = calculate(request);
     channel.writeAndFlush(encode(result));
 });
 ```
 
-Worker của B có thể đến lệnh `writeAndFlush` trước worker của A. Netty sẽ xử lý các thao tác write theo thứ tự chúng đến pipeline, **không có cách nào suy ra thứ tự request ban đầu từ các task độc lập**.
+Worker B can reach `writeAndFlush` before worker A. Netty processes writes in the order they enter the pipeline, **with no way to infer original request order from independent tasks**.
 
-## 3. EventLoop có bảo đảm điều gì?
+## 3. What does EventLoop guarantee?
 
-Thông thường, một `Channel` được gắn với một `EventLoop`. Các callback I/O và handler không được chuyển ra ngoài được thực hiện tuần tự trên executor của Channel đó. Trong pipeline inbound thông thường, khi Netty giải mã A rồi B, handler sẽ nhận callback cho A trước B.
+Normally, a `Channel` is bound to one `EventLoop`. I/O callbacks and non-offloaded handlers execute sequentially on that Channel's executor. In a standard inbound pipeline, when Netty decodes A then B, handlers receive callbacks for A before B.
 
-Điều này đem lại ba lợi ích:
+This yields three benefits:
 
-1. State gắn với một Channel (chẳng hạn `nextSequence`, bộ đếm hoặc map kết quả) có thể được sửa trên EventLoop mà không cần khóa giữa các callback cùng executor.
-2. Các write được **phát theo một thứ tự duy nhất trên EventLoop** sẽ có thứ tự đưa vào outbound pipeline rõ ràng.
-3. Khi worker hoàn tất, có thể quay về `ctx.executor().execute(...)` để hợp nhất kết quả theo thứ tự trong một nơi.
+1. Channel-scoped state (such as `nextSequence`, counters, or result maps) can be mutated on the EventLoop without locks across callbacks on the same executor.
+2. Writes **issued in a single order on the EventLoop** enter the outbound pipeline in a deterministic order.
+3. Once workers complete, callbacks can return to `ctx.executor().execute(...)` to merge results in order in one place.
 
-Tuy nhiên, cần hiểu giới hạn:
+However, understand the limits:
 
-- Một `Channel` không có nghĩa mọi công việc của ứng dụng đều chạy trên EventLoop. `CompletableFuture`, thread pool, callback từ broker hoặc database có thể chạy ở thread khác.
-- Những task được nhiều worker khác nhau submit vào EventLoop có thứ tự **theo thời điểm submit/được xếp lịch**, không theo request ID gốc.
-- Hai `Channel` khác nhau có thể nằm trên các EventLoop khác nhau; thứ tự xuyên Channel không tự được bảo đảm.
-- Khi gắn `EventExecutorGroup` vào handler, cần xem callback thực tế chạy trên executor nào và đường bàn giao asynchronous. Không suy luận rằng một worker pool bất kỳ sẽ giữ thứ tự hoàn tất.
-- Trong HTTP/2, mỗi stream có thứ tự riêng; không nên tự giả định các message của nhiều stream có thứ tự tổng thể. Với UDP, datagram có thể mất hoặc đến đảo thứ tự ngay từ mạng.
+- Having one `Channel` does not mean all application work runs on the EventLoop. `CompletableFuture`, thread pools, broker callbacks, or database callbacks may execute on other threads.
+- Tasks submitted to the EventLoop by different workers run in **submission/scheduling order**, not original request ID order.
+- Two different `Channel`s may sit on different EventLoops; cross-Channel order is not automatically preserved.
+- When attaching an `EventExecutorGroup` to a handler, verify which executor actually runs callbacks and asynchronous handoffs. Never assume an arbitrary worker pool preserves completion order.
+- In HTTP/2, each stream has its own order; do not assume messages across streams share a single global order. In UDP, datagrams can be lost or arrive out of order directly from the network.
 
-Vì vậy, giải pháp đúng phụ thuộc **phạm vi thứ tự mà protocol cam kết**: theo connection, theo session, theo stream, theo room, theo tài khoản hay theo một entity nghiệp vụ.
+Therefore, the right solution depends on **the ordering scope promised by the protocol**: per connection, per session, per stream, per room, per account, or per business entity.
 
-## 4. Ba chiến lược thiết kế
+## 4. Three design strategies
 
-### 4.1. Chiến lược A: xử lý hoàn toàn tuần tự trên EventLoop
+### 4.1. Strategy A: completely sequential processing on EventLoop
 
 ```java
 @Override
@@ -83,26 +83,26 @@ protected void channelRead0(ChannelHandlerContext ctx, TextWebSocketFrame frame)
 }
 ```
 
-Đây là lựa chọn đơn giản nhất nếu logic **nhanh, không chặn**: không có worker song song để làm đảo thứ tự. Không gọi JDBC blocking, HTTP client đồng bộ, sleep, disk I/O hoặc CPU task dài trong callback; những tác vụ đó sẽ chặn nhiều Channel dùng chung EventLoop.
+This is the simplest option when logic is **fast and non-blocking**: there are no parallel workers to scramble ordering. Never call blocking JDBC, synchronous HTTP clients, sleep, disk I/O, or long CPU tasks inside this callback; those block all Channels sharing that EventLoop.
 
-### 4.2. Chiến lược B: tuần tự theo khóa hoặc theo kết nối ở worker
+### 4.2. Strategy B: sequential per key or per connection on workers
 
-Nếu A và B cùng sửa một thực thể, có thể đưa mọi tác vụ của cùng khóa nghiệp vụ vào **hàng đợi xử lý tuần tự** và chạy các khóa khác nhau song song. Ví dụ:
+If A and B mutate the same entity, route all tasks for the same business key into a **sequential processing queue** while executing different keys in parallel. For example:
 
 ```text
-Khóa customer-17: A1 → A2 → A3 (tuần tự)
-Khóa customer-42: B1 → B2 → B3 (tuần tự)
+Key customer-17: A1 → A2 → A3 (sequential)
+Key customer-42: B1 → B2 → B3 (sequential)
 
-Hai hàng đợi khóa khác nhau được chạy song song.
+Two different key queues run in parallel.
 ```
 
-Điều quan trọng là **chỉ có một tác vụ cùng khóa đang được commit** tại mỗi thời điểm. Có thể hiện thực bằng actor, partition nhất quán theo key, một executor tuần tự trên mỗi phân vùng, hoặc cơ chế transaction/locking thích hợp. Không tạo vô hạn thread/executor theo từng connection hay entity.
+The crucial point is that **only one task per key commits** at any given time. This can be implemented with actors, consistent key partitioning, one sequential executor per partition, or proper transactions/locking. Do not spawn unbounded threads/executors per connection or entity.
 
-Nếu task có side effect phụ thuộc thứ tự, đây thường là lựa chọn an toàn hơn so với chỉ sắp xếp lại response.
+When tasks have order-dependent side effects, this is usually much safer than merely reordering responses.
 
-### 4.3. Chiến lược C: tính toán song song, phát kết quả theo thứ tự
+### 4.3. Strategy C: parallel computation, ordered response emission
 
-Nếu từng request là tính toán **độc lập, không làm biến đổi shared state** (ví dụ chuyển đổi ảnh, parse, tìm kiếm độc lập), có thể cho worker tính song song rồi giữ kết quả hoàn tất trong buffer đến lượt phát.
+If each request is **independent computation without mutating shared state** (e.g., image conversion, parsing, independent search), workers can compute in parallel and buffer completed results until their turn to emit.
 
 ```mermaid
 sequenceDiagram
@@ -116,51 +116,51 @@ sequenceDiagram
     E->>W: Task B (seq=2)
     E->>W: Task C (seq=3)
     W-->>E: Result B (seq=2)
-    Note over E: Giữ B chờ seq=1
+    Note over E: Hold B waiting for seq=1
     W-->>E: Result C (seq=3)
-    Note over E: Giữ C chờ seq=1
+    Note over E: Hold C waiting for seq=1
     W-->>E: Result A (seq=1)
     E-->>C: Response A
     E-->>C: Response B
     E-->>C: Response C
 ```
 
-Tư tưởng cốt lõi: **gắn sequence khi nhận, thực hiện song song, commit đầu ra tuần tự**.
+Core idea: **assign sequence on receive, execute in parallel, commit output sequentially**.
 
-| Cách làm | Bảo toàn thứ tự response? | Bảo toàn thứ tự side effect? | Giá phải trả |
+| Approach | Preserves response order? | Preserves side-effect order? | Trade-offs |
 | --- | --- | --- | --- |
-| Xử lý tuần tự | Có | Có, trong phạm vi pipeline xử lý đã chọn | Throughput cho cùng luồng bị giới hạn |
-| Song song rồi write ngay | Không | Không | Latency tốt cho kết quả độc lập, cần protocol cho out-of-order |
-| Song song + reorder buffer | Có | **Không**, nếu tác vụ tự commit side effect | Tăng state, khả năng head-of-line blocking |
-| Tính song song + commit tuần tự | Có thể có | Có trong phạm vi bộ điều phối commit | Commit có thể trở thành nút thắt |
+| Sequential processing | Yes | Yes, within the chosen pipeline scope | Throughput per flow is limited |
+| Parallel then write immediately | No | No | Low latency for independent results; requires out-of-order protocol |
+| Parallel + reorder buffer | Yes | **No**, if tasks commit side effects directly | Extra state, potential head-of-line blocking |
+| Parallel compute + sequential commit | Possibly | Yes within commit coordinator scope | Commit step can become a bottleneck |
 
-## 5. Bộ điều phối sequence cần giữ những bất biến nào?
+## 5. What invariants must a sequence coordinator maintain?
 
-Thiết kế một bộ reorder trên **mỗi Channel**:
+Design a reorderer **per Channel**:
 
 ```text
-nextAssigned = 1    // Sequence được cấp cho request mới
-nextToWrite = 1     // Sequence tiếp theo được phép gửi response
+nextAssigned = 1    // Sequence assigned to each new request
+nextToWrite = 1     // Next sequence allowed to emit response
 
 Worker result(seq=3):  ready[3] = result3
 Worker result(seq=2):  ready[2] = result2
-Không phát vì chưa có seq=1.
+Do not emit yet because seq=1 is missing.
 
 Worker result(seq=1):  ready[1] = result1
-Phát 1, sau đó 2, rồi 3; tăng nextToWrite lên 4.
+Emit 1, then 2, then 3; advance nextToWrite to 4.
 ```
 
-Cần duy trì các bất biến:
+Invariants to uphold:
 
-1. **Mỗi request được chấp nhận có đúng một sequence** cấp trong thứ tự inbound.
-2. **Mỗi sequence có đúng một kết cục** (thành công, thất bại hoặc timeout). Kết quả đến muộn không được ghi thêm response thứ hai.
-3. **Chỉ EventLoop sở hữu state**: map kết quả, counters, deadline và quyết định outbound.
-4. **Chỉ phát sequence đúng `nextToWrite`**; sau đó mới tăng con trỏ.
-5. **Số request đã nhận nhưng chưa được phát kết quả phải có giới hạn**.
-6. **Dung lượng kết quả lưu tạm phải có giới hạn byte**, không chỉ giới hạn số message.
-7. **Không chờ vô hạn một lỗ hổng sequence**: task treo cần timeout/cancel hoặc policy đóng phiên.
+1. **Every accepted request has exactly one sequence** assigned in inbound order.
+2. **Every sequence has exactly one outcome** (success, failure, or timeout). Late results must never write a second response.
+3. **Only the EventLoop owns state**: result map, counters, deadlines, and outbound decisions.
+4. **Only emit when sequence equals `nextToWrite`**; advance the cursor afterward.
+5. **Accepted requests not yet emitted must be bounded**.
+6. **Buffered result storage must be byte-bounded**, not just message-count-bounded.
+7. **Never wait indefinitely on a sequence gap**: stalled tasks need timeouts/cancellation or a session-close policy.
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```text
 MAX_IN_FLIGHT_PER_CHANNEL = 32
@@ -169,18 +169,18 @@ MAX_REQUEST_BYTES        = 8 KiB
 MAX_REPLY_BYTES          = 8 KiB
 MAX_READY_BYTES          = 256 KiB
 MAX_WRITE_BATCH          = 16 responses
-TASK_DEADLINE            = 3 seconds (ví dụ)
+TASK_DEADLINE            = 3 seconds (example)
 ```
 
-Đây là ví dụ cho bài học, cần điều chỉnh theo payload thật, latency p99, memory budget và tổng số kết nối. Ngay cả với quota per-channel, phải có giới hạn tổng node và hàng đợi worker executor có giới hạn.
+These are lesson examples; tune them based on real payloads, p99 latency, memory budgets, and connection counts. Even with per-channel quotas, enforce a node-wide limit and bounded worker executor queues.
 
-## 6. Ví dụ triển khai: xử lý song song nhưng gửi response đúng thứ tự
+## 6. Implementation example: parallel processing with ordered responses
 
-Đoạn code sau dùng **Netty 4.1** và `CompletableFuture` của Java. Mỗi `OrderedReplyHandler` thuộc về **một Channel**. Mỗi request văn bản được đánh số ngay trong callback inbound, sau đó tính toán trên worker pool. Worker chỉ bàn giao kết quả về EventLoop; code trên EventLoop ghép sequence, giới hạn số kết quả và gửi response theo thứ tự.
+The following code uses **Netty 4.1** and Java `CompletableFuture`. Each `OrderedReplyHandler` belongs to **one Channel**. Each text request is numbered inside the inbound callback, then computed on a worker pool. Workers only hand results back to the EventLoop; EventLoop code reconciles sequences, bounds buffered results, and writes responses in order.
 
-Để ví dụ tự chứa, nghiệp vụ minh họa là chuyển văn bản thành chữ hoa. Khi thay bằng tác vụ thật, chỉ nên xử lý song song các công việc độc lập và không có side effect phụ thuộc thứ tự; phần thực thi ở worker **không được thao tác trực tiếp với buffer inbound đã tự giải phóng**.
+To keep the example self-contained, the business task uppercases text. When replacing with real logic, parallelize only independent tasks with no order-dependent side effects; worker code **must not touch auto-released inbound buffers directly**.
 
-### 6.1. Handler có reorder buffer, timeout và backpressure
+### 6.1. Handler with reorder buffer, timeouts, and backpressure
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -214,7 +214,7 @@ public final class OrderedReplyHandler
 
     private final Executor workerPool;
 
-    // Tất cả state bên dưới chỉ được truy cập trên EventLoop của Channel.
+    // All state below is accessed only on the Channel's EventLoop.
     private final Map<Long, CompletableFuture<String>> running =
             new HashMap<>();
     private final Map<Long, ScheduledFuture<?>> deadlines =
@@ -248,13 +248,13 @@ public final class OrderedReplyHandler
         }
         if (frame.content().readableBytes() > MAX_INPUT_BYTES
                 || inFlight >= MAX_IN_FLIGHT) {
-            // Lỗi protocol/quota: phiên này cần đóng hoặc replay theo policy.
+            // Protocol/quota violation: close session or replay per policy.
             stopAndClose();
             return;
         }
 
-        // Sao chép payload thành String khi frame inbound còn hợp lệ.
-        // SimpleChannelInboundHandler sẽ auto-release frame sau callback.
+        // Copy payload into String while inbound frame is still valid.
+        // SimpleChannelInboundHandler auto-releases frame after callback.
         String request = frame.text();
         long sequence = nextAssigned++;
         inFlight++;
@@ -264,7 +264,7 @@ public final class OrderedReplyHandler
             work = CompletableFuture.supplyAsync(
                     () -> calculateIndependent(request), workerPool);
         } catch (RejectedExecutionException overloaded) {
-            // Worker pool cũng phải có queue bounded và policy khi quá tải.
+            // Worker pool must also have bounded queue and overload policy.
             stopAndClose();
             return;
         }
@@ -280,15 +280,15 @@ public final class OrderedReplyHandler
             return;
         }
 
-        // whenComplete có thể được gọi từ bất kỳ worker thread nào.
-        // Không trực tiếp sửa ready/nextToWrite trên worker.
+        // whenComplete may run on any worker thread.
+        // Never mutate ready/nextToWrite directly on a worker.
         work.whenComplete((result, failure) -> {
             try {
                 ctx.executor().execute(
                         () -> settle(sequence, result, failure));
             } catch (RejectedExecutionException shuttingDown) {
-                // EventLoop đang shutdown; handler cleanup ở vòng đời Channel.
-                // Không giữ ByteBuf trong callback này.
+                // EventLoop shutting down; handler cleanup runs in Channel lifecycle.
+                // Do not retain any ByteBuf in this callback.
             }
         });
 
@@ -297,14 +297,14 @@ public final class OrderedReplyHandler
         }
     }
 
-    // Chạy trên EventLoop, bất kể work xong hay timeout xảy ra trước.
+    // Runs on EventLoop, regardless of whether work or timeout finishes first.
     private void settle(long sequence, String result, Throwable failure) {
         if (stopped) {
             return;
         }
         CompletableFuture<String> work = running.remove(sequence);
         if (work == null) {
-            return; // Đã xử lý timeout/completion: bỏ kết quả đến muộn.
+            return; // Already settled by timeout/completion: discard late result.
         }
 
         ScheduledFuture<?> timer = deadlines.remove(sequence);
@@ -312,7 +312,7 @@ public final class OrderedReplyHandler
             timer.cancel(false);
         }
         if (failure instanceof TimeoutException) {
-            work.cancel(true); // Best effort; không bảo đảm ngắt tác vụ CPU.
+            work.cancel(true); // Best effort; does not guarantee interrupting CPU work.
         }
 
         String reply = failure == null
@@ -335,12 +335,12 @@ public final class OrderedReplyHandler
     }
 
     private static String calculateIndependent(String request) {
-        // Minh họa nghiệp vụ không có side effect phụ thuộc thứ tự.
-        // Thay bằng xử lý CPU độc lập, không gọi blocking I/O trên EventLoop.
+        // Illustrates business logic without order-dependent side effects.
+        // Replace with independent CPU work; never run blocking I/O on EventLoop.
         return request.toUpperCase(Locale.ROOT);
     }
 
-    // Chỉ xếp một drain task trên EventLoop tại một thời điểm.
+    // Schedule at most one drain task on the EventLoop at a time.
     private void scheduleDrain() {
         if (stopped || drainScheduled || ctx == null
                 || !ctx.channel().isActive()
@@ -371,24 +371,24 @@ public final class OrderedReplyHandler
                 && ctx.channel().isWritable()) {
             byte[] data = ready.remove(nextToWrite);
             if (data == null) {
-                break; // Còn thiếu sequence này; chờ worker/timeout.
+                break; // Still missing this sequence; wait for worker/timeout.
             }
 
             readyBytes -= data.length;
             nextToWrite++;
             inFlight--;
 
-            // Chuyển ownership frame cho Netty outbound pipeline.
+            // Transfer frame ownership to Netty outbound pipeline.
             ctx.write(new TextWebSocketFrame(Unpooled.wrappedBuffer(data)))
                     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
             written++;
         }
         if (written > 0) {
-            ctx.flush(); // Flush batch, tránh flush riêng từng response.
+            ctx.flush(); // Flush batch, avoid flushing per response.
         }
 
         resumeReadsIfPossible();
-        scheduleDrain(); // Còn response liền kề thì xử lý ở lượt tiếp theo.
+        scheduleDrain(); // If contiguous responses remain, handle on next turn.
     }
 
     private void pauseReads() {
@@ -430,10 +430,10 @@ public final class OrderedReplyHandler
         }
         deadlines.clear();
         for (CompletableFuture<String> work : running.values()) {
-            work.cancel(true); // Bỏ kết quả; task đang chạy có thể vẫn tiếp tục.
+            work.cancel(true); // Discard result; running task may continue.
         }
         running.clear();
-        ready.clear(); // Chỉ chứa byte[] do handler còn sở hữu.
+        ready.clear(); // Holds only byte[] owned by handler.
         readyBytes = 0;
         inFlight = 0;
     }
@@ -461,13 +461,13 @@ public final class OrderedReplyHandler
 }
 ```
 
-Trong ví dụ, mỗi request được phép chiếm một slot `inFlight` cho đến khi **response của nó được phát theo đúng thứ tự**, thay vì trả slot ngay khi worker tính xong. Điều này ngăn trường hợp A bị treo nhưng B/C/D/… hoàn thành không ngừng và làm vùng chờ thứ tự phình vô hạn.
+In this example, each request occupies an `inFlight` slot until **its response is emitted in exact order**, rather than releasing the slot as soon as the worker finishes. This prevents the scenario where A hangs while B/C/D/... keep finishing and grow the reorder buffer unboundedly.
 
-**Chính sách overload:** ví dụ đóng Channel nếu có frame vượt hạn mức, worker pool từ chối hoặc không thể giữ thêm kết quả. Trong ứng dụng cần delivery guarantee, phải thay quyết định này bằng cơ chế ngừng demand, trả mã lỗi phù hợp và/hoặc replay từ nguồn bền vững. Đóng Channel không tự bảo đảm message nghiệp vụ đã được xử lý.
+**Overload policy:** the example closes the Channel if a frame exceeds limits, the worker pool rejects, or additional results cannot be buffered. In applications requiring delivery guarantees, replace that choice with stopping demand, returning appropriate error codes, and/or replaying from durable storage. Closing the Channel does not guarantee business messages were processed.
 
-### 6.2. Tạo worker pool có giới hạn
+### 6.2. Creating a bounded worker pool
 
-Không dùng một executor có queue vô hạn cho hàng chục nghìn Channel. Ví dụ tạo một pool chung khi khởi động ứng dụng:
+Never use an executor with an unbounded queue for tens of thousands of Channels. Example shared pool created at application startup:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -480,20 +480,20 @@ ThreadPoolExecutor businessPool = new ThreadPoolExecutor(
         new ArrayBlockingQueue<>(256),
         new ThreadPoolExecutor.AbortPolicy());
 
-// Mỗi Channel tạo new OrderedReplyHandler(businessPool).
-// Đóng pool có kiểm soát khi shutdown server.
+// Each Channel creates new OrderedReplyHandler(businessPool).
+// Shut down pool controllably on server shutdown.
 ```
 
-Hai lớp quota bổ sung cho nhau:
+Two quota layers complement each other:
 
-- `MAX_IN_FLIGHT` hạn chế số công việc đang chờ trên **một Channel**.
-- Worker pool và queue bounded hạn chế số task đang chạy/chờ cho **toàn tiến trình**.
+- `MAX_IN_FLIGHT` bounds pending work on **a single Channel**.
+- The worker pool and bounded queue limit running/queued tasks for **the entire process**.
 
-Không gửi hàng triệu `eventLoop.execute(...)` từ upstream rồi chỉ kiểm tra quota bên trong callback, vì EventLoop task queue đã phình trước khi admission được kiểm tra. Với producer ngoài EventLoop, cần cơ chế cấp credit hoặc bounded mailbox ngay ở ranh giới gửi.
+Do not push millions of `eventLoop.execute(...)` tasks from upstream and check quotas only inside the callback, because the EventLoop task queue swells before admission is checked. For producers outside the EventLoop, apply credits or a bounded mailbox right at the submission boundary.
 
-### 6.3. Thứ tự pipeline WebSocket
+### 6.3. WebSocket pipeline ordering
 
-Một server WSS có thể dùng cấu trúc:
+A WSS server can use this layout:
 
 ```java
 channel.pipeline()
@@ -505,15 +505,15 @@ channel.pipeline()
        .addLast("orderedReply", new OrderedReplyHandler(businessPool));
 ```
 
-Đoạn trên là phần minh họa pipeline bên trong initializer; các biến `sslContext`, `channel`, `businessPool` và import các handler tương ứng phải được khai báo trong chương trình. `WebSocketFrameAggregator` gộp frame phân mảnh thành message hoàn chỉnh trong giới hạn kích thước. Nếu bỏ nó, một message có thể được chia thành `TextWebSocketFrame` ban đầu và các `ContinuationWebSocketFrame`; handler chỉ nhận Text frame sẽ **không xử lý toàn bộ message**.
+The snippet above illustrates pipeline setup inside an initializer; `sslContext`, `channel`, `businessPool`, and corresponding handler imports must be declared in your program. `WebSocketFrameAggregator` combines fragmented frames into complete messages within size limits. Without it, a message may arrive split into an initial `TextWebSocketFrame` and `ContinuationWebSocketFrame`s; a handler accepting only Text frames will **fail to process the full message**.
 
-Chỉ phát WebSocket response sau khi handshake HTTP Upgrade thành công. Đối với giao thức TCP tùy biến, thay WebSocket codec bằng decoder xác định ranh giới message (chẳng hạn length-field framing) và dùng response type tương ứng.
+Emit WebSocket responses only after the HTTP Upgrade handshake succeeds. For custom TCP protocols, replace WebSocket codecs with a decoder defining message boundaries (such as length-field framing) and use the matching response type.
 
-## 7. Vì sao phải trở lại EventLoop để hợp nhất kết quả?
+## 7. Why return to the EventLoop to merge results?
 
-Một task xử lý song song có thể hoàn tất trên bất kỳ worker thread nào. Nếu worker trực tiếp sửa `TreeMap`, `nextToWrite` hay `inFlight`, các thread có thể làm mất kết quả, phát trùng hoặc phát sai thứ tự do race condition.
+A parallel task can finish on any worker thread. If workers mutate `TreeMap`, `nextToWrite`, or `inFlight` directly, race conditions can drop results, emit duplicates, or emit out of order.
 
-Trong mẫu trên:
+In the pattern above:
 
 ```text
 Worker thread:
@@ -523,193 +523,193 @@ Worker thread:
 
 EventLoop:
   onCompletion
-  -> kiểm tra sequence còn hợp lệ
-  -> đưa kết quả vào ready
-  -> drain các response liên tiếp bắt đầu từ nextToWrite
+  -> verify sequence is still valid
+  -> insert result into ready
+  -> drain contiguous responses starting at nextToWrite
 ```
 
-Việc `ctx.executor().execute(...)` không tự bảo toàn thứ tự **giữa các completion**. Nó chỉ giúp mọi thao tác đối với state của một Channel trở về một executor tuần tự. Chính điều kiện `sequence == nextToWrite` và bản đồ `ready` mới khôi phục thứ tự yêu cầu.
+Calling `ctx.executor().execute(...)` does not itself preserve order **across completions**. It simply serializes all mutations to a Channel's state onto one sequential executor. The `sequence == nextToWrite` check and the `ready` map are what restore request order.
 
-**Lưu ý về Java memory visibility:** đưa tác vụ vào executor theo cơ chế thread-safe giúp chuyển giao dữ liệu kết quả giữa worker và EventLoop theo hợp đồng của executor tương ứng. Nhưng không được biến cấu trúc `HashMap` đang dùng trong handler thành tài nguyên chia sẻ cho mọi thread; giữ một chủ sở hữu rõ ràng vẫn dễ chứng minh tính đúng đắn hơn.
+**Note on Java memory visibility:** submitting tasks to an executor safely hands off result data between workers and the EventLoop under the executor's memory-visibility contract. Do not turn the handler's `HashMap` into a shared structure accessed by all threads; maintaining a single clear owner makes correctness far easier to prove.
 
-## 8. Head-of-line blocking và giới hạn reorder buffer
+## 8. Head-of-line blocking and bounding the reorder buffer
 
-Khi A mất 10 giây còn B/C xong sau 10 ms, một protocol bắt buộc trả kết quả theo thứ tự sẽ phải đợi A trước khi phát B và C. Đây là **head-of-line blocking ở tầng ứng dụng**.
+When A takes 10 seconds while B/C finish in 10 ms, a protocol requiring in-order responses must wait for A before sending B and C. This is **application-layer head-of-line blocking**.
 
 ```text
-t = 0 ms      A, B, C được nhận và dispatch.
-t = 10 ms     B hoàn tất → ready[2].
-t = 20 ms     C hoàn tất → ready[3].
-t = 3.000 ms  A timeout → ready[1] = ERROR.
-t ≈ 3.000 ms  Phát ERROR(A), rồi B, rồi C.
+t = 0 ms      A, B, C received and dispatched.
+t = 10 ms     B completes → ready[2].
+t = 20 ms     C completes → ready[3].
+t = 3,000 ms  A times out → ready[1] = ERROR.
+t ≈ 3,000 ms  Emit ERROR(A), then B, then C.
 ```
 
-Nếu không có deadline, A có thể giữ B/C trong buffer vô hạn. Nếu liên tục nhận thêm request sau khi B/C hoàn tất mà không giới hạn in-flight, vùng nhớ có thể tăng theo lượng request.
+Without a deadline, A can pin B/C in the buffer indefinitely. If requests keep arriving after B/C finish without an in-flight limit, memory grows with incoming traffic.
 
-Các biện pháp cần kết hợp:
+Combined safeguards:
 
-| Biện pháp | Giúp giải quyết gì? |
+| Safeguard | What it solves |
 | --- | --- |
-| `MAX_IN_FLIGHT` | Giới hạn tổng request đã chấp nhận nhưng chưa phát kết quả |
-| `MAX_READY_BYTES` | Giới hạn bộ nhớ kết quả đã hoàn thành nhưng đang chờ |
-| `TASK_TIMEOUT` | Thay tác vụ treo bằng outcome kết thúc hoặc đóng phiên theo policy |
-| `MAX_WRITE_BATCH` | Giữ EventLoop công bằng giữa nhiều Channel |
-| `Channel.isWritable()` | Không tiếp tục đẩy kết quả khi outbound transport đang chịu áp lực |
-| `AUTO_READ=false` | Làm chậm luồng request inbound từ socket khi quá nhiều kết quả chưa phát |
-| Bounded worker pool | Ngăn queue task toàn process tăng vô hạn |
+| `MAX_IN_FLIGHT` | Bounds accepted requests whose responses have not been emitted |
+| `MAX_READY_BYTES` | Bounds memory of completed responses waiting on earlier sequences |
+| `TASK_TIMEOUT` | Replaces hanging tasks with a terminal outcome or closes session per policy |
+| `MAX_WRITE_BATCH` | Preserves EventLoop fairness across multiple Channels |
+| `Channel.isWritable()` | Stops pushing results when outbound transport is under pressure |
+| `AUTO_READ=false` | Slows inbound socket reads when too many results await emission |
+| Bounded worker pool | Prevents process-wide task queue from growing unboundedly |
 
-**Timeout không có nghĩa là side effect đã bị hủy.** `CompletableFuture.cancel(true)` không bảo đảm đã ngắt một supplier đang chạy. Mẫu phù hợp nhất cho timeout tạo error là công việc **không có side effect**, hoặc công việc có token hủy và bảo đảm idempotency/transaction riêng.
+**A timeout does not mean side effects were cancelled.** `CompletableFuture.cancel(true)` does not guarantee interrupting a running supplier. Timeout-to-error works best for **side-effect-free** work, or work with cancellation tokens and explicit idempotency/transaction guarantees.
 
-Nếu yêu cầu protocol cho phép trả kết quả ngoài thứ tự, gửi kèm correlation ID/sequence và cho client tự ghép có thể loại bỏ head-of-line blocking tại server. Nhưng đó là một **thay đổi hợp đồng giao thức**; không nên tự ý áp dụng khi client đang đòi response theo thứ tự.
+If protocol requirements permit out-of-order replies, sending correlation IDs/sequences and letting the client reassemble removes server-side head-of-line blocking. However, that is a **protocol contract change**; do not apply it unilaterally when clients expect ordered responses.
 
-## 9. Thứ tự response và thứ tự cập nhật database là hai bài toán
+## 9. Response order and database update order are two different problems
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```text
 seq=10: setBalance(100)
 seq=11: withdraw(30)
 ```
 
-Nếu hai worker sửa cùng bản ghi song song, có thể xảy ra:
+If two workers update the same record in parallel, this can happen:
 
-1. Worker 11 đọc số dư cũ và trừ 30.
-2. Worker 10 ghi số dư thành 100 sau đó.
-3. Server sắp xếp output `response10` trước `response11`.
+1. Worker 11 reads the old balance and subtracts 30.
+2. Worker 10 overwrites the balance to 100 afterward.
+3. The server reorders output `response10` before `response11`.
 
-Client thấy response “đúng thứ tự” nhưng số dư cuối cùng sai hoặc kết quả không nhất quán. **Reorder buffer chỉ kiểm soát thứ tự phát kết quả; nó không điều phối giao dịch.**
+The client sees responses "in order," yet the final balance is wrong or inconsistent. **A reorder buffer only controls response emission order; it does not coordinate transactions.**
 
-Các cách giải quyết đúng tùy mô hình dữ liệu:
+Proper solutions depend on the data model:
 
-- **Serial executor theo entity key:** mọi lệnh tác động cùng tài khoản đi qua một actor/partition và commit tuần tự; những tài khoản khác xử lý song song.
-- **Transaction và optimistic concurrency:** gắn version, kiểm tra expected version, xử lý retry/conflict có chính sách, bảo đảm không mất cập nhật.
-- **Tính toán song song, commit tuần tự:** phần CPU độc lập chạy song song, sau đó áp dụng thay đổi vào state bằng một coordinator theo sequence. Không được để worker tự commit trước coordinator.
-- **Event sourcing:** append event vào log có thứ tự cho từng aggregate/partition; consumers xử lý theo offset với bảo đảm idempotency.
+- **Serial executor per entity key:** all commands touching the same account go through one actor/partition and commit sequentially; different accounts run in parallel.
+- **Transactions and optimistic concurrency:** attach versions, check expected version, apply retry/conflict policies, prevent lost updates.
+- **Parallel compute, sequential commit:** independent CPU work runs in parallel, then state changes are applied by one sequence-ordered coordinator. Never let workers commit directly before the coordinator.
+- **Event sourcing:** append events to an ordered log per aggregate/partition; consumers process by offset with idempotency guarantees.
 
-Một ví dụ bố trí theo khóa:
+Example key-based routing layout:
 
 ```mermaid
 flowchart TD
     I["Inbound commands"] --> K{"Business key?"}
-    K -->|account-1| P1["Partition / Actor 1<br/>xử lý tuần tự"]
-    K -->|account-2| P2["Partition / Actor 2<br/>xử lý tuần tự"]
-    K -->|account-3| P3["Partition / Actor 3<br/>xử lý tuần tự"]
+    K -->|account-1| P1["Partition / Actor 1<br/>sequential processing"]
+    K -->|account-2| P2["Partition / Actor 2<br/>sequential processing"]
+    K -->|account-3| P3["Partition / Actor 3<br/>sequential processing"]
     P1 --> DB["State / transactional store"]
     P2 --> DB
     P3 --> DB
 ```
 
-Đặt route theo key chưa đủ nếu nhiều process cùng ghi một đối tượng mà không có phối hợp/transaction nhất quán. Cần xác định **một nơi có quyền quyết định thứ tự commit** hoặc quy tắc concurrency control ở storage.
+Routing by key alone is insufficient if multiple processes write to the same object without consistent coordination/transactions. Establish **one authoritative commit ordering point** or storage-level concurrency control.
 
-## 10. Bảo toàn thứ tự qua reconnect và nhiều Channel
+## 10. Preserving order across reconnects and multiple Channels
 
-Các sequence số `1, 2, 3...` trong mẫu handler chỉ có ý nghĩa trong **vòng đời một Channel**. Khi TCP/WSS kết nối lại, Channel mới có handler mới và counter mới. Nếu protocol yêu cầu duy trì thứ tự xuyên reconnect, cần sequence ở tầng session hoặc business event.
+Sequence numbers `1, 2, 3...` in the example handler are valid only within **one Channel's lifetime**. When TCP/WSS reconnects, the new Channel gets a new handler and new counters. If the protocol requires order across reconnects, sequences must live at the session or business-event layer.
 
-Ví dụ protocol:
+Example protocol:
 
 ```json
 {"session":"s-42","sequence":105,"command":"increase","amount":20}
 ```
 
-Server xác nhận:
+Server acknowledgment:
 
 ```json
 {"session":"s-42","sequence":105,"status":"committed"}
 ```
 
-Các trường hợp phải thiết kế:
+Edge cases to design for:
 
-- **Duplicate:** client retry cùng sequence vì mất ACK; server không thực thi side effect lần hai nếu lệnh đã commit.
-- **Gap:** đã nhận seq=107 nhưng chưa có 106; server phải đợi có hạn mức, yêu cầu retransmit hoặc từ chối theo protocol.
-- **Reconnect:** client thông báo offset/sequence đã được xác nhận; server phục hồi từ state bền vững.
-- **Nhiều device/connection:** cần định nghĩa có một thứ tự chung hay thứ tự độc lập cho từng stream.
-- **Failover giữa node:** sequence và kết quả commit quan trọng cần tồn tại ở nơi có thể phục hồi, không chỉ trong bộ nhớ EventLoop cũ.
+- **Duplicates:** client retries the same sequence due to lost ACK; server must not execute side effects twice if already committed.
+- **Gaps:** received seq=107 without 106; server must wait within bounds, request retransmission, or reject per protocol.
+- **Reconnect:** client reports last acknowledged offset/sequence; server recovers from durable state.
+- **Multiple devices/connections:** define whether there is one shared order or independent per-stream orders.
+- **Cross-node failover:** critical sequences and commit outcomes must live in recoverable storage, not only in an old EventLoop's memory.
 
-Không dùng timestamp máy client làm thứ tự tuyệt đối: đồng hồ có thể lệch, bị sửa và không phân giải được hai event cùng thời điểm. Dùng sequence/offset do một coordinator hoặc nguồn log có thẩm quyền cấp khi cần tổng thứ tự.
+Never use client machine timestamps as an absolute ordering key: clocks skew, can be altered, and cannot break ties between simultaneous events. Use sequences/offsets issued by an authoritative coordinator or log when total order is needed.
 
-## 11. Thứ tự outbound khi có nhiều producer
+## 11. Outbound ordering with multiple producers
 
-Ngay cả khi handler request-response đã reorder đúng, một hệ thống có thể có **notification producer**, heartbeat, scheduler hoặc admin command đồng thời gọi `channel.writeAndFlush()`. Khi các nguồn này không dùng cùng bộ điều phối, thứ tự giữa response và notification không được xác định bởi bộ đếm request.
+Even when a request-response handler reorders properly, a system may have **notification producers**, heartbeats, schedulers, or admin commands concurrently calling `channel.writeAndFlush()`. If these sources do not share the same coordinator, the ordering between responses and notifications is not governed by the request counter.
 
-Ví dụ:
+Example:
 
 ```text
 Request response stream : response(seq=1), response(seq=2)
 Notification stream     : notification(state=updated)
 
-Nếu notification đi thẳng vào Channel từ một callback khác,
-client có thể nhận nó xen giữa hai response.
+If the notification goes straight to the Channel from another callback,
+the client may receive it interleaved between two responses.
 ```
 
-Nếu hợp đồng chỉ yêu cầu các response cùng loại theo sequence thì việc xen thông báo có thể hợp lệ. Nếu cần **một thứ tự tổng thể** cho mọi outbound message, tất cả producer phải đưa thông điệp vào **một outbound sequencer** hoặc một log chung có thứ tự, cùng admission quota và chính sách flush.
+If the contract only requires same-type responses to follow sequence order, interleaving notifications may be fine. If **a single total order** across all outbound messages is required, every producer must feed messages into **one outbound sequencer** or shared ordered log, with admission quotas and a flush policy.
 
-Chỉ “gọi `writeAndFlush()` từ EventLoop” không đủ để xác định thứ tự giữa các nguồn độc lập nếu chúng đưa lệnh vào EventLoop ở các thời điểm không có quan hệ trước-sau được thiết kế.
+Merely "calling `writeAndFlush()` from the EventLoop" is not enough to determine order across independent sources if they submit tasks to the EventLoop without a designed happens-before relationship.
 
-## 12. Quản lý ByteBuf và reference counting khi xử lý song song
+## 12. ByteBuf management and reference counting under parallel processing
 
-`TextWebSocketFrame`, `BinaryWebSocketFrame` và các lớp `WebSocketFrame` khác giữ `ByteBuf` có reference counting. `SimpleChannelInboundHandler` mặc định **auto-release message** được xử lý sau khi `channelRead0()` trả về.
+`TextWebSocketFrame`, `BinaryWebSocketFrame`, and other `WebSocketFrame` subclasses hold reference-counted `ByteBuf`s. `SimpleChannelInboundHandler` by default **auto-releases the processed message** after `channelRead0()` returns.
 
-**Cách đơn giản nhất:** trích dữ liệu thành đối tượng độc lập trước khi dispatch:
+**Simplest approach:** extract data into an independent object before dispatching:
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, TextWebSocketFrame frame) {
 
-    String command = frame.text(); // Nội dung độc lập với ByteBuf gốc.
+    String command = frame.text(); // Independent of original ByteBuf.
     workerPool.execute(() -> {
         String result = calculate(command);
         ctx.executor().execute(() -> publish(result));
     });
 
-    // Inbound frame được SimpleChannelInboundHandler auto-release.
+    // Inbound frame is auto-released by SimpleChannelInboundHandler.
 }
 ```
 
-Các phương thức `calculate`, `publish` minh họa API nghiệp vụ do ứng dụng định nghĩa; code production phải quản lý overload, shutdown và sequence như phần trước.
+`calculate` and `publish` illustrate application-defined business APIs; production code must handle overload, shutdown, and sequencing as shown earlier.
 
-**Nếu thật sự phải giữ chính frame/buffer qua callback:**
+**If you truly must retain the frame/buffer across callbacks:**
 
 ```java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, BinaryWebSocketFrame frame) {
 
-    frame.retain(); // Một reference riêng cho task async.
+    frame.retain(); // Separate reference for async task.
     try {
         workerPool.execute(() -> {
             try {
                 consumeBytes(frame.content());
             } finally {
-                frame.release(); // Trả reference của task.
+                frame.release(); // Release task's reference.
             }
         });
     } catch (RejectedExecutionException rejected) {
-        frame.release(); // Task chưa nhận ownership.
+        frame.release(); // Task did not take ownership.
         throw rejected;
     }
 
-    // Lớp cha vẫn auto-release reference inbound ban đầu.
+    // Superclass still auto-releases initial inbound reference.
 }
 ```
 
-Với cách thứ hai, worker phải biết chính xác ownership; việc `ByteBuf` không thread-safe cho ghi đồng thời cũng cần được tôn trọng. Nếu task bị hủy trước khi chạy, cleanup reference không thể dựa duy nhất vào `finally` trong task: cần cơ chế hủy gắn với release đúng một lần. Khi payload lớn, `retain()` có thể khiến vùng nhớ nền bị giữ lâu; cân nhắc copy vùng cần dùng hoặc dùng cơ chế streaming/chunking có hạn mức.
+With the second approach, the worker must know exact ownership; `ByteBuf`'s lack of thread safety for concurrent writes must also be respected. If a task can be cancelled before running, reference cleanup cannot rely solely on `finally` inside the task: a cancellation hook must ensure exactly-once release. For large payloads, `retain()` can pin underlying memory for a long time; consider copying needed regions or using bounded streaming/chunking.
 
-**Không làm thế này:**
+**Do not do this:**
 
 ```java
-// SAI nếu nằm trong SimpleChannelInboundHandler.channelRead0:
+// WRONG inside SimpleChannelInboundHandler.channelRead0:
 workerPool.execute(() -> parse(frame.content()));
-// Callback có thể return và frame bị auto-release trước khi worker đọc.
+// Callback may return and auto-release frame before worker reads it.
 ```
 
-Sau khi gọi `ctx.write(...)` với một frame outbound, quyền sở hữu frame đã chuyển vào pipeline; không tự `release()` lần nữa trong listener. Nếu giữ frame chờ trong một queue ứng dụng, phải giải phóng nó khi timeout/đóng/hủy trước lúc chuyển giao.
+After passing an outbound frame to `ctx.write(...)`, frame ownership transfers to the pipeline; do not call `release()` again in the listener. If frames sit waiting in an application queue, release them on timeout/close/cancellation before handoff.
 
-## 13. Kiểm thử thứ tự bằng EmbeddedChannel, không dùng sleep
+## 13. Testing ordering with EmbeddedChannel without sleep
 
-Kịch bản kiểm thử giá trị nhất là **chủ động điều khiển thứ tự hoàn tất của các worker**. Dùng một executor thủ công nhận task vào deque; test có thể chạy task thứ hai trước task thứ nhất một cách xác định.
+The most valuable test scenario is **explicitly controlling worker completion order**. Use a manual executor collecting tasks in a deque; the test can run the second task before the first deterministically.
 
-### 13.1. Executor kiểm soát tiến độ
+### 13.1. Progress-controlled executor
 
 ```java
 import java.util.ArrayDeque;
@@ -738,7 +738,7 @@ final class ManualExecutor implements Executor {
 }
 ```
 
-### 13.2. Test result 2 hoàn tất trước result 1
+### 13.2. Testing result 2 completing before result 1
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -759,10 +759,10 @@ class OrderedReplyHandlerTest {
         ch.writeInbound(new TextWebSocketFrame("second"));
         assertEquals(2, workers.pendingTasks());
 
-        // Worker của request thứ hai hoàn tất trước.
+        // Worker for second request finishes first.
         workers.runLast();
         ch.runPendingTasks();
-        assertNull(ch.readOutbound()); // seq=2 đang đợi seq=1.
+        assertNull(ch.readOutbound()); // seq=2 is waiting on seq=1.
 
         workers.runFirst();
         ch.runPendingTasks();
@@ -774,102 +774,102 @@ class OrderedReplyHandlerTest {
         assertEquals("OK|1|FIRST", one.text());
         assertEquals("OK|2|SECOND", two.text());
 
-        one.release(); // Test sở hữu outbound message đọc ra.
+        one.release(); // Test owns outbound messages read out.
         two.release();
         ch.finishAndReleaseAll();
     }
 }
 ```
 
-Test này kiểm chứng **logic thứ tự tại handler**, chưa kiểm thử TCP, WebSocket handshake hoặc TLS. `EmbeddedChannel` có event loop tích hợp và hàng đợi task; gọi `runPendingTasks()` ở những điểm hoàn tất để callback đã được xếp lịch chạy. Với phiên bản Netty cụ thể, nếu còn task nối tiếp được lên lịch trong lúc drain, có thể cần chạy thêm pending tasks đến khi ổn định. Không sử dụng delay thời gian thật để hy vọng “worker 2 nhanh hơn” vì test dễ flake.
+This test verifies **handler ordering logic**, not TCP, WebSocket handshake, or TLS. `EmbeddedChannel` has a built-in event loop and task queue; call `runPendingTasks()` at completion points so scheduled callbacks run. Depending on the Netty version, if chained tasks are scheduled during draining, you may need to drain pending tasks until quiescent. Never use real-time delays hoping "worker 2 finishes faster," as that causes flaky tests.
 
-### 13.3. Những kịch bản kiểm thử bắt buộc
+### 13.3. Mandatory test scenarios
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected behavior |
 | --- | --- |
-| A/B/C cùng hoàn thành đúng thứ tự | Phát response A/B/C |
-| B/C hoàn tất trước A | Chưa phát B/C; khi A xong phát A/B/C |
-| A timeout, B thành công | Phát lỗi A rồi kết quả B; bỏ kết quả A đến muộn |
-| Worker trả lỗi | Tạo một outcome lỗi cho đúng sequence, không kẹt con trỏ |
-| Đạt MAX_IN_FLIGHT | Tạm dừng auto-read; nếu vẫn nhận vượt hạn thì theo overload policy |
-| Channel trở thành unwritable | Không đẩy thêm response; chờ event writable |
-| Channel đóng khi có task đang chạy | Hủy timer, bỏ callback muộn, dọn state/buffer |
-| Worker pool từ chối task | Fail/close có kiểm soát; không leak reference |
-| Result vượt MAX_REPLY_BYTES | Không giữ dữ liệu không giới hạn; trả lỗi giới hạn |
-| Nhiều Channel | Mỗi handler có state và sequence độc lập |
-| Hai request cùng sửa một entity | Test transaction/serial executor riêng; reorder response không đủ |
-| Reconnect/duplicate sequence | Test protocol idempotency và replay ngoài bộ đếm Channel |
+| A/B/C finish in order | Emit responses A/B/C |
+| B/C finish before A | Hold B/C; once A finishes emit A/B/C |
+| A times out, B succeeds | Emit error for A then result for B; discard late A result |
+| Worker throws error | Produce one error outcome for that sequence, cursor does not stall |
+| `MAX_IN_FLIGHT` reached | Pause auto-read; if excess still arrives, follow overload policy |
+| Channel becomes unwritable | Stop pushing responses; wait for writable event |
+| Channel closes while tasks run | Cancel timers, discard late callbacks, clean up state/buffers |
+| Worker pool rejects task | Controlled fail/close; no reference leaks |
+| Result exceeds `MAX_REPLY_BYTES` | Do not hold unbounded data; return size-limit error |
+| Multiple Channels | Each handler has independent state and sequences |
+| Two requests mutate same entity | Test transaction/serial executor separately; response reordering is insufficient |
+| Reconnect/duplicate sequence | Test protocol idempotency and replay outside Channel counters |
 
-Một test đáng giá nữa là dùng `EmbeddedChannel.advanceTimeBy(...)` hoặc cơ chế thời gian ảo tương ứng **nếu phiên bản Netty đang dùng hỗ trợ**, chạy scheduled tasks và xác nhận timeout của sequence bị treo. Với socket thực, bổ sung integration test cho codec/framing, pipelined requests, WebSocket fragmentation và backpressure.
+Another valuable test is using `EmbeddedChannel.advanceTimeBy(...)` or the corresponding virtual clock mechanism **if supported by your Netty version**, running scheduled tasks, and verifying timeout of a stalled sequence. With real sockets, add integration tests for codecs/framing, pipelined requests, WebSocket fragmentation, and backpressure.
 
-## 14. Các sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “TCP đúng thứ tự nên worker pool cũng đúng thứ tự” | Response đảo | Cấp sequence và điều phối completion |
-| Gọi `writeAndFlush` trực tiếp từ các worker | Thứ tự write phụ thuộc worker hoàn tất | Trở về EventLoop, dùng ordered drain |
-| Dùng `synchronized` quanh thao tác thêm kết quả rồi write ngay | Không giải quyết gap sequence | Chỉ phát `nextToWrite`, giữ kết quả đến sớm |
-| Dùng map không giới hạn để đợi A | OOM khi A chậm/treo | Giới hạn in-flight, bytes và deadline |
-| Giảm in-flight ngay khi task xong | Tiếp tục nhận vô hạn B/C trong khi A kẹt | Giữ slot tới khi response được phát theo thứ tự |
-| Chỉ reorder response, không quản lý database commit | Side effect có thể đảo/lost update | Serial theo key hoặc transaction có kiểm soát |
-| Dùng chung một sequencer cho mọi Channel không có chủ đích | Các client chặn nhau | Phân phạm vi sequence theo hợp đồng |
-| Giả định `cancel(true)` chắc chắn dừng task | Side effect muộn vẫn có thể xảy ra | Idempotency, transaction, cooperative cancellation |
-| Giữ `ByteBuf` sau callback mà không retain | Use-after-release | Copy dữ liệu hoặc retain/release rõ ràng |
-| Không dọn timers/ready khi Channel đóng | Memory leak, callback trễ ghi vào Channel cũ | Cleanup ở `channelInactive`/`handlerRemoved` |
-| Tiếp tục drain khi Channel unwritable | Outbound buffer tăng | Kết hợp `isWritable()` và bounded batch |
-| Gọi blocking `Future.get()` trên EventLoop để “đợi theo thứ tự” | Chặn I/O nhiều Channel, nguy cơ deadlock | Dùng callback, reorder buffer, timeout |
+| "TCP is ordered so worker pool is ordered" | Scrambled responses | Assign sequences and coordinate completions |
+| Calling `writeAndFlush` directly from workers | Write order depends on worker completion | Return to EventLoop, use ordered drain |
+| Using `synchronized` around inserting result then writing immediately | Does not solve sequence gaps | Emit only `nextToWrite`, buffer early completions |
+| Unbounded map waiting for A | OOM when A is slow/hung | Bound in-flight, bytes, and deadlines |
+| Decrementing in-flight as soon as task finishes | Keep accepting unbounded B/C while A is stuck | Hold slot until response is emitted in order |
+| Reordering responses only, ignoring DB commits | Side effects reorder / lost updates | Serialize per key or use controlled transactions |
+| Sharing one sequencer across all Channels unintentionally | Clients block one another | Scope sequences per contract |
+| Assuming `cancel(true)` reliably stops tasks | Late side effects can still occur | Idempotency, transactions, cooperative cancellation |
+| Holding `ByteBuf` past callback without `retain` | Use-after-release | Copy data or `retain`/`release` explicitly |
+| Failing to clean timers/`ready` on Channel close | Memory leak, late callbacks write to old Channel | Clean up in `channelInactive`/`handlerRemoved` |
+| Draining continuously when Channel unwritable | Outbound buffer grows | Combine `isWritable()` with bounded batches |
+| Calling blocking `Future.get()` on EventLoop to "wait in order" | Blocks I/O across Channels, deadlock risk | Use callbacks, reorder buffer, timeouts |
 
-## 15. Quan sát vận hành và điều chỉnh
+## 15. Operational observability and tuning
 
-Nếu protocol cần thứ tự tuyệt đối ở một session, nên đo ít nhất:
+If a protocol requires strict per-session ordering, measure at least:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `business_inflight_per_channel` | Số request đã chấp nhận chưa phát kết quả |
-| `business_reorder_ready_bytes` | Dung lượng kết quả chờ thiếu sequence |
-| `business_reorder_gap_age_seconds` | Thời gian sequence đầu hàng bị thiếu |
-| `business_task_duration_seconds` | Latency của worker, nên theo phân vị |
-| `business_task_timeout_total` | Số request không hoàn tất trước deadline |
-| `business_worker_rejected_total` | Pool/queue chung đã quá tải |
-| `business_ordered_response_delay_seconds` | Độ trễ do chờ kết quả trước dù task đã hoàn tất |
-| `channel_unwritable_duration_seconds` | Áp lực outbound làm chậm ordered drain |
-| `event_loop_lag_seconds` | Phát hiện blocking/starvation trên EventLoop |
-| `business_duplicate_or_late_result_total` | Các callback muộn bị bỏ sau timeout/close |
+| `business_inflight_per_channel` | Accepted requests not yet emitted |
+| `business_reorder_ready_bytes` | Volume of results waiting on missing sequences |
+| `business_reorder_gap_age_seconds` | Age of the head-of-line missing sequence |
+| `business_task_duration_seconds` | Worker latency, preferably in percentiles |
+| `business_task_timeout_total` | Requests failing to complete before deadline |
+| `business_worker_rejected_total` | Shared pool/queue overloaded |
+| `business_ordered_response_delay_seconds` | Delay waiting on earlier results after task finished |
+| `channel_unwritable_duration_seconds` | Outbound pressure slowing ordered drain |
+| `event_loop_lag_seconds` | Detect EventLoop blocking/starvation |
+| `business_duplicate_or_late_result_total` | Late callbacks dropped after timeout/close |
 
-Tách hai nguồn chậm: **worker xử lý lâu** và **transport không ghi kịp**. Nếu kết quả đã hoàn tất nhưng không phát được vì `nextToWrite` đang thiếu, cần xem gap age và deadline. Nếu tất cả kết quả liền kề nhưng Channel unwritable, cần xem outbound pending và backpressure của client.
+Separate two sources of slowness: **slow worker execution** and **transport unable to write fast enough**. If results are finished yet cannot emit because `nextToWrite` is missing, inspect gap age and deadlines. If all contiguous results are ready yet the Channel is unwritable, inspect outbound pending bytes and client backpressure.
 
-Để không quá tải hệ thống giám sát, dùng nhãn có cardinality thấp (service, loại tác vụ, trạng thái lỗi) và theo dõi ID connection/request trong trace có kiểm soát; không biến mỗi sequence thành nhãn Prometheus.
+To avoid overloading monitoring systems, use low-cardinality labels (service, task type, error status) and track connection/request IDs in controlled traces; never turn every sequence number into a Prometheus label.
 
-## 16. Bài tập vận dụng
+## 16. Practice exercises
 
-**Bài 1 — Thứ tự request/response.** Client gửi A/B/C, worker hoàn tất C/A/B. Hãy tự điền `ready` và `nextToWrite` sau từng completion. Giải thích tại sao response cuối vẫn A/B/C.
+**Exercise 1 — Request/response ordering.** Client sends A/B/C, workers complete C/A/B. Fill in `ready` and `nextToWrite` after each completion. Explain why final responses remain A/B/C.
 
-**Bài 2 — Lỗ hổng sequence.** Task seq=1 bị treo, seq=2..50 hoàn thành. Thiết kế quota per-Channel, timeout và overflow policy để không giữ dữ liệu vô hạn; nêu những message nào có thể được replay.
+**Exercise 2 — Sequence gap.** Task seq=1 hangs, seq=2..50 complete. Design per-Channel quotas, timeouts, and overflow policies so data is not retained unboundedly; specify which messages may be replayed.
 
-**Bài 3 — Side effect.** Hai request `setQuantity(10)` và `decreaseQuantity(3)` được gửi trên cùng session. Viết hai thiết kế: một serial executor theo SKU và một phương án transaction/version. Chứng minh reorder response đơn thuần chưa đủ.
+**Exercise 3 — Side effects.** Two requests `setQuantity(10)` and `decreaseQuantity(3)` arrive on the same session. Sketch two designs: a serial executor per SKU and a transaction/version approach. Prove why response reordering alone is insufficient.
 
-**Bài 4 — Nhiều kết nối.** Hai client cùng cập nhật một tài khoản trên hai Channel thuộc các EventLoop khác nhau. Xác định nơi phải quyết định thứ tự commit và chính sách xử lý duplicate.
+**Exercise 4 — Multiple connections.** Two clients update the same account over two Channels on different EventLoops. Identify where commit order must be decided and define duplicate handling.
 
-**Bài 5 — Kiểm thử ngẫu nhiên.** Dùng `ManualExecutor` của mục 13, mô phỏng mọi hoán vị thứ tự hoàn tất của ba request, cùng các kết quả lỗi/timeout. Tập trung kiểm tra invariants: không phát trùng, không vượt quota, và sequence outbound tăng liên tục.
+**Exercise 5 — Permutation testing.** Using `ManualExecutor` from Section 13, simulate all completion permutations of three requests, plus error/timeout outcomes. Assert invariants: no duplicate emission, no quota violation, and monotonically advancing outbound sequence.
 
-**Bài 6 — Memory safety.** Thay `String request = frame.text()` bằng việc giữ `frame.content()` trong worker. Giải thích khi nào phải `retain()`, ai `release()`, và hậu quả của việc hủy task trước khi callback chạy.
+**Exercise 6 — Memory safety.** Replace `String request = frame.text()` with retaining `frame.content()` in the worker. Explain when `retain()` is needed, who calls `release()`, and consequences of cancelling a task before its callback runs.
 
-### Gợi ý đáp án trọng tâm
+### Key answer hints
 
-- Bài 1: `ready` giữ kết quả C, rồi A; khi A đến có thể phát A nhưng phải đợi B; khi B đến phát B rồi C.
-- Bài 2: in-flight và ready bytes đều giới hạn; task 1 cần timeout hoặc đóng session; replay dùng sequence được xác nhận bởi protocol, không chỉ Netty write future.
-- Bài 3: dữ liệu phụ thuộc thứ tự phải có điểm commit tuần tự hoặc concurrency control; ghép response sau commit không sửa được state đã sai.
-- Bài 4: chọn coordinator/partition theo account key hoặc transaction ở storage; EventLoop riêng không tạo tổng thứ tự.
-- Bài 5: kiểm tra từng message được cấp đúng một outcome; không gửi message nào trước con trỏ phát.
-- Bài 6: giữ borrowed buffer sau callback sẽ use-after-release; retain cần đối ứng release cả success, error, cancel và shutdown.
+- Exercise 1: `ready` stores C, then A; when A arrives A emits, then waits for B; when B arrives B then C emit.
+- Exercise 2: Both in-flight and ready bytes are bounded; task 1 needs timeout or session close; replay uses protocol-acknowledged sequences, not merely Netty write futures.
+- Exercise 3: Order-dependent data requires a sequential commit point or concurrency control; stitching responses after commit cannot fix corrupted state.
+- Exercise 4: Choose a coordinator/partition by account key or storage transactions; separate EventLoops provide no global order.
+- Exercise 5: Verify each message receives exactly one outcome; never send messages ahead of the emission cursor.
+- Exercise 6: Keeping borrowed buffers past callback risks use-after-release; `retain` requires matching `release` across success, error, cancellation, and shutdown.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Netty có thể giữ thứ tự **xử lý callback trên một EventLoop**, nhưng đưa tác vụ nghiệp vụ sang worker pool làm **thứ tự hoàn tất không còn gắn với thứ tự inbound**. Giải pháp cần dựa trên hợp đồng của dữ liệu: xử lý tuần tự theo kết nối hoặc entity khi thứ tự side effect quan trọng; với tính toán độc lập, có thể xử lý song song rồi phát response theo sequence bằng một reorder buffer có hạn mức và deadline.
+Netty can preserve **callback execution order on one EventLoop**, but offloading business tasks to a worker pool **decouples completion order from inbound order**. The solution must follow the data's contract: process sequentially per connection or entity when side-effect order matters; for independent computations, execute in parallel and emit responses in sequence using a bounded reorder buffer with deadlines.
 
-Thiết kế đúng phải kết hợp **sequence, ownership trên EventLoop, kết quả lỗi/timeout, backpressure, quota bộ nhớ, cleanup ByteBuf và kiểm thử thứ tự hoàn tất đảo ngược**. Khi phạm vi thứ tự vượt ra ngoài một Channel (nhiều client, reconnect, nhiều node), hãy đưa sequence và idempotency vào giao thức hoặc nơi commit có thẩm quyền, thay vì kỳ vọng một thread pool hay TCP tự cung cấp thứ tự nghiệp vụ.
+A sound design combines **sequences, EventLoop-owned state, error/timeout outcomes, backpressure, memory quotas, `ByteBuf` cleanup, and out-of-order completion tests**. When ordering scope extends beyond one Channel (multiple clients, reconnects, multiple nodes), move sequencing and idempotency into the protocol or an authoritative commit store rather than expecting a thread pool or TCP to supply business order automatically.
 
-### Tài liệu tham khảo
+### References
 
 - [Netty 4.1 API — EventLoop](https://netty.io/4.1/api/io/netty/channel/EventLoop.html).
 - [Netty 4.1 API — Channel](https://netty.io/4.1/api/io/netty/channel/Channel.html).

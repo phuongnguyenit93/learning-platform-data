@@ -1,127 +1,127 @@
-# Inventory endpoint trước khi kiểm thử
+# Endpoint Inventory Before Testing
 
-Một cuộc đánh giá API Security chỉ đáng tin khi nhóm kiểm thử biết chính xác hệ thống có những endpoint nào, chúng chạy ở môi trường nào, ai sở hữu, xử lý dữ liệu gì và được bảo vệ bằng cơ chế nào. Nếu chỉ lấy một file OpenAPI rồi bắt đầu gửi request, nhóm có thể bỏ sót route nội bộ, endpoint quản trị, webhook, phiên bản cũ, GraphQL resolver hoặc đường truy cập bypass API Gateway. Ngược lại, nếu quét mọi host và path tìm được mà không xác nhận phạm vi được phép, hoạt động kiểm thử có thể tác động tới hệ thống của bên thứ ba hoặc nghiệp vụ production ngoài dự kiến.
+An API security assessment is only trustworthy when the testing team knows precisely which endpoints the system has, which environments they run in, who owns them, what data they process, and what mechanisms protect them. If you simply take an OpenAPI file and start sending requests, the team may miss internal routes, admin endpoints, webhooks, old versions, GraphQL resolvers, or paths that bypass the API Gateway. Conversely, scanning every host and path found without confirming the authorized scope can impact third-party systems or unintended production workflows.
 
-**Endpoint inventory** là danh mục có cấu trúc về các API operation mà cuộc đánh giá cần xem xét. Nó kết nối discovery với kế hoạch kiểm thử: mỗi record xác định một operation cụ thể, phương thức, route, môi trường, owner, authentication, authorization, dữ liệu, object/tenant, luồng nghiệp vụ và trạng thái kiểm thử. Inventory phải phản ánh cả thiết kế lẫn runtime, có nguồn bằng chứng và mức độ tin cậy.
+An **endpoint inventory** is a structured catalog of API operations that the assessment needs to review. It connects discovery with the test plan: each record identifies a specific operation, method, route, environment, owner, authentication, authorization, data, object/tenant, business flow, and testing status. The inventory must reflect both design and runtime, with evidence sources and confidence levels.
 
-Trong API Security, kiểm thử theo endpoint giúp đánh giá đúng từng điểm vào, đối tượng dữ liệu và luồng nghiệp vụ. Một API có thể dùng chung JWT ở toàn service nhưng từng endpoint có yêu cầu quyền khác nhau; một route đọc dữ liệu có thể an toàn trong khi route export hoặc refund vẫn có lỗi. Vì vậy, inventory cần đủ chi tiết để lập ma trận test theo endpoint, principal, object, property và trạng thái.
+In API Security, endpoint-by-endpoint testing helps properly assess each entry point, data object, and business flow. An API may share JWT across an entire service, yet each endpoint has different permission requirements; a read route may be secure while an export or refund route still has a flaw. Therefore, the inventory needs sufficient detail to build a test matrix by endpoint, principal, object, property, and state.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Xác định phạm vi và quy tắc tham gia trước khi discovery hoặc kiểm thử.
-- Thu thập endpoint từ OpenAPI, source code, gateway, cloud và runtime traffic.
-- Chuẩn hóa route, method, version, host và environment để tránh trùng hoặc bỏ sót.
-- Ghi nhận authentication, function/object/property authorization và tenant boundary.
-- Phân loại dữ liệu, action, business flow, dependency và mức độ rủi ro.
-- Đối chiếu tài liệu với endpoint đang chạy để tìm shadow, zombie và undocumented API.
-- Chuyển inventory thành test matrix, ưu tiên kiểm thử và quản lý bằng chứng.
+- Define scope and rules of engagement before discovery or testing.
+- Collect endpoints from OpenAPI, source code, gateway, cloud, and runtime traffic.
+- Normalize route, method, version, host, and environment to avoid duplicates or omissions.
+- Record authentication, function/object/property authorization, and tenant boundaries.
+- Classify data, actions, business flows, dependencies, and risk levels.
+- Reconcile documentation against running endpoints to find shadow, zombie, and undocumented APIs.
+- Turn the inventory into a test matrix, prioritize testing, and manage evidence.
 
-## 1. Inventory endpoint là gì và dùng để làm gì?
+## 1. What Is an Endpoint Inventory and What Is It Used For?
 
-Inventory endpoint là danh mục các operation API có thể được gọi trong một phạm vi hệ thống. Một operation thường được định danh bằng tổ hợp:
+An endpoint inventory is a catalog of API operations that can be invoked within a system scope. An operation is typically identified by the combination of:
 
-- API/service hoặc sản phẩm sở hữu.
-- Host/base URL và environment.
-- HTTP method hoặc RPC operation.
-- Route template, ví dụ /api/orders/{orderId}.
-- API version và protocol.
-- Cơ chế truy cập, ví dụ public, partner, internal hoặc admin.
+- Owning API/service or product.
+- Host/base URL and environment.
+- HTTP method or RPC operation.
+- Route template, for example `/api/orders/{orderId}`.
+- API version and protocol.
+- Access mechanism, for example public, partner, internal, or admin.
 
-Ví dụ, cùng một path nhưng method khác nhau là các operation khác nhau:
+For example, the same path with different methods represents different operations:
 
-| Method | Route | Action nghiệp vụ | Vì sao cần record riêng? |
+| Method | Route | Business Action | Why a Separate Record Is Needed? |
 |---|---|---|---|
-| GET | /api/orders/{orderId} | order.read | Trả dữ liệu đơn hàng, cần object/property authorization |
-| PATCH | /api/orders/{orderId} | order.update | Thay đổi field và trạng thái, có nguy cơ mass assignment |
-| POST | /api/orders/{orderId}/refunds | payment.refund.request | Tác động tài chính và có thể cần step-up approval |
-| DELETE | /api/orders/{orderId} | order.cancel | Thay đổi trạng thái, có điều kiện nghiệp vụ và audit |
+| GET | /api/orders/{orderId} | order.read | Returns order data, requires object/property authorization |
+| PATCH | /api/orders/{orderId} | order.update | Modifies fields and state, carries mass assignment risk |
+| POST | /api/orders/{orderId}/refunds | payment.refund.request | Has financial impact and may require step-up approval |
+| DELETE | /api/orders/{orderId} | order.cancel | Changes state, has business preconditions and audit |
 
-Không nên coi toàn bộ /api/orders là một endpoint duy nhất. Các method có thể có authentication, scope, dữ liệu trả về, tác động và rủi ro khác nhau.
+Do not treat the entire `/api/orders` path as a single endpoint. Different methods can have different authentication, scopes, returned data, impacts, and risks.
 
-### 1.1. Inventory phục vụ những quyết định nào?
+### 1.1. Which Decisions Does the Inventory Support?
 
-Trước khi test, inventory giúp trả lời:
+Before testing, the inventory helps answer:
 
-1. Những endpoint nào thuộc phạm vi đánh giá đã được phê duyệt?
-2. Endpoint nào public, partner-facing, internal hoặc chỉ dành cho quản trị?
-3. Mỗi endpoint yêu cầu authentication nào? Có endpoint nào vô tình public?
-4. Ai được gọi chức năng? Có kiểm tra object, property và tenant không?
-5. Endpoint đọc, tạo, sửa, xóa, export hay kích hoạt hành động nào?
-6. Dữ liệu nào đi vào, đi ra hoặc được gửi tới downstream?
-7. Endpoint có trạng thái, workflow hoặc điều kiện chuyển trạng thái nào?
-8. Những role, tenant, object state và input nào cần có trong test matrix?
-9. Ai xác nhận kết quả và xử lý finding?
+1. Which endpoints fall within the approved assessment scope?
+2. Which endpoints are public, partner-facing, internal, or admin-only?
+3. What authentication does each endpoint require? Are any endpoints unintentionally public?
+4. Who is allowed to call the function? Are object, property, and tenant checks enforced?
+5. What does the endpoint read, create, modify, delete, export, or trigger?
+6. What data enters, exits, or is sent downstream?
+7. What state, workflow, or state transition conditions does the endpoint have?
+8. Which roles, tenants, object states, and inputs are needed in the test matrix?
+9. Who confirms results and remediates findings?
 
-Inventory cũng là baseline để so sánh sau khi sửa lỗi hoặc trước lần release tiếp theo. Khi route mới được triển khai, route cũ bị retire hoặc authentication policy thay đổi, inventory phải được cập nhật.
+The inventory also serves as a baseline for comparison after fixes or before the next release. When new routes are deployed, old routes are retired, or authentication policies change, the inventory must be updated.
 
-### 1.2. Inventory khác danh sách URL
+### 1.2. How an Inventory Differs from a URL List
 
-Một danh sách URL không cho biết method, request schema, quyền, dữ liệu, owner hay mục đích nghiệp vụ. Ví dụ /api/users/{id} có thể có GET, PATCH và DELETE; GET có thể trả profile, PATCH thay đổi email hoặc role, DELETE có thể khóa tài khoản. Mỗi operation cần một record đủ ngữ cảnh để đánh giá riêng.
+A list of URLs does not indicate method, request schema, permissions, data, owner, or business purpose. For example, `/api/users/{id}` may support GET, PATCH, and DELETE; GET may return a profile, PATCH modifies email or role, and DELETE may lock an account. Each operation needs a record with enough context to be assessed independently.
 
-Inventory cũng không nhất thiết là một file duy nhất. Có thể lưu ở API management platform, security assessment repository, CMDB hoặc hệ thống quản lý API. Điều quan trọng là có nguồn dữ liệu có thẩm quyền, schema ổn định, owner và lịch sử thay đổi.
+The inventory does not have to be a single file either. It can be stored in an API management platform, a security assessment repository, a CMDB, or an API catalog system. What matters is having an authoritative data source, a stable schema, an owner, and a change history.
 
-## 2. Xác định phạm vi và quyền kiểm thử trước khi discovery
+## 2. Defining Scope and Testing Authorization Before Discovery
 
-Trước khi thu thập hoặc gửi request tới hệ thống, xác nhận phạm vi được phép. Endpoint inventory có thể phát hiện host và route ngoài dự kiến; việc tìm thấy một tài sản không đồng nghĩa đã được phép kiểm thử tài sản đó.
+Before collecting data or sending requests to the system, confirm the authorized scope. An endpoint inventory can uncover unexpected hosts and routes; discovering an asset does not mean you are authorized to test that asset.
 
-Tài liệu phạm vi nên xác định:
+The scope document should specify:
 
-- Tổ chức, sản phẩm, service, domain và environment được phép đánh giá.
-- Hostname, IP range, gateway, tenant hoặc test account nằm trong phạm vi.
-- Endpoint hoặc loại dữ liệu bị loại trừ.
-- Các kỹ thuật được phép: passive discovery, authenticated scan, fuzzing, load test hoặc test workflow.
-- Những hành động không được thực hiện, ví dụ thanh toán thật, gửi email/SMS thật, xóa dữ liệu hoặc gọi webhook ra đối tác.
-- Thời gian kiểm thử, giới hạn tốc độ, contact xử lý sự cố và điều kiện dừng.
-- Quy trình phê duyệt nếu phát hiện endpoint mới nằm ngoài phạm vi.
+- Organizations, products, services, domains, and environments approved for assessment.
+- In-scope hostnames, IP ranges, gateways, tenants, or test accounts.
+- Excluded endpoints or data types.
+- Permitted techniques: passive discovery, authenticated scan, fuzzing, load testing, or workflow testing.
+- Prohibited actions, such as real payments, sending real emails/SMS, deleting data, or invoking external partner webhooks.
+- Testing windows, rate limits, incident contacts, and stop conditions.
+- Approval process if a newly discovered endpoint lies outside scope.
 
-Không thử nghiệm trên production bằng payload phá hủy hoặc tải lớn chỉ để xác minh endpoint tồn tại. Ưu tiên staging có cấu hình tương đương; nếu cần production validation, dùng request an toàn, tài khoản được cấp và giới hạn đã thống nhất.
+Do not probe production with destructive payloads or heavy load just to verify whether an endpoint exists. Prefer staging with equivalent configuration; if production validation is necessary, use safe requests, provisioned accounts, and agreed-upon limits.
 
-### 2.1. Phân loại phát hiện ngoài phạm vi
+### 2.1. Classifying Out-of-Scope Discoveries
 
-Nếu discovery tìm thấy hostname hoặc route chưa có trong scope:
+If discovery finds a hostname or route not yet in scope:
 
-1. Ghi candidate, nguồn phát hiện và thời điểm.
-2. Không gửi payload khai thác hoặc thực hiện hành động có side effect.
-3. Đối chiếu với owner/inventory thông qua kênh được phép.
-4. Xin xác nhận bổ sung phạm vi trước khi kiểm thử chủ động.
-5. Giữ candidate ở trạng thái OUT_OF_SCOPE hoặc NEEDS_APPROVAL.
+1. Record the candidate, discovery source, and timestamp.
+2. Do not send exploit payloads or perform actions with side effects.
+3. Reconcile with the owner/inventory through an authorized channel.
+4. Request scope expansion approval before active testing.
+5. Keep the candidate in `OUT_OF_SCOPE` or `NEEDS_APPROVAL` status.
 
-Điều này ngăn một hoạt động assessment hợp lệ biến thành kiểm thử trái phép đối với hệ thống vendor, đối tác hoặc môi trường khác.
+This prevents a legitimate assessment activity from turning into unauthorized testing against vendor, partner, or other environments' systems.
 
-## 3. Thu thập endpoint từ nhiều nguồn
+## 3. Collecting Endpoints from Multiple Sources
 
-Không có một nguồn nào phản ánh đầy đủ mọi endpoint. Cần kết hợp nguồn thiết kế, mã nguồn, hạ tầng triển khai và runtime.
+No single source reflects every endpoint completely. Combine design sources, source code, deployment infrastructure, and runtime.
 
-| Nguồn | Có thể phát hiện | Giới hạn |
+| Source | What Can Be Discovered | Limitations |
 |---|---|---|
-| OpenAPI/Swagger | Path, method, schema, security scheme, response | Có thể cũ, thiếu route mới hoặc không khớp runtime |
-| API Gateway/API management | Public route, method, upstream, policy, quota | Có thể bỏ sót đường bypass gateway |
-| Source code/controller | Mapping thực tế, annotation, handler, validation | Có thể chứa code chưa deploy hoặc profile không hoạt động |
-| Ingress/reverse proxy/load balancer | Host, path routing, upstream và environment | Không luôn thấy business operation hoặc method đầy đủ |
-| Cloud inventory/container/serverless | Service, public listener, function URL, ingress | Tài nguyên triển khai không tự chứng minh endpoint đang được sử dụng |
-| Service mesh/service registry | Internal service và luồng service-to-service | Có thể không thấy route/operation bên trong HTTP |
-| Runtime access log/tracing | Endpoint được gọi thực tế và caller context | Sampling, retention và đường truy cập thiếu có thể tạo khoảng trống |
-| GraphQL schema | Type, query, mutation và field | Schema không cho biết mọi resolver có đang được expose |
-| gRPC proto/reflection | Service, RPC method và message | Reflection có thể bị tắt; proto có thể khác binary đang chạy |
-| Webhook/partner registry | Callback, event receiver và endpoint tích hợp | Có thể thiếu endpoint tự phát triển hoặc cấu hình thủ công |
-| Mobile app/SDK/client config | Base URL, version và operation được client dùng | Client có thể cũ hoặc chứa endpoint không còn hoạt động |
+| OpenAPI/Swagger | Path, method, schema, security scheme, response | May be stale, missing new routes, or mismatched with runtime |
+| API Gateway/API management | Public routes, methods, upstreams, policies, quotas | May miss paths that bypass the gateway |
+| Source code/controller | Actual mappings, annotations, handlers, validation | May contain undeployed code or inactive profiles |
+| Ingress/reverse proxy/load balancer | Hosts, path routing, upstreams, and environments | Does not always show business operations or full methods |
+| Cloud inventory/container/serverless | Services, public listeners, function URLs, ingress | Deployed resources do not by themselves prove an endpoint is in use |
+| Service mesh/service registry | Internal services and service-to-service flows | May not expose inner HTTP routes/operations |
+| Runtime access logs/tracing | Actually invoked endpoints and caller context | Sampling, retention, and missing paths can leave gaps |
+| GraphQL schema | Types, queries, mutations, and fields | Schema does not indicate whether every resolver is exposed |
+| gRPC proto/reflection | Services, RPC methods, and messages | Reflection may be disabled; proto may differ from running binary |
+| Webhook/partner registry | Callbacks, event receivers, and integration endpoints | May miss custom-built or manually configured endpoints |
+| Mobile app/SDK/client config | Base URLs, versions, and operations used by clients | Clients may be outdated or contain inactive endpoints |
 
-### 3.1. OpenAPI là điểm bắt đầu, không phải sự thật duy nhất
+### 3.1. OpenAPI Is a Starting Point, Not the Single Source of Truth
 
-OpenAPI hữu ích vì mô tả path, method, parameters, request body, response schema và security scheme. Tuy nhiên, cần kiểm tra:
+OpenAPI is useful because it describes paths, methods, parameters, request bodies, response schemas, and security schemes. However, you must verify:
 
-- Spec có đúng version được deploy không?
-- Spec có bao gồm admin/internal endpoints không?
-- Có route được tạo bởi framework hoặc module plugin mà spec không mô tả không?
-- Có endpoint deprecated nhưng runtime vẫn phục vụ không?
-- Security scheme có được áp dụng ở operation-level hay chỉ khai báo ở top-level?
-- Response schema có khớp dữ liệu thực tế và field nhạy cảm không?
+- Does the spec match the deployed version?
+- Does the spec include admin/internal endpoints?
+- Are there routes generated by frameworks or plugin modules that the spec does not describe?
+- Are there deprecated endpoints that runtime still serves?
+- Are security schemes applied at the operation level or only declared at the top level?
+- Do response schemas match actual data and sensitive fields?
 
-Một operation có thể ghi đè security requirement ở cấp operation; vì vậy không chỉ đọc cấu hình security toàn document. Spec cũng có thể dùng security requirement rỗng cho endpoint public. Hãy xác minh ý nghĩa đó với implementation.
+An operation can override the security requirement at the operation level; therefore, do not only read the document-wide security configuration. The spec may also use an empty security requirement for public endpoints. Verify that intent against the implementation.
 
-### 3.2. Discovery từ source code
+### 3.2. Discovery from Source Code
 
-Với Spring MVC/Spring Boot, có thể tìm các mapping như:
+With Spring MVC/Spring Boot, you can look for mappings such as:
 
 ~~~java
 @GetMapping("/api/orders/{orderId}")
@@ -129,46 +129,46 @@ Với Spring MVC/Spring Boot, có thể tìm các mapping như:
 @RequestMapping(path = "/api/users", method = RequestMethod.PATCH)
 ~~~
 
-Đồng thời kiểm tra:
+Also inspect:
 
-- Controller và functional route registration.
-- Security matcher, method security và custom interceptor.
-- Version prefix hoặc header-based versioning.
-- Conditional mapping theo profile, feature flag, content type hoặc header.
-- Management/actuator endpoints và custom admin handler.
-- Webhook receiver, file upload, callback và export endpoint.
+- Controllers and functional route registrations.
+- Security matchers, method security, and custom interceptors.
+- Version prefixes or header-based versioning.
+- Conditional mappings based on profile, feature flag, content type, or header.
+- Management/actuator endpoints and custom admin handlers.
+- Webhook receivers, file upload, callback, and export endpoints.
 
-Source code cho biết implementation có thể tồn tại; cần xác minh route được bật trong environment đang đánh giá. Không chạy code hoặc bật profile chỉ để tạo endpoint nếu chưa được owner cho phép.
+Source code shows what implementations may exist; you must verify which routes are enabled in the environment under assessment. Do not run code or enable profiles just to expose endpoints unless authorized by the owner.
 
-### 3.3. Runtime discovery
+### 3.3. Runtime Discovery
 
-Access log, gateway log và trace cho biết operation nào thực sự nhận request. Chuẩn hóa route template thay vì lưu mọi URL chứa ID. Kiểm tra cả request thành công lẫn bị từ chối; một endpoint yêu cầu authentication vẫn có thể lộ ra qua phản hồi lỗi hoặc metadata.
+Access logs, gateway logs, and traces show which operations actually receive requests. Normalize route templates instead of storing every URL containing an ID. Inspect both successful and rejected requests; an endpoint requiring authentication can still surface through error responses or metadata.
 
-Runtime traffic không có nghĩa mọi endpoint đã được phát hiện: endpoint hiếm dùng như khôi phục tài khoản, callback theo sự kiện hoặc báo cáo cuối quý có thể không xuất hiện trong cửa sổ log. Kết hợp runtime với spec, code và owner confirmation.
+Runtime traffic does not mean every endpoint has been discovered: rarely used endpoints such as account recovery, event-driven callbacks, or quarterly reports might not appear within the log window. Combine runtime data with specs, code, and owner confirmation.
 
-## 4. Chuẩn hóa và định danh endpoint
+## 4. Normalizing and Identifying Endpoints
 
-Các nguồn khác nhau có thể biểu diễn cùng một operation theo cách khác nhau. Trước khi hợp nhất, cần chuẩn hóa có kiểm soát.
+Different sources can represent the same operation in different ways. Before merging them, perform controlled normalization.
 
-### 4.1. Các thuộc tính định danh
+### 4.1. Identifying Attributes
 
-Một endpoint record nên có tối thiểu:
+An endpoint record should minimally include:
 
 - API/service ID.
 - Environment.
 - Scheme/host/base path.
 - Protocol.
 - API version.
-- HTTP method hoặc RPC operation.
+- HTTP method or RPC operation.
 - Route template.
-- Content type hoặc transport nếu ảnh hưởng đến contract.
-- Source record và thời điểm xác minh.
+- Content type or transport if it affects the contract.
+- Source record and verification timestamp.
 
-Không gộp hai operation chỉ vì route giống nhau. GET trên host production và GET trên staging có thể khác data set, credential và policy. Route /admin/users trên internal host cũng không phải cùng tài sản với route tương tự trên public host.
+Do not merge two operations simply because their routes look alike. A GET on the production host and a GET on staging may have different data sets, credentials, and policies. Likewise, `/admin/users` on an internal host is not the same asset as a similar route on a public host.
 
-### 4.2. Route template và path parameter
+### 4.2. Route Templates and Path Parameters
 
-Chuẩn hóa:
+Normalize:
 
 ~~~text
 /api/orders/ord-1001  -> /api/orders/{orderId}
@@ -176,117 +176,117 @@ Chuẩn hóa:
 /api/users/u-17/files/f-9 -> /api/users/{userId}/files/{fileId}
 ~~~
 
-Giữ tên parameter nếu có thể lấy từ route definition/OpenAPI. Không tự thay mọi segment số hoặc UUID thành parameter nếu chưa xác minh; một path segment tĩnh có thể chứa số, ví dụ /api/v2/2025/reports.
+Preserve parameter names if they can be extracted from route definitions or OpenAPI. Do not automatically replace every numeric segment or UUID with a parameter without verification; a static path segment may contain numbers, such as `/api/v2/2025/reports`.
 
-Query parameter cần được ghi riêng vì có thể thay đổi action hoặc response. Ví dụ /api/reports?format=csv và ?format=pdf có thể có khác biệt về content type, data exposure và resource consumption. Nếu query parameter chứa dữ liệu nhạy cảm, inventory chỉ lưu tên/kiểu và classification, không lưu giá trị thực.
+Query parameters must be recorded separately because they can alter actions or responses. For example, `/api/reports?format=csv` and `?format=pdf` may differ in content type, data exposure, and resource consumption. If a query parameter carries sensitive data, the inventory should store only its name/type and classification, not actual values.
 
-### 4.3. Method override và alternate transport
+### 4.3. Method Override and Alternate Transports
 
-Ghi nhận nếu ứng dụng dùng X-HTTP-Method-Override, tunneling qua POST, content negotiation hoặc custom header để chọn operation. Cần xác định method thực tế được security layer và business handler sử dụng. Không chỉ dựa vào method nhìn thấy ở access log nếu middleware có thể override.
+Record whether the application uses `X-HTTP-Method-Override`, tunneling over POST, content negotiation, or custom headers to select operations. You must determine the actual method used by the security layer and business handler. Do not rely solely on the method visible in access logs if middleware can override it.
 
-Với GraphQL, một URL /graphql có thể phục vụ nhiều query/mutation; inventory cần bổ sung operation name/type, resolver/field nhạy cảm và giới hạn depth/cost. Với gRPC, ghi service/method, message type và authentication metadata. Với WebSocket, ghi handshake route và message action được expose sau khi kết nối.
+For GraphQL, a single `/graphql` URL can serve many queries/mutations; the inventory should additionally capture operation names/types, sensitive resolvers/fields, and depth/cost limits. For gRPC, record the service/method, message types, and authentication metadata. For WebSocket, record the handshake route and message actions exposed after connection.
 
-## 5. Metadata cần có cho mỗi endpoint
+## 5. Required Metadata for Each Endpoint
 
-Inventory nên cung cấp đủ ngữ cảnh để quyết định test nào cần chạy và ai có thể xác nhận kết quả.
+The inventory should provide enough context to decide which tests to run and who can confirm results.
 
-| Nhóm metadata | Trường gợi ý | Mục đích |
+| Metadata Group | Suggested Fields | Purpose |
 |---|---|---|
-| Identity | API ID, endpoint ID, service, host, environment | Định danh tài sản |
-| Operation | Method, route, version, protocol, content type | Xác định cách gọi |
-| Ownership | Business owner, technical owner, contact, repository | Biết ai chịu trách nhiệm |
-| Exposure | Public, partner, internal, admin, private | Hiểu bề mặt truy cập |
-| Authentication | JWT, session, API key, mTLS, anonymous | Xác định cách xác minh caller |
-| Authorization | Function, object, property, tenant, relationship | Xác định quyền cần kiểm thử |
-| Input | Path/query/header/body, schema, file, URL | Xác định input surface |
-| Output | Response schema, data fields, download/export | Xác định nguy cơ lộ dữ liệu |
-| Business | Action, state, precondition, side effect | Hiểu tác động nghiệp vụ |
-| Resource controls | Rate limit, quota, pagination, timeout, size | Kiểm thử lạm dụng tài nguyên |
-| Dependencies | Downstream, database, provider, queue | Hiểu trust boundary |
-| Lifecycle | Active, deprecated, retired, version dates | Quản lý phiên bản |
-| Assessment | In-scope, test status, findings, evidence | Theo dõi cuộc kiểm thử |
+| Identity | API ID, endpoint ID, service, host, environment | Identify the asset |
+| Operation | Method, route, version, protocol, content type | Determine how to invoke it |
+| Ownership | Business owner, technical owner, contact, repository | Know who is accountable |
+| Exposure | Public, partner, internal, admin, private | Understand the access surface |
+| Authentication | JWT, session, API key, mTLS, anonymous | Determine how callers are verified |
+| Authorization | Function, object, property, tenant, relationship | Identify permissions to test |
+| Input | Path/query/header/body, schema, file, URL | Identify the input surface |
+| Output | Response schema, data fields, download/export | Identify data exposure risks |
+| Business | Action, state, precondition, side effect | Understand business impact |
+| Resource controls | Rate limit, quota, pagination, timeout, size | Test for resource abuse |
+| Dependencies | Downstream, database, provider, queue | Understand trust boundaries |
+| Lifecycle | Active, deprecated, retired, version dates | Manage versions |
+| Assessment | In-scope, test status, findings, evidence | Track testing progress |
 
-Không phải mọi trường đều bắt buộc cho mọi endpoint. Tuy nhiên, endpoint nhạy cảm cần có owner, exposure, data classification, authentication/authorization và business impact rõ ràng trước khi test sâu.
+Not every field is mandatory for every endpoint. However, sensitive endpoints must have clear owner, exposure, data classification, authentication/authorization, and business impact before deep testing.
 
-### 5.1. Authentication metadata
+### 5.1. Authentication Metadata
 
-Ghi rõ:
+Explicitly record:
 
-- Có yêu cầu authentication không?
-- Credential type nào được chấp nhận?
-- Issuer, audience hoặc client registration nào được tin cậy?
-- Endpoint có hỗ trợ user session, service identity hoặc delegated token không?
-- Có MFA/step-up authentication cho action nhạy cảm không?
-- Token/API key có scope hoặc expiry đặc biệt không?
-- Anonymous access có chủ đích hay là cấu hình cần xác minh?
+- Is authentication required?
+- Which credential types are accepted?
+- Which issuers, audiences, or client registrations are trusted?
+- Does the endpoint support user sessions, service identities, or delegated tokens?
+- Is MFA/step-up authentication required for sensitive actions?
+- Do tokens/API keys have specific scopes or expiries?
+- Is anonymous access intentional or a configuration needing verification?
 
-Không chỉ ghi “JWT protected”. Hai endpoint cùng nhận JWT có thể khác issuer, audience, scope và policy. Nếu token được chuyển tiếp từ service khác, ghi cả actor service và subject cuối.
+Do not merely write "JWT protected." Two endpoints that both accept JWTs can differ in issuer, audience, scope, and policy. If tokens are forwarded from another service, record both the actor service and the final subject.
 
-### 5.2. Authorization metadata
+### 5.2. Authorization Metadata
 
-Ghi riêng từng lớp:
+Document each layer separately:
 
-- **Function-level:** principal/role/scope nào được gọi operation?
-- **Object-level:** caller được truy cập object thuộc owner, tenant hoặc assignment nào?
-- **Property-level:** field nào được đọc/ghi theo role và trạng thái object?
-- **Tenant-level:** tenant context lấy từ đâu và được đối chiếu như thế nào?
-- **Relationship/workflow:** có cần là người tạo, người duyệt hoặc người được phân công không?
+- **Function-level:** which principals/roles/scopes are allowed to invoke the operation?
+- **Object-level:** objects belonging to which owner, tenant, or assignment may the caller access?
+- **Property-level:** which fields are readable/writable by role and object state?
+- **Tenant-level:** where is the tenant context obtained and how is it validated?
+- **Relationship/workflow:** is the caller required to be the creator, approver, or assignee?
 
-Ví dụ endpoint PATCH order có thể cho customer sửa địa chỉ khi trạng thái DRAFT, nhưng chỉ staff được đổi trạng thái giao hàng. Inventory cần ghi nhận field/action và trạng thái có liên quan để test không chỉ gửi một payload chung.
+For example, a PATCH order endpoint may allow a customer to edit the address while in `DRAFT` state, but only staff may change the shipping status. The inventory should capture the relevant fields/actions and states so testing does not just send a single generic payload.
 
-### 5.3. Input và output metadata
+### 5.3. Input and Output Metadata
 
-Ghi các vị trí nhận input:
+Record input locations:
 
 - Path/query/header/cookie.
 - JSON/XML/form/multipart body.
-- File, archive, image hoặc document.
-- URL/hostname do caller cung cấp.
-- Batch ID, cursor, filter, sort và search expression.
-- GraphQL query/variables hoặc RPC message.
+- File, archive, image, or document.
+- Caller-supplied URL/hostname.
+- Batch IDs, cursors, filters, sorts, and search expressions.
+- GraphQL queries/variables or RPC messages.
 
-Với output, ghi loại dữ liệu và đường trả:
+For output, record data types and return channels:
 
-- JSON fields, nested object và metadata.
-- File download, preview, export hoặc signed URL.
-- Error response, header và redirect.
-- Webhook/event payload.
-- Aggregate/count/search result.
+- JSON fields, nested objects, and metadata.
+- File downloads, previews, exports, or signed URLs.
+- Error responses, headers, and redirects.
+- Webhook/event payloads.
+- Aggregate/count/search results.
 
-Điều này giúp xác định test validation, SSRF, mass assignment, excessive data exposure, file inspection và side-channel phù hợp.
+This helps identify appropriate validation, SSRF, mass assignment, excessive data exposure, file inspection, and side-channel tests.
 
-## 6. Phân loại dữ liệu và mức độ nhạy cảm
+## 6. Data Classification and Sensitivity Levels
 
-Mỗi endpoint cần mô tả dữ liệu nhận, đọc, tạo, sửa, trả và chuyển tiếp. Phân loại có thể dùng các mức nội bộ như:
+Each endpoint must describe the data it receives, reads, creates, modifies, returns, and forwards. Classification can use internal tiers such as:
 
-| Phân loại | Ví dụ | Yêu cầu kiểm thử gợi ý |
+| Classification | Examples | Suggested Testing Requirements |
 |---|---|---|
-| Public | Catalog đã công bố, thông tin công khai | Kiểm tra tính toàn vẹn, abuse và rate limit |
-| Internal | Metadata vận hành, thông tin không công khai | Kiểm tra network boundary và authentication |
-| Confidential | Hợp đồng, dữ liệu doanh nghiệp, báo cáo nội bộ | Kiểm tra object/tenant/property authorization |
-| Personal data | Email, địa chỉ, hồ sơ người dùng | Kiểm tra owner scope, masking, export và audit |
-| Highly sensitive | Credential, recovery code, dữ liệu thanh toán hoặc hồ sơ được bảo vệ đặc biệt | Kiểm tra quyền chặt, redaction, retention và access audit |
+| Public | Published catalog, public information | Verify integrity, abuse controls, and rate limits |
+| Internal | Operational metadata, non-public info | Verify network boundaries and authentication |
+| Confidential | Contracts, business data, internal reports | Verify object/tenant/property authorization |
+| Personal data | Email, address, user profile | Verify owner scope, masking, export, and audit |
+| Highly sensitive | Credentials, recovery codes, payment data, or specially protected records | Verify strict authorization, redaction, retention, and access audit |
 
-Phân loại cần theo policy của tổ chức và pháp luật áp dụng; không tự gán nhãn pháp lý chỉ dựa trên tên field. Nếu endpoint trả nhiều loại dữ liệu, ghi mức cao nhất và liệt kê field group quan trọng.
+Classification must follow organizational policy and applicable laws; do not assign legal labels based solely on field names. If an endpoint returns multiple data types, record the highest tier and list important field groups.
 
-### 6.1. Data flow và downstream
+### 6.1. Data Flow and Downstream
 
-Endpoint có thể nhận dữ liệu rồi gửi sang service khác, queue hoặc provider. Ghi:
+An endpoint may receive data and forward it to another service, queue, or provider. Record:
 
-- Dữ liệu nào được truyền đi?
-- Downstream service/provider nào nhận?
-- Credential nào được dùng và audience/scope gì?
-- Có transform, masking hoặc enrichment không?
-- Dữ liệu được lưu ở đâu và retention bao lâu?
-- Retry/dead-letter/export có thể tạo bản sao ở đâu?
+- Which data is transmitted?
+- Which downstream services/providers receive it?
+- Which credentials are used and with what audience/scope?
+- Is there transformation, masking, or enrichment?
+- Where is the data stored and for what retention period?
+- Where might retries, dead-letter queues, or exports create copies?
 
-Một endpoint có thể có authentication tốt ở ingress nhưng gọi downstream bằng service credential quyền rộng. Inventory cần thể hiện luồng này để đánh giá confused deputy và trust boundary.
+An endpoint might enforce strong authentication at ingress yet call downstream using an overly privileged service credential. The inventory needs to capture this flow to assess confused deputy risks and trust boundaries.
 
-## 7. Mapping business flow và object state
+## 7. Mapping Business Flows and Object State
 
-Endpoint inventory chỉ theo HTTP route có thể bỏ qua rủi ro nghiệp vụ. Nhiều API chỉ an toàn khi được gọi theo đúng thứ tự và trạng thái.
+An endpoint inventory organized solely by HTTP route can miss business risks. Many APIs are only secure when invoked in the right sequence and state.
 
-Ví dụ luồng hoàn tiền:
+Example refund flow:
 
 ~~~text
 GET /orders/{id}
@@ -295,60 +295,60 @@ GET /orders/{id}
   -> POST /refund-requests/{requestId}/execute
 ~~~
 
-Các operation có thể yêu cầu:
+These operations may require:
 
-- Chủ đơn hoặc support staff được tạo yêu cầu.
-- Người phê duyệt phải khác người tạo nếu policy separation of duties yêu cầu.
-- Chỉ đơn đã thanh toán và chưa hoàn tiền mới được xử lý.
-- Amount không vượt số tiền còn được hoàn.
-- Execute chỉ chạy sau khi approval hợp lệ.
-- Request ID phải idempotent để retry không hoàn tiền hai lần.
+- Only the order owner or support staff may create the request.
+- The approver must differ from the creator if separation-of-duties policy applies.
+- Only paid and not-yet-refunded orders may be processed.
+- The amount must not exceed the remaining refundable amount.
+- Execution may only run after valid approval.
+- The request ID must be idempotent so retries do not issue duplicate refunds.
 
-Inventory nên liên kết endpoint với workflow ID, object type, state trước/sau và actor role. Khi lập test plan, kiểm tra cả endpoint riêng lẫn chuỗi thao tác: gọi sai thứ tự, replay, thay object ID, sửa amount hoặc bỏ qua approval.
+The inventory should link endpoints to workflow IDs, object types, before/after states, and actor roles. When building a test plan, test both individual endpoints and operation sequences: out-of-order calls, replays, swapping object IDs, modifying amounts, or skipping approval.
 
-### 7.1. Ma trận state/action
+### 7.1. State/Action Matrix
 
-| Object state | Action | Principal | Kỳ vọng |
+| Object State | Action | Principal | Expectation |
 |---|---|---|---|
-| DRAFT | update | Owner | Cho phép field được chỉnh |
-| PENDING_REVIEW | update nội dung | Submitter | Từ chối hoặc yêu cầu withdraw theo workflow |
-| PENDING_REVIEW | approve | Assigned reviewer | Cho phép nếu reviewer không phải submitter khi policy yêu cầu |
-| APPROVED | execute | Service workflow | Chỉ thực hiện một lần, idempotent |
-| CANCELLED | execute | Bất kỳ | Từ chối |
+| DRAFT | update | Owner | Allow editable fields |
+| PENDING_REVIEW | update content | Submitter | Deny or require withdrawal per workflow |
+| PENDING_REVIEW | approve | Assigned reviewer | Allow if reviewer is not submitter when policy requires |
+| APPROVED | execute | Workflow service | Execute only once, idempotent |
+| CANCELLED | execute | Any | Deny |
 
-State matrix này là đầu vào cho test case, không phải kết quả authorization tự suy ra từ endpoint name.
+This state matrix serves as input for test cases, not an authorization conclusion inferred from endpoint names.
 
-## 8. Phát hiện endpoint thiếu tài liệu, shadow và zombie
+## 8. Detecting Undocumented, Shadow, and Zombie Endpoints
 
-So sánh nguồn thiết kế với runtime và source/deployment để tìm sai lệch:
+Compare design sources against runtime and source/deployment artifacts to uncover discrepancies:
 
-- **Undocumented endpoint:** có route trong code/runtime nhưng không có spec/inventory.
-- **Shadow API:** được triển khai hoặc sử dụng ngoài quy trình quản lý.
-- **Zombie API:** version/route được xem là retired nhưng vẫn hoạt động.
-- **Unexpected exposure:** service internal xuất hiện qua public host hoặc IP.
-- **Unowned endpoint:** không tìm được owner.
-- **Policy drift:** endpoint thực tế có authentication, method hoặc response khác contract.
+- **Undocumented endpoint:** a route exists in code/runtime but is absent from specs/inventory.
+- **Shadow API:** deployed or used outside governance processes.
+- **Zombie API:** a version/route considered retired yet still active.
+- **Unexpected exposure:** an internal service exposed via a public host or IP.
+- **Unowned endpoint:** no owner can be identified.
+- **Policy drift:** an endpoint's actual authentication, methods, or responses differ from its contract.
 
-### 8.1. So sánh theo nhiều chiều
+### 8.1. Multi-Dimensional Comparison
 
-Đối chiếu:
+Cross-check:
 
-1. OpenAPI operation với route/controller đã deploy.
-2. Gateway/ingress route với service listener.
-3. Runtime traffic với endpoint inventory.
-4. Version và environment với deployment metadata.
-5. Security policy khai báo với filter chain/gateway config thực tế.
-6. Response schema với data fields thực tế.
+1. OpenAPI operations against deployed routes/controllers.
+2. Gateway/ingress routes against service listeners.
+3. Runtime traffic against the endpoint inventory.
+4. Versions and environments against deployment metadata.
+5. Declared security policies against actual filter chain/gateway configs.
+6. Response schemas against actual returned data fields.
 
-Một endpoint không có traffic trong thời gian ngắn chưa chắc là zombie; có thể chỉ chạy theo lịch tháng/quý hoặc sự kiện hiếm. Cần owner confirmation và cửa sổ quan sát phù hợp.
+An endpoint with no traffic over a short period is not necessarily a zombie; it may run on a monthly/quarterly schedule or rare events. Owner confirmation and an appropriate observation window are needed.
 
-### 8.2. Endpoint không có owner
+### 8.2. Endpoints Without an Owner
 
-Gán trạng thái UNOWNED hoặc NEEDS_REVIEW, lưu nguồn discovery và mức confidence. Nếu endpoint public hoặc xử lý dữ liệu nhạy cảm, ưu tiên triage. Không tự tắt endpoint chỉ vì không tìm được owner; xác định dependency và impact trước khi thay đổi.
+Assign `UNOWNED` or `NEEDS_REVIEW` status, recording discovery sources and confidence levels. If the endpoint is public or handles sensitive data, prioritize triage. Do not shut down an endpoint solely because an owner cannot be found; determine dependencies and impact before making changes.
 
-## 9. Từ inventory sang test matrix
+## 9. From Inventory to Test Matrix
 
-Inventory tốt phải giúp tạo ra test case cụ thể. Một cách làm là kết hợp các chiều:
+A good inventory should enable concrete test cases. One approach is combining these dimensions:
 
 - Endpoint/method.
 - Principal/role/client.
@@ -357,71 +357,71 @@ Inventory tốt phải giúp tạo ra test case cụ thể. Một cách làm là
 - Input class.
 - Expected output/action.
 
-Không cần tạo mọi tổ hợp Cartesian nếu số lượng quá lớn. Chọn tổ hợp theo threat model, rủi ro và business rule; bảo đảm có negative test cho các ranh giới quan trọng.
+You do not need to generate every Cartesian combination if the count is too large. Select combinations based on threat model, risk, and business rules; ensure negative tests cover critical boundaries.
 
-### 9.1. Ví dụ ma trận test endpoint
+### 9.1. Example Endpoint Test Matrix
 
-| Endpoint | Principal | Object | Test trọng tâm |
+| Endpoint | Principal | Object | Test Focus |
 |---|---|---|---|
-| GET /orders/{id} | Customer A | Order A | Đọc đúng dữ liệu và field được phép |
+| GET /orders/{id} | Customer A | Order A | Reads accurate data and allowed fields |
 | GET /orders/{id} | Customer A | Order B | BOLA/tenant isolation |
-| PATCH /orders/{id} | Customer A | Order A, DRAFT | Allowlist field và state transition |
-| PATCH /orders/{id} | Customer A | Order A, SHIPPED | Từ chối sửa field không còn được phép |
-| POST /refunds | Customer A | Order A | Amount, ownership, idempotency và business precondition |
+| PATCH /orders/{id} | Customer A | Order A, DRAFT | Field allowlist and state transition |
+| PATCH /orders/{id} | Customer A | Order A, SHIPPED | Rejects edits to fields no longer allowed |
+| POST /refunds | Customer A | Order A | Amount, ownership, idempotency, and business preconditions |
 | POST /refunds/{id}/approve | Submitter | Refund A | Separation of duties |
-| POST /refunds/{id}/approve | Assigned reviewer | Refund A | Quyền và trạng thái approval |
-| GET /admin/audit | Customer A | Tenant data | Function-level authorization và data exposure |
+| POST /refunds/{id}/approve | Assigned reviewer | Refund A | Permissions and approval state |
+| GET /admin/audit | Customer A | Tenant data | Function-level authorization and data exposure |
 
-### 9.2. Các nhóm kiểm thử nên gắn với endpoint
+### 9.2. Test Categories to Attach to Endpoints
 
-| Nhóm | Câu hỏi kiểm thử |
+| Category | Test Question |
 |---|---|
-| Authentication | Không credential/sai token/expired/revoked có bị từ chối? |
-| Function authorization | Role/scope nào được gọi method này? |
-| Object authorization | Đổi ID sang object của user/tenant khác có bị chặn? |
-| Property authorization | Có thể đọc hoặc ghi field bị cấm không? |
-| Input validation | Type, range, enum, length, nested object có được kiểm tra? |
-| Mass assignment | Client có thể thay owner, role, price hoặc state không? |
-| SSRF | URL/host do client gửi có thể truy cập mạng nội bộ không? |
-| Resource consumption | Pagination, batch, file size, query cost và timeout có giới hạn? |
-| Output filtering | Error, list, export, nested resource có lộ field không? |
-| Business flow | Có thể bỏ qua bước, replay hoặc tạo trạng thái bất hợp lệ? |
-| Logging/audit | Actor, object, tenant và decision có được ghi an toàn? |
-| Version/lifecycle | API cũ có policy yếu hơn hoặc vẫn public không? |
+| Authentication | Are missing credentials, invalid tokens, expired, or revoked tokens rejected? |
+| Function authorization | Which roles/scopes are allowed to invoke this method? |
+| Object authorization | Is changing an ID to another user's/tenant's object blocked? |
+| Property authorization | Is reading or writing forbidden fields possible? |
+| Input validation | Are types, ranges, enums, lengths, and nested objects validated? |
+| Mass assignment | Can the client alter owner, role, price, or state? |
+| SSRF | Can a client-supplied URL/host reach internal networks? |
+| Resource consumption | Are pagination, batching, file size, query cost, and timeouts bounded? |
+| Output filtering | Do errors, lists, exports, or nested resources leak fields? |
+| Business flow | Can steps be skipped, replayed, or pushed into invalid states? |
+| Logging/audit | Are actor, object, tenant, and decision logged safely? |
+| Version/lifecycle | Do older APIs have weaker policies or remain public? |
 
-Không phải mọi nhóm đều áp dụng cho mọi endpoint. Ví dụ endpoint không nhận URL có thể không cần SSRF test trực tiếp; endpoint download cần file state và cache test; endpoint nhận GraphQL query cần depth/cost test.
+Not every category applies to every endpoint. For instance, an endpoint that does not accept URLs may not need direct SSRF tests; a download endpoint needs file-state and cache tests; a GraphQL endpoint needs depth/cost tests.
 
-## 10. Ưu tiên endpoint theo rủi ro
+## 10. Prioritizing Endpoints by Risk
 
-Không nên test mọi endpoint theo cùng thứ tự và độ sâu. Ưu tiên theo tác động nếu endpoint bị khai thác, khả năng tiếp cận và mức độ phức tạp.
+Do not test every endpoint in the same order and depth. Prioritize by exploitation impact, reachability, and complexity.
 
-Các yếu tố gợi ý:
+Suggested factors:
 
-- Exposure: Internet/public, partner, internal hoặc admin.
-- Data sensitivity: personal, financial, confidential, credential.
+- Exposure: Internet/public, partner, internal, or admin.
+- Data sensitivity: personal, financial, confidential, credentials.
 - Action impact: read, export, update, delete, approve, transfer, execute.
-- Authentication strength và mức độ phức tạp của credential/delegation.
-- Authorization complexity: tenant, ownership, assignment, property và state.
-- Input risk: file, URL, batch, query expression, rich document.
-- Resource risk: expensive search, report, export, fan-out hoặc streaming.
-- Dependency risk: service credential, third-party provider và queue.
-- Change history: endpoint mới, deprecated, recently modified hoặc thiếu owner.
-- Threat signals: traffic bất thường, deny spikes, abuse reports hoặc incident trước đó.
+- Authentication strength and credential/delegation complexity.
+- Authorization complexity: tenant, ownership, assignment, property, and state.
+- Input risk: files, URLs, batches, query expressions, rich documents.
+- Resource risk: expensive searches, reports, exports, fan-out, or streaming.
+- Dependency risk: service credentials, third-party providers, and queues.
+- Change history: new endpoints, deprecated, recently modified, or lacking owners.
+- Threat signals: anomalous traffic, deny spikes, abuse reports, or prior incidents.
 
-Một cách phân nhóm:
+One grouping approach:
 
-| Mức | Ví dụ | Cách kiểm thử |
+| Tier | Examples | Testing Approach |
 |---|---|---|
-| Critical | Admin privilege, payment/refund, credential management, cross-tenant export | Kiểm thử sâu, nhiều principal/state, workflow và negative cases |
-| High | PII, file upload/download, account management, partner webhook | Kiểm tra authn/authz, data exposure, input và abuse |
-| Medium | CRUD dữ liệu nội bộ, search có giới hạn | Test contract, access boundary, validation và rate limit |
-| Low | Public read-only catalog | Test integrity, availability và data contract; vẫn kiểm tra abuse |
+| Critical | Admin privileges, payments/refunds, credential management, cross-tenant exports | Deep testing, multiple principals/states, workflows, and negative cases |
+| High | PII, file upload/download, account management, partner webhooks | Test authn/authz, data exposure, input, and abuse |
+| Medium | Internal data CRUD, bounded search | Test contracts, access boundaries, validation, and rate limits |
+| Low | Public read-only catalog | Test integrity, availability, and data contract; still check for abuse |
 
-Đây là cách phân loại tham khảo. Dùng risk model của tổ chức và không hạ mức chỉ vì endpoint nằm trong mạng nội bộ.
+This is a reference classification. Use your organization's risk model and do not downgrade risk merely because an endpoint sits on an internal network.
 
-## 11. Ví dụ record inventory
+## 11. Example Inventory Record
 
-Một record có thể lưu dưới YAML hoặc JSON. Ví dụ:
+A record can be stored as YAML or JSON. For example:
 
 ~~~yaml
 apiId: order-api
@@ -483,213 +483,213 @@ assessment:
     - runtime-traffic
 ~~~
 
-Đây là ví dụ minh họa. Không lưu secret, token hoặc dữ liệu khách hàng thật trong inventory. Các trường cụ thể cần phù hợp schema quản lý API của tổ chức.
+This is an illustrative example. Do not store real secrets, tokens, or customer data in the inventory. Specific fields should align with the organization's API governance schema.
 
-### 11.1. Không chỉ ghi policy mong muốn
+### 11.1. Do Not Record Only Desired Policies
 
-Tách rõ:
+Clearly separate:
 
-- declared: policy trong OpenAPI/design.
-- implemented: policy tìm thấy trong source/config.
-- observed: hành vi kiểm chứng được ở runtime.
-- verified_at: thời điểm và bằng chứng xác minh.
+- `declared`: policy in OpenAPI/design.
+- `implemented`: policy found in source/config.
+- `observed`: behavior verified at runtime.
+- `verified_at`: verification timestamp and evidence.
 
-Nếu spec nói endpoint yêu cầu JWT nhưng runtime cho phép anonymous, inventory không được ghi đơn giản là “JWT protected”. Hãy ghi sai lệch và tạo finding cần kiểm tra.
+If the spec says an endpoint requires JWT but runtime permits anonymous access, the inventory must not simply say "JWT protected." Record the discrepancy and create a finding for investigation.
 
-## 12. Quy trình lập inventory trước assessment
+## 12. Pre-Assessment Inventory Workflow
 
-Một quy trình có thể thực hiện theo thứ tự:
+A workflow can proceed in the following order:
 
 ~~~mermaid
 flowchart TD
-    A[Phê duyệt scope và rules of engagement] --> B[Thu thập OpenAPI, code và cấu hình]
-    B --> C[Discovery từ gateway, cloud và runtime]
-    C --> D[Chuẩn hóa host, method, route và version]
-    D --> E[Hợp nhất record và lưu nguồn bằng chứng]
-    E --> F[Phân loại owner, exposure và dữ liệu]
-    F --> G[Mapping authentication, authorization và business flow]
-    G --> H[Đối chiếu spec với implementation/runtime]
-    H --> I[Ưu tiên rủi ro và tạo test matrix]
-    I --> J[Owner review và xác nhận test readiness]
-    J --> K[Thực hiện assessment trong scope]
+    A[Approve scope and rules of engagement] --> B[Collect OpenAPI, code, and configs]
+    B --> C[Discover from gateway, cloud, and runtime]
+    C --> D[Normalize host, method, route, and version]
+    D --> E[Merge records and save evidence sources]
+    E --> F[Classify owner, exposure, and data]
+    F --> G[Map authentication, authorization, and business flows]
+    G --> H[Reconcile spec with implementation/runtime]
+    H --> I[Prioritize risk and build test matrix]
+    I --> J[Owner review and test readiness confirmation]
+    J --> K[Execute in-scope assessment]
 ~~~
 
-### Bước 1: Xác nhận scope
+### Step 1: Confirm Scope
 
-Ghi host, environment, account/test tenant, endpoint exclusions, giới hạn tốc độ và hành động bị cấm. Xác định contact để báo sự cố.
+Record hosts, environments, test accounts/tenants, endpoint exclusions, rate limits, and prohibited actions. Identify contacts for incident reporting.
 
-### Bước 2: Thu thập nguồn tĩnh
+### Step 2: Collect Static Sources
 
-Lấy OpenAPI, GraphQL schema, proto, gateway config, route/controller mapping, deployment metadata và client SDK inventory. Ghi ngày/version của từng nguồn.
+Gather OpenAPI specs, GraphQL schemas, protos, gateway configs, route/controller mappings, deployment metadata, and client SDK inventories. Record the date/version of each source.
 
-### Bước 3: Discovery runtime có kiểm soát
+### Step 3: Controlled Runtime Discovery
 
-Đối chiếu gateway, ingress, access log, tracing và service registry. Nếu cần active discovery, chỉ dùng phương pháp an toàn trong scope. Không fuzz hoặc gửi payload thay đổi dữ liệu ở giai đoạn inventory.
+Cross-check gateways, ingress, access logs, tracing, and service registries. If active discovery is needed, use only safe methods within scope. Do not fuzz or send data-mutating payloads during the inventory phase.
 
-### Bước 4: Chuẩn hóa và hợp nhất
+### Step 4: Normalize and Merge
 
-Chuẩn hóa method, route template, host, version và environment. Gắn source record để biết endpoint đến từ spec, code, gateway hay runtime. Giữ các record khác nhau khi policy hoặc environment khác nhau.
+Normalize methods, route templates, hosts, versions, and environments. Attach source records so it is clear whether an endpoint came from spec, code, gateway, or runtime. Keep separate records when policies or environments differ.
 
-### Bước 5: Phân loại dữ liệu và quyền
+### Step 5: Classify Data and Permissions
 
-Xác định authentication, function/object/property authorization, tenant source, data classification và state/workflow. Nếu chưa biết, ghi UNKNOWN thay vì tự suy luận.
+Identify authentication, function/object/property authorization, tenant source, data classification, and state/workflow. If unknown, mark `UNKNOWN` instead of guessing.
 
-### Bước 6: Xác minh với owner
+### Step 6: Verify with Owners
 
-Owner xác nhận endpoint active, consumer, mục đích, test account, dữ liệu giả lập và giới hạn side effect. Endpoint không rõ owner được đưa vào triage.
+Owners confirm active endpoints, consumers, purpose, test accounts, mock data, and side-effect boundaries. Endpoints without clear owners go into triage.
 
-### Bước 7: Tạo test matrix và ưu tiên
+### Step 7: Build the Test Matrix and Prioritize
 
-Chọn principal, tenant, object state, input và expected outcome cho từng endpoint. Ưu tiên endpoint rủi ro cao và luồng có thể gây tác động lớn.
+Select principals, tenants, object states, inputs, and expected outcomes for each endpoint. Prioritize high-risk endpoints and flows with major potential impact.
 
-### Bước 8: Baseline và quản lý thay đổi
+### Step 8: Baseline and Change Management
 
-Đóng băng phiên bản inventory cho assessment, lưu thời điểm và hash/source revision nếu phù hợp. Khi endpoint thay đổi trong lúc test, cập nhật record và đánh giá lại test case bị ảnh hưởng.
+Freeze an inventory version for the assessment, storing timestamps and source hashes/revisions if applicable. When endpoints change during testing, update the record and re-evaluate affected test cases.
 
-## 13. Kiểm tra chất lượng inventory
+## 13. Inventory Quality Checks
 
-Inventory có thể dài nhưng vẫn thiếu chất lượng. Cần kiểm tra:
+An inventory can be long yet still lack quality. Verify:
 
-- **Completeness:** nguồn chính đã được thu thập chưa? Host, environment, protocol và endpoint family có bị bỏ sót?
-- **Accuracy:** route/method/version có khớp runtime không?
-- **Ownership:** có business/technical owner và contact không?
-- **Security context:** authentication, authorization và tenant boundary có được xác minh hay chỉ suy đoán?
-- **Data context:** input/output classification có đủ để ưu tiên không?
-- **Traceability:** record có source, timestamp, confidence và evidence reference không?
-- **Lifecycle:** active/deprecated/retired có phản ánh trạng thái thật không?
-- **Testability:** có test account, test data, safe workflow và expected result không?
+- **Completeness:** have primary sources been collected? Were any hosts, environments, protocols, or endpoint families missed?
+- **Accuracy:** do routes/methods/versions match runtime?
+- **Ownership:** are business/technical owners and contacts identified?
+- **Security context:** are authentication, authorization, and tenant boundaries verified or merely assumed?
+- **Data context:** is input/output classification sufficient for prioritization?
+- **Traceability:** do records contain sources, timestamps, confidence, and evidence references?
+- **Lifecycle:** do active/deprecated/retired statuses reflect actual state?
+- **Testability:** are test accounts, test data, safe workflows, and expected results available?
 
-### 13.1. Confidence và trạng thái xác minh
+### 13.1. Confidence and Verification Status
 
-Có thể dùng các trạng thái:
+The following statuses can be used:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| DISCOVERED | Tìm thấy từ một nguồn, chưa xác minh |
-| CORROBORATED | Có ít nhất hai nguồn hỗ trợ hoặc owner xác nhận một phần |
-| VERIFIED | Host/route/method/environment và owner/policy đã được xác minh |
-| NEEDS_REVIEW | Có mâu thuẫn hoặc thiếu thông tin quan trọng |
-| OUT_OF_SCOPE | Phát hiện ngoài phạm vi được phép |
-| RETIRED | Đã xác minh route không còn được phục vụ |
+| DISCOVERED | Found from one source, not yet verified |
+| CORROBORATED | Supported by at least two sources or partially confirmed by owner |
+| VERIFIED | Host/route/method/environment and owner/policy verified |
+| NEEDS_REVIEW | Contradictions exist or critical information is missing |
+| OUT_OF_SCOPE | Discovered outside authorized scope |
+| RETIRED | Verified that the route is no longer served |
 
-Không dùng một con số confidence duy nhất để thay thế bằng chứng. Ghi nguồn nào xác nhận điều gì. Ví dụ runtime log chứng minh route được gọi, nhưng không chứng minh owner hoặc data classification.
+Do not use a single confidence score as a substitute for evidence. Record which source confirms what. For example, runtime logs prove a route is invoked, but do not prove ownership or data classification.
 
-### 13.2. Coverage metrics
+### 13.2. Coverage Metrics
 
-Một số chỉ số:
+Useful metrics include:
 
-- Tỷ lệ endpoint đã có owner.
-- Tỷ lệ endpoint có method/route/version/environment xác minh.
-- Tỷ lệ endpoint có authn/authz metadata.
-- Tỷ lệ endpoint có data classification.
-- Số undocumented/shadow endpoint.
-- Số endpoint public không xác định owner hoặc authentication.
-- Số endpoint deprecated còn traffic.
-- Tỷ lệ endpoint critical/high có test matrix và evidence.
-- Số mâu thuẫn giữa spec, source, gateway và runtime.
+- Percentage of endpoints with assigned owners.
+- Percentage of endpoints with verified method/route/version/environment.
+- Percentage of endpoints with authn/authz metadata.
+- Percentage of endpoints with data classification.
+- Count of undocumented/shadow endpoints.
+- Count of public endpoints lacking identified owners or authentication.
+- Count of deprecated endpoints still receiving traffic.
+- Percentage of critical/high endpoints with a test matrix and evidence.
+- Count of discrepancies between spec, source, gateway, and runtime.
 
-Đừng dùng “số lượng endpoint đã thu thập” làm thước đo duy nhất. Inventory tốt cần đủ chính xác để đưa ra quyết định kiểm thử.
+Do not use "number of collected endpoints" as the sole metric. A good inventory must be accurate enough to drive testing decisions.
 
-## 14. Quản lý test account, object và dữ liệu thử nghiệm
+## 14. Managing Test Accounts, Objects, and Test Data
 
-Inventory cần ghi endpoint có thể test bằng account/tenant nào và các object fixture nào được phép dùng. Không lưu password, token hoặc secret trong inventory; lưu reference tới hệ thống cấp test credential nếu có.
+The inventory should document which test accounts/tenants can test each endpoint and which object fixtures are permitted. Do not store passwords, tokens, or secrets in the inventory; store references to the test credential provisioning system if available.
 
-Chuẩn bị các principal và object đại diện:
+Prepare representative principals and objects:
 
 - Anonymous/unauthenticated.
-- User thường thuộc tenant A.
-- User thuộc tenant B.
-- Owner và non-owner.
+- Standard user in tenant A.
+- User in tenant B.
+- Owner and non-owner.
 - Staff/support.
 - Reviewer/approver.
-- Admin có scope giới hạn.
+- Scoped admin.
 - Service identity/delegated subject.
 
-Chuẩn bị object ở các trạng thái như DRAFT, PENDING, APPROVED, SUSPENDED, ARCHIVED hoặc DELETED tùy nghiệp vụ. Dùng dữ liệu giả lập có thể tái tạo, không dùng record khách hàng thật trừ khi có phê duyệt và kiểm soát phù hợp.
+Prepare objects in states such as `DRAFT`, `PENDING`, `APPROVED`, `SUSPENDED`, `ARCHIVED`, or `DELETED` depending on the business domain. Use reproducible synthetic data; do not use real customer records unless explicitly approved with appropriate controls.
 
-### 14.1. Safe test data và cleanup
+### 14.1. Safe Test Data and Cleanup
 
-Mỗi test case nên ghi:
+Each test case should record:
 
 - Test tenant/account.
 - Object fixture ID.
-- State ban đầu và expected state cuối.
-- Side effect có thể xảy ra.
-- Cách rollback hoặc cleanup.
-- Người chịu trách nhiệm nếu test thất bại.
+- Initial state and expected final state.
+- Possible side effects.
+- Rollback or cleanup method.
+- Person responsible if the test fails.
 
-Với payment, email, SMS, webhook hoặc file processing, dùng sandbox/mock destination và dữ liệu giả. Nếu không thể tránh side effect, cần test plan riêng được phê duyệt. Không để test assessment tạo giao dịch thật hoặc gửi thông báo tới người dùng thật.
+For payments, email, SMS, webhooks, or file processing, use sandbox/mock destinations and synthetic data. If side effects cannot be avoided, a separate approved test plan is required. Do not let assessment tests create real transactions or send notifications to real users.
 
-## 15. Bằng chứng và truy vết kết quả assessment
+## 15. Evidence and Traceability of Assessment Results
 
-Mỗi test case nên liên kết với endpoint record để kết quả có thể tái lập:
+Each test case should link to an endpoint record so results are reproducible:
 
-- Endpoint ID và inventory version.
-- Test case ID, thời điểm và tester/tool.
-- Principal/client/tenant fixture được sử dụng.
-- Object reference và state.
-- Request/response đã redact.
-- Authorization decision và business outcome quan sát được.
-- Log/trace/request ID liên quan.
-- Finding ID, severity và remediation owner nếu có.
+- Endpoint ID and inventory version.
+- Test case ID, timestamp, and tester/tool.
+- Principal/client/tenant fixture used.
+- Object reference and state.
+- Redacted request/response.
+- Observed authorization decision and business outcome.
+- Associated log/trace/request IDs.
+- Finding ID, severity, and remediation owner if applicable.
 
-Không lưu token, password, cookie hoặc payload nhạy cảm nguyên vẹn trong evidence. Chụp lại response đã mask; giữ raw artifact chỉ khi thật sự cần và có quyền truy cập/retention phù hợp.
+Do not store raw tokens, passwords, cookies, or sensitive payloads intact in evidence. Capture masked responses; keep raw artifacts only when truly necessary and under proper access control and retention.
 
-### 15.1. Phân biệt finding với observation
+### 15.1. Distinguishing Findings from Observations
 
-Không phải mọi sai lệch inventory đều là vulnerability:
+Not every inventory discrepancy is a vulnerability:
 
-- Route không có trong spec là observation cần xác minh.
-- Endpoint public không có authentication có thể là thiết kế hợp lệ nếu dữ liệu public; cần kiểm tra scope và abuse controls.
-- Endpoint trả 403 cho user không có quyền là hành vi đúng, không phải finding.
-- Endpoint có thể truy cập object tenant khác là finding cần bằng chứng và impact.
+- A route missing from the spec is an observation requiring verification.
+- A public endpoint without authentication may be a valid design if the data is public; check scopes and abuse controls.
+- An endpoint returning 403 to an unauthorized user is correct behavior, not a finding.
+- An endpoint able to access another tenant's object is a finding requiring evidence and impact analysis.
 
-Ghi rõ expected behavior, observed behavior, evidence, affected endpoint, precondition và impact. Tránh kết luận chỉ từ tên route hoặc một status code.
+Clearly state expected behavior, observed behavior, evidence, affected endpoint, preconditions, and impact. Avoid drawing conclusions solely from a route name or a single status code.
 
-## 16. Ví dụ đánh giá inventory cho một nhóm endpoint
+## 16. Example Inventory Assessment for an Endpoint Group
 
-Giả sử hệ thống quản lý tài liệu có các operation:
+Suppose a document management system has the following operations:
 
-| Endpoint | Input chính | Dữ liệu/output | Quyền cần xác minh | Rủi ro nổi bật |
+| Endpoint | Primary Input | Data/Output | Permissions to Verify | Key Risks |
 |---|---|---|---|---|
-| POST /files | Multipart file, folder ID | Tạo file quarantine | Upload permission, tenant/folder scope | Malware, parser abuse, quota |
+| POST /files | Multipart file, folder ID | Creates quarantine file | Upload permission, tenant/folder scope | Malware, parser abuse, quota |
 | GET /files/{id} | File ID | Metadata | Object/property authorization | BOLA, metadata leakage |
 | GET /files/{id}/download | File ID | Binary/signed URL | Owner/share, file state CLEAN | Unauthorized download, stale URL |
-| POST /files/{id}/share | User/email, permission | Share relationship | Owner/admin, allowed permission | Privilege escalation |
+| POST /files/{id}/share | User/email, permission | Share relationship | Owner/admin, allowed permissions | Privilege escalation |
 | GET /exports/{id} | Export ID | Report/file | Creator/tenant, export state | Cross-tenant data exposure |
 | POST /webhooks | Event payload/signature | Event processing | Provider identity/signature | Spoofing, replay |
 
-Từ inventory này, nhóm kiểm thử có thể xây dựng:
+From this inventory, the testing team can construct tests to:
 
-1. Upload file sai MIME, archive quá lớn và file test malware trong sandbox.
-2. Đọc metadata/download file thuộc tenant khác.
-3. Tải file khi trạng thái còn QUARANTINED hoặc đã REVOKED.
-4. Thay permission trong share request để thử privilege escalation.
-5. Truy cập export job do user khác tạo.
-6. Gửi webhook signature sai hoặc replay event hợp lệ.
+1. Upload files with mismatched MIME types, oversized archives, and test malware files in a sandbox.
+2. Read metadata/download files belonging to another tenant.
+3. Download files while still in `QUARANTINED` or `REVOKED` state.
+4. Modify permissions in a share request to attempt privilege escalation.
+5. Access export jobs created by another user.
+6. Send invalid webhook signatures or replay valid events.
 
-Mỗi test cần dùng fixture an toàn, endpoint nằm trong scope và expected result được owner xác nhận. Inventory chỉ định hướng test; kết luận cuối cùng phải dựa trên request/response, state và evidence thực tế.
+Each test must use safe fixtures, target in-scope endpoints, and have owner-confirmed expected results. The inventory guides testing; final conclusions must rest on actual requests/responses, state, and evidence.
 
-## 17. Checklist trước khi bắt đầu kiểm thử
+## 17. Pre-Testing Checklist
 
-- [ ] Scope, environment, host, tenant, test account và rules of engagement đã được phê duyệt.
-- [ ] Đã thu thập OpenAPI, source mapping, gateway/ingress, cloud và runtime evidence.
-- [ ] Endpoint được định danh theo service, host, environment, version, method và route template.
-- [ ] GraphQL, gRPC, WebSocket, webhook, file, admin và internal API nằm trong phạm vi đã được xem xét.
-- [ ] Spec đã được đối chiếu với implementation và runtime.
-- [ ] Endpoint ngoài scope được ghi nhận nhưng chưa active test khi chưa có phê duyệt.
-- [ ] Mỗi endpoint có owner hoặc trạng thái unowned/needs review.
-- [ ] Authentication mechanism và issuer/audience/client context được ghi nhận.
-- [ ] Function, object, property và tenant authorization được mô tả.
-- [ ] Input, output, data classification và downstream flow được ghi nhận.
-- [ ] Business action, object state và side effect quan trọng được mapping.
-- [ ] Rate limit, quota, size, timeout và pagination được ghi nhận nếu áp dụng.
-- [ ] Endpoint được ưu tiên theo exposure, data sensitivity và business impact.
-- [ ] Test matrix có principal, tenant, object, state, input và expected outcome.
-- [ ] Test data là dữ liệu giả lập/sandbox; cleanup và rollback được xác định.
-- [ ] Evidence format, redaction, request ID và finding owner đã được thống nhất.
-- [ ] Inventory có version, nguồn bằng chứng, timestamp và trạng thái xác minh.
+- [ ] Scope, environments, hosts, tenants, test accounts, and rules of engagement have been approved.
+- [ ] OpenAPI, source mappings, gateway/ingress, cloud, and runtime evidence have been collected.
+- [ ] Endpoints are identified by service, host, environment, version, method, and route template.
+- [ ] GraphQL, gRPC, WebSocket, webhook, file, admin, and internal APIs within scope have been reviewed.
+- [ ] Specs have been reconciled against implementation and runtime.
+- [ ] Out-of-scope endpoints are logged without active testing prior to approval.
+- [ ] Each endpoint has an owner or `unowned`/`needs review` status.
+- [ ] Authentication mechanisms and issuer/audience/client contexts are recorded.
+- [ ] Function, object, property, and tenant authorizations are documented.
+- [ ] Inputs, outputs, data classifications, and downstream flows are recorded.
+- [ ] Key business actions, object states, and side effects are mapped.
+- [ ] Rate limits, quotas, sizes, timeouts, and pagination are recorded where applicable.
+- [ ] Endpoints are prioritized by exposure, data sensitivity, and business impact.
+- [ ] Test matrix includes principals, tenants, objects, states, inputs, and expected outcomes.
+- [ ] Test data is synthetic/sandbox; cleanup and rollback procedures are defined.
+- [ ] Evidence format, redaction, request IDs, and finding owners are agreed upon.
+- [ ] Inventory includes versions, evidence sources, timestamps, and verification statuses.
 
-## Kết luận
+## Conclusion
 
-Inventory endpoint là nền tảng để đánh giá API Security có phạm vi đầy đủ và kết quả có thể truy vết. Hãy xác nhận scope trước, discovery từ nhiều nguồn, chuẩn hóa từng operation theo host/environment/version/method/route, rồi bổ sung owner, authentication, authorization, object/tenant, dữ liệu và business flow. Đối chiếu spec với source và runtime để tìm endpoint bị bỏ sót; chuyển từng record thành test matrix và ưu tiên theo rủi ro. Khi inventory có nguồn bằng chứng, trạng thái xác minh và test data an toàn, nhóm đánh giá có thể kiểm thử đúng endpoint, đúng quyền và đúng tác động nghiệp vụ mà không vô tình mở rộng ra ngoài phạm vi được phép.
+An endpoint inventory is the foundation for an API security assessment with complete scope and traceable results. Confirm scope first, perform discovery from multiple sources, normalize each operation by host/environment/version/method/route, and then enrich with owner, authentication, authorization, object/tenant, data, and business flow details. Reconcile specs against source and runtime to uncover missed endpoints; convert each record into a test matrix and prioritize by risk. When the inventory has evidence sources, verification statuses, and safe test data, the assessment team can test the right endpoints, permissions, and business impacts without accidentally expanding beyond the authorized scope.

@@ -1,12 +1,12 @@
-# Loại bỏ phụ thuộc ngầm vào máy cá nhân và thư mục người dùng khi build bằng Apache Ant
+# Eliminating Implicit Dependencies on Personal Machines and User Directories in Apache Ant Builds
 
-Một dự án Ant có thể chạy thành công trên máy người viết nhưng thất bại khi đồng nghiệp clone mã nguồn, khi đổi tài khoản đăng nhập hoặc khi chạy trên CI. Nguyên nhân thường không nằm ở mã Java: `build.xml` đã âm thầm đọc thư viện, cấu hình, công cụ hoặc tệp trung gian chỉ tồn tại trên máy ban đầu.
+An Ant project may succeed on the author's machine yet fail when a teammate clones the source code, switches login accounts, or runs it on CI. Often the cause does not lie in the Java code: `build.xml` has silently read libraries, configurations, tools, or intermediate files that only exist on the original machine.
 
-Trong bối cảnh **Build Tool Ant → Build tái lập**, mục tiêu của bài học là biến các phụ thuộc đó thành **đầu vào rõ ràng, có thể kiểm soát**. Một bản build phải xác định được nó lấy mã nguồn ở đâu, dùng phiên bản công cụ và thư viện nào, nhận cấu hình bằng cách nào và đặt kết quả ở đâu, mà không cần biết người chạy là ai hoặc thư mục home của họ nằm ở đâu.
+In the context of **Build Tool Ant → Reproducible Builds**, the goal of this lesson is to turn those dependencies into **explicit, controllable inputs**. A build must be able to determine where it gets its source code, which versions of tools and libraries it uses, how it receives configuration, and where it places outputs—without knowing who is running it or where their home directory lives.
 
-## 1. Nhận diện phụ thuộc ngầm
+## 1. Identifying Implicit Dependencies
 
-Xét một đoạn `build.xml` như sau:
+Consider the following `build.xml` snippet:
 
 ```xml
 <project name="legacy-app" default="compile">
@@ -23,46 +23,46 @@ Xét một đoạn `build.xml` như sau:
 </project>
 ```
 
-Trên máy Alice, hai tệp có thể tồn tại nên target `compile` chạy được. Sau khi clone dự án sang máy khác, `${user.home}` trỏ sang home của người mới; đường dẫn `C:\Users\alice\...` vẫn trỏ đến máy Alice; `common.jar` không được dự án khai báo nguồn hoặc phiên bản. Việc cho phép classpath của Ant lọt vào compiler còn khiến kết quả phụ thuộc vào các JAR cài cùng Ant.
+On Alice's machine, both files may exist, so the `compile` target succeeds. After cloning the project to another machine, `${user.home}` points to the new user's home directory; the path `C:\Users\alice\...` still points to Alice's machine; and `common.jar` has neither a declared source nor a version in the project. Allowing Ant's classpath to leak into the compiler also makes the output depend on JARs installed alongside Ant.
 
-Đây là **phụ thuộc ngầm**: một phần đầu vào build tồn tại ngoài nguồn đã quản lý nhưng không được mô tả thành yêu cầu có thể tái tạo.
+This is an **implicit dependency**: a build input that exists outside managed sources without being described as a reproducible requirement.
 
-Không phải mọi đường dẫn tuyệt đối đều sai. Máy CI có thể chủ động truyền đường dẫn đến một JDK hoặc một tệp cấu hình bí mật. Điểm khác biệt là đường dẫn ấy được **khai báo, cung cấp và kiểm tra công khai** trong quy trình build, thay vì bị cố định theo môi trường của một cá nhân.
+Not every absolute path is wrong. A CI machine may intentionally pass a path to a JDK or a secret configuration file. The difference is that such a path is **declared, provided, and publicly checked** in the build process, rather than hard-coded to an individual's environment.
 
-### Ba mức độ cần phân biệt
+### Three Levels to Distinguish
 
-| Khái niệm | Yêu cầu thực tế | Ví dụ |
+| Concept | Practical Requirement | Example |
 | --- | --- | --- |
-| **Khả chuyển (portable build)** | Build chạy được ở các thư mục và tài khoản khác nhau khi đủ điều kiện tiên quyết | Không sử dụng `C:\Users\alice` hoặc `/home/alice` |
-| **Có thể tái lập (reproducible build)** | Với các đầu vào và phiên bản công cụ đã xác định, kết quả được tạo nhất quán | Cùng source, JDK, Ant, thư viện và cấu hình |
-| **Cách ly hoàn toàn (hermetic build)** | Chỉ các đầu vào được phép mới tác động đến quá trình build | Toolchain và dependency được cấp trong môi trường cách ly |
+| **Portable build** | Build runs across different directories and accounts when prerequisites are met | Does not use `C:\Users\alice` or `/home/alice` |
+| **Reproducible build** | Given defined inputs and tool versions, the output is generated consistently | Same source, JDK, Ant, libraries, and configuration |
+| **Hermetic build** | Only authorized inputs affect the build process | Toolchain and dependencies provisioned in an isolated environment |
 
-Loại bỏ phụ thuộc vào home là bước quan trọng để xây dựng tính khả chuyển và tái lập, nhưng **chưa tự động bảo đảm JAR giống nhau từng byte**: timestamp, thứ tự đóng gói, phiên bản JDK/Ant và môi trường biên dịch vẫn có thể tạo khác biệt.
+Removing home-directory dependencies is an important step toward portability and reproducibility, but **it does not automatically guarantee byte-for-byte identical JARs**: timestamps, packaging order, JDK/Ant versions, and the compilation environment can still introduce differences.
 
-## 2. Vì sao `user.home` và đường dẫn máy cá nhân gây lỗi?
+## 2. Why Do `user.home` and Personal Machine Paths Cause Failures?
 
-Ant chạy trên JVM nên có thể nhìn thấy các Java system property, bao gồm `user.home`. Lệnh `<property environment="env"/>` còn nhập các biến môi trường thành những property như `${env.HOME}` hoặc `${env.USERPROFILE}`, tùy hệ điều hành và môi trường.
+Ant runs on the JVM, so it can inspect Java system properties, including `user.home`. The `<property environment="env"/>` task also imports environment variables into properties such as `${env.HOME}` or `${env.USERPROFILE}`, depending on the operating system and environment.
 
-Các giá trị ấy mô tả **máy đang chạy**, không mô tả **cấu trúc dự án**. Chúng không phù hợp làm nguồn mặc định cho JAR đầu vào, mã nguồn hay file cấu hình có ảnh hưởng tới sản phẩm build.
+Those values describe **the host machine**, not **the project structure**. They are unsuitable as default locations for input JARs, source code, or configuration files that affect build artifacts.
 
-Một số dấu hiệu điển hình:
+Typical warning signs:
 
-| Dấu hiệu trong script | Rủi ro | Cách xử lý |
+| Sign in Script | Risk | Remediation |
 | --- | --- | --- |
-| `C:\Users\...`, `/Users/...`, `/home/...` | Gắn với tên người dùng và hệ điều hành | Chuyển dữ liệu cần thiết vào cấu trúc dự án hoặc khai báo đầu vào |
-| `${user.home}/lib`, `${env.HOME}/tools` | Cấu hình mỗi máy khác nhau | Dùng thư mục trong repository hoặc tham số explicit |
-| `${user.home}/.m2/repository/...jar` | Vô tình dùng bản JAR có sẵn trong cache | Khai báo phiên bản nguồn dependency và cách lấy dependency |
-| `classpath="${java.class.path}"` | Hút các JAR từ JVM/Ant đang chạy | Tạo `<path>` classpath riêng cho dự án |
-| `includeantruntime="true"` trong `<javac>` | Compiler thấy thư viện của runtime Ant | Đặt `includeantruntime="false"` |
-| Gọi `git`, `node`, `protoc` không xác định phiên bản | Dùng executable đầu tiên trên `PATH` | Ấn định phiên bản và cách cấp công cụ; kiểm tra đầu vào |
-| Đọc `../shared/config.xml` nằm ngoài repository | Clone riêng dự án có thể thiếu file | Đưa file vào source hoặc khai báo đường dẫn và nguồn cấp |
-| Tạo artifact trực tiếp vào Desktop/Documents | Build không độc lập với tài khoản, khó dọn dẹp | Đặt đầu ra dưới thư mục build được quy ước |
+| `C:\Users\...`, `/Users/...`, `/home/...` | Tied to username and operating system | Move required data into the project structure or declare explicit inputs |
+| `${user.home}/lib`, `${env.HOME}/tools` | Configuration varies per machine | Use a directory inside the repository or explicit parameters |
+| `${user.home}/.m2/repository/...jar` | Accidentally uses pre-existing cached JARs | Declare dependency source versions and retrieval method |
+| `classpath="${java.class.path}"` | Pulls JARs from the running JVM/Ant | Create a dedicated `<path>` classpath for the project |
+| `includeantruntime="true"` in `<javac>` | Compiler sees Ant runtime libraries | Set `includeantruntime="false"` |
+| Invoking `git`, `node`, `protoc` without specifying version | Uses the first executable found on `PATH` | Pin version and provisioning method; validate inputs |
+| Reading `../shared/config.xml` outside the repository | Standalone project clone may lack the file | Bring the file into source or declare path and provisioning source |
+| Writing artifacts directly to Desktop/Documents | Build is not account-independent, hard to clean | Place outputs under a standardized build directory |
 
-Lưu ý: cache tải dependency hoặc thư mục tạm của hệ thống có thể được dùng để **tối ưu tốc độ**. Vấn đề xảy ra khi cache trở thành nơi **duy nhất** chứa đầu vào bắt buộc, hoặc nội dung cache quyết định phiên bản thư viện được dùng.
+Note: dependency download caches or system temp directories may be used for **speed optimization**. Problems arise when the cache becomes the **only** place holding a required input, or when cache contents determine which library version gets used.
 
-## 3. Chọn điểm neo đường dẫn: `basedir` của Ant
+## 3. Choosing a Path Anchor: Ant's `basedir`
 
-Với project Ant bình thường, `basedir` là thư mục gốc của dự án: mặc định gắn với vị trí file build được chọn, hoặc được xác định bởi thuộc tính `basedir` trên `<project>`. Thay vì ghép tên home của người chạy, hãy neo đường dẫn tới thư mục này.
+For a normal Ant project, `basedir` is the project's root directory: by default tied to the location of the selected build file, or determined by the `basedir` attribute on `<project>`. Instead of concatenating the runner's home directory, anchor paths to this directory.
 
 ```xml
 <project name="portable-app" default="package" basedir=".">
@@ -73,48 +73,48 @@ Với project Ant bình thường, `basedir` là thư mục gốc của dự án
 </project>
 ```
 
-Khi dùng thuộc tính `location`, Ant xử lý đường dẫn theo cơ sở dự án và chuẩn hóa thành path phù hợp với hệ điều hành. Vì vậy cách viết trên không phụ thuộc vào việc người dùng clone repository trong `D:\work`, `/srv/ci/workspace` hay một vị trí khác.
+When using the `location` attribute, Ant resolves paths relative to the project base and normalizes them to OS-appropriate paths. As a result, this style does not depend on whether the user clones the repository into `D:\work`, `/srv/ci/workspace`, or another location.
 
-So sánh:
+Comparison:
 
 ```xml
-<!-- Dễ hỏng: dữ liệu được giữ ngoài dự án trên máy người viết. -->
+<!-- Fragile: data is kept outside the project on the author's machine. -->
 <property name="src.dir" location="C:\Users\alice\project\src"/>
 <property name="build.dir" location="${user.home}/Desktop/build-output"/>
 
-<!-- Có thể di chuyển: đường dẫn nằm trong cấu trúc dự án. -->
+<!-- Portable: paths live inside the project structure. -->
 <property name="src.dir" location="src"/>
 <property name="build.dir" location="build"/>
 ```
 
-Không nên lấy thư mục làm việc của shell làm giả định không được ghi nhận. Hai cách gọi dưới đây phải cùng xác định đúng source và output nếu trỏ vào cùng một `build.xml`:
+The shell's current working directory should not be an undocumented assumption. Both invocations below must resolve the exact same source and output when pointing to the same `build.xml`:
 
 ```bash
-# Đứng ở thư mục dự án.
+# Run from the project directory.
 ant -f build.xml package
 
-# Đứng ở thư mục bất kỳ, chỉ rõ file build của repository.
+# Run from any directory, explicitly pointing to the repository's build file.
 ant -f /path/to/repository/build.xml package
 ```
 
-Đường dẫn `/path/to/repository` trong ví dụ là chỗ người thực thi thay bằng vị trí clone thực tế; nó không phải giá trị cần đưa vào `build.xml`.
+The path `/path/to/repository` in the example is a placeholder replaced by the actual clone location; it is not a value to embed in `build.xml`.
 
-### Khi nào cần biết vị trí một file build được import?
+### When Do You Need the Location of an Imported Build File?
 
-Trong Ant, một file được `<import>` thường hoạt động trong **basedir của project chính**. Vì vậy nếu một target import cần đọc tài nguyên nằm cạnh **chính file import**, không nên mặc nhiên coi `${basedir}` là thư mục của file đó. Ant cung cấp property dạng `ant.file.<project-name>` cho file có tên project được import; có thể xác định thư mục của nó bằng `<dirname>` khi thực sự cần.
+In Ant, an `<import>`ed file normally executes within the **main project's basedir**. Therefore, if an imported target needs to read a resource sitting next to the **imported file itself**, do not assume `${basedir}` is that file's directory. Ant provides properties of the form `ant.file.<project-name>` for named imported projects; you can determine its directory using `<dirname>` when truly needed.
 
 ```xml
-<!-- Trong file common.xml có <project name="common">. -->
+<!-- Inside common.xml containing <project name="common">. -->
 <dirname property="common.dir" file="${ant.file.common}"/>
 <property name="common.template"
           location="${common.dir}/templates/config.xml"/>
 ```
 
-Cách này xử lý dependency nằm cạnh file import, thay vì dựa vào thư mục home hoặc vị trí người dùng gõ lệnh.
+This handles dependencies located alongside an imported file instead of relying on the home directory or the directory where the user typed the command.
 
-## 4. Một dự án Ant độc lập với thư mục người dùng
+## 4. A User-Directory-Independent Ant Project
 
-Ví dụ tối thiểu sau chỉ cần mã nguồn được đưa vào repository và bộ công cụ Ant/JDK đúng phiên bản. Nó không cần file trong Desktop, `~/.ant`, `~/.m2` hay các thư mục riêng của một người.
+The minimal example below only requires source code checked into the repository and the right versions of Ant and the JDK. It needs no files on Desktop, `~/.ant`, `~/.m2`, or any personal directory.
 
 ```text
 portable-ant/
@@ -124,10 +124,10 @@ portable-ant/
 │   └── main/
 │       └── java/
 │           └── com/example/App.java
-└── build/                 # Được Ant tạo ra, không commit
+└── build/                 # Generated by Ant, do not commit
 ```
 
-**File `build.properties`** — commit cùng mã nguồn:
+**File `build.properties`** — committed with source code:
 
 ```properties
 java.release=17
@@ -146,15 +146,15 @@ public final class App {
 }
 ```
 
-**File `build.xml` hoàn chỉnh:**
+**Complete `build.xml` file:**
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="portable-ant" default="package" basedir=".">
-    <!-- Thuộc tính dự án được kiểm soát bằng version control. -->
+    <!-- Project properties controlled by version control. -->
     <property file="${basedir}/build.properties"/>
 
-    <!-- Tất cả đường dẫn mặc định bám theo project basedir. -->
+    <!-- All default paths are anchored to project basedir. -->
     <property name="src.dir" location="src/main/java"/>
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
@@ -188,28 +188,28 @@ public final class App {
 </project>
 ```
 
-Chạy từ thư mục dự án:
+Run from the project directory:
 
 ```bash
 ant clean package
 java -jar build/dist/app.jar
 ```
 
-Đầu ra mong đợi từ chương trình là `Portable Ant build`. Đây là ví dụ dành cho **JDK 17** và phiên bản Ant hỗ trợ thuộc tính `release` trên task `javac` (Ant 1.10.x phù hợp). Trên CI nên chọn rõ phiên bản Java và Ant thay vì mặc định dùng bản cài sẵn bất kỳ.
+The expected output from the program is `Portable Ant build`. This example is intended for **JDK 17** and an Ant version that supports the `release` attribute on the `javac` task (Ant 1.10.x is suitable). On CI, explicitly select the Java and Ant versions rather than defaulting to whatever pre-installed version happens to exist.
 
-Tác dụng của từng quyết định:
+Effect of each decision:
 
-- `build.properties` chứa phiên bản ngôn ngữ và encoding cần thiết, được quản lý cùng source.
-- Các thư mục đầu vào/đầu ra luôn xác định từ `basedir`.
-- `includeantruntime="false"` ngăn `javac` lấy thêm các thư viện riêng của Ant.
-- `build/` là sản phẩm sinh ra có thể xóa và dựng lại; nên khai báo `build/` trong `.gitignore`.
-- `clean` làm sạch đầu ra cũ để phát hiện các đầu vào vốn chỉ tồn tại nhờ lần build trước.
+- `build.properties` holds the required language version and encoding, managed alongside source code.
+- Input/output directories are always resolved from `basedir`.
+- `includeantruntime="false"` prevents `javac` from picking up Ant's own libraries.
+- `build/` is generated output that can be deleted and rebuilt; add `build/` to `.gitignore`.
+- `clean` clears old outputs to catch inputs that previously existed only because of an earlier build.
 
-Ví dụ chưa có dependency ngoài JDK. Nếu ứng dụng cần thư viện bên thứ ba, phải xử lý chúng theo mục tiếp theo.
+This example has no dependencies outside the JDK. If an application needs third-party libraries, handle them according to the next section.
 
-## 5. Loại bỏ JAR “mượn” từ home và classpath toàn cục
+## 5. Removing "Borrowed" JARs from Home and Global Classpaths
 
-Một cấu hình nguy hiểm nhưng thường gặp là:
+A common but risky configuration is:
 
 ```xml
 <property name="junit.jar"
@@ -218,11 +218,11 @@ Một cấu hình nguy hiểm nhưng thường gặp là:
        classpath="${junit.jar}:${java.class.path}"/>
 ```
 
-Nó phụ thuộc vào tệp tải về thủ công và ký tự `:` dùng làm dấu phân tách classpath kiểu Unix, đồng thời thêm classpath toàn cục vào compiler. Trên Windows, định dạng và nội dung classpath có thể khác.
+It relies on a manually downloaded file and a Unix-style `:` classpath separator, while also injecting the global classpath into the compiler. On Windows, the classpath format and contents may differ.
 
-### Phương án A: quản lý JAR trong repository
+### Option A: Managing JARs in the Repository
 
-Với dự án nhỏ, có thể lưu các JAR đã phê duyệt và kiểm tra nguồn gốc/giấy phép trong `lib/` của dự án, đồng thời kiểm soát chính xác phiên bản bằng commit và checksum.
+For small projects, approved and provenance/license-checked JARs can be stored in the project's `lib/` directory, with exact versions controlled via commits and checksums.
 
 ```text
 portable-ant/
@@ -233,7 +233,7 @@ portable-ant/
 └── src/...
 ```
 
-Khai báo classpath bằng cấu trúc `<path>` và `<fileset>`, để Ant tự dùng cách phân tách path của hệ điều hành:
+Declare the classpath using `<path>` and `<fileset>` so Ant automatically applies the OS-specific path separator:
 
 ```xml
 <property name="lib.dir" location="lib"/>
@@ -253,28 +253,28 @@ Khai báo classpath bằng cấu trúc `<path>` và `<fileset>`, để Ant tự 
 </target>
 ```
 
-Đây là **đoạn thay thế target `compile`** của ví dụ trước khi dự án thật có các JAR trong `lib/`; không phải đoạn cần chèn thêm để tạo hai target cùng tên. Thư mục `lib/` phải tồn tại và các JAR cần thiết phải có mặt, nếu không build phải báo lỗi thay vì tự tìm ở máy cá nhân.
+This is a **replacement for the `compile` target** from the previous example when a real project has JARs in `lib/`; do not insert it alongside the old one to create two targets with the same name. The `lib/` directory must exist and the required JARs must be present; otherwise, the build must fail rather than searching the personal machine.
 
-### Phương án B: lấy dependency từ nguồn quản lý
+### Option B: Resolving Dependencies from a Managed Source
 
-Với dự án lớn, thay vì commit JAR, có thể dùng **Apache Ivy** hoặc một cơ chế quản lý artifact được tổ chức phê duyệt. Cần quy định rõ:
+For larger projects, instead of committing JARs, you can use **Apache Ivy** or an organization-approved artifact management mechanism. Clearly specify:
 
-1. Tọa độ artifact và **phiên bản cụ thể**; tránh phụ thuộc vào phiên bản động như “latest”.
-2. Repository được phép tải, quyền truy cập cần thiết và khả năng hoạt động trên CI.
-3. Cách kiểm tra tính toàn vẹn (checksum hoặc cơ chế xác thực repository).
-4. Chính sách cache: cache có thể tăng tốc, nhưng xóa cache không được làm thay đổi phiên bản được chọn.
-5. Cách build thất bại rõ ràng nếu nguồn dependency không sẵn sàng, thay vì tự rơi về một JAR có sẵn trong `~/.m2` hoặc `~/Downloads`.
+1. Artifact coordinates and **exact versions**; avoid dynamic versions such as "latest".
+2. Allowed download repositories, required credentials, and CI compatibility.
+3. Integrity verification methods (checksums or repository authentication mechanisms).
+4. Cache policy: caching may speed up builds, but clearing the cache must not change which version is selected.
+5. Clear failure behavior if the dependency source is unavailable, rather than silently falling back to a pre-existing JAR in `~/.m2` or `~/Downloads`.
 
-Ant gốc không có đầy đủ cơ chế quản lý dependency theo tọa độ và khóa phiên bản như các build tool hiện đại; nếu dùng Ivy, cần khai báo plugin, cấu hình và phiên bản của chính Ivy. Không được giả định Ivy đã tự hiện diện trong thư mục người dùng của máy chạy.
+Core Ant lacks full coordinate-based dependency management and version locking like modern build tools; if using Ivy, declare the plugin, configuration, and version of Ivy itself. Never assume Ivy is already present in the runner's user directory.
 
-## 6. Cấu hình theo môi trường: cho phép khác nhau nhưng phải tường minh
+## 6. Environment-Specific Configuration: Allowed to Vary, but Must Be Explicit
 
-Một dự án có thể cần endpoint thử nghiệm, khóa ký artifact, vị trí chứng chỉ hoặc tệp cấu hình riêng của CI. Không nhất thiết commit giá trị bí mật. Cách đúng là **biến chúng thành tham số bắt buộc hoặc có giá trị mặc định an toàn**, có tài liệu chỉ rõ nguồn cung cấp.
+A project may need test endpoints, artifact signing keys, certificate locations, or CI-specific configuration files. Secrets do not need to be committed. The right approach is to **make them required parameters or provide safe defaults**, with documentation clearly stating the provisioning source.
 
-Ant property thường có nguyên tắc **giá trị được đặt trước giữ ưu tiên**. Giá trị từ `-D` trên dòng lệnh được cung cấp trước các khai báo `<property>` trong build file, nên có thể dùng để override một cấu hình mặc định. Nên đặt default cho dữ liệu ổn định rồi cho phép override có chủ đích.
+Ant properties generally follow the rule that **the first value set takes precedence**. Values passed via `-D` on the command line are set before `<property>` declarations in the build file, so they can override a default configuration. Set defaults for stable data and allow intentional overrides.
 
 ```xml
-<!-- Mặc định được commit, không chứa bí mật. -->
+<!-- Committed default containing no secrets. -->
 <property name="config.file" location="config/build-default.properties"/>
 
 <target name="validate-config">
@@ -284,42 +284,42 @@ Ant property thường có nguyên tắc **giá trị được đặt trước g
 </target>
 ```
 
-Chạy với cấu hình mặc định:
+Run with the default configuration:
 
 ```bash
 ant validate-config
 ```
 
-Hoặc CI cung cấp tệp khác một cách rõ ràng:
+Or CI explicitly provides another file:
 
 ```bash
 ant -Dconfig.file=/ci/config/build-ci.properties validate-config
 ```
 
-Target `validate-config` ở đây minh họa **kiểm tra sự tồn tại của đầu vào**. Trong build thật, target nào cần file cấu hình phải khai báo `depends="validate-config"` và các bước sau đó mới đọc file đã được kiểm tra. Nếu cấu hình yêu cầu bí mật, CI phải cấp qua cơ chế secret thích hợp; không in giá trị bí mật ra log và không vô ý đóng gói chúng vào JAR.
+The `validate-config` target here demonstrates **input existence checking**. In a real build, any target needing the config file must declare `depends="validate-config"` and subsequent steps read the verified file. If configuration requires secrets, CI must supply them through an appropriate secret mechanism; do not print secrets to logs and do not accidentally package them into JARs.
 
-Tránh mẫu dưới đây:
+Avoid the pattern below:
 
 ```xml
-<!-- Mọi máy buộc phải có config riêng nằm trong home. -->
+<!-- Every machine is forced to keep a private config inside home. -->
 <property name="config.file"
           location="${user.home}/.mycompany/build.properties"/>
 ```
 
-Trong trường hợp thật sự cần chọn file ngoài repository, hãy sử dụng `-Dconfig.file=...` hoặc cơ chế tương đương và báo lỗi hữu ích khi người chạy chưa cung cấp. Đường dẫn ngoại vi lúc đó là **đầu vào được công bố**, không phải phụ thuộc ngầm.
+When a file outside the repository genuinely needs to be selected, use `-Dconfig.file=...` or an equivalent mechanism and fail with a helpful error if the caller omits it. The external path is then a **declared input**, not an implicit dependency.
 
-### Cẩn thận với property bất biến và thứ tự nạp
+### Watch Out for Immutable Properties and Load Order
 
-`<property>` không hoạt động như phép gán có thể ghi đè tùy ý. Nếu build nạp một property từ file trước, khai báo cùng tên ở phía sau thường không thay thế được giá trị đã có. Vì vậy:
+`<property>` does not behave like an arbitrarily reassignable variable. If a build loads a property from a file first, a later declaration with the same name usually will not replace the existing value. Therefore:
 
-- Xác định một thứ tự ưu tiên rõ ràng: tham số `-D` do người chạy/CI cấp, cấu hình dự án được commit, rồi mới tới các default còn thiếu.
-- Không nạp cả một file cấu hình cá nhân vào build mà không kiểm soát những property nó được phép thay đổi.
-- Không dùng giá trị `${env.HOME}` như một default “tiện tay” cho nguồn hoặc dependency bắt buộc.
-- Nếu có nhiều môi trường, ghi rõ property nào được phép override và property nào phải cố định để duy trì tính tái lập.
+- Define a clear precedence order: caller/CI `-D` parameters, committed project configuration, and then remaining defaults.
+- Do not load an entire personal configuration file into the build without controlling which properties it is permitted to alter.
+- Do not use `${env.HOME}` as a "convenient" default for required sources or dependencies.
+- If multiple environments exist, document which properties may be overridden and which must remain fixed to preserve reproducibility.
 
-## 7. Công cụ ngoài Ant cũng là đầu vào của build
+## 7. Tools Outside Ant Are Also Build Inputs
 
-Một target có thể không chứa đường dẫn home nhưng vẫn phụ thuộc vào máy cá nhân thông qua executable trên `PATH`:
+A target may contain no home directory paths yet still depend on a personal machine through an executable on `PATH`:
 
 ```xml
 <target name="generate">
@@ -329,15 +329,15 @@ Một target có thể không chứa đường dẫn home nhưng vẫn phụ thu
 </target>
 ```
 
-Đoạn này dùng bản `protoc` mà máy tình cờ tìm thấy trước. Nếu các máy có phiên bản khác nhau, source được sinh ra có thể khác. Với công cụ ngoài Ant:
+This snippet uses whichever `protoc` binary the machine happens to find first. If machines have different versions, generated source code may differ. For tools external to Ant:
 
-- Ưu tiên task Ant hoặc thư viện đã kiểm soát phiên bản khi phù hợp.
-- Nếu cần `<exec>`, quy định phiên bản công cụ; CI có thể cấp qua image/toolchain đã pin, hoặc một đường dẫn được truyền rõ ràng.
-- Đặt working directory cụ thể khi lệnh cần đọc đường dẫn tương đối; dùng `dir="${basedir}"` cho lệnh chạy ở gốc dự án.
-- Dùng `<arg value="..."/>`, `<arg file="..."/>` hoặc `<arg path="..."/>` thay cho tự nối chuỗi lệnh có phụ thuộc dấu cách và dấu phân tách path.
-- Bật `failonerror="true"` khi lỗi của tiến trình ngoài phải làm build thất bại.
+- Prefer Ant tasks or version-controlled libraries when appropriate.
+- If `<exec>` is needed, specify the tool version; CI can provide it via a pinned image/toolchain or an explicitly passed path.
+- Set a specific working directory when commands read relative paths; use `dir="${basedir}"` for commands executed at the project root.
+- Use `<arg value="..."/>`, `<arg file="..."/>`, or `<arg path="..."/>` instead of concatenating command strings that depend on spaces and path separators.
+- Enable `failonerror="true"` when an external process failure must fail the build.
 
-Ví dụ cấu hình đường dẫn công cụ rõ ràng:
+Example of explicit tool path configuration:
 
 ```xml
 <target name="verify-tool">
@@ -350,20 +350,20 @@ Ví dụ cấu hình đường dẫn công cụ rõ ràng:
 </target>
 ```
 
-Đường dẫn được truyền vẫn có thể khác giữa CI/Linux/Windows, nhưng mục tiêu là **công cụ và phiên bản đã biết**. Chỉ kiểm tra `--version` không tự bảo đảm các phiên bản trùng nhau; pipeline còn cần chính sách pin hoặc xác thực phiên bản được chấp nhận.
+The passed path may still differ across CI/Linux/Windows, but the goal is **a known tool and version**. Checking `--version` alone does not guarantee matching binaries; the pipeline also needs a pinning policy or validation against accepted versions.
 
-## 8. Quy trình chuyển một build Ant cũ sang cấu hình tái lập
+## 8. Procedure for Migrating a Legacy Ant Build to a Reproducible Configuration
 
-### Bước 1 — Liệt kê mọi đầu vào thật sự
+### Step 1 — Inventory All Actual Inputs
 
-Đọc `build.xml` và các file được `<import>`, `<include>` hoặc `<ant>` gọi tới. Ghi nhận:
+Read `build.xml` and all files invoked via `<import>`, `<include>`, or `<ant>`. Record:
 
-- Source, resource, file cấu hình, template, JAR, plugin và script cần thiết.
-- Công cụ: JDK, Ant, trình sinh mã, compiler bổ sung, shell utility, executable ngoài.
-- Cấu hình hệ thống: biến môi trường, Java system properties, thư mục home, PATH, locale/encoding.
-- Output và thư mục trung gian: class, generated sources, report, package, cache.
+- Required sources, resources, configuration files, templates, JARs, plugins, and scripts.
+- Tools: JDK, Ant, code generators, additional compilers, shell utilities, external executables.
+- System configuration: environment variables, Java system properties, home directories, `PATH`, locale/encoding.
+- Outputs and intermediate directories: classes, generated sources, reports, packages, caches.
 
-Có thể tìm các dấu hiệu trong file **đã được Git quản lý** bằng:
+You can search for indicators in **Git-tracked** files using:
 
 ```bash
 git grep -n -e 'user.home' -e 'env.HOME' \
@@ -372,58 +372,58 @@ git grep -n -e 'user.home' -e 'env.HOME' \
   -- '*.xml' '*.properties' '*.sh' '*.bat'
 ```
 
-Câu lệnh nhiều dòng dùng `\` của shell Unix; trên PowerShell hãy nhập thành **một dòng** hoặc dùng cú pháp tiếp dòng tương ứng. Tìm kiếm văn bản chỉ phát hiện dấu hiệu đã biết; còn phải kiểm tra script gọi lệnh ngoài, file chưa theo dõi và các dependency được lấy gián tiếp từ classpath.
+The multiline command uses Unix shell `\` continuation; in PowerShell, enter it on **one line** or use the corresponding line-continuation syntax. Text search only finds known patterns; you must also inspect scripts invoking external commands, untracked files, and dependencies pulled indirectly from the classpath.
 
-### Bước 2 — Phân loại đường dẫn và quyết định nơi sở hữu
+### Step 2 — Classify Paths and Decide Ownership
 
-| Loại đầu vào | Nơi nên quản lý |
+| Input Type | Where It Should Be Managed |
 | --- | --- |
-| Mã nguồn, resource, template không bí mật | Repository |
-| Phiên bản Java/Ant và compiler bổ sung | Tài liệu toolchain + cấu hình CI/image được pin |
-| JAR hoặc dependency bên ngoài | `lib/` được quản lý hoặc artifact repository có phiên bản cố định |
-| Cấu hình chung, ví dụ không chứa bí mật | File cấu hình được commit |
-| Secret hoặc thông số chỉ có ở CI | CI secret/config và tham số explicit; kiểm tra thiếu dữ liệu |
-| Output, generated code có thể tạo lại | Thư mục `build/` hay `dist/` có quy ước, không commit |
-| Cache dùng để tăng tốc | Vị trí cache được kiểm soát, không làm nguồn đầu vào duy nhất |
+| Source code, resources, non-secret templates | Repository |
+| Java/Ant versions and extra compilers | Toolchain documentation + pinned CI configuration/image |
+| External JARs or dependencies | Managed `lib/` or artifact repository with pinned versions |
+| Common configuration, e.g., non-secret | Committed configuration files |
+| Secrets or CI-only parameters | CI secrets/config and explicit parameters; check for missing values |
+| Outputs, reproducible generated code | Standardized `build/` or `dist/` directory, not committed |
+| Caches used for speed | Controlled cache location, never as the sole source of truth |
 
-### Bước 3 — Thay đường dẫn cá nhân bằng đường dẫn dự án
+### Step 3 — Replace Personal Paths with Project Paths
 
-Giữ `<project basedir=".">` hoặc thiết lập basedir có căn cứ; tạo các property `src.dir`, `resource.dir`, `build.dir`, `dist.dir` bằng `location`. Nếu nhiều target dùng chung một đường dẫn, khai báo một lần rồi tham chiếu. Tránh chép nhiều đường dẫn đầy đủ vào `copy`, `javac` và `jar`.
+Keep `<project basedir=".">` or set a justified basedir; define `src.dir`, `resource.dir`, `build.dir`, and `dist.dir` properties using `location`. If multiple targets share a path, declare it once and reference it. Avoid duplicating full paths across `copy`, `javac`, and `jar`.
 
-### Bước 4 — Cố định classpath và toolchain
+### Step 4 — Pin Classpaths and Toolchains
 
-Dùng `<path>`, `<fileset>` và `<classpath refid="..."/>` để Ant quản lý path theo nền tảng. Đặt `includeantruntime="false"`. Khai báo encoding và mục tiêu Java, giữ phiên bản JDK, Ant và dependency nhất quán giữa local/CI. Loại bỏ mọi cơ chế tự quét thư mục tải về cá nhân để tìm JAR đầu tiên khớp tên.
+Use `<path>`, `<fileset>`, and `<classpath refid="..."/>` so Ant manages paths per platform. Set `includeantruntime="false"`. Declare encoding and Java target release, keeping JDK, Ant, and dependency versions consistent between local and CI. Eliminate any mechanism that scans personal download directories for the first matching JAR.
 
-### Bước 5 — Khai báo và kiểm tra cấu hình được phép thay đổi
+### Step 5 — Declare and Validate Mutable Configuration
 
-Với mỗi biến môi trường hoặc property tùy chọn, quyết định:
+For each environment variable or optional property, decide:
 
-- Có default nào an toàn và dùng chung được không?
-- Nếu bắt buộc, build phải fail ở đâu với thông báo nào?
-- Nếu phải thay đổi trên CI, ai cấp, bằng `-D` hay file cấu hình ngoài?
-- Giá trị đó có thể tác động tới nội dung artifact không, và đã ghi nhận trong đầu vào build chưa?
+- Is there a safe, shared default?
+- If required, where must the build fail and with what message?
+- If it must vary on CI, who supplies it—via `-D` or an external config file?
+- Can its value affect artifact contents, and is it recorded among build inputs?
 
-Một script không còn đường dẫn `/home/alice` nhưng tự động dùng `${env.HOME}` để tìm JAR vẫn chưa giải quyết nguyên nhân ban đầu.
+A script that removes `/home/alice` yet falls back to `${env.HOME}` to search for JARs still has not solved the root cause.
 
-### Bước 6 — Tách build khỏi trạng thái còn sót trên máy
+### Step 6 — Decouple the Build from Leftover Host State
 
-Kiểm tra việc chạy sau `clean` và trong một clone sạch. Không để target tạo artifact thành công nhờ các class, generated source hoặc tệp tạm từ lần trước. Nếu dùng cache hợp lệ, thực hiện một lượt chạy với cache trống để xác định chính xác nguồn dependency và khả năng tải của hệ thống.
+Verify running after `clean` and in a fresh clone. Do not allow targets to succeed because of classes, generated sources, or temporary files from a previous run. If using a valid cache, run once with an empty cache to verify the exact dependency source and download availability.
 
-## 9. Kiểm chứng trên môi trường khác nhau
+## 9. Verifying Across Different Environments
 
-Một bài kiểm tra hữu ích không phải chỉ chạy lại trong thư mục phát triển cũ, mà là thay đổi chính những điều từng gây phụ thuộc.
+A useful test is not merely re-running inside the old development directory, but changing the exact conditions that used to cause hidden dependencies.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Clone project sang đường dẫn khác | Không cần sửa `build.xml`; source/output vẫn đúng |
-| Chạy Ant qua `-f` từ thư mục khác | Target không tự đọc file theo shell working directory |
-| Chạy bằng tài khoản khác hoặc CI runner | Không tìm file trong home của tài khoản cũ |
-| Dọn `build/` rồi build lại | Không cần class/JAR do lượt trước để lại |
-| Cache dependency trống | Có nguồn dependency được khai báo hoặc thông báo lỗi rõ ràng |
-| Dùng phiên bản JDK/Ant đã pin | Build dùng công cụ phù hợp với hợp đồng đã công bố |
-| Thiếu config bắt buộc | Thất bại sớm với hướng dẫn cấp tham số, không âm thầm dùng config khác |
+| Clone project to a different path | No edits to `build.xml` needed; source/output remain valid |
+| Run Ant via `-f` from another directory | Targets do not read files relative to the shell working directory |
+| Run under a different user account or CI runner | Does not look for files inside the old user's home |
+| Delete `build/` and rebuild | Does not need classes/JARs left over from a previous run |
+| Empty dependency cache | Uses a declared dependency source or fails with a clear error |
+| Use pinned JDK/Ant versions | Build runs with tools matching the published contract |
+| Missing required config | Fails early with instructions to pass parameters, without silently using another config |
 
-Ví dụ các lệnh kiểm tra kỹ thuật trong một clone độc lập:
+Example verification commands in an independent clone:
 
 ```bash
 ant -version
@@ -432,35 +432,35 @@ ant -f build.xml clean package
 java -jar build/dist/app.jar
 ```
 
-Kết quả build có thể được đối chiếu bằng checksum nếu yêu cầu **bit-for-bit reproducibility**. Khi đó còn phải chuẩn hóa metadata trong archive, timestamp, thứ tự file, nguồn sinh mã và các yếu tố phụ thuộc môi trường. Chỉ sửa path sang `${basedir}` không đủ để cam kết checksum JAR giống nhau.
+Build outputs can be compared via checksums if **bit-for-bit reproducibility** is required. That also requires normalizing archive metadata, timestamps, file ordering, code generators, and environment-dependent factors. Switching paths to `${basedir}` alone is not enough to guarantee identical JAR checksums.
 
-### Lưu ý khi chạy trên CI
+### Notes for Running on CI
 
-CI nên checkout repository vào workspace riêng, cài/cấp JDK và Ant phiên bản xác định, cấp dependency theo quy trình chuẩn rồi chạy `ant clean package`. Secret chỉ được đưa vào khi target cần chúng; artifact nên lưu ở vị trí mà CI thu thập từ dự án. Không nên gắn pipeline vào `/home/<tên-runner>` hoặc thư mục người dùng cụ thể của máy chạy build.
+CI should check out the repository into an isolated workspace, install/provision exact JDK and Ant versions, supply dependencies via the standard process, and run `ant clean package`. Secrets should be injected only when targets require them; artifacts should be stored in a project location collected by CI. Do not tie the pipeline to `/home/<runner-name>` or a build host's specific user directory.
 
-Nếu build chỉ chạy được khi đã mở IDE hoặc đã chạy một lệnh thủ công trước đó, hãy xác định **lệnh nào tạo đầu vào còn thiếu** và biến nó thành target hoặc bước chuẩn bị được khai báo trong pipeline.
+If a build succeeds only when an IDE is open or after a manual command was run beforehand, identify **which command produces the missing input** and turn it into a declared target or preparation step in the pipeline.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“Đổi `C:\Users\alice` thành `${user.home}` đã đủ chưa?”** Chưa. Cách đó bỏ tên Alice nhưng vẫn giữ dependency trong home riêng của từng tài khoản. Nó chỉ phù hợp với dữ liệu cá nhân *được chủ động khai báo là cấu hình ngoài*, không phù hợp với source hay dependency bắt buộc.
+**"Is changing `C:\Users\alice` to `${user.home}` enough?"** No. That removes Alice's name but still keeps dependencies inside each user's private home directory. It is only suitable for personal data *explicitly declared as external configuration*, not for required sources or dependencies.
 
-**“Có được dùng `${ant.home}` không?”** Có thể dùng để nhận biết vị trí cài Ant, nhưng không nên lấy `${ant.home}/lib` làm thư viện biên dịch cho ứng dụng. Nơi cài Ant và tập JAR đi kèm có thể khác nhau giữa các máy.
+**"Can `${ant.home}` be used?"** It can be used to locate the Ant installation, but `${ant.home}/lib` should not be used as compilation libraries for the application. Ant installation paths and bundled JARs may vary across machines.
 
-**“Có thể dùng cache trong `~/.m2` hoặc `~/.ivy2` không?”** Có, nếu cache chỉ lưu artifact đã được xác định từ cấu hình dependency và có nguồn khôi phục/kiểm tra rõ ràng. Trỏ thẳng classpath tới một file JAR có sẵn trong cache, không khai báo cách tạo ra file đó, là phụ thuộc ngầm.
+**"Can caches in `~/.m2` or `~/.ivy2` be used?"** Yes, if the cache only stores artifacts resolved from dependency configurations with a clear restoration/verification source. Pointing a classpath directly to an existing JAR inside the cache without declaring how it was produced is an implicit dependency.
 
-**“Mọi đường dẫn tuyệt đối đều phải cấm?”** Không. Một đường dẫn JDK hoặc chứng chỉ do CI truyền vào qua property, được kiểm tra và mô tả, là đầu vào tường minh. Việc hard-code đường dẫn của cá nhân trong `build.xml` mới gây mất tính khả chuyển.
+**"Must every absolute path be banned?"** No. A JDK or certificate path passed by CI via a property, validated and documented, is an explicit input. Hard-coding a personal path inside `build.xml` is what breaks portability.
 
-**“Chạy tốt trên CI có nghĩa là tái lập hoàn toàn?”** Không nhất thiết. CI có thể vô tình tái sử dụng cache, image mutable, dependency động hoặc công cụ có phiên bản thay đổi. Cần kiểm soát cả nguồn đầu vào lẫn toolchain để nâng mức bảo đảm.
+**"Does running well on CI mean the build is completely reproducible?"** Not necessarily. CI can accidentally reuse caches, mutable images, dynamic dependencies, or changing tool versions. Both input sources and the toolchain must be controlled to raise the guarantee level.
 
-## 11. Mô hình build sau khi loại bỏ phụ thuộc cá nhân
+## 11. Build Model After Removing Personal Dependencies
 
 ```mermaid
 flowchart TD
-    S["Source, resource và cấu hình chung<br/>trong repository"] --> A["Ant build.xml<br/>đường dẫn theo basedir"]
-    D["Dependency đúng phiên bản<br/>nguồn và tính toàn vẹn rõ ràng"] --> A
-    T["JDK, Ant, công cụ ngoài<br/>phiên bản được xác định"] --> A
-    C["Cấu hình riêng/secret cần thiết<br/>cấp tường minh và kiểm tra"] --> A
-    A --> O["build/classes, build/dist<br/>đầu ra có thể dựng lại"]
+    S["Sources, resources, and shared config<br/>inside the repository"] --> A["Ant build.xml<br/>paths anchored to basedir"]
+    D["Exact-version dependencies<br/>clear source and integrity"] --> A
+    T["JDK, Ant, external tools<br/>pinned versions"] --> A
+    C["Required private config/secrets<br/>explicitly provided and checked"] --> A
+    A --> O["build/classes, build/dist<br/>rebuildable outputs"]
 ```
 
-Khi đọc một `build.xml`, câu hỏi hữu ích nhất là: **nếu chuyển toàn bộ repository sang một máy sạch, mọi file và công cụ mà target cần có được tìm thấy từ một nguồn đã khai báo hay không?** Nếu câu trả lời là có, Ant đã không còn phụ thuộc ngầm vào máy cá nhân và thư mục home của người viết. Đây là nền tảng để tiếp tục kiểm soát phiên bản, metadata và môi trường nhằm đạt mức build tái lập cao hơn.
+When reading a `build.xml`, the most useful question is: **if the entire repository is moved to a clean machine, can every file and tool needed by the targets be found from a declared source?** If the answer is yes, Ant no longer depends implicitly on personal machines or the author's home directory. This provides the foundation for controlling versions, metadata, and environments to achieve a higher level of reproducible builds.

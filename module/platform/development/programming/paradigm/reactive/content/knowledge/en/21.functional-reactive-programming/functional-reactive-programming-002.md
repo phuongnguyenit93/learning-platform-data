@@ -1,22 +1,22 @@
-# Sự kiện rời rạc và giá trị biến thiên theo thời gian
+# Discrete Events and Time-Varying Values
 
-Lập trình phản ứng hàm (Functional Reactive Programming, FRP) mô tả cách dữ liệu và phép tính thay đổi theo thời gian. Một hệ thống có thể nhận những sự kiện rời rạc như lần nhấn nút, đơn hàng được tạo hoặc số đo cảm biến mới; đồng thời duy trì những giá trị luôn có ý nghĩa tại thời điểm hiện tại như trạng thái đơn hàng, nhiệt độ mới nhất hoặc số dư tài khoản. Hai khái niệm này liên quan nhưng không giống nhau: sự kiện là một lần xảy ra, còn giá trị biến thiên theo thời gian mô tả trạng thái hoặc kết quả tại những thời điểm khác nhau.
+Functional Reactive Programming (FRP) describes how data and computations change over time. A system can receive discrete events such as button clicks, order creation, or new sensor readings, while simultaneously maintaining values that always carry meaning at the current moment, such as order status, latest temperature, or account balance. These two concepts are related but not identical: an event is a single occurrence, whereas a time-varying value describes state or a result at different points in time.
 
-Trong Java Reactive Programming, Reactor cung cấp Mono và Flux để biểu diễn các kết quả bất đồng bộ và chuỗi tín hiệu. Flux thường được dùng cho một chuỗi sự kiện hoặc các lần cập nhật trạng thái. Tuy nhiên, Flux tự nó không phải một ô trạng thái luôn chứa giá trị hiện tại. Nếu consumer đăng ký muộn và cần biết trạng thái mới nhất, ứng dụng phải xác định cách tạo snapshot, tích lũy trạng thái hoặc replay giá trị gần nhất. Hiểu ranh giới này giúp thiết kế pipeline dễ dự đoán và tránh nhầm lẫn giữa lịch sử sự kiện với trạng thái hiện tại.
+In Java Reactive Programming, Reactor provides Mono and Flux to represent asynchronous results and signal sequences. Flux is commonly used for a stream of events or state updates. However, Flux itself is not a state cell that always holds the current value. If a consumer subscribes late and needs to know the latest state, the application must define how to produce a snapshot, accumulate state, or replay the most recent value. Understanding this boundary helps design predictable pipelines and avoid confusing event history with current state.
 
-## 1. Sự kiện rời rạc là một lần xảy ra
+## 1. A Discrete Event Is a Single Occurrence
 
-Sự kiện (event) biểu diễn một việc đã xảy ra tại một thời điểm. Ví dụ:
+An event represents something that happened at a point in time. Examples:
 
-- Người dùng nhấn nút gửi biểu mẫu.
-- Một đơn hàng chuyển sang trạng thái đã thanh toán.
-- Một cảm biến gửi số đo mới.
-- Một message được nhận từ broker.
-- Một request hoàn tất hoặc thất bại.
+- A user clicks a form submit button.
+- An order transitions to a paid state.
+- A sensor sends a new measurement.
+- A message is received from a broker.
+- A request completes or fails.
 
-Mỗi sự kiện thường có dữ liệu mô tả điều đã xảy ra, có thể kèm mã định danh, thời điểm và nguồn phát. Sự kiện thường được xem là dữ kiện bất biến: nếu một đơn hàng đã được tạo, việc trạng thái hiện tại của đơn hàng thay đổi không làm cho sự kiện OrderCreated trong quá khứ biến thành một sự kiện khác.
+Each event typically carries data describing what happened, possibly along with an identifier, timestamp, and source. Events are usually treated as immutable facts: if an order has been created, subsequent changes to the order's current state do not turn the past OrderCreated event into a different event.
 
-Trong Reactor, một chuỗi sự kiện có thể được biểu diễn bằng Flux:
+In Reactor, a sequence of events can be represented with Flux:
 
 ~~~java
 record OrderCreated(String orderId, Instant occurredAt) {}
@@ -24,37 +24,37 @@ record OrderCreated(String orderId, Instant occurredAt) {}
 Flux<OrderCreated> orderEvents = eventSource.orderCreated();
 ~~~
 
-Mỗi phần tử mà publisher phát là một lần xảy ra riêng. Flux có thể phát không phần tử nào, một số hữu hạn phần tử hoặc tiếp tục phát trong thời gian dài. Các tín hiệu được tiêu thụ theo thứ tự mà publisher phát ra; nếu nguồn có nhiều producer hoặc xử lý đồng thời, thứ tự đó không nhất thiết trùng với thứ tự thời gian nghiệp vụ nếu nguồn không bảo đảm.
+Each element emitted by the publisher is a distinct occurrence. A Flux can emit zero elements, a finite number of elements, or continue emitting over a long period. Signals are consumed in the order emitted by the publisher; if the source has multiple producers or concurrent processing, that order does not necessarily match business chronological order unless the source guarantees it.
 
-Sự kiện rời rạc thường phù hợp với những câu hỏi như:
+Discrete events typically suit questions such as:
 
-- Điều gì đã xảy ra?
-- Sự kiện nào đến tiếp theo?
-- Có bao nhiêu lần một hành động được thực hiện?
-- Có sự kiện nào cần kích hoạt một quy trình?
+- What happened?
+- Which event comes next?
+- How many times was an action performed?
+- Is there an event that should trigger a workflow?
 
-Một luồng sự kiện không tự động cho biết trạng thái hiện tại của thực thể. Nếu consumer chỉ đăng ký từ thời điểm hiện tại, nó có thể bỏ lỡ sự kiện đã phát trước đó. Nếu cần dựng trạng thái từ đầu, consumer cần lịch sử đủ đầy, snapshot ban đầu hoặc một nguồn có khả năng replay.
+An event stream does not automatically tell you the current state of an entity. If a consumer only subscribes from the current time onward, it may miss events emitted earlier. If it needs to reconstruct state from the beginning, the consumer needs complete history, an initial snapshot, or a replay-capable source.
 
-## 2. Giá trị biến thiên theo thời gian mô tả trạng thái
+## 2. A Time-Varying Value Describes State
 
-Một giá trị biến thiên theo thời gian (time-varying value) mô tả một đại lượng có thể thay đổi theo thời gian. Ví dụ:
+A time-varying value describes a quantity that can change over time. Examples:
 
-- Nhiệt độ hiện tại của một thiết bị.
-- Số dư hiện tại của tài khoản.
-- Số lượng sản phẩm còn trong kho.
-- Trạng thái hiện tại của một đơn hàng.
-- Tốc độ hiện tại của một phương tiện.
+- The current temperature of a device.
+- The current balance of an account.
+- The remaining inventory quantity in a warehouse.
+- The current status of an order.
+- The current speed of a vehicle.
 
-Khác với event, trạng thái thường trả lời câu hỏi “giá trị hiện tại là bao nhiêu?”. Nó có thể được cập nhật bởi nhiều sự kiện trong quá khứ. Ví dụ, trạng thái số dư được hình thành từ số dư ban đầu và các giao dịch cộng/trừ.
+Unlike an event, state typically answers the question "what is the current value?". It can be updated by multiple past events. For instance, an account balance state is formed from an initial balance and credit/debit transactions.
 
-Trong FRP cổ điển, một số tài liệu phân biệt:
+In classical FRP, some literature distinguishes:
 
-- **Event:** một tập hợp các lần xảy ra rời rạc tại những thời điểm cụ thể.
-- **Behavior hoặc Signal:** một giá trị được xác định theo thời gian; trong mô hình toán học, nó có thể được xem là một hàm từ thời gian sang giá trị.
+- **Event:** a set of discrete occurrences at specific points in time.
+- **Behavior or Signal:** a value defined over time; in a mathematical model, it can be viewed as a function from time to value.
 
-Các thư viện hiện đại dùng thuật ngữ không hoàn toàn giống nhau. Trong Reactor, Flux biểu diễn chuỗi tín hiệu rời rạc. Một Flux phát các snapshot nhiệt độ có thể được dùng để mô hình hóa các lần cập nhật của một giá trị biến thiên, nhưng nó không tự cung cấp một phép đọc đồng bộ giá trị hiện tại ở mọi thời điểm, cũng không nội suy giá trị giữa hai lần phát. Nếu ứng dụng coi giá trị cuối cùng vẫn có hiệu lực cho đến khi có cập nhật mới, đó là một quy tắc trạng thái do ứng dụng xác định.
+Modern libraries do not use completely uniform terminology. In Reactor, Flux represents a sequence of discrete signals. A Flux emitting temperature snapshots can be used to model updates to a time-varying value, but it does not inherently provide a synchronous read of the current value at any point in time, nor does it interpolate values between emissions. If an application considers the last value to remain in effect until a new update arrives, that is a state rule defined by the application.
 
-Ví dụ một nguồn nhiệt độ phát các snapshot:
+Example of a temperature source emitting snapshots:
 
 ~~~java
 record Temperature(double celsius, Instant measuredAt) {}
@@ -62,39 +62,39 @@ record Temperature(double celsius, Instant measuredAt) {}
 Flux<Temperature> temperatureUpdates = sensor.temperatureReadings();
 ~~~
 
-Mỗi phần tử là một lần cập nhật. Consumer có thể giữ giá trị gần nhất để hiển thị nhiệt độ hiện tại. Nhưng nếu consumer đăng ký sau khi nguồn đã phát nhiều phần tử, nó chỉ nhận dữ liệu theo semantics của publisher. Muốn consumer mới có snapshot gần nhất ngay khi đăng ký, nguồn cần hỗ trợ replay hoặc ứng dụng cần đọc snapshot từ một nơi lưu trạng thái.
+Each element is an update. A consumer can retain the most recent value to display the current temperature. However, if a consumer subscribes after the source has already emitted many elements, it only receives data according to the publisher's semantics. For a new consumer to receive the latest snapshot immediately upon subscription, the source must support replay or the application must read the snapshot from a state store.
 
-## 3. Đừng nhầm luồng sự kiện với luồng trạng thái
+## 3. Do Not Confuse an Event Stream with a State Stream
 
-Một luồng sự kiện và một luồng trạng thái có thể cùng dùng Flux nhưng biểu diễn ý nghĩa khác nhau.
+An event stream and a state stream can both use Flux, yet represent different meanings.
 
-| Tiêu chí | Luồng sự kiện | Luồng cập nhật trạng thái |
+| Criterion | Event Stream | State Update Stream |
 | --- | --- | --- |
-| Ý nghĩa mỗi phần tử | Một việc vừa xảy ra | Một snapshot hoặc giá trị mới |
-| Ví dụ | OrderPaid, ButtonClicked, PaymentFailed | OrderState, CurrentTemperature, AccountBalance |
-| Có thể bỏ phần tử không? | Thường không, nếu cần lịch sử đầy đủ | Có thể bỏ snapshot trung gian nếu chỉ cần giá trị mới nhất |
-| Consumer đến muộn | Có thể cần replay lịch sử hoặc offset | Thường cần snapshot hiện tại hoặc replay giá trị mới nhất |
-| Cách tích lũy | Dùng sự kiện để dựng trạng thái | Giá trị mới thường đã là trạng thái sau cập nhật |
+| Meaning of each element | Something that just happened | A snapshot or new value |
+| Examples | OrderPaid, ButtonClicked, PaymentFailed | OrderState, CurrentTemperature, AccountBalance |
+| Can elements be dropped? | Usually not, if full history is required | Intermediate snapshots may be dropped if only the latest value is needed |
+| Late consumer | May need history replay or an offset | Usually needs the current snapshot or replay of the latest value |
+| Accumulation | Uses events to build state | The new value is already the post-update state |
 
-Ví dụ, một luồng giao dịch có thể phát:
+For example, a transaction stream might emit:
 
 ~~~text
 Deposited(100) -> Withdrawn(30) -> Deposited(20)
 ~~~
 
-Đây là các sự kiện. Trạng thái số dư được tính bằng cách áp dụng lần lượt các sự kiện:
+These are events. The balance state is computed by applying the events sequentially:
 
 ~~~text
 100 -> 70 -> 90
 ~~~
 
-Nếu chỉ giữ giá trị mới nhất là 90, ứng dụng có trạng thái hiện tại nhưng không còn toàn bộ lịch sử để giải thích vì sao số dư thành 90. Nếu chỉ giữ sự kiện, consumer phải có số dư ban đầu và áp dụng lại các sự kiện theo đúng thứ tự để dựng trạng thái. Hệ thống thường cần quyết định có lưu cả event log và snapshot hay không.
+If only the latest value 90 is kept, the application has the current state but no longer has the full history to explain why the balance became 90. If only events are kept, the consumer must have the initial balance and replay the events in the exact order to reconstruct state. A system often needs to decide whether to store both an event log and snapshots.
 
-## 4. Dùng scan để biến chuỗi sự kiện thành chuỗi trạng thái
+## 4. Using scan to Turn an Event Stream into a State Stream
 
-Một cách phổ biến để dựng trạng thái từ sự kiện là dùng toán tử scan. Scan giữ một accumulator và phát ra giá trị tích lũy sau mỗi phần tử. Với một accumulator bất biến, mỗi sự kiện tạo ra một trạng thái mới mà không sửa trạng thái trước đó.
+A common way to derive state from events is to use the scan operator. Scan maintains an accumulator and emits the accumulated value after each element. With an immutable accumulator, each event produces a new state without mutating the previous state.
 
-Ví dụ bộ đếm được cập nhật bởi các sự kiện tăng hoặc giảm:
+Example of a counter updated by increment or decrement events:
 
 ~~~java
 record CounterEvent(long delta, Instant occurredAt) {}
@@ -114,13 +114,13 @@ Flux<CounterState> states = counterEvents
     .scan(initial, CounterState::apply);
 ~~~
 
-Nếu các sự kiện lần lượt có delta là +1, +1 và -1, chuỗi trạng thái gồm trạng thái ban đầu rồi các trạng thái có giá trị 1, 2 và 1. Scan phát các trạng thái trung gian; consumer có thể quan sát cách trạng thái thay đổi qua từng event.
+If the events have deltas of +1, +1, and -1 respectively, the state sequence includes the initial state followed by states with values 1, 2, and 1. Scan emits intermediate states; consumers can observe how state evolves across each event.
 
-Điểm quan trọng là hàm apply trả về một CounterState mới. Nó không thay đổi một đối tượng mutable được dùng chung. Cách viết bất biến giúp mỗi trạng thái có ý nghĩa rõ ràng, dễ kiểm thử và ít gặp race condition khi nhiều consumer quan sát cùng một pipeline.
+The key point is that apply returns a new CounterState. It does not mutate a shared mutable object. An immutable approach gives each state clear meaning, makes it easy to test, and avoids race conditions when multiple consumers observe the same pipeline.
 
-### Scan khác reduce
+### Scan vs. reduce
 
-scan phát ra accumulator sau từng phần tử, còn reduce chỉ phát kết quả tích lũy cuối cùng khi nguồn hoàn tất.
+scan emits the accumulator after each element, whereas reduce only emits the final accumulated result when the source completes.
 
 ~~~java
 Flux<Long> runningTotals = Flux.just(5L, 3L, -2L)
@@ -130,11 +130,11 @@ Mono<Long> finalTotal = Flux.just(5L, 3L, -2L)
     .reduce(0L, Long::sum);
 ~~~
 
-runningTotals phát 0, 5, 8, 6 vì scan có seed và phát trạng thái ban đầu cùng các giá trị tích lũy. finalTotal chỉ phát 6 khi nguồn hoàn tất. Nếu nguồn là luồng vô hạn, reduce không phát kết quả cuối cùng cho đến khi nguồn kết thúc; scan vẫn có thể phát trạng thái mới khi từng event đến.
+runningTotals emits 0, 5, 8, 6 because scan takes a seed and emits the initial state along with the accumulated values. finalTotal only emits 6 when the source completes. If the source is an infinite stream, reduce will not emit a final result until the source terminates; scan can still emit a new state as each event arrives.
 
-## 5. Kết hợp các trạng thái mới nhất
+## 5. Combining Latest States
 
-Một giá trị trạng thái thường phụ thuộc vào nhiều nguồn cập nhật độc lập. Ví dụ, dashboard môi trường cần nhiệt độ và độ ẩm mới nhất. Mỗi nguồn phát snapshot riêng; khi một trong hai thay đổi, ứng dụng cần tạo snapshot kết hợp từ giá trị mới của nguồn đó và giá trị gần nhất của nguồn còn lại.
+A state value often depends on multiple independent update sources. For instance, an environmental dashboard needs the latest temperature and humidity. Each source emits its own snapshots; whenever either changes, the application needs to produce a combined snapshot from the new value of that source and the most recent value of the other source.
 
 ~~~java
 Flux<ClimateSnapshot> climate = Flux.combineLatest(
@@ -144,15 +144,15 @@ Flux<ClimateSnapshot> climate = Flux.combineLatest(
 );
 ~~~
 
-combineLatest chờ mỗi nguồn phát ít nhất một giá trị. Sau đó, mỗi lần một nguồn phát giá trị mới, toán tử kết hợp giá trị mới đó với giá trị gần nhất từ các nguồn còn lại. Đây là cách mô hình hóa trạng thái tổng hợp.
+combineLatest waits for each source to emit at least one value. Thereafter, each time a source emits a new value, the operator combines that new value with the latest value from the remaining sources. This is a way to model composite state.
 
-Không nên dùng zip cho bài toán này nếu các nguồn cập nhật độc lập. zip ghép phần tử thứ n của nguồn này với phần tử thứ n của nguồn kia. Nếu nhiệt độ phát ba lần trong khi độ ẩm chỉ phát một lần, zip chờ các phần tử độ ẩm tương ứng; combineLatest có thể tạo nhiều snapshot dùng cùng giá trị độ ẩm gần nhất.
+Do not use zip for this problem if the sources update independently. zip pairs the n-th element of one source with the n-th element of the other. If temperature emits three times while humidity emits once, zip waits for the corresponding humidity elements; combineLatest can produce multiple snapshots using the same most recent humidity value.
 
-Nếu một nguồn chưa phát giá trị ban đầu, combineLatest chưa thể tạo snapshot đầy đủ. Có thể cung cấp giá trị khởi tạo hợp lệ, đọc snapshot từ kho trạng thái hoặc dùng publisher đảm bảo phát giá trị ban đầu. Không dùng giá trị giả tùy tiện nếu nó có thể bị hiểu là số đo thật.
+If a source has not yet emitted an initial value, combineLatest cannot produce a complete snapshot yet. You can supply a valid initial value, read a snapshot from a state store, or use a publisher guaranteed to emit an initial value. Do not use arbitrary dummy values if they could be mistaken for real measurements.
 
-## 6. Giữ giá trị mới nhất cho consumer đến muộn
+## 6. Retaining the Latest Value for Late Consumers
 
-Một nguồn hot có thể phát trạng thái mới trước khi consumer đăng ký. Nếu consumer mới cần biết trạng thái hiện tại ngay khi bắt đầu, một multicast stream không replay có thể không đủ. Reactor có thể dùng replay sink chỉ giữ giá trị mới nhất:
+A hot source may emit new state before a consumer subscribes. If a new consumer needs to know the current state right at startup, a non-replaying multicast stream may not suffice. Reactor can use a replay sink that retains only the latest value:
 
 ~~~java
 Sinks.Many<Temperature> stateSink = Sinks.many()
@@ -164,17 +164,17 @@ stateSink.tryEmitNext(initialTemperature).orThrow();
 Flux<Temperature> currentTemperature = stateSink.asFlux();
 ~~~
 
-Khi ứng dụng phát một nhiệt độ mới vào sink, subscriber hiện tại nhận cập nhật; subscriber đăng ký sau có thể nhận giá trị gần nhất đã lưu. Ví dụ giả định producer phát tuần tự và xử lý kết quả emission rõ ràng. Trong ứng dụng đa luồng, cần xử lý các kết quả tryEmitNext như FAIL_NON_SERIALIZED hoặc dùng cơ chế serialize/điều phối phù hợp.
+When the application emits a new temperature into the sink, active subscribers receive the update; subscribers registering later can receive the most recent stored value. The example assumes sequential emission by the producer and explicit handling of emission results. In multi-threaded applications, tryEmitNext results such as FAIL_NON_SERIALIZED must be handled, or appropriate serialization/coordination mechanisms must be used.
 
-Replay latest giữ một giá trị gần nhất, không phải toàn bộ lịch sử. Nó phù hợp với trạng thái hiện tại nhưng không thay thế event store hoặc message broker khi cần phát lại mọi sự kiện. Nếu sink chưa nhận giá trị ban đầu, subscriber mới vẫn phải chờ lần phát đầu tiên.
+Replay latest retains a single most recent value, not the entire history. It fits current state, but does not replace an event store or message broker when all events must be replayed. If the sink has not yet received an initial value, a new subscriber still has to wait for the first emission.
 
-Một lựa chọn khác là lưu trạng thái trong một kho dữ liệu và tạo snapshot khi consumer bắt đầu. Cách này có thể phù hợp khi trạng thái phải tồn tại qua restart, cần truy vấn theo khóa hoặc cần kiểm soát quyền truy cập. Replay sink trong bộ nhớ chỉ có vòng đời của process.
+Another option is to persist state in a data store and produce a snapshot when a consumer starts. This approach may be suitable when state must survive restarts, needs keyed queries, or requires access control. An in-memory replay sink only lives for the lifetime of the process.
 
-## 7. Biến đổi trạng thái bằng các hàm thuần
+## 7. Transforming State with Pure Functions
 
-FRP khuyến khích mô tả dữ liệu bằng các hàm biến đổi và kết hợp, thay vì thay đổi trạng thái ẩn ở nhiều vị trí. Một hàm thuần (pure function) với cùng đầu vào luôn tạo cùng đầu ra và không gây side effect bên ngoài.
+FRP encourages describing data through transformation and combination functions rather than mutating hidden state in multiple places. A pure function always produces the same output for the same inputs and causes no external side effects.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Temperature> fahrenheit = temperatureUpdates
@@ -184,9 +184,9 @@ Flux<Temperature> fahrenheit = temperatureUpdates
     ));
 ~~~
 
-Phép chuyển đổi nhiệt độ chỉ dựa trên phần tử đầu vào. Nó không ghi database, gửi message hoặc thay đổi biến dùng chung. Điều này làm mapper dễ kiểm thử và giúp pipeline có thể được compose lại.
+The temperature conversion depends only on the input element. It does not write to a database, send messages, or mutate shared variables. This makes the mapper easy to test and allows the pipeline to be composed.
 
-Một cách viết khó dự đoán hơn là thay đổi một biến mutable bên trong mapper:
+A less predictable way is mutating a mutable variable inside the mapper:
 
 ~~~java
 AtomicLong total = new AtomicLong();
@@ -196,7 +196,7 @@ Flux<Long> totals = payments.map(payment ->
 );
 ~~~
 
-Kết quả phụ thuộc vào thứ tự và số lần subscription. Nếu pipeline được subscribe hai lần, biến total vẫn giữ giá trị từ lần đầu; nếu có nhiều subscription đồng thời, chúng cùng sửa một trạng thái. Hãy dùng scan với accumulator bất biến nếu cần tạo chuỗi trạng thái riêng cho từng subscription:
+The result depends on subscription order and count. If the pipeline is subscribed to twice, the total variable retains its value from the first subscription; if there are concurrent subscriptions, they mutate the same state together. Use scan with an immutable accumulator when you need a separate state sequence per subscription:
 
 ~~~java
 Flux<Long> totals = payments
@@ -205,70 +205,70 @@ Flux<Long> totals = payments
     );
 ~~~
 
-Các side effect vẫn có chỗ đứng trong hệ thống reactive, nhưng nên đặt ở ranh giới phù hợp và có chính sách retry, lỗi, cancellation rõ ràng. Không dùng mapper để âm thầm ghi dữ liệu hoặc gửi request.
+Side effects still have their place in reactive systems, but they should sit at appropriate boundaries with explicit retry, error, and cancellation policies. Do not use a mapper to silently persist data or send requests.
 
-## 8. Thời gian là một phần của dữ liệu
+## 8. Time Is Part of the Data
 
-Khi mô hình hóa giá trị biến thiên theo thời gian, cần xác định timestamp có ý nghĩa gì. Một event có thể chứa:
+When modeling time-varying values, it is necessary to determine what a timestamp means. An event may contain:
 
-- **Event time:** thời điểm sự kiện thực sự xảy ra tại nguồn.
-- **Arrival time:** thời điểm sự kiện đến adapter hoặc ứng dụng.
-- **Processing time:** thời điểm pipeline xử lý sự kiện.
+- **Event time:** when the event actually occurred at the source.
+- **Arrival time:** when the event arrived at the adapter or application.
+- **Processing time:** when the pipeline processed the event.
 
-Ba thời điểm có thể khác nhau. Ví dụ, thiết bị ghi nhận nhiệt độ lúc 10:00:00 nhưng mất mạng và gửi dữ liệu lúc 10:00:08. Nếu hệ thống nhóm theo processing time, số đo có thể được tính vào cửa sổ lúc 10:00:08. Nếu nghiệp vụ cần báo cáo theo thời điểm đo, cần dùng event time và chính sách xử lý sự kiện đến trễ.
+The three timestamps may differ. For example, a device records a temperature at 10:00:00, loses network connectivity, and sends the data at 10:00:08. If the system groups by processing time, the measurement may be counted in the 10:00:08 window. If business logic requires reporting by measurement time, event time and a late-arrival handling policy are required.
 
-Các toán tử timer như Flux.interval hoặc window(Duration) làm việc theo scheduler và thời gian xử lý của pipeline. Chúng không tự hiểu timestamp nghiệp vụ bên trong event. Reactor cung cấp công cụ để compose các luồng và timer, nhưng bài toán event-time phức tạp với watermark, late arrival và trạng thái phân tán có thể cần một stream-processing engine chuyên dụng.
+Timer operators such as Flux.interval or window(Duration) operate based on the scheduler and pipeline processing time. They do not automatically understand business timestamps inside events. Reactor provides tools for composing streams and timers, but complex event-time problems involving watermarks, late arrivals, and distributed state may require a dedicated stream-processing engine.
 
-Một ví dụ về tick thời gian:
+An example of time ticks:
 
 ~~~java
 Flux<Long> ticks = Flux.interval(Duration.ofSeconds(1));
 ~~~
 
-Tick là những sự kiện rời rạc do scheduler phát theo chu kỳ. Chúng không phải một đồng hồ liên tục có độ chính xác thời gian thực tuyệt đối. Tải hệ thống và scheduler có thể làm thời điểm xử lý trễ; không dùng tick để thay thế một nguồn thời gian có yêu cầu chính xác hoặc đồng bộ cao.
+Ticks are discrete events emitted periodically by a scheduler. They are not a continuous clock with absolute real-time precision. System load and scheduling can delay processing times; do not use ticks as a replacement for a time source requiring high accuracy or synchronization.
 
-## 9. Sampling trạng thái và đánh đổi dữ liệu
+## 9. State Sampling and Data Trade-offs
 
-Không phải consumer nào cũng cần mọi lần cập nhật. Một biểu đồ có thể chỉ cần giá trị mới nhất mỗi 250 mili giây, trong khi bộ xử lý giao dịch cần mọi event. Reactor có thể dùng sample để phát giá trị gần nhất theo chu kỳ:
+Not every consumer needs every update. A chart might only need the latest value every 250 milliseconds, while a transaction processor needs every event. Reactor can use sample to emit the most recent value periodically:
 
 ~~~java
 Flux<Temperature> chartPoints = temperatureUpdates
     .sample(Duration.ofMillis(250));
 ~~~
 
-Sampling phù hợp khi mục tiêu là hiển thị xu hướng hoặc giảm tần suất cập nhật giao diện. Nó có thể bỏ qua các giá trị trung gian. Nếu một cảnh báo chỉ xuất hiện trong thời gian rất ngắn giữa hai lần sample, hệ thống có thể không quan sát được nó. Với cảnh báo ngưỡng, nên phát hiện điều kiện trên luồng đầy đủ trước khi sampling dữ liệu hiển thị.
+Sampling is suitable when the goal is displaying trends or reducing UI update frequency. It can skip intermediate values. If an alert condition appears only briefly between two sample intervals, the system may fail to observe it. For threshold alerts, detect the condition on the full stream before sampling data for display.
 
-Có thể phân biệt:
+We can distinguish:
 
-- Luồng sự kiện đầy đủ dùng cho xử lý nghiệp vụ và lưu lịch sử.
-- Luồng trạng thái dùng cho snapshot hoặc giá trị hiện tại.
-- Luồng sample dùng cho hiển thị hoặc phân tích gần đúng.
+- Full event stream used for business processing and history storage.
+- State stream used for snapshots or current values.
+- Sampled stream used for display or approximate analysis.
 
-Không nên dùng một luồng đã sample làm nguồn duy nhất nếu hệ thống cần kiểm toán, phát hiện mọi chuyển trạng thái hoặc phục hồi chính xác.
+Do not use a sampled stream as the sole source if the system requires auditing, detecting every state transition, or exact recovery.
 
-## 10. Xử lý trạng thái khởi tạo, cập nhật trùng và không thay đổi
+## 10. Handling Initial State, Duplicate Updates, and No-Op Changes
 
-Một luồng trạng thái thường cần quy tắc cho giá trị ban đầu. Consumer có thể đăng ký trước khi nguồn phát lần đầu; nếu không có seed hoặc snapshot, nó chưa biết trạng thái hiện tại. Các lựa chọn gồm:
+A state stream often needs a rule for its initial value. A consumer may subscribe before the source emits for the first time; without a seed or snapshot, it does not yet know the current state. Options include:
 
-- Phát một trạng thái khởi tạo hợp lệ trước các cập nhật.
-- Đọc snapshot từ database hoặc state store rồi nối với stream cập nhật.
-- Dùng replay latest nếu trạng thái gần nhất được giữ trong cùng process.
-- Để consumer biểu diễn trạng thái “chưa biết” cho đến khi nhận giá trị đầu tiên.
+- Emitting a valid initial state before updates.
+- Reading a snapshot from a database or state store and concatenating it with the update stream.
+- Using replay latest if the most recent state is kept in the same process.
+- Letting the consumer represent an "unknown" state until the first value arrives.
 
-Nguồn cũng có thể phát cùng một giá trị nhiều lần. Nếu cập nhật trùng không có ý nghĩa, có thể dùng distinctUntilChanged() để chỉ phát khi giá trị thay đổi:
+A source may also emit the same value multiple times. If duplicate updates carry no meaning, distinctUntilChanged() can be used to emit only when the value changes:
 
 ~~~java
 Flux<Temperature> meaningfulChanges = temperatureUpdates
     .distinctUntilChanged();
 ~~~
 
-Toán tử so sánh theo equality mặc định của kiểu dữ liệu hoặc comparator được cung cấp. Với record, equality thường xét các thành phần của record. Nếu dữ liệu có timestamp khác nhau nhưng giá trị đo giống nhau, equality toàn record có thể vẫn xem chúng là khác nhau. Nếu chỉ muốn so sánh nhiệt độ, hãy cung cấp key selector hoặc comparator phù hợp.
+The operator compares using the data type's default equality or a supplied comparator. With a record, equality usually checks all record components. If data has different timestamps but the same measured value, full-record equality may still consider them different. If you only want to compare temperature, provide an appropriate key selector or comparator.
 
-Không loại bỏ cập nhật trùng nếu mỗi lần phát vẫn đại diện cho một sự kiện cần kiểm toán, heartbeat hoặc xác nhận nguồn còn hoạt động. Quyết định này phụ thuộc vào ý nghĩa dữ liệu.
+Do not filter out duplicate updates if each emission still represents an event needing auditing, a heartbeat, or confirmation that the source is still active. This decision depends on the meaning of the data.
 
-## 11. Kiểm thử luồng sự kiện và trạng thái
+## 11. Testing Event and State Streams
 
-Reactor Test cung cấp StepVerifier để xác minh thứ tự, giá trị và terminal signal. Với chuỗi sự kiện được chuyển thành trạng thái bằng scan:
+Reactor Test provides StepVerifier to verify order, values, and terminal signals. For an event sequence transformed into state via scan:
 
 ~~~java
 CounterState initial = new CounterState(0, Instant.EPOCH);
@@ -288,9 +288,9 @@ StepVerifier.create(states)
     .verifyComplete();
 ~~~
 
-Test xác minh trạng thái ban đầu và trạng thái sau từng sự kiện. Nếu không muốn phát seed ban đầu cho consumer, có thể bỏ phần tử đầu tiên bằng một bước rõ ràng, nhưng cần bảo đảm semantics đó phù hợp với subscriber mới.
+The test verifies the initial state and the state after each event. If you do not want to emit the initial seed to consumers, the first element can be skipped via an explicit step, though you must ensure those semantics fit new subscribers.
 
-Với nguồn thời gian, dùng virtual time thay vì chờ bằng Thread.sleep:
+For time-based sources, use virtual time instead of waiting with Thread.sleep:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -301,44 +301,44 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Các test nên bao phủ:
+Tests should cover:
 
-1. Không có event và trạng thái khởi tạo.
-2. Một event tạo một cập nhật trạng thái.
-3. Nhiều event được áp dụng đúng thứ tự.
-4. Event lỗi hoặc dữ liệu không hợp lệ được xử lý theo chính sách.
-5. Subscriber đăng ký muộn nhận snapshot hay chỉ nhận cập nhật mới, tùy hợp đồng.
-6. Giá trị trùng được giữ hoặc loại bỏ theo yêu cầu.
-7. Sampling không bỏ lỡ điều kiện cảnh báo quan trọng vì cảnh báo được kiểm tra trên luồng đầy đủ.
-8. Cancellation dừng nguồn và giải phóng listener khi API nguồn hỗ trợ.
+1. No events and the initial state.
+2. One event producing one state update.
+3. Multiple events applied in the correct order.
+4. Error events or invalid data handled according to policy.
+5. Late subscribers receiving a snapshot or only new updates, depending on the contract.
+6. Duplicate values retained or deduplicated as required.
+7. Sampling not missing critical alert conditions because alerts are checked on the full stream.
+8. Cancellation stopping the source and releasing listeners when the source API supports it.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-- **Coi mỗi event là trạng thái hiện tại:** event mô tả việc đã xảy ra; cần tích lũy hoặc đọc snapshot để có trạng thái.
-- **Coi Flux là một ô giá trị luôn có thể đọc:** Flux là publisher phát tín hiệu; subscriber đến muộn có thể không nhận giá trị trước đó.
-- **Dùng zip cho các nguồn trạng thái cập nhật độc lập:** zip ghép theo vị trí, còn combineLatest ghép các giá trị gần nhất.
-- **Dùng combineLatest cho lịch sử sự kiện cần đầy đủ:** toán tử chỉ giữ giá trị mới nhất của từng nguồn để tạo snapshot, không thay thế event log.
-- **Dùng scan với accumulator mutable dùng chung:** nhiều subscription có thể chia sẻ và thay đổi cùng trạng thái; ưu tiên accumulator bất biến.
-- **Dùng reduce cho luồng vô hạn khi cần cập nhật liên tục:** reduce chỉ phát kết quả khi nguồn hoàn tất; scan phát trạng thái sau từng phần tử.
-- **Sampling trước khi phát hiện cảnh báo:** có thể bỏ qua một chuyển trạng thái ngắn; phát hiện điều kiện trên luồng đầy đủ trước.
-- **Nhầm processing time với event time:** timer của pipeline không tự phân loại theo timestamp nghiệp vụ.
-- **Replay latest thay cho lưu lịch sử bền vững:** replay trong bộ nhớ chỉ giữ giá trị theo vòng đời process và không bảo đảm phục hồi mọi event sau restart.
-- **Bỏ qua trạng thái khởi tạo:** combineLatest có thể chưa phát gì cho đến khi mọi nguồn có giá trị đầu tiên.
-- **Đưa side effect vào map hoặc scan:** phép biến đổi trở nên khó kiểm thử và có thể lặp khi subscribe nhiều lần.
+- **Treating every event as the current state:** an event describes what happened; you must accumulate or read a snapshot to obtain state.
+- **Treating Flux as an always-readable value cell:** Flux is a publisher emitting signals; late subscribers may not receive previous values.
+- **Using zip for independently updating state sources:** zip pairs by position, whereas combineLatest pairs the most recent values.
+- **Using combineLatest for event history that must be complete:** the operator only keeps the latest value from each source to form a snapshot and does not replace an event log.
+- **Using scan with a shared mutable accumulator:** multiple subscriptions may share and mutate the same state; prefer an immutable accumulator.
+- **Using reduce on an infinite stream when continuous updates are needed:** reduce only emits when the source completes; scan emits state after each element.
+- **Sampling before detecting alerts:** may miss brief state transitions; detect conditions on the full stream first.
+- **Confusing processing time with event time:** pipeline timers do not automatically classify by business timestamps.
+- **Using replay latest instead of durable history storage:** in-memory replay only keeps values for the process lifetime and does not guarantee recovery of all events after a restart.
+- **Ignoring initial state:** combineLatest may emit nothing until every source has its first value.
+- **Putting side effects in map or scan:** transformations become hard to test and may repeat when subscribed to multiple times.
 
-## 13. Cách chọn mô hình dữ liệu
+## 13. Choosing a Data Model
 
-Trước khi xây pipeline, hãy xác định dữ liệu đang biểu diễn điều gì:
+Before building a pipeline, identify what the data represents:
 
-| Câu hỏi | Mô hình nên cân nhắc |
+| Question | Model to Consider |
 | --- | --- |
-| Mỗi phần tử là một lần xảy ra cần giữ lịch sử? | Event stream |
-| Mỗi phần tử là snapshot mới của một trạng thái? | State update stream |
-| Trạng thái được tính từ nhiều sự kiện trước đó? | Event stream kết hợp scan và accumulator bất biến |
-| Consumer mới cần biết giá trị hiện tại ngay? | Snapshot, replay latest hoặc state store |
-| Cần kết hợp trạng thái mới nhất từ nhiều nguồn? | combineLatest |
-| Chỉ cần một mẫu định kỳ cho biểu đồ? | sample sau khi xử lý các điều kiện quan trọng |
-| Cần xử lý theo thời điểm sự kiện xảy ra và event đến trễ? | Event-time model với timestamp và chính sách late event rõ ràng |
-| Cần replay đầy đủ sau restart? | Event store hoặc broker có retention và offset |
+| Is each element an occurrence whose history must be kept? | Event stream |
+| Is each element a new snapshot of a state? | State update stream |
+| Is state computed from multiple prior events? | Event stream combined with scan and an immutable accumulator |
+| Does a new consumer need the current value immediately? | Snapshot, replay latest, or state store |
+| Need to combine the latest state from multiple sources? | combineLatest |
+| Only need a periodic sample for a chart? | sample after processing critical conditions |
+| Need to process by event occurrence time and late events? | Event-time model with timestamps and an explicit late-event policy |
+| Need full replay after a restart? | Event store or broker with retention and offsets |
 
-FRP giúp mô tả quan hệ giữa sự kiện, trạng thái và phép biến đổi theo thời gian. Trong Reactor, Flux là nền tảng để biểu diễn các chuỗi tín hiệu rời rạc; scan có thể chuyển sự kiện thành chuỗi trạng thái; combineLatest tạo snapshot từ các trạng thái mới nhất; replay latest giúp consumer đến muộn nhận giá trị gần nhất; sample giảm tần suất cập nhật khi nghiệp vụ cho phép. Những công cụ này không tự biến một stream thành trạng thái bền vững hay một tín hiệu liên tục. Hãy xác định rõ dữ liệu là event hay state, thời gian nào có ý nghĩa, consumer đến muộn cần gì và có được phép bỏ cập nhật hay không. Khi hợp đồng dữ liệu được định nghĩa rõ, pipeline reactive sẽ dễ kết hợp, kiểm thử và vận hành hơn.
+FRP helps describe relationships among events, state, and transformations over time. In Reactor, Flux serves as the foundation for representing sequences of discrete signals; scan can convert events into a state sequence; combineLatest produces snapshots from the latest states; replay latest helps late consumers receive the most recent value; and sample reduces update frequency when business requirements allow. These tools do not automatically turn a stream into durable state or a continuous signal. Explicitly define whether data is an event or state, which timestamp is meaningful, what late consumers need, and whether updates may be dropped. When the data contract is well defined, reactive pipelines become easier to compose, test, and operate.

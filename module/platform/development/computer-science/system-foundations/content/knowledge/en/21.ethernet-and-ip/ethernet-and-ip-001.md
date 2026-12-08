@@ -1,496 +1,496 @@
-# Khung Ethernet, địa chỉ MAC và chuyển tiếp trong mạng cục bộ
+# Ethernet Frames, MAC Addresses, and Local Network Forwarding
 
-Khi một máy tính gửi dữ liệu tới máy khác trong cùng mạng cục bộ (LAN), dữ liệu IP được đóng gói trong một **khung Ethernet**. Card mạng gửi khung lên đường truyền; switch đọc địa chỉ MAC để chuyển khung tới cổng phù hợp. Cơ chế này diễn ra bên dưới các thao tác quen thuộc như mở trang web, truyền tệp hoặc gọi API.
+When a computer sends data to another computer on the same local area network (LAN), the IP data is encapsulated in an **Ethernet frame**. The network interface card transmits the frame onto the medium; the switch reads the MAC address to forward the frame to the appropriate port. This mechanism operates underneath familiar actions such as opening a web page, transferring a file, or calling an API.
 
-Bài học thuộc chương **Ethernet và IP** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Kiến thức về Ethernet nối biểu diễn dữ liệu, bộ điều khiển thiết bị, hệ điều hành và mạng máy tính: NIC xử lý khung, driver quản lý hàng đợi gửi/nhận, còn hệ điều hành và giao thức IP quyết định dữ liệu cần đi đâu. Trong hệ phân tán, hiểu ranh giới giữa địa chỉ MAC, địa chỉ IP và chuyển tiếp qua switch/router giúp tìm lỗi kết nối, phân tích độ trễ và thiết kế mạng đáng tin cậy.
+This lesson belongs to the **Ethernet and IP** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. Knowledge of Ethernet bridges data representation, device controllers, operating systems, and computer networking: the NIC processes frames, the driver manages transmit/receive queues, and the operating system and IP protocol decide where the data needs to go. In distributed systems, understanding the boundary between MAC addresses, IP addresses, and forwarding across switches and routers helps diagnose connectivity issues, analyze latency, and design reliable networks.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cấu trúc cơ bản của khung Ethernet và vai trò của từng trường.
-- Đọc địa chỉ MAC, phân biệt unicast, multicast và broadcast.
-- Giải thích cách switch học bảng MAC và chuyển tiếp hoặc flood khung trong một VLAN.
-- Mô tả vai trò của ARP trong IPv4 và Neighbor Discovery trong IPv6.
-- Phân biệt chuyển tiếp ở lớp liên kết với định tuyến IP, đồng thời giải thích cách VLAN giới hạn miền quảng bá.
-- Dùng một số công cụ quan sát trên Linux để kiểm tra giao diện, neighbor và bảng chuyển tiếp.
+- Describe the basic structure of an Ethernet frame and the role of each field.
+- Read MAC addresses and distinguish between unicast, multicast, and broadcast.
+- Explain how a switch learns a MAC table and forwards or floods frames within a VLAN.
+- Describe the role of ARP in IPv4 and Neighbor Discovery in IPv6.
+- Distinguish link-layer forwarding from IP routing, and explain how VLANs limit broadcast domains.
+- Use observational tools on Linux to inspect interfaces, neighbors, and forwarding tables.
 
-## 1. Ethernet trong mạng cục bộ
+## 1. Ethernet in a Local Area Network
 
-**Ethernet** là họ công nghệ mạng LAN có dây được chuẩn hóa chủ yếu trong IEEE 802.3. Ethernet quy định cách thiết bị tạo và nhận khung, cách nhận diện địa chỉ lớp liên kết và nhiều đặc tính của lớp vật lý như tốc độ, tín hiệu và môi trường truyền. Bài học này tập trung vào **Ethernet frame**, **địa chỉ MAC** và cách bridge/switch chuyển khung.
+**Ethernet** is a family of wired LAN technologies standardized primarily in IEEE 802.3. Ethernet specifies how devices construct and receive frames, how link-layer addresses are identified, and many physical-layer characteristics such as speed, signaling, and transmission media. This lesson focuses on the **Ethernet frame**, **MAC addresses**, and how bridges/switches forward frames.
 
-Trong mô hình phân lớp thường dùng:
+In the commonly used layered model:
 
-- **Lớp liên kết dữ liệu (Data Link, lớp 2):** Ethernet đóng gói dữ liệu thành frame, dùng địa chỉ MAC để chuyển trong một liên kết hoặc miền LAN.
-- **Lớp mạng (Network, lớp 3):** IP đánh địa chỉ logic và định tuyến gói giữa các mạng khác nhau.
-- **Lớp vật lý (Physical, lớp 1):** truyền bit qua cáp đồng, cáp quang hoặc môi trường vật lý tương ứng.
+- **Data Link layer (Layer 2):** Ethernet encapsulates data into frames and uses MAC addresses for delivery within a link or LAN domain.
+- **Network layer (Layer 3):** IP provides logical addressing and routes packets across different networks.
+- **Physical layer (Layer 1):** transmits bits over copper cable, fiber-optic cable, or the corresponding physical medium.
 
-Một **NIC** (*network interface controller/card*) là giao diện mạng của máy. NIC có địa chỉ MAC được cấu hình hoặc gán cho giao diện, nhận khung từ môi trường và chuyển dữ liệu tới hệ thống. **Switch Ethernet** là thiết bị bridge nhiều cổng: nó đọc địa chỉ MAC nguồn/đích và chuyển khung ở lớp 2. **Router** xử lý gói IP ở lớp 3 để chuyển tiếp giữa các mạng.
+A **NIC** (*network interface controller/card*) is a machine's network interface. The NIC has a MAC address configured or assigned to the interface, receives frames from the medium, and passes data to the system. An **Ethernet switch** is a multi-port bridge: it reads source/destination MAC addresses and forwards frames at Layer 2. A **router** processes IP packets at Layer 3 to forward between networks.
 
 ```text
-Ứng dụng
+Application
    |
 TCP / UDP
    |
-IP packet                       Lớp 3
+IP packet                       Layer 3
    |
-Ethernet frame                  Lớp 2
+Ethernet frame                  Layer 2
    |
-NIC  ---- cáp / môi trường ---- Switch
+NIC  ---- cable / medium ------ Switch
                                   |
-                            NIC của máy khác
+                            Other host's NIC
 ```
 
-Sơ đồ minh họa hai máy trong cùng LAN. Trong một đường đi thực tế, switch có thể nối nhiều switch khác, access point hoặc router; mỗi liên kết Ethernet mang các frame tương ứng. Một frame Ethernet thông thường chỉ có ý nghĩa trên liên kết/miền lớp 2 nơi nó được chuyển tiếp. Router sẽ tháo khung nhận vào và tạo khung lớp liên kết mới cho chặng kế tiếp.
+The diagram illustrates two hosts on the same LAN. On a real path, a switch may connect to other switches, access points, or routers; each Ethernet link carries its corresponding frames. An ordinary Ethernet frame is meaningful only on the link/Layer 2 domain where it is forwarded. A router decapsulates the incoming frame and builds a new link-layer frame for the next hop.
 
-### 1.1. Frame, packet và segment là các đơn vị ở những lớp khác nhau
+### 1.1. Frames, packets, and segments are units at different layers
 
-Tên gọi phụ thuộc lớp giao thức:
+The terminology depends on the protocol layer:
 
-| Lớp | Đơn vị dữ liệu thường gọi | Ví dụ |
+| Layer | Common data unit | Example |
 | --- | --- | --- |
-| Ứng dụng | Message / dữ liệu ứng dụng | Yêu cầu HTTP |
-| Giao vận | TCP segment hoặc UDP datagram | Dữ liệu TCP/UDP |
-| Mạng | IP packet / IP datagram | Gói IPv4 hoặc IPv6 |
-| Liên kết | Ethernet frame | Khung mang IP hoặc ARP |
-| Vật lý | Bit / tín hiệu | Các bit được mã hóa trên đường truyền |
+| Application | Message / application data | HTTP request |
+| Transport | TCP segment or UDP datagram | TCP/UDP data |
+| Network | IP packet / IP datagram | IPv4 or IPv6 packet |
+| Link | Ethernet frame | Frame carrying IP or ARP |
+| Physical | Bit / signal | Encoded bits on the wire |
 
-Một Ethernet frame có thể mang gói IPv4, IPv6, ARP hoặc giao thức khác. **Không phải mọi frame Ethernet đều chứa IP**: ARP là ví dụ phổ biến về dữ liệu lớp liên kết được mang trực tiếp trong frame Ethernet.
+An Ethernet frame can carry an IPv4 packet, IPv6 packet, ARP message, or another protocol. **Not every Ethernet frame contains IP**: ARP is a common example of link-layer data carried directly in an Ethernet frame.
 
-## 2. Cấu trúc khung Ethernet
+## 2. Ethernet Frame Structure
 
-Ethernet II là định dạng khung phổ biến trong các mạng IP hiện nay. Nếu không có thẻ VLAN, phần header Ethernet II cơ bản dài **14 byte**: địa chỉ MAC đích 6 byte, địa chỉ MAC nguồn 6 byte và trường EtherType 2 byte. Phía sau là payload và FCS.
+Ethernet II is the prevailing frame format in modern IP networks. Without a VLAN tag, the basic Ethernet II header is **14 bytes** long: a 6-byte destination MAC address, a 6-byte source MAC address, and a 2-byte EtherType field. Following that are the payload and FCS.
 
 ```text
-Trên đường truyền:
+On the wire:
 
 Preamble 7 B | SFD 1 B | Destination 6 B | Source 6 B
             | EtherType 2 B | Payload + padding | FCS 4 B
 
-Phần Ethernet frame được tính kích thước:
+Ethernet frame size portion counted:
 Destination ... FCS
 ```
 
-Preamble và SFD giúp bên nhận đồng bộ và nhận biết điểm bắt đầu khung. Chúng đứng trước phần frame được tính kích thước phổ biến trong tài liệu Ethernet. **Interpacket gap** (khoảng cách giữa hai lần truyền) tương đương 96 thời gian bit theo quy định Ethernet, cũng không phải một trường payload của frame.
+The Preamble and SFD help the receiver synchronize and detect the start of the frame. They precede the portion commonly counted as the Ethernet frame size in Ethernet documentation. The **interpacket gap** (spacing between two transmissions) is equivalent to 96 bit times per Ethernet specification and is also not a payload field of the frame.
 
-### 2.1. Các trường quan trọng
+### 2.1. Important fields
 
-| Trường | Kích thước cơ bản | Ý nghĩa |
+| Field | Basic size | Meaning |
 | --- | ---: | --- |
-| Preamble | 7 B | Chuỗi đồng bộ trước khung |
-| Start Frame Delimiter (SFD) | 1 B | Đánh dấu điểm bắt đầu frame |
-| Destination MAC | 6 B | Giao diện đích ở lớp liên kết |
-| Source MAC | 6 B | Giao diện nguồn ở lớp liên kết |
-| EtherType / Length | 2 B | Xác định giao thức payload hoặc độ dài theo định dạng |
-| Payload + padding | Thường 46–1.500 B trong Ethernet chuẩn với MTU thông dụng | Dữ liệu lớp trên và byte đệm nếu cần |
-| Frame Check Sequence (FCS) | 4 B | CRC-32 để phát hiện lỗi truyền khung |
+| Preamble | 7 B | Synchronization sequence preceding the frame |
+| Start Frame Delimiter (SFD) | 1 B | Marks the start of the frame |
+| Destination MAC | 6 B | Link-layer destination interface |
+| Source MAC | 6 B | Link-layer source interface |
+| EtherType / Length | 2 B | Identifies payload protocol or length depending on format |
+| Payload + padding | Typically 46–1,500 B in standard Ethernet with common MTU | Upper-layer data and padding bytes if needed |
+| Frame Check Sequence (FCS) | 4 B | CRC-32 to detect frame transmission errors |
 
-Preamble và SFD được liệt kê để mô tả những gì xuất hiện trên đường truyền; khi nói “kích thước frame Ethernet” thông thường, phép tính bắt đầu từ Destination MAC và kết thúc ở FCS.
+The Preamble and SFD are listed to describe what appears on the wire; when referring to the "Ethernet frame size" normally, the count starts at Destination MAC and ends at FCS.
 
-### 2.2. Kích thước tối thiểu và tối đa
+### 2.2. Minimum and maximum sizes
 
-Với Ethernet chuẩn, không tính preamble/SFD và interpacket gap:
+For standard Ethernet, excluding the preamble/SFD and interpacket gap:
 
-- **Frame tối thiểu:** 64 byte, gồm header 14 byte, payload/padding tối thiểu 46 byte và FCS 4 byte.
-- **Frame tối đa thông dụng:** 1.518 byte, gồm header 14 byte, payload tối đa 1.500 byte và FCS 4 byte.
+- **Minimum frame:** 64 bytes, consisting of a 14-byte header, at least 46 bytes of payload/padding, and a 4-byte FCS.
+- **Common maximum frame:** 1,518 bytes, consisting of a 14-byte header, at most 1,500 bytes of payload, and a 4-byte FCS.
 
-Nếu payload thực tế ngắn hơn 46 byte, NIC thêm **padding** để đạt kích thước tối thiểu. Switch/receiver không coi padding là dữ liệu ứng dụng; độ dài payload thực được xác định theo giao thức bên trong.
+If the actual payload is shorter than 46 bytes, the NIC adds **padding** to reach the minimum size. The switch/receiver does not treat padding as application data; the actual payload length is determined by the encapsulated protocol.
 
-Giá trị 1.500 byte thường gắn với **MTU Ethernet mặc định** (Maximum Transmission Unit — kích thước payload lớp liên kết tối đa mà giao diện nhận theo cấu hình phổ biến). Mạng có thể hỗ trợ **jumbo frame** lớn hơn nếu các thiết bị trên đường đi được cấu hình tương thích. Không nên giả định mọi switch, NIC và đường truyền đều hỗ trợ cùng một MTU lớn.
+The value 1,500 bytes is typically associated with the **default Ethernet MTU** (Maximum Transmission Unit — the maximum link-layer payload size accepted by an interface under common configuration). Networks can support larger **jumbo frames** if devices along the path are configured compatibly. Do not assume every switch, NIC, and link supports the same large MTU.
 
-Nếu có một thẻ VLAN 802.1Q, frame thông dụng tăng thêm 4 byte, thường tối đa 1.522 byte theo cách tính gồm FCS. Preamble/SFD và interpacket gap vẫn không được tính vào các con số frame trên.
+With an 802.1Q VLAN tag, the common frame grows by 4 bytes, typically up to 1,522 bytes when counting the FCS. Preamble/SFD and interpacket gap are still not included in those frame numbers.
 
-### 2.3. EtherType: payload là giao thức nào?
+### 2.3. EtherType: which protocol is in the payload?
 
-Trong Ethernet II, trường EtherType cho biết loại giao thức được mang trong payload. Một số giá trị thường gặp:
+In Ethernet II, the EtherType field indicates the type of protocol carried in the payload. Some common values:
 
-| EtherType | Giao thức |
+| EtherType | Protocol |
 | --- | --- |
 | `0x0800` | IPv4 |
 | `0x0806` | ARP |
 | `0x86DD` | IPv6 |
-| `0x8100` | Thẻ VLAN IEEE 802.1Q (TPID thông dụng) |
+| `0x8100` | IEEE 802.1Q VLAN tag (common TPID) |
 
-Ethernet IEEE 802.3 cũng có cách diễn giải trường 2 byte này như **Length** trong một số định dạng; dữ liệu có thể được phân loại tiếp bằng LLC/SNAP. Ethernet II dùng EtherType là dạng thường gặp khi mang IP. Trong thực tế, giá trị trường và định dạng cần được đọc theo chuẩn hoặc loại frame cụ thể.
+IEEE 802.3 Ethernet also interprets this 2-byte field as **Length** in certain formats; the data may be further classified using LLC/SNAP. Ethernet II using EtherType is the common form when carrying IP. In practice, field values and formats must be read according to the specific standard or frame type.
 
-### 2.4. FCS và phát hiện lỗi
+### 2.4. FCS and error detection
 
-FCS chứa kết quả **CRC-32** tính trên phần frame được quy định. Bên nhận tính lại và so sánh để phát hiện một số lỗi bit xảy ra trong quá trình truyền. Nếu FCS không hợp lệ, frame thường bị loại bỏ ở lớp liên kết.
+The FCS contains a **CRC-32** result computed over the specified portion of the frame. The receiver recomputes and compares it to detect bit errors that occurred during transmission. If the FCS is invalid, the frame is typically dropped at the link layer.
 
-CRC phát hiện lỗi truyền ngẫu nhiên rất hiệu quả nhưng **không phải mã xác thực hay cơ chế bảo mật**. Nó không chứng minh frame đến từ một thiết bị đáng tin cậy và không chống được việc kẻ tấn công cố ý sửa nội dung rồi tính lại CRC. Một số NIC kiểm tra và loại FCS lỗi trong phần cứng; vì thế gói bắt bằng công cụ trên máy chủ có thể không hiển thị bốn byte FCS.
+CRC detects random transmission errors very effectively, but it is **not an authentication code or a security mechanism**. It does not prove the frame came from a trusted device and does not prevent an attacker from intentionally modifying content and recomputing the CRC. Some NICs verify and strip the FCS in hardware; as a result, packets captured with tools on a host may not display the four FCS bytes.
 
-## 3. Địa chỉ MAC
+## 3. MAC Addresses
 
-**MAC address** (*Media Access Control address*) là địa chỉ lớp liên kết được dùng để nhận diện giao diện trong mạng Ethernet. Địa chỉ Ethernet thông dụng dài **48 bit (6 byte)** và thường viết thành sáu cặp chữ số thập lục phân, ví dụ:
+A **MAC address** (*Media Access Control address*) is a link-layer address used to identify an interface on an Ethernet network. A standard Ethernet address is **48 bits (6 bytes)** long and is commonly written as six pairs of hexadecimal digits, for example:
 
 `02:1A:2B:3C:4D:5E`
 
-Mỗi cặp biểu diễn một byte. Địa chỉ trong ví dụ có byte đầu `02`; đây là địa chỉ unicast được quản trị cục bộ (locally administered) theo các bit quy ước.
+Each pair represents one byte. The example address has first byte `02`; by bit convention, this is a locally administered unicast address.
 
-### 3.1. Cấu trúc và các bit ý nghĩa
+### 3.1. Structure and significant bits
 
-Địa chỉ MAC 48 bit thường được mô tả theo hai phần:
+A 48-bit MAC address is often described in two parts:
 
-- **OUI / phần định danh tổ chức:** một phần của địa chỉ được cấp theo cơ chế quản lý địa chỉ toàn cục; các cách cấp phát hiện đại có thể dùng kích thước khối khác nhau.
-- **Phần còn lại:** được tổ chức cấp phát để tạo địa chỉ giao diện duy nhất trong phạm vi khối được cấp.
+- **OUI / organization identifier portion:** a portion of the address assigned under global address management mechanisms; modern allocation schemes may use different block sizes.
+- **Remaining portion:** assigned by the organization to create a unique interface address within the allocated block.
 
-Hai bit thấp nhất của **octet đầu tiên** có ý nghĩa đặc biệt:
+The two least significant bits of the **first octet** have special meaning:
 
-| Bit | Tên | Giá trị 0 | Giá trị 1 |
+| Bit | Name | Value 0 | Value 1 |
 | --- | --- | --- | --- |
-| Bit 0 (LSB) | I/G — Individual/Group | Địa chỉ individual (unicast) | Địa chỉ group (multicast) |
-| Bit 1 | U/L — Universal/Local | Được quản lý toàn cục | Được quản lý cục bộ |
+| Bit 0 (LSB) | I/G — Individual/Group | Individual address (unicast) | Group address (multicast) |
+| Bit 1 | U/L — Universal/Local | Universally administered | Locally administered |
 
-Ví dụ:
+Examples:
 
-- `00:11:22:33:44:55`: octet đầu `00`, bit I/G = 0 và U/L = 0, dạng unicast quản lý toàn cục.
-- `02:11:22:33:44:55`: octet đầu `02`, bit I/G = 0 và U/L = 1, dạng unicast quản lý cục bộ.
-- `01:00:5E:00:00:01`: octet đầu `01`, bit I/G = 1, là địa chỉ group dùng trong ánh xạ multicast IPv4 lên Ethernet.
-- `FF:FF:FF:FF:FF:FF`: địa chỉ broadcast Ethernet.
+- `00:11:22:33:44:55`: first octet `00`, I/G = 0 and U/L = 0, universally administered unicast.
+- `02:11:22:33:44:55`: first octet `02`, I/G = 0 and U/L = 1, locally administered unicast.
+- `01:00:5E:00:00:01`: first octet `01`, I/G = 1, a group address used in mapping IPv4 multicast onto Ethernet.
+- `FF:FF:FF:FF:FF:FF`: Ethernet broadcast address.
 
-Không nên suy ra nhà sản xuất hoặc danh tính thiết bị chỉ từ một chuỗi MAC. Địa chỉ có thể được cấu hình thủ công, thay đổi theo phần mềm hoặc được ngẫu nhiên hóa (ví dụ để bảo vệ quyền riêng tư khi thiết bị Wi-Fi kết nối mạng). Bit U/L cho biết cách quản lý địa chỉ, không phải mức độ tin cậy.
+Do not infer the manufacturer or device identity solely from a MAC string. Addresses can be configured manually, changed in software, or randomized (for instance, for privacy when Wi-Fi devices connect to networks). The U/L bit indicates how the address is administered, not its level of trustworthiness.
 
-### 3.2. Unicast, multicast và broadcast
+### 3.2. Unicast, multicast, and broadcast
 
-**Unicast** gửi frame tới một địa chỉ MAC đích cá thể. **Multicast** gửi tới một nhóm giao diện quan tâm. **Broadcast** gửi tới mọi giao diện trong miền broadcast Ethernet/VLAN tương ứng.
+**Unicast** sends a frame to a single individual destination MAC address. **Multicast** sends to a group of interested interfaces. **Broadcast** sends to all interfaces within the corresponding Ethernet/VLAN broadcast domain.
 
-| Kiểu | Ví dụ địa chỉ | Phạm vi/ý nghĩa |
+| Type | Address example | Scope/meaning |
 | --- | --- | --- |
-| Unicast | `02:1A:2B:3C:4D:5E` | Một giao diện đích |
-| Multicast | `01:00:5E:...` | Nhóm giao diện; ánh xạ multicast IPv4 trong một dải |
-| Broadcast | `FF:FF:FF:FF:FF:FF` | Mọi giao diện trong miền lớp 2 nhận broadcast |
+| Unicast | `02:1A:2B:3C:4D:5E` | One destination interface |
+| Multicast | `01:00:5E:...` | Group of interfaces; IPv4 multicast mapping within a range |
+| Broadcast | `FF:FF:FF:FF:FF:FF` | All interfaces in the Layer 2 domain receiving broadcast |
 
-Switch thường chuyển multicast dựa trên cơ chế multicast snooping hoặc cấu hình; nếu không có thông tin nhóm phù hợp, một số loại multicast có thể được flood trong VLAN. Broadcast được flood tới các cổng thích hợp trong cùng VLAN, ngoại trừ cổng nhận vào.
+Switches typically forward multicast based on multicast snooping or configuration; without appropriate group information, some types of multicast may be flooded within the VLAN. Broadcast is flooded to eligible ports in the same VLAN, excluding the ingress port.
 
-### 3.3. Địa chỉ MAC có phạm vi theo chặng
+### 3.3. MAC addresses have hop-by-hop scope
 
-MAC address phục vụ chuyển frame trong mạng lớp 2 hiện tại. Khi gói IP đi qua router, router nhận frame ở liên kết vào, xử lý gói IP rồi đóng gói nó trong một frame mới cho liên kết ra. Vì vậy, **MAC nguồn và MAC đích thường thay đổi ở mỗi chặng Ethernet được định tuyến**, trong khi địa chỉ IP nguồn/đích của gói có thể được giữ nguyên từ đầu tới cuối (trừ các cơ chế như NAT hoặc proxy).
+MAC addresses serve frame delivery within the current Layer 2 network. When an IP packet passes through a router, the router receives the frame on the ingress link, processes the IP packet, and encapsulates it in a new frame for the egress link. Therefore, **source and destination MAC addresses typically change at every routed Ethernet hop**, while the packet's source/destination IP addresses can remain unchanged end-to-end (aside from mechanisms such as NAT or proxies).
 
-Địa chỉ MAC không phải địa chỉ IP và không thay thế định tuyến. Nó trả lời “giao diện nào nhận frame trên liên kết này?”, còn IP trả lời “đích logic ở mạng nào?”.
+A MAC address is not an IP address and does not replace routing. It answers "which interface receives the frame on this link?", whereas IP answers "which network holds the logical destination?".
 
-## 4. Switch học địa chỉ MAC và chuyển tiếp frame
+## 4. How Switches Learn MAC Addresses and Forward Frames
 
-Một Ethernet switch hoạt động như một **bridge nhiều cổng**. Nó duy trì bảng chuyển tiếp, thường gọi là **MAC address table**, **forwarding database (FDB)** hoặc bảng CAM. Mỗi mục thường gắn địa chỉ MAC với cổng và VLAN tương ứng.
+An Ethernet switch operates like a **multi-port bridge**. It maintains a forwarding table, commonly called a **MAC address table**, **forwarding database (FDB)**, or CAM table. Each entry typically associates a MAC address with its corresponding port and VLAN.
 
-### 4.1. Quy trình học địa chỉ (MAC learning)
+### 4.1. Address learning process (MAC learning)
 
-Khi một frame đi vào cổng switch:
+When a frame enters a switch port:
 
-1. Switch đọc **địa chỉ MAC nguồn** và VLAN của frame.
-2. Switch ghi nhận rằng địa chỉ nguồn này có thể được tiếp cận qua cổng nhận vào trong VLAN đó.
-3. Nếu địa chỉ đã tồn tại ở cổng khác, switch cập nhật hoặc xử lý theo cơ chế chống dao động địa chỉ (MAC move/flapping).
-4. Switch tra cứu **MAC đích** trong bảng chuyển tiếp của VLAN.
-5. Tùy kết quả, switch chuyển tiếp, flood hoặc lọc frame.
+1. The switch reads the **source MAC address** and VLAN of the frame.
+2. The switch records that this source address is reachable via the ingress port in that VLAN.
+3. If the address already exists on another port, the switch updates it or applies MAC move/flapping protection mechanisms.
+4. The switch looks up the **destination MAC** in the VLAN's forwarding table.
+5. Depending on the result, the switch forwards, floods, or filters the frame.
 
-Điểm quan trọng: switch học từ **MAC nguồn** của frame nhận được, chứ không cần đợi máy đích gửi dữ liệu trước. Các mục động thường hết hạn sau một khoảng thời gian không hoạt động (*aging time*) để bảng phản ánh topology hiện tại.
+Key point: the switch learns from the **source MAC** of received frames, without waiting for the destination host to send data first. Dynamic entries typically expire after an inactivity period (*aging time*) so the table reflects the current topology.
 
-### 4.2. Quy tắc chuyển tiếp cơ bản
+### 4.2. Basic forwarding rules
 
-| Kết quả tra cứu MAC đích | Hành vi phổ biến |
+| Destination MAC lookup result | Typical behavior |
 | --- | --- |
-| Đã biết, nằm trên cổng khác cổng vào | Chuyển frame ra cổng đã học, theo VLAN tương ứng |
-| Đã biết, nằm ngay cổng vào | Lọc frame, không gửi ngược lại cùng cổng |
-| Chưa biết (unknown unicast) | Flood ra các cổng phù hợp khác trong cùng VLAN |
-| Broadcast | Flood ra các cổng phù hợp khác trong cùng VLAN |
-| Multicast | Theo trạng thái nhóm/cấu hình; có thể flood nếu chưa có thông tin lọc |
+| Known, on a port different from ingress | Forward frame out the learned port, in the corresponding VLAN |
+| Known, on the same ingress port | Filter frame, do not send back out the same port |
+| Unknown (unknown unicast) | Flood out other eligible ports in the same VLAN |
+| Broadcast | Flood out other eligible ports in the same VLAN |
+| Multicast | Based on group state/configuration; may flood if no filtering info exists |
 
-Flood không có nghĩa switch phát frame ra mọi cổng vật lý của toàn bộ thiết bị. VLAN, trạng thái cổng, chính sách bảo mật và cơ chế lọc xác định tập cổng được phép nhận. Cổng vào thường không nhận lại bản sao frame vừa đi vào.
+Flooding does not mean the switch transmits the frame out every physical port on the entire device. VLAN membership, port state, security policies, and filtering mechanisms determine the set of eligible ports. The ingress port typically does not receive a copy of the frame that just entered it.
 
-### 4.3. Ví dụ bảng MAC
+### 4.3. MAC table example
 
-Giả sử một switch có bốn cổng trong VLAN 10:
+Suppose a switch has four ports in VLAN 10:
 
-| VLAN | MAC address | Cổng |
+| VLAN | MAC address | Port |
 | ---: | --- | --- |
 | 10 | `02:00:00:00:00:0A` | Gi1/0/1 |
 | 10 | `02:00:00:00:00:0B` | Gi1/0/2 |
 | 10 | `02:00:00:00:00:0C` | Gi1/0/3 |
 
-Máy A ở cổng 1 gửi frame unicast tới máy B ở cổng 2. Switch học MAC nguồn của A ở cổng 1, tra MAC đích của B và gửi frame ra cổng 2. Máy C ở cổng 3 không cần nhận bản sao frame này.
+Host A on port 1 sends a unicast frame to Host B on port 2. The switch learns Host A's source MAC on port 1, looks up Host B's destination MAC, and sends the frame out port 2. Host C on port 3 does not need to receive a copy of this frame.
 
-Nếu switch chưa biết MAC đích của B, nó flood frame trong VLAN 10 ra các cổng VLAN 10 phù hợp (ví dụ cổng 2 và 3), trừ cổng vào. Khi B trả lời, switch học MAC nguồn của B ở cổng 2; những frame sau tới B có thể được chuyển tiếp trực tiếp.
+If the switch does not yet know Host B's destination MAC, it floods the frame in VLAN 10 out other eligible VLAN 10 ports (e.g., ports 2 and 3), excluding the ingress port. When B replies, the switch learns B's source MAC on port 2; subsequent frames to B can be forwarded directly.
 
 ```mermaid
 flowchart LR
-    A["Máy A<br/>MAC A"] -->|Frame đích B| S["Switch<br/>FDB: A → cổng 1<br/>B → cổng 2"]
-    S -->|Chỉ chuyển ra cổng 2| B["Máy B<br/>MAC B"]
-    S -.->|Không gửi bản sao unicast đã biết| C["Máy C<br/>MAC C"]
+    A["Host A<br/>MAC A"] -->|Frame destined for B| S["Switch<br/>FDB: A → port 1<br/>B → port 2"]
+    S -->|Forward only out port 2| B["Host B<br/>MAC B"]
+    S -.->|Do not send copy of known unicast| C["Host C<br/>MAC C"]
 ```
 
-Sơ đồ giả định switch đã học MAC B. Với unknown unicast, switch sẽ flood ra các cổng phù hợp khác trong VLAN.
+The diagram assumes the switch has already learned MAC B. For unknown unicast, the switch floods out other eligible ports in the VLAN.
 
-### 4.4. Vì sao cần chống vòng lặp lớp 2?
+### 4.4. Why is Layer 2 loop prevention necessary?
 
-Nếu các switch được nối thành vòng lặp mà không có cơ chế kiểm soát, frame broadcast/unknown unicast có thể quay vòng, nhân bản liên tục và làm bảng MAC dao động giữa các cổng. Ethernet frame cơ bản không có TTL giống gói IP để tự giảm số lần chuyển tiếp. Hậu quả có thể là **broadcast storm**, mất ổn định bảng MAC và nghẽn mạng.
+If switches are connected in a loop without control mechanisms, broadcast and unknown unicast frames can circulate, replicate continuously, and cause the MAC table to oscillate between ports. A basic Ethernet frame has no TTL like an IP packet to decrement its hop count. The consequences can be a **broadcast storm**, MAC table instability, and network congestion.
 
-Các mạng bridge thường dùng **Spanning Tree Protocol (STP)** hoặc biến thể như RSTP để phát hiện topology và chặn một số đường dư thừa ở trạng thái forwarding, giữ topology lớp 2 không tạo vòng lặp. Link aggregation và các kiến trúc fabric có cơ chế riêng; cấu hình phải phù hợp thiết bị và thiết kế mạng.
+Bridged networks typically use **Spanning Tree Protocol (STP)** or variants such as RSTP to detect topology and block certain redundant paths from forwarding, keeping the Layer 2 topology loop-free. Link aggregation and fabric architectures have their own mechanisms; configuration must match the devices and network design.
 
-## 5. ARP và Neighbor Discovery: tìm MAC cho địa chỉ IP kế tiếp
+## 5. ARP and Neighbor Discovery: Finding the MAC for the Next-Hop IP
 
-Ứng dụng thường biết địa chỉ IP đích, nhưng Ethernet cần MAC đích để gửi frame. Hệ thống phải tìm địa chỉ lớp liên kết tương ứng với **next hop** (chặng kế tiếp).
+Applications usually know the destination IP address, but Ethernet needs a destination MAC to send the frame. The system must find the link-layer address corresponding to the **next hop**.
 
-### 5.1. ARP trong IPv4
+### 5.1. ARP in IPv4
 
-**Address Resolution Protocol (ARP)** ánh xạ địa chỉ IPv4 sang địa chỉ MAC trên liên kết cục bộ. Nếu máy A muốn gửi IPv4 tới máy B trong cùng subnet mà chưa có ánh xạ, A thường:
+**Address Resolution Protocol (ARP)** maps an IPv4 address to a MAC address on the local link. If Host A wants to send IPv4 traffic to Host B in the same subnet without an existing mapping, A typically:
 
-1. Kiểm tra bảng neighbor/ARP cache để xem đã biết MAC của B chưa.
-2. Nếu chưa biết, gửi ARP Request dưới dạng Ethernet broadcast tới `FF:FF:FF:FF:FF:FF`, hỏi “ai có IPv4 này?”.
-3. Máy có địa chỉ IPv4 được hỏi gửi ARP Reply, thường unicast về MAC của A, cho biết địa chỉ MAC của mình.
-4. A lưu ánh xạ trong cache trong một khoảng thời gian và gửi frame Ethernet unicast tới MAC của B.
+1. Checks the neighbor/ARP cache to see if B's MAC is already known.
+2. If unknown, sends an ARP Request as an Ethernet broadcast to `FF:FF:FF:FF:FF:FF`, asking "who has this IPv4 address?".
+3. The host owning the queried IPv4 address sends an ARP Reply, usually unicast to A's MAC, providing its MAC address.
+4. A stores the mapping in the cache for a period of time and sends unicast Ethernet frames to B's MAC.
 
 ```mermaid
 sequenceDiagram
-    participant A as Máy A
+    participant A as Host A
     participant S as Switch
-    participant B as Máy B
+    participant B as Host B
     A->>S: Ethernet broadcast: ARP Request (Who has IP B?)
-    S->>B: Flood trong VLAN
+    S->>B: Flood in VLAN
     B-->>S: ARP Reply: IP B is at MAC B
-    S-->>A: Frame unicast tới MAC A
-    A->>S: Frame IP: MAC đích B
-    S->>B: Chuyển tiếp theo bảng MAC
+    S-->>A: Unicast frame to MAC A
+    A->>S: IP frame: Dest MAC B
+    S->>B: Forward via MAC table
 ```
 
-ARP chỉ hoạt động trong miền liên kết phù hợp. Router không chuyển tiếp ARP broadcast như một gói IP thông thường. Nếu B ở mạng khác, A cần tìm MAC của **default gateway**, không hỏi MAC của máy B ở xa.
+ARP works only within the appropriate link domain. Routers do not forward ARP broadcasts like ordinary IP packets. If B is on a different network, A needs to find the MAC of the **default gateway**, not query the MAC of the remote host B.
 
-### 5.2. Cùng subnet và khác subnet
+### 5.2. Same subnet vs. different subnet
 
-Giả sử:
+Suppose:
 
-| Thiết bị | IPv4 | MAC |
+| Device | IPv4 | MAC |
 | --- | --- | --- |
-| Máy A | `192.168.10.10/24` | `02:00:00:00:00:0A` |
-| Máy B | `192.168.10.20/24` | `02:00:00:00:00:0B` |
+| Host A | `192.168.10.10/24` | `02:00:00:00:00:0A` |
+| Host B | `192.168.10.20/24` | `02:00:00:00:00:0B` |
 | Gateway | `192.168.10.1/24` | `02:00:00:00:00:01` |
 
-**A gửi tới B cùng subnet:** A xác định IP B nằm trong subnet cục bộ, tìm MAC B qua ARP, rồi gửi frame có MAC nguồn A và MAC đích B. Payload là gói IP có địa chỉ nguồn `192.168.10.10` và đích `192.168.10.20`.
+**A sends to B in the same subnet:** A determines that IP B is in the local subnet, finds B's MAC via ARP, and sends a frame with source MAC A and destination MAC B. The payload is an IP packet with source address `192.168.10.10` and destination `192.168.10.20`.
 
-**A gửi tới máy ở mạng khác**, ví dụ `203.0.113.25`: A so subnet, xác định đích không nằm trực tiếp trên liên kết. A tra route để chọn gateway `192.168.10.1`, tìm MAC gateway qua ARP, rồi gửi frame có MAC đích là MAC gateway. Gói IP bên trong vẫn có địa chỉ đích `203.0.113.25`.
+**A sends to a host on another network**, for example `203.0.113.25`: A compares subnets and determines the destination is not directly on the link. A checks the route to select gateway `192.168.10.1`, finds the gateway's MAC via ARP, and sends a frame whose destination MAC is the gateway's MAC. The encapsulated IP packet still carries destination address `203.0.113.25`.
 
 ```text
-Đích IP cùng LAN:
+IP destination on same LAN:
   Ethernet: MAC A  → MAC B
   IP:       IP A   → IP B
 
-Đích IP ở mạng xa:
+IP destination on remote network:
   Ethernet: MAC A  → MAC Gateway
-  IP:       IP A   → IP ở xa
+  IP:       IP A   → Remote IP
 ```
 
-Đây là một phân biệt cốt lõi: **địa chỉ MAC đích là next hop trên liên kết hiện tại**, còn địa chỉ IP đích thường là host cuối cùng mà ứng dụng muốn liên lạc.
+This is a core distinction: **the destination MAC address is the next hop on the current link**, while the destination IP address is typically the final host the application wants to communicate with.
 
-### 5.3. IPv6 dùng Neighbor Discovery, không dùng ARP
+### 5.3. IPv6 uses Neighbor Discovery, not ARP
 
-IPv6 không dùng ARP. **Neighbor Discovery Protocol (NDP)** là một phần của ICMPv6, dùng Neighbor Solicitation và Neighbor Advertisement để tìm địa chỉ lớp liên kết của neighbor, kiểm tra khả năng tiếp cận và hỗ trợ các chức năng như Router Advertisement.
+IPv6 does not use ARP. **Neighbor Discovery Protocol (NDP)** is part of ICMPv6 and uses Neighbor Solicitation and Neighbor Advertisement to discover a neighbor's link-layer address, verify reachability, and support functions such as Router Advertisement.
 
-Neighbor Solicitation thường dùng địa chỉ multicast IPv6 solicited-node tương ứng và ánh xạ tới địa chỉ multicast Ethernet, thay vì phát broadcast Ethernet tới mọi thiết bị. NDP có nhiều chức năng hơn ánh xạ IPv4–MAC; không nên gọi nó là “ARP của IPv6” mà bỏ qua các vai trò khác.
+Neighbor Solicitation typically uses the corresponding IPv6 solicited-node multicast address mapped to an Ethernet multicast address, rather than broadcasting an Ethernet frame to every device. NDP has more functions than IPv4-to-MAC mapping; it should not be dismissed merely as "IPv6's ARP" while overlooking its other roles.
 
-### 5.4. Bảng neighbor và thời hạn cache
+### 5.4. Neighbor table and cache expiration
 
-Hệ điều hành giữ các ánh xạ IP–MAC trong **neighbor cache**. Mục có thể chuyển qua trạng thái reachable, stale, delay, probe hoặc failed tùy ngăn xếp và hệ điều hành. Khi một mục hết hạn hoặc cần xác minh, hệ thống có thể phát yêu cầu phân giải lại.
+The operating system keeps IP–MAC mappings in a **neighbor cache**. Entries can transition through states such as reachable, stale, delay, probe, or failed depending on the network stack and operating system. When an entry expires or needs verification, the system can send a re-resolution request.
 
-ARP/ND giúp tránh phát broadcast/solicitation cho mọi gói tin. Tuy nhiên, thông tin cache cũ, cấu hình sai hoặc thiết bị thay MAC có thể khiến lưu lượng đi sai hướng cho tới khi neighbor được cập nhật.
+ARP/ND avoids sending broadcasts/solicitations for every packet. However, stale cache entries, misconfiguration, or a device changing its MAC can cause traffic to be misdirected until the neighbor entry is updated.
 
-## 6. VLAN: chia nhỏ miền lớp 2
+## 6. VLANs: Partitioning Layer 2 Domains
 
-**Virtual LAN (VLAN)** cho phép chia một hạ tầng switch vật lý thành nhiều miền lớp 2 logic. Các thiết bị thuộc VLAN khác nhau thường không nhận broadcast của nhau và không thể trao đổi frame lớp 2 trực tiếp nếu không có một cơ chế kết nối lớp 3 hoặc bridge được cấu hình rõ ràng.
+A **Virtual LAN (VLAN)** allows a physical switch infrastructure to be divided into multiple logical Layer 2 domains. Devices in different VLANs typically do not receive each other's broadcasts and cannot exchange Layer 2 frames directly without a Layer 3 routing mechanism or an explicitly configured bridge.
 
-Ví dụ:
+Example:
 
-| VLAN | Mục đích | Subnet ví dụ |
+| VLAN | Purpose | Example subnet |
 | ---: | --- | --- |
-| 10 | Nhân viên | `192.168.10.0/24` |
-| 20 | Máy chủ | `192.168.20.0/24` |
-| 30 | Khách | `192.168.30.0/24` |
+| 10 | Employees | `192.168.10.0/24` |
+| 20 | Servers | `192.168.20.0/24` |
+| 30 | Guests | `192.168.30.0/24` |
 
-Các VLAN có thể cùng đi qua một switch vật lý nhưng có bảng chuyển tiếp và miền broadcast logic tách biệt. Để VLAN 10 liên lạc với VLAN 20, thường cần **router hoặc switch lớp 3** định tuyến giữa các subnet; chính sách firewall/ACL có thể giới hạn luồng được phép.
+VLANs can traverse the same physical switch while maintaining separate forwarding tables and logical broadcast domains. For VLAN 10 to communicate with VLAN 20, a **router or Layer 3 switch** is typically needed to route between subnets; firewall/ACL policies can restrict permitted flows.
 
-### 6.1. Access port và trunk port
+### 6.1. Access ports and trunk ports
 
-- **Access port:** thường được cấu hình thuộc một VLAN; frame từ thiết bị đầu cuối thường được gửi/nhận không gắn thẻ 802.1Q trên cổng này.
-- **Trunk port:** mang lưu lượng của nhiều VLAN giữa các switch, switch và router hoặc switch và máy chủ; frame thường mang thẻ VLAN 802.1Q để nhận diện VLAN.
+- **Access port:** typically configured to belong to a single VLAN; frames to/from the endpoint are usually sent/received without an 802.1Q tag on this port.
+- **Trunk port:** carries traffic for multiple VLANs between switches, switches and routers, or switches and hosts; frames usually carry an 802.1Q VLAN tag to identify the VLAN.
 
-Đây là cách dùng phổ biến; một số nền tảng có cấu hình native VLAN hoặc giao thức trunk riêng. Không nên mặc định mọi trunk đều mang mọi VLAN: danh sách VLAN được phép, VLAN native và chính sách tagging phụ thuộc cấu hình.
+This is the common usage; some platforms have native VLAN settings or proprietary trunk protocols. Do not assume every trunk carries every VLAN: the allowed VLAN list, native VLAN, and tagging policy depend on configuration.
 
-### 6.2. Thẻ 802.1Q
+### 6.2. The 802.1Q tag
 
-Thẻ IEEE 802.1Q dài **4 byte**, được chèn sau MAC nguồn và trước trường EtherType ban đầu:
+The IEEE 802.1Q tag is **4 bytes** long, inserted after the source MAC and before the original EtherType field:
 
 ```text
 Destination MAC | Source MAC | 802.1Q tag | EtherType | Payload | FCS
      6 B        |    6 B     |    4 B     |   2 B     |   ...   | 4 B
 ```
 
-Thẻ gồm TPID (thường `0x8100`) và TCI (Tag Control Information). TCI có các trường:
+The tag consists of TPID (commonly `0x8100`) and TCI (Tag Control Information). TCI contains the following fields:
 
-| Thành phần | Số bit | Ý nghĩa |
+| Component | Bits | Meaning |
 | --- | ---: | --- |
-| PCP | 3 | Priority Code Point, hỗ trợ phân loại ưu tiên dịch vụ |
-| DEI | 1 | Drop Eligible Indicator, chỉ báo khả năng bị loại khi nghẽn |
+| PCP | 3 | Priority Code Point, supports service priority classification |
+| DEI | 1 | Drop Eligible Indicator, indicates drop eligibility during congestion |
 | VID | 12 | VLAN Identifier |
 
-VLAN ID 1–4094 là các giá trị VLAN thông thường có thể gán; VID 0 được dùng cho frame chỉ mang thông tin ưu tiên (priority-tagged), còn 4095 được dành riêng. Quy tắc cấu hình và cách xử lý VLAN 1 phụ thuộc nền tảng; không nên giả định VLAN 1 luôn là VLAN native hoặc luôn an toàn.
+VLAN IDs 1–4094 are normal assignable VLAN values; VID 0 is used for priority-tagged frames, and 4095 is reserved. Configuration rules and handling of VLAN 1 depend on the platform; do not assume VLAN 1 is always the native VLAN or always safe.
 
-VLAN giúp chia miền broadcast và tổ chức mạng, nhưng **không tự thay thế firewall hay xác thực**. Cấu hình trunk/access sai, native VLAN không nhất quán hoặc cho phép VLAN không cần thiết có thể tạo đường truy cập ngoài dự kiến.
+VLANs help divide broadcast domains and organize networks, but they **do not replace a firewall or authentication by themselves**. Misconfigured trunk/access ports, inconsistent native VLANs, or allowing unnecessary VLANs can create unintended access paths.
 
-## 7. Hub, switch và miền va chạm
+## 7. Hubs, Switches, and Collision Domains
 
-**Hub Ethernet** là thiết bị lớp vật lý: tín hiệu nhận ở một cổng được lặp ra các cổng khác, các máy cùng chia sẻ môi trường truyền. **Switch** là bridge lớp 2: nó nhận frame, học địa chỉ MAC và chuyển tiếp theo bảng.
+An **Ethernet hub** is a physical-layer device: signals received on one port are repeated to all other ports, and hosts share the transmission medium. A **switch** is a Layer 2 bridge: it receives frames, learns MAC addresses, and forwards based on a table.
 
-| Đặc điểm | Hub | Switch |
+| Characteristic | Hub | Switch |
 | --- | --- | --- |
-| Lớp hoạt động chính | Lớp 1 | Lớp 2 (switch lớp 3 còn có chức năng định tuyến) |
-| Quyết định chuyển tiếp | Lặp tín hiệu | Dựa vào MAC/VLAN và bảng chuyển tiếp |
-| Collision domain | Các cổng cùng môi trường chia sẻ | Mỗi cổng Ethernet point-to-point là một collision domain riêng trong mô hình Ethernet truyền thống |
-| Full duplex | Không | Phổ biến trên liên kết hiện đại |
-| Hiệu năng và cách ly lưu lượng | Không lọc frame theo MAC | Chỉ gửi unicast đã biết tới cổng đích; broadcast/flood theo VLAN |
+| Primary operating layer | Layer 1 | Layer 2 (Layer 3 switches also perform routing) |
+| Forwarding decision | Repeats signal | Based on MAC/VLAN and forwarding table |
+| Collision domain | Ports share the same medium | Each point-to-point Ethernet port is its own collision domain in traditional Ethernet models |
+| Full duplex | No | Standard on modern links |
+| Performance and traffic isolation | Does not filter frames by MAC | Sends known unicast only to destination port; broadcast/flood scoped to VLAN |
 
-**CSMA/CD** (Carrier Sense Multiple Access with Collision Detection) là cơ chế truy nhập và phát hiện va chạm của Ethernet half-duplex dùng môi trường chia sẻ. Ethernet switched full-duplex hiện đại không dùng CSMA/CD cho truyền dữ liệu bình thường vì hai đầu có đường gửi/nhận riêng. Nếu một liên kết hiện đại bị ép sai chế độ duplex, lỗi cấu hình có thể gây hiệu năng thấp và lỗi truyền.
+**CSMA/CD** (Carrier Sense Multiple Access with Collision Detection) is the medium-access and collision-detection mechanism for half-duplex shared-medium Ethernet. Modern full-duplex switched Ethernet does not use CSMA/CD for normal data transmission because both ends have separate transmit/receive paths. If a modern link is forced into a mismatched duplex mode, misconfiguration can cause poor performance and transmission errors.
 
-## 8. Theo dấu một frame trong mạng LAN
+## 8. Tracing a Frame in a LAN
 
-Giả sử máy A và B cùng VLAN 10, cùng subnet IPv4. A chưa biết MAC B. Một trình tự điển hình:
+Suppose Host A and Host B are in VLAN 10 and the same IPv4 subnet. A does not yet know B's MAC. A typical sequence:
 
-1. A xác định IP B thuộc subnet trực tiếp, tra neighbor cache và không tìm thấy ánh xạ.
-2. A tạo ARP Request trong Ethernet broadcast. Switch nhận frame, học MAC nguồn A ở cổng vào và flood broadcast trong VLAN 10.
-3. B nhận ARP Request và gửi ARP Reply unicast. Switch học MAC nguồn B và chuyển reply tới A nếu đã biết cổng A.
-4. A lưu ánh xạ IP B → MAC B, tạo gói IP, đóng trong Ethernet frame có MAC đích B.
-5. Switch tra bảng MAC, chuyển frame tới cổng B. NIC B nhận frame, kiểm tra FCS và chuyển payload lên ngăn xếp IP.
-6. IP trên B xử lý gói và chuyển dữ liệu tới TCP/UDP hoặc giao thức phù hợp.
+1. A determines IP B belongs to the directly connected subnet, checks the neighbor cache, and finds no mapping.
+2. A creates an ARP Request in an Ethernet broadcast. The switch receives the frame, learns A's source MAC on the ingress port, and floods the broadcast in VLAN 10.
+3. B receives the ARP Request and sends a unicast ARP Reply. The switch learns B's source MAC and forwards the reply to A if A's port is known.
+4. A caches the mapping IP B → MAC B, creates the IP packet, and encapsulates it in an Ethernet frame with destination MAC B.
+5. The switch looks up the MAC table and forwards the frame to B's port. B's NIC receives the frame, checks the FCS, and passes the payload up to the IP stack.
+6. IP on B processes the packet and hands the data to TCP/UDP or the appropriate protocol.
 
 ```mermaid
 sequenceDiagram
     participant A as Host A / NIC A
     participant S as Switch VLAN 10
     participant B as Host B / NIC B
-    A->>S: ARP Request, MAC đích FF:FF:FF:FF:FF:FF
-    Note over S: Học MAC A tại cổng A
-    S->>B: Flood broadcast trong VLAN 10
-    B-->>S: ARP Reply unicast tới MAC A
-    Note over S: Học MAC B tại cổng B
-    S-->>A: Chuyển reply tới cổng A
+    A->>S: ARP Request, Dest MAC FF:FF:FF:FF:FF:FF
+    Note over S: Learn MAC A on port A
+    S->>B: Flood broadcast in VLAN 10
+    B-->>S: Unicast ARP Reply to MAC A
+    Note over S: Learn MAC B on port B
+    S-->>A: Forward reply to port A
     A->>S: Ethernet unicast: MAC A → MAC B
-    S->>B: Chuyển theo bảng MAC
+    S->>B: Forward via MAC table
 ```
 
-Nếu A gửi tới IP ngoài subnet, bước ARP sẽ tìm MAC của gateway. Sau khi router nhận frame, router tra bảng định tuyến, giảm TTL/Hop Limit theo giao thức IP, cập nhật các trường cần thiết và đóng gói gói IP vào frame của liên kết tiếp theo.
+If A sends to an IP outside the subnet, the ARP step resolves the gateway's MAC. After receiving the frame, the router checks its routing table, decrements TTL/Hop Limit according to the IP protocol, updates necessary fields, and encapsulates the IP packet into a frame for the next link.
 
-## 9. Quan sát Ethernet trên Linux
+## 9. Observing Ethernet on Linux
 
-Các lệnh sau minh họa cách **quan sát trạng thái** mạng trên Linux. Tên giao diện và quyền truy cập thay đổi theo máy; một số lệnh cần gói công cụ hoặc quyền quản trị.
+The following commands illustrate how to **observe network state** on Linux. Interface names and permissions vary by machine; some commands require additional tool packages or administrative privileges.
 
 ```bash
-# Xem địa chỉ MAC, trạng thái và MTU của giao diện
+# View MAC addresses, state, and MTU of interfaces
 ip link show
 
-# Xem địa chỉ IP và trạng thái giao diện
+# View IP addresses and interface state
 ip addr show
 
-# Xem neighbor cache (IPv4/IPv6)
+# View neighbor cache (IPv4/IPv6)
 ip neigh show
 
-# Xem bảng chuyển tiếp bridge/FDB trên máy Linux có bridge
+# View bridge forwarding table / FDB on a Linux machine with a bridge
 bridge fdb show
 
-# Bắt gói và hiển thị header Ethernet
+# Capture packets and display Ethernet headers
 sudo tcpdump -i eth0 -e -nn
 ```
 
-Giải thích:
+Explanation:
 
-- `ip link show` thường hiển thị MAC (`link/ether`), MTU và trạng thái link.
-- `ip neigh show` hiển thị ánh xạ neighbor IP–MAC cùng trạng thái cache trên máy.
-- `bridge fdb show` hiển thị forwarding database của bridge Linux; nó không phải lệnh truy vấn trực tiếp mọi switch vật lý trên mạng.
-- `tcpdump -e` yêu cầu hiển thị header lớp liên kết khi giao diện/capture hỗ trợ. Thay `eth0` bằng tên giao diện thực tế.
+- `ip link show` typically displays the MAC (`link/ether`), MTU, and link state.
+- `ip neigh show` displays IP–MAC neighbor mappings along with cache state on the host.
+- `bridge fdb show` displays the forwarding database of a Linux bridge; it does not directly query every physical switch on the network.
+- `tcpdump -e` requests displaying the link-layer header when supported by the interface/capture. Replace `eth0` with the actual interface name.
 
-Capture trên máy gửi/nhận có thể không giống từng bit trên dây vì NIC và kernel thực hiện offload (ví dụ checksum, segmentation hoặc VLAN). Một số card không đưa FCS tới hệ điều hành. Muốn phân tích chính xác trên đường truyền, có thể cần port mirror/SPAN hoặc network TAP và công cụ bắt gói phù hợp.
+Captures on the sending/receiving host may not match every bit on the wire due to NIC and kernel offloading (e.g., checksum, segmentation, or VLAN offload). Some cards do not pass the FCS to the operating system. For exact on-the-wire analysis, port mirroring/SPAN or a network TAP with an appropriate capture tool may be required.
 
-## 10. Sự cố thường gặp và cách suy luận
+## 10. Common Issues and Reasoning
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra theo lớp |
+| Symptom | Possible cause | Layer-by-layer checks |
 | --- | --- | --- |
-| Máy cùng subnet không liên lạc được | Sai VLAN, sai subnet/mask, ARP không phản hồi, cổng down | Kiểm tra link/MTU, IP route, `ip neigh`, VLAN và MAC table |
-| Máy nhận được ARP nhưng không nhận dữ liệu unicast | Bảng MAC sai/stale, MAC move, cổng bị chặn hoặc NIC lỗi | Xem FDB, trạng thái cổng, log switch và capture hai đầu |
-| Broadcast tăng đột biến | Vòng lặp lớp 2, broadcast storm, thiết bị phát bất thường | Kiểm tra STP, topology, counter broadcast và VLAN |
-| Một số frame bị mất khi tải lớn | Duplex/negotiation, lỗi vật lý, buffer/queue, MTU không đồng nhất | Xem error/drop counter, tốc độ link, MTU và driver/NIC |
-| Chỉ liên lạc được trong VLAN, không qua VLAN khác | Chưa có routing, route/gateway sai, ACL/firewall chặn | Kiểm tra gateway, bảng định tuyến và chính sách lớp 3/4 |
-| Gateway MAC thay đổi bất thường | HA gateway, cấu hình thay đổi hoặc ARP spoofing | Đối chiếu thiết kế gateway, neighbor table và log bảo mật |
+| Hosts in same subnet cannot communicate | Wrong VLAN, wrong subnet/mask, ARP unanswered, port down | Check link/MTU, IP route, `ip neigh`, VLAN, and MAC table |
+| Host receives ARP but not unicast data | Stale/wrong MAC table, MAC move, blocked port, or faulty NIC | Inspect FDB, port state, switch logs, and captures at both ends |
+| Sudden spike in broadcast traffic | Layer 2 loop, broadcast storm, malfunctioning device | Check STP, topology, broadcast counters, and VLAN |
+| Some frames lost under heavy load | Duplex/negotiation mismatch, physical errors, buffer/queue drops, MTU mismatch | Check error/drop counters, link speed, MTU, and driver/NIC |
+| Communication works within VLAN, fails across VLANs | Missing routing, wrong route/gateway, ACL/firewall blocking | Check gateway, routing table, and Layer 3/4 policies |
+| Gateway MAC changes unexpectedly | HA gateway, config change, or ARP spoofing | Cross-check gateway design, neighbor table, and security logs |
 
-### 10.1. ARP spoofing và giới hạn tin cậy của MAC
+### 10.1. ARP spoofing and trust limits of MAC addresses
 
-Trong IPv4, ARP không có cơ chế xác thực nguồn gốc mạnh theo mặc định. Một thiết bị độc hại trong cùng miền lớp 2 có thể gửi ARP Reply giả, khiến máy khác lưu ánh xạ IP gateway sang MAC của kẻ tấn công. Đây là cơ sở của một số kiểu **ARP spoofing/poisoning** và tấn công trung gian.
+In IPv4, ARP lacks strong built-in origin authentication by default. A malicious device in the same Layer 2 domain can send forged ARP Replies, causing other hosts to cache a mapping from the gateway IP to the attacker's MAC. This is the basis for certain types of **ARP spoofing/poisoning** and man-in-the-middle attacks.
 
-Các biện pháp phòng vệ tùy môi trường có thể gồm:
+Defenses depending on the environment may include:
 
-- DHCP snooping kết hợp Dynamic ARP Inspection trên switch hỗ trợ, với cấu hình trust/untrust chính xác.
-- Phân đoạn VLAN và giới hạn thiết bị được phép kết nối.
-- Bảo vệ cổng truy cập, kiểm soát danh tính bằng 802.1X khi phù hợp.
-- Dùng mã hóa và xác thực ở các lớp cao hơn (TLS, SSH, IPsec tùy nhu cầu); không coi MAC là cơ chế xác thực người dùng.
+- DHCP snooping combined with Dynamic ARP Inspection on supporting switches, with properly configured trust/untrust ports.
+- VLAN segmentation and restricting permitted connected devices.
+- Access port security and identity control using 802.1X where appropriate.
+- Encryption and authentication at higher layers (TLS, SSH, IPsec as needed); never treat MAC as a user authentication mechanism.
 
-IPv6 NDP cũng có các rủi ro giả mạo thông điệp neighbor/router advertisement; các cơ chế như RA Guard và SEND có phạm vi áp dụng, yêu cầu triển khai riêng. Không có một cấu hình duy nhất thay thế việc thiết kế ranh giới tin cậy và giám sát mạng.
+IPv6 NDP also carries spoofing risks for neighbor/router advertisement messages; mechanisms like RA Guard and SEND have specific applicability and deployment requirements. No single setting replaces proper trust-boundary design and network monitoring.
 
-### 10.2. MTU không khớp
+### 10.2. MTU mismatch
 
-MTU quy định kích thước payload lớp liên kết tối đa mà giao diện chấp nhận theo cấu hình. Nếu một chặng có MTU thấp hơn các chặng khác, gói IP lớn có thể cần phân mảnh (IPv4 trong điều kiện phù hợp), bị loại và phụ thuộc Path MTU Discovery, hoặc gặp lỗi nếu ICMP cần thiết bị chặn. Jumbo frame chỉ hoạt động ổn định khi các thiết bị trên đường đi hỗ trợ kích thước tương ứng.
+MTU specifies the maximum link-layer payload size an interface accepts as configured. If one hop has a lower MTU than others, large IP packets may require fragmentation (for IPv4 under suitable conditions), be dropped depending on Path MTU Discovery, or fail if required ICMP messages are blocked. Jumbo frames work reliably only when all devices along the path support the corresponding size.
 
-Ethernet frame có header và FCS ngoài payload IP. Vì thế, **MTU IP 1.500 byte không có nghĩa toàn bộ frame trên dây chỉ dài 1.500 byte**; frame Ethernet chuẩn không VLAN với payload 1.500 byte dài 1.518 byte nếu tính cả FCS.
+An Ethernet frame carries headers and FCS in addition to the IP payload. Therefore, **an IP MTU of 1,500 bytes does not mean the entire frame on the wire is only 1,500 bytes long**; a standard untagged Ethernet frame with a 1,500-byte payload is 1,518 bytes including FCS.
 
-## 11. Phân biệt MAC, IP và cổng giao vận
+## 11. Distinguishing MAC, IP, and Transport Ports
 
-Ba loại định danh này thường xuất hiện cùng nhau nhưng có phạm vi và vai trò khác nhau:
+These three identifiers often appear together but have different scopes and roles:
 
-| Thuộc tính | MAC address | IP address | TCP/UDP port |
+| Attribute | MAC address | IP address | TCP/UDP port |
 | --- | --- | --- | --- |
-| Lớp | Liên kết (L2) | Mạng (L3) | Giao vận (L4) |
-| Định danh | Giao diện/đích trên liên kết | Host hoặc giao diện logic trong mạng IP | Endpoint ứng dụng/dịch vụ trên host |
-| Phạm vi chuyển tiếp | Liên kết/VLAN hiện tại | Có thể định tuyến qua nhiều mạng | Được xử lý sau khi gói IP tới host |
-| Ví dụ | `02:00:00:00:00:0A` | `192.168.10.10` | TCP `443` |
-| Thay đổi khi qua router? | Header Ethernet được tạo lại theo chặng | Thường giữ nguyên đầu-cuối, ngoại trừ NAT/proxy hoặc cơ chế khác | Thường giữ nguyên đầu-cuối qua router, trừ proxy/NAT có chỉnh sửa |
+| Layer | Link (L2) | Network (L3) | Transport (L4) |
+| Identifies | Interface/destination on the link | Host or logical interface in an IP network | Application/service endpoint on a host |
+| Forwarding scope | Current link/VLAN | Routable across multiple networks | Processed after IP packet reaches host |
+| Example | `02:00:00:00:00:0A` | `192.168.10.10` | TCP `443` |
+| Changes across routers? | Ethernet header is recreated per hop | Usually preserved end-to-end, except NAT/proxy or other mechanisms | Usually preserved end-to-end across routers, unless modified by proxy/NAT |
 
-Một yêu cầu HTTPS có thể dùng TCP port 443, IP đích của máy chủ và MAC đích của gateway ở chặng đầu nếu máy chủ nằm ngoài LAN. Ba thông tin trả lời ba câu hỏi khác nhau: ứng dụng/dịch vụ nào, đích IP nào, và frame cần tới giao diện next hop nào.
+An HTTPS request might use TCP port 443, the server's destination IP, and the gateway's destination MAC on the first hop if the server is outside the LAN. The three pieces of information answer three distinct questions: which application/service, which IP destination, and which next-hop interface the frame must reach.
 
-## 12. Những nhầm lẫn phổ biến
+## 12. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common misconception | Accurate understanding |
 | --- | --- |
-| “Switch gửi mọi frame tới mọi cổng.” | Unicast đã biết được chuyển tới cổng đích; broadcast/unknown unicast và một số multicast được flood theo VLAN/chính sách. |
-| “MAC address là danh tính cố định của máy.” | MAC có thể thay đổi hoặc ngẫu nhiên hóa; nó không phải thông tin xác thực. |
-| “Router chuyển nguyên frame Ethernet qua mạng.” | Router xử lý gói lớp 3 và đóng gói lại bằng header lớp liên kết của chặng ra. |
-| “ARP tìm MAC của IP bất kỳ trên Internet.” | ARP chỉ phân giải trong liên kết cục bộ; với IP ngoài subnet, host thường tìm MAC của gateway. |
-| “Mọi Ethernet frame đều mang IP.” | Frame có thể mang ARP hoặc giao thức khác. |
-| “FCS chống giả mạo frame.” | FCS/CRC phát hiện lỗi truyền, không xác thực nguồn gửi hay bảo vệ chống sửa đổi có chủ ý. |
-| “VLAN là một subnet.” | VLAN là miền lớp 2; thiết kế thường ghép một VLAN với một subnet, nhưng hai khái niệm không đồng nhất. |
-| “MTU 1.500 nghĩa là frame dài tối đa 1.500 byte.” | 1.500 byte thường là payload MTU; frame Ethernet chuẩn không VLAN có thể dài 1.518 byte khi tính FCS. |
-| “Ethernet full-duplex hiện đại vẫn chạy CSMA/CD.” | CSMA/CD thuộc Ethernet half-duplex dùng môi trường chia sẻ; switched full-duplex không dùng cơ chế này. |
+| "Switches send every frame to every port." | Known unicast is forwarded to the destination port; broadcast/unknown unicast and some multicast are flooded per VLAN/policy. |
+| "A MAC address is a fixed machine identity." | MAC addresses can be changed or randomized; they are not authentication credentials. |
+| "Routers forward the original Ethernet frame across networks." | Routers process the Layer 3 packet and re-encapsulate it with a link-layer header for the outgoing hop. |
+| "ARP finds the MAC of any IP on the Internet." | ARP resolves only on the local link; for out-of-subnet IPs, hosts typically resolve the gateway's MAC. |
+| "Every Ethernet frame carries IP." | Frames can carry ARP or other protocols. |
+| "FCS prevents frame spoofing." | FCS/CRC detects transmission errors; it does not authenticate the sender or protect against intentional modification. |
+| "A VLAN is a subnet." | A VLAN is a Layer 2 domain; designs often pair one VLAN with one subnet, but the two concepts are not identical. |
+| "An MTU of 1,500 means the maximum frame length is 1,500 bytes." | 1,500 bytes is typically the payload MTU; a standard untagged Ethernet frame can be 1,518 bytes including FCS. |
+| "Modern full-duplex Ethernet still runs CSMA/CD." | CSMA/CD belongs to shared-medium half-duplex Ethernet; switched full-duplex does not use this mechanism. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Máy A gửi IP tới máy B trong cùng subnet. MAC đích trong frame là MAC của ai?
+**Question 1.** Host A sends IP traffic to Host B in the same subnet. Whose MAC is in the frame's destination MAC field?
 
-**Trả lời:** MAC của giao diện B trên liên kết cục bộ. Nếu A chưa biết ánh xạ IP B–MAC B, A dùng ARP trong IPv4 hoặc Neighbor Discovery trong IPv6 để tìm.
+**Answer:** The MAC of B's interface on the local link. If A does not yet know the IP B–MAC B mapping, A uses ARP in IPv4 or Neighbor Discovery in IPv6 to find it.
 
-**Câu 2.** Máy A gửi tới một máy ở subnet khác. Frame đầu tiên có MAC đích là MAC của máy ở xa hay gateway?
+**Question 2.** Host A sends to a host on a different subnet. Is the first frame's destination MAC the remote host's MAC or the gateway's MAC?
 
-**Trả lời:** Thông thường là MAC của default gateway/next hop trên LAN. Địa chỉ IP đích vẫn là địa chỉ của máy ở xa.
+**Answer:** Typically the MAC of the default gateway/next hop on the LAN. The destination IP address remains that of the remote host.
 
-**Câu 3.** Switch chưa học MAC đích của một frame unicast. Nó làm gì?
+**Question 3.** A switch has not yet learned the destination MAC of a unicast frame. What does it do?
 
-**Trả lời:** Thực hiện unknown-unicast flooding tới các cổng phù hợp khác trong cùng VLAN, ngoại trừ cổng nhận vào. Khi thấy frame trả lời, switch có thể học MAC nguồn của máy đích.
+**Answer:** Performs unknown-unicast flooding out other eligible ports in the same VLAN, excluding the ingress port. When it sees a reply frame, the switch can learn the destination host's source MAC.
 
-**Câu 4.** Tại sao một switch cần STP hoặc cơ chế chống loop?
+**Question 4.** Why does a switch need STP or a loop-prevention mechanism?
 
-**Trả lời:** Frame Ethernet cơ bản không có TTL. Vòng lặp lớp 2 có thể khiến broadcast và unknown unicast quay vòng, nhân bản và gây broadcast storm, đồng thời làm bảng MAC dao động.
+**Answer:** Basic Ethernet frames have no TTL. A Layer 2 loop can cause broadcast and unknown unicast frames to circulate and replicate into a broadcast storm while causing the MAC table to oscillate.
 
-**Câu 5.** Frame Ethernet chuẩn mang payload 1.500 byte có kích thước bao nhiêu khi tính FCS nhưng không tính preamble/SFD?
+**Question 5.** How large is a standard Ethernet frame carrying a 1,500-byte payload when including the FCS but excluding preamble/SFD?
 
-**Trả lời:** 1.518 byte: 14 byte header + 1.500 byte payload + 4 byte FCS. Nếu có thẻ 802.1Q thì thêm 4 byte.
+**Answer:** 1,518 bytes: 14-byte header + 1,500-byte payload + 4-byte FCS. With an 802.1Q tag, add 4 bytes.
 
-**Câu 6.** Có thể dùng MAC address để xác minh chắc chắn danh tính một máy không?
+**Question 6.** Can a MAC address be used to reliably verify a machine's identity?
 
-**Trả lời:** Không. MAC có thể được thay đổi hoặc giả mạo; cần cơ chế xác thực và bảo vệ ở lớp phù hợp.
+**Answer:** No. MAC addresses can be modified or spoofed; authentication and protection mechanisms at an appropriate layer are required.
 
-## Ghi nhớ
+## Key Takeaways
 
-Ethernet chuyển dữ liệu trong LAN bằng **frame**. Header chứa **MAC đích**, **MAC nguồn** và **EtherType/Length**; payload mang IP, ARP hoặc giao thức khác; FCS hỗ trợ phát hiện lỗi truyền. MAC là địa chỉ lớp liên kết 48 bit thông dụng, có các kiểu unicast, multicast và broadcast.
+Ethernet delivers data within a LAN using **frames**. The header contains **Destination MAC**, **Source MAC**, and **EtherType/Length**; the payload carries IP, ARP, or other protocols; the FCS supports transmission error detection. A MAC address is a standard 48-bit link-layer address with unicast, multicast, and broadcast types.
 
-Switch học vị trí MAC nguồn theo cổng/VLAN, tra MAC đích để chuyển tiếp unicast đã biết, lọc frame không cần gửi lại cổng vào và flood broadcast/unknown unicast trong phạm vi VLAN phù hợp. ARP phân giải IPv4 sang MAC trong LAN; IPv6 dùng Neighbor Discovery. Khi đích IP nằm ngoài subnet, host gửi frame tới MAC của gateway, rồi router định tuyến gói IP sang chặng tiếp theo.
+Switches learn source MAC locations by port/VLAN, look up destination MACs to forward known unicast, filter frames that do not need to go back out the ingress port, and flood broadcast/unknown unicast within the appropriate VLAN scope. ARP resolves IPv4 to MAC within a LAN; IPv6 uses Neighbor Discovery. When the IP destination is outside the subnet, the host sends the frame to the gateway's MAC, and the router forwards the IP packet to the next hop.
 
-Những phân biệt này là nền tảng để học định tuyến IP, DNS, TCP/UDP, bảo mật mạng, ảo hóa mạng và hệ phân tán. Khi xử lý sự cố, hãy xác định rõ đang quan sát **frame Ethernet, gói IP hay kết nối ứng dụng**, và kiểm tra đúng lớp cùng đúng miền VLAN trước khi kết luận.
+These distinctions form the foundation for learning IP routing, DNS, TCP/UDP, network security, network virtualization, and distributed systems. When troubleshooting, identify clearly whether you are observing an **Ethernet frame, an IP packet, or an application connection**, and inspect the right layer and the right VLAN domain before drawing conclusions.

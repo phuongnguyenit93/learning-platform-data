@@ -1,341 +1,341 @@
-# Chọn ca kiểm thử theo lớp tương đương và giá trị biên
+# Selecting Test Cases with Equivalence Partitioning and Boundary Value Analysis
 
-Một chương trình có thể nhận hàng triệu, hàng tỷ hoặc gần như vô hạn đầu vào. Việc thử tất cả thường không khả thi; chọn ngẫu nhiên vài đầu vào lại dễ bỏ sót lỗi. Hai kỹ thuật **phân hoạch lớp tương đương** (*equivalence partitioning*, EP) và **phân tích giá trị biên** (*boundary value analysis*, BVA) giúp lựa chọn ca kiểm thử từ yêu cầu một cách có hệ thống: chia không gian dữ liệu thành các nhóm có ý nghĩa và tập trung vào nơi quy tắc thay đổi.
+A program can receive millions, billions, or nearly infinite inputs. Testing everything is usually infeasible; picking a few inputs at random easily misses bugs. Two techniques—**equivalence partitioning (EP)** and **boundary value analysis (BVA)**—help systematically select test cases from requirements: dividing the data space into meaningful groups and focusing on where rules change.
 
-Bài thuộc chương **Kiểm thử và gỡ lỗi** của **COMPUTER_SCIENCE_FUNDAMENTALS**, nằm trong chương trình xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp. Kỹ thuật sẽ được liên hệ với dữ liệu nhận qua giao diện, API mạng, cơ sở dữ liệu và các quy tắc xử lý thực tế.
+This lesson belongs to the **Testing and Debugging** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, part of a curriculum building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity. The techniques connect to data received via UIs, network APIs, databases, and practical business rules.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt lớp tương đương hợp lệ, không hợp lệ và các lớp theo hành vi nghiệp vụ.
-- Xác định điểm ngay dưới, đúng tại và ngay trên từng ngưỡng quan trọng.
-- Chọn ca kiểm thử kết hợp EP và BVA, ghi đầu vào, kết quả mong đợi và mục đích kiểm tra.
-- Xử lý kiểu số, chuỗi, ngày giờ, tập hợp, giá trị thiếu và nhiều tham số.
-- Tự động hóa bộ ca kiểm thử, đánh giá độ bao phủ và nhận diện giới hạn của phương pháp.
+- Distinguish valid equivalence classes, invalid classes, and classes defined by business behavior.
+- Identify points immediately below, right at, and immediately above each critical threshold.
+- Select test cases combining EP and BVA, documenting inputs, expected results, and test objectives.
+- Handle numbers, strings, dates/times, collections, missing values, and multiple parameters.
+- Automate test suites, evaluate coverage, and recognize limitations of the methods.
 
-## 1. Vì sao phải chọn ca kiểm thử có phương pháp?
+## 1. Why select test cases methodically?
 
-Giả sử một API có ba trường: tuổi nguyên 18–65 (48 giá trị), phương thức thanh toán gồm 4 lựa chọn và một ngày trong năm thông thường (365 giá trị). Chỉ xét ba yếu tố đã có:
+Suppose an API has three fields: integer age 18–65 (48 values), payment method with 4 choices, and a day in a normal year (365 values). Just these three factors produce:
 
 ~~~text
-48 * 4 * 365 = 70.080 tổ hợp
+48 * 4 * 365 = 70,080 combinations
 ~~~
 
-Chưa tính chuỗi sai định dạng, giá trị thiếu, ngày không hợp lệ, các trạng thái của tài khoản và lỗi mạng. Với chuỗi dài hoặc số thực, không gian đầu vào còn lớn hơn.
+That does not yet count malformed strings, missing values, invalid dates, account states, or network errors. With long strings or floating-point numbers, the input space is even larger.
 
-Câu hỏi quan trọng là **những giá trị nào chịu cùng một quy tắc và những điểm nào khiến quy tắc đổi khác?**
+The key question is **which values follow the same rule, and at which points does the rule change?**
 
-- **EP:** nhóm các giá trị được dự kiến xử lý theo cùng một loại quy tắc, chọn đại diện cho từng nhóm.
-- **BVA:** kiểm tra ngay tại và sát các biên, nơi lỗi so sánh và lệch một đơn vị dễ xảy ra.
-- **Kiểm thử tương tác:** bổ sung các tổ hợp quan trọng khi hai hoặc nhiều điều kiện cùng quyết định kết quả.
+- **EP:** groups values expected to be processed by the same type of rule, selecting representatives for each group.
+- **BVA:** tests right at and adjacent to boundaries, where comparison operator mistakes and off-by-one bugs commonly occur.
+- **Interaction testing:** adds important combinations when two or more conditions jointly determine the outcome.
 
-Hai kỹ thuật giúp chọn mẫu có lập luận, nhưng **không chứng minh** chương trình hoàn toàn không có lỗi.
+These techniques provide reasoned sampling, but they **do not prove** a program is completely bug-free.
 
-## 2. Lớp tương đương là gì?
+## 2. What is an equivalence class?
 
-Một **lớp tương đương** là nhóm giá trị mà chương trình được kỳ vọng xử lý giống nhau **đối với quy tắc đang kiểm tra**.
+An **equivalence class** is a group of values that the program is expected to treat identically **with respect to the rule under test**.
 
-Xét yêu cầu: “Người dùng đủ điều kiện nếu tuổi là số nguyên từ 18 đến 65, bao gồm cả hai đầu.”
+Consider the requirement: "A user is eligible if age is an integer from 18 to 65, inclusive."
 
-| Mã lớp | Miền tuổi nguyên | Hợp lệ? | Đại diện | Kết quả kỳ vọng |
+| Class ID | Integer age domain | Valid? | Representative | Expected result |
 | --- | --- | --- | ---: | --- |
-| E1 | tuổi < 18 | Không | 12 | Từ chối do chưa đủ tuổi |
-| E2 | 18 ≤ tuổi ≤ 65 | Có | 35 | Đạt điều kiện về tuổi |
-| E3 | tuổi > 65 | Không | 72 | Từ chối do vượt giới hạn |
+| E1 | age < 18 | No | 12 | Rejected for being underage |
+| E2 | 18 ≤ age ≤ 65 | Yes | 35 | Meets age requirement |
+| E3 | age > 65 | No | 72 | Rejected for exceeding limit |
 
-Nếu API nhận JSON, còn phải cân nhắc các lớp như chuỗi "18", số thực 18.5, null, thiếu trường và boolean. Chúng không thuộc lớp *số nguyên hợp lệ* trừ khi hợp đồng cho phép ép kiểu.
+If the API receives JSON, one must also consider classes such as the string `"18"`, float `18.5`, `null`, missing field, and boolean. These do not belong to the *valid integer* class unless the contract allows type coercion.
 
-### 2.1. Ý nghĩa của “tương đương”
+### 2.1. The meaning of "equivalence"
 
-Đây là **giả thuyết lựa chọn test**, không phải định lý rằng mọi giá trị trong lớp chắc chắn chạy đúng. Chọn tuổi 35 không chứng minh tuổi 18, 65 được nhận. Vì thế ta bổ sung BVA.
+This is a **test-selection hypothesis**, not a theorem guaranteeing every value in the class runs correctly. Picking age 35 does not prove ages 18 and 65 are accepted. That is why we add BVA.
 
-Một phân hoạch đầy đủ trên miền D có các lớp E1, E2, …, Ek thỏa mãn:
+A complete partition on domain D has classes E1, E2, …, Ek satisfying:
 
 ~~~text
 E1 ∪ E2 ∪ ... ∪ Ek = D
 
-Ei ∩ Ej = ∅ nếu i khác j
+Ei ∩ Ej = ∅ if i != j
 ~~~
 
-Tức là mọi giá trị trong miền xét đến nằm trong một lớp và các lớp của **cùng phép phân hoạch** không chồng lấp. Các điều kiện “tuổi hợp lệ” và “đã đăng nhập” có thể đồng thời đúng vì thuộc hai chiều khác nhau; hãy phân lớp từng chiều rồi xét các tổ hợp có ý nghĩa.
+That means every value in the considered domain falls into one class, and classes within the **same partition** do not overlap. Conditions like "valid age" and "logged in" can both hold simultaneously because they belong to different dimensions; partition each dimension separately and then consider meaningful combinations.
 
-**Cùng lớp không có nghĩa đầu ra giống hệt nhau.** Hàm bình phương cho 2 và 3 các kết quả khác nhau, dù hai giá trị có thể cùng lớp “số nguyên dương, sử dụng quy tắc bình phương”. Ta nhóm theo **cách xử lý hoặc tính chất cần kiểm thử**, không bắt buộc cùng kết quả số học.
+**Same class does not mean identical output.** A squaring function gives different outputs for 2 and 3, even though both values belong to the same class "positive integers using the squaring rule." We group by **processing behavior or property to test**, not necessarily identical arithmetic output.
 
-## 3. Quy trình phân lớp từ yêu cầu
+## 3. Process for partitioning from requirements
 
-1. **Liệt kê đầu vào:** tên, kiểu, đơn vị, tính bắt buộc, miền hợp lệ, định dạng và ngữ cảnh.
-2. **Đọc các mệnh đề:** điều kiện chấp nhận, điều kiện từ chối, cách tính và các quy tắc phân nhánh.
-3. **Chia các lớp hợp lệ:** tách thêm nếu hai vùng hợp lệ có cách xử lý khác nhau.
-4. **Chia các lớp không hợp lệ:** ngoài khoảng, sai kiểu, sai định dạng, thiếu, không tồn tại, hết hạn, sai quyền hoặc trạng thái không cho phép.
-5. **Chọn đại diện:** một hoặc nhiều giá trị dễ hiểu, rõ expected.
-6. **Xác định mọi biên:** bao gồm ngưỡng đổi nghiệp vụ nằm **bên trong** miền hợp lệ.
-7. **Rà soát tổ hợp:** một thuộc tính có làm đổi cách xử lý của thuộc tính khác không?
+1. **List inputs:** name, type, unit, requiredness, valid domain, format, and context.
+2. **Read all clauses:** acceptance conditions, rejection conditions, formulas, and branching rules.
+3. **Divide valid classes:** split further if two valid subranges are processed differently.
+4. **Divide invalid classes:** out of range, wrong type, wrong format, missing, nonexistent, expired, unauthorized, or disallowed state.
+5. **Choose representatives:** one or more clear values with unambiguous expected outcomes.
+6. **Identify all boundaries:** including business-rule transition thresholds **inside** the valid domain.
+7. **Review combinations:** does one attribute alter how another attribute is processed?
 
-Ví dụ:
+Examples:
 
-| Yêu cầu | Các lớp quan trọng |
+| Requirement | Important classes |
 | --- | --- |
-| x từ 10 đến 20, gồm hai đầu | x < 10; 10–20; x > 20 |
-| x phải dương | x ≤ 0; x > 0 |
-| x thuộc {1,2,3} | x = 1; x = 2; x = 3; x khác tập; sai kiểu |
-| x trong 0–100, x ≥ 80 được ưu đãi | x < 0; 0–79; 80–100; x > 100 |
-| Mã giảm giá có thể bỏ trống | không có mã; mã hợp lệ; sai định dạng; hết hạn; không tồn tại |
+| x from 10 to 20, inclusive | x < 10; 10–20; x > 20 |
+| x must be positive | x ≤ 0; x > 0 |
+| x in {1,2,3} | x = 1; x = 2; x = 3; outside set; wrong type |
+| x in 0–100, x ≥ 80 gets bonus | x < 0; 0–79; 80–100; x > 100 |
+| Discount code may be blank | no code; valid code; bad format; expired; nonexistent |
 
-Nếu chỉ chia miền 0–100 thành “hợp lệ” và “không hợp lệ”, sẽ bỏ sót ngưỡng ưu đãi 80.
+Splitting 0–100 merely into "valid" and "invalid" would miss the bonus threshold at 80.
 
-## 4. Phân tích giá trị biên
+## 4. Boundary value analysis
 
-**Giá trị biên** là các giá trị ở hoặc gần ranh giới của miền, của nhánh nghiệp vụ hoặc của khả năng biểu diễn dữ liệu. Lỗi điển hình:
+**Boundary values** are values at or near the edges of a domain, a business branch, or data representation limits. Typical bugs:
 
-- Nhầm toán tử **<** với **≤**, hoặc **>** với **≥**.
-- Nhầm bao gồm và không bao gồm đầu mút.
-- Lỗi lệch một đơn vị (*off-by-one*) khi duyệt mảng hoặc tính kích thước.
-- Ép kiểu, làm tròn và sai đơn vị đo tại ngưỡng.
-- Quên biên chuyển từ mức phí này sang mức phí khác.
+- Confusing **<** with **≤**, or **>** with **≥**.
+- Confusing inclusive vs. exclusive endpoints.
+- *Off-by-one* errors when iterating arrays or computing sizes.
+- Type casting, rounding, and unit mismatches at thresholds.
+- Forgetting transitions between fee tiers.
 
-Ví dụ đặc tả “18 ≤ tuổi ≤ 65”, nhưng mã viết sai:
+For example, specification "18 ≤ age ≤ 65", but code is written wrongly:
 
 ~~~python
 def valid_age(age):
-    return age > 18 and age < 65  # Sai ở 18 và 65.
+    return age > 18 and age < 65  # Wrong at 18 and 65.
 ~~~
 
-Thử 25, 35, 45 có thể đều thành công mà không thấy lỗi. Thử chính xác **18** và **65** sẽ phát hiện.
+Testing 25, 35, 45 may all pass without revealing the bug. Testing **18** and **65** directly catches it.
 
-### 4.1. Ba điểm quanh một ngưỡng
+### 4.1. Three points around a threshold
 
-Với dữ liệu nguyên theo bước 1:
+For integer data with step size 1:
 
 ~~~text
 b - 1       b       b + 1
-dưới biên   tại biên   trên biên
+below       at      above
 ~~~
 
-Bộ giá trị quanh khoảng tuổi 18–65:
+Value set around age range 18–65:
 
-| Vị trí | Tuổi | Kỳ vọng |
+| Position | Age | Expectation |
 | --- | ---: | --- |
-| Ngoài biên dưới | 17 | Không hợp lệ |
-| Đúng biên dưới | 18 | Hợp lệ |
-| Trong biên dưới | 19 | Hợp lệ |
-| Trong biên trên | 64 | Hợp lệ |
-| Đúng biên trên | 65 | Hợp lệ |
-| Ngoài biên trên | 66 | Không hợp lệ |
+| Outside lower bound | 17 | Invalid |
+| At lower bound | 18 | Valid |
+| Inside lower bound | 19 | Valid |
+| Inside upper bound | 64 | Valid |
+| At upper bound | 65 | Valid |
+| Outside upper bound | 66 | Invalid |
 
-Nên thử thêm giá trị giữa như 35. **Bước một đơn vị** chỉ áp dụng khi phù hợp với miền: số nguyên dùng 1, tiền nguyên VND dùng 1 đồng, thời gian đo theo mili giây có thể dùng 1 ms. Với số thực, không mặc định trừ 1 là “ngay dưới”.
+Also test a middle value such as 35. **Step size of one** only applies when appropriate for the domain: integers use 1, integer VND currency uses 1 VND, millisecond timestamps can use 1 ms. For floating-point numbers, do not assume subtracting 1 is "immediately below."
 
-### 4.2. Biên mở và biên đóng
+### 4.2. Open and closed boundaries
 
-| Quy tắc | Ngay dưới b | Tại b | Ngay trên b |
+| Rule | Immediately below b | At b | Immediately above b |
 | --- | --- | --- | --- |
-| x ≥ b | Sai | Đúng | Đúng |
-| x > b | Sai | Sai | Đúng |
-| x ≤ b | Đúng | Đúng | Sai |
-| x < b | Đúng | Sai | Sai |
+| x ≥ b | False | True | True |
+| x > b | False | False | True |
+| x ≤ b | True | True | False |
+| x < b | True | False | False |
 
-Khoảng **[a,b]** gồm a và b; **(a,b)** không gồm hai đầu; **[a,b)** có a nhưng không có b. Cần kiểm tra cách diễn đạt “ít nhất”, “trên”, “không quá”, “trước”, “đến hết” trong đặc tả.
+Interval **[a,b]** includes a and b; **(a,b)** excludes both endpoints; **[a,b)** includes a but excludes b. Check wording such as "at least," "over," "at most," "before," and "up to and including" in specifications.
 
-### 4.3. Phương pháp hai điểm và ba điểm
+### 4.3. Two-point vs. three-point methods
 
-Một số quy trình BVA chọn hai điểm ở hai phía của ranh giới; quy trình khác thêm điểm **đúng tại biên**. Tài liệu có thể dùng cách gọi khác nhau. Bài học này dùng bộ ba **dưới–tại–trên** khi các giá trị thực sự tồn tại, vì giúp đánh giá rõ dấu so sánh.
+Some BVA procedures pick two points on opposite sides of a boundary; others include the point **right at the boundary**. Literature may use different terminology. This lesson uses the **below–at–above** triple when those values actually exist, because it clearly evaluates comparison operators.
 
-Với miền chỉ có 0 và 1, không có điểm “ở giữa”. Không nên sinh các ca trùng lặp hoặc những giá trị không có nghĩa với kiểu danh mục.
+For a domain containing only 0 and 1, there is no "middle" point. Avoid generating duplicate cases or values meaningless for categorical types.
 
-## 5. Kết hợp EP và BVA trên ví dụ tuổi
+## 5. Combining EP and BVA on the age example
 
-Chỉ kiểm tra 12, 35, 72 (đại diện các lớp) có thể bỏ sót lỗi tại 18 và 65. Chỉ kiểm tra 17, 18, 19, 64, 65, 66 có thể bỏ qua những hành vi khác trong phần giữa.
+Testing only 12, 35, 72 (class representatives) can miss bugs at 18 and 65. Testing only 17, 18, 19, 64, 65, 66 can miss other behaviors in the middle.
 
-Một bộ ca minh họa:
+An illustrative test suite:
 
-| ID | Tuổi | Mục đích |
+| ID | Age | Purpose |
 | --- | ---: | --- |
-| A01 | 12 | Đại diện lớp dưới ngưỡng |
-| A02 | 17 | Sát ngoài biên dưới |
-| A03 | 18 | Đúng biên dưới |
-| A04 | 19 | Sát trong biên dưới |
-| A05 | 35 | Đại diện nội bộ |
-| A06 | 64 | Sát trong biên trên |
-| A07 | 65 | Đúng biên trên |
-| A08 | 66 | Sát ngoài biên trên |
-| A09 | 72 | Đại diện lớp trên ngưỡng |
+| A01 | 12 | Representative of below-range class |
+| A02 | 17 | Immediately outside lower bound |
+| A03 | 18 | Right at lower bound |
+| A04 | 19 | Immediately inside lower bound |
+| A05 | 35 | Interior representative |
+| A06 | 64 | Immediately inside upper bound |
+| A07 | 65 | Right at upper bound |
+| A08 | 66 | Immediately outside upper bound |
+| A09 | 72 | Representative of above-range class |
 
-Có thể rút gọn các ca khi phù hợp rủi ro, nhưng cần bảo đảm mọi biên và lớp quan trọng vẫn có đại diện. Chuỗi "18", số thực 18.5, null và thiếu trường là những **lớp khác theo kiểu dữ liệu**.
+Cases can be trimmed when risk permits, while ensuring every important boundary and class still has coverage. Strings `"18"`, float `18.5`, `null`, and missing fields form **separate classes by data type**.
 
-## 6. Ví dụ xuyên suốt: tính phí giao hàng
+## 6. Running example: calculating delivery fees
 
-Xét hàm **delivery_fee(subtotal_vnd, zone)** của một ứng dụng mua hàng. Ví dụ tập trung vào lựa chọn ca kiểm thử và có thể xác nhận kết quả bằng tính toán đơn giản.
+Consider the function **delivery_fee(subtotal_vnd, zone)** of a shopping app. The example focuses on test-case selection where expected results can be verified with simple calculations.
 
-### 6.1. Đặc tả đầu vào
+### 6.1. Input specification
 
 **subtotal_vnd**:
 
-- Là số nguyên VND, từ **0 đến 2.000.000**, gồm hai đầu.
-- Không chấp nhận số âm, số lớn hơn 2.000.000, số thực, chuỗi, boolean hoặc null.
-- Giá trị 0 được xem là hợp lệ để minh họa quy tắc phí, không đại diện cho toàn bộ quy trình duyệt đơn hàng.
+- Integer VND amount, from **0 to 2,000,000**, inclusive.
+- Rejects negative numbers, numbers greater than 2,000,000, floats, strings, booleans, or null.
+- Value 0 is treated as valid to illustrate the fee rule, not representing the entire order approval workflow.
 
 **zone**:
 
-- Chỉ nhận `"inner"` (nội thành) hoặc `"outer"` (ngoại thành).
-- Phân biệt chữ hoa/thường, không tự chuyển `"INNER"` thành `"inner"`.
+- Accepts only `"inner"` (inner city) or `"outer"` (outer city).
+- Case-sensitive; does not automatically convert `"INNER"` to `"inner"`.
 
-### 6.2. Đặc tả đầu ra
+### 6.2. Output specification
 
-| Zone | Điều kiện trên subtotal hợp lệ | Phí (VND) |
+| Zone | Condition on valid subtotal | Fee (VND) |
 | --- | --- | ---: |
-| inner | 0 ≤ subtotal < 500.000 | 20.000 |
-| inner | 500.000 ≤ subtotal ≤ 2.000.000 | 0 |
-| outer | 0 ≤ subtotal < 1.000.000 | 40.000 |
-| outer | 1.000.000 ≤ subtotal ≤ 2.000.000 | 0 |
+| inner | 0 ≤ subtotal < 500,000 | 20,000 |
+| inner | 500,000 ≤ subtotal ≤ 2,000,000 | 0 |
+| outer | 0 ≤ subtotal < 1,000,000 | 40,000 |
+| outer | 1,000,000 ≤ subtotal ≤ 2,000,000 | 0 |
 
-Phản hồi lỗi:
+Error responses:
 
-- subtotal_vnd sai kiểu → **TypeError**.
-- subtotal_vnd nguyên nhưng ngoài miền → **ValueError**.
-- zone không được hỗ trợ → **ValueError**.
-- Nếu hai tham số đều sai, kiểm tra subtotal trước zone.
+- Wrong type for `subtotal_vnd` → **TypeError**.
+- Integer `subtotal_vnd` out of range → **ValueError**.
+- Unsupported `zone` → **ValueError**.
+- If both parameters are invalid, validate `subtotal` before `zone`.
 
-Trong API thực, controller có thể ánh xạ lỗi hàm sang mã JSON và HTTP; hợp đồng ở đây là **hàm thuần** để tránh nhập nhằng.
+In a real API, controllers may map function errors to JSON and HTTP status codes; the contract here is a **pure function** to avoid ambiguity.
 
-### 6.3. Phân lớp theo miền đầu vào
+### 6.3. Partitioning by input domain
 
-| Mã | Miền/loại subtotal | Hợp lệ? | Đại diện |
+| Code | Subtotal range/type | Valid? | Representative |
 | --- | --- | --- | --- |
-| S1 | Số nguyên < 0 | Không | -100 |
-| S2 | Số nguyên 0–2.000.000 | Có | 750.000 |
-| S3 | Số nguyên > 2.000.000 | Không | 2.100.000 |
-| S4 | Số thực | Không | 500000.0 |
-| S5 | Chuỗi số | Không | "500000" |
-| S6 | Boolean | Không | True |
-| S7 | None | Không | None |
-| S8 | Thiếu đối số | Không | Không truyền subtotal |
+| S1 | Integer < 0 | No | -100 |
+| S2 | Integer 0–2,000,000 | Yes | 750,000 |
+| S3 | Integer > 2,000,000 | No | 2,100,000 |
+| S4 | Float | No | 500000.0 |
+| S5 | Numeric string | No | `"500000"` |
+| S6 | Boolean | No | `True` |
+| S7 | None | No | `None` |
+| S8 | Missing argument | No | Omit `subtotal` |
 
-Trong Python, **bool là lớp con của int**; vì vậy isinstance(True, int) trả về True. Nếu hợp đồng từ chối boolean, kiểm tra kiểu trong mã phải xử lý trường hợp này.
+In Python, **bool is a subclass of int**; thus `isinstance(True, int)` returns `True`. If the contract rejects booleans, type checking in code must explicitly handle this case.
 
-### 6.4. Phân lớp theo nhánh nghiệp vụ
+### 6.4. Partitioning by business branch
 
-| Mã | Điều kiện kết hợp | Hợp lệ? | Phí |
+| Code | Combined condition | Valid? | Fee |
 | --- | --- | --- | ---: |
-| R1 | inner, subtotal 0–499.999 | Có | 20.000 |
-| R2 | inner, subtotal 500.000–2.000.000 | Có | 0 |
-| R3 | outer, subtotal 0–999.999 | Có | 40.000 |
-| R4 | outer, subtotal 1.000.000–2.000.000 | Có | 0 |
-| R5 | zone không được hỗ trợ | Không | ValueError |
+| R1 | inner, subtotal 0–499,999 | Yes | 20,000 |
+| R2 | inner, subtotal 500,000–2,000,000 | Yes | 0 |
+| R3 | outer, subtotal 0–999,999 | Yes | 40,000 |
+| R4 | outer, subtotal 1,000,000–2,000,000 | Yes | 0 |
+| R5 | unsupported zone | No | ValueError |
 
-R1–R4 là các lớp theo **hai thuộc tính đồng thời**. Tổng tiền 750.000 thuộc R2 ở inner nhưng thuộc R3 ở outer. Chỉ thử một đại diện của “subtotal hợp lệ” mà không xét zone sẽ không bao phủ đúng quy tắc.
+R1–R4 are classes across **two attributes simultaneously**. A subtotal of 750,000 belongs to R2 in `inner` but R3 in `outer`. Testing only one representative of "valid subtotal" without varying `zone` will fail to cover the rules properly.
 
-### 6.5. Sơ đồ quyết định
+### 6.5. Decision diagram
 
 ~~~mermaid
 flowchart TD
-    A["Nhận subtotal và zone"] --> B{"subtotal đúng kiểu và trong miền?"}
-    B -- "Không" --> E["Báo lỗi subtotal"]
-    B -- "Có" --> C{"zone hợp lệ?"}
-    C -- "Không" --> F["Báo lỗi zone"]
-    C -- "Có" --> D{"zone = inner?"}
-    D -- "Có" --> G{"subtotal >= 500.000?"}
-    D -- "Không" --> H{"subtotal >= 1.000.000?"}
-    G -- "Có" --> Z["Phí = 0"]
-    G -- "Không" --> I["Phí = 20.000"]
-    H -- "Có" --> Z
-    H -- "Không" --> J["Phí = 40.000"]
+    A["Receive subtotal and zone"] --> B{"subtotal right type and in domain?"}
+    B -- "No" --> E["Report subtotal error"]
+    B -- "Yes" --> C{"zone valid?"}
+    C -- "No" --> F["Report zone error"]
+    C -- "Yes" --> D{"zone = inner?"}
+    D -- "Yes" --> G{"subtotal >= 500,000?"}
+    D -- "No" --> H{"subtotal >= 1,000,000?"}
+    G -- "Yes" --> Z["Fee = 0"]
+    G -- "No" --> I["Fee = 20,000"]
+    H -- "Yes" --> Z
+    H -- "No" --> J["Fee = 40,000"]
 ~~~
 
-Sơ đồ cho thấy **biên tính hợp lệ** tại 0 và 2.000.000, cùng **biên đổi phí** tại 500.000 và 1.000.000.
+The diagram highlights **validity boundaries** at 0 and 2,000,000, plus **fee-tier boundaries** at 500,000 and 1,000,000.
 
-## 7. BVA cho tính phí giao hàng
+## 7. BVA for delivery fee calculation
 
-Vì subtotal_vnd là tiền nguyên VND, các điểm sát ngưỡng cách nhau **1 VND**.
+Because `subtotal_vnd` is integer VND, points adjacent to a threshold differ by **1 VND**.
 
-### 7.1. Biên miền hợp lệ
+### 7.1. Valid domain boundaries
 
-| Ngưỡng | Ngay dưới | Đúng tại | Ngay trên |
+| Threshold | Immediately below | Right at | Immediately above |
 | --- | ---: | ---: | ---: |
-| 0 | -1: lỗi | 0: hợp lệ | 1: hợp lệ |
-| 2.000.000 | 1.999.999: hợp lệ | 2.000.000: hợp lệ | 2.000.001: lỗi |
+| 0 | -1: error | 0: valid | 1: valid |
+| 2,000,000 | 1,999,999: valid | 2,000,000: valid | 2,000,001: error |
 
-### 7.2. Biên chuyển phí
+### 7.2. Fee transition boundaries
 
-| Zone | Ngưỡng | Ngay dưới | Đúng tại | Ngay trên |
+| Zone | Threshold | Immediately below | Right at | Immediately above |
 | --- | ---: | --- | --- | --- |
-| inner | 500.000 | 499.999 → 20.000 | 500.000 → 0 | 500.001 → 0 |
-| outer | 1.000.000 | 999.999 → 40.000 | 1.000.000 → 0 | 1.000.001 → 0 |
+| inner | 500,000 | 499,999 → 20,000 | 500,000 → 0 | 500,001 → 0 |
+| outer | 1,000,000 | 999,999 → 40,000 | 1,000,000 → 0 | 1,000,001 → 0 |
 
-Hai phía của ngưỡng 500.000 và 1.000.000 đều **có thể hợp lệ**: kiểm tra chỉ min/max của miền sẽ bỏ sót lỗi tính phí.
+Both sides of 500,000 and 1,000,000 can be **valid**: checking only domain min/max misses fee calculation bugs.
 
-Zone là dữ liệu phân loại, không có ý nghĩa “inner + 1”. Thay vì BVA số học, hãy dùng EP: hai nhãn hợp lệ và các dạng sai như `"INNER"`, `"unknown"`, `""`, None, thiếu trường.
+`Zone` is categorical data; `"inner + 1"` has no meaning. Instead of arithmetic BVA, use EP: the two valid labels and invalid forms such as `"INNER"`, `"unknown"`, `""`, `None`, and missing field.
 
-## 8. Lập bảng ca kiểm thử: đầu vào, expected và mục tiêu
+## 8. Building a test case table: inputs, expected outcomes, and objectives
 
-Mỗi hàng test cần nêu rõ **input**, **kết quả mong đợi** và **lý do chọn**. Nếu chỉ có danh sách số, rất khó biết ca nào bảo vệ một yêu cầu.
+Each test row should state **input**, **expected result**, and **reason for selection**. With only a list of numbers, it is hard to know which case protects which requirement.
 
-### 8.1. Ca hợp lệ
+### 8.1. Valid cases
 
-| ID | subtotal_vnd | zone | Phí kỳ vọng | Mục đích |
+| ID | subtotal_vnd | zone | Expected fee | Purpose |
 | --- | ---: | --- | ---: | --- |
-| F01 | 0 | inner | 20.000 | Biên hợp lệ dưới |
-| F02 | 1 | inner | 20.000 | Sát trong biên dưới |
-| F03 | 100.000 | inner | 20.000 | Đại diện R1 |
-| F04 | 499.999 | inner | 20.000 | Dưới ngưỡng inner |
-| F05 | 500.000 | inner | 0 | Đúng ngưỡng inner |
-| F06 | 500.001 | inner | 0 | Trên ngưỡng inner |
-| F07 | 750.000 | inner | 0 | Đại diện R2 |
-| F08 | 1.999.999 | inner | 0 | Sát biên trên |
-| F09 | 2.000.000 | inner | 0 | Biên hợp lệ trên |
-| F10 | 0 | outer | 40.000 | Biên dưới khi outer |
-| F11 | 750.000 | outer | 40.000 | Cùng subtotal với F07 |
-| F12 | 999.999 | outer | 40.000 | Dưới ngưỡng outer |
-| F13 | 1.000.000 | outer | 0 | Đúng ngưỡng outer |
-| F14 | 1.000.001 | outer | 0 | Trên ngưỡng outer |
-| F15 | 1.500.000 | outer | 0 | Đại diện R4 |
-| F16 | 2.000.000 | outer | 0 | Biên trên khi outer |
-| F17 | 500.000 | outer | 40.000 | Không áp ngưỡng inner cho outer |
-| F18 | 999.999 | inner | 0 | Không áp ngưỡng outer cho inner |
+| F01 | 0 | inner | 20,000 | Valid lower boundary |
+| F02 | 1 | inner | 20,000 | Immediately inside lower boundary |
+| F03 | 100,000 | inner | 20,000 | Representative of R1 |
+| F04 | 499,999 | inner | 20,000 | Below inner threshold |
+| F05 | 500,000 | inner | 0 | At inner threshold |
+| F06 | 500,001 | inner | 0 | Above inner threshold |
+| F07 | 750,000 | inner | 0 | Representative of R2 |
+| F08 | 1,999,999 | inner | 0 | Adjacent to upper boundary |
+| F09 | 2,000,000 | inner | 0 | Valid upper boundary |
+| F10 | 0 | outer | 40,000 | Lower boundary for outer |
+| F11 | 750,000 | outer | 40,000 | Same subtotal as F07 |
+| F12 | 999,999 | outer | 40,000 | Below outer threshold |
+| F13 | 1,000,000 | outer | 0 | At outer threshold |
+| F14 | 1,000,001 | outer | 0 | Above outer threshold |
+| F15 | 1,500,000 | outer | 0 | Representative of R4 |
+| F16 | 2,000,000 | outer | 0 | Upper boundary for outer |
+| F17 | 500,000 | outer | 40,000 | Do not apply inner threshold to outer |
+| F18 | 999,999 | inner | 0 | Do not apply outer threshold to inner |
 
-F07 và F11 đặc biệt hữu ích: **cùng subtotal 750.000 nhưng zone khác nhau**, làm xuất hiện hai mức phí. Một bộ test chỉ thay subtotal với zone cố định có thể bỏ sót lỗi này.
+F07 and F11 are especially useful: **the same 750,000 subtotal with different zones** produces two different fee levels. A test suite that only varies subtotal with a fixed zone can miss this defect.
 
-### 8.2. Ca không hợp lệ
+### 8.2. Invalid cases
 
-| ID | subtotal_vnd | zone | Kỳ vọng | Mục đích |
+| ID | subtotal_vnd | zone | Expectation | Purpose |
 | --- | --- | --- | --- | --- |
-| I01 | -1 | inner | ValueError | Ngay dưới min |
-| I02 | -100 | inner | ValueError | Đại diện số âm |
-| I03 | 2.000.001 | outer | ValueError | Ngay trên max |
-| I04 | 2.100.000 | inner | ValueError | Đại diện vượt trần |
-| I05 | 500000.0 | inner | TypeError | Từ chối số thực |
-| I06 | "500000" | inner | TypeError | Từ chối chuỗi số |
-| I07 | True | inner | TypeError | Từ chối boolean |
-| I08 | None | inner | TypeError | Giá trị null |
-| I09 | 100.000 | "INNER" | ValueError | Phân biệt chữ hoa |
-| I10 | 100.000 | "unknown" | ValueError | Zone không tồn tại |
-| I11 | 100.000 | "" | ValueError | Chuỗi zone rỗng |
-| I12 | 100.000 | None | ValueError | Zone null |
-| I13 | -1 | "unknown" | ValueError của subtotal | Kiểm tra thứ tự lỗi |
-| I14 | Thiếu đối số | inner | TypeError của lời gọi hàm | Thiếu field/đối số |
+| I01 | -1 | inner | ValueError | Immediately below min |
+| I02 | -100 | inner | ValueError | Negative number representative |
+| I03 | 2,000,001 | outer | ValueError | Immediately above max |
+| I04 | 2,100,000 | inner | ValueError | Above-cap representative |
+| I05 | 500000.0 | inner | TypeError | Reject float |
+| I06 | `"500000"` | inner | TypeError | Reject numeric string |
+| I07 | `True` | inner | TypeError | Reject boolean |
+| I08 | `None` | inner | TypeError | Null value |
+| I09 | 100,000 | `"INNER"` | ValueError | Case sensitivity |
+| I10 | 100,000 | `"unknown"` | ValueError | Nonexistent zone |
+| I11 | 100,000 | `""` | ValueError | Empty zone string |
+| I12 | 100,000 | `None` | ValueError | Null zone |
+| I13 | -1 | `"unknown"` | ValueError from subtotal | Verify error precedence |
+| I14 | Missing argument | inner | Function-call TypeError | Missing field/argument |
 
-I13 chỉ có expected rõ vì hợp đồng **đã quy định** subtotal được kiểm tra trước zone. Nếu không có yêu cầu này, không nên khóa test vào thứ tự báo lỗi tùy ý trong mã. Trong API HTTP, thiếu một field JSON và truyền null có thể là hai lớp riêng, còn lỗi thiếu đối số là hành vi của ngôn ngữ Python.
+I13 only has a clear expected outcome because the contract **explicitly specifies** checking `subtotal` before `zone`. Without this requirement, tests should not lock onto an arbitrary validation order in code. In HTTP APIs, omitting a JSON field and passing `null` can be separate classes, whereas a missing argument is Python language behavior.
 
-### 8.3. Bảng bao phủ theo yêu cầu
+### 8.3. Requirement coverage table
 
-| Quy tắc | Test liên quan |
+| Rule | Related tests |
 | --- | --- |
-| subtotal không được âm | I01, I02 |
-| subtotal không vượt 2.000.000 | I03, I04 |
-| Hai đầu miền được chấp nhận | F01, F09, F10, F16 |
-| Inner miễn phí từ 500.000 | F04, F05, F06 |
-| Outer miễn phí từ 1.000.000 | F12, F13, F14 |
-| Zone đổi kết quả phí | F07, F11, F17, F18 |
-| Kiểm tra kiểu subtotal | I05–I08 |
-| Kiểm tra zone | I09–I12 |
-| Thứ tự ưu tiên khi nhiều trường lỗi | I13 |
+| subtotal cannot be negative | I01, I02 |
+| subtotal cannot exceed 2,000,000 | I03, I04 |
+| Both endpoints accepted | F01, F09, F10, F16 |
+| Inner free from 500,000 | F04, F05, F06 |
+| Outer free from 1,000,000 | F12, F13, F14 |
+| Zone changes fee outcome | F07, F11, F17, F18 |
+| subtotal type checking | I05–I08 |
+| zone validation | I09–I12 |
+| Precedence when multiple fields invalid | I13 |
 
-Bảng giúp phát hiện lớp hoặc ngưỡng chưa được test và tránh xóa một ca quan trọng chỉ vì nó “gần giống” ca khác.
+The table helps reveal untested classes or thresholds and prevents deleting an important case merely because it looks "similar" to another.
 
-## 9. Tự động hóa bằng Python và pytest
+## 9. Automating with Python and pytest
 
-Dưới đây là một hàm minh họa theo đúng hợp đồng. Trong dự án thực tế, expected của test phải bắt nguồn từ **đặc tả độc lập**, không sao chép máy móc cùng biểu thức điều kiện đang triển khai.
+Below is an illustrative function following the contract. In a real project, expected test values must come from an **independent specification**, rather than mechanically copying the same conditional expression being implemented.
 
 ~~~python
 def delivery_fee(subtotal_vnd: int, zone: str) -> int:
-    # Không để True được coi như số nguyên 1 trong Python.
+    # Prevent True from being treated as integer 1 in Python.
     if type(subtotal_vnd) is not int:
         raise TypeError("subtotal_vnd must be an integer VND amount")
 
@@ -351,7 +351,7 @@ def delivery_fee(subtotal_vnd: int, zone: str) -> int:
     return 0 if subtotal_vnd >= 1_000_000 else 40_000
 ~~~
 
-Ca test được tham số hóa với thư viện **pytest**. Khi dùng thật, cần import hàm từ module ứng dụng hoặc đặt cạnh test cho ví dụ tự học:
+Test cases parameterized with the **pytest** library. In real usage, import the function from the application module or place it alongside the tests for self-study:
 
 ~~~python
 import pytest
@@ -412,504 +412,504 @@ def test_missing_subtotal():
         delivery_fee(zone="inner")
 ~~~
 
-Bộ test này tập trung vào **đầu vào/đầu ra và ngoại lệ**, không yêu cầu database. Ứng dụng thực còn cần kiểm thử HTTP, dữ liệu thực, xác thực và các phụ thuộc khác.
+This suite focuses on **inputs/outputs and exceptions**, requiring no database. A real application also needs HTTP, real data, authentication, and other dependency tests.
 
-### 9.1. Ví dụ lỗi so sánh tại đúng biên
+### 9.1. Example of a comparison bug right at the boundary
 
-Nếu điều kiện inner bị sửa thành:
+If the `inner` condition is altered to:
 
 ~~~python
-# Sai vì đúng 500.000 phải được miễn phí.
+# Wrong because exactly 500,000 must be free.
 if zone == "inner":
     return 0 if subtotal_vnd > 500_000 else 20_000
 ~~~
 
-F04 với 499.999 vẫn đạt; F06 với 500.001 vẫn đạt; nhưng **F05 với 500.000 thất bại**. Đó là lý do test “tại biên” có giá trị riêng. Kỹ thuật *mutation testing* chủ động tạo thay đổi nhỏ trong điều kiện để đánh giá bộ kiểm thử có phát hiện bug hay không.
+F04 with 499,999 still passes; F06 with 500,001 still passes; yet **F05 with 500,000 fails**. That is why testing "at the boundary" has distinct value. *Mutation testing* deliberately introduces small changes in conditions to evaluate whether a test suite detects bugs.
 
-## 10. Biên miền, biên nghiệp vụ và biên biểu diễn
+## 10. Domain boundaries, business boundaries, and representation boundaries
 
-Không phải mọi biên đều là min/max của một biến.
+Not every boundary is the min/max of a variable.
 
-### 10.1. Biên miền
+### 10.1. Domain boundaries
 
-Với số lượng nguyên từ 1 đến 99:
+For integers from 1 to 99:
 
 ~~~text
 0 | 1 | 2 | ... | 98 | 99 | 100
-sai đúng đúng    đúng đúng sai
+invalid valid valid  valid valid invalid
 ~~~
 
-Các ca 0, 1, 2, 98, 99, 100 rất hữu ích để phát hiện lỗi so sánh.
+Cases 0, 1, 2, 98, 99, 100 are very effective for catching comparison bugs.
 
-### 10.2. Biên đổi quy tắc
+### 10.2. Rule-transition boundaries
 
-Giả sử quy tắc tích điểm:
+Suppose a loyalty-points rule is:
 
 ~~~text
-0–199.999 VND     -> 0 điểm
-200.000–999.999   -> 10 điểm
-Từ 1.000.000      -> 50 điểm
+0–199,999 VND     -> 0 points
+200,000–999,999   -> 10 points
+From 1,000,000    -> 50 points
 ~~~
 
-Cần kiểm tra: **199.999, 200.000, 200.001** và **999.999, 1.000.000, 1.000.001**. Tất cả đều có thể nằm trong miền số tiền hợp lệ, nhưng có những thay đổi hành vi ở mốc 200.000 và 1.000.000.
+Test **199,999, 200,000, 200,001** and **999,999, 1,000,000, 1,000,001**. All of them may lie inside the valid money domain, yet behavior changes at 200,000 and 1,000,000.
 
-### 10.3. Biên biểu diễn dữ liệu
+### 10.3. Data representation boundaries
 
-Một kiểu số nguyên không dấu 8 bit lưu được 0–255. Một số nguyên có dấu theo biểu diễn bù hai với b bit thường có miền -2^(b-1) đến 2^(b-1)-1. JavaScript kiểu **Number** chỉ bảo đảm biểu diễn chính xác mọi số nguyên trong khoảng ±(2^53−1).
+An 8-bit unsigned integer stores 0–255. A b-bit signed integer in two's complement typically spans -2^(b-1) to 2^(b-1)-1. JavaScript's **Number** type only guarantees exact integer representation within ±(2^53−1).
 
-Nếu yêu cầu dùng giá trị lớn hơn giới hạn biểu diễn an toàn, phải đánh giá chuyển đổi và chọn kiểu phù hợp, ví dụ số nguyên lớn hoặc chuỗi theo hợp đồng. Biên biểu diễn có thể gây **tràn số, mất chính xác hoặc biến thành giá trị không mong đợi**, ngay cả khi giá trị hợp lệ theo nghiệp vụ.
+If requirements use values beyond safe representation limits, conversions must be evaluated and an appropriate type chosen—such as big integers or strings per contract. Representation boundaries can cause **overflow, precision loss, or unexpected values**, even when the value is business-valid.
 
-## 11. EP/BVA cho chuỗi và văn bản
+## 11. EP/BVA for strings and text
 
-Giả sử username từ 3 đến 20 **ký tự Latin không dấu hoặc chữ số**, ký tự đầu là chữ. Các lớp có thể gồm:
+Suppose a username is 3 to 20 **unaccented Latin letters or digits**, starting with a letter. Classes may include:
 
-| Lớp | Đại diện | Kỳ vọng |
+| Class | Representative | Expectation |
 | --- | --- | --- |
-| Đúng định dạng, dài 3–20 | "user01" | Hợp lệ |
-| Quá ngắn | "ab" | Từ chối |
-| Quá dài | Chuỗi hợp lệ có 21 ký tự | Từ chối |
-| Ký tự đầu là số | "1abc" | Từ chối |
-| Ký tự bị cấm | "ab!" | Từ chối |
-| Rỗng | "" | Từ chối |
-| Null / thiếu | null / không có field | Theo hợp đồng; giả định từ chối |
-| Sai kiểu | 12345 | Từ chối |
+| Valid format, length 3–20 | `"user01"` | Valid |
+| Too short | `"ab"` | Rejected |
+| Too long | Valid string of 21 chars | Rejected |
+| Starts with digit | `"1abc"` | Rejected |
+| Disallowed character | `"ab!"` | Rejected |
+| Empty | `""` | Rejected |
+| Null / missing | `null` / omitted field | Per contract; assume rejected |
+| Wrong type | `12345` | Rejected |
 
-Biên độ dài: **2, 3, 4, 19, 20, 21**. Khi kiểm tra giới hạn độ dài, giữ các điều kiện khác hợp lệ để biết chính xác nguyên nhân thất bại.
+Length boundaries: **2, 3, 4, 19, 20, 21**. When testing length limits, keep all other conditions valid so you know the exact cause of failure.
 
-### 11.1. “Độ dài ký tự” cần một đơn vị rõ ràng
+### 11.1. "Character length" requires a clear unit
 
-Với văn bản Unicode, có nhiều cách đếm:
+With Unicode text, there are multiple ways to count:
 
-- **Byte UTF-8:** một code point có thể dùng nhiều byte.
-- **Code point Unicode:** đơn vị mã, không đồng nhất với byte.
-- **Code unit UTF-16:** được một số runtime dùng để tính độ dài chuỗi.
-- **Grapheme cluster:** một ký tự mà người dùng nhìn thấy có thể bao gồm nhiều code point.
+- **UTF-8 bytes:** one code point can take multiple bytes.
+- **Unicode code points:** code unit of Unicode, not identical to bytes.
+- **UTF-16 code units:** used by some runtimes to compute string length.
+- **Grapheme clusters:** a user-perceived character that may consist of multiple code points.
 
-Ví dụ một chữ có dấu có thể có dạng Unicode được dựng từ chữ nền và dấu kết hợp, hoặc dạng mã hóa khác trông giống hệt. Emoji ghép cũng có thể gồm nhiều code point. Nếu hệ thống hỗ trợ Unicode, yêu cầu “tối đa 20 ký tự” phải xác định **đếm gì và chuẩn hóa thế nào**.
+For example, an accented letter may exist as a composed character or as a base letter plus combining mark that looks identical. Compound emojis can also span multiple code points. If a system supports Unicode, a requirement like "at most 20 characters" must specify **what is counted and how normalization works**.
 
-Nếu giới hạn là 20 **byte**, phải tạo chuỗi dài đúng 19, 20, 21 byte sau khi mã hóa, không chỉ đếm số ký tự hiển thị. Nếu giới hạn là 20 **grapheme**, phải dùng phương pháp đếm grapheme tương ứng, không thay bằng độ dài UTF-16 code unit.
+If the limit is 20 **bytes**, construct strings of exactly 19, 20, and 21 encoded bytes rather than just counting visual characters. If the limit is 20 **graphemes**, use a grapheme-counting method rather than UTF-16 code-unit length.
 
-## 12. EP/BVA cho số thực và tiền
+## 12. EP/BVA for floating-point numbers and money
 
-Với số thực, “ngay trên b” phụ thuộc **miền và độ chính xác** được cho phép. Nếu nhiệt độ hợp lệ 0,0–100,0 °C, bước đo đúng 0,1 °C, các điểm quanh đầu dưới là -0,1; 0,0; 0,1 và quanh đầu trên là 99,9; 100,0; 100,1.
+For floating-point numbers, "immediately above b" depends on **domain and allowed precision**. If valid temperature is 0.0–100.0 °C with 0.1 °C measurement increments, points around the lower end are -0.1, 0.0, 0.1 and around the upper end are 99.9, 100.0, 100.1.
 
-Nếu dữ liệu cho phép số thực bất kỳ, 0,1 **không phải** số thực gần nhất với 0. Các kiểu dấu phẩy động chỉ biểu diễn một số giá trị rời rạc; khi cần kiểm tra sát biên theo biểu diễn máy, có thể dùng hàm như **nextafter**. Không tự chọn một bước mà chưa có căn cứ về kiểu hoặc yêu cầu.
+If arbitrary real numbers are allowed, 0.1 is **not** the floating-point number closest to 0. Floating-point types only represent discrete values; when testing machine-representation boundaries, functions like **nextafter** can be used. Do not pick an arbitrary step without grounding in the type or specification.
 
-### 12.1. Sai số biểu diễn
+### 12.1. Representation error
 
-Trong Python sử dụng float nhị phân:
+In Python using binary floats:
 
 ~~~python
 print(0.1 + 0.2 == 0.3)
 # False
 ~~~
 
-Khi cần chính xác cho tiền, nên cân nhắc số nguyên đơn vị tiền nhỏ nhất hoặc kiểu thập phân với quy tắc làm tròn được xác định. Nếu yêu cầu “số nguyên VND”, đầu vào 500000.0 có thể phải **bị từ chối về kiểu** dù bằng 500000 theo toán học.
+When precision is required for money, consider integers in minor currency units or decimal types with defined rounding rules. If the requirement specifies "integer VND," an input of `500000.0` may have to be **rejected by type** even though mathematically equal to 500000.
 
-### 12.2. Biên làm tròn
+### 12.2. Rounding boundaries
 
-Các trường hợp sát mốc 0,5 đơn vị có thể làm thay đổi kết quả, tùy chính sách:
+Cases near 0.5 units can change results depending on policy:
 
-- Làm tròn half-up, half-even hay hướng về 0?
-- Làm tròn từng dòng rồi cộng, hay cộng trước rồi làm tròn?
-- Cho phép bao nhiêu chữ số thập phân?
-- Giá trị âm có dùng cùng quy tắc không?
+- Round half-up, half-even, or toward zero?
+- Round per line item then sum, or sum first then round?
+- How many decimal places are permitted?
+- Do negative values follow the same rule?
 
-Nếu chưa quy định cách làm tròn, cần hoàn thiện đặc tả trước khi viết expected.
+If rounding behavior is unspecified, complete the specification before writing expected values.
 
-## 13. EP/BVA cho ngày, giờ và thời hạn
+## 13. EP/BVA for dates, times, and deadlines
 
-Ngày giờ có nhiều ranh giới: phút cuối của thời hạn, kết thúc tháng, năm nhuận, múi giờ, thời điểm chuyển giờ mùa hè (*DST*) tại những nơi có áp dụng.
+Dates and times have many boundaries: final minute of a deadline, end of month, leap years, time zones, and Daylight Saving Time (*DST*) transitions where applicable.
 
-Ví dụ yêu cầu “cho phép hủy chỗ **trước 17:00:00 ngày 30/06/2026 theo giờ Việt Nam**”; hệ thống xử lý chính xác tới giây:
+For example, requirement "allow cancellation **before 17:00:00 on 30/06/2026 Vietnam time**"; the system resolves to the second:
 
-| Thời điểm (Asia/Ho_Chi_Minh) | Kết quả |
+| Timestamp (Asia/Ho_Chi_Minh) | Result |
 | --- | --- |
-| 16:59:59 | Cho phép |
-| 17:00:00 | Từ chối |
-| 17:00:01 | Từ chối |
+| 16:59:59 | Allowed |
+| 17:00:00 | Rejected |
+| 17:00:01 | Rejected |
 
-Nếu yêu cầu đổi thành “đến hết 17:00:00”, điểm **đúng tại** ranh giới sẽ cho kết quả khác. Test phải phản ánh điều kiện mở/đóng thật sự.
+If the requirement changes to "up to and including 17:00:00," the point **right at** the boundary gives a different outcome. Tests must reflect the actual open/closed condition.
 
-Các lớp cần cân nhắc:
+Classes to consider:
 
-- Ngày 28/02, 29/02, 01/03 trong năm nhuận và không nhuận.
-- Ngày cuối tháng 30 hoặc 31 ngày, chuyển tháng và chuyển năm.
-- Chuỗi thời điểm có offset, không có offset, sai định dạng.
-- Trường hợp địa phương có giờ bị bỏ qua hoặc xuất hiện hai lần vì DST.
-- Ngày hết hạn tính đến **đầu ngày** hay **cuối ngày**.
+- Feb 28, Feb 29, Mar 01 in leap and non-leap years.
+- End of 30-day or 31-day months, month rollovers, and year rollovers.
+- Timestamp strings with offset, without offset, or malformed.
+- Locales where an hour is skipped or occurs twice due to DST.
+- Expiration dates measured to **start of day** vs. **end of day**.
 
-Không tự cộng 24 giờ và mặc định đó luôn là “cùng giờ địa phương ngày mai”: có nơi một ngày lịch có thể dài 23 hoặc 25 giờ. Cần chọn phép toán trên thời điểm tuyệt đối hay ngày lịch tùy mục đích nghiệp vụ.
+Do not blindly add 24 hours and assume it is always "the same local time tomorrow": in some regions a calendar day can be 23 or 25 hours long. Choose operations on absolute instants vs. calendar dates depending on business intent.
 
-## 14. EP/BVA cho mảng, tệp và phân trang
+## 14. EP/BVA for arrays, files, and pagination
 
-### 14.1. Số phần tử và chỉ số
+### 14.1. Element counts and indices
 
-Nếu API nhận 1–50 mã sản phẩm, thử kích thước **0, 1, 2, 49, 50, 51**. Ngoài số phần tử, cần các lớp như **mã trùng lặp, phần tử null, phần tử sai định dạng** nếu hợp đồng cấm.
+If an API accepts 1–50 product codes, test sizes **0, 1, 2, 49, 50, 51**. Beyond element count, include classes such as **duplicate codes, null elements, and malformed elements** if forbidden by the contract.
 
-Với mảng n phần tử và chỉ số bắt đầu từ 0, chỉ số hợp lệ thường là **0 đến n−1**. Với n = 5, các điểm -1, 0, 1, 3, 4, 5 giúp phát hiện điều kiện sai **index ≤ n** thay vì **index < n**. Riêng n = 0 cần thử vì không có chỉ số hợp lệ.
+For a 0-indexed array of n elements, valid indices are normally **0 to n−1**. With n = 5, points -1, 0, 1, 3, 4, 5 catch the wrong condition **index ≤ n** instead of **index < n**. Test n = 0 specifically because no valid index exists.
 
-### 14.2. Kích thước byte khác độ dài danh sách
+### 14.2. Byte size differs from list length
 
-Một danh sách 50 tên ngắn có thể hợp lệ theo giới hạn số phần tử, nhưng JSON tổng cộng vẫn quá lớn nếu mỗi tên là chuỗi rất dài. Nếu API giới hạn **dung lượng payload**, phải phân lớp và kiểm tra biên theo **byte** riêng.
+A list of 50 short names may satisfy the element-count limit, yet total JSON still exceeds limits if each name is a very long string. If an API limits **payload size**, partition and test boundaries by **bytes** separately.
 
-### 14.3. Phân trang
+### 14.3. Pagination
 
-Giả sử page đánh từ 1, pageSize nguyên 1–100. Các biên là:
+Suppose `page` starts at 1, and `pageSize` is an integer 1–100. Boundaries are:
 
-- page = 0, 1, 2.
-- pageSize = 0, 1, 2, 99, 100, 101.
-- Tổng số bản ghi bằng 0, bằng pageSize, bằng pageSize+1, bằng k×pageSize hoặc k×pageSize+1.
+- `page` = 0, 1, 2.
+- `pageSize` = 0, 1, 2, 99, 100, 101.
+- Total records equal to 0, `pageSize`, `pageSize+1`, `k×pageSize`, or `k×pageSize+1`.
 
-Các trường hợp “trang cuối vừa đủ” hay “trang cuối còn một bản ghi” thường làm lộ bug trả thừa, trả thiếu hoặc sinh trang rỗng. Kỳ vọng trang vượt quá tổng số trang (trả rỗng hay trả lỗi) phải được **đặc tả**, không suy diễn từ ví dụ.
+"Exact last page" and "last page with one record" cases often expose off-by-one bugs returning extra items, missing items, or empty pages. Whether requesting beyond total pages returns an empty list or an error must be **specified**, not inferred from examples.
 
-## 15. Nhiều tham số và bùng nổ tổ hợp
+## 15. Multiple parameters and combinatorial explosion
 
-Giả sử có n biến số độc lập, mỗi biến thử năm giá trị **min, min+1, nominal, max−1, max**. Nếu kết hợp toàn bộ:
-
-~~~text
-Số ca tổ hợp đầy đủ = 5^n
-
-n = 2 -> 25 ca
-n = 3 -> 125 ca
-n = 5 -> 3.125 ca
-~~~
-
-Một cách giảm số ca là **thay một biến mỗi lần**, giữ các biến khác ở giá trị danh định. Với mô hình năm giá trị, bốn điểm khác danh định cho mỗi biến, số ca là:
+Suppose there are n independent numeric variables, each tested at five values **min, min+1, nominal, max−1, max**. Combining all of them yields:
 
 ~~~text
-Số ca BVA thay từng biến = 4n + 1
+Full combination count = 5^n
+
+n = 2 -> 25 cases
+n = 3 -> 125 cases
+n = 5 -> 3,125 cases
 ~~~
 
-Nếu bổ sung hai giá trị ngoài miền **min−1** và **max+1** cho mỗi biến, một dạng **robust BVA** có:
+One way to reduce cases is **varying one variable at a time**, keeping others at nominal values. In the five-value model, four non-nominal points per variable gives:
 
 ~~~text
-Số ca robust BVA thay từng biến = 6n + 1
+One-at-a-time BVA cases = 4n + 1
 ~~~
 
-Đây là **công thức cho mô hình chọn điểm cụ thể**, không phải quy tắc áp dụng cho mọi bài toán. Miền quá ngắn có điểm trùng, giới hạn có bước khác 1, nhiều ngưỡng nội bộ hoặc tham số phụ thuộc nhau đều cần điều chỉnh.
+Adding two out-of-range values **min−1** and **max+1** per variable, a form of **robust BVA** yields:
 
-### 15.1. Rủi ro khi chỉ thay một biến
+~~~text
+One-at-a-time robust BVA cases = 6n + 1
+~~~
 
-Ở ví dụ giao hàng:
+These are **formulas for a specific point-selection model**, not universal rules for every problem. Very short domains have overlapping points; step sizes other than 1, internal thresholds, or dependent parameters all require adjustments.
 
-- Nếu luôn giữ zone = inner, ta **không kiểm tra** ngưỡng 1.000.000 của outer.
-- Nếu luôn giữ subtotal = 750.000, ta thấy khác biệt theo zone nhưng **không kiểm tra** điểm biên 500.000/1.000.000.
+### 15.1. Risks of varying only one variable at a time
 
-Cần bổ sung **bảng quyết định** hoặc các tổ hợp có ý nghĩa nghiệp vụ.
+In the delivery example:
 
-### 15.2. Pairwise và các tương tác nhiều hơn hai biến
+- If we always keep `zone = inner`, we **fail to test** the 1,000,000 threshold for `outer`.
+- If we always keep `subtotal = 750,000`, we see differences by zone but **fail to test** the 500,000/1,000,000 boundaries.
 
-*Pairwise testing* cố gắng bảo đảm mọi cặp giá trị hoặc lớp của hai tham số được xuất hiện trong một ca nào đó. Kỹ thuật hữu ích khi nhiều lỗi do tương tác của hai yếu tố, nhưng không bảo đảm phát hiện lỗi chỉ xuất hiện khi **ba hoặc nhiều điều kiện cùng đúng**.
+Add a **decision table** or business-meaningful combinations.
 
-Nếu yêu cầu quy định cụ thể một tổ hợp ba điều kiện, phải tạo test trực tiếp cho nó, bất kể dùng công cụ rút gọn tổ hợp nào.
+### 15.2. Pairwise and higher-order interactions
 
-## 16. Chọn ca âm và xử lý nhiều trường sai
+*Pairwise testing* aims to ensure every pair of values or classes across two parameters appears in at least one test case. It is useful when most bugs stem from interactions between two factors, but it does not guarantee catching defects triggered only when **three or more conditions hold simultaneously**.
 
-Nếu quantity phải là **số nguyên 1–20**:
+If requirements specify a three-condition combination, write a direct test for it regardless of which combinatorial reduction tool is used.
 
-| Lớp không hợp lệ | Ví dụ | Nguyên nhân |
+## 16. Choosing negative cases and handling multiple invalid fields
+
+If `quantity` must be an **integer 1–20**:
+
+| Invalid class | Example | Cause |
 | --- | --- | --- |
-| Ngoài biên dưới | 0, -1 | Vi phạm min |
-| Ngoài biên trên | 21, 100 | Vi phạm max |
-| Số thập phân | 1.5 | Sai kiểu hoặc không nguyên |
-| Chuỗi số | "10" | Có thể bị ép kiểu ngoài ý muốn |
-| Boolean | True | Có thể bị hiểu là 1 |
-| Null | None | Chính sách giá trị null |
-| Thiếu | Không có quantity | Chính sách field bắt buộc |
-| Quá lớn | Số vượt miền lưu an toàn | Tràn hoặc mất chính xác |
+| Below lower bound | 0, -1 | Violates min |
+| Above upper bound | 21, 100 | Violates max |
+| Decimal number | 1.5 | Wrong type or non-integer |
+| Numeric string | `"10"` | Could be unintentionally coerced |
+| Boolean | `True` | Could be interpreted as 1 |
+| Null | `None` | Null-value policy |
+| Missing | Omit `quantity` | Required-field policy |
+| Too large | Number exceeding safe storage range | Overflow or precision loss |
 
-Để **cô lập nguyên nhân**, thường chỉ làm một điều kiện sai trong mỗi test âm và giữ những trường khác hợp lệ. Sau đó bổ sung test chứa nhiều điều kiện sai nếu cần kiểm tra thứ tự lỗi hoặc khả năng xử lý đồng thời.
+To **isolate causes**, usually put only one invalid condition in each negative test while keeping other fields valid. Then add multi-error tests if error precedence or simultaneous validation needs checking.
 
-Nếu đặc tả chỉ nói “tuổi từ 18 đến 65” mà không nói 18.5 và chuỗi "18" có được chuyển đổi hay không, ta **chưa có expected đáng tin cậy**. Cần ghi nhận giả định hoặc làm rõ hợp đồng trước khi kết luận bug.
+If the specification merely says "age from 18 to 65" without stating whether `18.5` or `"18"` should be converted, we **do not yet have a reliable expected outcome**. Document assumptions or clarify the contract before declaring a bug.
 
-## 17. Đo độ bao phủ theo lớp và biên
+## 17. Measuring coverage by class and boundary
 
-Sau khi chọn test, nên kiểm tra mức bao phủ **theo yêu cầu**. Đếm số test chạy thành công không cho biết ranh giới nào vẫn chưa được kiểm tra.
+After selecting tests, check coverage **against requirements**. Counting passing tests does not show which boundaries remain untested.
 
-| Chỉ số | Câu hỏi | Giới hạn |
+| Metric | Question | Limitation |
 | --- | --- | --- |
-| Bao phủ lớp hợp lệ | Mỗi lớp hợp lệ có ít nhất một test? | Không chứng minh toàn bộ lớp đúng |
-| Bao phủ lớp không hợp lệ | Mỗi loại lỗi đã có đại diện? | Có thể thiếu loại lỗi chưa nhận diện |
-| Bao phủ biên | Mỗi ngưỡng quan trọng có điểm tại và hai phía? | Không bảo đảm mọi giá trị giữa các ngưỡng |
-| Bao phủ nhánh nghiệp vụ | Mỗi nhánh quyết định có test? | Tương tác nhiều nhánh vẫn có thể thiếu |
-| Bao phủ mã nguồn | Những câu lệnh/nhánh nào đã thực thi? | Không chứng minh kết quả đúng yêu cầu |
-| Bao phủ tổ hợp | Những cặp hoặc bộ điều kiện nào đã chạy? | Mức cặp không bao phủ mọi bộ ba trở lên |
+| Valid class coverage | Does each valid class have at least one test? | Does not prove the entire class is right |
+| Invalid class coverage | Does each error category have a representative? | May miss unrecognized error types |
+| Boundary coverage | Does each key threshold have points at and on both sides? | Does not guarantee all interior values |
+| Business branch coverage | Does each decision branch have a test? | Multi-branch interactions may still be missing |
+| Source code coverage | Which statements/branches executed? | Does not prove results meet requirements |
+| Combinatorial coverage | Which pairs or condition tuples ran? | Pairwise misses 3-way+ tuples |
 
-Ví dụ có mười lớp đã xác định và tám lớp được ít nhất một test chạm đến, tỷ lệ **bao phủ lớp theo định nghĩa đó** là 8/10 = 80%. Nhưng nếu lớp thiếu là trường hợp làm thất thoát tiền hoặc vượt quyền truy cập, 80% không đủ để kết luận an toàn.
+For example, if ten classes are identified and eight are touched by at least one test, **class coverage under that definition** is 8/10 = 80%. Yet if the missing classes involve financial loss or privilege escalation, 80% is insufficient to conclude safety.
 
-**Code coverage khác coverage theo đặc tả.** Một nhánh đã chạy nhưng không có assertion đúng vẫn có thể là test yếu. Ngược lại, một quy tắc hoàn toàn chưa được lập trình sẽ không thể được phát hiện chỉ bằng việc đọc báo cáo branch coverage từ đoạn code đã có.
+**Code coverage differs from specification coverage.** An executed branch without proper assertions is still a weak test. Conversely, a rule that was never implemented at all cannot be spotted merely by reading branch coverage reports from existing code.
 
-Một bảng quản lý nên chứa: ID yêu cầu, lớp tương đương, biên, ID test, expected, mức ưu tiên, kết quả gần nhất và phiên bản đặc tả. Khi thay đổi chính sách, bảng đó giúp tìm đúng test cần cập nhật.
+A management matrix should include: requirement ID, equivalence class, boundary, test ID, expected outcome, priority, latest result, and specification version. When policies change, the table locates the exact tests needing updates.
 
-## 18. Khi kết quả còn phụ thuộc vào trạng thái hệ thống
+## 18. When results also depend on system state
 
-EP/BVA cho dữ liệu đầu vào là nền tảng, nhưng nhiều chức năng còn phụ thuộc **trạng thái**.
+EP/BVA for input data is foundational, but many features also depend on **state**.
 
-Mã giảm giá đúng định dạng có thể:
+A well-formed discount code can be:
 
-- Chưa đến ngày bắt đầu.
-- Đang có hiệu lực.
-- Đã hết hạn.
-- Đã dùng hết số lượt.
-- Bị khóa.
-- Chỉ hợp lệ với một nhóm tài khoản.
+- Not yet active (before start date).
+- Currently active.
+- Expired.
+- Usage limit exhausted.
+- Disabled/locked.
+- Valid only for a specific account tier.
 
-Đây là các **lớp tương đương theo trạng thái**; ngày bắt đầu và hết hạn tạo thêm **biên thời gian**. Khi kiểm thử chức năng từ API đến database, phải tạo dữ liệu ban đầu và đồng hồ kiểm thử có thể lặp lại. Một test “mã còn lượt” nhưng số lượt tự giảm sau mỗi lần chạy sẽ dễ thành **flaky test**.
+These are **state-based equivalence classes**; start and expiration dates add **time boundaries**. When testing from API to database, establish repeatable initial data and test clocks. A test for "code still has remaining uses" whose count decrements on every run easily turns into a **flaky test**.
 
-Ví dụ một mã khuyến mại hợp lệ từ 00:00 ngày 01/08/2026 đến **trước** 00:00 ngày 01/09/2026 theo Asia/Ho_Chi_Minh:
+Example of a promo code valid from 00:00 on 01/08/2026 until **before** 00:00 on 01/09/2026 in Asia/Ho_Chi_Minh:
 
-| Thời điểm | Kỳ vọng |
+| Timestamp | Expectation |
 | --- | --- |
-| 31/07/2026 23:59:59 | Chưa hợp lệ |
-| 01/08/2026 00:00:00 | Bắt đầu hợp lệ |
-| 01/08/2026 00:00:01 | Hợp lệ |
-| 31/08/2026 23:59:59 | Hợp lệ |
-| 01/09/2026 00:00:00 | Đã hết hạn |
-| 01/09/2026 00:00:01 | Đã hết hạn |
+| 31/07/2026 23:59:59 | Not yet valid |
+| 01/08/2026 00:00:00 | Becomes valid |
+| 01/08/2026 00:00:01 | Valid |
+| 31/08/2026 23:59:59 | Valid |
+| 01/09/2026 00:00:00 | Expired |
+| 01/09/2026 00:00:01 | Expired |
 
-Đối với logic thuần túy, dùng **fake/stub** để chủ động cấp trạng thái. Với kiểm thử tích hợp, dùng fixture hoặc dữ liệu test được cô lập. Phải giữ kỳ vọng thống nhất giữa các tầng.
+For pure logic, use **fakes/stubs** to supply state actively. For integration tests, use isolated fixtures or test datasets. Keep expectations consistent across layers.
 
-## 19. Các đặc tính bất biến và kiểm thử sinh dữ liệu
+## 19. Invariant properties and generated test data
 
-EP và BVA có thể kết hợp với kiểm thử dựa trên thuộc tính (*property-based testing*) hoặc biến đổi (*metamorphic testing*).
+EP and BVA can be paired with *property-based testing* or *metamorphic testing*.
 
-Ví dụ tính phí giao hàng, ta có các thuộc tính từ **đặc tả**:
+For the delivery fee example, we have properties from the **specification**:
 
-1. Với subtotal hợp lệ, phí chỉ thuộc tập **{0, 20.000, 40.000}**.
-2. Với cùng zone và subtotal hợp lệ tăng, phí **không được tăng** trong chính sách đã quy định.
-3. Với inner, subtotal từ 500.000 trở lên luôn có phí 0.
-4. Với outer, subtotal dưới 1.000.000 luôn có phí 40.000.
-5. subtotal không hợp lệ phải bị từ chối, không được âm thầm tính phí.
+1. For valid `subtotal`, fee always belongs to **{0, 20,000, 40,000}**.
+2. For the same `zone` and increasing valid `subtotal`, fee **must not increase** under the stated policy.
+3. For `inner`, `subtotal` of 500,000 or more always has fee 0.
+4. For `outer`, `subtotal` below 1,000,000 always has fee 40,000.
+5. Invalid `subtotal` must be rejected, never silently assigned a fee.
 
-Khi kiểm thử tự động sinh nhiều giá trị, các thuộc tính này có thể phát hiện lỗi **ở giữa lớp**, không chỉ tại biên. Nhưng cần tránh tạo các “thuộc tính” không có trong hợp đồng: nếu chính sách phí không đơn điệu, thuộc tính 2 sẽ không đúng.
+When automated tests generate many values, these properties can uncover bugs **in the middle of a class**, not only at boundaries. Avoid inventing "properties" absent from the contract: if fee policies were non-monotonic, property 2 would be invalid.
 
-Có thể kết hợp:
+They can be combined as:
 
 ~~~text
 BVA:
-  499.999, 500.000, 500.001
-  999.999, 1.000.000, 1.000.001
+  499,999, 500,000, 500,001
+  999,999, 1,000,000, 1,000,001
 
 Property-based testing:
-  Tự sinh nhiều subtotal hợp lệ và zone hợp lệ.
-  Kiểm tra các thuộc tính đã được xác nhận.
-  Khi lỗi, rút gọn trường hợp để dễ tái hiện.
+  Automatically generate many valid subtotals and valid zones.
+  Verify confirmed properties.
+  On failure, shrink the case for easy reproduction.
 
 Regression testing:
-  Lưu lại input cụ thể đã làm chương trình sai.
+  Save the specific input that broke the program.
 ~~~
 
-Tính toán expected bằng chính cùng một biểu thức điều kiện của mã đang được kiểm thử có thể tạo **lỗi tương quan**: code sai và test sai theo giống một cách. Nên dựa vào bảng quyết định độc lập, ví dụ xác nhận bằng người sở hữu yêu cầu.
+Computing expected values using the exact same conditional expression as the code under test creates **correlated errors**: code and test fail in the same way. Rely on independent decision tables, such as ones verified by the requirement owner.
 
-## 20. Chọn test theo rủi ro
+## 20. Selecting tests by risk
 
-Khi nguồn lực có hạn, ưu tiên:
+When resources are limited, prioritize:
 
-1. **Ngưỡng ảnh hưởng trực tiếp tới nghiệp vụ:** đủ tuổi, chiết khấu, chuyển tiền, hạn mức, mức phí.
-2. **Biên có ảnh hưởng bảo mật:** kích thước file upload, số lần thử đăng nhập, giới hạn tài nguyên, phân quyền.
-3. **Biên dễ lỗi do biểu diễn:** số thực, tiền, Unicode, timezone, tràn số và ép kiểu.
-4. **Biên thường dùng:** trường rỗng, một phần tử, trang đầu/cuối, số lượng tối đa.
-5. **Tương tác rủi ro cao:** vai trò người dùng, khu vực, cấp dịch vụ hoặc trạng thái tài khoản làm thay đổi điều kiện.
+1. **Thresholds with direct business impact:** age eligibility, discounts, money transfers, limits, fee tiers.
+2. **Security-sensitive boundaries:** upload file size, login attempt limits, resource quotas, authorization.
+3. **Representation-prone boundaries:** floats, currency, Unicode, timezones, integer overflow, and type coercion.
+4. **Common boundaries:** empty fields, single element, first/last page, maximum counts.
+5. **High-risk interactions:** user roles, regions, service tiers, or account states altering conditions.
 
-Ưu tiên dựa trên **khả năng xảy ra và hậu quả khi sai**, kết hợp bằng chứng từ sự cố trước đây. Một trường hợp hiếm nhưng có thể tính tiền sai nhiều lần đáng ưu tiên hơn một lỗi hiển thị ít ảnh hưởng.
+Prioritize by **likelihood and impact of failure**, informed by past incidents. A rare edge case that miscalculates money repeatedly merits higher priority than a minor visual glitch.
 
-EP/BVA có thể triển khai ở các tầng khác nhau:
+EP/BVA can be applied across different layers:
 
-- **Unit test:** kiểm tra hàm, điều kiện và phép tính nhanh, độc lập.
-- **API test:** kiểm tra kiểu JSON, trạng thái HTTP, mã lỗi, quyền và hợp đồng.
-- **Integration test:** kiểm tra dữ liệu, schema và phụ thuộc có trạng thái.
-- **End-to-end test:** kiểm tra luồng người dùng quan trọng.
+- **Unit tests:** fast, isolated checks of functions, conditions, and calculations.
+- **API tests:** JSON types, HTTP status codes, error codes, permissions, and contracts.
+- **Integration tests:** data persistence, schemas, and stateful dependencies.
+- **End-to-end tests:** critical user journeys.
 
-Không nhất thiết chạy cùng một bảng ca lớn ở mọi tầng. Đặt phần lớn các giá trị biên ở **tầng rẻ nhất nhưng đủ tin cậy**, rồi bổ sung các test tầng cao cho điểm tích hợp quan trọng.
+It is unnecessary to run the same huge table at every layer. Put most boundary values at the **cheapest reliable layer**, then add higher-layer tests for critical integration points.
 
-## 21. Những sai lầm phổ biến
+## 21. Common mistakes
 
-### 21.1. Chỉ chia “hợp lệ” và “không hợp lệ”
+### 21.1. Splitting only into "valid" and "invalid"
 
-Nếu miền hợp lệ có nhiều nhánh, như phí giao hàng inner/outer hoặc điểm số đổi loại tại 50 và 80, một lớp hợp lệ duy nhất quá rộng. Hãy tách theo hành vi cần kiểm tra.
+If the valid domain has multiple branches—like `inner`/`outer` delivery fees or grade cutoffs at 50 and 80—a single valid class is too broad. Split according to the behavior under test.
 
-### 21.2. Chỉ thử các số ở giữa
+### 21.2. Testing only middle numbers
 
-Số 35 trong miền 18–65 không phát hiện điều kiện bị viết thành **>18 và <65**. Thêm biên dưới và trên.
+Testing 35 in 18–65 misses a condition written as **>18 and <65**. Add lower and upper boundaries.
 
-### 21.3. Quên điểm chính xác tại ngưỡng
+### 21.3. Forgetting the exact point at the threshold
 
-Với quy tắc miễn phí từ 500.000, cả 499.999 và 500.001 có thể đúng dù mã dùng **>500.000** thay vì **≥500.000**. Test 500.000 là trường hợp phát hiện trực tiếp.
+For free shipping starting at 500,000, both 499,999 and 500,001 can pass even if code uses **>500,000** instead of **≥500,000**. Testing 500,000 catches it directly.
 
-### 21.4. Tự chọn bước một đơn vị cho mọi kiểu
+### 21.4. Blindly picking a step of one for every type
 
-Với tiền hai chữ số thập phân, “ngay trên 5,00” có thể là 5,01; với số nguyên là 6; với float có thể là giá trị biểu diễn được tiếp theo. Hãy xác định miền trước khi sinh biên.
+For currency with two decimal places, "immediately above 5.00" may be 5.01; for integers it is 6; for floats it may be the next representable value. Define the domain before generating boundaries.
 
-### 21.5. Một test chứa quá nhiều điều kiện lỗi
+### 21.5. Packing too many error conditions into one test
 
-Nếu cả email, tuổi và mật khẩu đều sai, hệ thống chỉ trả lỗi đầu tiên, ta khó biết hai trường còn lại có được kiểm tra đúng. Thường cô lập từng lớp lỗi trước, rồi thử kết hợp khi có yêu cầu.
+If email, age, and password are all invalid and the system returns only the first error, you cannot tell whether the other two fields were validated properly. Usually isolate each error class first, then combine when requirements call for it.
 
-### 21.6. Coi mọi giá trị trong một lớp đều chắc chắn đúng
+### 21.6. Assuming every value in a class is guaranteed to pass
 
-Lớp tương đương là một **giả thiết giảm số ca**. Nếu một giá trị nội bộ làm lộ bug riêng, cần điều tra, tách lại lớp nếu có quy tắc mới và lưu test hồi quy.
+An equivalence class is a **case-reduction hypothesis**. If an interior value exposes a distinct bug, investigate, split the class if a new rule emerges, and save a regression test.
 
-### 21.7. Sao chép expected từ code hiện tại
+### 21.7. Copying expected values from existing code
 
-Nếu mã đang dùng sai toán tử so sánh, viết expected theo mã sẽ tạo test “xanh” dù sai đặc tả. Hãy xây expected từ yêu cầu hoặc phép tính độc lập.
+If the code uses the wrong comparison operator, deriving expected outcomes from the code creates "green" tests despite violating specifications. Build expected outcomes from requirements or independent calculation.
 
-### 21.8. Dùng số lượng test làm thước đo duy nhất
+### 21.8. Using test count as the sole metric
 
-Một trăm test lặp cùng lớp không tương đương với test bao phủ mười lớp và nhiều ranh giới. Cần ma trận bao phủ và đánh giá rủi ro, không chỉ đếm ca.
+A hundred redundant tests in the same class are not equivalent to tests covering ten classes and multiple boundaries. Use a coverage matrix and risk assessment rather than just counting cases.
 
-### 21.9. Bỏ qua dữ liệu và trạng thái ban đầu
+### 21.9. Ignoring initial data and state
 
-Test tạo đơn phụ thuộc vào tồn kho, giá hoặc trạng thái tài khoản; nếu dữ liệu thay đổi giữa các lần chạy, kết quả không ổn định. Dùng fixture, đồng hồ kiểm thử và các phụ thuộc được kiểm soát.
+Order creation tests depend on inventory, prices, or account state; if data mutates across runs, results become unstable. Use fixtures, test clocks, and controlled dependencies.
 
-### 21.10. Không cập nhật test khi yêu cầu đổi
+### 21.10. Failing to update tests when requirements change
 
-Nếu ngưỡng giao hàng từ 500.000 đổi sang 600.000, phải phân lớp và lập BVA lại. Bộ test cũ đang đạt không chứng minh hệ thống tuân thủ chính sách mới.
+If the delivery threshold changes from 500,000 to 600,000, repartition and re-run BVA. Old passing tests do not prove compliance with the new policy.
 
-## 22. Quy trình thực hành từ yêu cầu đến mã test
+## 22. Practical workflow from requirements to test code
 
-**Bước 1 — Viết lại yêu cầu ở dạng kiểm chứng được.**
+**Step 1 — Rewrite the requirement in testable form.**
 
-Ví dụ: “quantity là số nguyên 1–20 gồm hai đầu; từ 10 trở lên được giảm giá 5%.”
+Example: "`quantity` is an integer 1–20 inclusive; 10 or more gets a 5% discount."
 
-**Bước 2 — Xác định kiểu và miền đầu vào.**
+**Step 2 — Identify input types and domains.**
 
-Số nguyên, bước 1, bắt buộc, không nhận null hoặc chuỗi số.
+Integer, step 1, required, rejects `null` or numeric strings.
 
-**Bước 3 — Liệt kê lớp tương đương.**
+**Step 3 — List equivalence classes.**
 
-- quantity < 1: sai.
-- 1–9: hợp lệ, không giảm giá.
-- 10–20: hợp lệ, được giảm giá.
-- quantity > 20: sai.
-- Sai kiểu, null, thiếu: các lớp lỗi khác.
+- `quantity < 1`: invalid.
+- `1–9`: valid, no discount.
+- `10–20`: valid, discounted.
+- `quantity > 20`: invalid.
+- Wrong type, `null`, missing: separate error classes.
 
-**Bước 4 — Tìm tất cả biên.**
+**Step 4 — Find all boundaries.**
 
-- 0, 1, 2 quanh biên dưới.
-- 9, 10, 11 quanh ngưỡng giảm giá.
-- 19, 20, 21 quanh biên trên.
+- `0, 1, 2` around lower bound.
+- `9, 10, 11` around discount threshold.
+- `19, 20, 21` around upper bound.
 
-**Bước 5 — Thêm đại diện nội bộ.**
+**Step 5 — Add interior representatives.**
 
-Ví dụ 5 trong lớp 1–9 và 15 trong lớp 10–20.
+For instance, 5 in class 1–9 and 15 in class 10–20.
 
-**Bước 6 — Lập bảng ca.**
+**Step 6 — Build the test case table.**
 
-Ghi ID, precondition, input, expected, lớp/biên liên quan, nguồn yêu cầu.
+Record ID, precondition, input, expected result, related class/boundary, and requirement source.
 
-**Bước 7 — Tự động hóa.**
+**Step 7 — Automate.**
 
-Dùng parameterized test, assertion kiểm tra kết quả cụ thể; tránh phụ thuộc thứ tự chạy.
+Use parameterized tests and specific outcome assertions; avoid order dependencies.
 
-**Bước 8 — Rà soát khoảng trống.**
+**Step 8 — Review gaps.**
 
-Có trường sai kiểu chưa thử? Có ngưỡng nội bộ hoặc nhiều biến làm đổi quy tắc? Có trạng thái database cần khởi tạo?
+Are any wrong-type fields untested? Are there internal thresholds or multi-variable rule changes? Does database state need initialization?
 
-**Bước 9 — Chạy test và phân tích lỗi.**
+**Step 9 — Run tests and analyze failures.**
 
-Khi test thất bại, phân biệt bug triển khai, bug trong expected, môi trường sai và đặc tả chưa rõ. Một giá trị làm lộ hành vi mới có thể khiến phân hoạch cần sửa.
+When a test fails, distinguish implementation bugs, bugs in expected outcomes, misconfigured environments, and unclear specs. A value revealing new behavior may require revising partitions.
 
-**Bước 10 — Lưu ca hồi quy.**
+**Step 10 — Save regression cases.**
 
-Giữ test của bug đã sửa ở đúng tầng kiểm thử, để lỗi không trở lại khi bảo trì mã.
+Keep tests for fixed bugs at the right test level so defects do not return during maintenance.
 
-## 23. Bài tập tự luyện có gợi ý giải
+## 23. Self-practice exercises with solution hints
 
-### Bài 1 — Phân loại điểm số
+### Exercise 1 — Score classification
 
-Hệ thống chấp nhận điểm nguyên 0–100: 0–49 chưa đạt; 50–79 đạt; 80–100 giỏi.
+A system accepts integer scores 0–100: 0–49 fail; 50–79 pass; 80–100 distinction.
 
-**Yêu cầu:** xác định lớp tương đương, ca ở tất cả các biên và đại diện giữa lớp.
+**Task:** identify equivalence classes, cases at all boundaries, and middle-class representatives.
 
-**Gợi ý lời giải:**
+**Solution hint:**
 
-| Lớp | Miền | Kết quả |
+| Class | Domain | Outcome |
 | --- | --- | --- |
-| P1 | x < 0 | Không hợp lệ |
-| P2 | 0–49 | Chưa đạt |
-| P3 | 50–79 | Đạt |
-| P4 | 80–100 | Giỏi |
-| P5 | x > 100 | Không hợp lệ |
+| P1 | x < 0 | Invalid |
+| P2 | 0–49 | Fail |
+| P3 | 50–79 | Pass |
+| P4 | 80–100 | Distinction |
+| P5 | x > 100 | Invalid |
 
-Các điểm quan trọng: **-1, 0, 1; 49, 50, 51; 79, 80, 81; 99, 100, 101**. Thử thêm 25, 65, 90 làm đại diện lớp hợp lệ. Nếu điểm phải nguyên, số thực và chuỗi là các lớp sai kiểu.
+Key points: **-1, 0, 1; 49, 50, 51; 79, 80, 81; 99, 100, 101**. Also test 25, 65, 90 as valid-class representatives. If scores must be integers, floats and strings are wrong-type classes.
 
-### Bài 2 — Mật khẩu Unicode
+### Exercise 2 — Unicode password
 
-Mật khẩu từ 8 đến 64 **Unicode code point**, bắt buộc chứa ít nhất một chữ cái và một chữ số.
+Password of 8 to 64 **Unicode code points**, required to contain at least one letter and one digit.
 
-**Yêu cầu:** thiết kế test độ dài, định dạng và giải thích vì sao 8 code point không nhất thiết bằng 8 byte UTF-8.
+**Task:** design length and format tests, and explain why 8 code points do not necessarily equal 8 UTF-8 bytes.
 
-**Gợi ý:** độ dài **7, 8, 9, 63, 64, 65**; chỉ chữ; chỉ số; hỗn hợp hợp lệ; null; thiếu; chuỗi có dấu kết hợp. Giữ định dạng hợp lệ trong test riêng về độ dài. Một code point có thể cần nhiều byte UTF-8.
+**Hint:** lengths **7, 8, 9, 63, 64, 65**; letters only; digits only; valid mix; `null`; missing; string with combining marks. Keep format valid in dedicated length tests. One code point can require multiple UTF-8 bytes.
 
-### Bài 3 — Hạn mức rút tiền
+### Exercise 3 — ATM withdrawal limit
 
-ATM cho rút tiền nguyên dương, bội số **50.000 VND**, không vượt **2.000.000 VND** mỗi giao dịch; giả sử máy và tài khoản đều đủ tiền.
+An ATM allows positive integer withdrawals in multiples of **50,000 VND**, not exceeding **2,000,000 VND** per transaction; assume both machine and account have sufficient funds.
 
-**Yêu cầu:** chia lớp và chọn giá trị biên cho tính dương, bội số và hạn mức.
+**Task:** partition classes and select boundary values for positivity, multiples, and transaction cap.
 
-**Gợi ý:** số không dương; số dương không chia hết 50.000; bội số hợp lệ 50.000–2.000.000; số quá hạn mức; sai kiểu. Kiểm tra **0, 1, 49.999, 50.000, 50.001, 1.950.000, 2.000.000, 2.000.001, 2.050.000**. Giá trị 2.050.000 là **bội số 50.000 tiếp theo** trên trần; 2.000.001 chỉ là một đơn vị trên trần.
+**Hint:** non-positive numbers; positive numbers not divisible by 50,000; valid multiples 50,000–2,000,000; amounts over the limit; wrong types. Test **0, 1, 49,999, 50,000, 50,001, 1,950,000, 2,000,000, 2,000,001, 2,050,000**. Value 2,050,000 is the **next multiple of 50,000** above the cap; 2,000,001 is just one unit above the cap.
 
-### Bài 4 — Phân trang
+### Exercise 4 — Pagination
 
-API page đánh từ 1; pageSize là số nguyên từ 1 đến 100. Tổng có **201 bản ghi** với thứ tự ổn định.
+An API indexes `page` from 1; `pageSize` is an integer from 1 to 100. There are **201 records** in total with deterministic ordering.
 
-**Yêu cầu:** thiết kế BVA cho pageSize và page khi pageSize = 100.
+**Task:** design BVA for `pageSize`, and for `page` when `pageSize = 100`.
 
-**Gợi ý:** pageSize = 0,1,2,99,100,101. Với pageSize 100: trang 1 và 2 có 100 bản ghi; trang 3 có 1; trang 4 vượt số trang. API trả trang rỗng hay lỗi khi vượt giới hạn phải được **đặc tả** trước khi kiểm tra.
+**Hint:** `pageSize = 0,1,2,99,100,101`. With `pageSize = 100`: pages 1 and 2 have 100 records; page 3 has 1; page 4 exceeds total pages. Whether the API returns an empty page or an error when out of range must be **specified** before asserting.
 
-### Bài 5 — Thời hạn dùng voucher
+### Exercise 5 — Voucher validity period
 
-Voucher sử dụng được từ **00:00 ngày 01/08/2026** đến **trước 00:00 ngày 01/09/2026**, theo Asia/Ho_Chi_Minh, độ chính xác một giây.
+A voucher is usable from **00:00 on 01/08/2026** until **before 00:00 on 01/09/2026**, Asia/Ho_Chi_Minh time, one-second resolution.
 
-**Yêu cầu:** chọn ba điểm quanh mỗi biên và mô tả expected.
+**Task:** pick three points around each boundary and describe expected results.
 
-**Gợi ý:** 31/07 23:59:59 (sai), 01/08 00:00:00 (đúng), 01/08 00:00:01 (đúng); 31/08 23:59:59 (đúng), 01/09 00:00:00 (sai), 01/09 00:00:01 (sai). Kiểm tra riêng trường hợp chuỗi thời điểm không có timezone nếu API có thể nhận.
+**Hint:** 31/07 23:59:59 (invalid), 01/08 00:00:00 (valid), 01/08 00:00:01 (valid); 31/08 23:59:59 (valid), 01/09 00:00:00 (invalid), 01/09 00:00:01 (invalid). Separately test timestamp strings without a timezone if the API can receive them.
 
-### Bài 6 — Hai loại khách hàng
+### Exercise 6 — Two customer tiers
 
-Chính sách miễn phí vận chuyển nếu **VIP** mua từ 300.000 VND hoặc **khách thường** mua từ 500.000 VND, với subtotal nguyên hợp lệ 0–2.000.000 VND.
+Free shipping policy applies if **VIP** spends at least 300,000 VND or **regular customer** spends at least 500,000 VND, with valid integer subtotal 0–2,000,000 VND.
 
-**Yêu cầu:** lập lớp theo loại khách và biên theo từng ngưỡng; chọn trường hợp kiểm tra tương tác.
+**Task:** create classes by customer type and boundaries per threshold; select interaction test cases.
 
-**Gợi ý:** VIP: 299.999, 300.000, 300.001. Khách thường: 499.999, 500.000, 500.001. Dùng cùng subtotal **400.000** với VIP và khách thường để kỳ vọng khác nhau. Thêm -1, 0, 2.000.000, 2.000.001 cho biên miền.
+**Hint:** VIP: 299,999, 300,000, 300,001. Regular: 499,999, 500,000, 500,001. Use the same subtotal **400,000** for VIP and regular to check different expectations. Add -1, 0, 2,000,000, 2,000,001 for domain boundaries.
 
-### Bài 7 — Đánh giá bộ test thiếu biên
+### Exercise 7 — Evaluating a test suite missing boundaries
 
-Một hàm dùng điều kiện sai **age > 18 and age <= 65**. Bộ test hiện tại kiểm tra 25, 35, 60, 70.
+A function uses the buggy condition **age > 18 and age <= 65**. The current test suite checks 25, 35, 60, 70.
 
-**Yêu cầu:** giải thích vì sao các test có thể đều đạt; chọn test tối thiểu phát hiện lỗi và đề xuất bộ BVA có khả năng hồi quy.
+**Task:** explain why all tests may pass; choose the minimal test that detects the bug and propose a regression-capable BVA suite.
 
-**Gợi ý:** thiếu đúng **18**. Nếu expected của 18 là hợp lệ, một test 18 đã bắt được lỗi cụ thể. Bộ BVA rộng hơn gồm 17,18,19 và 64,65,66 bảo vệ cả hai đầu mút khỏi lỗi về sau.
+**Hint:** exactly **18** is missing. If 18 is expected to be valid, testing 18 alone catches this specific bug. A broader BVA suite with 17,18,19 and 64,65,66 protects both endpoints against future regressions.
 
-### Bài 8 — Phát hiện yêu cầu còn mơ hồ
+### Exercise 8 — Spotting ambiguous requirements
 
-Đề bài ghi: “Mật khẩu dài tối đa 20 ký tự; mã ưu đãi có hiệu lực đến ngày 31/12.”
+A prompt states: "Password at most 20 characters; promo code valid until 31/12."
 
-**Yêu cầu:** nêu những câu hỏi cần làm rõ trước khi lập test.
+**Task:** list questions that must be clarified before writing tests.
 
-**Gợi ý:** 20 là số byte, code point, code unit hay grapheme? Có độ dài tối thiểu? Có chuẩn hóa Unicode? “Đến ngày 31/12” gồm cả ngày đó không? Theo timezone nào? Ngày hết hạn tính đến 23:59:59, hết một mili giây cuối cùng hay trước 00:00 ngày sau? Cách trả lỗi khi thiếu trường là gì?
+**Hint:** Is 20 counted in bytes, code points, code units, or graphemes? Is there a minimum length? Is Unicode normalized? Does "until 31/12" include that day? Under which timezone? Does expiration end at 23:59:59, the last millisecond, or before 00:00 the next day? How are errors returned for missing fields?
 
-## 24. Bảng kiểm trước khi hoàn thành
+## 24. Completion checklist
 
-- [ ] Expected dựa trên hợp đồng đã xác nhận.
-- [ ] Kiểu dữ liệu, đơn vị đo, miền hợp lệ, null và thiếu trường được định nghĩa rõ.
-- [ ] Các lớp hợp lệ và không hợp lệ quan trọng đã được liệt kê.
-- [ ] Miền hợp lệ có nhiều nhánh nghiệp vụ đã được phân lớp phù hợp.
-- [ ] Mỗi biên có ca **dưới–tại–trên** khi kiểu dữ liệu cho phép.
-- [ ] Có biên **nội bộ** của chính sách, không chỉ min/max tổng thể.
-- [ ] Dữ liệu Unicode, số thực, ngày giờ và giới hạn biểu diễn được xem xét nếu liên quan.
-- [ ] Ca âm thường cô lập từng nguyên nhân; kết hợp nhiều lỗi khi đặc tả yêu cầu.
-- [ ] Các tham số hoặc trạng thái tương tác được kiểm tra.
-- [ ] Mỗi test ghi input, expected, ID yêu cầu và mục đích.
-- [ ] Test có dữ liệu và môi trường ban đầu có thể tái tạo.
-- [ ] Có bảng đối chiếu lớp, biên và ca kiểm thử hiện có.
-- [ ] Lỗi đã sửa được lưu thành ca hồi quy.
-- [ ] Đã ghi rõ những rủi ro chưa được EP/BVA bao phủ.
+- [ ] Expected outcomes are based on a confirmed contract.
+- [ ] Data types, measurement units, valid ranges, null handling, and missing fields are clearly defined.
+- [ ] Important valid and invalid classes are listed.
+- [ ] Valid domains with multiple business branches are partitioned accordingly.
+- [ ] Every boundary has **below–at–above** cases where the data type allows.
+- [ ] **Internal** policy boundaries are covered, not just overall min/max.
+- [ ] Unicode, floating-point, date/time, and representation limits are considered where relevant.
+- [ ] Negative cases normally isolate one cause each; multiple errors combined when specified.
+- [ ] Interacting parameters or states are tested.
+- [ ] Each test documents input, expected outcome, requirement ID, and purpose.
+- [ ] Tests use reproducible initial data and environments.
+- [ ] A traceability table maps classes, boundaries, and existing test cases.
+- [ ] Fixed bugs are saved as regression cases.
+- [ ] Risks not covered by EP/BVA are explicitly noted.
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-**Phân hoạch lớp tương đương** chia miền đầu vào lớn thành những lớp dự kiến có cách xử lý giống nhau theo yêu cầu; **phân tích giá trị biên** kiểm tra nơi điều kiện chuyển từ đúng sang sai hoặc nơi quy tắc nghiệp vụ đổi khác. Cách áp dụng hiệu quả là **đọc hợp đồng → phân lớp → tìm biên → chọn đại diện và điểm sát biên → xác định expected → xét tương tác → tự động hóa và rà soát bao phủ**.
+**Equivalence partitioning** divides a large input domain into classes expected to behave alike per requirements; **boundary value analysis** tests where conditions flip from true to false or where business rules shift. An effective workflow is **read contract → partition → find boundaries → pick representatives and boundary-adjacent points → define expected outcomes → examine interactions → automate and review coverage**.
 
-Một bộ test có ít ca nhưng được chọn có lý do thường hữu ích hơn nhiều ca ngẫu nhiên không gắn với yêu cầu. Đồng thời, **không có một test đạt nào bảo đảm mọi giá trị cùng lớp đều đúng**. Cần kết hợp EP/BVA với kiểm thử trạng thái, tích hợp, tính chất bất biến và các rủi ro vận hành khác.
+A smaller test suite with well-reasoned cases is usually far more valuable than many random cases disconnected from requirements. At the same time, **no passing test guarantees every value in the same class is correct**. Combine EP/BVA with stateful testing, integration testing, invariant properties, and other operational risk checks.
 
-Trong tư duy khoa học máy tính, đây là việc **phân chia không gian đầu vào**, nhận diện **điểm chuyển của các mệnh đề logic**, rồi chọn mẫu để kiểm chứng đầu ra. Kỹ thuật có thể áp dụng từ một hàm số học đơn giản đến API, giao diện, cơ sở dữ liệu và hệ thống mạng phức tạp.
+In computer science thinking, this is **partitioning an input space**, identifying **transition points of logical predicates**, and sampling to verify outputs. The techniques apply from simple arithmetic functions to complex APIs, UIs, databases, and networked systems.

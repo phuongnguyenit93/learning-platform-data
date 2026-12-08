@@ -1,88 +1,88 @@
-# Giảm số tổ hợp cấu hình và kiểm thử các biến thể được hỗ trợ
+# Reducing Configuration Combinations and Testing Supported Variants
 
-Trong **Dependency Injection (DI)**, composition root là nơi quyết định *implementation nào được cấp cho cổng giao tiếp nào*, *đối tượng nào được dùng chung* và *tài nguyên nào phải được đóng*. Khi ứng dụng có nhiều lựa chọn cấu hình, việc lắp ghép không còn là vài dòng `new`: một số lựa chọn hợp lệ trong môi trường này nhưng nguy hiểm hoặc vô nghĩa trong môi trường khác.
+In **Dependency Injection (DI)**, the composition root is where we decide *which implementation is supplied to which port*, *which objects are shared*, and *which resources must be closed*. When an application has multiple configuration options, wiring is no longer a few lines of `new`: some choices are valid in one environment yet dangerous or nonsensical in another.
 
-Ví dụ ứng dụng đặt chỗ có ba tham số độc lập trên lý thuyết:
+For example, consider a booking application with four theoretically independent parameters:
 
-- Nơi chạy: `LOCAL`, `QA`, `PRODUCTION` (3 lựa chọn).
-- Kho dữ liệu: `MEMORY` hoặc `REMOTE` (2 lựa chọn).
-- Kênh thông báo: `CONSOLE` hoặc `REMOTE` (2 lựa chọn).
-- Ghi audit: bật hoặc tắt (2 lựa chọn).
+- Runtime environment: `LOCAL`, `QA`, `PRODUCTION` (3 choices).
+- Data store: `MEMORY` or `REMOTE` (2 choices).
+- Notification channel: `CONSOLE` or `REMOTE` (2 choices).
+- Audit logging: enabled or disabled (2 choices).
 
-Nếu thử tất cả tổ hợp, ta có **3 × 2 × 2 × 2 = 24 cấu hình**. Nhưng sản phẩm có thực sự cho phép `PRODUCTION` dùng repository trong RAM và tắt audit? Có cần chạy `LOCAL` với dịch vụ gửi thông báo thật? Nếu chỉ ba cấu hình là sản phẩm được hỗ trợ, việc để 24 trường hợp có thể được lắp ghép khiến **21 cấu hình ngoài phạm vi hỗ trợ** vẫn có cơ hội lọt vào hệ thống.
+If we try every combination, we get **3 × 2 × 2 × 2 = 24 configurations**. Yet does the product genuinely permit `PRODUCTION` to use an in-RAM repository and disable auditing? Does `LOCAL` need to run against a real notification service? If only three configurations are supported by the product, allowing all 24 combinations to be wired leaves **21 unsupported configurations** able to sneak into the system.
 
-Chủ đề **“Giảm số tổ hợp cấu hình và kiểm thử các biến thể được hỗ trợ”**, thuộc chương **Cấu hình lắp ghép** của module **DEPENDENCY_INJECTION**, giúp bạn:
+The topic **"Reducing Configuration Combinations and Testing Supported Variants"**, part of the **Composition Configuration** chapter in the **DEPENDENCY_INJECTION** module, helps you:
 
-- Phân biệt **tích Descartes của các tùy chọn** với **tập biến thể được hỗ trợ**.
-- Thu hẹp cấu hình bằng profile, ràng buộc, nhóm quyết định và thiết kế API khiến trạng thái sai khó biểu diễn.
-- Tập trung lựa chọn implementation tại **composition root**, giữ lớp nghiệp vụ chỉ sử dụng dependency được inject.
-- Kiểm thử **đúng adapter, identity, thứ tự hành vi, phạm vi và vòng đời** của từng biến thể.
-- Dùng Java thuần để thực hành trước khi chuyển sang DI container.
+- Distinguish the **Cartesian product of options** from the **set of supported variants**.
+- Narrow configuration using profiles, constraints, grouped decisions, and API designs that make invalid states hard to represent.
+- Centralize implementation selection at the **composition root**, keeping business classes using only injected dependencies.
+- Test **correct adapters, identity, behavior order, scope, and lifecycle** for each variant.
+- Practice in plain Java before moving to a DI container.
 
-## 1. Vì sao số tổ hợp tăng nhanh?
+## 1. Why Do Combinations Grow So Fast?
 
-Nếu một hệ thống có \(n\) nhóm lựa chọn độc lập, và nhóm thứ \(i\) có \(k_i\) giá trị, số tổ hợp lý thuyết là:
+If a system has \(n\) independent choice groups, and group \(i\) has \(k_i\) values, the theoretical number of combinations is:
 
 \[
-N_{\text{lý thuyết}} = \prod_{i=1}^{n} k_i
+N_{\text{theoretical}} = \prod_{i=1}^{n} k_i
 \]
 
-Chỉ cần bổ sung một cờ boolean độc lập đã nhân đôi số tổ hợp. Với sáu cờ boolean, có \(2^6=64\) cấu hình; thêm ba lựa chọn lưu trữ và hai kênh thông báo thành \(64\times3\times2=384\). Con số tăng dù nhiều tổ hợp không hợp lệ hoặc không mang ý nghĩa kinh doanh.
+Simply adding one independent boolean flag doubles the number of combinations. With six boolean flags, there are \(2^6=64\) configurations; adding three storage options and two notification channels yields \(64\times3\times2=384\). The count explodes even though many combinations are invalid or carry no business meaning.
 
-Điều quan trọng là phân biệt ba tập:
+It is important to distinguish three sets:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Tất cả tổ hợp có thể biểu diễn** | Các giá trị mà cấu trúc cấu hình kỹ thuật cho phép tạo ra | 24 bộ giá trị từ bốn trục |
-| **Tổ hợp hợp lệ theo ràng buộc** | Không vi phạm quy tắc kỹ thuật/nghiệp vụ | Production không dùng RAM làm kho dữ liệu chính |
-| **Biến thể được hỗ trợ** (*supported variants*) | Những cấu hình nhóm cam kết triển khai, kiểm thử, vận hành | `LOCAL`, `QA`, `PRODUCTION` đã được quy định |
+| **All representable combinations** | Values that the technical config structure allows creating | 24 value sets across four axes |
+| **Constraint-valid combinations** | Violate no technical/business rules | Production does not use RAM as its primary store |
+| **Supported variants** | Configurations the team commits to deploying, testing, and operating | Defined `LOCAL`, `QA`, `PRODUCTION` |
 
-Không nên nhầm “biểu diễn được” với “được hỗ trợ”. Một cấu hình có thể đi qua mọi kiểm tra kiểu Java nhưng vẫn nối nhầm adapter, mất dữ liệu hoặc bỏ qua audit bắt buộc.
+Do not confuse "representable" with "supported." A configuration can pass every Java type check and still wire the wrong adapter, lose data, or skip mandatory auditing.
 
-### 1.1. Ma trận cấu hình chủ đích
+### 1.1. Intentional Configuration Matrix
 
-Để bài toán cụ thể, giả sử sản phẩm chấp nhận **đúng ba profile** sau:
+To make the problem concrete, suppose the product accepts **exactly three profiles**:
 
-| Profile | Repository | Notifier | Audit | Mục đích |
+| Profile | Repository | Notifier | Audit | Purpose |
 | --- | --- | --- | --- | --- |
-| `LOCAL` | Trong bộ nhớ | Console | Tắt | Chạy nhanh trên máy lập trình |
-| `QA` | Trong bộ nhớ | Console | Bật | Kiểm tra luồng nghiệp vụ và audit không cần dịch vụ ngoài |
-| `PRODUCTION` | Adapter remote | Adapter remote | Bật | Cấu hình triển khai chính thức |
+| `LOCAL` | In-memory | Console | Off | Fast execution on developer machines |
+| `QA` | In-memory | Console | On | Verify business flow and auditing without external services |
+| `PRODUCTION` | Remote adapter | Remote adapter | On | Official deployment configuration |
 
-Ở đây “adapter remote” trong ví dụ Java phía dưới được **mô phỏng**, không truy cập mạng; trong dự án thật, nó phải được thay bằng adapter hạ tầng tương ứng và kiểm thử tích hợp.
+Here, "remote adapter" in the Java example below is **simulated** without network access; in a real project, it must be replaced with the corresponding infrastructure adapter and integration tested.
 
-Từ bảng này có thể phát biểu **bất biến cấu hình**:
+From this table, we can state **configuration invariants**:
 
-1. `LOCAL` không khởi tạo kết nối remote và không ghi audit.
-2. `QA` ghi audit nhưng không cần kết nối remote.
-3. `PRODUCTION` dùng repository/notifier remote, bật audit và phải có endpoint hợp lệ.
-4. Mọi profile đều cung cấp đầy đủ ba dependency cho service qua constructor injection.
-5. Tài nguyên remote dùng chung có **một owner** và được đóng khi graph kết thúc.
+1. `LOCAL` creates no remote connections and records no audit events.
+2. `QA` records audit events without needing remote connections.
+3. `PRODUCTION` uses remote repository/notifier, enables auditing, and must have a valid endpoint.
+4. Every profile supplies all three dependencies to the service via constructor injection.
+5. Shared remote resources have **one owner** and are closed when the graph ends.
 
-### 1.2. Những tổ hợp cần bị từ chối
+### 1.2. Combinations That Must Be Rejected
 
-Ví dụ:
+Examples:
 
-- `PRODUCTION + MEMORY + CONSOLE + audit=false`: có nguy cơ sai yêu cầu lưu bền vững và kiểm toán.
-- `LOCAL + REMOTE notifier`: có thể tạo tác dụng phụ ra môi trường bên ngoài nếu endpoint nhầm.
-- `PRODUCTION` không có địa chỉ endpoint: graph không thể cấu hình đầy đủ.
-- `QA` trỏ đến endpoint production: không thuộc hợp đồng của profile QA trong ví dụ.
+- `PRODUCTION + MEMORY + CONSOLE + audit=false`: risks violating durability and audit requirements.
+- `LOCAL + REMOTE notifier`: could trigger external side effects if the endpoint is misconfigured.
+- `PRODUCTION` without an endpoint address: graph cannot be fully configured.
+- `QA` pointing to a production endpoint: outside the QA profile contract in this example.
 
-Thay vì viết nhiều nhánh `if` cho mọi cờ ở mọi lớp, hãy **quy định tập profile** rồi để composition root dựng duy nhất graph hợp lệ tương ứng.
+Instead of scattering `if` branches for every flag across every class, **define a set of profiles** and let the composition root build the single corresponding valid graph.
 
-## 2. Ba cách giảm bùng nổ tổ hợp
+## 2. Three Ways to Reduce Combinatorial Explosion
 
-### 2.1. Dùng profile có ý nghĩa thay vì tập hợp cờ tùy ý
+### 2.1. Use Meaningful Profiles Instead of Arbitrary Flag Sets
 
-Thiết kế dễ tạo tổ hợp sai:
+A design prone to invalid combinations:
 
 ```java
-// Bốn trục có thể bị phối hợp tùy ý.
+// Four axes can be combined arbitrarily.
 Config config = new Config(
     environment, storageKind, notifierKind, auditEnabled);
 ```
 
-Nếu thực tế chỉ có ba bộ lựa chọn, API trên biểu diễn 24 trạng thái khi chỉ cần 3. Một cách gọn hơn:
+If only three combinations exist in practice, the API above expresses 24 states when only 3 are needed. A cleaner option:
 
 ```java
 enum Profile {
@@ -92,16 +92,16 @@ enum Profile {
 }
 ```
 
-Composition root dùng `Profile` để chọn đồng bộ những adapter cần thiết. Đối với profile production, cấu hình vẫn cần **giá trị tham số** như endpoint. Giá trị tham số là *dữ liệu cấu hình*, không nên biến mỗi endpoint thành một biến thể nghiệp vụ khác.
+The composition root uses `Profile` to pick the matching set of adapters together. For the production profile, configuration still requires **parameter values** like the endpoint. Parameter values are *configuration data*; do not turn every endpoint into a separate business variant.
 
-Ưu điểm: giảm số nhánh quyết định rời rạc và giúp diễn đạt rõ những trường hợp được vận hành. Hạn chế: nếu các trục thực sự có thể phối hợp độc lập và được hỗ trợ, gom chúng vào một enum có thể gây lặp hoặc tạo quá nhiều profile.
+Benefits: reduces scattered decision branches and clearly expresses operational modes. Limitation: if axes genuinely combine independently and are all supported, collapsing them into a single enum can cause duplication or too many profiles.
 
-### 2.2. Gom các lựa chọn phụ thuộc nhau thành một quyết định
+### 2.2. Group Coupled Decisions into One Decision
 
-Ví dụ database adapter cần đồng thời `DataSource`, mapper, transaction policy và cấu hình timeout. Thay vì biến mỗi thứ thành một cờ độc lập, có thể dựng một **nhóm hạ tầng nhất quán**:
+For instance, a database adapter simultaneously needs a `DataSource`, mapper, transaction policy, and timeout configuration. Rather than making each an independent flag, build a **coherent infrastructure bundle**:
 
 ```java
-// Mã phác thảo, các kiểu là minh họa.
+// Sketch code; types are illustrative.
 StorageBundle storage = storageFactory.create(storageSettings);
 
 BookingService service = new BookingService(
@@ -111,16 +111,16 @@ BookingService service = new BookingService(
 );
 ```
 
-`StorageBundle` nên chứa các đối tượng phải tương thích với nhau và một nơi chịu trách nhiệm đóng tài nguyên nếu cần. Cách nhóm này giảm nguy cơ repository dùng nguồn A còn transaction manager sử dụng nguồn B.
+`StorageBundle` should contain objects that must be mutually compatible plus a single owner responsible for closing resources if needed. Grouping reduces the risk of the repository using source A while the transaction manager uses source B.
 
-Không gom một cách máy móc mọi dependency vào một “siêu đối tượng” mà service phải tra cứu. Trong code nghiệp vụ, ưu tiên inject **các port cụ thể**; bundle là công cụ lắp ghép ở vùng bootstrap.
+Do not mechanically lump every dependency into a "super object" that services must query. In business code, prefer injecting **specific ports**; a bundle is a wiring tool at the bootstrap layer.
 
-### 2.3. Ràng buộc và thất bại sớm tại ranh giới cấu hình
+### 2.3. Constrain and Fail Early at the Configuration Boundary
 
-Nếu sản phẩm cần một số tổ hợp linh hoạt, vẫn có thể giữ các trục riêng và viết **validator tập trung**:
+If a product requires some flexible combinations, keep the separate axes and write a **centralized validator**:
 
 ```java
-// Ý tưởng: kiểm tra trước khi mở kết nối hoặc khởi tạo tài nguyên.
+// Idea: validate before opening connections or initializing resources.
 void validate(DeploymentConfig config) {
     if (config.isProduction() && !config.auditEnabled()) {
         throw new IllegalArgumentException(
@@ -129,17 +129,17 @@ void validate(DeploymentConfig config) {
 }
 ```
 
-Validator phải chạy **trước khi tạo tài nguyên có tác dụng phụ**. Không nên để service tự phát hiện giữa lúc xử lý request rằng endpoint chưa cấu hình hoặc notifier không phù hợp môi trường. Thất bại sớm giúp lỗi rõ ràng, dễ tái hiện và tránh một graph chỉ được lắp ghép một nửa.
+The validator must run **before creating resources with side effects**. Never let a service discover mid-request that an endpoint is unconfigured or a notifier mismatches the environment. Failing early keeps errors clear, reproducible, and prevents a half-assembled graph.
 
-Ba cách trên có thể kết hợp. Với ví dụ ba profile cố định, giải pháp chính là **profile có tên rõ ràng + validation đầu vào + root dựng graph tường minh**.
+All three techniques can be combined. For our fixed three-profile example, the primary solution is **explicitly named profiles + input validation + an explicit graph-building root**.
 
-## 3. Quy tắc lắp ghép: đừng để nghiệp vụ biết profile
+## 3. Wiring Rule: Keep Profiles Out of Business Logic
 
-Sơ đồ mong muốn:
+Desired diagram:
 
 ```mermaid
 flowchart TB
-    Config["Profile và giá trị cấu hình"]
+    Config["Profile and config values"]
     Root["Composition root<br/>validate + compose"]
     Service["BookingService"]
     RepoPort["BookingRepository"]
@@ -150,10 +150,10 @@ flowchart TB
     Console["ConsoleNotifier"]
     RemoteNotify["RemoteNotifier"]
     Audit["RecordingAuditTrail / NoOpAuditTrail"]
-    Connection["RemoteConnection mô phỏng"]
+    Connection["Simulated RemoteConnection"]
 
     Config --> Root
-    Root -->|"tạo và inject"| Service
+    Root -->|"create and inject"| Service
     Service --> RepoPort
     Service --> NotifyPort
     Service --> AuditPort
@@ -162,20 +162,20 @@ flowchart TB
     Console -.-> NotifyPort
     RemoteNotify -.-> NotifyPort
     Audit -.-> AuditPort
-    RemoteRepo -->|"dùng chung"| Connection
-    RemoteNotify -->|"dùng chung"| Connection
+    RemoteRepo -->|"shared"| Connection
+    RemoteNotify -->|"shared"| Connection
 ```
 
-Điểm thiết kế:
+Design points:
 
-- `BookingService` chỉ nhận `BookingRepository`, `BookingNotifier` và `AuditTrail`.
-- `BookingService` không có `if (profile == PRODUCTION)`, không tự `new RemoteConnection(...)`.
-- Composition root biết profile, chọn implementation và quyết định dùng chung một kết nối.
-- Khi chuyển sang DI container, các binding có thể được tự động hóa nhưng **hợp đồng port và quy tắc profile** vẫn cần được bảo vệ bằng kiểm thử.
+- `BookingService` receives only `BookingRepository`, `BookingNotifier`, and `AuditTrail`.
+- `BookingService` has no `if (profile == PRODUCTION)` and never calls `new RemoteConnection(...)`.
+- The composition root knows the profile, chooses implementations, and decides to share one connection.
+- When moving to a DI container, bindings can be automated, yet **port contracts and profile rules** must still be protected by tests.
 
-## 4. Ví dụ Java thuần: ba profile, một service, một composition root
+## 4. Plain Java Example: Three Profiles, One Service, One Composition Root
 
-Tạo file `CompositionVariantsDemo.java`. Chương trình mô phỏng các adapter bằng danh sách sự kiện để người học kiểm chứng mà **không gửi email hay truy cập mạng**. Vì adapter remote chỉ là mô hình, các URL `.invalid` trong bài không phải endpoint thật.
+Create `CompositionVariantsDemo.java`. The program simulates adapters using an event trace list so learners can verify behavior **without sending emails or touching the network**. Because remote adapters are models only, the `.invalid` URLs in the lesson are not real endpoints.
 
 ```java
 import java.util.ArrayList;
@@ -188,7 +188,7 @@ public class CompositionVariantsDemo {
         LOCAL, QA, PRODUCTION
     }
 
-    // Normal path: dùng các factory có tên để tạo cấu hình được hỗ trợ.
+    // Normal path: use named factories to construct supported configs.
     static final class Settings {
         final Profile profile;
         final String endpoint;
@@ -211,7 +211,7 @@ public class CompositionVariantsDemo {
         }
     }
 
-    // Nghiệp vụ chỉ biết ba hợp đồng, không biết adapter nào đang được dùng.
+    // Business logic knows only three contracts, not which adapter is active.
     interface BookingRepository {
         void save(String id);
     }
@@ -279,7 +279,7 @@ public class CompositionVariantsDemo {
     static final class NoOpAuditTrail implements AuditTrail {
         @Override
         public void record(String event) {
-            // Audit được chủ đích tắt trong LOCAL.
+            // Audit is intentionally disabled in LOCAL.
         }
     }
 
@@ -296,8 +296,8 @@ public class CompositionVariantsDemo {
         }
     }
 
-    // Tài nguyên chung mô phỏng kết nối remote.
-    // send() chỉ ghi trace; không có kết nối mạng thật.
+    // Shared resource simulating a remote connection.
+    // send() only appends to trace; no real network connection.
     static final class RemoteConnection implements AutoCloseable {
         final String endpoint;
         private final List<String> trace;
@@ -356,13 +356,13 @@ public class CompositionVariantsDemo {
         }
     }
 
-    // Handle của graph: root giữ cả service lẫn các resource cần đóng.
+    // Graph handle: root holds both the service and closeable resources.
     static final class AppGraph implements AutoCloseable {
         final BookingService service;
         final BookingRepository repository;
         final BookingNotifier notifier;
         final AuditTrail audit;
-        final RemoteConnection connection; // null ở LOCAL/QA
+        final RemoteConnection connection; // null in LOCAL/QA
         final List<String> trace;
 
         private boolean closed;
@@ -394,7 +394,7 @@ public class CompositionVariantsDemo {
         }
     }
 
-    // Validate trước khi tạo adapter có tài nguyên.
+    // Validate before creating adapters that hold resources.
     static void validate(Settings settings) {
         Objects.requireNonNull(settings, "settings");
 
@@ -415,7 +415,7 @@ public class CompositionVariantsDemo {
         }
     }
 
-    // COMPOSITION ROOT: chọn toàn bộ bộ dependency theo profile.
+    // COMPOSITION ROOT: select the entire dependency set by profile.
     static AppGraph compose(Settings settings) {
         validate(settings);
 
@@ -479,14 +479,14 @@ public class CompositionVariantsDemo {
 }
 ```
 
-Chạy bằng **JDK 11 trở lên**:
+Run with **JDK 11 or higher**:
 
 ```bash
 javac CompositionVariantsDemo.java
 java CompositionVariantsDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 LOCAL: [memory-save:L-1, console-notify:L-1]
@@ -494,27 +494,27 @@ QA: [memory-save:Q-1, audit:created:Q-1, console-notify:Q-1]
 PRODUCTION: [remote-save:P-1, audit:created:P-1, remote-notify:P-1, connection-close]
 ```
 
-### 4.1. Vì sao các profile không xuất hiện trong service?
+### 4.1. Why Do Profiles Not Appear Inside the Service?
 
-`BookingService` chỉ làm ba việc:
+`BookingService` performs only three steps:
 
-1. Lưu đặt chỗ.
-2. Ghi audit theo hợp đồng `AuditTrail`.
-3. Gửi thông báo.
+1. Save the booking.
+2. Record audit via the `AuditTrail` contract.
+3. Send notification.
 
-Không có lựa chọn `LOCAL` hoặc `PRODUCTION` trong phương thức `create`. Với profile LOCAL, container thủ công cấp `NoOpAuditTrail`; với QA và production, cấp `RecordingAuditTrail`.
+There is no `LOCAL` or `PRODUCTION` branch inside `create`. Under the LOCAL profile, the manual container supplies `NoOpAuditTrail`; under QA and production, it supplies `RecordingAuditTrail`.
 
-Đây là một ví dụ của **Inversion of Control**: lựa chọn implementation và lắp ghép do bootstrap quyết định; nghiệp vụ chỉ sử dụng các cộng tác viên được cấp qua **constructor injection**.
+This is an example of **Inversion of Control**: bootstrap decides implementation selection and assembly; business logic uses only the collaborators supplied via **constructor injection**.
 
-### 4.2. Kiểm tra cấu hình trước khi tạo resource
+### 4.2. Validate Configuration Before Creating Resources
 
-`compose` gọi `validate(settings)` ngay ở đầu, **trước khi tạo `RemoteConnection`**. Vì vậy, một cấu hình production thiếu endpoint không thể tiến vào giai đoạn sử dụng service.
+`compose` calls `validate(settings)` right at the start, **before creating `RemoteConnection`**. Thus, a production configuration missing an endpoint cannot proceed to using the service.
 
-Ví dụ chỉ dùng kiểm tra đơn giản rằng endpoint không rỗng và bắt đầu với `https://`. Đây **không phải bộ kiểm tra URL đầy đủ**: ứng dụng thật cần kiểm tra URI, hostname, cho phép host nào, chứng chỉ, timeout và chính sách bảo mật tương ứng. Không nên hiểu rằng một chuỗi bắt đầu bằng `https://` đã đủ an toàn để kết nối production.
+The example uses only a simple check that the endpoint is non-null and starts with `https://`. This **is not a full URL validator**: a real application must check URI syntax, hostname, allowed hosts, certificates, timeouts, and applicable security policies. Do not assume that a string starting with `https://` is already safe enough for production connections.
 
-### 4.3. Dùng chung đúng một resource ở profile production
+### 4.3. Sharing Exactly One Resource in the Production Profile
 
-Trong nhánh production:
+In the production branch:
 
 ```java
 connection = new RemoteConnection(settings.endpoint, trace);
@@ -522,11 +522,11 @@ repository = new RemoteBookingRepository(connection);
 notifier = new RemoteNotifier(connection);
 ```
 
-Repository và notifier giữ tham chiếu đến **cùng một instance `RemoteConnection`**. `AppGraph` là chủ sở hữu, đóng resource khi rời scope. Các adapter chỉ dùng kết nối; chúng **không tự đóng** kết nối dùng chung sau mỗi thao tác.
+Both repository and notifier hold references to the **same `RemoteConnection` instance**. `AppGraph` is the owner and closes the resource on scope exit. The adapters only use the connection; they **do not close** the shared connection after each operation.
 
-Điều này không tự chứng minh một kết nối thực tế phù hợp để dùng chung giữa repository và notifier. Mã mô phỏng không có socket hay transaction. Trong hệ thống thật, cần xem hợp đồng, khả năng đồng thời và loại client có thể dùng chung, thay vì mặc định “dùng chung là tối ưu”.
+This alone does not prove a real-world connection is suitable for sharing between a repository and a notifier. The simulated code has no sockets or transactions. In a real system, check contracts, concurrency characteristics, and which client types can be shared rather than assuming "sharing is always optimal."
 
-### 4.4. Đồ thị theo profile
+### 4.4. Graph by Profile
 
 ```mermaid
 flowchart LR
@@ -558,19 +558,19 @@ flowchart LR
     T --> Conn
 ```
 
-Sơ đồ này cho biết **cấu trúc theo loại thành phần**, không có nghĩa LOCAL và QA dùng chung một `MemoryBookingRepository` thật. Mỗi lần gọi `compose` tạo graph riêng. Muốn khẳng định dùng chung object trong một graph phải kiểm tra **tham chiếu thực tế bằng `==`**, không chỉ xem hai cạnh cùng trỏ đến tên kiểu trong hình.
+This diagram shows **structure by component type**; it does not mean LOCAL and QA share a single `MemoryBookingRepository` instance. Each call to `compose` creates its own graph. To assert instance sharing within a graph, check **actual reference equality with `==`**, not just two arrows pointing to the same type name in a diagram.
 
-## 5. Kiểm thử từng biến thể được hỗ trợ bằng Java thuần
+## 5. Testing Each Supported Variant in Plain Java
 
-Để bảo đảm ba profile không vô tình đổi implementation hoặc mất hành vi khi refactor root, tạo file `CompositionVariantsTest.java` đặt cạnh file demo.
+To ensure the three profiles do not accidentally swap implementations or lose behavior when refactoring the root, create `CompositionVariantsTest.java` alongside the demo file.
 
-Bài test **không chạy mạng**: adapter remote chỉ ghi trace. Nó kiểm tra:
+The test **does not hit the network**: remote adapters only record traces. It verifies:
 
-- Mỗi profile chọn đúng nhóm adapter.
-- Thứ tự thao tác và audit có đúng không.
-- Profile production cấp đúng **một kết nối chung** cho repository và notifier.
-- Đóng graph thì kết nối bị đóng một lần; sử dụng lại sau khi đóng bị từ chối.
-- Cấu hình không hợp lệ bị từ chối trước lúc có graph.
+- Each profile picks the right set of adapters.
+- Operation and audit ordering is correct.
+- The production profile supplies **one shared connection** to repository and notifier.
+- Closing the graph closes the connection once; reusing after close is rejected.
+- Invalid configurations are rejected before any graph exists.
 
 ```java
 import java.util.List;
@@ -588,7 +588,7 @@ public class CompositionVariantsTest {
             CompositionVariantsDemo.compose(settings);
             throw new AssertionError("Expected invalid configuration");
         } catch (IllegalArgumentException expected) {
-            // Cấu hình đã bị chặn ở bootstrap.
+            // Configuration was blocked at bootstrap.
         }
     }
 
@@ -737,74 +737,74 @@ public class CompositionVariantsTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CompositionVariantsDemo.java CompositionVariantsTest.java
 java CompositionVariantsTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: supported profiles, invalid config, lifecycle
 ```
 
-Trong bài test, `instanceof` kiểm tra **quyết định lắp ghép đặc thù của profile**, chứ không phải điều mà một unit test nghiệp vụ thông thường cần biết. `==` kiểm tra hai adapter có giữ **cùng instance kết nối**. Danh sách trace kiểm tra thứ tự tác dụng phụ. Đây là các lớp bằng chứng bổ sung, không thay thế nhau.
+In the tests, `instanceof` checks **profile-specific wiring decisions**, which is not something a regular business unit test needs to know. `==` checks that both adapters hold the **same connection instance**. The trace list verifies the ordering of side effects. These are complementary layers of evidence, not substitutes for one another.
 
-### 5.1. Bảng bao phủ của bộ test
+### 5.1. Test Suite Coverage Table
 
-| Nhóm | Cấu hình | Kỳ vọng chính |
+| Group | Configuration | Primary Expectation |
 | --- | --- | --- |
-| Positive | `LOCAL` | Memory + console, không audit/remote |
-| Positive | `QA` | Memory + console + audit, không remote |
-| Positive | `PRODUCTION` | Remote + remote + audit, một connection dùng chung |
-| Negative | `LOCAL` có endpoint | Bị từ chối |
-| Negative | `QA` có endpoint | Bị từ chối |
-| Negative | `PRODUCTION` thiếu endpoint | Bị từ chối |
-| Negative | `PRODUCTION` với HTTP | Bị từ chối |
-| Negative | Không có profile | Bị từ chối |
-| Lifecycle | Đóng graph production | Connection đóng đúng một lần, không dùng tiếp |
+| Positive | `LOCAL` | Memory + console, no audit/remote |
+| Positive | `QA` | Memory + console + audit, no remote |
+| Positive | `PRODUCTION` | Remote + remote + audit, one shared connection |
+| Negative | `LOCAL` with endpoint | Rejected |
+| Negative | `QA` with endpoint | Rejected |
+| Negative | `PRODUCTION` missing endpoint | Rejected |
+| Negative | `PRODUCTION` with HTTP | Rejected |
+| Negative | No profile | Rejected |
+| Lifecycle | Closing production graph | Connection closes once, cannot be reused |
 
-Bảng bao phủ này **không kiểm thử 24 tổ hợp theo cách vét cạn**. Nó kiểm thử toàn bộ ba profile đã công bố, các quy tắc cấu hình có nguy cơ cao và vòng đời tài nguyên quan trọng. Nếu sản phẩm mở thêm profile được hỗ trợ, bảng và test cần được cập nhật tương ứng.
+This coverage table **does not exhaustively test 24 combinations**. It tests all three documented profiles, high-risk configuration rules, and critical resource lifecycles. If the product adds another supported profile, update both the table and the tests accordingly.
 
-### 5.2. Vì sao test cả cấu trúc và hành vi?
+### 5.2. Why Test Both Structure and Behavior?
 
-Một test chỉ so sánh trace có thể không phát hiện nếu adapter mới tình cờ ghi cùng chuỗi. Một test chỉ kiểm tra `instanceof` cũng có thể bỏ sót việc service không gọi adapter, bỏ qua audit hoặc gọi sai thứ tự. Do đó:
+A test comparing only traces could miss a new adapter accidentally logging the same string. A test checking only `instanceof` could miss the service failing to invoke the adapter, skipping audit, or invoking in the wrong order. Therefore:
 
-- **Cấu trúc:** chọn đúng adapter, đúng identity của dependency dùng chung.
-- **Hành vi:** gọi đúng port, đúng đầu vào và thứ tự.
-- **Vòng đời:** resource được đóng khi graph kết thúc và không được dùng sau đó.
-- **Ràng buộc:** những trường hợp ngoài phạm vi hỗ trợ không tạo ra graph hợp lệ.
+- **Structure:** right adapters selected, right shared-dependency identity.
+- **Behavior:** right ports called with right inputs and order.
+- **Lifecycle:** resources closed at graph end and rejected if used afterward.
+- **Constraints:** unsupported cases fail to produce a valid graph.
 
-Với production thật, cần thêm integration test để xác minh URL, kết nối, lưu trữ, quyền truy cập, retry và tính nhất quán; bộ giả lập trong bài không chứng minh được các thuộc tính ấy.
+For real production, add integration tests to verify URLs, connectivity, persistence, access permissions, retries, and consistency; the simulated suite here cannot prove those properties.
 
-## 6. Khi nào có thể dùng pairwise thay vì kiểm thử mọi tổ hợp?
+## 6. When Can Pairwise Testing Replace Testing Every Combination?
 
-Không phải hệ thống nào cũng chỉ có ba profile. Có trường hợp các trục thực sự **độc lập và được hỗ trợ đồng thời**. Ví dụ: cùng một hệ thống có thể hỗ trợ hai locale, ba định dạng báo cáo và hai loại trình duyệt; mọi cách kết hợp đều hợp lệ.
+Not every system has only three profiles. Sometimes axes are genuinely **independent and simultaneously supported**. For instance, the same system might support two locales, three report formats, and two browser types, where every combination is valid.
 
-Khi số lượng quá lớn, có thể dùng **kiểm thử theo cặp** (*pairwise*) hoặc chiến lược *covering array* để chọn một bộ trường hợp sao cho từng cặp giá trị giữa các trục xuất hiện trong ít nhất một test.
+When the total grows too large, you can use **pairwise testing** or a *covering array* strategy to pick a test suite such that every pair of values across axes appears in at least one test.
 
-Pairwise có lợi khi lỗi thường phát sinh bởi **tương tác giữa hai yếu tố**, nhưng cần hiểu giới hạn:
+Pairwise is useful when defects stem from **two-factor interactions**, though its limits must be understood:
 
-- Pairwise **không chứng minh** các tương tác giữa ba yếu tố trở lên sẽ đúng.
-- Pairwise **không thay thế** các test bắt buộc theo nghiệp vụ hoặc an toàn hệ thống.
-- Ràng buộc cấu hình phải được đưa vào cách sinh bộ test; nếu không, sẽ sinh ra trường hợp bất khả thi.
-- Với **tập profile nhỏ và cố định**, kiểm thử toàn bộ profile thường đơn giản và đáng tin cậy hơn pairwise.
+- Pairwise **does not prove** interactions among three or more factors are correct.
+- Pairwise **does not replace** mandatory business or system-safety tests.
+- Configuration constraints must be fed into test generation; otherwise impossible cases will be generated.
+- For a **small, fixed set of profiles**, testing every profile is usually simpler and more reliable than pairwise.
 
-Một chiến lược kết hợp:
+A combined strategy:
 
-1. **Kiểm thử tất cả biến thể được cam kết hỗ trợ** khi số lượng vừa phải.
-2. **Kiểm thử âm tính** tại các ranh giới quy tắc: thiếu endpoint, sai credential, sai phạm vi, tổ hợp bị cấm.
-3. Dùng **pairwise** cho các trục còn lại thực sự độc lập và có số lượng lớn.
-4. Thêm **test tương tác nhiều chiều** cho các chức năng quan trọng như giao dịch, phân quyền, bảo mật và tính bền vững dữ liệu.
-5. Chạy **contract test và integration test** với adapter hạ tầng thật cho cấu hình production.
+1. **Test all committed supported variants** when the count is moderate.
+2. **Write negative tests** at rule boundaries: missing endpoints, wrong credentials, out-of-range values, forbidden combinations.
+3. Use **pairwise** for remaining axes that are truly independent and numerous.
+4. Add **multi-way interaction tests** for critical capabilities such as transactions, authorization, security, and data durability.
+5. Run **contract tests and integration tests** with real infrastructure adapters for production configurations.
 
-Đừng dùng pairwise làm lý do bỏ qua một biến thể production quan trọng mà hệ thống có cam kết hỗ trợ.
+Do not use pairwise as an excuse to skip an important production variant the system commits to supporting.
 
-## 7. Giảm số tổ hợp mà không biến profile thành “God configuration”
+## 7. Reducing Combinations Without Turning Profiles into a "God Configuration"
 
-Nếu profile chứa quá nhiều quyết định không liên quan, nó có thể trở thành enum hàng chục giá trị. Ví dụ:
+If a profile absorbs too many unrelated decisions, it can swell into an enum of dozens of values. For example:
 
 ```text
 LOCAL_VI_PDF
@@ -815,31 +815,31 @@ QA_VI_PDF
 ...
 ```
 
-Trường hợp này, locale và định dạng báo cáo có thể là **dữ liệu của request** hoặc những lựa chọn độc lập, không nhất thiết phải tạo **các graph DI khác nhau**.
+Here, locale and report format may be **per-request data** or independent choices that do not need **separate DI graphs**.
 
-Hãy phân biệt ba loại tùy chọn:
+Distinguish three kinds of options:
 
-| Loại | Ví dụ | Nơi xử lý thường hợp lý |
+| Kind | Examples | Usually Reasonable Place |
 | --- | --- | --- |
-| **Quyết định wiring** | Adapter lưu trữ, implementation gửi email, connection pool | Composition root/DI container |
-| **Chính sách nghiệp vụ có thể thay đổi theo thao tác** | Loại báo cáo, ưu đãi, định dạng xuất | Tham số hoặc strategy do nghiệp vụ quyết định |
-| **Giá trị vận hành** | URL, timeout, kích thước pool, tên topic | Đối tượng cấu hình được kiểm tra khi bootstrap |
+| **Wiring decisions** | Storage adapter, email-sending implementation, connection pool | Composition root / DI container |
+| **Per-operation business policies** | Report type, promotion, export format | Parameters or strategies decided by business logic |
+| **Operational values** | URL, timeout, pool size, topic name | Configuration objects validated at bootstrap |
 
-Không phải mỗi tham số mới đều cần một nhánh `if` trong composition root. Đưa chính sách thực sự thay đổi theo request vào lớp/cấu trúc phù hợp sẽ giữ **đồ thị đối tượng ổn định**, giảm số biến thể hạ tầng cần xây và kiểm thử.
+Not every new parameter needs an `if` branch in the composition root. Moving policies that genuinely vary per request into appropriate classes/structures keeps the **object graph stable** and reduces infrastructure variants to build and test.
 
-Tuy nhiên, đừng dùng cách “đẩy hết vào runtime” để né những khác biệt nguy hiểm. Nếu lựa chọn liên quan credential, tài nguyên cần đóng hoặc adapter có quyền truy cập sản xuất, nên kiểm soát tại vùng bootstrap/cấu hình với ràng buộc rõ.
+Still, do not "push everything to runtime" just to avoid guarding dangerous differences. If a choice involves credentials, closeable resources, or adapters with production write access, control it in the bootstrap/configuration zone with explicit constraints.
 
-## 8. Trạng thái không hợp lệ: làm sao để khó tạo ra ngay từ API?
+## 8. Invalid States: How to Make Them Hard to Create at the API Level
 
-Trong ví dụ, constructor `new Settings(Profile, endpoint)` được giữ ở mức package để test có thể tạo cấu hình sai và kiểm tra validator. Trong ứng dụng thật, có thể cải thiện bằng:
+In the example, the `new Settings(Profile, endpoint)` constructor is package-private so tests can build invalid configs to test the validator. In a real application, you can improve this by:
 
-- Chỉ cung cấp các factory có tên rõ: `Settings.local()`, `Settings.qa()`, `Settings.production(endpoint)`.
-- Không cho khởi tạo trực tiếp cấu hình tùy ý nếu không có nhu cầu.
-- Dùng các kiểu riêng cho từng loại cấu hình khi ràng buộc quá khác nhau.
-- Dùng value object đã validate cho URL, credential ID hoặc timeout.
-- Áp dụng sealed hierarchy/record nếu phiên bản Java phù hợp và lợi ích rõ ràng.
+- Exposing only clearly named factories: `Settings.local()`, `Settings.qa()`, `Settings.production(endpoint)`.
+- Disallowing arbitrary direct construction when unnecessary.
+- Using distinct types per config variant when constraints diverge sharply.
+- Using validated value objects for URLs, credential IDs, or timeouts.
+- Applying sealed hierarchies/records when the Java version fits and the benefit is clear.
 
-Ví dụ mô hình kiểu dữ liệu (Java 17+, chỉ minh họa):
+Example type model (Java 17+, illustrative only):
 
 ```java
 sealed interface Deployment permits Local, Qa, Production {}
@@ -853,21 +853,21 @@ record Production(Endpoint endpoint) implements Deployment {
 }
 ```
 
-*`Endpoint` ở đây là value object minh họa, chưa được định nghĩa. Đoạn này không thuộc ví dụ JDK 11 ở mục 4.*
+*`Endpoint` here is an illustrative value object, undefined in this snippet. This snippet is not part of the JDK 11 example in Section 4.*
 
-Mô hình trên gắn endpoint với riêng biến thể production. Nó giúp loại bỏ trường hợp `LOCAL` vô tình mang endpoint ngay từ cấu trúc kiểu dữ liệu. Tuy vậy, validation vẫn cần thiết cho **giá trị** của endpoint, và vẫn phải kiểm thử graph sau khi lắp ghép.
+This model binds the endpoint solely to the production variant, eliminating the possibility of `LOCAL` carrying an endpoint at the type-system level. Even so, validation is still needed for the endpoint's **value**, and the assembled graph must still be tested.
 
-## 9. Vòng đời: một cấu hình hợp lệ có thể vẫn quản lý tài nguyên sai
+## 9. Lifecycle: A Valid Configuration Can Still Mismanage Resources
 
-Một graph có thể chọn đúng adapter nhưng **scope sai**:
+A graph can select the right adapters and still have the **wrong scope**:
 
-- Repository dùng connection pool bị tạo mới cho mỗi request không cần thiết.
-- Service sống suốt ứng dụng giữ một object chỉ hợp lệ trong một request.
-- Hai adapter cùng giữ một client nhưng một adapter tự `close()` khi kết thúc lời gọi.
-- Khi bootstrap dở dang vì lỗi, một resource đã mở không được đóng.
-- Khi thay profile, graph cũ vẫn được request sử dụng nhưng bị đóng quá sớm.
+- A repository backed by a connection pool gets recreated needlessly on every request.
+- An application-lived service holds an object valid only for a single request.
+- Two adapters share one client, yet one adapter calls `close()` when a single call finishes.
+- When bootstrap fails partway through, an already-opened resource is not closed.
+- When switching profiles, an old graph still serving requests is closed too early.
 
-Trong ví dụ, `AppGraph` giữ connection và implement `AutoCloseable` để root quản lý:
+In the example, `AppGraph` holds the connection and implements `AutoCloseable` for the root to manage:
 
 ```java
 try (CompositionVariantsDemo.AppGraph graph =
@@ -877,62 +877,62 @@ try (CompositionVariantsDemo.AppGraph graph =
 
     graph.service.create("P-100");
 }
-// Kết thúc scope: graph.close() rồi connection.close().
+// End of scope: graph.close() then connection.close().
 ```
 
-Thao tác `try-with-resources` giúp gọi `close()` kể cả khi code trong khối ném ngoại lệ. Nhưng code demo **không mô phỏng lỗi xảy ra giữa lúc mở nhiều resource**. Trong hệ thống có nhiều tài nguyên, root cần bảo đảm nếu mở resource A xong mà tạo B thất bại thì A cũng được đóng; dùng nhiều tài nguyên trong `try-with-resources` hoặc khối `try/finally` phù hợp.
+`try-with-resources` ensures `close()` runs even if code inside the block throws. However, the demo code **does not simulate a failure occurring partway through opening multiple resources**. In a multi-resource system, the root must guarantee that if opening resource A succeeds and creating B fails, A is closed too; use multiple resources in `try-with-resources` or an appropriate `try/finally` block.
 
-Lưu ý khác: `RemoteConnection` trong ví dụ dùng cờ `closed` và danh sách `ArrayList`, **không bảo đảm an toàn khi nhiều thread dùng đồng thời**. Một adapter thật phải có chính sách concurrency và lifecycle phù hợp; việc root cấp cùng một instance không tự làm resource trở nên thread-safe.
+Another note: `RemoteConnection` in the example uses a plain `closed` flag and an `ArrayList`, so it is **not safe for concurrent multithreaded use**. Real adapters require proper concurrency and lifecycle policies; having the root hand out the same instance does not automatically make a resource thread-safe.
 
-## 10. Những lỗi phổ biến khi mở rộng ma trận cấu hình
+## 10. Common Mistakes When Growing a Configuration Matrix
 
-| Dấu hiệu | Hậu quả | Cách khắc phục |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Bốn cờ cấu hình độc lập nhưng chỉ ba bộ được hỗ trợ | Nhiều trạng thái sai có thể lắp ghép | Dùng profile hoặc ràng buộc tập trung |
-| Root có nhiều `if` lồng nhau sao chép code | Khó review; bỏ sót nhánh | Gom quyết định phụ thuộc nhau, dùng factory tại bootstrap |
-| Service nghiệp vụ kiểm tra `isProduction()` để tự chọn adapter | Vi phạm tách việc sử dụng khỏi tạo/lắp ghép | Inject port, chuyển lựa chọn về root |
-| Profile mới nhưng không bổ sung test | Đường chạy mới chưa được chứng minh | Test positive cho mỗi profile được hỗ trợ |
-| Test chỉ dùng fake và không thử adapter thật | Bỏ qua lỗi mạng, transaction hoặc cấu hình | Contract/integration test với hạ tầng tương ứng |
-| Cấu hình sai chỉ phát hiện khi có request đầu tiên | Khởi động thành công giả, lỗi đến muộn | Validate trước khi dựng graph; cân nhắc khởi tạo/test kết nối tại bootstrap |
-| Kiểm tra `repository != null` rồi coi là hoàn thành | Không phát hiện nhầm adapter/instance | Kiểm tra loại, identity và hành vi |
-| Tổ hợp forbidden được mặc định chuyển về LOCAL | Có thể âm thầm thay đổi hành vi và độ an toàn | Fail fast với thông báo rõ |
-| Tạo connection độc lập cho hai adapter đáng lẽ chia sẻ | Tốn tài nguyên, hành vi khác kỳ vọng | Đo identity và scope |
-| Resource được đóng khi consumer khác còn dùng | Dùng tham chiếu đã hết hiệu lực | Chủ sở hữu chung đóng sau mọi consumer |
+| Four independent flags when only three combinations are supported | Many invalid states can be wired | Use profiles or centralized constraints |
+| Root has duplicated nested `if` blocks | Hard to review; missed branches | Group coupled decisions, use bootstrap factories |
+| Business service checks `isProduction()` to pick adapter | Violates separating use from creation/wiring | Inject ports, move selection to root |
+| New profile added without tests | New execution path is unproven | Add positive test per supported profile |
+| Tests use only fakes and never real adapters | Misses network, transaction, or config bugs | Contract/integration tests with target infrastructure |
+| Invalid config caught only on first request | False startup success, late failure | Validate before building graph; consider bootstrap connect/probe |
+| Checking `repository != null` and calling it done | Fails to detect wrong adapter or instance | Verify type, identity, and behavior |
+| Forbidden combination defaults to LOCAL | Can silently alter behavior and safety | Fail fast with clear error message |
+| Separate connections built for two adapters meant to share one | Wastes resources, diverges from expected behavior | Assert identity and scope |
+| Resource closed while another consumer still uses it | Dangling invalidated reference | Shared owner closes after all consumers |
 
-Không nên tự động “chọn giá trị mặc định an toàn” cho mọi lỗi cấu hình. Một số mặc định hữu ích với dữ liệu không nhạy cảm, nhưng **hạ cấp từ adapter production sang in-memory một cách âm thầm** có thể gây mất dữ liệu hoặc làm người vận hành hiểu sai trạng thái hệ thống.
+Never blindly "pick a safe default" for every configuration mistake. Some defaults help with non-sensitive data, yet **silently downgrading from a production adapter to in-memory** can cause data loss or mislead operators about system state.
 
-## 11. Quy trình thực hành khi thêm biến thể mới
+## 11. Practical Workflow When Adding a New Variant
 
-Giả sử ứng dụng muốn hỗ trợ profile `STAGING` với remote repository nhưng notifier console và audit bật. Quy trình nên là:
+Suppose the application wants to support a `STAGING` profile with a remote repository, console notifier, and audit enabled. The workflow should be:
 
-1. **Xác nhận đây là cấu hình có chủ đích hỗ trợ**, không chỉ là một tổ hợp có thể biểu diễn.
-2. **Ghi bảng binding của STAGING**: repository nào, notifier nào, audit nào, scope nào và tài nguyên nào cần đóng.
-3. **Xác định khác biệt quan trọng với QA/production**: staging dùng endpoint riêng, dữ liệu riêng, không gửi thông báo ngoài ý muốn.
-4. **Bổ sung profile và validation** tại vùng cấu hình, không sửa logic `BookingService`.
-5. **Dựng graph theo thứ tự từ tài nguyên nền đến service**, để root có quyền sở hữu rõ.
-6. **Viết một test dương tính** cho STAGING: đúng adapter, đúng identity, trace và scope.
-7. **Viết các test âm tính** cho điểm nguy hiểm: endpoint trống, trỏ nhầm production hoặc cấu hình thông báo không được cho phép.
-8. **Chạy contract/integration test** với adapter thực của staging, trong môi trường kiểm soát.
-9. **Cập nhật tài liệu hỗ trợ và ma trận triển khai**, để vận hành không tự suy thêm những tổ hợp chưa được cam kết.
+1. **Confirm this is an intentionally supported configuration**, not merely a representable combination.
+2. **Write down the STAGING binding table**: which repository, notifier, audit, scope, and closeable resources apply.
+3. **Identify key differences from QA/production**: staging uses its own endpoint and data, and avoids sending unintended notifications.
+4. **Add the profile and validation** in the configuration layer without editing `BookingService` logic.
+5. **Build the graph in order from foundational resources to services**, giving the root clear ownership.
+6. **Write a positive test** for STAGING: right adapters, identity, trace, and scope.
+7. **Write negative tests** for high-risk points: blank endpoint, accidentally pointing to production, or disallowed notification setup.
+8. **Run contract/integration tests** with the real staging adapter in a controlled environment.
+9. **Update support docs and the deployment matrix** so operations does not improvise uncommitted combinations.
 
-Việc thêm một profile sẽ tăng số **biến thể được hỗ trợ** từ ba lên bốn, thay vì mở tung tất cả tổ hợp cờ mới. Nhưng nếu profile chỉ khác một giá trị request như ngôn ngữ hiển thị, không cần coi đó là một graph wiring riêng.
+Adding a profile grows **supported variants** from three to four instead of blowing open every new flag combination. Conversely, if a variant differs only by a per-request value such as display language, do not treat it as a separate DI wiring graph.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Đếm tổ hợp.** Có bốn trục: ba môi trường, hai nơi lưu trữ, ba loại notifier và hai chế độ audit. Tính tổng số tổ hợp lý thuyết. Nếu chỉ năm bộ giá trị được sản phẩm hỗ trợ, cần kiểm thử điều gì ở các bộ còn lại? **Gợi ý:** tổng là `3 × 2 × 3 × 2 = 36`; cần ràng buộc loại bỏ các cấu hình không được hỗ trợ và tập trung test âm tính tại những đường vào nguy hiểm, không mặc nhiên phải liệt kê 31 test âm tính giống nhau.
+**Exercise 1 — Counting combinations.** There are four axes: three environments, two stores, three notifier types, and two audit modes. Calculate total theoretical combinations. If the product supports only five value sets, what should be tested among the remaining ones? **Hint:** total is `3 × 2 × 3 × 2 = 36`; constraints should reject unsupported configs, focusing negative tests on risky entry paths rather than mechanically listing 31 identical negative tests.
 
-**Bài 2 — Tạo sai profile.** Thử gọi `compose(new Settings(Profile.LOCAL, "https://service.invalid"))` trong ví dụ. Dự đoán loại lỗi và thời điểm nó xảy ra. **Gợi ý:** validation phải từ chối trước lúc tạo remote resource.
+**Exercise 2 — Invalid profile creation.** Try calling `compose(new Settings(Profile.LOCAL, "https://service.invalid"))` in the example. Predict the error type and when it occurs. **Hint:** validation must reject it before creating any remote resource.
 
-**Bài 3 — Lỗi bỏ audit.** Thay `RecordingAuditTrail` trong nhánh QA bằng `NoOpAuditTrail`. Test nào thất bại? Nếu loại bỏ kiểm tra `instanceof`, trace còn phát hiện sai không?
+**Exercise 3 — Missing audit bug.** Replace `RecordingAuditTrail` in the QA branch with `NoOpAuditTrail`. Which test fails? If you removed the `instanceof` checks, would the trace still catch the bug?
 
-**Bài 4 — Lỗi chia sẻ resource.** Sửa nhánh production để `RemoteBookingRepository` và `RemoteNotifier` mỗi adapter nhận một `RemoteConnection` khác nhau. Vì sao code có thể vẫn đúng kiểu? Cần cập nhật cấu trúc owner ra sao để không rò rỉ một kết nối? **Gợi ý:** test `==` phát hiện sai identity; nếu chủ đích dùng hai kết nối, `AppGraph` phải sở hữu và đóng **cả hai**.
+**Exercise 4 — Resource sharing bug.** Modify the production branch so `RemoteBookingRepository` and `RemoteNotifier` each receive a different `RemoteConnection`. Why might the code still type-check? How must the owner structure change to avoid leaking one connection? **Hint:** the `==` check catches the wrong identity; if two connections are intentional, `AppGraph` must own and close **both**.
 
-**Bài 5 — Thiết kế biến thể mới.** Thêm `STAGING` theo quy trình ở mục 11. Trình bày bảng profile và các test dương tính/âm tính cần bổ sung; không cần sửa `BookingService`.
+**Exercise 5 — Designing a new variant.** Add `STAGING` following the workflow in Section 11. Present the profile table and positive/negative tests to add; `BookingService` should not need changes.
 
-**Bài 6 — Pairwise có đủ không?** Một lỗi chỉ xảy ra khi `storage=REMOTE`, `audit=true` và `notifier=REMOTE` đồng thời. Nếu tập pairwise hiện tại không chứa đúng bộ ba này, liệu pairwise có bắt buộc phát hiện lỗi không? **Gợi ý:** không; cần test tương tác ba chiều hoặc test profile cụ thể mà sản phẩm hỗ trợ.
+**Exercise 6 — Is pairwise enough?** A bug triggers only when `storage=REMOTE`, `audit=true`, and `notifier=REMOTE` simultaneously. If the current pairwise set does not contain this exact triple, is pairwise guaranteed to catch the bug? **Hint:** no; you need three-way interaction tests or explicit tests for every supported product profile.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Giảm số tổ hợp cấu hình** không có nghĩa là bỏ kiểm thử. Mục tiêu là **giảm số trạng thái mà ứng dụng cho phép lắp ghép**, xác định rõ **những biến thể được hỗ trợ**, rồi kiểm tra sâu từng biến thể quan trọng: dependency đúng, hành vi đúng, cấu hình sai bị chặn và tài nguyên được quản lý đúng vòng đời.
+**Reducing configuration combinations** does not mean skipping tests. The goal is to **reduce the states the application allows to be wired**, explicitly define **supported variants**, and thoroughly test each critical variant: right dependencies, right behavior, invalid config blocked, and resources managed through proper lifecycles.
 
-Constructor injection giúp service không phụ thuộc vào profile; **composition root** biến profile thành đồ thị đối tượng cụ thể và quyết định scope/ownership. Với Java thuần, ta đã có thể kiểm thử ma trận profile, các ràng buộc fail-fast, identity `==` và trace hành vi trước khi chuyển việc đăng ký/binding sang DI container.
+Constructor injection keeps services independent of profiles; the **composition root** translates profiles into concrete object graphs and decides scope/ownership. In plain Java, we can already test the profile matrix, fail-fast constraints, `==` identity, and behavioral traces before moving registrations/bindings into a DI container.

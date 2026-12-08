@@ -1,504 +1,504 @@
-# User story: Cấu trúc người dùng, nhu cầu và lợi ích trong mô tả câu chuyện
+# User Stories: Structuring User, Need, and Benefit in Story Descriptions
 
-Một **user story (câu chuyện người dùng)** giúp nhóm phát triển hiểu **ai cần một khả năng, họ muốn làm được gì và vì sao điều đó có ích**. Chẳng hạn, câu “làm màn hình đăng ký workshop” mô tả việc cần xây dựng nhưng chưa cho biết người dùng đang gặp khó khăn gì. Khi diễn đạt từ góc nhìn người dùng, nhóm có cơ sở trao đổi, lựa chọn giải pháp, chia công việc nhỏ, bàn giao sớm và kiểm chứng kết quả.
+A **user story** helps a development team understand **who needs a capability, what they want to do, and why that is useful**. For example, "build a workshop registration screen" describes a piece of work to build without explaining what difficulty users are facing. When expressed from the user's perspective, the team has a basis to discuss options, choose solutions, break work into small pieces, deliver early, and verify results.
 
-Trong mô-đun **AGILE_DEVELOPMENT**, viết user story là một thực hành hỗ trợ tư duy Agile: giao phần mềm có giá trị theo từng phần, nhận phản hồi sớm và cải tiến liên tục. User story có thể phối hợp với Product Backlog, Scrum, Kanban, các kỹ thuật XP và đo lường dòng công việc. Tuy nhiên, **một câu đúng mẫu ngữ pháp chưa bảo đảm đúng nhu cầu**. Giá trị đến từ việc đặt câu hỏi, trao đổi với người liên quan và dùng bằng chứng thực tế để điều chỉnh.
+In the **AGILE_DEVELOPMENT** module, writing user stories is a practice that supports Agile thinking: delivering valuable software incrementally, getting early feedback, and continuously improving. User stories can work alongside a Product Backlog, Scrum, Kanban, XP engineering practices, and workflow metrics. However, **a grammatically correct sentence template does not guarantee the right need**. Value comes from asking questions, talking with stakeholders, and using real evidence to adapt.
 
-Bài này tập trung vào cấu trúc **người dùng – nhu cầu – lợi ích**, cách viết từng thành tố và kiểm tra mối liên hệ giữa chúng. Các ví dụ sử dụng một sản phẩm giả định: hệ thống đăng ký workshop dành cho học viên và ban tổ chức.
+This lesson focuses on the **user – need – benefit** structure, how to write each element, and how to check consistency across them. Examples use a hypothetical product: a workshop registration system for learners and organizers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa ba thành tố **Who** (ai), **What** (muốn làm gì) và **Why** (để đạt lợi ích gì).
-2. Chọn vai trò người dùng đủ cụ thể, phân biệt người sử dụng trực tiếp, người vận hành và người ra quyết định.
-3. Viết nhu cầu thành một hành vi hoặc kết quả có thể quan sát, tránh mô tả sớm cách lập trình.
-4. Nêu lợi ích có ý nghĩa, phân biệt lợi ích người dùng với mục tiêu nghiệp vụ và giả thuyết chưa được xác minh.
-5. Phát hiện story mơ hồ, lệch vai trò, thiếu giá trị hoặc chứa nhiều hành vi; biết cách đặt câu hỏi để sửa.
-6. Dùng story làm cơ sở cho **Conversation**, **Confirmation**, tiêu chí chấp nhận, phân rã và đánh giá theo INVEST.
-7. Liên hệ lời hứa trong phần Why với bằng chứng sau bàn giao để điều chỉnh Product Backlog.
+1. Explain the meaning of the three elements **Who**, **What**, and **Why**.
+2. Choose a sufficiently specific user role, distinguishing direct users, operators, and decision makers.
+3. Write a need as an observable behavior or outcome, avoiding premature implementation details.
+4. State a meaningful benefit, distinguishing user benefit from business goals and unverified hypotheses.
+5. Spot stories that are vague, role-mismatched, lacking value, or bundling multiple behaviors, and ask questions to fix them.
+6. Use a story as the foundation for **Conversation**, **Confirmation**, acceptance criteria, splitting, and INVEST review.
+7. Connect the promise in the Why clause to post-delivery evidence in order to adapt the Product Backlog.
 
-## 2. Mẫu câu Who – What – Why
+## 2. The Who – What – Why Template
 
-Mẫu thường dùng:
+A common template:
 
-> **Là** [người dùng hoặc vai trò], **tôi muốn** [nhu cầu hoặc khả năng], **để** [lợi ích hoặc mục đích].
+> **As a** [user or role], **I want** [need or capability], **so that** [benefit or purpose].
 
-Tương đương tiếng Anh: *As a [type of user], I want [some goal], so that [some benefit]*. Đây là **cách ghi nhớ phổ biến**, không phải cú pháp bắt buộc trong Agile hoặc Scrum.
+English template: *As a [type of user], I want [some goal], so that [some benefit]*. This is a **popular mnemonic**, not a mandatory syntax in Agile or Scrum.
 
-Ví dụ:
+Example:
 
-> **Là học viên lần đầu đăng ký workshop**, tôi muốn **xem những buổi còn chỗ và gửi yêu cầu đăng ký trực tuyến**, để **chủ động chọn thời gian phù hợp mà không cần nhắn hỏi ban tổ chức**.
+> **As a first-time workshop learner**, I want to **see sessions with open seats and submit a registration request online**, so that **I can proactively choose a fitting schedule without messaging the organizers**.
 
-| Thành tố | Câu hỏi chính | Trong ví dụ | Tác dụng |
+| Element | Key Question | In the Example | Purpose |
 | --- | --- | --- | --- |
-| **Who – Người dùng** | Ai đang cần? Trong bối cảnh nào? | Học viên lần đầu đăng ký workshop | Chọn góc nhìn, đối tượng trao đổi và kiểm tra |
-| **What – Nhu cầu** | Họ muốn làm được gì? | Xem buổi còn chỗ và gửi yêu cầu | Nêu hành vi người dùng nhận biết được |
-| **Why – Lợi ích** | Họ được lợi gì khi làm được điều đó? | Chủ động chọn thời gian, giảm hỏi thủ công | Giúp ưu tiên và đánh giá kết quả |
+| **Who – User** | Who has the need? In what context? | First-time workshop learner | Chooses the perspective, who to talk to, and how to test |
+| **What – Need** | What do they want to be able to do? | See available sessions and submit a request | States a user-observable behavior |
+| **Why – Benefit** | How do they benefit once they can do it? | Proactively pick a time, reduce manual inquiries | Guides prioritization and result evaluation |
 
-Ba phần phải **liên kết về mặt nguyên nhân**: người dùng đã chọn thực sự có nhu cầu đó; hành vi giải quyết một vấn đề của họ; lợi ích nêu được tại sao hành vi đáng làm. Nếu thay Who bằng “nhân viên kế toán” mà What vẫn là tự đăng ký workshop, story có thể đã chọn sai góc nhìn. Nếu Why chỉ lặp lại What, nhóm chưa biết giá trị nằm ở đâu.
+The three parts must be **causally connected**: the chosen user genuinely has that need; the behavior solves one of their problems; and the benefit explains why the behavior is worth doing. If you change Who to "accountant" while What remains self-registering for a workshop, the story has likely picked the wrong perspective. If Why merely repeats What, the team does not yet know where the value lies.
 
-### 2.1. Story ngắn không có nghĩa bỏ qua chi tiết quan trọng
+### 2.1. A Short Story Does Not Mean Ignoring Important Details
 
-Mẫu Who–What–Why giúp ghi phần cốt lõi lên một thẻ trong Product Backlog. Khi thực hiện, nhóm vẫn cần trao đổi về quy tắc nghiệp vụ, quyền truy cập, ngoại lệ, kiểm thử, Definition of Done và cách đo lợi ích. Đừng cố nhét toàn bộ chi tiết vào một câu duy nhất khiến story khó đọc.
+The Who–What–Why template captures the core idea on a Product Backlog card. During execution, the team still needs to discuss business rules, access permissions, exceptions, testing, Definition of Done, and how to measure the benefit. Do not cram every detail into a single sentence that makes the story hard to read.
 
-Không nhất thiết phải mở đầu mọi backlog item bằng “Là…”. Một câu tự nhiên như “Học viên xem được trạng thái đăng ký của mình để không phải hỏi lại ban tổ chức” vẫn có thể là story hữu ích nếu nhóm hiểu cùng ba thành tố và có cuộc trao đổi đầy đủ.
+Not every backlog item has to start with "As a...". A natural phrasing like "Learners can view their registration status so they do not have to message organizers again" can still be a useful story if the team understands the three elements and holds a thorough conversation.
 
-## 3. Who: xác định người dùng và hoàn cảnh
+## 3. Who: Identifying the User and Context
 
-### 3.1. “Người dùng” có thể có nhiều vai trò
+### 3.1. "Users" Can Hold Multiple Roles
 
-Một sản phẩm có thể phục vụ:
+A product may serve:
 
-- **Người sử dụng trực tiếp:** học viên tìm buổi học và đăng ký.
-- **Người vận hành:** điều phối viên xét yêu cầu, kiểm soát số chỗ, xử lý hủy.
-- **Người mua hoặc ra quyết định:** đại diện đơn vị tổ chức quan tâm chi phí, trải nghiệm và hiệu quả.
-- **Người chịu tác động:** giảng viên nhận danh sách tham dự và chuẩn bị nội dung.
+- **Direct users:** learners searching for sessions and registering.
+- **Operators:** coordinators reviewing requests, managing seat capacity, and handling cancellations.
+- **Buyers or decision makers:** organization representatives concerned with cost, experience, and outcomes.
+- **Affected parties:** instructors receiving attendee lists and preparing content.
 
-Một người có thể mang nhiều vai trò ở các tình huống khác nhau. **Vai trò trong story mô tả góc nhìn về một mục tiêu**, không nhất thiết trùng tên chức danh hoặc vai trò phân quyền đã lập trình.
+One person may wear different hats in different situations. **A role in a story describes a perspective toward a goal**, which does not have to match a job title or a coded permission role.
 
-| Cách ghi Who | Vấn đề thường gặp | Cách làm rõ |
+| How Who Is Written | Common Issue | How to Clarify |
 | --- | --- | --- |
-| “Là người dùng…” | Không biết hỏi ai, kiểm tra trong bối cảnh nào | “Là học viên đang chọn workshop đầu tiên…” |
-| “Là admin…” | Chỉ nói tên quyền tài khoản, chưa nói công việc | “Là điều phối viên phụ trách xác nhận đăng ký…” |
-| “Là khách hàng…” | Có thể là người trả tiền, người dùng hoặc bên liên quan khác | Xác định ai thật sự thực hiện hành vi trong What |
-| “Là học viên dùng điện thoại…” | Có ích khi hạn chế thiết bị ảnh hưởng nhu cầu | Chỉ nêu thiết bị nếu có tác động thực sự |
-| “Là hệ thống…” | Dễ che giấu ai hưởng lợi | Xem có thể mô tả người/dịch vụ thụ hưởng hoặc dùng backlog item kỹ thuật |
+| "As a user..." | Unclear whom to ask or in what context to test | "As a learner picking their first workshop..." |
+| "As an admin..." | Names an account permission rather than the actual job | "As a coordinator responsible for confirming registrations..." |
+| "As a customer..." | Could be the payer, end user, or another stakeholder | Identify who actually performs the action in What |
+| "As a mobile learner..." | Useful when device constraints affect the need | Mention the device only when it genuinely matters |
+| "As the system..." | Easily hides who actually benefits | See if a human/consuming service benefits, or use a technical backlog item |
 
-Không nên mô tả quá chi tiết khi chưa có bằng chứng: một story hiếm khi cần tuổi chính xác, loại điện thoại và địa chỉ của một người để xác định nhu cầu. Chỉ giữ những đặc điểm ảnh hưởng đến mục tiêu, giới hạn hoặc cách kiểm chứng.
+Do not over-specify without evidence: a story rarely needs someone's exact age, phone model, and address to define the need. Keep only traits that affect the goal, constraints, or verification.
 
-### 3.2. Vai trò, persona và phân khúc
+### 3.2. Role, Persona, and Segment
 
-**Vai trò (role)** là mục đích hoặc trách nhiệm trong quá trình sử dụng, chẳng hạn học viên hoặc điều phối viên.
+A **role** is a purpose or responsibility during use, such as learner or coordinator.
 
-**Persona** là hồ sơ đại diện cho nhóm người dùng với mục tiêu, hành vi, trở ngại và bối cảnh. Persona có giá trị khi dựa trên nghiên cứu; persona tự nghĩ ra là **giả thuyết cần kiểm tra**, không phải sự thật về tất cả người dùng.
+A **persona** is a representative profile of a user group capturing goals, behaviors, obstacles, and context. Personas are valuable when grounded in research; an invented persona is a **hypothesis to test**, not a fact about all users.
 
-**Phân khúc** phân biệt những nhóm có hành vi liên quan, như học viên đăng ký lần đầu và học viên tham dự thường xuyên. Cả hai cùng vai trò học viên nhưng nhu cầu có thể khác:
+**Segments** distinguish groups with relevant behavioral differences, such as first-time registrants versus repeat attendees. Both share the learner role, yet their needs may differ:
 
-- Người lần đầu cần hiểu **“đã tiếp nhận”** khác **“đã xác nhận chỗ”** như thế nào.
-- Người tham dự thường xuyên có thể muốn kiểm tra nhanh những đăng ký đã gửi.
+- First-timers need to understand how **"request received"** differs from **"seat confirmed."**
+- Frequent attendees may want to quickly check previously submitted registrations.
 
-Chỉ nên tách thành các story riêng khi khác biệt tạo ra hành vi, quy tắc hoặc lợi ích cần kiểm chứng khác nhau. Đừng tạo thêm một thẻ cho mỗi persona chỉ vì có nhiều hồ sơ người dùng.
+Only split into separate stories when the difference creates distinct behaviors, rules, or benefits to verify. Never create one card per persona simply because multiple user profiles exist.
 
-### 3.3. Câu hỏi để chọn Who
+### 3.3. Questions for Choosing Who
 
-1. **Ai** gặp vấn đề hoặc hưởng lợi trực tiếp từ khả năng được nêu?
-2. **Khi nào** họ gặp vấn đề đó?
-3. Có vai trò khác với quyền hoặc mục tiêu khác đáng kể không?
-4. Nhóm có thể **quan sát hoặc trao đổi với ai** để xác minh nhu cầu?
-5. Việc chọn vai trò có làm rõ yêu cầu về quyền truy cập và dữ liệu riêng tư không?
+1. **Who** faces the problem or directly benefits from the stated capability?
+2. **When** do they encounter that problem?
+3. Is there another role with significantly different permissions or goals?
+4. Whom can the team **observe or interview** to verify the need?
+5. Does choosing this role clarify access-control and data-privacy requirements?
 
-Ví dụ, “xem toàn bộ danh sách người đăng ký” có thể thuộc phạm vi điều phối viên; “xem trạng thái đăng ký của tôi” thuộc phạm vi học viên. Gộp thành “người dùng xem dữ liệu đăng ký” có thể che khuất sự khác biệt quyền và làm sai mục tiêu.
+For example, "view the full registrant list" belongs to a coordinator; "view my registration status" belongs to a learner. Merging both into "users view registration data" obscures permission boundaries and distorts the goal.
 
-**Dấu hiệu phần Who tốt:** nhóm biết đối tượng cần hỏi, tình huống sử dụng, vai trò liên quan và người cần xác nhận rằng vấn đề thực sự tồn tại.
+**Sign of a strong Who:** the team knows whom to ask, the usage scenario, the relevant role, and who can confirm the problem truly exists.
 
-## 4. What: diễn tả nhu cầu thay vì tác vụ triển khai
+## 4. What: Expressing the Need Rather Than Implementation Tasks
 
-### 4.1. Hành vi người dùng và cách triển khai là hai tầng khác nhau
+### 4.1. User Behavior and Implementation Are Two Different Layers
 
-Phần What nên nêu một **khả năng người dùng muốn có**. Chi tiết công nghệ thường là phương án để nhóm xây khả năng đó.
+The What clause should state **a capability the user wants**. Technology details are usually the team's chosen way to build that capability.
 
-| What ban đầu | Vì sao còn yếu | What theo nhu cầu |
+| Initial What | Why It Is Weak | Need-Focused What |
 | --- | --- | --- |
-| “Tạo bảng dữ liệu đăng ký” | Chỉ là một thao tác phát triển | “Gửi và lưu được yêu cầu đăng ký một buổi” |
-| “Viết API POST đăng ký” | Người dùng không tương tác trực tiếp với phương thức HTTP | “Đăng ký một buổi còn chỗ” |
-| “Làm nút màu cam nổi bật” | Chốt giải pháp giao diện trước khi hiểu vấn đề | “Nhận ra hành động đăng ký trên trang thông tin buổi học” |
-| “Làm dashboard hiện đại” | Không nói người dùng cần biết gì | “Xem số chỗ đã xác nhận và đang chờ theo từng buổi” |
-| “Có chức năng CRUD workshop” | Thuật ngữ kỹ thuật che hành vi | “Điều phối viên cập nhật lịch và đóng đăng ký khi buổi đã đủ chỗ” |
+| "Create a registrations database table" | Only a development step | "Submit and persist a session registration request" |
+| "Write a POST registration API" | Users do not interact directly with HTTP methods | "Register for a session with open seats" |
+| "Make a prominent orange button" | Locks in a UI solution before understanding the problem | "Notice the registration action on the session details page" |
+| "Build a modern dashboard" | Does not say what the user needs to know | "See confirmed and pending seat counts per session" |
+| "Support workshop CRUD" | Technical jargon hides actual behavior | "Coordinator updates schedules and closes registration when a session is full" |
 
-Không phải lúc nào giải pháp kỹ thuật cũng nên ẩn. Nếu người dùng thật sự cần xuất CSV để làm việc với một công cụ đã được xác nhận, có thể ghi định dạng CSV vào nhu cầu hoặc tiêu chí chấp nhận. Điều quan trọng là **lý do chọn giải pháp đã rõ**, không chỉ do quen công nghệ.
+Technical solutions do not always need to be hidden. If users genuinely need CSV export to work with a confirmed external tool, CSV format can appear in the need or acceptance criteria. What matters is that **the reason for choosing the solution is clear**, not merely technical habit.
 
-### 4.2. Nhu cầu cần đủ nhỏ để hiểu và kiểm chứng
+### 4.2. The Need Must Be Small Enough to Understand and Verify
 
-Story quá lớn:
+Overly broad story:
 
-> Là học viên, tôi muốn quản lý toàn bộ trải nghiệm workshop, để thuận tiện.
+> As a learner, I want to manage my entire workshop experience, so that it is convenient.
 
-Cụm “quản lý toàn bộ” có thể gồm tìm kiếm, đăng ký, thanh toán, hủy, nhận thông báo và đánh giá. Nhóm không dễ biết khi nào hoàn thành và không thể nhận phản hồi sớm về một hành vi cụ thể.
+"Manage entire" could encompass search, registration, payment, cancellation, notifications, and reviews. The team cannot easily tell when it is done or get early feedback on any single behavior.
 
-Các hành vi nhỏ hơn:
+Smaller behaviors:
 
-1. Xem những workshop còn chỗ vào ngày mong muốn.
-2. Gửi yêu cầu đăng ký một workshop.
-3. Xem trạng thái của một đăng ký đã gửi.
-4. Hủy đăng ký trước hạn cho phép.
-5. Xem hướng dẫn tham dự khi đã được xác nhận.
+1. View workshops with open seats on desired dates.
+2. Submit a registration request for a workshop.
+3. View the status of a submitted registration.
+4. Cancel a registration before the allowed deadline.
+5. View attendance instructions once confirmed.
 
-Mỗi hành vi có thể mang lợi ích riêng, nhưng phụ thuộc nghiệp vụ cần được làm rõ. Ví dụ, hệ thống nhận yêu cầu mà **không trả trạng thái hoặc thông báo kết quả** có thể khiến học viên vẫn phải hỏi lại. Vì vậy, lát cắt đầu tiên có thể cần “gửi yêu cầu **và nhận kết quả rõ ràng**”.
+Each behavior can carry its own benefit, though business dependencies must be clarified. For instance, if the system accepts a request **without returning a clear status or confirmation**, learners may still have to message organizers. Thus, the first slice may need "submit a request **and receive a clear outcome**."
 
-### 4.3. Viết bằng động từ và kết quả quan sát được
+### 4.3. Write with Observable Verbs and Outcomes
 
-Động từ như **xem, tìm, chọn, gửi, nhận, sửa, hủy, so sánh, xác nhận** thường tạo điều kiện kiểm thử tốt hơn những từ mơ hồ như “cải thiện”, “tăng cường” hoặc “quản lý tốt hơn” nếu thiếu đối tượng cụ thể.
+Verbs like **view, search, select, submit, receive, edit, cancel, compare, confirm** usually enable better testing than vague words like "improve," "enhance," or "better manage" without a concrete object.
 
-Hãy hỏi:
+Ask:
 
-- Nếu What đã được thực hiện, người dùng **làm được việc gì**?
-- Có thể đưa ra **ví dụ thành công** không?
-- Tình huống lỗi hoặc ngoại lệ nào ảnh hưởng trực tiếp đến hành vi?
-- Phần này còn chứa nhiều hành vi độc lập không?
+- Once What is built, **what can the user do**?
+- Can we give a **concrete example of success**?
+- What error or edge situations directly affect this behavior?
+- Does this clause still bundle multiple independent behaviors?
 
-Chẳng hạn, “xem trạng thái đăng ký” cần làm rõ trạng thái có những giá trị nào, ai được xem yêu cầu nào và thông tin nào giúp người dùng biết bước tiếp theo. Những câu hỏi đó trở thành nội dung thảo luận trong refinement.
+For example, "view registration status" requires clarifying what statuses exist, who can see which requests, and what details tell the user their next step. Those questions become refinement discussion material.
 
-**Dấu hiệu phần What tốt:** người sử dụng có thể nhận biết năng lực mới, nhóm đưa ra được ví dụ kiểm tra, và phạm vi đủ rõ để chia nếu lớn.
+**Sign of a strong What:** users can recognize the new capability, the team can provide verification examples, and scope is clear enough to split if large.
 
-## 5. Why: nói rõ giá trị của nhu cầu
+## 5. Why: Articulating the Value of the Need
 
-### 5.1. Why giải thích tại sao story đáng làm
+### 5.1. Why Explains Why the Story Is Worth Doing
 
-Phần Why gắn hành vi với **một vấn đề, mục tiêu hoặc thay đổi có ích**.
+The Why clause connects the behavior to **a problem, goal, or useful change**.
 
-> Là học viên, tôi muốn xem số chỗ còn lại, để tránh mất công nhập thông tin cho một buổi đã đầy.
+> As a learner, I want to see remaining seat counts, so that I avoid wasting time filling out forms for a session that is already full.
 
-Lợi ích được nêu rõ hơn “để tiện lợi” và cung cấp câu hỏi kiểm chứng: học viên có còn phải thử đăng ký những buổi không còn chỗ không?
+This benefit is clearer than "for convenience" and yields a verifiable question: do learners still try registering for full sessions?
 
-| Why trong story | Vấn đề | Cách diễn đạt tốt hơn |
+| Why in Story | Issue | Better Phrasing |
 | --- | --- | --- |
-| “Để có chức năng đăng ký” | Lặp What | “Để gửi yêu cầu mà không cần nhắn tin riêng” |
-| “Để trải nghiệm tốt hơn” | Không rõ trải nghiệm nào | “Để biết yêu cầu đã nhận được và bước tiếp theo” |
-| “Để tăng doanh thu 200%” | Giả định định lượng chưa có căn cứ | “Để giảm trường hợp học viên bỏ đăng ký vì không rõ còn chỗ” |
-| “Để hệ thống dùng công nghệ mới” | Nhầm lựa chọn kỹ thuật với giá trị | “Để người dùng không phải chờ lâu khi mở danh sách lớn”, nếu có bằng chứng |
-| “Để điều phối viên không nhập lại thông tin” | Lợi ích vận hành cụ thể | Giữ khi đó thật sự là vấn đề đã quan sát |
+| "So that there is a registration feature" | Repeats What | "So that I can submit a request without private messaging" |
+| "So that the experience is better" | Unclear which part of the experience | "So that I know my request was received and what happens next" |
+| "So that revenue grows 200%" | Unsubstantiated quantitative claim | "So that fewer learners abandon registration due to unclear seat availability" |
+| "So that the system uses modern tech" | Confuses technical choice with value | "So that users do not wait long when opening large lists," if backed by evidence |
+| "So that coordinators do not re-enter data" | Specific operational benefit | Keep if that is genuinely an observed problem |
 
-Why không bắt buộc có con số, nhưng nên đủ cụ thể để nhóm biết **điều gì cần tốt hơn** và có thể đặt câu hỏi về bằng chứng. Nếu chưa được xác nhận, hãy gọi đó là **giả thuyết giá trị**, tránh trình bày nó như một sự thật đã đo được.
+Why does not require a number, yet it should be specific enough for the team to know **what should improve** and ask for evidence. If unverified, call it a **value hypothesis** rather than presenting it as a measured fact.
 
-### 5.2. Người dùng và người hưởng lợi có thể khác nhau
+### 5.2. The User and the Beneficiary May Differ
 
-Ví dụ:
+Example:
 
-> Là điều phối viên, tôi muốn xem các yêu cầu đăng ký trùng, để tránh xác nhận vượt số chỗ và làm học viên mất suất.
+> As a coordinator, I want to see duplicate registration requests, so that I avoid overbooking seats and causing learners to lose their spots.
 
-Người thao tác là điều phối viên; người được bảo vệ là cả điều phối viên và học viên. Story vẫn có thể hợp lý nếu nhóm giải thích được quan hệ nguyên nhân và xác nhận quy trình. Tuy nhiên, nếu What thuộc quyền của kế toán mà Who là học viên, đó là dấu hiệu chọn nhầm vai trò.
+The operator is the coordinator; both the coordinator and learners are protected. The story still makes sense if the team can explain the causal link and confirm the workflow. However, if What belongs to accounting permissions while Who is a learner, that signals the wrong role was chosen.
 
-Lợi ích có thể ở nhiều tầng:
+Benefits can exist at multiple levels:
 
-- **Người dùng:** chủ động chọn buổi học và hiểu trạng thái của mình.
-- **Vận hành:** điều phối viên giảm nhập liệu và lỗi trùng chỗ.
-- **Kinh doanh:** đơn vị tổ chức phục vụ hiệu quả hơn hoặc giảm chi phí hỗ trợ.
+- **User:** proactively choose sessions and understand their status.
+- **Operations:** coordinators reduce manual entry and double-booking errors.
+- **Business:** organizers serve attendees more effectively or lower support overhead.
 
-Ba tầng có thể liên quan nhưng không tự động kéo theo nhau. Ví dụ, tính năng có thể làm thao tác gửi đăng ký nhanh hơn nhưng tổng số câu hỏi hỗ trợ vẫn không giảm do thông báo trạng thái khó hiểu.
+These three levels may relate, yet do not automatically follow one another. For instance, a feature might speed up form submission while support inquiries stay flat because status messages remain confusing.
 
-### 5.3. Why giúp nhóm đàm phán cách giải quyết
+### 5.3. Why Helps the Team Negotiate the Solution
 
-Giả sử người đặt hàng nói “cần làm ứng dụng di động riêng để học viên biết workshop bị đổi phòng”. Hỏi “để làm gì?” giúp phát hiện mục tiêu thật là **để người tham dự biết thông tin mới trước giờ học**. Một thông báo qua kênh đã đồng ý kết hợp trang thông tin cập nhật có thể đáp ứng cùng giá trị mà ít chi phí hơn. Nhóm có quyền so sánh giải pháp dựa trên hiệu quả, an toàn và bằng chứng sử dụng.
+Suppose a requester says, "We need a dedicated mobile app so learners know if a workshop room changes." Asking "why?" reveals the real goal is **ensuring attendees see updates before class starts**. An agreed notification channel combined with an updated info page may deliver the same value at far lower cost. The team has the right to compare solutions based on effectiveness, safety, and usage evidence.
 
-**Dấu hiệu phần Why tốt:** có mối liên hệ với Who/What, có vấn đề đáng giải quyết, và có thể xác định được tín hiệu để xem lợi ích đã xuất hiện hay chưa.
+**Sign of a strong Why:** it aligns with Who and What, addresses a worthwhile problem, and identifies a signal to check whether the benefit actually materialized.
 
-## 6. Rà soát tính nhất quán của ba thành tố
+## 6. Checking Consistency Across the Three Elements
 
-### 6.1. Những lỗi điển hình
+### 6.1. Typical Mistakes
 
-**Lệch vai trò:**
+**Role mismatch:**
 
-> Là học viên, tôi muốn xem báo cáo doanh thu tất cả lớp, để chốt sổ.
+> As a learner, I want to view revenue reports for all classes, so that I can close the monthly books.
 
-Cần chuyển góc nhìn sang **người phụ trách đối soát** và xác định quyền dữ liệu phù hợp.
+Shift the perspective to the **reconciliation/finance staff** and define proper data permissions.
 
-**Lệch nhu cầu với lợi ích:**
+**Need–benefit mismatch:**
 
-> Là học viên, tôi muốn đổi ảnh đại diện, để không quên lịch workshop.
+> As a learner, I want to change my profile avatar, so that I do not forget my workshop schedule.
 
-Thay ảnh đại diện không trực tiếp giải quyết lịch. Nhóm cần hỏi nguyên nhân quên lịch và xem liệu nhắc lịch có thực sự được cần đến.
+Changing an avatar does not directly solve scheduling. The team should ask why learners forget schedules and whether reminders are actually needed.
 
-**Lợi ích không chứa thông tin:**
+**Empty benefit:**
 
-> Là người dùng, tôi muốn đăng ký, để có thể đăng ký.
+> As a user, I want to register, so that I can register.
 
-Why cần làm rõ việc tự chọn chỗ, tránh nhắn tin thủ công hoặc nhận xác nhận rõ ràng.
+Why should clarify self-selecting seats, avoiding manual messages, or receiving clear confirmation.
 
-**Khóa thiết kế sớm:**
+**Premature design lock-in:**
 
-> Là học viên, tôi muốn nút màu xanh to, để dễ đăng ký.
+> As a learner, I want a big green button, so that it is easy to register.
 
-Hãy tìm hiểu người dùng có thực sự không nhận ra hành động đăng ký không, rồi mô tả nhu cầu nhận biết hành động chính và kiểm tra phương án giao diện.
+Investigate whether users actually fail to notice the registration action, then describe the need to recognize the primary action and test UI options.
 
-### 6.2. Bộ ba câu hỏi kiểm tra nhanh
+### 6.2. Quick Three-Question Check
 
-1. **Who:** Người đó có thật sự gặp vấn đề này trong tình huống đã nêu không?
-2. **What:** Khi hoàn thành, họ có thể thực hiện hành vi gì mà trước đây chưa làm được?
-3. **Why:** Hành vi ấy có thể tạo ra lợi ích nào, và cần bằng chứng gì để kiểm tra?
+1. **Who:** Does that user genuinely face this problem in the stated situation?
+2. **What:** Once completed, what behavior can they perform that they could not before?
+3. **Why:** What benefit can that behavior produce, and what evidence checks it?
 
-Nếu một câu trả lời mơ hồ, hãy hỏi người sử dụng hoặc người hiểu nghiệp vụ trước khi ước lượng công việc. Nếu đã rõ nhưng phạm vi lớn, chuyển sang phân rã; nếu cả ba rõ và nhỏ, tiếp tục với tiêu chí chấp nhận và điều kiện chất lượng.
+If any answer is vague, ask users or domain experts before estimating work. If all three are clear but scope is large, split the story; if all three are clear and small, proceed to acceptance criteria and quality conditions.
 
-### 6.3. Một số câu chuyện trước và sau khi sửa
+### 6.3. Before-and-After Story Examples
 
-| Trước | Vấn đề | Sau |
+| Before | Issue | After |
 | --- | --- | --- |
-| “Là user, tôi muốn tìm kiếm, để tiện.” | Vai trò và lợi ích quá chung | “Là học viên có lịch bận, tôi muốn lọc buổi theo ngày, để tìm workshop phù hợp.” |
-| “Là admin, tôi muốn CRUD workshop, để quản lý.” | Từ ngữ kỹ thuật thay hành vi | “Là điều phối viên, tôi muốn đóng đăng ký buổi đã đủ chỗ, để tránh nhận yêu cầu không thể đáp ứng.” |
-| “Là học viên, tôi muốn đăng nhập, để được đăng nhập.” | Why lặp What | “Là học viên đã đăng ký, tôi muốn truy cập yêu cầu của mình an toàn, để kiểm tra trạng thái mà không lộ thông tin người khác.” |
-| “Là nhân viên, tôi muốn tối ưu SQL, để trang nhanh.” | Chốt giải pháp | “Là điều phối viên, tôi muốn mở danh sách đăng ký nhanh khi số lượng tăng, để xác nhận chỗ không bị gián đoạn.” |
-| “Là học viên, tôi muốn nhắc lịch liên tục.” | Thiếu lợi ích và có nguy cơ làm phiền | “Là học viên đã xác nhận chỗ, tôi muốn nhận nhắc lịch theo kênh đã chọn trước buổi học, để chuẩn bị đến đúng giờ.” |
+| "As a user, I want search, so that it's convenient." | Role and benefit are too generic | "As a learner with a busy schedule, I want to filter sessions by date, so that I find a workshop that fits." |
+| "As an admin, I want workshop CRUD, so that I can manage them." | Technical jargon replaces behavior | "As a coordinator, I want to close registration on full sessions, so that we stop receiving unfulfillable requests." |
+| "As a learner, I want to log in, so that I am logged in." | Why repeats What | "As a registered learner, I want to securely access my requests, so that I can check status without exposing other people's data." |
+| "As staff, I want SQL optimization, so that the page is fast." | Locks in solution | "As a coordinator, I want the registration list to load reliably when volume spikes, so that confirming seats is not disrupted." |
+| "As a learner, I want constant reminders." | Missing benefit and risks spamming | "As a confirmed learner, I want to receive a reminder via my chosen channel before class, so that I prepare and arrive on time." |
 
-Các câu “sau” vẫn là giả thuyết cần trao đổi, không phải bằng chứng rằng người dùng luôn có nhu cầu như vậy.
+The "After" statements remain hypotheses to discuss, not proof that users always have that exact need.
 
-## 7. Quy trình xây story từ một vấn đề thực tế
+## 7. Building a Story from a Real Problem
 
-### Bước 1 – Tìm vấn đề và bằng chứng
+### Step 1 — Find the Problem and Evidence
 
-Tình huống minh họa: học viên đang đăng ký workshop qua tin nhắn. Họ thường hỏi “còn chỗ không?” và “mình đã được xác nhận chưa?”. Điều phối viên nhập dữ liệu thủ công, có nguy cơ trùng chỗ.
+Illustrative scenario: learners currently register for workshops via chat messages. They frequently ask "are seats still left?" and "am I confirmed yet?" Coordinators enter data manually, risking double-booking.
 
-Nhóm nên tìm hiểu:
+The team should investigate:
 
-- Lần gần đây nhất học viên đăng ký đã diễn ra như thế nào?
-- Họ phải hỏi ở bước nào, vì thiếu thông tin gì?
-- Điều phối viên dựa vào đâu để xác nhận sức chứa?
-- “Đăng ký thành công” có nghĩa là **đã gửi yêu cầu** hay **đã có chỗ**?
-- Có quy tắc bắt buộc về thanh toán, quyền truy cập hoặc thời hạn hủy không?
+- How did the most recent learner registrations unfold?
+- At which step did they have to ask questions, and what information was missing?
+- How do coordinators verify capacity?
+- Does "registration successful" mean **request submitted** or **seat confirmed**?
+- Are there mandatory rules regarding payment, access permissions, or cancellation deadlines?
 
-Mọi nhận xét ban đầu cần được ghi là **quan sát** hoặc **giả định** cho rõ, tránh chọn giải pháp dựa trên một vài giai thoại.
+Record initial findings clearly as **observations** or **assumptions** to avoid picking solutions based on isolated anecdotes.
 
-### Bước 2 – Chọn người dùng
+### Step 2 — Choose the User
 
-Nếu muốn giảm tình trạng học viên hỏi lại, chọn Who là **học viên chuẩn bị đăng ký workshop**. Nếu muốn giảm công nhập liệu, chọn Who là **điều phối viên** và mô tả công việc của họ. Hai góc nhìn có liên hệ nhưng có thể tạo ra hai story khác nhau.
+If the aim is reducing learner follow-up questions, choose Who as **a learner preparing to register for a workshop**. If the aim is reducing manual data entry, choose Who as **a coordinator** and describe their work. Both perspectives connect, yet may produce different stories.
 
-### Bước 3 – Nêu hành vi
+### Step 3 — State the Behavior
 
-Ví dụ What: **xem những buổi còn chỗ, gửi một yêu cầu và nhận kết quả rõ ràng**. Nếu bản đầu có quy trình duyệt thủ công, What không nên hứa chắc chắn giữ chỗ ngay khi gửi.
+Example What: **view sessions with open seats, submit a request, and receive a clear outcome**. If the initial version includes manual approval, What must not promise an instant reserved seat upon submission.
 
-### Bước 4 – Nêu lợi ích
+### Step 4 — State the Benefit
 
-Ví dụ Why: **chủ động chọn thời gian và biết yêu cầu đã được ghi nhận mà không phải hỏi lại**. Nhóm có thể theo dõi tỷ lệ hoàn tất gửi yêu cầu và số lần học viên phải liên hệ để kiểm tra trạng thái.
+Example Why: **proactively pick a time and know the request was recorded without messaging again**. The team can track submission completion rates and how often learners contact organizers to check status.
 
-### Bước 5 – Viết câu chuyện
+### Step 5 — Write the Story
 
-> Là học viên muốn tham gia workshop, tôi muốn xem buổi còn chỗ, gửi yêu cầu đăng ký và thấy trạng thái hiện tại, để chủ động chọn buổi phù hợp và không phải hỏi ban tổ chức liệu yêu cầu đã được nhận hay chưa.
+> As a learner wanting to join a workshop, I want to view sessions with open seats, submit a registration request, and see my current status, so that I can pick a suitable session and avoid asking organizers whether my request was received.
 
-Nếu câu dài do ôm quá nhiều hành vi, nhóm có thể tách thành **xem buổi**, **gửi yêu cầu và nhận kết quả**, **tra cứu yêu cầu đã gửi**, nhưng cần giữ luồng đầu tiên có ý nghĩa sử dụng.
+If the sentence grows long because it bundles too many actions, the team can split into **view sessions**, **submit request and see result**, and **look up submitted request**, while keeping the first flow meaningful to use.
 
-### Bước 6 – Thử câu chuyện qua một tình huống
+### Step 6 — Walk the Story Through a Concrete Scenario
 
-Mai chọn workshop còn một suất, cung cấp email hợp lệ và gửi yêu cầu. Hệ thống ghi nhận yêu cầu, trả mã tham chiếu cùng trạng thái **chờ xác nhận** nếu ban tổ chức còn phải duyệt. Nếu suất đã hết, hệ thống không hứa có chỗ. Từ ví dụ này nhóm có thể hỏi thêm về đăng ký trùng, nhiều người chọn suất cuối, bảo mật thông tin và quy trình xác nhận.
+Mai selects a workshop with one seat left, provides a valid email, and submits a request. The system records the request and returns a reference code with status **pending confirmation** if organizers still approve manually. If seats are full, the system does not promise a spot. From this example, the team can ask further questions about duplicate submissions, concurrent requests for the last seat, data privacy, and confirmation workflows.
 
 ## 8. 3C: Card, Conversation, Confirmation
 
-Một cách hiểu phổ biến về user story là **3C**:
+A common way to understand user stories is **3C**:
 
-- **Card:** ghi ngắn gọn nhu cầu để cả nhóm nhớ và theo dõi.
-- **Conversation:** người phát triển, người hiểu nghiệp vụ và người dùng trao đổi về mục tiêu, điều kiện, ngoại lệ, giải pháp.
-- **Confirmation:** thống nhất ví dụ và tiêu chí để kiểm chứng hành vi.
+- **Card:** concisely captures the need so the team remembers and tracks it.
+- **Conversation:** developers, domain experts, and users discuss goals, conditions, exceptions, and solutions.
+- **Confirmation:** agrees on examples and criteria to verify behavior.
 
-Card chỉ là **lời mời trao đổi**. Nếu chỉ chuyển một câu viết sẵn giữa các bộ phận mà không nói chuyện về ý nghĩa, nhóm dễ thực hiện đúng chữ nhưng sai kỳ vọng. Confirmation giúp xác nhận cả nhóm hiểu cùng một điều nhưng vẫn phải được bổ sung bằng kiểm thử, chất lượng và phản hồi sau bàn giao.
+The Card is only **an invitation to converse**. Passing a pre-written sentence between departments without discussing its meaning leads teams to follow the letter while missing expectations. Confirmation ensures everyone understands the same thing, though it must still be backed by testing, quality standards, and post-delivery feedback.
 
-### 8.1. Mẫu tiêu chí chấp nhận cho một story
+### 8.1. Sample Acceptance Criteria for a Story
 
-Với nhu cầu gửi đăng ký, nhóm có thể thống nhất những tình huống như sau:
+For submitting a registration request, the team might agree on scenarios like:
 
 ~~~gherkin
-Tính năng: Gửi yêu cầu đăng ký workshop
+Feature: Submit workshop registration request
 
-  Tình huống: Buổi còn chỗ và thông tin hợp lệ
-    Cho trước workshop đang mở đăng ký và còn chỗ
-    Khi học viên gửi yêu cầu với thông tin hợp lệ
-    Thì hệ thống ghi nhận đúng một yêu cầu đăng ký
-    Và hiển thị mã yêu cầu cùng trạng thái hiện tại
+  Scenario: Session has open seats and input is valid
+    Given a workshop is open for registration and has seats available
+    When a learner submits a request with valid details
+    Then the system records exactly one registration request
+    And displays a request ID along with the current status
 
-  Tình huống: Buổi đã hết chỗ
-    Cho trước workshop đã đủ số lượng theo quy tắc nghiệp vụ
-    Khi học viên cố gắng đăng ký
-    Thì hệ thống không xác nhận chỗ vượt sức chứa
-    Và giải thích rõ buổi học đã hết chỗ
+  Scenario: Session is full
+    Given the workshop has reached capacity according to business rules
+    When a learner attempts to register
+    Then the system does not confirm seats beyond capacity
+    And clearly explains that the session is full
 
-  Tình huống: Hệ thống không ghi nhận được yêu cầu
-    Cho trước thao tác lưu yêu cầu gặp lỗi
-    Khi học viên gửi thông tin đăng ký
-    Thì hệ thống không thông báo sai rằng đăng ký thành công
-    Và cung cấp hướng xử lý phù hợp
+  Scenario: System fails to persist the request
+    Given saving the request encounters an error
+    When the learner submits registration details
+    Then the system does not falsely report registration succeeded
+    And provides an appropriate next action
 ~~~
 
-Đây là các ví dụ minh họa; khi triển khai thật cần làm rõ quy tắc trùng yêu cầu, dữ liệu bắt buộc, kiểm soát cạnh tranh và trạng thái chờ duyệt. Những chi tiết đó không thể được suy ra chỉ từ một dòng Who–What–Why.
+These are illustrative examples; real implementation requires clarifying duplicate rules, required fields, concurrency handling, and pending-approval states. Those details cannot be deduced from a single Who–What–Why line.
 
-### 8.2. Acceptance criteria và Definition of Done
+### 8.2. Acceptance Criteria vs. Definition of Done
 
-| Khái niệm | Dùng để làm gì? | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Tiêu chí chấp nhận** | Mô tả hành vi đúng của story cụ thể | Buổi hết chỗ không được xác nhận thêm chỗ |
-| **Definition of Done (DoD)** | Chuẩn chất lượng chung để Increment được xem là hoàn tất | Mã được tích hợp, kiểm thử cần thiết đạt, review theo quy ước và có thể sử dụng |
+| **Acceptance criteria** | Describe right behavior for a specific story | Full sessions must not confirm additional seats |
+| **Definition of Done (DoD)** | Shared quality standard for an Increment to be considered complete | Code integrated, required tests pass, reviewed per team convention, usable |
 
-Một story chạy được trên máy lập trình viên có thể đáp ứng vài tiêu chí chức năng nhưng **chưa đạt DoD**. Phần mềm phải đủ chất lượng để dùng trong phạm vi đã thỏa thuận trước khi nhóm coi nó là Increment hoàn tất.
+A story running on a developer's laptop may satisfy several functional criteria yet **not meet DoD**. Software must reach the agreed quality bar for its intended scope before the team considers it a completed Increment.
 
-## 9. Dùng INVEST để rà soát story
+## 9. Reviewing Stories with INVEST
 
-**INVEST** là bộ gợi ý chất lượng thường được dùng khi chuẩn bị story:
+**INVEST** is a set of quality guidelines commonly used when preparing stories:
 
-| Chữ | Ý nghĩa | Câu hỏi |
+| Letter | Meaning | Question |
 | --- | --- | --- |
-| **I – Independent** | Tương đối độc lập | Có thể giao một phần giá trị mà không bị chặn bởi quá nhiều story khác không? |
-| **N – Negotiable** | Có thể thương lượng | Có thể trao đổi và điều chỉnh cách giải quyết để đạt mục tiêu không? |
-| **V – Valuable** | Có giá trị | Ai hưởng lợi và giá trị đó là gì? |
-| **E – Estimable** | Có thể ước lượng tương đối | Nhóm hiểu đủ nhu cầu, phạm vi và rủi ro để lên kế hoạch chưa? |
-| **S – Small** | Đủ nhỏ | Có thể hoàn thành và nhận phản hồi trong nhịp làm việc phù hợp không? |
-| **T – Testable** | Kiểm chứng được | Có ví dụ hoặc tiêu chí giúp xác định hành vi đúng không? |
+| **I – Independent** | Relatively independent | Can we deliver a slice of value without being blocked by too many other stories? |
+| **N – Negotiable** | Open to negotiation | Can we discuss and adjust how we solve this to reach the goal? |
+| **V – Valuable** | Valuable | Who benefits and what is the value? |
+| **E – Estimable** | Roughly estimable | Does the team understand the need, scope, and risks well enough to plan? |
+| **S – Small** | Small enough | Can it be completed and feedback gathered within an appropriate work cadence? |
+| **T – Testable** | Verifiable | Are there examples or criteria to determine correct behavior? |
 
-**Valuable** gắn trực tiếp với phần **Why**. **Testable** dựa vào **What** trong bối cảnh **Who**. **Negotiable** nhắc không khóa phương án thiết kế quá sớm. Các chữ khác giúp nhận ra story còn quá lớn, thiếu hiểu biết hoặc quá nhiều phụ thuộc.
+**Valuable** ties directly to **Why**. **Testable** relies on **What** in the context of **Who**. **Negotiable** reminds us not to lock down design choices too early. The remaining letters help spot stories that are too big, under-understood, or overly coupled.
 
-INVEST không phải hệ thống chấm điểm cứng. Một story vẫn có phụ thuộc nghiệp vụ hợp lệ; việc cố chia để “độc lập hoàn toàn” đôi khi làm mất hành vi có ích. Nếu chưa thể ước lượng vì quy tắc chưa rõ, cần trao đổi hoặc thử nghiệm nhỏ trước khi ước lượng, thay vì đoán số.
+INVEST is not a rigid pass/fail grading system. Stories can have valid business dependencies; trying to force "complete independence" sometimes destroys useful behavior. If an item cannot be estimated because rules are unclear, converse or run a small experiment before estimating, rather than guessing numbers.
 
-## 10. Chia story lớn thành lát cắt có giá trị
+## 10. Splitting Large Stories into Valuable Slices
 
-Một cách tách yếu là **cơ sở dữ liệu → API → giao diện → kiểm thử**, vì người dùng chỉ có thể thử toàn bộ ở cuối. Các tầng kỹ thuật vẫn cần triển khai nhưng nên tổ chức thành **lát cắt dọc** đi qua những phần cần thiết để tạo một hành vi hoàn chỉnh, sử dụng được.
+A weak split is **database → API → UI → testing**, because users can only try the whole thing at the very end. Technical layers still need to be built, but they should be organized into **vertical slices** spanning the parts needed to create one complete, usable behavior.
 
-Ví dụ backlog đăng ký workshop:
+Example workshop registration backlog:
 
-| Story nhỏ | Who | What | Why |
+| Small Story | Who | What | Why |
 | --- | --- | --- | --- |
-| Tìm buổi | Học viên đang chọn lịch | Xem buổi còn chỗ theo ngày | Biết buổi phù hợp trước khi nhập thông tin |
-| Gửi yêu cầu | Học viên đã chọn buổi | Gửi yêu cầu và nhận trạng thái rõ ràng | Không phải nhắn riêng để hỏi đã nhận chưa |
-| Tra cứu | Học viên đã gửi | Xem trạng thái của đăng ký thuộc về mình | Biết đã được xác nhận hay đang chờ |
-| Xác nhận | Điều phối viên | Xem và xử lý yêu cầu theo sức chứa | Không bỏ sót hoặc xác nhận vượt chỗ |
-| Hủy | Học viên không thể tham dự | Hủy đúng chính sách | Nhường chỗ và giảm liên lạc thủ công |
+| Browse sessions | Learner picking a date | View sessions with open seats by date | Find a fitting session before filling out details |
+| Submit request | Learner who picked a session | Submit request and see clear status | Avoid private messages asking if it was received |
+| Check status | Learner who submitted | View status of their own registration | Know whether confirmed or pending |
+| Confirm seats | Coordinator | Review and process requests within capacity | Avoid missing applicants or overbooking |
+| Cancel | Learner unable to attend | Cancel per policy | Free up seats and reduce manual coordination |
 
-Đây là một **thứ tự tham khảo**, không phải kế hoạch mặc định. Nếu điều phối viên cần duyệt để kiểm soát sức chứa, chức năng nhận yêu cầu và khả năng xử lý tối thiểu có thể phải cùng xuất hiện trong bản thử đầu. Chia nhỏ không có nghĩa giao phần mềm không an toàn hoặc tạo một trải nghiệm dở dang gây hiểu lầm.
+This is a **reference sequence**, not a default plan. If coordinators must approve requests to control capacity, receiving requests and basic coordinator handling may both need to appear in the first trial. Splitting small never means shipping unsafe software or a half-baked misleading experience.
 
-### 10.1. Cách chọn lát cắt đầu tiên
+### 10.1. How to Choose the First Slice
 
-Hãy hỏi:
+Ask:
 
-1. Người dùng thực sự **hoàn thành được việc gì** sau lát cắt này?
-2. Ai có thể thử nó trong môi trường phù hợp?
-3. Điều kiện an toàn và chất lượng nào là bắt buộc?
-4. Kết quả nào sẽ xác nhận hoặc bác bỏ Why?
-5. Bằng chứng mới sẽ ảnh hưởng thứ tự backlog thế nào?
+1. What can a user actually **accomplish** after this slice?
+2. Who can try it in an appropriate environment?
+3. Which safety and quality conditions are mandatory?
+4. What result will confirm or refute Why?
+5. How will new evidence affect backlog ordering?
 
-Một lát cắt nhỏ có thể giữ đủ giao diện, quy tắc nghiệp vụ, lưu trữ và kiểm thử của hành vi đó. Các phần khác được đưa vào vòng tiếp theo theo giá trị và rủi ro, thay vì cố hoàn thành toàn bộ “hệ thống quản lý workshop” mới thử lần đầu.
+A small slice keeps enough UI, business rules, persistence, and testing for that behavior. Other parts move into subsequent rounds based on value and risk, instead of waiting until the entire "workshop management system" is built before testing for the first time.
 
-## 11. Sử dụng cấu trúc story trong Scrum, Kanban và XP
+## 11. Using Story Structure in Scrum, Kanban, and XP
 
-### 11.1. Product Backlog và refinement
+### 11.1. Product Backlog and Refinement
 
-Người chịu trách nhiệm ưu tiên backlog cần hiểu **Who** và **Why** để cân nhắc giá trị; Developers cần làm rõ **What**, phạm vi và rủi ro để dự kiến cách thực hiện. Buổi refinement là cơ hội cùng người hiểu nghiệp vụ làm rõ tiêu chí, chia story, phát hiện phụ thuộc và cập nhật thứ tự khi có thông tin mới.
+Whoever manages backlog priority needs to understand **Who** and **Why** to weigh value; Developers need to clarify **What**, scope, and risks to plan implementation. Refinement is an opportunity for domain experts and builders to clarify criteria, split stories, spot dependencies, and reorder as new information emerges.
 
-Không phải mọi hạng mục xa trong tương lai đều cần phân tích ngay ở cùng độ sâu. Những story chuẩn bị được thực hiện cần đủ rõ hơn; phần chưa chắc có thể giữ dưới dạng giả thuyết và điều chỉnh khi nhận phản hồi.
+Far-future items do not need the same depth of analysis right away. Upcoming stories need more clarity; uncertain items can remain as hypotheses and be adjusted once feedback arrives.
 
 ### 11.2. Scrum
 
-Scrum **không bắt buộc** các Product Backlog item phải viết theo mẫu user story. Khi nhóm dùng story, ba thành tố giúp lựa chọn những hạng mục phục vụ **Sprint Goal** chung.
+Scrum **does not mandate** writing Product Backlog items as user stories. When a team uses stories, the three elements help select items serving a shared **Sprint Goal**.
 
-Ví dụ Sprint Goal: **“Học viên có thể gửi đăng ký một buổi còn chỗ và hiểu kết quả trong môi trường thử.”** Các story đóng góp vào mục tiêu này cần đi đến **Increment đạt DoD**. Trong Sprint Review, nhóm có thể mời bên liên quan kiểm tra luồng thực tế và trao đổi phản hồi để cập nhật backlog, thay vì chỉ trình bày danh sách task đã hoàn tất.
+Example Sprint Goal: **"Learners can submit a registration for an available session and understand the outcome in the test environment."** Stories contributing to this goal must reach an **Increment meeting DoD**. In Sprint Review, the team can invite stakeholders to try the real flow and discuss feedback to adapt the backlog, rather than presenting a list of finished tasks.
 
 ### 11.3. Kanban
 
-Trong Kanban, story là một đơn vị công việc đi qua các trạng thái theo chính sách nhóm. Những câu chuyện quá lớn hoặc thiếu thông tin thường tạo ra WIP cao, hạng mục chờ lâu, cycle time kéo dài và khó dự báo. Nhìn **work item age**, **cycle time**, **throughput** và lý do bị chặn giúp nhóm quyết định làm rõ hoặc chia nhỏ.
+In Kanban, a story is a work item flowing through stages under team policies. Oversized or underspecified stories often create high WIP, long waits, extended cycle time, and poor predictability. Watching **work item age**, **cycle time**, **throughput**, and blocker reasons helps teams decide when to clarify or split.
 
-Các chỉ số dòng việc cho biết nhóm giao công việc như thế nào; chúng **không tự chứng minh** lợi ích trong Why. Hoàn tất nhiều story không có ý nghĩa nếu học viên vẫn phải hỏi lại vì không hiểu trạng thái đăng ký.
+Flow metrics tell you how work moves; they **do not by themselves prove** the benefit in Why. Finishing many stories means little if learners still have to message organizers because they cannot understand their registration status.
 
-### 11.4. XP và phản hồi kỹ thuật
+### 11.4. XP and Technical Feedback
 
-Thực hành XP như **pair programming**, **test-driven development**, **continuous integration** và **refactoring** giúp biến những tình huống đã thống nhất thành hành vi chạy được và có thể thay đổi an toàn.
+XP practices such as **pair programming**, **test-driven development**, **continuous integration**, and **refactoring** turn agreed scenarios into working, safely changeable behavior.
 
-Chẳng hạn, khi làm story gửi đăng ký, hai người cùng phân tích trường hợp người dùng bấm gửi lại do mạng chậm, viết kiểm thử cho việc không tạo yêu cầu trùng theo quy tắc đã thống nhất, triển khai mã, tích hợp và xem lại kết quả. **Kiểm thử chức năng** xác minh hành vi; **phản hồi người dùng** mới giúp đánh giá giá trị trong Why.
+For example, while building registration submission, two people analyze what happens if a user clicks submit twice on a slow network, write tests ensuring duplicate requests are not created under agreed rules, implement the code, integrate, and review. **Functional tests** verify behavior; **user feedback** evaluates the value in Why.
 
-## 12. Đo xem lợi ích trong Why có thực sự xuất hiện
+## 12. Measuring Whether the Benefit in Why Actually Appears
 
-User story thường chứa một **giả thuyết giá trị**: nếu người dùng làm được What, họ sẽ đạt được Why. Sau khi giao, nhóm nên kiểm tra thay vì mặc định giả thuyết đúng.
+A user story usually embeds a **value hypothesis**: if users can perform What, they will achieve Why. After delivery, the team should verify rather than assume the hypothesis holds.
 
-| Mức | Ví dụ | Điều thực sự được chứng minh |
+| Level | Example | What Is Actually Proven |
 | --- | --- | --- |
-| **Hoạt động** | Viết mã, review, chạy thử | Nhóm đã làm công việc |
-| **Đầu ra** | Có luồng gửi đăng ký hoạt động | Sản phẩm đã có một khả năng |
-| **Kết quả** | Người dùng hoàn tất đăng ký, ít cần hỏi lại | Hành vi hoặc lợi ích có dấu hiệu thay đổi |
-| **Tác động** | Ban tổ chức giảm công điều phối và phục vụ tốt hơn | Giá trị rộng hơn, cần quan sát lâu hơn |
+| **Activity** | Writing code, reviewing, running tests | The team did work |
+| **Output** | A working registration submission flow exists | The product gained a capability |
+| **Outcome** | Users finish registering and ask fewer follow-up questions | Behavior or benefit shows signs of change |
+| **Impact** | Organizers spend less time coordinating and serve better | Broader value, requiring longer observation |
 
-Với Why “không cần hỏi ban tổ chức liệu yêu cầu đã được nhận”, nhóm có thể quan sát tỷ lệ hoàn tất, số lần hỏi lại trạng thái, lỗi trùng và cách học viên giải thích thông báo.
+For the Why "without asking organizers whether the request was received," the team can observe completion rates, status inquiry counts, duplicate errors, and how learners interpret notifications.
 
-**Dữ liệu minh họa:** trong 20 người dùng thử, 17 người gửi được yêu cầu nhưng 8 người vẫn hỏi ban tổ chức xem mình đã có chỗ chưa. Nhóm quan sát **17/20 = 85%** hoàn tất gửi và **8/20 = 40%** hỏi lại trong mẫu. Không thể từ mẫu nhỏ này kết luận tỷ lệ toàn bộ người dùng tương tự hoặc nguyên nhân chắc chắn do thiết kế nút. Nhóm cần phỏng vấn để hiểu nhầm lẫn giữa “đã nhận yêu cầu” và “đã xác nhận chỗ”; có thể ưu tiên cải thiện thông báo trước khi xây thêm tính năng.
+**Illustrative data:** out of 20 trial users, 17 successfully submitted a request, yet 8 still asked organizers whether they had a seat. The team observes **17/20 = 85%** submission completion and **8/20 = 40%** follow-up inquiries in this sample. You cannot conclude from this small sample that all future users share the exact same rates or that button design is the sole cause. The team should interview users to understand confusion between "request received" and "seat confirmed," and may prioritize improving messaging before adding more features.
 
-Đó là cách **Why dẫn dắt cải tiến**: nếu phần mềm chạy đúng nhưng người dùng chưa nhận được giá trị, nhóm có lý do để thay câu chuyện, tiêu chí chấp nhận hoặc thứ tự backlog.
+That is how **Why drives improvement**: if software works properly yet users do not receive the benefit, the team has reason to revise the story, acceptance criteria, or backlog order.
 
-## 13. Trường hợp không nên ép công việc vào mẫu user story
+## 13. When Not to Force Work into the User Story Template
 
-Backlog có thể chứa việc như vá lỗ hổng, nâng phụ thuộc thư viện, nghiên cứu kiến trúc, cải thiện CI hoặc diễn tập khôi phục. Những hạng mục này có thể thiết yếu cho chất lượng và tốc độ bàn giao nhưng **không có hành vi trực tiếp của người dùng cuối**.
+A backlog may hold items such as patching vulnerabilities, upgrading library dependencies, researching architecture, improving CI, or running recovery drills. These items can be vital for quality and delivery speed, yet **have no direct end-user behavior**.
 
-Không nên viết câu giả “Là học viên, tôi muốn nâng phiên bản framework” khi học viên không có nhu cầu đó. Có thể dùng một hạng mục kỹ thuật:
+Do not write a fake sentence like "As a learner, I want to upgrade the framework version" when learners have no such need. Use a technical item instead:
 
-> **Mục tiêu:** loại bỏ khả năng ghi trùng đăng ký khi hai yêu cầu đến gần nhau. **Giá trị/rủi ro:** không xác nhận vượt số chỗ hoặc tạo dữ liệu sai. **Xác nhận hoàn tất:** kiểm thử trường hợp đồng thời và kiểm tra bất biến dữ liệu theo quy tắc đã thống nhất.
+> **Goal:** eliminate duplicate registrations when two requests arrive close together. **Value/Risk:** prevent overbooking capacity or corrupting data. **Completion Check:** concurrency tests pass and data invariants hold under agreed rules.
 
-Vẫn cần giải thích **vì sao** công việc quan trọng, phạm vi và cách kiểm chứng; chỉ không cần áp dụng khuôn Who–What–Why một cách máy móc.
+You still must explain **why** the work matters, its scope, and how to verify it; you just do not need to force the Who–What–Why template mechanically.
 
-## 14. Bài thực hành: phân tích, viết và kiểm chứng story
+## 14. Practice Exercise: Analyzing, Writing, and Verifying Stories
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một đơn vị tổ chức workshop nhận đăng ký qua tin nhắn và ghi vào bảng tính. Học viên đôi khi không biết còn chỗ hoặc đã được xác nhận; điều phối viên có thể nhập trùng; giảng viên cần danh sách đáng tin để chuẩn bị buổi học. Đây là **bối cảnh giả định** phục vụ bài tập.
+A workshop organizer accepts registrations via chat messages and tracks them in a spreadsheet. Learners sometimes do not know if seats remain or if they are confirmed; coordinators sometimes enter duplicates; instructors need a reliable attendee list to prepare. This is a **hypothetical context** for practice.
 
-### 14.2. Nhiệm vụ A – Phân tích bốn câu (15 phút)
+### 14.2. Task A – Analyze Four Statements (15 minutes)
 
-Cho các câu:
+Given the statements:
 
-1. “Là user, tôi muốn có nút đăng ký, để ứng dụng đầy đủ tính năng.”
-2. “Là admin, tôi muốn database mới, để quản lý dữ liệu.”
-3. “Là học viên, tôi muốn xem doanh thu của mọi workshop, để kế toán chốt sổ.”
-4. “Là học viên đã gửi yêu cầu, tôi muốn biết đang chờ hay đã được xác nhận, để chủ động sắp xếp thời gian tham gia.”
+1. "As a user, I want a register button, so that the app has full features."
+2. "As an admin, I want a new database, so that data is managed."
+3. "As a learner, I want to view revenue of all workshops, so that accounting can close the books."
+4. "As a learner who submitted a request, I want to know whether it is pending or confirmed, so that I can plan my schedule."
 
-Hãy đánh dấu Who, What, Why trong mỗi câu. Với các câu 1–3, chỉ ra điểm lệch và viết lại. Với câu 4, xác định ít nhất **hai câu hỏi cần làm rõ**, chẳng hạn cách xác thực người xem và ý nghĩa từng trạng thái. Một câu tương đối tốt vẫn cần Conversation và Confirmation.
+Identify Who, What, and Why in each statement. For 1–3, point out the mismatch and rewrite them. For 4, list at least **two clarifying questions**, such as how the viewer is authenticated and what each status means. Even a relatively good story still needs Conversation and Confirmation.
 
-### 14.3. Nhiệm vụ B – Viết story cho các vai trò (20 phút)
+### 14.3. Task B – Write Stories for Different Roles (20 minutes)
 
-Viết ít nhất **ba story** với các vai trò hoặc hoàn cảnh khác nhau. Mỗi story phải có:
+Write at least **three stories** for different roles or situations. Each story must include:
 
-- Who cụ thể và đúng đối tượng hưởng lợi hoặc trực tiếp thao tác.
-- What là hành vi quan sát được.
-- Why là lợi ích có lý do.
-- Hai câu hỏi làm rõ nghiệp vụ.
-- Một tình huống kiểm tra hành vi.
+- A specific Who representing the true beneficiary or direct actor.
+- An observable behavior for What.
+- A reasoned benefit for Why.
+- Two business-clarification questions.
+- One behavioral test scenario.
 
-Ví dụ:
+Example:
 
-> Là điều phối viên workshop, tôi muốn xem yêu cầu đăng ký đang chờ theo từng buổi, để xác nhận đúng chỗ và không bỏ sót người đã gửi.
+> As a workshop coordinator, I want to view pending registration requests per session, so that I confirm seats accurately without overlooking applicants.
 
-Hai câu hỏi: **Thế nào là trạng thái chờ?** **Ai được phép xác nhận?** Tình huống thử: điều phối viên được phân quyền xem đúng danh sách chờ và không thể truy cập dữ liệu không thuộc phạm vi phụ trách.
+Two questions: **What counts as pending status?** **Who is authorized to confirm?** Test scenario: an authorized coordinator sees only the pending list within their scope and cannot access data outside their responsibility.
 
-### 14.4. Nhiệm vụ C – Chọn lát cắt (20 phút)
+### 14.4. Task C – Choose a Slice (20 minutes)
 
-Chọn một story ở nhiệm vụ B:
+Pick one story from Task B:
 
-1. Chia nó nếu có nhiều hành vi độc lập.
-2. Viết một tiêu chí chấp nhận thành công và một trường hợp biên.
-3. Nêu tiêu chuẩn chất lượng tối thiểu cần có trước khi dùng thử.
-4. Chọn phản hồi hoặc chỉ số liên quan trực tiếp tới Why.
-5. Giải thích vì sao lát cắt đã chọn có thể nhận phản hồi sớm.
+1. Split it if it contains multiple independent behaviors.
+2. Write one passing acceptance criterion and one boundary case.
+3. State the minimum quality standards needed before trial use.
+4. Pick feedback or a metric directly tied to Why.
+5. Explain why the chosen slice enables early feedback.
 
-Với story xem trạng thái, một trường hợp biên quan trọng là người dùng cố xem đăng ký của người khác. **Biết mã yêu cầu** không mặc định đồng nghĩa có quyền đọc thông tin riêng tư; phải xác định quy tắc truy cập phù hợp.
+For the view-status story, an important boundary case is a user attempting to view someone else's registration. **Knowing a request ID** must not automatically grant permission to read private info; define proper access-control rules.
 
-### 14.5. Nhiệm vụ D – Điều chỉnh từ dữ liệu (15 phút)
+### 14.5. Task D – Adapt from Data (15 minutes)
 
-Trong đợt dùng thử giả định với mười học viên:
+In a hypothetical trial with ten learners:
 
-| Quan sát | Kết quả |
+| Observation | Result |
 | --- | ---: |
-| Hoàn tất gửi yêu cầu | 8/10 |
-| Hiểu đúng “đã tiếp nhận” chưa phải “đã có chỗ” | 4/10 |
-| Vẫn phải hỏi ban tổ chức sau khi gửi | 6/10 |
+| Completed request submission | 8/10 |
+| Correctly understood "received" is not yet "seat confirmed" | 4/10 |
+| Still contacted organizers after submitting | 6/10 |
 
-Hãy trả lời: **What** có dấu hiệu hoạt động không? **Why** đã được xác nhận chưa? Có thể còn những nguyên nhân nào? Nhóm nên hỏi người dùng điều gì và thay đổi thứ tự backlog ra sao?
+Answer: Does **What** show signs of working? Has **Why** been confirmed? What other causes might exist? What should the team ask users, and how should backlog priority change?
 
-**Gợi ý:** trong mẫu, 80% hoàn tất gửi nhưng chỉ 40% hiểu đúng thông báo và 60% phải hỏi lại. Đây là tín hiệu cho thấy phần giao thông tin trạng thái cần xem xét; chưa đủ bằng chứng để khẳng định nguyên nhân chính là màu sắc hay vị trí một nút.
+**Hint:** in this sample, 80% completed submission, yet only 40% understood the message and 60% still asked organizers. That signals the status communication needs review; there is not yet enough evidence to blame a button's color or placement alone.
 
-## 15. Thang tự đánh giá
+## 15. Self-Assessment Rubric
 
-| Tiêu chí | Chưa rõ | Đạt | Vững |
+| Criterion | Unclear | Satisfactory | Strong |
 | --- | --- | --- | --- |
-| **Who** | Vai trò chung, không có bối cảnh | Biết ai cần và khi nào | Biết phân biệt các vai trò, quyền và tác động |
-| **What** | Chỉ là task kỹ thuật hoặc nhiều mục tiêu trộn lẫn | Có hành vi có thể thử | Chọn được lát cắt nhỏ, xử lý phụ thuộc và ngoại lệ |
-| **Why** | Lặp What hoặc dùng khẩu hiệu | Giải thích giá trị mong muốn | Có giả thuyết và tín hiệu kiểm chứng giá trị |
-| **Nhất quán** | Ba phần không liên quan | Who–What–Why hỗ trợ nhau | Biết giải thích đánh đổi khi thay bối cảnh hoặc giải pháp |
-| **Trao đổi** | Chỉ có một câu yêu cầu | Có câu hỏi, ví dụ, tiêu chí chấp nhận | Kiểm tra được với người dùng và tình huống biên |
-| **Giao tăng dần** | Chỉ thử được khi xây toàn hệ thống | Có lát cắt đủ nhỏ và đạt chất lượng | Giao sớm, nhận phản hồi, cập nhật backlog có căn cứ |
+| **Who** | Generic role, no context | Knows who needs it and when | Distinguishes roles, permissions, and impact |
+| **What** | Technical task only or mixed goals | Contains a testable behavior | Selects small slices, handles dependencies and exceptions |
+| **Why** | Repeats What or uses slogans | Explains desired value | States a hypothesis and signals to verify value |
+| **Consistency** | Three parts feel disconnected | Who–What–Why support each other | Explains trade-offs when context or solution changes |
+| **Conversation** | One-line request only | Includes questions, examples, acceptance criteria | Verifiable with users and boundary cases |
+| **Incremental Delivery** | Can only test after building whole system | Slice is small enough and meets quality | Delivers early, learns from feedback, updates backlog with evidence |
 
-Nếu chưa đạt Who, What hoặc Why, hãy làm rõ vấn đề trước khi ước lượng. Nếu ba phần hợp lý nhưng quá lớn, hãy chia lát cắt. Nếu đã giao đúng chức năng nhưng người dùng vẫn chưa nhận được lợi ích, hãy kiểm tra lại giả thuyết Why.
+If Who, What, or Why falls short, clarify the problem before estimating. If all three are sound but too large, split into slices. If the right functionality shipped yet users still see no benefit, re-examine the Why hypothesis.
 
-## 16. Checklist trước khi đưa một story vào vòng làm việc
+## 16. Pre-Work Checklist for a Story
 
-- [ ] Người dùng hoặc vai trò được nêu cụ thể trong đúng bối cảnh.
-- [ ] Nhóm biết phải hỏi ai để xác minh nhu cầu.
-- [ ] What mô tả một hành vi hoặc kết quả có thể quan sát.
-- [ ] What không áp đặt giải pháp kỹ thuật chưa có căn cứ.
-- [ ] Why là một lợi ích thực tế, không lặp lại What.
-- [ ] Ba phần liên kết logic và không mâu thuẫn với quyền truy cập hoặc quy tắc nghiệp vụ.
-- [ ] Có thể đưa ra ví dụ thành công và trường hợp ngoại lệ.
-- [ ] Có trao đổi với người liên quan và ghi tiêu chí chấp nhận.
-- [ ] Story có phạm vi vừa đủ hoặc đã có cách chia thành lát cắt giá trị.
-- [ ] Các yêu cầu an toàn, chất lượng và Definition of Done được hiểu rõ.
-- [ ] Có tín hiệu phù hợp để đánh giá lợi ích trong Why sau bàn giao.
-- [ ] Product Backlog có thể được điều chỉnh khi có phản hồi mới.
+- [ ] User or role is specified concretely in the right context.
+- [ ] The team knows whom to ask to verify the need.
+- [ ] What describes an observable behavior or outcome.
+- [ ] What does not impose an unverified technical solution.
+- [ ] Why is a real benefit, not a repetition of What.
+- [ ] The three parts connect logically and do not conflict with permissions or business rules.
+- [ ] Success examples and exception cases can be stated.
+- [ ] Stakeholders have been consulted and acceptance criteria recorded.
+- [ ] Story scope is right-sized or has a plan to split into valuable slices.
+- [ ] Safety, quality requirements, and Definition of Done are clearly understood.
+- [ ] Suitable signals exist to evaluate the benefit in Why after delivery.
+- [ ] The Product Backlog can be adjusted when new feedback arrives.
 
-**Một user story hữu ích kết nối ba câu hỏi:** **Ai đang cần?** – **Họ muốn làm được gì?** – **Điều đó giúp họ đạt lợi ích nào?** Khi nhóm cùng hiểu ba câu trả lời, họ có cơ sở xây phần mềm chạy được, kiểm tra hành vi với đúng người và điều chỉnh dựa trên bằng chứng. Câu chuyện chỉ là điểm bắt đầu cho đối thoại; năng lực Agile thể hiện ở việc **chuyển kỳ vọng thành kết quả có thể thử, giao sớm và học liên tục**.
+**A useful user story connects three questions:** **Who needs this?** – **What do they want to do?** – **What benefit does it bring them?** When the team shares an understanding of all three answers, they have a foundation to build working software, test behavior with the right users, and adapt based on evidence. The story sentence is only the beginning of the dialogue; Agile capability shows in **turning expectations into testable outcomes, delivering early, and learning continuously**.

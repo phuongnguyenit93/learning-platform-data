@@ -1,107 +1,107 @@
-# Tranh chấp dữ liệu và tính đúng của kết quả
+# Data Races and Correctness of Results
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong nhóm **Thuật toán song song**, việc tạo nhiều thread, task hoặc worker không tự đảm bảo kết quả đúng. Khi các tác vụ đọc và ghi dữ liệu dùng chung, thứ tự xen kẽ có thể làm mất cập nhật, đọc trạng thái chưa hoàn tất hoặc phá vỡ một bất biến của thuật toán. Ngay cả khi tất cả thao tác đọc/ghi riêng lẻ đều atomic, một chuỗi nhiều thao tác vẫn có thể không atomic như một giao dịch.
+In **Parallel Algorithms**, creating multiple threads, tasks, or workers does not automatically ensure correct outputs. Whenever tasks read and write shared state, execution interleavings can drop updates, expose half-finished state, or break algorithmic invariants. Even when every individual read and write is atomic, a multi-step sequence of operations may still fail to execute atomically as a logical transaction.
 
-Bài **Tranh chấp dữ liệu và tính đúng của kết quả** giải thích cách nhận diện và loại bỏ lỗi đồng thời trong Java 17+, từ mô hình phụ thuộc tới Java Memory Model, các primitive đồng bộ và thiết kế thuật toán tránh shared mutable state. Đặc biệt cần phân biệt:
+**Data Races and Correctness of Results** explains how to identify and eliminate concurrency bugs in Java 17+, spanning dependency models, the Java Memory Model, synchronization primitives, and algorithmic designs that avoid shared mutable state. In particular, distinguish:
 
-- **Data race:** các truy cập bộ nhớ xung đột không có quan hệ đồng bộ/happens-before thích hợp.
-- **Race condition:** tính đúng của thao tác logic phụ thuộc thứ tự xen kẽ; có thể xuất hiện **ngay cả khi mọi truy cập đến một biến đều atomic**.
-- **Contention:** nhiều thread tranh cùng tài nguyên, thường làm **chậm**, không đồng nghĩa kết quả sai.
-- **Liveness:** khả năng tiến triển và hoàn tất; khác với safety (không xảy ra trạng thái sai).
+- **Data race:** conflicting memory accesses lacking an appropriate synchronization or happens-before relationship.
+- **Race condition:** logical correctness depending on execution interleaving; can occur **even when every individual variable access is atomic**.
+- **Contention:** multiple threads competing for the same resource, typically hurting **performance**, not necessarily correctness.
+- **Liveness:** the ability to make progress and finish; distinct from safety (preventing invalid states).
 
-Kết thúc bài, người học có thể:
+By the end of this lesson, you will be able to:
 
-1. Chứng minh vì sao `counter++` có thể làm mất lượt tăng.
-2. Phân biệt atomicity, visibility, ordering và happens-before của Java.
-3. Chọn đúng `volatile`, `synchronized`, `AtomicInteger`, `AtomicLong`, CAS, `LongAdder`, `Lock` và công cụ đồng bộ tác vụ.
-4. Phân tích race condition do **get–set tách rời** ngay trên `AtomicInteger`.
-5. Dùng ownership, dữ liệu bất biến, phân vùng không chồng lấn và partial results để tránh cùng ghi.
-6. Cài **parallel reduction** và **parallel prefix scan** với ranh giới hoàn thành rõ ràng.
-7. Phân biệt race-free, linearizability, determinism, starvation, deadlock và false sharing.
-8. Viết Java 17+ có đầu ra xác định, kiểm thử bằng oracle và có thông báo lỗi số học hợp lý.
-9. Đánh giá tính đúng riêng với hiệu năng; không suy tốc độ chỉ từ số worker.
+1. Prove how `counter++` can lose increments.
+2. Distinguish Java's atomicity, visibility, ordering, and happens-before guarantees.
+3. Choose appropriately among `volatile`, `synchronized`, `AtomicInteger`, `AtomicLong`, CAS, `LongAdder`, `Lock`, and task-synchronization tools.
+4. Analyze race conditions caused by **separate `get`–`set` calls** even on `AtomicInteger`.
+5. Use ownership, immutability, disjoint partitions, and local partial results to eliminate shared writes.
+6. Implement **parallel reduction** and **parallel prefix scan** with explicit completion boundaries.
+7. Distinguish race-freedom, linearizability, determinism, starvation, deadlock, and false sharing.
+8. Write Java 17+ programs with deterministic outputs, oracle verification, and clean arithmetic overflow checks.
+9. Evaluate correctness independently from performance, never inferring speed from worker count alone.
 
 ---
 
-## 1. Thuật toán tuần tự đúng chưa chắc đúng khi chạy đồng thời
+## 1. A Correct Sequential Algorithm Need Not Be Correct Concurrently
 
-Giả sử có một bộ đếm:
+Consider a counter:
 
 ```java
 int counter = 0;
 ```
 
-Hai thread cùng làm:
+Two threads both execute:
 
 ```java
 counter++;
 ```
 
-Ý định của thuật toán là có hai lần tăng, nên:
+The intended logic performs two increments, so:
 
 \[
 \boxed{counter=2.}
 \]
 
-Tuy nhiên `counter++` về mặt thao tác logic cần:
+Logically, however, `counter++` comprises:
 
-1. Đọc giá trị hiện tại.
-2. Tính giá trị mới bằng giá trị cũ cộng 1.
-3. Ghi giá trị mới.
+1. Read the current value.
+2. Compute old value + 1.
+3. Write the new value back.
 
-Có thể có lịch xen kẽ:
+A possible interleaving is:
 
-| Thứ tự | Thread A | Thread B | Dữ liệu lưu |
+| Step | Thread A | Thread B | Stored value |
 | ---: | --- | --- | ---: |
-| 1 | Đọc 0 | | 0 |
-| 2 | | Đọc 0 | 0 |
-| 3 | Tính 1 | | 0 |
-| 4 | | Tính 1 | 0 |
-| 5 | Ghi 1 | | 1 |
-| 6 | | Ghi 1 | 1 |
+| 1 | Read 0 | | 0 |
+| 2 | | Read 0 | 0 |
+| 3 | Compute 1 | | 0 |
+| 4 | | Compute 1 | 0 |
+| 5 | Write 1 | | 1 |
+| 6 | | Write 1 | 1 |
 
-Kết quả:
+Outcome:
 
 \[
 \boxed{counter=1\ne2.}
 \]
 
-Đây là **lost update**: hai phép cập nhật logic đã bị gộp thành một vì chúng cùng xuất phát từ giá trị cũ.
+This is a **lost update**: two logical increments collapsed into one because both read the same stale value.
 
-**Lưu ý:** bảng là một lịch diễn giải hợp lý, không phải lời khẳng định một JVM phải luôn thực hiện đúng những bước máy theo thứ tự ấy. Điểm mấu chốt là chương trình không có bảo đảm cập nhật atomic và đồng bộ cần thiết.
+**Note:** the table illustrates a plausible logical schedule, not a claim about exact machine instructions on a given JVM. The root issue is that the program lacks atomic update and synchronization guarantees.
 
-### 1.1. Bản chất lỗi
+### 1.1. Nature of the Bug
 
-Không phải phép cộng 0+1 sai. Không phải hai thread tự động "đè nhau" chỉ vì cùng chạy. Lỗi xuất hiện vì một **vùng trạng thái có thể bị nhiều writer truy cập không theo giao thức đúng**.
+The bug is not that `0+1` failed, nor that two threads magically corrupt each other merely by running concurrently. The bug arises because a **state location is accessed by multiple writers without an enforcing protocol**.
 
-Muốn chứng minh thuật toán song song đúng, phải xét:
+To prove a parallel algorithm correct, verify:
 
-- Mỗi phần tử dữ liệu tham gia đúng số lần.
-- Tác vụ nào cần chờ kết quả tác vụ nào.
-- Mỗi vùng dữ liệu có bao nhiêu reader và writer.
-- Truy cập xung đột được bảo vệ bởi cơ chế nào.
-- Một thao tác logic gồm mấy truy cập đơn lẻ.
-- Đọc kết quả sau khi worker hoàn thành được bảo đảm ra sao.
-- Đầu ra phải đúng với mọi lịch hợp lệ hay chỉ một tập lịch cụ thể.
-- Số học có overflow hoặc vấn đề làm tròn không.
+- Every input element participates the exact expected number of times.
+- Which tasks must wait for which other tasks' outputs.
+- How many readers and writers touch each memory region.
+- Which mechanism protects conflicting accesses.
+- How many primitive memory accesses make up each logical operation.
+- How post-completion reads synchronize with finished workers.
+- Whether outputs must be identical across all valid schedules or satisfy an invariant.
+- Whether arithmetic can overflow or suffer rounding drift.
 
-### 1.2. Hai tầng lỗi thường bị nhầm
+### 1.2. Two Frequently Confused Bug Layers
 
-**Sai cấp truy cập:** nhiều thread đọc/ghi cùng biến thường không có quan hệ happens-before, gây data race.
+**Access-level error:** multiple threads read/write a plain shared variable without a happens-before relation, causing a data race.
 
-**Sai cấp thuật toán:** từng truy cập an toàn, nhưng logic kiểm tra–cập nhật (*check-then-act*) hoặc đọc–sửa–ghi (*read-modify-write*) gồm nhiều bước không được kết hợp thành một thao tác atomic.
+**Algorithmic-level error:** individual accesses are safe, yet a multi-step *check-then-act* or *read-modify-write* sequence is not executed as one atomic unit.
 
-Bài này sẽ cố ý dựng một ví dụ **thuộc tầng thứ hai** mà không cần dựa vào một data race có đầu ra bất định để chứng minh lỗi.
+This lesson deliberately constructs an example of the **second layer** without relying on an indeterminate plain-variable data race to demonstrate the failure.
 
 ---
 
-## 2. Data race là gì?
+## 2. What Is a Data Race?
 
-Trong Java Memory Model (JMM), data race liên quan những truy cập từ các thread khác nhau tới **cùng một biến**, có xung đột đọc/ghi hoặc ghi/ghi, và không được sắp thứ tự bằng **happens-before** cũng như các quy tắc đồng bộ thích hợp.
+In the Java Memory Model (JMM), a data race occurs when accesses from different threads touch **the same variable**, at least one is a write (creating read/write or write/write conflict), and they are not ordered by **happens-before** and proper synchronization.
 
-Ví dụ minh họa nguy hiểm:
+Dangerous example:
 
 ```java
 final class UnsafeCounter {
@@ -115,91 +115,91 @@ unsafe.value++;
 unsafe.value++;
 ```
 
-Nếu không có một giao thức lock, atomic hay quan hệ đồng bộ thích hợp, hai thao tác lên `value` có thể tranh chấp. JMM không bảo đảm chúng tương đương hai lần increment atomic.
+Without a lock, atomic primitive, or proper synchronization protocol, both accesses to `value` conflict. The JMM does not guarantee they behave like two atomic increments.
 
-### 2.1. Truy cập thế nào là xung đột?
+### 2.1. Which Accesses Conflict?
 
-Các trường hợp đáng xét:
+Cases to examine:
 
-- A đọc x, B ghi x.
-- A ghi x, B đọc x.
-- A ghi x, B ghi x.
+- A reads x, B writes x.
+- A writes x, B reads x.
+- A writes x, B writes x.
 
-Nếu không có quan hệ điều phối phù hợp, đó là truy cập xung đột trên cùng dữ liệu.
+Without proper coordination, these are conflicting accesses on shared data.
 
-Hai thread **chỉ đọc** một giá trị đã được khởi tạo/publish đúng không phải là xung đột đọc–ghi.
+Two threads **only reading** an already initialized and safely published value do not conflict.
 
-Hai thread ghi vào **hai phần tử mảng khác nhau**, nếu không có alias trùng vùng hoặc reader bất đồng bộ vào các vùng ấy, không tự tạo data race trên cùng phần tử.
+Two threads writing to **distinct array elements**—with no range aliasing or unsynchronized concurrent readers over those elements—do not create a data race on the same element.
 
-### 2.2. Data race không nhất thiết biểu hiện trong mọi lần chạy
+### 2.2. A Data Race Need Not Manifest on Every Run
 
-Một lần test có thể trả đúng `counter=2` do lịch thuận lợi. Ngàn lần test đúng vẫn không chứng minh chương trình data-race-free.
+A test run may return `counter=2` under a lucky schedule. Passing a thousand times does not prove a program is data-race-free.
 
-Tính đúng phải dựa vào thiết kế đồng bộ và lập luận theo mọi lịch mà chương trình cho phép, không chỉ theo một lần thực thi được quan sát.
+Correctness must come from synchronization design and reasoning over all permitted schedules, not from observed runs alone.
 
-### 2.3. Race condition rộng hơn data race
+### 2.3. Race Condition Is Broader Than Data Race
 
-Race condition là sự phụ thuộc không mong muốn của tính đúng vào thứ tự sự kiện. Một race condition **có thể tồn tại ngay cả khi không có data race**.
+A race condition is an unintended dependence of correctness on event timing or interleaving. A race condition **can exist even with zero data races**.
 
-Ví dụ:
+Example:
 
 ```java
 AtomicInteger count = new AtomicInteger(0);
 
-// Hai thread đều thực hiện:
+// Both threads execute:
 int old = count.get();
 count.set(old + 1);
 ```
 
-`get` và `set` đều atomic trên `count`, nhưng cả cặp **không phải** một increment atomic. Nếu cả hai cùng đọc 0 trước khi ghi, cuối cùng là 1 thay vì 2.
+Both `get` and `set` are atomic on `count`, yet the pair is **not** an atomic increment. If both read 0 before either writes, the final value is 1 instead of 2.
 
-Do đó:
+Hence:
 
 \[
-\boxed{\text{Mọi truy cập atomic}\ \not\Rightarrow\
-       \text{mọi thao tác logic đúng}.}
+\boxed{\text{All accesses atomic}\ \not\Rightarrow\
+       \text{logical operation correct}.}
 \]
 
-### 2.4. Contention không đồng nghĩa data race
+### 2.4. Contention Is Not a Data Race
 
-Một triệu `AtomicInteger.incrementAndGet()` từ nhiều thread có thể cho kết quả đúng nhưng chậm do cùng cập nhật một ô cache/biến atomic.
+A million `AtomicInteger.incrementAndGet()` calls from many threads can produce exact answers while running slowly due to updating one hot cache line/variable.
 
-**False sharing** giữa hai ô độc lập nằm cùng cache line cũng làm hiệu năng xấu mà không nhất thiết sai dữ liệu.
+**False sharing** between two independent slots on the same cache line likewise hurts performance without corrupting values.
 
-Phải tách câu hỏi:
+Separate the two questions:
 
-1. **Đúng không?** — safety, invariant, happens-before.
-2. **Nhanh không?** — contention, cache, scheduler và memory bandwidth.
+1. **Is it correct?** — safety, invariants, happens-before.
+2. **Is it fast?** — contention, caches, scheduler, and memory bandwidth.
 
 ---
 
-## 3. Ba thuộc tính: atomicity, visibility, ordering
+## 3. Three Properties: Atomicity, Visibility, Ordering
 
-### 3.1. Atomicity — tính nguyên tử
+### 3.1. Atomicity
 
-Một thao tác nguyên tử có thể được xem như xảy ra tại một điểm logic duy nhất theo contract của primitive.
+An atomic operation appears to occur at a single logical instant according to the primitive's contract.
 
 ```java
 AtomicInteger count = new AtomicInteger();
 count.incrementAndGet();
 ```
 
-`incrementAndGet` là một atomic read–modify–write, trái với:
+`incrementAndGet` is a single atomic read–modify–write, unlike:
 
 ```java
 int old = count.get();
 count.set(old + 1);
 ```
 
-vì hai lời gọi thứ hai có thể bị xen bởi một thao tác khác.
+where another operation can interleave between the two calls.
 
-**Một biến atomic không biến giao dịch nhiều biến thành atomic.** Nếu chuyển tiền từ A sang B cần sửa hai số dư, cập nhật hai `AtomicLong` độc lập có thể để reader quan sát trạng thái nửa cũ, nửa mới nếu không có giao thức cấp giao dịch.
+**A single atomic variable does not make multi-variable transactions atomic.** Transferring money between accounts A and B touches two balances; updating two separate `AtomicLong`s lets readers observe a half-transferred state unless governed by a transaction-level protocol.
 
-### 3.2. Visibility — khả năng nhìn thấy
+### 3.2. Visibility
 
-Một thread ghi dữ liệu và thread khác đọc dữ liệu. Không có đồng bộ, thread đọc có thể không được bảo đảm thấy giá trị mới vào thời điểm mong muốn.
+One thread writes data and another reads it. Without synchronization, the reader is not guaranteed to observe the new value when expected.
 
-Ví dụ giao thức nguy hiểm:
+Dangerous pattern:
 
 ```java
 boolean stop = false;
@@ -213,21 +213,21 @@ while (!stop) {
 stop = true;
 ```
 
-JMM không bảo đảm thread worker sẽ thấy thay đổi `stop` đúng cách nếu thiếu đồng bộ.
+Without synchronization, the JMM does not guarantee the worker thread ever sees the updated `stop`.
 
-Khi cờ chỉ cần một trạng thái đơn:
+For a simple single-state flag:
 
 ```java
 private volatile boolean stop;
 ```
 
-có thể phù hợp. Nhưng volatile **không tạo mutual exclusion** và không khiến `stop++` hoặc `count++` atomic.
+can be appropriate. Yet `volatile` **provides no mutual exclusion** and never makes `stop++` or `count++` atomic.
 
-### 3.3. Ordering — quan hệ thứ tự
+### 3.3. Ordering
 
-JVM/JIT và phần cứng có thể đổi cách thực hiện các thao tác trong phạm vi chương trình được phép. Java Memory Model xác định các quan hệ **happens-before** để các thread quan sát dữ liệu đúng theo đồng bộ đã thiết kế.
+The JVM/JIT and hardware may reorder operations within permitted language rules. The Java Memory Model defines **happens-before** edges so threads observe writes consistently when synchronized properly.
 
-Ví dụ công bố giá trị:
+Publication example:
 
 ```java
 class Holder {
@@ -245,53 +245,53 @@ if (holder.ready) {
 }
 ```
 
-Nếu consumer quan sát write `ready=true` của producer qua volatile read, và không có writer khác thay đổi `data`/`ready` theo cách phá hợp đồng, write `data=42` trước đó happens-before read tương ứng.
+If the consumer observes `ready=true` via volatile read, and no other writer violates the protocol on `data`/`ready`, the prior write `data=42` happens-before the consumer's read.
 
-Không nên tổng quát hóa ví dụ này sang nhiều lần cập nhật cùng một cờ mà không xác định phiên bản/snapshot của dữ liệu.
+Do not generalize this pattern naively to repeated updates of the same flag without explicit data versioning or snapshots.
 
 ---
 
-## 4. Java Memory Model và happens-before
+## 4. The Java Memory Model and Happens-Before
 
-**Happens-before** (HB) mô tả thứ tự bộ nhớ được bảo đảm. Thời gian trên đồng hồ **không thay thế** quan hệ HB: "thread A chạy sớm hơn B" không tự chứng minh B quan sát mọi write của A.
+**Happens-before** (HB) specifies guaranteed memory visibility ordering. Wall-clock timing **does not substitute** for HB: "thread A started earlier than B" does not guarantee B sees A's writes.
 
-### 4.1. Những quy tắc quan trọng
+### 4.1. Key Rules
 
-| Cơ chế | Quan hệ happens-before |
+| Mechanism | Happens-before guarantee |
 | --- | --- |
-| Thứ tự trong một thread | Thao tác trước theo program order HB thao tác sau |
-| `Thread.start()` | Hành động xảy ra trước lời gọi start HB hành động trong thread được khởi chạy |
-| `Thread.join()` | Hành động của thread đã kết thúc HB các hành động sau khi join thành công |
-| Monitor `synchronized` | Unlock trên một monitor HB lock kế tiếp trên **chính monitor đó** |
-| `volatile` | Write vào volatile HB read tiếp theo trên cùng volatile theo quy tắc đồng bộ |
-| Executor/Future | Hành động trước submit HB task; hành động trong task HB hành động sau `Future.get()` |
-| `CountDownLatch` | Hành động trước countDown HB hành động sau await thành công |
-| Tính bắc cầu | A HB B và B HB C ⇒ A HB C |
+| Program order in one thread | Earlier action in program order HB later action |
+| `Thread.start()` | Actions before `start()` HB actions in the started thread |
+| `Thread.join()` | Actions in a terminated thread HB actions after `join()` returns |
+| `synchronized` monitor | Monitor unlock HB subsequent lock on **the same monitor** |
+| `volatile` | Volatile write HB subsequent volatile read of the same variable per JMM |
+| Executor / `Future` | Actions before submit HB task; task actions HB actions after `Future.get()` |
+| `CountDownLatch` | Actions before `countDown` HB actions after `await` returns |
+| Transitivity | A HB B and B HB C ⇒ A HB C |
 
-Điểm chung: **đồng bộ có contract**, không chỉ là "giảm độ trễ" hay "chờ ngẫu nhiên một chút".
+Common principle: **synchronization relies on formal contracts**, not "lower latency" or "waiting a moment."
 
-### 4.2. Vì sao sleep không giải quyết visibility?
+### 4.2. Why `sleep` Does Not Fix Visibility
 
-`Thread.sleep(100)` khiến thread ngừng chạy một khoảng thời gian, nhưng không tự tạo happens-before giữa writer và reader của một biến thường.
+`Thread.sleep(100)` pauses a thread for a duration, creating no happens-before edge between writer and reader of an unsynchronized variable.
 
-Nếu thêm sleep khiến lỗi bớt xuất hiện, chương trình vẫn có thể sai ở lịch khác.
+If adding `sleep` makes a failure appear less often, the bug still exists under other schedules.
 
-### 4.3. Future.get() làm gì?
+### 4.3. What Does `Future.get()` Do?
 
-`Future.get()` chờ task hoàn thành hoặc ném exception; những hành động trong task happens-before những hành động sau khi lấy kết quả thành công từ Future theo contract concurrency của Java.
+`Future.get()` waits for a task to finish (or throw); actions inside the task happen-before actions following successful retrieval from `Future` per Java's concurrency contract.
 
-Vì vậy:
+Thus:
 
 ```java
 Future<Long> future = pool.submit(() -> computePartial());
 long value = future.get();
 ```
 
-là cách lấy kết quả có ranh giới đồng bộ rõ ràng.
+provides a clear synchronization boundary for consuming results.
 
-### 4.4. Happens-before không tự thay thế invariant logic
+### 4.4. Happens-Before Alone Does Not Enforce Multi-Step Invariants
 
-Đoạn:
+Code like:
 
 ```java
 if (count.get() < limit) {
@@ -299,32 +299,32 @@ if (count.get() < limit) {
 }
 ```
 
-có thể sai khi nhiều thread cùng kiểm tra và tăng: cả hai thấy giá trị dưới limit trước khi một thread tăng. Mọi thao tác trên `AtomicInteger` vẫn atomic, nhưng đoạn check-then-act **không atomic như một tổng thể**.
+can still fail when multiple threads check and increment concurrently: both observe a value below `limit` before either increments. Every `AtomicInteger` call is atomic, yet the check-then-act pair **is not atomic as a whole**.
 
-Muốn không vượt limit, có thể dùng CAS loop hoặc lock bao cả check và update.
+To enforce the limit, wrap check and update in a CAS loop or a lock.
 
 ---
 
-## 5. Các cơ chế đồng bộ và phạm vi đúng
+## 5. Synchronization Mechanisms and Their Proper Scope
 
-### 5.1. Volatile
+### 5.1. `volatile`
 
-Dùng cho cờ/trạng thái đơn giản cần visibility:
+Fits simple flags or single-state publication needing visibility:
 
 ```java
 private volatile boolean shutdownRequested;
 ```
 
-Không đủ cho:
+Insufficient for:
 
 ```java
 volatile int count;
-count++; // vẫn là read-modify-write không atomic
+count++; // still a non-atomic read-modify-write
 ```
 
-Volatile cũng không phải cơ chế transaction nhiều trường hay bảo vệ một đoạn critical section.
+`volatile` is also not a multi-field transaction mechanism or critical-section lock.
 
-### 5.2. Synchronized
+### 5.2. `synchronized`
 
 ```java
 final class LockedCounter {
@@ -340,17 +340,17 @@ final class LockedCounter {
 }
 ```
 
-Với cùng một monitor:
+On the same monitor:
 
-- Các vùng đồng bộ tương ứng không chạy chồng nhau.
-- Unlock/lock thiết lập HB.
-- Nếu **mọi truy cập** vào `count` đều tuân cùng khóa, thao tác increment là atomic theo giao thức này.
+- Synchronized regions never overlap across threads.
+- Unlock/lock establishes HB.
+- If **every access** to `count` holds the same monitor, increments execute atomically under this protocol.
 
-Nếu một nơi khác trực tiếp đọc/ghi `count` không khóa, contract có thể bị phá.
+Reading or writing `count` anywhere without the lock breaks the contract.
 
-### 5.3. AtomicInteger/AtomicLong
+### 5.3. `AtomicInteger` / `AtomicLong`
 
-Một số thao tác quen thuộc:
+Common operations:
 
 ```java
 incrementAndGet()
@@ -361,11 +361,11 @@ get()
 set(value)
 ```
 
-`incrementAndGet()` atomic cho increment. `get()` rồi `set()` là hai thao tác riêng, không bảo vệ invariant khi bị xen.
+`incrementAndGet()` performs an atomic increment. `get()` followed by `set()` is two separate operations that do not protect invariants against interleaving.
 
-### 5.4. CAS loop
+### 5.4. CAS Loop
 
-Ví dụ tăng nếu còn dưới trần:
+Conditional increment below a ceiling:
 
 ```java
 static boolean tryIncrementBelow(
@@ -387,24 +387,24 @@ static boolean tryIncrementBelow(
 }
 ```
 
-Điều kiện sử dụng: giá trị không âm và giới hạn thích hợp để phép `old+1` không tràn `int`; đặc tả ứng dụng phải quy định dữ liệu hợp lệ.
+Preconditions: non-negative values and bounds ensuring `old+1` cannot overflow `int`; application specs must validate inputs.
 
-Nếu `compareAndSet` thất bại, phải thử lại hoặc có xử lý khác phù hợp. Không được báo thành công dù update chưa thực hiện.
+If `compareAndSet` fails, retry or handle failure explicitly—never report success when the update did not occur.
 
-### 5.5. LongAdder
+### 5.5. `LongAdder`
 
-`LongAdder` giảm contention bằng nhiều ô đếm nội bộ khi có nhiều writer:
+`LongAdder` lowers contention across many writers using striped internal cells:
 
 ```java
 LongAdder adder = new LongAdder();
 adder.increment();
 ```
 
-Sau khi mọi task cập nhật đã hoàn thành, `sum()` là tổng các cập nhật đã xong. Tuy nhiên **`sum()` khi writer vẫn đang chạy không phải một snapshot atomic của tất cả ô**; không nên dùng nó để thực thi invariant "bây giờ chắc chắn count≤limit" với nhiều concurrent writer.
+After all updating tasks complete, `sum()` equals the total of completed updates. However, **`sum()` called while writers are active is not an atomic snapshot across all cells**; never rely on it to enforce an invariant like `count<=limit` concurrently with active writers.
 
-### 5.6. ReentrantLock
+### 5.6. `ReentrantLock`
 
-`ReentrantLock` hỗ trợ lock/unlock chủ động, `tryLock`, interruptible acquisition và Condition.
+`ReentrantLock` offers explicit lock/unlock, `tryLock`, interruptible locking, and `Condition` objects.
 
 ```java
 lock.lock();
@@ -415,21 +415,21 @@ try {
 }
 ```
 
-Không bỏ qua `finally` vì exception hoặc return sớm có thể khiến khóa không được giải phóng.
+Always unlock in `finally` so exceptions or early returns never leave the lock held.
 
-### 5.7. ConcurrentHashMap
+### 5.7. `ConcurrentHashMap`
 
-`ConcurrentHashMap` hỗ trợ các thao tác thread-safe theo contract, ví dụ cập nhật theo khóa với `merge`/`compute`.
+`ConcurrentHashMap` guarantees thread-safe per-key operations like `merge` and `compute`.
 
-Nhưng việc sửa **hai khóa** bằng hai lời gọi không mặc nhiên là một transaction atomic trên cả hai khóa. Việc duyệt map đang được cập nhật cũng không tự tạo snapshot nhất quán toàn bộ.
+Yet modifying **two keys** in two separate calls is not an atomic two-key transaction, and iterating while concurrent updates occur does not guarantee a consistent point-in-time snapshot.
 
-Cần xác định invariant áp dụng cho **một khóa, một biến hay cả tập biến** trước khi chọn primitive.
+Determine whether your invariant spans **one key, one variable, or multiple variables** before choosing a primitive.
 
 ---
 
-## 6. Ví dụ phản chứng: từng get/set atomic nhưng phép tăng sai
+## 6. Counterexample: Atomic `get`/`set` Yielding a Wrong Increment
 
-Hai thread cùng thực hiện:
+Two threads execute:
 
 ```java
 int old = counter.get();
@@ -437,62 +437,62 @@ barrier.await();
 counter.set(old + 1);
 ```
 
-Ở đây `counter` là `AtomicInteger(0)` và `barrier` là `CyclicBarrier(2)`.
+Here `counter` is `AtomicInteger(0)` and `barrier` is `CyclicBarrier(2)`.
 
-- Thread A đọc 0.
-- Thread B đọc 0.
-- Cả hai phải tới barrier trước khi thread nào được đi tiếp.
-- A ghi 1.
-- B ghi 1.
+- Thread A reads 0.
+- Thread B reads 0.
+- Both reach the barrier before either proceeds.
+- A writes 1.
+- B writes 1.
 
-Kết quả chắc chắn là:
+The outcome is guaranteed to be:
 
 \[
 \boxed{1}
 \]
 
-thay vì kết quả mong đợi của **hai increment** là:
+instead of the expected result of **two increments**:
 
 \[
 \boxed{2}.
 \]
 
-Đây là **race condition của thao tác logic** dù bản thân các get/set là atomic. Test có lịch được ép bởi barrier nên không phụ thuộc vào việc một data race ngẫu nhiên có xảy ra không.
+This is a **logical-operation race condition** even though every `get` and `set` is atomic. The barrier forces this schedule deterministically without depending on an accidental data race.
 
-Thay đoạn `get`/`set` bằng:
+Replacing `get`/`set` with:
 
 ```java
 counter.incrementAndGet();
 ```
 
-thì hai lần tăng thành công sẽ cho 2.
+yields 2 after two successful increments.
 
-### 6.1. Vì sao không chỉ thêm sleep?
+### 6.1. Why Not Just Add `sleep`?
 
-Sleep không xác định chính xác thời điểm hai thread đọc trước khi ghi. Barrier thiết lập một ranh giới rõ: **mọi party phải hoàn thành bước đọc rồi mới qua bước ghi**.
+`sleep` cannot enforce that both threads read before either writes. A barrier sets a strict rendezvous: **every party completes the read step before any party enters the write step**.
 
-Trong chương trình có barrier, phải cấp đủ worker để số parties tới barrier; pool chỉ có một worker mà hai task cùng đợi barrier hai parties có thể treo.
+When using barriers, ensure the pool has enough threads for all parties to arrive; a single-thread pool running two tasks awaiting a two-party barrier hangs.
 
 ---
 
-## 7. Thiết kế tổng song song không dùng sharedSum
+## 7. Designing Parallel Summation Without `sharedSum`
 
-Xét bài toán:
+Consider:
 
 \[
 \boxed{S=\sum_{i=1}^{1\,000\,000}i=500\,000\,500\,000.}
 \]
 
-Chia dữ liệu thành bốn khoảng không giao nhau:
+Partition into four non-overlapping ranges:
 
-| Worker | Khoảng số nguyên | Partial sum |
+| Worker | Integer range | Partial sum |
 | ---: | --- | ---: |
-| 0 | 1..250.000 | 31.250.125.000 |
-| 1 | 250.001..500.000 | 93.750.125.000 |
-| 2 | 500.001..750.000 | 156.250.125.000 |
-| 3 | 750.001..1.000.000 | 218.750.125.000 |
+| 0 | 1..250,000 | 31,250,125,000 |
+| 1 | 250,001..500,000 | 93,750,125,000 |
+| 2 | 500,001..750,000 | 156,250,125,000 |
+| 3 | 750,001..1,000,000 | 218,750,125,000 |
 
-Gộp:
+Merge:
 
 \[
 31\,250\,125\,000+
@@ -502,9 +502,9 @@ Gộp:
 =\boxed{500\,000\,500\,000}.
 \]
 
-### 7.1. Hai bất biến phân hoạch
+### 7.1. Two Partition Invariants
 
-Nếu `I_j` là tập chỉ số của worker j:
+If `I_j` is worker j's index set:
 
 \[
 I_i\cap I_j=\varnothing
@@ -515,11 +515,11 @@ I_i\cap I_j=\varnothing
 \bigcup_j I_j=\{1,\ldots,N\}.
 \]
 
-Nghĩa là không bỏ sót, không đếm trùng.
+No elements are dropped or double-counted.
 
-### 7.2. Không cập nhật biến tổng chung
+### 7.2. No Shared Sum Variable
 
-Mỗi task tính:
+Each task computes:
 
 ```java
 long local = 0;
@@ -529,42 +529,42 @@ for (int i = start; i < end; i++) {
 return local;
 ```
 
-Biến `local` chỉ thuộc task. Thread chính nhận mỗi `Future<Long>` bằng `get()` rồi gộp. Không có hai worker cùng ghi một biến tổng.
+`local` is private to the task. The main thread collects each `Future<Long>` via `get()` and sums them. No two workers ever write to a shared total.
 
-### 7.3. Lợi ích
+### 7.3. Benefits
 
-- Ít contention hơn so với mỗi phần tử đều khóa một biến chung.
-- Dễ chứng minh không mất lượt cập nhật.
-- Có thể gộp kết quả theo thứ tự cố định để tăng khả năng tái lập.
-- Áp dụng cho tổng, histogram theo vùng, vector dot product và những phép aggregate kết hợp phù hợp.
+- Far less contention than locking per element on a shared variable.
+- Easy to prove zero lost updates.
+- Deterministic merge order enhances reproducibility.
+- Extends cleanly to sums, per-region histograms, dot products, and associative aggregations.
 
-Không được tự suy "ít lock" nghĩa luôn nhanh hơn: với input nhỏ, chi phí tạo task và đồng bộ có thể vượt lợi ích song song.
+Never assume "fewer locks" automatically means faster: for small inputs, task-creation and synchronization overhead can outweigh parallel gains.
 
 ---
 
-## 8. Parallel prefix scan: dependency phải đúng
+## 8. Parallel Prefix Scan: Dependencies Must Be Respected
 
-Reduction chỉ trả một kết quả. **Inclusive prefix scan** trả tổng tiền tố ở từng vị trí.
+Reduction returns one aggregate. **Inclusive prefix scan** returns the prefix sum at every position.
 
-Ví dụ:
+Example:
 
 ```text
 Input:  [1,2,3,4,5,6,7,8]
 Output: [1,3,6,10,15,21,28,36]
 ```
 
-Nếu đồng thời thực hiện:
+Running concurrently on the same plain array:
 
 ```java
-// KHÔNG đúng khi chạy đồng thời trên cùng mảng thường:
+// INCORRECT when run concurrently on the same plain array:
 a[i] += a[i - 1];
 ```
 
-một task có thể đọc `a[i-1]` trước hoặc sau khi task khác sửa nó, gây sai và có thể có data race.
+lets one task read `a[i-1]` either before or after another task overwrites it, producing wrong answers and a data race.
 
-### 8.1. Hillis–Steele scan với hai mảng mỗi vòng
+### 8.1. Hillis–Steele Scan Using Two Arrays per Round
 
-Giả sử stage hiện tại dùng khoảng cách d:
+For a stage with stride d:
 
 \[
 dst[i]=
@@ -574,156 +574,156 @@ src[i]+src[i-d],&i\ge d.
 \end{cases}
 \]
 
-Tất cả task trong vòng này **chỉ đọc src** và ghi **các chỉ số không giao nhau** của dst.
+All tasks in this round **only read `src`** and write to **disjoint indices** of `dst`.
 
-Sau khi tất cả `Future.get()` hoàn tất mới dùng dst làm src cho vòng kế tiếp. Khoảng cách lần lượt:
+Only after all `Future.get()` calls complete is `dst` promoted to `src` for the next round. Strides progress as:
 
 \[
 d=1,2,4,\ldots
 \]
 
-### 8.2. Ví dụ từng stage
+### 8.2. Stage-by-Stage Example
 
 ```text
-Ban đầu: [1,2,3,4,5,6,7,8]
+Initial: [1,2,3,4,5,6,7,8]
 d=1:     [1,3,5,7,9,11,13,15]
 d=2:     [1,3,6,10,14,18,22,26]
 d=4:     [1,3,6,10,15,21,28,36]
 ```
 
-Kết quả cuối là mọi prefix sum.
+The final array contains all prefix sums.
 
-### 8.3. Chứng minh bất biến
+### 8.3. Invariant Proof
 
-Đầu vòng d, `src[i]` là tổng của tối đa d phần tử liên tiếp kết thúc tại i. Khi i≥d, hai tổng `src[i]` và `src[i-d]` thuộc hai khối kề nhau, gộp thành tối đa 2d phần tử. Nếu i<d, src[i] đã là tổng toàn bộ tiền tố tới i.
+At the start of round d, `src[i]` holds the sum of up to d consecutive elements ending at i. When `i≥d`, `src[i]` and `src[i-d]` cover two adjacent blocks, merging into up to `2d` elements. When `i<d`, `src[i]` already spans the entire prefix up to i.
 
-Sau d=1,2,4,..., mỗi vòng tăng độ dài khối tối đa gấp đôi. Khi d đủ lớn, tất cả phần tử ở phía trước đã được gộp, nên kết quả đúng.
+Across `d=1,2,4,...`, covered block length doubles every round. Once d covers n, every element holds its complete prefix sum.
 
-### 8.4. Độ phức tạp
+### 8.4. Complexity
 
-Với n phần tử:
+For n elements:
 
-- O(log n) stage trong mô hình chuẩn.
-- O(n) phép toán mỗi stage.
-- Work tổng O(n log n).
-- Span lý tưởng O(log n) với đủ bộ xử lý và mỗi stage được đồng bộ phù hợp.
-- Bộ nhớ phụ O(n) cho source/target, chưa tính overhead lập task.
+- O(log n) stages in the standard model.
+- O(n) operations per stage.
+- Total work O(n log n).
+- Ideal span O(log n) given enough processors and per-stage barriers.
+- Auxiliary space O(n) for source/target arrays, excluding task scheduling overhead.
 
-Hillis–Steele dễ hiểu nhưng không work-efficient so với scan tuần tự O(n). **Blelloch scan** dùng upsweep/downsweep có thể đạt O(n) work và O(log n) span dưới mô hình phù hợp.
+Hillis–Steele is easy to understand yet not work-efficient compared with O(n) sequential scan. **Blelloch scan** uses upsweep/downsweep to achieve O(n) work and O(log n) span in the appropriate model.
 
-### 8.5. Số học song song
+### 8.5. Parallel Arithmetic
 
-Phép cộng số nguyên chính xác là kết hợp về toán học. Nhưng Java `long` có giới hạn. Mã bài dùng `Math.addExact` để phát hiện overflow.
+Exact integer addition is mathematically associative, though Java `long` is bounded. The code uses `Math.addExact` to catch overflow.
 
-Với `double`, thay thứ tự nhóm phép cộng có thể làm thay đổi vài bit kết quả vì làm tròn; không được đồng nhất mọi khác biệt nhỏ với data race.
+With `double`, changing addition grouping alters low bits due to rounding; never misclassify every tiny rounding difference as a data race.
 
 ---
 
-## 9. Ownership và safe publication
+## 9. Ownership and Safe Publication
 
-### 9.1. Input chỉ đọc
+### 9.1. Read-Only Inputs
 
-Nếu input được khởi tạo đầy đủ trước khi submit task, và không có thread nào sửa input trong thời gian các task đọc, nhiều task có thể cùng đọc mà không cần khóa từng ô.
+If an input is fully initialized before submitting tasks and no thread mutates it while tasks read, multiple tasks can read concurrently without per-element locking.
 
-Việc submit qua ExecutorService cung cấp quan hệ đồng bộ thích hợp cho dữ liệu chuẩn bị trước submit theo contract Java concurrency.
+Submitting through `ExecutorService` provides the required publication visibility for data prepared before `submit`.
 
-Nếu có writer sửa input đồng thời, phải xét snapshot/đồng bộ.
+If a concurrent writer modifies inputs, use immutable snapshots or explicit synchronization.
 
-### 9.2. Output chia vùng
+### 9.2. Partitioned Outputs
 
-Ví dụ:
+Example:
 
 ```text
-Worker 0 ghi result[0..249]
-Worker 1 ghi result[250..499]
-Worker 2 ghi result[500..749]
-Worker 3 ghi result[750..999]
+Worker 0 writes result[0..249]
+Worker 1 writes result[250..499]
+Worker 2 writes result[500..749]
+Worker 3 writes result[750..999]
 ```
 
-Mỗi phần tử chỉ có một writer, tránh xung đột trên cùng phần tử. Thread chính đọc sau khi các worker đã hoàn thành.
+Each element has a single writer, preventing element-level write races. The main thread reads after all workers complete.
 
-Hai phần tử khác nhau vẫn có thể nằm chung cache line, gây **false sharing**, nhưng khác với race trên cùng ô.
+Distinct indices can still share a cache line, causing **false sharing**, which differs from a race on the same slot.
 
-### 9.3. Immutable snapshot
+### 9.3. Immutable Snapshots
 
-Thay vì sửa nhiều trường của một object đang được đọc, writer có thể xây một snapshot mới **bất biến** rồi publish tham chiếu bằng `volatile`/`AtomicReference` theo giao thức rõ.
+Instead of mutating fields of a live object being read concurrently, a writer can construct a fresh **immutable** snapshot and publish the reference via `volatile` or `AtomicReference` under a clean protocol.
 
-Lưu ý:
+Caveats:
 
-- `final` reference không tự làm object mà nó trỏ tới bất biến.
-- Nếu snapshot chứa `long[]` mutable, phải phòng ngừa sửa mảng từ bên ngoài.
-- Safe publication giúp reader thấy object ở trạng thái khởi tạo thích hợp; không làm đồng bộ các sửa đổi sau đó nếu object vẫn mutable.
+- A `final` reference does not make a referenced mutable object immutable.
+- If a snapshot wraps a mutable `long[]`, guard against external array mutation.
+- Safe publication ensures readers see properly initialized fields; it does not synchronize later mutations if the object stays mutable.
 
 ---
 
-## 10. Linearizability, safety và liveness
+## 10. Linearizability, Safety, and Liveness
 
 ### 10.1. Safety
 
-Thuộc tính safety nói "điều gì không được xảy ra":
+Safety specifies "what bad thing must never happen":
 
-- Tổng không bỏ sót và không đếm trùng.
-- Bộ đếm không vượt limit.
-- Không đọc trạng thái giữa một transaction cần atomic.
-- Không đưa một đường đi chưa tính đủ vào kết quả.
+- No dropped or double-counted contributions in a sum.
+- Counters never exceed their limit.
+- No torn reads mid-transaction.
+- No incomplete paths returned as final results.
 
 ### 10.2. Liveness
 
-Thuộc tính liveness nói "có thể tiến triển và hoàn tất", ví dụ:
+Liveness specifies "progress must eventually happen and finish," such as:
 
-- Task không bị chờ vô hạn do vòng khóa.
-- Barrier cuối cùng được giải phóng khi đủ parties.
-- Một yêu cầu hợp lệ không bị bỏ đói mãi dưới điều kiện lập lịch giả định.
+- Tasks do not hang forever in circular lock waits.
+- Barriers eventually release when all parties arrive.
+- Valid requests are not starved indefinitely under scheduling assumptions.
 
-Chương trình **không có data race** vẫn có thể deadlock hoặc starvation.
+A **data-race-free** program can still deadlock or starve.
 
 ### 10.3. Deadlock
 
-Ví dụ:
+Example:
 
 ```text
-Thread A giữ lock X, chờ lock Y.
-Thread B giữ lock Y, chờ lock X.
+Thread A holds lock X, waits for lock Y.
+Thread B holds lock Y, waits for lock X.
 ```
 
-Cả hai chờ nhau.
+Both wait indefinitely.
 
-Biện pháp thường dùng là **lấy khóa theo thứ tự toàn cục nhất quán**, giới hạn thời gian chờ hoặc dùng `tryLock` khi phù hợp, giải phóng khóa trong `finally`, tránh giữ khóa trong khi `Future.get()` chờ task cần cùng khóa.
+Standard remedies: **acquire locks in a consistent global order**, use bounded waits or `tryLock` when appropriate, unlock in `finally`, and avoid holding a lock while calling `Future.get()` on a task that needs the same lock.
 
-### 10.4. Starvation và livelock
+### 10.4. Starvation and Livelock
 
-- **Starvation:** thread thường xuyên không được tiếp cận tài nguyên.
-- **Livelock:** các thread vẫn thực hiện phản ứng qua lại nhưng không tạo tiến triển hữu ích.
+- **Starvation:** a thread is repeatedly denied access to a resource.
+- **Livelock:** threads keep reacting to one another without making useful forward progress.
 
-Lock-free không có nghĩa mọi thread luôn hoàn tất trong số bước bị chặn (*wait-free*). CAS loop có thể retry nhiều lần do contention.
+Lock-free does not guarantee every thread finishes in bounded steps (*wait-free*). CAS loops can retry repeatedly under contention.
 
 ### 10.5. Linearizability
 
-Một thao tác linearizable có thể được xem như xảy ra tại một thời điểm logic duy nhất giữa lúc gọi và trả kết quả, đồng thời giữ thứ tự những thao tác không chồng lấn.
+An operation is linearizable if it appears to take effect atomically at some point between its invocation and response, respecting the order of non-overlapping calls.
 
-`AtomicInteger.incrementAndGet()` cung cấp phép tăng nguyên tử. Nhưng cặp `get()` rồi `set()` **không phải** một phép tăng linearizable.
+`AtomicInteger.incrementAndGet()` is linearizable. By contrast, `get()` followed by `set()` is **not** a linearizable increment.
 
-Một `LongAdder.sum()` trong lúc còn writer không phải snapshot atomic của toàn bộ các ô; nếu ứng dụng cần một phép đọc tuyến tính hóa ngay khi writer vẫn đang chạy, phải chọn cơ chế khác.
+`LongAdder.sum()` during concurrent writes is not an atomic snapshot across all cells; if you need linearizable reads alongside concurrent writers, choose a different mechanism.
 
 ---
 
-## 11. Java 17+: chương trình độc lập có đầu ra xác định
+## 11. Java 17+: Standalone Program with Deterministic Output
 
-Tệp: **`DataRaceCorrectnessDemo.java`**.
+File: **`DataRaceCorrectnessDemo.java`**.
 
-Chương trình minh họa:
+Demonstrates:
 
-1. `AtomicInteger.get()`/`set()` tách rời với barrier ép cả hai đọc 0, dẫn tới **1 thay vì 2**.
-2. Bốn worker tăng 50.000 lần bằng `incrementAndGet()`, ra **200000**.
-3. Bốn worker tăng bằng `synchronized`, ra **200000**.
-4. Bốn worker dùng `LongAdder`, chỉ đọc `sum()` sau `Future.get()`, ra **200000**.
-5. Tổng 1..1.000.000 bằng bốn phân vùng, ra **500000500000**.
-6. Inclusive scan tám phần tử qua stage có hai mảng riêng, ra `[1,3,6,10,15,21,28,36]`.
-7. Scan n=1, n=0, input null và xử lý overflow bên trong Future.
+1. Separate `AtomicInteger.get()`/`set()` with a barrier forcing both threads to read 0, yielding **1 instead of 2**.
+2. Four workers incrementing 50,000 times with `incrementAndGet()`, yielding **200000**.
+3. Four workers incrementing with `synchronized`, yielding **200000**.
+4. Four workers using `LongAdder`, calling `sum()` only after `Future.get()`, yielding **200000**.
+5. Summing 1..1,000,000 across four partitions, yielding **500000500000**.
+6. Eight-element inclusive scan via staged double arrays, yielding `[1,3,6,10,15,21,28,36]`.
+7. Scans for `n=1`, `n=0`, `null` rejection, and overflow detection inside `Future`.
 
-**Không in kết quả của một data race không xác định trên biến `int` thường.** Các dòng stdout chỉ dựa vào hành vi được bảo đảm bằng barrier, atomic operation và Future.get.
+**Does not print output from a nondeterministic plain-`int` data race.** All stdout lines rely solely on guaranteed barrier, atomic, and `Future.get` behavior.
 
-### 11.1. Mã nguồn hoàn chỉnh
+### 11.1. Complete Source Code
 
 ```java
 import java.util.ArrayList;
@@ -1010,16 +1010,16 @@ public final class DataRaceCorrectnessDemo {
 }
 ```
 
-### 11.2. Biên dịch và chạy
+### 11.2. Compile and Run
 
-Yêu cầu JDK 17+:
+Requires JDK 17+:
 
 ```bash
 javac DataRaceCorrectnessDemo.java
 java DataRaceCorrectnessDemo
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Atomic get/set with barrier: 1
@@ -1034,176 +1034,176 @@ Null input rejected: true
 Overflow detected: true
 ```
 
-### 11.3. Vì sao kết quả get/set là 1?
+### 11.3. Why Does `get`/`set` Yield 1?
 
-Hai task đều gọi `counter.get()` trước barrier và đều thấy 0, vì không có task nào được `set` trước khi cả hai đến barrier. Sau barrier, mỗi task đặt 1, vì thế kết quả cuối là 1.
+Both tasks call `counter.get()` before the barrier and observe 0, since neither can call `set` until both reach the barrier. Afterward, each writes 1, leaving a final value of 1.
 
-Từng truy cập vẫn atomic, nhưng **hai increment logic bị mất một lượt**.
+Individual accesses are atomic, yet **one of the two logical increments is lost**.
 
-### 11.4. Vì sao ba bộ đếm an toàn là 200000?
+### 11.4. Why Do All Three Safe Counters Yield 200000?
 
-Bốn worker cùng tăng 50.000 lần:
+Four workers each increment 50,000 times:
 
 \[
 4\cdot50\,000=200\,000.
 \]
 
-- `AtomicInteger.incrementAndGet` không làm mất lượt tăng.
-- `LockedCounter` bao thao tác tăng trong `synchronized` của cùng monitor.
-- `LongAdder.sum` được gọi sau khi tất cả task đã hoàn thành.
+- `AtomicInteger.incrementAndGet` drops no increments.
+- `LockedCounter` guards increments inside `synchronized` on one monitor.
+- `LongAdder.sum` is called only after all tasks complete.
 
-Các bộ đếm có thể có hiệu năng khác nhau; **đúng cùng kết quả** không có nghĩa chúng có thời gian bằng nhau.
+These counters can differ sharply in throughput; **identical correctness** does not mean identical execution speed.
 
-### 11.5. Vì sao tổng phân vùng chính xác?
+### 11.5. Why Is the Partitioned Sum Exact?
 
-Mỗi worker có một dải `[start,end)` không giao nhau. Mọi số i+1 từ 1..1.000.000 được xử lý đúng một lần. `local` là biến riêng; thread chính lấy kết quả qua Future sau khi hoàn tất.
+Each worker receives a disjoint `[start,end)` range. Every integer `i+1` from 1 to 1,000,000 is processed once. `local` is task-private; the main thread sums task results after `Future.get()`.
 
-Không có `sharedSum` để nhiều worker cùng ghi.
+There is no shared `sharedSum` variable written by multiple workers.
 
-### 11.6. Vì sao scan không có ghi đè dữ liệu của vòng trước?
+### 11.6. Why Does the Scan Never Overwrite Previous-Round Data?
 
-- Mảng `source` của mỗi stage chỉ được đọc.
-- Những task khác nhau ghi những chỉ số khác nhau của `target`.
-- Thread chính đợi tất cả `Future.get()` xong rồi mới chuyển `current=target`.
-- Vòng sau chỉ bắt đầu khi vòng trước hoàn chỉnh.
+- Each stage only reads `source`.
+- Different tasks write disjoint indices of `target`.
+- The main thread awaits every `Future.get()` before assigning `current=target`.
+- The next round starts only after the current round completes.
 
-Đây là cấu trúc bảo vệ phụ thuộc, không chỉ một mẹo làm code chạy nhanh.
+This enforces dependency order rather than relying on timing luck.
 
-### 11.7. Vì sao overflow xuất hiện dưới dạng ExecutionException?
+### 11.7. Why Does Overflow Surface as `ExecutionException`?
 
-`Math.addExact` chạy trong một task được submit. Khi tràn long, task ném `ArithmeticException`. Khi gọi `Future.get()` trên task ấy, Java chuyển exception của task qua `ExecutionException`. Lý do gốc nằm trong `getCause()`, do đó test:
+`Math.addExact` executes inside a submitted task. When `long` overflows, the task throws `ArithmeticException`. When `Future.get()` retrieves the task's outcome, Java wraps the task exception inside `ExecutionException`. Its underlying cause sits in `getCause()`, so testing:
 
 ```java
 ex.getCause() instanceof ArithmeticException
 ```
 
-là cách xác minh đúng đối với ví dụ.
+verifies overflow detection cleanly.
 
-### 11.8. Trường hợp n nhỏ
+### 11.8. Small-n Cases
 
-- n=0: mảng scan rỗng, không có vòng cộng nào, trả [].
-- n=1: không cần cộng, trả bản sao [42].
-- n=2: một stage shift1, trả [a0,a0+a1].
-- n lẻ: vẫn dùng các shift lũy thừa hai cho tới khi bao phủ.
-- Input null: từ chối bằng `IllegalArgumentException`.
+- `n=0`: empty scan array, zero rounds, returns `[]`.
+- `n=1`: zero additions, returns copy `[42]`.
+- `n=2`: one stage with shift 1, returns `[a0, a0+a1]`.
+- Odd `n`: power-of-two shifts continue until full coverage.
+- `null` input: rejected with `IllegalArgumentException`.
 
-### 11.9. Giới hạn mã demo
+### 11.9. Demo Limitations
 
-- Dùng pool bốn worker nên barrier hai parties có đủ worker để tham gia.
-- Không có timeout; nếu áp dụng vào production với task có khả năng lỗi, cần thiết kế hủy/timeout phù hợp.
-- `Math.addExact` kiểm tra tổng nguyên long, không giải bài toán số học vượt 64 bit.
-- `shutdown()` ngừng nhận task mới nhưng không tự cưỡng bức hoàn tất/hủy mọi task; demo đã chờ các Future đang sử dụng.
-- Đây là demo tính đúng với stdout xác định, **không phải benchmark** độ trễ của một máy cụ thể.
+- Uses a four-worker pool so the two-party barrier has sufficient threads.
+- Omits timeouts; production code with potentially failing tasks should configure cancellation/timeouts.
+- `Math.addExact` checks `long` overflow rather than solving >64-bit arithmetic.
+- `shutdown()` stops accepting new tasks without forcefully interrupting running ones; the demo explicitly awaits all active `Future`s.
+- This is a deterministic correctness demo, **not a latency benchmark** for any specific machine.
 
 ---
 
-## 12. Chứng minh đúng và độ phức tạp
+## 12. Correctness Proofs and Complexity
 
-### 12.1. Bộ đếm atomic
+### 12.1. Atomic Counter
 
-Bất biến: sau m lần `incrementAndGet()` thành công, giá trị tăng đúng m so với ban đầu.
+Invariant: after m successful `incrementAndGet()` calls, the counter equals initial value + m.
 
-Cơ sở m=0 đúng. Mỗi atomic increment chuyển count tăng một mà không ghi đè mất increment khác, nên quy nạp cho mọi m trong giới hạn `int`.
+Base `m=0` holds. Each atomic increment increases the value by 1 without overwriting concurrent increments, so induction holds for all m within `int` limits.
 
-### 12.2. Bộ đếm synchronized
+### 12.2. Synchronized Counter
 
-Nếu mọi truy cập dùng cùng monitor, các lần increment được tuần tự hóa theo mutual exclusion. Mỗi lần cộng một, nên sau m lần kết quả bằng m.
+When all accesses share the same monitor, increments serialize under mutual exclusion. Each adds 1, so after m calls the count is m.
 
-Nếu một nhánh khác ghi biến không lock, lập luận không còn hợp lệ.
+Any unguarded write outside the lock invalidates the proof.
 
 ### 12.3. Reduction
 
-Giả sử các tập chỉ số `I_j` đôi một rời nhau và hợp của chúng bằng tất cả input. Khi task j tính chính xác tổng các phần tử `I_j`:
+Let index sets `I_j` be pairwise disjoint with union covering the input. When task j computes the exact sum over `I_j`:
 
 \[
 \sum_j\sum_{i\in I_j}a_i=\sum_i a_i.
 \]
 
-Đây là tính đúng theo phân hoạch, không phụ thuộc thời điểm các task bắt đầu. Việc gộp sau khi Future hoàn thành loại bỏ nhu cầu đồng bộ một shared accumulator.
+Correctness rests on the partition, independent of when tasks start. Combining after `Future` completion removes any shared accumulator synchronization.
 
 ### 12.4. Scan
 
-Bất biến: trước stage offset d, `source[i]` chứa tổng của tối đa d phần tử liên tiếp kết thúc ở i. `target[i]` gộp hai khối kề nhau hoặc giữ nguyên prefix ở biên.
+Invariant: before stage with offset d, `source[i]` holds the sum of up to d consecutive elements ending at i. `target[i]` merges two adjacent blocks or copies the boundary prefix.
 
-Sau O(log n) stage, tổng tại i bao phủ chính xác 0..i. Ranh giới Future.get ngăn task stage sau đọc dữ liệu chưa hoàn chỉnh.
+After O(log n) stages, position i covers exactly `0..i`. `Future.get()` barriers prevent any subsequent stage from reading unready data.
 
-### 12.5. Độ phức tạp
+### 12.5. Complexity
 
-| Kỹ thuật | Work | Phụ thuộc và lưu ý |
+| Technique | Work | Dependencies and notes |
 | --- | --- | --- |
-| Atomic counter M lần | O(M) | Contention trên cùng một biến có thể hạn chế throughput |
-| Synchronized counter M lần | O(M) | Các cập nhật vào cùng monitor bị tuần tự hóa |
-| LongAdder M lần | O(M) | Giảm contention; `sum()` không snapshot atomic khi đang update |
-| Reduction N phần tử, P worker | O(N+P) | Local sum khoảng N/P phần tử; gộp P partials trong mã là O(P) |
-| Hillis–Steele scan | O(N log N) | O(log N) stage, bộ nhớ phụ O(N), overhead task không tính trong cận lý tưởng |
+| Atomic counter M times | O(M) | Contention on one variable can cap throughput |
+| Synchronized counter M times | O(M) | Updates on one monitor serialize |
+| `LongAdder` M times | O(M) | Reduces contention; `sum()` is not an atomic snapshot mid-write |
+| Reduction N items, P workers | O(N+P) | Local sums ~N/P each; merging P partials takes O(P) |
+| Hillis–Steele scan | O(N log N) | O(log N) stages, O(N) extra space, task overhead outside ideal bound |
 
-Các con số work/span ở đây không phải ms thực đo. Với N nhỏ, tạo task và đồng bộ có thể chậm hơn xử lý tuần tự.
-
----
-
-## 13. Đồng bộ đúng nhưng hiệu năng vẫn kém
-
-### 13.1. Contention trên một biến nóng
-
-Một `AtomicInteger` chung có thể đúng nhưng mọi writer phải tranh giành cập nhật cùng biến. Thêm thread không nhất thiết tăng throughput tuyến tính.
-
-### 13.2. False sharing
-
-Hai biến **khác nhau** thuộc cùng cache line có thể bị hai lõi cập nhật luân phiên, tạo nhiều lưu lượng coherency. Kết quả vẫn có thể đúng nhưng thời gian tăng.
-
-Đừng gán lỗi kết quả sai cho false sharing nếu thực tế có lost update; hai hiện tượng khác loại.
-
-### 13.3. Task quá nhỏ
-
-Nếu mỗi phép cộng chỉ rất rẻ, tạo một task và một Future cho mỗi phần tử có thể tốn nhiều hơn phép cộng. Chọn kích thước block phù hợp.
-
-### 13.4. Lock quá lớn
-
-Nếu một thread giữ lock để xử lý toàn bộ mảng, các thread khác phải chờ, khiến chương trình gần như tuần tự.
-
-### 13.5. Băng thông và locality
-
-Với luồng dữ liệu lớn, các thread cùng đọc RAM có thể gặp giới hạn băng thông. Phân vùng liên tục giúp locality nhưng không xóa giới hạn phần cứng.
-
-### 13.6. Cần benchmark riêng
-
-Dùng baseline tuần tự đúng và cùng input, khởi động JIT trước khi đo, chạy nhiều lần, báo kích thước dữ liệu/số worker/phiên bản JDK/hardware. Không được lấy "bốn task" làm chứng cứ chương trình nhanh gấp bốn.
+These work/span figures are not measured milliseconds. For small N, task creation and synchronization can underperform sequential code.
 
 ---
 
-## 14. Kiểm thử đồng thời đúng phương pháp
+## 13. Correct Synchronization Can Still Perform Poorly
 
-### 14.1. Test P=1 chưa đủ
+### 13.1. Contention on One Hot Variable
 
-Một chương trình sai khi hai writer xen kẽ có thể chạy hoàn toàn đúng khi chỉ có một worker.
+One shared `AtomicInteger` stays correct yet forces all writers to fight over the same variable. Adding threads need not increase throughput linearly.
 
-### 14.2. Test chạy đi chạy lại chưa phải chứng minh
+### 13.2. False Sharing
 
-Một race condition có thể cực hiếm xuất hiện trong lịch thông thường. Một triệu lần pass không đảm bảo mọi lịch đều đúng.
+Two **distinct** variables on one cache line updated alternately by two cores trigger heavy coherence traffic. Outputs remain right while runtime degrades.
 
-Cần bổ sung lập luận HB/invariant và kiểm thử interleaving có chủ đích.
+Never blame false sharing for wrong numerical outputs when a lost update occurred; they are distinct phenomena.
 
-### 14.3. Dùng barrier để dựng lịch
+### 13.3. Overly Tiny Tasks
 
-Demo `brokenGetSet` ép hai lần đọc xảy ra trước mọi lần ghi. Kết quả 1 là một phản chứng **có cấu trúc và lặp lại được**, không dựa vào `Thread.sleep`.
+When each addition is trivial, spawning a task and `Future` per item costs far more than the arithmetic. Pick appropriate block sizes.
 
-Không nên dùng barrier với số parties lớn hơn số task có thể đồng thời tới đó, vì có nguy cơ treo.
+### 13.4. Overly Coarse Locks
 
-### 14.4. Oracle reduction
+Holding a lock while processing an entire array forces every other thread to wait, effectively serializing execution.
 
-Với tổng 1..N:
+### 13.5. Memory Bandwidth and Locality
+
+Large arrays scanned concurrently hit RAM bandwidth limits. Contiguous partitioning improves cache locality without removing hardware bandwidth ceilings.
+
+### 13.6. Separate Benchmarking Is Required
+
+Compare against a proper sequential baseline on identical input, warm up the JIT first, run multiple trials, and report data size, worker count, JDK version, and hardware. Never cite "four tasks" as proof of 4× speedup.
+
+---
+
+## 14. Rigorous Concurrency Testing
+
+### 14.1. Testing P=1 Is Not Enough
+
+A program with a write-interleaving bug can pass 100% of runs on a single worker.
+
+### 14.2. Stress-Running Repeatedly Is Not a Proof
+
+A race condition may occur only under rare schedules. Passing a million runs does not prove every schedule is valid.
+
+Pair HB/invariant proofs with targeted schedule testing.
+
+### 14.3. Using Barriers to Force Interleavings
+
+`brokenGetSet` forces both reads before any write. The outcome 1 is a **structured, reproducible counterexample** without relying on fragile `Thread.sleep`.
+
+Never set barrier party count higher than tasks able to reach it concurrently, or the test will hang.
+
+### 14.4. Reduction Oracle
+
+For summing `1..N`:
 
 \[
 \boxed{\frac{N(N+1)}2}
 \]
 
-là oracle độc lập phù hợp nếu tính bằng kiểu số không bị tràn.
+serves as a clean independent oracle when evaluated in non-overflowing types.
 
-Hoặc dùng một vòng tuần tự tách biệt để so với các partial sums đã gộp.
+Alternatively, run a separate sequential loop to compare against merged partials.
 
-### 14.5. Oracle scan
+### 14.5. Scan Oracle
 
-Với input a:
+For input `a`:
 
 ```java
 long running = 0;
@@ -1213,259 +1213,259 @@ for (int i = 0; i < a.length; i++) {
 }
 ```
 
-So **mọi vị trí** của scan, không chỉ phần tử cuối.
+Compare **every position** of the scan, not only the final entry.
 
-### 14.6. Các ca biên
+### 14.6. Boundary and Edge Cases
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| Hai Atomic get/set có barrier | Kết quả 1, chứng minh thao tác ghép không atomic |
-| Hai incrementAndGet | Kết quả 2 |
-| Bốn worker × 50.000 atomic increments | 200.000 |
-| Bốn worker × 50.000 locked increments | 200.000 |
-| LongAdder sau joins | 200.000 |
-| Sum từ 1 đến 1.000.000 | 500.000.500.000 |
-| Scan [1..8] | [1,3,6,10,15,21,28,36] |
-| Scan [42] | [42] |
-| Scan mảng rỗng | [] |
-| Scan null | Từ chối |
-| Long.MAX_VALUE + 1 trong worker | ExecutionException chứa ArithmeticException |
-| n không chia hết P | Mọi phần tử vẫn được xử lý đúng một lần |
-| Các giá trị âm, 0 | Prefix và tổng khớp oracle |
-| Số thread lớn hơn số phần tử | Cho phép phân vùng rỗng nếu thuật toán có hợp đồng |
-| Writer sửa input trong khi task đang đọc | Bắt buộc có snapshot/đồng bộ; không giả định an toàn |
+| Two `Atomic` `get`/`set` with barrier | Result 1, proving compound action is non-atomic |
+| Two `incrementAndGet` calls | Result 2 |
+| Four workers × 50,000 atomic increments | 200,000 |
+| Four workers × 50,000 locked increments | 200,000 |
+| `LongAdder` after joins | 200,000 |
+| Sum 1 to 1,000,000 | 500,000,500,000 |
+| Scan `[1..8]` | `[1,3,6,10,15,21,28,36]` |
+| Scan `[42]` | `[42]` |
+| Scan empty array | `[]` |
+| Scan `null` | Rejected |
+| `Long.MAX_VALUE + 1` in worker | `ExecutionException` wrapping `ArithmeticException` |
+| `n` not divisible by `P` | Every element still processed once |
+| Negative and zero values | Prefixes and sums match oracle |
+| Threads exceeding element count | Empty slices allowed per contract |
+| Writer mutating input during read | Requires snapshot/sync; never assume safe |
 
-### 14.7. Công cụ chuyên dụng
+### 14.7. Specialized Tools
 
-Với litmus tests về JMM, có thể dùng **jcstress** khi môi trường phù hợp. Để đo vi hiệu năng trên JVM, có thể dùng **JMH** và warmup phù hợp.
+For JMM litmus tests, **jcstress** is useful when supported. For JVM microbenchmarking, use **JMH** with proper warm-up.
 
-Không biến các công cụ đó thành "bằng chứng tự động chương trình luôn đúng"; thiết kế và chứng minh invariant vẫn cần thiết.
-
----
-
-## 15. Những lỗi thường gặp
-
-1. **Nhầm nhiều thread cùng chạy với data race**, dù không có truy cập xung đột.
-2. **Cho rằng một lần chạy đúng nghĩa là không có race**.
-3. **Cho rằng race-free đồng nghĩa thuật toán đúng**, bỏ thao tác logic ghép không atomic.
-4. **Dùng counter++ trên biến thường** khi nhiều writer.
-5. **Thêm volatile rồi nghĩ ++ atomic**.
-6. **Thay int bằng AtomicInteger nhưng vẫn dùng get–set rời rạc**.
-7. **Check-then-act bằng hai atomic call** và làm vượt limit.
-8. **CAS thất bại nhưng không retry/xử lý**, mất cập nhật.
-9. **CAS loop overflow old+1**.
-10. **Dùng một biến atomic để bảo vệ invariant nhiều biến**, không đủ.
-11. **Đọc dữ liệu do worker ghi trước Future.get/join**, thiếu ranh giới.
-12. **Dùng sleep để thay HB**.
-13. **Synchronized trên hai monitor khác nhau**, không loại trừ nhau.
-14. **Một nhánh đọc/ghi không khóa**, phá quy ước khóa.
-15. **Quên unlock trong finally**.
-16. **Giữ lock khi chờ Future cần lock ấy**, deadlock.
-17. **Tưởng LongAdder.sum đang cập nhật là snapshot tức thời**, không đúng.
-18. **Tưởng concurrent map tự cung cấp transaction đa khóa**, không đúng.
-19. **Tưởng final reference bảo vệ nội dung mutable bên trong**, không đúng.
-20. **Quên safe publication của input dùng chung**.
-21. **Hai worker ghi cùng một index output**, data race.
-22. **Scan cùng vòng đọc một mảng đang bị ghi**, phụ thuộc sai.
-23. **Không chờ mọi task stage trước khi sang stage sau**.
-24. **Chia phân vùng có chồng lấn hoặc bỏ sót phần tử**.
-25. **Cộng partial results khi task chưa xong**.
-26. **Không xử lý exception của task qua Future.get**.
-27. **Không kiểm tra overflow long**.
-28. **Đòi double reduction bằng từng bit dù đổi thứ tự cộng**.
-29. **Coi mọi sai khác floating point là lỗi làm tròn**, bỏ qua race thật.
-30. **Bỏ trường hợp n=0,1 và n lẻ**.
-31. **Dùng barrier hai parties với pool không đủ worker**, có thể treo.
-32. **Dùng nhiều lock không có thứ tự**, deadlock.
-33. **Nhầm false sharing với lost update**, một bên hiệu năng, bên kia tính đúng.
-34. **Dùng rất nhiều task nhỏ cho phép tính rẻ**, overhead cao.
-35. **Tuyên bố pool bốn worker chắc nhanh gấp bốn**, thiếu benchmark.
-36. **Không tách kiểm thử kết quả khỏi đo hiệu năng**.
-37. **Chỉ so phần tử cuối của scan**, bỏ lỗi prefix trước.
-38. **Chỉ stress random mà thiếu test lịch có chủ đích**.
-39. **Quên liveness**, chương trình không sai dữ liệu nhưng treo.
-40. **Cho rằng ExecutorService.shutdown() lập tức dừng mọi task**, không đúng.
+Never treat such tools as an "automatic proof of universal correctness"; explicit invariant design remains essential.
 
 ---
 
-## 16. Bài tập tự kiểm tra
+## 15. Common Pitfalls
 
-### Bài 1
-Data race là gì? Nêu điều kiện có ít nhất một writer.
+1. **Confusing concurrent threads with a data race**, even when accesses never conflict.
+2. **Assuming one passing run means race-free.**
+3. **Assuming race-free means algorithmically correct**, overlooking non-atomic compound logic.
+4. **Using `counter++` on a plain variable** across multiple writers.
+5. **Adding `volatile` thinking `++` becomes atomic.**
+6. **Switching `int` to `AtomicInteger` while keeping separate `get`–`set` calls.**
+7. **Check-then-act via two separate atomic calls**, overshooting limits.
+8. **Ignoring a failed CAS without retrying or handling**, dropping updates.
+9. **Overflowing `old+1` in a CAS loop.**
+10. **Using a single atomic variable to guard a multi-variable invariant**, which fails.
+11. **Reading worker-written data before `Future.get`/`join`**, missing synchronization boundaries.
+12. **Using `sleep` instead of happens-before edges.**
+13. **Synchronizing on two different monitor objects**, providing no mutual exclusion.
+14. **Letting one code path read/write without holding the lock**, breaking the locking protocol.
+15. **Forgetting `unlock()` inside `finally`.**
+16. **Holding a lock while awaiting a `Future` that needs that lock**, deadlocking.
+17. **Assuming `LongAdder.sum()` mid-write is an atomic snapshot**, which is false.
+18. **Assuming concurrent maps give atomic multi-key transactions**, which is false.
+19. **Assuming a `final` reference makes mutable contents immutable**, which is false.
+20. **Forgetting safe publication of shared read-only inputs.**
+21. **Having two workers write the same output index**, causing a data race.
+22. **Reading and writing the same scan array within one round**, breaking dependencies.
+23. **Advancing to the next scan stage before all tasks in the current stage finish.**
+24. **Splitting partitions with overlaps or gaps.**
+25. **Summing partial results before tasks finish.**
+26. **Ignoring worker exceptions hidden in `Future.get`.**
+27. **Failing to detect `long` overflow.**
+28. **Expecting `double` reduction to be bitwise identical when summation order changes.**
+29. **Dismissing every floating-point mismatch as rounding**, masking real races.
+30. **Skipping `n=0`, `n=1`, and odd `n` cases.**
+31. **Using a two-party barrier on an undersized thread pool**, hanging.
+32. **Acquiring multiple locks in inconsistent orders**, deadlocking.
+33. **Confusing false sharing with lost updates** (performance vs. correctness).
+34. **Spawning huge numbers of tiny tasks for cheap operations**, inflating overhead.
+35. **Claiming a four-worker pool runs 4× faster without benchmarks.**
+36. **Mixing correctness tests with timing benchmarks.**
+37. **Checking only the last element of a scan**, missing internal prefix bugs.
+38. **Running only random stress tests without targeted interleaving tests.**
+39. **Neglecting liveness**: data stays valid yet threads hang indefinitely.
+40. **Assuming `ExecutorService.shutdown()` instantly terminates running tasks**, which it does not.
 
-### Bài 2
-Race condition khác data race ở điểm nào?
+---
 
-### Bài 3
-Tạo một lịch hai thread làm `count++` dẫn đến count=1 thay vì 2.
+## 16. Self-Check Exercises
 
-### Bài 4
-Vì sao `volatile int count` không giải quyết `count++`?
+### Exercise 1
+What is a data race? Include the requirement of at least one writer.
 
-### Bài 5
-Vì sao `get()` và `set()` của AtomicInteger riêng lẻ không đủ cho increment?
+### Exercise 2
+How does a race condition differ from a data race?
 
-### Bài 6
-Khi dùng barrier buộc cả hai đọc trước khi ghi, hai get/set từ 0 cho kết quả nào?
+### Exercise 3
+Construct a two-thread schedule for `count++` resulting in `count=1` instead of 2.
 
-### Bài 7
-Phân biệt atomicity và visibility.
+### Exercise 4
+Why does `volatile int count` fail to fix `count++`?
 
-### Bài 8
-Happens-before có thể được tạo bởi những cơ chế nào?
+### Exercise 5
+Why are individual `AtomicInteger.get()` and `set()` calls insufficient for incrementing?
 
-### Bài 9
-Vì sao sleep không thể thay Future.get?
+### Exercise 6
+With a barrier forcing both threads to read before either writes, what do two `get`/`set` increments from 0 produce?
 
-### Bài 10
-`Future.get()` bảo đảm điều gì liên quan task?
+### Exercise 7
+Distinguish atomicity from visibility.
 
-### Bài 11
-Volatile boolean phù hợp cho loại trạng thái nào?
+### Exercise 8
+Which mechanisms establish happens-before relationships?
 
-### Bài 12
-Giải thích vì sao một AtomicLong không tự bảo vệ giao dịch hai tài khoản.
+### Exercise 9
+Why cannot `sleep` replace `Future.get`?
 
-### Bài 13
-`incrementAndGet()` khác `get()` rồi `set()` như thế nào?
+### Exercise 10
+What does `Future.get()` guarantee regarding a task?
 
-### Bài 14
-Trong CAS loop, khi compareAndSet false thì sao?
+### Exercise 11
+What kind of state is `volatile boolean` suited for?
 
-### Bài 15
-Có nguy cơ gì nếu hai thread cùng kiểm tra count<10 rồi tăng từ 9?
+### Exercise 12
+Explain why one `AtomicLong` does not protect a two-account transfer.
 
-### Bài 16
-Tại sao LongAdder.sum đang có writer không nên dùng làm kiểm tra ngưỡng exact?
+### Exercise 13
+How does `incrementAndGet()` differ from `get()` followed by `set()`?
 
-### Bài 17
-Vì sao LongAdder.sum sau mọi joins cho kết quả kiểm tra cuối?
+### Exercise 14
+In a CAS loop, what happens when `compareAndSet` returns `false`?
 
-### Bài 18
-Hai điều kiện của phân vùng để tổng không bỏ sót/đếm trùng?
+### Exercise 15
+What risk occurs if two threads both check `count<10` and increment from 9?
 
-### Bài 19
-Tổng 1..1.000.000 bằng bao nhiêu?
+### Exercise 16
+Why should `LongAdder.sum` not be used as an exact threshold check while writers are active?
 
-### Bài 20
-Vì sao tính partial sums local có thể giảm contention?
+### Exercise 17
+Why is `LongAdder.sum` valid for the final count after all joins complete?
 
-### Bài 21
-Tại sao scan song song ghi ngay vào source cùng vòng nguy hiểm?
+### Exercise 18
+What two partition properties prevent dropped or double-counted elements in a sum?
 
-### Bài 22
-Viết công thức một vòng scan shift d với source/target tách biệt.
+### Exercise 19
+What is the sum of `1..1,000,000`?
 
-### Bài 23
-Sau shift1 trên [1..8], mảng là gì?
+### Exercise 20
+Why does computing local partial sums reduce contention?
 
-### Bài 24
-Sau shift2, mảng là gì?
+### Exercise 21
+Why is writing directly into `source` during the same parallel scan round dangerous?
 
-### Bài 25
-Sau shift4, mảng là gì?
+### Exercise 22
+Write the formula for one scan round with shift `d` using separate `source` and `target` arrays.
 
-### Bài 26
-Độ phức tạp work của Hillis–Steele là gì?
+### Exercise 23
+After shift 1 on `[1..8]`, what is the array?
 
-### Bài 27
-Blelloch scan cải thiện work thế nào?
+### Exercise 24
+After shift 2, what is the array?
 
-### Bài 28
-Linearizability là gì?
+### Exercise 25
+After shift 4, what is the array?
 
-### Bài 29
-Không có data race thì có thể deadlock không?
+### Exercise 26
+What is the work complexity of Hillis–Steele scan?
 
-### Bài 30
-Cho hai thread giữ hai khóa ngược thứ tự rồi chờ nhau. Đây là gì?
+### Exercise 27
+How does Blelloch scan improve work complexity?
 
-### Bài 31
-Nêu một cách giảm nguy cơ deadlock.
+### Exercise 28
+What is linearizability?
 
-### Bài 32
-False sharing khác lost update thế nào?
+### Exercise 29
+Can a program without data races still deadlock?
 
-### Bài 33
-Hai thread ghi hai index khác nhau của mảng có race trên cùng index không?
+### Exercise 30
+Two threads each hold one lock and wait for the other's lock. What is this?
 
-### Bài 34
-Vì sao cần safe publication cho object chỉ đọc?
+### Exercise 31
+Name one way to prevent deadlock.
 
-### Bài 35
-Vì sao test một nghìn lần pass chưa đủ chứng minh không có race?
+### Exercise 32
+How does false sharing differ from a lost update?
 
-### Bài 36
-Barrier giúp kiểm thử interleaving tốt hơn sleep ở điểm nào?
+### Exercise 33
+Do two threads writing different array indices create a race on the same index?
 
-### Bài 37
-Math.addExact trong worker ném lỗi thì Future.get báo thế nào?
+### Exercise 34
+Why is safe publication necessary even for read-only objects?
 
-### Bài 38
-Floating-point reduction có thể khác do thứ tự cộng dù không có race không?
+### Exercise 35
+Why do 1,000 passing runs fail to prove race-freedom?
 
-### Bài 39
-Phân biệt safety và liveness.
+### Exercise 36
+How does a barrier outperform `sleep` when testing interleavings?
 
-### Bài 40
-Bốn worker mỗi worker tăng 50.000 lần atomic cho kết quả gì?
+### Exercise 37
+If `Math.addExact` throws inside a worker, how does `Future.get` report it?
 
-### Đáp án gợi ý
+### Exercise 38
+Can a floating-point reduction differ due to summation order even with zero races?
 
-1. Truy cập xung đột cùng biến từ các thread khác nhau, ít nhất một ghi, thiếu thứ tự HB/đồng bộ thích hợp.
-2. Race condition là lỗi phụ thuộc xen kẽ ở cấp logic, data race liên quan xung đột bộ nhớ.
-3. A đọc0, B đọc0, A ghi1, B ghi1.
-4. Volatile không làm chuỗi đọc–sửa–ghi thành một thao tác atomic.
-5. Mỗi get/set riêng atomic nhưng cặp gọi có thể xen với thread khác.
+### Exercise 39
+Distinguish safety from liveness.
+
+### Exercise 40
+Four workers each performing 50,000 atomic increments yield what total?
+
+### Suggested Answers
+
+1. Conflicting accesses to the same variable from different threads, with at least one write and no proper HB/synchronization ordering.
+2. A race condition is a logic-level interleaving bug; a data race is an unsynchronized memory-access conflict.
+3. A reads 0, B reads 0, A writes 1, B writes 1.
+4. `volatile` does not make a read–modify–write sequence atomic.
+5. Each `get`/`set` is atomic individually, yet another thread can interleave between the two calls.
 6. 1.
-7. Atomicity đảm bảo một thao tác không bị chia sẻ trạng thái giữa chừng; visibility bảo đảm nhìn thấy dữ liệu qua đồng bộ.
-8. Synchronized unlock/lock, volatile write/read, Thread.start/join, Future.get, latch/barrier theo contract.
-9. Sleep chỉ trì hoãn; Future.get chờ task và thiết lập HB.
-10. Hoàn thành task và khả năng quan sát hiệu ứng/hành động của task sau get.
-11. Cờ dừng hoặc trạng thái đơn có giao thức rõ; không dùng làm increment atomic.
-12. Hai biến riêng có trạng thái trung gian, phải bảo vệ cả invariant.
-13. incrementAndGet là một atomic RMW; get–set là hai thao tác.
-14. Đọc lại và thử lại hoặc xử lý thất bại theo giao thức.
-15. Hai thread có thể đều thấy9 rồi cùng tăng thành11.
-16. Nó không tạo snapshot atomic của nhiều ô trong lúc writer cập nhật.
-17. Vì mọi update hoàn thành trước lần đọc tổng.
-18. Các khoảng đôi một không giao nhau và hợp của chúng bao phủ input.
+7. Atomicity ensures an operation executes without exposing intermediate state; visibility ensures updates are observable across threads via synchronization.
+8. `synchronized` unlock/lock, `volatile` write/read, `Thread.start`/`join`, `Future.get`, and latch/barrier contracts.
+9. `sleep` only delays execution; `Future.get` awaits completion and establishes HB.
+10. Task completion and visibility of task actions/effects after `get` returns.
+11. A stop flag or single-writer status under a clear protocol; never for atomic increments.
+12. Two separate variables have intermediate states requiring protection of the multi-variable invariant.
+13. `incrementAndGet` is one atomic RMW; `get`–`set` is two separate operations.
+14. Re-read current state and retry, or handle failure per protocol.
+15. Both threads may observe 9 and increment together to 11.
+16. It does not produce an atomic snapshot across cells while writers are mutating them.
+17. Because all updates have completed before the final read.
+18. Subranges are pairwise disjoint and their union covers the entire input.
 19. `500000500000`.
-20. Mỗi task cộng vào biến riêng, chỉ gộp sau khi hoàn thành.
-21. Có thể đọc dữ liệu vừa bị worker khác sửa trong cùng vòng, phá bất biến.
-22. `dst[i]=src[i]` nếu i<d; ngược lại `dst[i]=src[i]+src[i-d]`.
+20. Each task accumulates in a private variable and merges only upon completion.
+21. A worker can read a slot freshly overwritten by another worker in the same round, violating the invariant.
+22. `dst[i]=src[i]` if `i<d`; otherwise `dst[i]=src[i]+src[i-d]`.
 23. `[1,3,5,7,9,11,13,15]`.
 24. `[1,3,6,10,14,18,22,26]`.
 25. `[1,3,6,10,15,21,28,36]`.
 26. O(n log n).
-27. O(n) work và O(log n) span trong mô hình song song phù hợp.
-28. Thao tác có thể được xem như xảy ra tại một thời điểm logic trong khoảng gọi–trả.
-29. Có, deadlock là vấn đề liveness khác với data race.
+27. O(n) work and O(log n) span in the appropriate parallel model.
+28. An operation appears to occur at a single logical instant between invocation and return.
+29. Yes; deadlock is a liveness failure distinct from data races.
 30. Deadlock.
-31. Lấy khóa theo thứ tự thống nhất và giải phóng bằng finally.
-32. False sharing làm tăng overhead cache; lost update làm sai dữ liệu.
-33. Không nếu là hai phần tử khác nhau không có truy cập xung đột cùng ô; vẫn có thể false sharing.
-34. Để reader thấy trạng thái được khởi tạo hợp lệ theo JMM.
-35. Một lịch sai có thể chưa xuất hiện; phải phân tích HB/invariant.
-36. Barrier ép một ranh giới thứ tự; sleep không đảm bảo ai đã làm xong gì.
-37. Future.get ném ExecutionException, nguyên nhân gốc ở getCause.
-38. Có; phép cộng double không kết hợp bit-for-bit do làm tròn.
-39. Safety: không mất cập nhật; liveness: task không treo mãi.
+31. Acquire locks in a consistent global order and release them in `finally`.
+32. False sharing causes cache-coherence slowdown; lost updates corrupt logical data.
+33. No, if indices are distinct and not concurrently conflicted on the same slot; false sharing can still occur.
+34. So readers observe properly initialized fields under the JMM.
+35. A failing schedule may simply not have occurred yet; prove HB/invariants instead.
+36. A barrier enforces a strict ordering boundary; `sleep` guarantees nothing about task progress.
+37. `Future.get` throws `ExecutionException`, with the original cause in `getCause()`.
+38. Yes; `double` addition is not bit-exact associative due to rounding.
+39. Safety: no lost updates or bad states; liveness: tasks do not hang forever.
 40. `200000`.
 
 ---
 
-## Ghi nhớ
+## Takeaways
 
-Khi song song hóa một thuật toán, phải xác định **cả quan hệ phụ thuộc và quyền truy cập bộ nhớ**.
+When parallelizing an algorithm, define **both dependency edges and memory access ownership**.
 
-- **Data race:** xung đột bộ nhớ thiếu đồng bộ phù hợp.
-- **Race condition:** lỗi cấp logic phụ thuộc xen kẽ, kể cả khi truy cập riêng lẻ atomic.
-- **Atomicity:** `incrementAndGet` khác `get` rồi `set`.
-- **Visibility và ordering:** dùng happens-before qua monitor, volatile, Future.get, join/latch/barrier đúng contract.
-- **Giảm chia sẻ:** task sở hữu dữ liệu riêng, partial sums local, gộp sau khi hoàn thành.
-- **Scan:** source chỉ đọc, target ghi không chồng lấn và chờ mọi task mỗi stage.
-- **Liveness:** tránh deadlock, starvation, barrier thiếu parties.
-- **Hiệu năng:** contention, false sharing và overhead phải đo riêng.
+- **Data race:** unsynchronized conflicting memory accesses.
+- **Race condition:** logic-level interleaving bug, even when individual accesses are atomic.
+- **Atomicity:** `incrementAndGet` differs from `get` followed by `set`.
+- **Visibility and ordering:** establish happens-before via monitors, `volatile`, `Future.get`, `join`, latches, or barriers per contract.
+- **Minimize sharing:** task-owned outputs, local partial sums, and post-completion merging.
+- **Scan:** read-only `source`, disjoint `target` writes, and full per-stage waiting.
+- **Liveness:** prevent deadlocks, starvation, and undersized barrier pools.
+- **Performance:** measure contention, false sharing, and overhead independently.
 
-Một chương trình **không có data race chưa chắc đúng toàn bộ invariant**, và một chương trình **trả đúng một lần chưa chắc an toàn**. Tính đúng đáng tin cần đặc tả, bất biến, happens-before, phép cập nhật atomic ở phạm vi phù hợp và oracle kiểm thử độc lập.
+A **data-race-free** program is not automatically **invariant-correct**, and a program that **passes once** is not automatically **safe**. Reliable correctness requires specifications, invariants, happens-before edges, properly scoped atomic operations, and independent oracle testing.

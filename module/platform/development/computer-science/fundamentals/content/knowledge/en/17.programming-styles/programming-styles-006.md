@@ -1,8 +1,8 @@
-# Lập trình khai báo và mô tả kết quả cần có
+# Declarative Programming and Describing Desired Results
 
-Giả sử một hệ thống học tập lưu danh sách học viên, khóa học và kết quả hoàn thành. Người dùng muốn tìm **tên những học viên đã hoàn thành ít nhất ba khóa học**, sắp theo số khóa giảm dần. Có ít nhất hai cách tiếp cận.
+Suppose a learning system stores lists of students, courses, and completion records. Users want to find the **names of students who have completed at least three courses**, sorted by descending course count. There are at least two approaches.
 
-Cách thứ nhất: chỉ dẫn máy tính lặp qua các kết quả, tạo bộ đếm cho từng học viên, lọc các bộ đếm lớn hơn hoặc bằng ba, tra tên, rồi sắp xếp. Cách thứ hai: viết một truy vấn diễn đạt **tập dữ liệu cần nhận**, để hệ quản trị cơ sở dữ liệu tự chọn cách đọc bảng, nối dữ liệu, nhóm hàng và sắp xếp.
+First approach: instruct the computer to loop through records, maintain counters per student, filter counters greater than or equal to three, look up names, and sort. Second approach: write a query expressing the **desired result set**, letting the database management system choose how to read tables, join records, group rows, and sort.
 
 ~~~sql
 SELECT s.student_id, s.full_name, COUNT(*) AS completed_count
@@ -15,17 +15,17 @@ HAVING COUNT(*) >= 3
 ORDER BY completed_count DESC, s.student_id ASC;
 ~~~
 
-Truy vấn trên không nói “hãy dùng vòng lặp ở chỉ số nào”, “hãy dùng hash table hay sort-merge join” hoặc “hãy đọc từ đĩa theo thứ tự nào”. Nó mô tả **điều kiện để kết quả đúng**. Còn *hệ quản trị* chịu trách nhiệm biến mô tả đó thành một kế hoạch thực thi.
+This query does not say "loop at index i," "use a hash table or sort-merge join," or "read from disk in this order." It describes the **conditions for the result to be correct**. Meanwhile, the *database system* turns that description into an execution plan.
 
-Đây là tinh thần của **lập trình khai báo (declarative programming)**: đặt trọng tâm vào *cái gì cần đúng hoặc cần có* thay vì liệt kê chi tiết *máy phải làm từng bước như thế nào*. Tuy nhiên, không nên hiểu rằng khai báo có nghĩa **không có thuật toán**, **không có trạng thái** hoặc **không có thứ tự ở mọi nơi**. Thuật toán vẫn tồn tại, nhưng một phần quyết định được giao cho ngôn ngữ, thư viện, bộ giải hoặc nền tảng chạy.
+This is the spirit of **declarative programming**: focusing on *what must hold or be produced* rather than listing in detail *how the machine must execute step by step*. However, declarative should not be misunderstood as meaning **no algorithms**, **no state**, or **no ordering anywhere**. Algorithms still exist, yet part of the execution decision is delegated to the language, library, solver, or runtime platform.
 
-Trong chương **Phong cách lập trình** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, ta sẽ liên hệ cách tư duy này với logic, cấu trúc dữ liệu, SQL, lập trình hàm, bộ giải ràng buộc, hệ giao diện, hệ điều hành, mạng và hạ tầng. Mục tiêu là **biết diễn đạt kết quả mong muốn bằng một đặc tả kiểm chứng được**, lựa chọn mức trừu tượng thích hợp và nhận ra khi nào vẫn cần xử lý cách thực thi.
+In the **Programming Styles** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, we connect this mindset with logic, data structures, SQL, functional programming, constraint solvers, UI frameworks, operating systems, networks, and infrastructure. The goal is **knowing how to express desired outcomes as verifiable specifications**, choosing the right level of abstraction, and recognizing when execution details still matter.
 
-## 1. Khai báo và mệnh lệnh: hai cách mô tả công việc
+## 1. Declarative and Imperative: Two Ways to Describe Work
 
-### 1.1. Phong cách mệnh lệnh (imperative)
+### 1.1. Imperative Style
 
-Một chương trình mệnh lệnh thường diễn tả việc phải làm qua các bước thay đổi trạng thái:
+An imperative program typically describes what to do via state-changing steps:
 
 ~~~python
 numbers = [4, 1, 8, 3, 6]
@@ -39,19 +39,19 @@ selected.sort()
 assert selected == [4, 6, 8]
 ~~~
 
-Ta tự chỉ dẫn:
+We explicitly direct:
 
-1. Khởi tạo bộ sưu tập kết quả.
-2. Duyệt tuần tự từng phần tử.
-3. Kiểm tra điều kiện chia hết cho hai.
-4. Thêm phần tử được chọn.
-5. Sắp xếp kết quả.
+1. Initialize the result collection.
+2. Iterate sequentially over elements.
+3. Check divisibility by two.
+4. Append matching elements.
+5. Sort the result.
 
-Những chi tiết như dùng danh sách có thể thay đổi và vòng lặp xuất hiện trực tiếp trong code. Kết quả đúng nếu từng bước được viết đúng và các tiền điều kiện đáp ứng.
+Details like using a mutable list and an explicit loop appear directly in code. The result is correct if each step is written properly and preconditions hold.
 
-### 1.2. Phong cách khai báo (declarative)
+### 1.2. Declarative Style
 
-Có thể diễn đạt bằng một biểu thức:
+This can be expressed as an expression:
 
 ~~~python
 numbers = [4, 1, 8, 3, 6]
@@ -60,119 +60,119 @@ selected = sorted(x for x in numbers if x % 2 == 0)
 assert selected == [4, 6, 8]
 ~~~
 
-Code mô tả **những phần tử thỏa điều kiện** rồi yêu cầu sắp xếp. Nó không tự quản lý danh sách kết quả bằng append. Cách viết này có tính khai báo **hơn ở mức người sử dụng biểu thức**, dù bản thân sorted, generator và vòng lặp bên trong vẫn được hiện thực bằng các thuật toán cụ thể.
+The code describes **the elements matching a condition** and requests sorting. It does not manually manage a result list with `append`. This style is **more declarative at the expression user's level**, even though `sorted`, generators, and internal iteration are still implemented using concrete algorithms underneath.
 
-Một biểu thức comprehension vẫn dùng khái niệm lặp; nó không phải một ngôn ngữ logic thuần túy. **Khai báo là đặc tính của mức trừu tượng và cách biểu đạt, không phải nhãn nhị phân tuyệt đối cho mọi đoạn code.**
+A comprehension expression still relies on the concept of iteration; it is not a pure logic language. **Declarativeness is a property of abstraction level and expression style, not an absolute binary label for all code.**
 
-### 1.3. Một bảng so sánh cân bằng
+### 1.3. A Balanced Comparison Table
 
-| Góc nhìn | Mệnh lệnh | Khai báo |
+| Perspective | Imperative | Declarative |
 | --- | --- | --- |
-| Trọng tâm | Các bước và thay đổi trạng thái | Kết quả, quan hệ, tính chất hoặc ràng buộc |
-| Điều người viết thường quyết định | Trình tự chi tiết, cấu trúc điều khiển, cập nhật | Điều kiện đầu ra, quy tắc, cấu hình, phụ thuộc |
-| Ai chọn cách thực thi? | Người viết quyết định nhiều chi tiết | Nền tảng/bộ giải quyết định một phần lớn hơn |
-| Ví dụ | Vòng lặp, cập nhật bảng băm, đọc/ghi tuần tự | SQL, quy tắc logic, biểu thức tập hợp, mô tả trạng thái mong muốn |
-| Độ chính xác | Phụ thuộc thuật toán và điều kiện | Phụ thuộc đặc tả lẫn cách hệ thực thi nó |
-| Hiệu năng | Có thể kiểm soát đường chạy chi tiết | Có thể hưởng lợi từ tối ưu hóa tự động |
-| Hạn chế | Dễ sa vào chi tiết cài đặt, trạng thái | Có thể khó kiểm soát kế hoạch hoặc tác dụng phụ |
+| Focus | Steps and state changes | Outputs, relationships, properties, or constraints |
+| What the author typically specifies | Detailed sequence, control flow, updates | Output conditions, rules, configuration, dependencies |
+| Who chooses the execution plan? | Author decides many details | Platform/solver decides a larger share |
+| Examples | Loops, hash table updates, sequential read/write | SQL, logic rules, set expressions, desired-state specs |
+| Correctness | Depends on algorithm and conditions | Depends on both specification and how the system executes it |
+| Performance | Fine-grained control over execution path | Can benefit from automatic optimization |
+| Limitations | Easy to get bogged down in implementation and state details | Execution plans or side effects can be harder to control |
 
-Không cột nào mặc nhiên “đúng hơn”. Một đoạn code khai báo thiếu điều kiện vẫn cho kết quả sai; một thuật toán mệnh lệnh có bất biến rõ ràng vẫn dễ kiểm chứng.
+Neither column is inherently "more right." An underspecified declarative snippet still yields wrong results; an imperative algorithm with clear invariants remains easy to verify.
 
-### 1.4. Phân biệt mục tiêu và cách thực hiện
+### 1.4. Distinguishing Goal from Execution Plan
 
-Hãy xem ba mức:
+Consider three levels:
 
 ~~~text
-MỤC TIÊU:
-  Cho danh sách A, trả các số chẵn tăng dần.
+GOAL:
+  Given list A, return even numbers in ascending order.
 
-ĐẶC TẢ MANG TÍNH KHAI BÁO:
-  Result = sort({x thuộc A theo quy tắc xử lý trùng | x mod 2 = 0})
+DECLARATIVE SPECIFICATION:
+  Result = sort({x in A per duplicate-handling rule | x mod 2 = 0})
 
-KẾ HOẠCH THỰC THI:
-  Duyệt A -> lọc x chẵn -> tạo mảng -> dùng thuật toán sort
+EXECUTION PLAN:
+  Scan A -> filter even x -> build array -> run sort algorithm
 ~~~
 
-Ở dạng tập hợp toán học, dấu ngoặc nhọn thường **không giữ phần tử trùng**; nhưng danh sách đầu vào có thể cho phép trùng. Vì vậy để thực hiện chính xác yêu cầu “giữ nguyên số lần xuất hiện”, phải dùng **danh sách/multiset** hoặc mô tả có xét tính lặp, không được tùy tiện dùng tập hợp thường.
+In mathematical set notation, curly braces normally **do not retain duplicates**; yet an input list may allow duplicates. Thus to accurately satisfy "preserve occurrence counts," one must use a **list/multiset** or a specification accounting for multiplicity, rather than casually using a plain set.
 
-Ví dụ này cho thấy đặc tả cần đủ chính xác để không bỏ sót **thứ tự, trùng lặp và kiểu dữ liệu**.
+This shows specifications must be precise enough not to omit **ordering, duplicates, and data types**.
 
-## 2. Khai báo là diễn đạt điều kiện đúng, không phải xóa bỏ việc thực thi
+## 2. Declarative Means Stating Correct Conditions, Not Removing Execution
 
-### 2.1. Mô tả một quan hệ hoặc điều kiện
+### 2.1. Describing a Relationship or Condition
 
-Một mô hình toán học cho phép định nghĩa tập kết quả:
+A mathematical model allows defining a result set:
 
 \[
 R=\{x\in A\mid P(x)\}.
 \]
 
-Ở đây P là **vị từ** xác định phần tử nào cần chọn. Mô tả này nêu **điều kiện thuộc kết quả**; nó không bắt buộc dùng vòng for, một cây tìm kiếm hay một chỉ mục cụ thể.
+Here P is a **predicate** determining which elements to select. This states **the membership condition for the result**; it does not prescribe a `for` loop, search tree, or specific index.
 
-Với dữ liệu không chứa trùng và khi thứ tự không quan trọng, đây là đặc tả tự nhiên. Với dữ liệu mang thứ tự và phần tử trùng, cần mở rộng mô hình, ví dụ mô tả một chuỗi sau khi filter.
+For duplicate-free data where order does not matter, this is natural. When order and duplicates matter, the model must extend, e.g., describing a filtered sequence.
 
-Một chương trình khai báo khác có thể nêu **ràng buộc**:
+Another declarative program can state **constraints**:
 
 \[
 x+y=10,\qquad x>0,\qquad y>0,\qquad x,y\in\mathbb Z.
 \]
 
-Mục tiêu có thể là tìm **một nghiệm**, **tất cả nghiệm** hoặc **nghiệm tối ưu theo tiêu chí khác**. Cần nói rõ mục đích: bộ giải không thể tự biết người dùng muốn nghiệm nhỏ nhất hay chỉ một nghiệm bất kỳ.
+The goal might be finding **one solution**, **all solutions**, or an **optimal solution under another criterion**. Intent must be stated: a solver cannot guess whether the user wants the smallest solution or any arbitrary one.
 
-### 2.2. Hệ thực thi vẫn cần thuật toán
+### 2.2. Execution Systems Still Need Algorithms
 
-Một lệnh SQL phải được hệ cơ sở dữ liệu biến thành các thao tác vật lý. Một bộ giải ràng buộc vẫn có thể dùng quay lui, lan truyền ràng buộc hoặc thuật toán tối ưu. Một framework UI vẫn phải so sánh trạng thái hiển thị, quyết định cập nhật và thao tác trên môi trường.
+An SQL statement must be turned into physical operations by the database engine. A constraint solver still uses backtracking, constraint propagation, or optimization algorithms. A UI framework still compares rendered state, decides updates, and manipulates the environment.
 
-Sơ đồ chung:
+General flow:
 
 ~~~text
-Yêu cầu nghiệp vụ
+Business requirement
         |
         v
-Đặc tả khai báo
-(kết quả / quan hệ / ràng buộc)
+Declarative specification
+(output / relation / constraint)
         |
         v
-Bộ phân tích / bộ kiểm tra / optimizer
+Parser / validator / optimizer
         |
         v
-Kế hoạch thực thi cụ thể
+Concrete execution plan
         |
         v
-CPU / RAM / đĩa / mạng / dịch vụ ngoài
+CPU / RAM / disk / network / external services
         |
         v
-Kết quả + các tác dụng phụ được quy định
+Result + specified side effects
 ~~~
 
-Một số hệ thống thực hiện tối ưu hóa mạnh; một số chỉ diễn dịch cấu trúc khai báo theo quy tắc cố định. **Viết khai báo không bảo đảm nền tảng sẽ chọn thuật toán tốt nhất**, mà chỉ mở ra khả năng nền tảng quản lý phần quyết định thực thi.
+Some systems perform aggressive optimization; others simply interpret declarative structures with fixed rules. **Writing declaratively does not guarantee the platform picks the best algorithm**; it merely opens the door for the platform to manage execution choices.
 
-### 2.3. Các tiêu chí để đánh giá một đặc tả tốt
+### 2.3. Criteria for Evaluating a Good Specification
 
-Một mô tả kết quả nên trả lời:
+A result description should answer:
 
-- **Đầu vào hợp lệ là gì?** Kiểu, miền, dữ liệu thiếu/null và các trường hợp biên.
-- **Kết quả nào được chấp nhận?** Một hay nhiều nghiệm, thứ tự, trùng lặp, mức chính xác.
-- **Điều kiện cần thỏa là gì?** Các bất biến, quan hệ, kiểm tra quyền và ràng buộc.
-- **Trường hợp không có lời giải xử lý ra sao?** Tập rỗng, lỗi, trạng thái chưa biết hoặc timeout.
-- **Tác dụng phụ có được phép không?** Ghi DB, gửi thông điệp, đọc đồng hồ, thay đổi UI.
-- **Yêu cầu phi chức năng là gì?** Độ trễ, giới hạn bộ nhớ, tính nhất quán và bảo mật.
+- **What inputs are valid?** Types, domains, missing/null data, edge cases.
+- **Which outputs are acceptable?** One or many solutions, ordering, duplicates, precision.
+- **What conditions must hold?** Invariants, relationships, permission checks, constraints.
+- **How are unsolvable cases handled?** Empty sets, errors, unknown status, or timeouts.
+- **Are side effects permitted?** DB writes, messages, reading the clock, UI mutations.
+- **What are non-functional requirements?** Latency, memory limits, consistency, and security.
 
-Một câu “hãy lấy người dùng tốt nhất” không đủ khai báo nếu “tốt nhất” chưa được định nghĩa. Một biểu thức SQL chính xác cũng có thể sai nghiệp vụ nếu quên định nghĩa **điểm số, phạm vi thời gian hoặc chính sách đối với NULL**.
+"Get the best users" is insufficiently declarative if "best" is undefined. A syntactically valid SQL query can still be business-incorrect if it forgets to define **scores, time windows, or NULL handling policies**.
 
-### 2.4. Đặc tả có thể mô tả nhiều kết quả hợp lệ
+### 2.4. A Specification Can Permit Multiple Valid Results
 
-Giả sử ta yêu cầu “tìm một số nguyên dương x thỏa \(x^2>100\)”. Các số 11, 12, 13, ... đều hợp lệ. Nếu code phụ thuộc vào việc luôn nhận 11, đặc tả còn thiếu điều kiện **x nhỏ nhất**.
+Suppose we ask "find a positive integer x satisfying \(x^2>100\)." Numbers 11, 12, 13, ... are all valid. If downstream code relies on always receiving 11, the specification is missing the **smallest x** condition.
 
-Điểm này phổ biến trong các hệ ràng buộc và truy vấn không có thứ tự rõ ràng. **Khai báo điều kiện chưa đồng nghĩa chỉ định một kết quả duy nhất.** Nếu tính tái lập và thứ tự có ý nghĩa, phải thêm quy tắc lựa chọn.
+This arises frequently in constraint systems and unordered queries. **Declaring conditions does not automatically specify a unique result.** If reproducibility and ordering matter, add tie-breaking or selection rules.
 
-## 3. SQL là ví dụ tiêu biểu của lập trình khai báo
+## 3. SQL as a Classic Example of Declarative Programming
 
-SQL cho phép mô tả những hàng cần xuất hiện trong kết quả dựa trên quan hệ, lọc, kết hợp, nhóm và sắp xếp. Người dùng không cần tự chọn cấu trúc dữ liệu trung gian trong từng truy vấn.
+SQL lets you describe which rows belong in the output via relations, filtering, joins, grouping, and sorting. Authors do not choose intermediate data structures query by query.
 
-### 3.1. Ví dụ lọc và chiếu cột
+### 3.1. Filtering and Column Projection Example
 
-Giả sử bảng courses có các cột course_id, title, level, is_published:
+Suppose table `courses` has columns `course_id`, `title`, `level`, `is_published`:
 
 ~~~sql
 SELECT course_id, title
@@ -181,9 +181,9 @@ WHERE level = 'BEGINNER'
   AND is_published = TRUE;
 ~~~
 
-Phần SELECT mô tả các cột đầu ra; WHERE mô tả điều kiện thỏa; FROM chỉ nguồn dữ liệu. Bộ thực thi có thể quyết định dùng chỉ mục hay quét bảng tùy thống kê và kế hoạch.
+`SELECT` specifies output columns; `WHERE` states the predicate; `FROM` names the data source. The execution engine decides whether to use an index or scan the table based on statistics and plans.
 
-Ta không phải viết:
+We do not have to write:
 
 ~~~text
 for each row in courses:
@@ -191,11 +191,11 @@ for each row in courses:
         append (row.course_id, row.title)
 ~~~
 
-Hai mô tả cùng một ý tưởng lọc/projection ở mức trừu tượng, nhưng **không có nghĩa SQL và code giả luôn hoàn toàn tương đương**. SQL cần xét kiểu, NULL, cách xử lý trùng, phân quyền và trạng thái dữ liệu nhất quán.
+Both express the same filtering/projection idea abstractly, yet **SQL and pseudocode are not always identical in semantics**. SQL must account for types, NULLs, duplicates, permissions, and consistent data snapshots.
 
-### 3.2. JOIN: mô tả quan hệ, không mô tả hai vòng lặp
+### 3.2. JOIN: Describing Relationships, Not Two Loops
 
-Muốn lấy tên khóa học mà một học viên có mã 17 đã đăng ký:
+To retrieve titles of courses enrolled in by student 17:
 
 ~~~sql
 SELECT c.course_id, c.title
@@ -205,18 +205,18 @@ JOIN enrollments AS e
 WHERE e.student_id = 17;
 ~~~
 
-JOIN mô tả cách liên kết hai nguồn theo khóa. Một cách hiện thực mệnh lệnh có thể lặp qua enrollments rồi tìm khóa học tương ứng. Nhưng DBMS có thể dùng:
+`JOIN` specifies how two sources relate by keys. An imperative implementation might loop through `enrollments` and look up matching courses. A DBMS, however, can choose:
 
-- **Nested-loop join** trong những điều kiện thích hợp.
-- **Hash join** nếu kế hoạch và bộ nhớ cho phép.
-- **Merge join** nếu dữ liệu có thứ tự phù hợp.
-- Chỉ mục để tìm dòng phù hợp thay vì quét toàn bảng.
+- **Nested-loop join** under suitable conditions.
+- **Hash join** when plan and memory allow.
+- **Merge join** when inputs are suitably ordered.
+- Indexes to locate matching rows instead of full table scans.
 
-Người viết chỉ cần bảo đảm điều kiện JOIN đúng, khóa và bộ lọc có ngữ nghĩa phù hợp. Bộ tối ưu tự chọn kế hoạch có thể có lợi hơn một vòng lặp thủ công, nhưng vẫn có trường hợp thống kê không chính xác khiến kế hoạch thực thi kém.
+The author ensures join conditions, keys, and filters match business semantics. The optimizer often outperforms manual loops, though inaccurate statistics can still produce poor execution plans.
 
-### 3.3. GROUP BY và HAVING: mô tả phép tổng hợp
+### 3.3. GROUP BY and HAVING: Describing Aggregation
 
-Từ dữ liệu đăng ký, tìm học viên hoàn thành ít nhất ba khóa:
+From enrollment data, find students who completed at least three courses:
 
 ~~~sql
 SELECT student_id, COUNT(*) AS completed_count
@@ -226,13 +226,13 @@ GROUP BY student_id
 HAVING COUNT(*) >= 3;
 ~~~
 
-**WHERE** lọc những hàng đầu vào; **GROUP BY** gom theo khóa; **HAVING** lọc những nhóm sau tổng hợp. Mệnh đề tổng hợp là cách mô tả dữ liệu đầu ra, không chỉ thị thuật toán băm hoặc sắp xếp cụ thể.
+**WHERE** filters input rows; **GROUP BY** groups by key; **HAVING** filters groups after aggregation. Aggregation clauses describe the output data rather than prescribing specific hashing or sorting algorithms.
 
-Một yêu cầu “học viên có 0 khóa hoàn thành” cần chú ý: truy vấn bắt đầu từ enrollments và lọc COMPLETED có thể **không sinh hàng** cho học viên không có bản ghi hoàn thành. Muốn liệt kê cả học viên bằng 0, có thể cần bắt đầu từ bảng students và dùng LEFT JOIN với điều kiện đúng chỗ.
+A requirement for "students with 0 completed courses" needs care: starting from `enrollments` and filtering `COMPLETED` **produces no row** for students without completions. To include zero counts, start from `students` and use `LEFT JOIN` with the condition in the right place.
 
-### 3.4. Thứ tự là một phần của yêu cầu
+### 3.4. Ordering Is Part of the Requirement
 
-Nếu không có ORDER BY, **không được dựa vào thứ tự trả về của SQL** như một cam kết ngữ nghĩa, ngay cả khi vài lần chạy tình cờ cùng thứ tự.
+Without `ORDER BY`, **you must not rely on SQL return order** as a semantic guarantee, even if several runs happen to return the same order.
 
 ~~~sql
 SELECT student_id, full_name
@@ -240,11 +240,11 @@ FROM students
 ORDER BY full_name ASC, student_id ASC;
 ~~~
 
-Thêm khóa phụ student_id có thể giúp thứ tự xác định khi nhiều học viên trùng tên, giả sử student_id là duy nhất và quy tắc sắp xếp chuỗi đã được xác định. Nếu bài toán chỉ yêu cầu một tập kết quả không có thứ tự, không cần bắt hệ DB sắp xếp; ORDER BY có thể phát sinh chi phí.
+Adding `student_id` as a secondary sort key makes ordering deterministic when students share names, assuming `student_id` is unique and string collation is defined. If the task only needs an unordered set, do not force sorting; `ORDER BY` adds cost.
 
-### 3.5. SQL có tính khai báo nhưng vẫn có thao tác cập nhật
+### 3.5. SQL Is Declarative Yet Still Has Mutating Operations
 
-SQL không chỉ để đọc:
+SQL is not read-only:
 
 ~~~sql
 UPDATE courses
@@ -252,33 +252,33 @@ SET is_published = TRUE
 WHERE course_id = 42;
 ~~~
 
-Câu lệnh mô tả **những hàng cần thay đổi** và trạng thái mục tiêu của cột, nhưng vẫn là một thao tác **có tác dụng phụ**: dữ liệu được cập nhật. Vì vậy **khai báo không đồng nghĩa thuần hoặc chỉ đọc**.
+The statement describes **which rows to change** and target column states, yet remains an operation **with side effects**: data is modified. Hence **declarative does not mean pure or read-only**.
 
-Mô hình giao dịch, quyền, số hàng bị ảnh hưởng và kiểm soát cập nhật đồng thời vẫn cần được xác định riêng.
+Transaction models, permissions, affected row counts, and concurrency control still require explicit specification.
 
-## 4. Những giới hạn của SQL khi diễn đạt kết quả
+## 4. Limitations of SQL in Expressing Results
 
-### 4.1. SQL thường sử dụng ngữ nghĩa bag, không chỉ tập hợp
+### 4.1. SQL Commonly Uses Bag Semantics, Not Pure Sets
 
-Trong toán học quan hệ thuần, kết quả thường được xem như **tập các bộ** không trùng nhau. SQL thực tế thường cho phép **hàng trùng** trong kết quả, theo ngữ nghĩa bag/multiset. Ví dụ:
+In pure relational algebra, results are **sets of tuples** without duplicates. Practical SQL typically allows **duplicate rows** under bag/multiset semantics. For example:
 
 ~~~sql
 SELECT student_id
 FROM enrollments;
 ~~~
 
-Một học viên đăng ký nhiều khóa có thể xuất hiện nhiều lần. Muốn học viên duy nhất:
+A student enrolled in multiple courses appears multiple times. For unique students:
 
 ~~~sql
 SELECT DISTINCT student_id
 FROM enrollments;
 ~~~
 
-**DISTINCT** và không DISTINCT có ngữ nghĩa khác. Nếu đặc tả nói “mọi lượt đăng ký”, xóa trùng có thể là lỗi; nếu nói “mọi học viên duy nhất”, không xóa trùng có thể là lỗi.
+**DISTINCT** and non-DISTINCT have different meanings. If the spec says "all enrollment entries," deduplicating is a bug; if it says "all unique students," failing to deduplicate is a bug.
 
-### 4.2. NULL và logic ba giá trị
+### 4.2. NULL and Three-Valued Logic
 
-Nếu cột final_score cho phép NULL:
+If `final_score` allows NULL:
 
 ~~~sql
 SELECT student_id
@@ -286,7 +286,7 @@ FROM enrollments
 WHERE final_score >= 80;
 ~~~
 
-Dòng có final_score=NULL không tự được xem là điểm 0; phép so sánh thường cho **UNKNOWN**, và WHERE chỉ giữ hàng mà điều kiện là TRUE.
+Rows with `final_score=NULL` are not treated as score 0; comparisons typically yield **UNKNOWN**, and `WHERE` keeps only rows where the condition evaluates to `TRUE`.
 
 ~~~sql
 SELECT student_id
@@ -294,11 +294,11 @@ FROM enrollments
 WHERE final_score IS NULL;
 ~~~
 
-Truy vấn này có ngữ nghĩa khác: tìm hàng không có giá trị điểm. Nếu muốn tìm học viên chưa từng có một lượt đăng ký nào, lại là bài toán **không có hàng liên quan**, không phải chỉ lọc NULL trong một hàng hiện hữu.
+This query has a different meaning: finding rows lacking a score value. Finding students with no enrollments at all is a **missing related rows** problem, not filtering `NULL` within existing rows.
 
-### 4.3. LEFT JOIN và điều kiện lọc
+### 4.3. LEFT JOIN and Filter Placement
 
-Để lấy tất cả học viên cùng số khóa hoàn thành, kể cả người chưa hoàn thành khóa nào:
+To get all students along with their completed course count, including those with none:
 
 ~~~sql
 SELECT s.student_id,
@@ -312,37 +312,37 @@ GROUP BY s.student_id, s.full_name
 ORDER BY s.student_id;
 ~~~
 
-Đặt điều kiện e.status='COMPLETED' trong **ON** giúp giữ các hàng students không có bản ghi hoàn thành. COUNT(e.course_id) đếm những giá trị course_id không NULL. Ví dụ giả định e.course_id là khóa bắt buộc đối với một lượt đăng ký hợp lệ.
+Placing `e.status='COMPLETED'` inside **ON** preserves `students` rows without completed records. `COUNT(e.course_id)` counts non-NULL `course_id` values. This assumes `e.course_id` is non-null on valid enrollments.
 
-Nếu chuyển điều kiện e.status='COMPLETED' xuống WHERE mà không xử lý trường hợp không khớp, LEFT JOIN có thể hành xử như một phép lọc loại học viên không có bản ghi hoàn thành. Điều đó làm **kết quả sai yêu cầu**, dù truy vấn vẫn hợp lệ cú pháp.
+Moving `e.status='COMPLETED'` down to `WHERE` without handling unmatched NULLs turns the `LEFT JOIN` effectively into an inner filter dropping students with no completions. That yields **wrong results for the requirement**, despite valid SQL syntax.
 
-### 4.4. Thông tin còn thiếu phải trở thành phần của đặc tả
+### 4.4. Missing Information Must Become Part of the Specification
 
-Một truy vấn khai báo vẫn có thể mơ hồ nếu:
+A declarative query remains ambiguous if we do not know:
 
-- Một học viên có được đăng ký cùng một khóa nhiều lần không?
-- “Đã hoàn thành” được tính dựa trên trạng thái, điểm hay chứng chỉ?
-- Có tính những khóa đã bị xóa/ẩn không?
-- Thời gian tính theo UTC hay múi giờ người học?
-- Các dòng bị NULL, chưa xác minh, bị hủy xử lý thế nào?
-- Muốn đếm lượt hoàn thành hay số khóa phân biệt?
+- Can one student enroll in the same course multiple times?
+- Is "completed" determined by status, score, or certificate?
+- Are deleted/hidden courses counted?
+- Are timestamps evaluated in UTC or learner timezone?
+- How are NULL, unverified, or cancelled rows treated?
+- Should we count completion events or distinct courses?
 
-Một giải pháp có thể dùng COUNT(DISTINCT e.course_id) khi nghiệp vụ muốn số khóa duy nhất. **Cấu trúc truy vấn không quyết định hộ người viết về ý nghĩa nghiệp vụ.**
+One solution uses `COUNT(DISTINCT e.course_id)` when business rules ask for unique courses. **Query syntax cannot decide business meaning on the author's behalf.**
 
-## 5. Khai báo SQL và kế hoạch thực thi: tối ưu hóa diễn ra ở đâu?
+## 5. Declarative SQL and Execution Plans: Where Does Optimization Happen?
 
-Người viết mô tả quan hệ cần nhận; DBMS xây dựng một **kế hoạch thực thi (execution plan)** để có kết quả phù hợp với các quy tắc của truy vấn.
+The author describes the desired relations; the DBMS constructs an **execution plan** producing results compliant with query rules.
 
-### 5.1. Đại số quan hệ và biến đổi tương đương
+### 5.1. Relational Algebra and Equivalent Transformations
 
-Một số toán tử trong đại số quan hệ:
+Operators in relational algebra include:
 
-- **Selection** \(\sigma_P(R)\): chọn những bộ thỏa P.
-- **Projection** \(\pi_A(R)\): giữ các thuộc tính A.
-- **Join** \(R\bowtie S\): kết hợp bộ theo quan hệ tương ứng.
-- **Union**, **difference**, **product**: kết hợp hoặc so sánh các quan hệ.
+- **Selection** \(\sigma_P(R)\): select tuples satisfying P.
+- **Projection** \(\pi_A(R)\): keep attributes A.
+- **Join** \(R\bowtie S\): combine tuples matching the join relation.
+- **Union**, **difference**, **product**: combine or compare relations.
 
-Trong mô hình quan hệ tập hợp đơn giản, có thể viết:
+In a simple set-based relational model, one can write:
 
 \[
 \sigma_{P\land Q}(R)
@@ -350,11 +350,11 @@ Trong mô hình quan hệ tập hợp đơn giản, có thể viết:
 \sigma_P(\sigma_Q(R)).
 \]
 
-Đây là một phép biến đổi tương đương khi các vị từ được diễn giải như logic hai giá trị thuần, không có tác dụng phụ. Trong SQL thực tế, còn phải cân nhắc NULL, ngữ nghĩa bag, biểu thức không tất định, kiểu dữ liệu và thời điểm đánh giá của hàm. Không thể tự áp một đẳng thức toán học cho bất kỳ SQL chứa hàm có tác dụng phụ nào.
+This equivalence holds when predicates behave as pure two-valued logic without side effects. In real SQL, one must account for NULLs, bag semantics, non-deterministic expressions, data types, and function evaluation timing. One cannot blindly apply algebraic identities to SQL containing side-effecting functions.
 
-### 5.2. Logical plan và physical plan
+### 5.2. Logical Plan and Physical Plan
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT c.title
@@ -364,71 +364,71 @@ JOIN enrollments AS e
 WHERE e.student_id = 17;
 ~~~
 
-Có thể hình dung:
+We can picture:
 
 ~~~text
-Yêu cầu logic:
-  1. Lấy enrollments của student 17
-  2. Ghép khóa học cùng course_id
-  3. Xuất title
+Logical requirement:
+  1. Get enrollments for student 17
+  2. Match courses with same course_id
+  3. Output title
 
-Những lựa chọn vật lý có thể:
-  - Quét enrollments -> tìm khóa course qua index
-  - Tạo bảng hash -> hash join
-  - Sắp thứ tự hai nguồn -> merge join
-  - Chọn hướng join và độ song song thích hợp
+Possible physical choices:
+  - Scan enrollments -> look up courses via index
+  - Build hash table -> hash join
+  - Sort both inputs -> merge join
+  - Choose join direction and parallelism
 ~~~
 
-Cả ba kế hoạch đều cần tuân theo ngữ nghĩa truy vấn, nhưng chi phí có thể khác nhiều. Một optimizer cố gắng ước lượng số hàng, tính chọn lọc, bộ nhớ và I/O; nó không có bảo đảm thần kỳ luôn tìm được kế hoạch nhanh nhất cho mọi dữ liệu.
+All three plans must honor query semantics, yet their costs vary widely. An optimizer estimates row counts, selectivity, memory, and I/O; it holds no magic guarantee of always picking the fastest plan on every dataset.
 
-### 5.3. Phân tích hiệu năng có phải “phản khai báo”?
+### 5.3. Is Performance Analysis "Anti-Declarative"?
 
-Không. Khi truy vấn chậm, người lập trình vẫn cần xem **EXPLAIN / execution plan**, chỉ mục, thống kê và phân phối khóa, nhưng vẫn có thể giữ câu truy vấn ở mức khai báo.
+No. When a query is slow, developers still inspect **EXPLAIN / execution plans**, indexes, statistics, and key distributions while keeping the query itself declarative.
 
-Ví dụ vấn đề:
+Common issues:
 
-- Không có chỉ mục phù hợp nên phải quét nhiều hàng.
-- Điều kiện lọc có độ chọn lọc thấp.
-- JOIN làm tăng số hàng trung gian.
-- ORDER BY phải sắp xếp dữ liệu lớn.
-- COUNT(DISTINCT ...) tốn xử lý bổ sung.
-- Bộ nhớ không đủ, khiến thao tác phải ghi dữ liệu tạm.
+- Missing suitable index causing large table scans.
+- Low-selectivity filter conditions.
+- Joins inflating intermediate row counts.
+- `ORDER BY` sorting huge datasets.
+- `COUNT(DISTINCT ...)` adding extra overhead.
+- Insufficient memory causing temporary disk spills.
 
-Vậy phong cách khai báo **dịch chuyển** một phần trách nhiệm lựa chọn thuật toán sang hệ thống, không xóa bỏ trách nhiệm **đo đạc và hiểu chi phí** của người phát triển.
+Declarative style **shifts** part of algorithm selection to the system, without removing the developer's responsibility to **measure and understand costs**.
 
-### 5.4. Độ phức tạp của một truy vấn không có một Big-O cố định
+### 5.4. Query Complexity Has No Single Fixed Big-O
 
-Cùng một SELECT có thể chạy khác nhau tùy có index, số hàng đáp ứng, bố cục dữ liệu, cache và khả năng song song. Kết luận “JOIN luôn \(O(nm)\)” hoặc “SQL luôn \(O(\log n)\)” thường sai vì thiếu giả định thuật toán vật lý.
+The same `SELECT` runs differently depending on indexes, matching rows, data layout, caches, and parallelism. Concluding "JOIN is always \(O(nm)\)" or "SQL is always \(O(\log n)\)" is usually wrong because physical algorithm assumptions are missing.
 
-Cần phát biểu:
+State explicitly:
 
 ~~~text
-Dữ liệu:
-  n hàng trong courses
-  m hàng trong enrollments
+Data:
+  n rows in courses
+  m rows in enrollments
 
-Truy vấn:
-  Tìm các khóa đăng ký của một student_id
+Query:
+  Find courses enrolled by a student_id
 
-Cấu trúc:
-  Có hay không index student_id, course_id
+Structures:
+  Presence/absence of indexes on student_id, course_id
 
-Kết quả:
-  k hàng đáp ứng
+Result:
+  k matching rows
 
-Đo:
-  Thời gian, I/O, số hàng đọc, memory, plan
+Measure:
+  Time, I/O, rows read, memory, plan
 ~~~
 
-Mô hình chi phí và thông số cụ thể mới giúp so sánh có ý nghĩa. **Tính đúng về ngữ nghĩa** và **hiệu quả thực thi** là hai câu hỏi riêng.
+Only concrete cost models and parameters enable meaningful comparisons. **Semantic correctness** and **execution efficiency** are two separate questions.
 
-## 6. Lập trình hàm: diễn đạt phép biến đổi dữ liệu
+## 6. Functional Programming: Expressing Data Transformations
 
-Phong cách hàm thường sử dụng **hàm**, **giá trị**, **phép kết hợp** và các thao tác biến đổi như map, filter, reduce/fold. Nó có nhiều ý tưởng gần với khai báo, nhưng không phải mọi chương trình có hàm đều thuần hay khai báo hoàn toàn.
+Functional style commonly uses **functions**, **values**, **composition**, and transformations such as `map`, `filter`, and `reduce`/fold. It shares much with declarative thinking, yet not every program using functions is purely functional or completely declarative.
 
-### 6.1. Ví dụ: lọc và biến đổi danh sách điểm
+### 6.1. Example: Filtering and Transforming a Score List
 
-Cho một danh sách điểm hợp lệ từ 0 đến 100, cần lấy **bình phương của các điểm từ 60 trở lên**, giữ thứ tự ban đầu:
+Given valid scores from 0 to 100, compute **squares of scores 60 and above**, preserving original order:
 
 ~~~python
 scores = [72, 45, 90, 60, 30]
@@ -438,15 +438,15 @@ result = [score * score for score in scores if score >= 60]
 assert result == [5184, 8100, 3600]
 ~~~
 
-Mô tả dùng biểu thức:
+The expression specifies:
 
-- Với mỗi phần tử score trong scores,
-- chỉ nhận score thỏa điều kiện,
-- biến đổi thành score*score.
+- For each `score` in `scores`,
+- accept only `score` satisfying the condition,
+- transform it to `score * score`.
 
-Nó không trực tiếp trình bày thao tác append, chỉ số kết quả hay cấp phát bộ nhớ cụ thể, nhưng Python vẫn thực hiện vòng lặp khi đánh giá comprehension.
+It does not spell out `append`, output indices, or specific allocations, though Python still loops internally when evaluating the comprehension.
 
-### 6.2. map, filter và reduce
+### 6.2. `map`, `filter`, and `reduce`
 
 ~~~python
 from functools import reduce
@@ -463,15 +463,15 @@ total = reduce(lambda acc, x: acc + x, result, 0)
 assert total == 5184 + 8100 + 3600
 ~~~
 
-Ở đây:
+Here:
 
-- **filter** lựa chọn theo một vị từ.
-- **map** áp dụng một phép biến đổi lên từng phần tử.
-- **reduce/fold** kết hợp các phần tử thành một giá trị theo một toán tử có bộ tích lũy.
+- **filter** selects by a predicate.
+- **map** applies a transformation to each element.
+- **reduce/fold** combines elements into a single value with an accumulator operator.
 
-Nếu phép kết hợp không kết hợp được theo quy luật toán học (associative), việc đổi thứ tự gộp có thể làm đổi kết quả. Với phép cộng số nguyên chính xác, phép cộng có tính kết hợp; với số dấu phẩy động hữu hạn, **thứ tự cộng có thể ảnh hưởng kết quả** do làm tròn.
+If the combining operator is not mathematically associative, changing grouping order changes results. Exact integer addition is associative; finite floating-point addition can **depend on summation order** due to rounding.
 
-### 6.3. Hàm thuần hỗ trợ suy luận, nhưng không bắt buộc từ tên map
+### 6.3. Pure Functions Aid Reasoning, Yet `map` Alone Doesn't Guarantee Purity
 
 ~~~python
 visited = []
@@ -485,9 +485,9 @@ assert values == [4, 9]
 assert visited == [2, 3]
 ~~~
 
-Đoạn này có **tác dụng phụ** vì callback sửa list bên ngoài. Không thể tuyên bố mọi map/filter là thuần chỉ do cú pháp có vẻ khai báo.
+This snippet has **side effects** because the callback mutates an external list. You cannot declare every `map`/`filter` pure just from its declarative-looking syntax.
 
-Một phiên bản chỉ trả kết quả:
+A value-returning version:
 
 ~~~python
 def square(x: int) -> int:
@@ -497,11 +497,11 @@ result = [square(x) for x in (2, 3)]
 assert result == [4, 9]
 ~~~
 
-Với cùng đầu vào, hàm square trả kết quả như nhau, không sửa môi trường quan sát được. Điều này thuận lợi cho kiểm thử, cache và thay thế biểu thức bằng giá trị của nó.
+Given identical inputs, `square` returns identical outputs without modifying observable environment. This benefits testing, caching, and substituting expressions with their values.
 
-### 6.4. Tái sử dụng các bước biến đổi
+### 6.4. Reusing Transformation Steps
 
-Ví dụ một bước tính tổng doanh thu từ danh sách các đơn hàng:
+Example calculating total revenue from a list of orders:
 
 ~~~python
 orders = [
@@ -520,33 +520,33 @@ revenue = sum(paid_amounts)
 assert revenue == 300
 ~~~
 
-Các bước mô tả kết quả có ý nghĩa nghiệp vụ: **chỉ tính đơn PAID**, lấy amount và tổng hợp. Đoạn mã chưa tự kiểm tra kiểu dữ liệu của từng amount; nếu một amount là chuỗi, hệ có thể lỗi. Hợp đồng đầu vào và kiểm tra tính hợp lệ vẫn cần thiết.
+The steps express business meaning: **count only PAID orders**, extract `amount`, and sum. The snippet does not yet validate types of each `amount`; if an `amount` were a string, summing would fail. Input contracts and validation remain necessary.
 
-### 6.5. Phép tính và thay đổi trạng thái tách được
+### 6.5. Computation and State Mutation Can Be Separated
 
-Một kiến trúc hữu ích là:
+A useful architecture is:
 
 ~~~text
-Dữ liệu đầu vào
+Input data
       |
       v
-Hàm thuần kiểm tra và tính kết quả
+Pure function validates and computes result
       |
       v
-Kết quả / trạng thái mới / lệnh dự kiến
+Result / new state / intended command
       |
       v
-Lớp có tác dụng phụ:
-  lưu DB, ghi file, gửi thông điệp
+Side-effecting layer:
+  save DB, write file, send message
 ~~~
 
-Ví dụ, hàm tính giảm giá có thể là hàm thuần, nhưng thao tác **ghi đơn hàng giảm giá vào DB** là tác dụng phụ phải thực thi với giao dịch và kiểm soát cạnh tranh. **Khai báo và hàm thuần giúp cô lập logic**, không tự bảo đảm thao tác ghi thành công.
+For example, discount math can be a pure function, whereas **writing the discounted order to the DB** is a side effect requiring transactions and concurrency control. **Declarative and pure code isolate logic** without guaranteeing write success on their own.
 
-## 7. Lazy evaluation và pipeline: khi nào công việc thật sự xảy ra?
+## 7. Lazy Evaluation and Pipelines: When Does Work Actually Happen?
 
-Một số cấu trúc cho phép mô tả một pipeline mà chưa tính ngay kết quả. Dữ liệu chỉ được xử lý khi có yêu cầu tiêu thụ. Đây là **đánh giá lười (lazy evaluation)** ở mức nhất định.
+Some constructs let you describe a pipeline without computing results immediately. Data is processed only when a consumer pulls from it. This is a form of **lazy evaluation**.
 
-### 7.1. Generator expression của Python
+### 7.1. Python Generator Expressions
 
 ~~~python
 events = []
@@ -568,17 +568,17 @@ assert rest == [4, 6]
 assert events == [1, 2, 3]
 ~~~
 
-Generator expression mô tả cách tạo giá trị nhưng **thân biến đổi không được thực thi hết ngay**. Những tác dụng phụ trong callback xảy ra khi generator được tiêu thụ.
+A generator expression describes how to produce values, yet **its body does not run immediately in full**. Side effects in callbacks occur when the generator is consumed.
 
-Vì thế một pipeline trông khai báo vẫn có thể tạo hành vi khác nhau khi:
+Thus a declarative-looking pipeline can still behave differently when:
 
-- Không có consumer nên chưa chạy.
-- Consumer chỉ lấy một phần dữ liệu.
-- Dữ liệu nguồn bị thay đổi giữa các lần tiêu thụ.
-- Có exception hoặc timeout giữa chừng.
-- Tác dụng phụ bị lặp vì pipeline được tạo lại.
+- No consumer pulls from it, so nothing runs.
+- A consumer takes only part of the data.
+- Source data mutates between consumption steps.
+- An exception or timeout interrupts midway.
+- Side effects repeat because the pipeline is recreated.
 
-### 7.2. Một iterator có thể bị tiêu thụ
+### 7.2. An Iterator Can Be Exhausted
 
 ~~~python
 numbers = (x * x for x in range(3))
@@ -587,34 +587,34 @@ assert list(numbers) == [0, 1, 4]
 assert list(numbers) == []
 ~~~
 
-Generator đã hết sau lần đầu. Không thể xem nó giống một danh sách bất biến cho phép đọc lặp lại vô hạn lần. Cần phân biệt:
+The generator is exhausted after the first pass. It cannot be treated like an immutable list readable infinitely often. Distinguish:
 
-- **Mô tả một phép biến đổi**.
-- **Một nguồn dữ liệu có thể đọc lại**.
-- **Một luồng dữ liệu chỉ duyệt một lần**.
+- **Describing a transformation**.
+- **A re-readable data source**.
+- **A single-pass data stream**.
 
-Điều này rất quan trọng khi xử lý tệp lớn, phản hồi HTTP streaming hoặc dữ liệu sự kiện.
+This matters greatly when processing large files, streaming HTTP responses, or event streams.
 
-### 7.3. Thứ tự đánh giá còn ảnh hưởng kết quả
+### 7.3. Evaluation Order Still Affects Outcomes
 
-Khi các bước thuần và độc lập, một hệ có thể có thêm cơ hội tối ưu hoặc chạy song song. Nhưng nếu callback cập nhật trạng thái chung, việc đổi thứ tự, chia nhóm hoặc chạy lại sẽ có thể làm đổi kết quả quan sát được.
+When steps are pure and independent, a system gains room to optimize or parallelize. Yet if callbacks mutate shared state, changing order, batching, or re-running changes observable outcomes.
 
-Không được tự coi mọi pipeline khai báo là:
+Do not assume every declarative pipeline:
 
-- Luôn chạy cùng thứ tự.
-- Luôn chạy đúng một lần.
-- Luôn không có tác dụng phụ.
-- Luôn có thời gian hoặc bộ nhớ cố định.
+- Always runs in the same order.
+- Always runs exactly once.
+- Always has no side effects.
+- Always uses fixed time or memory.
 
-Cần đọc hợp đồng của từng framework và biết khi nào pipeline được kích hoạt.
+Read the contract of each framework and know when pipelines actually execute.
 
-## 8. Lập trình logic: phát biểu sự kiện, quy tắc và truy vấn
+## 8. Logic Programming: Stating Facts, Rules, and Queries
 
-Trong **lập trình logic (logic programming)**, người viết thường đưa ra **các sự kiện**, **quy tắc** và **truy vấn**. Hệ thống tìm những kết luận có thể suy ra theo logic và chiến lược thực thi của nó.
+In **logic programming**, authors state **facts**, **rules**, and **queries**. The system finds conclusions derivable according to logic and its execution strategy.
 
-### 8.1. Một ví dụ Prolog đơn giản
+### 8.1. A Simple Prolog Example
 
-Giả sử có quan hệ một người là cha/mẹ của người khác:
+Suppose we have parent–child relationships:
 
 ~~~prolog
 parent(an, binh).
@@ -626,25 +626,25 @@ grandparent(X, Z) :-
     parent(Y, Z).
 ~~~
 
-Quy tắc grandparent(X,Z) diễn đạt: tồn tại Y sao cho X là cha/mẹ của Y và Y là cha/mẹ của Z. Đây là mô tả **mối quan hệ đúng**, không phải một vòng lặp quản lý thủ công danh sách ông bà/cháu.
+The rule `grandparent(X,Z)` states: there exists Y such that X is parent of Y and Y is parent of Z. This describes a **true relationship**, not a manual loop managing grandparent/grandchild lists.
 
-Truy vấn:
+Query:
 
 ~~~prolog
 ?- grandparent(an, Who).
 ~~~
 
-có thể tìm các giá trị Who làm cho quan hệ đúng, trong ví dụ là chi và dung, tùy thứ tự và chiến lược thực thi của hệ Prolog.
+finds values of `Who` making the relation true, in this example `chi` and `dung`, depending on the Prolog system's ordering and execution strategy.
 
-### 8.2. Thứ tự quy tắc và chiến lược tìm kiếm vẫn quan trọng
+### 8.2. Rule Order and Search Strategy Still Matter
 
-Prolog thông dụng sử dụng cơ chế **hợp nhất (unification)** và chiến lược giải quyết mục tiêu, thường có lựa chọn mục tiêu và thứ tự thử mệnh đề ảnh hưởng thời gian, thứ tự trả nghiệm, thậm chí tính kết thúc.
+Standard Prolog uses **unification** and goal resolution, where goal selection and clause ordering affect runtime, solution order, and even termination.
 
-Một quy tắc logic có thể đúng về ý nghĩa quan hệ nhưng một cách viết đệ quy không phù hợp có thể gây vòng lặp hoặc tìm kiếm rất lâu trên một trình thông dịch cụ thể. Vì thế **lập trình logic không xóa bỏ câu hỏi thuật toán và tính kết thúc**.
+A logic rule can be relationally sound yet an unsuitable recursive order can loop or search excessively on a concrete interpreter. Thus **logic programming does not eliminate algorithmic and termination questions**.
 
-### 8.3. Datalog và bao đóng bắc cầu
+### 8.3. Datalog and Transitive Closure
 
-Một ví dụ Datalog mang tính minh họa:
+An illustrative Datalog example:
 
 ~~~text
 edge(a, b).
@@ -655,63 +655,63 @@ reachable(X, Y) :- edge(X, Y).
 reachable(X, Z) :- reachable(X, Y), edge(Y, Z).
 ~~~
 
-Hai quy tắc nói:
+The two rules say:
 
-1. Có cạnh trực tiếp X→Y thì Y đạt tới được từ X.
-2. Nếu X đạt tới Y và có cạnh Y→Z, thì X đạt tới Z.
+1. If there is a direct edge X→Y, then Y is reachable from X.
+2. If X reaches Y and there is an edge Y→Z, then X reaches Z.
 
-Với dữ liệu trên, có thể suy ra reachable(a,d). Hệ thực thi Datalog thích hợp tính **điểm cố định** của các quy tắc trên miền hữu hạn và những điều kiện ngữ nghĩa cụ thể.
+From the data above, `reachable(a,d)` is derivable. A suitable Datalog engine computes the **fixed point** of rules over a finite domain under specific semantic conditions.
 
-### 8.4. Bao đóng bắc cầu là gì?
+### 8.4. What Is Transitive Closure?
 
-Gọi \(E\subseteq V\times V\) là quan hệ cạnh có hướng. Quan hệ khả đạt theo **đường đi có ít nhất một cạnh** là bao đóng bắc cầu \(E^+\). Ta muốn quan hệ R nhỏ nhất thỏa:
+Let \(E\subseteq V\times V\) be a directed edge relation. Reachability along **paths of at least one edge** is the transitive closure \(E^+\). We want the smallest relation R satisfying:
 
 \[
 E\subseteq R,
 \]
 
-và:
+and:
 
 \[
 (x,y)\in R\land(y,z)\in E
 \implies (x,z)\in R.
 \]
 
-Các quy tắc Datalog mô tả tính chất ấy. Hệ thực thi có thể lặp áp dụng quy tắc tới khi không suy ra quan hệ mới, thay vì yêu cầu người viết tự lập trình mọi vòng lặp.
+Datalog rules describe that property. The execution engine repeatedly applies rules until no new facts are derived, rather than requiring authors to code every loop manually.
 
-Nếu yêu cầu khả đạt bao gồm đường đi dài **0 cạnh** từ một đỉnh tới chính nó, cần dùng bao đóng phản xạ–bắc cầu \(E^*\) hoặc thêm quy tắc tương ứng cho các đỉnh. Hai ngữ nghĩa **không giống nhau**.
+If reachability must include **zero-edge** paths from a vertex to itself, use the reflexive–transitive closure \(E^*\) or add corresponding vertex rules. The two semantics are **not identical**.
 
-### 8.5. Negation và giả định thế giới đóng
+### 8.5. Negation and the Closed-World Assumption
 
-Một số hệ logic dữ liệu sử dụng **closed-world assumption**: điều không suy ra được từ cơ sở tri thức có thể được coi là sai theo một quy ước cụ thể. Nhưng “không suy ra được” khác với “đã có bằng chứng phủ định” trong nhiều hệ logic khác.
+Some logic data systems use the **closed-world assumption**: what cannot be derived from the knowledge base may be treated as false under a specific convention. Yet "not derivable" differs from "proven false" in many other logics.
 
-Ví dụ, nếu không có fact enrolled(an,course_x), ta chưa thể khẳng định một sự thật ngoài đời rằng An chắc chắn không đăng ký môn X, trừ khi nguồn dữ liệu đã đầy đủ và quy tắc nghiệp vụ cho phép.
+For example, lacking the fact `enrolled(an,course_x)` does not prove in the real world that An never enrolled in course X, unless the data source is complete and business rules permit that assumption.
 
-Đặc biệt với **negation**, các chương trình Datalog có thể có giới hạn về phân tầng (stratification) hoặc lựa chọn ngữ nghĩa điểm cố định. Không nên tự áp logic hai giá trị thuần cho mọi bộ giải hay mọi nguồn dữ liệu thiếu thông tin.
+Especially with **negation**, Datalog programs may restrict stratification or choose specific fixed-point semantics. Do not blindly apply pure two-valued logic across every solver or incomplete dataset.
 
-### 8.6. Khi nào logic lập trình hữu ích?
+### 8.6. When Is Logic Programming Useful?
 
-- Quan hệ phụ thuộc giữa các gói phần mềm hoặc tác vụ.
-- Quy tắc quyền truy cập với cấu trúc đủ rõ.
-- Kiểm tra quan hệ giữa các thực thể.
-- Suy luận đường đi và quan hệ tổ tiên.
-- Phân tích chương trình, dữ liệu quy tắc và cơ sở tri thức.
+- Dependency graphs among software packages or tasks.
+- Access-control rules with clear structure.
+- Checking relationships among entities.
+- Inferring graph paths and ancestor relations.
+- Program analysis, rule datasets, and knowledge bases.
 
-Tuy vậy, nếu cần một hành động bên ngoài như gửi email, logic suy luận và thao tác **thực thi tác dụng phụ** nên được phân biệt rõ. Kết luận “cần gửi email” chưa đồng nghĩa email đã gửi thành công.
+However, when external actions like sending email are required, logical inference and **side-effect execution** must be clearly separated. Concluding "an email should be sent" does not mean the email was delivered.
 
-## 9. Lập trình ràng buộc: mô tả nghiệm phải thỏa điều kiện nào
+## 9. Constraint Programming: Describing Conditions Solutions Must Satisfy
 
-Trong **constraint programming**, người viết định nghĩa biến, miền giá trị và các ràng buộc. Một **solver** tìm nghiệm đáp ứng các điều kiện đó hoặc báo không tìm được nghiệm trong phạm vi hỗ trợ.
+In **constraint programming**, authors define variables, domains, and constraints. A **solver** finds solutions satisfying those conditions or reports none found within supported limits.
 
-### 9.1. Bài toán lập lịch ba bài kiểm tra
+### 9.1. Scheduling Three Exams
 
-Có ba môn A, B, C cần xếp vào các ca 1, 2, 3. Điều kiện:
+Three subjects A, B, C must be placed into slots 1, 2, 3. Conditions:
 
-- A và B không được trùng ca.
-- B và C không được trùng ca.
-- A phải diễn ra trước C.
+- A and B cannot share a slot.
+- B and C cannot share a slot.
+- A must occur before C.
 
-Đặc tả toán học:
+Mathematical specification:
 
 \[
 a,b,c\in\{1,2,3\},
@@ -721,13 +721,13 @@ a,b,c\in\{1,2,3\},
 a\ne b,\qquad b\ne c,\qquad a<c.
 \]
 
-Các biến và ràng buộc nói **kết quả hợp lệ phải như thế nào**, không chỉ rõ trình tự thử từng ca.
+Variables and constraints state **what a valid result looks like**, without prescribing the order to try slots.
 
-Một nghiệm là \(a=1,b=3,c=2\). Kiểm tra: A và B khác ca; B và C khác ca; 1 < 2. Đây **không phải nghiệm duy nhất**: chẳng hạn \(a=1,b=2,c=3\) cũng hợp lệ.
+One solution is \(a=1,b=3,c=2\). Check: A and B differ; B and C differ; 1 < 2. This is **not a unique solution**: e.g. \(a=1,b=2,c=3\) is also valid.
 
-### 9.2. Cách giải mệnh lệnh minh họa
+### 9.2. Illustrative Imperative Solution
 
-Nếu tự dùng brute force:
+Using brute force manually:
 
 ~~~python
 from itertools import product
@@ -744,67 +744,67 @@ assert (1, 3, 2) in solutions
 assert (1, 2, 3) in solutions
 ~~~
 
-Ở đây ta tự dùng phép sinh mọi bộ rồi lọc. Với nhiều biến, không gian tìm kiếm có thể tăng theo hàm mũ. Một solver có thể dùng **lan truyền ràng buộc**, **quay lui**, **branch-and-bound** hoặc các phương pháp khác để tránh một phần công việc. Nhưng solver vẫn phải chạy thuật toán, và không có bảo đảm mọi bài toán lớn đều giải nhanh.
+Here we manually generate all tuples and filter. With more variables, the search space grows exponentially. A solver can use **constraint propagation**, **backtracking**, **branch-and-bound**, or other techniques to prune work. Yet the solver still runs algorithms, and large problems are not guaranteed to solve quickly.
 
-### 9.3. SAT, SMT và tối ưu hóa
+### 9.3. SAT, SMT, and Optimization
 
-- **SAT:** Tìm cách gán biến Boolean sao cho một công thức logic mệnh đề là TRUE.
-- **SMT:** Bổ sung các lý thuyết như số nguyên, số thực, bit-vector hoặc mảng vào việc kiểm tra tính thỏa.
-- **CSP:** Ràng buộc trên biến có miền giá trị, ví dụ lịch, màu đồ thị, bố trí nguồn lực.
-- **Tối ưu hóa:** Tìm nghiệm hợp lệ đồng thời tối thiểu hóa hoặc tối đa hóa một hàm mục tiêu.
+- **SAT:** Find Boolean variable assignments making a propositional formula TRUE.
+- **SMT:** Adds theories like integers, reals, bit-vectors, or arrays to satisfiability checking.
+- **CSP:** Constraints over finite-domain variables, such as scheduling, graph coloring, resource allocation.
+- **Optimization:** Find a valid solution minimizing or maximizing an objective function.
 
-Ví dụ SAT:
+SAT example:
 
 \[
 (x\lor y)\land(\neg x\lor z).
 \]
 
-Người viết mô tả công thức; solver cố tìm bộ giá trị Boolean thỏa. Một cách gán \(x=\mathrm{TRUE}, y=\mathrm{FALSE}, z=\mathrm{TRUE}\) thỏa công thức.
+The author writes the formula; the solver seeks a satisfying Boolean assignment. \(x=\mathrm{TRUE}, y=\mathrm{FALSE}, z=\mathrm{TRUE}\) satisfies it.
 
-Nếu mục tiêu là **tối thiểu số ca thi** hoặc **tối ưu chi phí di chuyển**, chỉ phát biểu “không trùng” chưa đủ. Cần thêm **objective function**; nếu không, bất kỳ nghiệm thỏa đều có thể được chấp nhận.
+If the goal is **minimizing exam slots** or **optimizing travel cost**, stating "no conflicts" is insufficient. Add an **objective function**; otherwise any feasible solution may be returned.
 
-### 9.4. Không có nghiệm, timeout và chưa biết là ba trường hợp khác nhau
+### 9.4. Unsatisfiable, Timeout, and Unknown Are Three Distinct Cases
 
-Một bộ giải có thể trả:
+A solver can return:
 
 ~~~text
 SAT / FEASIBLE:
-  Có một nghiệm thỏa điều kiện.
+  A solution satisfying all conditions exists.
 
 UNSAT / INFEASIBLE:
-  Đã chứng minh không có nghiệm trong mô hình và phạm vi xử lý.
+  Proven no solution exists within the model and scope.
 
 UNKNOWN / TIMEOUT:
-  Chưa xác định được có nghiệm hay không dưới giới hạn thực thi.
+  Undetermined whether a solution exists under execution limits.
 ~~~
 
-Cách đặt tên và mức bảo đảm phụ thuộc solver. **Timeout không chứng minh vô nghiệm.** Đây là khác biệt quan trọng khi dùng hệ khai báo trong các quyết định thực tế.
+Naming and guarantees depend on the solver. **Timeout does not prove unsatisfiability.** This distinction matters greatly when using declarative solvers in real-world decisions.
 
-### 9.5. Điều cần giữ chính xác khi đặc tả ràng buộc
+### 9.5. Precision Needed When Specifying Constraints
 
-Nếu lập lịch thi, có thể còn cần:
+For exam scheduling, you may also need:
 
-- Mỗi môn có nhiều lớp với học viên trùng nhau.
-- Phòng có sức chứa giới hạn.
-- Giảng viên không thể coi thi hai nơi cùng lúc.
-- Một số ca không khả dụng.
-- Yêu cầu công bằng về khoảng nghỉ.
-- Thời gian di chuyển giữa cơ sở.
+- Courses having multiple sections with overlapping students.
+- Room seating capacities.
+- Proctors unable to supervise two rooms simultaneously.
+- Unavailable time slots.
+- Fairness regarding rest gaps.
+- Travel time between campuses.
 
-Một solver không biết những điều kiện chưa được ghi. **Hệ thống chỉ có thể tìm nghiệm tốt theo mô hình đã cung cấp**, không thể tự suy tất cả ràng buộc đời thực.
+A solver knows nothing about unstated conditions. **The system can only find good solutions for the model supplied**, not infer every real-world constraint automatically.
 
-## 10. Giao diện người dùng: mô tả UI theo trạng thái
+## 10. User Interfaces: Describing UI as a Function of State
 
-Trong phát triển giao diện, cách tiếp cận khai báo thường hỏi: “Với trạng thái hiện tại, giao diện **nên trông như thế nào**?” thay vì “hãy tìm một phần tử DOM, xóa nút A, thêm nút B, đổi màu C theo từng bước”.
+In UI development, declarative approaches ask: "Given the current state, what **should the UI look like**?" rather than "find DOM node X, remove button A, insert button B, change color C step by step."
 
-### 10.1. Mô tả HTML và CSS
+### 10.1. HTML and CSS Descriptions
 
-HTML mô tả cấu trúc nội dung; CSS mô tả các quy tắc trình bày:
+HTML describes content structure; CSS describes presentation rules:
 
 ~~~html
 <section class="course-card">
-  <h2>Nhập môn khoa học máy tính</h2>
-  <p>6 bài học đã hoàn thành</p>
+  <h2>Introduction to Computer Science</h2>
+  <p>6 lessons completed</p>
 </section>
 ~~~
 
@@ -820,39 +820,39 @@ HTML mô tả cấu trúc nội dung; CSS mô tả các quy tắc trình bày:
 }
 ~~~
 
-Người viết không cần mã hóa một danh sách lệnh vẽ pixel. **Trình duyệt** kết hợp DOM, quy tắc CSS, kích thước viewport và môi trường để tính style, layout, painting.
+Authors do not encode pixel-drawing commands. The **browser** combines DOM, CSS rules, viewport size, and environment to compute styles, layout, and painting.
 
-Tuy nhiên HTML/CSS không giải quyết tất cả hành vi ứng dụng: sự kiện người dùng, trạng thái bất đồng bộ và truy cập dữ liệu vẫn cần code thực thi.
+However, HTML/CSS do not cover all application behavior: user events, asynchronous state, and data access still require executable code.
 
-### 10.2. Giao diện theo state và render function
+### 10.2. State-Driven UI and Render Functions
 
-Ví dụ React minh họa:
+Illustrative React example:
 
 ~~~jsx
 function CourseStatus({ completed, total }) {
   if (completed === total) {
-    return <p>Đã hoàn thành khóa học</p>;
+    return <p>Course completed</p>;
   }
 
   return (
     <p>
-      Đã học {completed} trên {total} bài
+      Completed {completed} of {total} lessons
     </p>
   );
 }
 ~~~
 
-Thành phần mô tả **đầu ra UI tương ứng với props**, thay vì tự tìm một thẻ p và sửa textContent. Framework quản lý một phần quá trình cập nhật giao diện khi dữ liệu thay đổi.
+The component describes **UI output matching props**, rather than finding a `<p>` tag and mutating `textContent`. The framework handles part of updating the view when data changes.
 
-Tại mức khái niệm có thể viết:
+Conceptually:
 
 \[
 UI=render(State).
 \]
 
-Nếu render là phép tính thuần theo state, cùng state sẽ tạo mô tả UI tương tự. Điều này thuận lợi cho kiểm thử và suy luận về UI.
+If `render` is a pure calculation from state, identical state yields identical UI descriptions. This benefits testing and reasoning about UIs.
 
-### 10.3. Event handler vẫn có thể cập nhật trạng thái
+### 10.3. Event Handlers Still Update State
 
 ~~~jsx
 import { useState } from "react";
@@ -862,43 +862,43 @@ function Counter() {
 
   return (
     <button onClick={() => setCount(c => c + 1)}>
-      Số lượt nhấn: {count}
+      Clicks: {count}
     </button>
   );
 }
 ~~~
 
-Phần render mô tả nút bấm theo count, nhưng onClick **yêu cầu cập nhật state**. Phong cách khai báo không loại bỏ sự kiện và thao tác cập nhật; nó thay đổi cách tổ chức quan hệ giữa state và giao diện.
+Rendering describes the button from `count`, while `onClick` **requests a state update**. Declarative UI does not eliminate events or updates; it reorganizes the relationship between state and view.
 
-Không nên trực tiếp thay đổi DOM bên ngoài cơ chế quản lý của framework rồi mặc định framework luôn hiểu thay đổi ấy. Nếu một thành phần tự sửa DOM, nó cần tuân theo quy tắc lifecycle và tương tác của nền tảng.
+Do not directly mutate the DOM outside the framework's management and assume the framework tracks it automatically. If a component manipulates the DOM directly, it must obey the platform's lifecycle and integration rules.
 
-### 10.4. Tác dụng phụ trong UI cần đặt đúng nơi
+### 10.4. Side Effects in UI Belong in the Right Place
 
-Một UI có thể cần:
+A UI may need to:
 
-- Gọi API lấy danh sách môn.
-- Đăng ký listener.
-- Đọc kích thước thực tế của phần tử.
-- Khởi động hoặc dừng media.
-- Gửi sự kiện phân tích.
+- Call an API to fetch course lists.
+- Register listeners.
+- Measure rendered element dimensions.
+- Start or stop media playback.
+- Emit analytics events.
 
-Đây là các **tác dụng phụ hoặc tương tác môi trường**, không nên nhầm với mô tả giao diện thuần. Nhiều framework có cơ chế effect hoặc lifecycle để thực hiện công việc ấy. Cần hiểu chính sách chạy lại, cleanup và khả năng hủy request để tránh gửi lặp hoặc cập nhật state đã lỗi thời.
+These are **side effects or environment interactions**, not pure UI descriptions. Many frameworks provide effect or lifecycle hooks for this work. Understand re-run policies, cleanup, and request cancellation to avoid duplicate requests or updating with stale state.
 
-**Giao diện khai báo không bảo đảm không có race condition hay không có side effect.**
+**Declarative UI does not guarantee freedom from race conditions or side effects.**
 
-### 10.5. CSS cũng là một hệ quy tắc có ưu tiên
+### 10.5. CSS Is Also a Rule System with Priority
 
-CSS không đơn giản là một tập các câu “chỉ nói cái gì” độc lập hoàn toàn. Kết quả phụ thuộc **cascade, specificity, inheritance, source order và media queries**. Hai rule cùng tác động một thuộc tính có thể xung đột và hệ thống phải có cách phân giải.
+CSS is not merely a bag of completely independent "what" statements. Outcomes depend on **cascade, specificity, inheritance, source order, and media queries**. Conflicting rules targeting one property require resolution rules.
 
-Vì thế, học CSS khai báo vẫn phải hiểu một số quy tắc **thực thi và ưu tiên** để biết tại sao giao diện có kết quả cụ thể.
+Thus learning declarative CSS still requires understanding **execution and priority rules** to know why a layout renders as it does.
 
-## 11. Cấu hình trạng thái mong muốn và vòng lặp hòa giải
+## 11. Desired-State Configuration and Reconciliation Loops
 
-Một lĩnh vực khác sử dụng cách diễn đạt khai báo là **quản lý hạ tầng và hệ phân tán**. Người vận hành nêu **trạng thái mong muốn (desired state)**; một controller hoặc công cụ lập kế hoạch cố làm trạng thái thực tế tiến gần trạng thái ấy.
+Another area using declarative specifications is **infrastructure and distributed systems management**. Operators declare a **desired state**; a controller or planner tries to drive observed reality toward that state.
 
-### 11.1. Ví dụ Kubernetes
+### 11.1. Kubernetes Example
 
-Một tài liệu YAML mô tả một Deployment với ba replica:
+A YAML manifest describing a Deployment with three replicas:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -922,11 +922,11 @@ spec:
             - containerPort: 8080
 ~~~
 
-Tài liệu không liệt kê chi tiết “tạo container số 1 ở máy nào; tạo số 2 sau bao lâu; nếu máy chết thì chạy lệnh gì”. Nó nêu **ba replica mong muốn** cùng cấu hình container. Controller cố duy trì trạng thái tương ứng theo tài nguyên và chính sách của cluster.
+The manifest does not list "launch container 1 on node X; wait N seconds for container 2; run script Y if a machine dies." It declares **three desired replicas** with container specs. The controller strives to maintain the matching state per cluster resources and policies.
 
-Đây là ví dụ minh họa cú pháp; image nêu ở đây là tên ví dụ, không phải chỉ dẫn triển khai một artifact có thật.
+This is a syntactic illustration; the image name is an example placeholder, not instructions to deploy a real artifact.
 
-### 11.2. Reconciliation: so sánh mong muốn và thực tế
+### 11.2. Reconciliation: Comparing Desired and Observed State
 
 ~~~text
 Desired State:
@@ -936,71 +936,71 @@ Observed State:
   running replicas = 2
         |
         v
-Controller kiểm tra sai khác
+Controller checks diff
         |
         v
-Yêu cầu bổ sung một replica
+Requests creating one replica
         |
         v
-Theo dõi trạng thái mới
+Observes new state
         |
-        +------> lặp lại khi còn sai khác
+        +------> repeats while diff remains
 ~~~
 
-Vòng lặp này vẫn **có trình tự thực thi và tác dụng phụ**: tạo hoặc xóa tài nguyên là thay đổi thật. Phần khai báo nằm ở việc người dùng chủ yếu mô tả **trạng thái đích**, không phải mọi bước khôi phục.
+This loop still has **execution ordering and side effects**: creating or deleting resources produces real changes. The declarative aspect lies in users mainly specifying the **target state**, not every recovery step.
 
-### 11.3. Desired không bảo đảm achieved
+### 11.3. Desired Does Not Guarantee Achieved
 
-Khi yêu cầu ba replica, cluster có thể chỉ chạy được hai vì:
+When requesting three replicas, a cluster may run only two due to:
 
-- Không đủ CPU/RAM hoặc giới hạn quota.
-- Image không thể tải.
-- Chính sách phân quyền hoặc scheduler ngăn cấp tài nguyên.
-- Pod khởi động nhưng không đạt yêu cầu health.
-- Mạng hoặc hệ lưu trữ có sự cố.
+- Insufficient CPU/RAM or quota limits.
+- Image pull failures.
+- Permission or scheduler policies blocking placement.
+- Pods starting yet failing health checks.
+- Network or storage outages.
 
-Vì vậy phải phân biệt **desired state**, **observed state**, **ready state** và **healthy state**. Một tệp cấu hình khai báo hợp lệ không chứng minh hệ thống đã đạt mục tiêu vận hành.
+Therefore distinguish **desired state**, **observed state**, **ready state**, and **healthy state**. A valid declarative config file does not prove the system has achieved operational goals.
 
 ### 11.4. Infrastructure as Code
 
-Một số công cụ hạ tầng dùng cấu hình khai báo để mô tả tài nguyên và phụ thuộc; công cụ phân tích khác biệt và dự kiến thao tác tạo/sửa/xóa để đạt trạng thái mục tiêu.
+Infrastructure tools use declarative configs to describe resources and dependencies; the tool diffs current vs. target states and plans create/update/delete operations.
 
-Quy trình tư duy:
+Mental workflow:
 
 ~~~text
-Cấu hình được kiểm soát phiên bản
+Version-controlled configuration
         |
         v
-Kiểm tra cú pháp và chính sách
+Syntax and policy validation
         |
         v
-Tính kế hoạch thay đổi (plan)
+Compute change plan (plan)
         |
         v
-Xem xét rủi ro, quyền và chi phí
+Review risks, permissions, and costs
         |
         v
-Thực thi thay đổi khi được cho phép
+Apply changes when approved
         |
         v
-Theo dõi trạng thái thực, drift và lỗi
+Monitor actual state, drift, and errors
 ~~~
 
-Không nên “tự động apply” chỉ vì cấu hình trông đơn giản. Có thay đổi gây mất dữ liệu, tạo chi phí, đổi mạng hoặc làm gián đoạn dịch vụ; việc kiểm tra kế hoạch và chính sách vận hành là thiết yếu.
+Never "auto-apply" just because a config looks simple. Changes can destroy data, incur costs, alter networking, or cause outages; reviewing plans and operational policies is essential.
 
-### 11.5. Drift và giới hạn hòa giải
+### 11.5. Drift and Reconciliation Limits
 
-**Drift** xảy ra khi trạng thái thực khác trạng thái được mô tả/quản lý, ví dụ một người chỉnh tài nguyên trực tiếp bên ngoài quy trình. Công cụ có thể phát hiện một phần drift và đề xuất điều chỉnh.
+**Drift** occurs when actual state diverges from declared/managed state, e.g., someone edits a resource manually outside the workflow. Tools can detect some drift and propose remediation.
 
-Nhưng không phải mọi sai khác đều tự khôi phục được; một số tài nguyên không được quản lý, một số thay đổi không thể đảo ngược và một số điều kiện mạng khiến bộ điều khiển không có đủ quan sát. Khai báo desired state đòi **một cơ chế quan sát và thực thi có trách nhiệm**, không phải phép màu biến cấu hình thành hiện thực.
+Yet not every divergence auto-heals; unmanaged resources, irreversible changes, or network partitions can prevent controllers from observing or acting. Declaring desired state demands **responsible observation and execution mechanisms**, not magic turning configs into reality.
 
-## 12. Hệ thống build: khai báo quan hệ phụ thuộc
+## 12. Build Systems: Declaring Dependency Relationships
 
-Một công cụ build có thể nhận mô tả **đầu ra nào phụ thuộc đầu vào nào**. Công cụ từ đó quyết định thứ tự thực thi phù hợp, thay vì người viết tự ra lệnh đầy đủ cho từng bước trong mọi tình huống.
+A build tool can accept declarations of **which outputs depend on which inputs**. The tool then determines a valid execution order rather than making the author script every step manually in every scenario.
 
-### 12.1. Đồ thị phụ thuộc
+### 12.1. Dependency Graph
 
-Giả sử:
+Suppose:
 
 ~~~text
 source files
@@ -1019,9 +1019,9 @@ Compile UI     Compile tests
          Package
 ~~~
 
-Một tác vụ chỉ được chạy sau các tiền nhiệm mà nó phụ thuộc. Đó là một **đồ thị có hướng**; nếu là DAG, một thứ tự tô pô cho phép thực hiện hợp lệ. Các tác vụ độc lập có thể có cơ hội chạy song song.
+A task runs only after the prerequisites it depends on. This forms a **directed graph**; if it is a DAG, a topological order yields a valid execution sequence. Independent tasks can run in parallel.
 
-### 12.2. Makefile kết hợp khai báo và lệnh thực thi
+### 12.2. Makefiles Combine Declarations and Imperative Commands
 
 ~~~make
 app: main.o util.o
@@ -1034,27 +1034,27 @@ util.o: util.c util.h
 	cc -c util.c
 ~~~
 
-Các dòng dependency như **app: main.o util.o** diễn đạt quan hệ cần thiết trước khi tạo app. Nhưng các dòng lệnh với compiler là những thao tác **mệnh lệnh** để thực hiện công việc.
+Dependency lines like **`app: main.o util.o`** express required relationships before building `app`. Yet the compiler command lines are **imperative** actions carrying out the build.
 
-Makefile là ví dụ điển hình về một hệ lai: **khai báo phụ thuộc** nhưng **lệnh tạo từng artifact** có tính thủ tục. Điều đó hoàn toàn phù hợp, vì mức trừu tượng khai báo đã được chọn là quan hệ giữa các mục tiêu build.
+Makefiles illustrate a hybrid system: **declarative dependencies** paired with procedural **artifact-building commands**. This fits naturally because the declarative abstraction chosen is the dependency graph among build targets.
 
-### 12.3. Điều kiện để incremental build đúng
+### 12.3. Conditions for Correct Incremental Builds
 
-Nếu công cụ nhận ra đầu vào không đổi và đầu ra đã hiện hữu, nó có thể bỏ qua một tác vụ. Nhưng tính đúng phụ thuộc việc **khai báo đủ dependency** và cách công cụ xác định sự thay đổi (timestamp, content hash hoặc quy tắc khác).
+If the tool sees unchanged inputs and existing outputs, it can skip a task. Correctness relies on **declaring all dependencies** and how the tool detects changes (timestamps, content hashes, or other rules).
 
-Nếu một bước compile còn đọc tệp cấu hình ẩn không được khai báo, việc chỉ kiểm tra source file có thể bỏ sót thay đổi và tái sử dụng artifact cũ sai. **Mô tả khai báo phải đủ thông tin về phụ thuộc**, nếu không bộ thực thi không thể suy luận chính xác.
+If a compile step reads an undeclared hidden config file, checking only source files can miss changes and reuse stale artifacts incorrectly. **Declarative descriptions must provide complete dependency information** so the runner can reason accurately.
 
-### 12.4. Không phải mọi luồng công việc đều là DAG đơn giản
+### 12.4. Not Every Workflow Is a Simple DAG
 
-Một pipeline có vòng lặp, phản hồi bất đồng bộ hoặc điều kiện thay đổi trong khi chạy có thể cần mô hình phong phú hơn DAG tĩnh. Việc coi mọi hệ workflow là một đồ thị phụ thuộc đơn giản có thể làm thiếu ngữ nghĩa retries, timeout, bù trừ giao dịch và thứ tự sự kiện.
+Pipelines with loops, asynchronous feedback, or runtime-changing conditions may need richer models than static DAGs. Treating every workflow as a simple dependency graph can omit retry semantics, timeouts, transaction compensation, and event ordering.
 
-Khai báo quan hệ phụ thuộc rất hữu ích, nhưng phải chọn **mô hình đủ diễn đạt** cho bài toán.
+Declaring dependencies is powerful, yet the **model must be expressive enough** for the problem.
 
-## 13. Schema, luật dữ liệu và hợp đồng API
+## 13. Schemas, Data Rules, and API Contracts
 
-Một schema cơ sở dữ liệu hoặc một tài liệu mô tả API cũng có các yếu tố khai báo: nó nói **dữ liệu hợp lệ phải trông như thế nào**.
+A database schema or API specification also carries declarative elements: it states **what valid data must look like**.
 
-### 13.1. Ràng buộc cơ sở dữ liệu
+### 13.1. Database Constraints
 
 ~~~sql
 CREATE TABLE course_progress (
@@ -1069,13 +1069,13 @@ CREATE TABLE course_progress (
 );
 ~~~
 
-Các lệnh CHECK mô tả **bất biến nghiệp vụ** mà hàng dữ liệu phải thỏa, thay vì bắt mọi người viết logic kiểm tra rải rác trong nhiều điểm cập nhật.
+`CHECK` constraints state **business invariants** rows must satisfy, instead of scattering validation logic across every update site.
 
-Tuy nhiên ràng buộc trong SQL có thể có quy tắc xử lý NULL riêng; ở đây những cột tham gia CHECK đã là NOT NULL để tránh tình trạng điều kiện trở thành UNKNOWN do dữ liệu thiếu. Nếu còn quy tắc về khóa học bị hủy, quyền học viên và tổng bài từ bảng course, cần xác thực/thiết kế bổ sung.
+However, SQL constraints have specific NULL handling rules; here columns in `CHECK` are `NOT NULL` to avoid conditions evaluating to `UNKNOWN` on missing values. Rules involving cancelled courses, student permissions, and lesson totals from a `course` table need additional design/validation.
 
-### 13.2. Schema JSON và tính hợp lệ
+### 13.2. JSON Schema and Validity
 
-Một schema giản lược:
+A simplified schema:
 
 ~~~json
 {
@@ -1092,54 +1092,54 @@ Một schema giản lược:
 }
 ~~~
 
-Schema mô tả dạng object được chấp nhận, không ra lệnh theo từng bước để kiểm tra. Một thư viện validator có thể triển khai chiến lược kiểm tra khác nhau, nhưng phải thực thi ý nghĩa của schema.
+The schema describes acceptable object shapes without scripting step-by-step validation code. Different validator libraries may use different strategies, yet must enforce the schema's meaning.
 
-Lưu ý:
+Note:
 
-- **required** yêu cầu trường có mặt; **nullable** là điều kiện khác.
-- Mảng rỗng vẫn hợp lệ vì chưa đặt minItems.
-- Mảng có hai ID giống nhau vẫn có thể hợp lệ vì chưa có ràng buộc uniqueItems.
-- Một course_id đúng kiểu số chưa chắc tham chiếu khóa học thực sự tồn tại.
-- Một số ngữ nghĩa như “chỉ cho học viên đăng ký khóa đang mở” phải kiểm tra ở tầng nghiệp vụ hoặc dữ liệu liên quan.
+- **required** demands field presence; **nullable** is a separate condition.
+- An empty array is valid because `minItems` is not set.
+- Duplicate IDs in the array are allowed because `uniqueItems` is absent.
+- A valid integer `course_id` does not guarantee the course actually exists.
+- Rules like "only enroll in open courses" must be verified in business logic or against related data.
 
-### 13.3. Khai báo không phải đảm bảo phân quyền
+### 13.3. Declarations Do Not Guarantee Authorization
 
-Khai báo kiểu và schema có thể ngăn dữ liệu sai dạng, nhưng không tự xác định **người gọi có quyền thực hiện thao tác không**. Cần xác thực danh tính, quyền truy cập theo tài nguyên, giới hạn tần suất và các quy tắc bảo mật.
+Type and schema declarations reject malformed data, yet do not determine **whether the caller has permission to perform the operation**. Authentication, resource-level authorization, rate limiting, and security policies are still required.
 
-Ví dụ, một object cập nhật điểm đúng schema vẫn không được phép ghi vào DB nếu người gọi không phải người có thẩm quyền. Một chương trình khai báo an toàn cần có **ràng buộc đúng và cơ chế thực thi chính sách**.
+For example, a schema-valid score update must still be rejected if the caller lacks authority to write to the DB. A secure declarative system requires both **accurate constraints and policy enforcement**.
 
-### 13.4. Contract và implementation là hai tầng
+### 13.4. Contract and Implementation Are Two Layers
 
-Có thể diễn đạt:
+One can state:
 
 ~~~text
 Contract:
-  Input: danh sách điểm đã xác thực
-  Output: trung bình của các điểm có giá trị
-  Missing: không biến thành 0
-  Empty: trả None nếu không có điểm hợp lệ
+  Input: validated list of scores
+  Output: average of present scores
+  Missing: do not turn into 0
+  Empty: return None if no valid scores
 
 Implementation:
-  Kiểm tra input
-  Lọc các giá trị None
-  Cộng và chia theo quy tắc số học
+  Validate input
+  Filter out None values
+  Sum and divide per arithmetic rules
 ~~~
 
-Contract mô tả **điều kiện cần giữ**; implementation mô tả **cách tính thực sự**. Hai phần bổ trợ nhau. Một đặc tả rõ ràng không tự sinh chương trình hoàn chỉnh trong mọi trường hợp, nhưng nó cung cấp tiêu chuẩn để kiểm chứng chương trình.
+The contract states **conditions that must hold**; the implementation states **how to compute it**. Both complement each other. A clear specification does not magically generate complete programs in all cases, yet it establishes the standard against which programs are verified.
 
-## 14. Tính đúng: đặc tả đúng và hiện thực đúng là hai yêu cầu
+## 14. Correctness: Sound Specification and Sound Implementation Are Two Requirements
 
-Lập trình khai báo khuyến khích viết ra **điều kiện đầu ra phải thỏa**, nhưng không tự đảm bảo đặc tả đã phản ánh đúng bài toán. Nếu mô tả mục tiêu sai, bộ giải có thể thực thi hoàn hảo một mục tiêu sai.
+Declarative programming encourages stating **required output conditions**, yet does not ensure the specification reflects the real problem. If the stated goal is wrong, a solver will faithfully execute the wrong goal.
 
-### 14.1. Tiền điều kiện và hậu điều kiện
+### 14.1. Preconditions and Postconditions
 
-Cho một phép tính nhận n số nguyên và trả phần tử lớn nhất. Một đặc tả cần làm rõ miền đầu vào:
+Given an operation taking n integers and returning the maximum element, a specification must clarify the input domain:
 
 \[
 n\geq1,\qquad A=(a_1,\ldots,a_n).
 \]
 
-Kết quả m phải thỏa:
+Output m must satisfy:
 
 \[
 m\in A
@@ -1147,40 +1147,40 @@ m\in A
 \forall x\in A,\ x\leq m.
 \]
 
-Đây là mô tả **cái gì đúng** về kết quả. Một cách hiện thực có thể dùng vòng lặp duy trì max; cách khác dùng hàm max của thư viện; trong hệ khác có thể dùng phép tổng hợp.
+This describes **what is true** about the result. One implementation might loop tracking `max`; another calls a library `max`; another uses aggregation.
 
-Với A rỗng, điều kiện \(m\in A\) không thể thỏa. Đặc tả phải quyết định trả lỗi, một giá trị Option/None hoặc có một quy ước riêng; không được âm thầm lấy 0 làm max nếu 0 có thể không thuộc dữ liệu.
+For empty A, \(m\in A\) cannot hold. The spec must decide whether to raise an error, return Option/None, or follow another rule; never silently return 0 if 0 might not be in the data.
 
-### 14.2. Suy luận từ đặc tả đến thuật toán
+### 14.2. Reasoning from Specification to Algorithm
 
-Một vòng lặp mệnh lệnh tìm max có thể được chứng minh bằng bất biến:
+An imperative loop finding max can be proved via the invariant:
 
 \[
 m_k=\max(a_1,\ldots,a_k).
 \]
 
-Khởi tạo m1=a1; mỗi bước đặt \(m_{k+1}=\max(m_k,a_{k+1})\); kết thúc với mn thỏa hậu điều kiện.
+Initialize `m1 = a1`; each step sets \(m_{k+1}=\max(m_k,a_{k+1})\); upon termination `mn` satisfies the postcondition.
 
-Nếu dùng một biểu thức khai báo như max(A), việc kiểm chứng có thể chuyển sang **hợp đồng của thư viện**: max nhận miền đầu vào nào, xử lý thứ tự, NaN hoặc kiểu so sánh ra sao? Cách viết ngắn hơn không loại bỏ nhu cầu hiểu hợp đồng.
+When using a declarative expression like `max(A)`, verification shifts to the **library's contract**: what input domain does `max` accept, how does it handle ordering, NaNs, or comparison types? Shorter syntax does not remove the need to understand contracts.
 
-### 14.3. Tương đương về kết quả khác tương đương quan sát
+### 14.3. Result Equivalence Differs from Observational Equivalence
 
-Hai chương trình có thể trả cùng danh sách kết quả nhưng khác:
+Two programs can return identical lists yet differ in:
 
-- Thứ tự phần tử.
-- Số lần thực thi callback và log.
-- Thời điểm gửi HTTP request.
-- Khả năng thất bại và thời gian hoàn tất.
-- Trạng thái DB bị ghi.
-- Tài nguyên bị cấp phát hoặc giải phóng.
+- Element order.
+- Callback and logging invocations.
+- Timing of HTTP requests.
+- Failure modes and completion times.
+- Persisted DB state.
+- Allocated or released resources.
 
-Khi thay một vòng lặp bằng map/filter, hoặc thay một truy vấn bằng truy vấn tối ưu hóa khác, phải hỏi **loại tương đương nào** đang được yêu cầu.
+When replacing a loop with `map`/`filter`, or replacing one query with an optimized equivalent, ask **what kind of equivalence** is required.
 
-Nếu kết quả được xem là tập hợp, thứ tự có thể không quan trọng; nếu đó là một log hoặc một bảng được hiển thị, thứ tự lại có thể là một phần của hợp đồng.
+If output is a set, order may not matter; if it is a log or displayed table, order may be part of the contract.
 
-### 14.4. Kết quả cần có có thể là một quan hệ, không chỉ một giá trị
+### 14.4. Desired Results Can Be Relations, Not Just Single Values
 
-Trong bài toán quy tắc truy cập, người viết có thể nêu:
+In access-control rules, one might state:
 
 \[
 Allowed(u,r)\iff
@@ -1188,13 +1188,13 @@ Role(u)=Instructor
 \land Owns(u,r).
 \]
 
-Điều kiện nói người dùng u chỉ có quyền với tài nguyên r nếu có vai trò Instructor và sở hữu r theo quy tắc minh họa. Nhưng ứng dụng thực tế có thể có nhiều chính sách cấp quyền khác; cần mô hình hóa chính xác trường hợp quản trị viên, nhóm lớp và quyền bị thu hồi.
+This states user u has access to resource r iff u has role `Instructor` and owns r per the illustrative rule. Real applications may have richer policies requiring models for admins, class groups, and revoked permissions.
 
-Một hệ logic trả TRUE cho Allowed không tự **ngăn truy cập trái phép** nếu endpoint không kiểm tra kết quả đó trước thao tác ghi. Đặc tả và nơi **thực thi chính sách** đều quan trọng.
+A logic engine returning `TRUE` for `Allowed` does not **block unauthorized writes** if an endpoint skips checking that result before writing. Both the specification and **policy enforcement point** matter.
 
-### 14.5. Kiểm thử thuộc tính giúp xác minh đặc tả
+### 14.5. Property Testing Helps Verify Specifications
 
-Một đặc tả khai báo có thể được dùng để sinh các **thuộc tính kiểm thử**. Với hàm lọc số chẵn:
+A declarative spec can generate **test properties**. For filtering even numbers:
 
 ~~~python
 def even_numbers(values: list[int]) -> list[int]:
@@ -1208,82 +1208,82 @@ assert all(x % 2 == 0 for x in result)
 assert result == [4, 4, 10]
 ~~~
 
-Thuộc tính all chỉ khẳng định mọi kết quả đều chẵn, chưa đủ chứng minh **không bỏ sót** số chẵn hoặc **không thêm** số không xuất hiện. Cần thêm điều kiện bảo toàn thứ tự và số lần xuất hiện theo đặc tả. Đây là minh họa vì sao một vài điều kiện đúng chưa nhất thiết tạo **đặc tả đầy đủ**.
+`all` checks only that every output is even; it does not prove **no even numbers were dropped** or **no extra numbers were added**. Order and multiplicity preservation per spec must also be checked. This illustrates why a few true conditions do not automatically make a **complete specification**.
 
-## 15. Hiệu năng, độ phức tạp và giới hạn tối ưu hóa tự động
+## 15. Performance, Complexity, and Limits of Automatic Optimization
 
-Mô tả kết quả ở mức cao có thể giúp hệ thực thi chọn chiến lược tốt, nhưng không có mệnh đề tổng quát “khai báo nhanh hơn mệnh lệnh” hoặc ngược lại.
+High-level result descriptions help engines choose good strategies, yet there is no universal rule that "declarative is faster than imperative" or vice versa.
 
-### 15.1. Cùng kết quả, nhiều kế hoạch
+### 15.1. Same Result, Multiple Plans
 
-Để tìm các đỉnh đạt tới được từ A trong đồ thị:
+To find vertices reachable from A in a graph:
 
 ~~~text
-Kết quả cần có:
-  R = các đỉnh v có một đường đi từ A tới v.
+Desired result:
+  R = vertices v with a path from A to v.
 ~~~
 
-Cách thực thi có thể là:
+Execution options include:
 
-- BFS với danh sách kề: \(O(V+E)\) cho việc duyệt toàn đồ thị.
-- DFS với danh sách kề: \(O(V+E)\).
-- BFS dựa trên ma trận kề đầy đủ: \(O(V^2)\) trong trường hợp xấu.
-- Một hệ quy tắc Datalog tính bao đóng bắc cầu bằng nhiều vòng suy diễn.
-- Một hệ có chỉ mục reachability đã xây dựng trước.
+- BFS with adjacency lists: \(O(V+E)\) for full traversal.
+- DFS with adjacency lists: \(O(V+E)\).
+- BFS on a dense adjacency matrix: \(O(V^2)\) worst case.
+- Datalog rule engine computing transitive closure across derivation rounds.
+- A prebuilt reachability index.
 
-Các cách có thể trả cùng **tập đỉnh** nhưng có chi phí khởi tạo, bộ nhớ và khả năng cập nhật khác nhau. Bản thân công thức logic về khả đạt **không ấn định Big-O của bộ giải**.
+Each returns the same **vertex set** yet has different initialization costs, memory usage, and update characteristics. The logical reachability formula itself **does not fix the solver's Big-O**.
 
-### 15.2. Độ phức tạp của biểu thức khai báo tùy primitive
+### 15.2. Complexity of Declarative Expressions Depends on Primitives
 
 ~~~python
 result = sorted(x for x in values if predicate(x))
 ~~~
 
-Phân tích thông thường:
+Standard analysis:
 
-- Quét n phần tử và kiểm tra predicate(x): \(O(n\cdot C_P)\) nếu mỗi lần kiểm tra tốn \(C_P\) tương ứng.
-- Nếu k phần tử được chọn, sắp xếp thường có chi phí \(O(k\log k)\) so sánh trong mô hình sắp xếp dựa trên so sánh.
-- Bộ nhớ đầu ra cần chứa k phần tử, cùng chi phí bổ sung tùy cách triển khai.
+- Scanning n items and evaluating `predicate(x)`: \(O(n\cdot C_P)\) where each predicate check costs \(C_P\).
+- If k items are selected, comparison-based sorting typically costs \(O(k\log k)\) comparisons.
+- Output memory holds k items, plus implementation-dependent overhead.
 
-Nếu predicate gọi DB hoặc xử lý chuỗi rất dài, **không thể** mặc định \(C_P=O(1)\). Nếu key sắp xếp là một phép tính đắt, cũng cần cộng chi phí tạo khóa theo API được sử dụng.
+If `predicate` hits a DB or processes huge strings, you **cannot** assume \(C_P=O(1)\). If sort keys involve expensive computation, key-extraction costs per API semantics must also be included.
 
-Vì vậy code ngắn không tự đồng nghĩa chi phí thấp.
+Thus short code does not imply low cost.
 
-### 15.3. Những trường hợp khai báo dễ chậm
+### 15.3. Common Declarative Performance Traps
 
-- **N+1 queries:** Một vòng lặp ở tầng ứng dụng phát thêm một truy vấn DB cho mỗi hàng thay vì JOIN hoặc batch.
-- **Tổng hợp toàn bộ dữ liệu:** COUNT hoặc ORDER BY trên tập rất lớn khi chỉ cần một tập con.
-- **Suy diễn logic đệ quy:** Không có giới hạn miền hoặc chiến lược đánh giá phù hợp.
-- **Tối ưu hóa tổ hợp:** Số nghiệm có thể tăng rất nhanh theo số biến.
-- **UI cập nhật quá nhiều:** Một thay đổi trạng thái khiến nhiều phần tử phải tính lại.
-- **Reconciliation liên tục:** Cấu hình không ổn định hoặc controller liên tục cố đạt trạng thái không thể đạt.
+- **N+1 queries:** An application loop fires one DB query per row instead of a JOIN or batch query.
+- **Full-dataset aggregations:** `COUNT` or `ORDER BY` over huge sets when only a subset is needed.
+- **Recursive logic deduction:** Missing domain bounds or suitable evaluation strategies.
+- **Combinatorial optimization:** Solution spaces exploding rapidly in variable count.
+- **Excessive UI re-renders:** One state change triggers recalculating too many elements.
+- **Thrashing reconciliation:** Unstable configs or controllers continuously trying to reach an unreachable state.
 
-Giải pháp thường không phải “bỏ khai báo”, mà là **thu hẹp đặc tả, thêm điều kiện dữ liệu, tối ưu cấu trúc, đo kế hoạch hoặc thay chiến lược**.
+The fix is usually not "abandon declarative style," but **narrowing specifications, adding data constraints, optimizing structures, profiling plans, or switching strategies**.
 
-### 15.4. Kết quả nhanh chưa chắc đủ
+### 15.4. Correct Results Are Not Enough If Too Slow
 
-Một truy vấn trả đúng nhưng mất 15 giây có thể không đáp ứng SLA 200 ms. Một solver trả nghiệm tối ưu nhưng dùng hết RAM chưa chắc thích hợp sản xuất. Một controller giữ desired state nhưng liên tục xóa và tạo tài nguyên có thể làm gián đoạn hệ thống.
+A query returning the right answer in 15 seconds misses a 200 ms SLA. A solver finding the optimal schedule while exhausting RAM is unusable in production. A controller enforcing desired state by constantly deleting and recreating resources disrupts service.
 
-**Yêu cầu phi chức năng** như độ trễ đuôi, thông lượng, dung lượng bộ nhớ, độ tin cậy và bảo mật phải được kiểm tra ngoài đặc tả kết quả logic.
+**Non-functional requirements** like tail latency, throughput, memory budgets, reliability, and security must be verified alongside logical result specs.
 
-### 15.5. Khi cần can thiệp kế hoạch thực thi
+### 15.5. When Execution Plans Need Tuning
 
-Một nền tảng khai báo có thể cho phép:
+Declarative platforms often allow:
 
-- Thêm chỉ mục hoặc thống kê.
-- Cấu hình phân vùng và mức song song.
-- Thay đổi chiến lược lưu trữ.
-- Giới hạn thời gian solver.
-- Đặt độ ưu tiên tác vụ.
-- Chỉ rõ yêu cầu caching và batching.
+- Adding indexes or statistics.
+- Configuring partitioning and parallelism.
+- Changing storage strategies.
+- Setting solver timeouts.
+- Assigning task priorities.
+- Specifying caching and batching.
 
-Những công cụ này **bổ sung quyền điều khiển** mà không nhất thiết phá mô hình khai báo. Nhưng các tùy chọn quá phụ thuộc thực thi có thể làm chương trình khó di chuyển giữa các nền tảng.
+These tools **add control** without breaking the declarative model. Yet overly engine-specific hints can hinder portability across platforms.
 
-## 16. Tác dụng phụ, thứ tự và tính tất định
+## 16. Side Effects, Ordering, and Determinism
 
-Lập trình khai báo thường diễn đạt **quan hệ giữa dữ liệu**. Khi chương trình phải ghi DB, gửi thông điệp, đọc đồng hồ hoặc phản ứng với người dùng, tác dụng phụ cần có hợp đồng riêng.
+Declarative programming usually describes **relationships among data**. When programs write to DBs, emit messages, read clocks, or interact with users, side effects require dedicated contracts.
 
-### 16.1. Cùng kết quả chưa chắc cùng vết thực thi
+### 16.1. Same Result Does Not Mean Same Execution Trace
 
 ~~~python
 events = []
@@ -1298,193 +1298,193 @@ assert result == [2, 4, 6]
 assert events == [1, 2, 3]
 ~~~
 
-Nếu một hệ tối ưu hóa giả định callback thuần, nó có thể muốn hoãn hoặc chia việc; nhưng callback emit tạo tác dụng phụ có thứ tự. Một framework muốn an toàn phải có **quy tắc về thực thi callback có tác dụng phụ**. Không được tự dựa trên một thứ tự xử lý nếu hợp đồng không bảo đảm.
+If an optimizer assumed callbacks were pure, it might defer or split work; yet `emit` causes ordered side effects. Safe frameworks must specify **rules for side-effecting callbacks**. Never rely on an execution order unless the contract guarantees it.
 
-### 16.2. Query thuần và thao tác ghi có tính chất khác
+### 16.2. Pure Queries and Writes Have Different Properties
 
-Một SELECT ở điều kiện dữ liệu cố định có thể được xem là phép tính tạo kết quả từ snapshot dữ liệu. Nhưng UPDATE thay đổi bảng; gửi một email hoặc thu tiền càng không thể coi là phép tính thuần theo giá trị trả về.
+A `SELECT` against fixed data can be viewed as computing a result from a data snapshot. `UPDATE`, however, mutates tables; sending an email or charging money certainly cannot be viewed as pure value computation.
 
-Đặc tả tác dụng phụ nên nêu:
+Side-effect specifications should state:
 
-- Trạng thái nào được thay đổi?
-- Khi nào được xem là thành công?
-- Nếu gặp lỗi giữa chừng, có rollback không?
-- Nếu gọi lại, có gây tác dụng trùng không?
-- Những tác dụng nào phải có thứ tự trước–sau?
+- Which state is modified?
+- When is it considered successful?
+- On partial failure, is there a rollback?
+- On retry, can duplicate effects occur?
+- Which effects must be strictly ordered?
 
-Khai báo rằng “đơn phải ở trạng thái PAID” không đồng nghĩa chỉ cần gửi lệnh ghi PAID một lần rồi bỏ qua mọi trường hợp thất bại.
+Declaring "an order must be PAID" does not mean firing a single `PAID` write and ignoring failure modes.
 
-### 16.3. Tính idempotent phụ thuộc phạm vi quan sát
+### 16.3. Idempotency Depends on Observation Scope
 
-Một thao tác đặt thuộc tính published=true có thể idempotent ở cấp giá trị cuối của cột; gọi hai lần vẫn published=true. Nhưng nếu mỗi lần gọi còn **gửi email**, có thể tạo hai thông báo trùng.
+Setting `published=true` can be idempotent on the column's final value: calling twice leaves `published=true`. Yet if each call also **sends an email**, it sends two duplicate emails.
 
-Vì thế:
+Therefore:
 
 \[
 F(F(s))=F(s)
 \]
 
-chỉ có ý nghĩa sau khi xác định **F và trạng thái s bao gồm những tác dụng nào**. Trong hệ mạng, cần chính sách idempotency key, deduplication, điều kiện phiên bản hoặc giao dịch tùy yêu cầu.
+is meaningful only after defining **what effects F and state s include**. Over networks, idempotency keys, deduplication, version checks, or transactions are needed as required.
 
-### 16.4. Đồng thời và tính nhất quán
+### 16.4. Concurrency and Consistency
 
-Một hệ điều phối khai báo có thể chạy nhiều tác vụ độc lập song song. Nhưng nếu hai tác vụ cùng cập nhật một bản ghi, có thể xảy ra race condition hoặc lost update.
+A declarative orchestrator may run independent tasks in parallel. Yet if two tasks update the same record, race conditions or lost updates occur.
 
-Ví dụ hai yêu cầu cùng đọc tồn kho 10, mỗi yêu cầu giảm 3 rồi ghi 7. Kết quả cuối có thể là 7 dù hai đơn đều thành công, trong khi sau hai giao dịch thật sự thành công thì tồn kho cần là 4.
+For instance, two requests read stock 10, each subtracts 3, and both write 7. The final value is 7 even though both orders succeeded, whereas after two truly successful transactions stock should be 4.
 
-Một hàm thuần tính ra 7 từ 10 và 3 vẫn có thể **đúng riêng lẻ**. Vấn đề nằm ở bước **đọc–sửa–ghi có cạnh tranh**. Cần giao dịch, cập nhật có điều kiện hoặc cơ chế nhất quán phù hợp.
+A pure function computing 7 from 10 and 3 is **individually right**. The bug lies in the **racing read–modify–write**. Transactions, conditional updates, or suitable consistency mechanisms are needed.
 
-### 16.5. Tính tái lập cần đủ thông tin đầu vào
+### 16.5. Reproducibility Requires Complete Inputs
 
-Nếu pipeline phụ thuộc:
+If a pipeline depends on:
 
-- Giờ hiện tại.
-- Một cơ sở dữ liệu đang thay đổi.
-- Nguồn ngẫu nhiên.
-- Thứ tự hàng không được cam kết.
-- Phiên bản thư viện hoặc cấu hình môi trường.
+- Current wall-clock time.
+- A changing database.
+- A random source.
+- Uncommitted row ordering.
+- Library versions or environment config.
 
-thì cùng “một truy vấn hoặc biểu thức” có thể cho kết quả khác. Để tái lập, cần **snapshot/version đầu vào**, seed và quy tắc số học, thứ tự/tiêu chí gỡ hòa hoặc một hợp đồng nhất quán đủ rõ.
+then "the same query or expression" can yield different outputs. Reproducibility requires **input snapshots/versions**, seeds and arithmetic rules, deterministic tie-breakers, or clear consistency contracts.
 
-## 17. Đọc lỗi và quan sát hệ thống khai báo
+## 17. Debugging and Observing Declarative Systems
 
-Một khó khăn khi dùng tầng khai báo là **mã nguồn mô tả mục tiêu** còn hành vi chi tiết nằm trong framework hoặc bộ giải. Khi kết quả sai/chậm, cần biết nên quan sát tầng nào.
+One challenge with declarative layers is that **source code states the goal** while detailed execution lives inside frameworks or solvers. When outputs are wrong or slow, we need to know which layer to inspect.
 
-### 17.1. Năm lớp câu hỏi khi debug
+### 17.1. Five Layers of Debugging Questions
 
 ~~~text
 1. Business intent:
-   Mục tiêu có được mô tả chính xác chưa?
+   Is the goal specified accurately?
         |
         v
 2. Declarative specification:
-   Query/rule/schema/desired state có đúng không?
+   Are the query/rules/schema/desired state right?
         |
         v
 3. Execution strategy:
-   Plan, optimizer, solver, scheduler chọn gì?
+   What did the plan, optimizer, solver, or scheduler choose?
         |
         v
 4. Runtime environment:
-   Dữ liệu, tài nguyên, mạng, quyền, cấu hình ra sao?
+   What are the data, resources, network, permissions, and configs?
         |
         v
 5. Observable outcome:
-   Kết quả, log, độ trễ, trạng thái cuối là gì?
+   What are the outputs, logs, latencies, and final state?
 ~~~
 
-Chỉ thấy câu SQL trông “đúng” không chứng minh bảng đầu vào đúng; chỉ thấy YAML valid không chứng minh pod chạy; chỉ thấy component render đẹp không chứng minh backend đã lưu dữ liệu thành công.
+Seeing "clean" SQL does not prove input tables are clean; seeing valid YAML does not prove pods run; seeing a nice UI component render does not prove the backend saved data.
 
-### 17.2. SQL: kiểm tra kế hoạch và dữ liệu đầu vào
+### 17.2. SQL: Inspect Plans and Input Data
 
-Khi kết quả thiếu hàng:
+When rows are missing:
 
-- Kiểm tra điều kiện JOIN.
-- Kiểm tra WHERE có vô tình loại NULL hoặc hàng LEFT JOIN không khớp không.
-- Kiểm tra COUNT(*) và COUNT(column) có bị nhầm.
-- Kiểm tra DISTINCT có gộp trùng một cách không mong muốn.
-- Kiểm tra ORDER BY nếu thứ tự là yêu cầu.
+- Check `JOIN` conditions.
+- Check whether `WHERE` accidentally drops NULLs or unmatched `LEFT JOIN` rows.
+- Check whether `COUNT(*)` and `COUNT(column)` were confused.
+- Check whether `DISTINCT` collapsed rows unintentionally.
+- Check `ORDER BY` if order is required.
 
-Khi quá chậm: xem EXPLAIN, index, số hàng dự kiến/thực, thông số I/O và thống kê. **Không tự sửa truy vấn chỉ để tăng tốc nếu thay đổi ngữ nghĩa kết quả**.
+When too slow: inspect `EXPLAIN`, indexes, estimated vs. actual rows, I/O metrics, and statistics. **Never rewrite a query just for speed if it alters result semantics.**
 
-### 17.3. Solver: xem trạng thái và ràng buộc
+### 17.3. Solvers: Inspect Status and Constraints
 
-Nếu solver báo vô nghiệm, có thể một số ràng buộc đang mâu thuẫn. Một số công cụ hỗ trợ **unsat core** hoặc chẩn đoán ràng buộc liên quan. Nếu solver timeout, cần phân biệt “chưa giải được” với “không tồn tại nghiệm”.
+If a solver reports unsatisfiable, constraints may conflict. Some tools support **unsat cores** or constraint diagnostics. If a solver times out, distinguish "not yet solved" from "proven no solution exists."
 
-Nếu kết quả thỏa ràng buộc nhưng không phù hợp kỳ vọng, kiểm tra **mục tiêu nào chưa được khai báo** và ràng buộc nào cho phép nhiều nghiệm.
+If output satisfies constraints yet surprises users, check **which objectives were left unstated** and which constraints permit multiple solutions.
 
-### 17.4. UI: quan sát props, state, effects
+### 17.4. UI: Observe Props, State, and Effects
 
-Nếu giao diện cũ không cập nhật:
+If stale UI fails to update:
 
-- State thực tế có đổi chưa?
-- Thành phần có nhận props mới không?
-- Dữ liệu có bị mutate tại chỗ làm framework không phát hiện theo quy tắc của nó không?
-- Request bất đồng bộ có trả kết quả cũ sau kết quả mới không?
-- Effect có bị chạy lại hoặc thiếu cleanup không?
+- Did state actually change?
+- Did the component receive new props?
+- Was data mutated in place so the framework missed the change per its rules?
+- Did an older async request return after a newer one?
+- Did an effect re-run unexpectedly or miss cleanup?
 
-Phải quan sát cả **trạng thái ứng dụng** và **tác dụng phụ**, không chỉ phần giao diện được mô tả.
+Observe both **application state** and **side effects**, not just the declarative view markup.
 
-### 17.5. IaC: plan và observed state
+### 17.5. IaC: Plans and Observed State
 
-Nếu Deployment mong muốn ba replica nhưng chỉ có một ready, cần kiểm tra:
+If a Deployment requests three replicas yet only one is ready, check:
 
-- Desired replicas có được áp dụng tới đúng resource không?
-- Controller có nhìn thấy tài nguyên không?
-- Scheduler có đủ tài nguyên không?
-- Pod đã chạy nhưng chưa ready hay đang lỗi image?
-- Các chính sách quyền, mạng, storage có ngăn hoạt động không?
+- Were desired replicas applied to the right resource?
+- Does the controller see the resource?
+- Does the scheduler have enough capacity?
+- Are pods running unready or failing image pulls?
+- Are permissions, networking, or storage policies blocking operation?
 
-Một tệp hợp lệ cú pháp chỉ trả lời tầng đầu; trạng thái thực tế cần **telemetry, logs, events và status** tương ứng.
+Syntactically valid manifests answer only the first layer; real state requires inspecting **telemetry, logs, events, and status**.
 
-## 18. Khi nào chọn phong cách khai báo, mệnh lệnh hoặc kết hợp?
+## 18. When to Choose Declarative, Imperative, or Hybrid?
 
-### 18.1. Những tình huống thiên về khai báo
+### 18.1. Scenarios Favoring Declarative Style
 
-**Truy vấn dữ liệu:** Cần nêu tập kết quả, phép JOIN, lọc và tổng hợp mà nền tảng DB có thể tối ưu.
+**Data querying:** Specifying result sets, joins, filters, and aggregations that a DB engine can optimize.
 
-**Quy tắc/ràng buộc:** Cần mô tả các điều kiện thỏa, khi thuật toán tìm nghiệm phức tạp và có solver thích hợp.
+**Rules/constraints:** Describing satisfaction conditions when search is complex and a suitable solver exists.
 
-**UI theo trạng thái:** Muốn nêu kết quả render cho trạng thái hiện hành, tránh tự quản lý quá nhiều thao tác DOM.
+**State-driven UI:** Expressing rendered output as a function of current state instead of manual DOM edits.
 
-**Hạ tầng desired state:** Muốn mô tả trạng thái cần duy trì và cho phép một controller hòa giải theo thời gian.
+**Desired-state infrastructure:** Describing target state and letting controllers reconcile over time.
 
-**Build dependency:** Muốn công cụ tự xác định thứ tự và tránh chạy lại những tác vụ không cần thiết.
+**Build dependencies:** Letting tools infer task order and skip unnecessary rebuilds.
 
-**Pipeline dữ liệu:** Muốn mô tả các phép lọc, biến đổi, tổng hợp độc lập với chi tiết quản lý vòng lặp.
+**Data pipelines:** Expressing filters, transforms, and aggregations independently of loop mechanics.
 
-### 18.2. Những tình huống vẫn cần kiểm soát mệnh lệnh chi tiết
+### 18.2. Scenarios Still Requiring Detailed Imperative Control
 
-- Driver phần cứng, thuật toán thời gian thực hoặc xử lý I/O với giới hạn chặt.
-- Phép biến đổi có thứ tự tác dụng phụ bắt buộc.
-- Thuật toán chuyên dụng mà ngôn ngữ khai báo không biểu đạt đủ.
-- Xử lý trạng thái giao dịch phức tạp, bù trừ lỗi, giao thức mạng.
-- Tối ưu rất thấp ở bộ nhớ, CPU, SIMD hoặc cấu trúc dữ liệu tùy biến.
+- Hardware drivers, real-time algorithms, or tightly bounded I/O handling.
+- Transformations with mandatory ordered side effects.
+- Specialized algorithms that declarative languages cannot express cleanly.
+- Complex transaction orchestration, compensation, and network protocols.
+- Low-level optimization in memory, CPU, SIMD, or custom data structures.
 
-Tuy nhiên, một hệ thời gian thực vẫn có thể sử dụng schema khai báo cho cấu hình; một ứng dụng SQL vẫn phải xử lý lỗi bằng code mệnh lệnh. **Hai phong cách thường cùng tồn tại ở các tầng khác nhau**.
+Even so, a real-time system can use declarative schemas for configuration, and an SQL application still handles errors imperatively. **Both styles coexist across layers.**
 
-### 18.3. Cách chọn dựa trên ranh giới trách nhiệm
+### 18.3. Choosing Based on Responsibility Boundaries
 
-Một cách phân ranh giới:
+A division of boundaries:
 
-| Vấn đề | Mô tả ở mức khai báo | Điều vẫn cần hiện thực |
+| Concern | Declarative layer | What still needs implementation |
 | --- | --- | --- |
-| Dữ liệu cần truy vấn | Điều kiện SELECT/JOIN/GROUP | Index, transaction, connection, quyền |
-| Quy tắc nghiệp vụ | Bất biến, ràng buộc, bảng chuyển trạng thái | Kiểm tra input, lưu DB, xử lý lỗi |
-| UI | Render theo state | Tương tác, đọc API, effect, lifecycle |
-| Hạ tầng | Resource và desired state | Controller, quan sát trạng thái, rollback |
-| Build | Dependencies và targets | Compiler, công cụ sinh artifact |
-| Tối ưu | Hàm mục tiêu và miền nghiệm | Solver, giới hạn, kiểm chứng kết quả |
+| Queryable data | `SELECT`/`JOIN`/`GROUP` conditions | Indexes, transactions, connections, permissions |
+| Business rules | Invariants, constraints, transition tables | Input validation, DB writes, error handling |
+| UI | Render from state | Interaction, API calls, effects, lifecycle |
+| Infrastructure | Resources and desired state | Controllers, monitoring, rollbacks |
+| Builds | Dependencies and targets | Compilers, artifact generators |
+| Optimization | Objective function and feasible domain | Solvers, limits, result verification |
 
-Đặt phần nào vào câu mô tả và phần nào vào thuật toán phụ thuộc **mức trừu tượng và tính năng được nền tảng cung cấp**. Một thiết kế tốt tối ưu cho **khả năng hiểu, tính đúng và vận hành**, không chạy theo một nhãn phong cách.
+Where to draw the line between declarations and explicit algorithms depends on **abstraction level and platform capabilities**. Good design optimizes for **understandability, correctness, and operability**, rather than chasing a style label.
 
-## 19. Tình huống xuyên suốt: bảng tiến độ học tập
+## 19. End-to-End Scenario: Student Progress Table
 
-Để thấy cách khai báo và mệnh lệnh phối hợp, ta xây dựng một tính năng **hiển thị số khóa học đã hoàn thành của từng học viên**.
+To see declarative and imperative working together, we build a feature **showing how many courses each student has completed**.
 
-### 19.1. Yêu cầu nghiệp vụ chính xác
+### 19.1. Exact Business Requirements
 
-Hệ thống có:
+The system has:
 
-- Bảng students: student_id và full_name.
-- Bảng enrollments: student_id, course_id và status.
-- Trạng thái COMPLETED nghĩa lượt đăng ký đã hoàn thành.
-- Một học viên có thể có nhiều bản ghi cho cùng course_id theo dữ liệu lịch sử.
+- Table `students`: `student_id` and `full_name`.
+- Table `enrollments`: `student_id`, `course_id`, and `status`.
+- Status `COMPLETED` means a completed enrollment.
+- One student may have multiple historical records for the same `course_id`.
 
-Yêu cầu:
+Requirements:
 
-1. Liệt kê **mọi học viên**, kể cả người chưa hoàn thành khóa nào.
-2. Mỗi học viên xuất hiện **đúng một dòng**.
-3. completed_count là số **course_id phân biệt** có bản ghi COMPLETED.
-4. Sắp giảm dần theo completed_count; khi bằng nhau, sắp tăng theo student_id.
-5. Khi chưa đọc được DB, **không giả vờ kết quả là danh sách rỗng**.
-6. Không lộ thông tin học viên mà người gọi không có quyền xem.
+1. List **every student**, including those with zero completed courses.
+2. Each student appears on **exactly one row**.
+3. `completed_count` is the number of **distinct `course_id`s** with a `COMPLETED` record.
+4. Sort descending by `completed_count`; break ties ascending by `student_id`.
+5. If the DB cannot be read, **do not pretend the result is an empty list**.
+6. Do not expose information for students the caller lacks permission to view.
 
-Đây là một đặc tả có tính khai báo về **đầu ra được phép**, rõ hơn câu “hiển thị tiến độ”.
+This is a declarative specification of **permitted outputs**, far clearer than "show progress."
 
-### 19.2. Dữ liệu minh họa
+### 19.2. Illustrative Data
 
-Bảng students:
+Table `students`:
 
 | student_id | full_name |
 | ---: | --- |
@@ -1492,7 +1492,7 @@ Bảng students:
 | 2 | Bình |
 | 3 | Chi |
 
-Bảng enrollments:
+Table `enrollments`:
 
 | student_id | course_id | status |
 | ---: | ---: | --- |
@@ -1502,9 +1502,9 @@ Bảng enrollments:
 | 1 | 12 | IN_PROGRESS |
 | 3 | 10 | COMPLETED |
 
-Học viên An có ba **bản ghi** COMPLETED nhưng chỉ có **hai khóa học phân biệt** đã hoàn thành. Bình không có bản ghi đăng ký; Chi có một khóa hoàn thành.
+Student An has three `COMPLETED` **records** yet only **two distinct completed courses**. Bình has no enrollment records; Chi has one completed course.
 
-Kết quả mong muốn:
+Expected output:
 
 | student_id | full_name | completed_count |
 | ---: | --- | ---: |
@@ -1512,9 +1512,9 @@ Kết quả mong muốn:
 | 3 | Chi | 1 |
 | 2 | Bình | 0 |
 
-Đặc tả không được nhầm COUNT(*) với COUNT(DISTINCT course_id); không được làm mất Bình vì không có bản ghi enrollments.
+The spec must not confuse `COUNT(*)` with `COUNT(DISTINCT course_id)`, nor drop Bình for lacking enrollment records.
 
-### 19.3. Câu truy vấn khai báo
+### 19.3. Declarative Query
 
 ~~~sql
 SELECT s.student_id,
@@ -1528,13 +1528,13 @@ GROUP BY s.student_id, s.full_name
 ORDER BY completed_count DESC, s.student_id ASC;
 ~~~
 
-Giả định e.course_id là khóa không NULL trong những bản ghi hợp lệ; DISTINCT đếm mỗi khóa một lần theo nhóm. Nhờ điều kiện COMPLETED nằm trong ON của LEFT JOIN, Bình vẫn được giữ trong kết quả; COUNT(DISTINCT e.course_id) bằng 0 cho nhóm không có course_id khớp.
+Assuming `e.course_id` is non-NULL in valid records, `DISTINCT` counts each course once per group. Putting `COMPLETED` inside `LEFT JOIN`'s `ON` retains Bình; `COUNT(DISTINCT e.course_id)` evaluates to 0 when no `course_id` matches.
 
-Câu truy vấn mô tả kết quả nhưng **không chỉ định** DB dùng index, hash aggregate hay sort. Hệ DB quyết định kế hoạch phù hợp.
+The query describes the result yet **does not prescribe** whether the DB uses indexes, hash aggregates, or sorts. The DB decides the plan.
 
-### 19.4. Một thuật toán tham chiếu bằng Python
+### 19.4. A Reference Algorithm in Python
 
-Để kiểm tra ngữ nghĩa trên dữ liệu nhỏ, có thể viết một phiên bản mệnh lệnh rõ ràng:
+To verify semantics on small data, write an explicit imperative reference:
 
 ~~~python
 students = [
@@ -1579,27 +1579,27 @@ assert report == [
 ]
 ~~~
 
-Phiên bản này giả định mọi enrollment.student_id đều thuộc bảng students; nếu có khóa ngoại mồ côi, code có thể báo lỗi khi truy cập dict. Đó có thể là phản ứng mong muốn trong dữ liệu nội bộ cần toàn vẹn; một hệ thống nhập dữ liệu thực tế phải có chính sách reject/quarantine tương ứng.
+This assumes every `enrollment.student_id` exists in `students`; orphan foreign keys raise errors on dict lookup. That may be desired for clean internal data; real ingestion pipelines need explicit reject/quarantine policies.
 
-Đoạn Python diễn tả **một kế hoạch cụ thể**: tạo ánh xạ các set, duyệt enrollments, tạo báo cáo, sắp xếp. Nó là điểm tham chiếu kiểm thử cho kết quả SQL nhưng không đồng nghĩa cùng ngữ nghĩa ở mọi trường hợp kiểu dữ liệu, NULL hoặc collation nếu chưa mô hình hóa thêm.
+The Python snippet expresses **a concrete plan**: build a map of sets, scan enrollments, build report, sort. It serves as a test reference for SQL output without implying identical semantics across all type, NULL, or collation edge cases unless modeled explicitly.
 
-### 19.5. So sánh logic đầu ra và chi phí
+### 19.5. Comparing Output Logic and Cost
 
-| Yếu tố | SQL khai báo | Python tham chiếu |
+| Factor | Declarative SQL | Reference Python |
 | --- | --- | --- |
-| Đặc tả số khóa phân biệt | COUNT(DISTINCT e.course_id) | Set của course_id |
-| Giữ học viên không có đăng ký | LEFT JOIN từ students | Khởi tạo dict cho mọi student |
-| Sắp thứ tự | ORDER BY với khóa phụ | sort theo (-count, id) |
-| Cách thực thi | DBMS chọn kế hoạch | Code chọn dict, set, list, sort |
-| Nguồn dữ liệu | Bảng DB và transaction | Dữ liệu đã đưa vào bộ nhớ |
-| Rủi ro | JOIN, NULL, plan, quyền DB | RAM, dữ liệu mồ côi, alias/mutation |
-| Độ phức tạp | Phụ thuộc plan và index | Phụ thuộc số students, enrollments, số hàng kết quả |
+| Distinct course spec | `COUNT(DISTINCT e.course_id)` | Set of `course_id` |
+| Retain students without enrollments | `LEFT JOIN` from `students` | Initialize dict for every student |
+| Ordering | `ORDER BY` with tie-breaker | `sort` by `(-count, id)` |
+| Execution mechanism | DBMS chooses plan | Code chooses dict, set, list, sort |
+| Data source | DB tables and transactions | Data already loaded in memory |
+| Risks | JOIN, NULL, plan, DB permissions | RAM, orphan records, aliasing/mutation |
+| Complexity | Depends on plan and indexes | Depends on student count, enrollment count, output rows |
 
-Cả hai đều có ưu điểm trong phạm vi tương ứng. SQL thuận lợi khi dữ liệu nằm trong DB và DB có thể tổng hợp gần nơi lưu; Python thuận tiện khi cần logic rất đặc thù, kiểm tra nhanh trên tập nhỏ hoặc tái sử dụng trong môi trường khác.
+Both shine in their respective scopes. SQL suits data living in a DB where aggregation happens close to storage; Python suits bespoke logic, quick tests on small sets, or cross-environment reuse.
 
-### 19.6. API và giao diện: nối nhiều lớp khai báo
+### 19.6. API and UI: Connecting Multiple Declarative Layers
 
-Nếu một endpoint trả:
+If an endpoint returns:
 
 ~~~json
 [
@@ -1609,98 +1609,98 @@ Nếu một endpoint trả:
 ]
 ~~~
 
-thì giao diện có thể mô tả bảng từ dữ liệu này. Khi DB không truy cập được, endpoint cần một trạng thái lỗi có cấu trúc; **không nên trả []** nếu điều đó làm người dùng hiểu rằng không có học viên.
+the UI can render the table declaratively from this data. When the DB is unreachable, the endpoint needs a structured error state; **never return `[]`** if users would misread it as zero students.
 
-Nếu có phân quyền, truy vấn cần lọc phạm vi dữ liệu được phép xem hoặc thông qua tầng thực thi chính sách. Việc đặc tả “mọi học viên” ở cấp chức năng phải được **giới hạn bởi quyền của người gọi**.
+Where authorization applies, queries must filter viewable records or pass through a policy enforcement layer. Functional specs saying "all students" must be **bounded by caller permissions**.
 
-### 19.7. Điều gì xảy ra khi dữ liệu thay đổi?
+### 19.7. What Happens When Data Changes?
 
-Học viên vừa hoàn thành một khóa khi truy vấn đang chạy. Báo cáo có phản ánh thay đổi này không? Câu trả lời phụ thuộc snapshot/transaction isolation, thời điểm đọc và mô hình nhất quán.
+Suppose a student completes a course while the query runs. Does the report reflect it? The answer depends on snapshot/transaction isolation, read timing, and consistency models.
 
-Một giao diện cũng có thể hiển thị dữ liệu cũ do cache hoặc request trước trả về sau request mới. Do đó, **kết quả khai báo đúng theo một snapshot** không đồng nghĩa người dùng luôn nhìn trạng thái cập nhật tức thời.
+A UI might also show stale data due to caching or an older request arriving after a newer one. Therefore, **a declarative query accurate to a snapshot** does not automatically mean users always see instantaneous live updates.
 
-Đây là cầu nối giữa phong cách khai báo, hệ quản trị DB, mạng, concurrency và thiết kế API.
+This bridges declarative style with DBMS internals, networking, concurrency, and API design.
 
-## 20. Quy trình viết một đặc tả khai báo hữu ích
+## 20. Process for Writing a Useful Declarative Specification
 
-**Bước 1 — Viết câu mục tiêu có thể kiểm chứng.** Không chỉ “danh sách phù hợp”, mà là “mọi học viên có completed_count theo số course_id phân biệt, gồm cả người có số đếm 0”.
+**Step 1 — Write a verifiable goal sentence.** Not just "matching list," but "every student with `completed_count` counting distinct `course_id`s, including students with count 0."
 
-**Bước 2 — Xác định miền và kiểu dữ liệu.** Tập hay danh sách? Có thứ tự không? Dữ liệu có trùng không? Có thể NULL hoặc không có bản ghi không?
+**Step 2 — Specify domains and data types.** Set or list? Ordered? Duplicates allowed? Nullable or missing records possible?
 
-**Bước 3 — Tách điều kiện bắt buộc và tiêu chí tùy chọn.** Ràng buộc cứng phải luôn đúng; mục tiêu tối ưu như độ trễ thấp hoặc quãng đường ngắn là tiêu chí bổ sung.
+**Step 3 — Separate hard constraints from soft preferences.** Hard invariants must always hold; optimization targets like low latency or short distance are secondary objectives.
 
-**Bước 4 — Phát biểu quan hệ hoặc bất biến.** Ví dụ “mỗi khóa được đếm một lần”, “mỗi task chỉ chạy sau các dependency”, “đơn không được vừa CANCELLED vừa PAID”.
+**Step 4 — State relations or invariants.** E.g., "each course counts once," "each task runs only after its dependencies," "an order cannot be both CANCELLED and PAID."
 
-**Bước 5 — Xác định nhiều kết quả hợp lệ có được không.** Nếu có nhiều nghiệm, có cần một kết quả xác định, thứ tự, tiêu chí gỡ hòa hoặc nghiệm tối ưu không?
+**Step 5 — Decide whether multiple valid results are acceptable.** If multiple solutions exist, specify whether determinism, ordering, tie-breaking, or optimality is required.
 
-**Bước 6 — Chọn công cụ phù hợp.** SQL cho dữ liệu quan hệ, cấu trúc hàm cho biến đổi, Datalog/Prolog cho quy tắc, solver cho ràng buộc, framework UI cho render theo state, controller cho desired state.
+**Step 6 — Pick the right tool.** SQL for relational data, functional pipelines for transformations, Datalog/Prolog for rules, solvers for constraints, UI frameworks for state-driven rendering, controllers for desired state.
 
-**Bước 7 — Kiểm tra đặc tả trên ví dụ nhỏ.** Tạo cả trường hợp bình thường, rỗng, trùng, thiếu, không có nghiệm và đầu vào không hợp lệ; viết kết quả mong muốn bằng tay.
+**Step 7 — Check the spec on small examples.** Include normal, empty, duplicate, missing, unsolvable, and invalid cases; write expected outputs by hand.
 
-**Bước 8 — Xác định ranh giới tác dụng phụ.** Bộ mô tả chỉ quyết định kết quả hay còn thay đổi DB, gửi thông điệp, tạo tài nguyên? Có yêu cầu rollback hoặc retry không?
+**Step 8 — Define side-effect boundaries.** Does the specification merely compute a result or also mutate DBs, send messages, or provision resources? Are rollbacks or retries needed?
 
-**Bước 9 — Xác định tính nhất quán và thời gian.** Dữ liệu được đọc từ snapshot nào? Độ mới ra sao? Có thể thay đổi khi chạy không? Một controller có cam kết cuối cùng đạt desired state không?
+**Step 9 — Define consistency and timing.** Which snapshot is read? How fresh? Can data change mid-run? Does a controller guarantee eventual convergence to desired state?
 
-**Bước 10 — Xem xét kế hoạch và tài nguyên.** Đo thời gian, bộ nhớ, số hàng, số lần truy vấn, I/O và số vòng solver. Nếu cần, thêm chỉ mục hoặc chọn mô hình khác.
+**Step 10 — Review execution plans and resources.** Measure time, memory, row counts, query counts, I/O, and solver iterations. Add indexes or switch models if needed.
 
-**Bước 11 — Xác minh kết quả và các bất biến.** Dùng test nhỏ, test thuộc tính, đối chiếu với hiện thực tham chiếu, kiểm tra trạng thái cuối và lỗi; không chỉ dựa vào việc chương trình không báo exception.
+**Step 11 — Verify results and invariants.** Use small tests, property tests, reference implementations, and check final states and error paths; do not rely solely on no exceptions being thrown.
 
-**Bước 12 — Tài liệu hóa giới hạn.** Ghi rõ miền đầu vào, những trường hợp không được hỗ trợ, giới hạn solver, điều kiện hiệu năng, quyền truy cập và tác dụng phụ để người khác không suy rộng sai.
+**Step 12 — Document limitations.** Note input domains, unsupported cases, solver bounds, performance assumptions, access controls, and side effects so others do not overgeneralize.
 
-### 20.1. Mẫu đặc tả ngắn
+### 20.1. Short Specification Template
 
 ~~~text
-Tên chức năng:
-Mục tiêu:
-Đầu vào / nguồn:
-Kiểu dữ liệu và miền:
-Ngữ nghĩa null / missing / empty:
-Kết quả cần có:
-Thứ tự và chính sách trùng:
-Ràng buộc / bất biến:
-Nhiều nghiệm? Nếu có, tiêu chí chọn:
-Tác dụng phụ:
-Trạng thái nhất quán / snapshot:
-Điều kiện lỗi, timeout:
-Giới hạn thời gian và bộ nhớ:
-Công cụ thực thi:
-Bằng chứng / kiểm thử:
+Feature name:
+Goal:
+Inputs / sources:
+Data types and domains:
+Null / missing / empty semantics:
+Desired output:
+Ordering and duplicate policy:
+Constraints / invariants:
+Multiple solutions? If so, selection criteria:
+Side effects:
+Consistency / snapshot model:
+Error conditions, timeouts:
+Time and memory budgets:
+Execution engine:
+Verification / tests:
 ~~~
 
-Mẫu này giúp tránh một lỗi phổ biến: biểu thức khai báo ngắn nhưng **hợp đồng dữ liệu bị bỏ ngỏ**, khiến hệ thực thi phải làm việc với những giả định chưa được nói rõ.
+This template prevents a common failure: concise declarative code with an **unspecified data contract**, forcing the runtime to operate on unstated assumptions.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách hiểu đúng |
+| Misconception | Why it is wrong or incomplete | Accurate understanding |
 | --- | --- | --- |
-| “Khai báo là không có thuật toán” | Bộ giải và runtime vẫn dùng thuật toán | Người viết không phải chỉ rõ toàn bộ các bước |
-| “Khai báo không có vòng lặp” | Thực thi có thể dùng lặp/đệ quy | Trọng tâm là mô tả kết quả/quan hệ |
-| “Khai báo luôn thuần và không có tác dụng phụ” | SQL UPDATE, IaC apply, UI effects thay đổi trạng thái | Khai báo và tính thuần là hai chiều khác nhau |
-| “SQL luôn nhanh hơn code mệnh lệnh” | Phụ thuộc query plan, index, dữ liệu | Đo đạc và tối ưu theo workload |
-| “Truy vấn không ORDER BY vẫn có thứ tự ổn định” | DB không cam kết thứ tự kết quả nếu không chỉ rõ | Dùng ORDER BY và khóa gỡ hòa |
-| “SQL là tập hợp toán học nên không có trùng” | SQL mặc định thường có ngữ nghĩa bag | Chỉ dùng DISTINCT khi nghiệp vụ yêu cầu |
-| “LEFT JOIN có nghĩa giữ mọi hàng sau mọi WHERE” | WHERE có thể loại hàng không khớp | Đặt điều kiện đúng theo ngữ nghĩa |
-| “NULL là số 0 hoặc tập rỗng” | UNKNOWN khác KnownEmpty | Ghi hợp đồng missing/null/empty |
-| “Khai báo các điều kiện thì solver tìm nghiệm duy nhất” | Có thể nhiều nghiệm hoặc vô nghiệm | Nêu tiêu chí chọn hoặc mục tiêu tối ưu |
-| “Solver timeout chứng minh không có nghiệm” | Chưa giải xong khác vô nghiệm đã chứng minh | Phân biệt UNKNOWN, UNSAT, SAT |
-| “Datalog tự hiểu dữ liệu nguồn là đầy đủ” | Quy tắc negation và giả định nguồn dữ liệu khác nhau | Nêu ngữ nghĩa thế giới đóng/mở |
-| “map/filter luôn không có side effect” | Callback có thể sửa trạng thái | Kiểm tra hợp đồng callback |
-| “Generator được định nghĩa là đã thực thi hoàn toàn” | Generator có thể lazy và chỉ tiêu thụ một lần | Phân biệt mô tả pipeline và lúc thực thi |
-| “React render mô tả UI nên event handler không có mutation” | State và effects vẫn thay đổi | Tách render và tác dụng phụ |
-| “Kubernetes replicas=3 bảo đảm có ba pod ready” | Tài nguyên, lỗi image, scheduler có thể ngăn đạt desired | Phân biệt desired, observed, ready |
-| “Một Makefile chỉ có lệnh mệnh lệnh” | Dependency graph là phần khai báo | Một hệ thống có thể lai nhiều phong cách |
-| “Schema đúng thì API tự an toàn” | Thiếu phân quyền, kiểm tra tham chiếu hoặc rate limit | Kết hợp schema với chính sách bảo mật |
-| “Chỉ cần kết quả đúng trên một ví dụ” | Có thể quên đầu vào trống, trùng hoặc thiếu | Dùng đặc tả và test biên |
-| “Code càng ngắn thì độ phức tạp càng nhỏ” | Hàm thư viện và solver có chi phí ẩn | Phân tích primitive và kế hoạch thực thi |
-| “Khai báo đạt mục tiêu ngay khi áp dụng” | Tác dụng có thể bất đồng bộ và thất bại | Theo dõi trạng thái, lỗi và cơ chế hòa giải |
+| "Declarative means no algorithms" | Solvers and runtimes still run algorithms | Authors just don't spell out all steps |
+| "Declarative means no loops" | Execution may use iteration/recursion | Focus is describing outputs/relations |
+| "Declarative is always pure and side-effect-free" | SQL `UPDATE`, IaC apply, UI effects mutate state | Declarativeness and purity are orthogonal axes |
+| "SQL is always faster than imperative code" | Depends on query plans, indexes, data | Measure and optimize per workload |
+| "Queries without `ORDER BY` keep stable order" | DBs make no order guarantees unless specified | Use `ORDER BY` and tie-breakers |
+| "SQL is a mathematical set so no duplicates exist" | Default SQL usually uses bag semantics | Use `DISTINCT` only when business rules demand it |
+| "`LEFT JOIN` keeps all rows regardless of `WHERE`" | `WHERE` can filter out unmatched rows | Place conditions where semantics dictate |
+| "`NULL` equals 0 or empty set" | `UNKNOWN` differs from `KnownEmpty` | Document missing/null/empty contracts |
+| "Declaring constraints makes a solver find a unique answer" | Multiple answers or none may exist | State selection criteria or objective functions |
+| "Solver timeout proves no solution exists" | Unfinished search differs from proven infeasible | Distinguish `UNKNOWN`, `UNSAT`, `SAT` |
+| "Datalog assumes source data is complete" | Negation rules and data assumptions vary | State closed-world vs. open-world semantics |
+| "`map`/`filter` are always side-effect-free" | Callbacks can mutate state | Inspect callback contracts |
+| "Defining a generator runs everything immediately" | Generators are lazy and single-pass | Distinguish pipeline definition from execution |
+| "React render is declarative so event handlers don't mutate" | State and effects still change | Separate rendering from side effects |
+| "Kubernetes `replicas=3` guarantees three ready pods" | Resource limits, image errors, schedulers can block it | Distinguish desired, observed, ready |
+| "Makefiles are purely imperative" | Dependency graphs are declarative | Systems often mix paradigms |
+| "Valid schema makes an API secure" | Lacks authz, referential checks, rate limits | Pair schemas with security policies |
+| "Passing one example proves correctness" | May miss empty, duplicate, or missing inputs | Use specs and boundary tests |
+| "Shorter code means lower complexity" | Library functions and solvers hide costs | Analyze primitives and execution plans |
+| "Applying desired state achieves it immediately" | Effects can be async and fail | Monitor status, errors, and reconciliation |
 
-## 22. Bài tập thực hành và hướng giải
+## 22. Practice Exercises and Solutions
 
-### Bài tập 1 — Hai cách viết cùng mục tiêu
+### Exercise 1 — Two Ways to Express the Same Goal
 
-Cho danh sách [5,2,8,1,4]. Hãy viết một cách mệnh lệnh và một cách thiên về khai báo để lấy các số chẵn theo thứ tự tăng dần, giữ trùng nếu có.
+Given `[5,2,8,1,4]`, write an imperative version and a more declarative version returning even numbers in ascending order, keeping duplicates if any.
 
-**Đáp án mẫu:**
+**Sample solution:**
 
 ~~~python
 values = [5, 2, 8, 1, 4]
@@ -1716,126 +1716,126 @@ declarative = sorted(x for x in values if x % 2 == 0)
 assert imperative == declarative == [2, 4, 8]
 ~~~
 
-Cách thứ hai ẩn một phần thao tác tạo/duyệt danh sách trong các primitive. Cả hai vẫn dùng thuật toán và có thể đúng theo cùng đặc tả.
+The second version hides list construction/iteration inside primitives. Both still run algorithms and satisfy the same spec.
 
-### Bài tập 2 — SQL và thứ tự kết quả
+### Exercise 2 — SQL and Result Ordering
 
-Một người viết SELECT title FROM courses WHERE level='BEGINNER' rồi cho rằng đầu ra luôn được sắp theo title vì lần đầu nhìn thấy có thứ tự đó. Nhận định đúng không?
+Someone writes `SELECT title FROM courses WHERE level='BEGINNER'` and assumes output is always sorted by `title` because the first run happened to appear sorted. Is that right?
 
-**Đáp án:** Không. Khi không có ORDER BY, thứ tự hàng không phải một cam kết. Nếu yêu cầu thứ tự tăng dần theo tên khóa, dùng ORDER BY title ASC và một khóa phụ duy nhất nếu muốn thứ tự xác định cho các tên bằng nhau.
+**Answer:** No. Without `ORDER BY`, row order is not guaranteed. If ascending title order is required, add `ORDER BY title ASC` plus a unique tie-breaker if deterministic ordering on duplicate titles is needed.
 
-### Bài tập 3 — COUNT(*) và COUNT(DISTINCT)
+### Exercise 3 — `COUNT(*)` vs. `COUNT(DISTINCT)`
 
-Bảng enrollments có ba bản ghi COMPLETED cho một học viên, trong đó course_id là [10,10,11]. Hỏi số lượt hoàn thành và số khóa học phân biệt là bao nhiêu?
+Table `enrollments` has three `COMPLETED` rows for one student with `course_id` values `[10,10,11]`. What are the completion-record count and distinct course count?
 
-**Đáp án:** Có 3 bản ghi, nhưng chỉ 2 mã khóa phân biệt. COUNT(*) theo nhóm có thể bằng 3; COUNT(DISTINCT course_id)=2. Chọn phép tổng hợp dựa vào ý nghĩa **lượt** hay **khóa duy nhất**.
+**Answer:** There are 3 records, yet only 2 distinct course IDs. Grouped `COUNT(*)` is 3; `COUNT(DISTINCT course_id)=2`. Choose based on whether **attempts** or **unique courses** are required.
 
-### Bài tập 4 — LEFT JOIN và học viên không đăng ký
+### Exercise 4 — `LEFT JOIN` and Unenrolled Students
 
-Một truy vấn từ students LEFT JOIN enrollments, nhưng dùng WHERE enrollments.status='COMPLETED'. Điều gì có thể xảy ra với học viên không có enrollment?
+A query uses `students LEFT JOIN enrollments`, but filters with `WHERE enrollments.status='COMPLETED'`. What happens to students with zero enrollments?
 
-**Đáp án:** Dòng không khớp có cột từ enrollments là NULL; điều kiện WHERE so sánh NULL với 'COMPLETED' thường cho UNKNOWN nên dòng bị loại. Nếu muốn giữ học viên chưa hoàn thành khóa nào, có thể đặt điều kiện COMPLETED trong ON và dùng COUNT trên khóa không NULL phù hợp.
+**Answer:** Unmatched rows have `NULL` for `enrollments` columns; `WHERE` comparing `NULL` with `'COMPLETED'` yields `UNKNOWN`, dropping those rows. To retain students with zero completions, move the `COMPLETED` condition into `ON` and `COUNT` a non-NULL column appropriately.
 
-### Bài tập 5 — Hàm map có luôn thuần?
+### Exercise 5 — Is `map` Always Pure?
 
 ~~~python
 history = []
 result = list(map(lambda x: (history.append(x), x * 2)[1], [2, 3]))
 ~~~
 
-Đoạn mã có tác dụng phụ không? Giá trị result và history là gì?
+Does this snippet have side effects? What are `result` and `history`?
 
-**Đáp án:** Có. Callback append vào history, nên history=[2,3]; result=[4,6]. Cú pháp map không làm callback thuần. Cách viết này còn khó đọc, nên tách việc log khỏi phép tính nếu cần.
+**Answer:** Yes. The callback appends to `history`, so `history=[2,3]` and `result=[4,6]`. `map` syntax does not make a callback pure. This style is also hard to read; separate logging from calculation if needed.
 
-### Bài tập 6 — Generator và thời điểm thực thi
+### Exercise 6 — Generators and Execution Timing
 
 ~~~python
 events = []
 g = (events.append(x) or x for x in [1, 2])
 ~~~
 
-Ngay sau khi tạo g, events chứa gì? Sau next(g) thì sao?
+Right after creating `g`, what is in `events`? What after `next(g)`?
 
-**Đáp án:** Ban đầu events=[] vì thân generator chưa được tiêu thụ. Sau next(g), events=[1], giá trị nhận được là 1 vì append trả None và biểu thức or trả x. Nếu tiếp tục tiêu thụ, events có thể thêm 2. Không nên dựa vào tác dụng phụ trong pipeline nếu nền tảng có thể hoãn thực thi.
+**Answer:** Initially `events=[]` because the generator body has not run. After `next(g)`, `events=[1]` and the yielded value is `1` because `append` returns `None` and `or` evaluates to `x`. Further consumption appends `2`. Avoid side effects inside pipelines when platforms may defer execution.
 
-### Bài tập 7 — Logic và đường đi
+### Exercise 7 — Logic and Paths
 
-Có các sự kiện edge(A,B), edge(B,C), không có cạnh trực tiếp A→C. Quy tắc “có cạnh thì reachable; nếu reachable(X,Y) và edge(Y,Z) thì reachable(X,Z)” có suy ra reachable(A,C) không?
+Given facts `edge(A,B)` and `edge(B,C)` with no direct edge `A→C`, does the rule "direct edge implies reachable; if `reachable(X,Y)` and `edge(Y,Z)` then `reachable(X,Z)`" derive `reachable(A,C)`?
 
-**Đáp án:** Có, qua B. Đây là đường đi dài hai cạnh. Nếu không có quy tắc phản xạ, reachable(A,A) không nhất thiết được suy ra chỉ từ việc A là đỉnh; cần xác định muốn bao đóng bắc cầu hay bao đóng phản xạ–bắc cầu.
+**Answer:** Yes, via B, as a two-edge path. Without a reflexive rule, `reachable(A,A)` is not automatically derived merely from A being a vertex; decide whether transitive closure or reflexive–transitive closure is wanted.
 
-### Bài tập 8 — Solver và nhiều nghiệm
+### Exercise 8 — Solvers and Multiple Solutions
 
-Cho x,y là số nguyên từ 1 đến 3, x<y. Hãy liệt kê nghiệm. Nếu cần nghiệm có tổng x+y nhỏ nhất, phải thêm gì?
+Given integers x,y from 1 to 3 with `x<y`, list solutions. To get the solution minimizing `x+y`, what must be added?
 
-**Đáp án:** Nghiệm gồm (1,2), (1,3), (2,3). Nếu cần tổng nhỏ nhất, thêm **hàm mục tiêu minimize(x+y)**; khi ấy nghiệm tối ưu là (1,2). Chỉ phát biểu x<y không buộc solver chọn nghiệm tối ưu.
+**Answer:** Solutions are `(1,2)`, `(1,3)`, `(2,3)`. To minimize the sum, add **objective function `minimize(x+y)`**, yielding `(1,2)`. Stating `x<y` alone does not tell the solver to optimize.
 
-### Bài tập 9 — SAT, UNSAT và timeout
+### Exercise 9 — SAT, UNSAT, and Timeout
 
-Một bộ giải được cấu hình giới hạn 1 giây và trả UNKNOWN. Có thể kết luận bài toán không có nghiệm không?
+A solver is given a 1-second timeout and returns `UNKNOWN`. Can you conclude no solution exists?
 
-**Đáp án:** Không. UNKNOWN/timeout chỉ nói trong phạm vi công cụ và giới hạn thực thi chưa xác định được kết quả. UNSAT/INFEASIBLE có ý nghĩa mạnh hơn khi solver chứng minh vô nghiệm theo mô hình của nó.
+**Answer:** No. `UNKNOWN`/timeout only means no result was determined within the engine's resource limits. `UNSAT`/`INFEASIBLE` makes the stronger claim that the solver proved no solution exists under its model.
 
-### Bài tập 10 — UI theo state
+### Exercise 10 — State-Driven UI
 
-Cho state completed=4 và total=6, một component render câu “Đã học 4 trên 6 bài”. Khi completed=6, component hiển thị “Đã hoàn thành”. Vì sao đây là cách tiếp cận khai báo?
+Given state `completed=4` and `total=6`, a component renders "Completed 4 of 6 lessons." When `completed=6`, it shows "Completed." Why is this declarative?
 
-**Đáp án:** Thành phần mô tả UI như một hàm của state. Người viết không phải chỉ rõ từng thao tác sửa thẻ HTML khi số bài thay đổi. Tuy nhiên sự kiện cập nhật completed, việc tải dữ liệu và effects vẫn cần được quản lý rõ ràng.
+**Answer:** The component describes UI as a function of state. The author does not script individual HTML tag edits as numbers change. Still, events updating `completed`, data fetching, and side effects must be managed cleanly.
 
-### Bài tập 11 — Desired state khác observed state
+### Exercise 11 — Desired State Differs from Observed State
 
-Một tệp cấu hình yêu cầu replicas=3 nhưng trạng thái cluster báo ready=1. Kết luận nào đúng?
+A manifest requests `replicas=3`, yet cluster status reports `ready=1`. What conclusion is valid?
 
-**Đáp án:** Hệ thống chưa đạt trạng thái mong muốn về số replica sẵn sàng. Không thể chỉ từ file YAML khẳng định controller đã thực hiện thành công. Cần kiểm tra scheduling, tài nguyên, image, health và events/status trước khi kết luận nguyên nhân.
+**Answer:** The system has not reached the desired number of ready replicas. A YAML file alone never proves the controller succeeded. Inspect scheduling, capacity, images, health checks, and events/status before diagnosing the cause.
 
-### Bài tập 12 — Phụ thuộc build
+### Exercise 12 — Build Dependencies
 
-Một target app phụ thuộc core.o và ui.o. Một người sửa ui.h nhưng quên khai báo ui.o phụ thuộc ui.h. Tại sao incremental build có thể sai?
+Target `app` depends on `core.o` and `ui.o`. Someone edits `ui.h` yet forgot to declare `ui.o` depends on `ui.h`. Why can incremental builds break?
 
-**Đáp án:** Công cụ không có đủ thông tin rằng ui.o cần được tạo lại sau khi ui.h đổi. Khai báo phụ thuộc thiếu dẫn tới tái sử dụng artifact cũ, dù phần còn lại của Makefile hợp lệ. Một hệ build khai báo đúng phụ thuộc mới có thể chọn kế hoạch xây dựng lại đúng.
+**Answer:** The tool lacks information that `ui.o` must rebuild after `ui.h` changes. Missing dependency declarations reuse stale artifacts even though the rest of the Makefile is valid. Accurate build declarations are required for correct rebuild plans.
 
-### Bài tập 13 — Cùng kết quả, khác side effect
+### Exercise 13 — Same Output, Different Side Effects
 
-Hàm A trả 10, hàm B cũng trả 10 nhưng gửi một email mỗi lần gọi. Có thể thay B bằng A trong mọi chương trình chỉ vì giá trị trả giống nhau không?
+Function A returns 10; function B also returns 10 yet sends an email on every call. Can you replace B with A everywhere just because return values match?
 
-**Đáp án:** Không. Nếu gửi email là một phần yêu cầu, việc thay thế làm mất tác dụng phụ. Tương đương phải được xác định theo **hành vi quan sát được**, không chỉ giá trị trả về.
+**Answer:** No. If sending the email is required, substitution drops a necessary side effect. Equivalence must be judged by **observable behavior**, not return values alone.
 
-### Bài tập 14 — Đồ thị thưa và câu truy vấn reachability
+### Exercise 14 — Sparse Graphs and Reachability Queries
 
-Một hệ lưu một triệu đỉnh nhưng mỗi đỉnh chỉ có vài cạnh. Muốn tìm đỉnh đạt tới từ A, có nên xây ngay một ma trận đầy đủ một triệu × một triệu để làm truy vấn khai báo đơn giản hơn?
+A system stores one million vertices, each with only a few edges. To find vertices reachable from A, should you immediately build a million × million dense matrix to make declarative queries simpler?
 
-**Đáp án:** Không nhất thiết, và thường rất tốn bộ nhớ. Ma trận đầy đủ có \(10^{12}\) ô; danh sách kề có chi phí tỷ lệ \(V+E\) với đồ thị thưa. Có thể dùng BFS/DFS trên danh sách kề hoặc một hệ quy tắc có lưu trữ thưa. Cần đánh giá số truy vấn, chỉ mục, chi phí xây dựng và cấu trúc dữ liệu.
+**Answer:** Usually not, and it is memory-prohibitive. A full matrix has \(10^{12}\) entries; adjacency lists cost proportional to \(V+E\) for sparse graphs. Use BFS/DFS over adjacency lists or a rule engine with sparse storage. Evaluate query volume, indexing, build cost, and data structures.
 
-### Bài tập 15 — Mô tả báo cáo có đủ chưa?
+### Exercise 15 — Is a Report Description Complete?
 
-Yêu cầu “hiển thị những người học giỏi nhất” có đủ để viết truy vấn đúng không?
+Is "display the best learners" enough to write a correct query?
 
-**Đáp án:** Chưa. Cần định nghĩa “giỏi nhất” dựa trên điểm, số khóa hoàn thành, điểm trung bình hay chỉ số khác; giới hạn thời gian; xử lý người thiếu điểm; có muốn top-k hay tất cả người bằng điểm; thứ tự gỡ hòa; quyền truy cập dữ liệu. Một hệ khai báo không thể suy ra tất cả các quyết định nghiệp vụ còn thiếu.
+**Answer:** Not yet. Define "best" by score, completed courses, average, or another metric; time range; handling missing scores; top-k vs. ties; tie-breaking order; and data access permissions. Declarative systems cannot guess missing business decisions.
 
-### Bài tập 16 — Kiểm thử một bộ lọc
+### Exercise 16 — Testing a Filter
 
-Một hàm trả [4,6] khi lọc số chẵn từ [3,4,6]. Chỉ kiểm tra assert all(x % 2 == 0 for x in output) có đủ chứng minh hàm đúng không?
+A function returns `[4,6]` when filtering even numbers from `[3,4,6]`. Is `assert all(x % 2 == 0 for x in output)` enough to prove correctness?
 
-**Đáp án:** Không. Hàm trả [] cũng thỏa điều kiện all trên tập rỗng nhưng bỏ hết kết quả. Cần kiểm tra **đầy đủ, không thêm phần tử ngoài nguồn, số lần xuất hiện và thứ tự** nếu yêu cầu. Bài test ví dụ và test thuộc tính phải phản ánh đặc tả mạnh hơn.
+**Answer:** No. Returning `[]` vacuously satisfies `all` yet drops every result. Verify **completeness, no extraneous elements, multiplicities, and ordering** if required. Example and property tests must enforce the full specification.
 
-### Bài tập 17 — Dữ liệu thiếu và báo cáo
+### Exercise 17 — Missing Data and Reporting
 
-Ba học viên có số khóa hoàn thành lần lượt 3, 0 và “chưa lấy được do lỗi DB”. Có thể coi dữ liệu người thứ ba bằng 0 để tính báo cáo không?
+Three students have completed course counts of 3, 0, and "unavailable due to DB error." Can you treat the third student as 0 to compute the report?
 
-**Đáp án:** Không tự động. Số 0 là **kết quả đã biết**, khác với chưa truy vấn được. Cần dùng trạng thái lỗi/chưa biết hoặc retry, không biến kết quả chưa xác nhận thành tập dữ liệu rỗng. Nếu muốn điền mặc định, phải có chính sách được ghi nhận và hệ quả thống kê rõ ràng.
+**Answer:** Not automatically. Zero is a **known result**, different from failed retrieval. Surface an error/unknown state or retry rather than turning unconfirmed data into empty results. Any default-filling policy must be explicitly documented with its statistical impact.
 
-### Bài tập 18 — Chọn phong cách phối hợp
+### Exercise 18 — Choosing Combined Styles
 
-Một dịch vụ cần (a) tìm đơn PAID trong DB, (b) tính khoản hoàn tiền, (c) ghi giao dịch hoàn tiền, (d) gửi thông báo. Hãy phân loại phần nào có thể mô tả khai báo, phần nào cần thực thi tác dụng phụ.
+A service must (a) find `PAID` orders in a DB, (b) compute refund amounts, (c) record the refund transaction, (d) send a notification. Classify which parts suit declarative specs and which need side-effect execution.
 
-**Gợi ý:** (a) phù hợp với truy vấn SQL; (b) có thể là hàm thuần tính số tiền theo quy tắc nghiệp vụ; (c) là ghi DB cần transaction/idempotency; (d) là hiệu ứng mạng hoặc hàng đợi cần retry, theo dõi kết quả và chống gửi trùng. Một kiến trúc tốt dùng **nhiều phong cách ở đúng ranh giới trách nhiệm**, không ép cả quy trình thành thuần hoặc chỉ khai báo.
+**Hint:** (a) fits an SQL query; (b) can be a pure function calculating refund amounts per business rules; (c) is a DB write needing transactions/idempotency; (d) is a network or queue effect needing retries, tracking, and deduplication. Good architecture applies **multiple styles at appropriate responsibility boundaries**, rather than forcing the whole workflow into pure or purely declarative code.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Lập trình khai báo** đặt trọng tâm vào **đặc tả kết quả cần có, quan hệ cần đúng hoặc trạng thái cần đạt**. Người viết diễn đạt điều kiện và quy tắc, còn một phần lựa chọn cách thực thi được giao cho bộ giải, công cụ hoặc runtime. **Lập trình mệnh lệnh** làm nổi bật chuỗi bước và các cập nhật trạng thái cụ thể. Hai phong cách không loại trừ nhau; một chương trình thực tế thường kết hợp cả hai.
+**Declarative programming** focuses on **specifying desired outputs, true relationships, or target states**. Authors state conditions and rules, delegating part of execution selection to solvers, tools, or runtimes. **Imperative programming** highlights sequences of steps and explicit state updates. The two styles do not exclude each other; real programs commonly combine both.
 
-SQL khai báo những hàng cần truy vấn; map/filter mô tả các phép biến đổi; Prolog/Datalog biểu diễn quan hệ suy luận; solver tìm nghiệm của ràng buộc; UI framework render giao diện từ state; Kubernetes và IaC mô tả desired state; công cụ build suy luận thứ tự từ dependency graph. Trong mọi trường hợp, **thuật toán và chi phí thực thi vẫn tồn tại**.
+SQL declares rows to query; `map`/`filter` describe transformations; Prolog/Datalog express inferential relations; solvers find solutions to constraints; UI frameworks render views from state; Kubernetes and IaC declare desired state; build tools infer execution order from dependency graphs. In every case, **algorithms and execution costs still exist**.
 
-Một đặc tả tốt phải nói rõ **kiểu và miền đầu vào, thứ tự, phần tử trùng, NULL, nghiệm nào được chấp nhận, quyền truy cập, xử lý lỗi và tác dụng phụ**. Hệ thực thi không thể tự biết những điều kiện nghiệp vụ chưa được viết ra. “Khai báo” cũng không đồng nghĩa với không có side effect, thời gian chạy luôn nhanh, kết quả luôn duy nhất hoặc trạng thái mong muốn chắc chắn đã đạt.
+A good specification states **input types and domains, ordering, duplicates, NULLs, acceptable solutions, access permissions, error handling, and side effects**. Execution engines cannot invent unstated business rules. "Declarative" also never implies side-effect-free, automatically fast, unique results, or guaranteed achievement of desired state.
 
-Khi thiết kế hệ thống, hãy luôn phân biệt ba tầng: **điều gì cần đúng**, **cơ chế nào sẽ thực thi điều đó** và **làm sao kiểm chứng kết quả thực tế**. Sự phân biệt này là nền tảng để xây dựng chương trình dễ hiểu, có thể tối ưu, kiểm thử và vận hành đáng tin cậy.
+When designing systems, always separate three layers: **what must be true**, **which mechanism executes it**, and **how actual outcomes are verified**. This distinction underlies building software that is understandable, optimizable, testable, and reliable in operation.

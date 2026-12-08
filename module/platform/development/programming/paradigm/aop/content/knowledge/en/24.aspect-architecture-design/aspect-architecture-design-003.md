@@ -1,96 +1,96 @@
-# Nguyên tắc trách nhiệm đơn và độ kết dính của Aspect trong thiết kế AOP
+# Single Responsibility Principle and Aspect Cohesion in AOP Design
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and context
 
-**Aspect-Oriented Programming (AOP)** là cách mô-đun hóa các *mối quan tâm cắt ngang* (*cross-cutting concerns*) xuất hiện ở nhiều lớp hoặc nhiều thao tác: quan sát thời gian thực thi, ghi log, truy vết, kiểm tra quyền, kiểm soát retry, quản lý ngữ cảnh và một số chính sách thực thi khác. Một **aspect** tập hợp các **advice** được áp dụng tại các **join point** do **pointcut** lựa chọn. Tùy cơ chế thực thi, mã aspect có thể được kết hợp bằng proxy, decorator, trình tạo mã hoặc weaving.
+**Aspect-Oriented Programming (AOP)** is a way to modularize *cross-cutting concerns* that appear across multiple classes or operations: measuring execution time, logging, tracing, permission checks, retry control, context management, and other execution policies. An **aspect** groups **advice** applied at **join points** selected by a **pointcut**. Depending on the execution mechanism, aspect code may be composed via proxies, decorators, code generators, or weaving.
 
-Tách mã ra khỏi nghiệp vụ **không tự động làm kiến trúc tốt hơn**. Nếu một aspect ôm cả bảo mật, retry, cache, transaction, log và chuyển đổi lỗi, nó có thể trở thành một “siêu mô-đun” mà chỉ cần sửa một yêu cầu nhỏ cũng ảnh hưởng nhiều luồng thực thi. Ngược lại, chia mỗi dòng log hay mỗi lời gọi kiểm tra thành một aspect riêng có thể khiến hệ thống khó hiểu vì có quá nhiều điểm chặn và thứ tự phối hợp.
+Extracting code out of business logic **does not automatically improve architecture**. If a single aspect bundles security, retry, caching, transactions, logging, and error translation, it can become a "mega-module" where changing one small requirement affects many execution flows. Conversely, splitting every log statement or check into its own separate aspect can make the system hard to understand due to excessive interception points and coordination ordering.
 
-Hai nguyên tắc thiết kế giải quyết tình huống này:
+Two design principles address this situation:
 
-1. **Single Responsibility Principle (SRP — trách nhiệm đơn):** một aspect nên có **một lý do chính để thay đổi**, xuất phát từ một chính sách hoặc một trách nhiệm có chủ sở hữu rõ ràng.
-2. **Cohesion (độ kết dính):** các advice, pointcut, cấu hình, trạng thái và phép đo trong cùng aspect cần **gắn chặt với mục tiêu chung ấy**. Những thành phần chỉ tình cờ cùng xuất hiện tại một phương thức chưa chắc thuộc cùng một trách nhiệm.
+1. **Single Responsibility Principle (SRP):** an aspect should have **one primary reason to change**, stemming from one policy or responsibility with a clear owner.
+2. **Cohesion:** the advice, pointcuts, configuration, state, and measurements within an aspect should **bind tightly to that shared purpose**. Elements that merely happen to co-occur at the same method do not necessarily belong to the same responsibility.
 
-Mục tiêu thực hành là nhận ra đâu là một mối quan tâm có thể mô-đun hóa, đặt ranh giới cho aspect, thiết kế pointcut nhất quán, phối hợp nhiều aspect và kiểm thử khả năng thay đổi độc lập. Bài trình bày **AOP tổng quát từ cơ bản tới nâng cao** và ví dụ Java 17+ bằng decorator minh họa cách tổ chức quanh một lời gọi.
+The practical goal is to recognize what forms a modularizable concern, establish aspect boundaries, design coherent pointcuts, coordinate multiple aspects, and test independent modifiability. This guide presents **general AOP from fundamentals to advanced topics** along with a Java 17+ decorator example illustrating organization around a call.
 
-## 2. SRP trong aspect có nghĩa gì?
+## 2. What does SRP mean in an aspect?
 
-### 2.1. “Một trách nhiệm” là một lý do thay đổi
+### 2.1. "One responsibility" means one reason to change
 
-Không nên diễn giải SRP thành “mỗi aspect chỉ có một method/advice”. Một aspect quan sát hiệu năng có thể cần:
+Do not interpret SRP as "every aspect has only one method/advice." A performance-observing aspect may require:
 
-- Advice trước khi gọi để ghi mốc thời gian.
-- Advice sau khi hoàn tất để tính độ trễ.
-- Xử lý đường lỗi để cập nhật metric.
-- Hàm nội bộ chuẩn hóa tên thao tác và nhãn metric.
-- Bộ cấu hình quyết định mốc đo, loại join point được quan sát và ngân sách overhead.
+- Before-call advice to capture the start timestamp.
+- After-completion advice to compute latency.
+- Failure-path handling to update metrics.
+- Internal helpers normalizing operation names and metric labels.
+- Configuration deciding measurement milestones, observed join point kinds, and overhead budgets.
 
-Những thành phần này cùng phục vụ **một chính sách đo thời gian/hiệu năng**, được cập nhật khi yêu cầu observability đổi. Chúng có thể tạo thành một aspect kết dính cao dù có nhiều hàm.
+These elements together serve **a single timing/performance policy**, updated when observability requirements change. They can form a highly cohesive aspect despite having multiple functions.
 
-Ngược lại, một aspect chứa cả luật “vai trò nào được phê duyệt đơn hàng”, “khi lỗi I/O thì retry mấy lần” và “log theo định dạng JSON nào” có **nhiều lý do độc lập để thay đổi**: thay chính sách bảo mật, thay chiến lược chịu lỗi, thay định dạng telemetry. Gom chúng vào một nơi làm tăng tác động của thay đổi và nguy cơ phá hành vi khác.
+Conversely, an aspect containing rules for "which roles may approve an order," "how many times to retry on I/O errors," and "what JSON format to log" has **multiple independent reasons to change**: security policy updates, fault-tolerance strategy updates, and telemetry format updates. Putting them in one place increases the blast radius of changes and the risk of breaking unrelated behavior.
 
-Dùng câu hỏi: **Ai yêu cầu thay đổi, vì sao phải thay, và có cần sửa những hành vi khác không?** Nếu ba thay đổi có thể do ba nhóm/chính sách vận hành khác nhau quyết định, đó là dấu hiệu phải cân nhắc tách.
+Ask: **Who requests the change, why must it change, and do unrelated behaviors have to be touched?** If three changes can be decided by three different operational groups or policies, that is a signal to consider splitting.
 
-### 2.2. “Một chức năng kỹ thuật” chưa chắc là một trách nhiệm
+### 2.2. "One technical mechanism" is not necessarily one responsibility
 
-Tên gọi `InfrastructureAspect`, `CommonAspect` hay `UtilsAspect` chưa chứng minh phần mã kết dính. Đặc biệt, “mọi việc trước/sau lời gọi” không phải một mục đích thiết kế cụ thể. Một phần logic có chung đặc điểm kỹ thuật như “đều dùng reflection” không có nghĩa chúng cùng trách nhiệm.
+Names like `InfrastructureAspect`, `CommonAspect`, or `UtilsAspect` do not prove cohesion. In particular, "everything before/after a call" is not a concrete design purpose. Pieces of logic sharing a technical trait such as "all use reflection" do not automatically share the same responsibility.
 
-Đồng thời, không cần tách máy móc theo từng **kiểu advice** (before/after/around). Nếu một policy cần cả before và after để giữ trạng thái chính xác, tách chúng sang các aspect chỉ để mỗi file có một advice có thể làm lộ chi tiết nội bộ và tăng nguy cơ sai thứ tự.
+At the same time, do not split mechanically by **advice kind** (before/after/around). If one policy needs both before and after hooks to maintain accurate state, separating them into different aspects just to keep one advice per file can expose internal details and increase ordering bugs.
 
-### 2.3. Những yếu tố cần xem cùng nhau
+### 2.3. Elements to examine together
 
-Một ranh giới aspect thường gồm:
+An aspect boundary typically comprises:
 
-| Thành phần | Cần kết dính theo điều gì? | Dấu hiệu bất thường |
+| Element | What Should It Cohese Around? | Warning Sign |
 | --- | --- | --- |
-| **Policy/contract** | Một cam kết hoặc quy tắc nhất quán | Cùng aspect có nhiều rule không liên quan |
-| **Pointcut** | Tập join point phục vụ đúng policy | Pointcut quá rộng, chặn mọi method |
-| **Advice** | Những bước cần thiết để thực hiện policy | Advice làm cả nghiệp vụ và nhiều kỹ thuật |
-| **State** | Dữ liệu nội bộ thuộc vòng đời policy | Biến đếm/timer/cache quyền dùng chung không rõ |
-| **Configuration** | Các tham số thay đổi cùng policy | Một config bật tắt nhiều tính năng độc lập |
-| **Dependencies** | Những dịch vụ thiết yếu để thi hành policy | Aspect phụ thuộc cả DB, HTTP, cache, mail, logger |
-| **Tests** | Xác minh một hành vi/contract rõ | Chỉnh logging khiến test authorization hỏng |
-| **Observability** | Đo được tác động của chính policy | Không biết lỗi phát sinh ở lớp advice nào |
+| **Policy/contract** | One consistent commitment or rule | Unrelated rules inside the same aspect |
+| **Pointcut** | Join point set serving that exact policy | Overly broad pointcut intercepting every method |
+| **Advice** | Steps required to fulfill the policy | Advice mixes business logic and multiple technical tasks |
+| **State** | Internal data scoped to the policy lifecycle | Unclear shared counters/timers/permission caches |
+| **Configuration** | Parameters changing together with the policy | One config toggles multiple independent features |
+| **Dependencies** | Services essential to enforce the policy | Aspect depends on DB, HTTP, cache, mail, and logger |
+| **Tests** | Verifying one clear behavior/contract | Editing logging breaks authorization tests |
+| **Observability** | Measuring the impact of the policy itself | Unclear which advice layer raised an error |
 
-Một aspect kết dính cao có giao diện hẹp, tên biểu đạt đúng policy, không lưu trạng thái ngoại lai và có tập kiểm thử tương ứng với thay đổi dự kiến.
+A highly cohesive aspect has a narrow interface, a name expressing the policy, no extraneous state, and a test suite aligned with anticipated changes.
 
-## 3. Nhận biết các dạng cohesion
+## 3. Recognizing types of cohesion
 
-Trong thiết kế mô-đun nói chung, những thành phần gắn với nhau vì “cùng thời điểm” hoặc “cùng công cụ” thường kết dính yếu hơn các thành phần cùng phục vụ một mục đích chức năng rõ ràng.
+In modular design generally, elements grouped because they happen "at the same time" or "use the same tool" are less cohesive than elements serving a single clear functional purpose.
 
-Áp vào AOP:
+Applied to AOP:
 
-- **Cùng xuất hiện theo thời điểm:** ghi log, kiểm tra quyền, mở transaction đều xảy ra trước một operation. Đây là lý do yếu để đưa chúng chung một aspect.
-- **Cùng dùng dữ liệu đầu vào:** trace ID, principal và request ID cùng nằm trong context. Chúng có thể chia sẻ một abstraction context nhưng chưa chắc cùng thuộc một policy.
-- **Cùng quy trình:** mở phạm vi đo, chạy nghiệp vụ, ghi kết quả và đóng phạm vi đo. Đây thường là một trách nhiệm observability thống nhất.
-- **Cùng bất biến:** mọi advice trong nhóm cần bảo đảm “mỗi operation chỉ công bố một terminal metric”. Chúng có liên hệ chức năng chặt chẽ.
-- **Cùng lý do thay đổi:** khi quy định đo latency đổi, các điểm bắt đầu/kết thúc, nhãn và timer cần đổi đồng bộ; một aspect duy nhất có thể là hợp lý.
+- **Coincidental by timing:** logging, permission checks, and opening a transaction all happen before an operation. This is a weak reason to combine them into one aspect.
+- **Shared input data:** trace ID, principal, and request ID sit in the same context. They may share a context abstraction without belonging to the same policy.
+- **Shared procedure:** open measurement scope, run business logic, record outcome, close measurement scope. This typically forms one unified observability responsibility.
+- **Shared invariant:** every advice in the group must ensure "each operation emits exactly one terminal metric." They are functionally tightly coupled.
+- **Shared reason to change:** when latency measurement rules change, start/end points, labels, and timers must update in sync; a single aspect may be appropriate.
 
-Không phải cứ nhiều advice là cohesion thấp. Vấn đề là **mức phụ thuộc ngữ nghĩa giữa những advice**, không phải số dòng mã.
+Having multiple advice methods does not imply low cohesion. What matters is **the semantic dependency among those advice methods**, not line count.
 
-### 3.1. Cohesion của pointcut
+### 3.1. Pointcut cohesion
 
-Pointcut kết dính khi mọi join point được chọn đều chia sẻ **cùng semantics mà policy cần**. Ví dụ, một policy đếm thời gian truy vấn chỉ chọn các thao tác truy vấn có ranh giới hoàn tất rõ ràng.
+A pointcut is cohesive when all selected join points share **the same semantics required by the policy**. For example, a query-timing policy selects only query operations with well-defined completion boundaries.
 
-Pointcut như “mọi method bắt đầu bằng `get`” có thể vô tình chặn:
+A pointcut like "all methods starting with `get`" may accidentally intercept:
 
-- Method lấy dữ liệu công khai.
-- Method đọc thông tin nhạy cảm.
-- Method đọc dữ liệu cache, không truy cập I/O.
-- Method chỉ trả một `Future` chưa hoàn tất.
-- Getter đơn giản trong domain model.
+- Public data-fetching methods.
+- Sensitive data-reading methods.
+- Cache-reading methods with no I/O.
+- Methods returning only an incomplete `Future`.
+- Simple getters inside a domain model.
 
-Nếu advice áp cùng một timeout, transaction hoặc quyền lên những thao tác rất khác nhau, đó là **thiếu cohesion giữa policy và tập join point**. Hãy dùng các contract hoặc metadata ổn định, signature và ranh giới API có ý nghĩa, rồi kiểm thử chính xác danh sách join point được chặn.
+If advice applies the same timeout, transaction, or permission rule to vastly different operations, there is **a lack of cohesion between the policy and the join point set**. Use stable contracts or metadata, meaningful signatures, and API boundaries, then test the exact set of intercepted join points.
 
-### 3.2. Cohesion của state
+### 3.2. State cohesion
 
-Aspect ghi metric có thể sở hữu counter hoặc timer; aspect retry có thể sở hữu retry budget; aspect bảo mật có thể cần policy evaluator. Không nên dùng một mutable map trong “CommonAspect” để chứa cả trace context, authentication decision và retry counter chỉ vì tiện truy cập.
+A metrics aspect may own counters or timers; a retry aspect may own a retry budget; a security aspect may require a policy evaluator. Do not use a single mutable map inside a `CommonAspect` to store trace context, authentication decisions, and retry counters merely for convenience.
 
-Đặc biệt, aspect instance có thể được chia sẻ giữa nhiều lời gọi. State gắn với mỗi invocation phải có phạm vi và đồng bộ rõ ràng; lưu principal hoặc timestamp của request gần nhất trên field dùng chung có thể gây race và rò dữ liệu giữa người dùng.
+Specifically, an aspect instance may be shared across concurrent calls. Per-invocation state must have clear scoping and synchronization; storing the most recent request's principal or timestamp in a shared field can cause races and data leaks between users.
 
-## 4. Vì sao một “God Aspect” gây hại?
+## 4. Why is a "God Aspect" harmful?
 
-Xét đoạn giả mã quanh một method bất kỳ:
+Consider this pseudocode around an arbitrary method:
 
 ~~~text
 around serviceCall(args):
@@ -111,58 +111,58 @@ around serviceCall(args):
     return defaultValue()
 ~~~
 
-Đây là **giả mã anti-pattern**, không phải một chương trình chạy được. Nó chứa nhiều lỗi tiềm tàng:
+This is **anti-pattern pseudocode**, not a runnable program. It contains numerous potential bugs:
 
-- Trả kết quả rỗng khi thiếu quyền có thể che hành vi từ chối.
-- Cache hit trả ra trước khi transaction được đóng đúng đường đi.
-- Retry có thể thực thi side effect nhiều lần.
-- Cache có thể nhận dữ liệu chưa commit.
-- Exception gốc có thể biến mất sau nhiều lần lặp.
-- Log toàn bộ tham số có thể lộ dữ liệu nhạy cảm.
-- Transaction có thể không được rollback ở mọi nhánh.
-- Thay đổi định dạng log có thể vô tình ảnh hưởng các nhánh xử lý lỗi.
-- Không rõ ai chịu trách nhiệm cho từng invariant hoặc thứ tự.
+- Returning an empty result when unauthorized can mask denial behavior.
+- Cache hits return before the transaction closes along the proper path.
+- Retries can execute side effects multiple times.
+- The cache may receive uncommitted data.
+- The original exception may disappear after multiple retries.
+- Logging all arguments can leak sensitive data.
+- The transaction may fail to roll back on every branch.
+- Changing log formatting could inadvertently affect error-handling branches.
+- It is unclear who owns each invariant or ordering rule.
 
-Ngay cả khi khắc phục các lỗi cú pháp/luồng, việc gom tất cả vào một aspect vẫn làm **mỗi thay đổi của policy có phạm vi tác động quá rộng**.
+Even if syntax and control-flow bugs were fixed, cramming everything into one aspect causes **every policy change to have an excessively wide blast radius**.
 
-### 4.1. Dấu hiệu phát hiện khi review
+### 4.1. Warning signs during review
 
-Một số cảnh báo:
+Indicators include:
 
-1. Tên `EverythingAspect`, `GenericAspect`, `ServiceInterceptor` nhưng không mô tả được mục đích duy nhất.
-2. Có nhiều cờ `enableSecurity`, `enableCache`, `enableRetry`, `enableAudit` trong cùng một cấu hình.
-3. Advice nhận hàng loạt dependency chỉ để chọn nhánh theo loại method.
-4. Pointcut có nhiều điều kiện đặc biệt “trừ method X”, “chỉ áp cho service Y”.
-5. Test của một tính năng phải dựng database, cache, mạng và policy khác không liên quan.
-6. Thay đổi thứ tự log lại làm thay đổi transaction hoặc exception.
-7. Một lời gọi được bảo vệ theo kiểu “nếu method có annotation A thì check quyền, nếu B thì cache” nhưng không có hợp đồng nhất quán về composition.
-8. Nhóm phát triển không thể chỉ ra owner của policy hoặc nguyên nhân sửa gần nhất của aspect.
+1. Names like `EverythingAspect`, `GenericAspect`, or `ServiceInterceptor` that do not describe a single purpose.
+2. Multiple flags like `enableSecurity`, `enableCache`, `enableRetry`, `enableAudit` in the same configuration.
+3. Advice taking a slew of dependencies just to branch by method kind.
+4. Pointcuts full of special-case conditions like "except method X" or "only for service Y".
+5. Tests for one feature must spin up database, cache, network, and unrelated policies.
+6. Reordering logging changes transaction or exception behavior.
+7. Calls protected as "if method has annotation A check permission, if B cache" without a consistent composition contract.
+8. Developers cannot identify the policy owner or why the aspect was last modified.
 
-Đây là dấu hiệu cần đánh giá kiến trúc, không phải mệnh lệnh bắt buộc chia mọi file ngay lập tức. Chi phí phối hợp, hiệu năng và giới hạn của cơ chế weaving cũng ảnh hưởng ranh giới tối ưu.
+These are signals calling for architectural evaluation, not a rigid command to split every file immediately. Coordination costs, performance, and weaving constraints also influence optimal boundaries.
 
-## 5. Phân tách trách nhiệm có chủ đích
+## 5. Deliberate separation of responsibilities
 
-Thay vì một aspect làm tất cả, có thể tách:
+Instead of one aspect doing everything, responsibilities can be separated:
 
-| Aspect / module | Trách nhiệm chính | Không nên tự quyết |
+| Aspect / Module | Primary Responsibility | Should Not Decide On Its Own |
 | --- | --- | --- |
-| `AuthorizationAspect` | Yêu cầu quyết định allow/deny theo policy đã công bố | Tạo fallback “thành công” khi bị từ chối |
-| `TracingAspect` | Tạo/kết nối span, lan truyền trace context, đóng vòng đời span | Quyết định có retry hay rollback nghiệp vụ |
-| `MetricsAspect` | Ghi số lần gọi, lỗi, latency theo contract đo lường | Chuyển exception lỗi thành giá trị khác |
-| `RetryAspect` | Thực hiện lại thao tác theo policy retry công khai | Tự cho phép retry lệnh ghi chưa có idempotency |
-| `TransactionAspect` | Bắt đầu, commit, rollback trong một transaction boundary được định nghĩa | Thay thế nguyên tử nghiệp vụ phân tán bằng giả định |
-| `CachingAspect` | Tra/lưu kết quả với key, TTL, invalidation và consistency rõ | Bỏ qua kiểm tra quyền của dữ liệu được bảo vệ |
-| `AuditAspect` | Ghi sự kiện kiểm toán theo hợp đồng độ bền và dữ liệu | Dùng log debug có sampling như chứng cứ kiểm toán đầy đủ |
-| `ContextAspect` | Thiết lập/khôi phục context thuộc lời gọi khi cần | Dùng field dùng chung gây rò principal giữa invocation |
+| `AuthorizationAspect` | Request allow/deny decision per published policy | Fabricating a "success" fallback when denied |
+| `TracingAspect` | Create/link spans, propagate trace context, close span lifecycle | Deciding whether to retry or roll back business work |
+| `MetricsAspect` | Record call counts, errors, latency per telemetry contract | Translating failure exceptions into different values |
+| `RetryAspect` | Re-execute operations per published retry policy | Allowing retries on non-idempotent writes |
+| `TransactionAspect` | Begin, commit, roll back within a defined transaction boundary | Replacing distributed business atomicity with assumptions |
+| `CachingAspect` | Look up/store results with explicit key, TTL, invalidation, consistency | Bypassing permission checks on protected data |
+| `AuditAspect` | Record audit events per durability and data contract | Using sampled debug logs as complete audit evidence |
+| `ContextAspect` | Establish/restore invocation-scoped context when needed | Using shared fields causing principal leaks across invocations |
 
-Bảng thể hiện một phương án hợp lý; đôi khi một policy kỹ thuật cần nhiều lớp nhỏ hoặc vài concern gắn kết có thể ở cùng một aspect. Điều cốt lõi là **lý do thay đổi, hợp đồng và chủ sở hữu**.
+This table shows one sensible breakdown; occasionally a technical policy needs several small classes or closely coupled concerns can live in one aspect. What matters is **reason to change, contract, and ownership**.
 
-### 5.1. Một aspect nhiều advice vẫn có thể đúng SRP
+### 5.1. One aspect with multiple advice hooks can still satisfy SRP
 
-Ví dụ một `LatencyAspect`:
+Consider a `LatencyAspect`:
 
 ~~~java
-// Minh hoa API gia dinh, khong phai chuong trinh doc lap.
+// Illustrates hypothetical API, not a standalone program.
 long startedAt = System.nanoTime();
 try {
     return proceed();
@@ -171,19 +171,19 @@ try {
 }
 ~~~
 
-Nó có một trách nhiệm là đo elapsed time, một đường vào và một đường ra. Nếu một phương thức trả `CompletionStage`, advice đồng bộ đo **thời gian tạo stage**; muốn đo đến completion phải gắn callback thích hợp. Mở rộng để hỗ trợ async vẫn có thể thuộc **cùng lý do thay đổi** nếu hợp đồng của aspect là “đo thời gian hoàn tất operation”, miễn bảo đảm logic terminal một lần và cleanup đúng.
+It has one responsibility—measuring elapsed time—one entry, and one exit. If a method returns a `CompletionStage`, synchronous advice measures **time to create the stage**; measuring until completion requires attaching an appropriate callback. Extending it to support async can still belong to **the same reason to change** if the aspect's contract is "measure operation completion time," provided single terminal logic and proper cleanup are ensured.
 
-### 5.2. Cái gì nên là helper/library thay vì aspect khác?
+### 5.2. What should be a helper/library rather than another aspect?
 
-Một số code như `normalizeMetricName`, `captureContext` hoặc `safeTruncate` có thể là **hàm hỗ trợ dùng chung**, không nhất thiết là một aspect mới. Aspect chỉ nên tồn tại khi cần tham gia composition tại join point. Tách một thuật toán thuần thành một “aspect” chỉ để dùng lại là thêm interception và dependency không cần thiết.
+Code such as `normalizeMetricName`, `captureContext`, or `safeTruncate` can be **shared utility functions**, not necessarily a new aspect. An aspect should exist only when it participates in composition at join points. Turning a pure algorithm into an "aspect" solely for reuse adds unnecessary interception and dependencies.
 
-Ngược lại, nếu một chính sách phải được chèn ở nhiều join point và có vòng đời riêng, đóng gói nó vào aspect thay vì lặp ở từng domain service có thể hữu ích.
+Conversely, if a policy must be injected across many join points and has its own lifecycle, packaging it as an aspect instead of duplicating it in every domain service can be beneficial.
 
-## 6. Ví dụ Java 17+: mỗi decorator đại diện một trách nhiệm
+## 6. Java 17+ example: each decorator represents one responsibility
 
-Ví dụ dưới cho thấy ba lớp cắt ngang tách biệt: **authorization**, **tracing** và **metrics**. Chúng được cài bằng decorator quanh interface để quan sát rõ composition. Decorator không tự động weaving, nhưng hành vi `next.call()` tương đương ý tưởng `proceed()` của around advice. Từng lớp có một mục đích, và nghiệp vụ không biết lớp nào đang bao quanh.
+The example below shows three separated cross-cutting layers: **authorization**, **tracing**, and **metrics**. They are implemented as decorators around an interface so composition is clearly observable. Decorators do not weave automatically, but calling `next.call()` matches the concept of `proceed()` in around advice. Each class has one purpose, and the business logic is unaware of which layers wrap it.
 
-Lưu file `AspectCohesionDemo.java`:
+Save file `AspectCohesionDemo.java`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -293,14 +293,14 @@ public class AspectCohesionDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 AspectCohesionDemo.java
 java AspectCohesionDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 trace: begin place
@@ -314,33 +314,33 @@ metrics: attempts=2 successes=1 failures=1
 auth: denied=1
 ~~~
 
-Điểm cần nhận ra:
+Key takeaways:
 
-- `AuthorizationAspect` chỉ kiểm tra quyền theo policy đơn giản, không đo metric hay ghi trace; đường không được phép không vào `CoreOperation`.
-- `TracingAspect` đánh dấu vòng đời lời gọi và phân biệt success/error nhưng **không thay** kết quả hay exception.
-- `MetricsAspect` chỉ đếm các sự kiện; mọi invocation đi qua wrapper đều được đếm, bao gồm một lần bị từ chối. Định nghĩa `failures` ở demo bao gồm `SecurityException`; sản phẩm thực có thể phải tách `denied` và `businessFailed`.
-- `CoreOperation` sở hữu logic nghiệp vụ. Trong demo, role chỉ là chuỗi để trình bày cấu trúc; hệ thống thực phải lấy principal từ ngữ cảnh xác thực tin cậy và cần kiểm soát quyền tại boundary phù hợp.
-- Thay trace formatter chỉ cần sửa `TracingAspect`. Thay rule phân quyền chỉ cần sửa `AuthorizationAspect` và test bảo mật. Thay tên metric chỉ cần sửa `MetricsAspect`.
-- Thứ tự wrapper ở đây là **Metrics -> Tracing -> Authorization -> Core**. Nếu chuyển `MetricsAspect` vào phía trong `AuthorizationAspect`, một lần bị từ chối sẽ không tăng `attempts`. Đây là thay đổi semantics thống kê nên phải được quyết định theo hợp đồng metric.
+- `AuthorizationAspect` only checks permissions per a simple policy, without recording metrics or emitting traces; unauthorized calls never enter `CoreOperation`.
+- `TracingAspect` marks invocation lifecycle and distinguishes success/error while **not altering** the return value or exception.
+- `MetricsAspect` only counts events; every invocation passing through the wrapper is counted, including the denied call. `failures` in this demo includes `SecurityException`; production systems may need to separate `denied` from `businessFailed`.
+- `CoreOperation` owns the business logic. In the demo, `role` is a plain string to show structure; real systems must obtain the principal from a trusted authentication context and enforce permissions at appropriate boundaries.
+- Changing the trace formatter only touches `TracingAspect`. Changing authorization rules only touches `AuthorizationAspect` and security tests. Changing metric names only touches `MetricsAspect`.
+- Wrapper ordering here is **Metrics -> Tracing -> Authorization -> Core**. Moving `MetricsAspect` inside `AuthorizationAspect` would mean denied calls do not increment `attempts`. That changes statistical semantics and must be decided per the metric contract.
 
-Ví dụ cố ý đồng bộ và không có cache/transaction để minh họa SRP rõ ràng. Những policy cắt ngang khác có thể được thêm bằng lớp riêng khi thực sự cần. Đừng nhầm “mỗi aspect làm một việc” với “cứ thêm bao nhiêu aspect cũng không có rủi ro”: composition order và performance vẫn phải được xét.
+The example is intentionally synchronous and omits caching/transactions to clearly illustrate SRP. Other cross-cutting policies can be added as separate layers when genuinely needed. Do not confuse "each aspect does one thing" with "adding any number of aspects has zero risk": composition order and performance still matter.
 
-## 7. Độ kết dính và mức độ phụ thuộc giữa các aspect
+## 7. Cohesion and coupling among aspects
 
-**Cohesion** trả lời: các phần bên trong một aspect có phục vụ cùng chính sách không? **Coupling** trả lời: một aspect phải biết hoặc thay đổi theo các aspect khác nhiều đến mức nào?
+**Cohesion** asks: do the parts inside an aspect serve the same policy? **Coupling** asks: how much must one aspect know about or change alongside other aspects?
 
-Một kiến trúc đáng mong muốn thường có **cohesion cao**, đồng thời giảm **coupling không cần thiết**. Ví dụ:
+A desirable architecture has **high cohesion** while minimizing **unnecessary coupling**. For example:
 
-- Metrics không cần gọi trực tiếp `AuthorizationAspect.check()`; nó quan sát kết quả/loại lỗi theo hợp đồng.
-- Tracing không nên trực tiếp điều chỉnh retry counter.
-- Authorization không nên biết cache exporter format ra sao.
-- Transaction không nên tự format log nhạy cảm hoặc quyết định sampling.
+- Metrics does not need to call `AuthorizationAspect.check()` directly; it observes outcomes/error types per contract.
+- Tracing should not directly mutate retry counters.
+- Authorization should not know how cache exporters format data.
+- Transactions should not format sensitive logs or decide sampling rates.
 
-Tuy nhiên có những **phụ thuộc ngữ nghĩa có thật** cần nêu rõ. Cache trả dữ liệu nhạy cảm phải được đặt sau enforcement đúng mức. Retry và transaction phải phối hợp để không lặp side effect ngoài hợp đồng. Tracing có thể cần biết một logical operation chứa bao nhiêu attempt để đặt span và tags hợp lý. Tách file **không xóa các phụ thuộc này**; nó khiến chúng được mô tả ở cấu trúc composition thay vì ẩn trong một phương thức dài.
+However, **genuine semantic dependencies** exist and must be stated explicitly. Caches returning sensitive data must sit behind proper enforcement. Retries and transactions must coordinate so side effects are not repeated outside contract. Tracing may need to know how many attempts a logical operation made in order to set spans and tags sensibly. Splitting files **does not erase these dependencies**; it surfaces them in the composition structure instead of hiding them inside one long method.
 
-### 7.1. Không tạo vòng phụ thuộc
+### 7.1. Avoid dependency cycles
 
-Một vòng như sau khó vận hành:
+A cycle like the following is hard to operate:
 
 ~~~text
 TracingAspect -> MetricsAspect -> RetryAspect
@@ -348,245 +348,245 @@ TracingAspect -> MetricsAspect -> RetryAspect
        +-----------------------------+
 ~~~
 
-Nếu mỗi aspect gọi ngược trực tiếp vào aspect khác hoặc interceptor lại gọi chính join point mình chặn, có thể xảy ra recursion, double-count hoặc deadlock. Đặt các abstraction hẹp ở tầng thấp hơn:
+If aspects call directly back into one another or an interceptor invokes the very join point it intercepts, recursion, double-counting, or deadlocks can result. Place narrow abstractions at a lower layer:
 
-- `TraceContext` truyền ngữ cảnh; không buộc Metrics phải gọi Tracing.
-- `PolicyDecision` là kết quả trung lập được Authorization cung cấp ở boundary.
-- `OperationOutcome`/`ExecutionAttempt` mô tả kết quả để telemetry nhận thông tin.
-- `Clock`/`Scheduler` có thể là dependency độc lập, giúp kiểm thử.
+- `TraceContext` carries context without forcing Metrics to call Tracing.
+- `PolicyDecision` is a neutral result supplied by Authorization at the boundary.
+- `OperationOutcome`/`ExecutionAttempt` describes results for telemetry consumption.
+- `Clock`/`Scheduler` can be independent dependencies aiding testability.
 
-Những abstraction dùng chung cần có **quy tắc sở hữu trạng thái**; nếu mọi aspect chỉnh cùng một mutable context map không ràng buộc, vòng phụ thuộc chỉ đổi hình thức.
+Shared abstractions need **state-ownership rules**; if every aspect mutates a shared unconstrained context map, the dependency cycle merely changes shape.
 
-### 7.2. DIP và phụ thuộc vào hợp đồng
+### 7.2. DIP and depending on contracts
 
-Nguyên tắc đảo ngược phụ thuộc (Dependency Inversion Principle) hữu ích trong AOP: advice phụ thuộc interface nhỏ như `MetricRecorder`, `PolicyEvaluator` hoặc `Clock` thay vì tạo thẳng database client, network exporter và cache ở trong. Điều này cho phép:
+The Dependency Inversion Principle (DIP) is useful in AOP: advice depends on small interfaces such as `MetricRecorder`, `PolicyEvaluator`, or `Clock` rather than instantiating database clients, network exporters, and caches inline. This enables:
 
-- Test advice với fake không cần dựng toàn bộ hạ tầng.
-- Thay backend quan sát hay policy engine mà không đổi logic interception.
-- Giữ mã nghiệp vụ độc lập với công cụ weaving cụ thể.
-- Bắt rõ failure mode của dependency: không có evaluator, recorder bị lỗi, clock nhảy hoặc exporter bị nghẽn.
+- Testing advice with fakes without spinning up full infrastructure.
+- Swapping observability backends or policy engines without changing interception logic.
+- Keeping business code independent of specific weaving tools.
+- Capturing dependency failure modes clearly: missing evaluator, failing recorder, clock jumps, or congested exporter.
 
-Không biến interface thành tầng trừu tượng vô nghĩa cho một hàm nhỏ. Đặt abstraction ở nơi nó bảo vệ ranh giới thay đổi thật.
+Do not create meaningless interface abstractions around a trivial function. Place abstractions where they protect genuine axes of change.
 
-## 8. Thứ tự composition thuộc kiến trúc, không thuộc SRP riêng lẻ
+## 8. Composition order belongs to architecture, not individual SRP
 
-Một aspect có SRP đúng vẫn có thể làm hệ thống sai khi đặt sai thứ tự. Ví dụ:
+An aspect with sound SRP can still break the system if ordered incorrectly. Examples:
 
-### 8.1. Authorization và cache
+### 8.1. Authorization and cache
 
 ~~~text
-Authorization -> Cache -> Domain   (authorization chạy trên mọi đường trả)
-Cache -> Authorization -> Domain   (cache hit có thể bỏ qua authorization)
+Authorization -> Cache -> Domain   (authorization runs on every return path)
+Cache -> Authorization -> Domain   (cache hit may skip authorization)
 ~~~
 
-Nếu cache chứa dữ liệu được bảo vệ và trả trực tiếp khi hit, chuỗi thứ hai có thể làm lộ dữ liệu. Cache key phân theo user giảm một số rủi ro nhưng **không thay thế việc kiểm tra quyền** khi quyền bị thu hồi hay context đổi. Vì vậy một `AuthorizationAspect` kết dính cao vẫn cần composition contract rõ với `CachingAspect`.
+If a cache stores protected data and returns it directly on a hit, the second chain can leak data. Partitioning cache keys by user mitigates some risk yet **does not replace permission checks** when permissions are revoked or context changes. Thus even a highly cohesive `AuthorizationAspect` requires an explicit composition contract with `CachingAspect`.
 
-### 8.2. Retry và transaction
+### 8.2. Retry and transaction
 
 ~~~text
 Retry -> Transaction -> Domain
 Transaction -> Retry -> Domain
 ~~~
 
-Hai thứ tự có thể tạo khác biệt lớn. Với retry ở ngoài, mỗi attempt có thể có transaction riêng. Với transaction ở ngoài, nhiều attempt có thể nằm trong một transaction không phù hợp để khôi phục sau lỗi. Quy tắc chỉ hợp lệ khi operation cho phép retry và cơ sở dữ liệu có semantics tương ứng. Một giao dịch thất bại có thể phải rollback toàn bộ trước attempt mới; không được giả định mọi transaction vẫn usable sau bất kỳ exception nào.
+The two orders produce major differences. With retry outside, each attempt can get its own transaction. With transaction outside, multiple attempts may run inside one transaction unsuitable for recovering after errors. This is valid only when the operation permits retry and the database provides corresponding semantics. A failed transaction may have to roll back completely before a new attempt; never assume every transaction remains usable after arbitrary exceptions.
 
-### 8.3. Logging, tracing và lỗi
+### 8.3. Logging, tracing, and errors
 
-Nếu một error-mapping aspect bên ngoài biến exception thành kết quả fallback, một metrics aspect bên trong ghi lỗi còn một metrics aspect bên ngoài ghi success. Đây có thể đúng nếu họ đo **hai đại lượng khác nhau** (attempt outcome vs caller-visible outcome), nhưng phải đặt tên rõ. Nếu không, dashboard mâu thuẫn là dấu hiệu ranh giới contract chưa rõ.
+If an outer error-mapping aspect turns exceptions into fallback results, an inner metrics aspect records an error while an outer metrics aspect records success. Both can be right if they measure **two different quantities** (attempt outcome vs. caller-visible outcome), but they must be named distinctly. Otherwise, conflicting dashboards signal unclear contract boundaries.
 
-Phân tách trách nhiệm tạo ra **những điểm phối hợp có thể nhìn thấy và kiểm thử**. Đừng để thứ tự advice phụ thuộc ngẫu nhiên vào classpath, thứ tự đăng ký không được bảo đảm hoặc tên file.
+Separating responsibilities creates **visible and testable coordination points**. Never let advice order depend accidentally on classpath order, unguaranteed registration order, or filenames.
 
-## 9. SRP có liên quan thế nào đến business rules?
+## 9. How does SRP relate to business rules?
 
-Một mối quan tâm cắt ngang xuất hiện ở nhiều module chưa chắc được phép ẩn hoàn toàn trong Aspect. Quy tắc như “đơn hàng đã hủy không được giao”, “số dư không được âm”, “không chuyển tiền hai lần” thuộc bất biến domain, phải có hợp đồng nghiệp vụ và kiểm thử độc lập. Nếu chỉ có một aspect thực hiện kiểm tra, đường gọi bypass proxy/weaving có thể phá bất biến.
+A cross-cutting concern appearing across modules is not automatically allowed to be hidden inside an Aspect. Rules like "cancelled orders cannot be shipped," "balance must not go negative," and "do not transfer money twice" are domain invariants requiring business contracts and independent tests. If only an aspect checks them, paths bypassing proxies/weaving can break the invariant.
 
-Aspect có thể giúp **áp dụng chính sách đã công bố** ở nhiều boundary, ví dụ một cơ chế kiểm tra quyền chuẩn. Nhưng điều kiện allow/deny phải có nguồn policy và nơi bảo vệ đáng tin. Đừng dùng một “ValidationAspect” tổng quát để biến dữ liệu sai thành dữ liệu có vẻ hợp lệ hoặc nuốt exception nhằm làm hệ thống chạy tiếp.
+An aspect can help **enforce a published policy** across boundaries—such as a standard permission-checking mechanism. However, allow/deny conditions must have a trustworthy policy source and enforcement point. Do not use a generic "ValidationAspect" to silently coerce invalid data into seemingly valid data or swallow exceptions just to keep execution going.
 
-Một cách phân chia:
+A reasonable split:
 
-| Nhu cầu | Chủ sở hữu chính | Vai trò hợp lý của aspect |
+| Need | Primary Owner | Reasonable Aspect Role |
 | --- | --- | --- |
-| Bất biến của entity | Domain model / service | Có thể đo/ghi outcome, không là nguồn bảo vệ duy nhất |
-| Điều kiện API | API contract / boundary | Tái sử dụng validation đã khai báo, giữ nguyên lỗi |
-| Kiểm soát quyền | Security policy và boundary đáng tin | Áp dụng PEP theo pointcut rõ, test bypass |
-| Retry | Contract thao tác, idempotency, failure policy | Điều phối attempt đúng điều kiện |
-| Audit | Hợp đồng kiểm toán và đường lưu tin cậy | Thu thập event đúng vòng đời, không biến audit thành log debug |
-| Performance telemetry | Observability contract | Đo theo semantic đã chọn, giảm overhead |
+| Entity invariants | Domain model / service | May measure/record outcomes, never sole protector |
+| API preconditions | API contract / boundary | Reuse declared validation, preserve errors |
+| Access control | Security policy and trusted boundary | Enforce PEP per clear pointcut, test bypass |
+| Retry | Operation contract, idempotency, failure policy | Coordinate attempts under right conditions |
+| Audit | Audit contract and durable storage path | Collect lifecycle-accurate events, do not turn debug logs into audit |
+| Performance telemetry | Observability contract | Measure per chosen semantics, bound overhead |
 
-**SRP không có nghĩa policy chỉ được phép xuất hiện đúng một nơi.** Có thể cần nhiều lớp bảo vệ cùng bất biến ở các boundary khác nhau; điều quan trọng là chúng có trách nhiệm và hợp đồng được đặt tên, tránh các bản sao khác nghĩa.
+**SRP does not mean a policy may exist in only one place.** Multiple protection layers may enforce the same invariant across different boundaries; what matters is having named responsibilities and contracts rather than divergent duplicates.
 
-## 10. Độ kết dính ở những ranh giới bất đồng bộ
+## 10. Cohesion at asynchronous boundaries
 
-Một method có thể trả về `CompletionStage<T>` ngay khi công việc chưa hoàn tất. Nếu một aspect đo thành công ngay lúc method trả stage, nó đang đo **return của handle** chứ chưa đo terminal outcome của nghiệp vụ. Việc hỗ trợ async là quyết định về **semantics của policy**, không phải phép bổ sung callback tùy tiện.
+A method may return `CompletionStage<T>` before work finishes. If an aspect records success when the method returns the stage, it is measuring **handle return**, not the business terminal outcome. Supporting async is a decision about **policy semantics**, not arbitrarily tacking on callbacks.
 
-Nếu `TracingAspect` cam kết quan sát một logical operation đến khi kết thúc, nó có thể cần:
+If `TracingAspect` commits to observing a logical operation until completion, it may need to:
 
-- Mở span khi bắt đầu.
-- Truyền context qua executor/callback một cách tường minh.
-- Gắn observer vào completion stage thích hợp.
-- Đánh dấu success/error/cancel/timeout đúng thời điểm.
-- Đảm bảo đóng span **một lần**, tránh race giữa completion và cancellation.
-- Không làm hỏng kết quả nghiệp vụ nếu exporter hỏng.
+- Open a span at start.
+- Propagate context across executors/callbacks explicitly.
+- Attach an observer to the appropriate completion stage.
+- Mark success/error/cancel/timeout at the right moment.
+- Ensure the span closes **once**, avoiding races between completion and cancellation.
+- Avoid corrupting the business result if the exporter fails.
 
-Những việc này có cohesion cao dưới một trách nhiệm tracing. Nhưng nó không có quyền tự ý quyết định retry, rollback hay đóng resource của worker khi chỉ nhìn thấy handle đã timeout.
+These steps share high cohesion under a single tracing responsibility. Yet it has no authority to decide retries, rollbacks, or closing worker resources merely because a handle timed out.
 
-Một `MetricsAspect` có thể ghi cùng thời gian nhưng theo ngữ nghĩa khác (thời gian queue, thời gian worker, thời gian caller chờ). Không dùng tên `latency` chung chung; định nghĩa điểm bắt đầu/kết thúc để metric có thể so sánh.
+A `MetricsAspect` may record the same time under different semantics (queue time, worker time, caller wait time). Avoid generic `latency` names; define start/end points so metrics remain comparable.
 
-Với stream nhiều phần tử, một aspect có thể quản lý lifecycle **subscription** và một module riêng đếm item; việc chia hay gộp phụ thuộc chúng có cùng budget, owner và lý do thay đổi không. Không tạo một chuỗi aspect cho mỗi item nếu chi phí vượt ngân sách.
+For multi-element streams, one aspect may manage **subscription** lifecycle while a separate module counts items; splitting or merging depends on whether they share the same budget, owner, and reason to change. Avoid creating an aspect chain per item if overhead exceeds budget.
 
-## 11. Lựa chọn độ hạt: quá to và quá nhỏ
+## 11. Choosing granularity: too big vs. too small
 
-### 11.1. Aspect quá lớn
+### 11.1. Aspect too big
 
-Khi một aspect chứa nhiều policy độc lập, chi phí thay đổi tăng vì:
+When one aspect contains multiple independent policies, change cost rises because:
 
-- Bề mặt test lớn và dễ có regression ngoài mục tiêu.
-- Cấu hình phình ra, các tổ hợp cờ khó bao phủ hết.
-- Một exception không rõ phát sinh từ rule nào.
-- Các đội sở hữu policy độc lập cùng sửa một file, tăng xung đột.
-- Khó benchmark chi phí riêng của từng policy.
-- Khó thay một cơ chế weaving hoặc một backend mà không đụng toàn module.
+- Test surface is huge and regressions hit unintended paths.
+- Configuration bloats; flag combinations become hard to cover.
+- It is unclear which rule caused a given exception.
+- Teams owning separate policies edit the same file, increasing conflicts.
+- Hard to benchmark individual policy overhead.
+- Hard to replace one weaving mechanism or backend without touching the whole module.
 
-### 11.2. Aspect quá nhỏ
+### 11.2. Aspect too small
 
-Nếu mỗi bước của một policy thành aspect riêng, có thể gặp:
+If every step of one policy becomes its own aspect, you may encounter:
 
-- Bắt buộc đặt thứ tự cực kỳ chi tiết để một operation đúng.
-- Trạng thái `startTime` hoặc correlation context phải truyền qua nhiều nơi.
-- Một thay đổi policy kéo theo chỉnh cả chuỗi component.
-- Mỗi layer thêm interceptor invocation/callback, có thể tăng overhead.
-- Khó truy vết vì một hành vi bị chia quá nhiều file.
+- Requiring hyper-granular ordering just for one operation to work correctly.
+- Passing `startTime` or correlation context across many places.
+- One policy change requiring edits across an entire chain of components.
+- Every layer adding interceptor invocations/callbacks, increasing overhead.
+- Hard to trace because one behavior is fragmented across too many files.
 
-Ví dụ không cần tách `LatencyStartAspect` và `LatencyStopAspect` nếu cả hai bắt buộc đi cùng nhau để đo một khoảng thời gian đúng. Around advice nhỏ gọn quản lý cả start/stop thường rõ hơn và an toàn hơn khi exception xảy ra.
+For instance, there is no need to split `LatencyStartAspect` and `LatencyStopAspect` if both must always run together to measure one duration correctly. Compact around advice managing both start/stop is clearer and safer when exceptions occur.
 
-### 11.3. Quy tắc chọn độ hạt
+### 11.3. Rules for choosing granularity
 
-Hãy gom những thành phần có:
+Group elements that share:
 
-1. Cùng **invariant/policy**.
-2. Cùng **lý do thay đổi** và owner.
-3. Cùng **vòng đời invocation/context**.
-4. Cùng **phạm vi pointcut** có thể giải thích.
-5. Cùng **chiến lược kiểm thử**.
+1. The same **invariant/policy**.
+2. The same **reason to change** and owner.
+3. The same **invocation/context lifecycle**.
+4. The same explainable **pointcut scope**.
+5. The same **testing strategy**.
 
-Hãy tách khi hai nhóm có contract, owner, thứ tự điều phối hoặc lifecycle khác nhau và có thể phát triển độc lập. Đừng quyết định chỉ bằng số lượng method, số dòng code hoặc tên “concern”.
+Split when two groups have different contracts, owners, coordination order, or lifecycles and can evolve independently. Do not decide based solely on method count, line count, or the label "concern."
 
-## 12. Thiết kế pointcut để hỗ trợ cohesion
+## 12. Designing pointcuts to support cohesion
 
-Pointcut quyết định nơi aspect chạy. Chọn sai phạm vi có thể buộc advice chứa hàng loạt nhánh đặc biệt, làm cohesion giảm:
+Pointcuts decide where an aspect runs. Picking the wrong scope forces advice into numerous special-case branches, reducing cohesion:
 
 ~~~java
-// GIA MA / minh hoa, khong phai API AOP cu the:
+// PSEUDOCODE / illustration, not a specific AOP API:
 // if (methodName.startsWith("get") && !isHealthCheck()
 //     && !isInternalCall() && !isCachedSpecialCase()) { ... }
 ~~~
 
-Nếu liên tục phải bổ sung exception theo tên method, hãy xem lại abstraction đầu vào. Có thể nên dùng:
+If you constantly add exceptions by method name, revisit the input abstraction. Consider:
 
-- **Contract/metadata** biểu đạt chính sách cần áp, ví dụ marker `@MeasuredOperation` do hệ thống tự định nghĩa.
-- **API boundary** ổn định như một nhóm endpoint hoặc interface xác định.
-- **Rule cấu hình có kiểm thử** mô tả các thao tác được phép, không chọn theo tên ngẫu nhiên.
-- **Phân nhóm theo lifecycle**: đồng bộ, async, streaming có thể cần những advice hoặc adapter khác nhau.
-- **Kiểm thử join-point coverage** để phát hiện method mới vô tình không được chặn.
+- **Contracts/metadata** expressing the policy to apply, such as a custom-defined `@MeasuredOperation` marker.
+- Stable **API boundaries** like a designated group of endpoints or interfaces.
+- **Tested configuration rules** describing allowed operations rather than arbitrary name matching.
+- **Grouping by lifecycle:** sync, async, and streaming may need different advice or adapters.
+- **Join-point coverage tests** to catch new methods accidentally left unintercepted.
 
-Pointcut càng rộng không đồng nghĩa khả năng bao phủ càng an toàn. Nếu một Aspect bảo mật chỉ chặn method bên ngoài proxy, self-invocation có thể bypass; nếu một MetricAspect chặn cả phương thức telemetry nội bộ, nó có thể tự gọi lặp vô hạn.
+A broader pointcut does not mean safer coverage. If a security aspect intercepts only methods outside a proxy, self-invocation can bypass it; if a `MetricsAspect` intercepts internal telemetry methods, it can recurse infinitely.
 
-## 13. Kiểm thử SRP và cohesion bằng khả năng thay đổi độc lập
+## 13. Testing SRP and cohesion through independent changeability
 
-Một bộ kiểm thử hữu ích gồm bốn tầng.
+A useful test suite spans four layers.
 
-### 13.1. Kiểm thử riêng từng aspect
+### 13.1. Testing each aspect in isolation
 
-Với target giả:
+With fake targets:
 
-- `AuthorizationAspect`: allow đi qua đúng một lần; deny không chạy target; lỗi loại đúng; không phát log chứa secret.
-- `MetricsAspect`: đếm success, failure, cancellation theo hợp đồng; metric exporter fail không làm hỏng nghiệp vụ nếu chính sách cho phép.
-- `TracingAspect`: context được khôi phục, span đóng đúng một lần ở mọi đường, không giữ context của invocation khác.
-- `RetryAspect`: chỉ retry lỗi đủ điều kiện; bảo toàn deadline và idempotency; không nhân side effect khi không an toàn.
+- `AuthorizationAspect`: allow passes through once; deny never invokes target; proper error type; no secret-leaking logs.
+- `MetricsAspect`: counts success, failure, cancellation per contract; exporter failure does not break business execution if policy permits.
+- `TracingAspect`: context restored, span closed exactly once on all paths, never retains context from another invocation.
+- `RetryAspect`: retries only eligible errors; preserves deadlines and idempotency; does not multiply unsafe side effects.
 
-Không cần dựng toàn bộ application để kiểm thử một policy đơn lẻ. Nếu test phải cần mọi subsystem, aspect có thể có quá nhiều dependency.
+You should not need to boot the entire application to test a single policy. If tests require every subsystem, the aspect likely has too many dependencies.
 
-### 13.2. Kiểm thử composition
+### 13.2. Testing composition
 
-Test riêng lẻ xanh chưa đủ. Phải xác minh thứ tự thực:
+Passing unit tests alone are not enough. Execution order must be verified:
 
-| Tình huống | Điều cần khẳng định |
+| Scenario | What Must Be Asserted |
 | --- | --- |
-| Authorization deny + metrics | Định nghĩa request/rejection được đếm đúng; domain không chạy |
-| Cache hit sau khi quyền thu hồi | Không bypass kiểm tra quyền |
-| Retry sau lỗi ở transaction | Transaction mới/rollback đúng policy |
-| Trace khi gọi lồng nhau | Parent-child context đúng, không tạo span trùng |
-| Fallback và exception mapping | Caller-visible outcome và attempt outcome được ghi khác tên |
-| Async completion/timeout | Đóng observer đúng vòng đời, không phát hai terminal event |
-| Self-call bypass proxy | Không làm mất invariant nghiệp vụ hoặc bảo vệ dữ liệu |
-| Exporter chậm/không khả dụng | Giới hạn overhead/queue của telemetry |
+| Authorization deny + metrics | Request/rejection definitions counted accurately; domain does not run |
+| Cache hit after permission revoked | Permission check is not bypassed |
+| Retry after transaction failure | Fresh transaction/rollback per policy |
+| Trace on nested calls | Parent-child context accurate, no duplicate spans |
+| Fallback and exception mapping | Caller-visible outcome and attempt outcome recorded under distinct names |
+| Async completion/timeout | Observer closed per lifecycle, no double terminal events |
+| Self-call bypassing proxy | Does not break business invariants or data protection |
+| Slow/unavailable exporter | Telemetry overhead/queue stays bounded |
 
-### 13.3. Kiểm thử thay đổi có chủ đích
+### 13.3. Deliberate change testing
 
-Thử thay policy logging trong test:
+Try changing a logging policy in tests:
 
-1. Đổi định dạng trace.
-2. Xác nhận các test tracing cần cập nhật.
-3. Kiểm thử authorization, business invariant, transaction và retry không đổi.
+1. Change the trace format.
+2. Confirm tracing tests need updating.
+3. Verify authorization, business invariant, transaction, and retry tests stay unchanged.
 
-Sau đó thử thay quyền từ `operator` sang tập vai trò cấu hình: test authorization thay đổi đúng; metric semantics không vô tình đổi. Nếu cùng một thay đổi đòi sửa mọi Aspect, cân nhắc lại coupling, interface và vị trí state chung.
+Next try changing permission from `operator` to a configured set of roles: authorization tests change accordingly; metric semantics do not accidentally shift. If one change forces edits across every Aspect, reconsider coupling, interfaces, and shared state placement.
 
-### 13.4. Performance và concurrency
+### 13.4. Performance and concurrency
 
-AOP thêm code tại các join point được chặn; nhiều aspect lồng nhau có thể tăng chi phí gọi, cấp phát, context switch hoặc contention. Benchmark cả:
+AOP adds code at intercepted join points; multiple nested aspects can increase call overhead, allocations, context switches, or contention. Benchmark:
 
-- Độ trễ bình thường và p99 với policy bật/tắt.
-- Lượng allocation, kích thước context và overhead từng advice.
-- Chi phí của pointcut matching và reflection (nếu có).
-- Tác động của logging/metrics sink bị quá tải.
-- Race khi aspect instance được dùng chung bởi nhiều luồng.
-- Số lần invoke thực tế khi kết hợp retry, cache và transaction.
+- Normal and p99 latency with policies enabled/disabled.
+- Allocations, context size, and per-advice overhead.
+- Cost of pointcut matching and reflection (if any).
+- Impact of an overloaded logging/metrics sink.
+- Races when an aspect instance is shared across threads.
+- Actual invocation counts when combining retry, cache, and transaction.
 
-Không bỏ kiểm tra quyền vì benchmark thấy tốn kém; chọn kiến trúc tối ưu mà vẫn bảo đảm hợp đồng bảo mật.
+Never drop permission checks because a benchmark shows cost; optimize the architecture while upholding the security contract.
 
-## 14. Quy trình tái cấu trúc một aspect đang ôm quá nhiều việc
+## 14. Process for refactoring an overloaded aspect
 
-Một trình tự thực dụng giúp tách dần mà không thay đổi hành vi ngoài ý muốn:
+A pragmatic sequence helps split gradually without unintended behavior changes:
 
-1. **Liệt kê hành vi hiện có:** tất cả pointcut, before/around/after, exception mapping, retry, caching, transaction, audit và telemetry.
-2. **Ghi lại observable contract:** khi nào target chạy, chạy bao nhiêu lần, thứ tự thay đổi trạng thái, exception/return, resource cleanup và metric.
-3. **Nhóm theo lý do thay đổi:** policy nào có owner/cấu hình/vòng đời riêng; đánh dấu chỗ cần composition ordering.
-4. **Viết characterization tests:** bảo toàn hành vi **hợp lệ** hiện tại, đồng thời xác định các anti-pattern phải sửa theo yêu cầu đã phê duyệt.
-5. **Trích xuất dependency chung đúng tầng:** `PolicyEvaluator`, `TraceContext`, `Clock`, `CacheAdapter`; không kéo logic nghiệp vụ vào “common helper”.
-6. **Tách một policy một lần:** ví dụ telemetry trước, rồi authorization, tránh thay mọi chính sách cùng lúc.
-7. **Khai báo order rõ:** xem xét cache hit, denial, retry, commit và callback async ở cả đường success/failure.
-8. **Chạy test integration và benchmark:** xác minh chưa mất join point, chưa đếm trùng, chưa thay exception hoặc side effect.
-9. **Xóa nhánh obsolete:** sau khi policy đã tách, bỏ cờ, guard và code cũ không dùng, tránh hai đường xử lý song song.
-10. **Tài liệu hóa owner và contract:** mô tả mỗi aspect chịu trách nhiệm gì, không chịu trách nhiệm gì và cách composition.
+1. **List existing behaviors:** all pointcuts, before/around/after hooks, exception mappings, retries, caching, transactions, auditing, and telemetry.
+2. **Document observable contracts:** when the target runs, how many times, state transition order, exceptions/returns, resource cleanup, and metrics.
+3. **Group by reason to change:** which policies have distinct owners/configs/lifecycles; mark where composition ordering matters.
+4. **Write characterization tests:** preserve currently **valid** behavior while flagging anti-patterns that must be fixed per approved requirements.
+5. **Extract shared dependencies at the right layer:** `PolicyEvaluator`, `TraceContext`, `Clock`, `CacheAdapter`; do not pull business logic into "common helpers."
+6. **Extract one policy at a time:** e.g., telemetry first, then authorization; avoid changing every policy simultaneously.
+7. **Declare order explicitly:** check cache hits, denials, retries, commits, and async callbacks on both success and failure paths.
+8. **Run integration tests and benchmarks:** verify no join points were lost, no double counting occurs, and exceptions or side effects did not shift.
+9. **Remove obsolete branches:** once a policy is extracted, remove unused flags, guards, and legacy code to avoid dual execution paths.
+10. **Document owners and contracts:** specify what each aspect is responsible for, what it is not responsible for, and how composition works.
 
-Trong refactor, **không mặc định mọi hành vi cũ đều đúng**. Nếu God Aspect đang nuốt `SecurityException`, đó là bug cần có quyết định sửa hợp đồng và bài kiểm thử phù hợp; việc giữ hành vi sai chỉ để “không đổi regression” có thể không chấp nhận được.
+During refactoring, **do not assume all legacy behavior is correct**. If a God Aspect was swallowing `SecurityException`, that is a bug requiring an explicit contract fix and matching tests; preserving broken behavior merely to avoid "regression" can be unacceptable.
 
-## 15. Dấu hiệu kiến trúc khỏe mạnh
+## 15. Signs of a healthy architecture
 
-Một aspect được thiết kế tốt thường có những đặc điểm sau:
+A well-designed aspect typically exhibits:
 
-- Tên phản ánh một policy cụ thể, ví dụ `LatencyMetricsAspect`, `AuthorizationEnforcementAspect`.
-- Tập join point có chung semantics và có bài test chứng minh coverage.
-- Các advice và helper phục vụ cùng một invariant hoặc một lý do thay đổi.
-- Ít dependency, giao diện hẹp; dependency là interface có contract rõ.
-- State theo đúng vòng đời và được xử lý an toàn khi concurrency/async.
-- Exception/return không bị thay ngoài phạm vi policy công bố.
-- Thứ tự với aspect khác được cấu hình, tài liệu hóa và kiểm thử.
-- Không vô tình bypass bảo mật khi cache hit, retry, callback hoặc direct call.
-- Metrics/log mô tả được policy nào gây thay đổi và số lần chạy.
-- Khi đổi một chính sách, phạm vi code và test cần đổi có thể dự đoán được.
+- A name reflecting one specific policy, e.g., `LatencyMetricsAspect`, `AuthorizationEnforcementAspect`.
+- A join point set sharing semantics, backed by coverage tests.
+- Advice and helpers serving a single invariant or reason to change.
+- Minimal dependencies and a narrow interface; dependencies are contracts with clear interfaces.
+- Lifecycle-aligned state handled safely under concurrency/asynchrony.
+- Returns and exceptions preserved outside the published policy scope.
+- Ordering relative to other aspects configured, documented, and tested.
+- No accidental security bypasses via cache hits, retries, callbacks, or direct calls.
+- Metrics/logs identifying which policy acted and execution counts.
+- Predictable code and test scope when a policy changes.
 
-### 15.1. Checklist nhanh khi review
+### 15.1. Quick review checklist
 
-| Câu hỏi | Dấu hiệu tốt | Dấu hiệu cần xem lại |
+| Question | Healthy Sign | Sign to Revisit |
 | --- | --- | --- |
-| Vì sao aspect thay đổi? | Một chủ sở hữu/policy rõ | Nhiều nhóm yêu cầu không liên quan |
-| Pointcut chọn gì? | Join point cùng contract | Chọn theo tên quá rộng và nhiều ngoại lệ |
-| Advice gọi target mấy lần? | Theo policy đã định | Ngầm retry hoặc bỏ qua proceed |
-| State thuộc ai? | Invocation/adapter phù hợp | Trộn principal, retry count và cache state |
-| Thêm tính năng mới? | Mô-đun riêng hoặc mở rộng trách nhiệm hợp lý | Thêm `if` vào aspect tổng |
-| Tách một policy? | Không phải sửa các policy không liên quan | Phải sửa cả authorization, cache, metric |
-| Kiểm thử được không? | Fake target + fake dependency | Cần dựng mọi hạ tầng |
-| Bảo mật/consistency? | Có integration tests cho order | Dựa trên giả định thứ tự ngẫu nhiên |
+| Why does the aspect change? | One clear owner/policy | Requests from multiple unrelated groups |
+| What does the pointcut select? | Join points with shared contract | Broad name pattern with many exclusions |
+| How often does advice call target? | Per defined policy | Hidden retries or skipped `proceed` |
+| Who owns state? | Proper invocation/adapter scope | Mixing principal, retry count, and cache state |
+| Adding a new feature? | Separate module or coherent extension | Adding `if` branches to a catch-all aspect |
+| Splitting out a policy? | Unrelated policies stay untouched | Must edit authorization, cache, and metrics together |
+| Testable? | Fake target + fake dependencies | Requires spinning up all infrastructure |
+| Security/consistency? | Integration tests verify order | Relies on accidental ordering assumptions |
 
-**Kết luận thực hành:** một aspect có SRP tốt khi **mọi phần của nó cùng phục vụ một lý do thay đổi**, không phải khi nó ngắn nhất hoặc chỉ có một advice. Cohesion cao giúp chính sách dễ hiểu, dễ sửa và dễ kiểm thử. Khi cần nhiều aspect, hãy coi **thứ tự composition và hợp đồng nghiệp vụ** là phần thiết kế bắt buộc để các mô-đun độc lập phối hợp đúng.
+**Practical conclusion:** an aspect satisfies SRP well when **all its parts serve one reason to change**, not when it is shortest or has only one advice method. High cohesion makes policies easier to understand, modify, and test. When multiple aspects are needed, treat **composition order and business contracts** as mandatory design artifacts so independent modules coordinate accurately.

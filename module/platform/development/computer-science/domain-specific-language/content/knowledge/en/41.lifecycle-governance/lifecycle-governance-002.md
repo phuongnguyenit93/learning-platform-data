@@ -1,12 +1,12 @@
-# Kho mã và cấu trúc dự án
+# Code Repositories and Project Structure
 
-Một dự án DSL (Domain-Specific Language) không chỉ gồm các file source viết bằng ngôn ngữ chuyên biệt. Để phát triển, kiểm thử, biên dịch và phát hành một DSL, nhóm cần quản lý grammar, compiler, thư viện, plugin, ví dụ, cấu hình, tài liệu, dependency và artifact. Những thành phần này cần được tổ chức trong một kho mã có cấu trúc rõ ràng để người mới có thể hiểu, công cụ tự động có thể xử lý và các nhóm có thể cộng tác lâu dài.
+A DSL (Domain-Specific Language) project does not consist solely of source files written in that specialized language. To develop, test, compile, and release a DSL, a team must manage the grammar, compiler, libraries, plugins, examples, configuration, documentation, dependencies, and artifacts. These components must be organized in a clearly structured repository so newcomers can understand it, automated tools can process it, and teams can collaborate over the long term.
 
-**Kho mã (code repository)** là nơi lưu trữ có phiên bản của source code và những tài nguyên cần thiết để phát triển một sản phẩm phần mềm. **Cấu trúc dự án (project structure)** mô tả cách chia source, module, test, configuration, documentation và build output thành những phần có ranh giới rõ ràng.
+A **code repository** is the version-controlled storage location for source code and the resources required to develop a software product. **Project structure** describes how source files, modules, tests, configuration, documentation, and build outputs are divided into parts with clear boundaries.
 
-Trong chương **Quản trị vòng đời**, kho mã và cấu trúc dự án là nền tảng để quản lý toàn bộ vòng đời của DSL: khởi tạo, phát triển, review, kiểm thử, phát hành, bảo trì, nâng cấp và lưu trữ. Cấu trúc tốt giúp xác định thành phần nào thuộc sản phẩm, ai sở hữu nó, cách build và cách thay đổi mà không phá các phần khác.
+In the **Lifecycle Governance** chapter, the code repository and project structure form the foundation for managing the entire DSL lifecycle: initialization, development, review, testing, release, maintenance, upgrading, and archiving. A good structure helps identify which components belong to the product, who owns them, how they are built, and how to modify them without breaking other parts.
 
-Ví dụ một repository cho DSL có thể được tổ chức như sau:
+For example, a repository for a DSL might be organized as follows:
 
 ~~~text
 domain-dsl/
@@ -34,83 +34,83 @@ domain-dsl/
     scripts/
 ~~~
 
-Đây chỉ là một cấu trúc minh họa. Dự án nhỏ có thể dùng ít thư mục hơn; dự án lớn có thể tách repository hoặc chia nhiều module. Điều quan trọng là cấu trúc phản ánh ranh giới domain, dependency và ownership, đồng thời giữ cho build và release có thể tái lập.
+This is only an illustrative layout. Smaller projects may use fewer directories; larger projects may split repositories or divide into many modules. What matters is that the structure reflects domain boundaries, dependencies, and ownership while keeping builds and releases reproducible.
 
-## 1. Kho mã trong vòng đời phát triển DSL
+## 1. The code repository in the DSL development lifecycle
 
-Repository là nơi tập trung source và lịch sử thay đổi. Nó hỗ trợ nhiều hoạt động:
+A repository serves as the central place for source code and change history. It supports multiple activities:
 
-- Lưu source code và grammar.
-- Theo dõi lịch sử bằng version control.
-- Review thay đổi qua pull request hoặc merge request.
-- Chạy test và build trong CI.
-- Quản lý issue, release và tag.
-- Lưu tài liệu, ví dụ và migration guide.
-- Theo dõi dependency và license.
-- Tạo artifact phát hành.
+- Storing source code and grammar definitions.
+- Tracking history via version control.
+- Reviewing changes via pull requests or merge requests.
+- Running tests and builds in CI.
+- Managing issues, releases, and tags.
+- Storing documentation, examples, and migration guides.
+- Tracking dependencies and licenses.
+- Producing release artifacts.
 
-### 1.1. Repository không chỉ là thư mục source
+### 1.1. A repository is more than a source folder
 
-Một repository hoàn chỉnh thường chứa code, test, build definition, documentation, project metadata và automation. Một số tài nguyên như secret, dữ liệu người dùng, cache và build output không nên được commit.
+A complete repository typically contains code, tests, build definitions, documentation, project metadata, and automation. Certain resources such as secrets, user data, caches, and build outputs should not be committed.
 
 ### 1.2. Source of truth
 
-Repository thường là nguồn chuẩn cho source code và build configuration. Nếu một file được tạo tự động, cần xác định source of truth nằm ở file generator, schema hay generated output.
+The repository is usually the source of truth for source code and build configuration. If a file is automatically generated, it must be clear whether the source of truth lies in the generator input, schema, or generated output.
 
-Ví dụ, grammar có thể là nguồn chuẩn để sinh parser. Nếu nhóm sửa generated parser thủ công nhưng không sửa grammar, lần build tiếp theo có thể ghi đè thay đổi.
+For example, a grammar may serve as the source of truth to generate a parser. If a team manually edits the generated parser without updating the grammar, the next build may overwrite those changes.
 
-### 1.3. Lịch sử và khả năng truy vết
+### 1.3. History and traceability
 
-Mỗi thay đổi nên có thể truy ngược tới commit, issue, reviewer và release chứa thay đổi đó. Khả năng truy vết đặc biệt quan trọng khi sửa bug compiler, thay grammar hoặc thay đổi semantics.
+Every change should be traceable back to the commit, issue, reviewer, and release that included it. Traceability is especially critical when fixing compiler bugs, changing grammar, or altering semantics.
 
-### 1.4. Repository là một phần của sản phẩm
+### 1.4. The repository is part of the product
 
-README, contribution guide, test fixture và build script ảnh hưởng trực tiếp tới khả năng phát triển và sử dụng DSL. Chúng cần được bảo trì như code, có review và kiểm tra.
+The README, contribution guide, test fixtures, and build scripts directly impact the ability to develop and use the DSL. They must be maintained like code, with reviews and verification.
 
-## 2. Project, repository, workspace và module
+## 2. Project, repository, workspace, and module
 
-Các khái niệm này thường được dùng gần nhau nhưng không đồng nghĩa.
+These concepts are frequently used near each other, though they are not synonymous.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Repository | Đơn vị lưu trữ có version control | domain-dsl |
-| Project | Sản phẩm hoặc phạm vi phát triển | DSL compiler |
-| Workspace | Không gian làm việc chứa một hay nhiều project/module | IDE workspace |
-| Module | Thành phần có interface và dependency riêng | parser module |
-| Package | Đơn vị phân phối hoặc namespace code | dsl-parser |
-| Artifact | Kết quả build có thể phân phối | compiler JAR |
+| Repository | Version-controlled storage unit | domain-dsl |
+| Project | Product or development scope | DSL compiler |
+| Workspace | Working space containing one or more projects/modules | IDE workspace |
+| Module | Component with its own interfaces and dependencies | parser module |
+| Package | Distribution unit or code namespace | dsl-parser |
+| Artifact | Distributable build output | compiler JAR |
 
-Một repository có thể chứa nhiều project; một project có thể gồm nhiều module; một workspace có thể mở nhiều repository.
+One repository can contain multiple projects; one project can consist of multiple modules; one workspace can open multiple repositories.
 
 ### 2.1. Repository boundary
 
-Ranh giới repository nên phản ánh ownership, release cadence, access control và dependency. Nếu hai thành phần luôn thay đổi cùng nhau, cùng team sở hữu và cùng release, chúng có thể phù hợp trong một repository.
+Repository boundaries should reflect ownership, release cadence, access control, and dependencies. If two components always change together, share the same owning team, and release together, they may fit well in a single repository.
 
 ### 2.2. Project boundary
 
-Project mô tả mục tiêu sản phẩm hoặc build unit. Ví dụ compiler, runtime và plugin SDK có thể là các project trong một mono-repository.
+A project describes a product goal or build unit. For example, the compiler, runtime, and plugin SDK can be separate projects inside a monorepo.
 
 ### 2.3. Workspace
 
-Workspace có thể chứa project source, module được import và cấu hình editor. Cần xác định workspace root, project root và cách resolve relative path để tool hoạt động nhất quán.
+A workspace can contain project sources, imported modules, and editor configurations. It is necessary to define the workspace root, project root, and how relative paths resolve so tools behave consistently.
 
 ### 2.4. Module
 
-Module nên có trách nhiệm rõ, public interface và dependency được khai báo. Module parser không nên phụ thuộc ngược vào CLI nếu không có lý do kiến trúc.
+A module should have clear responsibilities, a public interface, and declared dependencies. A parser module should not depend backward on the CLI without a strong architectural reason.
 
 ### 2.5. Package
 
-Package có thể được build và phát hành độc lập. Tên package, version, metadata và dependency constraints là một phần contract với consumer.
+A package can be built and released independently. Package name, version, metadata, and dependency constraints form part of the contract with consumers.
 
-## 3. Chọn monorepo hay multi-repository
+## 3. Choosing monorepo vs. multi-repository
 
-Có hai cách tổ chức phổ biến: nhiều thành phần trong một repository (monorepo) hoặc mỗi thành phần có repository riêng (multi-repo).
+There are two common organizational approaches: placing multiple components in one repository (monorepo) or giving each component its own repository (multi-repo).
 
 ### 3.1. Monorepo
 
-Monorepo lưu nhiều module hoặc project trong cùng một repository.
+A monorepo stores multiple modules or projects in the same repository.
 
-Ví dụ:
+Example:
 
 ~~~text
 domain-dsl/
@@ -122,25 +122,25 @@ domain-dsl/
     docs/
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Thay đổi đồng bộ giữa các module dễ hơn.
-- Một pull request có thể cập nhật API và consumer cùng lúc.
-- Có thể chia sẻ build logic và tooling.
-- Dễ chạy test tích hợp trên cùng commit.
-- Lịch sử thay đổi tổng thể nằm ở một nơi.
+- Coordinated changes across modules are easier.
+- A single pull request can update both APIs and consumers simultaneously.
+- Build logic and tooling can be shared.
+- Easy to run integration tests on the same commit.
+- Overall change history resides in one place.
 
-Thách thức:
+Challenges:
 
-- Repository lớn dần và build có thể chậm.
-- Ownership cần rõ để tránh review bottleneck.
-- CI cần chọn đúng phần bị ảnh hưởng.
-- Quyền truy cập thường khó tách theo module.
-- Release độc lập cần quy ước version rõ.
+- The repository grows over time and builds can slow down.
+- Ownership must be clear to avoid review bottlenecks.
+- CI must accurately select affected parts.
+- Access permissions are harder to separate by module.
+- Independent releases require clear versioning conventions.
 
 ### 3.2. Multi-repo
 
-Mỗi sản phẩm hoặc module có repository riêng:
+Each product or module has its own repository:
 
 ~~~text
 dsl-language/
@@ -151,48 +151,48 @@ dsl-plugin-sdk/
 dsl-language-server/
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Ownership và quyền truy cập độc lập.
-- Release cadence riêng.
-- Repository nhỏ và tập trung.
-- Team có thể lựa chọn quy trình riêng.
+- Independent ownership and access permissions.
+- Separate release cadences.
+- Smaller, more focused repositories.
+- Teams can choose their own workflows.
 
-Thách thức:
+Challenges:
 
-- Thay đổi xuyên repository cần phối hợp.
-- Dependency version có thể lệch.
-- Tích hợp end-to-end phức tạp hơn.
-- Cần registry hoặc cơ chế phát hành artifact rõ.
+- Cross-repository changes require coordination.
+- Dependency versions can drift.
+- End-to-end integration is more complex.
+- Requires a clear registry or artifact publishing mechanism.
 
-### 3.3. Chọn theo ranh giới thay đổi
+### 3.3. Choosing based on change boundaries
 
-Không nên chọn chỉ vì monorepo hoặc multi-repo đang là xu hướng. Hãy xem xét:
+Do not choose merely because monorepo or multi-repo is trending. Consider:
 
-- Các module có thường thay đổi cùng nhau không?
-- Team nào sở hữu chúng?
-- Có cần release độc lập không?
-- Access control có cần khác nhau không?
-- Build và test có thể scale không?
-- Dependency có ổn định và được version hóa không?
+- Do the modules frequently change together?
+- Which teams own them?
+- Do they need independent releases?
+- Does access control need to differ?
+- Can builds and tests scale?
+- Are dependencies stable and versioned?
 
 ### 3.4. Hybrid
 
-Một tổ chức có thể dùng monorepo cho compiler core và repository riêng cho plugin bên ngoài hoặc documentation site. Điều quan trọng là interface giữa các repository phải có version và quy trình cập nhật.
+An organization might use a monorepo for the compiler core and separate repositories for external plugins or the documentation site. Crucially, interfaces across repositories must be versioned and have an update process.
 
-## 4. Xác định cấu trúc thư mục
+## 4. Defining directory structure
 
-Cấu trúc thư mục nên giúp người đọc trả lời nhanh:
+Directory structure should help readers quickly answer:
 
-- Source của ngôn ngữ ở đâu?
-- Parser và compiler nằm ở đâu?
-- Test được tổ chức thế nào?
-- Ví dụ nào có thể chạy?
-- Tài liệu ở đâu?
-- Build output nằm ở đâu?
-- File nào được sinh tự động?
+- Where is the language source?
+- Where are the parser and compiler?
+- How are tests organized?
+- Which examples are runnable?
+- Where is the documentation?
+- Where do build outputs go?
+- Which files are automatically generated?
 
-Một layout tham khảo:
+A reference layout:
 
 ~~~text
 domain-dsl/
@@ -226,70 +226,70 @@ domain-dsl/
     scripts/
 ~~~
 
-### 4.1. Tổ chức theo domain
+### 4.1. Organizing by domain
 
-Một module có thể chứa source, test và tài liệu liên quan đến cùng domain. Cách này giúp thay đổi một chức năng trong phạm vi rõ ràng.
+A module can contain source, tests, and documentation related to the same domain. This keeps feature changes within a clear boundary.
 
-### 4.2. Tổ chức theo technical layer
+### 4.2. Organizing by technical layer
 
-Một dự án nhỏ có thể chia lexer, parser, AST, semantic analysis và code generation thành thư mục riêng. Khi hệ thống lớn hơn, mỗi layer có thể trở thành module độc lập.
+A small project may separate lexer, parser, AST, semantic analysis, and code generation into distinct folders. As the system grows, each layer can become an independent module.
 
-### 4.3. Tránh cấu trúc quá sâu
+### 4.3. Avoid overly deep structures
 
-Thư mục lồng nhau quá nhiều khiến đường dẫn dài và khó tìm. Chỉ tạo cấp thư mục khi có nhóm file đủ rõ hoặc có boundary về ownership.
+Excessively nested directories produce long paths that are hard to navigate. Only add directory levels when there is a clear group of files or an ownership boundary.
 
-### 4.4. Tránh thư mục tên mơ hồ
+### 4.4. Avoid vague directory names
 
-Những tên như misc, common hoặc utils dễ trở thành nơi chứa mọi thứ. Nếu dùng, cần định nghĩa phạm vi và tránh biến chúng thành dependency trung tâm không có boundary.
+Names like `misc`, `common`, or `utils` easily turn into dumping grounds. If used, define their scope and avoid turning them into central dependencies without boundaries.
 
-### 4.5. Naming convention
+### 4.5. Naming conventions
 
-Tên thư mục và file nên nhất quán về casing, dấu phân cách và số ít/số nhiều. Tránh hai thư mục gần giống nhau nhưng chứa nội dung không rõ ràng.
+Directory and file names should be consistent in casing, separators, and singular/plural usage. Avoid two similarly named directories with unclear contents.
 
-## 5. Cấu trúc source của một DSL
+## 5. Source structure of a DSL
 
-Một DSL thường có nhiều phần source khác nhau:
+A DSL typically consists of several distinct source parts:
 
 - Grammar definition.
-- Lexer/parser implementation hoặc generated source.
-- AST và semantic model.
+- Lexer/parser implementation or generated source.
+- AST and semantic model.
 - Type checker.
 - Standard library.
 - Runtime.
-- Backend và code generator.
-- CLI và API.
+- Backend and code generator.
+- CLI and APIs.
 - Plugin interface.
 - Editor integration.
 
 ### 5.1. Grammar
 
-Grammar nên có vị trí riêng và được xem là nguồn chuẩn nếu parser được sinh tự động. Tài liệu cần mô tả cách build parser từ grammar và cách cập nhật generated source.
+The grammar should have a dedicated location and be treated as the source of truth if the parser is auto-generated. Documentation should describe how to build the parser from the grammar and how to update generated sources.
 
-### 5.2. AST và semantic model
+### 5.2. AST and semantic model
 
-AST thể hiện cấu trúc cú pháp; semantic model thể hiện ý nghĩa sau name resolution và type checking. Tách hai khái niệm giúp compiler dễ bảo trì.
+The AST represents syntactic structure; the semantic model represents meaning after name resolution and type checking. Separating these two concepts makes the compiler easier to maintain.
 
 ### 5.3. Standard library
 
-Standard library chứa type, function, module hoặc construct mặc định của DSL. Nó cần version và compatibility policy rõ.
+The standard library contains default DSL types, functions, modules, or constructs. It requires clear versioning and compatibility policies.
 
 ### 5.4. Runtime
 
-Runtime cung cấp các operation thực thi, host function và integration với môi trường. Runtime cần interface rõ với compiler và application.
+The runtime provides execution operations, host functions, and environment integration. The runtime needs clean interfaces with both the compiler and host application.
 
 ### 5.5. Backend
 
-Backend chuyển semantic model hoặc IR thành target code/artifact. Backend-specific code nên nằm trong module có ranh giới, tránh rò rỉ chi tiết target vào compiler core.
+Backends transform the semantic model or IR into target code/artifacts. Backend-specific code should reside in bounded modules to avoid leaking target details into the compiler core.
 
 ### 5.6. Generated source
 
-Generated parser, API client hoặc schema code cần được đánh dấu rõ là generated. Không chỉnh sửa thủ công trừ khi quy trình dự án cho phép và có cách tái tạo tương ứng.
+Generated parsers, API clients, or schema code must be clearly marked as generated. Do not edit manually unless the project workflow explicitly permits it and provides a corresponding regeneration process.
 
-## 6. Module boundaries và dependency
+## 6. Module boundaries and dependencies
 
-Module boundary giúp giới hạn phạm vi thay đổi và xác định API giữa các thành phần.
+Module boundaries limit change propagation and define APIs between components.
 
-Ví dụ dependency graph:
+Example dependency graph:
 
 ~~~mermaid
 flowchart TD
@@ -305,33 +305,33 @@ flowchart TD
     SDK[Plugin SDK] --> A
 ~~~
 
-Sơ đồ là minh họa; dependency thực tế cần được xác định bởi kiến trúc dự án.
+The diagram is illustrative; actual dependencies must be determined by the project architecture.
 
 ### 6.1. Dependency direction
 
-Dependency nên đi theo hướng kiến trúc đã chọn. Ví dụ compiler core không nên phụ thuộc vào CLI chỉ để in thông báo. Có thể đưa logging hoặc diagnostics vào abstraction dùng chung.
+Dependencies should follow the chosen architectural direction. For example, the compiler core should not depend on the CLI just to print messages. Logging or diagnostics can be placed in a shared abstraction.
 
-### 6.2. Public và internal API
+### 6.2. Public vs. internal API
 
-Không phải class hoặc package nào cũng là public API. Đánh dấu rõ interface được hỗ trợ để tránh consumer phụ thuộc vào implementation detail.
+Not every class or package is a public API. Clearly mark supported interfaces to prevent consumers from depending on implementation details.
 
-### 6.3. Dependency cycle
+### 6.3. Dependency cycles
 
-Module cycle làm build, test và release khó hơn. Build tool hoặc architecture test có thể phát hiện dependency cycle.
+Module cycles make building, testing, and releasing harder. Build tools or architecture tests can detect dependency cycles.
 
-### 6.4. Shared module
+### 6.4. Shared modules
 
-Module shared nên chứa abstraction thật sự dùng chung. Nếu nó phụ thuộc ngược vào mọi module, nó đã trở thành trung tâm coupling.
+A shared module should contain genuinely shared abstractions. If it depends back on every other module, it has become a coupling hub.
 
 ### 6.5. Interface-first
 
-Khi hai team phát triển module độc lập, xác định interface trước giúp tránh chờ implementation của bên kia. Interface cần có contract test.
+When two teams develop modules independently, defining interfaces upfront avoids blocking on the other side's implementation. Interfaces need contract tests.
 
-## 7. Project manifest và build configuration
+## 7. Project manifest and build configuration
 
-Project manifest mô tả metadata và cấu hình để tool hiểu project.
+The project manifest describes metadata and configuration so tools understand the project.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 name: orders-dsl-project
@@ -348,45 +348,45 @@ dependencies:
     version: "2.3.1"
 ~~~
 
-Đây là cấu trúc minh họa; manifest thực tế phải tuân theo schema của tool.
+This is an illustrative structure; an actual manifest must follow the tool's schema.
 
 ### 7.1. Project identity
 
-Manifest có thể chứa tên, version, namespace, owner và mô tả project.
+The manifest may include project name, version, namespace, owner, and description.
 
 ### 7.2. Language version
 
-Ghi rõ language version giúp parser/compiler chọn đúng grammar và semantics. Không nên dựa vào default ngầm nếu project cần build tái lập.
+Explicitly specifying the language version helps the parser/compiler select the right grammar and semantics. Do not rely on implicit defaults if the project requires reproducible builds.
 
 ### 7.3. Source roots
 
-Source root xác định nơi tool tìm DSL file. Cần quy định path tương đối với manifest hay workspace.
+Source roots define where tools look for DSL files. Specify whether paths are relative to the manifest or the workspace.
 
 ### 7.4. Target definitions
 
-Target có thể là JVM, WebAssembly, native, cloud platform hoặc một runtime riêng. Manifest nên tham chiếu target profile được hỗ trợ.
+Targets can be JVM, WebAssembly, native, a cloud platform, or a custom runtime. The manifest should reference supported target profiles.
 
 ### 7.5. Build configuration
 
-Build file mô tả task, dependency, compiler option và artifact. Cần phân biệt build configuration với runtime configuration của ứng dụng.
+Build files describe tasks, dependencies, compiler options, and artifacts. Distinguish build configuration from application runtime configuration.
 
 ### 7.6. Schema validation
 
-Manifest cần schema version và validation. Unknown key, thiếu field hoặc sai type cần có behavior rõ.
+Manifests need a schema version and validation. Unknown keys, missing fields, or wrong types must have clear behavior.
 
-## 8. Dependency management và lockfile
+## 8. Dependency management and lockfiles
 
-DSL project có thể phụ thuộc vào standard library, plugin, module bên ngoài, compiler plugin hoặc package khác.
+A DSL project may depend on the standard library, plugins, external modules, compiler plugins, or other packages.
 
 ### 8.1. Dependency declaration
 
-Manifest khai báo dependency theo tên và version constraint. Tránh dùng version động không kiểm soát trong release build.
+The manifest declares dependencies by name and version constraint. Avoid uncontrolled dynamic versions in release builds.
 
 ### 8.2. Lockfile
 
-Lockfile ghi lại dependency version đã resolve, checksum và source registry. Nó giúp các máy build sử dụng cùng dependency graph.
+A lockfile records resolved dependency versions, checksums, and source registries. It ensures different build machines use the exact same dependency graph.
 
-Ví dụ:
+Example:
 
 ~~~text
 dependencies:
@@ -395,35 +395,35 @@ dependencies:
     schema-tools 4.2.2
 ~~~
 
-Lockfile thực tế có thể chứa metadata chi tiết hơn và được tạo bởi package manager.
+An actual lockfile may contain more detailed metadata and is generated by a package manager.
 
 ### 8.3. Reproducible dependency resolution
 
-Build tái lập cần:
+Reproducible builds require:
 
-- Version pin hoặc constraint có kiểm soát.
-- Lockfile được quản lý.
-- Registry identity rõ.
-- Checksum hoặc signature khi phù hợp.
-- Chính sách update dependency.
+- Pinned versions or controlled constraints.
+- Managed lockfiles.
+- Clear registry identities.
+- Checksums or signatures where appropriate.
+- A dependency update policy.
 
-### 8.4. Dependency update
+### 8.4. Dependency updates
 
-Update dependency nên được review, test compatibility và kiểm tra security advisory. Bot tự động có thể tạo pull request nhưng không thay thế việc đánh giá thay đổi.
+Dependency updates should be reviewed, compatibility-tested, and checked against security advisories. Automated bots can open pull requests, but they do not replace evaluating the changes.
 
 ### 8.5. Vendoring
 
-Một số dự án lưu bản sao dependency trong repository. Cách này giúp build offline nhưng tăng kích thước repo và trách nhiệm cập nhật license/security.
+Some projects store copies of dependencies inside the repository. This enables offline builds but increases repository size and license/security maintenance responsibilities.
 
 ### 8.6. Dependency confusion
 
-Khi dùng cả private và public registry, cần xác định namespace và source ưu tiên để tránh package giả có tên trùng. Cấu hình registry nên được quản lý tập trung và kiểm tra.
+When using both private and public registries, define namespaces and source priorities to avoid colliding spoofed packages. Registry configurations should be centrally managed and verified.
 
-## 9. Source, test, fixture và example
+## 9. Source, tests, fixtures, and examples
 
-Source code, test và ví dụ có mục tiêu khác nhau, dù cùng mô tả DSL.
+Source code, tests, and examples serve different purposes even though they all describe DSL code.
 
-Một layout thường gặp:
+A common layout:
 
 ~~~text
 module/
@@ -437,105 +437,105 @@ module/
 
 ### 9.1. Production source
 
-Chứa implementation được build vào sản phẩm. Không nên trộn test-only helper hoặc dữ liệu thử nghiệm vào source production.
+Contains implementations built into the product. Do not mix test-only helpers or experimental data into production source.
 
 ### 9.2. Unit tests
 
-Test logic cục bộ của lexer, parser, AST, semantic analysis hoặc runtime.
+Test local logic of the lexer, parser, AST, semantic analysis, or runtime.
 
 ### 9.3. Integration tests
 
-Test nhiều module hoặc dependency thật phối hợp với nhau. Cần cô lập environment và cleanup tài nguyên.
+Test multiple modules or real dependencies working together. Isolate environments and clean up resources.
 
 ### 9.4. Fixtures
 
-Fixture là input/output cố định dùng trong test. Nên có tên mô tả, version nếu liên quan và README khi cấu trúc phức tạp.
+Fixtures are fixed inputs/outputs used in tests. Give them descriptive names, versions if relevant, and a README when structures are complex.
 
 ### 9.5. Examples
 
-Examples là chương trình DSL có thể dùng để học hoặc làm mẫu. Chúng nên chạy được với tool version được công bố.
+Examples are DSL programs used for learning or as samples. They should run successfully with the published tool version.
 
 ### 9.6. Test data
 
-Không dùng dữ liệu production nhạy cảm làm fixture. Tạo dữ liệu synthetic hoặc mask theo policy.
+Do not use sensitive production data as fixtures. Generate synthetic data or mask data according to policy.
 
-## 10. Documentation và project metadata
+## 10. Documentation and project metadata
 
-Repository cần tài liệu để developer và người dùng hiểu sản phẩm.
+A repository needs documentation so developers and users understand the product.
 
-Các file phổ biến:
+Common files:
 
-- README.md: giới thiệu, quick start và link tới tài liệu.
-- CONTRIBUTING.md: quy trình đóng góp.
-- CODE_OF_CONDUCT.md: quy tắc cộng đồng nếu dự án cần.
-- LICENSE: quyền sử dụng và phân phối.
-- CHANGELOG.md: lịch sử thay đổi.
-- SECURITY.md: cách báo cáo lỗ hổng.
-- SUPPORT.md: kênh hỗ trợ.
+- `README.md`: introduction, quick start, and links to documentation.
+- `CONTRIBUTING.md`: contribution process.
+- `CODE_OF_CONDUCT.md`: community rules if needed by the project.
+- `LICENSE`: usage and distribution rights.
+- `CHANGELOG.md`: change history.
+- `SECURITY.md`: how to report vulnerabilities.
+- `SUPPORT.md`: support channels.
 
 ### 10.1. README
 
-README nên trả lời:
+The README should answer:
 
-- Dự án giải quyết vấn đề gì?
-- Ai nên dùng?
-- Cần cài đặt gì?
-- Làm sao chạy ví dụ đầu tiên?
-- Tài liệu đầy đủ ở đâu?
-- Cách đóng góp hoặc báo lỗi?
+- What problem does the project solve?
+- Who should use it?
+- What needs to be installed?
+- How to run the first example?
+- Where is the full documentation?
+- How to contribute or report bugs?
 
 ### 10.2. Contribution guide
 
-Nêu cách setup môi trường, coding convention, test command, pull request process và yêu cầu cập nhật docs.
+Detail environment setup, coding conventions, test commands, pull request processes, and documentation update requirements.
 
 ### 10.3. License
 
-License cần rõ cho source và tài sản đi kèm. Dependency cũng cần được kiểm tra license.
+Licensing must be clear for source code and accompanying assets. Dependencies must also be checked for license compatibility.
 
 ### 10.4. Security policy
 
-Nêu cách báo cáo lỗ hổng riêng tư, phiên bản được hỗ trợ và quy trình phản hồi.
+State how to report vulnerabilities privately, which versions are supported, and the response process.
 
 ### 10.5. Changelog
 
-Changelog nên phân loại feature, fix, breaking change và deprecation. Mỗi mục cần giúp người dùng hiểu tác động.
+Changelogs should categorize features, fixes, breaking changes, and deprecations. Each entry should help users understand its impact.
 
-## 11. Generated files, build output và artifact
+## 11. Generated files, build output, and artifacts
 
-Không phải mọi file xuất hiện trong project đều là source.
+Not every file appearing in a project is source code.
 
 ### 11.1. Generated source
 
-Generated source có thể gồm parser code, serializer, client SDK hoặc resource metadata. Cần xác định:
+Generated source may include parser code, serializers, client SDKs, or resource metadata. Define:
 
-- Generator và version.
+- Generator and version.
 - Input source.
 - Output path.
-- Có commit generated file không.
-- Cách regenerate.
-- Cách kiểm tra file đã stale.
+- Whether generated files are committed.
+- How to regenerate.
+- How to detect stale files.
 
 ### 11.2. Build output
 
-Thư mục build, target hoặc dist thường chứa file tạm và artifact. Không nên commit trừ khi có lý do phân phối rõ.
+Directories like `build`, `target`, or `dist` usually hold temporary files and artifacts. Do not commit them unless there is an explicit distribution reason.
 
 ### 11.3. Artifact repository
 
-Artifact phát hành nên được lưu ở package registry hoặc artifact store, không dựa vào file build output trên máy developer.
+Release artifacts should be stored in a package registry or artifact store rather than relying on build output files from a developer's machine.
 
 ### 11.4. Reproducibility
 
-Generated file nên có kết quả ổn định với cùng input và toolchain. Timestamp hoặc random identifier trong output có thể làm diff nhiễu; nếu cần, hãy tách metadata không xác định khỏi phần nội dung reproducible.
+Generated files should yield deterministic output given the same inputs and toolchain. Timestamps or random identifiers in outputs can create noisy diffs; if needed, separate non-deterministic metadata from reproducible content.
 
 ### 11.5. Artifact provenance
 
-Artifact có thể gắn source commit, build ID, compiler version, dependency lock hash, SBOM và signature. Điều này giúp truy vết binary đã phát hành.
+Artifacts can attach source commit, build ID, compiler version, dependency lock hash, SBOM, and signature. This helps trace released binaries.
 
-## 12. File ignore và quản lý dữ liệu cục bộ
+## 12. Ignore files and local data management
 
-Repository thường có file ignore để loại build output, cache và file cá nhân.
+Repositories typically include an ignore file to exclude build outputs, caches, and personal files.
 
-Ví dụ:
+Example:
 
 ~~~gitignore
 # Build output
@@ -559,121 +559,121 @@ out/
 *.p12
 ~~~
 
-Đây chỉ là ví dụ; cần điều chỉnh theo toolchain và chính sách của dự án.
+This is only an example; tailor it to the project's toolchain and policies.
 
-### 12.1. Ignore không phải bảo mật
+### 12.1. Ignore is not security
 
-File ignore chỉ ngăn Git tự động đưa file chưa được track vào staging. Nó không xóa secret đã commit trước đó và không ngăn người dùng cố ý add file.
+Ignore files only prevent Git from automatically staging untracked files. They do not delete previously committed secrets or stop a user from explicitly adding a file.
 
 ### 12.2. Secret scanning
 
-Dùng secret scanning hoặc pre-commit hook để phát hiện credential vô tình được thêm vào commit.
+Use secret scanning or pre-commit hooks to catch credentials accidentally added to commits.
 
-### 12.3. Remove leaked secret
+### 12.3. Removing leaked secrets
 
-Nếu secret đã commit, cần revoke/rotate secret và xử lý lịch sử repository theo quy trình. Xóa file ở commit mới không làm credential cũ an toàn trở lại.
+If a secret is committed, revoke/rotate the secret and handle repository history per policy. Deleting the file in a newer commit does not make the leaked credential safe again.
 
-### 12.4. Local override
+### 12.4. Local overrides
 
-File config local có thể được ignore nhưng cần có example template được commit, ví dụ .env.example không chứa giá trị thật.
+Local config files can be ignored, provided a committed example template exists, such as `.env.example` containing no real values.
 
-## 13. Version control và lịch sử thay đổi
+## 13. Version control and change history
 
-Version control system (VCS) ghi lại lịch sử source và hỗ trợ cộng tác. Git là một lựa chọn phổ biến.
+A Version Control System (VCS) records source history and supports collaboration. Git is a common choice.
 
-Các khái niệm:
+Key concepts:
 
-- Working tree: file đang được chỉnh sửa.
-- Staging area: thay đổi chuẩn bị commit.
-- Commit: snapshot có định danh.
-- Branch: dòng phát triển độc lập.
-- Merge: kết hợp lịch sử.
-- Tag: đánh dấu một commit, thường dùng cho release.
+- Working tree: files currently being edited.
+- Staging area: changes prepared for commit.
+- Commit: an identified snapshot.
+- Branch: an independent line of development.
+- Merge: combining histories.
+- Tag: marking a specific commit, typically for releases.
 
-### 13.1. Commit nhỏ và có mục đích
+### 13.1. Small, purposeful commits
 
-Commit nên đại diện cho một thay đổi có ý nghĩa, giúp review và revert dễ hơn. Tránh gom nhiều thay đổi không liên quan vào một commit.
+Commits should represent one meaningful change, making review and revert easier. Avoid bundling unrelated changes into a single commit.
 
-### 13.2. Commit message
+### 13.2. Commit messages
 
-Message nên nói thay đổi làm gì và vì sao. Với thay đổi grammar hoặc API, có thể liên kết issue hoặc proposal.
+Messages should explain what the change does and why. For grammar or API changes, link the related issue or proposal.
 
 ### 13.3. Branch strategy
 
-Có thể dùng trunk-based development, short-lived feature branch hoặc release branch. Chọn theo nhịp release và quy mô team.
+Trunk-based development, short-lived feature branches, or release branches can be used. Choose based on release cadence and team size.
 
-### 13.4. Tag release
+### 13.4. Release tags
 
-Tag nên trỏ tới commit đã phát hành. Không di chuyển tag đã công bố nếu không có quy trình đặc biệt và thông báo rõ.
+Tags should point to released commits. Do not move a published tag without a special process and clear communication.
 
-### 13.5. Signed commits và tags
+### 13.5. Signed commits and tags
 
-Chữ ký có thể tăng khả năng xác minh nguồn gốc commit/release. Chính sách signing cần nêu cách quản lý key và xử lý key bị lộ.
+Signatures increase confidence in commit/release provenance. Signing policies must cover key management and handling compromised keys.
 
-## 14. Branching, review và collaboration
+## 14. Branching, review, and collaboration
 
-Một repository không chỉ cần cấu trúc file; nó cần quy trình thay đổi an toàn.
+A repository needs more than file structure; it needs a safe change workflow.
 
-### 14.1. Pull request
+### 14.1. Pull requests
 
-Pull request giúp review source, test, docs và tác động API trước khi merge.
+Pull requests enable reviewing source code, tests, docs, and API impact before merging.
 
 ### 14.2. Code ownership
 
-File CODEOWNERS hoặc cơ chế tương đương có thể chỉ định reviewer cho grammar, compiler, runtime, security và release tooling.
+A `CODEOWNERS` file or equivalent mechanism can designate reviewers for grammar, compiler, runtime, security, and release tooling.
 
 ### 14.3. Required checks
 
-Branch protection có thể yêu cầu test, lint, build, security scan và approval trước khi merge.
+Branch protection can require passing tests, lint, builds, security scans, and approvals prior to merge.
 
 ### 14.4. Small changes
 
-Thay đổi nhỏ dễ review hơn. Nếu refactor lớn, nên tách bước cơ học và bước thay đổi behavior để diff rõ.
+Small changes are easier to review. For large refactors, separate mechanical steps from behavior changes to keep diffs clear.
 
 ### 14.5. Merge strategy
 
-Squash, merge commit hoặc rebase đều có trade-off. Quan trọng là team thống nhất và giữ lịch sử có thể truy vết.
+Squash, merge commits, or rebases each carry trade-offs. What matters is team alignment and preserving traceable history.
 
 ### 14.6. Conflict resolution
 
-Conflict ở grammar, lockfile hoặc generated source cần được giải quyết theo source of truth. Không chỉ chọn một phía để build pass.
+Conflicts in grammar, lockfiles, or generated sources must be resolved against the source of truth. Never simply pick one side just to make the build pass.
 
-## 15. Code ownership và project governance
+## 15. Code ownership and project governance
 
-Project lớn cần xác định ai chịu trách nhiệm từng thành phần.
+Large projects need clarity on who is responsible for each component.
 
-Có thể phân ownership:
+Ownership can be divided as:
 
-| Khu vực | Owner thường gặp |
+| Area | Typical Owner |
 |---|---|
-| Grammar và language spec | Language team |
-| Parser và compiler core | Compiler team |
+| Grammar and language spec | Language team |
+| Parser and compiler core | Compiler team |
 | Runtime | Runtime team |
-| Backend | Platform/backend team |
+| Backends | Platform/backend team |
 | Plugin SDK | Extension platform team |
-| Docs và examples | Documentation/product team |
+| Docs and examples | Documentation/product team |
 | Build/release | Developer productivity team |
 | Security policy | Security/platform team |
 
-### 15.1. Ownership không chỉ là reviewer
+### 15.1. Ownership is more than reviewing
 
-Owner chịu trách nhiệm về compatibility, bug, roadmap và lifecycle của thành phần.
+Owners are accountable for compatibility, bugs, roadmaps, and component lifecycles.
 
-### 15.2. Decision record
+### 15.2. Decision records
 
-Quyết định kiến trúc quan trọng có thể được ghi trong Architecture Decision Record (ADR): bối cảnh, lựa chọn, hệ quả và trạng thái.
+Important architectural decisions can be recorded in an Architecture Decision Record (ADR): context, options, consequences, and status.
 
-### 15.3. RFC cho language change
+### 15.3. RFCs for language changes
 
-Thay đổi grammar hoặc semantics lớn nên có proposal, ví dụ, compatibility analysis và migration plan trước khi triển khai.
+Major grammar or semantic changes should have a proposal, examples, compatibility analysis, and migration plan before implementation.
 
 ### 15.4. Shared responsibility
 
-Một module có thể có nhiều contributor nhưng cần một owner rõ để xử lý conflict và release decision.
+A module can have multiple contributors, but it needs a clear owner to resolve conflicts and make release decisions.
 
-## 16. Cấu trúc dự án theo giai đoạn vòng đời
+## 16. Project structure across lifecycle stages
 
-Cấu trúc và quy trình cần hỗ trợ các giai đoạn:
+Structure and workflows must support these stages:
 
 ~~~mermaid
 flowchart LR
@@ -688,41 +688,41 @@ flowchart LR
 
 ### 16.1. Initialize
 
-Tạo repository, license, README, build skeleton, CI, branch protection và module layout.
+Create the repository, license, README, build skeleton, CI, branch protection, and module layout.
 
 ### 16.2. Develop
 
-Developer làm việc trong branch, thay đổi source, test, docs và manifest cùng nhau.
+Developers work in branches, modifying source, tests, docs, and manifests together.
 
 ### 16.3. Review
 
-Review đánh giá behavior, architecture, security, compatibility và documentation.
+Reviews evaluate behavior, architecture, security, compatibility, and documentation.
 
 ### 16.4. Test
 
-CI chạy unit, integration, compatibility và build verification. Test fixtures cần được quản lý như source.
+CI runs unit, integration, compatibility, and build verification checks. Test fixtures are managed like source code.
 
 ### 16.5. Release
 
-Build artifact, version, changelog, tag, sign và publish theo quy trình.
+Build artifacts, assign version, update changelog, tag, sign, and publish per process.
 
 ### 16.6. Maintain
 
-Sửa bug, cập nhật dependency, hỗ trợ release branch và xử lý security advisory.
+Fix bugs, update dependencies, support release branches, and handle security advisories.
 
-### 16.7. Upgrade hoặc migrate
+### 16.7. Upgrade or migrate
 
-Thay đổi module, language version hoặc repository layout cần migration guide và tooling hỗ trợ.
+Changes to modules, language versions, or repository layouts require migration guides and supporting tooling.
 
 ### 16.8. Archive
 
-Khi project ngừng phát triển, giữ source, tag, artifact và tài liệu cần thiết. Đánh dấu trạng thái archived để người dùng biết không còn hỗ trợ.
+When active development stops, preserve source, tags, artifacts, and necessary documentation. Mark the status as archived so users know it is no longer supported.
 
-## 17. Build system và multi-module project
+## 17. Build system and multi-module projects
 
-Build system mô tả cách compile, test, package và publish các module.
+The build system describes how modules are compiled, tested, packaged, and published.
 
-Ví dụ multi-module:
+Multi-module example:
 
 ~~~text
 domain-dsl/
@@ -735,70 +735,70 @@ domain-dsl/
     plugin-api/
 ~~~
 
-### 17.1. Module descriptor
+### 17.1. Module descriptors
 
-Mỗi module cần khai báo tên, source set, dependency và plugin build cần thiết.
+Each module must declare its name, source sets, dependencies, and required build plugins.
 
 ### 17.2. Dependency graph
 
-Build tool dùng dependency graph để xác định thứ tự task. Cycle cần được phát hiện.
+The build tool uses the dependency graph to determine task execution order. Cycles must be detected.
 
 ### 17.3. Shared build logic
 
-Quy tắc compile, lint và test dùng chung nên được tập trung để tránh cấu hình lệch giữa module.
+Common compilation, lint, and test rules should be centralized to prevent configuration drift across modules.
 
 ### 17.4. Build cache
 
-Cache có thể tăng tốc nhưng cần key phản ánh input, toolchain và dependency. Cache không đáng tin cậy không nên trở thành nguồn duy nhất cho artifact release.
+Caches speed up builds, provided keys reflect inputs, toolchains, and dependencies. Unreliable caches must not serve as the sole source for release artifacts.
 
-### 17.5. Incremental build
+### 17.5. Incremental builds
 
-Incremental build chỉ chạy task bị ảnh hưởng. Cần xác định input/output task đúng để tránh dùng output stale.
+Incremental builds only execute affected tasks. Define task inputs/outputs accurately to avoid stale outputs.
 
 ### 17.6. Build isolation
 
-Task nên khai báo input/output và tránh phụ thuộc vào file ngoài build graph. Điều này giúp build tái lập và chạy song song an toàn.
+Tasks should declare inputs/outputs and avoid depending on files outside the build graph. This enables reproducible builds and safe parallel execution.
 
-## 18. Cấu hình môi trường phát triển
+## 18. Development environment configuration
 
-Repository cần mô tả môi trường để contributor có thể build và test.
+The repository must describe the environment so contributors can build and test locally.
 
-Thông tin thường gồm:
+Information typically includes:
 
-- JDK hoặc runtime version.
+- JDK or runtime version.
 - Compiler/toolchain version.
 - Build tool version.
 - Dependency registry.
 - Environment variables.
-- Database hoặc service test.
-- Cách chạy test.
-- Cách build documentation.
+- Test databases or services.
+- How to run tests.
+- How to build documentation.
 
-### 18.1. Version pin
+### 18.1. Version pinning
 
-Dùng toolchain file, wrapper hoặc container image để pin phiên bản cần thiết.
+Use toolchain files, wrappers, or container images to pin required versions.
 
-### 18.2. Bootstrap script
+### 18.2. Bootstrap scripts
 
-Script setup có thể cài dependency hoặc tạo local config. Script cần idempotent, có diagnostics và không yêu cầu quyền rộng không cần thiết.
+Setup scripts can install dependencies or generate local configs. Scripts should be idempotent, provide diagnostics, and avoid requiring overly broad privileges.
 
-### 18.3. Environment template
+### 18.3. Environment templates
 
-Cung cấp sample config với placeholder. Không đưa credential hoặc endpoint nội bộ nhạy cảm.
+Provide sample configs with placeholders. Never include credentials or sensitive internal endpoints.
 
-### 18.4. Development container
+### 18.4. Development containers
 
-Dev container có thể giúp môi trường nhất quán. Cần pin image và giới hạn quyền mount/network phù hợp.
+Dev containers provide consistent environments. Pin images and restrict mount/network permissions appropriately.
 
 ### 18.5. Local services
 
-Nếu test cần database hoặc broker, tài liệu nên cung cấp cách khởi động local service và cleanup.
+If tests require a database or broker, documentation should explain how to start local services and clean up afterward.
 
-## 19. Test organization trong repository
+## 19. Test organization in the repository
 
-Test nên được đặt gần module mà nó bảo vệ hoặc theo test scope rõ ràng.
+Tests should be placed near the modules they protect or organized by clear test scopes.
 
-Một cấu trúc:
+One structure:
 
 ~~~text
 tests/
@@ -813,93 +813,93 @@ tests/
 
 ### 19.1. Unit tests
 
-Nhanh, cô lập và không phụ thuộc network hoặc service bên ngoài.
+Fast, isolated, and independent of external networks or services.
 
 ### 19.2. Integration tests
 
-Kiểm tra parser, compiler, runtime và backend kết hợp. Dùng dependency thật hoặc test container khi phù hợp.
+Verify parser, compiler, runtime, and backends together. Use real dependencies or test containers where appropriate.
 
 ### 19.3. End-to-end tests
 
-Chạy CLI hoặc API trên project mẫu để xác nhận workflow hoàn chỉnh.
+Run the CLI or API against sample projects to validate complete workflows.
 
 ### 19.4. Compatibility tests
 
-Giữ fixture từ release trước để kiểm tra language, API và artifact compatibility.
+Retain fixtures from prior releases to verify language, API, and artifact compatibility.
 
 ### 19.5. Performance tests
 
-Theo dõi compile time, memory và throughput trên workload đại diện.
+Track compile time, memory, and throughput on representative workloads.
 
 ### 19.6. Security tests
 
-Kiểm tra input không tin cậy, plugin isolation, secret handling và resource limits.
+Verify untrusted input handling, plugin isolation, secret handling, and resource limits.
 
 ### 19.7. Test ownership
 
-Test cần owner như production code. Test flaky hoặc stale nên được sửa, không bị bỏ qua vô thời hạn.
+Tests require ownership just like production code. Flaky or stale tests should be fixed rather than ignored indefinitely.
 
-## 20. CI/CD và automation repository
+## 20. CI/CD and repository automation
 
-Continuous Integration (CI) tự động build và test thay đổi. Continuous Delivery/Deployment (CD) tự động chuẩn bị hoặc phát hành artifact.
+Continuous Integration (CI) automatically builds and tests changes. Continuous Delivery/Deployment (CD) automates preparing or publishing artifacts.
 
-Pipeline có thể:
+A pipeline may:
 
-1. Checkout commit.
-2. Resolve dependency theo lockfile.
-3. Kiểm tra formatting và lint.
+1. Check out the commit.
+2. Resolve dependencies using the lockfile.
+3. Check formatting and lint rules.
 4. Compile grammar/parser.
-5. Chạy unit test.
-6. Chạy integration test.
-7. Kiểm tra API compatibility.
-8. Chạy security và dependency scan.
-9. Build artifact.
-10. Tạo SBOM và provenance.
-11. Publish snapshot hoặc release artifact theo policy.
+5. Run unit tests.
+6. Run integration tests.
+7. Run API compatibility checks.
+8. Run security and dependency scans.
+9. Build artifacts.
+10. Generate SBOM and provenance.
+11. Publish snapshot or release artifacts per policy.
 
 ### 20.1. Fast feedback
 
-Chạy test nhanh trước để phát hiện lỗi sớm. Test dài hoặc benchmark có thể chạy ở stage riêng.
+Run fast tests first to catch errors early. Long-running suites or benchmarks can run in separate stages.
 
 ### 20.2. Path-based CI
 
-Monorepo lớn có thể xác định module bị ảnh hưởng để chạy test liên quan. Cần bảo đảm dependency graph được tính đúng; thay đổi shared module phải kích hoạt test của consumer.
+Large monorepos can identify affected modules to run relevant tests. Ensure the dependency graph is computed accurately; changes to a shared module must trigger consumer tests.
 
 ### 20.3. Protected secrets
 
-CI secret chỉ được cấp cho job cần thiết. Pull request từ fork hoặc source không tin cậy không nên nhận deployment credential.
+CI secrets should only be exposed to jobs that require them. Pull requests from forks or untrusted sources must not receive deployment credentials.
 
 ### 20.4. Reproducible CI
 
-Pin action, build image và dependency version. Tránh pipeline phụ thuộc vào latest tag hoặc tool cài ngầm không có version.
+Pin actions, build images, and dependency versions. Avoid pipelines relying on `latest` tags or unversioned implicit tool installations.
 
 ### 20.5. Artifact retention
 
-Xác định thời gian giữ build artifact, test report và log. Release artifact cần retention dài hơn cache tạm.
+Define retention periods for build artifacts, test reports, and logs. Release artifacts require longer retention than temporary caches.
 
 ## 21. Release management
 
-Release là một trạng thái được công bố của sản phẩm. Repository cần hỗ trợ xác định chính xác source và artifact nào thuộc release.
+A release is a published state of the product. The repository must support identifying precisely which sources and artifacts belong to a release.
 
 ### 21.1. Semantic versioning
 
-Nếu dùng SemVer, version MAJOR.MINOR.PATCH biểu thị breaking change, feature tương thích và bug fix theo contract của dự án.
+When using SemVer, `MAJOR.MINOR.PATCH` versions signify breaking changes, compatible features, and bug fixes per the project contract.
 
-### 21.2. Language version và tool version
+### 21.2. Language version vs. tool version
 
-Tool version không nhất thiết bằng language version. Compiler 4.x có thể hỗ trợ DSL language 1.x và 2.x. Cần công bố compatibility matrix.
+Tool version does not have to match language version. Compiler 4.x may support DSL language 1.x and 2.x. Publish a compatibility matrix.
 
-### 21.3. Release branch
+### 21.3. Release branches
 
-Release branch có thể nhận bug fix trong khi main tiếp tục phát triển. Quy trình cherry-pick hoặc backport cần được ghi rõ.
+Release branches can receive bug fixes while `main` continues evolving. Cherry-pick or backport procedures must be documented.
 
-### 21.4. Tag và artifact
+### 21.4. Tags and artifacts
 
-Tag source commit, build artifact từ tag, ghi digest và publish release notes. Không build lại một cách không kiểm soát sau khi đã công bố artifact.
+Tag the source commit, build artifacts from the tag, record digests, and publish release notes. Do not perform uncontrolled rebuilds after an artifact has been published.
 
 ### 21.5. Release manifest
 
-Release metadata có thể ghi:
+Release metadata may record:
 
 - Version.
 - Source commit.
@@ -912,215 +912,215 @@ Release metadata có thể ghi:
 
 ### 21.6. Support policy
 
-Nêu phiên bản đang được hỗ trợ, thời hạn bảo trì và cách nhận security fix.
+State currently supported versions, maintenance windows, and how security fixes are delivered.
 
-## 22. Quản lý schema, grammar và migration
+## 22. Managing schemas, grammars, and migrations
 
-DSL project thường có schema và grammar được consumer sử dụng lâu dài. Những thay đổi cần quy trình migration.
+DSL projects often have schemas and grammars used long-term by consumers. Changes require a migration process.
 
 ### 22.1. Language evolution
 
-Thay grammar hoặc semantics cần:
+Changing grammar or semantics requires:
 
-- Language proposal.
-- Ví dụ source cũ/mới.
+- A language proposal.
+- Old/new source examples.
 - Compatibility analysis.
-- Parser/compiler update.
-- Diagnostic và deprecation.
+- Parser/compiler updates.
+- Diagnostics and deprecation notices.
 - Migration guide.
 
 ### 22.2. Manifest schema
 
-Project manifest có thể có schema version. Tool cần biết cách đọc version cũ và báo lỗi khi gặp version không hỗ trợ.
+Project manifests can have a schema version. Tools must handle older versions and report clear errors for unsupported versions.
 
 ### 22.3. Automated migration
 
-Có thể cung cấp command migrate để cập nhật source. Migration tool cần tạo diff rõ, hỗ trợ dry run và giữ backup hoặc version control history.
+A `migrate` command can be provided to update source code. Migration tools should produce clear diffs, support dry runs, and preserve backups or version control history.
 
 ### 22.4. Lockfile migration
 
-Khi package manager đổi format lockfile, cần migration path và bảo đảm dependency graph không thay đổi ngoài ý muốn.
+When a package manager changes its lockfile format, provide a migration path and ensure the resolved dependency graph does not change unintentionally.
 
 ### 22.5. AST/IR migration
 
-Nếu AST hoặc IR được lưu làm artifact, cần version schema và converter hoặc chính sách invalidation cache.
+If ASTs or IRs are persisted as artifacts, include schema versioning and converters or a cache invalidation policy.
 
-## 23. Bảo mật repository
+## 23. Repository security
 
-Repository là tài sản quan trọng. Nếu attacker sửa source hoặc pipeline, họ có thể chèn mã vào compiler hoặc artifact phát hành.
+The repository is a critical asset. If attackers alter source code or pipelines, they can inject malicious code into the compiler or released artifacts.
 
 ### 23.1. Access control
 
-Chỉ cấp quyền write/admin cho người cần. Dùng team và branch protection để quản lý.
+Grant write/admin permissions only to those who need them. Use teams and branch protection for enforcement.
 
 ### 23.2. Secret scanning
 
-Quét commit và pull request để phát hiện token, key hoặc credential.
+Scan commits and pull requests to detect tokens, keys, or credentials.
 
 ### 23.3. Dependency security
 
-Theo dõi advisory, pin dependency và kiểm tra nguồn package.
+Monitor advisories, pin dependencies, and verify package sources.
 
-### 23.4. Signed release
+### 23.4. Signed releases
 
-Artifact hoặc release tag có thể được ký để consumer xác minh nguồn gốc.
+Artifacts or release tags can be signed so consumers can verify their origin.
 
 ### 23.5. CI hardening
 
-Không chạy script từ pull request không tin cậy với secret production. Giới hạn permission của CI token và runner.
+Do not execute scripts from untrusted pull requests with production secrets. Restrict CI token and runner permissions.
 
 ### 23.6. Branch protection
 
-Yêu cầu review, status check và signed commit nếu policy cần.
+Require code reviews, status checks, and signed commits where policy dictates.
 
-### 23.7. Backup và recovery
+### 23.7. Backup and recovery
 
-Repository cần backup hoặc replication theo mức độ quan trọng. Kiểm thử restore để bảo đảm backup có thể sử dụng.
+Repositories need backups or replication commensurate with criticality. Test restores to confirm backups are usable.
 
 ### 23.8. Vulnerability disclosure
 
-Có quy trình nhận và xử lý báo cáo bảo mật, tránh buộc người báo cáo công khai chi tiết exploit.
+Maintain a process to receive and handle security reports without forcing reporters to publish exploit details publicly.
 
-## 24. Quản lý file lớn và binary assets
+## 24. Managing large files and binary assets
 
-Repository DSL có thể chứa grammar, test fixture, binary fixture, model hoặc sample artifact. File lớn làm clone và history nặng.
+DSL repositories may hold grammars, test fixtures, binary fixtures, models, or sample artifacts. Large files bloat clones and history.
 
-### 24.1. Không commit build output tùy tiện
+### 24.1. Avoid committing build outputs arbitrarily
 
-Build artifact nên nằm ở registry hoặc release storage, trừ khi repository được thiết kế để lưu binary source asset.
+Build artifacts belong in a registry or release storage, unless the repository is specifically designed to store binary source assets.
 
 ### 24.2. Git LFS
 
-Git Large File Storage có thể quản lý file lớn bằng pointer trong Git và nội dung ở storage riêng. Cần đảm bảo CI và contributor có LFS client.
+Git Large File Storage manages large files via pointers in Git and contents in separate storage. Ensure CI and contributors have the LFS client configured.
 
 ### 24.3. Fixture size
 
-Giữ fixture nhỏ và tập trung. Nếu cần dataset lớn, tải từ nguồn được version và checksum rõ hoặc dùng synthetic generator.
+Keep fixtures small and focused. If large datasets are needed, download them from a versioned, checksummed source or use synthetic generators.
 
 ### 24.4. Binary reproducibility
 
-Nếu binary được commit, cần biết cách tái tạo và xác minh checksum. Tránh commit binary không có source hoặc provenance.
+If binaries are committed, document how to regenerate them and verify checksums. Avoid committing binaries lacking source or provenance.
 
 ### 24.5. Repository history
 
-Xóa file lớn khỏi working tree không xóa nó khỏi lịch sử Git. Rewrite history có thể ảnh hưởng clone của contributor và cần phối hợp.
+Deleting a large file from the working tree does not remove it from Git history. Rewriting history impacts contributor clones and requires coordination.
 
-## 25. Submodule, subtree và shared components
+## 25. Submodules, subtrees, and shared components
 
-Một repository có thể cần chia sẻ component từ repository khác.
+A repository may need to share components from another repository.
 
-### 25.1. Git submodule
+### 25.1. Git submodules
 
-Submodule tham chiếu một commit cụ thể của repository khác. Nó giữ dependency ở revision xác định nhưng cần clone/update đúng cách.
+A submodule references a specific commit in another repository. It pins the dependency to an exact revision, though it requires proper cloning/updating steps.
 
-### 25.2. Git subtree
+### 25.2. Git subtrees
 
-Subtree đưa nội dung repository khác vào một thư mục và có thể đồng bộ thay đổi. Cần quy định nguồn và quy trình merge.
+A subtree places another repository's contents into a directory and can synchronize changes. Define the upstream source and merge process clearly.
 
-### 25.3. Package dependency
+### 25.3. Package dependencies
 
-Thay vì nhúng repository, có thể phát hành component thành package. Cách này phù hợp khi interface đã ổn định và cần version độc lập.
+Instead of embedding repositories, components can be published as packages. This fits well once interfaces stabilize and independent versioning is needed.
 
-### 25.4. Chọn phương án
+### 25.4. Choosing an approach
 
-Xem xét ownership, release cadence, build offline, security và khả năng cập nhật. Không nên dùng submodule chỉ để tránh thiết kế package version.
+Evaluate ownership, release cadence, offline builds, security, and updatability. Do not use submodules simply to avoid designing package versioning.
 
-## 26. Project templates và repository bootstrap
+## 26. Project templates and repository bootstrap
 
-Một template giúp tạo project DSL mới theo chuẩn chung.
+Templates help initialize new DSL projects according to shared standards.
 
-Template có thể chứa:
+A template may include:
 
 - Project manifest.
 - Source skeleton.
 - Test skeleton.
 - Build configuration.
 - CI workflow.
-- README và contribution guide.
-- License và security policy.
+- README and contribution guide.
+- License and security policy.
 - Example DSL file.
 
 ### 26.1. Template version
 
-Ghi version template để biết project được khởi tạo từ bộ mẫu nào.
+Record the template version to track which blueprint initialized a project.
 
 ### 26.2. Bootstrap command
 
-CLI có thể cung cấp:
+The CLI may provide:
 
 ~~~text
 dsl init my-project --template service
 ~~~
 
-Command cần tạo file có cấu trúc nhất quán, không ghi đè file hiện có ngoài ý muốn.
+The command should generate a consistent file layout without accidentally overwriting existing files.
 
-### 26.3. Template update
+### 26.3. Template updates
 
-Project đã tạo có thể cần cập nhật template. Không nên tự động ghi đè thay đổi của người dùng. Có thể cung cấp diff hoặc migration tool.
+Existing projects may need template updates. Avoid overwriting user customizations automatically. Provide diffs or migration tools instead.
 
 ### 26.4. Template validation
 
-CI của template cần build/test project mẫu để bảo đảm template luôn dùng được.
+Template CI should build and test generated sample projects to guarantee templates remain functional.
 
-## 27. Cấu trúc repository cho tài liệu và học tập
+## 27. Repository structure for documentation and learning
 
-Tài liệu có thể ở cùng repository hoặc repository riêng.
+Documentation can live in the same repository or in a separate repository.
 
-### 27.1. Docs cùng source
+### 27.1. Docs alongside source
 
-Ưu điểm là docs thay đổi cùng API và được review trong cùng pull request.
+The advantage is that docs evolve with APIs and are reviewed in the same pull request.
 
-### 27.2. Docs riêng
+### 27.2. Separate docs
 
-Có thể phù hợp khi tài liệu có workflow, team hoặc quyền truy cập độc lập. Cần version và release coordination.
+Appropriate when documentation has an independent workflow, team, or access permissions. Requires version and release coordination.
 
-### 27.3. API reference generated
+### 27.3. Generated API reference
 
-Reference có thể sinh từ code annotation, schema hoặc CLI definition. Hướng dẫn, concept và tutorial vẫn cần biên tập.
+References can be generated from code annotations, schemas, or CLI definitions. Guides, concepts, and tutorials still require editorial maintenance.
 
 ### 27.4. Example synchronization
 
-Examples cần được test với tool version tương ứng. Nếu examples ở repository riêng, pipeline nên kiểm tra compatibility.
+Examples must be tested against the corresponding tool version. If examples live in a separate repository, pipelines should check compatibility.
 
-### 27.5. Documentation version
+### 27.5. Documentation versioning
 
-Trang tài liệu cần cho phép chọn phiên bản để người dùng không đọc API mới cho binary cũ.
+Documentation sites should allow selecting versions so users do not read new API docs for older binaries.
 
-## 28. Monorepo scale và build performance
+## 28. Monorepo scale and build performance
 
-Khi repository lớn, thời gian clone, build và test có thể tăng.
+As a repository grows, clone, build, and test times can increase.
 
 ### 28.1. Module isolation
 
-Giữ API và dependency rõ giúp build chỉ module bị ảnh hưởng.
+Keeping APIs and dependencies explicit ensures only affected modules are rebuilt.
 
-### 28.2. Incremental build
+### 28.2. Incremental builds
 
-Khai báo input/output chính xác để build tool tái sử dụng kết quả hợp lệ.
+Declare inputs/outputs accurately so the build tool safely reuses valid results.
 
 ### 28.3. Remote cache
 
-Remote cache có thể chia sẻ build output giữa CI và developer. Cache key phải bao gồm toolchain và input cần thiết; quyền truy cập cache cần tránh lộ artifact riêng tư.
+Remote caches can share build outputs between CI and developers. Cache keys must capture toolchains and necessary inputs; cache access controls must prevent leaking private artifacts.
 
 ### 28.4. Sparse checkout
 
-Contributor có thể checkout một phần repository nếu workflow hỗ trợ. Build cần biết dependency hoặc generated file nào phải được lấy thêm.
+Contributors can check out only part of a repository if the workflow supports it. Builds must know which dependencies or generated files also need to be fetched.
 
 ### 28.5. Test selection
 
-Chạy test theo dependency graph giúp giảm thời gian, nhưng cần có full validation định kỳ để phát hiện mapping test bị thiếu.
+Running tests along the dependency graph saves time, though periodic full validations are still needed to catch missing test mappings.
 
 ### 28.6. Repository ownership
 
-Khi module tăng, dùng CODEOWNERS, directory conventions và architecture tests để giữ ranh giới.
+As modules grow, use `CODEOWNERS`, directory conventions, and architecture tests to preserve boundaries.
 
-## 29. Quản lý nhiều project dùng chung DSL
+## 29. Managing multiple projects sharing a DSL
 
-Một DSL platform có thể phục vụ nhiều project hoặc team.
+A DSL platform may serve multiple projects or teams.
 
 ### 29.1. Workspace manifest
 
-Workspace manifest có thể liệt kê project thành viên, path, dependency và build order.
+A workspace manifest can list member projects, paths, dependencies, and build order.
 
 ~~~yaml
 workspace:
@@ -1133,91 +1133,91 @@ workspace:
 
 ### 29.2. Shared modules
 
-Shared module cần version hoặc compatibility policy. Nếu nhiều project import trực tiếp source chung, thay đổi có thể ảnh hưởng đồng thời tất cả consumer.
+Shared modules require versioning or compatibility policies. If multiple projects import shared source directly, changes can impact all consumers simultaneously.
 
 ### 29.3. Project ownership
 
-Mỗi project nên có owner và contact. Workspace không nên làm mờ trách nhiệm của team.
+Each project should have an owner and contact. Workspaces should not blur team responsibilities.
 
-### 29.4. Cross-project dependency
+### 29.4. Cross-project dependencies
 
-Khai báo dependency qua package hoặc module reference có version. Tránh relative path không ổn định ra ngoài workspace.
+Declare dependencies via versioned packages or module references. Avoid fragile relative paths reaching outside the workspace.
 
-### 29.5. Independent release
+### 29.5. Independent releases
 
-Project có thể release độc lập nếu interface và dependency được version hóa. Workspace build có thể kiểm tra integration giữa các release.
+Projects can release independently if interfaces and dependencies are versioned. Workspace builds can verify integration across releases.
 
-## 30. Archive và decommission repository
+## 30. Archiving and decommissioning repositories
 
-Project có thể kết thúc vòng đời hoặc được thay thế.
+A project may reach the end of its lifecycle or be superseded.
 
-### 30.1. Archive
+### 30.1. Archival
 
-Đánh dấu repository archived, ghi version cuối và thông báo trạng thái hỗ trợ.
+Mark the repository as archived, record the final version, and publish its support status.
 
-### 30.2. Preserve artifacts
+### 30.2. Preserving artifacts
 
-Giữ source tag, release artifact, checksum, SBOM và tài liệu cần thiết theo retention policy.
+Retain source tags, release artifacts, checksums, SBOMs, and essential documentation per retention policy.
 
 ### 30.3. Dependency consumers
 
-Trước khi ngừng repository, xác định consumer còn phụ thuộc. Cung cấp replacement hoặc migration path.
+Before retiring a repository, identify remaining dependent consumers. Provide replacements or migration paths.
 
-### 30.4. Secrets và credentials
+### 30.4. Secrets and credentials
 
-Thu hồi credential, deploy key và token không còn cần. Xóa repository không tự động revoke credential.
+Revoke unused credentials, deploy keys, and tokens. Deleting a repository does not automatically revoke credentials.
 
 ### 30.5. Infrastructure cleanup
 
-Nếu project có CI runner, registry, bucket hoặc cloud resource, cleanup theo inventory và ownership. Tránh xóa tài nguyên dùng chung.
+If the project used CI runners, registries, buckets, or cloud resources, clean them up per inventory and ownership. Avoid deleting shared resources.
 
 ### 30.6. Read-only preservation
 
-Repository archived có thể chuyển read-only để giữ lịch sử mà không nhận thay đổi mới.
+Archived repositories can be switched to read-only to preserve history without accepting new changes.
 
-## 31. Những lỗi thiết kế thường gặp
+## 31. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Không phân biệt project và repository | Ranh giới ownership và release mơ hồ | Định nghĩa project, repo, workspace và module |
-| Tất cả source dồn vào một thư mục | Khó tìm và khó chia trách nhiệm | Tổ chức theo domain hoặc module |
-| Thư mục common chứa mọi thứ | Coupling tăng | Đặt boundary và API rõ |
-| Module phụ thuộc vòng | Build và release phức tạp | Kiểm tra dependency graph |
-| Không có manifest | Tool phải suy đoán project layout | Khai báo project metadata và source roots |
-| Không có lockfile | Build resolve dependency khác nhau | Pin và khóa dependency |
-| Commit secret | Credential có thể bị lộ | Secret scanning, rotation và secret manager |
-| Commit build output ngẫu nhiên | Repo lớn và diff nhiễu | Ignore output, lưu artifact ở registry |
-| Sửa generated file thủ công | Thay đổi bị ghi đè | Sửa source generator hoặc quy trình regenerate |
-| README thiếu setup | Contributor không thể build | Viết bootstrap và contribution guide |
-| Không có ownership | Review và maintenance bị bỏ trống | CODEOWNERS và module owner |
-| CI dùng latest tool không pin | Build khó tái lập | Pin toolchain và action |
-| Không version grammar | Source cũ có thể đổi semantics | Language version và compatibility tests |
-| Multi-repo không version interface | Consumer bị hỏng khi update | Package version và contract |
-| Monorepo không chọn test theo dependency | CI chậm hoặc bỏ sót test | Build graph và impact analysis |
-| Không quản lý archive | Consumer không biết project còn hỗ trợ | Archive policy và migration notice |
+| Not distinguishing project and repository | Blurry ownership and release boundaries | Define project, repo, workspace, and module |
+| Dumping all source into one folder | Hard to navigate and divide ownership | Organize by domain or module |
+| Putting everything in a `common` folder | Increased coupling | Establish clear boundaries and APIs |
+| Circular module dependencies | Complex builds and releases | Check the dependency graph |
+| No manifest | Tools must guess project layout | Declare project metadata and source roots |
+| No lockfile | Builds resolve different dependencies | Pin and lock dependencies |
+| Committing secrets | Credentials may leak | Secret scanning, rotation, and secret managers |
+| Committing random build outputs | Bloated repo and noisy diffs | Ignore outputs, store artifacts in a registry |
+| Manually editing generated files | Changes get overwritten | Fix source generators or regeneration steps |
+| README lacks setup instructions | Contributors cannot build | Write bootstrap and contribution guides |
+| No ownership | Reviews and maintenance are neglected | `CODEOWNERS` and module owners |
+| CI uses unpinned `latest` tools | Hard to reproduce builds | Pin toolchains and actions |
+| Unversioned grammar | Old sources may change semantics | Language versioning and compatibility tests |
+| Multi-repo without versioned interfaces | Consumers break on updates | Package versions and contracts |
+| Monorepo not selecting tests by dependency | Slow CI or missed tests | Build graph and impact analysis |
+| No archive management | Consumers don't know support status | Archive policy and migration notices |
 
-## 32. Quy trình thiết kế kho mã và cấu trúc dự án
+## 32. Process for designing a repository and project structure
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Xác định sản phẩm và domain:** compiler, runtime, CLI, plugin, language server và tài liệu.
-2. **Chọn repository boundary:** monorepo, multi-repo hoặc hybrid theo ownership và release cadence.
-3. **Xác định module boundary:** trách nhiệm, public API và dependency direction.
-4. **Thiết kế directory layout:** source, test, docs, examples, grammar và generated files.
-5. **Tạo manifest:** project identity, language version, source roots, targets và dependencies.
-6. **Thiết lập dependency management:** version constraints, lockfile, registry và update policy.
-7. **Thiết lập build:** wrapper/toolchain pin, multi-module graph, cache và reproducibility.
-8. **Thiết lập VCS workflow:** branch protection, review, tags và code ownership.
-9. **Thiết lập quality checks:** unit, integration, compatibility, security và docs tests.
-10. **Quản lý artifact:** output directory, registry, digest, provenance và retention.
-11. **Thiết lập release:** versioning, changelog, release branch và support policy.
-12. **Quản lý thay đổi ngôn ngữ:** RFC, grammar version và migration.
-13. **Bảo vệ repository:** access control, secret scanning, dependency scanning và backup.
-14. **Quản lý vòng đời:** bootstrap, maintain, upgrade, archive và decommission.
+1. **Define products and domains:** compiler, runtime, CLI, plugins, language server, and documentation.
+2. **Choose repository boundaries:** monorepo, multi-repo, or hybrid based on ownership and release cadence.
+3. **Define module boundaries:** responsibilities, public APIs, and dependency direction.
+4. **Design directory layout:** source, tests, docs, examples, grammar, and generated files.
+5. **Create manifest:** project identity, language version, source roots, targets, and dependencies.
+6. **Establish dependency management:** version constraints, lockfiles, registries, and update policies.
+7. **Configure build:** wrapper/toolchain pinning, multi-module graph, caching, and reproducibility.
+8. **Configure VCS workflow:** branch protection, reviews, tags, and code ownership.
+9. **Set up quality checks:** unit, integration, compatibility, security, and docs tests.
+10. **Manage artifacts:** output directories, registries, digests, provenance, and retention.
+11. **Establish releases:** versioning, changelogs, release branches, and support policies.
+12. **Manage language evolution:** RFCs, grammar versions, and migrations.
+13. **Secure the repository:** access control, secret scanning, dependency scanning, and backups.
+14. **Manage the lifecycle:** bootstrap, maintain, upgrade, archive, and decommission.
 
-## 33. Ví dụ tổng hợp: repository cho một DSL platform
+## 33. Comprehensive example: repository for a DSL platform
 
-Giả sử một nhóm xây DSL mô tả service và hạ tầng. Repository có thể dùng layout:
+Suppose a team builds a DSL describing services and infrastructure. The repository might use this layout:
 
 ~~~text
 service-dsl/
@@ -1264,52 +1264,52 @@ service-dsl/
 
 ### 33.1. Source of truth
 
-Grammar nằm trong language/grammar. Parser được sinh hoặc build từ grammar. Standard library và schema được version cùng language version.
+The grammar resides in `language/grammar`. The parser is generated or built from the grammar. The standard library and schemas are versioned alongside the language version.
 
-### 33.2. Module dependency
+### 33.2. Module dependencies
 
-Parser phụ thuộc grammar artifact và AST model. Compiler core dùng AST và semantic model. Backend phụ thuộc compiler IR. CLI gọi compiler public API. Language server tái sử dụng parser và semantic services.
+The parser depends on the grammar artifact and AST model. The compiler core uses the AST and semantic model. Backends depend on compiler IR. The CLI invokes the compiler public API. The language server reuses parser and semantic services.
 
 ### 33.3. Project manifest
 
-Một project sử dụng DSL khai báo language version, source roots, plugin và target. Lockfile ghi dependency chính xác.
+A project using the DSL declares its language version, source roots, plugins, and targets. A lockfile records exact dependencies.
 
 ### 33.4. Test strategy
 
-Parser unit tests nằm gần parser module; compatibility fixtures kiểm tra source từ release trước; integration tests compile project mẫu qua CLI.
+Parser unit tests sit near the parser module; compatibility fixtures test sources from prior releases; integration tests compile sample projects through the CLI.
 
 ### 33.5. Release
 
-CI build các module, chạy test, tạo artifact và SBOM. Release tag gắn với commit. Compiler, CLI và plugin API có thể dùng version riêng nếu release độc lập được hỗ trợ.
+CI builds the modules, runs tests, and produces artifacts and an SBOM. Release tags point to commits. The compiler, CLI, and plugin API can carry separate versions if independent releases are supported.
 
 ### 33.6. Maintenance
 
-Grammar change cần RFC và migration note. Dependency update chạy compatibility tests. Security fix được backport theo support policy.
+Grammar changes require RFCs and migration notes. Dependency updates run compatibility tests. Security fixes are backported according to support policy.
 
-### 33.7. Archive
+### 33.7. Archival
 
-Khi một backend không còn được hỗ trợ, giữ tag và migration guide, đánh dấu module deprecated trước khi xóa ở major release.
+When a backend is no longer supported, preserve tags and migration guides, and mark the module deprecated before removing it in a major release.
 
-## 34. Tiêu chí của một repository và project structure tốt
+## 34. Criteria for a good repository and project structure
 
-Một repository tốt giúp người đóng góp tìm đúng source, hiểu dependency, build và test được sản phẩm, review thay đổi và truy vết release. Cấu trúc dự án tốt phản ánh domain và ownership, có manifest rõ, dependency được khóa, generated files được quản lý và artifact được phát hành có provenance.
+A good repository helps contributors find the right source, understand dependencies, build and test the product, review changes, and trace releases. A sound project structure reflects domains and ownership, features clear manifests, locks dependencies, manages generated files, and attaches provenance to published artifacts.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Repository boundary có phù hợp ownership và release cadence không?
-- Project, workspace, module và package có được phân biệt rõ không?
-- Source grammar, parser, AST, runtime và backend nằm ở đâu?
-- Public API và internal implementation có boundary không?
-- Dependency graph có hướng rõ và không có cycle không?
-- Manifest có khai báo language version, source root và target không?
-- Dependency có version và lockfile không?
-- Test, fixture, example và docs có cấu trúc dễ tìm không?
-- Generated source và build output có được phân biệt không?
-- Secret và local data có được bảo vệ khỏi commit không?
-- CI có build/test reproducible và dùng toolchain pin không?
-- Code ownership, review và branch protection có rõ không?
-- Release có tag, artifact digest, changelog và support policy không?
-- Grammar, manifest và IR có version/migration strategy không?
-- Repository có backup, archive và decommission procedure không?
+- Do repository boundaries align with ownership and release cadence?
+- Are project, workspace, module, and package clearly distinguished?
+- Where do grammar sources, parser, AST, runtime, and backends reside?
+- Are there clear boundaries between public APIs and internal implementations?
+- Is the dependency graph clearly directed and acyclic?
+- Does the manifest declare language version, source roots, and targets?
+- Are dependencies versioned and locked via a lockfile?
+- Are tests, fixtures, examples, and docs organized and easy to locate?
+- Are generated sources and build outputs clearly separated?
+- Are secrets and local data protected from being committed?
+- Is CI build/test reproducible and using pinned toolchains?
+- Are code ownership, reviews, and branch protection clear?
+- Do releases include tags, artifact digests, changelogs, and support policies?
+- Do grammars, manifests, and IR have versioning/migration strategies?
+- Does the repository have backup, archive, and decommission procedures?
 
-Kho mã và cấu trúc dự án là nền tảng quản trị vòng đời của một DSL. Khi repository phản ánh đúng ranh giới module, source of truth, dependency và ownership, nhóm có thể phát triển song song mà vẫn kiểm soát được thay đổi. Kết hợp với version control, build tái lập, CI, release metadata và quy trình migration, cấu trúc dự án giúp DSL duy trì được chất lượng từ lúc khởi tạo đến khi bảo trì hoặc kết thúc vòng đời.
+Code repositories and project structure form the lifecycle governance foundation of a DSL. When a repository accurately reflects module boundaries, sources of truth, dependencies, and ownership, teams can develop in parallel while keeping changes controlled. Combined with version control, reproducible builds, CI, release metadata, and migration workflows, a solid project structure helps a DSL sustain quality from initialization through maintenance or end-of-life.

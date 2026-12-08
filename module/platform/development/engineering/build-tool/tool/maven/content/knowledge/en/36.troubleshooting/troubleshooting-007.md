@@ -1,64 +1,64 @@
-# Lỗi biên dịch do thiếu thư viện hoặc cấu hình JDK trong Maven
+# Compilation Failures Due to Missing Libraries or JDK Configuration in Maven
 
-## 1. Mục tiêu và phạm vi chẩn đoán
+## 1. Diagnostic Goal and Scope
 
-Một lệnh Maven như `mvn clean compile` có thể thất bại với các thông báo rất khác nhau:
+A Maven command like `mvn clean compile` can fail with very different messages:
 
 - `package org.apache.commons.lang3 does not exist`;
 - `cannot find symbol: class StringUtils`;
 - `Could not resolve dependencies for project ...`;
-- `invalid target release: 17` hoặc `release version 17 not supported`;
+- `invalid target release: 17` or `release version 17 not supported`;
 - `records are not supported in -source 11`;
 - `No compiler is provided in this environment`;
-- lỗi phát sinh ở `testCompile` vì thiếu JUnit/Mockito hoặc test dependency sai scope.
+- errors occurring at `testCompile` due to missing JUnit/Mockito or wrong test dependency scope.
 
-Các thông báo này **không cùng một nguyên nhân**. Một lỗi có thể đến từ Maven không tải được artifact, class không có trên **compile classpath**, JDK chạy Maven không đủ mới, Java source/release không tương thích, annotation processor không hoạt động, hoặc IDE/CI đang sử dụng một Maven profile khác.
+These messages **do not share a single cause**. An error may come from Maven failing to download an artifact, a class absent from the **compile classpath**, an insufficiently recent JDK running Maven, incompatible Java source/release settings, an inactive annotation processor, or an IDE/CI using a different Maven profile.
 
-Mục tiêu bài học là biết **đọc đúng giai đoạn lỗi, thu thập bằng chứng, sửa nguyên nhân nhỏ nhất và kiểm chứng lại**. Bài tập có một project Java 17 + Maven 3.x + Commons Lang + JUnit Jupiter 5 thực sự biên dịch và chạy được. Các tình huống sai được mô phỏng riêng, không biến một POM hỏng thành cấu hình chính.
+The goal of this lesson is to know how to **read the exact failing stage, gather evidence, fix the minimal cause, and re-verify**. The exercise includes a real compilable and runnable Java 17 + Maven 3.x + Commons Lang + JUnit Jupiter 5 project. Broken scenarios are simulated separately rather than turning a broken POM into the main setup.
 
-Quy trình ngắn:
+Short workflow:
 
-1. Xác định Maven dừng ở **resolve dependency/plugin**, `compile`, `testCompile`, `test` hay `package`.
-2. Kiểm Maven/JDK thật sự bằng `mvn -version`, không chỉ `java -version`.
-3. Xem dòng lỗi **đầu tiên có ý nghĩa** trong compiler hoặc resolver log.
-4. Đọc effective POM, dependency tree, scopes và active profiles.
-5. Xác nhận Java source nằm ở đúng module/source root và import đúng package.
-6. Sửa cấu hình dependency hoặc compiler/JDK, không xóa cache hay thêm flags tùy tiện.
-7. Chạy `clean verify` với cùng toolchain trong IDE, terminal và CI để chứng minh đã sửa.
+1. Identify whether Maven stopped at **dependency/plugin resolution**, `compile`, `testCompile`, `test`, or `package`.
+2. Check the actual Maven/JDK via `mvn -version`, not just `java -version`.
+3. Read the **first meaningful error line** in compiler or resolver logs.
+4. Inspect effective POM, dependency tree, scopes, and active profiles.
+5. Verify Java sources sit in the right module/source root and import the right packages.
+6. Fix the dependency or compiler/JDK configuration instead of wiping caches or adding arbitrary flags.
+7. Run `clean verify` with the same toolchain across IDE, terminal, and CI to prove the fix.
 
-**Không có một lệnh `mvn clean` nào tự chữa mọi lỗi biên dịch.** `clean` chỉ dọn build output; nó không cài JDK, không bổ sung một dependency chưa khai báo và không sửa POM.
+**No `mvn clean` command automatically cures compilation errors.** `clean` only clears build outputs; it does not install a JDK, add an undeclared dependency, or repair a POM.
 
-## 2. Phân loại lỗi theo thời điểm Maven thất bại
+## 2. Classifying Errors by When Maven Fails
 
-| Dấu hiệu trong log | Giai đoạn | Nhóm nguyên nhân ưu tiên |
+| Log symptom | Stage | Priority cause group |
 | --- | --- | --- |
-| `Non-resolvable parent POM` | Xây model/effective POM | Parent không tồn tại hoặc repository/settings sai |
-| `Could not resolve dependencies` | Resolve project classpath | GAV/version/repository/mirror/offline/quyền |
-| `Plugin ... could not be resolved` | Resolve build plugin | Plugin GAV, pluginRepositories, mirror, network |
-| `package ... does not exist` | `compiler:compile` hoặc `testCompile` | Thiếu thư viện trên đúng classpath, import/source sai |
-| `cannot find symbol` | Java compiler | Sai class/method/import, version API, generated source |
-| `release version 17 not supported` | Java compiler | JDK javac được dùng thấp hơn release yêu cầu |
-| `invalid target release: 17` | Java compiler | Compiler/JDK/config target không hỗ trợ 17 |
-| `records are not supported in -source 11` | Java compiler | Source/release 11 nhưng code dùng feature mới |
-| `No compiler is provided` | Compiler invocation | Có thể chạy bằng môi trường Java thiếu JDK compiler |
-| JUnit import lỗi ở `testCompile` | Compile test sources | Thiếu JUnit test dependency hoặc test source root sai |
-| `NoClassDefFoundError` khi chạy | Test/runtime | Thiếu runtime classpath hoặc binary conflict; **không nhất thiết là compile error** |
-| `UnsupportedClassVersionError` khi chạy | JVM class loading | Bytecode mới hơn JVM runtime |
+| `Non-resolvable parent POM` | Model/effective POM building | Parent missing or wrong repository/settings |
+| `Could not resolve dependencies` | Project classpath resolution | GAV/version/repository/mirror/offline/permissions |
+| `Plugin ... could not be resolved` | Build plugin resolution | Plugin GAV, pluginRepositories, mirror, network |
+| `package ... does not exist` | `compiler:compile` or `testCompile` | Missing library on exact classpath, wrong import/source |
+| `cannot find symbol` | Java compiler | Wrong class/method/import, API version, generated source |
+| `release version 17 not supported` | Java compiler | Used `javac` JDK is older than requested release |
+| `invalid target release: 17` | Java compiler | Compiler/JDK/target config does not support 17 |
+| `records are not supported in -source 11` | Java compiler | Source/release 11 while code uses newer features |
+| `No compiler is provided` | Compiler invocation | Running on a Java environment missing the JDK compiler |
+| JUnit import error at `testCompile` | Compiling test sources | Missing JUnit test dependency or wrong test source root |
+| `NoClassDefFoundError` at execution | Test/runtime | Missing runtime classpath or binary conflict; **not necessarily a compile error** |
+| `UnsupportedClassVersionError` at execution | JVM class loading | Bytecode newer than runtime JVM |
 
-Maven có thể in nhiều `[ERROR]` liên tiếp. **Nguyên nhân gốc** thường ở thông báo đầu tiên cho biết artifact/phase/class cụ thể. Dòng cuối `BUILD FAILURE` chỉ là kết luận; không đủ để sửa lỗi.
+Maven may print many `[ERROR]` lines in a row. The **root cause** is usually in the first message naming a specific artifact/phase/class. The final `BUILD FAILURE` line is only a summary and is insufficient to fix the bug.
 
-### 2.1. Tách Maven resolver error và Java compiler error
+### 2.1. Separate Maven resolver errors from Java compiler errors
 
-Ví dụ 1 — Maven chưa tải được JAR:
+Example 1 — Maven failed to download the JAR:
 
 ```text
 Could not resolve dependencies for project ...
 Could not find artifact org.example:missing-lib:jar:1.0.0
 ```
 
-Đây là lỗi **artifact resolution**. Java compiler chưa có đủ classpath để thực hiện công việc. Cần kiểm GAV, repository và quyền; chỉ sửa import Java thường không giúp.
+This is an **artifact resolution** error. The Java compiler never received a complete classpath to do its job. Check GAV, repository, and permissions; editing Java imports alone will not help.
 
-Ví dụ 2 — Maven chạy được compiler nhưng Java không nhìn thấy class:
+Example 2 — Maven ran the compiler, yet Java cannot see the class:
 
 ```text
 [ERROR] package org.apache.commons.lang3 does not exist
@@ -66,21 +66,21 @@ Ví dụ 2 — Maven chạy được compiler nhưng Java không nhìn thấy cl
 [ERROR]   symbol: variable StringUtils
 ```
 
-Đây là lỗi **Java compilation**. Kiểm dependency khai báo đúng module, scope, exclusions, classpath và import; không mặc định kết luận Maven Central đang hỏng.
+This is a **Java compilation** error. Check the dependency declaration in the right module, scope, exclusions, classpath, and imports; do not assume Maven Central is down.
 
-Ví dụ 3 — JDK không đáp ứng release:
+Example 3 — JDK does not support the release:
 
 ```text
 [ERROR] error: release version 17 not supported
 ```
 
-Đây là dấu hiệu **compiler/JDK không hỗ trợ target**. Thêm Commons Lang không sửa được.
+This signals **the compiler/JDK does not support the target**. Adding Commons Lang will not fix it.
 
-Những đoạn trên là **dạng thông báo minh họa**, không phải stdout cố định của mọi Maven/Compiler Plugin/JDK version.
+These snippets are **illustrative message formats**, not guaranteed verbatim stdout across every Maven/Compiler Plugin/JDK version.
 
-## 3. Bằng chứng tối thiểu trước khi thay đổi POM
+## 3. Minimal Evidence Before Editing the POM
 
-Từ **đúng thư mục có `pom.xml`**, chạy:
+From the **exact directory containing `pom.xml`**, run:
 
 ```bash
 java -version
@@ -89,14 +89,14 @@ mvn -version
 mvn -B -ntp clean compile
 ```
 
-Quan sát riêng:
+Observe separately:
 
-- `java -version`: executable `java` mà shell tìm được.
-- `javac -version`: executable compiler mà shell tìm được.
-- **`mvn -version`**: Maven version, Java version và Java home của JVM **chạy Maven**.
-- `mvn clean compile`: phase và plugin thực sự báo lỗi; cần giữ log phần đầu có `Caused by`/compiler diagnostics.
+- `java -version`: `java` executable found by the shell.
+- `javac -version`: compiler executable found by the shell.
+- **`mvn -version`**: Maven version, Java version, and Java home of the JVM **running Maven**.
+- `mvn clean compile`: actual failing phase and plugin; preserve the early log lines containing `Caused by`/compiler diagnostics.
 
-Nếu dự án có Maven Wrapper (`mvnw`, `mvnw.cmd`), ưu tiên:
+If the project provides Maven Wrapper (`mvnw`, `mvnw.cmd`), prefer:
 
 ```bash
 ./mvnw -version
@@ -110,28 +110,28 @@ Windows PowerShell:
 .\mvnw.cmd -B -ntp clean compile
 ```
 
-Wrapper giúp cố định **Maven distribution** nhưng **không tự cài JDK 17**, cũng không bảo đảm IDE đang dùng cùng JDK, `settings.xml` và profiles.
+Wrapper pins the **Maven distribution**, yet **does not automatically install JDK 17**, nor guarantee the IDE uses the same JDK, `settings.xml`, and profiles.
 
-### 3.1. Không suy đoán từ IDE Project SDK
+### 3.1. Do not infer from the IDE Project SDK
 
-IDE có thể có bốn JDK khác nhau: project SDK, JDK dùng importer, JDK chạy Maven Runner, JDK chạy native JUnit/application. Một editor tô màu code Java 17 thành công **không chứng minh** Maven Runner dùng `javac` đủ mới.
+An IDE can configure four separate JDKs: project SDK, importer JDK, Maven Runner JDK, and native JUnit/application runner JDK. An editor syntax-highlighting Java 17 code successfully **does not prove** the Maven Runner uses a recent enough `javac`.
 
-Khi Maven fail mà IDE build project được, hãy chạy **cùng Maven goal** từ IDE Maven tool window và terminal, rồi so `mvn -version`, settings/profile và effective POM.
+When Maven fails yet the IDE builds the project, invoke the **exact same Maven goal** from the IDE Maven tool window and terminal, then compare `mvn -version`, settings/profiles, and effective POMs.
 
-## 4. Hiểu compile classpath và test classpath
+## 4. Understanding Compile Classpath and Test Classpath
 
-Maven phân loại dependency bằng scope. Điều này quyết định class có được Java compiler nhìn thấy trong **main sources** và **test sources** hay không.
+Maven classifies dependencies by scope. This controls whether classes are visible to the Java compiler in **main sources** and **test sources**.
 
-| Scope | `src/main/java` compile | `src/test/java` compile | Runtime của ứng dụng |
+| Scope | `src/main/java` compile | `src/test/java` compile | Application runtime |
 | --- | --- | --- | --- |
-| `compile` (mặc định) | Có | Có | Có |
-| `provided` | Có | Có | Không có mặc định; container/JDK phải cung cấp |
-| `runtime` | Không dùng ở main compile | Có thể có trên test classpath | Có |
-| `test` | **Không** | Có | Không có trong runtime production mặc định |
-| `system` | Có theo file path | Có | Theo file path cục bộ; không khuyến khích |
-| `import` | Không phải project classpath scope | Không | Chỉ áp dụng BOM trong `dependencyManagement` |
+| `compile` (default) | Yes | Yes | Yes |
+| `provided` | Yes | Yes | Not by default; container/JDK must supply |
+| `runtime` | Not on main compile | Available on test classpath | Yes |
+| `test` | **No** | Yes | Not in default production runtime |
+| `system` | Yes via file path | Yes | Via local file path; discouraged |
+| `import` | Not a project classpath scope | No | BOMs in `dependencyManagement` only |
 
-Một nguyên nhân rất hay gặp:
+A very common mistake:
 
 ```xml
 <dependency>
@@ -142,13 +142,13 @@ Một nguyên nhân rất hay gặp:
 </dependency>
 ```
 
-Nếu `src/main/java` import `org.apache.commons.lang3.StringUtils`, cấu hình này **sai**, vì `test` scope chỉ phục vụ test classpath. Sửa bằng cách bỏ `<scope>test</scope>` hoặc dùng `<scope>compile</scope>` khi code main thực sự cần library.
+If `src/main/java` imports `org.apache.commons.lang3.StringUtils`, this configuration is **wrong**, because `test` scope serves only the test classpath. Fix it by removing `<scope>test</scope>` or setting `<scope>compile</scope>` when main code actually needs the library.
 
-**Không thêm một dependency trực tiếp vào `src/main/java` rồi đặt test scope chỉ để vượt qua IDE.** Phải chọn scope theo nơi class được dùng.
+**Do not put a dependency directly used in `src/main/java` into test scope just to satisfy an IDE.** Choose scope based on where the class is used.
 
-### 4.1. Dependency management không tự đưa JAR vào classpath
+### 4.1. Dependency management does not put JARs on the classpath
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencyManagement>
@@ -162,7 +162,7 @@ Ví dụ:
 </dependencyManagement>
 ```
 
-Đoạn này **chỉ quản lý version/scope metadata**. Nó không thêm Commons Lang vào dependency graph nếu không có dependency được khai báo hoặc kéo bắc cầu. Để dùng `StringUtils` trực tiếp, cần:
+This block **manages version/scope metadata only**. It does not add Commons Lang to the dependency graph unless a dependency is declared or pulled transitively. To use `StringUtils` directly, you need:
 
 ```xml
 <dependencies>
@@ -173,13 +173,13 @@ Ví dụ:
 </dependencies>
 ```
 
-Đoạn rút gọn trên chỉ hợp lệ nếu version được quản lý đúng từ `dependencyManagement`/BOM. Với POM độc lập không có management, phải khai báo `<version>3.14.0</version>`.
+The abbreviated snippet above is only valid when the version is managed via `dependencyManagement`/BOM. For standalone POMs without management, declare `<version>3.14.0</version>`.
 
-## 5. Dự án mẫu Java 17 hoàn chỉnh
+## 5. Complete Java 17 Sample Project
 
-Chúng ta sẽ xây một project **đang hoạt động đúng** trước, rồi dùng nó để hiểu các lỗi do thiếu thư viện hoặc JDK.
+First, build a **working** project, then use it to understand errors from missing libraries or JDK mismatches.
 
-Cấu trúc:
+Layout:
 
 ```text
 maven-compile-diagnosis/
@@ -193,16 +193,16 @@ maven-compile-diagnosis/
         └── LabelServiceTest.java
 ```
 
-Điều kiện:
+Prerequisites:
 
-- **JDK 17+** có `javac`; ví dụ soạn với JDK 17.
-- **Maven 3.9.x** hoặc Maven 3 tương thích plugin được pin.
-- Có truy cập Maven repository/mirror để tải Commons Lang, JUnit và build plugins (hoặc local cache đã đầy đủ).
-- Lệnh thực thi tại thư mục project root; không thêm module ngoài hoặc source file bí mật.
+- **JDK 17+** with `javac`; examples authored for JDK 17.
+- **Maven 3.9.x** or Maven 3 compatible with the pinned plugins.
+- Access to a Maven repository/mirror to download Commons Lang, JUnit, and build plugins (or a populated local cache).
+- Commands executed at the project root; no extra modules or hidden source files.
 
-### 5.1. POM hoàn chỉnh
+### 5.1. Complete POM
 
-Tệp `pom.xml`:
+File `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -271,21 +271,21 @@ Tệp `pom.xml`:
 </project>
 ```
 
-Giải thích:
+Explanation:
 
-1. `maven.compiler.release=17` yêu cầu Compiler Plugin biên dịch theo Java SE release 17, cả ngôn ngữ, class-file target và các Java API được phép.
-2. `commons-lang3` dùng ở **main source**, nên có compile scope mặc định.
-3. `junit-jupiter` chỉ dùng ở **test source**, có test scope và không thuộc production runtime của app.
-4. Surefire 3.2.5 nhận diện JUnit Jupiter 5 tests trong project mẫu.
-5. `failIfNoTests=true` giúp phát hiện trường hợp test naming/config làm số test bằng 0.
-6. Versions plugin được pin để IDE/CI không ngầm chọn đời plugin khác.
-7. Không cần `<repositories>` nếu Maven Central/mirror đã đủ; đừng thêm repo URL vô danh để “fix” lỗi khi chưa chẩn đoán.
+1. `maven.compiler.release=17` tells the Compiler Plugin to compile targeting Java SE release 17: language syntax, classfile target, and permitted Java APIs.
+2. `commons-lang3` is used in **main source**, so it has the default compile scope.
+3. `junit-jupiter` is used only in **test source**, has test scope, and does not belong in the app's production runtime.
+4. Surefire 3.2.5 discovers JUnit Jupiter 5 tests in the sample project.
+5. `failIfNoTests=true` catches cases where test naming/config leaves zero tests executed.
+6. Plugin versions are pinned so IDE/CI do not silently resolve different plugin releases.
+7. No `<repositories>` needed if Maven Central/mirror suffices; never add unknown repo URLs to “fix” errors before diagnosing.
 
-Các phiên bản phục vụ ví dụ tái lập, **không khẳng định là mới nhất** hoặc đã đáp ứng mọi security policy.
+These versions serve for reproducible examples, **not as a claim of being the latest** or satisfying every security policy.
 
-## 6. Purchase.java: record Java 17
+## 6. `Purchase.java`: Java 17 Record
 
-Tệp `src/main/java/dev/diagnose/Purchase.java`:
+File `src/main/java/dev/diagnose/Purchase.java`:
 
 ```java
 package dev.diagnose;
@@ -303,15 +303,15 @@ public record Purchase(String sku, long cents) {
 }
 ```
 
-Đây là **Java record**, sử dụng tính năng đã chính thức có từ Java 16. `maven.compiler.release=17` cho phép compiler xử lý cú pháp record.
+This is a **Java record**, using a feature finalized in Java 16. `maven.compiler.release=17` allows the compiler to process record syntax.
 
-Khi ép compiler về Java 11 trong một phép thử độc lập, nó phải báo lỗi vì record không thuộc Java 11. Điều này giúp phân biệt **lỗi ngôn ngữ/JDK** với **lỗi thiếu dependency Commons Lang**.
+When forcing the compiler down to Java 11 in a separate experiment, it must report an error because records do not belong to Java 11. This cleanly separates **language/JDK errors** from **missing Commons Lang dependency errors**.
 
-`Purchase` là data carrier có hai components (`String sku`, `long cents`) và compact canonical constructor có validation. Những class khác có thể dùng accessor tự sinh `sku()` và `cents()`.
+`Purchase` is a data carrier with two components (`String sku`, `long cents`) and a compact canonical constructor with validation. Other classes can invoke the generated accessors `sku()` and `cents()`.
 
-## 7. LabelService.java: mã thực sự dùng thư viện ngoài
+## 7. `LabelService.java`: Code Actually Using an External Library
 
-Tệp `src/main/java/dev/diagnose/LabelService.java`:
+File `src/main/java/dev/diagnose/LabelService.java`:
 
 ```java
 package dev.diagnose;
@@ -333,19 +333,19 @@ public final class LabelService {
 }
 ```
 
-`StringUtils.trimToEmpty` và `StringUtils.upperCase(String,Locale)` là API của **Apache Commons Lang**, không nằm trong JDK. Nếu thiếu Commons Lang trong **compile classpath**, compiler sẽ không resolve được import:
+`StringUtils.trimToEmpty` and `StringUtils.upperCase(String,Locale)` are **Apache Commons Lang** APIs, not part of the JDK. If Commons Lang is absent from the **compile classpath**, the compiler cannot resolve the import:
 
 ```text
 package org.apache.commons.lang3 does not exist
 ```
 
-Ngược lại, `Locale` nằm trong `java.util` của JDK. **Không khai báo Maven dependency cho `java.util.Locale`**.
+Conversely, `Locale` resides in `java.util` inside the JDK. **Do not declare a Maven dependency for `java.util.Locale`**.
 
-Lệnh Maven `compile` biên dịch Java code, gồm `Purchase` và `LabelService`; Maven tự xây project classpath từ dependencies ở POM.
+Maven's `compile` command compiles the Java code, including `Purchase` and `LabelService`; Maven constructs the project classpath from the POM's dependencies.
 
-## 8. App.java và kết quả mong đợi
+## 8. `App.java` and Expected Output
 
-Tệp `src/main/java/dev/diagnose/App.java`:
+File `src/main/java/dev/diagnose/App.java`:
 
 ```java
 package dev.diagnose;
@@ -362,17 +362,17 @@ public final class App {
 }
 ```
 
-Với Commons Lang trong runtime classpath, stdout **của riêng Java application**:
+With Commons Lang on the runtime classpath, stdout **of the Java application alone**:
 
 ```text
 MAVEN OK | SKU TEA = 2500 cents
 ```
 
-`App` không cần JUnit. Nó chỉ cần các class đã biên dịch của project và Commons Lang ở runtime. Nếu chạy bằng `java -cp target/classes ...` mà không đưa Commons Lang vào classpath, Java có thể ném `NoClassDefFoundError` **tại runtime** dù Maven compile đã thành công.
+`App` does not need JUnit. It only needs the project's compiled classes and Commons Lang at runtime. If launched via `java -cp target/classes ...` without adding Commons Lang to the classpath, Java throws `NoClassDefFoundError` **at runtime** even though Maven compile succeeded.
 
-### 8.1. Chạy đúng classpath bằng Maven Exec Plugin
+### 8.1. Running with the right classpath via Maven Exec Plugin
 
-Sau `mvn clean verify`, có thể dùng goal đã pin, không cần sửa POM:
+After `mvn clean verify`, you can run the pinned goal without editing the POM:
 
 ```bash
 mvn -B org.codehaus.mojo:exec-maven-plugin:3.3.0:java \
@@ -380,19 +380,19 @@ mvn -B org.codehaus.mojo:exec-maven-plugin:3.3.0:java \
   -Dexec.classpathScope=runtime
 ```
 
-Trên PowerShell, dùng một dòng dễ copy:
+In PowerShell, use a single easy-to-copy line:
 
 ```powershell
 mvn -B org.codehaus.mojo:exec-maven-plugin:3.3.0:java -Dexec.mainClass=dev.diagnose.App -Dexec.classpathScope=runtime
 ```
 
-Exec Maven Plugin dùng Maven-resolved project runtime classpath, gồm Commons Lang. Console có thể có `[INFO]` từ Maven; dòng `MAVEN OK | ...` mới là stdout mà chương trình in. Nếu goal cần tải plugin lần đầu, Maven vẫn cần repository/mirror hoạt động.
+Exec Maven Plugin uses the Maven-resolved project runtime classpath, which includes Commons Lang. The console will show Maven `[INFO]` lines; the `MAVEN OK | ...` line is what the program prints to stdout. If the goal needs to download the plugin on first run, Maven still needs a working repository/mirror.
 
-Nếu muốn chạy bằng `java` thuần, phải đưa cả `target/classes` và Commons Lang JAR đúng path vào classpath (dấu phân cách `:` trên Linux/macOS, `;` trên Windows); không mặc định coi main JAR của Maven là fat JAR.
+To run via plain `java`, include both `target/classes` and the exact path to the Commons Lang JAR on the classpath (`:` separator on Linux/macOS, `;` on Windows); do not assume Maven's main JAR is a fat JAR.
 
-## 9. JUnit Jupiter 5: kiểm chứng chương trình và test scope
+## 9. JUnit Jupiter 5: Verifying the Program and Test Scope
 
-Tệp `src/test/java/dev/diagnose/LabelServiceTest.java`:
+File `src/test/java/dev/diagnose/LabelServiceTest.java`:
 
 ```java
 package dev.diagnose;
@@ -434,15 +434,15 @@ class LabelServiceTest {
 }
 ```
 
-Đây là **4 test methods**, kỳ vọng `Tests run: 4`, failures 0, errors 0, skipped 0. Phương thức `assertThrows` dùng test dependency JUnit ở `src/test/java`; nó không cần được thêm vào compile dependencies của production code.
+These are **4 test methods**, expecting `Tests run: 4`, failures 0, errors 0, skipped 0. `assertThrows` uses the JUnit test dependency in `src/test/java`; it must not be added to production code's compile dependencies.
 
-Lệnh chạy đầy đủ:
+Full run command:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Các file dự kiến:
+Expected files:
 
 ```text
 target/classes/dev/diagnose/Purchase.class
@@ -453,11 +453,11 @@ target/surefire-reports/TEST-dev.diagnose.LabelServiceTest.xml
 target/maven-compile-diagnosis-1.0.0.jar
 ```
 
-Đây là **các đường dẫn kỳ vọng** cho project mẫu, không phải xác nhận build đã chạy trên một máy cụ thể. Nội dung `target` có thể còn những file metadata/plugin output khác.
+These are **expected paths** for the sample project, not confirmation of an executed build on a specific machine. `target` may contain additional metadata/plugin output files.
 
-## 10. Hướng dẫn chạy và chẩn đoán theo thứ tự
+## 10. Ordered Run and Diagnostic Guide
 
-Trong project root:
+In the project root:
 
 ```bash
 mvn -version
@@ -466,26 +466,26 @@ mvn -B -ntp test
 mvn -B -ntp verify
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `clean compile`: kiểm main sources và compile classpath trước.
-- `test`: biên dịch test sources (`testCompile`) và chạy test bằng Surefire.
-- `verify`: chạy lifecycle tới verify, gồm package nếu cấu hình mặc định.
-- `mvn -version`: xác nhận Maven/JDK thực sự, đặc biệt khi JDK khác giữa IDE/terminal.
+- `clean compile`: tests main sources and compile classpath first.
+- `test`: compiles test sources (`testCompile`) and runs tests via Surefire.
+- `verify`: runs the lifecycle through verify, including package under default configuration.
+- `mvn -version`: confirms actual Maven/JDK, especially when JDK differs between IDE and terminal.
 
-Nếu main compile fail, **đừng vội debug JUnit**: phase chưa đến testCompile. Nếu `compile` pass nhưng `testCompile` fail với `org.junit.jupiter.api`, tập trung test dependency/scope.
+If main compile fails, **do not jump to debugging JUnit**: the phase never reached `testCompile`. If `compile` passes yet `testCompile` fails on `org.junit.jupiter.api`, focus on test dependencies/scope.
 
-Nếu không biết Maven POM nào đang được chạy, xác nhận current directory hoặc chỉ rõ:
+If unsure which Maven POM is running, check the current directory or specify explicitly:
 
 ```bash
 mvn -B -f /path/to/project/pom.xml clean compile
 ```
 
-`/path/to/project/pom.xml` là path minh họa; dùng path thật, không giữ nguyên. Một build đa module có thể lỗi chỉ trong module cụ thể — xem Maven Reactor Summary và dòng `[ERROR]` kèm module name.
+`/path/to/project/pom.xml` is an illustrative path; substitute your real path rather than copying literally. A multi-module build may fail in only one specific module — inspect the Maven Reactor Summary and `[ERROR]` lines with module names.
 
-## 11. Trường hợp lỗi A: không khai báo dependency Commons Lang
+## 11. Failure Case A: Commons Lang Dependency Not Declared
 
-Giả sử POM được sửa nhầm, **bỏ dependency** sau:
+Suppose the POM was edited by mistake, **omitting** this dependency:
 
 ```xml
 <dependency>
@@ -495,13 +495,13 @@ Giả sử POM được sửa nhầm, **bỏ dependency** sau:
 </dependency>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 mvn -B -ntp clean compile
 ```
 
-Java compiler có thể báo các thông điệp như:
+The Java compiler may report messages such as:
 
 ```text
 [ERROR] package org.apache.commons.lang3 does not exist
@@ -509,15 +509,15 @@ Java compiler có thể báo các thông điệp như:
 [ERROR]   symbol: variable StringUtils
 ```
 
-**Chẩn đoán:** `LabelService.java` import một class bên ngoài JDK; POM chưa đưa đúng artifact vào compile classpath. Maven không tự đoán dependency từ tên package.
+**Diagnosis:** `LabelService.java` imports a class outside the JDK; the POM has not placed the artifact on the compile classpath. Maven does not guess dependencies from package names.
 
-**Cách sửa:** khôi phục đoạn dependency Commons Lang trong `<dependencies>` đúng module, scope compile (hoặc không ghi scope), version từ POM/BOM hợp lệ. Chạy lại `mvn clean compile`, sau đó `mvn verify`.
+**Fix:** restore the Commons Lang dependency inside `<dependencies>` of the right module, with compile scope (or omit scope), using an approved POM/BOM version. Rerun `mvn clean compile`, then `mvn verify`.
 
-Đừng copy JAR vào `src/main/java`, đừng đặt `systemPath` tuyệt đối và đừng vô hiệu compiler warnings để che lỗi.
+Do not copy JARs into `src/main/java`, do not use an absolute `systemPath`, and do not silence compiler warnings to hide errors.
 
-### 11.1. Có dependency nhưng scope sai
+### 11.1. Dependency present but wrong scope
 
-Một POM sai khác:
+Another broken POM:
 
 ```xml
 <dependency>
@@ -528,21 +528,21 @@ Một POM sai khác:
 </dependency>
 ```
 
-`runtime` **không dùng ở main compile classpath**, dù library có thể có lúc chạy. Vì `LabelService` import StringUtils ngay tại compile time, phải dùng compile scope.
+`runtime` is **not on the main compile classpath**, even though the library is available at runtime. Because `LabelService` imports `StringUtils` at compile time, compile scope is required.
 
-Nếu dependency chỉ được dùng thông qua reflection/runtime lookup mà source không import trực tiếp, `runtime` có thể hợp lý; phải dựa vào cách mã thật sử dụng artifact, không áp một scope cho tất cả tình huống.
+If a dependency is only used via reflection/runtime lookup without direct source imports, `runtime` can make sense; choose scope based on how the code actually uses the artifact rather than applying one scope blindly everywhere.
 
-### 11.2. `test` scope cho production code cũng sai
+### 11.2. `test` scope for production code is also wrong
 
 ```xml
 <scope>test</scope>
 ```
 
-đưa dependency vào test compilation/execution nhưng **không vào main compile**. Vì thế bạn có thể thấy `testCompile` classpath chứa Commons Lang nhưng `compile` vẫn fail; lỗi không mâu thuẫn.
+places the dependency on test compilation/execution classpaths, **not main compile**. Thus you may see Commons Lang on the `testCompile` classpath while `compile` still fails; there is no contradiction.
 
-## 12. Trường hợp lỗi B: dependency có GAV/version sai hoặc không tải được
+## 12. Failure Case B: Dependency Has Wrong GAV/Version or Fails to Download
 
-Nếu POM khai báo một tọa độ không tồn tại:
+If the POM declares non-existent coordinates:
 
 ```xml
 <dependency>
@@ -552,56 +552,56 @@ Nếu POM khai báo một tọa độ không tồn tại:
 </dependency>
 ```
 
-Maven có thể fail ở **dependency resolution** trước khi Java compiler chạy. Đây là fragment dùng để **mô phỏng lỗi trên bản thực hành riêng**, không thêm vào POM hoàn chỉnh.
+Maven fails during **dependency resolution** before the Java compiler runs. This snippet is for **simulating errors in a separate practice copy**; do not add it to the working POM.
 
-Cần điều tra:
+Investigate:
 
-1. `groupId`, `artifactId`, `version`, `type`, `classifier` có đúng với artifact thực không?
-2. Artifact thực có ở repository được cấu hình hay không?
-3. Maven đang dùng mirror/proxy/repository nào từ `settings.xml`?
-4. Repository yêu cầu credentials hoặc quyền truy cập?
-5. Build có chạy `-o` (offline) khi cache chưa có artifact?
-6. Maven có lưu cache về failed resolution và thông báo chưa retry theo update interval?
-7. Artifact là release hay SNAPSHOT; remote repository có bật policy tương ứng?
-8. Parent POM/BOM của dependency có resolve được hay không?
+1. Are `groupId`, `artifactId`, `version`, `type`, and `classifier` right for the real artifact?
+2. Does the real artifact exist in the configured repository?
+3. Which mirror/proxy/repository is Maven using from `settings.xml`?
+4. Does the repository require credentials or access permissions?
+5. Was the build invoked with `-o` (offline) before the artifact was cached?
+6. Did Maven cache a failed resolution and refuse to retry until the update interval?
+7. Is the artifact a release or SNAPSHOT; is the remote repository policy enabled for it?
+8. Can the dependency's own parent POM/BOM resolve?
 
-**`mvn clean` không làm remote artifact tự tồn tại.** Cũng không nên xóa toàn bộ `~/.m2` khi một tọa độ sai. Sửa GAV/repository trước, rồi dùng policy refresh có kiểm soát nếu lỗi chỉ là cached failed resolution.
+**`mvn clean` will not make a remote artifact exist.** Nor should you wipe all of `~/.m2` over wrong coordinates. Fix the GAV/repository first, then apply a controlled policy refresh if the error is only a cached failed resolution.
 
-### 12.1. Khác nhau giữa lỗi plugin và lỗi project dependency
+### 12.1. Difference between plugin errors and project dependency errors
 
-Ví dụ lỗi:
+Error example:
 
 ```text
 Plugin org.apache.maven.plugins:maven-compiler-plugin:...
 could not be resolved
 ```
 
-Đây là lỗi tải **Maven plugin**, không phải thiếu `<dependency>` Commons Lang. Plugins được khai báo trong `<build><plugins>` và sử dụng plugin repositories theo settings/POM. Thêm Compiler Plugin vào `<dependencies>` là **sai mô hình**.
+This is a **Maven plugin** download failure, not a missing Commons Lang `<dependency>`. Plugins are declared inside `<build><plugins>` and use plugin repositories per settings/POM. Putting Compiler Plugin inside `<dependencies>` is **wrong in the model**.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- `<dependencies>`: classpath của Java project.
-- `<build><plugins>`: goals của Maven lifecycle, như compile/test/package.
-- `<repositories>`: nơi lấy project dependencies.
-- `<pluginRepositories>`: nơi lấy Maven plugins.
-- `settings.xml` mirrors/servers/proxies có thể tác động đến cả hai theo cấu hình.
+- `<dependencies>`: Java project classpath.
+- `<build><plugins>`: Maven lifecycle goals, such as compile/test/package.
+- `<repositories>`: where project dependencies are fetched.
+- `<pluginRepositories>`: where Maven plugins are fetched.
+- `settings.xml` mirrors/servers/proxies can affect both depending on configuration.
 
-## 13. Dùng dependency:tree để tìm classpath thực tế
+## 13. Use `dependency:tree` to Inspect the Actual Classpath
 
-Lệnh với plugin version cố định:
+Command with pinned plugin version:
 
 ```bash
 mvn -B -ntp \
   org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Trên PowerShell một dòng:
+In PowerShell on one line:
 
 ```powershell
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Kết quả rút gọn dự kiến:
+Expected abbreviated output:
 
 ```text
 dev.diagnose:maven-compile-diagnosis:jar:1.0.0
@@ -610,9 +610,9 @@ dev.diagnose:maven-compile-diagnosis:jar:1.0.0
    ... JUnit transitive test artifacts ...
 ```
 
-Đây là **sơ đồ tóm tắt**, không phải stdout nguyên văn. Quan sát scope và version thực sự được chọn. Với JUnit còn có nhiều transitive artifacts được plugin liệt kê.
+This is a **summary diagram**, not verbatim stdout. Observe the scope and actual resolved version. For JUnit, the plugin also lists multiple transitive artifacts.
 
-Để lọc Commons Lang:
+To filter for Commons Lang:
 
 ```bash
 mvn -B -ntp \
@@ -620,64 +620,64 @@ mvn -B -ntp \
   -Dincludes=org.apache.commons:commons-lang3
 ```
 
-Nếu dependency bị omit/override, đọc full tree và effective POM, đặc biệt parent/BOM và active profiles. Maven có **nearest-wins** dependency mediation cho các xung đột transitive theo quy tắc của nó; cùng depth có thể phụ thuộc thứ tự khai báo. Version trong một import BOM/`dependencyManagement` có thể quản lý dependencies mà project resolve.
+If a dependency is omitted/overridden, inspect the full tree and effective POM, especially parent/BOMs and active profiles. Maven applies **nearest-wins** dependency mediation for transitive conflicts per its rules; equal depths can depend on declaration order. Versions in an imported BOM/`dependencyManagement` can govern resolved project dependencies.
 
-**Không khai báo dependency vào module A rồi mặc định module B sẽ tự có nó.** Trong Reactor, các modules có POM và dependency graph riêng; các quản lý từ parent chỉ tác động khi child thực sự kế thừa đúng POM.
+**Do not declare a dependency in module A and assume module B automatically gets it.** In a Reactor, modules maintain separate POMs and dependency graphs; parent management only applies when children properly inherit that POM.
 
-### 13.1. Direct và transitive dependencies
+### 13.1. Direct vs. transitive dependencies
 
-Nếu source project **trực tiếp** import class từ artifact C nhưng C chỉ được kéo qua artifact B, build có thể đang “ăn may” dựa trên transitive dependency. Khi B đổi dependency graph, C biến mất và code bỗng fail. Maven khuyến cáo khai báo **trực tiếp** các libraries mà source dùng trực tiếp để giảm rủi ro.
+If project source **directly** imports a class from artifact C yet C is only pulled in via artifact B, the build is relying on luck via a transitive dependency. When B changes its dependency graph, C vanishes and compilation suddenly breaks. Maven recommends declaring libraries your source directly uses as **direct dependencies** to reduce risk.
 
-### 13.2. Exclusion, optional và dependency management
+### 13.2. Exclusions, optional, and dependency management
 
-Một dependency có thể không có trên classpath vì:
+A dependency can disappear from the classpath because:
 
-- `<exclusions>` loại artifact bắc cầu.
-- Upstream khai báo `<optional>true</optional>`.
-- `<dependencyManagement>` chọn version khác.
-- Parent/BOM import version hoặc scope theo policy.
-- Profile A thêm dependency nhưng profile B không.
-- Project dùng `runtime` hoặc `test` scope sai so với main compile.
+- `<exclusions>` stripped a transitive artifact.
+- Upstream marked `<optional>true</optional>`.
+- `<dependencyManagement>` selected a different version.
+- A parent/BOM enforces a version or scope policy.
+- Profile A adds the dependency while profile B does not.
+- The project assigned `runtime` or `test` scope instead of main compile.
 
-Không sửa các vấn đề này bằng cách thêm nhiều version của cùng JAR vào POM; xác định **tại sao effective graph không chứa artifact cần dùng**.
+Do not “fix” these by adding multiple versions of the same JAR to the POM; determine **why the effective graph lacks the needed artifact**.
 
-## 14. Dùng Help Plugin xem effective POM và active profiles
+## 14. Use Help Plugin to View Effective POM and Active Profiles
 
-Các lệnh:
+Commands:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 mvn -B org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ```
 
-Với project nhiều profiles:
+For multi-profile projects:
 
 ```bash
 mvn -B -Pdev \
   org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Dòng `-Pdev` chỉ minh họa khi project **thực sự có** profile tên `dev`; project mẫu ở phần 5 không có profile này nên không cần bật nó.
+`-Pdev` is only illustrative when the project **actually defines** a profile named `dev`; the sample project in section 5 has no such profile, so you do not need to pass it.
 
-`effective-pom` cho thấy model sau inheritance, profile activation và plugin/dependency management được áp dụng. `active-profiles` cho biết profile nào đang được Maven kích hoạt trong lần gọi đó.
+`effective-pom` shows the model after inheritance, profile activation, and plugin/dependency management. `active-profiles` shows which profiles Maven activated during that invocation.
 
-Kiểm thêm:
+Check further:
 
-- Có nhiều `maven-compiler-plugin` declarations/executions làm cấu hình release mâu thuẫn không?
-- Compiler `release`, `source`, `target` sau profile/inheritance là gì?
-- Commons Lang nằm trong `<dependencies>` của đúng module không, hay chỉ trong `<dependencyManagement>`?
-- Repository profile được bật trên IDE nhưng không bật trong CI?
-- Parent/BOM version mà consumer/build đang dùng có được deploy không?
+- Are multiple `maven-compiler-plugin` declarations/executions setting conflicting release configurations?
+- What are compiler `release`, `source`, `target` after profiles/inheritance?
+- Is Commons Lang in `<dependencies>` of the exact module, or only inside `<dependencyManagement>`?
+- Is a repository profile enabled in the IDE but disabled in CI?
+- Has the parent/BOM version used by the build been deployed?
 
-`help:effective-pom` **không thay dependency:tree**: một bên là project model hiệu lực, bên kia là graph dependencies đã resolve.
+`help:effective-pom` **does not replace `dependency:tree`**: one shows the effective project model, the other shows the resolved dependency graph.
 
-## 15. Cấu hình JDK: ba thứ không được nhầm
+## 15. JDK Configuration: Three Things You Must Not Confuse
 
-### 15.1. JVM chạy Maven
+### 15.1. JVM running Maven
 
-`mvn -version` in Java version và Java home của JVM chạy Maven. Maven có thể dùng `JAVA_HOME` khác executable `java` tìm được trên PATH. Vì thế `java -version` báo 17 **không bảo đảm** Maven đang chạy dưới JDK 17.
+`mvn -version` prints the Java version and Java home of the JVM running Maven. Maven can use a `JAVA_HOME` different from the `java` executable found on PATH. Hence `java -version` printing 17 **does not guarantee** Maven is running on JDK 17.
 
-Trên Unix:
+On Unix:
 
 ```bash
 echo "$JAVA_HOME"
@@ -695,23 +695,23 @@ javac -version
 mvn -version
 ```
 
-Đừng sửa `JAVA_HOME` toàn hệ thống tùy tiện nếu đang chia sẻ máy. Chọn đúng JDK cho shell/IDE/CI job theo chính sách.
+Do not arbitrarily edit system-wide `JAVA_HOME` on shared machines. Configure the right JDK for your shell/IDE/CI job per policy.
 
-### 15.2. JDK compiler thực sự
+### 15.2. Actual compiler JDK
 
-Khi không cấu hình Toolchains hoặc forked compiler khác, Maven Compiler Plugin thường dùng compiler từ JDK Maven chạy. Nhưng khi có Toolchains, `jdkToolchain`, `fork`, `executable` hoặc IDE compiler riêng, JDK được chọn để compile **có thể khác**.
+Without Toolchains or a forked compiler configured, Maven Compiler Plugin typically uses the compiler from the JVM running Maven. However, with Toolchains, `jdkToolchain`, `fork`, `executable`, or an IDE's built-in compiler, the JDK chosen to compile **can differ**.
 
-Do đó, ở một dự án lớn cần xem compiler plugin logs và Toolchains configuration, không chỉ suy từ `mvn -version`.
+Therefore, on large projects inspect compiler plugin logs and Toolchains configuration rather than inferring solely from `mvn -version`.
 
-### 15.3. JVM chạy application và tests
+### 15.3. JVM running the application and tests
 
-Bytecode Java 17 không chạy dưới JVM 11; lỗi có thể xuất hiện khi load class dù build trên JDK 17 thành công. Surefire có thể fork JVM hoặc dùng Toolchain khác; IDE native JUnit runner có thể chọn JRE riêng.
+Java 17 bytecode will not run on JVM 11; class-loading errors can appear even after a clean JDK 17 build. Surefire can fork a JVM or use another Toolchain; an IDE's native JUnit runner can pick its own JRE.
 
-**Lỗi `UnsupportedClassVersionError` là runtime/class-loading mismatch**, không nên nhầm với lỗi `package ... does not exist` lúc compile.
+**`UnsupportedClassVersionError` is a runtime/class-loading mismatch**; do not confuse it with compile-time `package ... does not exist`.
 
-## 16. `maven.compiler.release`, source và target
+## 16. `maven.compiler.release`, `source`, and `target`
 
-Trong POM mẫu:
+In the sample POM:
 
 ```xml
 <properties>
@@ -719,73 +719,73 @@ Trong POM mẫu:
 </properties>
 ```
 
-Đối với javac JDK 9+, `--release 17` áp dụng các quy tắc Java 17: cú pháp ngôn ngữ, bytecode target và **các Java SE API của release đó**. Đây là lựa chọn tốt hơn chỉ đặt `source`/`target` khi muốn xây một artifact tương thích Java version xác định.
+For `javac` on JDK 9+, `--release 17` enforces Java 17 rules: language syntax, bytecode target, and **permitted Java SE APIs of that release**. This is better than setting only `source`/`target` when targeting compatibility with a specific Java version.
 
-Hai properties cũ:
+Two older properties:
 
 ```xml
 <maven.compiler.source>17</maven.compiler.source>
 <maven.compiler.target>17</maven.compiler.target>
 ```
 
-quản lý language level và bytecode target, nhưng **không bảo đảm** code không vô tình dùng Java library API xuất hiện ở JDK mới hơn nếu compilation diễn ra trên JDK mới. Với Maven Compiler Plugin 3.13.0 trong ví dụ, nên ưu tiên `maven.compiler.release`.
+control language level and bytecode target, yet **do not prevent** code from accidentally calling Java library APIs introduced in newer JDKs if compiling on a newer JDK. With Maven Compiler Plugin 3.13.0 in the example, prefer `maven.compiler.release`.
 
-### 16.1. JDK quá cũ so với `--release`
+### 16.1. JDK too old for `--release`
 
-Nếu Maven dùng javac JDK 11 nhưng cấu hình yêu cầu release 17, compiler không thể tạo Java 17 theo yêu cầu. Có thể nhận thông báo:
+If Maven uses a JDK 11 `javac` while config requests release 17, the compiler cannot emit Java 17 as requested. You may see:
 
 ```text
 release version 17 not supported
 ```
 
-Cách sửa là dùng **JDK 17+ phù hợp** (hoặc toolchain 17 hợp lệ), không tự hạ `release` về 11 chỉ để build xanh nếu source/artifact contract yêu cầu Java 17.
+Fix by using an **appropriate JDK 17+** (or valid toolchain 17), rather than downgrading `release` to 11 just to get a green build if source/artifact contracts require Java 17.
 
-### 16.2. Source yêu cầu tính năng ngôn ngữ mới hơn release
+### 16.2. Source requires language features newer than release
 
-Project mẫu có Java `record`. Nếu **thử trên bản copy** với release 11:
+The sample project uses a Java `record`. If you **test on a copy** with release 11:
 
 ```bash
 mvn -B -ntp -Dmaven.compiler.release=11 clean compile
 ```
 
-có thể gặp diagnostics kiểu:
+you can hit diagnostics like:
 
 ```text
 records are not supported in -source 11
 ```
 
-Lệnh này là **negative test có chủ đích**; phải khôi phục release 17 sau đó. Thông báo chính xác tùy javac/plugin version, nhưng record không hợp lệ dưới Java 11 là nguyên tắc cố định.
+This command is an **intentional negative test**; restore release 17 afterward. Exact wording varies by `javac`/plugin version, but records being invalid under Java 11 is a fixed rule.
 
-### 16.3. Hạ `release` không tương đương hạ JDK
+### 16.3. Lowering `release` is not the same as downgrading the JDK
 
-Đặt `release=11` trên JDK 17 có thể biên dịch **source chỉ dùng Java 11 language/API**, nhưng không làm Maven JVM biến thành JDK 11. Nếu project thực sự dùng Java records, phải sửa source về cấu trúc tương thích 11 hoặc giữ requirement 17.
+Setting `release=11` on JDK 17 can compile **source using only Java 11 language/APIs**, yet does not turn Maven's JVM into JDK 11. If a project genuinely uses Java records, either refactor the source to be 11-compatible or preserve the Java 17 requirement.
 
-## 17. No compiler provided: phân biệt JRE và JDK
+## 17. No Compiler Provided: Distinguishing JRE vs. JDK
 
-Lỗi điển hình:
+Typical error:
 
 ```text
 No compiler is provided in this environment.
 Perhaps you are running on a JRE rather than a JDK?
 ```
 
-Thường liên quan môi trường chạy Maven **không có Java compiler** theo cách plugin đang tìm kiếm. Với các JDK hiện đại, cần dùng đầy đủ **JDK**, không phải runtime-only distribution thiếu compiler.
+Usually indicates the environment running Maven **lacks a Java compiler** where the plugin looks for it. On modern JDKs, use a full **JDK**, not a runtime-only distribution missing the compiler.
 
-Các bước:
+Steps:
 
-1. Chạy `mvn -version` để xem Java home mà Maven đang dùng.
-2. Kiểm installation đó có `javac`/module `jdk.compiler` thích hợp.
-3. Kiểm `JAVA_HOME`, Maven runner JRE trong IDE và Maven Toolchains.
-4. Nếu dự án dùng compiler fork/executable, kiểm đường dẫn compiler được chỉ định.
-5. Chạy lại `clean compile`.
+1. Run `mvn -version` to see which Java home Maven uses.
+2. Verify that installation includes `javac`/the `jdk.compiler` module.
+3. Check `JAVA_HOME`, the IDE's Maven runner JRE, and Maven Toolchains.
+4. If the project forks/configures an explicit compiler `executable`, verify the specified path.
+5. Rerun `clean compile`.
 
-**Không nhầm:** có executable `javac` trên PATH không có nghĩa Maven đã sử dụng nó. Nếu `JAVA_HOME` trỏ một runtime khác, Maven có thể chạy ở JVM thiếu compiler.
+**Do not assume:** having `javac` on PATH means Maven uses it. If `JAVA_HOME` points to another runtime, Maven can run on a JVM lacking a compiler.
 
-## 18. Maven Toolchains khi JDK chạy Maven khác JDK compile
+## 18. Maven Toolchains When Maven's JDK Differs from the Compile JDK
 
-Trong tổ chức, Maven có thể bắt buộc chạy trên JDK mới theo plugin requirements nhưng project cần compile bằng một JDK khác. Apache Maven Toolchains cho phép chọn **JDK được các plugin có hỗ trợ toolchain sử dụng**, độc lập với JVM chạy Maven.
+In organizations, Maven may have to run on a newer JDK due to plugin requirements while a project must compile with a different JDK. Apache Maven Toolchains lets you pick **the JDK used by toolchain-aware plugins**, independent of the JVM running Maven.
 
-Một cấu hình plugin **minh họa**, thêm vào `<build><plugins>` của POM nếu dự án có nhu cầu:
+An **illustrative plugin configuration**, added to `<build><plugins>` of a POM when needed:
 
 ```xml
 <plugin>
@@ -809,7 +809,7 @@ Một cấu hình plugin **minh họa**, thêm vào `<build><plugins>` của POM
 </plugin>
 ```
 
-Trong `${user.home}/.m2/toolchains.xml` của máy build, một entry tương ứng:
+In `${user.home}/.m2/toolchains.xml` on the build host, a matching entry:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -826,24 +826,24 @@ Trong `${user.home}/.m2/toolchains.xml` của máy build, một entry tương �
 </toolchains>
 ```
 
-`/absolute/path/to/jdk-17` **phải thay bằng đường dẫn JDK thực** trên máy, không copy nguyên. Trên Windows đường dẫn có dạng ổ đĩa/path Windows thích hợp. Maven không tải JDK 17 chỉ vì có toolchains.xml.
+`/absolute/path/to/jdk-17` **must be replaced with an actual JDK path** on the machine, never copied literally. On Windows, use an appropriate Windows drive/path. Maven does not download JDK 17 just because `toolchains.xml` exists.
 
-Đặc điểm:
+Characteristics:
 
-- Compiler Plugin là toolchain-aware.
-- Các plugin khác như Surefire có support JDK toolchain theo version và cấu hình.
-- **`requireJavaVersion` của Enforcer** nếu dùng thường kiểm JVM chạy Maven, không tự coi selected compiler Toolchain là Maven JVM.
-- JDK toolchain version `17` và version cụ thể `17.0.x` không phải luôn khớp khi yêu cầu chuỗi đơn; version range `[17,18)` có thể bao phủ cả.
-- `toolchains.xml` thường mang absolute path theo máy và không nên commit đường dẫn cá nhân lên Git.
-- `mvn -version` cho biết Maven JVM, **không nhất thiết là JDK mà Toolchains chọn cho compiler**.
+- Compiler Plugin is toolchain-aware.
+- Other plugins such as Surefire support JDK toolchains depending on version and configuration.
+- **Enforcer's `requireJavaVersion`**, if used, typically checks the JVM running Maven, not necessarily treating a selected compiler Toolchain as Maven's JVM.
+- JDK toolchain version `17` and specific version `17.0.x` do not always match when using an exact single string; a version range `[17,18)` covers both.
+- `toolchains.xml` normally carries machine-specific absolute paths and should not be committed with personal paths to Git.
+- `mvn -version` shows Maven's JVM, **not necessarily the JDK Toolchains picks for the compiler**.
 
-### 18.1. Nếu vẫn thấy `release version 17 not supported`
+### 18.1. If you still see `release version 17 not supported`
 
-Kiểm Toolchains Plugin có thực sự thực thi trước compiler không; JDK path hợp lệ không; Compiler Plugin đang dùng selected toolchain hay có cấu hình `jdkToolchain`/`executable` riêng override không. Không đoán rằng chỉ cần thêm XML fragment thì Maven chắc chắn chuyển `javac`.
+Check whether the Toolchains Plugin actually runs before the compiler; whether the JDK path is valid; and whether the Compiler Plugin uses the selected toolchain or has a separate `jdkToolchain`/`executable` override. Do not assume adding an XML fragment automatically switches `javac`.
 
-## 19. Lỗi testCompile: thiếu JUnit, Mockito hoặc test source root sai
+## 19. `testCompile` Errors: Missing JUnit, Mockito, or Wrong Test Source Root
 
-Project mẫu đặt JUnit 5 dưới:
+The sample project puts JUnit 5 under:
 
 ```xml
 <dependency>
@@ -854,76 +854,76 @@ Project mẫu đặt JUnit 5 dưới:
 </dependency>
 ```
 
-`src/test/java/dev/diagnose/LabelServiceTest.java` import:
+`src/test/java/dev/diagnose/LabelServiceTest.java` imports:
 
 ```java
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 ```
 
-Nếu dependency JUnit bị bỏ hoặc sai version, lỗi có thể chỉ xuất hiện ở **`maven-compiler-plugin:testCompile`**, trong khi main `compile` hoàn toàn thành công:
+If the JUnit dependency is omitted or has a broken version, the failure may appear only at **`maven-compiler-plugin:testCompile`**, while main `compile` succeeds completely:
 
 ```text
 package org.junit.jupiter.api does not exist
 cannot find symbol: class Test
 ```
 
-Cách sửa là khai báo JUnit ở **test scope** đúng module. Không thêm `junit-jupiter` vào compile scope chỉ để testCompile pass nếu production code không cần nó.
+Fix by declaring JUnit in **test scope** in the right module. Do not move `junit-jupiter` to compile scope just to pass `testCompile` if production code does not need it.
 
-### 19.1. `testCompile` và `test` không phải một bước
+### 19.1. `testCompile` and `test` are not one step
 
-Maven đi qua:
+Maven proceeds through:
 
 ```text
 compile -> test-compile -> test
 ```
 
-`testCompile` biên dịch test sources; Surefire `test` chạy test classes. Nếu import JUnit không resolve, Surefire chưa chạy test. `Tests run: 0` trong một log cũ không chứng minh test code mới đã chạy.
+`testCompile` compiles test sources; Surefire `test` executes test classes. If JUnit imports fail to resolve, Surefire never executes tests. `Tests run: 0` in an old log does not prove new test code ran.
 
-### 19.2. Hai loại cờ bỏ qua tests
+### 19.2. Two kinds of test-skipping flags
 
-- `-DskipTests`: thường **bỏ chạy tests** nhưng vẫn biên dịch test sources; nếu test code import lỗi, build vẫn có thể fail ở `testCompile`.
-- `-Dmaven.test.skip=true`: bỏ **test compilation và execution** trong các plugin hỗ trợ; có thể che lỗi testCompile thay vì sửa.
+- `-DskipTests`: typically **skips running tests** while still compiling test sources; if test code has import errors, the build can still fail at `testCompile`.
+- `-Dmaven.test.skip=true`: skips **both test compilation and execution** in supporting plugins; it can hide `testCompile` errors instead of fixing them.
 
-Không dùng hai cờ này làm giải pháp lâu dài cho lỗi thiếu JUnit. Để xác nhận triệt để, chạy `mvn -B clean verify` **không bỏ test** và kiểm Surefire XML mới.
+Do not use either flag as a long-term workaround for missing JUnit. To confirm thoroughly, run `mvn -B clean verify` **without skipping tests** and inspect fresh Surefire XML reports.
 
-## 20. Sai package/import, class API khác version và source roots
+## 20. Wrong Package/Import, Class API Version Mismatches, and Source Roots
 
-Không phải mọi `cannot find symbol` đều do thiếu JAR.
+Not every `cannot find symbol` means a missing JAR.
 
-### 20.1. Sai tên package/class
+### 20.1. Wrong package/class name
 
-Source Java phải có package và đường dẫn hợp lý. Ví dụ:
+Java sources must have matching package declarations and filesystem paths. For example:
 
 ```java
 package dev.diagnose;
 ```
 
-trong tệp:
+in file:
 
 ```text
 src/main/java/dev/diagnose/LabelService.java
 ```
 
-Tên class `LabelService` đúng cả kiểu chữ hoa/thường. Import `org.apache.commons.lang.StringUtils` **sai** đối với Commons Lang 3; tên đúng là:
+Class name `LabelService` must match casing too. Importing `org.apache.commons.lang.StringUtils` is **wrong** for Commons Lang 3; the right import is:
 
 ```java
 import org.apache.commons.lang3.StringUtils;
 ```
 
-Nếu package path sai trên máy Windows không phân biệt chữ hoa/thường, Linux CI có thể phát hiện lỗi vì filesystem case-sensitive.
+If a package path has wrong casing on a case-insensitive Windows machine, Linux CI can catch the failure because its filesystem is case-sensitive.
 
-### 20.2. Dùng method không có trong artifact version được resolve
+### 20.2. Calling a method absent from the resolved artifact version
 
-Một thông báo:
+A message:
 
 ```text
 cannot find symbol: method someNewMethod(...)
 ```
 
-có thể xảy ra dù class đã được import và JAR có mặt, vì **version thực tế thiếu method/overload**. Kiểm dependency tree và Java API documentation cho **artifact version đã chọn**, không chỉ version mà developer nghĩ đang dùng.
+can occur even when the class is imported and the JAR is present, because **the actual resolved version lacks that method/overload**. Check the dependency tree and Java API docs for the **selected artifact version**, not just the version the developer thought was active.
 
-### 20.3. Source không được Maven compile
+### 20.3. Source not compiled by Maven
 
 Default source roots:
 
@@ -932,13 +932,13 @@ src/main/java/
 src/test/java/
 ```
 
-Nếu source đặt trong `source/` hoặc folder tự tạo, Maven có thể không đưa vào main compilation trừ khi POM cấu hình thêm source root hợp lệ. Một class `Helper.java` được IDE đánh dấu source root nhưng Maven CLI không biết có thể dẫn đến `cannot find symbol` từ CLI.
+If sources sit inside `source/` or a custom folder without POM source-root configuration, Maven will omit them from main compilation. A `Helper.java` class marked as a source root by the IDE yet unknown to Maven CLI causes `cannot find symbol` on CLI.
 
-Giải pháp: đưa file vào layout chuẩn hoặc khai báo source roots bằng plugin được tổ chức phê duyệt; không copy các class vào `target/classes` thủ công.
+Fix: follow the standard directory layout or declare source roots via an organization-approved plugin; never manually copy `.class` files into `target/classes`.
 
 ### 20.4. Multi-module classpath
 
-Một project Reactor:
+A Reactor project:
 
 ```text
 parent/
@@ -947,38 +947,38 @@ parent/
 └── order-service/pom.xml
 ```
 
-Nếu `order-service` dùng class từ `contract-api`, cần có `<dependency>` đúng GAV/version của `contract-api` trong POM của service. `<modules>` chỉ quyết định **Reactor aggregation**, không tự thêm artifact của module A vào compile classpath module B.
+If `order-service` uses a class from `contract-api`, it needs a `<dependency>` with `contract-api`'s exact GAV/version in the service POM. `<modules>` controls **Reactor aggregation** only; it does not automatically add module A's artifact to module B's compile classpath.
 
-Để build module cùng những project mà nó phụ thuộc trong Reactor, từ root:
+To build a module together with the projects it depends on in the Reactor, from root:
 
 ```bash
 mvn -B -pl :order-service -am clean verify
 ```
 
-Đây là lệnh **minh họa cho một Reactor có module `order-service`**, không áp dụng cho POM đơn module của bài thực hành. Nếu bạn chỉ chạy module service bên ngoài Reactor, artifact `contract-api` phải có ở repository hoặc được install/deploy phù hợp.
+This command **illustrates a Reactor containing an `order-service` module**; it does not apply to this exercise's single-module POM. If you build the service module outside the Reactor, `contract-api` must exist in a repository or be properly installed/deployed.
 
-## 21. Annotation processors và generated sources: class bị thiếu dù dependency có
+## 21. Annotation Processors and Generated Sources: Missing Classes Even When Dependencies Exist
 
-Các công cụ như Lombok, MapStruct, QueryDSL hoặc JPA metamodel processors có thể **tạo Java source hoặc methods trong lúc compile**. Nếu compiler không chạy annotation processor:
+Tools like Lombok, MapStruct, QueryDSL, or JPA metamodel processors **generate Java sources or methods during compilation**. If the compiler does not run the annotation processor:
 
-- Annotation types có thể compile được nhưng generated class/method không xuất hiện.
-- Maven CLI và IDE có thể khác cơ chế annotation processing.
-- Plugin/compiler/JDK upgrade có thể thay processor discovery policy.
-- `-proc:none` làm annotation processing bị vô hiệu theo cấu hình hỗ trợ.
+- Annotation types may compile, yet generated classes/methods are absent.
+- Maven CLI and IDE may differ in annotation processing settings.
+- Plugin/compiler/JDK upgrades can alter processor discovery policies.
+- `-proc:none` disables annotation processing where supported.
 
-Không thể chữa mọi lỗi `cannot find symbol` từ generated source chỉ bằng thêm thư viện vào classpath.
+You cannot cure every `cannot find symbol` for generated sources merely by adding libraries to the classpath.
 
-### 21.1. Phân biệt annotation API và processor implementation
+### 21.1. Distinguish annotation API and processor implementation
 
-Ví dụ một processor tạo `OrderMapperImpl` khi compile. Cần:
+Suppose a processor generates `OrderMapperImpl` during compile. You need:
 
-1. Annotation API/class processor cần thiết đúng phiên bản.
-2. Processor **được kích hoạt** theo Maven Compiler Plugin configuration.
-3. Generated source được tạo trong build directories do plugin quản lý.
-4. Module đang build chứa interface/annotations đầu vào.
-5. Compiler/JDK version tương thích processor.
+1. The right versions of the annotation API and processor artifact.
+2. The processor **enabled** in Maven Compiler Plugin configuration.
+3. Generated sources written into build directories managed by plugins.
+4. The active module containing the input interfaces/annotations.
+5. Compiler/JDK versions compatible with the processor.
 
-Với Maven 3 và Maven Compiler Plugin 3.x, có thể cấu hình `annotationProcessorPaths` khi cần chỉ định processors. Một XML **skeleton** minh họa:
+With Maven 3 and Maven Compiler Plugin 3.x, configure `annotationProcessorPaths` when declaring processors explicitly. An illustrative XML **skeleton**:
 
 ```xml
 <configuration>
@@ -992,63 +992,63 @@ Với Maven 3 và Maven Compiler Plugin 3.x, có thể cấu hình `annotationPr
 </configuration>
 ```
 
-Những tọa độ `org.example:example-processor:1.0.0` chỉ là **cú pháp minh họa**, không khẳng định artifact này tồn tại. Không chèn vào POM runnable.
+`org.example:example-processor:1.0.0` is **illustrative syntax only**, not a claim that this artifact exists. Do not insert it into the runnable POM.
 
-### 21.2. Lưu ý JDK 23+
+### 21.2. Note on JDK 23+
 
-Trong các JDK hiện đại, **default annotation processor discovery** được siết chặt; với JDK 23 trở lên không nên mặc định processors trên classpath sẽ được chạy tự động. Nên khai báo processor rõ ràng và theo hướng dẫn phiên bản Maven Compiler Plugin/JDK tương ứng.
+In modern JDKs, **default annotation processor discovery** has been tightened; on JDK 23 and later, do not assume processors on the classpath will execute automatically. Declare processors explicitly per your Maven Compiler Plugin/JDK documentation.
 
-Bài thực hành chính dùng **JDK 17** và **không cần annotation processor**, nên không có bước tạo source ngầm. Khi nâng JDK/plugin cho dự án thật, cần kiểm documented processor configuration thay vì bật discovery không kiểm soát.
+Our main hands-on lab uses **JDK 17** and **requires no annotation processor**, so no hidden source generation takes place. When upgrading JDK/plugins on real projects, review documented processor configuration rather than enabling uncontrolled discovery.
 
-## 22. Module system, javax/jakarta và JDK APIs đã thay đổi
+## 22. Module System, `javax`/`jakarta`, and Changed JDK APIs
 
-Không nên coi các lỗi sau là cùng loại “thiếu dependency Commons Lang”.
+Do not lump the following errors under “missing Commons Lang dependency”.
 
-### 22.1. `java.*` API thuộc JDK
+### 22.1. `java.*` APIs belong to the JDK
 
-Những class chuẩn như `java.util.List`, `java.time.LocalDate`, `java.io.InputStream` nằm trong Java SE modules. Không thêm Maven dependencies chỉ để dùng các API chuẩn này.
+Standard classes like `java.util.List`, `java.time.LocalDate`, and `java.io.InputStream` reside in Java SE modules. Never add Maven dependencies for these standard APIs.
 
-Nếu compiler không tìm thấy `java.util` hoặc báo vấn đề bootclasspath/system modules, kiểm JDK installation, compiler flags và module options — không tìm “java-util.jar”.
+If the compiler cannot find `java.util` or reports bootclasspath/system-module errors, inspect the JDK installation, compiler flags, and module options — do not search for “java-util.jar”.
 
-### 22.2. Java EE / javax chuyển sang Jakarta hoặc dependency bên ngoài JDK
+### 22.2. Java EE / `javax` moved to Jakarta or external dependencies
 
-Một số Java EE technologies từng được cung cấp với JDK cũ không còn nằm trong JDK 11+. Namespace Jakarta EE ở các bản mới cũng đổi từ `javax.*` sang `jakarta.*` cho nhiều APIs. Cần xác định **API generation**, dependency GAV, server/container, source imports và version framework phù hợp.
+Certain Java EE technologies once bundled in older JDKs are gone from JDK 11+. Newer Jakarta EE releases also changed namespaces from `javax.*` to `jakarta.*` for many APIs. Identify the right **API generation**, dependency GAV, server/container, source imports, and framework version.
 
-Ví dụ `javax.servlet.*` trong một dự án dùng API `jakarta.servlet.*` không chỉ là thiếu “jar servlet” chung chung; phải chọn đúng thế hệ và package. Đừng thêm cùng lúc các API container với scopes tùy tiện mà không đánh giá conflicts.
+For example, `javax.servlet.*` inside a project using `jakarta.servlet.*` APIs is not a generic missing “servlet jar”; select the right generation and package. Do not mix multiple container APIs with arbitrary scopes without evaluating conflicts.
 
 ### 22.3. Java Platform Module System (JPMS)
 
-Nếu `module-info.java` có mặt và compiler báo module không đọc được hoặc package không exported, hãy kiểm:
+If `module-info.java` exists and the compiler reports an unreadable module or unexported package, check:
 
-- `requires`/`exports` của module.
-- Dependency có module name/module path hợp lệ không?
-- Compiler Plugin dùng classpath hay module path trong cấu hình hiện tại?
-- `--release` và JDK modules có phù hợp không?
+- `requires`/`exports` in the module descriptor.
+- Does the dependency have a valid module name/module path?
+- Is Compiler Plugin using the classpath or module path in the current setup?
+- Do `--release` and JDK modules align?
 
-`--add-exports`/`--add-opens` có phạm vi chuyên biệt và có thể giảm encapsulation; **không phải cách sửa mặc định** cho một import thiếu thư viện. `--add-opens` chủ yếu liên quan runtime reflective access, không giải quyết mọi compiler error.
+`--add-exports`/`--add-opens` have specialized scope and weaken encapsulation; they are **not the default fix** for a missing library import. `--add-opens` mainly concerns runtime reflective access, not most compiler errors.
 
-## 23. Mismatch giữa IDE, terminal và CI
+## 23. Mismatch Between IDE, Terminal, and CI
 
-| Hạng mục | Terminal | IDE Maven Runner | CI |
+| Item | Terminal | IDE Maven Runner | CI |
 | --- | --- | --- | --- |
-| Maven | PATH hoặc Wrapper | Bundled/Wrapper/custom | Provisioned/Wrapper |
-| JDK chạy Maven | `JAVA_HOME`/launcher | Runner JRE | CI toolchain |
+| Maven | PATH or Wrapper | Bundled/Wrapper/custom | Provisioned/Wrapper |
+| JDK running Maven | `JAVA_HOME`/launcher | Runner JRE | CI toolchain |
 | Compiler JDK | Maven JDK/toolchains | Maven runner/toolchains | Toolchain/runner |
-| User settings | `~/.m2/settings.xml` hoặc `-s` | Settings file override | Secret-injected settings |
-| Profiles | `-P`, activation | Checkbox/runner config | CI flags/env |
+| User settings | `~/.m2/settings.xml` or `-s` | Settings file override | Secret-injected settings |
+| Profiles | `-P`, activation | Checkboxes/runner config | CI flags/env |
 | Local repository | `~/.m2/repository` | IDE override | CI workspace cache |
-| Test mechanism | Maven Surefire | Native JUnit hoặc Maven | Maven Surefire |
+| Test mechanism | Maven Surefire | Native JUnit or Maven | Maven Surefire |
 | POM/module | Root `pom.xml`/`-f` | Imported module | CI working directory |
 
-Để kiểm cùng lỗi, chạy **cùng Maven goal và flags** từ IDE Maven Runner/terminal/CI:
+To check the exact same failure, run **the same Maven goal and flags** from the IDE Maven Runner, terminal, and CI:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Nếu IDE native build thành công nhưng Maven fail, không coi hai cơ chế đó là cùng một kiểm thử. Kiểm Maven home, JDK for importer/runner, settings.xml, active profile và Reload Maven Project trước khi xóa caches.
+If an IDE native build succeeds while Maven fails, do not treat those two mechanisms as the same test. Check Maven home, importer/runner JDK, `settings.xml`, active profiles, and Reload Maven Project before wiping caches.
 
-### 23.1. PATH/JAVA_HOME trên Windows
+### 23.1. PATH/`JAVA_HOME` on Windows
 
 PowerShell:
 
@@ -1060,9 +1060,9 @@ Get-Command mvn
 mvn -version
 ```
 
-Đường dẫn `java` trên PATH có thể khác `JAVA_HOME`. Nếu có nhiều JDK, hãy đặt **JDK đã được duyệt** cho Maven Runner/shell và đóng mở IDE process phù hợp để environment mới được nhận.
+`java` on PATH may differ from `JAVA_HOME`. If multiple JDKs are installed, configure the **approved JDK** for Maven Runner/shell and restart the IDE process appropriately so the updated environment takes effect.
 
-### 23.2. PATH/JAVA_HOME trên Unix
+### 23.2. PATH/`JAVA_HOME` on Unix
 
 ```bash
 printf '%s\n' "$JAVA_HOME"
@@ -1072,136 +1072,136 @@ command -v mvn
 mvn -version
 ```
 
-Nếu Maven Wrapper tồn tại, kiểm thêm `./mvnw -version`. Dùng `javac -version` để đối chiếu compiler trên PATH, nhưng nhớ rằng Maven Toolchains có thể chọn compiler JDK **khác**.
+If Maven Wrapper exists, also check `./mvnw -version`. Use `javac -version` to inspect the compiler on PATH, keeping in mind Maven Toolchains may pick a **different** compiler JDK.
 
-## 24. Một quy trình chẩn đoán có thể áp dụng ngay
+## 24. Practical Diagnostic Workflow You Can Apply Immediately
 
-**Bước 1 — chép lỗi thật:** ghi module, phase, tên file `.java`, dòng/column và thông điệp đầu tiên. Đừng chỉ chép dòng `BUILD FAILURE`.
+**Step 1 — copy the actual error:** record module, phase, `.java` filename, line/column, and the first message. Never copy only `BUILD FAILURE`.
 
-**Bước 2 — phân loại:** resolver lỗi? Compiler báo thiếu package? `release` không hỗ trợ? Test source import thiếu? Runtime linkage?
+**Step 2 — classify:** resolver error? Compiler missing package? Unsupported `release`? Missing test-source import? Runtime linkage?
 
-**Bước 3 — khoanh module:** nếu Maven Reactor, nhìn Reactor Summary và dùng `-pl/-am` đúng khi cần, không tự đổi toàn bộ parent POM.
+**Step 3 — isolate the module:** in a Maven Reactor, inspect the Reactor Summary and use `-pl/-am` appropriately instead of rewriting the whole parent POM.
 
-**Bước 4 — kiểm JDK và Maven:** `mvn -version`, `java -version`, `javac -version`, Toolchains/IDE Runner.
+**Step 4 — check JDK and Maven:** `mvn -version`, `java -version`, `javac -version`, Toolchains/IDE Runner.
 
-**Bước 5 — xem model và dependencies:** `help:effective-pom`, `help:active-profiles`, `dependency:tree` của **đúng module**.
+**Step 5 — inspect model and dependencies:** `help:effective-pom`, `help:active-profiles`, `dependency:tree` of the **exact module**.
 
-**Bước 6 — kiểm source:** package/import/case sensitivity, API version, src/main/java và src/test/java, generated source/annotation processing.
+**Step 6 — check source:** package/import/case sensitivity, API version, `src/main/java` vs. `src/test/java`, generated sources/annotation processing.
 
-**Bước 7 — sửa ít nhất:** đúng dependency GAV/scope, đúng Java release/JDK hoặc toolchain, đúng package/method; đừng trộn thêm “sửa” khác không liên quan.
+**Step 7 — make the minimal fix:** right dependency GAV/scope, right Java release/JDK or toolchain, right package/method; avoid mixing unrelated edits.
 
-**Bước 8 — chạy lại:**
+**Step 8 — rerun:**
 
 ```bash
 mvn -B -ntp clean compile
 mvn -B -ntp clean verify
 ```
 
-Lệnh thứ nhất chỉ xác nhận main compile; lệnh thứ hai mới xác nhận test compile, Surefire tests và packaging theo lifecycle project.
+The first command verifies main compile only; the second verifies test compile, Surefire tests, and packaging per project lifecycle.
 
-**Bước 9 — xác minh:** `TEST-*.xml` mới, version dependencies, class/resource có trong JAR; kiểm IDE và CI với cùng parameters.
+**Step 9 — verify:** fresh `TEST-*.xml`, dependency versions, classes/resources inside the JAR; check IDE and CI with identical parameters.
 
-**Bước 10 — ghi nguyên nhân:** ví dụ “`commons-lang3` từng ở test scope trong module `app`; đã đổi compile scope và `clean verify` chạy 4 tests thành công”. Ghi evidence cụ thể, không dùng “Maven lỗi bí ẩn”.
+**Step 10 — document root cause:** e.g. “`commons-lang3` was in test scope in module `app`; changed to compile scope and `clean verify` passed 4 tests.” Record concrete evidence rather than “mysterious Maven error”.
 
-## 25. Negative tests có kiểm soát cho dự án mẫu
+## 25. Controlled Negative Tests on the Sample Project
 
-Không thực hiện trên release branch đang dùng. Với một **bản copy riêng** của project, lần lượt thử từng tình huống và khôi phục POM nguồn sau mỗi thử nghiệm.
+Never run these on an active release branch. On an **isolated copy** of the project, test each scenario in turn and restore the original POM afterward.
 
-### 25.1. Bỏ Commons Lang khỏi `<dependencies>`
+### 25.1. Remove Commons Lang from `<dependencies>`
 
-Giữ import trong `LabelService.java`; chạy:
+Keep the import in `LabelService.java`; run:
 
 ```bash
 mvn -B -ntp clean compile
 ```
 
-Kỳ vọng compiler báo thiếu `org.apache.commons.lang3` hoặc không resolve `StringUtils`. Đây là lỗi **classpath**.
+Expect the compiler to report missing `org.apache.commons.lang3` or unresolved `StringUtils`. This is a **classpath** error.
 
-### 25.2. Đổi Commons Lang sang test scope
+### 25.2. Switch Commons Lang to test scope
 
-Giữ dependency nhưng thêm `<scope>test</scope>`; chạy `clean compile`. Kỳ vọng main compile fail vì class không có ở compile classpath. Khôi phục scope compile trước khi chạy lại.
+Keep the dependency, add `<scope>test</scope>`, and run `clean compile`. Expect main compile to fail because the class is absent from the compile classpath. Restore compile scope before rerunning.
 
-### 25.3. Bỏ JUnit test dependency
+### 25.3. Remove JUnit test dependency
 
-Giữ main Commons Lang đúng; bỏ JUnit test dependency, chạy:
+Keep main Commons Lang intact; remove the JUnit test dependency and run:
 
 ```bash
 mvn -B -ntp clean test
 ```
 
-Kỳ vọng `compile` main pass nhưng `testCompile` fail ở import `org.junit.jupiter.api`. Đây là **test compile classpath** lỗi, không phải lỗi JDK 17.
+Expect main `compile` to pass while `testCompile` fails on `org.junit.jupiter.api`. This is a **test compile classpath** error, not a JDK 17 error.
 
-### 25.4. Ép Java release 11
+### 25.4. Force Java release 11
 
-Trên JDK 17 hỗ trợ release 11, dùng bản sao:
+On JDK 17 (which supports release 11), using a copy:
 
 ```bash
 mvn -B -ntp -Dmaven.compiler.release=11 clean compile
 ```
 
-Kỳ vọng báo Java `record` không hợp lệ ở language level 11. Đây là **source/release compatibility**. Khôi phục 17 và build lại.
+Expect an error that Java `record` is invalid at language level 11. This is **source/release compatibility**. Restore 17 and rebuild.
 
-### 25.5. Chọn JDK 11 để build source Java 17
+### 25.5. Pick JDK 11 to build Java 17 source
 
-Trong một CI job/terminal **được cấu hình riêng với JDK 11**, lệnh `mvn -version` sẽ cho thấy JVM Java 11. Khi POM yêu cầu release 17, lỗi có thể là `release version 17 not supported`. Không đổi biến môi trường trên máy người khác hoặc cài JDK không được duyệt chỉ để thử lỗi.
+In a separately configured JDK 11 CI job/terminal, `mvn -version` shows a Java 11 JVM. When the POM requests release 17, the error may be `release version 17 not supported`. Do not alter environment variables on shared machines or install unapproved JDKs just to trigger the error.
 
-### 25.6. Thêm artifact không tồn tại
+### 25.6. Add a non-existent artifact
 
-Trong một bản sao, khai báo dependency với GAV giả như `org.example.invalid:not-existing-library:9.9.9`. Maven có thể fail ở dependency resolution, không phải `package ... does not exist`. Khôi phục POM gốc sau thử nghiệm.
+In a copy, declare a dependency with synthetic GAV such as `org.example.invalid:not-existing-library:9.9.9`. Maven fails at dependency resolution, not `package ... does not exist`. Restore the original POM afterward.
 
-### 25.7. Xóa import nhưng vẫn gọi StringUtils
+### 25.7. Delete the import while still calling `StringUtils`
 
-Nếu chỉ xóa `import org.apache.commons.lang3.StringUtils;` trong Java source mà vẫn dùng tên ngắn `StringUtils`, compiler sẽ báo `cannot find symbol` ngay cả khi dependency vẫn đúng. Đây là lỗi source/import, không phải thiếu JAR.
+If you delete only `import org.apache.commons.lang3.StringUtils;` in the Java source while keeping the short name `StringUtils`, the compiler reports `cannot find symbol` even though the dependency is still right. This is a source/import error, not a missing JAR.
 
-**Mỗi bài thử chỉ thay một biến** và sau đó khôi phục baseline để có thể quy nguyên nhân.
+**Change only one variable per experiment** and restore the baseline afterward so causes can be attributed cleanly.
 
-## 26. Vì sao không nên dùng “giải pháp nhanh” sai
+## 26. Why Bad “Quick Fixes” Should Be Avoided
 
-| Cách làm thường gặp | Vấn đề | Cách đúng |
+| Common shortcut | Problem | Right approach |
 | --- | --- | --- |
-| Copy JAR thủ công vào `src/main/java` | Không biến nó thành Maven dependency hợp lệ | Khai báo GAV/scope trong POM |
-| Dùng `systemPath` tới ổ đĩa cá nhân | Không portable, phá CI và metadata transitive | Repository Maven hợp lệ |
-| Bỏ JUnit bằng `maven.test.skip` | Che lỗi testCompile, không QA được | Sửa test dependency |
-| Tắt compiler check | Che lỗi source/release | Chọn JDK/release phù hợp |
-| Hạ target để build pass | Có thể phá API/bytecode contract | Giữ compatibility requirement |
-| Thêm vô số repository URLs | Mở rủi ro supply-chain/nguồn không tin cậy | Kiểm mirror/settings có quyền |
-| Xóa toàn bộ `.m2/repository` | Làm chậm/hỏng dự án khác, mất installed artifacts | Khoanh tọa độ/cache cụ thể khi có bằng chứng |
-| Nâng mọi dependency lên latest | Dễ tạo API break và security uncertainty | Chọn version theo compatibility tests |
-| Trộn JUnit 4/JUnit 5 imports | Class/test provider không nhất quán | Dùng API/provider đúng thế hệ |
-| Chỉ chạy IDE native test | Có thể không chạy Maven lifecycle | Xác minh bằng Maven verify |
-| Đổi `JAVA_HOME` nhưng không restart IDE | Runner vẫn dùng JDK cũ | Xác nhận Maven Runner JRE thực |
-| Đổi `source`/`target` tùy tiện | Không kiểm API availability như release | Dùng `maven.compiler.release` phù hợp |
-| Sửa `module-info.java` bằng `--add-opens` bừa | Không giải quyết classpath thiếu, giảm encapsulation | Chẩn đoán module requires/exports |
-| Khai báo plugin trong dependencies | Sai loại artifact/classpath | Đặt plugin dưới `<build><plugins>` |
-| Bỏ parent/BOM khi resolve lỗi | Có thể làm mất toàn bộ version management | Sửa repository/parent publication |
+| Manually copy JARs into `src/main/java` | Does not make it a valid Maven dependency | Declare GAV/scope in the POM |
+| Use `systemPath` to a personal drive | Not portable; breaks CI and transitive metadata | Valid Maven repository |
+| Skip JUnit via `maven.test.skip` | Hides `testCompile` errors; no QA | Fix test dependency |
+| Disable compiler checks | Hides source/release issues | Select appropriate JDK/release |
+| Lower target to pass the build | Can break API/bytecode contracts | Keep compatibility requirements |
+| Add countless repository URLs | Introduces supply-chain risk/untrusted sources | Check authorized mirrors/settings |
+| Wipe all of `.m2/repository` | Slows/breaks other projects, loses installed artifacts | Target specific coordinates/cache with evidence |
+| Bump all dependencies to latest | Risks API breaks and security uncertainty | Choose versions via compatibility tests |
+| Mix JUnit 4/JUnit 5 imports | Inconsistent class/test providers | Use matching generation APIs/providers |
+| Run only IDE native tests | May skip Maven lifecycle checks | Verify via Maven verify |
+| Change `JAVA_HOME` without restarting IDE | Runner keeps using old JDK | Confirm actual Maven Runner JRE |
+| Tweak `source`/`target` arbitrarily | Does not verify API availability like `release` | Use appropriate `maven.compiler.release` |
+| Hack `module-info.java` with `--add-opens` | Doesn't fix missing classpath; weakens encapsulation | Diagnose module requires/exports |
+| Declare plugins in dependencies | Wrong artifact/classpath type | Put plugins under `<build><plugins>` |
+| Drop parent/BOM on resolution errors | Loses all version management | Fix repository/parent publication |
 
-## 27. Checklist trước khi chốt đã sửa lỗi
+## 27. Checklist Before Signing Off on a Fix
 
-- [ ] Đã xác định chính xác module, phase/goal và thông báo lỗi gốc?
-- [ ] Đã phân biệt resolver failure với Java compiler diagnostics?
-- [ ] Maven binary/JDK từ `mvn -version` được ghi nhận?
-- [ ] JDK compiler/Toolchains/IDE runner được xác nhận khi có override?
-- [ ] `maven.compiler.release` phù hợp với Java features và target runtime?
-- [ ] `src/main/java` dùng đúng compile/provided dependencies?
-- [ ] `src/test/java` có JUnit/Mockito dependencies ở test scope phù hợp?
-- [ ] Dependencies dùng trực tiếp đã được khai báo trực tiếp, không dựa ngẫu nhiên vào transitive?
-- [ ] Parent/BOM/dependencyManagement và active profiles đã được đối chiếu?
-- [ ] `dependency:tree` hiển thị đúng artifact version/scope và không bị exclusion ngoài ý muốn?
-- [ ] POM plugin configurations không lẫn project dependencies?
-- [ ] Source package/import/case sensitivity/Java API versions đúng?
-- [ ] Source roots và module dependencies đúng trong Maven, không chỉ trong IDE?
-- [ ] Nếu cần generated source, annotation processor thực sự chạy trên compiler/JDK hiện dùng?
-- [ ] Không sửa bằng cách tắt test, thêm systemPath hay xóa toàn bộ cache?
-- [ ] `mvn -B -ntp clean compile` thành công?
-- [ ] `mvn -B -ntp clean verify` chạy đủ **4 JUnit tests** của demo và package thành công?
-- [ ] Có Surefire `TEST-dev.diagnose.LabelServiceTest.xml` mới, failures/errors/skipped bằng 0?
-- [ ] Runtime smoke `App` in đúng `MAVEN OK | SKU TEA = 2500 cents`?
-- [ ] IDE Maven Runner, terminal và CI có cùng JDK/Maven/settings/profile theo build policy?
-- [ ] Đã ghi nguyên nhân và cách sửa trong báo cáo kỹ thuật, không chỉ chụp dòng BUILD SUCCESS?
+- [ ] Identified the exact module, phase/goal, and root error message?
+- [ ] Distinguished resolver failures from Java compiler diagnostics?
+- [ ] Recorded Maven binary/JDK from `mvn -version`?
+- [ ] Verified compiler JDK/Toolchains/IDE runner if overridden?
+- [ ] Does `maven.compiler.release` match Java features and runtime target?
+- [ ] Does `src/main/java` use proper compile/provided dependencies?
+- [ ] Does `src/test/java` have JUnit/Mockito dependencies in test scope?
+- [ ] Are directly used dependencies declared directly rather than relying accidentally on transitives?
+- [ ] Checked parent/BOM/dependencyManagement and active profiles?
+- [ ] Does `dependency:tree` show the right artifact version/scope without unintended exclusions?
+- [ ] Are POM plugin configurations free of project dependency mix-ups?
+- [ ] Are source packages/imports/case sensitivity/Java API versions right?
+- [ ] Are source roots and module dependencies valid in Maven, not just in the IDE?
+- [ ] If generated sources are needed, does the annotation processor actually run on the current compiler/JDK?
+- [ ] Avoided fixing by skipping tests, adding `systemPath`, or wiping all caches?
+- [ ] Does `mvn -B -ntp clean compile` succeed?
+- [ ] Does `mvn -B -ntp clean verify` run all **4 JUnit tests** of the demo and package cleanly?
+- [ ] Is there a fresh Surefire `TEST-dev.diagnose.LabelServiceTest.xml` with 0 failures/errors/skipped?
+- [ ] Does smoke-running `App` print `MAVEN OK | SKU TEA = 2500 cents`?
+- [ ] Do IDE Maven Runner, terminal, and CI match JDK/Maven/settings/profiles per build policy?
+- [ ] Documented root cause and fix in the engineering report, not just a screenshot of `BUILD SUCCESS`?
 
-**Kết luận:** khi Maven báo lỗi biên dịch, hãy **xác định lỗi thuộc dependency resolution, main/test compile classpath, source/API hay JDK/`--release`** trước. Cần `mvn -version`, Compiler Plugin release, dependency scopes, `dependency:tree`, effective POM và đúng module/source root. Với Java 17, dùng JDK compiler đủ mới hoặc Maven Toolchains phù hợp; với thư viện ngoài, khai báo đúng GAV/scope ở nơi dùng thật. Sau khi sửa, chỉ kết luận hoàn tất khi `clean verify` và bài kiểm thử/chạy thử của ứng dụng đã đạt trên môi trường mục tiêu.
+**Conclusion:** when Maven reports a compilation failure, first **determine whether the issue is dependency resolution, main/test compile classpath, source/API, or JDK/`--release`**. Inspect `mvn -version`, Compiler Plugin release, dependency scopes, `dependency:tree`, effective POM, and the exact module/source root. For Java 17, use a sufficiently recent JDK compiler or matching Maven Toolchains; for external libraries, declare the exact GAV/scope where actually used. After fixing, only conclude once `clean verify` and application tests/smoke runs pass in the target environment.
 
-### Tài liệu chính thức để kiểm chứng
+### Official Documentation for Verification
 
 - [Apache Maven Compiler Plugin — Setting the --release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html)
 - [Apache Maven Compiler Plugin — Setting source and target](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-source-and-target.html)

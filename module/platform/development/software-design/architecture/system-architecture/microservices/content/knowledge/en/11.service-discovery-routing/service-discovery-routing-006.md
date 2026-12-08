@@ -1,99 +1,99 @@
-# Định tuyến theo phiên bản, khu vực hoặc nhóm người dùng
+# Routing by Version, Region, or User Cohort
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong một hệ thống microservices, tên dịch vụ không nhất thiết trỏ đến đúng một tiến trình hoặc một cụm triển khai. Cùng một API có thể đang chạy nhiều phiên bản, ở nhiều khu vực địa lý, dành cho những tập người dùng khác nhau. **Định tuyến có điều kiện** (*conditional routing*) quyết định request sẽ được gửi đến backend nào dựa trên thông tin được phép sử dụng và chính sách hệ thống.
+In a microservices system, a service name does not necessarily point to a single process or a single deployment cluster. The same API may run across multiple versions, multiple geographic regions, serving different user segments. **Conditional routing** decides which backend receives a request based on permitted information and system policies.
 
-Ba câu hỏi thường gặp:
+Three common questions:
 
-1. **Theo phiên bản:** Client cũ có tiếp tục dùng hợp đồng v1 trong khi client mới chuyển sang v2 được không?
-2. **Theo khu vực:** Người dùng ở Việt Nam nên đi tới cụm châu Á, nhưng dữ liệu nào bị ràng buộc phải lưu ở khu vực khác?
-3. **Theo nhóm người dùng:** Chỉ một nhóm nội bộ hoặc 5% người dùng đủ điều kiện có thể thử triển khai mới trước khi mở rộng được không?
+1. **By version:** Can legacy clients keep using the v1 contract while newer clients move to v2?
+2. **By region:** Should users in Vietnam route to the Asia cluster, while certain data is constrained to remain in another region?
+3. **By user cohort:** Can only an internal group or 5% of eligible users try a new deployment before wider rollout?
 
-Ví dụ:
+Example:
 
 ~~~text
-                     +--------------------------+
-Client request ----> | API Gateway / Edge Router |
-                     | xác thực và xét chính sách|
-                     +-------------+------------+
-                                   |
-                   +---------------+------------------+
-                   |               |                  |
-              /api/v1         /api/v2            Theo cohort
-                   |               |                  |
-             orders-v1        orders-v2        stable / canary
+                     +-------------------------------+
+Client request ----> | API Gateway / Edge Router     |
+                     | authenticates & checks policy |
+                     +---------------+---------------+
+                                     |
+                   +-----------------+------------------+
+                   |                 |                  |
+              /api/v1           /api/v2            By cohort
+                   |                 |                  |
+             orders-v1         orders-v2        stable / canary
                    |
-            Theo vùng hợp lệ
+            By allowed region
               |            |
           ap-southeast     europe
 ~~~
 
-Sơ đồ chỉ biểu diễn các **chiều lựa chọn**. Trong thực tế, không nên áp lần lượt ba bộ quy tắc độc lập mà không xác định thứ tự ưu tiên và phạm vi áp dụng. Một request cần có **quyết định định tuyến cuối cùng duy nhất**, có thể giải thích và kiểm chứng được.
+This diagram shows only **selection dimensions**. In practice, do not apply three independent rule sets sequentially without defining precedence and scope. Each request needs **a single final routing decision** that is explainable and verifiable.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Hiểu mối quan hệ giữa service discovery, load balancing và định tuyến theo quy tắc.
-- Thiết kế định tuyến theo API version, khu vực, nhóm người dùng và tỷ lệ rollout.
-- Phân biệt chính sách nghiệp vụ, định tuyến và feature flag.
-- Bảo đảm tính ổn định của phiên/cohort, quyền truy cập và dữ liệu.
-- Xây dựng phương án canary, rollback và chuyển tiếp khu vực không làm hỏng giao dịch.
-- Đo đạc kết quả bằng chỉ số chất lượng, không chỉ số phần trăm traffic.
+- Understand the relationship among service discovery, load balancing, and rule-based routing.
+- Design routing by API version, region, user cohort, and rollout percentage.
+- Distinguish business policies, routing, and feature flags.
+- Preserve session/cohort stability, access permissions, and data integrity.
+- Build canary, rollback, and regional transition plans without corrupting transactions.
+- Measure results with quality metrics rather than traffic percentages alone.
 
-## 2. Ba lớp: khám phá dịch vụ, chọn tuyến và cân bằng tải
+## 2. Three Layers: Service Discovery, Route Selection, and Load Balancing
 
-Định tuyến không đồng nghĩa với service discovery.
+Routing is not synonymous with service discovery.
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question Answered | Example |
 |---|---|---|
-| **Service discovery** | Backend nào đang tồn tại, có địa chỉ và trạng thái gì? | Tìm các endpoint hiện còn phục vụ của order-service |
-| **Routing policy** | Request thuộc phiên bản/vùng/cohort nào? | Client API v2, tenant thuộc EU, cohort canary |
-| **Load balancing** | Trong nhóm backend đã chọn, gửi tới instance nào? | Chọn một instance khỏe theo thuật toán balancing |
+| **Service discovery** | Which backends exist, with what addresses and statuses? | Find currently serving endpoints of `order-service` |
+| **Routing policy** | Which version/region/cohort does the request belong to? | API v2 client, EU tenant, canary cohort |
+| **Load balancing** | Within the chosen backend group, which instance gets the request? | Pick a healthy instance via balancing algorithm |
 
-Một đường đi điển hình:
+A typical path:
 
 ~~~text
 Request
    |
    v
-Xác thực / trích xuất context đáng tin
+Authenticate / extract trusted context
    |
    v
-Áp quy tắc routing: version + residency + cohort
+Apply routing rules: version + residency + cohort
    |
    v
-Chọn logical backend pool
+Select logical backend pool
    |
    v
-Service discovery: danh sách instance còn phục vụ
+Service discovery: list of serving instances
    |
    v
-Load balancing + health check
+Load balancing + health checks
    |
    v
 Backend instance
 ~~~
 
-Ví dụ, chọn backend pool **orders-v2-eu-canary** không có nghĩa phải chỉ định một IP cố định. Router vẫn cần discovery và load balancing để tìm instance thích hợp, tránh instance không khỏe.
+For example, choosing the backend pool **orders-v2-eu-canary** does not mean pinning a fixed IP. The router still relies on discovery and load balancing to pick an eligible instance and avoid unhealthy ones.
 
-**Nguyên tắc phân quyền:** client không nên tự sửa header nội bộ để vượt qua quy tắc authorization, residency hoặc canary. Hãy phân biệt **đầu vào do client yêu cầu** và **quyết định có thẩm quyền của hệ thống**.
+**Authorization principle:** clients must never forge internal headers to bypass authorization, residency, or canary rules. Distinguish **client-requested inputs** from **authoritative system decisions**.
 
-## 3. Mô hình dữ liệu cho một quyết định định tuyến
+## 3. Data Model for a Routing Decision
 
-Để tránh các quy tắc mơ hồ, định nghĩa rõ đầu vào và kết quả.
+To avoid ambiguous rules, explicitly define inputs and outputs.
 
-**Đầu vào** có thể bao gồm:
+**Inputs** may include:
 
-- Operation: phương thức HTTP, path, service/API được gọi.
-- API version được hỗ trợ hoặc đề nghị.
-- Danh tính caller đã được xác thực và quyền sử dụng API.
-- Tenant/account và vùng lưu trú dữ liệu do hệ thống quản lý.
-- Khu vực phục vụ ưu tiên, latency và sức khỏe backend.
-- Cohort/experiment assignment đã được tính bằng thuật toán ổn định.
-- Feature flag, trạng thái rollout và chính sách vận hành hiện hành.
-- Request ID, trace ID để ghi nhận quyết định.
+- Operation: HTTP method, path, target service/API.
+- Supported or requested API version.
+- Authenticated caller identity and API permissions.
+- System-managed tenant/account and data residency region.
+- Preferred serving region, latency, and backend health.
+- Cohort/experiment assignment computed via a stable algorithm.
+- Feature flags, rollout state, and active operational policies.
+- Request ID and trace ID for auditing the decision.
 
-**Đầu ra** nên là một quyết định tường minh, ví dụ:
+**Output** should be an explicit decision, for example:
 
 ~~~json
 {
@@ -105,83 +105,83 @@ Ví dụ, chọn backend pool **orders-v2-eu-canary** không có nghĩa phải c
 }
 ~~~
 
-Đây là bản ghi minh họa dành cho logging/tracing nội bộ, không phải thông tin phải trả ra cho client. Một quyết định có thể chứa cả lý do lựa chọn và đường xử lý fallback, nhưng không nên log thông tin nhạy cảm ở dạng nguyên văn.
+This is an illustrative record for internal logging/tracing, not data to expose to clients. A decision may also record selection reasons and fallback paths, without logging sensitive values in plaintext.
 
-Dữ liệu có tính an toàn cao như **tenant home region** nên đến từ nguồn chính sách tin cậy. Vị trí IP là tín hiệu tiện lợi cho latency, **không phải bằng chứng đáng tin về vùng được phép lưu dữ liệu hoặc quốc tịch người dùng**.
+High-assurance fields such as **tenant home region** must come from a trusted policy source. IP geolocation is a convenient hint for latency, **not reliable proof of allowed data residency or user nationality**.
 
-## 4. Định tuyến theo phiên bản API
+## 4. Routing by API Version
 
-### 4.1. Khi nào cần nhiều phiên bản?
+### 4.1. When are multiple versions needed?
 
-Định tuyến phiên bản hữu ích khi:
+Version routing is helpful when:
 
-- Một client cũ chưa thể nâng cấp ngay.
-- Thay đổi contract có khả năng phá vỡ tương thích: đổi kiểu field, bỏ trường bắt buộc, đổi ý nghĩa endpoint.
-- Hai implementation cần chạy song song trong thời gian chuyển đổi.
-- Cần thử v2 với một tập client đủ điều kiện trước khi ngừng v1.
+- Older clients cannot upgrade immediately.
+- Contract changes break compatibility: changing field types, removing required fields, changing endpoint semantics.
+- Two implementations must run in parallel during a migration period.
+- Testing v2 with an eligible subset of clients before retiring v1.
 
-Phải tách ba khái niệm:
+Separate three concepts:
 
-1. **API contract version:** ý nghĩa dữ liệu, hành vi, lỗi mà client được phép sử dụng.
-2. **Application release version:** phiên bản binary/container như 2.4.7.
-3. **Experiment/canary revision:** một phần traffic dùng binary mới nhưng vẫn phục vụ cùng hợp đồng API.
+1. **API contract version:** data semantics, behavior, and errors clients are permitted to rely on.
+2. **Application release version:** binary/container version such as `2.4.7`.
+3. **Experiment/canary revision:** a slice of traffic hitting a new binary that still serves the same API contract.
 
-Không nên dùng một giá trị **v2** cho cả ba mà không nêu rõ. Một canary release của API v1 vẫn phải giữ hợp đồng v1, bất kể code mới mang version triển khai là gì.
+Never overload a single value **v2** for all three without clarifying. A canary release of API v1 must still uphold the v1 contract regardless of the new code's deployment version.
 
-### 4.2. Các cách biểu diễn phiên bản
+### 4.2. Ways to represent version
 
-**Version trong đường dẫn:**
+**Version in path:**
 
 ~~~http
 GET /api/v1/orders/123
 GET /api/v2/orders/123
 ~~~
 
-Ưu điểm: dễ quan sát và định tuyến; có thể cache/bảo vệ theo path. Nhược điểm: version trở thành phần của URL, cần quản lý nhiều đường dẫn.
+Pros: easy to observe and route; cacheable/protectable by path. Cons: version becomes part of the URL, requiring management of multiple paths.
 
-**Version qua header:**
+**Version via header:**
 
 ~~~http
 GET /api/orders/123
 Accept: application/vnd.example.orders.v2+json
 ~~~
 
-Hoặc một header nội bộ được công bố:
+Or a published internal header:
 
 ~~~http
 X-Api-Version: 2
 ~~~
 
-Version trong header có thể giữ URL ổn định, nhưng phải quy định content negotiation, cache key và hành vi khi header thiếu/không hỗ trợ. **X-Api-Version** là ví dụ tên header theo hợp đồng, không phải chuẩn HTTP bắt buộc của mọi gateway.
+Header versioning keeps URLs stable, yet requires specifying content negotiation, cache keys, and behavior when the header is missing/unsupported. **X-Api-Version** is an example contract header name, not a mandatory HTTP standard across all gateways.
 
-**Version qua host:**
+**Version via host:**
 
 ~~~text
 v1.api.example.com
 v2.api.example.com
 ~~~
 
-Dễ tách hạ tầng nhưng làm tăng cấu hình DNS/TLS/cert và có thể gây phân mảnh endpoint.
+Easy to separate infrastructure, yet complicates DNS/TLS/certificate configs and can fragment endpoints.
 
-Không có cách nào luôn tốt nhất. Với API public, cần có thông báo deprecation, kế hoạch migration và client compatibility. Với RPC nội bộ, có thể dựa trên schema evolution mà không cần URL versioning cho mọi bản triển khai.
+No single approach is always best. Public APIs require deprecation notices, migration plans, and client compatibility. Internal RPCs can often rely on schema evolution without URL versioning for every deployment.
 
-### 4.3. Chọn version trước, chọn release sau
+### 4.3. Pick version first, release second
 
-Một quy tắc đúng về nguyên tắc:
+A sound rule in principle:
 
 ~~~text
-Client gọi hợp đồng /api/v1
+Client calls contract /api/v1
      |
-Chỉ lựa chọn backend tương thích API v1
+Select only backends compatible with API v1
      |
-Trong nhóm tương thích v1:
-    95% -> release ổn định
-     5% -> release canary
+Within the v1-compatible group:
+    95% -> stable release
+     5% -> canary release
 ~~~
 
-Không gửi ngẫu nhiên 5% request v1 sang implementation **chỉ hiểu v2** nếu contract đã breaking. Canary chỉ an toàn khi các backend trong pool phục vụ **cùng hợp đồng được client yêu cầu** hoặc có adapter chuyển đổi được xác minh.
+Do not randomly send 5% of v1 requests to an implementation **that only understands v2** if the contract has breaking changes. Canarying is only safe when backends in the pool serve **the same contract requested by the client** or have a verified translation adapter.
 
-### 4.4. Ví dụ định tuyến version
+### 4.4. Version routing example
 
 ~~~text
 if request.path starts with "/api/v1/":
@@ -192,149 +192,149 @@ else:
     return 404 or contract-defined version error
 ~~~
 
-Cần trả lỗi rõ khi version không được hỗ trợ. Không nên âm thầm chuyển client v1 sang v2 nếu ngữ nghĩa không tương thích.
+Return a clear error when a version is unsupported. Do not silently forward a v1 client to v2 if semantics differ.
 
-## 5. Định tuyến theo khu vực
+## 5. Routing by Region
 
-### 5.1. Mục đích
+### 5.1. Purpose
 
-Có nhiều lý do để gửi request tới vùng khác nhau:
+There are several reasons to route requests to different regions:
 
-- Giảm latency bằng cách phục vụ từ hạ tầng gần người dùng.
-- Phân chia tải giữa các region.
-- Đáp ứng chính sách **data residency** hoặc chủ quyền dữ liệu.
-- Hạn chế ảnh hưởng sự cố khu vực.
-- Đáp ứng kiến trúc active-active, active-passive hoặc disaster recovery.
+- Reduce latency by serving from infrastructure close to users.
+- Distribute load across regions.
+- Satisfy **data residency** or data sovereignty policies.
+- Limit blast radius of regional outages.
+- Support active-active, active-passive, or disaster recovery architectures.
 
-Tuy nhiên, **nơi nhận request không nhất thiết là nơi dữ liệu được lưu hoặc xử lý cuối cùng**. Nếu gateway ở Singapore chuyển yêu cầu tới database tại châu Âu, latency, quyền dữ liệu và failover phải được xem xét theo đường đi thật.
+However, **where a request is received is not necessarily where data is stored or finally processed**. If a gateway in Singapore forwards requests to a database in Europe, latency, data permissions, and failover must be evaluated along the actual path.
 
-### 5.2. Ba loại khu vực không được đánh đồng
+### 5.2. Three regional concepts not to conflate
 
-| Thuộc tính | Ý nghĩa | Có thể dùng làm quyết định nào? |
+| Attribute | Meaning | Which decision can it inform? |
 |---|---|---|
-| **Client location** | Vị trí mạng được suy đoán từ IP/GPS do client cung cấp | Gợi ý endpoint gần, tối ưu latency |
-| **Home region của tenant/data** | Vùng được hệ thống quản lý và phê duyệt cho dữ liệu | Xác định nơi có quyền đọc/ghi nguồn dữ liệu |
-| **Runtime healthy region** | Vùng đang hoạt động đủ khỏe và có năng lực | Chọn region đáp ứng policy, với fallback hợp lệ |
+| **Client location** | Network location inferred from IP/GPS supplied by client | Hinting nearby endpoint to optimize latency |
+| **Tenant/data home region** | System-managed, approved region for the data | Determining where read/write access to authoritative data is allowed |
+| **Runtime healthy region** | Region currently healthy with available capacity | Choosing a compliant region with valid fallback |
 
-Một tenant có home region **EU** có thể đăng nhập từ Việt Nam. Routing chỉ theo GeoIP sang châu Á có thể vi phạm chính sách dữ liệu nếu truy cập hoặc sao lưu dữ liệu trái phép. Ngược lại, một hệ thống chỉ phục vụ nội dung công khai từ CDN có thể chọn vùng gần người dùng mà không liên quan tới residency cá nhân.
+A tenant whose home region is **EU** may log in from Vietnam. Routing solely by GeoIP to Asia could violate data policies if data is accessed or replicated improperly. Conversely, a system serving only public CDN content can pick the nearest region with no personal data residency concern.
 
-### 5.3. Ví dụ chính sách vùng
+### 5.3. Regional policy example
 
 ~~~text
-1. Xác thực request -> tenantId
-2. Đọc tenant.homeRegion từ hệ thống đáng tin
-3. Xác định danh sách vùng được phép xử lý dữ liệu
-4. Xem health, capacity, latency của các vùng hợp lệ
-5. Chọn vùng phục vụ được phép và có khả năng đáp ứng
-6. Nếu không có vùng hợp lệ:
-      fail closed / trả lỗi có kiểm soát
-      không chuyển bừa sang vùng không được phép
+1. Authenticate request -> tenantId
+2. Read tenant.homeRegion from trusted source
+3. Determine list of allowed regions for processing data
+4. Inspect health, capacity, latency of allowed regions
+5. Pick an allowed serving region capable of responding
+6. If no allowed region is available:
+      fail closed / return controlled error
+      do not blindly spill over to an unapproved region
 ~~~
 
-Bước 2 cần tránh tải nặng hoặc gây phụ thuộc vòng lặp trên mỗi request: có thể cache mapping tenant-region với TTL, version và cơ chế invalidation rõ. Cache quá cũ có thể định tuyến sai khi tenant được di chuyển; vì vậy điều kiện cập nhật và dữ liệu có thẩm quyền phải được thiết kế.
+Step 2 must avoid heavy load or circular dependencies on every request: cache the tenant-region mapping with clear TTL, version, and invalidation mechanisms. An overly stale cache can misroute when a tenant migrates; update conditions and authoritative data sources must be designed explicitly.
 
-### 5.4. GeoDNS, global load balancing và application routing
+### 5.4. GeoDNS, global load balancing, and application routing
 
-- **GeoDNS** có thể trả về endpoint khu vực theo vị trí DNS resolver/EDNS client subnet hoặc chính sách khác. Đây thường chỉ là một gợi ý vị trí mạng, không phải kiểm soát residency đầy đủ.
-- **Global load balancer** chọn điểm nhận request dựa trên vùng, health và capacity.
-- **Application gateway/service layer** quyết định dựa trên tenant, identity, operation và luật dữ liệu.
-- **Service discovery trong region** tìm những instance đang phục vụ của backend.
+- **GeoDNS** can return regional endpoints based on DNS resolver location/EDNS client subnet or other policies. This is usually just a network-proximity hint, not complete residency enforcement.
+- **Global load balancers** pick ingress points by region, health, and capacity.
+- **Application gateway/service layer** decides using tenant, identity, operation, and data rules.
+- **In-region service discovery** locates serving backend instances.
 
-Một hệ thống có thể dùng cả bốn lớp. Cần đo toàn bộ đường đi và tránh tình trạng Gateway A chọn EU nhưng backend B lại gọi trực tiếp service ở vùng bị cấm.
+One system may use all four layers. Measure the full path and prevent Gateway A from choosing EU while backend B directly calls a service in a prohibited region.
 
-### 5.5. Data consistency trong multi-region
+### 5.5. Data consistency across multi-region
 
-Trước khi định tuyến write sang region khác, làm rõ:
+Before routing writes to another region, clarify:
 
-- Mỗi tenant có **một write leader** hay multi-primary?
-- Dữ liệu được replicate đồng bộ hay bất đồng bộ?
-- Read-after-write có được bảo đảm khi chuyển vùng?
-- Khi mất kết nối liên vùng, có chấp nhận ghi ở vùng phụ không?
-- Xung đột cập nhật được phát hiện và giải quyết thế nào?
-- Có điểm chuyển đổi quyền ghi (*fencing*) để tránh split-brain không?
-- RPO/RTO và failover drill có phù hợp yêu cầu?
+- Does each tenant have **a single write leader** or multi-primary?
+- Is data replicated synchronously or asynchronously?
+- Is read-after-write guaranteed when switching regions?
+- During cross-region disconnect, are writes accepted in the secondary region?
+- How are update conflicts detected and resolved?
+- Is there write-ownership *fencing* to prevent split-brain?
+- Do RPO/RTO and failover drills meet requirements?
 
-Nếu data layer chỉ có một primary ở EU, chuyển API write sang vùng Asia không tự tạo khả năng ghi gần người dùng; request có thể vẫn đi xuyên vùng hoặc lỗi vì backend không có dữ liệu có thẩm quyền.
+If the data layer has a single primary in the EU, shifting write APIs to Asia does not magically enable local writes; requests may still cross regions or fail because the backend lacks authoritative data.
 
-**Tuyến đúng phải đi cùng topology dữ liệu đúng.**
+**Correct routing must align with correct data topology.**
 
-## 6. Định tuyến theo nhóm người dùng (cohort)
+## 6. Routing by User Cohort
 
-### 6.1. Khi nào cần cohort routing?
+### 6.1. When is cohort routing needed?
 
-Cohort routing hữu ích khi:
+Cohort routing is useful when:
 
-- Cho nhân viên nội bộ thử một phiên bản mới.
-- Canary rollout tới 1%, 5%, 20% người dùng.
-- Thử một kiến trúc backend với nhóm khách hàng nhất định.
-- Bật tính năng theo tenant hoặc gói dịch vụ.
-- Cung cấp ring rollout: internal → beta → limited → general.
-- A/B test khi có mục tiêu đo lường rõ và các nhóm so sánh hợp lệ.
+- Letting internal staff test a new release.
+- Canary rolling out to 1%, 5%, 20% of users.
+- Testing a new backend architecture with a specific customer group.
+- Enabling features by tenant or subscription tier.
+- Running ring rollouts: internal → beta → limited → general.
+- A/B testing with clear measurement goals and valid comparison groups.
 
-Không nên hiểu “5% người dùng” là “5% request” nếu người dùng cần trải nghiệm ổn định. Một người gửi nhiều request có thể bị luân phiên giữa hai backend nếu router chia tỷ lệ ngẫu nhiên theo từng request.
+Do not interpret “5% of users” as “5% of requests” when users need a consistent experience. A single user sending multiple requests could bounce between two backends if the router splits percentages randomly per request.
 
-### 6.2. Random weighted traffic so với stable cohort
+### 6.2. Random weighted traffic vs. stable cohorts
 
-**Chia trọng số theo request:**
+**Weighted split per request:**
 
 ~~~text
-Mỗi request ngẫu nhiên:
+Each request randomly:
 95% -> stable
  5% -> canary
 ~~~
 
-Phù hợp với một số thử nghiệm hạ tầng/stateless và backend cùng contract, nhưng **không bảo đảm một user giữ nguyên nhóm**. Cùng một người có thể gọi stable ở request thứ nhất và canary ở request thứ hai.
+Suited for stateless infrastructure tests where backends share the same contract, yet **does not guarantee a user stays in one group**. The same person can hit stable on request one and canary on request two.
 
-**Chia nhóm ổn định theo định danh:**
+**Stable cohort assignment by identity:**
 
 ~~~text
-cohort = hash(experimentId + stableUserId) mod 10.000
+cohort = hash(experimentId + stableUserId) mod 10,000
 
-Nếu cohort < 500:
+If cohort < 500:
     canary (5%)
-Ngược lại:
+Else:
     stable
 ~~~
 
-Cách này giữ user trong một nhóm nếu:
+This keeps a user in the same group provided:
 
-- Dùng cùng thuật toán, encoding, namespace/salt và đầu vào.
-- ID ổn định sau xác thực.
-- Không đổi policy gán nhóm giữa chừng mà không chủ đích.
-- Mapping và logic routing nhất quán trên tất cả gateway.
-- Các trường hợp anonymous được quy định riêng.
+- The same algorithm, encoding, namespace/salt, and inputs are used everywhere.
+- The ID is stable post-authentication.
+- Assignment policies are not altered mid-flight unintentionally.
+- Mapping and routing logic are consistent across all gateways.
+- Anonymous edge cases are defined explicitly.
 
-Nhóm 5% **trên tập user đủ điều kiện** không có nghĩa chính xác 5% lưu lượng, vì cường độ sử dụng của mỗi user không giống nhau.
+5% **of eligible users** does not mean exactly 5% of traffic volume, because usage intensity varies across users.
 
-### 6.3. Định danh nào là thích hợp?
+### 6.3. Which identifier is appropriate?
 
-| Loại request | Khóa cohort gợi ý | Lưu ý |
+| Request Type | Suggested Cohort Key | Notes |
 |---|---|---|
-| Người dùng đã đăng nhập | Stable internal user ID | Không dùng email/PII trực tiếp trong metric |
-| SaaS nhiều tenant | Tenant ID | Cả tenant nên cùng backend nếu có trạng thái chung |
-| Request trước đăng nhập | Cookie ẩn danh ký/được gateway quản lý | Cần xử lý việc xóa cookie, consent và thay đổi thiết bị |
-| B2B integration | Client/application ID | Phải từ xác thực, không dùng header tùy ý |
-| Job nền | Job/workflow ID hoặc tenant ID | Không nên đổi backend giữa các bước nếu workflow state riêng |
+| Logged-in user | Stable internal user ID | Do not put raw emails/PII directly into metrics |
+| Multi-tenant SaaS | Tenant ID | Whole tenant should share a backend if sharing state |
+| Pre-login request | Signed/gateway-managed anonymous cookie | Must handle cookie deletion, consent, and device changes |
+| B2B integration | Client/application ID | Must come from authentication, never arbitrary headers |
+| Background job | Job/workflow ID or tenant ID | Do not switch backends mid-steps if workflow state differs |
 
-Chọn đơn vị phù hợp với **tác động của thay đổi**. Nếu canary ảnh hưởng schema dữ liệu của tenant, chia user trong cùng tenant sang hai backend có thể gây bất nhất. Khi đó chia theo **tenant** có thể an toàn hơn.
+Choose the unit matching the **change's blast radius**. If a canary alters a tenant's data schema, splitting users within the same tenant across two backends can cause inconsistency. Splitting by **tenant** may be safer.
 
-### 6.4. Feature flag không hoàn toàn là routing
+### 6.4. Feature flags are not entirely the same as routing
 
-Một feature flag điều khiển hành vi bên trong service (ví dụ cho phép dùng thuật toán giá mới), trong khi routing chọn backend hoặc cluster xử lý request. Hai thứ có thể phối hợp:
+A feature flag controls behavior inside a service (e.g., enabling a new pricing algorithm), while routing selects which backend or cluster handles the request. The two can work together:
 
 ~~~text
 Routing decision:
     tenant A -> orders-v2-canary pool
 
-Feature decision bên trong:
-    tenant A -> bật new-pricing-algorithm
+Internal feature decision:
+    tenant A -> enable new-pricing-algorithm
 ~~~
 
-Nếu dùng cả hai, tránh “hai nguồn sự thật” làm bất nhất. Có thể phát hành release mới mà feature flag vẫn tắt. Ngược lại, bật flag mới trên backend không hỗ trợ khiến request lỗi. Tài liệu cần mô tả ma trận tương thích giữa release, version API, flag và data schema.
+When using both, avoid “two sources of truth” causing inconsistency. A new release may deploy with the flag still off. Conversely, turning on a new flag on a backend that lacks support breaks requests. Documentation should specify the compatibility matrix across releases, API versions, flags, and data schemas.
 
-## 7. Thuật toán chọn cohort ổn định – ví dụ Java
+## 7. Stable Cohort Selection Algorithm — Java Example
 
-Đoạn code minh họa cách lấy một bucket 0–9.999 từ identity đáng tin cậy và tên rollout. Để tránh các nhóm thử nghiệm luôn trùng nhau, mỗi experiment có namespace khác.
+This snippet illustrates deriving a bucket 0–9,999 from a trusted identity and rollout name. To prevent experiments from always overlapping the same users, each experiment uses a distinct namespace.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -378,40 +378,40 @@ public final class CohortBuckets {
 }
 ~~~
 
-Dùng:
+Usage:
 
 ~~~java
 String experiment = "orders-release-2026-11";
 String tenantId = authenticatedPrincipal.tenantId();
 
 boolean canary = CohortBuckets.isCanary(experiment, tenantId, 500);
-// 500 / 10000 ~= 5% tenant IDs trong tập đủ điều kiện.
+// 500 / 10000 ~= 5% of tenant IDs in the eligible set.
 ~~~
 
-**Giới hạn ví dụ:**
+**Limitations of the example:**
 
-- SHA-256 với đầu vào có thể đoán được **không phải cơ chế ẩn danh hoặc xác thực**. Không truyền ID nhạy cảm ra client dưới dạng có thể suy ngược.
-- Production có thể sử dụng feature-flag service hoặc HMAC với key được quản lý để giảm khả năng đoán cohort nếu đó là yêu cầu bảo mật.
-- Hash modulo tạo phân phối gần đều, nhưng không bảo đảm chính xác tỷ lệ trong từng nhóm người dùng nhỏ.
-- Nếu muốn so sánh A/B có tính thống kê, cần thiết kế thí nghiệm để tránh sai lệch selection và khác biệt lưu lượng.
-- Khi tăng rollout 5% lên 10%, dùng cùng namespace/bucket cho phép 5% ban đầu thường tiếp tục ở canary. Đổi namespace sẽ phân nhóm lại.
-- Nếu cần rollback user đã dùng schema hoặc workflow mới, routing về stable chỉ an toàn khi **dữ liệu và contract tương thích**; không suy ra an toàn từ hash.
+- SHA-256 with predictable inputs **is not an anonymization or authentication mechanism**. Do not send sensitive IDs to clients in a reversible form.
+- Production systems may use a feature-flag service or HMAC with a managed key to reduce predictability of cohort assignment if security requires it.
+- Modulo hashing yields near-uniform distribution, yet does not guarantee exact percentages in small user groups.
+- For statistically rigorous A/B comparisons, design experiments to avoid selection bias and traffic skew.
+- When ramping rollout from 5% to 10%, keeping the same namespace/bucket ensures the initial 5% stay in canary. Changing the namespace reshuffles groups.
+- If a user who has already used a new schema or workflow must be rolled back, routing back to stable is only safe when **data and contracts are compatible**; do not infer safety from hashing.
 
-## 8. Một chính sách tổng hợp: version × region × cohort
+## 8. A Combined Policy: version × region × cohort
 
-Hệ thống có thể cần đồng thời cả ba điều kiện. Thứ tự cần rõ ràng và có kiểm chứng:
+A system may need all three conditions simultaneously. Precedence must be explicit and verifiable:
 
-1. **Xác thực và ủy quyền:** lấy caller, tenant và quyền từ nguồn đáng tin cậy.
-2. **Quyết định loại API:** xác định contract version được yêu cầu và có được hỗ trợ không.
-3. **Ràng buộc dữ liệu:** tìm danh sách region hợp lệ cho tenant/operation.
-4. **Xác định nhóm đủ điều kiện:** tenant đã đồng ý beta? Thiết bị/client có tương thích không?
-5. **Gán cohort ổn định:** internal/beta/canary/stable theo policy đã công bố.
-6. **Chọn backend pool:** chỉ trong các pool **phù hợp cả API version, region và cohort**.
-7. **Kiểm tra health/capacity:** chọn instance khỏe trong pool; áp fallback được cho phép.
-8. **Ghi nhận quyết định:** policy revision, pool, lý do và metric/tracing.
-9. **Thực thi:** chuyển request cùng context bảo mật, deadline, trace và idempotency nếu áp dụng.
+1. **Authentication and authorization:** extract caller, tenant, and permissions from a trusted source.
+2. **API type decision:** determine the requested contract version and whether it is supported.
+3. **Data constraints:** determine allowed regions for the tenant/operation.
+4. **Cohort eligibility:** did the tenant opt into beta? Are device/client compatible?
+5. **Stable cohort assignment:** internal/beta/canary/stable per published policy.
+6. **Backend pool selection:** only among pools **matching API version, region, and cohort**.
+7. **Health/capacity checks:** pick a healthy instance in the pool; apply permitted fallback.
+8. **Record decision:** policy revision, pool, reason, and metrics/tracing.
+9. **Execute:** forward request with security context, deadline, trace, and idempotency if applicable.
 
-Ví dụ bảng định tuyến minh họa:
+Illustrative routing table:
 
 | API version | Tenant home region | Cohort | Backend pool |
 |---|---|---|---|
@@ -422,9 +422,9 @@ Ví dụ bảng định tuyến minh họa:
 | v2 | Asia | Stable | orders-v2-ap |
 | v2 | Asia | Canary | orders-v2-ap-canary |
 
-Một user v1 ở EU **không được** chuyển sang v2 Asia chỉ vì v2 Asia đang khỏe. Cũng không được chuyển tenant bị ràng buộc residency sang vùng khác chỉ để đạt mục tiêu availability. Khi pool hợp lệ hết capacity, **fail closed hoặc degrade theo policy**; không tự bỏ qua bất biến.
+A v1 user in EU **must not** fail over to v2 Asia simply because v2 Asia is healthy. Nor may a residency-constrained tenant be moved to another region just to meet availability goals. When valid pools exhaust capacity, **fail closed or degrade per policy**; never bypass invariants on your own.
 
-### 8.1. Bảng quyết định đơn giản
+### 8.1. Simple decision flow
 
 ~~~text
 request
@@ -456,11 +456,11 @@ candidatePools = match(version, allowedRegions, cohort)
 select endpoint via service discovery + load balancing
 ~~~
 
-Không được dùng header nội bộ do client tự gửi để bỏ qua bước authenticate hoặc eligibility.
+Never use client-supplied internal headers to bypass authentication or eligibility steps.
 
-## 9. Ví dụ HTTPRoute (Kubernetes Gateway API)
+## 9. HTTPRoute Example (Kubernetes Gateway API)
 
-Ví dụ sau minh họa **định tuyến theo header phiên bản** và **cân bằng trọng số giữa hai release cùng contract v2**. Đây là một phác thảo cho môi trường Kubernetes có Gateway API controller phù hợp; việc hỗ trợ feature và cách triển khai thực tế phụ thuộc controller/phiên bản.
+The following example illustrates **routing by version header** and **weighted balancing between two releases sharing the v2 contract**. This is a sketch for a Kubernetes environment with a suitable Gateway API controller; actual feature support and implementation depend on the controller/version.
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -491,30 +491,30 @@ spec:
           weight: 5
 ~~~
 
-Giải thích:
+Explanation:
 
-- Chỉ request có header **X-Api-Version: 2** và path phù hợp mới dùng rule này.
-- **95/5** là trọng số request tới hai backend phù hợp; không phải stable user cohort 5%.
-- Hai backend phải đáp ứng **cùng contract v2**. Nếu canary đổi contract breaking, không được dùng weighted routing như vậy.
-- Một HTTPRoute như trên **không tự thực hiện** data residency, tenant authorization hoặc stable cohort hashing.
-- Rule cần được đặt trong thiết kế gateway/namespace/route đầy đủ, bao gồm route khác dành cho v1 và hành vi mặc định khi header không hợp lệ.
-- Các chính sách timeout, retry, TLS, authentication, telemetry và health phải được cấu hình ở các lớp tương ứng, không tự xuất hiện từ YAML.
-- Khi nhiều route cùng match, cần xác minh quy tắc ưu tiên của controller/spec; không mặc định thứ tự các dòng YAML là chính sách bảo mật.
+- Only requests with header `X-Api-Version: 2` and matching path hit this rule.
+- **95/5** are request weights to the two matching backends; not a 5% stable user cohort.
+- Both backends must satisfy **the same v2 contract**. If the canary makes breaking contract changes, weighted routing like this must not be used.
+- An HTTPRoute like this **does not automatically enforce** data residency, tenant authorization, or stable cohort hashing.
+- The rule must sit within a complete gateway/namespace/route design, including other routes for v1 and default behavior for invalid headers.
+- Timeouts, retries, TLS, authentication, telemetry, and health policies must be configured at the corresponding layers; they do not appear automatically from this YAML.
+- When multiple routes match, verify controller/spec precedence rules; do not assume YAML line order acts as a security policy.
 
-Nếu yêu cầu **canary nhất quán theo tenant**, cần một bộ quyết định cohort đáng tin (ứng dụng edge, policy service hoặc cơ chế router hỗ trợ nhất quán) để gắn request tới backend pool đã quyết định; weighted request ở ví dụ trên chưa đủ.
+If **tenant-consistent canarying** is required, a trusted cohort decider (edge app, policy service, or consistency-aware router) must bind requests to the decided backend pool; request weighting alone in the example above is insufficient.
 
-## 10. Service discovery và tình trạng sức khỏe backend
+## 10. Service Discovery and Backend Health Status
 
-Routing chỉ hoạt động khi các pool được quảng bá đúng và có instance sẵn sàng.
+Routing only works when pools are advertised accurately and have ready instances.
 
-**Các nguồn discovery** phổ biến:
+Common **discovery sources**:
 
-- Kubernetes Services/Endpoints và DNS nội bộ.
-- Service registry hoặc control plane của service mesh.
-- DNS/global load balancer cho vùng.
-- Cấu hình endpoint động do platform quản lý.
+- Kubernetes Services/Endpoints and internal DNS.
+- Service registries or a service mesh control plane.
+- Regional DNS/global load balancers.
+- Platform-managed dynamic endpoint configurations.
 
-Các thuộc tính endpoint có thể dùng trong chính sách:
+Endpoint attributes usable in policies:
 
 ~~~yaml
 service: orders
@@ -525,39 +525,39 @@ capacityClass: standard
 readiness: ready
 ~~~
 
-Đây là mẫu metadata khái niệm, không phải schema chung áp dụng cho mọi registry.
+This is a conceptual metadata pattern, not a universal schema across every registry.
 
-### Readiness khác liveness
+### Readiness differs from liveness
 
-- **Liveness:** tiến trình còn chạy hay có dấu hiệu bế tắc?
-- **Readiness:** instance có nên nhận request mới không?
-- **Business dependency health:** instance có phụ thuộc dữ liệu, message broker và giới hạn tải phù hợp để phục vụ operation không?
+- **Liveness:** is the process running or showing signs of deadlock?
+- **Readiness:** should the instance receive new requests?
+- **Business dependency health:** does the instance have the required data, message broker, and load capacity to serve the operation?
 
-Một instance có thể “alive” nhưng chưa sẵn sàng do schema migration, cache chưa warm hoặc connection pool cạn. Router cần tránh instance chưa ready; đồng thời tránh thăm dò quá mạnh gây quá tải.
+An instance can be “alive” yet unready due to schema migrations, cold caches, or exhausted connection pools. Routers must avoid unready instances while avoiding overly aggressive probing that causes overload.
 
-Với multi-region, health check phải xem cả khả năng truy cập **nguồn dữ liệu có thẩm quyền**. API server vẫn khỏe nhưng không còn quyền ghi trong vùng có thể không đủ điều kiện nhận write request.
+In multi-region setups, health checks must also examine reachability to the **authoritative data source**. An API server that is healthy yet lacks write authority in a region may not be eligible to accept write requests.
 
-## 11. Sticky session và tính nhất quán theo workflow
+## 11. Sticky Sessions and Workflow Consistency
 
-### 11.1. Sticky theo người dùng
+### 11.1. User-based stickiness
 
-Sticky session lưu trạng thái định tuyến của user vào cookie, session ID, consistent hash hoặc assignment store. Nó giúp nhiều request của user tiếp tục dùng một nhóm backend, nhưng cần xác định:
+Sticky sessions store a user's routing state in a cookie, session ID, consistent hash, or assignment store. This helps keep a user's requests on one backend group, yet requires deciding:
 
-- Giá trị nào tạo stickiness? User ID, session hay tenant?
-- Trong bao lâu nhóm giữ nguyên? Sau đăng nhập/đăng xuất thì sao?
-- Nếu backend bị lỗi, fallback có tương thích với dữ liệu/session không?
-- Tất cả gateway có cùng thuật toán và policy revision không?
-- Cookie được ký/bảo vệ ra sao để người dùng không tự chọn nhóm?
+- What creates stickiness? User ID, session, or tenant?
+- How long does the group stay fixed? What happens after login/logout?
+- If the backend fails, is the fallback compatible with data/session?
+- Do all gateways share the same algorithm and policy revision?
+- How are cookies signed/protected so users cannot pick their own group?
 
-Đừng gắn sticky session vào một pod cụ thể nếu hệ thống không cần. Sticky theo **pool/cohort** thường linh hoạt hơn và vẫn cho phép load balancing giữa nhiều instance khỏe.
+Avoid pinning sticky sessions to a specific pod unless truly necessary. Stickiness by **pool/cohort** is usually more flexible and still allows load balancing across healthy instances.
 
-### 11.2. Sticky theo giao dịch/workflow
+### 11.2. Transaction/workflow-based stickiness
 
-Một yêu cầu tạo đơn có thể bắt đầu tại phiên bản canary, sau đó đợi event hoặc callback. Khi bước tiếp theo đến, hệ thống phải quyết định **giữ workflow ở cùng behavior** hay dùng phiên bản mới.
+An order creation request might start on a canary version, then wait for an event or callback. When the next step arrives, the system must decide whether to **keep the workflow on the same behavior** or use a newer version.
 
-Nếu trạng thái workflow phụ thuộc vào phiên bản xử lý, cần lưu **workflow version** hoặc **policy revision** cùng business operation, không chỉ suy ra từ cookie người dùng hiện tại. Nếu thay đổi rollout giữa chừng, một callback không có session của user vẫn phải tiếp tục đúng ngữ nghĩa.
+If workflow state depends on the processing version, store the **workflow version** or **policy revision** alongside the business operation rather than inferring it solely from a current user cookie. If rollout shifts mid-flight, an asynchronous callback lacking a user session must still preserve semantics.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order #A:
@@ -571,144 +571,144 @@ Later payment callback:
   NOT hash anonymous caller anew
 ~~~
 
-Không có nghĩa mọi sự kiện đều bắt buộc quay về cùng instance. Mục tiêu là **giữ hợp đồng và trạng thái nghiệp vụ nhất quán**, có thể trên nhiều instance tương đương.
+This does not mean every event must return to the exact same instance. The goal is **keeping business contracts and state consistent**, potentially across multiple equivalent instances.
 
-## 12. Weighted canary so với blue-green và ring rollout
+## 12. Weighted Canary vs. Blue-Green and Ring Rollouts
 
-| Chiến lược | Cách triển khai | Điểm cần quản lý |
+| Strategy | Implementation | Aspects to Manage |
 |---|---|---|
-| **Weighted canary** | Gửi tỷ lệ nhỏ request tới release mới | Đo sai khác, sticky khi cần, rollback |
-| **Stable cohort** | Một tập user/tenant ổn định dùng release mới | Assignment nhất quán; số request không bằng số user |
-| **Blue-green** | Chuyển phần lớn/toàn bộ traffic giữa hai môi trường | Data/schema tương thích, rollback rõ |
-| **Ring rollout** | Internal → beta → limited → general | Quy tắc eligibility, gate quyết định |
-| **Shadow traffic** | Sao chép request tới backend mới nhưng không dùng response | Ngăn side effects và rò rỉ dữ liệu |
-| **Regional rollout** | Triển khai theo từng region có kiểm soát | Khác biệt hạ tầng, dữ liệu và policy |
+| **Weighted canary** | Send a small percentage of requests to the new release | Measure divergence, stickiness when needed, rollback |
+| **Stable cohort** | A stable set of users/tenants uses the new release | Consistent assignment; request count ≠ user count |
+| **Blue-green** | Shift most/all traffic between two environments | Data/schema compatibility, clear rollback |
+| **Ring rollout** | Internal → beta → limited → general | Eligibility rules, decision gates |
+| **Shadow traffic** | Copy requests to new backend without using its response | Prevent side effects and data leaks |
+| **Regional rollout** | Controlled deployment region by region | Infrastructure, data, and policy differences |
 
-Canary cần có **thước đo thành công và điều kiện dừng**. Chỉ thấy pod healthy và không crash là chưa đủ.
+Canaries need **success metrics and stop conditions**. Seeing pods healthy and not crashing is not enough.
 
-Các gate minh họa:
+Illustrative gates:
 
-- Error rate của canary không vượt ngưỡng tăng đã thống nhất so với stable.
-- p95/p99 latency không vi phạm SLO.
-- Không tăng lỗi bất biến dữ liệu, timeout giao dịch hay tranh chấp transaction.
-- Không có sự cố quyền dữ liệu, ủy quyền hoặc lộ thông tin.
-- Có đủ lượng traffic/dữ liệu để so sánh phù hợp trước khi tăng tỷ lệ.
+- Canary error rate does not exceed agreed increase threshold over stable.
+- p95/p99 latency does not breach SLOs.
+- No increase in data invariant violations, transaction timeouts, or transaction contention.
+- No data permission, authorization, or information leak incidents.
+- Sufficient traffic/data for valid comparison before increasing percentages.
 
-Ngưỡng cụ thể phải dựa trên baseline và mục tiêu sản phẩm. Với cohort gồm khách hàng giá trị cao hoặc khối lượng thấp, rất ít lỗi cũng có thể quan trọng; không có tỷ lệ 1% hoặc 5% “an toàn cho mọi trường hợp”.
+Concrete thresholds must reflect baselines and product goals. For cohorts of high-value or low-volume customers, even tiny error counts matter; there is no universal “safe in all cases” 1% or 5% percentage.
 
-## 13. Shadow traffic không được tạo tác dụng phụ
+## 13. Shadow Traffic Must Not Cause Side Effects
 
-Một kỹ thuật thử nghiệm là sao chép request đang phục vụ sang backend mới và so sánh response:
+An experimentation technique is copying live requests to a new backend and comparing responses:
 
 ~~~text
 Client
   |
-Primary backend --------------> response được dùng
+Primary backend --------------> response used
   |
   +---- shadow copy ---------> shadow backend
                                |
-                           chỉ đo/so sánh
-                           không commit side effect
+                           measure/compare only
+                           commit no side effects
 ~~~
 
-**Rủi ro:** shadow request tới endpoint POST có thể tạo đơn, trừ tồn kho, gửi email hoặc gọi payment lần thứ hai. Vì vậy không nên sao chép write traffic tùy ý rồi hy vọng backend mới “chỉ xem thử”.
+**Risk:** shadowing a POST request can create an order, deduct stock, send emails, or charge payment a second time. Never blindly shadow write traffic hoping the new backend “just peeks”.
 
-Những phương án có kiểm soát:
+Controlled options:
 
-1. Shadow chỉ các operation read-only có quyền truy cập hợp lệ.
-2. Tách môi trường dữ liệu để shadow không thể sửa production.
-3. Dùng mock/stub cho bên thứ ba và chặn outbound side effects.
-4. Với dữ liệu nhạy cảm, bảo đảm privacy và residency cho nơi nhận shadow.
-5. Đánh giá kết quả theo semantic equivalence, không chỉ so JSON byte-for-byte khi timestamp hoặc ID có thể khác.
+1. Shadow only read-only operations with valid access permissions.
+2. Isolate data environments so shadow cannot modify production.
+3. Mock/stub third parties and block outbound side effects.
+4. For sensitive data, uphold privacy and residency for the shadow destination.
+5. Evaluate results by semantic equivalence rather than byte-for-byte JSON comparison when timestamps or IDs differ.
 
-Shadow traffic không thay thế canary thật về hành vi ghi dữ liệu, nhưng có thể giảm rủi ro trước khi bật rollout.
+Shadow traffic does not replace real canary testing for write behavior, yet can lower risk prior to rollout.
 
-## 14. Rollback và tương thích dữ liệu
+## 14. Rollback and Data Compatibility
 
-Định tuyến traffic về stable chỉ đảo lại **đường đi request**. Nó không đảo lại một schema migration, message/event format đã phát hoặc dữ liệu được bản mới ghi.
+Routing traffic back to stable only reverses **the request path**. It does not reverse a schema migration, already-emitted messages/events, or data written by the new version.
 
-Giả sử canary bắt đầu ghi \`orderStatus="PENDING_REVIEW"\` nhưng stable chỉ hiểu \`CREATED/PAID/CANCELLED\`. Sau rollback router, stable có thể không đọc được dữ liệu do canary tạo.
+Suppose canary begins writing `orderStatus="PENDING_REVIEW"` while stable only understands `CREATED/PAID/CANCELLED`. After rolling back the router, stable may fail to read records created by canary.
 
-Trước rollout cần xác định:
+Before rollout, verify:
 
-- Schema database có tương thích cả hai release không?
-- API và event có backward/forward compatibility trong thời gian cùng chạy không?
-- Có dùng **expand → migrate → contract** để tránh thay đổi phá vỡ ngay không?
-- Stable xử lý được trạng thái hoặc enum mới không?
-- Cache/search projection có dùng schema khác biệt không?
-- Có event đã được phát ra và consumer cũ có hiểu không?
-- Một workflow đang chạy sẽ tiếp tục ở đâu sau rollback?
-- Có cần dừng tăng traffic nếu schema đã vượt **điểm không thể rollback**?
+- Is the database schema compatible with both releases?
+- Do APIs and events maintain backward/forward compatibility during overlap?
+- Is **expand → migrate → contract** used to avoid immediate breaking changes?
+- Can stable handle new statuses or enum values?
+- Do caches/search projections use divergent schemas?
+- Were events emitted that old consumers cannot parse?
+- Where will in-flight workflows resume after a rollback?
+- Should traffic ramp stop if the schema has crossed a **point of no rollback**?
 
-**Rollback an toàn** có thể yêu cầu tắt feature flag, chặn tạo dữ liệu mới, chạy migration sửa chữa hoặc giữ một compatibility adapter. Không nên chỉ gọi “đổi weight 5 về 0 là rollback thành công”.
+A **safe rollback** may require disabling feature flags, blocking new data shapes, running corrective migrations, or keeping a compatibility adapter. Never claim “flipping weight from 5 to 0 means rollback succeeded”.
 
-### 14.1. Rollout thay đổi dữ liệu qua nhiều bước
+### 14.1. Multi-step data change rollout
 
-Ví dụ một field mới:
+Example of adding a new field:
 
 ~~~text
-Giai đoạn 1:
-  Stable và Canary đều hiểu field cũ và field mới nếu xuất hiện.
+Phase 1:
+  Both Stable and Canary understand old and new fields if present.
 
-Giai đoạn 2:
-  Canary bắt đầu ghi field mới theo cách không phá stable.
+Phase 2:
+  Canary begins writing the new field in a non-breaking way for Stable.
 
-Giai đoạn 3:
-  Theo dõi dữ liệu và các consumer; tăng dần cohort.
+Phase 3:
+  Monitor data and consumers; gradually expand cohort.
 
-Giai đoạn 4:
-  Chỉ loại bỏ field cũ sau khi mọi consumer liên quan
-  đã chuyển và cửa sổ rollback không còn cần.
+Phase 4:
+  Remove old field only after all relevant consumers
+  have migrated and the rollback window is no longer needed.
 ~~~
 
-Nếu field mới chứa thông tin chỉ có bản mới hiểu, cần adapter hoặc phương án state compatibility rõ trước khi mở rộng.
+If the new field carries information only the new version understands, define an adapter or explicit state-compatibility plan before expanding.
 
-## 15. Fallback an toàn: khác biệt giữa phiên bản, khu vực và cohort
+## 15. Safe Fallback: Differences Across Version, Region, and Cohort
 
-Không phải mọi tuyến đều có cùng chính sách fallback.
+Not every route shares the same fallback policy.
 
-| Nguyên nhân | Fallback có thể phù hợp | Fallback nguy hiểm |
+| Cause | Potentially Appropriate Fallback | Dangerous Fallback |
 |---|---|---|
-| Canary có tỷ lệ lỗi cao | Trả cohort về stable **nếu tương thích state/contract** | Trả về stable khi nó không hiểu dữ liệu mới |
-| Instance bị lỗi | Chọn instance khỏe khác cùng pool | Chuyển sang API version breaking |
-| Cả pool khu vực lỗi | Chuyển region chỉ khi residency, dữ liệu và failover policy cho phép | Đưa tenant EU tới vùng chưa được phê duyệt |
-| Client v2 gọi phiên bản không hỗ trợ | Trả lỗi có hợp đồng; yêu cầu client điều chỉnh | Âm thầm downgrade sang v1 với semantics khác |
-| Router không xác định được tenant | Từ chối hoặc phục vụ operation công khai theo policy | Dùng IP để suy ra tenant và cho đọc dữ liệu |
-| Không xác định được cohort | Dùng stable theo policy đã thống nhất | Gán canary ngẫu nhiên cho thao tác nhạy cảm |
+| Canary has high error rate | Route cohort back to stable **if state/contract compatible** | Route back to stable when it cannot read new data |
+| Instance fails | Pick another healthy instance in same pool | Switch to a breaking API version |
+| Entire regional pool fails | Switch region only if residency, data, and failover policy permit | Route EU tenant to an unapproved region |
+| v2 client calls unsupported version | Return contract error; require client adjustment | Silently downgrade to v1 with different semantics |
+| Router cannot determine tenant | Deny or serve public operation per policy | Guess tenant from IP and grant data access |
+| Cannot determine cohort | Default to stable per agreed policy | Randomly assign canary for sensitive operations |
 
-**Fail closed** phù hợp với điều kiện có thể gây vi phạm bảo mật, phân quyền hoặc residency. Với availability, cần một chiến lược degrade được phê duyệt hơn là thay đổi tuyến tùy tiện.
+**Fail closed** fits conditions that could breach security, authorization, or residency. For availability, use an approved degradation strategy rather than arbitrary route switching.
 
-## 16. Bảo mật của context định tuyến
+## 16. Security of Routing Context
 
-Thông tin routing có thể ảnh hưởng backend nhận dữ liệu. Vì vậy cần thiết kế ranh giới tin cậy:
+Routing info can affect which backend receives data. Therefore design strict trust boundaries:
 
-- **Identity:** lấy từ token đã xác thực hoặc service identity, không chỉ header \`X-User-Id\` do client gửi.
-- **Tenant:** xác định từ principal và map quyền, tránh truy cập nhầm tenant.
-- **Region:** dùng chính sách data residency thuộc hệ thống, không tin GeoIP cho quyết định tuân thủ.
-- **Version:** client có thể yêu cầu một API version, nhưng phải kiểm tra version đó được hỗ trợ và cho phép.
-- **Cohort:** assignment được quyết định ở bộ điều khiển tin cậy, không cho client tự chọn \`X-Canary: true\`.
-- **Header nội bộ:** gateway xóa header giả mạo từ phía ngoài trước khi tạo header đã xác minh, hoặc truyền context qua kênh đáng tin cậy có authentication/mTLS.
-- **Authorization trong service:** backend vẫn cần thực thi quyền truy cập dữ liệu; không coi việc được router chọn là bằng chứng đủ để cho phép mọi hành động.
-- **Audit:** ghi dấu chính sách nào đã chọn tuyến và thay đổi policy do ai phê duyệt.
+- **Identity:** derive from verified tokens or service identity, never an unverified `X-User-Id` header from the client.
+- **Tenant:** derive from principal and permission maps to avoid cross-tenant access.
+- **Region:** use system data residency policies; never trust GeoIP for compliance decisions.
+- **Version:** clients may request an API version, yet verify it is supported and permitted.
+- **Cohort:** assignment is decided by a trusted controller; never let clients self-select `X-Canary: true`.
+- **Internal headers:** gateways strip forged external headers before injecting verified ones, or pass context over an authenticated/mTLS trusted channel.
+- **Service authorization:** backends still enforce data-access rules; being selected by a router is not sufficient authorization for every action.
+- **Audit:** record which policy selected the route and who approved policy changes.
 
-Nếu canary triển khai ở một vùng mà dữ liệu nhạy cảm không được phép xử lý, việc chỉ gửi “một tỷ lệ nhỏ” **không làm rủi ro tuân thủ nhỏ đi thành hợp lệ**.
+If a canary deploys in a region where sensitive data is prohibited, sending “only a small percentage” **does not make a compliance risk small enough to be legal**.
 
-## 17. Cookie, cache và các lớp trung gian
+## 17. Cookies, Caches, and Intermediate Layers
 
-Định tuyến theo cohort/version có thể tương tác với cache:
+Cohort/version routing interacts with caching:
 
-1. **Cache key:** hai API version có response khác nhau phải không vô tình dùng cùng cached response.
-2. **Header-based variation:** nếu response thay đổi theo request header, cần cấu hình cache/CDN phù hợp (chẳng hạn \`Vary\` khi có ý nghĩa theo HTTP).
-3. **Authorization và tenant:** không cache nhầm response riêng tư cho user/tenant khác.
-4. **Sticky cookie:** nếu dùng cookie quyết định cohort, phải có scope, expiration, signing và SameSite/Secure/HttpOnly phù hợp.
-5. **Cache invalidation:** rollout thay đổi thuật toán giá hoặc định dạng response có thể cần chính sách invalidation tương thích.
-6. **Service worker / mobile clients:** client cũ có thể giữ response hoặc offline state, nên version policy phải xử lý trường hợp này.
+1. **Cache key:** two API versions returning different responses must not accidentally share a cached response.
+2. **Header-based variation:** if responses vary by request header, configure caches/CDNs properly (such as `Vary` where meaningful in HTTP).
+3. **Authorization and tenant:** never cache private responses across different users/tenants.
+4. **Sticky cookies:** if using a cookie for cohort assignment, set appropriate scope, expiration, signing, and `SameSite`/`Secure`/`HttpOnly` attributes.
+5. **Cache invalidation:** rollouts changing pricing algorithms or response formats may need compatible invalidation policies.
+6. **Service workers / mobile clients:** older clients may retain cached responses or offline state, so version policies must account for this.
 
-Một gateway trả đúng pool nhưng CDN phía trước lấy từ cache sai version vẫn gây lỗi contract. Kiểm thử nên bao phủ **đường đi đầu cuối**, không chỉ router unit test.
+A gateway picking the right pool while an upstream CDN serves a wrong cached version still breaks the contract. Testing should cover the **end-to-end path**, not just router unit tests.
 
-## 18. Quan sát và xác minh routing
+## 18. Observing and Verifying Routing
 
-Mọi request nên có quyết định routing đủ để truy vết. Các thuộc tính minh họa:
+Every request should carry enough routing decision info for traceability. Illustrative attributes:
 
 ~~~text
 routing.policy_revision = 2026-11-11-01
@@ -720,194 +720,194 @@ routing.fallback_reason = none
 trace_id = ...
 ~~~
 
-Tên là ví dụ thuộc tính nội bộ, không phải mặc định bắt buộc của OpenTelemetry.
+Names are internal attribute examples, not mandatory OpenTelemetry defaults.
 
-**Chú ý cardinality và quyền riêng tư:** tránh dùng user ID, email, tenant ID chi tiết hoặc session ID làm metric label số lượng lớn. Có thể dùng các nhãn thấp cardinality như version, region, cohort, backend pool và policy revision phù hợp; business ID nằm trong log/traces được bảo vệ khi cần.
+**Mind cardinality and privacy:** avoid using detailed user IDs, emails, tenant IDs, or session IDs as high-cardinality metric labels. Use low-cardinality labels like version, region, cohort, backend pool, and policy revision appropriately; keep business IDs in protected logs/traces as needed.
 
-Các metric đáng theo dõi:
+Metrics worth tracking:
 
-| Metric | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Request volume theo version/region/cohort | Traffic thực tế phân bố ra sao? |
-| Distinct users/tenants theo cohort | 5% được đo theo user hay theo request? |
-| HTTP/gRPC error rate | Backend nào có vấn đề? |
-| p50/p95/p99 latency theo tuyến | Tuyến nào chậm bất thường? |
-| SLO burn rate | Rollout có gây mất ngân sách lỗi không? |
-| 4xx vs 5xx | Lỗi hợp đồng hay lỗi hệ thống? |
-| Fallback count/reason | Quy tắc nào thường xuyên phải chuyển tuyến? |
-| Cross-region traffic | Có đường đi dữ liệu ngoài kế hoạch không? |
-| Routing decision mismatch | Gateway khác nhau có tính ra cohort khác nhau không? |
-| Version compatibility failures | Client nào đang dùng contract không hỗ trợ? |
-| Workflow state mismatch | Rollback/canary có khiến workflow lỗi không? |
-| Pool health/capacity | Backend có đủ tài nguyên khi tăng traffic không? |
+| Request volume by version/region/cohort | How is actual traffic distributed? |
+| Distinct users/tenants by cohort | Is 5% measured by users or by requests? |
+| HTTP/gRPC error rate | Which backend has issues? |
+| p50/p95/p99 latency by route | Which route is abnormally slow? |
+| SLO burn rate | Is the rollout burning the error budget? |
+| 4xx vs 5xx | Contract error or system error? |
+| Fallback count/reason | Which rules trigger re-routing often? |
+| Cross-region traffic | Are there unintended data paths? |
+| Routing decision mismatch | Do different gateways compute different cohorts? |
+| Version compatibility failures | Which clients use unsupported contracts? |
+| Workflow state mismatch | Did rollback/canary break workflows? |
+| Pool health/capacity | Do backends have resources as traffic grows? |
 
-Khi so sánh canary và stable, cần xem **khác biệt về tập người dùng**, workload và thời gian. Cohort chứa nhiều tenant lớn có thể khiến lỗi tăng không phải do release; ngược lại, canary chỉ chứa nhân viên nội bộ có thể không phản ánh traffic production.
+When comparing canary and stable, account for **differences in user populations**, workloads, and time windows. A cohort holding a few large tenants may show higher errors unrelated to the release; conversely, a canary limited to internal employees may not reflect production traffic.
 
-## 19. Chính sách triển khai từng bước
+## 19. Step-by-Step Rollout Policy
 
-Một rollout theo cohort có thể gồm:
+A cohort rollout may follow:
 
-### Bước 1: Mô tả thay đổi
+### Step 1: Describe the change
 
-Xác định dịch vụ, API contract, bản release, loại dữ liệu, vùng triển khai, đối tượng đủ điều kiện và mục tiêu quan sát. Nêu các bất biến phải giữ: không mất đơn, không tăng lỗi thanh toán, không rò rỉ dữ liệu tenant.
+Identify service, API contract, release, data types, deployment regions, eligible audience, and observability targets. State invariants to preserve: zero lost orders, no spike in payment errors, zero tenant data leaks.
 
-### Bước 2: Kiểm tra khả năng tương thích
+### Step 2: Verify compatibility
 
-Chạy contract tests cho API/event, kiểm tra schema migration, shared cache, session, workflow version và khả năng rollback. Nếu backend mới là API version breaking, yêu cầu client version negotiation tách khỏi canary deployment.
+Run contract tests for APIs/events; check schema migrations, shared caches, sessions, workflow versions, and rollback safety. If the new backend introduces a breaking API version, keep client version negotiation separate from canary deployment.
 
-### Bước 3: Định nghĩa cohort và quyền
+### Step 3: Define cohorts and permissions
 
-Chọn stable user/tenant ID do hệ thống xác thực, namespace và thuật toán phân nhóm. Ghi rõ tỷ lệ **người dùng** hay **request**, chính sách sticky, nhóm loại trừ và điều kiện chuyển đổi.
+Choose authenticated stable user/tenant IDs, namespace, and bucketing algorithm. Document whether percentages apply to **users** or **requests**, stickiness policy, exclusion groups, and transition rules.
 
-### Bước 4: Kiểm tra region và hạ tầng
+### Step 4: Verify regions and infrastructure
 
-Bảo đảm mọi pool có data residency hợp lệ, data access đúng, health/readiness, capacity, TLS, tracing và khả năng failover. Kiểm tra routing qua các gateway, CDN, service mesh và cả callback bất đồng bộ.
+Ensure all pools have valid data residency, proper data access, health/readiness, capacity, TLS, tracing, and failover readiness. Verify routing across gateways, CDNs, service mesh, and asynchronous callbacks.
 
-### Bước 5: Test trên môi trường hạn chế
+### Step 5: Test in a constrained environment
 
-Bắt đầu nhóm nội bộ hoặc staging có dữ liệu phù hợp. Dùng shadow read-only khi có ích; chặn side effects ngoài ý muốn. Không dùng dữ liệu production vượt phạm vi được cho phép.
+Start with an internal group or staging with suitable data. Use read-only shadowing where helpful; block unintended side effects. Never use production data outside authorized scope.
 
-### Bước 6: Rollout từng ring
+### Step 6: Ring rollout
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 Internal -> Beta tenants -> 1% -> 5% -> 20% -> 50% -> 100%
 ~~~
 
-Các mức chỉ để minh họa. Chuyển ring sau khi đủ dữ liệu theo gate định nghĩa, không tự động theo thời gian nếu error rate đang xấu đi.
+Levels are purely illustrative. Advance rings only after gathering enough data per defined gates, never automatically by timer if error rates are degrading.
 
-### Bước 7: Giám sát và hành động
+### Step 7: Monitor and act
 
-Theo dõi latency, error, saturation, business conversion, invalid state, cross-region access và số người/tenant thực tế trong cohort. So sánh với baseline tương ứng, theo dõi regression và điều kiện dừng.
+Watch latency, errors, saturation, business conversion, invalid states, cross-region access, and actual users/tenants in the cohort. Compare against matching baselines, watching for regressions and stop conditions.
 
-### Bước 8: Mở rộng hoặc rollback
+### Step 8: Expand or roll back
 
-Nếu đạt gate, tăng tỷ lệ theo policy. Nếu vi phạm guardrail, khóa tăng rollout, rollback tuyến trong phạm vi an toàn hoặc kích hoạt phương án dữ liệu đã chuẩn bị. Ghi mốc quyết định, người phụ trách và kết quả.
+If gates pass, raise percentages per policy. If guardrails breach, freeze rollout, roll back routing where safe, or trigger prepared data mitigations. Record decision timestamps, owners, and outcomes.
 
-### Bước 9: Dọn dẹp policy cũ
+### Step 9: Clean up old policies
 
-Khi hoàn tất, xóa rule không còn dùng, xác định thời hạn hỗ trợ API cũ, gỡ feature flag không cần thiết và rà soát quyền truy cập. Policy quá cũ dễ gây tuyến “ma” khiến lỗi chỉ xuất hiện ở một phần traffic.
+Once complete, remove unused rules, set deprecation deadlines for old APIs, clean up obsolete feature flags, and audit access controls. Stale policies easily create “ghost” routes causing bugs on a slice of traffic.
 
-## 20. Kịch bản thực hành: API Orders v2 tại hai khu vực
+## 20. Practice Scenario: Orders v2 API in Two Regions
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
-- Orders v1 và Orders v2, cả hai vẫn hỗ trợ client theo hợp đồng tương ứng.
-- Hai vùng **EU** và **Asia**, mỗi tenant có home region được cấu hình.
-- 10% tenant đủ điều kiện dùng Orders v2 canary tại region của tenant; không phải tất cả client đều đã hỗ trợ API v2.
-- Các client cũ tiếp tục gọi \`/api/v1/orders\`.
-- Một số tác vụ đặt hàng có workflow kéo dài qua callback từ Payment.
+- Orders v1 and Orders v2, both still supporting clients under their respective contracts.
+- Two regions **EU** and **Asia**, each tenant having a configured home region.
+- 10% of eligible tenants use Orders v2 canary in their home region; not all clients support API v2 yet.
+- Legacy clients continue calling `/api/v1/orders`.
+- Some ordering tasks span long workflows via Payment callbacks.
 
-### 20.1. Các câu hỏi thiết kế
+### 20.1. Design questions
 
-1. Bạn chọn region trước hay cohort trước? Vì sao residency phải được xem như ràng buộc cứng?
-2. Nếu tenant được phân canary nhưng đang gọi API v1, router phải chọn backend nào?
-3. Nếu một request của cùng tenant được gửi qua hai Gateway khác nhau, làm thế nào để kết quả chọn cohort vẫn thống nhất?
-4. Nếu region EU bị mất hẳn, điều kiện nào cho phép chuyển write traffic của tenant EU sang vùng Asia?
-5. Nếu Orders v2 ghi thêm trạng thái mà v1 không đọc được, làm sao rollback an toàn?
-6. Khi Payment callback đến sau vài phút, nó nên dựa vào thông tin routing nào?
-7. Nếu 10% tenant tạo ra 40% traffic, có phải tỷ lệ rollout sai không?
-8. Đặt ba SLI kỹ thuật, hai chỉ số nghiệp vụ và ba điều kiện tự động dừng rollout.
+1. Do you select region first or cohort first? Why must residency be treated as a hard constraint?
+2. If a tenant is assigned to canary yet calls API v1, which backend should the router choose?
+3. If requests for the same tenant arrive through two different Gateways, how do you keep cohort assignment consistent?
+4. If the EU region goes completely down, under what conditions can EU tenant write traffic fail over to Asia?
+5. If Orders v2 writes a new state that v1 cannot read, how can rollback stay safe?
+6. When the Payment callback arrives minutes later, which routing info should it rely on?
+7. If 10% of tenants generate 40% of traffic, is the rollout percentage wrong?
+8. Define three technical SLIs, two business metrics, and three automatic rollout stop conditions.
 
-### 20.2. Một phương án tham khảo
+### 20.2. One reference approach
 
-- Xác thực tenant và xác định home region trước; mọi candidate pool phải thuộc vùng được phép.
-- Version API là contract: v1 chỉ tới pool tương thích v1; rollout binary canary nằm trong các pool cùng contract.
-- Dùng hash ổn định theo tenant + experiment ID, không random theo request nếu cần trạng thái liên tục.
-- Lưu workflow version hoặc operation routing context trong trạng thái nghiệp vụ để callback hoạt động đúng, không dựa vào cookie.
-- Rollback canary chỉ khi stable đọc/ghi được state đã tạo; nếu không, cần compatibility step hoặc lộ trình rollback dữ liệu.
-- Nếu EU mất, chỉ failover sang region được phê duyệt và có dữ liệu đủ điều kiện; nếu không, trả lỗi có kiểm soát.
-- Thống kê cả **distinct tenants** và **request volume**; tỷ lệ số tenant không đồng nghĩa tỷ lệ request.
+- Authenticate tenant and determine home region first; all candidate pools must belong to allowed regions.
+- API version is a contract: v1 goes only to v1-compatible pools; binary canary rollouts live inside pools sharing the same contract.
+- Use stable hashing on tenant + experiment ID rather than per-request randomness when continuous state matters.
+- Store workflow version or operation routing context inside business state so callbacks work properly without relying on cookies.
+- Roll back canary only if stable can read/write created state; otherwise, apply compatibility steps or a data rollback path.
+- If EU goes down, fail over only to an approved region with eligible data; otherwise, return a controlled error.
+- Track both **distinct tenants** and **request volume**; tenant percentage does not equal request percentage.
 
-## 21. Tình huống sai cần nhận diện
+## 21. Pitfalls to Recognize
 
-**Sai lầm: “Cho 5% request đi v2 là canary user 5%.”** Một người có thể luân phiên stable/canary, đặc biệt nguy hiểm với phiên và workflow. Cần chọn đúng đơn vị gán nhóm.
+**Mistake: “Sending 5% of requests to v2 is a 5% user canary.”** One user can bounce between stable and canary, which is especially risky for sessions and workflows. Pick the right assignment unit.
 
-**Sai lầm: “Định tuyến EU theo IP là đủ tuân thủ residency.”** IP có thể không phản ánh tenant home region hoặc nơi database đặt. Cần metadata tin cậy và topology dữ liệu.
+**Mistake: “Routing EU by IP is enough for residency compliance.”** IPs may not reflect tenant home region or database placement. Rely on trusted metadata and data topology.
 
-**Sai lầm: “Mỗi HTTPRoute đã xử lý authorization.”** Một tuyến khớp path/header không tự kiểm soát quyền truy cập. Backend vẫn cần AuthN/AuthZ.
+**Mistake: “HTTPRoute already handles authorization.”** Matching paths/headers does not enforce access rights. Backends still need AuthN/AuthZ.
 
-**Sai lầm: “Rollback là đổi weight về 0.”** Dữ liệu mới, event đã phát và workflow đang chạy có thể không tương thích với bản cũ.
+**Mistake: “Rollback means setting weight to 0.”** New data, emitted events, and in-flight workflows may be incompatible with the old version.
 
-**Sai lầm: “Version API là version image.”** Canary release vẫn phải giữ contract; breaking API v2 cần cơ chế client negotiation.
+**Mistake: “API version equals image version.”** Canary releases must uphold contracts; breaking API v2 needs client version negotiation.
 
-**Sai lầm: “Nhóm nội bộ chạy tốt nên production an toàn.”** Workload, dữ liệu và hành vi nhóm nội bộ có thể khác người dùng thật; rollout cần đo đại diện.
+**Mistake: “Internal users worked fine so production is safe.”** Workloads, data, and internal user behavior differ from real customers; rollouts need representative metrics.
 
-**Sai lầm: “Rớt region thì chuyển sang bất kỳ region khỏe.”** Không được phá vỡ dữ liệu, compliance, quyền ghi hoặc invariant chỉ để đạt availability.
+**Mistake: “If a region drops, shift to any healthy region.”** Never violate data, compliance, write authority, or invariants just for availability.
 
-**Sai lầm: “Router chọn một pod cố định để giữ sticky.”** Có thể tăng nguy cơ lỗi khi instance mất. Nên giữ cohort/pool ổn định và cân bằng tải trong pool khỏe.
+**Mistake: “Router picks a fixed pod for stickiness.”** Increases failure risk when that instance dies. Keep cohort/pool sticky and balance across healthy instances inside it.
 
-**Sai lầm: “Client tự gửi X-Canary: true là được.”** Header không tin cậy có thể vượt qua eligibility, truy cập bản beta hoặc vùng sai. Gateway phải xác định và ký/xác thực context hoặc dùng kênh tin cậy.
+**Mistake: “Letting clients send `X-Canary: true` is fine.”** Untrusted headers can bypass eligibility, reach beta releases, or hit wrong regions. Gateways must verify and sign/validate context or use a trusted channel.
 
-## 22. Mẫu tài liệu chính sách routing
+## 22. Routing Policy Document Template
 
 ~~~markdown
-# Routing Policy: <tên dịch vụ>
+# Routing Policy: <service name>
 
-## Mục tiêu
-- Năng lực nghiệp vụ / API contract:
-- Đối tượng chịu ảnh hưởng:
-- Mục tiêu rollout / residency / latency:
+## Objective
+- Business capability / API contract:
+- Affected audience:
+- Rollout / residency / latency goals:
 
-## Đầu vào và mức tin cậy
-- API version được client yêu cầu:
+## Inputs and Trust Levels
+- Client-requested API version:
 - Authenticated tenant/user ID:
-- Tenant home region và nguồn dữ liệu có thẩm quyền:
-- Cohort/experiment ID và eligibility:
-- Health/capacity của backend:
-- Thứ tự ưu tiên và policy revision:
+- Tenant home region and authoritative data source:
+- Cohort/experiment ID and eligibility:
+- Backend health/capacity:
+- Precedence order and policy revision:
 
 ## Decision rules
-- Version được hỗ trợ:
+- Supported versions:
 - Allowed regions:
 - Cohort assignment:
 - Candidate backend pools:
 - Default route:
-- Fallback và fail-closed conditions:
+- Fallback and fail-closed conditions:
 
-## State và consistency
+## State and consistency
 - Session/workflow stickiness:
-- Database ownership và write leader:
+- Database ownership and write leader:
 - API/event/schema compatibility:
 - Cross-region data movement:
-- Khả năng rollback dữ liệu:
+- Data rollback capability:
 
 ## Rollout
 - Internal/beta/canary rings:
-- Tỷ lệ tenant/user/request:
-- SLI, SLO và business KPIs:
-- Guardrails và người phê duyệt:
+- Tenant/user/request percentages:
+- SLIs, SLOs, and business KPIs:
+- Guardrails and approvers:
 - Rollback runbook:
 
-## Vận hành
-- Metrics, tracing, logs và dashboards:
-- Health/readiness và discovery:
-- Incident response và failover:
-- Ngày xem xét lại/loại bỏ rule:
+## Operations
+- Metrics, tracing, logs, and dashboards:
+- Health/readiness and discovery:
+- Incident response and failover:
+- Review/deprecation date for rule:
 ~~~
 
-Mẫu này nên được version-control cùng thay đổi policy. Routing configuration cũng là **thành phần phần mềm quan trọng**: cần review, test và khả năng truy nguyên thay đổi.
+This template should be version-controlled alongside policy changes. Routing configuration is **critical software**: it needs reviews, tests, and change traceability.
 
-## 23. Checklist trước khi đưa vào production
+## 23. Pre-Production Checklist
 
-- [ ] Phân biệt contract version, release version và experiment cohort.
-- [ ] Có quy tắc ưu tiên duy nhất khi version × region × cohort cùng áp dụng.
-- [ ] Chỉ sử dụng user/tenant identity từ nguồn đã xác thực.
-- [ ] Định tuyến region phù hợp quyền dữ liệu, ownership và replication.
-- [ ] Có hành vi fail-closed khi không có vùng được phép.
-- [ ] Backend pool được khám phá động và chỉ chứa instance có readiness.
-- [ ] Sticky assignment phù hợp user/tenant/workflow và nhất quán giữa gateway.
-- [ ] Weighted request routing không bị nhầm với stable user cohort.
-- [ ] Mọi canary backend phục vụ cùng API contract khi chia traffic theo weight.
-- [ ] Cache và CDN không trả response sai version, cohort hoặc tenant.
-- [ ] Có plan compatibility cho schema, event và các workflow đang chạy.
-- [ ] Rollback route không được coi là rollback dữ liệu.
-- [ ] Không shadow write traffic có side effect vào production.
-- [ ] Có metric theo region/version/cohort, không tạo high-cardinality metric labels.
-- [ ] Có gate rollout, guardrail và phương án xử lý sự cố được xác nhận.
-- [ ] Các rule cũ được gỡ sau khi hoàn tất migration/deprecation.
+- [ ] Distinguished contract version, release version, and experiment cohort.
+- [ ] Single unambiguous precedence rule when version × region × cohort all apply.
+- [ ] Only authenticated sources used for user/tenant identity.
+- [ ] Region routing aligns with data permissions, ownership, and replication.
+- [ ] Fail-closed behavior defined when no permitted region is available.
+- [ ] Backend pools discovered dynamically and contain only ready instances.
+- [ ] Sticky assignment fits user/tenant/workflow and is consistent across gateways.
+- [ ] Weighted request routing is not confused with stable user cohorts.
+- [ ] All canary backends serve the same API contract when splitting traffic by weight.
+- [ ] Caches and CDNs cannot serve responses for the wrong version, cohort, or tenant.
+- [ ] Compatibility plan exists for schemas, events, and running workflows.
+- [ ] Route rollback is not treated as data rollback.
+- [ ] Write traffic with side effects is never shadowed into production.
+- [ ] Metrics split by region/version/cohort without creating high-cardinality labels.
+- [ ] Rollout gates, guardrails, and incident procedures are verified.
+- [ ] Old rules are cleaned up after migration/deprecation completes.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Định tuyến theo phiên bản, khu vực hoặc nhóm người dùng là quyết định về nơi một yêu cầu hợp lệ được phục vụ, trong những ràng buộc mà hệ thống phải bảo vệ.** Version routing giữ hợp đồng với client; region routing gắn với latency, residency và quyền sở hữu dữ liệu; cohort routing cho phép thử nghiệm và rollout có kiểm soát. Khi kết hợp chúng, hãy xác thực context, chọn pool theo thứ tự rõ ràng, cân bằng tải trên instance khỏe và giữ ổn định trạng thái theo phiên/workflow. Một đợt canary thành công không chỉ là chuyển được 5% request: nó phải giữ nguyên bất biến, bảo mật, khả năng khôi phục và trải nghiệm người dùng.
+**Routing by version, region, or user cohort decides where a valid request is served within the constraints the system must protect.** Version routing preserves client contracts; region routing ties to latency, residency, and data ownership; cohort routing enables controlled testing and rollouts. When combining them, authenticate context, select pools in clear precedence order, load balance across healthy instances, and preserve state consistency across sessions and workflows. A successful canary is not merely shifting 5% of requests: it must preserve invariants, security, recoverability, and user experience.

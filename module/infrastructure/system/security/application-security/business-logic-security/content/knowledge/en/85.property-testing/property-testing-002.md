@@ -1,50 +1,50 @@
-# Transition property tests — Kiểm thử thuộc tính cho chuyển trạng thái
+# Transition property tests — Testing properties for state transitions
 
-Bài học thuộc chương **Property Testing** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Nội dung tập trung vào kiểm thử các bước chuyển trạng thái để phát hiện đường bỏ qua phê duyệt, thao tác sai quyền, dùng lại quyết định cũ hoặc thực hiện tác động nghiệp vụ nhiều lần.
+This lesson belongs to the **Property Testing** chapter of the business logic security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). It focuses on testing state transition steps to detect approval bypass paths, unauthorized actions, reuse of stale decisions, or repeated execution of business effects.
 
-Một đơn hàng đi qua các trạng thái đúng chưa chắc đã an toàn: người duyệt có thể thuộc tenant khác, giá đã đổi sau khi được duyệt, hoặc một lệnh thanh toán được thực hiện hai lần. Vì vậy, transition property test phải kiểm tra **điều kiện chuyển, dữ liệu được bảo vệ và tác động của thao tác**, thay vì chỉ so sánh tên trạng thái cuối cùng.
+An order passing through valid status names is not guaranteed to be secure: the approver may belong to another tenant, the price may have changed after approval, or a payment command may be executed twice. Therefore, transition property tests must verify **transition conditions, protected data, and operation effects**, rather than only comparing the final status name.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Mô hình hóa chuyển trạng thái bằng trạng thái hiện hành, lệnh, chủ thể và ngữ cảnh tin cậy.
-- Viết property cho chuyển hợp lệ, chuyển bị cấm và các bất biến sau mỗi bước.
-- Sinh chuỗi lệnh chứa cả hành vi hợp lệ lẫn tình huống lạm dụng.
-- Đối chiếu hệ thống với mô hình tham chiếu độc lập bằng Java/jqwik.
-- Thu nhỏ chuỗi gây lỗi và biến nó thành regression test có thể tái hiện.
-- Xác định phần cần kiểm thử thêm bằng transaction thật, cạnh tranh đồng thời hoặc tích hợp hệ thống ngoài.
+- Model state transitions using current state, command, subject, and trusted context.
+- Write properties for allowed transitions, forbidden transitions, and invariants after every step.
+- Generate command sequences containing both valid behavior and abuse scenarios.
+- Cross-check the system against an independent reference model using Java/jqwik.
+- Shrink failing sequences and turn them into reproducible regression tests.
+- Identify parts requiring additional testing with real transactions, concurrency contention, or external system integration.
 
-## 1. Từ ví dụ cố định đến thuộc tính của mọi chuyển trạng thái
+## 1. From fixed examples to properties of every state transition
 
-### 1.1. Ví dụ cố định và property bổ sung cho nhau
+### 1.1. Fixed examples and properties complement each other
 
-Một example-based test thường kiểm tra tình huống cụ thể:
-
-```text
-Đơn đang PENDING_APPROVAL.
-Approver hợp lệ phê duyệt đơn.
-Kết quả là APPROVED.
-```
-
-Một transition property diễn đạt quy luật tổng quát hơn:
+An example-based test typically checks a specific scenario:
 
 ```text
-Với mọi đơn đang chờ phê duyệt và ngữ cảnh hợp lệ,
-nếu phê duyệt được chấp nhận:
-  người duyệt phải có quyền đối với đúng đơn;
-  trạng thái mới phải là APPROVED;
-  dữ liệu thuộc tính được bảo vệ phải giữ nguyên;
-  version phải thay đổi theo hợp đồng.
-
-Với mọi trạng thái hoặc chủ thể không đáp ứng điều kiện:
-  phê duyệt phải bị từ chối;
-  dữ liệu nghiệp vụ và tác động thành công không được phát sinh.
+Order is in PENDING_APPROVAL.
+Valid approver approves the order.
+Result is APPROVED.
 ```
 
-Property-based testing tạo nhiều đầu vào từ bộ sinh rồi tìm phản ví dụ. Một lần chạy hữu hạn không phải chứng minh toán học cho toàn bộ không gian trạng thái. Sức mạnh của bộ kiểm thử phụ thuộc vào thuộc tính, mô hình kỳ vọng, phân phối đầu vào và khả năng quan sát tác động.
+A transition property expresses a more general rule:
 
-### 1.2. Lỗi thường nằm trong lịch sử thao tác
+```text
+For every order awaiting approval and valid context,
+if approval is accepted:
+  the approver must be authorized for that specific order;
+  the new status must be APPROVED;
+  protected attribute data must remain unchanged;
+  version must change according to contract.
 
-Xét ba chuỗi sau:
+For any state or subject not meeting the conditions:
+  approval must be rejected;
+  business data and success effects must not be produced.
+```
+
+Property-based testing creates many inputs from generators to search for counterexamples. A finite run is not a mathematical proof over the entire state space. The strength of the test suite depends on the properties, the expectation model, the input distribution, and the ability to observe effects.
+
+### 1.2. Bugs often hide in the operation history
+
+Consider these three sequences:
 
 ```text
 SUBMIT → APPROVE → PAY
@@ -52,13 +52,13 @@ SUBMIT → CANCEL → APPROVE → PAY
 SUBMIT → APPROVE → PAY → PAY
 ```
 
-Nếu chỉ kiểm tra trạng thái cuối là `PAID`, cả ba có thể trông như thành công. Nhưng chuỗi thứ hai cố thanh toán đơn đã hủy; chuỗi thứ ba thử thực hiện thanh toán lại.
+If you only check that the final status is `PAID`, all three might look successful. Yet the second sequence attempts to pay a cancelled order; the third attempts to execute payment twice.
 
-OWASP khuyến nghị xây dựng misuse case để kiểm tra việc hoàn thành quy trình khi bỏ qua hoặc thực hiện sai thứ tự các bước. Transition property test đưa hướng kiểm tra này vào các chuỗi lệnh có thể sinh và chạy tự động. [OWASP WSTG: Circumvention of Work Flows](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows/).
+OWASP recommends building misuse cases to test workflow completion when steps are skipped or executed out of order. Transition property testing brings this approach into command sequences that can be generated and executed automatically. [OWASP WSTG: Circumvention of Work Flows](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows/).
 
-## 2. Mô hình hóa đầy đủ một bước chuyển
+## 2. Completely modeling a transition step
 
-Có thể mô tả một bước bằng:
+A step can be described as:
 
 ```text
 transition(state, command, actor, trustedContext)
@@ -67,18 +67,18 @@ transition(state, command, actor, trustedContext)
     | Replayed(previousResult)
 ```
 
-Trong đó:
+Where:
 
-- `state` là bản chụp hiện hành của đối tượng nghiệp vụ.
-- `command` là ý định thực hiện, chẳng hạn submit, approve hoặc pay.
-- `actor` là danh tính và thuộc tính quyền từ nguồn đã xác thực.
-- `trustedContext` gồm thời gian máy chủ, báo giá, chính sách hoặc dữ liệu khác đã được tải/xác minh.
-- `effects` là tác động dự định tạo ra, chẳng hạn ghi đơn, tạo payment intent hoặc ghi sự kiện nghiệp vụ.
-- `Replayed` chỉ tồn tại nếu hợp đồng hỗ trợ trả lại kết quả yêu cầu trước đó.
+- `state` is the current snapshot of the business object.
+- `command` is the intended action, such as submit, approve, or pay.
+- `actor` is the identity and permission attributes from an authenticated source.
+- `trustedContext` includes server time, quotes, policies, or other loaded/verified data.
+- `effects` are the intended side effects, such as writing the order, creating a payment intent, or recording a business event.
+- `Replayed` exists only if the contract supports returning the result of a previous request.
 
-### 2.1. Trạng thái nghiệp vụ lớn hơn một enum
+### 2.1. Business state is larger than an enum
 
-Trạng thái cần quan sát có thể là:
+The observable state may be:
 
 ```text
 OrderSnapshot = (
@@ -94,147 +94,147 @@ OrderSnapshot = (
 )
 ```
 
-Hai bản chụp cùng có `status = APPROVED` nhưng khác tổng tiền hoặc tenant không phải cùng một trạng thái nghiệp vụ.
+Two snapshots both having `status = APPROVED` but differing in total amount or tenant are not the same business state.
 
-Ví dụ, nếu đơn được duyệt ở version 7 rồi đổi giá ở version 8, kiểm tra `status == APPROVED` có thể chưa đủ. Hợp đồng có thể yêu cầu `approvedVersion == currentVersion`, hoặc đưa đơn về trạng thái chờ khi dữ liệu nhạy cảm thay đổi. Chính sách phải được xác định trước khi viết property.
+For example, if an order was approved at version 7 and then its price changed at version 8, checking `status == APPROVED` may be insufficient. The contract might require `approvedVersion == currentVersion`, or return the order to pending status when sensitive data changes. The policy must be defined before writing the property.
 
-### 2.2. Tách cạnh chuyển trạng thái và guard
+### 2.2. Separating transition edges and guards
 
-Một cạnh thể hiện chuyển nào có thể tồn tại:
+An edge represents which transition can exist:
 
 ```text
 PENDING_APPROVAL --APPROVE--> APPROVED
 ```
 
-Guard quyết định khi nào cạnh đó được sử dụng:
+A guard decides when that edge may be taken:
 
 ```text
-actor cùng tenant với đơn
-AND actor có vai trò approver
-AND actor không phải người tạo đơn
-AND dữ liệu được duyệt còn hiệu lực
+actor is in the same tenant as the order
+AND actor has the approver role
+AND actor is not the order creator
+AND approved data is still valid
 ```
 
-Kiểm tra đồ thị mà bỏ guard sẽ bỏ sót lỗi phân quyền. Kiểm tra guard mà bỏ trạng thái hiện hành sẽ bỏ sót lỗi bỏ bước hoặc mở lại trạng thái đã kết thúc.
+Checking the graph while ignoring guards misses authorization bugs. Checking guards while ignoring the current state misses step-skipping or reopening terminal states.
 
-## 3. Hợp đồng minh họa: đơn hàng cần phê duyệt
+## 3. Illustrative contract: order requiring approval
 
-Các quy tắc dưới đây là giả định cụ thể của bài học, không phải quy tắc bắt buộc cho mọi hệ thống.
+The rules below are specific assumptions of this lesson, not mandatory rules for every system.
 
-- Người tạo được submit đơn nháp, thanh toán đơn đã duyệt và hủy đơn trước khi thanh toán.
-- Approver cùng tenant, khác người tạo, được phê duyệt đơn đang chờ.
-- Người tạo có thêm vai trò approver vẫn không được tự duyệt.
-- Chỉ đơn `APPROVED` mới được thanh toán.
-- `PAID` và `CANCELLED` không có chuyển đi trong phạm vi ví dụ.
-- Lệnh bị từ chối không đổi trạng thái, version hoặc tác động thành công.
-- Lệnh hợp lệ tăng version đúng một đơn vị.
-- Một đơn chỉ tạo tối đa một payment intent trong mô hình này.
-- Ví dụ lõi chưa hỗ trợ replay bằng idempotency key; lệnh lặp sau thành công bị xét lại theo trạng thái hiện hành.
+- The creator may submit a draft order, pay an approved order, and cancel an order before payment.
+- An approver in the same tenant, other than the creator, may approve a pending order.
+- A creator who also holds the approver role still cannot self-approve.
+- Only an `APPROVED` order may be paid.
+- `PAID` and `CANCELLED` have no outgoing transitions within the example's scope.
+- A rejected command does not change status, version, or success effects.
+- A valid command increments version by exactly one.
+- An order creates at most one payment intent in this model.
+- The core example does not yet support replay via idempotency key; repeated commands after success are re-evaluated against the current state.
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: SUBMIT bởi người tạo
-    PENDING_APPROVAL --> APPROVED: APPROVE bởi người duyệt hợp lệ
-    APPROVED --> PAID: PAY bởi người tạo
-    DRAFT --> CANCELLED: CANCEL bởi người tạo
-    PENDING_APPROVAL --> CANCELLED: CANCEL bởi người tạo
-    APPROVED --> CANCELLED: CANCEL bởi người tạo
+    DRAFT --> PENDING_APPROVAL: SUBMIT by creator
+    PENDING_APPROVAL --> APPROVED: APPROVE by valid approver
+    APPROVED --> PAID: PAY by creator
+    DRAFT --> CANCELLED: CANCEL by creator
+    PENDING_APPROVAL --> CANCELLED: CANCEL by creator
+    APPROVED --> CANCELLED: CANCEL by creator
 ```
 
-Bảng hợp đồng:
+Contract table:
 
-| Trạng thái trước | Lệnh | Chủ thể được phép | Trạng thái sau |
+| Previous state | Command | Allowed subject | Next state |
 |---|---|---|---|
-| DRAFT | SUBMIT | Người tạo | PENDING_APPROVAL |
-| PENDING_APPROVAL | APPROVE | Approver cùng tenant, khác người tạo | APPROVED |
-| APPROVED | PAY | Người tạo | PAID |
-| DRAFT | CANCEL | Người tạo | CANCELLED |
-| PENDING_APPROVAL | CANCEL | Người tạo | CANCELLED |
-| APPROVED | CANCEL | Người tạo | CANCELLED |
-| Mọi trường hợp còn lại | Bất kỳ lệnh trong ví dụ | Không có | Từ chối, giữ nguyên dữ liệu nghiệp vụ |
+| DRAFT | SUBMIT | Creator | PENDING_APPROVAL |
+| PENDING_APPROVAL | APPROVE | Approver in same tenant, not creator | APPROVED |
+| APPROVED | PAY | Creator | PAID |
+| DRAFT | CANCEL | Creator | CANCELLED |
+| PENDING_APPROVAL | CANCEL | Creator | CANCELLED |
+| APPROVED | CANCEL | Creator | CANCELLED |
+| All remaining cases | Any command in example | None | Rejected, business data unchanged |
 
-“Trạng thái kết thúc” luôn phụ thuộc phạm vi. Hệ thống có hoàn tiền có thể cho `PAID → REFUND_PENDING`; điều đó cần mô hình và property riêng. Không áp quy tắc “PAID không bao giờ đổi” sang một miền khác khi hợp đồng có thêm chuyển hợp lệ.
+A "terminal state" is always scope-dependent. A system with refunds may allow `PAID → REFUND_PENDING`; that requires its own model and properties. Do not apply "PAID never changes" to a different domain where the contract includes additional valid transitions.
 
-## 4. Những property cần kiểm tra
+## 4. Properties to check
 
-### P1. Chỉ chấp nhận cạnh và guard được phép
+### P1. Accept only allowed edges and guards
 
-Với mỗi bước:
+For each step:
 
 ```text
 accepted
-  ⇔ cạnh (stateBefore.status, command.action) tồn tại
-     AND actor thỏa guard của cạnh
-     AND các điều kiện dữ liệu/ngữ cảnh đều đúng
+  ⇔ edge (stateBefore.status, command.action) exists
+     AND actor satisfies the edge's guard
+     AND data/context conditions all hold
 ```
 
-Dấu hai chiều có ý nghĩa: hệ thống phải từ chối thao tác bị cấm và vẫn phải chấp nhận thao tác được phép. Nếu chỉ viết “khi thành công thì trạng thái đúng”, implementation luôn từ chối có thể vượt qua property.
+The biconditional matters: the system must reject forbidden operations and still accept allowed ones. If you only write "when it succeeds, the state is right", an implementation that always rejects could pass the property.
 
-### P2. Lệnh bị từ chối không tạo thay đổi nghiệp vụ
+### P2. Rejected commands produce no business changes
 
 ```text
 Rejected ⇒ businessSnapshotAfter = businessSnapshotBefore
 ```
 
-Bản chụp nên bao gồm status, version, số tiền, tenant, quan hệ sở hữu và các tác động thành công cần bảo vệ.
+The snapshot should include status, version, amounts, tenant, ownership relations, and protected success effects.
 
-Audit về lần bị từ chối có thể được ghi nếu đó là thiết kế có chủ đích. Vì vậy, không nhất thiết so sánh toàn bộ log hoặc metric bằng nhau. Phải phân biệt audit bảo mật với event “đã phê duyệt”, lệnh thu tiền hoặc bản ghi thành công.
+Security audits for rejected attempts may be recorded if that is an intentional design. Therefore, you do not necessarily compare all logs or metrics for exact equality. You must distinguish security audit logs from "approved" events, charge commands, or success records.
 
-### P3. Thành công có đúng hậu điều kiện
+### P3. Success produces exact postconditions
 
 ```text
 Accepted ⇒
-  statusAfter = trạng thái đích trong hợp đồng
+  statusAfter = target status in contract
   versionAfter = versionBefore + 1
-  các thuộc tính không được sửa vẫn giữ nguyên
+  unmodified attributes remain unchanged
 ```
 
-Tùy miền, có thể kiểm tra thêm người duyệt, thời điểm duyệt và version dữ liệu được duyệt. Đừng chỉ assert rằng status “đã thay đổi”.
+Depending on the domain, you may also check the approver, approval timestamp, and approved data version. Do not assert only that status "changed".
 
-### P4. Tiền điều kiện phải đúng tại bước đang xét
+### P4. Preconditions must hold at the step being evaluated
 
-Trong mô hình minh họa:
+In the illustrative model:
 
 ```text
-PAY được chấp nhận ⇒ trạng thái ngay trước PAY là APPROVED
-APPROVE được chấp nhận ⇒ trạng thái ngay trước APPROVE là PENDING_APPROVAL
+PAY accepted ⇒ state immediately before PAY is APPROVED
+APPROVE accepted ⇒ state immediately before APPROVE is PENDING_APPROVAL
 ```
 
-Trong mô hình có sửa giá hoặc thu hồi quyền, điều kiện phải được kiểm tra trên dữ liệu hiện hành. Việc một actor từng có quyền hoặc đơn từng được duyệt không đủ để cho phép bước tiếp theo.
+In a model with price edits or permission revocations, conditions must be checked against current data. The fact that an actor previously held a permission or an order was previously approved is not enough to allow the next step.
 
-### P5. Tác động không bị lặp ngoài hợp đồng
+### P5. Effects are not duplicated outside the contract
 
 ```text
 0 ≤ paymentIntentCount ≤ 1
 ```
 
-Lệnh `PAY` đầu tiên hợp lệ tạo một payment intent; các lần `PAY` sau không được tạo thêm. Đây là thuộc tính an toàn về số lần tác động trong mô hình, chưa phải bảo đảm “thu tiền đúng một lần” qua hệ thống thanh toán thực tế.
+The first valid `PAY` command creates one payment intent; subsequent `PAY` calls must not create another. This is a safety property on the effect count within the model, not yet a guarantee of "charging exactly once" across a real payment system.
 
-### P6. Bất biến phải đúng sau mọi tiền tố của chuỗi
+### P6. Invariants must hold after every prefix of a sequence
 
-Với chuỗi `c1, c2, ..., cn`, kiểm tra sau từng bước:
+For a sequence `c1, c2, ..., cn`, check after each step:
 
 ```text
 S0 --c1--> S1 --c2--> S2 ... --cn--> Sn
 I(S0), I(S1), I(S2), ..., I(Sn)
 ```
 
-Nếu hệ thống tạm ghi nhận tác động sai ở bước 2 rồi sửa lại ở bước 3, chỉ kiểm tra `Sn` sẽ bỏ qua lỗi. Với miền thuần, kiểm tra sau mỗi lệnh đã đủ quan sát các ranh giới thao tác; để thấy ghi dở dang bên trong một lệnh cần các kiểm thử khác.
+If the system temporarily records an invalid effect at step 2 and corrects it at step 3, checking only `Sn` misses the bug. For a pure domain model, checking after each command suffices to observe operation boundaries; seeing partial writes inside a single command requires other tests.
 
-## 5. Oracle: mô hình kỳ vọng phải độc lập
+## 5. Oracle: the expectation model must be independent
 
-**Oracle** là cơ sở để xác định kết quả đúng. Trong transition property test, oracle thường là một mô hình tham chiếu nhỏ.
+An **oracle** is the basis for determining the correct result. In transition property testing, the oracle is typically a small reference model.
 
-Một mô hình tốt:
+A good model:
 
-- Diễn đạt hợp đồng bằng bảng cạnh hoặc quy tắc đơn giản.
-- Không gọi hàm phân quyền, chuyển trạng thái hoặc tính tiền của production để tính expected.
-- Duy trì trạng thái kỳ vọng của chính nó.
-- So sánh kết quả cho phép/từ chối, dữ liệu và tác động quan sát được sau từng lệnh.
-- Được kiểm tra lại với ví dụ nghiệp vụ đã được thống nhất.
+- Expresses the contract using an edge table or simple rules.
+- Does not call production authorization, transition, or pricing functions to compute expected results.
+- Maintains its own expected state.
+- Compares allow/reject decisions, data, and observable effects after each command.
+- Is cross-checked against agreed-upon business examples.
 
-Một mô hình yếu:
+A weak model:
 
 ```text
 expectedAllowed = production.canTransition(command)
@@ -242,57 +242,57 @@ actual = production.execute(command)
 assert actual.allowed == expectedAllowed
 ```
 
-Nếu cả hai hàm dùng chung guard sai, property có thể đồng thuận với lỗi.
+If both functions share a faulty guard, the property can agree with the bug.
 
-Dùng chung kiểu enum hoặc cấu trúc dữ liệu đơn giản thường không phải vấn đề. Dùng chung quyết định nghiệp vụ để tính cả actual và expected mới là nguy cơ chính. Ngay cả mô hình viết độc lập vẫn có thể sai vì hiểu sai yêu cầu; cần các ví dụ cố định và trao đổi với người sở hữu nghiệp vụ để kiểm tra hợp đồng.
+Sharing enum types or simple data structures is usually not an issue. Sharing business decision logic to compute both actual and expected is the main risk. Even an independently written model can be wrong due to misunderstood requirements; fixed examples and discussions with business owners are needed to validate the contract.
 
-## 6. Thiết kế bộ sinh chuỗi lệnh
+## 6. Designing command sequence generators
 
-### 6.1. Sinh cả thao tác được phép và thao tác bị cấm
+### 6.1. Generating both allowed and forbidden operations
 
-Bộ sinh cần chứa:
+Generators should include:
 
-| Nhóm | Ví dụ | Mục tiêu |
+| Group | Example | Goal |
 |---|---|---|
-| Đi đúng luồng | SUBMIT → APPROVE → PAY | Hệ thống cho phép nghiệp vụ hợp lệ |
-| Bỏ bước | PAY ngay từ DRAFT | Không thanh toán khi chưa duyệt |
-| Đảo thứ tự | APPROVE → SUBMIT | Không duyệt đơn chưa gửi |
-| Lặp bước | APPROVE → APPROVE | Không tạo lại quyết định thành công |
-| Sau hủy | CANCEL → APPROVE → PAY | Không mở lại đơn đã hủy ngoài hợp đồng |
-| Sai quyền | Người tạo tự duyệt; người khác thanh toán | Guard theo đối tượng được thực thi |
-| Khác tenant | Approver tenant B duyệt đơn tenant A | Không dùng vai trò để vượt phạm vi tenant |
-| Dữ liệu đã cũ | Sửa giá sau duyệt rồi PAY | Không dùng quyết định hết hiệu lực |
+| Happy path | SUBMIT → APPROVE → PAY | System permits valid business flows |
+| Step skipping | PAY directly from DRAFT | Prevent payment without approval |
+| Out of order | APPROVE → SUBMIT | Prevent approving unsubmitted orders |
+| Repeated step | APPROVE → APPROVE | Prevent recreating a successful decision |
+| Post-cancellation | CANCEL → APPROVE → PAY | Prevent reopening cancelled orders outside contract |
+| Wrong permission | Creator self-approves; someone else pays | Object-level guards are enforced |
+| Cross-tenant | Tenant-B approver approves tenant-A order | Roles cannot cross tenant scope |
+| Stale data | Edit price after approval then PAY | Prevent using an invalidated decision |
 
-Không lọc bỏ mọi lệnh không hợp lệ bằng precondition của bộ sinh. Làm như vậy chỉ kiểm tra đường hợp lệ và xóa mất chính hành vi tấn công cần thử.
+Do not filter out all invalid commands using generator preconditions. Doing so tests only valid paths and eliminates the exact attack behaviors you need to probe.
 
-Nếu dùng công cụ stateful testing chỉ chạy action khi precondition đúng, hãy có action chuyên biểu diễn yêu cầu bị cấm và assert từ chối, hoặc duy trì một property riêng cho chuỗi tùy ý.
+If using a stateful testing tool that only runs actions when preconditions hold, include dedicated actions representing forbidden requests and assert rejection, or maintain a separate property for arbitrary sequences.
 
-### 6.2. Chuỗi ngẫu nhiên hoàn toàn dễ bỏ lỡ đường sâu
+### 6.2. Purely random sequences easily miss deep paths
 
-Giả sử mỗi bước chọn đều giữa nhiều actor và nhiều action. Chuỗi có thể bị từ chối liên tục ở `DRAFT`, hoặc hủy sớm rồi dành phần lớn thời gian thử trên `CANCELLED`.
+Suppose every step chooses uniformly across many actors and actions. Sequences may be repeatedly rejected at `DRAFT`, or cancel early and spend most of the time testing `CANCELLED`.
 
-Nên kết hợp:
+You should combine:
 
-1. Chuỗi tự do để thử nhiều thứ tự và thao tác không hợp lệ.
-2. Tiền tố hợp lệ để chắc chắn đi đến `PENDING_APPROVAL` hoặc `APPROVED`, sau đó gắn phần đuôi tùy ý.
-3. Tiền tố đến trạng thái kết thúc để kiểm tra không tạo tác động thêm.
-4. Chuỗi hợp lệ bị sửa đúng một yếu tố: actor, tenant, version, số tiền hoặc thời gian.
+1. Free-form sequences to test varied orderings and invalid operations.
+2. Valid prefixes to reliably reach `PENDING_APPROVAL` or `APPROVED`, followed by an arbitrary suffix.
+3. Prefixes reaching a terminal state to verify no further effects are created.
+4. Valid sequences mutated in exactly one factor: actor, tenant, version, amount, or time.
 
-Không chỉ tăng số lần chạy khi phân phối đầu vào chưa đi vào khu vực cần kiểm tra.
+Do not simply increase the number of tries when the input distribution is not reaching the areas you need to test.
 
-### 6.3. Tạo mới hệ thống cho mỗi lần thử
+### 6.3. Creating a fresh system for each try
 
-Mỗi mẫu chuỗi phải bắt đầu từ trạng thái đã biết, chẳng hạn một đơn nháp hoàn toàn mới. Không dùng cùng repository giả, event buffer hoặc đối tượng mutable qua nhiều lần thử.
+Each sequence sample must start from a known state, such as a brand-new draft order. Do not reuse the same fake repository, event buffer, or mutable objects across multiple tries.
 
-Nếu dữ liệu cũ còn tồn tại, kết quả sẽ phụ thuộc thứ tự chạy và quá trình shrinking khó tái hiện. Với adapter có I/O, cần chiến lược cô lập dữ liệu, reset hoặc transaction phù hợp.
+If stale data persists, results become run-order dependent and shrinking becomes hard to reproduce. With I/O adapters, an appropriate data isolation, reset, or transaction strategy is needed.
 
-## 7. Ví dụ Java/jqwik: đối chiếu từng bước với mô hình
+## 7. Java/jqwik example: step-by-step comparison against a model
 
-Ví dụ sau sử dụng Java 17 trở lên. Bộ test cần jqwik chạy trên JUnit Platform và JUnit Jupiter API cho các assertion. `@Property`, `@ForAll`, bộ sinh `Arbitrary` và combinator là các thành phần của jqwik; hướng dẫn chính thức mô tả cách kết hợp bộ sinh và chạy property. [jqwik User Guide](https://jqwik.net/docs/current/user-guide.html#combining-arbitraries).
+The following example uses Java 17 or later. The test suite requires jqwik running on JUnit Platform and the JUnit Jupiter API for assertions. `@Property`, `@ForAll`, `Arbitrary` generators, and combinators are jqwik components; the official guide describes how to combine generators and run properties. [jqwik User Guide](https://jqwik.net/docs/current/user-guide.html#combining-arbitraries).
 
-Để ví dụ tự chứa, đoạn mã có một SUT trong bộ nhớ và một mô hình tham chiếu dùng bảng. Khi áp dụng vào dự án, thay `OrderMachine` bằng adapter gọi logic miền thật; giữ phần expected độc lập.
+To remain self-contained, the snippet includes an in-memory SUT and a table-driven reference model. When applying this to a project, replace `OrderMachine` with an adapter calling real domain logic while keeping the expected model independent.
 
-Mã lõi chỉ kiểm tra trạng thái, nhóm actor, version và số payment intent. Số tiền, báo giá, thời gian, transaction và idempotency được mở rộng ở các phần sau.
+The core code checks only status, actor categories, version, and payment intent count. Amounts, quotes, time, transactions, and idempotency are extended in later sections.
 
 ```java
 import java.util.ArrayList;
@@ -347,7 +347,7 @@ class TransitionProperties {
 
     record Edge(Status from, Action action) {}
 
-    // SUT minh họa: quyết định bằng guard và switch.
+    // Illustrative SUT: decides via guards and switch.
     static final class OrderMachine {
         private final String tenantId = "tenant-a";
         private final String ownerId = "u-1";
@@ -406,8 +406,8 @@ class TransitionProperties {
         }
     }
 
-    // Oracle: bảng cạnh và tập actor lấy từ hợp đồng,
-    // không gọi guard hoặc execute của SUT.
+    // Oracle: edge table and actor sets derived from contract,
+    // without calling SUT guards or execute.
     static final class ReferenceModel {
         private static final Map<Edge, Status> EDGES = Map.of(
                 new Edge(Status.DRAFT, Action.SUBMIT),
@@ -535,309 +535,309 @@ class TransitionProperties {
 }
 ```
 
-### 7.1. Bộ test đang kiểm tra điều gì?
+### 7.1. What is the test suite checking?
 
-- Chuỗi tùy ý có cả lệnh hợp lệ và không hợp lệ, bao gồm actor khác tenant và người tạo có vai trò approver.
-- SUT và mô hình khởi tạo mới cho từng mẫu.
-- Sau từng lệnh, so sánh cả quyết định chấp nhận và toàn bộ snapshot quan sát được.
-- Lệnh bị từ chối phải giữ nguyên snapshot.
-- Version bằng số chuyển được chấp nhận trong hợp đồng minh họa.
-- Số payment intent không vượt một.
-- Tiền tố hợp lệ buộc bộ test đi đến trạng thái đã duyệt hoặc đã thanh toán, giảm lệ thuộc vào xác suất tình cờ sinh đúng luồng.
+- Arbitrary sequences containing both valid and invalid commands, including a cross-tenant actor and a creator holding the approver role.
+- SUT and model freshly initialized for each sample.
+- After every command, comparison of both the acceptance decision and the entire observable snapshot.
+- Rejected commands must keep the snapshot unchanged.
+- Version equals the number of accepted transitions in the illustrative contract.
+- Payment intent count does not exceed one.
+- Valid prefixes force the test suite to reach the approved or paid state, reducing reliance on accidentally generating a full valid path.
 
-Số lần thử và độ dài 40 là ngân sách minh họa, không phải ngưỡng bảo mật chung. Cần điều chỉnh dựa trên thời gian chạy, độ sâu quy trình và thống kê phân phối.
+The try counts and length 40 are illustrative budgets, not general security thresholds. Adjust them based on runtime, workflow depth, and distribution statistics.
 
-### 7.2. Vì sao snapshot phải sao chép collection?
+### 7.2. Why must snapshots copy collections?
 
-Nếu snapshot giữ cùng tham chiếu đến danh sách mutable của SUT, biến `before` cũng có thể bị thay đổi sau khi thực thi lệnh. Khi đó, so sánh trước/sau có thể che giấu lỗi.
+If the snapshot keeps a reference to the SUT's mutable list, the `before` variable could also mutate after executing the command. Then, before/after comparison can mask bugs.
 
-`List.copyOf` tạo bản chụp không thay đổi của danh sách action enum. Với phần tử là đối tượng mutable, cần thiết kế snapshot bất biến sâu phù hợp; chỉ sao chép lớp vỏ collection chưa đủ.
+`List.copyOf` creates an unmodifiable snapshot of the enum action list. When elements are mutable objects, a suitably deep immutable snapshot must be designed; copying only the outer collection shell is not enough.
 
-### 7.3. Vì sao không chỉ kiểm tra invariant?
+### 7.3. Why not check only invariants?
 
-Invariant `paymentIntents <= 1` không phát hiện hệ thống luôn từ chối. So sánh `expectedAccepted` với `actualAccepted` buộc hệ thống thực hiện những chuyển hợp lệ.
+The invariant `paymentIntents <= 1` will not catch a system that always rejects. Comparing `expectedAccepted` against `actualAccepted` forces the system to perform valid transitions.
 
-Ngược lại, chỉ so sánh quyết định mà không quan sát snapshot sẽ bỏ sót trường hợp trả `false` nhưng đã tăng version hoặc tạo tác động trước đó.
+Conversely, comparing only the decision without observing the snapshot misses cases that return `false` yet have already incremented the version or created an effect beforehand.
 
-### 7.4. Giới hạn của fixture actor hữu hạn
+### 7.4. Limitations of a finite actor fixture
 
-Tập actor trong mã là các lớp tương đương phục vụ hợp đồng cụ thể, không phải sinh mọi danh tính có thể có. Khi chuyển sang hệ thống thật, bổ sung actor cùng user ID nhưng khác tenant, actor bị thu hồi quyền, chủ thể dịch vụ hoặc quan hệ ủy quyền nếu miền có hỗ trợ.
+The actor set in the code represents equivalence classes serving a specific contract, not every possible identity. When moving to a real system, add actors with the same user ID in different tenants, actors with revoked permissions, service principals, or delegation relationships if the domain supports them.
 
-Không mở rộng mô hình bằng cách suy rằng một tên role đại diện cho mọi quan hệ quyền. Chủ thể cần được xây dựng từ principal tin cậy, không từ các trường role/tenant do client tự khai.
+Do not extend the model by assuming a single role name represents all permission relationships. Subjects must be constructed from a trusted principal, not from client-supplied role/tenant fields.
 
-## 8. Đọc phản ví dụ và shrinking
+## 8. Reading counterexamples and shrinking
 
-Giả sử implementation bị sửa để cho `PAY` từ `PENDING_APPROVAL`. Bộ test có thể báo một chuỗi dài; sau thu nhỏ, phản ví dụ có thể còn:
+Suppose the implementation is mutated to allow `PAY` from `PENDING_APPROVAL`. The test suite might report a long sequence; after shrinking, the counterexample might reduce to:
 
 ```text
 SUBMIT(OWNER)
 PAY(OWNER)
 
-Mô hình: từ chối PAY, vẫn PENDING_APPROVAL, paymentIntents = 0.
-SUT lỗi: chấp nhận PAY, thành PAID, paymentIntents = 1.
+Model: rejects PAY, stays PENDING_APPROVAL, paymentIntents = 0.
+Buggy SUT: accepts PAY, becomes PAID, paymentIntents = 1.
 ```
 
-Nếu bỏ kiểm tra trạng thái khi phê duyệt, phản ví dụ khác có thể là:
+If the state check on approval is removed, another counterexample might be:
 
 ```text
 APPROVE(APPROVER)
 
-Mô hình: từ chối vì đơn vẫn DRAFT.
-SUT lỗi: chấp nhận và chuyển APPROVED.
+Model: rejects because the order is still DRAFT.
+Buggy SUT: accepts and transitions to APPROVED.
 ```
 
-Shrinking tìm đầu vào nhỏ hơn vẫn làm property thất bại; kết quả phụ thuộc bộ sinh và cách thu nhỏ, không nhất thiết là phản ví dụ nhỏ nhất toàn cục. Báo cáo jqwik cung cấp thông tin mẫu thất bại và seed phục vụ tái hiện. [jqwik User Guide: Result Shrinking](https://jqwik.net/docs/current/user-guide.html#result-shrinking).
+Shrinking searches for a smaller input that still falsifies the property; the outcome depends on the generator and shrinker, not necessarily yielding the globally smallest counterexample. jqwik reporting provides the failing sample and seed for reproduction. [jqwik User Guide: Result Shrinking](https://jqwik.net/docs/current/user-guide.html#result-shrinking).
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Đọc bước đầu tiên mà actual khác model, không chỉ trạng thái cuối.
-2. Xác định lỗi thuộc implementation, model, generator hay hợp đồng chưa rõ.
-3. Lưu seed, phiên bản công cụ và dữ liệu cấu hình liên quan khi tái hiện.
-4. Chuyển chuỗi đã thu nhỏ thành regression test tường minh.
-5. Sửa đúng lớp chịu trách nhiệm, rồi giữ cả regression test và property.
+1. Read the first step where actual diverges from the model, not just the final state.
+2. Identify whether the bug lies in the implementation, model, generator, or an unclear contract.
+3. Save the seed, tool versions, and relevant configuration data for reproduction.
+4. Convert the shrunk sequence into an explicit regression test.
+5. Fix the responsible layer, then keep both the regression test and the property.
 
-Không chỉ lưu seed làm đặc tả lâu dài: thay đổi bộ sinh hoặc phiên bản công cụ có thể làm cùng seed tạo mẫu khác. Chuỗi lệnh cụ thể là chứng cứ dễ đọc và bền hơn cho lỗi đã biết.
+Do not rely solely on saving seeds as a long-term specification: changes to generators or tool versions can cause the same seed to produce a different sample. Concrete command sequences are more readable and durable evidence for known bugs.
 
-Khi bộ sinh tạo quan hệ phụ thuộc như “duyệt version đang có”, shrinking phải giữ hoặc tính lại quan hệ đó theo mô hình. Nếu biến mẫu thành dữ liệu không hợp lệ từ bước đầu, lỗi sâu cần tìm có thể bị che mất.
+When generators produce dependent relationships such as "approve the current version", shrinking must preserve or recompute that relationship according to the model. If shrinking turns a sample into invalid data from step one, the deeper bug being sought may be masked.
 
-## 9. Mở rộng chuyển trạng thái với số tiền và quyết định phê duyệt
+## 9. Extending state transitions with amounts and approval decisions
 
-Lỗi quan trọng là dữ liệu thay đổi nhưng quyền đi tiếp vẫn giữ nguyên.
+A critical bug class occurs when data changes while permission to proceed remains intact.
 
-Giả sử bổ sung lệnh `CHANGE_TOTAL`. Hai hợp đồng có thể chọn là:
+Suppose a `CHANGE_TOTAL` command is added. Two possible contracts are:
 
-| Chính sách | Khi sửa tổng tiền sau duyệt | Property cần có |
+| Policy | When total is edited after approval | Required property |
 |---|---|---|
-| Khóa dữ liệu sau duyệt | Từ chối sửa | Tổng tiền, status và version giữ nguyên khi bị từ chối |
-| Cho sửa nhưng yêu cầu duyệt lại | Tăng version, vô hiệu hóa phê duyệt, quay về trạng thái chờ | Không PAY trước khi duyệt version mới |
+| Lock data after approval | Reject modification | Total, status, and version stay unchanged when rejected |
+| Allow edit but require re-approval | Increment version, invalidate approval, return to pending status | Cannot PAY before approving the new version |
 
-Không trộn hai chính sách trong cùng expected khi chưa xác định hợp đồng.
+Do not mix the two policies in the same expected model without specifying the contract.
 
-Với chính sách duyệt lại, sinh những chuỗi như:
+With the re-approval policy, generate sequences such as:
 
 ```text
 SUBMIT → APPROVE(version 2)
-→ CHANGE_TOTAL(giá mới, version 3)
+→ CHANGE_TOTAL(new price, version 3)
 → PAY
 ```
 
 Property:
 
 ```text
-PAY được chấp nhận
-  ⇒ phê duyệt hiện tại bao phủ đúng version dữ liệu cần thanh toán
-  AND tổng tiền thanh toán khớp tổng tiền chuẩn phía máy chủ
-  AND tiền tệ phù hợp
+PAY accepted
+  ⇒ current approval covers the exact data version being paid
+  AND payment total matches server-canonical total
+  AND currency matches
 ```
 
-Ngoài đổi giá, thử đổi số lượng, địa chỉ có ảnh hưởng chi phí, người thụ hưởng hoặc loại dịch vụ theo miền thực tế. Phải xác định trường nào làm mất hiệu lực phê duyệt; không coi mọi chỉnh sửa, như ghi chú nội bộ, đều có cùng ảnh hưởng.
+Beyond price changes, test changing quantities, cost-affecting addresses, beneficiaries, or service tiers according to the real domain. Identify which fields invalidate approval; do not assume every edit, such as an internal note, has the same effect.
 
-Khi kiểm thử số tiền nguyên, sinh dữ liệu quanh biên: 0, 1, đúng hạn mức và vượt hạn mức một đơn vị. Nếu có hoàn tiền từng phần, theo dõi số đã thu và đã hoàn qua cả chuỗi:
+When testing integer amounts, generate data around boundaries: 0, 1, exact limit, and limit plus one. If partial refunds exist, track captured and refunded totals across the entire sequence:
 
 ```text
-0 ≤ tổng tiền đã hoàn ≤ tổng tiền đã thu
+0 ≤ total refunded ≤ total captured
 ```
 
-Thuộc tính này cần kiểm tra sau mỗi lần hoàn. Cộng/trừ phải xử lý giới hạn biểu diễn của kiểu số; tránh dùng phép cộng có thể tràn để tự tạo expected sai.
+This property must be checked after every refund. Addition/subtraction must respect numeric representation limits; avoid using overflow-prone addition to compute wrong expected values.
 
-## 10. Thời gian, version cũ và quyền thay đổi giữa các bước
+## 10. Time, stale versions, and permissions changing between steps
 
-### 10.1. Thời gian là đầu vào điều khiển được
+### 10.1. Time is a controllable input
 
-Thêm vào mô hình một thời gian hiện hành và lệnh `ADVANCE_TIME`, hoặc truyền thời điểm rõ ràng cho mỗi command. Không dùng sleep để chờ báo giá hay quyết định hết hạn.
+Add a current time and an `ADVANCE_TIME` command to the model, or pass an explicit timestamp to each command. Do not use `sleep` to wait for quotes or decisions to expire.
 
-Nếu hợp đồng định nghĩa hiệu lực là `now < expiresAt`, sinh ít nhất ba điểm:
+If the contract defines validity as `now < expiresAt`, generate at least three points:
 
 ```text
-expiresAt - một đơn vị độ chính xác → còn hiệu lực
-expiresAt                         → hết hiệu lực
-expiresAt + một đơn vị độ chính xác → hết hiệu lực
+expiresAt - one precision unit → still valid
+expiresAt                      → expired
+expiresAt + one precision unit → expired
 ```
 
-Độ chính xác phải phù hợp lớp đang test. Policy dùng `Instant` có thể kiểm tra nano giây; adapter lưu timestamp ở độ chính xác thấp hơn cần kiểm thử riêng khi dữ liệu đi qua cơ sở dữ liệu.
+Precision must match the layer under test. Policies using `Instant` can test nanoseconds; adapters storing timestamps at lower precision need separate testing when data passes through the database.
 
-### 10.2. Kiểm tra lại dữ liệu đang áp dụng
+### 10.2. Re-checking currently applicable data
 
-Các chuỗi có ý nghĩa:
+Meaningful sequences:
 
 ```text
-Tải bản chụp version 7
-→ đối tượng được sửa thành version 8
-→ gửi lệnh dựa trên version 7
+Load version 7 snapshot
+→ object is modified to version 8
+→ send command based on version 7
 ```
 
 ```text
-Actor có quyền
-→ quyền bị thu hồi
-→ actor gửi lệnh phê duyệt
+Actor has permission
+→ permission is revoked
+→ actor sends approval command
 ```
 
-Expected phụ thuộc chính sách: dùng quyền hiện hành hay quyền tại thời điểm cấp một ủy quyền cụ thể; có chấp nhận command version cũ hay yêu cầu xung đột. Quyết định phải được viết rõ và áp dụng cho đúng bước.
+Expected outcomes depend on policy: whether current permissions or permissions at the time a specific delegation was issued apply; whether stale-version commands are accepted or must conflict. Decisions must be written down clearly and applied to the right step.
 
-Trong property thuần, version và quyền hiện hành là dữ liệu mô hình kiểm soát. Để xác nhận hệ thống thật tải lại quyền, xử lý cache hoặc chống ghi trên bản chụp cũ, phải kiểm thử các adapter tương ứng.
+In pure properties, current versions and permissions are model-controlled data. Confirming that the real system reloads permissions, handles caches, or prevents writes on stale snapshots requires testing the corresponding adapters.
 
-## 11. Idempotency là một loại kết quả, không chỉ là self-loop
+## 11. Idempotency is a result category, not just a self-loop
 
-Trong ví dụ lõi, `PAY` lần hai bị từ chối vì `PAID` là trạng thái kết thúc. API thực tế có thể nhận retry cùng idempotency key và trả kết quả đã lưu.
+In the core example, a second `PAY` is rejected because `PAID` is a terminal state. A real API may receive a retry with the same idempotency key and return the stored result.
 
-Khi đó, phân biệt:
+In that case, distinguish:
 
-- `Accepted`: một thao tác mới được ghi nhận.
-- `Replayed`: trả lại kết quả của cùng thao tác đã hoàn tất.
-- `Rejected`: vi phạm quyền, nội dung, trạng thái hoặc điều kiện khác.
+- `Accepted`: a new operation was recorded.
+- `Replayed`: returns the result of the same completed operation.
+- `Rejected`: violates permissions, payload, state, or other conditions.
 
-Property minh họa:
+Illustrative property:
 
 ```text
-Replayed ⇒ không tăng version nghiệp vụ
-           không tạo payment intent mới
-           kết quả thuộc đúng phạm vi truy cập
+Replayed ⇒ does not increment business version
+           does not create a new payment intent
+           result belongs to the proper access scope
 
-Cùng key nhưng payload nghiệp vụ khác
-  ⇒ xung đột, không tạo tác động mới
+Same key but different business payload
+  ⇒ conflict, creates no new effect
 
-Key mới trên đơn đã thanh toán
-  ⇒ vẫn phải tuân theo quy tắc trạng thái của đơn
+New key on an already paid order
+  ⇒ must still obey the order's state rules
 ```
 
-Bộ sinh nên chứa key giống/khác, payload giống/khác và actor/tenant giống/khác. Phạm vi của key, fingerprint và thời hạn lưu phải theo hợp đồng thực tế; biết một chuỗi key không tự tạo quyền đọc kết quả nhạy cảm.
+Generators should include matching/different keys, matching/different payloads, and matching/different actors/tenants. Key scope, fingerprint, and retention period must follow the real contract; knowing a key string does not grant permission to read sensitive results.
 
-Không viết property rằng mọi trạng thái phải đổi sau một lệnh thành công nếu thành công có thể là replay. Cũng không coi một self-loop là an toàn chỉ vì status không đổi: tác động thu tiền vẫn có thể bị thực hiện lần nữa.
+Do not write a property asserting that state must change after every successful command if success can be a replay. Likewise, do not treat a self-loop as safe merely because status did not change: a charge effect might still be executed again.
 
-Nếu dùng fake lưu idempotency trong một `Map`, property mới kiểm tra quyết định và hành vi tuần tự của fake. Nó chưa chứng minh việc nhận key là nguyên tử hoặc khôi phục sau crash là đúng.
+If a fake stores idempotency in a `Map`, the property only tests the fake's decisions and sequential behavior. It does not prove that key acquisition is atomic or that crash recovery is correct.
 
-## 12. Quan sát tác động, transaction và cạnh tranh đồng thời
+## 12. Observing effects, transactions, and concurrency contention
 
-### 12.1. Quan sát ý định và tác động thật ở đúng lớp
+### 12.1. Observing intent and real effects at the right layer
 
-`paymentIntents` trong mã minh họa là bộ đếm ý định nghiệp vụ trong bộ nhớ. Trong hệ thống thật, có thể quan sát:
+`paymentIntents` in the illustrative code is an in-memory business-intent counter. In a real system, you can observe:
 
-- Bản ghi đơn và version đã lưu.
-- Bản ghi payment intent hoặc outbox.
-- Các lệnh gửi qua cổng tích hợp giả trong unit test.
-- Ledger hoặc số dư sau thao tác.
-- Event thành công được tạo theo hợp đồng.
+- Stored order record and version.
+- Payment intent or outbox records.
+- Commands sent through a fake integration gateway in unit tests.
+- Ledger or balance after the operation.
+- Success events emitted per contract.
 
-Bộ test nên phân biệt “đã tạo ý định thanh toán”, “đã gửi yêu cầu tới nhà cung cấp” và “nhà cung cấp đã thu tiền”. Một con số trong fake không đại diện cho tất cả các giai đoạn đó.
+Tests should distinguish "payment intent created", "request sent to provider", and "provider captured funds". A single integer in a fake does not represent all of those stages.
 
-### 12.2. Thêm lỗi tại các ranh giới xử lý
+### 12.2. Injecting failures at processing boundaries
 
-Ở lớp tích hợp, mở rộng trace bằng các tình huống:
+At the integration layer, extend traces with scenarios such as:
 
 ```text
-Kiểm tra hợp lệ → ghi đơn thất bại
-Ghi đơn → ghi outbox thất bại trong cùng transaction
-Gửi yêu cầu thanh toán → timeout khi chưa biết kết quả
-Nhận callback thanh toán → nhận lại cùng callback
+Validation passes → order write fails
+Order write succeeds → outbox write fails in the same transaction
+Send payment request → timeout with unknown result
+Receive payment callback → receive the same callback again
 ```
 
-Hậu điều kiện phải phù hợp thiết kế:
+Postconditions must match the design:
 
-- Những ghi thuộc cùng transaction cùng commit hoặc cùng rollback.
-- Không báo thành công dựa trên bản chụp không được lưu.
-- Callback trùng không ghi nhận tiền hai lần.
-- Trạng thái chưa rõ kết quả thanh toán được xử lý theo cơ chế đối soát/retry đã định nghĩa.
+- Writes within the same transaction commit or roll back together.
+- Do not report success based on an unpersisted snapshot.
+- Duplicate callbacks do not credit/record money twice.
+- Unknown payment outcomes are handled via defined reconciliation/retry mechanisms.
 
-Không giả định rollback cơ sở dữ liệu có thể hoàn tác một lệnh thu tiền đã được hệ thống ngoài thực hiện. Kiểm thử phải theo cơ chế idempotency, đối soát hoặc bù trừ mà hệ thống thực sự dùng.
+Do not assume a database rollback can undo a charge already executed by an external system. Tests must follow the idempotency, reconciliation, or compensation mechanism the system actually uses.
 
-### 12.3. Chuỗi tuần tự không chứng minh an toàn khi đồng thời
+### 12.3. Sequential sequences do not prove concurrency safety
 
-Hai transaction có thể cùng đọc `APPROVED, version 7`, cùng vượt qua policy, rồi tranh thực hiện `PAY`. Property tuần tự không tự tái hiện được tình huống này.
+Two transactions can both read `APPROVED, version 7`, both pass policy checks, and race to execute `PAY`. Sequential properties do not automatically reproduce this situation.
 
-Cần kiểm thử với cơ chế lưu thật hoặc bộ điều phối lịch thực thi có kiểm soát:
+You must test with real storage mechanisms or a controlled execution-schedule coordinator:
 
 ```text
-A đọc version 7
-B đọc version 7
-A thử ghi PAID với điều kiện version 7
-B thử ghi PAID với điều kiện version 7
+A reads version 7
+B reads version 7
+A attempts to write PAID conditioned on version 7
+B attempts to write PAID conditioned on version 7
 ```
 
-Hợp đồng có thể yêu cầu chỉ một cập nhật thành công; yêu cầu còn lại bị xung đột hoặc trả kết quả replay phù hợp. Với tác động bên ngoài, vẫn cần xác nhận tác động không bị tạo trùng qua ranh giới tích hợp.
+The contract may require that only one update succeeds; the other receives a conflict or an appropriate replay result. For external effects, you must still confirm effects are not duplicated across the integration boundary.
 
-Một so sánh version trong hàm thuần chỉ xác nhận dữ liệu bản chụp. Cơ chế compare-and-set, khóa hoặc ràng buộc lưu trữ phải được kiểm tra tại nơi thực thi nó.
+A version comparison in a pure function only checks snapshot data. Compare-and-set, locking, or storage constraints must be tested where they are actually enforced.
 
-## 13. Đo phân phối và độ bao phủ của trace
+## 13. Measuring trace distribution and coverage
 
-Số lần chạy property không nói rõ bộ sinh đã thử những gì. Theo dõi các nhóm sau:
+The number of property tries does not tell you what the generator actually exercised. Monitor the following dimensions:
 
-| Chiều quan sát | Ví dụ cần thấy |
+| Observation dimension | Examples that must appear |
 |---|---|
-| Cạnh hợp lệ | DRAFT/SUBMIT, PENDING_APPROVAL/APPROVE, APPROVED/PAY |
-| Cặp bị cấm | DRAFT/PAY, CANCELLED/APPROVE, PAID/PAY |
-| Guard actor | Đúng chủ thể, tự duyệt, khác chủ sở hữu, khác tenant |
-| Quyết định | Accepted, Rejected và Replayed nếu hỗ trợ |
-| Độ sâu | Trước submit, sau approve, sau pay/cancel |
-| Biên dữ liệu | Đúng hạn, quá hạn, đúng version, version cũ |
-| Tác động | 0, 1 và nỗ lực tạo tác động thứ hai |
+| Valid edges | DRAFT/SUBMIT, PENDING_APPROVAL/APPROVE, APPROVED/PAY |
+| Forbidden pairs | DRAFT/PAY, CANCELLED/APPROVE, PAID/PAY |
+| Actor guards | Valid subject, self-approval, other owner, other tenant |
+| Decisions | Accepted, Rejected, and Replayed if supported |
+| Depth | Before submit, after approve, after pay/cancel |
+| Data boundaries | Before expiry, expired, matching version, stale version |
+| Effects | 0, 1, and attempts to create a second effect |
 
-Nếu nhiều mẫu chỉ dừng ở `DRAFT`, tăng tỷ lệ tiền tố hợp lệ. Nếu hầu hết trace hủy sớm, tách property kiểm tra sau hủy khỏi property khám phá đường thanh toán.
+If many samples stop at `DRAFT`, increase the proportion of valid prefixes. If most traces cancel early, separate post-cancellation properties from properties exploring the payment path.
 
-Với số trạng thái và action hữu hạn, có thể liệt kê toàn bộ cặp trạng thái/action để kiểm tra quyết định cơ bản. Property sinh trace bổ sung khả năng kiểm tra lịch sử, dữ liệu và tương tác giữa các bước; không cần thay thế các bảng kiểm tra hữu hạn dễ hiểu bằng ngẫu nhiên.
+With a finite number of states and actions, you can enumerate all state/action pairs to verify basic decisions. Trace-generating properties add coverage for history, data, and multi-step interactions; there is no need to replace clear finite check tables with randomness.
 
-Một chiến lược CI thực dụng:
+A pragmatic CI strategy:
 
-1. Chạy các regression test cố định và property có ngân sách vừa phải ở mỗi thay đổi.
-2. Lưu mẫu thất bại cùng ngữ cảnh để người phát triển tái hiện.
-3. Chạy ngân sách trace lớn hơn hoặc thêm tổ hợp dữ liệu khi quy trình yêu cầu.
-4. Giữ các bài kiểm tra transaction, concurrency và tích hợp theo mức rủi ro của từng chuyển.
+1. Run fixed regression tests and properties with a moderate budget on every change.
+2. Save failing samples along with context so developers can reproduce them.
+3. Run larger trace budgets or additional data combinations as workflows require.
+4. Keep transaction, concurrency, and integration tests aligned with each transition's risk level.
 
-Không hạ chất lượng bằng cách bỏ qua failure khó tái hiện. Trước tiên xác định dữ liệu không được reset, thời gian không điều khiển, model sai hay lỗi thực tế.
+Do not lower quality by ignoring hard-to-reproduce failures. First determine whether data was not reset, time was uncontrolled, the model was wrong, or a real bug occurred.
 
-## 14. Lỗi thường gặp và cách sửa
+## 14. Common mistakes and fixes
 
-| Lỗi | Vì sao bỏ sót vấn đề | Cách cải thiện |
+| Mistake | Why it misses issues | Improvement |
 |---|---|---|
-| Chỉ assert trạng thái cuối | Tác động sai có thể xảy ra ở bước giữa | Kiểm tra sau từng command |
-| Chỉ sinh action hợp lệ | Không thử bỏ bước, sai quyền hoặc lặp bước | Giữ cả action cố ý không hợp lệ |
-| Chỉ kiểm tra invariant | Hệ thống luôn từ chối vẫn có thể vượt qua | So sánh cả quyết định với model |
-| Expected gọi lại production | Cùng một lỗi ảnh hưởng cả hai phía | Dùng bảng/mô hình độc lập |
-| Snapshot giữ tham chiếu mutable | Bản chụp trước bị sửa theo SUT | Dùng snapshot bất biến phù hợp |
-| Chỉ theo dõi enum status | Bỏ sót sửa tiền, tenant, version hoặc tác động | Mở rộng trạng thái quan sát |
-| Dùng seed như chứng cứ duy nhất | Generator đổi làm mất chuỗi cũ | Lưu regression trace tường minh |
-| Tăng tries nhưng không đo phân phối | Không đi đến vùng trạng thái cần kiểm tra | Dùng tiền tố và nhóm trace có mục tiêu |
-| Coi fake tuần tự là bằng chứng concurrency | Không có tranh chấp transaction thật | Bổ sung kiểm thử với cơ chế lưu thật |
-| Áp property đơn điệu cho mọi miền | Hoàn tiền hoặc mở lại có thể là hợp lệ | Viết property theo đồ thị và hợp đồng cụ thể |
+| Assert only final state | Wrong effects may occur at intermediate steps | Check after every command |
+| Generate only valid actions | Never tests step-skipping, wrong permissions, or repeated steps | Include intentionally invalid actions |
+| Check only invariants | A system that always rejects can still pass | Also compare decisions against the model |
+| Expected calls back into production | The same bug affects both sides | Use an independent table/model |
+| Snapshot holds mutable references | Before-snapshot mutates along with SUT | Use appropriately immutable snapshots |
+| Track only the status enum | Misses modified amounts, tenant, version, or effects | Expand observable state |
+| Use seed as sole evidence | Generator changes invalidate old sequences | Save explicit regression traces |
+| Increase tries without measuring distribution | Never reaches target state regions | Use targeted prefixes and trace groups |
+| Treat a sequential fake as concurrency proof | No real transaction contention occurs | Add tests against real storage mechanisms |
+| Apply monotonic properties to every domain | Refunds or reopenings may be valid | Write properties per specific graph and contract |
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài tập 1: Phát hiện bỏ qua phê duyệt
+### Exercise 1: Detecting approval bypass
 
-Trong SUT minh họa, cho phép `PAY` từ `PENDING_APPROVAL`. Dự đoán chuỗi phản ví dụ ngắn, rồi dùng property để kiểm tra. Sau khi sửa, giữ regression test cho đường bỏ bước đó.
+In the illustrative SUT, allow `PAY` from `PENDING_APPROVAL`. Predict the short counterexample sequence, then use the property to verify it. After fixing, keep a regression test for that bypass path.
 
-### Bài tập 2: Kiểm tra quyền tách biệt người tạo/người duyệt
+### Exercise 2: Testing creator/approver separation
 
-Bỏ điều kiện người duyệt phải khác người tạo. Xác định actor nào trong fixture sẽ làm lộ lỗi và tiền tố nào cần có trước khi gọi `APPROVE`.
+Remove the condition that the approver must differ from the creator. Identify which actor in the fixture exposes the bug and what prefix is required before calling `APPROVE`.
 
-Bổ sung một property có tiền tố `SUBMIT` rồi thử các nhóm actor, để việc tìm lỗi không phụ thuộc hoàn toàn vào chuỗi tự do.
+Add a property with a `SUBMIT` prefix that tries actor groups, so finding the bug does not depend entirely on arbitrary sequences.
 
-### Bài tập 3: Dữ liệu thay đổi làm mất hiệu lực phê duyệt
+### Exercise 3: Data changes invalidating approval
 
-Thêm `CHANGE_TOTAL` theo chính sách yêu cầu duyệt lại. Mở rộng snapshot bằng tổng tiền và version được duyệt, rồi kiểm tra rằng không thể thanh toán dữ liệu mới dựa trên phê duyệt cũ.
+Add `CHANGE_TOTAL` under the re-approval policy. Extend the snapshot with total amount and approved version, then verify that new data cannot be paid using an old approval.
 
-Sinh tổng tiền đúng biên và vượt biên; đảm bảo bộ sinh báo giá hoặc dữ liệu chuẩn vẫn có quan hệ đúng để test đến được guard cần khảo sát.
+Generate totals at and beyond boundaries; ensure quote or canonical data generators maintain valid relationships so tests reach the target guard.
 
-### Bài tập 4: Retry và idempotency
+### Exercise 4: Retries and idempotency
 
-Bổ sung kết quả `Replayed`, key và fingerprint vào mô hình. Kiểm tra cùng key/cùng nội dung không tạo tác động mới; cùng key/khác nội dung bị từ chối; key khác không bỏ qua trạng thái đã thanh toán.
+Add `Replayed`, keys, and fingerprints to the model. Verify that same key/same content creates no new effect; same key/different content is rejected; a different key does not bypass the paid state.
 
-Nêu rõ phần nào đang được fake mô phỏng và phần nào cần kiểm thử lưu trữ nguyên tử.
+Explicitly note which parts are mocked by fakes and which require atomic storage testing.
 
-### Bài tập 5: Tách an toàn tuần tự và đồng thời
+### Exercise 5: Separating sequential and concurrent safety
 
-Mô tả lịch hai yêu cầu cùng thanh toán version 7. Viết kết quả mong muốn cho cả hai yêu cầu và cho tổng số tác động. Xác định test nào chạy được trong bộ nhớ, test nào cần transaction hoặc tích hợp nhà cung cấp thanh toán.
+Describe a schedule where two requests concurrently pay version 7. Write expected outcomes for both requests and for the total effect count. Identify which tests can run in memory and which require transactions or payment provider integration.
 
-## 16. Tiêu chí hoàn thành một bộ transition property test
+## 16. Completion criteria for a transition property test suite
 
-- Hợp đồng có bảng cạnh, guard, dữ liệu được bảo vệ và tác động rõ ràng.
-- Model độc lập với quyết định nghiệp vụ của SUT.
-- Bộ sinh có cả đường hợp lệ, đường bỏ bước, lặp bước, sau hủy và sai quyền.
-- Những trạng thái sâu được đi đến có chủ đích.
-- Mỗi mẫu bắt đầu từ dữ liệu mới và thời gian có thể kiểm soát.
-- So sánh kết quả lẫn snapshot sau từng bước, không chỉ cuối trace.
-- Bị từ chối không đổi dữ liệu nghiệp vụ hoặc tạo tác động thành công.
-- Replay được phân biệt với chuyển mới và từ chối nếu hợp đồng hỗ trợ.
-- Phản ví dụ có thể tái hiện và được giữ thành regression test khi sửa lỗi.
-- Phạm vi bảo đảm được ghi rõ cho miền thuần, transaction, concurrency và hệ thống ngoài.
+- Contract has clear edge table, guards, protected data, and effects.
+- Model is independent of SUT business decision logic.
+- Generators cover valid paths, step-skipping, repeated steps, post-cancellation, and wrong permissions.
+- Deep states are reached purposefully.
+- Every sample starts from fresh data and controllable time.
+- Both decisions and snapshots are compared after every step, not only at trace end.
+- Rejections do not mutate business data or produce success effects.
+- Replay is distinguished from new transitions and rejections if supported by contract.
+- Counterexamples are reproducible and preserved as regression tests once fixed.
+- Guarantee scope is documented for pure domain, transactions, concurrency, and external systems.
 
-Transition property tests biến quy trình nghiệp vụ thành một tập quy luật có thể thử trên nhiều lịch sử thao tác. Chất lượng của bộ test thể hiện ở khả năng phát hiện một chuyển sai cùng dữ liệu và tác động liên quan, đồng thời vẫn cho phép các chuyển hợp lệ theo đúng hợp đồng.
+Transition property tests turn a business workflow into a set of rules testable across many operation histories. The quality of the suite shows in its ability to catch an invalid transition along with its associated data and effects, while still permitting valid transitions under the contract.

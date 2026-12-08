@@ -1,107 +1,107 @@
-# Scope không tồn tại hoặc đã kết thúc khi đối tượng được sử dụng
+# Scope Missing or Already Closed When the Object Is Used
 
-Một service có thể được **Dependency Injection (DI)** lắp ghép thành công nhưng lại thất bại khi xử lý một yêu cầu cụ thể. Ví dụ: controller dùng được dependency trong HTTP request, còn tác vụ chạy bởi `ExecutorService` lại báo không có request scope; hoặc một job giữ tham chiếu tới session, nhưng callback bất đồng bộ chỉ chạy sau khi session đã đóng. Trong cả hai trường hợp, nhìn vào constructor có thể không thấy điều gì sai.
+A service may be successfully wired by **Dependency Injection (DI)** yet fail when handling a specific request. For example, a controller can use a dependency during an HTTP request, while a task run by an `ExecutorService` reports there is no request scope; or a job holds a reference to a session, yet an asynchronous callback runs only after the session has closed. In both cases, inspecting the constructor alone may reveal nothing wrong.
 
-Đây là một nhóm lỗi rất quan trọng trong **chẩn đoán DI**: **scope không tồn tại tại thời điểm lấy dependency**, hoặc **scope/tài nguyên đã kết thúc trước thời điểm sử dụng**. Chúng khác với lỗi thiếu binding, vòng phụ thuộc và lỗi nghiệp vụ bên trong service, dù thông báo lỗi đôi khi xuất hiện cùng lúc.
+This is a very important category of bugs in **DI diagnostics**: **the scope does not exist at the time the dependency is retrieved**, or **the scope/resource already ended before the time of use**. They differ from missing bindings, circular dependencies, and internal business errors inside a service, even though error messages sometimes appear together.
 
-Bài thuộc module **DEPENDENCY_INJECTION / Inversion of Control (IoC)**. Ta tiếp cận bằng **constructor injection, composition root, scope và vòng đời trong Java thuần**, rồi liên hệ cách DI container và framework có thể dùng provider, scoped proxy, request/job context và lifecycle callback. Trọng tâm là **phát hiện đúng ranh giới thời gian, thread và quyền sở hữu**, thay vì chỉ thêm annotation hoặc thay scope cho hết exception.
+This lesson belongs to the **DEPENDENCY_INJECTION / Inversion of Control (IoC)** module. We approach it using **constructor injection, composition root, scope, and lifecycle in plain Java**, then connect to how DI containers and frameworks may use providers, scoped proxies, request/job contexts, and lifecycle callbacks. The focus is on **pinpointing the exact boundaries of time, thread, and ownership**, rather than just adding annotations or changing scopes to silence exceptions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **chưa có scope hoạt động**, **scope đã đóng**, **dependency chưa được resolve** và **resource đã bị đóng**.
-- Lần theo thời điểm tạo consumer, lấy target, gọi phương thức và đóng scope để tìm nguyên nhân.
-- Giải thích vì sao **scoped proxy** hoặc **provider** có thể inject thành công nhưng lỗi xuất hiện ở runtime.
-- Chẩn đoán request context bị mất khi chuyển từ HTTP thread sang executor/background task.
-- Phân biệt **truyền dữ liệu bất biến** với **kéo dài vòng đời của session/transaction/request context**.
-- Viết Java 17 thuần tái hiện hai lỗi theo thứ tự xác định, rồi kiểm thử cách xử lý bằng snapshot và scope riêng của job.
-- Đánh giá cách sửa phù hợp: truyền tham số, tạo scope hợp lệ, chuyển ownership hoặc điều phối hoàn tất tác vụ.
+- Distinguish **no active scope**, **closed scope**, **unresolved dependency**, and **closed resource**.
+- Trace the timeline of creating the consumer, obtaining the target, calling methods, and closing the scope to find the root cause.
+- Explain why a **scoped proxy** or **provider** can be injected successfully yet fail at runtime.
+- Diagnose request context loss when switching from an HTTP thread to an executor/background task.
+- Distinguish **passing immutable data** from **extending the lifetime of a session/transaction/request context**.
+- Write plain Java 17 reproducing both failures deterministically, then test handling them with snapshots and job-specific scopes.
+- Evaluate appropriate fixes: passing parameters, creating valid scopes, transferring ownership, or coordinating task completion.
 
-## 1. Scope quyết định *khi nào và ở đâu* một instance hợp lệ
+## 1. Scope Determines *When and Where* an Instance Is Valid
 
-**Scope** là ranh giới mà trong đó một dependency instance được tạo, tra cứu và/hoặc tái sử dụng. **Lifecycle** nói về các giai đoạn tạo, khởi tạo, sử dụng và hủy tài nguyên. Hai khái niệm liên quan nhưng không đồng nhất.
+**Scope** is the boundary within which a dependency instance is created, looked up, and/or reused. **Lifecycle** describes the stages of creating, initializing, using, and destroying a resource. The two concepts are related but not identical.
 
-| Phạm vi | Ví dụ đối tượng | Ranh giới cần xác định |
+| Scope | Example Objects | Boundary to Identify |
 | --- | --- | --- |
-| **Application/singleton** | Cấu hình bất biến, client dùng chung đúng chuẩn | Từ lúc runtime khởi tạo đến khi ứng dụng đóng |
-| **Request** | Request context, dữ liệu gắn với một HTTP request | Từ khi request được framework kích hoạt đến khi kết thúc |
-| **Job/unit of work** | Context thao tác, entity đang theo dõi, session theo job | Từ lúc mở công việc đến commit/discard/close |
-| **Transaction** | Đối tượng quản lý giao dịch, connection/session được enlist | Trong một transaction có điểm bắt đầu/kết thúc rõ |
-| **Prototype/transient** | Một collaborator cần tạo mới khi resolve | Quy tắc tạo mới; trách nhiệm dispose có thể thuộc caller |
+| **Application/singleton** | Immutable configuration, properly designed shared clients | From runtime initialization until application shutdown |
+| **Request** | Request context, data bound to an HTTP request | From when the framework activates the request until it ends |
+| **Job/unit of work** | Operation context, tracked entities, per-job session | From opening the work until commit/discard/close |
+| **Transaction** | Transaction manager object, enlisted connection/session | Within a transaction with clear start/end points |
+| **Prototype/transient** | A collaborator needing fresh creation on resolve | Creation rules; disposal responsibility may belong to the caller |
 
-Tên và cách triển khai scope tùy framework. Đặc biệt, **thread**, **request**, **transaction** và **unit of work không mặc định là cùng một thứ**. Một HTTP request có thể gọi nhiều job; một job có thể chạy sau khi response đã được trả; thread pool có thể dùng một worker để xử lý nhiều công việc.
+Scope names and implementations vary by framework. In particular, **thread**, **request**, **transaction**, and **unit of work are not inherently the same thing**. One HTTP request may spawn multiple jobs; a job may run after the response has been returned; a thread pool may reuse one worker across many tasks.
 
-Giả sử `InvoiceService` là singleton, còn `CurrentRequest` chỉ hợp lệ trong request A. Nếu service cần đọc tenant ID, một thiết kế phù hợp có thể là truyền một **giá trị dữ liệu của A** vào phương thức, hoặc dùng scoped provider/proxy **chỉ trong thời gian request A còn hoạt động**.
+Suppose `InvoiceService` is a singleton, while `CurrentRequest` is valid only during request A. If the service needs to read the tenant ID, a suitable design may pass a **data value from A** into the method, or use a scoped provider/proxy **only while request A remains active**.
 
-Một scoped dependency không phải là tài nguyên vĩnh viễn chỉ vì container đã biết đăng ký nó.
+A scoped dependency is not a permanent resource merely because the container knows its registration.
 
-## 2. Phân loại bốn lỗi có biểu hiện gần giống nhau
+## 2. Classifying Four Failures with Similar Symptoms
 
-Khi gặp thông báo “scope not active”, “no context bound”, “session closed” hoặc “resource already closed”, hãy tách **lúc lấy đối tượng** khỏi **lúc sử dụng đối tượng**.
+When encountering "scope not active", "no context bound", "session closed", or "resource already closed", separate **obtaining the object** from **using the object**.
 
-| Nhóm sự cố | Điều đã xảy ra | Thời điểm lỗi điển hình | Hướng kiểm tra |
+| Failure Category | What Happened | Typical Failure Moment | What to Check |
 | --- | --- | --- | --- |
-| **Scope chưa tồn tại/không active** | Mã yêu cầu resolve request/job-scoped target nhưng không có scope hiện tại | Provider `get()` hoặc phương thức proxy | Scope được kích hoạt trên thread/ngữ cảnh nào? |
-| **Scope đã kết thúc** | Mã vẫn giữ context hoặc target của job/request đã đóng | Method đọc context sau khi callback/job chạy | Ai đóng scope? Task đã hoàn thành chưa? |
-| **Resource bên trong scope đã đóng** | Scope/owner đóng session, connection, stream trước khi người dùng cuối hoàn tất | Gọi I/O, truy vấn, lazy load | Resource thuộc owner nào? Có tác vụ còn đang dùng? |
-| **Thiếu binding hoặc wiring sai** | Container hoàn toàn không biết cung cấp dependency nào | Bootstrap/resolve | Có đăng ký implementation, qualifier và scope đúng không? |
+| **Scope missing/inactive** | Code tries to resolve a request/job-scoped target with no current scope | Provider `get()` or proxy method | Which thread/context activates the scope? |
+| **Scope already closed** | Code still holds a context or target of a closed job/request | Method reading context after callback/job runs | Who closed the scope? Has the task finished? |
+| **Resource inside scope closed** | Scope/owner closed session, connection, or stream before final user finished | Performing I/O, queries, lazy loads | Which owner holds the resource? Is a task still using it? |
+| **Missing binding or miswiring** | Container has no idea what dependency to provide | Bootstrap/resolve | Are implementation, qualifier, and scope registered right? |
 
-Nhóm thứ tư thường bị chẩn đoán nhầm. **Không có binding** khác với **đã có binding request-scoped nhưng request scope chưa được kích hoạt**. Với scoped proxy, constructor có thể nhận được proxy hợp lệ ngay cả khi target chưa sẵn sàng; lỗi chỉ xuất hiện khi **proxy cần tìm target thực**.
+The fourth category is often misdiagnosed. **Missing a binding** differs from **having a request-scoped binding whose request scope is not yet activated**. With a scoped proxy, the constructor can receive a valid proxy even when the target is not ready; the error surfaces only when **the proxy tries to find the actual target**.
 
-### Hai trục độc lập: khả năng tìm context và trạng thái sống
+### Two Independent Axes: Context Reachability and Liveness
 
-Có thể hình dung theo hai câu hỏi:
+You can frame this around two questions:
 
-1. Mã thực thi **đang ở trong một scope hoạt động** có thể được truy cập không?
-2. **Đối tượng/tài nguyên cần dùng** có còn đang sống không?
+1. Is executing code **inside an active scope** that can be accessed?
+2. Is the **needed object/resource** still alive?
 
-| Ngữ cảnh hiện tại | Tài nguyên còn sống | Kết quả có thể |
+| Current Context | Resource Alive | Possible Outcome |
 | --- | --- | --- |
-| Có scope phù hợp | Có | Có khả năng sử dụng được, nếu hợp đồng khác cũng hợp lệ |
-| Không có scope phù hợp | Có | Scoped lookup có thể thất bại: chưa có current scope |
-| Có tham chiếu tới scope cũ | Không | Có thể báo closed/detached/expired dù reference chưa thành `null` |
-| Không có scope | Không | Có thể gặp một trong hai lỗi tùy đường thực thi chạm tới trước |
+| Appropriate scope exists | Yes | Likely usable, assuming other contracts hold |
+| No appropriate scope exists | Yes | Scoped lookup may fail: no current scope |
+| Holds reference to old scope | No | May report closed/detached/expired even though reference is non-`null` |
+| No scope | No | May hit either failure depending on which execution path triggers first |
 
-**Một tham chiếu Java còn tồn tại trên heap không có nghĩa đối tượng vẫn thuộc một scope hợp lệ.** Tránh dùng `!= null` như bằng chứng rằng request/session còn được phép sử dụng.
+**A Java reference still existing on the heap does not mean the object still belongs to a valid scope.** Avoid using `!= null` as proof that a request/session is still permitted for use.
 
-## 3. Vì sao constructor injection thành công mà runtime vẫn lỗi?
+## 3. Why Does Constructor Injection Succeed Yet Runtime Fails?
 
-Với DI thủ công:
+With manual DI:
 
 ~~~java
 ReportService report = new ReportService(repository, requestContext);
 ~~~
 
-Nếu constructor nhận một **target request-scoped thực**, ta cần xác định `requestContext` có hợp lệ trong toàn bộ vòng đời của `report` hay không. Nhưng một framework có thể inject **proxy** thay cho target.
+If the constructor receives an **actual request-scoped target**, we must verify whether `requestContext` remains valid throughout `report`'s entire lifetime. However, a framework may inject a **proxy** instead of the target.
 
 ~~~mermaid
 flowchart LR
     Root["Container bootstrap"] --> Service["Singleton ReportService"]
     Service --> Proxy["RequestContext proxy"]
-    Proxy -->|"mỗi lần được gọi"| Resolver["Scope resolver"]
+    Proxy -->|"on each call"| Resolver["Scope resolver"]
     Resolver -->|"request A active"| TargetA["Target A"]
-    Resolver -->|"không có active scope"| Error["Lỗi scope"]
+    Resolver -->|"no active scope"| Error["Scope error"]
 ~~~
 
-**Proxy** là một đối tượng trung gian có thể giữ tham chiếu ổn định; **target** phía sau được lấy theo scope tại thời điểm gọi. Vì vậy:
+A **proxy** is an intermediary object that can hold a stable reference; the **target** behind it is resolved by scope at call time. Therefore:
 
-- Bootstrap có thể tạo service và proxy mà chưa cần có HTTP request.
-- Service gọi proxy trong request hợp lệ thì target được resolve.
-- Service gọi proxy trong background thread không có request scope thì lookup có thể lỗi.
-- So sánh hai proxy bằng `==` không chứng minh rằng target phía sau là cùng một instance.
-- Nếu code lấy **target thật** từ request A rồi giữ trong singleton, request B có thể dùng nhầm state cũ ngay cả khi request B đang active.
+- Bootstrap can construct the service and proxy before any HTTP request exists.
+- When the service calls the proxy inside a valid request, the target is resolved.
+- When the service calls the proxy in a background thread with no request scope, lookup can fail.
+- Comparing two proxies with `==` does not prove the underlying target is the same instance.
+- If code extracts the **real target** from request A and stores it in a singleton, request B may accidentally use stale state even when request B is active.
 
-Tương tự, `Provider<RequestContext>` hoặc `Supplier<RequestContext>` có thể được inject thành công nhưng `get()` chưa được gọi. Khi `get()` chạy ngoài scope, lỗi xuất hiện lúc đó. **Provider không tự tạo scope** và cũng không tự bảo đảm mỗi `get()` tạo một object mới.
+Similarly, `Provider<RequestContext>` or `Supplier<RequestContext>` can be injected successfully while `get()` has not yet been called. When `get()` runs outside the scope, the error occurs then. **A provider does not create a scope itself**, nor does it guarantee each `get()` creates a new object.
 
-### Khi nào container phát hiện lỗi?
+### When Does the Container Detect the Error?
 
-Điều này phụ thuộc container, scope và cách inject. Inject trực tiếp dependency ngắn hạn vào singleton có thể bị từ chối lúc khởi động, hoặc bị resolve một lần rồi giữ lại. Inject scoped proxy/provider có thể trì hoãn lookup cho đến lời gọi đầu tiên. Vì vậy câu “ứng dụng đã khởi động thành công” **không đủ** để kết luận mọi scoped dependency đều có thể dùng ở mọi đường xử lý.
+This depends on the container, scope, and injection style. Directly injecting a short-lived dependency into a singleton may be rejected at startup, or resolved once and retained. Injecting a scoped proxy/provider may defer lookup until the first call. Hence, "the application started successfully" is **not enough** to conclude every scoped dependency can be used on every execution path.
 
-## 4. Tình huống A: không có request scope trong background task
+## 4. Scenario A: No Request Scope in a Background Task
 
-Giả sử controller xử lý request A rồi đẩy tác vụ tạo báo cáo lên executor:
+Suppose a controller handles request A and offloads report generation to an executor:
 
 ~~~java
-// Mã khái niệm, không phải chương trình độc lập.
+// Conceptual code, not a standalone program.
 final class ReportController {
     private final ReportService reports;
     private final Executor executor;
@@ -117,7 +117,7 @@ final class ReportController {
 }
 ~~~
 
-Nếu `reports.generate()` đọc `CurrentRequest` thông qua request-scoped proxy, lời gọi trên worker có thể không thấy request scope của HTTP thread.
+If `reports.generate()` reads `CurrentRequest` through a request-scoped proxy, the call on the worker may not see the HTTP thread's request scope.
 
 ~~~mermaid
 sequenceDiagram
@@ -126,64 +126,64 @@ sequenceDiagram
     participant Q as Executor queue
     participant W as Worker thread
     participant P as Scoped proxy
-    H->>C: Xử lý request A (scope active)
+    H->>C: Handle request A (scope active)
     C->>Q: enqueue generate()
-    C-->>H: Trả response
-    Note over H: Request A kết thúc
-    Q->>W: Chạy generate()
-    W->>P: Lấy CurrentRequest
-    P-->>W: Không có request scope trong worker
+    C-->>H: Return response
+    Note over H: Request A ends
+    Q->>W: Run generate()
+    W->>P: Get CurrentRequest
+    P-->>W: No request scope in worker
 ~~~
 
-**Hai nguyên nhân khác nhau có thể cùng tồn tại:**
+**Two distinct causes can coexist:**
 
-1. **Context không được truyền:** ngay cả khi HTTP request chưa kết thúc, worker có thể không có request scope được ràng buộc với nó.
-2. **Scope đã kết thúc:** khi worker bắt đầu, request có thể đã xong và tài nguyên đã bị đóng.
+1. **Context is not propagated:** even if the HTTP request has not finished, the worker may have no request scope bound to it.
+2. **Scope already ended:** when the worker starts, the request may already be finished and resources closed.
 
-Chỉ đặt `ThreadLocal` trên HTTP thread không bảo đảm worker khác nhìn thấy nó. `InheritableThreadLocal` cũng không phải giải pháp chung cho thread pool: worker có thể được tạo từ trước, tái sử dụng cho nhiều request, và dễ mang dữ liệu không còn phù hợp.
+Merely placing a `ThreadLocal` on the HTTP thread does not guarantee another worker sees it. `InheritableThreadLocal` is also not a general solution for thread pools: workers may be pre-created, reused across many requests, and easily carry stale data.
 
-### Dấu hiệu dễ nhận ra
+### Easy-to-Spot Signs
 
-- Gọi `reports.generate()` đồng bộ trong controller thì thành công.
-- Chuyển sang `@Async`, `CompletableFuture` hoặc `ExecutorService` thì phát sinh lỗi scope.
-- Lỗi chỉ xảy ra ở callback, scheduler, listener hoặc job chạy ngoài HTTP request.
-- Test đơn luồng có thể pass vì vô tình gọi ngay trong scope hiện tại; test executor thật thất bại.
+- Calling `reports.generate()` synchronously in the controller succeeds.
+- Switching to `@Async`, `CompletableFuture`, or `ExecutorService` triggers a scope error.
+- The error only happens in callbacks, schedulers, listeners, or jobs running outside an HTTP request.
+- Single-threaded tests may pass because they accidentally run immediately within the current scope; real executor tests fail.
 
-## 5. Tình huống B: scope đã đóng trước khi tác vụ dùng dependency
+## 5. Scenario B: Scope Already Closed Before the Task Uses the Dependency
 
-Ngay cả khi không có cơ chế scope theo thread, lỗi vẫn xảy ra nếu task giữ một context được đóng quá sớm:
+Even without thread-bound scoping, failure still happens if a task captures a context that is closed too early:
 
 ~~~java
-// Minh họa thứ tự lỗi; WorkUnit và process là kiểu giả định.
+// Illustrating failure ordering; WorkUnit and process are hypothetical types.
 CompletableFuture<Void> work;
 try (WorkUnit unit = openUnit()) {
     work = CompletableFuture.runAsync(
             () -> process(unit), executor);
 }
-// try-with-resources đã đóng unit ở đây.
-work.join(); // Task có thể chưa hoàn thành lúc unit đóng.
+// try-with-resources has already closed unit here.
+work.join(); // The task may not have finished when unit closed.
 ~~~
 
-**Lỗi nằm ở ownership và thứ tự lifecycle**. Một object `unit` vẫn được lambda capture bằng tham chiếu, nhưng `unit.close()` đã chạy. Nếu task tiếp tục sử dụng repository/session trong unit, nó có thể gặp “closed”, “detached”, “session unavailable”, hoặc lỗi nghiệp vụ khác.
+**The bug lies in ownership and lifecycle ordering.** The `unit` object is still captured by reference in the lambda, yet `unit.close()` has executed. If the task keeps using a repository/session inside the unit, it may encounter "closed", "detached", "session unavailable", or another business error.
 
 ~~~mermaid
 flowchart TD
-    Open["Tạo unit A"] --> Submit["Đẩy task dùng unit A"]
-    Submit --> Close["Owner đóng unit A"]
-    Close --> Run["Task chạy hoặc tiếp tục"]
-    Run --> Fail["Dùng context đã đóng"]
+    Open["Create unit A"] --> Submit["Submit task using unit A"]
+    Submit --> Close["Owner closes unit A"]
+    Close --> Run["Task runs or continues"]
+    Run --> Fail["Uses already-closed context"]
 ~~~
 
-Trường hợp này khác với scope không active: task **có tham chiếu trực tiếp tới unit** nhưng nó đã hết hạn. Việc “truyền được object sang thread khác” không bảo đảm unit có thể dùng sau `close()` hoặc an toàn đồng thời.
+This differs from an inactive scope: the task **holds a direct reference to `unit`**, yet it has expired. Being "able to pass an object to another thread" does not guarantee `unit` can be used after `close()` or is thread-safe.
 
-### Không nên “sửa” bằng cách bỏ `close()`
+### Do Not "Fix" by Removing `close()`
 
-Bỏ `close()` có thể khiến exception biến mất trong ngắn hạn, nhưng gây rò connection, session, file descriptor, bộ nhớ hoặc dữ liệu stale. Cách đúng là **gắn vòng đời resource với vòng đời của công việc sở hữu nó** hoặc **không mang resource qua ranh giới async**.
+Removing `close()` may make the exception disappear in the short term, while leaking connections, sessions, file descriptors, memory, or stale data. The right approach is to **tie the resource lifetime to the lifetime of the work that owns it** or **avoid carrying the resource across the async boundary**.
 
-Một lựa chọn là để worker tự tạo và đóng **unit riêng của job**:
+One option is letting the worker create and close **its own job unit**:
 
 ~~~java
-// Pseudocode để diễn đạt ownership, không phải Java độc lập.
+// Pseudocode expressing ownership, not standalone Java.
 CompletableFuture<Result> future = CompletableFuture.supplyAsync(
     () -> {
         try (WorkUnit unit = unitFactory.open()) {
@@ -196,80 +196,80 @@ CompletableFuture<Result> future = CompletableFuture.supplyAsync(
 );
 ~~~
 
-Điều này chỉ phù hợp nếu mỗi job thực sự sở hữu một unit độc lập và factory được cấu hình đúng scope. **Transaction, auth context và request data không tự động được sao chép sang unit mới**. Worker phải nhận dữ liệu được phép sử dụng và thực hiện kiểm tra quyền tại ranh giới thích hợp.
+This works only if each job truly owns an independent unit and the factory is configured with the right scope. **Transactions, auth contexts, and request data are not automatically copied to the new unit.** The worker must receive authorized data and enforce permission checks at the appropriate boundary.
 
-## 6. Chẩn đoán bằng chuỗi thời gian thay vì chỉ nhìn stack trace
+## 6. Diagnosing via Timeline Rather Than Only Reading the Stack Trace
 
-Khi gặp lỗi scope, trước tiên hãy lập timeline:
+When encountering a scope error, first construct a timeline:
 
 ~~~text
-T0  Application khởi động, container tạo singleton + scoped proxy
-T1  HTTP request A bắt đầu, request scope được kích hoạt
-T2  Service A gọi provider/proxy thành công trong request A
-T3  Controller enqueue một tác vụ bất đồng bộ
-T4  HTTP request A kết thúc, framework đóng request scope
-T5  Worker thực thi tác vụ và gọi provider/proxy
-T6  Scope không active, hoặc target cũ đã đóng -> exception
+T0  Application starts, container creates singletons + scoped proxies
+T1  HTTP request A begins, request scope is activated
+T2  Service A calls provider/proxy successfully inside request A
+T3  Controller enqueues an asynchronous task
+T4  HTTP request A finishes, framework closes request scope
+T5  Worker executes the task and calls provider/proxy
+T6  Scope is inactive, or old target is already closed -> exception
 ~~~
 
-Cần tìm **T5** và so với T1/T4, không chỉ hỏi “bean có được inject không?”. Bốn mốc quan trọng là: **tạo**, **tra cứu target**, **sử dụng**, **đóng**.
+Find **T5** and compare it with T1/T4, rather than only asking "was the bean injected?". The four key milestones are: **creation**, **target lookup**, **usage**, **closing**.
 
-Một checklist chẩn đoán nhanh:
+A quick diagnostic checklist:
 
-1. **Dependency nào lỗi?** Tìm interface/bean, không chỉ class báo exception.
-2. **Lỗi ở thời điểm nào?** Constructor, `provider.get()`, phương thức proxy, I/O hay cleanup?
-3. **Scope của dependency là gì?** Singleton, request, session, transaction, job hay custom?
-4. **Consumer sống bao lâu?** Singleton có giữ request target trong field không?
-5. **Lời gọi chạy ở thread/ngữ cảnh nào?** HTTP thread, pool worker, scheduler, event listener, callback?
-6. **Ai mở scope?** Request dispatcher, job coordinator, test fixture hoặc code thủ công?
-7. **Ai đóng scope và khi nào?** HTTP response, `try-with-resources`, transaction completion, cancellation?
-8. **Có async boundary không?** `CompletableFuture`, reactive callback, executor, message handler?
-9. **Đối tượng đang dùng là proxy hay target?** Proxy có resolve lại target hiện tại không, hay đã capture target cũ?
-10. **Có cách tái hiện với lịch chạy cố định không?** Buộc task chạy sau khi scope đóng để thấy lỗi rõ.
+1. **Which dependency failed?** Identify the interface/bean, not just the class throwing the exception.
+2. **At what moment did it fail?** Constructor, `provider.get()`, proxy method, I/O, or cleanup?
+3. **What is the dependency's scope?** Singleton, request, session, transaction, job, or custom?
+4. **How long does the consumer live?** Does a singleton store a request target in a field?
+5. **Which thread/context runs the call?** HTTP thread, pool worker, scheduler, event listener, callback?
+6. **Who opens the scope?** Request dispatcher, job coordinator, test fixture, or manual code?
+7. **Who closes the scope and when?** HTTP response, `try-with-resources`, transaction completion, cancellation?
+8. **Is there an async boundary?** `CompletableFuture`, reactive callback, executor, message handler?
+9. **Is the object in use a proxy or a target?** Does the proxy re-resolve the current target, or was an old target captured?
+10. **Can it be reproduced with deterministic scheduling?** Force the task to run after the scope closes to expose the bug clearly.
 
-### Mẫu bảng sự kiện hữu ích khi điều tra
+### Useful Event Table Template During Investigation
 
-| Thời điểm | Thread/entry point | Sự kiện | Scope/target |
+| Time | Thread/Entry Point | Event | Scope/Target |
 | --- | --- | --- | --- |
-| T1 | HTTP-12 | Request A bắt đầu | A active |
-| T2 | HTTP-12 | Gọi service qua proxy | Resolve target A |
-| T3 | HTTP-12 | Enqueue job J | Job chưa chạy |
-| T4 | HTTP-12 | Response hoàn tất | A closed |
-| T5 | pool-3 | Job J gọi scoped provider | Không có A trong worker |
-| T6 | pool-3 | Báo lỗi | Missing scope |
+| T1 | HTTP-12 | Request A starts | A active |
+| T2 | HTTP-12 | Call service through proxy | Resolve target A |
+| T3 | HTTP-12 | Enqueue job J | Job not yet running |
+| T4 | HTTP-12 | Response completes | A closed |
+| T5 | pool-3 | Job J calls scoped provider | No A in worker |
+| T6 | pool-3 | Error raised | Missing scope |
 
-Bản ghi vận hành nên dùng correlation ID/job ID **được phép ghi log**, không log token, password hoặc dữ liệu nhạy cảm. Nếu thông báo lỗi hiển thị tên class proxy, cần truy ngược về **bean/contract cần resolve** và scope thực, tránh chỉ sửa lớp proxy.
+Operational logs should use **log-safe** correlation IDs/job IDs, never logging tokens, passwords, or sensitive data. If an error message prints a proxy class name, trace back to the **bean/contract being resolved** and its real scope, avoiding fixes aimed solely at the proxy layer.
 
-## 7. Cách sửa đúng phụ thuộc nhu cầu nghiệp vụ
+## 7. The Right Fix Depends on Business Needs
 
-Không có một phép sửa bằng annotation duy nhất cho mọi trường hợp.
+There is no single annotation fix for every situation.
 
-| Nhu cầu thật sự | Cách tiếp cận ưu tiên | Cảnh báo |
+| Actual Need | Preferred Approach | Warning |
 | --- | --- | --- |
-| Worker chỉ cần tenant ID, report ID, locale | Truyền **snapshot bất biến tối thiểu** trong job command | Không mang token hoặc quyền cũ sang job ngoài chính sách bảo mật |
-| Worker cần mở repository/session để lưu kết quả | Worker tạo **unit of work riêng**, có commit/close | Xác định transaction và ownership tại worker |
-| Tác vụ phải chạy khi HTTP request còn sống | Điều phối completion trước khi kết thúc scope, nếu phù hợp | Blocking có thể không phù hợp với yêu cầu hiệu năng |
-| Consumer singleton dùng dữ liệu request trong lời gọi đồng bộ | Truyền request data qua tham số, hoặc scoped provider/proxy đúng ranh giới | Không cache target request trong singleton |
-| Framework hỗ trợ context propagation | Sử dụng wrapper/executor chính thức theo tài liệu framework | Propagation **không kéo dài** request/resource đã đóng |
-| Test trực tiếp gọi một bean cần request scope | Kích hoạt scope trong fixture/harness phù hợp | Đừng chỉnh bean thành singleton chỉ để test pass |
-| Resource dùng chung bị đóng khi một request kết thúc | Đưa `close()` về owner application scope | Không để consumer đóng tài nguyên không thuộc quyền sở hữu |
-| Callback đang chạy ngoài transaction | Mở transaction theo boundary nghiệp vụ thực sự | Transaction không phải request scope và không sửa mọi lỗi scope |
+| Worker only needs tenant ID, report ID, locale | Pass a **minimal immutable snapshot** in a job command | Do not carry stale tokens or privileges into jobs outside security policy |
+| Worker needs a repository/session to save results | Worker creates its **own unit of work**, with commit/close | Define transaction and ownership in the worker |
+| Task must finish while HTTP request is alive | Coordinate completion before ending scope, if appropriate | Blocking may not fit performance requirements |
+| Singleton consumer uses request data during synchronous call | Pass request data via parameters, or scoped provider/proxy within boundary | Never cache request targets in a singleton |
+| Framework supports context propagation | Use official wrapper/executor per framework docs | Propagation **does not extend** an already-closed request/resource |
+| Test directly calls a bean needing request scope | Activate the scope in an appropriate fixture/harness | Do not change the bean to singleton just to pass tests |
+| Shared resource closed when one request ends | Move `close()` to application-scope owner | Do not let a consumer close resources it does not own |
+| Callback runs outside transaction | Open transaction at actual business boundary | A transaction is not a request scope and does not fix all scope bugs |
 
-**Hai nguyên tắc quan trọng:**
+**Two key principles:**
 
-- **Truyền dữ liệu ≠ truyền scope.** Chụp một `record JobCommand(...)` bất biến có thể phù hợp để xử lý sau, nhưng không có nghĩa worker được phép dùng session/transaction/auth context cũ.
-- **Truyền context ≠ kéo dài lifecycle.** Một wrapper có thể giúp task thấy context hiện hành theo cơ chế framework; nếu context đã hết hạn, wrapper không thể làm tài nguyên “sống lại”.
+- **Passing data ≠ passing scope.** Capturing an immutable `record JobCommand(...)` may be right for deferred work, but does not mean the worker may reuse old sessions/transactions/auth contexts.
+- **Propagating context ≠ extending lifecycle.** A wrapper can let a task see the current context per framework mechanics; if the context has expired, the wrapper cannot "resurrect" the resource.
 
-## 8. Thực hành Java 17: tái hiện lỗi “không có scope” và “đã đóng”
+## 8. Java 17 Practice: Reproducing "No Scope" and "Closed" Errors
 
-Ta sẽ viết một chương trình **Java 17 thuần**, không cần Spring/Jakarta DI, database hoặc HTTP server. Mục tiêu là nhìn thấy hai đường lỗi khác nhau:
+We will write a **plain Java 17** program with no Spring/Jakarta DI, database, or HTTP server. The goal is to observe two distinct failure paths:
 
-1. **No active scope:** service nhận một `Supplier<JobData>` giống provider/scoped resolver. Tác vụ được enqueue **trong một scope** nhưng chạy **ngoài scope**, nên provider không tìm được context hiện tại.
-2. **Scope closed:** một task giữ tham chiếu trực tiếp đến `JobScope`, nhưng owner đóng nó trước khi task được chạy.
+1. **No active scope:** the service receives a `Supplier<JobData>` acting like a provider/scoped resolver. A task is enqueued **inside a scope** yet runs **outside the scope**, so the provider cannot find a current context.
+2. **Scope closed:** a task holds a direct reference to `JobScope`, but the owner closes it before the task executes.
 
-Sau đó ta sửa bằng **snapshot bất biến** chỉ chứa dữ liệu cần thiết cho tác vụ. Snapshot an toàn trong ví dụ vì chỉ mang định danh thử nghiệm, không giữ session hay credential.
+Then we fix it using an **immutable snapshot** holding only the data the task needs. Snapshots are safe in the example because they carry only test identifiers, holding no session or credentials.
 
-### Thiết kế các thành phần
+### Component Design
 
 ~~~mermaid
 flowchart TD
@@ -277,17 +277,17 @@ flowchart TD
     Root --> Queue["QueuedExecutor"]
     Root --> Resolver["ScopedReportGenerator"]
     Resolver --> Provider["Supplier<JobData>"]
-    Provider --> Current["CurrentJob: lookup scope hiện tại"]
-    Queue --> Unsafe["Task gọi ScopedReportGenerator muộn"]
-    Queue --> Safe["Task nhận JobData snapshot"]
-    Scope -.->|"close trước khi task khác chạy"| Expired["Closed scope"]
+    Provider --> Current["CurrentJob: lookup current scope"]
+    Queue --> Unsafe["Task calls ScopedReportGenerator late"]
+    Queue --> Safe["Task receives JobData snapshot"]
+    Scope -.->|"close before another task runs"| Expired["Closed scope"]
 ~~~
 
-`CurrentJob` dùng `ThreadLocal` **chỉ để mô phỏng một scope context kiểu thread-bound**. Đây **không phải Service Locator được đề xuất cho mã nghiệp vụ production**: provider được inject có kiểu cụ thể, còn dữ liệu request trong ứng dụng thật nên được truyền rõ hoặc được framework quản lý đúng contract.
+`CurrentJob` uses `ThreadLocal` **solely to simulate a thread-bound scope context**. This is **not a Service Locator recommended for production business code**: the injected provider is concretely typed, whereas request data in a real app should be passed explicitly or managed by the framework under proper contracts.
 
-`QueuedExecutor` chỉ xếp task và cho chạy theo thứ tự kiểm soát. Nó **không tạo thread mới**. Vì vậy test xác định được thời điểm mất context/đóng scope mà không phụ thuộc scheduler; phần sau sẽ bổ sung thread pool thật.
+`QueuedExecutor` simply queues tasks and runs them in controlled order. It **spawns no new threads**. Thus, tests control the exact timing of losing context/closing scope without scheduler nondeterminism; a later section adds a real thread pool.
 
-Lưu đoạn dưới đây vào `Main.java`:
+Save the following into `Main.java`:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -461,14 +461,14 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Within: report(JOB-1,TENANT-A)
@@ -477,29 +477,29 @@ Snapshot: report(JOB-1,TENANT-A)
 Expired: Job scope is closed
 ~~~
 
-### Giải thích từng dòng output
+### Explaining Each Output Line
 
-**`Within`:** code thực thi bên trong `CurrentJob.within(...)`. Provider `CurrentJob::data` tìm được `JobScope` hiện tại, nên trả `JobData`.
+**`Within`:** code executes inside `CurrentJob.within(...)`. The provider `CurrentJob::data` finds the current `JobScope`, so it returns `JobData`.
 
-**`No scope`:** việc enqueue diễn ra khi scope active, nhưng `QueuedExecutor.runAll()` chỉ chạy **sau khi `within` đã khôi phục/xóa ThreadLocal binding**. Provider không biết scope nào đang active, dù object `scope` trong khối `try` chưa bị đóng ở thời điểm này.
+**`No scope`:** enqueuing happened while the scope was active, but `QueuedExecutor.runAll()` runs only **after `within` has restored/removed the ThreadLocal binding**. The provider sees no active scope, even though the `scope` object in the `try` block has not yet closed at this moment.
 
-**`Snapshot`:** ta lấy `JobData` là record bất biến trước khi gọi task. Nó không cần lookup ThreadLocal khi được dùng; trong ví dụ, job chỉ cần ID để tạo chuỗi báo cáo.
+**`Snapshot`:** we extract `JobData`, an immutable record, before invoking the task. It needs no ThreadLocal lookup when used; in the example, the job only needs IDs to format a report string.
 
-**`Expired`:** task giữ một tham chiếu trực tiếp đến `JobScope`. Owner đã gọi `close()` trước khi task đọc `data()`. Lỗi xuất hiện **vì lifecycle kết thúc**, không phải vì thiếu binding trong registry.
+**`Expired`:** the task holds a direct reference to `JobScope`. The owner called `close()` before the task reads `data()`. The error occurs **because the lifecycle ended**, not because a binding is missing in a registry.
 
-**Giới hạn quan trọng:** `JobScope` trong ví dụ **không được thiết kế để nhiều thread dùng đồng thời**; field `closed` không có đồng bộ. Ta chỉ dùng nó tuần tự để chứng minh ranh giới thời gian. Nếu production job context phải chia sẻ giữa các thread, cần cơ chế thread-safety, ownership và close coordination riêng. `QueuedExecutor` cũng không phải executor đa luồng thực tế.
+**Important limitation:** `JobScope` in the example **is not designed for concurrent access from multiple threads**; the `closed` field has no synchronization. We use it purely sequentially to demonstrate time boundaries. If a production job context must be shared across threads, dedicated thread-safety, ownership, and close-coordination mechanisms are required. `QueuedExecutor` is also not a real multithreaded executor.
 
-## 9. Bài kiểm thử có kiểm soát và kiểm thử executor thật
+## 9. Controlled Tests and Real Executor Tests
 
-Đặt file `ScopeDiagnosticsTest.java` cùng thư mục với `Main.java`.
+Place the file `ScopeDiagnosticsTest.java` in the same directory as `Main.java`.
 
-Bài kiểm thử xác minh năm nhóm hành vi:
+The test suite verifies five groups of behaviors:
 
-1. Provider hoạt động trong scope, từ chối lookup ngoài scope.
-2. Enqueue trong scope không đồng nghĩa task có scope khi chạy muộn.
-3. Scope đã đóng từ chối đọc ngay cả khi vẫn có tham chiếu.
-4. Snapshot bất biến đã được tách khỏi scope có thể được dùng sau `close()` **trong hợp đồng của ví dụ**.
-5. Một worker thread thực trong `ExecutorService` không tự nhận `ThreadLocal` của thread gọi, và cleanup đúng cách.
+1. Provider works inside scope, rejects lookup outside scope.
+2. Enqueuing inside scope does not mean the task has scope when running later.
+3. A closed scope rejects reads even if a reference remains.
+4. An immutable snapshot detached from the scope remains usable after `close()` **under the example's contract**.
+5. A real worker thread in `ExecutorService` does not automatically inherit the calling thread's `ThreadLocal`, and cleans up properly.
 
 ~~~java
 import java.util.concurrent.ExecutionException;
@@ -660,31 +660,31 @@ public class ScopeDiagnosticsTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java ScopeDiagnosticsTest.java
 java ScopeDiagnosticsTest
 ~~~
 
-Dòng kết quả dự kiến: `PASS`.
+Expected output line: `PASS`.
 
-Bài test dùng `QueuedExecutor` để tái hiện ranh giới *thời gian* một cách xác định, và dùng `ExecutorService` thật để kiểm tra *thread context*. Nó không giả vờ rằng một test Java thuần có thể xác nhận request scope của Spring hoặc transaction/persistence context của ORM. Các hành vi đó cần **integration test trên container thật**.
+The test uses `QueuedExecutor` to reproduce *time* boundaries deterministically, and uses a real `ExecutorService` to check *thread context*. It does not pretend that a plain Java test can verify Spring's request scope or an ORM's transaction/persistence context. Those behaviors require **integration tests on the real container**.
 
-### Khi test có kết quả bất thường
+### When Tests Produce Unexpected Results
 
-- **Test “No scope” không thất bại:** kiểm tra xem callback có đang thực thi ngay trong `CurrentJob.within(...)` hay không. Enqueue chưa phải chạy.
-- **Task sử dụng context cũ sau request:** kiểm tra code có capture target hoặc `ThreadLocal` còn sót thay vì resolve theo request hiện tại.
-- **Test dùng pool không tái hiện lỗi:** xem executor có chạy task trên thread gọi (direct executor) hay không; `newSingleThreadExecutor()` tạo worker độc lập.
-- **Test treo:** dùng `Future.get(timeout, unit)`, bảo đảm shutdown pool trong `finally` và không tạo deadlock bằng cách chờ task ngay trên thread duy nhất đang chạy task đó.
+- **The "No scope" test does not fail:** check whether the callback is executing immediately inside `CurrentJob.within(...)`. Enqueuing is not running.
+- **Task uses stale context after request:** check whether code captured a target or leftover `ThreadLocal` instead of resolving per current request.
+- **Pool test fails to reproduce the error:** check whether the executor runs tasks on the calling thread (direct executor); `newSingleThreadExecutor()` creates an independent worker.
+- **Test hangs:** use `Future.get(timeout, unit)`, guarantee pool shutdown in `finally`, and avoid deadlocking by waiting on a task on the sole thread executing that task.
 
-## 10. Cách chuyển từ request-scoped context sang job độc lập
+## 10. How to Transition from Request-Scoped Context to an Independent Job
 
-Một tác vụ nền thường **không còn là phần kéo dài của HTTP request**. Nó có thể cần job ID, tenant ID, input và một đơn vị công việc riêng. Thay vì đem nguyên `HttpServletRequest`, persistence session hoặc request-scoped bean sang worker, hãy chuyển thành **job command bất biến** với dữ liệu tối thiểu được phép mang qua ranh giới.
+A background task is usually **no longer an extension of the HTTP request**. It may need a job ID, tenant ID, inputs, and its own unit of work. Instead of passing an entire `HttpServletRequest`, persistence session, or request-scoped bean to a worker, convert it into an **immutable job command** containing only the minimal data permitted across the boundary.
 
 ~~~java
-// Minh họa thiết kế. Repository, transaction và command
-// được định nghĩa bởi ứng dụng thực tế.
+// Design illustration. Repository, transaction, and command
+// are defined by the actual application.
 record ExportCommand(String jobId, String tenantId, String documentId) {}
 
 final class ExportJobHandler {
@@ -704,137 +704,137 @@ final class ExportJobHandler {
 }
 ~~~
 
-Đoạn code trên là **mã thiết kế**, không biên dịch độc lập vì `ExportRepositoryFactory` và `ExportRepositoryUnit` chưa được định nghĩa. Trọng tâm:
+The code above is **design code**, not standalone compilable because `ExportRepositoryFactory` and `ExportRepositoryUnit` are not defined. Key points:
 
-- Factory được inject qua constructor có **hợp đồng rõ về tạo một unit cho job**.
-- Worker **tự sở hữu và đóng unit** sau khi hoàn thành hoặc thất bại.
-- `tenantId` trong command là dữ liệu định danh, **không thay thế xác thực/ủy quyền**. Worker phải dựa trên mô hình quyền phù hợp ở ranh giới của mình.
-- Không truyền một repository/session mutable thuộc HTTP request sang job.
-- Khi có retry, phải xét transaction, tính idempotent và xử lý lặp; DI không tự cung cấp các bảo đảm đó.
+- The constructor-injected factory has a **clear contract for creating a unit for the job**.
+- The worker **owns and closes the unit** upon completion or failure.
+- `tenantId` in the command is identifying data, **not a substitute for authentication/authorization**. The worker must rely on an appropriate permission model at its boundary.
+- Do not pass a mutable repository/session belonging to the HTTP request into the job.
+- When retries exist, consider transactions, idempotency, and duplicate handling; DI does not provide those guarantees automatically.
 
-### Đừng chỉ đổi scope sang singleton
+### Do Not Simply Change Scope to Singleton
 
-Nếu một lỗi request scope xuất hiện vì code chạy trong job, đổi `RequestContext` thành singleton có thể khiến lỗi lookup biến mất nhưng **gây rò dữ liệu giữa những job**. Đây là một cách chữa triệu chứng rất nguy hiểm: lúc này nhiều người dùng có thể chia sẻ một object mutable vốn chỉ nên thuộc từng request.
+If a request scope error occurs because code runs inside a job, changing `RequestContext` to singleton may make the lookup error vanish while **leaking data across jobs**. That is a very dangerous symptom-masking fix: multiple users may now share a mutable object that should have belonged strictly to each request.
 
-Cũng không nên tạo **request giả toàn cục** hoặc bật context bằng một `ThreadLocal` rồi quên `remove()`. Thread pool tái sử dụng worker; task tiếp theo có thể đọc tenant hoặc user của task trước.
+Also avoid creating a **global fake request** or setting a context via `ThreadLocal` and forgetting `remove()`. Thread pools reuse workers; the next task could read the tenant or user of the previous task.
 
-## 11. Khi bắt buộc truyền context qua async boundary
+## 11. When Context Must Be Propagated Across Async Boundaries
 
-Một số framework cung cấp cơ chế **context propagation**: wrapper executor, managed task, context snapshot, request/security context strategy hoặc scope activation theo job. Chúng có ích khi code cần chính sách framework cụ thể, nhưng phải phân biệt:
+Some frameworks provide **context propagation** mechanisms: executor wrappers, managed tasks, context snapshots, request/security context strategies, or per-job scope activation. These help when code needs framework-specific policies, yet you must distinguish:
 
-- **Propagation:** chuyển một giá trị hoặc liên kết ngữ cảnh đến chỗ thực thi khác.
-- **Activation:** tạo/đánh dấu một scope hợp lệ trên thread/ngữ cảnh hiện hành.
-- **Lifetime extension:** giữ tài nguyên còn sống đủ lâu để tác vụ dùng nó.
-- **Ownership/cleanup:** ai đóng, rollback hoặc hủy tài nguyên sau khi không còn sử dụng.
+- **Propagation:** transferring a value or contextual link to another execution site.
+- **Activation:** creating/marking an active scope on the current thread/context.
+- **Lifetime extension:** keeping a resource alive long enough for the task to use it.
+- **Ownership/cleanup:** who closes, rolls back, or disposes of resources once no longer used.
 
-Bốn việc này **không mặc định diễn ra cùng nhau**. Một wrapper chỉ copy correlation ID không thể mở lại transaction đã commit. Một wrapper truyền security context không có nghĩa worker được tiếp tục dùng database connection thuộc request đã kết thúc.
+These four things **do not automatically happen together**. A wrapper that copies only a correlation ID cannot reopen a committed transaction. A wrapper propagating a security context does not mean the worker may keep using a database connection from an already-ended request.
 
-Nếu sử dụng `ThreadLocal` thủ công, mọi binding phải được **dọn/khôi phục bằng `try/finally`**, kể cả khi callback ném exception. Với scope lồng nhau, cần khôi phục giá trị scope bên ngoài thay vì xóa bừa. Trong ví dụ `CurrentJob.within`, ta làm điều đó rõ ràng.
+When using `ThreadLocal` manually, every binding must be **cleaned/restored in `try/finally`**, even if the callback throws an exception. With nested scopes, restore the outer scope value rather than blindly clearing. In the `CurrentJob.within` example, we do this explicitly.
 
-**Tránh truyền thông tin nhạy cảm không cần thiết:** token, session hoặc principal cũ có thể hết hạn hoặc thay đổi quyền trước khi job chạy. Mô hình authorization cho background job phải được thiết kế riêng, không mặc định kế thừa quyền của request đã kết thúc.
+**Avoid propagating unnecessary sensitive data:** old tokens, sessions, or principals may expire or have permissions revoked before the job executes. The authorization model for background jobs should be designed specifically, not blindly inherited from an ended request.
 
-## 12. Khi DI framework báo lỗi: đọc đúng tầng nguyên nhân
+## 12. When the DI Framework Reports Errors: Read the Right Cause Layer
 
-Những thông báo cụ thể khác nhau theo framework và phiên bản. Ví dụ:
+Specific messages vary by framework and version. For example:
 
-| Mẫu triệu chứng | Diễn giải cần kiểm tra | Không nên vội kết luận |
+| Symptom Pattern | Interpretation to Check | Do Not Jump to Conclusions |
 | --- | --- | --- |
-| “Scope … is not active for the current thread” | Có binding/scoped target nhưng scope hiện tại chưa được kích hoạt | Bean chưa đăng ký hoặc DI hoàn toàn hỏng |
-| “No thread-bound request” hoặc thông báo tương tự | Code cố dùng ngữ cảnh request ở thread không được ràng buộc | Chỉ cần thêm `@Async`/proxy là tự có request |
-| “Session is closed” / “EntityManager is closed” | Tài nguyên persistence có thể đã bị đóng trước khi dùng | Chắc chắn đang thiếu request scope |
-| “Could not initialize proxy — no Session” hoặc lỗi lazy load | Entity/proxy cần session không còn hợp lệ | Chỉ cần chuyển mọi entity sang singleton |
-| “Bean not found” / “No qualifying bean” | Có thể là thiếu binding/qualifier | Giống lỗi scope active nhưng chưa kiểm tra |
-| “Cannot obtain target object” | Proxy/provider không lấy được target trong ngữ cảnh | Mỗi proxy đều bị lỗi hoặc target đã bị hủy |
+| "Scope … is not active for the current thread" | Binding/scoped target exists, but current scope is not activated | Bean is unregistered or DI is completely broken |
+| "No thread-bound request" or similar | Code tries to use request context on an unbound thread | Just adding `@Async`/proxy will automatically create a request |
+| "Session is closed" / "EntityManager is closed" | Persistence resource may have closed before use | Certainly missing request scope |
+| "Could not initialize proxy — no Session" or lazy load error | Entity/proxy needs a session that is no longer valid | Just turn all entities into singletons |
+| "Bean not found" / "No qualifying bean" | May be missing binding/qualifier | Same as active-scope error without checking |
+| "Cannot obtain target object" | Proxy/provider cannot obtain target in context | Every proxy is broken or target was destroyed |
 
-Với Spring, request scope có thể được khai báo bằng `@RequestScope` hoặc cấu hình tương đương, còn `ObjectProvider<T>` có thể trì hoãn việc resolve; với CDI có khái niệm contextual instance và active context. **Tên exception, thông điệp và thời điểm lỗi có thể khác nhau** theo container, chế độ proxy và cấu hình, nên phải xem *root cause* cùng timeline thật.
+With Spring, request scope can be declared via `@RequestScope` or equivalent config, while `ObjectProvider<T>` can defer resolution; with CDI, there are contextual instances and active contexts. **Exception names, messages, and failure moments vary** by container, proxy mode, and configuration, so examine the *root cause* alongside the actual timeline.
 
-### Phân biệt scope của framework với resource ORM
+### Distinguishing Framework Scopes from ORM Resources
 
-Một HTTP request scope đang active **không chứng minh** database transaction còn active. Ngược lại, một transaction hoặc session có thể được quản lý trong một job không có HTTP request. **Open Session in View** và các cơ chế giữ session mở dài hơn có đánh đổi riêng; đừng bật chúng chỉ để che một service đang sử dụng entity ngoài ranh giới hợp lệ.
+An active HTTP request scope **does not prove** a database transaction is still active. Conversely, a transaction or session can be managed inside a job with no HTTP request. **Open Session in View** and mechanisms keeping sessions open longer carry their own trade-offs; do not enable them merely to mask a service using entities outside valid boundaries.
 
-## 13. Kiểm thử tích hợp đúng đường đi
+## 13. Integration Testing Along the Real Path
 
-Khi dùng framework thật, ngoài unit test Java thuần, nên có test thực hiện **đúng entry point và đúng ranh giới scope**:
+When using a real framework, beyond plain Java unit tests, you should have tests exercising **the actual entry point and actual scope boundaries**:
 
-| Tình huống cần kiểm tra | Thiết lập test | Kỳ vọng |
+| Scenario to Test | Test Setup | Expectation |
 | --- | --- | --- |
-| Gọi scoped service trong HTTP request | Request test harness/container hợp lệ | Resolve đúng target của request |
-| Gọi từ scheduler không có request | Background worker không giả tạo HTTP scope | Phát hiện thiếu scope hoặc thiết kế job-specific context |
-| Hai request độc lập | Hai request scope riêng | Không trộn instance/state của A và B |
-| Task chạy sau response | Executor cho phép cố ý chạy chậm | Không dùng resource của request đã kết thúc |
-| Một job có hai bước | Một work scope chung được tạo tại job boundary | Cùng context trong job nếu contract yêu cầu |
-| Hai job tách biệt | Hai work scope độc lập | Không chia sẻ mutable state ngoài ý muốn |
-| Hủy/timeout giữa chừng | Điều phối cancellation và cleanup | Không tiếp tục dùng resource đã đóng |
-| Shutdown ứng dụng khi còn task | Stop intake, quiesce/await, close theo thứ tự | Không đóng datasource/executor trước khi tác vụ còn cần |
+| Call scoped service in HTTP request | Valid request test harness/container | Resolves right target for request |
+| Call from scheduler without request | Background worker without faking HTTP scope | Detects missing scope or uses job-specific context design |
+| Two independent requests | Two separate request scopes | No mixing of A and B instances/state |
+| Task runs after response | Executor deliberately allowed to run slowly | Does not use resources of ended request |
+| One job with two steps | Shared work scope created at job boundary | Same context within job if contract requires |
+| Two separate jobs | Two independent work scopes | No unintended sharing of mutable state |
+| Mid-execution cancel/timeout | Coordinate cancellation and cleanup | No continued use of closed resources |
+| App shutdown with active tasks | Stop intake, quiesce/await, close in order | Do not close datasource/executor before tasks finish needing them |
 
-Để tái hiện lỗi lịch chạy, ưu tiên **controlled executor, latch hoặc barrier có timeout** hơn `Thread.sleep(...)`. Stress test có thể bổ sung nhưng không thay thế một phản ví dụ được lên lịch rõ ràng.
+To reproduce scheduling races, prefer **controlled executors, latches, or barriers with timeouts** over `Thread.sleep(...)`. Stress tests can supplement but do not replace a deterministic counterexample.
 
-Đặc biệt, **test controller đồng bộ pass không phải bằng chứng job bất đồng bộ sẽ pass**. Cần test cả con đường gọi qua scoped proxy/provider và cả con đường worker nhận command riêng.
+In particular, **a passing synchronous controller test is not proof that an asynchronous job will pass**. Both the path through the scoped proxy/provider and the path where a worker receives a separate command must be tested.
 
-## 14. Những cách sửa làm lỗi khó phát hiện hơn
+## 14. Fixes That Make Bugs Harder to Detect
 
-| “Cách chữa nhanh” | Vì sao nguy hiểm? | Thay bằng |
+| "Quick Fix" | Why Is It Dangerous? | Replace With |
 | --- | --- | --- |
-| Đổi request-scoped bean thành singleton | Dữ liệu request có thể bị giữ và chia sẻ xuyên người dùng | Tách snapshot/parameter khỏi singleton; giữ scope đúng |
-| Đặt context vào biến static | Che dependency, rò dữ liệu giữa job/test | Constructor DI, tham số tường minh và composition root |
-| Dùng `ThreadLocal` nhưng không cleanup | Worker tái sử dụng context cũ | `try/finally`, khôi phục scope ngoài, hoặc truyền dữ liệu |
-| Capture `EntityManager`/session vào future | Session có thể đóng trước khi future chạy | Mỗi job tự mở unit/session hoặc phối hợp lifetime đúng |
-| Bỏ `close()` hoặc giữ request mãi | Rò tài nguyên, dữ liệu stale, khó shutdown | Thiết kế owner và thời điểm đóng chính xác |
-| Catch và bỏ qua scope exception | Mất chức năng, có thể che lỗi tenant/security | Fail rõ ràng, sửa boundary và bổ sung test |
-| Gọi `provider.get()` trong constructor để “kiểm tra sớm” | Scoped dependency có thể không có scope khi bootstrap | Resolve tại ranh giới hợp lệ; dùng cấu hình validation riêng |
-| Cho worker chạy bằng HTTP request giả | Gắn job vào lifecycle không thuộc về nó | Job command + job-owned scope/resources |
-| Chỉ kiểm tra `!= null` trước khi gọi object | Object có thể đã hết hạn dù còn reference | Kiểm tra lifecycle/ownership, không dùng lại sau close |
-| Dùng proxy để “kéo dài” target | Proxy chỉ chọn/ủy quyền target; không hồi sinh scope cũ | Tạo target mới trong scope hợp lệ hoặc dùng snapshot |
+| Change request-scoped bean to singleton | Request data can be retained and shared across users | Separate snapshot/parameter from singleton; keep right scope |
+| Put context into a static variable | Hides dependencies, leaks data across jobs/tests | Constructor DI, explicit parameters, composition root |
+| Use `ThreadLocal` without cleanup | Worker reuses stale context | `try/finally`, restore outer scope, or pass data |
+| Capture `EntityManager`/session into future | Session may close before future runs | Each job opens its own unit/session or coordinates lifetime properly |
+| Remove `close()` or keep requests forever | Resource leaks, stale data, hard shutdown | Design exact owner and closing time |
+| Catch and ignore scope exceptions | Lost functionality, can hide tenant/security bugs | Fail clearly, fix boundary, add tests |
+| Call `provider.get()` in constructor to "fail fast" | Scoped dependency may lack scope during bootstrap | Resolve at valid boundary; use dedicated config validation |
+| Run worker under a fake HTTP request | Ties job to a lifecycle that does not belong to it | Job command + job-owned scope/resources |
+| Check only `!= null` before calling object | Object may be expired despite remaining reference | Check lifecycle/ownership, do not reuse after close |
+| Use proxy to "extend" target lifetime | Proxy only selects/delegates target; does not revive old scope | Create new target in valid scope or use snapshot |
 
-Một dấu hiệu đáng cảnh giác là **sửa lỗi bằng cách kéo dài thời gian sống của mọi thứ**. Việc giữ connection, transaction, request object và dữ liệu người dùng lâu hơn cần thiết có thể làm tăng rò rỉ bộ nhớ, khóa dữ liệu và rủi ro bảo mật.
+A warning sign is **fixing bugs by extending the lifetime of everything**. Keeping connections, transactions, request objects, and user data alive longer than necessary can increase memory leaks, data locks, and security risks.
 
-## 15. Quy trình chẩn đoán thực tế theo thứ tự
+## 15. Practical Diagnostic Workflow in Order
 
-Khi nhận một báo cáo lỗi scope, có thể xử lý theo thứ tự sau:
+When receiving a scope error report, process it in this order:
 
-1. **Ghi lại exception và root cause.** Xác định thao tác lỗi là resolve, lời gọi proxy, truy vấn session hay close.
-2. **Xác định entry point.** HTTP handler, scheduler, message listener, CLI command, test hoặc callback bất đồng bộ?
-3. **Dựng timeline.** Đánh dấu bắt đầu scope, lấy/capture dependency, enqueue, response/commit, task chạy và close.
-4. **Vẽ đồ thị dependency.** Phân biệt consumer, proxy, provider và target; xác định nơi có direct reference được giữ.
-5. **Đánh dấu lifetime trên mỗi cạnh.** Singleton có giữ request target? Job có dùng session của request khác không?
-6. **Đối chiếu thread/context.** Scope được active trên thread nào; task chạy ở đâu; ai propagation?
-7. **Xác minh ownership.** Ai có quyền đóng resource; tác vụ còn đang dùng khi close không?
-8. **Chọn một sửa đổi có ý nghĩa nghiệp vụ.** Truyền immutable command, mở job-owned unit, điều phối completion hoặc dùng scope activation chính thức.
-9. **Tái hiện bằng test xác định.** Ép task chạy **ngoài scope** hoặc **sau close**; kiểm tra đúng failure và hành vi sau sửa.
-10. **Kiểm thử trên DI container thật.** Xác minh cấu hình scope/proxy/lifecycle, transaction và thread propagation với entry point thực.
-11. **Kiểm thử đường lỗi.** Timeout, cancellation, exception trong callback, retry và shutdown.
-12. **Theo dõi bằng metadata an toàn.** Job ID/request ID và lifecycle event; tránh log credential, token hoặc dữ liệu nhạy cảm.
+1. **Record the exception and root cause.** Identify whether the failing operation is resolve, proxy call, session query, or close.
+2. **Identify the entry point.** HTTP handler, scheduler, message listener, CLI command, test, or async callback?
+3. **Build the timeline.** Mark scope start, dependency retrieval/capture, enqueue, response/commit, task run, and close.
+4. **Draw the dependency graph.** Distinguish consumer, proxy, provider, and target; locate where direct references are held.
+5. **Annotate lifetimes on each edge.** Does a singleton hold a request target? Does a job use another request's session?
+6. **Cross-check thread/context.** On which thread is the scope active; where does the task run; who propagates context?
+7. **Verify ownership.** Who has authority to close the resource; is a task still using it during close?
+8. **Pick a fix with business meaning.** Pass an immutable command, open a job-owned unit, coordinate completion, or use official scope activation.
+9. **Reproduce with deterministic tests.** Force the task to run **outside scope** or **after close**; verify exact failure and post-fix behavior.
+10. **Test on a real DI container.** Verify scope/proxy/lifecycle config, transactions, and thread propagation with real entry points.
+11. **Test failure paths.** Timeouts, cancellation, exceptions in callbacks, retries, and shutdown.
+12. **Monitor with safe metadata.** Job ID/request ID and lifecycle events; avoid logging credentials, tokens, or sensitive data.
 
-### Các câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Tình huống A:** Singleton đã inject `RequestContext` thông qua scoped proxy thành công lúc startup. Khi job nền gọi proxy, framework báo request scope không active. Có mâu thuẫn không?
+**Scenario A:** A singleton successfully injects `RequestContext` via a scoped proxy at startup. When a background job calls the proxy, the framework reports request scope is inactive. Is there a contradiction?
 
-**Không.** Việc tạo proxy và việc tìm target là hai thời điểm khác nhau. Job nền không tự có request scope để proxy resolve target.
+**No.** Creating the proxy and finding the target happen at two different times. A background job does not automatically have a request scope for the proxy to resolve a target.
 
-**Tình huống B:** Một `CompletableFuture` capture `WorkUnit` trong request, rồi chạy sau khi `try-with-resources` đóng unit. Thêm `volatile` vào field `closed` có làm unit hợp lệ trở lại không?
+**Scenario B:** A `CompletableFuture` captures `WorkUnit` inside a request, then runs after `try-with-resources` closes the unit. Will adding `volatile` to the `closed` field make the unit valid again?
 
-**Không.** `volatile` liên quan visibility của trạng thái, không kéo dài lifecycle. Phải đổi ownership/timeline hoặc không đưa unit qua async boundary.
+**No.** `volatile` concerns state visibility, not extending lifecycle. You must change ownership/timeline or avoid crossing the async boundary with the unit.
 
-**Tình huống C:** Task chỉ cần `reportId` và `tenantId` để xếp một job. Có nên đưa nguyên `HttpServletRequest` hoặc session database sang executor không?
+**Scenario C:** A task only needs `reportId` and `tenantId` to schedule a job. Should the whole `HttpServletRequest` or database session be passed to the executor?
 
-**Thông thường không.** Chụp command bất biến tối thiểu, áp dụng chính sách xác thực/ủy quyền riêng tại worker và mở tài nguyên job-owned khi cần.
+**Usually not.** Capture a minimal immutable command, apply dedicated authentication/authorization policies at the worker, and open job-owned resources when needed.
 
-**Tình huống D:** Một wrapper tự động truyền MDC/correlation ID sang worker. Điều đó có bảo đảm database transaction của HTTP request cũng được truyền và chưa kết thúc không?
+**Scenario D:** A wrapper automatically propagates MDC/correlation ID to the worker. Does that guarantee the HTTP request's database transaction is also propagated and still open?
 
-**Không.** Context propagation, scope activation và transaction lifetime là các cơ chế riêng, không được suy ra từ việc truyền ID.
+**No.** Context propagation, scope activation, and transaction lifetime are separate mechanisms and cannot be inferred from propagating an ID.
 
-**Tình huống E:** Test gọi service trong request pass, nhưng gọi từ scheduler fail. Có nên vô hiệu hóa test scheduler?
+**Scenario E:** Tests calling the service in a request pass, while calling from a scheduler fails. Should the scheduler test be disabled?
 
-**Không.** Scheduler là entry point khác và có lifecycle khác. Test đang chỉ ra một đường gọi cần job-specific design hoặc scope hợp lệ.
+**No.** The scheduler is a different entry point with a different lifecycle. The test is exposing a call path requiring job-specific design or a valid scope.
 
-**Tình huống F:** `JobScope` đã close nhưng biến Java vẫn trỏ tới nó. Nếu gọi một method đọc dữ liệu không lỗi, có thể kết luận dùng nó được không?
+**Scenario F:** `JobScope` has closed yet a Java variable still points to it. If calling a data-reading method raises no error, can we conclude it is safe to use?
 
-**Không.** Một vài phương thức không kiểm tra trạng thái không có nghĩa mọi hành vi được phép sau close. Hợp đồng lifecycle phải xác định rõ; tốt nhất tránh đưa managed object ra ngoài scope sở hữu.
+**No.** A few methods skipping state checks does not mean all post-close behavior is permitted. The lifecycle contract must be explicit; best to avoid passing managed objects outside their owning scope.
 
-**Tình huống G:** Có nên “giải quyết” thiếu request scope bằng cách bật một scope giả trên mọi thread pool worker?
+**Scenario G:** Should we "solve" missing request scope by enabling a dummy scope on every thread pool worker?
 
-**Không như một giải pháp mặc định.** Worker cần ranh giới công việc và quyền sở hữu riêng, không phải HTTP request giả toàn cục. Việc gắn context sai dễ làm trộn dữ liệu và khiến cleanup khó kiểm soát.
+**Not as a default solution.** Workers need their own work boundaries and ownership, not a global fake HTTP request. Attaching the wrong context easily mixes data and makes cleanup hard to control.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Scope không tồn tại** nghĩa là tại thời điểm resolve không có ngữ cảnh hợp lệ; **scope đã kết thúc** nghĩa là một tham chiếu hoặc tài nguyên đang được dùng sau lifecycle của nó. Cả hai có thể xuất hiện dù constructor injection và bootstrap thành công, nhất là khi dùng scoped proxy, provider và tác vụ bất đồng bộ. Hãy chẩn đoán bằng **timeline tạo–resolve–sử dụng–đóng**, phân biệt proxy với target, và đặt scope theo đúng **request/job/unit of work**. Trong Java thuần, cách sửa dễ kiểm chứng thường là **truyền dữ liệu bất biến qua tham số** hoặc **cho job tự tạo và đóng unit của mình**; DI container chỉ tự động hóa một phần việc cấp và quản lý dependency, không thể sửa ownership hay ranh giới bất đồng bộ bị thiết kế sai.
+**Missing scope** means no valid context exists at resolution time; **closed scope** means a reference or resource is used after its lifecycle ends. Both can happen even when constructor injection and bootstrap succeed, especially with scoped proxies, providers, and asynchronous tasks. Diagnose via a **create–resolve–use–close timeline**, distinguish proxy from target, and align scopes to exact **requests/jobs/units of work**. In plain Java, easily testable fixes are usually **passing immutable data via parameters** or **having the job create and close its own unit**; a DI container only automates part of supplying and managing dependencies, and cannot fix flawed ownership or async boundaries.

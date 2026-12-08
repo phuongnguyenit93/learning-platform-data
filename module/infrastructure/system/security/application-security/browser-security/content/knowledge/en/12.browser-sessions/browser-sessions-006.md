@@ -1,31 +1,31 @@
-# Session invalidation: thu hồi phiên đăng nhập trên browser và server
+# Session invalidation: revoking login sessions on the browser and server
 
-## 1. Session invalidation là gì?
+## 1. What is session invalidation?
 
-**Session invalidation** là quá trình làm cho một phiên đăng nhập hoặc phiên ứng dụng không còn được chấp nhận. Sau khi phiên bị thu hồi, request tiếp theo dùng session identifier cũ phải bị server từ chối, kể cả khi trình duyệt vẫn còn giữ cookie chứa identifier đó.
+**Session invalidation** is the process of making a login session or application session no longer accepted. After a session is invalidated, subsequent requests using the old session identifier must be rejected by the server, even if the browser still holds a cookie containing that identifier.
 
-Một phiên web thường gồm hai phần:
+A web session typically has two sides:
 
-- **Browser side:** cookie hoặc credential mà trình duyệt gửi trong request, thường là một session ID ngẫu nhiên.
-- **Server side:** bản ghi hoặc trạng thái phiên, liên kết session ID với người dùng, thời hạn, quyền, trạng thái xác thực và thông tin quản lý phiên.
+- **Browser side:** the cookie or credential that the browser sends in requests, usually a random session ID.
+- **Server side:** the session record or state linking the session ID to a user, lifetime, permissions, authentication status, and session management metadata.
 
-Vì vậy, xóa cookie và thu hồi phiên là hai thao tác khác nhau. Xóa cookie giúp trình duyệt ngừng gửi credential trong các request tiếp theo. Thu hồi ở server mới làm cho credential cũ mất hiệu lực. Một session ID đã bị sao chép trước đó vẫn có thể được dùng từ thiết bị khác nếu server chưa thu hồi nó.
+Therefore, deleting a cookie and invalidating a session are two distinct operations. Deleting a cookie stops the browser from sending the credential on subsequent requests. Revoking on the server is what renders the old credential invalid. A previously copied session ID can still be used from another device if the server has not revoked it.
 
-Bài viết thuộc chương **Session trên browser** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung tập trung vào vòng đời phiên, logout, hết hạn, thu hồi từng phiên hoặc tất cả phiên, xử lý cookie, race condition và các kiến trúc session stateful/stateless. Đây là lớp nền để bảo vệ xác thực, cookie, SOP/CORS và phòng CSRF, XSS cùng các hình thức chiếm quyền phiên.
+This article belongs to the **Browser Sessions** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. It focuses on session lifecycle, logout, expiration, revoking single or all sessions, cookie handling, race conditions, and stateful/stateless session architectures. This forms the foundation for protecting authentication, cookies, SOP/CORS, and defending against CSRF, XSS, and session hijacking.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt session invalidation, cookie deletion, session expiration và token expiration.
-- Mô tả quy trình logout an toàn ở cả browser và server.
-- Thu hồi một phiên, toàn bộ phiên của người dùng hoặc phiên có dấu hiệu bị xâm nhập.
-- Thiết kế idle timeout, absolute timeout, rotation và revoke.
-- Hiểu giới hạn thu hồi của JWT/stateless access token và vai trò refresh-token rotation.
-- Phân tích race condition, cache, nhiều tab và nhiều server instance.
-- Kiểm chứng hành vi sau logout bằng DevTools và request thực tế.
+- Distinguish session invalidation, cookie deletion, session expiration, and token expiration.
+- Describe a secure logout workflow across both browser and server.
+- Revoke a single session, all sessions of a user, or sessions showing signs of compromise.
+- Design idle timeouts, absolute timeouts, rotation, and revocation.
+- Understand revocation limitations of JWT/stateless access tokens and the role of refresh-token rotation.
+- Analyze race conditions, caches, multiple tabs, and multiple server instances.
+- Verify post-logout behavior using DevTools and real requests.
 
-## 2. Session hoạt động như thế nào?
+## 2. How do sessions work?
 
-HTTP không tự duy trì trạng thái đăng nhập giữa các request. Ứng dụng thường dùng một session identifier ngẫu nhiên để liên kết request hiện tại với trạng thái phiên được lưu ở server.
+HTTP does not automatically maintain login state between requests. Applications typically use a random session identifier to link the current request to session state stored on the server.
 
 ```mermaid
 sequenceDiagram
@@ -33,79 +33,79 @@ sequenceDiagram
     participant A as Application
     participant S as Session Store
 
-    B->>A: POST /login + thông tin xác thực
-    A->>S: Tạo session ID mới
+    B->>A: POST /login + credentials
+    A->>S: Create new session ID
     S-->>A: Session active
     A-->>B: Set-Cookie: session=opaque-id
     B->>A: GET /account + Cookie
-    A->>S: Tra cứu session ID
+    A->>S: Look up session ID
     S-->>A: Active + user + expiry
     A-->>B: 200 OK /account
 ```
 
-Server phải kiểm tra session ở mỗi request nhạy cảm. Không nên chỉ kiểm tra rằng cookie có tồn tại hoặc có định dạng hợp lệ. Session ID là bearer credential: bất kỳ ai sở hữu giá trị còn hiệu lực đều có thể thử dùng nó như phiên của người dùng.
+The server must validate the session on every sensitive request. Never check only that a cookie exists or has a valid format. A session ID is a bearer credential: anyone possessing a valid value can attempt to use it as the user's session.
 
-### 2.1. Các trạng thái của một phiên
+### 2.1. States of a session
 
-Có thể mô hình hóa vòng đời phiên bằng các trạng thái:
+A session lifecycle can be modeled with states:
 
-| Trạng thái | Ý nghĩa | Request dùng session ID |
+| State | Meaning | Requests using the session ID |
 |---|---|---|
-| Created | Vừa được tạo, chưa hoàn tất xác thực nếu quy trình có bước trung gian | Chỉ được phép theo luồng đã định |
-| Active | Đã xác thực và còn hiệu lực | Có thể được chấp nhận sau kiểm tra |
-| Expired | Hết idle timeout hoặc absolute timeout | Phải từ chối |
-| Revoked | Bị logout, thu hồi hoặc vô hiệu hóa do rủi ro | Phải từ chối |
-| Rotated | ID cũ được thay bằng ID mới | ID cũ phải bị từ chối theo chính sách |
-| Compromised | Có dấu hiệu bị lộ hoặc chiếm quyền | Phải thu hồi và xử lý sự cố |
+| Created | Just created, authentication not yet complete if the flow has intermediate steps | Permitted only per the defined flow |
+| Active | Authenticated and still valid | May be accepted after checks |
+| Expired | Exceeded idle timeout or absolute timeout | Must be rejected |
+| Revoked | Logged out, revoked, or invalidated due to risk | Must be rejected |
+| Rotated | Old ID replaced by a new ID | Old ID must be rejected per policy |
+| Compromised | Signs of exposure or hijacking | Must be revoked and handled as an incident |
 
-Đây là mô hình nghiệp vụ minh họa; hệ thống có thể lưu trạng thái bằng cột revoked_at, expires_at, version hoặc xóa bản ghi session. Điều quan trọng là quyết định chấp nhận phải được server kiểm soát.
+This is an illustrative business model; a system may represent state via `revoked_at`, `expires_at`, `version`, or deleting the session record. What matters is that acceptance decisions are controlled by the server.
 
-## 3. Invalidate session khác xóa cookie
+## 3. Invalidating a session vs. deleting a cookie
 
-### 3.1. Chỉ xóa cookie chưa thu hồi session
+### 3.1. Deleting only the cookie does not revoke the session
 
-Giả sử trình duyệt giữ:
+Suppose the browser holds:
 
 ```http
 Cookie: __Host-session=SESSION_ABC
 ```
 
-Người dùng nhấn Logout. Nếu server chỉ trả:
+The user clicks Logout. If the server only returns:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-trình duyệt sẽ xóa cookie phù hợp. Nhưng nếu session SESSION_ABC vẫn còn trong session store, một bản sao cookie đã bị đánh cắp hoặc lưu ở thiết bị khác vẫn có thể sử dụng được.
+the browser deletes the matching cookie. However, if session `SESSION_ABC` remains in the session store, a stolen cookie copy or one stored on another device can still be used.
 
-**Kết luận:** xóa cookie là thao tác phía browser; invalidate session là thao tác phía server. Logout an toàn thường cần thực hiện cả hai.
+**Conclusion:** deleting a cookie is a browser-side operation; invalidating a session is a server-side operation. Secure logout typically requires both.
 
-### 3.2. Chỉ invalidate server nhưng không xóa cookie cũng chưa hoàn chỉnh
+### 3.2. Invalidating only on the server without deleting the cookie is also incomplete
 
-Nếu server đánh dấu session ID là revoked nhưng không xóa cookie, browser tiếp tục gửi cookie cũ trong các request. Server phải từ chối chúng, nhưng người dùng có thể gặp lỗi lặp lại, và cookie vô dụng vẫn còn trong storage.
+If the server marks the session ID as revoked without deleting the cookie, the browser continues sending the old cookie on requests. The server must reject them, yet users can encounter repeated errors and useless cookies linger in storage.
 
-Do đó, logout nên:
+Therefore, logout should:
 
-1. Xác định phiên hiện tại từ credential.
-2. Thu hồi hoặc xóa session ở server.
-3. Xóa cookie bằng Set-Cookie cùng tên và scope phù hợp.
-4. Trả response không chứa dữ liệu nhạy cảm, với chính sách cache phù hợp.
-5. Chuyển giao diện sang trạng thái đã đăng xuất.
+1. Identify the current session from the credential.
+2. Revoke or delete the session on the server.
+3. Clear the cookie via `Set-Cookie` with matching name and scope.
+4. Return a response without sensitive data and with an appropriate cache policy.
+5. Transition the UI to the logged-out state.
 
-### 3.3. Bảng phân biệt
+### 3.3. Comparison table
 
-| Thao tác | Nơi thực thi | Tác dụng | Điều nó không bảo đảm |
+| Operation | Executed on | Effect | What it does not guarantee |
 |---|---|---|---|
-| Xóa cookie | Browser qua Set-Cookie hết hạn | Browser ngừng gửi cookie phù hợp | Không vô hiệu hóa bản sao credential ở nơi khác |
-| Invalidate server session | Session store hoặc server auth layer | Request dùng session ID cũ bị từ chối | Không tự xóa cookie ở browser |
-| Hết hạn cookie | Browser theo Expires/Max-Age | Browser ngừng gửi cookie sau thời hạn | Không bảo đảm server đã hết hạn session |
-| Hết hạn session | Server theo idle/absolute timeout | Server từ chối phiên quá hạn | Không tự xóa cookie ở client |
-| Thu hồi refresh token | Authorization server/token store | Không thể dùng refresh token cũ để lấy access token mới | Access token đã phát hành có thể còn hiệu lực đến expiry nếu không có kiểm tra revoke |
-| Xóa cache client | App/service worker/browser cache theo cơ chế riêng | Giảm khả năng hiển thị dữ liệu cũ trên thiết bị | Không thay thế server-side authorization |
+| Cookie deletion | Browser via expired `Set-Cookie` | Browser stops sending matching cookie | Does not invalidate credential copies elsewhere |
+| Server session invalidation | Session store or server auth layer | Requests using old session ID are rejected | Does not automatically clear the cookie in the browser |
+| Cookie expiration | Browser per `Expires`/`Max-Age` | Browser stops sending cookie after deadline | Does not guarantee the server expired the session |
+| Session expiration | Server per idle/absolute timeout | Server rejects overdue session | Does not automatically clear the cookie on the client |
+| Refresh token revocation | Authorization server/token store | Old refresh token cannot obtain new access tokens | Already-issued access tokens may remain valid until expiry without revocation checks |
+| Client cache clearing | App/service worker/browser cache via respective mechanisms | Reduces chance of displaying stale data on device | Does not replace server-side authorization |
 
-## 4. Quy trình logout an toàn
+## 4. Secure logout workflow
 
-### 4.1. Luồng logout chuẩn
+### 4.1. Standard logout flow
 
 ```mermaid
 sequenceDiagram
@@ -114,108 +114,108 @@ sequenceDiagram
     participant A as Application
     participant S as Session Store
 
-    U->>B: Nhấn Logout
+    U->>B: Click Logout
     B->>A: POST /logout + Cookie + CSRF token
-    A->>A: Xác minh request và session
+    A->>A: Verify request and session
     A->>S: Invalidate session ID
     S-->>A: Revoked / deleted
-    A-->>B: Set-Cookie hết hạn + Cache-Control
-    B->>B: Xóa cookie và cập nhật UI
-    B->>A: Request tiếp theo với ID cũ (nếu còn bản sao)
-    A->>S: Tra cứu session
+    A-->>B: Expired Set-Cookie + Cache-Control
+    B->>B: Delete cookie and update UI
+    B->>A: Subsequent request with old ID (if copy remains)
+    A->>S: Look up session
     S-->>A: Revoked / not found
-    A-->>B: 401 hoặc chuyển đến trang đăng nhập
+    A-->>B: 401 or redirect to login page
 ```
 
-Server cần thu hồi phiên trước khi báo logout thành công. Nếu session store lỗi hoặc thao tác thu hồi thất bại, không nên trả response như thể phiên đã được thu hồi hoàn toàn. Có thể trả lỗi có kiểm soát và ghi log sự cố; không ghi session ID hoặc cookie nguyên văn.
+The server must revoke the session before reporting logout success. If the session store fails or revocation does not succeed, do not return a response implying the session was fully revoked. Return a controlled error and log the incident without recording raw session IDs or cookies.
 
-### 4.2. Logout nên là POST và cần bảo vệ CSRF
+### 4.2. Logout should be POST and CSRF-protected
 
-Logout làm thay đổi trạng thái phiên, do đó nên dùng POST hoặc phương thức không an toàn khác có bảo vệ CSRF, thay vì GET.
+Logout changes session state, so it should use `POST` or another unsafe method with CSRF protection rather than `GET`.
 
-Nếu endpoint logout chỉ dùng GET, một website khác có thể điều hướng browser tới URL đó và ép người dùng đăng xuất ngoài ý muốn. Đây thường là rủi ro về tính sẵn sàng/trải nghiệm, nhưng logout CSRF cũng có thể kết hợp với login CSRF hoặc quy trình nhiều bước để gây nhầm lẫn.
+If a logout endpoint uses only `GET`, another website could navigate the browser to that URL and force an unintended logout. While often an availability/UX issue, logout CSRF can also be combined with login CSRF or multi-step workflows to cause confusion.
 
-Có thể bảo vệ logout bằng CSRF token, kiểm tra Origin/Referer và Fetch Metadata theo kiến trúc ứng dụng. SameSite cookie giúp giảm một số request cross-site nhưng không phải lớp bảo vệ duy nhất, đặc biệt với sibling subdomain same-site.
+Logout can be protected with CSRF tokens, `Origin`/`Referer` checks, and Fetch Metadata per application architecture. `SameSite` cookies help reduce some cross-site requests but are not a standalone defense, especially with same-site sibling subdomains.
 
-### 4.3. Xóa cookie phải khớp scope đã phát hành
+### 4.3. Cookie deletion must match the issued scope
 
-Giả sử cookie được phát như sau:
+Suppose the cookie was issued as:
 
 ```http
 Set-Cookie: __Host-session=abc; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Response logout nên xóa cookie cùng tên và các thuộc tính phạm vi tương ứng:
+The logout response should delete the cookie using the same name and corresponding scope attributes:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đối với host-only cookie, không thêm Domain trong header xóa. Với cookie cũ có Domain hoặc Path khác, cần phát header xóa đúng phạm vi cũ. Cookie trùng tên ở nhiều Path/Domain có thể cần nhiều thao tác xóa riêng.
+For host-only cookies, omit `Domain` in the deletion header. For legacy cookies with a different `Domain` or `Path`, issue the deletion header with the original scope. Duplicate cookie names across multiple `Path`/`Domain` scopes may require separate deletions.
 
-Prefix __Host- yêu cầu Secure, Path=/ và không Domain trong trình duyệt hỗ trợ. Không thể dùng tên __Host- để xóa cookie nếu header xóa vi phạm các điều kiện prefix.
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` in supporting browsers. A cookie named `__Host-` cannot be deleted if the deletion header violates prefix requirements.
 
-## 5. Invalidate một phiên hay tất cả phiên?
+## 5. Invalidating one session or all sessions?
 
-Ứng dụng có thể cho phép người dùng đăng xuất khỏi thiết bị hiện tại, đăng xuất khỏi thiết bị khác hoặc thu hồi mọi phiên.
+Applications can allow users to log out of the current device, log out of other devices, or revoke all sessions.
 
-### 5.1. Thu hồi phiên hiện tại
+### 5.1. Revoking the current session
 
-Khi logout thông thường, server lấy session hiện tại từ cookie đã xác thực, thu hồi session ID đó trong store và xóa cookie trên browser đang dùng.
+During standard logout, the server retrieves the current session from the authenticated cookie, revokes that session ID in the store, and deletes the cookie on the active browser.
 
-Không nhận session ID cần thu hồi từ body do client tự gửi rồi tin trực tiếp. Server phải xác định phiên từ request đã được xác thực và kiểm tra quyền sở hữu.
+Never accept a session ID to revoke from a client-submitted body and trust it directly. The server must identify the session from the authenticated request and verify ownership.
 
-### 5.2. Thu hồi tất cả phiên của một người dùng
+### 5.2. Revoking all sessions of a user
 
-Một số sự kiện cần vô hiệu hóa nhiều phiên:
+Certain events require invalidating multiple sessions:
 
-- Người dùng chọn "Log out all devices".
-- Đổi mật khẩu hoặc reset mật khẩu.
-- Tài khoản bị khóa hoặc vô hiệu hóa.
-- Phát hiện credential/session bị lộ.
-- Thay đổi quyền hoặc yếu tố xác thực quan trọng.
-- Quản trị viên thu hồi phiên theo quy trình ứng cứu.
+- User selects "Log out all devices".
+- Password change or password reset.
+- Account locked or disabled.
+- Credential/session exposure detected.
+- Significant change in permissions or authentication factors.
+- Administrator revokes sessions during incident response.
 
-Có thể lưu session theo user ID để duyệt và revoke từng phiên. Một cách khác là dùng **session version / auth epoch** ở cấp tài khoản:
+Sessions can be indexed by user ID to iterate and revoke each session. Another approach uses a **session version / auth epoch** at the account level:
 
-1. Mỗi session lưu auth_version tại thời điểm tạo.
-2. User record lưu auth_version hiện tại.
-3. Khi cần thu hồi tất cả phiên, tăng auth_version.
-4. Mỗi request so sánh version của session với version hiện tại; khác nhau thì từ chối.
+1. Each session stores `auth_version` at creation time.
+2. The user record stores the current `auth_version`.
+3. When revoking all sessions, increment `auth_version`.
+4. Every request compares the session's version against the current version; reject if they differ.
 
-Cách version giúp thu hồi hàng loạt mà không cần xóa từng bản ghi, nhưng đòi hỏi đọc version mới đủ nhanh và nhất quán. Nếu cache version quá lâu, phiên cũ có thể còn được chấp nhận trong khoảng cache TTL.
+Versioning enables bulk revocation without deleting individual records, though it requires reading the updated version quickly and consistently. If the version is cached too long, old sessions may still be accepted during the cache TTL.
 
-### 5.3. Thu hồi phiên từ thiết bị cụ thể
+### 5.3. Revoking a session from a specific device
 
-Giao diện "Your devices" có thể hiển thị danh sách phiên với metadata không nhạy cảm:
+A "Your devices" UI can display active sessions with non-sensitive metadata:
 
-- Tên thiết bị hoặc loại trình duyệt suy luận từ User-Agent.
-- Thời điểm tạo và hoạt động gần nhất.
-- Vị trí ước lượng nếu chính sách privacy cho phép.
-- Trạng thái phiên và thời gian hết hạn.
-- Nhãn "Thiết bị hiện tại".
+- Device name or browser type inferred from `User-Agent`.
+- Creation and most recent activity timestamps.
+- Approximate location if privacy policy permits.
+- Session status and expiration time.
+- A "Current device" label.
 
-Người dùng cần có khả năng revoke một phiên cụ thể. Không hiển thị session ID, refresh token hoặc cookie trong giao diện. Metadata như IP và vị trí chỉ mang tính gợi ý, không phải bằng chứng tuyệt đối về danh tính thiết bị.
+Users should be able to revoke a specific session. Never display session IDs, refresh tokens, or cookies in the UI. Metadata like IP and location are advisory hints, not absolute proof of device identity.
 
-## 6. Expiration, idle timeout và absolute timeout
+## 6. Expiration, idle timeout, and absolute timeout
 
-Session invalidation có thể được kích hoạt bởi người dùng, quản trị viên, sự kiện bảo mật hoặc timeout.
+Session invalidation can be triggered by the user, an administrator, a security event, or a timeout.
 
 ### 6.1. Idle timeout
 
-**Idle timeout** giới hạn thời gian không hoạt động. Mỗi request hợp lệ có thể cập nhật last_seen_at; nếu thời gian hiện tại vượt quá khoảng cho phép kể từ hoạt động cuối, server từ chối session.
+**Idle timeout** limits inactivity duration. Each valid request can update `last_seen_at`; if the current time exceeds the allowed interval since the last activity, the server rejects the session.
 
-Ví dụ: phiên hết hạn sau 30 phút không có hoạt động hợp lệ.
+Example: a session expires after 30 minutes without valid activity.
 
-Không nên cập nhật last_seen_at chỉ vì request bất kỳ đến server. Cần xác định request nào thể hiện hoạt động người dùng và session vẫn hợp lệ; nếu không, polling hoặc request nền có thể giữ phiên sống vô hạn.
+Do not update `last_seen_at` for arbitrary requests arriving at the server. Define which requests represent user activity while the session is valid; otherwise polling or background requests can keep sessions alive indefinitely.
 
 ### 6.2. Absolute timeout
 
-**Absolute timeout** giới hạn tổng thời gian sống của phiên kể từ lúc tạo hoặc xác thực lại, bất kể người dùng hoạt động thường xuyên.
+**Absolute timeout** limits total session lifetime from creation or re-authentication, regardless of frequent user activity.
 
-Ví dụ: phiên hết hạn tối đa sau 12 giờ kể từ đăng nhập. Nếu muốn tiếp tục, người dùng phải xác thực lại.
+Example: a session expires at most 12 hours after login. To continue, the user must re-authenticate.
 
-### 6.3. Hai timeout cần kết hợp
+### 6.3. Combining both timeouts
 
 ```text
 created_at       last_seen_at                   now
@@ -223,85 +223,85 @@ created_at       last_seen_at                   now
     |<-- absolute age -------------------------->|
                        |<------ idle age -------->|
 
-Session hợp lệ khi:
+Session valid when:
   now < absolute_expires_at
   AND now - last_seen_at < idle_timeout
   AND revoked_at IS NULL
 ```
 
-Cookie Max-Age/Expires có thể được đặt bằng hoặc ngắn hơn giới hạn phù hợp, nhưng server phải tự kiểm tra expiry. Không dùng thời hạn cookie làm nguồn quyết định duy nhất vì client có thể sửa hoặc gửi cookie thủ công.
+Cookie `Max-Age`/`Expires` can be set equal to or shorter than the applicable limit, yet the server must check expiry itself. Never use cookie lifetime as the sole decision source since clients can edit or manually send cookies.
 
-### 6.4. Sliding expiration và gia hạn cookie
+### 6.4. Sliding expiration and cookie renewal
 
-Một số hệ thống gia hạn thời hạn idle khi người dùng hoạt động. Đây là **sliding expiration**. Nó cần có absolute timeout để hoạt động liên tục không giữ phiên mãi mãi.
+Some systems extend the idle deadline when the user is active. This is **sliding expiration**. It must be paired with an absolute timeout so continuous activity does not keep the session alive forever.
 
-Khi gia hạn cookie, server cần bảo đảm session vẫn active và không bị revoke. Không gia hạn chỉ vì nhận một session ID có cấu trúc hợp lệ. Nếu có nhiều request đồng thời, cần cập nhật thời hạn an toàn để request cũ không ghi đè trạng thái revoke hoặc kéo dài session đã hết hạn.
+When renewing a cookie, the server must ensure the session is still active and unrevoked. Never extend merely upon receiving a syntactically valid session ID. Under concurrent requests, update deadlines safely so stale requests do not overwrite revocation status or extend expired sessions.
 
-## 7. Session rotation và invalidation
+## 7. Session rotation and invalidation
 
-**Rotation** là thay session ID bằng ID mới, thường sau đăng nhập, nâng quyền, thay đổi mật khẩu hoặc sự kiện nhạy cảm. ID cũ cần bị vô hiệu hóa theo chính sách.
+**Rotation** replaces the session ID with a new ID, typically after login, privilege elevation, password change, or sensitive events. The old ID must be invalidated per policy.
 
-Luồng an toàn:
+Safe flow:
 
-1. Xác minh danh tính và quyền hiện tại.
-2. Tạo session ID mới bằng bộ sinh số ngẫu nhiên mật mã.
-3. Gắn trạng thái session mới với danh tính/quyền đã xác thực.
-4. Thu hồi session ID cũ hoặc đánh dấu ID cũ chỉ được chuyển tiếp trong một cửa sổ rất ngắn nếu có lý do tương thích.
-5. Gửi cookie mới với thuộc tính an toàn.
-6. Không cho session cũ tiếp tục thực hiện thao tác nhạy cảm.
+1. Verify current identity and permissions.
+2. Generate a new session ID using a cryptographically secure random number generator.
+3. Bind the new session state to the authenticated identity/permissions.
+4. Revoke the old session ID or mark it as forwardable only during a very brief grace window if compatibility requires.
+5. Send the new cookie with secure attributes.
+6. Prevent the old session from performing sensitive operations.
 
-Rotation giúp giảm session fixation và thu hẹp thời gian sử dụng credential cũ. Chỉ đổi cookie ở browser mà không vô hiệu hóa ID cũ không phải rotation an toàn.
+Rotation mitigates session fixation and narrows the window of use for old credentials. Swapping the cookie in the browser without invalidating the old ID on the server is not secure rotation.
 
-## 8. Stateful session và stateless token
+## 8. Stateful sessions vs. stateless tokens
 
-### 8.1. Stateful session
+### 8.1. Stateful sessions
 
-Với session stateful, server lưu trạng thái phiên trong database, cache hoặc session store.
+With stateful sessions, the server stores session state in a database, cache, or session store.
 
-Ưu điểm:
+Advantages:
 
-- Thu hồi một phiên tương đối trực tiếp bằng cách xóa hoặc đánh dấu revoked.
-- Có thể liệt kê các phiên của người dùng.
-- Có thể áp idle timeout, absolute timeout và kiểm tra trạng thái theo từng request.
-- Thay đổi quyền hoặc thu hồi có thể có hiệu lực nhanh nếu đọc store nhất quán.
+- Revoking a session is relatively direct by deleting or marking it revoked.
+- User sessions can be enumerated.
+- Idle timeouts, absolute timeouts, and per-request state checks are straightforward.
+- Permission changes or revocations can take effect quickly when reading from a consistent store.
 
-Chi phí:
+Costs:
 
-- Cần session store có độ sẵn sàng và hiệu năng phù hợp.
-- Nhiều server instance phải dùng kho trạng thái chung hoặc cơ chế đồng bộ.
-- Cần xử lý cache, replication và lỗi store.
-- Mỗi request có thể cần một lần tra cứu hoặc kiểm tra phiên.
+- Requires a session store with appropriate availability and performance.
+- Multiple server instances must share a state store or synchronization mechanism.
+- Must handle caching, replication, and store failures.
+- Each request may require a session lookup or check.
 
-### 8.2. Stateless access token/JWT
+### 8.2. Stateless access tokens/JWTs
 
-Với access token tự chứa (ví dụ JWT), server có thể xác minh chữ ký và claims mà không tra cứu session record mỗi request. Điều này làm việc thu hồi sớm khó hơn: token đã phát hành vẫn có thể hợp lệ cho đến exp nếu resource server chỉ kiểm tra chữ ký và thời hạn.
+With self-contained access tokens (e.g., JWTs), the server can verify signatures and claims without looking up a session record on every request. This makes early revocation harder: issued tokens can remain valid until `exp` if resource servers verify only signature and expiration.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-| Chiến lược | Cách hoạt động | Trade-off |
+| Strategy | How it works | Trade-offs |
 |---|---|---|
-| Access token thời hạn ngắn | Token tự hết hạn sau thời gian ngắn | Giảm cửa sổ rủi ro nhưng không thu hồi tức thì |
-| Denylist theo jti | Lưu ID token bị revoke, kiểm tra mỗi request | Cần trạng thái server-side, giảm lợi ích stateless |
-| Token version/auth epoch | So sánh version của user hoặc session | Cần tra cứu version và xử lý cache |
-| Introspection | Resource server hỏi authorization server token còn active không | Có độ trễ/phụ thuộc dịch vụ trung tâm |
-| Thu hồi refresh token | Ngăn cấp access token mới | Access token hiện tại có thể còn hiệu lực đến exp |
-| Sender-constrained token | Ràng buộc token với khóa hoặc client | Phức tạp hơn; giảm giá trị token bị đánh cắp |
+| Short-lived access token | Token expires naturally after a short window | Reduces risk window but does not revoke immediately |
+| Denylist by `jti` | Store revoked token IDs and check on every request | Requires server-side state, reducing stateless benefits |
+| Token version/auth epoch | Compare user or session version claim against server state | Requires version lookup and cache management |
+| Introspection | Resource server asks authorization server if token is active | Adds latency and central-service dependency |
+| Revoke refresh token | Prevents issuing new access tokens | Existing access tokens may remain valid until `exp` |
+| Sender-constrained tokens | Binds tokens to cryptographic keys or clients | Higher complexity; lowers value of stolen tokens |
 
-Không tuyên bố "JWT logout" đã thu hồi token chỉ vì browser xóa token khỏi storage. Nếu cần thu hồi tức thì, kiến trúc phải có cơ chế server-side kiểm tra trạng thái hoặc token lifetime rất ngắn với rủi ro được chấp nhận rõ ràng.
+Never claim "JWT logout" has revoked tokens merely because the browser deleted tokens from storage. If immediate revocation is needed, the architecture must include server-side state checks or very short token lifetimes with explicitly accepted risk.
 
-### 8.3. Refresh token rotation và token family
+### 8.3. Refresh-token rotation and token families
 
-Một mô hình phổ biến là access token sống ngắn và refresh token sống dài hơn. Mỗi lần refresh thành công, authorization server cấp refresh token mới và vô hiệu hóa token cũ.
+A common pattern pairs short-lived access tokens with longer-lived refresh tokens. On each successful refresh, the authorization server issues a new refresh token and invalidates the old one.
 
-Nếu refresh token cũ được dùng lại sau khi đã xoay vòng, server có thể xem đó là dấu hiệu token bị sao chép. Server nên thu hồi cả **token family** liên quan và yêu cầu xác thực lại, tùy chính sách.
+If an old refresh token is reused after rotation, the server can treat that as evidence of token duplication. The server should revoke the entire **token family** and require re-authentication per policy.
 
-Logout cần thu hồi refresh token hoặc token family ở server, đồng thời xóa cookie chứa refresh token trên browser. Nếu refresh token được lưu trong cookie HttpOnly, endpoint refresh vẫn cần bảo vệ CSRF thích hợp khi cookie tự động được gửi.
+Logout must revoke the refresh token or token family on the server while deleting any cookie holding the refresh token in the browser. If the refresh token is stored in an `HttpOnly` cookie, the refresh endpoint still requires proper CSRF protection when cookies are auto-sent.
 
-## 9. Nhiều server instance và tính nhất quán của invalidation
+## 9. Multiple server instances and invalidation consistency
 
-Một ứng dụng chạy trên nhiều instance cần bảo đảm mọi instance nhìn thấy trạng thái revoke mới nhất.
+An application running across multiple instances must ensure every instance sees the latest revocation state.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -314,52 +314,52 @@ flowchart LR
     S -->|"Revoked state"| A2
 ```
 
-Nếu mỗi instance giữ session state trong memory riêng, logout qua instance A có thể không ảnh hưởng instance B. Khi request tiếp theo được load balancer chuyển sang B, session cũ vẫn có thể được chấp nhận.
+If each instance stores session state in local memory, logging out through instance A may not affect instance B. When the load balancer routes the next request to B, the old session may still be accepted.
 
-Các yêu cầu thiết kế:
+Design requirements:
 
-- Dùng session store chung hoặc cơ chế revoke event nhất quán.
-- Đảm bảo các cache invalidation được truyền đến mọi instance.
-- Có TTL ngắn và quy tắc fail-closed phù hợp cho cache session nhạy cảm.
-- Không để replica đọc chậm làm phiên revoked vẫn active lâu hơn mức chấp nhận.
-- Định nghĩa hành vi khi session store unavailable: với thao tác nhạy cảm, thường không thể chấp nhận session nếu không kiểm tra được trạng thái cần thiết.
-- Ghi nhận thời điểm revoke và correlation ID, không ghi raw session ID.
+- Use a shared session store or consistent revocation event mechanism.
+- Ensure cache invalidations propagate to all instances.
+- Use short TTLs and appropriate fail-closed rules for sensitive session caches.
+- Prevent slow read replicas from keeping revoked sessions active longer than acceptable.
+- Define behavior when the session store is unavailable: for sensitive actions, sessions generally cannot be accepted without verifying required state.
+- Record revocation timestamp and correlation ID without logging raw session IDs.
 
-**Fail-open** khi store lỗi có thể giữ quyền truy cập cho phiên đã bị thu hồi. **Fail-closed** có thể làm gián đoạn dịch vụ khi store lỗi. Đây là quyết định rủi ro và availability cần được thiết kế rõ theo độ nhạy của endpoint.
+**Fail-open** during store outages can leave revoked sessions accessible. **Fail-closed** can cause service disruption when the store fails. This is a risk-and-availability trade-off that must be explicitly designed per endpoint sensitivity.
 
-## 10. Race condition và request đang xử lý
+## 10. Race conditions and in-flight requests
 
-Thu hồi session không nhất thiết hủy được một request đã vượt qua kiểm tra xác thực trước thời điểm revoke.
+Revoking a session does not automatically cancel an in-flight request that passed authentication checks before revocation occurred.
 
-Ví dụ:
+Example:
 
-1. Request A xác minh session đang active.
-2. Người dùng hoặc quản trị viên thu hồi session.
-3. Request A tiếp tục xử lý giao dịch và ghi dữ liệu.
+1. Request A verifies the session is active.
+2. The user or administrator revokes the session.
+3. Request A proceeds to process the transaction and write data.
 
-Nếu nghiệp vụ yêu cầu revoke có hiệu lực chặt, cần kiểm tra session/version tại thời điểm commit hoặc kết hợp với transaction/locking phù hợp. Với thao tác tài chính hoặc quyền cao, việc xác thực ở đầu request có thể chưa đủ nếu request kéo dài.
+If business logic requires strict revocation enforcement, check session/version at commit time or combine with appropriate transactions/locking. For financial or high-privilege operations, checking auth only at request start may be insufficient for long-running requests.
 
-Các biện pháp:
+Measures:
 
-- Kiểm tra trạng thái session gần thời điểm thực hiện thao tác nhạy cảm.
-- Dùng transaction và điều kiện version/revocation trong câu lệnh cập nhật.
-- Dùng idempotency key cho thao tác có thể retry.
-- Hủy job nền nếu session/user đã bị revoke khi job thực hiện quyền theo người dùng.
-- Phân biệt request đã được chấp thuận trước revoke với request mới sau revoke trong chính sách nghiệp vụ.
+- Re-check session status close to the moment a sensitive operation executes.
+- Use transactions and version/revocation conditions inside update statements.
+- Use idempotency keys for retryable operations.
+- Cancel background jobs if the session/user is revoked when acting on user authority.
+- Distinguish pre-revocation approved requests from post-revocation new requests in business policy.
 
-Không nên tuyên bố logout đã hủy mọi công việc đang chạy trừ khi hệ thống có cơ chế hủy/kiểm tra riêng.
+Never claim logout cancels all running work unless the system has explicit cancellation or re-verification mechanisms.
 
-## 11. Browser state sau logout: tabs, cache và service worker
+## 11. Browser state after logout: tabs, cache, and service workers
 
-### 11.1. Nhiều tab dùng chung cookie
+### 11.1. Multiple tabs sharing cookies
 
-Các tab cùng profile browser và cùng cookie scope thường dùng chung cookie. Khi một tab logout và browser nhận Set-Cookie hết hạn, các tab khác sẽ gửi request tiếp theo mà không có cookie đó.
+Tabs within the same browser profile and cookie scope generally share cookies. When one tab logs out and the browser receives an expired `Set-Cookie`, other tabs will send subsequent requests without that cookie.
 
-Tuy nhiên, tab khác có thể vẫn hiển thị DOM đã tải trước đó. Điều này không có nghĩa phiên server còn hiệu lực, nhưng dữ liệu nhạy cảm có thể vẫn nhìn thấy trên màn hình hoặc trong bộ nhớ tab.
+However, another tab may still display a previously loaded DOM. This does not mean the server session remains valid, though sensitive data may remain visible on screen or in tab memory.
 
-### 11.2. Thông báo logout giữa các tab
+### 11.2. Notifying logout across tabs
 
-Ứng dụng có thể dùng BroadcastChannel hoặc storage event để thông báo UI giữa các tab:
+Applications can use `BroadcastChannel` or `storage` events to notify UI across tabs:
 
 ```js
 const channel = new BroadcastChannel("auth-events");
@@ -370,67 +370,67 @@ function notifyLogout() {
 
 channel.addEventListener("message", (event) => {
   if (event.data?.type === "LOGOUT") {
-    // Chỉ cập nhật UI: xóa state hiển thị và chuyển tới trang đăng nhập.
-    // Server vẫn là nơi quyết định session có còn hiệu lực hay không.
+    // Update UI only: clear displayed state and navigate to login.
+    // The server remains the authority on whether the session is valid.
     window.location.assign("/login");
   }
 });
 ```
 
-Đây chỉ là đồng bộ trải nghiệm người dùng. Không dùng message giữa các tab làm bằng chứng bảo mật hoặc thay server-side invalidation; tab có thể bị đóng, bị suspend hoặc không nhận message.
+This is solely UX synchronization. Never treat cross-tab messages as security proof or a substitute for server-side invalidation; tabs can be closed, suspended, or miss messages.
 
-### 11.3. Cache-Control cho response nhạy cảm
+### 11.3. `Cache-Control` for sensitive responses
 
-Trang tài khoản hoặc dữ liệu nhạy cảm thường cần chính sách cache nghiêm ngặt, ví dụ:
+Account pages or sensitive data typically require strict caching policies, such as:
 
 ```http
 Cache-Control: no-store
 ```
 
-no-store yêu cầu cache HTTP không lưu response. Nó không bảo đảm xóa dữ liệu đã được script sao chép, ảnh chụp màn hình, DOM trong memory, dữ liệu IndexedDB hoặc Cache Storage. Nếu ứng dụng dùng service worker, cần xem xét cách cache API/private pages và xóa cache phù hợp khi logout.
+`no-store` instructs HTTP caches not to store the response. It does not guarantee erasure of script-copied data, screenshots, in-memory DOM, IndexedDB data, or Cache Storage. If the app uses a service worker, review how API/private pages are cached and clear caches appropriately on logout.
 
-Với dữ liệu nhạy cảm, server vẫn phải kiểm tra session mỗi lần truy cập API. Không dựa vào việc browser sẽ tự xóa nội dung trang sau logout.
+For sensitive data, the server must still validate the session on every API access. Never rely on the browser automatically clearing page contents after logout.
 
 ### 11.4. Back-forward cache (bfcache)
 
-Browser có thể khôi phục một trang từ back-forward cache để điều hướng quay lại nhanh. Trang được khôi phục có thể hiện lại DOM trước đó. Ứng dụng có thể lắng nghe pageshow và kiểm tra thuộc tính persisted để cập nhật UI hoặc yêu cầu tải lại dữ liệu; nhưng biện pháp quyết định vẫn là server từ chối request với session đã revoke.
+Browsers can restore a page from the back-forward cache for fast backward navigation. A restored page can redisplay the prior DOM. Applications can listen to `pageshow` and check `event.persisted` to update the UI or force data reload; however, the decisive control remains the server rejecting requests with revoked sessions.
 
-Ví dụ cập nhật giao diện khi trang được khôi phục:
+Example updating the UI when a page is restored:
 
 ```js
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
-    // Kiểm tra lại trạng thái đăng nhập với server.
-    // Không dùng dữ liệu DOM được khôi phục làm bằng chứng phiên còn hiệu lực.
+    // Re-check login state with the server.
+    // Do not treat restored DOM data as proof of a valid session.
     refreshAuthenticatedView();
   }
 });
 ```
 
-Không xem việc ẩn nội dung bằng JavaScript là bảo vệ dữ liệu đã hiển thị trước đó. Nếu yêu cầu bảo mật cao, giảm dữ liệu nhạy cảm giữ trong DOM/client cache và luôn kiểm tra quyền ở server.
+Do not treat hiding content with JavaScript as protection for previously displayed data. Under high security requirements, minimize sensitive data held in DOM/client caches and always enforce server-side authorization.
 
-## 12. Ví dụ triển khai logout
+## 12. Logout implementation examples
 
-### 12.1. Pseudocode server-side
+### 12.1. Server-side pseudocode
 
-Một endpoint logout có thể thực hiện:
+A logout endpoint can perform:
 
 ```text
 POST /logout
-  1. Kiểm tra CSRF và request context
-  2. Đọc session hiện tại từ cookie
-  3. Tra cứu session và xác nhận trạng thái
-  4. Đánh dấu revoked / xóa session trong store
-  5. Thu hồi refresh token family nếu có
-  6. Phát Set-Cookie hết hạn với đúng cookie scope
-  7. Trả response no-store
+  1. Verify CSRF and request context
+  2. Read current session from cookie
+  3. Look up session and confirm status
+  4. Mark revoked / delete session in store
+  5. Revoke refresh token family if applicable
+  6. Emit expired Set-Cookie with matching cookie scope
+  7. Return no-store response
 ```
 
-Endpoint nên idempotent: gọi logout lần nữa với session đã hết hạn hoặc đã revoke vẫn trả kết quả phù hợp, không tạo ra phiên mới và không làm lộ thông tin session.
+The endpoint should be idempotent: calling logout again with an already-expired or revoked session should still return an appropriate result without creating a new session or leaking session details.
 
-### 12.2. Ví dụ Node/Express với express-session
+### 12.2. Node/Express example with `express-session`
 
-Ví dụ minh họa cho ứng dụng đã cấu hình express-session với cookie tên __Host-session, Path=/, Secure, HttpOnly, SameSite=Lax và không có Domain:
+Illustrative example for an app configured with `express-session` using cookie name `__Host-session`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Lax`, and no `Domain`:
 
 ```js
 app.post("/logout", requireCsrfProtection, (req, res, next) => {
@@ -451,40 +451,40 @@ app.post("/logout", requireCsrfProtection, (req, res, next) => {
 });
 ```
 
-Lưu ý:
+Notes:
 
-- express-session phải được cấu hình cookie name là __Host-session; tên mặc định của middleware có thể khác.
-- Store được dùng phải hỗ trợ destroy/invalidation đúng cách và chia sẻ giữa các instance.
-- Không cấu hình Domain cho cookie __Host-session.
-- Tùy phiên bản framework, clearCookie và cách serialize cookie có chi tiết riêng; xác minh response Set-Cookie thực tế trong Network.
-- Nếu session ID đã bị sao chép, destroy phải làm cho store không còn chấp nhận ID cũ.
-- Nếu ứng dụng dùng refresh token hoặc token family riêng, cần revoke chúng ở authorization server nữa.
+- `express-session` must be configured with cookie name `__Host-session`; middleware defaults may differ.
+- The backing store must properly support `destroy`/invalidation and be shared across instances.
+- Do not configure `Domain` for `__Host-session` cookies.
+- Depending on framework version, `clearCookie` and cookie serialization have specific details; verify the actual `Set-Cookie` response in Network.
+- If a session ID was copied, `destroy` must ensure the store stops accepting the old ID.
+- If the app uses separate refresh tokens or token families, revoke them at the authorization server as well.
 
-Đây là ví dụ triển khai minh họa; cần kiểm tra CSRF middleware, session store và cookie options của phiên bản đang dùng trước khi áp dụng production.
+This is an illustrative snippet; verify CSRF middleware, session store, and cookie options for your framework version before production deployment.
 
-### 12.3. Phản hồi sau logout
+### 12.3. Post-logout response
 
-Có thể trả 204 No Content hoặc redirect tới trang public. Không nên đưa session ID, cookie hoặc thông tin người dùng nhạy cảm vào URL redirect hay response body.
+You may return `204 No Content` or redirect to a public page. Never place session IDs, cookies, or sensitive user information in redirect URLs or response bodies.
 
-Nếu redirect, chỉ redirect đến URL nội bộ đã được kiểm tra; tránh open redirect. Trang đăng nhập sau logout nên không hiển thị dữ liệu phiên cũ và không cache thông tin riêng tư.
+If redirecting, redirect only to validated internal URLs to prevent open redirects. Post-logout login pages should display no old session data and must not cache private information.
 
-## 13. Kiểm thử session invalidation
+## 13. Testing session invalidation
 
-### Bài A — Xác nhận server từ chối session cũ
+### Exercise A — Confirm the server rejects old sessions
 
-1. Đăng nhập vào ứng dụng demo qua HTTPS/localhost.
-2. Mở DevTools → Network và lưu request authenticated thành công.
-3. Ghi nhận cookie name, không sao chép hoặc chia sẻ giá trị session thật.
-4. Logout bằng endpoint ứng dụng.
-5. Kiểm tra response có Set-Cookie hết hạn đúng tên và scope.
-6. Gửi request đến endpoint cần đăng nhập bằng cookie cũ trong môi trường test có kiểm soát.
-7. Xác nhận server trả 401/redirect phù hợp và session store đánh dấu revoked hoặc không còn bản ghi.
+1. Log into a demo app over HTTPS/localhost.
+2. Open DevTools → **Network** and save a successful authenticated request.
+3. Note the cookie name without copying or sharing real session values.
+4. Log out using the application endpoint.
+5. Verify the response contains an expired `Set-Cookie` with matching name and scope.
+6. Send a request to an authenticated endpoint using the old cookie in a controlled test environment.
+7. Confirm the server returns `401`/appropriate redirect and the session store marks the record revoked or removes it.
 
-Mục tiêu: chứng minh credential cũ bị từ chối ở server, không chỉ chứng minh browser đã xóa cookie.
+Goal: prove the old credential is rejected on the server, not merely that the browser deleted the cookie.
 
-### Bài B — Kiểm tra cookie deletion scope
+### Exercise B — Verify cookie deletion scope
 
-Tạo cookie thử nghiệm với các scope khác nhau:
+Create test cookies with different scopes:
 
 ```http
 Set-Cookie: demo_host=one; Path=/; Secure; HttpOnly
@@ -492,103 +492,103 @@ Set-Cookie: demo_path=two; Path=/admin; Secure; HttpOnly
 Set-Cookie: demo_domain=three; Domain=example.test; Path=/; Secure; HttpOnly
 ```
 
-Thử xóa từng cookie với header cùng tên và đúng Domain/Path. Quan sát Storage xem cookie nào còn tồn tại. Thực hiện trên domain test bạn kiểm soát, không dùng session thật.
+Attempt to delete each cookie using headers with the matching name and exact `Domain`/`Path`. Inspect Storage to see which cookies persist. Run this on a test domain you control, never with real sessions.
 
-### Bài C — Kiểm tra nhiều tab
+### Exercise C — Verify multiple tabs
 
-1. Đăng nhập và mở cùng ứng dụng ở hai tab.
-2. Giữ một trang có dữ liệu đã tải ở tab thứ hai.
-3. Logout từ tab thứ nhất.
-4. Quan sát cookie trong Storage và giao diện tab thứ hai.
-5. Gọi API yêu cầu xác thực từ tab thứ hai.
-6. Xác nhận API từ chối vì session đã revoke, dù DOM cũ có thể vẫn hiển thị cho tới khi UI cập nhật.
+1. Log in and open the same app in two tabs.
+2. Keep a page with loaded data open in the second tab.
+3. Log out from the first tab.
+4. Inspect cookies in Storage and the second tab's UI.
+5. Call an authenticated API from the second tab.
+6. Confirm the API rejects the request because the session is revoked, even though the old DOM may remain displayed until the UI updates.
 
-Thử bật/tắt BroadcastChannel để phân biệt thông báo UI với quyết định server-side.
+Test toggling `BroadcastChannel` on/off to distinguish UI notifications from server-side decisions.
 
-### Bài D — Kiểm tra revoke all sessions
+### Exercise D — Verify revoking all sessions
 
-1. Đăng nhập trên hai browser profile hoặc hai thiết bị test.
-2. Dùng chức năng "Log out all devices" hoặc endpoint admin test để tăng auth version/revoke toàn bộ session.
-3. Gửi request từ cả hai profile.
-4. Xác nhận mọi session cũ bị từ chối.
-5. Đăng nhập lại và xác nhận session mới hoạt động với version hiện tại.
+1. Log in on two browser profiles or two test devices.
+2. Use "Log out all devices" or a test admin endpoint to increment the auth version / revoke all sessions.
+3. Send requests from both profiles.
+4. Confirm all old sessions are rejected.
+5. Log in again and confirm the new session works under the current version.
 
-### Bài E — Kiểm tra refresh token rotation
+### Exercise E — Verify refresh-token rotation
 
-Trong môi trường OAuth/OIDC test:
+In an OAuth/OIDC test environment:
 
-1. Đăng nhập và nhận access token cùng refresh token.
-2. Dùng refresh token một lần để lấy token mới.
-3. Thử dùng lại refresh token cũ.
-4. Xác nhận authorization server phát hiện reuse theo chính sách và thu hồi token family hoặc từ chối.
-5. Logout và thử refresh lần nữa; token đã revoke phải bị từ chối.
+1. Log in and receive an access token and refresh token.
+2. Use the refresh token once to obtain new tokens.
+3. Attempt to reuse the old refresh token.
+4. Confirm the authorization server detects reuse per policy and revokes the token family or rejects the request.
+5. Log out and attempt to refresh again; the revoked token must be rejected.
 
-Không gửi access token/refresh token thật vào console log, ticket hoặc tài liệu học tập.
+Never send real access/refresh tokens into console logs, tickets, or study documents.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Nhận định hoặc cách làm sai | Vì sao sai | Cách làm đúng |
+| Misconception or bad practice | Why it is wrong | Proper practice |
 |---|---|---|
-| Chỉ xóa cookie khi logout | Bản sao session ID vẫn dùng được | Revoke server-side và xóa cookie |
-| Chỉ revoke server, không xóa cookie | Browser tiếp tục gửi credential cũ | Xóa cookie cùng scope |
-| Dùng GET cho logout | Có thể bị kích hoạt bởi cross-site navigation | Dùng POST và CSRF protection |
-| Chỉ dựa vào Max-Age của cookie | Client có thể giữ/sao chép cookie; server session vẫn active | Server tự kiểm tra timeout và revoke |
-| Cho rằng JWT bị thu hồi khi xóa khỏi localStorage | Bản sao token vẫn hợp lệ tới exp nếu không có kiểm tra revoke | Denylist, introspection, version hoặc access token ngắn hạn |
-| Mỗi instance lưu session trong memory riêng | Logout một instance không cập nhật instance khác | Shared store hoặc cơ chế revoke nhất quán |
-| Cho phép request dài hoàn tất mà không kiểm tra lại | Request có thể commit sau thời điểm revoke | Kiểm tra trạng thái gần thời điểm commit cho thao tác nhạy cảm |
-| Nghĩ logout tự xóa DOM ở mọi tab | Tab khác có thể giữ nội dung đã tải | Đồng bộ UI, no-store và server authorization |
-| Nghĩ no-store xóa mọi bản sao dữ liệu | DOM, screenshot, IndexedDB và app cache vẫn có thể tồn tại | Quản lý client cache riêng, giảm dữ liệu lưu |
-| Không xử lý refresh token | Có thể cấp access token mới sau logout | Revoke refresh token/family |
-| Ghi session ID vào log | Log trở thành nơi lưu bearer credential | Mask/redact và chỉ ghi correlation metadata |
+| Only deleting the cookie on logout | Copied session IDs still work | Revoke server-side and delete cookie |
+| Only revoking server-side without deleting cookie | Browser keeps sending the old credential | Delete cookie with matching scope |
+| Using GET for logout | Can be triggered by cross-site navigation | Use POST and CSRF protection |
+| Relying solely on cookie `Max-Age` | Client can keep/copy cookies; server session remains active | Server enforces timeouts and revocation itself |
+| Assuming deleting a JWT from `localStorage` revokes it | Copied tokens stay valid until `exp` without revocation checks | Denylist, introspection, versioning, or short-lived access tokens |
+| Storing sessions in per-instance local memory | Logout on one instance does not update others | Shared store or consistent revocation mechanism |
+| Allowing long requests to finish without re-checking | Request may commit after revocation | Re-check status near commit time for sensitive actions |
+| Assuming logout clears DOM in all tabs | Other tabs may retain loaded content | UI sync, `no-store`, and server authorization |
+| Assuming `no-store` deletes all data copies | DOM, screenshots, IndexedDB, and app caches may persist | Manage client caches separately; minimize stored data |
+| Ignoring refresh tokens | New access tokens can still be minted after logout | Revoke refresh token/family |
+| Logging session IDs | Logs become a store of bearer credentials | Mask/redact and log only correlation metadata |
 
-## 15. Checklist thiết kế invalidation
+## 15. Invalidation design checklist
 
-Trước khi phát hành hệ thống session, hãy kiểm tra:
+Before releasing a session system, verify:
 
-1. **Credential:** Session ID ngẫu nhiên, khó đoán, không chứa thông tin cá nhân.
-2. **Server authority:** Server store là nguồn quyết định phiên active/revoked; cookie chỉ mang identifier.
-3. **Logout:** Dùng POST, CSRF protection và revoke server-side trước khi báo thành công.
-4. **Cookie deletion:** Cùng tên, host, Domain/Path và prefix requirements; host-only cookie không thêm Domain.
-5. **Timeout:** Có idle timeout và absolute timeout ở server.
-6. **Rotation:** Đổi session ID sau login, nâng quyền và sự kiện nhạy cảm; vô hiệu hóa ID cũ.
-7. **Global revoke:** Có cách thu hồi mọi phiên khi đổi mật khẩu, khóa tài khoản hoặc phát hiện compromise.
-8. **Token architecture:** Với JWT, xác định rõ chiến lược revoke, expiry, introspection hoặc token version.
-9. **Refresh token:** Rotation, reuse detection và family revocation được triển khai nếu có refresh token.
-10. **Distributed systems:** Shared store, cache invalidation, consistency và hành vi fail-closed được xác định.
-11. **Concurrency:** Đánh giá request đang chạy, job nền và thời điểm commit sau revoke.
-12. **Browser state:** Xử lý nhiều tab, bfcache, service worker, IndexedDB và response cache nhạy cảm.
-13. **Observability:** Log sự kiện logout/revoke nhưng không log cookie, session ID hoặc token nguyên văn.
-14. **Verification:** Test request bằng session cũ, nhiều tab, nhiều instance và refresh token reuse.
+1. **Credentials:** Random, unpredictable session IDs containing no personal information.
+2. **Server authority:** The server store is the source of truth for active/revoked status; cookies only carry identifiers.
+3. **Logout:** Uses `POST`, CSRF protection, and server-side revocation before reporting success.
+4. **Cookie deletion:** Matches name, host, `Domain`/`Path`, and prefix requirements; omit `Domain` for host-only cookies.
+5. **Timeouts:** Server enforces idle timeout and absolute timeout.
+6. **Rotation:** Rotate session ID after login, privilege elevation, and sensitive events; invalidate old IDs.
+7. **Global revoke:** Mechanism exists to revoke all sessions on password change, account lock, or compromise detection.
+8. **Token architecture:** For JWTs, explicitly define revocation, expiry, introspection, or token versioning strategies.
+9. **Refresh tokens:** Rotation, reuse detection, and family revocation implemented if refresh tokens are used.
+10. **Distributed systems:** Shared store, cache invalidation, consistency, and fail-closed behavior are defined.
+11. **Concurrency:** Evaluate in-flight requests, background jobs, and commit-time checks after revocation.
+12. **Browser state:** Handle multiple tabs, bfcache, service workers, IndexedDB, and sensitive response caches.
+13. **Observability:** Log logout/revocation events without logging raw cookies, session IDs, or tokens.
+14. **Verification:** Test requests using old sessions, multiple tabs, multiple instances, and refresh-token reuse.
 
-## 16. Câu hỏi ôn tập
+## 16. Review questions
 
-1. Vì sao xóa cookie không đồng nghĩa invalidate session?
-2. Logout an toàn cần thực hiện những thao tác nào ở browser và server?
-3. Vì sao logout nên dùng POST và cần CSRF protection?
-4. Cookie deletion cần khớp những thuộc tính phạm vi nào?
-5. Khác biệt giữa idle timeout và absolute timeout là gì?
-6. Vì sao sliding expiration vẫn cần absolute timeout?
-7. Session rotation khác việc ghi cookie mới ở điểm nào?
-8. Vì sao JWT stateless khó thu hồi tức thì?
-9. Refresh token rotation phát hiện reuse như thế nào?
-10. Vì sao session store dùng chung quan trọng khi chạy nhiều instance?
-11. Request đã vượt qua kiểm tra session trước khi revoke có thể tiếp tục không?
-12. BroadcastChannel có thể thay server-side invalidation không?
-13. Cache-Control no-store có xóa dữ liệu DOM hoặc screenshot không?
-14. Vì sao logout all devices cần cơ chế version/revoke ở server?
+1. Why does deleting a cookie not equal invalidating a session?
+2. What actions must secure logout perform on the browser and server?
+3. Why should logout use `POST` and include CSRF protection?
+4. Which scope attributes must cookie deletion match?
+5. What is the difference between idle timeout and absolute timeout?
+6. Why does sliding expiration still require an absolute timeout?
+7. How does session rotation differ from issuing a new cookie?
+8. Why are stateless JWTs hard to revoke immediately?
+9. How does refresh-token rotation detect reuse?
+10. Why is a shared session store important when running multiple instances?
+11. Can a request that passed session checks before revocation still proceed?
+12. Can `BroadcastChannel` replace server-side invalidation?
+13. Does `Cache-Control: no-store` delete DOM data or screenshots?
+14. Why does logging out all devices require a server-side version/revocation mechanism?
 
-**Đáp án định hướng:** (1) Cookie có thể đã bị sao chép; server vẫn chấp nhận ID nếu chưa revoke. (2) Revoke session, xóa cookie đúng scope, xử lý UI/cache và revoke refresh credential nếu có. (3) Logout thay đổi trạng thái và GET có thể bị điều hướng cross-site kích hoạt. (4) Tên, host, Domain và Path; đồng thời tuân prefix như __Host-. (5) Idle dựa hoạt động gần nhất; absolute dựa tổng thời gian từ lúc tạo/xác thực. (6) Nếu chỉ sliding, hoạt động liên tục có thể kéo dài phiên vô hạn. (7) Rotation phải làm ID cũ mất hiệu lực ở server. (8) Resource server có thể chỉ xác minh chữ ký và exp, không có trạng thái revoke. (9) Token cũ đã dùng lại sau rotation được xem là dấu hiệu sao chép; server có thể revoke cả family. (10) Để mọi instance nhìn thấy trạng thái revoke. (11) Có thể, nếu không kiểm tra lại tại thời điểm commit; cần kiểm soát concurrency cho thao tác nhạy cảm. (12) Không; đó chỉ là đồng bộ UI. (13) Không. (14) Browser không thể xóa cookie trên mọi thiết bị; server phải từ chối mọi session cũ.
+**Guided answers:** (1) Cookies may have been copied; the server still accepts the ID unless revoked. (2) Revoke the session, clear the cookie with matching scope, handle UI/caches, and revoke refresh credentials if any. (3) Logout changes state and `GET` can be triggered by cross-site navigation. (4) Name, host, `Domain`, and `Path`, while honoring prefixes like `__Host-`. (5) Idle relies on recent activity; absolute caps total duration from creation/authentication. (6) With sliding-only, continuous activity could extend a session indefinitely. (7) Rotation must invalidate the old ID on the server. (8) Resource servers may validate only signature and `exp` without revocation state. (9) Reusing an already-rotated old token indicates duplication; the server can revoke the family. (10) So all instances see revocation status. (11) Possibly, unless re-checked at commit time; concurrency controls are needed for sensitive actions. (12) No; it is only UI sync. (13) No. (14) A browser cannot delete cookies across every device; the server must reject all old sessions.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): Vòng đời session, timeout, rotation và invalidation.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): Re-authentication, logout và quản lý xác thực.
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF token, SameSite và kiểm tra nguồn request.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Giao thức thu hồi access token và refresh token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Các thực hành bảo mật OAuth hiện đại, gồm refresh token rotation và phát hiện reuse.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Cookie scope và cách hết hạn cookie.
-- [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control): Các chỉ thị cache như no-store.
-- [MDN — Back/forward cache](https://developer.mozilla.org/en-US/docs/Glossary/bfcache): Cách browser khôi phục trang từ back-forward cache.
-- [MDN — Broadcast Channel API](https://developer.mozilla.org/en-US/docs/Web/API/Broadcast_Channel_API): Giao tiếp giữa các browsing context cùng origin.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): Session lifecycle, timeouts, rotation, and invalidation.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): Re-authentication, logout, and authentication management.
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF tokens, `SameSite`, and request-origin validation.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Protocol for revoking access and refresh tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Modern OAuth security practices, including refresh-token rotation and reuse detection.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): Cookie scope and cookie expiration.
+- [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control): Cache directives such as `no-store`.
+- [MDN — Back/forward cache](https://developer.mozilla.org/en-US/docs/Glossary/bfcache): How browsers restore pages from the back-forward cache.
+- [MDN — Broadcast Channel API](https://developer.mozilla.org/en-US/docs/Web/API/Broadcast_Channel_API): Communication across same-origin browsing contexts.
 
-**Kết nối với mô hình bảo mật web:** Session invalidation phải được quyết định ở server. Cookie là credential mà browser gửi; xóa cookie chỉ dọn bản lưu ở một browser, còn revoke làm credential cũ mất hiệu lực ở mọi nơi server kiểm tra trạng thái. Một logout đáng tin cậy kết hợp revoke server-side, xóa cookie đúng scope, CSRF protection, quản lý timeout/rotation, thu hồi refresh token và xử lý dữ liệu/cache ở các tab.
+**Connection to the web security model:** Session invalidation must be decided on the server. Cookies are credentials sent by the browser; deleting a cookie clears storage in one browser, whereas revoking invalidates the old credential everywhere the server checks state. Reliable logout combines server-side revocation, matching-scope cookie deletion, CSRF protection, timeout/rotation management, refresh-token revocation, and tab data/cache cleanup.

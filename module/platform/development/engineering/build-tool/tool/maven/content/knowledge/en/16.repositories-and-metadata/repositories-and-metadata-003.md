@@ -1,24 +1,24 @@
-# Tệp POM, artifact, checksum và maven-metadata.xml trong Maven
+# POM Files, Artifacts, Checksums, and `maven-metadata.xml` in Maven
 
-## 1. Bốn khái niệm cần tách biệt
+## 1. Four concepts that must be kept separate
 
-Khi Maven tải một dependency hoặc phát hành một project, repository không chỉ chứa một tệp JAR. Thông thường có **POM descriptor**, **artifact thực tế**, **checksum sidecar** và đôi khi **repository metadata**. Chúng phục vụ những nhiệm vụ khác nhau:
+When Maven downloads a dependency or publishes a project, a repository does not hold just a single JAR file. Typically there is a **POM descriptor**, the **actual artifact**, **checksum sidecars**, and sometimes **repository metadata**. They serve distinct purposes:
 
-| Loại tệp | Ví dụ | Tác dụng |
+| File type | Example | Purpose |
 | --- | --- | --- |
-| **POM artifact** | `catalog-core-1.0.0.pom` | Mô tả Maven project và dependencies |
-| **Binary artifact** | `catalog-core-1.0.0.jar` | Chứa class/resources để consumer sử dụng |
-| **Checksum** | `catalog-core-1.0.0.jar.sha1` | Mã băm của chính tệp JAR, phục vụ kiểm tra bytes |
-| **Repository metadata** | `maven-metadata.xml` | Khám phá versions, plugin prefixes hoặc snapshot timestamps |
-| **Chữ ký tách rời** | `catalog-core-1.0.0.jar.asc` | Có thể dùng xác thực publisher bằng public key đáng tin |
+| **POM artifact** | `catalog-core-1.0.0.pom` | Describes the Maven project and dependencies |
+| **Binary artifact** | `catalog-core-1.0.0.jar` | Contains classes/resources for consumers to use |
+| **Checksum** | `catalog-core-1.0.0.jar.sha1` | Hash of the JAR file itself, used for byte verification |
+| **Repository metadata** | `maven-metadata.xml` | Discovers versions, plugin prefixes, or snapshot timestamps |
+| **Detached signature** | `catalog-core-1.0.0.jar.asc` | Can verify the publisher using a trusted public key |
 
-**POM không phải JAR. Metadata không phải POM. Checksum không tự xác thực publisher.** Bốn sự phân biệt này giúp chẩn đoán lỗi Maven chính xác hơn nhiều so với giả định mọi file trong cùng thư mục đều có vai trò giống nhau.
+**A POM is not a JAR. Metadata is not a POM. A checksum alone does not authenticate the publisher.** Keeping these four distinctions clear makes diagnosing Maven errors far more accurate than assuming every file in the same directory plays the same role.
 
-Trong bài, nhóm tọa độ `com.example:catalog-core` là **ví dụ giả định**; không khẳng định artifact đó đã được upload lên Maven Central. Dùng Maven 3.9+ và Java 17+ cho bài thực hành cuối.
+In this lesson, the coordinate group `com.example:catalog-core` is a **hypothetical example**; there is no claim that this artifact has been uploaded to Maven Central. Use Maven 3.9+ and Java 17+ for the hands-on exercise at the end.
 
-## 2. Quy tắc chuyển tọa độ GAV thành repository path
+## 2. Rules for converting GAV coordinates to a repository path
 
-Một dependency Maven cơ bản:
+A basic Maven dependency:
 
 ~~~xml
 <dependency>
@@ -28,13 +28,13 @@ Một dependency Maven cơ bản:
 </dependency>
 ~~~
 
-Bộ ba `groupId:artifactId:version` là **GAV**. Khi cần một artifact cụ thể, Maven còn xét **extension/type** và **classifier**.
+The triplet `groupId:artifactId:version` is **GAV**. When locating a specific artifact, Maven also considers **extension/type** and **classifier**.
 
-Layout **Maven 2/default** sử dụng ánh xạ:
+The **Maven 2/default** layout uses the mapping:
 
 ~~~text
 repository-root/
-  groupId-thay-dau-cham-bang-dau-gach-cheo/
+  groupId-with-dots-replaced-by-slashes/
     artifactId/
       baseVersion/
         artifactId-version.pom
@@ -42,7 +42,7 @@ repository-root/
         artifactId-version-classifier.extension
 ~~~
 
-Ví dụ release GAV `com.example:catalog-core:1.0.0` với packaging `jar`:
+Example release GAV `com.example:catalog-core:1.0.0` with packaging `jar`:
 
 ~~~text
 com/
@@ -53,34 +53,34 @@ com/
         catalog-core-1.0.0.jar
 ~~~
 
-Với dependency `org.apache.commons:commons-lang3:3.16.0`, hai relative paths thông thường là:
+For the dependency `org.apache.commons:commons-lang3:3.16.0`, the two typical relative paths are:
 
 ~~~text
 org/apache/commons/commons-lang3/3.16.0/commons-lang3-3.16.0.pom
 org/apache/commons/commons-lang3/3.16.0/commons-lang3-3.16.0.jar
 ~~~
 
-Những đường dẫn này có thể gắn sau URL gốc của repository, ví dụ Maven Central:
+These paths can be appended to a repository's root URL, such as Maven Central:
 
 ~~~text
 https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.16.0/commons-lang3-3.16.0.pom
 https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.16.0/commons-lang3-3.16.0.jar
 ~~~
 
-Nhận xét:
+Observations:
 
-- Chỉ phần **groupId** đổi dấu chấm thành thư mục; ví dụ `com.example` → `com/example`.
-- Thư mục kế tiếp là **artifactId**, sau đó là **baseVersion**.
-- Một tệp không tuân layout không tự được Maven tìm thấy qua GAV dù nó có tồn tại trên server.
-- `extension` có thể là `.jar`, `.war`, `.pom`, `.zip`, `.tar.gz`... tùy artifact.
-- `classifier` là phần bổ sung như `sources`, `javadoc`, `tests`, chỉ có khi publisher phát hành loại file đó.
-- HTTP repository **không cần cung cấp HTML directory listing**: Maven dựng đường dẫn từ tọa độ và dùng metadata cho những thao tác discovery.
+- Only the **groupId** converts dots into directories; for example `com.example` → `com/example`.
+- The next directory is **artifactId**, followed by **baseVersion**.
+- A file that does not follow the layout will not be automatically found by Maven via GAV even if it exists on the server.
+- `extension` can be `.jar`, `.war`, `.pom`, `.zip`, `.tar.gz`, etc. depending on the artifact.
+- `classifier` is an optional qualifier such as `sources`, `javadoc`, `tests`, present only when the publisher released that file variant.
+- An HTTP repository **does not need to provide HTML directory listings**: Maven constructs the path from coordinates and uses metadata for discovery operations.
 
-**Ngoại lệ cần nhớ:** remote snapshot thường dùng thư mục `1.1.0-SNAPSHOT` nhưng file có tên timestamped `1.1.0-20261110.143000-4`. Điều này không áp dụng cho release đơn giản ở trên.
+**Exception to remember:** a remote snapshot typically uses the `1.1.0-SNAPSHOT` directory while files carry timestamped names like `1.1.0-20261110.143000-4`. This does not apply to the simple release above.
 
-## 3. POM trong source khác gì POM đã publish?
+## 3. How does the source POM differ from the published POM?
 
-Project nguồn có file:
+The source project has the file:
 
 ~~~text
 catalog-core/
@@ -88,33 +88,33 @@ catalog-core/
 └── src/main/java/com/example/catalog/App.java
 ~~~
 
-Khi module được publish hoặc install, repository thường chứa:
+When the module is published or installed, the repository typically contains:
 
 ~~~text
 catalog-core-1.0.0.pom
 ~~~
 
-Đó là **POM artifact**: descriptor được Maven consumer dùng để hiểu module. Nó thường lấy thông tin từ `pom.xml` của source; nhưng một số quy trình publication có thể xử lý/flatten POM, nên **không nên khẳng định hai file luôn giống hệt từng byte**. Khi debug dependency của một bản đã phát hành, nên đọc bản `.pom` **thực sự nằm trong repository**.
+That is the **POM artifact**: the descriptor used by Maven consumers to understand the module. It usually originates from the source `pom.xml`; however, some publication workflows process/flatten the POM, so **you should not claim the two files are always byte-for-byte identical**. When debugging dependencies of an already released version, read the `.pom` file **actually sitting in the repository**.
 
-POM cung cấp:
+The POM provides:
 
-1. **groupId, artifactId, version, packaging** và thông tin về module.
-2. **Dependencies** với groupId/artifactId/version/type/scope/classifier khi được khai báo.
-3. Thông tin cần thiết để Maven dựng **transitive dependency graph**: dependencies, exclusions, dependency management, parent POM/BOM...
-4. Metadata nhà phát hành như name, description, license, SCM/developers nếu được khai báo.
-5. Một số cấu hình khác của model Maven.
+1. **groupId, artifactId, version, packaging**, and information about the module.
+2. **Dependencies** with groupId/artifactId/version/type/scope/classifier when declared.
+3. Information needed for Maven to build the **transitive dependency graph**: dependencies, exclusions, dependency management, parent POM/BOM, etc.
+4. Publisher metadata such as name, description, license, SCM/developers if declared.
+5. Other Maven model configurations.
 
-Maven không mặc định đọc bytecode trong `.jar` để suy luận toàn bộ dependency graph: dependency descriptor chính là **POM**.
+Maven does not by default inspect bytecode inside `.jar` files to infer the full dependency graph: the primary dependency descriptor is the **POM**.
 
-### POM có nhưng JAR không tồn tại: chưa chắc repository hỏng
+### A POM exists but no JAR exists: the repository is not necessarily broken
 
-Một project có:
+A project with:
 
 ~~~xml
 <packaging>pom</packaging>
 ~~~
 
-có thể là parent/BOM/aggregator. Artifact chính cần publish của nó thường là **POM**, không có main JAR. Ví dụ sử dụng BOM:
+can be a parent/BOM/aggregator. Its primary published artifact is typically the **POM**, with no main JAR. Example of using a BOM:
 
 ~~~xml
 <dependencyManagement>
@@ -130,13 +130,13 @@ có thể là parent/BOM/aggregator. Artifact chính cần publish của nó th�
 </dependencyManagement>
 ~~~
 
-Đoạn XML này là một mảnh POM, không phải chương trình độc lập. Maven dùng **POM của BOM**, chứ không tìm main JAR cho BOM như một thư viện Java.
+This XML snippet is a POM fragment, not a standalone program. Maven uses the **BOM's POM**, rather than looking for a main JAR for the BOM like a Java library.
 
-Nếu POM của một module `packaging=jar` đã có nhưng `.jar` không tồn tại, có thể publisher upload thiếu binary, sai version/classifier, repository proxy cache thiếu hoặc artifact access bị từ chối. Phải kiểm tra **packaging, type, classifier và URL tệp cụ thể**, không chỉ xem metadata.
+If a `packaging=jar` module's POM exists yet the `.jar` does not, the publisher may have failed to upload the binary, used the wrong version/classifier, the repository proxy cache may be incomplete, or artifact access may be denied. You must verify **packaging, type, classifier, and the specific file URL**, not just look at metadata.
 
-## 4. Artifact chính và các artifact phụ
+## 4. Primary artifact and supplementary artifacts
 
-Một module JAR có thể được phát hành kèm các file:
+A JAR module may be released alongside files such as:
 
 ~~~text
 catalog-core-1.0.0.pom
@@ -146,16 +146,16 @@ catalog-core-1.0.0-javadoc.jar
 catalog-core-1.0.0-tests.jar
 ~~~
 
-| Tệp | Nội dung | Có phải luôn có? |
+| File | Content | Is it always present? |
 | --- | --- | --- |
-| `.pom` | Descriptor Maven | Thường là một phần của publication |
-| `.jar` không classifier | JAR chính của packaging `jar` | Thường có sau package/install/deploy |
-| `-sources.jar` | Sources cho IDE/người dùng | Không; cần plugin attach sources |
-| `-javadoc.jar` | Javadoc | Không; cần plugin tạo/attach |
-| `-tests.jar` | Các class kiểm thử nếu được attach | Không; không phải mặc định |
-| `.war`, `.zip`, `.tar.gz` | Các loại artifact khác | Tùy packaging và plugin |
+| `.pom` | Maven descriptor | Typically part of publication |
+| `.jar` without classifier | Main JAR for `jar` packaging | Typically present after package/install/deploy |
+| `-sources.jar` | Sources for IDEs/users | No; requires a plugin to attach sources |
+| `-javadoc.jar` | Javadoc | No; requires a plugin to generate/attach |
+| `-tests.jar` | Test classes if attached | No; not a default output |
+| `.war`, `.zip`, `.tar.gz` | Other artifact types | Depends on packaging and plugins |
 
-Ví dụ một dependency yêu cầu **test JAR**:
+Example of a dependency requesting a **test JAR**:
 
 ~~~xml
 <dependency>
@@ -167,13 +167,13 @@ Ví dụ một dependency yêu cầu **test JAR**:
 </dependency>
 ~~~
 
-Maven cần một artifact tests đúng loại/classifier. **Khai báo test-jar không làm Maven tự tạo hoặc publish file đó**; publisher phải tạo attached artifact trước.
+Maven requires a tests artifact of the right type/classifier. **Declaring `test-jar` does not make Maven automatically create or publish that file**; the publisher must produce the attached artifact beforehand.
 
-Ở publication time, plugins quyết định attached artifacts. Ở consumption time, Maven ánh xạ dependency type/classifier sang extension và đường dẫn phù hợp. Đừng chỉ nhìn “JAR tồn tại” rồi suy ra mọi classifier đều có.
+At publication time, plugins decide attached artifacts. At consumption time, Maven maps dependency type/classifier to the appropriate extension and path. Do not merely see that "the JAR exists" and assume every classifier exists too.
 
-## 5. Checksum sidecar và chữ ký .asc
+## 5. Checksum sidecars and `.asc` signatures
 
-Một remote repository có thể chứa:
+A remote repository may contain:
 
 ~~~text
 catalog-core-1.0.0.jar
@@ -188,75 +188,75 @@ maven-metadata.xml
 maven-metadata.xml.sha1
 ~~~
 
-**Checksum đi kèm từng tệp riêng:** hash của JAR khác hash của POM; checksum của metadata cũng không phải checksum của JAR. Tài liệu layout Maven lịch sử nêu `.md5`, `.sha1`; một số repositories cung cấp thêm `.sha256` hoặc `.sha512`. Không được giả định nơi nào cũng có tất cả suffix này.
+**Checksums accompany each file individually:** the JAR's hash differs from the POM's hash; the metadata checksum is not the JAR's checksum either. Historical Maven layout docs mention `.md5` and `.sha1`; some repositories also provide `.sha256` or `.sha512`. Never assume every repository provides all of these suffixes.
 
-| Thuật toán | Dung lượng digest | Chiều dài biểu diễn hex |
+| Algorithm | Digest size | Hex representation length |
 | --- | ---: | ---: |
-| MD5 | 128 bit | 32 ký tự |
-| SHA-1 | 160 bit | 40 ký tự |
-| SHA-256 | 256 bit | 64 ký tự |
-| SHA-512 | 512 bit | 128 ký tự |
+| MD5 | 128 bits | 32 characters |
+| SHA-1 | 160 bits | 40 characters |
+| SHA-256 | 256 bits | 64 characters |
+| SHA-512 | 512 bits | 128 characters |
 
-Cách kiểm tra checksum:
+How to verify a checksum:
 
-1. Lấy đúng file artifact.
-2. Lấy expected digest của **chính file đó** từ nguồn đáng tin.
-3. Tính lại hash trên bytes thực tế.
-4. So sánh toàn bộ digest.
+1. Obtain the exact artifact file.
+2. Obtain the expected digest for **that specific file** from a trusted source.
+3. Recompute the hash over the actual bytes.
+4. Compare the entire digest.
 
-Nếu checksum mismatch, có thể file tải dở/hỏng, repo mirror trả bytes khác, sidecar stale, hoặc có thay đổi không được phép. **Không nên tắt checksum policy chỉ để build xanh**.
+If there is a checksum mismatch, the file may be truncated/corrupted, a repository mirror may be returning different bytes, the sidecar may be stale, or an unauthorized modification may have occurred. **You should not disable checksum policy just to get a green build.**
 
-### Checksum khác authenticity
+### Checksum vs. authenticity
 
-Checksum tự thân **không xác thực publisher**. Nếu một bên độc hại kiểm soát cả JAR và sidecar, họ có thể công bố cả hai cùng khớp. MD5/SHA-1 còn có điểm yếu collision đã biết nên càng không được dùng làm cơ sở xác thực độc lập.
+A checksum by itself **does not authenticate the publisher**. If a malicious party controls both the JAR and the sidecar, they can publish both so they match. MD5 and SHA-1 also have known collision weaknesses, making them even less suitable as standalone authentication proof.
 
-File `.asc` thường là **OpenPGP detached signature**. Muốn tin vào chữ ký, cần xác minh file bằng public key đáng tin và xác minh đúng người/công ty sở hữu public key ấy. Chỉ thấy `.asc` tồn tại hoặc chỉ thấy chữ ký khớp một public key bất kỳ chưa đủ.
+An `.asc` file is typically a **detached OpenPGP signature**. To trust the signature, you must verify the file using a trusted public key and verify the exact person/company owning that public key. Simply seeing that `.asc` exists or seeing the signature match an arbitrary public key is not enough.
 
-Để bảo đảm nguồn phát hành, cần kết hợp repository access policy, TLS, trusted signing keys, provenance và kiểm soát supply chain phù hợp. **SHA-256 mạnh hơn SHA-1 nhưng vẫn không thay thế kiểm tra nguồn gốc**.
+To guarantee publishing provenance, combine repository access policies, TLS, trusted signing keys, provenance, and appropriate supply chain controls. **SHA-256 is stronger than SHA-1, yet still does not replace origin verification.**
 
-### Tự tính SHA-256
+### Computing SHA-256 yourself
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 sha256sum target/catalog-core-1.0.0.jar
 ~~~
 
-Trên macOS:
+On macOS:
 
 ~~~bash
 shasum -a 256 target/catalog-core-1.0.0.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -Path "target/catalog-core-1.0.0.jar"
 ~~~
 
-Giá trị hash cụ thể tùy **nội dung byte** của file JAR được build. Vì timestamp, manifest, compiler hoặc file đầu vào có thể làm bytes khác, không thể đưa một hash cố định rồi cam kết luôn đúng trong mọi môi trường.
+The specific hash value depends on the **byte contents** of the built JAR file. Because timestamps, manifests, compilers, or input files can alter bytes, you cannot state a fixed hash and promise it will always match across every environment.
 
-## 6. Maven repository metadata: ba cấp G/A/V
+## 6. Maven repository metadata: three G/A/V levels
 
-Tên file **maven-metadata.xml** không chỉ có một nghĩa. Apache Maven phân biệt ba cấp:
+The filename **maven-metadata.xml** does not have just one meaning. Apache Maven distinguishes three levels:
 
-| Cấp | Đường dẫn | Nội dung/khả năng phục vụ |
+| Level | Path | Content/purpose |
 | --- | --- | --- |
-| **G** (group) | `groupId-path/maven-metadata.xml` | Map **plugin prefix** sang plugin artifactId |
-| **A/GA** (artifact) | `groupId-path/artifactId/maven-metadata.xml` | Danh sách versions, latest/release/lastUpdated |
+| **G** (group) | `groupId-path/maven-metadata.xml` | Maps **plugin prefix** to plugin artifactId |
+| **A/GA** (artifact) | `groupId-path/artifactId/maven-metadata.xml` | Version list, latest/release/lastUpdated |
 | **V** (snapshot) | `groupId-path/artifactId/baseVersion-SNAPSHOT/maven-metadata.xml` | Timestamp, buildNumber, snapshotVersions |
 
-**Metadata là file XML dành cho discovery/resolution, không phải dependency artifact thông thường.** Maven vận hành metadata tự động; nó không thay tệp `.pom` và không chứa binary classes.
+**Metadata is an XML file for discovery/resolution, not a normal dependency artifact.** Maven manages metadata automatically; it does not replace `.pom` files and does not contain binary classes.
 
 ### 6.1. G-level: plugin prefix
 
-Đường dẫn ví dụ:
+Example path:
 
 ~~~text
 org/apache/maven/plugins/maven-metadata.xml
 ~~~
 
-Ví dụ **minh họa**:
+**Illustrative** example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -271,17 +271,17 @@ Ví dụ **minh họa**:
 </metadata>
 ~~~
 
-Khi chạy plugin bằng prefix rút gọn, chẳng hạn `mvn compiler:compile`, Maven có thể sử dụng thông tin plugin prefix trong pluginGroups tương ứng để xác định **artifactId**. Metadata này **không phải danh sách versions của mọi dependency trong group**.
+When running a plugin by shorthand prefix, such as `mvn compiler:compile`, Maven can use the plugin prefix information in the corresponding `pluginGroups` to determine the **artifactId**. This metadata **is not a list of versions for every dependency in the group**.
 
-### 6.2. A-level: danh sách phiên bản artifact
+### 6.2. A-level: artifact version list
 
-Ví dụ với artifact **com.example:catalog-core**:
+Example with artifact **com.example:catalog-core**:
 
 ~~~text
 com/example/catalog-core/maven-metadata.xml
 ~~~
 
-XML minh họa (không phải metadata live):
+Illustrative XML (not live metadata):
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -301,31 +301,31 @@ XML minh họa (không phải metadata live):
 </metadata>
 ~~~
 
-Đọc đúng từng trường:
+Reading each field accurately:
 
-- **groupId/artifactId**: metadata này thuộc artifact nào.
-- **versions/version**: các version entries mà repository ghi nhận.
-- **latest**: version latest ghi trong metadata; có thể là snapshot, **không có nghĩa stable**.
-- **release**: release version ghi nhận, **không bảo đảm tuân SemVer hoặc tương thích API**.
-- **lastUpdated**: mốc cập nhật metadata theo dạng UTC **yyyyMMddHHmmss**, không phải hash hay build timestamp của từng JAR.
+- **groupId/artifactId**: which artifact this metadata belongs to.
+- **versions/version**: version entries recorded by the repository.
+- **latest**: latest version recorded in metadata; may be a snapshot, **does not mean stable**.
+- **release**: recorded release version, **does not guarantee SemVer compliance or API compatibility**.
+- **lastUpdated**: metadata update timestamp in UTC **yyyyMMddHHmmss** format, not a hash or the build timestamp of individual JARs.
 
-Metadata danh sách versions hữu ích khi Maven giải quyết **version ranges**, chọn plugin version hoặc cần khám phá những version đang có. Với **version release cố định**, Maven thường có thể dựng path tới POM/JAR mà không cần một lượt quét liệt kê versions.
+Version list metadata is useful when Maven resolves **version ranges**, picks a plugin version, or needs to discover available versions. For a **fixed release version**, Maven can usually construct the POM/JAR path without scanning a version list.
 
-### 6.3. V-level: metadata của SNAPSHOT
+### 6.3. V-level: SNAPSHOT metadata
 
-Khi dự án publish version:
+When a project publishes version:
 
 ~~~xml
 <version>1.1.0-SNAPSHOT</version>
 ~~~
 
-**BaseVersion** là `1.1.0-SNAPSHOT`. Một remote deployment giả định có thể thay phần SNAPSHOT trong **tên file** bằng timestamp/buildNumber:
+**BaseVersion** is `1.1.0-SNAPSHOT`. A hypothetical remote deployment can replace the SNAPSHOT part in **filenames** with timestamp/buildNumber:
 
 ~~~text
 1.1.0-20261110.143000-4
 ~~~
 
-Thư mục vẫn theo baseVersion:
+The directory still uses the baseVersion:
 
 ~~~text
 com/example/catalog-core/1.1.0-SNAPSHOT/
@@ -335,7 +335,7 @@ com/example/catalog-core/1.1.0-SNAPSHOT/
     catalog-core-1.1.0-20261110.143000-4.jar.sha1
 ~~~
 
-Nội dung metadata minh họa:
+Illustrative metadata content:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -365,48 +365,48 @@ Nội dung metadata minh họa:
 </metadata>
 ~~~
 
-Timestamp **20261110.143000** và buildNumber **4** chỉ minh họa, không khẳng định một artifact đó đã được deploy. `snapshotVersions` có thể chứa entry cho từng extension/classifier, bao gồm sources/javadoc nếu publisher đã attach.
+Timestamp **20261110.143000** and buildNumber **4** are illustrative only and do not imply such an artifact has been deployed. `snapshotVersions` may contain entries for each extension/classifier, including sources/javadoc if attached by the publisher.
 
-Giải thích trình tự:
+Explaining the sequence:
 
-1. Consumer yêu cầu version **1.1.0-SNAPSHOT**.
-2. Resolver kiểm tra repository metadata theo update policy.
-3. Metadata giúp ánh xạ baseVersion sang timestamped file phù hợp.
-4. Maven lấy đúng POM/binary theo extension/classifier.
-5. Lần deploy sau có thể làm metadata chọn timestamp/buildNumber khác.
+1. The consumer requests version **1.1.0-SNAPSHOT**.
+2. Resolver checks repository metadata according to update policy.
+3. Metadata maps baseVersion to the appropriate timestamped file.
+4. Maven fetches the exact POM/binary matching the extension/classifier.
+5. A later deploy can cause metadata to point to a different timestamp/buildNumber.
 
-Vì snapshot có thể thay đổi theo thời gian, **cùng một POM khai báo SNAPSHOT không đảm bảo hai lần build lấy cùng bytes**. Đối với local `mvn install`, filename thường dùng baseVersion kết thúc bằng `-SNAPSHOT`, khác remote timestamped publication.
+Because snapshots can change over time, **the same POM declaring a SNAPSHOT does not guarantee two builds receive the same bytes**. For local `mvn install`, the filename normally uses the baseVersion ending in `-SNAPSHOT`, unlike remote timestamped publication.
 
-## 7. Local repository khác remote repository
+## 7. Local repository differs from remote repository
 
-Local repository mặc định thường là:
+The default local repository is usually:
 
 ~~~text
 ~/.m2/repository/
 ~~~
 
-Nhưng có thể được điều chỉnh trong settings hoặc tham số Maven. Đây là **local cache/artifact store**, không phải source repository Git.
+but it can be adjusted in settings or Maven parameters. This is a **local cache/artifact store**, not a Git source repository.
 
-Tên metadata ở remote thường là:
+The metadata filename on a remote is usually:
 
 ~~~text
 maven-metadata.xml
 ~~~
 
-Khi lưu cache metadata từ remote có ID riêng, local repo có thể chứa:
+When caching metadata from remotes with distinct IDs, the local repo may contain:
 
 ~~~text
 maven-metadata-central.xml
 maven-metadata-company-snapshots.xml
 ~~~
 
-Khi install một artifact cục bộ, có thể có:
+When installing an artifact locally, there may be:
 
 ~~~text
 maven-metadata-local.xml
 ~~~
 
-Một số tệp hỗ trợ Resolver còn có:
+Some Resolver support files also include:
 
 ~~~text
 _remote.repositories
@@ -414,19 +414,19 @@ _remote.repositories
 resolver-status.properties
 ~~~
 
-Các tệp phụ này có thể ghi nhận repository origin, cache và kết quả resolution. Chúng **không phải mã nguồn hoặc artifact Java**, cũng không phải POM công bố, và không cần có cùng bộ file trên mọi Maven version/installation.
+These auxiliary files can track repository origin, cache state, and resolution outcomes. They **are not source code or Java artifacts**, nor published POMs, and do not need to have the same set of files across every Maven version/installation.
 
-**Đừng sửa metadata local tùy tiện** rồi coi đó là sự thật của remote: một lần refresh có thể ghi đè, còn POM/JAR bytes thật có thể vẫn khác. Khi gặp cached failure, hãy điều tra tọa độ, URL, repository ID, access policy và file bị lỗi trước.
+**Do not edit local metadata arbitrarily** and treat it as the remote truth: a refresh can overwrite it, and the real POM/JAR bytes may still differ. When encountering a cached failure, inspect coordinates, URL, repository ID, access policy, and the failing file first.
 
-## 8. Package, install và deploy đặt artifact ở đâu?
+## 8. Where do package, install, and deploy place artifacts?
 
-| Maven phase/lệnh | Kết quả chính | Phạm vi |
+| Maven phase/command | Primary result | Scope |
 | --- | --- | --- |
-| **mvn package** | Tạo sản phẩm build thường trong `target/` | Project workspace |
-| **mvn install** | Install POM và artifact vào local Maven repo | Máy/runner hiện tại |
-| **mvn deploy** | Publish tới remote repository | Cần remote destination và credentials/quyền phù hợp |
+| **mvn package** | Produces build outputs usually inside `target/` | Project workspace |
+| **mvn install** | Installs POM and artifact into local Maven repo | Current machine/runner |
+| **mvn deploy** | Publishes to remote repository | Requires remote destination and valid credentials/permissions |
 
-Ví dụ với `com.example:catalog-core:1.0.0` packaging jar:
+Example with `com.example:catalog-core:1.0.0` packaging jar:
 
 ~~~text
 mvn package:
@@ -441,16 +441,16 @@ mvn deploy:
   remote-repository/com/example/catalog-core/1.0.0/
     catalog-core-1.0.0.pom
     catalog-core-1.0.0.jar
-    sidecar checksums / metadata tùy policy
+    checksum sidecars / metadata per policy
 ~~~
 
-Với `packaging=pom`, **không có main JAR mặc định**. Với sources/javadoc attached artifacts, những file phụ chỉ được install/deploy nếu plugins thật sự tạo và attach chúng.
+With `packaging=pom`, **there is no default main JAR**. For attached sources/javadoc artifacts, those supplementary files are installed/deployed only if plugins actually generate and attach them.
 
-**mvn install không làm đồng đội tự tải được JAR qua remote.** Deploy Maven artifact vào repository cũng **không đồng nghĩa triển khai ứng dụng lên máy chủ runtime/Kubernetes**. Maven Deploy Plugin cần repo destination (thường trong `distributionManagement`), quyền truy cập, và configuration phù hợp.
+**`mvn install` does not let teammates automatically download the JAR from a remote.** Deploying a Maven artifact to a repository also **is not the same as deploying an application to a runtime server/Kubernetes**. Maven Deploy Plugin requires a repository destination (typically in `distributionManagement`), access permissions, and proper configuration.
 
-## 9. Ví dụ đầy đủ Java 17 để kiểm tra các tệp
+## 9. Complete Java 17 example to inspect the files
 
-Tạo project sau:
+Create the following project:
 
 ~~~text
 catalog-core/
@@ -462,7 +462,7 @@ catalog-core/
                 └── App.java
 ~~~
 
-Nội dung **pom.xml**:
+Contents of **pom.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -513,7 +513,7 @@ Nội dung **pom.xml**:
 </project>
 ~~~
 
-Nội dung **src/main/java/com/example/catalog/App.java**:
+Contents of **src/main/java/com/example/catalog/App.java**:
 
 ~~~java
 package com.example.catalog;
@@ -528,7 +528,7 @@ public final class App {
 }
 ~~~
 
-Yêu cầu Maven 3.9+ và JDK 17+; Maven cần giải quyết các plugins nếu chưa có trong cache. Chạy từ thư mục chứa `pom.xml`:
+Requires Maven 3.9+ and JDK 17+; Maven needs to resolve the plugins if they are not already cached. Run from the directory containing `pom.xml`:
 
 ~~~bash
 mvn -version
@@ -537,27 +537,27 @@ java -cp target/catalog-core-1.0.0.jar com.example.catalog.App
 jar tf target/catalog-core-1.0.0.jar
 ~~~
 
-**Stdout chính xác của lệnh java**:
+**Exact stdout of the java command**:
 
 ~~~text
 POM and JAR are different files
 ~~~
 
-Trong kết quả `jar tf` phải có ít nhất:
+In the `jar tf` output, there must be at least:
 
 ~~~text
 com/example/catalog/App.class
 ~~~
 
-JAR còn có thể chứa các entry `META-INF/` và thư mục. Ví dụ không khai báo `Main-Class` trong manifest, nên lệnh `java -cp ... com.example.catalog.App` được dùng thay vì giả định `java -jar` tự chạy.
+The JAR may also contain `META-INF/` entries and directories. The example does not declare `Main-Class` in the manifest, so `java -cp ... com.example.catalog.App` is used instead of assuming `java -jar` runs directly.
 
-Tiếp tục:
+Continue:
 
 ~~~bash
 mvn -B install
 ~~~
 
-Với local repo mặc định, sau khi install thành công sẽ có các tệp chính:
+With the default local repo, after install succeeds the main files will be:
 
 ~~~text
 ~/.m2/repository/com/example/catalog-core/1.0.0/
@@ -565,20 +565,20 @@ Với local repo mặc định, sau khi install thành công sẽ có các tệp
   catalog-core-1.0.0.jar
 ~~~
 
-Có thể có metadata/tracking files khác. **Đây chỉ là local install**, không phải remote publication.
+Other metadata/tracking files may exist. **This is only a local install**, not a remote publication.
 
-So sánh checksum của file build và file install trên Linux:
+Compare the checksum of the built file and the installed file on Linux:
 
 ~~~bash
 sha256sum target/catalog-core-1.0.0.jar
 sha256sum ~/.m2/repository/com/example/catalog-core/1.0.0/catalog-core-1.0.0.jar
 ~~~
 
-Hai hash sẽ bằng nhau nếu hai file có cùng bytes. Giá trị hash phải được tính thật, không thể hardcode cho mọi lượt build.
+The two hashes will be equal if both files share the same bytes. Hash values must be computed dynamically and cannot be hardcoded for all builds.
 
-## 10. Java 17 tự tính SHA-256, không cần thư viện ngoài
+## 10. Java 17 computing SHA-256 on its own, without external libraries
 
-Có thể sử dụng một chương trình thuần Java để kiểm tra checksum. Tạo **Sha256.java** trong một thư mục thử nghiệm độc lập:
+You can use a pure Java program to check checksums. Create **Sha256.java** in an independent test directory:
 
 ~~~java
 import java.io.InputStream;
@@ -610,18 +610,18 @@ public final class Sha256 {
 }
 ~~~
 
-Từ thư mục chứa **Sha256.java**:
+From the directory containing **Sha256.java**:
 
 ~~~bash
 javac Sha256.java
 java Sha256 path/to/catalog-core/target/catalog-core-1.0.0.jar
 ~~~
 
-Stdout là **64 ký tự hex chữ thường**, thay đổi theo bytes thực tế. Code đọc file từng khối, không nạp cả JAR lớn vào RAM. Chương trình **chỉ tính SHA-256**, không tự xác minh chữ ký `.asc` hay xác thực nguồn artifact.
+Stdout is **64 lowercase hex characters**, varying according to actual bytes. The code reads the file in chunks without loading an entire large JAR into RAM. The program **only computes SHA-256**; it does not verify `.asc` signatures or authenticate the artifact source.
 
-## 11. Maven phân giải một dependency có version cố định như thế nào?
+## 11. How does Maven resolve a dependency with a fixed version?
 
-Giả sử trong POM của ứng dụng có:
+Suppose the application POM contains:
 
 ~~~xml
 <dependency>
@@ -631,43 +631,43 @@ Giả sử trong POM của ứng dụng có:
 </dependency>
 ~~~
 
-Một luồng xử lý khái quát:
+An overview of the flow:
 
-1. Maven xây **effective POM** của project, áp dụng parent, profiles và dependencyManagement.
-2. Resolver xác định dependency coordinates, type, classifier và phiên bản cần dùng.
-3. Với **release version cố định**, Maven có thể dựng path `.pom` và `.jar` từ layout.
-4. `.pom` cung cấp metadata để phân giải transitive dependencies.
-5. Khi goal cần classpath, Maven tải/cached binary `.jar`.
-6. Artifact được kiểm tra và lưu theo repository policy; checksum sidecar có thể được dùng.
-7. Compiler/test/plugin sử dụng classpath dựa trên những dependencies đã resolve.
+1. Maven builds the project's **effective POM**, applying parent, profiles, and `dependencyManagement`.
+2. Resolver identifies the dependency coordinates, type, classifier, and version to use.
+3. For a **fixed release version**, Maven can construct `.pom` and `.jar` paths from the layout.
+4. `.pom` supplies metadata to resolve transitive dependencies.
+5. When a goal needs a classpath, Maven downloads/caches the binary `.jar`.
+6. Artifacts are checked and stored per repository policy; checksum sidecars may be used.
+7. Compiler/test/plugins use the classpath based on those resolved dependencies.
 
-**Sources/Javadoc không tự bắt buộc được tải** chỉ vì main JAR có mặt. Một IDE hoặc plugin có thể yêu cầu attached classifier sau.
+**Sources/Javadoc are not automatically forced to download** just because the main JAR is present. An IDE or plugin may request attached classifiers later.
 
-Đối với **version range** hoặc **SNAPSHOT**, metadata phục vụ chọn version/timestamp. Với dependency graph có nhiều version của cùng artifact, Maven còn áp dụng quy tắc mediation/dependencyManagement; không thể coi `latest` trong metadata là version tự động được chọn cho mọi application.
+For **version ranges** or **SNAPSHOTs**, metadata serves to select versions/timestamps. When a dependency graph has multiple versions of the same artifact, Maven also applies mediation/`dependencyManagement` rules; you cannot treat `latest` in metadata as the automatically chosen version for every application.
 
-## 12. SNAPSHOT, version range và reproducible build
+## 12. SNAPSHOT, version range, and reproducible builds
 
 ### SNAPSHOT
 
-Một version `1.1.0-SNAPSHOT` trong POM **không phải lời hứa cùng bytes ở mọi lần build**. Snapshot repository có thể nhận bản deploy mới với timestamp/buildNumber khác, và resolver có thể lấy bản mới khi metadata/update policy cho phép.
+A `1.1.0-SNAPSHOT` version in a POM **is not a promise of identical bytes across builds**. A snapshot repository can receive new deployments with different timestamps/buildNumbers, and the resolver can pick up newer builds when metadata/update policies allow.
 
-Nếu cần phát hành production tái tạo được, hạn chế SNAPSHOT trong dependencies đã đóng băng, hoặc lưu chính xác provenance và artifact bytes đã sử dụng.
+When reproducible production releases are needed, restrict SNAPSHOTs in frozen dependencies, or record exact provenance and artifact bytes used.
 
 ### Version range
 
-Một dependency dùng range, ví dụ:
+A dependency using a range, for example:
 
 ~~~xml
 <version>[1.0,2.0)</version>
 ~~~
 
-có thể cần A-level metadata để biết version candidates khả dụng. Khi publisher thêm version mới hoặc metadata cập nhật, cùng một range có thể chọn candidate khác. Ngay cả range `[1.0,2.0)` có thể chứa `2.0-rc1` vì Maven so sánh qualifier này dưới `2.0`; range là điều kiện thứ tự, không phải phép lọc major SemVer đơn giản.
+may need A-level metadata to discover available version candidates. When a publisher adds a new version or metadata updates, the same range can select a different candidate. Even the range `[1.0,2.0)` can include `2.0-rc1` because Maven orders this qualifier below `2.0`; ranges are ordering constraints, not simple SemVer major filters.
 
-**Cách phòng tránh:** pin versions đã kiểm thử bằng POM/dependencyManagement/BOM, review dependency tree, quản lý plugin/JDK version và biết những input ảnh hưởng artifact output.
+**Prevention:** pin tested versions via POM/`dependencyManagement`/BOM, review the dependency tree, manage plugin/JDK versions, and know which inputs affect artifact output.
 
-## 13. Chẩn đoán lỗi POM, JAR, checksum và metadata
+## 13. Diagnosing POM, JAR, checksum, and metadata issues
 
-Các lệnh thông dụng từ project thật:
+Common commands from a real project:
 
 ~~~bash
 mvn -version
@@ -676,98 +676,98 @@ mvn dependency:tree
 mvn -X dependency:tree
 ~~~
 
-- `help:effective-pom`: xem POM đã merge, dependencyManagement và plugin config.
-- `dependency:tree`: xem dependency graph và version cuối.
-- `-X`: debug log có repository URL/ID và thông báo resolution, có thể chứa thông tin nhạy cảm; lọc trước khi chia sẻ.
+- `help:effective-pom`: inspects the merged POM, `dependencyManagement`, and plugin config.
+- `dependency:tree`: inspects the dependency graph and final resolved versions.
+- `-X`: debug log containing repository URLs/IDs and resolution messages, which may contain sensitive info; filter before sharing.
 
-Thử cập nhật metadata hoặc offline khi có mục đích:
+Force metadata updates or offline checks purposefully:
 
 ~~~bash
 mvn -U dependency:tree
 mvn -o dependency:tree
 ~~~
 
-- `-U`: yêu cầu Maven kiểm tra cập nhật snapshots và metadata theo quy tắc của Maven; **không nâng toàn bộ releases lên latest**.
-- `-o`: chạy offline; nếu artifact/plugin chưa có local cache hợp lệ thì có thể thất bại.
+- `-U`: asks Maven to check for snapshot and metadata updates per Maven's rules; **does not upgrade all releases to latest**.
+- `-o`: runs offline; if artifacts/plugins lack a valid local cache, it may fail.
 
-| Triệu chứng | Khả năng | Cách xác định |
+| Symptom | Possibility | How to determine |
 | --- | --- | --- |
-| POM tải được nhưng JAR 404 | POM-only, sai type/classifier hoặc publish thiếu binary | Xem packaging và đúng path của JAR |
-| JAR thấy trên server nhưng Maven thiếu POM | Descriptor publication thiếu hoặc mirror/cache không đồng bộ | Kiểm tra `.pom` của version |
-| Checksum mismatch | Bytes, sidecar hoặc mirror không khớp | Điều tra nguồn/policy, không bỏ qua xác minh |
-| SNAPSHOT vẫn là bản cũ | V-level metadata/cache/update policy chưa đổi | Kiểm tra metadata, repo ID, `-U` phù hợp |
-| Không có `-sources.jar` | Attached sources chưa được publish | Không coi là lỗi main JAR mặc định |
-| Local build được, CI tải không được | Artifact chỉ mới `mvn install` trên laptop | Publish remote qua pipeline có quyền |
-| Plugin prefix không phân giải | G-level plugin metadata hoặc pluginGroups | Xem plugin coordinates đầy đủ |
-| Metadata liệt kê version nhưng file thiếu | Metadata stale hoặc deploy dở | Điều tra repository manager |
-| Cùng GAV hai mirror trả file hash khác | Content không đồng nhất | Kiểm tra trusted origin/checksum |
-| Đổi máy build ra dependency khác | SNAPSHOT, version range, settings/mirror khác | Pin versions, đối chiếu effective POM và tree |
+| POM downloads but JAR 404 | POM-only, wrong type/classifier, or missing binary upload | Check packaging and exact JAR path |
+| JAR visible on server but Maven lacks POM | Missing descriptor publication or out-of-sync mirror/cache | Check the version's `.pom` |
+| Checksum mismatch | Bytes, sidecar, or mirror do not match | Investigate source/policy, do not bypass verification |
+| SNAPSHOT stays on old build | V-level metadata/cache/update policy unchanged | Check metadata, repo ID, and appropriate `-U` |
+| Missing `-sources.jar` | Attached sources were never published | Do not treat as a main JAR failure by default |
+| Local builds, CI cannot download | Artifact was only `mvn install`ed on laptop | Publish to remote via authorized pipeline |
+| Plugin prefix fails to resolve | G-level plugin metadata or `pluginGroups` | Use full plugin coordinates |
+| Metadata lists version yet file is missing | Stale metadata or incomplete deploy | Investigate repository manager |
+| Same GAV from two mirrors gives different hashes | Inconsistent content | Verify trusted origin/checksum |
+| Switching build machines yields different dependencies | SNAPSHOT, version range, different settings/mirrors | Pin versions, compare effective POM and tree |
 
-**Đừng tự xóa sạch toàn bộ `~/.m2/repository` khi gặp lỗi**: điều đó tốn cache, có thể ảnh hưởng các build khác, và không sửa một tọa độ sai. Chỉ xử lý cache/metadata có chọn lọc khi đã biết nguyên nhân.
+**Do not wipe all of `~/.m2/repository` on errors**: that discards cache, can affect other builds, and does not fix wrong coordinates. Only clean cache/metadata selectively after identifying the cause.
 
-Nếu remote metadata cần sửa, dùng quy trình của repository manager/publisher; sửa tay một file XML không đảm bảo artifacts và sidecar checksums khớp.
+If remote metadata needs repair, use the repository manager/publisher workflow; manually editing an XML file does not guarantee artifacts and checksum sidecars stay aligned.
 
-## 14. Checklist xem repository đúng cách
+## 14. Checklist for inspecting a repository properly
 
-1. Ghi đầy đủ **groupId, artifactId, version, extension/type và classifier**.
-2. Dựng path theo layout, kiểm tra đúng repository ID/URL.
-3. Xem POM descriptor để biết packaging, dependencies và parent/BOM.
-4. Xác minh binary artifact có thực sự được publish và đúng classifier.
-5. Phân biệt checksum `.md5/.sha1/.sha256` với chữ ký `.asc`.
-6. Với danh sách versions, mở **GA-level metadata**.
-7. Với plugin prefix, mở **G-level metadata**.
-8. Với SNAPSHOT, mở **V-level metadata** và `snapshotVersions`.
-9. Nhớ baseVersion snapshot khác filename timestamped remote.
-10. Phân biệt remote `maven-metadata.xml` với metadata cache `maven-metadata-<repo-id>.xml` và local metadata.
-11. Kiểm tra **package → install → deploy** là các phạm vi khác nhau.
-12. Dùng Maven logs, effective POM, dependency tree, checksum và provenance để kết luận.
-13. Không lấy `latest/release` làm chứng cứ phiên bản đã được kiểm thử hoặc an toàn.
-14. Không tin một artifact chỉ vì bytes khớp sidecar lấy từ cùng nguồn không tin cậy.
-15. Với CI/release quan trọng, pin dependencies/plugins/JDK, lưu provenance và kiểm tra artifact output.
+1. Record full **groupId, artifactId, version, extension/type, and classifier**.
+2. Construct the path from layout, verifying the right repository ID/URL.
+3. Inspect the POM descriptor for packaging, dependencies, and parent/BOM.
+4. Verify the binary artifact was actually published with the right classifier.
+5. Distinguish `.md5/.sha1/.sha256` checksums from `.asc` signatures.
+6. For version lists, inspect **GA-level metadata**.
+7. For plugin prefixes, inspect **G-level metadata**.
+8. For SNAPSHOTs, inspect **V-level metadata** and `snapshotVersions`.
+9. Remember snapshot `baseVersion` differs from remote timestamped filenames.
+10. Distinguish remote `maven-metadata.xml` from cached metadata `maven-metadata-<repo-id>.xml` and local metadata.
+11. Remember **package → install → deploy** have different scopes.
+12. Use Maven logs, effective POM, dependency tree, checksums, and provenance before concluding.
+13. Do not take `latest/release` as evidence a version has been tested or is safe.
+14. Do not trust an artifact just because its bytes match a sidecar fetched from the same untrusted source.
+15. For critical CI/releases, pin dependencies/plugins/JDK, record provenance, and verify artifact output.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-**Câu 1.** Repository có `catalog-core-1.0.0.pom` và `catalog-core-1.0.0.jar`. Tệp nào chứa class Java?
+**Question 1.** A repository contains `catalog-core-1.0.0.pom` and `catalog-core-1.0.0.jar`. Which file contains Java classes?
 
-**Đáp:** Main JAR thường chứa class/resource; POM descriptor mô tả model và dependencies.
+**Answer:** The main JAR typically contains classes/resources; the POM descriptor describes the model and dependencies.
 
-**Câu 2.** Parent có `packaging=pom` nhưng không thấy main JAR; đây có chắc là lỗi?
+**Question 2.** A parent has `packaging=pom` and no main JAR is found; is this necessarily an error?
 
-**Đáp:** Không. POM-only artifact là bình thường cho parent/BOM.
+**Answer:** No. POM-only artifacts are normal for parents/BOMs.
 
-**Câu 3.** File `.jar.sha1` khớp JAR tải cùng host; đã xác thực publisher?
+**Question 3.** A `.jar.sha1` file matches the JAR downloaded from the same host; has the publisher been authenticated?
 
-**Đáp:** Chưa. Hash không tự xác thực nguồn; cần trusted key/signature/provenance.
+**Answer:** Not yet. A hash alone does not authenticate origin; trusted keys/signatures/provenance are required.
 
-**Câu 4.** Metadata nào liệt kê các versions của `com.example:catalog-core`?
+**Question 4.** Which metadata lists the versions of `com.example:catalog-core`?
 
-**Đáp:** `com/example/catalog-core/maven-metadata.xml` ở cấp GA.
+**Answer:** `com/example/catalog-core/maven-metadata.xml` at the GA level.
 
-**Câu 5.** Tại sao SNAPSHOT folder tên `1.1.0-SNAPSHOT`, còn JAR file có timestamp?
+**Question 5.** Why is the SNAPSHOT folder named `1.1.0-SNAPSHOT` while the JAR file has a timestamp?
 
-**Đáp:** Folder dùng baseVersion; file dùng resolved timestamped version, được V-level metadata ánh xạ.
+**Answer:** The folder uses `baseVersion`; the file uses the resolved timestamped version mapped by V-level metadata.
 
-**Câu 6.** Thấy `maven-metadata-central.xml` trong local repo; đó là POM artifact?
+**Question 6.** You see `maven-metadata-central.xml` in the local repo; is that a POM artifact?
 
-**Đáp:** Không. Đó có thể là bản cache metadata của remote repo mang ID central.
+**Answer:** No. It may be cached metadata from the remote repo with ID `central`.
 
-**Câu 7.** Đã `mvn install` thành công có nghĩa teammate có thể tải từ remote?
+**Question 7.** Does a successful `mvn install` mean teammates can download from the remote?
 
-**Đáp:** Không. Install dùng local repository; cần deploy theo policy để publish remote.
+**Answer:** No. Install targets the local repository; deploy per policy is needed to publish to a remote.
 
-**Câu 8.** Không thấy `-sources.jar`; main dependency có nhất thiết hỏng không?
+**Question 8.** No `-sources.jar` is present; is the main dependency necessarily broken?
 
-**Đáp:** Không. Sources là attached artifact tùy chọn.
+**Answer:** No. Sources are an optional attached artifact.
 
-**Câu 9.** Một version release cụ thể có thể dựng URL POM/JAR từ GAV và layout không?
+**Question 9.** For a specific release version, can you construct the POM/JAR URL from GAV and layout?
 
-**Đáp:** Thường có nếu biết extension/classifier. Điều đó không bảo đảm file tồn tại hoặc được phép tải.
+**Answer:** Usually yes if you know extension/classifier. That does not guarantee the file exists or is permitted for download.
 
-**Câu 10.** Cùng GAV mà mirror A và B có hash khác; có thể coi chúng tương đương?
+**Question 10.** Mirror A and B have different hashes for the same GAV; can they be treated as equivalent?
 
-**Đáp:** Không. Cần kiểm tra bytes, trusted source, publication và provenance.
+**Answer:** No. You must check the bytes, trusted source, publication, and provenance.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Apache Maven — Repository Layout](https://maven.apache.org/repositories/layout.html)
 - [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html)
@@ -777,4 +777,3 @@ Nếu remote metadata cần sửa, dùng quy trình của repository manager/pub
 - [Apache Maven — Introduction to Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/)
 - [Apache Software Foundation — Verify Releases](https://apache.org/info/verification.html)
-

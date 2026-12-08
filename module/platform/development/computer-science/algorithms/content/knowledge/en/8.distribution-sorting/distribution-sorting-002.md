@@ -1,60 +1,60 @@
-# Counting sort và miền khóa nguyên hữu hạn
+# Counting Sort and Finite Integer Key Domains
 
-## 1. Khi nào dùng Counting sort?
+## 1. When Should Counting Sort Be Used?
 
-**Counting sort (sắp xếp bằng đếm)** là thuật toán sắp xếp phân phối dành cho dữ liệu có khóa là số nguyên thuộc một **miền hữu hạn** có thể cấp phát bộ đếm. Khác với sắp xếp dựa trên việc liên tục so sánh hai phần tử, Counting sort đếm tần suất từng khóa, xác định vùng kết quả dành cho khóa ấy rồi đưa phần tử vào đúng vị trí.
+**Counting sort** is a distribution sorting algorithm for data whose keys are integers belonging to a **finite domain** for which counters can be allocated. Unlike sorting based on repeatedly comparing pairs of elements, Counting sort counts the frequency of each key, determines the output region reserved for that key, and places elements into their proper positions.
 
-Ví dụ, cần sắp xếp các điểm số nguyên trong [0, 100] hoặc mã trạng thái từ 0 đến 9. Khi số lượng phần tử n lớn mà số khóa khả dĩ k nhỏ, phương pháp có thể rất hiệu quả: thời gian **Θ(n + k)** trong mô hình truy cập mảng O(1). Điều kiện này rất khác với lời hứa “mọi bài toán sắp xếp số nguyên đều tuyến tính”.
+For example, when sorting integer scores in `[0, 100]` or status codes from `0` to `9`, when the number of elements `n` is large while the number of possible keys `k` is small, this approach can be very efficient: **Θ(n + k)** time under an `O(1)` array-access model. This condition is very different from promising that “every integer sorting problem is linear”.
 
-Counting sort cần hiểu rõ **khóa dùng để sắp xếp** và **miền khóa**:
+Counting sort requires a clear understanding of the **sorting key** and the **key domain**:
 
-- Một phần tử có thể chỉ là số nguyên như -2, 0, 5, hoặc một bản ghi như (key=2, tag="A").
-- Khóa có thể âm; không cần bắt đầu tại 0.
-- Các khóa phải nằm trong khoảng nguyên **[minKey, maxKey]** đã xác định.
-- Độ rộng miền khóa là **k = maxKey − minKey + 1**, tính bằng phép toán đủ rộng để không tràn.
-- Có thể có nhiều phần tử cùng khóa. Nếu chúng là các bản ghi khác nhau, cần quyết định có bảo toàn thứ tự ban đầu của chúng hay không.
+- An element may be just an integer such as `-2`, `0`, `5`, or a record such as `(key=2, tag="A")`.
+- Keys may be negative; they do not need to start at `0`.
+- Keys must lie within a specified integer interval **[minKey, maxKey]**.
+- The key domain width is **k = maxKey − minKey + 1**, computed using arithmetic wide enough to avoid overflow.
+- Multiple elements may share the same key. If they are distinct records, you must decide whether to preserve their original relative order.
 
-| Thuộc tính | Counting sort với miền khóa hữu hạn |
+| Property | Counting sort on a finite key domain |
 | --- | --- |
-| Đầu vào | n phần tử, mỗi phần tử có khóa nguyên |
-| Điều kiện quan trọng | Biết được khoảng khóa và cấp phát được k bộ đếm |
-| Cách làm | Đếm khóa → cộng dồn → đặt vào mảng kết quả |
-| So sánh cặp khóa để sắp xếp | Không cần |
-| Thời gian | Θ(n + k) cho phiên bản ổn định tạo mảng đầu ra |
-| Bộ nhớ phụ | Θ(n + k) cho bản ghi, bao gồm mảng kết quả và bộ đếm |
-| Tính ổn định | Có, nếu đặt phần tử theo đúng quy tắc |
-| Tính tại chỗ | Phiên bản ổn định thông dụng không phải in-place |
+| Input | `n` elements, each with an integer key |
+| Key requirement | Key range is known and `k` counters can be allocated |
+| Mechanism | Count keys → prefix sums → place into output array |
+| Pairwise key comparisons for sorting | None needed |
+| Time | Θ(n + k) for the stable version producing an output array |
+| Auxiliary space | Θ(n + k) for records, including output array and counters |
+| Stability | Yes, if elements are placed according to the proper rule |
+| In-place | The standard stable version is not in-place |
 
-**Lưu ý:** chữ k là **số giá trị nguyên khả dĩ trong cả khoảng**, kể cả các khóa không xuất hiện trong dữ liệu. Nếu chỉ có 5 phần tử nhưng khóa thuộc [0, 1.000.000.000], k vẫn bằng 1.000.000.001, nên cách tạo một bộ đếm cho mỗi khóa có thể không khả thi.
+**Note:** `k` is the **number of possible integer values across the entire range**, including keys that do not appear in the data. If there are only 5 elements yet keys lie in `[0, 1,000,000,000]`, `k` is still `1,000,000,001`, making allocating one counter per key infeasible.
 
-## 2. Hợp đồng đầu vào–đầu ra và các giả thiết
+## 2. Input–Output Contract and Assumptions
 
-Xét bài toán sắp xếp tăng dần một mảng bản ghi, mỗi bản ghi có khóa int và một nhãn phân biệt giúp quan sát tính ổn định. Ta chọn hợp đồng:
+Consider the problem of sorting an array of records in ascending order, where each record has an `int` key and a distinguishing tag to observe stability. We choose the following contract:
 
-1. Đầu vào là mảng Entry[] không null; mỗi phần tử Entry cũng không null.
-2. Hai tham số minKey, maxKey là giới hạn miền khóa, yêu cầu minKey ≤ maxKey.
-3. Mỗi khóa key thỏa minKey ≤ key ≤ maxKey.
-4. Độ rộng k phải biểu diễn được bằng chỉ số mảng int và hệ thống phải có đủ bộ nhớ để cấp phát bộ đếm và đầu ra.
-5. Mảng rỗng hợp lệ: trả một mảng mới rỗng.
-6. Đầu ra là **một mảng mới**, được sắp xếp theo khóa tăng không giảm, có đủ đúng n bản ghi của đầu vào, không thêm hoặc bỏ bản ghi.
-7. Với các phần tử có khóa bằng nhau, thứ tự tương đối trong đầu ra phải giống thứ tự trong đầu vào (**stable**).
-8. Không thay đổi mảng đầu vào. Phiên bản Java sử dụng record bất biến để làm ví dụ.
-9. Null gây NullPointerException; miền khóa không hợp lệ, quá rộng hoặc một khóa nằm ngoài miền gây IllegalArgumentException.
+1. Input is a non-null `Entry[]` array; every `Entry` element is also non-null.
+2. Parameters `minKey` and `maxKey` bound the key domain, requiring `minKey ≤ maxKey`.
+3. Every `key` satisfies `minKey ≤ key ≤ maxKey`.
+4. The width `k` must be representable as an `int` array index, and the system must have enough memory to allocate both counters and output.
+5. An empty array is valid: return a new empty array.
+6. The output is **a new array**, sorted by key in non-decreasing order, containing the exact `n` records from the input with none added or dropped.
+7. For elements with equal keys, their relative order in the output must match their order in the input (**stable**).
+8. Do not mutate the input array. The Java version uses an immutable `record` for illustration.
+9. Null inputs trigger `NullPointerException`; an invalid, overly wide domain or an out-of-domain key triggers `IllegalArgumentException`.
 
-Các giới hạn bộ nhớ thực tế phụ thuộc máy và JVM. Dù k biểu diễn được bằng int, phép cấp phát int[k] vẫn có thể thất bại vì không đủ heap. Trong trường hợp đó, việc chọn Counting sort là không phù hợp về nguồn lực; cần chọn thuật toán khác hoặc giới hạn miền đầu vào.
+Actual memory limits depend on the machine and JVM. Even if `k` fits in an `int`, allocating `int[k]` may fail due to insufficient heap. In that case, Counting sort is unsuitable for the resource budget; choose another algorithm or restrict the input domain.
 
-Hậu điều kiện có thể phát biểu:
+Postconditions can be stated as:
 
-- **Có thứ tự:** với mọi i từ 1 đến n−1, output[i−1].key ≤ output[i].key.
-- **Bảo toàn phần tử:** mỗi đối tượng bản ghi trong input xuất hiện trong output đúng số lần nó có trong input.
-- **Ổn định:** với mọi i < j và input[i].key = input[j].key, nếu hai phần tử ấy được xét là hai lần xuất hiện riêng biệt, bản ghi tại i nằm trước bản ghi tại j trong output.
-- **Bất biến đầu vào:** các phần tử tại từng vị trí input vẫn như trước khi gọi.
+- **Ordered:** for all `i` from `1` to `n−1`, `output[i−1].key ≤ output[i].key`.
+- **Element preservation:** each record object in `input` appears in `output` the exact number of times it appears in `input`.
+- **Stability:** for all `i < j` with `input[i].key = input[j].key`, treating those two entries as distinct occurrences, the record at `i` appears before the record at `j` in `output`.
+- **Input immutability:** elements at every position in `input` remain unchanged after the call.
 
-Không đủ khi chỉ kiểm tra mảng đầu ra đã tăng: một thuật toán làm mất bản ghi mà vẫn cho dãy tăng là sai hợp đồng.
+Checking only that the output array is non-decreasing is insufficient: an algorithm that drops records while producing a sorted sequence still violates the contract.
 
-## 3. Miền khóa hữu hạn và cách ánh xạ khóa âm
+## 3. Finite Key Domains and Mapping Negative Keys
 
-Counting sort cần chuyển mỗi giá trị khóa thành chỉ số hợp lệ trong mảng đếm. Với miền [minKey, maxKey] ta dùng:
+Counting sort must convert each key value into a valid index in the counting array. For the domain `[minKey, maxKey]`, we use:
 
 ~~~text
 k = maxKey - minKey + 1
@@ -62,61 +62,61 @@ bucket(key) = key - minKey
 0 <= bucket(key) < k
 ~~~
 
-Ví dụ minKey = −2, maxKey = 2:
+Example with `minKey = −2`, `maxKey = 2`:
 
-| Khóa | −2 | −1 | 0 | 1 | 2 |
+| Key | −2 | −1 | 0 | 1 | 2 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Chỉ số bucket | 0 | 1 | 2 | 3 | 4 |
+| Bucket index | 0 | 1 | 2 | 3 | 4 |
 
-Không được dùng khóa âm trực tiếp làm chỉ số mảng Java. Cũng không được giả định minKey=0 khi dữ liệu chứa khóa âm. Việc **dịch gốc** bằng minKey vừa xử lý khóa âm vừa tránh lãng phí bộ đếm cho những giá trị thấp hơn miền thực tế.
+Do not use negative keys directly as Java array indices. Nor should you assume `minKey=0` when data contains negative keys. **Shifting the origin** by `minKey` handles negative keys while avoiding wasted counters for values below the actual domain.
 
-**Bẫy tràn số:** minKey = Integer.MIN_VALUE, maxKey = Integer.MAX_VALUE. Về toán học:
+**Overflow trap:** `minKey = Integer.MIN_VALUE`, `maxKey = Integer.MAX_VALUE`. Mathematically:
 
 ~~~text
 k = 2,147,483,647 - (-2,147,483,648) + 1
   = 4,294,967,296
 ~~~
 
-Kết quả không chứa vừa một số int có dấu. Trong Java, phải tính bằng long **trước khi trừ**:
+The result does not fit in a signed `int`. In Java, compute in `long` **before subtracting**:
 
 ~~~java
 long width = (long) maxKey - (long) minKey + 1L;
 ~~~
 
-Chuyển sang long sau phép trừ int là quá muộn vì tràn đã xảy ra. Chỉ khi đã kiểm tra width > 0 và width đủ nhỏ mới ép sang int và tạo int[k]. Tương tự, chỉ số bucket nên tính bằng phép trừ long, rồi mới ép sang int sau khi xác minh khóa thuộc miền.
+Casting to `long` after an `int` subtraction is too late because overflow has already occurred. Only after checking `width > 0` and that `width` is small enough should you cast to `int` and allocate `int[k]`. Likewise, the bucket index should be computed via `long` subtraction and cast to `int` only after verifying the key lies within the domain.
 
-Nếu các khóa hiếm nằm cách xa nhau, ví dụ [-1.000.000.000, 1.000.000.000] chỉ có 3 phần tử, Counting sort dạng mảng đếm không phù hợp. Khi đó nên xem xét sắp xếp so sánh, nén tọa độ có chi phí riêng, hoặc cấu trúc Map tùy mục tiêu.
+If keys are sparse and far apart—for example `[-1,000,000,000, 1,000,000,000]` with only 3 elements—array-based Counting sort is unsuitable. Consider comparison sorting, coordinate compression (with its own cost), or a `Map` structure depending on the goal.
 
-## 4. Ba giai đoạn của Counting sort ổn định
+## 4. Three Phases of Stable Counting Sort
 
-Với n bản ghi và k bucket, quy trình phổ biến gồm ba bước.
+With `n` records and `k` buckets, the standard procedure has three steps.
 
-### Giai đoạn 1 — Đếm tần suất
+### Phase 1 — Frequency Counting
 
-Tạo counts[0..k) ban đầu toàn 0. Với mỗi phần tử x:
+Create `counts[0..k)` initialized to `0`. For each element `x`:
 
 ~~~text
 counts[bucket(x.key)]++
 ~~~
 
-Sau lượt này, counts[b] là **số lần** xuất hiện của khóa tương ứng với bucket b. Tính tổng tất cả counts[b] phải bằng n.
+After this pass, `counts[b]` is the **number of occurrences** of the key corresponding to bucket `b`. The sum of all `counts[b]` must equal `n`.
 
-### Giai đoạn 2 — Tạo tổng tích lũy
+### Phase 2 — Prefix Sums
 
-Duyệt các bucket tăng dần:
+Iterate through buckets in ascending order:
 
 ~~~text
 for b = 1 .. k-1:
     counts[b] = counts[b] + counts[b-1]
 ~~~
 
-Sau bước này, counts[b] bằng **số phần tử có khóa không lớn hơn khóa ở bucket b**. Nó là chỉ số *ngay sau* vùng dành cho khóa b trong mảng kết quả (exclusive end).
+After this step, `counts[b]` equals the **number of elements with key no greater than the key at bucket `b`**. It is the index *immediately after* the region reserved for key `b` in the output array (exclusive end).
 
-Vì vậy, nếu counts[b]=r thì phần tử tiếp theo thuộc bucket b được đặt tại chỉ số r−1 theo quy ước 0-based.
+Thus, if `counts[b]=r`, the next element belonging to bucket `b` is placed at 0-based index `r−1`.
 
-### Giai đoạn 3 — Đặt phần tử theo thứ tự ngược
+### Phase 3 — Reverse-Order Placement
 
-Duyệt mảng đầu vào từ phải sang trái:
+Traverse the input array from right to left:
 
 ~~~text
 for i = n-1 downTo 0:
@@ -125,106 +125,106 @@ for i = n-1 downTo 0:
     output[counts[b]] = input[i]
 ~~~
 
-Tại thời điểm đặt một phần tử, ta giảm counts[b] trước để lấy vị trí cuối chưa sử dụng dành cho khóa b. Đi từ **phải sang trái** bảo toàn thứ tự tương đối giữa các bản ghi cùng khóa, do phần tử xuất hiện muộn hơn được đặt vào vị trí bên phải.
+When placing an element, we decrement `counts[b]` first to obtain the last unused slot reserved for key `b`. Going from **right to left** preserves the relative order among records sharing the same key, because an element appearing later is placed further to the right.
 
-Sau khi đặt xong, counts không còn biểu diễn prefix sum ban đầu. Chúng đã biến thành các con trỏ về **vị trí trống tiếp theo bên trái** của mỗi vùng khóa; không nên tiếp tục diễn giải counts như bảng tần suất.
+Once placement finishes, `counts` no longer represents the original prefix sums. They have become pointers to the **next free slot on the left** of each key region; do not continue interpreting `counts` as a frequency table.
 
-## 5. Ví dụ từng bước: đếm, cộng dồn và phân phối
+## 5. Step-by-Step Example: Counting, Prefix Sums, and Distribution
 
-Xét năm bản ghi:
+Consider five records:
 
 ~~~text
-Input (theo thứ tự xuất hiện):
+Input (in order of appearance):
 [(2,A), (-1,B), (2,C), (0,D), (-1,E)]
 minKey = -1
 maxKey = 2
 k = 4
 ~~~
 
-Hai bản ghi có khóa 2 là A và C; hai bản ghi có khóa −1 là B và E. Một đầu ra **ổn định** phải giữ B trước E và A trước C.
+The two records with key `2` are `A` and `C`; the two records with key `−1` are `B` and `E`. A **stable** output must keep `B` before `E` and `A` before `C`.
 
-### 5.1. Đếm tần suất
+### 5.1. Frequency Counting
 
-| Khóa | −1 | 0 | 1 | 2 |
+| Key | −1 | 0 | 1 | 2 |
 | --- | ---: | ---: | ---: | ---: |
 | Bucket | 0 | 1 | 2 | 3 |
-| Tần suất | 2 | 1 | 0 | 2 |
+| Frequency | 2 | 1 | 0 | 2 |
 
-Mảng tần suất: counts = [2, 1, 0, 2].
+Frequency array: `counts = [2, 1, 0, 2]`.
 
-Lưu ý khóa 1 không xuất hiện, nhưng vẫn có bucket và tần suất 0.
+Note that key `1` does not appear, yet it still has a bucket with frequency `0`.
 
-### 5.2. Tổng tích lũy
+### 5.2. Prefix Sums
 
-Cộng dồn từ trái sang phải:
+Accumulate from left to right:
 
 ~~~text
-Trước cộng dồn: [2, 1, 0, 2]
-Sau cộng dồn:   [2, 3, 3, 5]
+Before prefix sum: [2, 1, 0, 2]
+After prefix sum:  [2, 3, 3, 5]
 ~~~
 
-Ý nghĩa: có 2 phần tử có khóa ≤−1, 3 phần tử có khóa ≤0, 3 phần tử có khóa ≤1, và 5 phần tử có khóa ≤2. Do đó:
+Meaning: there are 2 elements with key ≤−1, 3 elements with key ≤0, 3 elements with key ≤1, and 5 elements with key ≤2. Therefore:
 
-| Khóa | Vùng trong output (nửa mở) |
+| Key | Region in output (half-open) |
 | --- | --- |
-| −1 | [0, 2) |
-| 0 | [2, 3) |
-| 1 | [3, 3) — rỗng |
-| 2 | [3, 5) |
+| −1 | `[0, 2)` |
+| 0 | `[2, 3)` |
+| 1 | `[3, 3)` — empty |
+| 2 | `[3, 5)` |
 
-Khoảng nửa mở [l, r) bao gồm l và loại r; số vị trí của khoảng là r−l.
+The half-open interval `[l, r)` includes `l` and excludes `r`; the number of slots in the interval is `r−l`.
 
-### 5.3. Đặt phần tử từ phải sang trái
+### 5.3. Right-to-Left Placement
 
-Bắt đầu output gồm 5 vị trí trống, counts=[2,3,3,5]:
+Start with `output` of 5 empty slots, `counts=[2,3,3,5]`:
 
-| Lượt | Phần tử | Bucket | Vị trí sau --counts[bucket] | Trạng thái phần được đặt |
+| Step | Element | Bucket | Index after `--counts[bucket]` | Placed state |
 | ---: | --- | ---: | ---: | --- |
-| 1 | (−1,E) | 0 | 1 | output[1] = E |
-| 2 | (0,D) | 1 | 2 | output[2] = D |
-| 3 | (2,C) | 3 | 4 | output[4] = C |
-| 4 | (−1,B) | 0 | 0 | output[0] = B |
-| 5 | (2,A) | 3 | 3 | output[3] = A |
+| 1 | `(−1,E)` | 0 | 1 | `output[1] = E` |
+| 2 | `(0,D)` | 1 | 2 | `output[2] = D` |
+| 3 | `(2,C)` | 3 | 4 | `output[4] = C` |
+| 4 | `(−1,B)` | 0 | 0 | `output[0] = B` |
+| 5 | `(2,A)` | 3 | 3 | `output[3] = A` |
 
-Đầu ra cuối:
+Final output:
 
 ~~~text
 [(-1,B), (-1,E), (0,D), (2,A), (2,C)]
 ~~~
 
-Trong nhóm khóa −1, B vẫn trước E; trong nhóm khóa 2, A vẫn trước C. Đây là lợi ích quan trọng khi dùng Counting sort làm một bước của **Radix sort**: thứ tự từ các vòng sắp xếp trước phải được giữ đối với các khóa bằng nhau ở vòng hiện tại.
+In the key `−1` group, `B` remains before `E`; in the key `2` group, `A` remains before `C`. This is an important benefit when using Counting sort as a subroutine of **Radix sort**: the order from earlier passes must be preserved for keys that tie in the current pass.
 
-**Phản ví dụ khi duyệt sai chiều:** nếu vẫn dùng prefix end counts và giảm trước khi đặt, nhưng lại duyệt đầu vào **trái sang phải**, các phần tử cùng khóa sẽ bị đặt theo thứ tự ngược: với cặp (2,A) rồi (2,C), C có thể nằm trước A. Kết quả vẫn tăng theo khóa nhưng **không ổn định**.
+**Counterexample when scanning in the wrong direction:** if you keep exclusive-end `counts` and decrement before placing, yet traverse input **left to right**, equal-key elements are placed in reverse order: for `(2,A)` then `(2,C)`, `C` ends up before `A`. The result is still non-decreasing by key, but **unstable**.
 
-## 6. Vì sao thuật toán đúng?
+## 6. Why Is the Algorithm Correct?
 
-Có thể chứng minh qua ba bất biến.
+This can be proved via three invariants.
 
-### 6.1. Bất biến của bước đếm
+### 6.1. Counting Step Invariant
 
-Sau khi xử lý t phần tử đầu vào, counts[b] bằng số lần xuất hiện của bucket b trong đúng t phần tử đó. Lúc t=0 mọi bộ đếm bằng 0. Khi gặp phần tử mới ở bucket b, chỉ counts[b] tăng 1, nên bất biến được duy trì. Với t=n, counts là tần suất thật của toàn bộ dãy.
+After processing `t` input elements, `counts[b]` equals the number of occurrences of bucket `b` among those exact `t` elements. At `t=0` all counters are `0`. When encountering a new element in bucket `b`, only `counts[b]` increases by `1`, preserving the invariant. At `t=n`, `counts` holds the true frequencies of the entire sequence.
 
-### 6.2. Bất biến của bước tổng tích lũy
+### 6.2. Prefix-Sum Step Invariant
 
-Sau khi tính đến bucket b, counts[b] bằng tổng tần suất ban đầu của các bucket 0..b. Chứng minh bằng quy nạp: bucket 0 đúng ngay sau bước đếm; giả sử counts[b−1] là tổng các bucket trước, cộng counts[b] ban đầu tạo tổng đến b. Vì mọi tần suất không âm, dãy tổng tích lũy không giảm, và tổng cuối cùng bằng n.
+After computing up to bucket `b`, `counts[b]` equals the sum of initial frequencies of buckets `0..b`. Proof by induction: bucket `0` is already correct right after counting; assuming `counts[b−1]` is the sum of earlier buckets, adding the initial `counts[b]` yields the sum through `b`. Since all frequencies are non-negative, the prefix-sum sequence is non-decreasing, and the final value equals `n`.
 
-Các giá trị tích lũy chia mảng đầu ra thành các vùng **không giao nhau, đúng kích thước**, sắp theo thứ tự khóa tăng dần. Một bucket có tần suất 0 tương ứng vùng rỗng.
+The prefix values partition the output array into **disjoint, exact-sized** regions arranged in ascending key order. A bucket with frequency `0` corresponds to an empty region.
 
-### 6.3. Bất biến của bước đặt và tính ổn định
+### 6.3. Placement Step Invariant and Stability
 
-Trong khi duyệt đầu vào từ phải sang trái, đối với mỗi khóa b, các phần tử của khóa b đã xử lý được đặt đúng vào **các vị trí bên phải chưa dùng của vùng b**. counts[b] chỉ tới biên trái còn trống, do đó --counts[b] không vượt ra khỏi vùng.
+While scanning input from right to left, for each key `b`, the already-processed elements of key `b` occupy the **rightmost unused positions of region `b`**. `counts[b]` points to the remaining free boundary, so `--counts[b]` never steps outside the region.
 
-Nếu hai bản ghi x=input[i] và y=input[j] có cùng khóa và i<j, thì y được gặp **trước** x trong lượt duyệt ngược và được đặt vào vị trí **bên phải**. Sau đó x được đặt ở vị trí nhỏ hơn. Vậy thứ tự x trước y được giữ.
+If two records `x=input[i]` and `y=input[j]` share the same key with `i<j`, then `y` is visited **before** `x` during the backward scan and placed at a **rightward** index. Afterward, `x` is placed at a smaller index. Thus `x` precedes `y`.
 
-Mỗi phần tử được đặt đúng một lần, vì mỗi lần đặt dùng một vị trí trống của vùng khóa, và tổng độ dài mọi vùng là n. Các vùng được sắp theo khóa nên kết quả tăng không giảm; không phần tử nào bị mất hay tạo thêm. Do chỉ đọc các tham chiếu từ input và ghi vào output mới, mảng input không bị sửa.
+Each element is placed exactly once, because each placement consumes one free slot of its key region, and the sum of all region lengths is `n`. Regions are ordered by key so the output is non-decreasing; no element is lost or duplicated. Because only references from `input` are read and written to a new `output`, `input` is untouched.
 
-**Tổng kết chứng minh:** bộ đếm đúng → kích thước vùng đúng → phân phối đúng và ổn định. Thuật toán kết thúc vì ba lượt có số bước hữu hạn n, k−1 và n.
+**Proof summary:** accurate counts → exact region sizes → accurate and stable placement. The algorithm terminates because the three loops take a finite number of steps: `n`, `k−1`, and `n`.
 
-## 7. Java 17+: chương trình độc lập, ổn định và an toàn hơn với khóa âm
+## 7. Java 17+: Standalone, Stable, and Safer Program for Negative Keys
 
-Chương trình minh họa sử dụng record **Entry(int key, String tag)**. Key là trường sắp xếp; tag giúp quan sát các phần tử cùng khóa có giữ nguyên thứ tự ban đầu hay không.
+The demo program uses `record Entry(int key, String tag)`. `key` is the sort field; `tag` lets us observe whether equal-key elements retain their original order.
 
-Lưu tên tệp **CountingSortFiniteKeys.java**:
+Save as **CountingSortFiniteKeys.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -331,14 +331,14 @@ public final class CountingSortFiniteKeys {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac CountingSortFiniteKeys.java
 java CountingSortFiniteKeys
 ~~~
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ~~~text
 Input: [Entry[key=2, tag=A], Entry[key=-1, tag=B], Entry[key=2, tag=C], Entry[key=0, tag=D], Entry[key=-1, tag=E]]
@@ -350,157 +350,157 @@ Invalid key: IllegalArgumentException
 Wide domain: IllegalArgumentException
 ~~~
 
-Java record tự tạo biểu diễn chuỗi dạng Entry[key=..., tag=...], do đó các dòng trên có thể dự kiến chính xác. Việc trả mảng mới không đổi input, đồng thời output vẫn chứa **chính các bản ghi Entry đã có**, không tạo bản ghi mới; vì Entry là record bất biến, đây là một ví dụ thuận lợi để giải thích phép sắp xếp ổn định.
+A Java `record` automatically generates string representations of the form `Entry[key=..., tag=...]`, so those lines can be predicted exactly. Returning a new array leaves `input` untouched while `output` still holds **the exact existing `Entry` records** without creating new records; because `Entry` is an immutable record, this is a clean illustration of stable sorting.
 
-Điều kiện "allocatable key domain" có ý nghĩa thực tế: code chặn width > Integer.MAX_VALUE nhưng **không thể bảo đảm** máy còn đủ heap cho mọi width nhỏ hơn ngưỡng này. Nếu k quá lớn so với RAM, cấp phát có thể gây OutOfMemoryError. Đối với ứng dụng thật, có thể đặt ngưỡng miền khóa an toàn theo ngân sách bộ nhớ và chọn thuật toán khác trước khi cấp phát.
+The "allocatable key domain" condition has practical meaning: the code rejects `width > Integer.MAX_VALUE`, yet **cannot guarantee** the machine has sufficient heap for every `width` below that threshold. If `k` is too large for RAM, allocation can throw `OutOfMemoryError`. For real applications, set a safe domain threshold according to the memory budget and switch algorithms before allocating.
 
-## 8. Phân tích chi phí O(n+k) chính xác
+## 8. Exact O(n+k) Cost Analysis
 
-Gọi n = input.length và k = maxKey−minKey+1.
+Let `n = input.length` and `k = maxKey−minKey+1`.
 
-- Tạo int[k] và khởi tạo 0: Θ(k).
-- Đếm n bản ghi: Θ(n), mỗi lần truy cập bucket O(1).
-- Cộng dồn k−1 bucket: Θ(k).
-- Tạo mảng output dài n và đặt n bản ghi: Θ(n).
-- Tổng: **Θ(n+k)** thời gian.
+- Allocating `int[k]` and zero-initializing: `Θ(k)`.
+- Counting `n` records: `Θ(n)`, with `O(1)` per bucket access.
+- Prefix summing `k−1` buckets: `Θ(k)`.
+- Allocating an output array of length `n` and placing `n` records: `Θ(n)`.
+- Total: **Θ(n+k)** time.
 
-Đối với mã Java đã cho, bộ nhớ phụ gồm int[k] và Entry[n], nên **Θ(n+k)**. Chỉ tính vài biến đếm là O(1) sẽ bỏ qua mảng kết quả và bộ đếm, dẫn đến phát biểu sai về bộ nhớ.
+For the given Java code, auxiliary memory consists of `int[k]` and `Entry[n]`, hence **Θ(n+k)**. Counting only a few loop variables as `O(1)` ignores the output array and counters, resulting in an incorrect space claim.
 
-Nếu chỉ cần sắp xếp **các giá trị số nguyên** và được phép ghi đè lên mảng đầu vào, có thể đếm khóa trong int[k], rồi viết lại mỗi khóa vào input số lần bằng tần suất. Biến thể này có thời gian Θ(n+k), bộ nhớ phụ Θ(k), nhưng không cho thấy **tính ổn định của các bản ghi cùng khóa** vì không giữ một đầu ra gồm bản ghi phân biệt. Không được lấy cận bộ nhớ Θ(k) của biến thể ghi đè để mô tả chương trình ổn định phía trên.
+If only **integer values** need to be sorted and overwriting the input array is permitted, you can count keys in `int[k]` and write each key back into `input` according to its frequency. This variant takes `Θ(n+k)` time and `Θ(k)` auxiliary space, but does not exhibit **stability for equal-key records** because it does not maintain an output of distinct records. Do not cite the `Θ(k)` space bound of the overwriting variant to describe the stable program above.
 
-### 8.1. Khi nào gần tuyến tính theo n?
+### 8.1. When Is It Nearly Linear in n?
 
-Khi **k = O(n)**, ta có n+k = O(n), vì thế Counting sort chạy Θ(n) theo kích thước đầu vào trong mô hình chi phí. Tuy nhiên, khi k lớn hơn n rất nhiều, thời gian khởi tạo và quét bộ đếm có thể chiếm ưu thế.
+When **k = O(n)**, we have `n+k = O(n)`, so Counting sort runs in `Θ(n)` with respect to input size under the cost model. However, when `k` is much larger than `n`, initializing and scanning the counters can dominate.
 
-Ví dụ:
+Examples:
 
-| n | Miền khóa | k | Nhận định |
+| `n` | Key Domain | `k` | Assessment |
 | ---: | --- | ---: | --- |
-| 100.000 | [0, 99] | 100 | Rất phù hợp với bộ đếm trực tiếp |
-| 100.000 | [−500, 500] | 1.001 | Thường vẫn phù hợp |
-| 10 | [0, 1.000.000] | 1.000.001 | Tốn công và bộ nhớ cho đa số bucket không dùng |
-| 5 | [Integer.MIN_VALUE, Integer.MAX_VALUE] | 4.294.967.296 | Không thể tạo mảng đếm có số bucket này bằng int index trong Java |
+| 100,000 | `[0, 99]` | 100 | Very well suited for direct counting |
+| 100,000 | `[−500, 500]` | 1,001 | Usually still suitable |
+| 10 | `[0, 1,000,000]` | 1,000,001 | Wastes time and memory on mostly unused buckets |
+| 5 | `[Integer.MIN_VALUE, Integer.MAX_VALUE]` | 4,294,967,296 | Cannot allocate a counting array of this size with Java `int` indices |
 
-Chi phí của việc tính min/max từ đầu vào cũng cần tính. Nếu miền không được cho sẵn, có thể duyệt n phần tử để tìm min và max trong O(n), kiểm tra tràn, sau đó chạy Counting sort. Tổng vẫn O(n+k); tuy nhiên lời gọi trên hai lượt đếm và một lượt tìm miền nếu tính vào toàn quy trình cần được báo cáo đúng. Không được ngầm coi minKey/maxKey là miễn phí khi chúng phải được xác định từ dữ liệu.
+The cost of computing `min`/`max` from the input also counts. If the domain is not provided upfront, scanning `n` elements to find `min` and `max` takes `O(n)`, followed by overflow checks and Counting sort. Total remains `O(n+k)`; however, when reporting the full pipeline, include that domain-finding pass alongside the two counting/placement passes. Never treat `minKey/maxKey` as free when they must be discovered from the data.
 
-### 8.2. Vì sao không mâu thuẫn với cận Ω(n log n) của sorting?
+### 8.2. Why Does This Not Contradict the Ω(n log n) Sorting Lower Bound?
 
-Cận dưới Ω(n log n) quen thuộc áp dụng cho **thuật toán sắp xếp dựa trên so sánh** trên n khóa phân biệt trong mô hình quyết định bằng so sánh. Counting sort sử dụng **khả năng ánh xạ khóa nguyên sang một miền bucket** và đếm tần suất, nên vượt ra khỏi mô hình chỉ so sánh các khóa với nhau. Do đó Θ(n+k) không vi phạm cận dưới dành cho comparison sorting.
+The familiar `Ω(n log n)` lower bound applies to **comparison-based sorting algorithms** on `n` distinct keys in the comparison decision-tree model. Counting sort exploits the **ability to map integer keys to a bucket domain** and count frequencies, stepping outside the comparison-only model. Therefore `Θ(n+k)` does not violate the lower bound for comparison sorting.
 
-Đổi lại, Counting sort phải trả giá bằng bộ nhớ cho toàn miền khóa và chỉ dùng trực tiếp khi có khóa nguyên hữu hạn được ánh xạ hiệu quả.
+In return, Counting sort pays memory for the entire key domain and is directly applicable only when keys are finite integers that map efficiently.
 
-## 9. Tính ổn định và ứng dụng trong Radix sort
+## 9. Stability and Its Application in Radix Sort
 
-Tính ổn định có nghĩa: với hai phần tử khác nhau x,y cùng khóa, nếu x xuất hiện trước y trong input thì x vẫn đứng trước y trong output. Nó quan trọng khi mỗi phần tử có nhiều trường, chẳng hạn:
+Stability means: for two distinct elements `x, y` with the same key, if `x` appears before `y` in `input`, then `x` remains before `y` in `output`. This matters when each element has multiple fields, for example:
 
 ~~~text
-[(điểm=8, tên="An"), (điểm=5, tên="Bình"), (điểm=8, tên="Chi")]
+[(score=8, name="An"), (score=5, name="Bình"), (score=8, name="Chi")]
 ~~~
 
-Sắp xếp ổn định theo điểm cho [(5,Bình), (8,An), (8,Chi)] và giữ An trước Chi.
+Stable sorting by score produces `[(5,Bình), (8,An), (8,Chi)]` and keeps `An` before `Chi`.
 
-Trong Radix sort theo từng chữ số, nhất là LSD radix sort (từ chữ số kém quan trọng nhất đến quan trọng nhất), vòng sắp xếp theo chữ số sau **phải ổn định** để không phá thứ tự đã hình thành từ các chữ số trước. Counting sort ổn định theo chữ số 0..9 là một thành phần điển hình.
+In digit-by-digit Radix sort—especially LSD radix sort (from least significant digit to most significant digit)—subsequent digit passes **must be stable** so they do not destroy the ordering formed by earlier digits. Stable Counting sort on digits `0..9` is a classic building block.
 
-Không phải cứ dùng mảng counts là tự động ổn định. Tính ổn định đến từ **cách đặt phần tử**: prefix sum cho vùng kết quả, và đặt từ phải sang trái với phép giảm biên cuối. Nếu dùng phiên bản ghi đè các giá trị nguyên từ counts, không thể suy ra rằng nó bảo toàn thứ tự các payload khác nhau có cùng khóa.
+Merely using a `counts` array does not automatically make an algorithm stable. Stability comes from **how elements are placed**: prefix sums define output segments, and right-to-left placement decrements exclusive ends. If you use a variant that overwrites integer values directly from `counts`, you cannot conclude it preserves the order of distinct equal-key payloads.
 
-Một đặc điểm khác cần nhắc: Counting sort khi áp dụng cho các bản ghi vẫn cần dữ liệu của chúng, không thể chỉ trả một danh sách tần suất nếu hợp đồng yêu cầu bảo toàn nhãn hoặc nội dung đi kèm khóa.
+Another point to note: Counting sort applied to records still needs the records themselves; it cannot return just a frequency list if the contract requires preserving labels or payloads attached to keys.
 
-## 10. Trường hợp biên và tính an toàn dữ liệu
+## 10. Edge Cases and Data Safety
 
-| Trường hợp | Quyết định trong ví dụ Java |
+| Case | Decision in Java Example |
 | --- | --- |
-| Mảng rỗng | Hợp lệ, trả mảng mới rỗng; miền khóa vẫn phải hợp lệ |
-| Một bản ghi | Trả mảng một phần tử, giống giá trị nhưng khác tham chiếu mảng |
-| Tất cả cùng khóa | Có một bucket chứa n; giữ nguyên thứ tự bản ghi |
-| Khóa âm | Dịch chỉ số bằng minKey với phép tính long |
-| Có khóa vắng mặt | Bucket có tần suất 0, vùng đầu ra có độ dài 0 |
-| minKey > maxKey | IllegalArgumentException |
-| Khóa ngoài miền | IllegalArgumentException |
-| input null hoặc bản ghi null | NullPointerException |
-| Miền rộng hơn Integer.MAX_VALUE bucket | IllegalArgumentException |
-| Miền hợp lệ nhưng heap không đủ | Cấp phát có thể thất bại; cần quyết định ngân sách riêng |
+| Empty array | Valid, returns a new empty array; key domain must still be valid |
+| Single record | Returns a one-element array, same value but distinct array reference |
+| All keys equal | One bucket holds `n`; preserves original record order |
+| Negative keys | Shifts index by `minKey` using `long` arithmetic |
+| Absent keys | Bucket has frequency `0`, output segment has length `0` |
+| `minKey > maxKey` | `IllegalArgumentException` |
+| Key outside domain | `IllegalArgumentException` |
+| Null `input` or null record | `NullPointerException` |
+| Domain wider than `Integer.MAX_VALUE` buckets | `IllegalArgumentException` |
+| Valid domain but insufficient heap | Allocation may fail; requires separate budget decision |
 
-Các trường hợp cần đặc biệt cẩn thận:
+Cases needing special care:
 
-**Tràn số khi cộng dồn:** mảng đầu vào Java có độ dài biểu diễn bằng int. Tổng tất cả tần suất là n, nên khi n là độ dài mảng thực tế, phép cộng dồn counts[b] không vượt quá n. Tuy nhiên công thức tính **k** vẫn phải dùng long như code.
+**Overflow during prefix sum:** a Java array's length fits in `int`. The sum of all frequencies is `n`, so when `n` is an actual array length, prefix sums `counts[b]` do not exceed `n`. However, the formula for **`k`** must still use `long` as shown in the code.
 
-**Miền cung cấp rộng hơn thực tế:** Nếu minKey/maxKey là cận bao rộng mà nhiều khóa bên trong không tồn tại, thuật toán vẫn đúng nhưng dùng tài nguyên theo k đã cho. Không được thay k bằng “số khóa xuất hiện” mà vẫn giữ thiết kế mảng đếm trực tiếp.
+**Provided domain wider than actual data:** if `minKey/maxKey` are loose bounds where many intermediate keys do not occur, the algorithm remains correct but consumes resources proportional to the given `k`. Do not replace `k` with “number of distinct keys present” while keeping a direct-array design.
 
-**Đầu vào có phần tử trùng:** Counts phải ghi số lần, không chỉ đánh dấu khóa “có/không”. Nếu thay counts[b] = 1 bằng một tập boolean thì sẽ mất số lượng bản ghi.
+**Duplicate elements in input:** `counts` must record frequencies, not merely mark keys as “present/absent”. Replacing `counts[b]` with a boolean flag would lose element counts.
 
-**Đối tượng chứa dữ liệu có thể thay đổi:** Bản sao output là mảng mới nhưng vẫn tham chiếu tới cùng đối tượng nguồn nếu dùng các lớp tham chiếu có thể sửa. Ví dụ dùng record bất biến làm rõ phạm vi không sửa; trong hệ thống thật phải phân biệt shallow copy với deep copy.
+**Mutable payload objects:** the `output` copy is a new array, yet still references the same source objects when mutable reference classes are used. Using an immutable `record` clarifies non-mutation; in real systems, distinguish shallow copy from deep copy.
 
-**Null và lỗi:** Không nên âm thầm bỏ qua bản ghi null để “cứ sắp xếp tiếp” nếu hợp đồng bảo toàn số bản ghi. Việc ném ngoại lệ ở ví dụ phù hợp với quy định input hợp lệ.
+**Nulls and errors:** do not silently skip null records “just to keep sorting” when the contract preserves record count. Throwing exceptions as in the example aligns with strict input validation.
 
-## 11. So sánh với các lựa chọn khác
+## 11. Comparison with Alternatives
 
-| Thuật toán / cách làm | Ý tưởng | Thời gian điển hình hoặc bảo đảm | Khi phù hợp |
+| Algorithm / Approach | Idea | Typical Time or Guarantee | When Appropriate |
 | --- | --- | --- | --- |
-| Counting sort | Đếm khóa trong miền hữu hạn k | Θ(n+k) | Khóa nguyên, k đủ nhỏ |
-| Merge sort | Chia và trộn | Θ(n log n) | Cần cận thời gian rõ ràng, không phụ thuộc miền khóa; có thể ổn định |
-| Quick sort | Phân hoạch theo pivot | Trung bình Θ(n log n) với lựa chọn phù hợp; tệ nhất có thể Θ(n²) | Thường hiệu quả trong thực tế với cài đặt tốt |
-| Radix sort | Sắp xếp theo chữ số/vị trí khóa | Phụ thuộc số lượt d và chi phí mỗi lượt, thường O(d(n+b)) với b bucket | Khóa có biểu diễn hữu hạn theo các chữ số |
-| HashMap tần suất | Chỉ lưu khóa thực xuất hiện | O(n) kỳ vọng để đếm; **không** tạo ngay thứ tự tăng | Cần đếm mà miền khóa quá thưa |
+| Counting sort | Count keys in finite domain `k` | `Θ(n+k)` | Integer keys, sufficiently small `k` |
+| Merge sort | Divide and merge | `Θ(n log n)` | Need clear time bound independent of key domain; can be stable |
+| Quick sort | Partition around pivot | Average `Θ(n log n)` with good pivot choice; worst can be `Θ(n²)` | Often fast in practice with good implementation |
+| Radix sort | Sort by key digits/positions | Depends on pass count `d` and per-pass cost, often `O(d(n+b))` with `b` buckets | Keys with finite digit representation |
+| Frequency `HashMap` | Store only keys that actually occur | Expected `O(n)` to count; **does not** directly yield sorted order | Need counts when key domain is very sparse |
 
-Nếu n nhỏ nhưng k cực lớn, sắp xếp so sánh thường phù hợp hơn. Nếu chỉ cần tìm tần suất của mỗi khóa, dùng HashMap có thể tiết kiệm bộ nhớ so với một mảng k bucket, nhưng bản thân HashMap không bảo đảm thứ tự tăng của khóa; muốn xuất ra theo thứ tự cần có thêm bước khác.
+If `n` is small yet `k` is huge, comparison sorting is usually better. If only key frequencies are needed, a `HashMap` saves memory over a `k`-bucket array, but `HashMap` itself does not guarantee ascending key order; emitting in sorted order requires an extra sorting step.
 
-Nếu miền khóa đã nhỏ và cố định (ví dụ các điểm 0..100), Counting sort tránh những phép so sánh phức tạp và rất dễ dự đoán. Tuy nhiên, hiệu năng thực nghiệm vẫn phụ thuộc JVM, chi phí cấp phát mảng và bộ nhớ đệm; không thể kết luận “Counting sort luôn nhanh hơn Merge sort” chỉ từ ký hiệu tiệm cận.
+If the key domain is already small and fixed (e.g., scores `0..100`), Counting sort avoids complex comparisons and is very predictable. Still, empirical performance depends on the JVM, array allocation cost, and CPU caches; one cannot conclude “Counting sort is always faster than Merge sort” from asymptotic notation alone.
 
-## 12. Kiểm thử đúng tính chất, không chỉ đúng số
+## 12. Property-Based Testing, Not Just Value Checking
 
-Ví dụ đầu ra có thể trông tăng dần nhưng vẫn sai vì mất bản ghi hoặc đảo thứ tự các phần tử cùng khóa. Do đó, cần kiểm thử **ba tính chất**: có thứ tự, bảo toàn bản ghi, và ổn định.
+For instance, an output can look ascending yet still be wrong by dropping records or reversing equal-key elements. Therefore, test **three properties**: sorted order, record preservation, and stability.
 
-| Input | Miền khóa | Kết quả cần xác nhận |
+| Input | Key Domain | Result to Verify |
 | --- | --- | --- |
-| [] | [0,0] | [] |
-| [(2,A)] | [2,2] | [(2,A)] |
-| [(2,A),(-1,B),(2,C),(0,D),(-1,E)] | [−1,2] | [(-1,B),(-1,E),(0,D),(2,A),(2,C)] |
-| [(5,A),(5,B),(5,C)] | [5,5] | A trước B trước C |
-| [(-2,A),(0,B),(-1,C)] | [−2,0] | [(-2,A),(-1,C),(0,B)] |
-| [(3,X)] | [0,2] | IllegalArgumentException |
-| Không có mảng (null) | [0,0] | NullPointerException |
-| [(Integer.MIN_VALUE,X),(Integer.MIN_VALUE+1,Y)] | [MIN,MIN+1] | Hai phần tử đúng thứ tự |
-| [] | [Integer.MIN_VALUE,Integer.MAX_VALUE] | IllegalArgumentException vì k quá rộng |
+| `[]` | `[0,0]` | `[]` |
+| `[(2,A)]` | `[2,2]` | `[(2,A)]` |
+| `[(2,A),(-1,B),(2,C),(0,D),(-1,E)]` | `[−1,2]` | `[(-1,B),(-1,E),(0,D),(2,A),(2,C)]` |
+| `[(5,A),(5,B),(5,C)]` | `[5,5]` | `A` before `B` before `C` |
+| `[(-2,A),(0,B),(-1,C)]` | `[−2,0]` | `[(-2,A),(-1,C),(0,B)]` |
+| `[(3,X)]` | `[0,2]` | `IllegalArgumentException` |
+| Missing array (`null`) | `[0,0]` | `NullPointerException` |
+| `[(Integer.MIN_VALUE,X),(Integer.MIN_VALUE+1,Y)]` | `[MIN,MIN+1]` | Two elements in proper order |
+| `[]` | `[Integer.MIN_VALUE,Integer.MAX_VALUE]` | `IllegalArgumentException` because `k` is too wide |
 
-Để kiểm thử tự động:
+For automated testing:
 
-1. Sinh các bản ghi có khóa ngẫu nhiên từ một miền nhỏ, gắn tag hoặc số thứ tự tăng theo vị trí gốc.
-2. Chạy Counting sort và một lời giải tham chiếu **ổn định** (ví dụ thư viện sắp xếp đối tượng với Comparator theo key) trên dữ liệu tương đương.
-3. So sánh từng bản ghi theo cả key và tag, không chỉ so sánh dãy key.
-4. Đối chiếu rằng mỗi tham chiếu trong input xuất hiện đúng số lần trong output và input không đổi.
-5. Lặp với mảng rỗng, một phần tử, tất cả cùng khóa, nhiều khóa vắng mặt, khóa âm, giới hạn int và miền không hợp lệ.
+1. Generate records with random keys from a small domain, attaching tags or sequential indices from original positions.
+2. Run Counting sort and a **stable** reference solution (e.g., library object sort with a `Comparator` on `key`) on equivalent data.
+3. Compare every record by both `key` and `tag`, not just the sequence of keys.
+4. Verify that every reference in `input` appears the exact same number of times in `output` and that `input` is unchanged.
+5. Repeat with empty arrays, single elements, all equal keys, many missing keys, negative keys, `int` bounds, and invalid domains.
 
-**Kiểm thử thuộc tính:** với mọi i>0, output[i−1].key ≤ output[i].key; với mọi cặp xuất hiện cùng khóa, thứ tự tương đối phải giữ; length(output) = length(input); có thể dùng bảng đếm theo tag để kiểm tra không mất dữ liệu.
+**Property checks:** for all `i>0`, `output[i−1].key ≤ output[i].key`; for all pairs with equal keys, relative order must hold; `length(output) = length(input)`; a frequency map by `tag` can verify no data is lost.
 
-Thư viện Java dùng Arrays.sort(Object[], Comparator) là sắp xếp ổn định theo tài liệu Java SE; khi dùng làm oracle, Comparator phải chỉ so sánh key, để thứ tự tag trong các nhóm cùng khóa được bảo toàn. Không nên dùng Arrays.sort(int[]) để làm bằng chứng cho tính ổn định của các bản ghi, vì các giá trị int trùng nhau không mang nhãn để quan sát thứ tự tương đối.
+Java's `Arrays.sort(Object[], Comparator)` is documented as stable per Java SE specifications; when using it as an oracle, the `Comparator` must compare only `key` so that `tag` order within equal-key groups is preserved. Do not use `Arrays.sort(int[])` as evidence for record stability, because duplicate `int` values carry no labels to observe relative order.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Tuyên bố O(n) vô điều kiện.** Counting sort có chi phí Θ(n+k), và k có thể cực lớn dù n nhỏ.
-2. **Giả định khóa bắt đầu từ 0.** Khóa âm gây chỉ số âm; phải ánh xạ bằng key−minKey.
-3. **Tính k bằng int rồi ép sang long.** Phép trừ có thể tràn trước khi chuyển; ép các toán hạng sang long trước.
-4. **Quên +1 ở k.** Miền đóng [minKey,maxKey] có maxKey−minKey+1 giá trị.
-5. **Dùng counts như danh sách tần suất sau khi đã cộng dồn.** Prefix sums có nghĩa khác và sẽ tiếp tục biến đổi khi đặt phần tử.
-6. **Quên giảm counts[b] trước khi gán output.** Khi counts[b] là exclusive end, chỉ số hợp lệ cuối cùng là counts[b]−1.
-7. **Duyệt đầu vào từ trái sang phải với con trỏ cuối của bucket.** Có thể đảo thứ tự các bản ghi cùng khóa, phá tính ổn định.
-8. **Chỉ lưu số lần xuất hiện mà bỏ mất bản ghi.** Với dữ liệu có payload, đầu ra phải chứa đúng từng bản ghi, không chỉ các khóa.
-9. **Bỏ qua phần tử null hoặc khóa ngoài miền.** Làm thay đổi ý nghĩa kết quả mà không có quy định trong hợp đồng.
-10. **Không tính mảng output vào bộ nhớ phụ.** Phiên bản ổn định trong ví dụ dùng Θ(n+k), không phải Θ(k).
-11. **Cấp phát mảng theo miền int cực rộng.** Miền hữu hạn về mặt toán học chưa đủ; phải thực tế cấp phát được.
-12. **Nhầm với sắp xếp so sánh.** Cận Ω(n log n) của mô hình so sánh không áp dụng nguyên xi cho counting sort với khóa nguyên hữu hạn.
-13. **Đo thời gian chỉ trên một bộ dữ liệu.** Hãy kiểm tra tính đúng trước, rồi đo với nhiều n, k và phân phối khóa khác nhau.
+1. **Claiming `O(n)` unconditionally.** Counting sort costs `Θ(n+k)`, and `k` can be huge even when `n` is small.
+2. **Assuming keys start at `0`.** Negative keys cause negative indices; shift by `key−minKey`.
+3. **Computing `k` in `int` then casting to `long`.** Subtraction can overflow before the cast; cast operands to `long` first.
+4. **Forgetting `+1` in `k`.** The closed interval `[minKey,maxKey]` has `maxKey−minKey+1` values.
+5. **Using `counts` as a frequency list after prefix summing.** Prefix sums have a different meaning and mutate further during placement.
+6. **Forgetting to decrement `counts[b]` before writing to `output`.** When `counts[b]` is an exclusive end, the last valid slot is `counts[b]−1`.
+7. **Scanning input left to right with end-of-bucket pointers.** This reverses equal-key records, breaking stability.
+8. **Storing only counts and discarding records.** For data with payloads, output must contain the exact records, not merely keys.
+9. **Ignoring null elements or out-of-domain keys.** This alters output semantics outside the contract.
+10. **Omitting the output array from auxiliary space.** The stable example uses `Θ(n+k)`, not `Θ(k)`.
+11. **Allocating arrays for ultra-wide `int` domains.** Being mathematically finite is not enough; the array must actually be allocatable.
+12. **Confusing with comparison sorting.** The `Ω(n log n)` comparison-model bound does not apply directly to counting sort on finite integer keys.
+13. **Benchmarking on a single dataset.** Verify correctness first, then measure across varying `n`, `k`, and key distributions.
 
-## 14. Checklist quyết định sử dụng Counting sort
+## 14. Decision Checklist for Using Counting Sort
 
-- [ ] Dữ liệu có một khóa nguyên hoặc mã hóa thành khóa nguyên rõ ràng?
-- [ ] Miền [minKey,maxKey] được xác định đúng, kể cả số âm, và k được tính an toàn?
-- [ ] Có đủ RAM cho k bộ đếm và n vị trí đầu ra?
-- [ ] Cần giữ payload và tính ổn định của các bản ghi cùng khóa?
-- [ ] Nếu yêu cầu ổn định, đã dùng prefix sum và duyệt ngược từ phải sang trái?
-- [ ] Mảng rỗng, một phần tử, khóa ngoài miền, null và miền quá rộng đã có chính sách?
-- [ ] Có kiểm thử thứ tự, bảo toàn phần tử, thứ tự tương đối và đầu vào không đổi?
-- [ ] Đã báo cáo đúng Θ(n+k) thời gian và Θ(n+k) bộ nhớ phụ cho phiên bản ổn định?
-- [ ] Nếu phát hiện miền khóa quá thưa, có kế hoạch dùng thuật toán khác?
-- [ ] Nếu Counting sort nằm trong Radix sort, từng lượt đã bảo đảm ổn định?
+- [ ] Does the data have an integer key or a clear integer encoding?
+- [ ] Is the domain `[minKey,maxKey]` properly determined, including negatives, with `k` computed safely?
+- [ ] Is there enough RAM for `k` counters and `n` output slots?
+- [ ] Do payloads and stability for equal-key records need to be preserved?
+- [ ] If stability is required, are prefix sums and right-to-left placement used?
+- [ ] Are policies defined for empty arrays, single elements, out-of-domain keys, nulls, and overly wide domains?
+- [ ] Are there tests for sorted order, element preservation, relative order, and input immutability?
+- [ ] Are `Θ(n+k)` time and `Θ(n+k)` auxiliary space accurately reported for the stable version?
+- [ ] If a sparse key domain is detected, is there a plan to switch to another algorithm?
+- [ ] If Counting sort is used inside Radix sort, is every pass guaranteed stable?
 
-**Ý chính:** Counting sort hiệu quả nhờ khai thác **miền khóa nguyên hữu hạn và đủ nhỏ**. Tần suất cho biết *có bao nhiêu phần tử mỗi khóa*; tổng tích lũy cho biết *vùng đầu ra của mỗi khóa*; đặt từ phải sang trái bảo đảm *ổn định*. Chỉ khi nêu rõ miền k, bộ nhớ cần dùng và cách bảo toàn bản ghi, lời khẳng định Θ(n+k) mới phản ánh đúng thuật toán.
+**Key takeaway:** Counting sort achieves efficiency by exploiting a **finite and sufficiently small integer key domain**. Frequencies tell *how many elements have each key*; prefix sums tell *each key's output region*; right-to-left placement guarantees *stability*. Only when `k`, memory usage, and record preservation are explicitly stated does the `Θ(n+k)` claim accurately describe the algorithm.

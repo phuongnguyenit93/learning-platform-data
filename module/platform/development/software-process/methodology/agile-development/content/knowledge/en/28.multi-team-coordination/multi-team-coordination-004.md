@@ -1,905 +1,905 @@
-# Nhận diện và giảm phụ thuộc giữa các nhóm
+# Identifying and Reducing Cross-Team Dependencies
 
-## 1. Khi nhiều nhóm cùng tạo giá trị, phụ thuộc trở thành một phần của luồng công việc
+## 1. When Multiple Teams Create Value Together, Dependencies Become Part of the Workflow
 
-Trong một dự án nhỏ, vài Developers có thể cùng thay đổi giao diện, API, dữ liệu và kiểm thử để tạo ra một Increment có thể sử dụng. Khi sản phẩm mở rộng, tổ chức có thể có nhóm phụ trách trải nghiệm web, đăng ký khóa học, định danh, thông báo, nền tảng triển khai và các dịch vụ dùng chung.
+In a small project, a handful of Developers can jointly change UI, APIs, data, and tests to produce a usable Increment. As a product scales, an organization may have separate teams for web experience, course enrollment, identity, notifications, deployment platforms, and shared services.
 
-Giả sử mục tiêu là **học viên tự đăng ký một khóa học miễn phí còn chỗ và nhận xác nhận chính xác**. Một luồng tưởng chừng đơn giản có thể cần:
+Suppose the goal is **learners self-enrolling in a free course with open seats and receiving accurate confirmation**. A seemingly simple flow may require:
 
-- Nhóm web hiển thị trạng thái khóa và xác nhận đăng ký.
-- Nhóm đăng ký bảo vệ quy tắc không trùng, không vượt sức chứa.
-- Nhóm định danh bảo đảm học viên được xác thực và chỉ truy cập dữ liệu của mình.
-- Nhóm nền tảng cung cấp môi trường tích hợp, pipeline và khả năng quan sát.
-- Nhóm thông báo gửi xác nhận khi phù hợp với phạm vi sản phẩm.
+- The web team displaying course status and enrollment confirmation.
+- The enrollment team enforcing no-duplicate and capacity rules.
+- The identity team ensuring learners are authenticated and access only their own data.
+- The platform team providing integration environments, pipelines, and observability.
+- The notification team sending confirmations when within product scope.
 
-Nếu nhóm web không thể kiểm tra luồng trước khi có API; nhóm đăng ký chờ hợp đồng định danh; tất cả chờ một môi trường tích hợp duy nhất, **mỗi nhóm có thể đang bận và hoàn thành task riêng nhưng người học vẫn chưa nhận được giá trị**.
+If the web team cannot test the flow before the API exists, the enrollment team waits on the identity contract, and everyone waits on one shared integration environment, **each team may stay busy finishing its own tasks while learners still receive zero value**.
 
-**Phụ thuộc giữa các nhóm (cross-team dependency)** là tình huống mà khả năng tiến tới một kết quả của nhóm này bị ràng buộc bởi **công việc, quyết định, tài nguyên, thông tin, giao diện hoặc thời điểm** thuộc trách nhiệm hoặc ảnh hưởng của nhóm khác.
+A **cross-team dependency** is a situation where one team’s ability to progress toward an outcome is constrained by **work, decisions, resources, information, interfaces, or timing** owned or influenced by another team.
 
-Trong module **AGILE_DEVELOPMENT**, mục tiêu không phải loại bỏ mọi quan hệ giữa con người. Hợp tác là thiết yếu. Mục tiêu là **giảm thời gian chờ và chi phí phối hợp không cần thiết**, làm rõ các phụ thuộc còn lại và tạo điều kiện giao phần mềm tăng dần, nhận phản hồi sớm, duy trì chất lượng.
+In the **AGILE_DEVELOPMENT** module, the aim is not eliminating every human relationship. Collaboration is essential. The aim is **reducing needless wait times and coordination overhead**, making remaining dependencies explicit, and enabling incremental delivery, early feedback, and sustained quality.
 
-> **Nguyên tắc:** Tối ưu mức sử dụng của từng nhóm không đồng nghĩa tối ưu tốc độ và chất lượng giao giá trị **xuyên qua nhiều nhóm**.
+> **Principle:** Optimizing individual team utilization does not mean optimizing the speed and quality of value delivery **across multiple teams**.
 
-### 1.1. Một luồng giá trị đi qua nhiều ranh giới
+### 1.1. A Value Stream Crossing Multiple Boundaries
 
 ~~~mermaid
 flowchart LR
-    A["Nhu cầu học viên"] --> B["Làm rõ hành vi đăng ký"]
-    B --> C["Web + API + dữ liệu + quyền"]
-    C --> D["Tích hợp và kiểm chứng"]
-    D --> E["Increment dùng được"]
-    E --> F["Phát hành và quan sát"]
-    F --> G["Phản hồi để cải tiến"]
+    A["Learner need"] --> B["Clarify enrollment behavior"]
+    B --> C["Web + API + data + permissions"]
+    C --> D["Integration and verification"]
+    D --> E["Usable Increment"]
+    E --> F["Release and observe"]
+    F --> G["Feedback for improvement"]
 ~~~
 
-Các hộp là **hoạt động tạo giá trị**, không bắt buộc tương ứng từng phòng ban. Khi một luồng đi qua quá nhiều cổng bàn giao, việc chờ phê duyệt, đổi ngữ cảnh, làm lại và tìm người phụ trách có thể lớn hơn thời gian thực sự tạo mã.
+Boxes represent **value-creating activities**, not necessarily departments. When a flow passes through too many handoff gates, waiting for approvals, context switching, rework, and chasing owners can exceed actual coding time.
 
-### 1.2. Kết quả học tập
+### 1.2. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện **loại, hướng, thời điểm và hậu quả** của phụ thuộc giữa các nhóm.
-2. Mô tả phụ thuộc bằng sơ đồ, bảng hoặc một bản ghi có **owner, điều kiện hoàn tất, hạn cần biết và mức rủi ro**.
-3. Phân biệt cách **loại bỏ/giảm phụ thuộc ở cấu trúc công việc** với cách **điều phối phụ thuộc không thể tránh**.
-4. Áp dụng giao diện hợp đồng, lát cắt dọc, kiểm thử tích hợp, chính sách luồng và đồng bộ mục tiêu để giảm chờ.
-5. Đo tác động lên **cycle time, work item age, WIP, thời gian blocked, chất lượng và outcome**.
-6. Nhận biết phản mẫu như họp đồng bộ nhiều nhưng không có quyết định, “Done cục bộ” nhưng chưa có Increment, hoặc chuyển hàng đợi sang nhóm khác.
+1. Identify the **type, direction, timing, and consequences** of cross-team dependencies.
+2. Describe dependencies via diagrams, tables, or records containing **owner, exit criteria, needed-by date, and risk level**.
+3. Distinguish **eliminating/reducing dependencies structurally** from **coordinating unavoidable dependencies**.
+4. Apply interface contracts, vertical slicing, integration testing, flow policies, and goal alignment to reduce waits.
+5. Measure impacts on **cycle time, work item age, WIP, blocked time, quality, and outcomes**.
+6. Spot anti-patterns such as frequent sync meetings without decisions, “local Done” without an Increment, or shifting queues onto another team.
 
-## 2. Phân biệt phụ thuộc, hợp tác, ràng buộc và điểm nghẽn
+## 2. Distinguishing Dependencies, Collaboration, Constraints, and Bottlenecks
 
-### 2.1. Không phải mọi tương tác đều là phụ thuộc gây cản trở
+### 2.1. Not Every Interaction Is an Impeding Dependency
 
-Một Developer hỏi chuyên gia bảo mật để hiểu chính sách truy cập là **hợp tác**. Nó trở thành **phụ thuộc có thể gây chờ** nếu công việc không thể hoàn tất khi chưa có kết quả đánh giá, người có quyền ra quyết định không sẵn sàng và không có cơ chế làm rõ sớm.
+A Developer asking a security specialist about access policy is **collaboration**. It becomes a **wait-inducing dependency** when work cannot finish without review output, the decision-maker is unavailable, and no early clarification mechanism exists.
 
-| Khái niệm | Câu hỏi phân biệt | Ví dụ |
+| Concept | Distinguishing Question | Example |
 | --- | --- | --- |
-| **Hợp tác** | Nhiều bên cùng đóng góp để tạo giá trị? | Backend và frontend cùng thảo luận response schema. |
-| **Phụ thuộc** | Kết quả của một bên có phải chờ đầu ra/điều kiện từ bên khác? | Web chưa thể test luồng thật vì API contract chưa được thống nhất. |
-| **Ràng buộc** | Giới hạn bắt buộc nào chi phối giải pháp? | Yêu cầu bảo mật cần xác minh quyền trước khi phát hành. |
-| **Điểm nghẽn** | Nơi nào năng lực hoặc chính sách khiến luồng tích tụ hàng đợi? | Một reviewer duy nhất phê duyệt mọi thay đổi DB. |
-| **Blocker** | Điều gì đang thực tế ngăn item tiếp tục ở thời điểm này? | Môi trường tích hợp không truy cập được. |
-| **Rủi ro phụ thuộc** | Điều gì có thể ngăn item ở tương lai dù chưa bị chặn? | Đối tác dự kiến đổi API vào tuần tới. |
+| **Collaboration** | Are multiple parties co-contributing to create value? | Backend and frontend jointly discuss response schemas. |
+| **Dependency** | Must one party’s result wait for an output/condition from another? | Web cannot test the real flow because the API contract is unaligned. |
+| **Constraint** | What mandatory limit governs the solution? | Security requires permission verification before release. |
+| **Bottleneck** | Where does capacity or policy cause queues to pile up? | One single reviewer approves all DB changes. |
+| **Blocker** | What is actively preventing an item from moving right now? | Integration environment is unreachable. |
+| **Dependency risk** | What could block an item in the future even if not blocked yet? | Partner plans an API change next week. |
 
-Phụ thuộc có thể **hợp lý hoặc bắt buộc**: ví dụ hệ thống thu học phí phải dùng dịch vụ kiểm soát giao dịch theo quy định. Điều cần giảm là **chờ đợi, bất định và thay đổi phải làm lại**, không phải bỏ kiểm soát an toàn để được gọi là “tự chủ”.
+Dependencies can be **reasonable or mandatory**: for example, a tuition-collection system must use regulated payment-control services. What needs shrinking is **waiting, uncertainty, and rework**, not bypassing safety checks in the name of “autonomy.”
 
-### 2.2. Phụ thuộc có thể tồn tại ở nhiều cấp độ
+### 2.2. Dependencies Exist at Multiple Levels
 
-- **Một task:** web cần trường thông tin từ API.
-- **Một Product Backlog Item (PBI):** tính năng đăng ký cần quyền định danh.
-- **Một Increment:** các phần từ nhiều nhóm phải tích hợp và đạt Definition of Done.
-- **Một mục tiêu sản phẩm:** nhiều năng lực tổ chức cần phối hợp để người dùng thực sự tự đăng ký.
-- **Vận hành lâu dài:** nhóm xử lý sự cố cần thông tin và quyền từ nhóm quản lý nền tảng.
+- **A task:** web needs a field from an API.
+- **A Product Backlog Item (PBI):** enrollment feature needs identity permissions.
+- **An Increment:** pieces from multiple teams must integrate and meet the Definition of Done.
+- **A product goal:** multiple organizational capabilities must align for users to truly self-enroll.
+- **Long-term operations:** incident responders need info and permissions from the platform team.
 
-Khi ghi phụ thuộc, phải nói rõ **đối tượng bị ảnh hưởng**. “Phụ thuộc nhóm nền tảng” quá mơ hồ; “PBI đăng ký không thể hoàn tất kiểm thử đồng thời vì thiếu database test được phân quyền” cụ thể hơn.
+When logging a dependency, specify **what is affected**. “Depends on platform team” is too vague; “Enrollment PBI cannot complete concurrency testing due to missing permissioned test database” is actionable.
 
-### 2.3. Phụ thuộc không tự biến mất khi tạo ticket
+### 2.3. Dependencies Do Not Vanish When You File a Ticket
 
-Một thẻ “chờ team X” không bảo đảm đầu ra sẽ tới đúng thời điểm. Quản lý phụ thuộc cần tối thiểu:
+A card saying “waiting on Team X” does not guarantee output arrives on time. Dependency management requires at minimum:
 
-- Bên **cần** một đầu ra/điều kiện.
-- Bên **có thể cung cấp hoặc ra quyết định**.
-- Đầu ra/điều kiện đủ rõ để **kiểm chứng**.
-- Thời điểm cần theo mục tiêu, dự báo có mức bất định.
-- Rủi ro nếu chậm và phương án thay thế nếu có.
-- Cơ chế **liên lạc, escalation và xác nhận hoàn tất**.
+- The party **needing** an output/condition.
+- The party **able to provide or decide**.
+- An output/condition clear enough to **verify**.
+- Needed-by timing tied to goals, with uncertainty-aware forecasting.
+- Risk if delayed and fallback options if available.
+- Mechanisms for **communication, escalation, and completion confirmation**.
 
-## 3. Phân loại phụ thuộc để chọn đối sách đúng
+## 3. Classifying Dependencies to Pick the Right Countermeasure
 
-### 3.1. Các nhóm phụ thuộc thường gặp
+### 3.1. Common Dependency Categories
 
-| Loại phụ thuộc | Ví dụ trong nền tảng học trực tuyến | Hướng xử lý thường phù hợp |
+| Dependency Type | Example in Online Learning Platform | Typically Appropriate Approach |
 | --- | --- | --- |
-| **Nghiệp vụ / quyết định** | Chưa thống nhất có giữ chỗ khi học viên bắt đầu thao tác không. | Đưa Product Owner/người có thẩm quyền vào refinement sớm, dùng ví dụ cụ thể. |
-| **Thứ tự công việc (precedence)** | Mã dùng một hợp đồng mới chỉ có thể bật sau khi backend tương thích. | Chia thay đổi theo thứ tự an toàn, giữ tương thích chuyển tiếp. |
-| **Kỹ thuật / API** | Frontend và backend chưa nhất trí về mã trạng thái. | Consumer/provider contract, schema review, contract tests. |
-| **Dữ liệu / migration** | Hai nhóm cùng thay bảng enrollment hoặc event schema. | Owner rõ, migration từng bước, kiểm chứng các phiên bản cùng tồn tại. |
-| **Hạ tầng / môi trường** | Nhiều nhóm tranh một môi trường staging hoặc tài khoản cloud. | Tự phục vụ có giới hạn, môi trường cách ly, chính sách cấp tài nguyên. |
-| **Chuyên môn / quyền duyệt** | Chỉ một người đủ quyền review thay đổi bảo mật nhạy cảm. | Mở rộng năng lực và người dự phòng khi hợp lệ; review sớm theo rủi ro. |
-| **Lịch triển khai / phát hành** | Web và API buộc phải cập nhật đồng thời. | Giảm coupling bằng hợp đồng tương thích, flag/rollout có kế hoạch. |
-| **Nhà cung cấp / đối tác** | Dịch vụ xác thực ngoài thay đổi phiên bản token. | Đầu mối hợp đồng, môi trường thử, fallback, thời gian dự phòng. |
-| **Vận hành / hỗ trợ** | Chưa có runbook, monitoring hoặc người trực để rollout. | Cùng thiết kế readiness từ đầu, không giao hồ sơ vào ngày cuối. |
-| **Tổ chức / ưu tiên** | Một nền tảng dùng chung nhận yêu cầu từ sáu nhóm. | Minh bạch công suất, chính sách ưu tiên chung và đầu tư vào khả năng tự phục vụ. |
+| **Business / decision** | Unaligned on whether seats are held once a learner starts | Bring Product Owner/authority into early refinement using concrete examples. |
+| **Work order (precedence)** | Code using a new contract can only activate after backend compatibility | Split changes into safe sequence, maintain transition compatibility. |
+| **Technical / API** | Frontend and backend disagree on status codes | Consumer/provider contracts, schema reviews, contract tests. |
+| **Data / migration** | Two teams modify enrollment table or event schemas together | Clear owner, phased migrations, verify coexisting versions. |
+| **Infra / environment** | Multiple teams contend for one staging environment or cloud account | Bounded self-service, isolated environments, resource-provisioning policy. |
+| **Expertise / approval** | Only one person is authorized to review sensitive security edits | Expand capable backups where valid; risk-based early reviews. |
+| **Deployment / release schedule** | Web and API forced to update simultaneously | Reduce coupling via compatible contracts, flags/planned rollouts. |
+| **Vendor / partner** | External auth provider changes token version | Contract liaison, sandbox environment, fallbacks, buffer time. |
+| **Operations / support** | Missing runbooks, monitoring, or on-call for rollout | Co-design readiness from the start; never hand docs over on the final day. |
+| **Organizational / priority** | One shared platform receives requests from six teams | Transparent capacity, shared priority policies, and self-service investment. |
 
-**Chọn nhầm đối sách** dễ làm tăng chi phí. Ví dụ, nếu nút thắt là một môi trường tích hợp không ổn định, tăng số buổi lập kế hoạch liên nhóm có thể không giúp nhiều. Nếu phụ thuộc do hợp đồng API không rõ, tăng số máy CI cũng không giải quyết nguyên nhân.
+**Picking the wrong countermeasure** raises costs. For example, if the bottleneck is an unstable integration environment, adding more cross-team planning sessions will not help much. If a dependency stems from an unclear API contract, adding CI runners will not fix the root cause.
 
-### 3.2. Phụ thuộc bên trong nhóm và giữa nhóm
+### 3.2. Intra-Team vs. Cross-Team Dependencies
 
-| Khía cạnh | Phụ thuộc trong cùng nhóm liên chức năng | Phụ thuộc giữa nhiều nhóm |
+| Aspect | Dependency Within One Cross-Functional Team | Dependency Across Multiple Teams |
 | --- | --- | --- |
-| **Trao đổi** | Có thể phối hợp trực tiếp thường xuyên. | Cần tìm đúng người, bối cảnh và kênh liên lạc. |
-| **Ưu tiên** | Thường có mục tiêu gần chung. | Có thể có Product Goal hoặc trách nhiệm dịch vụ khác nhau. |
-| **Quyền quyết** | Thường dễ làm rõ trong nhóm. | Có thể chịu chính sách, hợp đồng hoặc quyền liên tổ chức. |
-| **Phản hồi** | Thường ngắn hơn khi cùng codebase/test. | Dễ chậm vì hàng đợi review và lịch phát hành khác nhau. |
-| **Cách giảm** | Pairing, chia lát cắt, quản lý WIP. | Hợp đồng rõ, chuẩn giao tiếp, giảm coupling, self-service, liên kết mục tiêu. |
+| **Communication** | Frequent direct coordination possible. | Must locate right people, context, and channels. |
+| **Priorities** | Usually aligned under near-term goal. | May have different Product Goals or service duties. |
+| **Decision rights** | Usually easy to clarify inside team. | May be bound by cross-org policies, contracts, or authority. |
+| **Feedback** | Usually shorter within shared codebase/tests. | Easily delayed by separate review queues and release cycles. |
+| **Reduction means** | Pairing, slicing, managing WIP. | Clear contracts, interface standards, decoupling, self-service, aligned goals. |
 
-Không phải nhóm đa chức năng nào cũng tránh được phụ thuộc. Nhưng thiết kế nhóm sao cho **phần lớn những thay đổi giá trị thông thường có thể hoàn tất trong nhóm** thường giảm nhu cầu chuyển giao không cần thiết.
+No cross-functional team avoids all dependencies. Yet designing teams so **most routine value changes complete within one team** typically cuts needless handoffs.
 
-### 3.3. Phụ thuộc “cứng”, “mềm” và cách kiểm chứng
+### 3.3. “Hard”, “Soft”, and Process-Induced Dependencies
 
-Có thể phân nhóm phục vụ thảo luận (không phải phân loại chuẩn chính thức):
+Useful categories for discussion (not a formal standard taxonomy):
 
-- **Cứng:** không thể tiếp tục hoặc bàn giao hợp lệ khi chưa đạt điều kiện khác, như schema phải hỗ trợ dữ liệu trước khi bật hành vi ghi mới.
-- **Mềm:** có thể tiến hành một phần với giả định/cơ chế tạm an toàn, như frontend dùng contract mock đã thống nhất trong lúc backend triển khai.
-- **Tự tạo bởi quy trình:** ví dụ tất cả PR nhỏ phải chờ một cuộc họp cố định hằng tuần dù quy tắc có thể được kiểm chứng tự động.
+- **Hard:** cannot validly proceed or hand off until another condition holds, such as schema supporting data before enabling new writes.
+- **Soft:** can partially proceed using safe interim assumptions/mechanisms, such as frontend building against an agreed contract mock while backend implements.
+- **Process-created:** e.g., every small PR waits for a fixed weekly meeting even though rules can be checked automatically.
 
-**Mock giúp bắt đầu sớm**, nhưng không biến hợp đồng giả thành tích hợp thật. Phải có contract/integration tests trên các thành phần thật trước khi coi Increment đáp ứng chuẩn chất lượng cần thiết.
+**Mocks enable earlier starts**, yet do not turn fake contracts into real integration. Contract/integration tests against real components must run before considering an Increment compliant with quality standards.
 
-## 4. Nhận diện phụ thuộc từ một lát cắt giá trị, không chỉ sơ đồ tổ chức
+## 4. Identifying Dependencies from a Value Slice, Not Just Org Charts
 
-### 4.1. Bắt đầu bằng kết quả người dùng
+### 4.1. Start with User Outcomes
 
-Nếu xuất phát từ danh sách đội “frontend”, “backend”, “DBA”, “platform”, người lập kế hoạch dễ chia backlog theo phòng ban. Thay vào đó, bắt đầu với:
+Starting from a list of teams—“frontend,” “backend,” “DBA,” “platform”—tempts planners to split backlogs by department. Instead, start with:
 
-> **Hành trình:** học viên đã đăng nhập thấy khóa còn chỗ, gửi đăng ký một lần và nhận trạng thái chính xác, không tạo bản ghi trùng hoặc vượt sức chứa.
+> **Journey:** a logged-in learner sees an open course seat, submits an enrollment once, and receives an accurate status without duplicate records or overbooking capacity.
 
-Sau đó hỏi:
+Then ask:
 
-1. Để người dùng nhận kết quả, **hành vi nào** phải có?
-2. Những thành phần nào cùng tham gia **một đường thực thi**?
-3. Ai sở hữu quyết định/hợp đồng/dữ liệu quan trọng?
-4. Điều gì nhóm đang làm **không thể tự kiểm chứng**?
-5. Nếu phần bên ngoài chậm, nhóm còn tạo lát cắt giá trị nhỏ hơn nào an toàn không?
-6. Có những phụ thuộc đã tồn tại nhưng **chưa được ai ghi lại** không?
+1. For users to receive this outcome, **what behaviors** must exist?
+2. Which components participate in **one execution path**?
+3. Who owns key decisions/contracts/data?
+4. What is the team doing that **it cannot verify on its own**?
+5. If an external part slips, is there a **smaller safe value slice** the team can deliver?
+6. Are there existing dependencies **nobody has written down yet**?
 
-### 4.2. Dependency mapping theo giá trị
+### 4.2. Value-Driven Dependency Mapping
 
 ~~~mermaid
 flowchart TD
-    Goal["Outcome: học viên tự đăng ký đáng tin cậy"]
-    Goal --> Web["Luồng Web"]
-    Goal --> Enroll["Đăng ký và kiểm soát sức chứa"]
-    Goal --> Auth["Xác thực và phân quyền"]
-    Goal --> Quality["Tích hợp và kiểm thử"]
-    Goal --> Ops["Triển khai, quan sát, hỗ trợ"]
-    Web -. "Hợp đồng trạng thái" .-> Enroll
-    Enroll -. "Danh tính hợp lệ" .-> Auth
-    Quality -. "Môi trường, dữ liệu test" .-> Ops
-    Enroll -. "Đúng dữ liệu cuối" .-> Quality
-    Web -. "Kiểm chứng hành trình" .-> Quality
+    Goal["Outcome: learner reliably self-enrolls"]
+    Goal --> Web["Web flow"]
+    Goal --> Enroll["Enrollment and capacity control"]
+    Goal --> Auth["Authentication and authorization"]
+    Goal --> Quality["Integration and testing"]
+    Goal --> Ops["Deploy, observe, support"]
+    Web -. "Status contract" .-> Enroll
+    Enroll -. "Valid identity" .-> Auth
+    Quality -. "Envs, test data" .-> Ops
+    Enroll -. "Accurate final data" .-> Quality
+    Web -. "Journey verification" .-> Quality
 ~~~
 
-Các cạnh nét đứt biểu thị **nhu cầu phối hợp hoặc điều kiện cần được làm rõ**, không có nghĩa mọi cạnh đều là blocker ở thời điểm hiện tại.
+Dashed edges denote **coordination needs or conditions to clarify**, not that every edge is currently an active blocker.
 
-### 4.3. Vẽ cả phụ thuộc ngược và vòng tròn
+### 4.3. Mapping Reverse and Circular Dependencies
 
-Ví dụ:
+For instance:
 
-- Web chờ API response của Enrollment.
-- Enrollment chờ Web thống nhất khi nào cần trả lỗi hết chỗ.
+- Web waits on Enrollment’s API response.
+- Enrollment waits on Web to align when to show sold-out errors.
 
-Nếu hai nhóm đều ghi “chờ bên kia”, ta có **vòng phụ thuộc**. Giải pháp không phải chỉ đẩy hạn sớm hơn. Họ cần trao đổi đồng thời, thống nhất **hợp đồng tối thiểu, ví dụ dữ liệu và người quyết định** rồi có thể phát triển song song với kiểm thử hợp đồng.
+If both teams log “waiting on the other side,” there is a **dependency cycle**. Pushing deadlines earlier will not solve it. Both must talk together, agree on a **minimal contract, sample data, and decision owner**, then develop in parallel with contract tests.
 
-Một vòng phụ thuộc thường là tín hiệu:
+A dependency cycle often signals:
 
-- Một quyết định chung chưa có owner.
-- Các nhóm chia theo lớp kỹ thuật thay vì theo lát cắt giá trị.
-- Giao diện thay đổi liên tục hoặc khó kiểm thử.
-- Hệ thống đang có coupling mạnh.
+- A shared decision lacks an owner.
+- Teams are split by tech layer instead of value slice.
+- Interfaces shift constantly or are hard to test.
+- The system is tightly coupled.
 
-### 4.4. Gắn phụ thuộc với điểm bàn giao và hàng đợi
+### 4.4. Tying Dependencies to Handoff Points and Queues
 
-Không chỉ vẽ **ai chờ ai**. Hãy quan sát cả:
+Do not merely map **who waits on whom**. Also observe:
 
-- Khi nào yêu cầu được chuyển?
-- Nó nằm trong hàng đợi bao lâu?
-- Mỗi lần chuyển phải làm rõ lại những thông tin nào?
-- Có bao nhiêu vòng review/trả lại vì sai hợp đồng?
-- Khi một bên thay đổi, các bên khác mất bao lâu để được biết?
-- Có cơ chế xác nhận kết quả **trên bản tích hợp** hay không?
+- When is a request handed off?
+- How long does it sit in the queue?
+- What info must be re-clarified on every handoff?
+- How many review/rejection loops happen from contract mismatches?
+- When one side changes, how long before others know?
+- Is there confirmation **on the integrated build**?
 
-Nhiều tương tác có thể lành mạnh; **hàng đợi dài và thiếu tiêu chuẩn bàn giao** mới là rủi ro cần cải tiến.
+Many interactions can be healthy; **long queues and missing handoff standards** are the risks needing improvement.
 
-## 5. Biểu diễn phụ thuộc bằng đồ thị và ma trận
+## 5. Representing Dependencies with Graphs and Matrices
 
-### 5.1. Đồ thị có hướng
+### 5.1. Directed Graphs
 
-Một sơ đồ phụ thuộc có thể dùng:
+A dependency diagram can use:
 
-- **Nút (node):** hạng mục công việc, capability, dịch vụ hoặc quyết định.
-- **Cạnh có hướng:** điều kiện mà một nút cần từ nút khác.
-- **Nhãn cạnh:** hợp đồng, ngày cần, trạng thái, owner hoặc nguy cơ.
+- **Nodes:** work items, capabilities, services, or decisions.
+- **Directed edges:** conditions one node needs from another.
+- **Edge labels:** contract, needed-by date, status, owner, or risk.
 
-Quy ước cần ghi rõ. Trong bài này, ta định nghĩa:
+Conventions must be explicit. In this lesson, we define:
 
-> **A → B** nghĩa là **A cần đầu ra hoặc điều kiện từ B** để hoàn tất theo tiêu chuẩn đã chọn.
+> **A → B** means **A needs an output or condition from B** to finish under chosen standards.
 
-Với quy ước ấy, nếu **Web → Enrollment API**, phần Web đang **phụ thuộc vào** API Enrollment, không phải Web có trách nhiệm cung cấp API cho Enrollment.
+With that convention, **Web → Enrollment API** means Web **depends on** the Enrollment API—not that Web supplies an API to Enrollment.
 
-### 5.2. Ma trận phụ thuộc (Dependency Structure Matrix — DSM)
+### 5.2. Dependency Structure Matrix (DSM)
 
-Giả sử có bốn năng lực:
+Suppose there are four capabilities:
 
-- **W:** giao diện Web.
-- **E:** dịch vụ Enrollment.
-- **I:** định danh và phân quyền.
-- **P:** nền tảng CI/triển khai.
+- **W:** Web UI.
+- **E:** Enrollment service.
+- **I:** Identity and permissions.
+- **P:** CI/deployment platform.
 
-Theo quy ước **hàng là bên cần**, **cột là bên cung cấp/điều kiện**:
+By convention **rows are needing parties**, **columns are providing/enabling parties**:
 
-| Bên cần ↓ / Bên cung cấp → | W | E | I | P |
+| Needing ↓ / Providing → | W | E | I | P |
 | --- | :---: | :---: | :---: | :---: |
 | **W** | — | ✓ | ✓ | ✓ |
 | **E** |  | — | ✓ | ✓ |
 | **I** |  |  | — | ✓ |
 | **P** |  |  |  | — |
 
-Ma trận minh họa cho thấy:
+The illustrative matrix shows:
 
-- Web cần hợp đồng Enrollment và xác thực, cũng như môi trường chạy phù hợp.
-- Enrollment cần xác thực và môi trường kiểm chứng.
-- Identity có thể cần khả năng của nền tảng.
-- Platform trong ví dụ không phụ thuộc vào ba bên còn lại **cho lát cắt đang xét**, không có nghĩa platform không có khách hàng hay phụ thuộc khác.
+- Web needs Enrollment and auth contracts plus suitable runtime environments.
+- Enrollment needs auth and verification environments.
+- Identity may need platform capabilities.
+- Platform in this example does not depend on the other three **for this slice**, though it still has customers and other dependencies elsewhere.
 
-Mỗi dấu ✓ **không có trọng số ngang nhau**. Một yêu cầu quyền kiểm tra bắt buộc có thể rủi ro cao, một yêu cầu cấu hình nhỏ có thể xử lý nhanh. Có thể bổ sung **mức ảnh hưởng, hạn cần, trạng thái, thời gian chờ** ngoài ma trận, nhưng tránh biến bảng thành nơi cập nhật thủ công nặng hơn giá trị nó mang lại.
+Each checkmark **does not carry equal weight**. A mandatory permission check may be high-risk, while a minor config tweak may be quick. **Impact, needed-by date, status, and wait time** can be tracked alongside, while avoiding turning the table into manual busywork heavier than its value.
 
-### 5.3. Cẩn trọng với “đường găng” trong phát triển thích ứng
+### 5.3. Caution About “Critical Path” in Adaptive Development
 
-Với các công việc có thời lượng tương đối rõ và thứ tự bắt buộc, **critical path** có thể giúp thấy chuỗi công việc quyết định mốc hoàn thành. Tuy nhiên:
+For work with fairly clear durations and fixed sequences, a **critical path** can highlight the chain governing completion dates. However:
 
-- Thời lượng công việc tri thức thường bất định.
-- Có nhiều vòng phản hồi/rework, không phải một đồ thị bất biến.
-- Thay đổi yêu cầu có thể làm một đường khác quan trọng hơn.
-- Chờ review, môi trường, quyền hoặc test không tự thể hiện trong “ước lượng coding”.
+- Knowledge-work durations are inherently uncertain.
+- Feedback/rework loops exist rather than an immutable graph.
+- Changing requirements can make another path more critical.
+- Waits for reviews, environments, permissions, or tests do not show up automatically in “coding estimates.”
 
-Hãy dùng sơ đồ để **nhận diện rủi ro phối hợp và lựa chọn giảm phụ thuộc**, không dùng nó để khẳng định một ngày giao chính xác khi chưa có bằng chứng.
+Use diagrams to **spot coordination risks and pick dependency reductions**, not to assert an exact delivery date without evidence.
 
-### 5.4. Nhận diện vòng phụ thuộc
+### 5.4. Spotting Dependency Cycles
 
-Một chu trình như **A → B → C → A** có thể khiến các nhóm cùng chờ hoặc liên tục làm lại. Cách tháo:
+A cycle such as **A → B → C → A** can leave teams mutually stalled or repeatedly reworking. To break it:
 
-1. Tìm **quyết định chung** hoặc hợp đồng nào chưa rõ.
-2. Mời đúng bên có quyền quyết định và đủ bối cảnh tới một trao đổi ngắn.
-3. Chọn **lát cắt nhỏ**, interface hoặc test để kiểm chứng giả định chung.
-4. Xác định thứ tự triển khai **tương thích**, không cần “tất cả xong rồi mới merge”.
-5. Ghi lại các quyết định làm thay đổi nghĩa vụ hoặc dữ liệu của nhóm khác.
+1. Find which **shared decision** or contract is unclear.
+2. Bring the decision authority and sufficient context into one brief conversation.
+3. Choose a **small slice**, interface, or test to verify shared assumptions.
+4. Define a **compatible rollout order**, rather than “everyone finishes before anyone merges.”
+5. Document decisions changing another team’s obligations or data.
 
-Một dependency graph hiện tại không nên bị coi là “kiến trúc lý tưởng”. Đôi khi việc giảm số cạnh bằng thay đổi ranh giới sở hữu hoặc API mới tạo hiệu quả lớn hơn việc tối ưu lịch họp quanh mạng phụ thuộc cũ.
+A current dependency graph should not be treated as an “ideal architecture.” Sometimes eliminating edges by shifting ownership boundaries or introducing cleaner APIs pays off far more than optimizing meeting schedules around the old dependency web.
 
-## 6. Ghi dependency register ngắn gọn, có thể hành động
+## 6. Keeping a Concise, Actionable Dependency Register
 
-### 6.1. Bản ghi tối thiểu
+### 6.1. Minimum Fields
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| **Mã / tiêu đề** | Đang nói tới phụ thuộc nào, liên kết với công việc nào? |
-| **Consumer / provider** | Ai cần gì từ ai? |
-| **Đầu ra/điều kiện** | Một artifact, API, quyết định hay môi trường nào là đủ? |
-| **Mốc cần theo mục tiêu** | Khi nào cần để không chặn lát cắt? Có dự báo và mức bất định? |
-| **Owner trao đổi** | Ai chủ động cập nhật hoặc xác minh? |
-| **Mức rủi ro/tác động** | Nếu chậm hoặc sai, ai bị ảnh hưởng, điều gì không thể Done? |
-| **Trạng thái và bằng chứng** | Chưa thống nhất, đang làm, blocked, có thể dùng, đã kiểm chứng? |
-| **Phương án giảm/né** | Có thể đổi lát cắt, mock contract, fallback hoặc tự phục vụ không? |
-| **Escalation** | Khi nào cần người có thẩm quyền hoặc phối hợp cao hơn? |
+| **ID / Title** | Which dependency is this, and which work item does it tie to? |
+| **Consumer / provider** | Who needs what from whom? |
+| **Output/condition** | Which artifact, API, decision, or environment suffices? |
+| **Target milestone** | When is it needed so the slice is not blocked? Is uncertainty stated? |
+| **Coordination owner** | Who proactively updates or verifies? |
+| **Risk/impact** | If late or wrong, who is hurt and what cannot reach Done? |
+| **Status and evidence** | Unaligned, in progress, blocked, usable, verified? |
+| **Mitigation/bypass** | Can we re-slice, mock a contract, use a fallback, or self-serve? |
+| **Escalation** | When is higher authority or cross-team coordination needed? |
 
-### 6.2. Ví dụ dependency register cho nền tảng học trực tuyến
+### 6.2. Sample Dependency Register for the Online Learning Platform
 
-| ID | Bên cần → bên cung cấp | Cần gì? | Rủi ro | Owner và bước tiếp |
+| ID | Consumer → Provider | What Is Needed? | Risk | Owner and Next Step |
 | --- | --- | --- | --- | --- |
-| **D-01** | Web → Enrollment | Hợp đồng API trạng thái đăng ký và lỗi hết chỗ. | UI làm theo giả định sai, phải viết lại. | Hai đầu mối cùng chốt ví dụ request/response, thêm contract test. |
-| **D-02** | Enrollment → Identity | Quy tắc lấy học viên đã xác thực, phân quyền tra trạng thái. | Lộ dữ liệu hoặc chặn test E2E. | Chủ sở hữu Identity làm rõ claim/permission; Enrollment kiểm thử trái quyền. |
-| **D-03** | Enrollment → Platform | DB/test environment cho kiểm thử hai người tranh chỗ cuối. | Không xác minh được nhất quán dữ liệu. | Platform cấp môi trường theo quy trình; team Enrollment đề xuất tự phục vụ. |
-| **D-04** | Web/Enrollment → Platform | CI tích hợp, quy tắc triển khai và quan sát. | PR xanh nhưng bản chung lỗi; rollout khó khôi phục. | Cùng định nghĩa check bắt buộc và runbook. |
-| **D-05** | Enrollment → Notification | Hợp đồng phát sự kiện đăng ký đã xác nhận nếu notification thuộc phạm vi. | Gửi thông báo sai hoặc lặp. | Làm rõ idempotency/owner event; có thể tách khỏi lát cắt MVP nếu giá trị cho phép. |
+| **D-01** | Web → Enrollment | API contract for enrollment status and sold-out errors. | UI built on wrong assumptions, causing rework. | Both leads lock request/response examples, add contract test. |
+| **D-02** | Enrollment → Identity | Rule for getting authenticated learner and checking read rights. | Data exposure or blocked E2E tests. | Identity owner clarifies claims/permissions; Enrollment tests unauthorized reads. |
+| **D-03** | Enrollment → Platform | Test DB/environment for two users racing for the last seat. | Cannot verify data consistency. | Platform provisions per policy; Enrollment proposes self-service. |
+| **D-04** | Web/Enrollment → Platform | Integrated CI, deployment rules, and observability. | Green PRs fail when combined; hard rollbacks. | Jointly define mandatory checks and runbooks. |
+| **D-05** | Enrollment → Notification | Event contract on confirmed enrollment if in scope. | Wrong or duplicate notifications sent. | Clarify idempotency/event owner; defer from MVP slice if value allows. |
 
-**Không tự gán tất cả D-01 đến D-05 là PBI độc lập.** Có thể một PBI cần nhiều điều kiện, hoặc một hạng mục nền tảng giảm phụ thuộc cho nhiều PBI. Quan trọng là rõ **ai cần điều gì để tạo giá trị**, không phải tạo thật nhiều thẻ.
+**Do not automatically turn D-01 through D-05 into independent PBIs.** One PBI may need multiple conditions, or one platform item may reduce dependencies for many PBIs. Clarity on **who needs what to create value** matters more than multiplying tickets.
 
-### 6.3. Mô tả “đã hoàn tất phụ thuộc” bằng điều kiện kiểm chứng
+### 6.3. Describing “Dependency Resolved” with Verifiable Criteria
 
-Một trạng thái như **“API team nói đã xong”** chưa đủ. Ví dụ D-01 chỉ được xem là đã đáp ứng khi:
+A status like **“API team says done”** is insufficient. For example, D-01 is only met when:
 
-- Hợp đồng request/response và mã lỗi được thống nhất.
-- Có phiên bản provider tương thích hoặc môi trường kiểm chứng phù hợp.
-- Consumer kiểm tra được những kịch bản cần thiết.
-- Các giới hạn và thay đổi tương lai được công bố.
+- Request/response contracts and error codes are agreed.
+- A compatible provider version or suitable verification environment exists.
+- Consumers can verify required scenarios.
+- Limits and upcoming changes are published.
 
-Phần phụ thuộc được đáp ứng **không tự làm PBI sử dụng nó trở thành Done**. PBI còn phải đạt các điều kiện nghiệp vụ và Definition of Done tương ứng.
+A satisfied dependency **does not automatically make the consuming PBI Done**. The PBI must still satisfy its business conditions and Definition of Done.
 
-### 6.4. Ví dụ thẻ phụ thuộc ngắn
+### 6.4. Sample Short Dependency Card
 
 ~~~text
-DEPENDENCY: D-03 — Môi trường kiểm thử đăng ký đồng thời
-Consumer: Nhóm Enrollment, PBI đăng ký khóa miễn phí
-Provider: Nhóm Platform
-Đầu ra: môi trường DB test cách ly, có khả năng tạo hai request đồng thời
-Vì sao cần: xác minh không ghi quá sức chứa
-Trạng thái: đang chờ quyền cấp tài nguyên
-Mốc cần kiểm chứng: trước quyết định Done của PBI
-Rủi ro: không thể xác nhận tính nhất quán dữ liệu theo DoD
-Đầu mối: kỹ sư Enrollment và người phụ trách Platform
-Bước kế tiếp: thống nhất mẫu cấu hình và cách tự phục vụ an toàn
-Escalation: khi mốc tích hợp có nguy cơ bị chặn
-Điều kiện kết thúc: test cạnh tranh chạy đạt trên bản tích hợp thích hợp
+DEPENDENCY: D-03 — Concurrency test environment for enrollment
+Consumer: Enrollment Team, free-course enrollment PBI
+Provider: Platform Team
+Output: isolated test DB environment capable of running two concurrent requests
+Why needed: verify no overbooking beyond course capacity
+Status: awaiting resource provisioning rights
+Verification milestone: before PBI Done decision
+Risk: cannot verify data consistency per DoD
+Liaisons: Enrollment engineer and Platform lead
+Next step: agree on config template and safe self-service path
+Escalation: if integration milestone risks being blocked
+Exit criteria: contention test passes on appropriate integrated build
 ~~~
 
-Đây là **dữ liệu giả để học tập**, không phải một yêu cầu đã tồn tại trong tổ chức. Với hệ thống thật, bản ghi cần dẫn tới ticket, owner và dữ liệu đã được xác minh.
+This is **synthetic learning data**, not an actual request in a live organization. In real systems, records should link to verified tickets, owners, and data.
 
-## 7. Quản lý phụ thuộc theo giá trị, hậu quả và thời điểm
+## 7. Managing Dependencies by Value, Consequence, and Timing
 
-### 7.1. Không phải phụ thuộc nào cũng cần họp khẩn cấp
+### 7.1. Not Every Dependency Needs an Emergency Meeting
 
-Có thể đánh giá:
+Evaluate:
 
-1. **Tác động lên mục tiêu:** phụ thuộc có chặn Sprint Goal/Product Goal hay chỉ thay đổi một tiện ích tùy chọn?
-2. **Mức độ bắt buộc:** không có đầu ra thì không đạt DoD, hay có lát cắt an toàn thay thế?
-3. **Độ bất định:** provider đã cam kết và kiểm chứng được gì, hay chưa có người phụ trách?
-4. **Thời gian phản hồi:** có đủ sớm để phát hiện sai hợp đồng và sửa?
-5. **Số nhóm bị ảnh hưởng:** một thay đổi có gây lỗi dây chuyền không?
-6. **Hậu quả nếu sai:** dữ liệu, bảo mật, vận hành, người dùng có bị tác động?
+1. **Impact on goal:** does the dependency block the Sprint Goal/Product Goal or merely an optional convenience?
+2. **Mandatoriness:** is DoD impossible without the output, or does a safe alternative slice exist?
+3. **Uncertainty:** has the provider committed and verified anything, or is there not even an owner yet?
+4. **Feedback window:** is there enough lead time to catch contract mismatches and fix them?
+5. **Blast radius:** will one change cause cascading failures?
+6. **Failure consequence:** could data, security, operations, or users suffer?
 
-Đánh giá này giúp tập trung **năng lực phối hợp hữu hạn** vào phụ thuộc có thể chặn giá trị hoặc gây hậu quả cao.
+This evaluation focuses **finite coordination capacity** on dependencies likely to block value or cause high harm.
 
-### 7.2. Ma trận lựa chọn hành động
+### 7.2. Action Selection Matrix
 
-| Tình huống | Cách phản ứng |
+| Situation | Response |
 | --- | --- |
-| Đầu ra nhỏ, hợp đồng rõ, provider sẵn sàng | Thống nhất cách kiểm chứng, tích hợp sớm, không cần họp phối hợp dài. |
-| Phụ thuộc lớn nhưng có thể chia lát cắt | Thu hẹp scope và tách thay đổi tương thích để giao sớm. |
-| Phụ thuộc do hàng đợi review hoặc quyền duyệt | Công khai tuổi chờ, điều chỉnh năng lực hoặc người dự phòng hợp lệ. |
-| Phụ thuộc API có nguy cơ đổi hợp đồng | Chốt contract, dùng contract tests, thông báo thay đổi và versioning khi cần. |
-| Phụ thuộc dữ liệu hoặc an toàn nghiêm trọng | Đưa chuyên gia có thẩm quyền tham gia sớm; không bỏ kiểm soát để chạy nhanh. |
-| Đối tác chưa có lịch đáng tin | Đánh dấu rủi ro, tìm fallback và kiểm tra khả năng chia phạm vi. |
-| Phụ thuộc xảy ra lặp lại trên nhiều luồng | Xem lại ranh giới nhóm, kiến trúc hoặc mô hình dịch vụ nền tảng. |
+| Small output, clear contract, provider ready | Agree on verification, integrate early, skip long coordination meetings. |
+| Large dependency that can be sliced | Narrow scope and split compatible changes for early delivery. |
+| Dependency from review or approval queues | Expose wait age, adjust capacity or qualified backup reviewers. |
+| API dependency risking contract drift | Lock contract, use contract tests, announce changes, version when needed. |
+| Critical data or security dependency | Engage authorized specialists early; never skip controls to move fast. |
+| Partner lacks reliable schedule | Flag risk, seek fallback, check scope-splitting options. |
+| Recurring dependency across many flows | Revisit team boundaries, architecture, or platform service model. |
 
-### 7.3. Tránh “ngày cam kết chính xác” khi còn bất định
+### 7.3. Avoid “Exact Delivery Date Promises” Amid Uncertainty
 
-Với công việc khám phá hoặc tích hợp chưa từng làm, câu **“team B sẽ giao 16:00 thứ Sáu”** có thể chỉ tạo ảo giác chắc chắn. Tốt hơn:
+For exploratory or first-time integration work, saying **“Team B will deliver Friday at 16:00”** often creates false certainty. Better:
 
-- Làm rõ **đầu ra nhỏ nhất có thể kiểm chứng**.
-- Nêu mốc **cần biết** hoặc điểm ra quyết định, không phải chỉ mốc giao.
-- Ghi những giả định ảnh hưởng dự báo.
-- Đặt cơ chế kiểm tra sớm, cập nhật ngay khi rủi ro thay đổi.
-- Chuẩn bị lát cắt thay thế hoặc kế hoạch điều chỉnh Sprint Backlog nếu phù hợp.
+- Define the **smallest verifiable output**.
+- State the **need-to-know milestone** or decision point, not just handoff dates.
+- Document assumptions shaping forecasts.
+- Set early checkpoints and update immediately as risk shifts.
+- Prepare alternative slices or Sprint Backlog adaptation plans if appropriate.
 
-**Minh bạch bất định** không phải né trách nhiệm. Provider vẫn có trách nhiệm thông tin rõ; consumer có trách nhiệm không giữ các giả định im lặng tới phút cuối.
+**Transparent uncertainty** is not dodging accountability. Providers still owe clear communication; consumers owe not keeping silent assumptions until the last minute.
 
-### 7.4. Escalation phải giải quyết quyết định, không chỉ tăng số người nhận tin
+### 7.4. Escalation Must Resolve a Decision, Not Just Expand CC Lists
 
-Một phụ thuộc bị chặn có thể cần:
+A blocked dependency may need:
 
-- **Chuyên môn:** người hiểu API/schema, dữ liệu hoặc an toàn đưa ra giải pháp.
-- **Thẩm quyền:** người có quyền cấp tài nguyên, điều chỉnh ưu tiên hoặc chấp nhận phương án hợp lệ.
-- **Điều phối:** người giữ bức tranh chung giúp hai nhóm cùng lên kế hoạch thay vì gửi yêu cầu qua nhiều lớp.
+- **Expertise:** someone understanding API/schema, data, or security to craft a solution.
+- **Authority:** someone empowered to allocate resources, shift priorities, or approve a valid option.
+- **Facilitation:** someone holding the broader picture to help two teams plan together instead of routing tickets through layers.
 
-Khi escalation, nói rõ **quyết định cần đưa ra, tác động, thời điểm cần biết và các lựa chọn**. Chỉ thêm người quản lý vào một cuộc họp mà không xác định quyết định cần thiết thường không giảm hàng đợi.
+When escalating, state **the decision needed, impact, needed-by timing, and options**. Adding managers to a meeting without naming the required decision rarely shrinks queues.
 
-## 8. Giảm phụ thuộc bằng cách thiết kế lại lát cắt công việc
+## 8. Reducing Dependencies by Redesigning Work Slices
 
-### 8.1. Lát cắt ngang chức năng và lát cắt dọc giá trị
+### 8.1. Horizontal Layer Plans vs. Vertical Value Slices
 
-Một kế hoạch theo lớp kỹ thuật:
+A layer-based plan:
 
 ~~~text
-Nhóm A: hoàn thành giao diện đăng ký.
-Nhóm B: hoàn thành toàn bộ API đăng ký.
-Nhóm C: thay mọi cấu trúc dữ liệu liên quan.
-Nhóm D: viết tất cả test tích hợp vào cuối đợt.
+Team A: finish enrollment UI.
+Team B: finish entire enrollment API.
+Team C: update all related data structures.
+Team D: write all integration tests at the end.
 ~~~
 
-Kế hoạch này có thể tạo nhiều “task Done cục bộ” nhưng phụ thuộc lớn khi ghép.
+This plan generates many “local Done tasks” yet heavy coupling at merge time.
 
-Một cách tiếp cận theo **lát cắt dọc (vertical slice)**:
+A **vertical slice** approach:
 
-1. Học viên đã đăng nhập xem được trạng thái **còn chỗ** từ dữ liệu thật trong phạm vi nhỏ.
-2. Học viên gửi yêu cầu đăng ký một khóa miễn phí và có phản hồi tương ứng.
-3. Bảo vệ tính đúng đắn khi retry/tranh chỗ cuối, kiểm thử tích hợp theo rủi ro trước khi gọi chức năng Done.
-4. Thêm cách tự xác minh trạng thái sau mất phản hồi mạng.
+1. Authenticated learners see **open seats** from real data within a small scope.
+2. Learners submit a free-course enrollment request and get matching feedback.
+3. Protect correctness under retries/last-seat races with risk-based integration tests before calling the feature Done.
+4. Add ways to self-verify status after network response loss.
 
-**Lưu ý:** không chia theo cách làm cho một Increment được tuyên bố Done trước khi đạt quy tắc an toàn bắt buộc. Một lát cắt không có kiểm soát sức chứa dù hệ thống cho người dùng đăng ký thật **không phải một Increment hoàn tất an toàn** chỉ vì “sẽ sửa trong lát cắt 3”. Các bước kỹ thuật có thể được merge an toàn dưới cơ chế chưa mở sử dụng; khả năng người dùng chỉ được coi Done khi đáp ứng DoD.
+**Note:** never slice in a way that lets an Increment be declared Done before mandatory safety rules hold. A slice lacking capacity control—even if users can enroll live—**is not a safely completed Increment** just because “we will fix it in slice 3.” Technical steps can merge safely behind disabled switches; user-facing capability is Done only when meeting DoD.
 
-### 8.2. Giảm số lần bàn giao bằng hợp tác sớm
+### 8.2. Cutting Handoffs with Early Collaboration
 
-Một **lát cắt dọc** có thể cần nhiều năng lực, nhưng nếu người có năng lực cần thiết cùng làm trên một mục tiêu nhỏ, số vòng **yêu cầu → chờ → hiểu sai → trả lại** thường có cơ hội giảm.
+A **vertical slice** may still need multiple skills, yet having needed practitioners collaborate briefly on one small goal often shrinks **request → wait → misunderstand → bounce back** loops.
 
-Nhóm có thể thử:
+Teams can try:
 
-- **Three Amigos** hoặc refinement đa góc nhìn cho PBI quan trọng.
-- **Pairing/swarming** giữa chuyên môn có phụ thuộc cao trong thời gian ngắn.
-- **Bàn giao hợp đồng rõ**, ví dụ Gherkin và mẫu dữ liệu.
-- **Chia sẻ test** để xác nhận thay vì tranh luận “bên nào lỗi”.
-- **Làm việc trên một phiên bản tích hợp** sớm thay vì chờ tất cả nhánh hoàn chỉnh.
+- **Three Amigos** or multi-perspective refinement for key PBIs.
+- Short-lived **pairing/swarming** across high-dependency specialties.
+- **Clear contract handoffs**, e.g., Gherkin and sample payloads.
+- **Shared tests** to verify rather than debating “whose bug is it.”
+- **Working on an integrated build** early instead of waiting for all branches to finish.
 
-Không cần ghép mọi người vào một cuộc họp cố định lớn. Mời **đúng người, đúng quyết định, đúng thời điểm** thường hiệu quả hơn.
+No need to herd everyone into giant recurring meetings. Inviting **right people, right decision, right time** works better.
 
-### 8.3. Khi nào cần thay đổi ranh giới sở hữu?
+### 8.3. When Should Ownership Boundaries Change?
 
-Nếu một nhóm phải chờ ba nhóm khác cho **hầu hết** hạng mục giá trị thường ngày, đó có thể là dấu hiệu tổ chức đang chia quá sâu theo lớp kỹ thuật hoặc quyền sở hữu dịch vụ.
+If one team must file requests with three other teams for **nearly every** routine value item, the organization may be sliced too deeply by technical layer or service ownership.
 
-Có thể cân nhắc:
+Options to consider:
 
-- Nhóm **liên chức năng, hướng luồng giá trị** có khả năng tự tạo phần lớn Increment.
-- Chuyển quyền sở hữu một thành phần kèm tài liệu, test và năng lực rõ ràng.
-- Tạo **platform self-service** cho môi trường, CI và hạ tầng lặp lại.
-- Dùng một nhóm **enabling** hỗ trợ nâng năng lực rồi giảm phụ thuộc lâu dài.
-- Xem lại biên giới giữa các dịch vụ có coupling thay đổi quá lớn.
+- **Cross-functional, value-stream teams** able to build most Increments autonomously.
+- Transferring component ownership alongside clear docs, tests, and skills.
+- Creating **platform self-service** for repeated environments, CI, and infra.
+- Using an **enabling team** to build capability and cut long-term reliance.
+- Revisiting boundaries between services with high change coupling.
 
-Việc đổi cấu trúc nhóm là một quyết định có chi phí và hệ quả dài hạn. Không nên làm chỉ vì một PBI bị chặn một lần; cần xem **tần suất, tác động, kỹ năng, kiến trúc, công suất và mục tiêu sản phẩm**.
+Changing team structure carries long-term cost and impact. Do not do it over one blocked PBI; examine **frequency, impact, skills, architecture, capacity, and product goals**.
 
-### 8.4. Không nhầm task kỹ thuật với Increment có giá trị
+### 8.4. Do Not Mistake Technical Tasks for Valuable Increments
 
-Một hệ thống có thể cần PR thêm trường database, PR bổ sung contract, PR viết UI và PR triển khai test. Các thay đổi nhỏ đó hữu ích để **tích hợp kỹ thuật thường xuyên**, nhưng không nên gọi từng PR là Increment hoàn tất nếu chưa có phần sản phẩm dùng được và đáp ứng DoD.
+A system may need a DB-field PR, a contract PR, a UI PR, and a test PR. Those small edits aid **frequent technical integration**, yet individual PRs should not be called completed Increments until usable product software meets DoD.
 
-Ngược lại, một **Increment** có thể được hình thành từ nhiều thay đổi nhỏ và phối hợp giữa nhiều nhóm. Cần một tiêu chuẩn chất lượng chung cho những phần thuộc cùng sản phẩm, không chỉ các bộ test độc lập của từng đội.
+Conversely, one **Increment** can emerge from multiple small changes coordinated across teams. One shared quality standard is required for parts of the same product—not merely isolated team test suites.
 
-## 9. API contract và kiểm thử hợp đồng để giảm phụ thuộc chờ đợi
+## 9. API Contracts and Contract Testing to Reduce Waiting Dependencies
 
-### 9.1. Thống nhất hành vi trước khi hoàn tất triển khai
+### 9.1. Align Behavior Before Finishing Implementation
 
-Nhóm Web và Enrollment cần một hợp đồng cho việc đăng ký. Thay vì chờ backend triển khai xong toàn bộ, các bên có thể thống nhất:
+Web and Enrollment need a contract for enrolling. Rather than waiting until backend implementation finishes completely, both can agree on:
 
-- Endpoint và quyền gọi.
-- Request/response, trường bắt buộc và ý nghĩa.
-- Cách biểu diễn **đã đăng ký, hết chỗ, yêu cầu lặp, lỗi tạm thời**.
-- Quy tắc retry/idempotency và phản hồi khi không biết trạng thái.
-- Versioning/deprecation nếu API đang có consumer khác.
-- Test hợp đồng của cả bên cung cấp và bên sử dụng.
+- Endpoints and call permissions.
+- Requests/responses, required fields, and meanings.
+- How **enrolled, sold out, duplicate request, and transient error** are represented.
+- Retry/idempotency rules and behavior when status is unknown.
+- Versioning/deprecation if other consumers use the API.
+- Provider and consumer contract tests.
 
-Ví dụ response **minh họa**, không phải quy ước bắt buộc:
+**Illustrative** response example, not a mandatory convention:
 
 ~~~json
 {
   "enrollmentId": "ENR-EXAMPLE-001",
   "courseId": "COURSE-EXAMPLE-01",
   "state": "CONFIRMED",
-  "message": "Đã ghi nhận đăng ký"
+  "message": "Enrollment recorded"
 }
 ~~~
 
-API còn cần trả mã trạng thái HTTP phù hợp và bảo vệ quyền truy cập theo thiết kế cụ thể; **không được dùng trạng thái trong JSON làm thay thế xác thực/phân quyền**.
+APIs must also return proper HTTP status codes and enforce access controls by design; **status fields in JSON must never substitute for authentication/authorization**.
 
-### 9.2. Consumer-driven contract testing
+### 9.2. Consumer-Driven Contract Testing
 
-Một phương pháp có thể cân nhắc là **consumer-driven contract testing**: các consumer mô tả những kỳ vọng họ thật sự cần; provider kiểm chứng những kỳ vọng ấy với phiên bản phù hợp.
+One approach to consider is **consumer-driven contract testing**: consumers specify the expectations they actually rely on; providers verify those expectations against suitable versions.
 
-Lợi ích tiềm năng:
+Potential benefits:
 
-1. Phát hiện sớm thay đổi response/schema khiến Web hỏng.
-2. Giảm thời gian chờ đến E2E hoàn chỉnh mới biết lệch hợp đồng.
-3. Làm rõ trách nhiệm khi một provider có nhiều consumer.
-4. Cho phép tích hợp các thay đổi nhỏ mà vẫn kiểm tra tính tương thích.
+1. Catches response/schema changes breaking Web early.
+2. Cuts waiting until full E2E runs to discover contract drift.
+3. Clarifies accountability when one provider serves many consumers.
+4. Lets small changes integrate while verifying compatibility.
 
-Nhưng contract tests **không thay thế integration tests** trên DB, giao dịch đồng thời hoặc kiểm thử hành trình người dùng. Hai nhóm có thể cùng chấp nhận một hợp đồng sai nghiệp vụ; khi ấy tất cả contract tests xanh nhưng hệ thống vẫn không đáp ứng Product Goal.
+However, contract tests **do not replace integration tests** on databases, concurrent transactions, or user-journey checks. Two teams can agree on a contract with wrong business semantics; all contract tests pass yet the system fails the Product Goal.
 
-### 9.3. Mock và stub: giúp làm song song nhưng không thay được kiểm chứng thật
+### 9.3. Mocks and Stubs Enable Parallel Work, Not Real Verification
 
-| Công cụ | Lợi ích | Giới hạn |
+| Tool | Benefit | Limit |
 | --- | --- | --- |
-| **Mock/stub có hợp đồng** | Web hoặc consumer phát triển sớm, giảm chờ code provider. | Có thể khác hành vi provider thật nếu hợp đồng không được kiểm tra. |
-| **Contract test** | Phát hiện tương thích giao diện. | Không chứng minh dữ liệu/transaction hoặc hiệu năng toàn hệ thống. |
-| **Integration test** | Kiểm tra các thành phần cùng chạy thật trong môi trường phù hợp. | Có thể nặng/chậm nếu không tổ chức tốt. |
-| **End-to-end test** | Kiểm tra hành trình quan trọng của người dùng. | Không bao phủ mọi điều kiện và có thể khó tái hiện. |
-| **Observability khi rollout** | Phát hiện hành vi thực và sự cố chưa lộ. | Không thay thế kiểm soát an toàn trước release. |
+| **Contract-backed mock/stub** | Web or consumer develops early, cutting wait for provider code. | Can diverge from real provider behavior if contracts go unchecked. |
+| **Contract test** | Verifies interface compatibility. | Does not prove data/transactions or system performance. |
+| **Integration test** | Checks real components running together in proper env. | Can be heavy/slow if poorly organized. |
+| **End-to-end test** | Checks critical user journeys. | Cannot cover every condition and may be hard to reproduce. |
+| **Rollout observability** | Catches live behavior and unseen incidents. | Does not replace pre-release safety controls. |
 
-Để giảm phụ thuộc, nhóm nên **đưa phản hồi tới sớm** chứ không chỉ chuyển nghĩa vụ kiểm tra sang cuối quy trình.
+To shrink dependencies, teams should **pull feedback earlier** rather than shifting verification duties to the end of the pipeline.
 
-### 9.4. Hợp đồng thay đổi theo hướng tương thích
+### 9.4. Evolving Contracts Compatibly
 
-Khi một API có nhiều consumer:
+When an API serves multiple consumers:
 
-1. **Mở rộng** hợp đồng theo cách không phá consumer hiện hành nếu có thể.
-2. Chuyển consumer sang cách mới, kiểm thử tương thích.
-3. Theo dõi những consumer còn dùng hợp đồng cũ.
-4. **Loại bỏ** phần cũ khi đã xác minh đủ điều kiện và đúng chính sách deprecation.
+1. **Extend** the contract without breaking current consumers when feasible.
+2. Transition consumers to the new path and test compatibility.
+3. Monitor which consumers still rely on the old contract.
+4. **Retire** old parts once prerequisites are verified per deprecation policy.
 
-Đây là tư duy **expand–migrate–contract** có thể áp dụng cả schema dữ liệu lẫn giao tiếp dịch vụ. Một thay đổi nhỏ ở provider không nên buộc mọi nhóm cùng deploy trong một phút nếu có thể thiết kế tương thích an toàn.
+This is the **expand–migrate–contract** mindset applicable to both data schemas and service interfaces. One small provider edit should not force every team to deploy in the exact same minute if safe compatibility can be engineered.
 
-## 10. Giảm coupling triển khai và quản lý thay đổi dữ liệu giữa các nhóm
+## 10. Cutting Deployment Coupling and Managing Cross-Team Data Changes
 
-### 10.1. Coupling là gì khi có nhiều nhóm?
+### 10.1. What Is Coupling Across Multiple Teams?
 
-**Coupling** thể hiện mức các thành phần hoặc nhóm phải biết về thay đổi bên kia, sửa đồng thời hoặc cùng được triển khai để một hành vi hoạt động. Một thay đổi giao diện nhỏ cần phối hợp năm phiên bản API và ba schema DB thường là tín hiệu **coupling cao**.
+**Coupling** reflects how much components or teams must know about each other’s changes, edit simultaneously, or deploy together for a behavior to work. One small UI change needing coordination across five API versions and three DB schemas usually signals **high coupling**.
 
-Không phải coupling nào cũng tránh được. Nhưng nếu mọi lần cải tiến đều cần “đồng bộ toàn hệ thống”, độ trễ và rủi ro release tăng.
+Not all coupling is avoidable. Yet if every improvement requires “system-wide synchronization,” release delay and risk climb.
 
-### 10.2. Giảm phụ thuộc triển khai bằng hợp đồng tương thích
+### 10.2. Reducing Deployment Coupling via Compatible Contracts
 
-Ví dụ dịch vụ Enrollment muốn đổi trường trạng thái. Nếu xóa trường cũ ngay khi thêm trường mới, các client chưa nâng cấp có thể hỏng. Thay vào đó:
+Suppose Enrollment wants to rename a status field. Removing the old field immediately when adding the new one breaks un-upgraded clients. Instead:
 
-1. Bổ sung trường mới theo cách được consumer hiện hành hỗ trợ.
-2. Kiểm chứng cả phiên bản API cũ và mới theo chính sách.
-3. Chuyển từng consumer, đo sử dụng hợp đồng.
-4. Thông báo thời điểm chấm dứt trường cũ theo quy trình deprecation.
-5. Chỉ xóa khi có bằng chứng những consumer cần thiết đã chuyển.
+1. Add the new field in a way supported by current consumers.
+2. Verify both old and new API paths per policy.
+3. Migrate consumers one by one and measure contract usage.
+4. Announce old-field sunset per deprecation process.
+5. Delete only after evidence confirms required consumers moved.
 
-**Tương thích ngược không phải đảm bảo tự động**: một client có thể không chấp nhận enum hoặc field lạ. Cần kiểm thử với hợp đồng và cách parser thực tế hoạt động.
+**Backward compatibility is not automatic**: a client may reject unknown fields or new enum values. Test against contracts and how parsers actually behave.
 
-### 10.3. Thay đổi DB: expand–migrate–contract
+### 10.3. DB Changes: Expand–Migrate–Contract
 
-Một thay đổi schema lớn thường nên được thực hiện theo những bước **không bắt mọi nhóm deploy cùng lúc**:
+Major schema changes should generally proceed in steps **avoiding forcing every team to deploy simultaneously**:
 
 ~~~mermaid
 flowchart LR
-    A["Schema cũ đang hoạt động"] --> B["Expand: bổ sung cấu trúc tương thích"]
-    B --> C["Migrate: chuyển logic/dữ liệu có kiểm soát"]
-    C --> D["Xác minh mọi consumer liên quan"]
-    D --> E["Contract: gỡ phần cũ theo chính sách"]
+    A["Old schema working"] --> B["Expand: add compatible structures"]
+    B --> C["Migrate: transition logic/data under control"]
+    C --> D["Verify all relevant consumers"]
+    D --> E["Contract: remove old parts per policy"]
 ~~~
 
-Lưu ý với dữ liệu thật:
+Notes for real data:
 
-- Không tự thay cột, bảng hoặc ràng buộc production khi thiếu thẩm quyền.
-- Có kế hoạch quan sát, rollback/forward-fix và bảo vệ dữ liệu.
-- Xét thời gian hai phiên bản cùng tồn tại trong rolling deployment.
-- Kiểm tra rằng cả mã cũ và mới có thể xử lý dữ liệu hợp lệ trong giai đoạn chuyển tiếp.
-- Thử migrations trên môi trường phù hợp với rủi ro khóa bảng, hiệu năng và tính nhất quán.
+- Never alter production columns, tables, or constraints without proper authority.
+- Maintain observability, rollback/forward-fix plans, and data protection.
+- Account for two versions coexisting during rolling deployments.
+- Verify both old and new code handle valid data during transition.
+- Test migrations in appropriate environments for table locking, performance, and consistency risks.
 
-**Rollback code không tự hoàn tác dữ liệu đã ghi hoặc email đã gửi.** Cách giảm phụ thuộc phải giữ khả năng khôi phục thực, không chỉ thay đổi thứ tự deployment trên giấy.
+**Code rollback does not automatically undo written data or sent emails.** Dependency-reduction techniques must preserve true recoverability, not merely reorder deployments on paper.
 
-### 10.4. Feature flags và branch by abstraction
+### 10.4. Feature Flags and Branch by Abstraction
 
-| Kỹ thuật | Dùng để giảm phụ thuộc nào? | Rủi ro phải quản lý |
+| Technique | Which Dependency It Reduces | Risks to Manage |
 | --- | --- | --- |
-| **Feature flag** | Merge/deploy mã an toàn trước khi mở hành vi, giảm nhu cầu đồng bộ ngày release. | Không thay authn/authz; nhiều cờ cũ làm khó kiểm thử; cần owner và kế hoạch gỡ. |
-| **Branch by abstraction** | Thay một thành phần lớn qua nhiều tích hợp nhỏ thay vì giữ nhánh dài. | Abstraction chuyển tiếp và hai cách triển khai tăng phức tạp; cần test tương đương. |
-| **Versioned contract** | Consumer và provider có thể nâng cấp lệch nhịp. | Chính sách version/deprecation, kiểm thử tương thích và support. |
-| **Idempotent operation** | Giảm rủi ro gửi lại message/request khi các hệ thống giao tiếp bất đồng bộ. | Cần định nghĩa business key, tính đúng đắn dữ liệu và giới hạn retry. |
-| **Event-driven communication** | Giảm coupling đồng bộ thời gian thực trong một số trường hợp. | Tăng độ phức tạp nhất quán cuối, xử lý lặp, ordering, observability. |
+| **Feature flag** | Safely merge/deploy code before enabling behavior, cutting release-date coupling. | Never replaces authn/authz; stale flags complicate testing; needs owner and removal plan. |
+| **Branch by abstraction** | Swap a large component via small integrations instead of long-lived branches. | Transitional abstraction and dual implementations add complexity; requires equivalent tests. |
+| **Versioned contract** | Consumers and providers upgrade on different cadences. | Versioning/deprecation policies, compatibility testing, and support load. |
+| **Idempotent operation** | Cuts risk of duplicate messages/requests across async communication. | Requires business keys, data correctness, and retry bounds. |
+| **Event-driven communication** | Cuts synchronous real-time coupling in some cases. | Adds eventual consistency, deduplication, ordering, and observability complexity. |
 
-Không chọn microservices, event bus hoặc feature flags **chỉ vì muốn giảm số lượng dependency trong sơ đồ**. Một kiến trúc phân tán không được thiết kế kỹ có thể làm **nhiều phụ thuộc runtime và vận hành hơn**.
+Do not adopt microservices, event buses, or feature flags **just to erase dependency arrows on a slide**. A poorly designed distributed architecture can create **more runtime and operational dependencies**.
 
-## 11. Phụ thuộc về hạ tầng, chuyên môn và nền tảng dùng chung
+## 11. Infrastructure, Expertise, and Shared Platform Dependencies
 
-### 11.1. Nhóm nền tảng có thể là điểm hỗ trợ hoặc nút thắt
+### 11.1. Platform Teams Can Be Enablers or Bottlenecks
 
-Một nhóm nền tảng có thể cung cấp:
+A platform team can provide:
 
-- Mẫu CI/CD đã kiểm chứng và khả năng tự cấu hình trong giới hạn.
-- Môi trường test cách ly, dữ liệu giả và công cụ dựng hệ thống.
-- Logging, metrics, tracing và cảnh báo dùng chung.
-- Quy tắc danh tính và quyền truy cập tích hợp.
-- Công cụ bảo mật, secret management, dependency scanning.
-- Mẫu triển khai/rollback có quyền và phê duyệt cần thiết.
+- Verified CI/CD templates and bounded self-configuration.
+- Isolated test environments, synthetic data, and system setup tools.
+- Shared logging, metrics, tracing, and alerting.
+- Integrated identity and access-control rules.
+- Security tooling, secret management, dependency scanning.
+- Deployment/rollback patterns with required rights and approvals.
 
-Nếu mọi thay đổi nhỏ phải gửi ticket cho platform và xếp hàng chờ, **một nhóm giúp nhiều đội lại trở thành điểm nghẽn liên tục**. Giảm phụ thuộc thường cần chuyển các yêu cầu lặp lại, ít rủi ro thành **khả năng tự phục vụ (self-service) được kiểm soát**.
+If every small change requires filing a platform ticket and queuing, **a team meant to help many teams turns into a chronic bottleneck**. Cutting dependencies often means turning repetitive, low-risk requests into **controlled self-service**.
 
-### 11.2. Self-service không đồng nghĩa “ai cũng có quyền làm mọi thứ”
+### 11.2. Self-Service Does Not Mean “Everyone Can Do Anything”
 
-Một khả năng tự phục vụ tốt có:
+Good self-service offers:
 
-1. Giao diện hoặc quy trình yêu cầu rõ, ít bước.
-2. Mẫu cấu hình an toàn, có kiểm tra tự động.
-3. Phân quyền và ngân sách/công suất phù hợp.
-4. Có quan sát và khả năng truy vết thay đổi.
-5. Hướng dẫn xử lý lỗi thông thường.
-6. Đường hỗ trợ khi có ngoại lệ, rủi ro cao hoặc hành vi ngoài dự kiến.
+1. Clear, low-friction request interfaces or workflows.
+2. Safe configuration templates with automated checks.
+3. Appropriate permissions and budgets/quotas.
+4. Observability and change audit trails.
+5. Guides for resolving common errors.
+6. Support paths for exceptions, high risks, or unexpected behavior.
 
-Ví dụ, Developers có thể tạo **môi trường DB thử nghiệm cách ly** theo template, nhưng không được tự tạo database production với dữ liệu học viên thật mà không có quyền và kiểm soát.
+For instance, Developers can spin up **isolated test DB environments** from templates, without being allowed to create production databases holding real learner data without authorization and controls.
 
-### 11.3. Giảm phụ thuộc vào chuyên gia duy nhất
+### 11.3. Reducing Single-Specialist Dependencies
 
-Khi chỉ một người hiểu schema, hệ thống build hoặc quyền truy cập, toàn tổ chức dễ bị chặn khi người ấy bận. Các biện pháp khả dĩ:
+When only one person understands a schema, build system, or access rights, the whole organization stalls whenever they are busy. Possible measures:
 
-- Pairing theo thay đổi thật, không chỉ buổi chuyển giao lý thuyết.
-- Viết hướng dẫn quyết định quan trọng và runbook ngắn.
-- Tạo kiểm tra tự động giúp tri thức thành bằng chứng có thể lặp lại.
-- Có người review dự phòng **đủ năng lực và thẩm quyền**, không ký duyệt hình thức.
-- Giới hạn WIP chuyên môn ở nơi đang quá tải.
-- Dành năng lực nâng kỹ năng thay vì yêu cầu chuyên gia làm mọi thứ.
+- Pairing on real changes, not just theoretical handover talks.
+- Writing concise guides on key decisions and short runbooks.
+- Creating automated checks that turn knowledge into repeatable evidence.
+- Having backup reviewers with **sufficient skill and authority**, not rubber stamps.
+- Limiting specialist WIP where overload occurs.
+- Spending capacity on upskilling rather than having the specialist do everything.
 
-Nhưng với các bước bắt buộc phải do người có chứng chỉ/quyền cụ thể thực hiện, **không tự mở rộng quyền** chỉ để giảm hàng đợi. Khi đó cần cải thiện năng lực, dự báo và đường phối hợp hợp lệ.
+However, for steps legally/certified to require specific roles, **do not bypass authority** just to shrink queues. Improve capacity, forecasting, and compliant coordination paths instead.
 
-### 11.4. Nhìn công suất của dịch vụ dùng chung
+### 11.4. Viewing Shared-Service Capacity
 
-Một platform team nhận yêu cầu của nhiều sản phẩm có thể không thể ưu tiên theo **Sprint Goal của riêng một đội**. Nếu mỗi nhóm xem nhu cầu của mình là khẩn cấp, việc đổi ưu tiên liên tục làm tổng thời gian chờ tăng.
+A platform team serving multiple products may be unable to prioritize according to **one single team’s Sprint Goal**. If every team marks its request urgent, constant reprioritization increases total wait time.
 
-Giải pháp có thể gồm:
+Potential solutions:
 
-| Tình huống | Cách cải thiện |
+| Situation | Improvement |
 | --- | --- |
-| Nhiều ticket nhỏ lặp lại | Tạo API/template self-service có guardrails. |
-| Nhiều yêu cầu cùng mốc cần | Công khai công suất, rủi ro và chính sách ưu tiên. |
-| Nhiều cấu hình giống nhau phải phê duyệt thủ công | Tự động hóa kiểm tra điều kiện được phép. |
-| Mọi dự án đều phụ thuộc một chuyên gia | Phát triển năng lực, tài liệu và reviewer dự phòng hợp lệ. |
-| Không biết ticket thuộc nhóm nào | Danh mục dịch vụ, owner, đường escalation rõ. |
-| Một nhóm thay đổi có tác động toàn sản phẩm | Cơ chế công bố hợp đồng và review ảnh hưởng liên nhóm. |
+| Many repetitive small tickets | Build self-service APIs/templates with guardrails. |
+| Multiple requests needing same deadline | Publish capacity, risks, and priority policies. |
+| Many identical configs manually approved | Automate checks for permitted conditions. |
+| Every project waits on one specialist | Build skills, docs, and qualified backup reviewers. |
+| Unclear which team owns a ticket | Service catalog, owners, clear escalation paths. |
+| One team’s change affects whole product | Contract publishing and cross-team impact reviews. |
 
-Không biến platform team thành “bộ phận phải giao mọi yêu cầu ngay lập tức”. **Tối ưu dòng giá trị của toàn hệ thống** cần cân bằng năng lực, mức rủi ro và các mục tiêu sản phẩm.
+Do not turn the platform team into “the department that must ship every request instantly.” **Whole-system value optimization** requires balancing capacity, risk, and product goals.
 
-## 12. Thiết kế ranh giới nhóm để giảm phụ thuộc lặp lại
+## 12. Designing Team Boundaries to Shrink Recurring Dependencies
 
-### 12.1. Các kiểu chia nhóm và hệ quả
+### 12.1. Grouping Models and Consequences
 
-| Mô hình tổ chức công việc | Lợi ích thường thấy | Nguy cơ phụ thuộc |
+| Work Organization Model | Common Benefit | Dependency Risk |
 | --- | --- | --- |
-| **Theo lớp kỹ thuật**: Web, API, DB, QA | Tập trung chuyên môn, dễ tiêu chuẩn hóa trong phạm vi hẹp. | Một tính năng giá trị phải đi qua nhiều hàng đợi. |
-| **Theo capability/luồng giá trị** | Nhiều năng lực cùng chịu trách nhiệm một hành trình người dùng. | Cần phối hợp nền tảng hoặc miền dữ liệu chung, có thể trùng lặp công nghệ. |
-| **Theo thành phần dùng chung** | Có owner ổn định cho thành phần phức tạp. | Owner trở thành người duyệt mọi thay đổi, queue tăng. |
-| **Platform product / self-service** | Giảm việc lặp và giúp nhóm sản phẩm tự phục vụ. | Nếu platform không coi nhóm phát triển là khách hàng, sẽ tạo API/tool khó dùng. |
-| **Nhóm hỗ trợ nâng năng lực (enabling)** | Giúp nhóm sản phẩm học kỹ thuật khó, giảm phụ thuộc dài hạn. | Nếu chỉ nhận ticket làm hộ, nhóm sản phẩm tiếp tục phụ thuộc. |
+| **By technical layer:** Web, API, DB, QA | Focused specialization, easy local standardization. | One valuable feature traverses multiple queues. |
+| **By capability/value stream** | Multiple skills jointly own one user journey. | Must coordinate shared platforms/data domains; possible tech duplication. |
+| **By shared component** | Stable owner for complex component. | Owner becomes gatekeeper for all edits; queues grow. |
+| **Platform product / self-service** | Cuts repeated work and enables product-team self-service. | If platform treats devs poorly as users, APIs/tools become hard to adopt. |
+| **Enabling team** | Helps product teams master hard skills, cutting long-term reliance. | If it just takes tickets and does the work, reliance stays. |
 
-Một tổ chức có thể kết hợp nhiều mô hình. Không có sơ đồ tổ chức hoàn hảo cho mọi sản phẩm và giai đoạn.
+An organization can blend models. No single org chart fits every product and stage.
 
-### 12.2. Team Topologies như công cụ tư duy
+### 12.2. Team Topologies as a Thinking Tool
 
-**Team Topologies** mô tả một số kiểu nhóm thường được dùng để thảo luận thiết kế tổ chức: **stream-aligned, platform, enabling, complicated-subsystem**; đồng thời nhấn mạnh những kiểu tương tác như **collaboration, X-as-a-Service và facilitating**.
+**Team Topologies** describes several team modes often used to discuss org design: **stream-aligned, platform, enabling, complicated-subsystem**, alongside interaction modes like **collaboration, X-as-a-Service, and facilitating**.
 
-Đây là **một mô hình tham khảo**, không phải cấu phần chính thức của Scrum hay quy định cần có đúng bốn loại nhóm trong mọi tổ chức.
+This is a **reference model**, not an official part of Scrum or a mandate that every organization create exactly four team types.
 
-Ví dụ áp dụng:
+Illustrative application:
 
-- Một **stream-aligned team** chịu trách nhiệm hành trình học viên tự đăng ký.
-- Một **platform team** cung cấp CI, môi trường và giám sát dưới dạng sản phẩm nội bộ.
-- Một **enabling team** hỗ trợ nhóm luồng giá trị phát triển kỹ năng kiểm thử giao dịch đồng thời.
-- Một **complicated-subsystem team** có thể sở hữu thành phần tối ưu lịch/xếp lớp rất chuyên sâu nếu chi phí nhận thức thực sự đòi hỏi.
+- A **stream-aligned team** owns the learner self-enrollment journey.
+- A **platform team** provides CI, environments, and monitoring as an internal product.
+- An **enabling team** helps the value-stream team build concurrent-transaction testing skills.
+- A **complicated-subsystem team** may own a highly specialized scheduling/placement engine if cognitive load truly warrants it.
 
-Điểm cần kiểm tra không phải tên nhóm đúng từ vựng, mà là **nhóm nào có thể giao giá trị tương đối độc lập, tương tác có chủ đích và không làm quá tải năng lực nhận thức**.
+The test is not whether team names match textbook vocabulary, but **which teams can deliver value fairly independently, interact intentionally, and avoid cognitive overload**.
 
-### 12.3. Ranh giới phần mềm và ranh giới giao tiếp ảnh hưởng nhau
+### 12.3. Software Boundaries and Communication Boundaries Shape Each Other
 
-**Conway's Law** thường được dùng để giải thích rằng thiết kế hệ thống và cấu trúc giao tiếp của tổ chức có xu hướng ảnh hưởng lẫn nhau. Nếu mọi thay đổi đều cần năm nhóm ký duyệt, kiến trúc có thể dần phản ánh những ranh giới ấy; nếu một dịch vụ dùng chung không có contract và self-service, nhiều nhóm phải gắn chặt vào lịch làm việc của đội sở hữu.
+**Conway’s Law** is commonly cited to note that system design and organizational communication structures tend to mirror each other. If every change needs five teams’ sign-off, architecture can gradually reflect those gates; if a shared service lacks contracts and self-service, consuming teams get tightly coupled to the owning team’s schedule.
 
-Tuy nhiên, **không dùng quy luật này như tiên đoán tuyệt đối**: kiến trúc tốt còn phụ thuộc giới hạn miền nghiệp vụ, an ninh, dữ liệu, chi phí và chuyên môn. Thay đổi cấu trúc nhóm khi chưa hiểu hệ thống có thể làm tăng rủi ro.
+Yet **do not treat this law as absolute destiny**: good architecture also depends on domain boundaries, security, data, cost, and expertise. Reshuffling teams without understanding the system can raise risk.
 
-### 12.4. Khi nào nên giữ một phụ thuộc?
+### 12.4. When Should a Dependency Be Kept?
 
-Một phụ thuộc có thể **đáng giữ** nếu:
+A dependency may be **worth keeping** if it:
 
-- Bảo vệ một chính sách an toàn, dữ liệu hoặc tuân thủ bắt buộc.
-- Cho phép tái sử dụng capability ổn định với hợp đồng rõ và chi phí tương tác thấp.
-- Giữ một chuyên môn thực sự phức tạp tại nơi đủ khả năng vận hành và bảo trì.
-- Tránh nhân bản một subsystem đắt hoặc nguy hiểm ở nhiều nơi.
+- Protects a mandatory safety, data, or compliance policy.
+- Reuses a stable capability behind clear contracts and low interaction cost.
+- Keeps genuinely complex expertise where it can be operated and maintained.
+- Prevents duplicating an expensive or hazardous subsystem across many places.
 
-Khi ấy mục tiêu là **làm phụ thuộc dễ dự đoán, có thể kiểm chứng và ít chờ**, thay vì cố xóa nó khỏi sơ đồ.
+In such cases, the goal is **making the dependency predictable, verifiable, and low-wait**, rather than erasing it from diagrams.
 
-## 13. Đồng bộ nhiều Scrum Team mà không làm sai Scrum
+## 13. Synchronizing Multiple Scrum Teams Without Breaking Scrum
 
-### 13.1. Một sản phẩm, nhiều Scrum Team: cần điểm tựa chung
+### 13.1. One Product, Multiple Scrum Teams: Shared Anchors Needed
 
-Theo **Scrum Guide 2020**, khi nhiều Scrum Team cùng làm trên **một sản phẩm**, họ cần:
+Per the **Scrum Guide 2020**, when multiple Scrum Teams work together on **one product**, they must:
 
-- Cùng hướng về **một Product Goal**.
-- Chia sẻ **một Product Backlog**.
-- Có **một Product Owner** cho sản phẩm, không phải hội đồng nhiều Product Owner có quyền ngang nhau.
-- Có cùng **Definition of Done** khi cùng làm một sản phẩm.
+- Align toward **one Product Goal**.
+- Share **one Product Backlog**.
+- Have **one Product Owner** for the product—not a committee of equal-authority Product Owners.
+- Share the same **Definition of Done** when working on the same product.
 
-Điều này khác với trường hợp nhiều nhóm làm **những sản phẩm độc lập** có Product Goal và Product Backlog riêng nhưng có API/phụ thuộc chung. Không nên gộp tất cả chỉ vì chúng cùng ở một hệ sinh thái.
+This differs from teams building **independent products** with distinct Product Goals and Product Backlogs while sharing APIs/dependencies. Do not lump everything together merely because they sit in the same ecosystem.
 
-### 13.2. Một DoD chung không đồng nghĩa mỗi team chạy một bộ test riêng rồi cộng lại
+### 13.2. One Shared DoD Does Not Mean Each Team Runs Separate Tests and Sums Them
 
-Ví dụ:
+For example:
 
-- Nhóm Web đạt test giao diện.
-- Nhóm Enrollment đạt unit tests.
-- Nhóm Identity đạt test xác thực.
+- Web team passes UI tests.
+- Enrollment team passes unit tests.
+- Identity team passes auth tests.
 
-Nếu bản tích hợp vẫn cho người khác đọc đăng ký trái quyền, **chưa có Increment đáp ứng DoD** cho hành vi đó. Chất lượng phải được kiểm chứng ở những ranh giới liên quan, không cộng ba lần “xong cục bộ” thành một “xong sản phẩm”.
+If the integrated build still lets someone read another user’s enrollment unauthorized, **there is no DoD-compliant Increment** for that behavior. Quality must be verified across relevant boundaries, not by summing three “local Dones” into one “product Done.”
 
-### 13.3. Phụ thuộc trong Sprint Planning
+### 13.3. Dependencies in Sprint Planning
 
-Khi Sprint Planning, Developers cân nhắc:
+During Sprint Planning, Developers consider:
 
-1. Sprint Goal của nhóm cần những điều kiện nào?
-2. Có phụ thuộc làm mục tiêu không khả thi theo dự báo không?
-3. Có thể chia lát cắt hoặc làm rõ hợp đồng trước khi chọn việc không?
-4. Ai sẽ chủ động làm việc với bên cung cấp đầu ra?
-5. Những rủi ro tích hợp cần kiểm tra sớm hơn ngày cuối?
-6. Nếu bên ngoài thay đổi ưu tiên, nhóm có thể thích ứng Sprint Backlog ra sao?
+1. What conditions does the team’s Sprint Goal require?
+2. Do dependencies threaten Sprint Goal feasibility per forecast?
+3. Can slices be split or contracts clarified before pulling work?
+4. Who will proactively coordinate with output providers?
+5. Which integration risks must be tested well before the final day?
+6. If external priorities shift, how can the team adapt its Sprint Backlog?
 
-**Sprint Backlog thuộc Developers**, được cập nhật trong suốt Sprint; không nên biến buổi họp điều phối liên nhóm thành nơi quản lý áp đặt danh sách task bất chấp Sprint Goal.
+**The Sprint Backlog belongs to Developers** and updates throughout the Sprint; cross-team coordination meetings must not become places where managers dictate task lists regardless of the Sprint Goal.
 
-### 13.4. Daily Scrum không phải cuộc họp báo cáo liên nhóm
+### 13.4. Daily Scrum Is Not a Cross-Team Status Reporting Meeting
 
-Trong Scrum, Daily Scrum là sự kiện 15 phút của **Developers** để kiểm tra tiến độ hướng Sprint Goal và điều chỉnh Sprint Backlog. Nó **không bắt buộc** phải là cuộc họp mọi nhóm báo cáo cho một quản lý trung tâm.
+In Scrum, the Daily Scrum is a 15-minute event for **Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. It is **not required** to be a meeting where every team reports to a central manager.
 
-Khi có một phụ thuộc giữa các nhóm:
+When a cross-team dependency arises:
 
-- Những người liên quan có thể trao đổi trực tiếp sau Daily Scrum.
-- Có thể cùng chạy một phiên tích hợp/kiểm thử để chốt vấn đề.
-- Có thể dùng một kênh async rõ thông tin và quy ước phản hồi.
-- Cần escalation nếu quyền hoặc thứ tự ưu tiên không thể giải quyết ở cấp đang làm.
+- Involved people can talk directly right after the Daily Scrum.
+- They can run a joint integration/testing session to resolve it.
+- They can use a clear async channel with response conventions.
+- Escalate if authority or priority order cannot be settled at the working level.
 
-Đừng chờ tới cuộc họp tổng hợp hằng tuần nếu có thể giải quyết hợp đồng API bằng một cuộc trao đổi kỹ thuật ngắn ngay hôm nay.
+Do not wait for a weekly rollup meeting when a brief technical conversation today can settle an API contract.
 
-### 13.5. Scrum of Scrums, Nexus và mô hình mở rộng
+### 13.5. Scrum of Scrums, Nexus, and Scaling Models
 
-Trong thực hành mở rộng, tổ chức có thể dùng:
+In scaling practice, organizations may use:
 
-- **Scrum of Scrums** như một cách phối hợp giữa đại diện các nhóm về trở ngại/tích hợp.
-- **Nexus** như một framework mở rộng được thiết kế nhằm tăng khả năng tạo Increment tích hợp của nhiều Scrum Team cùng sản phẩm.
-- Các cuộc refinement/kiểm thử tích hợp hoặc điều phối roadmap chung phù hợp ngữ cảnh.
+- **Scrum of Scrums** as a representative coordination technique for impediments/integration.
+- **Nexus** as a Scrum scaling framework aimed at increasing multi-team ability to build integrated Increments on one product.
+- Joint refinement/integration testing or roadmap alignment as fits context.
 
-Những cách này **không phải các sự kiện hoặc vai trò bắt buộc của Scrum Guide áp dụng cho mọi đội**. Một cuộc Scrum of Scrums không tự giải quyết phụ thuộc kỹ thuật nếu không có **owner, quyết định, hợp đồng và kiểm chứng bản tích hợp**.
+These are **not mandatory events or roles of the core Scrum Guide for all teams**. A Scrum of Scrums will not fix technical dependencies without **owners, decisions, contracts, and integrated build verification**.
 
-Nếu cuộc họp chỉ liệt kê “team A đang chờ team B” mỗi lần, nó đang **theo dõi phụ thuộc** nhưng chưa **giảm phụ thuộc**.
+If the meeting merely recites “Team A is waiting on Team B” every session, it is **tracking dependencies** without **reducing dependencies**.
 
-## 14. Kanban và flow metrics để nhìn thấy thời gian chờ liên nhóm
+## 14. Kanban and Flow Metrics to Expose Cross-Team Wait Time
 
-### 14.1. Biểu diễn công việc xuyên qua các nhóm
+### 14.1. Visualizing Work Flowing Across Teams
 
-Một luồng tham khảo:
+A reference flow:
 
 ~~~mermaid
 flowchart LR
     A["Ready"] --> B["Developing"]
     B --> C["Cross-team review / contract"]
     C --> D["Integrated verification"]
-    D --> E["Done theo policy"]
+    D --> E["Done per policy"]
     C -. "Blocked / rework" .-> B
     D -. "Rework" .-> B
 ~~~
 
-Điểm quan trọng không phải tên cột, mà là **Definition of Workflow (DoW)**: các loại item, mốc bắt đầu/kết thúc, chính sách chuyển trạng thái, cách kiểm soát WIP và xử lý blocked.
+What matters is not column names, but the **Definition of Workflow (DoW)**: item types, start/finish points, transition policies, WIP controls, and blocked-item handling.
 
-Nếu công việc vẫn chưa đạt Finished nhưng bị kéo ra khỏi bảng khi “gửi cho team khác”, bảng có thể đẹp hơn trong khi **thời gian thực của người dùng chưa được rút ngắn**.
+If unfinished work gets pulled off the board when “sent to another team,” the board looks cleaner while **actual user wait time has not shrunk**.
 
-### 14.2. Bốn flow metrics nền tảng
+### 14.2. Four Foundational Flow Metrics
 
-| Metric | Cách hiểu | Ứng dụng khi có phụ thuộc |
+| Metric | Meaning | Application with Dependencies |
 | --- | --- | --- |
-| **WIP** | Số item đã Started nhưng chưa Finished tại một thời điểm. | Thấy công việc đang bị đẩy vào nhiều hàng đợi. |
-| **Cycle time** | Thời gian Started → Finished của item hoàn tất. | Đo tốc độ hoàn tất xuyên nhiều bước, không chỉ coding. |
-| **Work item age** | Thời gian item đang dở tính từ Started tới hiện tại. | Thấy phụ thuộc đang làm các item cũ ngày càng già. |
-| **Throughput** | Số item Finished trong một khoảng thời gian. | Quan sát nhịp hoàn tất của cả hệ thống, tránh chỉ đếm task cục bộ. |
+| **WIP** | Items Started yet not Finished at a point in time. | Exposes work pushed into multiple queues. |
+| **Cycle time** | Elapsed Started → Finished time for completed items. | Measures end-to-end completion speed, not just coding. |
+| **Work item age** | Elapsed time an in-progress item has spent since Started. | Spots dependencies causing aging items to stagnate. |
+| **Throughput** | Items Finished in a time window. | Tracks whole-system completion pace rather than local task counts. |
 
-Một PBI chờ review ngoài nhóm vẫn là **WIP** nếu nó đã Started nhưng chưa Finished theo chính sách. Đừng cho item “ngủ” ở một bảng khác để che tuổi chờ.
+A PBI awaiting external review remains **WIP** if it has Started and not Finished per policy. Never let items “sleep” on another board to hide wait age.
 
-### 14.3. Đo blocked time, nhưng định nghĩa cho rõ
+### 14.3. Measuring Blocked Time—With Clear Definitions
 
-Ví dụ, một PBI có chu trình:
+For example, a PBI goes through:
 
-| Hoạt động | Thời gian minh họa |
+| Activity | Illustrative Duration |
 | --- | ---: |
-| Phát triển và kiểm chứng cục bộ | 2 ngày |
-| Chờ hợp đồng API từ nhóm khác | 3 ngày |
-| Tích hợp và sửa sai lệch | 1 ngày |
-| Chờ môi trường E2E | 2 ngày |
-| Kiểm chứng cuối và đạt Done | 1 ngày |
-| **Tổng cycle time** | **9 ngày** |
+| Local development and verification | 2 days |
+| Waiting for API contract from other team | 3 days |
+| Integration and mismatch fixes | 1 day |
+| Waiting for E2E environment | 2 days |
+| Final verification and reaching Done | 1 day |
+| **Total cycle time** | **9 days** |
 
-Theo cách chia **không chồng lấn thời gian** trong ví dụ, phần chờ thuần là **5/9 ngày**, tức khoảng **55,6%** chu kỳ. Đây là ví dụ cho thấy giảm hàng đợi có thể hữu ích hơn ép người viết code nhanh hơn.
+Under this example’s **non-overlapping intervals**, pure waiting is **5/9 days**, or about **55.6%**. This illustrates how shrinking queues can outperform pressuring developers to type faster.
 
-Nhưng trong thực tế, các hoạt động có thể **chồng lấn** hoặc có chờ xen kẽ với công việc khác. Muốn tính tỷ lệ blocked hợp lệ phải công bố mốc, cách đếm, dữ liệu và tránh cộng trùng giờ.
+In reality, activities can **overlap** or waits can interleave with other work. Valid blocked-ratio calculations require stating boundaries, counting rules, data, and avoiding double-counting hours.
 
-### 14.4. Service Level Expectation không phải lời hứa cứng
+### 14.4. Service Level Expectation Is Not a Rigid Promise
 
-Kanban có thể dùng **Service Level Expectation (SLE)**: kỳ vọng có tính xác suất cho thời gian hoàn tất theo workflow và tập dữ liệu thích hợp. SLE giúp thấy item nào có nguy cơ vượt nhịp thường gặp, từ đó hỏi sớm về phụ thuộc.
+Kanban can use a **Service Level Expectation (SLE)**: a probabilistic expectation for completion time based on workflow rules and suitable historical data. SLE flags items risking exceeding typical pace so teams ask about dependencies early.
 
-SLE không tự là hợp đồng **SLA**, không bảo đảm mọi item hoàn tất đúng một số ngày và không phải lý do bỏ test/DoD. Khi các item có loại, kích cỡ và rủi ro khác nhau, cần phân nhóm hoặc chú thích để dự báo có ý nghĩa.
+An SLE is not a contractual **SLA**, does not guarantee every item finishes in exact days, and never excuses skipping tests/DoD. When items vary in type, size, and risk, segment or annotate data for meaningful forecasts.
 
-### 14.5. Little's Law trong ngữ cảnh hàng đợi
+### 14.5. Little’s Law in Queue Contexts
 
-Với một hệ thống luồng tương đối ổn định và thỏa các điều kiện áp dụng, **Little's Law** mô tả quan hệ giữa mức WIP trung bình, thông lượng và thời gian trung bình:
+For a relatively stable flow system satisfying applicable assumptions, **Little’s Law** relates average WIP, throughput rate, and average cycle time:
 
 \[
 \overline{\text{WIP}}\approx
 \text{Throughput rate}\times\overline{\text{Cycle time}}.
 \]
 
-Ví dụ minh họa: nếu luồng ổn định có trung bình **12 item đang dở** và hoàn tất trung bình **4 item/tuần**, thời gian trong hệ thống trung bình xấp xỉ:
+Illustrative example: if a stable stream averages **12 items in progress** and completes an average of **4 items/week**, average time in system is approximately:
 
 \[
-\frac{12}{4}=3\text{ tuần}.
+\frac{12}{4}=3\text{ weeks}.
 \]
 
-Kết quả này không bảo đảm một PBI bất kỳ sẽ xong sau đúng ba tuần. Nếu hàng đợi thay đổi nhanh, phạm vi Started/Finished không nhất quán hoặc throughput không ổn định, không nên áp công thức như một dự báo chính xác.
+This does not guarantee any particular PBI finishes in three weeks. If queues shift rapidly, Started/Finished boundaries vary, or throughput is unstable, do not apply the formula as an exact prediction.
 
-## 15. Cơ chế phối hợp thực dụng giữa các nhóm
+## 15. Pragmatic Cross-Team Coordination Mechanisms
 
-### 15.1. Thiết kế nhịp phù hợp với tính chất phụ thuộc
+### 15.1. Matching Cadence to Dependency Nature
 
-| Mức nhịp | Hoạt động minh họa | Mục tiêu |
+| Cadence Level | Illustrative Activity | Objective |
 | --- | --- | --- |
-| **Ngay khi phát sinh** | Hai đầu mối cùng giải quyết một contract mismatch qua chat/call/pairing. | Phản hồi nhanh, không chờ cuộc họp định kỳ. |
-| **Hằng ngày khi đang tích hợp** | Kiểm tra item blocked hoặc PR/mainline lỗi liên nhóm. | Giữ luồng ổn định và bảo vệ Sprint Goal. |
-| **Khi chuẩn bị chọn việc** | Refinement/kiểm tra phụ thuộc, ví dụ chấp nhận chung. | Chia lát cắt và giảm rủi ro trước khi bắt đầu. |
-| **Trước các mốc release** | Kiểm tra tương thích, runbook, quyền, rollout và điều kiện dừng. | Bảo đảm phát hành an toàn dù các nhóm deploy lệch nhịp. |
-| **Theo chu kỳ cải tiến** | Xem dependency age, blocked time, hàng đợi và lỗi tích hợp. | Chọn phụ thuộc lặp lại để loại bỏ bằng kỹ thuật/tổ chức. |
+| **As soon as it arises** | Two liaisons resolve a contract mismatch via chat/call/pairing. | Fast feedback without waiting for recurring meetings. |
+| **Daily while integrating** | Check blocked items or cross-team broken PRs/mainline. | Keep flow steady and protect Sprint Goals. |
+| **When preparing to pull work** | Refinement/dependency check, shared acceptance examples. | Slice work and cut risk before starting. |
+| **Before release milestones** | Check compatibility, runbooks, permissions, rollout, and halt criteria. | Ensure safe releases even when teams deploy out of sync. |
+| **Improvement intervals** | Review dependency age, blocked time, queues, and integration bugs. | Pick recurring dependencies to eliminate via tech/org changes. |
 
-Không nên đồng nhất **phối hợp tốt với nhiều cuộc họp**. Một hợp đồng API được ghi rõ và test tự động có thể giảm nhiều vòng hỏi–đáp.
+Do not equate **good coordination with lots of meetings**. A clear API contract and automated tests eliminate many back-and-forth cycles.
 
-### 15.2. Working agreements liên nhóm
+### 15.2. Cross-Team Working Agreements
 
-Một thỏa thuận làm việc có thể gồm:
+A working agreement can cover:
 
-- Cách công bố **consumer/provider owner** và kênh liên lạc.
-- Mẫu yêu cầu đủ bối cảnh, không thiếu đầu ra hoặc điều kiện kiểm chứng.
-- Thời điểm review hợp đồng khi có thay đổi phá tương thích.
-- Thời gian phản hồi được kỳ vọng **theo loại yêu cầu và năng lực**, không hứa SLA tùy tiện.
-- Chính sách blocked, escalation, thay đổi thứ tự ưu tiên và truyền thông rủi ro.
-- Cách đảm bảo CI/mainline, test tích hợp và các phiên bản cùng tồn tại.
-- Người có thẩm quyền thay đổi production và quy trình khôi phục.
-- Thời điểm đánh giá thỏa thuận và loại bỏ thủ tục gây chờ không cần thiết.
+- How **consumer/provider owners** and contact channels are published.
+- Request templates with enough context, outputs, and verification criteria.
+- When contracts are reviewed for breaking changes.
+- Expected response times **by request type and capacity**, avoiding arbitrary SLAs.
+- Policies for blocked work, escalation, priority changes, and risk communication.
+- How CI/mainline, integration tests, and coexisting versions are maintained.
+- Who holds authority for production edits and recovery procedures.
+- When the agreement is reviewed to remove needless waiting procedures.
 
-**Working agreement không phải quyền tự bỏ chuẩn bảo mật hoặc phê duyệt bắt buộc.** Nó làm cách phối hợp minh bạch, có thể điều chỉnh dựa trên bằng chứng.
+**A working agreement never grants license to bypass security standards or mandatory approvals.** It makes coordination transparent and evidence-adaptable.
 
-### 15.3. Quyết định cần ghi lại và truyền tới bên bị ảnh hưởng
+### 15.3. Documenting and Communicating Decisions to Affected Parties
 
-Khi một quyết định thay đổi hành vi API, dữ liệu hoặc quyền:
+When a decision alters API behavior, data, or permissions:
 
-1. Ghi **vấn đề và những lựa chọn** có liên quan.
-2. Chỉ rõ người có quyền quyết và người phải được tham vấn.
-3. Nêu **quyết định, lý do, ảnh hưởng**, phiên bản và chiến lược chuyển tiếp.
-4. Thông báo các consumer bị ảnh hưởng và cách kiểm chứng.
-5. Cập nhật tài liệu/contract tests khi cần.
+1. Record the **problem and relevant options**.
+2. Name the decision authority and who must be consulted.
+3. State the **decision, rationale, impact**, versions, and transition plan.
+4. Notify affected consumers and how to verify.
+5. Update docs/contract tests as needed.
 
-Một **Architecture Decision Record (ADR)** ngắn có thể hữu ích cho quyết định kỹ thuật ảnh hưởng nhiều nhóm. Với thay đổi nhỏ và rõ, mô tả trong PR/ticket có thể đủ; không cần tạo ADR cho mọi dòng code.
+A brief **Architecture Decision Record (ADR)** helps for technical decisions affecting multiple teams. For small, clear edits, PR/ticket notes suffice; do not write ADRs for every line of code.
 
-### 15.4. RACI/DACI chỉ để làm rõ trách nhiệm, không thay công việc nhóm
+### 15.4. RACI/DACI Clarify Accountability Without Replacing Team Work
 
-Các bảng như **RACI** (Responsible, Accountable, Consulted, Informed) hoặc **DACI** (Driver, Approver, Contributors, Informed) có thể hữu ích khi một quyết định liên nhóm cứ bị trì hoãn vì **không ai biết ai có quyền quyết**.
+Charts like **RACI** (Responsible, Accountable, Consulted, Informed) or **DACI** (Driver, Approver, Contributors, Informed) help when cross-team decisions stall because **nobody knows who decides**.
 
-Không nên dùng chúng để tạo tầng duyệt cho mọi thao tác. Cũng cần tránh nhập nhằng giữa **Accountable trong một bảng quyết định** và các **accountabilities chính thức của Scrum**. Bảng điều phối không thể tự thay Product Owner, Developers hay Scrum Master.
+Do not use them to add approval gates to every action. Also avoid confusing **Accountable in a decision matrix** with formal **Scrum accountabilities**. Coordination tables cannot replace the Product Owner, Developers, or Scrum Master.
 
-### 15.5. Escalation cần đi kèm phương án
+### 15.5. Escalations Must Include Proposed Options
 
-Thay vì nhắn “Team B làm chúng tôi trễ”, một thông điệp điều phối có thể là:
+Instead of messaging “Team B is delaying us,” a coordination message might read:
 
-> “PBI đăng ký hiện chưa thể kiểm thử trên DB tích hợp vì D-03 chưa đáp ứng. Điều kiện cần là môi trường cách ly chạy test tranh chỗ cuối; nếu không có trước mốc kiểm chứng tiếp theo, PBI không đạt DoD. Chúng tôi đề xuất dùng template môi trường thử đã được Platform phê duyệt; cần xác nhận quyền cấp và đầu mối hỗ trợ.”
+> “The enrollment PBI cannot yet be verified on the integration DB because D-03 is unmet. We need an isolated environment to run the last-seat race test; without it before the next integration check, the PBI misses DoD. We propose using the Platform-approved test environment template and need provisioning confirmation plus a support liaison.”
 
-Thông điệp này chỉ rõ **ảnh hưởng, điều kiện, phương án, quyền và bước tiếp**, tăng khả năng đưa ra quyết định hơn là thông báo trách móc.
+This specifies **impact, condition, option, authority, and next step**, accelerating decisions instead of casting blame.
 
-## 16. Tình huống xuyên suốt: bốn nhóm cùng giao chức năng đăng ký khóa học
+## 16. End-to-End Case: Four Teams Delivering Course Enrollment
 
-### 16.1. Bối cảnh và ranh giới sản phẩm
+### 16.1. Context and Product Boundary
 
-Giả sử một doanh nghiệp phát triển nền tảng học trực tuyến có Product Goal:
+Suppose an enterprise developing an online learning platform has the Product Goal:
 
-> Học viên đủ điều kiện có thể tự đăng ký khóa học miễn phí còn chỗ và biết trạng thái chính xác, không phải nhờ nhân viên hỗ trợ các trường hợp thông thường.
+> Eligible learners can self-enroll in free courses with open seats and see accurate status without needing support staff for standard cases.
 
-Có bốn nhóm phối hợp:
+Four teams coordinate:
 
-| Nhóm giả định | Phạm vi chính | Điều họ cần từ bên khác |
+| Hypothetical Team | Primary Scope | What They Need from Others |
 | --- | --- | --- |
-| **Journey** | Giao diện web và trải nghiệm đăng ký. | Enrollment API, quy tắc xác thực, môi trường tích hợp. |
-| **Enrollment** | Quy tắc đăng ký, sức chứa, idempotency và dữ liệu. | Identity contract, DB test, CI/observability. |
-| **Identity** | Xác thực, claims, quyền truy cập và các hợp đồng danh tính. | Cấu hình nền tảng và hiểu nhu cầu quyền của consumer. |
-| **Platform** | CI, môi trường thử, khả năng triển khai/quan sát theo chính sách. | Yêu cầu năng lực rõ ràng để cung cấp self-service hiệu quả. |
+| **Journey** | Web UI and enrollment experience. | Enrollment API, auth rules, integration environment. |
+| **Enrollment** | Enrollment rules, capacity, idempotency, and data. | Identity contract, test DB, CI/observability. |
+| **Identity** | Authentication, claims, permissions, and identity contracts. | Platform config and understanding consumer permission needs. |
+| **Platform** | CI, test environments, policy-compliant deploy/observability. | Clear capability needs to provide effective self-service. |
 
-Bốn nhóm trên chỉ là **ví dụ tổ chức**. Nếu tất cả cùng làm **một sản phẩm theo Scrum**, cần duy trì các điều kiện Scrum đã nêu ở mục 13. Nếu Platform cung cấp một sản phẩm nội bộ độc lập hoặc Identity là sản phẩm nền tảng phục vụ nhiều sản phẩm khác, có thể có backlog/PO riêng theo ranh giới sản phẩm thật; cần **quy tắc phối hợp và quyết định ưu tiên giữa các sản phẩm**.
+These four teams are only an **organizational example**. If all build **one Scrum product**, the Scrum conditions in section 13 apply. If Platform supplies an independent internal product or Identity is a platform product serving many apps, separate backlogs/POs may fit real product boundaries, requiring **cross-product coordination and priority rules**.
 
-### 16.2. Hành vi nghiệp vụ và chuẩn chất lượng chung
+### 16.2. Shared Business Behavior and Quality Standards
 
-Điều kiện chấp nhận quan trọng:
+Key acceptance conditions:
 
-1. Học viên đăng nhập và đủ quyền.
-2. Khóa học miễn phí có chỗ trống tại thời điểm xác nhận.
-3. Một học viên không có hai đăng ký hiệu lực cho cùng khóa.
-4. Hai người tranh chỗ cuối không thể cùng được xác nhận vượt sức chứa.
-5. Người học biết trạng thái đúng sau thành công, hết chỗ, lỗi tạm thời hoặc retry.
-6. Người dùng không thể đọc dữ liệu đăng ký riêng của người khác.
+1. Learner is authenticated and eligible.
+2. Free course has open seats at confirmation time.
+3. One learner never holds two active enrollments for the same course.
+4. Two users racing for the last seat cannot both be confirmed beyond capacity.
+5. Learners see accurate status upon success, sold-out, transient error, or retry.
+6. Users cannot read another user’s private enrollment data.
 
-Đây không phải toàn bộ đặc tả hệ thống thật. Nhưng bất kỳ lát cắt được tuyên bố **Done** nào cho hành vi đăng ký thực cũng phải giữ những kiểm soát liên quan theo phạm vi/DoD, không trì hoãn phần an toàn tới “nhóm khác sẽ làm Sprint sau”.
+This is not a full production specification. Yet any slice declared **Done** for real enrollment behavior must uphold relevant scope/DoD controls rather than deferring safety to “another team next Sprint.”
 
-### 16.3. Bản đồ phụ thuộc ban đầu
+### 16.3. Initial Dependency Map
 
 ~~~mermaid
 flowchart LR
-    J["Journey: UI"] -. "D-01: contract" .-> E["Enrollment: API + dữ liệu"]
-    E -. "D-02: claims / quyền" .-> I["Identity"]
-    E -. "D-03: DB test" .-> P["Platform"]
+    J["Journey: UI"] -. "D-01: contract" .-> E["Enrollment: API + data"]
+    E -. "D-02: claims / permissions" .-> I["Identity"]
+    E -. "D-03: test DB" .-> P["Platform"]
     J -. "D-04: CI / staging" .-> P
     I -. "D-05: config / secrets" .-> P
 ~~~
 
-Theo quy ước trong bài, mũi tên từ **bên cần** tới **bên cung cấp điều kiện**. Mỗi cạnh cần được kiểm tra xem có thể giảm, xử lý song song hoặc chuyển thành hợp đồng ổn định không.
+Per lesson convention, arrows run from **needing party** to **condition provider**. Every edge must be examined to see if it can be removed, parallelized, or turned into a stable contract.
 
-### 16.4. Phân biệt ba tình trạng ban đầu
+### 16.4. Distinguishing Three Initial States
 
-| Phụ thuộc | Quan sát giả định | Đánh giá sơ bộ |
+| Dependency | Hypothetical Observation | Preliminary Assessment |
 | --- | --- | --- |
-| **D-01: API contract** | Journey đã viết UI theo giả định, chưa thống nhất response khi hết chỗ. | Rủi ro làm lại; có thể giải quyết nhanh bằng ví dụ và contract test. |
-| **D-02: Identity** | Identity có API ổn định nhưng nhóm Enrollment không biết claim nào được bảo đảm. | Vấn đề tri thức/hợp đồng, chưa chắc cần đổi API. |
-| **D-03: DB test** | Platform cấp môi trường theo ticket; môi trường dùng chung đang quá tải. | Nút thắt năng lực và quy trình có khả năng lặp lại. |
-| **D-04: CI/staging** | Có pipeline cục bộ nhưng chưa kiểm tra phiên bản phối hợp. | Nguy cơ “xanh riêng lẻ, đỏ khi ghép”. |
-| **D-05: secrets/config** | Identity cần chính sách cấp quyền hợp lệ. | Phụ thuộc có thể bắt buộc; nên giảm chờ bằng template an toàn chứ không bỏ duyệt. |
+| **D-01: API contract** | Journey coded UI on assumptions; sold-out response unaligned. | Rework risk; solvable quickly with examples and contract tests. |
+| **D-02: Identity** | Identity has a stable API, yet Enrollment is unsure which claims are guaranteed. | Knowledge/contract gap; may not require API code changes. |
+| **D-03: test DB** | Platform provisions envs via tickets; shared env is overloaded. | Recurring capacity and process bottleneck. |
+| **D-04: CI/staging** | Local pipelines exist, yet combined versions are untested. | Risk of “green individually, red when combined.” |
+| **D-05: secrets/config** | Identity needs valid provisioning policy. | Potentially mandatory dependency; cut waits via safe templates, not skipping review. |
 
-Không nên đưa cả năm cạnh vào danh sách **blocker đang xảy ra** nếu một số chỉ là rủi ro tương lai hoặc nhu cầu làm rõ.
+Do not lump all five edges into **active blockers** if some are future risks or clarification needs.
 
-## 17. Lập kế hoạch giảm phụ thuộc trước khi bắt đầu và trong khi làm
+## 17. Planning Dependency Reduction Before Starting and During Execution
 
-### 17.1. Bước 1 — Cùng chốt hành trình giá trị
+### 17.1. Step 1 — Lock the Value Journey Together
 
-Product Owner và người hiểu nghiệp vụ xác nhận:
+Product Owner and domain experts confirm:
 
-- Lát cắt đầu **chỉ gồm khóa miễn phí**, không thu học phí.
-- Không cần email xác nhận trong phạm vi đầu nếu giao diện đã xác minh được trạng thái và người dùng có thể biết kết quả đúng.
-- Quy tắc không trùng, không vượt sức chứa và quyền riêng tư là **bắt buộc**.
-- Kết quả người dùng quan trọng hơn việc mọi nhóm báo đã hoàn thành số task riêng.
+- First slice covers **free courses only**, no payments.
+- Email confirmation is excluded from initial scope if UI verifies status and users see accurate results.
+- No-duplicate, capacity, and privacy rules are **mandatory**.
+- User outcomes matter more than each team reporting individual task counts.
 
-Nếu email xác nhận là một cam kết nghiệp vụ bắt buộc, không được tùy tiện loại bỏ. Cần hỏi người có quyền quyết định về giá trị/phạm vi, đồng thời tuân thủ những nghĩa vụ áp dụng.
+If email confirmation is a mandatory business commitment, it must not be arbitrarily dropped. Consult value/scope decision authorities while honoring applicable obligations.
 
-### 17.2. Bước 2 — Chốt hợp đồng sớm để giảm chờ
+### 17.2. Step 2 — Lock Contracts Early to Cut Waits
 
-Journey và Enrollment cùng thống nhất ví dụ:
+Journey and Enrollment align on an example:
 
 ~~~json
 {
@@ -910,695 +910,695 @@ Journey và Enrollment cùng thống nhất ví dụ:
 }
 ~~~
 
-Các tình huống cần thống nhất:
+Scenarios to clarify:
 
-| Kịch bản | Quy tắc phản hồi cần rõ |
+| Scenario | Response Rule to Clarify |
 | --- | --- |
-| Đăng ký mới thành công | Trạng thái xác nhận và định danh bản ghi theo quyền. |
-| Đã đăng ký trước đó | Không tạo bản ghi trùng; trả trạng thái phù hợp. |
-| Hết chỗ | Không lưu đăng ký sai; phản hồi rõ. |
-| Request gần đồng thời | Không xác nhận quá sức chứa, dữ liệu nhất quán. |
-| Timeout sau khi server đã lưu | Không suy tự động là thất bại; có cơ chế tra/khôi phục trạng thái thật. |
-| Gọi API trái quyền | Server từ chối, không lộ dữ liệu. |
+| New enrollment succeeds | Confirmed status and record ID per authorization. |
+| Already enrolled earlier | No duplicate record; return appropriate status. |
+| Sold out | Do not persist invalid enrollment; respond clearly. |
+| Near-simultaneous requests | Never confirm beyond capacity; consistent data. |
+| Timeout after server saved | Never assume failure automatically; support querying/recovering real status. |
+| Unauthorized API call | Server denies without leaking data. |
 
-Một số hành vi có thể được mô tả bằng Gherkin:
+Behaviors can be written in Gherkin:
 
 ~~~gherkin
-Feature: Đăng ký khóa học miễn phí giữa nhiều thành phần
+Feature: Free course enrollment across multiple components
 
-  Scenario: Học viên đăng ký thành công
-    Given học viên A đã xác thực và đủ điều kiện cho khóa X
-    And khóa X còn ít nhất một chỗ
-    When A gửi yêu cầu đăng ký khóa X
-    Then hệ thống lưu đúng một đăng ký hiệu lực cho A
-    And giao diện hiển thị kết quả xác nhận tương ứng
+  Scenario: Learner enrolls successfully
+    Given learner A is authenticated and eligible for course X
+    And course X has at least one open seat
+    When A submits an enrollment request for course X
+    Then the system persists exactly one active enrollment for A
+    And the UI displays the corresponding confirmation result
 
-  Scenario: Hai học viên tranh chỗ cuối
-    Given khóa X còn đúng một chỗ
-    When hai học viên đủ điều kiện gửi yêu cầu đồng thời
-    Then tối đa một đăng ký mới được xác nhận
-    And số đăng ký hiệu lực không vượt sức chứa
+  Scenario: Two learners race for the last seat
+    Given course X has exactly one open seat
+    When two eligible learners submit requests simultaneously
+    Then at most one new enrollment is confirmed
+    And active enrollments do not exceed capacity
 
-  Scenario: Học viên cố xem thông tin người khác
-    Given học viên B không có quyền xem đăng ký riêng của A
-    When B yêu cầu thông tin đăng ký của A qua API
-    Then hệ thống từ chối truy cập
-    And không trả dữ liệu đăng ký riêng của A
+  Scenario: Learner tries viewing another person's info
+    Given learner B lacks permission to view A's private enrollment
+    When B requests A's enrollment info via API
+    Then the system denies access
+    And returns none of A's private enrollment data
 
-  Scenario: Gửi lại sau khi mất phản hồi
-    Given yêu cầu đăng ký ban đầu của A đã lưu thành công
-    And A không nhận được phản hồi mạng
-    When A gửi lại cùng yêu cầu hoặc tra trạng thái theo cơ chế đã định
-    Then không có đăng ký hiệu lực thứ hai của A cho cùng khóa
-    And A có thể biết trạng thái thật
+  Scenario: Retry after losing response
+    Given A's initial enrollment request succeeded on the server
+    And A lost the network response
+    When A retries the same request or queries status per defined mechanism
+    Then no second active enrollment exists for A in that course
+    And A can learn the real status
 ~~~
 
-Những ví dụ này giúp **nhiều nhóm hiểu chung tiêu chuẩn**, nhưng chưa tự động là test chạy được. Cần triển khai contract/integration/end-to-end tests phù hợp với hệ thống và quyền.
+These examples build **shared standard understanding across teams**, yet are not runnable tests by themselves. Appropriate contract/integration/end-to-end tests must be implemented per system and permissions.
 
-### 17.3. Bước 3 — Thống nhất quyền và dữ liệu từ sớm
+### 17.3. Step 3 — Align Permissions and Data Early
 
-Enrollment và Identity xác nhận:
+Enrollment and Identity confirm:
 
-- Token/claim nào đáng tin và nơi kiểm tra xác thực.
-- Kiểm tra phân quyền ở server, không chỉ ẩn UI.
-- Cơ chế user identity cho database lookup.
-- Trường dữ liệu nào consumer được phép thấy.
-- Test từ chối trái quyền và kịch bản token không hợp lệ.
+- Which tokens/claims are trusted and where authentication is checked.
+- Server-side authorization enforcement, not merely hiding UI buttons.
+- User identity mapping for database lookups.
+- Which data fields consumers are permitted to see.
+- Unauthorized-access and invalid-token test cases.
 
-Không cần chờ Identity viết lại dịch vụ nếu API hiện tại đã đáp ứng; đôi khi **trao đổi hợp đồng và test** là đủ để gỡ D-02.
+Identity does not need to rewrite its service if current APIs suffice; often **contract alignment and tests** resolve D-02.
 
-### 17.4. Bước 4 — Giảm chờ ở Platform
+### 17.4. Step 4 — Reduce Platform Wait Times
 
-Platform và Enrollment cùng định nghĩa môi trường thử:
+Platform and Enrollment jointly define the test environment:
 
-| Điều kiện | Minh chứng cần có |
+| Condition | Evidence Needed |
 | --- | --- |
-| Dữ liệu test không dùng hồ sơ học viên thật trái phép. | Chính sách và cơ chế tạo dữ liệu phù hợp. |
-| Có thể tái hiện tranh chỗ cuối. | Test đồng thời chạy được với DB và transaction tương ứng. |
-| Quyền runner được giới hạn. | Pipeline chỉ có quyền cần thiết; không lộ secrets. |
-| Có khả năng khởi tạo/thu hồi môi trường. | Template và hướng dẫn self-service hợp lệ. |
-| Kết quả test liên kết tới version. | CI run/commit/version rõ, có thể điều tra lỗi. |
+| Test data avoids unauthorized real learner records. | Proper data generation policy and mechanism. |
+| Can reproduce last-seat race conditions. | Concurrency tests run against matching DB and transactions. |
+| Runner permissions are bounded. | Pipeline holds only needed rights; secrets never leak. |
+| Can provision/teardown environments. | Valid self-service templates and guides. |
+| Test results tie to versions. | Clear CI run/commit/version for defect investigation. |
 
-Nếu chỉ một phép thử cần quyền đặc biệt, không nên cấp quyền production cho tất cả Developers. Thay vào đó xây **một luồng cấp quyền, template hoặc hỗ trợ chuyên biệt có thời gian phản hồi rõ**.
+If only one test needs elevated privileges, never grant production access to all Developers. Build **a specific provisioning flow, template, or specialist support path with clear response times**.
 
-### 17.5. Bước 5 — Tích hợp theo các thay đổi nhỏ
+### 17.5. Step 5 — Integrate in Small Changes
 
-Một chuỗi thay đổi kỹ thuật an toàn:
+A safe technical sequence:
 
-1. Cập nhật hợp đồng và test mẫu giữa Journey–Enrollment.
-2. Tạo endpoint đọc trạng thái từ dữ liệu hợp lệ và quyền phù hợp.
-3. Thêm hành vi ghi đăng ký cùng ràng buộc không trùng, transaction và test tích hợp.
-4. Kết nối UI với API thật, kiểm tra hành vi hết chỗ và request lặp.
-5. Kiểm thử các đường rủi ro, quyền và concurrency trên bản tích hợp.
-6. Chỉ mở khả năng cho người dùng khi tiêu chí chất lượng và release policy đạt.
+1. Update contracts and sample tests between Journey and Enrollment.
+2. Create status-read endpoint backed by valid data and permissions.
+3. Add enrollment-write behavior with uniqueness constraints, transactions, and integration tests.
+4. Wire UI to real API, verifying sold-out and retry behaviors.
+5. Test risk paths, permissions, and concurrency on the integrated build.
+6. Enable capability for users only when quality and release policies pass.
 
-Các PR có thể merge trước khi toàn tính năng được phát hành **nếu không phá đường sử dụng hiện tại và được cô lập an toàn**. Nhưng không được gọi tính năng chưa đáp ứng DoD là Increment hoàn tất chỉ vì có code đã merge hoặc một feature flag tắt.
+PRs may merge before full feature release **if they do not break existing paths and are safely isolated**. Yet an un-DoD feature must not be called a completed Increment just because code merged or sits behind an off feature flag.
 
-### 17.6. Bước 6 — Theo dõi theo mục tiêu thay vì theo số task cục bộ
+### 17.6. Step 6 — Track by Goal Instead of Local Task Counts
 
-Nhóm có thể xem bảng:
+Teams can track a table:
 
-| Câu hỏi | Chỉ báo hữu ích |
+| Question | Useful Indicator |
 | --- | --- |
-| Có **hành trình người dùng đầu cuối** chạy trên bản tích hợp chưa? | Một test/smoke test xuyên Web–Enrollment–Identity–DB. |
-| Phụ thuộc nào đang thực sự chặn Done? | Thẻ blocked có owner, tuổi chờ và điều kiện gỡ. |
-| Các hợp đồng có ổn định không? | Contract test và số vòng thay đổi gây rework. |
-| Hành vi dữ liệu có đúng không? | Integration/concurrency tests và quan sát dữ liệu nhất quán. |
-| Có thể rollout/khôi phục an toàn không? | Runbook, quyền, kiểm tra sau deploy và kế hoạch xử lý side effects. |
-| Học viên có đạt kết quả không? | Phản hồi thực tế và tỷ lệ hoàn tất tác vụ khi được phép đo. |
+| Does an **end-to-end user journey** run on the integrated build? | A smoke/journey test across Web–Enrollment–Identity–DB. |
+| Which dependencies are truly blocking Done? | Blocked cards with owner, wait age, and exit condition. |
+| Are contracts stable? | Contract tests and rework cycles caused by drift. |
+| Is data behavior accurate? | Integration/concurrency tests and consistency checks. |
+| Can we roll out/recover safely? | Runbooks, permissions, post-deploy checks, and side-effect plans. |
+| Are learners achieving outcomes? | Real feedback and task completion rates when measurable. |
 
-Một Dashboard có “nhóm A 95% task, nhóm B 90% task” **không trả lời** liệu người học có thể đăng ký thành công hay không.
+A dashboard saying “Team A 95% tasks, Team B 90% tasks” **does not answer** whether learners can enroll successfully.
 
-## 18. Khi phụ thuộc bị chặn hoặc thay đổi giữa chừng
+## 18. When Dependencies Block or Change Mid-Stream
 
-### 18.1. Tình huống: hợp đồng Identity thay đổi
+### 18.1. Scenario: Identity Contract Changes
 
-Giả sử Identity thông báo sẽ thay cấu trúc claim trong token. Enrollment có thể cần sửa phân quyền; Journey lo lỗi đăng nhập. Nhóm nên:
+Suppose Identity announces token claim changes. Enrollment may need to update permission checks; Journey fears login issues. Teams should:
 
-1. Đánh giá ngay những consumer/version bị ảnh hưởng.
-2. Xem hợp đồng cũ có thể tiếp tục được hỗ trợ trong giai đoạn chuyển tiếp không.
-3. Tạo test cho cả kịch bản hợp lệ và từ chối trái quyền.
-4. Đưa ra lộ trình tương thích và dự báo rủi ro.
-5. Tránh triển khai thay đổi phá tương thích đột ngột khi các consumer chưa sẵn sàng.
-6. Cập nhật điều kiện Done/release và runbook nếu cần.
+1. Immediately assess affected consumers/versions.
+2. Check if the old contract can remain supported during transition.
+3. Add tests for both valid access and unauthorized rejection.
+4. Establish a compatibility roadmap and risk forecast.
+5. Avoid deploying sudden breaking changes before consumers are ready.
+6. Update Done/release criteria and runbooks if needed.
 
-Không được giữ token cũ không an toàn chỉ để “không bị phụ thuộc”; có những thay đổi bảo mật phải triển khai theo hướng dẫn khẩn cấp. Khi ấy ưu tiên an toàn, phối hợp theo quy trình có thẩm quyền và truyền thông tác động.
+Never keep an insecure old token just to “avoid dependencies”; urgent security fixes must roll out per emergency guidance. Prioritize safety, coordinate via authorized processes, and communicate impact.
 
-### 18.2. Tình huống: Platform không cấp được môi trường DB tích hợp
+### 18.2. Scenario: Platform Cannot Provision the Integration DB Environment
 
-Không nên chọn một trong hai cực:
+Avoid either extreme:
 
-- **Cực 1:** “Chúng ta sẽ báo Done dù test concurrency chưa chạy.”
-- **Cực 2:** “Mọi người chỉ ngồi chờ; không có gì khác có thể làm.”
+- **Extreme 1:** “We will report Done even without running concurrency tests.”
+- **Extreme 2:** “Everyone sits idle; nothing else can be done.”
 
-Cách xử lý hợp lý:
+Reasonable handling:
 
-- Ghi rõ **điều gì bị chặn và vì sao**.
-- Tìm khả năng tự phục vụ/template hợp lệ hoặc người dự phòng.
-- Đẩy các kiểm tra cục bộ/contract có thể làm sớm, nhưng **không đánh tráo chúng thành bằng chứng tích hợp**.
-- Thảo luận lại thứ tự công việc và cách tập trung người hỗ trợ.
-- Nếu không thể đạt DoD đúng hạn, công khai dự báo và điều chỉnh phạm vi/mốc theo quyền; không hạ chuẩn bắt buộc.
+- State clearly **what is blocked and why**.
+- Seek valid self-service/template options or backup staff.
+- Advance local/contract checks safely early, **without misrepresenting them as integration proof**.
+- Revisit work order and where people can help.
+- If DoD cannot be met on time, publish updated forecasts and adjust scope/milestones per authority; never lower mandatory quality bars.
 
-### 18.3. Tình huống: đối tác bên ngoài trễ
+### 18.3. Scenario: External Partner Delays
 
-Nếu dịch vụ thông báo của đối tác trễ, cần xét liệu **email xác nhận có bắt buộc cho lát cắt đang giao không**:
+If an external notification service delays, check whether **confirmation emails are mandatory for the current slice**:
 
-- Nếu không bắt buộc trong phạm vi đã thống nhất, có thể tách khả năng gửi email thành hạng mục sau; giao trạng thái chính xác qua UI khi đạt DoD.
-- Nếu bắt buộc về nghiệp vụ hoặc pháp lý, cần quản lý phụ thuộc như điều kiện hoàn tất, có phương án fallback hợp lệ và truyền thông rủi ro.
-- Nếu có hợp đồng/mock, có thể xây các phần còn lại sớm nhưng phải **kiểm tra tích hợp thật** trước khi tuyên bố chức năng phụ thuộc đối tác Done.
+- If optional within agreed scope, defer email sending to a later item; deliver accurate UI status meeting DoD.
+- If mandatory by business or law, treat the dependency as a completion condition, prepare valid fallbacks, and communicate risk.
+- With contracts/mocks, build remaining parts early yet **run real integration checks** before declaring partner-dependent features Done.
 
-Điều quan trọng là **không gọi việc bỏ một điều kiện bắt buộc là “Agile thích ứng”**.
+Crucially, **never call dropping a mandatory condition “Agile adaptability.”**
 
-### 18.4. Hướng dẫn ứng phó cho một blocker
+### 18.4. Response Guide for a Blocker
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện item bị chặn"] --> B["Xác nhận phụ thuộc và hậu quả"]
-    B --> C{"Có thể loại bỏ / thu hẹp an toàn?"}
-    C -- "Có" --> D["Chia lát cắt, hợp đồng hoặc self-service"]
-    C -- "Không" --> E["Đưa owner và bên cung cấp cùng ra quyết định"]
-    D --> F["Kiểm chứng đầu ra trên bản tích hợp"]
-    E --> G{"Cần thẩm quyền / công suất khác?"}
-    G -- "Có" --> H["Escalation với lựa chọn và tác động"]
-    G -- "Không" --> F
+    A["Item detected as blocked"] --> B["Confirm dependency and consequences"]
+    B --> C{"Can it be safely removed / narrowed?"}
+    C -- "Yes" --> D["Slice work, contract, or self-service"]
+    C -- "No" --> E["Bring owner and provider together to decide"]
+    D --> F["Verify output on integrated build"]
+    E --> G{"Needs different authority / capacity?"}
+    G -- "Yes" --> H["Escalate with options and impact"]
+    G -- "No" --> F
     H --> F
-    F --> I{"Đạt điều kiện cần?"}
-    I -- "Chưa" --> B
-    I -- "Có" --> J["Tiếp tục PBI, cập nhật dự báo và bài học"]
+    F --> I{"Criteria met?"}
+    I -- "Not yet" --> B
+    I -- "Yes" --> J["Resume PBI, update forecast and lessons"]
 ~~~
 
-Sơ đồ không cho phép bỏ qua sự cố dữ liệu/bảo mật. Khi có tác động tới người dùng hoặc nghĩa vụ khẩn, cần **ứng cứu theo chính sách tương ứng** trước khi chỉ xử lý như blocker backlog thông thường.
+The diagram never allows bypassing data/security incidents. When users face harm or urgent obligations arise, trigger **appropriate incident response** before treating it as an ordinary backlog blocker.
 
-### 18.5. Gỡ phụ thuộc nhưng không đẩy rủi ro sang nhóm khác
+### 18.5. Removing Dependencies Without Shifting Risk to Another Team
 
-Một “giải pháp” giảm chờ của Journey bằng cách yêu cầu Enrollment làm thêm mọi thay đổi UI-related cho tất cả consumer có thể **dịch chuyển WIP và nghẽn** thay vì cải thiện toàn hệ thống. Nhóm cần xem:
+A “fix” cutting Journey’s wait by forcing Enrollment to build UI-specific logic for every consumer may simply **shift WIP and bottlenecks** instead of improving the system. Teams must check:
 
-- Thời gian từ nhu cầu tới Increment **toàn luồng** có giảm không?
-- Lượng rework/công việc support có tăng ở phía provider không?
-- Số lần thay đổi API phá tương thích có giảm không?
-- Người dùng có nhận giá trị sớm và đúng hơn không?
-- Tải và trực sự cố của các đội có bền vững không?
+- Did **end-to-end** time from need to Increment drop?
+- Did rework/support load rise for the provider?
+- Did breaking API changes drop?
+- Do users get value sooner and more accurately?
+- Are team workloads and on-call duties sustainable?
 
-**Giảm phụ thuộc thực sự** cần cải thiện flow và chất lượng chung, không chỉ báo cáo tiến độ của một đội.
+**True dependency reduction** improves overall flow and quality, not just one team’s progress report.
 
-## 19. Đo lường tác động của việc giảm phụ thuộc
+## 19. Measuring the Impact of Dependency Reduction
 
-### 19.1. Chọn thước đo cho vấn đề đã quan sát
+### 19.1. Choosing Metrics for Observed Problems
 
-| Metric | Định nghĩa tham khảo | Câu hỏi |
+| Metric | Reference Definition | Question |
 | --- | --- | --- |
-| **Blocked time** | Thời gian item không thể tiến triển vì điều kiện được ghi nhận, theo cách tính chung. | Chờ nhóm khác chiếm bao nhiêu trong cycle time? |
-| **Dependency age** | Thời gian từ khi phụ thuộc được ghi hoặc trở thành blocker tới hiện tại/giải quyết. | Phụ thuộc nào đang tồn đọng quá lâu? |
-| **Cross-team handoffs** | Số lần chuyển giao quyền xử lý/đầu ra theo quy ước. | Có nhiều cổng không tạo giá trị không? |
-| **Cycle time** | Thời gian Started → Finished của hạng mục hoàn tất. | Giá trị mất bao lâu để hoàn thành xuyên qua các nhóm? |
-| **Work item age** | Tuổi hạng mục đang dở. | Item nào bị mắc kẹt dù throughput chung có vẻ tốt? |
-| **WIP và throughput** | Việc đang dở và số item hoàn tất trong khoảng đo. | Có tích lũy hàng đợi khi mỗi nhóm tối đa hóa độ bận? |
-| **Integration failure rate** | Số/tỷ lệ bản tích hợp có lỗi theo định nghĩa đã thống nhất. | Các hợp đồng và kiểm thử có phát hiện sai khác đủ sớm? |
-| **Lead time for change** | Thời gian từ mốc thay đổi chọn đến khi triển khai theo quy ước. | Phụ thuộc có kéo dài khả năng đưa thay đổi ra dùng? |
-| **Rework** | Công việc phải sửa do hiểu sai/phụ thuộc thay đổi, theo cách nhận diện. | Việc làm rõ hợp đồng sớm có giảm làm lại? |
-| **Outcome người dùng** | Tác vụ hoàn tất, lỗi đăng ký, hỗ trợ cần thiết, trải nghiệm thực. | Giảm chờ có tạo giá trị hay chỉ giảm thủ tục? |
+| **Blocked time** | Time an item cannot progress due to a recorded condition, under shared counting rules. | How much cycle time goes to waiting on other teams? |
+| **Dependency age** | Time from when a dependency was logged or blocked until now/resolution. | Which dependencies have lingered too long? |
+| **Cross-team handoffs** | Count of execution/output ownership transfers per convention. | Are there non-value-adding gates? |
+| **Cycle time** | Elapsed Started → Finished time for completed items. | How long does value take to finish across teams? |
+| **Work item age** | Age of currently open items. | Which items are stuck even when overall throughput looks fine? |
+| **WIP and throughput** | Open items and completed items in the measurement window. | Are queues building while every team maximizes busyness? |
+| **Integration failure rate** | Count/share of failed integrated builds per agreed definition. | Are contracts and tests catching mismatches early enough? |
+| **Lead time for change** | Time from chosen change point to deployment per convention. | Do dependencies delay delivering changes into use? |
+| **Rework** | Work requiring fixes due to misunderstandings/shifting dependencies, as identified. | Did early contract alignment cut rework? |
+| **User outcome** | Task completions, enrollment errors, support load, real experience. | Did cutting waits create value or just trim procedures? |
 
-Các metric chỉ có ý nghĩa khi **mốc, đơn vị, phạm vi và chất lượng dữ liệu** được ghi rõ. Không dùng số dependency đã đóng hoặc số PR mỗi cá nhân làm KPI thay thế giá trị.
+Metrics are meaningful only when **milestones, units, scope, and data quality** are stated clearly. Never use closed-dependency counts or PRs per person as value KPIs.
 
-### 19.2. So sánh trước–sau có guardrails
+### 19.2. Before–After Comparison with Guardrails
 
-Giả sử nhóm thử ký hợp đồng API sớm và cấp môi trường tự phục vụ, quan sát hai giai đoạn minh họa:
+Suppose teams trial early API contracts and self-service environments across two illustrative periods:
 
-| Chỉ số | Trước cải tiến | Sau cải tiến |
+| Metric | Before Improvement | After Improvement |
 | --- | ---: | ---: |
-| Số PBI cùng loại hoàn tất trong kỳ | 10 | 11 |
-| Cycle time trung vị | 12 ngày | 8 ngày |
-| Thời gian blocked trung vị do phụ thuộc | 5 ngày | 2 ngày |
-| Rework vì lệch API contract | 4 trường hợp | 1 trường hợp |
-| Lỗi nghiêm trọng sau phát hành | 0 | 0 |
+| Comparable PBIs finished in period | 10 | 11 |
+| Median cycle time | 12 days | 8 days |
+| Median dependency-blocked time | 5 days | 2 days |
+| Rework from API contract drift | 4 cases | 1 case |
+| Severe post-release defects | 0 | 0 |
 
-Đây là **dữ liệu giả để luyện cách đọc**. Có tín hiệu cải thiện flow và ít sửa lại vì hợp đồng, nhưng chưa thể khẳng định **cải tiến đã gây ra toàn bộ chênh lệch**:
+This is **synthetic data for reading practice**. Flow and contract-rework signals look improved, yet we cannot prove **the improvement caused all the difference**:
 
-- Hai tập PBI có cùng loại, quy mô và rủi ro không?
-- Có sự cố môi trường hoặc kỳ nghỉ ở giai đoạn nền không?
-- Bằng chứng lỗi có được thu đủ lâu sau release không?
-- Điều kiện Finished/DoD và cách ghi blocked có thay đổi không?
-- Có chuyển công việc sang team Platform hoặc support mà chưa được tính không?
+- Were both PBI sets comparable in type, size, and risk?
+- Were there environment outages or holidays in the baseline period?
+- Were defects observed long enough post-release?
+- Did Finished/DoD rules or blocked-logging habits change?
+- Was uncounted work shifted onto Platform or support?
 
-Không có lỗi nghiêm trọng quan sát trong mẫu nhỏ **không đồng nghĩa chứng minh không có rủi ro**.
+Zero severe defects observed in a small sample **does not prove zero risk exists**.
 
-### 19.3. Tính tỷ lệ thời gian chờ minh họa
+### 19.3. Illustrative Wait-Time Ratio Calculation
 
-Ví dụ một PBI mất **9 ngày** từ Started đến Done; hai khoảng chờ không chồng lấn là **3 ngày** chờ API contract và **2 ngày** chờ môi trường:
+Suppose a PBI takes **9 days** from Started to Done; two non-overlapping waits are **3 days** for an API contract and **2 days** for an environment:
 
 \[
-\text{Tỷ lệ chờ minh họa}
+\text{Illustrative wait ratio}
 =\frac{3+2}{9}\times 100\%
-\approx55{,}6\%.
+\approx55.6\%.
 \]
 
-Nếu giảm phần chờ từ **5 xuống 2 ngày**, trong khi các khoảng khác giữ nguyên, tổng thời gian **theo giả định đơn giản** có thể từ 9 xuống 6 ngày. Nhưng thực tế có thể phát sinh rework, việc chồng lấn, queue khác hoặc tăng khối lượng nên **không hứa chắc giảm đúng ba ngày**.
+If waiting drops from **5 to 2 days** while other intervals stay unchanged, total duration **under simple assumptions** could drop from 9 to 6 days. In practice, rework, parallel work, other queues, or volume spikes can occur, so **never promise an exact three-day reduction**.
 
-### 19.4. Lead indicator và lag indicator
+### 19.4. Lead and Lag Indicators
 
-- **Leading signals:** hợp đồng được làm rõ trước code, dependency age thấp hơn, review waiting time giảm, test tích hợp chạy sớm hơn.
-- **Lagging outcomes:** cycle time giảm bền vững, ít lỗi hậu tích hợp, các Increment đáp ứng DoD sớm hơn, người dùng hoàn tất tác vụ tốt hơn.
+- **Leading signals:** contracts clarified before coding, lower dependency age, shorter review waits, integration tests running earlier.
+- **Lagging outcomes:** sustained lower cycle time, fewer post-integration bugs, Increments meeting DoD earlier, higher user task completion.
 
-Một thay đổi có thể cải thiện lead indicator nhưng chưa đủ thời gian để thấy outcome. Nhóm nên ghi điều đã biết và chờ thêm bằng chứng, thay vì tuyên bố thành công sớm.
+A change can improve leading signals before outcomes have time to show. Record what is known and wait for more evidence rather than declaring victory prematurely.
 
-### 19.5. Đo hệ thống, không ép mọi nhóm giống nhau
+### 19.5. Measuring the System, Not Forcing Every Team to Be Identical
 
-Nếu mỗi nhóm đo cycle time bằng một workflow khác nhau, không thể **cộng trung bình** rồi gọi đó là “thời gian hoàn tất sản phẩm” mà không có ranh giới nhất quán. Có thể đo **đầu–cuối của một lát cắt giá trị**, đồng thời dùng các metrics cục bộ để tìm nơi chờ.
+If teams measure cycle time on different workflows, you cannot **average the averages** and call it “product completion time” without consistent boundaries. Measure **end-to-end on a value slice** while using local metrics to pinpoint waits.
 
-Mục tiêu là tìm **nút thắt có thể cải thiện**, không xếp hạng nhóm Web với Platform hoặc đổ lỗi người giữ dependency già nhất.
+The goal is finding **improvable bottlenecks**, not ranking Web against Platform or blaming whoever holds the oldest dependency.
 
-## 20. Những tình huống cần cân nhắc khi nhiều sản phẩm và tổ chức cùng liên quan
+## 20. Considerations When Multiple Products and Organizations Interact
 
-### 20.1. Một sản phẩm nhiều Scrum Team khác nhiều sản phẩm có API chung
+### 20.1. One Product with Many Scrum Teams vs. Multiple Products Sharing an API
 
-Hai trường hợp dễ bị nhầm:
+Two easily confused cases:
 
-| Tình huống | Định hướng phối hợp |
+| Situation | Coordination Direction |
 | --- | --- |
-| **Nhiều Scrum Team làm một sản phẩm** | Hướng tới Product Goal, Product Backlog, Product Owner và Definition of Done chung như Scrum Guide mô tả; tích hợp theo tiêu chuẩn sản phẩm. |
-| **Nhiều sản phẩm độc lập tiêu thụ một dịch vụ chung** | Các backlog/PO theo ranh giới sản phẩm riêng; cần contract, chính sách thay đổi, công suất, đường xử lý và ưu tiên liên sản phẩm minh bạch. |
+| **Multiple Scrum Teams building one product** | Align on shared Product Goal, Product Backlog, Product Owner, and Definition of Done as described in the Scrum Guide; integrate to product standards. |
+| **Multiple independent products consuming a shared service** | Separate backlogs/POs per product boundary; need contracts, change policies, capacity, incident paths, and transparent cross-product prioritization. |
 
-Nếu cùng một đơn vị kinh doanh có nhiều thương hiệu hoặc sản phẩm, **không tự suy ra chỉ có một Product Owner cho mọi thứ**. Cần xác định **sản phẩm thật** dựa trên giá trị, người dùng, trách nhiệm và quyết định phát triển/vận hành.
+If one business unit has multiple brands or products, **never assume a single Product Owner owns everything**. Identify **real products** based on value, users, accountability, and build/ops decisions.
 
-### 20.2. Phụ thuộc vào đối tác ngoài quyền quản lý trực tiếp
+### 20.2. Dependencies on External Partners Outside Direct Control
 
-Đối tác cung cấp API xác thực, thanh toán hoặc thông báo có thể thay đổi dịch vụ với nhịp khác. Nhóm không thể đơn giản “yêu cầu họ dự Sprint Planning”.
+Partners providing auth, payment, or notification APIs evolve on different rhythms. Teams cannot simply “invite them to Sprint Planning.”
 
-Biện pháp phù hợp:
+Appropriate measures:
 
-- Dùng hợp đồng và chính sách version/deprecation đã thỏa thuận.
-- Có môi trường thử, account test và dữ liệu an toàn được cấp hợp lệ.
-- Giám sát tín hiệu nhà cung cấp và khả năng chuyển tuyến.
-- Thử failure modes phù hợp, chẳng hạn timeout, retry, unavailable.
-- Có phương án fallback khi được phép và an toàn.
-- Ghi rõ giới hạn SLA/điều khoản, không tự hứa thay đối tác.
-- Cân nhắc rủi ro tập trung vào một nhà cung cấp nếu hậu quả lớn.
+- Rely on agreed contracts and version/deprecation policies.
+- Maintain authorized sandboxes, test accounts, and safe test data.
+- Monitor provider signals and fallback routing capability.
+- Test relevant failure modes: timeout, retry, unavailable.
+- Prepare safe fallbacks where permitted.
+- Document SLA/term limits without making promises on the partner’s behalf.
+- Weigh single-vendor concentration risk if failure impact is large.
 
-Tăng số meeting trong nội bộ **không khắc phục được API đối tác không ổn định**; cần giảm coupling và có cách phát hiện/khôi phục.
+Adding internal meetings **will not fix an unstable partner API**; reduce coupling and build detection/recovery instead.
 
-### 20.3. Phụ thuộc bảo mật/pháp lý bắt buộc
+### 20.3. Mandatory Security and Legal Dependencies
 
-Một số thay đổi liên quan dữ liệu cá nhân, quyền truy cập, thanh toán hoặc tuân thủ cần đánh giá theo chính sách. Giảm phụ thuộc không đồng nghĩa bỏ những quyết định được quy định.
+Changes touching personal data, access rights, payments, or compliance require policy reviews. Cutting dependencies never means dropping regulated decisions.
 
-Có thể cải thiện:
+Ways to improve:
 
-1. Đưa chuyên gia vào sớm ở bước thiết kế, không mời ở ngày cuối.
-2. Chuẩn hóa những trường hợp thường gặp và tiêu chí xét duyệt.
-3. Tự động hóa phép kiểm tra **được phép** và giữ log truy vết.
-4. Có hướng dẫn để nhóm chuẩn bị đủ đầu vào trước khi yêu cầu.
-5. Dự báo công suất và có người dự phòng có thẩm quyền.
+1. Engage specialists early in design, not on the final day.
+2. Standardize common cases and review criteria.
+3. Automate **permitted** checks with audit logs.
+4. Provide guides so teams submit complete inputs on first request.
+5. Forecast capacity and designate authorized backup reviewers.
 
-Đừng đổi **rủi ro không thể chấp nhận** lấy chỉ số lead time ngắn. Khi có incident gây hại, dùng đường ứng cứu có thẩm quyền thay vì chờ vòng sắp thứ tự backlog thường lệ.
+Never trade **unacceptable risk** for shorter lead time. When harmful incidents strike, use authorized incident response rather than normal backlog prioritization.
 
-### 20.4. Phụ thuộc múi giờ và làm việc phân tán
+### 20.4. Time-Zone and Distributed Work Dependencies
 
-Khi các nhóm làm ở các múi giờ khác nhau:
+When teams span time zones:
 
-- Ghi contract, quyết định và tiêu chí kiểm chứng ở nơi tra cứu được.
-- Có đầu mối và khoảng thời gian liên lạc chồng lấn hợp lý.
-- Phân biệt việc cần trao đổi đồng bộ với việc có thể async.
-- Có chính sách phản hồi theo mức khẩn và người dự phòng.
-- Không biến lệch múi giờ thành yêu cầu một nhóm trực đêm mãi.
-- Dùng CI/contract tests để giảm nhu cầu xác nhận thủ công vào một khung giờ.
+- Record contracts, decisions, and verification criteria in searchable places.
+- Establish clear liaisons and reasonable overlapping contact windows.
+- Separate topics needing synchronous talk from async work.
+- Set urgency-based response policies and backups.
+- Never turn time-zone gaps into permanent night shifts for one team.
+- Use CI/contract tests to cut manual approvals tied to one clock window.
 
-**Tài liệu hóa giúp trao đổi bất đồng bộ**, nhưng nếu phụ thuộc là một quyết định khó và nhiều giả định xung đột, một buổi trao đổi ngắn đúng người có thể rẻ hơn hàng chục tin nhắn.
+**Documentation aids async communication**, yet when a dependency involves a hard decision with conflicting assumptions, one brief call with the right people beats dozens of messages.
 
-### 20.5. Phụ thuộc sau bàn giao và khôi phục sự cố
+### 20.5. Post-Handoff and Incident Recovery Dependencies
 
-Luồng giá trị chưa kết thúc ở merge hoặc deployment. Khi có sự cố:
+The value stream does not end at merge or deployment. During an incident:
 
-- Support cần biết phiên bản, giới hạn và cách xác minh người dùng an toàn.
-- On-call cần dashboard, runbook, quyền và đầu mối Developers.
-- Nhóm quản lý dữ liệu cần biết cách sửa/khôi phục có truy vết.
-- Product Owner cần tín hiệu outcome và rủi ro để điều chỉnh backlog.
+- Support needs version info, limits, and safe user-verification steps.
+- On-call needs dashboards, runbooks, rights, and Developer contacts.
+- Data owners need traceable fix/recovery procedures.
+- Product Owner needs outcome and risk signals to adapt the backlog.
 
-Nếu một sản phẩm không thể được hỗ trợ khi nhóm phát triển kết thúc Sprint, tổ chức đã tạo **phụ thuộc vận hành chưa được giải quyết**. Release readiness, observability, kế hoạch khôi phục và tri thức hỗ trợ cần được xây vào cách làm.
+If a product cannot be supported once developers end a Sprint, the organization has created an **unresolved operational dependency**. Release readiness, observability, recovery plans, and support knowledge belong in the way of working.
 
-## 21. Những phản mẫu phổ biến
+## 21. Common Anti-Patterns
 
-| Phản mẫu | Hậu quả | Điều chỉnh |
+| Anti-Pattern | Consequence | Adjustment |
 | --- | --- | --- |
-| **Chia mọi backlog item theo frontend/backend/QA** | Nhiều “Done cục bộ” nhưng không có Increment dùng được. | Bắt đầu bằng lát cắt dọc giá trị, tích hợp và test sớm. |
-| **Chỉ lập danh sách team A chờ team B** | Biết có phụ thuộc nhưng không có điều kiện gỡ. | Thêm consumer/provider, đầu ra, owner, tác động, mốc kiểm chứng. |
-| **Vẽ đồ thị một lần rồi coi là bất biến** | Không phản ánh API, ưu tiên và rủi ro mới. | Cập nhật theo thay đổi quan trọng, loại bỏ cạnh đã giải quyết. |
-| **Đếm số phụ thuộc được đóng để báo năng suất** | Khuyến khích chia ticket giả hoặc đóng sớm chưa tích hợp. | Đo thời gian chờ, chất lượng và outcome toàn luồng. |
-| **Họp liên nhóm thật đông nhưng thiếu quyết định** | Tốn thời gian mà blocker còn nguyên. | Chỉ mời bên có thông tin/quyền, chốt quyết định và kiểm chứng. |
-| **Chờ cuộc họp tuần mới trao đổi lệch API** | Lỗi tích hợp phát hiện muộn. | Kênh trực tiếp, contract tests và review sớm. |
-| **Mock xanh được coi là tích hợp Done** | Provider thật có thể không tương thích. | Chạy contract/integration tests trên bản thực trước khi Done. |
-| **Mọi API thay đổi bắt consumer deploy đồng thời** | Release coupling, khó rollback. | Hợp đồng tương thích, chuyển tiếp và quản lý version. |
-| **Một chuyên gia duyệt mọi thay đổi** | Hàng đợi, single point of failure. | Pairing, người dự phòng hợp lệ, tiêu chuẩn và tự động hóa nơi phù hợp. |
-| **Tự phục vụ bằng cách cấp quyền rộng không kiểm soát** | Rủi ro bảo mật, dữ liệu và chi phí. | Template có guardrails, phân quyền, audit và hỗ trợ ngoại lệ. |
-| **Tăng WIP để ai cũng bận** | Nhiều queue, cycle time dài, đổi ngữ cảnh. | Tập trung hoàn tất, kiểm soát WIP, gỡ blocker. |
-| **Ẩn thẻ blocked khỏi workflow** | Metrics đẹp giả, item già bị bỏ quên. | Giữ trạng thái rõ, đo tuổi và thời gian chờ. |
-| **Gộp các ước lượng riêng rồi hứa ngày giao chắc chắn** | Bỏ qua bất định, rework và integration. | Dự báo có giả định, thử sớm, kiểm chứng tiến độ tới giá trị. |
-| **Mỗi Scrum Team tự có Product Goal/PO/DoD riêng cho cùng một sản phẩm** | Mất định hướng/chất lượng chung, sai thiết kế Scrum cho một sản phẩm. | Tuân thủ các điều kiện nhiều Scrum Team cùng sản phẩm. |
-| **Dùng Scrum of Scrums như hội nghị báo cáo** | Đếm tiến độ, không giảm phụ thuộc thật. | Tập trung blockers, integration và quyết định cụ thể. |
-| **Đánh dấu Done trước khi kiểm thử quyền hoặc dữ liệu** | Có thể tạo Increment sai, gây rủi ro người dùng. | Giữ DoD và phép kiểm chứng bắt buộc. |
-| **Đổi architecture chỉ để giảm số cạnh dependency** | Tăng độ phức tạp runtime, vận hành và dữ liệu. | Xem tổng chi phí/coupling và khả năng self-service. |
-| **Mỗi nhóm tối ưu velocity riêng** | Dễ tối đa task cục bộ mà giá trị chưa tới người dùng. | Đo flow/outcome xuyên nhóm, giữ thước đo chất lượng. |
-| **Escalation chỉ là thêm cấp quản lý vào email** | Không có người quyết hoặc lựa chọn hành động. | Nêu tác động, quyết định cần đưa ra, owner, phương án. |
-| **Bỏ phụ thuộc bắt buộc vì muốn “Agile nhanh”** | Vi phạm chất lượng, bảo mật, pháp lý. | Đưa thẩm quyền vào sớm, tự động hóa hợp lệ, không bỏ chuẩn. |
-| **Revert mã được coi rollback dữ liệu hoàn chỉnh** | Schema/message/email và side effects có thể vẫn tồn tại. | Kế hoạch phục hồi dữ liệu, tương thích và kiểm chứng sau rollback. |
-| **Không có ai theo dõi cải tiến sau khi gỡ blocker** | Phụ thuộc lặp lại trong nhiều Sprint. | Hậu kiểm và thử cải tiến hệ thống có owner và metric. |
+| **Splitting every backlog item into frontend/backend/QA** | Lots of “local Done,” no usable Increment. | Start with vertical value slices, early integration, and testing. |
+| **Merely listing Team A waits on Team B** | Dependency known, no unblocking path. | Add consumer/provider, output, owner, impact, verification milestone. |
+| **Drawing the graph once and treating it as static** | Fails to reflect new APIs, priorities, and risks. | Update on key changes; retire resolved edges. |
+| **Counting closed dependencies as productivity** | Incentivizes fake tickets or premature unintegrated closures. | Measure wait time, quality, and whole-flow outcomes. |
+| **Huge cross-team meetings lacking decisions** | Time wasted while blockers remain. | Invite only informed/empowered parties; lock decisions and verification. |
+| **Waiting for weekly meetings to discuss API drift** | Integration bugs caught late. | Direct channels, contract tests, and early reviews. |
+| **Treating green mocks as Done integration** | Real provider may be incompatible. | Run contract/integration tests against real builds before Done. |
+| **Every API edit forces simultaneous consumer deploy** | Release coupling, hard rollbacks. | Compatible contracts, transitions, and version management. |
+| **One specialist approves every edit** | Queues, single point of failure. | Pairing, qualified backups, standards, and automation where apt. |
+| **Self-service via uncontrolled broad permissions** | Security, data, and cost risks. | Guardrailed templates, authorization, audits, exception support. |
+| **Raising WIP so everyone stays busy** | Long queues, long cycle time, context switching. | Focus on finishing, cap WIP, clear blockers. |
+| **Hiding blocked cards outside workflow** | Artificially pretty metrics, aging items forgotten. | Keep status visible, measure age and wait times. |
+| **Summing isolated estimates into firm delivery dates** | Ignores uncertainty, rework, and integration. | Assumption-aware forecasts, early trials, value-progress verification. |
+| **Separate Product Goal/PO/DoD per Scrum Team on one product** | Lost shared direction/quality; misapplied single-product Scrum. | Follow multi-team single-product conditions. |
+| **Using Scrum of Scrums as a status report meeting** | Counts progress without cutting real dependencies. | Focus on blockers, integration, and concrete decisions. |
+| **Marking Done before permission or data tests** | Risks defective Increments harming users. | Uphold DoD and mandatory checks. |
+| **Changing architecture merely to erase diagram arrows** | Adds runtime, operational, and data complexity. | Assess total cost/coupling and self-service options. |
+| **Each team optimizing local velocity** | Maximizes local tasks while user value stalls. | Measure cross-team flow/outcomes and quality bars. |
+| **Escalation consisting only of CC’ing management** | No decision-maker or action options. | State impact, decision needed, owner, options. |
+| **Skipping mandatory dependencies to look “fast Agile”** | Violates quality, security, compliance. | Engage authority early, automate permitted checks, keep standards. |
+| **Treating code revert as full data rollback** | Schemas/messages/emails and side effects may persist. | Data recovery plans, compatibility, post-rollback checks. |
+| **Nobody tracking systemic fixes after unblocking** | Dependencies recur across Sprints. | Retrospect and trial systemic fixes with owners and metrics. |
 
-## 22. Lộ trình áp dụng cho một tổ chức có nhiều nhóm
+## 22. Adoption Roadmap for a Multi-Team Organization
 
-### Bước 1 — Chọn một hành trình giá trị cụ thể
+### Step 1 — Pick One Concrete Value Journey
 
-Đừng bắt đầu bằng bản đồ mọi dịch vụ trong doanh nghiệp. Chọn một hành trình có giá trị và nhiều vòng chờ thấy được, chẳng hạn **học viên tự đăng ký khóa**. Đặt ranh giới rõ: từ lúc một PBI được bắt đầu đến khi Increment đạt điều kiện sử dụng đã định.
+Do not start by mapping every enterprise service. Pick one valuable journey with visible waiting loops, such as **learner self-enrollment**. Set clear boundaries: from PBI start to Increment meeting defined usage conditions.
 
-### Bước 2 — Quan sát workflow thật
+### Step 2 — Observe the Real Workflow
 
-Xem lịch sử PBI, PR, CI, review, integration, deployment và phản hồi support. Hỏi người trực tiếp làm. Ghi **khoảng chờ, người quyết và nguyên nhân thực**; tránh kết luận chỉ dựa vào sơ đồ tổ chức.
+Inspect PBI history, PRs, CI, reviews, integration, deployments, and support feedback. Ask practitioners directly. Record **waits, decision-makers, and real causes**; avoid concluding solely from org charts.
 
-### Bước 3 — Lập bản đồ phụ thuộc tối giản
+### Step 3 — Build a Minimal Dependency Map
 
-Với 3–6 phụ thuộc ảnh hưởng nhiều nhất, ghi:
+For the 3–6 highest-impact dependencies, record:
 
-- Bên cần và bên cung cấp.
-- Đầu ra/điều kiện kiểm chứng.
-- Rủi ro và mốc cần.
-- Owner trao đổi, phương án giảm phụ thuộc.
+- Consumer and provider.
+- Output/verification condition.
+- Risk and needed-by timing.
+- Coordination owner and dependency-reduction option.
 
-Nếu xuất hiện vòng phụ thuộc, ưu tiên một **buổi làm rõ hợp đồng/định nghĩa hành vi** trước khi tiếp tục ước lượng.
+If a dependency cycle appears, prioritize a **contract/behavior alignment session** before continuing estimation.
 
-### Bước 4 — Phân loại: loại bỏ, giảm hay điều phối?
+### Step 4 — Classify: Eliminate, Reduce, or Coordinate?
 
-| Lựa chọn | Khi nên dùng | Ví dụ |
+| Option | When to Use | Example |
 | --- | --- | --- |
-| **Loại bỏ** | Phụ thuộc do cấu trúc/cổng thừa, không bắt buộc. | Nhóm sản phẩm được tạo môi trường test qua template an toàn. |
-| **Giảm** | Phụ thuộc vẫn có nhưng có thể thu nhỏ/tăng tự chủ. | Hợp đồng API ổn định, kiểm thử tự động, chuyển schema từng bước. |
-| **Điều phối** | Ràng buộc an toàn, chuyên môn hoặc đối tác không thể bỏ. | Review bảo mật có chuẩn đầu vào và người có quyền rõ. |
+| **Eliminate** | Dependency from redundant structure/gates, not mandatory. | Product teams spin up test environments via safe templates. |
+| **Reduce** | Dependency remains but can shrink/gain autonomy. | Stable API contracts, automated tests, phased schema shifts. |
+| **Coordinate** | Non-removable safety, specialist, or partner constraint. | Security review with standardized inputs and clear authorities. |
 
-Không chỉ “điều phối cho tốt hơn” một phụ thuộc tồn tại nhiều năm nếu có thể **thay đổi thiết kế công việc để không phải chờ thường xuyên nữa**.
+Do not merely “coordinate better” around a multi-year dependency when **redesigning work could remove routine waiting altogether**.
 
-### Bước 5 — Thử một thay đổi nhỏ
+### Step 5 — Trial One Small Change
 
-Ví dụ:
+Examples:
 
-- Chốt contract bằng ví dụ và test trước khi hai nhóm bắt đầu code.
-- Cho một nhóm dùng môi trường test self-service có quyền giới hạn.
-- Làm một lát cắt dọc đa chuyên môn thay vì ba PBI theo lớp.
-- Chỉ định reviewer dự phòng đủ quyền cho loại thay đổi thường gặp.
+- Lock contracts with examples and tests before both teams start coding.
+- Give one team limited-privilege self-service test environments.
+- Build one cross-disciplinary vertical slice instead of three layered PBIs.
+- Designate qualified backup reviewers for common change types.
 
-Chọn **một giả thuyết có khả năng kiểm chứng** thay vì cùng lúc đổi toàn bộ kiến trúc và cơ cấu tổ chức.
+Pick **one testable hypothesis** rather than overhauling architecture and org charts simultaneously.
 
-### Bước 6 — Đo tác động toàn luồng
+### Step 6 — Measure Whole-Flow Impact
 
-Có thể theo dõi:
+Track:
 
-- Thời gian blocked tại phụ thuộc đã chọn.
-- Cycle time và work item age của PBI liên quan.
-- Rework vì sai contract.
-- Lỗi trên bản tích hợp hoặc sau release.
-- Tải công việc của nhóm cung cấp và outcome người dùng.
+- Blocked time on the chosen dependency.
+- Cycle time and work item age of related PBIs.
+- Rework from contract mismatches.
+- Defects on integrated builds or post-release.
+- Providing team workload and user outcomes.
 
-Nếu một metric tốt hơn nhưng lỗi dữ liệu tăng, phải ưu tiên chất lượng và an toàn. Nếu không thấy cải thiện, điều chỉnh giả thuyết thay vì đổ lỗi người phối hợp.
+If one metric improves while data bugs climb, prioritize quality and safety. If no improvement appears, adjust the hypothesis rather than blaming collaborators.
 
-### Bước 7 — Chuẩn hóa và tiếp tục cải tiến
+### Step 7 — Standardize and Keep Improving
 
-Những thử nghiệm có tác dụng có thể trở thành:
+Successful experiments can become:
 
-- Working agreement/Definition of Workflow mới.
-- Contract tests hoặc policy versioning.
-- Template self-service.
-- Điều kiện chất lượng chung và kế hoạch tích hợp.
-- Runbook/đường escalation.
-- Thay đổi ranh giới quyền sở hữu khi có đủ bằng chứng.
+- Updated working agreements / Definitions of Workflow.
+- Contract tests or versioning policies.
+- Self-service templates.
+- Shared quality criteria and integration plans.
+- Runbooks/escalation paths.
+- Ownership boundary shifts backed by sufficient evidence.
 
-Theo dõi khi sản phẩm/nhân sự/quy mô đổi. Cách tổ chức giảm phụ thuộc hôm nay có thể thành nút thắt mới khi lượng consumer tăng.
+Monitor as products, staff, and scale evolve. Arrangements that cut dependencies today can turn into new bottlenecks as consumer count grows.
 
-## 23. Bài tập thực hành và đáp án gợi ý
+## 23. Practice Exercises and Suggested Answers
 
-### Bài tập 1 — Phân biệt phụ thuộc và hợp tác
+### Exercise 1 — Distinguishing Dependencies and Collaboration
 
-Xét năm tình huống:
+Consider five situations:
 
-1. Web và Enrollment cùng thảo luận mã trạng thái cho API mới.
-2. Web không thể kiểm chứng hành vi vì API chưa có hợp đồng thống nhất.
-3. Một thay đổi bảo mật bắt buộc cần người có thẩm quyền xem xét.
-4. Nhiều PBI chờ môi trường staging bị hỏng.
-5. Support góp ý thông báo “đăng ký thành công” cần rõ hơn.
+1. Web and Enrollment jointly discuss status codes for a new API.
+2. Web cannot verify behavior because the API lacks an agreed contract.
+3. A mandatory security change requires authorized review.
+4. Multiple PBIs wait on a broken staging environment.
+5. Support suggests making the “enrollment succeeded” message clearer.
 
-**Yêu cầu:** xác định đâu là hợp tác, phụ thuộc, ràng buộc bắt buộc hay blocker; giải thích vì sao một tình huống có thể thuộc nhiều nhóm.
+**Task:** Identify collaboration, dependency, mandatory constraint, or blocker; explain why one case may span categories.
 
-**Gợi ý:** (1) là hợp tác, nếu thiếu quyết định có thể trở thành phụ thuộc; (2) là phụ thuộc hợp đồng đang cản kiểm chứng; (3) là điều kiện kiểm soát bắt buộc và có thể tạo hàng đợi cần quản lý đúng quyền; (4) là blocker môi trường thực; (5) là phản hồi/cộng tác sản phẩm, chưa chắc là blocker. Không đánh dấu mọi tương tác giữa hai nhóm thành “rủi ro nghiêm trọng”.
+**Hint:** (1) is collaboration—if undecided, it can become a dependency; (2) is a contract dependency blocking verification; (3) is a mandatory control condition that can form a queue needing proper capacity/authority; (4) is a real environment blocker; (5) is product feedback/collaboration, not necessarily a blocker. Do not label every two-team interaction a “critical risk.”
 
-### Bài tập 2 — Đọc sơ đồ phụ thuộc có hướng
+### Exercise 2 — Reading a Directed Dependency Diagram
 
-Sử dụng quy ước **A → B nghĩa là A cần đầu ra từ B**. Có các cạnh:
+Using convention **A → B means A needs output from B**, given edges:
 
 - Web → Enrollment.
 - Enrollment → Identity.
 - Enrollment → Platform.
 - Identity → Platform.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nhóm nào phụ thuộc trực tiếp vào Identity?
-2. Web có thể chịu ảnh hưởng gián tiếp nếu Platform bị chặn không?
-3. Cạnh nào đáng xem lại để giảm thời gian chờ?
-4. Một đường phụ thuộc dài có tự chứng minh một nhóm là nút thắt không?
+1. Which team depends directly on Identity?
+2. Can Web be indirectly affected if Platform is blocked?
+3. Which edge merits priority review to cut wait time?
+4. Does a long dependency chain prove a team is a bottleneck?
 
-**Gợi ý:** Enrollment trực tiếp cần Identity. Web có thể chịu tác động gián tiếp qua Enrollment và Identity/Platform. Cần dữ liệu hàng đợi, tác động, khả năng self-service và chất lượng để biết cạnh nào cần giảm. Số cạnh lớn không tự chứng minh có nút thắt; một phụ thuộc ổn định có contract rõ có thể ít tốn kém.
+**Hint:** Enrollment directly needs Identity. Web can suffer indirect impact via Enrollment and Identity/Platform. Queue data, impact, self-service feasibility, and quality are needed to decide which edge to trim. Many edges alone do not prove a bottleneck; a stable dependency with a clear contract can be low-cost.
 
-### Bài tập 3 — Viết dependency register đủ hành động
+### Exercise 3 — Writing an Actionable Dependency Register Entry
 
-Tình huống: nhóm Journey phải chờ nhóm Identity xác nhận cách ánh xạ quyền xem lịch sử đăng ký. Chưa biết ai có quyền ra quyết định; PBI đã chờ ba ngày.
+Situation: Journey team must wait for Identity team to confirm permission mapping for viewing enrollment history. Decision owner is unknown; the PBI has waited three days.
 
-**Yêu cầu:** viết một thẻ dependency có:
+**Task:** Write a dependency card including:
 
-- Consumer và provider.
-- Điều kiện cần có và tiêu chí xác minh.
-- Rủi ro tới Sprint Goal/DoD.
-- Một owner theo dõi và một người cần quyết định.
-- Hành động tiếp, mốc kiểm tra, phương án giảm chờ.
+- Consumer and provider.
+- Needed condition and verification criteria.
+- Risk to Sprint Goal/DoD.
+- One tracking owner and one needed decision-maker.
+- Next action, check milestone, wait-reduction option.
 
-**Gợi ý:** “Cần xác nhận claim/permission nào cho người dùng đọc lịch sử đăng ký của chính mình; phải có test từ chối khi đọc người khác”. Không ghi “Identity làm xong phần quyền” chung chung. Có thể phối hợp ngắn với owner Identity, viết contract/policy test và quyết định được ghi lại.
+**Hint:** “Need confirmation on which claim/permission lets users read their own enrollment history; must include test denying reads of others’ data.” Do not write vague “Identity finishes permissions.” Briefly sync with Identity owner, write contract/policy tests, and record the decision.
 
-### Bài tập 4 — Tháo vòng phụ thuộc
+### Exercise 4 — Breaking a Dependency Cycle
 
-Team A phát triển frontend chờ Team B chốt response schema. Team B chờ Team A cung cấp thiết kế màn hình để biết cần trường gì. Cả hai báo “đang chờ team khác” trong ba buổi họp.
+Team A (frontend) waits on Team B to lock response schema. Team B waits on Team A for UI designs to see which fields are needed. Both report “waiting on the other team” across three meetings.
 
-**Câu hỏi:** xác định vòng phụ thuộc, đề xuất cách tháo bằng một buổi làm rõ và mô tả kiểm chứng trước khi mỗi nhóm tiếp tục.
+**Questions:** identify the cycle, propose breaking it via one clarification session, and describe verification before either proceeds.
 
-**Gợi ý:** cần một cuộc làm rõ giữa bên hiểu hành vi, frontend, provider và kiểm thử; thống nhất ví dụ thành công/hết chỗ/lặp yêu cầu, hợp đồng tối thiểu và test phù hợp. Hai nhóm có thể làm song song với stub contract, sau đó chạy contract/integration tests trên bản thực. Không cần chờ toàn bộ UI hoặc toàn bộ API xong mới quyết định.
+**Hint:** hold a clarification session among behavior owners, frontend, provider, and testers; align on success/sold-out/retry examples, minimal contract, and tests. Both teams work in parallel with contract stubs, then run contract/integration tests on real builds. Neither full UI nor full API must finish before deciding.
 
-### Bài tập 5 — Chọn lát cắt dọc có giá trị và vẫn an toàn
+### Exercise 5 — Choosing a Valuable Yet Safe Vertical Slice
 
-Có các task:
+Given tasks:
 
-- Thiết kế màn hình đăng ký.
-- Tạo API lưu đăng ký.
-- Thay bảng enrollment.
-- Tích hợp xác thực.
-- Kiểm thử hai người giành chỗ cuối.
-- Viết thông báo email.
+- Design enrollment screen.
+- Create enrollment persistence API.
+- Update enrollment table.
+- Integrate authentication.
+- Test two users racing for the last seat.
+- Write confirmation email.
 
-**Yêu cầu:** xây một lát cắt có thể sử dụng cho học viên đăng ký khóa miễn phí. Những gì có thể hoãn **nếu** Product Owner xác nhận không phải điều kiện bắt buộc? Những gì không được bỏ?
+**Task:** Build a usable slice for learners enrolling in free courses. What can be deferred **if** the Product Owner confirms it is non-mandatory? What must never be skipped?
 
-**Gợi ý:** có thể cần UI, API, DB, quyền, thử request lặp/đồng thời và thông báo kết quả trong giao diện để tạo Increment đăng ký đáng tin cậy. Email có thể tách nếu không thuộc yêu cầu/điều kiện bắt buộc. Không được bỏ phân quyền, nhất quán dữ liệu hoặc DoD để báo Done sớm.
+**Hint:** UI, API, DB, permissions, duplicate/concurrency tests, and in-UI confirmation are needed for a reliable enrollment Increment. Email can be split out if not a mandatory requirement. Never skip authorization, data consistency, or DoD to report Done early.
 
-### Bài tập 6 — Scrum nhiều nhóm cùng một sản phẩm
+### Exercise 6 — Multi-Team Scrum on One Product
 
-Ba Scrum Team cùng phát triển một sản phẩm nền tảng học trực tuyến. Mỗi nhóm hiện có một Product Backlog, Product Owner và DoD riêng. Kết quả: web báo Done, API báo Done nhưng luồng đăng ký trên bản tích hợp chưa hoạt động.
+Three Scrum Teams build one online learning platform product. Each currently has its own Product Backlog, Product Owner, and DoD. Result: web reports Done, API reports Done, yet enrollment on the integrated build fails.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Theo Scrum Guide 2020, cần điều chỉnh những điểm nào khi đúng là cùng một sản phẩm?
-2. Tại sao ba bộ unit tests xanh không đủ?
-3. Sprint Review nên xem gì?
-4. Làm thế nào phối hợp mà không biến Daily Scrum thành họp báo cáo quản lý?
+1. Per Scrum Guide 2020, what must change if it is truly one product?
+2. Why are three green unit-test suites insufficient?
+3. What should Sprint Review inspect?
+4. How to coordinate without turning Daily Scrum into management status reporting?
 
-**Gợi ý:** cần **một Product Goal, một Product Backlog, một Product Owner và một DoD chung** cho cùng sản phẩm. Phải tạo và xem Increment thực sự tích hợp, đáp ứng DoD; các đội phối hợp bằng trao đổi trực tiếp, contract tests, integration tests và hoạt động điều phối cần thiết; Daily Scrum vẫn phục vụ Developers kiểm tra hướng Sprint Goal.
+**Hint:** one product needs **one Product Goal, one Product Backlog, one Product Owner, and one shared DoD**. Teams must build and inspect an actually integrated Increment meeting DoD; coordinate via direct dialogue, contract tests, integration tests, and targeted syncs; Daily Scrum stays focused on Developers inspecting toward the Sprint Goal.
 
-### Bài tập 7 — Đánh giá việc giảm phụ thuộc về hạ tầng
+### Exercise 7 — Evaluating Infrastructure Dependency Reduction
 
-Team Platform nhận 40 yêu cầu tạo môi trường test giống nhau mỗi tháng. Mỗi yêu cầu cần người trực xử lý thủ công, thường chờ hai ngày. Có hai đề xuất:
+Platform Team receives 40 identical test-environment requests monthly. Each needs manual on-call handling, averaging two days’ wait. Two proposals exist:
 
-- A. Tạo template self-service với quyền giới hạn, dữ liệu test giả, audit và quota.
-- B. Cấp cho mọi Developer quyền admin production để tự làm nhanh.
+- A. Build a self-service template with limited rights, synthetic test data, audits, and quotas.
+- B. Grant every Developer production admin rights to move fast themselves.
 
-**Yêu cầu:** chọn cách thử phù hợp, ghi một metric chính và ít nhất hai guardrails.
+**Task:** Pick the appropriate option to trial, state one primary metric, and list at least two guardrails.
 
-**Gợi ý:** A thường là hướng có khả năng giảm phụ thuộc lặp; đo thời gian từ yêu cầu tới môi trường có thể dùng. Guardrails gồm quyền, chi phí, tách dữ liệu, lỗi cấu hình và khả năng thu hồi môi trường. B không phù hợp vì tăng rủi ro đáng kể chỉ để giảm hàng đợi.
+**Hint:** A is the sound path to shrink recurring waits; measure time from request to usable environment. Guardrails include permissions, cost, data isolation, misconfiguration rates, and teardown capability. B is unacceptable because it introduces severe risk just to shorten queues.
 
-### Bài tập 8 — Tính phần thời gian chờ
+### Exercise 8 — Calculating Wait-Time Fraction
 
-Một PBI có:
+A PBI has:
 
-- 2 ngày phát triển.
-- 3 ngày chờ API contract.
-- 1 ngày sửa và tích hợp.
-- 2 ngày chờ môi trường kiểm thử.
-- 1 ngày kiểm chứng cuối.
+- 2 days development.
+- 3 days waiting for API contract.
+- 1 day fixing and integrating.
+- 2 days waiting for test environment.
+- 1 day final verification.
 
-Các khoảng được giả định **không chồng lấn**.
+Intervals are assumed **non-overlapping**.
 
-**Yêu cầu:** tính cycle time, phần thời gian chờ và tỉ lệ chờ. Nếu giảm chờ API từ ba xuống một ngày, những yếu tố nào khiến tổng cycle time không chắc giảm đúng hai ngày?
+**Task:** calculate cycle time, wait time, and wait fraction. If API wait drops from three days to one, what factors prevent total cycle time from reliably dropping by exactly two days?
 
-**Gợi ý:**
+**Hint:**
 
 \[
-\text{Cycle time}=2+3+1+2+1=9\text{ ngày}.
+\text{Cycle time}=2+3+1+2+1=9\text{ days}.
 \]
 
 \[
-\text{Waiting fraction}=\frac{3+2}{9}\times100\%\approx55{,}6\%.
+\text{Waiting fraction}=\frac{3+2}{9}\times100\%\approx55.6\%.
 \]
 
-Theo mô hình tĩnh, giảm hai ngày chờ có thể rút tổng còn 7 ngày nếu mọi khoảng khác giữ nguyên. Thực tế có thể có rework, phụ thuộc mới, chồng lấn công việc, thay đổi điều kiện DoD hoặc lỗi môi trường; cần quan sát thay vì cam kết chắc.
+Under a static model, cutting two wait days drops total to 7 days if everything else stays constant. In reality, rework, new dependencies, overlapping tasks, DoD changes, or environment failures can intervene; observe rather than over-promising.
 
-### Bài tập 9 — Contract test và integration test
+### Exercise 9 — Contract Tests vs. Integration Tests
 
-Journey và Enrollment thống nhất hợp đồng API. Cả hai chạy contract tests xanh, nhưng khi hai học viên cùng đăng ký chỗ cuối, DB ghi hai bản ghi hiệu lực.
+Journey and Enrollment align on an API contract. Both run green contract tests, yet when two learners simultaneously grab the last seat, the DB writes two active records.
 
-**Yêu cầu:** giải thích vì sao phụ thuộc API có thể đã giảm nhưng sản phẩm vẫn chưa Done. Đề xuất các kiểm chứng cần thiết.
+**Task:** explain why API dependency shrank yet the product is still not Done. Propose required verifications.
 
-**Gợi ý:** contract tests kiểm tra giao diện giữa consumer/provider, không tự chứng minh transaction và concurrency. Cần integration test trên DB phù hợp, kiểm tra quy tắc sức chứa, idempotency và hồi quy end-to-end. Không coi API tương thích đồng nghĩa toàn bộ hành vi an toàn.
+**Hint:** contract tests verify consumer/provider interfaces, not transactions or concurrency. DB integration tests, capacity rules, idempotency checks, and end-to-end regressions are needed. Never equate API compatibility with full behavioral safety.
 
-### Bài tập 10 — Nhận diện cải tiến giả tạo từ dữ liệu flow
+### Exercise 10 — Spotting Illusory Flow Improvements
 
-Sau một cải tiến, nhóm Journey báo cycle time của task frontend giảm 5 xuống 2 ngày, nhưng thời gian chờ tích hợp của toàn PBI tăng 4 lên 8 ngày. Nhóm Enrollment cũng báo đã tăng số task Done.
+After an improvement, Journey reports frontend task cycle time fell from 5 to 2 days, yet PBI integration waits rose from 4 to 8 days. Enrollment also reports higher Done task counts.
 
-**Câu hỏi:** đánh giá này cho thấy gì? Nhóm nên thay đổi cách đo và cách phối hợp thế nào?
+**Questions:** what does this show? How should teams change measurement and coordination?
 
-**Gợi ý:** từng nhóm có thể tối ưu cục bộ trong khi **lead time tới giá trị toàn luồng xấu đi**. Đo Started–Finished nhất quán cho PBI/Increment, xem dependency age, blocked time, WIP và chất lượng, giảm bàn giao không cần thiết bằng contract/lát cắt dọc. Không dùng task Done riêng để chứng minh outcome.
+**Hint:** individual teams optimized locally while **end-to-end lead time to value worsened**. Measure consistent Started–Finished for PBIs/Increments, watch dependency age, blocked time, WIP, and quality, and cut needless handoffs via contracts/vertical slices. Never use isolated Done tasks to prove outcomes.
 
-### Bài tập 11 — Nhà cung cấp ngoài tổ chức thay đổi API
+### Exercise 11 — External Vendor Changing an API
 
-Một dịch vụ Identity bên ngoài thông báo thay cấu trúc token trong hai tuần. Các nhóm Journey và Enrollment đang dùng API hiện hành, có người dùng production thật.
+An external Identity provider announces token structure changes in two weeks. Journey and Enrollment use the current API with real production users.
 
-**Yêu cầu:** nêu một kế hoạch:
+**Task:** outline a plan covering:
 
-1. Xác nhận hợp đồng và những consumer bị ảnh hưởng.
-2. Phân loại mức rủi ro bảo mật/tương thích.
-3. Kiểm thử các phiên bản cùng tồn tại.
-4. Thông báo người có quyền quyết định và support.
-5. Chuẩn bị rollout/khôi phục khi có tác động dữ liệu.
+1. Confirming the contract and affected consumers.
+2. Classifying security/compatibility risks.
+3. Testing coexisting versions.
+4. Notifying decision-makers and support.
+5. Preparing rollout/recovery for data impacts.
 
-**Gợi ý:** đánh giá hợp đồng và điều khoản nhà cung cấp, chạy contract/integration/auth tests, dùng cơ chế version/transition được cho phép, bảo vệ token/secret, không tự trì hoãn một vá bảo mật bắt buộc. Có đầu mối escalation và điều kiện dừng rõ, không chỉ ghi mốc vào lịch.
+**Hint:** review vendor contract and terms, run contract/integration/auth tests, use permitted versioning/transition mechanisms, guard tokens/secrets, and never delay mandatory security patches. Set escalation liaisons and clear halt conditions rather than merely putting dates on a calendar.
 
-### Bài tập 12 — Khi nào đổi ranh giới nhóm?
+### Exercise 12 — When to Change Team Boundaries?
 
-Một nhóm sản phẩm phải gửi ticket sang ba nhóm khác cho gần mọi PBI. Trong sáu tháng, dependency age cao, nhiều ticket lặp, cùng các API tương đối ổn định. Người quản lý đề nghị sáp nhập tất cả nhóm thành một nhóm rất lớn.
+One product team must file tickets with three other teams for nearly every PBI. Over six months, dependency age is high, tickets repeat, and APIs are fairly stable. A manager proposes merging everyone into one giant team.
 
-**Yêu cầu:** nêu ba cách thử trước khi đổi toàn bộ cấu trúc tổ chức, cùng dữ liệu cần quan sát để biết liệu cần thay đổi ranh giới nhóm thật.
+**Task:** list three trials before a full reorganization, plus data to observe to determine if boundary changes are genuinely needed.
 
-**Gợi ý:** thử self-service cho yêu cầu lặp; đưa năng lực/tài liệu vào nhóm dòng giá trị qua pairing/enabling; tạo hợp đồng và kiểm tra tự động; hoặc cùng thực hiện lát cắt dọc trong phạm vi hẹp. Đo blocked time, rework, throughput, chất lượng và tải nhóm cung cấp. Chỉ cân nhắc thiết kế lại nhóm với đủ bằng chứng về phụ thuộc lặp/chi phí nhận thức và khả năng vận hành.
+**Hint:** try self-service for repetitive requests; move skills/docs into the stream team via pairing/enabling; automate contracts and checks; or co-deliver vertical slices in a narrow scope. Measure blocked time, rework, throughput, quality, and provider workload. Only consider team redesign with solid evidence of recurring dependencies, cognitive load, and operational viability.
 
-### Bài tập 13 — Viết thông điệp escalation có thể hành động
+### Exercise 13 — Writing an Actionable Escalation Message
 
-Tình huống: PBI đăng ký bị chặn vì thiếu DB test môi trường. Viết một thông điệp tối đa 120 từ gửi người có quyền cấp môi trường.
+Situation: enrollment PBI is blocked for lack of an integration test DB environment. Write a message under 120 words to the environment provisioning authority.
 
-Thông điệp cần nêu:
+Message must state:
 
-- Điều kiện cụ thể đang thiếu.
-- Hậu quả đối với DoD/Sprint Goal.
-- Thời điểm cần biết và mức bất định.
-- Một phương án giảm chờ an toàn.
-- Quyết định hoặc người hỗ trợ cần có.
+- Concrete missing condition.
+- Consequence to DoD/Sprint Goal.
+- Needed-by timing and uncertainty.
+- One safe wait-reduction option.
+- Decision or helper needed.
 
-**Ví dụ:**
+**Example:**
 
-> “Nhóm Enrollment chưa thể kiểm chứng trường hợp hai học viên tranh chỗ cuối vì môi trường DB test cách ly chưa được cấp. Đây là kiểm tra bắt buộc trước khi PBI đăng ký đạt DoD; nếu chưa có kết quả trong đợt tích hợp hiện tại, Sprint Goal có rủi ro. Chúng tôi đề xuất dùng template môi trường test đã được Platform cho phép, với dữ liệu giả và quyền giới hạn. Nhờ xác nhận đầu mối cấp quyền hoặc đề xuất phương án kiểm chứng tương đương an toàn. Chúng tôi sẽ cập nhật dự báo ngay khi biết phương án khả thi.”
+> “The Enrollment team cannot yet verify two learners racing for the last seat because an isolated test DB environment is not provisioned. This check is mandatory before the enrollment PBI meets DoD; without results in the current integration window, the Sprint Goal is at risk. We propose using the Platform-approved test environment template with synthetic data and restricted rights. Please confirm the provisioning owner or propose an equivalent safe verification option. We will update forecasts as soon as a viable path is confirmed.”
 
-Không biến escalation thành lời buộc tội một nhóm; giữ trách nhiệm và bằng chứng.
+Do not turn escalations into blaming another team; stick to accountability and evidence.
 
-## 24. Checklist nhận diện và giảm phụ thuộc liên nhóm
+## 24. Checklist for Identifying and Reducing Cross-Team Dependencies
 
-### Khi làm rõ một mục tiêu hoặc PBI
+### When Clarifying a Goal or PBI
 
-- [ ] Mục tiêu được diễn đạt theo **giá trị/hành vi người dùng**, không chỉ task từng bộ phận.
-- [ ] Có ranh giới sản phẩm và các quyền quyết định được hiểu rõ.
-- [ ] Những năng lực cần thiết để tạo Increment dùng được đã được xác định.
-- [ ] Các phụ thuộc API, dữ liệu, quyền, môi trường, chuyên môn, vận hành được xem xét theo rủi ro.
-- [ ] Những người có quyền quyết định/hiểu phụ thuộc được mời làm rõ từ sớm.
-- [ ] Các giả định về provider, hợp đồng và mức sẵn sàng được ghi rõ.
-- [ ] Có cách chia lát cắt để giảm chờ mà vẫn giữ DoD và điều kiện an toàn.
+- [ ] Goal expressed in terms of **user value/behavior**, not just departmental tasks.
+- [ ] Product boundaries and decision rights are clearly understood.
+- [ ] Capabilities needed to build a usable Increment are identified.
+- [ ] API, data, permission, environment, skill, and operational dependencies are assessed by risk.
+- [ ] Decision-makers and dependency experts are engaged early in clarification.
+- [ ] Assumptions about providers, contracts, and readiness are documented.
+- [ ] Slicing options exist to cut waits while upholding DoD and safety criteria.
 
-### Khi ghi và theo dõi phụ thuộc
+### When Logging and Tracking Dependencies
 
-- [ ] Phụ thuộc ghi rõ **ai cần gì từ ai** và hạng mục/mục tiêu bị ảnh hưởng.
-- [ ] Có đầu ra hoặc điều kiện **kiểm chứng được**.
-- [ ] Có owner liên lạc và người có quyền ra quyết định khi cần.
-- [ ] Có tác động, mốc cần biết, độ bất định và trạng thái thật.
-- [ ] Phân biệt rủi ro có thể chặn với blocker đang xảy ra.
-- [ ] Vòng phụ thuộc hoặc quyết định thiếu owner được xử lý sớm.
-- [ ] Item đang chờ vẫn hiện trong WIP/work item age theo chính sách đo.
-- [ ] Có phương án loại bỏ, giảm hoặc điều phối phụ thuộc phù hợp.
+- [ ] Dependencies clearly state **who needs what from whom** and affected items/goals.
+- [ ] Outputs or conditions are **verifiable**.
+- [ ] A coordination owner and empowered decision-maker are identified.
+- [ ] Impact, needed-by timing, uncertainty, and real status are noted.
+- [ ] Future blocking risks are distinguished from active blockers.
+- [ ] Dependency cycles or ownerless decisions are addressed early.
+- [ ] Waiting items stay visible in WIP/work item age per measurement policy.
+- [ ] Appropriate plans exist to eliminate, reduce, or coordinate dependencies.
 
-### Khi thiết kế kỹ thuật
+### During Technical Design
 
-- [ ] Hợp đồng giữa provider/consumer rõ, có ví dụ thành công/lỗi/biên.
-- [ ] Có contract tests và integration tests tương xứng với rủi ro.
-- [ ] Mock/stub được dùng đúng mục đích, không thay kiểm thử bản tích hợp.
-- [ ] API/schema thay đổi theo lộ trình tương thích khi cần.
-- [ ] Feature flags có quyền, owner và kế hoạch dọn, không thay phân quyền server.
-- [ ] CI/mainline được kiểm chứng, không chỉ các nhánh riêng lẻ.
-- [ ] Những thay đổi dữ liệu có kế hoạch migration và khôi phục đúng thẩm quyền.
-- [ ] Self-service hạ tầng có giới hạn quyền, chi phí, dữ liệu và audit.
-- [ ] Các dịch vụ dùng chung có owner, thông tin hợp đồng và đường hỗ trợ.
+- [ ] Provider/consumer contracts are clear, with success/error/boundary examples.
+- [ ] Contract and integration tests match risk levels.
+- [ ] Mocks/stubs are used appropriately, never replacing integrated-build tests.
+- [ ] API/schema changes follow compatibility roadmaps where needed.
+- [ ] Feature flags have permissions, owners, and cleanup plans—never replacing server auth.
+- [ ] CI/mainline is verified, not just isolated branches.
+- [ ] Data edits have authorized migration and recovery plans.
+- [ ] Infra self-service enforces privilege, cost, data, and audit bounds.
+- [ ] Shared services have owners, contract details, and support paths.
 
-### Khi nhiều Scrum Team cùng một sản phẩm
+### When Multiple Scrum Teams Share One Product
 
-- [ ] Cùng hướng tới một **Product Goal**, chia sẻ một Product Backlog và một Product Owner.
-- [ ] Cùng Definition of Done cho một sản phẩm.
-- [ ] Điều phối tập trung vào **Increment tích hợp** thay vì phần trăm task cục bộ.
-- [ ] Sprint Planning xem rủi ro phụ thuộc và khả năng đạt Sprint Goal.
-- [ ] Daily Scrum vẫn phục vụ Developers kiểm tra–thích ứng hướng Sprint Goal.
-- [ ] Cơ chế liên nhóm giúp ra quyết định và tích hợp, không chỉ báo cáo trạng thái.
-- [ ] Phụ thuộc thay đổi được thông báo sớm và điều chỉnh dự báo minh bạch.
+- [ ] Aligned on one **Product Goal**, sharing one Product Backlog and one Product Owner.
+- [ ] Shared Definition of Done for the single product.
+- [ ] Coordination centers on **integrated Increments** rather than local task percentages.
+- [ ] Sprint Planning checks dependency risks and Sprint Goal feasibility.
+- [ ] Daily Scrum remains focused on Developers inspecting and adapting toward the Sprint Goal.
+- [ ] Cross-team mechanisms drive decisions and integration, not just status reporting.
+- [ ] Dependency shifts are communicated early and forecasts adapted transparently.
 
-### Khi vận hành và cải tiến
+### During Operations and Improvement
 
-- [ ] Có runbook, monitoring, đầu mối on-call và chính sách rollback/khôi phục khi cần.
-- [ ] Đã định nghĩa mốc Started/Finished và cách tính flow metrics.
-- [ ] Theo dõi blocked time, dependency age, WIP, work item age, cycle time và chất lượng.
-- [ ] Không dùng số dependency hoặc số commit để đánh giá cá nhân.
-- [ ] Phụ thuộc lặp lại được xem xét nguyên nhân hệ thống, không chỉ xử lý từng ticket.
-- [ ] Có thử nghiệm cải tiến nhỏ với baseline, metric chính và guardrails.
-- [ ] Sau cải tiến, người dùng có nhận được giá trị sớm và đáng tin hơn không?
-- [ ] Không chuyển hàng đợi hoặc rủi ro sang một nhóm khác để làm đẹp báo cáo.
+- [ ] Runbooks, monitoring, on-call liaisons, and rollback/recovery policies exist where needed.
+- [ ] Started/Finished milestones and flow-metric formulas are defined.
+- [ ] Blocked time, dependency age, WIP, work item age, cycle time, and quality are tracked.
+- [ ] Dependency or commit counts are never used to grade individuals.
+- [ ] Recurring dependencies trigger systemic root-cause reviews rather than one-off ticket fixes.
+- [ ] Small improvement trials run with baselines, primary metrics, and guardrails.
+- [ ] After improvements, do users actually get value earlier and more reliably?
+- [ ] Queues or risks are not merely shifted onto another team to polish reports.
 
-Checklist phục vụ **đối thoại và kiểm chứng thực tế**, không phải một bộ thủ tục bổ sung cho mọi thay đổi. Nhóm chọn mức ghi chép và phối hợp tương xứng với rủi ro, quy mô và nghĩa vụ bắt buộc.
+This checklist supports **real dialogue and verification**, not extra bureaucracy for every small edit. Teams scale documentation and coordination proportionally to risk, size, and mandatory obligations.
 
-## 25. Tổng kết
+## 25. Summary
 
-**Nhận diện và giảm phụ thuộc giữa các nhóm** là một năng lực cốt lõi khi Agile mở rộng từ một nhóm liên chức năng tới nhiều nhóm cùng đóng góp vào giá trị sản phẩm.
+**Identifying and reducing cross-team dependencies** is a core capability as Agile scales from one cross-functional team to multiple teams contributing to product value.
 
-Những điểm cần ghi nhớ:
+Key takeaways:
 
-1. **Bắt đầu từ luồng giá trị** và Increment có thể sử dụng, không chỉ từ sơ đồ phòng ban.
-2. **Nhận diện rõ** bên cần, bên cung cấp, điều kiện kiểm chứng, tác động, thời điểm và chủ sở hữu.
-3. **Phân biệt phụ thuộc cần giảm với ràng buộc phải giữ**: bảo mật, quyền, tính đúng đắn dữ liệu và nghĩa vụ tổ chức không phải thủ tục được bỏ để “nhanh hơn”.
-4. **Ưu tiên loại bỏ hoặc giảm nguyên nhân** bằng lát cắt dọc, nhóm liên chức năng, hợp đồng ổn định, tự động hóa kiểm chứng, hạ tầng self-service và nâng năng lực.
-5. **Điều phối những phụ thuộc còn lại** bằng owner, quyết định, thỏa thuận tương tác, mốc cần và escalation có phương án.
-6. **Tích hợp sớm** với contract/integration tests, thay đổi tương thích và Definition of Done chung khi nhiều Scrum Team làm một sản phẩm.
-7. **Đo toàn luồng** bằng blocked time, work item age, cycle time, chất lượng và kết quả người dùng; không tối ưu một nhóm bằng cách chuyển hàng đợi sang nhóm khác.
-8. **Học từ phụ thuộc lặp lại** để điều chỉnh quy trình, ranh giới dịch vụ hoặc thiết kế nhóm, thay vì chỉ lập thêm lịch họp.
+1. **Start from the value stream** and usable Increments, not merely department org charts.
+2. **Identify clearly** consumer, provider, verification conditions, impact, timing, and owners.
+3. **Separate reducible dependencies from mandatory constraints**: security, permissions, data correctness, and organizational obligations are not red tape to drop for “speed.”
+4. **Prioritize eliminating or shrinking root causes** via vertical slices, cross-functional teams, stable contracts, automated verification, self-service infrastructure, and upskilling.
+5. **Coordinate remaining dependencies** with owners, decisions, interaction agreements, needed-by dates, and option-backed escalations.
+6. **Integrate early** using contract/integration tests, compatible changes, and a shared Definition of Done when multiple Scrum Teams build one product.
+7. **Measure the whole flow** using blocked time, work item age, cycle time, quality, and user outcomes; never optimize one team by pushing queues onto another.
+8. **Learn from recurring dependencies** to adjust workflows, service boundaries, or team designs rather than simply adding more meetings.
 
-Trong **Scrum**, sự đồng bộ phải bảo vệ Product Goal và khả năng tạo Increment đạt DoD. Trong **Kanban**, phụ thuộc phải hiện trong workflow, WIP, thời gian chờ và những chính sách rõ ràng. Các thực hành **XP/CI** giảm độ trễ kỹ thuật; **Lean** giúp loại bỏ lãng phí, tối ưu cả hệ thống và tôn trọng con người.
+In **Scrum**, alignment must protect the Product Goal and the ability to create DoD-compliant Increments. In **Kanban**, dependencies must stay visible in workflow, WIP, wait times, and explicit policies. **XP/CI** practices cut technical delays; **Lean** eliminates waste, optimizes the whole system, and respects people.
 
-Mục tiêu cuối không phải một hệ thống có **ít mũi tên trên sơ đồ** nhất, mà là một tổ chức có thể **phối hợp, tích hợp, giao phần mềm đáng tin cậy và nhận phản hồi với ít bất định và ít chờ đợi không cần thiết**.
+The ultimate goal is not a diagram with the **fewest arrows**, but an organization able to **collaborate, integrate, deliver reliable software, and learn from feedback with minimal uncertainty and minimal needless waiting**.
 
-### Thuật ngữ chính
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Cross-team dependency** | Quan hệ một nhóm cần đầu ra, quyết định, tài nguyên hoặc điều kiện do bên khác ảnh hưởng/chi phối. |
-| **Consumer / provider** | Bên sử dụng đầu ra hoặc hợp đồng / bên cung cấp nó. |
-| **Blocker** | Điều kiện hiện đang ngăn công việc tiếp tục theo policy. |
-| **Dependency risk** | Nguy cơ một phụ thuộc sẽ gây chặn hoặc làm lại trong tương lai. |
-| **Handoff** | Lần chuyển giao công việc, thông tin, đầu ra hoặc quyền xử lý. |
-| **Bottleneck** | Điểm giới hạn năng lực hoặc chính sách làm công việc tích tụ hàng đợi. |
-| **Dependency mapping** | Trực quan hóa các ràng buộc và mối quan hệ cần đầu ra/điều kiện giữa hạng mục/nhóm. |
-| **Dependency Structure Matrix (DSM)** | Ma trận mô tả những phụ thuộc giữa các phần tử với quy ước hàng/cột rõ ràng. |
-| **Dependency register** | Bản ghi có thể hành động về phụ thuộc, owner, đầu ra, rủi ro, mốc và trạng thái. |
-| **Vertical slice** | Phần công việc đi xuyên các tầng cần thiết để tạo hành vi có giá trị và kiểm chứng được. |
-| **Cross-functional team** | Nhóm có những năng lực cần thiết để tự tạo phần lớn kết quả sản phẩm đã định. |
-| **Coupling** | Mức độ các thành phần/nhóm phải thay đổi, hiểu hoặc triển khai cùng nhau. |
-| **API / contract testing** | Giao diện dịch vụ / kiểm tra những kỳ vọng giao tiếp giữa consumer và provider. |
-| **Consumer-driven contract** | Cách consumer thể hiện kỳ vọng và provider kiểm chứng tính tương thích với chúng. |
-| **Expand–migrate–contract** | Thay hợp đồng/schema qua các bước tương thích, chuyển đổi và loại bỏ phần cũ. |
-| **Feature flag** | Cơ chế điều khiển mức mở tính năng, không thay thế phân quyền. |
-| **Branch by abstraction** | Đưa lớp trừu tượng chuyển tiếp để thay một triển khai lớn qua các bước nhỏ. |
-| **Platform self-service** | Khả năng nhóm sản phẩm tự dùng dịch vụ nền tảng trong quyền/tiêu chuẩn có kiểm soát. |
-| **Stream-aligned team** | Mô hình nhóm tập trung một luồng giá trị hoặc miền thay đổi sản phẩm. |
-| **Enabling team** | Mô hình nhóm hỗ trợ nâng năng lực để nhóm khác bớt phụ thuộc lâu dài. |
-| **Team Topologies** | Mô hình tham khảo thiết kế kiểu nhóm và cách tương tác để hỗ trợ flow. |
-| **Conway's Law** | Quan sát về ảnh hưởng giữa cấu trúc giao tiếp tổ chức và cấu trúc hệ thống. |
-| **Product Goal / Product Backlog / Product Owner** | Mục tiêu dài hạn của sản phẩm / danh sách có thứ tự công việc cần thiết / accountability tối đa hóa giá trị trong Scrum. |
-| **Definition of Done (DoD)** | Cam kết chuẩn chất lượng của Increment trong Scrum. |
-| **Increment** | Phần sản phẩm tăng thêm đã tích hợp, có thể sử dụng và đáp ứng DoD. |
-| **Scrum of Scrums** | Kỹ thuật điều phối các nhóm theo nhu cầu, không phải sự kiện bắt buộc của Scrum Guide. |
-| **Nexus** | Framework mở rộng Scrum hướng tới Increment tích hợp khi nhiều Scrum Team cùng một sản phẩm. |
-| **Definition of Workflow (DoW)** | Cách nhóm Kanban xác định ranh giới, trạng thái và policy điều hành flow. |
-| **WIP / work item age / cycle time / throughput** | Các chỉ số việc dở, tuổi việc dở, thời gian hoàn tất và lượng hoàn tất. |
-| **Blocked time / dependency age** | Thời gian bị chặn / tuổi của phụ thuộc theo mốc đo được công bố. |
-| **SLE** | Service Level Expectation: kỳ vọng có tính xác suất về thời gian hoàn tất theo dữ liệu workflow. |
-| **Little's Law** | Quan hệ WIP–throughput–thời gian trung bình trong hệ thống thỏa các giả định áp dụng. |
-| **Working agreement** | Thỏa thuận minh bạch cách cộng tác, chuyển giao, kiểm chứng và escalation. |
-| **Escalation** | Đưa vấn đề tới chuyên môn hoặc thẩm quyền cần thiết để quyết định/hành động. |
-| **ADR** | Architecture Decision Record: bản ghi ngắn một quyết định kiến trúc quan trọng và lý do. |
-| **RACI / DACI** | Công cụ mô tả trách nhiệm hoặc quyền trong quyết định; không thay accountabilities chính thức của Scrum. |
+| **Cross-team dependency** | Relationship where one team needs an output, decision, resource, or condition owned/influenced by another party. |
+| **Consumer / provider** | Party using an output or contract / party supplying it. |
+| **Blocker** | Condition currently preventing work from advancing per policy. |
+| **Dependency risk** | Risk that a dependency will block work or cause rework in the future. |
+| **Handoff** | Transfer of work, information, output, or handling authority. |
+| **Bottleneck** | Capacity or policy constraint causing work to pile up in queues. |
+| **Dependency mapping** | Visualizing constraints and output/condition needs across items or teams. |
+| **Dependency Structure Matrix (DSM)** | Matrix depicting dependencies among elements with explicit row/column conventions. |
+| **Dependency register** | Actionable record of dependencies, owners, outputs, risks, milestones, and statuses. |
+| **Vertical slice** | Piece of work cutting across necessary layers to deliver valuable, verifiable behavior. |
+| **Cross-functional team** | Team holding the capabilities needed to produce most of its intended product outcomes. |
+| **Coupling** | Degree to which components/teams must change, understand, or deploy together. |
+| **API / contract testing** | Service interface / verifying communication expectations between consumer and provider. |
+| **Consumer-driven contract** | Approach where consumers express expectations and providers verify compatibility against them. |
+| **Expand–migrate–contract** | Evolving contracts/schemas through compatibility, migration, and old-part removal stages. |
+| **Feature flag** | Mechanism controlling feature exposure, never replacing authorization. |
+| **Branch by abstraction** | Introducing a transitional abstraction layer to replace a large implementation incrementally. |
+| **Platform self-service** | Product teams consuming platform services autonomously under controlled rights/standards. |
+| **Stream-aligned team** | Team model focused on one value stream or product change domain. |
+| **Enabling team** | Team model helping build capabilities so other teams reduce long-term reliance. |
+| **Team Topologies** | Reference model for designing team types and interaction modes to support flow. |
+| **Conway’s Law** | Observation linking organizational communication structures and system design. |
+| **Product Goal / Product Backlog / Product Owner** | Long-term product objective / ordered list of needed work / accountability for maximizing value in Scrum. |
+| **Definition of Done (DoD)** | Quality standard commitment for the Increment in Scrum. |
+| **Increment** | Integrated, usable product addition meeting the DoD. |
+| **Scrum of Scrums** | Optional cross-team coordination technique, not a mandatory Scrum Guide event. |
+| **Nexus** | Scrum scaling framework aimed at integrated Increments when multiple Scrum Teams share one product. |
+| **Definition of Workflow (DoW)** | How a Kanban team defines boundaries, states, and flow-management policies. |
+| **WIP / work item age / cycle time / throughput** | Metrics for open work, open-item age, completion duration, and completion rate. |
+| **Blocked time / dependency age** | Blocked duration / age of a dependency per published measurement rules. |
+| **SLE** | Service Level Expectation: probabilistic completion-time expectation based on workflow data. |
+| **Little’s Law** | Relationship among WIP, throughput, and average cycle time in systems meeting assumptions. |
+| **Working agreement** | Transparent agreement on collaboration, handoffs, verification, and escalation. |
+| **Escalation** | Raising an issue to needed expertise or authority for decision/action. |
+| **ADR** | Architecture Decision Record: concise record of a significant architectural decision and rationale. |
+| **RACI / DACI** | Tools clarifying decision roles or duties; never replacing formal Scrum accountabilities. |

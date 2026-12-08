@@ -1,23 +1,23 @@
-# Đơn giản hóa luật ngữ pháp trong DSL
+# Simplifying Grammar Rules in DSLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích luật ngữ pháp (grammar rule hoặc production rule) và vai trò của chúng trong việc mô tả cú pháp DSL.
-- Nhận diện các luật dư thừa, lặp lại, khó đọc hoặc gây nhập nhằng.
-- Đơn giản hóa ngữ pháp bằng cách gom nhóm, loại bỏ quy tắc không cần thiết, dùng ký hiệu lặp và tùy chọn, tách mức ưu tiên toán tử và phân tích theo cấu trúc rõ ràng.
-- Hiểu khi nào cần loại bỏ đệ quy trái hoặc thực hiện left factoring để phù hợp với parser.
-- Phân biệt việc rút gọn cách viết grammar với việc thay đổi ngôn ngữ mà grammar chấp nhận.
-- Kiểm tra rằng grammar sau khi đơn giản hóa vẫn mô tả đúng các cấu trúc hợp lệ và giữ được ý nghĩa mong muốn.
+- Explain grammar rules (production rules) and their role in describing DSL syntax.
+- Identify redundant, repetitive, hard-to-read, or ambiguous rules.
+- Simplify grammars by grouping common parts, removing unnecessary rules, using repetition and optional notations, separating operator precedence levels, and structuring clearly.
+- Understand when to eliminate left recursion or perform left factoring to fit a parser.
+- Distinguish simplifying grammar notation from changing the language accepted by the grammar.
+- Verify that a simplified grammar still describes valid constructs accurately and preserves the intended meaning.
 
-## 1. Luật ngữ pháp là gì?
+## 1. What Is a Grammar Rule?
 
-Ngữ pháp (grammar) mô tả cách các thành phần của một ngôn ngữ có thể kết hợp để tạo thành biểu thức, câu lệnh hoặc chương trình hợp lệ. Trong DSL, grammar quy định người dùng được viết từ khóa, tên, literal, toán tử, khối lệnh và cấu trúc miền theo trật tự nào.
+A grammar describes how components of a language can combine to form valid expressions, statements, or programs. In a DSL, the grammar specifies the order in which users can write keywords, names, literals, operators, blocks, and domain constructs.
 
-Một **luật ngữ pháp** (grammar rule hoặc production rule) mô tả cách một ký hiệu phi kết thúc (nonterminal) có thể được thay thế bằng một chuỗi gồm terminal và/hoặc nonterminal khác.
+A **grammar rule** (or production rule) describes how a nonterminal symbol can be replaced by a sequence of terminal and/or other nonterminal symbols.
 
-Ví dụ, một DSL đơn giản có thể dùng:
+For example, a simple DSL might use:
 
 ~~~text
 assignment ::= IDENTIFIER "=" expression
@@ -25,40 +25,40 @@ expression ::= INTEGER
              | IDENTIFIER
 ~~~
 
-Trong đó:
+Where:
 
-- assignment và expression là nonterminal, tức các cấu trúc được định nghĩa bằng những luật khác.
-- IDENTIFIER, INTEGER và dấu bằng là terminal hoặc token do lexer cung cấp.
-- Ký hiệu ::= có nghĩa là “được định nghĩa thành”.
-- Dấu | biểu thị các lựa chọn thay thế.
+- assignment and expression are nonterminals, i.e., constructs defined by other rules.
+- IDENTIFIER, INTEGER, and the equals sign are terminals or tokens provided by the lexer.
+- The ::= symbol means “is defined as”.
+- The | symbol denotes alternative choices.
 
-Luật assignment cho biết một phép gán gồm tên định danh, dấu bằng và biểu thức. Luật expression cho biết biểu thức có thể là một số nguyên hoặc một định danh.
+The assignment rule states that an assignment consists of an identifier name, an equals sign, and an expression. The expression rule states that an expression can be an integer or an identifier.
 
-Grammar thường được biểu diễn bằng BNF (Backus-Naur Form), EBNF (Extended Backus-Naur Form), PEG hoặc cú pháp riêng của công cụ parser. Ký hiệu cụ thể có thể khác nhau, nhưng mục đích chung là mô tả cấu trúc hợp lệ của ngôn ngữ.
+Grammars are usually expressed in BNF (Backus-Naur Form), EBNF (Extended Backus-Naur Form), PEG, or the syntax of a parser tool. Exact notation may vary, but the common goal is to describe the valid structure of the language.
 
-## 2. Vì sao cần đơn giản hóa luật?
+## 2. Why Simplify Rules?
 
-Khi DSL phát triển, grammar thường được bổ sung qua nhiều lần thay đổi. Một quy tắc mới có thể được thêm để hỗ trợ cú pháp mới; một quy tắc khác được sao chép để xử lý trường hợp tương tự; hoặc nhiều nhánh được thêm vào mà không xem xét cấu trúc chung. Kết quả có thể là grammar dài, khó hiểu và khó bảo trì.
+As a DSL evolves, its grammar is often extended across many changes. One rule may be added to support new syntax; another rule may be copied to handle a similar case; or multiple branches may be added without considering common structure. The result can be a long, hard-to-understand, and hard-to-maintain grammar.
 
-Đơn giản hóa luật giúp:
+Simplifying rules helps:
 
-- **Giảm lặp lại:** những cấu trúc giống nhau có thể dùng chung một nonterminal.
-- **Làm rõ ý định:** tên luật và cách nhóm thể hiện rõ các thành phần của cú pháp.
-- **Giảm nhập nhằng:** các lựa chọn, thứ tự ưu tiên và phạm vi của toán tử được thể hiện minh bạch.
-- **Hỗ trợ parser:** grammar có thể được điều chỉnh để phù hợp với parser LL, LR, PEG hoặc bộ sinh parser cụ thể.
-- **Dễ mở rộng:** thêm một cấu trúc mới ít làm thay đổi nhiều luật không liên quan.
-- **Dễ kiểm thử:** mỗi luật có thể được kiểm tra bằng ví dụ hợp lệ và không hợp lệ.
-- **Giúp người dùng hiểu DSL:** cú pháp nhất quán thường dễ học và dễ giải thích hơn.
+- **Reduce repetition:** similar constructs can share a single nonterminal.
+- **Clarify intent:** rule names and groupings make syntax components explicit.
+- **Reduce ambiguity:** alternatives, precedence order, and operator scopes are expressed transparently.
+- **Support parsers:** the grammar can be adapted to fit LL, LR, PEG, or a specific parser generator.
+- **Ease extensibility:** adding a new construct requires fewer changes to unrelated rules.
+- **Ease testing:** each rule can be tested with valid and invalid examples.
+- **Help users learn the DSL:** consistent syntax is usually easier to learn and explain.
 
-Tuy nhiên, grammar ngắn hơn không mặc nhiên tốt hơn. Một luật quá tổng quát có thể che giấu khác biệt quan trọng, làm parser khó xử lý hoặc khiến lỗi chỉ xuất hiện ở bước sau. Mục tiêu là giảm độ phức tạp không cần thiết mà vẫn giữ được cấu trúc và ý nghĩa của ngôn ngữ.
+However, a shorter grammar is not automatically better. An overly general rule can hide important differences, make the parser harder to handle, or defer errors until later stages. The goal is to remove unnecessary complexity while preserving the language's structure and meaning.
 
-## 3. Nhận diện luật dư thừa và khó bảo trì
+## 3. Identifying Redundant and Hard-to-Maintain Rules
 
-Trước khi sửa grammar, cần hiểu những dấu hiệu cho thấy luật đang có vấn đề.
+Before modifying a grammar, understand the warning signs that rules have problems.
 
-### 3.1. Các nhánh lặp lại
+### 3.1. Repeated Branches
 
-Ví dụ:
+Example:
 
 ~~~text
 statement ::= printStatement
@@ -70,7 +70,7 @@ logStatement   ::= "log" STRING
 sendStatement  ::= "send" STRING
 ~~~
 
-Ba luật cuối có cùng cấu trúc: một từ khóa theo sau bởi một chuỗi. Nếu sự khác nhau chỉ nằm ở từ khóa, có thể gom cấu trúc chung:
+The last three rules share the same structure: a keyword followed by a string. If the only difference is the keyword, the common structure can be grouped:
 
 ~~~text
 statement ::= outputCommand
@@ -78,28 +78,28 @@ outputCommand ::= outputKeyword STRING
 outputKeyword ::= "print" | "log" | "send"
 ~~~
 
-Cách viết mới thể hiện rõ phần chung và phần khác biệt. Tuy nhiên, nếu mỗi lệnh có ngữ nghĩa hoặc tham số khác nhau, không nên gom chỉ vì chúng trông giống nhau. Grammar cần phản ánh các khác biệt có ý nghĩa đối với parser và các bước xử lý sau.
+The new notation clearly highlights what is shared and what differs. However, if each command has different semantics or arguments, do not merge them just because they look alike. The grammar needs to reflect differences meaningful to the parser and subsequent stages.
 
-### 3.2. Luật chỉ có một lựa chọn không cần thiết
+### 3.2. Rules with a Single Unnecessary Alternative
 
-Ví dụ:
+Example:
 
 ~~~text
 expression ::= simpleExpression
 simpleExpression ::= INTEGER
 ~~~
 
-Nếu simpleExpression không được dùng ở nơi khác và không giúp biểu đạt một khái niệm quan trọng, có thể rút gọn:
+If simpleExpression is not used elsewhere and does not express an important concept, it can be collapsed:
 
 ~~~text
 expression ::= INTEGER
 ~~~
 
-Nhưng nếu simpleExpression là một khái niệm có ý nghĩa trong đặc tả hoặc được dùng ở nhiều luật khác, giữ lại tên riêng có thể làm grammar dễ đọc hơn.
+Yet if simpleExpression is a meaningful concept in the specification or is reused in multiple other rules, keeping the separate name can make the grammar more readable.
 
-### 3.3. Các luật trung gian không tạo thêm ý nghĩa
+### 3.3. Intermediate Rules That Add No Meaning
 
-Ví dụ:
+Example:
 
 ~~~text
 statement ::= statementCore
@@ -108,7 +108,7 @@ statementCore ::= assignment
                | loop
 ~~~
 
-Nếu statementCore chỉ được dùng một lần và không đại diện cho một lớp cấu trúc có ý nghĩa, có thể đưa các lựa chọn trực tiếp vào statement:
+If statementCore is used only once and does not represent a meaningful class of constructs, its alternatives can be moved directly into statement:
 
 ~~~text
 statement ::= assignment
@@ -116,11 +116,11 @@ statement ::= assignment
             | loop
 ~~~
 
-Không nên loại bỏ mọi nonterminal trung gian. Một nonterminal có tên tốt có thể giúp chia grammar thành các phần dễ hiểu, ngay cả khi nó chỉ được dùng ở một nơi.
+Do not eliminate every intermediate nonterminal. A well-named nonterminal can help break a grammar into understandable sections even if used in only one place.
 
-### 3.4. Luật quá dài và chứa nhiều trường hợp không liên quan
+### 3.4. Overly Long Rules Containing Unrelated Cases
 
-Một luật có hàng chục nhánh có thể khó đọc và dễ bị bỏ sót khi cập nhật:
+A rule with dozens of branches can be hard to read and easy to overlook during updates:
 
 ~~~text
 value ::= INTEGER | DECIMAL | STRING | TRUE | FALSE
@@ -129,7 +129,7 @@ value ::= INTEGER | DECIMAL | STRING | TRUE | FALSE
         | objectLiteral | functionCall
 ~~~
 
-Có thể chia thành các nhóm có ý nghĩa:
+It can be split into meaningful groups:
 
 ~~~text
 value ::= literal
@@ -143,11 +143,11 @@ collectionLiteral ::= listLiteral | objectLiteral
 groupedExpression ::= "(" expression ")"
 ~~~
 
-Cách chia nhóm không nhất thiết làm giảm tổng số dòng, nhưng làm cho mỗi luật có trách nhiệm rõ ràng. Đó cũng là một hình thức đơn giản hóa nhận thức và bảo trì.
+Grouping does not necessarily reduce total line count, yet it gives each rule a clear responsibility. That is also a form of cognitive and maintenance simplification.
 
-### 3.5. Quy tắc khó đoán hoặc nhập nhằng
+### 3.5. Unpredictable or Ambiguous Rules
 
-Ví dụ:
+Example:
 
 ~~~text
 expression ::= expression "+" expression
@@ -155,17 +155,17 @@ expression ::= expression "+" expression
              | INTEGER
 ~~~
 
-Luật này cho phép cả phép cộng và phép nhân nhưng không thể hiện rõ toán tử nào có ưu tiên cao hơn. Một biểu thức như 2 + 3 * 4 có thể được phân tích theo nhiều cây cú pháp nếu không có quy tắc ưu tiên.
+This rule permits both addition and multiplication without specifying which operator has higher precedence. An expression like 2 + 3 * 4 can be parsed into multiple syntax trees if no precedence rule is present.
 
-Đơn giản hóa cần làm rõ thứ tự kết hợp và ưu tiên, không chỉ làm cho luật ngắn hơn.
+Simplification must clarify associativity and precedence, not just shorten the rule.
 
-## 4. Nguyên tắc trước khi đơn giản hóa
+## 4. Principles Before Simplifying
 
-### 4.1. Xác định ngôn ngữ hiện tại phải chấp nhận
+### 4.1. Define the Current Accepted Language
 
-Trước khi sửa một luật, hãy liệt kê các câu lệnh hoặc biểu thức mà DSL phải chấp nhận. Tập ví dụ này là cơ sở để so sánh trước và sau.
+Before editing a rule, list the statements or expressions the DSL must accept. This example set serves as the baseline for before-and-after comparison.
 
-Ví dụ, nếu grammar hiện tại chấp nhận:
+For example, if the current grammar accepts:
 
 ~~~text
 price = 10
@@ -173,39 +173,39 @@ price = 10 + 5
 price = (10 + 5) * 2
 ~~~
 
-thì grammar mới cần tiếp tục chấp nhận những biểu thức đó nếu mục tiêu chỉ là tái cấu trúc. Đồng thời, cần xác định các trường hợp không hợp lệ như phép toán thiếu toán hạng hoặc dấu ngoặc không cân bằng.
+then the new grammar must continue accepting those expressions if the goal is solely refactoring. At the same time, identify invalid cases such as operations missing operands or unbalanced parentheses.
 
-### 4.2. Phân biệt cú pháp với ngữ nghĩa
+### 4.2. Distinguish Syntax from Semantics
 
-Grammar trả lời cấu trúc nào hợp lệ. Nó thường không quyết định tên biến có tồn tại, kiểu có tương thích, người dùng có quyền thực hiện hành động hoặc quy tắc nghiệp vụ có thỏa mãn hay không.
+The grammar answers which structures are valid. It usually does not decide whether a variable name exists, whether types are compatible, whether a user has permission to perform an action, or whether business rules are satisfied.
 
-Ví dụ, grammar có thể chấp nhận:
+For example, a grammar may accept:
 
 ~~~text
 cancel order
 ~~~
 
-Nhưng ngữ nghĩa của DSL có thể từ chối thao tác nếu đơn hàng đã giao. Không nên làm grammar phức tạp bằng cách cố mã hóa mọi trạng thái dữ liệu động nếu các điều kiện đó phù hợp hơn với bước kiểm tra ngữ nghĩa hoặc runtime.
+Yet DSL semantics may reject the operation if the order has already shipped. Do not complicate the grammar by trying to encode every dynamic data state when those conditions belong in semantic checks or runtime validation.
 
-### 4.3. Giữ ranh giới giữa lexer và parser
+### 4.3. Keep the Boundary Between Lexer and Parser
 
-Lexer nhận diện token như IDENTIFIER, INTEGER, STRING, PLUS hoặc WHEN. Parser dùng các token đó để xây dựng cấu trúc.
+The lexer recognizes tokens like IDENTIFIER, INTEGER, STRING, PLUS, or WHEN. The parser uses those tokens to build structure.
 
-Nếu lexer đã nhận diện >= thành một token GREATER_EQUAL, grammar nên tham chiếu token đó thay vì lặp lại chi tiết ký tự. Việc đơn giản hóa grammar không nên trộn trách nhiệm nhận diện ký tự với trách nhiệm tổ chức cấu trúc.
+If the lexer already recognizes >= as a single GREATER_EQUAL token, the grammar should reference that token instead of repeating character-level details. Simplifying a grammar should not mix character-recognition responsibilities with structural organization.
 
-### 4.4. Chọn mức trừu tượng phù hợp
+### 4.4. Choose an Appropriate Abstraction Level
 
-Tên luật nên mô tả khái niệm có ý nghĩa đối với ngôn ngữ, ví dụ expression, statement, condition, parameterList hoặc objectLiteral. Tránh tên quá chung như part1, item2 hoặc groupA vì chúng không giúp người đọc hiểu cấu trúc.
+Rule names should describe concepts meaningful to the language, such as expression, statement, condition, parameterList, or objectLiteral. Avoid overly generic names like part1, item2, or groupA because they do not help readers understand structure.
 
-### 4.5. Ưu tiên tính rõ ràng hơn số lượng dòng
+### 4.5. Prioritize Clarity Over Line Count
 
-Hai luật có thể tương đương về ngôn ngữ được chấp nhận nhưng một luật dễ hiểu hơn nhiều. Ví dụ, biểu diễn danh sách bằng EBNF thường rõ hơn một chuỗi đệ quy dài. Chọn cách viết giúp người đọc dự đoán được cấu trúc và giúp công cụ xử lý ổn định.
+Two rules may be equivalent in the language they accept, yet one is much easier to understand. For instance, expressing a list with EBNF is usually clearer than a long recursive chain. Choose the notation that helps readers predict structure and helps tooling process stably.
 
-## 5. Kỹ thuật 1: Gom các cấu trúc chung
+## 5. Technique 1: Factoring Common Structures
 
-Khi nhiều luật có cùng một phần cấu trúc, hãy tạo nonterminal dùng chung.
+When multiple rules share the same structural pattern, create a shared nonterminal.
 
-### 5.1. Trước khi gom nhóm
+### 5.1. Before Grouping
 
 ~~~text
 variableDeclaration ::= "let" IDENTIFIER "=" expression
@@ -213,18 +213,18 @@ constantDeclaration ::= "const" IDENTIFIER "=" expression
 parameterDeclaration ::= "param" IDENTIFIER "=" expression
 ~~~
 
-Ba luật có cùng cấu trúc từ khóa, định danh, dấu bằng và biểu thức. Có thể biểu diễn:
+All three rules share the pattern of keyword, identifier, equals sign, and expression. This can be expressed as:
 
 ~~~text
 declaration ::= declarationKind IDENTIFIER "=" expression
 declarationKind ::= "let" | "const" | "param"
 ~~~
 
-Cách viết này giảm lặp lại và giúp thêm một loại khai báo mới dễ dàng hơn.
+This style reduces repetition and makes adding a new declaration kind easier.
 
-### 5.2. Khi nào không nên gom nhóm?
+### 5.2. When Not to Group
 
-Nếu một loại khai báo có cấu trúc khác, việc gom quá mức có thể làm luật trở nên khó hiểu:
+If one declaration kind has a different structure, over-grouping can make the rule harder to understand:
 
 ~~~text
 declaration ::= declarationKind IDENTIFIER "=" expression
@@ -232,7 +232,7 @@ declaration ::= declarationKind IDENTIFIER "=" expression
               | "param" IDENTIFIER ":" type
 ~~~
 
-Có thể tách các trường hợp khác nhau:
+Separate the distinct cases instead:
 
 ~~~text
 declaration ::= variableDeclaration
@@ -244,46 +244,46 @@ constantDeclaration ::= "const" IDENTIFIER ":" type "=" expression
 parameterDeclaration ::= "param" IDENTIFIER ":" type
 ~~~
 
-Số luật nhiều hơn nhưng cấu trúc từng loại rõ ràng. Đơn giản hóa phải giữ được ý nghĩa và khác biệt thật sự của từng cấu trúc.
+There are more rules, but each kind's structure is clear. Simplification must preserve the genuine meaning and differences of each construct.
 
-## 6. Kỹ thuật 2: Dùng ký hiệu lặp và tùy chọn
+## 6. Technique 2: Using Repetition and Optional Notations
 
-Nhiều grammar có các luật đệ quy chỉ để biểu diễn danh sách hoặc thành phần có thể xuất hiện nhiều lần. EBNF cung cấp ký hiệu giúp viết các cấu trúc này ngắn gọn hơn.
+Many grammars have recursive rules solely to express lists or elements that can appear multiple times. EBNF provides notations that make these constructs more concise.
 
-### 6.1. Danh sách bằng đệ quy
+### 6.1. Lists via Recursion
 
-BNF có thể biểu diễn danh sách tham số:
+BNF might express a parameter list as:
 
 ~~~text
 parameterList ::= parameter
                 | parameter "," parameterList
 ~~~
 
-Luật này mô tả một hoặc nhiều tham số, phân cách bằng dấu phẩy.
+This rule describes one or more parameters separated by commas.
 
-Trong EBNF có thể viết:
+In EBNF, this can be written:
 
 ~~~text
 parameterList ::= parameter { "," parameter }
 ~~~
 
-Trong ký hiệu EBNF thường dùng:
+In common EBNF notation:
 
-- { X } nghĩa là X xuất hiện không hoặc nhiều lần.
-- [ X ] nghĩa là X là tùy chọn, có thể xuất hiện không hoặc một lần.
-- ( X | Y ) dùng để nhóm các lựa chọn.
+- { X } means X appears zero or more times.
+- [ X ] means X is optional, appearing zero or one time.
+- ( X | Y ) groups alternatives.
 
-Quy ước chính xác của từng công cụ có thể khác nhau, nên phải đọc tài liệu của định dạng grammar đang sử dụng.
+Exact conventions vary by tool, so read the documentation of the grammar format you are using.
 
-### 6.2. Thành phần tùy chọn
+### 6.2. Optional Components
 
-Một câu lệnh gọi hàm có thể có danh sách đối số tùy chọn:
+A function call statement may have an optional argument list:
 
 ~~~text
 functionCall ::= IDENTIFIER "(" [ argumentList ] ")"
 ~~~
 
-Luật này cho phép cả:
+This rule allows all of:
 
 ~~~text
 refresh()
@@ -291,68 +291,68 @@ refresh(orderId)
 refresh(orderId, true)
 ~~~
 
-Nếu không dùng ký hiệu tùy chọn, BNF có thể cần hai nhánh:
+Without optional notation, BNF might require two branches:
 
 ~~~text
 functionCall ::= IDENTIFIER "(" ")"
                | IDENTIFIER "(" argumentList ")"
 ~~~
 
-Ký hiệu tùy chọn giúp thể hiện rõ rằng phần argumentList có thể không xuất hiện.
+Optional notation clearly signals that argumentList may be omitted.
 
-### 6.3. Danh sách có thể rỗng
+### 6.3. Potentially Empty Lists
 
-Danh sách tham số có thể cho phép rỗng:
+An argument list may allow being empty:
 
 ~~~text
 argumentList ::= [ expression { "," expression } ]
 ~~~
 
-Hoặc có thể viết:
+Or it can be written:
 
 ~~~text
 argumentList ::= expression { "," expression }
 ~~~
 
-Hai luật không tương đương. Luật thứ nhất cho phép danh sách rỗng; luật thứ hai yêu cầu ít nhất một biểu thức. Cần chọn theo yêu cầu của DSL.
+The two rules are not equivalent. The first allows an empty list; the second requires at least one expression. Choose according to the DSL's requirements.
 
-### 6.4. Danh sách có dấu phẩy cuối
+### 6.4. Lists with a Trailing Comma
 
-Một số ngôn ngữ cho phép dấu phẩy cuối:
+Some languages permit a trailing comma:
 
 ~~~text
 argumentList ::= expression { "," expression } [ "," ]
 ~~~
 
-Nhờ đó cả hai dạng có thể hợp lệ:
+As a result, both forms can be valid:
 
 ~~~text
 calculate(1, 2, 3)
 calculate(1, 2, 3,)
 ~~~
 
-Nếu DSL không muốn cho phép dấu phẩy cuối, không thêm phần tùy chọn đó. Những chi tiết nhỏ như vậy ảnh hưởng trực tiếp đến tính tương thích của grammar.
+If the DSL does not want to allow trailing commas, omit that optional part. Small details like this directly affect grammar compatibility.
 
-## 7. Kỹ thuật 3: Loại bỏ đệ quy trái khi parser yêu cầu
+## 7. Technique 3: Eliminating Left Recursion When Required by the Parser
 
-Đệ quy trái (left recursion) xảy ra khi một nonterminal có thể mở rộng thành một chuỗi bắt đầu bằng chính nó.
+Left recursion occurs when a nonterminal can expand into a sequence starting with itself.
 
-### 7.1. Đệ quy trái trực tiếp
+### 7.1. Direct Left Recursion
 
-Ví dụ:
+Example:
 
 ~~~text
 expression ::= expression "+" term
              | term
 ~~~
 
-Luật này mô tả biểu thức cộng gồm một biểu thức trước đó, dấu cộng và một term. Nó là cách tự nhiên để mô tả tính kết hợp trái của phép cộng.
+This rule describes an additive expression consisting of a previous expression, a plus sign, and a term. It is a natural way to describe left associativity of addition.
 
-Tuy nhiên, một parser recursive descent đơn giản có thể gọi expression, rồi lại gọi expression ngay lập tức mà không tiêu thụ token nào. Điều đó gây đệ quy vô hạn.
+However, a simple recursive descent parser might call expression, then immediately call expression again without consuming any token. That causes infinite recursion.
 
-### 7.2. Chuyển sang dạng không đệ quy trái
+### 7.2. Converting to Non-Left-Recursive Form
 
-Có thể chuyển luật trên thành:
+The rule above can be converted into:
 
 ~~~text
 expression ::= term expressionTail
@@ -360,47 +360,47 @@ expressionTail ::= "+" term expressionTail
                  | ε
 ~~~
 
-ε (epsilon) biểu thị chuỗi rỗng. Luật mới yêu cầu một term trước, sau đó là không hoặc nhiều cặp dấu cộng và term.
+ε (epsilon) denotes the empty string. The new rule requires a term first, followed by zero or more pairs of a plus sign and a term.
 
-Nếu dùng EBNF:
+Using EBNF:
 
 ~~~text
 expression ::= term { "+" term }
 ~~~
 
-Cách viết EBNF ngắn hơn và thường dễ đọc hơn.
+The EBNF notation is shorter and usually easier to read.
 
-### 7.3. Đệ quy trái gián tiếp
+### 7.3. Indirect Left Recursion
 
-Đệ quy trái gián tiếp xảy ra khi một luật dẫn đến chính nó qua một hoặc nhiều nonterminal khác:
+Indirect left recursion occurs when a rule leads back to itself through one or more other nonterminals:
 
 ~~~text
 A ::= B "x" | "a"
 B ::= A "y" | "b"
 ~~~
 
-A có thể bắt đầu bằng B, B lại có thể bắt đầu bằng A. Khi parser mở rộng theo đường này, nó có thể quay lại A trước khi tiêu thụ token.
+A can start with B, and B in turn can start with A. When the parser expands along this path, it can return to A before consuming any token.
 
-Việc loại bỏ đệ quy trái gián tiếp cần xem xét thứ tự các nonterminal và thay thế các luật phụ thuộc. Không nên chỉ thay một dòng mà không kiểm tra toàn bộ chuỗi suy dẫn.
+Eliminating indirect left recursion requires considering nonterminal ordering and substituting dependent rules. Do not simply rewrite one line without checking the full derivation chain.
 
-### 7.4. Không phải parser nào cũng cần loại bỏ đệ quy trái
+### 7.4. Not Every Parser Needs Left Recursion Eliminated
 
-Đệ quy trái không phải lúc nào cũng là lỗi. Parser LR thường xử lý đệ quy trái tốt và có thể tạo cấu trúc phù hợp cho chuỗi phép toán. PEG và các parser generator hiện đại có thể có cơ chế riêng.
+Left recursion is not always an error. LR parsers usually handle left recursion well and can produce suitable structures for operator chains. PEG and modern parser generators may have their own mechanisms.
 
-Do đó, chỉ biến đổi đệ quy trái khi parser hoặc công cụ yêu cầu, hoặc khi việc biến đổi giúp grammar dễ hiểu hơn. Nếu chuyển đổi, cần bảo toàn cấu trúc cây và tính kết hợp của toán tử.
+Therefore, transform left recursion only when the parser or tool requires it, or when transforming makes the grammar easier to understand. If transforming, preserve the tree structure and operator associativity.
 
-## 8. Kỹ thuật 4: Left factoring để tách phần chung
+## 8. Technique 4: Left Factoring to Extract Shared Parts
 
-Left factoring (tách tiền tố chung) là kỹ thuật đưa phần tiền tố giống nhau của nhiều nhánh thành một phần chung. Kỹ thuật này hữu ích với parser cần quyết định nhánh dựa trên một lượng token nhìn trước giới hạn.
+Left factoring extracts an identical prefix shared by multiple branches into a common part. This technique is useful for parsers that decide branches using limited token lookahead.
 
-### 8.1. Ví dụ có tiền tố chung
+### 8.1. Example with a Common Prefix
 
 ~~~text
 statement ::= "if" expression "then" statement
             | "if" expression "then" statement "else" statement
 ~~~
 
-Hai nhánh cùng bắt đầu bằng if, expression, then và statement. Có thể tách phần chung:
+Both branches begin with if, expression, then, and statement. The common prefix can be factored out:
 
 ~~~text
 statement ::= "if" expression "then" statement optionalElse
@@ -408,35 +408,35 @@ optionalElse ::= "else" statement
                | ε
 ~~~
 
-Hoặc dùng EBNF:
+Or in EBNF:
 
 ~~~text
 statement ::= "if" expression "then" statement [ "else" statement ]
 ~~~
 
-Cách viết mới thể hiện phần else là tùy chọn.
+The new notation explicitly shows that the else part is optional.
 
-### 8.2. Vì sao cần left factoring?
+### 8.2. Why Use Left Factoring?
 
-Nếu parser phải chọn một nhánh trước khi đọc đủ token để phân biệt, tiền tố chung có thể gây xung đột hoặc yêu cầu backtracking. Left factoring trì hoãn quyết định cho đến khi parser nhìn thấy phần khác nhau.
+If a parser must select a branch before reading enough tokens to distinguish them, a common prefix can cause conflicts or require backtracking. Left factoring defers the decision until the parser sees the differing part.
 
-### 8.3. Cẩn thận với nhập nhằng dangling else
+### 8.3. Beware of Dangling Else Ambiguity
 
-Ví dụ if lồng nhau có thể gây nhập nhằng:
+Nested if examples can be ambiguous:
 
 ~~~text
 if a then if b then x else y
 ~~~
 
-Từ khóa else gắn với if gần nhất hay if ngoài cùng? Đây là vấn đề ngữ nghĩa cú pháp, không chỉ là vấn đề rút ngắn luật. Grammar hoặc quy tắc parser cần quy định rõ. Một cách là tách statement thành matched statement và unmatched statement; một cách khác là định nghĩa quy tắc ưu tiên cụ thể trong parser.
+Does else bind to the nearest if or the outermost if? This is a syntactic-semantics issue, not merely a rule-shortening issue. The grammar or parser rules must specify it clearly. One approach splits statements into matched statements and unmatched statements; another defines an explicit priority rule in the parser.
 
-Left factoring không tự động loại bỏ mọi nhập nhằng. Nó chỉ tách tiền tố chung; quy tắc gắn else vẫn cần được xác định.
+Left factoring does not automatically remove all ambiguity. It only separates the shared prefix; the else-binding rule must still be specified.
 
-## 9. Kỹ thuật 5: Tách mức ưu tiên và tính kết hợp của toán tử
+## 9. Technique 5: Separating Operator Precedence and Associativity Levels
 
-Một trong những nguyên nhân làm grammar DSL khó hiểu là tất cả toán tử được đặt trong cùng một luật expression.
+One reason DSL grammars become hard to understand is placing all operators in a single expression rule.
 
-### 9.1. Luật nhập nhằng
+### 9.1. Ambiguous Rule
 
 ~~~text
 expression ::= expression "+" expression
@@ -445,13 +445,13 @@ expression ::= expression "+" expression
              | "(" expression ")"
 ~~~
 
-Với grammar này, biểu thức:
+With this grammar, the expression:
 
 ~~~text
 2 + 3 * 4
 ~~~
 
-có thể được hiểu theo hai cây:
+can be interpreted as two trees:
 
 ~~~text
       +
@@ -461,7 +461,7 @@ có thể được hiểu theo hai cây:
       3   4
 ~~~
 
-hoặc:
+or:
 
 ~~~text
       *
@@ -471,11 +471,11 @@ hoặc:
   2   3
 ~~~
 
-Hai cây cho kết quả khác nhau. Grammar cần thể hiện rằng phép nhân có ưu tiên cao hơn phép cộng.
+The two trees yield different results. The grammar needs to express that multiplication has higher precedence than addition.
 
-### 9.2. Tách expression theo tầng ưu tiên
+### 9.2. Splitting Expressions by Precedence Level
 
-Có thể viết:
+You can write:
 
 ~~~text
 expression ::= addition
@@ -488,76 +488,76 @@ primary ::= INTEGER
           | "(" expression ")"
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- primary là thành phần cơ bản.
-- unary xử lý toán tử một ngôi.
-- multiplication xử lý phép nhân và chia.
-- addition xử lý phép cộng và trừ.
+- primary holds basic elements.
+- unary handles unary operators.
+- multiplication handles multiplication and division.
+- addition handles addition and subtraction.
 
-Vì addition dùng multiplication làm toán hạng, phép nhân được nhóm trước phép cộng. Biểu thức 2 + 3 * 4 được phân tích thành 2 + (3 * 4).
+Because addition uses multiplication as operands, multiplication is grouped before addition. The expression 2 + 3 * 4 is parsed as 2 + (3 * 4).
 
-### 9.3. Tính kết hợp trái
+### 9.3. Left Associativity
 
-Phép cộng thường kết hợp trái trong nhiều ngôn ngữ:
+Addition is usually left-associative in many languages:
 
 ~~~text
 10 - 3 - 2
 ~~~
 
-được hiểu là:
+is interpreted as:
 
 ~~~text
 (10 - 3) - 2
 ~~~
 
-Luật EBNF:
+The EBNF rule:
 
 ~~~text
 addition ::= multiplication { ("+" | "-") multiplication }
 ~~~
 
-thể hiện một chuỗi toán hạng theo thứ tự. Khi xây AST, parser thường lặp từ trái sang phải để tạo cây kết hợp trái.
+represents an ordered chain of operands. When building the AST, the parser typically loops from left to right to create a left-associative tree.
 
-### 9.4. Tính kết hợp phải
+### 9.4. Right Associativity
 
-Phép lũy thừa thường kết hợp phải trong một số ngôn ngữ:
+Exponentiation is usually right-associative in some languages:
 
 ~~~text
 2 ^ 3 ^ 2
 ~~~
 
-được hiểu là:
+is interpreted as:
 
 ~~~text
 2 ^ (3 ^ 2)
 ~~~
 
-Có thể mô tả bằng đệ quy phải:
+This can be described with right recursion:
 
 ~~~text
 power ::= primary [ "^" power ]
 ~~~
 
-Không nên dùng một mẫu lặp chung cho tất cả toán tử nếu chúng có tính kết hợp khác nhau.
+Do not use a single uniform repetition pattern for all operators if they have different associativity.
 
-### 9.5. Ưu tiên và kết hợp cần được ghi rõ
+### 9.5. Precedence and Associativity Must Be Clearly Specified
 
-Với mỗi nhóm toán tử, đặc tả nên cho biết:
+For each operator group, the specification should state:
 
-- Nhóm có ưu tiên cao hay thấp hơn nhóm khác.
-- Toán tử kết hợp trái hay phải.
-- Các toán tử trong cùng nhóm có cùng mức ưu tiên không.
-- Có toán tử không được kết hợp hoặc cần dấu ngoặc rõ ràng không.
-- Các kiểu dữ liệu nào được phép dùng.
+- Whether the group has higher or lower precedence than other groups.
+- Whether operators are left- or right-associative.
+- Whether operators within the same group share the same precedence level.
+- Whether any operators are non-associative or require explicit parentheses.
+- Which data types are allowed.
 
-Tách tầng grammar là cách phổ biến để thể hiện ưu tiên. Một số parser generator cho phép khai báo precedence và associativity riêng; khi đó có thể giữ grammar ngắn hơn, nhưng cần tài liệu rõ ràng về các khai báo đó.
+Stratifying the grammar is a common way to express precedence. Some parser generators allow declaring precedence and associativity separately; in that case, the grammar can remain shorter, but those declarations must be clearly documented.
 
-## 10. Kỹ thuật 6: Chuẩn hóa cấu trúc danh sách và dấu phân cách
+## 10. Technique 6: Standardizing List Structures and Separators
 
-Các danh sách xuất hiện thường xuyên trong DSL: tham số hàm, trường cấu hình, điều kiện, mục trong collection và danh sách kiểu.
+Lists appear frequently in DSLs: function parameters, configuration fields, conditions, collection items, and type lists.
 
-### 10.1. Danh sách một hoặc nhiều phần tử
+### 10.1. One-or-More List
 
 BNF:
 
@@ -572,27 +572,27 @@ EBNF:
 identifierList ::= IDENTIFIER { "," IDENTIFIER }
 ~~~
 
-Luật EBNF nói rõ danh sách có ít nhất một định danh và các phần tử tiếp theo được phân cách bằng dấu phẩy.
+The EBNF rule clearly states the list has at least one identifier and subsequent elements are separated by commas.
 
-### 10.2. Danh sách có thể rỗng
+### 10.2. Potentially Empty List
 
 ~~~text
 identifierList ::= [ IDENTIFIER { "," IDENTIFIER } ]
 ~~~
 
-Luật này cho phép không có phần tử nào. Nếu cấu trúc cần ít nhất một phần tử, không dùng dấu ngoặc vuông.
+This rule allows zero elements. If the construct requires at least one element, omit the square brackets.
 
-### 10.3. Danh sách có dấu phân cách tùy chọn cuối
+### 10.3. List with Optional Trailing Separator
 
 ~~~text
 identifierList ::= IDENTIFIER { "," IDENTIFIER } [ "," ]
 ~~~
 
-Dấu phẩy cuối có thể giúp viết danh sách nhiều dòng và giảm thay đổi khi thêm phần tử. Nhưng nó cũng là một lựa chọn cú pháp; cần quyết định có hỗ trợ trong DSL hay không.
+A trailing comma helps when writing multi-line lists and reduces diff noise when adding elements. However, it is also a syntactic choice; decide whether to support it in the DSL.
 
-### 10.4. Tránh lặp luật danh sách ở nhiều nơi
+### 10.4. Avoid Duplicating List Rules Everywhere
 
-Nếu DSL có nhiều loại danh sách cùng dùng dấu phẩy, có thể tạo quy tắc chung ở mức phù hợp:
+If a DSL has multiple comma-separated list types, create dedicated rules at an appropriate level:
 
 ~~~text
 argumentList ::= expression { "," expression }
@@ -600,38 +600,38 @@ fieldList ::= field { "," field }
 parameterList ::= parameter { "," parameter }
 ~~~
 
-Không nên tạo một generic list rule nếu các phần tử có ranh giới hoặc dấu phân cách khác nhau. Tên riêng giúp parser và tài liệu diễn đạt đúng vai trò của danh sách.
+Do not create a single generic list rule if elements have different boundaries or separators. Distinct names help the parser and documentation convey each list's exact role.
 
-## 11. Kỹ thuật 7: Đơn giản hóa bằng EBNF
+## 11. Technique 7: Simplifying with EBNF
 
-EBNF mở rộng BNF bằng ký hiệu lặp, tùy chọn và nhóm. Nó giúp biểu diễn các cấu trúc phổ biến gọn hơn.
+EBNF extends BNF with repetition, optional, and grouping notations. It helps express common structures more concisely.
 
-| Nhu cầu | BNF thường dùng | EBNF thường dùng |
+| Need | Common BNF | Common EBNF |
 |---|---|---|
-| Một lựa chọn | A có thể sinh B hoặc C | A có thể sinh B hoặc C |
-| Tùy chọn | Hai nhánh có và không có X | A ::= [ X ] |
-| Lặp không hoặc nhiều | Đệ quy với epsilon | A ::= { X } |
-| Nhóm lựa chọn | Tạo nonterminal phụ | A ::= (B hoặc C) |
-| Một hoặc nhiều | Đệ quy danh sách | A ::= X { X } |
+| One choice | A can derive B or C | A can derive B or C |
+| Optional | Two branches with and without X | A ::= [ X ] |
+| Zero or more | Recursion with epsilon | A ::= { X } |
+| Grouped choice | Create auxiliary nonterminal | A ::= (B or C) |
+| One or more | List recursion | A ::= X { X } |
 
-Ví dụ cấu trúc khối:
+Example of a block construct:
 
 ~~~text
 block ::= "{" { statement } "}"
 ~~~
 
-Luật này nói một khối gồm dấu ngoặc nhọn mở, không hoặc nhiều câu lệnh, rồi dấu ngoặc nhọn đóng.
+This rule states that a block consists of an opening curly brace, zero or more statements, and a closing curly brace.
 
-EBNF giúp người đọc thấy rõ số lần xuất hiện mà không cần theo dõi nhiều luật đệ quy. Nhưng cần chú ý rằng ký hiệu EBNF có thể khác giữa các công cụ. Một số công cụ dùng ? cho tùy chọn, * cho lặp không hoặc nhiều và + cho lặp một hoặc nhiều; công cụ khác dùng dấu ngoặc vuông và ngoặc nhọn.
+EBNF helps readers immediately see occurrence counts without tracing multiple recursive rules. Note, however, that EBNF symbols can differ across tools. Some tools use ? for optional, * for zero or more, and + for one or more; others use square brackets and curly braces.
 
-## 12. Đơn giản hóa mà không làm thay đổi ngôn ngữ
+## 12. Simplifying Without Changing the Language
 
-Một phép biến đổi grammar có thể làm thay đổi tập chuỗi mà ngôn ngữ chấp nhận. Vì vậy, cần phân biệt hai mục tiêu:
+A grammar transformation can alter the set of strings a language accepts. Therefore, distinguish two goals:
 
-1. **Tái cấu trúc tương đương:** thay đổi cách viết hoặc cấu trúc luật nhưng vẫn chấp nhận cùng tập chuỗi.
-2. **Thay đổi đặc tả:** chủ động thêm hoặc loại bỏ cú pháp, nghĩa là tập chuỗi hợp lệ thay đổi.
+1. **Equivalent refactoring:** changing the notation or rule structure while still accepting the exact same set of strings.
+2. **Specification change:** deliberately adding or removing syntax, meaning the set of valid strings changes.
 
-### 12.1. Ví dụ tương đương
+### 12.1. Equivalence Example
 
 BNF:
 
@@ -640,86 +640,86 @@ items ::= item
         | item "," items
 ~~~
 
-EBNF tương đương:
+Equivalent EBNF:
 
 ~~~text
 items ::= item { "," item }
 ~~~
 
-Cả hai mô tả một hoặc nhiều item được phân cách bằng dấu phẩy, nếu quy ước EBNF đang dùng có nghĩa như trên.
+Both describe one or more comma-separated items, under the EBNF convention used above.
 
-### 12.2. Ví dụ không tương đương
+### 12.2. Non-Equivalence Example
 
 ~~~text
 arguments ::= expression { "," expression }
 ~~~
 
-Nếu đổi thành:
+If changed to:
 
 ~~~text
 arguments ::= [ expression { "," expression } ]
 ~~~
 
-grammar mới chấp nhận danh sách rỗng, trong khi grammar cũ yêu cầu ít nhất một biểu thức. Đây là thay đổi ngôn ngữ, không chỉ là cách viết ngắn hơn.
+the new grammar accepts an empty list, whereas the old grammar required at least one expression. This is a language change, not just a shorter way of writing it.
 
-### 12.3. Giữ ngữ nghĩa và cấu trúc AST
+### 12.3. Preserving Semantics and AST Structure
 
-Hai grammar có thể chấp nhận cùng chuỗi nhưng tạo ra cây phân tích khác nhau. Nếu AST khác, phần xử lý sau có thể cần thay đổi.
+Two grammars can accept the same strings yet produce different parse trees. If the AST differs, downstream processing may need changes.
 
-Ví dụ, grammar cũ có nonterminal additionTail; grammar mới dùng EBNF lặp. Parser có thể xây AST theo cách khác dù chuỗi nguồn giống nhau. Cần bảo đảm AST vẫn thể hiện đúng toán hạng, thứ tự và tính kết hợp.
+For example, the old grammar had an additionTail nonterminal; the new grammar uses EBNF repetition. The parser may build the AST differently even for the same source string. Ensure the AST still accurately represents operands, order, and associativity.
 
-Khi tái cấu trúc grammar, nên xác định:
+When refactoring a grammar, verify:
 
-- Tập đầu vào hợp lệ có thay đổi không?
-- Mỗi đầu vào tạo ra cấu trúc AST tương đương không?
-- Thứ tự đánh giá biểu thức có được giữ không?
-- Các thông báo lỗi có còn trỏ đúng vị trí không?
-- Các công cụ formatter, syntax highlighting và editor có cần cập nhật không?
+- Has the set of valid inputs changed?
+- Does each input produce an equivalent AST structure?
+- Is expression evaluation order preserved?
+- Do error messages still point to the right locations?
+- Do the formatter, syntax highlighting, and editor tools need updates?
 
-## 13. Quy trình đơn giản hóa một grammar
+## 13. Process for Simplifying a Grammar
 
-Có thể thực hiện theo các bước sau:
+You can proceed through the following steps:
 
-### Bước 1: Thu thập ví dụ đầu vào
+### Step 1: Collect Input Examples
 
-Ghi lại các chương trình DSL hợp lệ, không hợp lệ và các trường hợp biên. Bao gồm biểu thức đơn giản, cấu trúc lồng nhau, danh sách rỗng, dấu phân cách cuối và các toán tử.
+Record valid DSL programs, invalid programs, and edge cases. Include simple expressions, nested constructs, empty lists, trailing separators, and operators.
 
-### Bước 2: Xác định luật và quan hệ phụ thuộc
+### Step 2: Identify Rules and Dependencies
 
-Liệt kê nonterminal, terminal và các luật đang dùng. Vẽ hoặc ghi lại quan hệ giữa chúng để biết một luật được tham chiếu ở đâu.
+List nonterminals, terminals, and active rules. Diagram or record relationships among them to know where each rule is referenced.
 
-### Bước 3: Tìm điểm lặp và luật không cần thiết
+### Step 3: Find Repetition and Unnecessary Rules
 
-Xem xét các nhánh có cùng cấu trúc, nonterminal trung gian không tạo ý nghĩa, danh sách đệ quy và các luật quá dài. Không xóa luật trước khi biết các nơi phụ thuộc.
+Inspect branches with identical structures, meaningless intermediate nonterminals, recursive lists, and overly long rules. Do not delete a rule before knowing its dependents.
 
-### Bước 4: Chọn phép biến đổi phù hợp
+### Step 4: Choose Appropriate Transformations
 
-- Gom cấu trúc chung thành nonterminal có tên rõ.
-- Dùng EBNF cho lặp và tùy chọn nếu công cụ hỗ trợ.
-- Loại bỏ đệ quy trái khi parser cần.
-- Left factoring khi có tiền tố chung gây khó dự đoán.
-- Tách tầng ưu tiên toán tử và quy định tính kết hợp.
-- Tách các cấu trúc khác ngữ nghĩa dù có vẻ giống nhau.
+- Group common structures into clearly named nonterminals.
+- Use EBNF for repetition and optionality if supported by the tool.
+- Eliminate left recursion when required by the parser.
+- Apply left factoring when shared prefixes hinder predictability.
+- Separate operator precedence levels and specify associativity.
+- Separate semantically distinct constructs even if they look similar.
 
-### Bước 5: So sánh tập chuỗi được chấp nhận
+### Step 5: Compare Accepted String Sets
 
-Chạy các ví dụ trước đây qua grammar mới. Kiểm tra các trường hợp hợp lệ vẫn được chấp nhận và trường hợp không hợp lệ vẫn bị từ chối theo chủ đích.
+Run previous examples through the new grammar. Verify that valid cases remain accepted and invalid cases remain intentionally rejected.
 
-### Bước 6: Kiểm tra AST và ngữ nghĩa
+### Step 6: Inspect AST and Semantics
 
-Xem cấu trúc cây phân tích, thứ tự toán hạng, ranh giới khối và cách gắn nhánh. Kiểm tra các bước phân giải tên, kiểm tra kiểu và thực thi có nhận đúng cấu trúc hay không.
+Check parse tree structure, operand ordering, block boundaries, and branch attachments. Verify that name resolution, type checking, and execution receive the right structure.
 
-### Bước 7: Cập nhật tài liệu và công cụ
+### Step 7: Update Documentation and Tooling
 
-Nếu grammar thay đổi cú pháp, cập nhật hướng dẫn người dùng, ví dụ, parser, formatter, syntax highlighting, language server và thông báo lỗi.
+If the grammar changed syntax, update user guides, examples, parser, formatter, syntax highlighting, language server, and error messages.
 
-### Bước 8: Ghi lại quyết định
+### Step 8: Record Decisions
 
-Ghi rõ luật nào đã thay đổi, vì sao, thay đổi có tương thích không và phiên bản nào áp dụng. Điều này giúp nhóm hiểu được mục đích của cấu trúc grammar mới.
+Document which rules changed, why, whether the change is compatible, and which version applies. This helps the team understand the rationale behind the new grammar structure.
 
-## 14. Ví dụ tổng hợp: đơn giản hóa grammar biểu thức DSL
+## 14. Comprehensive Example: Simplifying a DSL Expression Grammar
 
-Giả sử DSL ban đầu có grammar:
+Suppose a DSL initially has the grammar:
 
 ~~~text
 expression ::= expression "+" expression
@@ -731,16 +731,16 @@ expression ::= expression "+" expression
              | "(" expression ")"
 ~~~
 
-Các vấn đề:
+Issues:
 
-- Đệ quy trái trực tiếp có thể không phù hợp với recursive descent parser.
-- Không thể hiện ưu tiên giữa nhân/chia và cộng/trừ.
-- Không thể hiện rõ tính kết hợp của các toán tử.
-- Các trường hợp cơ bản và toán tử được trộn trong cùng một luật.
+- Direct left recursion may not suit a recursive descent parser.
+- Does not express precedence between multiplication/division and addition/subtraction.
+- Does not clearly express operator associativity.
+- Base cases and operators are mixed in the same rule.
 
-### 14.1. Chia theo tầng ưu tiên
+### 14.1. Splitting by Precedence Level
 
-Có thể tái cấu trúc:
+It can be refactored into:
 
 ~~~text
 expression ::= additive
@@ -757,37 +757,37 @@ primary ::= INTEGER
           | "(" expression ")"
 ~~~
 
-Grammar mới có các tầng:
+The new grammar has the levels:
 
-| Tầng | Vai trò |
+| Level | Role |
 |---|---|
-| expression | Điểm vào chung cho biểu thức |
-| additive | Phép cộng và trừ |
-| multiplicative | Phép nhân và chia |
-| unary | Dấu cộng hoặc trừ một ngôi |
-| primary | Literal, tên và biểu thức trong ngoặc |
+| expression | General entry point for expressions |
+| additive | Addition and subtraction |
+| multiplicative | Multiplication and division |
+| unary | Unary plus or minus |
+| primary | Literals, names, and parenthesized expressions |
 
-### 14.2. Cách grammar mới phân tích biểu thức
+### 14.2. How the New Grammar Parses Expressions
 
-Với:
+For:
 
 ~~~text
 2 + 3 * 4
 ~~~
 
-Tầng additive nhận hai toán hạng multiplicative. Toán hạng bên phải là 3 * 4, được xử lý ở tầng multiplicative trước. Vì vậy, cây kết quả tương ứng với 2 + (3 * 4).
+The additive level receives two multiplicative operands. The right operand is 3 * 4, processed at the multiplicative level first. Thus, the resulting tree corresponds to 2 + (3 * 4).
 
-Với:
+For:
 
 ~~~text
 10 - 3 - 2
 ~~~
 
-Vòng lặp ở additive có thể xây cây từ trái sang phải, tương ứng với (10 - 3) - 2. Nếu muốn kết hợp phải, cần quy tắc khác thay vì dùng cùng mẫu lặp.
+The loop in additive can build the tree from left to right, corresponding to (10 - 3) - 2. If right associativity is desired, a different rule is needed rather than using the same repetition pattern.
 
-### 14.3. Mở rộng biểu thức với so sánh và logic
+### 14.3. Extending Expressions with Comparisons and Logic
 
-Nếu DSL hỗ trợ so sánh, AND và OR, có thể thêm các tầng:
+If the DSL supports comparisons, AND, and OR, levels can be added:
 
 ~~~text
 expression ::= logicalOr
@@ -812,45 +812,45 @@ primary ::= INTEGER
           | "(" expression ")"
 ~~~
 
-Tầng thấp hơn trong chuỗi này được phân tích trước và trở thành toán hạng cho tầng cao hơn. Nhờ vậy, phép nhân ưu tiên hơn cộng; cộng ưu tiên hơn so sánh; so sánh ưu tiên hơn AND; AND ưu tiên hơn OR.
+Lower levels in this chain are parsed first and become operands for higher levels. Consequently, multiplication has higher precedence than addition; addition has higher precedence than comparison; comparison has higher precedence than AND; and AND has higher precedence than OR.
 
-Đây là một thiết kế minh họa. DSL thực tế có thể chọn mức ưu tiên khác hoặc không cho phép chuỗi so sánh liên tiếp. Các quy tắc phải phù hợp với ý nghĩa của miền và được tài liệu hóa.
+This is an illustrative design. A real DSL might choose different precedence levels or disallow consecutive comparison chains. Rules must fit the domain's meaning and be documented.
 
-## 15. Các lỗi thường gặp khi đơn giản hóa luật
+## 15. Common Mistakes When Simplifying Rules
 
-### 15.1. Rút gọn quá mức
+### 15.1. Over-Reduction
 
-Gộp nhiều cấu trúc khác nhau vào một luật tổng quát có thể làm grammar khó hiểu và khiến parser phải xử lý nhiều ngoại lệ. Giữ các nonterminal riêng khi chúng thể hiện khái niệm khác nhau.
+Merging distinct constructs into one generic rule can make the grammar hard to understand and force the parser to handle many exceptions. Keep separate nonterminals when they express different concepts.
 
-### 15.2. Xóa luật đang được sử dụng
+### 15.2. Deleting Rules Still in Use
 
-Một nonterminal tưởng như thừa có thể được tham chiếu bởi parser, tài liệu, test hoặc công cụ khác. Trước khi xóa, cần xác định các quan hệ phụ thuộc.
+A seemingly redundant nonterminal might be referenced by the parser, documentation, tests, or other tools. Before deleting, map out dependency relationships.
 
-### 15.3. Vô tình cho phép đầu vào mới
+### 15.3. Accidentally Allowing New Inputs
 
-Đổi danh sách một hoặc nhiều phần tử thành danh sách tùy chọn có thể làm cấu trúc rỗng trở nên hợp lệ. Thêm dấu phân cách tùy chọn cuối cũng mở rộng tập đầu vào.
+Changing a one-or-more list into an optional list can make empty constructs valid. Adding an optional trailing separator also expands the accepted input set.
 
-### 15.4. Làm thay đổi ưu tiên toán tử
+### 15.4. Altering Operator Precedence
 
-Gộp mọi toán tử vào một luật có thể làm cây phân tích thay đổi. Với phép trừ, chia hoặc lũy thừa, thứ tự kết hợp ảnh hưởng trực tiếp đến kết quả.
+Lumping all operators into a single rule can change the parse tree. For subtraction, division, or exponentiation, grouping order directly affects results.
 
-### 15.5. Nhầm đệ quy trái với lỗi grammar
+### 15.5. Confusing Left Recursion with Grammar Errors
 
-Đệ quy trái có thể phù hợp với parser LR. Chỉ loại bỏ khi parser được dùng không hỗ trợ hoặc khi cần cấu trúc khác. Biến đổi không phù hợp có thể làm grammar khó đọc hơn hoặc đổi cây cú pháp.
+Left recursion can fit LR parsers nicely. Eliminate it only when the parser in use does not support it or when a different structure is needed. Improper transformation can make the grammar harder to read or change the syntax tree.
 
-### 15.6. Dùng EBNF nhưng không thống nhất ký hiệu
+### 15.6. Using EBNF with Inconsistent Notation
 
-Các tài liệu có thể dùng ngoặc nhọn cho lặp hoặc cho nhóm literal; một số parser generator dùng cú pháp khác. Không nên trộn ký hiệu từ nhiều biến thể mà không giải thích.
+Documents may use curly braces for repetition or for literal blocks; some parser generators use different syntax. Do not mix notations from different variants without explanation.
 
-### 15.7. Chỉ kiểm tra parser chấp nhận hay từ chối
+### 15.7. Checking Only Whether the Parser Accepts or Rejects
 
-Parser có thể vẫn chấp nhận đầu vào nhưng tạo AST khác. Cần kiểm tra cả cấu trúc cây, thứ tự đánh giá và hành vi của các bước sau.
+A parser may still accept input yet build a different AST. Check tree structure, evaluation order, and downstream step behavior too.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1: Tìm luật dư thừa
+### Exercise 1: Finding Redundant Rules
 
-Cho grammar:
+Given the grammar:
 
 ~~~text
 statement ::= assignment | printStatement
@@ -859,64 +859,64 @@ printStatement ::= "print" expression
 expression ::= INTEGER | IDENTIFIER
 ~~~
 
-Hãy xác định luật nào có thể gom nhóm hoặc giữ nguyên. Giải thích vì sao không nên gom assignment và printStatement chỉ vì cả hai đều có expression.
+Identify which rules can be grouped or kept as-is. Explain why assignment and printStatement should not be merged merely because both contain expression.
 
-### Bài 2: Chuyển BNF sang EBNF
+### Exercise 2: Converting BNF to EBNF
 
-Cho:
+Given:
 
 ~~~text
 nameList ::= IDENTIFIER
            | IDENTIFIER "," nameList
 ~~~
 
-Hãy viết lại bằng EBNF và giải thích danh sách có cho phép rỗng hay không.
+Rewrite in EBNF and explain whether the list allows being empty.
 
-### Bài 3: Loại bỏ đệ quy trái
+### Exercise 3: Eliminating Left Recursion
 
-Chuyển luật:
+Convert the rule:
 
 ~~~text
 term ::= term "*" factor | factor
 ~~~
 
-sang dạng phù hợp với recursive descent parser. Giải thích vai trò của epsilon hoặc ký hiệu lặp.
+into a form suitable for a recursive descent parser. Explain the role of epsilon or repetition notation.
 
-### Bài 4: Left factoring
+### Exercise 4: Left Factoring
 
-Cho:
+Given:
 
 ~~~text
 command ::= "open" IDENTIFIER
           | "open" IDENTIFIER "with" expression
 ~~~
 
-Hãy tách phần tiền tố chung và viết lại bằng EBNF. Nêu trường hợp nào phần with được chấp nhận.
+Factor out the common prefix and rewrite in EBNF. State under what condition the with part is accepted.
 
-### Bài 5: Xác định ưu tiên toán tử
+### Exercise 5: Determining Operator Precedence
 
-Với biểu thức 4 + 5 * 2 - 3, hãy xác định thứ tự nhóm nếu nhân ưu tiên hơn cộng/trừ và cộng/trừ kết hợp trái. Vẽ hoặc mô tả cây AST tương ứng.
+For the expression 4 + 5 * 2 - 3, determine the grouping order if multiplication has higher precedence than addition/subtraction and addition/subtraction are left-associative. Draw or describe the corresponding AST.
 
-### Bài 6: Kiểm tra tính tương đương
+### Exercise 6: Checking Equivalence
 
-So sánh hai luật:
+Compare the two rules:
 
 ~~~text
 list ::= item { "," item }
 ~~~
 
-và:
+and:
 
 ~~~text
 list ::= [ item { "," item } ]
 ~~~
 
-Giải thích chúng có chấp nhận cùng tập chuỗi hay không và nêu một đầu vào chỉ luật thứ hai chấp nhận.
+Explain whether they accept the same set of strings and give one input accepted only by the second rule.
 
-### Bài 7: Lập kế hoạch tái cấu trúc
+### Exercise 7: Planning a Refactoring
 
-Một DSL có grammar biểu thức dài, tất cả toán tử ở cùng một luật và parser đang gặp xung đột. Hãy đề xuất các bước đơn giản hóa, cách kiểm tra tập đầu vào trước và sau, và cách xác nhận AST không thay đổi ngoài ý muốn.
+A DSL has a long expression grammar with all operators in a single rule, and the parser is encountering conflicts. Propose simplification steps, how to verify input sets before and after, and how to confirm the AST does not change unexpectedly.
 
-## Kết luận
+## Conclusion
 
-Đơn giản hóa luật ngữ pháp là quá trình làm cho grammar rõ ràng, ít lặp lại và dễ xử lý hơn trong khi vẫn giữ đúng các cấu trúc mà DSL cần hỗ trợ. Các kỹ thuật thường dùng gồm gom phần chung, dùng ký hiệu lặp và tùy chọn của EBNF, loại bỏ đệ quy trái khi parser yêu cầu, left factoring và tách tầng ưu tiên toán tử. Mỗi biến đổi cần được xem xét về tập chuỗi được chấp nhận, cấu trúc AST, tính kết hợp và ngữ nghĩa. Grammar tốt không nhất thiết là grammar ngắn nhất; nó là grammar thể hiện chính xác ý định của DSL, phù hợp với parser và có thể được người phát triển duy trì lâu dài.
+Simplifying grammar rules is the process of making a grammar clearer, less repetitive, and easier to process while preserving the exact constructs the DSL must support. Common techniques include factoring common parts, using EBNF repetition and optional notations, eliminating left recursion when required by the parser, left factoring, and separating operator precedence levels. Every transformation must be evaluated for accepted string sets, AST structure, associativity, and semantics. A good grammar is not necessarily the shortest grammar; it is one that accurately expresses the DSL's intent, suits the parser, and can be maintained by developers over the long term.

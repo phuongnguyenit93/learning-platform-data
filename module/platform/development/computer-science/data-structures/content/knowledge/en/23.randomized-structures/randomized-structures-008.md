@@ -1,27 +1,27 @@
-# Tách và hợp treap theo miền khóa
+# Splitting and Merging Treaps by Key Range
 
-Treap kết hợp hai quy tắc: khóa tuân theo **cây tìm kiếm nhị phân (BST)**, còn độ ưu tiên ngẫu nhiên tuân theo **heap**. Nhờ hai bất biến này, ta có thể tách một treap thành hai treap theo ranh giới khóa, hoặc hợp hai treap đã có miền khóa tách biệt thành một treap duy nhất.
+A treap combines two rules: keys obey a **binary search tree (BST)**, while random priorities obey a **heap**. Thanks to these two invariants, we can split a treap into two treaps at a key boundary, or merge two treaps with disjoint ordered key ranges into a single treap.
 
-Phép **split(T, k)** chia các khóa thành hai miền: bên trái chứa mọi khóa nhỏ hơn k, bên phải chứa mọi khóa lớn hơn hoặc bằng k. Phép **merge(L, R)** hợp hai treap khi mọi khóa trong L nhỏ hơn mọi khóa trong R. Cả hai thao tác chỉ đi theo một đường trong cây rồi nối lại các nhánh; với priority ngẫu nhiên độc lập, chi phí kỳ vọng là O(log n).
+The **split(T, k)** operation partitions keys into two ranges: the left side holds all keys smaller than k, and the right side holds all keys greater than or equal to k. The **merge(L, R)** operation joins two treaps when every key in L is smaller than every key in R. Both operations follow a single path in the tree and reattach branches; with independent random priorities, expected cost is O(log n).
 
-Split và merge là nền tảng để cài đặt insert, delete, truy vấn đoạn khóa và nhiều cấu trúc dữ liệu dựa trên treap. Điều kiện miền khóa của merge rất quan trọng: merge không phải phép hợp tùy ý hai tập khóa.
+Split and merge form the foundation for implementing insert, delete, key-range queries, and many treap-based data structures. The key-range precondition of merge is critical: merge is not an arbitrary union of two key sets.
 
-Bài thuộc chương **Cấu trúc ngẫu nhiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này trình bày hai bất biến BST/heap, định nghĩa split theo khóa, điều kiện và thuật toán merge, cách duy trì metadata, cài đặt Python và ứng dụng vào insert/delete/range query.
+This lesson belongs to the **Randomized Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; emphasizing **invariants, operations, and time/space complexity**. This lesson presents the two BST/heap invariants, defines key-based split, the precondition and algorithm for merge, maintaining metadata, Python implementation, and applications to insert/delete/range queries.
 
-## 1. Treap giữ hai bất biến cùng lúc
+## 1. Treap preserves two invariants simultaneously
 
-Treap (*tree + heap*) là cây nhị phân trong đó mỗi nút có:
+A treap (*tree + heap*) is a binary tree in which each node has:
 
-- **key**: khóa dùng để sắp xếp theo BST.
-- **priority**: độ ưu tiên thường được sinh ngẫu nhiên.
-- **left**, **right**: hai cây con.
+- **key**: the key used for BST ordering.
+- **priority**: a priority typically generated at random.
+- **left**, **right**: the two subtrees.
 
-Bài dùng quy ước **max-heap priority**:
+This lesson uses the **max-heap priority** convention:
 
-1. **BST invariant:** mọi khóa trong cây con trái nhỏ hơn key của nút; mọi khóa trong cây con phải lớn hơn key của nút.
-2. **Heap invariant:** priority của cha lớn hơn priority của từng con.
+1. **BST invariant:** every key in the left subtree is smaller than the node's key; every key in the right subtree is larger than the node's key.
+2. **Heap invariant:** a parent's priority is greater than the priority of each child.
 
-Ví dụ:
+Example:
 
 ~~~text
                  (key=8, priority=95)
@@ -31,31 +31,31 @@ Ví dụ:
    (key=1,p=20)  (key=5,p=40)   (key=10,p=55)
 ~~~
 
-Duyệt inorder thu được khóa tăng dần: 1, 3, 5, 8, 10, 12. Đồng thời priority ở mỗi nút lớn hơn priority của các con trực tiếp.
+Inorder traversal yields keys in ascending order: 1, 3, 5, 8, 10, 12. At the same time, priority at every node exceeds the priorities of its direct children.
 
-### 1.1. Vì sao priority ngẫu nhiên giúp cây cân bằng?
+### 1.1. Why do random priorities help keep the tree balanced?
 
-Nếu các priority độc lập và ngẫu nhiên, thứ tự priority không phụ thuộc vào thứ tự khóa. Treap tương đương cây Cartesian tree được xác định bởi các cặp (key, priority). Với các priority không trùng nhau, hình dạng cây có phân bố giống một BST được tạo từ thứ tự chèn ngẫu nhiên.
+If priorities are independent and random, priority order does not depend on key order. A treap is equivalent to the Cartesian tree determined by the `(key, priority)` pairs. With distinct priorities, the tree shape has the same distribution as a BST built from a random insertion order.
 
-Do đó chiều cao kỳ vọng là O(log n), và các thao tác đi theo một đường từ gốc xuống có chi phí kỳ vọng O(log n).
+Therefore expected height is O(log n), and operations traversing a single root-to-leaf path have O(log n) expected cost.
 
-Đây là bảo đảm **kỳ vọng theo phép ngẫu nhiên**, không phải worst-case. Một bộ priority bất lợi vẫn có thể tạo cây lệch có chiều cao O(n).
+This is an **expected guarantee over randomization**, not a worst-case bound. An unfavorable set of priorities can still produce a skewed tree of height O(n).
 
-### 1.2. Khóa và priority có vai trò khác nhau
+### 1.2. Keys and priorities have different roles
 
-- key quyết định phần tử nằm bên trái hay bên phải.
-- priority quyết định nút nào làm gốc khi hai cây con được hợp.
+- `key` determines whether an element lies on the left or right.
+- `priority` determines which node becomes the root when two subtrees are merged.
 
-Không được dùng priority để so sánh miền khóa, và cũng không được chọn root merge theo key. Split dùng key; merge dùng priority sau khi điều kiện thứ tự key đã được thỏa mãn.
+Never use priority to compare key ranges, and never choose the merge root by key. Split uses key; merge uses priority once the key-ordering precondition is satisfied.
 
-## 2. Metadata tại mỗi nút
+## 2. Metadata at each node
 
-Ngoài key và priority, treap có thể lưu metadata được tính từ hai cây con. Ví dụ:
+In addition to key and priority, a treap can store metadata computed from its two subtrees. For example:
 
-- **size**: số nút trong cây con gốc tại nút này.
-- **total**: tổng value của các nút trong cây con.
+- **size**: number of nodes in the subtree rooted at this node.
+- **total**: sum of values of nodes in the subtree.
 
-Với node x:
+For node x:
 
 \[
 size(x)=1+size(x.left)+size(x.right).
@@ -65,30 +65,30 @@ size(x)=1+size(x.left)+size(x.right).
 total(x)=value(x)+total(x.left)+total(x.right).
 \]
 
-Quy ước cây rỗng có size = 0 và total = 0.
+By convention, an empty tree has `size = 0` and `total = 0`.
 
-Sau mỗi lần thay đổi con trái hoặc con phải, phải gọi **pull/update** để tính lại metadata từ hai con. Split và merge thay đổi liên kết cây, nên quên pull là lỗi phổ biến: BST và heap có thể vẫn đúng nhưng rank, kth hoặc range sum trả kết quả sai.
+After every modification to left or right child, **pull/update** must be called to recompute metadata from the two children. Split and merge alter tree links, so forgetting pull is a common bug: BST and heap may still be valid, while `rank`, `kth`, or `range_sum` return wrong answers.
 
-## 3. Split theo miền khóa
+## 3. Split by key range
 
-Định nghĩa thống nhất trong bài:
+Uniform definition in this lesson:
 
 \[
 split(T,k)=(L,R)
 \]
 
-với:
+where:
 
-- mọi key trong L đều **nhỏ hơn k**.
-- mọi key trong R đều **lớn hơn hoặc bằng k**.
-- L và R không chia sẻ nút.
-- Mọi nút ban đầu xuất hiện đúng một lần trong một trong hai kết quả.
-- Cả L và R đều là treap hợp lệ với priority gốc được giữ nguyên.
+- every key in L is **smaller than k**.
+- every key in R is **greater than or equal to k**.
+- L and R share no nodes.
+- Every original node appears exactly once in one of the two results.
+- Both L and R are valid treaps with original priorities preserved.
 
-Ví dụ:
+Example:
 
 ~~~text
-Treap T có các khóa: 1, 3, 5, 7, 8, 10, 12
+Treap T has keys: 1, 3, 5, 7, 8, 10, 12
 
 split(T, 7)
 
@@ -96,17 +96,17 @@ L (< 7):              R (>= 7):
   1, 3, 5               7, 8, 10, 12
 ~~~
 
-Khóa đúng bằng k thuộc R. Quy ước này giúp tạo đoạn nửa mở [lo, hi): split tại lo, rồi split phần còn lại tại hi.
+A key equal to k belongs to R. This convention makes half-open intervals `[lo, hi)` clean: split at `lo`, then split the remainder at `hi`.
 
-### 3.1. Trường hợp root.key < k
+### 3.1. Case root.key < k
 
-Nếu root.key < k:
+If `root.key < k`:
 
-- Root chắc chắn thuộc L.
-- Toàn bộ cây con trái cũng có khóa nhỏ hơn root.key, nên thuộc L.
-- Chỉ cây con phải có thể chứa cả khóa nhỏ hơn k lẫn khóa từ k trở lên.
+- `root` definitely belongs to L.
+- The entire left subtree also has keys smaller than `root.key`, so it belongs to L.
+- Only the right subtree can contain both keys smaller than k and keys from k upward.
 
-Ta split cây con phải:
+We split the right subtree:
 
 ~~~text
                  root (< k)
@@ -117,22 +117,22 @@ Ta split cây con phải:
                         /    \
                      partL   partR
 
-Kết quả:
-L = root với right = partL
+Result:
+L = root with right = partL
 R = partR
 ~~~
 
-Sau khi gắn partL làm cây con phải mới của root, phải pull metadata của root.
+After attaching `partL` as the new right subtree of `root`, we must pull `root`'s metadata.
 
-### 3.2. Trường hợp root.key >= k
+### 3.2. Case root.key >= k
 
-Nếu root.key >= k:
+If `root.key >= k`:
 
-- Root thuộc R.
-- Toàn bộ cây con phải có khóa lớn hơn root.key, nên cũng thuộc R.
-- Chỉ cây con trái có thể chứa khóa ở cả hai miền.
+- `root` belongs to R.
+- The entire right subtree has keys larger than `root.key`, so it also belongs to R.
+- Only the left subtree can contain keys in both ranges.
 
-Ta split cây con trái:
+We split the left subtree:
 
 ~~~text
                  root (>= k)
@@ -143,143 +143,143 @@ Ta split cây con trái:
               /    \
            partL   partR
 
-Kết quả:
+Result:
 L = partL
-R = root với left = partR
+R = root with left = partR
 ~~~
 
-Sau khi gắn partR làm cây con trái mới của root, pull metadata.
+After attaching `partR` as the new left subtree of `root`, pull metadata.
 
-### 3.3. Pseudocode split
+### 3.3. Split pseudocode
 
 ~~~text
 split(root, k):
-    nếu root rỗng:
+    if root is empty:
         return (None, None)
 
-    nếu root.key < k:
+    if root.key < k:
         (a, b) = split(root.right, k)
         root.right = a
         pull(root)
         return (root, b)
 
-    ngược lại:
+    else:
         (a, b) = split(root.left, k)
         root.left = b
         pull(root)
         return (a, root)
 ~~~
 
-Thuật toán chỉ đệ quy vào một cây con ở mỗi bước. Các cây con còn lại được giữ nguyên.
+The algorithm recurses into only one subtree at each step. The other subtrees remain intact.
 
-## 4. Merge: hợp hai miền khóa đã có thứ tự
+## 4. Merge: joining two ordered key ranges
 
-Định nghĩa:
+Definition:
 
 \[
 merge(L,R)=T
 \]
 
-với **điều kiện bắt buộc**:
+with the **mandatory precondition**:
 
 \[
 \max key(L)<\min key(R).
 \]
 
-Nói cách khác, mọi khóa trong L phải nhỏ hơn mọi khóa trong R. Nếu một cây rỗng, kết quả là cây còn lại.
+In other words, every key in L must be smaller than every key in R. If either tree is empty, the result is the other tree.
 
-Nếu cả hai cây không rỗng:
+If both trees are non-empty:
 
-1. So sánh priority của hai root.
-2. Root có priority lớn hơn làm root của kết quả.
-3. Nếu root của L thắng, toàn bộ L.left vẫn nằm bên trái; chỉ cần merge L.right với R rồi gắn kết quả vào L.right.
-4. Nếu root của R thắng, toàn bộ R.right vẫn nằm bên phải; chỉ cần merge L với R.left rồi gắn kết quả vào R.left.
-5. Pull metadata của root vừa chọn.
+1. Compare the priorities of the two roots.
+2. The root with the higher priority becomes the resulting root.
+3. If L's root wins, all of `L.left` stays on the left; simply merge `L.right` with R and attach the result to `L.right`.
+4. If R's root wins, all of `R.right` stays on the right; simply merge L with `R.left` and attach the result to `R.left`.
+5. Pull metadata of the chosen root.
 
 Pseudocode:
 
 ~~~text
 merge(L, R):
-    nếu L rỗng: return R
-    nếu R rỗng: return L
+    if L is empty: return R
+    if R is empty: return L
 
-    nếu L.priority > R.priority:
+    if L.priority > R.priority:
         L.right = merge(L.right, R)
         pull(L)
         return L
 
-    ngược lại:
+    else:
         R.left = merge(L, R.left)
         pull(R)
         return R
 ~~~
 
-### 4.1. Vì sao merge chọn root theo priority?
+### 4.1. Why does merge pick the root by priority?
 
-Giả sử priority(L) lớn hơn priority(R). Khi đó L phải là root theo heap invariant. Vì mọi key trong L nhỏ hơn mọi key trong R:
+Suppose `priority(L)` is greater than `priority(R)`. Then L must be the root by the heap invariant. Because every key in L is smaller than every key in R:
 
-- L.left vẫn chứa khóa nhỏ hơn L.key.
-- L.right chứa khóa lớn hơn L.key.
-- Các khóa của R đều lớn hơn mọi khóa trong L, nên có thể ghép R vào vùng bên phải của L.
+- `L.left` still contains keys smaller than `L.key`.
+- `L.right` contains keys larger than `L.key`.
+- All keys of R are larger than all keys in L, so R can be joined into L's right region.
 
-Ta chỉ cần merge L.right với R. Lời gọi đệ quy tiếp tục chọn root theo priority, nhờ vậy cả BST invariant lẫn heap invariant được giữ.
+We only need to merge `L.right` with R. Recursive calls continue choosing roots by priority, preserving both the BST invariant and the heap invariant.
 
-Nếu root R có priority lớn hơn, lập luận đối xứng: R làm root và merge L vào R.left.
+If R's root has higher priority, the argument is symmetric: R becomes root and L is merged into `R.left`.
 
-### 4.2. Merge không phải phép hợp tùy ý
+### 4.2. Merge is not an arbitrary union
 
-Ví dụ:
+Example:
 
 ~~~text
-L có khóa: 1, 5, 9
-R có khóa: 4, 7, 12
+L has keys: 1, 5, 9
+R has keys: 4, 7, 12
 ~~~
 
-Không được gọi merge(L,R) theo định nghĩa trên vì khóa 9 trong L lớn hơn khóa 4 trong R. Kết quả có thể vi phạm BST invariant.
+You must not call `merge(L,R)` under the definition above because key 9 in L is greater than key 4 in R. The result can violate the BST invariant.
 
-Muốn hợp hai tập khóa bất kỳ, cần một thuật toán union treap chuyên biệt hoặc chèn các phần tử của cây này vào cây kia. Split/merge cơ bản chỉ nhận hai miền khóa đã được sắp thứ tự.
+To join two arbitrary key sets, a specialized treap union algorithm or inserting one tree's elements into the other is needed. Basic split/merge only accepts two already ordered key ranges.
 
-### 4.3. Split rồi merge có khôi phục cây ban đầu không?
+### 4.3. Does split followed by merge restore the original tree?
 
-Nếu split(T,k) không làm mất nút hoặc đổi priority, rồi merge(L,R) với đúng hai kết quả đó, ta thu lại cùng tập khóa và priority. Khi priority duy nhất, Cartesian tree ứng với thứ tự key/priority là duy nhất, nên hình dạng logic cũng được khôi phục.
+If `split(T,k)` neither loses nodes nor alters priorities, and then `merge(L,R)` is called on those exact two results, we recover the same set of keys and priorities. When priorities are unique, the Cartesian tree corresponding to the key/priority order is unique, so the logical shape is also restored.
 
-Trong code, split/merge là thao tác **destructive trên liên kết node**: root cũ được phân chia và các con trỏ bị thay đổi. Không giữ nhiều wrapper cùng coi mình sở hữu các cây con sau split.
+In code, split/merge are **destructive on node links**: the old root is partitioned and pointers are mutated. Do not keep multiple wrappers claiming ownership of the subtrees after a split.
 
-## 5. Chứng minh split và merge bảo toàn bất biến
+## 5. Proving split and merge preserve invariants
 
-### 5.1. Split bảo toàn BST
+### 5.1. Split preserves BST
 
-Xét trường hợp root.key < k:
+Consider the case `root.key < k`:
 
-- Root và cây con trái có khóa < k.
-- Split cây con phải trả về a có khóa < k và b có khóa >= k.
-- Gắn a làm root.right vẫn đúng BST vì mọi khóa trong a lớn hơn root.key và nhỏ hơn k.
-- b là một treap hợp lệ riêng.
+- `root` and its left subtree have keys `< k`.
+- Splitting the right subtree returns `a` with keys `< k` and `b` with keys `>= k`.
+- Attaching `a` as `root.right` stays BST-valid because every key in `a` is larger than `root.key` and smaller than `k`.
+- `b` is a separate valid treap.
 
-Trường hợp root.key >= k đối xứng:
+The case `root.key >= k` is symmetric:
 
-- Root và cây con phải thuộc R.
-- Split cây con trái trả về a (<k) và b (>=k).
-- Gắn b làm root.left vẫn đúng BST vì mọi khóa trong b nhỏ hơn root.key.
+- `root` and its right subtree belong to R.
+- Splitting the left subtree returns `a` (`<k`) and `b` (`>=k`).
+- Attaching `b` as `root.left` stays BST-valid because every key in `b` is smaller than `root.key`.
 
-### 5.2. Split bảo toàn heap priority
+### 5.2. Split preserves heap priority
 
-Split không tạo priority mới và không thay thứ tự cha/con bên trong các cây con giữ nguyên. Root vẫn lớn hơn priority của các con cũ; cây con mới được gắn vào vị trí mà nó đã nằm dưới root trước đó. Vì vậy heap invariant được giữ.
+Split creates no new priorities and does not change parent-child order inside untouched subtrees. `root` still has higher priority than its original children; the new subtree is attached in the position that already sat beneath `root`. Hence the heap invariant is preserved.
 
-### 5.3. Merge bảo toàn BST và heap
+### 5.3. Merge preserves BST and heap
 
-Giả sử mọi key trong L < mọi key trong R.
+Suppose every key in L < every key in R.
 
-- Nếu root L có priority lớn hơn, root L phải đứng trên root R theo max-heap. Merge L.right với R chỉ thay cây con phải bằng một treap chứa các khóa lớn hơn root L.
-- Nếu root R thắng, merge L với R.left chỉ thay cây con trái bằng một treap chứa các khóa nhỏ hơn root R.
-- Lời gọi đệ quy giữ cùng điều kiện thứ tự khóa.
-- Priority root được chọn lớn hơn priority của cây còn lại; các nhánh cũ vẫn giữ heap invariant.
+- If L's root has higher priority, L's root must sit above R's root by max-heap. Merging `L.right` with R only replaces the right subtree with a treap containing keys larger than L's root.
+- If R's root wins, merging L with `R.left` only replaces the left subtree with a treap containing keys smaller than R's root.
+- Recursive calls preserve the same key-ordering precondition.
+- The chosen root's priority is higher than the other tree's root; untouched branches already satisfy the heap invariant.
 
-Do đó kết quả vẫn là treap hợp lệ.
+Therefore the result remains a valid treap.
 
-## 6. Cài đặt Python: split và merge với max-heap priority
+## 6. Python implementation: split and merge with max-heap priority
 
-Ví dụ dùng khóa số nguyên duy nhất và value số để có thể duy trì size và total. Priority được sinh bằng random.Random; bộ đếm serial chỉ dùng để phân xử nếu hai số ngẫu nhiên 64-bit trùng nhau, bảo đảm priority tuple duy nhất.
+The example uses unique integer keys and numeric values so `size` and `total` can be maintained. Priorities are generated with `random.Random`; a serial counter breaks ties only if two 64-bit random integers collide, ensuring unique priority tuples.
 
 ~~~python
 import random
@@ -347,8 +347,8 @@ class TreapMap:
         return False
 
     def _split(self, root, key):
-        # Trả về (left, right):
-        # mọi key trong left < key; mọi key trong right >= key.
+        # Return (left, right):
+        # all keys in left < key; all keys in right >= key.
         if root is None:
             return None, None
 
@@ -364,7 +364,7 @@ class TreapMap:
         return left_part, root
 
     def _merge(self, left, right):
-        # Tiền điều kiện: mọi key trong left < mọi key trong right.
+        # Precondition: all keys in left < all keys in right.
         if left is None:
             return right
         if right is None:
@@ -380,7 +380,7 @@ class TreapMap:
         return right
 
     def insert(self, key, value):
-        # Chính sách của ví dụ: key duy nhất; không ghi đè key trùng.
+        # Example policy: unique keys; do not overwrite duplicate keys.
         if self._contains(key):
             return False
 
@@ -398,7 +398,7 @@ class TreapMap:
             return None, False
 
         if key == root.key:
-            # Hai cây con có miền khóa đúng thứ tự để merge.
+            # Both subtrees have properly ordered key ranges for merge.
             return self._merge(root.left, root.right), True
 
         if key < root.key:
@@ -416,7 +416,7 @@ class TreapMap:
         return removed
 
     def rank(self, key):
-        # Số khóa nhỏ hơn key.
+        # Number of keys strictly smaller than key.
         result = 0
         node = self.root
 
@@ -430,12 +430,12 @@ class TreapMap:
         return result
 
     def kth(self, index):
-        # Phần tử có thứ hạng index, đánh số từ 0.
+        # Element with rank index, 0-based.
         if not isinstance(index, int) or isinstance(index, bool):
-            raise TypeError("index phải là số nguyên")
+            raise TypeError("index must be an integer")
 
         if not 0 <= index < self._size(self.root):
-            raise IndexError("thứ hạng nằm ngoài treap")
+            raise IndexError("rank is outside the treap")
 
         node = self.root
         k = index
@@ -451,10 +451,10 @@ class TreapMap:
                 k -= left_size + 1
                 node = node.right
 
-        raise AssertionError("metadata size không nhất quán")
+        raise AssertionError("size metadata is inconsistent")
 
     def range_sum(self, low, high):
-        # Tổng value của các khóa trong đoạn nửa mở [low, high).
+        # Sum of values for keys in the half-open interval [low, high).
         if not low < high:
             return 0
 
@@ -463,7 +463,7 @@ class TreapMap:
 
         answer = self._total(middle)
 
-        # Ghép lại để treap tiếp tục sở hữu toàn bộ node.
+        # Merge back so the treap continues to own all nodes.
         self.root = self._merge(
             left,
             self._merge(middle, right),
@@ -537,70 +537,70 @@ class TreapMap:
         return visit(self.root, None, None) is not None
 ~~~
 
-### 6.1. Vì sao ví dụ dùng khóa duy nhất?
+### 6.1. Why does the example use unique keys?
 
-Khi hai nút có cùng key, BST cần một quy ước cụ thể: đặt khóa trùng về một phía, gom value vào một node, hoặc mở rộng key thành cặp (key, unique_id). Ví dụ trên chọn **mỗi key chỉ xuất hiện một lần** và insert trả False nếu key đã tồn tại.
+When two nodes have the same key, a BST needs a specific convention: place duplicates on one side, aggregate values into one node, or expand the key into a pair `(key, unique_id)`. The example above chooses **each key appears at most once** and `insert` returns `False` if the key already exists.
 
-Nếu cần multiset, có thể:
-- Lưu count và tổng value cho mỗi key trong một node.
-- Hoặc dùng khóa tổng hợp (user_key, unique_id) để mọi node có thứ tự toàn phần.
+If a multiset is needed, you can:
+- Store a `count` and sum of values per key in one node.
+- Or use a composite key `(user_key, unique_id)` so every node has a total order.
 
-Khi dùng khóa tổng hợp, split phải theo đúng thứ tự của khóa tổng hợp, không chỉ theo user_key nếu muốn tách các bản ghi trùng khóa theo từng ID.
+When using a composite key, split must follow the exact composite key order, not just `user_key`, if you need to separate duplicate-key records individually.
 
-## 7. Dùng split và merge để chèn phần tử
+## 7. Using split and merge to insert elements
 
-Để chèn (key,value) vào treap:
+To insert `(key,value)` into a treap:
 
-1. Kiểm tra key đã tồn tại chưa nếu dùng unique-key policy.
-2. Split treap tại key thành L với khóa < key và R với khóa >= key.
-3. Tạo node mới N có key và priority mới.
-4. Merge L với N: điều kiện max(L) < key đúng.
-5. Merge kết quả với R: key < min(R) đúng.
+1. Check if `key` already exists when using a unique-key policy.
+2. Split the treap at `key` into L with keys `< key` and R with keys `>= key`.
+3. Create a new node N with `key` and a new priority.
+4. Merge L with N: the condition `max(L) < key` holds.
+5. Merge the result with R: `key < min(R)` holds.
 
 ~~~text
-T trước:
-        ... các khóa < k ... | ... các khóa > k ...
+T before:
+        ... keys < k ... | ... keys > k ...
 
 split(T, k):
         L                       R
 
-Tạo N(k)
+Create N(k)
 
-merge(L, N) rồi merge(kết quả, R)
+merge(L, N) then merge(result, R)
                  |
                  v
-                T mới
+                new T
 ~~~
 
-Vì key mới chưa tồn tại, mọi khóa trong L nhỏ hơn key và mọi khóa trong R lớn hơn key. Cả hai lần merge đều thỏa tiền điều kiện.
+Because the new key does not yet exist, every key in L is smaller than `key` and every key in R is larger than `key`. Both merge calls satisfy the precondition.
 
-Một cách khác là chèn theo priority trực tiếp, nhưng split/merge cho thấy rõ cách dùng hai phép nguyên thủy để xây thao tác cấp cao.
+Another approach is priority-driven insertion directly, yet split/merge clearly demonstrates how to build high-level operations from the two primitives.
 
-## 8. Dùng merge để xóa một khóa
+## 8. Using merge to delete a key
 
-Khi tìm thấy node có key cần xóa:
+When the node with the key to delete is found:
 
-- Bỏ node đó khỏi cây.
-- Merge cây con trái và cây con phải của nó.
+- Remove that node from the tree.
+- Merge its left and right subtrees.
 
-Điều kiện merge luôn đúng vì BST invariant bảo đảm:
+The merge precondition always holds because the BST invariant guarantees:
 
 \[
 \forall x\in left,\ \forall y\in right:\ x.key<y.key.
 \]
 
-Sau merge, cây con thay thế node cũ vẫn chứa chính xác mọi khóa còn lại và giữ hai bất biến. Các nút trên đường tìm kiếm được pull khi đệ quy quay lui.
+After merging, the subtree replacing the old node still contains all remaining keys and preserves both invariants. Nodes along the search path are pulled as recursion unwinds.
 
-Nếu key không tồn tại, cây không đổi.
+If the key does not exist, the tree is unchanged.
 
-## 9. Truy vấn đoạn khóa bằng hai lần split
+## 9. Key-range queries using two splits
 
-Muốn tính tổng value của các node có key trong đoạn nửa mở [lo,hi):
+To compute the sum of values of nodes with keys in the half-open interval `[lo,hi)`:
 
-1. split(T, lo) thành A (<lo) và BC (>=lo).
-2. split(BC, hi) thành B ([lo,hi)) và C (>=hi).
-3. Aggregate của B chính là kết quả.
-4. Merge A, B, C lại để khôi phục treap.
+1. `split(T, lo)` into A (`<lo`) and BC (`>=lo`).
+2. `split(BC, hi)` into B (`[lo,hi)`) and C (`>=hi`).
+3. The aggregate of B is the result.
+4. Merge A, B, C back together to restore the treap.
 
 ~~~text
 T
@@ -617,47 +617,47 @@ answer = total(B)
 T = merge(A, merge(B, C))
 ~~~
 
-Do mỗi nút lưu total của cây con, truy vấn aggregate của B là O(1) sau hai split. Tổng thời gian kỳ vọng O(log n).
+Because each node stores its subtree `total`, reading the aggregate of B takes O(1) after the two splits. Total expected time is O(log n).
 
-Kỹ thuật này còn áp dụng cho:
-- Đếm số khóa trong đoạn bằng size(B).
-- Tìm min/max trong đoạn nếu lưu metadata tương ứng.
-- Xóa cả một miền khóa bằng cách bỏ B rồi merge A với C.
-- Trích xuất một miền khóa thành treap riêng.
+This technique also applies to:
+- Counting keys in a range via `size(B)`.
+- Finding min/max in a range if corresponding metadata is stored.
+- Deleting an entire key range by discarding B and merging A with C.
+- Extracting a key range into a separate treap.
 
-Nếu muốn giữ nguyên treap gốc, phải merge lại như ví dụ. Nếu muốn tách hẳn một đoạn ra, không merge B trở lại; ownership của ba treap phải được chuyển rõ ràng.
+To keep the original treap intact, you must merge them back as in the example. To detach a range permanently, do not merge B back; ownership of the three treaps must be transferred explicitly.
 
-## 10. Split theo khóa và split theo thứ hạng
+## 10. Split by key vs. split by rank
 
-Split theo key dùng điều kiện node.key < k. Một biến thể hữu ích là split theo số lượng phần tử:
+Split by key uses the condition `node.key < k`. A useful variant is splitting by element count:
 
 \[
 split\_by\_rank(T,k)=(L,R)
 \]
 
-trong đó L chứa k khóa nhỏ nhất (theo inorder), R chứa phần còn lại.
+where L contains the k smallest keys (in inorder), and R contains the rest.
 
-Với size lưu tại mỗi nút:
+With `size` stored at each node:
 
-- Nếu size(left) >= k, split trong cây trái.
-- Nếu size(left) < k, root và cây trái thuộc L; split cây phải với k - size(left) - 1.
+- If `size(left) >= k`, split within the left subtree.
+- If `size(left) < k`, `root` and the left subtree belong to L; split the right subtree with `k - size(left) - 1`.
 
 Pseudocode:
 
 ~~~text
 split_by_rank(root, k):
-    nếu root rỗng:
+    if root is empty:
         return (None, None)
 
     left_size = size(root.left)
 
-    nếu k <= left_size:
+    if k <= left_size:
         (a, b) = split_by_rank(root.left, k)
         root.left = b
         pull(root)
         return (a, root)
 
-    ngược lại:
+    else:
         (a, b) = split_by_rank(
             root.right,
             k - left_size - 1
@@ -667,58 +667,58 @@ split_by_rank(root, k):
         return (root, b)
 ~~~
 
-Tiền điều kiện là 0 <= k <= size(T). Split theo rank hữu ích khi treap biểu diễn sequence hoặc khi muốn chia theo vị trí thay vì theo giá trị khóa.
+The precondition is `0 <= k <= size(T)`. Split by rank is useful when a treap represents a sequence or when partitioning by position rather than by key value.
 
-## 11. Độ phức tạp thời gian và bộ nhớ
+## 11. Time and space complexity
 
-Với n node và priority độc lập, ngẫu nhiên:
+With n nodes and independent, random priorities:
 
-| Thao tác | Kỳ vọng | Worst-case |
+| Operation | Expected | Worst-case |
 | --- | --- | --- |
 | Search | O(log n) | O(n) |
-| Split theo key | O(log n) | O(n) |
-| Merge hai miền khóa | O(log n) | O(n) |
-| Insert bằng split + merge | O(log n) | O(n) |
-| Delete bằng merge hai con | O(log n) | O(n) |
-| Range aggregate bằng hai split/merge | O(log n) | O(n) |
-| Rank / kth khi có size | O(log n) | O(n) |
+| Split by key | O(log n) | O(n) |
+| Merge two key ranges | O(log n) | O(n) |
+| Insert via split + merge | O(log n) | O(n) |
+| Delete via merging two children | O(log n) | O(n) |
+| Range aggregate via two splits/merges | O(log n) | O(n) |
+| Rank / kth with size | O(log n) | O(n) |
 | Inorder traversal | O(n) | O(n) |
 
-Mỗi split/merge chỉ đi dọc một đường trong cây, nên thời gian là O(height). Với random priorities độc lập, height kỳ vọng O(log n). Nhưng nếu priority tạo thành thứ tự tăng/giảm theo key, treap có thể suy biến thành danh sách và các thao tác thành O(n).
+Each split/merge traverses only one path in the tree, taking `O(height)` time. With independent random priorities, expected height is O(log n). However, if priorities form an ascending/descending order along keys, the treap can degenerate into a list and operations become O(n).
 
-Bộ nhớ của treap là O(n) cho node và metadata. Split/merge đệ quy dùng call stack O(height), kỳ vọng O(log n), worst-case O(n). Với dữ liệu lớn hoặc môi trường giới hạn recursion, có thể cần triển khai iterative hoặc dùng cấu trúc cân bằng có bảo đảm worst-case.
+Memory for a treap is O(n) for nodes and metadata. Recursive split/merge uses `O(height)` call stack, expected O(log n), worst-case O(n). For large datasets or recursion-limited environments, an iterative implementation or a balanced structure with worst-case guarantees may be needed.
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-1. **Gọi merge cho hai miền khóa giao nhau.** Kết quả có thể phá BST invariant.
-2. **Nhầm điều kiện split.** Bài này quy định left là key < k và right là key >= k; key bằng k thuộc right.
-3. **Chọn root merge theo key.** Merge phải chọn root theo priority để giữ heap invariant.
-4. **Quên pull sau khi thay con.** BST/heap có thể đúng nhưng size và total bị cũ.
-5. **Không kiểm tra khóa trùng trước insert.** Chính sách unique-key có thể bị vi phạm.
-6. **Dùng split rồi bỏ một nhánh ngoài ý muốn.** Split phân chia ownership; nếu muốn giữ toàn bộ dữ liệu, phải merge lại.
-7. **Giữ hai wrapper cùng sở hữu một node.** Split/merge trong implementation này thay đổi liên kết tại chỗ; không dùng các root cũ như hai bản sao độc lập.
-8. **Quên điều kiện thứ tự khi xóa.** Merge(left,right) hợp lệ vì mọi khóa trái nhỏ hơn mọi khóa phải theo BST.
-9. **Cho rằng O(log n) là worst-case.** Đây là kỳ vọng dựa trên priority ngẫu nhiên; worst-case là O(n).
-10. **Sinh priority phụ thuộc thứ tự key.** Priority phải độc lập với key để có mô hình cân bằng ngẫu nhiên.
-11. **Không xử lý priority trùng.** Nên có quy tắc tie-break nhất quán để heap order toàn phần và hình dạng xác định.
-12. **Dùng key trùng mà không định nghĩa semantics.** Chọn unique key, count trong node hoặc composite key.
-13. **Nhầm split theo key với split theo rank.** Một bên dùng ngưỡng giá trị; bên kia dùng số lượng phần tử.
-14. **Không khôi phục treap sau range query destructive.** Nếu chỉ truy vấn, phải merge các phần lại.
-15. **Không tính chi phí metadata.** Nếu combine tốn C, split/merge tốn O(height × C), không còn O(height) đơn giản.
+1. **Calling merge on two overlapping key ranges.** The result can violate the BST invariant.
+2. **Confusing the split condition.** This lesson defines left as `key < k` and right as `key >= k`; keys equal to k belong to right.
+3. **Choosing the merge root by key.** Merge must select roots by priority to preserve the heap invariant.
+4. **Forgetting to pull after changing children.** BST/heap may remain valid while `size` and `total` become stale.
+5. **Not checking for duplicate keys before insert.** The unique-key policy can be violated.
+6. **Using split and accidentally dropping a branch.** Split partitions ownership; to retain all data, you must merge back.
+7. **Letting two wrappers own the same node.** Split/merge in this implementation mutate links in place; do not reuse old roots as independent copies.
+8. **Forgetting the ordering condition during deletion.** `Merge(left,right)` is valid because all left keys are smaller than all right keys by BST.
+9. **Assuming O(log n) is worst-case.** It is expected based on random priorities; worst-case is O(n).
+10. **Generating priorities dependent on key order.** Priorities must be independent of keys to achieve the randomized balance model.
+11. **Failing to handle colliding priorities.** A consistent tie-breaking rule is needed for a total heap order and deterministic shape.
+12. **Using duplicate keys without defining semantics.** Choose unique keys, per-node `count`, or composite keys.
+13. **Confusing split by key with split by rank.** One uses a value threshold; the other uses an element count.
+14. **Not restoring the treap after a destructive range query.** If only querying, the pieces must be merged back together.
+15. **Ignoring metadata combine cost.** If combining takes C, split/merge takes `O(height × C)`, no longer simple `O(height)`.
 
-## 13. Kiểm tra bất biến và kiểm thử
+## 13. Invariant checking and testing
 
-Validator cho treap nên kiểm tra:
+A validator for a treap should check:
 
-- BST: khóa trái < node.key < khóa phải theo các cận truyền xuống.
-- Max-heap priority: priority cha lớn hơn priority từng con.
-- Mỗi node chỉ xuất hiện một lần, không có chu trình hoặc chia sẻ node.
-- size bằng 1 + size(left) + size(right).
-- total bằng value + total(left) + total(right).
+- BST: left keys `< node.key <` right keys according to propagated bounds.
+- Max-heap priority: parent priority exceeds each child's priority.
+- Each node appears only once, with no cycles or shared nodes.
+- `size` equals `1 + size(left) + size(right)`.
+- `total` equals `value + total(left) + total(right)`.
 
-Cài đặt validate() ở mục 6 kiểm tra cả năm điều kiện. Sau mỗi split/merge hoặc thao tác cấp cao, nên xác minh validator và so sánh inorder với mô hình tham chiếu đã sắp xếp.
+The `validate()` implementation in section 6 checks all five conditions. After each split/merge or high-level operation, verify the validator and compare inorder against a sorted reference model.
 
-### 13.1. Ví dụ kiểm thử
+### 13.1. Testing example
 
 ~~~python
 treap = TreapMap(seed=42)
@@ -744,96 +744,96 @@ assert treap.items() == [
 assert treap.range_sum(2, 8) == 90
 ~~~
 
-### 13.2. Kiểm thử split và merge trực tiếp
+### 13.2. Testing split and merge directly
 
-Với treap chứa các khóa 1, 2, 5, 7, 8:
+For a treap containing keys 1, 2, 5, 7, 8:
 
-- Split tại 5 phải tạo L có [1,2] và R có [5,7,8].
-- Mỗi phần phải tự vượt qua validator nếu được bọc trong một treap có cùng metadata.
-- Merge L,R phải khôi phục inorder [1,2,5,7,8].
-- Tổng size và total trước/sau phải giống nhau.
+- Splitting at 5 must yield L with `[1,2]` and R with `[5,7,8]`.
+- Each part must pass the validator individually if wrapped in a treap with the same metadata.
+- Merging L,R must restore inorder `[1,2,5,7,8]`.
+- Total `size` and `total` before and after must match.
 
-Trong API nội bộ, _split và _merge nhận root node và trả root node mới; chúng không tạo bản sao. Khi kiểm thử trực tiếp, không được tiếp tục dùng root cũ sau khi split.
+In the internal API, `_split` and `_merge` take root nodes and return new root nodes; they do not make copies. When testing directly, do not continue using the old root after splitting.
 
-### 13.3. Kiểm thử ngẫu nhiên có seed
+### 13.3. Seeded random testing
 
-Nên sinh một chuỗi thao tác insert/delete/range_sum với seed cố định. Mô hình tham chiếu dùng dictionary key → value:
+Generate a sequence of `insert`/`delete`/`range_sum` operations with a fixed seed. A reference model uses a dictionary `key → value`:
 
-- Sau insert thành công, thêm key/value vào dictionary.
-- Sau delete, xóa key tương ứng.
-- Với range_sum(lo,hi), cộng value của các key thỏa lo <= key < hi.
-- Sau mỗi thao tác, so sánh items(), rank(), kth() và validate().
+- After a successful insert, add key/value to the dictionary.
+- After delete, remove the corresponding key.
+- For `range_sum(lo,hi)`, sum values of keys satisfying `lo <= key < hi`.
+- After each operation, compare `items()`, `rank()`, `kth()`, and `validate()`.
 
-Seed cố định giúp tái tạo lỗi. Khi kiểm tra nhiều seed, ghi lại seed và chuỗi thao tác tối thiểu gây lỗi để dễ debug.
+A fixed seed helps reproduce failures. When testing across many seeds, log the seed and minimal failing operation sequence for easier debugging.
 
-## 14. Khi nào dùng split/merge treap?
+## 14. When to use a split/merge treap?
 
-Split/merge đặc biệt hữu ích khi bài toán thường xuyên chia và ghép miền khóa:
+Split/merge is especially useful when problems frequently partition and join key ranges:
 
-- Tách các bản ghi theo ngưỡng key.
-- Truy vấn hoặc xóa một đoạn khóa bằng hai lần split.
-- Hợp các miền khóa đã sắp tách biệt.
-- Duy trì ordered set/map có rank và kth.
-- Xử lý sequence bằng implicit treap và split theo rank.
-- Chia workload thành các phân vùng có thể xử lý độc lập rồi ghép lại.
+- Splitting records at a key threshold.
+- Querying or deleting a key range with two splits.
+- Joining sorted disjoint key ranges.
+- Maintaining an ordered set/map with `rank` and `kth`.
+- Processing sequences using an implicit treap and split by rank.
+- Dividing workloads into partitions that can be processed independently and merged back.
 
-Treap không nhất thiết là lựa chọn tốt nhất cho mọi ordered map. Nếu cần bảo đảm worst-case O(log n), cây AVL hoặc Red-Black Tree phù hợp hơn. Treap đổi bảo đảm worst-case lấy implementation split/merge gọn và hiệu năng kỳ vọng tốt.
+A treap is not necessarily the best choice for every ordered map. If an O(log n) worst-case guarantee is needed, AVL or Red-Black Trees are more suitable. A treap trades worst-case guarantees for concise split/merge implementation and good expected performance.
 
-## 15. Bài tập tự luyện và gợi ý
+## 15. Practice exercises and hints
 
-**Bài 1.** Theo quy ước split(T, k) trong bài, khóa đúng bằng k nằm ở cây trái hay cây phải?
+**Exercise 1.** Under the `split(T, k)` convention in this lesson, does a key equal to k go into the left tree or the right tree?
 
-*Gợi ý:* Cây trái chứa key < k; key bằng k thuộc cây phải.
+*Hint:* Left tree holds `key < k`; a key equal to k belongs to the right tree.
 
-**Bài 2.** Treap có khóa 1, 3, 5, 7, 9. Split tại k=6 cho hai miền nào?
+**Exercise 2.** A treap has keys 1, 3, 5, 7, 9. What two ranges does splitting at k=6 produce?
 
-*Gợi ý:* L = {1,3,5}; R = {7,9}.
+*Hint:* `L = {1,3,5}`; `R = {7,9}`.
 
-**Bài 3.** Điều kiện bắt buộc để merge(L,R) hợp lệ là gì?
+**Exercise 3.** What is the mandatory precondition for `merge(L,R)` to be valid?
 
-*Gợi ý:* Mọi khóa trong L phải nhỏ hơn mọi khóa trong R, tương đương max(L) < min(R) khi hai cây không rỗng.
+*Hint:* Every key in L must be smaller than every key in R, equivalent to `max(L) < min(R)` when both trees are non-empty.
 
-**Bài 4.** Trong merge, vì sao root có priority lớn hơn được chọn làm root kết quả?
+**Exercise 4.** In merge, why is the root with the larger priority chosen as the resulting root?
 
-*Gợi ý:* Treap dùng max-heap priority; root phải có priority lớn hơn các con.
+*Hint:* The treap uses max-heap priority; a root must have higher priority than its children.
 
-**Bài 5.** Sau split, vì sao phải pull root trên đường đệ quy quay lui?
+**Exercise 5.** After split, why must we pull the root as recursion unwinds?
 
-*Gợi ý:* Một cây con đã bị thay bằng phần tách; size/total của root phải được tính lại.
+*Hint:* One subtree was replaced by a split part; the root's `size`/`total` must be recomputed.
 
-**Bài 6.** Muốn tính tổng value của các key trong [10,20), cần split ở những ngưỡng nào?
+**Exercise 6.** To compute the sum of values for keys in `[10,20)`, at which thresholds do we split?
 
-*Gợi ý:* Split tại 10, rồi split phần >=10 tại 20; phần giữa chứa [10,20).
+*Hint:* Split at 10, then split the `>=10` part at 20; the middle piece contains `[10,20)`.
 
-**Bài 7.** Có thể merge hai treap có miền khóa {1,5,9} và {4,7,12} không?
+**Exercise 7.** Can we merge two treaps with key ranges `{1,5,9}` and `{4,7,12}`?
 
-*Gợi ý:* Không theo merge cơ bản vì max cây trái là 9 lớn hơn min cây phải là 4.
+*Hint:* Not with basic merge, because the max of the left tree is 9, which exceeds the min of the right tree, 4.
 
-**Bài 8.** Treap có 100 node nhưng priority tăng theo key tạo thành dạng cây nào trong trường hợp xấu?
+**Exercise 8.** A 100-node treap whose priorities increase with keys forms what tree shape in the worst case?
 
-*Gợi ý:* Có thể thành cây lệch như danh sách; thao tác split/merge khi đó O(n).
+*Hint:* It can become a skewed list-like tree; split/merge operations then take O(n).
 
-**Bài 9.** Nếu cần lưu nhiều bản ghi có cùng user_key, có những chính sách nào?
+**Exercise 9.** If multiple records with the same `user_key` need to be stored, what policies are available?
 
-*Gợi ý:* Lưu count/list trong một node hoặc dùng composite key (user_key, unique_id).
+*Hint:* Store a count/list inside one node or use a composite key `(user_key, unique_id)`.
 
-**Bài 10.** Split rồi merge lại có cần tạo node mới không?
+**Exercise 10.** Does splitting and then merging back need to create any new nodes?
 
-*Gợi ý:* Không. Hai thao tác thay đổi liên kết tại chỗ và giữ nguyên node/priority; phải quản lý ownership của root đúng cách.
+*Hint:* No. Both operations mutate links in place and preserve nodes/priorities; root ownership must be managed properly.
 
-## 16. Ghi nhớ trọng tâm
+## 16. Key takeaways
 
-- Treap giữ đồng thời **BST invariant theo key** và **heap invariant theo priority**.
-- Bài dùng max-heap priority: priority cha lớn hơn priority con.
-- **split(T,k)** trả L chứa key < k và R chứa key >= k; nút bằng k thuộc R.
-- Split đi theo một nhánh tại mỗi mức, giữ nguyên các cây con không cần tách và pull metadata khi quay lui.
-- **merge(L,R)** chỉ hợp lệ khi mọi key trong L nhỏ hơn mọi key trong R.
-- Merge chọn root có priority lớn hơn, đệ quy vào cạnh phải của L hoặc cạnh trái của R rồi pull.
-- Insert có thể dùng split tại key rồi merge L, node mới và R; delete có thể merge hai cây con tại node bị xóa.
-- Range query [lo,hi) dùng hai split; đọc aggregate của cây giữa rồi merge lại nếu muốn giữ nguyên treap.
-- size và total phải được pull sau mọi thay đổi liên kết; có thể mở rộng metadata nếu combine hiệu quả.
-- Với priority ngẫu nhiên độc lập, split/merge và các thao tác dựa trên chúng có O(log n) kỳ vọng; worst-case O(n).
-- Split/merge là thao tác destructive trên node trong implementation này; không để nhiều root cùng sở hữu một cây.
-- Khóa trùng cần chính sách rõ ràng: unique key, count hoặc composite key.
+- A treap simultaneously maintains the **BST invariant by key** and the **heap invariant by priority**.
+- This lesson uses max-heap priority: a parent's priority exceeds its children's priorities.
+- **split(T,k)** returns L containing `key < k` and R containing `key >= k`; nodes equal to k belong to R.
+- Split descends a single branch per level, leaves untouched subtrees intact, and pulls metadata while unwinding.
+- **merge(L,R)** is only valid when every key in L is smaller than every key in R.
+- Merge selects the root with higher priority, recurses into L's right side or R's left side, and pulls.
+- Insert can split at `key` and merge L, new node, and R; delete can merge the two subtrees of the deleted node.
+- Range query `[lo,hi)` uses two splits; read the aggregate of the middle tree and merge back if keeping the treap intact.
+- `size` and `total` must be pulled after any link change; additional metadata can be added if combining is efficient.
+- With independent random priorities, split/merge and operations built on them take O(log n) expected time; worst-case is O(n).
+- Split/merge are destructive on nodes in this implementation; do not let multiple roots share ownership of a tree.
+- Duplicate keys require an explicit policy: unique key, count, or composite key.
 
-Hãy nhớ hai câu hỏi trước mỗi thao tác: **miền khóa có đúng thứ tự để merge không, và priority nào phải làm root để giữ heap invariant?** Split trả lời câu hỏi miền khóa bằng cách chia tại ngưỡng; merge dùng priority để nối hai miền đã có thứ tự. Khi pull metadata sau mỗi lần đổi con, cả cấu trúc lẫn thông tin tổng hợp tiếp tục nhất quán.
+Remember two questions before every operation: **are the key ranges properly ordered for merge, and which priority must become the root to preserve the heap invariant?** Split answers the key-range question by partitioning at a threshold; merge uses priority to join two already ordered ranges. Pulling metadata after every child change keeps both the structure and aggregate information consistent.

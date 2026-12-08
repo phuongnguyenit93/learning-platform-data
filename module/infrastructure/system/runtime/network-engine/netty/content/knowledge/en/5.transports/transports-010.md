@@ -1,132 +1,132 @@
-# Fallback sang transport khác và kiểm chứng hành vi
+# Falling Back to Another Transport and Verifying Behavior
 
-## 1. Vấn đề: chạy được khi native transport không khả dụng
+## 1. The Problem: Keeping Running When Native Transport Is Unavailable
 
-Netty hỗ trợ nhiều cách triển khai hoạt động I/O. Một TCP server có thể sử dụng **Java NIO** để chạy đa nền tảng; trên hệ điều hành tương ứng, Netty còn cung cấp các **native transport** như **epoll** (Linux) hoặc **kqueue** (macOS/BSD được hỗ trợ). Native transport có thể cung cấp tùy chọn hoặc đặc tính hiệu năng hữu ích, nhưng việc có thể tải và sử dụng nó còn phụ thuộc hệ điều hành, kiến trúc CPU, dependency, thư viện native và môi trường triển khai.
+Netty supports multiple ways to execute I/O operations. A TCP server can use **Java NIO** for cross-platform execution; on matching operating systems, Netty also provides **native transports** such as **epoll** (Linux) or **kqueue** (supported macOS/BSD). Native transports can offer useful options or performance characteristics, yet loading and using them depends on OS, CPU architecture, dependencies, native libraries, and deployment environment.
 
-**Fallback transport** là cơ chế lựa chọn một transport khác khi transport ưu tiên không đáp ứng điều kiện sử dụng. Ví dụ:
+**Transport fallback** is the mechanism of selecting an alternative transport when the preferred transport fails to meet usability requirements. For example:
 
-> Dịch vụ ưu tiên epoll trên Linux; nếu native epoll không khả dụng khi khởi động, chọn Netty NIO để vẫn phục vụ kết nối TCP theo cùng một giao thức ứng dụng.
+> The service prefers epoll on Linux; if native epoll is unavailable at startup, it selects Netty NIO to still serve TCP connections under the same application protocol.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, bài toán này liên quan trực tiếp tới việc xây dựng client/server bất đồng bộ, lựa chọn `EventLoopGroup`, `Channel`, pipeline, codec, TCP/UDP, `ByteBuf`, backpressure, TLS và kiểm thử `EmbeddedChannel`. Mục tiêu là hiểu **những thành phần cần thay đồng bộ khi đổi transport** và **chứng minh hành vi ứng dụng vẫn đúng**, thay vì chỉ nhìn thấy dòng log “đã fallback”.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, this problem ties directly to building asynchronous clients/servers, choosing `EventLoopGroup`, `Channel`, pipelines, codecs, TCP/UDP, `ByteBuf`, backpressure, TLS, and `EmbeddedChannel` testing. The goal is to understand **which components must change together when switching transports** and **prove application behavior remains correct**, rather than just seeing a "fell back" log line.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Fallback giữa các Netty transport tương thích:** thay `EpollEventLoopGroup` + `EpollServerSocketChannel` bằng `NioEventLoopGroup` + `NioServerSocketChannel` để vẫn phục vụ **TCP**.
-- **Đổi giao thức truyền tải:** chuyển từ **TCP sang UDP** là đổi semantics của giao tiếp. UDP không có byte stream đáng tin cậy và kết nối TCP; cần thay thiết kế ứng dụng, không thể coi là fallback trong suốt.
-- **Failover dịch vụ hoặc kết nối:** đổi server đích, mở lại kết nối, khôi phục phiên hay phát lại request là bài toán cấp ứng dụng/hệ thống. Chỉ chọn transport ở lúc khởi động **không** tự cung cấp cơ chế failover đó.
+- **Fallback between compatible Netty transports:** replacing `EpollEventLoopGroup` + `EpollServerSocketChannel` with `NioEventLoopGroup` + `NioServerSocketChannel` to keep serving **TCP**.
+- **Changing transport protocol:** switching from **TCP to UDP** changes communication semantics. UDP lacks a reliable byte stream and TCP connections; it requires redesigning the application and cannot be treated as a transparent fallback.
+- **Service or connection failover:** switching target servers, reopening connections, restoring sessions, or replaying requests are application/system-level problems. Selecting a transport at startup **does not** automatically provide such failover.
 
-## 2. Các Netty transport được so sánh
+## 2. Netty Transports Compared
 
-| Netty transport | Môi trường thường dùng | EventLoopGroup | TCP server channel | TCP client/accepted channel |
+| Netty transport | Typical environment | EventLoopGroup | TCP server channel | TCP client/accepted channel |
 | --- | --- | --- | --- | --- |
-| Java NIO | Đa nền tảng có Java NIO | `NioEventLoopGroup` | `NioServerSocketChannel` | `NioSocketChannel` |
-| Native epoll | Linux với native dependency tương thích | `EpollEventLoopGroup` | `EpollServerSocketChannel` | `EpollSocketChannel` |
-| Native kqueue | macOS/BSD được Netty hỗ trợ, có native dependency | `KQueueEventLoopGroup` | `KQueueServerSocketChannel` | `KQueueSocketChannel` |
+| Java NIO | Cross-platform with Java NIO | `NioEventLoopGroup` | `NioServerSocketChannel` | `NioSocketChannel` |
+| Native epoll | Linux with compatible native dependencies | `EpollEventLoopGroup` | `EpollServerSocketChannel` | `EpollSocketChannel` |
+| Native kqueue | Netty-supported macOS/BSD with native dependencies | `KQueueEventLoopGroup` | `KQueueServerSocketChannel` | `KQueueSocketChannel` |
 
-Đối với UDP, các channel tương ứng thường là `NioDatagramChannel`, `EpollDatagramChannel` và `KQueueDatagramChannel`. Không được đưa các channel TCP vào bootstrap UDP chỉ vì cả hai đều triển khai Netty `Channel`.
+For UDP, the corresponding channels are typically `NioDatagramChannel`, `EpollDatagramChannel`, and `KQueueDatagramChannel`. Never pass TCP channels into a UDP bootstrap just because both implement Netty `Channel`.
 
-### Tại sao NIO là lựa chọn fallback hợp lý?
+### Why is NIO a reasonable fallback choice?
 
-Netty NIO dùng API Java NIO nền tảng, được triển khai rộng và phù hợp để cung cấp khả năng hoạt động đa nền tảng. Khi native transport không thể tải hoặc không được hỗ trợ trên môi trường chạy, **NIO thường là lựa chọn dự phòng thực tế** cho cùng loại giao tiếp TCP/UDP.
+Netty NIO uses the underlying Java NIO API, is broadly implemented, and provides cross-platform execution. When a native transport cannot load or is unsupported on the runtime environment, **NIO is usually the practical fallback** for the same TCP/UDP communication model.
 
-Tuy nhiên, không nên suy ra rằng NIO có hiệu năng hoặc đầy đủ mọi **native-only feature** giống epoll/kqueue. Những tùy chọn như một số socket option riêng của kernel, Unix domain socket hoặc chế độ đặc thù phải được đánh giá riêng; fallback có thể cần vô hiệu hóa một tính năng tùy chọn, hoặc **từ chối khởi động** nếu tính năng đó là yêu cầu bắt buộc.
+However, do not assume NIO has identical performance or every **native-only feature** of epoll/kqueue. Options such as kernel-specific socket options, Unix domain sockets, or specialized modes must be evaluated separately; falling back may require disabling an optional feature, or **refusing to start** if that feature is mandatory.
 
-**Netty EventLoop và transport không phải cùng một thứ:** `EventLoop` là mô hình thực thi sự kiện; epoll, kqueue và NIO là các cơ chế/triển khai I/O được Netty sử dụng. Handler nghiệp vụ thường không cần biết socket dùng epoll hay NIO, nhưng cấu hình `EventLoopGroup` và lớp `Channel` phải tương thích.
+**Netty EventLoop and transport are not the same thing:** `EventLoop` is the event execution model; epoll, kqueue, and NIO are the I/O mechanisms/implementations Netty uses. Business handlers usually do not need to know whether a socket uses epoll or NIO, yet `EventLoopGroup` and `Channel` configurations must be compatible.
 
-## 3. Xác định thế nào là “không khả dụng”
+## 3. Determining What Counts as "Unavailable"
 
-Trong Netty 4.x, các native transport có các hàm kiểm tra:
+In Netty 4.x, native transports expose check methods:
 
 ~~~java
 boolean linuxNativeReady = Epoll.isAvailable();
 boolean bsdNativeReady   = KQueue.isAvailable();
 ~~~
 
-Khi thư viện Java tương ứng có mặt, `Epoll.unavailabilityCause()` và `KQueue.unavailabilityCause()` hỗ trợ chẩn đoán lý do không dùng được native transport.
+When the corresponding Java classes are present, `Epoll.unavailabilityCause()` and `KQueue.unavailabilityCause()` help diagnose why the native transport cannot be used.
 
-Các tình huống điển hình gồm:
+Typical situations include:
 
-- Chạy một native transport trên hệ điều hành không được hỗ trợ.
-- Thiếu artifact thư viện native phù hợp hệ điều hành và kiến trúc CPU.
-- Native library không tải được do phiên bản hoặc môi trường chạy không tương thích.
-- Thư viện bị hạn chế bởi cách đóng gói, quyền hoặc chính sách triển khai.
+- Running a native transport on an unsupported operating system.
+- Missing the native library artifact matching the OS and CPU architecture.
+- Native library failing to load due to incompatible version or runtime environment.
+- Library restricted by packaging, permissions, or deployment policies.
 
-**Hai mức thiếu dependency phải được phân biệt:**
+**Two levels of missing dependencies must be distinguished:**
 
-1. **Có lớp Java của native transport nhưng không tải được native library:** lời gọi `isAvailable()` thường trả về `false`, và ứng dụng có thể chọn NIO.
-2. **Thiếu cả lớp Java như `io.netty.channel.epoll.Epoll` khỏi runtime classpath:** code tham chiếu trực tiếp tới lớp đó có thể gặp `NoClassDefFoundError`. Đoạn ví dụ dùng import trực tiếp bên dưới **giả định đã đóng gói các lớp Java native transport cần tham chiếu**. Với một bản phân phối hoàn toàn không có các module đó, cần bố trí provider/adapter tùy chọn hoặc thiết kế nạp lớp an toàn, thay vì trông đợi `isAvailable()` xử lý việc thiếu class.
+1. **Native transport Java classes exist, but the native library fails to load:** `isAvailable()` normally returns `false`, and the application can choose NIO.
+2. **Even Java classes like `io.netty.channel.epoll.Epoll` are absent from the runtime classpath:** code directly referencing them can fail with `NoClassDefFoundError`. The example with direct imports below **assumes the referenced native transport Java classes are packaged**. For a distribution completely omitting those modules, arrange optional providers/adapters or safe class-loading design rather than expecting `isAvailable()` to handle missing classes.
 
-Đặc biệt, classifier của artifact native có thể khác nhau giữa Linux x86-64, Linux ARM64 hoặc các nền tảng được hỗ trợ. Cần chọn dependency đúng với **phiên bản Netty và môi trường chạy thực tế**, bảo đảm các module Netty thống nhất phiên bản.
+Specifically, native artifact classifiers may differ between Linux x86-64, Linux ARM64, or other supported platforms. Choose dependencies matching **the Netty version and actual runtime environment**, ensuring all Netty modules share a unified version.
 
-### Không gộp mọi lỗi startup thành “transport không khả dụng”
+### Do not lump every startup error into "transport unavailable"
 
-Lỗi `bind()` do cổng đã bị chiếm, địa chỉ không hợp lệ hoặc quyền hệ thống **không chứng minh epoll bị lỗi**. Nếu tự động thử NIO sau bất kỳ `BindException` nào, tiến trình thường sẽ lại thất bại trên cùng địa chỉ/cổng, nhưng log che khuất nguyên nhân thật.
+`bind()` failures from an occupied port, invalid address, or OS permissions **do not prove epoll failed**. If you automatically retry with NIO after any `BindException`, the process will usually fail again on the same address/port while logs obscure the real cause.
 
-Vì vậy nên tách riêng:
+Therefore, separate:
 
-- **Quyết định khả dụng của transport** trước khi tạo server.
-- **Khởi tạo các event loop/channel và bind.**
-- **Lỗi cấu hình, quyền, cổng, TLS, nghiệp vụ** — xử lý theo chính nguyên nhân của chúng.
+- **Determining transport availability** before creating the server.
+- **Creating event loops/channels and binding.**
+- **Configuration, permission, port, TLS, and business errors** — handled according to their actual causes.
 
-Không nên dùng `catch (Throwable) { fallbackToNio(); }` không phân loại: nó có thể nuốt lỗi logic, lỗi thiếu bộ nhớ hoặc tình trạng startup không an toàn.
+Do not use an undifferentiated `catch (Throwable) { fallbackToNio(); }`: it can swallow logic bugs, out-of-memory errors, or unsafe startup states.
 
-## 4. Quy trình chọn transport khi khởi động
+## 4. Transport Selection Workflow at Startup
 
-Một chiến lược đơn giản cho TCP server là ưu tiên native transport nếu khả dụng, sau đó chọn NIO:
+A simple strategy for a TCP server prefers native transports if available, otherwise picking NIO:
 
 ~~~text
-Khởi động ứng dụng
+Start application
         |
         v
-Xác định nhu cầu: TCP, các tùy chọn bắt buộc, TLS, framing
+Identify requirements: TCP, mandatory options, TLS, framing
         |
         v
-Native epoll khả dụng? ---- Có ---> chọn EPOLL (Linux phù hợp)
+Native epoll available? ---- Yes ---> pick EPOLL (compatible Linux)
         |
-       Không
-        |
-        v
-Native kqueue khả dụng? --- Có ---> chọn KQUEUE (hệ điều hành phù hợp)
-        |
-       Không
+        No
         |
         v
-Chọn NIO
+Native kqueue available? --- Yes ---> pick KQUEUE (compatible OS)
+        |
+        No
         |
         v
-Tạo EventLoopGroup + ServerChannel **cùng loại transport**
+Pick NIO
         |
         v
-Gắn child pipeline (framing, codec, nghiệp vụ, TLS nếu có)
+Create EventLoopGroup + ServerChannel **of the same transport**
         |
         v
-bind(host, port) / chờ kết quả future
+Attach child pipeline (framing, codecs, business logic, TLS if any)
+        |
+        v
+bind(host, port) / await future result
         |
    +----+---------------------+
    |                          |
-Thành công                 Thất bại
+Success                    Failure
    |                          |
-Phục vụ                    Phân loại lỗi, dọn resource
+Serve                      Classify error, clean up resources
    |
-Log transport đã chọn + kiểm thử hành vi
+Log selected transport + test behavior
 ~~~
 
-Trên một host Linux thông thường, kqueue sẽ không khả dụng; trên host macOS thông thường, epoll sẽ không khả dụng. Hai nhánh native trong sơ đồ chủ yếu giúp một codebase chạy trên nhiều nền tảng.
+On a typical Linux host, kqueue will be unavailable; on a typical macOS host, epoll will be unavailable. Both native branches in the diagram primarily allow a single codebase to run across multiple platforms.
 
-### Ba quy tắc chọn cấu hình
+### Three configuration rules
 
-1. **Chọn transport trước, sau đó tạo đúng group và channel.** Không ghép `NioServerSocketChannel` với `EpollEventLoopGroup` hoặc `EpollServerSocketChannel` với `NioEventLoopGroup`.
-2. **Giữ pipeline ứng dụng giống nhau** nếu các transport cung cấp cùng luồng TCP. Một `LineBasedFrameDecoder` hoặc `LengthFieldBasedFrameDecoder` phải hoạt động tương đương trên chuỗi byte.
-3. **Phân tách socket option phổ thông với option riêng của native transport.** Chỉ cấu hình option native khi lựa chọn thật sự là native và đã xác minh hỗ trợ.
+1. **Choose the transport first, then create matching groups and channels.** Never mix `NioServerSocketChannel` with `EpollEventLoopGroup` or `EpollServerSocketChannel` with `NioEventLoopGroup`.
+2. **Keep the application pipeline the same** when transports provide the same TCP stream. A `LineBasedFrameDecoder` or `LengthFieldBasedFrameDecoder` must work equivalently over the byte stream.
+3. **Separate portable socket options from native-transport-specific options.** Only apply native options when the choice is genuinely native and support is verified.
 
-Các group được tạo thường sống suốt vòng đời server. Không nên tạo một `EventLoopGroup` mới cho mỗi connection.
+Created groups usually live for the server's entire lifetime. Never create a new `EventLoopGroup` per connection.
 
-## 5. Ví dụ Netty 4.x: tự chọn epoll, kqueue hoặc NIO
+## 5. Netty 4.x Example: Auto-Selecting epoll, kqueue, or NIO
 
-Ví dụ dưới đây là một TCP server theo dòng: gửi `PING\n` sẽ nhận `PONG\n`. Nó chọn transport khi khởi động, tạo **đúng cặp EventLoopGroup và ServerChannel** rồi gắn chung pipeline.
+The example below is a line-oriented TCP server: sending `PING\n` yields `PONG\n`. It selects transport at startup, creates **matching EventLoopGroup and ServerChannel pairs**, and attaches a shared pipeline.
 
-**Điều kiện chạy:** mã nguồn được biên dịch với các lớp Java của epoll và kqueue cùng Netty 4.x; khi muốn dùng native transport, cần đóng gói đúng thư viện native tương thích. Nếu dự án chỉ bao gồm Netty NIO mà không có các lớp epoll/kqueue, hãy dùng cấu hình NIO thuần hoặc tách native provider thành module tùy chọn. Ví dụ không dùng logic phản chiếu để xử lý trường hợp class vắng mặt.
+**Runtime requirements:** source compiles with Netty 4.x epoll and kqueue Java classes; to use native transports, package the matching compatible native libraries. If a project includes only Netty NIO without epoll/kqueue classes, use pure NIO configuration or isolate native providers into optional modules. The example does not use reflection to handle missing classes.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -203,7 +203,7 @@ public final class TransportFallbackServer {
 
         try {
             boss = newGroup(selected, 1);
-            workers = newGroup(selected, 0); // 0: số thread mặc định của Netty.
+            workers = newGroup(selected, 0); // 0: Netty's default thread count.
 
             ServerBootstrap bootstrap = new ServerBootstrap()
                 .group(boss, workers)
@@ -244,7 +244,7 @@ public final class TransportFallbackServer {
                     }
                 });
 
-            // Được chờ sync() tại thread main, không ở I/O handler.
+            // sync() awaited on main thread, never in an I/O handler.
             Channel server = bootstrap.bind(9000).sync().channel();
             System.out.println("Listening: " + server.localAddress());
             server.closeFuture().sync();
@@ -260,20 +260,20 @@ public final class TransportFallbackServer {
 }
 ~~~
 
-### Vì sao cấu trúc này fallback được?
+### Why does this structure fall back cleanly?
 
-- `chooseTransport()` quyết định **một** loại transport nhất quán cho server.
-- `newGroup()` và `serverChannelClass()` được chọn theo cùng `TransportKind`, tránh ghép sai group/channel.
-- `ChannelInitializer<SocketChannel>` làm việc với abstraction TCP socket channel: accepted `NioSocketChannel`, `EpollSocketChannel` hoặc `KQueueSocketChannel` đều đi qua pipeline có cùng decoder/handler.
-- `LineBasedFrameDecoder` không giả định mỗi lần đọc socket là một message. Dù Netty chia byte thành các `ByteBuf` khác nhau ở mỗi transport, handler chỉ nhận message khi gặp dấu kết thúc dòng.
-- `StringEncoder` được đặt phía trước business handler trong pipeline để outbound `ctx.writeAndFlush(String)` đi qua encoder đúng hướng.
-- Nhóm boss/worker được shutdown sau khi server kết thúc, kể cả nếu bind gặp lỗi trong khối `try`.
+- `chooseTransport()` decides **one** consistent transport kind for the server.
+- `newGroup()` and `serverChannelClass()` select according to the same `TransportKind`, preventing mismatched group/channel pairs.
+- `ChannelInitializer<SocketChannel>` operates on the TCP socket channel abstraction: accepted `NioSocketChannel`, `EpollSocketChannel`, or `KQueueSocketChannel` all pass through a pipeline with the same decoders and handlers.
+- `LineBasedFrameDecoder` does not assume each socket read is one message. Even if Netty splits bytes into different `ByteBuf` chunks across transports, the handler only receives a message upon seeing a line delimiter.
+- `StringEncoder` sits ahead of the business handler in the pipeline so outbound `ctx.writeAndFlush(String)` goes through the encoder in the right direction.
+- Boss/worker groups are shut down after the server terminates, even if bind throws an error inside the `try` block.
 
-**Giới hạn:** đây là ví dụ chọn transport *một lần tại startup*, chưa triển khai hot migration khi ứng dụng đang phục vụ, chưa có TLS, authentication, giới hạn request hay quan sát hiệu năng sản xuất. `bind(9000)` có thể thất bại do cổng bận; đó không phải tín hiệu để tự động thử lại NIO.
+**Limitation:** this is a *single startup-time* transport selection example; it does not implement hot migration while serving, TLS, authentication, request limits, or production observability. `bind(9000)` may fail due to an occupied port; that is not a signal to automatically retry with NIO.
 
-### Kiểm tra nguyên nhân native không khả dụng
+### Checking why native is unavailable
 
-Có thể thêm log chẩn đoán vào bước chọn transport:
+Diagnostic logging can be added during transport selection:
 
 ~~~java
 if (!Epoll.isAvailable()) {
@@ -284,74 +284,74 @@ if (!KQueue.isAvailable()) {
 }
 ~~~
 
-Cần thực hiện khi các **lớp Java native transport có mặt**. Log chỉ nên phục vụ chẩn đoán; không mặc định coi việc kqueue unavailable trên Linux là một sự cố.
+Run this when **native transport Java classes are present**. Logs should serve diagnostics only; do not treat kqueue being unavailable on Linux as an error.
 
-## 6. Fallback khi khởi động và thay transport khi đang chạy là hai bài toán khác nhau
+## 6. Startup Fallback and Runtime Transport Switching Are Two Different Problems
 
 ### 6.1. Startup fallback
 
-Có thể quyết định dùng NIO **trước khi mở server socket** nếu native transport không khả dụng. Lúc này, chưa có client connection và không cần di chuyển state của kết nối.
+You can decide to use NIO **before opening the server socket** if native transport is unavailable. At this stage, there are no client connections and no connection state to migrate.
 
-Nếu một native transport thông báo available nhưng việc khởi tạo resource native đặc thù thực sự thất bại, hệ thống có thể có **quy trình retry có phân loại**:
+If a native transport reports available yet initializing a native-specific resource actually fails, the system can follow a **classified retry flow**:
 
-1. Ghi rõ transport ưu tiên và nguyên nhân không dùng được.
-2. Dừng những group/channel đã được tạo, giải phóng tài nguyên.
-3. Xác nhận lỗi đủ điều kiện fallback và các yêu cầu chức năng vẫn được đáp ứng.
-4. Dựng **một bộ group/channel mới tương thích** với transport dự phòng.
-5. Thực hiện bind mới và xác minh, nếu lỗi vẫn tồn tại thì báo startup thất bại.
+1. Log the preferred transport and why it could not be used.
+2. Shut down any already-created groups/channels and release resources.
+3. Verify the error qualifies for fallback and functional requirements are still met.
+4. Build **a new compatible group/channel set** for the fallback transport.
+5. Perform a fresh bind and verify; if an error persists, fail startup.
 
-Không dùng retry vô hạn. Lỗi do cổng bận, cấu hình TLS sai hoặc giao thức không tương thích không nên bị che bằng việc đổi transport.
+Never retry endlessly. Errors from occupied ports, invalid TLS config, or incompatible protocols should not be masked by switching transports.
 
 ### 6.2. Runtime transport failure
 
-Một `NioSocketChannel` đang có TCP connection không thể đơn giản biến thành `EpollSocketChannel` bằng cách đổi trường cấu hình trên `ServerBootstrap`. `Bootstrap` cấu hình việc tạo **channel mới**; nó không thay triển khai transport của những channel đang hoạt động.
+An active `NioSocketChannel` holding a TCP connection cannot simply morph into an `EpollSocketChannel` by changing a config field on `ServerBootstrap`. `Bootstrap` configures creating **new channels**; it does not swap the transport implementation of active channels.
 
-Nếu cần chuyển một dịch vụ đang phục vụ từ epoll sang NIO:
+If a running service must move from epoll to NIO:
 
-- Có thể phải khởi tạo **listener mới** và đóng listener cũ theo quy trình triển khai; khả năng bind đồng thời cùng cổng tùy OS, socket options và kiến trúc triển khai.
-- Các kết nối hiện hữu cần được xử lý đúng vòng đời: phục vụ đến khi kết thúc, đóng có kiểm soát hoặc yêu cầu client kết nối lại.
-- Các request đã gửi nhưng chưa xác nhận nghiệp vụ cần chính sách retry, request ID và idempotency khi phù hợp.
-- Kết nối TCP mới phải được tạo và handshake lại; với TLS, phiên bảo mật tương ứng cũng cần thiết lập theo cách được hệ thống hỗ trợ.
+- You may need to start a **new listener** and close the old listener per deployment workflow; simultaneous binding on the same port depends on OS, socket options, and deployment architecture.
+- Existing connections must follow proper lifecycle handling: drain to completion, close cleanly, or ask clients to reconnect.
+- Requests already sent without business confirmation need retry policies, request IDs, and idempotency where appropriate.
+- New TCP connections must be established and handshaked again; with TLS, corresponding security sessions must also be re-established as supported by the system.
 
-Fallback native sang NIO **không tự tái sử dụng TCP session, TLS state hoặc ByteBuf đang nằm trong pipeline cũ**. Muốn zero-downtime deployment hoặc failover dịch vụ cần thêm kiến trúc routing, load balancing và quản lý phiên, nằm ngoài việc chọn `EventLoopGroup`.
+Falling back from native to NIO **does not automatically preserve TCP sessions, TLS state, or `ByteBuf`s sitting in the old pipeline**. Zero-downtime deployment or service failover requires routing, load balancing, and session management architectures beyond picking an `EventLoopGroup`.
 
-## 7. Hành vi nào cần giữ nguyên sau fallback?
+## 7. Which Behaviors Must Stay Identical After Fallback?
 
-Mục tiêu là **tính tương đương về hợp đồng giao thức ứng dụng**, không phải từng chi tiết nội bộ hoàn toàn trùng nhau.
+The goal is **equivalence of the application protocol contract**, not identical internal details.
 
-| Nhóm hành vi | Cần kiểm chứng | Không nên giả định |
+| Behavior group | Must verify | Must NOT assume |
 | --- | --- | --- |
-| **Bind/connect** | Bind đúng địa chỉ/cổng, accept client, đóng/shutdown sạch | Cùng số thread hoặc cùng thứ tự timing event |
-| **Framing TCP** | Byte chia nhỏ/gộp vẫn decode đúng message | Một `channelRead()` = một request |
-| **Codec** | Encoding, chiều dài frame, endian, giới hạn kích thước giống nhau | Native transport tự sửa lỗi schema |
-| **Inbound/outbound** | Thứ tự byte TCP, response đúng giao thức, exception hợp lý | Callback được gọi đúng một số lần giống hệt |
-| **ByteBuf** | Ownership và release đúng; không rò rỉ/bị release sớm | Direct/heap allocation và số lần cấp phát giống nhau |
-| **TLS** | Handshake và request/response qua kênh mã hóa vẫn hợp lệ | Native transport tự cấu hình TLS |
-| **Backpressure** | Server kiểm soát queue khi client chậm, phản hồi hoặc giảm tải hợp lý | Watermark chuyển trạng thái tại cùng một thời điểm |
-| **Socket options** | Option bắt buộc có sẵn hoặc startup từ chối rõ ràng | Native-only option luôn tồn tại trên NIO |
-| **UDP nếu hỗ trợ** | Giữ ranh giới datagram, địa chỉ sender/recipient và quy tắc message | UDP đột nhiên có độ tin cậy/thứ tự như TCP |
-| **Hiệu năng** | Đáp ứng SLA đã định nghĩa khi đo tải thực | NIO và epoll/kqueue có p99 latency giống nhau |
+| **Bind/connect** | Binds right address/port, accepts clients, closes/shuts down cleanly | Same thread count or identical event timing order |
+| **TCP framing** | Split/coalesced bytes still decode into proper messages | One `channelRead()` = one request |
+| **Codecs** | Encoding, frame lengths, endianness, size limits identical | Native transport fixes schema bugs automatically |
+| **Inbound/outbound** | TCP byte order, valid protocol responses, sensible exceptions | Callbacks invoked the exact same number of times |
+| **ByteBuf** | Proper ownership and releases; no leaks or early releases | Identical direct/heap allocations or allocation counts |
+| **TLS** | Handshakes and encrypted request/response remain valid | Native transport configures TLS automatically |
+| **Backpressure** | Server bounds queues on slow clients, replies or sheds load appropriately | Watermark flips state at the exact same instant |
+| **Socket options** | Mandatory options present or startup explicitly fails | Native-only options always exist on NIO |
+| **UDP if supported** | Preserves datagram boundaries, sender/recipient addresses, and message rules | UDP suddenly gains TCP reliability/ordering |
+| **Performance** | Meets defined SLAs under real load measurement | NIO and epoll/kqueue share identical p99 latency |
 
-Netty có thể cho caller cùng một abstraction `Channel` nhưng những chi tiết kernel, thời điểm readiness, kích thước buffer và lịch flush có thể khác. Test bền vững nên tập trung vào **kết quả quan sát được và invariants**, không phụ thuộc số lần `channelRead` hay độ lớn `ByteBuf` từng lượt.
+Netty gives callers the same `Channel` abstraction, yet kernel details, readiness timing, buffer sizes, and flush scheduling may differ. Durable tests focus on **observable outputs and invariants**, rather than depending on how many times `channelRead` fires or the `ByteBuf` size per turn.
 
-### Các bất biến tiêu biểu của một TCP protocol theo dòng
+### Typical invariants of a line-oriented TCP protocol
 
-Giả sử protocol quy định mỗi request kết thúc bằng `\n`:
+Suppose the protocol specifies each request ends with `\n`:
 
-1. Với `PING\n`, server trả đúng `PONG\n`.
-2. Với dữ liệu đến thành `PI` rồi `NG\n`, server chỉ xử lý một message hoàn chỉnh.
-3. Với hai dòng trong một lần gửi, server xử lý hai message theo quy định.
-4. Với frame dài hơn giới hạn, server không cấp phát/giữ dữ liệu vô hạn; có chính sách lỗi hoặc đóng kết nối.
-5. Khi client đóng kết nối, handler được giải phóng resource đúng và server tiếp tục phục vụ client khác.
-6. Khi quá tải, queue, số request đồng thời và số lượng ByteBuf còn sống vẫn trong giới hạn thiết kế.
+1. Given `PING\n`, the server returns exactly `PONG\n`.
+2. Given data arriving as `PI` then `NG\n`, the server processes only one complete message.
+3. Given two lines in one send, the server processes two messages as specified.
+4. Given a frame exceeding the limit, the server does not allocate/retain data indefinitely; it applies an error or connection-close policy.
+5. When a client closes the connection, handlers release resources properly and the server keeps serving other clients.
+6. Under overload, queues, concurrent requests, and live `ByteBuf` counts remain within design bounds.
 
-## 8. Phân tầng kiểm thử: unit pipeline, socket integration và tải thực
+## 8. Layered Testing: Pipeline Unit, Socket Integration, and Load Tests
 
-### 8.1. Unit test pipeline bằng EmbeddedChannel
+### 8.1. Pipeline unit tests with EmbeddedChannel
 
-`EmbeddedChannel` phù hợp để kiểm tra framing và handler mà không cần mạng thật. Vì không gắn với NIO/epoll/kqueue socket, test này giúp đảm bảo logic ứng dụng **không vô tình phụ thuộc transport**.
+`EmbeddedChannel` is ideal for testing framing and handlers without a real network. Because it is not tied to NIO/epoll/kqueue sockets, these tests ensure application logic **does not accidentally depend on transport**.
 
-Ví dụ sau tái sử dụng `TransportFallbackServer` về ý tưởng handler `PING/PONG`, nhưng tự xây pipeline tương đương để kiểm tra:
+The example below reuses the `PING/PONG` handler idea from `TransportFallbackServer`, constructing an equivalent pipeline to verify:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -402,7 +402,7 @@ public final class TransportNeutralPipelineCheck {
                 }
                 System.out.println("PASS: PING -> PONG");
             } finally {
-                response.release();  // Test sở hữu outbound ByteBuf.
+                response.release();  // Test owns the outbound ByteBuf.
             }
         } finally {
             ch.finishAndReleaseAll();
@@ -411,17 +411,17 @@ public final class TransportNeutralPipelineCheck {
 }
 ~~~
 
-Bài test này chứng minh decoder có thể ghép hai phần dữ liệu do test đưa vào và encoder tạo phản hồi đúng. Nó **không chứng minh** `EpollEventLoopGroup` tải thành công, `bind()` hoạt động trên máy, TLS handshake đúng hay latency dưới tải đủ tốt.
+This test proves the decoder can reassemble two test-injected fragments and the encoder produces the right reply. It **does not prove** `EpollEventLoopGroup` loads successfully, `bind()` works on the host, TLS handshakes succeed, or latency under load is acceptable.
 
-### 8.2. Integration test với socket thật
+### 8.2. Integration tests with real sockets
 
-Để xác minh transport thực tế, mỗi test phải **khởi động một server với transport cụ thể**, bind cổng, kết nối bằng socket thật, trao đổi dữ liệu và đóng tài nguyên.
+To verify an actual transport, each test must **start a server using that specific transport**, bind a port, connect with a real socket, exchange data, and close resources.
 
-Trong test, nên bind `127.0.0.1:0` để hệ điều hành chọn một cổng tạm, tránh tranh chấp cổng cố định:
+In tests, bind `127.0.0.1:0` so the OS picks an ephemeral port, avoiding fixed-port conflicts:
 
 ~~~java
-// Đoạn khung đặt trong integration test với ServerBootstrap
-// được cấu hình theo transport đang kiểm tra.
+// Skeleton snippet inside an integration test with ServerBootstrap
+// configured for the transport under test.
 Channel server = bootstrap.bind("127.0.0.1", 0).sync().channel();
 
 try {
@@ -449,169 +449,169 @@ try {
     }
 } finally {
     server.close().sync();
-    // Test còn phải shutdown EventLoopGroup do nó đã tạo.
+    // Test must also shut down the EventLoopGroups it created.
 }
 ~~~
 
-**Lưu ý:** đây là đoạn code trong test, cần có biến `bootstrap` và quản lý `EventLoopGroup` tương ứng. Việc tách `"PI"` và `"NG\n"` thành hai lần ghi **không bảo đảm** phía server nhận thành hai lượt `channelRead`: TCP có quyền gộp hoặc chia byte. Kiểm tra chia frame một cách xác định dùng `EmbeddedChannel`; integration test xác nhận socket thật và protocol hoạt động.
+**Note:** this is a test snippet requiring a `bootstrap` variable and corresponding `EventLoopGroup` management. Splitting `"PI"` and `"NG\n"` into two writes **does not guarantee** the server receives two separate `channelRead` calls: TCP may coalesce or split bytes. For deterministic frame-splitting tests, use `EmbeddedChannel`; integration tests confirm real sockets and protocol behavior work.
 
-Test bằng JDK `Socket` là một phép thử liên thông tốt: client không dùng cùng Netty transport, nhưng vẫn phải giao tiếp chính xác qua **giao thức TCP chuẩn**. Nếu cũng muốn xác minh Netty native client, tạo `Bootstrap` với **client EventLoopGroup và lớp client Channel cùng transport được chọn**, chẳng hạn `EpollSocketChannel` cùng `EpollEventLoopGroup`.
+Testing with JDK `Socket` is a good interoperability check: the client does not use the same Netty transport, yet still communicates accurately over **standard TCP**. If you also want to verify a Netty native client, create `Bootstrap` with **a client EventLoopGroup and client Channel class from the same selected transport**, such as `EpollSocketChannel` with `EpollEventLoopGroup`.
 
-### 8.3. Test matrix theo môi trường
+### 8.3. Test matrix by environment
 
-| Môi trường | Test lựa chọn transport | Kết quả mong đợi |
+| Environment | Transport selection test | Expected result |
 | --- | --- | --- |
-| Máy chỉ triển khai NIO | Chạy bản phân phối/provider NIO | Server dùng `NioServerSocketChannel`, TCP request/response PASS |
-| Linux có epoll tương thích | `Epoll.isAvailable() == true` | Chọn epoll; test TCP/TLS/backpressure với socket thật PASS |
-| Linux thiếu native lib đúng classifier nhưng còn lớp Java | `Epoll.isAvailable() == false` | Chọn NIO; ghi rõ nguyên nhân; cùng protocol test PASS |
-| macOS/BSD được Netty hỗ trợ với kqueue | `KQueue.isAvailable() == true` | Chọn kqueue; test TCP/TLS/backpressure PASS |
-| Nền tảng không có epoll/kqueue | Cả hai không khả dụng | Chọn NIO nếu đáp ứng yêu cầu |
-| Native feature bắt buộc nhưng NIO không hỗ trợ | Native unavailable | Startup báo lỗi có chủ đích; **không âm thầm bỏ yêu cầu** |
+| NIO-only machine | Run NIO distribution/provider | Server uses `NioServerSocketChannel`, TCP request/response PASS |
+| Linux with compatible epoll | `Epoll.isAvailable() == true` | Picks epoll; real-socket TCP/TLS/backpressure tests PASS |
+| Linux missing right classifier native lib but Java classes present | `Epoll.isAvailable() == false` | Picks NIO; logs exact cause; same protocol tests PASS |
+| Netty-supported macOS/BSD with kqueue | `KQueue.isAvailable() == true` | Picks kqueue; TCP/TLS/backpressure tests PASS |
+| Platform without epoll/kqueue | Both unavailable | Picks NIO if requirements satisfied |
+| Native feature mandatory and unsupported on NIO | Native unavailable | Startup fails intentionally; **never silently drop requirement** |
 
-Bảng là **kế hoạch test**, không phải kết quả đã chạy. Trong CI, nếu native transport không có mặt, đánh dấu test native được **skip có lý do**; chỉ báo PASS cho những transport thực sự đã khởi tạo và chạy.
+This table is a **test plan**, not executed results. In CI, if a native transport is absent, mark native tests as **skipped with reason**; only report PASS for transports that actually initialized and ran.
 
-## 9. Kiểm chứng bằng những tình huống biên
+## 9. Verifying with Edge Cases
 
-Bộ kiểm thử chỉ gửi một chuỗi ngắn qua localhost chưa đủ. Nên bao phủ:
+A test suite that merely sends one short string over localhost is not enough. Cover:
 
-### 9.1. Framing và xử lý message
+### 9.1. Framing and message processing
 
-- Một frame chia thành nhiều lần nhận; nhiều frame đến cùng một lần nhận.
-- Unicode/UTF-8 có ký tự nhiều byte bị chia ngang ranh giới `ByteBuf`.
-- Frame ở đúng giới hạn và vượt giới hạn; dữ liệu không hợp lệ; client gửi tiền tố độ dài nhưng không gửi đủ payload.
-- Nhiều kết nối đồng thời; lỗi trên một channel không khiến mọi channel bị đóng.
+- One frame split across multiple reads; multiple frames arriving in one read.
+- Multi-byte Unicode/UTF-8 characters split across a `ByteBuf` boundary.
+- Frames right at the limit and exceeding the limit; invalid data; client sending a length prefix without enough payload.
+- Many concurrent connections; an error on one channel must not close all channels.
 
-### 9.2. Vòng đời kết nối
+### 9.2. Connection lifecycle
 
-- Bind thất bại do cổng đã bị sử dụng: báo lỗi chính xác, đóng group, không retry vô hạn.
-- Client đóng kết nối bình thường; client đóng khi server đang ghi.
-- Socket timeout, idle timeout, TLS handshake thất bại và xử lý `exceptionCaught`.
-- Shutdown đang có kết nối; kiểm tra không còn worker group, channel hoặc buffer tồn đọng.
+- Bind failure due to occupied port: report accurate error, shut down groups, no infinite retries.
+- Client closing normally; client closing while server is writing.
+- Socket timeouts, idle timeouts, TLS handshake failures, and `exceptionCaught` handling.
+- Shutdown with active connections; verify no lingering worker groups, channels, or buffers remain.
 
-Tính năng **TCP half-closure** và một số socket option có thể khác giữa transport/configuration. Nếu ứng dụng cần half-close, phải bật và kiểm thử rõ ràng theo transport thay vì giả định callback giống hệt.
+**TCP half-closure** and certain socket options can differ across transports/configurations. If the application requires half-close, enable and test it explicitly per transport rather than assuming identical callbacks.
 
-### 9.3. Bộ nhớ, TLS và luồng dữ liệu chậm
+### 9.3. Memory, TLS, and slow data streams
 
-- `SimpleChannelInboundHandler<ByteBuf>` với `autoRelease=true` không được dùng buffer sau callback nếu chưa `retain()`.
-- `ByteBuf` được chuyển sang worker bất đồng bộ phải bảo đảm ownership và `release()` cân bằng.
-- `SslHandler` được gắn trước codec ứng dụng theo hướng inbound; xác minh handshake, request/response và policy chứng chỉ phù hợp.
-- Client đọc rất chậm: đo write queue, `Channel.isWritable()`, `channelWritabilityChanged()` và phản ứng giảm tải.
-- Handler không chạy JDBC đồng bộ, `Thread.sleep()` hoặc `Future.get()` kéo dài trên I/O EventLoop.
+- `SimpleChannelInboundHandler<ByteBuf>` with `autoRelease=true` must never have its buffer used after the callback without `retain()`.
+- `ByteBuf` passed to async workers must ensure ownership and balanced `release()`.
+- `SslHandler` placed before application codecs in the inbound direction; verify handshakes, request/response, and certificate policies.
+- Very slow-reading client: measure write queues, `Channel.isWritable()`, `channelWritabilityChanged()`, and throttling response.
+- Handlers must never run synchronous JDBC, `Thread.sleep()`, or prolonged `Future.get()` on the I/O EventLoop.
 
-Fallback transport không khắc phục lỗi rò rỉ `ByteBuf`, callback chặn event loop hay thiếu cơ chế backpressure. Những lỗi này có thể lặp lại trên cả NIO và native transport.
+Transport fallback does not fix `ByteBuf` leaks, EventLoop-blocking callbacks, or missing backpressure. Those bugs will recur on both NIO and native transports.
 
-## 10. Với UDP, điều gì được fallback và điều gì không?
+## 10. With UDP, What Falls Back and What Does Not?
 
-Netty có các DatagramChannel tương ứng với NIO/native:
+Netty has matching DatagramChannels for NIO/native:
 
 ~~~text
-UDP server (giữ nguyên giao thức datagram)
+UDP server (keeps datagram protocol)
     |
-    +-- Linux epoll khả dụng -> EpollDatagramChannel
+    +-- Linux epoll available -> EpollDatagramChannel
     |
-    +-- macOS/BSD kqueue phù hợp -> KQueueDatagramChannel
+    +-- Compatible macOS/BSD kqueue -> KQueueDatagramChannel
     |
-    +-- còn lại -> NioDatagramChannel
+    +-- otherwise -> NioDatagramChannel
 ~~~
 
-Để fallback giữa các **UDP transport**, vẫn phải thay đúng cặp group/channel. Business handler có thể tiếp tục nhận `DatagramPacket` và giải mã `packet.content()` nếu giao thức ứng dụng không đổi. Test cần kiểm tra sender/recipient, ranh giới datagram, kích thước, lỗi và quy tắc retry của ứng dụng.
+To fall back across **UDP transports**, you must still swap the matching group/channel pair. Business handlers can continue receiving `DatagramPacket` and decoding `packet.content()` if the application protocol stays unchanged. Tests must verify sender/recipient, datagram boundaries, sizes, errors, and application retry rules.
 
-**Không thể thay thế** `NioDatagramChannel` bằng `NioSocketChannel` rồi kỳ vọng cùng message semantics:
+**You cannot replace** `NioDatagramChannel` with `NioSocketChannel` and expect the same message semantics:
 
-- UDP không bảo đảm gói tới đích hay đến theo thứ tự.
-- TCP là byte stream, cần framing; UDP là datagram, giữ ranh giới datagram ở API.
-- Kết nối, xử lý lỗi, state theo peer và chính sách gửi/nhận khác nhau.
+- UDP does not guarantee packet arrival or ordering.
+- TCP is a byte stream needing framing; UDP is datagram-based, preserving datagram boundaries in the API.
+- Connection state, error handling, per-peer state, and send/receive policies differ.
 
-Nếu một sản phẩm cần chuyển giao thức từ TCP sang UDP khi mạng không cho TCP đi qua, đó là **thiết kế đa giao thức**: phải định nghĩa lại độ tin cậy, thứ tự, xác thực, framing, replay protection, timeout và kiểm thử liên thông. Không thể coi đó là thay đổi cấu hình Netty đơn thuần.
+If a product must switch protocols from TCP to UDP when a network blocks TCP, that is **multi-protocol design**: you must redefine reliability, ordering, authentication, framing, replay protection, timeouts, and interoperability tests. It cannot be treated as a simple Netty configuration change.
 
-## 11. Socket options, TLS và năng lực có điều kiện
+## 11. Socket Options, TLS, and Conditional Capabilities
 
-Một native transport có thể hỗ trợ các tùy chọn chỉ có trên kernel của nền tảng đó. Thiết kế cấu hình nên phân loại:
+A native transport may support options only available on that platform's kernel. Configuration design should classify options into:
 
-- **Bắt buộc:** nếu thiếu, **fail fast** với thông báo rõ ràng vì giao thức hoặc SLA không còn được đáp ứng.
-- **Tùy chọn:** khi fallback, vô hiệu hóa hoặc thay bằng cơ chế tương đương nếu đã kiểm chứng.
-- **Chung giữa các transport:** đặt trên bootstrap/channel tương ứng, kiểm tra kết quả theo điều kiện môi trường.
+- **Mandatory:** if missing, **fail fast** with a clear message because protocol or SLA requirements can no longer be met.
+- **Optional:** when falling back, disable or substitute an equivalent verified mechanism.
+- **Cross-transport common:** set on matching bootstrap/channel and verify per environment conditions.
 
-Ví dụ, một số tính năng riêng của epoll được thể hiện qua các `EpollChannelOption` thay vì `ChannelOption` chung. Không đưa chúng vô điều kiện vào đường khởi tạo NIO và mong Netty tự mô phỏng tính năng đó.
+For example, epoll-specific features are exposed via `EpollChannelOption` rather than generic `ChannelOption`. Never pass them unconditionally into the NIO initialization path expecting Netty to emulate them.
 
-**TLS không phụ thuộc vào lựa chọn NIO/epoll/kqueue ở mức quy tắc ứng dụng.** Pipeline có thể dùng `SslHandler` trên các TCP channel phù hợp, nhưng vẫn phải kiểm tra chứng chỉ, trust, server name, phiên bản/cipher policy và handshake ở **cả** native lẫn fallback. Nếu một môi trường hỗ trợ tính năng TLS hoặc offload đặc thù, không mặc định transport khác có cùng đường tối ưu.
+**TLS does not depend on NIO/epoll/kqueue at the application-rule level.** Pipelines can use `SslHandler` across compatible TCP channels, yet you must still verify certificates, trust, server names, protocol/cipher policies, and handshakes on **both** native and fallback paths. If one environment supports specialized TLS features or offloading, do not assume the other transport shares that same fast path.
 
-## 12. Quan sát để biết fallback có hoạt động thật
+## 12. Observability to Confirm Fallback Actually Works
 
-Mỗi lần server khởi động, ghi nhận tối thiểu:
+Every time the server starts, record at minimum:
 
-1. Transport được **yêu cầu** (ưu tiên) và transport thực tế được **chọn**.
-2. Hệ điều hành, kiến trúc runtime và thông tin Netty hữu ích khi chẩn đoán tương thích.
-3. Trạng thái `isAvailable()` và `unavailabilityCause()` với native module có mặt.
-4. Lớp server `Channel` / `EventLoopGroup` thực tế; địa chỉ/cổng bind thành công.
-5. Các tính năng native-only bị vô hiệu hóa và lý do.
-6. Kết quả startup và metric: kết nối, error, queue, event-loop delay, CPU, direct memory, throughput và p95/p99 latency.
+1. Requested (preferred) transport and actually **selected** transport.
+2. Operating system, runtime architecture, and Netty info helpful for compatibility diagnostics.
+3. `isAvailable()` status and `unavailabilityCause()` when native modules are present.
+4. Actual server `Channel` / `EventLoopGroup` classes; successfully bound address/port.
+5. Any native-only features disabled and why.
+6. Startup outcomes and metrics: connections, errors, queues, event-loop delay, CPU, direct memory, throughput, and p95/p99 latency.
 
-Đặc biệt, log `Selected transport: NIO` mới chứng minh **quyết định chọn NIO**, chưa chứng minh NIO đã bind thành công hay xử lý request đúng. Cần theo dõi kết quả `bindFuture` và test nghiệp vụ qua TCP/UDP thật.
+Specifically, logging `Selected transport: NIO` only proves **the decision to pick NIO**; it does not prove NIO bound successfully or handles requests properly. Monitor `bindFuture` results and run real TCP/UDP functional tests.
 
-### So sánh hiệu năng đúng cách
+### Comparing performance properly
 
-Không kết luận “epoll nhanh hơn NIO trong mọi trường hợp”. Benchmark nên giữ ổn định:
+Never conclude "epoll is faster than NIO in all cases." Benchmarks should hold constant:
 
-- Cùng machine/OS/CPU, JVM, Netty version, thông số buffer và TLS.
-- Cùng codec, payload size, số kết nối, mức đồng thời, mô hình request/response.
-- Cùng cách đo CPU, memory/direct memory, GC, p50/p95/p99, throughput và packet loss/timeout.
-- Có warm-up hợp lý, lặp lại nhiều lần và xác định tải bão hòa.
+- Same machine/OS/CPU, JVM, Netty version, buffer settings, and TLS.
+- Same codecs, payload sizes, connection counts, concurrency, and request/response pattern.
+- Same measurements for CPU, memory/direct memory, GC, p50/p95/p99, throughput, and packet loss/timeouts.
+- Proper warm-up, multiple repeated runs, and saturation testing.
 
-Nếu NIO cho hành vi đúng nhưng SLA thấp hơn, vẫn cần xử lý năng lực triển khai, đo đạc và yêu cầu vận hành. “Có fallback” không đồng nghĩa “mất native mà không ảnh hưởng performance”.
+If NIO behaves correctly yet fails SLAs, you must still address deployment capacity, measurements, and operational requirements. "Having fallback" does not mean "losing native has zero performance impact."
 
-## 13. Các lỗi thiết kế dễ mắc
+## 13. Common Design Mistakes
 
-| Cách làm sai | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn `EpollServerSocketChannel` nhưng tạo `NioEventLoopGroup` | Channel và event loop không tương thích | Chọn cả group/channel theo một transport |
-| Gọi `Epoll.isAvailable()` nhưng lớp `Epoll` không có trên runtime classpath | Có thể gặp `NoClassDefFoundError` trước khi kiểm tra được | Đóng gói lớp Java đầy đủ hoặc dùng provider tùy chọn/NIO-only |
-| Bất kỳ lỗi `bind()` nào cũng fallback sang NIO | Che lỗi cổng bận/quyền/cấu hình | Phân loại lỗi, chỉ fallback lỗi native thực sự |
-| Tắt option bắt buộc để server “vẫn lên” | Vi phạm yêu cầu chức năng/bảo mật | Fail fast với thông báo rõ |
-| Đổi class Channel trên listener đang phục vụ | Không chuyển được kết nối TCP hiện tại | Tạo listener mới và xử lý reconnect/draining |
-| Chỉ chạy `EmbeddedChannel` test | Không biết native module có tải/bind được không | Thêm integration test với socket thật theo transport |
-| So sánh số `channelRead` trên NIO và epoll | Test giòn vì cách phân chia sự kiện I/O khác nhau | Kiểm tra message và invariants của protocol |
-| Cho rằng TCP có thể fallback trong suốt sang UDP | Mất thứ tự, độ tin cậy và framing | Xây thiết kế đa giao thức nếu thật sự cần |
-| Fallback nhưng vẫn giữ code handler blocking | EventLoop vẫn bị chặn | Tách blocking work và giới hạn queue |
-| Không kiểm tra release của `ByteBuf` | Leak hoặc use-after-release trên mọi transport | Test ownership, cân bằng retain/release |
+| Choosing `EpollServerSocketChannel` while creating `NioEventLoopGroup` | Channel and event loop incompatible | Pick both group/channel from one transport |
+| Calling `Epoll.isAvailable()` without `Epoll` class on runtime classpath | May throw `NoClassDefFoundError` before checking | Package full Java classes or use optional provider/NIO-only |
+| Falling back to NIO on any `bind()` failure | Masks occupied port/permission/config errors | Classify errors; only fall back on genuine native unavailability |
+| Disabling mandatory options just so server "starts anyway" | Violates functional/security requirements | Fail fast with a clear message |
+| Swapping Channel class on an already serving listener | Cannot migrate existing TCP connections | Create new listener and handle reconnect/draining |
+| Running only `EmbeddedChannel` tests | Unknown whether native module loads/binds | Add real-socket integration tests per transport |
+| Comparing `channelRead` call counts across NIO and epoll | Brittle tests because I/O event chunking differs | Verify messages and protocol invariants |
+| Assuming TCP can fall back transparently to UDP | Loses ordering, reliability, and framing | Build a multi-protocol design if genuinely needed |
+| Falling back yet keeping blocking handler code | EventLoop remains blocked | Offload blocking work and bound queues |
+| Not testing `ByteBuf` releases | Leaks or use-after-release on every transport | Test ownership, balance retain/release |
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-**Tình huống 1.** Một dịch vụ Netty chạy trên Linux. Bản build có lớp Java epoll, nhưng thiếu native library phù hợp nên `Epoll.isAvailable() == false`. Dịch vụ chỉ dùng TCP, codec và socket option chung.
+**Scenario 1.** A Netty service runs on Linux. The build includes epoll Java classes, yet lacks the right native library so `Epoll.isAvailable() == false`. The service only uses TCP, codecs, and common socket options.
 
-**Hướng xử lý:** chọn `NioEventLoopGroup` + `NioServerSocketChannel`, ghi lại nguyên nhân thiếu native library, bind và chạy TCP integration test. Không có lý do đổi giao thức nghiệp vụ.
+**Approach:** choose `NioEventLoopGroup` + `NioServerSocketChannel`, log the missing native library cause, bind, and run TCP integration tests. There is no reason to alter the business protocol.
 
-**Tình huống 2.** Dịch vụ dùng epoll nhưng cổng `9000` đã có tiến trình khác giữ. Có nên retry với NIO?
+**Scenario 2.** A service uses epoll, but port `9000` is held by another process. Should it retry with NIO?
 
-**Không.** Đây là lỗi địa chỉ/cổng bind. NIO trên cùng cổng cũng có thể thất bại; cần xử lý nguyên nhân cổng bận, không che lỗi dưới nhãn fallback.
+**No.** This is an address/port bind failure. NIO on the same port will also fail; resolve the occupied port rather than hiding errors behind a fallback label.
 
-**Tình huống 3.** Test `EmbeddedChannel` cho thấy decoder đúng ở mọi máy. Có thể tuyên bố “kqueue fallback đã PASS trên macOS” chưa?
+**Scenario 3.** `EmbeddedChannel` tests show the decoder works on all machines. Can we declare "kqueue fallback PASSED on macOS"?
 
-**Chưa.** Unit test pipeline độc lập với transport, cần xác nhận kqueue thật sự available, khởi tạo được group/channel và hoàn thành giao tiếp qua socket, sau đó kiểm tra đóng và dọn tài nguyên.
+**Not yet.** Pipeline unit tests are transport-independent; verify kqueue availability, group/channel initialization, real-socket communication, and clean closing/resource cleanup.
 
-**Tình huống 4.** Sau khi fallback sang NIO, handler xử lý `PING\n` đúng nhưng p99 latency tăng khi 20.000 kết nối đồng thời.
+**Scenario 4.** After falling back to NIO, handlers process `PING\n` properly, yet p99 latency spikes at 20,000 concurrent connections.
 
-**Hướng xử lý:** tính đúng đắn giao thức đã đạt nhưng yêu cầu hiệu năng cần đo thêm. Kiểm tra số thread, event-loop delay, TLS, buffer, client chậm, memory và service dependency. Không suy ra nguyên nhân chỉ từ tên transport.
+**Approach:** protocol correctness is met, while performance requirements need further measurement. Inspect thread counts, event-loop delay, TLS, buffers, slow clients, memory, and service dependencies. Never infer root cause from transport name alone.
 
-**Tình huống 5.** Một TCP connection đang chạy trên epoll. Người vận hành muốn “đổi nóng” sang NIO và giữ nguyên kết nối.
+**Scenario 5.** A TCP connection is running on epoll. Operators want to "hot-swap" it to NIO while keeping the connection alive.
 
-**Không thể** chỉ thay lớp channel hay `EventLoopGroup` để chuyển socket hiện hữu. Cần thiết kế vòng đời listener, đóng hoặc drain connection, client reconnect, bảo toàn state và retry/idempotency ở tầng ứng dụng nếu cần.
+**Not possible** simply by swapping channel classes or `EventLoopGroup` on an existing socket. You need listener lifecycle design, draining or closing connections, client reconnects, and application-layer state preservation/retries/idempotency if needed.
 
-**Tình huống 6.** Ứng dụng đang dùng `EpollDatagramChannel`, fallback sang `NioDatagramChannel`. Có cần thay UDP message schema không?
+**Scenario 6.** An app uses `EpollDatagramChannel` and falls back to `NioDatagramChannel`. Must the UDP message schema change?
 
-**Thông thường không**, nếu cả hai transport hỗ trợ các tính năng UDP cần thiết. Vẫn cần test datagram, địa chỉ sender/recipient, kích thước và xử lý lỗi. Điều này **khác** với thay UDP thành TCP.
+**Usually no**, if both transports support the needed UDP features. Still test datagrams, sender/recipient addresses, sizes, and error handling. This **differs** from switching UDP to TCP.
 
-## 15. Checklist trước khi công bố hỗ trợ fallback
+## 15. Checklist Before Declaring Fallback Support Ready
 
-- [ ] Đã định nghĩa fallback **giữa transport của cùng giao thức** hay chuyển cả giao thức truyền tải.
-- [ ] Đã khai báo rõ transport ưu tiên, transport dự phòng, điều kiện lựa chọn và tính năng bắt buộc.
-- [ ] Đã đóng gói đúng Java classes/native libraries; có log lý do unavailable.
-- [ ] `EventLoopGroup` và `Channel` luôn cùng họ transport.
-- [ ] Bind/connect có kiểm tra `ChannelFuture`; resource được dọn khi startup thất bại.
-- [ ] Codec, TLS, ownership `ByteBuf` và backpressure đã được kiểm thử.
-- [ ] Unit test `EmbeddedChannel` PASS cho logic framing/handler.
-- [ ] Integration test với socket thật PASS cho từng transport thực sự available.
-- [ ] Native transport không available được ghi là skipped/đã fallback, không báo sai thành test native PASS.
-- [ ] Có số liệu tải/latency phù hợp SLA và kế hoạch khôi phục các connection khi triển khai lại.
+- [ ] Defined clearly whether fallback is **between transports of the same protocol** or across transport protocols.
+- [ ] Explicitly specified preferred transport, fallback transport, selection criteria, and mandatory features.
+- [ ] Packaged matching Java classes/native libraries; logged unavailability cause.
+- [ ] `EventLoopGroup` and `Channel` always share the same transport family.
+- [ ] Bind/connect checks `ChannelFuture`; resources are cleaned up on startup failure.
+- [ ] Codecs, TLS, `ByteBuf` ownership, and backpressure have been tested.
+- [ ] `EmbeddedChannel` unit tests PASS for framing/handler logic.
+- [ ] Real-socket integration tests PASS for every actually available transport.
+- [ ] Unavailable native transports are recorded as skipped/fallen back, never falsely reported as native PASS.
+- [ ] Load/latency metrics meet SLAs, with a connection-recovery plan for redeployments.
 
-**Điểm cần nhớ:** fallback Netty thành công đòi hỏi **chọn đúng transport, dựng đúng EventLoopGroup + Channel, giữ nguyên hợp đồng ứng dụng và xác minh bằng I/O thật**. NIO là phương án dự phòng hữu ích cho epoll/kqueue khi đáp ứng các yêu cầu cần thiết, nhưng việc đổi transport không tự chuyển TCP connection đang mở, không đổi semantics TCP/UDP và không thay thế kiểm thử TLS, framing, backpressure hay quản lý `ByteBuf`.
+**Key takeaway:** successful Netty transport fallback requires **selecting the right transport, building matching EventLoopGroup + Channel pairs, preserving the application contract, and verifying with real I/O**. NIO is a useful fallback for epoll/kqueue when requirements are satisfied, yet changing transports does not migrate open TCP connections, does not alter TCP/UDP semantics, and does not replace testing TLS, framing, backpressure, or `ByteBuf` management.

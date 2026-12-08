@@ -1,28 +1,28 @@
-# Giới hạn liên kết dữ liệu để tránh gán trường ngoài ý muốn
+# Limiting Data Binding to Prevent Unintended Field Assignment
 
-Trong module **MODEL_VIEW_CONTROLLER**, Controller nhận dữ liệu từ form HTML hoặc API rồi chuyển thành đối tượng để tầng ứng dụng xử lý. Cơ chế này giúp giảm mã chuyển đổi thủ công, nhưng cũng tạo ra một rủi ro: nếu ứng dụng tự động liên kết mọi trường mà client gửi vào entity hoặc đối tượng nghiệp vụ, người dùng có thể gán những thuộc tính mà giao diện không hề cho phép sửa.
+In the **MODEL_VIEW_CONTROLLER** module, the Controller receives data from HTML forms or APIs and converts it into objects for the application layer to process. This mechanism reduces manual conversion code, yet it introduces a risk: if the application automatically binds every field sent by the client onto an entity or domain object, users can assign properties that the UI never allowed them to edit.
 
-Rủi ro này thường được gọi là **Mass Assignment** hoặc **Over-posting**. Ví dụ, form chỉ có tên hiển thị và email, nhưng client tự thêm trường role, enabled hoặc ownerId vào request. Nếu Controller bind trực tiếp request vào entity User, các thuộc tính nhạy cảm có thể bị thay đổi ngoài ý muốn.
+This risk is commonly called **Mass Assignment** or **Over-posting**. For example, a form contains only display name and email, yet the client appends `role`, `enabled`, or `ownerId` to the request. If the Controller binds the request directly onto the `User` entity, sensitive properties can be modified unexpectedly.
 
-Biện pháp chính là giới hạn dữ liệu được phép bind bằng allowlist, dùng request DTO/form object chỉ chứa các trường client được phép gửi và ánh xạ tường minh sang command nghiệp vụ. Phân quyền vẫn phải được kiểm tra ở server cho từng thao tác; việc ẩn trường trên giao diện không tạo ra ranh giới bảo mật.
+The primary defense is restricting bindable data using an allowlist, using a request DTO/form object containing only fields the client is allowed to send, and mapping explicitly to a business command. Authorization must still be verified on the server for each operation; hiding fields in the UI does not create a security boundary.
 
-## 1. Data binding và rủi ro Mass Assignment
+## 1. Data Binding and the Mass Assignment Risk
 
-Data binding là quá trình chuyển dữ liệu từ request thành thuộc tính của một đối tượng. Trong Spring MVC, Controller có thể nhận một form object qua **@ModelAttribute**; framework đọc các tham số request rồi gán vào những thuộc tính có thể truy cập của đối tượng.
+Data binding is the process of converting request data into properties of an object. In Spring MVC, a Controller can receive a form object via **@ModelAttribute**; the framework reads request parameters and assigns them to accessible properties of the object.
 
-Ví dụ form chỉ hiển thị hai trường:
+Example of a form displaying only two fields:
 
 ~~~html
 <form method="post" action="/profile">
-  <label>Tên hiển thị</label>
+  <label>Display name</label>
   <input name="displayName">
   <label>Email</label>
   <input name="email">
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-Người dùng có thể mở Developer Tools, dùng proxy hoặc tự tạo request để gửi thêm trường:
+A user can open Developer Tools, use a proxy, or craft a request to send additional fields:
 
 ~~~http
 POST /profile
@@ -31,9 +31,9 @@ Content-Type: application/x-www-form-urlencoded
 displayName=Lan&email=lan@example.test&role=ADMIN&enabled=true
 ~~~
 
-Trình duyệt không phải nơi thực thi chính sách bảo mật. Các trường ẩn, bị disable hoặc không xuất hiện trong HTML vẫn có thể được thêm vào request bằng công cụ khác.
+The browser is not where security policies are enforced. Hidden, disabled, or absent fields in HTML can still be injected into requests using other tools.
 
-Nếu Controller bind trực tiếp vào entity:
+If the Controller binds directly to the entity:
 
 ~~~java
 @PostMapping("/users/{id}")
@@ -44,13 +44,13 @@ public String update(@PathVariable Long id,
 }
 ~~~
 
-và entity có các thuộc tính role, enabled, ownerId hoặc balance, framework có thể bind những thuộc tính đó nếu chúng có thể được ghi. Khi đó, request có thể thay đổi dữ liệu vượt quá mục đích của form. Ngay cả khi form hiện tại không có trường nhạy cảm, một thuộc tính mới được thêm vào entity trong tương lai có thể vô tình mở rộng bề mặt binding.
+and the entity has `role`, `enabled`, `ownerId`, or `balance` properties, the framework may bind those properties if they are writable. The request can then modify data beyond the form's intent. Even if the form currently lacks sensitive fields, a new property added to the entity in the future could unintentionally expand the binding surface.
 
-## 2. Tách entity khỏi đối tượng nhận dữ liệu
+## 2. Separating Entities from Input-Receiving Objects
 
-Không nên dùng entity JPA làm form object hoặc request object cho mọi endpoint. Entity thường chứa nhiều thuộc tính phục vụ lưu trữ, quan hệ và quy tắc nội bộ; client chỉ nên được phép gửi một tập dữ liệu nhỏ theo chức năng cụ thể.
+Do not use JPA entities as form objects or request objects for all endpoints. Entities typically hold many properties for persistence, relationships, and internal rules; the client should only be permitted to submit a small dataset tailored to a specific feature.
 
-Ví dụ entity người dùng có thể có:
+For example, a user entity might have:
 
 ~~~java
 public class User {
@@ -65,7 +65,7 @@ public class User {
 }
 ~~~
 
-Form cập nhật hồ sơ chỉ cần:
+A profile update form only needs:
 
 ~~~java
 public class ProfileForm {
@@ -77,13 +77,13 @@ public class ProfileForm {
     @Email
     private String email;
 
-    // getter và setter
+    // getters and setters
 }
 ~~~
 
-Đối tượng ProfileForm là **allowlist theo cấu trúc**: nó chỉ có những thuộc tính mà chức năng cập nhật hồ sơ chấp nhận. Request không có chỗ để bind role, passwordHash, enabled hoặc ownerId vào đối tượng này.
+The `ProfileForm` object is a **structural allowlist**: it contains only the properties accepted by the profile update feature. The request has nowhere to bind `role`, `passwordHash`, `enabled`, or `ownerId` on this object.
 
-Khi xử lý, use case nhận danh tính người đang đăng nhập từ security context và chỉ cập nhật các trường được phép:
+During handling, the use case obtains the logged-in user's identity from the security context and updates only permitted fields:
 
 ~~~java
 public record UpdateProfileCommand(
@@ -112,11 +112,11 @@ public String updateProfile(
 }
 ~~~
 
-Ở đây, danh tính tài khoản đến từ Authentication do server xác thực. Client không được quyết định tài khoản đích bằng cách gửi ownerId trong form. Service tìm hồ sơ thuộc về người đang đăng nhập, rồi áp dụng command lên đúng đối tượng.
+Here, the account identity comes from the server-verified `Authentication`. The client cannot choose the target account by submitting `ownerId` in the form. The service locates the profile belonging to the logged-in user and applies the command to that specific object.
 
-## 3. Dùng allowlist với Spring WebDataBinder
+## 3. Using Allowlists with Spring WebDataBinder
 
-Với form binding qua **@ModelAttribute**, Spring MVC cung cấp **WebDataBinder** để giới hạn thuộc tính được phép liên kết. Có thể khai báo allowlist trong **@InitBinder**:
+For form binding via **@ModelAttribute**, Spring MVC provides **WebDataBinder** to restrict bindable properties. An allowlist can be declared in **@InitBinder**:
 
 ~~~java
 @Controller
@@ -127,30 +127,30 @@ public class ProfileController {
         binder.setAllowedFields("displayName", "email");
     }
 
-    // Các handler của trang hồ sơ
+    // Profile page handlers
 }
 ~~~
 
-Tên trong **@InitBinder("profileForm")** phải khớp với tên model attribute mà handler sử dụng:
+The name in **@InitBinder("profileForm")** must match the model attribute name used by the handler:
 
 ~~~java
 @PostMapping("/profile")
 public String update(
         @Valid @ModelAttribute("profileForm") ProfileForm form,
         BindingResult result) {
-    // Xử lý form
+    // Handle form
 }
 ~~~
 
-Khi allowlist được thiết lập, Spring chỉ bind các thuộc tính được chỉ định. Những trường khác bị loại khỏi quá trình binding và có thể được đọc qua **BindingResult.getSuppressedFields()**.
+When an allowlist is set, Spring binds only the specified properties. Other fields are excluded from binding and can be inspected via **BindingResult.getSuppressedFields()**.
 
-Có thể xử lý các trường bị chặn một cách rõ ràng:
+Suppressed fields can be handled explicitly:
 
 ~~~java
 if (result.getSuppressedFields().length > 0) {
     result.reject(
             "binding.disallowedFields",
-            "Biểu mẫu chứa trường không được phép."
+            "The form contains disallowed fields."
     );
 }
 
@@ -159,36 +159,36 @@ if (result.hasErrors()) {
 }
 ~~~
 
-Tùy chính sách ứng dụng, trường bị chặn có thể khiến toàn bộ request bị từ chối hoặc được bỏ qua và ghi nhận sự kiện bảo mật. Với thao tác nhạy cảm, từ chối request có trường ngoài hợp đồng giúp phát hiện client cũ, lỗi tích hợp hoặc hành vi cố tình over-posting. Không ghi giá trị nhạy cảm của request vào log.
+Depending on application policy, suppressed fields can cause the entire request to be rejected or be ignored while logging a security event. For sensitive operations, rejecting requests with out-of-contract fields helps detect outdated clients, integration bugs, or deliberate over-posting attempts. Do not log sensitive request values.
 
-Allowlist nên hẹp và gắn với từng form object. Tránh cấu hình chung cho toàn Controller nếu các endpoint có quyền sửa khác nhau.
+Allowlists should be narrow and scoped to each form object. Avoid a Controller-wide configuration if endpoints have different edit permissions.
 
-## 4. Vì sao allowlist tốt hơn denylist?
+## 4. Why Are Allowlists Better Than Denylists?
 
-Có hai cách giới hạn binding:
+There are two ways to restrict binding:
 
-- **Allowlist:** chỉ định rõ những trường được phép nhận.
-- **Denylist:** chỉ định các trường bị cấm.
+- **Allowlist:** explicitly specifies permitted fields.
+- **Denylist:** explicitly specifies forbidden fields.
 
-Ví dụ denylist:
+Denylist example:
 
 ~~~java
 binder.setDisallowedFields("role", "enabled", "ownerId");
 ~~~
 
-Cách này có thể hữu ích như một lớp bổ sung, nhưng dễ bỏ sót thuộc tính mới. Nếu entity được thêm trường **isAdmin**, **creditLimit** hoặc **approvedAt**, denylist cũ không tự biết rằng các trường đó cũng nhạy cảm.
+This can serve as an extra layer, but it easily misses new properties. If **isAdmin**, **creditLimit**, or **approvedAt** is added to the entity, the old denylist will not automatically know those fields are sensitive too.
 
-Allowlist thể hiện trực tiếp hợp đồng của form:
+An allowlist directly expresses the form's contract:
 
 ~~~java
 binder.setAllowedFields("displayName", "email");
 ~~~
 
-Khi entity có thêm thuộc tính mới, form vẫn chỉ bind hai trường đã khai báo. Đây là nguyên tắc an toàn hơn cho những endpoint nhận dữ liệu từ bên ngoài.
+When new properties are added to the entity, the form still binds only the two declared fields. This is a safer principle for endpoints receiving external data.
 
-## 5. Kiểm soát thuộc tính lồng nhau và collection
+## 5. Controlling Nested Properties and Collections
 
-Binding không chỉ áp dụng cho thuộc tính ở cấp cao nhất. Một form object có thể chứa đối tượng lồng nhau hoặc danh sách:
+Binding does not apply only to top-level properties. A form object may contain nested objects or lists:
 
 ~~~java
 public class OrderForm {
@@ -198,17 +198,17 @@ public class OrderForm {
 }
 ~~~
 
-Nếu cho phép binding quá rộng, client có thể thử gửi các đường dẫn như thông tin chủ sở hữu của địa chỉ, giá đã duyệt, trạng thái đơn hoặc chỉ số collection rất lớn. Các thuộc tính lồng nhau cũng cần được xem xét như một phần của hợp đồng đầu vào.
+If binding is overly permissive, clients can try sending paths like the address owner's info, approved prices, order status, or huge collection indices. Nested properties must also be treated as part of the input contract.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ cho phép các đường dẫn lồng nhau mà form thực sự cần, chẳng hạn shippingAddress.city và shippingAddress.postalCode.
-- Không bind trực tiếp quan hệ entity hoặc object graph lớn.
-- Không dùng wildcard rộng cho toàn bộ thuộc tính lồng nhau nếu chưa đánh giá từng đường dẫn.
-- Giới hạn số phần tử collection và kích thước request.
-- Kiểm tra từng phần tử trong use case; không tin giá, owner hoặc trạng thái do client gửi.
+- Allow only nested paths that the form genuinely needs, such as `shippingAddress.city` and `shippingAddress.postalCode`.
+- Never bind entity relationships or large object graphs directly.
+- Never use broad wildcards for all nested properties without evaluating every path.
+- Limit collection element counts and request sizes.
+- Validate every item in the use case; never trust client-supplied prices, owners, or statuses.
 
-Có thể đặt giới hạn collection growth cho WebDataBinder:
+You can set a collection growth limit on `WebDataBinder`:
 
 ~~~java
 @InitBinder("orderForm")
@@ -224,11 +224,11 @@ void configureOrderBinder(WebDataBinder binder) {
 }
 ~~~
 
-Ví dụ trên minh họa cách giới hạn đường dẫn và số phần tử có thể tự mở rộng; cú pháp pattern và hành vi cần được xác nhận với phiên bản Spring đang dùng. Không cho phép client gửi đơn giá hoặc tổng tiền nếu server phải tự tính các giá trị đó.
+The example illustrates limiting paths and auto-growing element counts; pattern syntax and behavior should be confirmed against the Spring version in use. Never allow clients to send unit prices or totals if the server must compute them.
 
-## 6. Constructor binding và DTO bất biến
+## 6. Constructor Binding and Immutable DTOs
 
-Một lựa chọn khác là dùng DTO chỉ có các trường cần thiết và khởi tạo qua constructor. Java record phù hợp với các request DTO đơn giản:
+Another option is using DTOs containing only required fields and initializing via constructors. Java records suit simple request DTOs:
 
 ~~~java
 public record UpdateContactRequest(
@@ -237,7 +237,7 @@ public record UpdateContactRequest(
 ) {}
 ~~~
 
-Với API JSON:
+For JSON APIs:
 
 ~~~java
 @PutMapping("/api/me/contact")
@@ -256,21 +256,21 @@ public ResponseEntity<Void> updateContact(
 }
 ~~~
 
-Record chỉ khai báo displayName và email, nên các trường role hoặc ownerId không phải thành phần của hợp đồng request và không được gán vào entity qua DTO này. Cấu hình Jackson có thể quyết định thuộc tính JSON không biết sẽ bị từ chối hay bỏ qua; cần chọn hành vi nhất quán và kiểm thử. Dù cấu hình bỏ qua trường lạ, DTO vẫn phải chỉ chứa các thuộc tính được phép.
+The record declares only `displayName` and `email`, so fields like `role` or `ownerId` are not part of the request contract and are not assigned to the entity via this DTO. Jackson settings decide whether unknown JSON properties are rejected or ignored; choose a consistent behavior and test it. Even if configured to ignore unknown fields, the DTO itself must contain only permitted properties.
 
-**Lưu ý quan trọng:** WebDataBinder và **@InitBinder** áp dụng cho quá trình binding của Spring MVC, chẳng hạn **@ModelAttribute**. JSON nhận bằng **@RequestBody** thường được giải mã qua HttpMessageConverter/Jackson; allowlist của WebDataBinder không tự giới hạn thuộc tính JSON. Với JSON, cần dùng request DTO riêng và cấu hình/kiểm thử deserialization phù hợp.
+**Important note:** `WebDataBinder` and **@InitBinder** apply to Spring MVC binding such as **@ModelAttribute**. JSON received via **@RequestBody** is typically deserialized via `HttpMessageConverter`/Jackson; `WebDataBinder` allowlists do not automatically restrict JSON properties. For JSON, use dedicated request DTOs and appropriate deserialization settings/tests.
 
-## 7. Ánh xạ tường minh thay vì sao chép toàn bộ thuộc tính
+## 7. Explicit Mapping Instead of Copying All Properties
 
-Sau khi binding, ứng dụng cần chuyển dữ liệu đầu vào thành thay đổi nghiệp vụ có chủ đích. Tránh sao chép hàng loạt thuộc tính từ request object sang entity nếu không kiểm soát chính xác trường nào được phép cập nhật.
+After binding, the application must translate input data into intentional business changes. Avoid bulk-copying properties from the request object onto the entity without controlling exactly which fields may be updated.
 
-Ví dụ không nên dùng cách sao chép tổng quát:
+For example, avoid generic copying:
 
 ~~~java
 BeanUtils.copyProperties(request, user);
 ~~~
 
-Nếu request object hoặc entity thay đổi theo thời gian, việc sao chép có thể đưa thêm thuộc tính ngoài dự kiến vào luồng cập nhật. Hãy gán tường minh:
+If the request object or entity evolves over time, copying can introduce unexpected properties into the update flow. Assign explicitly:
 
 ~~~java
 public void updateProfile(User user, UpdateProfileCommand command) {
@@ -279,35 +279,35 @@ public void updateProfile(User user, UpdateProfileCommand command) {
 }
 ~~~
 
-Các thay đổi nhạy cảm như đổi vai trò, kích hoạt tài khoản, đổi chủ sở hữu hoặc điều chỉnh hạn mức nên đi qua use case riêng, có quyền tương ứng và quy tắc nghiệp vụ riêng. Việc cập nhật hồ sơ không nên vô tình trở thành API thay đổi quyền.
+Sensitive changes such as switching roles, activating accounts, changing owners, or adjusting limits should go through dedicated use cases with their own permissions and business rules. Updating a profile should never accidentally become a privilege-escalation API.
 
-## 8. Phân biệt binding, validation và authorization
+## 8. Distinguishing Binding, Validation, and Authorization
 
-Ba bước này có mục tiêu khác nhau:
+These three steps have distinct goals:
 
-| Cơ chế | Câu hỏi cần trả lời | Ví dụ |
+| Mechanism | Question to Answer | Example |
 | --- | --- | --- |
-| **Binding** | Trường nào được phép nhận từ request? | Chỉ bind displayName và email |
-| **Validation** | Giá trị nhận được có đúng định dạng và ràng buộc không? | Email đúng định dạng, tên không rỗng |
-| **Authorization** | Người dùng có quyền thực hiện hành động trên tài nguyên này không? | Người dùng chỉ sửa hồ sơ của chính mình |
+| **Binding** | Which fields are allowed to be accepted from the request? | Bind only `displayName` and `email` |
+| **Validation** | Do received values match required formats and constraints? | Valid email format, non-empty name |
+| **Authorization** | Does the user have permission to perform the action on this resource? | User edits only their own profile |
 
-Validation không ngăn mass assignment nếu entity vẫn nhận trường role hợp lệ về kiểu dữ liệu. Authorization cũng không tự ngăn một thuộc tính nhạy cảm bị bind vào object trước khi use case chạy. Cần giới hạn binding, xác thực dữ liệu và kiểm tra quyền ở các ranh giới tương ứng.
+Validation does not prevent mass assignment if the entity still accepts a type-valid `role` field. Authorization does not automatically prevent a sensitive property from being bound onto an object before the use case runs. Restrict binding, validate data, and enforce permissions at their respective boundaries.
 
-Ví dụ, một request có email hợp lệ và role là ADMIN vẫn phải bị loại bỏ hoặc từ chối nếu chức năng chỉ cho phép sửa thông tin liên hệ. Việc người gửi đã đăng nhập không có nghĩa họ được phép gán mọi thuộc tính.
+For example, a request with a valid email and `role` set to `ADMIN` must still be stripped or rejected if the feature only edits contact details. Being logged in does not mean a sender may assign arbitrary properties.
 
-## 9. Không tin trường ẩn, trường chỉ đọc hoặc ID do client gửi
+## 9. Do Not Trust Hidden Fields, Read-Only Fields, or Client-Supplied IDs
 
-Các thuộc tính sau vẫn do client kiểm soát khi xuất hiện trong request:
+The following properties remain client-controlled whenever they appear in a request:
 
-- Hidden input chứa userId, ownerId hoặc tenantId.
-- Input có thuộc tính readonly hoặc disabled.
-- Giá trị được đưa vào query string hoặc URL path.
-- Trường version, status hoặc role trong JSON.
-- ID của đối tượng lồng nhau hoặc phần tử collection.
+- Hidden inputs holding `userId`, `ownerId`, or `tenantId`.
+- Inputs marked `readonly` or `disabled`.
+- Values placed in query strings or URL paths.
+- `version`, `status`, or `role` fields in JSON.
+- IDs of nested objects or collection items.
 
-Thuộc tính disabled thường không được trình duyệt gửi theo form chuẩn, nhưng client có thể tự tạo request chứa nó. Hidden và readonly chỉ ảnh hưởng giao diện, không phải cơ chế bảo mật.
+`disabled` fields are normally omitted by browsers in standard form submissions, yet clients can craft requests containing them. `hidden` and `readonly` affect only the UI, not security.
 
-Nếu endpoint cần một resource ID trong URL, server có thể dùng ID đó để xác định tài nguyên, nhưng vẫn phải truy vấn trong phạm vi người gọi được phép:
+If an endpoint requires a resource ID in the URL, the server may use that ID to locate the resource, but must still query within the caller's permitted scope:
 
 ~~~java
 Order order = orderRepository
@@ -315,38 +315,38 @@ Order order = orderRepository
         .orElseThrow(OrderNotFoundException::new);
 ~~~
 
-Không dùng ownerId do client gửi làm bằng chứng quyền sở hữu. Với ứng dụng multi-tenant, tenant hiện tại cũng cần được xác định và xác minh từ security context hoặc cơ chế chọn tenant đã được kiểm tra.
+Never treat a client-supplied `ownerId` as proof of ownership. In multi-tenant apps, the active tenant must also be determined and verified from the security context or an audited tenant selection mechanism.
 
-## 10. Thiết kế PATCH và cập nhật một phần
+## 10. Designing PATCH and Partial Updates
 
-Endpoint PATCH thường chỉ cập nhật một số trường. Cần phân biệt rõ ba trạng thái:
+PATCH endpoints typically update only a subset of fields. Clearly distinguish three states:
 
-1. Trường không xuất hiện trong request: người dùng không yêu cầu thay đổi trường đó.
-2. Trường xuất hiện với giá trị hợp lệ: cập nhật trường theo giá trị mới.
-3. Trường xuất hiện với null hoặc chuỗi rỗng: có thể là yêu cầu xóa giá trị, hoặc dữ liệu không hợp lệ, tùy hợp đồng.
+1. Field omitted from request: the user did not request changing that field.
+2. Field present with a valid value: update the field to the new value.
+3. Field present with `null` or empty string: may request clearing the value or indicate invalid data, depending on the contract.
 
-Nếu dùng DTO mà mọi trường đều nullable rồi sao chép các giá trị khác null, ứng dụng có thể không phân biệt được trường bị bỏ qua với trường người dùng muốn xóa. Hãy định nghĩa rõ semantics của PATCH, dùng kiểu biểu diễn có trạng thái hiện diện (presence-aware) khi cần, và chỉ cho phép các trường nằm trong allowlist.
+If you use a DTO where every field is nullable and copy non-null values, the application cannot tell an omitted field apart from a field the user wants to clear. Clearly define PATCH semantics, use presence-aware representations when needed, and allow only fields in the allowlist.
 
-Ví dụ, chức năng cập nhật địa chỉ có thể cho phép street, city và postalCode. Không nên nhận thêm status, ownerId hoặc verifiedAt chỉ vì entity địa chỉ có những thuộc tính đó.
+For example, an address update feature might allow `street`, `city`, and `postalCode`. Do not accept `status`, `ownerId`, or `verifiedAt` merely because the address entity has those fields.
 
-## 11. Các lớp bảo vệ bổ sung
+## 11. Additional Protection Layers
 
-Giới hạn binding là một phần của thiết kế đầu vào. Có thể kết hợp với:
+Binding restrictions are one part of input design. Combine them with:
 
-- **Authentication:** xác định danh tính người gửi từ session hoặc token đã được xác thực.
-- **Authorization:** kiểm tra quyền trên từng use case và tài nguyên.
-- **CSRF protection:** bảo vệ form dựa trên cookie session khỏi một số request giả mạo từ website khác.
-- **Validation:** giới hạn kiểu, độ dài, miền giá trị và quan hệ giữa các trường.
-- **Rate limiting:** hạn chế tần suất thao tác nhạy cảm hoặc tốn tài nguyên.
-- **Audit log:** ghi nhận thay đổi quyền, trạng thái và dữ liệu quan trọng với danh tính thực hiện.
+- **Authentication:** establish sender identity from a verified session or token.
+- **Authorization:** check permissions on each use case and resource.
+- **CSRF protection:** protect cookie/session-based forms from forged cross-site requests.
+- **Validation:** constrain types, lengths, value ranges, and cross-field rules.
+- **Rate limiting:** cap frequency of sensitive or resource-heavy operations.
+- **Audit logging:** record changes to permissions, state, and critical data along with the actor's identity.
 
-CSRF token không ngăn mass assignment. Một request có token CSRF hợp lệ vẫn có thể chứa trường role ngoài ý muốn nếu server bind quá rộng. Tương tự, HTTPS bảo vệ dữ liệu trên đường truyền nhưng không quyết định trường nào được phép cập nhật.
+A CSRF token does not prevent mass assignment. A request carrying a valid CSRF token can still contain an unwanted `role` field if the server binds too broadly. Likewise, HTTPS protects data in transit without dictating which fields may be updated.
 
-## 12. Kiểm thử chống Mass Assignment
+## 12. Testing Against Mass Assignment
 
-Kiểm thử nên mô phỏng client gửi thêm các trường không có trong form hoặc request DTO. Cần xác nhận các trường được phép vẫn hoạt động, trường nhạy cảm bị chặn và trạng thái trong database không thay đổi ngoài ý muốn.
+Tests should simulate clients sending extra fields absent from the form or request DTO. Confirm permitted fields continue working, sensitive fields are blocked, and database state does not change unexpectedly.
 
-Ví dụ với Spring MockMvc, giả sử Controller dùng allowlist cho profileForm và từ chối khi có suppressed field:
+Example with Spring MockMvc, assuming the Controller uses an allowlist for `profileForm` and rejects requests with suppressed fields:
 
 ~~~java
 @WebMvcTest(ProfileController.class)
@@ -374,52 +374,52 @@ class ProfileControllerTest {
 }
 ~~~
 
-Đây là ví dụ kiểm thử theo chính sách từ chối trường ngoài hợp đồng. Cấu hình security, tên view và cách tạo form object cần khớp ứng dụng thực tế. Nếu chính sách là bỏ qua trường bị chặn, test cần xác nhận service chỉ nhận các giá trị hợp lệ và role/enabled không thay đổi.
+This example tests a policy that rejects out-of-contract fields. Security configuration, view names, and form creation must match the actual application. If the policy is to ignore suppressed fields, the test should confirm the service receives only valid values and `role`/`enabled` remain unchanged.
 
-Các trường hợp nên có:
+Cases to include:
 
-- Gửi role, enabled, ownerId, passwordHash hoặc thuộc tính nội bộ cùng form hợp lệ.
-- Gửi đường dẫn thuộc tính lồng nhau không được cho phép.
-- Gửi index collection rất lớn hoặc số phần tử vượt giới hạn.
-- Gửi ID của người dùng khác và xác nhận truy vấn vẫn bị giới hạn theo chủ sở hữu.
-- Gửi JSON có thêm trường nhạy cảm vào endpoint dùng @RequestBody.
-- Kiểm tra cập nhật một phần khi trường bị bỏ qua, null hoặc rỗng.
-- Xác nhận các chức năng quản trị hợp lệ vẫn hoạt động qua use case có quyền riêng.
-- Kiểm tra entity sau thao tác để bảo đảm role, owner, enabled và các trường nội bộ không bị thay đổi.
+- Sending `role`, `enabled`, `ownerId`, `passwordHash`, or internal properties alongside a valid form.
+- Sending disallowed nested property paths.
+- Sending huge collection indices or item counts exceeding limits.
+- Sending another user's ID and verifying queries remain scoped to the owner.
+- Sending JSON with extra sensitive fields to `@RequestBody` endpoints.
+- Testing partial updates when fields are omitted, `null`, or empty.
+- Verifying valid administrative features still work via separately authorized use cases.
+- Inspecting the entity afterward to verify `role`, `owner`, `enabled`, and internal fields remained untouched.
 
-Kiểm thử tích hợp với database thường hữu ích hơn việc chỉ kiểm tra response HTML, vì mục tiêu cuối cùng là bảo đảm trạng thái lưu trữ không bị thay đổi trái phép.
+Integration tests against a database are often more valuable than inspecting HTML responses alone, since the ultimate goal is ensuring persisted state is not altered without authorization.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bind request trực tiếp vào JPA entity | Client có thể gán thuộc tính nội bộ | Dùng form object/request DTO riêng |
-| Chỉ ẩn trường trên giao diện | Client vẫn có thể tự gửi trường | Kiểm soát binding ở server |
-| Chỉ dùng denylist | Thuộc tính mới có thể bị bỏ sót | Dùng allowlist theo từng chức năng |
-| Cho phép binding object graph rộng | Có thể sửa quan hệ hoặc thuộc tính lồng nhau | Chỉ cho phép đường dẫn cần thiết |
-| Dùng @InitBinder cho JSON @RequestBody | Hiểu nhầm rằng JSON đã được giới hạn | Dùng DTO JSON và kiểm soát Jackson |
-| Sao chép toàn bộ request vào entity | Trường mới có thể được cập nhật ngoài ý muốn | Ánh xạ tường minh |
-| Tin userId/ownerId từ form | Có nguy cơ truy cập chéo tài khoản | Lấy danh tính từ principal và giới hạn truy vấn |
-| Xem validation là authorization | Giá trị đúng kiểu vẫn có thể vượt quyền | Kiểm tra quyền riêng ở use case |
-| Dùng một DTO cho cả request và response | Hợp đồng đầu vào có thể chứa trường chỉ dành cho server | Tách request DTO và response DTO |
+| Binding requests directly to JPA entities | Clients can assign internal properties | Use dedicated form objects / request DTOs |
+| Only hiding fields in the UI | Clients can still submit fields directly | Control binding on the server |
+| Using only denylists | New properties may be missed | Use per-feature allowlists |
+| Allowing broad object-graph binding | Relationships or nested properties can be modified | Allow only necessary paths |
+| Using `@InitBinder` for JSON `@RequestBody` | False assumption that JSON is restricted | Use JSON DTOs and configure Jackson |
+| Copying the whole request onto the entity | New fields can be updated unintentionally | Map fields explicitly |
+| Trusting `userId`/`ownerId` from forms | Risk of cross-account access | Obtain identity from principal and scope queries |
+| Treating validation as authorization | Type-valid values can still exceed privileges | Enforce permissions separately in use cases |
+| Sharing one DTO for both request and response | Input contract may expose server-only fields | Separate request DTOs and response DTOs |
 
-## 14. Quy trình thiết kế binding an toàn
+## 14. Safe Binding Design Process
 
-Khi tạo một endpoint MVC nhận dữ liệu, hãy thực hiện theo trình tự:
+When building an MVC endpoint that receives data, follow this sequence:
 
-1. Xác định chức năng cho phép người dùng thay đổi những trường nào.
-2. Tạo form object hoặc request DTO riêng, chỉ chứa các trường đó.
-3. Với @ModelAttribute, cấu hình WebDataBinder bằng allowlist phù hợp với từng form.
-4. Kiểm soát thuộc tính lồng nhau, collection và giới hạn kích thước request.
-5. Với @RequestBody JSON, dùng DTO riêng và kiểm thử hành vi deserialization; không dựa vào @InitBinder.
-6. Lấy user ID và tenant ID từ danh tính/ngữ cảnh đã được xác thực ở server.
-7. Validate dữ liệu và kiểm tra quyền trên tài nguyên trong use case.
-8. Ánh xạ tường minh DTO thành command và chỉ cập nhật các thuộc tính được phép.
-9. Xử lý suppressed fields theo chính sách rõ ràng và không log dữ liệu nhạy cảm.
-10. Kiểm thử over-posting, nested properties, IDOR và trạng thái database sau cập nhật.
+1. Identify which fields the feature allows users to modify.
+2. Create a dedicated form object or request DTO containing only those fields.
+3. For `@ModelAttribute`, configure `WebDataBinder` with a per-form allowlist.
+4. Control nested properties, collections, and request size limits.
+5. For JSON `@RequestBody`, use a dedicated DTO and test deserialization behavior; do not rely on `@InitBinder`.
+6. Obtain user ID and tenant ID from server-authenticated identity/context.
+7. Validate data and enforce resource permissions inside the use case.
+8. Explicitly map the DTO into a command and update only allowed properties.
+9. Handle suppressed fields per explicit policy without logging sensitive data.
+10. Test over-posting, nested properties, IDOR, and post-update database state.
 
-Ví dụ chức năng cập nhật hồ sơ chỉ nhận displayName và email. Controller bind hai trường này, lấy tài khoản hiện tại từ security context, rồi gọi use case cập nhật đúng hồ sơ. Nếu sau này entity User có thêm trường isAdmin hoặc accountLocked, hợp đồng của form vẫn không thay đổi và hai trường đó không tự nhiên trở thành dữ liệu có thể bind.
+For example, a profile update feature accepts only `displayName` and `email`. The Controller binds those two fields, reads the current account from the security context, and calls the use case to update that exact profile. If `User` later gains `isAdmin` or `accountLocked`, the form contract stays unchanged and those two fields do not silently become bindable.
 
-## Kết luận
+## Conclusion
 
-Giới hạn liên kết dữ liệu giúp bảo đảm client chỉ có thể yêu cầu thay đổi những thuộc tính mà chức năng công khai. Trong Spring MVC, hãy tách entity khỏi form object, dùng allowlist với WebDataBinder cho @ModelAttribute, dùng request DTO riêng cho JSON @RequestBody và ánh xạ tường minh sang command. Kết hợp với xác thực, phân quyền, validation và kiểm thử nhiều trường hợp over-posting, ứng dụng giảm nguy cơ người dùng tự gán role, owner, trạng thái hoặc dữ liệu nội bộ ngoài ý muốn.
+Limiting data binding ensures clients can only propose changes to properties exposed by the feature. In Spring MVC, separate entities from form objects, apply `WebDataBinder` allowlists for `@ModelAttribute`, use dedicated request DTOs for JSON `@RequestBody`, and map explicitly into commands. Combined with authentication, authorization, validation, and thorough over-posting tests, the application reduces the risk of users assigning roles, owners, states, or internal data unintentionally.

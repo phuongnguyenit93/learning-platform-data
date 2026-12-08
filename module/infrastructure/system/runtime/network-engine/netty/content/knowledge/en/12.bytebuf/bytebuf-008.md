@@ -1,82 +1,82 @@
-# Byte order, số nguyên độ dài thay đổi và mã hóa ký tự
+# Byte Order, Variable-Length Integers, and Character Encoding
 
-Trong một giao thức mạng, mỗi byte chỉ có ý nghĩa khi **hai đầu thống nhất cách giải mã**. Ví dụ, `01 00 00 00` là số 16.777.216 khi đọc theo big-endian nhưng là số 1 khi đọc little-endian. Số 300 được biểu diễn bằng bốn byte trong định dạng fixed32, nhưng chỉ cần hai byte với unsigned VarInt. Chuỗi `"đ"` có một ký tự Java nhưng dài hai byte trong UTF-8. Chỉ một sai khác nhỏ về **byte order**, **VarInt** hoặc **charset** cũng đủ làm parser của client và server mất đồng bộ.
+In a network protocol, bytes only carry meaning when **both ends agree on how to decode them**. For example, `01 00 00 00` represents 16,777,216 when read as big-endian but 1 when read as little-endian. The number 300 takes four bytes in fixed32 format, yet only two bytes as an unsigned VarInt. The string `"đ"` is one Java `char` yet two bytes in UTF-8. Even a minor mismatch in **byte order**, **VarInt**, or **charset** is enough to desynchronize client and server parsers.
 
-Bài thuộc chương **ByteBuf** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Kiến thức này hỗ trợ mục tiêu xây dựng client/server bất đồng bộ với Netty, đọc đúng các trường trong `ByteBuf`, tổ chức `ChannelPipeline` và codec cho TCP/UDP, quản lý reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và không chặn `EventLoop`.
+This lesson belongs to the **ByteBuf** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`. This knowledge supports building asynchronous Netty clients and servers, reading fields cleanly from `ByteBuf`, structuring `ChannelPipeline` and codecs for TCP/UDP, managing reference counting, backpressure, TLS, `EmbeddedChannel` testing, and never blocking the `EventLoop`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **big-endian** và **little-endian** khi đọc/ghi các trường số có kích thước cố định bằng `ByteBuf`.
-2. Hiểu và tự mã hóa, giải mã **unsigned base-128 VarInt32**, kể cả trường hợp prefix bị chia qua nhiều lần đọc TCP.
-3. Giải thích **ZigZag** dành cho số có dấu và phân biệt nó với unsigned VarInt hay two's complement.
-4. Phân biệt số **byte UTF-8**, số UTF-16 code units (`String.length()`) và số Unicode code points.
-5. Định nghĩa giao thức `[VarInt payloadLength][UTF-8 payload]` với giới hạn rõ ràng, tránh overflow, overlong continuation và lỗi charset.
-6. Viết một `ByteToMessageDecoder` và `MessageToByteEncoder` phù hợp với giao thức; lắp vào TCP `ChannelPipeline`.
-7. Viết test `EmbeddedChannel` để kiểm tra hex, byte order, VarInt, Unicode, frame bị chia và nhiều frame được gộp.
-8. Kiểm soát vòng đời `ByteBuf`, các giới hạn tài nguyên, timeout và backpressure.
+1. Distinguish **big-endian** and **little-endian** when reading/writing fixed-width numeric fields with `ByteBuf`.
+2. Understand, encode, and decode **unsigned base-128 VarInt32**, including when the prefix is split across multiple TCP reads.
+3. Explain **ZigZag** encoding for signed integers and distinguish it from unsigned VarInt and two's complement.
+4. Distinguish **UTF-8 byte count**, UTF-16 code units (`String.length()`), and Unicode code points.
+5. Define a `[VarInt payloadLength][UTF-8 payload]` protocol with strict limits to prevent overflow, overlong continuations, and charset errors.
+6. Implement a matching `ByteToMessageDecoder` and `MessageToByteEncoder` and install them into a TCP `ChannelPipeline`.
+7. Write `EmbeddedChannel` tests verifying raw hex, byte order, VarInt, Unicode, split frames, and coalesced frames.
+8. Control `ByteBuf` lifecycles, resource bounds, timeouts, and backpressure.
 
-**Tiền đề:** Java căn bản, toán tử bit (`&`, `|`, `<<`, `>>>`), Java NIO, `readerIndex`/`writerIndex` của `ByteBuf`, TCP là dòng byte và `ChannelPipeline`. Các ví dụ dùng Netty 4.x và JUnit 5.
+**Prerequisites:** Core Java, bitwise operators (`&`, `|`, `<<`, `>>>`), Java NIO, `ByteBuf` `readerIndex`/`writerIndex`, TCP as a byte stream, and `ChannelPipeline`. Examples use Netty 4.x and JUnit 5.
 
-## 2. Quy định wire format trước khi lập trình
+## 2. Specify the Wire Format Before Coding
 
-Một parser đúng chỉ có thể được viết sau khi định dạng trên wire được đặc tả chính xác:
+A correct parser can only be written after the on-wire format is precisely specified:
 
-| Quyết định | Lựa chọn minh họa trong bài |
+| Decision | Choice illustrated in this lesson |
 | --- | --- |
-| Trường số cố định | Big-endian theo network byte order |
-| Số có độ dài biến đổi | Unsigned base-128 VarInt, little-endian theo nhóm 7-bit |
-| Miền giá trị VarInt32 | 0 đến `2^32 - 1`, tối đa 5 byte |
-| Giá trị âm | ZigZag + VarInt nếu *giao thức* chỉ định |
+| Fixed-width numeric fields | Big-endian per network byte order |
+| Variable-length integers | Unsigned base-128 VarInt, little-endian in 7-bit groups |
+| VarInt32 value range | 0 to `2^32 - 1`, at most 5 bytes |
+| Negative numbers | ZigZag + VarInt if specified by the *protocol* |
 | Text encoding | UTF-8 |
-| Độ dài text | Số **byte UTF-8**, không phải số ký tự |
-| Framing ứng dụng | `[VarInt length][N byte UTF-8 payload]` |
-| Kích thước payload tối đa | 65.536 byte |
-| Charset lỗi | Báo lỗi, không tự động thay byte hỏng |
-| Dữ liệu chưa đủ | Giữ nguyên trạng thái đọc, chờ lượt I/O tiếp theo |
-| Dữ liệu sai định dạng | Từ chối frame và xử lý Channel theo chính sách |
+| Text length | **UTF-8 byte count**, not character count |
+| Application framing | `[VarInt length][N-byte UTF-8 payload]` |
+| Maximum payload size | 65,536 bytes |
+| Charset errors | Report error; do not silently substitute corrupt bytes |
+| Insufficient data | Preserve read state, wait for next I/O turn |
+| Malformed data | Reject frame and handle Channel per policy |
 
-Không có quan hệ một-một giữa số lần gọi `write()` của client, số lần `channelRead()` ở server và số frame đã đủ. TCP có thể **chia một frame thành nhiều lần đọc** hoặc **gộp nhiều frame trong một lần đọc**.
+There is no one-to-one correspondence among client `write()` calls, server `channelRead()` calls, and complete frames. TCP can **split one frame across multiple reads** or **coalesce multiple frames into a single read**.
 
 ~~~mermaid
 flowchart LR
-    Text["String ứng dụng"] --> UTF8["Encode UTF-8"]
-    UTF8 --> Size["Đếm byte UTF-8"]
-    Size --> Varint["Encode length thành VarInt"]
+    Text["Application String"] --> UTF8["Encode UTF-8"]
+    UTF8 --> Size["Count UTF-8 bytes"]
+    Size --> Varint["Encode length as VarInt"]
     Varint --> Frame["VarInt prefix + payload"]
-    Numeric["Trường số fixed-width"] --> Order["Áp byte order"]
+    Numeric["Fixed-width numeric fields"] --> Order["Apply byte order"]
     Order --> Frame
     Frame --> TCP["ByteBuf → TCP socket"]
 ~~~
 
-## 3. Byte order: big-endian và little-endian
+## 3. Byte Order: Big-Endian vs. Little-Endian
 
-Một giá trị số nhiều byte phải có thứ tự truyền bytes. Ví dụ `0x01020304`:
+A multi-byte numeric value must specify its transmission byte order. Take `0x01020304`:
 
 ~~~text
-Giá trị 32 bit: 0x01020304
+32-bit value: 0x01020304
 
 Big-endian:    01 02 03 04
                ^        ^
-             byte cao  byte thấp
+             MSB       LSB
 
 Little-endian: 04 03 02 01
                ^        ^
-             byte thấp byte cao
+             LSB       MSB
 ~~~
 
-Big-endian đặt byte có trọng số lớn ở phía trước; little-endian đặt byte có trọng số nhỏ phía trước. Đối với các giao thức IP truyền thống, **network byte order** là big-endian; nhưng một giao thức ứng dụng tự định nghĩa vẫn có thể chọn little-endian, miễn hai đầu đồng ý.
+Big-endian transmits the most significant byte first; little-endian transmits the least significant byte first. In classic IP protocols, **network byte order** is big-endian; however, a custom application protocol may choose little-endian as long as both sides agree.
 
 | Bytes | Big-endian UInt32 | Little-endian UInt32 |
 | --- | ---: | ---: |
-| `00 00 00 01` | 1 | 16.777.216 |
-| `01 00 00 00` | 16.777.216 | 1 |
-| `01 02 03 04` | 16.909.060 | 67.305.985 |
+| `00 00 00 01` | 1 | 16,777,216 |
+| `01 00 00 00` | 16,777,216 | 1 |
+| `01 02 03 04` | 16,909,060 | 67,305,985 |
 
-**Signedness khác byte order.** Với cùng bốn byte `FF FF FF FF`, `readInt()` trả số `-1` dưới dạng Java signed int, nhưng `readUnsignedInt()` trả `4.294.967.295L`. Thứ tự byte không tự quyết định một số được hiểu là âm hay dương.
+**Signedness differs from byte order.** For the same four bytes `FF FF FF FF`, `readInt()` returns `-1` as a Java signed `int`, whereas `readUnsignedInt()` returns `4,294,967,295L`. Byte order does not determine whether a number is interpreted as signed or unsigned.
 
-### 3.1. ByteBuf hỗ trợ cả hai thứ tự
+### 3.1. ByteBuf Supports Both Orders
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -105,56 +105,56 @@ public final class EndianExample {
 }
 ~~~
 
-`getUnsignedByte(index)` không làm thay đổi `readerIndex`. Ngược lại, `readInt()` và `readIntLE()` tiêu thụ bốn byte theo thứ tự tương ứng. Các phương thức `writeInt()` và `writeIntLE()` tăng `writerIndex` thêm bốn.
+`getUnsignedByte(index)` does not change `readerIndex`. Conversely, `readInt()` and `readIntLE()` consume four bytes in their respective byte orders. `writeInt()` and `writeIntLE()` advance `writerIndex` by four.
 
-| Kiểu dữ liệu | Big-endian | Little-endian |
+| Data type | Big-endian | Little-endian |
 | --- | --- | --- |
 | 16-bit signed | `writeShort`, `readShort` | `writeShortLE`, `readShortLE` |
 | 16-bit unsigned | `writeShort`, `readUnsignedShort` | `writeShortLE`, `readUnsignedShortLE` |
 | 32-bit | `writeInt`, `readInt` | `writeIntLE`, `readIntLE` |
 | 64-bit | `writeLong`, `readLong` | `writeLongLE`, `readLongLE` |
 
-Khi giao thức có các field numeric khác nhau, mỗi field phải có hợp đồng riêng. Đừng mặc định CPU little-endian nghĩa là một TCP protocol nên gửi little-endian.
+When a protocol contains multiple numeric fields, each field needs its own contract. Never assume a little-endian CPU implies a TCP protocol should transmit little-endian.
 
-### 3.2. Lỗi rất dễ gặp với length prefix
+### 3.2. An Easy Mistake with Length Prefixes
 
 ~~~text
-Client muốn gửi length = 1.
+Client intends to send length = 1.
 Client writeIntLE(1): 01 00 00 00.
 
-Server readInt():     0x01000000 = 16.777.216
+Server readInt():     0x01000000 = 16,777,216
 ~~~
 
-Một server có thể hiểu nhầm độ dài cực lớn, giữ dữ liệu trong bộ đệm hoặc từ chối frame. Để khắc phục, **so sánh raw hex của header**, xác định rõ endian của định dạng và kiểm tra độ dài trước khi cấp phát memory.
+A server can misread a gigantic length, hold incoming data in buffers, or reject the frame. To troubleshoot, **compare raw hex of the header**, verify the format's endianness, and check length bounds before allocating memory.
 
-## 4. Unsigned VarInt: số nguyên có độ dài thay đổi
+## 4. Unsigned VarInt: Variable-Length Integers
 
-Một **unsigned VarInt** dạng base-128 (LEB128-style) chia giá trị thành các nhóm **7 bit**:
+A base-128 **unsigned VarInt** (LEB128-style) splits a value into **7-bit** groups:
 
-- Bảy bit thấp (`0x7F`) của mỗi byte chứa một phần giá trị.
-- Bit cao (`0x80`) là **continuation bit**: 1 nghĩa là còn byte kế tiếp, 0 nghĩa là đây là byte cuối.
-- Nhóm 7 bit trọng số thấp được gửi trước.
+- The lower seven bits (`0x7F`) of each byte carry part of the value.
+- The high bit (`0x80`) is the **continuation bit**: 1 means more bytes follow; 0 means this is the final byte.
+- The least significant 7-bit group is transmitted first.
 
 ~~~text
-Một byte VarInt:
+One VarInt byte:
 
    bit: 7 6 5 4 3 2 1 0
         C d d d d d d d
 
-   C = 1: còn byte tiếp theo
-   C = 0: kết thúc VarInt
-   d = 7 bit dữ liệu
+   C = 1: more bytes follow
+   C = 0: end of VarInt
+   d = 7 data bits
 ~~~
 
-**VarInt không đơn giản là `readIntLE` với số byte ít hơn.** Nó có bit continuation và kích thước thay đổi. Một tên chung “VarInt” cũng chưa đủ: protobuf unsigned VarInt, signed LEB128, ZigZag+VarInt và một số biến thể khác không có hợp đồng giống hệt nhau.
+**VarInt is not simply `readIntLE` with fewer bytes.** It carries continuation bits and variable byte lengths. Simply calling something "VarInt" is also ambiguous: protobuf unsigned VarInt, signed LEB128, ZigZag+VarInt, and other variants do not share identical contracts.
 
-### 4.1. Ví dụ 300 thành `AC 02`
+### 4.1. Example: 300 Encoded as `AC 02`
 
-Số 300 = `44 + 2 × 128`.
+The number 300 equals `44 + 2 × 128`.
 
 ~~~text
-Nhóm thấp:  44 = 0x2C  → còn byte → 0xAC
-Nhóm cao:    2 = 0x02  → kết thúc  → 0x02
+Low group:   44 = 0x2C  → more bytes → 0xAC
+High group:   2 = 0x02  → end        → 0x02
 
 Wire: AC 02
 
@@ -164,23 +164,23 @@ Decode:
   = 300
 ~~~
 
-| Giá trị unsigned | Hex VarInt | Số byte |
+| Unsigned value | VarInt hex | Byte count |
 | --- | --- | ---: |
 | 0 | `00` | 1 |
 | 1 | `01` | 1 |
 | 127 | `7F` | 1 |
 | 128 | `80 01` | 2 |
 | 300 | `AC 02` | 2 |
-| 16.383 | `FF 7F` | 2 |
-| 16.384 | `80 80 01` | 3 |
-| 65.536 | `80 80 04` | 3 |
+| 16,383 | `FF 7F` | 2 |
+| 16,384 | `80 80 01` | 3 |
+| 65,536 | `80 80 04` | 3 |
 | `2^32 − 1` | `FF FF FF FF 0F` | 5 |
 
-UInt32 VarInt cần **tối đa năm byte**. Ở byte thứ năm, chỉ bốn bit thấp có thể chứa giá trị; continuation bit hoặc các bit cao khác phải bị từ chối. VarInt dành cho UInt64 có thể cần tối đa mười byte; không dùng decoder UInt32 cho UInt64.
+UInt32 VarInt requires **at most five bytes**. In the fifth byte, only the lower four bits may carry payload bits; a continuation bit or higher bits must be rejected. UInt64 VarInt can take up to ten bytes; never use a UInt32 decoder for UInt64.
 
-### 4.2. Mã hóa UInt32 vào ByteBuf
+### 4.2. Encoding UInt32 into ByteBuf
 
-Java không có primitive unsigned int độc lập, nên dùng `long` để biểu diễn đầy đủ miền UInt32.
+Java lacks a standalone unsigned `int` primitive, so `long` is used to represent the full UInt32 range.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -205,28 +205,28 @@ public final class VarintWire {
 }
 ~~~
 
-Mỗi `writeByte` tăng `writerIndex` một byte. Nếu client gửi VarInt cho **length**, phải kiểm tra length tối đa trước khi gửi; nếu server đọc VarInt, phải xác thực length tối đa trước khi nhận nội dung.
+Each `writeByte` advances `writerIndex` by one byte. If the client sends a VarInt **length**, check the max length before sending; if the server reads a VarInt, validate the max length before accepting the body.
 
-### 4.3. Những input VarInt cần chặn
+### 4.3. VarInt Inputs to Guard Against
 
-| Bytes | Ý nghĩa | Chính sách |
+| Bytes | Meaning | Policy |
 | --- | --- | --- |
-| `80` | Có continuation, chưa có byte kế | Giữ nguyên input, chờ thêm |
-| `AC` | Một phần của số 300 | Chờ byte `02` |
-| `80 80 80 80 80` | Byte thứ năm vẫn có continuation | Lỗi VarInt32 |
-| `FF FF FF FF 1F` | Giá trị lớn hơn UInt32 | Lỗi overflow |
-| `FF FF FF FF 0F` | UInt32 hợp lệ nhưng rất lớn | Không cho dùng làm payload length nếu vượt hạn mức |
-| `80 00` | Biểu diễn không tối thiểu của số 0 | Quy định **canonical encoding policy** |
+| `80` | Continuation set, next byte not arrived | Preserve input, wait for more |
+| `AC` | First part of 300 | Wait for byte `02` |
+| `80 80 80 80 80` | Fifth byte still sets continuation | VarInt32 error |
+| `FF FF FF FF 1F` | Value exceeds UInt32 | Overflow error |
+| `FF FF FF FF 0F` | Valid UInt32, yet huge | Reject as payload length if above limit |
+| `80 00` | Non-minimal encoding of 0 | Define a **canonical encoding policy** |
 
-**VarInt non-canonical:** Các byte `80 00` cho ra số 0 trong bộ giải mã chấp nhận biểu diễn dư thừa, nhưng một wire protocol yêu cầu canonical form có thể phải từ chối. Việc này quan trọng khi bytes được ký, băm, so sánh hoặc dùng trong xác thực; decoder dưới đây minh họa chính sách **chấp nhận biểu diễn dư nhưng vẫn chặn overflow**. Có thể bổ sung kiểm tra tính tối thiểu nếu protocol yêu cầu.
+**Non-canonical VarInt:** The bytes `80 00` decode to 0 in a permissive decoder, whereas a wire protocol requiring canonical form may need to reject them. This matters when bytes are signed, hashed, compared directly, or used in authentication; the decoder below illustrates a policy that **permits redundant forms while still blocking overflow**. Minimal-length checks can be added if the protocol requires them.
 
-## 5. Số âm, two's complement và ZigZag
+## 5. Negative Numbers, Two's Complement, and ZigZag
 
-Nếu lấy một số âm 32-bit ở dạng two's complement rồi mã hóa như unsigned VarInt, giá trị bit pattern thường rất lớn. Một số giao thức (như protobuf trường `int32`) còn sử dụng quy tắc sign-extension khiến số âm tiêu tốn **10 byte**.
+If you take a negative 32-bit two's-complement integer and encode it as an unsigned VarInt, its bit pattern is huge. Some protocols (such as protobuf `int32` fields) also sign-extend negatives, causing negative values to consume **10 bytes**.
 
-**ZigZag** là một phép ánh xạ số có dấu sang số không dấu nhằm đưa các số âm nhỏ về sát 0:
+**ZigZag** maps signed integers to unsigned integers so small negative numbers stay close to 0:
 
-| Signed int | ZigZag unsigned | Hex VarInt |
+| Signed int | ZigZag unsigned | VarInt hex |
 | --- | ---: | --- |
 | 0 | 0 | `00` |
 | −1 | 1 | `01` |
@@ -247,13 +247,13 @@ static int zigZagDecode32(int encodedBits) {
 }
 ~~~
 
-**Giới hạn quan trọng:** Không tự động ZigZag mọi VarInt có dấu. Trong protobuf, `sint32` dùng ZigZag trong khi `uint32` không dùng; `int32` có quy tắc mã hóa khác cho số âm. Trường length luôn không âm trong giao thức đang thiết kế, vì vậy nó được biểu diễn bằng **unsigned VarInt32**, không phải ZigZag.
+**Important limitation:** Do not blindly apply ZigZag to every signed VarInt. In protobuf, `sint32` uses ZigZag while `uint32` does not; `int32` follows a different encoding rule for negatives. Length fields are always non-negative in the protocol we are designing, so they are encoded as **unsigned VarInt32**, not ZigZag.
 
-## 6. String.length() không phải số byte UTF-8
+## 6. String.length() Is Not the UTF-8 Byte Count
 
-Java `String` dùng các **UTF-16 code units** để biểu diễn nội dung Unicode. `String.length()` đếm code units, không đếm số code points và không đo số byte khi encode sang UTF-8.
+Java `String` uses **UTF-16 code units** to represent Unicode text. `String.length()` counts code units—neither Unicode code points nor UTF-8 encoded bytes.
 
-| Chuỗi | `String.length()` | Unicode code points | Byte UTF-8 |
+| String | `String.length()` | Unicode code points | UTF-8 bytes |
 | --- | ---: | ---: | ---: |
 | `"A"` | 1 | 1 | 1 |
 | `"đ"` | 1 | 1 | 2 |
@@ -261,7 +261,7 @@ Java `String` dùng các **UTF-16 code units** để biểu diễn nội dung Un
 | `"🚀"` | 2 | 1 | 4 |
 | `"Ađ🚀"` | 4 | 3 | 7 |
 
-Ví dụ `🚀` là một code point nhưng cần hai UTF-16 code units (một surrogate pair) và bốn byte UTF-8. Nếu client dùng `String.length()==4` làm length prefix cho `"Ađ🚀"`, server sẽ nhận nhầm số byte payload (đúng ra phải là 7), khiến stream bị lệch.
+For instance, `🚀` is one code point yet requires two UTF-16 code units (a surrogate pair) and four UTF-8 bytes. If the client sends `String.length() == 4` as the length prefix for `"Ađ🚀"`, the server expects the wrong payload byte count (when it should be 7), misaligning the stream.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -270,36 +270,36 @@ String text = "Ađ🚀";
 int javaLength = text.length(); // 4 UTF-16 code units
 int codePoints = text.codePointCount(0, text.length()); // 3
 byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
-int wireLength = encoded.length; // 7 byte UTF-8
+int wireLength = encoded.length; // 7 UTF-8 bytes
 ~~~
 
-**Chỉ dùng `wireLength` cho frame có byteLength prefix.** Không sử dụng số code points hoặc số UTF-16 code units thay thế cho độ dài payload.
+**Use only `wireLength` for byte-length-prefixed frames.** Never substitute code-point counts or UTF-16 code-unit counts for payload length.
 
-### 6.1. Charset phải được chỉ định rõ ràng
+### 6.1. Charset Must Be Specified Explicitly
 
 ~~~java
-// Không nên thiết kế wire format dựa vào charset mặc định:
+// Do not design a wire format relying on platform default charset:
 byte[] platformDependent = text.getBytes();
 
-// Quy định cụ thể trong protocol:
+// Explicitly specify in the protocol:
 byte[] utf8Bytes = text.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-UTF-8 có số byte biến đổi theo code point. US-ASCII chỉ biểu diễn được ASCII 7-bit, còn UTF-16LE và UTF-16BE có byte order riêng cho từng code unit. **Byte order của một numeric header không quyết định charset của payload**: một frame có thể dùng header big-endian và payload UTF-8.
+UTF-8 uses a variable number of bytes per code point. US-ASCII covers only 7-bit ASCII, while UTF-16LE and UTF-16BE specify byte order per code unit. **The byte order of a numeric header does not dictate the payload's charset**: a frame can pair a big-endian header with a UTF-8 payload.
 
-### 6.2. Normalization và hai chuỗi nhìn giống nhau
+### 6.2. Normalization and Two Visually Identical Strings
 
-`"é"` có thể được biểu diễn bằng U+00E9 (UTF-8: `C3 A9`), hoặc chữ `e` (U+0065) cộng dấu sắc kết hợp (U+0301), có bytes UTF-8 `65 CC 81`. Hai biểu diễn có thể hiển thị gần giống nhau nhưng khác bytes và có thể khác theo `String.equals`.
+`"é"` can be encoded as U+00E9 (UTF-8: `C3 A9`), or letter `e` (U+0065) plus combining acute accent (U+0301), whose UTF-8 bytes are `65 CC 81`. Both render almost identically yet differ in bytes and may fail `String.equals`.
 
-Nếu protocol dùng text làm khóa định danh, tên người dùng, dữ liệu được ký số hoặc giá trị xác thực, phải quy định Unicode normalization (NFC/NFKC...) ở **tầng ứng dụng/giao thức phù hợp**. Không tự sửa text trong decoder mà không có đặc tả; normalization có thể thay đổi byteLength và giá trị chữ ký.
+If a protocol uses text as identifiers, usernames, digitally signed payloads, or authentication inputs, specify Unicode normalization (NFC/NFKC, etc.) at the **appropriate application/protocol layer**. Never silently rewrite text inside a low-level decoder without specification; normalization changes byte lengths and signature digests.
 
-## 7. UTF-8 hỏng: báo lỗi hay thay ký tự?
+## 7. Corrupt UTF-8: Report Error or Replace Characters?
 
-Không phải chuỗi byte nào cũng là UTF-8 hợp lệ. Ví dụ `C3 28` không hợp lệ vì `C3` yêu cầu một continuation byte nhưng `28` không phải continuation.
+Not every byte sequence is valid UTF-8. For example, `C3 28` is invalid because `C3` expects a continuation byte whereas `28` is not a continuation byte.
 
-Các API encode/decode tiện dụng đôi khi có thể thay dữ liệu hỏng bằng ký tự replacement. Điều đó có thể phù hợp cho hiển thị văn bản nhưng **không nên được mặc định** đối với token, request được ký, khóa hoặc giao thức đòi chính xác byte.
+Convenience encode/decode APIs sometimes substitute corrupt data with a replacement character. That may suit text display, yet **should not be the default** for tokens, signed requests, keys, or byte-exact protocols.
 
-### 7.1. Decoder UTF-8 nghiêm ngặt
+### 7.1. Strict UTF-8 Decoder
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -316,11 +316,11 @@ static String decodeUtf8Strict(ByteBuffer bytes)
 }
 ~~~
 
-Chỉ gọi strict decoder sau khi đã có **đủ payload của frame**. Nếu TCP mới chuyển một phần của code point nhiều byte, decode quá sớm có thể nhận nhầm phần dữ liệu dở thành UTF-8 lỗi.
+Only invoke the strict decoder after **the entire frame payload is present**. If TCP only delivered half of a multi-byte code point, decoding prematurely will falsely flag partial bytes as invalid UTF-8.
 
-### 7.2. Encoder UTF-8 nghiêm ngặt
+### 7.2. Strict UTF-8 Encoder
 
-Một Java String có thể chứa surrogate lẻ không hợp lệ. Với protocol yêu cầu strict Unicode, dùng `CharsetEncoder` có `REPORT` thay cho việc giả định rằng `getBytes(UTF_8)` chắc chắn ném lỗi.
+A Java `String` can contain an unpaired surrogate. For protocols demanding strict Unicode, use `CharsetEncoder` with `REPORT` instead of assuming `getBytes(UTF_8)` always throws on invalid strings.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -338,25 +338,25 @@ static ByteBuffer encodeUtf8Strict(String text)
 }
 ~~~
 
-**BOM:** UTF-8 không cần byte order mark. Nếu một client gửi ba byte đầu `EF BB BF`, hãy xác định từ protocol chúng là nội dung, metadata được hỗ trợ hay dữ liệu bị cấm. Không tự xóa BOM mù quáng vì làm thay đổi byteLength và bytes đã ký.
+**BOM:** UTF-8 does not need a byte order mark. If a client sends leading bytes `EF BB BF`, define in the protocol whether they count as content, supported metadata, or forbidden input. Never strip a BOM blindly, as doing so alters byte lengths and signed bytes.
 
-## 8. Giao thức thực hành: VarInt length + UTF-8 payload
+## 8. Hands-On Protocol: VarInt Length + UTF-8 Payload
 
-Ta xây dựng một giao thức đơn giản với format:
+Let us build a simple protocol with this format:
 
 ~~~text
 +-------------------------+-----------------------------+
-| Unsigned VarInt32 N     | N byte UTF-8 payload        |
-| Prefix dài 1..5 byte    | 0..65536 byte               |
+| Unsigned VarInt32 N     | N-byte UTF-8 payload        |
+| Prefix 1..5 bytes       | 0..65536 bytes              |
 +-------------------------+-----------------------------+
 
-N là byteLength của payload, KHÔNG tính prefix.
-N = 0 cho phép chuỗi rỗng.
+N is the payload byteLength, EXCLUDING the prefix.
+N = 0 permits an empty string.
 N <= 65536.
-UTF-8 không BOM, strict malformed-input policy.
+UTF-8 without BOM, strict malformed-input policy.
 ~~~
 
-Ví dụ trên wire:
+Wire examples:
 
 ~~~text
 "PING":   04 | 50 49 4E 47
@@ -365,11 +365,11 @@ Ví dụ trên wire:
 
 "Ađ🚀":   07 | 41 C4 91 F0 9F 9A 80
 
-300 byte payload:
-          AC 02 | [300 byte]
+300-byte payload:
+          AC 02 | [300 bytes]
 ~~~
 
-Chỉ từ hai byte `AC 02`, decoder xác định payload có độ dài 300. Nhưng nó **chưa được phát message** cho business handler cho đến khi đủ chính xác 300 byte tiếp theo.
+From just the two bytes `AC 02`, the decoder knows the payload length is 300. Still, it **must not emit a message** to the business handler until all 300 subsequent bytes arrive.
 
 ~~~mermaid
 sequenceDiagram
@@ -377,27 +377,27 @@ sequenceDiagram
     participant Loop as EventLoop
     participant Frame as VarInt frame decoder
     participant App as Business handler
-    Client->>Loop: Gửi prefix và phần payload đầu
+    Client->>Loop: Send prefix and initial payload bytes
     Loop->>Frame: channelRead(ByteBuf #1)
-    Note over Frame: Đủ/thiếu prefix,<br/>payload vẫn thiếu
-    Frame-->>Loop: Return, không block
-    Client->>Loop: Gửi phần payload còn lại
+    Note over Frame: Prefix complete or partial,<br/>payload still incomplete
+    Frame-->>Loop: Return without blocking
+    Client->>Loop: Send remaining payload bytes
     Loop->>Frame: channelRead(ByteBuf #2)
-    Frame->>App: channelRead(String hoàn chỉnh)
-    Note over App: Chỉ xử lý sau khi<br/>có đủ frame và UTF-8 hợp lệ
+    Frame->>App: channelRead(complete String)
+    Note over App: Only processes once full<br/>frame and valid UTF-8 arrive
 ~~~
 
-## 9. Viết VarIntUtf8FrameDecoder với ByteToMessageDecoder
+## 9. Writing VarintUtf8FrameDecoder with ByteToMessageDecoder
 
-`ByteToMessageDecoder` duy trì bytes chưa đủ qua các lần `channelRead`. Vì vậy decoder của ta không phải `sleep()` hay tạo thread đợi byte mới. Khi thiếu header hoặc payload, nó **return ngay, không thay đổi readerIndex**.
+`ByteToMessageDecoder` retains insufficient bytes across `channelRead` calls. Therefore our decoder never calls `sleep()` or spawns threads waiting for bytes. When prefix or payload is short, it **returns immediately without modifying `readerIndex`**.
 
-Decoder thực hiện:
+The decoder does:
 
-1. Peek tối đa năm byte bằng `getUnsignedByte` (không tiến readerIndex).
-2. Từ chối bit thừa ở byte thứ năm và continuation quá giới hạn.
-3. Đọc length vào `long` để tránh việc UInt32 thành signed int âm.
-4. Áp `MAX_UTF8_BYTES` trước khi decode payload.
-5. Khi đủ bytes, gọi strict UTF-8 decoder, sau đó mới `skipBytes` và `out.add(String)`.
+1. Peek up to five bytes via `getUnsignedByte` (without advancing `readerIndex`).
+2. Reject excess bits in the fifth byte and overlong continuations.
+3. Accumulate length in a `long` to avoid UInt32 values turning into negative signed `int`s.
+4. Enforce `MAX_UTF8_BYTES` before decoding the payload.
+5. Once sufficient bytes exist, run the strict UTF-8 decoder, and only then call `skipBytes` and `out.add(String)`.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -423,7 +423,7 @@ public final class VarintUtf8FrameDecoder extends ByteToMessageDecoder {
 
         for (int i = 0; i < 5; i++) {
             if (available <= i) {
-                // Prefix chưa đủ; không tiến readerIndex.
+                // Prefix incomplete; do not advance readerIndex.
                 return;
             }
 
@@ -448,7 +448,7 @@ public final class VarintUtf8FrameDecoder extends ByteToMessageDecoder {
             int bodyBytes = (int) length;
 
             if (available - prefixBytes < bodyBytes) {
-                // Có header nhưng chưa đủ payload.
+                // Have header, but payload is incomplete.
                 return;
             }
 
@@ -469,7 +469,7 @@ public final class VarintUtf8FrameDecoder extends ByteToMessageDecoder {
 
             in.skipBytes(prefixBytes + bodyBytes);
             out.add(decoded);
-            return; // Netty sẽ xử lý frame kế nếu còn dữ liệu.
+            return; // Netty will process the next frame if data remains.
         }
 
         throw new CorruptedFrameException(
@@ -478,36 +478,36 @@ public final class VarintUtf8FrameDecoder extends ByteToMessageDecoder {
 }
 ~~~
 
-### 9.1. Tại sao không đọc thẳng bằng readUnsignedByte?
+### 9.1. Why Not Read Directly with readUnsignedByte?
 
-Nếu đọc byte đầu `AC` rồi chưa có `02`, một decoder tự viết có thể mất dấu vị trí ban đầu và không biết phải tiếp tục từ đâu. Ở đây `getUnsignedByte(start+i)` **không tăng readerIndex**, nên khi chưa đủ prefix, toàn bộ dữ liệu vẫn nguyên vẹn trong cumulation của `ByteToMessageDecoder`. Chỉ sau khi có **đủ cả header và payload** mới gọi `skipBytes`.
+If you read the first byte `AC` and `02` has not arrived yet, a naive decoder loses track of the initial offset and does not know where to resume. Here `getUnsignedByte(start + i)` **does not advance `readerIndex`**, so when the prefix is incomplete, all bytes remain intact in `ByteToMessageDecoder`'s cumulation buffer. Only once **both header and payload are complete** do we call `skipBytes`.
 
-### 9.2. Decoder hành xử thế nào với từng input?
+### 9.2. How the Decoder Behaves on Different Inputs
 
-| Bytes đang có | Hành vi |
+| Available bytes | Behavior |
 | --- | --- |
-| `80` | Chờ byte tiếp theo của prefix |
-| `AC 02` | Biết length=300 nhưng chưa có payload; chờ |
-| `AC 02` + 100 byte | Chờ thêm 200 byte |
-| `04 50 49 4E 47` | Phát `"PING"` |
-| `02 C4` | Biết length=2, mới có một byte của `"đ"`; chờ |
-| `02 C4 91` | Phát `"đ"` |
-| `02 C3 28` | Ném lỗi vì UTF-8 hỏng |
-| `80 80 80 80 80` | Lỗi continuation quá năm byte |
-| `FF FF FF FF 0F` | UInt32 hợp lệ, nhưng length lớn hơn 65.536 nên từ chối |
+| `80` | Waits for next prefix byte |
+| `AC 02` | Knows length=300, no payload yet; waits |
+| `AC 02` + 100 bytes | Waits for remaining 200 bytes |
+| `04 50 49 4E 47` | Emits `"PING"` |
+| `02 C4` | Knows length=2, has only one byte of `"đ"`; waits |
+| `02 C4 91` | Emits `"đ"` |
+| `02 C3 28` | Throws error on malformed UTF-8 |
+| `80 80 80 80 80` | Error: continuation beyond five bytes |
+| `FF FF FF FF 0F` | Valid UInt32, yet length exceeds 65,536 so rejected |
 
-**Giới hạn decoder minh họa:** VarInt non-canonical như `80 00` được chấp nhận vì có giá trị hợp lệ. Nếu wire protocol yêu cầu mã hóa tối thiểu, thêm kiểm tra canonical representation. Lỗi framing/malformed input thường nên làm Channel bị đóng theo policy vì stream có thể đã mất đồng bộ.
+**Limitation of this demo decoder:** Non-canonical VarInts like `80 00` are accepted since their decoded value is valid. If the wire protocol mandates minimal-length encoding, add a canonical representation check. Framing/malformed-input errors should typically close the Channel per policy because the stream may have lost synchronization.
 
-**Lưu ý hiệu năng:** `in.nioBuffer(...)` có thể tạo view chia sẻ memory hoặc phải copy tùy loại `ByteBuf`; không mặc định mọi trường hợp đều zero-copy. Cách viết này ưu tiên kiểm chứng semantics và strict UTF-8. Các tối ưu sau profiling vẫn phải bảo toàn test byte-level.
+**Performance note:** `in.nioBuffer(...)` may create a shared-memory view or copy depending on the `ByteBuf` implementation; never assume every case is zero-copy. This implementation prioritizes semantic clarity and strict UTF-8 checking. Any post-profiling optimizations must preserve byte-level tests.
 
-## 10. Viết VarintUtf8FrameEncoder
+## 10. Writing VarintUtf8FrameEncoder
 
-Chiều outbound cần **encode text trước rồi mới đo độ dài bytes**:
+The outbound path must **encode the text first before measuring byte length**:
 
-1. Dùng `CharsetEncoder` UTF-8 strict.
-2. Tính `payload.remaining()`: số byte đã encode.
-3. Kiểm tra giới hạn.
-4. Ghi unsigned VarInt length và payload bytes.
+1. Use strict UTF-8 `CharsetEncoder`.
+2. Measure `payload.remaining()`: the encoded byte count.
+3. Validate bounds.
+4. Write the unsigned VarInt length and the payload bytes.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -550,13 +550,13 @@ public final class VarintUtf8FrameEncoder
 }
 ~~~
 
-`payload.remaining()` đếm **byte UTF-8**, không đếm `String.length()`. Khi `ByteBuf.writeBytes(ByteBuffer)` chạy, `writerIndex` tăng theo số byte thực ghi. Encoder không gọi `flip()` trên `ByteBuf` vì `ByteBuf` có `readerIndex`/`writerIndex` tách biệt.
+`payload.remaining()` counts **UTF-8 bytes**, not `String.length()`. When `ByteBuf.writeBytes(ByteBuffer)` executes, `writerIndex` advances by the exact bytes written. The encoder does not call `flip()` on `ByteBuf` because `ByteBuf` maintains separate `readerIndex` and `writerIndex`.
 
-**So sánh với fixed32 framing:** Nếu thay `VarintWire.writeUnsigned32(out,size)` bằng `out.writeInt(size)`, wire header trở thành bốn byte cố định. Client/server phải **cùng đổi decoder**. `LengthFieldPrepender(4)` cũng tạo prefix chiều dài cố định, không tương đương VarInt.
+**Comparison with fixed32 framing:** Replacing `VarintWire.writeUnsigned32(out, size)` with `out.writeInt(size)` changes the wire header into a fixed four-byte field. Client and server must **update their decoders together**. `LengthFieldPrepender(4)` also produces a fixed-width length prefix, not equivalent to VarInt.
 
-## 11. Lắp codec vào TCP ChannelPipeline
+## 11. Installing the Codec into a TCP ChannelPipeline
 
-Server mẫu có thể tạo pipeline:
+A sample server can configure the pipeline as follows:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -600,7 +600,7 @@ public final class VarintEchoServer {
                                     public void exceptionCaught(
                                             ChannelHandlerContext ctx,
                                             Throwable cause) {
-                                        // Demo: đóng Channel khi protocol lỗi.
+                                        // Demo: close Channel on protocol error.
                                         cause.printStackTrace();
                                         ctx.close();
                                     }
@@ -609,7 +609,7 @@ public final class VarintEchoServer {
                 });
 
             Channel server = bootstrap.bind("127.0.0.1", 9000)
-                .sync().channel(); // Chờ trên main, không chặn EventLoop.
+                .sync().channel(); // Wait on main, never block EventLoop.
             System.out.println("VarInt echo at 127.0.0.1:9000");
             server.closeFuture().sync();
         } finally {
@@ -620,23 +620,23 @@ public final class VarintEchoServer {
 }
 ~~~
 
-**Inbound:** TCP bytes → `VarintUtf8FrameDecoder` → `String` → business.
+**Inbound:** TCP bytes → `VarintUtf8FrameDecoder` → `String` → business handler.
 
-**Outbound từ business:** `ctx.writeAndFlush("ACK:" + request)` → `VarintUtf8FrameEncoder` (nằm phía HEAD so với business) → byte frame → socket.
+**Outbound from business:** `ctx.writeAndFlush("ACK:" + request)` → `VarintUtf8FrameEncoder` (closer to HEAD than business) → byte frame → socket.
 
-Không dùng netcat gõ `PING` rồi Enter để kiểm chứng giao thức này: netcat thường chỉ gửi bytes văn bản/newline mà **không tự chèn VarInt prefix**. Cần client sử dụng cùng encoder hoặc test `EmbeddedChannel`.
+Do not use netcat typing `PING` and pressing Enter to test this protocol: netcat typically sends plain text/newline bytes **without inserting a VarInt prefix**. Use a client running the matching encoder or `EmbeddedChannel` tests.
 
-### 11.1. TLS và UDP có thay đổi quy tắc không?
+### 11.1. Do TLS and UDP Change the Rules?
 
-- Với TCP/TLS, đặt `SslHandler` gần HEAD, trước decoder ứng dụng để byte ciphertext được giải mã thành plaintext; outbound từ encoder ứng dụng đi qua `SslHandler` khi ra socket. `channelActive` của TCP không bảo đảm TLS handshake đã xong.
-- Với UDP, `NioDatagramChannel` thường nhận `DatagramPacket` có content `ByteBuf` và metadata sender/recipient. Không gắn thẳng một `ByteToMessageDecoder` mong nhận ByteBuf TCP vào pipeline UDP rồi giả định tự nhận được DatagramPacket; cần adapter/decoder hiểu datagram.
-- Với Unix domain **stream**, việc framing theo VarInt vẫn có thể phù hợp vì dữ liệu vẫn là byte stream, dù loại Channel/address khác TCP.
+- For TCP/TLS, place `SslHandler` near HEAD, before the application decoder so ciphertext is decrypted into plaintext; outbound data from the application encoder flows through `SslHandler` before the socket. TCP `channelActive` does not guarantee the TLS handshake has finished.
+- For UDP, `NioDatagramChannel` normally receives a `DatagramPacket` holding a `ByteBuf` content and sender/recipient metadata. Do not attach a `ByteToMessageDecoder` expecting TCP `ByteBuf` messages directly onto a UDP pipeline expecting it to receive `DatagramPacket` automatically; use a datagram-aware adapter/decoder.
+- For Unix domain **streams**, VarInt framing still works cleanly because the transport remains a byte stream, even though the Channel/address types differ from TCP.
 
-## 12. Kiểm thử byte-level bằng EmbeddedChannel
+## 12. Byte-Level Testing with EmbeddedChannel
 
-`EmbeddedChannel` cho phép đưa vào những bytes phân mảnh hoặc gộp và quan sát bytes outbound. Đây là cách xác nhận decoder không coi một `channelRead` là một request và encoder luôn dùng đúng UTF-8 byteLength.
+`EmbeddedChannel` lets you inject fragmented or coalesced bytes and inspect outbound bytes. This confirms the decoder never treats one `channelRead` as one request and the encoder always uses UTF-8 byte lengths.
 
-### 12.1. JUnit 5: VarInt, endian, framing và Unicode
+### 12.1. JUnit 5: VarInt, Endianness, Framing, and Unicode
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -764,7 +764,7 @@ class VarintUtf8CodecTest {
             assertFalse(ch.writeInbound(bytes(0x80)));
             assertNull(ch.readInbound());
 
-            // Prefix đủ, mới một byte của 128 byte payload.
+            // Full prefix, only one byte of 128-byte payload.
             assertFalse(ch.writeInbound(bytes(0x01, 'A')));
             assertNull(ch.readInbound());
 
@@ -787,119 +787,119 @@ class VarintUtf8CodecTest {
 }
 ~~~
 
-### 12.2. Giải thích assertion và ownership
+### 12.2. Explaining Assertions and Ownership
 
-- `writeInbound(...)` trả `false` khi decoder chưa đưa message hoàn chỉnh vào inbound queue; **không có nghĩa Netty từ chối bytes**.
-- VarInt128 có prefix hai byte `80 01`. Decoder chỉ phát frame sau khi đã nhận thêm đủ 128 byte payload.
-- Một `ByteBuf` chứa hai frame có thể tạo **hai Strings** ở inbound queue.
-- Với `"Ađ🚀"`, `String.length()==4` nhưng outbound prefix phải là `07` vì UTF-8 có bảy byte.
-- Test đọc outbound `ByteBuf` qua `readOutbound()` phải gọi `release()`. Input ByteBuf đã chuyển cho `writeInbound()` không được test tự release lần nữa.
-- `finishAndReleaseAll()` dọn các message còn giữ trong EmbeddedChannel, không thay thế release những buffer đã lấy ra để test sử dụng.
+- `writeInbound(...)` returns `false` when the decoder has not yet added a complete message to the inbound queue; **it does not mean Netty rejected the bytes**.
+- VarInt 128 has the two-byte prefix `80 01`. The decoder only emits the frame after receiving all 128 payload bytes.
+- A single `ByteBuf` containing two frames can produce **two Strings** in the inbound queue.
+- For `"Ađ🚀"`, `String.length() == 4`, yet the outbound prefix must be `07` because UTF-8 uses seven bytes.
+- A test reading an outbound `ByteBuf` via `readOutbound()` must call `release()`. An input `ByteBuf` already passed to `writeInbound()` must not be released again by the test.
+- `finishAndReleaseAll()` cleans up remaining messages held inside `EmbeddedChannel`, without replacing the release of buffers already pulled out by the test.
 
-### 12.3. Những ca lỗi cần bổ sung
+### 12.3. Error Cases to Add
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Năm byte `80` liên tiếp | Từ chối VarInt32 quá dài |
-| `FF FF FF FF 1F` | Từ chối overflow |
-| Prefix cho payload 65.537 byte | Từ chối ngay khi đọc đủ prefix, không giữ payload lớn |
-| `02 C3 28` | Từ chối UTF-8 malformed, không thay ký tự |
-| Java String có surrogate lẻ | Strict encoder báo lỗi |
-| `80 00` | Theo policy: chấp nhận hoặc từ chối non-canonical |
-| Prefix dở rồi Channel đóng | Xử lý truncated frame/EOF theo policy, không leak |
-| Một frame hoàn chỉnh và một frame dở | Phát frame trước, giữ bytes dở cho lần sau |
-| Payload nhiều byte Unicode | Prefix tính theo UTF-8 bytes |
-| 1000 frame nhỏ trên một Channel | Giới hạn tổng request in-flight và memory, không chỉ frame size |
+| Five consecutive `80` bytes | Reject overly long VarInt32 |
+| `FF FF FF FF 1F` | Reject overflow |
+| Prefix declaring 65,537-byte payload | Reject immediately once prefix is read, without buffering large payload |
+| `02 C3 28` | Reject malformed UTF-8 without replacing characters |
+| Java `String` with unpaired surrogate | Strict encoder reports error |
+| `80 00` | Per policy: accept or reject non-canonical form |
+| Partial prefix then Channel closes | Handle truncated frame/EOF per policy without leaking |
+| One complete frame plus one partial frame | Emit the first frame, hold partial bytes for next read |
+| Multi-byte Unicode payload | Prefix counts UTF-8 bytes |
+| 1,000 small frames on one Channel | Bound total in-flight requests and memory, not just frame size |
 
-Nếu test ném exception, dùng `assertThrows` cho loại `DecoderException`/`CorruptedFrameException` phù hợp với pipeline cụ thể. Với stream framing lỗi, production thường đóng Channel để tránh tiếp tục trong trạng thái mất đồng bộ. `EmbeddedChannel` chỉ kiểm tra codec và propagation; không thay thế integration test với socket thật hay TLS handshake.
+If a test expects a thrown exception, use `assertThrows` for the `DecoderException`/`CorruptedFrameException` type matching the specific pipeline. On stream framing errors, production code usually closes the Channel to avoid continuing in a desynchronized state. `EmbeddedChannel` only tests codec logic and propagation; it does not replace integration tests with real sockets or TLS handshakes.
 
-## 13. Bảo mật và giới hạn tải
+## 13. Security and Load Limits
 
-Việc mã hóa chính xác chưa đồng nghĩa hệ thống chịu tải an toàn. Những rủi ro cần quản lý:
+Correct encoding does not automatically guarantee safe behavior under load. Risks to manage include:
 
-- **Header rất dài hoặc overflow:** giới hạn VarInt32 tối đa năm byte, kiểm tra byte thứ năm và từ chối length vượt max.
-- **Partial frame kéo dài:** client có thể gửi length hợp lệ rồi dừng. Cần timeout, giới hạn số kết nối và memory budget; không chờ blocking.
-- **Nhiều frame nhỏ liên tục:** max 65.536 byte/frame không giới hạn tổng request đang chờ, kích thước hàng đợi hoặc thời gian CPU.
-- **Unicode bất thường:** strict decode, định nghĩa normalization, kiểm tra control characters theo protocol. Không dùng text đã decode như dữ liệu có quyền truy cập mặc định.
-- **Chia sẻ ByteBuf:** `ByteToMessageDecoder` quản lý cumulation, không tự lưu `in` qua callback rồi release tùy tiện. Nếu offload xử lý `ByteBuf` sang thread khác, copy có giới hạn hoặc retain/release rõ ràng.
-- **Outbound backpressure:** `Channel.isWritable()`, `channelWritabilityChanged()`, `WriteBufferWaterMark` và bounded queue giúp tránh sản xuất phản hồi nhanh hơn client tiêu thụ.
-- **EventLoop:** không gọi `Thread.sleep()`, `Future.get()` hoặc vòng chờ trong codec khi thiếu bytes; trả về ngay.
+- **Oversized headers or overflow:** limit VarInt32 to at most five bytes, validate the fifth byte, and reject lengths above max.
+- **Lingering partial frames:** a client may send a valid length and stop. Enforce timeouts, connection limits, and memory budgets; never wait synchronously.
+- **Flood of tiny frames:** capping frames at 65,536 bytes does not bound total pending requests, queue sizes, or CPU usage.
+- **Unusual Unicode:** enforce strict decoding, specify normalization, and validate control characters per protocol. Never treat decoded text as implicitly trusted data.
+- **Sharing `ByteBuf`:** `ByteToMessageDecoder` manages cumulation; never keep `in` past callbacks or release it arbitrarily. When offloading `ByteBuf` work to another thread, perform bounded copies or explicit retain/release.
+- **Outbound backpressure:** `Channel.isWritable()`, `channelWritabilityChanged()`, `WriteBufferWaterMark`, and bounded queues prevent producing replies faster than clients consume them.
+- **EventLoop:** never call `Thread.sleep()`, `Future.get()`, or wait loops inside codecs when bytes are missing; return immediately.
 
-`ByteBuf.isWritable()` nói về chỗ trống trong **buffer**, còn `Channel.isWritable()` nói về trạng thái **outbound Channel**. Đừng dùng một khái niệm thay cho khái niệm kia.
+`ByteBuf.isWritable()` refers to free space inside a **buffer**, whereas `Channel.isWritable()` refers to the **outbound Channel state**. Never substitute one concept for the other.
 
-## 14. Debug byte-level theo một trình tự nhất quán
+## 14. Consistent Byte-Level Debugging Sequence
 
-Nếu client kết nối thành công nhưng server không đọc được request:
+If a client connects successfully yet the server fails to read requests:
 
-1. Đọc lại **đặc tả wire format**: field cố định BE/LE, unsigned/signed VarInt, charset, BOM, byteLength, giới hạn frame.
-2. Lấy hex của một frame mẫu ở cả client và server (giới hạn kích thước log, loại bí mật). Không log đồng bộ quá nhiều trên EventLoop.
-3. Với fixed32, đối chiếu `writeInt` với `readInt` và `writeIntLE` với `readIntLE`.
-4. Với VarInt, kiểm tra continuation bit từng byte, tối đa năm byte, giá trị UInt32 và tính canonical nếu giao thức yêu cầu.
-5. Với Unicode, **encode trước rồi đếm bytes**, không dùng `String.length`.
-6. Với split TCP, chắc decoder không tăng readerIndex khi prefix/payload chưa đủ.
-7. Với lỗi UTF-8, xác định chính sách REPORT/REPLACE thay vì đổ lỗi cho mạng.
-8. Kiểm tra refCnt, buffer ownership, queue size, timeouts và tốc độ của business handler.
-9. Chạy test `EmbeddedChannel` cho malformed, split/coalesced frames và payload Unicode; sau đó mới kiểm chứng transport thật.
+1. Re-read the **wire format specification**: fixed BE/LE fields, unsigned/signed VarInt, charset, BOM, byte length, frame limits.
+2. Capture raw hex of one sample frame on both client and server (cap log size, redact secrets). Avoid heavy synchronous logging on the EventLoop.
+3. For fixed32, match `writeInt` with `readInt` and `writeIntLE` with `readIntLE`.
+4. For VarInt, inspect each byte's continuation bit, max five bytes, UInt32 value, and canonical policy if mandated by the protocol.
+5. For Unicode, **encode first and then count bytes**, never use `String.length`.
+6. For split TCP, verify the decoder never advances `readerIndex` when prefix or payload is short.
+7. For UTF-8 errors, verify `REPORT` vs. `REPLACE` policy instead of blaming the network.
+8. Inspect `refCnt`, buffer ownership, queue sizes, timeouts, and business handler speed.
+9. Run `EmbeddedChannel` tests for malformed, split/coalesced frames, and Unicode payloads; only then verify over a real transport.
 
-| Triệu chứng | Nguyên nhân | Sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Length 1 bị đọc thành 16.777.216 | BE/LE không khớp | So sánh raw header và API |
-| ByteBuf có 2 byte header mà decoder đợi 4 byte | VarInt vs fixed32 mismatch | Chọn cùng header format |
-| Chuỗi tiếng Việt bị cắt | Length dùng số Java characters | Dùng UTF-8 byteLength |
-| Emoji bị chia thành UTF-8 lỗi | Decode trước khi đủ frame | Framing trước, strict decode sau |
-| Prefix kéo dài mãi | Không giới hạn continuation | Từ chối VarInt quá năm byte |
-| Số length âm trong Java | Nhầm UInt32 với signed int | Dùng long và kiểm tra giới hạn |
-| Memory tăng do client gửi frame dở | Thiếu timeout hoặc connection quota | Áp frame bound, idle timeout |
-| Future write success nhưng client không hiểu data | Sai wire format hoặc charset | Byte-level regression test |
-| Buffer bị use-after-release | Sai ownership | Rà soát retain/release |
+| Length 1 decoded as 16,777,216 | BE/LE mismatch | Compare raw header and APIs |
+| `ByteBuf` has 2-byte header while decoder expects 4 bytes | VarInt vs. fixed32 mismatch | Align both sides on header format |
+| Vietnamese text truncated | Length used Java char count | Use UTF-8 byte length |
+| Emoji split into corrupt UTF-8 | Decoded before full frame arrived | Frame first, strict decode afterward |
+| Prefix reads forever | No cap on continuation bytes | Reject VarInt longer than five bytes |
+| Negative length in Java | Confused UInt32 with signed `int` | Use `long` and validate bounds |
+| Memory grows from clients sending partial frames | Missing timeout or connection quota | Apply frame bounds and idle timeout |
+| Write future succeeds yet client misreads data | Wrong wire format or charset | Add byte-level regression tests |
+| Buffer hits use-after-release | Broken ownership | Audit retain/release paths |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài A — endian.** Ghi `0x01020304` thành BE và LE, dự đoán tám byte output. Cố tình đọc bytes LE bằng `readInt()` rồi giải thích giá trị nhận được.
+**Exercise A — Endianness.** Write `0x01020304` in BE and LE and predict the eight output bytes. Intentionally read the LE bytes with `readInt()` and explain the resulting integer value.
 
-**Bài B — VarInt bằng tay.** Tính các byte cho 0, 127, 128, 300, 16.383, 16.384 và 65.536. Đánh dấu continuation bit và kiểm tra kết quả bằng `VarintWire.writeUnsigned32`.
+**Exercise B — Hand-Compute VarInt.** Compute the bytes for 0, 127, 128, 300, 16,383, 16,384, and 65,536. Mark continuation bits and verify against `VarintWire.writeUnsigned32`.
 
-**Bài C — ZigZag.** Tính và giải mã ZigZag32 cho −3, −2, −1, 0, 1, 2, 3. Vì sao không dùng ZigZag cho unsigned payload length? Vì sao protobuf `int32` âm và `sint32` âm có thể có độ dài mã hóa khác nhau?
+**Exercise C — ZigZag.** Encode and decode ZigZag32 for −3, −2, −1, 0, 1, 2, 3. Why is ZigZag not used for unsigned payload length? Why can protobuf negative `int32` and negative `sint32` produce different encoded byte lengths?
 
-**Bài D — Unicode.** Đo `length()`, `codePointCount()` và byteLength của `"Ađ🚀"`. So sánh `"é"` với `"e"` + combining accent, ghi tác động tới hex và tính bằng nhau.
+**Exercise D — Unicode.** Measure `length()`, `codePointCount()`, and byte length of `"Ađ🚀"`. Compare `"é"` with `"e"` + combining accent, noting their impact on hex bytes and equality.
 
-**Bài E — split frame.** Gửi `80` ở lần đọc thứ nhất, `01 41` ở lần thứ hai và 127 byte `42` ở lần thứ ba. Kiểm tra decoder giữ nguyên prefix chưa đủ và chỉ phát frame khi đủ payload.
+**Exercise E — Split Frame.** Send `80` on the first read, `01 41` on the second, and 127 bytes of `42` on the third. Verify the decoder preserves the incomplete prefix and only emits the frame once the full payload arrives.
 
-**Bài F — lỗi giao thức.** Gửi `02 C3 28` và một VarInt có sáu byte. Xác minh chương trình từ chối frame, không cấp phát bộ nhớ vô hạn và đóng Channel theo chính sách lỗi đã định.
+**Exercise F — Protocol Errors.** Send `02 C3 28` and a six-byte VarInt. Verify the program rejects the frame, never allocates unbounded memory, and closes the Channel according to the defined error policy.
 
-**Bài G — thay framing.** Đổi từ VarInt prefix sang 4-byte fixed32 big-endian. Liệt kê tất cả nơi phải đổi, bao gồm encoder, decoder và test. Vì sao không được chỉ thay một phía?
+**Exercise G — Switch Framing.** Switch from VarInt prefix to 4-byte fixed32 big-endian. List every place that must change, including encoder, decoder, and tests. Why must you never change only one side?
 
-**Bài H — backpressure.** Cho client gửi hàng nghìn frame nhỏ trong khi backend chậm. Thiết kế max in-flight, bounded queue, timeout và policy pause/resume. Vì sao giới hạn 65.536 byte/frame là chưa đủ để bảo vệ RAM?
+**Exercise H — Backpressure.** Have a client send thousands of small frames while the backend is slow. Design max in-flight limits, bounded queues, timeouts, and pause/resume policies. Why is a 65,536-byte/frame cap insufficient to protect RAM?
 
-## 16. Checklist review codec
+## 16. Codec Review Checklist
 
-- [ ] Định nghĩa chính xác byte order của mọi fixed-width field.
-- [ ] Xác định VarInt variant, signedness, số byte tối đa và overflow policy.
-- [ ] Có chính sách non-canonical VarInt.
-- [ ] Length prefix đo **số byte UTF-8**, không phải số UTF-16 code units.
-- [ ] Charset, BOM, Unicode normalization và malformed input được quy định.
-- [ ] Decoder không tiêu thụ prefix dở; trả về ngay khi thiếu byte.
-- [ ] Kiểm tra length trước khi decode/cấp phát nội dung lớn.
-- [ ] Encoder/decoder dùng cùng wire contract và giới hạn.
-- [ ] Đặt encoder đúng vị trí để outbound `ctx.write` không bỏ qua nó.
-- [ ] `ByteBuf`/reference counting được quản lý đúng; không giữ cumulation tùy tiện.
-- [ ] Có test boundaries, split/coalesce, Unicode, malformed UTF-8 và VarInt lỗi.
-- [ ] Không chặn EventLoop trong decoder hay handler.
-- [ ] Có timeout, giới hạn số request đồng thời và outbound backpressure.
-- [ ] Với TLS/UDP, pipeline dùng đúng loại message và thứ tự mã hóa.
+- [ ] Define exact byte order for every fixed-width field.
+- [ ] Specify VarInt variant, signedness, max byte count, and overflow policy.
+- [ ] Define a non-canonical VarInt policy.
+- [ ] Length prefix measures **UTF-8 byte count**, not UTF-16 code units.
+- [ ] Specify charset, BOM, Unicode normalization, and malformed input handling.
+- [ ] Decoder never consumes a partial prefix; returns immediately when bytes are short.
+- [ ] Validate length before decoding or allocating large contents.
+- [ ] Encoder and decoder share the exact same wire contract and limits.
+- [ ] Position encoder properly so outbound `ctx.write` does not bypass it.
+- [ ] Manage `ByteBuf`/reference counting cleanly; never retain cumulation arbitrarily.
+- [ ] Include tests for boundaries, split/coalesced frames, Unicode, malformed UTF-8, and invalid VarInt.
+- [ ] Never block the EventLoop inside decoders or handlers.
+- [ ] Enforce timeouts, concurrent request limits, and outbound backpressure.
+- [ ] For TLS/UDP, ensure the pipeline uses the right message types and encryption order.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Netty ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — `readIntLE`, `readUnsignedInt`, `getUnsignedByte`, `writerIndex` và `readerIndex`.
-- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — tích lũy dữ liệu TCP chưa đủ.
-- [Netty MessageToByteEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/MessageToByteEncoder.html) — encode message thành ByteBuf.
-- [Netty LengthFieldBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — đối chiếu với framing fixed-width.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử codec.
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — ownership ByteBuf.
-- [Protocol Buffers Encoding Guide](https://protobuf.dev/programming-guides/encoding/) — unsigned base-128 VarInt, ZigZag và protobuf wire types.
-- [Java StandardCharsets API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html) — UTF-8 và các charset chuẩn.
-- [Java CharsetDecoder API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetDecoder.html) — báo lỗi malformed data.
-- [Java CharsetEncoder API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetEncoder.html) — encoding Unicode và handling invalid input.
-- [Unicode Standard – Encoding Forms](https://www.unicode.org/versions/latest/core-spec/chapter-3/) — UTF-8, UTF-16 và Unicode code points.
+- [Netty ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — `readIntLE`, `readUnsignedInt`, `getUnsignedByte`, `writerIndex`, and `readerIndex`.
+- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — accumulating incomplete TCP data.
+- [Netty MessageToByteEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/MessageToByteEncoder.html) — encoding messages into `ByteBuf`.
+- [Netty LengthFieldBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — comparison with fixed-width framing.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — testing codecs.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — `ByteBuf` ownership.
+- [Protocol Buffers Encoding Guide](https://protobuf.dev/programming-guides/encoding/) — unsigned base-128 VarInt, ZigZag, and protobuf wire types.
+- [Java StandardCharsets API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html) — UTF-8 and standard charsets.
+- [Java CharsetDecoder API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetDecoder.html) — reporting malformed input.
+- [Java CharsetEncoder API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/CharsetEncoder.html) — encoding Unicode and handling invalid input.
+- [Unicode Standard – Encoding Forms](https://www.unicode.org/versions/latest/core-spec/chapter-3/) — UTF-8, UTF-16, and Unicode code points.
 
-**Kết luận:** Byte order quy định cách sắp xếp bytes trong **trường số cố định**; VarInt mã hóa **số nguyên thành các nhóm 7-bit có continuation**; còn UTF-8 quy định bytes cần để biểu diễn ký tự. Một codec Netty chỉ đúng khi hai phía thống nhất cả ba, giới hạn tài nguyên, kiểm soát `ByteBuf` và kiểm thử byte-level bằng `EmbeddedChannel`. Các ví dụ minh họa kiến thức Netty 4.x, chưa thay thế vòng Content QA chuyên môn hoặc kiểm thử tích hợp của quy trình.
+**Conclusion:** Byte order defines how bytes are arranged in **fixed-width numeric fields**; VarInt encodes **integers as 7-bit groups with continuation bits**; and UTF-8 defines the bytes representing characters. A Netty codec is only correct when both ends agree on all three, enforce resource limits, manage `ByteBuf` properly, and verify byte-level behavior with `EmbeddedChannel`. Examples illustrate Netty 4.x concepts and do not replace formal Content QA or integration testing.

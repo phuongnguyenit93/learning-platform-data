@@ -1,74 +1,74 @@
-# Ghi lại giả thiết khiến một tối ưu có lợi
+# Recording the Assumptions That Make an Optimization Beneficial
 
-Một thay đổi giúp chương trình chạy nhanh hơn trong một phép thử chưa chắc làm hệ thống tốt hơn khi vận hành. Xây chỉ mục để tìm kiếm có thể hiệu quả nếu dữ liệu lớn và được truy vấn nhiều lần, nhưng lãng phí nếu chỉ tìm một lần. Thêm cache có thể giảm độ trễ ở luồng đọc lặp lại, nhưng gây dữ liệu cũ hoặc tiêu tốn bộ nhớ nếu tỷ lệ trúng thấp. Chạy nhiều tác vụ song song có thể tăng thông lượng, nhưng lại làm nghẽn cơ sở dữ liệu nếu tài nguyên phía sau đã bão hòa.
+A change that makes a program run faster in one test does not automatically improve the system in operation. Building an index for search can pay off when data is large and queried repeatedly, yet waste effort for a single lookup. Adding a cache can cut read latency on repeated reads, yet serve stale data or waste memory if the hit rate is low. Running tasks in parallel can boost throughput, yet choke the database if downstream resources are already saturated.
 
-Bài học thuộc chương **Hiệu năng và tài nguyên** của **CODE_QUALITY_FUNDAMENTALS**. Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Trọng tâm của bài này là **ghi rõ những giả thiết khiến một phương án tối ưu thực sự có lợi**, cách kiểm chứng chúng bằng số liệu và khi nào phải xem xét lại quyết định.
+This lesson belongs to the **Performance and Resources** chapter of **CODE_QUALITY_FUNDAMENTALS**. The module's goal is understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. This lesson focuses on **explicitly recording the assumptions under which an optimization actually pays off**, verifying them with metrics, and knowing when to revisit the decision.
 
-## 1. Một tối ưu chỉ có lợi trong những điều kiện nhất định
+## 1. An Optimization Only Pays Off Under Specific Conditions
 
-Một quyết định tối ưu thường dựa trên một hoặc nhiều điều kiện:
+An optimization decision typically relies on one or more conditions:
 
-- Kích thước dữ liệu đủ lớn để khác biệt thuật toán có ý nghĩa.
-- Tác vụ được lặp lại đủ nhiều để bù chi phí chuẩn bị.
-- Dữ liệu ít thay đổi nên có thể tái sử dụng kết quả hoặc cấu trúc đã tính.
-- Thành phần cần tối ưu thực sự là nút thắt của luồng nghiệp vụ.
-- Việc dùng thêm bộ nhớ vẫn nằm trong giới hạn tài nguyên.
-- Phản hồi nhanh hơn không vi phạm tính đúng đắn, độ tươi, bảo mật hoặc hợp đồng nghiệp vụ.
-- Lợi ích đo được trong môi trường đại diện lớn hơn nhiễu của phép đo và chi phí vận hành mới.
+- Data size is large enough for algorithmic differences to matter.
+- The operation repeats often enough to amortize preparation costs.
+- Data changes infrequently enough that cached results or built structures remain reusable.
+- The optimized component truly sits on the workflow's bottleneck.
+- Additional memory usage stays within resource budgets.
+- Faster responses do not violate correctness, freshness, security, or business contracts.
+- Gains measured in a representative environment exceed measurement noise and new operational costs.
 
-Nếu một điều kiện quan trọng không còn đúng, kết quả tối ưu có thể biến mất hoặc đảo chiều.
+When a key condition stops holding, the optimization's benefit can vanish or reverse.
 
-**Ví dụ:** chuyển từ `List.contains` sang `HashSet.contains` có thể giảm chi phí tìm kiếm khi tập dữ liệu lớn và có nhiều lần tra cứu. Nhưng nếu phải tạo `HashSet` mới cho mỗi lần tìm trên danh sách chỉ có vài phần tử, tổng thời gian và lượng cấp phát có thể tăng.
+**Example:** switching from `List.contains` to `HashSet.contains` can cut search work when datasets are large and lookups are frequent. Yet building a fresh `HashSet` per lookup on a list of just a few items can increase both total time and allocations.
 
-Vì vậy, câu hỏi đúng không phải “`HashSet` có nhanh hơn `List` không?” mà là **“với kích thước dữ liệu, tần suất truy vấn, đặc tính phần tử và ngân sách bộ nhớ của hệ thống này, phương án xây `HashSet` có đem lại lợi ích tổng thể không?”**
+Thus, the right question is not "is `HashSet` faster than `List`?" but **"given this system's data sizes, query frequencies, element characteristics, and memory budget, does building a `HashSet` yield a net overall benefit?"**
 
-## 2. Phân biệt dữ kiện, giả thiết và kết luận về hiệu năng
+## 2. Distinguish Facts, Assumptions, and Performance Conclusions
 
-Khi mô tả một tối ưu, cần tách rõ ba loại phát biểu.
+When documenting an optimization, clearly separate three kinds of statements.
 
-| Loại | Ví dụ | Ý nghĩa |
+| Category | Example | Meaning |
 | --- | --- | --- |
-| **Dữ kiện đã đo** | “Trong đợt thử có 10.000 mã hàng và 200 lần tra cứu mỗi lượt xử lý” | Quan sát thuộc tập dữ liệu, thời gian và môi trường đã ghi |
-| **Giả thiết** | “Trong ba tháng tới, mỗi lượt thường tra cứu ít nhất 100 mã hàng trên cùng một danh mục” | Điều được kỳ vọng nhưng có thể thay đổi |
-| **Lập luận kỹ thuật** | “Xây tập hợp tốn chi phí ban đầu nhưng tra cứu kỳ vọng nhanh hơn trên tập lớn” | Lý do phương án có thể có lợi dưới các điều kiện |
-| **Kết quả kiểm chứng** | “Trong benchmark cùng môi trường, phương án B giảm p95 thời gian của bước tra cứu theo ngưỡng chấp nhận” | Bằng chứng thu được cho một phạm vi thử cụ thể |
-| **Quyết định** | “Dùng tập hợp cho batch đọc nhiều lần, giữ cách cũ cho thao tác tra cứu đơn lẻ” | Lựa chọn được đưa ra từ yêu cầu, số đo và đánh đổi |
+| **Measured fact** | "During the test run there were 10,000 SKUs and 200 lookups per batch" | Observation tied to a recorded dataset, time, and environment |
+| **Assumption** | "Over the next three months, each run typically looks up at least 100 SKUs against one catalog" | Expected condition that may change over time |
+| **Technical rationale** | "Building a set incurs upfront cost, yet lookups run faster on large inputs" | Why the approach should help under those conditions |
+| **Verification result** | "In matching benchmarks, approach B lowered lookup-step p95 within target" | Evidence obtained within a specific test scope |
+| **Decision** | "Use the set for multi-lookup batches; keep linear scan for single lookups" | Choice derived from requirements, metrics, and trade-offs |
 
-**Dữ kiện đo ngày hôm nay không tự biến thành bảo đảm cho ngày mai.** Phải lưu phạm vi số liệu: phiên bản mã, dữ liệu, cấu hình JVM, mức tải, hạ tầng, cách đo và thời điểm lấy mẫu. Không nên trộn dữ kiện từ máy phát triển với kết luận khẳng định về sản xuất.
+**Today's measurements do not automatically guarantee tomorrow's behavior.** Record metric scope: code version, dataset, JVM settings, load level, infrastructure, measurement method, and timestamp. Never mix laptop measurements with production guarantees.
 
-Một phát biểu như “thuật toán này có Big-O tốt hơn” là lập luận có giá trị, nhưng **không tự chứng minh** độ trễ thực tế thấp hơn với kích thước đầu vào hiện có. Big-O không nói đầy đủ về hằng số, cấp phát, cache CPU, I/O, GC hoặc tải từ các tác vụ khác.
+A statement like "this algorithm has better Big-O" is valid reasoning, yet **does not prove** lower real latency at current input sizes. Big-O omits constant factors, allocations, CPU caches, I/O, GC, and competing workload traffic.
 
-## 3. Những giả thiết thường quyết định lợi ích tối ưu
+## 3. Assumptions That Commonly Determine Optimization Value
 
-| Nhóm giả thiết | Câu hỏi cần trả lời | Ví dụ điều kiện làm tối ưu mất lợi ích |
+| Assumption Group | Questions to Answer | Conditions That Negate Gains |
 | --- | --- | --- |
-| **Khối lượng đầu vào** | Dữ liệu thường, p95 và cực đại lớn bao nhiêu? | Dữ liệu luôn nhỏ, chi phí chuẩn bị lớn hơn phần tiết kiệm |
-| **Tần suất và mô hình truy cập** | Đọc nhiều hay ghi nhiều, lặp lại hay một lần? | Xây index cho một lần tìm duy nhất |
-| **Đặc điểm dữ liệu** | Dữ liệu phân bố ra sao, có trùng lặp, dễ băm, được sắp thứ tự? | Hash kém hoặc thay đổi liên tục |
-| **Nút thắt thực tế** | CPU, database, mạng, disk, lock hay bộ nhớ đang giới hạn hệ thống? | Tối ưu CPU trong khi hầu hết thời gian chờ mạng |
-| **Mức đồng thời** | Có bao nhiêu request/task cùng chạy? | Tăng số thread gây tranh chấp kết nối hoặc lock |
-| **Giới hạn bộ nhớ** | Heap, container memory, off-heap và GC còn dư địa? | Cache lớn gây GC và OOM |
-| **Độ tươi và tính đúng đắn** | Có được phép dùng dữ liệu cũ hay kết quả gần đúng? | Cache dùng cho giá hoặc hạn mức cần cập nhật tức thời |
-| **Chi phí làm mới** | Khi dữ liệu đổi, mất bao nhiêu công để xây lại chỉ mục? | Dữ liệu cập nhật liên tục, rebuild quá thường xuyên |
-| **Điều kiện triển khai** | Có đủ CPU, I/O, connection pool và quota ở môi trường thật? | Tối ưu chỉ hiệu quả trên máy đơn không bị giới hạn tài nguyên |
-| **Tính ổn định của yêu cầu** | Quy tắc, schema hoặc luồng xử lý thay đổi với nhịp nào? | Cơ chế tối ưu buộc sửa nhiều phần khi yêu cầu mới xuất hiện |
+| **Input volume** | What are typical, p95, and peak sizes? | Data stays tiny; setup outweighs savings |
+| **Access frequency & pattern** | Read-heavy or write-heavy; repeated or one-off? | Building an index for a single lookup |
+| **Data characteristics** | Distribution, duplicates, hash quality, pre-sorted? | Poor hashing or continuous mutations |
+| **Actual bottleneck** | Is CPU, database, network, disk, locks, or memory limiting? | Optimizing CPU while most time waits on network |
+| **Concurrency** | How many requests/tasks run simultaneously? | Adding threads triggers connection or lock contention |
+| **Memory limits** | Do heap, container memory, off-heap, and GC have headroom? | Large caches cause GC thrashing and OOM |
+| **Freshness & correctness** | Are stale values or approximations allowed? | Caching prices or quotas requiring instant accuracy |
+| **Refresh cost** | When data changes, how expensive is rebuilding the index? | Rapid mutations force overly frequent rebuilds |
+| **Deployment conditions** | Are CPU, I/O, connection pools, and quotas available in production? | Optimization only works on an unconstrained single host |
+| **Requirement stability** | How often do rules, schemas, or flows change? | Optimized structure forces invasive edits whenever rules change |
 
-Không nhất thiết ghi một bảng lớn cho mỗi dòng mã. Tập trung vào **giả thiết có thể làm thay đổi quyết định**: nếu nó sai, ta có còn muốn giữ phương án tối ưu hay không?
+You do not need a giant table for every line of code. Focus on **decision-changing assumptions**: if an assumption turns false, would we still want to keep this optimization?
 
-## 4. Ví dụ Java: xây chỉ mục chỉ có ích khi truy vấn đủ nhiều
+## 4. Java Example: Indexing Only Helps When Lookups Are Frequent Enough
 
-Giả sử một tác vụ cần kiểm tra các mã hàng `sku` có thuộc danh mục được phép hay không. Danh mục này được tạo thành một **snapshot** cho mỗi batch; các lần tra cứu của batch dùng cùng snapshot.
+Suppose a task checks whether `sku` codes belong to an allowed catalog. The catalog is captured as an immutable **snapshot** per batch; all lookups in that batch use the same snapshot.
 
-Có hai phương án:
+Two options:
 
-- **A — Quét danh sách:** gọi `contains` trên danh sách cho mỗi mã được hỏi.
-- **B — Xây chỉ mục:** xây `HashSet` một lần, sau đó gọi `contains` trên tập hợp.
+- **A — List scan:** call `contains` on the list for each requested code.
+- **B — Build an index:** build a `HashSet` once, then call `contains` on the set.
 
-Giả thiết về tính đúng đắn của ví dụ: mã SKU phân biệt chữ hoa/thường; `null` không được chấp nhận; mỗi truy vấn trả một boolean theo đúng thứ tự đầu vào. Các giả thiết này phải giữ nguyên khi thay thuật toán.
+Correctness assumptions in this example: SKU matching is case-sensitive; `null` is disallowed; each query returns a boolean in input order. These assumptions must hold regardless of algorithm choice.
 
-### 4.1. Mô hình đầu vào giữ dữ liệu ổn định trong một batch
+### 4.1. Input Model Keeping Data Stable Within a Batch
 
-Ví dụ sử dụng Java 17:
+Example in Java 17:
 
 ~~~java
 import java.util.List;
@@ -80,16 +80,16 @@ record SkuBatch(List<String> allowedSkus,
         Objects.requireNonNull(allowedSkus, "allowedSkus");
         Objects.requireNonNull(requestedSkus, "requestedSkus");
 
-        // Chốt snapshot theo cấu trúc; cũng từ chối phần tử null.
+        // Lock snapshot structurally; also rejects null elements.
         allowedSkus = List.copyOf(allowedSkus);
         requestedSkus = List.copyOf(requestedSkus);
     }
 }
 ~~~
 
-`List.copyOf` bảo đảm các danh sách không thể thay đổi qua API danh sách đã lưu và phần tử `null` không hợp lệ. Vì phần tử ở đây là `String` bất biến, snapshot đủ cho ví dụ. Với phần tử mutable, cần hợp đồng sở hữu dữ liệu và sao chép phù hợp hơn.
+`List.copyOf` ensures the stored lists cannot be modified through the list API and disallows `null` elements. Because elements here are immutable `String`s, the snapshot suffices for the example. For mutable elements, stronger ownership and copying contracts are needed.
 
-### 4.2. Phương án A: quét danh sách
+### 4.2. Option A: Scanning the List
 
 ~~~java
 import java.util.ArrayList;
@@ -111,11 +111,11 @@ final class SkuLookup {
 }
 ~~~
 
-Đối với danh sách không có chỉ mục tìm kiếm chuyên dụng, mỗi lần `contains` thường phải kiểm tra một số phần tử đến khi tìm thấy hoặc hết danh sách. Khi danh mục có `n` phần tử và `m` truy vấn, số lần so sánh có thể tăng đến **O(n × m)** trong trường hợp xấu.
+On a list without a dedicated search index, each `contains` call inspects elements sequentially until finding a match or reaching the end. When the catalog has `n` items and there are `m` queries, comparison count can reach **O(n × m)** in the worst case.
 
-Chi phí trên còn phụ thuộc phân bố dữ liệu: nếu phần tử thường nằm ở đầu danh sách, quét có thể dừng sớm. Với danh sách rất nhỏ hoặc một lần tra cứu, cách này dễ hiểu và có thể đủ nhanh.
+Actual cost also depends on data order: if queried items sit near the front of the list, scanning stops early. For very small lists or single lookups, this is easy to understand and often fast enough.
 
-### 4.3. Phương án B: xây `HashSet` rồi tra cứu
+### 4.3. Option B: Building a `HashSet` Then Querying
 
 ~~~java
 import java.util.ArrayList;
@@ -140,15 +140,15 @@ final class IndexedSkuLookup {
 }
 ~~~
 
-Xây tập hợp thường có chi phí thời gian kỳ vọng **O(n)**, sau đó mỗi lần `contains` có thời gian kỳ vọng gần **O(1)** khi hàm băm và dữ liệu có đặc tính phù hợp. Tổng chi phí kỳ vọng có thể được mô tả gần đúng là **O(n + m)**, đổi lại bộ nhớ bổ sung **O(n)**.
+Building the set takes roughly **O(n)** expected time, and each subsequent `contains` takes roughly **O(1)** expected time when hashes and data behave well. Total expected cost approximates **O(n + m)**, trading off **O(n)** extra memory.
 
-**Không được kết luận `HashSet` luôn nhanh hơn trong thực tế.** Nó cần cấp phát bộ nhớ và xử lý hash, có thể phát sinh GC; va chạm, cách triển khai JVM và phân bố phần tử cũng ảnh hưởng thời gian thực thi. Đặc biệt, khi `m` rất nhỏ, chi phí tạo tập hợp có thể không được bù.
+**Never conclude `HashSet` is always faster in practice.** It incurs memory allocation and hashing, potentially adding GC pressure; collisions, JVM internals, and key distribution also affect runtime. Particularly when `m` is tiny, set-building overhead may not pay off.
 
-Nếu danh mục thay đổi giữa hai batch, một chỉ mục được giữ lại phải có quy tắc cập nhật/phiên bản. Không nên âm thầm dùng snapshot cũ cho dữ liệu có yêu cầu nhất quán nghiêm ngặt.
+If the catalog changes between batches, any retained index requires versioning or refresh rules. Never silently reuse an old snapshot where strict consistency is required.
 
-### 4.4. Kiểm thử hai phương án giữ cùng hành vi
+### 4.4. Testing That Both Approaches Preserve Behavior
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -190,388 +190,388 @@ class SkuLookupTest {
 }
 ~~~
 
-Unit test này kiểm tra **tính đúng về kết quả**, không chứng minh B nhanh hơn A. Việc tối ưu chỉ được coi là có lợi khi đo hiệu năng phù hợp và xác định được chi phí tài nguyên. Hai lớp cũng có thể được viết trong cùng một đơn vị thực thi Java tùy cách tổ chức dự án.
+These unit tests verify **output correctness**, not that B beats A in speed. An optimization is proven beneficial only via proper performance measurement and resource accounting. Both classes can also live in the same Java compilation unit depending on project layout.
 
-## 5. Tính điểm hòa vốn của tối ưu bằng giả thiết có thể đo
+## 5. Estimating the Break-Even Point with Measurable Assumptions
 
-Đặt:
+Let:
 
-- `n`: số SKU trong danh mục.
-- `m`: số lần kiểm tra SKU trên cùng snapshot.
-- `T_scan`: thời gian trung bình cho một lần kiểm tra trên danh sách.
-- `T_build`: thời gian xây `HashSet` từ snapshot.
-- `T_lookup`: thời gian trung bình cho một lần kiểm tra trên tập hợp.
+- `n`: number of SKUs in the catalog.
+- `m`: number of SKU checks against the same snapshot.
+- `T_scan`: average time for one list scan check.
+- `T_build`: time to build the `HashSet` from the snapshot.
+- `T_lookup`: average time for one set lookup check.
 
-Mô hình chi phí rất đơn giản:
+A simplified cost model:
 
 ~~~text
 T_A ≈ m × T_scan
 
 T_B ≈ T_build + m × T_lookup
 
-B có lợi về thời gian nếu:
+B pays off in time when:
 m × T_scan > T_build + m × T_lookup
 ~~~
 
-Nếu `T_scan > T_lookup`, số lần truy vấn hòa vốn gần đúng là:
+Assuming `T_scan > T_lookup`, the approximate break-even query count is:
 
 `m > T_build / (T_scan - T_lookup)`
 
-**Ví dụ giả định thuần túy:** giả sử trên cùng tập dữ liệu và máy thử, xây chỉ mục mất 1 ms; quét danh sách mất trung bình 0,08 ms/lần; tra tập hợp mất 0,005 ms/lần. Khi ấy ngưỡng theo mô hình là khoảng **13,33 lần truy vấn**, tức từ **14 lần** trở lên B mới bắt đầu có lợi về thời gian kỳ vọng.
+**Purely hypothetical example:** suppose on a given dataset and machine, building the index takes 1 ms; scanning averages 0.08 ms/check; set lookup averages 0.005 ms/check. The model break-even point is roughly **13.33 lookups**, meaning B starts paying off in expected time at **14 or more lookups**.
 
-Đây **không phải kết quả benchmark** và không phải ngưỡng có thể áp dụng vào mọi dự án. Kết quả thật còn chịu ảnh hưởng của phân bố giá trị trúng/không trúng, kích thước dữ liệu, allocation, GC, biến động tải và hằng số thực thi. Mô hình cũng chưa cộng chi phí tạo snapshot, vốn được hai phương án cùng dùng trong ví dụ.
+This **is not a benchmark result** and not a universal threshold for any project. Real timings depend on hit/miss ratios, payload sizes, allocations, GC, load variance, and runtime constants. The model also omits snapshot construction cost, which both variants share here.
 
-Điều quan trọng là lập luận giúp đặt **câu hỏi đo đạc đúng**: m thực tế bao nhiêu, chi phí build có thể tái sử dụng bao nhiêu lượt, dữ liệu thay đổi với tần suất nào, và bộ nhớ có đủ không?
+The key value of this reasoning is framing the **right measurement questions**: what is actual `m`, how many lookups amortize build cost, how often does data change, and does memory allow it?
 
-### 5.1. Những thay đổi làm quyết định đảo chiều
+### 5.1. Changes That Flip the Decision
 
-| Nếu giả thiết thay đổi | Tác động đến lựa chọn |
+| If This Assumption Changes | Impact on Choice |
 | --- | --- |
-| `m` giảm còn 1–2 truy vấn/batch | Chi phí xây `HashSet` có thể không đáng |
-| `n` tăng mạnh, `m` vẫn lớn | Lợi thế thuật toán của chỉ mục có thể tăng |
-| Dữ liệu danh mục sửa liên tục | Chi phí xây lại hoặc đồng bộ chỉ mục tăng |
-| Nhiều batch dùng chung một danh mục bất biến | Có thể tái sử dụng chỉ mục, nhưng phải rõ phiên bản và vòng đời |
-| Heap bị giới hạn, GC tăng | Chi phí bộ nhớ có thể lấn át lợi ích CPU |
-| Phần lớn SKU cần tra nằm ở đầu danh sách rất ngắn | Quét tuyến tính có thể đủ tốt dù độ phức tạp lý thuyết kém hơn |
-| `equals` hoặc `hashCode` không phù hợp | Tính đúng đắn và chi phí tra cứu có thể bị ảnh hưởng |
+| `m` drops to 1–2 queries/batch | Building `HashSet` may not pay off |
+| `n` surges while `m` stays large | Algorithmic advantage of indexing grows |
+| Catalog mutates constantly | Rebuild or synchronization costs rise |
+| Many batches share one immutable catalog | Index reuse becomes attractive, requiring clear versioning and lifecycle |
+| Heap tightens and GC climbs | Memory cost may outweigh CPU savings |
+| Most queried SKUs sit near the start of a tiny list | Linear scan may suffice despite worse Big-O |
+| `equals` or `hashCode` behaves poorly | Correctness and lookup cost can suffer |
 
-**Điều kiện xem lại** nên gắn với những thay đổi như trên chứ không chỉ ghi “sẽ tối ưu thêm khi chậm”.
+**Re-evaluation triggers** should tie to concrete shifts like these rather than vague notes like "optimize later if slow".
 
-## 6. Kiểm chứng tối ưu: đo trước và sau trên cùng giả thiết
+## 6. Verifying Optimizations: Before and After on Matching Assumptions
 
-Một phép đo hữu ích phải cho biết **đã chạy tải gì, trong điều kiện nào, đo điều gì, và kết quả biến động ra sao**. Ví dụ, so sánh A và B trên một danh sách toàn mã trùng không phản ánh danh mục có độ đa dạng lớn.
+A useful measurement reports **what load ran, under which conditions, what was measured, and how much results varied**. Comparing A and B on a list full of identical codes fails to represent diverse production catalogs.
 
-### 6.1. Chọn workload đại diện
+### 6.1. Choosing Representative Workloads
 
-Đối với bài toán tìm SKU, nên bao gồm:
+For the SKU lookup problem, include:
 
-1. **Kích thước danh mục:** nhỏ, điển hình, p95 và lớn nhất có cơ sở.
-2. **Số lần tra cứu/batch:** 1, vài lần, hàng chục, hàng trăm tùy dữ liệu thật.
-3. **Tỷ lệ tìm thấy:** không trúng, trúng nhiều, trúng ở đầu/cuối khi quét.
-4. **Độ trùng lặp:** SKU danh mục có trùng hay không; yêu cầu nghiệp vụ dùng tập hợp hay danh sách.
-5. **Phân bố đầu vào:** độ dài chuỗi, ký tự, phân bố hash và tính lặp lại.
-6. **Tần suất cập nhật:** chỉ mục có được xây một lần hoặc phải xây lại thường xuyên?
-7. **Mức tải và đồng thời:** một luồng hay nhiều batch cùng xử lý, có tranh chấp tài nguyên không?
+1. **Catalog sizes:** small, typical, p95, and justifiable maximum.
+2. **Lookups per batch:** 1, a few, dozens, or hundreds reflecting real data.
+3. **Match rates:** zero hits, high hits, hits early vs. late in scans.
+4. **Duplication:** whether catalog SKUs repeat, and whether business rules call for set or list semantics.
+5. **Input distribution:** string lengths, character sets, hash distributions, and repetition.
+6. **Update frequency:** built once vs. rebuilt frequently?
+7. **Load & concurrency:** single-threaded vs. concurrent batches competing for resources?
 
-Không được tối ưu cho một tập dữ liệu quá đẹp hoặc cố ý khác xa sản xuất rồi suy rộng kết quả.
+Never tune solely for an artificially clean dataset and extrapolate widely.
 
-### 6.2. Đo đúng thứ cần cải thiện
+### 6.2. Measure What Actually Needs Improvement
 
-| Thước đo | Khi nào cần | Điểm dễ hiểu nhầm |
+| Yardstick | When Needed | Common Misreadings |
 | --- | --- | --- |
-| **Latency mỗi request/batch** | Quan trọng với thời gian phản hồi người dùng | Trung bình đẹp có thể che p95/p99 xấu |
-| **Throughput** | Job xử lý lượng lớn, dịch vụ có tải đồng thời | Tăng throughput có thể làm hàng đợi và latency tăng |
-| **CPU time / utilization** | Tối ưu tính toán | CPU giảm không đồng nghĩa toàn luồng nhanh hơn nếu I/O chi phối |
-| **Allocation rate, peak heap** | Đánh giá index, cache, bản sao dữ liệu | Tối ưu thời gian có thể làm tăng áp lực GC |
-| **GC pause và tần suất GC** | Hệ thống Java bị giới hạn bộ nhớ | Một phép chạy ngắn có thể chưa phản ánh GC khi tải dài |
-| **I/O, số query, tải database** | Batching, cache, thay truy vấn | Giảm số query nhưng tăng dữ liệu trả về có thể vẫn chậm |
-| **p50/p95/p99** | Quan sát phân bố độ trễ | Cần mẫu đủ lớn, định nghĩa cửa sổ và cùng điều kiện tải |
-| **Tỷ lệ lỗi, timeout** | Đảm bảo tối ưu không làm mất độ tin cậy | Thành công nhanh hơn không bù lỗi hoặc mất dữ liệu |
+| **Per-request/batch latency** | User-facing response times | Good averages can mask poor p95/p99 |
+| **Throughput** | High-volume jobs, concurrent services | Raising throughput can increase queues and latency |
+| **CPU time / utilization** | Compute optimization | Lower CPU does not speed up flows dominated by I/O |
+| **Allocation rate, peak heap** | Evaluating indexes, caches, copies | Optimizing runtime can increase GC pressure |
+| **GC pause & frequency** | Memory-constrained Java services | Short runs may hide GC issues under sustained load |
+| **I/O, query count, DB load** | Batching, caching, query changes | Fewer queries returning bigger payloads can still be slow |
+| **p50/p95/p99** | Observing latency distributions | Requires adequate samples, defined windows, and matching load |
+| **Error & timeout rates** | Ensuring optimization preserves reliability | Failing fast never compensates for errors or dropped data |
 
-Nếu mục tiêu là cải thiện p95 của API, chỉ đo thời gian của hàm `contains` là chưa đủ. Cần xác minh phần tính toán đó **đóng góp đáng kể** vào thời gian toàn yêu cầu và tối ưu thực sự cải thiện kết quả đầu cuối.
+If the goal is improving API p95, timing `contains` alone is insufficient. Confirm that step **contributes meaningfully** to total request time and that the optimization measurably improves end-to-end results.
 
-### 6.3. Đo đúng cách trong Java
+### 6.3. Measuring Properly in Java
 
-Đo `System.nanoTime()` cho một lần gọi nhỏ dễ bị nhiễu bởi JIT, class loading, GC, tối ưu của JVM, scheduling và hoạt động các tiến trình khác. Benchmark vi mô có thể cần **JMH** để quản lý warm-up, số lần đo, mức song song, trạng thái benchmark và ngăn tối ưu loại bỏ phép tính không được dùng.
+Manual `System.nanoTime()` timings over tiny calls are easily skewed by JIT, class loading, GC, JVM optimizations, scheduling, and competing processes. Microbenchmarks often need **JMH** to manage warm-up, measurement iterations, concurrency, state scoping, and dead-code prevention.
 
-Khi làm benchmark:
+When benchmarking:
 
-- Dùng **cùng máy, JVM, phiên bản mã, tham số và dữ liệu** cho hai phương án, hoặc ghi rõ khác biệt.
-- Có giai đoạn **warm-up** phù hợp; không so một phương án chạy lạnh với phương án đã được JIT tối ưu.
-- **Tiêu thụ kết quả** một cách hợp lệ, tránh phép tính bị JVM loại bỏ vì không quan sát được.
-- Lặp phép đo và xem **độ phân tán**, không chỉ chọn lần nhanh nhất.
-- Đo **allocation và GC** khi phương án cấp phát cấu trúc mới.
-- Tách kết quả **microbenchmark** khỏi tải thực của cả request hoặc batch.
-- Tránh benchmark trong khi nhiều tác vụ nặng không kiểm soát cùng chạy trên máy.
-- Ghi các giới hạn: một máy thử không đại diện cho mọi cấu hình triển khai.
+- Use **the same machine, JVM, code build, flags, and data** across options, or note any differences explicitly.
+- Include proper **warm-up**; never compare cold execution against JIT-optimized execution.
+- **Consume outputs** properly so the JVM cannot eliminate unused work.
+- Repeat measurements and check **variance**, rather than picking the fastest run.
+- Measure **allocation and GC** when adding new structures.
+- Separate **microbenchmark** numbers from real end-to-end request or batch loads.
+- Avoid benchmarking alongside heavy uncontrolled background processes.
+- State limitations: one test machine does not represent every deployment target.
 
-Bài học này chỉ mô tả phương pháp; không tuyên bố đã chạy benchmark hay có kết quả từ một hệ thống cụ thể.
+This lesson describes methodology; it does not claim to have run benchmarks or produced results on any specific system.
 
-### 6.4. Một tối ưu phải vượt qua kiểm tra tính đúng đắn
+### 6.4. Every Optimization Must Pass Correctness Checks
 
-Trước khi công bố cải thiện, cần chạy test xác nhận cùng input cho cùng output theo hợp đồng, đặc biệt các trường hợp biên, dữ liệu thiếu, trùng lặp và lỗi. Các giải pháp có thể nhanh hơn vì **bỏ qua một bước bắt buộc**, nhưng khi đó không phải tối ưu hợp lệ.
+Before reporting gains, run tests proving identical inputs yield identical contract outputs, especially edge cases, missing values, duplicates, and errors. Implementations can run faster by **skipping a mandatory check**, which makes them invalid optimizations.
 
-## 7. Tối ưu cache: lợi ích phụ thuộc tỷ lệ trúng và độ tươi dữ liệu
+## 7. Caching Optimizations: Gains Depend on Hit Rate and Freshness
 
-Cache thường được đề xuất để giảm độ trễ đọc từ database hoặc API. Tuy nhiên, nó chỉ có lợi nếu có đủ lần đọc lặp, chi phí lấy dữ liệu nguồn đáng kể và chính sách cập nhật phù hợp.
+Caching is often proposed to cut database or API read latency. Yet it pays off only with enough repeated reads, significant origin fetch costs, and sound update policies.
 
-Giả sử:
+Let:
 
-- `h`: tỷ lệ trúng cache (hit ratio), tính trong workload đang xét.
-- `L_hit`: chi phí đọc một lần trúng cache.
-- `L_miss`: chi phí một lần miss, bao gồm lấy nguồn dữ liệu và cập nhật cache khi cần.
-- `L_overhead`: chi phí điều phối, kiểm tra hoặc đồng bộ bổ sung không nằm trong hai giá trị kia.
+- `h`: cache hit ratio within the evaluated workload.
+- `L_hit`: cost of a cache hit.
+- `L_miss`: cost of a miss, including origin fetch and cache population when needed.
+- `L_overhead`: extra coordination, lookup, or synchronization overhead not included above.
 
-Mô hình thời gian trung bình gần đúng:
+Approximate average latency model:
 
 `E[L_cache] ≈ h × L_hit + (1 - h) × L_miss + L_overhead`
 
-Để cache có lợi về thời gian trung bình, kết quả trên phải **nhỏ hơn đường đọc không cache ở cùng điều kiện**. Còn phải xét độ trễ đuôi, vì nhiều request đồng thời bị miss có thể gây tải đột biến, đặc biệt khi cache hết hạn hàng loạt.
+To beat uncached reads on average under matching conditions, this expected latency must stay **below the uncached path**. Also inspect tail latency, since concurrent misses can cause load surges—especially during simultaneous expirations.
 
-### 7.1. Giả thiết phải ghi khi bật cache
+### 7.1. Assumptions to Record When Enabling Caching
 
-| Giả thiết | Vì sao quan trọng | Điều kiện xem lại |
+| Assumption | Why It Matters | Re-Evaluation Trigger |
 | --- | --- | --- |
-| Tỷ lệ đọc lặp đủ cao | Ít hit thì cache chỉ thêm bước trung gian | Hit ratio thấp hơn mức hòa vốn theo số đo |
-| Dữ liệu cho phép độ trễ cập nhật | Dữ liệu cũ có thể vi phạm nghiệp vụ | Có yêu cầu phản ánh giá/tồn kho tức thời |
-| Key phản ánh đúng danh tính dữ liệu | Key thiếu tenant/version dễ trả nhầm | Thêm loại người dùng, tenant, phiên bản hoặc cách định danh mới |
-| Cache có giới hạn dung lượng | Dữ liệu tích lũy có thể làm tăng heap/GC | Peak memory hoặc eviction vượt ngưỡng vận hành |
-| Có chính sách làm mới/invalidation | Giá trị có thể sống quá hạn | Thay đổi nguồn dữ liệu thường xuyên hơn |
-| Tải miss được kiểm soát | Miss đồng thời có thể làm nghẽn backend | Tăng timeout, áp lực kết nối hoặc số lần gọi nguồn |
-| Dữ liệu cache không chứa thông tin vượt quyền | Cache chung có thể rò dữ liệu giữa người dùng | Thay đổi mô hình phân quyền hoặc phạm vi chia sẻ |
+| High enough repeat-read rate | With few hits, caching is pure overhead | Hit ratio falls below measured break-even |
+| Data tolerates update lag | Stale reads can break business rules | Near-real-time prices or stock become required |
+| Keys capture full data identity | Keys missing tenant/version return wrong entries | New user roles, tenants, versions, or identifiers appear |
+| Cache size is bounded | Unchecked entries bloat heap/GC | Peak memory or evictions exceed operational thresholds |
+| Refresh/invalidation policy exists | Entries can outlive validity | Origin data changes more frequently than expected |
+| Miss load is controlled | Concurrent misses can overwhelm backends | Timeouts, connection pressure, or origin calls spike |
+| Cached entries respect access scopes | Shared caches can leak cross-user data | Authorization model or sharing scope changes |
 
-**Tỷ lệ hit cao không tự chứng minh tính đúng đắn**. Một cache trả giá cũ 99% số lần có thể đạt hiệu năng tốt nhưng gây lỗi thanh toán. Mức chấp nhận độ tươi và tính nhất quán phải là ràng buộc rõ ràng, không bị thay thế bằng một con số latency.
+**High hit ratio does not prove correctness.** A cache serving stale prices 99% of the time may look fast while breaking billing. Freshness and consistency tolerances must be explicit constraints, never sacrificed for latency.
 
-### 7.2. Cách ghi điều kiện xem lại thay vì “cache cho nhanh”
+### 7.2. Recording Re-Evaluation Triggers Instead of "Cache for Speed"
 
-> “Bật cache danh mục phiên bản bất biến, giới hạn kích thước theo ngân sách bộ nhớ, khi workload có nhiều lần đọc lặp. Giữ kết quả nếu p95 request cải thiện đáng kể và không tăng lỗi/GC vượt ngưỡng. Xem lại khi cấu trúc key thay đổi, dữ liệu không còn bất biến, hit ratio giảm hoặc độ trễ đuôi tăng khi miss hàng loạt.”
+> "Enable versioned immutable catalog caching, size-bounded within memory budget, for workloads with heavy repeat reads. Keep if request p95 improves meaningfully without pushing errors or GC past thresholds. Re-evaluate if key dimensions change, data ceases to be immutable, hit ratio drops, or tail latency spikes during mass misses."
 
-Đây là **mẫu mô tả**, chưa phải thông số sẵn dùng. Mức “đáng kể”, ngưỡng hit ratio, dung lượng và độ trễ phải được xác định bằng yêu cầu cùng số liệu của chính hệ thống.
+This is a **documentation template**, not ready-made thresholds. What counts as "meaningful", hit-ratio minimums, capacities, and latency thresholds must come from your own system's requirements and metrics.
 
-## 8. Batching và N+1: giảm số chuyến đi, nhưng không gộp vô hạn
+## 8. Batching and N+1: Fewer Round Trips, Not Unlimited Batches
 
-Một tác vụ đọc 100 đơn hàng và với mỗi đơn lại truy vấn người mua có thể tạo **một truy vấn danh sách + 100 truy vấn người mua**. Việc gom truy vấn hoặc lấy dữ liệu theo batch có thể giảm overhead mạng và chi phí round-trip.
+Reading 100 orders and querying the buyer for each creates **1 list query + 100 buyer queries**. Batching queries or fetches cuts network overhead and round-trip counts.
 
-Lợi ích thường dựa trên các giả thiết:
+Gains usually rest on these assumptions:
 
-- Chi phí một lần round-trip đến database đáng kể.
-- Nhiều truy vấn có thể gộp theo hợp đồng mà không thay đổi ý nghĩa dữ liệu.
-- Kích thước batch không vượt giới hạn tham số, payload, bộ nhớ hoặc thời gian xử lý.
-- Các bản ghi được trả về có thể ánh xạ đúng theo khóa, không nhầm tenant hoặc phạm vi quyền.
-- Chất lượng query plan, index và tải database vẫn phù hợp.
+- Per-round-trip latency to the database is substantial.
+- Queries can merge under the contract without altering data semantics.
+- Batch size respects parameter counts, payload sizes, memory, and timeouts.
+- Returned rows map cleanly to keys without crossing tenants or access scopes.
+- Query plans, indexes, and DB load remain healthy.
 
-**Tối ưu không đồng nghĩa batch càng lớn càng tốt.** Một truy vấn quá lớn có thể trả nhiều dữ liệu không cần thiết, tăng bộ nhớ, thời gian giữ kết nối hoặc lock, gây timeout và làm chậm request khác.
+**Optimizing never means "make batches as huge as possible".** Oversized queries return unnecessary data, spike memory, hold connections/locks longer, cause timeouts, and stall smaller requests.
 
-Một chính sách batch hợp lý nên ghi: kích thước và phân bố batch hiện tại, thời gian thực thi, số truy vấn giảm, tải DB, giới hạn nguồn và điều kiện xem lại khi dữ liệu tăng. Với đường ghi, thêm giao dịch và xử lý thất bại một phần vào đánh giá.
+A sound batch policy records current batch size distributions, execution durations, query-count savings, DB load, origin limits, and triggers to revisit as data grows. For writes, evaluate transactions and partial-failure handling too.
 
-## 9. Song song hóa: lợi ích phụ thuộc nút thắt và giới hạn tài nguyên
+## 9. Parallelism: Gains Depend on Bottlenecks and Resource Limits
 
-Chuyển vòng lặp tuần tự thành tác vụ song song có thể giảm thời gian hoàn thành khi công việc độc lập và có tài nguyên nhàn rỗi. Nhưng tăng số worker cũng tăng số yêu cầu đồng thời đến database, API đối tác, disk hoặc cùng một lock.
+Converting sequential loops into parallel tasks cuts completion time when work is independent and resources sit idle. Yet adding workers also increases concurrent load on databases, partner APIs, disks, or shared locks.
 
-Một số giả thiết cần xác minh:
+Assumptions to verify:
 
-- Các tác vụ **độc lập** hoặc có mô hình đồng bộ rõ ràng.
-- Công việc thuộc loại CPU-bound hay I/O-bound; có bao nhiêu tài nguyên thực dùng được?
-- Pool kết nối và quota của các phụ thuộc có chịu nổi mức đồng thời mới?
-- Kết quả có cần giữ thứ tự hoặc tính quyết định không?
-- Retry, timeout và cancel có thể làm tác dụng phụ lặp không?
-- Hàng đợi tác vụ có giới hạn, tạo **backpressure** khi tải tăng không?
+- Tasks are **independent** or follow a well-defined synchronization model.
+- Work is CPU-bound vs. I/O-bound, and actual usable resources exist.
+- Connection pools and downstream quotas tolerate higher concurrency.
+- Results do not require sequential side-effect ordering or strict determinism.
+- Retries, timeouts, and cancellations will not duplicate side effects.
+- Task queues are bounded, providing **backpressure** under rising load.
 
-**Ví dụ:** dịch vụ có pool database tối đa 10 kết nối. Việc tăng executor từ 10 lên 100 worker không tạo thêm 90 kết nối DB. Nó có thể chỉ làm nhiều task chờ, tăng bộ nhớ hàng đợi và độ trễ đuôi.
+**Example:** a service has a DB pool capped at 10 connections. Increasing executor workers from 10 to 100 does not create 90 extra DB connections. It may simply queue more tasks, increase queue memory, and worsen tail latency.
 
-Khi ghi quyết định song song hóa, nên nêu rõ **mức đồng thời đang thử**, **ngân sách tài nguyên**, **tải của hệ thống phụ thuộc** và **ngưỡng dừng/mở rộng**. Không chỉ báo “throughput cao hơn” mà bỏ qua p99, tỷ lệ timeout và sức khỏe của thành phần phía sau.
+When recording a parallelization decision, state **tested concurrency**, **resource budgets**, **dependency load**, and **stop/scaling thresholds**. Never report only "higher throughput" while ignoring p99, timeouts, and downstream health.
 
-## 10. Tối ưu thời gian có thể làm tăng chi phí bộ nhớ và vận hành
+## 10. Speed Optimizations Can Increase Memory and Operational Cost
 
-Một cấu trúc dữ liệu giúp tra cứu nhanh hơn nhưng tốn RAM hơn; một cache giảm I/O nhưng giữ nhiều đối tượng sống lâu; một pipeline song song giảm thời gian của một batch nhưng tạo thêm luồng, buffer và hàng đợi.
+A faster lookup structure consumes more RAM; a cache cuts I/O while holding long-lived objects; a parallel pipeline speeds up a batch while adding threads, buffers, and queues.
 
-| Tối ưu | Lợi ích có thể có | Chi phí cần theo dõi |
+| Optimization | Potential Benefit | Costs to Monitor |
 | --- | --- | --- |
-| `HashSet` thay quét danh sách | Tra cứu kỳ vọng nhanh khi nhiều lần tìm | Chi phí xây index, bộ nhớ O(n), GC |
-| Cache kết quả | Giảm số lần lấy dữ liệu nguồn | Bộ nhớ, dữ liệu cũ, invalidation, cache stampede |
-| Batch truy vấn | Giảm round-trip và số lần gọi DB | Payload lớn, query plan, thời gian khóa/kết nối |
-| Xử lý song song | Tăng thông lượng hoặc giảm batch duration | Tranh chấp, queue, tài nguyên phụ thuộc, khó tái hiện |
-| Giữ dữ liệu trong bộ nhớ | Tránh đọc/parse lặp | Heap, giới hạn container, mất dữ liệu khi restart |
-| Dùng thuật toán ít cấp phát | Giảm áp lực GC | Có thể tăng độ phức tạp và rủi ro sửa lỗi |
-| Precompute/bảng tra | Giảm thời gian tính lặp | Dung lượng, chi phí làm mới và đồng bộ phiên bản |
+| `HashSet` over list scan | Expected fast lookups for repeated queries | Index build cost, O(n) memory, GC |
+| Result caching | Fewer origin fetches | Memory, staleness, invalidation, cache stampedes |
+| Query batching | Fewer round trips and DB calls | Large payloads, query plans, lock/connection duration |
+| Parallel execution | Higher throughput or shorter batch duration | Contention, queues, dependency limits, harder reproduction |
+| Retaining data in memory | Avoids repeated reading/parsing | Heap, container limits, loss on restart |
+| Low-allocation algorithms | Cuts GC pressure | Can raise code complexity and bug risk |
+| Precomputation / lookup tables | Cuts repeated computation | Storage, refresh cost, version sync |
 
-Trong JVM, cần phân biệt **heap**, **off-heap/native memory**, bộ nhớ stack và giới hạn tổng của container. Heap còn dư không có nghĩa tiến trình không thể bị hệ điều hành hoặc container kết thúc vì vượt tổng bộ nhớ. Khi tối ưu, đo **peak memory** và allocation trong workload đại diện thay vì chỉ xem kích thước biến hay `Runtime.freeMemory()` tại một thời điểm.
+In the JVM, distinguish **heap**, **off-heap/native memory**, thread stacks, and overall container limits. Free heap does not stop the OS or container from killing a process exceeding total memory limits. When optimizing, measure **peak memory** and allocations under representative loads rather than checking variable sizes or `Runtime.freeMemory()` at one instant.
 
-**Hiệu quả tài nguyên** có thể tính bằng công sức vận hành và năng lực hệ thống, không chỉ tốc độ. Một tối ưu cần thêm cluster cache, cơ chế làm mới, cảnh báo và quy trình phục hồi có thể không đáng nếu latency ban đầu đã đáp ứng mục tiêu.
+**Resource efficiency** encompasses operational effort and system capacity, not speed alone. An optimization needing a cache cluster, refresh pipelines, alerts, and recovery runbooks may not pay off if current latency already meets targets.
 
-## 11. Giả thiết về dữ liệu, độ ổn định và tính đúng đắn
+## 11. Assumptions About Data, Stability, and Correctness
 
-Một tối ưu đáng tin phải **giữ hành vi quan sát được theo hợp đồng**, trừ khi yêu cầu chủ động cho phép một mức xấp xỉ hoặc độ trễ cập nhật.
+A trustworthy optimization **preserves observable contract behavior**, unless requirements explicitly permit controlled approximation or update lag.
 
-Ví dụ:
+Examples:
 
-- Dùng `HashSet` để kiểm tra **có thuộc tập hợp** có thể phù hợp, nhưng dùng tập hợp thay danh sách **cần giữ thứ tự và số lần xuất hiện** sẽ làm thay đổi ngữ nghĩa.
-- Cache thông tin sản phẩm có thể phù hợp cho **mô tả ít đổi**, nhưng có thể không phù hợp cho **số dư hoặc hạn mức giao dịch** cần xác thực tại thời điểm cập nhật.
-- Batching giúp giảm round-trip nhưng phải giữ đúng **thứ tự dữ liệu nếu hợp đồng yêu cầu**, quyền truy cập từng bản ghi và ngữ nghĩa transaction.
-- Parallel stream có thể thay đổi **thứ tự tác dụng phụ**; không được dùng nếu nghiệp vụ phụ thuộc thứ tự mà chưa có cơ chế bảo đảm.
-- Dùng giá trị ước lượng để tăng tốc có thể hữu ích trong gợi ý sản phẩm, nhưng không được tự ý áp dụng cho số tiền phải thanh toán.
+- `HashSet` fits **membership checks**, whereas replacing a list where **order and duplicate counts** matter alters semantics.
+- Caching product info works for **slow-changing descriptions**, yet can fail for **account balances or transaction limits** requiring validation at commit time.
+- Batching cuts round trips yet must preserve **required ordering**, per-record permissions, and transactional semantics.
+- `parallelStream` can alter **side-effect ordering**; never use it where business order matters without proper coordination.
+- Approximate values can speed up product recommendations, yet must never substitute for billed payment totals.
 
-Khi viết giả thiết, cần ghi **những bất biến không được phá vỡ** bên cạnh lợi ích kỳ vọng. Điều này giúp ngăn tình huống kết quả chạy nhanh hơn vì đã bỏ qua kiểm tra, xử lý ít dữ liệu hơn hoặc trả thông tin không đủ mới.
+When documenting assumptions, list **invariants that must never break** alongside expected gains. This prevents mistaking "ran faster because checks were skipped, fewer items processed, or stale data returned" for valid optimization.
 
-## 12. Đặt quyết định tối ưu trong bối cảnh end-to-end
+## 12. Placing Optimization Decisions in an End-to-End Context
 
-Giả sử một endpoint có p95 là 280 ms, trong đó bước tra cứu SKU bằng danh sách chỉ chiếm phần rất nhỏ, còn phần lớn thời gian chờ DB.
+Suppose an endpoint has a 280 ms p95, where an SKU list scan takes only a tiny slice while database waits dominate.
 
-Chuyển từ danh sách sang tập hợp có thể giảm thời gian của bước nhỏ đó, nhưng **không nhất thiết làm p95 của endpoint giảm đáng kể**. Tối ưu một đoạn mã không nằm trên đường găng cũng có thể không tạo lợi ích thấy được cho người dùng.
+Switching from a list to a set trims that tiny slice, yet **may barely move endpoint p95**. Optimizing code off the critical path often delivers no user-visible benefit.
 
-Phân tích bottleneck có thể dùng:
+A bottleneck analysis workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Đặt mục tiêu end-to-end] --> B[Đo baseline có bối cảnh]
-    B --> C[Xác định nút thắt và chi phí chính]
-    C --> D[Viết giả thiết khiến tối ưu có lợi]
-    D --> E[Chọn thay đổi tối thiểu và bảo vệ tính đúng]
-    E --> F[Benchmark và kiểm thử tải đại diện]
-    F --> G{Đạt mục tiêu mà không phá ràng buộc?}
-    G -- Không --> H[Giữ baseline hoặc sửa giả thiết]
-    G -- Có --> I[Áp dụng có quan sát và rollback]
+    A[Set end-to-end target] --> B[Measure baseline with context]
+    B --> C[Identify bottleneck & primary costs]
+    C --> D[Record assumptions making optimization beneficial]
+    D --> E[Pick minimal change & guard correctness]
+    E --> F[Benchmark & run representative load tests]
+    F --> G{Meets target without breaking constraints?}
+    G -- No --> H[Keep baseline or revise hypothesis]
+    G -- Yes --> I[Roll out with observability & rollback]
     H --> C
-    I --> J[Theo dõi điều kiện xem lại]
-    J --> K{Bối cảnh thay đổi?}
-    K -- Có --> C
-    K -- Không --> J
+    I --> J[Monitor re-evaluation triggers]
+    J --> K{Context changed?}
+    K -- Yes --> C
+    K -- No --> J
 ~~~
 
-**Amdahl's law** nhắc rằng khi một phần công việc chiếm tỷ lệ nhỏ trong tổng thời gian, tối ưu phần đó chỉ có giới hạn tác động đến toàn bộ luồng. Tuy nhiên, các hệ thống có tải đồng thời và hàng đợi có thể có hành vi phi tuyến: giảm chút thời gian ở một nút thắt đang sát bão hòa đôi khi tạo tác động lớn hơn dự kiến. Vì vậy, mô hình lý thuyết cần được đối chiếu bằng đo đạc end-to-end.
+**Amdahl's Law** reminds us that when one segment takes a small share of total time, optimizing it has a bounded effect on the whole flow. However, concurrent systems with queues behave non-linearly: shaving time off a near-saturated bottleneck can occasionally yield larger gains than expected. Always verify theory with end-to-end measurement.
 
-Nếu SLO đã được đáp ứng ổn định, không nên mặc nhiên tăng độ phức tạp chỉ để giảm vài microsecond. Có thể ưu tiên cải thiện độ tin cậy, rủi ro bộ nhớ hoặc khả năng bảo trì.
+If SLOs are already met comfortably, avoid adding complexity just to save a few microseconds. Invest instead in reliability, memory safety, or maintainability.
 
-## 13. Ghi quyết định tối ưu theo mẫu có thể kiểm chứng
+## 13. Documenting Optimization Decisions in a Verifiable Format
 
-Một bản ghi tối ưu không cần dài, nhưng phải đủ thông tin để người khác biết **tại sao cách này có lợi** và **khi nào không còn phù hợp**.
+An optimization record need not be long, yet must tell readers **why this helps** and **when it stops fitting**.
 
 ~~~markdown
-# OPT-007 — <tên tối ưu>
-Trạng thái: Đề xuất / Đã chấp nhận / Cần xem lại / Đã thay thế
-Ngày, chủ sở hữu và phạm vi áp dụng:
+# OPT-007 — <optimization name>
+Status: Proposed / Accepted / Needs Review / Superseded
+Date, owner, and scope:
 
-Mục tiêu:
-- Luồng hoặc thao tác cần cải thiện:
-- Thước đo/SLO và điều không được làm xấu đi:
+Goal:
+- Flow or operation to improve:
+- Metric/SLO and guardrails that must not regress:
 
 Baseline:
-- Phiên bản mã, môi trường, cấu hình JVM:
-- Kích thước và phân bố dữ liệu, mức đồng thời:
-- Độ trễ / throughput / CPU / memory / lỗi trước tối ưu:
-- Nguồn số liệu, thời gian và độ tin cậy:
+- Code version, environment, JVM config:
+- Data size and distribution, concurrency level:
+- Pre-optimization latency / throughput / CPU / memory / errors:
+- Metric source, timestamp, and confidence:
 
-Giả thiết khiến tối ưu có lợi:
-- A1: <quy mô hoặc tần suất có thể kiểm chứng>
-- A2: <mô hình đọc/ghi hoặc khả năng tái sử dụng>
-- A3: <ngân sách CPU, I/O, heap hoặc quota>
-- A4: <hợp đồng dữ liệu và tính đúng đắn phải giữ>
+Assumptions making optimization beneficial:
+- A1: <verifiable scale or frequency>
+- A2: <read/write pattern or reusability>
+- A3: <CPU, I/O, heap, or quota budget>
+- A4: <data contracts and correctness invariants to preserve>
 
-Phương án:
-- Cách thực hiện và điểm thay đổi:
-- Chi phí mới: bộ nhớ, phức tạp, GC, vận hành:
-- Phương án giữ nguyên và phương án thay thế:
+Approach:
+- Implementation and modified touchpoints:
+- New costs: memory, complexity, GC, operations:
+- Baseline fallback and alternatives:
 
-Bằng chứng:
-- Benchmark/test dùng cùng workload và môi trường:
-- Kết quả trước/sau và độ biến động:
-- Kiểm thử tính đúng đắn, trường hợp biên và lỗi:
-- Giới hạn của kết luận:
+Evidence:
+- Benchmarks/tests on matching workload and environment:
+- Before/after metrics and variance:
+- Correctness, boundary, and failure tests:
+- Conclusion bounds:
 
-Quyết định:
-- Có áp dụng không? Tại sao?
-- Cách triển khai an toàn, theo dõi và quay lui:
+Decision:
+- Adopt or not? Why?
+- Safe rollout, monitoring, and rollback plan:
 
-Điều kiện xem lại:
-- Metric/ngưỡng/sự kiện nào làm giả thiết có thể sai?
-- Ai theo dõi, nguồn đo và mốc rà soát?
-- Khi kích hoạt sẽ kiểm tra và quyết định gì?
+Re-evaluation triggers:
+- Metrics/thresholds/events invalidating assumptions?
+- Owner, data source, and review cadence?
+- Action when triggered?
 ~~~
 
-Các số liệu và ngưỡng phải có **đơn vị** và **khoảng thời gian**. “Cache đạt 90%” chưa đủ: là 90% hit trên request nào, trong giờ cao điểm hay cả tuần, với tập dữ liệu nào? “Giảm 20%” chưa đủ nếu không biết baseline, p50 hay p95 và độ biến động phép đo.
+Numbers and thresholds must include **units** and **time windows**. "Cache hits 90%" is incomplete: 90% of which requests, during peak or all week, on which dataset? "20% faster" is incomplete without stating baseline, p50 vs. p95, and measurement variance.
 
-### 13.1. Ví dụ bản ghi quyết định cho bài toán SKU
+### 13.1. Example Decision Record for the SKU Problem
 
-**Đề xuất:** thay quét danh sách bằng chỉ mục `HashSet` trong batch nhiều lần tra cứu.
+**Proposal:** replace list scanning with a `HashSet` index for multi-lookup batches.
 
-**Giả thiết:** batch thường tra cứu nhiều mã SKU trên một snapshot ổn định; lượng bộ nhớ bổ sung đủ nhỏ; việc kiểm tra membership không phụ thuộc thứ tự hoặc số lần xuất hiện.
+**Assumptions:** batches typically look up many SKUs against a stable snapshot; added memory fits comfortably; membership checks do not rely on order or duplicate counts.
 
-**Bằng chứng cần thu:** phân bố `n` và `m`, thời gian build, thời gian tra cứu cả batch, allocation/GC, tỷ lệ tìm thấy, kết quả giống nhau giữa hai thuật toán. Chưa có benchmark thật thì **trạng thái vẫn là giả thuyết**, không gọi là tối ưu đã được chứng minh.
+**Evidence to gather:** distributions of `n` and `m`, build time, full-batch lookup time, allocation/GC, match rate, and output equivalence across both algorithms. Until real benchmarks run, **status remains a hypothesis**, never a proven optimization.
 
-**Điều kiện xem lại:** số lần truy vấn/batch giảm, snapshot đổi quá thường xuyên, heap áp lực, hoặc chức năng chuyển sang cần bảo toàn thứ tự/tần suất phần tử.
+**Re-evaluation triggers:** lookups per batch drop, snapshots mutate too frequently, heap pressure rises, or requirements expand to preserve element ordering/frequencies.
 
-**Lựa chọn có thể xảy ra:** dùng scan cho đường ít tra cứu và dùng chỉ mục cho batch có lợi theo số đo. Không cần ép toàn bộ hệ thống dùng cùng một cấu trúc chỉ vì một luồng được cải thiện.
+**Likely outcome:** keep linear scan for small single-lookup paths and use indexing for batches where measurements prove it pays off. Never force the whole system onto one structure just because one flow benefited.
 
-### 13.2. Ví dụ bản ghi cho cache ở dịch vụ đọc
+### 13.2. Example Record for a Read-Service Cache
 
-**Đề xuất:** cache dữ liệu danh mục theo phiên bản để giảm truy vấn tới nguồn.
+**Proposal:** cache catalog data by version to cut origin queries.
 
-**Giả thiết:** phiên bản dữ liệu bất biến trong thời gian hiệu lực, nhiều request cùng tra khóa, hit ratio đủ cao, và ngân sách bộ nhớ cho phép.
+**Assumptions:** data versions are immutable during validity, many requests query shared keys, hit ratio is high enough, and memory budget permits.
 
-**Bằng chứng cần thu:** phân bố hit/miss, p95/p99 cả API, mức sử dụng bộ nhớ, GC, số query DB, độ tươi dữ liệu, tải miss đồng thời.
+**Evidence to gather:** hit/miss distribution, end-to-end API p95/p99, memory usage, GC, DB query counts, data freshness, and concurrent miss load.
 
-**Điều kiện xem lại:** API bắt đầu yêu cầu dữ liệu gần thời gian thực, thay đổi khóa chứa tenant hoặc quyền, cache stampede, hoặc độ trễ trên đường miss vượt ngưỡng. Nếu những điều kiện này xuất hiện, phải đánh giá lại cache **trước khi** tiếp tục mở rộng dung lượng.
+**Re-evaluation triggers:** the API begins requiring near-real-time freshness, key dimensions expand to include tenant or permissions, cache stampedes occur, or miss-path latency breaches thresholds. Whenever these appear, re-evaluate the cache **before** expanding capacity.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**“Big-O tốt hơn nên chắc chắn nhanh hơn.”** Không đúng với mọi kích thước và môi trường. Độ phức tạp tiệm cận không thể thay thế phép đo chi phí chuẩn bị, cấp phát và thời gian thực.
+**"Better Big-O guarantees it is faster."** False across all sizes and environments. Asymptotic complexity never replaces measuring setup, allocation, and real runtime.
 
-**“Đã benchmark trên laptop nên production cũng nhanh tương tự.”** Chưa đủ. CPU, bộ nhớ, GC, mạng, dữ liệu, mức đồng thời và giới hạn container có thể khác. Cần đo với workload và môi trường đại diện.
+**"Benchmarked on my laptop, so production will be just as fast."** Insufficient. CPU, memory, GC, network, datasets, concurrency, and container limits differ. Measure on representative workloads and environments.
 
-**“Cache hit ratio cao nghĩa là tối ưu thành công.”** Không đủ. Cache có thể trả dữ liệu cũ hoặc không cải thiện p95 nếu đường miss và backend quá chậm. Cần kiểm tra cả hợp đồng và kết quả end-to-end.
+**"High cache hit ratio means the optimization succeeded."** Insufficient. Caching can serve stale values or fail to help p95 if miss paths and backends stay slow. Check both contracts and end-to-end outcomes.
 
-**“Tăng số thread luôn tăng throughput.”** Không. Nhiều worker có thể làm tăng tranh chấp, thời gian chờ kết nối, queue và lỗi timeout.
+**"More threads always mean more throughput."** False. Extra workers can worsen contention, connection waits, queues, and timeouts.
 
-**“Giảm thời gian chạy là đủ, không cần đo bộ nhớ.”** Sai. Tăng allocation có thể tạo áp lực GC hoặc vượt giới hạn bộ nhớ ở tải cao.
+**"Lower runtime is enough; no need to measure memory."** Wrong. Rising allocations can add GC pressure or hit container OOMs under heavy traffic.
 
-**“Chỉ cần đo trung bình.”** Không phù hợp khi người dùng quan tâm độ trễ đuôi, hoặc lỗi xuất hiện trong giờ cao điểm. Cần chọn phân vị và thời gian đo theo mục tiêu.
+**"Averages alone are enough."** Unsuitable when users feel tail latency or errors cluster during peak traffic. Pick percentiles and windows matching goals.
 
-**“Tối ưu một hàm nhỏ tức là đã tối ưu cả hệ thống.”** Không nhất thiết. Phải chứng minh hàm đó ảnh hưởng đáng kể tới thời gian hoặc tài nguyên của luồng được ưu tiên.
+**"Optimizing one small function optimizes the whole system."** Not necessarily. Prove that function drives meaningful time or resources on the priority path.
 
-**“Điểm benchmark đẹp hơn có thể bù kết quả sai.”** Không. Một tối ưu vi phạm hợp đồng dữ liệu, bảo mật hoặc khả năng khôi phục không được coi là cải thiện chất lượng hợp lệ.
+**"Better benchmark scores excuse wrong outputs."** False. Any optimization violating data contracts, security, or recovery is invalid.
 
-**“Giả thiết đã đúng khi viết code thì không cần xem lại.”** Không. Quy mô, tải, môi trường, quyền truy cập và yêu cầu nghiệp vụ đều có thể đổi.
+**"Assumptions that held when writing the code never need revisiting."** False. Scale, traffic, environments, permissions, and business rules all evolve.
 
-**“Tối ưu thì càng nhiều cache/index càng tốt.”** Không. Mỗi cấu trúc có chi phí xây, làm mới, giữ bộ nhớ, vận hành và độ phức tạp khi thay đổi.
+**"More caches and indexes are always better."** False. Every structure carries build, refresh, memory, operational, and maintenance costs.
 
-**“Một ngưỡng đẹp là bằng chứng.”** Ngưỡng tùy ý không phản ánh yêu cầu. Phải gắn ngưỡng với SLO, ngân sách tài nguyên, dữ liệu đo hoặc hạn chế nghiệp vụ có căn cứ.
+**"An arbitrary pretty threshold is evidence."** Arbitrary thresholds do not reflect requirements. Anchor thresholds to SLOs, resource budgets, measured data, or justified business bounds.
 
-**“Không có cảnh báo hiệu năng thì chắc chắn không cần đo.”** Phân tích tĩnh có thể bỏ qua đường găng runtime, tranh chấp, dữ liệu và hệ thống bên ngoài. Profiling và đo đạc phải theo mục tiêu vận hành.
+**"No performance alerts means no need to measure."** Static inspection misses runtime critical paths, contention, real data, and external dependencies. Profile and measure against operational goals.
 
-## 15. Bài tập vận dụng
+## 15. Applied Exercises
 
-### Tình huống A — `HashSet` cho một truy vấn
+### Scenario A — `HashSet` for a Single Lookup
 
-Ứng dụng kiểm tra một SKU duy nhất trên danh mục 12 phần tử. Lập trình viên xây `HashSet` mới ngay trước mỗi lần `contains`.
+An application checks one single SKU against a 12-item catalog. A developer builds a fresh `HashSet` right before every `contains` call.
 
-**Câu hỏi:** giả thiết nào có thể khiến tối ưu không đáng?
+**Question:** which assumption makes this optimization unrewarding?
 
-**Gợi ý:** số truy vấn `m = 1` và danh mục nhỏ làm chi phí xây index khó được bù. Nên giữ scan nếu đáp ứng mục tiêu hoặc đo để quyết định, thay vì suy từ Big-O.
+**Hint:** query count `m = 1` and a small catalog make index construction hard to amortize. Keep linear scan if targets are met or measure to decide, rather than guessing from Big-O.
 
-### Tình huống B — Cache danh mục có giá thay đổi
+### Scenario B — Catalog Cache with Changing Prices
 
-Một trang bán hàng thêm cache để giảm p95 từ nguồn dữ liệu. Cache có hit ratio tốt, nhưng giá thay đổi trong lúc khách xác nhận mua hàng.
+A storefront adds a cache to cut p95 from its data source. Hit ratio looks great, yet prices change mid-checkout while customers confirm purchases.
 
-**Câu hỏi:** tại sao số đo hiệu năng chưa đủ để giữ cache?
+**Question:** why are performance metrics alone insufficient to keep the cache?
 
-**Gợi ý:** cần hợp đồng về độ tươi và giá áp dụng tại thời điểm thanh toán. Cache có thể phù hợp cho hiển thị, nhưng bước chốt giao dịch cần dùng phiên bản giá đã được xác thực theo quy tắc nghiệp vụ. Không cho phép tốc độ làm sai số tiền.
+**Hint:** you need explicit freshness and checkout-pricing contracts. Caching may fit display views, whereas transaction confirmation must validate authoritative price versions per business rules. Speed must never corrupt payment amounts.
 
-### Tình huống C — Parallel batch làm database chậm
+### Scenario C — Parallel Batch Slowing the Database
 
-Một job xử lý nhanh hơn khi tăng từ 2 lên 8 worker, nhưng chậm đi khi tăng từ 8 lên 32 worker; p99 của API khác cũng xấu hơn.
+A job runs faster from 2 to 8 workers, then slows down from 8 to 32 workers; another API's p99 degrades too.
 
-**Câu hỏi:** giả thiết nào đã sai hoặc chưa được ghi?
+**Question:** which assumption failed or went unrecorded?
 
-**Gợi ý:** database, connection pool hoặc I/O phía sau có thể đã bão hòa. Phải đo tải phụ thuộc, queue, số kết nối và latency của các dịch vụ khác; tối ưu chỉ hợp lệ nếu không vi phạm ngân sách tài nguyên dùng chung và SLO liên quan.
+**Hint:** the database, connection pool, or downstream I/O likely saturated. Measure dependency load, queues, connection counts, and sibling service latency; optimizations are valid only within shared resource budgets and related SLOs.
 
-### Tình huống D — Benchmark chạy nhanh nhưng GC tăng
+### Scenario D — Fast Benchmark, Yet Rising GC
 
-Phiên bản mới giữ một chỉ mục lớn trong heap. Thời gian CPU của thao tác tra cứu giảm, nhưng hệ thống bị dừng GC dài hơn khi tải cao.
+A new version keeps a large index on heap. Lookup CPU drops, yet the system suffers longer GC pauses under heavy traffic.
 
-**Câu hỏi:** cần đo thêm gì?
+**Question:** what else must be measured?
 
-**Gợi ý:** allocation, heap đỉnh, tần suất/pause GC, p95/p99 end-to-end và mức đồng thời. Lợi ích CPU phải được so với chi phí bộ nhớ và trải nghiệm người dùng thực.
+**Hint:** allocation rate, peak heap, GC frequency/pauses, end-to-end p95/p99, and concurrency. CPU gains must be weighed against memory cost and real user experience.
 
-### Tình huống E — Tối ưu sau khi nhu cầu thay đổi
+### Scenario E — Optimization After Requirements Shift
 
-Một dịch vụ từng xử lý 100 truy vấn cho mỗi snapshot. Sau khi đổi sản phẩm, mỗi request chỉ còn một truy vấn; mã vẫn xây chỉ mục cho từng request.
+A service once ran 100 lookups per snapshot. Following a product change, each request now runs only one lookup, yet the code still builds an index on every request.
 
-**Câu hỏi:** quyết định ban đầu sai hay chỉ hết phù hợp?
+**Question:** was the original choice wrong, or did it simply become outdated?
 
-**Gợi ý:** có thể quyết định ban đầu hợp lý theo dữ kiện cũ. Nên xem lại khi `m` giảm dưới điểm hòa vốn, đo phương án hiện tại so với scan và ghi quyết định mới. Lịch sử giả thiết giúp hiểu **tại sao cần đổi** mà không đổ lỗi cho lựa chọn cũ.
+**Hint:** the initial decision may have been sound under old facts. Re-evaluate once `m` drops below break-even, measure current indexing against scanning, and document the updated decision. Recorded assumptions explain **why change is warranted** without blaming past work.
 
-## 16. Checklist trước khi chốt một tối ưu
+## 16. Pre-Decision Checklist for Any Optimization
 
-- **Mục tiêu:** muốn giảm p95, tăng throughput, giảm CPU, tiết kiệm RAM hay chi phí vận hành?
-- **Baseline:** có số đo trước tối ưu trong môi trường và workload được mô tả không?
-- **Nút thắt:** thành phần định sửa có thực sự ảnh hưởng đến mục tiêu end-to-end?
-- **Giả thiết:** lợi ích phụ thuộc vào kích thước, tần suất, độ lặp dữ liệu, ổn định snapshot và đồng thời nào?
-- **Điểm hòa vốn:** có chi phí xây/làm mới, cấp phát hoặc đồng bộ nào phải được bù?
-- **Bộ nhớ:** heap, GC, off-heap và giới hạn container có còn đủ dư địa?
-- **Tính đúng:** kết quả, thứ tự, trùng lặp, quyền và độ tươi dữ liệu có giữ nguyên theo hợp đồng không?
-- **Kiểm chứng:** hai phương án được đo trên cùng điều kiện, nhiều lần và có dữ liệu đủ đại diện?
-- **Rủi ro vận hành:** phương án mới có thêm cache, queue, chính sách invalidation hoặc phụ thuộc cần theo dõi?
-- **Quay lui:** nếu p99, lỗi hoặc GC xấu đi sau triển khai, có cách trở về baseline?
-- **Điều kiện xem lại:** biết rõ metric/ngưỡng/sự kiện nào khiến giả thiết không còn đúng, ai chịu trách nhiệm rà soát?
+- **Goal:** reducing p95, raising throughput, cutting CPU, saving RAM, or lowering operational cost?
+- **Baseline:** are pre-optimization measurements recorded in a documented environment and workload?
+- **Bottleneck:** does the modified component truly affect the end-to-end target?
+- **Assumptions:** upon what sizes, frequencies, data repetition, snapshot stability, and concurrency do gains depend?
+- **Break-even:** are build/refresh, allocation, or synchronization costs actually amortized?
+- **Memory:** do heap, GC, off-heap, and container limits retain safe headroom?
+- **Correctness:** are results, ordering, duplicates, permissions, and freshness preserved per contract?
+- **Verification:** were both options measured under identical conditions across repeated runs with representative data?
+- **Operational risk:** does the new approach introduce caches, queues, invalidation rules, or dependencies needing monitoring?
+- **Rollback:** if p99, errors, or GC worsen after rollout, is there a clean path back to baseline?
+- **Re-evaluation triggers:** do we know which metrics, thresholds, or events invalidate assumptions, and who reviews them?
 
-**Ghi lại giả thiết khiến một tối ưu có lợi** là cách biến nhận định “nhanh hơn” thành quyết định kỹ thuật có thể kiểm chứng. Một tối ưu tốt không chỉ cải thiện con số cục bộ mà còn giữ tính đúng đắn, phù hợp với ngân sách tài nguyên và dễ được đánh giá lại khi workload thay đổi. Trong **CODE_QUALITY_FUNDAMENTALS**, đó là cách xây dựng mã **đáng tin cậy khi vận hành, dễ hiểu về lý do thiết kế và dễ thay đổi khi bối cảnh hiệu năng không còn như trước**.
+**Recording the assumptions that make an optimization beneficial** turns "faster" claims into verifiable engineering decisions. A strong optimization improves not just a local metric, but also preserves correctness, fits resource budgets, and remains easy to re-evaluate as workloads evolve. Within **CODE_QUALITY_FUNDAMENTALS**, that is how you build code that is **reliable in operation, clear in design rationale, and safe to change when performance context shifts**.

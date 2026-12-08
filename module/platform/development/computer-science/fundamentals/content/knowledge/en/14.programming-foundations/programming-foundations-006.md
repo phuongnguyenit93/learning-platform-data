@@ -1,9 +1,9 @@
-# Phạm vi tên, che khuất tên và thời gian sống của dữ liệu
+# Name Scope, Name Shadowing, and Data Lifetime
 
-> **Chương:** Nền tảng lập trình  
-> **Trọng tâm:** Hiểu tên được định nghĩa và tra cứu ở đâu, vì sao các tên giống nhau có thể chỉ những giá trị khác nhau, cách hàm lồng nhau giữ trạng thái, và vì sao một đối tượng hoặc tài nguyên có thể sống lâu hơn tên biến xuất hiện trong mã nguồn. Các ví dụ chính sử dụng Python 3; những ngôn ngữ khác có quy tắc riêng.
+> **Chapter:** Programming Foundations  
+> **Focus:** Understanding where names are defined and resolved, why identical names can refer to different values, how nested functions retain state, and why an object or resource can outlive the variable name appearing in source code. Primary examples use Python 3; other languages have their own rules.
 
-Giả sử một chương trình quản lý thư viện có biến `so_sach = 10`. Một hàm cũng đặt tên `so_sach` cho một giá trị tạm:
+Suppose a library management program has a variable `so_sach = 10`. A function also uses the name `so_sach` for a temporary value:
 
 ```python
 so_sach = 10
@@ -18,34 +18,34 @@ assert in_ton_kho() == 3
 assert so_sach == 10
 ```
 
-Vì sao hai tên cùng viết `so_sach` lại có giá trị khác nhau? Và nếu hàm trả về một danh sách thay vì một số nguyên, danh sách ấy có biến mất khi hàm kết thúc không?
+Why do two names both written `so_sach` hold different values? And if the function returns a list instead of an integer, does that list disappear when the function finishes?
 
-Để trả lời, cần phân biệt **ba vấn đề**:
+To answer, distinguish **three issues**:
 
-1. **Phạm vi tên** (*scope*): nơi trong chương trình có thể tham chiếu tên.
-2. **Liên kết tên** (*binding*) và **che khuất tên** (*shadowing*): một tên được gắn với đối tượng nào, tên ở phạm vi gần hơn có thể làm tên ở phạm vi ngoài khó truy cập ra sao.
-3. **Thời gian sống** (*lifetime*): đối tượng và tài nguyên còn tồn tại hoặc còn được sử dụng trong bao lâu.
+1. **Scope:** where in the program a name can be referenced.
+2. **Binding** and **shadowing:** which object a name is bound to, and how a name in a closer scope can make an outer name harder to access.
+3. **Lifetime:** how long an object or resource continues to exist or remain usable.
 
-Những vấn đề này liên quan nhau nhưng **không đồng nhất**. Tên cục bộ có thể hết phạm vi, trong khi đối tượng mà nó từng trỏ tới vẫn còn sống do được trả về hoặc được giữ trong một closure.
+These issues are related yet **not identical**. A local name can leave scope while the object it once pointed to stays alive because it was returned or captured in a closure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tên**, **giá trị**, **đối tượng**, **phạm vi**, **liên kết**, **thời gian sống** và **tác dụng phụ**.
-2. Dự đoán cách Python tìm tên theo nguyên tắc **LEGB**: Local, Enclosing, Global, Builtins.
-3. Giải thích khi nào một tên trong hàm là cục bộ và vì sao có thể phát sinh `UnboundLocalError`.
-4. Nhận diện **che khuất tên**, đặc biệt khi tên cục bộ trùng với tên ở phạm vi ngoài hoặc tên hàm dựng sẵn.
-5. Dùng `global` và `nonlocal` đúng ngữ nghĩa, hiểu các hệ quả đối với việc quản lý trạng thái.
-6. Giải thích **closure**, hành vi **late binding**, và cách duy trì trạng thái mà không dùng biến toàn cục.
-7. Phân biệt **gán lại tên** và **sửa đối tượng có thể biến đổi** khi nhiều tên cùng tham chiếu đối tượng.
-8. Giải thích vì sao `del` không luôn hủy đối tượng ngay, và vì sao thời gian sống của **tệp, khóa, kết nối mạng** cần quản lý riêng với biến.
-9. Phát hiện lỗi do trạng thái dùng chung trong hàm, lớp, chương trình nhiều luồng và tác vụ bất đồng bộ.
-10. Đưa ra kiểm thử, bất biến và nguyên tắc thiết kế để giới hạn phạm vi trạng thái, giảm rò rỉ tài nguyên và làm chương trình dễ suy luận.
+1. Distinguish **name**, **value**, **object**, **scope**, **binding**, **lifetime**, and **side effects**.
+2. Predict how Python resolves names using the **LEGB** rule: Local, Enclosing, Global, Builtins.
+3. Explain when a name inside a function is local and why `UnboundLocalError` can occur.
+4. Identify **name shadowing**, especially when a local name collides with an outer name or a built-in function name.
+5. Use `global` and `nonlocal` with accurate semantics, understanding their implications for state management.
+6. Explain **closures**, **late binding** behavior, and how to maintain state without global variables.
+7. Distinguish **rebinding a name** from **mutating a mutable object** when multiple names reference the same object.
+8. Explain why `del` does not always destroy an object immediately, and why lifetimes of **files, locks, and network connections** must be managed separately from variables.
+9. Detect bugs caused by shared state in functions, classes, multithreaded programs, and asynchronous tasks.
+10. Apply tests, invariants, and design principles to restrict state scope, reduce resource leaks, and make programs easier to reason about.
 
-## 2. Tên, liên kết và đối tượng: ba lớp không nên trộn
+## 2. Names, Bindings, and Objects: Three Layers Not to Mix
 
-Xét:
+Consider:
 
 ```python
 ma_sach = "BK-127"
@@ -53,24 +53,24 @@ so_luong = 5
 danh_sach = ["BK-127", "BK-128"]
 ```
 
-Ở đây:
+Here:
 
-- `ma_sach`, `so_luong` và `danh_sach` là **tên** (*names*).
-- `"BK-127"`, `5` và danh sách là những **đối tượng/giá trị** được xử lý.
-- Phép `=` tạo hoặc thay đổi **liên kết giữa tên và đối tượng** tại phạm vi thích hợp.
+- `ma_sach`, `so_luong`, and `danh_sach` are **names**.
+- `"BK-127"`, `5`, and the list are the **objects/values** being manipulated.
+- `=` creates or changes the **binding between a name and an object** in the appropriate scope.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-Môi trường tên:
-    ma_sach   ──────> đối tượng str "BK-127"
-    so_luong  ──────> đối tượng int 5
-    danh_sach ──────> đối tượng list ["BK-127", "BK-128"]
+Name environment:
+    ma_sach   ──────> str object "BK-127"
+    so_luong  ──────> int object 5
+    danh_sach ──────> list object ["BK-127", "BK-128"]
 ```
 
-Một tên **không phải** bản thân đối tượng. Đổi tên đang tham chiếu đối tượng nào cũng không mặc nhiên thay đổi đối tượng cũ.
+A name **is not** the object itself. Changing which object a name references does not automatically change the old object.
 
-### 2.1. Hai tên có thể chỉ cùng một đối tượng
+### 2.1. Two Names Can Point to the Same Object
 
 ```python
 a = ["A", "B"]
@@ -83,9 +83,9 @@ b.append("C")
 assert a == ["A", "B", "C"]
 ```
 
-Phép `b = a` không sao chép list. Cả hai tên cùng tham chiếu một list; `b.append` sửa list nên đọc qua `a` cũng thấy thay đổi.
+`b = a` does not copy the list. Both names reference one list; `b.append` mutates the list, so reading via `a` also sees the change.
 
-### 2.2. Gán lại một tên không nhất thiết sửa đối tượng cũ
+### 2.2. Rebinding a Name Does Not Necessarily Modify the Old Object
 
 ```python
 a = ["A", "B"]
@@ -97,23 +97,23 @@ assert b == ["X"]
 assert a is not b
 ```
 
-Hành động `b = ["X"]` gắn `b` với list mới; list cũ vẫn được `a` tham chiếu.
+`b = ["X"]` binds `b` to a new list; the old list is still referenced by `a`.
 
-### 2.3. Phạm vi là quy tắc nhìn thấy tên, không phải vị trí bộ nhớ
+### 2.3. Scope Is a Name-Visibility Rule, Not a Memory Location
 
-Một tên có thể có phạm vi cục bộ của hàm, nhưng đối tượng nó trỏ tới có thể:
+A name may have function-local scope, yet the object it points to may:
 
-- Là đối tượng mới được tạo trong hàm.
-- Là đối tượng đã tồn tại được truyền vào qua tham số.
-- Là đối tượng được nhiều tên ở các phạm vi khác nhau cùng tham chiếu.
+- Be a newly created object inside the function.
+- Be an existing object passed in via a parameter.
+- Be an object referenced simultaneously by multiple names in different scopes.
 
-Vì vậy “biến cục bộ” không đồng nghĩa “dữ liệu mà nó trỏ tới chỉ có một bản, chỉ được một hàm sử dụng hoặc chắc chắn biến mất khi hàm kết thúc”.
+Therefore, "local variable" does not mean "the data it points to has only one copy, is used by only one function, or definitely disappears when the function finishes."
 
-## 3. Phạm vi tên là gì?
+## 3. What Is Name Scope?
 
-**Phạm vi** (*scope*) mô tả vùng chương trình mà một tên được tra cứu theo những quy tắc ngôn ngữ. **Không gian tên** (*namespace*) là ánh xạ từ tên tới các liên kết, chẳng hạn không gian tên của một module hoặc của một lần gọi hàm.
+**Scope** describes the region of a program where a name is resolved under language rules. A **namespace** is a mapping from names to bindings, such as a module's namespace or a function call's namespace.
 
-Trong ví dụ:
+In this example:
 
 ```python
 nguong_mac_dinh = 5
@@ -128,16 +128,16 @@ assert co_du_sach(7) is True
 assert co_du_sach(3) is False
 ```
 
-- `nguong_mac_dinh` được gán ở mức **module**.
-- `so_ban` là **tham số**, đóng vai trò tên cục bộ cho mỗi lần gọi.
-- `nguong_tam` là tên được gán **bên trong hàm**, nên là tên cục bộ của hàm.
-- Hàm vẫn có thể đọc `nguong_mac_dinh` từ module vì không có tên cục bộ tương ứng che khuất nó.
+- `nguong_mac_dinh` is assigned at the **module** level.
+- `so_ban` is a **parameter**, acting as a local name for each call.
+- `nguong_tam` is assigned **inside the function**, so it is a local name of the function.
+- The function can still read `nguong_mac_dinh` from the module because no corresponding local name shadows it.
 
-### 3.1. Phạm vi từ vựng và phạm vi động
+### 3.1. Lexical Scope vs. Dynamic Scope
 
-Trong phần lớn trường hợp Python, các hàm lồng nhau sử dụng **phạm vi từ vựng** (*lexical/static scoping*): vị trí hàm **được định nghĩa trong mã nguồn** quyết định những phạm vi ngoài nào nó có thể tham chiếu.
+In most Python cases, nested functions use **lexical/static scoping**: where the function **is defined in source code** determines which outer scopes it can reference.
 
-Ví dụ:
+Example:
 
 ```python
 ten = "module"
@@ -156,13 +156,13 @@ ham = tao_ham()
 assert ham() == "bao quanh"
 ```
 
-Khi gọi `ham()` ở bên ngoài `tao_ham`, nó vẫn đọc giá trị từ **phạm vi hàm bao quanh lúc định nghĩa**, không tự động đọc `ten="module"` tại vị trí gọi.
+When `ham()` is called outside `tao_ham`, it still reads the value from **the enclosing function scope at definition time**, rather than automatically reading `ten="module"` at the call site.
 
-Ngược lại, ở một ngôn ngữ hoặc cơ chế dùng **phạm vi động**, việc tra tên có thể dựa vào chuỗi lời gọi hiện hành. Không nên áp dụng cách hiểu “hàm sẽ lấy biến gần nhất trên call stack” cho closure Python.
+Conversely, in a language or mechanism using **dynamic scoping**, name lookup can depend on the active call chain. Do not apply "the function picks the nearest variable on the call stack" to Python closures.
 
-### 3.2. Thời gian sống không phải phạm vi
+### 3.2. Lifetime Is Not Scope
 
-Một tên `x` bên trong hàm thường chỉ được tra trực tiếp trong hàm đó. Nhưng nếu hàm trả về đối tượng:
+A name `x` inside a function can typically only be looked up directly inside that function. Yet if the function returns the object:
 
 ```python
 def tao_danh_sach() -> list[int]:
@@ -174,35 +174,35 @@ ket_qua = tao_danh_sach()
 assert ket_qua == [1, 2, 3]
 ```
 
-Sau khi `tao_danh_sach()` kết thúc, tên `temp` không còn được dùng như biến cục bộ của lời gọi đã xong; **list vẫn tồn tại** vì `ket_qua` giữ tham chiếu tới nó.
+After `tao_danh_sach()` finishes, the name `temp` is no longer active as a local variable of that completed call; **the list still exists** because `ket_qua` holds a reference to it.
 
-Đây là phân biệt xuyên suốt bài học: **phạm vi cho biết tên có thể được tra ở đâu; thời gian sống của đối tượng phụ thuộc cách đối tượng được giữ và quản lý**.
+This is a recurring distinction throughout the lesson: **scope tells where a name can be resolved; object lifetime depends on how the object is retained and managed**.
 
-## 4. Quy tắc LEGB của Python
+## 4. Python's LEGB Rule
 
-Để tra một tên trong biểu thức bên trong hàm, quy tắc nhập môn **LEGB** là:
+To look up a name in an expression inside a function, the introductory **LEGB** rule is:
 
-1. **L — Local:** phạm vi cục bộ của hàm đang chạy.
-2. **E — Enclosing:** các phạm vi hàm bao quanh theo định nghĩa từ vựng, từ trong ra ngoài.
-3. **G — Global:** không gian tên của module nơi hàm được định nghĩa.
-4. **B — Builtins:** những tên dựng sẵn như `len`, `sum`, `print`.
+1. **L — Local:** the local scope of the currently executing function.
+2. **E — Enclosing:** enclosing function scopes in lexical order, from inner to outer.
+3. **G — Global:** the namespace of the module where the function was defined.
+4. **B — Builtins:** built-in names such as `len`, `sum`, `print`.
 
 ```mermaid
 flowchart TD
-    N["Tra một tên trong hàm"] --> L{"Tồn tại liên kết Local?"}
-    L -- "Có" --> RL["Dùng tên cục bộ"]
-    L -- "Không" --> E{"Có liên kết trong Enclosing?"}
-    E -- "Có" --> RE["Dùng tên ở hàm bao quanh"]
-    E -- "Không" --> G{"Có liên kết ở module?"}
-    G -- "Có" --> RG["Dùng tên ở module"]
-    G -- "Không" --> B{"Có tên dựng sẵn?"}
-    B -- "Có" --> RB["Dùng builtin"]
-    B -- "Không" --> ERR["NameError"]
+    N["Look up a name inside a function"] --> L{"Local binding exists?"}
+    L -- "Yes" --> RL["Use local name"]
+    L -- "No" --> E{"Binding in Enclosing?"}
+    E -- "Yes" --> RE["Use enclosing function name"]
+    E -- "No" --> G{"Binding in module?"}
+    G -- "Yes" --> RG["Use module name"]
+    G -- "No" --> B{"Built-in name exists?"}
+    B -- "Yes" --> RB["Use builtin"]
+    B -- "No" --> ERR["NameError"]
 ```
 
-Sơ đồ giúp nhớ **thứ tự tra cứu**. Tuy nhiên, việc Python xác định tên nào là *local* còn phụ thuộc cú pháp gán trong toàn bộ thân hàm; một tên đã được phân loại local nhưng chưa có giá trị có thể gây `UnboundLocalError` thay vì được tra tiếp ở phạm vi ngoài.
+The flowchart helps remember **lookup order**. However, how Python determines which names are *local* depends on assignment syntax across the entire function body; a name classified as local that does not yet have a value can raise `UnboundLocalError` rather than falling back to outer scopes.
 
-### 4.1. Minh họa bốn mức
+### 4.1. Illustrating All Four Levels
 
 ```python
 nguon = "global"
@@ -220,24 +220,24 @@ def ben_ngoai():
 
 assert ben_ngoai() == "local"
 assert nguon == "global"
-assert len([1, 2]) == 2  # len: tên dựng sẵn nếu không bị che khuất.
+assert len([1, 2]) == 2  # len: built-in name if not shadowed.
 ```
 
-Nếu bỏ phép gán local trong `ben_trong`, hàm tìm `nguon` ở enclosing và nhận `"enclosing"`. Nếu bỏ cả liên kết enclosing, hàm tiếp tục tìm ở module và nhận `"global"`.
+If you remove the local assignment in `ben_trong`, the function finds `nguon` in enclosing and gets `"enclosing"`. If you also remove the enclosing binding, it looks further in the module and gets `"global"`.
 
-### 4.2. Không gian tên global là của **module định nghĩa hàm**
+### 4.2. The Global Namespace Belongs to the **Defining Module**
 
-Trong Python, từ `global` không có nghĩa “mọi module trong ứng dụng dùng chung một biến”. Hàm tra tên ở không gian tên của **module chứa định nghĩa hàm**, không tự lấy các tên cùng cách viết trong module gọi nó.
+In Python, `global` does not mean "every module in the application shares one variable." A function looks up names in the namespace of **the module containing the function definition**, not automatically picking up identically spelled names in whichever module calls it.
 
-Khi chia chương trình thành nhiều module, các module có thể có tên `config` khác nhau. Việc viết `global config` trong module A chỉ cho phép gán tên `config` của **module A**, không tự sửa mọi tên `config` trong các module khác.
+When splitting a program across modules, modules can have distinct `config` names. Writing `global config` in module A only permits assigning to `config` in **module A**, without automatically modifying `config` in other modules.
 
-### 4.3. LEGB là mô hình cơ bản, không bao trùm mọi cú pháp
+### 4.3. LEGB Is a Baseline Model, Not Comprehensive for All Syntax
 
-Thân định nghĩa **lớp**, **comprehension**, **exception handler** và **biểu thức gán** có quy tắc chi tiết riêng. LEGB rất hữu ích để hiểu hàm lồng nhau, nhưng không nên thay thế việc kiểm tra ngữ nghĩa cú pháp cụ thể.
+**Class** bodies, **comprehensions**, **exception handlers**, and **assignment expressions** have their own detailed rules. LEGB is great for understanding nested functions, but should not replace checking exact syntax semantics.
 
-## 5. Biến cục bộ, tham số và lỗi `UnboundLocalError`
+## 5. Local Variables, Parameters, and `UnboundLocalError`
 
-### 5.1. Mỗi lần gọi hàm có các liên kết cục bộ riêng
+### 5.1. Each Function Call Has Its Own Local Bindings
 
 ```python
 def tinh_thue(gia: int, ty_le: float) -> float:
@@ -249,11 +249,11 @@ assert tinh_thue(100, 0.1) == 10.0
 assert tinh_thue(200, 0.1) == 20.0
 ```
 
-`gia`, `ty_le` và `tien_thue` là tên cục bộ trong mỗi lần gọi. Hai lần gọi có thể tồn tại đồng thời trong những tình huống đệ quy/bất đồng bộ; không nên coi chúng là cùng một ô lưu trạng thái dùng chung chỉ vì cùng tên.
+`gia`, `ty_le`, and `tien_thue` are local names in each call. Two calls can coexist concurrently in recursive or async scenarios; do not treat them as one shared storage cell merely because they share names.
 
-### 5.2. Gán trong hàm làm Python phân loại tên là local
+### 5.2. Assigning Inside a Function Makes Python Classify the Name as Local
 
-Xét:
+Consider:
 
 ```python
 so_ban = 10
@@ -264,16 +264,16 @@ def tang_sai():
     return so_ban
 ```
 
-Nếu gọi `tang_sai()`, Python phát sinh `UnboundLocalError`. Tại sao?
+Calling `tang_sai()` raises `UnboundLocalError`. Why?
 
-- Trong thân hàm có phép gán `so_ban = ...`.
-- Khi phân tích hàm, Python xem `so_ban` là **tên cục bộ**, trừ khi có khai báo phạm vi thích hợp.
-- Nhưng lúc đánh giá vế phải `so_ban + 1`, tên cục bộ ấy **chưa được gán giá trị**.
-- Vì vậy Python **không tự động quay ra tên global** cùng cách viết.
+- Inside the function body there is an assignment `so_ban = ...`.
+- When analyzing the function, Python treats `so_ban` as a **local name**, unless there is an appropriate scope declaration.
+- Yet when evaluating the right-hand side `so_ban + 1`, that local name **has not been assigned a value yet**.
+- Hence Python **does not automatically fall back to the global name** with the same spelling.
 
-Vấn đề không phải global có tồn tại hay không; vấn đề là một tên local **được đọc trước khi có liên kết hợp lệ**.
+The issue is not whether the global exists; the issue is that a local name **is read before having a valid binding**.
 
-### 5.3. Phép gán trong một nhánh cũng ảnh hưởng cả hàm
+### 5.3. An Assignment in One Branch Still Affects the Whole Function
 
 ```python
 x = 99
@@ -285,9 +285,9 @@ def doc_x(co_gan: bool) -> int:
     return x
 ```
 
-`doc_x(True)` trả 5; nhưng `doc_x(False)` gây `UnboundLocalError`. Dù nhánh gán không chạy, **sự xuất hiện của phép gán trong thân hàm** khiến `x` được xem là local.
+`doc_x(True)` returns 5; `doc_x(False)` raises `UnboundLocalError`. Even though the assignment branch does not execute, **the presence of the assignment in the function body** makes `x` local.
 
-**Cách sửa** không nhất thiết là dùng `global`. Nếu `x` thực sự là trạng thái cục bộ, hãy đảm bảo mọi đường đi cần đọc nó đều đã gán:
+**The fix** is not necessarily `global`. If `x` is genuinely local state, ensure every path that reads it assigns it first:
 
 ```python
 def doc_x_an_toan(co_gan: bool) -> int:
@@ -301,9 +301,9 @@ assert doc_x_an_toan(True) == 5
 assert doc_x_an_toan(False) == 0
 ```
 
-Nếu muốn đọc cấu hình module mà không sửa, tránh gán vào tên đó trong hàm; nếu muốn thay đổi trạng thái ngoài, hãy thiết kế rõ nơi sở hữu trạng thái.
+If you want to read module configuration without mutating it, avoid assigning to that name inside the function; if you want to change external state, design clearly who owns the state.
 
-### 5.4. Tham số không phải biến global
+### 5.4. Parameters Are Not Global Variables
 
 ```python
 nguong = 5
@@ -318,23 +318,23 @@ assert du_quyen(0) is False
 assert nguong == 5
 ```
 
-Tham số `nguong` là local của lời gọi, **che khuất** tên `nguong` ở module. Truyền `10` không làm biến module đổi thành 10.
+Parameter `nguong` is local to the call, **shadowing** `nguong` at module level. Passing `10` does not change the module variable to 10.
 
-### 5.5. Khởi tạo trước khi sử dụng
+### 5.5. Initialize Before Use
 
-Không nên dựa vào việc “có một biến cùng tên ở phía trên file” để khắc phục local chưa khởi tạo. Cần phân biệt rõ:
+Do not rely on "there is a variable of the same name higher up in the file" to patch an uninitialized local. Distinguish clearly:
 
-- Biến thật sự **cục bộ** thì khởi tạo trên mọi đường đi dẫn đến đọc.
-- Biến thật sự **trạng thái chung** thì phải có cơ chế sở hữu và đồng bộ.
-- Biến chỉ cần làm **đầu vào** thì truyền qua tham số.
+- Truly **local** variables: initialize on every path leading to a read.
+- Truly **shared state**: establish ownership and synchronization mechanisms.
+- Variables needed only as **inputs**: pass via parameters.
 
-Trong mã có nhiều nhánh, việc dùng tham số và trả giá trị mới thường làm luồng trạng thái dễ kiểm chứng hơn việc âm thầm sửa tên ở phạm vi khác.
+In code with many branches, using parameters and returning new values usually keeps state flow easier to verify than silently mutating names in outer scopes.
 
-## 6. Che khuất tên (*shadowing*)
+## 6. Name Shadowing
 
-**Che khuất tên** xảy ra khi một tên ở phạm vi gần hơn làm việc tra một tên ở phạm vi ngoài cùng cách viết không còn tới tên ngoài theo cách thông thường.
+**Name shadowing** occurs when a name in a closer scope prevents lookups of the same spelling from reaching an outer name in the usual way.
 
-### 6.1. Che khuất giữa module và hàm
+### 6.1. Shadowing Between Module and Function
 
 ```python
 ti_le_giam = 0.1
@@ -349,11 +349,11 @@ assert tinh_tien(100.0) == 80.0
 assert ti_le_giam == 0.1
 ```
 
-Tên `ti_le_giam` trong hàm không thay đổi giá trị ở module. Điều này có thể **đúng theo chủ đích** (mỗi hàm có thông số riêng) hoặc là bug nếu lập trình viên nghĩ đang cập nhật biến dùng chung.
+`ti_le_giam` inside the function does not change the module value. This can be **intentional** (each function has its own parameter/setting) or a bug if the developer thought they were updating a shared variable.
 
-### 6.2. Che khuất tên dựng sẵn
+### 6.2. Shadowing Built-in Names
 
-Một lỗi phổ biến là đặt tên biến trùng tên hàm dựng sẵn:
+A common bug is naming a variable after a built-in function:
 
 ```python
 def tong_sach(so_luong: list[int]) -> int:
@@ -363,9 +363,9 @@ def tong_sach(so_luong: list[int]) -> int:
     return sum
 ```
 
-Hàm này tự tính được tổng; nhưng bên trong, tên `sum` đã là một **biến số nguyên**. Nếu sau đó gọi `sum([1,2])` trong cùng phạm vi, chương trình gặp `TypeError` vì đang cố gọi số nguyên như hàm.
+This function computes its own sum; however, inside it, `sum` is now an **integer variable**. If `sum([1,2])` is called afterward in the same scope, the program hits `TypeError` trying to call an integer like a function.
 
-Tên nên dùng:
+Better name:
 
 ```python
 def tong_sach_an_toan(so_luong: list[int]) -> int:
@@ -378,16 +378,16 @@ def tong_sach_an_toan(so_luong: list[int]) -> int:
 assert tong_sach_an_toan([2, 3, 4]) == 9
 ```
 
-Một số tên dựng sẵn dễ vô tình che khuất: `list`, `dict`, `str`, `set`, `len`, `sum`, `max`, `min`, `id`, `input`, `type`.
+Built-in names easily shadowed by accident: `list`, `dict`, `str`, `set`, `len`, `sum`, `max`, `min`, `id`, `input`, `type`.
 
-### 6.3. Che khuất không giống gán lại
+### 6.3. Shadowing Is Not Rebinding
 
 ```python
 status = "module"
 
 
 def f():
-    status = "local"  # Tạo liên kết local.
+    status = "local"  # Creates a local binding.
     return status
 
 
@@ -395,17 +395,17 @@ assert f() == "local"
 assert status == "module"
 ```
 
-Gán lại `status` **ở cùng phạm vi** sẽ thay đổi tên hiện có trong phạm vi đó. Nhưng khi hàm tạo local cùng tên với global, đó là **hai liên kết ở hai phạm vi khác nhau**.
+Reassigning `status` **in the same scope** changes the existing name in that scope. When a function creates a local with the same name as a global, those are **two bindings in two different scopes**.
 
-### 6.4. Vì sao che khuất đôi khi có lợi?
+### 6.4. Why Shadowing Is Sometimes Useful
 
-Không phải lúc nào cũng phải đặt tên biến duy nhất trong toàn bộ dự án. Hàm độc lập có thể dùng tham số `index` hoặc `value` mà không cần nghĩ tới mọi tên ở module khác.
+We do not have to invent project-wide unique variable names everywhere. An independent function can use `index` or `value` as parameters without worrying about every name in other modules.
 
-Phạm vi hẹp cho phép **tái sử dụng tên có ý nghĩa cục bộ**, giảm việc phải quản lý một không gian tên khổng lồ. Mục tiêu là tránh che khuất khiến người đọc hoặc công cụ **nhầm đối tượng đang được dùng**, đặc biệt khi trùng tên hàm dựng sẵn hay tên trạng thái quan trọng.
+Narrow scope permits **reusing locally meaningful names**, avoiding managing one giant global namespace. The goal is avoiding shadowing that causes readers or tools to **confuse which object is used**, especially with built-in names or critical state names.
 
-## 7. Từ khóa `global`: gán vào tên ở module
+## 7. The `global` Keyword: Assigning to a Module Name
 
-Thông thường, phép gán trong hàm tạo liên kết local. Nếu muốn **gán lại một tên trong không gian tên module nơi hàm được định nghĩa**, Python cho phép khai báo `global`.
+Normally, assignment inside a function creates a local binding. To **rebind a name in the module namespace where the function is defined**, Python provides `global`.
 
 ```python
 so_lan_truy_cap = 0
@@ -421,9 +421,9 @@ ghi_nhan_truy_cap()
 assert so_lan_truy_cap == 2
 ```
 
-Khai báo `global so_lan_truy_cap` cho biết các phép đọc/gán tên này trong hàm tham chiếu **tên ở module**, không tạo local mới.
+Declaring `global so_lan_truy_cap` tells Python that reads/assignments of this name inside the function refer to **the module-level name**, without creating a new local.
 
-### 7.1. Đọc global không cần khai báo `global` nếu không gán lại tên
+### 7.1. Reading a Global Does Not Require `global` If You Do Not Rebind It
 
 ```python
 THUE_SUAT = 0.1
@@ -436,19 +436,19 @@ def tinh_thue(gia: float) -> float:
 assert tinh_thue(200.0) == 20.0
 ```
 
-Hàm chỉ **đọc** tên module `THUE_SUAT`. Không có phép gán cùng tên trong hàm nên Python có thể tra ở G trong LEGB.
+The function only **reads** module name `THUE_SUAT`. Since there is no assignment to that name inside the function, Python resolves it at G in LEGB.
 
-### 7.2. `global` không làm thao tác trở nên an toàn đồng thời
+### 7.2. `global` Does Not Make Operations Concurrency-Safe
 
-Đoạn `so_lan_truy_cap += 1` gồm logic đọc, tính và cập nhật; dấu `+=` không tự bảo đảm một thao tác **nguyên tử** khi nhiều tác nhân có thể thực hiện xen kẽ.
+`so_lan_truy_cap += 1` involves reading, computing, and updating; `+=` does not guarantee an **atomic** operation when multiple agents execute interleaved.
 
-Nếu bộ đếm có ý nghĩa nghiệp vụ hoặc cần chính xác ở nhiều luồng/tiến trình, hãy chọn cơ chế đồng bộ hoặc lưu trữ phù hợp, ví dụ khóa trong một chương trình, bộ đếm trong cơ sở dữ liệu hay dịch vụ điều phối.
+If a counter carries business significance or must be accurate across multiple threads/processes, choose an appropriate synchronization or storage mechanism, such as an in-process lock, database counter, or coordinator service.
 
-### 7.3. Vì sao trạng thái global khó kiểm thử?
+### 7.3. Why Global State Is Hard to Test
 
-Giả sử một bài kiểm thử gọi `ghi_nhan_truy_cap()` và mong bộ đếm bằng 1. Nếu bài kiểm thử khác đã gọi hàm trước đó, giá trị có thể là 5. Kết quả phụ thuộc **thứ tự chạy test**.
+Suppose one test calls `ghi_nhan_truy_cap()` and expects the counter to equal 1. If another test called it earlier, the value might be 5. Results depend on **test execution order**.
 
-Một thiết kế tách trạng thái:
+A state-decoupled design:
 
 ```python
 def tang_bo_dem(hien_tai: int) -> int:
@@ -459,21 +459,21 @@ assert tang_bo_dem(0) == 1
 assert tang_bo_dem(5) == 6
 ```
 
-Hàm `tang_bo_dem` không sửa trạng thái bên ngoài, nên dễ kiểm thử độc lập. Trong ứng dụng thật, việc **ghi lại kết quả** vẫn phải có người sở hữu và cơ chế đồng bộ tương ứng.
+`tang_bo_dem` mutates no external state, making it easy to test in isolation. In a real application, **persisting the result** still requires a clear owner and proper synchronization.
 
-### 7.4. Một lưu ý khi chia module
+### 7.4. A Note When Splitting Modules
 
-Giả sử module A định nghĩa `counter`; module B thực hiện `from A import counter`. Tên `counter` trong B ban đầu được liên kết tới **đối tượng mà A.counter tham chiếu lúc import**. Nếu A về sau gán `counter` thành một số nguyên khác, tên đã import trong B không tự được gán lại theo.
+Suppose module A defines `counter`, and module B runs `from A import counter`. The name `counter` in B initially binds to **the object that `A.counter` referenced at import time**. If A later rebinds `counter` to a different integer, the imported name in B does not automatically rebind along with it.
 
-Khi thật sự cần xem trạng thái module A hiện tại, truy cập qua **module object**, chẳng hạn `A.counter`, diễn đạt rõ hơn so với sao chép liên kết của một tên bằng `from ... import ...`.
+When you genuinely need to observe module A's current state, accessing via the **module object**, such as `A.counter`, expresses intent more clearly than copying a single name binding with `from ... import ...`.
 
-Điều này không có nghĩa mọi module nên chứa biến thay đổi được. Với trạng thái nghiệp vụ phức tạp, một đối tượng quản lý riêng và API rõ ràng thường dễ kiểm soát hơn.
+This does not mean every module should hold mutable variables. For complex business state, a dedicated manager object and clear API are usually easier to control.
 
-## 8. Từ khóa `nonlocal`: cập nhật tên của hàm bao quanh
+## 8. The `nonlocal` Keyword: Updating an Enclosing Function's Name
 
-Khi hàm được định nghĩa **bên trong một hàm khác**, Python cho phép sử dụng `nonlocal` để gán lại một tên thuộc **phạm vi hàm bao quanh** đã có liên kết.
+When a function is defined **inside another function**, Python allows `nonlocal` to rebind a name belonging to an **enclosing function scope** that already has a binding.
 
-### 8.1. Một bộ đếm dùng closure
+### 8.1. A Counter Using a Closure
 
 ```python
 def tao_bo_dem():
@@ -496,17 +496,17 @@ assert dem_b() == 1
 assert dem_a() == 3
 ```
 
-Mỗi lần gọi `tao_bo_dem()` tạo một trạng thái `so_lan` riêng. Hàm `tang` được trả về có thể tiếp tục đọc và gán tên `so_lan` của **lần gọi bên ngoài tương ứng**, ngay cả sau khi `tao_bo_dem` đã trả về.
+Each call to `tao_bo_dem()` creates a separate `so_lan` state. The returned function `tang` can continue reading and assigning `so_lan` of **its corresponding outer call**, even after `tao_bo_dem` has returned.
 
-### 8.2. `nonlocal` không giống `global`
+### 8.2. `nonlocal` Differs from `global`
 
-| Từ khóa | Tên được gán lại ở đâu? | Điều kiện |
+| Keyword | Where is the name rebound? | Requirement |
 | --- | --- | --- |
-| Không khai báo | Tên local của hàm nếu hàm có phép gán tên. | Không cần liên kết bên ngoài. |
-| `global x` | Không gian tên của module định nghĩa hàm. | Có thể tạo/gán tên ở module theo quy tắc ngôn ngữ. |
-| `nonlocal x` | Phạm vi hàm bao quanh gần nhất có liên kết `x` phù hợp. | Phải có liên kết ở một phạm vi hàm bao quanh; không dùng `nonlocal` để trỏ trực tiếp tới module. |
+| No declaration | Function's local name if the function assigns to it. | No external binding required. |
+| `global x` | Namespace of the module defining the function. | Can create/assign the name in the module per language rules. |
+| `nonlocal x` | Nearest enclosing function scope with an appropriate `x` binding. | Must have a binding in an enclosing function scope; `nonlocal` cannot point directly to module scope. |
 
-Ví dụ:
+Example:
 
 ```python
 x = "module"
@@ -527,13 +527,13 @@ assert outer() == "changed"
 assert x == "module"
 ```
 
-Ở đây `inner` sửa tên của `outer`, không sửa `x` ở module.
+Here `inner` modifies `outer`'s name, not module `x`.
 
-### 8.3. Khi không nên dùng `nonlocal`
+### 8.3. When Not to Use `nonlocal`
 
-Nếu closure có nhiều biến thay đổi, quy tắc thay đổi phức tạp và phải phối hợp nhiều tác nhân, việc che giấu trạng thái bên trong một hàm lồng nhau có thể khó quan sát và kiểm thử.
+If a closure has multiple mutable variables, complex update rules, and multiple interacting callers, hiding state inside a nested function can be hard to observe and test.
 
-Trong trường hợp ấy, có thể dùng một đối tượng có giao diện rõ:
+In that case, use an object with an explicit interface:
 
 ```python
 class BoDem:
@@ -550,18 +550,18 @@ assert dem.tang() == 1
 assert dem.value == 1
 ```
 
-Cả closure và đối tượng đều có thể đóng gói trạng thái; chọn cách nào tùy **độ phức tạp, nhu cầu mở rộng và cách kiểm thử**, không phải quy tắc “cứ có trạng thái thì dùng class”.
+Both closures and objects can encapsulate state; choose based on **complexity, extensibility needs, and testability**, not a rigid rule "whenever there is state, use a class."
 
-## 9. Closure: hàm có thể giữ môi trường bao quanh
+## 9. Closures: Functions Can Retain Their Enclosing Environment
 
-**Closure** là một hàm được dùng cùng với những liên kết từ **phạm vi từ vựng bao quanh** cần thiết cho nó. Trong Python, một hàm lồng nhau có thể giữ tham chiếu tới các giá trị qua **biến tự do** (*free variables*).
+A **closure** is a function paired with bindings from its **enclosing lexical scope** that it needs. In Python, a nested function can retain references to values via **free variables**.
 
-### 9.1. Tạo hàm dựa trên tham số đã nhận
+### 9.1. Generating Functions from Received Parameters
 
 ```python
 def tao_ham_giam_gia(ti_le: float):
     if not 0 <= ti_le <= 1:
-        raise ValueError("Tỉ lệ phải trong [0,1]")
+        raise ValueError("Rate must be in [0,1]")
 
     def ap_dung(gia: float) -> float:
         return gia * (1 - ti_le)
@@ -576,11 +576,11 @@ assert giam_10(100.0) == 90.0
 assert giam_20(100.0) == 80.0
 ```
 
-Hàm `ap_dung` có thể được gọi sau khi `tao_ham_giam_gia` đã kết thúc. Nó vẫn tham chiếu tới `ti_le` của phạm vi bao quanh khi được tạo.
+`ap_dung` can be called after `tao_ham_giam_gia` has finished. It still references `ti_le` from the enclosing scope at creation time.
 
-### 9.2. Closure không mặc nhiên sao chép giá trị tại thời điểm tạo
+### 9.2. Closures Do Not Automatically Copy Values at Creation Time
 
-Một bẫy thường gặp là **late binding**: biến tự do được tra khi closure **thực thi**, không phải lúc hàm lồng nhau được định nghĩa.
+A frequent pitfall is **late binding**: free variables are resolved when the closure **executes**, not when the nested function is defined.
 
 ```python
 def tao_cac_ham_sai():
@@ -594,13 +594,13 @@ cac_ham = tao_cac_ham_sai()
 assert [f() for f in cac_ham] == [2, 2, 2]
 ```
 
-Tại sao không phải `[0,1,2]`?
+Why not `[0,1,2]`?
 
-- Trong Python, vòng `for` ở trong hàm **không tạo phạm vi cục bộ mới cho mỗi lần lặp**.
-- Các lambda cùng tham chiếu một liên kết `i` trong phạm vi hàm bao quanh.
-- Sau vòng lặp, giá trị cuối của `i` là 2; các lambda đều đọc liên kết đó khi được gọi.
+- In Python, a `for` loop inside a function **does not create a new local scope per iteration**.
+- All lambdas reference the single binding `i` in the enclosing function scope.
+- After the loop finishes, the final value of `i` is 2; all lambdas read that binding when called.
 
-### 9.3. Cách sửa 1: cố định giá trị qua tham số mặc định
+### 9.3. Fix 1: Capture the Value via a Default Parameter
 
 ```python
 def tao_cac_ham_dung():
@@ -613,11 +613,11 @@ def tao_cac_ham_dung():
 assert [f() for f in tao_cac_ham_dung()] == [0, 1, 2]
 ```
 
-Biểu thức mặc định `i=i` được đánh giá **khi tạo lambda**, gắn mỗi giá trị vào tham số mặc định của hàm tương ứng. Đây là cách ngắn gọn khi giá trị cần giữ là số, chuỗi hay một đối tượng bất biến đơn giản.
+The default expression `i=i` is evaluated **when creating the lambda**, binding each value into that function's default parameter. This is concise when the captured values are numbers, strings, or simple immutable objects.
 
-Nếu `i` là một đối tượng có thể thay đổi, tham số mặc định giữ **tham chiếu tới đối tượng ấy**, không tự sao chép sâu.
+If `i` is a mutable object, the default parameter holds **a reference to that object**, not an automatic deep copy.
 
-### 9.4. Cách sửa 2: tạo một phạm vi hàm mới cho mỗi lần lặp
+### 9.4. Fix 2: Create a New Function Scope for Each Iteration
 
 ```python
 def tao_ham_cho_gia_tri(x: int):
@@ -634,9 +634,9 @@ cac_ham = [
 assert [f() for f in cac_ham] == [0, 1, 2]
 ```
 
-Mỗi lời gọi `tao_ham_cho_gia_tri(i)` tạo một liên kết tham số `x` **riêng**, nên mỗi closure giữ giá trị đúng của lần gọi đó.
+Each call to `tao_ham_cho_gia_tri(i)` creates a **separate** parameter binding `x`, so each closure keeps the right value for that call.
 
-### 9.5. Một closure có thể kéo dài thời gian sống của dữ liệu
+### 9.5. A Closure Can Extend Data Lifetime
 
 ```python
 def tao_bo_tim_kiem():
@@ -653,15 +653,15 @@ assert kiem_tra("BK-127") is True
 assert kiem_tra("BK-999") is False
 ```
 
-List `cac_ma` tiếp tục còn **có thể truy cập thông qua closure**, nên đối tượng không bị bỏ đi chỉ vì hàm ngoài đã kết thúc. Nếu closure giữ một tập dữ liệu rất lớn, nó có thể khiến bộ nhớ được giữ lâu hơn dự kiến.
+The list `cac_ma` remains **reachable through the closure**, so the object is not discarded just because the outer function exited. If a closure retains a very large dataset, it can keep memory alive longer than intended.
 
-Điểm mấu chốt: **thời gian sống của đối tượng được quyết định bởi đường tham chiếu còn tồn tại**, không phải việc tên `cac_ma` có thể được gọi trực tiếp từ bên ngoài hay không.
+Key takeaway: **object lifetime is determined by remaining reference paths**, not whether the name `cac_ma` can be named directly from outside.
 
-## 10. Vòng lặp, comprehension, lớp và exception có phạm vi riêng
+## 10. Loops, Comprehensions, Classes, and Exceptions Have Their Own Scope Rules
 
-Quy tắc LEGB giúp hiểu hàm lồng nhau, nhưng một số cấu trúc Python có hành vi riêng. Đặc biệt, không nên đem mô hình khối `{ ... }` của ngôn ngữ khác áp dụng thẳng cho Python.
+The LEGB rule explains nested functions, yet several Python constructs behave differently. In particular, do not apply `{ ... }` block-scoping models from other languages directly to Python.
 
-### 10.1. `if` và `for` không tạo phạm vi khối local mới
+### 10.1. `if` and `for` Do Not Create New Local Block Scopes
 
 ```python
 def vi_du_vong_lap() -> int:
@@ -674,9 +674,9 @@ def vi_du_vong_lap() -> int:
 assert vi_du_vong_lap() == 4
 ```
 
-Tên `i` và `ket_qua` vẫn có thể được dùng **trong phần còn lại của hàm**, vì Python không tạo một phạm vi khối mới cho mỗi `for` hay `if`.
+Both `i` and `ket_qua` remain usable **in the rest of the function**, because Python does not create a new block scope for each `for` or `if`.
 
-Tuy nhiên, có một bẫy: nếu vòng lặp **không chạy lần nào**, tên chỉ được gán trong vòng có thể chưa có giá trị:
+However, there is a trap: if the loop **runs zero times**, a name only assigned inside the loop may have no value yet:
 
 ```python
 def gia_tri_cuoi(a: list[int]) -> int:
@@ -685,7 +685,7 @@ def gia_tri_cuoi(a: list[int]) -> int:
     return cuoi
 ```
 
-Gọi `gia_tri_cuoi([])` gây `UnboundLocalError` do `cuoi` chưa được gán. Một cách thiết kế rõ hơn:
+Calling `gia_tri_cuoi([])` raises `UnboundLocalError` because `cuoi` was never assigned. A clearer design:
 
 ```python
 def gia_tri_cuoi_an_toan(a: list[int]) -> int | None:
@@ -698,11 +698,11 @@ assert gia_tri_cuoi_an_toan([]) is None
 assert gia_tri_cuoi_an_toan([4, 7]) == 7
 ```
 
-Nếu `None` có thể là giá trị dữ liệu hợp lệ, một API thực tế cần quy tắc khác để phân biệt “danh sách rỗng” với “phần tử cuối là None”.
+If `None` can be a valid data value, a real API needs another rule to distinguish "empty list" from "last element is None."
 
-### 10.2. Biến vòng của comprehension không rò ra phạm vi chứa
+### 10.2. Comprehension Loop Variables Do Not Leak to the Enclosing Scope
 
-Trong Python 3:
+In Python 3:
 
 ```python
 i = 100
@@ -712,11 +712,11 @@ assert binh_phuong == [0, 1, 4]
 assert i == 100
 ```
 
-Biến lặp `i` của list comprehension có phạm vi riêng theo ngữ nghĩa Python 3, không gán lại `i=100` của phạm vi chứa. Điều này **khác** một vòng `for` thông thường trong cùng phạm vi.
+The loop variable `i` of a list comprehension has its own scope under Python 3 semantics, not rebinding `i=100` in the enclosing scope. This **differs** from a regular `for` loop in the same scope.
 
-Các cú pháp comprehension và biểu thức gán `:=` có những quy tắc tương tác riêng; khi sử dụng kết hợp chúng, nên đọc đặc tả Python thay vì suy luận đơn giản từ vòng `for`.
+Comprehensions combined with assignment expressions `:=` have specific interaction rules; when combining them, consult the Python specification instead of generalizing naively from `for` loops.
 
-### 10.3. Tên exception được xóa sau khối `except`
+### 10.3. Exception Names Are Cleared After the `except` Block
 
 ```python
 try:
@@ -727,11 +727,11 @@ except ValueError as err:
 assert "invalid literal" in thong_bao
 ```
 
-Trong Python 3, tên được gán qua `except ... as err` **được xóa sau khối except** để tránh giữ các tham chiếu không cần thiết tới exception và traceback. Vì thế không nên dựa vào việc `err` vẫn tồn tại sau khối.
+In Python 3, the name bound via `except ... as err` **is deleted after the `except` block** to avoid retaining unnecessary references to the exception and traceback. Therefore, do not rely on `err` still existing after the block.
 
-Nếu cần thông tin để ghi log hoặc trả thông báo, hãy **tạo giá trị cần dùng ngay trong khối** như `thong_bao = str(err)`. Không nên giữ toàn bộ traceback hoặc đối tượng exception vô hạn khi chỉ cần một mô tả ngắn.
+If you need details for logging or returning a message, **extract the needed value inside the block**, such as `thong_bao = str(err)`. Do not keep full tracebacks or exception objects indefinitely when only a short description is needed.
 
-### 10.4. Thân lớp không phải enclosing scope thông thường của phương thức
+### 10.4. A Class Body Is Not an Ordinary Enclosing Scope for Methods
 
 ```python
 ten = "module"
@@ -752,15 +752,15 @@ assert hop.doc_ten() == "module"
 assert hop.doc_ten_lop() == "class"
 ```
 
-Tên `ten` không được khai báo cục bộ trong `doc_ten`, và phương thức **không tự tra tên trong namespace của lớp** như một enclosing function. Vì vậy `doc_ten()` lấy `ten` ở module. Muốn đọc thuộc tính lớp hoặc đối tượng, dùng `self.ten` hoặc tham chiếu lớp phù hợp.
+The name `ten` is not declared locally in `doc_ten`, and a method **does not automatically look up names in the class namespace** as an enclosing function. Thus `doc_ten()` resolves `ten` from the module. To read a class or instance attribute, use `self.ten` or the appropriate class reference.
 
-Có các quy tắc chi tiết cho các lớp lồng nhau, comprehension trong lớp và các tính năng mới của ngôn ngữ; ví dụ này chỉ nhằm phân biệt **tên local/global** với **thuộc tính class/instance**.
+Detailed rules exist for nested classes, comprehensions inside class bodies, and newer language features; this example solely distinguishes **local/global names** from **class/instance attributes**.
 
-## 11. Che khuất tên không giống thay đổi đối tượng dùng chung
+## 11. Name Shadowing Is Not the Same as Mutating Shared Objects
 
-Một lỗi suy luận khác là coi “tên ở phạm vi khác” đồng nghĩa “đối tượng độc lập”.
+Another reasoning error is treating "names in different scopes" as "independent objects."
 
-### 11.1. Hàm sửa list được truyền vào
+### 11.1. Function Mutating a Passed List
 
 ```python
 ma_sach = ["BK-127"]
@@ -774,9 +774,9 @@ them_ma(ma_sach, "BK-128")
 assert ma_sach == ["BK-127", "BK-128"]
 ```
 
-Tên `ds` là **tham số local**; tên `ma_sach` ở module. Nhưng cả hai **tham chiếu cùng một list**, nên sửa qua `ds` làm thay đổi dữ liệu quan sát được qua `ma_sach`.
+`ds` is a **local parameter**; `ma_sach` is at module level. Yet both **reference the same list**, so mutating through `ds` changes the data observable through `ma_sach`.
 
-### 11.2. Gán lại tham số không gán lại tên ở phía gọi
+### 11.2. Rebinding a Parameter Does Not Rebind the Caller's Name
 
 ```python
 ma_sach = ["BK-127"]
@@ -790,9 +790,9 @@ gan_danh_sach_khac(ma_sach)
 assert ma_sach == ["BK-127"]
 ```
 
-Phép `ds = ...` chỉ gán lại tên local `ds` trong hàm, không thay tên `ma_sach` ở module.
+`ds = ...` only rebinds the local name `ds` inside the function, leaving `ma_sach` at module level unchanged.
 
-### 11.3. Sửa đối tượng bao quanh không cần `nonlocal`
+### 11.3. Mutating an Enclosing Object Does Not Require `nonlocal`
 
 ```python
 def tao_bo_ghi():
@@ -813,35 +813,35 @@ ghi("TRẢ")
 assert doc() == ["MƯỢN", "TRẢ"]
 ```
 
-`ghi` chỉ **đọc tên** `lich_su` từ enclosing và **sửa đối tượng list**. Nó **không gán lại tên `lich_su`**, nên không cần `nonlocal`.
+`ghi` only **reads the name** `lich_su` from the enclosing scope and **mutates the list object**. It **does not rebind `lich_su`**, so `nonlocal` is not needed.
 
-Ngược lại, nếu viết `lich_su = lich_su + [su_kien]` trong `ghi` mà không có `nonlocal`, Python sẽ xem `lich_su` là local và báo `UnboundLocalError` khi đọc vế phải.
+Conversely, writing `lich_su = lich_su + [su_kien]` inside `ghi` without `nonlocal` makes Python treat `lich_su` as local and raise `UnboundLocalError` when evaluating the right-hand side.
 
-### 11.4. Cẩn thận khi trả thẳng tham chiếu nội bộ
+### 11.4. Be Careful When Returning Internal References Directly
 
 ```python
 def tao_bo_ghi_khong_an_toan():
     lich_su = []
 
     def doc():
-        return lich_su  # Trả thẳng list nội bộ.
+        return lich_su  # Returns the internal list directly.
 
     return doc
 
 
 doc = tao_bo_ghi_khong_an_toan()
 ds = doc()
-ds.append("SỬA TỪ BÊN NGOÀI")
-assert doc() == ["SỬA TỪ BÊN NGOÀI"]
+ds.append("MODIFIED FROM OUTSIDE")
+assert doc() == ["MODIFIED FROM OUTSIDE"]
 ```
 
-Nếu API muốn bảo vệ bất biến, có thể trả **bản sao**, **tuple** hoặc cung cấp những phương thức thao tác có kiểm tra phù hợp. “Ẩn tên trong closure” không tự biến dữ liệu mutable thành bất biến.
+If an API wants to protect invariants, it can return a **copy**, a **tuple**, or expose methods that validate modifications. "Hiding a name inside a closure" does not automatically turn mutable data immutable.
 
-## 12. Tham số mặc định cũng có thời gian sống
+## 12. Default Parameters Also Have a Lifetime
 
-Trong Python, biểu thức **giá trị mặc định của tham số** được đánh giá khi câu lệnh `def` tạo đối tượng hàm, **không đánh giá lại mỗi lần hàm được gọi**.
+In Python, a **parameter default-value expression** is evaluated when the `def` statement creates the function object, **not re-evaluated each time the function is called**.
 
-### 12.1. Bẫy mặc định là một list
+### 12.1. Pitfall: A List as a Default
 
 ```python
 def them_sach_sai(ma: str, ds: list[str] = []) -> list[str]:
@@ -853,11 +853,11 @@ assert them_sach_sai("BK-127") == ["BK-127"]
 assert them_sach_sai("BK-128") == ["BK-127", "BK-128"]
 ```
 
-Lần gọi thứ hai **không nhận một list rỗng mới**. Hai lần gọi không truyền `ds` cùng sử dụng đối tượng mặc định được tạo từ lúc định nghĩa hàm.
+The second call **does not get a fresh empty list**. Both calls omitting `ds` share the default object created at function definition time.
 
-Điều này có thể là một **nguồn chia sẻ trạng thái ngoài ý muốn**. Hàm tưởng là độc lập theo từng lần gọi nhưng lại giữ dữ liệu qua nhiều lần.
+This can become an **unintended shared-state source**. A function that appears independent per call ends up carrying data across calls.
 
-### 12.2. Cách sửa thường dùng: mặc định `None`
+### 12.2. Common Fix: Default to `None`
 
 ```python
 def them_sach(
@@ -877,9 +877,9 @@ assert b == ["BK-128"]
 assert a is not b
 ```
 
-Mỗi lần không truyền `ds`, thân hàm tạo list riêng. Nếu người gọi **chủ động truyền một list**, hàm vẫn sửa chính list ấy, như hợp đồng ví dụ quy định.
+Whenever `ds` is omitted, the function body creates a separate list. If the caller **explicitly passes a list**, the function still mutates that list, as specified by the example contract.
 
-### 12.3. Dữ liệu mặc định bất biến thường an toàn hơn
+### 12.3. Immutable Default Data Is Usually Safer
 
 ```python
 def tinh_phi(so_ngay: int, muc_phi: int = 2000) -> int:
@@ -889,21 +889,21 @@ def tinh_phi(so_ngay: int, muc_phi: int = 2000) -> int:
 assert tinh_phi(3) == 6000
 ```
 
-Ở đây mặc định là số nguyên bất biến, nên không có lỗi list mặc định giữ các phần tử từ lần gọi trước. Tuy nhiên, nếu `muc_phi` là **biểu phí thay đổi theo thời gian**, mã hóa mặc định cứng trong hàm vẫn có thể gây lỗi nghiệp vụ dù không có alias mutable.
+Here the default is an immutable integer, so there is no bug of a default list retaining items from earlier calls. However, if `muc_phi` is a **fee rate that changes over time**, hardcoding it as a function default can still cause business errors even without mutable aliasing.
 
-### 12.4. Khi trạng thái mặc định được giữ có chủ đích
+### 12.4. When Default State Is Retained Intentionally
 
-Một hàm có thể cố ý dùng mặc định mutable làm cache hoặc lưu trạng thái, nhưng điều đó cần hợp đồng rõ và kiểm soát đồng thời. Trong hầu hết API dành cho người học hoặc xử lý request, cách này dễ gây bất ngờ hơn lợi ích.
+A function might intentionally use a mutable default as a cache or state store, yet that requires an explicit contract and concurrency control. In most learner-facing or request-handling APIs, this causes more surprise than benefit.
 
-**Quy tắc:** hãy chọn vòng đời của trạng thái một cách **tường minh**, thay vì vô tình dựa vào thời điểm Python đánh giá tham số mặc định.
+**Rule:** choose the lifecycle of state **explicitly**, instead of accidentally relying on when Python evaluates parameter defaults.
 
-## 13. Thời gian sống của tên và thời gian sống của đối tượng
+## 13. Name Lifetime vs. Object Lifetime
 
-**Phạm vi tên** trả lời câu hỏi “tại đâu tôi có thể tham chiếu tên này?”. **Thời gian sống của đối tượng** trả lời câu hỏi “đối tượng còn tồn tại và được hệ thống giữ lại trong bao lâu?”.
+**Name scope** answers "where can I refer to this name?" **Object lifetime** answers "how long does the object continue to exist and remain retained by the system?"
 
-Hai câu hỏi có liên hệ nhưng không cùng đáp án.
+The two questions are connected but do not have the same answer.
 
-### 13.1. Trả về đối tượng từ hàm
+### 13.1. Returning an Object from a Function
 
 ```python
 def tao_phieu() -> dict[str, str]:
@@ -918,9 +918,9 @@ ket_qua = tao_phieu()
 assert ket_qua["ma"] == "LN-101"
 ```
 
-Tên local `phieu` thuộc một lần gọi hàm đã kết thúc, nhưng đối tượng `dict` vẫn được `ket_qua` giữ tham chiếu. Không có lý do để dữ liệu biến mất ngay sau `return`.
+The local name `phieu` belonged to a completed function call, yet the `dict` object remains referenced by `ket_qua`. There is no reason for the data to vanish right after `return`.
 
-### 13.2. Đối tượng có thể sống thông qua cấu trúc chứa nó
+### 13.2. Objects Can Live Through Containing Structures
 
 ```python
 def tao_danh_muc() -> dict[str, list[str]]:
@@ -932,7 +932,7 @@ danh_muc = tao_danh_muc()
 assert danh_muc["ma_sach"] == ["BK-127", "BK-128"]
 ```
 
-Đường tham chiếu:
+Reference path:
 
 ```text
 danh_muc ──> dict
@@ -940,9 +940,9 @@ danh_muc ──> dict
               +-- "ma_sach" ──> list ["BK-127", "BK-128"]
 ```
 
-List vẫn có thể được truy cập **gián tiếp qua dict**, dù tên local `sach` không còn khả dụng từ nơi gọi.
+The list remains accessible **indirectly via the dict**, even though the local name `sach` is no longer available from the call site.
 
-### 13.3. Closure giữ dữ liệu trong môi trường hàm
+### 13.3. Closures Retain Data in the Function Environment
 
 ```python
 def tao_ham_doc():
@@ -958,24 +958,24 @@ ham_doc = tao_ham_doc()
 assert ham_doc() == 60
 ```
 
-Hàm `doc_tong` giữ đường tham chiếu tới `du_lieu` của hàm bao quanh. Dù kết thúc lời gọi `tao_ham_doc`, list vẫn có thể tiếp tục tồn tại vì closure còn sử dụng nó.
+`doc_tong` holds a reference path to `du_lieu` from its enclosing function. Even after `tao_ham_doc` finishes, the list can continue living because the closure still uses it.
 
-### 13.4. Đối tượng tồn tại không đồng nghĩa vẫn có tên truy cập được
+### 13.4. An Existing Object Does Not Always Have an Accessible Name
 
-Trong một chương trình phức tạp, đối tượng có thể được giữ bởi:
+In a complex program, an object may be held by:
 
-- Container như list, dict, set, hoặc thuộc tính của một đối tượng khác.
-- Closure hoặc coroutine đang tạm dừng.
-- Một tác vụ, callback, bộ nhớ đệm hoặc đăng ký sự kiện.
-- Cấu trúc nội bộ của runtime hoặc thư viện.
+- Containers like lists, dicts, sets, or attributes of another object.
+- Closures or suspended coroutines.
+- A task, callback, cache, or event subscription.
+- Internal runtime or library structures.
 
-Một đối tượng có thể còn tồn tại dù **không có tên biến đơn giản** trong phần mã đang xem. Ngược lại, cùng một tên ở một lần gọi hàm mới có thể tham chiếu tới một đối tượng hoàn toàn khác.
+An object can stay alive even with **no simple variable name** in the code currently being read. Conversely, the same name in a new function call can reference a completely different object.
 
-## 14. `del`, bộ gom rác và khả năng giữ bộ nhớ ngoài ý muốn
+## 14. `del`, Garbage Collection, and Unintended Memory Retention
 
-### 14.1. `del` không phải lệnh “hủy ngay đối tượng”
+### 14.1. `del` Is Not an "Immediate Object Destroy" Command
 
-`del name` xóa **liên kết tên** trong namespace thích hợp; nếu đối tượng vẫn còn tham chiếu khác, nó chưa mất khả năng được sử dụng.
+`del name` removes **the name binding** in the appropriate namespace; if the object still has other references, it does not lose usability.
 
 ```python
 a = ["BK-127"]
@@ -987,23 +987,23 @@ b.append("BK-128")
 assert b == ["BK-127", "BK-128"]
 ```
 
-Tên `a` không còn được dùng, nhưng list vẫn tồn tại thông qua `b`.
+The name `a` is no longer usable, yet the list still exists via `b`.
 
-Tương tự, `del ds[0]` là thao tác **xóa một phần tử khỏi container**, không có nghĩa buộc đối tượng được tham chiếu bởi phần tử đó phải được giải phóng ngay. Nó có thể còn được tham chiếu ở chỗ khác.
+Similarly, `del ds[0]` **removes an element from a container**—it does not force the referenced object to be freed immediately. It may still be referenced elsewhere.
 
-### 14.2. Khi nào bộ nhớ có thể được thu hồi?
+### 14.2. When Can Memory Be Reclaimed?
 
-Python quản lý bộ nhớ tự động. Khi một đối tượng **không còn đường tham chiếu có thể tiếp cận** từ những phần được runtime giữ, nó có thể đủ điều kiện để được thu hồi.
+Python manages memory automatically. When an object **has no reachable reference path** from roots retained by the runtime, it becomes eligible for reclamation.
 
-Một số triển khai như CPython sử dụng **đếm tham chiếu** cùng cơ chế thu gom chu trình, nên nhiều đối tượng được giải phóng khá sớm khi không còn tham chiếu. Nhưng không nên viết ứng dụng dựa vào giả định:
+Some implementations such as CPython use **reference counting** alongside a cycle collector, so many objects are freed promptly when unreferenced. However, never write applications assuming:
 
-> “Sau câu lệnh `del x`, bộ nhớ và mọi tài nguyên phải được giải phóng ngay tại dòng tiếp theo.”
+> "After `del x`, memory and every resource must be freed immediately on the next line."
 
-Thời điểm thu gom không phải hợp đồng chung bảo đảm giống nhau trên mọi trình thực thi Python. Ngay cả khi một đối tượng được thu hồi, vùng nhớ vật lý mà tiến trình giữ cũng **không nhất thiết được trả ngay cho hệ điều hành**.
+Exact collection timing is not a universal cross-implementation Python contract. Even when an object is reclaimed, the physical memory held by the process **is not necessarily returned immediately to the operating system**.
 
-### 14.3. Chu trình tham chiếu
+### 14.3. Reference Cycles
 
-Hai đối tượng có thể tham chiếu lẫn nhau:
+Two objects can reference each other:
 
 ```python
 class Nut:
@@ -1018,7 +1018,7 @@ a.next = b
 b.next = a
 ```
 
-Cấu trúc:
+Structure:
 
 ```text
  a --> b
@@ -1026,11 +1026,11 @@ Cấu trúc:
  +-----+
 ```
 
-Ngay cả nếu xóa các tên `a` và `b` trong đoạn mã khác, hai đối tượng có thể vẫn tham chiếu nhau. Bộ gom rác có cơ chế xử lý nhiều loại chu trình không còn tiếp cận được; tuy vậy, không nên giả định thứ tự hoặc thời điểm thu hồi chính xác.
+Even if names `a` and `b` are deleted elsewhere, the two objects still point to each other. The garbage collector handles many unreachable cycles; still, do not assume exact collection order or timing.
 
-**Chu trình có chủ đích** cũng có thể xuất hiện ở danh sách liên kết vòng hoặc cấu trúc đồ thị. Chu trình không tự động là rò rỉ nếu nó không còn được giữ từ hệ thống đang hoạt động, nhưng có thể làm việc quản lý thời gian sống phức tạp hơn.
+**Intentional cycles** can also appear in circular linked lists or graph structures. A cycle is not automatically a leak if it is no longer held by the active system, though it can make lifetime management more complex.
 
-### 14.4. Một closure có thể giữ dữ liệu lớn
+### 14.4. A Closure Can Retain Large Data
 
 ```python
 def tao_bao_cao():
@@ -1046,9 +1046,9 @@ fn = tao_bao_cao()
 assert fn() == 100_000
 ```
 
-`fn` cần tới `du_lieu` và giữ một tham chiếu tới list lớn. Nếu hàng nghìn callback kiểu này được lưu trong một danh sách đăng ký sự kiện nhưng không bao giờ gỡ bỏ, bộ nhớ có thể tăng theo số callback.
+`fn` needs `du_lieu` and keeps a reference to the large list. If thousands of callbacks like this are stored in an event registry and never unregistered, memory can grow with the number of callbacks.
 
-Một cách thiết kế có thể là giữ **số lượng đã tính** thay vì cả list:
+One design option is to keep **the precomputed count** instead of the whole list:
 
 ```python
 def tao_bao_cao_gon():
@@ -1061,31 +1061,31 @@ def tao_bao_cao_gon():
     return bao_cao
 ```
 
-Khi callback chỉ cần số lượng, việc không giữ tham chiếu tới list lớn giúp giảm dữ liệu phải duy trì. Nhưng nếu sau này cần tra chi tiết các phần tử, cách rút gọn ấy **không đủ thông tin**. Tối ưu thời gian sống phải giữ đúng đặc tả nghiệp vụ.
+When the callback only needs the count, not retaining the large list reduces data kept alive. Yet if element details are needed later, that reduction **lacks sufficient information**. Optimizing lifetime must preserve the business specification.
 
-### 14.5. Tham chiếu yếu (*weak reference*)
+### 14.5. Weak References
 
-Một **weak reference** cho phép tham chiếu một số loại đối tượng **mà không giữ chúng sống chỉ vì tham chiếu yếu đó**. Trong Python có module `weakref`, thường hữu ích cho cache hoặc bảng quan sát đối tượng.
+A **weak reference** lets you reference certain kinds of objects **without keeping them alive solely because of that weak reference**. Python provides the `weakref` module, often useful for caches or object registries.
 
-Không phải mọi kiểu dựng sẵn đều hỗ trợ weak reference theo cùng cách; ví dụ list thông thường không thể trực tiếp được weak-reference như một instance lớp Python cơ bản.
+Not every built-in type supports weak references identically; for example, a plain list cannot be weakly referenced directly like a basic Python class instance.
 
-Một weak reference **có thể không còn trả đối tượng** sau khi đối tượng được thu gom. Vì vậy code sử dụng nó phải kiểm tra kết quả, không coi tham chiếu yếu là bảo đảm đối tượng luôn tồn tại.
+A weak reference **may stop returning the object** once the object is collected. Therefore, code using it must check the result rather than assuming the object is always alive.
 
-Tham chiếu yếu không thay thế thiết kế quyền sở hữu: nếu đối tượng phải còn sống đến hết một thao tác nghiệp vụ, thao tác đó cần giữ tham chiếu mạnh thích hợp trong suốt quá trình sử dụng.
+Weak references do not replace ownership design: if an object must survive through a business operation, that operation must hold an appropriate strong reference throughout use.
 
-## 15. Thời gian sống của tài nguyên khác với thời gian sống của đối tượng
+## 15. Resource Lifetime Differs from Object Lifetime
 
-Một chương trình có thể làm việc với các **tài nguyên hệ điều hành**:
+A program can work with **operating system resources**:
 
-- Tệp đang mở.
-- Socket hoặc kết nối mạng.
-- Khóa đồng bộ.
-- Giao dịch cơ sở dữ liệu.
-- Bộ đệm ngoài, tiến trình con hoặc thiết bị.
+- Open files.
+- Sockets or network connections.
+- Synchronization locks.
+- Database transactions.
+- External buffers, child processes, or devices.
 
-Đối tượng Python đại diện cho tài nguyên có thể còn tồn tại trong bộ nhớ, nhưng **tài nguyên phải được đóng hoặc giải phóng vào thời điểm thích hợp**. Chờ bộ gom rác tự xử lý có thể dẫn tới giữ tệp/khóa/kết nối quá lâu.
+The Python object representing a resource might still exist in memory, yet **the resource must be closed or released at the right time**. Waiting for the garbage collector can leave files/locks/connections open too long.
 
-### 15.1. `with` kiểm soát thời gian sử dụng tài nguyên
+### 15.1. `with` Controls Resource Usage Lifetime
 
 ```python
 from io import StringIO
@@ -1098,11 +1098,11 @@ assert noi_dung == "BK-127\nBK-128\n"
 assert stream.closed is True
 ```
 
-Sau khi rời khối `with`, đối tượng `stream` vẫn **có thể được tham chiếu bởi tên cùng cách viết** theo quy tắc phạm vi Python, nhưng tài nguyên luồng đã được **đóng** nhờ context manager.
+After leaving the `with` block, the `stream` object can still **be referenced by the same name** under Python scoping rules, yet the stream resource has been **closed** by the context manager.
 
-Điểm này chứng minh: **hết thời gian sử dụng tài nguyên không nhất thiết là hết phạm vi tên**.
+This proves: **ending resource usage is not the same as ending name scope**.
 
-### 15.2. Tệp thật và xử lý ngoại lệ
+### 15.2. Real Files and Exception Handling
 
 ```python
 def doc_du_lieu(path: str) -> str:
@@ -1110,11 +1110,11 @@ def doc_du_lieu(path: str) -> str:
         return file.read()
 ```
 
-Nếu thao tác đọc thành công, hàm trả nội dung. Nếu đọc lỗi, cơ chế `with` vẫn gọi bước thoát context để đóng tệp đã mở, theo hợp đồng của context manager.
+If reading succeeds, the function returns the contents. If reading fails, `with` still invokes context exit to close the opened file, per the context manager contract.
 
-Đây là mã minh họa, **không tự đọc tệp nào** khi chỉ xuất hiện trong tài liệu. Trong ứng dụng thật còn cần kiểm tra đường dẫn, phân quyền truy cập, kích thước dữ liệu và lỗi I/O.
+This is illustrative code and **does not read any file on its own** when appearing in documentation. Real applications also need path validation, access permissions, size limits, and I/O error handling.
 
-### 15.3. Phạm vi khối `with` không tự tạo local scope riêng
+### 15.3. `with` Blocks Do Not Create a Separate Local Scope
 
 ```python
 from io import StringIO
@@ -1126,25 +1126,25 @@ assert data == "A"
 assert f.closed
 ```
 
-Tên `f` và `data` vẫn hiện diện trong phạm vi chứa của chúng sau khối. Điều thay đổi là **trạng thái tài nguyên** do context manager quản lý, không phải việc Python tạo một namespace local mới cho `with`.
+The names `f` and `data` remain present in their enclosing scope after the block. What changes is **the resource state** managed by the context manager, not Python creating a new local namespace for `with`.
 
-### 15.4. `with` không có một hành vi cố định cho mọi đối tượng
+### 15.4. `with` Does Not Have One Fixed Behavior for Every Object
 
-Một context manager có thể đóng tệp, nhả khóa, ghi log, chốt giao dịch hoặc khôi phục cấu hình. Phải đọc hợp đồng của nó.
+A context manager may close a file, release a lock, log, commit a transaction, or restore configuration. You must read its contract.
 
-Ví dụ, trong một số thư viện cơ sở dữ liệu, context manager quanh **kết nối** có thể tự **commit/rollback giao dịch** nhưng **không tự đóng kết nối**. Không được suy từ cú pháp `with` rằng đối tượng nào cũng sẽ được đóng.
+For instance, in some database libraries, a context manager around a **connection** may **commit/rollback a transaction** without **automatically closing the connection**. Never infer from `with` syntax alone that every object gets closed.
 
-### 15.5. Quản lý khóa và giao dịch
+### 15.5. Managing Locks and Transactions
 
-Một khóa đồng bộ nên được nhả kể cả khi công việc trong vùng bảo vệ phát sinh ngoại lệ. Một transaction cũng cần có quy tắc hoàn tất hoặc rollback khi thất bại.
+A synchronization lock should be released even if work inside the protected region raises an exception. A transaction likewise needs rules to commit or roll back on failure.
 
-Những cơ chế này liên quan tới **vòng đời tài nguyên**, không chỉ phạm vi tên. Giới hạn thời gian sử dụng khóa/giao dịch giúp tránh deadlock, giữ tài nguyên vô hạn hoặc cho các thao tác khác thấy trạng thái trung gian không mong muốn.
+These mechanisms concern **resource lifecycle**, not merely name scope. Bounding how long locks/transactions are held avoids deadlocks, unbounded resource retention, or exposing unintended intermediate state to other operations.
 
-## 16. Generator, callback và thời gian sống của khung thực thi
+## 16. Generators, Callbacks, and Execution-Frame Lifetime
 
-### 16.1. Generator có thể tạm dừng thay vì kết thúc hoàn toàn
+### 16.1. Generators Can Pause Instead of Terminating Completely
 
-Một hàm chứa `yield` tạo generator: mỗi lần lặp có thể tiếp tục thực thi từ trạng thái tạm dừng.
+A function containing `yield` creates a generator: each iteration can resume execution from the suspended state.
 
 ```python
 def day_so():
@@ -1160,9 +1160,9 @@ assert next(g) == 5
 assert next(g) == 10
 ```
 
-Biến local `tong` vẫn giữ trạng thái qua các lần `next(g)` vì **khung thực thi generator chưa kết thúc** giữa các lần yield.
+The local variable `tong` preserves its state across `next(g)` calls because **the generator's execution frame has not terminated** between yields.
 
-### 16.2. Generator có thể giữ tài nguyên trong lúc bị tạm dừng
+### 16.2. Generators Can Hold Resources While Suspended
 
 ```python
 da_don_dep: list[str] = []
@@ -1182,26 +1182,26 @@ g.close()
 assert da_don_dep == ["closed"]
 ```
 
-Khi gọi `g.close()` sau khi generator đã bắt đầu, generator thực hiện xử lý kết thúc phù hợp và đi qua `finally` trong ví dụ này.
+When `g.close()` is called after the generator has started, the generator executes cleanup and passes through `finally` in this example.
 
-Nếu một generator hoặc iterator giữ tệp, kết nối hoặc khóa trong lúc bị tạm dừng, phải đảm bảo **đóng đúng lúc**, không chỉ hy vọng nó được thu gom.
+If a generator or iterator holds a file, connection, or lock while paused, ensure **timely closing** rather than hoping it gets garbage-collected.
 
-### 16.3. Callback giữ dữ liệu đến khi được gỡ đăng ký
+### 16.3. Callbacks Retain Data Until Unregistered
 
-Giả sử một hệ thống lưu callback để thông báo mỗi khi có sách mới. Callback có thể là closure giữ ID người dùng, cấu hình hoặc danh sách theo dõi.
+Suppose a system stores callbacks to notify whenever a new book arrives. A callback may be a closure holding a user ID, configuration, or watchlist.
 
-Nếu callback được giữ trong bảng đăng ký lâu dài, các đối tượng mà closure tham chiếu cũng có thể được giữ lâu dài. Một thiết kế đúng cần quy định:
+If the callback sits in a long-lived registry, objects referenced by the closure can also stay alive long-term. A sound design must specify:
 
-- Khi nào callback được đăng ký và gỡ bỏ?
-- Callback có giữ dữ liệu nhạy cảm hoặc tài nguyên lớn không?
-- Điều gì xảy ra khi người dùng đăng xuất hoặc một request kết thúc?
-- Có cần weak reference hoặc cơ chế hủy đăng ký tường minh không?
+- When are callbacks registered and unregistered?
+- Does the callback hold sensitive data or large resources?
+- What happens when a user logs out or a request ends?
+- Are weak references or explicit unregistration mechanisms needed?
 
-Việc “hàm định nghĩa trong một request” không tự bảo đảm nó chỉ sống trong request đó nếu một bộ đăng ký toàn cục giữ hàm.
+"The function was defined inside a request" does not guarantee it lives only for that request if a global registry retains the function.
 
-## 17. Call stack, frame, heap và phạm vi: không nên đồng nhất
+## 17. Call Stack, Frames, Heap, and Scope: Do Not Equate Them
 
-Khi một hàm được gọi, trình chạy cần lưu thông tin như tham số, vị trí tiếp tục và các liên kết cục bộ. Ta thường gọi một đơn vị thực thi như vậy là **khung lời gọi** (*call frame*).
+When a function is called, the runtime must store information such as parameters, continuation point, and local bindings. We typically call such an execution unit a **call frame**.
 
 ```text
 main()
@@ -1210,9 +1210,9 @@ main()
             └─ kiem_tra_dieu_kien()
 ```
 
-Mô hình **call stack** giúp hiểu chuỗi lời gọi hiện hành: hàm gọi có thể chờ hàm con trả về. Nhưng **không nên suy rằng mọi đối tượng mà biến cục bộ tham chiếu đều được cấp phát trực tiếp trên call stack**.
+The **call stack** model helps understand the active call chain: a caller can wait for a callee to return. However, **do not assume every object referenced by a local variable is allocated directly on the call stack**.
 
-### 17.1. Khung thực thi và đối tượng
+### 17.1. Execution Frames and Objects
 
 ```python
 def tao_mang(n: int) -> list[int]:
@@ -1224,31 +1224,31 @@ a = tao_mang(4)
 assert a == [0, 0, 0, 0]
 ```
 
-Tên `ket_qua` là local của một lần gọi. Đối tượng list được trả về có thể tiếp tục tồn tại, không phụ thuộc vào việc khung lời gọi thông thường đã hoàn tất.
+The name `ket_qua` is local to one call. The returned list object can continue to exist regardless of the ordinary call frame having finished.
 
-Trong triển khai Python phổ biến, nhiều đối tượng được runtime quản lý ở vùng bộ nhớ cấp phát động; nhưng cấu trúc vật lý chính xác của khung gọi, tối ưu hóa và heap là **chi tiết của triển khai**, không phải quy tắc phạm vi nguồn đơn giản.
+In common Python implementations, many objects are runtime-managed in dynamically allocated memory; however, exact physical layout of call frames, optimizations, and heaps is an **implementation detail**, not a simple source-level scope rule.
 
-### 17.2. Closure làm trạng thái vượt qua một lời gọi
+### 17.2. Closures Make State Outlive a Call
 
 ```text
 tao_bo_dem():
-  tạo so_lan = 0
-  tạo hàm tang tham chiếu so_lan
+  creates so_lan = 0
+  creates function tang referencing so_lan
   return tang
 
-Sau khi tao_bo_dem kết thúc:
-  biến cục bộ không còn là biến của lời gọi đang chạy
-  nhưng closure tang vẫn có quyền truy cập liên kết cần thiết
+After tao_bo_dem finishes:
+  local variable is no longer part of an active call
+  yet closure tang still has access to the required binding
 ```
 
-Nếu cố giải thích closure bằng mệnh đề “mọi biến local luôn chết khi hàm return” thì mâu thuẫn với hành vi đã thấy. Cần tách **vòng đời lời gọi**, **vòng đời liên kết được closure giữ** và **vòng đời đối tượng**.
+Trying to explain closures with "every local variable always dies when a function returns" contradicts observed behavior. Separate **call lifetime**, **lifetime of bindings captured by a closure**, and **object lifetime**.
 
-### 17.3. Đệ quy và các tên local cùng cách viết
+### 17.3. Recursion and Identically Spelled Local Names
 
 ```python
 def giai_thua(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n <= 1:
         return 1
     ket_qua_con = giai_thua(n - 1)
@@ -1258,25 +1258,25 @@ def giai_thua(n: int) -> int:
 assert giai_thua(4) == 24
 ```
 
-Các lần gọi `giai_thua(4)`, `giai_thua(3)`, `giai_thua(2)` ... đều có tên tham số `n` nhưng có **các liên kết cục bộ riêng**.
+The calls `giai_thua(4)`, `giai_thua(3)`, `giai_thua(2)`, ... all share the parameter name `n` yet have **separate local bindings**.
 
-Độ sâu đệ quy có thể làm tăng bộ nhớ cho những khung gọi đang hoạt động và đạt giới hạn của môi trường. Tên cục bộ trùng nhau **không có nghĩa các lời gọi chia sẻ một biến `n` duy nhất**.
+Recursion depth can increase memory used by active call frames and hit environment limits. Identical local names **do not mean calls share one single `n` variable**.
 
-### 17.4. “Stack và heap” trong các ngôn ngữ khác
+### 17.4. "Stack and Heap" in Other Languages
 
-Trong C hoặc C++, biến cục bộ có **thời hạn lưu trữ tự động** thường kết thúc khi phạm vi thực thi tương ứng kết thúc; đối tượng cấp phát động có cơ chế quản lý khác. Một con trỏ được trả về tới biến cục bộ có thời hạn tự động có thể trở thành **con trỏ treo** (*dangling pointer*).
+In C or C++, local variables with **automatic storage duration** typically end when the corresponding execution scope exits; dynamically allocated objects have different management mechanisms. Returning a pointer to an automatic local variable can produce a **dangling pointer**.
 
-Trong Rust, hệ thống **quyền sở hữu và mượn** (*ownership/borrowing*) kiểm tra nhiều quy tắc để ngăn tham chiếu sống lâu hơn dữ liệu mà nó trỏ tới. Nhưng phạm vi tên, lifetime của tham chiếu và thời gian sống thực tế của đối tượng vẫn là các khái niệm cần phân biệt.
+In Rust, the **ownership and borrowing** system enforces rules preventing references from outliving the data they point to. Yet name scope, reference lifetime, and actual object lifetime remain distinct concepts to separate.
 
-**Không suy rằng Python, C và Rust có cùng cơ chế giải phóng bộ nhớ chỉ vì cùng viết biến local trong một hàm.**
+**Never assume Python, C, and Rust share the same memory-freeing mechanism just because they all write local variables inside a function.**
 
-## 18. Trạng thái theo request, luồng và tác vụ bất đồng bộ
+## 18. State per Request, Thread, and Asynchronous Task
 
-Một máy chủ web có thể xử lý nhiều yêu cầu gần nhau về thời gian. Nếu lưu thông tin request hiện tại trong một biến global, hai yêu cầu có thể **ghi đè trạng thái của nhau**.
+A web server can process multiple requests overlapping in time. If current-request details are stored in a global variable, two requests can **overwrite each other's state**.
 
-### 18.1. Ví dụ mô hình lỗi do dùng global
+### 18.1. Example Failure Model from Using a Global
 
-Giả sử:
+Suppose:
 
 ```python
 request_id_hien_tai = None
@@ -1287,11 +1287,11 @@ def bat_dau_request(request_id: str) -> None:
     request_id_hien_tai = request_id
 ```
 
-Trong chương trình tuần tự đơn giản, hàm có thể chạy như mong đợi. Nhưng nếu request A đặt `request_id_hien_tai="A"` rồi tạm dừng, request B đặt thành `"B"`, khi A tiếp tục, nó có thể đọc nhầm `"B"`.
+In a simple sequential program, this may work as expected. Yet if request A sets `request_id_hien_tai="A"` and pauses, and request B sets it to `"B"`, when A resumes it can mistakenly read `"B"`.
 
-Một biến global chung **không phải** vùng lưu trạng thái độc lập cho mỗi request.
+A shared global variable **is not** an isolated per-request state store.
 
-### 18.2. Cách dễ hiểu nhất: truyền ngữ cảnh tường minh
+### 18.2. Clearer Alternative: Pass Context Explicitly
 
 ```python
 from dataclasses import dataclass
@@ -1314,16 +1314,16 @@ assert tao_log(ctx_a, "started") == "[REQ-A][U-01] started"
 assert tao_log(ctx_b, "started") == "[REQ-B][U-02] started"
 ```
 
-Mỗi lời gọi nhận ngữ cảnh cụ thể nên ít phải suy đoán “request hiện tại” từ một biến dùng chung. Điều này hữu ích cho test, logging và kiểm tra quyền.
+Each call receives its specific context, eliminating guesswork about "the current request" from a shared variable. This benefits testing, logging, and authorization checks.
 
-### 18.3. `threading.local` và `contextvars`
+### 18.3. `threading.local` and `contextvars`
 
-Python có những cơ chế lưu dữ liệu theo **ngữ cảnh thực thi** khác nhau:
+Python has mechanisms for storing data per **execution context**:
 
-- `threading.local`: các thuộc tính được gắn riêng với từng **luồng** theo cơ chế của module.
-- `contextvars.ContextVar`: hỗ trợ giá trị theo **context**, thích hợp cho nhiều ứng dụng bất đồng bộ dựa trên task.
+- `threading.local`: attributes attached separately per **thread** under the module's mechanism.
+- `contextvars.ContextVar`: supports **context**-scoped values, suited for many task-based asynchronous applications.
 
-Ví dụ `ContextVar`:
+`ContextVar` example:
 
 ```python
 from contextvars import ContextVar
@@ -1348,53 +1348,53 @@ assert xu_ly_mot_request("REQ-A") == "REQ-A"
 assert request_id.get() is None
 ```
 
-`reset(token)` khôi phục giá trị trước khi `set` trong context tương ứng, kể cả nếu khối xử lý phát sinh ngoại lệ.
+`reset(token)` restores the value prior to `set` in the corresponding context, even if the body raises an exception.
 
-**Cẩn trọng:** `ContextVar` không tự làm mọi đối tượng trở nên an toàn khi nhiều tác vụ sửa **cùng một list/dict mutable**. Nó giúp quản lý liên kết **theo context**, nhưng nếu nhiều context cùng giữ một đối tượng có thể thay đổi, việc chia sẻ vẫn có thể tạo lỗi.
+**Caution:** `ContextVar` does not automatically make objects safe when multiple tasks mutate **the same mutable list/dict**. It isolates bindings **per context**, yet if multiple contexts hold the same mutable object, sharing can still cause bugs.
 
-### 18.4. Ngữ cảnh và thời gian sống khi tạo task
+### 18.4. Context and Lifetime When Spawning Tasks
 
-Trong `asyncio`, các task có thể giữ trạng thái qua nhiều lần `await`. Một tên local trong coroutine vẫn có thể được giữ khi coroutine đang tạm dừng. Việc tạo task và sao chép context có quy tắc riêng, nên phải cân nhắc:
+In `asyncio`, tasks can hold state across many `await` points. A local name in a coroutine stays alive while the coroutine is suspended. Task creation and context copying follow specific rules, so consider:
 
-- Khi nào task được tạo, chạy và kết thúc?
-- Task có giữ tham chiếu tới đối tượng lớn hay kết nối không?
-- Khi task bị hủy, logic dọn dẹp có chạy không?
-- Request đã kết thúc nhưng background task có còn sử dụng dữ liệu request không?
+- When is the task created, executed, and finished?
+- Does the task retain references to large objects or connections?
+- When the task is cancelled, does cleanup logic run?
+- Has the request already ended while a background task still uses request data?
 
-Không nên chỉ dùng `del local_name` rồi coi dữ liệu request hoặc tài nguyên trong task đã được dọn.
+Do not just run `del local_name` and assume request data or resources inside a task are cleaned up.
 
-### 18.5. Khi đồng thời, phạm vi nhỏ giúp nhưng không giải quyết hết
+### 18.5. Under Concurrency, Narrow Scope Helps but Does Not Solve Everything
 
-Truyền một `RequestContext` bất biến thường giúp giảm lỗi dùng nhầm dữ liệu, nhưng nếu hai request cùng cập nhật **một bản sách còn duy nhất**, vẫn cần cơ chế giao dịch hoặc đồng bộ để tránh cho mượn trùng.
+Passing an immutable `RequestContext` helps prevent using the wrong user's data, yet if two requests update **the last single copy of a book**, transactions or synchronization are still needed to avoid double-lending.
 
-**Phạm vi tên** giảm sự phụ thuộc ngầm; **bất biến hệ thống** và **phối hợp đồng thời** bảo vệ điều kiện đúng khi trạng thái dùng chung bị sửa.
+**Name scope** reduces implicit dependencies; **system invariants** and **concurrency coordination** protect correctness when shared state is mutated.
 
-## 19. Ứng dụng trong hệ điều hành, mạng và cơ sở dữ liệu
+## 19. Applications in Operating Systems, Networking, and Databases
 
-### 19.1. Hệ điều hành: vòng đời của tài nguyên ngoài bộ nhớ
+### 19.1. Operating Systems: Lifetimes of Out-of-Memory Resources
 
-Một tên local `file` có thể tham chiếu tới một đối tượng quản lý tệp; tệp đang mở còn liên quan đến **file descriptor** hoặc handle do hệ điều hành quản lý.
+A local name `file` can reference a file-management object; an open file also involves an OS-managed **file descriptor** or handle.
 
-Nếu người dùng giữ quá nhiều tệp mở, chương trình có thể chạm giới hạn handle ngay cả khi nhiều biến local đã hết phạm vi. Vì vậy API quản lý tài nguyên cần **đóng tệp rõ ràng**, thường dùng context manager.
+If code leaves too many files open, the program can hit handle limits even though many local variables have left scope. Resource-management APIs should therefore **close files explicitly**, typically via context managers.
 
-Tương tự, việc giữ khóa quá lâu có thể cản trở các luồng khác; việc trả về một đối tượng giữ khóa nhưng không có chính sách giải phóng rõ ràng có thể gây deadlock hoặc nghẽn tài nguyên.
+Similarly, holding a lock too long blocks other threads; returning a lock-holding object without a clear release policy can cause deadlocks or resource starvation.
 
-### 19.2. Mạng: vòng đời của một request khác vòng đời ứng dụng
+### 19.2. Networking: Request Lifetime Differs from Application Lifetime
 
-Một tiến trình web có thể tồn tại trong nhiều giờ, trong khi từng request chỉ kéo dài thời gian ngắn. Biến module hoặc cache dùng chung có vòng đời **gần với tiến trình**, không phải request.
+A web process can stay alive for hours while individual requests last briefly. Module variables or shared caches have lifetimes **closer to the process**, not the request.
 
-Ví dụ, nếu ghi `current_user` vào global, yêu cầu sau có thể nhìn thấy danh tính của yêu cầu trước. Ngoài tính đúng, đó còn là nguy cơ **lộ dữ liệu giữa người dùng**.
+For example, writing `current_user` into a global lets later requests see an earlier request's identity. Beyond correctness, this risks **cross-user data leakage**.
 
-Một thiết kế tốt thường:
+A good design usually:
 
-- Truyền thông tin người dùng đã xác thực vào đúng lời gọi cần thiết.
-- Chỉ dùng cache dùng chung cho dữ liệu được phép chia sẻ.
-- Không giữ trực tiếp đối tượng request lớn trong callback lâu dài nếu không cần.
-- Dọn kết nối và callback khi vòng đời request kết thúc.
+- Passes authenticated user info explicitly into the calls that need it.
+- Uses shared caches only for data permitted to be shared.
+- Avoids holding large request objects directly in long-lived callbacks unnecessarily.
+- Cleans up connections and callbacks when the request lifecycle ends.
 
-### 19.3. Cơ sở dữ liệu: transaction không phải biến cục bộ
+### 19.3. Databases: Transactions Are Not Local Variables
 
-Giả sử:
+Suppose:
 
 ```python
 def xu_ly_muon_sach(repository, user_id: str, copy_id: str):
@@ -1402,33 +1402,33 @@ def xu_ly_muon_sach(repository, user_id: str, copy_id: str):
     return phieu
 ```
 
-Tên local `phieu` không nói gì về việc:
+The local name `phieu` tells nothing about whether:
 
-- Giao dịch đã **commit** hay chưa.
-- Kết nối đã được **đóng** hay trả về pool.
-- Ràng buộc “một bản có tối đa một lượt mượn đang mở” đã được bảo vệ chưa.
-- Phiếu đã thực sự được lưu bền vững hay mới chỉ là đối tượng trong bộ nhớ.
+- The transaction has **committed**.
+- The connection was **closed** or returned to the pool.
+- The constraint "a copy has at most one open loan" was protected.
+- The loan was durably persisted or is merely an in-memory object.
 
-Đó là các quy tắc thuộc **vòng đời giao dịch và dữ liệu có thẩm quyền**, phải được quản lý bằng API repository/transaction và cơ chế cơ sở dữ liệu thích hợp.
+Those belong to **transaction and authoritative-data lifecycles**, managed via repository/transaction APIs and database mechanisms.
 
-### 19.4. Cache và callback: tên cục bộ có thể giữ tài nguyên lâu
+### 19.4. Caches and Callbacks: Local Names Can Retain Resources Long-Term
 
-Một cache toàn cục có thể tham chiếu các object chứa socket, dữ liệu người dùng hoặc callback closure. Khi hàm tạo các object ấy kết thúc, cache vẫn giữ chúng.
+A global cache may reference objects containing sockets, user data, or callback closures. Once the creating function finishes, the cache still keeps them alive.
 
-Do đó một hệ thống cần xác định:
+Therefore a system must specify:
 
-- Cache có giới hạn dung lượng và TTL không?
-- Tham chiếu tới dữ liệu cá nhân được gỡ khi hết thời hạn lưu giữ chưa?
-- Callback có thể tạo chu trình tham chiếu hoặc giữ object lớn không?
-- Tài nguyên nào cần được dọn **trước khi** object mất đường tham chiếu?
+- Does the cache have a size cap and TTL?
+- Are references to personal data evicted upon retention expiry?
+- Can callbacks form reference cycles or hold large objects?
+- Which resources must be cleaned up **before** objects lose reference paths?
 
-Thiết kế thời gian sống không chỉ là bài toán tiết kiệm RAM mà còn liên quan tới **bảo mật, tính nhất quán và khả năng phục hồi**.
+Lifetime design is not only about saving RAM—it also affects **security, consistency, and resilience**.
 
-## 20. Kiểm chứng phạm vi và thời gian sống bằng kiểm thử
+## 20. Verifying Scope and Lifetime with Tests
 
-Để kiểm tra một đoạn mã liên quan tới phạm vi, không chỉ nhìn giá trị trả về. Cần quan sát **tên nào được gán, đối tượng nào bị sửa, tác dụng phụ nào tồn tại sau khi hàm kết thúc và tài nguyên nào đã đóng**.
+When testing scope-related code, do not inspect only the return value. Observe **which names were bound, which objects were mutated, which side effects remain after the function exits, and which resources were closed**.
 
-### 20.1. Kiểm thử độc lập giữa các lần gọi
+### 20.1. Testing Independence Across Calls
 
 ```python
 def tao_gio_hang() -> list[str]:
@@ -1444,9 +1444,9 @@ assert gio_b == []
 assert gio_a is not gio_b
 ```
 
-Kiểm thử này phát hiện kiểu lỗi hai giỏ hàng vô tình dùng chung list.
+This test catches the bug where two carts accidentally share one list.
 
-### 20.2. Kiểm thử hai closure có trạng thái độc lập
+### 20.2. Testing Independent State Across Two Closures
 
 ```python
 def tao_counter():
@@ -1467,9 +1467,9 @@ assert a() == 2
 assert b() == 1
 ```
 
-Nếu `a()` và `b()` ảnh hưởng lẫn nhau, thiết kế có thể đang vô tình dùng trạng thái module hoặc một mutable default dùng chung.
+If `a()` and `b()` interfere with each other, the design may accidentally be using module state or a shared mutable default.
 
-### 20.3. Kiểm thử tài nguyên được dọn sau lỗi
+### 20.3. Testing Resource Cleanup After Errors
 
 ```python
 from contextlib import contextmanager
@@ -1489,51 +1489,51 @@ def tai_nguyen_minh_hoa():
 try:
     with tai_nguyen_minh_hoa() as resource:
         assert resource == "resource"
-        raise RuntimeError("Lỗi mô phỏng")
+        raise RuntimeError("Simulated error")
 except RuntimeError:
     pass
 
 assert su_kien == ["open", "close"]
 ```
 
-Ví dụ không mở tài nguyên hệ điều hành thật; nó mô phỏng hợp đồng **mở–dùng–dọn**. Kiểm thử chứng minh nhánh `finally` chạy trong tình huống lỗi được kiểm tra, không tự chứng minh mọi context manager thực tế luôn dọn mọi loại tài nguyên thành công.
+This example does not open an actual OS resource; it simulates the **open–use–cleanup** contract. The test verifies the `finally` branch executes in the tested error scenario, without proving by itself that every real context manager cleans up all resource types successfully.
 
-### 20.4. Đo bộ nhớ phải có kịch bản và giới hạn rõ
+### 20.4. Measuring Memory Requires Clear Scenarios and Limits
 
-Nếu nghi một callback giữ object lớn, hãy kiểm tra:
+If you suspect a callback retains large objects, check:
 
-1. Số callback đang được đăng ký trước/sau mỗi request.
-2. Có thực hiện hủy đăng ký khi request/session kết thúc không?
-3. Cache hoặc container nào vẫn giữ tham chiếu mạnh?
-4. Có vòng đời tài nguyên như socket/tệp chưa được kết thúc không?
+1. Number of registered callbacks before/after each request.
+2. Whether unregistration runs when a request/session ends.
+3. Which caches or containers still hold strong references.
+4. Whether resource lifecycles like sockets/files remain open.
 
-Đừng kết luận “rò rỉ” chỉ vì bộ nhớ tiến trình chưa giảm ngay sau `del`. Bộ cấp phát có thể giữ vùng nhớ cho lần dùng sau dù object đã được thu hồi. Phải tách **object còn được tham chiếu** với **bộ nhớ mà tiến trình giữ để tái sử dụng**.
+Do not conclude "memory leak" just because process RSS does not drop right after `del`. Allocators may retain memory pools for reuse even after objects are freed. Separate **retained objects** from **allocator-held memory**.
 
-### 20.5. Cần cả kiểm thử lẫn bất biến thiết kế
+### 20.5. Combine Testing with Design Invariants
 
-Một bất biến hữu ích cho request:
+A useful request invariant:
 
-> “Mọi dữ liệu người dùng chỉ được gắn với đúng context của request, không được dùng từ một request khác trừ khi có chức năng chia sẻ được phép.”
+> "All user data is bound strictly to the request's context and is never accessed from another request unless explicitly authorized sharing applies."
 
-Một bất biến về tài nguyên:
+A resource invariant:
 
-> “Mỗi lần mở thành công một tài nguyên sở hữu bởi một thao tác phải có một đường hoàn tất hoặc dọn dẹp thích hợp, kể cả đường có ngoại lệ.”
+> "Every successful acquisition of a resource owned by an operation has a matching completion or cleanup path, including exception paths."
 
-Kiểm thử có thể phát hiện **phản ví dụ cụ thể**; lập luận bất biến giúp giải thích vì sao kiến trúc giới hạn những trạng thái không hợp lệ.
+Tests can find **concrete counterexamples**; invariant reasoning explains why the architecture rules out invalid states.
 
-## 21. Nhìn sang ngôn ngữ khác để tránh hiểu sai
+## 21. Looking at Other Languages to Avoid Misunderstandings
 
-Tên `scope` xuất hiện trong nhiều ngôn ngữ nhưng quy tắc không giống hoàn toàn.
+The term `scope` appears across languages with differing rules.
 
-| Khái niệm | Python | JavaScript hiện đại | C/C++ (mô hình điển hình) |
+| Concept | Python | Modern JavaScript | C/C++ (typical model) |
 | --- | --- | --- | --- |
-| Phạm vi hàm | Hàm tạo phạm vi local. | Hàm tạo phạm vi; `let`/`const` còn có phạm vi khối. | Có phạm vi khối/hàm theo cú pháp và loại khai báo. |
-| `if`/`for` tạo phạm vi khối cho tên thông thường? | Không, với tên gán kiểu thường trong hàm. | `let`/`const` có phạm vi khối; `var` có quy tắc khác. | Khối `{...}` thường tạo phạm vi khối. |
-| Closure | Có; biến tự do được giữ theo ngữ nghĩa hàm lồng. | Có; hàm có thể giữ môi trường từ vựng. | Không phải cơ chế hàm lồng chuẩn tương đương trong C; C++ có lambda capture với nhiều dạng. |
-| Quản lý bộ nhớ đối tượng | Tự động bằng runtime; thời điểm thu gom không nên được giả định. | Thường được quản lý tự động bởi runtime. | Có nhiều thời hạn lưu trữ và cơ chế quản lý cụ thể; dùng sai có thể gây con trỏ treo. |
-| Tài nguyên bên ngoài | `with`/context manager phổ biến. | Các API và cơ chế quản lý tài nguyên tùy môi trường. | RAII trong C++ giúp gắn vòng đời tài nguyên với đối tượng; C thường cần thao tác đóng tường minh. |
+| Function scope | Functions create local scope. | Functions create scope; `let`/`const` also have block scope. | Block/function scopes depend on syntax and declaration kind. |
+| Do `if`/`for` create block scope for ordinary names? | No, for normal assignments in a function. | `let`/`const` are block-scoped; `var` follows different rules. | `{...}` blocks typically create block scope. |
+| Closures | Yes; free variables retained under nested-function semantics. | Yes; functions capture lexical environment. | Not a standard nested-function feature in C; C++ has lambda captures with multiple modes. |
+| Object memory management | Automatic via runtime; collection timing should not be assumed. | Typically automatic via runtime. | Multiple storage durations and explicit management; misuse can cause dangling pointers. |
+| External resources | `with`/context managers common. | Resource management APIs vary by environment. | RAII in C++ ties resource lifecycle to objects; C typically needs explicit close calls. |
 
-### 21.1. JavaScript: `let` và phạm vi khối
+### 21.1. JavaScript: `let` and Block Scope
 
 ```javascript
 let x = 10;
@@ -1546,49 +1546,49 @@ if (true) {
 console.log(x); // 10
 ```
 
-`let x` bên trong khối có phạm vi khối và che khuất `x` bên ngoài. Đây là khác biệt quan trọng so với ví dụ Python `if`, nơi phép gán tên thông thường không tạo block scope mới.
+`let x` inside the block is block-scoped and shadows the outer `x`. This is an important difference from Python `if` examples, where normal name assignment creates no new block scope.
 
-JavaScript còn có **temporal dead zone** với `let`/`const` trước khi khởi tạo trong phạm vi liên quan, nên không thể hiểu mọi lỗi “đọc trước khi gán” của JavaScript giống hệt `UnboundLocalError` của Python.
+JavaScript also has the **temporal dead zone** for `let`/`const` before initialization within the relevant scope, so not every JavaScript "read before assignment" error can be treated identically to Python's `UnboundLocalError`.
 
-### 21.2. Python không đảm bảo mọi kiểu khai báo tên đều giống nhau
+### 21.2. Python Does Not Treat Every Name Declaration Identically
 
-Trong Python, `def` và `class` cũng liên kết tên, nhưng đồng thời tạo **đối tượng hàm/lớp** với ngữ nghĩa riêng. Import gắn tên tới module hoặc thuộc tính của module. Comprehension, handler và biểu thức gán có những quy tắc cú pháp chi tiết.
+In Python, `def` and `class` also bind names while constructing **function/class objects** with specific semantics. `import` binds names to modules or module attributes. Comprehensions, exception handlers, and assignment expressions have detailed syntactic rules.
 
-**Bài học cốt lõi không phải học thuộc một bảng chung cho mọi ngôn ngữ**, mà là biết đặt các câu hỏi:
+**The core lesson is not memorizing a single table for all languages**, but knowing to ask:
 
-1. Tên này thuộc phạm vi nào?
-2. Phạm vi đó được xác định từ vựng hay từ ngữ cảnh chạy?
-3. Gán lại tên có làm thay đổi một liên kết dùng chung không?
-4. Có đối tượng hoặc tài nguyên nào tiếp tục sống sau khi rời khối hay hàm không?
+1. Which scope does this name belong to?
+2. Is that scope determined lexically or by runtime context?
+3. Does rebinding the name alter a shared binding?
+4. Do any objects or resources remain alive after leaving the block or function?
 
-## 22. Những ngộ nhận và lỗi thường gặp
+## 22. Common Misconceptions and Pitfalls
 
-| Ngộ nhận hoặc lỗi | Điều thực sự xảy ra | Cách phòng tránh |
+| Misconception or error | What actually happens | How to prevent |
 | --- | --- | --- |
-| “Tên local trùng global sẽ tự sửa global.” | Gán trong hàm thường tạo local che khuất global. | Truyền trạng thái qua tham số/giá trị trả về hoặc khai báo phạm vi rõ. |
-| “Nếu global tồn tại thì local chưa gán sẽ lấy global.” | Tên local có thể gây `UnboundLocalError` khi đọc trước khi được gán. | Bảo đảm khởi tạo trên mọi đường đi, không dùng global làm lối thoát tùy tiện. |
-| “Một vòng `for` tạo local scope riêng mỗi lần chạy.” | Vòng `for` thông thường của Python không tạo scope hàm/khối mới. | Chú ý biến vòng khi tạo closure và khi vòng có thể không chạy. |
-| “Lambda trong vòng lặp tự nhớ giá trị `i` từng lần.” | Closure có thể đọc **một liên kết `i` chung** sau khi vòng kết thúc. | Dùng tham số mặc định hoặc hàm factory tạo liên kết riêng. |
-| “Muốn sửa list bao quanh phải dùng `nonlocal`.” | `append` sửa đối tượng; không gán lại tên nên không cần `nonlocal`. | Phân biệt mutate với rebind. |
-| “Gán `b = a` sẽ sao chép list.” | Hai tên có thể tham chiếu cùng list. | Tạo bản sao phù hợp khi cần độc lập. |
-| “Trả về list nội bộ từ closure vẫn giữ dữ liệu kín.” | Người gọi có thể sửa list nếu nhận tham chiếu trực tiếp. | Trả bản sao/giá trị bất biến hoặc API kiểm soát thay đổi. |
-| “`def f(items=[])` tạo list mới mỗi lần gọi.” | List mặc định thường được tạo lúc định nghĩa hàm và giữ qua nhiều lần gọi. | Dùng `None` rồi tạo mới trong thân hàm. |
-| “`del x` hủy ngay đối tượng.” | Nó xóa liên kết tên, nhưng đối tượng có thể còn tham chiếu khác. | Phân tích đường tham chiếu; không dựa vào thời điểm thu gom. |
-| “Hàm kết thúc thì đối tượng local được tạo phải biến mất.” | Đối tượng có thể được trả về, giữ trong container, closure hoặc callback. | Xác định người đang giữ tham chiếu và vòng đời mong muốn. |
-| “Có vòng tham chiếu là chắc chắn rò rỉ.” | Runtime có thể thu gom nhiều chu trình không còn tiếp cận; cũng có thể có cache giữ chu trình sống. | Kiểm tra đường tham chiếu từ nguồn sống; không suy từ hình dạng chu trình. |
-| “Ra khỏi `with` thì tên biến cũng hết scope.” | `with` không tạo local scope mới; context manager xử lý vòng đời tài nguyên. | Phân biệt trạng thái tài nguyên với khả năng tra tên. |
-| “Bất kỳ `with` nào cũng đóng connection.” | Hành vi tùy context manager; có loại chỉ quản lý giao dịch. | Đọc hợp đồng mở/đóng, commit/rollback và kiểm thử đường lỗi. |
-| “`ContextVar` làm mọi object được lưu trong đó an toàn đồng thời.” | Context tách liên kết theo ngữ cảnh nhưng không tự tách một object mutable dùng chung. | Dùng dữ liệu bất biến hoặc đồng bộ khi chia sẻ object. |
-| “Biến global `current_user` là tiện cho web request.” | Nhiều request có thể ghi đè, lộ danh tính hoặc quyền. | Truyền request context hoặc dùng cơ chế context có vòng đời rõ. |
-| “Tên biến `file` nằm trong hàm nên file descriptor tự được đóng khi return.” | Vòng đời tài nguyên phụ thuộc việc đóng/tạo context thích hợp. | Sử dụng context manager hoặc API đóng tường minh. |
-| “Một phương thức trong class sẽ đọc tên thuộc tính lớp nếu viết trần.” | Tên trần trong phương thức không tự tra vào namespace class. | Dùng `self.attr` hoặc tham chiếu lớp thích hợp. |
-| “Chỉ cần chạy `del` là RAM của tiến trình phải giảm ngay.” | Bộ cấp phát có thể giữ vùng nhớ để tái sử dụng. | Đo object retention và bộ nhớ theo kịch bản, không kết luận vội. |
+| "A local name matching a global automatically updates the global." | Assigning in a function usually creates a local shadowing the global. | Pass state via parameters/return values or declare scope explicitly. |
+| "If a global exists, an unassigned local falls back to the global." | A local name can raise `UnboundLocalError` if read before assignment. | Guarantee initialization on all paths; avoid ad-hoc global fallbacks. |
+| "A `for` loop creates a fresh local scope on each iteration." | Regular Python `for` loops create no new function/block scope. | Watch loop variables in closures and zero-iteration cases. |
+| "Lambdas in a loop remember each iteration's `i`." | Closures may read **one shared `i` binding** after the loop ends. | Use default parameters or a factory function creating separate bindings. |
+| "Mutating an enclosing list requires `nonlocal`." | `append` mutates the object; it does not rebind the name, so `nonlocal` is unnecessary. | Distinguish mutation from rebinding. |
+| "Assigning `b = a` copies the list." | Both names can reference the same list. | Copy explicitly when independence is needed. |
+| "Returning an internal list from a closure keeps data private." | Callers can mutate the list if given direct reference. | Return a copy/tuple or provide a controlled mutation API. |
+| "`def f(items=[])` creates a new list each call." | Mutable defaults are typically evaluated once at definition time and shared across calls. | Use `None` and create a fresh list in the body. |
+| "`del x` destroys the object immediately." | It removes a name binding; the object can still have other references. | Trace reference paths; do not rely on collection timing. |
+| "When a function ends, locally created objects must vanish." | Objects may be returned or kept in containers, closures, or callbacks. | Identify who holds references and the intended lifecycle. |
+| "A reference cycle always leaks memory." | Runtimes can collect unreachable cycles; conversely, caches can keep cycles alive. | Inspect reachability from live roots; do not judge solely by cycle shape. |
+| "Leaving `with` ends the variable's scope." | `with` creates no new local scope; the context manager handles resource lifecycle. | Separate resource state from name resolution. |
+| "Every `with` closes a connection." | Behavior depends on the context manager; some only manage transactions. | Read open/close, commit/rollback contracts and test error paths. |
+| "`ContextVar` makes every stored object thread/task-safe." | Context separates bindings per context, not shared mutable objects. | Use immutable data or synchronization when sharing objects. |
+| "A global `current_user` is convenient for web requests." | Concurrent requests can overwrite it, leaking identity or permissions. | Pass request context or use lifecycle-scoped context mechanisms. |
+| "Because `file` is local to a function, the file descriptor closes on return." | Resource lifetime depends on explicit closing or proper context managers. | Use context managers or explicit close APIs. |
+| "A bare name in a method reads the class attribute." | Bare names in methods do not look up the class namespace automatically. | Use `self.attr` or an appropriate class reference. |
+| "Running `del` must drop process RAM immediately." | Allocators may retain memory regions for reuse. | Measure object retention and memory by scenario before concluding. |
 
-## 23. Bài tập thực hành và lời giải định hướng
+## 23. Practice Exercises and Guided Solutions
 
-### Bài 1 — Local che khuất global
+### Exercise 1 — Local Shadowing Global
 
-Dự đoán kết quả:
+Predict the result:
 
 ```python
 value = 10
@@ -1602,11 +1602,11 @@ def f():
 result = f()
 ```
 
-**Đáp án:** `result == 20` và `value == 10` ở module. Tên `value` trong hàm là local; phép gán không thay global.
+**Answer:** `result == 20` and `value == 10` at module level. `value` inside the function is local; the assignment does not change the global.
 
-### Bài 2 — Đọc trước khi gán
+### Exercise 2 — Reading Before Assignment
 
-Đoạn sau xảy ra điều gì?
+What happens below?
 
 ```python
 count = 5
@@ -1617,9 +1617,9 @@ def add_one():
     return count
 ```
 
-**Đáp án:** gọi `add_one()` gây `UnboundLocalError`. Sự xuất hiện của phép gán tăng cường làm `count` được xem là local; nhưng trước khi tăng, tên local chưa có giá trị.
+**Answer:** calling `add_one()` raises `UnboundLocalError`. The augmented assignment makes `count` local; before incrementing, the local name has no value.
 
-**Cách cải tiến:** nếu đầu vào là một số đếm, viết:
+**Improvement:** if the input is a count, write:
 
 ```python
 def add_one(current: int) -> int:
@@ -1629,11 +1629,11 @@ def add_one(current: int) -> int:
 assert add_one(5) == 6
 ```
 
-Nếu thực sự cần cập nhật global, có thể dùng `global count`, nhưng cần cân nhắc trạng thái dùng chung và kiểm thử.
+If updating a global is genuinely required, `global count` can be used, but weigh shared state and testability.
 
-### Bài 3 — Tên dựng sẵn bị che khuất
+### Exercise 3 — Shadowed Built-in Name
 
-Cho:
+Given:
 
 ```python
 def f(items: list[int]) -> int:
@@ -1641,15 +1641,15 @@ def f(items: list[int]) -> int:
     return len(items)
 ```
 
-Hàm có trả về số phần tử không?
+Does the function return the element count?
 
-**Đáp án:** không. Tên local `len` được liên kết với số nguyên 100, nên `len(items)` cố gọi một số nguyên, gây `TypeError`.
+**Answer:** no. The local name `len` is bound to integer 100, so `len(items)` tries to call an integer, raising `TypeError`.
 
-Sửa bằng cách đặt tên local khác, ví dụ `expected_length`; để hàm dùng builtin `len` đúng ý định.
+Fix by choosing another local name, e.g., `expected_length`, letting the function use built-in `len` as intended.
 
-### Bài 4 — `nonlocal` khác `global`
+### Exercise 4 — `nonlocal` vs. `global`
 
-Dự đoán giá trị:
+Predict the values:
 
 ```python
 x = 1
@@ -1669,11 +1669,11 @@ def outer():
 y = outer()
 ```
 
-**Đáp án:** `y == 12` và `x == 1` ở module. `nonlocal` sửa liên kết `x` của `outer`, không sửa global.
+**Answer:** `y == 12` and `x == 1` at module level. `nonlocal` modifies `outer`'s `x` binding, not the global.
 
-### Bài 5 — Closure tạo trong vòng lặp
+### Exercise 5 — Closures Created in a Loop
 
-Cho:
+Given:
 
 ```python
 def build():
@@ -1687,9 +1687,9 @@ funcs = build()
 values = [f() for f in funcs]
 ```
 
-**Đáp án:** `values == [6, 6, 6, 6]`, vì tất cả closure tham chiếu một liên kết `i` có giá trị cuối là 3.
+**Answer:** `values == [6, 6, 6, 6]`, because every closure references the single `i` binding whose final value is 3.
 
-Để có `[0,2,4,6]`:
+To get `[0,2,4,6]`:
 
 ```python
 def build_fixed():
@@ -1699,9 +1699,9 @@ def build_fixed():
 assert [f() for f in build_fixed()] == [0, 2, 4, 6]
 ```
 
-### Bài 6 — Hàm trả về đối tượng vẫn còn sống
+### Exercise 6 — Returned Object Remains Alive
 
-Cho:
+Given:
 
 ```python
 def create():
@@ -1712,13 +1712,13 @@ def create():
 x = create()
 ```
 
-Giải thích vì sao `x[0]` vẫn hợp lệ sau khi `create` đã return.
+Explain why `x[0]` is still valid after `create` returns.
 
-**Đáp án:** `items` là tên cục bộ; đối tượng list được trả về và có liên kết `x` ở nơi gọi. Vòng đời đối tượng không phụ thuộc việc tên `items` còn được tra trực tiếp hay không.
+**Answer:** `items` is a local name; the list object is returned and bound to `x` at the caller. Object lifetime does not depend on whether `items` can still be looked up directly.
 
-### Bài 7 — Hai tên cùng một list
+### Exercise 7 — Two Names for One List
 
-Dự đoán:
+Predict:
 
 ```python
 data = [1]
@@ -1732,11 +1732,11 @@ def change(x: list[int]) -> None:
 change(data)
 ```
 
-**Đáp án:** `data == [1,2]`. Lệnh `append` sửa list được chia sẻ giữa tham số local `x` và tên `data`. Lệnh `x = [3]` sau đó chỉ gán lại tham số local, không sửa `data`.
+**Answer:** `data == [1,2]`. `append` mutates the list shared between local parameter `x` and `data`. The subsequent `x = [3]` only rebinds the local parameter, leaving `data` unchanged.
 
-### Bài 8 — Mặc định mutable
+### Exercise 8 — Mutable Default
 
-Cho:
+Given:
 
 ```python
 def push(x, xs=[]):
@@ -1748,13 +1748,13 @@ a = push(1)
 b = push(2)
 ```
 
-Hãy dự đoán `a`, `b` và danh tính của chúng.
+Predict `a`, `b`, and their identities.
 
-**Đáp án:** `a == [1,2]`, `b == [1,2]` và `a is b` là True, vì cả hai lời gọi dùng cùng list mặc định. Kết quả đầu tiên `a` cũng thay đổi sau lời gọi thứ hai.
+**Answer:** `a == [1,2]`, `b == [1,2]`, and `a is b` is True, because both calls share the same default list. The first result `a` also changes after the second call.
 
-Sửa bằng `xs=None` và tạo list mới mỗi lần không được truyền đối số.
+Fix with `xs=None` and create a fresh list whenever no argument is passed.
 
-### Bài 9 — Vòng lặp và biến chưa có giá trị
+### Exercise 9 — Loops and Unassigned Variables
 
 ```python
 def last(a: list[int]) -> int:
@@ -1763,20 +1763,20 @@ def last(a: list[int]) -> int:
     return result
 ```
 
-Nếu `a=[]` thì sao?
+What if `a=[]`?
 
-**Đáp án:** vòng `for` không chạy, `result` chưa được gán trong lời gọi, nên đọc nó gây `UnboundLocalError`. Cần xác định hợp đồng cho dãy rỗng: trả `None`, ném ngoại lệ cụ thể hoặc giá trị mặc định hợp lệ.
+**Answer:** the `for` loop does not run, `result` is never assigned in the call, so reading it raises `UnboundLocalError`. Define a contract for empty sequences: return `None`, raise a specific exception, or use a valid default.
 
-### Bài 10 — Comprehension và biến vòng
+### Exercise 10 — Comprehensions and Loop Variables
 
 ```python
 i = 99
 result = [i for i in range(3)]
 ```
 
-**Đáp án:** `result == [0,1,2]` và `i == 99`. Biến vòng của list comprehension Python 3 không làm thay tên `i` ở phạm vi ngoài.
+**Answer:** `result == [0,1,2]` and `i == 99`. The loop variable of a Python 3 list comprehension does not alter `i` in the outer scope.
 
-### Bài 11 — Phạm vi tên trong class
+### Exercise 11 — Name Scope Inside a Class
 
 ```python
 label = "global"
@@ -1792,9 +1792,9 @@ class Example:
 result = Example().get_label()
 ```
 
-**Đáp án:** `result == "global"`. Tên trần trong phương thức được tra theo ngữ nghĩa phạm vi của hàm, không tự tham chiếu `Example.label`. Đổi thành `return self.label` nếu muốn đọc thuộc tính tương ứng.
+**Answer:** `result == "global"`. A bare name inside a method resolves according to function scope semantics, not automatically referencing `Example.label`. Change to `return self.label` to read the corresponding attribute.
 
-### Bài 12 — Xóa một tên và giữ đối tượng
+### Exercise 12 — Deleting a Name While Keeping the Object
 
 ```python
 a = ["X"]
@@ -1803,9 +1803,9 @@ del a
 b.append("Y")
 ```
 
-**Đáp án:** `b == ["X","Y"]`. `del a` xóa liên kết tên `a`, không hủy list vì `b` vẫn giữ tham chiếu.
+**Answer:** `b == ["X","Y"]`. `del a` deletes the name binding `a`, without destroying the list since `b` still holds a reference.
 
-### Bài 13 — Tên còn tồn tại sau `with`?
+### Exercise 13 — Does the Name Still Exist After `with`?
 
 ```python
 from io import StringIO
@@ -1816,44 +1816,44 @@ with StringIO("hello") as f:
 status = f.closed
 ```
 
-**Đáp án:** `text == "hello"`, `status is True`. Tên `f` vẫn có thể tra ở phạm vi chứa; **đối tượng stream đã đóng** nhờ context manager. Đây là ví dụ thời gian sống tài nguyên khác phạm vi tên.
+**Answer:** `text == "hello"`, `status is True`. The name `f` is still resolvable in the enclosing scope; **the stream object is closed** by the context manager. This illustrates resource lifetime differing from name scope.
 
-### Bài 14 — Request A và B dùng một biến global
+### Exercise 14 — Requests A and B Sharing One Global Variable
 
-Hai yêu cầu web có lịch:
+Two web requests interleave as:
 
 ```text
 A: current_user = "U-A"
-A: tạm dừng chờ I/O
+A: pauses waiting for I/O
 B: current_user = "U-B"
-A: đọc current_user
+A: reads current_user
 ```
 
-Yêu cầu A có thể nhận được giá trị nào?
+Which value can request A receive?
 
-**Đáp án:** nếu cùng dùng một tên global và lịch xen kẽ như trên, A có thể đọc `"U-B"`. Đây là dữ liệu **sai request** và có thể gây lỗi phân quyền. Cách tránh là truyền context cho từng request hoặc dùng cơ chế ngữ cảnh phù hợp; quyền phải được xác thực ở thành phần có thẩm quyền.
+**Answer:** if sharing one global name under this interleaving, A can read `"U-B"`. This is **wrong-request data** and can cause authorization flaws. Avoid this by passing context per request or using appropriate context mechanisms; permissions must be verified by authoritative components.
 
-### Bài 15 — Closure giữ bộ nhớ
+### Exercise 15 — Closure Retaining Memory
 
-Một hàm tạo list gồm một triệu bản ghi, rồi trả về callback chỉ trả `len(list)`. Callback được lưu trong bảng đăng ký toàn cục. Dù hàm tạo đã kết thúc, vì sao list có thể còn sống?
+A function builds a list of one million records, then returns a callback returning only `len(list)`. The callback is stored in a global registry. Even after the creator function finishes, why can the list stay alive?
 
-**Hướng giải:** callback closure có thể giữ tham chiếu tới list; bảng đăng ký giữ callback; do đó tồn tại đường tham chiếu từ một thành phần sống lâu tới list. Nếu chỉ cần số lượng, tính trước `count=len(list)` rồi cho callback giữ `count` có thể tiết kiệm bộ nhớ, miễn là hợp đồng không cần giá trị cập nhật về sau.
+**Solution hint:** the callback closure can retain a reference to the list; the registry retains the callback; thus a reference path exists from a long-lived component to the list. If only the count is needed, precomputing `count=len(list)` and letting the callback capture `count` saves memory, provided the contract does not require future updates.
 
-### Bài 16 — Dọn tài nguyên khi có ngoại lệ
+### Exercise 16 — Cleaning Up Resources on Exceptions
 
-Một chương trình mở tệp rồi xử lý 100 bản ghi. Tại bản ghi thứ 20, hàm xử lý ném ngoại lệ. Hãy đề xuất cách bảo đảm tệp được đóng.
+A program opens a file and processes 100 records. At record 20, the handler raises an exception. Propose how to guarantee the file closes.
 
-**Hướng giải:** dùng context manager `with open(...) as f:` để bước thoát context xử lý đóng tệp ngay cả khi exception xảy ra trong khối. Với thư viện tài nguyên khác, phải xác nhận context manager cụ thể có thực sự đóng tài nguyên hay chỉ quản lý giao dịch.
+**Solution hint:** use a context manager `with open(...) as f:` so context exit handles closing the file even when an exception occurs inside the block. For other resource libraries, confirm whether the specific context manager actually closes the resource or only manages transactions.
 
-### Bài 17 — Đệ quy và các biến local
+### Exercise 17 — Recursion and Local Variables
 
-Hàm `giai_thua(4)` gọi `giai_thua(3)` và `giai_thua(2)`. Các biến tham số `n` có chung một liên kết không?
+`giai_thua(4)` calls `giai_thua(3)` and `giai_thua(2)`. Do the `n` parameter variables share one binding?
 
-**Đáp án:** không. Mỗi lời gọi có các liên kết cục bộ riêng; giá trị `n` lần lượt khác nhau. Việc cùng tên không làm các frame chia sẻ một biến local. Đệ quy sâu có chi phí khung thực thi và giới hạn môi trường.
+**Answer:** no. Each call has its own local bindings; `n` values differ across calls. Having the same name does not make frames share one local variable. Deep recursion incurs execution-frame cost and environment limits.
 
-### Bài 18 — Trả list nội bộ qua API
+### Exercise 18 — Returning an Internal List Through an API
 
-Một closure giữ list `items` và trả thẳng nó:
+A closure holds list `items` and returns it directly:
 
 ```python
 def make_store():
@@ -1868,11 +1868,11 @@ def make_store():
     return read, write
 ```
 
-Tại sao người dùng API có thể sửa dữ liệu mà không gọi `write`?
+Why can API callers mutate data without calling `write`?
 
-**Đáp án:** `read()` trả chính list nội bộ. Người gọi có thể thực hiện `read().append(...)`. Muốn kiểm soát thay đổi, nên trả bản sao/tuple hoặc giao diện chỉ đọc thích hợp, tùy yêu cầu.
+**Answer:** `read()` returns the internal list itself. A caller can run `read().append(...)`. To control mutations, return a copy/tuple or an appropriate read-only interface depending on requirements.
 
-### Bài 19 — Vòng đời của generator
+### Exercise 19 — Generator Lifetime
 
 ```python
 def gen():
@@ -1885,53 +1885,53 @@ g = gen()
 first = next(g)
 ```
 
-Giá trị `x` có còn cần thiết khi generator đang tạm dừng sau lần `next(g)` đầu không?
+Is `x` still needed while the generator is paused after the first `next(g)`?
 
-**Đáp án:** có. Generator sẽ tiếp tục dùng `x[0]` khi được gọi `next` lần nữa, nên trạng thái liên quan được giữ giữa các lần yield. Không nên xem một lần `yield` như lời gọi hàm đã hoàn tất toàn bộ.
+**Answer:** yes. The generator will continue using `x[0]` when `next` is called again, so related state is retained across yields. Do not treat a single `yield` as a completed function call.
 
-### Bài 20 — So sánh vòng đời và phạm vi
+### Exercise 20 — Comparing Lifetimes and Scope
 
-Hãy điền “phạm vi tên”, “thời gian sống đối tượng” hoặc “thời gian sử dụng tài nguyên” cho các câu:
+Fill in "name scope", "object lifetime", or "resource usage lifetime" for each question:
 
-1. Có thể viết `x` ở đâu trong chương trình?
-2. List được trả về còn được một biến khác tham chiếu bao lâu?
-3. Socket phải đóng khi kết thúc request hay khi hết thời gian chờ?
-4. `nonlocal` thay đổi liên kết ở lớp hàm nào?
-5. Callback được cache giữ dữ liệu lớn lâu bao nhiêu?
+1. Where in the program can `x` be written?
+2. How long is a returned list still referenced by another variable?
+3. Should a socket close at request end or timeout?
+4. Which function level's binding does `nonlocal` change?
+5. How long does a cached callback keep large data alive?
 
-**Đáp án:** (1) phạm vi tên; (2) thời gian sống đối tượng; (3) thời gian sử dụng tài nguyên; (4) phạm vi và liên kết tên; (5) thời gian sống đối tượng qua đường tham chiếu.
+**Answer:** (1) name scope; (2) object lifetime; (3) resource usage lifetime; (4) name scope and binding; (5) object lifetime via reference paths.
 
-## 24. Bảng kiểm trước khi chấp nhận một thiết kế có trạng thái
+## 24. Checklist Before Accepting a Stateful Design
 
-| Câu hỏi | Tiêu chí thiết kế rõ ràng |
+| Question | Clear design criterion |
 | --- | --- |
-| Tên được tra ở đâu? | Biết local, enclosing, module hay builtin; không giả định “gần nhất trên call stack”. |
-| Tên có bị che khuất không? | Tránh nhầm với global, tên tham số hoặc builtin. |
-| Có đường đi đọc local trước khi gán không? | Mọi đường đi cần đọc đã khởi tạo hoặc chủ động báo lỗi. |
-| Có dùng `global`/`nonlocal` không? | Hiểu chính xác liên kết được cập nhật và lý do cần dùng. |
-| Closure có đọc biến khi chạy sau không? | Không nhầm late binding với sao chép giá trị tại lúc tạo. |
-| Trạng thái có thuộc riêng từng lần gọi không? | Không dùng chung mutable default ngoài ý muốn. |
-| Đối tượng có bị nhiều tên cùng tham chiếu không? | Phân biệt rebind và mutate; xét alias và bản sao nông. |
-| API có làm lộ mutable nội bộ không? | Trả bản sao/giá trị bất biến hoặc định nghĩa quyền sửa rõ. |
-| Đối tượng nào có thể giữ object lâu? | Kiểm tra container, callback, closure, generator, cache và task. |
-| `del` có được dùng như biện pháp đóng tài nguyên không? | Không; quản lý vòng đời tài nguyên bằng hợp đồng riêng. |
-| Có vòng đời mở–đóng tệp/socket/khóa/giao dịch không? | Có đường dọn dẹp cả khi thành công và thất bại. |
-| Có chạy đồng thời hay bất đồng bộ không? | Trạng thái theo request/context và dữ liệu dùng chung có cơ chế an toàn. |
-| Có dữ liệu nhạy cảm giữ quá lâu không? | Chỉ giữ đủ dùng, xóa đăng ký/cache theo chính sách. |
-| Có thể kiểm thử độc lập không? | Ít phụ thuộc global mutable; có kiểm thử alias, scope và lifecycle. |
-| Kết luận về bộ nhớ có bằng chứng không? | Phân biệt object retention, GC và vùng nhớ allocator giữ lại. |
+| Where is the name looked up? | Know whether local, enclosing, module, or builtin; do not assume "nearest on call stack." |
+| Is the name shadowed? | Avoid colliding with globals, parameters, or builtins. |
+| Can a local be read before assignment? | All read paths initialize it or explicitly fail. |
+| Are `global`/`nonlocal` used? | Know the exact binding updated and why it is needed. |
+| Do closures read variables later at runtime? | Do not confuse late binding with copying at creation time. |
+| Is state isolated per call? | Avoid unintended shared mutable defaults. |
+| Do multiple names reference one object? | Distinguish rebinding and mutation; check aliases and shallow copies. |
+| Does the API expose internal mutables? | Return copies/immutables or define mutation rights explicitly. |
+| What can keep objects alive long-term? | Inspect containers, callbacks, closures, generators, caches, and tasks. |
+| Is `del` used to close resources? | Never; manage resource lifecycles with dedicated contracts. |
+| Is there an open–close lifecycle for files/sockets/locks/transactions? | Cleanup paths exist on both success and failure. |
+| Is there concurrent or async execution? | Per-request/context state and shared data have safe mechanisms. |
+| Is sensitive data retained too long? | Keep only as long as needed; clear registrations/caches per policy. |
+| Can it be tested independently? | Minimal mutable global dependencies; tests for aliasing, scope, and lifecycle. |
+| Are memory conclusions backed by evidence? | Separate object retention, GC, and allocator-retained memory. |
 
-## 25. Tổng kết
+## 25. Summary
 
-Phạm vi tên, che khuất tên và thời gian sống dữ liệu là nền tảng để giải thích **chương trình đang đọc hoặc sửa điều gì**, chứ không chỉ là quy tắc đặt tên biến.
+Name scope, name shadowing, and data lifetime are foundational for explaining **what a program is actually reading or modifying**, far beyond variable-naming conventions.
 
-- **Scope** quyết định nơi một tên được tra cứu. Trong hàm Python, quy tắc **LEGB** giúp xác định tên local, enclosing, global và builtin.
-- **Shadowing** xảy ra khi tên ở phạm vi gần hơn che khuất tên cùng cách viết ở phạm vi ngoài. Gán một local không tự đổi global; một local chưa có giá trị có thể gây `UnboundLocalError`.
-- **`global` và `nonlocal`** chỉ rõ phạm vi tên được gán lại. Chúng không tự quản lý đồng thời hay bảo vệ dữ liệu.
-- **Closure** có thể giữ liên kết từ hàm bao quanh và tồn tại sau khi hàm ngoài trả về. Các closure tạo trong vòng lặp dễ gặp **late binding** nếu cùng tham chiếu một biến vòng.
-- **Tên và đối tượng khác nhau.** Gán lại một tên không nhất thiết sửa đối tượng; hai tên khác nhau có thể cùng trỏ tới list mutable; tham số mặc định mutable có thể được chia sẻ giữa các lần gọi.
-- **Thời gian sống của đối tượng** có thể kéo dài qua lời gọi hàm nhờ tham chiếu từ container, closure, task, callback hoặc cache. `del` xóa liên kết chứ không phải lệnh bảo đảm hủy object ngay.
-- **Tài nguyên hệ điều hành** có vòng đời riêng: nên đóng tệp, nhả khóa, kết thúc giao dịch và xử lý socket theo hợp đồng, thường thông qua context manager, thay vì chờ bộ gom rác.
-- **Trạng thái trong hệ thống nhiều request/luồng** cần sở hữu và ngữ cảnh rõ. Phạm vi hẹp làm phụ thuộc dễ hiểu hơn, còn đồng bộ và giao dịch bảo vệ các bất biến khi có thay đổi đồng thời.
+- **Scope** determines where a name is resolved. In Python functions, the **LEGB** rule identifies local, enclosing, global, and built-in names.
+- **Shadowing** occurs when a name in a closer scope hides an identically spelled name in an outer scope. Assigning a local does not automatically change a global; an unassigned local can raise `UnboundLocalError`.
+- **`global` and `nonlocal`** specify which scope's name is rebound. They do not manage concurrency or protect data on their own.
+- **Closures** retain bindings from enclosing functions and survive after the outer function returns. Closures built in loops easily hit **late binding** when sharing one loop variable.
+- **Names and objects are distinct.** Rebinding a name does not necessarily mutate an object; two names can point to one mutable list; mutable default parameters can be shared across calls.
+- **Object lifetime** can extend past function calls via references from containers, closures, tasks, callbacks, or caches. `del` removes a binding rather than guaranteeing immediate object destruction.
+- **OS resources** have their own lifecycles: close files, release locks, finish transactions, and handle sockets by contract—usually via context managers—instead of waiting for garbage collection.
+- **State in multi-request/multithreaded systems** requires clear ownership and context. Narrow scope clarifies dependencies, while synchronization and transactions protect invariants under concurrent updates.
 
-Khi một chương trình dùng sai dữ liệu hoặc giữ bộ nhớ quá lâu, hãy lần theo bốn câu hỏi: **“Tên này được tìm ở phạm vi nào? Nó đang tham chiếu đối tượng nào? Còn ai đang giữ đối tượng đó? Và tài nguyên liên quan phải được giải phóng vào thời điểm nào?”**. Trả lời chính xác giúp tránh nhiều lỗi tinh vi, từ một lambda trong vòng lặp tới rò rỉ callback, nhầm người dùng giữa các request hoặc giao dịch chưa được đóng đúng cách.
+When a program reads the wrong data or retains memory too long, trace four questions: **"In which scope is this name resolved? Which object does it reference? Who else still holds that object? And when must associated resources be released?"** Answering accurately prevents subtle bugs, from a lambda in a loop to callback leaks, cross-request user mix-ups, or unclosed transactions.

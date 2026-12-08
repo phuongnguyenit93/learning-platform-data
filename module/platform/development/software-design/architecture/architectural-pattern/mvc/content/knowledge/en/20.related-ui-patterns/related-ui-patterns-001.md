@@ -1,40 +1,40 @@
-# So sánh MVC và MVP theo trách nhiệm điều phối trình bày
+# Comparing MVC and MVP by Presentation Coordination Responsibility
 
-Trong module **MODEL_VIEW_CONTROLLER**, ứng dụng được tổ chức để phân tách trạng thái và quy tắc nghiệp vụ, phần trình bày, cùng cách tiếp nhận tương tác. MVC là một mẫu kiến trúc giao diện phổ biến cho ứng dụng web: Controller nhận request hoặc sự kiện, điều phối xử lý và chọn cách trả kết quả qua View. Một mẫu liên quan là **Model–View–Presenter (MVP)**, trong đó Presenter đứng giữa View và Model để điều phối hành vi của màn hình.
+In the **MODEL_VIEW_CONTROLLER** module, an application is structured to separate state and business rules, presentation, and interaction handling. MVC is a widely used UI architectural pattern for web applications: the Controller receives a request or event, coordinates processing, and selects how to return the result via a View. A related pattern is **Model–View–Presenter (MVP)**, in which a Presenter sits between the View and the Model to coordinate screen behavior.
 
-MVC và MVP đều hướng đến việc giảm sự phụ thuộc trực tiếp giữa giao diện và nghiệp vụ. Khác biệt nổi bật nằm ở nơi đặt logic điều phối trình bày và cách View giao tiếp với phần điều phối đó. Trong MVC, Controller thường tiếp nhận input và quyết định response hoặc View cần hiển thị. Trong MVP, View thường chuyển sự kiện cho Presenter; Presenter gọi Model/service rồi cập nhật View thông qua một interface.
+Both MVC and MVP aim to reduce direct coupling between the user interface and business logic. The key difference lies in where presentation coordination logic lives and how the View communicates with that coordinator. In MVC, the Controller typically receives input and decides which response or View to display. In MVP, the View typically forwards events to the Presenter; the Presenter calls the Model/service and then updates the View through an interface.
 
-Không có một định nghĩa MVC duy nhất áp dụng cho mọi framework. Một số biến thể cho phép View quan sát Model; một số biến thể để Controller điều phối hầu hết tương tác. MVP cũng có các biến thể như Passive View và Supervising Controller. Vì vậy, khi so sánh cần xác định biến thể đang nói đến, thay vì chỉ dựa vào tên mẫu.
+There is no single MVC definition that applies to every framework. Some variants allow the View to observe the Model; other variants have the Controller coordinate most interactions. MVP also has variants such as Passive View and Supervising Controller. Therefore, when comparing them, you must specify which variant is being discussed rather than relying solely on the pattern name.
 
-## 1. Ba thành phần nền tảng
+## 1. Three Foundational Components
 
-Cả MVC và MVP đều có ba khái niệm chính:
+Both MVC and MVP share three core concepts:
 
-- **Model:** trạng thái, dữ liệu và quy tắc nghiệp vụ mà ứng dụng cần bảo vệ. Trong ứng dụng web, Model có thể gồm domain object, application service, repository và các hợp đồng liên quan. Model không đồng nghĩa với một bảng database hoặc một JPA entity.
-- **View:** phần trình bày mà người dùng nhìn thấy và tương tác, chẳng hạn trang HTML, form, màn hình desktop hoặc thành phần giao diện trên thiết bị di động.
-- **Thành phần điều phối trình bày:** nhận tương tác từ View, gọi Model/service cần thiết và quyết định View cần hiển thị trạng thái nào. Thành phần này là Controller trong MVC và Presenter trong MVP.
+- **Model:** the state, data, and business rules that the application must protect. In a web application, the Model may include domain objects, application services, repositories, and related contracts. The Model is not synonymous with a database table or a JPA entity.
+- **View:** the presentation layer that the user sees and interacts with, such as an HTML page, form, desktop screen, or mobile UI component.
+- **Presentation coordinator:** receives interactions from the View, invokes the necessary Model/services, and decides what state the View should display. This component is the Controller in MVC and the Presenter in MVP.
 
-Mục tiêu là để quy tắc nghiệp vụ không phụ thuộc vào chi tiết của giao diện. Ví dụ, quy tắc một đơn hàng không thể bị hủy sau khi đã giao phải được bảo vệ trong Model hoặc use case, dù thao tác được khởi tạo từ trang web MVC, ứng dụng MVP hay API.
+The goal is to keep business rules independent of UI details. For example, the rule that an order cannot be cancelled after it has been delivered must be enforced in the Model or use case, regardless of whether the operation is initiated from an MVC web page, an MVP app, or an API.
 
-## 2. MVC điều phối tương tác như thế nào?
+## 2. How MVC Coordinates Interactions
 
-Trong MVC truyền thống, Controller nhận input, diễn giải hành động, gọi Model hoặc tầng ứng dụng và chọn View/response. View trình bày dữ liệu được cung cấp. Tùy biến thể, View có thể đọc Model hoặc chỉ nhận một view model do Controller chuẩn bị.
+In traditional MVC, the Controller receives input, interprets the action, invokes the Model or application layer, and selects the View/response. The View presents the supplied data. Depending on the variant, the View may read the Model or simply receive a view model prepared by the Controller.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> V[View]
-    V -->|Sự kiện hoặc request| C[Controller]
-    C -->|Gọi use case| M[Model]
-    M -->|Kết quả| C
+    U[User] --> V[View]
+    V -->|Event or request| C[Controller]
+    C -->|Invoke use case| M[Model]
+    M -->|Result| C
     C -->|View model / response| V
     V --> U
 ~~~
 
-Với ứng dụng web server-side MVC, trình duyệt gửi HTTP request đến Controller. Controller gọi service, đặt dữ liệu vào model dành cho View rồi trả tên template hoặc response body. View engine render HTML từ dữ liệu đó.
+In a server-side MVC web application, the browser sends an HTTP request to the Controller. The Controller calls a service, puts data into the model for the View, and returns a template name or response body. The view engine renders HTML from that data.
 
-Ví dụ với Spring MVC:
+Example with Spring MVC:
 
 ~~~java
 @Controller
@@ -55,33 +55,33 @@ public class ProductController {
 }
 ~~~
 
-Controller nhận path parameter, gọi query service, đưa **ProductDetailView** vào model của Spring và chọn template. Template trình bày các trường được cung cấp:
+The Controller receives the path parameter, calls the query service, places **ProductDetailView** into Spring's model, and selects the template. The template displays the provided fields:
 
 ~~~html
-<h1 th:text="${page.name}">Tên sản phẩm</h1>
-<p th:text="${page.description}">Mô tả sản phẩm</p>
-<p th:text="${page.price}">Giá sản phẩm</p>
+<h1 th:text="${page.name}">Product name</h1>
+<p th:text="${page.description}">Product description</p>
+<p th:text="${page.price}">Product price</p>
 ~~~
 
-Controller không cần tự tạo từng thẻ HTML. View cũng không cần tự truy vấn database hoặc quyết định quy tắc giá. Đây là một cách triển khai MVC thường gặp trong ứng dụng web.
+The Controller does not need to build individual HTML tags manually. Nor does the View need to query the database itself or decide pricing rules. This is a common MVC implementation in web applications.
 
-## 3. MVP điều phối tương tác như thế nào?
+## 3. How MVP Coordinates Interactions
 
-Trong MVP, View thường triển khai một interface mà Presenter có thể gọi. View nhận thao tác của người dùng rồi chuyển sự kiện cho Presenter. Presenter điều phối Model/service và yêu cầu View cập nhật bằng các phương thức của interface.
+In MVP, the View typically implements an interface that the Presenter can call. The View receives user actions and forwards events to the Presenter. The Presenter coordinates the Model/services and tells the View to update via the interface methods.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> V[View]
-    V -->|Gọi sự kiện| P[Presenter]
-    P -->|Gọi use case| M[Model]
-    M -->|Kết quả| P
-    P -->|Gọi phương thức hiển thị| V
+    U[User] --> V[View]
+    V -->|Raise event| P[Presenter]
+    P -->|Invoke use case| M[Model]
+    M -->|Result| P
+    P -->|Call display methods| V
     V --> U
 ~~~
 
-Ví dụ, màn hình chi tiết sản phẩm có thể định nghĩa interface:
+For example, a product detail screen might define this interface:
 
 ~~~java
 public interface ProductView {
@@ -92,7 +92,7 @@ public interface ProductView {
 }
 ~~~
 
-Presenter điều phối việc tải dữ liệu:
+The Presenter coordinates loading the data:
 
 ~~~java
 public final class ProductPresenter {
@@ -114,7 +114,7 @@ public final class ProductPresenter {
                     product.formattedPrice()
             );
         } catch (ProductNotFoundException exception) {
-            view.showError("Không tìm thấy sản phẩm.");
+            view.showError("Product not found.");
         } finally {
             view.hideLoading();
         }
@@ -122,7 +122,7 @@ public final class ProductPresenter {
 }
 ~~~
 
-View triển khai interface bằng framework giao diện cụ thể:
+The View implements the interface using a concrete UI framework:
 
 ~~~java
 public final class ProductScreen implements ProductView {
@@ -138,84 +138,84 @@ public final class ProductScreen implements ProductView {
 
     @Override
     public void showLoading() {
-        // Hiển thị chỉ báo đang tải
+        // Show loading indicator
     }
 
     @Override
     public void showProduct(String name, String description, String price) {
-        // Cập nhật các thành phần giao diện
+        // Update UI components
     }
 
     @Override
     public void showError(String message) {
-        // Hiển thị thông báo lỗi
+        // Display error message
     }
 
     @Override
     public void hideLoading() {
-        // Ẩn chỉ báo đang tải
+        // Hide loading indicator
     }
 }
 ~~~
 
-Presenter không cần biết View được xây bằng JavaFX, Android View hay một thư viện UI khác. Nó chỉ biết interface **ProductView**. Trong dự án thực tế, cách tạo Presenter và gắn View có thể do dependency injection hoặc lifecycle của framework quản lý; ví dụ trên tập trung vào quan hệ điều phối.
+The Presenter does not need to know whether the View is built with JavaFX, Android Views, or another UI library. It only knows the **ProductView** interface. In a real project, Presenter creation and View attachment may be managed by dependency injection or the framework lifecycle; the example above focuses on the coordination relationship.
 
-## 4. Khác biệt chính: ai sở hữu logic điều phối trình bày?
+## 4. Main Difference: Who Owns Presentation Coordination Logic?
 
-Điểm khác biệt trọng tâm không phải Model có dữ liệu gì, mà là phần nào chịu trách nhiệm phản ứng với sự kiện và cập nhật giao diện.
+The central distinction is not what data the Model holds, but which component is responsible for reacting to events and updating the UI.
 
-| Trách nhiệm | MVC | MVP |
+| Responsibility | MVC | MVP |
 | --- | --- | --- |
-| Nhận input | Controller nhận request hoặc sự kiện từ View/framework | View nhận thao tác rồi gọi Presenter |
-| Điều phối màn hình | Controller điều phối request, hành động và response | Presenter điều phối luồng tương tác của màn hình |
-| Gọi Model/service | Thường do Controller hoặc tầng ứng dụng được Controller gọi | Thường do Presenter gọi use case/service |
-| Cập nhật giao diện | Controller cung cấp model/view model hoặc response; View render | Presenter gọi các phương thức trên View interface |
-| Phụ thuộc của phần điều phối | Controller thường phụ thuộc framework web và hợp đồng request/response | Presenter có thể phụ thuộc vào interface View, không cần phụ thuộc UI toolkit |
-| Kiểm thử logic trình bày | Kiểm thử Controller và luồng request/response | Kiểm thử Presenter bằng fake/mock View |
+| Receiving input | Controller receives requests or events from the View/framework | View receives user actions and calls the Presenter |
+| Screen coordination | Controller coordinates requests, actions, and responses | Presenter coordinates the screen's interaction flow |
+| Calling Model/services | Typically done by the Controller or an application layer invoked by the Controller | Typically done by the Presenter calling use cases/services |
+| Updating the UI | Controller supplies a model/view model or response; View renders | Presenter calls methods on the View interface |
+| Coordinator dependencies | Controller typically depends on the web framework and request/response contracts | Presenter can depend on the View interface without depending on a UI toolkit |
+| Testing presentation logic | Test the Controller and request/response flow | Test the Presenter with a fake/mock View |
 
-Trong MVC web, Controller thường gắn với giao thức HTTP: route, path variable, form binding, session, status code và điều hướng. Presenter trong MVP thường gắn với vòng đời và hành vi của một màn hình: tải dữ liệu, phản hồi nút bấm, bật/tắt trạng thái loading và hiển thị lỗi.
+In web MVC, the Controller is usually tied to the HTTP protocol: routes, path variables, form binding, sessions, status codes, and navigation. In MVP, the Presenter is usually tied to the lifecycle and behavior of a single screen: loading data, responding to button clicks, toggling loading states, and displaying errors.
 
-Sự phân biệt này mang tính điển hình. Một MVC client-side có thể có Controller rất giàu logic UI; một MVP có thể để View xử lý một số binding đơn giản. Điều cần xem là hợp đồng và trách nhiệm thực tế của từng thành phần.
+This distinction is typical rather than absolute. A client-side MVC implementation can have a Controller rich in UI logic; an MVP implementation can let the View handle simple bindings. What matters is examining the actual contracts and responsibilities of each component.
 
-## 5. Hai biến thể phổ biến của MVP
+## 5. Two Common MVP Variants
 
 ### Passive View
 
-Trong **Passive View**, View càng ít logic càng tốt. View chủ yếu hiển thị dữ liệu và chuyển sự kiện. Presenter quyết định nội dung, trạng thái loading, thông báo lỗi, trạng thái enable/disable và thứ tự các bước tương tác.
+In **Passive View**, the View has as little logic as possible. The View mainly displays data and forwards events. The Presenter decides the content, loading state, error messages, enabled/disabled state, and the sequence of interaction steps.
 
-Ưu điểm là Presenter có thể được kiểm thử gần như hoàn toàn bằng unit test mà không cần khởi tạo UI framework. Nhược điểm là interface View có thể có nhiều phương thức và Presenter có thể trở nên lớn nếu một màn hình chứa quá nhiều chức năng.
+The advantage is that the Presenter can be unit tested almost completely without initializing a UI framework. The disadvantage is that the View interface can grow many methods and the Presenter can become large if a single screen contains too much functionality.
 
 ### Supervising Controller
 
-Trong **Supervising Controller**, View có thể đảm nhận một số việc đơn giản như binding dữ liệu hoặc hiển thị thuộc tính trực tiếp. Presenter tập trung vào logic trình bày phức tạp, phối hợp nhiều dữ liệu hoặc xử lý tương tác cần quyết định.
+In **Supervising Controller**, the View may take on simple tasks such as data binding or displaying properties directly. The Presenter focuses on complex presentation logic, coordinating multiple data sources, or handling interactions that require decisions.
 
-Biến thể này giảm số phương thức cần khai báo trong View interface, nhưng một phần logic hiển thị nằm trong View nên cần kiểm thử UI bổ sung. Nó là cách dung hòa giữa View hoàn toàn thụ động và View tự xử lý quá nhiều nghiệp vụ.
+This variant reduces the number of methods declared on the View interface, but part of the display logic resides in the View, requiring additional UI testing. It serves as a middle ground between a completely passive View and a View that handles too much business logic on its own.
 
-## 6. MVC cũng có nhiều cách tổ chức View và Model
+## 6. MVC Also Has Multiple Ways to Organize View and Model
 
-Không nên hiểu MVC như một sơ đồ duy nhất. Một số cách triển khai thường gặp:
+MVC should not be treated as a single rigid diagram. Common implementations include:
 
-- **Server-side MVC:** Controller xử lý HTTP request, chuẩn bị model cho template và trả HTML. Spring MVC là ví dụ tiêu biểu.
-- **Client-side MVC:** Controller điều phối sự kiện trong ứng dụng chạy trên trình duyệt; View và Model có thể được quản lý bởi thư viện phía client.
-- **Model-observing View:** View đăng ký lắng nghe thay đổi của Model và tự cập nhật khi dữ liệu đổi.
-- **Controller-mediated View:** Controller chủ động lấy dữ liệu và cung cấp một cấu trúc trình bày cho View.
+- **Server-side MVC:** The Controller handles HTTP requests, prepares a model for a template, and returns HTML. Spring MVC is a classic example.
+- **Client-side MVC:** The Controller coordinates events in an application running in the browser; View and Model may be managed by a client-side library.
+- **Model-observing View:** The View subscribes to Model changes and updates itself when data changes.
+- **Controller-mediated View:** The Controller actively fetches data and provides a presentation structure to the View.
 
-Trong ứng dụng web hiện đại, View thường nhận **ViewModel/DTO** được chuẩn bị riêng thay vì truy cập trực tiếp domain entity. Điều này giúp kiểm soát dữ liệu trả về, tránh lộ trường nội bộ và giảm phụ thuộc giữa template với cấu trúc lưu trữ.
+In modern web applications, the View usually receives a dedicated **ViewModel/DTO** rather than accessing domain entities directly. This helps control returned data, avoid exposing internal fields, and reduce coupling between templates and storage structures.
 
-Vì thế, khi nhóm nói “đang dùng MVC”, nên làm rõ Controller có trách nhiệm gì, View có được đọc Model hay không và logic trình bày đang nằm ở đâu. Tên mẫu một mình chưa đủ để mô tả ranh giới mã nguồn.
+Therefore, when a team says they are "using MVC", it is worth clarifying what the Controller is responsible for, whether the View is allowed to read the Model, and where presentation logic resides. A pattern name alone is insufficient to describe codebase boundaries.
 
-## 7. Ví dụ cùng một thao tác trong MVC và MVP
+## 7. Example of the Same Action in MVC and MVP
 
-Giả sử người dùng nhấn nút **Thêm vào giỏ hàng**. Hệ thống cần kiểm tra sản phẩm còn được bán, thêm sản phẩm vào giỏ và cập nhật số lượng hiển thị.
+Suppose the user clicks the **Add to Cart** button. The system needs to check whether the product is still available for sale, add the product to the cart, and update the displayed item count.
 
-### Cách tổ chức theo MVC
+### MVC Organization
 
-1. Người dùng gửi form hoặc request đến route thêm sản phẩm.
-2. Controller nhận product ID và số lượng, kiểm tra binding/validation.
-3. Controller gọi use case AddToCart.
-4. Use case kiểm tra quy tắc nghiệp vụ và cập nhật giỏ.
-5. Controller chọn redirect hoặc response DTO.
-6. View render trạng thái giỏ hàng mới.
+1. The user submits a form or request to the add-item route.
+2. The Controller receives the product ID and quantity and checks binding/validation.
+3. The Controller invokes the AddToCart use case.
+4. The use case checks business rules and updates the cart.
+5. The Controller selects a redirect or response DTO.
+6. The View renders the updated cart state.
 
 ~~~java
 @PostMapping("/cart/items")
@@ -234,20 +234,20 @@ public String addToCart(
             form.productId(),
             form.quantity()
     );
-    redirectAttributes.addFlashAttribute("message", "Đã thêm vào giỏ hàng.");
+    redirectAttributes.addFlashAttribute("message", "Added to cart.");
     return "redirect:/cart";
 }
 ~~~
 
-Controller chịu trách nhiệm cho ranh giới HTTP, binding và điều hướng. Use case chịu trách nhiệm quy tắc thêm hàng. View hiển thị thông báo và giỏ hàng.
+The Controller is responsible for the HTTP boundary, binding, and navigation. The use case is responsible for the rules of adding items. The View displays the message and the cart.
 
-### Cách tổ chức theo MVP
+### MVP Organization
 
-1. View nhận sự kiện nhấn nút và gọi Presenter.
-2. Presenter đặt trạng thái loading và gọi use case AddToCart.
-3. Use case kiểm tra quy tắc nghiệp vụ và cập nhật giỏ.
-4. Presenter yêu cầu View hiển thị thành công hoặc lỗi.
-5. View cập nhật số lượng và thông báo.
+1. The View receives the button-click event and calls the Presenter.
+2. The Presenter sets the loading state and invokes the AddToCart use case.
+3. The use case checks business rules and updates the cart.
+4. The Presenter tells the View to show success or an error.
+5. The View updates the count and notification message.
 
 ~~~java
 public interface CartView {
@@ -280,9 +280,9 @@ public final class CartPresenter {
             addToCart.execute(currentUser, productId, quantity);
             int count = cartQuery.getItemCount(currentUser);
             view.showCartCount(count);
-            view.showMessage("Đã thêm vào giỏ hàng.");
+            view.showMessage("Added to cart.");
         } catch (ProductUnavailableException exception) {
-            view.showError("Sản phẩm hiện không thể thêm vào giỏ.");
+            view.showError("This product cannot be added to the cart right now.");
         } finally {
             view.setAdding(false);
         }
@@ -290,24 +290,24 @@ public final class CartPresenter {
 }
 ~~~
 
-Ví dụ MVP mô tả một màn hình tương tác trực tiếp, không phải cách thay thế HTTP authorization. Trong ứng dụng có backend, server vẫn phải xác thực danh tính và kiểm tra quyền; không tin currentUser do client tự gửi. Presenter điều phối giao diện, còn use case/server bảo vệ quy tắc nghiệp vụ.
+The MVP example illustrates a directly interactive screen, not a replacement for HTTP authorization. In an application with a backend, the server must still authenticate identity and check permissions; never trust a `currentUser` sent by the client. The Presenter coordinates the UI, while the use case/server enforces business rules.
 
-## 8. So sánh khả năng kiểm thử
+## 8. Comparing Testability
 
-### Kiểm thử MVC
+### Testing MVC
 
-Trong ứng dụng web MVC, có thể kiểm thử ở nhiều cấp:
+In an MVC web application, testing can happen at multiple levels:
 
-- Unit test cho service/use case để xác minh quy tắc nghiệp vụ.
-- Unit test cho mapper hoặc thành phần chuẩn bị ViewModel.
-- Web/controller test để kiểm tra route, binding, validation, status, redirect và dữ liệu đưa vào View.
-- Integration test để xác minh luồng qua repository và database.
+- Unit tests for services/use cases to verify business rules.
+- Unit tests for mappers or ViewModel builders.
+- Web/controller tests to verify routes, binding, validation, status codes, redirects, and data passed to the View.
+- Integration tests to verify the flow through repositories and the database.
 
-Ví dụ Spring MockMvc có thể kiểm tra Controller trả đúng View và model attribute, nhưng không nên đặt mọi quy tắc nghiệp vụ vào Controller chỉ để test dễ hơn. Quy tắc cần được kiểm thử ở tầng sở hữu chúng.
+For example, Spring MockMvc can verify that a Controller returns the expected View and model attributes, but you should not put all business rules into the Controller just to make them easier to test. Rules should be tested in the layer that owns them.
 
-### Kiểm thử MVP
+### Testing MVP
 
-Presenter thường dễ unit test vì có thể truyền một fake View:
+Presenters are generally easy to unit test because you can pass in a fake View:
 
 ~~~java
 final class FakeCartView implements CartView {
@@ -334,157 +334,157 @@ final class FakeCartView implements CartView {
 }
 ~~~
 
-Test có thể gọi Presenter và xác nhận các phương thức của View được gọi với kết quả mong đợi. Ví dụ, khi sản phẩm không còn bán, Presenter phải yêu cầu View hiển thị lỗi và kết thúc trạng thái loading.
+Tests can call the Presenter and assert that View methods are invoked with the expected results. For instance, when a product is no longer available, the Presenter must instruct the View to display an error and turn off the loading state.
 
-MVP không loại bỏ nhu cầu kiểm thử giao diện thật. Cần có test UI/integration để xác minh View nối đúng sự kiện, render đúng trạng thái và quản lý vòng đời đúng cách.
+MVP does not eliminate the need for real UI testing. UI/integration tests are still needed to verify that the View wires events properly, renders state accurately, and manages lifecycle correctly.
 
-## 9. So sánh coupling và khả năng thay đổi
+## 9. Comparing Coupling and Modifiability
 
-| Tiêu chí | MVC | MVP |
+| Criterion | MVC | MVP |
 | --- | --- | --- |
-| Ranh giới giao diện | View thường gắn với route, template hoặc response contract của framework | View được trừu tượng hóa qua interface |
-| Thay UI framework | Có thể cần thay Controller/View adapter và template | Có thể giữ Presenter nếu interface View và use case ổn định |
-| Lượng mã kết nối | Thường ít interface riêng cho từng View | Có thể nhiều interface và phương thức View |
-| Logic trình bày phức tạp | Có nguy cơ dồn nhiều logic vào Controller | Có nơi tập trung rõ ở Presenter |
-| Test logic màn hình | Phụ thuộc mức tách Controller khỏi framework | Presenter thường dễ test độc lập |
-| Phù hợp với HTTP | Rất tự nhiên vì Controller xử lý request/response | Có thể dùng, nhưng cần thêm adapter HTTP nếu chọn MVP cho UI web |
-| Quản lý vòng đời | Framework web thường quản lý request và Controller | Cần quản lý Presenter/View attach, detach và callback |
+| UI boundary | View is often tied to framework routes, templates, or response contracts | View is abstracted behind an interface |
+| Changing UI framework | May require changing Controller/View adapters and templates | Can keep the Presenter if the View interface and use cases remain stable |
+| Glue code volume | Usually fewer dedicated interfaces per View | Can involve many View interfaces and methods |
+| Complex presentation logic | Risk of accumulating too much logic in the Controller | Has a clear central home in the Presenter |
+| Testing screen logic | Depends on how well the Controller is decoupled from the framework | Presenter is usually easy to test independently |
+| Fit for HTTP | Very natural because the Controller handles requests/responses | Possible, but requires an extra HTTP adapter if MVP is chosen for web UI |
+| Lifecycle management | Web framework typically manages requests and Controllers | Must manage Presenter/View attach, detach, and callbacks |
 
-MVP có thể giảm coupling giữa logic trình bày và UI toolkit, nhưng interface View cũng là một hợp đồng cần duy trì. Nếu màn hình có hàng chục phương thức nhỏ và nhiều trạng thái, Presenter có thể trở thành một lớp điều phối quá lớn. Nên chia màn hình hoặc use case khi trách nhiệm đã vượt quá phạm vi dễ hiểu.
+MVP can reduce coupling between presentation logic and the UI toolkit, but the View interface is also a contract that must be maintained. If a screen has dozens of small methods and many states, the Presenter can become an oversized coordinator class. Split screens or use cases when responsibilities grow beyond a manageable scope.
 
-MVC thường đơn giản hơn cho luồng web request/response. Tuy nhiên, Controller vẫn có thể trở thành “God Controller” nếu chứa validation nghiệp vụ, truy vấn, điều phối nhiều dịch vụ và định dạng response trong cùng một phương thức. Giải pháp là giữ Controller mỏng, chuyển nghiệp vụ sang use case và dùng DTO/ViewModel rõ ràng.
+MVC is usually simpler for web request/response flows. However, a Controller can still turn into a "God Controller" if it handles business validation, queries, multi-service orchestration, and response formatting all in a single method. The solution is to keep Controllers thin, move business logic into use cases, and use clear DTOs/ViewModels.
 
-## 10. Xử lý form, validation và lỗi
+## 10. Handling Forms, Validation, and Errors
 
-Với MVC server-side, Controller thường là điểm tiếp nhận form:
+In server-side MVC, the Controller is typically the entry point for forms:
 
-- Binding chuyển dữ liệu request vào form object.
-- Validation kiểm tra định dạng và ràng buộc đầu vào.
-- Controller trả lại View cùng lỗi theo trường hoặc lỗi chung.
-- Use case kiểm tra quy tắc nghiệp vụ sau khi dữ liệu qua validation.
-- Kết quả nghiệp vụ được ánh xạ thành thông báo hoặc response.
+- Binding maps request data into a form object.
+- Validation checks format and input constraints.
+- The Controller returns the View along with field-level or global errors.
+- The use case checks business rules after the data passes validation.
+- Business outcomes are mapped to messages or responses.
 
-Với MVP, View chuyển dữ liệu người dùng nhập cho Presenter. Presenter có thể phối hợp kiểm tra hiển thị như trường bắt buộc, trạng thái nút hoặc thông báo. Quy tắc nghiệp vụ vẫn phải được kiểm tra ở use case/Model để mọi client đều tuân thủ.
+In MVP, the View passes user input to the Presenter. The Presenter may coordinate display-level checks such as required fields, button states, or messages. Business rules must still be checked in the use case/Model so that every client complies with them.
 
-Không nên hiểu MVP có nghĩa Presenter phải chứa toàn bộ validation. Có thể chia:
+MVP should not be taken to mean the Presenter must hold all validation. Checks can be divided as follows:
 
-| Loại kiểm tra | Vị trí phù hợp |
+| Check Type | Appropriate Location |
 | --- | --- |
-| Định dạng đầu vào cơ bản, độ dài, trường bắt buộc | Form DTO/validator hoặc lớp tiếp nhận |
-| Phản hồi tức thời của giao diện | View/Presenter theo nhu cầu UX |
-| Quy tắc nghiệp vụ và tính nhất quán | Use case/Model |
-| Quyền truy cập tài nguyên | Server-side authorization |
-| Ánh xạ lỗi sang giao diện | Controller trong MVC hoặc Presenter trong MVP |
+| Basic input format, length, required fields | Form DTO/validator or entry boundary |
+| Immediate UI feedback | View/Presenter depending on UX needs |
+| Business rules and consistency | Use case/Model |
+| Resource access permissions | Server-side authorization |
+| Mapping errors to the UI | Controller in MVC or Presenter in MVP |
 
-Thông báo lỗi cần rõ ràng và không tiết lộ stack trace, SQL hoặc chi tiết nội bộ. Với API, trả error DTO ổn định; với HTML form, hiển thị lỗi tại trường phù hợp và giữ lại dữ liệu không nhạy cảm.
+Error messages must be clear and must not leak stack traces, SQL, or internal details. For APIs, return a stable error DTO; for HTML forms, display errors on the appropriate fields and preserve non-sensitive input values.
 
-## 11. Trạng thái và vòng đời giao diện
+## 11. UI State and Lifecycle
 
-MVC web thường tận dụng vòng đời request: dữ liệu tạm được chuẩn bị trong request model, View render response rồi request kết thúc. Trạng thái cần tồn tại qua nhiều request được lưu trong session, database hoặc một cơ chế lưu trữ có phạm vi rõ ràng.
+Web MVC typically leverages the request lifecycle: temporary data is prepared in a request model, the View renders the response, and the request ends. State that must persist across multiple requests is stored in a session, database, or explicitly scoped storage mechanism.
 
-MVP thường có Presenter gắn với vòng đời một View hoặc màn hình. Với ứng dụng desktop/mobile, cần quản lý:
+MVP typically ties a Presenter to the lifecycle of a View or screen. In desktop/mobile applications, you must manage:
 
-- Khi View được tạo, Presenter được gắn với View như thế nào.
-- Khi View bị hủy hoặc rời màn hình, Presenter có được detach hay không.
-- Callback bất đồng bộ có thể cập nhật View đã bị hủy hay không.
-- Dữ liệu màn hình nào cần được giữ lại khi xoay thiết bị hoặc khôi phục trạng thái.
-- Tác vụ đang chạy có thể hủy hoặc bỏ qua kết quả khi người dùng rời màn hình không.
+- When the View is created, how the Presenter attaches to the View.
+- When the View is destroyed or navigated away from, whether the Presenter is detached.
+- Whether asynchronous callbacks might update a destroyed View.
+- Which screen data needs to be retained across device rotation or state restoration.
+- Whether in-flight tasks can be cancelled or their results ignored when the user leaves the screen.
 
-Nếu Presenter giữ tham chiếu đến Activity, Fragment hoặc View đã bị hủy, ứng dụng có thể gặp memory leak hoặc cập nhật UI sai vòng đời. Có thể dùng interface attach/detach, lifecycle-aware component hoặc cơ chế cancellation phù hợp với framework.
+If a Presenter holds a reference to a destroyed Activity, Fragment, or View, the application may suffer memory leaks or out-of-lifecycle UI updates. Use attach/detach interfaces, lifecycle-aware components, or framework-appropriate cancellation mechanisms.
 
-## 12. Điều hướng và nhiều màn hình
+## 12. Navigation and Multiple Screens
 
-Trong MVC web, điều hướng thường được thể hiện bằng route, redirect hoặc response. Controller có thể trả tên View, redirect URL hoặc response API. Điều hướng là một phần của hợp đồng HTTP và trình duyệt.
+In web MVC, navigation is typically expressed via routes, redirects, or responses. A Controller can return a View name, redirect URL, or API response. Navigation is part of the HTTP and browser contract.
 
-Trong MVP, Presenter có thể yêu cầu một navigation service hoặc router chuyển sang màn hình khác. Không nên để Presenter tự tạo Activity/Window cụ thể nếu mục tiêu là giữ nó độc lập với UI framework. Thay vào đó, định nghĩa một interface điều hướng hoặc phát ra ý định điều hướng để lớp ngoài thực hiện.
+In MVP, a Presenter may ask a navigation service or router to transition to another screen. Avoid having the Presenter instantiate a concrete Activity or Window directly if the goal is to keep it independent of the UI framework. Instead, define a navigation interface or emit a navigation intent for an outer layer to execute.
 
-Khi ứng dụng có nhiều màn hình, tránh để Presenter của màn hình A gọi trực tiếp Presenter của màn hình B. Điều hướng nên đi qua một cơ chế chung để quản lý lịch sử, tham số, quyền và vòng đời.
+When an application has multiple screens, avoid having the Presenter of screen A call the Presenter of screen B directly. Navigation should go through a shared mechanism to manage history, parameters, permissions, and lifecycle.
 
-## 13. Khi nào nên chọn MVC?
+## 13. When to Choose MVC
 
-MVC thường phù hợp khi:
+MVC is usually a good fit when:
 
-- Ứng dụng chủ yếu xử lý HTTP request/response.
-- Framework web đã cung cấp routing, Controller, model binding và view rendering.
-- Mỗi request có thể được xử lý như một đơn vị tương đối độc lập.
-- View được render phía server hoặc API response là đầu ra chính.
-- Logic trình bày không quá phức tạp và có thể giữ Controller mỏng.
+- The application primarily handles HTTP requests/responses.
+- The web framework already provides routing, Controllers, model binding, and view rendering.
+- Each request can be handled as a relatively independent unit.
+- Server-rendered Views or API responses are the primary output.
+- Presentation logic is not overly complex and the Controller can be kept thin.
 
-Ví dụ phù hợp gồm trang quản trị, hệ thống quản lý dữ liệu, website thương mại điện tử server-rendered và REST API dùng Controller làm adapter HTTP.
+Suitable examples include admin panels, data management systems, server-rendered e-commerce websites, and REST APIs using Controllers as HTTP adapters.
 
-## 14. Khi nào nên chọn MVP?
+## 14. When to Choose MVP
 
-MVP thường phù hợp khi:
+MVP is usually a good fit when:
 
-- Màn hình có nhiều tương tác và trạng thái thay đổi theo sự kiện.
-- Muốn kiểm thử logic điều phối giao diện mà không khởi chạy UI framework.
-- Cần tách logic màn hình khỏi Android View, JavaFX hoặc toolkit cụ thể.
-- Nhiều thành phần giao diện cần phản hồi theo một luồng tương tác có quy tắc rõ.
-- View có thể được biểu diễn bằng interface và triển khai thay thế được.
+- Screens have rich interactions and state that changes based on events.
+- You want to test UI coordination logic without launching a UI framework.
+- Screen logic needs to be decoupled from Android Views, JavaFX, or a specific toolkit.
+- Multiple UI elements need to react according to a well-defined interaction flow.
+- The View can be represented by an interface with swappable implementations.
 
-Ví dụ gồm màn hình nhập liệu nhiều bước, ứng dụng desktop, ứng dụng di động hoặc màn hình có nhiều trạng thái loading/error/empty/success.
+Examples include multi-step data entry screens, desktop applications, mobile applications, or screens with multiple loading/error/empty/success states.
 
-MVP không tự động là lựa chọn tốt hơn cho mọi ứng dụng web. Nếu phần lớn công việc chỉ là nhận request, gọi use case và trả response, thêm Presenter cùng View interface cho từng trang có thể tạo nhiều lớp mà không đem lại lợi ích tương xứng.
+MVP is not automatically the better choice for every web application. If most of the work is simply receiving a request, invoking a use case, and returning a response, adding a Presenter and View interface for every page can introduce many classes without commensurate benefit.
 
-## 15. Có thể kết hợp MVC và MVP không?
+## 15. Can MVC and MVP Be Combined?
 
-Một hệ thống có thể dùng MVC ở ranh giới HTTP và dùng Presenter trong một thành phần giao diện phức tạp. Ví dụ, Controller phục vụ trang web hoặc endpoint, còn một widget tương tác phía client sử dụng cấu trúc gần MVP để quản lý trạng thái của chính widget đó.
+A system can use MVC at the HTTP boundary and use a Presenter inside a complex UI component. For example, a Controller serves the web page or endpoint, while an interactive client-side widget uses an MVP-like structure to manage its own state.
 
-Điều quan trọng là không để hai lớp điều phối cùng sở hữu một quyết định. Nếu Controller và Presenter đều tự quyết định validation, điều hướng và trạng thái, luồng xử lý dễ bị chia đôi và khó kiểm thử.
+The key is not letting two coordination layers share ownership of the same decision. If both the Controller and Presenter independently decide validation, navigation, and state, the flow becomes split and hard to test.
 
-Một cách chia hợp lý:
+A sensible division of responsibilities:
 
-- Controller xử lý giao thức HTTP, xác thực request, binding và response.
-- Presenter điều phối trạng thái tương tác của một màn hình hoặc widget phía client.
-- Use case/Model sở hữu quy tắc nghiệp vụ và tính nhất quán dữ liệu.
-- View chỉ trình bày dữ liệu và chuyển tương tác theo hợp đồng đã định.
+- The Controller handles the HTTP protocol, request validation, binding, and response.
+- The Presenter coordinates interactive state for a client-side screen or widget.
+- The use case/Model owns business rules and data consistency.
+- The View only presents data and forwards interactions according to a defined contract.
 
-Nếu Presenter phía client gọi API, backend vẫn phải thực hiện validation và authorization. Không coi logic ở trình duyệt là hàng rào bảo vệ dữ liệu.
+If a client-side Presenter calls an API, the backend must still perform validation and authorization. Never treat browser-side logic as a data protection boundary.
 
-## 16. Bảng quyết định nhanh
+## 16. Quick Decision Table
 
-| Câu hỏi | Gợi ý |
+| Question | Recommendation |
 | --- | --- |
-| Luồng chính là HTTP request → use case → HTML/JSON? | MVC thường tự nhiên hơn |
-| Màn hình có nhiều trạng thái và tương tác cần điều phối? | Cân nhắc MVP |
-| Muốn unit test logic màn hình bằng fake View? | MVP Passive View có lợi thế |
-| Framework đã cung cấp Controller và binding tốt? | Tận dụng MVC trước |
-| Có nhiều lớp Presenter chỉ để chuyển tiếp một lời gọi? | Xem lại việc dùng MVP có tạo thêm giá trị không |
-| Controller chứa nhiều quy tắc nghiệp vụ? | Tách use case/Model; không nhất thiết phải chuyển sang MVP |
-| Cần thay UI toolkit nhưng giữ logic tương tác? | MVP với View interface có thể phù hợp |
+| Is the main flow HTTP request → use case → HTML/JSON? | MVC is usually more natural |
+| Does the screen have many states and interactions to coordinate? | Consider MVP |
+| Do you want to unit test screen logic with a fake View? | MVP Passive View has an advantage |
+| Does the framework already provide good Controllers and binding? | Leverage MVC first |
+| Are there many Presenter classes just forwarding a single call? | Re-evaluate whether MVP is adding value |
+| Does the Controller contain many business rules? | Extract use cases/Model; switching to MVP is not strictly necessary |
+| Do you need to swap UI toolkits while keeping interaction logic? | MVP with a View interface may fit well |
 
-Không chọn mẫu chỉ theo mức độ phổ biến. Hãy xem nơi logic trình bày đang nằm, độ phức tạp tương tác, khả năng kiểm thử và chi phí duy trì các hợp đồng giữa thành phần.
+Do not choose a pattern merely for its popularity. Examine where presentation logic currently lives, interaction complexity, testability, and the cost of maintaining contracts between components.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| MVC luôn có View đọc trực tiếp Model | Tùy biến thể; server-side MVC thường truyền model/view model cho template |
-| MVP chỉ là đổi tên Controller thành Presenter | Presenter thường điều phối View qua interface và có trách nhiệm cụ thể với màn hình |
-| Presenter chứa toàn bộ nghiệp vụ | Quy tắc nghiệp vụ vẫn thuộc Model/use case; Presenter điều phối tương tác |
-| MVP không cần kiểm thử UI | Vẫn cần test để xác minh View nối sự kiện và render đúng |
-| MVC chỉ dùng cho website | MVC cũng được dùng trong nhiều loại ứng dụng có giao diện |
-| Dùng MVP thì tự động dễ bảo trì | Interface và Presenter quá lớn cũng tạo coupling và boilerplate |
-| Ẩn nút trên View là đủ bảo mật | Server vẫn phải xác thực và kiểm tra quyền |
-| Có thể thay MVC bằng MVP để sửa Controller phình to | Trước tiên cần tách nghiệp vụ khỏi Controller và xác định đúng trách nhiệm điều phối |
+| MVC always has the View read the Model directly | Depends on the variant; server-side MVC typically passes a model/view model to a template |
+| MVP is just renaming Controller to Presenter | A Presenter typically coordinates the View via an interface and owns specific screen responsibilities |
+| The Presenter contains all business logic | Business rules still belong in the Model/use case; the Presenter coordinates interaction |
+| MVP does not need UI testing | Tests are still needed to verify that the View wires events and renders properly |
+| MVC is only for websites | MVC is also used in many types of UI applications |
+| Using MVP automatically makes code maintainable | Overly large interfaces and Presenters also create coupling and boilerplate |
+| Hiding a button in the View is sufficient for security | The server must still authenticate and check permissions |
+| You can replace MVC with MVP to fix a bloated Controller | First extract business logic out of the Controller and define coordination responsibilities properly |
 
-## 18. Quy trình lựa chọn và tổ chức mã nguồn
+## 18. Process for Choosing and Organizing Code
 
-Khi thiết kế một màn hình hoặc chức năng, hãy thực hiện theo trình tự:
+When designing a screen or feature, follow this sequence:
 
-1. Xác định loại ứng dụng và ranh giới tương tác: HTTP request/response hay màn hình tương tác dài hạn.
-2. Liệt kê sự kiện, trạng thái và kết quả mà giao diện cần hỗ trợ.
-3. Xác định logic nào là nghiệp vụ, logic nào chỉ điều phối trình bày.
-4. Đặt quy tắc nghiệp vụ trong Model/use case, không đặt vào View.
-5. Nếu dùng MVC, giữ Controller tập trung vào request, binding, điều phối và response.
-6. Nếu dùng MVP, định nghĩa View interface đủ nhỏ và để Presenter điều phối các trạng thái màn hình.
-7. Quy định rõ ai sở hữu validation, thông báo lỗi, điều hướng và trạng thái loading.
-8. Kiểm thử nghiệp vụ độc lập; kiểm thử Controller hoặc Presenter ở đúng ranh giới.
-9. Bổ sung UI/integration test cho luồng người dùng quan trọng.
-10. Rà soát trách nhiệm khi Controller, Presenter hoặc View interface trở nên quá lớn.
+1. Identify the application type and interaction boundary: HTTP request/response or a long-lived interactive screen.
+2. List the events, states, and outcomes the UI must support.
+3. Separate which logic is business logic and which logic only coordinates presentation.
+4. Place business rules in the Model/use case, never in the View.
+5. If using MVC, keep the Controller focused on requests, binding, coordination, and responses.
+6. If using MVP, keep the View interface small enough and let the Presenter coordinate screen states.
+7. Clearly define who owns validation, error messages, navigation, and loading states.
+8. Test business logic independently; test the Controller or Presenter at its proper boundary.
+9. Add UI/integration tests for critical user flows.
+10. Review responsibilities whenever a Controller, Presenter, or View interface grows too large.
 
-Với ứng dụng web Spring MVC, thường bắt đầu bằng Controller mỏng, use case rõ và ViewModel riêng. Chỉ cân nhắc MVP cho phần giao diện có tương tác phức tạp cần được điều phối và kiểm thử độc lập. Cách chọn này giữ cho kiến trúc phù hợp với luồng thực tế và tránh tạo thêm lớp không có trách nhiệm rõ.
+For a Spring MVC web application, it is common to start with thin Controllers, clear use cases, and dedicated ViewModels. Only consider MVP for UI parts with complex interactions that need independent coordination and testing. This approach keeps the architecture aligned with actual flows and avoids adding classes without clear responsibilities.
 
-## Kết luận
+## Conclusion
 
-MVC và MVP cùng phân tách Model khỏi phần trình bày, nhưng đặt trách nhiệm điều phối ở những nơi khác nhau. MVC dùng Controller để tiếp nhận request/sự kiện và chọn response hoặc View; MVP dùng Presenter để điều phối tương tác của màn hình và cập nhật View qua interface. MVC thường phù hợp với luồng web request/response, còn MVP hữu ích khi logic tương tác của màn hình phức tạp và cần kiểm thử độc lập. Dù chọn mẫu nào, quy tắc nghiệp vụ và kiểm tra quyền vẫn phải nằm ở Model/use case phía server, còn View chỉ trình bày dữ liệu theo hợp đồng rõ ràng.
+Both MVC and MVP separate the Model from presentation, but they place coordination responsibility in different spots. MVC uses a Controller to receive requests/events and select a response or View; MVP uses a Presenter to coordinate screen interactions and update the View via an interface. MVC typically fits web request/response flows, while MVP is useful when screen interaction logic is complex and needs independent testing. Regardless of the chosen pattern, business rules and permission checks must remain in the server-side Model/use cases, while the View solely presents data according to a clear contract.

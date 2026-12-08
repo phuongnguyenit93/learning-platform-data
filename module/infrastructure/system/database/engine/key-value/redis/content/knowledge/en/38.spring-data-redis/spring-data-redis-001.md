@@ -1,39 +1,39 @@
-# Cấu hình kết nối trong Spring Boot
+# Connection Configuration in Spring Boot
 
-Spring Boot có thể tạo các thành phần kết nối Redis từ dependency và cấu hình ứng dụng. Spring Data Redis cung cấp connection factory, template và các API làm việc với dữ liệu; Redis client bên dưới chịu trách nhiệm giao tiếp mạng, xác thực và điều hướng kết nối.
+Spring Boot can create Redis connection components from dependencies and application configuration. Spring Data Redis provides the connection factory, templates, and data-access APIs; the underlying Redis client is responsible for network communication, authentication, and connection routing.
 
-Cấu hình đúng cần nhiều hơn host và port. Ứng dụng phải chọn đúng topology, credential, TLS, timeout, phạm vi tài nguyên và cách xác định sẵn sàng. Bài học đi từ một kết nối local tới cấu hình triển khai có quản lý, đồng thời giải thích khi nào nên giữ auto-configuration và những dấu hiệu giúp chẩn đoán kết nối thất bại.
+Proper configuration requires more than a host and port. The application must choose the right topology, credentials, TLS, timeouts, resource scope, and readiness checks. This lesson moves from a local connection to a managed deployment configuration, while explaining when to keep auto-configuration and which signals help diagnose connection failures.
 
-Các ví dụ thuộc tính dưới đây lấy Spring Boot 3.2 làm mốc cụ thể, dùng namespace `spring.data.redis`. Khi dùng một dòng Boot khác, cần đối chiếu metadata cấu hình và API của dòng đó; không giả định mọi ví dụ trên Internet dùng cùng prefix hoặc cùng tên thuộc tính.
+The property examples below use Spring Boot 3.2 as a concrete baseline, with the `spring.data.redis` namespace. When using a different Boot line, consult that line's configuration metadata and APIs; do not assume every example on the Internet uses the same prefix or property names.
 
-## 1. Các lớp tham gia vào một lệnh Redis
+## 1. Layers Involved in a Redis Command
 
-Một lời gọi `StringRedisTemplate.opsForValue().get(key)` thường đi qua:
+A call to `StringRedisTemplate.opsForValue().get(key)` typically passes through:
 
 ```mermaid
 flowchart LR
-    S[Service nghiệp vụ] --> T[StringRedisTemplate hoặc RedisTemplate]
+    S[Business Service] --> T[StringRedisTemplate or RedisTemplate]
     T --> F[RedisConnectionFactory]
-    F --> C[Lettuce hoặc Jedis]
-    C --> N[Mạng, TLS, xác thực]
-    N --> R[Redis standalone, Sentinel hoặc Cluster]
+    F --> C[Lettuce or Jedis]
+    C --> N[Network, TLS, Authentication]
+    N --> R[Redis Standalone, Sentinel, or Cluster]
 ```
 
-Mỗi lớp có trách nhiệm riêng:
+Each layer has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Spring Boot | Đọc cấu hình và tạo bean theo các điều kiện auto-configuration |
-| Spring Data Redis | Cung cấp abstraction kết nối, template và thao tác dữ liệu |
-| RedisConnectionFactory | Cấp kết nối theo mô hình client và topology |
-| Lettuce/Jedis | Gửi lệnh, quản lý kết nối và các hành vi client tương ứng |
-| Redis | Thực thi lệnh theo quyền, kiểu dữ liệu và topology máy chủ |
+| Spring Boot | Reads configuration and creates beans according to auto-configuration conditions |
+| Spring Data Redis | Provides connection abstractions, templates, and data operations |
+| RedisConnectionFactory | Supplies connections according to the client model and topology |
+| Lettuce/Jedis | Sends commands, manages connections, and provides corresponding client behavior |
+| Redis | Executes commands according to permissions, data types, and server topology |
 
-Có dependency Spring Data Redis không có nghĩa Spring Boot tự khởi chạy một Redis server. Endpoint phải tồn tại và có thể truy cập từ môi trường chạy ứng dụng.
+Having the Spring Data Redis dependency does not mean Spring Boot automatically starts a Redis server. The endpoint must exist and be reachable from the application's runtime environment.
 
-## 2. Thêm dependency bằng cơ chế quản lý phiên bản của Boot
+## 2. Adding Dependencies via Boot's Dependency Management
 
-Với Gradle và dự án đã dùng dependency management của Spring Boot:
+With Gradle in a project already using Spring Boot dependency management:
 
 ```kotlin
 dependencies {
@@ -41,7 +41,7 @@ dependencies {
 }
 ```
 
-Với Maven trong một dự án đã dùng parent hoặc BOM phù hợp:
+With Maven in a project already using a suitable parent or BOM:
 
 ```xml
 <dependency>
@@ -50,15 +50,15 @@ Với Maven trong một dự án đã dùng parent hoặc BOM phù hợp:
 </dependency>
 ```
 
-Starter này thường đưa Lettuce vào đường dependency của cấu hình mặc định tương ứng. Không tự gắn các phiên bản Spring Data, Lettuce và Netty khác nhau nếu không có lý do và kiểm tra tương thích; BOM của Boot giúp quản lý một tập phiên bản đồng bộ.
+This starter typically brings Lettuce onto the dependency path of the corresponding default configuration. Do not manually pin different versions of Spring Data, Lettuce, and Netty without a reason and compatibility verification; Boot's BOM manages a compatible set of versions.
 
-Nếu cần Jedis, phải có dependency Jedis tương thích và chọn client phù hợp. Chỉ đặt `client-type: jedis` khi thư viện cần thiết chưa có không tạo ra một Jedis client bằng phép biến đổi cấu hình.
+If Jedis is needed, a compatible Jedis dependency must be present and the appropriate client selected. Simply setting `client-type: jedis` when the required library is absent does not magically produce a Jedis client through configuration alone.
 
-Một ứng dụng dùng API reactive còn cần các thành phần và mô hình thực thi tương ứng. Việc kết nối Redis thành công không làm một lời gọi đồng bộ tự trở thành thao tác không chặn thread.
+An application using reactive APIs also requires the corresponding components and execution model. Connecting to Redis successfully does not automatically make a synchronous call non-blocking.
 
-## 3. Cấu hình local tối thiểu có timeout rõ ràng
+## 3. Minimal Local Configuration with Explicit Timeouts
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -72,31 +72,31 @@ spring:
       timeout: 500ms
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `client-type` chọn implementation client trong các điều kiện được hỗ trợ.
-- `host` và `port` chỉ endpoint Redis mà ứng dụng kết nối.
-- `database` chọn logical database trên topology hỗ trợ; Redis Cluster dùng database 0.
-- `connect-timeout` giới hạn giai đoạn thiết lập kết nối theo client.
-- `timeout` cấu hình thời hạn liên quan tới thao tác chờ lệnh theo cơ chế tương ứng.
+- `client-type` selects the client implementation under supported conditions.
+- `host` and `port` specify the Redis endpoint the application connects to.
+- `database` selects the logical database on supported topologies; Redis Cluster uses database 0.
+- `connect-timeout` bounds the connection establishment phase according to the client.
+- `timeout` configures the deadline related to waiting on commands according to the corresponding mechanism.
 
-Các timeout trên là ví dụ để diễn đạt ý định, không phải giá trị phù hợp cho mọi tải. Chúng không tự bao trùm toàn bộ deadline HTTP, thời gian đợi executor và mọi thời gian chờ pool.
+The timeouts above are examples to illustrate intent, not values suitable for every workload. They do not automatically cover the entire HTTP deadline, executor wait time, or all pool wait times.
 
-Trong Boot 2.x, nhiều ví dụ dùng namespace `spring.redis`. Với mốc Boot 3.2 của bài này, dùng `spring.data.redis`. Một thuộc tính đặt sai namespace có thể không cấu hình bean như dự định, khiến ứng dụng tiếp tục dùng giá trị khác mà người triển khai không nhận ra.
+In Boot 2.x, many examples use the `spring.redis` namespace. With the Boot 3.2 baseline in this lesson, use `spring.data.redis`. A property placed in the wrong namespace may fail to configure the bean as intended, causing the application to silently fall back to different values without the deployer realizing it.
 
-### 3.1. Host phải đúng từ nơi ứng dụng chạy
+### 3.1. The Host Must Be Reachable from Where the Application Runs
 
-`127.0.0.1` là máy hoặc network namespace của tiến trình Java. Trong container, đó thường là container ứng dụng, không phải máy host và cũng không phải một container Redis khác.
+`127.0.0.1` refers to the machine or network namespace of the Java process. Inside a container, that is usually the application container itself, not the host machine and not a separate Redis container.
 
-Trong môi trường container, dùng DNS service hoặc hostname có thể truy cập từ ứng dụng, chẳng hạn tên service Redis được cấu hình trong mạng triển khai. Không dùng địa chỉ bind `0.0.0.0` của server như một endpoint client thông thường.
+In a containerized environment, use a service DNS name or hostname reachable from the application, such as the Redis service name configured in the deployment network. Do not use a server bind address like `0.0.0.0` as a normal client endpoint.
 
-Kết nối thành công từ terminal trên máy phát triển chưa chứng minh pod ứng dụng có cùng DNS, route, chứng chỉ và quyền truy cập.
+Connecting successfully from a terminal on a developer laptop does not prove the application pod shares the same DNS, routing, certificates, and access permissions.
 
-## 4. Dùng StringRedisTemplate để xác minh đường dữ liệu
+## 4. Using StringRedisTemplate to Verify the Data Path
 
-Khi auto-configuration phù hợp và không bị bean tùy chỉnh thay thế, Spring Boot có thể cung cấp các bean template cho ứng dụng.
+When auto-configuration matches and is not overridden by custom beans, Spring Boot can provide template beans for the application.
 
-Ví dụ service nhỏ dùng dữ liệu String:
+Example of a small service using String data:
 
 ```java
 import java.time.Duration;
@@ -124,15 +124,15 @@ public class DemoCache {
 }
 ```
 
-`get` có thể trả `null` khi khóa không tồn tại hoặc đã hết hạn; đó không tự động là lỗi kết nối. Ứng dụng cần phân biệt cache miss với ngoại lệ truy cập Redis.
+`get` can return `null` when the key does not exist or has expired; that is not automatically a connection error. The application must distinguish a cache miss from a Redis access exception.
 
-Dùng String ở bước xác minh giúp quan sát key và value dễ hơn. Một `RedisTemplate<String, SomeObject>` không tự chọn định dạng JSON chỉ vì có generic type `SomeObject`. Serializer là một cấu hình khác, cần được định nghĩa và thống nhất riêng.
+Using Strings during verification makes keys and values easier to inspect. A `RedisTemplate<String, SomeObject>` does not automatically choose JSON format just because it has the generic type `SomeObject`. The serializer is a separate configuration that must be explicitly defined and agreed upon.
 
-Không tạo `LettuceConnectionFactory`, pool hoặc `RedisClient` mới trong mỗi lần gọi `get` hoặc `put`. Template và factory do Spring quản lý cần có vòng đời cấp ứng dụng.
+Do not create a new `LettuceConnectionFactory`, pool, or `RedisClient` on every `get` or `put` call. Spring-managed templates and factories should have an application-level lifecycle.
 
-## 5. Tách cấu hình môi trường và thông tin bí mật
+## 5. Separating Environment Configuration and Secrets
 
-Một cấu hình triển khai có thể nằm trong `application-prod.yml`:
+A deployment configuration might live in `application-prod.yml`:
 
 ```yaml
 spring:
@@ -150,54 +150,54 @@ spring:
         enabled: true
 ```
 
-Cấu hình này giả định endpoint yêu cầu ACL username/password và TLS. Nếu môi trường không dùng một cơ chế nào đó, cần cấu hình theo hợp đồng thật thay vì để placeholder bắt buộc mà không có giá trị.
+This configuration assumes the endpoint requires ACL username/password and TLS. If the environment does not use one of those mechanisms, configure according to the actual contract rather than leaving required placeholders without values.
 
-Các tên `REDIS_HOST` và `REDIS_PASSWORD` ở đây là biến được tham chiếu rõ qua placeholder. Có thể cấp chúng bằng môi trường tiến trình, cơ chế secret của nền tảng hoặc nguồn cấu hình được dự án quản lý.
+Here `REDIS_HOST` and `REDIS_PASSWORD` are variables explicitly referenced via placeholders. They can be supplied through process environment variables, platform secret mechanisms, or a project-managed configuration source.
 
-Spring Boot cũng hỗ trợ binding từ biến môi trường theo quy tắc của nó, ví dụ `SPRING_DATA_REDIS_HOST`. Cần phân biệt biến được tự ánh xạ với biến do chính mình tham chiếu trong YAML.
+Spring Boot also supports binding directly from environment variables following its naming rules, such as `SPRING_DATA_REDIS_HOST`. Distinguish between automatically mapped environment variables and variables you reference yourself in YAML.
 
-Một file `.env` không tự trở thành nguồn cấu hình của mọi ứng dụng Spring Boot. IDE, công cụ chạy container hoặc một cơ chế nạp riêng có thể đọc nó; cần kiểm tra đường cấp biến thực tế thay vì chỉ kiểm tra file đã tồn tại.
+A `.env` file does not automatically become a configuration source for every Spring Boot application. An IDE, container runtime, or custom loader might read it; verify the actual variable injection path rather than merely checking that the file exists.
 
-### 5.1. Profile và giá trị có hiệu lực
+### 5.1. Profiles and Effective Values
 
-Kích hoạt profile theo cách triển khai đã chọn, chẳng hạn biến môi trường `SPRING_PROFILES_ACTIVE=prod`. Không giả định `application-prod.yml` được dùng chỉ vì nó nằm trong thư mục cấu hình.
+Activate the profile according to the chosen deployment method, such as the `SPRING_PROFILES_ACTIVE=prod` environment variable. Do not assume `application-prod.yml` is active just because it resides in the configuration directory.
 
-Các nguồn cấu hình có thứ tự ưu tiên. Biến môi trường hoặc tham số chạy có thể ghi đè giá trị trong file. Khi chẩn đoán, cần xác định host, port, topology và các lựa chọn không nhạy cảm đang có hiệu lực; không in toàn bộ cấu hình chứa password ra log.
+Configuration sources have a precedence order. Environment variables or command-line arguments can override values in files. When diagnosing issues, determine the effective host, port, topology, and non-sensitive options; do not print the entire configuration containing passwords to logs.
 
-Cũng tránh cấu hình đồng thời URL và từng trường host/port/credential mà không hiểu quy tắc ưu tiên của auto-configuration đang dùng. URI có thể chứa nhiều phần thông tin kết nối và dễ trở thành nguồn mâu thuẫn hoặc làm lộ secret khi được log nguyên chuỗi.
+Also avoid configuring a URL alongside individual host/port/credential fields without understanding the precedence rules of the active auto-configuration. A URI can contain multiple pieces of connection information and easily becomes a source of conflicts or leaks secrets if logged as a raw string.
 
-## 6. ACL và TLS giải quyết hai lớp khác nhau
+## 6. ACLs and TLS Address Two Different Layers
 
-Username/password xác thực danh tính; ACL giới hạn những lệnh và khóa danh tính đó được phép sử dụng. TLS bảo vệ đường truyền và xác minh đầu cuối theo cấu hình tin cậy.
+Username/password authenticates an identity; ACLs restrict which commands and keys that identity is allowed to use. TLS protects the transport channel and verifies endpoints according to trust configuration.
 
-Một kết nối có thể:
+A connection may:
 
-- Thiết lập TCP thành công nhưng xác thực thất bại.
-- Xác thực thành công nhưng bị từ chối một lệnh hoặc một key pattern.
-- Có credential đúng nhưng TLS handshake thất bại.
-- Kết nối đúng server nhưng không tin cậy chứng chỉ hoặc hostname.
+- Complete the TCP handshake but fail authentication.
+- Authenticate successfully but be rejected on a specific command or key pattern.
+- Have valid credentials but fail the TLS handshake.
+- Reach the right server but fail to trust the certificate or hostname.
 
-Vì thế, `WRONGPASS`, `NOPERM` và lỗi handshake cần các hướng điều tra khác nhau. Không giải quyết lỗi TLS bằng cách tắt xác minh hoặc giải quyết `NOPERM` bằng cách cấp quyền quản trị cho mọi ứng dụng.
+Therefore, `WRONGPASS`, `NOPERM`, and handshake errors require different investigation paths. Do not "fix" TLS errors by disabling verification, and do not "fix" `NOPERM` by granting admin privileges to every application.
 
-Với TLS, trust store, certificate chain và hostname phải phù hợp với môi trường Java. Nếu cần cơ chế chứng chỉ hoặc client certificate đặc biệt, cấu hình phải theo API và khả năng của dòng Boot/client đang dùng.
+For TLS, the trust store, certificate chain, and hostname must match the Java environment. If special certificate mechanisms or client certificates are required, configure them according to the APIs and capabilities of the Boot and client versions in use.
 
-Password không nên nằm trong mã nguồn, exception tự tạo hoặc metric label. Cũng cần tránh log URI chứa credential. Khi xoay vòng secret, kiểm tra cách connection hiện có được tái xác thực hoặc tái tạo; thay giá trị nguồn cấu hình không tự bảo đảm mọi socket đang mở lập tức dùng credential mới.
+Passwords must not appear in source code, custom exceptions, or metric labels. Also avoid logging URIs containing credentials. When rotating secrets, check how existing connections are re-authenticated or recreated; updating a configuration source does not guarantee every already-open socket immediately adopts the new credentials.
 
-## 7. Chọn đúng topology trước khi tinh chỉnh pool
+## 7. Choosing the Right Topology Before Tuning Pools
 
-Có ba mô hình phổ biến:
+There are three common topologies:
 
-| Topology | Ứng dụng cần biết | Vai trò của client |
+| Topology | What the Application Needs to Know | Client Role |
 |---|---|---|
-| Standalone | Endpoint Redis phục vụ dữ liệu | Kết nối trực tiếp theo cấu hình |
-| Sentinel | Tên master và các Sentinel để khám phá | Tìm endpoint dữ liệu và theo dõi failover |
-| Cluster | Một tập seed node và quy tắc topology | Điều hướng key theo slot và xử lý redirect |
+| Standalone | The Redis endpoint serving data | Connects directly as configured |
+| Sentinel | The master name and Sentinels for discovery | Discovers data endpoints and tracks failover |
+| Cluster | A set of seed nodes and topology rules | Routes keys by slot and handles redirects |
 
-Host/port của standalone không thay thế cấu hình Sentinel hoặc Cluster. Một endpoint thuộc hệ thống Cluster cũng không làm client standalone tự có đầy đủ năng lực định tuyến Cluster.
+Standalone host/port settings do not replace Sentinel or Cluster configuration. Likewise, pointing a standalone client at one Cluster endpoint does not give it full Cluster routing capabilities.
 
-Nên dùng cấu hình hoặc profile tách bạch theo topology. Không để ba mẫu cấu hình cùng tồn tại rồi dựa vào giả định về mẫu nào sẽ được ưu tiên.
+Use separate configurations or profiles per topology. Do not leave all three configuration styles active simultaneously and rely on assumptions about which one takes precedence.
 
-### 7.1. Ví dụ Sentinel
+### 7.1. Sentinel Example
 
 ```yaml
 spring:
@@ -219,11 +219,11 @@ spring:
         password: ${REDIS_SENTINEL_PASSWORD}
 ```
 
-Tên master phải khớp tên Sentinel đang quản lý. Credential Sentinel và credential Redis data node là hai phạm vi riêng; không mặc định chúng giống nhau hoặc chỉ cần xác thực một phía.
+The master name must match the name managed by Sentinel. Sentinel credentials and Redis data node credentials are two separate scopes; do not assume they are identical or that only one side needs authentication.
 
-Các endpoint dữ liệu mà Sentinel trả về phải truy cập được từ ứng dụng. Kết nối được tới Sentinel không chứng minh đã kết nối được tới master. Cấu hình TLS cho hạ tầng Sentinel và data node cũng cần phù hợp với mô hình triển khai và khả năng client.
+The data endpoints returned by Sentinel must be reachable from the application. Being able to reach Sentinel does not prove the application can reach the master. TLS configuration for Sentinel infrastructure and data nodes must also align with the deployment model and client capabilities.
 
-### 7.2. Ví dụ Cluster
+### 7.2. Cluster Example
 
 ```yaml
 spring:
@@ -248,36 +248,36 @@ spring:
             period: 30s
 ```
 
-Seed node chỉ là điểm vào để khám phá topology. Các địa chỉ node được quảng bá trong Cluster phải có DNS, route, port và chứng chỉ phù hợp từ nơi Java chạy.
+Seed nodes are only entry points for topology discovery. The node addresses advertised within the Cluster must have valid DNS, routing, ports, and certificates from where Java runs.
 
-Refresh theo chu kỳ và theo tín hiệu topology giúp client cập nhật thay đổi, nhưng cũng tạo thêm hoạt động quản lý. Các giá trị ví dụ cần được đánh giá theo kích thước cụm và yêu cầu failover.
+Periodic and adaptive topology refreshes help the client pick up changes, but they also generate additional management activity. Example values should be evaluated against cluster size and failover requirements.
 
-Cluster dùng database 0. Các lệnh nhiều khóa vẫn phải tuân theo điều kiện hash slot; auto-configuration không biến một thao tác `CROSSSLOT` thành một transaction phân tán hợp lệ.
+Cluster uses database 0. Multi-key commands must still obey hash-slot constraints; auto-configuration does not turn a `CROSSSLOT` operation into a valid distributed transaction.
 
-## 8. Timeout cần khớp workload
+## 8. Matching Timeouts to the Workload
 
-Hai timeout cấu hình cơ bản không giải quyết mọi thời gian chờ:
+The two basic configuration timeouts do not account for all waiting time:
 
 ```text
-chờ thread hoặc executor
-    + chờ connection pool khi có
-    + thiết lập kết nối
-    + gửi lệnh và chờ phản hồi
-    + retry hoặc reconnect
-    + xử lý kết quả
+thread or executor wait
+    + connection pool wait (when applicable)
+    + connection establishment
+    + command transmission and response wait
+    + retry or reconnect
+    + result processing
 ```
 
-Một request có deadline 800 ms không nên được phép chờ pool hai giây trước khi command timeout bắt đầu. Cần xét toàn bộ ngân sách ở cấp ứng dụng.
+A request with an 800 ms deadline should not be allowed to wait two seconds on a pool before the command timeout even starts. The entire budget must be evaluated at the application level.
 
-Workload cũng quan trọng. Các lệnh cache ngắn có thể dùng deadline khác vòng đọc `XREADGROUP BLOCK`. Nếu Redis được yêu cầu chờ dữ liệu hai giây mà client chỉ cho phép đợi 500 ms, vòng đọc có thể timeout liên tục dù server đang hoạt động đúng.
+Workload characteristics also matter. Short cache commands may use a different deadline than an `XREADGROUP BLOCK` loop. If Redis is told to block waiting for data for two seconds while the client only allows 500 ms, the read loop can time out repeatedly even though the server is operating normally.
 
-Reconnect không đồng nghĩa mọi lệnh đang chạy được retry an toàn. Timeout sau một lệnh ghi có thể để lại kết quả chưa rõ; với `INCR`, thêm job hoặc tác dụng phụ nghiệp vụ, cần idempotency hoặc đối soát thay vì tự thử lại vô điều kiện.
+Reconnecting does not mean every in-flight command can be safely retried. A timeout after a write command can leave an unknown outcome; for `INCR`, job enqueueing, or business side effects, use idempotency or reconciliation rather than unconditional automatic retries.
 
-## 9. Pool là lựa chọn theo mô hình client
+## 9. Pooling Depends on the Client Model
 
-Lettuce có thể chia sẻ một kết nối native cho nhiều lệnh thông thường. Pool hữu ích trong các đường sử dụng cần tài nguyên riêng, nhưng không nên được bật chỉ vì ứng dụng có nhiều thread.
+Lettuce can share a single native connection across many normal commands. Pooling is useful on code paths that require dedicated resources, but it should not be enabled simply because the application is multithreaded.
 
-Ví dụ cấu hình pool Lettuce khi đã có dependency pool phù hợp:
+Example Lettuce pool configuration when the required pool dependency is present:
 
 ```yaml
 spring:
@@ -292,41 +292,41 @@ spring:
           max-wait: 100ms
 ```
 
-Với mô hình tương ứng, cần dependency Commons Pool 2 theo quản lý phiên bản của dự án:
+For the corresponding model, include the Commons Pool 2 dependency via the project's dependency management:
 
 ```kotlin
 implementation("org.apache.commons:commons-pool2")
 ```
 
-Các giá trị trên chỉ minh họa. `max-active` của pool không mặc nhiên là trần của mọi loại connection trong ứng dụng. Với `LettuceConnectionFactory` dùng shared native connection, các lệnh thường và các đường cần kết nối riêng có cách dùng tài nguyên khác nhau.
+The values above are illustrative only. Pool `max-active` is not automatically a global ceiling across every type of connection in the application. With a `LettuceConnectionFactory` using a shared native connection, normal commands and paths requiring dedicated connections consume resources differently.
 
-Không suy luận rằng bật pool làm mọi `GET` đều mượn một socket riêng. Cần hiểu cấu hình factory và đường thao tác của Spring Data Redis đang dùng.
+Do not assume enabling pooling causes every `GET` to borrow its own socket. Understand the factory configuration and the Spring Data Redis execution path being used.
 
-Đối với workload blocking hoặc transaction, tách tài nguyên và quyền sở hữu connection phù hợp. Đặt timeout mượn hữu hạn, theo dõi số người chờ và không giữ connection qua những bước gọi downstream không cần Redis.
+For blocking workloads or transactions, isolate resources and connection ownership appropriately. Set finite borrow timeouts, monitor waiter counts, and do not hold a connection across downstream calls that do not need Redis.
 
-## 10. Khi nào cần tự tạo connection factory?
+## 10. When to Declare a Custom Connection Factory?
 
-Auto-configuration phù hợp khi các thuộc tính chuẩn đã mô tả được topology, credential, TLS và timeout. Tự tạo `RedisConnectionFactory` là lựa chọn cho yêu cầu thực sự cần quyền kiểm soát khác, chẳng hạn nhiều Redis độc lập hoặc cấu hình client đặc thù.
+Auto-configuration is appropriate when standard properties fully describe topology, credentials, TLS, and timeouts. Declaring a custom `RedisConnectionFactory` is an option when you genuinely need different control, such as multiple independent Redis instances or specialized client settings.
 
-Khi tự khai báo bean, điều kiện auto-configuration có thể không còn tạo bean mặc định. Những thuộc tính trong `spring.data.redis` cũng không tự được áp dụng vào mọi object Java mà ứng dụng tự tạo.
+When you declare your own bean, auto-configuration conditions may back off and stop creating default beans. Properties under `spring.data.redis` will also not be applied automatically to Java objects you instantiate manually.
 
-Trước khi thêm cấu hình thủ công, cần xác định:
+Before adding manual configuration, verify:
 
-- Bean nào được ứng dụng inject và bean nào bị auto-configuration bỏ qua.
-- Host, port, credential, TLS, database và timeout được đọc từ đâu.
-- Topology nào được hỗ trợ bởi factory tùy chỉnh.
-- Ai đóng client và tài nguyên I/O khi ứng dụng dừng.
-- Nếu có nhiều factory/template, bean nào là mặc định và nơi nào cần qualifier.
+- Which beans are injected into the application and which ones auto-configuration skips.
+- Where host, port, credentials, TLS, database, and timeouts are read from.
+- Which topology the custom factory supports.
+- Who closes the client and I/O resources on application shutdown.
+- If multiple factories/templates exist, which bean is the default and where qualifiers are needed.
 
-Một lỗi phổ biến là YAML được chỉnh đúng nhưng một `@Bean` thủ công vẫn hard-code `localhost:6379`. Khi đó thay biến môi trường không làm connection thực tế thay đổi.
+A common mistake is updating YAML properly while a manual `@Bean` still hard-codes `localhost:6379`. In that case, changing environment variables has no effect on the actual connection.
 
-Nếu chỉ cần một điều chỉnh nhỏ mà dòng Boot hỗ trợ customizer phù hợp, dùng cơ chế đó có thể giữ được phần auto-configuration còn lại. Tuy nhiên, customizer cũng cần được kiểm tra xem có ghi đè lựa chọn khác hay không.
+If only a small tweak is needed and the Boot version provides an appropriate customizer, using that mechanism can preserve the rest of auto-configuration. However, also check whether the customizer overrides other settings.
 
-## 11. Kiểm tra kết nối và xác định chính sách startup
+## 11. Verifying Connectivity and Defining Startup Policy
 
-Việc tạo được bean không phải lúc nào cũng chứng minh Redis đã sẵn sàng cho mọi thao tác. Một số tài nguyên hoặc đường kết nối có thể được thiết lập muộn, và một lần `PING` thành công cũng không kiểm tra hết quyền nghiệp vụ.
+Creating the beans does not always prove Redis is ready for all operations. Some resources or connection paths may be established lazily, and a single successful `PING` does not verify all business permissions.
 
-Nếu Redis là phụ thuộc bắt buộc và yêu cầu ứng dụng không nhận việc khi chưa kết nối được, có thể thêm kiểm tra startup có chủ đích:
+If Redis is a hard dependency and the application must not accept work before connecting, you can add an intentional startup check:
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -350,71 +350,71 @@ public class RedisStartupCheck {
 }
 ```
 
-Callback để Spring quản lý connection theo cơ chế template. Không đóng connection factory được inject sau kiểm tra.
+The callback lets Spring manage the connection through the template mechanism. Do not close the injected connection factory after the check.
 
-Đây là chính sách fail startup, không phải yêu cầu cho mọi ứng dụng. Nếu Redis chỉ là cache có fallback đã được thiết kế, việc từ chối khởi động khi cache tạm thời không hoạt động có thể không phù hợp. Ngược lại, một service phụ thuộc Redis để giữ công việc hoặc điều phối trạng thái có thể không nên nhận tải khi Redis chưa sẵn sàng.
+This is a fail-startup policy, not a requirement for every application. If Redis is purely a cache with a designed fallback, refusing to start when the cache is temporarily unavailable may be inappropriate. Conversely, a service that depends on Redis to hold work items or coordinate state might reasonably refuse traffic when Redis is not ready.
 
-`PING` kiểm tra đường lệnh cơ bản. Để xác minh quyền key và serializer, có thể dùng một phép đọc/ghi trong namespace kiểm tra được cho phép và có vòng đời rõ ràng, thay vì chạm tùy tiện dữ liệu nghiệp vụ.
+`PING` verifies the basic command path. To verify key permissions and serializers, perform a read/write in an authorized test namespace with a clear lifecycle rather than touching arbitrary business data.
 
-## 12. Health, readiness và liveness
+## 12. Health, Readiness, and Liveness
 
-Với Actuator và cấu hình phù hợp, health contributor Redis có thể cung cấp tín hiệu phụ thuộc. Cần phân biệt:
+With Actuator and suitable configuration, the Redis health contributor can provide dependency signals. Distinguish between:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 |---|---|
-| Liveness | Tiến trình có cần bị khởi động lại để phục hồi chính nó không? |
-| Readiness | Instance có nên nhận công việc mới không? |
-| Health của Redis | Đường kiểm tra Redis có đang đáp ứng theo cách được kiểm tra không? |
+| Liveness | Does the process need to be restarted to recover itself? |
+| Readiness | Should this instance receive new work? |
+| Redis Health | Is the Redis check path responding as tested? |
 
-Không tự đưa mọi lỗi Redis vào liveness. Restart hàng loạt pod không sửa được một Redis đang gián đoạn và có thể tạo thêm bão kết nối.
+Do not blindly tie every Redis error to liveness. Mass-restarting pods cannot fix a Redis outage and may trigger a connection storm.
 
-Nếu Redis là phụ thuộc bắt buộc, có thể cân nhắc đưa Redis vào readiness group theo cấu hình của dòng Boot. Nếu là cache tùy chọn, readiness cần phản ánh đúng khả năng phục vụ có fallback.
+If Redis is a hard dependency, consider including Redis in the readiness group according to your Boot version's configuration. If it is an optional cache, readiness should accurately reflect the ability to serve with fallback.
 
-Health check không thay thế xử lý lỗi từng lệnh. Giữa một lần kiểm tra thành công và request tiếp theo, mạng hoặc topology vẫn có thể thay đổi. Cần theo dõi command timeout, lỗi xác thực, reconnect, pool wait và độ trễ nghiệp vụ.
+Health checks do not replace per-command error handling. Between a successful check and the next request, the network or topology can still change. Monitor command timeouts, authentication errors, reconnects, pool wait times, and business latency.
 
-## 13. Chẩn đoán theo loại lỗi
+## 13. Diagnosing by Error Category
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Connection refused | Endpoint, port, server có lắng nghe và route từ môi trường Java |
-| Không phân giải được hostname | DNS, tên service, namespace và cấu hình mạng |
-| Connect timeout | Route, firewall, endpoint sai hoặc quá tải thiết lập kết nối |
-| TLS handshake thất bại | Chế độ TLS, certificate chain, trust store và hostname |
-| WRONGPASS hoặc NOAUTH | Credential đúng phạm vi, username và nguồn secret đang có hiệu lực |
-| NOPERM | ACL cho lệnh và key pattern cần thiết |
-| Command timeout | Deadline, tải server, mạng, chờ trong client hoặc lệnh blocking |
-| MOVED/ASK ngoài xử lý dự kiến | Có dùng đúng client Cluster và topology truy cập được không |
-| CROSSSLOT | Các khóa của thao tác nhiều khóa không cùng slot |
-| Luôn kết nối localhost dù YAML đã đổi | Profile, prefix, nguồn override và bean thủ công |
-| Kết nối đúng nhưng dữ liệu nhìn như nhị phân | Serializer của key/value, không chỉ cấu hình mạng |
+| Connection refused | Endpoint, port, whether the server is listening, and route from the Java environment |
+| Hostname resolution failure | DNS, service name, namespace, and network configuration |
+| Connect timeout | Routing, firewall, wrong endpoint, or connection setup overload |
+| TLS handshake failure | TLS mode, certificate chain, trust store, and hostname |
+| WRONGPASS or NOAUTH | Scope-appropriate credentials, username, and effective secret source |
+| NOPERM | ACL rules for required commands and key patterns |
+| Command timeout | Deadlines, server load, network, client-side queuing, or blocking commands |
+| Unexpected MOVED/ASK errors | Whether a Cluster-aware client is used and topology nodes are reachable |
+| CROSSSLOT | Keys in a multi-key operation do not map to the same slot |
+| Always connects to localhost despite YAML changes | Active profile, prefix, override sources, and manual beans |
+| Connected properly but data looks binary | Key/value serializers, not just network configuration |
 
-Khi cần so sánh bằng công cụ dòng lệnh, chạy từ môi trường có cùng khả năng truy cập và cơ chế xác thực phù hợp. Một `redis-cli` trên máy host không có cùng điều kiện với container Java trong một mạng khác.
+When comparing with command-line tools, run them from an environment with the same network reachability and authentication mechanism. A `redis-cli` on a developer laptop does not share the same conditions as a Java container in another network.
 
-Tránh log mật khẩu trong quá trình điều tra. Thay vào đó, ghi tên profile, loại topology, hostname không nhạy cảm, cổng và loại lỗi. Chỉ bật mức log chi tiết của client trong phạm vi và thời gian đủ cho chẩn đoán.
+Avoid logging passwords during investigation. Instead, log the profile name, topology type, non-sensitive hostname, port, and error type. Only enable verbose client logging within the scope and duration necessary for diagnosis.
 
-## 14. Vòng đời và shutdown
+## 14. Lifecycle and Shutdown
 
-Factory, template và client do Spring quản lý thường có vòng đời theo container. Service dùng chúng không nên tự đóng factory sau mỗi thao tác.
+Spring-managed factories, templates, and clients typically follow the container lifecycle. Services using them should not close the factory after each operation.
 
-Khi ứng dụng tự tạo thêm client, pool hoặc tài nguyên I/O chia sẻ, phải đăng ký cleanup và thứ tự đóng phù hợp. Một tài nguyên được tạo ngoài container không tự được Spring biết để giải phóng.
+When the application manually creates extra clients, pools, or shared I/O resources, it must register proper cleanup and shutdown ordering. Resources created outside the container are not automatically known to Spring for disposal.
 
-Khi dừng dịch vụ, nên ngừng nhận công việc mới, dừng vòng tạo tác vụ, chờ các tác vụ đang chạy theo giới hạn rồi mới đóng đường kết nối cần thiết. Với Streams, không xác nhận công việc chưa hoàn tất chỉ để shutdown sạch; để pending và đường phục hồi xử lý phần còn lại.
+When stopping a service, stop accepting new work, halt task-submission loops, wait for in-flight tasks within a bounded timeout, and then close the required connection paths. With Streams, do not acknowledge unfinished work just for a "clean" shutdown; leave it in pending for the recovery path to handle.
 
-Trong rollout, pod cũ và mới có thể cùng giữ connection. Tổng kết nối Redis phải đủ cho giai đoạn đó, kể cả các đường blocking, subscription, topology và pool theo node.
+During a rollout, both old and new pods may hold connections simultaneously. Total Redis connection capacity must accommodate that overlap, including blocking paths, subscriptions, topology checks, and per-node pools.
 
-## 15. Các tình huống kiểm chứng cấu hình
+## 15. Configuration Verification Scenarios
 
-Một cấu hình kết nối nên được kiểm tra bằng hành vi có thể quan sát:
+A connection configuration should be verified through observable behavior:
 
-1. Profile đúng được kích hoạt và host/port có hiệu lực đúng môi trường.
-2. Ứng dụng đọc và ghi được trong namespace cho phép, không chỉ `PING`.
-3. Password sai tạo lỗi xác thực rõ ràng, không bị nuốt rồi trả cache miss.
-4. ACL thiếu quyền được phân biệt với lỗi mạng.
-5. TLS dùng chuỗi tin cậy và hostname hợp lệ.
-6. Redis ngắt tạm thời không làm số client và thread tăng không giới hạn.
-7. Timeout nằm trong deadline nghiệp vụ và không xung đột với lệnh blocking.
-8. Sentinel failover hoặc Cluster chuyển topology được client xử lý theo cam kết.
-9. Một bean cấu hình thủ công không âm thầm bỏ qua cấu hình đã triển khai.
-10. Shutdown giải phóng tài nguyên đúng chủ sở hữu và giữ đường phục hồi công việc đang chạy.
+1. The right profile is active and effective host/port match the target environment.
+2. The application can read and write in an allowed namespace, not just `PING`.
+3. A wrong password produces a clear authentication error rather than being swallowed and returned as a cache miss.
+4. ACL permission failures are distinguished from network errors.
+5. TLS validates a trusted certificate chain and valid hostname.
+6. Temporary Redis downtime does not cause client counts and threads to grow unboundedly.
+7. Timeouts fit within business deadlines and do not conflict with blocking commands.
+8. Sentinel failover or Cluster topology shifts are handled by the client as expected.
+9. A manually configured bean does not silently ignore deployment configuration.
+10. Shutdown releases resources under their proper owners and preserves recovery paths for in-flight work.
 
-Cấu hình kết nối tốt mô tả đúng endpoint, topology, danh tính, đường truyền và giới hạn chờ, đồng thời giữ quyền sở hữu tài nguyên rõ ràng. Với nền tảng đó, các bài về cấu trúc dữ liệu, cache, transaction và Streams có thể tập trung vào nghiệp vụ thay vì bị chi phối bởi những lỗi kết nối khó truy nguyên.
+Good connection configuration accurately describes the endpoint, topology, identity, transport, and wait bounds while keeping resource ownership clear. With that foundation in place, lessons on data structures, caching, transactions, and Streams can focus on business logic rather than being derailed by hard-to-trace connection failures.

@@ -1,63 +1,63 @@
-# Chọn triển khai theo cấu hình khởi động
+# Selecting an Implementation from Startup Configuration
 
-## 1. Bài toán: cùng một hợp đồng, nhiều cách triển khai
+## 1. The problem: one contract, multiple implementations
 
-Một ứng dụng có thể cần gửi sự kiện đến console khi chạy cục bộ, nhưng ghi sự kiện ra file khi chạy một bản triển khai khác. Dù môi trường thay đổi, mã nghiệp vụ vẫn chỉ cần thao tác `publish` với một hợp đồng thống nhất.
+An application may need to send events to the console when running locally, yet write events to a file in another deployment. Even as the environment changes, business code should only perform `publish` against a unified contract.
 
-Nếu service tự đọc biến môi trường và `new` lớp cụ thể, nó sẽ vừa thực hiện nghiệp vụ, vừa phải biết cách chọn và tạo dependency. Điều này gây khó khăn khi bổ sung triển khai mới, kiểm thử service độc lập hoặc quản lý tài nguyên như file writer, connection pool và HTTP client.
+If a service reads environment variables itself and calls `new` on concrete classes, it ends up both executing business logic and knowing how to select and create dependencies. This makes it harder to add new implementations, test the service in isolation, or manage resources such as file writers, connection pools, and HTTP clients.
 
-Trong chương **Lựa chọn thành phần** của module **Dependency Injection (DI)**, ta giải quyết bài toán ấy bằng cách:
+In the **Component Selection** chapter of the **Dependency Injection (DI)** module, we solve this problem by:
 
-1. Đọc, chuẩn hóa và kiểm tra **cấu hình khởi động** ở ranh giới ứng dụng.
-2. Chọn **một triển khai cụ thể** đáp ứng cùng abstraction.
-3. Tạo đối tượng và lắp ghép các dependency tại **composition root**.
-4. Inject abstraction vào service bằng constructor, rồi giữ lựa chọn đó ổn định trong vòng đời dự kiến.
-5. Quản lý vòng đời tài nguyên và kiểm thử bằng Java thuần trước khi cần DI container.
+1. Reading, normalizing, and validating **startup configuration** at the application boundary.
+2. Selecting **one concrete implementation** that satisfies the same abstraction.
+3. Creating objects and wiring dependencies at the **composition root**.
+4. Injecting the abstraction into the service via constructor, and keeping that selection stable for the intended lifetime.
+5. Managing resource lifecycles and testing with plain Java before needing a DI container.
 
-Đây là cách áp dụng **Inversion of Control (IoC)**: service nhận dependency được chọn từ bên ngoài, còn quyết định *chọn hiện thực nào, tạo ở đâu và khi nào đóng* nằm ở tầng lắp ghép.
+This applies **Inversion of Control (IoC)**: the service receives dependencies chosen externally, while decisions about *which implementation to pick, where to create it, and when to close it* live in the wiring layer.
 
-**Mục tiêu bài học:** phân biệt chọn triển khai tại startup với chọn theo từng lời gọi runtime; biết cách fail fast khi cấu hình sai; triển khai ví dụ Java không dùng framework; và xác định đúng nơi quản lý scope, ownership, shutdown và kiểm thử.
+**Lesson objectives:** distinguish startup implementation selection from runtime per-call selection; learn how to fail fast on invalid configuration; implement a framework-free Java example; and identify the right places to manage scope, ownership, shutdown, and testing.
 
-## 2. Cấu hình khởi động là gì?
+## 2. What is startup configuration?
 
-**Cấu hình khởi động (startup configuration)** là dữ liệu ứng dụng đọc khi bắt đầu chạy để quyết định cách lắp ghép hệ thống. Nó có thể đến từ biến môi trường, tham số dòng lệnh, file cấu hình hoặc một nguồn cấu hình đã được nạp trước. Sau khi đọc và kiểm tra, ta thường chuyển nó thành **object cấu hình có kiểu rõ ràng**, tránh để service tự đọc chuỗi tùy ý.
+**Startup configuration** is the data an application reads when it starts up to decide how to wire the system. It can come from environment variables, command-line arguments, config files, or a preloaded configuration source. After reading and validating it, we usually convert it into a **strongly typed configuration object**, avoiding letting services read arbitrary strings directly.
 
-Ví dụ:
+For example:
 
-| Thông số | Giá trị ví dụ | Ý nghĩa |
+| Setting | Example value | Meaning |
 | --- | --- | --- |
-| `ORDER_EVENT_SINK` | `console` | Chọn adapter ghi sự kiện ra stdout |
-| `ORDER_EVENT_SINK` | `file` | Chọn adapter ghi sự kiện ra file |
-| `ORDER_EVENT_FILE` | `orders.log` | Đường dẫn file, chỉ bắt buộc khi chế độ `file` |
+| `ORDER_EVENT_SINK` | `console` | Selects the adapter that writes events to stdout |
+| `ORDER_EVENT_SINK` | `file` | Selects the adapter that writes events to a file |
+| `ORDER_EVENT_FILE` | `orders.log` | File path, required only when in `file` mode |
 
-Các giá trị này có thể thay đổi theo môi trường triển khai; business service vẫn phụ thuộc vào một interface `EventSink`, không trực tiếp phụ thuộc vào tên biến môi trường hay đường dẫn file.
+These values can vary across deployment environments; the business service still depends on an `EventSink` interface, not directly on environment variable names or file paths.
 
-### 2.1. “Chọn lúc khởi động” khác “chọn khi xử lý”
+### 2.1. "Selecting at startup" vs. "selecting while processing"
 
-Giả sử một service được tạo một lần khi ứng dụng chạy:
+Suppose a service is created once when the application starts:
 
 ```java
-EventSink sink = selectAndCreate(config); // chọn một lần
+EventSink sink = selectAndCreate(config); // selected once
 OrderService service = new OrderService(sink);
 ```
 
-Nếu `config` chọn `file` thì mọi lần gọi `service.place(...)` trong vòng đời instance đó sử dụng file sink đã inject. Việc một operator sửa biến môi trường bên ngoài **không làm instance đang chạy tự đổi triển khai**. Muốn áp dụng cấu hình mới, cần có cơ chế reload/rebuild được thiết kế riêng hoặc khởi động lại ứng dụng.
+If `config` selects `file`, then every call to `service.place(...)` during that instance's lifetime uses the injected file sink. An operator modifying an external environment variable **does not automatically switch the implementation of a running instance**. Applying new configuration requires a dedicated reload/rebuild mechanism or restarting the application.
 
-Nếu yêu cầu là chọn sink riêng cho **từng request**, **tenant** hoặc **loại sự kiện**, đó là bài toán chọn tại runtime: có thể truyền tham số theo lời gọi, inject router/factory hoặc xây dựng chính sách routing. Không nên buộc service tự gọi `System.getenv` trong mỗi phương thức để mô phỏng khả năng thay đổi runtime.
+If the requirement is to choose a separate sink for **each request**, **tenant**, or **event type**, that is a runtime selection problem: you can pass parameters per call, inject a router/factory, or build a routing policy. Do not force a service to call `System.getenv` in every method to simulate runtime configurability.
 
-## 3. Vì sao nên chọn ở composition root?
+## 3. Why select at the composition root?
 
-### 3.1. Thiết kế dính vào cấu hình: khó kiểm thử và khó mở rộng
+### 3.1. Config-coupled design: hard to test and hard to extend
 
 ```java
-// Ví dụ nên tránh: chọn hạ tầng bên trong service nghiệp vụ.
+// Example to avoid: selecting infrastructure inside a business service.
 final class OrderService {
     private final EventSink sink;
 
     OrderService() {
         String mode = System.getenv("ORDER_EVENT_SINK");
         if ("file".equalsIgnoreCase(mode)) {
-            sink = new FileEventSink(/* đường dẫn từ môi trường */);
+            sink = new FileEventSink(/* path from environment */);
         } else {
             sink = new ConsoleEventSink();
         }
@@ -65,22 +65,22 @@ final class OrderService {
 }
 ```
 
-Đây là **pseudocode**, không biên dịch độc lập do bỏ qua phần tạo file và xử lý `IOException`. Nó minh họa ba vấn đề:
+This is **pseudocode**, not independently compilable because file creation and `IOException` handling are omitted. It illustrates three problems:
 
-- Service bị ghép chặt với biến môi trường và các lớp hạ tầng; test phải điều khiển môi trường thật hoặc tạo dữ liệu ngoài ý muốn.
-- Cấu hình bị sai như `fiel` dễ bị rơi vào nhánh mặc định và làm ứng dụng ghi sai đích.
-- Trách nhiệm đóng `FileEventSink` không rõ, vì service vừa dùng vừa tạo tài nguyên có vòng đời riêng.
+- The service is tightly coupled to environment variables and infrastructure classes; tests must manipulate the real environment or produce unintended output.
+- Misconfigured values like `fiel` easily fall into the default branch and cause the application to write to the wrong destination.
+- Responsibility for closing `FileEventSink` is unclear, because the service both uses and creates a resource with its own lifecycle.
 
-### 3.2. Tách lựa chọn thành hai tầng
+### 3.2. Separating selection into two layers
 
-Một cấu trúc rõ ràng hơn có hai phần:
+A clearer structure has two parts:
 
-- **Tầng cấu hình + composition root:** đọc cấu hình, kiểm tra tính hợp lệ, quyết định triển khai, tạo instance và truyền vào constructor.
-- **Tầng nghiệp vụ:** chỉ biết abstraction và thao tác cần dùng, ví dụ `EventSink.publish(...)`.
+- **Configuration + composition root layer:** reads configuration, validates it, decides on the implementation, creates the instance, and passes it into the constructor.
+- **Business layer:** knows only the abstraction and the operations it needs, such as `EventSink.publish(...)`.
 
 ```mermaid
 flowchart TD
-    Env["Biến môi trường / tham số khởi động"]
+    Env["Environment variables / startup args"]
     Config["AppConfig: parse + validate"]
     Root["Composition root"]
     Console["ConsoleEventSink"]
@@ -89,18 +89,18 @@ flowchart TD
 
     Env --> Config
     Config --> Root
-    Root -->|"mode=console: tạo"| Console
-    Root -->|"mode=file: tạo"| File
+    Root -->|"mode=console: create"| Console
+    Root -->|"mode=file: create"| File
     Root -->|"inject EventSink"| Service
     Service -.->|"publish(...)"| Console
     Service -.->|"publish(...)"| File
 ```
 
-Hai cạnh nét đứt diễn tả **hai khả năng triển khai**, không có nghĩa một instance `OrderService` buộc phải gọi cả hai sink. Tại startup, root chọn một nhánh rồi inject instance được chọn.
+The two dashed edges represent **two possible implementations**, not that a single `OrderService` instance must call both sinks. At startup, the root selects one branch and injects the chosen instance.
 
-## 4. Thiết kế hợp đồng không phụ thuộc môi trường
+## 4. Designing an environment-independent contract
 
-Ta sử dụng hợp đồng:
+We use the contract:
 
 ```java
 interface EventSink {
@@ -109,7 +109,7 @@ interface EventSink {
 }
 ```
 
-`OrderService` phụ thuộc vào `EventSink`, không biết sink là console hay file:
+`OrderService` depends on `EventSink`, unaware of whether the sink is console or file:
 
 ```java
 final class OrderService {
@@ -130,15 +130,15 @@ final class OrderService {
 }
 ```
 
-Constructor injection cho thấy service **cần hai dependency**: một `EventSink` và một `Clock`. `Clock` có sẵn trong JDK, cho phép thay đồng hồ thật bằng `Clock.fixed` khi kiểm thử. `orderId` là **dữ liệu của mỗi thao tác**, không phải thông số để chọn triển khai khi khởi động.
+Constructor injection shows that the service **needs two dependencies**: an `EventSink` and a `Clock`. `Clock` is built into the JDK, allowing the real clock to be replaced with `Clock.fixed` during testing. `orderId` is **per-operation data**, not a parameter for selecting an implementation at startup.
 
-Điều cần giữ ổn định là **ý nghĩa của contract**. Nếu console sink và file sink có ý nghĩa khác nhau (ví dụ một nơi chỉ best effort, nơi khác cam kết lưu bền vững), hợp đồng cần mô tả rõ độ tin cậy, xử lý lỗi và thứ tự sự kiện; chỉ giống chữ ký phương thức chưa đủ bảo đảm chúng thay thế được cho nhau.
+What must remain consistent is the **semantic meaning of the contract**. If the console sink and file sink have different semantics (for example, one is best-effort while the other guarantees durable storage), the contract must clearly specify reliability, error handling, and event ordering; matching method signatures alone does not guarantee substitutability.
 
-## 5. Ví dụ hoàn chỉnh: chọn console hoặc file khi khởi động
+## 5. Complete example: selecting console or file at startup
 
-Ví dụ dưới đây chạy với **JDK 11 trở lên**. Cấu hình bắt buộc xác định chế độ `console` hoặc `file`. Nếu chọn file, ứng dụng cần thêm đường dẫn file. `App` đọc cấu hình một lần, sau đó lắp ghép `OrderService` và giữ tài nguyên sống đến khi hoạt động kết thúc.
+The example below runs on **JDK 11 or later**. Configuration must specify `console` or `file` mode. If `file` is chosen, the application also requires a file path. `App` reads the configuration once, then wires `OrderService` and keeps resources alive until execution finishes.
 
-Tạo file **`App.java`**:
+Create **`App.java`**:
 
 ```java
 import java.io.BufferedWriter;
@@ -157,7 +157,7 @@ interface EventSink {
     void publish(String orderId, Instant createdAt) throws IOException;
 }
 
-// Adapter không giữ tài nguyên cần đóng.
+// Adapter holds no closeable resources.
 final class ConsoleEventSink implements EventSink {
     @Override
     public void publish(String orderId, Instant createdAt) {
@@ -165,7 +165,7 @@ final class ConsoleEventSink implements EventSink {
     }
 }
 
-// Adapter có vòng đời: bên sở hữu phải gọi close().
+// Stateful-lifecycle adapter: the owner must call close().
 final class FileEventSink implements EventSink, AutoCloseable {
     private final BufferedWriter writer;
 
@@ -211,10 +211,10 @@ enum SinkMode {
     CONSOLE, FILE
 }
 
-// Object cấu hình đã được parse và validate tại startup.
+// Configuration object parsed and validated at startup.
 final class AppConfig {
     final SinkMode mode;
-    final Path filePath; // Chỉ có giá trị khi mode == FILE.
+    final Path filePath; // Only populated when mode == FILE.
 
     private AppConfig(SinkMode mode, Path filePath) {
         this.mode = mode;
@@ -249,14 +249,14 @@ final class AppConfig {
 
 public final class App {
     public static void main(String[] args) throws IOException {
-        // Chỉ đọc môi trường một lần ở biên khởi động ứng dụng.
+        // Read environment only once at the application startup boundary.
         AppConfig config = AppConfig.fromEnvironment(System.getenv());
         Clock clock = Clock.systemUTC();
 
         if (config.mode == SinkMode.CONSOLE) {
             runApplication(new ConsoleEventSink(), clock);
         } else {
-            // Composition root sở hữu FileEventSink và đóng sau khi dùng.
+            // Composition root owns FileEventSink and closes it after use.
             try (FileEventSink ownedSink =
                      new FileEventSink(config.filePath)) {
                 runApplication(ownedSink, clock);
@@ -266,37 +266,37 @@ public final class App {
 
     private static void runApplication(EventSink sink, Clock clock)
             throws IOException {
-        // Cùng một constructor trong cả hai cấu hình.
+        // Same constructor across both configurations.
         OrderService orders = new OrderService(sink, clock);
         orders.place("O-100");
     }
 }
 ```
 
-### 5.1. Chạy trên Windows PowerShell
+### 5.1. Running on Windows PowerShell
 
-Biên dịch ở thư mục chứa `App.java`:
+Compile in the directory containing `App.java`:
 
 ```powershell
 javac App.java
 ```
 
-Chạy chế độ console:
+Run in console mode:
 
 ```powershell
 $env:ORDER_EVENT_SINK = "console"
 java App
 ```
 
-Kết quả có dạng:
+Output looks like:
 
 ```text
 O-100 at 2026-01-01T12:34:56Z
 ```
 
-Mốc thời gian trên chỉ để minh họa định dạng; khi chạy thật, nó là giờ UTC hiện tại do `Clock.systemUTC()` cấp.
+The timestamp above is just for format illustration; in a real run, it is the current UTC time provided by `Clock.systemUTC()`.
 
-Chuyển sang chế độ file bằng cách chạy **một tiến trình mới**:
+Switch to file mode by running **a new process**:
 
 ```powershell
 $env:ORDER_EVENT_SINK = "file"
@@ -304,9 +304,9 @@ $env:ORDER_EVENT_FILE = "orders.log"
 java App
 ```
 
-File `orders.log` được tạo nếu chưa có và ghi thêm sự kiện `O-100`. Dùng `StandardOpenOption.APPEND` nên chạy nhiều lần sẽ nối thêm, không ghi đè file. Trong Linux/macOS, có thể cấu hình tương ứng bằng `ORDER_EVENT_SINK=console java App`, hoặc `ORDER_EVENT_SINK=file ORDER_EVENT_FILE=orders.log java App`.
+The file `orders.log` is created if absent and event `O-100` is appended. Because `StandardOpenOption.APPEND` is used, running multiple times appends rather than overwriting the file. On Linux/macOS, you can configure equivalently with `ORDER_EVENT_SINK=console java App`, or `ORDER_EVENT_SINK=file ORDER_EVENT_FILE=orders.log java App`.
 
-### 5.2. Đọc luồng lắp ghép
+### 5.2. Reading the wiring flow
 
 ```mermaid
 sequenceDiagram
@@ -315,64 +315,64 @@ sequenceDiagram
     participant Sink as Concrete EventSink
     participant Service as OrderService
 
-    Root->>Env: đọc biến môi trường
+    Root->>Env: read environment variables
     Env-->>Root: ORDER_EVENT_SINK, ORDER_EVENT_FILE
     Root->>Root: parse + validate AppConfig
-    Root->>Sink: tạo ConsoleEventSink hoặc FileEventSink
+    Root->>Sink: create ConsoleEventSink or FileEventSink
     Root->>Service: new OrderService(sink, clock)
     Root->>Service: place("O-100")
     Service->>Sink: publish(orderId, now)
-    opt chế độ FILE
-      Root->>Sink: close() sau khi service dùng xong
+    opt FILE mode
+      Root->>Sink: close() after service finishes
     end
 ```
 
-Chú ý ba ranh giới:
+Note three boundaries:
 
-1. **Quyết định chọn triển khai** chỉ diễn ra tại startup. Không có `if (mode)` trong `OrderService`.
-2. **Khởi tạo và inject** là hai việc nối tiếp: root chọn/tạo `ConsoleEventSink` hoặc `FileEventSink`, rồi truyền nó vào constructor.
-3. **Vòng đời**: root sở hữu file sink và dùng `try-with-resources`; service chỉ mượn `EventSink`. Interface sử dụng không phơi bày `close()`, tránh việc service tự đóng tài nguyên chung.
+1. **The implementation selection decision** happens only at startup. There is no `if (mode)` inside `OrderService`.
+2. **Creation and injection** are two consecutive steps: the root picks/creates `ConsoleEventSink` or `FileEventSink`, then passes it into the constructor.
+3. **Lifecycle**: the root owns the file sink and uses `try-with-resources`; the service only borrows `EventSink`. The interface it uses does not expose `close()`, preventing the service from closing a shared resource on its own.
 
-Trong một ứng dụng server sống lâu, composition root cần giữ `FileEventSink` mở trong toàn bộ thời gian có consumer sử dụng và chỉ đóng sau khi dừng nhận request, đợi các tác vụ liên quan kết thúc. Ví dụ console trên chạy xong một thao tác rồi kết thúc ngay để thể hiện phạm vi dễ quan sát.
+In a long-lived server application, the composition root must keep `FileEventSink` open for the entire time consumers are using it, and close it only after stopping new requests and waiting for related tasks to complete. The console example above executes one operation and exits immediately to make the scope easy to observe.
 
-## 6. Xử lý cấu hình sai: fail fast và thông báo rõ
+## 6. Handling invalid configuration: fail fast with clear messages
 
-Một lỗi cấu hình xảy ra ở startup thường nên được phát hiện **trước khi ứng dụng nhận công việc**. `AppConfig.fromEnvironment` thể hiện các quy tắc:
+A configuration error at startup should normally be caught **before the application accepts work**. `AppConfig.fromEnvironment` enforces these rules:
 
-| Cấu hình | Kết quả mong muốn |
+| Configuration | Expected outcome |
 | --- | --- |
-| Không có `ORDER_EVENT_SINK` | Báo lỗi thiếu lựa chọn |
-| `ORDER_EVENT_SINK=console` | Chọn `ConsoleEventSink` |
-| `ORDER_EVENT_SINK=  ConSole  ` | Chuẩn hóa khoảng trắng và chữ hoa/thường rồi chọn console |
-| `ORDER_EVENT_SINK=file` và có đường dẫn hợp lệ | Chọn `FileEventSink` |
-| `ORDER_EVENT_SINK=file` nhưng thiếu `ORDER_EVENT_FILE` | Báo lỗi thiếu đường dẫn |
-| `ORDER_EVENT_SINK=consol` | Báo lỗi giá trị không hỗ trợ, không âm thầm chọn mặc định |
-| Đường dẫn file không thể mở/ghi | Việc tạo `FileEventSink` ném `IOException` và ứng dụng không bắt đầu xử lý nghiệp vụ |
+| Missing `ORDER_EVENT_SINK` | Throw missing-selection error |
+| `ORDER_EVENT_SINK=console` | Select `ConsoleEventSink` |
+| `ORDER_EVENT_SINK=  ConSole  ` | Normalize whitespace and casing, then select console |
+| `ORDER_EVENT_SINK=file` with a valid path | Select `FileEventSink` |
+| `ORDER_EVENT_SINK=file` but missing `ORDER_EVENT_FILE` | Throw missing-path error |
+| `ORDER_EVENT_SINK=consol` | Throw unsupported-value error; do not silently pick a default |
+| File path cannot be opened/written | Creating `FileEventSink` throws `IOException` and the app does not start business processing |
 
-Việc **bắt buộc** cấu hình hay **có mặc định** là quyết định thiết kế. Ví dụ này bắt buộc `ORDER_EVENT_SINK` để lỗi chính tả không biến thành một lựa chọn âm thầm. Trong công cụ phát triển nội bộ, có thể chọn mặc định `console` nếu tài liệu quy định rõ và mặc định đó an toàn. Với endpoint, chính sách ghi nhận quan trọng hoặc chế độ bảo mật, mặc định sai có thể gây hậu quả nghiêm trọng.
+Whether configuration is **required** or **has a default** is a design decision. This example requires `ORDER_EVENT_SINK` so that a typo does not turn into a silent selection. In internal developer tools, defaulting to `console` might be acceptable if explicitly documented and safe. For endpoints, critical recording policies, or security modes, a wrong default can have severe consequences.
 
-### 6.1. Chuẩn hóa trước, phân nhánh sau
+### 6.1. Normalize first, branch later
 
-Thay vì rải các so sánh chuỗi như `"file".equals(System.getenv(...))` ở nhiều service, parse chúng một lần thành `SinkMode`. Sau đó logic khởi tạo làm việc với enum đã được kiểm tra. Thêm một chế độ mới đòi hỏi cập nhật đoạn parse và composition root, nhưng không bắt buộc đổi `OrderService` nếu hợp đồng `EventSink` vẫn đáp ứng nhu cầu.
+Instead of scattering string comparisons like `"file".equals(System.getenv(...))` across multiple services, parse them once into `SinkMode`. Initialization logic then operates on a validated enum. Adding a new mode requires updating the parser and composition root, without forcing changes to `OrderService` as long as the `EventSink` contract still meets its needs.
 
-### 6.2. Không đưa bí mật vào log lỗi
+### 6.2. Do not log secrets in error messages
 
-Ví dụ dùng tên chế độ và đường dẫn file để minh họa. Với mật khẩu, token hoặc khóa riêng, chỉ báo **tên thuộc tính bị thiếu hoặc không hợp lệ**; không in trực tiếp giá trị bí mật vào exception, log hoặc màn hình kiểm thử. Bên cạnh validation, cần quy trình cung cấp secret và quyền truy cập phù hợp với môi trường.
+The example uses a mode name and a file path for illustration. For passwords, tokens, or private keys, report only **the missing or invalid property name**; never print secret values directly into exceptions, logs, or test outputs. Alongside validation, proper secret provisioning and environment access controls are needed.
 
-### 6.3. Phân biệt validation với kiểm tra tài nguyên thật
+### 6.3. Separating validation from real resource checks
 
-`AppConfig` kiểm tra giá trị cấu hình có đúng dạng và đủ thông tin không. Việc file có thể mở, ổ đĩa còn dung lượng hay quyền ghi có hợp lệ là kiểm tra **tại thời điểm tạo/sử dụng hạ tầng**. Đưa tất cả I/O vào constructor của service nghiệp vụ sẽ che giấu lỗi cấu hình; đặt ở root giúp lỗi startup dễ xác định và không làm unit test chạm file thật.
+`AppConfig` validates whether configuration values are well-formed and complete. Checking whether a file can be opened, whether disk space remains, or whether write permissions are valid happens **when infrastructure is created/used**. Putting all I/O inside a business service's constructor obscures configuration errors; placing it at the root makes startup failures easy to pinpoint and keeps unit tests from touching real files.
 
-## 7. Viết test độc lập với biến môi trường và file thật
+## 7. Writing tests independent of environment variables and real files
 
-Lựa chọn triển khai có ít nhất hai phần cần kiểm tra **riêng**:
+Implementation selection has at least two parts that should be tested **separately**:
 
-- **Cấu hình:** đầu vào chuỗi được parse thành lựa chọn đúng, các trường hợp thiếu/sai bị từ chối.
-- **Nghiệp vụ:** service sử dụng đúng abstraction được inject và hành vi của nó đúng với dữ liệu đầu vào.
+- **Configuration:** string inputs are parsed into the right choice, and missing/invalid cases are rejected.
+- **Business logic:** the service uses the injected abstraction properly and behaves correctly for its inputs.
 
-Ta không cần chỉnh `System.getenv` toàn cục trong test. `AppConfig.fromEnvironment` nhận một `Map`, nên test truyền giá trị đã kiểm soát. `OrderService` cũng không cần file hay console thật: dùng một fake `EventSink` và `Clock.fixed`.
+We do not need to mutate global `System.getenv` in tests. `AppConfig.fromEnvironment` accepts a `Map`, so tests pass controlled values. `OrderService` also needs no real file or console: it uses a fake `EventSink` and `Clock.fixed`.
 
-Tạo file **`AppTest.java`** cạnh `App.java`:
+Create **`AppTest.java`** next to `App.java`:
 
 ```java
 import java.io.IOException;
@@ -395,7 +395,7 @@ public final class AppTest {
     }
 
     public static void main(String[] args) throws IOException {
-        // Cấu hình: test bằng Map, không phụ thuộc biến môi trường máy.
+        // Configuration: test with a Map, independent of machine env vars.
         AppConfig console = AppConfig.fromEnvironment(
             Map.of("ORDER_EVENT_SINK", "  CoNsOlE "));
         check(console.mode == SinkMode.CONSOLE, "wrong console mode");
@@ -411,7 +411,7 @@ public final class AppTest {
         expectBadConfig(Map.of("ORDER_EVENT_SINK", "file"));
         expectBadConfig(Map.of());
 
-        // Nghiệp vụ: cùng constructor với ứng dụng, nhưng fake và fixed Clock.
+        // Business logic: same constructor as the app, but fake + fixed Clock.
         RecordingSink fake = new RecordingSink();
         Instant fixed = Instant.parse("2025-01-01T00:00:00Z");
         Clock clock = Clock.fixed(fixed, ZoneOffset.UTC);
@@ -426,7 +426,7 @@ public final class AppTest {
             orders.place(" ");
             throw new AssertionError("expected invalid orderId");
         } catch (IllegalArgumentException expected) {
-            // Không phát sự kiện khi id rỗng.
+            // Do not publish an event when id is blank.
         }
         check(fake.received.size() == 1, "invalid order was published");
         System.out.println("PASS");
@@ -437,7 +437,7 @@ public final class AppTest {
             AppConfig.fromEnvironment(env);
             throw new AssertionError("expected invalid config: " + env);
         } catch (IllegalArgumentException expected) {
-            // Lỗi parse/validate như dự kiến.
+            // Expected parse/validation failure.
         }
     }
 
@@ -449,29 +449,29 @@ public final class AppTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 PASS
 ```
 
-Test này chứng minh `OrderService` không phụ thuộc triển khai console/file và `AppConfig` xử lý đúng giá trị đầu vào. **Nó chưa phải integration test của file sink**. Nếu phải bảo đảm dữ liệu thực sự được ghi xuống đĩa, viết một integration test riêng bằng file tạm, đọc lại nội dung và dọn tài nguyên sau test. Không cần lặp lại toàn bộ logic service trong loại test đó.
+This test proves `OrderService` does not depend on console/file implementations and `AppConfig` handles inputs properly. **It is not yet an integration test for the file sink**. If you must guarantee data is actually written to disk, write a separate integration test using a temporary file, read back its contents, and clean up the resource afterward. There is no need to duplicate all service logic in that kind of test.
 
-## 8. Kết hợp Factory khi phần khởi tạo bắt đầu phức tạp
+## 8. Combining with a Factory when creation becomes complex
 
-Ban đầu, hai nhánh `if` tại composition root là đủ. Khi số adapter tăng, việc tạo một triển khai có thể cần endpoint, credentials, retry policy hoặc nhiều tài nguyên con. Khi ấy có thể tách một **factory dành cho khâu lắp ghép**:
+Initially, two `if` branches in the composition root are enough. As the number of adapters grows, creating an implementation might require endpoints, credentials, retry policies, or multiple child resources. You can then extract a **factory for the wiring step**:
 
 ```java
-// Pseudocode: các kiểu ở đây đã được minh họa trong App.java.
+// Pseudocode: the types here are already illustrated in App.java.
 final class SinkFactory {
-    // Có thể nhận thêm config hạ tầng tại constructor.
+    // Can also accept infrastructure config via constructor.
     EventSink create(AppConfig config) throws java.io.IOException {
         if (config.mode == SinkMode.CONSOLE) {
             return new ConsoleEventSink();
@@ -481,16 +481,16 @@ final class SinkFactory {
 }
 ```
 
-Factory đóng gói **logic tạo**; DI là việc **truyền instance vào service**. Nếu sản phẩm do factory tạo là `AutoCloseable`, phải giữ lại thông tin sở hữu để root đóng đúng lúc. Trong ví dụ `SinkFactory` ở trên, kiểu trả về `EventSink` không thể hiện quyền đóng; do vậy **không nên dùng nguyên xi factory ấy cho production** nếu không bổ sung hợp đồng ownership/handle phù hợp. Có thể để root làm việc với `CloseableSink` trong tầng lắp ghép, hoặc tạo một `ApplicationHandle` gói cả service và resource cần đóng.
+A factory encapsulates **creation logic**; DI is **passing the instance into the service**. If the product created by the factory is `AutoCloseable`, ownership information must be retained so the root closes it at the right time. In the `SinkFactory` example above, returning `EventSink` hides the close capability; therefore **do not use that factory as-is in production** without adding a proper ownership/handle contract. The root can work with a `CloseableSink` in the wiring layer, or create an `ApplicationHandle` wrapping both the service and the closeable resource.
 
-Không nên tạo factory chỉ để giấu hai dòng `new`. Dùng nó khi logic lựa chọn/khởi tạo đủ phức tạp để có ý nghĩa riêng, hoặc khi cần **tạo instance mới cho từng thao tác**, thay vì cố định một instance ở startup.
+Do not create a factory just to hide two `new` statements. Use one when selection/initialization logic is complex enough to warrant its own abstraction, or when you need to **create a new instance per operation**, instead of fixing one instance at startup.
 
-### 8.1. Ví dụ một handle sở hữu tài nguyên
+### 8.1. Example of a resource-owning handle
 
-Nếu cần một cửa vào chung cho lifecycle, root có thể trả về một handle có cả service và thao tác đóng:
+If a unified lifecycle entry point is needed, the root can return a handle holding both the service and the close operation:
 
 ```java
-// Phác thảo ý tưởng, không phải phần cần ghép vào App.java.
+// Concept sketch, not meant to be merged into App.java.
 final class ApplicationHandle implements AutoCloseable {
     final OrderService orders;
     private final AutoCloseable ownedResource;
@@ -507,97 +507,97 @@ final class ApplicationHandle implements AutoCloseable {
 }
 ```
 
-Khi dùng kiểu này, bảo đảm `ownedResource` do root tạo/sở hữu thật sự và không bị một thành phần khác đóng trước. Tránh chuyển quyền đóng cho `OrderService` chỉ vì nó đang giữ tham chiếu đến `EventSink`.
+When using this pattern, ensure `ownedResource` is genuinely created and owned by the root and not closed prematurely by another component. Avoid transferring close responsibility to `OrderService` simply because it holds a reference to `EventSink`.
 
-## 9. Chọn lúc startup liên hệ gì đến Strategy, DIP và IoC?
+## 9. How does startup selection relate to Strategy, DIP, and IoC?
 
-| Khái niệm | Vai trò đối với ví dụ |
+| Concept | Role in the example |
 | --- | --- |
-| **DI** | `OrderService` nhận `EventSink` và `Clock` qua constructor |
-| **Composition root** | Đọc `AppConfig`, chọn adapter và lắp ghép service |
-| **DIP (Dependency Inversion Principle)** | Service nghiệp vụ phụ thuộc vào `EventSink` thay vì hai lớp adapter |
-| **Factory** | Có thể đóng gói quy trình tạo adapter khi nó phức tạp |
-| **Strategy** | Cũng có thể là một implementation được chọn từ config, khi abstraction đại diện cho thuật toán/chính sách thay thế |
-| **IoC** | Service giao quyết định tạo và lựa chọn cộng tác viên cho code lắp ghép |
+| **DI** | `OrderService` receives `EventSink` and `Clock` via constructor |
+| **Composition root** | Reads `AppConfig`, picks the adapter, and wires the service |
+| **DIP (Dependency Inversion Principle)** | Business service depends on `EventSink` rather than the two adapter classes |
+| **Factory** | Can encapsulate adapter creation when initialization becomes complex |
+| **Strategy** | Can also be an implementation chosen from config when the abstraction represents interchangeable algorithms/policies |
+| **IoC** | The service delegates creation and collaborator selection to wiring code |
 
-Không phải bất kỳ cặp implementation nào cùng interface đều tự động là mẫu Strategy. `EventSink` ở đây đại diện cho **cổng xuất dữ liệu/hạ tầng**; việc chọn adapter là component selection. Nếu thay thuật toán tính thuế hoặc giảm giá theo cấu hình, abstraction tương ứng có thể là một **Strategy** được DI cung cấp, và composition root vẫn quyết định chọn instance nào.
+Not every pair of implementations sharing an interface is automatically the Strategy pattern. Here `EventSink` represents an **output/infrastructure port**; picking an adapter is component selection. If you swap tax or discount calculation algorithms via configuration, the corresponding abstraction can be a **Strategy** supplied via DI, and the composition root still decides which instance to select.
 
-DI container sau này có thể cho phép đăng ký các binding theo profile/qualifier/conditional configuration. Những cơ chế đó tự động hóa việc tạo và inject, còn các câu hỏi thiết kế vẫn giữ nguyên: **cấu hình nào được phép, khi nào lựa chọn có hiệu lực, scope của instance là gì và ai chịu trách nhiệm đóng?**
+Later, a DI container may allow registering bindings by profile, qualifier, or conditional configuration. Those mechanisms automate creation and injection, while the design questions remain the same: **which configurations are allowed, when does a selection take effect, what is the instance's scope, and who is responsible for closing it?**
 
-## 10. Ranh giới vòng đời, concurrency và thay đổi cấu hình
+## 10. Lifecycle boundaries, concurrency, and configuration changes
 
-### 10.1. Một instance được chọn có scope cụ thể
+### 10.1. A selected instance has a specific scope
 
-Trong ví dụ, `FileEventSink` tồn tại trong khối `try-with-resources` của root. `OrderService` chỉ sử dụng sink khi root còn giữ nó mở. Nếu ứng dụng có nhiều service cùng nhận một sink, root đóng sau khi **tất cả** consumer ngừng sử dụng.
+In the example, `FileEventSink` lives within the root's `try-with-resources` block. `OrderService` uses the sink only while the root keeps it open. If multiple services share the same sink, the root closes it after **all** consumers stop using it.
 
-Ngược lại, một component chỉ hợp lệ trong một request hoặc transaction không nên được inject như một instance cố định vào service tồn tại suốt ứng dụng. Khi đó cần thiết kế factory/provider hoặc cơ chế tạo trong phạm vi thao tác. **Chọn triển khai khi startup** không có nghĩa mọi object được tạo ra phải là singleton.
+Conversely, a component valid only for one request or transaction should not be injected as a fixed instance into an application-scoped service. In that case, design a factory/provider or an operation-scoped creation mechanism. **Selecting an implementation at startup** does not mean every created object must be a singleton.
 
-### 10.2. Chia sẻ instance không tự bảo đảm thread safety
+### 10.2. Sharing an instance does not automatically guarantee thread safety
 
-`FileEventSink` minh họa bằng `BufferedWriter`, chưa có cơ chế đồng bộ để nhiều thread cùng ghi hoặc đóng đồng thời. Nếu root inject một sink cho nhiều worker, cần bảo đảm implementation hỗ trợ concurrency hoặc sắp xếp truy cập đồng bộ. Việc dùng `final` cho trường dependency chỉ ngăn gán lại tham chiếu, không biến state bên trong thành thread-safe.
+`FileEventSink` is illustrated with `BufferedWriter`, without synchronization for concurrent writes or closes by multiple threads. If the root injects one sink into multiple workers, ensure the implementation supports concurrency or synchronize access properly. Marking a dependency field `final` only prevents reassigning the reference—it does not make internal state thread-safe.
 
-### 10.3. Muốn reload cấu hình phải thiết kế riêng
+### 10.3. Reloading configuration requires a dedicated design
 
-Một hệ thống muốn chuyển từ console sang file **khi đang chạy** phải giải quyết thêm:
+A system that needs to switch from console to file **while running** must also address:
 
-- Ai nhận tín hiệu reload và kiểm tra cấu hình mới?
-- Ai tạo adapter mới và xác nhận nó sẵn sàng?
-- Các request đang dùng adapter cũ được xử lý thế nào?
-- Khi nào được đóng adapter cũ để tránh use-after-close?
-- Nếu chuyển đổi thất bại, có giữ triển khai cũ không?
+- Who receives the reload signal and validates the new configuration?
+- Who creates the new adapter and verifies its readiness?
+- How are in-flight requests using the old adapter handled?
+- When is it safe to close the old adapter to avoid use-after-close?
+- If the switch fails, is the old implementation retained?
 
-Đây là quy trình thay thế component tại runtime, phức tạp hơn lựa chọn tĩnh tại startup. Đừng tự thêm `System.getenv` vào `OrderService` với kỳ vọng môi trường thay đổi sẽ lập tức làm đổi dependency đã inject.
+This is a runtime component-replacement workflow, more complex than static startup selection. Do not add `System.getenv` inside `OrderService` expecting environment changes to immediately swap already-injected dependencies.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Dấu hiệu | Hậu quả | Cách sửa |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Service đọc env rồi `new` adapter | Gắn logic nghiệp vụ với cấu hình/hạ tầng, test khó cô lập | Parse ở startup, inject abstraction |
-| Giá trị config không hỗ trợ tự rơi về console | Sai cấu hình bị che khuất, có thể ghi nhầm đích | Fail fast hoặc dùng default được quy định rõ |
-| Mỗi lần gọi service đều đọc lại config | Logic thay đổi ngoài ý muốn, khó tái lập hành vi | Chọn một lần tại root nếu yêu cầu là startup selection |
-| `switch` chọn implementation nằm rải rác nhiều lớp | Quy tắc chọn phân tán và không nhất quán | Gom lựa chọn ở composition root/factory phù hợp |
-| Cấu hình nhiều chuỗi không có kiểu | Sai chính tả hoặc đơn vị chỉ lộ ra khi xử lý | Parse thành enum/value object bất biến, validate trước |
-| Chọn một resource ngắn hạn rồi giữ trong singleton | Resource hết hạn trước consumer | Inject factory/provider hoặc chuyển scope phù hợp |
-| Service gọi `close()` lên dependency được inject | Đóng sớm tài nguyên chung | Root quản lý ownership |
-| Chuyển config trong lúc chạy nhưng không quản lý worker cũ | Use-after-close hoặc race | Thiết kế reload có phối hợp vòng đời |
-| Tạo DI container chỉ để chọn giữa hai adapter | Tăng phức tạp khi Java thuần đã đủ | Bắt đầu bằng constructor injection và root |
-| Test phụ thuộc trực tiếp biến môi trường | Kết quả thay đổi theo máy/CI | Truyền Map vào hàm parse, inject fake |
+| Service reads env and calls `new` on adapters | Couples business logic with config/infra; hard to isolate tests | Parse at startup, inject abstraction |
+| Unsupported config values silently fall back to console | Misconfigurations are hidden; may write to the wrong target | Fail fast or use a clearly documented default |
+| Re-reading config on every service call | Behavior shifts unexpectedly and is hard to reproduce | Select once at the root if startup selection is required |
+| `switch` selecting implementations scattered across classes | Selection rules are fragmented and inconsistent | Centralize selection at the composition root or an appropriate factory |
+| Untyped string-heavy configuration | Typos or unit mismatches surface only during processing | Parse into enums/immutable value objects and validate upfront |
+| Selecting a short-lived resource and holding it in a singleton | Resource expires before the consumer does | Inject a factory/provider or align scopes |
+| Service calls `close()` on an injected dependency | Prematurely closes a shared resource | Let the root manage ownership |
+| Switching config at runtime without managing old workers | Use-after-close or race conditions | Design reload with coordinated lifecycle management |
+| Introducing a DI container just to choose between two adapters | Unnecessary complexity when plain Java suffices | Start with constructor injection and a composition root |
+| Tests depend directly on machine environment variables | Results vary across machines and CI | Pass a `Map` to the parser and inject fakes |
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài 1 — Thêm một sink.** Ứng dụng cần hỗ trợ thêm `memory` cho test/dev. Hãy thiết kế `InMemoryEventSink` thực thi `EventSink`, bổ sung `SinkMode.MEMORY`, cập nhật `AppConfig` và composition root. Kiểm tra `OrderService` có cần thay đổi không.
+**Exercise 1 — Add a sink.** The application needs to support `memory` for test/dev. Design `InMemoryEventSink` implementing `EventSink`, add `SinkMode.MEMORY`, and update `AppConfig` and the composition root. Check whether `OrderService` needs any changes.
 
-*Gợi ý:* nếu hợp đồng `EventSink` không đổi, service vẫn giữ nguyên. Một chế độ mới chỉ cần thêm quy tắc parse và nhánh tạo adapter; test nên xác minh mapping cấu hình mới.
+*Hint:* if the `EventSink` contract does not change, the service stays untouched. A new mode only needs parsing rules and an adapter creation branch; tests should verify the new config mapping.
 
-**Bài 2 — Cấu hình thiếu.** `ORDER_EVENT_SINK=file` nhưng `ORDER_EVENT_FILE` trống. Nên xảy ra điều gì và lúc nào?
+**Exercise 2 — Missing configuration.** `ORDER_EVENT_SINK=file` but `ORDER_EVENT_FILE` is blank. What should happen and when?
 
-*Gợi ý:* `AppConfig` từ chối cấu hình ngay tại startup với thông điệp chỉ rõ trường thiếu; không nên chờ đến lần xử lý đơn đầu tiên mới phát hiện.
+*Hint:* `AppConfig` should reject the configuration immediately at startup with a message naming the missing field; do not wait until the first order is processed.
 
-**Bài 3 — Hành vi theo request.** Một nền tảng nhiều tenant muốn tenant A dùng file, tenant B dùng console cùng lúc. Có nên gọi `AppConfig.fromEnvironment` trong `OrderService.place`?
+**Exercise 3 — Per-request behavior.** A multi-tenant platform wants tenant A to use file and tenant B to use console simultaneously. Should `AppConfig.fromEnvironment` be called inside `OrderService.place`?
 
-*Gợi ý:* không, đây là lựa chọn theo dữ liệu runtime. Thiết kế router có mapping tenant → sink hoặc factory/provider có lifecycle rõ; tách thông tin tenant của request khỏi cấu hình startup.
+*Hint:* no, this is selection by runtime data. Design a router mapping tenant -> sink or a factory/provider with a clear lifecycle; separate per-request tenant info from startup configuration.
 
-**Bài 4 — Quản lý shutdown.** Ba worker cùng mượn một `FileEventSink`. Root gọi `close()` trong khi worker cuối vẫn ghi. Vì sao lỗi, và cần thay đổi thứ tự dừng ứng dụng ra sao?
+**Exercise 4 — Shutdown management.** Three workers borrow the same `FileEventSink`. The root calls `close()` while the last worker is still writing. Why does it fail, and how should the shutdown sequence change?
 
-*Gợi ý:* ngừng nhận việc mới, đợi/hủy các thao tác đang dùng sink theo hợp đồng, rồi đóng resource. Thêm đồng bộ nếu implementation được chia sẻ giữa nhiều luồng.
+*Hint:* stop accepting new work, wait for or cancel in-flight operations using the sink per contract, and then close the resource. Add synchronization if the implementation is shared across threads.
 
-**Bài 5 — Unit test.** Viết một test xác minh `OrderService` dùng `Clock.fixed` và ghi đúng thời gian vào fake `EventSink`, sau đó test `AppConfig` từ chối giá trị `fil`. Đâu là phần cần integration test?
+**Exercise 5 — Unit test.** Write a test verifying `OrderService` uses `Clock.fixed` and records the right timestamp to a fake `EventSink`, then test that `AppConfig` rejects the value `fil`. Which part requires an integration test?
 
-*Gợi ý:* logic service và parse config có thể test Java thuần, không chạm file. Phần mở file, ghi dữ liệu và đóng file cần kiểm thử với filesystem nếu muốn xác nhận hiệu quả adapter.
+*Hint:* service logic and config parsing can be tested in plain Java without touching files. Opening, writing to, and closing a real file should be tested against the filesystem to verify adapter behavior.
 
-## 13. Checklist trước khi đưa vào ứng dụng
+## 13. Pre-production checklist
 
-1. **Cấu hình được đọc ở đâu?** Có một ranh giới startup rõ ràng và không bị rải khắp service?
-2. **Đã parse thành kiểu rõ chưa?** Có danh sách mode hợp lệ, mặc định và lỗi rõ ràng?
-3. **Các implementation có giữ cùng ý nghĩa hợp đồng?** Có trường hợp fail/success khác nhau cần mô tả?
-4. **Composition root có tạo và inject đúng một lựa chọn?** Service có cần biết mode cụ thể không?
-5. **Scope có phù hợp?** Instance được chọn có sống đủ lâu cho tất cả consumer?
-6. **Ai đóng tài nguyên?** Resource dùng chung có một owner và trình tự shutdown thích hợp?
-7. **Cấu hình có cần đổi trong lúc chạy?** Nếu có, đã thiết kế reload, chuyển tiếp công việc và đóng instance cũ chưa?
-8. **Test có độc lập với môi trường?** Có thể inject fake, parse Map và kiểm tra lỗi cấu hình mà không mở file thật?
+1. **Where is configuration read?** Is there a clear startup boundary instead of being scattered across services?
+2. **Is it parsed into strong types?** Are valid modes, defaults, and error messages explicitly defined?
+3. **Do implementations preserve contract semantics?** Are there differing failure/success behaviors that need documentation?
+4. **Does the composition root create and inject a single selection?** Does the service stay unaware of concrete modes?
+5. **Is the scope appropriate?** Does the selected instance live long enough for all consumers?
+6. **Who closes resources?** Does a shared resource have a single owner and a proper shutdown sequence?
+7. **Does configuration need to change at runtime?** If so, have reload, work handoff, and closing old instances been designed?
+8. **Are tests environment-independent?** Can you inject fakes, parse a `Map`, and test invalid configuration without opening real files?
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Chọn triển khai theo cấu hình khởi động là quyết định tại composition root.** Root đọc và kiểm tra cấu hình, tạo hiện thực tương ứng rồi inject abstraction qua constructor. Business service dùng dependency đã nhận, tập trung vào nghiệp vụ và không phải biết môi trường chạy đang chọn adapter nào.
+**Selecting an implementation from startup configuration is a composition-root decision.** The root reads and validates configuration, instantiates the corresponding implementation, and injects the abstraction via constructor. Business services use the received dependency, focus on domain logic, and remain unaware of which adapter the runtime environment chose.
 
-Với DI thủ công, nguyên tắc này giúp thể hiện rõ IoC, Dependency Inversion và vòng đời: lựa chọn được cố định trong scope dự kiến, tài nguyên có owner xác định, lỗi cấu hình xuất hiện sớm và test có thể thay toàn bộ hạ tầng bằng fake. Các DI container sau này hỗ trợ tự động hóa lựa chọn và lắp ghép, nhưng không thay thế những quyết định thiết kế nền tảng đó.
+With manual DI, this principle clearly demonstrates IoC, Dependency Inversion, and lifecycle management: the choice stays fixed within its intended scope, resources have an explicit owner, configuration errors surface early, and tests can swap out all infrastructure with fakes. DI containers later automate selection and wiring, but do not replace these foundational design decisions.

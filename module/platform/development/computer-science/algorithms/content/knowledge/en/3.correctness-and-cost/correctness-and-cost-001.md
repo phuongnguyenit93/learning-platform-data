@@ -1,75 +1,75 @@
-# Bất biến vòng lặp và chứng minh từng bước xử lý
+# Loop Invariants and Step-by-Step Proof
 
-## 1. Vì sao cần bất biến vòng lặp?
+## 1. Why Do We Need Loop Invariants?
 
-Một chương trình có thể trả kết quả đúng với một vài bộ dữ liệu thử nhưng vẫn sai ở trường hợp khác. Để chứng minh **thuật toán đúng cho mọi đầu vào hợp lệ**, ta cần giải thích vì sao từng bước xử lý đều bảo toàn các điều kiện cần thiết và vì sao chương trình cuối cùng trả ra kết quả theo yêu cầu.
+A program may return the right result on a few test inputs yet still fail on other cases. To prove that **an algorithm is correct for all valid inputs**, we must explain why each processing step preserves the required conditions and why the program ultimately returns the required result.
 
-**Bất biến vòng lặp (loop invariant)** là một mệnh đề về trạng thái chương trình, được chọn sao cho nó **đúng tại một thời điểm thống nhất ở mọi lần lặp**, thường là ngay trước khi kiểm tra điều kiện lặp. Bất biến giúp nối trạng thái ban đầu với trạng thái khi kết thúc; nó không chỉ là một nhận xét về vài giá trị trung gian.
+A **loop invariant** is a statement about program state chosen so that it **holds at a consistent point in every iteration**, usually right before checking the loop condition. An invariant connects the initial state to the final state; it is not merely a remark about a few intermediate values.
 
-Ví dụ, trong một vòng lặp cộng dồn các phần tử của mảng, phát biểu “`sum` không âm” thường sai nếu mảng có số âm và không đủ mạnh để chứng minh kết quả. Phát biểu hữu ích hơn là: **`sum` chính bằng tổng của các phần tử đã xử lý**. Điều này mô tả chính xác công việc đã hoàn thành tại mỗi bước.
+For example, in a loop that accumulates the elements of an array, the statement "`sum` is nonnegative" is often false if the array contains negative numbers and is not strong enough to prove the final result. A more useful statement is: **`sum` equals the sum of the elements processed so far**. This describes the exact work completed at each step.
 
-Một chứng minh vòng lặp hoàn chỉnh gồm hai phần khác nhau:
+A complete loop proof consists of two distinct parts:
 
-- **Tính đúng từng phần (partial correctness):** nếu chương trình kết thúc, đầu ra của nó thỏa yêu cầu.
-- **Tính kết thúc (termination):** với mọi đầu vào hợp lệ, vòng lặp dừng sau hữu hạn bước.
+- **Partial correctness:** if the program terminates, its output satisfies the specification.
+- **Termination:** for every valid input, the loop stops after a finite number of steps.
 
-Kết hợp hai phần là **tính đúng hoàn toàn (total correctness)**. Một bất biến dù đúng ở mọi lượt vẫn chưa tự bảo đảm chương trình sẽ dừng.
+Combining both parts yields **total correctness**. Even an invariant that holds on every iteration does not by itself guarantee that the program will stop.
 
-## 2. Từ đặc tả đến chứng minh: P, I, B, Q
+## 2. From Specification to Proof: P, I, B, Q
 
-Ta thường ký hiệu:
+We commonly use the notation:
 
-| Ký hiệu | Vai trò | Câu hỏi cần trả lời |
+| Symbol | Role | Question to answer |
 |---|---|---|
-| `P` | Điều kiện trước (precondition) | Đầu vào phải thỏa điều gì trước khi chạy? |
-| `I` | Bất biến (invariant) | Tính chất gì được giữ đúng tại đầu mỗi lần lặp? |
-| `B` | Điều kiện tiếp tục lặp (loop guard) | Khi nào thân vòng lặp chạy? |
-| `Q` | Điều kiện sau (postcondition) | Kết quả phải thỏa điều gì khi kết thúc? |
-| `V` | Đại lượng tiến triển (variant/ranking function) | Giá trị nguyên không âm nào giảm nghiêm ngặt mỗi lượt? |
+| `P` | Precondition | What must the input satisfy before execution? |
+| `I` | Invariant | What property is maintained at the start of each iteration? |
+| `B` | Loop guard | When does the loop body execute? |
+| `Q` | Postcondition | What must the result satisfy upon termination? |
+| `V` | Progress measure (variant/ranking function) | What nonnegative integer value strictly decreases on each iteration? |
 
-Mẫu vòng lặp:
+Loop template:
 
 ```text
-Khởi tạo trạng thái
+Initialize state
 while (B) {
-    Xử lý và cập nhật trạng thái
+    Process and update state
 }
-Trả kết quả
+Return result
 ```
 
-Quy trình chứng minh:
+Proof procedure:
 
-1. **Khởi tạo:** từ `P` và trạng thái khởi tạo, suy ra `I` đúng trước lần kiểm tra `B` đầu tiên.
-2. **Bảo toàn:** giả sử `I` và `B` cùng đúng tại đầu một lượt. Chứng minh thực hiện thân vòng lặp đưa chương trình trở về trạng thái thỏa `I` trước lần kiểm tra tiếp theo.
-3. **Suy ra kết quả:** khi vòng lặp kết thúc bình thường, ta biết `I ∧ ¬B`; dùng hai dữ kiện để suy ra `Q`.
-4. **Chứng minh dừng:** tìm `V` bị chặn dưới (thường `V ≥ 0`) và giảm nghiêm ngặt sau mỗi lần lặp còn tiếp tục. Với một vòng lặp có hữu hạn trạng thái hoặc các điều kiện khác được chỉ rõ, có thể dùng lập luận kết thúc tương đương; chỉ nói “`i` đang tăng” chưa đủ nếu không có chặn trên.
+1. **Initialization:** from `P` and the initialization state, deduce that `I` holds before the first evaluation of `B`.
+2. **Maintenance:** assume `I` and `B` both hold at the start of an iteration. Prove that executing the loop body brings the program back to a state satisfying `I` before the next check.
+3. **Deriving the result:** when the loop terminates normally, we know `I ∧ ¬B`; use these two facts to deduce `Q`.
+4. **Termination proof:** find `V` that is bounded below (typically `V ≥ 0`) and strictly decreases after each continuing iteration. For a loop with finitely many states or other explicitly stated conditions, an equivalent termination argument may be used; simply saying "`i` is increasing" is insufficient without an upper bound.
 
-Ở mức trực giác, sơ đồ lý luận là:
+Intuitively, the reasoning diagram is:
 
 ```text
 P
-  └─ khởi tạo ──> I
-                   │
-            I và B │ chạy thân vòng lặp
-                   └─> I  (giữ lại để xét lượt tiếp)
-                   │
-           I và ¬B └─> Q
-Ngoài ra: V không âm và giảm mỗi lượt để bảo đảm dừng.
+  └─ init ──> I
+              │
+       I and B│ run loop body
+              └─> I  (preserved for the next iteration)
+              │
+      I and ¬B└─> Q
+Additionally: V is nonnegative and decreases each iteration to guarantee termination.
 ```
 
-Cần chọn **một vị trí kiểm tra bất biến nhất quán**. Với vòng `for (init; condition; update)`, nếu chọn đầu lượt là *trước khi kiểm tra `condition`*, thì thao tác `update` cũng phải được tính trong bước bảo toàn. Với lệnh `break` hoặc `return`, phải chứng minh riêng rằng nhánh thoát đó đáp ứng điều kiện sau.
+You must choose **one consistent checkpoint for the invariant**. For a `for (init; condition; update)` loop, if the start of an iteration is chosen as *before evaluating `condition`*, then the `update` operation must also be accounted for in the maintenance step. For `break` or `return` statements, you must prove separately that the exit branch satisfies the postcondition.
 
-### Bất biến “đủ mạnh” nghĩa là gì?
+### What Does a "Sufficiently Strong" Invariant Mean?
 
-Chẳng hạn `0 ≤ i ≤ n` là một bất biến tốt về **phạm vi chỉ số**, nhưng không chứng minh được rằng tổng cộng dồn có giá trị chính xác. Ta thường cần **nhiều mệnh đề đồng thời**, gồm ràng buộc chỉ số lẫn quan hệ giữa biến và phần dữ liệu đã xử lý.
+For instance, `0 ≤ i ≤ n` is a good invariant for **index bounds**, but it cannot prove that the accumulated sum has the exact value. We usually need **multiple simultaneous clauses**, including both index constraints and the relationship between variables and the processed portion of the data.
 
-Không có một công thức tự động cho mọi bài toán. Mẹo thực hành là nhìn **kết quả mong muốn ở cuối** và thay “toàn bộ dữ liệu” bằng “phần dữ liệu đã duyệt” để suy ra một ứng viên bất biến.
+There is no automatic formula for every problem. A practical tip is to look at the **desired result at the end** and replace "all data" with "the data traversed so far" to derive an invariant candidate.
 
-## 3. Ví dụ 1 — Cộng dồn: chứng minh theo tiền tố mảng
+## 3. Example 1 — Accumulation: Proof by Array Prefix
 
-**Bài toán:** cho mảng số nguyên `a` không phải `null`, tính tổng toàn bộ phần tử. Mảng có thể rỗng, có số âm hoặc giá trị trùng.
+**Problem:** given a non-`null` integer array `a`, compute the sum of all elements. The array may be empty, contain negative numbers, or contain duplicate values.
 
-Dùng ký hiệu `Σ a[0..i)` cho tổng các phần tử ở chỉ số `0, 1, …, i-1`; tiền tố rỗng có tổng bằng 0.
+Use the notation `Σ a[0..i)` for the sum of elements at indices `0, 1, …, i-1`; the empty prefix has sum 0.
 
 ```java
 static long sumArray(int[] a) {
@@ -81,38 +81,38 @@ static long sumArray(int[] a) {
 }
 ```
 
-**Đặc tả:**
+**Specification:**
 
 - `P`: `a != null`.
-- `Q`: kết quả bằng `Σ a[0..n)` với `n = a.length`.
-- `I` (ngay trước khi kiểm tra điều kiện `i < n`): `0 ≤ i ≤ n` **và** `sum = Σ a[0..i)`.
+- `Q`: result equals `Σ a[0..n)` where `n = a.length`.
+- `I` (right before checking `i < n`): `0 ≤ i ≤ n` **and** `sum = Σ a[0..i)`.
 
-**Bước 1 — Khởi tạo.** Trước lượt đầu, `i = 0` và `sum = 0`. Tiền tố `[0,0)` rỗng nên có tổng bằng 0. Cả hai vế của `I` đều đúng.
+**Step 1 — Initialization.** Before the first iteration, `i = 0` and `sum = 0`. The prefix `[0,0)` is empty, so its sum is 0. Both parts of `I` hold.
 
-**Bước 2 — Bảo toàn.** Giả sử đầu một lượt có `0 ≤ i < n` và `sum = Σ a[0..i)`. Lệnh `sum += a[i]` bổ sung đúng phần tử kế tiếp, thành `Σ a[0..i+1)`. Sau đó `for` thực hiện `i++`; vì vậy ở đầu lần kiểm tra tiếp theo, `sum = Σ a[0..i)` với chỉ số mới. Không phần tử nào bị bỏ sót hoặc cộng hai lần.
+**Step 2 — Maintenance.** Assume at the start of an iteration we have `0 ≤ i < n` and `sum = Σ a[0..i)`. The statement `sum += a[i]` adds the exact next element, yielding `Σ a[0..i+1)`. Then the `for` loop executes `i++`; thus at the start of the next check, `sum = Σ a[0..i)` with the new index. No element is skipped or added twice.
 
-**Bước 3 — Khi thoát.** Điều kiện `i < n` sai. Do bất biến vẫn bảo đảm `i ≤ n`, suy ra `i = n`. Thay vào công thức tổng tiền tố: `sum = Σ a[0..n)`, đúng `Q`.
+**Step 3 — Upon Exit.** The condition `i < n` is false. Since the invariant still guarantees `i ≤ n`, it follows that `i = n`. Substituting into the prefix sum formula gives `sum = Σ a[0..n)`, matching `Q`.
 
-**Bước 4 — Kết thúc.** Đặt `V = n - i`. Khi còn lặp, `V > 0`; sau mỗi lượt, `i` tăng 1 nên `V` giảm 1. Vì `V` là số nguyên không âm tại các điểm kiểm tra, vòng lặp phải dừng.
+**Step 4 — Termination.** Let `V = n - i`. While looping continues, `V > 0`; after each iteration, `i` increases by 1 so `V` decreases by 1. Because `V` is a nonnegative integer at the checkpoints, the loop must stop.
 
-### Truy vết từng lần kiểm tra
+### Tracing Each Check
 
-Với `a = [4, -2, 7]`, bảng sau ghi trạng thái **ngay trước khi kiểm tra `i < 3`**:
+For `a = [4, -2, 7]`, the following table records the state **right before checking `i < 3`**:
 
-| Lần kiểm tra | `i` | `sum` | Phần tử đã xử lý | `V = 3 - i` |
+| Check | `i` | `sum` | Processed elements | `V = 3 - i` |
 |---|---:|---:|---|---:|
-| Đầu tiên | 0 | 0 | Tiền tố rỗng | 3 |
-| Sau lượt 1 | 1 | 4 | `[4]` | 2 |
-| Sau lượt 2 | 2 | 2 | `[4, -2]` | 1 |
-| Sau lượt 3 | 3 | 9 | `[4, -2, 7]` | 0 |
+| Initial | 0 | 0 | Empty prefix | 3 |
+| After iteration 1 | 1 | 4 | `[4]` | 2 |
+| After iteration 2 | 2 | 2 | `[4, -2]` | 1 |
+| After iteration 3 | 3 | 9 | `[4, -2, 7]` | 0 |
 
-Tại hàng cuối, điều kiện lặp sai và `sum = 9` là tổng chính xác. Bảng chỉ giúp **nhìn thấy** bất biến; lập luận khởi tạo–bảo toàn–kết thúc mới là chứng minh cho *mọi* mảng hợp lệ.
+In the last row, the loop condition is false and `sum = 9` is the exact sum. The table only helps **visualize** the invariant; the initialization–maintenance–termination argument is the actual proof for *all* valid arrays.
 
-**Chi phí:** `n` lần cộng, thời gian `Θ(n)` và bộ nhớ phụ `Θ(1)`. Dùng `long` tránh tràn `int` khi tổng các `int` lớn; với độ dài mảng Java được biểu diễn bởi `int`, tổng của các giá trị `int` vẫn nằm trong phạm vi `long`. Nếu bài toán có dữ liệu ngoài phạm vi này hoặc phép tính trung gian khác, phải phân tích lại nguy cơ tràn số.
+**Cost:** `n` additions, `Θ(n)` time and `Θ(1)` auxiliary space. Using `long` avoids `int` overflow when the sum of `int` values is large; since Java array lengths are represented by `int`, the sum of `int` values still fits within the `long` range. If a problem has data outside this range or other intermediate calculations, overflow risk must be re-analyzed.
 
-## 4. Ví dụ 2 — Tìm vị trí xuất hiện đầu tiên
+## 4. Example 2 — Finding the First Occurrence
 
-**Bài toán:** với mảng `a` không phải `null`, trả về chỉ số **nhỏ nhất** `i` có `a[i] == target`; nếu không có thì trả `-1`. Không đòi hỏi mảng đã sắp xếp.
+**Problem:** given a non-`null` array `a`, return the **smallest** index `i` such that `a[i] == target`; if none exists, return `-1`. The array is not required to be sorted.
 
 ```java
 static int firstIndexOf(int[] a, int target) {
@@ -124,23 +124,23 @@ static int firstIndexOf(int[] a, int target) {
 }
 ```
 
-**Bất biến ở đầu lượt:** `0 ≤ i ≤ n` và **mọi phần tử ở các vị trí `j < i` đều khác `target`**. Dạng ký hiệu là `∀j, 0 ≤ j < i : a[j] != target`.
+**Invariant at the start of an iteration:** `0 ≤ i ≤ n` and **every element at positions `j < i` differs from `target`**. Symbolically, `∀j, 0 ≤ j < i : a[j] != target`.
 
-- **Khởi tạo:** `i = 0`, chưa có vị trí nào trước `i`; mệnh đề “mọi phần tử trước `i` đều khác `target`” đúng trên tập rỗng.
-- **Bảo toàn:** một lượt chỉ chạy khi `i < n` và `a[i] != target`. Vậy sau `i++`, toàn bộ tiền tố mới `[0,i)` vẫn không có `target`.
-- **Thoát vì `i == n`:** toàn mảng đã bị loại trừ, nên `-1` là đúng.
-- **Thoát vì `a[i] == target`:** chỉ số `i` thực sự chứa `target`; bất biến bảo đảm mọi chỉ số nhỏ hơn không chứa nó, nên đây là **lần xuất hiện đầu tiên**.
-- **Kết thúc:** `V = n - i` giảm 1 ở mỗi lượt. Phép truy cập `a[i]` an toàn nhờ toán tử `&&` đánh giá từ trái sang phải và dừng sớm khi `i < n` sai.
+- **Initialization:** `i = 0`, no position precedes `i`; the statement "every element before `i` differs from `target`" holds vacuously on the empty set.
+- **Maintenance:** an iteration runs only when `i < n` and `a[i] != target`. Thus after `i++`, the entire new prefix `[0,i)` still does not contain `target`.
+- **Exit because `i == n`:** the entire array has been ruled out, so `-1` is correct.
+- **Exit because `a[i] == target`:** index `i` actually holds `target`; the invariant guarantees that no smaller index contains it, so this is the **first occurrence**.
+- **Termination:** `V = n - i` decreases by 1 on each iteration. Accessing `a[i]` is safe because `&&` evaluates from left to right and short-circuits when `i < n` is false.
 
-Ví dụ `[5, 8, 5, 2]` với `target = 5` trả `0`, không trả `2`. Nếu chỉ đặt bất biến “mọi phần tử đã duyệt là số nguyên” thì phát biểu có thể đúng nhưng **không đủ mạnh** để suy ra tính *đầu tiên* của kết quả.
+For example, `[5, 8, 5, 2]` with `target = 5` returns `0`, not `2`. If we only used the invariant "every traversed element is an integer," the statement might be true but is **not strong enough** to deduce that the result is the *first* occurrence.
 
-**Chi phí:** trường hợp tốt nhất `Θ(1)`; trường hợp xấu nhất `Θ(n)`; bộ nhớ phụ `Θ(1)`.
+**Cost:** best case `Θ(1)`; worst case `Θ(n)`; auxiliary space `Θ(1)`.
 
-## 5. Ví dụ 3 — Tìm vị trí chèn đầu tiên bằng khoảng nửa mở
+## 5. Example 3 — Finding the First Insertion Position with a Half-Open Interval
 
-Bài toán này đòi hỏi bất biến chặt chẽ hơn vì ta loại **nhiều vị trí trong một lượt**.
+This problem requires a tighter invariant because we eliminate **multiple positions in a single iteration**.
 
-**Bài toán:** cho mảng `a` **đã sắp xếp không giảm** và khóa `key`. Trả về chỉ số `p` nhỏ nhất sao cho `a[p] ≥ key`. Nếu mọi phần tử nhỏ hơn `key` thì trả `a.length`. Đây là thao tác thường gọi là `lowerBound`. Khi có nhiều phần tử bằng `key`, kết quả chính là chỉ số đầu tiên của chúng.
+**Problem:** given a **nondecreasingly sorted** array `a` and a key `key`, return the smallest index `p` such that `a[p] ≥ key`. If all elements are less than `key`, return `a.length`. This operation is commonly called `lowerBound`. When multiple elements equal `key`, the result is their first index.
 
 ```java
 static int lowerBound(int[] a, int key) {
@@ -159,47 +159,47 @@ static int lowerBound(int[] a, int key) {
 }
 ```
 
-**Lựa chọn mô hình:** khoảng ứng viên là `[left, right)`, **bao gồm `left` và loại trừ `right`**. Đặt `n = a.length`.
+**Model choice:** the candidate interval is `[left, right)`, **inclusive of `left` and exclusive of `right`**. Let `n = a.length`.
 
-**Bất biến tại đầu mỗi lượt** gồm ba phần:
+**Invariant at the start of each iteration** has three parts:
 
 1. `0 ≤ left ≤ right ≤ n`.
-2. Với mọi `j < left`: `a[j] < key`.
-3. Với mọi `j ≥ right` và `j < n`: `a[j] ≥ key`.
+2. For all `j < left`: `a[j] < key`.
+3. For all `j ≥ right` and `j < n`: `a[j] ≥ key`.
 
-Cách đọc: toàn bộ vùng bên trái đã được chứng minh **quá nhỏ**, toàn bộ vùng bên phải đã được chứng minh **đủ lớn**; chỉ khoảng giữa còn cần xem xét vị trí ranh giới.
+Reading: the entire left region has been proven **too small**, the entire right region has been proven **large enough**; only the middle interval still needs to be examined for the boundary position.
 
-**Khởi tạo.** `left = 0`, `right = n`. Hai vùng đã loại trừ đều rỗng, nên các mệnh đề về chúng đúng; chỉ số thỏa `0 ≤ 0 ≤ n ≤ n`.
+**Initialization.** `left = 0`, `right = n`. Both excluded regions are empty, so the clauses about them hold; the indices satisfy `0 ≤ 0 ≤ n ≤ n`.
 
-**Bảo toàn, nhánh `a[mid] < key`.** Vì mảng không giảm, mọi phần tử ở vị trí `j ≤ mid` cũng nhỏ hơn `key`. Ta có thể loại cả `mid` và phần bên trái bằng `left = mid + 1`. Vùng bên phải đã được chứng minh từ trước không đổi.
+**Maintenance, `a[mid] < key` branch.** Because the array is nondecreasing, every element at position `j ≤ mid` is also less than `key`. We can discard both `mid` and everything to its left by setting `left = mid + 1`. The previously proven right region remains unchanged.
 
-**Bảo toàn, nhánh `a[mid] ≥ key`.** Vì mảng không giảm, mọi vị trí `j ≥ mid` đều có phần tử `≥ key`. Ta đặt `right = mid`, giữ lại `mid` làm ứng viên có thể là vị trí đầu tiên; vùng bên trái đã được chứng minh không đổi.
+**Maintenance, `a[mid] ≥ key` branch.** Because the array is nondecreasing, every position `j ≥ mid` has an element `≥ key`. We set `right = mid`, keeping `mid` as a candidate that could be the first position; the previously proven left region remains unchanged.
 
-**Kết thúc.** Khi `left < right` sai, phần giới hạn chỉ số của bất biến cho `left == right == p`. Các vị trí trước `p` đều có giá trị nhỏ hơn `key`; các vị trí từ `p` đến cuối mảng đều có giá trị `≥ key`. Vậy `p` là ranh giới nhỏ nhất cần tìm. Trường hợp mảng rỗng cho `left = right = 0` ngay từ đầu, nên trả 0 là đúng.
+**Termination.** When `left < right` is false, the index bounds part of the invariant gives `left == right == p`. All positions before `p` have values less than `key`; all positions from `p` to the end of the array have values `≥ key`. Thus `p` is the smallest boundary sought. For an empty array, `left = right = 0` from the start, so returning 0 is correct.
 
-**Chứng minh dừng.** Chọn `V = right - left`. Mỗi lượt có `V > 0` và `left ≤ mid < right`. Nhánh đầu tăng `left` lên ít nhất một; nhánh còn lại giảm `right` xuống ít nhất một. Vì thế `V` luôn giảm nghiêm ngặt và không âm. Cách tính `mid = left + (right - left) / 2` cũng tránh phép cộng `left + right` có thể tràn `int`.
+**Termination proof.** Choose `V = right - left`. On each iteration, `V > 0` and `left ≤ mid < right`. The first branch increases `left` by at least one; the other branch decreases `right` by at least one. Therefore `V` always strictly decreases and stays nonnegative. Computing `mid = left + (right - left) / 2` also avoids `left + right` addition that could overflow `int`.
 
-### Truy vết với phần tử trùng nhau
+### Trace with Duplicate Elements
 
-Với `a = [1, 3, 3, 8, 10]` và `key = 3`:
+For `a = [1, 3, 3, 8, 10]` and `key = 3`:
 
-| Trạng thái trước lượt | `mid` | `a[mid]` | Chứng minh để thu hẹp | Trạng thái sau lượt |
+| State before iteration | `mid` | `a[mid]` | Proof for narrowing | State after iteration |
 |---|---:|---:|---|---|
-| `[0, 5)` | 2 | 3 | `a[2] ≥ 3`; vị trí đầu tiên không nằm sau 2 | `[0, 2)` |
-| `[0, 2)` | 1 | 3 | `a[1] ≥ 3`; giữ lại chỉ số 1 | `[0, 1)` |
-| `[0, 1)` | 0 | 1 | `a[0] < 3`; loại chỉ số 0 | `[1, 1)` |
+| `[0, 5)` | 2 | 3 | `a[2] ≥ 3`; first position is not after 2 | `[0, 2)` |
+| `[0, 2)` | 1 | 3 | `a[1] ≥ 3`; retain index 1 | `[0, 1)` |
+| `[0, 1)` | 0 | 1 | `a[0] < 3`; eliminate index 0 | `[1, 1)` |
 
-Khi thoát, `left = right = 1`. Đáp án là 1 dù `a[2]` cũng bằng 3. Với `key = 5`, kết quả 3 (chỉ số của giá trị 8); với `key = 11`, kết quả 5 (vị trí chèn sau phần tử cuối).
+Upon exit, `left = right = 1`. The answer is 1 even though `a[2]` is also 3. For `key = 5`, the result is 3 (the index of value 8); for `key = 11`, the result is 5 (the insertion position after the last element).
 
-**Chi phí:** mỗi lượt giảm khoảng ứng viên xuống cỡ một nửa, nên thời gian xấu nhất `Θ(log(n + 1))`, bộ nhớ phụ `Θ(1)`. Đây là khác biệt quan trọng: phép chứng minh tính đúng dựa vào *phân hoạch chỉ số và thứ tự mảng*, còn chứng minh độ phức tạp dựa vào *mức thu hẹp khoảng*.
+**Cost:** each iteration halves the candidate interval approximately, so worst-case time is `Θ(log(n + 1))` and auxiliary space is `Θ(1)`. This is an important distinction: the correctness proof relies on *index partitioning and array ordering*, whereas the complexity proof relies on *interval shrinkage rate*.
 
-**Không được bỏ điều kiện trước:** nếu mảng chưa sắp xếp, lập luận “mọi phần tử bên trái cũng nhỏ hơn” hoặc “mọi phần tử bên phải cũng lớn hơn” không hợp lệ. Khi đó mã vẫn có thể kết thúc, nhưng kết quả không được bảo đảm đúng.
+**Do not drop the precondition:** if the array is unsorted, the reasoning "every element to the left is also smaller" or "every element to the right is also larger" is invalid. In that case the code may still terminate, but the result is not guaranteed to be correct.
 
-## 6. Ví dụ 4 — Vòng lặp lồng nhau trong sắp xếp chèn
+## 6. Example 4 — Nested Loops in Insertion Sort
 
-Chứng minh thuật toán nhiều vòng lặp nên được tách thành **bất biến vòng ngoài** và **bất biến vòng trong**.
+A multi-loop algorithm proof should be separated into an **outer loop invariant** and an **inner loop invariant**.
 
-Sắp xếp chèn (`insertion sort`) lấy từng phần tử ở vị trí `i`, giữ nó trong biến `key`, dời các phần tử lớn hơn sang phải rồi đặt `key` vào vị trí thích hợp.
+`insertion sort` takes each element at position `i`, holds it in `key`, shifts larger elements to the right, and then places `key` in the appropriate position.
 
 ```java
 static void insertionSort(int[] a) {
@@ -216,31 +216,31 @@ static void insertionSort(int[] a) {
 }
 ```
 
-**Bất biến vòng ngoài:** trước lượt có chỉ số `i`, tiền tố `a[0..i)` đã **sắp xếp không giảm** và chứa đúng **tập hợp đa bội (multiset)** các giá trị ban đầu của tiền tố đó, tức không làm mất hay tự tạo thêm giá trị sau khi hoàn thành mỗi lượt ngoài.
+**Outer loop invariant:** before the iteration with index `i`, the prefix `a[0..i)` is **sorted in nondecreasing order** and contains the exact **multiset** of original values of that prefix—meaning no values are lost or fabricated after each outer iteration completes.
 
-- **Khởi tạo:** trước `i = 1`, tiền tố một phần tử hiển nhiên đã sắp xếp.
-- **Bảo toàn:** lấy `key = a[i]`. Vì `a[0..i)` đã sắp xếp, ta dời sang phải những phần tử lớn hơn `key`, rồi chèn `key` vào “khoảng trống” thu được. Tiền tố `a[0..i+1)` trở thành có thứ tự, chứa đúng các giá trị của tiền tố cũ cộng `key`.
-- **Kết thúc:** khi `i = n`, toàn bộ `a[0..n)` đã sắp xếp; cùng tính bảo toàn multiset, đây là một hoán vị được sắp xếp của đầu vào.
+- **Initialization:** before `i = 1`, the single-element prefix is trivially sorted.
+- **Maintenance:** take `key = a[i]`. Since `a[0..i)` is sorted, we shift elements larger than `key` to the right, then insert `key` into the resulting "gap." The prefix `a[0..i+1)` becomes ordered and contains the exact values of the old prefix plus `key`.
+- **Termination:** when `i = n`, all of `a[0..n)` is sorted; together with multiset preservation, it is a sorted permutation of the input.
 
-**Bất biến vòng trong:** tại đầu mỗi lượt trong, `key` còn được giữ nguyên trong biến riêng; các phần tử đã dời vào vùng từ `j+2` đến `i` đều **lớn hơn `key`**, theo đúng thứ tự của đoạn ban đầu. Vị trí `j+1` là nơi sẽ đặt `key` nếu không còn phần tử nào cần dời. Khi `j < 0` hoặc `a[j] ≤ key`, đặt `key` vào `a[j+1]` làm tiền tố có thứ tự. Trong quá trình dời, mảng có thể tạm thời chứa bản sao của một giá trị; vì vậy chỉ khẳng định bảo toàn multiset **sau khi chèn lại `key`**, không áp dụng máy móc bất biến vòng ngoài ở giữa thân vòng trong.
+**Inner loop invariant:** at the start of each inner iteration, `key` is still preserved in its own variable; the elements already shifted into the range from `j+2` to `i` are all **greater than `key`**, in the exact relative order of the original segment. Position `j+1` is where `key` will be placed if no more elements need to be shifted. When `j < 0` or `a[j] ≤ key`, placing `key` into `a[j+1]` makes the prefix ordered. During shifting, the array may temporarily hold a duplicate copy of a value; therefore we only assert multiset preservation **after reinserting `key`**, rather than mechanically applying the outer loop invariant in the middle of the inner loop body.
 
-Đại lượng dừng của vòng trong là `j + 1`: khi vòng còn chạy nó dương và giảm 1 mỗi lượt. Vòng ngoài có đại lượng `n - i`. Do dùng điều kiện `a[j] > key`, các phần tử bằng `key` không vượt qua nhau; thuật toán giữ được thứ tự tương đối của các giá trị bằng nhau (**ổn định**).
+The termination variant of the inner loop is `j + 1`: while the loop runs it is positive and decreases by 1 each iteration. The outer loop has variant `n - i`. Because the condition `a[j] > key` is used, elements equal to `key` do not pass each other; the algorithm preserves the relative order of equal values (**stable**).
 
-Với đầu vào `[5, 2, 4, 1]`, sau từng lượt ngoài ta được:
+With input `[5, 2, 4, 1]`, after each outer iteration we obtain:
 
-| Lượt ngoài | Tiền tố đã sắp xếp | Mảng sau khi chèn |
+| Outer iteration | Sorted prefix | Array after insertion |
 |---|---|---|
 | `i = 1` | `[2, 5]` | `[2, 5, 4, 1]` |
 | `i = 2` | `[2, 4, 5]` | `[2, 4, 5, 1]` |
 | `i = 3` | `[1, 2, 4, 5]` | `[1, 2, 4, 5]` |
 
-Độ phức tạp thời gian xấu nhất `Θ(n²)` do có thể dời gần `i` phần tử ở lượt `i`; tốt nhất `Θ(n)` khi mảng đã sắp xếp. Bộ nhớ phụ `Θ(1)`.
+Worst-case time complexity is `Θ(n²)` since up to nearly `i` elements may be shifted at iteration `i`; best case is `Θ(n)` when the array is already sorted. Auxiliary space is `Θ(1)`.
 
-## 7. Chương trình Java 17+ có thể biên dịch và chạy
+## 7. Compilable and Runnable Java 17+ Program
 
-Toàn bộ ví dụ được ghép thành một chương trình độc lập để thử dữ liệu thật và đối chiếu kết quả với các chứng minh vừa trình bày.
+All examples are combined into a standalone program to test with real data and compare the outputs against the proofs presented above.
 
-Lưu nguyên mã sau vào tệp `LoopInvariantDemo.java`:
+Save the following code to `LoopInvariantDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -307,14 +307,14 @@ public final class LoopInvariantDemo {
 }
 ```
 
-Trong terminal tại thư mục chứa tệp:
+In a terminal in the directory containing the file:
 
 ```bash
 javac LoopInvariantDemo.java
 java LoopInvariantDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Sum: 9
@@ -327,55 +327,55 @@ Empty bound: 0
 Sorted: [1, 2, 4, 5]
 ```
 
-Mã giả định các mảng truyền vào khác `null`. Riêng `lowerBound` còn giả định đã sắp xếp không giảm. Nếu thay đổi hợp đồng (ví dụ yêu cầu trả về lỗi rõ ràng khi nhận `null`), cần bổ sung xử lý đầu vào và chứng minh phù hợp.
+The code assumes passed arrays are non-`null`. In addition, `lowerBound` assumes the array is sorted in nondecreasing order. If the contract changes (for instance requiring a clear error when receiving `null`), input handling and the corresponding proof must be added.
 
-## 8. Những lỗi chứng minh và lỗi cài đặt thường gặp
+## 8. Common Proof and Implementation Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách kiểm tra hoặc khắc phục |
+| Mistake | Why it is dangerous | How to check or fix |
 |---|---|---|
-| Chọn bất biến quá yếu, như “`i ≥ 0`” | Khi thoát vẫn không suy được đầu ra đúng | Liên hệ bất biến với phần dữ liệu đã xử lý và `Q` |
-| Chọn một điều kiện chỉ đúng ở cuối, không đúng ở đầu | Không chứng minh được bước khởi tạo | Thử ngay trạng thái trước lượt đầu tiên, kể cả mảng rỗng |
-| Chỉ xét thân vòng lặp mà quên phần `for` cập nhật | Bất biến có thể sai ở lần kiểm tra kế tiếp | Mô phỏng đủ chu kỳ kiểm tra → thân → cập nhật → kiểm tra |
-| Nhầm đoạn `[left,right]` với `[left,right)` | Lệch một chỉ số hoặc truy cập ngoài mảng | Ghi rõ cận nào được lấy, cận nào không; thử n = 0, 1 |
-| Đổi `left = mid + 1` thành `left = mid` | Khi `mid == left`, khoảng không giảm; vòng có thể lặp mãi | Chỉ ra `V` và chứng minh nó giảm ở **mọi** nhánh |
-| Trong `lowerBound` dùng `right = mid - 1` | Có thể loại vị trí `mid` dù đó là đáp án đầu tiên | Nhánh `a[mid] ≥ key` phải giữ lại `mid`: `right = mid` |
-| Bỏ qua phần tử trùng nhau hoặc số âm | Kết quả đúng với dữ liệu mẫu nhưng sai ở đầu vào hợp lệ khác | Xác định hợp đồng và kiểm tra các trường hợp biên |
-| Chứng minh tính đúng nhưng không chứng minh dừng | Thuật toán có thể lặp vô hạn | Xây dựng đại lượng không âm giảm nghiêm ngặt |
-| Xem kiểm thử trên vài đầu vào là chứng minh | Chưa bao phủ vô hạn hoặc rất nhiều đầu vào có thể có | Kiểm thử để tìm lỗi, lập luận để chứng minh tính tổng quát |
-| Dùng bất biến vòng ngoài giữa lúc vòng trong đang dời phần tử | Mảng có thể tạm chứa giá trị bị nhân đôi | Phân biệt điểm kiểm tra của hai vòng; lưu `key` riêng |
+| Choosing too weak an invariant, like "`i ≥ 0`" | Upon exit, you still cannot deduce the right output | Relate the invariant to the processed data and `Q` |
+| Choosing a condition true only at the end, not at the start | Cannot prove the initialization step | Immediately test the state before the first iteration, including an empty array |
+| Examining only the loop body while forgetting the `for` update | Invariant may fail at the next check | Simulate the full cycle: check → body → update → check |
+| Confusing `[left,right]` with `[left,right)` | Off-by-one error or out-of-bounds access | Explicitly record which bound is inclusive and which is exclusive; test n = 0, 1 |
+| Changing `left = mid + 1` to `left = mid` | When `mid == left`, the interval does not shrink; loop may run forever | Identify `V` and prove it decreases on **every** branch |
+| Using `right = mid - 1` in `lowerBound` | May discard position `mid` even when it is the first answer | The `a[mid] ≥ key` branch must retain `mid`: `right = mid` |
+| Ignoring duplicate elements or negative numbers | Output works on sample data but fails on other valid inputs | Clarify the contract and check boundary cases |
+| Proving correctness without proving termination | Algorithm may loop infinitely | Construct a strictly decreasing nonnegative quantity |
+| Treating tests on a few inputs as a proof | Does not cover infinitely many or vast numbers of possible inputs | Test to find bugs; reason mathematically to prove generality |
+| Using the outer loop invariant while the inner loop is shifting elements | Array may temporarily contain duplicated values | Distinguish the checkpoints of the two loops; store `key` separately |
 
-**Phản ví dụ quan trọng:** nếu trong tìm kiếm nhị phân viết `left = mid` khi `a[mid] < key`, với `a = [1]` và `key = 2`, trạng thái `left = 0, right = 1` cho `mid = 0` ở mọi lượt; `left` không đổi, nên vòng lặp không dừng. Ví dụ này bác bỏ được lời khẳng định “mỗi lượt chắc chắn thu hẹp khoảng” dù một vài lần chạy khác có vẻ đúng.
+**Important counterexample:** if in binary search we write `left = mid` when `a[mid] < key`, with `a = [1]` and `key = 2`, the state `left = 0, right = 1` gives `mid = 0` on every iteration; `left` never changes, so the loop never terminates. This example refutes the claim "each iteration definitely narrows the interval" even if a few other runs appear to work.
 
-Một cách hữu ích để tìm lỗi là **truy vết bằng bảng**: ghi trạng thái trước khi kiểm tra điều kiện, xác định nhánh thực thi, ghi trạng thái sau cập nhật, rồi đối chiếu lại bất biến và đại lượng tiến triển. Nếu một nhánh không giảm `V` hoặc không bảo toàn `I` thì phải sửa mã hay sửa lập luận trước khi tuyên bố đúng.
+A useful way to find bugs is **table tracing**: record the state before checking the condition, determine which branch executes, record the state after updating, and then verify the invariant and progress measure again. If any branch fails to decrease `V` or fails to preserve `I`, either the code or the reasoning must be fixed before claiming correctness.
 
-## 9. Luyện tập tự chứng minh
+## 9. Practice Proving on Your Own
 
-**Bài 1 — Đếm phần tử dương.** Viết hàm trả về số phần tử `> 0` trong mảng. Chọn bất biến liên hệ biến `count` với số phần tử dương trong tiền tố `[0,i)`, chứng minh khởi tạo–bảo toàn–kết thúc, rồi cho biết độ phức tạp.
+**Exercise 1 — Counting positive elements.** Write a function returning the number of elements `> 0` in an array. Choose an invariant relating `count` to the number of positive elements in the prefix `[0,i)`, prove initialization–maintenance–termination, and state the complexity.
 
-*Gợi ý:* khi duyệt đến vị trí `i`, chỉ tăng `count` nếu `a[i] > 0`. Dùng `V = n - i`.
+*Hint:* when visiting position `i`, increment `count` only if `a[i] > 0`. Use `V = n - i`.
 
-**Bài 2 — Sửa vòng lặp sai.** Một người dùng `left = mid` trong nhánh `a[mid] < key` của `lowerBound`. Tìm một đầu vào khiến vòng lặp không dừng và sửa đúng một lệnh.
+**Exercise 2 — Fixing a broken loop.** Someone uses `left = mid` in the `a[mid] < key` branch of `lowerBound`. Find an input that causes the loop not to stop and fix a single statement.
 
-*Đáp án đối chiếu:* `a = [1], key = 2`; thay bằng `left = mid + 1`.
+*Reference answer:* `a = [1], key = 2`; replace with `left = mid + 1`.
 
-**Bài 3 — Chứng minh phần tử nhỏ nhất.** Với mảng không rỗng, thiết kế vòng lặp duy trì `min` là giá trị nhỏ nhất của tiền tố đã xét. Viết `P`, `I`, `Q` và `V`; giải thích vì sao điều kiện “mảng không rỗng” cần thiết nếu khởi tạo `min = a[0]`.
+**Exercise 3 — Proving minimum element.** For a nonempty array, design a loop maintaining `min` as the smallest value in the examined prefix. Write `P`, `I`, `Q`, and `V`; explain why the "nonempty array" condition is necessary if initializing `min = a[0]`.
 
-*Gợi ý:* bắt đầu xét từ `i = 1`; ở đầu lượt, `min` là giá trị nhỏ nhất trong `a[0..i)`. Kết thúc khi `i = n`.
+*Hint:* start iterating from `i = 1`; at the start of an iteration, `min` is the smallest value in `a[0..i)`. Terminate when `i = n`.
 
-**Bài 4 — Bất biến vòng lồng nhau.** Giải thích vì sao câu “toàn bộ mảng luôn được sắp xếp” **không phải** bất biến đúng của sắp xếp chèn. Nêu tiền tố nào đã sắp xếp ở đầu vòng ngoài và lý do phải lưu `key` trước khi dời các phần tử.
+**Exercise 4 — Nested loop invariant.** Explain why the statement "the entire array is always sorted" is **not** a valid invariant of insertion sort. State which prefix is sorted at the start of the outer loop and why `key` must be saved before shifting elements.
 
-*Gợi ý:* ở đầu lượt ngoài `i`, chỉ tiền tố `[0,i)` chắc chắn đã sắp xếp. Trong quá trình dịch, giữ `key` bảo đảm không làm mất giá trị cần chèn.
+*Hint:* at the start of outer iteration `i`, only the prefix `[0,i)` is guaranteed sorted. During shifting, keeping `key` ensures the value to be inserted is not lost.
 
-**Bài 5 — Đối chiếu chứng minh và chi phí.** `sumArray` và `lowerBound` đều có bất biến và đại lượng tiến triển. Vì sao một hàm cần `Θ(n)` bước ở trường hợp xấu nhất, còn hàm kia chỉ cần `Θ(log(n+1))`?
+**Exercise 5 — Comparing proof and cost.** Both `sumArray` and `lowerBound` have an invariant and a progress measure. Why does one function take `Θ(n)` steps in the worst case, while the other takes only `Θ(log(n+1))`?
 
-*Gợi ý:* `sumArray` xử lý thêm đúng một phần tử mỗi lượt; `lowerBound` loại xấp xỉ một nửa các ứng viên ở mỗi lượt nhờ điều kiện sắp xếp.
+*Hint:* `sumArray` processes exactly one additional element per iteration; `lowerBound` eliminates roughly half the candidates per iteration thanks to the sortedness condition.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Phát biểu đúng bài toán trước:** chỉ rõ điều kiện đầu vào `P` và điều kiện đầu ra `Q`.
-- **Chọn bất biến đủ mạnh:** mô tả cái gì đã được chứng minh đúng về phần dữ liệu đã xử lý, đồng thời giữ chỉ số trong phạm vi hợp lệ.
-- **Chứng minh theo ba điểm:** bất biến đúng lúc khởi tạo, được bảo toàn sau mỗi lượt và kết hợp với điều kiện thoát để suy ra kết quả.
-- **Chứng minh vòng lặp dừng riêng:** tìm đại lượng bị chặn dưới và giảm nghiêm ngặt ở mọi nhánh còn tiếp tục.
-- **Dùng truy vết và kiểm thử để kiểm tra lập luận:** đặc biệt với đầu vào rỗng, một phần tử, trùng nhau và ranh giới chỉ số. Chúng hỗ trợ phát hiện phản ví dụ, nhưng không thay thế chứng minh tổng quát.
+- **Specify the problem accurately first:** clearly state the input condition `P` and output condition `Q`.
+- **Choose a sufficiently strong invariant:** describe what has been proven true about the processed data while keeping indices within valid bounds.
+- **Prove at three points:** the invariant holds at initialization, is preserved after each iteration, and combines with the exit condition to imply the result.
+- **Prove loop termination separately:** find a quantity bounded below that strictly decreases on every continuing branch.
+- **Use tracing and testing to verify your reasoning:** especially with empty, single-element, duplicate, and index-boundary inputs. They help uncover counterexamples, though they do not replace a general proof.
 
-Khi làm được các bước trên, ta có thể giải thích **vì sao từng lần cập nhật trạng thái là hợp lệ**, thay vì chỉ nói “chương trình chạy ra kết quả đúng”.
+When you can carry out these steps, you can explain **why each state update is valid**, rather than merely saying "the program produced the right output."

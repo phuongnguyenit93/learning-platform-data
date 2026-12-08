@@ -1,90 +1,90 @@
-﻿# Biểu diễn khái niệm, trạng thái và hành vi bằng ngôn ngữ nghiệp vụ
+﻿# Expressing Concepts, State, and Behavior in Business Language
 
-*Chương: Tầng nghiệp vụ*
+*Chapter: Business Layer*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Trong kiến trúc phân tầng, tầng nghiệp vụ biểu diễn những khái niệm mà tổ chức thực sự làm việc cùng, trạng thái mà các khái niệm đó có thể có và hành vi làm thay đổi trạng thái theo quy tắc của hoạt động kinh doanh.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, whose objective is **Learning to organize software using layered architecture**. In a layered architecture, the business layer represents the concepts that the organization actually works with, the states those concepts can hold, and the behaviors that change state according to the rules of the business.
 
-Một hệ thống bán hàng không chỉ xử lý các bản ghi có cột `order_id`, `status` và `total`. Nó cần hiểu thế nào là một đơn hàng, khi nào đơn hàng được xác nhận, vì sao đơn đã giao không thể bị hủy và tổng tiền được tính theo quy tắc nào. Khi những ý nghĩa này được thể hiện rõ trong mô hình và tên gọi của mã nguồn, người đọc có thể hiểu phần mềm bằng ngôn ngữ gần với nghiệp vụ thay vì phải suy ra quy tắc từ các câu lệnh cập nhật dữ liệu rời rạc.
+A sales system does not merely process records with `order_id`, `status`, and `total` columns. It needs to understand what an order is, when an order is confirmed, why a shipped order cannot be cancelled, and what rules govern total calculation. When this meaning is clearly expressed in the model and source code naming, readers can understand the software in language close to the business rather than having to deduce rules from scattered data update statements.
 
-## 1. Tầng nghiệp vụ biểu diễn điều gì?
+## 1. What does the business layer express?
 
-Tầng nghiệp vụ tập trung vào câu hỏi: **hệ thống phải tuân theo những quy tắc nào để thực hiện đúng hoạt động của tổ chức?** Nó thường chứa:
+The business layer focuses on the question: **what rules must the system follow to carry out the organization's operations properly?** It typically contains:
 
-- **Khái niệm nghiệp vụ:** Đơn hàng, khách hàng, hợp đồng, khoản thanh toán, lịch hẹn, hạn mức tín dụng.
-- **Trạng thái:** Nháp, đã xác nhận, đang giao, đã giao, đã hủy; đang chờ duyệt, được duyệt hoặc bị từ chối.
-- **Hành vi:** Thêm sản phẩm vào đơn, xác nhận đơn, ghi nhận thanh toán, gia hạn hợp đồng.
-- **Bất biến và điều kiện:** Số lượng phải dương, tổng tiền không âm, không thể hủy đơn đã giao, không thể duyệt một yêu cầu đã bị từ chối.
-- **Các khái niệm hỗ trợ:** Giá tiền, khoảng thời gian, địa chỉ, chính sách chiết khấu hoặc quy tắc phân bổ.
+- **Business concepts:** Order, customer, contract, payment, appointment, credit limit.
+- **States:** Draft, confirmed, shipping, shipped, cancelled; pending approval, approved, or rejected.
+- **Behaviors:** Add a product to an order, confirm an order, record a payment, renew a contract.
+- **Invariants and conditions:** Quantity must be positive, total amount cannot be negative, a shipped order cannot be cancelled, a rejected request cannot be approved.
+- **Supporting concepts:** Monetary price, date range, address, discount policy, or allocation rule.
 
-Đây là trách nhiệm về ý nghĩa nghiệp vụ, không phải nơi chứa mọi thao tác mà ứng dụng cần thực hiện. Nhận HTTP request, chuyển đổi JSON, mở transaction hay chạy câu SQL là những trách nhiệm thuộc các tầng hoặc thành phần khác. Tầng nghiệp vụ có thể được gọi bởi nhiều ca sử dụng và nhiều kênh đầu vào, nhưng không cần biết yêu cầu đến từ REST API, tác vụ nền hay giao diện quản trị.
+This is a responsibility for business meaning, not a place to put every operation the application needs to perform. Receiving HTTP requests, converting JSON, opening transactions, or running SQL queries are responsibilities belonging to other layers or components. The business layer can be called by multiple use cases and multiple input channels, without needing to know whether a request arrived from a REST API, a background job, or an admin interface.
 
-Ví dụ, một API và một tác vụ nhập đơn hàng đều có thể yêu cầu xác nhận đơn. Cả hai phải tuân theo cùng điều kiện: đơn phải còn ở trạng thái nháp và có ít nhất một dòng hàng. Nếu điều kiện được đặt trong mô hình đơn hàng, các đường gọi khác nhau vẫn áp dụng cùng một quy tắc.
+For example, an API and an order-import job might both request order confirmation. Both must follow the same condition: the order must still be in draft status and have at least one order line. If the condition is placed inside the order model, different call paths still enforce the same rule.
 
-## 2. Dùng ngôn ngữ nghiệp vụ để đặt tên cho mô hình
+## 2. Using business language to name the model
 
-Tên trong mã nguồn nên phản ánh cách người làm nghiệp vụ gọi sự vật và hành động. Trong một hệ thống đặt hàng, những tên như `Order`, `OrderLine`, `confirm()`, `cancel()`, `ship()` và `OrderStatus` diễn đạt ý nghĩa rõ hơn các tên kỹ thuật như `DataObject`, `updateFlag()` hoặc `processStep2()`.
+Names in source code should reflect how business people refer to things and actions. In an ordering system, names such as `Order`, `OrderLine`, `confirm()`, `cancel()`, `ship()`, and `OrderStatus` convey meaning more clearly than technical names like `DataObject`, `updateFlag()`, or `processStep2()`.
 
-Một nhóm phát triển có thể thống nhất một số thuật ngữ:
+A development team can align on a set of terms:
 
-| Thuật ngữ nghiệp vụ | Ý nghĩa cần thống nhất |
+| Business Term | Agreed Meaning |
 |---|---|
-| Đơn hàng (Order) | Yêu cầu mua một tập hợp sản phẩm của khách hàng |
-| Dòng hàng (Order line) | Một sản phẩm cùng số lượng và giá áp dụng trong đơn |
-| Xác nhận (Confirm) | Chuyển đơn hợp lệ từ nháp sang trạng thái đã xác nhận |
-| Giao hàng (Ship) | Ghi nhận đơn đã rời quy trình chuẩn bị để giao |
-| Hủy (Cancel) | Kết thúc đơn theo điều kiện cho phép của quy trình |
+| Order | A customer's request to purchase a set of products |
+| Order line | A product along with its quantity and applied price in an order |
+| Confirm | Transition a valid order from draft to confirmed status |
+| Ship | Record that an order has left preparation for delivery |
+| Cancel | Terminate an order under the conditions permitted by the workflow |
 
-Điều quan trọng không phải là dùng tiếng Anh hay tiếng Việt, mà là cùng một khái niệm được gọi nhất quán và có định nghĩa rõ ràng. Nếu bộ phận kinh doanh dùng từ “xác nhận” để nói về việc khách hàng chấp thuận báo giá, còn nhóm phát triển dùng từ đó cho thao tác duyệt nội bộ, hai bên cần làm rõ trước khi đặt tên lớp và phương thức.
+What matters is not whether English or Vietnamese is used, but that the same concept is named consistently and has a clear definition. If the sales department uses "confirm" to mean a customer approving a quote, while the development team uses it for an internal review step, both sides must clarify before naming classes and methods.
 
-Ngôn ngữ nghiệp vụ cũng giúp nhận ra những khái niệm tưởng giống nhau nhưng có ý nghĩa khác nhau. Ví dụ, “đã thanh toán” không nhất thiết đồng nghĩa với “đã giao”; “đã hủy” khác với “bị từ chối”. Nếu gộp chúng thành một cờ boolean như `completed`, mã nguồn sẽ khó thể hiện chính xác các trường hợp mà quy trình cần xử lý.
+Business language also helps identify concepts that look similar but have different meanings. For example, "paid" does not necessarily mean the same as "shipped"; "cancelled" differs from "rejected." Merging them into a single boolean flag like `completed` makes it hard for the code to express the exact cases the workflow needs to handle.
 
-Có thể ghi nhận thuật ngữ chung trong tài liệu thiết kế, mô tả ca sử dụng, tên API và tên lớp. Cách làm này thường được gọi là *ubiquitous language* trong DDD. Dùng chung ngôn ngữ là một thực hành hữu ích; áp dụng đầy đủ Domain-Driven Design không phải điều kiện bắt buộc để xây dựng tầng nghiệp vụ rõ ràng.
+Shared terminology can be recorded in design documents, use case descriptions, API names, and class names. This practice is often called *ubiquitous language* in DDD. Sharing a common language is a useful practice; adopting full Domain-Driven Design is not a prerequisite for building a clear business layer.
 
-## 3. Phân biệt đối tượng có định danh và đối tượng được nhận diện bằng giá trị
+## 3. Distinguishing identity-based objects from value-based objects
 
-Hai kiểu mô hình thường gặp là entity và value object. Chúng giúp biểu diễn bản chất của khái niệm, nhưng không phải mọi lớp Java đều cần được phân loại máy móc theo hai kiểu này.
+Two common modeling concepts are entity and value object. They help express the nature of a concept, though not every Java class needs to be mechanically classified into these two types.
 
-### Entity: đối tượng có vòng đời và định danh
+### Entity: an object with a lifecycle and identity
 
-Một entity được nhận diện bằng định danh của nó. Hai đối tượng có thể có cùng dữ liệu nhưng vẫn là hai entity khác nhau vì chúng đại diện cho hai sự vật khác nhau.
+An entity is identified by its identity. Two objects can have the exact same data and still be two different entities because they represent two distinct things.
 
-Ví dụ, hai đơn hàng của cùng một khách hàng có thể có cùng danh sách sản phẩm và tổng tiền, nhưng vẫn là hai đơn hàng riêng vì có mã đơn hàng khác nhau. Trong suốt vòng đời, trạng thái và dữ liệu của một đơn hàng có thể thay đổi mà định danh của nó vẫn giữ nguyên.
+For example, two orders from the same customer may have the same product list and total amount, yet remain two separate orders because they have different order IDs. Throughout its lifecycle, an order's state and data can change while its identity remains the same.
 
-### Value object: đối tượng được nhận diện bằng giá trị
+### Value object: an object identified by its values
 
-Một value object được nhận diện bởi các giá trị cấu thành. Ví dụ, hai giá tiền có cùng số tiền và cùng loại tiền tệ có thể được xem là tương đương. Địa chỉ giao hàng hoặc khoảng thời gian cũng có thể được mô hình hóa như value object nếu đó là cách miền nghiệp vụ sử dụng chúng.
+A value object is identified by its constituent values. For example, two monetary amounts with the same number and currency can be considered equivalent. A delivery address or a date range can also be modeled as a value object if that is how the business domain uses them.
 
-Value object thường nên bất biến: sau khi tạo, các giá trị của nó không thay đổi. Khi cần một giá trị mới, ta tạo một đối tượng mới. Điều này làm giảm những thay đổi ngầm và giúp phép so sánh có ý nghĩa rõ ràng.
+Value objects should usually be immutable: after creation, their values do not change. When a new value is needed, a new object is created. This reduces implicit mutations and gives comparison a clear meaning.
 
-| Đặc điểm | Entity | Value object |
+| Characteristic | Entity | Value object |
 |---|---|---|
-| Nhận diện | Định danh ổn định | Giá trị cấu thành |
-| Vòng đời | Có thể thay đổi trạng thái theo thời gian | Thường bất biến |
-| So sánh | Chủ yếu theo định danh | Theo giá trị |
-| Ví dụ | Đơn hàng, khách hàng, hợp đồng | Tiền, địa chỉ, khoảng thời gian |
+| Identification | Stable identity | Constituent values |
+| Lifecycle | Can change state over time | Typically immutable |
+| Comparison | Primarily by identity | By value |
+| Examples | Order, customer, contract | Money, address, date range |
 
-Một lưu ý quan trọng: entity trong mô hình nghiệp vụ không tự động đồng nghĩa với entity của JPA. Entity nghiệp vụ nói về định danh và vòng đời trong miền. `@Entity` của JPA nói về cách framework ánh xạ một lớp vào cơ sở dữ liệu. Một dự án có thể dùng cùng một lớp cho cả hai mục đích, hoặc tách mô hình nghiệp vụ khỏi persistence entity để giảm phụ thuộc vào ORM. Đây là quyết định kiến trúc và có chi phí đi kèm, không phải một quy tắc tuyệt đối.
+An important note: an entity in the business model is not automatically synonymous with a JPA entity. A business entity is about identity and lifecycle in the domain. JPA's `@Entity` is about how the framework maps a class to a database. A project can use the same class for both purposes, or separate the business model from the persistence entity to reduce ORM coupling. That is an architectural decision with trade-offs, not an absolute rule.
 
-## 4. Đặt trạng thái và hành vi cạnh nhau
+## 4. Placing state and behavior together
 
-Một mô hình thể hiện nghiệp vụ tốt thường giữ dữ liệu liên quan cùng những hành vi hợp lệ của dữ liệu đó. Nếu một đơn hàng có trạng thái và các quy tắc chuyển trạng thái, lớp `Order` là nơi tự nhiên để thể hiện những hành vi như xác nhận, giao hàng hoặc hủy đơn.
+A model that expresses the business well usually keeps related data together with the valid behaviors for that data. If an order has states and transition rules, the `Order` class is the natural place to express behaviors like confirming, shipping, or cancelling an order.
 
-Ví dụ, đơn hàng có vòng đời đơn giản:
+For example, an order has a simple lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> CONFIRMED: confirm khi có dòng hàng
+    DRAFT --> CONFIRMED: confirm when it has order lines
     CONFIRMED --> SHIPPED: ship
     DRAFT --> CANCELLED: cancel
-    CONFIRMED --> CANCELLED: cancel trước khi giao
+    CONFIRMED --> CANCELLED: cancel before shipping
     SHIPPED --> [*]
     CANCELLED --> [*]
 ```
 
-Quy tắc ở ví dụ này là: chỉ đơn nháp mới được thêm dòng hàng; chỉ đơn nháp có ít nhất một dòng hàng mới được xác nhận; chỉ đơn đã xác nhận mới được giao; đơn đã giao không thể hủy. Trạng thái không nên bị thay đổi tùy tiện từ bên ngoài vì như vậy các điều kiện có thể bị bỏ qua.
+The rules in this example are: only a draft order can have lines added; only a draft order with at least one line can be confirmed; only a confirmed order can be shipped; a shipped order cannot be cancelled. State should not be modified arbitrarily from outside, because doing so could bypass these conditions.
 
-Một mô hình Java minh họa:
+An illustrative Java model:
 
 ```java
 public enum OrderStatus {
@@ -104,16 +104,16 @@ public record OrderLine(
     public OrderLine {
         if (productCode == null || productCode.isBlank()) {
             throw new IllegalArgumentException(
-                    "Mã sản phẩm không được để trống");
+                    "Product code must not be blank");
         }
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                    "Số lượng phải lớn hơn 0");
+                    "Quantity must be greater than 0");
         }
         Objects.requireNonNull(unitPrice, "unitPrice");
         if (unitPrice.signum() < 0) {
             throw new IllegalArgumentException(
-                    "Đơn giá không được âm");
+                    "Unit price must not be negative");
         }
     }
 
@@ -123,9 +123,9 @@ public record OrderLine(
 }
 ```
 
-`OrderLine` là một value object nhỏ: nó chứa mã sản phẩm, số lượng và đơn giá áp dụng cho dòng hàng. Constructor kiểm tra điều kiện để một dòng hàng không thể được tạo với số lượng bằng không hoặc đơn giá âm. Phương thức `subtotal()` biểu diễn cách tính thành tiền của dòng hàng.
+`OrderLine` is a small value object: it holds the product code, quantity, and unit price applied to the line. Its constructor validates conditions so an order line cannot be created with zero quantity or a negative unit price. The `subtotal()` method expresses how the line subtotal is calculated.
 
-Mô hình đơn hàng có thể giữ trạng thái và các hành vi:
+The order model can hold state and behaviors:
 
 ```java
 public class Order {
@@ -152,7 +152,7 @@ public class Order {
         ensureDraft();
         if (lines.isEmpty()) {
             throw new IllegalStateException(
-                    "Đơn hàng phải có ít nhất một dòng hàng");
+                    "Order must have at least one order line");
         }
         status = OrderStatus.CONFIRMED;
     }
@@ -160,7 +160,7 @@ public class Order {
     public void ship() {
         if (status != OrderStatus.CONFIRMED) {
             throw new IllegalStateException(
-                    "Chỉ đơn đã xác nhận mới được giao");
+                    "Only confirmed orders can be shipped");
         }
         status = OrderStatus.SHIPPED;
     }
@@ -169,7 +169,7 @@ public class Order {
         if (status == OrderStatus.SHIPPED
                 || status == OrderStatus.CANCELLED) {
             throw new IllegalStateException(
-                    "Không thể hủy đơn ở trạng thái hiện tại");
+                    "Cannot cancel order in current status");
         }
         status = OrderStatus.CANCELLED;
     }
@@ -177,7 +177,7 @@ public class Order {
     private void ensureDraft() {
         if (status != OrderStatus.DRAFT) {
             throw new IllegalStateException(
-                    "Chỉ đơn nháp mới được thay đổi dòng hàng");
+                    "Only draft orders can modify order lines");
         }
     }
 
@@ -191,46 +191,46 @@ public class Order {
 }
 ```
 
-Đoạn mã sử dụng `UUID` làm định danh minh họa và `BigDecimal` cho phép tính tiền để tránh sai số nhị phân thường gặp khi dùng `double`. Trong ứng dụng tài chính thực tế, nên mô hình hóa cả loại tiền tệ, quy tắc làm tròn và độ chính xác; chỉ lưu một `BigDecimal` chưa thể hiện đầy đủ mọi quy tắc tiền tệ.
+The snippet uses `UUID` as an illustrative identifier and `BigDecimal` for monetary calculations to avoid the binary precision errors common with `double`. In real financial applications, currency type, rounding rules, and precision should also be modeled; storing only a `BigDecimal` does not fully capture all currency rules.
 
-Điểm quan trọng trong ví dụ là bên gọi không thể tự đặt `status` thành `SHIPPED`. Nó phải gọi `ship()`, và hành vi này tự kiểm tra điều kiện. Nhờ đó, bất biến của đơn hàng được bảo vệ ở chính nơi mô hình quản lý trạng thái. Ví dụ dùng `IllegalStateException` để giữ mã ngắn; hệ thống lớn hơn có thể định nghĩa exception nghiệp vụ riêng như `OrderCannotBeShippedException` để tầng ứng dụng hoặc trình bày ánh xạ theo hợp đồng phù hợp.
+The key point in the example is that callers cannot directly set `status` to `SHIPPED`. They must call `ship()`, and that behavior checks the precondition itself. As a result, the order's invariants are protected at the very place where the model manages its state. The example uses `IllegalStateException` to keep the code concise; larger systems may define dedicated business exceptions like `OrderCannotBeShippedException` so the application or presentation layer can map them according to the appropriate contract.
 
-## 5. Bất biến bảo vệ ý nghĩa của khái niệm
+## 5. Invariants protect the meaning of concepts
 
-Bất biến là điều kiện phải luôn đúng đối với một đối tượng hoặc trong một phạm vi nghiệp vụ. Ví dụ:
+An invariant is a condition that must always hold true for an object or within a business boundary. For example:
 
-- Một dòng hàng phải có số lượng lớn hơn không.
-- Đơn hàng đã xác nhận phải có ít nhất một dòng hàng.
-- Đơn hàng đã giao không thể quay lại trạng thái nháp.
-- Một khoản thanh toán không thể có số tiền âm.
-- Hạn mức còn lại không được âm sau khi cấp tín dụng.
+- An order line must have a quantity greater than zero.
+- A confirmed order must have at least one order line.
+- A shipped order cannot return to draft status.
+- A payment cannot have a negative amount.
+- Remaining credit limit cannot be negative after credit is granted.
 
-Nếu các điều kiện này chỉ được kiểm tra trong controller, một đường gọi khác như message handler, batch job hoặc tác vụ nội bộ có thể bỏ qua chúng. Đưa bất biến vào mô hình nghiệp vụ giúp mọi đường vào đều phải tuân theo cùng quy tắc.
+If these conditions are checked only in a controller, another call path such as a message handler, batch job, or internal task could bypass them. Putting invariants inside the business model ensures every entry point must obey the same rules.
 
-Cần phân biệt kiểm tra dữ liệu đầu vào với bất biến nghiệp vụ:
+Input validation should be distinguished from business invariants:
 
-| Kiểm tra | Ví dụ | Nơi thường phù hợp |
+| Check | Example | Usually Appropriate Location |
 |---|---|---|
-| Cấu trúc/giao thức | JSON có trường `quantity`, ngày đúng định dạng | Tầng trình bày hoặc DTO |
-| Quy tắc của khái niệm | Số lượng phải dương, đơn nháp mới được thêm hàng | Mô hình nghiệp vụ |
-| Quy tắc phối hợp ca sử dụng | Người dùng hiện tại có quyền thao tác trên đơn này | Tầng ứng dụng và cơ chế phân quyền |
-| Ràng buộc lưu trữ | Mã đơn hàng có unique constraint | Cơ sở dữ liệu và adapter truy cập dữ liệu |
+| Structure/protocol | JSON has a `quantity` field, valid date format | Presentation layer or DTO |
+| Concept rule | Quantity must be positive, only draft orders can add lines | Business model |
+| Use case coordination rule | Current user has permission to act on this order | Application layer and authorization mechanism |
+| Storage constraint | Order code has a unique constraint | Database and data access adapter |
 
-Một kiểm tra có thể xuất hiện ở nhiều tầng vì mục tiêu khác nhau. Ví dụ, controller có thể từ chối số lượng âm để phản hồi sớm và rõ cho client, trong khi `OrderLine` vẫn phải bảo vệ điều kiện số lượng dương để mô hình luôn hợp lệ dù được tạo từ đâu.
+A check can appear in multiple layers for different purposes. For example, a controller can reject a negative quantity to give early, clear feedback to the client, while `OrderLine` must still enforce the positive-quantity condition so the model remains valid regardless of where it is constructed.
 
-Không nên để tầng nghiệp vụ phụ thuộc vào request DTO hoặc annotation validation của web framework chỉ để kiểm tra những quy tắc cốt lõi. Dữ liệu có thể được tạo từ nhiều nguồn, còn quy tắc phải tồn tại cùng khái niệm mà nó bảo vệ.
+The business layer should not depend on request DTOs or web framework validation annotations just to enforce core rules. Data may be created from many sources, whereas rules must live alongside the concepts they protect.
 
-## 6. Phân biệt hành vi của mô hình với điều phối ứng dụng
+## 6. Distinguishing model behavior from application orchestration
 
-Một câu hỏi thường gặp là: logic nên nằm trong entity, domain service hay application service?
+A common question is: should logic live in an entity, a domain service, or an application service?
 
-Có thể dùng các nguyên tắc sau để quyết định:
+These principles can guide the decision:
 
-- Nếu hành vi thay đổi trạng thái hoặc bảo vệ quy tắc của một khái niệm, hãy cân nhắc đặt hành vi đó trong entity hoặc value object liên quan. Ví dụ: `order.confirm()`.
-- Nếu quy tắc nghiệp vụ không tự nhiên thuộc về một đối tượng đơn lẻ, một domain service có thể diễn đạt phép tính hoặc quyết định đó. Ví dụ: chính sách phân bổ một đơn hàng vào nhiều kho.
-- Nếu công việc là điều phối các bước của một ca sử dụng, application service thường phù hợp. Ví dụ: tải đơn hàng, kiểm tra quyền, gọi hành vi xác nhận, lưu kết quả và phát sự kiện.
+- If a behavior mutates state or protects rules of a single concept, consider placing it in the corresponding entity or value object. For example: `order.confirm()`.
+- If a business rule does not naturally belong to a single object, a domain service can express that calculation or decision. For example: a policy for allocating an order across multiple warehouses.
+- If the job is orchestrating the steps of a use case, an application service is usually appropriate. For example: loading the order, checking permissions, invoking the confirm behavior, saving the result, and publishing an event.
 
-Application service có thể điều phối mà không cần tự chứa toàn bộ quy tắc. Một ví dụ đơn giản:
+An application service can orchestrate without containing all the rules itself. A simple example:
 
 ```java
 public class ConfirmOrderService {
@@ -251,56 +251,56 @@ public class ConfirmOrderService {
 }
 ```
 
-Trong ví dụ, service tìm đơn hàng và điều phối việc xác nhận, còn `Order.confirm()` kiểm tra trạng thái và số dòng hàng. `OrderRepository` là hợp đồng truy cập mà tầng ứng dụng sử dụng; implementation có thể dựa trên JPA, JDBC hoặc một cơ chế lưu trữ khác.
+In this example, the service finds the order and orchestrates confirmation, while `Order.confirm()` checks the status and line count. `OrderRepository` is the access contract used by the application layer; its implementation may be backed by JPA, JDBC, or another storage mechanism.
 
-Tùy quy mô hệ thống, ranh giới giữa application service và business service có thể được tổ chức khác nhau. Một ứng dụng đơn giản không cần tạo một lớp service cho mỗi phương thức. Điều cần tránh là để quy tắc quan trọng bị phân tán thành nhiều câu lệnh cập nhật trạng thái ở controller, job và repository mà không có một nơi nào chịu trách nhiệm bảo vệ chúng.
+Depending on system scale, the boundary between application service and business service can be organized differently. A simple application does not need a separate service class for every method. What must be avoided is letting important rules scatter into state-update statements across controllers, jobs, and repositories with no single place responsible for protecting them.
 
-## 7. Giữ mô hình nghiệp vụ độc lập với chi tiết kỹ thuật
+## 7. Keeping the business model independent of technical details
 
-Tầng nghiệp vụ cần tập trung vào ý nghĩa của khái niệm. Vì vậy, mô hình nên hạn chế phụ thuộc trực tiếp vào:
+The business layer needs to focus on the meaning of concepts. Therefore, the model should minimize direct dependencies on:
 
-- Kiểu request/response của HTTP hoặc framework web.
-- Câu SQL, tên bảng và chi tiết database.
-- API cụ thể của ORM hoặc thư viện messaging, trừ khi dự án chủ động chấp nhận sự gắn kết đó.
-- Biến môi trường, cấu hình triển khai và thông tin kết nối.
-- Quy tắc hiển thị như định dạng ngày giờ hoặc chuỗi tiền tệ cho giao diện.
+- HTTP request/response types or web frameworks.
+- SQL queries, table names, and database details.
+- Specific ORM or messaging library APIs, unless the project intentionally accepts that coupling.
+- Environment variables, deployment configuration, and connection details.
+- Display rules such as UI date-time formatting or currency string formatting.
 
-Ví dụ, `Order.confirm()` nên biểu đạt hành động xác nhận đơn hàng. Nó không cần biết phải trả HTTP 200, cập nhật cột nào trong bảng `orders`, hay ghi JSON ra message broker. Các tầng ngoài chịu trách nhiệm chuyển đổi và điều phối những công việc đó.
+For example, `Order.confirm()` should express the action of confirming an order. It does not need to know how to return HTTP 200, which column to update in the `orders` table, or how to write JSON to a message broker. Outer layers are responsible for translating and coordinating those tasks.
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart TD
     A["REST Controller / Message Handler"] --> B["Application Service"]
     B --> C["Order: confirm()"]
-    C --> D["Kiểm tra bất biến và thay đổi trạng thái"]
+    C --> D["Check invariants and mutate state"]
     B --> E["OrderRepository"]
     E --> F["JPA / JDBC Adapter"]
     F --> G[("Database")]
 ```
 
-Sơ đồ thể hiện các trách nhiệm logic. Chúng có thể cùng chạy trong một tiến trình Java; tách tầng nghiệp vụ khỏi tầng trình bày và truy cập dữ liệu không đồng nghĩa phải triển khai chúng thành các dịch vụ riêng. Hướng phụ thuộc cụ thể còn tùy cách tổ chức interface và adapter của dự án.
+The diagram shows logical responsibilities. They can all run inside a single Java process; separating the business layer from the presentation and data access layers does not imply deploying them as separate services. The concrete dependency direction also depends on how the project organizes its interfaces and adapters.
 
-Một số hệ thống dùng trực tiếp JPA entity làm mô hình nghiệp vụ để giảm chuyển đổi và đơn giản hóa ứng dụng. Cách này có thể hợp lý khi miền đơn giản và nhóm hiểu rõ mức phụ thuộc vào persistence. Với miền phức tạp hoặc cần nhiều cách lưu trữ, tách mô hình nghiệp vụ khỏi persistence model có thể giúp quy tắc ít bị ảnh hưởng khi công nghệ dữ liệu thay đổi. Cả hai đều là lựa chọn có trade-off; không có một cách duy nhất phù hợp cho mọi ứng dụng.
+Some systems use JPA entities directly as the business model to reduce mapping and simplify the application. This can make sense when the domain is simple and the team clearly understands the persistence coupling. For complex domains or when multiple storage strategies are needed, separating the business model from the persistence model can insulate rules from data technology changes. Both are choices with trade-offs; there is no single approach suitable for every application.
 
-## 8. Kiểm thử hành vi và trạng thái nghiệp vụ
+## 8. Testing business behaviors and states
 
-Khi hành vi được biểu diễn thành phương thức có tên rõ ràng, kiểm thử có thể tập trung vào các quy tắc mà người làm nghiệp vụ quan tâm. Không nhất thiết phải khởi động Spring hoặc database để kiểm tra một chuyển trạng thái.
+When behaviors are expressed as clearly named methods, tests can focus on the rules business stakeholders care about. You do not necessarily need to start Spring or a database to verify a state transition.
 
-Ví dụ, các trường hợp cần kiểm tra cho `Order`:
+For example, test cases for `Order`:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Tạo đơn mới | Trạng thái là `DRAFT` |
-| Thêm dòng hàng hợp lệ khi còn nháp | Dòng hàng được thêm |
-| Thêm dòng hàng khi đã xác nhận | Bị từ chối |
-| Xác nhận đơn không có dòng hàng | Bị từ chối |
-| Xác nhận đơn có dòng hàng | Chuyển sang `CONFIRMED` |
-| Giao đơn đã xác nhận | Chuyển sang `SHIPPED` |
-| Giao đơn nháp | Bị từ chối |
-| Hủy đơn đã giao | Bị từ chối |
+| Create a new order | Status is `DRAFT` |
+| Add a valid line while in draft | Line is added |
+| Add a line when already confirmed | Rejected |
+| Confirm an order with no lines | Rejected |
+| Confirm an order with lines | Transitions to `CONFIRMED` |
+| Ship a confirmed order | Transitions to `SHIPPED` |
+| Ship a draft order | Rejected |
+| Cancel a shipped order | Rejected |
 
-Một unit test có thể kiểm tra hành vi:
+A unit test can verify behavior:
 
 ```java
 @Test
@@ -314,7 +314,7 @@ void cannotShipDraftOrder() {
 }
 ```
 
-Và kiểm tra một chuyển trạng thái hợp lệ:
+And test a valid state transition:
 
 ```java
 @Test
@@ -332,23 +332,22 @@ void confirmsOrderWhenItHasAtLeastOneLine() {
 }
 ```
 
-Các bài kiểm thử này xác nhận quy tắc của mô hình. Integration test vẫn cần thiết để kiểm tra việc lưu và tải trạng thái, mapping ORM, transaction và các ràng buộc database. Kiểm thử ở hai phạm vi trả lời hai câu hỏi khác nhau: mô hình có tuân thủ quy tắc không, và hệ thống có lưu/khôi phục mô hình đúng không?
+These tests verify the model's rules. Integration tests are still needed to verify saving and loading state, ORM mapping, transactions, and database constraints. Testing at these two scopes answers two different questions: does the model obey the rules, and does the system persist and restore the model correctly?
 
-## 9. Tránh mô hình chỉ chứa dữ liệu hoặc mô hình hóa quá mức
+## 9. Avoiding data-only models or over-modeling
 
-Một mô hình chỉ có getter/setter và không giữ quy tắc thường được gọi là *anemic domain model*. Kiểu mô hình này không tự động sai: nó có thể phù hợp với ứng dụng CRUD đơn giản, nơi phần lớn hành vi là đọc và ghi dữ liệu. Nhưng khi có nhiều trạng thái và quy tắc, việc để mọi quyết định trong các service thủ tục có thể làm quy tắc bị phân tán.
+A model that only has getters/setters and holds no rules is often called an *anemic domain model*. This style is not automatically wrong: it can fit simple CRUD applications where most behavior is reading and writing data. However, when there are many states and rules, placing every decision inside procedural services can cause rules to scatter.
 
-Ở chiều ngược lại, không nên tạo abstraction chỉ để làm mô hình trông phức tạp. Nếu một khái niệm chỉ có hai trường đơn giản và không có hành vi riêng, một lớp nhỏ hoặc kiểu dữ liệu có thể đã đủ. Một value object, domain service hay aggregate chỉ nên xuất hiện khi nó làm rõ một khái niệm, bảo vệ một quy tắc hoặc tạo ranh giới có ích.
+Conversely, you should not create abstractions merely to make the model look sophisticated. If a concept only has two simple fields and no dedicated behavior, a small class or data type may suffice. A value object, domain service, or aggregate should only appear when it clarifies a concept, protects a rule, or establishes a useful boundary.
 
-Các dấu hiệu nên xem xét lại thiết kế:
+Signs to revisit the design:
 
-- Cùng một điều kiện trạng thái được lặp lại trong nhiều controller hoặc service.
-- Bất kỳ thành phần nào cũng có thể đặt trạng thái tùy ý bằng setter công khai.
-- Tên lớp và phương thức không khớp thuật ngữ mà nghiệp vụ sử dụng.
-- Mô hình chứa nhiều kiểu HTTP, JPA hoặc SQL dù các chi tiết đó không giúp diễn đạt quy tắc.
-- Nhiều lớp trung gian chỉ chuyển tiếp dữ liệu mà không có trách nhiệm rõ ràng.
+- The same state condition is duplicated across multiple controllers or services.
+- Any component can arbitrarily change state via public setters.
+- Class and method names do not match the terminology used by the business.
+- The model contains many HTTP, JPA, or SQL types even though those details do not help express rules.
+- Multiple intermediary layers merely pass data through without clear responsibilities.
 
-DDD cung cấp các kỹ thuật như entity, value object, aggregate và domain service để mô hình hóa miền phức tạp. Có thể áp dụng từng kỹ thuật khi cần; không cần triển khai đầy đủ DDD hoặc ép mọi ứng dụng vào một cấu trúc giống nhau.
+DDD provides techniques such as entity, value object, aggregate, and domain service for modeling complex domains. Each technique can be applied as needed; there is no need to adopt full DDD or force every application into the same structure.
 
-Khi thiết kế tầng nghiệp vụ, hãy bắt đầu từ một quy trình thực tế: xác định các khái niệm mà người dùng nghiệp vụ nhắc đến, trạng thái hợp lệ của chúng, hành động làm thay đổi trạng thái và điều kiện phải luôn đúng. Sau đó chọn cách biểu diễn vừa đủ để các quy tắc quan trọng có tên, có nơi chịu trách nhiệm và có thể được kiểm thử độc lập.
-
+When designing the business layer, start from a real workflow: identify the concepts business users talk about, their valid states, the actions that change state, and the conditions that must always hold. Then choose a representation that is just sufficient so important rules have names, have an owner responsible for them, and can be tested independently.

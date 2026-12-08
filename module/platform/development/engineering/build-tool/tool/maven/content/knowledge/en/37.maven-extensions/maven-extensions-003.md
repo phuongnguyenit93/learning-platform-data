@@ -1,19 +1,19 @@
-# Tạo Mojo, khai báo goal và nhận tham số cấu hình trong Maven
+# Creating a Mojo, Declaring Goals, and Receiving Configuration Parameters in Maven
 
-## 1. Bức tranh tổng quan
+## 1. Big Picture
 
-Maven không chỉ chạy những plugins có sẵn như Compiler, Surefire hoặc JAR Plugin. Một nhóm phát triển có thể tự viết **Maven plugin bằng Java** để thực thi logic build riêng: kiểm tra quy ước dự án, tạo metadata, kiểm tra cấu hình, hỗ trợ code generation hoặc đưa một tác vụ nội bộ thành lệnh Maven dùng được trong CI.
+Maven does not only run built-in plugins like Compiler, Surefire, or the JAR Plugin. A development team can write its own **Maven plugin in Java** to execute custom build logic: enforcing project conventions, generating metadata, validating configuration, assisting code generation, or packaging an internal task as a Maven command usable in CI.
 
-Trong thuật ngữ Maven:
-- **Plugin** là một artifact Java có `<packaging>maven-plugin</packaging>`, chứa một hoặc nhiều **goals**.
-- **Mojo** là lớp Java hiện thực một goal, thường `extends AbstractMojo` và có method `execute()`.
-- **Goal** là tên tác vụ xuất hiện trong câu lệnh `mvn plugin-prefix:goal` hoặc `mvn groupId:artifactId:version:goal`.
-- **Plugin descriptor** ở `META-INF/maven/plugin.xml` là metadata giúp Maven biết plugin chứa goals nào, implementation class, parameters và yêu cầu thực thi.
-- **`@Mojo`** đánh dấu lớp Java trở thành một goal và khai báo thuộc tính goal.
-- **`@Parameter`** công bố một field/setter là input có thể nhận từ `<configuration>`, system/user property `-D...` hoặc biểu thức Maven.
-- **Lifecycle phase** như `validate`, `compile` và `verify` là các mốc xây dựng; goal chỉ chạy theo lifecycle nếu có binding phù hợp.
+In Maven terminology:
+- **Plugin** is a Java artifact with `<packaging>maven-plugin</packaging>` containing one or more **goals**.
+- **Mojo** is the Java class implementing a goal, usually `extends AbstractMojo` with an `execute()` method.
+- **Goal** is the task name appearing in commands like `mvn plugin-prefix:goal` or `mvn groupId:artifactId:version:goal`.
+- **Plugin descriptor** at `META-INF/maven/plugin.xml` is the metadata telling Maven which goals the plugin contains, their implementation classes, parameters, and execution requirements.
+- **`@Mojo`** marks a Java class as a goal and declares goal attributes.
+- **`@Parameter`** exposes a field/setter as an input accepted from `<configuration>`, system/user property `-D...`, or a Maven expression.
+- **Lifecycle phases** such as `validate`, `compile`, and `verify` are build milestones; a goal only runs during the lifecycle if it has an appropriate binding.
 
-Một sơ đồ:
+A diagram:
 
 ```text
 Maven project consuming a plugin
@@ -40,38 +40,38 @@ Maven project consuming a plugin
           Maven getLog() / errors
 ```
 
-**Kết quả học tập:** tự xây được một plugin Java 17 hoàn chỉnh, tạo descriptor, cài plugin vào local repository, gọi goal qua tọa độ đầy đủ, cấu hình bằng POM và `-D`, bind goal vào `validate`, đọc lỗi tham số, viết tests và hiểu các giới hạn về bảo mật, tương thích phiên bản, parallel builds.
+**Learning outcomes:** build a complete Java 17 plugin yourself, generate its descriptor, install the plugin into a local repository, invoke the goal via full coordinates, configure it with POM and `-D`, bind the goal to `validate`, interpret parameter errors, write tests, and understand constraints around security, version compatibility, and parallel builds.
 
-> Bài thực hành dùng Apache Maven **3.9.x** và Maven Plugin Tools / Maven Plugin Plugin **3.16.0**, là các phiên bản đã được Apache phát hành. Trong POM mẫu, Maven Plugin API dùng `3.9.16` và Java target là `17`. Đây là **các phiên bản được ghim cho bài thực hành**, không phải lời khẳng định mọi bản đó luôn mới nhất. Cần JDK 17+ và nguồn Maven artifacts được phép dùng.
+> This lab uses Apache Maven **3.9.x** and Maven Plugin Tools / Maven Plugin Plugin **3.16.0**, which are released Apache versions. In the sample POM, Maven Plugin API uses `3.9.16` and the Java target is `17`. These are **pinned versions for the lab**, not a claim that they will always remain the latest. JDK 17+ and authorized Maven artifact sources are required.
 
-Tài liệu chính thức chính: [Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html), [Using Plugin Tools Annotations](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/using-annotations.html) và [Maven Plugin Plugin](https://maven.apache.org/plugin-tools/maven-plugin-plugin/).
+Primary official docs: [Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html), [Using Plugin Tools Annotations](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/using-annotations.html), and [Maven Plugin Plugin](https://maven.apache.org/plugin-tools/maven-plugin-plugin/).
 
-## 2. Maven plugin khác thư viện Java thông thường
+## 2. How a Maven Plugin Differs from a Regular Java Library
 
-Cả hai đều có thể phát hành JAR, nhưng mục đích và cách Maven sử dụng khác nhau.
+Both can be published as JARs, but their purpose and how Maven uses them differ.
 
-| Chủ đề | Java library | Maven plugin |
+| Topic | Java Library | Maven Plugin |
 | --- | --- | --- |
-| `packaging` thường dùng | `jar` | `maven-plugin` |
-| Mục đích | Class/method cho application | Goal tác động quy trình build |
-| API | Tùy library | `Mojo`/`AbstractMojo`, plugin APIs |
-| Metadata quan trọng | POM, JAR | POM, JAR **và plugin descriptor** |
-| Cách gọi | Import/use trong Java source | `mvn group:artifact:version:goal` |
-| Tham số | Java args/constructors/config | Maven `@Parameter` + POM + `-D` |
-| Vòng đời | Được build bởi Maven | Có thể chạy trong lifecycle của project khác |
-| Phạm vi quyền | Theo JVM chạy application | Theo JVM/CI đang chạy Maven build |
+| Typical `packaging` | `jar` | `maven-plugin` |
+| Purpose | Classes/methods for an application | Goals acting on the build process |
+| API | Library-dependent | `Mojo`/`AbstractMojo`, plugin APIs |
+| Key metadata | POM, JAR | POM, JAR, **and plugin descriptor** |
+| How invoked | Imported/used in Java source | `mvn group:artifact:version:goal` |
+| Parameters | Java args/constructors/config | Maven `@Parameter` + POM + `-D` |
+| Lifecycle | Built by Maven | Can run inside another project's lifecycle |
+| Privilege scope | That of the JVM running the application | That of the JVM/CI running the Maven build |
 
-**Maven plugin là code thực thi trong môi trường build**. Nó có thể đọc filesystem, biến môi trường, sử dụng network và (nếu được cấu hình) credentials của CI. Một custom goal cần được review như build-time executable code, không xem chỉ là file cấu hình vô hại.
+**A Maven plugin is executable code in the build environment**. It can read the filesystem, environment variables, use the network, and (if configured) access CI credentials. A custom goal must be reviewed as build-time executable code, not treated as a harmless configuration file.
 
-### 2.1. Naming convention
+### 2.1. Naming Convention
 
-Apache khuyến nghị cho third-party plugins:
+Apache recommends for third-party plugins:
 
 ```text
 my-feature-maven-plugin
 ```
 
-Ví dụ bài học chọn:
+The lesson example chooses:
 
 ```text
 groupId    = dev.learning.tools
@@ -80,23 +80,23 @@ version    = 1.0.0
 goal       = greet
 ```
 
-**Không đặt tên `maven-greet-plugin` cho plugin của tổ chức**: pattern bắt đầu bằng `maven-...-plugin` được dành cho các official Apache Maven plugins theo Maven trademark/naming guidance.
+**Do not name an organization's plugin `maven-greet-plugin`**: the pattern starting with `maven-...-plugin` is reserved for official Apache Maven plugins under Maven trademark/naming guidance.
 
-### 2.2. Plugin prefix chỉ là tên rút gọn
+### 2.2. Plugin Prefix Is Only a Shorthand
 
-Goal luôn có thể được gọi rõ ràng:
+A goal can always be invoked explicitly:
 
 ```bash
 mvn dev.learning.tools:greet-maven-plugin:1.0.0:greet
 ```
 
-Tên ngắn `greet:greet` phụ thuộc **plugin prefix mapping** và quá trình Maven khám phá plugin group: artifactId theo convention, metadata local/remote và `settings.xml` `pluginGroups`. Với plugin nội bộ mới tạo, **ưu tiên dạng đầy đủ** trong ví dụ/CI để tránh lỗi `No plugin found for prefix` hoặc vô tình dùng plugin khác cùng prefix.
+The short name `greet:greet` depends on **plugin prefix mapping** and Maven's plugin group discovery: `artifactId` by convention, local/remote metadata, and `settings.xml` `pluginGroups`. For newly created internal plugins, **prefer the full form** in examples/CI to avoid `No plugin found for prefix` errors or accidentally invoking another plugin sharing the same prefix.
 
-## 3. Kiến trúc nội bộ: @Mojo, execute() và descriptor
+## 3. Internal Architecture: `@Mojo`, `execute()`, and Descriptor
 
-### 3.1. Lớp Mojo tối giản
+### 3.1. Minimal Mojo Class
 
-Ví dụ ngắn:
+Short example:
 
 ```java
 package dev.learning.tools;
@@ -115,18 +115,18 @@ public class HelloMojo extends AbstractMojo {
 }
 ```
 
-**Đây chỉ là một đoạn class minh họa**, chưa phải project đầy đủ: muốn Maven nhận diện, phải có POM `maven-plugin`, plugin API, annotations và descriptor generator. Lab bên dưới dùng `GreetingMojo` hoàn chỉnh, không cần tạo thêm `HelloMojo`.
+**This is only an illustrative class snippet**, not a complete project: for Maven to recognize it, you need a `maven-plugin` POM, plugin API, annotations, and a descriptor generator. The lab below uses the complete `GreetingMojo`; you do not need to create `HelloMojo`.
 
-Các thành phần:
-- `@Mojo(name="hello")` đăng ký **goal name**, không đặt tên JAR.
-- `extends AbstractMojo` cung cấp `getLog()` và hạ tầng của Maven Mojo.
-- `execute()` là điểm bắt đầu goal.
-- `getLog().info(...)` dùng Maven logger thay vì in bừa bằng `System.out.println`.
-- `MojoExecutionException` báo lỗi kỹ thuật khi goal không thể thực hiện.
+Parts:
+- `@Mojo(name="hello")` registers the **goal name**, not the JAR name.
+- `extends AbstractMojo` provides `getLog()` and Maven Mojo infrastructure.
+- `execute()` is the goal entry point.
+- `getLog().info(...)` uses the Maven logger instead of printing ad hoc with `System.out.println`.
+- `MojoExecutionException` reports a technical failure when the goal cannot execute.
 
-### 3.2. Annotation là đầu vào để sinh descriptor
+### 3.2. Annotations Are Inputs for Generating the Descriptor
 
-Maven Plugin Tools quét classes và annotations khi xây plugin. Plugin Plugin sinh metadata:
+Maven Plugin Tools scans classes and annotations while building the plugin. The Plugin Plugin generates metadata:
 
 ```text
 greet-maven-plugin-1.0.0.jar
@@ -136,29 +136,29 @@ greet-maven-plugin-1.0.0.jar
     +-- META-INF/maven/plugin.xml
 ```
 
-Descriptor cho Maven biết:
-- Goal `greet` có implementation class nào.
-- Goal có `requiresProject`, `threadSafe`, default phase hoặc scopes không.
-- Các parameters và kiểu dữ liệu.
-- User property của mỗi parameter.
-- Các defaults/required flags.
+The descriptor tells Maven:
+- Which implementation class backs goal `greet`.
+- Whether the goal has `requiresProject`, `threadSafe`, a default phase, or scopes.
+- Parameters and data types.
+- User property of each parameter.
+- Defaults and required flags.
 - Plugin dependency requirements.
 
-**Không viết `plugin.xml` bằng tay cho lab annotation-based này.** `maven-plugin-plugin:descriptor` được bind trong lifecycle của `maven-plugin` packaging; chạy `package` sẽ tạo descriptor và đóng gói vào JAR. Không cần gọi goal tạo descriptor thủ công sau mỗi lần build.
+**Do not write `plugin.xml` by hand for this annotation-based lab.** `maven-plugin-plugin:descriptor` is bound in the `maven-plugin` packaging lifecycle; running `package` generates the descriptor and packs it into the JAR. You do not need to invoke the descriptor generation goal manually after each build.
 
-### 3.3. Khi nào Maven đọc descriptor?
+### 3.3. When Does Maven Read the Descriptor?
 
-Khi consumer gọi plugin, Maven resolve plugin artifact và đọc `META-INF/maven/plugin.xml`. Nếu file này không tồn tại hoặc không có goal được yêu cầu, Maven sẽ không biết lớp Mojo cần chạy, ngay cả khi JAR chứa file `GreetingMojo.class`.
+When a consumer invokes the plugin, Maven resolves the plugin artifact and reads `META-INF/maven/plugin.xml`. If this file does not exist or lacks the requested goal, Maven will not know which Mojo class to run, even if the JAR contains `GreetingMojo.class`.
 
-Vì vậy:
-- Có annotation trong Java source **chưa đủ**.
-- Cần Maven Plugin Plugin sinh descriptor khi build.
-- Cần plugin JAR chứa descriptor.
-- Cần cài hoặc publish đúng artifact/version để consumer tải được.
+Therefore:
+- Having annotations in Java source **is not enough**.
+- Maven Plugin Plugin must generate the descriptor during the build.
+- The plugin JAR must contain the descriptor.
+- The exact artifact/version must be installed or published so the consumer can fetch it.
 
-## 4. @Mojo: định danh goal và metadata
+## 4. `@Mojo`: Goal Identity and Metadata
 
-Một khai báo có nhiều thuộc tính:
+A declaration can include multiple attributes:
 
 ```java
 @Mojo(
@@ -172,32 +172,32 @@ public class GreetingMojo extends AbstractMojo {
 }
 ```
 
-Đây là **mẫu khai báo class**, không phải file Java độc lập. Ý nghĩa:
+This is a **class declaration template**, not a standalone Java file. Meaning:
 
-| Thuộc tính | Ý nghĩa | Chú ý |
+| Attribute | Meaning | Note |
 | --- | --- | --- |
-| `name` | **Tên goal** trong CLI | Bắt buộc, không trùng goal khác trong cùng plugin |
-| `defaultPhase` | Phase mặc định dùng khi goal được bind theo cách phù hợp | **Không tự động chạy trong mọi project** |
-| `requiresProject` | Có yêu cầu Maven project/POM không | Default thường là true |
-| `threadSafe` | Khai báo goal an toàn với parallel build | Chỉ set true khi thực sự thread-safe |
-| `aggregator` | Goal có phạm vi aggregator/reactor | Không tự bật với goal xử lý từng module |
-| `requiresDependencyResolution` | Yêu cầu resolve dependencies theo scope | Có thể tăng thời gian build |
-| `requiresDependencyCollection` | Yêu cầu collection graph theo scope | Không giống resolve tất cả JARs |
-| `requiresOnline` | Goal đòi hỏi online | Không dùng nếu goal thuần local |
+| `name` | **Goal name** on the CLI | Required, unique within the same plugin |
+| `defaultPhase` | Default phase used when bound appropriately | **Does not auto-run in all projects** |
+| `requiresProject` | Whether a Maven project/POM is required | Default is typically true |
+| `threadSafe` | Declares goal safe for parallel builds | Only set true when genuinely thread-safe |
+| `aggregator` | Whether goal is aggregator/reactor-scoped | Do not enable blindly on per-module goals |
+| `requiresDependencyResolution` | Requires resolving dependencies for a scope | May increase build time |
+| `requiresDependencyCollection` | Requires collecting graph for a scope | Not the same as resolving all JARs |
+| `requiresOnline` | Goal requires online access | Do not use for purely local goals |
 
-### 4.1. Bẫy phổ biến: defaultPhase không tự tạo lifecycle binding
+### 4.1. Common Pitfall: `defaultPhase` Does Not Automatically Create a Lifecycle Binding
 
-`@Mojo(defaultPhase = LifecyclePhase.VALIDATE)` có ý nghĩa metadata cho phase phù hợp, nhưng **chỉ annotation này không làm `mvn validate` trong mọi project tự tìm và chạy plugin**.
+`@Mojo(defaultPhase = LifecyclePhase.VALIDATE)` acts as metadata for an appropriate phase, but **the annotation alone does not cause `mvn validate` in every project to discover and run the plugin**.
 
-Có hai phương thức khác nhau:
+There are two distinct ways to run it:
 
-**Gọi goal trực tiếp:**
+**Invoke the goal directly:**
 
 ```bash
 mvn dev.learning.tools:greet-maven-plugin:1.0.0:greet
 ```
 
-**Bind goal vào lifecycle trong consumer POM:**
+**Bind the goal to the lifecycle in the consumer POM:**
 
 ```xml
 <executions>
@@ -211,19 +211,19 @@ mvn dev.learning.tools:greet-maven-plugin:1.0.0:greet
 </executions>
 ```
 
-Sau khi POM consumer có `execution`, `mvn validate` chạy goal. Việc ghi `<phase>validate</phase>` tường minh giúp tutorial và pipeline dễ đọc; một số goal có default phase được Maven dùng khi execution không khai báo phase, nhưng **không bao giờ suy ra mọi project tự bind goal chỉ từ annotation**.
+Once the consumer POM has `<execution>`, `mvn validate` runs the goal. Writing `<phase>validate</phase>` explicitly makes tutorials and pipelines easier to read; some goals have a default phase used by Maven when an execution omits `<phase>`, but **never assume every project automatically binds a goal just from its annotation**.
 
-### 4.2. threadSafe không phải cờ “chạy nhanh”
+### 4.2. `threadSafe` Is Not a "Go Faster" Flag
 
-Đối với `mvn -T4`, Maven có thể thực thi modules độc lập trên nhiều threads. `threadSafe = true` là **lời cam kết của tác giả plugin**, không phải một cơ chế tự khóa shared state. Nếu goal ghi vào một file chung, port cố định hoặc sửa static mutable fields, đánh dấu threadSafe true là sai.
+With `mvn -T4`, Maven can execute independent modules across multiple threads. `threadSafe = true` is a **commitment by the plugin author**, not a mechanism that automatically locks shared state. If a goal writes to a shared file, a fixed port, or mutates static fields, marking `threadSafe = true` is wrong.
 
-Bài lab chỉ format message và ghi Maven log, không ghi shared file, nên là ví dụ đơn giản có thể khai báo threadSafe. Với goal phức tạp, kiểm concurrency của plugin dependencies, caches và các external services trước khi đánh dấu.
+This lab only formats a message and logs via Maven without writing shared files, making it a simple example eligible to declare `threadSafe`. For complex goals, audit concurrency across plugin dependencies, caches, and external services before marking it.
 
-### 4.3. requiresDependencyResolution chỉ dùng khi cần
+### 4.3. Only Use `requiresDependencyResolution` When Needed
 
-Nếu goal chỉ đọc text và Maven project artifactId, không cần resolve dependency graph. Đừng đặt `requiresDependencyResolution=ResolutionScope.TEST` vô cớ: nó có thể khiến Maven tải hàng loạt test dependencies dù goal đơn giản, làm startup chậm và thêm failure do network.
+If a goal only reads text and the Maven project's `artifactId`, there is no need to resolve the dependency graph. Do not set `requiresDependencyResolution=ResolutionScope.TEST` arbitrarily: it can force Maven to download numerous test dependencies for a simple goal, slowing startup and introducing network failure points.
 
-Một goal kiểm classpath thực sự có thể cần:
+A goal that truly inspects the classpath might need:
 
 ```java
 @Mojo(
@@ -232,11 +232,11 @@ Một goal kiểm classpath thực sự có thể cần:
 )
 ```
 
-**Đây là snippet metadata không runnable một mình**, minh họa cách yêu cầu compile dependencies. Khi dùng thực tế phải import `ResolutionScope` và có logic kiểm graph.
+**This is a non-runnable metadata snippet** illustrating how to request compile dependencies. In real usage, import `ResolutionScope` and implement graph-inspection logic.
 
-## 5. @Parameter: Maven cung cấp input vào Mojo ra sao?
+## 5. `@Parameter`: How Maven Supplies Input to a Mojo
 
-Maven inject config cho các annotated fields hoặc setters của goal. Ví dụ:
+Maven injects configuration into annotated fields or setters on the goal. Example:
 
 ```java
 @Parameter(property = "greet.message", defaultValue = "Hello")
@@ -255,34 +255,34 @@ private boolean uppercase;
 private String projectArtifactId;
 ```
 
-**Đây là tập field minh họa; lab có nguyên class với đúng fields và `execute()`.**
+**This is an illustrative set of fields; the lab has the full class with these exact fields and `execute()`.**
 
-| Thành phần `@Parameter` | Tác dụng | Ví dụ |
+| `@Parameter` Element | Effect | Example |
 | --- | --- | --- |
-| `property` | Tên property Maven có thể lấy từ `-D...` hoặc properties | `greet.name` |
-| `defaultValue` | Giá trị mặc định, có thể chứa expression Maven | `Hello` hoặc `${project.artifactId}` |
-| `required` | Maven yêu cầu giá trị sau khi cấu hình | `required = true` |
-| `readonly` | Hạn chế user cấu hình trực tiếp một thông tin hệ thống | Project artifactId |
-| `name` | Tên parameter khác tên field | `@Parameter(name="displayName")` |
-| `alias` | Tên thay thế của parameter | Hỗ trợ POM config tương thích |
-| Java field type | Kiểu converter cần đưa vào field | `String`, `boolean`, `int`, `File`, lists... |
+| `property` | Maven property name accepted from `-D...` or properties | `greet.name` |
+| `defaultValue` | Default value, may contain Maven expressions | `Hello` or `${project.artifactId}` |
+| `required` | Maven requires a value after configuration | `required = true` |
+| `readonly` | Restricts user from directly configuring system info | Project `artifactId` |
+| `name` | Parameter name differing from field name | `@Parameter(name="displayName")` |
+| `alias` | Alternative parameter name | Supports compatible POM configs |
+| Java field type | Converter target type injected into field | `String`, `boolean`, `int`, `File`, lists... |
 
-### 5.1. property khác tên POM element
+### 5.1. `property` Differs from the POM Element Name
 
-Với field `private String name`:
+With field `private String name`:
 
 ```java
 @Parameter(property = "greet.name", required = true)
 private String name;
 ```
 
-Cách cung cấp từ CLI:
+Supplying from the CLI:
 
 ```bash
 mvn dev.learning.tools:greet-maven-plugin:1.0.0:greet -Dgreet.name=Lan
 ```
 
-Cách cung cấp từ POM plugin configuration:
+Supplying from POM plugin configuration:
 
 ```xml
 <configuration>
@@ -290,22 +290,22 @@ Cách cung cấp từ POM plugin configuration:
 </configuration>
 ```
 
-**Lưu ý:** POM element là `<name>` (hoặc tên được khai báo qua `name`), trong khi `greet.name` là **tên property** cho `-D`. Đừng viết `<greet.name>Lan</greet.name>` rồi mặc định Maven hiểu như cùng một parameter.
+**Note:** the POM element is `<name>` (or the name declared via `name`), whereas `greet.name` is the **property name** for `-D`. Do not write `<greet.name>Lan</greet.name>` assuming Maven treats it as the same parameter.
 
-### 5.2. required không thay domain validation
+### 5.2. `required` Does Not Replace Domain Validation
 
-`@Parameter(required=true)` giúp Maven fail khi không inject được parameter bắt buộc. Nhưng cần **tự kiểm tra** những giá trị không hợp lệ như:
-- Chuỗi `"   "` chỉ có khoảng trắng.
-- Số nguyên `0` hoặc số âm cho repeat count.
-- File path không nằm trong project output directory.
-- Tên package không hợp lệ.
-- Token/cấu hình chứa format bất ngờ.
+`@Parameter(required=true)` causes Maven to fail if a required parameter cannot be injected. However, you still need to **validate invalid values yourself**, such as:
+- A string `"   "` containing only whitespace.
+- Integer `0` or a negative number for repeat count.
+- A file path outside the project output directory.
+- An invalid package name.
+- A token/configuration with an unexpected format.
 
-Lab kiểm `name.isBlank()` và `1 ≤ times ≤ 5` bên trong `execute()`. `required=true` cộng với `defaultValue` không có nghĩa user buộc phải truyền tay: nếu default tạo giá trị hợp lệ thì parameter không còn thiếu.
+The lab checks `name.isBlank()` and `1 <= times <= 5` inside `execute()`. `required=true` combined with `defaultValue` does not force the user to pass it manually: if the default yields a valid value, the parameter is no longer missing.
 
-### 5.3. defaultValue và Maven expressions
+### 5.3. `defaultValue` and Maven Expressions
 
-`@Parameter(defaultValue = "${project.artifactId}", readonly=true)` lấy artifactId của consumer project theo Maven expression evaluator. Các expressions thường gặp:
+`@Parameter(defaultValue = "${project.artifactId}", readonly=true)` retrieves the consumer project's `artifactId` via Maven's expression evaluator. Common expressions:
 
 ```text
 ${project.groupId}
@@ -316,13 +316,13 @@ ${session}
 ${settings}
 ```
 
-Cần có **Maven execution context phù hợp**, kiểu field phù hợp và module context rõ. Không tự suy ra `${project.artifactId}` là tên plugin: khi goal chạy ở consumer project, nó thường trỏ đến **consumer artifactId**.
+Requires an **appropriate Maven execution context**, matching field type, and clear module context. Do not assume `${project.artifactId}` is the plugin's name: when the goal runs on a consumer project, it usually points to the **consumer's `artifactId`**.
 
-Nếu plugin dùng `MavenProject` hoặc session objects thay vì String expressions, cần thêm API dependencies đúng scope và cân nhắc Maven 3/Maven 4 compatibility. Với bài đầu tiên dùng String giúp tách rõ parameter injection.
+If a plugin uses `MavenProject` or session objects instead of `String` expressions, add the proper API dependencies/scopes and consider Maven 3/Maven 4 compatibility. Using `String` in the first lesson keeps parameter injection clear.
 
-### 5.4. File, List, boolean và numbers
+### 5.4. `File`, `List`, `boolean`, and Numbers
 
-Ví dụ tham khảo (không là thành phần lab):
+Reference example (not part of the lab):
 
 ```java
 @Parameter(
@@ -338,31 +338,31 @@ private boolean failOnWarning;
 private int maxItems;
 ```
 
-Khi user cấu hình `maxItems=not-a-number`, Maven converter có thể fail **trước khi execute()**. Với fields `File`, hãy kiểm canonical destination và permission, không ghi ra đường dẫn ngoài workspace mà chưa được phép. Parameter là input, không bảo đảm an toàn.
+If a user sets `maxItems=not-a-number`, the Maven converter can fail **before `execute()`**. For `File` fields, validate canonical destination and permissions; never write to paths outside the workspace without authorization. Parameters are untrusted inputs, not guaranteed safe.
 
-**Setter injection** cũng được Maven Plugin Tools hỗ trợ ở các phiên bản phù hợp. Với field đơn giản, annotated private field đủ rõ; không cần tự viết getter/setter chỉ để Maven inject. Nếu dùng setter, tra đúng syntax và version Plugin Tools trong tài liệu chính thức trước khi chuyển code.
+**Setter injection** is also supported by Maven Plugin Tools in appropriate versions. For simple fields, annotated private fields are clear enough; no need to write getters/setters solely for Maven injection. If using setters, check the exact syntax and Plugin Tools version in the official documentation before changing code.
 
-### 5.5. Thứ tự ưu tiên giữa POM và CLI
+### 5.5. Precedence Between POM and CLI
 
-Maven phối hợp:
-- XML `<configuration>` của plugin/execution trong POM.
-- User/system properties như `-Dgreet.name=Lan`.
-- `defaultValue` trong annotation.
+Maven combines:
+- XML `<configuration>` on the plugin/execution in the POM.
+- User/system properties like `-Dgreet.name=Lan`.
+- `defaultValue` in the annotation.
 - Maven model expressions.
 
-**Không khẳng định vô điều kiện mọi `-D` luôn ghi đè mọi phần tử cấu hình XML.** XML explicit configuration và expression/property resolution có quy tắc của Maven/plugin configurator, phụ thuộc cách field được khai báo. Cách dễ học và kiểm chứng là:
-1. Không cấu hình `<name>` trong consumer POM rồi dùng `-Dgreet.name=Lan`.
-2. Cấu hình `<times>2</times>` trong consumer POM và không đưa `-Dgreet.times` ở lệnh đó.
-3. Thử một nguồn duy nhất mỗi parameter trong lab.
-4. Khi cần hỗ trợ CLI override bắt buộc, thiết kế/document cấu hình theo cách Maven expression được định nghĩa rõ và test behavior ở phiên bản đã ghim.
+**Do not unconditionally claim that `-D` always overrides every XML configuration element.** Explicit XML configuration and expression/property resolution follow Maven/plugin configurator rules depending on how the field is declared. The clearest way to learn and verify is:
+1. Omit `<name>` in the consumer POM and pass `-Dgreet.name=Lan`.
+2. Set `<times>2</times>` in the consumer POM and omit `-Dgreet.times` in that command.
+3. Test one source per parameter in the lab.
+4. When mandatory CLI overrides must be supported, design/document configuration using well-defined Maven expressions and test behavior on the pinned version.
 
-## 6. Lab hoàn chỉnh: plugin "greet" bằng Java 17
+## 6. Complete Lab: The "greet" Plugin in Java 17
 
-Tạo **hai Maven projects độc lập**:
-- `plugin/`: code của Maven plugin, package dạng `maven-plugin`.
-- `consumer/`: project gọi plugin, không cần Java source cho demo này.
+Create **two independent Maven projects**:
+- `plugin/`: Maven plugin code, packaged as `maven-plugin`.
+- `consumer/`: project invoking the plugin; no Java source needed for this demo.
 
-Từ một workspace riêng, cây thư mục:
+Inside a dedicated workspace, directory tree:
 
 ```text
 maven-mojo-lab/
@@ -379,9 +379,9 @@ maven-mojo-lab/
     └── pom.xml
 ```
 
-Không có parent aggregator ở `maven-mojo-lab/`; dùng `mvn -f plugin/pom.xml` và `mvn -f consumer/pom.xml` từ **thư mục maven-mojo-lab**. Đây là cách rõ nhất tránh vòng phụ thuộc plugin ↔ project sử dụng plugin.
+There is no parent aggregator at `maven-mojo-lab/`; use `mvn -f plugin/pom.xml` and `mvn -f consumer/pom.xml` from **the `maven-mojo-lab` directory**. This is the cleanest way to avoid circular dependencies between a plugin and the project using it.
 
-### 6.1. Chuẩn bị thư mục
+### 6.1. Preparing Directories
 
 Linux/macOS:
 
@@ -401,9 +401,9 @@ New-Item -ItemType Directory -Force -Path "maven-mojo-lab/consumer" | Out-Null
 Set-Location maven-mojo-lab
 ```
 
-Cần JDK17+, Maven 3.9.x, repository mirror được phép và quyền ghi vào workspace/local Maven repository. **Maven plugin được cài vào local repo bằng `install` để consumer có thể dùng**; không publish lên Central/Nexus trong bài thực hành.
+Requires JDK 17+, Maven 3.9.x, an authorized repository mirror, and write access to the workspace/local Maven repository. **The Maven plugin is installed into the local repo via `install` so the consumer can use it**; it is not published to Central/Nexus in this lab.
 
-### 6.2. `plugin/pom.xml` đầy đủ
+### 6.2. Complete `plugin/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -434,7 +434,7 @@ Cần JDK17+, Maven 3.9.x, repository mirror được phép và quyền ghi vào
     </properties>
 
     <dependencies>
-        <!-- Maven cung cấp API này khi plugin được chạy. -->
+        <!-- Maven provides this API when the plugin runs. -->
         <dependency>
             <groupId>org.apache.maven</groupId>
             <artifactId>maven-plugin-api</artifactId>
@@ -442,7 +442,7 @@ Cần JDK17+, Maven 3.9.x, repository mirror được phép và quyền ghi vào
             <scope>provided</scope>
         </dependency>
 
-        <!-- Annotation dùng lúc build plugin descriptor. -->
+        <!-- Annotations used when building the plugin descriptor. -->
         <dependency>
             <groupId>org.apache.maven.plugin-tools</groupId>
             <artifactId>maven-plugin-annotations</artifactId>
@@ -450,7 +450,7 @@ Cần JDK17+, Maven 3.9.x, repository mirror được phép và quyền ghi vào
             <scope>provided</scope>
         </dependency>
 
-        <!-- Test dependency, không nằm trong plugin runtime. -->
+        <!-- Test dependency, excluded from plugin runtime. -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -492,23 +492,23 @@ Cần JDK17+, Maven 3.9.x, repository mirror được phép và quyền ghi vào
 </project>
 ```
 
-Giải thích chi tiết:
+Detailed explanation:
 
-- `packaging=maven-plugin` không phải `jar` thông thường; Maven sử dụng bindings cần thiết để tạo descriptor.
-- `maven-plugin-api` cung cấp `AbstractMojo`, `MojoExecutionException` và `MojoFailureException`; `provided` để tránh đóng gói Maven runtime API làm thư viện riêng bên trong plugin JAR.
-- `maven-plugin-annotations` cung cấp `@Mojo`, `@Parameter`; `provided` vì annotations dùng để tạo metadata build-time, không cần như runtime library.
-- Plugin Tools version `3.16.0` được ghim dùng chung cho annotation và Plugin Plugin; tránh mismatch.
-- Java compiler `release=17` nghĩa consumers cần một runtime hỗ trợ plugin bytecode Java17+.
-- `goalPrefix=greet` cung cấp tên prefix dự kiến; **dùng fully-qualified invocation trong lab** nên không phụ thuộc pluginGroups/metadata của repo.
-- Surefire 3.6.1 hỗ trợ JUnit Jupiter tests.
-- POM không có `distributionManagement` và không dùng release credentials. Chỉ cài local, không `deploy`.
-- `<prerequisites><maven>3.9.0</maven></prerequisites>` mô tả Maven minimum trong plugin project; Maven 4 xử lý descriptor prerequisites theo rules mới. Để kiểm phiên bản chạy Maven 3.x trong consumer, nên có CI matrix và plugin version constraints rõ; riêng `prerequisites` không phải cơ chế tự tải Maven.
+- `packaging=maven-plugin` is not regular `jar`; Maven uses the bindings needed to generate the descriptor.
+- `maven-plugin-api` provides `AbstractMojo`, `MojoExecutionException`, and `MojoFailureException`; `provided` avoids bundling Maven runtime APIs as separate libraries inside the plugin JAR.
+- `maven-plugin-annotations` provides `@Mojo`, `@Parameter`; `provided` because annotations generate build-time metadata and are not needed as a runtime library.
+- Plugin Tools version `3.16.0` is pinned identically for both annotations and the Plugin Plugin to prevent mismatches.
+- Java compiler `release=17` means consumers need a runtime supporting Java 17+ plugin bytecode.
+- `goalPrefix=greet` sets the intended prefix name; **fully-qualified invocation is used in the lab** so it does not rely on repo `pluginGroups`/metadata.
+- Surefire 3.6.1 supports JUnit Jupiter tests.
+- The POM has no `distributionManagement` and uses no release credentials. Only local install, no `deploy`.
+- `<prerequisites><maven>3.9.0</maven></prerequisites>` documents the minimum Maven version in the plugin project; Maven 4 handles descriptor prerequisites under new rules. To enforce Maven 3.x execution versions in consumers, use a CI matrix and explicit plugin version constraints; `prerequisites` alone does not auto-download Maven.
 
-**Plugin project có Maven Plugin Plugin bản 3.16.0 đã ghi dưới `build/plugins`; `plugin:descriptor` được gắn mặc định với plugin packaging trong lifecycle.** Không cần thêm một execution `descriptor` tự chế có thể tạo duplicate descriptor ở phase sai.
+**The plugin project already declares Maven Plugin Plugin 3.16.0 under `build/plugins`; `plugin:descriptor` is bound by default in the `maven-plugin` packaging lifecycle.** Do not add a custom redundant `descriptor` execution that might generate duplicate descriptors in the wrong phase.
 
 ### 6.3. `GreetingFormatter.java`
 
-Tệp `plugin/src/main/java/dev/learning/tools/GreetingFormatter.java`:
+File `plugin/src/main/java/dev/learning/tools/GreetingFormatter.java`:
 
 ```java
 package dev.learning.tools;
@@ -516,7 +516,7 @@ package dev.learning.tools;
 import java.util.Locale;
 
 /**
- * Pure Java helper, dễ unit test mà không cần khởi động Maven.
+ * Pure Java helper, easy to unit test without starting Maven.
  */
 public final class GreetingFormatter {
 
@@ -546,17 +546,17 @@ public final class GreetingFormatter {
 }
 ```
 
-Đây là **logic Java thuần**, không phụ thuộc Maven API:
-- `strip()` loại khoảng trắng Unicode theo logic của JDK.
-- `isBlank()` kiểm input chỉ có khoảng trắng.
-- `Locale.ROOT` giữ behavior uppercase không phụ thuộc default locale của máy.
-- Validation trả `IllegalArgumentException`; Mojo chuyển thành lỗi build thích hợp ở lớp adapter.
+This is **pure Java logic**, independent of the Maven API:
+- `strip()` removes Unicode whitespace per JDK rules.
+- `isBlank()` rejects whitespace-only input.
+- `Locale.ROOT` keeps uppercase behavior independent of the machine's default locale.
+- Validation throws `IllegalArgumentException`; the Mojo converts it into an appropriate build error in the adapter layer.
 
-Tách business logic khỏi Maven execution API giúp kiểm thử dễ hơn và hỗ trợ tái sử dụng khi thêm goal khác.
+Separating business logic from Maven execution APIs makes testing easier and supports reuse when adding more goals.
 
-### 6.4. `GreetingPreview.java`: stdout thuần Java kiểm chứng được
+### 6.4. `GreetingPreview.java`: Verifiable Pure Java Stdout
 
-Tệp `plugin/src/main/java/dev/learning/tools/GreetingPreview.java`:
+File `plugin/src/main/java/dev/learning/tools/GreetingPreview.java`:
 
 ```java
 package dev.learning.tools;
@@ -575,24 +575,24 @@ public final class GreetingPreview {
 }
 ```
 
-**Stdout chính xác của chương trình Java này:**
+**Exact stdout of this Java program:**
 
 ```text
 Hello, Lan!
 XIN CHÀO, MAI!
 ```
 
-Lệnh chạy sau khi build:
+Command to run after building:
 
 ```bash
 java -cp plugin/target/classes dev.learning.tools.GreetingPreview
 ```
 
-Khác với log của Maven Plugin: `getLog().info(...)` được Maven format với prefix/ANSI/console tùy Maven và settings. **Không lấy nguyên log Maven làm stdout chính xác của `GreetingPreview`.**
+This differs from Maven Plugin logging: `getLog().info(...)` is formatted by Maven with prefixes/ANSI/console details depending on Maven and settings. **Do not equate Maven logs verbatim with `GreetingPreview`'s exact stdout.**
 
-### 6.5. `GreetingMojo.java`: một goal thật với parameters
+### 6.5. `GreetingMojo.java`: A Real Goal with Parameters
 
-Tệp `plugin/src/main/java/dev/learning/tools/GreetingMojo.java`:
+File `plugin/src/main/java/dev/learning/tools/GreetingMojo.java`:
 
 ```java
 package dev.learning.tools;
@@ -668,29 +668,29 @@ public final class GreetingMojo extends AbstractMojo {
 }
 ```
 
-Lớp này có một goal tên `greet`; không có mục đích network hoặc filesystem mutation. Khi Maven inject xong, nó:
-1. Kiểm name và repeat count.
-2. Dùng `GreetingFormatter` để tạo message.
-3. Ghi `times` dòng qua Maven logger.
-4. Throw `MojoFailureException` nếu user cấu hình sai.
-5. Để Maven trả build failure thay vì `System.exit`.
+This class defines a goal named `greet` with no network or filesystem mutation. After Maven injects parameters, it:
+1. Checks `name` and repeat count.
+2. Uses `GreetingFormatter` to build the message.
+3. Writes `times` lines via the Maven logger.
+4. Throws `MojoFailureException` if user configuration is invalid.
+5. Lets Maven return a build failure instead of calling `System.exit`.
 
-**Lưu ý compile:** import của `@Mojo` và `@Parameter` nằm trong `org.apache.maven.plugins.annotations`, khác package `org.apache.maven.plugin` chứa `AbstractMojo`. Không import nhầm `org.apache.maven.plugin.Mojo` (interface) làm annotation.
+**Compile note:** imports for `@Mojo` and `@Parameter` reside in `org.apache.maven.plugins.annotations`, distinct from `org.apache.maven.plugin` where `AbstractMojo` lives. Do not mistakenly import `org.apache.maven.plugin.Mojo` (the interface) as an annotation.
 
-### 6.6. Vì sao ở đây không cần MavenProject injection?
+### 6.6. Why Not Inject `MavenProject` Here?
 
-Mojo cần project artifactId để minh họa Maven expression nhưng chỉ cần một `String`:
+The Mojo needs the project `artifactId` to illustrate a Maven expression, which only requires a `String`:
 
 ```java
 @Parameter(defaultValue = "${project.artifactId}", readonly = true)
 private String projectArtifactId;
 ```
 
-Khi consumer `greet-consumer` gọi goal, message log mang nhãn `[greet-consumer]`. Nếu thực sự phải đọc dependency graph, build dir hoặc modules, bạn có thể inject `MavenProject` bằng API phù hợp (thường `@Parameter(defaultValue="${project}", readonly=true)`) và thêm dependency `maven-core` đúng `provided` scope; **không cần làm thế trong bài đơn giản**, tránh coupling vào Maven internals.
+When the consumer `greet-consumer` invokes the goal, the log message carries the `[greet-consumer]` tag. If you genuinely need to read the dependency graph, build directory, or modules, you can inject `MavenProject` using the appropriate API (typically `@Parameter(defaultValue="${project}", readonly=true)`) and add `maven-core` in `provided` scope; **there is no need for that in a simple lesson**, avoiding coupling to Maven internals.
 
-## 7. Unit tests của logic Java
+## 7. Unit Tests for the Java Logic
 
-Tệp `plugin/src/test/java/dev/learning/tools/GreetingFormatterTest.java`:
+File `plugin/src/test/java/dev/learning/tools/GreetingFormatterTest.java`:
 
 ```java
 package dev.learning.tools;
@@ -748,11 +748,11 @@ class GreetingFormatterTest {
 - Blank name.
 - Blank message.
 
-Đây là **unit tests của pure helper**, không phải integration tests chứng minh Maven đã inject annotation fields. Với phần parameter injection, cần chạy consumer goal ở các cấu hình bên dưới hoặc dùng Maven Plugin Testing Harness/Invoker Plugin.
+These are **unit tests of a pure helper**, not integration tests proving Maven injected the annotated fields. For parameter injection, run the consumer goal with the configurations below or use the Maven Plugin Testing Harness/Invoker Plugin.
 
-### 7.1. Build và install plugin local
+### 7.1. Building and Installing the Plugin Locally
 
-Từ thư mục root `maven-mojo-lab`:
+From the `maven-mojo-lab` root directory:
 
 ```bash
 mvn --version
@@ -760,22 +760,22 @@ java -version
 mvn -B -ntp -f plugin/pom.xml clean install
 ```
 
-Maven dùng lifecycle `maven-plugin`:
-- Compile main Java classes.
-- Sinh `plugin.xml` khi thực hiện plugin descriptor goal.
-- Chạy 5 JUnit Jupiter tests.
-- Đóng gói `plugin/target/greet-maven-plugin-1.0.0.jar`.
-- Install plugin artifact và POM vào **local Maven repository**.
+Maven runs the `maven-plugin` lifecycle:
+- Compiles main Java classes.
+- Generates `plugin.xml` during the plugin descriptor goal.
+- Runs the 5 JUnit Jupiter tests.
+- Packages `plugin/target/greet-maven-plugin-1.0.0.jar`.
+- Installs the plugin artifact and POM into the **local Maven repository**.
 
-Dự kiến Surefire summary ở project plugin:
+Expected Surefire summary in the plugin project:
 
 ```text
 Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là thống kê theo source code và điều kiện build chuẩn, **không phải toàn bộ log Maven**; nếu môi trường thiếu Maven plugin API/dependencies hoặc JDK sai, build không thể hoàn tất.
+These statistics reflect the source code and standard build conditions, **not a full Maven log**; if the environment lacks Maven plugin API/dependencies or has the wrong JDK, the build cannot complete.
 
-### 7.2. Kiểm descriptor đã nằm trong JAR
+### 7.2. Verifying the Descriptor Inside the JAR
 
 Linux/macOS:
 
@@ -790,32 +790,32 @@ jar tf "plugin/target/greet-maven-plugin-1.0.0.jar" |
     Select-String "META-INF/maven/plugin.xml"
 ```
 
-**Đường dẫn mong đợi có trong danh sách:**
+**Expected path in the listing:**
 
 ```text
 META-INF/maven/plugin.xml
 ```
 
-Descriptor không phải Java source file bạn tự viết; nó là kết quả của Maven Plugin Plugin. Có thể kiểm `plugin/target/classes/META-INF/maven/plugin.xml` nếu cần debug thời điểm process-classes.
+The descriptor is not a Java source file you write manually; it is produced by the Maven Plugin Plugin. You can inspect `plugin/target/classes/META-INF/maven/plugin.xml` if you need to debug during `process-classes`.
 
-### 7.3. Chạy Java Preview
+### 7.3. Running the Java Preview
 
 ```bash
 java -cp plugin/target/classes dev.learning.tools.GreetingPreview
 ```
 
-Kết quả stdout chính xác:
+Exact stdout result:
 
 ```text
 Hello, Lan!
 XIN CHÀO, MAI!
 ```
 
-Lệnh này **không gọi Mojo**; nó chỉ dùng helper Java đã compile. Bước consumer tiếp theo mới thực thi goal Maven thật.
+This command **does not invoke a Mojo**; it only executes the compiled Java helper. The consumer step next runs the actual Maven goal.
 
-## 8. Consumer project: gọi goal và bind vào lifecycle
+## 8. Consumer Project: Invoking the Goal and Binding to the Lifecycle
 
-Tệp `consumer/pom.xml` đầy đủ:
+Complete `consumer/pom.xml` file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -838,7 +838,7 @@ Tệp `consumer/pom.xml` đầy đủ:
                 <version>1.0.0</version>
 
                 <configuration>
-                    <!-- Name lấy từ CLI property greet.name. -->
+                    <!-- Name comes from CLI property greet.name. -->
                     <message>Hello</message>
                     <times>2</times>
                     <uppercase>false</uppercase>
@@ -859,78 +859,78 @@ Tệp `consumer/pom.xml` đầy đủ:
 </project>
 ```
 
-**Tại sao consumer dùng `packaging=pom`?** Bài học chỉ cần project context và plugin goal, không có Java source consumer. Build phase `validate` vẫn có hiệu lực cho một POM project. Với application `jar` thực tế, có thể gắn plugin vào POM của app mà không đổi logic goal.
+**Why does the consumer use `packaging=pom`?** The lesson only needs project context and a plugin goal, with no consumer Java source. The `validate` build phase is still valid for a POM project. In a real `jar` application, you can attach the plugin to the app's POM without changing goal logic.
 
-### 8.1. Chạy goal trực tiếp
+### 8.1. Running the Goal Directly
 
-Sau `plugin clean install`:
+After `plugin clean install`:
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml dev.learning.tools:greet-maven-plugin:1.0.0:greet -Dgreet.name=Lan
 ```
 
-Maven resolve plugin qua local Maven repository đã install, inject:
-- `name=Lan` từ `-Dgreet.name=Lan`.
-- `message=Hello` từ POM.
-- `times=2` từ POM.
-- `uppercase=false` từ POM.
-- `projectArtifactId=greet-consumer` từ Maven project expression.
+Maven resolves the plugin from the installed local Maven repository and injects:
+- `name=Lan` from `-Dgreet.name=Lan`.
+- `message=Hello` from the POM.
+- `times=2` from the POM.
+- `uppercase=false` from the POM.
+- `projectArtifactId=greet-consumer` from the Maven project expression.
 
-**Nội dung 2 dòng message trong Maven INFO logs**:
+**Payload of the 2 message lines in Maven INFO logs:**
 
 ```text
 [greet-consumer] Hello, Lan!
 [greet-consumer] Hello, Lan!
 ```
 
-Có thể có prefix `[INFO]`, plugin execution banner, project logs và khác biệt ANSI; đây là **payload của hai log messages**, không phải toàn bộ stdout nguyên văn của một Maven invocation.
+There may be `[INFO]` prefixes, plugin execution banners, project logs, and ANSI differences; this is the **payload of the two log messages**, not the verbatim full stdout of a Maven invocation.
 
-### 8.2. Chạy phase validate
+### 8.2. Running the `validate` Phase
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml validate -Dgreet.name=Lan
 ```
 
-Consumer POM đã bind `greet` vào `validate`, nên dự kiến cũng có **hai message payload** như trên. Khác với `mvn plugin:goal`, lệnh `mvn validate` thực hiện lifecycle phase và các goals đã được bind cho phase đó.
+The consumer POM binds `greet` to `validate`, so the **same two message payloads** are expected. Unlike `mvn plugin:goal`, `mvn validate` executes the lifecycle phase and any goals bound to that phase.
 
-Chạy `mvn validate` **không** tự động chạy goal trên mọi project chưa khai báo `execution`. Nếu xóa section `<executions>` khỏi consumer POM, goal không còn được bind với `validate` chỉ vì Mojo ghi `defaultPhase=VALIDATE`.
+Running `mvn validate` **does not** automatically run the goal on projects that have not declared an `<execution>`. If you remove the `<executions>` section from the consumer POM, the goal is no longer bound to `validate` merely because the Mojo specifies `defaultPhase=VALIDATE`.
 
-### 8.3. Đổi tên từ CLI
+### 8.3. Changing the Name from the CLI
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml validate -Dgreet.name=Mai
 ```
 
-POM không ghi `<name>`, nên user property `-Dgreet.name` cung cấp parameter. Nội dung hai message:
+The POM omits `<name>`, so user property `-Dgreet.name` supplies the parameter. The two message payloads:
 
 ```text
 [greet-consumer] Hello, Mai!
 [greet-consumer] Hello, Mai!
 ```
 
-Nếu muốn thử cấu hình tên trực tiếp trong POM, thêm `<name>Hoa</name>` dưới `<configuration>` và bỏ `-Dgreet.name`. Đây là hai **nguồn cấu hình thay thế**; đừng yêu cầu một tham số lấy từ cả POM và CLI rồi kết luận precedence mà chưa kiểm thử.
+If you want to try configuring the name directly in the POM, add `<name>Hoa</name>` under `<configuration>` and drop `-Dgreet.name`. These are two **alternative configuration sources**; do not feed a parameter from both POM and CLI and assume precedence without testing.
 
-### 8.4. Dùng defaultValue
+### 8.4. Using `defaultValue`
 
-Trong consumer POM, nếu **xóa `<message>Hello</message>`** khỏi `<configuration>`, annotation default `Hello` vẫn cung cấp message. Nếu xóa cả `<times>2</times>`, annotation default `1` làm goal log **một** dòng. Trường hợp xóa `name`/không truyền `-Dgreet.name` là khác: `@Parameter(required=true)` không có default, vì vậy goal nên fail khi Maven không có giá trị.
+In the consumer POM, if you **delete `<message>Hello</message>`** from `<configuration>`, the annotation default `Hello` still supplies the message. If you also delete `<times>2</times>`, the annotation default `1` causes the goal to log **one** line. Deleting `name` without passing `-Dgreet.name` behaves differently: `@Parameter(required=true)` has no default, so the goal should fail when Maven has no value.
 
-### 8.5. Direct goal và lifecycle có thể bị chạy hai lần
+### 8.5. Direct Goal and Lifecycle May Run Twice
 
-Một lệnh như:
+A command such as:
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml validate dev.learning.tools:greet-maven-plugin:1.0.0:greet -Dgreet.name=Lan
 ```
 
-bao gồm **hai requested tasks**:
-1. Phase `validate` có execution `greet-on-validate`.
-2. Goal `greet` được gọi trực tiếp.
+includes **two requested tasks**:
+1. Phase `validate`, which has execution `greet-on-validate`.
+2. The `greet` goal invoked directly.
 
-Khi cả hai thực thi bình thường, goal có thể log **4 message payload** vì mỗi invocation dùng `times=2`. Đây không phải bug “Maven tự chạy hai lần” mà do user đã yêu cầu phase và goal; khi debugging hãy xem execution banner/goal invocations.
+When both execute normally, the goal may log **4 message payloads** because each invocation uses `times=2`. This is not a bug where "Maven ran twice on its own," but because the user requested both the phase and the goal; when debugging, inspect execution banners and goal invocations.
 
-### 8.6. Quản lý phiên bản plugin
+### 8.6. Managing Plugin Versions
 
-Consumer POM nên pin version:
+Consumer POMs should pin the version:
 
 ```xml
 <plugin>
@@ -940,78 +940,78 @@ Consumer POM nên pin version:
 </plugin>
 ```
 
-Đây là snippet, không phải toàn bộ plugin config. Pin version cho reproducibility và security reviews. Maven plugin artifact không nên được thay bytes dưới cùng version release đã publish; khi sửa plugin code, phát hành **1.0.1** hoặc version mới theo policy.
+This is a snippet, not the full plugin config. Version pinning supports reproducibility and security reviews. A Maven plugin artifact's bytes should never be overwritten under the same published release version; when fixing plugin code, release **1.0.1** or a new version per policy.
 
-## 9. Các lỗi tham số cần biết
+## 9. Parameter Errors to Know
 
-### 9.1. Thiếu required parameter
+### 9.1. Missing Required Parameter
 
-Chạy consumer khi `name` chưa được cung cấp:
+Run the consumer when `name` is not supplied:
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml validate
 ```
 
-Vì `@Parameter(property="greet.name",required=true)` không có default và consumer POM không có `<name>`, Maven sẽ báo lỗi cấu hình/injection goal. **Không ghi một chuỗi log lỗi cụ thể làm “stdout chính xác”**, vì thông báo và stack trace khác theo Maven/plugin tools version.
+Because `@Parameter(property="greet.name",required=true)` has no default and the consumer POM has no `<name>`, Maven reports a goal configuration/injection error. **Do not record a specific error log string as "exact stdout"**, as messages and stack traces vary across Maven/Plugin Tools versions.
 
-Để sửa, thêm `-Dgreet.name=Lan` hoặc cấu hình `<name>Lan</name>` trong consumer POM.
+To fix, add `-Dgreet.name=Lan` or configure `<name>Lan</name>` in the consumer POM.
 
-### 9.2. Blank name
+### 9.2. Blank Name
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml validate "-Dgreet.name=   "
 ```
 
-Nếu shell bảo toàn giá trị ba dấu cách, parameter có thể được Maven inject nhưng `name.isBlank()` khiến Mojo ném `MojoFailureException` với message `greet.name must not be blank`. **Đây là user input failure**, không phải lý do để tắt Maven error handling hoặc sửa file descriptor.
+If the shell preserves the three spaces, Maven can inject the parameter, and `name.isBlank()` causes the Mojo to throw `MojoFailureException` with message `greet.name must not be blank`. **This is a user input failure**, not a reason to disable Maven error handling or edit the descriptor file.
 
-### 9.3. Repeat count không hợp lệ
+### 9.3. Invalid Repeat Count
 
-Để không bị nhầm XML/CLI precedence, chỉnh consumer POM `<times>2</times>` thành `<times>0</times>` rồi chạy:
+To avoid XML/CLI precedence confusion, change consumer POM `<times>2</times>` to `<times>0</times>` and run:
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml validate -Dgreet.name=Lan
 ```
 
-Mojo sẽ ném `MojoFailureException("greet.times must be between 1 and 5")`. Sửa POM về giá trị 1–5.
+The Mojo throws `MojoFailureException("greet.times must be between 1 and 5")`. Restore the POM to a value in `1–5`.
 
-Nếu viết `<times>abc</times>`, Maven có thể fail **trước execute()** khi converter không chuyển được chuỗi thành `int`. Lỗi conversion khác lỗi domain validation; tìm parameter name/expected Java type trong log.
+If you write `<times>abc</times>`, Maven can fail **before `execute()`** when the converter cannot parse the string as an `int`. Conversion errors differ from domain validation errors; look for the parameter name and expected Java type in the log.
 
-### 9.4. Message blank
+### 9.4. Blank Message
 
-Thay `<message>Hello</message>` thành `<message> </message>` và chạy goal. Helper kiểm message blank và Mojo báo `greet.message must not be blank`. Maven có thể normalize XML whitespace khi cấu hình; tùy giá trị injection, thông báo cụ thể có thể là lỗi giá trị trống hoặc default được áp dụng. Bài học là **không chỉ dựa vào required/default**: input validation trong `execute()` vẫn cần cho user-controlled data.
+Change `<message>Hello</message>` to `<message> </message>` and run the goal. The helper catches the blank message and the Mojo reports `greet.message must not be blank`. Maven may normalize XML whitespace during configuration; depending on the injected value, the specific message may be a blank-value error or the default being applied. The takeaway is **do not rely solely on `required`/`default`**: input validation inside `execute()` is still necessary for user-controlled data.
 
-### 9.5. Sự khác nhau giữa hai exception quan trọng
+### 9.5. Difference Between the Two Key Exceptions
 
-| Exception | Sử dụng khi | Ví dụ |
+| Exception | Use When | Example |
 | --- | --- | --- |
-| `MojoFailureException` | Điều kiện đầu vào/project vi phạm policy, có thể sửa bởi user | Name blank, count ngoài range, required config thiếu |
-| `MojoExecutionException` | Lỗi kỹ thuật làm goal không thể thực thi | Không đọc được file, I/O failure, không gọi được service |
+| `MojoFailureException` | Input/project condition violates policy and is fixable by the user | Blank name, out-of-range count, missing required config |
+| `MojoExecutionException` | Technical error prevents the goal from executing | Cannot read file, I/O failure, cannot reach service |
 
-Cả hai có thể dẫn đến `BUILD FAILURE` và exit non-zero. Không dùng `System.exit(0)` để che lỗi hoặc `System.out.println` làm kênh duy nhất thông báo. Những exceptions này giúp Maven/CI xử lý error context đúng hơn.
+Both can lead to `BUILD FAILURE` and a non-zero exit code. Do not use `System.exit(0)` to mask errors or `System.out.println` as the sole notification channel. These exceptions help Maven and CI handle error context properly.
 
-## 10. Xem metadata và mô tả goal
+## 10. Inspecting Metadata and Goal Descriptions
 
-### 10.1. help:describe
+### 10.1. `help:describe`
 
-Sau khi `install` plugin, có thể dùng Apache Maven Help Plugin:
+After `install`ing the plugin, you can use the Apache Maven Help Plugin:
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=dev.learning.tools:greet-maven-plugin:1.0.0 -Dgoal=greet -Ddetail=true
 ```
 
-Help Plugin sẽ đọc plugin descriptor và hiển thị goal, metadata cùng parameters. Đối chiếu:
+The Help Plugin reads the plugin descriptor and displays the goal, metadata, and parameters. Verify:
 - Goal name `greet`.
 - Implementation `dev.learning.tools.GreetingMojo`.
-- `greet.name` required; `greet.message` default Hello.
-- `greet.times` default 1, `greet.uppercase` default false.
-- `defaultPhase=validate` nếu descriptor/help view trình bày.
-- Java type của fields.
+- `greet.name` required; `greet.message` default `Hello`.
+- `greet.times` default `1`, `greet.uppercase` default `false`.
+- `defaultPhase=validate` if shown by the descriptor/help view.
+- Java types of fields.
 
-Tài liệu chính thức: [help:describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html).
+Official documentation: [help:describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html).
 
-### 10.2. Plugin Plugin có helpmojo tùy chọn
+### 10.2. Optional `helpmojo` in Plugin Plugin
 
-Apache Maven Plugin Plugin hỗ trợ goal `helpmojo` để sinh một `HelpMojo` riêng trong plugin source/build output. Nếu muốn có `greet:help`, có thể cấu hình plugin plugin execution tùy chọn:
+Apache Maven Plugin Plugin supports the `helpmojo` goal to generate a separate `HelpMojo` in the plugin source/build output. If you want `greet:help`, you can add an optional Plugin Plugin execution:
 
 ```xml
 <plugin>
@@ -1029,36 +1029,36 @@ Apache Maven Plugin Plugin hỗ trợ goal `helpmojo` để sinh một `HelpMojo
 </plugin>
 ```
 
-**Đây là cấu hình nâng cao, không có trong runnable POM cơ bản.** Nó cần được merge vào chính plugin Plugin Plugin declaration, không tạo duplicate plugin entries. `helpmojo` và `descriptor` là các goals khác nhau; muốn sinh descriptor cho `@Mojo` thường chỉ cần lifecycle `maven-plugin` và phiên bản Plugin Plugin thích hợp.
+**This is an advanced configuration not included in the basic runnable POM.** It should be merged into the existing Plugin Plugin declaration without creating duplicate plugin entries. `helpmojo` and `descriptor` are distinct goals; generating the descriptor for `@Mojo` normally only needs the `maven-plugin` lifecycle and a compatible Plugin Plugin version.
 
-### 10.3. Không nhầm `help:describe` với `help:evaluate`
+### 10.3. Do Not Confuse `help:describe` with `help:evaluate`
 
-- `help:describe`: xem **plugin/goal/parameters metadata**.
-- `help:evaluate`: đánh giá Maven expressions, chẳng hạn project.version.
-- `help:effective-pom`: xem cấu hình POM sau inheritance/profiles.
-- `help:effective-settings`: xem settings merge, có thể chứa thông tin nhạy cảm.
+- `help:describe`: inspects **plugin/goal/parameter metadata**.
+- `help:evaluate`: evaluates Maven expressions, such as `project.version`.
+- `help:effective-pom`: inspects POM configuration after inheritance/profiles.
+- `help:effective-settings`: inspects merged settings, which may contain sensitive information.
 
-Khi goal không nhận parameter dự kiến, inspect descriptor và effective configuration, không chỉ dựa vào source annotation; consumer có thể đang chạy **plugin version cũ** từ repository/cache.
+When a goal does not receive an expected parameter, inspect the descriptor and effective configuration rather than relying solely on source annotations; the consumer might be running an **older plugin version** from a repository/cache.
 
-## 11. Plugin prefix và goal discovery
+## 11. Plugin Prefix and Goal Discovery
 
-### 11.1. Fully-qualified invocation là an toàn nhất cho lab
+### 11.1. Fully-Qualified Invocation Is Safest for the Lab
 
 ```bash
 mvn -B -ntp -f consumer/pom.xml dev.learning.tools:greet-maven-plugin:1.0.0:greet -Dgreet.name=Lan
 ```
 
-Ưu điểm: Maven biết rõ `groupId`, `artifactId`, `version` và `goal`. Không cần đoán plugin prefix hay configure `pluginGroups`.
+Advantage: Maven knows the exact `groupId`, `artifactId`, `version`, and `goal`. No guessing plugin prefixes or configuring `pluginGroups` is required.
 
-### 11.2. Khi nào có thể dùng `greet:greet`?
+### 11.2. When Can You Use `greet:greet`?
 
-Từ naming convention `greet-maven-plugin`, prefix dự kiến là `greet`. Nhưng lệnh:
+By the `greet-maven-plugin` naming convention, the expected prefix is `greet`. However, the command:
 
 ```bash
 mvn greet:greet -Dgreet.name=Lan
 ```
 
-có thể fail vì Maven không tìm thấy prefix mapping trong current project/plugins hoặc trong các plugin groups được cấu hình. Có thể thêm custom plugin group vào `settings.xml`:
+may fail because Maven cannot find a prefix mapping in the current project's plugins or configured plugin groups. You can add a custom plugin group in `settings.xml`:
 
 ```xml
 <pluginGroups>
@@ -1066,174 +1066,174 @@ có thể fail vì Maven không tìm thấy prefix mapping trong current project
 </pluginGroups>
 ```
 
-**Đây chỉ là đoạn settings**, không phải toàn bộ settings.xml. Với CLI trong CI, dùng full coordinates và pin version thay vì phụ thuộc nhiều vào prefix discovery/network metadata.
+**This is only a settings fragment**, not a complete `settings.xml`. For CLI commands in CI, use full coordinates and pinned versions instead of relying heavily on prefix discovery/network metadata.
 
-### 11.3. `pluginManagement` chưa làm plugin tự chạy
+### 11.3. `pluginManagement` Does Not Make a Plugin Run Automatically
 
-`<pluginManagement>` có thể cung cấp default plugin version/config cho child modules, nhưng **không tự bind plugin goals vào lifecycle**. Muốn chạy, vẫn cần khai báo dưới `<build><plugins>` kèm executions hoặc gọi goal trực tiếp phù hợp. Đây là một nguyên nhân phổ biến khiến custom goal “đã cấu hình” nhưng `mvn verify` không thấy chạy.
+`<pluginManagement>` can provide default plugin versions/configurations for child modules, but **does not automatically bind plugin goals to the lifecycle**. To run, the plugin still needs to be declared under `<build><plugins>` with executions or invoked directly as appropriate. This is a common reason why a "configured" custom goal does not run during `mvn verify`.
 
-## 12. Kiểm thử custom Maven plugin đúng tầng
+## 12. Testing a Custom Maven Plugin at the Right Layers
 
-### 12.1. Unit tests
+### 12.1. Unit Tests
 
-Phần lab đã kiểm `GreetingFormatter` bằng 5 JUnit tests. Đây là cách tốt để test pure logic, nhưng **không chứng minh**:
-- Descriptor có goal `greet`.
-- Maven inject `@Parameter` đúng.
-- `<executions>` kích hoạt goal ở phase mong muốn.
-- Error mapping chính xác trong Maven build.
-- Plugin hoạt động ở Maven runtime/JDK versions mong muốn.
+The lab tested `GreetingFormatter` with 5 JUnit tests. This is a good way to test pure logic, but **it does not prove**:
+- That the descriptor includes the `greet` goal.
+- That Maven injects `@Parameter` properly.
+- That `<executions>` triggers the goal at the desired phase.
+- That error mapping is accurate inside a Maven build.
+- That the plugin works on target Maven runtime/JDK versions.
 
-Vì vậy cần thêm tests thực thi goal thật.
+Therefore, additional tests that execute the real goal are required.
 
-### 12.2. Integration tests qua consumer
+### 12.2. Integration Tests via Consumer
 
-Một smoke test đơn giản từ root:
+A simple smoke test from the root:
 
 ```bash
 mvn -B -ntp -f plugin/pom.xml clean install
 mvn -B -ntp -f consumer/pom.xml validate -Dgreet.name=Lan
 ```
 
-Kiểm:
-- Plugin artifact được install thành công.
-- Descriptor tồn tại.
-- Consumer resolve đúng plugin coordinates.
-- Goal chạy chính xác tại `validate`.
-- Log payload được in hai lần từ `times=2`.
-- Exit code Maven bằng 0.
-- Trường hợp thiếu name trả exit non-zero.
+Verify:
+- The plugin artifact installs successfully.
+- The descriptor exists.
+- The consumer resolves the exact plugin coordinates.
+- The goal runs cleanly at `validate`.
+- The log payload is printed twice due to `times=2`.
+- Maven exits with code `0`.
+- Missing `name` returns a non-zero exit code.
 
-**Không dùng `mvn -fn` hoặc `-DskipTests` để thông qua kiểm thử**. Với CI, kiểm cả exit code lẫn test reports.
+**Do not use `mvn -fn` or `-DskipTests` to pass checks**. In CI, verify both exit codes and test reports.
 
 ### 12.3. Maven Plugin Testing Harness
 
-Apache Maven có [Maven Plugin Testing Harness](https://maven.apache.org/plugin-testing/), hỗ trợ thiết lập Mojo testing context và gọi goal trong môi trường thử nghiệm. Khi dự án mở rộng, có thể viết tests về:
-- Load Mojo qua plugin descriptor.
-- Field injection từ mẫu POM.
-- Goal execute success/failure.
-- Logging, file outputs, project context.
+Apache Maven provides the [Maven Plugin Testing Harness](https://maven.apache.org/plugin-testing/), which helps set up a Mojo testing context and invoke goals in a test environment. As a project grows, you can write tests for:
+- Loading a Mojo via the plugin descriptor.
+- Field injection from a sample POM.
+- Goal execution success/failure.
+- Logging, file outputs, and project context.
 
-**Không bắt buộc áp harness cho ví dụ cơ bản nếu chưa chuẩn bị đầy đủ test POM/fixtures**. Không tự tuyên bố `GreetingFormatterTest` là harness integration test; nó chỉ test pure helper.
+**You do not need to force the harness into a basic example if test POMs/fixtures are not yet set up.** Do not claim `GreetingFormatterTest` is a harness integration test; it only tests a pure helper.
 
 ### 12.4. Maven Invoker Plugin
 
-[Maven Invoker Plugin](https://maven.apache.org/plugins/maven-invoker-plugin/) có thể chạy các example consumer projects như một bài integration test thực tế. Một test fixture có thể:
-1. Build/install plugin under test vào local test repository.
-2. Chạy example `consumer/pom.xml` với `-Dgreet.name=Lan`.
-3. Xác minh build success và log/payload.
-4. Chạy một scenario thiếu required field để xác minh failure.
-5. Tránh publish bất kỳ test artifact nào lên remote.
+The [Maven Invoker Plugin](https://maven.apache.org/plugins/maven-invoker-plugin/) can execute example consumer projects as real integration tests. A test fixture can:
+1. Build/install the plugin under test into a local test repository.
+2. Run example `consumer/pom.xml` with `-Dgreet.name=Lan`.
+3. Verify build success and log/payload.
+4. Run a scenario missing a required field to verify failure.
+5. Avoid publishing any test artifact to a remote repository.
 
-Nên cô lập test repository/workspaces để không dùng nhầm plugin SNAPSHOT/cached artifact từ phiên bản khác.
+Isolate test repositories/workspaces so you do not accidentally pick up a SNAPSHOT or cached plugin artifact from another version.
 
-### 12.5. Test Maven CLI version matrix
+### 12.5. Testing the Maven CLI Version Matrix
 
-Plugin target Java17, maven-plugin-api version3.9.16, Plugin Tools3.16.0; nên test trên Maven **3.9.x version được doanh nghiệp hỗ trợ** và JDK 17, JDK 21 nếu consumer cần. Không suy ra mọi version Maven3 hoặc Maven4 tương thích vì package compile. Maven4 có các API/plugin descriptor semantics phát triển riêng; khi muốn hỗ trợ Maven4, kiểm compatibility và test thực tế trên Maven4 release được duyệt.
+The plugin targets Java 17, `maven-plugin-api` version `3.9.16`, and Plugin Tools `3.16.0`; test on the **enterprise-supported Maven 3.9.x version** and JDK 17, plus JDK 21 if consumers need it. Do not assume every Maven 3 or Maven 4 version is compatible simply because the package compiles. Maven 4 evolves its API and plugin descriptor semantics separately; when supporting Maven 4, check compatibility and test on an approved Maven 4 release.
 
-## 13. Parameters nâng cao và dependency injection
+## 13. Advanced Parameters and Dependency Injection
 
 ### 13.1. `MavenProject`/`MavenSession`
 
-Nếu goal cần thông tin project phức tạp, có thể khai báo fields với Maven expressions:
+If a goal needs richer project information, you can declare fields with Maven expressions:
 
 ```java
-// Snippet: cần import MavenProject và Maven API dependencies phù hợp.
+// Snippet: requires importing MavenProject and appropriate Maven API dependencies.
 @Parameter(defaultValue = "${project}", readonly = true)
 private org.apache.maven.project.MavenProject project;
 ```
 
-Khác với `projectArtifactId` kiểu `String` trong lab, type `MavenProject` yêu cầu dependency API đúng (thường `maven-core` scope provided khi xây plugin cho Maven3) và không nên sửa object bừa bãi. Goal dùng trong parallel reactor cần tránh mutable project state không có synchronization.
+Unlike `projectArtifactId` of type `String` in the lab, `MavenProject` requires the appropriate API dependency (usually `maven-core` in `provided` scope for Maven 3 plugins) and should not be mutated arbitrarily. Goals used in a parallel reactor must avoid unsynchronized mutable project state.
 
-### 13.2. `@Component` và dependency injection
+### 13.2. `@Component` and Dependency Injection
 
-Plugin Tools có `@Component` để lấy các Maven/Plexus components khi thật sự cần, bên cạnh `@Parameter` để đọc config/project context. Đừng nhầm:
-- `@Parameter` → cấu hình/expression/field injection.
-- `@Component` → component/service injection.
+Plugin Tools offers `@Component` to obtain Maven/Plexus components when genuinely needed, alongside `@Parameter` for configuration/project context. Do not confuse them:
+- `@Parameter` -> configuration/expression/field injection.
+- `@Component` -> component/service injection.
 
-Một custom goal có thể cần Plexus/Sisu container services, nhưng cần kiểm service lifecycle/scope khi dùng trong Maven Daemon hay `-T` parallel. Đối với utility thuần text, đừng thêm service injection vô cớ.
+A custom goal may need Plexus/Sisu container services, but check service lifecycle/scope when running in Maven Daemon or `-T` parallel builds. For plain text utilities, do not add unnecessary service injection.
 
-### 13.3. `@Execute`: fork lifecycle, không thay mặc định goal
+### 13.3. `@Execute`: Forking a Lifecycle, Not Setting the Goal's Default
 
-Plugin Tools cung cấp `@Execute` cho goal cần fork một goal/phase/lifecycle. Đây là tính năng nâng cao; dùng sai có thể chạy thêm compile/test không mong muốn hoặc tạo vòng gọi. **Bài lab không cần fork lifecycle**: `execute()` chỉ ghi log.
+Plugin Tools provides `@Execute` for goals that must fork another goal/phase/lifecycle. This is an advanced feature; misuse can run unwanted extra compiles/tests or create invocation loops. **This lab needs no forked lifecycle**: `execute()` only logs.
 
-`@Mojo(defaultPhase=VALIDATE)` không giống `@Execute(phase=...)`:
-- `defaultPhase` nói phase mặc định khi goal được bind.
-- `@Execute` định nghĩa forked execution liên quan đến goal.
+`@Mojo(defaultPhase=VALIDATE)` is not `@Execute(phase=...)`:
+- `defaultPhase` states the default phase when the goal is bound.
+- `@Execute` defines a forked execution associated with the goal.
 
-Trước khi dùng `@Execute`, xem [Mojo API Specification](https://maven.apache.org/developers/mojo-api-specification.html) và phân biệt forked vs main lifecycle.
+Before using `@Execute`, consult the [Mojo API Specification](https://maven.apache.org/developers/mojo-api-specification.html) and distinguish forked vs. main lifecycles.
 
-### 13.4. Aggregator và per-module goals
+### 13.4. Aggregator vs. Per-Module Goals
 
-Goal gắn `aggregator=true` có thể làm việc với cả reactor thay vì mỗi project như goal thông thường, nhưng lifecycle behavior/CLI behavior có nuance. Nếu goal phải tạo **một** báo cáo chung cho multi-module:
-- Xác định khi nào chạy một lần, khi nào chạy theo project.
-- Sử dụng MavenProject/session APIs thích hợp.
-- Không assume aggregator=true tự gom dependency graph hoặc render report.
-- Tránh output shared path được nhiều module ghi đồng thời.
-- Test khi chạy `mvn -T4`, `-pl`, `-am` và từ submodules.
+A goal marked `aggregator=true` can operate across the reactor rather than per project like an ordinary goal, though lifecycle and CLI behavior have nuances. If a goal must produce **a single** combined report for a multi-module build:
+- Define when it runs once versus per project.
+- Use appropriate `MavenProject`/session APIs.
+- Do not assume `aggregator=true` automatically collects dependency graphs or renders reports.
+- Avoid shared output paths written concurrently by multiple modules.
+- Test with `mvn -T4`, `-pl`, `-am`, and when invoked from submodules.
 
-Lab `GreetingMojo` là **per-project goal** thông thường, không cần aggregator.
+The lab `GreetingMojo` is a standard **per-project goal** and does not need `aggregator`.
 
-## 14. Bảo mật và thiết kế một Mojo có chất lượng production
+## 14. Security and Designing a Production-Quality Mojo
 
-### 14.1. Validate inputs trước side effects
+### 14.1. Validate Inputs Before Side Effects
 
-Một goal ghi file report cần validate:
-- Tên file/path thuộc directory được phép.
-- Không cho path traversal vượt workspace.
-- Không overwrite file quan trọng.
-- Không dùng arbitrary shell commands xây từ user input.
-- Không log secret.
-- Không kết nối mạng tự phát khi không cần.
-- Không thay content release đã công bố.
+A goal writing a report file must validate:
+- Filename/path falls within an allowed directory.
+- No path traversal escaping the workspace.
+- Does not overwrite critical files.
+- Does not construct arbitrary shell commands from user input.
+- Does not log secrets.
+- Does not initiate unsolicited network connections.
+- Does not alter already published release contents.
 
-Lab tránh side effects để tập trung vào annotation/parameter injection. Goal thật phải xác định trust boundary trước khi đọc/ghi filesystem hay gọi external process.
+The lab avoids side effects to stay focused on annotation/parameter injection. Real goals must define trust boundaries before reading/writing the filesystem or spawning external processes.
 
-### 14.2. Không log credentials
+### 14.2. Never Log Credentials
 
-Các parameters như `apiToken` hoặc `password` không được in bằng `getLog().info`, dù debugging dễ hơn. Dùng CI secret manager, Maven `settings.xml` server credentials khi phù hợp, least privilege và không commit secrets vào POM. Lưu ý một Maven plugin chạy trong CI có thể thấy môi trường/credentials hiện có; review plugin dependency/provenance và sandbox CI nơi cần.
+Parameters like `apiToken` or `password` must never be printed via `getLog().info`, even if it makes debugging easier. Use a CI secret manager, Maven `settings.xml` server credentials where appropriate, least privilege, and never commit secrets in POMs. Note that a Maven plugin running in CI can see the build's environment and credentials; review plugin dependencies/provenance and isolate CI jobs where needed.
 
-### 14.3. Không dùng dynamic plugin versions cho release pipelines
+### 14.3. Do Not Use Dynamic Plugin Versions in Release Pipelines
 
-Consumer nên pin plugin version, chẳng hạn `1.0.0`, chứ không phụ thuộc tình trạng repository thay đổi. Nếu cần hotfix code plugin, publish version mới, giữ `META-INF/maven/plugin.xml` khớp logic mới. Một local `mvn install` có thể ghi đè artifact cùng version trong cache; không coi đó là thực hành phù hợp cho remote immutable releases repository.
+Consumers should pin plugin versions, such as `1.0.0`, instead of depending on changing repository state. If plugin code needs a hotfix, publish a new version and keep `META-INF/maven/plugin.xml` aligned with the new logic. A local `mvn install` can overwrite an artifact of the same version in the cache; never treat that as acceptable practice for immutable remote release repositories.
 
-### 14.4. Thread safety, Maven Daemon và classloaders
+### 14.4. Thread Safety, Maven Daemon, and Classloaders
 
-Một goal có static mutable cache, global mutable fields hoặc singleton service có thể không thread-safe; với mvnd/JVM sống lâu, state leak giữa builds càng đáng lưu ý. `@Mojo(threadSafe=true)` phải dựa trên bằng chứng/test, không phải cách ép Maven bỏ warnings. Nếu goal ghi vào `target/generated-sources`, dùng directory theo module và tránh shared paths cho cả reactor.
+A goal with static mutable caches, global mutable fields, or stateful singleton services may not be thread-safe; with `mvnd` or long-lived JVMs, state leaks across builds become even more critical. `@Mojo(threadSafe=true)` must rest on evidence/tests, not be used to silence Maven warnings. If a goal writes to `target/generated-sources`, use a per-module directory and avoid paths shared across the reactor.
 
-### 14.5. Version compatibility của Maven Plugin API
+### 14.5. Maven Plugin API Version Compatibility
 
-`maven-plugin-api` được cung cấp bởi Maven runtime khi plugin chạy. Không đóng gói một Maven Core khác vào plugin fat JAR. Nếu gọi APIs chỉ tồn tại ở Maven3.9.16, consumer chạy Maven3.9.0 có thể gặp linkage error dù code compile. Bài lab chỉ dùng các API cơ bản đã ổn định; trong dự án thật cần:
-- Ghim minimum Maven version đúng với APIs sử dụng.
-- Chạy compatibility tests.
-- Tránh các internal/non-public Maven classes.
-- Theo tài liệu Maven 4 khi di chuyển plugin sang Maven4.
+`maven-plugin-api` is supplied by the Maven runtime when the plugin executes. Do not bundle another Maven Core inside a plugin fat JAR. If you call APIs introduced only in Maven 3.9.16, a consumer running Maven 3.9.0 may hit linkage errors even though the code compiled. This lab uses only stable basic APIs; in real projects you must:
+- Pin the minimum Maven version matching the APIs used.
+- Run compatibility tests.
+- Avoid internal/non-public Maven classes.
+- Follow Maven 4 migration docs when porting plugins to Maven 4.
 
-## 15. Troubleshooting theo triệu chứng
+## 15. Symptom-Based Troubleshooting
 
-| Triệu chứng | Khả năng thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `No plugin descriptor found` | Sai packaging hoặc descriptor không được sinh/đóng gói | Kiểm `maven-plugin`, Plugin Plugin, `plugin.xml` |
-| `No plugin found for prefix` | Chưa có prefix mapping/pluginGroups, gọi từ project khác | Gọi full `groupId:artifactId:version:goal` |
-| `Could not find goal 'greet'` | Descriptor không chứa goal hoặc consumer dùng plugin version cũ | Check `@Mojo(name)` và descriptor trong đúng JAR |
-| `@Mojo cannot be resolved` | Thiếu `maven-plugin-annotations` dependency | Thêm dependency `provided` |
-| `AbstractMojo cannot be resolved` | Thiếu `maven-plugin-api` dependency | Thêm API `provided` |
-| Goal không chạy ở `mvn validate` | Chỉ có defaultPhase hoặc pluginManagement | Thêm `build/plugins/executions` |
-| Required parameter missing | `name` không có giá trị | `-Dgreet.name=...` hoặc POM `<name>` |
-| Parameter từ `-D` không có tác dụng | Property name sai hoặc POM config explicit khác | Xem descriptor và actual effective config |
-| Repeat value `abc` fail trước execute | Không convert được sang `int` | Dùng số hợp lệ |
-| Repeat `0` fail ở execute | Domain validation của Mojo | Đổi thành 1–5 |
-| `BUILD FAILURE` sau MojoFailureException | Input/project vi phạm policy | Sửa config, không dùng `-fn` |
-| Java class version lỗi | Runtime JDK thấp hơn target17 | Provision JDK17+ |
-| `ClassNotFoundException` với Maven API | Plugin dependencies/scope không đúng, version incompatible | Fix POM and compatibility matrix |
-| Tests không chạy | Surefire/Test naming hoặc skip flags | Kiểm `GreetingFormatterTest` và reports |
-| `mvn install` pass nhưng consumer không resolve plugin | Local repo khác hoặc version/groupId sai | Check `-Dmaven.repo.local`, GAV và POM |
-| Plugin output không giống stdout Java | Maven logger thêm prefix/ANSI | So log payload, không full console |
-| Plugin chạy hai lần | Gọi cả phase và goal trong một lệnh | Xem executions/task list |
-| Reactor parallel conflict | Shared output/static state | `-T1` để reproduce, sửa goal thread safety |
-| Security scanner báo Maven API dependency bundle | Scope incorrect | Dùng `provided`, xem plugin JAR dependencies |
-| Remote `deploy` bị từ chối | Permission/immutability policy | Không overwrite; phiên bản mới |
+| `No plugin descriptor found` | Wrong packaging or descriptor not generated/packaged | Check `maven-plugin`, Plugin Plugin, `plugin.xml` |
+| `No plugin found for prefix` | Missing prefix mapping/`pluginGroups`, run from another project | Invoke full `groupId:artifactId:version:goal` |
+| `Could not find goal 'greet'` | Descriptor lacks goal or consumer uses older plugin version | Check `@Mojo(name)` and descriptor in the exact JAR |
+| `@Mojo cannot be resolved` | Missing `maven-plugin-annotations` dependency | Add `provided` dependency |
+| `AbstractMojo cannot be resolved` | Missing `maven-plugin-api` dependency | Add `provided` API dependency |
+| Goal does not run on `mvn validate` | Only `defaultPhase` or `pluginManagement` present | Add `build/plugins/executions` |
+| Required parameter missing | `name` has no value | `-Dgreet.name=...` or POM `<name>` |
+| `-D` parameter has no effect | Wrong property name or explicit POM config overrides it | Inspect descriptor and actual effective config |
+| Repeat value `abc` fails before `execute` | Cannot convert to `int` | Provide a valid integer |
+| Repeat `0` fails in `execute` | Mojo domain validation | Change to `1–5` |
+| `BUILD FAILURE` after `MojoFailureException` | Input/project violates policy | Fix config; do not use `-fn` |
+| Java class version error | Runtime JDK older than target 17 | Provision JDK 17+ |
+| `ClassNotFoundException` for Maven API | Incorrect plugin dependencies/scope or version incompatibility | Fix POM and compatibility matrix |
+| Tests do not run | Surefire/test naming or skip flags | Check `GreetingFormatterTest` and reports |
+| `mvn install` passes but consumer fails to resolve | Different local repo or wrong version/`groupId` | Check `-Dmaven.repo.local`, GAV, and POM |
+| Plugin output differs from Java stdout | Maven logger adds prefixes/ANSI | Compare log payload, not full console |
+| Plugin runs twice | Both phase and goal passed in one command | Inspect executions/task list |
+| Reactor parallel conflict | Shared output/static state | `-T1` to reproduce, fix goal thread safety |
+| Security scanner flags bundled Maven API | Incorrect scope | Use `provided`, check plugin JAR dependencies |
+| Remote `deploy` rejected | Permissions/immutability policy | Do not overwrite; release new version |
 
-### 15.1. Checklist lệnh chẩn đoán
+### 15.1. Diagnostic Command Checklist
 
 ```bash
 java -version
@@ -1244,137 +1244,137 @@ mvn -B -ntp -f plugin/pom.xml install
 mvn -B -ntp -f consumer/pom.xml validate -Dgreet.name=Lan
 ```
 
-Các commands thuộc **lab**; không tự chạy plugin download/deploy trên dự án production chỉ để debug. Nếu cần log chi tiết, dùng `-e` trước; `-X` có thể in nhiều cấu hình nhạy cảm và không nên mặc định trên CI có tokens.
+These commands are for the **lab**; do not run ad-hoc plugin downloads/deploys on production projects just for debugging. For more detail, start with `-e`; `-X` can print sensitive configuration and should not be enabled by default on CI jobs with tokens.
 
-## 16. Bài tập và đáp án
+## 16. Exercises and Answers
 
-**Bài 1 — Phân biệt khái niệm.** Mojo, plugin và goal khác nhau ra sao?
+**Exercise 1 — Distinguish concepts.** How do a Mojo, a plugin, and a goal differ?
 
-**Đáp án:** Plugin là Maven artifact có thể chứa nhiều goals; mỗi goal thường được implement bởi một Mojo class, Maven gọi method `execute()` của Mojo.
+**Answer:** A plugin is a Maven artifact that can contain multiple goals; each goal is typically implemented by a Mojo class whose `execute()` method Maven calls.
 
-**Bài 2 — Đặt tên.** Third-party plugin tên `maven-greet-plugin` có nên dùng không?
+**Exercise 2 — Naming.** Should a third-party plugin be named `maven-greet-plugin`?
 
-**Đáp án:** Không. Pattern `maven-...-plugin` dành cho official Apache plugins; dùng `greet-maven-plugin` hoặc `<prefix>-maven-plugin`.
+**Answer:** No. The `maven-...-plugin` pattern is reserved for official Apache plugins; use `greet-maven-plugin` or `<prefix>-maven-plugin`.
 
-**Bài 3 — Descriptor.** Vì sao compile được `GreetingMojo.class` mà Maven vẫn không tìm thấy goal?
+**Exercise 3 — Descriptor.** Why can `GreetingMojo.class` compile yet Maven still fail to find the goal?
 
-**Đáp án:** JAR có thể thiếu `META-INF/maven/plugin.xml` hoặc descriptor không chứa `greet`. Kiểm packaging và Maven Plugin Plugin.
+**Answer:** The JAR may lack `META-INF/maven/plugin.xml` or the descriptor may omit `greet`. Check packaging and Maven Plugin Plugin.
 
-**Bài 4 — Goal name.** Annotation nào quyết định tên goal?
+**Exercise 4 — Goal name.** Which annotation defines the goal name?
 
-**Đáp án:** `@Mojo(name="greet")`.
+**Answer:** `@Mojo(name="greet")`.
 
-**Bài 5 — Required.** Parameter nào lab yêu cầu từ consumer?
+**Exercise 5 — Required.** Which parameter does the lab require from the consumer?
 
-**Đáp án:** `name`, property `greet.name`, không có default.
+**Answer:** `name`, property `greet.name`, with no default.
 
-**Bài 6 — CLI.** Cách truyền tên Lan?
+**Exercise 6 — CLI.** How do you pass the name `Lan`?
 
-**Đáp án:** `-Dgreet.name=Lan` hoặc `<name>Lan</name>` trong plugin `<configuration>`.
+**Answer:** `-Dgreet.name=Lan` or `<name>Lan</name>` in plugin `<configuration>`.
 
-**Bài 7 — POM.** Tại sao `<times>2</times>` không phải `<greet.times>2</greet.times>`?
+**Exercise 7 — POM.** Why `<times>2</times>` rather than `<greet.times>2</greet.times>`?
 
-**Đáp án:** XML element là parameter name của field, còn `greet.times` là property alias cho CLI.
+**Answer:** The XML element is the field's parameter name, whereas `greet.times` is the property alias for the CLI.
 
-**Bài 8 — defaultValue.** Nếu không cấu hình message, lab dùng gì?
+**Exercise 8 — `defaultValue`.** If `message` is not configured, what does the lab use?
 
-**Đáp án:** `Hello`.
+**Answer:** `Hello`.
 
-**Bài 9 — Project expression.** `${project.artifactId}` trong consumer trả giá trị gì?
+**Exercise 9 — Project expression.** What does `${project.artifactId}` return in the consumer?
 
-**Đáp án:** `greet-consumer`, không phải `greet-maven-plugin`.
+**Answer:** `greet-consumer`, not `greet-maven-plugin`.
 
-**Bài 10 — Lifecycle.** Có `defaultPhase=VALIDATE` là `mvn validate` ở mọi POM sẽ chạy goal?
+**Exercise 10 — Lifecycle.** Does `defaultPhase=VALIDATE` make `mvn validate` in every POM run the goal?
 
-**Đáp án:** Không. Cần binding/execution hoặc gọi goal trực tiếp.
+**Answer:** No. A binding/execution or direct goal invocation is required.
 
-**Bài 11 — Test counts.** Lab có bao nhiêu JUnit unit tests?
+**Exercise 11 — Test counts.** How many JUnit unit tests are in the lab?
 
-**Đáp án:** Năm; test pure `GreetingFormatter`, chưa phải Mojo integration tests.
+**Answer:** Five; testing the pure `GreetingFormatter`, not Mojo integration tests.
 
-**Bài 12 — Java Preview.** Stdout chính xác là gì?
+**Exercise 12 — Java Preview.** What is the exact stdout?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 Hello, Lan!
 XIN CHÀO, MAI!
 ```
 
-**Bài 13 — Logger.** Dòng `getLog().info` có giữ nguyên stdout ở mọi máy không?
+**Exercise 13 — Logger.** Are `getLog().info` lines identical on stdout on every machine?
 
-**Đáp án:** Không. Maven có thể thêm prefix/ANSI/console UI; nội dung payload là phần cần kiểm.
+**Answer:** No. Maven may add prefixes/ANSI/console UI; the payload content is what to assert.
 
-**Bài 14 — Error semantics.** Trường hợp `times=0` dùng exception nào?
+**Exercise 14 — Error semantics.** Which exception is used for `times=0`?
 
-**Đáp án:** `MojoFailureException` vì user config vi phạm range được cho phép.
+**Answer:** `MojoFailureException`, because user configuration violates the allowed range.
 
-**Bài 15 — Java compiler.** Plugin target17 có chạy được trên JVM11 không?
+**Exercise 15 — Java compiler.** Can a plugin targeting Java 17 run on JVM 11?
 
-**Đáp án:** Không. Bytecode Java17 cần JDK/JRE hỗ trợ tương ứng.
+**Answer:** No. Java 17 bytecode requires a supporting JDK/JRE.
 
-**Bài 16 — Plugin API.** Tại sao `maven-plugin-api` scope `provided`?
+**Exercise 16 — Plugin API.** Why is `maven-plugin-api` in `provided` scope?
 
-**Đáp án:** Maven runtime cung cấp API; không nên đóng gói API Maven riêng trong JAR plugin.
+**Answer:** The Maven runtime supplies the API; Maven APIs should not be bundled inside the plugin JAR.
 
-**Bài 17 — Goal discovery.** Khi `greet:greet` không resolve, làm gì?
+**Exercise 17 — Goal discovery.** When `greet:greet` does not resolve, what should you do?
 
-**Đáp án:** Dùng tọa độ đầy đủ, kiểm `pluginGroups`/prefix mapping và plugin artifact version.
+**Answer:** Use full coordinates, and check `pluginGroups`/prefix mapping and the plugin artifact version.
 
-**Bài 18 — Parallel.** `threadSafe=true` có tự bảo vệ shared file không?
+**Exercise 18 — Parallel.** Does `threadSafe=true` automatically protect shared files?
 
-**Đáp án:** Không. Đây là declaration; developer phải thiết kế/test concurrency.
+**Answer:** No. It is a declaration; the developer must design and test concurrency.
 
-**Bài 19 — help.** Command nào đọc metadata goal/parameters?
+**Exercise 19 — Help.** Which command reads goal/parameter metadata?
 
-**Đáp án:** Maven Help Plugin `help:describe`, hoặc xem `META-INF/maven/plugin.xml`.
+**Answer:** Maven Help Plugin `help:describe`, or inspecting `META-INF/maven/plugin.xml`.
 
-**Bài 20 — CI.** Có nên deploy plugin release mới sau khi chỉ unit test Formatter pass?
+**Exercise 20 — CI.** Should you deploy a new plugin release after only `GreetingFormatter` unit tests pass?
 
-**Đáp án:** Chưa. Cần build descriptor, integration test consumer goal/parameters, kiểm Maven/JDK compatibility và policy bảo mật.
+**Answer:** Not yet. You must build the descriptor, integration-test the consumer goal/parameters, and verify Maven/JDK compatibility and security policies.
 
-## 17. Checklist thực hành chuẩn
+## 17. Standard Practice Checklist
 
-- [ ] Plugin artifact dùng `<packaging>maven-plugin</packaging>`.
-- [ ] ArtifactId đúng third-party naming convention.
-- [ ] `maven-plugin-api` và `maven-plugin-annotations` có versions/scope phù hợp.
-- [ ] Maven Plugin Plugin được ghim version và sinh descriptor.
-- [ ] Descriptor `META-INF/maven/plugin.xml` nằm trong built plugin JAR.
-- [ ] Mojo extends `AbstractMojo` và override `execute()`.
-- [ ] `@Mojo(name=...)` có tên goal rõ, không trùng trong plugin.
-- [ ] `defaultPhase` và actual lifecycle `<executions>` được phân biệt.
-- [ ] Parameters có Javadoc/description, type, default, property, required hợp lý.
-- [ ] User input validation không chỉ dựa vào required.
-- [ ] `-D` properties có tên rõ, không xung đột với POM config không mong muốn.
-- [ ] Exceptions phân biệt config failure với execution/environment failure.
-- [ ] Goal dùng `getLog()` thay cho ad-hoc stdout cho automation.
-- [ ] Code không hard-code secret/user-home/path riêng máy.
-- [ ] `threadSafe` chỉ true nếu code thật sự an toàn khi reactor parallel.
-- [ ] Không yêu cầu dependency resolution/online vô cớ.
-- [ ] Business logic tách khỏi Maven adapter để unit test.
-- [ ] Unit tests chạy, không bị skip.
-- [ ] Consumer test gọi full `groupId:artifactId:version:goal`.
-- [ ] Test goal binding ở `validate`, missing parameter, invalid type/range.
-- [ ] Plugin version được pin trong consumer.
-- [ ] Plugin JAR không bundle Maven Core/API trái ý muốn.
-- [ ] Maven/JDK compatibility matrix đã được kiểm theo policy.
-- [ ] Plugin provenance/coordinates được review trước khi đưa vào CI.
-- [ ] Không publish/deploy lên remote trong lab.
-- [ ] Khi plugin release cần sửa, phát hành version mới thay vì overwrite.
+- [ ] Plugin artifact uses `<packaging>maven-plugin</packaging>`.
+- [ ] `artifactId` follows third-party naming conventions.
+- [ ] `maven-plugin-api` and `maven-plugin-annotations` have matching versions/scopes.
+- [ ] Maven Plugin Plugin version is pinned and generates the descriptor.
+- [ ] Descriptor `META-INF/maven/plugin.xml` is inside the built plugin JAR.
+- [ ] Mojo extends `AbstractMojo` and overrides `execute()`.
+- [ ] `@Mojo(name=...)` has a clear, unique goal name within the plugin.
+- [ ] `defaultPhase` and actual lifecycle `<executions>` are distinguished.
+- [ ] Parameters have Javadoc/descriptions, types, defaults, properties, and sensible `required` flags.
+- [ ] User input validation does not rely solely on `required`.
+- [ ] `-D` properties have clear names and do not clash unexpectedly with POM config.
+- [ ] Exceptions distinguish config failures from execution/environment failures.
+- [ ] Goal uses `getLog()` rather than ad-hoc stdout for automation.
+- [ ] Code does not hardcode secrets, user homes, or machine-specific paths.
+- [ ] `threadSafe` is true only if code is genuinely safe in a parallel reactor.
+- [ ] Does not request dependency resolution or online access unnecessarily.
+- [ ] Business logic is separated from the Maven adapter for unit testing.
+- [ ] Unit tests run and are not skipped.
+- [ ] Consumer test invokes full `groupId:artifactId:version:goal`.
+- [ ] Tested goal binding at `validate`, missing parameter, and invalid type/range.
+- [ ] Plugin version is pinned in the consumer.
+- [ ] Plugin JAR does not unintentionally bundle Maven Core/API.
+- [ ] Maven/JDK compatibility matrix tested per policy.
+- [ ] Plugin provenance/coordinates reviewed before CI adoption.
+- [ ] Do not publish/deploy to remote during the lab.
+- [ ] When a released plugin needs fixes, release a new version instead of overwriting.
 
-## 18. Tài liệu Apache Maven chính thức
+## 18. Official Apache Maven Documentation
 
-- [Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html): tạo Mojo, plugin POM, logging, parameters, invocation, binding.
-- [Using Plugin Tools Java Annotations](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/using-annotations.html): `@Mojo`, `@Parameter`, `@Execute`, `@Component` và Plugin Plugin setup.
-- [Maven Plugin Plugin](https://maven.apache.org/plugin-tools/maven-plugin-plugin/): goals sinh descriptor/helpmojo và versions.
-- [plugin:descriptor Goal](https://maven.apache.org/plugin-tools/maven-plugin-plugin/descriptor-mojo.html): sinh `plugin.xml`, lifecycle binding và options.
-- [Plugin Plugin Usage](https://maven.apache.org/plugin-tools/maven-plugin-plugin/usage.html): descriptor/helpmojo, generated metadata.
-- [Maven Plugin Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/index.html): syntax metadata của `@Mojo`/`@Parameter`.
-- [Mojo API Specification](https://maven.apache.org/developers/mojo-api-specification.html): goal requirements/parameters và execution behavior.
-- [Maven Help Plugin — describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): xem thông tin goal/parameters.
-- [Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): cấu hình và executions trong POM.
-- [Introduction to Plugin Prefix Mapping](https://maven.apache.org/guides/introduction/introduction-to-plugin-prefix-mapping.html): cách Maven tìm `prefix:goal`.
-- [Maven Plugin Testing Harness](https://maven.apache.org/plugin-testing/): testing Mojo trong plugin context.
-- [Maven Invoker Plugin](https://maven.apache.org/plugins/maven-invoker-plugin/): chạy integration test project/fixtures.
+- [Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html): creating Mojos, plugin POMs, logging, parameters, invocation, binding.
+- [Using Plugin Tools Java Annotations](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/using-annotations.html): `@Mojo`, `@Parameter`, `@Execute`, `@Component`, and Plugin Plugin setup.
+- [Maven Plugin Plugin](https://maven.apache.org/plugin-tools/maven-plugin-plugin/): goals for generating descriptor/`helpmojo` and versions.
+- [plugin:descriptor Goal](https://maven.apache.org/plugin-tools/maven-plugin-plugin/descriptor-mojo.html): generating `plugin.xml`, lifecycle binding, and options.
+- [Plugin Plugin Usage](https://maven.apache.org/plugin-tools/maven-plugin-plugin/usage.html): descriptor/`helpmojo`, generated metadata.
+- [Maven Plugin Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/index.html): `@Mojo`/`@Parameter` metadata syntax.
+- [Mojo API Specification](https://maven.apache.org/developers/mojo-api-specification.html): goal requirements/parameters and execution behavior.
+- [Maven Help Plugin — describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): viewing goal/parameter details.
+- [Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): configuration and executions in POMs.
+- [Introduction to Plugin Prefix Mapping](https://maven.apache.org/guides/introduction/introduction-to-plugin-prefix-mapping.html): how Maven resolves `prefix:goal`.
+- [Maven Plugin Testing Harness](https://maven.apache.org/plugin-testing/): testing Mojos in a plugin context.
+- [Maven Invoker Plugin](https://maven.apache.org/plugins/maven-invoker-plugin/): running integration test projects/fixtures.
 - [Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, goals, plugin bindings.
-- [Maven Plugin Tools 3.16.0 annotations API](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Mojo.html): annotation fields của goal.
+- [Maven Plugin Tools 3.16.0 annotations API](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/Mojo.html): goal annotation fields.

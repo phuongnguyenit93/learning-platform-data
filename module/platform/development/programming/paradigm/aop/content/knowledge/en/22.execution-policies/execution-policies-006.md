@@ -1,76 +1,76 @@
-# Giới hạn thời gian và giới hạn khả năng dừng tác vụ trong AOP
+# Timeouts and Limits on Stopping Tasks in AOP
 
-## 1. Bài toán: áp dụng chính sách thời gian tại đúng ranh giới thực thi
+## 1. The problem: applying time policies at the right execution boundary
 
-Aspect-Oriented Programming (AOP) cho phép tách các chính sách xuyên suốt như đo thời gian, từ chối tác vụ quá hạn, truyền deadline, ghi nhận timeout, yêu cầu hủy và quản lý tài nguyên khỏi logic nghiệp vụ. Một around advice có thể thực hiện kiểm tra trước lời gọi, gọi phương thức đích, quan sát kết quả và xử lý lỗi theo hợp đồng đã định.
+Aspect-Oriented Programming (AOP) allows separating cross-cutting policies such as latency measurement, rejecting expired tasks, propagating deadlines, recording timeouts, requesting cancellation, and managing resources from business logic. An around advice can check preconditions before a call, invoke the target method, observe outcomes, and handle errors per the defined contract.
 
-Tuy nhiên, việc đặt advice bao quanh lời gọi không tự trao cho advice khả năng ngắt một phương thức Java đang thực thi. Giả sử phương thức readData() chờ I/O trong 30 giây. Quy tắc “thời gian tối đa 2 giây” có thể có nhiều ngữ nghĩa:
+However, wrapping a call with advice does not automatically give the advice the power to interrupt an executing Java method. Suppose `readData()` blocks on I/O for 30 seconds. A rule stating “maximum time 2 seconds” can carry multiple meanings:
 
-- **Giới hạn thời gian đợi của caller:** sau 2 giây, caller nhận thông báo timeout và thôi chờ. Công việc nền có thể tiếp tục.
-- **Yêu cầu hủy:** sau 2 giây, runtime gửi cancel/interrupt/token. Task có thể dừng nếu hợp tác hoặc API tài nguyên có hỗ trợ.
-- **Xác nhận task đã dừng:** cần tín hiệu hoàn tất thực tế hoặc cơ chế termination thích hợp. Việc nhận timeout hoặc future bị đánh dấu canceled chưa phải bằng chứng.
-- **Giới hạn tổng thời gian operation:** tính cả thời gian xếp hàng, nhiều lời gọi con, retry, callback và cleanup theo contract. Mỗi bước tự cấp lại 2 giây có thể làm tổng thời gian vượt xa ngân sách.
-- **Giới hạn việc sử dụng tài nguyên:** số luồng, kết nối, tác vụ đang chờ hoặc queue phải được kiểm soát độc lập; caller ngừng chờ không có nghĩa tài nguyên đã được giải phóng.
+- **Caller wait limit:** after 2 seconds, the caller receives a timeout notification and stops waiting. Background work may continue.
+- **Cancellation request:** after 2 seconds, the runtime sends a cancel/interrupt/token. The task may stop if cooperative or if resource APIs support it.
+- **Confirmation that the task stopped:** requires an actual completion signal or proper termination mechanism. Receiving a timeout or seeing a future marked canceled is not proof.
+- **Total operation time limit:** includes queuing time, multiple child calls, retries, callbacks, and cleanup per contract. Granting each step a fresh 2 seconds can push total time far over budget.
+- **Resource usage limits:** thread counts, connections, pending tasks, or queues must be controlled independently; the caller stopping its wait does not mean resources were released.
 
-Trong bài này, ta phân biệt việc **phát hiện quá hạn**, **thực thi timeout đối với caller**, **gửi tín hiệu hủy**, và **đảm bảo kết thúc công việc**. Đây là những trách nhiệm khác nhau của aspect, runtime, code nghiệp vụ và thư viện quản lý tài nguyên.
+In this lesson, we distinguish **detecting expiration**, **enforcing timeout for the caller**, **sending cancellation signals**, and **ensuring work termination**. These are distinct responsibilities belonging to the aspect, runtime, business code, and resource-management libraries.
 
-> Quy tắc nền: TIMEOUT, CANCEL REQUESTED, CANCELED FUTURE và TASK TERMINATED không được gộp thành cùng một trạng thái.
+> Foundational rule: TIMEOUT, CANCEL REQUESTED, CANCELED FUTURE, and TASK TERMINATED must never be collapsed into a single state.
 
-## 2. Những thuật ngữ cần dùng chính xác
+## 2. Terms that must be used precisely
 
-**Join point:** điểm thực thi mà một aspect theo dõi/can thiệp, thường là lời gọi phương thức. Một join point ở entry/exit chưa chắc bao quát cả công việc bất đồng bộ phát sinh từ lời gọi.
+**Join point:** an execution point observed/intercepted by an aspect, typically a method invocation. An entry/exit join point does not necessarily span asynchronous work spawned by the call.
 
-**Around advice:** mã chạy bao quanh join point. Nó có thể ghi timestamp trước/sau, kiểm tra điều kiện đầu vào, chuyển kết quả hoặc lỗi theo một chính sách đã công bố.
+**Around advice:** code wrapping a join point. It can record timestamps before/after, check input conditions, or transform results or errors per a published policy.
 
-**Timeout:** khoảng thời gian tối đa được chờ hoặc thực thi theo định nghĩa cụ thể, ví dụ timeout khi kết nối, đọc socket, đợi lock, lấy giá trị future, hoặc tổng deadline nghiệp vụ. Không được dùng từ timeout mà bỏ qua đối tượng đang bị giới hạn.
+**Timeout:** maximum duration allowed for waiting or executing under a specific definition, e.g., connect timeout, socket read timeout, lock wait, future retrieval, or overall business deadline. Never use the word timeout without specifying what is bounded.
 
-**Deadline:** mốc kết thúc ngân sách thời gian của một operation. Các bước con cần sử dụng phần **thời gian còn lại** thay vì mỗi bước được cấp lại toàn bộ ngân sách.
+**Deadline:** the expiration timestamp/endpoint of an operation's time budget. Child steps should consume the **remaining time** rather than each step getting the full budget anew.
 
-**Cancellation:** yêu cầu không tiếp tục thực hiện công việc. Có thể là token, interrupt, Future.cancel(), hủy subscription, đóng request handle, hoặc gửi thông điệp đến bộ quản lý tác vụ.
+**Cancellation:** a request not to continue work. This can be a token, interrupt, `Future.cancel()`, subscription cancellation, closing a request handle, or sending a message to a task supervisor.
 
-**Cooperative cancellation:** task chủ động kiểm tra tín hiệu hủy hoặc dùng API hỗ trợ ngắt, từ đó thoát và giải phóng tài nguyên.
+**Cooperative cancellation:** the task actively checks cancellation signals or uses interruptible APIs, thereby exiting and releasing resources.
 
-**Termination acknowledgment:** dấu hiệu đủ tin cậy cho biết task đã đi ra khỏi phần thực thi được quản lý hoặc đã dọn xong tài nguyên cần thiết. Tùy yêu cầu, tín hiệu này khác hoàn toàn với việc future được đánh dấu canceled.
+**Termination acknowledgment:** a sufficiently reliable signal showing the task has exited managed execution or finished cleaning up required resources. Depending on requirements, this signal is completely different from a future being marked canceled.
 
-**Soft limit và hard limit:** soft limit có thể chỉ cảnh báo hoặc dừng chờ; hard limit hứa ràng buộc cứng về hành vi/nguồn lực. AOP trên cùng JVM không thể bảo đảm cưỡng chế dừng một đoạn mã Java bất kỳ không hợp tác mà vẫn an toàn với dữ liệu dùng chung.
+**Soft limit vs. hard limit:** a soft limit may only warn or stop waiting; a hard limit promises strict enforcement on behavior/resources. AOP within the same JVM cannot safely force-stop arbitrary uncooperative Java code while keeping shared data intact.
 
-## 3. Phân biệt kết thúc thời gian chờ và kết thúc thực thi
+## 3. Distinguishing end of waiting from end of execution
 
-Một sơ đồ trạng thái thường gặp:
+A common state diagram:
 
 ~~~text
-Caller                 Around advice           Worker / tài nguyên
+Caller                 Around advice           Worker / resource
   |                           |                         |
-  | gọi operation             |                         |
+  | invoke operation          |                         |
   +-------------------------->| submit work             |
   |                           +------------------------>|
-  |                           | chờ kết quả             | đang chạy
+  |                           | wait for result         | running
   |                           |                         |
-  |                           | quá thời gian           | vẫn có thể chạy
+  |                           | timed out               | may still be running
   |<--------------------------+ Timeout                 |
   |                           | request cancellation    |
   |                           +------------------------>|
-  |                           |                         | thấy/ngó lơ tín hiệu
-  |                           |                         | cleanup / hoàn tất
+  |                           |                         | observes or ignores signal
+  |                           |                         | cleanup / completion
 ~~~
 
-| Sự kiện quan sát | Điều có thể khẳng định | Điều chưa thể khẳng định |
+| Observed event | What can be asserted | What cannot yet be asserted |
 | --- | --- | --- |
-| Future.get(timeout) ném TimeoutException | Caller đã chờ quá thời lượng chỉ định để lấy kết quả | Task bị cancel hoặc thực tế đã dừng |
-| Future.cancel(true) trả true | Yêu cầu chuyển future sang canceled được chấp nhận theo contract | Luồng đã hoàn tất; I/O đã đóng; side effect đã rollback |
-| Future.isCancelled() trả true | Trạng thái future là canceled | Worker đã cleanup xong |
-| Thread nhận interrupt | Đã có tín hiệu interrupt theo Java | Code không hợp tác bắt buộc phải ngừng |
-| Completion observer nhận lỗi timeout | Đối tượng được quan sát mang trạng thái lỗi timeout | Thao tác thực tế bên dưới cũng đã ngừng |
-| Task báo terminated/cleanup complete | Phần công việc được giám sát thực sự kết thúc theo hợp đồng của tín hiệu | Mọi tác vụ con không được quản lý cũng đã kết thúc |
+| `Future.get(timeout)` throws `TimeoutException` | Caller waited past the specified duration to retrieve result | Task was canceled or actually stopped |
+| `Future.cancel(true)` returns `true` | Request to transition future to canceled was accepted per contract | Thread finished; I/O closed; side effects rolled back |
+| `Future.isCancelled()` returns `true` | Future status is canceled | Worker finished cleanup |
+| Thread receives interrupt | A Java interrupt signal was delivered | Uncooperative code was forced to stop |
+| Completion observer receives timeout error | Observed object holds timeout error status | Underlying actual operation also stopped |
+| Task reports terminated/cleanup complete | Monitored work actually ended per signal contract | Every unmanaged subtask also terminated |
 
-Nếu caller timeout sau 100 ms nhưng task vẫn chạy 10 giây và ghi dữ liệu, caller không được giả định “timeout = không có side effect”. Điều này đặc biệt quan trọng với thanh toán, ghi database, gửi tin nhắn, thao tác file hoặc retry không có idempotency.
+If a caller times out after 100 ms while the task keeps running for 10 seconds and writes data, the caller must not assume “timeout = no side effects”. This is especially critical for payments, database writes, messaging, file operations, or retries lacking idempotency.
 
-## 4. Đo thời gian sau lời gọi không phải cưỡng chế timeout
+## 4. Measuring elapsed time after the call is not enforcing a timeout
 
-Một advice đồng bộ có thể đo thời gian như sau:
+A synchronous advice can measure duration like this:
 
 ~~~java
-// Fragment minh họa: invokeTarget và recordLatency đã tồn tại.
+// Illustrative fragment: invokeTarget and recordLatency already exist.
 long started = System.nanoTime();
 try {
     return invokeTarget();
@@ -80,12 +80,12 @@ try {
 }
 ~~~
 
-Nếu invokeTarget bị kẹt vô hạn, khối finally cũng chưa được chạy. Việc kiểm tra elapsed sau khi target trả về chỉ **đo thời gian đã trôi qua**; nó không ngắt target vào đúng mốc deadline.
+If `invokeTarget` hangs indefinitely, the `finally` block never even runs. Checking elapsed time after the target returns only **measures elapsed duration**; it does not interrupt the target at the deadline.
 
-Một cách sai khác là ném ngoại lệ khi nhận thấy target quá chậm sau khi nó đã thực hiện xong:
+Another mistake is throwing an exception upon noticing the target was too slow after it already finished:
 
 ~~~java
-// Anti-pattern nếu nghiệp vụ chưa chấp thuận semantics này.
+// Anti-pattern unless business logic explicitly accepts these semantics.
 long begin = System.nanoTime();
 Result result = target();
 if (System.nanoTime() - begin > budgetNanos) {
@@ -94,50 +94,50 @@ if (System.nanoTime() - begin > budgetNanos) {
 return result;
 ~~~
 
-Nếu target đã chuyển tiền hoặc gửi thông điệp, lỗi giả tạo này có thể khiến caller retry và thực hiện side effect lần nữa. Nếu chính sách yêu cầu **observe-only**, chỉ ghi nhận vi phạm SLO, không thay kết quả. Nếu chính sách yêu cầu báo trễ sau hoàn tất, phải xác định rõ trước liệu caller được phép hiểu nó là thất bại nghiệp vụ hay không.
+If the target already transferred funds or sent a message, this artificial error can induce the caller to retry and trigger side effects again. If policy requires **observe-only**, record the SLO breach without altering the outcome. If policy requires reporting lateness post-completion, establish beforehand whether the caller is allowed to interpret it as a business failure.
 
-## 5. Các cấp độ chính sách thực thi
+## 5. Execution policy levels
 
-| Chính sách | Chức năng | Phạm vi bảo đảm |
+| Policy | Function | Guarantee scope |
 | --- | --- | --- |
-| Observe-only | Ghi độ trễ và phát cảnh báo khi quá hạn | Không giới hạn thời gian thực tế |
-| Pre-invocation admission | Từ chối trước khi bắt đầu nếu deadline đã hết | Không khởi chạy thao tác mới qua join point đó |
-| Bounded wait | Giới hạn thời gian caller đợi future hoặc tín hiệu | Caller được giải phóng khỏi chờ quá lâu |
-| Cooperative cancellation | Gửi token/interrupt/cancel handle, task tự dừng | Dừng được khi task và API tài nguyên hợp tác |
-| API-native timeout | Thiết lập timeout/deadline trực tiếp trên I/O/client/driver | Hành vi do API đó quy định |
-| External isolation | Chạy mã nguy cơ treo trong process/container có thể kết thúc | Có thể thu hồi tài nguyên trong phạm vi cô lập; side effect ngoài vẫn cần quản lý |
+| Observe-only | Record latency and emit alerts when overdue | Does not bound actual duration |
+| Pre-invocation admission | Reject before starting if deadline already expired | Prevents launching new work through that join point |
+| Bounded wait | Limit how long caller waits on future or signal | Frees caller from waiting indefinitely |
+| Cooperative cancellation | Send token/interrupt/cancel handle, task exits itself | Stops only when task and resource APIs cooperate |
+| API-native timeout | Configure timeout/deadline directly on I/O/client/driver | Behavior governed by that API |
+| External isolation | Run hang-prone code in a terminable process/container | Can reclaim resources within isolation boundary; external side effects still need management |
 
-Nên chọn cấp độ thấp nhất nhưng đáp ứng đúng yêu cầu. Nếu mục tiêu chỉ là thống kê độ trễ, việc chuyển toàn bộ lời gọi sang worker để enforce timeout không cần thiết và có thể đổi ngữ nghĩa. Nếu yêu cầu là caller luôn thôi chờ sau 200 ms, bounded wait là một công cụ; nếu yêu cầu CPU phải được trả lại trong hạn, bounded wait đơn độc là chưa đủ.
+Choose the lowest level that meets the actual requirement. If the goal is merely latency metrics, offloading every call onto a worker pool to enforce timeouts is unnecessary and can alter semantics. If the requirement is that the caller always stops waiting after 200 ms, bounded wait is one tool; if CPU must be reclaimed within the limit, bounded wait alone is insufficient.
 
-## 6. Java interrupt là lời đề nghị dừng hợp tác
+## 6. Java interruption is a cooperative request to stop
 
-Trong Java, Thread.interrupt() thường dùng để truyền yêu cầu ngắt. Khi luồng đang chờ trên API interruptible, như Thread.sleep(), CountDownLatch.await(), BlockingQueue.take() hoặc Object.wait(), lời chờ có thể kết thúc bằng InterruptedException. Với code đang tính toán CPU và không kiểm tra interrupt flag, tín hiệu đó có thể không làm thay đổi luồng điều khiển.
+In Java, `Thread.interrupt()` is commonly used to deliver an interruption request. When a thread is waiting in an interruptible API such as `Thread.sleep()`, `CountDownLatch.await()`, `BlockingQueue.take()`, or `Object.wait()`, the wait may abort with `InterruptedException`. For CPU-bound code that never checks the interrupt flag, that signal may not change control flow at all.
 
-Một tác vụ tính toán chủ động kiểm tra tín hiệu:
+A computational task actively checking the signal:
 
 ~~~java
-// Ví dụ fragment có thể đặt trong một class Java 17.
+// Fragment example that can sit in a Java 17 class.
 static long calculateUntilCancelled() {
     long result = 0;
     while (!Thread.currentThread().isInterrupted()) {
         result++;
         if (result == 1_000_000) {
-            break; // Điểm dừng bình thường chỉ dùng để minh họa.
+            break; // Normal stop point for illustration only.
         }
     }
     return result;
 }
 ~~~
 
-Nếu phép tính kéo dài hơn, code cần chọn nhịp kiểm tra phù hợp: kiểm tra quá thưa làm cancel phản hồi chậm; quá dày có thể tốn overhead. Với API ném InterruptedException, có hai phương án phổ biến:
+For longer computations, code must pick an appropriate polling cadence: checking too rarely slows cancellation responsiveness; checking too often adds overhead. For APIs throwing `InterruptedException`, there are two standard options:
 
-- Truyền tiếp InterruptedException khi chữ ký/hợp đồng cho phép.
-- Nếu phải xử lý tại đây, có thể phục hồi interrupt flag bằng Thread.currentThread().interrupt() trước khi thoát hoặc để tầng trên xử lý.
+- Propagate `InterruptedException` when signature/contract allows.
+- If it must be handled locally, restore the interrupt flag via `Thread.currentThread().interrupt()` before returning or letting upper layers handle it.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Minh họa Runnable chờ dữ liệu từ blocking queue.
+// Illustrating a Runnable waiting on a blocking queue.
 try {
     queue.take();
 } catch (InterruptedException interrupted) {
@@ -146,15 +146,15 @@ try {
 }
 ~~~
 
-Đoạn này cần biến queue từ chương trình xung quanh. Không nuốt InterruptedException rồi quay lại vòng lặp vô hạn nếu task được kỳ vọng có thể hủy. Không dùng Thread.stop() để ép dừng: dừng luồng ở điểm tùy ý là nguy hiểm, có thể làm hỏng trạng thái chia sẻ và các bất biến của đối tượng.
+This snippet expects a `queue` variable from surrounding code. Never swallow `InterruptedException` and re-enter an infinite loop if the task is expected to be cancellable. Never use `Thread.stop()` to force termination: stopping a thread at an arbitrary point is unsafe and can corrupt shared state and object invariants.
 
-Một số I/O hay thư viện native có cơ chế timeout/close/cancel riêng; interrupt không phải lúc nào cũng dừng được chúng. Aspect có thể cấp deadline, nhưng nơi thực hiện I/O phải chuyển nó sang API hỗ trợ thật sự.
+Some I/O or native libraries have their own timeout/close/cancel mechanisms; interrupts do not always stop them. An aspect can supply the deadline, while the I/O implementation must translate it into the API's real cancellation/timeout mechanism.
 
-## 7. Ví dụ Java 17+ chạy được: chờ hết hạn, yêu cầu hủy, xác nhận interrupt
+## 7. Runnable Java 17+ example: wait expiration, cancel request, and interrupt confirmation
 
-Ví dụ dưới đây sử dụng ExecutorService và CountDownLatch để tạo một task **đang chờ thực sự**. Có ba tín hiệu được kiểm tra riêng: timeout của caller, trạng thái future nhận yêu cầu cancel, và code worker nhận InterruptedException.
+The example below uses `ExecutorService` and `CountDownLatch` to create a task that **genuinely blocks**. Three signals are verified separately: caller timeout, future status accepting a cancel request, and worker code receiving `InterruptedException`.
 
-Tạo file **TimeoutPolicyDemo.java**:
+Create file **TimeoutPolicyDemo.java**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -211,14 +211,14 @@ public class TimeoutPolicyDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac TimeoutPolicyDemo.java
 java TimeoutPolicyDemo
 ~~~
 
-Đầu ra trong điều kiện thực thi bình thường:
+Output under normal execution conditions:
 
 ~~~text
 WAIT TIMED OUT
@@ -227,92 +227,92 @@ TASK SAW INTERRUPT
 FUTURE CANCELED: true
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. started.await bảo đảm worker đã khởi chạy trước khi caller bắt đầu chờ 30 ms. Task đang chờ latch không được nhả, vì thế future chưa thể hoàn tất bình thường.
-2. Future.get(30, MILLISECONDS) ném TimeoutException. Đây là **lỗi của thao tác chờ**, không phải bằng chứng worker đã dừng.
-3. cancel(true) yêu cầu chuyển future sang canceled và cố gửi interrupt cho worker đang chạy. Với task đang chờ interruptible, yêu cầu hủy được chấp nhận.
-4. interruptSeen.await(...) xác minh **code worker đã quan sát InterruptedException**. Nếu worker không hợp tác, sẽ không có tín hiệu này chỉ nhờ future báo canceled.
-5. task.isCancelled() kiểm tra trạng thái future; nó là tín hiệu khác với việc worker đã vào nhánh interrupt.
-6. shutdownNow() trong finally gửi yêu cầu dừng các task còn lại và không tự bảo đảm một task tùy ý đã chết.
+1. `started.await` ensures the worker has started before the caller begins its 30 ms wait. The task awaits an unreleased latch, so the future cannot complete normally.
+2. `Future.get(30, MILLISECONDS)` throws `TimeoutException`. This is a **wait-operation error**, not proof that the worker stopped.
+3. `cancel(true)` requests transitioning the future to canceled and attempts to interrupt the running worker. For an interruptibly waiting task, the cancel request is accepted.
+4. `interruptSeen.await(...)` verifies **worker code observed `InterruptedException`**. If the worker were uncooperative, this signal would never arrive even though the future reports canceled.
+5. `task.isCancelled()` inspects future state; it is a distinct signal from the worker entering its interrupt handler.
+6. `shutdownNow()` in `finally` requests stopping remaining tasks and does not by itself guarantee an arbitrary task has died.
 
-Ví dụ đặt thời gian chờ hữu hạn 5 giây để không treo trong môi trường worker bị thiếu tài nguyên. Nếu worker không được lên lịch hoặc không nhận interrupt trong 5 giây, chương trình chủ động ném IllegalStateException; do đó không nên diễn giải stdout trên như bảo đảm thời gian chính xác cho mọi môi trường.
+The example uses finite 5-second waits so it does not hang in resource-starved environments. If the worker is not scheduled or fails to receive the interrupt within 5 seconds, the program throws `IllegalStateException`; therefore do not interpret the stdout above as a hard timing guarantee across all environments.
 
-Trong ví dụ, worker có thể return "STOPPED" sau khi nhận interrupt, nhưng future đã bị cancel, nên caller không nhận giá trị đó từ Future.get(). Trạng thái future và vòng đời code task là hai thứ khác nhau. Chương trình này minh họa cơ chế mà advice có thể phối hợp với executor, không phải một implementation weaving AOP hoàn chỉnh.
+In the example, the worker may return `"STOPPED"` after catching interrupt, yet the future is already canceled, so the caller cannot obtain that value via `Future.get()`. Future state and task-code lifecycle are two distinct things. This program illustrates mechanisms an advice can coordinate with an executor, not a complete AOP weaving implementation.
 
-## 8. Future.get timeout không giống Future.cancel
+## 8. `Future.get` timeout is not the same as `Future.cancel`
 
-Một API như Future.get(timeout, unit) trả kết quả nếu future hoàn tất trong thời gian chờ. Nếu hết hạn, phương thức ném TimeoutException. Theo contract, bản thân thao tác chờ có thời hạn **không tự động cancel** công việc.
+An API like `Future.get(timeout, unit)` returns the result if the future finishes within the wait duration. If expired, it throws `TimeoutException`. By contract, a timed wait operation itself **does not automatically cancel** the work.
 
 ~~~java
-// Fragment minh họa; future, processValue và recordTimeout có sẵn.
+// Illustrative fragment; future, processValue, and recordTimeout already exist.
 try {
     String value = future.get(200, TimeUnit.MILLISECONDS);
     processValue(value);
 } catch (TimeoutException timeout) {
     recordTimeout();
-    // Tùy chính sách mới cân nhắc future.cancel(true).
+    // Only consider future.cancel(true) depending on policy.
 }
 ~~~
 
-Future.cancel(true) cố yêu cầu ngắt nếu task đang chạy; cancel(false) yêu cầu hủy future mà không gửi interrupt vào task đang chạy. Giá trị boolean từ cancel phản ánh việc hủy được chấp nhận theo trạng thái future; không phải lời hứa task đã ngừng CPU/I/O hoặc đã cleanup. Một future có thể không được tạo bởi FutureTask nên chi tiết cancellation phụ thuộc implementation.
+`Future.cancel(true)` attempts to request interruption if the task is running; `cancel(false)` requests canceling the future without interrupting a running task. The boolean returned by `cancel` indicates whether cancellation was accepted according to future state; it is not a promise that the task stopped CPU/I/O or cleaned up. A future might not be backed by `FutureTask`, so cancellation details depend on implementation.
 
-Một lời gọi get có thể phát sinh InterruptedException nếu **chính thread đang chờ** bị interrupt; cũng có thể phát sinh ExecutionException nếu task kết thúc bằng ngoại lệ. Advice cần phân biệt rõ ba nhánh: timeout trong lúc chờ, ngắt caller và lỗi thật của task. Không chuyển mọi ngoại lệ thành TimeoutException.
+A `get` call can throw `InterruptedException` if **the waiting thread itself** is interrupted; it can also throw `ExecutionException` if the task terminated with an exception. Advice must distinguish all three branches: wait timeout, caller interruption, and genuine task failure. Never convert every exception into `TimeoutException`.
 
-## 9. CompletableFuture.orTimeout thay outcome của future, không cưỡng chế dừng worker
+## 9. `CompletableFuture.orTimeout` alters the future's outcome, not force-stopping the worker
 
-Trong Java 17, CompletableFuture.orTimeout(timeout, unit) sẽ sắp đặt để **chính CompletableFuture được gọi** hoàn thành exceptional bằng TimeoutException nếu chưa hoàn thành kịp. Nó không có cam kết gửi interrupt để dừng công việc nền tạo ra future.
+In Java 17, `CompletableFuture.orTimeout(timeout, unit)` arranges for **that `CompletableFuture` instance** to complete exceptionally with `TimeoutException` if not already completed in time. It makes no commitment to send interrupts to stop background work producing the future.
 
 ~~~java
-// Fragment minh họa; startAsyncWork tạo CompletableFuture<String>.
+// Illustrative fragment; startAsyncWork creates CompletableFuture<String>.
 CompletableFuture<String> stage = startAsyncWork();
 stage.orTimeout(100, TimeUnit.MILLISECONDS);
 ~~~
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Future có thể ở trạng thái exceptional do timeout, dù thread đang chạy công việc vẫn tiếp tục xử lý.
-- Nếu gọi completeOnTimeout(value, timeout, unit), future có thể nhận giá trị fallback dù kết quả thật chưa đến; đó là **thay đổi outcome hiển thị**, không phải hủy công việc.
-- Khi công việc nền sau đó hoàn tất, future đã terminal có thể không nhận được kết quả mới, nhưng tác dụng phụ bên ngoài có thể đã xảy ra.
-- Nếu một aspect gọi orTimeout lên future do target trả về, aspect **đang thay đổi trạng thái future gốc**, không chỉ quan sát. Cần có quyền theo contract.
-- Cancellation của dependent stage không mặc nhiên lan thành cancellation của task upstream. Cần kiểm tra hợp đồng API cụ thể.
+- The future may hold an exceptional timeout state even while the executing thread continues processing.
+- Calling `completeOnTimeout(value, timeout, unit)` can give the future a fallback value even before real work finishes; that is **changing the visible outcome**, not canceling work.
+- When background work later completes, the already-terminal future will not accept the new result, yet external side effects may already have occurred.
+- If an aspect invokes `orTimeout` on a future returned by the target, the aspect **is mutating the original future's state**, not merely observing. Contractual permission is required.
+- Cancelling a dependent stage does not automatically propagate cancellation to upstream tasks. Verify specific API contracts.
 
-So sánh ngắn:
+Brief comparison:
 
-| API/cơ chế | Điều thay đổi khi hết hạn | Có ngắt công việc thực sự? |
+| API/mechanism | What changes on expiration | Does it truly stop the work? |
 | --- | --- | --- |
-| Future.get(t, unit) | Caller không còn chờ; nhận TimeoutException | Không |
-| Future.cancel(true) | Yêu cầu đánh dấu hủy và gửi interrupt nếu phù hợp | Không được bảo đảm |
-| CompletableFuture.orTimeout | CompletableFuture có thể exceptional bằng TimeoutException | Không |
-| CompletableFuture.completeOnTimeout | CompletableFuture có thể hoàn tất bằng fallback | Không |
-| Timeout của HTTP/socket/driver | Thao tác I/O nhận deadline theo contract của tài nguyên | Phụ thuộc API và tầng thực thi |
-| Task kiểm tra cancellation token | Task có thể tự thoát và cleanup | Phụ thuộc code hợp tác |
+| `Future.get(t, unit)` | Caller stops waiting; receives `TimeoutException` | No |
+| `Future.cancel(true)` | Requests cancel flag and sends interrupt if applicable | Not guaranteed |
+| `CompletableFuture.orTimeout` | `CompletableFuture` may complete exceptionally with `TimeoutException` | No |
+| `CompletableFuture.completeOnTimeout` | `CompletableFuture` may complete with fallback value | No |
+| HTTP/socket/driver timeout | I/O operation receives deadline per resource contract | Depends on API and execution layer |
+| Task polling cancellation token | Task can exit itself and clean up | Depends on cooperative code |
 
-Vì thế, nếu một aspect muốn **đo timeout** mà không đổi contract, hãy quan sát thay vì vô tình áp dụng orTimeout. Nếu muốn caller thực sự nhận TimeoutException khi quá hạn, cần mô tả điều này trong chính sách và quyết định riêng có/không yêu cầu hủy công việc.
+Thus, if an aspect wants to **measure timeouts** without changing the contract, observe rather than inadvertently calling `orTimeout`. If the caller must receive `TimeoutException` on expiration, document this in the policy and decide separately whether to request work cancellation.
 
-## 10. Deadline dùng chung qua các lời gọi lồng nhau
+## 10. Shared deadlines across nested calls
 
-Giả sử operation có ngân sách 800 ms:
+Suppose an operation has an 800 ms budget:
 
 ~~~text
-request: deadline tổng 800 ms
+request: total deadline 800 ms
    |
    +-- validate input       100 ms
    +-- call service A       450 ms
-   +-- call service B       còn gần 250 ms, trừ overhead
-   +-- cleanup / respond    cần dự trù thêm theo policy
+   +-- call service B       ~250 ms remaining, minus overhead
+   +-- cleanup / respond    reserve budget per policy
 ~~~
 
-Nếu mỗi bước con lại được cấp 800 ms, tổng thời gian vượt xa deadline. Một aspect ở entry có thể tạo context ngân sách; các advice tại tầng con lấy thời gian **còn lại**, hoặc từ chối khi ngân sách không đủ.
+If each child step gets a fresh 800 ms, total duration far exceeds the deadline. An entry aspect can establish a budget context; child advices read the **remaining** time, or reject immediately when insufficient budget remains.
 
-Trong cùng JVM, System.nanoTime() phù hợp để đo khoảng thời gian đã trôi qua vì không phụ thuộc chỉnh đồng hồ hệ thống:
+Within the same JVM, `System.nanoTime()` is suited for measuring elapsed durations because it does not shift with wall-clock adjustments:
 
 ~~~java
-// Fragment minh họa; nextCall được khai báo ở chương trình xung quanh.
+// Illustrative fragment; nextCall is declared in surrounding program.
 long budgetNanos = TimeUnit.MILLISECONDS.toNanos(800);
 long startedNanos = System.nanoTime();
 
-// ... chạy một số bước ...
+// ... run some steps ...
 long elapsedNanos = System.nanoTime() - startedNanos;
 long remainingNanos = budgetNanos - elapsedNanos;
 
@@ -322,245 +322,245 @@ if (remainingNanos <= 0) {
 nextCall(remainingNanos, TimeUnit.NANOSECONDS);
 ~~~
 
-Khi triển khai, cần kiểm tra budget âm/0, đơn vị đổi sang nanosecond, overflow trong phép cộng/chuyển đổi, và việc làm tròn gây timeout 0. NanoTime có ý nghĩa để so sánh **thời lượng trên cùng JVM**, không phải timestamp lịch có thể gửi giữa các máy.
+When implementing, guard against zero/negative budgets, nanosecond unit conversions, overflow during addition/conversion, and rounding down to timeout 0. `nanoTime` is meaningful for comparing **durations within one JVM**, not a calendar timestamp that can be sent between machines.
 
-Khi deadline truyền qua network/process khác, không truyền trực tiếp giá trị nanoTime của JVM hiện tại và suy đoán máy khác có cùng gốc thời gian. Có thể chuyển ngân sách còn lại hoặc một deadline theo thời gian thực với chính sách xử lý lệch đồng hồ, rồi xác định lại mốc monotonic khi vào từng process.
+When propagating deadlines across networks/processes, do not send the current JVM's raw `nanoTime` value assuming another machine shares the same origin. Transfer remaining budget or a real-time deadline with a clock-skew handling policy, then re-anchor to a monotonic clock upon entering each process.
 
-Nếu operation có deadline 800 ms còn một phương thức con có limit 300 ms, thời gian chờ hữu hiệu là min(thời gian còn lại của cha, 300 ms). Phương thức con không được vô tình kéo dài deadline cha. Hãy tính cả queue, retry, backoff, và nếu cần, phần thời gian dự trữ cho cleanup/response.
+If an operation has an 800 ms deadline while a child method has a 300 ms limit, the effective wait is `min(parent remaining time, 300 ms)`. A child method must never accidentally extend the parent deadline. Account for queuing, retries, backoff, and, if needed, reserve time for cleanup/response.
 
-## 11. Deadline xuyên ranh giới bất đồng bộ
+## 11. Deadlines across asynchronous boundaries
 
-Một lời gọi phương thức có thể trả về CompletionStage, Future, callback handle, task ID hoặc Publisher trước khi công việc hoàn tất. Around advice tại lời gọi này chỉ biết **invocation đã trả về**. Để quan sát kết quả thật, cần hook đúng cơ chế:
+A method call may return a `CompletionStage`, `Future`, callback handle, task ID, or `Publisher` before work completes. Around advice on this call only knows **the invocation returned**. Observing real completion requires hooking the right mechanism:
 
-| Mô hình | Ranh giới để theo dõi deadline/cancel |
+| Model | Boundary for tracking deadline/cancel |
 | --- | --- |
-| CompletionStage | Completion callback và timeout policy trên stage phù hợp |
-| ExecutorService | Submission, task execution wrapper, future lifecycle |
-| Callback API | Wrapper callback nhận result/error, timer và hủy đăng ký theo contract |
-| Stream/Publisher | Mỗi subscription, tín hiệu terminal, cancellation handle |
-| Queue/fire-and-forget | Consumer, operation ID, completion event hoặc task supervisor |
-| I/O chuyên biệt | Request/read/connect timeout hoặc cancel handle của API |
+| `CompletionStage` | Completion callback and timeout policy on the appropriate stage |
+| `ExecutorService` | Submission, task execution wrapper, future lifecycle |
+| Callback API | Wrapper callback receiving result/error, timer and deregistration per contract |
+| Stream/`Publisher` | Each subscription, terminal signals, cancellation handle |
+| Queue/fire-and-forget | Consumer, operation ID, completion event, or task supervisor |
+| Specialized I/O | API request/read/connect timeouts or cancel handles |
 
-Ví dụ timeline:
+Example timeline:
 
 ~~~text
-t0: around advice bắt đầu lời gọi tạo future
-t1: target trả future pending; advice trả future
-t2: deadline của operation hết hạn; caller nhận timeout
-t3: worker vẫn chạy; có hoặc không nhận yêu cầu hủy
-t4: worker dừng hoặc hoàn tất muộn; cleanup thực hiện
+t0: around advice begins call that creates future
+t1: target returns pending future; advice returns future
+t2: operation deadline expires; caller receives timeout
+t3: worker still runs; may or may not receive cancel request
+t4: worker stops or completes late; cleanup executes
 ~~~
 
-Nếu đo latency ở t0 → t1 rồi gọi đó là “thời gian nghiệp vụ”, số đo sai. Nếu muốn biết khi nào tác vụ thật sự kết thúc, cần completion hook hoặc tín hiệu lifecycle khác. Nếu hệ thống cho phép timeout ở t2, ghi riêng **caller timed out** và **work terminated at t4**, không ép chúng vào cùng một mốc.
+Measuring `t0 → t1` and calling it “business duration” yields a wrong metric. To know when the task actually finishes, attach a completion hook or lifecycle signal. If the system allows timing out at `t2`, record **caller timed out** separately from **work terminated at t4**, without collapsing them into one timestamp.
 
 ### Context propagation
 
-ThreadLocal của caller không tự động đi theo tác vụ trên executor/callback khác. Một aspect có thể capture deadline/correlation ID lúc submit, truyền vào task hoặc callback, restore khi thực thi và cleanup trong finally. Không để context của request cũ rò sang request mới trên thread pool.
+The caller's `ThreadLocal` does not automatically follow tasks onto another executor/callback. An aspect can capture deadline/correlation ID at submission, pass it into the task or callback, restore it during execution, and clean up in `finally`. Never let an old request's context leak onto a subsequent request on a thread pool.
 
-Một kỹ thuật thực tiễn là truyền cancellation token tường minh qua đối tượng context hoặc tham số công việc. Token cần an toàn khi truy cập đa luồng, và phải có điểm kiểm tra ở những công việc dài. Nếu caller đã rời đi, các callback muộn cần xem còn nên phát kết quả nữa không và xử lý race theo state machine.
+A practical technique is passing an explicit cancellation token via context object or task parameter. The token must be thread-safe, and long-running work must check it periodically. If the caller already left, late callbacks must check whether emitting results is still appropriate and handle races via a state machine.
 
-## 12. Không dùng executor wrapper một cách vô điều kiện
+## 12. Do not wrap synchronous calls in an executor unconditionally
 
-Việc quanh mỗi target đồng bộ bằng cách chạy nó trên executor rồi chờ get(timeout) thay đổi execution semantics:
+Wrapping every synchronous target by offloading it to an executor and waiting via `get(timeout)` changes execution semantics:
 
-1. **Thread identity:** target chạy trên luồng khác; code phụ thuộc thread hiện tại có thể sai.
-2. **Locking:** caller đang giữ một lock rồi đợi worker cần cùng lock có thể deadlock.
-3. **ThreadLocal/context:** transaction context, tracing, security identity, locale có thể không đi theo.
-4. **Exception:** checked exception từ task thường được bao bởi ExecutionException khi tiêu thụ future; không tự động giữ nguyên hợp đồng throw.
-5. **Scheduling:** thứ tự side effect có thể thay đổi hoặc xen kẽ với lời gọi khác.
-6. **Cancellation:** cancel(true) không bắt buộc worker ngừng nếu code không hợp tác.
-7. **Lifecycle:** caller có thể đóng tài nguyên sau timeout trong khi worker vẫn sử dụng.
-8. **Load:** số task chờ/còn chạy có thể tăng dù caller timeout nhanh.
-9. **Reentrancy:** method được gọi lồng nhau và aspect nhiều tầng có thể tạo executor/task vô ích, thậm chí chờ vòng.
-10. **Idempotency:** caller retry khi worker cũ chưa dừng có thể thực hiện cùng side effect nhiều lần.
+1. **Thread identity:** target runs on a different thread; code relying on current thread can break.
+2. **Locking:** caller holding a lock while waiting for a worker needing the same lock can deadlock.
+3. **`ThreadLocal`/context:** transaction context, tracing, security identity, and locale may not propagate.
+4. **Exceptions:** checked exceptions from tasks are typically wrapped in `ExecutionException` when consuming futures; throw contracts are not preserved automatically.
+5. **Scheduling:** side-effect ordering may shift or interleave with other calls.
+6. **Cancellation:** `cancel(true)` does not force the worker to stop if code does not cooperate.
+7. **Lifecycle:** caller may close resources after timeout while the worker is still using them.
+8. **Load:** pending/running tasks can pile up even when callers time out quickly.
+9. **Reentrancy:** nested method calls and multi-layer aspects can spawn redundant tasks/executors, or even cycle-wait.
+10. **Idempotency:** caller retrying while the old worker has not stopped can execute the same side effect multiple times.
 
-Nên ưu tiên đặt timeout tại API I/O hoặc cơ chế bất đồng bộ sở hữu tác vụ. Khi thật sự phải chuyển thread để giới hạn thời gian chờ, hãy định nghĩa tường minh sự thay đổi contract, giới hạn số worker/queue và quản lý cleanup.
+Prefer placing timeouts on the I/O API or the async mechanism that natively owns the task. Whenever thread switching is truly needed to bound wait time, explicitly define the contract shift, cap worker/queue counts, and manage cleanup.
 
-Cơ chế weaving có thể cho AOP thêm join point, nhưng không tự biến mã bất kỳ thành cancelable. Khả năng dừng vẫn phụ thuộc task và tài nguyên thực thi.
+Weaving can give AOP more join points, yet cannot automatically make arbitrary code cancellable. Stoppability still depends on the task and executing resource.
 
-## 13. Cancel không có nghĩa rollback hoặc không có side effect
+## 13. Cancel does not mean rollback or no side effects
 
-Giả sử task chuyển tiền:
+Suppose a funds-transfer task:
 
 ~~~text
-0 ms:  gửi lệnh chuyển tiền đến hệ thống khác
-100ms: caller hết thời hạn đợi
-120ms: future được yêu cầu cancel
-300ms: hệ thống ngoài xác nhận tiền đã chuyển
+0 ms:  send transfer command to external system
+100ms: caller wait timeout expires
+120ms: future cancellation requested
+300ms: external system confirms transfer succeeded
 ~~~
 
-Ở t2 caller có thể nhận timeout nhưng lệnh gửi đi từ t0 vẫn được phía ngoài xử lý. Retry ngay có thể chuyển tiền lần nữa nếu không có idempotency. Vì vậy:
+At `t2` the caller may receive a timeout, yet the command sent at `t0` still gets processed externally. Retrying immediately can transfer money again if idempotency is absent. Therefore:
 
-- Dùng operation ID/idempotency key ở những nghiệp vụ có khả năng lặp.
-- Khi timeout ở ranh giới mạng, cho phép trạng thái **không biết kết quả** nếu không có xác nhận.
-- Có API truy vấn/reconcile trạng thái thật khi cần.
-- Chỉ retry theo chính sách đã xét idempotency và retry budget.
-- Không tuyên bố cancellation đã rollback transaction.
-- Nếu task giữ tài nguyên độc quyền, đợi tín hiệu termination/cleanup thích hợp trước khi cấp phát lại.
+- Use an operation ID/idempotency key on repeatable business operations.
+- When timing out at a network boundary, allow an **unknown outcome** state if confirmation is missing.
+- Provide APIs to query/reconcile true state when needed.
+- Retry only under a policy that accounts for idempotency and retry budget.
+- Never claim cancellation rolled back a transaction.
+- If a task holds exclusive resources, wait for proper termination/cleanup signals before reallocating them.
 
-Nếu code không thể hợp tác và cần đảm bảo không làm treo JVM, cách ly trong process/container với ranh giới quản lý tài nguyên có thể thích hợp hơn. Nhưng kết thúc process cũng không rollback tự động side effect trong database hoặc hệ thống từ xa.
+If code cannot cooperate and must not hang the JVM, isolation in a resource-managed process/container may fit better. Even then, killing a process does not automatically roll back side effects in databases or remote systems.
 
-## 14. Hủy hợp tác nên có giao thức rõ ràng
+## 14. Cooperative cancellation should follow an explicit protocol
 
-Trong các hệ thống yêu cầu an toàn cao, cancellation là một quy trình thay vì một lệnh:
+In high-safety systems, cancellation is a workflow rather than a single command:
 
-1. **Request:** deadline watcher/caller yêu cầu hủy.
-2. **Delivery:** interrupt, token hoặc native cancellation signal đến worker.
-3. **Acknowledgment:** worker báo đã nhận yêu cầu, nếu giao thức hỗ trợ.
-4. **Quiescence:** phần công việc cần dừng không còn chạy nữa.
-5. **Cleanup:** tài nguyên được đóng hoặc chuyển giao an toàn.
-6. **Final status:** kết quả cuối được công bố: succeeded, failed, canceled, timeout hoặc unknown.
+1. **Request:** deadline watcher/caller requests cancellation.
+2. **Delivery:** interrupt, token, or native cancellation signal reaches the worker.
+3. **Acknowledgment:** worker reports receiving the request, if supported by protocol.
+4. **Quiescence:** the work being stopped is no longer executing.
+5. **Cleanup:** resources are safely closed or handed off.
+6. **Final status:** final outcome is published: succeeded, failed, canceled, timeout, or unknown.
 
-Có race khi task hoàn tất gần đúng thời điểm timeout. Cancel có thể trả false vì công việc đã xong, hoặc future đã canceled trước khi cleanup xong. Policy phải quyết định: completion đúng mốc deadline được ưu tiên thế nào, caller nhìn thấy kết quả nào và việc bồi hoàn/đối soát được thực hiện ra sao.
+Races occur when a task finishes near the timeout. `cancel` can return `false` because work finished, or the future is marked canceled before cleanup completes. Policy must decide how near-deadline completion is prioritized, what outcome the caller sees, and how compensation/reconciliation is executed.
 
-Nếu caller đã timeout và không thể chờ vô hạn, có thể phát yêu cầu hủy rồi trả caller, đồng thời tiếp tục theo dõi cleanup từ một supervisor. Khi công việc không dừng sau khoảng grace hữu hạn, báo trạng thái “timeout; termination not confirmed” thay vì ghi “canceled and stopped”.
+If the caller timed out and cannot wait indefinitely, it can issue a cancel request and return to the caller while a supervisor continues tracking cleanup. When work fails to stop after a bounded grace period, report “timeout; termination not confirmed” instead of logging “canceled and stopped”.
 
-Không thay giao thức này bằng việc chỉ đọc Future.isCancelled().
+Do not substitute this protocol with merely reading `Future.isCancelled()`.
 
-## 15. Vị trí phù hợp của advice và hook
+## 15. Appropriate advice and hook placement
 
-| Điểm chèn | Việc nên làm | Sai lầm cần tránh |
+| Insertion point | What to do | Pitfalls to avoid |
 | --- | --- | --- |
-| Trước method invocation | Kiểm tra deadline và quyết định có nhận lời gọi không | Cho rằng có thể ngắt target bất kỳ khi đang chạy |
-| Around/after-returning | Đo invocation latency và bảo toàn kết quả | Nhầm method returned với async operation completed |
-| After-throwing | Ghi nhận lỗi đồng bộ thực sự | Phân loại mọi exception thành timeout |
-| Submit task | Gắn context/token, ghi queue timestamp | Xem submit accepted là task success |
-| Task wrapper | Kiểm tra hủy trước khi chạy; đo execution; cleanup | Giải phóng permit khi caller hết chờ dù worker còn chạy |
-| Future completion | Quan sát success/failure/cancellation thật ở stage được chọn | Cho rằng timeout stage ngắt worker |
-| Callback invocation | Xem callback được gọi lúc nào; bảo toàn error channel | Giả định callback luôn chạy thread khác |
-| Stream subscription | Quan sát onNext/onError/onComplete/cancel theo protocol | Tự subscribe thêm để đo và làm sinh side effect |
-| Resource-native API | Cấu hình read/connect/request deadline | Chỉ đặt timeout ở outer advice mà không giới hạn I/O |
+| Before method invocation | Check deadline and decide whether to admit call | Assuming arbitrary running targets can be interrupted |
+| Around/after-returning | Measure invocation latency and preserve result | Confusing method returned with async operation completed |
+| After-throwing | Record genuine synchronous error | Classifying every exception as timeout |
+| Submit task | Attach context/token, record queue timestamp | Treating submit accepted as task success |
+| Task wrapper | Check cancel before running; measure execution; clean up | Releasing permit on caller timeout while worker still runs |
+| Future completion | Observe real success/failure/cancellation on chosen stage | Assuming stage timeout stops the worker |
+| Callback invocation | Note when callback runs; preserve error channel | Assuming callbacks always run on another thread |
+| Stream subscription | Observe `onNext`/`onError`/`onComplete`/`cancel` per protocol | Subscribing extra times to measure and triggering side effects |
+| Resource-native API | Configure read/connect/request deadlines | Setting timeout only on outer advice without bounding I/O |
 
-Nếu cơ chế AOP hỗ trợ pointcut trên nhiều method, chính sách cũng cần định nghĩa **bỏ qua/ghép các deadline lồng nhau** và tránh instrument chính infrastructure hẹn giờ, logging, scheduler của aspect, gây reentrancy.
+If the AOP engine supports pointcuts matching multiple methods, the policy must also define **ignoring/merging nested deadlines** and avoid instrumenting the aspect's own timer, logging, and scheduler infrastructure, which causes reentrancy.
 
-## 16. Retry, circuit breaker, bulkhead và giới hạn tài nguyên
+## 16. Retry, circuit breaker, bulkhead, and resource limits
 
-Timeout có liên hệ với những chính sách thực thi khác nhưng không thay thế chúng.
+Timeout interacts with other execution policies without replacing them.
 
-**Retry:** nếu operation được cấp 800 ms, mỗi retry phải dùng ngân sách còn lại sau attempt trước, network latency và backoff. Không cho retry vô hạn khi task trước chưa rõ đã dừng; tránh retry thao tác có side effect chưa idempotent.
+**Retry:** if an operation has an 800 ms budget, each retry must consume only the remaining budget after previous attempts, network latency, and backoff. Do not allow unbounded retries when the prior task's termination is uncertain; avoid retrying operations with non-idempotent side effects.
 
-**Circuit breaker:** có thể từ chối lời gọi mới khi phụ thuộc liên tục lỗi/chậm. Nó không tự dừng những tác vụ đang chạy. Breaker open và cancellation là hai chức năng khác nhau.
+**Circuit breaker:** can reject new calls when a dependency repeatedly fails/slows down. It does not stop already-running tasks. Opening a breaker and cancelling work are distinct functions.
 
-**Bulkhead/concurrency limit:** hạn chế số worker, connection hoặc operation đang chạy. Nếu permit biểu diễn việc worker đang chiếm tài nguyên, phải trả permit khi **worker thật sự kết thúc**, không phải ngay lúc caller timeout.
+**Bulkhead/concurrency limit:** caps concurrent workers, connections, or operations. If a permit represents a worker occupying a resource, release the permit when **the worker actually finishes**, not when the caller times out.
 
-**Queue limit:** tránh số task đang chờ tăng vô hạn. Queue bị đầy có thể khiến executor ném RejectedExecutionException đồng bộ lúc submit; đây là lỗi admission, không phải lỗi timeout khi chạy.
+**Queue limit:** prevents pending tasks from growing without bound. A full queue can make an executor throw `RejectedExecutionException` synchronously at submit time; that is an admission error, not an execution timeout.
 
-**Rate limiter:** chỉ kiểm soát tần suất nhận request, không đảm bảo thời gian từng request.
+**Rate limiter:** controls only request acceptance rate, not per-request execution duration.
 
-**Fallback:** trả dữ liệu thay thế sau timeout là chính sách nghiệp vụ, có thể che việc worker vẫn đang chạy và làm caller hiểu nhầm. Cần telemetry riêng cho fallback và xác nhận side effect.
+**Fallback:** returning an alternative value after timeout is a business policy that can mask still-running workers and mislead callers. Emit distinct telemetry for fallbacks and verify side effects.
 
-Một hệ thống có vẻ đáp ứng nhanh vì caller luôn timeout sau 100 ms, nhưng 1.000 task nền vẫn chạy 30 giây và chiếm mọi worker. Vì vậy, nên đo cả wait-timeout và in-flight work, queue depth, task chưa dừng, late completion, cancel accepted/ignored và thời gian cleanup.
+A system can look fast because callers always time out after 100 ms, while 1,000 background tasks keep running for 30 seconds and exhaust every worker. Therefore measure both wait-timeouts and in-flight work, queue depth, non-stopped tasks, late completions, accepted/ignored cancels, and cleanup duration.
 
-## 17. Bảo toàn ngoại lệ và kết quả theo chính sách
+## 17. Preserving exceptions and results per policy
 
-Advice liên quan timeout dễ làm đổi hợp đồng phương thức nếu xử lý ngoại lệ thiếu phân biệt.
+Timeout-related advice easily alters method contracts if exception handling lacks precision.
 
-| Loại tình huống | Ý nghĩa | Cách xử lý cần quyết định |
+| Situation | Meaning | Decision needed |
 | --- | --- | --- |
-| Target ném RuntimeException | Lỗi nghiệp vụ đồng bộ | Ném lại theo contract; không tự bọc thành timeout |
-| Future.get ném TimeoutException | Caller chờ quá hạn | Báo timeout, tùy policy mới yêu cầu hủy |
-| Caller bị InterruptedException | Chính luồng chờ bị ngắt | Truyền hoặc khôi phục cờ interrupt và thoát theo hợp đồng |
-| Task thất bại; get ném ExecutionException | Kết quả công việc exceptional | Xem cause, truyền/biến đổi có chủ đích |
-| Future canceled; get ném CancellationException | Trạng thái hủy future | Phân loại cancellation; không coi là thành công |
-| Executor từ chối task | Lỗi admission/scheduler | Xử lý theo capacity/backpressure policy |
-| Telemetry observer bị lỗi | Lỗi của instrumentation | Cô lập theo chính sách quan sát, tránh che business outcome |
+| Target throws `RuntimeException` | Synchronous business error | Rethrow per contract; do not auto-wrap as timeout |
+| `Future.get` throws `TimeoutException` | Caller waited past limit | Report timeout; request cancel only if policy dictates |
+| Caller receives `InterruptedException` | Waiting thread itself interrupted | Propagate or restore interrupt flag and exit per contract |
+| Task fails; `get` throws `ExecutionException` | Exceptional work outcome | Inspect cause, propagate/transform intentionally |
+| Future canceled; `get` throws `CancellationException` | Future cancellation state | Classify as cancellation; do not treat as success |
+| Executor rejects task | Admission/scheduler failure | Handle per capacity/backpressure policy |
+| Telemetry observer fails | Instrumentation error | Isolate per observation policy; avoid masking business outcome |
 
-Không catch Throwable rồi gán mọi lỗi là DeadlineExceeded. Khi logging/metrics advice ném exception sau khi target đã thành công, nó có thể biến một lời gọi thành công thành thất bại; cần xử lý sự cố instrumentation riêng. Khi callback observation của CompletionStage ném lỗi, dependent stage có thể thất bại dù stage gốc thành công. Các hook đo đạc nên bảo toàn semantics của future nếu không được phép thay đổi contract.
+Do not catch `Throwable` and label everything `DeadlineExceeded`. When logging/metrics advice throws after a target succeeded, it can turn a successful call into a failure; isolate instrumentation failures separately. When a `CompletionStage` observation callback throws, dependent stages may fail even though the source stage succeeded. Measurement hooks should preserve future semantics unless contractually permitted to alter them.
 
-Nếu API cung cấp timeout dưới dạng checked exception, signature của lời gọi phải cho phép nó hoặc có chính sách chuyển đổi được công bố. Không lạm dụng một ngoại lệ unchecked mới để né giao kèo và làm caller không biết khi nào an toàn để retry.
+If an API exposes timeout as a checked exception, the call signature must permit it or have a published conversion policy. Do not abuse a new unchecked exception to bypass the contract and leave callers unsure when retrying is safe.
 
-## 18. Trường hợp callback và stream nhiều sự kiện
+## 18. Callbacks and multi-event streams
 
-Callback không nhất thiết chạy bất đồng bộ; nó có thể được gọi ngay trong thao tác đăng ký. Một hệ thống callback một lần cần quyết định trạng thái terminal khi timeout và result cùng xảy ra gần nhau: chỉ một nhánh được công bố nếu contract yêu cầu single completion. Việc bỏ qua callback đến muộn ở caller không tự ngăn tác dụng phụ của worker.
+A callback does not necessarily run asynchronously; it may be invoked inline during registration. A one-shot callback system must arbitrate terminal state when timeout and result race closely: only one branch is published if the contract demands single completion. Ignoring a late callback on the caller side does not stop worker side effects.
 
-Với stream/Publisher, timeout có thể có nhiều ý nghĩa:
+For streams/`Publisher`s, timeout can mean several things:
 
-- Chờ phần tử đầu tiên quá hạn.
-- Khoảng lặng giữa hai phần tử vượt hạn.
-- Tổng thời gian một subscription vượt hạn.
-- Subscription bị hủy bởi consumer.
-- Tổng lifecycle của nguồn sự kiện nhiều subscription.
+- Waiting too long for the first element.
+- Idle gap between two elements exceeding a limit.
+- Total duration of a subscription exceeding a limit.
+- Subscription canceled by the consumer.
+- Total lifecycle of a multi-subscription event source.
 
-Các ý nghĩa này khác nhau và phải gắn với cơ chế/hook stream tương ứng. Một around advice trên hàm trả Publisher chỉ biết đối tượng Publisher đã được tạo, chưa biết subscriber nào hay khi nào kết thúc. Không tự subscribe từ advice chỉ để đợi dữ liệu; việc này có thể kích hoạt công việc phụ và thay đổi side effect.
+These meanings differ and must bind to corresponding stream hooks/operators. An around advice on a function returning a `Publisher` only sees the `Publisher` object created, not when anyone subscribes or finishes. Never subscribe from inside advice just to await data; doing so can trigger extra work and alter side effects.
 
-## 19. Những sai lầm cần tránh
+## 19. Mistakes to avoid
 
-**Sai lầm 1: Sau khi return mới kiểm tra elapsed rồi coi là đã enforce timeout.** Đây chỉ là hậu kiểm và có thể ném lỗi sau side effect đã hoàn thành.
+**Mistake 1: Checking elapsed time after return and treating it as timeout enforcement.** That is post-hoc measurement and can throw after side effects already completed.
 
-**Sai lầm 2: Nhận TimeoutException từ Future.get rồi ghi “worker stopped”.** Caller chỉ hết hạn đợi; worker vẫn có thể chạy.
+**Mistake 2: Receiving `TimeoutException` from `Future.get` and logging “worker stopped”.** Only the caller's wait expired; the worker may still be running.
 
-**Sai lầm 3: Gọi cancel(true) rồi lập tức tái cấp phát tài nguyên độc quyền.** Future canceled chưa chắc worker đã cleanup.
+**Mistake 3: Calling `cancel(true)` and immediately reallocating exclusive resources.** A canceled future does not guarantee the worker finished cleanup.
 
-**Sai lầm 4: Dùng Thread.stop để ép deadline.** Không an toàn cho dữ liệu chia sẻ; ưu tiên cooperative cancellation hoặc isolation.
+**Mistake 4: Using `Thread.stop` to force a deadline.** Unsafe for shared data; prefer cooperative cancellation or isolation.
 
-**Sai lầm 5: Tạo executor trong mọi lời gọi advice.** Dễ đổi thread context, lock, thứ tự side effect và gây quá tải.
+**Mistake 5: Creating an executor on every advice invocation.** Alters thread context, locks, side-effect order, and risks overload.
 
-**Sai lầm 6: Mỗi downstream call lại có timeout mới đầy đủ.** Làm tổng thời gian vượt deadline; phải chia ngân sách còn lại.
+**Mistake 6: Giving each downstream call a fresh full timeout.** Causes total duration to exceed the deadline; pass remaining budget instead.
 
-**Sai lầm 7: Coi timeout là rollback.** Side effect từ task hoặc hệ thống ngoài có thể vẫn thực hiện; cần idempotency và reconcile.
+**Mistake 7: Treating timeout as rollback.** Task or external side effects may still occur; use idempotency and reconciliation.
 
-**Sai lầm 8: Bắt InterruptedException rồi tiếp tục vòng lặp.** Có thể vô hiệu hóa cancellation/shutdown.
+**Mistake 8: Catching `InterruptedException` and continuing the loop.** Can disable cancellation/shutdown.
 
-**Sai lầm 9: Cho rằng orTimeout dừng supplier.** CompletableFuture có thể terminal timeout trong khi supplier vẫn chạy.
+**Mistake 9: Assuming `orTimeout` stops the supplier.** A `CompletableFuture` can finish exceptionally on timeout while the supplier keeps running.
 
-**Sai lầm 10: Chỉ theo dõi caller latency, không theo dõi task còn chạy.** Số worker treo và queue dồn có thể tăng dù mọi caller “timeout nhanh”.
+**Mistake 10: Monitoring only caller latency, ignoring still-running tasks.** Hung workers and queued tasks can pile up even when all callers “time out fast”.
 
-## 20. Kịch bản kiểm thử quan trọng
+## 20. Important test scenarios
 
-Hãy kiểm thử các tình huống phân biệt thật rõ:
+Test cases that clearly distinguish these behaviors:
 
-1. Target hoàn tất trước deadline, caller nhận chính giá trị và trạng thái bình thường.
-2. Task chờ quá thời gian, get timeout nhưng task chưa nhận cancel: worker vẫn có thể hoàn tất sau.
-3. Task hợp tác: cancel(true) được chấp nhận, worker xử lý interrupt và phát termination signal.
-4. Task không hợp tác: future báo canceled, worker vẫn chạy; không báo nhầm terminated.
-5. Task hoàn tất và cancel đua nhau: trạng thái caller/worker nhất quán theo contract.
-6. Task bị hủy trước khi được scheduler chạy: có thể không có callback execution.
-7. Caller bị interrupt trước khi timeout: phân biệt InterruptedException với TimeoutException.
-8. Lời gọi I/O có timeout riêng ngắn hơn tổng deadline: dùng giá trị ngắn hơn.
-9. Two nested calls và retry: tổng thời gian không vô tình reset.
-10. Caller timeout sau một side effect; retry có idempotency hoặc reconciliation.
-11. Logger/observer ném lỗi: không che lỗi nghiệp vụ hoặc đổi stage outcome ngoài chính sách.
-12. Task cleanup chậm: trạng thái future canceled xuất hiện trước cleanup; permit được giữ đúng lúc.
-13. Executor quá tải: từ chối submit, không báo nhầm là execution timeout.
-14. Context thay đổi luồng: deadline/cancellation token được propagation và cleanup đúng.
-15. Stream nhiều subscription: mỗi subscription có timer, cancel và terminal state riêng.
+1. Target finishes before deadline; caller receives exact value and normal state.
+2. Task blocks past limit; `get` times out without canceling task: worker can still complete later.
+3. Cooperative task: `cancel(true)` accepted, worker handles interrupt and emits termination signal.
+4. Uncooperative task: future reports canceled while worker keeps running; must not falsely report terminated.
+5. Task completion and cancel race: caller/worker states remain consistent per contract.
+6. Task canceled before scheduler starts it: execution callback may never run.
+7. Caller interrupted before timeout: distinguish `InterruptedException` from `TimeoutException`.
+8. I/O call has native timeout shorter than total deadline: shorter limit takes effect.
+9. Nested calls and retries: total budget does not accidentally reset.
+10. Caller times out after a side effect; retry uses idempotency or reconciliation.
+11. Logger/observer throws: does not mask business error or alter stage outcome outside policy.
+12. Slow task cleanup: future canceled state appears before cleanup; permits stay held until appropriate.
+13. Overloaded executor: rejects submission, not misreported as execution timeout.
+14. Context crosses threads: deadline/cancellation token propagates and cleans up properly.
+15. Multi-subscription stream: each subscription has independent timers, cancellation, and terminal state.
 
-Test không nên chỉ assert một TimeoutException; phải quan sát cả **trạng thái caller** lẫn **vòng đời execution/tài nguyên**. Khi có yêu cầu cứng về thời gian và tài nguyên, cần đo cả khả năng chịu tải khi hàng loạt task không hợp tác.
+Tests should not merely assert a `TimeoutException`; observe both **caller state** and **execution/resource lifecycle**. Under strict timing/resource requirements, also measure resilience when many tasks fail to cooperate.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-**Câu 1.** Around advice gọi target trực tiếp trên một thread; sau khi target trả về nó phát hiện đã chạy 2 giây dù ngân sách 1 giây. Có thực thi timeout đúng hạn không?
+**Question 1.** Around advice invokes the target directly on one thread; after the target returns, it sees 2 seconds elapsed despite a 1-second budget. Did it enforce the timeout on time?
 
-**Đáp án:** Không. Nó chỉ đo sau khi target kết thúc. Nếu ném timeout sau side effect có thể khiến caller retry nhầm. Muốn giới hạn thực tế cần cơ chế hủy/deadline được target và tài nguyên hỗ trợ, hoặc giới hạn thời gian chờ caller với contract rõ.
+**Answer:** No. It only measured after the target finished. Throwing timeout after side effects can induce mistaken caller retries. Real enforcement requires task- and resource-supported cancellation/deadlines, or bounded caller waits under an explicit contract.
 
-**Câu 2.** Future.get(200, MILLISECONDS) ném TimeoutException. Task đã dừng chưa?
+**Question 2.** `Future.get(200, MILLISECONDS)` throws `TimeoutException`. Has the task stopped?
 
-**Đáp án:** Chưa thể kết luận. Future không tự bị cancel chỉ vì thao tác get quá hạn. Caller phải quyết định riêng về yêu cầu hủy và quan sát termination nếu cần.
+**Answer:** Cannot be concluded. The future is not automatically canceled merely because `get` timed out. The caller must decide separately whether to request cancellation and observe termination if needed.
 
-**Câu 3.** Future.cancel(true) trả true, nhưng worker chạy vòng lặp CPU không kiểm tra interrupt. Có điều gì bảo đảm worker dừng?
+**Question 3.** `Future.cancel(true)` returns `true`, yet the worker runs a CPU loop without checking interrupts. Is anything guaranteeing the worker stops?
 
-**Đáp án:** Không. Future có thể canceled, trong khi worker vẫn chạy. Cần cooperative check hoặc cơ chế isolation/resource-native cancel phù hợp.
+**Answer:** No. The future can be canceled while the worker keeps running. Cooperative checks or appropriate isolation/resource-native cancellation are required.
 
-**Câu 4.** Deadline tổng 800 ms, bước A tiêu 650 ms. Bước B được cấp timeout bao nhiêu?
+**Question 4.** Total deadline is 800 ms, and step A took 650 ms. How much timeout should step B receive?
 
-**Đáp án:** Không quá thời gian còn lại (xấp xỉ 150 ms trừ overhead, chi phí response/cleanup theo policy), không cấp lại 800 ms.
+**Answer:** No more than the remaining time (roughly 150 ms minus overhead and response/cleanup budget per policy), never a fresh 800 ms.
 
-**Câu 5.** CompletableFuture đã bị orTimeout hoàn thành exceptional, nhưng worker vẫn gửi dữ liệu sau đó. Caller retry có nguy cơ gì?
+**Question 5.** A `CompletableFuture` completed exceptionally via `orTimeout`, yet the worker still sends data afterward. What risk does caller retry carry?
 
-**Đáp án:** Side effect trùng lặp vì timeout future không tự dừng công việc. Cần idempotency, trạng thái operation và xác nhận từ hệ thống đích.
+**Answer:** Duplicate side effects because timing out the future does not stop the work. Idempotency, operation state, and destination confirmation are required.
 
-**Câu 6.** Một advice chuyển lời gọi đồng bộ sang worker thread để timeout. Caller đang giữ lock mà worker cần. Vấn đề là gì?
+**Question 6.** An advice offloads a synchronous call to a worker thread for timeout enforcement. The caller holds a lock the worker needs. What is the issue?
 
-**Đáp án:** Có nguy cơ deadlock: caller đợi worker, worker đợi lock của caller. Thay thread còn có thể mất ThreadLocal và thay ordering; không chuyển execution tùy tiện.
+**Answer:** Deadlock risk: caller waits for worker, worker waits for caller's lock. Switching threads can also drop `ThreadLocal`s and alter ordering; never offload execution arbitrarily.
 
-**Câu 7.** Task đã bị cancel và future.isCancelled() bằng true. Có thể dùng lại ngay tài nguyên chỉ dành riêng cho task đó không?
+**Question 7.** A task was canceled and `future.isCancelled()` is `true`. Can resources dedicated exclusively to that task be reused immediately?
 
-**Đáp án:** Chưa chắc. Cần biết worker đã dừng và hoàn tất cleanup, nhất là khi tài nguyên có thể tiếp tục bị truy cập sau khi future đã canceled.
+**Answer:** Not necessarily. You must verify the worker has stopped and finished cleanup, especially when the resource might still be accessed after the future became canceled.
 
-**Câu 8.** Một stream phát dữ liệu liên tục không có onComplete bình thường. Timeout toàn subscription và timeout chờ phần tử tiếp theo có giống nhau không?
+**Question 8.** A stream emits continuously without a normal `onComplete`. Are whole-subscription timeout and next-element wait timeout the same?
 
-**Đáp án:** Khác nhau. Cần xác định loại timer và hook theo stream: tổng vòng đời subscription, khoảng lặng giữa các phần tử, hoặc thời gian chờ phần tử đầu tiên.
+**Answer:** Different. Define the timer type and stream hook explicitly: total subscription lifetime, inter-element idle gap, or first-element wait.
 
-## Kết luận
+## Conclusion
 
-Trong AOP, **giới hạn thời gian là chính sách; dừng tác vụ là năng lực của code thực thi và mô hình bất đồng bộ/tài nguyên**. Around advice có thể tạo và truyền deadline, từ chối lời gọi khi hết ngân sách, đo độ trễ, giới hạn thời gian caller chờ và yêu cầu hủy. Nhưng advice không thể tự cưỡng chế dừng an toàn mã Java không hợp tác. Hãy phân biệt timeout, yêu cầu cancel, future canceled và termination thực tế; dùng cơ chế native của tác vụ/tài nguyên để áp dụng deadline; kiểm soát context, retry, concurrency và side effect; và kiểm chứng cả kết quả caller lẫn vòng đời worker.
+In AOP, **time limits are a policy; stopping a task is a capability of the execution code and the async/resource model**. Around advice can establish and propagate deadlines, reject calls whose budget expired, measure latency, bound how long callers wait, and request cancellation. However, advice cannot safely force-stop uncooperative Java code on its own. Distinguish timeouts, cancel requests, canceled futures, and actual termination; apply deadlines through task/resource-native mechanisms; govern context, retries, concurrency, and side effects; and verify both caller outcomes and worker lifecycles.

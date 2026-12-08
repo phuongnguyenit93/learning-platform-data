@@ -1,111 +1,111 @@
-# Redlock: giả định, đánh đổi và điều kiện lựa chọn
+# Redlock: Assumptions, Trade-Offs, and Selection Criteria
 
-## 1. Mục tiêu bài học và bài toán thực tế
+## 1. Lesson Objectives and Real-World Problem
 
-Trong nhiều ứng dụng Java, nhiều tiến trình có thể đồng thời muốn xử lý **cùng một tài nguyên**: sinh báo cáo theo ngày, làm mới cache cho một sản phẩm, gửi một tác vụ nền hoặc đồng bộ dữ liệu sang hệ thống khác. Redis thường được dùng để tạo một **distributed lock** nhằm giảm khả năng hai tiến trình cùng thực hiện công việc.
+In many Java applications, multiple processes may concurrently try to process **the same resource**: generating a daily report, refreshing a product cache, dispatching a background job, or syncing data to another system. Redis is often used to create a **distributed lock** to reduce the chance of two processes doing the same work simultaneously.
 
-Một câu lệnh `SET lock:key token NX PX ttl` có thể cấp **khóa có thời hạn (lease)** trên một Redis server. Nếu yêu cầu chịu được lỗi của server giữ khóa, một số hệ thống cân nhắc **Redlock**: thử đặt cùng một khóa lên nhiều Redis master độc lập và chỉ coi là giữ khóa khi chiếm được **đa số** trong một khoảng thời gian đủ ngắn.
+A `SET lock:key token NX PX ttl` command can grant a **time-bounded lock (lease)** on a single Redis server. When systems need to tolerate failure of the lock-holding server, some consider **Redlock**: attempting to acquire the same lock across multiple independent Redis masters and considering the lock held only after winning a **majority** within a sufficiently short elapsed time.
 
-Redlock gây tranh luận vì nó dựa trên các giả định về **thời gian, độ trễ, đồng hồ và giới hạn thời gian thực thi**. Khóa còn hiệu lực ở thời điểm T không tự làm cho tiến trình cũ dừng gửi lệnh ghi ở thời điểm T+1. Khi quyết định dùng Redlock, phải phân biệt bài toán **giảm công việc trùng** với bài toán **bảo đảm tính đúng đắn của dữ liệu**.
+Redlock sparks debate because it relies on assumptions about **timing, latency, clocks, and execution bounds**. A lock valid at time T does not automatically stop an old process from sending a write at time T+1. When deciding whether to use Redlock, distinguish the goal of **reducing duplicate work** from **guaranteeing data correctness**.
 
-Bài học thuộc chương **Mẫu ứng dụng** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Ta vận dụng kiến thức về Redis String, TTL, replication, Sentinel/Cluster, transaction, Java client và chẩn đoán lỗi để hiểu đúng cơ chế và giới hạn của Redlock.
+This lesson belongs to the **Application Patterns** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. We apply knowledge of Redis Strings, TTL, replication, Sentinel/Cluster, transactions, Java clients, and fault diagnostics to understand Redlock's mechanics and limits accurately.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Cài đặt nguyên lý khóa một Redis instance bằng `SET NX PX`, token riêng và mở khóa có kiểm tra token.
-2. Trình bày thuật toán Redlock với N Redis master độc lập, quorum, thời gian lấy khóa và thời gian hiệu lực còn lại.
-3. Chỉ rõ giả định về clock drift, thời gian dừng tiến trình, độ trễ mạng, crash/restart và persistence.
-4. Phân tích vì sao token mở khóa ngẫu nhiên **khác** fencing token tăng đơn điệu; khi nào cần cơ chế fencing ở đích ghi.
-5. Phân biệt Redlock với khóa DB, optimistic concurrency, hàng đợi công việc và hệ thống điều phối dùng consensus.
-6. Thiết kế tiêu chí lựa chọn, bài kiểm thử lỗi, giám sát và runbook phù hợp với mức rủi ro nghiệp vụ.
+1. Implement single-instance Redis locking with `SET NX PX`, unique tokens, and token-checked unlocking.
+2. Explain the Redlock algorithm across N independent Redis masters, quorum, acquisition time, and remaining validity.
+3. Identify assumptions regarding clock drift, process pauses, network latency, crash/restart, and persistence.
+4. Analyze why a random unlock token **differs** from a monotonically increasing fencing token, and when write-target fencing is required.
+5. Compare Redlock with database locks, optimistic concurrency, job queues, and consensus-based coordinators.
+6. Design selection criteria, fault tests, monitoring, and runbooks aligned with business risk levels.
 
-## 2. Trước khi chọn khóa: cần bảo vệ điều gì?
+## 2. Before Choosing a Lock: What Needs Protecting?
 
-Hãy xét hai nhiệm vụ cùng “không muốn chạy trùng” nhưng hậu quả khác nhau.
+Consider two tasks that both "should not run twice," yet carry very different consequences.
 
-**Tình huống A — Tối ưu hiệu suất:** mỗi phút có một worker làm mới cache bảng xếp hạng. Nếu hai worker cùng chạy, Redis và database nguồn chịu thêm tải, nhưng kết quả có thể được xây lại từ nguồn dữ liệu có thẩm quyền. Khóa giúp **tránh tính toán trùng**, thất bại của khóa chủ yếu gây tốn tài nguyên.
+**Scenario A — Efficiency optimization:** every minute a worker refreshes a leaderboard cache. If two workers run together, Redis and the source database absorb extra load, yet the result can be rebuilt from the authoritative source. Locking helps **avoid redundant computation**; lock failures mainly waste resources.
 
-**Tình huống B — Bảo vệ dữ liệu:** hai worker nhận lệnh trừ tiền hoặc cấp một vé duy nhất. Nếu cùng thao tác, có thể tạo hai lần ghi hoặc vi phạm invariant, gây thiệt hại không thể sửa bằng cách “đợi TTL hết”. Ở đây **tính đúng đắn** phải được thực thi tại nguồn dữ liệu hoặc đích nhận side effect, chẳng hạn transaction, unique constraint, compare-and-swap (CAS), version/fencing hoặc idempotency key.
+**Scenario B — Correctness protection:** two workers receive a command to debit funds or grant a single unique voucher. Running both can produce two writes or violate invariants, causing damage that cannot be fixed by "waiting for TTL to expire." Here **correctness** must be enforced at the data source or side-effect target via transactions, unique constraints, compare-and-swap (CAS), versioning/fencing, or idempotency keys.
 
-| Thuộc tính | Khóa để tối ưu hiệu suất (*efficiency*) | Khóa để bảo vệ tính đúng đắn (*correctness*) |
+| Property | Lock for Performance (*efficiency*) | Lock for Correctness (*correctness*) |
 |---|---|---|
-| Mục đích | Tránh nhiều worker làm cùng một việc | Không cho thao tác trễ/cũ vi phạm invariant |
-| Khi hai worker tình cờ cùng chạy | Tốn CPU, network, DB; có thể chấp nhận | Có thể làm sai dữ liệu hoặc side effect |
-| Có thể chấp nhận khóa đôi lúc thất bại? | Nếu đo được và có giới hạn tải | Thông thường không |
-| Thiết kế trọng tâm | TTL, singleflight, retry, tải, chi phí vận hành | Invariant ở đích ghi, fencing, transaction, idempotency |
-| Kiểm thử | Không bùng tải, kết quả có thể tính lại | Stale holder bị từ chối ngay cả sau GC pause và timeout |
+| Purpose | Prevent multiple workers from doing the same work | Prevent late/stale operations from violating invariants |
+| If two workers happen to run together | Extra CPU, network, DB load; tolerable | Can corrupt data or duplicate side effects |
+| Can occasional lock failure be tolerated? | Yes, if measured and load-bounded | Typically no |
+| Design focus | TTL, singleflight, retries, load, operational cost | Target-side invariants, fencing, transactions, idempotency |
+| Testing | No load spikes; results remain rebuildable | Stale holders rejected even after GC pauses and timeouts |
 
-**Nguyên tắc đầu tiên:** xác định invariant trước khi chọn Redlock. Nếu hệ thống không chỉ ra điều kiện gì phải luôn đúng khi hai worker cùng chạy, nó khó chứng minh một cơ chế khóa có đủ bảo đảm hay không.
+**First rule:** define your invariant before picking Redlock. If a system cannot state what must stay true when two workers run concurrently, it cannot prove whether any locking scheme is sufficient.
 
-Ví dụ invariant cụ thể:
+Concrete invariant examples:
 
-- “Một báo cáo chỉ cần có **một bản hợp lệ** cho cặp `tenantId/date`.” Có thể giải bằng unique constraint và upsert.
-- “Số dư không được âm.” Phải kiểm soát trong giao dịch ledger/DB, không chỉ bằng Redis lease.
-- “Một job có thể chạy lại nhưng kết quả được commit đúng một lần.” Cần idempotency và conditional commit.
-- “Chỉ tối đa một worker warmup cùng một cache key trong đa số thời gian.” Redis lock đơn giản có thể đủ.
+- "A report needs **one valid copy** per `tenantId/date`." Solvable with a unique constraint and upsert.
+- "Balance must never go negative." Must be enforced inside ledger/DB transactions, not solely by a Redis lease.
+- "A job may retry, yet its outcome commits once." Needs idempotency and conditional commits.
+- "At most one worker warms a given cache key most of the time." A simple Redis lock may suffice.
 
-## 3. Khóa một Redis instance: nền tảng của Redlock
+## 3. Single-Instance Redis Lock: The Foundation of Redlock
 
-### 3.1. Lấy khóa đúng bằng một lệnh
+### 3.1. Acquiring Properly in One Command
 
-Mẫu cốt lõi:
+Core pattern:
 
 ```redis
 SET lock:report:tenant7:2026-11-29 7f6d2f8e8cb24d4cb9a15d4d68c3a31f NX PX 30000
 ```
 
-Trong đó:
+Where:
 
-- `lock:report:tenant7:2026-11-29` là tên tài nguyên cần loại trừ lẫn nhau.
-- Giá trị dài là **token ngẫu nhiên duy nhất cho lần thử lấy khóa**; mỗi lần thử mới tạo token mới.
-- `NX` chỉ ghi khi khóa chưa tồn tại.
-- `PX 30000` đặt TTL 30.000 ms, giúp khóa tự hết hạn nếu client crash.
-- Kết quả `OK` nghĩa là đã ghi key; trả null/nil nghĩa là khóa đã tồn tại, request không được coi là giữ khóa.
+- `lock:report:tenant7:2026-11-29` names the resource needing mutual exclusion.
+- The long value is a **unique random token for this acquisition attempt**; each new attempt generates a new token.
+- `NX` writes only if the key does not exist.
+- `PX 30000` sets a 30,000 ms TTL so the lock auto-expires if the client crashes.
+- `OK` means the key was written; null/nil means the lock already exists and the caller does not hold it.
 
-Không tách `SETNX` và `EXPIRE` thành hai bước để lấy khóa. Nếu tiến trình crash sau bước đầu, key có thể tồn tại vô hạn do chưa được đặt TTL. `SET ... NX PX ...` thực hiện kiểm tra, ghi và đặt TTL trong một lệnh Redis.
+Never split `SETNX` and `EXPIRE` into two steps to acquire a lock. If the process crashes after step one, the key can persist forever without a TTL. `SET ... NX PX ...` checks, sets, and attaches TTL in a single Redis command.
 
-**Token phải khác nhau giữa các lần lấy khóa**, kể cả cùng một process và cùng resource. Có thể dùng SecureRandom 128 bit trở lên trong Java; không dùng chuỗi cố định như `"locked"` hay mỗi owner chỉ có một token dùng vĩnh viễn.
+**Tokens must differ across acquisitions**, even within the same process for the same resource. Use 128+ bits from `SecureRandom` in Java; never use fixed strings like `"locked"` or a permanent per-owner token.
 
-### 3.2. Mở khóa phải so token
+### 3.2. Unlocking Must Compare the Token
 
-Sai:
+Wrong:
 
 ```redis
 DEL lock:report:tenant7:2026-11-29
 ```
 
-Nếu client A từng giữ khóa nhưng TTL đã hết, B có thể lấy khóa mới cùng key. A gọi `DEL` muộn sẽ xóa khóa của B. Đúng hơn là **chỉ xóa nếu giá trị vẫn bằng token A**.
+If client A held a lock whose TTL expired, B can acquire a new lock on the same key. A late `DEL` from A deletes B's lock. Instead, **delete only if the value still equals A's token**.
 
-Lua dùng được trên nhiều bản Redis:
+Lua usable across Redis versions:
 
 ```lua
--- KEYS[1]: tên khóa
--- ARGV[1]: token do lần acquire này tạo
+-- KEYS[1]: lock name
+-- ARGV[1]: token generated by this acquisition attempt
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
 return 0
 ```
 
-`GET` và `DEL` trong script được thực thi nguyên tử đối với các lệnh Redis trên server. Trên Redis 8.4 trở lên, tài liệu Redis còn giới thiệu `DELEX key IFEQ token` cho kiểu xóa có điều kiện; kiểm tra khả năng hỗ trợ trước khi dùng, vì nhiều hệ thống chạy bản cũ.
+`GET` and `DEL` inside the script execute atomically relative to other Redis commands on the server. On Redis 8.4+, Redis documentation also introduces `DELEX key IFEQ token` for conditional deletion; verify version support before relying on it, as many deployments run older versions.
 
-**Mở khóa an toàn không đồng nghĩa giữ được khóa mãi mãi.** So token ngăn A vô tình xóa khóa của B sau khi A hết hạn. Nó không ngăn A tiếp tục ghi vào SQL, HTTP API, object storage hoặc hệ thống khác sau khi lease hết hạn.
+**Safe unlocking does not mean holding the lock forever.** Checking the token prevents A from accidentally deleting B's lock after A expired. It does not stop A from continuing to write to SQL, HTTP APIs, object storage, or other systems after its lease expires.
 
-### 3.3. Những gì khóa một instance thực sự bảo đảm
+### 3.3. What a Single-Instance Lock Actually Guarantees
 
-Trong thời gian một key còn tồn tại trên **Redis instance đó**, các lần `SET NX` khác không thể đồng thời chiếm cùng key. Tuy nhiên:
+While the key exists on **that Redis instance**, other `SET NX` attempts cannot concurrently acquire the same key. However:
 
-- TTL hết hạn trong lúc client đang làm việc thì client khác có thể lấy khóa.
-- Redis instance crash và mất lock key vì không có persistence/đã failover có thể khiến client khác lấy khóa khi client cũ còn chạy.
-- Chương trình có thể bị pause lâu do GC, scheduler, stop-the-world, network hoặc breakpoint.
-- Nếu ứng dụng truy cập Redis qua replica/Sentinel và primary đổi vai trò, tính chất replication bất đồng bộ cần được xem xét.
-- Khóa một instance là một **lease có điều kiện**, không phải transaction xuyên Redis và tài nguyên được bảo vệ.
+- If TTL expires while the client is working, another client can acquire the lock.
+- If the Redis instance crashes and loses lock keys due to missing persistence or failover, another client can acquire while the old client still runs.
+- Application code can pause due to GC, OS scheduling, stop-the-world pauses, network stalls, or breakpoints.
+- If the application talks to Redis via replica/Sentinel and primary changes roles, asynchronous replication properties must be accounted for.
+- A single-instance lock is a **conditional lease**, not a distributed transaction spanning Redis and the protected resource.
 
-Đối với tác vụ chỉ nhằm giảm cache stampede, các giới hạn này có thể là đánh đổi hợp lý. Đối với thao tác tiền, khóa này không được coi là hàng rào tính đúng đắn duy nhất.
+For tasks merely aimed at curbing cache stampedes, these limits can be a sensible trade-off. For financial mutations, this lock must never be the sole correctness barrier.
 
-## 4. Vì sao khóa trên primary + replica/Sentinel chưa tương đương Redlock?
+## 4. Why a Lock on Primary + Replica/Sentinel Is Not Redlock
 
-Giả sử một Redis primary P sao chép bất đồng bộ sang replica R:
+Suppose a Redis primary P replicates asynchronously to replica R:
 
 ```text
 Client A               Redis P               Redis R
@@ -113,201 +113,201 @@ Client A               Redis P               Redis R
    |-- SET lock NX PX --->|                      |
    |<------- OK ----------|                      |
    |                      X crash                |
-   |                        (chưa replicate)     |
+   |                        (unreplicated)       |
    |                                             |
-   |                         R được promote      |
-Client B                 sang primary mới        |
+   |                         R is promoted       |
+Client B                 to new primary          |
    |-------------------------------------------->|
-   |-- SET cùng lock NX PX --------------------->|
+   |-- SET same lock NX PX --------------------->|
    |<-------------------- OK --------------------|
 ```
 
-A vẫn nghĩ mình có khóa, còn B cũng được cấp khóa vì replica mới **không có key của A**. Hai client có thể cùng xử lý. Đây là rủi ro rõ khi dùng failover bất đồng bộ như cơ chế bảo đảm khóa.
+A still believes it holds the lock, while B is also granted the lock because the promoted replica **lacks A's key**. Both clients can run together. This is a clear risk of relying on asynchronous failover for lock safety.
 
-Redis Cluster cũng không tự biến một key phân bố trên master/replica thành Redlock: Cluster quản lý hash slot và failover theo shard; nó không thực hiện phép kiểm tra đa số cho cùng khóa trên năm Redis master độc lập.
+Redis Cluster does not automatically turn a primary/replica key into Redlock either: Cluster manages hash slots and per-shard failover; it does not conduct majority voting for the same lock across five independent Redis masters.
 
-**Redlock** được đề xuất để giảm rủi ro từ một Redis node duy nhất bằng cách cố gắng lấy khóa trên nhiều **Redis master độc lập**, không nhân bản khóa qua một primary/replica thành một hệ thống bỏ phiếu.
+**Redlock** was proposed to reduce single-node risk by trying to acquire the lock across multiple **independent Redis masters**, rather than replicating one lock across a primary/replica setup as a voting system.
 
-## 5. Redlock hoạt động như thế nào?
+## 5. How Redlock Works
 
-### 5.1. Kiến trúc N master độc lập
+### 5.1. Architecture of N Independent Masters
 
-Ví dụ chuẩn thường dùng **5 Redis master độc lập** (R1–R5), không dựa trên replication để tạo quorum:
+The standard example uses **5 independent Redis masters** (R1–R5), never relying on replication for quorum:
 
 ```text
                  Java worker A
                        |
-           cùng key + cùng random token
+           same key + same random token
                        |
           +------------+------------+
           |            |            |
          R1           R2           R3
           |            |            |
-         R4           R5           (độc lập)
+         R4           R5           (independent)
 
-  Số Redis master: N = 5
+  Number of Redis masters: N = 5
   Quorum: floor(N/2) + 1 = 3
-  Ví dụ: lấy thành công trên R1, R3, R5 -> đạt đa số.
+  Example: succeeds on R1, R3, R5 -> majority reached.
 ```
 
-Nên đặt chúng trên các failure domain thực sự độc lập theo mục tiêu hạ tầng. Có 5 container cùng một host không giúp chịu lỗi host. Nếu đặt trong ba AZ, tính phân bố 2–2–1 và xác nhận trường hợp mất một AZ vẫn còn ít nhất 3 node **có kết nối**; latency giữa AZ là chi phí cần đo.
+Place masters across genuinely independent failure domains per infrastructure goals. Five containers on one host do not survive a host outage. Across three AZs, consider a 2–2–1 split and verify losing one AZ leaves at least 3 **reachable** nodes; cross-AZ latency is a cost to measure.
 
-Nói “năm master” ở đây **không có nghĩa tạo một Redis Cluster năm master rồi dùng một key cùng hash slot**. Redis Cluster sẽ định tuyến key tới một owner shard; quorum Redlock được tính giữa những hệ thống Redis độc lập, mỗi hệ thống tự lưu **cùng tên lock key**.
+"Five masters" here **does not mean creating a five-master Redis Cluster and hashing one key into one slot**. Redis Cluster routes a key to a single owner shard; Redlock quorums span independent Redis servers, each storing **the same lock key name**.
 
-### 5.2. Quy trình acquire
+### 5.2. Acquisition Procedure
 
-Giả sử:
+Assume:
 
 - Lock resource: `lock:daily-report:tenant7`.
 - N = 5, quorum = 3.
-- TTL được đề xuất sau khi cân đối workload: `T = 10.000 ms`.
-- Token: một giá trị đủ ngẫu nhiên tạo mới cho lần attempt.
-- Mỗi lần kết nối phải có timeout nhỏ hơn đáng kể so với TTL.
+- Proposed TTL tuned to workload: `T = 10,000 ms`.
+- Token: a fresh sufficiently random value per attempt.
+- Each connection uses a timeout significantly shorter than TTL.
 
-Quy trình:
+Procedure:
 
-1. Ghi nhận thời điểm bắt đầu bằng đồng hồ đo **khoảng thời gian đơn điệu ở phía client**, chẳng hạn `System.nanoTime()` trong Java.
-2. Thử `SET resource token NX PX T` trên **cả 5 master** với cùng resource/token; ưu tiên gửi song song và đặt connect/command timeout ngắn, có giới hạn.
-3. Đếm các lệnh trả `OK` thực sự. Nếu ít nhất 3 node thành công và tổng thời gian acquire **nhỏ hơn TTL**, mới xem xét coi là đã chiếm khóa.
-4. Tính thời gian hiệu lực **còn lại**, trừ thời gian đã tiêu tốn và biên an toàn cho clock drift/độ trễ; nếu không còn đủ thời gian thực hiện việc, **không coi là acquire hợp lệ**.
-5. Nếu thất bại (thiếu quorum, hết thời gian, lỗi, validity không đủ), cố gắng release trên **tất cả các master**, kể cả node từng timeout/không rõ kết quả, bằng token riêng. Retry sau delay ngẫu nhiên có giới hạn nếu nghiệp vụ cho phép.
-6. Khi xử lý xong trong thời hạn, release có so token trên tất cả node; quan sát lỗi release và để TTL trở thành giới hạn tối đa cho lock bị bỏ lại.
+1. Record start time using a **client-side monotonic duration clock**, such as `System.nanoTime()` in Java.
+2. Attempt `SET resource token NX PX T` against **all 5 masters** with the same resource/token; prefer parallel calls with short, bounded connect/command timeouts.
+3. Count commands actually returning `OK`. Only if at least 3 nodes succeed and total acquisition time is **less than TTL** consider proceeding.
+4. Compute **remaining validity**, subtracting elapsed time and a safety margin for clock drift/latency; if insufficient time remains to complete work, **do not treat the acquisition as valid**.
+5. On failure (no quorum, out of time, errors, insufficient validity), attempt release on **all masters**, including timed-out/unknown nodes, using this attempt's token. Retry after a bounded random delay if business logic permits.
+6. Upon finishing within validity, release with token verification on all nodes; log release failures and rely on TTL to bound orphaned locks.
 
-**Quan trọng khi dùng async:** timeout ở phía Java không chứng minh server chưa xử lý lệnh. Một request SET có thể còn đang truyền hoặc hoàn tất sau khi caller nhận timeout; client phải quản lý các request đang bay, cleanup an toàn và giới hạn dư lượng lock tới TTL. Không chỉ cancel Future rồi kết luận request không thể ghi Redis.
+**Important with async:** a client-side timeout in Java does not prove the server never processed the command. An in-flight `SET` may complete after the caller timed out; clients must manage in-flight requests, clean up safely, and cap residual locks via TTL. Never just cancel a `Future` and assume Redis was untouched.
 
-### 5.3. Điều kiện đa số và thời hạn hợp lệ
+### 5.3. Majority and Validity Conditions
 
-Gọi:
+Let:
 
-- `N`: số master độc lập.
+- `N`: number of independent masters.
 - `Q = floor(N/2) + 1`: quorum.
-- `T`: TTL được gửi cùng SET.
-- `E`: thời gian từ trước lần thử đầu tiên đến khi quyết định đã nhận đủ kết quả.
-- `D`: phần biên an toàn dành cho clock drift và sai số thời gian.
+- `T`: TTL sent with `SET`.
+- `E`: elapsed time from before the first attempt until enough replies arrive.
+- `D`: safety margin covering clock drift and timing error.
 
-Một phép ước lượng bảo thủ thường được trình bày dưới dạng:
+A conservative estimate is commonly written as:
 
 \[
 \text{MIN\_VALIDITY} = T - E - D.
 \]
 
-Client chỉ nên bắt đầu tác vụ khi:
+The client should only start work when:
 
 \[
 \text{successCount} \ge Q,\quad E < T,\quad
-\text{MIN\_VALIDITY} > \text{thời gian cần thiết + biên xử lý}.
+\text{MIN\_VALIDITY} > \text{required work duration + processing margin}.
 \]
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Tham số | Giá trị |
+| Parameter | Value |
 |---|---|
 | N, Q | 5, 3 |
-| TTL T | 10.000 ms |
+| TTL T | 10,000 ms |
 | Acquire elapsed E | 280 ms |
-| Drift/safety budget D | 120 ms (giả định minh họa) |
-| Validity còn lại theo mô hình | 9.600 ms |
+| Drift/safety budget D | 120 ms (illustrative assumption) |
+| Remaining model validity | 9,600 ms |
 
-Nếu tác vụ thực tế có thể kéo dài 20 giây, TTL 10 giây không phù hợp dù đạt quorum. Con số D **không phải hằng số an toàn mặc định**: phải xem giả định về đồng hồ Redis, thời gian mạng, pause, phản ứng client và chính sách expire trong hệ thống thật.
+If real work can take 20 seconds, a 10-second TTL is unsuitable even with quorum. `D` **is not a universal safe constant**: analyze Redis clocks, network jitter, pauses, client responsiveness, and expiration behavior in the real environment.
 
-### 5.4. Vì sao giao nhau của đa số có ý nghĩa?
+### 5.4. Why Does Majority Intersection Matter?
 
-Với N=5, hai tập mỗi tập có ít nhất 3 phần tử luôn có giao nhau. Nếu client A đang giữ key với token A trên 3 master, client B khó lấy đủ 3 lệnh `SET NX` thành công **khi các key đó vẫn còn hiệu lực**: ít nhất một master mà B cần dùng đã có khóa của A.
+With N=5, any two subsets of at least 3 elements must overlap. While client A holds the key with token A on 3 masters, client B should fail to get 3 `SET NX` successes **while those keys remain valid**: at least one master B needs already holds A's lock.
 
-Luận cứ đó **phụ thuộc điều kiện thời gian và trạng thái node**. Nếu key hết TTL, server bị reset clock, node crash rồi khởi động mất lock key, hoặc client A vẫn làm việc sau khoảng validity, giao nhau về mặt tổ hợp không đủ bảo vệ resource khỏi hai thao tác thực thi đồng thời.
+That reasoning **depends on timing assumptions and node state**. If keys expire, server clocks reset, nodes crash and restart without lock keys, or client A keeps running past validity, combinatorial overlap cannot stop two operations from running concurrently.
 
-## 6. Các giả định mà Redlock cần
+## 6. Assumptions Redlock Requires
 
-Đây là phần quan trọng nhất khi đánh giá Redlock. Một giải pháp chỉ đúng trong mô hình giả định của nó.
+This is the most critical part of evaluating Redlock. Every algorithm holds only under its assumed model.
 
-| Giả định/điều kiện | Vì sao cần | Nếu bị vi phạm |
+| Assumption/Condition | Why Needed | If Violated |
 |---|---|---|
-| N Redis master độc lập | Lỗi một master không được làm mất bản lock ở đa số cùng lúc | Sự cố chung có thể xóa nhiều lock hoặc làm mất quorum |
-| Các thao tác SET nhận timeout có giới hạn | Client biết acquire có đủ nhanh so với TTL | Lấy “quorum” quá muộn khi lock gần hết hạn |
-| Đồng hồ tiến với sai số bị chặn | Các key TTL tồn tại trong khoảng gần với mô hình validity | Expiration sớm/muộn, khả năng khóa chồng lấn |
-| Công việc hoàn thành trong validity hoặc dừng đúng hạn | Không có client cũ tiếp tục ghi khi client mới đã được cấp lock | Stale holder và client mới có thể cùng tác động resource |
-| Token của mỗi attempt là duy nhất | Không xóa khóa của người khác; phân biệt owner cũ/mới | Release nhầm và không truy vết được ownership |
-| Client xử lý retry, timeout và partial success | Không diễn giải timeout thành “chắc chắn không có khóa” | Key treo đến TTL, tranh chấp tăng, khả năng lỗi khó đo |
-| Restart/durability của master được quản trị | Không cho node mất lock key rồi tái nhập quorum quá sớm | Hai client có thể đạt quorum trong các thời đoạn chồng nhau |
-| Ứng dụng chấp nhận giới hạn của lease | Lock chỉ là cơ chế phối hợp có thời hạn | Dùng làm bảo đảm correctness mà không có hàng rào cuối |
+| N independent Redis masters | Single master fault cannot wipe majority lock state | Correlated fault removes multiple locks or breaks quorum |
+| Bounded-timeout `SET` operations | Client knows acquisition finished fast relative to TTL | "Quorum" achieved too late as lock nearly expires |
+| Clocks advance with bounded error | TTL lifetimes align closely with validity model | Premature/late expirations, overlapping locks |
+| Work finishes within validity or halts on time | Old client stops writing before new client gets lock | Stale holder and new client mutate resource together |
+| Token is unique per attempt | Prevents deleting someone else's lock; separates old/new owners | Wrongful releases and untraceable ownership |
+| Client handles retries, timeouts, partial success | Never misread timeout as "definitely no lock" | Keys linger until TTL, higher contention, hard-to-measure faults |
+| Master crash/restart durability managed | Prevents node losing lock keys and rejoining quorum too early | Two clients achieve quorum in overlapping spans |
+| Application respects lease limits | Lock is only time-bounded coordination | Misused as correctness guarantee without target guard |
 
-### 6.1. Đồng hồ client và đồng hồ Redis không giống nhau
+### 6.1. Client Clocks and Redis Clocks Are Not Identical
 
-Trong Java, `System.nanoTime()` phù hợp để đo **elapsed time trên cùng tiến trình** vì mục đích là khoảng thời gian. Tuy nhiên, Redis key expiration phụ thuộc cơ chế thời gian của Redis server; không nên suy rằng việc đo bằng đồng hồ đơn điệu ở client làm cho TTL trên mọi server cũng hoàn toàn miễn nhiễm với thay đổi wall clock.
+In Java, `System.nanoTime()` measures **elapsed duration within one process**. However, Redis key expiration relies on the Redis server's timekeeping; client-side monotonic elapsed measurements do not make server TTLs immune to wall-clock shifts.
 
-Tài liệu Redis hiện cảnh báo cơ chế expire không dựa hoàn toàn trên đồng hồ đơn điệu; dịch chuyển wall clock có thể ảnh hưởng tới lập luận về Redlock. Đồng bộ NTP, hạn chế thay đổi giờ thủ công và giám sát clock là **biện pháp giảm rủi ro**, không phải chứng minh tuyệt đối rằng mọi lease luôn an toàn.
+Current Redis documentation warns that expiration does not rely purely on monotonic clocks; wall-clock jumps can affect Redlock reasoning. NTP sync, blocking manual clock jumps, and clock monitoring are **risk mitigations**, not mathematical proofs that every lease is always safe.
 
-### 6.2. Network partition không phải trường hợp “cứ đa số là đủ”
+### 6.2. Network Partitions Are Not "Quorum Is Always Enough"
 
-Quorum giúp giảm nguy cơ hai nhóm độc lập đồng thời chiếm đa số khi các lock key còn sống đúng thời hạn. Nhưng nếu client kết nối chập chờn, SET/DEL timeout, đồng hồ server đổi, hoặc worker bị pause và làm việc tiếp sau validity, kết luận “đã chiếm quorum” trong quá khứ không cho phép nó tiếp tục làm việc vô hạn.
+Quorum reduces the chance two partitioned groups both win a majority while lock keys remain alive as expected. Yet if connectivity flickers, `SET`/`DEL` time out, server clocks shift, or a worker pauses past validity, having "won quorum" in the past does not entitle it to run forever.
 
-Client phải dùng **deadline địa phương** và kiểm tra quyền thực thi tại thời điểm thật sự tạo side effect. Khi vượt deadline, nguyên tắc an toàn là dừng tác vụ hoặc chuyển sang bước chỉ được đích ghi chấp nhận nếu có version/fencing hợp lệ.
+Clients must enforce a **local deadline** and check authority right when performing side effects. Past deadline, the safe rule is stopping work or relying on target-side version/fencing checks.
 
-### 6.3. Crash, persistence và restart
+### 6.3. Crash, Persistence, and Restart
 
-Giả sử A lấy khóa thành công trên R1/R2/R3 trong 30 giây. R1/R2/R3 crash rồi khởi động mất lock key trước khi 30 giây trôi qua. B có thể chiếm quorum mới trong khi A chưa biết điều gì xảy ra.
+Suppose A acquires on R1/R2/R3 for 30 seconds. R1/R2/R3 crash and restart without their lock keys before 30 seconds pass. B can win a new quorum while A is unaware anything happened.
 
-Vì vậy:
+Therefore:
 
-- Không giả định một node restart giữ nguyên lock nếu persistence chưa chứng minh điều đó.
-- Kiểm tra AOF/RDB/fsync, filesystem, đường khởi động, tái tham gia quorum và vùng lỗi.
-- Có thể dùng chính sách **delayed restart/quarantine** để node mất trạng thái lock không tham gia đáp ứng acquire mới trước khi mọi lease cũ có thể đã hết hạn, theo mô hình thời gian được bảo vệ.
-- Nếu cần bảo đảm correctness chặt trong mọi lỗi persistence/network/clock, phải dùng phương án có cơ chế đồng thuận/fencing tương ứng; Redlock không thay thế được.
+- Never assume a restarted node keeps locks unless persistence guarantees are proven.
+- Verify AOF/RDB/fsync, filesystem behavior, startup paths, quorum rejoin, and failure domains.
+- Consider a **delayed restart/quarantine** policy so a node that lost lock state stays out of quorum until all prior leases could have expired under bounded timing assumptions.
+- When strict correctness is mandatory across all persistence/network/clock faults, choose consensus/fencing designs; Redlock cannot substitute.
 
-Các chi tiết restart/durability phải tham chiếu tài liệu Redis và phiên bản triển khai; backup dữ liệu ứng dụng của Redis không đồng nghĩa phục hồi đúng trạng thái lease tại mọi thời điểm.
+Check exact Redis docs and deployed versions for restart/durability details; application backups do not equate to preserving live lease state at every instant.
 
-## 7. Phản ví dụ kinh điển: tiến trình A bị pause
+## 7. Classic Counterexample: Process A Pauses
 
-Giả sử A lấy được khóa với TTL 30 giây, bắt đầu chuẩn bị ghi một file:
+Suppose A acquires a 30-second lock and prepares to overwrite a file:
 
-| Thời điểm | Worker A | Worker B | Tài nguyên |
+| Time | Worker A | Worker B | Resource |
 |---|---|---|---|
-| T=0 | A đạt quorum, nhận lock token ngẫu nhiên A | | File v1 |
-| T=2 | A đọc file v1 và tính kết quả; Java bị GC pause | | File v1 |
-| T=30+ | Lease A hết hạn | | File v1 |
-| T=31 | Vẫn bị pause | B đạt quorum, nhận token B | File v1 |
-| T=33 | | B ghi file v2 | File v2 |
-| T=40 | A tiếp tục, gửi lệnh ghi đã chuẩn bị từ v1 | | **Có thể bị ghi đè bởi A** |
+| T=0 | A wins quorum, gets random token A | | File v1 |
+| T=2 | A reads file v1 and computes; Java hits GC pause | | File v1 |
+| T=30+ | A's lease expires | | File v1 |
+| T=31 | Still paused | B wins quorum, gets token B | File v1 |
+| T=33 | | B writes file v2 | File v2 |
+| T=40 | A resumes, sends write prepared from v1 | | **Can be overwritten by A** |
 
-Trong thời điểm B lấy khóa, A có thể vẫn đang tồn tại, vẫn còn connection tới hệ thống lưu trữ và vẫn có quyền gọi API. Redis không có cách tự chặn yêu cầu ghi đang rời khỏi A.
+When B acquires the lock, A can still be alive, holding open connections to storage, and authorized to call APIs. Redis has no way to abort writes already leaving A.
 
 ```mermaid
 sequenceDiagram
     participant A as Worker A
-    participant R as Nhóm Redis master
+    participant R as Redis master group
     participant S as Storage / DB
     participant B as Worker B
     A->>R: Acquire Redlock token A, TTL 30s
     R-->>A: Quorum OK, validity > 0
-    A->>S: Đọc trạng thái cũ
-    Note over A: Pause dài hơn validity
-    Note over R: Token A hết TTL
+    A->>S: Read old state
+    Note over A: Pause longer than validity
+    Note over R: Token A TTL expires
     B->>R: Acquire token B
     R-->>B: Quorum OK
-    B->>S: Ghi kết quả B
-    Note over A: A chạy lại sau pause
-    A->>S: Ghi kết quả cũ A
-    Note over S: Nếu không có CAS/fencing, A có thể ghi đè B
+    B->>S: Write B's result
+    Note over A: A resumes after pause
+    A->>S: Write A's stale result
+    Note over S: Without CAS/fencing, A can overwrite B
 ```
 
-Nếu A gọi release bằng Lua kiểm token, nó **không xóa** khóa B. Đó là đúng về mặt quản lý lock. Nhưng hành động ghi stale của A vẫn có thể đã xảy ra.
+If A calls Lua compare-and-delete release, it **does not delete** B's lock. That is right for lock management—yet A's stale write may still have landed.
 
-**Kết luận kỹ thuật:** token ngẫu nhiên chứng minh *đúng người được quyền release key hiện tại*; nó không chứng minh *được phép ghi vào tài nguyên bên ngoài Redis ở thời điểm hiện tại*.
+**Technical conclusion:** a random token proves *who is allowed to release the current lock key*; it does not prove *who is allowed to write to an external resource right now*.
 
-## 8. Fencing token: hàng rào ở đích ghi
+## 8. Fencing Tokens: Guardrails at the Write Target
 
-### 8.1. Khác biệt giữa hai loại token
+### 8.1. Difference Between the Two Token Types
 
-| Token ngẫu nhiên của Redlock | Fencing token |
+| Random Redlock Token | Fencing Token |
 |---|---|
-| Mục đích: nhận diện một attempt để release an toàn | Mục đích: chống holder cũ ghi muộn sau holder mới |
-| Ví dụ: `a63c...`, `b821...` | Ví dụ: 101, 102, 103 |
-| Độc nhất, khó trùng | **Tăng đơn điệu** theo thứ tự cấp quyền được chấp nhận |
-| Không cho biết attempt nào mới hơn | Cho biết attempt nào có thứ tự cao hơn |
-| Được dùng bởi lệnh compare-and-delete | Phải được kiểm tra và lưu bởi **resource/server đích** |
-| Redlock tự cấp random token được | Redlock bản cơ bản **không tự sinh** fencing token bền vững, có thứ tự tuyệt đối |
+| Purpose: identify an attempt for safe release | Purpose: block stale holders from writing after newer holders |
+| Example: `a63c...`, `b821...` | Example: 101, 102, 103 |
+| Unique, unpredictable | **Monotonically increasing** in accepted grant order |
+| Does not tell which attempt is newer | Tells which attempt has higher order |
+| Checked by compare-and-delete | Checked and persisted by **target resource/server** |
+| Redlock generates random tokens itself | Basic Redlock **does not auto-generate** durable, strictly ordered fencing tokens |
 
-Ví dụ một tài nguyên lưu trường `last_fence = 102`. Worker A có fence 101 đến trễ và yêu cầu ghi. Server đích kiểm tra:
+Suppose a resource stores `last_fence = 102`. Worker A arrives late with fence 101 to write. The target server checks:
 
 ```text
 if request.fence < resource.last_fence:
@@ -317,11 +317,11 @@ else:
     resource.last_fence = request.fence
 ```
 
-Điều kiện so sánh phải được thực hiện **nguyên tử cùng thao tác cập nhật resource**. Kiểm fence ở một API gateway rồi gửi lệnh ghi riêng sang DB có thể lại tạo race giữa kiểm tra và ghi. Cần hiểu rõ cách xử lý fence bằng transactional DB update, object metadata CAS hoặc resource server có kiểm soát tương tự.
+This comparison must execute **atomically with the resource update**. Checking the fence at an API gateway and issuing a separate write to the DB reintroduces a race between check and write. Handle fences via transactional DB updates, object metadata CAS, or stateful resource servers.
 
-### 8.2. Ví dụ SQL bảo vệ kết quả của job
+### 8.2. SQL Example Protecting Job Results
 
-Giả sử bảng `report_state` chứa:
+Suppose table `report_state` contains:
 
 ```sql
 CREATE TABLE report_state (
@@ -332,7 +332,7 @@ CREATE TABLE report_state (
 );
 ```
 
-Worker mang fence 102 muốn ghi report; câu lệnh minh họa cho PostgreSQL:
+A worker holding fence 102 wants to save a report; illustrative PostgreSQL statement:
 
 ```sql
 UPDATE report_state
@@ -343,115 +343,115 @@ WHERE report_id = :report_id
   AND latest_fence < :fence;
 ```
 
-Nếu A có fence 101 đến sau khi B đã ghi fence 102, số hàng cập nhật của A bằng 0: đích ghi **từ chối stale worker**.
+If A arrives with fence 101 after B wrote fence 102, A's affected row count is 0: the target **rejects the stale worker**.
 
-**Điều kiện:** fence phải được cấp theo thứ tự tăng đơn điệu có thẩm quyền, không tự lấy `INCR` từ một Redis đơn lẻ bất đồng bộ rồi tuyên bố an toàn dưới mọi failover. Việc phát fence tin cậy thường cần một nguồn thứ tự bền vững, transactional DB sequence/row hoặc hệ thống điều phối có consensus. Nếu đã cần và có nguồn này, nên cân nhắc liệu xử lý toàn bộ concurrency tại DB có đơn giản hơn Redlock hay không.
+**Requirement:** fences must come from an authoritative monotonic source, not an async single Redis `INCR` claimed safe across every failover. Reliable fences typically require a durable sequence, transactional DB row/sequence, or consensus coordinator. If you already need and operate that source, evaluate whether handling concurrency directly in the DB is simpler than Redlock.
 
-Mẫu SQL còn yêu cầu định nghĩa nghiệp vụ khi fence bằng nhau, khi report chưa tồn tại và khi worker lỗi giữa các bước. Không phải cứ có trường số là tự động giải quyết được mọi side effect.
+The SQL pattern also requires business rules for equal fences, missing report rows, and mid-step worker crashes. Having a numeric column does not automatically protect every side effect.
 
-### 8.3. Fencing cũng có điều kiện
+### 8.3. Fencing Has Conditions Too
 
-Fencing hiệu quả khi **mọi thao tác ảnh hưởng resource đều đi qua đích có kiểm fence**, kể cả tác vụ batch và job quản trị. Nếu một đường ghi bypass kiểm tra, worker cũ vẫn có thể cập nhật dữ liệu.
+Fencing works only when **every operation mutating the resource passes through the fenced target**, including batch tools and admin scripts. If any write path bypasses the check, stale workers can still corrupt data.
 
-Với email gửi ra ngoài hoặc yêu cầu thanh toán tới bên thứ ba, có thể không tồn tại API nhận fencing token. Khi đó dùng **idempotency key do đích hỗ trợ**, unique constraint và workflow trạng thái tại hệ thống có thẩm quyền. Không coi Redlock là cách bảo đảm một email/chuyển tiền “chắc chắn chỉ diễn ra một lần” nếu bên nhận không cung cấp idempotency.
+For outbound emails or third-party payment APIs, no endpoint accepting fencing tokens may exist. Use **receiver-supported idempotency keys**, unique constraints, and state workflows at an authoritative store. Never treat Redlock as guaranteeing an email or transfer "definitely occurs once" if the receiver lacks idempotency.
 
-## 9. Tranh luận về Redlock: điều gì đã được và chưa được chứng minh?
+## 9. Debate on Redlock: What Has and Has Not Been Proven?
 
-Tài liệu chính thức Redis trình bày Redlock như một thuật toán khóa phân tán tốt hơn cách dựa vào một instance đơn lẻ cho một số mô hình lỗi, đồng thời công khai những phân tích và phản biện về tính đúng đắn của nó.
+Official Redis documentation presents Redlock as a distributed locking algorithm stronger than a single instance under certain failure models, while openly linking analyses and critiques of its correctness.
 
-Lập luận ủng hộ Redlock:
+Arguments supporting Redlock:
 
-- N Redis master độc lập, mỗi node đặt cùng key với TTL và token riêng cho attempt.
-- Hai quorum đa số có giao nhau; khi lease trên đa số còn hiệu lực trong **khoảng thời gian tính toán được**, hai client không cùng lấy được đa số.
-- Timeout ngắn và đo thời gian acquire giới hạn trường hợp “lấy lock quá chậm”.
-- TTL và unlock hợp tác giúp hệ thống có cơ chế tự giải phóng, tránh giữ khóa vô hạn khi worker chết.
+- N independent Redis masters, each setting the same key with TTL and a per-attempt token.
+- Any two majorities overlap; while leases on a majority remain valid within a **computable time bound**, two clients cannot both hold majorities.
+- Short timeouts and measuring acquisition time bound "acquiring a lock too slowly."
+- TTLs and cooperative unlocking provide self-healing release so crashed workers do not hold locks forever.
 
-Phản biện nổi bật của Martin Kleppmann phân biệt **efficiency** với **correctness**: lease có thể hết hạn trong khi worker bị pause, dữ liệu có thể bị stale holder ghi đè; Redlock không tự tạo fencing token có thứ tự tăng đơn điệu. Đồng thời, giả định về đồng hồ và thời gian trong hệ thống phân tán không phải lúc nào cũng kiểm soát được.
+Martin Kleppmann's prominent critique distinguishes **efficiency** from **correctness**: leases can expire during worker pauses allowing stale writes, and Redlock does not natively produce monotonically increasing fencing tokens. Moreover, clock and timing bounds in distributed systems cannot always be strictly guaranteed.
 
-Phía thiết kế Redlock có những phản hồi bảo vệ mô hình giả định của thuật toán; tài liệu Redis hiện cũng nhấn mạnh cần đọc tranh luận và khuyến nghị cân nhắc fencing đối với ứng dụng cần consistency/correctness. Đây không phải bằng chứng rằng mọi ứng dụng dùng Redlock đều nguy hiểm, cũng không phải giấy bảo đảm Redlock an toàn trong mọi loại sự cố.
+Redlock's author published responses defending its assumed model; current Redis docs emphasize reading the debate and recommend considering fencing for consistency/correctness-critical workloads. This is neither proof that every Redlock usage is dangerous nor a blanket guarantee that Redlock survives all failures safely.
 
-**Cách đánh giá kỹ thuật có trách nhiệm:** ghi rõ mô hình lỗi, yêu cầu nghiệp vụ, biện pháp chống stale writer và bằng chứng thử nghiệm. Không chọn hay loại Redlock chỉ bằng câu nói “Redis có quorum nên tuyệt đối an toàn” hoặc “một bài blog kết luận không dùng trong mọi trường hợp”.
+**Responsible engineering evaluation:** state the failure model, business invariants, stale-writer defenses, and test evidence. Never pick or dismiss Redlock based solely on "Redis has quorum so it's 100% safe" or "a blog post says never use it anywhere."
 
-## 10. Khi nào Redlock có ích, và khi nào nên chọn cách khác?
+## 10. When Redlock Helps, and When to Choose Another Approach
 
-### 10.1. Ma trận lựa chọn
+### 10.1. Decision Matrix
 
-| Trường hợp | Hướng cân nhắc | Vì sao |
+| Scenario | Approach to Consider | Why |
 |---|---|---|
-| Làm mới cache hot key, nạp report có thể tính lại | Singleflight hoặc Redis lock một instance, TTL và retry | Sai lệch lock chủ yếu gây tính toán trùng; đơn giản, dễ vận hành |
-| Nhiều worker cần tránh chạy trùng, mong muốn lock service chịu lỗi vài node | Redlock **nếu** đáp ứng giả định timing và chấp nhận rủi ro còn lại | Quorum có thể cải thiện mức chịu lỗi của hệ thống cấp lease so với một node |
-| Cần điều phối một bước công việc có thể lặp an toàn | Durable queue + idempotent consumer, job ownership/claim | Hàng đợi và retry có ý nghĩa với lifecycle job hơn lock thuần túy |
-| Ghi một hàng SQL, bảo vệ lost update hoặc constraint | DB transaction, unique constraint, optimistic lock, `SELECT FOR UPDATE` | Invariant được thực thi nguyên tử tại nguồn sự thật |
-| Cấp tài nguyên duy nhất/cấm stale writer | Consensus-backed coordinator + fencing tại đích, hoặc DB serializable/CAS | Cần thứ tự/điều kiện được xác minh khi commit |
-| Thanh toán/gửi thông báo một lần theo business key | Idempotency key, outbox, unique constraint và trạng thái giao dịch | Side effect phải được chống trùng tại nơi tiếp nhận |
-| Xử lý số lượng lớn job phân tán | Stream/queue có consumer group, retry và dedup | Khóa cho từng job không thay thế durable delivery/ACK |
-| Long-running job không biết trước độ dài | Coordinator có lease renewal + fencing, hoặc chia job thành bước ngắn idempotent | Không thể dựa một TTL cố định để chặn stale holder |
+| Refreshing hot-key cache, rebuildable report | Singleflight or single-instance Redis lock, TTL, retries | Lock failure mainly causes duplicate work; simple to run |
+| Multiple workers avoiding duplicate work, wanting multi-node lock HA | Redlock **if** timing assumptions hold and residual risk is accepted | Quorum can improve lease-service availability over one node |
+| Coordinating repeatable work steps reliably | Durable queue + idempotent consumers, job ownership/claims | Queues and retries fit job lifecycles better than bare locks |
+| Updating a SQL row, guarding lost updates or constraints | DB transactions, unique constraints, optimistic locks, `SELECT FOR UPDATE` | Invariants are enforced atomically at the source of truth |
+| Granting unique resources / blocking stale writers | Consensus-backed coordinator + target fencing, or DB serializable/CAS | Requires verified order/conditions at commit time |
+| One-time payment/notification per business key | Idempotency keys, outbox, unique constraints, transaction state | Side effects must be deduplicated at reception |
+| Processing high-volume distributed jobs | Streams/queues with consumer groups, retries, dedup | Per-job locks cannot replace durable delivery/ACKs |
+| Long-running jobs of unknown length | Coordinator with lease renewal + fencing, or split into short idempotent steps | A fixed TTL cannot bound arbitrary stalls |
 
-### 10.2. Redlock là lựa chọn hợp lý khi
+### 10.2. Redlock Is Reasonable When
 
-Một hệ thống có thể cân nhắc Redlock nếu tất cả điều kiện sau được thảo luận rõ:
+A system can consider Redlock if all of the following are explicitly addressed:
 
-1. **Lỗi hai worker cùng chạy không phá invariant** hoặc đã có cơ chế đích ghi bảo vệ invariant, như version/CAS/fence/idempotency.
-2. N Redis master độc lập, có bố trí failure domain và kết nối ổn định; số master còn lại đủ quorum trong lỗi hạ tầng mục tiêu.
-3. Tác vụ ngắn, thời gian chạy có phân bố tương đối kiểm soát được; TTL và deadline có headroom đo bằng dữ liệu thực.
-4. Client đo elapsed time, dùng timeout ngắn, token ngẫu nhiên, cleanup trên mọi node và retry/backoff đúng quy trình.
-5. Tổ chức có khả năng giám sát clocks, RTT, GC pauses, restarts và thời gian validity; biết khi nào phải fail closed.
-6. Đã thử network partition, client pause, mất node và node restart mất lock state trong staging; chấp nhận được mức rủi ro sau khi thử.
-7. Chi phí vận hành 3–5 hoặc nhiều Redis master độc lập xứng đáng với lợi ích được đo.
+1. **Two workers running together does not break invariants**, or the write target already protects invariants via versioning/CAS/fencing/idempotency.
+2. N independent Redis masters reside in separate failure domains with stable connectivity; surviving masters meet quorum under target infra faults.
+3. Tasks are short with fairly bounded execution times; TTL and deadlines have headroom backed by measured data.
+4. Clients measure elapsed time, enforce short timeouts, generate random tokens, clean up across all nodes, and apply proper retry/backoff.
+5. Operations can monitor clocks, RTT, GC pauses, restarts, and remaining validity, and know when to fail closed.
+6. Network partitions, client pauses, node loss, and lock-losing restarts have been tested in staging with acceptable residual risk.
+7. Operational cost of 3–5+ independent Redis masters is justified by measured value.
 
-Nếu thiếu nhiều điều kiện, chọn cơ chế đơn giản hoặc chặt chẽ hơn theo yêu cầu thường hiệu quả và dễ chứng minh hơn.
+If many of these are missing, a simpler or stricter mechanism aligned with requirements is usually more effective and easier to verify.
 
-### 10.3. Redlock không nên là cơ chế bảo vệ duy nhất khi
+### 10.3. Redlock Should Not Be the Sole Protection When
 
-- Tác vụ có thể tạo side effect không thể hoàn tác, như trừ tiền, cấp quyền không thể thu hồi hoặc ghi dữ liệu không có CAS.
-- Không thể chặn worker cũ tiếp tục ghi sau pause/TTL.
-- Cần linearizability/strict mutual exclusion trước mọi loại network, process và clock fault mà Redlock không có mô hình bảo đảm tương ứng.
-- Hệ thống chỉ triển khai một Redis Cluster có replication rồi gọi đó là “Redlock quorum”.
-- Không có cách giám sát và kiểm soát thời gian; TTL đặt tùy tiện theo cảm giác.
-- Dịch vụ đang có DB transaction/unique key đủ giải quyết bài toán nhưng thêm nhiều Redis master gây phức tạp không cần thiết.
+- Tasks trigger irreversible side effects like debiting money, granting irrevocable permissions, or unguarded writes without CAS.
+- You cannot stop an old worker from writing past pause/TTL.
+- You need linearizability / strict mutual exclusion across arbitrary network, process, and clock faults beyond Redlock's model.
+- The deployment only runs one replicated Redis Cluster and calls it a "Redlock quorum."
+- Time cannot be monitored or bounded and TTLs are guessed arbitrarily.
+- Existing DB transactions/unique keys already solve the problem cleanly without adding five Redis masters.
 
-## 11. TTL, gia hạn và chiến lược hết thời gian
+## 11. TTL, Renewal, and Expiration Strategies
 
-### 11.1. Chọn TTL theo dữ liệu đo được
+### 11.1. Choosing TTL from Measured Data
 
-Giả sử một job có phân bố thời gian:
+Suppose a job has this runtime distribution:
 
-| Chỉ số minh họa | Giá trị |
+| Illustrative Metric | Value |
 |---|---|
 | P50 | 400 ms |
-| P99 | 2.800 ms |
-| P99.9 | 7.500 ms |
-| Max trong test | 11.000 ms |
-| GC pause cực đoan đã quan sát | 4.000 ms |
-| Thời gian acquire cao điểm | 300 ms |
+| P99 | 2,800 ms |
+| P99.9 | 7,500 ms |
+| Max in tests | 11,000 ms |
+| Extreme observed GC pause | 4,000 ms |
+| Peak acquire time | 300 ms |
 
-TTL 3 giây có thể khiến phần đáng kể job hết hạn giữa chừng. TTL 60 giây có thể giữ lock quá lâu khi worker chết, làm giảm throughput và thời gian hồi phục. Phải lựa chọn dựa trên **mức hậu quả khi trùng việc**, thời gian thực thi cao điểm và khả năng dừng/rollback tác vụ.
+A 3-second TTL would expire mid-flight for many jobs. A 60-second TTL holds locks too long on crashes, hurting throughput and recovery speed. Base the choice on **impact of duplicate execution**, peak runtime, and ability to abort/roll back work.
 
-Không lấy `P99` rồi xem là thời gian tối đa tuyệt đối: long-tail pause, network và external API có thể vượt ngưỡng. Tách giai đoạn “giữ lock” khỏi các thao tác lâu khi có thể; dùng bước chuẩn bị không độc quyền và bước commit có CAS.
+Never treat `P99` as an absolute upper bound: long-tail pauses, network hiccups, and external APIs can exceed it. Keep "lock-held" phases short by preparing non-exclusively and committing via CAS whenever possible.
 
-### 11.2. Gia hạn lease (*lock extension*)
+### 11.2. Lease Renewal (*Lock Extension*)
 
-Một số thư viện Redlock hỗ trợ gia hạn bằng cách kiểm token rồi cập nhật TTL trên mỗi Redis node. Nguyên tắc:
+Some Redlock libraries support extending TTL across nodes after checking tokens. Principles:
 
-1. Chỉ node đang giữ đúng token mới được kéo dài TTL.
-2. Extension phải đạt quorum trước khi validity cũ hết và được tính lại thời hạn an toàn.
-3. Thời gian gia hạn, lỗi và timeout được tính vào quyết định.
-4. Nếu gia hạn không đạt quorum hoặc quá deadline, worker **mất quyền tiếp tục công việc độc quyền**; phải dừng hoặc dựa vào fencing/idempotency ở đích.
-5. Giới hạn số lần gia hạn và tổng thời gian giữ khóa, tránh tạo deadlock/liveness issue trên tài nguyên.
+1. Only the node holding the matching token may extend TTL.
+2. Extension must reach quorum before old validity expires, recalculating safe remaining time.
+3. Extension latency, errors, and timeouts count against remaining validity.
+4. If extension misses quorum or exceeds deadline, the worker **loses exclusive execution rights**; halt or rely on target fencing/idempotency.
+5. Cap total extensions and lock hold duration to prevent stuck locks from starving resources.
 
-Gia hạn lease không biến khóa thành “sở hữu cho tới khi process chết”. Nếu Java bị pause lâu hơn TTL, callback gia hạn cũng dừng; một worker khác vẫn có thể chiếm khóa.
+Lease renewal does not make ownership permanent "until the process dies." If Java pauses longer than TTL, renewal callbacks pause too, allowing another worker to take the lock.
 
-### 11.3. Fail open hay fail closed?
+### 11.3. Fail-Open or Fail-Closed?
 
-- **Fail open:** khi không lấy được lock, vẫn chạy công việc. Chỉ hợp lệ nếu chạy trùng không gây hại và chính sách đang ưu tiên availability.
-- **Fail closed:** không thực hiện side effect khi thiếu lock/validity; trả retryable error, đưa job về queue hoặc hủy attempt theo quy trình.
-- **Fallback:** dùng DB CAS/unique constraint hay hàng đợi dự phòng, không đổi tự phát sang một khóa yếu hơn mà vẫn tuyên bố cùng mức an toàn.
+- **Fail-open:** run work anyway when lock acquisition fails. Valid only if duplicate execution is harmless and policy prioritizes availability.
+- **Fail-closed:** refuse side effects without lock/validity; return a retryable error, requeue the job, or abort per workflow.
+- **Fallback:** fall back to DB CAS/unique constraints or a backup queue, rather than silently dropping to a weaker lock while claiming identical safety.
 
-Phải xác định trước trong thiết kế, không quyết định tùy hứng lúc Redis unavailable.
+Decide this upfront in design, never ad hoc during a Redis outage.
 
-## 12. Pseudocode Redlock và ví dụ Java
+## 12. Redlock Pseudocode and Java Example
 
-### 12.1. Pseudocode thuật toán
+### 12.1. Algorithm Pseudocode
 
 ```text
 function tryAcquire(resource, ttl, masters[5]):
@@ -470,8 +470,8 @@ function tryAcquire(resource, ttl, masters[5]):
         return Lease(resource, token, monotonic_now() + remaining)
 
     compareAndDelete(resource, token) on all masters
-    // Xử lý cả request timeout có thể hoàn tất muộn.
-    // Giới hạn retry và delay ngẫu nhiên.
+    // Handle timed-out requests that may complete late.
+    // Bounded retries with randomized delay.
     return NotAcquired
 
 function release(lease, masters):
@@ -479,11 +479,11 @@ function release(lease, masters):
     record per-node outcomes
 ```
 
-Đây là **mô hình thuật toán**, không phải thư viện production. Phần khó của triển khai thật là quản lý deadline, kết quả timeout, request còn đang bay, cleanup nhiều node, clock drift budget, extension, retry và tính an toàn của side effect.
+This is an **algorithmic model**, not a production library. The hard parts in real implementations are deadline enforcement, timeout handling, in-flight cleanup, multi-node cleanup, drift budgets, extensions, retries, and side-effect safety.
 
-### 12.2. Java: tạo token riêng và kiểm tra deadline
+### 12.2. Java: Generating Unique Tokens and Checking Deadlines
 
-Ví dụ Java minh họa API có ý thức về lease; các interface Redis được lược giản để không phụ thuộc phiên bản cụ thể của Lettuce/Jedis:
+Java example illustrating a lease-aware API; Redis interfaces are simplified to stay independent of specific Lettuce/Jedis versions:
 
 ```java
 import java.security.SecureRandom;
@@ -506,7 +506,7 @@ record Lease(
     long deadlineNanoTime
 ) {
     boolean hasEnoughTime(long reserveNanos) {
-        // Chỉ dùng cho duration; không dùng nanoTime như epoch timestamp.
+        // Use only for elapsed duration; never treat nanoTime as epoch time.
         return deadlineNanoTime - System.nanoTime() > reserveNanos;
     }
 }
@@ -527,13 +527,13 @@ final class RedlockTiming {
 }
 ```
 
-Java 17 có `HexFormat`. Với môi trường Java cũ, dùng cách chuyển bytes sang hex tương ứng. Code chỉ trình bày token và deadline; **không tự claim rằng đã thực hiện Redlock** nếu chưa có logic quorum theo từng node.
+Java 17 provides `HexFormat`. On older Java environments, convert bytes to hex accordingly. This snippet covers only tokens and deadlines; **do not claim to have implemented Redlock** without per-node quorum logic.
 
-Một cách tổ chức interface:
+One way to structure node interfaces:
 
 ```java
 interface RedisLockNode {
-    // Gửi SET NX PX; timeout có nghĩa trạng thái có thể chưa xác định.
+    // Sends SET NX PX; timeout means state may be unknown.
     AcquireOutcome tryAcquire(
         String resource,
         String token,
@@ -541,7 +541,7 @@ interface RedisLockNode {
         long timeoutMillis
     );
 
-    // Lua compare-and-delete hoặc lệnh conditional delete tương đương.
+    // Lua compare-and-delete or equivalent conditional delete command.
     ReleaseOutcome releaseIfOwned(String resource, String token);
 }
 
@@ -560,50 +560,50 @@ enum ReleaseOutcome {
 }
 ```
 
-`UNKNOWN_TIMEOUT` là trạng thái riêng vì request có thể đã tới Redis nhưng response bị mất. Khi ghi log, không tự coi mọi timeout là “không chiếm lock”. Token mới trên mỗi attempt giúp phân biệt các khóa còn sót. Khi acquire thất bại, release theo token trên **tất cả** master và để TTL xử lý request chậm hơn cả cleanup.
+`UNKNOWN_TIMEOUT` is a distinct state because the request may have reached Redis while the response dropped. Never log or assume every timeout means "lock not acquired." Fresh tokens per attempt distinguish leftover locks. When acquisition fails, release by token on **all** masters and let TTL clean up requests arriving even after cleanup.
 
-### 12.3. Java client và Redis Cluster
+### 12.3. Java Clients and Redis Cluster
 
-Trong mô hình đúng Redlock:
+In a proper Redlock setup:
 
-- Tạo client tới từng **Redis master độc lập**, không dùng một `RedisClusterClient` trỏ vào 5 shard như thể mỗi shard giữ một bản sao cùng lock key.
-- Định nghĩa timeout per-node, kết nối TLS/ACL và connection pool phù hợp.
-- Có metric acquire success/fail, elapsed time, remaining validity, per-node timeout, extension failure.
-- Dừng công việc khi không còn đủ validity hoặc khi fencing/idempotency từ chối.
-- Giới hạn concurrency và backoff ngẫu nhiên khi nhiều worker tranh chấp cùng resource; không retry “vô hạn ở tốc độ cao”.
-- Nếu dùng thư viện Redlock của cộng đồng, đọc kỹ semantics về async acquire, partial cleanup, extension, quyền trên Redis node và khả năng tương thích version.
+- Create clients pointing to each **independent Redis master**, not one `RedisClusterClient` targeting 5 shards as if each shard held a copy of the same lock key.
+- Define per-node timeouts, TLS/ACL connections, and appropriate pools.
+- Emit metrics for acquire success/failure, elapsed time, remaining validity, per-node timeouts, and extension failures.
+- Stop work when validity runs low or fencing/idempotency rejects writes.
+- Cap concurrency and apply jittered backoff under contention; never tight-loop retries endlessly.
+- If using a community Redlock library, inspect its semantics for async acquires, partial cleanup, extensions, Redis node permissions, and version compatibility.
 
-Nếu ứng dụng đang dùng Spring Data Redis với một Redis Cluster phục vụ cache, **không mặc nhiên dùng cùng client/cache cluster đó làm Redlock**. Tách vai trò hạ tầng của cache và lock theo rủi ro và chi phí; đọc tài liệu phiên bản thư viện trước khi quyết định.
+If the app already uses Spring Data Redis with a Redis Cluster for caching, **do not assume you can reuse that cache cluster as Redlock**. Separate cache and lock infrastructure per risk and cost, and check library docs before deciding.
 
-## 13. Chọn kiến trúc triển khai cho Redlock
+## 13. Choosing Deployment Architecture for Redlock
 
-### 13.1. Độc lập failure domain
+### 13.1. Independent Failure Domains
 
-Giả sử đặt 5 Redis master vào ba AZ:
+Suppose 5 Redis masters span three AZs:
 
 | AZ-A | AZ-B | AZ-C |
 |---|---|---|
 | R1, R2 | R3, R4 | R5 |
 
-Mất AZ-A để lại R3, R4, R5: còn đúng quorum 3. Mất AZ-C để lại 4 node. Đây là ví dụ chịu được **mất một AZ** về số node, với điều kiện mạng và quy trình restart còn hợp lệ. Nhưng một AZ có 2 node sẽ trở thành **single major failure domain** cho 2 phiếu; mất tiếp một master khác thì không còn quorum.
+Losing AZ-A leaves R3, R4, R5: exactly quorum 3. Losing AZ-C leaves 4 nodes. This survives **one AZ outage** by node count, assuming network and restart procedures hold. Still, any AZ with 2 nodes is a **single major failure domain** worth 2 votes; losing one more master breaks quorum.
 
-Vì vậy, đánh giá hạ tầng phải xét:
+Evaluate infrastructure across:
 
-- Failure domain thật: host vật lý, AZ, network, power, data volume.
-- Quy tắc placement/anti-affinity; không để hai node Redlock ở một host.
-- RTT p99 giữa Java client và từng Redis node, kể cả lúc cross-AZ traffic tăng.
-- Nguy cơ thao tác bảo trì đồng thời nhiều master làm mất quorum.
-- Chính sách restart sau crash mất dữ liệu, persistence và thời điểm node được phép tham gia.
-- Quyền TLS/ACL; lock service không nên phơi ra Internet.
-- Giới hạn RAM, maxmemory và eviction. Lock key bị eviction trước TTL có thể phá mô hình; **không dùng eviction policy làm lock biến mất khi chịu áp lực bộ nhớ**.
+- Real failure domains: physical hosts, AZs, network, power, storage volumes.
+- Anti-affinity placement rules; never place two Redlock nodes on one host.
+- p99 RTT between Java clients and each Redis node, including cross-AZ spikes.
+- Risk of simultaneous maintenance across masters breaking quorum.
+- Post-crash restart policies, persistence, and when a node may rejoin.
+- TLS/ACL rules; never expose lock services to the Internet.
+- RAM limits, `maxmemory`, and eviction. Evicting lock keys before TTL breaks the model; **never use an eviction policy that drops lock keys under memory pressure**.
 
-### 13.2. Lock namespace và Redis data types
+### 13.2. Lock Namespaces and Redis Data Types
 
-Lock có thể đặt trong String với TTL. Khác với nghiệp vụ dùng Hash/Set/Sorted Set/Streams, Redlock không cần các kiểu phức tạp.
+Locks fit in Strings with TTL. Unlike business models using Hashes/Sets/Sorted Sets/Streams, Redlock needs no complex structures.
 
-Tuy nhiên, **không trộn khóa đồng bộ quan trọng vào Redis cache có thể eviction tùy ý**. Nếu Redis instance chạy eviction như `allkeys-lru` để phục vụ cache, lock key cũng có nguy cơ bị loại. Cần cấu hình tài nguyên/policy và tách instance nếu đánh giá rủi ro yêu cầu.
+However, **do not mix critical coordination locks into an evictable Redis cache**. If Redis runs `allkeys-lru` for cache data, lock keys can get evicted too. Size resources/policies appropriately and isolate instances when risk requires.
 
-Đặt key rõ phạm vi:
+Use clear scoped keys:
 
 ```text
 lock:cache-refresh:tenant7:product42
@@ -611,293 +611,292 @@ lock:report:tenant7:2026-11-29
 lock:catalog-sync:sourceA:partition3
 ```
 
-Không đưa secret hoặc thông tin định danh nhạy cảm chưa được bảo vệ vào tên key. Bổ sung tenant/resource/generation nếu hai loại công việc không được phép cạnh tranh cùng lock namespace.
+Never put unprotected secrets or sensitive identifiers in key names. Include tenant/resource/generation so distinct job classes cannot collide in the same lock namespace.
 
-### 13.3. Bảo mật lock service
+### 13.3. Securing the Lock Service
 
-Một actor có quyền `DEL`, `FLUSHALL`, `CONFIG` hay chỉnh đồng hồ server có thể làm mất lock ngoài ý muốn. Dùng mạng riêng, TLS, ACL tối thiểu, secret rotation, giới hạn lệnh quản trị và giám sát thay đổi cấu hình.
+An actor allowed `DEL`, `FLUSHALL`, `CONFIG`, or server clock changes can break locks unexpectedly. Enforce private networks, TLS, least-privilege ACLs, secret rotation, restricted admin commands, and configuration-change monitoring.
 
-Nếu Redis có persistence/backup, cần bảo vệ file AOF/RDB và secret của client. Không ghi token nhạy cảm hoặc credential đầy đủ vào log. Token lock không thay cho authentication; nó chỉ phân biệt owner lần acquire.
+If Redis uses persistence/backups, protect AOF/RDB files and client credentials. Never log sensitive tokens or full credentials. Lock tokens do not replace authentication; they only distinguish acquisition owners.
 
-## 14. Các dạng lỗi cần dự đoán
+## 14. Failure Modes to Anticipate
 
-| Sự cố | Tác động | Biện pháp/điều kiện |
+| Incident | Impact | Mitigation/Condition |
 |---|---|---|
-| Một master chết | Có thể vẫn đủ quorum | Timeout nhỏ, cleanup và monitor member |
-| Hai master chết trong cấu hình 5 | Có thể còn đúng quorum 3 | Đo tăng latency/công suất còn lại |
-| Ba master chết | Không đạt quorum mới | Fail closed hoặc fallback được định nghĩa |
-| Redis node crash rồi restart mất key | Có thể cho cấp lock trùng trong cửa sổ lease | Persistence/rejoin quarantine; không dùng lock như bảo đảm duy nhất |
-| Java GC pause > TTL | Worker cũ có thể ghi muộn | Deadline, fencing/idempotency tại đích |
-| NTP/wall clock shift | Key expiration lệch mô hình TTL | Clock monitoring, tránh chỉnh giờ đột ngột, đánh giá residual risk |
-| Network partition | Timeout, request có trạng thái không xác định | Quorum + bounded timeout + cleanup + retry chính sách |
-| Client reconnect sau failover/cache Cluster | Nếu dùng sai topology, semantics lock thay đổi | Kết nối đúng độc lập; test restart/failover |
-| Redis eviction một số lock key | Lock “biến mất” trước TTL | Không eviction lock keys, giới hạn memory |
-| Client release nhầm | Có thể xóa lock của client mới | Compare-and-delete với token per attempt |
-| Giữ lock quá lâu | Quá TTL hoặc kéo dài tranh chấp | Chia tác vụ ngắn, renewal có giới hạn, deadline |
-| Hai job gửi cùng side effect | Double processing | DB unique key/idempotency/outbox tại đích |
+| One master dies | Quorum likely still achievable | Short timeouts, cleanup, member monitoring |
+| Two masters die in 5-node setup | Down to bare quorum 3 | Measure latency spikes and remaining capacity |
+| Three masters die | Cannot reach new quorum | Fail closed or execute defined fallback |
+| Node crashes and restarts losing keys | Duplicate locks possible within lease window | Persistence or rejoin quarantine; never rely solely on lock |
+| Java GC pause > TTL | Old worker can write late | Deadlines, target-side fencing/idempotency |
+| NTP/wall clock shift | Key expiration diverges from TTL model | Clock monitoring, forbid sudden steps, track residual risk |
+| Network partition | Timeouts, unknown request outcomes | Quorum + bounded timeouts + cleanup + retry policy |
+| Client reconnects via wrong topology | Lock semantics silently break | Connect independently; test restarts/failovers |
+| Redis evicts some lock keys | Locks vanish before TTL | Disable eviction for lock keys, cap memory usage |
+| Client releases wrongly | Could delete new client's lock | Compare-and-delete with per-attempt tokens |
+| Holding locks too long | Overruns TTL or prolongs contention | Keep locked work short, bounded renewal, deadlines |
+| Two jobs emit same side effect | Double processing | DB unique keys/idempotency/outbox at target |
 
-### 14.1. Vì sao retry không được coi là vô hại?
+### 14.1. Why Retries Are Not Harmless
 
-Giả sử A nhận timeout khi acquire nhưng ba Redis đã nhận SET; A retry bằng token mới ngay lập tức. Attempt cũ có thể để lại key trong TTL, làm chính A không lấy được quorum và cản các worker khác. Vì vậy cần:
+Suppose A times out on acquire after three Redis masters actually applied `SET`; A immediately retries with a new token. The old attempt's orphaned keys remain for the TTL, blocking A itself from winning quorum and stalling other workers. Therefore:
 
-- Phân biệt kết quả `BUSY` với `UNKNOWN_TIMEOUT`.
-- Cleanup theo token attempt cũ trên tất cả Redis instance.
-- Nếu request đã timeout nhưng còn khả năng hoàn tất muộn, chấp nhận phải chờ TTL hoặc có cơ chế xử lý trạng thái không rõ.
-- Randomized backoff và giới hạn tổng thời gian chờ của nghiệp vụ.
-- Tránh retry cùng token như thể đó là reentrant lock.
+- Distinguish `BUSY` from `UNKNOWN_TIMEOUT`.
+- Clean up the old attempt's token across all Redis instances.
+- When timed-out requests may finish late, accept waiting out TTL or use explicit unknown-state handling.
+- Use randomized backoff and cap total business wait time.
+- Avoid retrying the same token as if locks were reentrant.
 
-### 14.2. Lock có phải hàng đợi không?
+### 14.2. Is a Lock a Queue?
 
-Không. Một lock nói “ai đang có khả năng thực thi độc quyền trong một khoảng”, không giữ bền công việc, số lần thử, thứ tự chờ hay ACK.
+No. A lock states "who may hold temporary exclusive execution," without durably storing work items, attempt counts, wait order, or ACKs.
 
-Nếu nhiệm vụ là phân phối job ổn định, dùng Redis Streams/consumer group, message broker hoặc bảng job trong DB, với trạng thái retry, dead-letter và idempotency. Một consumer group có thể xử lý lại job sau crash; logic chống xử lý trùng phải nằm ở nghiệp vụ. Redlock có thể dùng **bổ trợ** một đoạn công việc, nhưng không thay thế durable queue.
+For reliable job distribution, use Redis Streams/consumer groups, a message broker, or a DB job table with retries, dead-letter handling, and idempotency. Consumer groups can redeliver jobs after crashes; deduplication logic belongs in business processing. Redlock can **supplement** a critical step, never replace durable queues.
 
-## 15. Quy trình quyết định theo mức độ đúng đắn
+## 15. Decision Flow by Correctness Level
 
-Sử dụng một chuỗi câu hỏi:
+Walk through a decision chain:
 
 ```text
-Nhiều worker có thể thực thi cùng việc?
+Can multiple workers run the same job?
   |
-  +-- Không --> Không cần distributed lock.
+  +-- No --> No distributed lock needed.
   |
-  +-- Có
+  +-- Yes
        |
-       +-- Chạy trùng có thể làm sai dữ liệu/side effect?
+       +-- Can duplicate execution corrupt data/side effects?
        |       |
-       |       +-- Có --> Bảo vệ invariant ở DB/đích bằng
+       |       +-- Yes --> Protect invariants at DB/target via
        |       |         unique/CAS/transaction/fencing/idempotency.
-       |       |         Sau đó mới cân nhắc lock để giảm tranh chấp.
+       |       |         Only then consider locking to cut contention.
        |       |
-       |       +-- Không --> Tối ưu theo chi phí duplicate work.
+       |       +-- No --> Optimize for duplicate-work cost.
        |
-       +-- Một Redis node với token + TTL là đủ theo SLO?
+       +-- Is one Redis node with token + TTL enough per SLO?
                |
-               +-- Có --> Dùng single-instance lease có giám sát.
+               +-- Yes --> Use monitored single-instance lease.
                |
-               +-- Không --> Có 3/5 Redis master độc lập,
-                            timing budget và khả năng vận hành?
+               +-- No --> Have 3/5 independent Redis masters,
+                            timing budgets, and ops maturity?
                             |
-                            +-- Có --> Có thể xem xét Redlock,
-                            |         vẫn cần kiểm tra stale holder.
+                            +-- Yes --> Consider Redlock,
+                            |         still guard against stale holders.
                             |
-                            +-- Không --> Dùng giải pháp điều phối/
-                                      giao dịch phù hợp hơn.
+                            +-- No --> Use a better-suited coordinator
+                                      or transactional approach.
 ```
 
-### 15.1. Checklist chấp nhận Redlock
+### 15.1. Redlock Acceptance Checklist
 
-| ID | Câu hỏi kiểm tra | Bằng chứng mong đợi |
+| ID | Verification Question | Expected Evidence |
 |---|---|---|
-| D1 | Điều kiện đúng đắn nào cần giữ? | Invariant ghi rõ, phân loại efficiency/correctness |
-| D2 | Có nguồn bảo vệ invariant khi lock hết hạn? | DB transaction, CAS, fencing/idempotency, integration test |
-| D3 | Redis master có thực sự độc lập? | Sơ đồ host/AZ, không dùng replication như voter |
-| D4 | Quorum và timeout được cấu hình phù hợp? | N, Q, per-node timeout, deadline, retry policy |
-| D5 | TTL/drift budget có được đo? | Phân bố job time, RTT, GC pause, remaining validity |
-| D6 | Token ngẫu nhiên và release đúng? | Test token mismatch, expire-then-reacquire |
-| D7 | Crash/restart giữ hoặc cách ly lock state? | Runbook restart, persistence, quarantine khi mất trạng thái |
-| D8 | Có cách dừng stale worker? | Deadline + fencing/idempotent commit test |
-| D9 | Có giám sát lỗi hạ tầng? | Clock, timeout, quorum, latency, eviction, redis restart |
-| D10 | Đã kiểm thử lỗi đồng thời? | Báo cáo fault injection và giới hạn còn lại |
+| D1 | What correctness condition must hold? | Documented invariant, classified efficiency vs. correctness |
+| D2 | What protects invariants if a lock expires? | DB transactions, CAS, fencing/idempotency, integration tests |
+| D3 | Are Redis masters genuinely independent? | Host/AZ topology diagram, no replication acting as voters |
+| D4 | Are quorum and timeouts tuned properly? | N, Q, per-node timeouts, deadlines, retry policies |
+| D5 | Are TTL and drift budgets measured? | Job runtime distributions, RTT, GC pauses, remaining validity |
+| D6 | Are tokens random and releases safe? | Token-mismatch and expire-then-reacquire tests |
+| D7 | Do crashes/restarts preserve or quarantine lock state? | Restart runbook, persistence, state-loss quarantine |
+| D8 | Can stale workers be stopped? | Deadline + fencing/idempotent commit tests |
+| D9 | Are infra failures monitored? | Clocks, timeouts, quorum, latency, evictions, restarts |
+| D10 | Were concurrent failures tested? | Fault-injection report and remaining risk bounds |
 
-Nếu D1 hoặc D2 không đạt trong workload correctness-critical, không dùng “đạt quorum Redlock” để thay thế kiểm soát tại đích ghi.
+If D1 or D2 fails on a correctness-critical workload, never substitute "Redlock reached quorum" for target-side write guards.
 
-## 16. Kịch bản kiểm thử có thể lặp lại
+## 16. Reproducible Test Scenarios
 
-### 16.1. Test khóa một instance
+### 16.1. Single-Instance Lock Test
 
-1. Client A `SET NX PX` thành công với token A.
-2. Client B cùng key trả nil khi khóa A còn tồn tại.
-3. Chờ TTL A hết; B lấy khóa thành công với token B.
-4. A gọi Lua release với token A; **khóa B vẫn còn**.
-5. B gọi Lua release với token B; khóa B bị xóa.
+1. Client A succeeds with `SET NX PX` using token A.
+2. Client B receives nil on the same key while A's lock lives.
+3. Wait for A's TTL to expire; B succeeds with token B.
+4. A calls Lua release with token A; **B's lock stays intact**.
+5. B calls Lua release with token B; B's lock is deleted.
 
-Đây là test cơ bản cho compare-and-delete, không phải bằng chứng Redlock hoàn chỉnh.
+This tests basic compare-and-delete, not full Redlock safety.
 
-### 16.2. Test quorum trên 5 instance độc lập
+### 16.2. Quorum Test on 5 Independent Instances
 
-| ID | Fault injection | Kỳ vọng |
+| ID | Fault Injection | Expected Outcome |
 |---|---|---|
-| Q1 | Cả 5 sống, RTT ổn định | Acquire được ≥3 và validity dương |
-| Q2 | 1 Redis không phản hồi | Có thể acquire trên 4 còn lại, không đợi vô hạn |
-| Q3 | 2 Redis không phản hồi | Có thể acquire đúng quorum 3 nếu còn lại khỏe |
-| Q4 | 3 Redis không phản hồi | Không acquire; cleanup; fail closed/fallback theo chính sách |
-| Q5 | Chỉ 2 Redis trả OK, 3 BUSY | Không coi có lock, release partial success |
-| Q6 | 3 Redis OK nhưng E gần bằng TTL | Từ chối do remaining validity không đủ |
-| Q7 | SET timeout nhưng server thực hiện muộn | Không hiểu timeout là NO-LOCK; không gây giữ khóa vô hạn |
-| Q8 | Hai client tranh chấp đồng thời | Không tự tuyên bố cả hai có lease hợp lệ chồng nhau trong giả định thời gian bình thường |
-| Q9 | GC pause dài hơn TTL | Worker cũ không được commit stale write khi có fencing |
-| Q10 | Node restart mất lock key trong lease | Phát hiện rủi ro; quarantine/rejoin đúng chính sách |
-| Q11 | Wall clock nhảy đột ngột trong staging cô lập | Quan sát expiration và xác định residual risk |
-| Q12 | Redis memory pressure/eviction | Lock key không bị loại ngoài TTL, hoặc NO-GO |
-| Q13 | Release một token khác | Không xóa khóa của holder hiện tại |
+| Q1 | All 5 alive, stable RTT | Acquires ≥3 with positive validity |
+| Q2 | 1 Redis unresponsive | Acquires across remaining 4 without hanging |
+| Q3 | 2 Redis unresponsive | Acquires exact quorum of 3 while remaining nodes are healthy |
+| Q4 | 3 Redis unresponsive | Fails acquisition; cleans up; fails closed/falls back per policy |
+| Q5 | Only 2 OK, 3 BUSY | Does not claim lock; releases partial successes |
+| Q6 | 3 OK but E nears TTL | Rejects due to insufficient remaining validity |
+| Q7 | `SET` times out then completes late | Never treats timeout as NO-LOCK; avoids infinite lock holds |
+| Q8 | Two clients contend concurrently | Never claims overlapping valid leases under normal timing assumptions |
+| Q9 | GC pause longer than TTL | Old worker fails to commit stale write when fenced |
+| Q10 | Node restarts losing lock keys mid-lease | Risk detected; quarantine/rejoin follows policy |
+| Q11 | Wall clock jumps in isolated staging | Observe expiry shift and document residual risk |
+| Q12 | Redis memory pressure/eviction | Lock keys never evicted early, or NO-GO |
+| Q13 | Release with wrong token | Leaves current holder's lock untouched |
 
-### 16.3. Test stale holder với DB có version
+### 16.3. Stale Holder Test with Versioned DB
 
-Tạo hai worker và hai synchronization barrier:
+Create two workers and two synchronization barriers:
 
 ```text
-A acquire lease/fence=101
-A đọc dữ liệu
-A pause trước UPDATE DB
+A acquires lease/fence=101
+A reads data
+A pauses before DB UPDATE
 
-Lease A hết hạn
-B acquire lease/fence=102
+A's lease expires
+B acquires lease/fence=102
 B UPDATE DB SET last_fence=102 -> COMMIT
 
-A resume
+A resumes
 A UPDATE DB WHERE last_fence < 101
-=> 0 rows affected / reject
+=> 0 rows affected / rejected
 ```
 
-Trong test này, **DB là nơi xác minh fence**. Nếu bỏ điều kiện version/fence, A có thể ghi đè B, dù Lua unlock của A hoàn toàn an toàn. Đây là test giúp người học kiểm chứng khác biệt giữa “khóa đã cấp” và “được phép ghi ở thời điểm hiện tại”.
+In this test, **the DB enforces the fence**. Removing the version/fence condition lets A overwrite B even though A's Lua unlock is completely safe. This lets learners directly verify the difference between "lock was granted" and "permitted to write right now."
 
-### 16.4. Những phép thử nào chưa chứng minh điều gì?
+### 16.4. What Do Certain Tests Fail to Prove?
 
-- Test 1 triệu lần không trùng trên môi trường không lỗi **không chứng minh** an toàn trước pause/clock jump hiếm.
-- Có quorum đúng trong dashboard **không chứng minh** side effect không chạy trùng.
-- Không thấy lock key sau release **không chứng minh** mọi node đã nhận cùng trạng thái nếu SET/DEL timeout.
-- Thấy TTL còn dương trên một Redis **không chứng minh** validity của quorum vẫn đủ.
-- Có backup Redis **không chứng minh** restart an toàn cho những lease đang hoạt động.
+- One million zero-collision runs in a fault-free lab **do not prove** safety against rare pauses or clock jumps.
+- Healthy quorum dashboards **do not prove** side effects cannot run twice.
+- Not seeing a lock key after release **does not prove** every node converged if `SET`/`DEL` timed out.
+- Positive TTL on one Redis master **does not prove** quorum validity remains sufficient.
+- Having Redis backups **does not prove** safe restarts for live active leases.
 
-## 17. Giám sát và runbook vận hành
+## 17. Monitoring and Operations Runbook
 
-### 17.1. Tín hiệu ứng dụng cần thu thập
+### 17.1. Application Signals to Instrument
 
-| Metric tự instrument | Ý nghĩa |
+| Suggested Custom Metric | Meaning |
 |---|---|
-| `redlock_acquire_attempts_total` | Tổng số attempt theo resource/workload |
-| `redlock_acquire_success_total` | Số attempt có quorum và validity đủ |
-| `redlock_acquire_failure_total{reason}` | Thiếu quorum, busy, timeout, validity hết |
-| `redlock_acquire_elapsed_ms` | Tốn bao lâu để lấy quorum |
-| `redlock_min_validity_ms` | Phần lease còn lại khi công việc bắt đầu |
-| `redlock_node_timeout_total{node}` | Node nào không phản hồi ổn định |
-| `redlock_release_failure_total` | Cleanup thất bại/không rõ |
-| `redlock_extension_failure_total` | Gia hạn không đạt quorum |
-| `work_stale_fence_rejected_total` | Đích ghi từ chối holder cũ |
-| `work_duplicate_attempt_total` | Số việc có hai attempt cùng business ID |
-| `work_idempotency_rejected_total` | Số side effect trùng bị idempotency chặn |
+| `redlock_acquire_attempts_total` | Total attempts per resource/workload |
+| `redlock_acquire_success_total` | Attempts winning quorum and sufficient validity |
+| `redlock_acquire_failure_total{reason}` | No quorum, busy, timeout, insufficient validity |
+| `redlock_acquire_elapsed_ms` | Time taken to obtain quorum |
+| `redlock_min_validity_ms` | Remaining lease when work begins |
+| `redlock_node_timeout_total{node}` | Which node is failing to respond reliably |
+| `redlock_release_failure_total` | Failed/unknown cleanups |
+| `redlock_extension_failure_total` | Renewals failing to hit quorum |
+| `work_stale_fence_rejected_total` | Write target rejecting stale holders |
+| `work_duplicate_attempt_total` | Jobs seeing two attempts for one business ID |
+| `work_idempotency_rejected_total` | Duplicate side effects blocked by idempotency |
 
-Những tên trên là **metric gợi ý của ứng dụng**, không phải field Redis `INFO` mặc định. Kết hợp Redis node health, latency, command timeout, memory, `evicted_keys`, restart, chứng chỉ TLS, clock offset và log change/rejoin.
+These names are **suggested application metrics**, not built-in Redis `INFO` fields. Pair them with Redis node health, latency, command timeouts, memory, `evicted_keys`, restarts, TLS certificates, clock offsets, and membership/rejoin logs.
 
-Cảnh báo nên đặt trên tỷ lệ thất bại, độ trễ, mất quorum, validity sát ngưỡng, retry spike và số stale fence rejection. Một lượng nhỏ contention có thể bình thường; tăng đột biến cùng tăng DB QPS cần điều tra.
+Alert on failure rates, latency, quorum loss, tight validity margins, retry spikes, and stale fence rejections. Mild contention can be normal; sudden spikes paired with rising DB QPS warrant investigation.
 
-### 17.2. Runbook khi không lấy được lock
+### 17.2. Runbook When Locks Cannot Be Acquired
 
-1. Đọc lý do: `BUSY` (đang có holder), `NO_QUORUM`, `TIMEOUT_UNKNOWN` hoặc validity không đủ.
-2. Kiểm tra từng Redis master: sống/khả dụng, network, ACL/TLS, latency, time sync, eviction/restart.
-3. Không cho worker chạy “cho kịp tiến độ” nếu workload yêu cầu correctness mà không có bảo vệ khác.
-4. Giới hạn retry/backoff; nếu thiếu quorum do AZ, xử lý fault domain trước khi tăng traffic.
-5. Nếu cần thay node, theo runbook quarantine/rejoin bảo đảm lock state không bị mất trong cửa sổ lease còn hiệu lực.
-6. Xác nhận kết quả side effect bằng ID nghiệp vụ và version/fence ở đích, không chỉ bằng log “lock acquired”.
-7. Ghi incident/cause và điều chỉnh TTL/timeouts/placement khi có bằng chứng.
+1. Inspect the reason: `BUSY` (held), `NO_QUORUM`, `TIMEOUT_UNKNOWN`, or insufficient validity.
+2. Check each Redis master: liveness, network, ACL/TLS, latency, time sync, evictions/restarts.
+3. Never let workers bypass locks "just to catch up" on correctness-critical workloads without alternate protection.
+4. Bound retries/backoff; if an AZ caused quorum loss, restore fault domains before raising traffic.
+5. When replacing nodes, follow quarantine/rejoin steps so lock state is not lost mid-lease window.
+6. Verify side-effect outcomes using business IDs and target versions/fences, never solely via "lock acquired" logs.
+7. Document root causes and tune TTLs/timeouts/placement based on evidence.
 
-### 17.3. Runbook khi phát hiện hai worker chạy cùng lúc
+### 17.3. Runbook When Two Workers Run Simultaneously
 
-1. Ưu tiên bảo vệ invariant ở đích ghi: dừng worker có fence cũ, chặn commit không hợp lệ.
-2. Xác định token, thời điểm acquire, remaining validity, clock offset, GC pause, Redis restart/eviction và retry.
-3. Kiểm tra dữ liệu thực tế: có double write, duplicate event, hai khoản phí hay file bị ghi đè không?
-4. Nếu side effect không có idempotency/fence, xử lý sự cố nghiệp vụ theo quy trình rollback/compensation được phê duyệt.
-5. Bổ sung deterministic test tái hiện thứ tự lỗi, đánh giá lại việc dùng Redlock hay coordinator khác.
+1. First protect target invariants: halt the worker with the older fence and block invalid commits.
+2. Collect tokens, acquisition timestamps, remaining validity, clock offsets, GC pauses, Redis restarts/evictions, and retries.
+3. Audit actual data: were there double writes, duplicate events, double charges, or overwritten files?
+4. If side effects lacked idempotency/fencing, follow approved business rollback/compensation procedures.
+5. Add deterministic tests reproducing the failure order and re-evaluate Redlock versus another coordinator.
 
-## 18. Ví dụ lựa chọn: làm mới cache danh mục sản phẩm
+## 18. Selection Example: Refreshing a Product Category Cache
 
-Một nhóm Java có 20 replica `catalog-api`. Khi cache của danh mục lớn hết TTL, nhiều request cùng muốn làm mới Sorted Set `category:8:top-sales` từ DB.
+A Java service runs 20 `catalog-api` replicas. When a large category cache expires, many requests rush to rebuild the `category:8:top-sales` Sorted Set from the DB.
 
-**Mục tiêu:** giảm DB query trùng. Dữ liệu danh mục có thể tái tạo hoàn toàn từ SQL và bảng giao dịch, việc hai worker tính cùng lúc chỉ tăng tải. Kết quả cuối phải đúng theo version/epoch tính toán.
+**Goal:** cut duplicate DB queries. Category data is completely rebuildable from SQL and transaction tables; two workers computing concurrently merely wastes load. Final cache writes must follow computation version/epoch.
 
-Một phương án:
+One approach:
 
-1. Thử **singleflight** trong từng JVM để gộp miss cùng process.
-2. Nếu vẫn có nhiều instance đua nhau, dùng một Redis lock đơn lẻ `SET NX PX` với token riêng để giảm số worker.
-3. Dùng TTL, jitter, backpressure và cache-aside fallback khi không lấy lock. Worker nào commit kết quả phải kiểm version/epoch để không ghi dữ liệu cũ.
-4. Chỉ cân nhắc Redlock nếu lock availability nhiều node là yêu cầu được đo và chi phí 5 Redis master độc lập có lý do rõ.
-5. Theo dõi số duplicate computation, p99 DB, cache miss, acquire failure và stale version rejection.
+1. Use **singleflight** within each JVM to coalesce concurrent misses in the same process.
+2. If instances still race, use one single-instance Redis lock `SET NX PX` with unique tokens to reduce active workers.
+3. Apply TTL, jitter, backpressure, and cache-aside fallback when the lock is busy. Any worker committing results checks version/epoch so stale computations never overwrite newer ones.
+4. Consider Redlock only if multi-node lock HA is a measured requirement justifying 5 independent Redis masters.
+5. Monitor duplicate computations, p99 DB latency, cache misses, acquire failures, and stale-version rejections.
 
-Ở đây, **kết quả đúng** nên được bảo vệ bằng version/epoch của dữ liệu cache; lock là tối ưu chi phí. Redlock không mặc nhiên tốt hơn singleflight hoặc single-instance lock nếu bài toán chỉ cần giảm bão truy vấn.
+Here, **correct results** are protected by cache version/epoch; the lock is a cost optimization. Redlock is not inherently better than singleflight or a single-instance lock when the goal is merely taming query storms.
 
-## 19. Phản ví dụ: trừ tiền và cấp một phần tài nguyên hữu hạn
+## 19. Counterexample: Debiting Funds and Allocating a Scarce Resource
 
-Giả sử hai worker cùng nhận lệnh “trừ 100.000 đồng của tài khoản A”, hệ thống muốn dùng Redlock để bảo đảm chỉ một worker thực hiện.
+Suppose two workers receive "debit 100,000 VND from account A," and the system tries using Redlock to ensure only one executes.
 
-Ngay cả khi chỉ một worker đạt quorum tại một thời điểm theo mô hình lease, có thể có:
+Even if only one worker wins quorum at a time per lease model, this can still happen:
 
-- Worker A giữ lease, bị pause sau khi gọi API thanh toán.
-- TTL hết hạn, worker B giữ lease và gọi lại API.
-- A chạy lại hoặc response API tới trễ; có hai lần thực hiện thực tế nếu phía thanh toán không kiểm idempotency.
+- Worker A holds the lease, pauses right after calling the payment API.
+- TTL expires; worker B wins the lease and calls the API again.
+- A resumes or a late API reply arrives; two real charges occur if the payment side lacks idempotency.
 
-Một thiết kế tốt hơn phải có:
+A better design requires:
 
-- **Business idempotency key** duy nhất cho lệnh thanh toán.
-- Transaction/unique constraint kiểm trạng thái lệnh tại nguồn sự thật.
-- Cơ chế xác nhận/đối soát trạng thái thanh toán, không retry mù sau timeout.
-- Outbox/workflow bảo đảm phát sự kiện theo trạng thái đã commit và xử lý trùng.
-- Fencing/CAS nếu một resource bên ngoài có khả năng kiểm token thứ tự.
+- A unique **business idempotency key** for the payment command.
+- Transactions/unique constraints tracking command state at the source of truth.
+- Status verification/reconciliation instead of blind retries after timeouts.
+- Outbox/workflows publishing events from committed state and handling duplicates.
+- Fencing/CAS if an external resource can verify ordered tokens.
 
-Redlock, nếu có, chỉ giúp **giảm số worker cùng xử lý**, còn invariant “không trừ hai lần” phải được bảo đảm nơi ghi nghiệp vụ.
+Redlock, if used at all, only **reduces concurrent workers**, while the "never debit twice" invariant must be enforced at the business write target.
 
-## 20. Bài thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Khóa một Redis bằng Java
+### Exercise 1 — Single-Instance Redis Lock in Java
 
-Dùng Jedis hoặc Lettuce với Redis thử nghiệm:
+Using Jedis or Lettuce against test Redis:
 
-1. Viết hàm acquire dùng `SET NX PX` và SecureRandom token.
-2. Viết release bằng Lua compare-and-delete.
-3. Chạy hai worker trên cùng key; xác nhận chỉ một worker nhận `OK` khi key còn TTL.
-4. Cho A hết hạn, B chiếm khóa; kiểm chứng A release không xóa khóa B.
-5. Thêm retry/backoff và metric; không dùng password thực trong source.
+1. Implement acquire using `SET NX PX` and a `SecureRandom` token.
+2. Implement release via Lua compare-and-delete.
+3. Run two workers on the same key; verify only one gets `OK` while TTL holds.
+4. Let A expire and B take the lock; verify A's release does not delete B's lock.
+5. Add retries/backoff and metrics; never embed real passwords in source code.
 
-### Bài 2 — Mô phỏng 5 master và quorum
+### Exercise 2 — Simulating 5 Masters and Quorum
 
-Khởi chạy 5 Redis server độc lập trong môi trường staging, không dùng các replica của một Sentinel/Cluster như 5 voter. Viết logic acquire/cleanup theo mục 5, đo E và MIN_VALIDITY; test mất 1, 2 và 3 node.
+Launch 5 independent Redis servers in staging—never use replicas of a Sentinel/Cluster as 5 voters. Implement acquire/cleanup per section 5, measure E and `MIN_VALIDITY`, and test losing 1, 2, and 3 nodes.
 
-**Đầu ra:** bảng attempt ID, token đã băm/ẩn danh, số node OK, elapsed, drift budget, validity, quyết định SUCCESS/FAIL và lý do.
+**Deliverable:** table of attempt IDs, hashed/masked tokens, OK node counts, elapsed times, drift budgets, validity, SUCCESS/FAIL decisions, and reasons.
 
-### Bài 3 — Stale holder và fencing
+### Exercise 3 — Stale Holder and Fencing
 
-Tạo bảng `report_state` với `latest_fence`. Cho worker A pause sau khi đọc, chờ TTL hết và B commit với fence lớn hơn. Khi A tiếp tục, DB phải từ chối update do fence cũ. Bỏ điều kiện fence để chứng minh khác biệt.
+Create `report_state` with `latest_fence`. Pause worker A after reading, wait for TTL expiry, and let B commit with a higher fence. When A resumes, the DB must reject the stale-fence update. Drop the fence condition to demonstrate the contrast.
 
-**Đầu ra:** timeline và kết quả SQL trước/sau khi có fence, giải thích vì sao so token unlock không bảo vệ việc ghi.
+**Deliverable:** timeline and SQL outcomes before/after fencing, explaining why token-checked unlocking alone does not protect writes.
 
-### Bài 4 — Lựa chọn kiến trúc
+### Exercise 4 — Architectural Choices
 
-Với ba tình huống sau, viết bảng quyết định:
+For these three scenarios, create a decision table:
 
-- Cache sản phẩm có thể tái tạo, chi phí DB tăng khi hai job chạy.
-- Một worker cấp voucher giới hạn một suất, DB có unique constraint.
-- Một hệ thống chuyển tiền qua API bên thứ ba có idempotency key.
+- Rebuildable product cache where two concurrent jobs raise DB cost.
+- A worker granting a single-use limited voucher with a DB unique constraint.
+- A money-transfer flow calling a third-party API supporting idempotency keys.
 
-Cho mỗi tình huống, xác định invariant, lỗi khi duplicate execution, công cụ chính (singleflight/single Redis lease/Redlock/DB/consensus/queue) và bằng chứng kiểm thử.
+For each case, state the invariant, duplicate-execution failure, primary tool (singleflight/single Redis lease/Redlock/DB/consensus/queue), and test evidence.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `SETNX` rồi `EXPIRE` không nên dùng thay `SET NX PX`?
-2. Vì sao một token ngẫu nhiên đủ cho safe unlock nhưng không phải fencing token?
-3. Với 5 Redis master, quorum là bao nhiêu? Nếu 3 master không phản hồi thì sao?
-4. Vì sao phải trừ thời gian acquire khỏi TTL trước khi bắt đầu tác vụ?
-5. Vì sao Redlock yêu cầu các Redis master độc lập thay vì các replica bất đồng bộ của một primary?
-6. Redis Cluster đã có 5 master có tự tương đương Redlock chưa? Vì sao?
-7. Khi một worker Java bị pause dài hơn TTL, có thể xảy ra tình huống nào dù không có lỗi trong script unlock?
-8. Cơ chế nào ngăn stale worker ghi đè dữ liệu mới ở một DB có transaction?
-9. Nếu một lệnh SET timeout, có chắc Redis không ghi key không?
-10. Vì sao `WAIT` hoặc tăng replica không tự biến Redis lock thành transaction đồng bộ xuyên nhiều hệ thống?
-11. Khi nào Redlock là lựa chọn hợp lý về chi phí và HA? Khi nào chọn DB CAS/unique constraint hoặc consensus coordinator?
-12. Vì sao phải kiểm tra eviction policy và crash/restart khi dùng Redis lưu lock key?
+1. Why should `SETNX` followed by `EXPIRE` not replace `SET NX PX`?
+2. Why does a random token suffice for safe unlocking yet fail as a fencing token?
+3. With 5 Redis masters, what is the quorum? What happens if 3 masters do not reply?
+4. Why must acquisition elapsed time be subtracted from TTL before starting work?
+5. Why does Redlock require independent Redis masters rather than async replicas of one primary?
+6. Is a 5-master Redis Cluster automatically equivalent to Redlock? Why or why not?
+7. If a Java worker pauses longer than TTL, what can happen even with a bug-free unlock script?
+8. What mechanism stops a stale worker from overwriting newer data in a transactional DB?
+9. If a `SET` command times out, is it guaranteed Redis did not write the key?
+10. Why do `WAIT` or extra replicas not turn Redis locks into synchronous multi-system transactions?
+11. When is Redlock cost- and HA-justified? When should you pick DB CAS/unique constraints or a consensus coordinator?
+12. Why must eviction policies and crash/restart behavior be checked when storing lock keys in Redis?
 
-## 21. Tài liệu tham khảo và lưu ý phiên bản
+## 21. References and Version Notes
 
-Nên đọc nguyên bản các tài liệu sau, đặc biệt phần phân tích giả định và phản biện; các tính năng lệnh Redis và API Java thay đổi theo phiên bản, nên kiểm tra bản đang dùng trước khi triển khai:
+Read the original references closely, particularly assumption analyses and critiques; Redis commands and Java APIs evolve across versions, so check your target versions before deploying:
 
-- [Redis — Distributed Locks with Redis / Redlock](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/): thuật toán, N master, quorum, validity, retry, gia hạn, cảnh báo về clock và fencing.
-- [Redis — SET](https://redis.io/docs/latest/commands/set/): `NX`, `PX` và cách lấy khóa bằng một lệnh.
-- [Redis — DELEX](https://redis.io/docs/latest/commands/delex/): mở khóa có điều kiện nếu sản phẩm/phiên bản hỗ trợ (Redis 8.4 trở lên).
-- [Redis — EVAL](https://redis.io/docs/latest/commands/eval/): thực thi Lua script cho compare-and-delete trên Redis server.
-- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): replication bất đồng bộ và tính chất liên quan đến failover.
-- [Martin Kleppmann — How to do distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html): phân tích rủi ro stale holder, fencing token, mô hình lỗi và tính đúng đắn.
-- [antirez — Is Redlock safe?](https://antirez.com/news/101): phản hồi kỹ thuật từ tác giả Redlock, giúp hiểu những giả định và điểm bất đồng trong tranh luận.
-- [etcd — API guarantees](https://etcd.io/docs/): nguồn tham khảo nếu cần coordinator dựa trên consensus và thứ tự revision.
-- [Apache ZooKeeper — Recipes and solutions](https://zookeeper.apache.org/doc/current/recipes.html): các mẫu điều phối và lock có thứ tự trong hệ thống dùng consensus.
+- [Redis — Distributed Locks with Redis / Redlock](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/): algorithm, N masters, quorum, validity, retries, extensions, clock and fencing warnings.
+- [Redis — SET](https://redis.io/docs/latest/commands/set/): `NX`, `PX`, and single-command acquisition.
+- [Redis — DELEX](https://redis.io/docs/latest/commands/delex/): conditional unlocking where supported (Redis 8.4+).
+- [Redis — EVAL](https://redis.io/docs/latest/commands/eval/): executing Lua scripts for server-side compare-and-delete.
+- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): asynchronous replication and failover properties.
+- [Martin Kleppmann — How to do distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html): analysis of stale holders, fencing tokens, failure models, and correctness.
+- [antirez — Is Redlock safe?](https://antirez.com/news/101): technical response from Redlock's creator explaining assumptions and points of disagreement.
+- [etcd — API guarantees](https://etcd.io/docs/): reference for consensus-backed coordinators with ordered revisions.
+- [Apache ZooKeeper — Recipes and solutions](https://zookeeper.apache.org/doc/current/recipes.html): coordination patterns and ordered locks in consensus systems.
 
-**Điều người học cần mang vào production:** Redlock là giao thức xin **lease có thời hạn** qua đa số Redis master độc lập, với những giả định rõ về đồng hồ và thời gian. Nó có thể giúp điều phối công việc và giảm rủi ro từ một Redis instance, nhưng không tự chặn worker cũ tiếp tục ghi sau khi lease hết hạn. Khi điều kiện đúng đắn có hậu quả nghiêm trọng, hãy bảo vệ invariant bằng transaction, CAS, fencing hoặc idempotency ngay tại đích ghi; chỉ lựa chọn Redlock khi lợi ích và giới hạn của nó được chứng minh bằng thiết kế và kiểm thử.
-
+**Production takeaway:** Redlock is a protocol for obtaining a **time-bounded lease** across a majority of independent Redis masters under explicit clock and timing assumptions. It helps coordinate tasks and reduces single-instance risk, yet does not automatically halt stale workers from writing after lease expiry. When correctness carries severe consequences, enforce invariants via transactions, CAS, fencing, or idempotency right at the write target; adopt Redlock only when its benefits and limits are proven by design and testing.

@@ -1,37 +1,37 @@
-# Kiểm thử lỗi node, timeout, retry và phục hồi snapshot
+# Testing Node Failures, Timeouts, Retries, and Snapshot Recovery
 
-Một cụm Elasticsearch có thể tiếp tục phục vụ khi một node dừng, nhưng khả năng chịu lỗi phụ thuộc vào số node, vai trò của từng node, replica, quorum bầu cluster manager và trạng thái shard tại thời điểm sự cố. Ở phía ứng dụng, timeout cũng không luôn có nghĩa thao tác ghi chưa xảy ra: server có thể đã nhận và xử lý request trong khi response bị mất trên đường về. Nếu kiểm thử chỉ với cluster một node và các request thành công, những lỗi quan trọng này sẽ không được phát hiện.
+An Elasticsearch cluster can continue serving traffic when a node stops, yet fault tolerance depends on node count, node roles, replicas, cluster-manager election quorum, and shard states at the time of failure. On the application side, a timeout does not always mean a write did not happen: the server may have received and processed the request while the response was lost in transit. Testing only against a single-node cluster and happy-path requests will miss these critical failure modes.
 
-Kiểm thử độ bền cần chủ động tạo lỗi trong môi trường cô lập, quan sát hành vi của cluster và ứng dụng, sau đó xác minh dữ liệu vẫn đúng sau phục hồi. Với Elasticsearch, các nhóm cần kiểm tra gồm lỗi node, mất quorum, shard không được cấp phát, timeout ở nhiều lớp, retry có tính idempotent, snapshot thất bại và restore sang một môi trường khác.
+Resilience testing requires actively injecting faults in an isolated environment, observing cluster and application behavior, and verifying data remains accurate after recovery. For Elasticsearch, core areas to test include node failures, quorum loss, unassigned shards, multi-layer timeouts, idempotent retries, snapshot failures, and restores into another environment.
 
-## 1. Mục tiêu và phạm vi kiểm thử
+## 1. Testing objectives and scope
 
-Một bộ kiểm thử tốt cần trả lời được bốn câu hỏi:
+A solid test suite should answer four questions:
 
-1. **Availability:** khi một node hoặc một thành phần bị lỗi, thao tác đọc và ghi nào vẫn hoạt động? Cluster chuyển sang trạng thái nào?
-2. **Correctness:** sau khi retry hoặc node quay lại, document có bị mất, nhân đôi, lùi version hoặc cập nhật hai lần không?
-3. **Recoverability:** shard có được phục hồi và snapshot có thể restore thành công trong thời gian mục tiêu không?
-4. **Operability:** hệ thống có log, metric, alert và checkpoint đủ để xác định phạm vi ảnh hưởng và tiếp tục đồng bộ không?
+1. **Availability:** when a node or component fails, which read and write operations continue working? Which state does the cluster transition into?
+2. **Correctness:** after retries or a node returning, are any documents lost, duplicated, reverted to an older version, or updated twice?
+3. **Recoverability:** do shards recover and can snapshots restore successfully within target time objectives?
+4. **Operability:** does the system produce enough logs, metrics, alerts, and checkpoints to assess impact and resume synchronization?
 
-Hãy định nghĩa tiêu chí trước khi chạy thử. Ví dụ: mất một data node không làm mất primary có bản replica; một request timeout được retry không tạo document trùng; sau khi node quay lại, shard trở về trạng thái mong muốn; snapshot đã báo `SUCCESS` có thể restore và vượt qua kiểm tra dữ liệu.
+Define pass criteria before running tests. For example: losing one data node does not lose primaries that have replicas; a timed-out request retried by the client produces no duplicate documents; after the node returns, shards return to the expected state; a snapshot reporting `SUCCESS` can be restored and pass data reconciliation.
 
-Không dùng cụm production để thử dừng node, ngắt mạng, làm đầy đĩa hoặc xóa index. Hãy dùng cluster dùng riêng cho kiểm thử, dữ liệu tổng hợp và snapshot repository riêng. Các thao tác fault injection có thể làm mất khả năng ghi hoặc khiến shard không được cấp phát trong thời gian dài.
+Never use a production cluster to test stopping nodes, severing networks, filling disks, or deleting indices. Use a dedicated test cluster, synthetic data, and an isolated snapshot repository. Fault-injection actions can block writes or leave shards unassigned for extended periods.
 
-## 2. Chuẩn bị topology kiểm thử có khả năng chịu lỗi
+## 2. Preparing a fault-tolerant test topology
 
-Cluster một node chỉ phù hợp để kiểm thử chức năng cơ bản. Nó không thể chứng minh failover hoặc khả năng phục hồi shard từ replica. Để kiểm tra quorum và node failure, cần nhiều node có vai trò phù hợp.
+A single-node cluster only suits basic functional testing. It cannot demonstrate failover or shard recovery from replicas. Testing quorum and node failures requires multiple nodes with appropriate roles.
 
-Một topology lab phổ biến là ba node master-eligible và ít nhất hai hoặc ba node có vai trò data. Trong môi trường nhỏ, các node có thể kiêm nhiều vai trò. Điều quan trọng là có ít nhất ba master-eligible node để kiểm tra việc duy trì quorum khi mất một node, cùng với replica được phân bổ trên node khác primary.
+A common lab topology uses three master-eligible nodes and at least two or three nodes holding the data role. In small environments, nodes can hold multiple roles. The essential requirement is having at least three master-eligible nodes to test maintaining quorum on a single-node loss, alongside replicas allocated on different nodes from primaries.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
-| Node | Vai trò minh họa | Mục đích kiểm thử |
+| Node | Illustrative roles | Testing purpose |
 |---|---|---|
-| `es-node-1` | master, data, ingest | Giữ dữ liệu và tham gia bầu cluster manager |
-| `es-node-2` | master, data, ingest | Kiểm tra mất một node và replica promotion |
-| `es-node-3` | master, data, ingest | Duy trì quorum khi một node dừng |
+| `es-node-1` | master, data, ingest | Holds data and participates in cluster-manager election |
+| `es-node-2` | master, data, ingest | Tests single-node loss and replica promotion |
+| `es-node-3` | master, data, ingest | Preserves quorum when one node stops |
 
-Với index cần kiểm thử:
+For the test index:
 
 ```http
 PUT /products-fault-test
@@ -56,9 +56,9 @@ Content-Type: application/json
 }
 ```
 
-Đặt số replica và số shard theo topology thật của bài test. Một replica phải nằm trên node khác primary; Elasticsearch không đặt primary và replica của cùng shard trên cùng một node. Với index có một replica, cluster cần ít nhất hai node data phù hợp để có thể đạt trạng thái green.
+Choose shard and replica counts matching the test topology. A replica must reside on a different node than its primary; Elasticsearch never places primary and replica copies of the same shard on the same node. For an index with one replica, the cluster needs at least two eligible data nodes to reach `green`.
 
-Trước khi tạo lỗi, ghi lại trạng thái ban đầu:
+Before injecting faults, record the baseline state:
 
 ```http
 GET /_cluster/health?pretty
@@ -67,93 +67,93 @@ GET /_cat/shards/products-fault-test?v
 GET /_cluster/pending_tasks
 ```
 
-Chỉ bắt đầu khi cluster đã ổn định, shard được cấp phát đầy đủ và dữ liệu baseline đã được ghi nhận. Lưu lại số document, tập khóa kiểm thử, source version và một số document mẫu để so sánh sau phục hồi.
+Begin only once the cluster is stable, shards are fully allocated, and baseline data is recorded. Save document counts, test key sets, source versions, and sample documents to reconcile after recovery.
 
-## 3. Hiểu trạng thái cluster và shard khi có lỗi
+## 3. Understanding cluster and shard states under failure
 
-Ba trạng thái health có ý nghĩa khác nhau:
+The three health colors carry distinct meanings:
 
-| Trạng thái | Ý nghĩa | Cách diễn giải khi kiểm thử |
+| Status | Meaning | How to interpret during tests |
 |---|---|---|
-| `green` | Tất cả primary và replica được cấp phát | Cluster có đủ shard copy theo cấu hình hiện tại |
-| `yellow` | Tất cả primary được cấp phát nhưng còn replica chưa được cấp phát | Dữ liệu primary có thể truy cập, khả năng dự phòng đã giảm |
-| `red` | Có ít nhất một primary chưa được cấp phát | Một phần dữ liệu có thể không đọc hoặc ghi được |
+| `green` | All primaries and replicas are allocated | Cluster has all configured shard copies |
+| `yellow` | All primaries are allocated, but some replicas remain unassigned | Primary data is accessible, redundancy is reduced |
+| `red` | At least one primary shard is unassigned | Part of the data may be unreadable or unwritable |
 
-Mất một data node có thể khiến cluster chuyển từ green sang yellow nếu primary hoặc replica trên node đó không còn bản sao dự phòng. Nếu primary mất nhưng replica còn hoạt động, Elasticsearch có thể promote replica thành primary mới. Trong quá trình chuyển đổi, một số request có thể thất bại hoặc timeout.
+Losing a data node can move the cluster from `green` to `yellow` if primaries or replicas on that node lose redundancy. If a primary is lost while a replica remains healthy, Elasticsearch can promote the replica to become the new primary. During transition, some requests may fail or time out.
 
-Mất quorum master-eligible node ảnh hưởng đến khả năng bầu và duy trì cluster manager. Với ba node master-eligible, đa số là hai. Mất một node vẫn có thể duy trì quorum; mất hai node khiến node còn lại không thể tự duy trì cluster manager. Data node có thể vẫn còn tiến trình và dữ liệu cục bộ, nhưng điều đó không có nghĩa cluster tiếp tục nhận thay đổi cluster state bình thường.
+Losing master-eligible quorum impacts the cluster's ability to elect and retain a cluster manager. With three master-eligible nodes, the majority is two. Losing one node preserves quorum; losing two nodes prevents the remaining node from sustaining a cluster manager on its own. Data nodes may still have running processes and local data, but that does not mean the cluster can continue accepting normal cluster-state changes.
 
-Không kết luận dữ liệu đã mất chỉ từ trạng thái yellow hoặc red. Hãy kiểm tra shard cụ thể, node rời cluster, allocation explanation và snapshot. Đồng thời, không coi yellow là trạng thái bình thường lâu dài nếu SLA yêu cầu replica đầy đủ.
+Do not conclude data is lost solely from `yellow` or `red` status. Inspect the specific shard, departed node, allocation explanation, and snapshots. Equally, do not treat `yellow` as a healthy long-term state when SLAs require full replica redundancy.
 
-## 4. Kiểm thử lỗi data node và replica promotion
+## 4. Testing data node failure and replica promotion
 
-Mục tiêu của bài test này là xác minh một node data dừng đột ngột không làm mất dữ liệu đã được xác nhận khi còn một bản sao shard khả dụng.
+The goal of this test is to verify that an abrupt data node stop does not lose acknowledged data when an eligible shard copy remains available.
 
-### Các bước thực hiện
+### Execution steps
 
-1. Ghi một tập document có ID xác định vào index có ít nhất một replica.
-2. Chờ refresh và ghi lại số lượng, ID cùng source version.
-3. Dừng một node data trong cluster lab. Có thể dùng thao tác stop service/container để mô phỏng dừng có kiểm soát; dùng kill hoặc ngắt máy ảo để mô phỏng crash đột ngột trong một bài test riêng.
-4. Theo dõi cluster health, node list và shard allocation.
-5. Thử đọc các document đã ghi, thực hiện một số truy vấn tìm kiếm và thử ghi mới theo chính sách availability mong muốn.
-6. Khởi động lại node và chờ shard recovery hoàn tất.
-7. Đối chiếu document count, tập ID, version và checksum với baseline.
+1. Write a set of documents with deterministic IDs into an index with at least one replica.
+2. Wait for refresh and record counts, IDs, and source versions.
+3. Stop one data node in the lab cluster. Use a service/container stop operation to simulate a controlled shutdown; use kill or VM termination in a separate test to simulate an abrupt crash.
+4. Monitor cluster health, node list, and shard allocation.
+5. Attempt reading written documents, running search queries, and writing new documents per your desired availability policy.
+6. Restart the node and wait for shard recovery to complete.
+7. Reconcile document counts, ID sets, versions, and checksums against the baseline.
 
-Ví dụ khi chạy cluster bằng Docker Compose, thay tên service bằng tên trong file compose của lab:
+Example when running the cluster with Docker Compose (replace the service name with your lab compose file's service):
 
 ```bash
 docker compose stop es-node-2
 docker compose ps
 
-# Sau khi hoàn tất quan sát lỗi:
+# After completing failure observation:
 docker compose start es-node-2
 ```
 
-Chỉ chạy các lệnh này trong project lab dùng riêng. Nếu cần mô phỏng crash, có thể dùng cơ chế kill container hoặc fault injection của nền tảng kiểm thử; ghi rõ đó là một kịch bản khác với graceful shutdown.
+Run these commands only inside a dedicated lab project. To simulate a crash, use container kill or your test platform's fault injector; note explicitly that this is a different scenario from a graceful shutdown.
 
-### Điều cần xác minh
+### What to verify
 
-- Node bị dừng biến mất khỏi danh sách node đang tham gia.
-- Cluster health chuyển trạng thái phù hợp với vị trí primary/replica.
-- Nếu primary mất và replica đủ điều kiện, một replica được promote.
-- Các document đã được xác nhận trước sự cố vẫn có thể đọc theo tiêu chí durability của bài test.
-- Khi node quay lại, shard được khôi phục hoặc đồng bộ lại và không tạo hai bản primary.
-- Sau khi recovery hoàn tất, cluster trở về trạng thái mong đợi và số liệu đối soát không bị lệch.
+- The stopped node disappears from the active node list.
+- Cluster health transitions appropriately based on primary/replica placement.
+- If a primary is lost and an eligible replica exists, a replica is promoted.
+- Documents acknowledged before the incident remain readable per the test's durability criteria.
+- When the node returns, shards recover or resync without creating two primaries.
+- Once recovery finishes, the cluster returns to its expected state and reconciliation figures match.
 
-Một request ghi có thể thành công trong lúc một node đã rời cluster nếu primary và các shard copy cần thiết vẫn sẵn sàng. Nhưng không nên giả định mọi request đều thành công trong giai đoạn failover. Hãy lưu tỷ lệ lỗi, latency và số lần retry để đo khoảng gián đoạn thực tế.
+A write request may succeed while a node is absent if the primary and required shard copies remain available. However, do not assume every request succeeds during failover. Record error rates, latencies, and retry counts to measure the actual disruption window.
 
-## 5. Kiểm thử mất primary, mất replica và mất quorum
+## 5. Testing primary loss, replica loss, and quorum loss
 
-Ba kịch bản này có kết quả khác nhau và nên được kiểm tra riêng.
+These three scenarios have different outcomes and should be tested independently.
 
-### Mất node đang giữ primary
+### Losing a node holding a primary
 
-Chọn shard có primary trên node sẽ dừng, xác định node đang giữ replica của shard đó rồi dừng node primary. Xác minh replica được promote và document vẫn đọc được. Sau khi node cũ quay lại, Elasticsearch có thể khôi phục nó thành replica hoặc phân bổ shard theo allocation policy.
+Pick a shard whose primary resides on the target node, verify which node holds its replica, then stop the primary node. Verify the replica is promoted and documents remain readable. When the old node returns, Elasticsearch may recover it as a replica or rebalance shards per allocation policy.
 
-Nếu không có replica khả dụng, primary có thể chuyển sang unassigned và cluster health thành red. Không được tự động cấp phát một shard rỗng để làm cluster green vì hành động đó có thể làm mất dữ liệu. Hãy phục hồi node chứa dữ liệu, khôi phục từ bản sao phù hợp hoặc restore snapshot theo runbook.
+If no eligible replica exists, the primary can become `unassigned` and cluster health turns `red`. Never automatically allocate an empty shard just to turn the cluster `green`, as that causes data loss. Recover the node holding the data, restore from an appropriate copy, or restore a snapshot per your runbook.
 
-### Mất node giữ replica
+### Losing a node holding a replica
 
-Khi replica mất nhưng primary còn, cluster thường chuyển yellow. Kiểm tra đọc/ghi tiếp tục theo chính sách, sau đó xác minh replica được tạo lại khi node quay lại hoặc shard được chuyển sang node khác. Đây là bài test cho khả năng duy trì dịch vụ khi redundancy giảm.
+When a replica is lost while the primary remains intact, the cluster typically turns `yellow`. Verify reads and writes continue according to policy, then confirm the replica is recreated when the node returns or allocated onto another node. This tests service continuity under degraded redundancy.
 
-### Mất quorum cluster manager
+### Losing cluster-manager quorum
 
-Với ba master-eligible node, dừng hai node để kiểm tra node còn lại không thể duy trì quorum. Không cố ép node đơn lẻ thành cluster mới hoặc chạy lệnh bootstrap cluster lần nữa trên dữ liệu hiện hữu. Khởi động lại các node đã dừng và chờ cluster hình thành lại từ metadata đã lưu.
+With three master-eligible nodes, stop two nodes to verify the remaining node cannot maintain quorum. Never force an isolated node to form a new cluster or re-bootstrap over existing data. Restart the stopped nodes and wait for the cluster to reform from persisted metadata.
 
-Các assertion cần có:
+Required assertions:
 
-- Cluster manager được bầu lại khi còn đủ quorum.
-- Khi mất quorum, cluster không tạo hai cluster manager độc lập cho cùng cluster.
-- Sau khi quorum trở lại, metadata index, mapping, alias và allocation policy vẫn nhất quán.
-- Các thao tác ghi trong giai đoạn mất quorum có kết quả được xác định rõ: thành công, thất bại hoặc không rõ do timeout và cần kiểm tra lại.
+- A cluster manager is re-elected while quorum holds.
+- Under quorum loss, the cluster does not form two independent cluster managers for the same cluster.
+- After quorum returns, index metadata, mappings, aliases, and allocation policies remain consistent.
+- Write operations attempted during quorum loss have well-defined outcomes: success, failure, or unknown due to timeout requiring reconciliation.
 
-Đừng chỉ kiểm tra một HTTP endpoint. Hãy quan sát log cluster manager, node membership, pending tasks và trạng thái shard để phân biệt lỗi kết nối client với lỗi bầu cluster manager.
+Do not inspect only an HTTP endpoint. Examine cluster-manager logs, node membership, pending tasks, and shard states to distinguish client connectivity failures from cluster-manager election failures.
 
-## 6. Kiểm thử shard allocation và recovery
+## 6. Testing shard allocation and recovery
 
-Sau khi node dừng, Elasticsearch cần quyết định shard nào được cấp phát, shard nào cần phục hồi và node nào đủ điều kiện nhận shard. Kết quả phụ thuộc replica count, allocation awareness, disk watermark, shard allocation filtering và cluster settings.
+After a node stops, Elasticsearch decides which shards to allocate, which to recover, and which nodes are eligible targets. Outcomes depend on replica counts, allocation awareness, disk watermarks, shard allocation filtering, and cluster settings.
 
-Các API hữu ích:
+Useful APIs:
 
 ```http
 GET /_cat/shards?v
@@ -162,7 +162,7 @@ GET /_cluster/health?wait_for_no_relocating_shards=true&timeout=60s
 GET /_cluster/allocation/explain
 ```
 
-Khi cần giải thích một shard cụ thể, gửi thông tin shard và index trong request body:
+To explain a specific shard, pass shard and index details in the request body:
 
 ```http
 POST /_cluster/allocation/explain
@@ -175,36 +175,36 @@ Content-Type: application/json
 }
 ```
 
-Allocation explain có thể cho biết node bị loại do disk watermark, allocation filtering, awareness, shard limit hoặc các điều kiện khác. Đọc nguyên nhân trước khi thay đổi setting. Không bật allocation mọi shard bằng một cấu hình rộng chỉ để làm health xanh.
+Allocation explain reports whether a node was excluded due to disk watermarks, allocation filtering, awareness, shard limits, or other conditions. Read the reason before changing settings. Never disable allocation safeguards broadly just to force green health.
 
-### Kiểm thử disk watermark
+### Testing disk watermarks
 
-Elasticsearch dùng disk watermark để hạn chế cấp phát shard khi node thiếu dung lượng và có thể áp dụng read-only block cho index khi chạm flood-stage. Trong lab, có thể kiểm thử bằng volume nhỏ được cô lập hoặc điều chỉnh threshold tạm thời theo phiên bản Elasticsearch đang chạy.
+Elasticsearch uses disk watermarks to restrict shard allocation when nodes run low on space and can apply read-only blocks to indices upon hitting the flood-stage watermark. In a lab, test using an isolated small volume or temporarily adjusted thresholds matching your Elasticsearch version.
 
-Không làm đầy ổ đĩa máy thật để mô phỏng. Ghi lại setting trước và sau bài test, xác minh allocation explain và block được gỡ đúng quy trình sau khi điều kiện dung lượng đã được khắc phục. Cần kiểm tra cả hành vi ứng dụng khi ghi bị từ chối và cảnh báo dung lượng.
+Never fill a real workstation or host disk to simulate this. Record settings before and after the test, verify allocation explain, and confirm read-only blocks are cleared properly once disk headroom is restored. Also test application behavior when writes are rejected and disk alerts fire.
 
-### Kiểm thử allocation awareness
+### Testing allocation awareness
 
-Nếu cluster triển khai trên nhiều zone hoặc rack, cấu hình awareness giúp phân bổ shard copy trên các failure domain khác nhau. Bài test cần dừng một zone hoặc một nhóm node có cùng thuộc tính awareness, sau đó xác minh primary và replica không bị gom vào cùng failure domain còn lại ngoài chính sách cho phép.
+If a cluster spans multiple zones or racks, awareness attributes distribute shard copies across distinct failure domains. Tests should stop an entire zone or group of nodes sharing an awareness attribute, then verify primaries and replicas are not collapsed onto the same remaining failure domain outside allowed policy.
 
-Nếu cluster có forced awareness, một số replica có thể không được cấp phát khi một zone mất. Yellow trong tình huống đó có thể là hành vi mong muốn để giữ phân tán khi zone quay lại. Đánh giá theo thiết kế availability, không chỉ theo màu health.
+If forced awareness is enabled, some replicas may remain unassigned when a zone goes down. `yellow` in that scenario may be the intended behavior to preserve distribution once the zone returns. Evaluate against your availability design rather than health color alone.
 
-## 7. Kiểm thử timeout ở client và server
+## 7. Testing timeouts at client and server layers
 
-Timeout có thể phát sinh ở nhiều lớp. Phân biệt chúng giúp chọn cách retry đúng.
+Timeouts occur at multiple layers. Distinguishing them guides proper retry design.
 
-| Loại timeout | Nơi phát sinh | Điều cần kiểm tra |
+| Timeout type | Where it occurs | What to verify |
 |---|---|---|
-| Connect timeout | Client không thiết lập được kết nối | DNS, TCP, TLS, endpoint và khả năng node nhận kết nối |
-| Client/request timeout | Client chờ response quá thời hạn | Server có thể vẫn đang xử lý; kết quả ghi có thể chưa rõ |
-| Search timeout | Truy vấn vượt giới hạn thực thi | Response có thể đánh dấu `timed_out` hoặc chứa kết quả shard chưa đầy đủ |
-| Shard availability timeout | Không đủ shard copy hoạt động theo yêu cầu | `wait_for_active_shards` và trạng thái replica |
-| Cluster manager timeout | API cần cluster state nhưng không nhận được trong thời hạn | Quorum, pending tasks và trạng thái cluster manager |
-| Application deadline | Request vượt SLA tổng của dịch vụ | Tổng thời gian queue, retry, Elasticsearch và xử lý sau ghi |
+| Connect timeout | Client cannot establish a connection | DNS, TCP, TLS, endpoint, and node listener readiness |
+| Client/request timeout | Client waits past deadline for a response | Server may still be processing; write outcome may be unknown |
+| Search timeout | Query exceeds execution budget | Response may set `timed_out` or return incomplete shard results |
+| Shard availability timeout | Insufficient active shard copies as requested | `wait_for_active_shards` and replica states |
+| Cluster manager timeout | API needs cluster state but does not receive it in time | Quorum, pending tasks, and cluster manager health |
+| Application deadline | Request exceeds total service SLA | Combined queue, retry, Elasticsearch, and post-write time |
 
 ### Search timeout
 
-Có thể dùng tham số `timeout` để giới hạn thời gian tìm kiếm ở Elasticsearch:
+You can use the `timeout` parameter to bound search execution in Elasticsearch:
 
 ```http
 GET /products-fault-test/_search?timeout=100ms&allow_partial_search_results=false
@@ -219,11 +219,11 @@ Content-Type: application/json
 }
 ```
 
-Kiểm tra các trường `timed_out`, `_shards.total`, `_shards.successful`, `_shards.skipped` và `_shards.failed`. Nếu ứng dụng yêu cầu kết quả đầy đủ, hãy quyết định rõ có chấp nhận partial result hay phải trả lỗi. Không diễn giải một response có `timed_out: true` như một kết quả tìm kiếm hoàn chỉnh.
+Inspect `timed_out`, `_shards.total`, `_shards.successful`, `_shards.skipped`, and `_shards.failed`. If the application requires complete results, explicitly decide whether partial results are acceptable or must fail. Never interpret a response with `timed_out: true` as a complete search result.
 
-### Timeout khi chờ shard hoạt động
+### Timeout waiting for active shards
 
-Tham số `wait_for_active_shards` điều khiển số shard copy cần hoạt động trước khi thao tác ghi tiếp tục. Có thể kiểm thử với `all` khi một replica bị dừng:
+`wait_for_active_shards` controls how many shard copies must be active before a write proceeds. Test with `all` while a replica is stopped:
 
 ```http
 PUT /products-fault-test/_doc/timeout-case-1?wait_for_active_shards=all&timeout=5s
@@ -238,31 +238,31 @@ Content-Type: application/json
 }
 ```
 
-Khi không đủ shard copy hoạt động trong thời hạn, request có thể thất bại trước khi thao tác ghi bắt đầu. Hãy kiểm tra response và đọc lại document để xác định trạng thái. `wait_for_active_shards` là điều kiện chờ ban đầu; nó không thay thế kiểm tra kết quả replication sau khi write.
+When insufficient shard copies are active within the deadline, the request can fail before writing begins. Inspect the response and read back the document to confirm its state. `wait_for_active_shards` is a pre-write readiness check; it does not replace verifying replication outcomes afterward.
 
-### Client timeout sau khi server đã nhận request
+### Client timeout after the server received the request
 
-Đây là trường hợp khó nhất: Elasticsearch có thể đã ghi document, nhưng response bị trễ hoặc mất trước khi tới client. Client nhìn thấy timeout và không biết chắc thao tác đã hoàn tất chưa.
+This is the trickiest scenario: Elasticsearch may have indexed the document while the response was delayed or dropped in transit. The client sees a timeout and cannot know immediately whether the operation completed.
 
-Hãy mô phỏng bằng proxy có thể trì hoãn hoặc cắt response sau khi request đã được chuyển tiếp. Sau timeout, kiểm tra document bằng `_id` hoặc khóa nghiệp vụ, đọc source version và quyết định retry. Với thao tác ghi trạng thái đầy đủ, dùng document ID ổn định và version nguồn. Với phép cộng dồn, cần event ID hoặc cơ chế dedupe để tránh áp dụng hai lần.
+Simulate this with a proxy that delays or drops responses after forwarding the request. Following the timeout, check the document by `_id` or business key, read `source_version`, and decide how to retry. For full-state writes, use deterministic document IDs and source versions. For additive updates, use an event ID or deduplication mechanism to avoid double-applying changes.
 
-## 8. Kiểm thử retry và idempotency
+## 8. Testing retries and idempotency
 
-Retry là cần thiết khi gặp lỗi tạm thời, nhưng retry không được làm thay đổi kết quả nghiệp vụ. Hãy thử nhiều tình huống thay vì chỉ kiểm tra client có gửi request lại.
+Retries are necessary for transient errors, but retries must never alter business outcomes. Test multiple scenarios instead of checking only whether the client resends requests.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Connection reset trước khi server nhận request | Retry có thể thực hiện lại thao tác |
-| Timeout sau khi server đã ghi | Retry không tạo document trùng hoặc làm lặp side effect |
-| HTTP 429 do quá tải | Backoff, jitter và giảm tốc; không retry dồn dập |
-| HTTP 503 trong lúc node failover | Retry trong budget, sau đó tiếp tục hoặc báo lỗi rõ ràng |
-| Mapping error 400 | Không retry vô hạn; cách ly hoặc trả lỗi dữ liệu |
-| Version conflict 409 | So sánh source version/event ID và áp dụng chính sách |
-| Bulk response có item thành công và item thất bại | Chỉ retry item có thể retry |
+| Connection reset before server receives request | Retry safely re-executes the operation |
+| Timeout after server already wrote | Retry creates no duplicates or repeated side effects |
+| HTTP 429 due to overload | Backoff, jitter, and throttling; no aggressive retry bursts |
+| HTTP 503 during node failover | Retry within budget, then succeed or fail clearly |
+| Mapping error 400 | Do not retry indefinitely; quarantine or return data error |
+| Version conflict 409 | Compare source version/event ID and apply policy |
+| Bulk response with mixed successes and failures | Retry only retryable items |
 
-### Dùng document ID ổn định và external version
+### Using deterministic document IDs and external versioning
 
-Với event chứa toàn bộ trạng thái entity, có thể ghi bằng `_id` xác định và external version:
+For events carrying full entity state, write using deterministic `_id` and external versioning:
 
 ```http
 PUT /products-fault-test/_doc/product-1007?version=42&version_type=external
@@ -277,13 +277,13 @@ Content-Type: application/json
 }
 ```
 
-Gửi lại cùng version với `version_type=external` có thể nhận version conflict. Điều đó không tự chứng minh dữ liệu sai; đọc document hiện tại để xác định event đã được áp dụng hoặc trạng thái đã tiến lên version mới hơn. Nếu dùng `external_gte`, cùng version có thể ghi lại; chỉ dùng khi cùng version luôn mang payload giống hệt.
+Resending the exact same version with `version_type=external` can return a version conflict. That does not automatically indicate corrupt data; read the current document to confirm whether the event was already applied or state moved to a newer version. With `external_gte`, the same version can overwrite; use it only when identical versions always carry identical payloads.
 
-Không dùng một script tăng số lượng hoặc cộng tiền rồi retry như thể thao tác đó idempotent. Ví dụ `quantity += 1` sẽ tăng hai lần nếu request đầu đã thành công nhưng response bị mất. Hãy lưu event ID đã áp dụng, dùng sequence có điều kiện hoặc tái tạo trạng thái từ nguồn.
+Never retry a non-idempotent increment script (such as `quantity += 1`) blindly. If the first request succeeded and the response was lost, retrying increments twice. Track applied event IDs, use conditional sequences, or materialize state from the source.
 
-### Retry có backoff và giới hạn
+### Bounded retries with backoff
 
-Một chính sách retry cần có số lần thử tối đa, tổng thời gian tối đa, exponential backoff và jitter. Ví dụ minh họa:
+A retry policy needs a max attempt cap, max total duration, exponential backoff, and jitter. Illustrative logic:
 
 ```text
 attempt = 0
@@ -299,11 +299,11 @@ while attempt < max_attempts:
 return RETRY_EXHAUSTED
 ```
 
-Các lỗi như connection reset, 429, 502, 503 hoặc 504 thường có thể retry tùy ngữ cảnh. Lỗi mapping 400, quyền truy cập 401/403 hoặc index không tồn tại 404 cần xử lý nguyên nhân. Version conflict 409 phải được phân loại theo logic ứng dụng. Tránh retry đồng thời ở nhiều lớp mà không có retry budget chung vì số request thực tế có thể tăng theo cấp số nhân.
+Errors like connection resets, 429, 502, 503, or 504 are often retryable depending on context. Mapping errors (400), authorization errors (401/403), or missing index (404) require addressing root causes. Version conflicts (409) must be classified by application logic. Avoid stacking independent retries across multiple layers without a shared retry budget, or total request amplification grows exponentially.
 
-## 9. Kiểm thử Bulk API khi có lỗi từng item
+## 9. Testing the Bulk API under per-item errors
 
-Bulk API có thể trả response thành công ở tầng HTTP trong khi một số item bị từ chối. Bài test phải kiểm tra `errors` và từng item response.
+The Bulk API can return an HTTP success status while rejecting individual items. Tests must inspect `errors` and each item response.
 
 ```http
 POST /products-fault-test/_bulk
@@ -315,15 +315,15 @@ Content-Type: application/x-ndjson
 {"product_id":"bulk-bad-1","name":"Invalid item","price":"not-a-number"}
 ```
 
-Với mapping đã khai báo `price` là số, item sai kiểu có thể trả mapping error trong khi item hợp lệ được ghi. Xác minh consumer chỉ retry item tạm thời, đưa item dữ liệu lỗi vào luồng xử lý lỗi và không gửi lại item thành công một cách không cần thiết.
+With `price` mapped as numeric, the invalid item returns a mapping error while the valid item is indexed. Verify that the consumer retries only transient failures, routes malformed items to error handling, and avoids needlessly re-sending successful items.
 
-Khi client timeout trong lúc bulk đang chạy, kết quả từng item có thể không được client nhận. Retry batch phải dựa trên ID ổn định, version nguồn và idempotency. Không dựa vào giả định toàn bộ batch hoặc thất bại hoặc thành công cùng lúc.
+If a client times out during an in-flight bulk request, per-item outcomes may be unknown to the client. Batch retries must rely on deterministic IDs, source versions, and idempotency. Never assume an entire batch either fails or succeeds atomically.
 
-## 10. Kiểm thử snapshot repository
+## 10. Testing snapshot repositories
 
-Snapshot là bản backup logic của index và metadata được Elasticsearch quản lý trong repository. Snapshot có tính incremental ở cấp segment; nhiều snapshot có thể chia sẻ dữ liệu segment để giảm dung lượng. Không tự sao chép thư mục dữ liệu node đang chạy để tạo backup.
+A snapshot is a logical backup of indices and metadata managed by Elasticsearch inside a repository. Snapshots are incremental at the segment level; multiple snapshots can share segment files to save space. Never back up a running cluster by copying node data directories directly.
 
-Với filesystem repository trong lab, cấu hình đường dẫn repository trong `path.repo` trên các node liên quan và mount cùng một thư mục dùng chung. Sau khi cấu hình, restart node theo quy trình phù hợp rồi đăng ký repository:
+For a filesystem repository in a lab, configure the repository path in `path.repo` across all relevant nodes and mount the same shared directory. After configuring, restart nodes per standard procedure and register the repository:
 
 ```http
 PUT /_snapshot/lab-repo
@@ -338,13 +338,13 @@ Content-Type: application/json
 }
 ```
 
-Xác minh repository:
+Verify the repository:
 
 ```http
 POST /_snapshot/lab-repo/_verify
 ```
 
-Sau đó tạo snapshot cho tập index kiểm thử:
+Then take a snapshot of the test index:
 
 ```http
 PUT /_snapshot/lab-repo/products-before-failure?wait_for_completion=true
@@ -357,33 +357,33 @@ Content-Type: application/json
 }
 ```
 
-Kiểm tra trạng thái snapshot:
+Check snapshot status:
 
 ```http
 GET /_snapshot/lab-repo/products-before-failure
 GET /_snapshot/lab-repo/products-before-failure/_status
 ```
 
-Chỉ xem snapshot là hợp lệ khi trạng thái hoàn tất thành công và số shard failed bằng 0 theo yêu cầu bài test. Lưu lại thời điểm, số shard, số document kỳ vọng, repository và tên snapshot.
+Consider a snapshot valid only when it finishes with a successful state and zero failed shards per your test requirements. Record timestamp, shard count, expected document count, repository, and snapshot name.
 
-### Các lỗi repository cần mô phỏng
+### Repository failures to simulate
 
-- Repository path không được khai báo trong `path.repo`.
-- Node không có quyền đọc/ghi thư mục repository.
-- Shared filesystem không được mount giống nhau trên các node.
-- Repository tạm thời không truy cập được.
-- Node hoặc cluster manager dừng khi snapshot đang chạy.
-- Snapshot bị hủy hoặc thất bại giữa chừng.
+- Repository path missing from `path.repo`.
+- Nodes lacking read/write permissions on the repository directory.
+- Shared filesystem not mounted identically across nodes.
+- Repository temporarily unreachable.
+- Node or cluster manager stopping mid-snapshot.
+- Snapshot aborted or failing mid-execution.
 
-Sau mỗi lỗi, kiểm tra snapshot state và repository health. Không restore một snapshot đang chạy hoặc đã thất bại như thể đó là backup hoàn chỉnh. Khắc phục nguyên nhân, tạo snapshot mới và xác minh lại. Không xóa file bên trong repository bằng thao tác filesystem thủ công vì có thể làm hỏng metadata và các snapshot incremental liên quan.
+After each failure, inspect snapshot state and repository health. Never treat an in-progress or failed snapshot as a valid restore point. Fix the cause, take a fresh snapshot, and verify again. Never manually delete files inside the repository via filesystem commands, as that can corrupt metadata and incremental snapshot chains.
 
-Một repository chỉ nên có một cluster ghi tại một thời điểm. Nếu cần kiểm thử restore từ cluster khác, đăng ký repository trên cluster phục hồi ở chế độ read-only. Không để hai cluster cùng ghi vào một filesystem repository.
+Only one cluster should write to a repository at any time. To test restoring from another cluster, register the repository on the recovery cluster in `readonly` mode. Never let two clusters write to the same filesystem repository.
 
-## 11. Kiểm thử restore snapshot sang index hoặc cluster khác
+## 11. Testing snapshot restore to another index or cluster
 
-Kiểm thử backup chỉ hoàn chỉnh khi đã restore thành công. Restore nên được thử trong môi trường cô lập hoặc cluster phục hồi để tránh ghi đè dữ liệu đang phục vụ.
+Backup testing is incomplete until a restore succeeds. Run restore tests in an isolated environment or recovery cluster to avoid overwriting live data.
 
-Nếu restore vào cùng cluster, index cùng tên không được tồn tại ở trạng thái open. Để giảm rủi ro, có thể đổi tên index lúc restore:
+When restoring into the same cluster, no open index with the same name can exist. To minimize risk, rename the index during restore:
 
 ```http
 POST /_snapshot/lab-repo/products-before-failure/_restore?wait_for_completion=true
@@ -401,41 +401,41 @@ Content-Type: application/json
 }
 ```
 
-Thay đổi replica trong ví dụ chỉ để phù hợp cluster restore nhỏ; không dùng cấu hình này như mặc định production. Nếu restore sang cluster khác, đăng ký repository đã chia sẻ ở chế độ read-only và kiểm tra khả năng tương thích phiên bản theo chính sách Elasticsearch đang dùng.
+Changing replicas in the example only fits a small restore cluster; do not treat this as a production default. When restoring into another cluster, register the shared repository as read-only and verify version compatibility under your Elasticsearch policy.
 
-Sau restore, xác minh:
+After restore, verify:
 
-1. Restore response và trạng thái từng shard không có lỗi ngoài dự kiến.
-2. Index được tạo với tên dự kiến và trạng thái open.
-3. Mapping, analyzer, settings cần thiết và alias được khôi phục đúng.
-4. Số document, tập khóa, version và một số nội dung mẫu khớp baseline.
-5. Truy vấn đại diện, aggregation và thao tác đọc hoạt động đúng.
-6. Nếu có yêu cầu tiếp tục ghi, xác minh write alias, routing và quyền truy cập trước khi mở traffic.
+1. Restore response and shard states show no unexpected errors.
+2. Index is created with the expected name and `open` status.
+3. Mappings, analyzers, required settings, and aliases are restored accurately.
+4. Document counts, key sets, versions, and sample payloads match the baseline.
+5. Representative queries, aggregations, and read flows work properly.
+6. If writes will resume, verify write aliases, routing, and permissions before opening traffic.
 
-`include_global_state: false` giúp tránh đưa toàn bộ cluster state từ repository vào cluster restore, nhưng đồng nghĩa các thành phần cluster-level cần thiết có thể phải được tạo lại riêng. Hãy lập danh sách index templates, component templates, ingest pipelines, ILM policies, aliases, security configuration và feature states cần phục hồi. Nếu bài test yêu cầu khôi phục cả global state hoặc feature state, hãy kiểm thử riêng trong cluster lab có kiểm soát.
+`include_global_state: false` prevents pulling the entire repository cluster state into the restore cluster, meaning cluster-level artifacts may need to be recreated separately. Inventory index templates, component templates, ingest pipelines, ILM policies, aliases, security configs, and feature states needing recovery. If tests require restoring global state or feature states, test that explicitly in a controlled lab cluster.
 
-Snapshot ghi nhận trạng thái shard tại thời điểm snapshot được tạo. Nếu ứng dụng cần tính nhất quán nghiệp vụ xuyên nhiều index hoặc nhiều hệ thống, snapshot Elasticsearch không tự tạo một transaction phân tán với database nguồn. Hãy phối hợp checkpoint, CDC hoặc cơ chế pause/flush phù hợp để đạt điểm nhất quán mà nghiệp vụ yêu cầu.
+Snapshots capture shard states at snapshot time. If business consistency spans multiple indices or external systems, Elasticsearch snapshots do not form a distributed transaction with source databases. Coordinate checkpoints, CDC, or pause/flush mechanisms to achieve required cross-system consistency.
 
-## 12. Kiểm thử snapshot trong lúc cluster có lỗi
+## 12. Testing snapshots during cluster failures
 
-Snapshot có thể chạy trong khi cluster vẫn nhận đọc/ghi, nhưng shard unavailable hoặc node failure có thể khiến snapshot không hoàn tất như mong muốn. Hãy thiết kế các bài test riêng:
+Snapshots can run while a cluster serves reads and writes, yet unavailable shards or node failures can prevent a snapshot from completing cleanly. Design dedicated tests:
 
-| Kịch bản | Điều cần quan sát | Tiêu chí chấp nhận |
+| Scenario | What to observe | Acceptance criteria |
 |---|---|---|
-| Snapshot khi cluster green | Thời gian, shard count và trạng thái snapshot | Snapshot thành công, không thiếu shard |
-| Snapshot khi một replica unavailable | Snapshot xử lý shard primary còn hoạt động ra sao | Kết quả được kiểm tra theo shard; không mặc định mọi shard copy đều phải có |
-| Snapshot khi primary shard unavailable | Snapshot có báo shard lỗi không | Không đánh dấu backup đạt nếu snapshot thiếu shard cần thiết |
-| Node dừng trong lúc snapshot | Trạng thái snapshot và retry nội bộ | Chỉ dùng snapshot hoàn tất thành công |
-| Repository mất kết nối | Error, retry và khả năng tiếp tục tạo snapshot mới | Không coi snapshot lỗi là bản backup hợp lệ |
-| Restore trên cluster khác | Tương thích phiên bản, metadata và document | Restore hoàn tất và dữ liệu vượt qua đối soát |
+| Snapshot while cluster is green | Duration, shard count, and snapshot status | Snapshot succeeds with zero missing shards |
+| Snapshot while a replica is unavailable | How the snapshot handles active primary shards | Outcomes verified per shard; do not assume every copy is required |
+| Snapshot while a primary shard is unavailable | Whether snapshot reports failed shards | Never mark backup passing if required shards are missing |
+| Node stops mid-snapshot | Snapshot state and internal retries | Accept only snapshots completing cleanly |
+| Repository disconnects | Errors, retries, and ability to take new snapshots | Never treat a failed snapshot as valid |
+| Restore onto another cluster | Version compatibility, metadata, and documents | Restore finishes and data passes reconciliation |
 
-Sau khi node quay lại, tạo snapshot mới nếu snapshot trước không đạt tiêu chí. Không dựa vào việc repository vẫn chứa một số file để kết luận backup đã hoàn chỉnh; hãy dùng metadata và trạng thái do Elasticsearch cung cấp.
+Once nodes return, take a new snapshot if the prior one failed criteria. Never rely on files existing in the repository directory as proof of a complete backup; rely on Elasticsearch snapshot metadata and status.
 
-## 13. Tự động hóa kiểm thử và assertion
+## 13. Test automation and assertions
 
-Các bài test cần đợi điều kiện thực tế thay vì dùng `sleep` cố định. Ví dụ, sau khi khởi động node, poll cluster health và recovery cho đến khi đạt điều kiện hoặc hết deadline. Sleep cố định có thể làm test chậm khi cluster phục hồi nhanh và không ổn định khi cluster phục hồi chậm.
+Tests should wait on actual cluster conditions instead of fixed `sleep` calls. For example, after starting a node, poll cluster health and recovery until the condition holds or a deadline expires. Fixed sleeps slow tests when recovery is fast and flake when recovery runs slowly.
 
-Một test harness có thể chia thành các bước:
+A test harness can follow this structure:
 
 ```text
 arrange:
@@ -461,97 +461,97 @@ assert:
     compare restored data with the baseline
 ```
 
-Trong code test, nên tách fault injector khỏi assertion. Test phải biết chính xác node nào được dừng, thời điểm nào request được gửi và cách khôi phục node ngay cả khi assertion thất bại. Dùng cleanup hook hoặc `try/finally` để khởi động lại tài nguyên lab và đóng client.
+In test code, separate fault injectors from assertions. Tests must track precisely which node was stopped, when requests were sent, and how to restore nodes even if assertions fail. Use cleanup hooks or `try/finally` to restart lab resources and close clients.
 
-Các assertion quan trọng gồm:
+Key assertions include:
 
-- Cluster có đủ node và quorum theo kịch bản.
-- Primary/replica allocation phù hợp với replica count và failure domain.
-- Số lượng document và tập `_id` đúng sau retry và recovery.
-- Source version không giảm sau khi event cũ được replay.
-- Các update dạng delta không bị áp dụng lặp.
-- Search response không bị `timed_out` hoặc partial ngoài chính sách.
-- Bulk item errors được phân loại chính xác.
-- Snapshot state thành công, shard failed bằng 0 và restore được kiểm tra dữ liệu.
-- Thời gian failover, recovery, snapshot và restore nằm trong ngưỡng mục tiêu.
+- Cluster maintains expected nodes and quorum for the scenario.
+- Primary/replica allocation aligns with replica count and failure domains.
+- Document count and `_id` set match after retries and recovery.
+- Source versions never regress when old events replay.
+- Delta updates are never applied multiple times.
+- Search responses are not `timed_out` or partial outside policy.
+- Bulk item errors are classified accurately.
+- Snapshot state succeeds with zero failed shards, and restored data is verified.
+- Failover, recovery, snapshot, and restore durations meet target thresholds.
 
-Nếu dùng Testcontainers hoặc Docker Compose, mỗi test suite nên tạo cluster dùng riêng và dọn đúng tài nguyên do test tạo. Không dùng chung một repository snapshot có writer từ nhiều cluster chạy đồng thời. Với fault injection ở tầng mạng, có thể đặt proxy như Toxiproxy giữa client và Elasticsearch để tạo latency, reset hoặc mất kết nối có kiểm soát.
+With Testcontainers or Docker Compose, each suite should spin up a dedicated cluster and clean up only its own resources. Never share a snapshot repository across concurrent writing clusters. For network fault injection, place a proxy such as Toxiproxy between the client and Elasticsearch to inject controlled latency, resets, or disconnects.
 
-## 14. Ma trận kiểm thử đề xuất
+## 14. Recommended test matrix
 
-Ma trận sau có thể dùng làm bộ test nền cho một pipeline ingest:
+The following matrix can serve as a baseline suite for an ingest pipeline:
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| NODE-01 | Dừng một data node có replica | Replica promotion hoặc allocation diễn ra; dữ liệu đã xác nhận vẫn đọc được |
-| NODE-02 | Dừng node đang giữ primary | Replica được promote nếu khả dụng; không tạo hai primary |
-| NODE-03 | Dừng node giữ replica | Cluster có thể yellow; primary vẫn phục vụ theo chính sách |
-| NODE-04 | Mất quorum master-eligible | Không hình thành cluster manager độc lập; metadata được bảo toàn khi quorum trở lại |
-| SHARD-01 | Node quay lại sau sự cố | Shard recovery hoàn tất và cluster đạt trạng thái mong đợi |
-| SHARD-02 | Allocation bị chặn bởi disk watermark | Allocation explain nêu đúng nguyên nhân; cảnh báo và phục hồi hoạt động |
-| TIMEOUT-01 | Search timeout | Client nhận diện `timed_out` hoặc lỗi partial theo chính sách |
-| TIMEOUT-02 | Client timeout sau khi write được xử lý | Retry không tạo duplicate hoặc lặp side effect |
-| TIMEOUT-03 | Không đủ active shard copies | Request chờ rồi trả kết quả phù hợp; trạng thái document được xác minh |
-| RETRY-01 | HTTP 429/503 | Backoff, jitter, retry budget và backpressure hoạt động |
-| RETRY-02 | Mapping error 400 | Không retry vô hạn; message được phân loại là lỗi dữ liệu |
-| RETRY-03 | Bulk response có item thành công và thất bại | Chỉ retry item phù hợp, giữ nguyên ID/version |
-| SNAP-01 | Snapshot repository hợp lệ | Snapshot hoàn tất và shard failed bằng 0 |
-| SNAP-02 | Repository permission hoặc mount lỗi | Snapshot thất bại rõ ràng, không được đánh dấu backup hợp lệ |
-| SNAP-03 | Node dừng trong lúc snapshot | Trạng thái snapshot được kiểm tra; tạo lại snapshot nếu cần |
-| RESTORE-01 | Restore sang tên index mới | Mapping, dữ liệu và alias cần thiết được xác minh |
-| RESTORE-02 | Restore sang cluster khác | Repository read-only, tương thích phiên bản và dữ liệu đúng |
-| RECOVERY-01 | Restore sau khi mất dữ liệu lab | RTO/RPO đo được và dữ liệu vượt qua đối soát |
+| NODE-01 | Stop a data node with replicas | Replica promotion or allocation occurs; acknowledged data stays readable |
+| NODE-02 | Stop a node holding a primary | Eligible replica promotes; no split-brain primaries |
+| NODE-03 | Stop a node holding a replica | Cluster may turn yellow; primaries serve per policy |
+| NODE-04 | Lose master-eligible quorum | No independent cluster manager forms; metadata intact when quorum returns |
+| SHARD-01 | Node returns after failure | Shard recovery completes and cluster reaches expected state |
+| SHARD-02 | Allocation blocked by disk watermark | Allocation explain states exact reason; alerts and recovery work |
+| TIMEOUT-01 | Search timeout | Client recognizes `timed_out` or partial failure per policy |
+| TIMEOUT-02 | Client timeout after write processed | Retry causes no duplicates or repeated side effects |
+| TIMEOUT-03 | Insufficient active shard copies | Request waits then returns appropriate result; document state verified |
+| RETRY-01 | HTTP 429/503 | Backoff, jitter, retry budget, and backpressure operate properly |
+| RETRY-02 | Mapping error 400 | No infinite retries; message classified as data error |
+| RETRY-03 | Bulk response with mixed success/failure | Retries only eligible items, preserving ID/version |
+| SNAP-01 | Valid snapshot repository | Snapshot succeeds with zero failed shards |
+| SNAP-02 | Repository permission or mount error | Snapshot fails clearly, never marked valid |
+| SNAP-03 | Node stops during snapshot | Snapshot status inspected; new snapshot taken if needed |
+| RESTORE-01 | Restore to a new index name | Mappings, data, and required aliases verified |
+| RESTORE-02 | Restore to another cluster | Read-only repository, version compatibility, and accurate data |
+| RECOVERY-01 | Restore after lab data loss | RTO/RPO measured and data passes reconciliation |
 
-Không phải mọi sản phẩm cần chạy toàn bộ ma trận ở mỗi commit. Có thể chạy test chức năng và retry ngắn trong CI; chạy node failure, snapshot/restore và network partition trong lịch integration hoặc pre-release. Những bài test dài cần giữ log, cluster state và kết quả đối soát làm artifact.
+Not every product needs the full matrix on every commit. Run functional and short retry tests in CI; schedule node failures, snapshot/restore, and network partitions in nightly integration or pre-release pipelines. Retain logs, cluster states, and reconciliation reports as artifacts for long runs.
 
-## 15. Đo RTO, RPO và khả năng phục hồi
+## 15. Measuring RTO, RPO, and recoverability
 
-Hai chỉ số giúp biến kiểm thử phục hồi thành tiêu chí đo được:
+Two metrics turn recovery testing into measurable criteria:
 
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để dịch vụ trở lại mức hoạt động yêu cầu sau sự cố.
-- **RPO (Recovery Point Objective):** lượng dữ liệu hoặc khoảng thời gian dữ liệu tối đa có thể chấp nhận mất khi phục hồi.
+- **RTO (Recovery Time Objective):** maximum acceptable time for the service to return to required operating levels after an incident.
+- **RPO (Recovery Point Objective):** maximum acceptable data volume or time window of data loss during recovery.
 
-Đo RTO từ lúc bắt đầu sự cố đến lúc các thao tác quan trọng đạt lại tiêu chí availability và latency. Đừng chỉ đo thời gian node process khởi động; shard recovery, cluster state publication, cache warm-up và consumer catch-up có thể kéo dài hơn.
+Measure RTO from incident onset until critical operations regain target availability and latency. Do not measure process startup time alone; shard recovery, cluster-state publication, cache warm-up, and consumer catch-up can take longer.
 
-Đo RPO bằng cách so sánh dữ liệu đã được xác nhận ở nguồn với dữ liệu có thể khôi phục sau sự cố. Với snapshot, RPO phụ thuộc lịch snapshot và trạng thái snapshot thành công gần nhất. Với CDC/outbox, RPO còn phụ thuộc retention và checkpoint đã lưu. Một snapshot tạo gần thời điểm sự cố nhưng chưa hoàn tất không làm RPO tốt hơn.
+Measure RPO by comparing acknowledged source data against data recoverable after failure. For snapshots, RPO depends on snapshot cadence and the latest successful snapshot state. For CDC/outbox pipelines, RPO also depends on retention and saved checkpoints. An incomplete snapshot taken near the incident does not improve RPO.
 
-Ví dụ bảng ghi nhận kết quả:
+Example recording table:
 
-| Lần chạy | Kịch bản | RTO đo được | RPO đo được | Kết quả |
+| Run | Scenario | Measured RTO | Measured RPO | Result |
 |---|---|---:|---:|---|
-| `run-001` | Mất một data node | 42 giây | 0 document đã xác nhận | PASS |
-| `run-002` | Restore snapshot lab | 6 phút 20 giây | 15 phút | PASS theo ngưỡng giả định |
+| `run-001` | Loss of one data node | 42 seconds | 0 acknowledged documents | PASS |
+| `run-002` | Lab snapshot restore | 6 minutes 20 seconds | 15 minutes | PASS per illustrative threshold |
 
-Các số trong bảng chỉ minh họa cách ghi nhận. Mỗi hệ thống cần đặt ngưỡng RTO/RPO từ yêu cầu nghiệp vụ và đo trên dữ liệu, phần cứng, topology và tải gần với production.
+Values in the table only illustrate reporting format. Every system must derive RTO/RPO targets from business requirements and measure on data, hardware, topology, and load close to production.
 
-## 16. Những lỗi thường gặp khi kiểm thử
+## 16. Common testing mistakes
 
-- **Chỉ dùng cluster một node:** không kiểm chứng được quorum, failover hoặc replica recovery. Hãy tạo topology nhiều node cho các bài test chịu lỗi.
-- **Không có replica nhưng kỳ vọng node failure không mất dữ liệu:** nếu primary là bản duy nhất và node mất, cluster có thể red. Hãy kiểm thử đúng theo durability policy.
-- **Chỉ kiểm tra cluster health:** green không chứng minh payload đúng hoặc không có duplicate. Hãy đối soát ID, version và checksum.
-- **Coi timeout là request chưa chạy:** server có thể đã ghi xong. Hãy đọc trạng thái document và retry idempotent.
-- **Retry mọi lỗi:** mapping, quyền và lỗi nghiệp vụ không tự hết khi gửi lại. Hãy phân loại lỗi.
-- **Retry toàn bộ Bulk request:** có thể gửi lại item đã thành công. Hãy xử lý từng item response.
-- **Dùng sleep cố định:** test dễ flaky và kéo dài. Hãy poll điều kiện có deadline.
-- **Tạo snapshot nhưng không restore:** chưa chứng minh backup có thể phục hồi. Hãy có bài restore định kỳ.
-- **Dùng repository chung cho nhiều cluster ghi:** có nguy cơ làm hỏng repository. Chỉ một cluster ghi; cluster khác đọc ở chế độ read-only.
-- **Restore global state tùy tiện:** có thể ghi đè cấu hình cluster đích. Hãy xác định rõ cần khôi phục index hay toàn bộ state.
-- **Không đối soát sau recovery:** shard có thể green nhưng dữ liệu vẫn thiếu do lỗi ở tầng ứng dụng. Hãy so sánh với baseline hoặc nguồn chuẩn.
-- **Chạy fault injection trên production:** có thể gây gián đoạn ngoài dự kiến. Hãy giới hạn trong môi trường cô lập và có cleanup.
+- **Using only a single-node cluster:** cannot verify quorum, failover, or replica recovery. Build a multi-node topology for resilience tests.
+- **Having no replicas yet expecting zero data loss on node failure:** if a primary is the sole copy and its node drops, the cluster turns `red`. Test according to your actual durability policy.
+- **Checking only cluster health:** `green` does not prove payloads are accurate or duplicate-free. Reconcile IDs, versions, and checksums.
+- **Assuming timeouts mean the request never ran:** the server may have completed the write. Inspect document state and use idempotent retries.
+- **Retrying every error:** mapping, permission, and business errors do not heal on retry. Classify errors properly.
+- **Retrying the entire Bulk request:** may resend already successful items. Handle per-item responses.
+- **Using fixed sleeps:** makes tests flaky and slow. Poll real conditions with deadlines.
+- **Taking snapshots without restoring:** does not prove backups can actually recover. Run periodic restore drills.
+- **Sharing one writable repository across multiple clusters:** risks repository corruption. Only one cluster writes; others attach read-only.
+- **Restoring global state indiscriminately:** can overwrite target cluster settings. Specify whether only indices or full state should restore.
+- **Skipping post-recovery reconciliation:** shards may turn `green` while data is still missing due to application-layer bugs. Compare against baselines or canonical sources.
+- **Running fault injection in production:** causes unplanned outages. Confine tests to isolated environments with cleanup.
 
-## 17. Checklist trước khi kết thúc bài kiểm thử
+## 17. Pre-completion checklist
 
-1. Topology có đủ master-eligible node, data node và replica để kiểm tra failure mode mục tiêu chưa?
-2. Baseline document ID, source version, count và checksum đã được lưu chưa?
-3. Đã kiểm tra riêng mất data node, mất primary, mất replica và mất quorum chưa?
-4. Đã quan sát shard allocation, recovery, pending tasks và allocation explain chưa?
-5. Đã phân biệt connect timeout, client timeout, search timeout và shard availability timeout chưa?
-6. Retry có budget, backoff, jitter và idempotency chưa?
-7. Bulk API có được kiểm tra theo từng item response chưa?
-8. Snapshot repository đã verify và snapshot có trạng thái thành công, không thiếu shard chưa?
-9. Đã restore snapshot trong môi trường cô lập và kiểm tra mapping, alias, count, key, version chưa?
-10. Đã đo RTO/RPO và đối soát dữ liệu sau recovery chưa?
-11. Fault injector và tài nguyên lab có được cleanup ngay cả khi test thất bại chưa?
-12. Log, metric, alert và kết quả test có đủ để tái hiện sự cố chưa?
+1. Does the topology have enough master-eligible nodes, data nodes, and replicas for the target failure modes?
+2. Are baseline document IDs, source versions, counts, and checksums recorded?
+3. Were data node loss, primary loss, replica loss, and quorum loss tested separately?
+4. Were shard allocation, recovery, pending tasks, and allocation explain observed?
+5. Were connect timeouts, client timeouts, search timeouts, and shard availability timeouts distinguished?
+6. Do retries enforce budgets, backoff, jitter, and idempotency?
+7. Are Bulk API responses inspected per item?
+8. Was the snapshot repository verified, and did snapshots finish cleanly with zero failed shards?
+9. Was a snapshot restored in an isolated environment and verified for mappings, aliases, counts, keys, and versions?
+10. Were RTO/RPO measured and data reconciled after recovery?
+11. Are fault injectors and lab resources cleaned up even when tests fail?
+12. Are logs, metrics, alerts, and test outputs sufficient to reproduce incidents?
 
-Kiểm thử lỗi node, timeout, retry và snapshot chỉ có giá trị khi chứng minh được cả khả năng tiếp tục phục vụ lẫn tính đúng đắn của dữ liệu sau phục hồi. Kết hợp topology nhiều node, fault injection có kiểm soát, retry idempotent, snapshot có restore thực tế và đối soát theo ID/version sẽ giúp xác nhận Elasticsearch đáp ứng được mục tiêu availability, durability và recovery của hệ thống.
+Testing node failures, timeouts, retries, and snapshots is valuable only when it proves both service continuity and post-recovery data correctness. Combining multi-node topologies, controlled fault injection, idempotent retries, real snapshot restores, and ID/version reconciliation verifies that Elasticsearch meets your system's availability, durability, and recovery goals.

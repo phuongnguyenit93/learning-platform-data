@@ -1,44 +1,44 @@
-# Kiểm kê target, dependency, sản phẩm và công cụ trong build Ant hiện hữu
+# Inventorying Targets, Dependencies, Artifacts, and Tools in an Existing Ant Build
 
-Chuyển một dự án từ **Apache Ant** sang công cụ build mới dễ gặp một lỗi tưởng như khó hiểu: mã vẫn biên dịch, nhưng bản phân phối không giống trước; bộ kiểm thử không chạy; một bước sinh mã bị bỏ qua; hoặc bản phát hành cần một script mà không ai nhớ Ant đang gọi. Những sai khác này xuất phát từ việc chuyển cấu hình mà chưa biết đầy đủ **hành vi của bản build hiện hữu**.
+Migrating a Java project from **Apache Ant** to a new build tool often runs into seemingly mysterious issues: the code still compiles, yet the distribution differs from before; the test suite fails to run; a code-generation step is skipped; or the release relies on a script that no one remembers Ant was invoking. These discrepancies arise from migrating configurations without fully understanding **the behavior of the existing build**.
 
-Trong module **Build Tool Ant**, chủ đề **Chuyển đổi build**, bài học này hướng dẫn tạo hồ sơ kiểm kê gồm bốn nhóm: **target**, **dependency**, **sản phẩm đầu ra** và **công cụ thực thi**. Mục tiêu là xây dựng một đường cơ sở (*baseline*) đủ rõ để sau này đối chiếu kết quả của hệ thống build mới với hành vi đang được dự án và CI sử dụng.
+Within the **Build Tool Ant** module, under the **Build Migration** topic, this lesson guides you through creating an inventory profile covering four groups: **targets**, **dependencies**, **output artifacts**, and **execution tools**. The goal is to establish a clear *baseline* so that you can later compare the new build system's output against the behavior currently used by the project and CI.
 
-## 1. Kiểm kê build là gì?
+## 1. What Is a Build Inventory?
 
-Một bản kiểm kê tốt trả lời được các câu hỏi:
+A good inventory answers the following questions:
 
-- Ai gọi Ant: developer, CI, script phát hành hay job bảo trì? Lệnh và profile nào được dùng?
-- Target nào tồn tại, target nào chạy khi gọi một entry point, thứ tự chạy và điều kiện nào làm chúng bị bỏ qua?
-- Mỗi target đọc nguồn dữ liệu gì, dùng thư viện gì và phụ thuộc vào sản phẩm nào của target khác?
-- Nó tạo ra file, thư mục, báo cáo hay artifact nào? Nó có xóa dữ liệu hoặc thao tác với hệ thống bên ngoài không?
-- Ant/JDK và các công cụ con, Antlib, task tùy biến đến từ đâu, chạy với phiên bản nào?
-- Bằng chứng cho từng kết luận nằm ở dòng XML nào, script nào, log nào hoặc artifact nào?
+- Who invokes Ant: developers, CI, release scripts, or maintenance jobs? Which commands and profiles are used?
+- Which targets exist, which ones run when an entry point is invoked, in what order do they run, and what conditions cause them to be skipped?
+- What data sources does each target read, what libraries does it use, and which artifacts from other targets does it depend on?
+- What files, directories, reports, or artifacts does it produce? Does it delete data or interact with external systems?
+- Where do Ant/JDK and external tools, Antlibs, and custom tasks come from, and which versions do they run with?
+- Which XML line, script, log, or artifact provides evidence for each conclusion?
 
-Cần phân biệt **kiểm kê tĩnh** với **quan sát động**:
+It is necessary to distinguish between **static inventory** and **dynamic observation**:
 
-| Phương pháp | Thu thập | Điểm mạnh | Giới hạn |
+| Method | Collection | Strengths | Limitations |
 |---|---|---|---|
-| Đọc tĩnh | `build.xml`, tệp import, property, script, `ivy.xml`, CI | Phát hiện cả nhánh chưa chạy | Property và target động có thể làm kết quả khác thực tế |
-| Quan sát chạy | Log Ant, trạng thái thư mục, báo cáo kiểm thử, archive sau build | Cho thấy đường chạy thực tế của một cấu hình | Chỉ bao phủ các điều kiện/profile được kích hoạt |
+| Static reading | `build.xml`, imported files, properties, scripts, `ivy.xml`, CI | Discovers branches that have not been executed | Dynamic properties and targets can make results differ from actual runs |
+| Runtime observation | Ant logs, directory state, test reports, post-build archives | Shows the actual execution path of a configuration | Only covers the conditions/profiles that were activated |
 
-Hai nguồn này bổ trợ cho nhau. Một target không xuất hiện trong log lần gần nhất **chưa chắc là target không dùng nữa**. Nó có thể chỉ chạy trên CI phát hành, Windows, hoặc khi một property được bật.
+These two sources complement each other. A target that does not appear in the most recent log **is not necessarily an unused target**. It might only run on release CI, on Windows, or when a specific property is enabled.
 
-## 2. Khóa phạm vi kiểm kê và chụp đường cơ sở
+## 2. Lock the Inventory Scope and Capture a Baseline
 
-Trước khi phân tích XML, xác định các trường hợp sử dụng đã tồn tại:
+Before analyzing XML, identify all existing use cases:
 
-| Phạm vi | Lệnh minh họa | Kết quả cần tìm |
+| Scope | Illustrative Command | Expected Output |
 |---|---|---|
-| Developer | `ant compile` | Class, tài nguyên biên dịch |
-| Kiểm thử CI | `ant -Dprofile=ci test` | Test report, coverage |
-| Bản phân phối | `ant -Drelease=true dist` | JAR/WAR/ZIP và thư viện runtime |
-| Phát hành | `ant publish` | Artifact được đưa đến kho hoặc môi trường ngoài |
-| Bảo trì | `ant clean` | Những thư mục/file bị xóa |
+| Developer | `ant compile` | Classes, compiled resources |
+| CI testing | `ant -Dprofile=ci test` | Test reports, coverage |
+| Distribution | `ant -Drelease=true dist` | JAR/WAR/ZIP and runtime libraries |
+| Release | `ant publish` | Artifacts pushed to a repository or external environment |
+| Maintenance | `ant clean` | Directories/files that get deleted |
 
-Các lệnh này chỉ là ví dụ; phải lấy lệnh **thực sự được sử dụng** từ CI, script và hướng dẫn dự án.
+These commands are only examples; you must obtain the commands **actually used** from CI, scripts, and project documentation.
 
-Ghi lại một hồ sơ nền:
+Record a baseline profile:
 
 ~~~text
 Repository / commit  :
@@ -54,13 +54,13 @@ Artifact locations    :
 Build date            :
 ~~~
 
-Không ghi mật khẩu hoặc token vào hồ sơ. Với property như `-Drepository.password=...`, chỉ ghi rằng build cần credential và nguồn cấp an toàn của nó.
+Do not record passwords or tokens in the profile. For properties like `-Drepository.password=...`, only note that the build requires credentials and its secure provider.
 
-Nên lập baseline riêng cho cấu hình quan trọng. Ví dụ, `ant dist` trên máy developer và `ant -Drelease=true dist` trên CI có thể tạo ra **hai bộ artifact khác nhau**. Nếu mục tiêu là chuyển toàn bộ quy trình, cả hai đường chạy đều thuộc phạm vi kiểm kê.
+You should establish separate baselines for critical configurations. For example, `ant dist` on a developer machine and `ant -Drelease=true dist` on CI may produce **two different sets of artifacts**. If the goal is to migrate the entire workflow, both execution paths belong in the inventory scope.
 
-## 3. Phát hiện toàn bộ file Ant liên quan
+## 3. Discover All Related Ant Files
 
-Một dự án có thể có:
+A project may contain:
 
 ~~~text
 project/
@@ -79,9 +79,9 @@ project/
 └── test/
 ~~~
 
-Đừng mặc định mọi cấu hình đều nằm trong `build.xml`. Cần tìm các tệp được Ant nạp qua `<import>`, `<include>`, được gọi qua `<ant>`/`<subant>`, và các script CI dùng tham số `-f` để chọn file build khác.
+Do not assume all configuration resides in `build.xml`. You need to find files loaded by Ant via `<import>`, `<include>`, invoked via `<ant>`/`<subant>`, as well as CI scripts using the `-f` flag to select a different build file.
 
-Với ripgrep, có thể tìm các ứng viên theo tên:
+With ripgrep, you can find candidates by name:
 
 ~~~bash
 rg --files \
@@ -95,51 +95,51 @@ rg --files \
   -g '*.bat'
 ~~~
 
-Trên PowerShell, cú pháp đơn giản:
+On PowerShell, the syntax is straightforward:
 
 ~~~powershell
 rg --files -g 'build*.xml' -g '*ant*.xml' -g 'ivy*.xml' -g '*.properties' -g '*.jar'
 ~~~
 
-Tìm những khai báo có ý nghĩa:
+Search for meaningful declarations:
 
 ~~~bash
 rg -n '<(target|import|include|antcall|subant|ant|taskdef|typedef|macrodef|presetdef|scriptdef|property|path|fileset|javac|junit|jar|war|zip|tar|copy|exec|java)\b' -g '*.xml'
 ~~~
 
-Các lệnh `rg` dùng để **định vị**. Tránh phân tích quan hệ bằng tìm chuỗi đơn thuần: XML có thể chứa comment, macro, namespace và property khiến tên target hoặc đường dẫn chỉ được xác định lúc chạy.
+The `rg` commands are used to **locate** targets and declarations. Avoid analyzing relationships purely by plain-text string matching: XML can contain comments, macros, namespaces, and properties that make target names or paths resolvable only at runtime.
 
-Một điểm đặc biệt quan trọng: `<import>` và `<include>` có cơ chế đặt tên, namespace và override khác nhau. Nếu có target trùng tên, cần đọc quy tắc của Ant và cấu hình thực tế để xác định định nghĩa nào được dùng. Tạo bảng liên kết:
+One particularly important point: `<import>` and `<include>` have different naming, namespace, and override mechanisms. If targets share the same name, read Ant's rules and the actual configuration to determine which definition is used. Create a cross-reference table:
 
-| File | Được gọi/nạp từ | Vai trò | Target hoặc task đáng chú ý |
+| File | Invoked/Loaded From | Role | Notable Targets or Tasks |
 |---|---|---|---|
-| `build.xml` | Entry chính | Điều phối | `compile`, `test`, `dist` |
-| `ant/common.xml` | `import` | Cấu hình chung | `init`, `clean` |
-| `ant/release.xml` | `import` | Phát hành | `package`, `publish` |
-| `modules/api/build.xml` | `ant` | Project con | `compile`, `jar` |
+| `build.xml` | Main entry | Orchestration | `compile`, `test`, `dist` |
+| `ant/common.xml` | `import` | Shared configuration | `init`, `clean` |
+| `ant/release.xml` | `import` | Release | `package`, `publish` |
+| `modules/api/build.xml` | `ant` | Subproject | `compile`, `jar` |
 
-Đây là các hàng minh họa, không phải tên file bắt buộc trong mọi dự án.
+These are illustrative rows, not mandatory file names across every project.
 
-## 4. Kiểm kê target: điểm vào, điều kiện và quan hệ thực thi
+## 4. Inventorying Targets: Entry Points, Conditions, and Execution Relationships
 
-### 4.1. Các trường phải có
+### 4.1. Required Fields
 
-| Trường | Cần ghi |
+| Field | What to Record |
 |---|---|
-| Tên target | Giá trị `name` chính xác |
-| File/vị trí | File XML và dòng khai báo |
-| Mục đích | `description` hoặc công việc thực hiện |
-| Entry point | Ant mặc định, lệnh CLI, script CI, target khác gọi |
-| Depends | Danh sách `depends` theo thứ tự khai báo |
-| Lệnh gọi bổ sung | `antcall`, `ant`, `subant`, macro điều phối |
-| Điều kiện | `if`, `unless`, `condition`, `available`, profile |
-| Task sử dụng | `javac`, `junit`, `jar`, `exec`, task tùy biến |
-| Đầu vào | Source, classpath, config, generated files |
-| Đầu ra/tác dụng phụ | File, báo cáo, gói, xóa file, upload |
-| Bằng chứng | Dòng XML, log, file thực tế |
-| Mức chắc chắn | Khai báo; quan sát được; chưa rõ |
+| Target name | Exact `name` value |
+| File/location | XML file and declaration line |
+| Purpose | `description` or task performed |
+| Entry point | Ant default, CLI command, CI script, called by another target |
+| Depends | List of `depends` in declaration order |
+| Additional invocations | `antcall`, `ant`, `subant`, orchestrating macros |
+| Conditions | `if`, `unless`, `condition`, `available`, profile |
+| Tasks used | `javac`, `junit`, `jar`, `exec`, custom tasks |
+| Inputs | Sources, classpath, config, generated files |
+| Outputs/side effects | Files, reports, packages, file deletion, uploads |
+| Evidence | XML line, logs, actual files |
+| Confidence level | Declared; observed; unverified |
 
-Ant có lệnh hỗ trợ khám phá:
+Ant provides commands to aid discovery:
 
 ~~~bash
 ant -version
@@ -147,11 +147,11 @@ ant -f build.xml -projecthelp
 ant -f build.xml -projecthelp -verbose
 ~~~
 
-`-projecthelp` (viết tắt `-p`) liệt kê thông tin trợ giúp và các target; chế độ `-verbose` có thể hiển thị thêm các target không có `description`. Kết quả này không thay thế việc đọc các file import hoặc project con, và không phải một lệnh chuẩn để xuất toàn bộ đồ thị thực thi.
+`-projecthelp` (short form `-p`) lists help information and targets; `-verbose` mode can additionally display targets without a `description`. This output does not replace reading imported files or subprojects, and it is not a standard command for exporting the entire execution graph.
 
-### 4.2. Ví dụ phân tích một file `build.xml`
+### 4.2. Example Analysis of a `build.xml` File
 
-Giả sử dự án đã có source Java, thư viện trong `lib/` và class `com.example.Main`:
+Suppose a project already has Java sources, libraries in `lib/`, and the class `com.example.Main`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -166,7 +166,7 @@ Giả sử dự án đã có source Java, thư viện trong `lib/` và class `co
         <fileset dir="lib" includes="*.jar"/>
     </path>
 
-    <target name="prepare" description="Tao thu muc">
+    <target name="prepare" description="Create directories">
         <mkdir dir="${classes.dir}"/>
         <mkdir dir="${dist.dir}"/>
     </target>
@@ -190,7 +190,7 @@ Giả sử dự án đã có source Java, thư viện trong `lib/` và class `co
     </target>
 
     <target name="dist" depends="package"
-            description="Tao ban phan phoi">
+            description="Create distribution">
         <copy todir="${dist.dir}/lib">
             <fileset dir="lib" includes="*.jar"/>
         </copy>
@@ -203,9 +203,9 @@ Giả sử dự án đã có source Java, thư viện trong `lib/` và class `co
 </project>
 ~~~
 
-Đây là **bản build minh họa** để kiểm kê, không phải project hoàn chỉnh khi chưa có source, thư viện và cấu hình cần thiết.
+This is an **illustrative build** for inventorying, not a complete project without the required sources, libraries, and configuration.
 
-Đồ thị phụ thuộc của target mặc định `dist`:
+Dependency graph of the default target `dist`:
 
 ~~~text
 dist
@@ -219,22 +219,22 @@ compile
   v
 prepare
 
-clean       (khong thuoc duong chay dist)
+clean       (not on the dist execution path)
 ~~~
 
-Dấu mũi tên đi đến **target phải thực hiện trước**. Thứ tự chạy thực tế là `prepare → compile → package → dist`. Target `clean` vẫn phải được kiểm kê vì nó ảnh hưởng cách chạy lại từ workspace sạch.
+Arrows point to the **target that must execute first**. The actual execution order is `prepare → compile → package → dist`. The `clean` target still must be inventoried because it affects how builds are re-run from a clean workspace.
 
-| Target | Depends | Thao tác | Đầu ra/tác dụng phụ |
+| Target | Depends | Action | Output/Side Effects |
 |---|---|---|---|
-| `prepare` | Không | Tạo thư mục | `build/classes/`, `dist/` |
-| `compile` | `prepare` | Biên dịch với JAR từ `lib/` | `build/classes/**/*.class` |
-| `package` | `compile` | Tạo JAR và manifest | `dist/app.jar` |
-| `dist` | `package` | Sao chép dependency runtime | `dist/lib/*.jar` |
-| `clean` | Không | Xóa sản phẩm | Xóa `build/` và `dist/` |
+| `prepare` | None | Create directories | `build/classes/`, `dist/` |
+| `compile` | `prepare` | Compile with JARs from `lib/` | `build/classes/**/*.class` |
+| `package` | `compile` | Create JAR and manifest | `dist/app.jar` |
+| `dist` | `package` | Copy runtime dependencies | `dist/lib/*.jar` |
+| `clean` | None | Delete artifacts | Deletes `build/` and `dist/` |
 
-### 4.3. `depends` không bao quát mọi lời gọi
+### 4.3. `depends` Does Not Cover Every Invocation
 
-Hai ví dụ cần lập **cạnh gọi riêng**:
+Two examples that require recording **separate invocation edges**:
 
 ~~~xml
 <target name="build-module">
@@ -247,11 +247,11 @@ Hai ví dụ cần lập **cạnh gọi riêng**:
 </target>
 ~~~
 
-`<ant>` có thể chạy target ở project khác. `<subant>` có thể gọi một tập build con. `<antcall>` gọi target theo cơ chế project mới của Ant và có thể làm cùng một công việc chạy lại, khác với việc thêm một tên vào `depends` trong cùng luồng build. Ghi rõ target gọi, file được gọi, property và reference được truyền, cùng tần suất gọi quan sát được.
+`<ant>` can run a target in another project. `<subant>` can invoke a set of sub-builds. `<antcall>` invokes a target using Ant's new-project mechanism and can cause the same work to run again, unlike adding a name to `depends` within the same build flow. Record the calling target, called file, passed properties and references, and observed invocation frequency.
 
-Không nên suy ra rằng một target nằm ngoài `depends` là không dùng: nó có thể chỉ được kích hoạt từ script shell hoặc CI job riêng.
+Do not assume that a target outside `depends` is unused: it may be triggered exclusively from a shell script or a separate CI job.
 
-### 4.4. Điều kiện có thể che khuất dependency
+### 4.4. Conditions Can Obscure Dependencies
 
 ~~~xml
 <target name="integration-test"
@@ -261,37 +261,37 @@ Không nên suy ra rằng một target nằm ngoài `depends` là không dùng: 
 </target>
 ~~~
 
-Nếu `integration.enabled` chưa được đặt, phần thân target bị bỏ qua, nhưng **Ant vẫn xử lý các target trong `depends` trước khi xét điều kiện** của `integration-test`. Cần ghi cả hành vi này để tránh migration tạo ra thứ tự thực thi khác.
+If `integration.enabled` is not set, the target body is skipped, yet **Ant still processes the targets in `depends` before evaluating the condition** of `integration-test`. Record this behavior as well so that the migration does not produce a different execution order.
 
-Property cũng có thể đến từ CLI:
+Properties can also come from the CLI:
 
 ~~~bash
 ant -Dprofile=dev compile
 ant -Dprofile=release -Dintegration.enabled=true dist
 ~~~
 
-Ant property thông thường có tính bất biến theo cơ chế “giá trị được đặt trước giữ nguyên”; giá trị `-D` có thể thay đổi kết quả so với mặc định trong file. Kiểm kê cần ghi nguồn giá trị (CLI, property file, environment, mặc định) và giá trị đã resolve cho **mỗi baseline**.
+Standard Ant properties are immutable under the "first value set wins" rule; `-D` values can change the result compared to file defaults. The inventory needs to record the value source (CLI, property file, environment, default) and the resolved value for **each baseline**.
 
-## 5. Kiểm kê dependency theo ba lớp
+## 5. Inventorying Dependencies Across Three Layers
 
-Trong Ant, “dependency” có thể chỉ:
+In Ant, "dependency" can refer to:
 
-1. **Target dependency:** cạnh `depends` hoặc quan hệ target sinh artifact rồi target khác tiêu thụ.
-2. **Input dependency:** source, config, template, file schema, JAR local hoặc công cụ cần để chạy task.
-3. **External dependency:** thư viện được tải qua Apache Ivy, repository, script download; bao gồm dependency bắc cầu.
+1. **Target dependency:** `depends` edges or a relationship where one target produces an artifact consumed by another.
+2. **Input dependency:** sources, configs, templates, schema files, local JARs, or tools required to run a task.
+3. **External dependency:** libraries downloaded via Apache Ivy, repositories, or download scripts, including transitive dependencies.
 
-| Nhóm | Ví dụ | Dữ liệu cần ghi |
+| Group | Examples | Data to Record |
 |---|---|---|
-| Source | `src/**/*.java`, `test/**/*.java` | Đường dẫn, include/exclude, bước sinh source |
-| JAR local | `lib/*.jar` | Tên file thật, version, nguồn, hash, scope |
-| Ivy/managed | `ivy.xml`, `ivysettings.xml` | Org/module/revision, resolver, dependency bắc cầu |
-| Input đã sinh | `build/generated/**/*.java` | Target tạo, target dùng, điều kiện cập nhật |
-| Cấu hình | `build.properties`, `filters.properties` | Profile, override, loại dữ liệu |
-| Toolchain | JDK, Ant, `PATH` | Version, đường dẫn, cách cài |
-| Dịch vụ ngoài | DB test, Maven proxy, API | Địa chỉ, credential, điều kiện truy cập |
-| Project con | `modules/*/build.xml` | File build, target, artifact trao đổi |
+| Source | `src/**/*.java`, `test/**/*.java` | Paths, includes/excludes, source-generation steps |
+| Local JAR | `lib/*.jar` | Actual file name, version, origin, hash, scope |
+| Ivy/managed | `ivy.xml`, `ivysettings.xml` | Org/module/revision, resolver, transitive dependencies |
+| Generated input | `build/generated/**/*.java` | Producing target, consuming target, update conditions |
+| Configuration | `build.properties`, `filters.properties` | Profile, overrides, data types |
+| Toolchain | JDK, Ant, `PATH` | Version, path, installation method |
+| External services | Test DB, Maven proxy, API | Address, credentials, access requirements |
+| Subprojects | `modules/*/build.xml` | Build file, targets, exchanged artifacts |
 
-### 5.1. Lấy classpath thực tế, không chỉ pattern
+### 5.1. Capture the Actual Classpath, Not Just Patterns
 
 ~~~xml
 <path id="compile.classpath">
@@ -304,13 +304,13 @@ Trong Ant, “dependency” có thể chỉ:
        classpathref="compile.classpath"/>
 ~~~
 
-Pattern `*.jar` phụ thuộc nội dung thư mục `lib` trên máy chạy. Để migration có thể tái lập, phải liệt kê **các JAR được resolve thực tế** trong baseline: file nào, version nào, xuất xứ và phạm vi sử dụng. Ghi cả đường dẫn `build/generated/classes` vì nó có thể là output của một target khác mà compile cần chờ.
+The `*.jar` pattern depends on the contents of the `lib` directory on the build machine. To make migration reproducible, you must list **the actual resolved JARs** in the baseline: which files, which versions, their origins, and their scopes of use. Also record the `build/generated/classes` path because it may be the output of another target that compilation must wait for.
 
-Các pattern `includes`, `excludes`, `fileset`, `dirset` và các phần tử `refid` là một phần của hợp đồng đầu vào. Nếu chuyển thành “đọc cả thư mục”, có nguy cơ thêm file dev-only vào artifact hoặc bỏ sót tài nguyên cần thiết.
+Patterns such as `includes`, `excludes`, `fileset`, `dirset`, and `refid` elements are part of the input contract. Converting them to "read the entire directory" risks adding dev-only files to the artifact or missing required resources.
 
-### 5.2. Dependency bắc cầu và kho tải
+### 5.2. Transitive Dependencies and Download Repositories
 
-Một project dùng Apache Ivy có thể định nghĩa:
+A project using Apache Ivy might define:
 
 ~~~xml
 <ivy-module version="2.0">
@@ -324,9 +324,9 @@ Một project dùng Apache Ivy có thể định nghĩa:
 </ivy-module>
 ~~~
 
-Cấu hình này mô tả một dependency trực tiếp; resolver có thể lấy thêm dependency bắc cầu từ metadata của thư viện. Hồ sơ phải ghi **danh sách artifact thực sự được chọn**, version, repository và cache, không chỉ trích `ivy.xml`. Nếu có revision động hoặc lấy từ nhiều repository, ghi rõ trường hợp cần ổn định lại khi chuyển đổi.
+This configuration describes a direct dependency; the resolver may pull additional transitive dependencies from the library's metadata. The inventory must record **the list of artifacts actually selected**, their versions, repositories, and caches, rather than merely quoting `ivy.xml`. If dynamic revisions or multiple repositories are involved, explicitly note cases that need stabilization during migration.
 
-Một số dự án không dùng Ivy mà chạy:
+Some projects do not use Ivy and instead run:
 
 ~~~xml
 <get src="https://example.org/artifacts/tool.jar"
@@ -339,83 +339,83 @@ Một số dự án không dùng Ivy mà chạy:
 </exec>
 ~~~
 
-Các URL trên chỉ minh họa; trong project thật, cần ghi nguồn đã được duyệt, phiên bản, checksum và cơ chế cập nhật. Dependency tải trực tiếp cũng phải có trong inventory, dù không được khai báo là “dependency” bằng một DSL chuyên dụng.
+The URLs above are illustrative; in a real project, record the approved source, version, checksum, and update mechanism. Directly downloaded dependencies must also be included in the inventory, even if they are not declared as a "dependency" using a dedicated DSL.
 
-### 5.3. Producer và consumer
+### 5.3. Producers and Consumers
 
-Với một file `build/generated/Version.java`, bảng cần chỉ rõ:
+For a file like `build/generated/Version.java`, the table should specify:
 
-| Artifact | Sinh từ target | Được target nào dùng | Điều kiện |
+| Artifact | Generated By Target | Consumed By Targets | Conditions |
 |---|---|---|---|
 | `build/generated/Version.java` | `generate-version` | `compile` | Version/property |
 | `build/classes/` | `compile` | `test`, `package` | JDK/classpath |
 | `build/reports/tests/` | `test` | CI report publisher | Test runner |
 | `dist/app.jar` | `package` | `dist`, `publish` | Release profile |
 
-Nếu chỉ sao chép lệnh `javac` sang hệ thống mới mà quên tạo `Version.java`, bản build có thể lỗi ngẫu nhiên khi chạy từ checkout sạch hoặc khi build song song.
+If you simply copy the `javac` command to the new system without generating `Version.java`, the build may fail intermittently when run from a clean checkout or in parallel builds.
 
-## 6. Kiểm kê mọi sản phẩm đầu ra
+## 6. Inventorying Every Output Artifact
 
-Đầu ra có thể là file trung gian, artifact phát hành, báo cáo hoặc thay đổi bên ngoài workspace.
+Outputs can be intermediate files, release artifacts, reports, or changes outside the workspace.
 
-| Task/nhóm task | Sản phẩm hoặc tác dụng phụ cần khảo sát |
+| Task / Task Group | Artifacts or Side Effects to Inspect |
 |---|---|
-| `javac` | Class, generated metadata |
-| `jar`, `war`, `zip`, `tar` | Archive, manifest, file và metadata bên trong |
-| `copy`, `move` | File được sao chép/chuyển, filter được áp dụng |
-| `junit`, `junitlauncher` | Báo cáo XML, text, HTML, log |
-| `javadoc` | Tài liệu API |
-| `replaceregexp`, `fixcrlf`, `filterset` | Nội dung file sau biến đổi |
-| `tstamp`, `propertyfile`, `touch` | Version hoặc timestamp |
-| `delete` | Xóa file/thư mục |
-| `exec`, `java`, custom task | Output do chương trình con tạo, network hoặc side effect |
+| `javac` | Classes, generated metadata |
+| `jar`, `war`, `zip`, `tar` | Archives, manifests, internal files and metadata |
+| `copy`, `move` | Copied/moved files, applied filters |
+| `junit`, `junitlauncher` | XML, text, HTML reports, logs |
+| `javadoc` | API documentation |
+| `replaceregexp`, `fixcrlf`, `filterset` | Transformed file contents |
+| `tstamp`, `propertyfile`, `touch` | Versions or timestamps |
+| `delete` | Deleted files/directories |
+| `exec`, `java`, custom task | Outputs produced by subprocesses, network calls, or side effects |
 
-### 6.1. Phiếu sản phẩm
+### 6.1. Artifact Sheet
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Artifact | `dist/app.jar` |
 | Producer | Target `package` |
-| Input | `build/classes/`, manifest, resource |
-| Consumer | `dist` hoặc pipeline release |
-| Hợp đồng | Tên, cấu trúc, `Main-Class`, thư viện/runtime |
+| Input | `build/classes/`, manifest, resources |
+| Consumer | `dist` or release pipeline |
+| Contract | Name, structure, `Main-Class`, runtime libraries |
 | Profile | Dev, release, OS |
-| Dọn dẹp | Target `clean` có xóa không |
-| Bằng chứng | XML khai báo, archive trong baseline |
+| Cleanup | Whether `clean` target deletes it |
+| Evidence | XML declaration, archive in baseline |
 
-Không chỉ ghi “JAR tồn tại”. Hãy mở cấu trúc archive và xác định những file, resource, manifest hoặc quyền thực thi mà hệ thống khác đang phụ thuộc:
+Do not just note "JAR exists." Open the archive structure and identify which files, resources, manifest attributes, or executable permissions other systems depend on:
 
 ~~~bash
 jar tf dist/app.jar
 sha256sum dist/app.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 jar tf .\dist\app.jar
 Get-FileHash .\dist\app.jar -Algorithm SHA256
 ~~~
 
-Hash giúp xác định byte của artifact, nhưng archive có thể thay đổi timestamp hoặc thứ tự entry giữa các lần build. Khi so sánh migration, cần xác định tiêu chí thực sự: toàn bộ byte phải giống, hay nội dung file và metadata quan trọng phải tương đương.
+Hashes identify exact artifact bytes, but archives can vary in timestamps or entry order between builds. When comparing migrations, define the real criterion: whether every byte must match, or whether file contents and critical metadata must be equivalent.
 
-### 6.2. Các output có thể thay đổi khi chuyển công cụ
+### 6.2. Outputs That May Change When Switching Tools
 
-| Output | Nhóm | Cách xử lý khi migration |
+| Output | Category | Handling During Migration |
 |---|---|---|
-| `build/classes/` | Trung gian | Đường dẫn có thể đổi nếu producer/consumer được nối đúng |
-| `build/generated-sources/` | Sinh mã | Phải giữ quan hệ generate trước compile |
-| `build/reports/tests/` | Báo cáo | Giữ định dạng và nơi CI đọc, hoặc cập nhật CI đồng bộ |
-| `dist/app.jar` | Artifact phát hành | Giữ hợp đồng tên/nội dung nếu consumer yêu cầu |
-| `dist/lib/` | Runtime dependency | Giữ đủ thư viện/version cần để chạy |
-| `logs/` | Nhật ký | Xác định retention và nơi lưu |
-| `cache/` | Cache | Có thể thay đổi nhưng cần hiểu nguồn và cách xóa |
+| `build/classes/` | Intermediate | Path can change if producer/consumer are wired properly |
+| `build/generated-sources/` | Code generation | Must preserve generate-before-compile relationship |
+| `build/reports/tests/` | Reports | Keep format and CI read path, or update CI in sync |
+| `dist/app.jar` | Release artifact | Keep name/content contract if required by consumers |
+| `dist/lib/` | Runtime dependencies | Keep sufficient libraries/versions needed to run |
+| `logs/` | Logs | Define retention and storage location |
+| `cache/` | Cache | Can change, but source and clearing method must be understood |
 
-Nếu một target tạo file cấu hình bằng cách thay token, phải ghi cả **nội dung sinh ra**, property ảnh hưởng và encoding/line ending nếu có script đa nền tảng.
+If a target generates a configuration file via token replacement, record the **generated content**, affecting properties, and encoding/line endings if cross-platform scripts are involved.
 
-### 6.3. Tác dụng phụ ngoài file
+### 6.3. Non-File Side Effects
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="publish" depends="dist">
@@ -425,26 +425,26 @@ Ví dụ:
 </target>
 ~~~
 
-Dòng XML chỉ nói Ant gọi script; để kiểm kê đầy đủ cần đọc `scripts/upload-release.sh` xem script upload đến đâu, có ghi đè bản phát hành không, lấy credential từ đâu và có gọi công cụ khác không.
+The XML only states that Ant invokes a script; a complete inventory requires reading `scripts/upload-release.sh` to see where it uploads, whether it overwrites releases, where it obtains credentials, and whether it invokes other tools.
 
-Không nên chạy một target `publish`, `deploy`, `db-reset` hoặc `clean-remote` chỉ để “quan sát” khi chưa hiểu tác dụng phụ. Có thể thu thập log CI và đọc script trước; nếu cần chạy, thực hiện trên môi trường được chuẩn bị cho mục đích đó.
+Do not run a `publish`, `deploy`, `db-reset`, or `clean-remote` target merely to "observe" it without understanding its side effects. Gather CI logs and read the script first; if execution is needed, run it in an environment prepared for that purpose.
 
-## 7. Kiểm kê công cụ, task mở rộng và môi trường
+## 7. Inventorying Tools, Extension Tasks, and Environment
 
-Ant không hoạt động độc lập với máy build. Cùng một XML nhưng JDK khác, JAR task khác hoặc shell khác có thể cho kết quả không giống nhau.
+Ant does not operate independently of the build machine. The same XML with a different JDK, different task JARs, or a different shell can yield different results.
 
-| Nhóm | Ví dụ | Dấu vết |
+| Category | Examples | Traces |
 |---|---|---|
-| Ant | Phiên bản, launcher, `ANT_HOME` | `ant -version`, CI, `-f`, `-lib` |
+| Ant | Version, launcher, `ANT_HOME` | `ant -version`, CI, `-f`, `-lib` |
 | JDK | Vendor, version, compiler | `java -version`, `javac -version`, `fork`, `executable` |
-| Kiểm thử | JUnit, test runner, coverage | `junit`, `junitlauncher`, `taskdef` |
+| Testing | JUnit, test runner, coverage | `junit`, `junitlauncher`, `taskdef` |
 | Dependency manager | Ivy, Maven CLI | `ivy.xml`, `ivy:resolve`, `exec` |
-| Task tùy chỉnh | Antlib/JAR, macro, scriptdef | `taskdef`, `typedef`, `macrodef` |
-| Công cụ ngoài | Git, shell, Node, protoc, Docker | `exec`, script bao quanh |
-| Phát hành | jarsigner, zip, GPG, upload CLI | Target package/publish |
-| Hệ thống CI | Agent, image, biến môi trường | Job definition, runner config |
+| Custom tasks | Antlib/JAR, macro, scriptdef | `taskdef`, `typedef`, `macrodef` |
+| External tools | Git, shell, Node, protoc, Docker | `exec`, wrapper scripts |
+| Release | jarsigner, zip, GPG, upload CLI | Package/publish targets |
+| CI system | Agent, image, environment variables | Job definition, runner config |
 
-Các lệnh hữu ích trên Linux/macOS:
+Useful commands on Linux/macOS:
 
 ~~~bash
 ant -version
@@ -456,7 +456,7 @@ printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
 printf 'ANT_HOME=%s\n' "$ANT_HOME"
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 ant -version
@@ -467,9 +467,9 @@ $env:JAVA_HOME
 $env:ANT_HOME
 ~~~
 
-Lệnh `ant -diagnostics` có thể giúp quan sát classpath và cấu hình cài đặt. Đầu ra chẩn đoán đôi khi chứa đường dẫn hoặc dữ liệu nội bộ, nên chỉ lưu/chia sẻ trong phạm vi phù hợp.
+`ant -diagnostics` can help inspect the classpath and installation configuration. Diagnostic output sometimes contains internal paths or data, so store and share it only within an appropriate scope.
 
-### 7.1. Nhận diện custom task
+### 7.1. Identifying Custom Tasks
 
 ~~~xml
 <taskdef name="generateApi"
@@ -485,13 +485,13 @@ Lệnh `ant -diagnostics` có thể giúp quan sát classpath và cấu hình c�
 </target>
 ~~~
 
-Nếu chỉ đọc tên `generateApi` mà bỏ qua JAR task, bạn chưa biết code nào tạo output. Phải ghi JAR, class, nguồn cung cấp, version, classpath, input/output và hành vi trong task.
+If you only read the name `generateApi` and ignore the task JAR, you do not know what code produces the output. You must record the JAR, class, provider source, version, classpath, inputs/outputs, and behavior within the task.
 
-`macrodef`, `presetdef` và `scriptdef` cũng có thể che phần logic thật bên dưới một tên task ngắn. Đối với macro cần đọc nội dung `<sequential>`. Đối với custom task phải tra class/JAR hoặc tài liệu đi kèm thay vì đoán hành vi chỉ từ tên.
+`macrodef`, `presetdef`, and `scriptdef` can also hide real logic behind a short task name. For macros, read the `<sequential>` body. For custom tasks, inspect the class/JAR or accompanying documentation instead of guessing behavior solely from the name.
 
-### 7.2. Thư viện và công cụ nạp ngầm
+### 7.2. Implicitly Loaded Libraries and Tools
 
-Một số vị trí cần thống kê:
+Locations to catalog:
 
 ~~~text
 ANT_HOME/lib/
@@ -504,64 +504,64 @@ Ivy cache
 CI tool cache
 ~~~
 
-Thư viện có thể được nạp từ môi trường dù không khai báo trong `build.xml`. Khi di chuyển sang môi trường mới, điều kiện “trên máy cũ đã có sẵn” thường là nguyên nhân gây thiếu task hoặc class. Ghi rõ dependency theo môi trường và cách cài đặt.
+Libraries may be loaded from the environment even when not declared in `build.xml`. When moving to a new environment, the "it was already installed on the old machine" condition is a frequent cause of missing tasks or classes. Explicitly document environment dependencies and how they are installed.
 
-## 8. Mẫu hồ sơ kiểm kê sẵn dùng
+## 8. Ready-to-Use Inventory Template
 
-Có thể lưu thành một tài liệu Markdown hoặc spreadsheet với năm bảng liên kết bằng ID.
+You can store the inventory as a Markdown document or spreadsheet with five tables linked by ID.
 
-### Bảng A — Entry point
+### Table A — Entry Points
 
-| ID | Nguồn | Lệnh/job | Property/profile | Vai trò |
+| ID | Source | Command/Job | Property/Profile | Role |
 |---|---|---|---|---|
-| E01 | Developer | `ant compile` | Mặc định | Compile |
+| E01 | Developer | `ant compile` | Default | Compile |
 | E02 | CI | `ant -Dprofile=ci test` | CI | Test |
 | E03 | Release CI | `ant -Drelease=true dist` | Release | Artifact |
-| E04 | Script phát hành | `ant publish` | Credential từ runner | Upload |
+| E04 | Release script | `ant publish` | Credentials from runner | Upload |
 
-### Bảng B — Target
+### Table B — Targets
 
-| ID | Target | File | Phụ thuộc/gọi | Điều kiện | Task và output |
+| ID | Target | File | Depends/Calls | Conditions | Tasks and Outputs |
 |---|---|---|---|---|---|
-| T01 | `prepare` | `build.xml` | Không | Không | `mkdir` |
-| T02 | `compile` | `build.xml` | `prepare` | Không | `javac`, class |
-| T03 | `package` | `build.xml` | `compile` | Không | JAR |
-| T04 | `dist` | `build.xml` | `package` | Không | Copy libs |
-| T05 | `clean` | `build.xml` | Không | Không | Xóa output |
+| T01 | `prepare` | `build.xml` | None | None | `mkdir` |
+| T02 | `compile` | `build.xml` | `prepare` | None | `javac`, classes |
+| T03 | `package` | `build.xml` | `compile` | None | JAR |
+| T04 | `dist` | `build.xml` | `package` | None | Copy libs |
+| T05 | `clean` | `build.xml` | None | None | Delete outputs |
 
-### Bảng C — Dependency
+### Table C — Dependencies
 
-| ID | Loại | Tên/đường dẫn | Producer/nguồn | Consumer | Chưa rõ |
+| ID | Type | Name/Path | Producer/Source | Consumer | Unknowns |
 |---|---|---|---|---|---|
-| D01 | Source | `src/**/*.java` | Repository | Compile | Exclude? |
+| D01 | Source | `src/**/*.java` | Repository | Compile | Excludes? |
 | D02 | JAR | `lib/*.jar` | Vendor/repository | Compile | Version/hash |
 | D03 | Intermediate | `build/classes/` | Compile | Package | Profile |
-| D04 | Config | `build.properties` | Repository/CI | Nhiều task | Override |
+| D04 | Config | `build.properties` | Repository/CI | Multiple tasks | Overrides |
 | D05 | Tool | JDK | Runner | Compile | Fork? |
 
-### Bảng D — Sản phẩm
+### Table D — Artifacts
 
-| ID | Artifact | Tạo bởi | Được dùng bởi | Điều kiện/hợp đồng |
+| ID | Artifact | Produced By | Consumed By | Conditions/Contract |
 |---|---|---|---|---|
-| O01 | `build/classes/` | Compile | Test/package | Class đúng |
-| O02 | `dist/app.jar` | Package | Runtime/CI | Manifest, resource |
-| O03 | `dist/lib/` | Dist | Runtime | JAR đủ và đúng version |
+| O01 | `build/classes/` | Compile | Test/package | Valid classes |
+| O02 | `dist/app.jar` | Package | Runtime/CI | Manifest, resources |
+| O03 | `dist/lib/` | Dist | Runtime | Complete JARs and right versions |
 | O04 | `build/reports/tests/` | Test | CI | XML/report path |
 
-### Bảng E — Công cụ
+### Table E — Tools
 
-| ID | Công cụ | Target dùng | Version/nguồn | Môi trường |
+| ID | Tool | Used By Targets | Version/Source | Environment |
 |---|---|---|---|---|
-| K01 | Ant | Toàn project | Bản cài CI | `ANT_HOME` |
+| K01 | Ant | Whole project | CI installation | `ANT_HOME` |
 | K02 | JDK | Compile/test | Vendor/version | `JAVA_HOME` |
 | K03 | Custom task | Generate | `tools/*.jar` | Ant classpath |
-| K04 | CLI upload | Publish | Vendor/version | `PATH`, credential |
+| K04 | Upload CLI | Publish | Vendor/version | `PATH`, credentials |
 
-Bổ sung cột **Bằng chứng** cho cả năm bảng (ví dụ `ant/release.xml:42`, log CI job số N, đường dẫn artifact); thêm cột **Trạng thái** với các giá trị như `Đã quan sát`, `Chỉ thấy khai báo`, `Chưa xác minh`. Điều này phân biệt tri thức đã kiểm tra với những điểm còn cần khảo sát.
+Add an **Evidence** column to all five tables (e.g., `ant/release.xml:42`, CI job log #N, artifact path), and add a **Status** column with values such as `Observed`, `Declared only`, and `Unverified`. This separates verified knowledge from items still requiring investigation.
 
-## 9. Tạo danh sách target thô bằng một script chỉ đọc
+## 9. Generating a Raw Target List with a Read-Only Script
 
-Với project tương đối đơn giản, có thể dùng Python để lập **bảng nháp** từ một file XML:
+For relatively simple projects, Python can produce a **draft table** from a single XML file:
 
 ~~~python
 # inventory_ant.py
@@ -592,56 +592,56 @@ for target in project.findall("target"):
     )
 ~~~
 
-Chạy trên file build được tin cậy:
+Run on a trusted build file:
 
 ~~~bash
 python inventory_ant.py build.xml
 ~~~
 
-Script này chỉ đọc **một file XML**, không giải quyết import, property, target override, macro, project con hoặc classpath. Do đó đầu ra chỉ là điểm bắt đầu để điền bảng target. Không sử dụng nó như bằng chứng duy nhất rằng đã kiểm kê toàn bộ build.
+This script reads only **a single XML file**; it does not resolve imports, properties, target overrides, macros, subprojects, or classpaths. Therefore, its output is only a starting point for populating the target table. Do not use it as sole proof that the entire build has been inventoried.
 
-## 10. Quan sát hành vi bằng log và artifact
+## 10. Observing Behavior via Logs and Artifacts
 
-Sau khi xác định một target có thể chạy an toàn trong môi trường kiểm kê, ghi lại lần chạy:
+Once you verify that a target can run safely in the inventory environment, record a run:
 
 ~~~bash
 ant -f build.xml -verbose dist > inventory-dist.log 2>&1
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 ant -f build.xml -verbose dist *> inventory-dist.log
 ~~~
 
-Đối chiếu log với bảng tĩnh:
+Cross-check the log against the static table:
 
-| Dấu hiệu | Điều cần rút ra |
+| Signal | What to Extract |
 |---|---|
-| Tên target trong log | Thứ tự thực hiện của đường chạy |
-| `[javac]` | Nguồn biên dịch, classpath, compiler, nơi đặt class |
-| `[junit]` hoặc test report | Suite đã chạy, số test, report path |
-| `[jar]`/`[zip]` | Artifact được tạo, file đưa vào archive |
-| `[copy]`/`[delete]` | Những file được thêm/xóa |
-| `[exec]`/`[java]` | Chương trình ngoài, exit code, log riêng |
-| Custom task | Hành vi cần truy ngược sang JAR hoặc macro |
+| Target names in log | Execution order of the run path |
+| `[javac]` | Compilation sources, classpath, compiler, class output location |
+| `[junit]` or test reports | Suites executed, test counts, report paths |
+| `[jar]`/`[zip]` | Created artifacts, files included in the archive |
+| `[copy]`/`[delete]` | Files added or deleted |
+| `[exec]`/`[java]` | External programs, exit codes, separate logs |
+| Custom tasks | Behavior to trace back to a JAR or macro |
 
-Một số tool chuyển stdout/stderr sang tệp riêng, vì vậy Ant log có thể không chứa toàn bộ sự kiện. Xem cả log mà task tạo và artifact sau build.
+Some tools redirect stdout/stderr to separate files, so the Ant log might not contain every event. Inspect both task-generated logs and post-build artifacts.
 
-Đối với đường build phát hành, nên ghi nhận trạng thái **sạch** và **tăng dần** nếu incremental build là yêu cầu:
+For release build paths, record both **clean** and **incremental** states if incremental builds are required:
 
 ~~~bash
 ant clean dist
 ant dist
 ~~~
 
-Trước khi chạy `clean` phải đọc phạm vi mà target xóa; một dự án cũ có thể định nghĩa đường dẫn xóa vượt ngoài `build/`. Cần dùng workspace dự định cho khảo sát. Hai lệnh trên được minh họa như trường hợp thông thường, không bắt buộc cho mọi dự án.
+Before running `clean`, read the scope of what the target deletes; an older project may define deletion paths beyond `build/`. Use a workspace dedicated to investigation. The two commands above illustrate a typical case and are not mandatory for every project.
 
-Một lần chạy không thể bao phủ mọi profile. Nếu có `if="release.enabled"`, hãy đánh dấu nhánh đó chưa xác minh khi mới chạy profile phát triển. Đừng lấy sự tồn tại của artifact cũ làm bằng chứng một target vừa chạy thành công.
+A single run cannot cover every profile. If `if="release.enabled"` is present, mark that branch unverified when only the development profile has been run. Do not treat the presence of a stale artifact as proof that a target just succeeded.
 
-## 11. Các trường hợp dễ bị bỏ sót
+## 11. Commonly Missed Cases
 
-### 11.1. Macro gọi project con
+### 11.1. Macros Calling Subprojects
 
 ~~~xml
 <macrodef name="compile-module">
@@ -658,9 +658,9 @@ Một lần chạy không thể bao phủ mọi profile. Nếu có `if="release.
 </target>
 ~~~
 
-Nếu chỉ xem `depends` của `compile-all`, ta sẽ không thấy hai project con. Cần mở định nghĩa macro và kiểm kê các file `modules/api/build.xml`, `modules/worker/build.xml`.
+Looking only at `compile-all`'s `depends` will miss both subprojects. You must open the macro definition and inventory `modules/api/build.xml` and `modules/worker/build.xml`.
 
-### 11.2. Điều kiện hệ điều hành
+### 11.2. OS-Specific Conditions
 
 ~~~xml
 <exec executable="sh" osfamily="unix">
@@ -668,85 +668,85 @@ Nếu chỉ xem `depends` của `compile-all`, ta sẽ không thấy hai project
 </exec>
 ~~~
 
-Một build trên Linux không xác nhận được nhánh Windows. Nếu dự án có `.cmd`/`.bat` hoặc target riêng theo nền tảng, đưa cả hai vào inventory và ghi môi trường cần thiết.
+A build on Linux does not validate the Windows branch. If the project has `.cmd`/`.bat` scripts or platform-specific targets, include both in the inventory and document the required environments.
 
-### 11.3. Output tính từ property
+### 11.3. Outputs Computed from Properties
 
 ~~~xml
 <property name="release.version" value="1.0.0"/>
 <property name="release.dir" location="dist/${release.version}"/>
 ~~~
 
-Ghi cả biểu thức đường dẫn **và giá trị được resolve** ở baseline. Nếu CI truyền `-Drelease.version=2.0.0`, output khác với mặc định. Dự án mới phải giữ đúng quy tắc version, hoặc cập nhật mọi consumer khi đổi.
+Record both the path expression **and the resolved value** in the baseline. If CI passes `-Drelease.version=2.0.0`, the output differs from the default. The new project must preserve the same versioning rule, or all consumers must be updated when it changes.
 
-### 11.4. Artifact tồn tại từ lần chạy trước
+### 11.4. Artifacts Left Over from Previous Runs
 
-Nếu `package` không chạy nhưng `dist/app.jar` vẫn còn, việc liệt kê file sau build có thể dẫn đến kết luận sai. Cần kết hợp log, timestamp, workspace sạch và quan hệ target để xác định output nào thực sự được tạo trong lần khảo sát.
+If `package` did not run yet `dist/app.jar` remains on disk, listing files after the build can lead to false conclusions. Combine logs, timestamps, a clean workspace, and target relationships to determine which outputs were actually produced during the inspection run.
 
-### 11.5. Build thành công phụ thuộc state của máy
+### 11.5. Build Success Depending on Machine State
 
-Một máy có `~/.ant/lib` hoặc cache Ivy đã được chuẩn bị trước; máy khác thiếu JAR và lỗi ngay. Hãy coi phiên bản JAR trong cache và vị trí thư viện Ant là input thực sự cho đến khi dự án có bước cài đặt rõ ràng. Cũng cần ghi các dịch vụ ngoài như database test hoặc artifact repository.
+One machine may have `~/.ant/lib` or a pre-populated Ivy cache; another machine lacks the JAR and fails immediately. Treat cached JAR versions and Ant library locations as real inputs until the project defines an explicit setup step. Also record external services such as test databases or artifact repositories.
 
-### 11.6. Publish/deploy không giống package
+### 11.6. Publish/Deploy Is Not the Same as Package
 
-Target `package` có thể chỉ tạo file, còn `publish` upload hoặc ghi đè bản phát hành. Khi chuyển công cụ, không nên vô tình gộp thao tác phát hành vào build mặc định. Inventory phải ghi điểm đến, điều kiện kích hoạt và quyền cần thiết của mỗi tác dụng phụ.
+The `package` target may only create files, whereas `publish` uploads or overwrites releases. When switching tools, do not accidentally fold release operations into the default build. The inventory must document the destination, trigger condition, and required permissions for every side effect.
 
-## 12. Từ inventory sang bản đồ đối chiếu migration
+## 12. From Inventory to a Migration Comparison Map
 
-Khi đã biết hành vi, tạo bảng mô tả **hợp đồng cần bảo toàn**:
+Once behavior is known, build a table describing **the contract to preserve**:
 
-| Hành vi Ant | Hợp đồng hiện có | Cần xác nhận ở công cụ mới |
+| Ant Behavior | Existing Contract | What to Verify in New Tool |
 |---|---|---|
-| `compile` đọc source đặc biệt | Class sinh từ đúng tập source và classpath | Source set, compiler options |
-| `generate` trước `compile` | Generated source sẵn sàng trước compiler | Quan hệ task và output tracking |
-| `test` tạo XML report | CI đọc kết quả test đúng định dạng | Framework, filter, report path |
-| `package` tạo JAR | Đúng manifest, class, resource | Task archive và cấu hình |
-| `dist` copy runtime libs | Tập thư viện phù hợp để chạy | Runtime dependency/distribution |
-| `publish` gọi script | Đúng artifact, đích và điều kiện | Tách bước phát hành |
-| `clean` dọn output | Không còn file cũ ảnh hưởng build | Cách quản lý output/cache |
+| `compile` reads specific sources | Classes compiled from exact source set and classpath | Source sets, compiler options |
+| `generate` before `compile` | Generated sources ready before compiler runs | Task relationships and output tracking |
+| `test` produces XML reports | CI reads test results in expected format | Framework, filters, report path |
+| `package` creates JAR | Correct manifest, classes, resources | Archive task and configuration |
+| `dist` copies runtime libs | Appropriate library set for execution | Runtime dependencies/distribution |
+| `publish` calls script | Correct artifact, target, and conditions | Separate release step |
+| `clean` cleans outputs | No stale files affecting build | Output/cache management approach |
 
-Phân loại từng hành vi: **bắt buộc tương đương**, **có thể thay đổi có kiểm soát**, hoặc **chưa đủ thông tin**. Không nhất thiết target Ant nào cũng cần một task trùng tên trong hệ thống mới; quan trọng là người dùng và CI nhận được đúng kết quả và điều kiện thất bại được bảo toàn.
+Classify each behavior: **strictly equivalent**, **change with controlled approval**, or **insufficient information**. Not every Ant target needs a identically named task in the new system; what matters is that users and CI receive the expected results and failure conditions are preserved.
 
-Một bảng đối chiếu có giá trị hơn danh sách “có 20 target, 50 JAR” vì nó cho thấy target nào là entry point, dependency nào bị ẩn và output nào là hợp đồng thực tế.
+A comparison map is far more valuable than a list saying "20 targets, 50 JARs" because it reveals which targets are entry points, which dependencies are hidden, and which outputs form the actual contract.
 
-## 13. Quy trình kiểm kê từng bước
+## 13. Step-by-Step Inventory Procedure
 
-1. **Thu thập entry point.** Tìm lệnh Ant trong CI, script và tài liệu dự án. Ghi commit, hệ điều hành, property/profile.
-2. **Vẽ sơ đồ file build.** Tìm `build.xml`, các import/include, project con và file cấu hình.
-3. **Lập bảng target.** Từ `name`/`depends`/`if`/`unless`, bổ sung `antcall`/`ant`/`subant` và macro.
-4. **Lập bảng dependency.** Đọc classpath, fileset, Ivy, JAR local, generated source, property và nguồn bên ngoài.
-5. **Lập bảng sản phẩm.** Đánh dấu producer/consumer, archive, report, output tạm, các bước xóa và tác dụng phụ.
-6. **Lập bảng toolchain.** Ghi Ant/JDK, Antlib, custom task, CLI, shell và môi trường CI.
-7. **Đối chiếu baseline.** Quan sát log và artifact ở các cấu hình quan trọng; đánh dấu nhánh chưa chạy được.
-8. **Ghi lỗ hổng thông tin.** Với mục chưa biết, nêu bằng chứng đang thiếu và nơi có thể tìm, không tự điền theo suy đoán.
-9. **Chuẩn bị migration.** Dùng bảng hợp đồng để xác nhận hành vi tương đương sau chuyển đổi.
+1. **Collect entry points.** Find Ant commands in CI, scripts, and project docs. Record commit, OS, and properties/profiles.
+2. **Map build files.** Locate `build.xml`, imports/includes, subprojects, and configuration files.
+3. **Build the target table.** Start from `name`/`depends`/`if`/`unless`, then add `antcall`/`ant`/`subant` and macros.
+4. **Build the dependency table.** Inspect classpaths, filesets, Ivy, local JARs, generated sources, properties, and external sources.
+5. **Build the artifact table.** Mark producers/consumers, archives, reports, temporary outputs, deletion steps, and side effects.
+6. **Build the toolchain table.** Record Ant/JDK, Antlibs, custom tasks, CLIs, shells, and CI environment.
+7. **Verify against baseline.** Observe logs and artifacts across key configurations; flag branches not yet executed.
+8. **Log information gaps.** For unknowns, note the missing evidence and where to look—never fill them in by guessing.
+9. **Prepare for migration.** Use the contract table to verify behavioral equivalence after conversion.
 
-Thứ tự này ưu tiên hiểu đúng bản build trước khi chỉnh sửa cấu hình. Với hệ thống lớn, có thể bắt đầu từ đường build phát hành quan trọng nhất rồi mở rộng sang nhánh ít dùng, miễn phạm vi còn thiếu được ghi rõ.
+This sequence prioritizes understanding the build accurately before editing configurations. For large systems, you can start with the most critical release build path and expand to less-used branches, provided any missing scope is clearly documented.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Cho một repository Ant chưa từng khảo sát, hãy tạo tài liệu `build-inventory.md` với các phần:
+Given an unexamined Ant repository, create a `build-inventory.md` document with the following sections:
 
-- **Entry points:** lệnh mặc định và ít nhất một lệnh CI/release.
-- **Targets:** bảng tên, điều kiện, phụ thuộc và đồ thị từ entry point phát hành.
-- **Dependencies:** source, JAR, Ivy, file cấu hình, đầu vào do target khác sinh.
-- **Outputs:** class, report, JAR/WAR/ZIP, manifest, lib runtime và tác dụng phụ.
-- **Tools:** Ant/JDK, custom tasks và công cụ ngoài.
-- **Evidence:** XML file:dòng, log, artifact thực tế và các điểm còn chưa xác minh.
+- **Entry points:** default command and at least one CI/release command.
+- **Targets:** table of names, conditions, dependencies, and graph from the release entry point.
+- **Dependencies:** sources, JARs, Ivy, configuration files, and inputs generated by other targets.
+- **Outputs:** classes, reports, JAR/WAR/ZIP, manifest, runtime libs, and side effects.
+- **Tools:** Ant/JDK, custom tasks, and external tools.
+- **Evidence:** XML file:line, logs, actual artifacts, and unverified items.
 
-Một phát hiện có chất lượng có thể được ghi như sau:
+A high-quality finding can be written like this:
 
-> Target `package` phụ thuộc `compile` và tạo `dist/app.jar` từ `build/classes`. Target `dist` sao chép JAR runtime từ `lib/`. Trên CI, entry `ant -Drelease=true dist` thực hiện thêm một nhánh phát hành. Hai JAR local hiện chưa rõ nguồn gốc và version; cần xác minh trước khi thay bằng dependency được quản lý.
+> Target `package` depends on `compile` and creates `dist/app.jar` from `build/classes`. Target `dist` copies runtime JARs from `lib/`. On CI, entry `ant -Drelease=true dist` executes an additional release branch. Two local JARs currently have unknown origin and version; they need verification before being replaced with managed dependencies.
 
-Ghi chép này cho biết **quan hệ, bằng chứng và việc còn thiếu**, hỗ trợ trực tiếp cho migration.
+This note documents **relationships, evidence, and remaining work**, directly supporting the migration.
 
-## 15. Tổng kết
+## 15. Summary
 
-Kiểm kê một build Apache Ant là xây dựng **bản đồ hành vi có căn cứ**. Hãy bắt đầu từ các entry point và profile; phân tích target cùng đồ thị gọi/phụ thuộc; truy dấu dependency, producer và consumer; liệt kê output và tác dụng phụ; cuối cùng xác định toolchain, JAR tùy biến và môi trường. Kết hợp khai báo tĩnh với log và artifact thực tế giúp phát hiện nhánh có điều kiện và dependency ẩn.
+Inventorying an Apache Ant build means constructing an **evidence-backed behavior map**. Start from entry points and profiles; analyze targets and call/dependency graphs; trace dependencies, producers, and consumers; list outputs and side effects; and finally identify toolchains, custom JARs, and environment details. Combining static declarations with runtime logs and actual artifacts uncovers conditional branches and hidden dependencies.
 
-Bản kiểm kê là đường cơ sở để hệ thống build mới có thể được đối chiếu một cách cụ thể: điều gì phải chạy, theo điều kiện nào, tiêu thụ gì, tạo gì và ai đang sử dụng kết quả đó.
+The inventory serves as the baseline against which the new build system can be concretely verified: what must run, under what conditions, what it consumes, what it produces, and who consumes those results.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Ant Manual — Using Ant](https://ant.apache.org/manual/using.html)
 - [Apache Ant Manual — Running Ant](https://ant.apache.org/manual/running.html)

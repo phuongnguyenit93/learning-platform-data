@@ -1,24 +1,24 @@
-# Untrusted hidden controls: không tin dữ liệu chỉ vì nó bị ẩn trên giao diện
+# Untrusted hidden controls: do not trust data merely because it is hidden on the UI
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Client Trust** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **untrusted hidden controls** nhấn mạnh rằng dữ liệu đi qua client không trở thành có thẩm quyền chỉ vì người dùng bình thường không nhìn thấy hoặc không chỉnh trực tiếp trên form.
+In the **Client Trust** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **untrusted hidden controls** emphasizes that data passing through the client does not become authoritative just because normal users cannot see it or edit it directly on a form.
 
-Một input ẩn có thể giữ orderId, giá, quyền, bước xử lý hoặc token. Các giá trị đó có vai trò khác nhau, nhưng đều phải được server diễn giải và kiểm chứng đúng hợp đồng khi nhận lại.
+A hidden input may hold an orderId, price, permission, workflow step, or token. Those values serve different roles, yet all must be interpreted and verified by the server according to the contract when received back.
 
-Nếu tin trực tiếp các field như unitPrice, approved, isPaid hoặc ownerId vì chúng “do server render vào hidden input”, hệ thống có thể bị sửa giá, nhảy bước phê duyệt, thao tác sai quyền hoặc xử lý trùng.
+Directly trusting fields such as unitPrice, approved, isPaid, or ownerId because they were “server-rendered into a hidden input” exposes the system to price tampering, approval step skipping, unauthorized operations, or duplicate processing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tính hiển thị của control với tính tin cậy của dữ liệu.
-- Xác định field nào là lựa chọn người dùng, tham chiếu cần kiểm tra, giá trị do server quyết định hoặc token có mục đích riêng.
-- Thiết kế backend không phụ thuộc việc nút bị ẩn, field bị khóa hay JavaScript đã validate.
-- Dùng quote, CSRF token, version và idempotency key đúng vai trò.
-- Kiểm thử request bị sửa trực tiếp và xác nhận không có hiệu ứng nghiệp vụ ngoài quyền.
+- Distinguish control visibility from data trustworthiness.
+- Identify which fields are user choices, references requiring verification, server-decided values, or purpose-specific tokens.
+- Design backends that do not rely on hidden buttons, locked fields, or prior JavaScript validation.
+- Use quotes, CSRF tokens, versions, and idempotency keys in their proper roles.
+- Test directly modified requests and confirm no unauthorized business side effects occur.
 
-## 2. Hidden là thuộc tính giao diện, không phải bằng chứng quyền
+## 2. Hidden is a UI property, not proof of authority
 
-Ví dụ một form:
+Consider a form:
 
 ~~~html
 <form method="post" action="/checkout/confirm">
@@ -26,103 +26,103 @@ Ví dụ một form:
   <input type="hidden" name="unitPriceMinor" value="200000">
   <input type="hidden" name="discountPercent" value="0">
   <input type="hidden" name="requiresApproval" value="true">
-  <button type="submit">Xác nhận</button>
+  <button type="submit">Confirm</button>
 </form>
 ~~~
 
-Một browser thông thường không cho người dùng sửa hidden input bằng thao tác nhập liệu trực tiếp trên form. Nhưng caller có thể chỉnh DOM, thay dữ liệu trước khi gửi hoặc tự tạo request không đi qua trang này.
+An ordinary browser does not let a user edit a hidden input through normal form entry. However, a caller can edit the DOM, modify data before submission, or craft a request bypassing this page entirely.
 
-Server không có căn cứ để kết luận giá trị nhận được giống giá trị ban đầu chỉ vì tên field và endpoint không đổi.
+The server has no basis to conclude the received value matches the original value simply because field names and endpoint remain unchanged.
 
-### 2.1. Dữ liệu đã từng đúng vẫn có thể sai khi quay lại
+### 2.1. Data that used to be valid can be wrong when it comes back
 
 ~~~text
-Server tạo dữ liệu tại thời điểm T1.
-Dữ liệu được gửi ra client.
-Client có thể giữ, sửa, bỏ hoặc gửi lại dữ liệu.
-Server nhận request tại thời điểm T2.
+Server generates data at time T1.
+Data is sent to the client.
+Client can keep, edit, omit, or resend the data.
+Server receives request at time T2.
 ~~~
 
-Tại T2, cần xem dữ liệu là input theo hợp đồng. Nó có thể:
+At T2, the data must be treated as input per contract. It may be:
 
-- Bị sửa.
-- Thuộc đối tượng hoặc phiên khác.
-- Đã hết hiệu lực.
-- Không còn phù hợp trạng thái hiện tại.
-- Được gửi lặp.
-- Là giá trị hợp lệ về cú pháp nhưng ngoài quyền caller.
+- Tampered with.
+- Belonging to another object or session.
+- Already expired.
+- No longer fitting the current state.
+- Replayed.
+- Syntactically valid yet outside the caller's permissions.
 
-Việc server từng phát ra một giá trị không đủ bảo đảm tính toàn vẹn, hiệu lực và quyền sử dụng của mọi bản sao gửi lại.
+The fact that the server once emitted a value does not guarantee integrity, validity, and usage rights for every resent copy.
 
-### 2.2. Caller không bắt buộc dùng UI chính thức
+### 2.2. Callers are not forced to use the official UI
 
-API có thể được gọi từ browser, mobile, một client cũ hoặc công cụ gửi HTTP trực tiếp.
+An API can be called from a browser, mobile app, older client, or direct HTTP tool.
 
-Ẩn nút Approve, khóa ô giá hoặc không hiển thị trường ownerId chỉ giúp trải nghiệm sử dụng bình thường. Endpoint thật vẫn phải kiểm tra actor, action, đối tượng, trạng thái và dữ liệu.
+Hiding an Approve button, locking a price field, or omitting ownerId only aids normal user experience. The real endpoint must still verify actor, action, object, state, and data.
 
-Không cần một tài khoản quản trị trên hệ thống mới có thể gửi thêm field vào request của chính mình.
+One does not need an administrator account on the system to add extra fields to one's own request.
 
-## 3. Các dạng control dễ gây nhầm lẫn
+## 3. Control types that commonly cause confusion
 
-| Cơ chế | Tác dụng ở client | Điều không được suy ra |
+| Mechanism | Effect on client | What must not be inferred |
 |---|---|---|
-| input type=hidden | Mang dữ liệu nhưng không hiển thị như ô nhập | Giá trị không sửa được |
-| readonly | Hạn chế sửa trực tiếp trên loại control có hỗ trợ | Server được tin giá trị nhận lại |
-| disabled | Control thường không được gửi trong form submission thông thường | Caller không thể gửi cùng tên field bằng request khác |
-| CSS ẩn hoặc thuộc tính hidden | Thay đổi việc hiển thị | Dữ liệu bí mật hoặc được bảo vệ khỏi thay đổi |
-| data-* hoặc JavaScript state | Lưu dữ liệu phục vụ UI | Là nguồn quyền nghiệp vụ có thẩm quyền |
-| Nút chỉ hiện theo role | Hướng dẫn hành động phù hợp | Endpoint có thể bỏ kiểm tra role/scope |
-| Giá trị encode/mã khó đọc | Thay đổi cách biểu diễn | Có tính toàn vẹn hoặc quyền sử dụng |
-| App mobile không có màn hình sửa field | Giới hạn UI chính thức | Payload của app không thể bị thay |
+| input type=hidden | Carries data without displaying as a text box | Value cannot be altered |
+| readonly | Restricts direct editing on supported control types | Server can trust the received value |
+| disabled | Control is typically omitted in normal form submission | Caller cannot send the same field name via another request |
+| Hidden CSS or hidden attribute | Changes display behavior | Data is secret or protected from modification |
+| data-* or JavaScript state | Stores data for UI use | Is an authoritative business permission source |
+| Button shown only per role | Guides appropriate actions | Endpoint can skip role/scope checks |
+| Encoded/obfuscated value | Changes representation | Has integrity or usage rights |
+| Mobile app lacks edit screen | Restricts official UI | App payload cannot be altered |
 
-Tác dụng chính xác của control còn phụ thuộc loại control và cơ chế gửi request. Dù UI gửi hay không gửi một field, server vẫn cần một hợp đồng đầu vào rõ ràng.
+The exact behavior of a control also depends on control type and submission mechanism. Whether the UI sends a field or not, the server still needs an explicit input contract.
 
-### 3.1. Bỏ field cũng có thể là một cách sửa input
+### 3.1. Omitting a field can also be a way of tampering with input
 
-Nếu disabled làm form bình thường không gửi discountPercent, handler không được coi thiếu field là một lệnh reset tùy ý hoặc một giá trị đặc quyền.
+If disabled causes a normal form not to send discountPercent, the handler must not treat a missing field as an arbitrary reset command or a privileged value.
 
-Tương tự, thiếu requiresApproval không được mặc định thành “không cần phê duyệt”. Các quyết định đó phải đến từ policy và dữ liệu phía server.
+Likewise, missing requiresApproval must not default to “no approval required”. Such decisions must come from server-side policy and data.
 
-### 3.2. Bí mật không nên được bảo vệ bằng cách chỉ ẩn
+### 3.2. Secrets must not be protected merely by hiding them
 
-Một giá trị đã gửi đến browser có thể được quan sát bởi chủ thể điều khiển client.
+Any value sent to the browser can be observed by whoever controls the client.
 
-Không đưa một bí mật dùng để ký hoặc một credential nội bộ vào hidden input rồi dựa vào việc nó không xuất hiện trên trang. Token có thể được thiết kế để trao cho client sử dụng, nhưng đó phải là token có phạm vi và cơ chế kiểm chứng phù hợp, không phải bí mật máy chủ bị che bằng UI.
+Do not put a signing secret or internal credential into a hidden input and rely on its absence from visible page layout. Tokens can be designed to hand to the client for use, but they must be properly scoped and verifiable tokens, not server secrets concealed by the UI.
 
-## 4. Phân loại từng field theo vai trò
+## 4. Classifying each field by role
 
-| Nhóm | Ví dụ | Cách server xử lý |
+| Category | Example | How the server handles it |
 |---|---|---|
-| Lựa chọn người dùng | quantity, deliveryOptionId, couponCode | Kiểm tra kiểu, phạm vi, quyền và điều kiện sử dụng |
-| Tham chiếu đối tượng | cartId, orderId, quoteId | Nạp trong đúng tenant/scope và xác minh quan hệ |
-| Quyết định server | unitPrice, total, tax/fee result, requiresApproval | Lấy/tính từ nguồn có thẩm quyền; không nhận làm quyết định từ client |
-| Danh tính/quyền | actorId, tenantId có thẩm quyền, role, isAdmin | Xác lập từ ngữ cảnh được kiểm chứng và policy |
-| Trạng thái/bằng chứng workflow | approved, paid, completedStep | Kiểm tra state machine và bằng chứng phía server |
-| Điều kiện concurrency | expectedVersion | So với dữ liệu hiện tại; không coi là quyền |
-| Chống lặp | idempotencyKey | Nhận diện command và kết quả, không cấp quyền |
-| Token của giao thức | CSRF token, quote token, invitation token | Xác minh theo đúng mục đích và ràng buộc |
+| User selection | quantity, deliveryOptionId, couponCode | Validate type, range, permission, and usage conditions |
+| Object reference | cartId, orderId, quoteId | Load within proper tenant/scope and verify relationship |
+| Server decision | unitPrice, total, tax/fee result, requiresApproval | Fetch/compute from authoritative source; do not accept as client decision |
+| Identity/authority | actorId, authoritative tenantId, role, isAdmin | Establish from verified context and policy |
+| Workflow state/evidence | approved, paid, completedStep | Verify server-side state machine and evidence |
+| Concurrency condition | expectedVersion | Compare with current data; do not treat as permission |
+| Deduplication | idempotencyKey | Identify command and result, does not grant permission |
+| Protocol token | CSRF token, quote token, invitation token | Verify per exact purpose and bindings |
 
-Một field nằm trong hidden input có thể thuộc bất kỳ nhóm nào. Không nên cấm hoặc tin toàn bộ chỉ dựa trên cách hiển thị.
+A field inside a hidden input may belong to any category. One should neither ban nor trust all of them solely based on visibility.
 
-### 4.1. Tham chiếu được chấp nhận nhưng không tự tạo quyền
+### 4.1. Accepted references do not self-grant permissions
 
-cartId do client gửi có thể là input cần thiết. Server vẫn phải xác minh actor được checkout cart đó.
+cartId sent by the client can be a necessary input. The server must still verify the actor is allowed to check out that cart.
 
-Một người biết orderId không được hoàn tiền đơn đó. Một quoteId tồn tại cũng không có nghĩa caller được dùng quote cho cart hoặc tenant khác.
+Knowing an orderId does not authorize refunding that order. An existing quoteId also does not mean the caller can apply the quote to a different cart or tenant.
 
-### 4.2. Token hợp lệ chỉ chứng minh điều mà giao thức định nghĩa
+### 4.2. Valid tokens prove only what the protocol defines
 
-Một CSRF token hợp lệ có thể đáp ứng kiểm soát chống gửi request ngoài ý muốn theo cơ chế ứng dụng. Nó không chứng minh caller được duyệt, giá đúng hoặc tiền đã được thanh toán.
+A valid CSRF token can satisfy anti-cross-site-request-forgery controls per the application's mechanism. It does not prove the caller is authorized to approve, the price is right, or payment succeeded.
 
-Một expectedVersion đúng chỉ cho thấy điều kiện version khớp. Nó không chứng minh quyền sở hữu.
+A matching expectedVersion only indicates the version condition matched. It does not prove ownership.
 
-Một idempotency key giúp chống hiệu ứng lặp. Nó không cho phép thực hiện một command ngoài quyền.
+An idempotency key prevents duplicate effects. It does not authorize an unpermitted command.
 
-Giá trị token không được diễn giải rộng hơn mục đích mà server đã thiết kế và kiểm chứng.
+Token values must not be interpreted more broadly than the purpose designed and verified by the server.
 
-## 5. Ví dụ checkout bị phụ thuộc vào hidden field
+## 5. Example checkout relying on hidden fields
 
-Giả sử backend nhận trực tiếp:
+Suppose the backend directly accepts:
 
 ~~~json
 {
@@ -135,62 +135,62 @@ Giả sử backend nhận trực tiếp:
 }
 ~~~
 
-Nếu các giá trị này được dùng để tính tiền hoặc chọn trạng thái, caller đang điều khiển những sự thật phải do server xác lập.
+If these values are used to calculate charges or set state, the caller controls truths that the server must establish.
 
-Những lỗi thường gặp:
-
-~~~text
-Dùng unitPrice từ form để tạo dòng đơn.
-Thấy couponValid=true nên áp ưu đãi.
-Thấy requiresApproval=false nên bỏ bước duyệt.
-Thấy isPaid=true nên mở giao hàng.
-Tin ownerId để xác định ai sở hữu cart.
-~~~
-
-Việc hidden field từng chứa giá trị đúng không sửa được các lỗi đó.
-
-### 5.1. Giá và tổng tiền cần nguồn có thẩm quyền
-
-Server lấy giá từ catalog, hợp đồng hoặc snapshot báo giá phù hợp với nghiệp vụ. Số lượng là lựa chọn được kiểm tra, không phải quyền tự đặt giá.
-
-Các thành phần như phí và ưu đãi được tính/đối chiếu theo chính sách đã xác định. Không chấp nhận một discountPercent do client tự gán chỉ vì form bình thường không cho sửa.
-
-Cần xử lý số tiền bằng biểu diễn chính xác theo currency và kiểm tra tràn/giới hạn trong tính toán. Một giá trị kiểu số hợp lệ vẫn có thể âm, vượt giới hạn hoặc sai đơn vị.
-
-### 5.2. Coupon là đề nghị áp dụng, không phải kết quả xác minh
-
-Client có thể gửi couponCode nếu endpoint cho phép. Server phải kiểm tra:
-
-- Coupon có áp dụng cho actor/cart/sản phẩm không.
-- Thời hạn và trạng thái còn phù hợp không.
-- Có còn lượt hoặc hạn mức không.
-- Có được kết hợp với ưu đãi khác không.
-- Giá trị ưu đãi thực sự được phép là bao nhiêu.
-
-Flag couponValid hoặc một giá trị discount đã render ở client không thay các kiểm tra này.
-
-Nếu số lượt có thể bị tranh chấp, việc kiểm tra/giữ hoặc tiêu thụ lượt phải dùng cơ chế nhất quán phù hợp. Không chỉ kiểm tra ở lúc UI hiển thị ưu đãi.
-
-### 5.3. Expected amount có thể là điều kiện của caller
-
-Một API có thể chủ ý nhận expectedTotal để bảo đảm người dùng chỉ tiếp tục với tổng họ đã nhìn thấy.
-
-Trong trường hợp đó:
+Common mistakes:
 
 ~~~text
-Server tính/lấy authoritative total.
-So expectedTotal với authoritative total.
-Nếu không khớp, không tự đổi giá để khớp input.
-Áp dụng quy trình cập nhật báo giá/xác nhận lại theo hợp đồng.
+Use unitPrice from form to create order line.
+See couponValid=true so apply discount.
+See requiresApproval=false so skip approval step.
+See isPaid=true so release shipment.
+Trust ownerId to determine who owns the cart.
 ~~~
 
-expectedTotal là điều kiện chấp nhận của caller, không là nguồn giá.
+The fact that hidden fields once held correct values does not fix these bugs.
 
-Không âm thầm chuyển sang một số tiền khác mà quy trình đồng ý thanh toán chưa cho phép.
+### 5.1. Prices and totals need authoritative sources
 
-## 6. Một form có hidden controls nhưng không dựa vào chúng để cấp quyền
+The server retrieves prices from the catalog, contract, or pricing quote snapshot appropriate to the business domain. Quantity is a validated choice, not authority to set unit price.
 
-Một thiết kế dùng báo giá lưu tại server có thể gửi:
+Components like fees and discounts are calculated/reconciled against defined policy. Do not accept a client-assigned discountPercent simply because the normal form does not allow editing it.
+
+Handle monetary amounts with currency-accurate representations and check overflow/bounds during calculations. A syntactically valid numeric value can still be negative, out of bounds, or in the wrong unit.
+
+### 5.2. Coupons are proposals to apply, not verification results
+
+The client may send couponCode if the endpoint permits. The server must check:
+
+- Whether the coupon applies to the actor/cart/products.
+- Whether validity period and status remain appropriate.
+- Whether uses or quota remain.
+- Whether it can combine with other discounts.
+- What the actual permitted discount value is.
+
+A couponValid flag or a client-rendered discount value does not replace these checks.
+
+If usage counts are subject to contention, checking/reserving or consuming uses must employ an appropriate consistency mechanism. Do not check only when the UI displays the promotion.
+
+### 5.3. Expected amount can be a caller condition
+
+An API may intentionally accept expectedTotal to ensure the user only proceeds with the total they saw.
+
+In that case:
+
+~~~text
+Server calculates/retrieves authoritative total.
+Compare expectedTotal with authoritative total.
+If mismatched, do not alter price to match input.
+Apply quote-refresh/re-confirmation workflow per contract.
+~~~
+
+expectedTotal is a caller acceptance condition, not a price source.
+
+Do not silently switch to a different amount that the payment consent flow has not authorized.
+
+## 6. A form with hidden controls that does not rely on them for authority
+
+A design using server-stored quotes can submit:
 
 ~~~html
 <form method="post" action="/checkout/confirm">
@@ -199,92 +199,92 @@ Một thiết kế dùng báo giá lưu tại server có thể gửi:
   <input type="hidden" name="expectedCartRevision" value="7">
   <input type="hidden" name="idempotencyKey" value="command-501">
   <input type="hidden" name="csrfToken" value="server-issued-token">
-  <button type="submit">Xác nhận báo giá</button>
+  <button type="submit">Confirm quote</button>
 </form>
 ~~~
 
-Token là giá trị minh họa. Cơ chế CSRF áp dụng theo mô hình xác thực/giao thức của ứng dụng.
+The token is an illustrative value. The CSRF mechanism applies according to the application's authentication/protocol model.
 
-| Field | Điều server phải kiểm chứng |
+| Field | What the server must verify |
 |---|---|
-| cartId | Đúng tenant và actor được checkout cart này |
-| quoteId | Quote hợp lệ, đúng cart/revision và phạm vi được phép dùng |
-| expectedCartRevision | Khớp dữ liệu hiện tại theo hợp đồng concurrency |
-| idempotencyKey | Đúng scope, fingerprint command và kết quả trước nếu có |
-| csrfToken | Hợp lệ theo cơ chế chống CSRF của endpoint khi cơ chế đó yêu cầu |
+| cartId | Correct tenant and actor permitted to check out this cart |
+| quoteId | Valid quote, matching cart/revision and permitted usage scope |
+| expectedCartRevision | Matches current data per concurrency contract |
+| idempotencyKey | Matches scope, command fingerprint, and prior result if present |
+| csrfToken | Valid per endpoint's CSRF protection mechanism when required |
 
-Các field vẫn có thể bị sửa. Tính an toàn đến từ việc sửa chúng không tạo thêm quyền hoặc tạo một hiệu ứng không được phép.
+The fields can still be altered. Safety comes from the fact that altering them grants no additional authority or unauthorized effects.
 
-### 6.1. Không nhận lại mọi field trong read model
+### 6.1. Do not accept back every field from the read model
 
-Trang có thể hiển thị giá, discount, trạng thái review và người sở hữu. Command confirm không cần nhận tất cả dữ liệu đó để ghi trở lại entity.
+A page may display price, discount, review status, and owner. The confirm command does not need to receive all that data back to write onto the entity.
 
-Một command hẹp có thể chỉ gồm cartId, quoteId, expectedCartRevision và idempotency key. Danh tính, tenant có thẩm quyền, giá và trạng thái do server lấy từ nguồn phù hợp.
+A narrow command can contain only cartId, quoteId, expectedCartRevision, and idempotency key. Identity, authoritative tenant, price, and state are fetched by the server from appropriate sources.
 
-Field lạ như isPaid, approvedBy hoặc skipApproval cần được từ chối hoặc xử lý theo hợp đồng không tạo hiệu ứng. Trong ví dụ này chọn từ chối rõ ràng.
+Unexpected fields like isPaid, approvedBy, or skipApproval must be rejected or handled under a no-effect contract. In this example, explicit rejection is chosen.
 
-### 6.2. Dữ liệu tạm ở client không thay trạng thái server
+### 6.2. Temporary client data does not replace server state
 
-Local storage, biến JavaScript hoặc state của mobile có thể giúp khôi phục giao diện. Chúng không phải nguồn quyết định cart đã submit, yêu cầu đã được duyệt hay payment đã thành công.
+Local storage, JavaScript variables, or mobile state can help restore the UI. They are not the authoritative source deciding whether a cart was submitted, a request approved, or a payment succeeded.
 
-Nếu client gửi lại một draft cũ, backend kiểm tra revision và trạng thái hiện tại. Không ghi đè một cart đã xác nhận chỉ vì form cũ có status=DRAFT.
+If a client resends an old draft, the backend checks revision and current state. Do not overwrite an already confirmed cart simply because an old form carries status=DRAFT.
 
-## 7. Quote có trạng thái hoặc token được ký
+## 7. Stateful quotes or signed tokens
 
-### 7.1. Quote lưu ở server
+### 7.1. Server-stored quotes
 
-Một quote có thể chứa:
+A quote can contain:
 
 ~~~text
 quoteId
 tenantId, cartId, cartRevision
-actor/customer scope theo chính sách
-các dòng, số lượng và price snapshot
-currency, phí và ưu đãi áp dụng
-delivery/address snapshot cần thiết
+actor/customer scope per policy
+line items, quantities, and price snapshot
+currency, fees, and applied discounts
+required delivery/address snapshot
 expiresAt, status, pricingPolicyVersion
 ~~~
 
-Client giữ quoteId. Server nạp quote và kiểm tra caller được dùng nó.
+The client holds quoteId. The server loads the quote and verifies the caller is permitted to use it.
 
-Nếu caller đổi quantity, product, phương thức giao hoặc các dữ kiện ảnh hưởng giá, quote phải được đối chiếu/tạo lại theo chính sách. Không dùng quote rẻ cho một cart khác chỉ vì ID quote tồn tại.
+If the caller changes quantity, product, delivery method, or price-affecting facts, the quote must be reconciled/recreated per policy. Do not apply a cheaper quote to a different cart simply because the quote ID exists.
 
-### 7.2. Token được ký cần ràng buộc đủ ngữ cảnh
+### 7.2. Signed tokens need sufficient context binding
 
-Một quote token có thể giúp bảo vệ tính toàn vẹn của dữ liệu do server phát hành, nếu được thiết kế và xác minh đúng.
+A quote token can help protect integrity of server-issued data, if designed and verified properly.
 
-Nhưng chỉ ký unitPrice rồi cho client tùy đổi productId, currency hoặc quantity có thể không bảo vệ đúng giao dịch.
+However, signing only unitPrice while letting the client arbitrarily swap productId, currency, or quantity may fail to protect the transaction properly.
 
-Những ràng buộc cần xác định có thể gồm:
+Constraints to define can include:
 
 ~~~text
-nguồn phát hành và mục đích sử dụng
-tenant, cart và revision
-người/nhóm được dùng quote theo chính sách
-các thành phần giá và lựa chọn được chốt
-thời hạn, nonce/trạng thái dùng nếu cần
-điều kiện thu hồi hoặc kiểm tra lại
+issuer and intended purpose
+tenant, cart, and revision
+user/group permitted to use quote per policy
+locked price components and selections
+expiration, nonce/consumption state if needed
+revocation or re-verification conditions
 ~~~
 
-Không mặc định chữ ký có nghĩa giá còn hiệu lực mãi hoặc stock/quota đã được giữ. Chữ ký cũng không tự mã hóa dữ liệu thành bí mật.
+Do not assume a signature means the price remains valid forever or stock/quota has been reserved. A signature also does not encrypt data into a secret.
 
-Không đưa khóa ký vào client để “tự cập nhật” hidden field.
+Do not give signing keys to the client to “auto-update” hidden fields.
 
-### 7.3. Quote cũ và giá hiện tại
+### 7.3. Stale quotes and current prices
 
-Không phải mọi checkout phải bỏ giá đã chốt để tính theo giá mới nhất. Một quote có thể được giữ giá trong thời gian được chính sách cho phép.
+Not every checkout must discard locked prices to recalculate at the latest catalog price. A quote can lock prices for a policy-permitted duration.
 
-Ngược lại, không giữ mãi giá cũ chỉ vì user còn một tab hoặc một token.
+Conversely, do not keep an old price forever just because the user still holds a tab or token.
 
-Server cần xác định quote còn được dùng không và điều gì làm quote mất hiệu lực. Khi cần thay đổi giá/điều kiện, phải đi qua luồng thông báo/xác nhận phù hợp.
+The server needs to determine whether a quote is still usable and what invalidates it. When price/condition changes are needed, it must go through an appropriate notification/re-confirmation flow.
 
-Nếu command đã commit trước khi quote hết hạn nhưng response bị mất, replay kết quả cũ khác với tạo giao dịch mới bằng quote đã hết hạn.
+If the command committed before quote expiration but the response was lost, replaying the old result differs from creating a new transaction with an expired quote.
 
-## 8. Hidden field không chứng minh workflow đã hoàn tất
+## 8. Hidden fields do not prove workflow completion
 
-### 8.1. Bỏ bước bằng tham số
+### 8.1. Skipping steps via parameters
 
-Caller có thể gửi:
+A caller can send:
 
 ~~~json
 {
@@ -294,48 +294,48 @@ Caller có thể gửi:
 }
 ~~~
 
-Server không được dùng các flag đó làm bằng chứng các bước trước đã xảy ra.
+The server must not use those flags as proof that previous steps occurred.
 
-Mỗi command cần có tiền điều kiện phía server, ví dụ:
+Each command needs server-side preconditions, for example:
 
 ~~~text
-Chỉ submit nội dung hợp lệ.
-Chỉ approve revision đang chờ và đúng thẩm quyền.
-Chỉ mở chi trả sau phê duyệt hợp lệ.
-Chỉ giao hàng sau bằng chứng thanh toán/tài nguyên phù hợp.
+Only submit valid content.
+Only approve a pending revision with proper authority.
+Only release payout after valid approval.
+Only ship after appropriate payment/resource evidence.
 ~~~
 
-UI wizard là cách điều hướng; state machine và bằng chứng nghiệp vụ ở server mới quyết định bước nào được thực hiện.
+UI wizards are for navigation; server-side state machines and business evidence decide which steps can execute.
 
-### 8.2. Trang thanh toán trả về không phải bằng chứng đã thu tiền
+### 8.2. Payment return pages are not proof of collection
 
-Một redirect hoặc form của client có status=success, paid=true hoặc paymentId không tự chứng minh giao dịch thành công.
+A client redirect or form with status=success, paid=true, or paymentId does not self-prove transaction success.
 
-Server cần bằng chứng có thẩm quyền theo tích hợp thanh toán: nguồn được xác minh, operation/account đúng, số tiền/currency và trạng thái phù hợp.
+The server needs authoritative evidence per the payment integration: verified source, matching operation/account, matching amount/currency, and valid status.
 
-Notification trùng hoặc đến muộn phải được xử lý theo state machine và idempotency. Không cho client mở giao hàng chỉ bằng việc tự dựng trang/response giống một màn hình thành công.
+Duplicate or late notifications must be handled per state machine and idempotency. Do not let the client trigger fulfillment simply by crafting a page/response resembling a success screen.
 
-### 8.3. CSRF và authorization cần cùng tồn tại
+### 8.3. CSRF and authorization must coexist
 
-Một actor đã đăng nhập hợp lệ và có CSRF token hợp lệ vẫn có thể gửi một command ngoài quyền hoặc sửa input của chính mình.
+A validly logged-in actor with a valid CSRF token can still send an unauthorized command or tamper with their own inputs.
 
-Kiểm soát CSRF không thay việc kiểm tra role, object scope, tenant, số tiền hoặc phê duyệt.
+CSRF controls do not replace role, object scope, tenant, amount, or approval checks.
 
-Ngược lại, chỉ có authorization cũng không mặc định đáp ứng kiểm soát CSRF mà giao thức của endpoint yêu cầu.
+Conversely, having authorization alone does not automatically satisfy CSRF controls required by the endpoint's protocol.
 
-## 9. Java minh họa xác nhận checkout
+## 9. Java illustration of checkout confirmation
 
-Ví dụ dùng quote lưu ở server và chỉ cho dùng một lần theo chính sách đã chọn. Các lựa chọn sản phẩm, số lượng và giao hàng đã được gắn vào cart/quote trước lúc confirm.
+The example uses a server-stored quote and allows single use per chosen policy. Product, quantity, and delivery selections are already bound to the cart/quote prior to confirmation.
 
-Mã là phác thảo tầng ứng dụng với repository giả định, không phải chương trình checkout độc lập.
+The code is an application-layer sketch with hypothetical repositories, not a standalone checkout program.
 
-Giả định:
+Assumptions:
 
-- Authentication, tenant resolution và kiểm soát CSRF khi áp dụng đã được thực hiện.
-- Decoder chỉ nhận các field của command.
-- Các repository, receipt, audit và outbox tham gia cùng transaction.
-- Quy tắc giá, ưu đãi và tài nguyên liên quan được kiểm tra theo hợp đồng của hệ thống.
-- Không gọi cổng thanh toán hoặc giao hàng trong transaction này.
+- Authentication, tenant resolution, and CSRF controls where applicable have already executed.
+- The decoder accepts only fields of the command.
+- Repositories, receipts, audit, and outbox participate in the same transaction.
+- Pricing, discount, and related resource rules are checked per system contract.
+- No payment gateway or shipping calls happen inside this transaction.
 
 ~~~java
 record ConfirmCheckoutCommand(
@@ -407,253 +407,253 @@ CheckoutAccepted confirm(
 }
 ~~~
 
-### 9.1. Giá trị có thẩm quyền đến từ đâu?
+### 9.1. Where do authoritative values come from?
 
-quoteRules phải kiểm tra quote đúng tenant, cart, revision, scope sử dụng, trạng thái và thời hạn theo chính sách.
+quoteRules must verify the quote matches tenant, cart, revision, usage scope, status, and expiration per policy.
 
-checkoutFactory sao chép giá trị đã được chấp nhận từ snapshot có thẩm quyền. Nó không đọc unitPrice, requiresApproval hoặc isPaid từ raw request.
+checkoutFactory copies accepted values from the authoritative snapshot. It does not read unitPrice, requiresApproval, or isPaid from the raw request.
 
-approvalPolicy dùng dữ liệu thực và chính sách, không một flag của form. Nhánh cần review chỉ tạo ý định review, chưa mở chi trả.
+approvalPolicy uses real data and policy, not a form flag. The review-required branch only creates review intent, not payment disbursement.
 
-paymentOperations.createFor phải lưu operation bền vững với định danh ổn định và số tiền/currency từ checkout. Worker xử lý operation đó, không dựng lại từ hidden controls.
+paymentOperations.createFor must persist a durable operation with a stable identifier and amount/currency from the checkout. Workers process that operation, rather than reconstructing it from hidden controls.
 
-### 9.2. Các helper vẫn phải có hợp đồng thực tế
+### 9.2. Helpers must still have real contracts
 
-eligibility trong ví dụ đại diện cho các điều kiện động và giữ lượt/quota cục bộ nếu nghiệp vụ yêu cầu. Những thay đổi cùng DB phải dùng transaction/cơ chế cạnh tranh phù hợp.
+eligibility in the example represents dynamic conditions and local quota/usage reservation if business requires. Changes within the same DB must use appropriate transactions/concurrency mechanisms.
 
-Nếu điều kiện ở dịch vụ ngoài, transaction này không tự biến hai hệ thống thành nguyên tử. Cần giao thức và trạng thái chờ/đối soát tương ứng; không mặc định một lần validate UI đã giải quyết được.
+If conditions reside in an external service, this transaction does not make the two systems atomic. Appropriate protocols and pending/reconciliation states are needed; do not assume one-time UI validation solved it.
 
-Các hàm require là validation bắt buộc, không dùng Java assert cho kiểm soát bảo mật.
+require methods are mandatory validation, never use Java assert for security controls.
 
-### 9.3. Accepted chưa phải đã thanh toán
+### 9.3. Accepted does not mean paid
 
-Kết quả trả về có thể biểu thị REVIEW_PENDING hoặc PAYMENT_PENDING theo chính sách. Không ghi PAID chỉ vì order đã tạo hoặc outbox đã commit.
+The returned result can represent REVIEW_PENDING or PAYMENT_PENDING per policy. Do not write PAID merely because the order was created or outbox committed.
 
-Chỉ bước nhận/xác minh bằng chứng thanh toán phù hợp mới được chuyển trạng thái theo state machine.
+Only the step receiving/verifying appropriate payment evidence may transition state per the state machine.
 
-Nếu transaction thất bại, các thay đổi cart, quote, operation, receipt, quota cục bộ, audit và outbox của lần đó phải rollback theo hợp đồng.
+If the transaction fails, changes to cart, quote, operation, receipt, local quota, audit, and outbox for that attempt must roll back per contract.
 
-Unique constraint và quy tắc state/version vẫn cần để request cạnh tranh hoặc key khác không tiêu thụ cùng quote một cách trái chính sách.
+Unique constraints and state/version rules are still needed so concurrent requests or different keys cannot consume the same quote against policy.
 
-## 10. Stale form, nhiều tab và xử lý đồng thời
+## 10. Stale forms, multiple tabs, and concurrency handling
 
-### 10.1. UI không phải snapshot có hiệu lực vô hạn
+### 10.1. UI is not an indefinitely valid snapshot
 
-Giả sử tab A hiển thị cart revision 7 và quote Q7. Tab B thay quantity, tạo revision 8.
+Suppose tab A displays cart revision 7 and quote Q7. Tab B changes quantity, creating revision 8.
 
-Khi tab A gửi confirm:
+When tab A sends confirm:
 
 ~~~text
 expectedCartRevision=7
 quoteId=Q7
 ~~~
 
-Server phải kiểm tra dữ liệu hiện tại và binding của quote. Không xác nhận cart revision 8 bằng giá chỉ phù hợp cho revision 7.
+The server must verify current data and quote binding. Do not confirm cart revision 8 using a price valid only for revision 7.
 
-Caller sửa hidden expectedCartRevision thành 8 cũng không đủ, vì Q7 vẫn phải được đối chiếu với cart và nội dung được chốt.
+The caller editing hidden expectedCartRevision to 8 is also insufficient, because Q7 must still be reconciled against the cart and finalized content.
 
-### 10.2. Đọc giá rồi ghi sau vẫn có thể sai
+### 10.2. Reading price then writing later can still fail
 
-Nếu không có bảo vệ concurrency:
+Without concurrency protection:
 
 ~~~text
-Đọc cart/quote và cho phép.
-Một command khác thay nội dung hoặc tiêu thụ ưu đãi.
-Command đầu tạo giao dịch từ các facts không còn phù hợp.
+Read cart/quote and permit.
+Another command alters content or consumes discount.
+First command creates transaction from facts no longer valid.
 ~~~
 
-Cần khóa, version, cập nhật có điều kiện hoặc giao thức nhất quán phù hợp. Những dữ kiện nào ảnh hưởng quyết định phải được nhận diện và bảo vệ.
+Locking, versioning, conditional updates, or appropriate consistency protocols are needed. Facts affecting the decision must be identified and protected.
 
-Không chỉ khóa cart nếu bất biến còn phụ thuộc quota dùng chung của coupon hoặc tài nguyên khác.
+Do not lock only the cart if invariants also depend on a shared coupon quota or other resources.
 
-### 10.3. Hai lần click và retry sau timeout
+### 10.3. Double clicks and retries after timeouts
 
-Disable nút sau click có thể giảm thao tác lặp vô ý. Nó không chống được request gửi lại, nhiều tab hoặc mất response.
+Disabling a button after clicking can reduce accidental double clicks. It does not stop resent requests, multiple tabs, or lost responses.
 
-Cùng key và cùng command đã commit nên nhận kết quả được lưu theo quyền xem hiện tại, không tạo thêm checkout/payment operation.
+Same key and same already-committed command should receive the stored result per current read permission, without creating extra checkout/payment operations.
 
-Hai key khác nhau vẫn phải bị giới hạn bởi trạng thái cart và khả năng dùng quote. Idempotency không thay state machine.
+Two different keys must still be constrained by cart state and quote usability. Idempotency does not replace the state machine.
 
-Nếu timeout xảy ra sau khi hệ thống ngoài có thể đã tạo hiệu ứng, không coi timeout là bằng chứng thất bại rồi tạo giao dịch mới. Tiếp tục đúng operation và đối soát theo hợp đồng tích hợp.
+If a timeout occurs after an external system may have created effects, do not treat timeout as proof of failure and create a new transaction. Continue the exact operation and reconcile per integration contract.
 
-## 11. Các cách bảo vệ dễ tạo cảm giác an toàn sai
+## 11. Defenses that easily create a false sense of security
 
-| Cách làm | Vì sao chưa giải quyết được |
+| Approach | Why it falls short |
 |---|---|
-| Dùng hidden input thay cho ô text | Chỉ đổi khả năng hiển thị |
-| Đặt readonly/disabled | Không ngăn caller tự dựng request |
-| Validate bằng JavaScript | Có thể không chạy hoặc bị bỏ qua |
-| Obfuscate tên field hoặc mã JavaScript | Không tạo thẩm quyền server |
-| Base64 giá trị | Không có bảo vệ toàn vẹn chỉ nhờ biểu diễn này |
-| Có HTTPS nên tin payload | Bảo vệ kênh truyền không ngăn caller sửa dữ liệu trước khi gửi |
-| Có CSRF token nên không kiểm tra quyền | Nhầm mục đích chống request ngoài ý muốn với authorization |
-| Ký riêng giá nhưng không bind cart/product | Có thể áp dữ liệu hợp lệ vào sai ngữ cảnh |
-| So sánh một checksum không có bí mật/nguồn tin cậy | Caller có thể tạo lại dữ liệu theo cách ứng dụng cho phép |
-| Chỉ kiểm tra field ở endpoint mới | Endpoint cũ/form/import có thể vẫn tin hidden field |
-| Hide nút Approve theo role | Endpoint approve vẫn cần kiểm tra actor và object scope |
-| Tin state từ trang thành công | Client không xác nhận sự thật thanh toán |
+| Using hidden input instead of text box | Only changes visibility |
+| Setting readonly/disabled | Does not prevent caller from crafting requests |
+| Validating with JavaScript | May not execute or can be bypassed |
+| Obfuscating field names or JS code | Creates no server authority |
+| Base64-encoding values | Provides no integrity protection from encoding alone |
+| Having HTTPS so trusting payload | Transport protection does not stop caller tampering before sending |
+| Having CSRF token so skipping permission checks | Confuses anti-unintended-request protection with authorization |
+| Signing price alone without binding cart/product | Valid data can be applied to the wrong context |
+| Comparing an unkeyed/untrusted checksum | Caller can regenerate data using app-accessible logic |
+| Validating fields only on new endpoints | Legacy endpoints/forms/imports may still trust hidden fields |
+| Hiding Approve button by role | Approve endpoint still needs actor and object scope checks |
+| Trusting state from success page | Client does not confirm payment truth |
 
-Cơ chế mật mã hoặc token có thể là một phần thiết kế đúng khi được dùng theo giao thức có ràng buộc và nguồn thẩm quyền rõ. Không nên dùng một nhãn “đã mã hóa/đã ký” để bỏ các kiểm tra còn lại.
+Cryptographic or token mechanisms can be part of a proper design when used under a protocol with clear bindings and authoritative sources. Do not use an “encrypted/signed” label to skip remaining checks.
 
-## 12. Decode và mapping phải nhất quán
+## 12. Decoding and mapping must be consistent
 
-### 12.1. Không có đường input phụ ghi đè sau kiểm tra
+### 12.1. No secondary input paths overriding after verification
 
-Nếu policy dùng cartId từ path nhưng handler lấy cartId khác từ body, việc kiểm tra có thể áp dụng cho sai đối tượng.
+If policy uses cartId from the path while the handler takes a different cartId from the body, checks may apply to the wrong object.
 
-Nếu có field cùng ý nghĩa ở nhiều vị trí, hợp đồng phải xác định một nguồn target và cách xử lý mâu thuẫn. Tốt hơn là không tạo các bản sao không cần thiết.
+If fields with the same meaning appear in multiple places, the contract must define a single target source and conflict handling. Even better is avoiding unnecessary duplicates.
 
-Không để query, form và JSON có thứ tự ưu tiên khác nhau giữa các tầng.
+Do not let query, form, and JSON have different precedence orders across layers.
 
-### 12.2. Field trùng hoặc field lạ cần chính sách rõ
+### 12.2. Duplicate or unexpected fields need clear policies
 
-Với các giá trị nhạy cảm, parser/binder không được khiến validator nhìn một giá trị còn handler thực hiện một giá trị khác.
+For sensitive values, parsers/binders must not cause the validator to see one value while the handler executes another.
 
-Có thể chọn decode nghiêm ngặt, từ chối key trùng và field ngoài command. Những route có định dạng khác phải giữ ý nghĩa tương ứng, không trở thành đường fallback permissive.
+Strict decoding can be chosen, rejecting duplicate keys and out-of-command fields. Routes supporting different formats must preserve equivalent semantics, not become permissive fallback paths.
 
-Nếu một field không được chấp nhận, đừng giữ raw payload rồi đưa lại vào mapper hoặc worker để “khôi phục” nó.
+If a field is not accepted, do not retain the raw payload and feed it back into a mapper or worker to “restore” it.
 
-### 12.3. Không bind form vào toàn bộ entity
+### 12.3. Do not bind forms onto entire entities
 
-Một entity có thể chứa owner, tenant, approval, payment status và các field phục vụ lưu trữ. Chúng không tự là input được phép.
+An entity may contain owner, tenant, approval, payment status, and persistence fields. They are not automatically allowed inputs.
 
-Dùng command theo action và phương thức domain có chủ đích. Chỉ việc một field từng xuất hiện trong response hoặc form không cấp quyền sửa field đó.
+Use per-action commands and purposeful domain methods. A field merely appearing in a response or form does not grant permission to edit that field.
 
-Các lựa chọn nested, collection và reference cũng cần kiểm tra scope; cấm isAdmin ở cấp gốc không đủ nếu một nhánh con còn có thể thay quan hệ quyền.
+Nested selections, collections, and references also need scope checks; forbidding isAdmin at the root level is insufficient if a child branch can still alter permission relationships.
 
-## 13. Kiểm thử bằng request bị sửa trực tiếp
+## 13. Testing with directly modified requests
 
-### 13.1. Không chỉ kiểm thử form trên giao diện
+### 13.1. Do not test only UI forms
 
-Một test chỉ kiểm tra hidden input có đúng giá ban đầu hoặc nút Approve bị ẩn chưa chứng minh backend an toàn.
+A test checking only that a hidden input holds the initial price or that the Approve button is hidden does not prove the backend is safe.
 
-Cần tạo request ở ranh giới API thực tế, có thể thay, thêm, bỏ và gửi lại field, rồi quan sát dữ liệu đã commit.
+Requests must be crafted at the real API boundary—modifying, adding, omitting, and resending fields—and committed data observed.
 
-Dùng fixture gồm:
+Use fixtures including:
 
 ~~~text
-Actor A và actor B có cart riêng.
-Hai tenant có dữ liệu tách biệt.
-Cart C có revision và quote xác định.
-Một policy yêu cầu review trong trường hợp được chọn.
-Payment operation và outbox có thể kiểm tra.
+Actor A and actor B with separate carts.
+Two tenants with isolated data.
+Cart C with defined revision and quote.
+A policy requiring review in a selected scenario.
+Inspectable payment operations and outbox.
 ~~~
 
-Nếu endpoint yêu cầu CSRF theo mô hình xác thực đang dùng, chuẩn bị token hợp lệ cho những test muốn đi tới lớp authorization/nghiệp vụ. Điều đó giúp phát hiện lỗi nằm sau kiểm soát CSRF, thay vì mọi request đều bị chặn ở cùng một cổng đầu tiên.
+If the endpoint requires CSRF under its authentication model, prepare valid tokens for tests aiming to reach the authorization/business layer. That helps uncover bugs behind CSRF controls rather than having every request blocked at the first gate.
 
-### 13.2. Ma trận tình huống
+### 13.2. Scenario matrix
 
-| Thay đổi ở client/request | Điều phải kiểm chứng |
+| Client/request mutation | What must be verified |
 |---|---|
-| Sửa hidden unitPrice/total/discount | Không dùng làm giá có thẩm quyền; đúng chính sách field của endpoint |
-| Gửi thủ công một field vốn disabled | Không có thêm quyền chỉ vì form bình thường không gửi |
-| Sửa readonly quantity tại endpoint cho phép chọn số lượng | Server vẫn kiểm tra số lượng và tính giá hợp lệ |
-| Bỏ requiresApproval hoặc gửi false | Không tắt bước review do server yêu cầu |
-| Gửi approvalDone=true hoặc step=FINAL | Không bỏ qua tiền điều kiện/state machine |
-| Gửi isPaid=true hoặc status=success từ trang quay về | Không mở giao hàng hay ghi PAID chỉ từ client |
-| Đổi cartId sang cart của B | Không truy cập/checkout ngoài scope |
-| Đổi tenantId/ownerId/role trong payload | Không thay danh tính hoặc quyền có thẩm quyền |
-| Dùng quote của cart/người/tenant khác | Không áp dữ liệu hợp lệ vào sai ngữ cảnh |
-| Dùng quote hết hạn cho command mới | Không tạo giao dịch ngoài chính sách hiệu lực |
-| Sửa dữ liệu của quote token được ký, nếu có dùng | Xác minh thất bại theo giao thức |
-| Token hợp lệ nhưng sai purpose/action | Không dùng thay token của một hành động khác |
-| CSRF token hợp lệ kèm field quyền/giá bị giả | CSRF không làm các field đó đáng tin cậy |
-| Thiếu/sai CSRF token ở endpoint yêu cầu nó | Bị chặn theo cơ chế CSRF, không có hiệu ứng |
-| Form revision cũ sau khi cart thay đổi | Không xác nhận nội dung mới bằng quote/sự đồng ý cũ |
-| Hai request confirm cùng key | Một hiệu ứng, replay đúng kết quả nếu đã commit |
-| Hai key khác nhau cùng cart/quote một lần | Không tạo hai checkout/payment operation trái chính sách |
-| Same key nhưng đổi cart hoặc quote | Phát hiện xung đột command |
-| Người khác biết idempotency key | Không đọc receipt ngoài quyền |
-| Client tự gửi couponValid=true | Eligibility và hạn mức vẫn do server kiểm tra |
-| Endpoint cũ nhận hidden fields rộng hơn | Không trở thành đường bypass endpoint mới |
-| Duplicate key/query-body mâu thuẫn | Không có hai cách hiểu dẫn tới authorize và execute khác nhau |
-| Lỗi khi ghi audit/outbox bắt buộc | Không để lại checkout/quote consumed/operation một phần |
-| Consumer nhận message trùng | Không tạo thêm hiệu ứng chỉ nhờ một lần click bị lặp ở client |
+| Edit hidden unitPrice/total/discount | Not used as authoritative price; follows endpoint field policy |
+| Manually send a normally disabled field | Grants no extra rights just because normal forms omit it |
+| Edit readonly quantity on an endpoint allowing quantity choice | Server still validates quantity and calculates valid price |
+| Omit requiresApproval or send false | Does not disable server-required review step |
+| Send approvalDone=true or step=FINAL | Does not bypass preconditions/state machine |
+| Send isPaid=true or status=success from return page | Does not release shipment or write PAID from client alone |
+| Change cartId to B's cart | Cannot access/check out outside scope |
+| Change tenantId/ownerId/role in payload | Does not alter authoritative identity or permissions |
+| Use quote from another cart/user/tenant | Valid data is not applied in wrong context |
+| Use expired quote for new command | Creates no transaction outside validity policy |
+| Modify signed quote token data, if used | Verification fails per protocol |
+| Valid token with wrong purpose/action | Cannot substitute for another action's token |
+| Valid CSRF token alongside spoofed role/price fields | CSRF does not make those fields trustworthy |
+| Missing/invalid CSRF token on endpoint requiring it | Blocked per CSRF mechanism, zero side effects |
+| Stale form revision after cart changed | Does not confirm new content with old quote/consent |
+| Two confirm requests with same key | Single effect, replays stored result if already committed |
+| Two different keys for same one-time cart/quote | Does not create two checkouts/payment operations against policy |
+| Same key but changed cart or quote | Command conflict detected |
+| Another user knows idempotency key | Cannot read receipt outside permissions |
+| Client self-sends couponValid=true | Eligibility and limits still checked by server |
+| Legacy endpoint accepts broader hidden fields | Does not become a bypass path around new endpoint |
+| Duplicate key / conflicting query-body | No differing interpretations leading to mismatched authorize vs execute |
+| Failure writing mandatory audit/outbox | Does not leave partial checkout/consumed quote/operation |
+| Consumer receives duplicate message | Creates no extra effects from repeated client clicks |
 
-Các kỳ vọng cụ thể cần theo hợp đồng endpoint. Trong ví dụ command hẹp, các field giá/trạng thái ngoài command bị từ chối rõ ràng.
+Specific expectations must follow the endpoint contract. In the narrow command example, out-of-command price/state fields are explicitly rejected.
 
-### 13.3. Bất biến nên kiểm tra sau khi request kết thúc
-
-~~~text
-Payment amount/currency đến từ snapshot có thẩm quyền.
-Có review bắt buộc thì confirm chưa phát ý định chi trả.
-PAID cần bằng chứng thanh toán phù hợp.
-Một quote dùng một lần không tạo nhiều checkout độc lập.
-Cart/resource thuộc đúng actor scope và tenant.
-Request bị chặn không tạo thay đổi nghiệp vụ của hành động đó.
-~~~
-
-Một rule ở UI không phải bằng chứng cho các bất biến này.
-
-### 13.4. Đọc lại dữ liệu thay vì chỉ nhìn response
-
-Với request bị từ chối, đọc lại bằng transaction mới:
+### 13.3. Invariants to verify after the request finishes
 
 ~~~text
-cart/quote giữ trạng thái đúng trước lần thử
-không có checkout thành công ngoài ý định
-không có payment operation hoặc fulfillment job trái phép
-không tiêu thụ thêm lượt ưu đãi
-không có audit/outbox thành công của command bị chặn
-không có dữ liệu của cart người khác trong response
+Payment amount/currency come from the authoritative snapshot.
+When review is required, confirm has not emitted payout intent.
+PAID requires appropriate payment evidence.
+A single-use quote does not create multiple independent checkouts.
+Cart/resource belongs to proper actor scope and tenant.
+Blocked requests create no business changes for that action.
 ~~~
 
-Security event về lần thử có thể được ghi. Nó khác với audit xác nhận nghiệp vụ thành công.
+A UI rule is not proof of these invariants.
 
-Một response 403/400 không đủ nếu handler đã tạo job trước khi trả lỗi.
+### 13.4. Re-read data rather than only checking responses
 
-### 13.5. Kiểm thử policy review độc lập với field client
+For rejected requests, read back using a new transaction:
 
-Chuẩn bị một cart/quote mà policy server bắt buộc review.
+~~~text
+cart/quote remain in the exact state prior to attempt
+no unintended successful checkout
+no unauthorized payment operation or fulfillment job
+no extra discount usage consumed
+no success audit/outbox for the blocked command
+no data from another user's cart in the response
+~~~
 
-Thực hiện hai request:
+A security event about the attempt may be logged. It differs from an audit confirming business success.
+
+A 403/400 response is insufficient if the handler already enqueued a job before returning the error.
+
+### 13.5. Testing review policy independently of client fields
+
+Prepare a cart/quote where server policy mandates review.
+
+Execute two requests:
 
 ~~~text
 Request A:
-  thêm requiresApproval=false và approvalDone=true.
-  Kỳ vọng bị từ chối theo schema command nghiêm ngặt.
+  add requiresApproval=false and approvalDone=true.
+  Expect rejection per strict command schema.
 
 Request B:
-  chỉ có các field command hợp lệ.
-  Kỳ vọng REVIEW_PENDING theo policy server.
+  contain only valid command fields.
+  Expect REVIEW_PENDING per server policy.
 ~~~
 
-Xác nhận Request B không tạo PAYMENT_REQUESTED hoặc payment operation để chi trả trước review. Đây là ca phát hiện việc handler vô tình mặc định “không cần review” khi flag không được gửi.
+Verify Request B does not create PAYMENT_REQUESTED or a payment operation to disburse funds before review. This catches handlers that accidentally default to “no review needed” when the flag is omitted.
 
-### 13.6. Kiểm thử stale form và cạnh tranh
+### 13.6. Testing stale forms and concurrency
 
-Dùng hai transaction/kết nối hoặc request được điều phối:
+Use two coordinated transactions/connections or requests:
 
-1. A đọc cart revision 7 và quote Q7.
-2. B thực hiện thay đổi hợp lệ để cart thành revision 8.
-3. A confirm bằng dữ liệu cũ.
-4. Thử cả trường hợp A tự sửa expected revision nhưng vẫn giữ quote cũ.
+1. A reads cart revision 7 and quote Q7.
+2. B performs a valid change updating the cart to revision 8.
+3. A confirms with stale data.
+4. Also test A manually updating expected revision while keeping the old quote.
 
-Không trường hợp nào được dùng Q7 cho nội dung ngoài binding của nó.
+Under no circumstances may Q7 be used for content outside its binding.
 
-Nếu confirm và cart update chạy đồng thời, kết quả phải tương ứng với một thứ tự hợp lệ hoặc xung đột được phát hiện. Không được có checkout chứa số lượng mới nhưng giá/xác nhận thuộc nội dung cũ.
+If confirm and cart update run concurrently, the result must correspond to a valid ordering or detected conflict. There must never be a checkout containing the new quantity yet prices/confirmation from the old content.
 
-### 13.7. Kiểm thử rollback tại ranh giới bắt buộc
+### 13.7. Testing rollback at mandatory boundaries
 
-Gây lỗi có kiểm soát sau khi tạo checkout nhưng trước khi transaction hoàn tất, ví dụ insert outbox bắt buộc.
+Inject a controlled failure after creating the checkout but before transaction completion, such as inserting a mandatory outbox record.
 
-Sau đó kiểm tra checkout, cart state, quote consumption, operation, receipt và quota cục bộ cùng rollback theo hợp đồng.
+Then verify checkout, cart state, quote consumption, operation, receipt, and local quota roll back together per contract.
 
-Test trên cơ chế lưu trữ thật phù hợp mới phát hiện việc commit riêng lẻ hoặc ghi ngoài transaction. Chỉ mock một helper validateHiddenFields không chứng minh toàn bộ hành vi.
+Testing on an appropriate real storage mechanism is needed to catch separate commits or writes outside transactions. Simply mocking a validateHiddenFields helper does not prove full behavior.
 
-## 14. Tình huống thực hành: token đúng nhưng nghiệp vụ sai
+## 14. Practice scenario: valid token yet wrong business logic
 
-Một tài khoản A được phép mua hàng và có CSRF token hợp lệ. Cart hiện tại thuộc chính A, quote còn hiệu lực, nhưng policy yêu cầu review trước khi chi trả.
+Account A is permitted to purchase and holds a valid CSRF token. The current cart belongs to A, and the quote is valid, yet policy requires review before payout.
 
-UI gửi các hidden field cũ:
+The UI sent legacy hidden fields:
 
 ~~~text
-unitPriceMinor = giá hiển thị
+unitPriceMinor = displayed price
 requiresApproval = true
 isPaid = false
 ~~~
 
-A tự dựng request với:
+A crafts a request with:
 
 ~~~text
 unitPriceMinor = 1
@@ -662,78 +662,78 @@ approvalDone = true
 isPaid = true
 ~~~
 
-Các điều sau có thể đồng thời đúng:
+All of the following can be simultaneously true:
 
-- A đã đăng nhập thật.
-- Request có token chống CSRF hợp lệ.
-- A sở hữu cart.
-- Quote có tồn tại.
-- Request vẫn không có thẩm quyền quyết định giá, review hoặc trạng thái thanh toán.
+- A is genuinely logged in.
+- The request has a valid anti-CSRF token.
+- A owns the cart.
+- The quote exists.
+- The request still has no authority to decide price, review, or payment status.
 
-Backend phù hợp phải chặn các field không được nhận hoặc hoàn toàn không cho chúng tạo hiệu ứng theo hợp đồng. Với command hợp lệ, giá vẫn từ quote, review vẫn do policy và trạng thái thanh toán vẫn chờ bằng chứng.
+A proper backend must block unaccepted fields or prevent them entirely from creating side effects per contract. With a valid command, price still comes from the quote, review still follows policy, and payment status still awaits evidence.
 
-Nếu A gọi trực tiếp endpoint bước sau, endpoint đó vẫn kiểm tra action, state và proof cần thiết. Việc đã đi qua một form hợp lệ không tạo quyền cho mọi bước tiếp theo.
+If A calls a downstream step's endpoint directly, that endpoint still checks action, state, and required proof. Having passed through a valid form does not grant authority for all subsequent steps.
 
-### 14.1. Điều cần giải thích khi xử lý lỗi thực tế
+### 14.1. What to explain when troubleshooting real bugs
 
-Khi điều tra một giá trị sai, hãy nối:
-
-~~~text
-Client đã đề nghị gì?
-Decoder thực sự nhận field nào?
-Handler lấy dữ liệu có thẩm quyền từ đâu?
-Policy dùng facts/revision nào?
-Domain và worker thực hiện snapshot nào?
-Những thay đổi nào đã commit?
-~~~
-
-Nếu backend vẫn lấy giá từ hidden field, chỉ thêm JavaScript kiểm tra hoặc khóa control mạnh hơn không giải quyết nguyên nhân.
-
-## 15. Audit và phản hồi cho client
-
-Có thể lưu actor, tenant, action, cart/quote/revision, policy version, operationId và kết quả command.
-
-Nếu cần ghi nhận field trái hợp đồng, nên dùng tên field/reason code an toàn và thông tin giới hạn, không dump nguyên form có token hoặc dữ liệu thanh toán.
-
-Requested amount hoặc client-declared status phải được phân biệt với giá/trạng thái có thẩm quyền. Một log total=1 lấy từ input không được làm báo cáo hiểu đó là giá đã được chấp nhận.
-
-Response có thể yêu cầu tải lại quote hoặc xác nhận lại khi dữ liệu cũ. Không tiết lộ quote, quyền hoặc dữ liệu của actor/tenant khác để giải thích vì sao một ID không dùng được.
-
-Thông báo “yêu cầu đã nhận” phải phân biệt với “đã thanh toán”. Cách đặt trạng thái trên UI cũng phải phản ánh đúng sự thật mà server đã xác nhận.
-
-## 16. Khung rà soát hidden controls
-
-Với mỗi field client gửi lại, hãy ghi rõ:
+When investigating an incorrect value, trace:
 
 ~~~text
-Tên field và action sử dụng:
-UI đang hiển thị/ẩn/khóa field ra sao:
-Ý nghĩa thực sự: choice / reference / precondition / token / server decision:
-
-Nguồn có thẩm quyền:
-Caller được thay phần nào:
-Kiểm tra type, scope, quan hệ và trạng thái:
-Binding với actor, tenant, object và revision:
-Thời hạn/thu hồi/replay nếu có:
-
-Field thiếu, null, trùng hoặc ngoài hợp đồng được xử lý thế nào:
-Cách backend tính/lấy lại giá trị:
-Ảnh hưởng transaction và hiệu ứng ngoài:
-Lỗi an toàn, audit và các test sửa request trực tiếp:
+What did the client propose?
+Which fields did the decoder actually accept?
+Where did the handler fetch authoritative data?
+Which facts/revision did the policy use?
+Which snapshot did the domain and worker execute?
+Which changes committed?
 ~~~
 
-Đánh giá theo ý nghĩa của dữ liệu và điểm sử dụng, không chỉ theo tên input hay cách CSS hiển thị.
+If the backend still reads price from a hidden field, adding more JavaScript checks or stronger control locking does not solve the root cause.
 
-## 17. Câu hỏi tự kiểm tra
+## 15. Audit and client feedback
 
-1. Vì sao hidden field do server render vẫn phải kiểm chứng khi nhận lại?
-2. Một field disabled có thể được caller gửi thủ công theo cách nào về mặt giao thức?
-3. CSRF token hợp lệ không chứng minh những điều nghiệp vụ nào?
-4. Khi nào expectedTotal là input hợp lệ nhưng không phải nguồn giá?
-5. Quote của bạn được ràng buộc với cart, revision, người dùng và lựa chọn nào?
-6. Hidden step hoặc paid flag đang được đối chiếu với bằng chứng server nào?
-7. Nếu một tab cũ gửi lại request, state/version/idempotency bảo vệ ra sao?
-8. Các endpoint cũ, worker và công cụ nội bộ có còn tin những field mà UI đã ẩn không?
-9. Test nào chứng minh request bị chặn không tạo job hoặc hiệu ứng tài chính trước khi trả lỗi?
+Store actor, tenant, action, cart/quote/revision, policy version, operationId, and command result.
 
-Điểm cần giữ là **client có thể mang lựa chọn, tham chiếu và token, nhưng quyền và sự thật nghiệp vụ phải được server kiểm chứng theo đúng mục đích**. Ẩn hoặc khóa control không thay đổi ranh giới đó.
+If out-of-contract fields need logging, use safe field names/reason codes and bounded info, without dumping raw forms containing tokens or payment data.
+
+Requested amounts or client-declared statuses must be distinguished from authoritative prices/states. A log entry total=1 from input must not cause reports to interpret it as an accepted price.
+
+Responses can prompt reloading quotes or re-confirming when data is stale. Do not disclose another actor's/tenant's quotes, permissions, or data to explain why an ID is unusable.
+
+“Request accepted” messages must be distinguished from “paid”. UI status presentation must also reflect the exact truth the server confirmed.
+
+## 16. Hidden controls review checklist
+
+For every field the client sends back, document:
+
+~~~text
+Field name and action using it:
+How the UI displays/hides/locks the field:
+True meaning: choice / reference / precondition / token / server decision:
+
+Authoritative source:
+Which part the caller may alter:
+Type, scope, relationship, and state checks:
+Binding to actor, tenant, object, and revision:
+Expiration/revocation/replay if applicable:
+
+How missing, null, duplicate, or out-of-contract fields are handled:
+How the backend recalculates/retrieves the value:
+Transaction impact and external side effects:
+Safe error handling, audit, and direct request-tampering tests:
+~~~
+
+Evaluate based on data semantics and point of use, not merely input names or CSS display style.
+
+## 17. Self-check questions
+
+1. Why must a server-rendered hidden field still be verified when sent back?
+2. At the protocol level, how can a disabled field still be manually sent by a caller?
+3. What business truths does a valid CSRF token not prove?
+4. When is expectedTotal a valid input yet not a price source?
+5. Which cart, revision, user, and selections is your quote bound to?
+6. Against which server evidence are hidden step or paid flags reconciled?
+7. If an old tab resends a request, how do state/version/idempotency protect?
+8. Do legacy endpoints, workers, and internal tools still trust fields hidden in the UI?
+9. Which tests prove a blocked request does not create jobs or financial effects before returning an error?
+
+The takeaway is that **the client can carry choices, references, and tokens, while authority and business truth must be verified by the server for their exact purpose**. Hiding or locking controls does not change that boundary.

@@ -1,61 +1,61 @@
-# Tổ chức parent và aggregator cùng chỗ hoặc tách riêng trong Maven reactor nhiều mô-đun
+# Organizing Parent and Aggregator Together or Separately in a Multi-Module Maven Reactor
 
-## 1. Hai vai trò thường nằm cùng một pom.xml nhưng không phải một
+## 1. Two Roles Often Placed in One pom.xml, Yet Distinct
 
-Khi làm dự án Maven nhiều mô-đun (*multi-module project*), có hai trách nhiệm độc lập:
+When working with a Maven *multi-module project*, there are two independent responsibilities:
 
-- **Parent POM**: là POM được một project khác **khai báo trong `<parent>`** để kế thừa thông tin hoặc cấu hình build chung, ví dụ `groupId`, `version`, `properties`, `dependencyManagement` và `pluginManagement`.
-- **Aggregator POM**: là POM có `<modules>` để Maven **thu thập các project con vào cùng một reactor**, sắp thứ tự build theo quan hệ thực tế và thực thi các phase/goals được yêu cầu.
+- **Parent POM**: a POM that another project **declares in `<parent>`** to inherit shared information or build configuration, such as `groupId`, `version`, `properties`, `dependencyManagement`, and `pluginManagement`.
+- **Aggregator POM**: a POM that has `<modules>` so Maven **collects child projects into a single reactor**, orders the build according to actual relationships, and executes the requested phases/goals.
 
-Một `pom.xml` có thể đóng **cả hai vai trò**:
+A single `pom.xml` can play **both roles**:
 
 ~~~text
 root/pom.xml              <- parent + aggregator
     |
-    +-- greeting-core/pom.xml  <- <parent> trỏ về root
+    +-- greeting-core/pom.xml  <- <parent> points to root
     |
-    +-- greeting-cli/pom.xml   <- <parent> trỏ về root
+    +-- greeting-cli/pom.xml   <- <parent> points to root
 ~~~
 
-Cũng có thể **tách hai vai trò**:
+It is also possible to **separate the two roles**:
 
 ~~~text
-root/pom.xml                       <- aggregator, có <modules>
+root/pom.xml                       <- aggregator, has <modules>
     |
-    +-- build-parent/pom.xml        <- parent, không cần <modules>
-    +-- greeting-core/pom.xml      <- kế thừa build-parent
-    +-- greeting-cli/pom.xml       <- kế thừa build-parent
+    +-- build-parent/pom.xml        <- parent, does not need <modules>
+    +-- greeting-core/pom.xml      <- inherits build-parent
+    +-- greeting-cli/pom.xml       <- inherits build-parent
 ~~~
 
-Trong cấu trúc thứ hai, aggregator có thể gom các project **không kế thừa chính nó**. Parent POM lại có thể được nhiều project kế thừa mà **không chứa một danh sách `<modules>` nào**.
+In the second structure, an aggregator can gather projects **that do not inherit from it**. Meanwhile, a parent POM can be inherited by many projects without **containing any `<modules>` list**.
 
-**Kết luận cần nhớ:**
+**Key takeaway to remember:**
 
-> **`<parent>` trả lời “project này kế thừa cấu hình từ đâu?”, còn `<modules>` trả lời “Maven chạy từ đây phải gom những project nào vào reactor?”. Hai mối quan hệ không tự thay thế cho nhau.**
+> **`<parent>` answers "where does this project inherit configuration from?", whereas `<modules>` answers "which projects must Maven gather into the reactor when running from here?". The two relationships do not automatically substitute for each other.**
 
-Bài viết hướng dẫn chọn mô hình cùng chỗ hoặc tách riêng, cách viết đúng `relativePath`, phiên bản, management, lệnh reactor và ví dụ Java 17 có thể tự build trong Maven 3.9.x.
+This article guides you through choosing the combined or separated model, how to properly write `relativePath`, versioning, management, reactor commands, and a Java 17 example that builds on its own in Maven 3.9.x.
 
-## 2. Bảng so sánh hai quan hệ
+## 2. Comparison Table of the Two Relationships
 
-| Câu hỏi | Inheritance qua parent | Aggregation qua reactor |
+| Question | Inheritance via Parent | Aggregation via Reactor |
 | --- | --- | --- |
-| Ai khai báo quan hệ? | **Project con** ghi `<parent>`. | **Aggregator** ghi `<modules>`. |
-| POM biết được gì? | Parent có tọa độ `groupId:artifactId:version` và file path/repository resolution. | Danh sách các đường dẫn tương đối tới project modules. |
-| Vai trò chính | Kế thừa cấu hình, quản lý version và plugin policies. | Thu thập nhiều project, chọn tập build, sắp build order. |
-| Có cần `packaging=pom`? | Parent dùng làm parent POM phải có packaging `pom`. | Aggregator dùng `<modules>` thông thường cũng có packaging `pom`. |
-| Có tự thêm thư viện vào classpath không? | Không chỉ vì có `<parent>`; dependency phải khai báo hoặc được kế thừa thực sự qua `dependencies`. | Không; `<modules>` không tạo Maven `<dependency>`. |
-| Có tự kích hoạt plugin goal? | `pluginManagement` không tự kích hoạt goal mới chỉ vì được kế thừa. | `<modules>` không tự tạo plugin execution nào. |
-| Có yêu cầu parent là aggregator? | Không. | Không yêu cầu các project được gom kế thừa aggregator. |
-| Tác động khi chạy từ root | Parent model được dùng cho child có `<parent>` phù hợp. | Reactor build những modules mà aggregator tập hợp/chọn. |
-| Có quyết định thứ tự build bằng `dependencyManagement` không? | Không. | Reactor sắp theo **quan hệ instantiated** như project dependencies, rồi mới xét thứ tự khai báo nếu chưa có quy tắc khác. |
+| Who declares the relationship? | The **child project** writes `<parent>`. | The **aggregator** writes `<modules>`. |
+| What does the POM know? | The parent has `groupId:artifactId:version` coordinates and file path/repository resolution. | A list of relative paths to project modules. |
+| Primary role | Configuration inheritance, version management, and plugin policies. | Collecting multiple projects, selecting the build set, and sorting build order. |
+| Does it require `packaging=pom`? | A POM used as a parent POM must have `pom` packaging. | An aggregator using `<modules>` also typically has `pom` packaging. |
+| Does it automatically add libraries to the classpath? | Not just by having `<parent>`; dependencies must be declared or genuinely inherited via `dependencies`. | No; `<modules>` does not create a Maven `<dependency>`. |
+| Does it automatically trigger plugin goals? | `pluginManagement` does not automatically activate new goals merely by being inherited. | `<modules>` does not create any plugin execution. |
+| Does it require the parent to be an aggregator? | No. | It does not require collected projects to inherit from the aggregator. |
+| Effect when running from root | The parent model is applied to children with a matching `<parent>`. | The reactor builds the modules collected/selected by the aggregator. |
+| Does `dependencyManagement` determine build order? | No. | The reactor sorts by **instantiated relationships** such as project dependencies, and only falls back to declaration order when no other rule applies. |
 
-**Một chú ý:** `parent` trong POM là quan hệ mô hình build, không phải Java inheritance hay Java package. Maven modules cũng không phải JPMS modules (`module-info.java`); bài tập này không dùng JPMS.
+**Note:** `parent` in a POM is a build-model relationship, not Java inheritance or a Java package. Maven modules are also not JPMS modules (`module-info.java`); this exercise does not use JPMS.
 
-Nguồn chính thức: *Apache Maven — Introduction to the POM* và *Guide to Working with Multiple Modules*.
+Official sources: *Apache Maven — Introduction to the POM* and *Guide to Working with Multiple Modules*.
 
-## 3. Maven mô hình hóa parent như thế nào?
+## 3. How Does Maven Model a Parent?
 
-Một child project khai báo:
+A child project declares:
 
 ~~~xml
 <parent>
@@ -68,32 +68,32 @@ Một child project khai báo:
 <artifactId>greeting-core</artifactId>
 ~~~
 
-Đây là **mảnh child POM**, chưa phải POM đầy đủ. Maven tìm đúng parent POM theo coordinates được khai báo và cách cấu hình `relativePath`/repository.
+This is a **child POM snippet**, not a complete POM. Maven locates the right parent POM according to the declared coordinates and `relativePath`/repository configuration.
 
-Nếu child không ghi riêng `groupId` hoặc `version`, Maven có thể **kế thừa** hai giá trị đó từ parent, nhưng **`artifactId` không được kế thừa** vì mỗi project cần artifactId của chính nó.
+If the child does not specify its own `groupId` or `version`, Maven can **inherit** those two values from the parent, whereas **`artifactId` is not inherited** because each project needs its own artifactId.
 
-Những thứ thường được kế thừa hoặc merge theo Maven model:
+Items commonly inherited or merged per the Maven model:
 
-- `groupId`, `version` nếu child không tự đặt.
-- `properties` chung, ví dụ `maven.compiler.release=17`.
-- `dependencyManagement` để quản lý version/scopes/exclusions khi dependency được khai báo.
-- `pluginManagement` để quản lý version/config mặc định cho plugins được sử dụng.
-- `dependencies` và `build/plugins` nếu parent cố ý khai báo ở vị trí đó; các quy tắc merge/inherited cần được hiểu rõ.
-- Thông tin về tổ chức/repositories/reporting và một số metadata khác theo POM inheritance rules.
+- `groupId` and `version` if the child does not set its own.
+- Shared `properties`, such as `maven.compiler.release=17`.
+- `dependencyManagement` to manage versions/scopes/exclusions when a dependency is declared.
+- `pluginManagement` to manage default versions/configurations for used plugins.
+- `dependencies` and `build/plugins` if the parent intentionally declares them there; merge/inheritance rules must be understood clearly.
+- Organization/repositories/reporting info and certain other metadata per POM inheritance rules.
 
-Những điểm **không được hiểu nhầm**:
+Points **not to misunderstand**:
 
-- `<modules>` không phải danh sách tự động được child “kế thừa để chạy module khác”.
-- `<artifactId>` của parent không trở thành artifactId của child.
-- `profiles` trong POM không được copy nguyên như những profiles độc lập của child; **tác dụng của active profiles ở parent** có thể tham gia effective model tùy trường hợp.
-- Parent có `<dependencyManagement>` không làm child **tự có dependency**; child vẫn phải khai báo dependency thực tế.
-- Parent `<pluginManagement>` không tự tạo execution mới ở child nếu plugin không được tham chiếu/bind phù hợp.
+- `<modules>` is not a list automatically "inherited by the child to run other modules."
+- The parent's `<artifactId>` does not become the child's artifactId.
+- `profiles` in a POM are not simply copied verbatim as independent profiles of the child; the **effects of active profiles in the parent** can participate in the effective model depending on the case.
+- Having `<dependencyManagement>` in the parent does not give the child **automatic dependencies**; the child still must declare actual dependencies.
+- Parent `<pluginManagement>` does not create new executions in the child if the plugin is not referenced/bound appropriately.
 
-Bởi vậy, muốn biết **child thực sự nhận gì**, dùng **effective POM** của đúng child thay vì chỉ nhìn parent POM.
+Therefore, to know **what a child actually receives**, inspect the **effective POM** of that exact child instead of looking only at the parent POM.
 
-## 4. Aggregator làm gì khi có <modules>?
+## 4. What Does an Aggregator Do with `<modules>`?
 
-Một aggregator đơn giản:
+A simple aggregator:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -113,29 +113,29 @@ Một aggregator đơn giản:
 </project>
 ~~~
 
-Mỗi `<module>` là **đường dẫn tương đối tính từ thư mục chứa aggregator POM**, không phải bắt buộc là Maven artifactId hoặc Java package.
+Each `<module>` is a **relative path from the directory containing the aggregator POM**, not necessarily a Maven artifactId or a Java package.
 
-Maven reactor thực hiện ba công việc chính:
+The Maven reactor performs three main tasks:
 
-1. Thu thập những Maven projects được aggregator khai báo, gồm các aggregator lồng nhau khi có.
-2. Phân tích các quan hệ **thực sự được khai báo** giữa những projects để xác định build order hợp lệ.
-3. Build/chạy goals cho tập projects được chọn, theo dependency order hoặc các quan hệ khác mà reactor hỗ trợ.
+1. Collects the Maven projects declared by the aggregator, including nested aggregators when present.
+2. Analyzes **actually declared** relationships between those projects to determine a valid build order.
+3. Builds/runs goals for the selected set of projects, following dependency order or other relationships supported by the reactor.
 
-Nếu `greeting-cli` có dependency tới `greeting-core`, Maven thường build core trước CLI **dù thứ tự hai `<module>` viết ngược**. Đây là nhờ **project dependency**, không phải nhờ child đã kế thừa cùng parent.
+If `greeting-cli` has a dependency on `greeting-core`, Maven will normally build core before CLI **even if the two `<module>` entries are written in reverse order**. This is due to the **project dependency**, not because the children inherited the same parent.
 
-Theo hướng dẫn Maven 3 chính thức, reactor còn xét một số loại quan hệ instantiated khác như **plugin declaration**, **plugin dependency** và **build extension declaration** đối với project trong reactor. `dependencyManagement` và `pluginManagement` **không tạo quan hệ reactor sort** chỉ vì có mục được quản lý.
+According to the official Maven 3 guide, the reactor also considers certain other instantiated relationships such as **plugin declarations**, **plugin dependencies**, and **build extension declarations** referencing a project in the reactor. `dependencyManagement` and `pluginManagement` **do not create reactor sort relationships** merely by having managed entries.
 
-## 5. Khi nào chọn parent + aggregator chung một chỗ?
+## 5. When to Choose Parent + Aggregator in One Place?
 
-Mô hình chung thích hợp khi:
+The combined model is suitable when:
 
-- Monorepo nhỏ hoặc trung bình với những child projects thuộc cùng một sản phẩm.
-- Các modules **cùng chia sẻ vòng đời phát hành/version** và phần lớn cùng build policies.
-- Các child thực sự muốn kế thừa chung Java release, plugin versions, encoding, test dependencies versions...
-- Một lệnh ở root nên build toàn bộ các project.
-- Nhóm muốn onboarding đơn giản: **một root `pom.xml`** vừa giải thích modules vừa chứa cấu hình chung.
+- Small or medium monorepo where child projects belong to the same product.
+- Modules **share the same release lifecycle/version** and mostly the same build policies.
+- Children genuinely want to inherit shared Java release, plugin versions, encoding, test dependency versions, etc.
+- A single command at root should build all projects.
+- The team wants simple onboarding: **one root `pom.xml`** both explains modules and holds shared configuration.
 
-Ví dụ:
+Example:
 
 ~~~text
 greeting-combined/
@@ -148,28 +148,28 @@ greeting-combined/
     └── src/
 ~~~
 
-Lợi ích:
+Benefits:
 
-1. Ít POM files hơn, ít nơi phải xem.
-2. Child dùng `<relativePath>../pom.xml</relativePath>` tự nhiên.
-3. Một thay đổi plugin policy có thể áp dụng nhất quán cho mọi child.
-4. Reactor root rất dễ chạy: `mvn clean verify`.
-5. Version chung thường dễ quản lý trong cùng một repository.
+1. Fewer POM files, fewer places to check.
+2. Children use `<relativePath>../pom.xml</relativePath>` naturally.
+3. A plugin policy change can be applied consistently across all children.
+4. Reactor root is very easy to run: `mvn clean verify`.
+5. Shared versions are generally easier to manage within the same repository.
 
-Giới hạn:
+Limitations:
 
-- Parent dễ phình to và chứa nhiều cấu hình không còn phù hợp với mọi child.
-- Nếu một library trong repository khác chỉ cần kế thừa build policies, kéo theo parent POM của một reactor sản phẩm cụ thể có thể gây **coupling** không cần thiết.
-- Parent POM publish cho các consumer bên ngoài có thể mang `<modules>` tham chiếu tới source tree không tồn tại ở consumer; điều này không tự làm artifact dependency fail, nhưng khó tổ chức vòng đời và quản trị release nếu dùng chung cho nhiều repository độc lập.
-- Các build plugins đặt trực tiếp trong `build/plugins` có thể chạy/được kế thừa rộng hơn mong muốn.
+- The parent can easily bloat and hold configuration no longer suitable for every child.
+- If a library in another repository only needs to inherit build policies, pulling in the parent POM of a specific product reactor can cause unnecessary **coupling**.
+- A parent POM published for external consumers might carry `<modules>` referencing a source tree that does not exist on the consumer's side; this does not by itself fail artifact dependencies, but complicates lifecycle and release governance if shared across independent repositories.
+- Build plugins placed directly in `build/plugins` may run or be inherited more broadly than intended.
 
-**Tiêu chí thực tế:** nếu cùng đội sở hữu, cùng release cadence và modules nhất quán, mô hình chung thường là lựa chọn đơn giản và minh bạch.
+**Practical criterion:** if owned by the same team, sharing the same release cadence, and modules are consistent, the combined model is usually the simplest and clearest choice.
 
-## 6. Ví dụ A: parent và aggregator dùng chung root POM
+## 6. Example A: Parent and Aggregator Sharing the Root POM
 
-### 6.1. Cấu trúc file đầy đủ
+### 6.1. Complete File Structure
 
-Tạo project:
+Create the project:
 
 ~~~text
 greeting-combined/
@@ -183,11 +183,11 @@ greeting-combined/
     └── src/main/java/org/example/reactor/cli/Main.java
 ~~~
 
-Ví dụ dùng **Java 17+, Maven 3.9.x**, JUnit Jupiter 5.11.4, Maven Compiler Plugin 3.13.0 và Maven Surefire Plugin 3.5.2. Plugin versions là **ví dụ được pin**, không mặc định là bản production mới nhất.
+The example uses **Java 17+, Maven 3.9.x**, JUnit Jupiter 5.11.4, Maven Compiler Plugin 3.13.0, and Maven Surefire Plugin 3.5.2. Plugin versions are **pinned examples**, not assumed to be the latest production releases.
 
-Ta cố tình có dependency **CLI → core** để người học quan sát Maven reactor sort. Không cần thêm external runtime library; khi chạy Java ta sẽ truyền hai JAR lên classpath.
+We intentionally introduce a **CLI → core** dependency so learners can observe Maven reactor sorting. No external runtime libraries are needed; when running Java, we pass both JARs on the classpath.
 
-### 6.2. greeting-combined/pom.xml — root vừa parent vừa aggregator
+### 6.2. greeting-combined/pom.xml — Root as Both Parent and Aggregator
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -252,16 +252,16 @@ Ta cố tình có dependency **CLI → core** để người học quan sát Mav
 </project>
 ~~~
 
-**Đây là POM độc lập và hợp lệ** với packaging `pom`.
+**This is a standalone, valid POM** with `pom` packaging.
 
-- Root có `<modules>` nên là **aggregator**.
-- Hai child sẽ dùng `<parent>...greeting-root...</parent>` nên root cũng là **parent**.
-- `dependencyManagement` quản lý version của `greeting-core` và JUnit, **không tự thêm chúng làm project dependencies** ở hai child.
-- `pluginManagement` quản lý compiler/surefire/jar versions khi các plugins được lifecycle sử dụng. Nó **không tự bind một custom goal mới** chỉ vì có entry trong management.
-- `packaging=pom` có nghĩa root **không tự tạo greeting-root-1.0.0.jar**; nhiệm vụ của root là cấu hình và điều phối.
-- Ta viết `greeting-cli` trước `greeting-core` trong modules để kiểm tra giả định sai “build theo thứ tự khai báo”; reactor vẫn cần tôn trọng `greeting-cli` phụ thuộc core.
+- Root has `<modules>`, so it is an **aggregator**.
+- Both children will use `<parent>...greeting-root...</parent>`, so root is also a **parent**.
+- `dependencyManagement` manages the versions of `greeting-core` and JUnit; it **does not automatically add them as project dependencies** in the two children.
+- `pluginManagement` manages compiler/surefire/jar versions when those plugins are used by the lifecycle. It **does not bind a new custom goal** merely by having an entry in management.
+- `packaging=pom` means root **does not automatically create `greeting-root-1.0.0.jar`**; root's job is configuration and orchestration.
+- We placed `greeting-cli` before `greeting-core` in modules to test the false assumption "builds in declaration order"; the reactor still has to honor `greeting-cli` depending on core.
 
-### 6.3. greeting-core/pom.xml — child kế thừa root
+### 6.3. greeting-core/pom.xml — Child Inheriting Root
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -290,17 +290,17 @@ Ta cố tình có dependency **CLI → core** để người học quan sát Mav
 </project>
 ~~~
 
-Ở child này:
+In this child:
 
-- `groupId` và `version` được kế thừa từ root.
-- `artifactId=greeting-core` là định danh riêng, không kế thừa.
-- Dependency JUnit có **scope=test**, version bị lược bỏ vì parent `dependencyManagement` đã quản lý `5.11.4`.
-- Packaging JAR có nghĩa `greeting-core` tạo library JAR.
-- Child không cần tự khai báo compiler plugin version; cấu hình của parent và lifecycle mapping áp dụng theo effective POM.
+- `groupId` and `version` are inherited from root.
+- `artifactId=greeting-core` is its own identifier, not inherited.
+- The JUnit dependency has **`scope=test`**, and its version is omitted because the parent `dependencyManagement` manages `5.11.4`.
+- JAR packaging means `greeting-core` produces a library JAR.
+- The child does not need to declare the compiler plugin version itself; parent configuration and lifecycle mapping apply via the effective POM.
 
-**Chú ý về test dependencies:** nếu chỉ đặt JUnit trong parent `dependencyManagement` mà không có `<dependency>` ở core như trên, compiler của test **không tự nhìn thấy** JUnit.
+**Note on test dependencies:** if you only put JUnit in the parent's `dependencyManagement` without a `<dependency>` in core as shown above, the test compiler **cannot see** JUnit automatically.
 
-### 6.4. greeting-cli/pom.xml — child phụ thuộc core
+### 6.4. greeting-cli/pom.xml — Child Depending on Core
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -328,13 +328,13 @@ Ta cố tình có dependency **CLI → core** để người học quan sát Mav
 </project>
 ~~~
 
-Đây là **đường phụ thuộc Maven thực sự**: từ `greeting-cli` tới `greeting-core`. Parent quản lý version nên child không phải lặp lại `1.0.0` trong dependency.
+This is the **real Maven dependency edge**: from `greeting-cli` to `greeting-core`. The parent manages the version so the child does not have to repeat `1.0.0` in the dependency.
 
-Nếu xóa block `<dependencies>` này, việc hai modules cùng được aggregator liệt kê **không tạo ra compile dependency**. `Main.java` có import từ core sẽ không compile trong setup chuẩn.
+If you delete this `<dependencies>` block, simply having both modules listed by the aggregator **does not create a compile dependency**. `Main.java` with its import from core will not compile in a standard setup.
 
-### 6.5. Source Java 17: GreetingFormatter.java
+### 6.5. Java 17 Source: GreetingFormatter.java
 
-Đường dẫn `greeting-core/src/main/java/org/example/reactor/core/GreetingFormatter.java`:
+Path `greeting-core/src/main/java/org/example/reactor/core/GreetingFormatter.java`:
 
 ~~~java
 package org.example.reactor.core;
@@ -353,11 +353,11 @@ public final class GreetingFormatter {
 }
 ~~~
 
-Mã không cần third-party library. `String.strip()` có trong JDK 11+, và Java 17 hỗ trợ. Khi gọi `greet(" Maven ")`, kết quả là `"Hello, Maven!"`. `greet("   ")` trả `"Hello, guest!"`. Ví dụ giả định `rawName` khác null; null không được xử lý chủ đích trong API đơn giản này.
+The code needs no third-party library. `String.strip()` is in JDK 11+, and Java 17 supports it. Calling `greet(" Maven ")` returns `"Hello, Maven!"`. `greet("   ")` returns `"Hello, guest!"`. The example assumes `rawName` is non-null; null is intentionally unhandled in this simple API.
 
-### 6.6. Source test: GreetingFormatterTest.java
+### 6.6. Test Source: GreetingFormatterTest.java
 
-Đường dẫn `greeting-core/src/test/java/org/example/reactor/core/GreetingFormatterTest.java`:
+Path `greeting-core/src/test/java/org/example/reactor/core/GreetingFormatterTest.java`:
 
 ~~~java
 package org.example.reactor.core;
@@ -374,13 +374,13 @@ class GreetingFormatterTest {
 }
 ~~~
 
-Đây là **một JUnit Jupiter test method** gồm hai assertions. `GreetingFormatterTest` khớp quy tắc Surefire `*Test`. JUnit Jupiter cho phép class và test method package-private.
+This is **one JUnit Jupiter test method** containing two assertions. `GreetingFormatterTest` matches Surefire's `*Test` convention. JUnit Jupiter allows package-private classes and test methods.
 
-Với core test này, khi reactor chạy phase `test`, unit test có thể được Surefire chọn và chạy. Không gọi code ở đây là integration test chỉ vì build có nhiều Maven modules; đây vẫn là một test logic nhỏ, cô lập.
+With this core test, when the reactor runs the `test` phase, the unit test is picked up and run by Surefire. Do not call this code an integration test just because the build has multiple Maven modules; it is still a small, isolated logic test.
 
-### 6.7. Source app: Main.java
+### 6.7. App Source: Main.java
 
-Đường dẫn `greeting-cli/src/main/java/org/example/reactor/cli/Main.java`:
+Path `greeting-cli/src/main/java/org/example/reactor/cli/Main.java`:
 
 ~~~java
 package org.example.reactor.cli;
@@ -397,19 +397,19 @@ public final class Main {
 }
 ~~~
 
-Mã import `GreetingFormatter` từ core JAR. Quan hệ này yêu cầu dependency trong `greeting-cli/pom.xml` và khiến reactor cần build core trước CLI.
+The code imports `GreetingFormatter` from the core JAR. This relationship requires the dependency in `greeting-cli/pom.xml` and forces the reactor to build core before CLI.
 
-## 7. Build và chạy ví dụ A: kết quả kiểm chứng được
+## 7. Building and Running Example A: Verifiable Results
 
-Từ thư mục `greeting-combined/`:
+From the `greeting-combined/` directory:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Nếu Maven/JDK tương thích và có thể resolve plugins/JUnit, reactor sẽ thu thập root + 2 child projects. Theo quan hệ `greeting-cli -> greeting-core`, core cần được build trước CLI dù root `<modules>` liệt kê CLI trước.
+If Maven/JDK are compatible and plugins/JUnit can be resolved, the reactor collects root + 2 child projects. Per the `greeting-cli -> greeting-core` relationship, core must be built before CLI even though root `<modules>` lists CLI first.
 
-Những kết quả trọng tâm sau build:
+Key artifacts after the build:
 
 ~~~text
 greeting-core/target/greeting-core-1.0.0.jar
@@ -417,31 +417,31 @@ greeting-cli/target/greeting-cli-1.0.0.jar
 greeting-core/target/surefire-reports/
 ~~~
 
-Đây là **cây rút gọn**, không phải toàn bộ `target/` hay log Maven. Test class `GreetingFormatterTest` chứa **một test method**. CLI chưa cấu hình `Main-Class` trong manifest và JAR CLI cũng không đóng gói core dependency vào chính nó. Vì vậy đừng kỳ vọng `java -jar greeting-cli/target/greeting-cli-1.0.0.jar` hoạt động ngay.
+This is an **abbreviated tree**, not the entire `target/` or Maven log. Test class `GreetingFormatterTest` contains **one test method**. CLI does not yet configure `Main-Class` in its manifest, and the CLI JAR does not bundle the core dependency inside itself. So do not expect `java -jar greeting-cli/target/greeting-cli-1.0.0.jar` to work immediately.
 
-Chạy trên Linux/macOS từ root:
+Run on Linux/macOS from root:
 
 ~~~bash
 java -cp "greeting-cli/target/greeting-cli-1.0.0.jar:greeting-core/target/greeting-core-1.0.0.jar" org.example.reactor.cli.Main
 ~~~
 
-**Stdout chính xác của riêng lệnh `java`:**
+**Exact stdout of the `java` command alone:**
 
 ~~~text
 message=Hello, Maven!
 ~~~
 
-Trên Windows PowerShell/CMD, phân cách classpath bằng dấu `;`:
+On Windows PowerShell/CMD, separate classpath entries with `;`:
 
 ~~~powershell
 java -cp "greeting-cli\target\greeting-cli-1.0.0.jar;greeting-core\target\greeting-core-1.0.0.jar" org.example.reactor.cli.Main
 ~~~
 
-**Kết quả Java giống hệt.** Tên hai JAR theo artifactId/version vì ta không tùy chỉnh `build.finalName`. Nếu sử dụng `java -cp` với chỉ CLI JAR và bỏ core JAR, ứng dụng có thể lỗi `NoClassDefFoundError` khi tải `GreetingFormatter`; reactor build đúng không có nghĩa lệnh Java tự tìm mọi Maven dependency.
+**The Java output is identical.** The two JAR names follow artifactId/version because we did not customize `build.finalName`. If you run `java -cp` with only the CLI JAR and omit the core JAR, the application will fail with `NoClassDefFoundError` when loading `GreetingFormatter`; a proper reactor build does not mean the `java` command automatically discovers all Maven dependencies.
 
-## 8. Các lệnh reactor quan trọng trong mô hình chung
+## 8. Important Reactor Commands in the Combined Model
 
-Thực hiện tại **root aggregator** `greeting-combined/`:
+Execute at the **root aggregator** `greeting-combined/`:
 
 ~~~bash
 mvn -B -ntp clean verify
@@ -450,49 +450,49 @@ mvn -B -ntp -pl :greeting-core test
 mvn -B -ntp -N validate
 ~~~
 
-Giải thích:
+Explanation:
 
-- `clean verify`: build toàn bộ modules được reactor thu thập đến `verify`.
-- `-pl :greeting-cli`: chọn Maven project có artifactId `greeting-cli` trong reactor.
-- `-am` hoặc `--also-make`: chọn thêm các reactor project dependencies cần thiết, trong đó có `greeting-core`. Không có `-am`, CLI có thể cần artifact core đã được install sẵn hoặc được resolve từ repository.
-- `-pl :greeting-core`: chọn riêng core project. Các goals như `test` chỉ chạy ở những projects thực sự được chọn.
-- `-N` hoặc `--non-recursive`: chỉ xử lý POM hiện tại, không đệ quy modules. Với root packaging `pom`, lệnh `-N validate` không đồng nghĩa compile cả hai JARs.
+- `clean verify`: builds all modules collected by the reactor through `verify`.
+- `-pl :greeting-cli`: selects the Maven project with artifactId `greeting-cli` in the reactor.
+- `-am` or `--also-make`: additionally selects required reactor project dependencies, including `greeting-core`. Without `-am`, CLI may require the core artifact to already be installed or resolvable from a repository.
+- `-pl :greeting-core`: selects only the core project. Goals such as `test` run only on the actually selected projects.
+- `-N` or `--non-recursive`: processes only the current POM without recursing into modules. With root `pom` packaging, `-N validate` does not compile the two JARs.
 
-**Tại sao cần chạy từ đúng chỗ?** Nếu cd vào `greeting-cli/` rồi chạy `mvn package`, Maven có thể đọc child POM và parent ở `../pom.xml`, nhưng **không tự lập toàn bộ reactor từ parent aggregator** chỉ vì child có `<parent>`. Nếu core dependency chưa ở local/remote repository, build child cô lập có thể fail. Hãy chạy từ aggregator root với `-pl :greeting-cli -am` hoặc install/deploy core artifact đúng cách.
+**Why run from the right location?** If you `cd` into `greeting-cli/` and run `mvn package`, Maven can read the child POM and the parent at `../pom.xml`, yet **does not automatically assemble the full reactor from the parent aggregator** just because the child has `<parent>`. If the core dependency is not yet in a local/remote repository, an isolated child build can fail. Run from the aggregator root with `-pl :greeting-cli -am`, or install/deploy the core artifact properly.
 
-## 9. Khi nào nên tách parent ra khỏi aggregator?
+## 9. When Should Parent Be Separated from Aggregator?
 
-Mô hình tách riêng phù hợp khi:
+The separated model is appropriate when:
 
-1. Một **build parent** cần được nhiều repository/product sử dụng chung, nhưng mỗi sản phẩm có tập modules khác nhau.
-2. Repository muốn có **root aggregator nhẹ** chỉ mô tả sản phẩm nào được build, tránh ghép chính sách công cụ vào điều phối reactor.
-3. Những modules cùng có cấu hình build chung nhưng không nhất thiết được build chung trong mọi công việc.
-4. Tổ chức muốn phát hành **build-parent POM** theo release lifecycle riêng với từng sản phẩm ứng dụng.
-5. CI cần thay đổi thành phần reactor (module selection/profiles) độc lập với parent POM được version/pin rõ.
-6. Có nhiều product roots cùng áp dụng một parent tổ chức, nhưng không muốn parent phải biết đường dẫn của tất cả projects ở mọi repository.
+1. A **build parent** needs to be shared across multiple repositories/products, where each product has a different set of modules.
+2. A repository wants a **lightweight root aggregator** that only describes which products are built, avoiding coupling tool policies with reactor orchestration.
+3. Modules share common build configuration but do not necessarily need to be built together for every task.
+4. An organization wants to release the **build-parent POM** on its own release lifecycle independently of each application product.
+5. CI needs to change reactor composition (module selection/profiles) independently of a cleanly versioned/pinned parent POM.
+6. Multiple product roots apply an organizational parent without wanting the parent to know the paths to all projects across every repository.
 
-Cấu trúc tách trong **cùng repository**:
+Separated structure in the **same repository**:
 
 ~~~text
 greeting-split/
-├── pom.xml                <- chỉ aggregator
+├── pom.xml                <- aggregator only
 ├── build-parent/
-│   └── pom.xml            <- chỉ parent
+│   └── pom.xml            <- parent only
 ├── greeting-core/
 │   └── pom.xml            <- parent: ../build-parent/pom.xml
 └── greeting-cli/
     └── pom.xml            <- parent: ../build-parent/pom.xml
 ~~~
 
-Cấu trúc này có **bốn POMs** thay vì ba POMs của ví dụ A. Đổi lại, vai trò rõ ràng, và `build-parent` có thể được quản lý/phát hành như một artifact POM độc lập.
+This structure has **four POMs** instead of the three POMs in Example A. In return, the roles are clear, and `build-parent` can be managed/released as an independent POM artifact.
 
-**Không cần tách nếu không có nhu cầu thật.** Tách chỉ để “đẹp về lý thuyết” có thể làm người mới phải theo dõi thêm file và publication order mà chưa tạo thêm lợi ích.
+**Do not split without a real need.** Splitting purely for "theoretical purity" forces newcomers to track extra files and publication order without yielding real benefit.
 
-## 10. Ví dụ B: root aggregator tách khỏi build-parent POM
+## 10. Example B: Root Aggregator Separated from build-parent POM
 
-Để so sánh công bằng, dùng **chính ba Java source files ở mục 6.5–6.7**, cùng package/class/methods, và chỉ thay Maven POMs.
+For a fair comparison, use the **exact same three Java source files from Sections 6.5–6.7**, with the same packages/classes/methods, changing only the Maven POMs.
 
-Cấu trúc đầy đủ:
+Complete structure:
 
 ~~~text
 greeting-split/
@@ -508,9 +508,9 @@ greeting-split/
     └── src/main/java/org/example/reactor/cli/Main.java
 ~~~
 
-**Không trộn POM của ví dụ A và ví dụ B trong cùng một root.** Đây là **hai layout thay thế**, không phải hai hệ thống cần chạy cùng lúc. Các tệp Java được copy đúng nguyên văn từ A sang B để kiểm thử sự khác biệt cấu trúc POM.
+**Do not mix POMs from Example A and Example B under the same root.** These are **two alternative layouts**, not two systems meant to run together. The Java files are copied verbatim from A to B to test the POM structural difference.
 
-### 10.1. greeting-split/pom.xml — root chỉ aggregate
+### 10.1. greeting-split/pom.xml — Aggregator-Only Root
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -532,18 +532,18 @@ greeting-split/
 </project>
 ~~~
 
-Root có `<modules>` nên là **aggregator**, nhưng child `greeting-core` và `greeting-cli` **không khai báo root này làm parent**. Root không chứa `dependencyManagement` hoặc `pluginManagement` trong ví dụ; những cấu hình ấy thuộc `build-parent`.
+Root has `<modules>`, so it is an **aggregator**, yet children `greeting-core` and `greeting-cli` **do not declare this root as their parent**. Root does not contain `dependencyManagement` or `pluginManagement` in this example; those configurations belong to `build-parent`.
 
-Hệ quả:
+Consequences:
 
-- Chạy `mvn clean verify` từ root sẽ thu thập những project liệt kê.
-- Root `greeting-reactor` **không trở thành groupId/artifactId/version parent của children** chỉ vì có `<modules>`.
-- Root không tự chia sẻ `properties` với children qua aggregation.
-- `<module>build-parent</module>` làm parent POM **có mặt trong tập project của reactor** khi chạy từ root. Điều này hữu ích cho một build/release chung, nhưng **không phải điều kiện bắt buộc để một parent được kế thừa** khi nó đã resolve được qua file path/repository.
+- Running `mvn clean verify` from root collects the listed projects.
+- Root `greeting-reactor` **does not become the groupId/artifactId/version parent of the children** merely because it has `<modules>`.
+- Root does not automatically share `properties` with children through aggregation.
+- `<module>build-parent</module>` makes the parent POM **present in the reactor's project set** when run from root. This is useful for a shared build/release, but it is **not a strict prerequisite for a parent to be inherited** once resolvable via file path/repository.
 
-Ta vẫn liệt kê CLI trước core để thấy **quan hệ project dependency** quyết định thứ tự hai JAR.
+We still list CLI before core to show that the **project dependency relationship** determines the order of the two JARs.
 
-### 10.2. greeting-split/build-parent/pom.xml — parent không aggregate
+### 10.2. greeting-split/build-parent/pom.xml — Parent Without Aggregation
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -602,11 +602,11 @@ Ta vẫn liệt kê CLI trước core để thấy **quan hệ project dependenc
 </project>
 ~~~
 
-Parent này **không có `<modules>`**: nó là một POM dùng làm **nguồn cấu hình**, không phải lệnh điều phối toàn bộ project con. Các child chỉ thừa kế nó nếu `<parent>` trỏ đúng coordinates.
+This parent **has no `<modules>`**: it is a POM acting as a **configuration source**, not an instruction orchestrating all child projects. Children inherit it only if `<parent>` points to the exact coordinates.
 
-Khi xuất bản/reuse trong repository khác, parent này có ý nghĩa độc lập với cấu trúc thư mục của một sản phẩm nhất định.
+When published/reused in another repository, this parent makes sense independently of a specific product's directory structure.
 
-**Điểm thiết kế:** Do `build-parent` không khai báo application dependencies trong `build/dependencies`, nó không kéo một library vào mọi child chỉ vì được kế thừa. Nó chỉ quản lý phiên bản. Đây là điểm tốt để chia sẻ build policy mà không vô tình thay dependency graph từng ứng dụng.
+**Design point:** Because `build-parent` does not declare application dependencies in `build/dependencies` (or top-level `<dependencies>`), it does not pull a library into every child merely by being inherited. It only manages versions. This is good for sharing build policies without accidentally altering each application's dependency graph.
 
 ### 10.3. greeting-split/greeting-core/pom.xml
 
@@ -637,11 +637,11 @@ Khi xuất bản/reuse trong repository khác, parent này có ý nghĩa độc 
 </project>
 ~~~
 
-Khác ví dụ A, child **không trỏ `../pom.xml`**. Từ `greeting-core/` muốn tìm `greeting-split/build-parent/pom.xml` thì đường đúng là `../build-parent/pom.xml`.
+Unlike Example A, the child **does not point to `../pom.xml`**. From `greeting-core/`, to find `greeting-split/build-parent/pom.xml`, the right path is `../build-parent/pom.xml`.
 
-Maven kiểm tra POM ở path tương đối và coordinates dự kiến. Nếu `relativePath` trỏ root aggregator (artifactId `greeting-reactor`) trong khi `<parent>` cần `greeting-build-parent`, Maven có thể báo **parent.relativePath points at wrong local POM** hoặc không thể resolve parent.
+Maven checks the POM at the relative path against the expected coordinates. If `relativePath` points to the root aggregator (artifactId `greeting-reactor`) while `<parent>` expects `greeting-build-parent`, Maven may report **parent.relativePath points at wrong local POM** or fail to resolve the parent.
 
-Không sửa bằng cách ép artifactId của aggregator và parent giống nhau; hãy sửa đúng đường dẫn và coordinates.
+Do not fix this by forcing the aggregator and parent artifactIds to match; fix the path and coordinates instead.
 
 ### 10.4. greeting-split/greeting-cli/pom.xml
 
@@ -671,23 +671,23 @@ Không sửa bằng cách ép artifactId của aggregator và parent giống nha
 </project>
 ~~~
 
-Ở đây, `greeting-cli` vừa:
+Here, `greeting-cli` simultaneously:
 
-- **Kế thừa** cấu hình từ `greeting-build-parent`.
-- **Phụ thuộc** artifact `greeting-core` qua Maven project dependency.
-- **Được aggregator** `greeting-reactor` đưa vào reactor khi build từ root.
+- **Inherits** configuration from `greeting-build-parent`.
+- **Depends** on the `greeting-core` artifact via a Maven project dependency.
+- **Is included in the reactor** by aggregator `greeting-reactor` when building from root.
 
-Đó là **ba quan hệ độc lập**. Parent inheritance không thay Maven dependency, và aggregator membership không thay Maven dependency. `<modules>` có thể liệt kê CLI trước core, nhưng Maven phải tôn trọng quan hệ CLI cần core khi build.
+Those are **three independent relationships**. Parent inheritance does not replace Maven dependencies, and aggregator membership does not replace Maven dependencies. `<modules>` can list CLI before core, yet Maven must still honor CLI's dependency on core when building.
 
-## 11. Build và chạy ví dụ B
+## 11. Building and Running Example B
 
-Tại root `greeting-split/`:
+At root `greeting-split/`:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Maven thu thập:
+Maven collects:
 
 ~~~text
 org.example.reactor:greeting-reactor:1.0.0       packaging pom
@@ -696,91 +696,91 @@ org.example.reactor:greeting-core:1.0.0          packaging jar
 org.example.reactor:greeting-cli:1.0.0           packaging jar
 ~~~
 
-Đây là danh sách **những project dự kiến được collect**, không phải thứ tự/log nguyên văn. Parent và aggregator đều packaging POM, **không tạo JAR riêng**; hai child đóng gói main JAR. Maven cần core trước CLI do dependency thực sự của CLI.
+This is a list of **projects expected to be collected**, not verbatim ordering or log output. Both parent and aggregator have `pom` packaging and **do not produce separate JARs**; the two children package main JARs. Maven needs core before CLI due to CLI's actual dependency.
 
-Chạy cùng chương trình Java với classpath tương tự ví dụ A:
+Run the same Java program with a classpath similar to Example A:
 
 ~~~bash
 java -cp "greeting-cli/target/greeting-cli-1.0.0.jar:greeting-core/target/greeting-core-1.0.0.jar" org.example.reactor.cli.Main
 ~~~
 
-**Stdout chính xác của riêng lệnh Java:**
+**Exact stdout of the Java command alone:**
 
 ~~~text
 message=Hello, Maven!
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 java -cp "greeting-cli\target\greeting-cli-1.0.0.jar;greeting-core\target\greeting-core-1.0.0.jar" org.example.reactor.cli.Main
 ~~~
 
-Kết quả giống hệt. Các file Java của ví dụ B **đúng nguyên văn** như mục 6.5–6.7, vì bài đang so sánh **cách tổ chức parent và aggregator**, không đổi behavior của app.
+The result is identical. The Java files in Example B are **verbatim copies** of Sections 6.5–6.7, because the lesson compares **how parent and aggregator are organized**, without changing app behavior.
 
-Nếu bạn chạy:
+If you run:
 
 ~~~bash
 mvn -B -ntp -f build-parent/pom.xml clean verify
 ~~~
 
-thì Maven chỉ thấy `build-parent` POM **không chứa `<modules>`**. Lệnh này **không phải build toàn bộ greeting-core/CLI**. Muốn build toàn reactor, chạy tại root aggregator `greeting-split/pom.xml`.
+Maven only sees the `build-parent` POM, which **contains no `<modules>`**. This command **does not build all of greeting-core/CLI**. To build the entire reactor, run at the root aggregator `greeting-split/pom.xml`.
 
-## 12. relativePath trong hai mô hình: lỗi rất hay gặp
+## 12. relativePath in Both Models: A Very Common Mistake
 
-### 12.1. Mặc định của relativePath
+### 12.1. Default Value of relativePath
 
-Với Maven 3, nếu không khai báo `<relativePath>`, giá trị mặc định của `<parent>` thường là:
+In Maven 3, if `<relativePath>` is omitted, the default value under `<parent>` is typically:
 
 ~~~xml
 <relativePath>../pom.xml</relativePath>
 ~~~
 
-Maven có thể thử parent POM theo đường đó trước, đồng thời kiểm tọa độ tương ứng. Nếu không tìm đúng local parent, Maven cần resolve parent từ repository theo cơ chế thích hợp.
+Maven tries the parent POM at that path first while checking matching coordinates. If no valid local parent is found, Maven resolves the parent from repositories via the appropriate mechanism.
 
-Điều này phù hợp với **mô hình A**, nơi parent ở thư mục ngay phía trên child:
+This fits **Model A**, where the parent sits in the directory directly above the child:
 
 ~~~text
 greeting-combined/pom.xml
 greeting-combined/greeting-core/pom.xml
 ~~~
 
-Nhưng với **mô hình B**, parent ở thư mục sibling:
+However, in **Model B**, the parent is in a sibling directory:
 
 ~~~text
 greeting-split/build-parent/pom.xml
 greeting-split/greeting-core/pom.xml
 ~~~
 
-nên phải khai báo rõ:
+so it must explicitly declare:
 
 ~~~xml
 <relativePath>../build-parent/pom.xml</relativePath>
 ~~~
 
-### 12.2. relativePath không phải module path
+### 12.2. relativePath Is Not a Module Path
 
-Trong aggregator:
+In the aggregator:
 
 ~~~xml
 <module>greeting-core</module>
 ~~~
 
-đường dẫn được hiểu **từ aggregator POM** đến project core.
+the path is interpreted **from the aggregator POM** to the core project.
 
-Trong child:
+In the child:
 
 ~~~xml
 <relativePath>../build-parent/pom.xml</relativePath>
 ~~~
 
-đường dẫn được hiểu **từ child project** tới POM của parent.
+the path is interpreted **from the child project** to the parent POM.
 
-Hai path có hướng **ngược nhau**. Vì vậy không thể dùng `relativePath` để “thêm module” hoặc dùng `<modules>` để “khai báo parent”.
+The two paths point in **opposite directions**. Therefore, you cannot use `relativePath` to "add a module" or `<modules>` to "declare a parent."
 
-### 12.3. Khi parent được phân phối qua repository
+### 12.3. When the Parent Is Distributed via a Repository
 
-Với một shared corporate parent đã publish lên Maven repository, có thể có:
+With a shared corporate parent already published to a Maven repository, you might see:
 
 ~~~xml
 <parent>
@@ -791,34 +791,34 @@ Với một shared corporate parent đã publish lên Maven repository, có th�
 </parent>
 ~~~
 
-**Đây là mảnh minh họa** một parent khác với ví dụ runnable. `<relativePath/>` rỗng ở Maven 3 yêu cầu bỏ cơ chế tìm local parent qua đường mặc định, ưu tiên resolution từ repository. Project phải có parent POM đã install hoặc có thể tải từ remote repository. Không sao chép vào ví dụ B vì ở đó parent **nằm cùng source tree** và chưa nhất thiết được publish.
+**This is an illustrative snippet** of a different parent from the runnable examples. An empty `<relativePath/>` in Maven 3 instructs Maven to skip local parent lookup via the default path and prioritize resolution from repositories. The project must have the parent POM installed or downloadable from a remote repository. Do not copy this into Example B because there the parent **lives in the same source tree** and is not necessarily published yet.
 
-Tài liệu Maven 4 có thay đổi về cách tìm parent trong tập project đang build; hướng dẫn chính của bài này **dành cho Maven 3**. Khi migration sang Maven 4, xem tài liệu dành riêng cho Maven 4 thay vì suy tất cả chi tiết resolution là giống nhau.
+Maven 4 documentation introduces changes to how parents are located within the set of projects being built; this lesson's primary guide **targets Maven 3**. When migrating to Maven 4, consult Maven 4-specific docs rather than assuming all resolution details are identical.
 
-## 13. Những thứ thực sự kế thừa và những thứ không được mặc định kế thừa
+## 13. What Is Actually Inherited vs. Not Inherited by Default
 
-| Thành phần | Parent POM quản lý/cho kế thừa? | Aggregator POM chỉ có modules? |
+| Element | Managed/Inherited via Parent POM? | Aggregator POM with Only `<modules>`? |
 | --- | --- | --- |
-| `groupId`, `version` | Có thể được child kế thừa khi child dùng `<parent>`. | Không tự thay groupId/version của module chỉ vì aggregate. |
-| `artifactId` | Child phải tự định danh artifactId. | Không ảnh hưởng child artifactId. |
-| `properties` (Java release/encoding) | Có thể kế thừa và override có chủ đích. | Không tự đi xuống modules nếu chúng không inherit aggregator. |
-| `dependencyManagement` | Child có thể nhận version/scopes/exclusions quản lý. | Không tự áp vào modules không inherit. |
-| `dependencies` | Có thể được kế thừa nếu parent đặt dependencies thực tế ở đây. | Không thêm dependency chỉ nhờ liệt kê module. |
-| `pluginManagement` | Child có thể kế thừa plugin versions/config defaults. | Không tự điều chỉnh plugin config của modules không inherit. |
-| `build/plugins` | Có quy tắc inheritance/merge/executions. | Không tự chạy trên children không inherit. |
-| `modules` | Không phải cơ chế inheritance child → parent. | Được Maven đọc để thu thập reactor modules. |
-| `repositories`/`pluginRepositories` | Có thể tham gia effective model theo quy tắc Maven. | Không tự cấp cấu hình cho module nếu không được kế thừa. |
-| `profiles` | Tác dụng của active profiles từ parent có thể được đưa vào model; profile definitions không đơn giản được copy. | Chỉ profile-defined modules nếu profile phù hợp đang active; không phải inheritance. |
+| `groupId`, `version` | Can be inherited by children when the child uses `<parent>`. | Does not change module groupId/version merely by aggregating. |
+| `artifactId` | Child must specify its own artifactId. | Does not affect child artifactId. |
+| `properties` (Java release/encoding) | Can be inherited and intentionally overridden. | Does not flow down to modules if they do not inherit the aggregator. |
+| `dependencyManagement` | Children can receive managed versions/scopes/exclusions. | Does not apply to modules that do not inherit. |
+| `dependencies` | Can be inherited if the parent places actual dependencies here. | Does not add dependencies merely by listing a module. |
+| `pluginManagement` | Children can inherit plugin versions/default config. | Does not adjust plugin config of modules that do not inherit. |
+| `build/plugins` | Subject to inheritance/merge/execution rules. | Does not run on children that do not inherit. |
+| `modules` | Not a child → parent inheritance mechanism. | Read by Maven to collect reactor modules. |
+| `repositories`/`pluginRepositories` | Can participate in the effective model per Maven rules. | Does not automatically supply config to modules unless inherited. |
+| `profiles` | Effects of active profiles from the parent can enter the model; profile definitions are not simply copied. | Only profile-defined modules if the corresponding profile is active; not inheritance. |
 
-**Một rủi ro thực tế:** nếu root dùng chung vừa parent vừa aggregator, một plugin goal đặt ở `build/plugins` có thể được kế thừa vào mọi child và chạy nhiều lần, thậm chí khi chỉ muốn chạy một lần ở root. Với các goals mang tính aggregator (tạo release report, distribution ZIP, SBOM tổng hợp), phải chọn đúng plugin goal semantics, cấu hình `<inherited>false</inherited>` khi phù hợp, hoặc tách plugin execution sang reactor-only project.
+**A practical risk:** if a shared root is both parent and aggregator, a plugin goal placed in `build/plugins` can be inherited by every child and run multiple times, even when you only wanted it to run once at root. For aggregator-style goals (generating a release report, distribution ZIP, aggregated SBOM), choose the proper plugin goal semantics, configure `<inherited>false</inherited>` where appropriate, or move the plugin execution to a reactor-only project.
 
-Ngược lại, đặt một plugin chỉ trong `pluginManagement` mà không được gọi/bind cũng không bảo đảm nó thực thi. Hãy dùng `effective-pom` và log thực để xác nhận.
+Conversely, placing a plugin only in `pluginManagement` without invoking/binding it does not guarantee it executes. Use `effective-pom` and actual logs to verify.
 
-## 14. dependencyManagement khác dependencies, pluginManagement khác plugins
+## 14. dependencyManagement vs. dependencies, pluginManagement vs. plugins
 
 ### 14.1. dependencyManagement
 
-Parent chỉ quy định:
+The parent only specifies:
 
 ~~~xml
 <dependencyManagement>
@@ -832,7 +832,7 @@ Parent chỉ quy định:
 </dependencyManagement>
 ~~~
 
-Điều này **không biến mọi child thành consumer của greeting-core**. Chỉ child nào **khai báo `<dependency>` thực sự** như `greeting-cli` mới có relationship CLI → core trong project graph.
+This **does not turn every child into a consumer of greeting-core**. Only a child that **declares an actual `<dependency>`**, such as `greeting-cli`, establishes the `CLI → core` relationship in the project graph.
 
 ~~~xml
 <dependencies>
@@ -843,13 +843,13 @@ Parent chỉ quy định:
 </dependencies>
 ~~~
 
-Phiên bản `1.0.0` được parent management cung cấp cho entry thực tế này.
+Version `1.0.0` is supplied by the parent management for this actual entry.
 
-**Reactor sorting:** Maven chỉ dựa vào `dependencyManagement` để lựa version không được hiểu là một dependency edge. Trong mô hình A và B, quan hệ thực tế nằm ở `greeting-cli/pom.xml`.
+**Reactor sorting:** Maven using `dependencyManagement` solely to pick versions is not treated as a dependency edge. In Models A and B, the actual relationship resides in `greeting-cli/pom.xml`.
 
 ### 14.2. pluginManagement
 
-Parent quản lý:
+The parent manages:
 
 ~~~xml
 <pluginManagement>
@@ -863,13 +863,13 @@ Parent quản lý:
 </pluginManagement>
 ~~~
 
-Lợi ích là child có thể dùng version/config được quản lý khi Maven lifecycle/plugin declaration áp dụng compiler plugin. Nhưng một custom plugin không thuộc lifecycle mặc định sẽ **không tự chạy execution mới** chỉ vì xuất hiện ở `pluginManagement`. Nếu muốn chạy task thực, phải có plugin execution trong `build/plugins` (hoặc cơ chế lifecycle phù hợp).
+The benefit is that children can use the managed version/configuration when the Maven lifecycle or plugin declaration applies the compiler plugin. However, a custom plugin outside the default lifecycle will **not automatically run a new execution** merely by appearing in `pluginManagement`. To run an actual task, there must be a plugin execution in `build/plugins` (or a suitable lifecycle binding).
 
-**Không đặt mọi plugin trực tiếp vào parent `build/plugins`** chỉ để pin version; hãy phân biệt “quản lý policy” với “buộc execution chạy”. Đặc biệt với aggregator-only tasks, đặt sai cấp inheritance có thể gây build lặp hoặc tạo artifact trùng.
+**Do not put every plugin directly in the parent's `build/plugins`** just to pin versions; distinguish "managing policy" from "forcing execution." Especially with aggregator-only tasks, placing them at the wrong inheritance level can cause repeated executions or duplicate artifacts.
 
-## 15. Reactor sort order: đừng nhầm list order với dependency order
+## 15. Reactor Sort Order: Do Not Confuse List Order with Dependency Order
 
-Trong cả hai ví dụ, aggregator liệt kê:
+In both examples, the aggregator lists:
 
 ~~~xml
 <modules>
@@ -878,7 +878,7 @@ Trong cả hai ví dụ, aggregator liệt kê:
 </modules>
 ~~~
 
-Nhưng `greeting-cli/pom.xml` có:
+Yet `greeting-cli/pom.xml` has:
 
 ~~~xml
 <dependencies>
@@ -889,24 +889,24 @@ Nhưng `greeting-cli/pom.xml` có:
 </dependencies>
 ~~~
 
-Vì thế Maven reactor cần đảm bảo core được build trước CLI để CLI có artifact/classpath đúng.
+Therefore, the Maven reactor must ensure core is built before CLI so CLI gets the right artifact/classpath.
 
-Apache Maven 3 reactor guide nêu những quan hệ có thể ảnh hưởng tới sorting: **project dependency thực tế**, **plugin declaration tới một reactor module**, **plugin dependency** và **build extension declaration** tới reactor module. Khi không có quan hệ nào áp dụng, thứ tự trong `<modules>` có thể được dùng làm fallback.
+The Apache Maven 3 reactor guide lists the relationships that can influence sorting: **actual project dependencies**, **plugin declarations referencing a reactor module**, **plugin dependencies**, and **build extension declarations** referencing a reactor module. When no constraint applies, the order in `<modules>` may be used as a fallback.
 
-**Hai điểm rất quan trọng:**
+**Two crucial points:**
 
-1. `<dependencyManagement>` chỉ quản lý version, không tạo edge.
-2. `<pluginManagement>` cũng không tự tạo edge.
+1. `<dependencyManagement>` only manages versions; it does not create an edge.
+2. `<pluginManagement>` also does not automatically create an edge.
 
-Nếu bỏ dependency CLI → core nhưng giữ core trong `<modules>`, Maven **không tự thêm core vào compiler classpath của CLI**. Kể cả bạn đổi `<modules>` để core được liệt kê trước, CLI vẫn thiếu dependency declaration và có thể compile fail vì `GreetingFormatter` không resolve.
+If you remove the `CLI → core` dependency while keeping core in `<modules>`, Maven **does not automatically add core to CLI's compiler classpath**. Even if you reorder `<modules>` so core is listed first, CLI still lacks the dependency declaration and will fail to compile because `GreetingFormatter` cannot be resolved.
 
-Muốn hiểu reactor build order, xem **Reactor Build Order** trong log và dependency declarations, không suy hoàn toàn từ XML `<modules>`.
+To understand the reactor build order, check **Reactor Build Order** in the logs and dependency declarations, rather than inferring it solely from XML `<modules>`.
 
-## 16. Parent và aggregator có thể không nằm trong cùng thư mục
+## 16. Parent and Aggregator Do Not Have to Sit in the Same Directory
 
-Chọn một trong các bố cục sau, tùy mục tiêu:
+Choose one of the following layouts depending on your goal:
 
-### 16.1. Cùng chỗ, thư mục con trực tiếp
+### 16.1. Together, Direct Subdirectories
 
 ~~~text
 project/
@@ -915,9 +915,9 @@ project/
   module-b/pom.xml
 ~~~
 
-Child dùng `<relativePath>../pom.xml</relativePath>`. Đây là mẫu dễ học nhất.
+Children use `<relativePath>../pom.xml</relativePath>`. This is the easiest pattern to learn.
 
-### 16.2. Parent là thư mục sibling của child, aggregator tại root
+### 16.2. Parent in a Sibling Directory to Children, Aggregator at Root
 
 ~~~text
 project/
@@ -927,9 +927,9 @@ project/
   module-b/pom.xml
 ~~~
 
-Child dùng `<relativePath>../build-parent/pom.xml</relativePath>`, còn aggregator dùng `<module>build-parent</module>`, `<module>module-a</module>`, `<module>module-b</module>`.
+Children use `<relativePath>../build-parent/pom.xml</relativePath>`, while the aggregator uses `<module>build-parent</module>`, `<module>module-a</module>`, `<module>module-b</module>`.
 
-### 16.3. Parent ở repository dùng chung, aggregator ở product repo
+### 16.3. Parent in a Shared Repository, Aggregator in Product Repo
 
 ~~~text
 product-repo/
@@ -938,17 +938,17 @@ product-repo/
   cli/pom.xml              # parent from artifact repository
 ~~~
 
-Các child có parent `org.example.build:company-build-parent:3.2.0` và có thể dùng `<relativePath/>` để buộc repository resolution theo mục đích. Lúc này **không có thư mục build-parent local** cần được aggregator liệt kê.
+Children set parent `org.example.build:company-build-parent:3.2.0` and can use `<relativePath/>` to intentionally force repository resolution. Here, **no local `build-parent` directory** needs to be listed by the aggregator.
 
-### 16.4. Aggregator ở thư mục con chứ không ở root
+### 16.4. Aggregator in a Subdirectory Rather Than Root
 
-Maven cho phép POM aggregator ở `build/aggregator/pom.xml` và liệt kê các module bằng đường dẫn tương đối thích hợp, chẳng hạn `../../module-a`. Nhưng chọn bố cục lệch root có thể làm lệnh CI và `-f` khó đọc hơn. Không đặt module paths bằng đường dẫn máy tuyệt đối hoặc path chỉ đúng trên laptop một thành viên.
+Maven allows an aggregator POM at `build/aggregator/pom.xml` listing modules with appropriate relative paths, such as `../../module-a`. However, choosing a non-root layout can make CI commands and `-f` harder to read. Never put machine-specific absolute paths or paths valid only on one team member's laptop in module paths.
 
-**Nguyên tắc:** `<modules>` tính từ aggregator POM; `<relativePath>` tính từ child POM. Thiết kế source tree trước, rồi điền paths theo đúng hướng.
+**Rule:** `<modules>` is calculated from the aggregator POM; `<relativePath>` is calculated from the child POM. Design the source tree first, then fill in paths in the proper direction.
 
-## 17. Vì sao parent POM vẫn cần được resolve khi build child độc lập?
+## 17. Why Must the Parent POM Still Be Resolved When Building a Child Independently?
 
-Khi Maven đọc child POM có:
+When Maven reads a child POM containing:
 
 ~~~xml
 <parent>
@@ -959,32 +959,32 @@ Khi Maven đọc child POM có:
 </parent>
 ~~~
 
-Maven cần xây **effective model** của child: nó phải tìm được parent POM để biết properties, version management, plugin defaults... Không có parent, Maven chưa thể build đúng model child.
+Maven must build the child's **effective model**: it must locate the parent POM to know properties, version management, plugin defaults, etc. Without the parent, Maven cannot build the child model properly.
 
-Trong repository chung (ví dụ B), path `../build-parent/pom.xml` đủ để Maven tìm parent khi source tree đầy đủ. Nếu child được checkout/build **riêng** (không có thư mục build-parent), cần parent POM đã có ở local/remote repository hoặc thay đổi cách phân phối phù hợp.
+In a shared repository (Example B), the path `../build-parent/pom.xml` suffices for Maven to locate the parent when the full source tree is present. If the child is checked out/built **separately** (without the `build-parent` directory), the parent POM must already exist in a local/remote repository or use a suitable distribution strategy.
 
-**Đừng dùng `-am` để chữa mọi lỗi parent resolution.** `-am` chọn reactor dependencies của project, không tự tạo một parent POM đang thiếu ở disk/repository. Nếu local parent chưa có và child POM cần nó, Maven có thể fail ngay ở model building.
+**Do not use `-am` to fix parent resolution errors.** `-am` selects reactor dependencies of a project; it does not conjure a missing parent POM from disk/repository. If the local parent is missing and the child POM needs it, Maven can fail right during model building.
 
-Đối với parent dùng chung nhiều repo:
+For parents shared across multiple repos:
 
-1. Publish parent với tọa độ và version rõ.
-2. Cấu hình repositories/mirrors theo chính sách tổ chức.
-3. Pin `<parent><version>...` trong các project sử dụng.
-4. Test build từ một checkout sạch, không phụ thuộc parent POM tình cờ còn ở local cache.
-5. Khi nâng parent version, đánh giá ảnh hưởng compile/test/plugin policies riêng.
+1. Publish the parent with clear coordinates and version.
+2. Configure repositories/mirrors per organizational policy.
+3. Pin `<parent><version>...` in consuming projects.
+4. Test the build from a clean checkout without relying on a parent POM accidentally cached locally.
+5. When bumping the parent version, evaluate impacts on compile/test/plugin policies separately.
 
-Đây là một trong những lý do kiến trúc khiến **shared parent thường nên tách khỏi product aggregator**.
+This is one of the architectural reasons why a **shared parent should often be separated from a product aggregator**.
 
-## 18. Parent POM và BOM có giống nhau không?
+## 18. Are a Parent POM and a BOM the Same Thing?
 
-**Không.** Một POM packaging `pom` có thể được dùng làm:
+**No.** A `pom`-packaged POM can be used as:
 
-- **Parent POM** qua `<parent>`: cung cấp inheritance rộng, gồm properties/pluginManagement/dependencyManagement...
-- **BOM (Bill of Materials)** khi được import qua `<dependencyManagement><dependency scope="import" type="pom">`: chủ yếu cung cấp **dependency management**, không mang theo toàn bộ parent inheritance.
-- **Aggregator** qua `<modules>`: chọn projects tham gia reactor.
-- Một project có thể đóng một hoặc vài vai trò tùy cách dùng.
+- A **Parent POM** via `<parent>`: provides broad inheritance including properties/pluginManagement/dependencyManagement, etc.
+- A **BOM (Bill of Materials)** when imported via `<dependencyManagement><dependency scope="import" type="pom">`: primarily provides **dependency management** without bringing along full parent inheritance.
+- An **Aggregator** via `<modules>`: selects projects participating in the reactor.
+- A single project can play one or several roles depending on how it is used.
 
-Ví dụ **mảnh BOM import**:
+Example **BOM import snippet**:
 
 ~~~xml
 <dependencyManagement>
@@ -1000,84 +1000,84 @@ Ví dụ **mảnh BOM import**:
 </dependencyManagement>
 ~~~
 
-Đây là mảnh minh họa **khác với project runnable ở mục 6/10**; không có artifact BOM thật đi kèm bài.
+This is an illustrative snippet **separate from the runnable projects in Sections 6/10**; no actual BOM artifact accompanies this lesson.
 
-Một project chỉ có **một direct parent** trong `<parent>`, nhưng có thể import nhiều BOMs với quản trị version/conflicts đúng. Vì vậy tổ chức thường:
+A project has only **one direct parent** in `<parent>`, yet it can import multiple BOMs with proper version/conflict governance. Thus organizations often:
 
-- Dùng **shared build parent** để quản lý Java/plugin/quality policies.
-- Dùng **BOM** để quản lý tập dependency versions mà nhiều sản phẩm cùng dùng.
-- Dùng **aggregator** để nhóm source projects trong từng repository/sản phẩm.
+- Use a **shared build parent** to manage Java/plugin/quality policies.
+- Use a **BOM** to manage a set of dependency versions shared across products.
+- Use an **aggregator** to group source projects within each repository/product.
 
-Không cần dùng một mega-parent làm hết nếu ba vòng đời/version khác nhau.
+There is no need for a single mega-parent doing everything if the three lifecycles/versions differ.
 
-## 19. Cách kiểm effective POM và reactor graph
+## 19. How to Inspect the Effective POM and Reactor Graph
 
-### 19.1. Effective POM cho child
+### 19.1. Effective POM for a Child
 
-Trong root của ví dụ A hoặc B:
+In the root of Example A or B:
 
 ~~~bash
 mvn -B -ntp -pl :greeting-cli org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom
 ~~~
 
-Lệnh Help Plugin cho biết child cuối cùng nhận thông tin từ parent và Super POM ra sao. Tìm:
+The Help Plugin command shows how the child ultimately receives information from the parent and Super POM. Look for:
 
-- `groupId=org.example.reactor` và `version=1.0.0`.
-- `dependencyManagement` có `greeting-core=1.0.0`.
-- `build/plugins`/`pluginManagement` nhận version của compiler/surefire/jar phù hợp.
-- `greeting-cli` có dependency thực tế vào `greeting-core`.
-- **Không** suy rằng một config xuất hiện trong effective POM luôn có nghĩa plugin goal đã chạy; cần xem lifecycle bindings và log.
+- `groupId=org.example.reactor` and `version=1.0.0`.
+- `dependencyManagement` containing `greeting-core=1.0.0`.
+- `build/plugins`/`pluginManagement` receiving the appropriate compiler/surefire/jar versions.
+- `greeting-cli` having an actual dependency on `greeting-core`.
+- **Do not** infer that a config appearing in the effective POM always means the plugin goal ran; check lifecycle bindings and logs.
 
-Để lưu output ra file theo cấu hình plugin, có thể dùng option `-Doutput=...` của Help Plugin nếu được hỗ trợ; lựa chọn đường dẫn cụ thể không cần cho bài học.
+To save output to a file per plugin configuration, you can use the Help Plugin's `-Doutput=...` option if supported; choosing a specific path is not required for this lesson.
 
-### 19.2. Dependency tree
+### 19.2. Dependency Tree
 
 ~~~bash
 mvn -B -ntp -pl :greeting-cli org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Với mô hình bài, tree của CLI chứa dependency vào:
+With the lesson's model, the CLI tree contains the dependency on:
 
 ~~~text
 org.example.reactor:greeting-core:jar:1.0.0:compile
 ~~~
 
-Đây là một **dòng mô tả tọa độ kỳ vọng**, không phải toàn bộ log Maven. Nó cho thấy dependency graph khác với việc chỉ đặt core vào `<modules>`.
+This is a **line describing expected coordinates**, not the full Maven log. It shows how the dependency graph differs from merely putting core in `<modules>`.
 
-### 19.3. Reactor selection
+### 19.3. Reactor Selection
 
 ~~~bash
 mvn -B -ntp -pl :greeting-cli -am clean package
 ~~~
 
-Maven chọn CLI cùng reactor dependencies cần thiết; chương trình cần core để compile. Dùng lệnh này khi chỉ muốn build ứng dụng CLI và các dependencies nội bộ liên quan.
+Maven selects CLI along with the required reactor dependencies; the program needs core to compile. Use this command when you only want to build the CLI application and its related internal dependencies.
 
-### 19.4. Kiểm version inherited
+### 19.4. Checking Inherited Version
 
 ~~~bash
 mvn -B -ntp -pl :greeting-cli org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.version -q -DforceStdout
 ~~~
 
-Với cả hai mô hình đang dùng version 1.0.0, giá trị kỳ vọng:
+With both models currently using version `1.0.0`, the expected value is:
 
 ~~~text
 1.0.0
 ~~~
 
-Đây là **giá trị trả về mong đợi**, không đảm bảo log Maven không có thêm metadata nếu plugin version/environment khác.
+This is the **expected return value**; it does not guarantee Maven logs won't include extra metadata if plugin versions/environments differ.
 
-## 20. Hai cách tổ chức parent cho nhiều repository
+## 20. Two Ways to Organize a Parent Across Multiple Repositories
 
-### 20.1. Parent riêng được phát hành tập trung
+### 20.1. Separate Centrally Published Parent
 
-Một nhóm platform sở hữu:
+A platform team owns:
 
 ~~~text
 build-conventions-repo/
   pom.xml   -> org.example.build:company-build-parent:3.2.0
 ~~~
 
-Các product repos khác nhau có aggregator của riêng mình và children dùng:
+Different product repos have their own aggregators, and children use:
 
 ~~~xml
 <parent>
@@ -1088,23 +1088,23 @@ Các product repos khác nhau có aggregator của riêng mình và children dù
 </parent>
 ~~~
 
-Ưu điểm: policy được version hóa và nâng có chủ đích; aggregator của product không phụ thuộc đường dẫn source của parent ở repo khác.
+Advantages: policies are versioned and upgraded intentionally; product aggregators do not depend on the parent's source path in another repo.
 
-Rủi ro: parent publication outage/mirror không cho phép download khiến build mới fail; thay đổi parent version có thể nâng Maven plugins, Java release hoặc test policies cùng lúc. Cần release notes, compatibility checks và repository governance.
+Risks: a parent publication outage or mirror disallowing downloads causes new builds to fail; changing the parent version can upgrade Maven plugins, Java release, or test policies simultaneously. Requires release notes, compatibility checks, and repository governance.
 
-### 20.2. Parent riêng nhưng nằm ngay trong monorepo
+### 20.2. Separate Parent Located Right Inside the Monorepo
 
-Mô hình B giữ parent ở `build-parent/` và aggregator root chứa tất cả modules. Đó là sự tách **vai trò POM**, chứ không buộc phải tách **Git repository** hoặc publish parent riêng.
+Model B keeps the parent in `build-parent/` while the root aggregator contains all modules. That separates **POM roles**, without forcing separation of **Git repositories** or publishing the parent separately.
 
-Ưu điểm: vẫn thử thay đổi parent và children trong cùng PR/repo; parent packaging POM tham gia reactor; không cần mỗi developer install parent thủ công khi build từ root với local relativePath đúng.
+Advantages: changes to the parent and children can still be tested in the same PR/repo; the `pom`-packaged parent participates in the reactor; developers do not have to install the parent manually when building from root with the right local `relativePath`.
 
-Hạn chế: số POMs tăng và việc chạy riêng từ child vẫn có thể cần source parent cũng được checkout.
+Drawbacks: more POM files, and running directly from a child may still require the parent source to also be checked out.
 
-**Chọn theo nhu cầu governance/release**, không theo quy tắc rằng “parent phải nằm ở một repository khác”.
+**Choose based on governance/release needs**, not a dogma that "a parent must live in another repository."
 
-## 21. Những bẫy khi chuyển từ mô hình chung sang mô hình tách
+## 21. Pitfalls When Migrating from the Combined Model to the Split Model
 
-Giả sử ban đầu child có:
+Suppose a child initially has:
 
 ~~~xml
 <parent>
@@ -1115,7 +1115,7 @@ Giả sử ban đầu child có:
 </parent>
 ~~~
 
-Sau khi tạo `build-parent/pom.xml` và root aggregator riêng, cần đổi thành:
+After creating `build-parent/pom.xml` and a separate root aggregator, update it to:
 
 ~~~xml
 <parent>
@@ -1126,41 +1126,41 @@ Sau khi tạo `build-parent/pom.xml` và root aggregator riêng, cần đổi th
 </parent>
 ~~~
 
-Đồng thời:
+At the same time:
 
-1. Chuyển **properties/dependencyManagement/pluginManagement** cần kế thừa từ root cũ sang build-parent mới.
-2. Root aggregator giữ `<modules>` và packaging `pom`, nhưng **không được tự coi mình là parent** nữa.
-3. Đảm bảo `build-parent` được liệt kê trong reactor nếu muốn build/publish nó cùng sản phẩm.
-4. Rà soát `build/plugins` của root cũ: execution nào cần kế thừa, execution nào chỉ cần ở aggregator, execution nào chỉ cần trong một child?
-5. Rà soát `dependencies` thực tế: đừng vô tình chuyển những dependencies chỉ dùng trong một child vào parent khiến mọi child có thêm chúng.
-6. Chốt cùng version hoặc version độc lập theo chính sách; nếu parent version khác sản phẩm, children phải khai báo đúng parent version.
-7. Đảm bảo relativePaths trên cả Linux và Windows; dùng `/` trong POM paths để portability tốt.
-8. Build sạch từ root, sau đó thử build từng module theo chiến lược `-pl/-am`.
-9. Xem effective POM trước và sau migration cho một child đại diện, đặc biệt compiler/surefire/plugins, dependency versions, repositories.
-10. Cập nhật CI scripts chạy đúng aggregator POM, không nhầm `-f build-parent/pom.xml` với full reactor build.
+1. Move **properties/dependencyManagement/pluginManagement** intended for inheritance from the old root to the new `build-parent`.
+2. Keep `<modules>` and `pom` packaging in the root aggregator, but **no longer treat it as the parent**.
+3. Ensure `build-parent` is listed in the reactor if you want to build/publish it alongside the product.
+4. Review `build/plugins` in the old root: which executions need to be inherited, which belong only at the aggregator, and which belong in a single child?
+5. Review actual `dependencies`: do not accidentally move dependencies used by a single child into the parent, adding them to every child.
+6. Set shared or independent versions per policy; if the parent version differs from the product version, children must declare the right parent version.
+7. Verify `relativePath`s on both Linux and Windows; use `/` in POM paths for good portability.
+8. Run a clean build from root, then test building individual modules using the `-pl/-am` strategy.
+9. Compare the effective POM before and after migration for a representative child, especially compiler/surefire/plugins, dependency versions, and repositories.
+10. Update CI scripts to run the right aggregator POM, not confusing `-f build-parent/pom.xml` with a full reactor build.
 
-**Không đổi hàng loạt tọa độ artifact ứng dụng nếu không cần.** Tên parent/aggregator có thể thay mà `greeting-core` và `greeting-cli` vẫn giữ `org.example.reactor:...:1.0.0` trong demo; sửa dependency ở consumer chỉ khi GAV app thực sự đổi.
+**Do not mass-rename application artifact coordinates unnecessarily.** Parent/aggregator names can change while `greeting-core` and `greeting-cli` keep `org.example.reactor:...:1.0.0` in the demo; update consumer dependencies only if the app GAV actually changes.
 
-## 22. Các lệnh Maven hay bị dùng sai
+## 22. Commonly Misused Maven Commands
 
-| Lệnh/setting | Kỳ vọng sai | Hành vi nên hiểu |
+| Command/Setting | Wrong Expectation | Behavior to Understand |
 | --- | --- | --- |
-| `mvn -f build-parent/pom.xml verify` | “Sẽ chạy mọi child đang kế thừa parent.” | Chỉ chạy project và modules mà POM đó aggregate; parent của B **không có modules**. |
-| `mvn -N package` từ root | “Sẽ build reactor nhanh mà không cần plugin.” | `-N` tắt recursive reactor collection, chỉ chạy root POM. |
-| `mvn -pl :greeting-cli package` | “Tự build core vì cùng modules.” | Không có `-am`, có thể cần core artifact ở repository; tập build chỉ chọn CLI. |
-| `mvn -pl :greeting-cli -am package` | “Làm CLI có Java classpath của mọi module.” | Chỉ chọn các reactor dependency projects cần, classpath vẫn do `<dependencies>` xác định. |
-| `mvn -pl :greeting-core -amd test` | “Chỉ chạy core.” | `-amd` thêm **reactor dependents** (ví dụ CLI) nếu áp dụng, không giống `-am`. |
-| `mvn -rf :greeting-cli verify` | “Tự build upstream chưa có artifact.” | Resume từ một module; có thể cần upstream artifacts sẵn, không đồng nghĩa `-am`. |
-| Đặt core trong `dependencyManagement` | “CLI import được core.” | Không, còn thiếu `<dependencies>` ở CLI. |
-| Đặt compiler trong `pluginManagement` | “Mọi custom execution sẽ tự chạy.” | Không; management quản lý plugin đã được sử dụng/bind. |
-| `<parent><relativePath>../pom.xml` trong layout B | “Root sẽ tìm sang build-parent.” | Sai path; cần `../build-parent/pom.xml`. |
-| Chỉ sửa root aggregator `<modules>` | “Thay đổi ngay mọi child plugin config.” | Không có inheritance nếu child không trỏ root làm parent. |
+| `mvn -f build-parent/pom.xml verify` | "Will run all children inheriting this parent." | Only runs the project and modules that POM aggregates; B's parent **has no modules**. |
+| `mvn -N package` from root | "Will build the reactor quickly without plugins." | `-N` disables recursive reactor collection; runs only the root POM. |
+| `mvn -pl :greeting-cli package` | "Automatically builds core because it shares modules." | Without `-am`, may require the core artifact in a repository; build set selects only CLI. |
+| `mvn -pl :greeting-cli -am package` | "Gives CLI the Java classpath of all modules." | Only selects required reactor dependency projects; classpath is still determined by `<dependencies>`. |
+| `mvn -pl :greeting-core -amd test` | "Runs only core." | `-amd` adds **reactor dependents** (e.g. CLI) if applicable, unlike `-am`. |
+| `mvn -rf :greeting-cli verify` | "Automatically builds upstream modules lacking artifacts." | Resumes from a module; may require upstream artifacts to already exist, not equivalent to `-am`. |
+| Putting core in `dependencyManagement` | "CLI can import core." | No, `<dependencies>` is still missing in CLI. |
+| Putting compiler in `pluginManagement` | "All custom executions will run automatically." | No; management configures plugins that are actually used/bound. |
+| `<parent><relativePath>../pom.xml` in layout B | "Root will find build-parent." | Wrong path; needs `../build-parent/pom.xml`. |
+| Editing only root aggregator `<modules>` | "Immediately changes every child's plugin config." | No inheritance occurs if children do not point to root as parent. |
 
-**Đặc biệt về `-pl`:** một module có thể được chọn theo path hoặc `:artifactId`; dùng syntax phù hợp project/Maven version. Trong reactor có artifactId trùng nhau giữa các groups, cần chọn định danh rõ ràng hơn để tránh mơ hồ.
+**Specifically about `-pl`:** a module can be selected by path or `:artifactId`; use the syntax appropriate to your project/Maven version. In a reactor with duplicate artifactIds across groups, choose a more explicit identifier to avoid ambiguity.
 
-## 23. Parent chung và plugin inheritance: đừng tạo side effect cho mọi module
+## 23. Shared Parent and Plugin Inheritance: Avoid Creating Side Effects for Every Module
 
-Parent thường là nơi đặt:
+The parent is typically where you place:
 
 ~~~xml
 <pluginManagement>
@@ -1174,9 +1174,9 @@ Parent thường là nơi đặt:
 </pluginManagement>
 ~~~
 
-Đây là lựa chọn tốt để quản lý compiler version.
+This is a good choice for managing the compiler version.
 
-Nhưng nếu đặt **plugin execution thực tế** trong `build/plugins` của parent:
+However, if you place an **actual plugin execution** in the parent's `build/plugins`:
 
 ~~~xml
 <plugin>
@@ -1198,21 +1198,21 @@ Nhưng nếu đặt **plugin execution thực tế** trong `build/plugins` của
 </plugin>
 ~~~
 
-thì mảnh này (nếu đặt dưới `<build><plugins>`) có thể được **kế thừa** và áp dụng ở child, làm echo chạy ở nhiều modules. Đó là behavior hữu ích nếu **mọi module** cần policy check, nhưng sai nếu bạn chỉ muốn thao tác một lần ở product-level aggregator.
+then this snippet (if placed under `<build><plugins>`) can be **inherited** and applied in children, causing the echo to run across multiple modules. That behavior is useful if **every module** needs a policy check, but wrong if you only wanted a one-time operation at the product-level aggregator.
 
-Để hạn chế inheritance, một số plugin hoặc execution có thể dùng:
+To restrict inheritance, some plugins or executions can use:
 
 ~~~xml
 <inherited>false</inherited>
 ~~~
 
-Chỉ chèn `<inherited>false</inherited>` tại vị trí mà POM/plugin schema cho phép và có mục tiêu rõ. Với công việc thực sự cần chạy một lần cuối reactor, còn phải kiểm plugin goal có tính aggregator hay không và chọn execution/phase phù hợp. `<inherited>false>` **không tự biến bất kỳ goal nào thành aggregator goal**.
+Only insert `<inherited>false</inherited>` where permitted by the POM/plugin schema and with a clear purpose. For work that truly needs to run once at the end of the reactor, also check whether the plugin goal is an aggregator goal and choose the right execution/phase. `<inherited>false</inherited>` **does not automatically turn an arbitrary goal into an aggregator goal**.
 
-Trong ví dụ A/B, ta **không** dùng Antrun thực thi; ví dụ trên là **mảnh minh họa anti-pattern có thể xảy ra**, không thuộc POM runnable.
+In Examples A/B, we do **not** run Antrun; the example above is an **illustrative snippet of a possible anti-pattern**, not part of the runnable POMs.
 
-## 24. Phiên bản parent, children và phát hành
+## 24. Parent, Children, and Release Versioning
 
-Trong ví dụ A:
+In Example A:
 
 ~~~text
 org.example.reactor:greeting-root:1.0.0       <- parent + aggregator
@@ -1220,7 +1220,7 @@ org.example.reactor:greeting-core:1.0.0       <- child library
 org.example.reactor:greeting-cli:1.0.0        <- child app
 ~~~
 
-Trong ví dụ B:
+In Example B:
 
 ~~~text
 org.example.reactor:greeting-reactor:1.0.0       <- aggregator
@@ -1229,43 +1229,43 @@ org.example.reactor:greeting-core:1.0.0          <- child library
 org.example.reactor:greeting-cli:1.0.0           <- child app
 ~~~
 
-Hai layout đều dùng version `1.0.0` để minh họa. **Trong thực tế, parent version và product/app versions không bắt buộc bằng nhau.** Một corporate parent có thể là `3.2.0` trong khi app được phát hành `2026.11`. Parent version thay đổi là một quyết định nâng build policy, không đồng nghĩa app version phải tăng trừ khi quy trình release yêu cầu.
+Both layouts use version `1.0.0` for illustration. **In practice, the parent version and product/app versions do not have to match.** A corporate parent might be `3.2.0` while an app is released as `2026.11`. Changing the parent version is a build-policy upgrade decision and does not mean the app version must increase unless your release process requires it.
 
-### 24.1. Vì sao parent POM cần được publish?
+### 24.1. Why Does the Parent POM Need to Be Published?
 
-Khi một child JAR được đưa lên Maven repository, POM của nó thường có `<parent>`. Một consumer/build machine sạch cần resolve parent đó khi dựng effective POM của child theo quy tắc Maven. Nếu parent không có ở repository và cũng không có local source path phù hợp, Maven có thể không đọc được child model dù file JAR tồn tại.
+When a child JAR is uploaded to a Maven repository, its POM typically contains `<parent>`. A clean consumer/build machine needs to resolve that parent when constructing the child's effective POM per Maven rules. If the parent is not in the repository and has no valid local source path, Maven may fail to read the child model even though the JAR file exists.
 
-Vì vậy khi publish modules cho users ở ngoài reactor:
+Therefore, when publishing modules for users outside the reactor:
 
-- Đảm bảo parent POM có thể resolve theo đúng GAV, đặc biệt với corporate/private repositories.
-- Đảm bảo dependency versions/classifiers và POM metadata đúng.
-- Không chỉ copy `target/*.jar` rồi bỏ quên POM/parent khi kỳ vọng Maven consumer tự resolve transitive graph.
+- Ensure the parent POM can be resolved by its exact GAV, especially with corporate/private repositories.
+- Ensure dependency versions/classifiers and POM metadata are accurate.
+- Do not just copy `target/*.jar` and omit the POM/parent while expecting Maven consumers to automatically resolve the transitive graph.
 
-### 24.2. Aggregator có cần publish không?
+### 24.2. Does an Aggregator Need to Be Published?
 
-**Không mặc định.** Nếu root aggregator chỉ dùng để điều phối source build, consumer dùng JAR của child **không cần aggregator POM** chỉ vì child được root liệt kê. Nếu aggregator **cũng là parent** (mô hình A), parent POM này lại cần resolve với vai trò parent.
+**Not by default.** If the root aggregator is only used to orchestrate source builds, a consumer using a child JAR **does not need the aggregator POM** merely because the child is listed by root. If the aggregator is **also the parent** (Model A), that parent POM does need to be resolvable in its capacity as parent.
 
-Trong mô hình B, bạn có thể chọn không phát hành `greeting-reactor` nếu nó thuần điều phối; nhưng `greeting-build-parent` cần được publish nếu các child phát hành với POM vẫn tham chiếu nó và consumer phải resolve qua repository.
+In Model B, you can choose not to publish `greeting-reactor` if it is purely orchestration; however, `greeting-build-parent` must be published if published children still reference it in their POMs and consumers must resolve via a repository.
 
-**Lưu ý:** `mvn install` từ root reactor thông thường sẽ cài cả những POM modules được chọn vào local repository. Sự hiện diện của aggregator POM trong repository không có nghĩa consumer cần khai báo nó như dependency.
+**Note:** `mvn install` from the root reactor normally installs all selected POM modules into the local repository. The presence of an aggregator POM in the repository does not mean consumers need to declare it as a dependency.
 
-## 25. CI/CD: chạy lệnh nào và đặt cache thế nào?
+## 25. CI/CD: Which Commands to Run and How to Set Cache
 
-Với cả A lẫn B, pipeline nên làm việc từ **aggregator root** khi cần kiểm toàn product:
+For both A and B, pipelines should run from the **aggregator root** when verifying the whole product:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Nếu chỉ muốn kiểm CLI và dependencies của nó:
+If you only want to verify CLI and its dependencies:
 
 ~~~bash
 mvn -B -ntp -pl :greeting-cli -am clean verify
 ~~~
 
-Đừng chọn `build-parent/pom.xml` làm build entrypoint trong mô hình B khi mục tiêu là build toàn sản phẩm.
+Do not pick `build-parent/pom.xml` as the build entrypoint in Model B when the goal is to build the whole product.
 
-Một workflow GitHub Actions minh họa:
+An illustrative GitHub Actions workflow:
 
 ~~~yaml
 name: Maven reactor verify
@@ -1287,141 +1287,141 @@ jobs:
         run: mvn -B -ntp clean verify
 ~~~
 
-Đây là **ví dụ workflow**, giả định runner đã có Maven đủ mới/tương thích và repository root là aggregator. Nó không tự pin Maven distribution version; trong production, nên dùng Maven Wrapper hoặc cách quản lý Maven version được kiểm soát.
+This is an **example workflow**, assuming the runner already has a recent/compatible Maven and the repository root is the aggregator. It does not pin the Maven distribution version; in production, use the Maven Wrapper or a controlled Maven version management mechanism.
 
-Nếu project có Maven Wrapper được commit vào Git, lệnh tương ứng là:
+If the project has the Maven Wrapper committed to Git, the corresponding command is:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-Nhưng ví dụ A/B **không tự tạo wrapper files**. Không dùng `./mvnw` nếu repository chưa có file thực. Với CI Windows, shell command cũng phải thích hợp với runner và wrapper script.
+However, Examples A/B **do not create wrapper files**. Do not run `./mvnw` if the repository lacks the actual files. On Windows CI, shell commands must also fit the runner and wrapper script.
 
-Để tránh “chạy tốt trên laptop vì local cache”:
+To avoid "works on my laptop because of local cache":
 
-1. Dùng repository/cache của CI theo chính sách tổ chức.
-2. Verify child POM có thể resolve parent trong checkout/repository như dự kiến.
-3. Kiểm `mvn --version` và JDK 17 thật, không chỉ `maven.compiler.release`.
-4. Dùng `-pl/-am` rõ ràng cho partial builds.
-5. Kiểm status/test reports **theo module**, không chỉ root POM packaging `pom`.
-6. Với build artifacts publish cho người khác, test resolution trên một môi trường sạch để phát hiện parent POM chưa publish.
+1. Use CI repositories/caches according to organizational policy.
+2. Verify child POMs can resolve their parent in the checkout/repository as expected.
+3. Check `mvn --version` and actual JDK 17, not just `maven.compiler.release`.
+4. Use `-pl/-am` explicitly for partial builds.
+5. Check statuses/test reports **per module**, not just the `pom`-packaged root POM.
+6. For artifacts published to others, test resolution in a clean environment to catch an unpublished parent POM.
 
-## 26. Các ca lỗi thường gặp và cách chẩn đoán
+## 26. Common Error Cases and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Non-resolvable parent POM`. | Parent sai coordinates/version, `relativePath` sai hoặc repository chưa có parent. | Đối chiếu `<parent>`, path tương đối từ child, parent artifact GAV, quyền repository. |
-| `parent.relativePath points at wrong local POM`. | Layout đã tách parent nhưng child vẫn trỏ `../pom.xml`. | Đổi thành `../build-parent/pom.xml` hoặc policy parent repository resolution. |
-| Root aggregator chạy nhưng child không nhận Java 17 property. | Child không inherit aggregator, mà inherit parent khác. | Đặt properties ở **parent thật** và xem effective POM. |
-| Child compile fail không tìm `GreetingFormatter`. | CLI chưa khai báo project dependency core hoặc không resolve được artifact. | Thêm `<dependency>` đúng GAV, build từ root với `-am` hoặc install core. |
-| Thứ tự `<modules>` CLI trước core gây hiểu nhầm. | Tưởng list order là toàn bộ build order. | Xem reactor sort và Maven dependencies; CLI → core thì core cần build trước. |
-| `dependencyManagement` có core nhưng CLI import không được. | Management không tạo dependency thực tế. | Thêm core vào `greeting-cli/dependencies`. |
-| Parent có pluginManagement nhưng custom goal không chạy. | Plugin chưa được bind/tham chiếu. | Cấu hình plugin execution ở đúng `build/plugins`. |
-| Antrun/plugin execution chạy ở mọi child ngoài ý muốn. | Kế thừa `build/plugins` từ parent. | Xem inheritance/`inherited=false`/execution scope đúng mục tiêu. |
-| `mvn -f build-parent/pom.xml verify` không build core/CLI. | Parent đã tách và không có `<modules>`. | Chạy từ **aggregator root**. |
-| Chạy từ CLI folder fail dù root build thành công. | Child không tự hình thành full reactor từ parent; core chưa install. | Dùng root `-pl :greeting-cli -am` hoặc install dependencies. |
-| CI trên checkout sạch báo parent missing. | Parent chỉ tồn tại local cache laptop hoặc chưa publish. | Publish/install parent đúng chính sách hoặc checkout source parent và relativePath đúng. |
-| Sau tách, consumer fail resolve child POM. | Child tham chiếu parent mới chưa được publish. | Publish parent trước/đúng release workflow và kiểm POM metadata. |
-| Root POM tạo ra không có JAR. | Packaging `pom` đúng chức năng. | Tìm JAR trong `greeting-core/target` hoặc `greeting-cli/target`. |
-| `java -jar greeting-cli-1.0.0.jar` không chạy. | Chưa có Main-Class và core dependency không bundle. | Dùng `java -cp` như bài, hoặc cấu hình executable/fat-JAR riêng. |
-| `mvn -N verify` chỉ build root. | `-N` tắt recursion. | Bỏ `-N` khi muốn build modules. |
-| Parent build policy thay đổi nhưng children khác nhau. | Module nào đó có override profile/plugins/dependencies. | Xem effective POM theo module và plugin execution logs. |
-| Shared parent gây lỗi trên Java/Maven cũ. | Parent nâng compiler/plugin versions nhưng downstream toolchain chưa đáp ứng. | Pin/kiểm build toolchain, release notes, test upgrade parent theo từng product. |
-| Aggregator chứa đường dẫn module máy cá nhân. | `<modules>` khai báo absolute/nonportable path. | Dùng đường dẫn tương đối đúng từ aggregator POM. |
+| `Non-resolvable parent POM`. | Parent has wrong coordinates/version, wrong `relativePath`, or repository lacks parent. | Cross-check `<parent>`, relative path from child, parent artifact GAV, and repository permissions. |
+| `parent.relativePath points at wrong local POM`. | Layout split the parent out, yet child still points to `../pom.xml`. | Change to `../build-parent/pom.xml` or follow parent repository resolution policy. |
+| Root aggregator runs, yet child does not get Java 17 property. | Child does not inherit aggregator, inheriting another parent instead. | Put properties in the **actual parent** and check the effective POM. |
+| Child fails compilation unable to find `GreetingFormatter`. | CLI has not declared a project dependency on core or cannot resolve the artifact. | Add `<dependency>` with proper GAV, build from root with `-am`, or install core. |
+| `<modules>` order with CLI before core causes confusion. | Assumed list order is the entire build order. | Inspect reactor sort and Maven dependencies; `CLI → core` means core must build first. |
+| `dependencyManagement` has core, yet CLI cannot import it. | Management does not create an actual dependency. | Add core to `greeting-cli/dependencies`. |
+| Parent has `pluginManagement`, yet custom goal does not run. | Plugin is not bound/referenced. | Configure plugin execution in the right `build/plugins`. |
+| Antrun/plugin execution runs on every child unexpectedly. | Inherited `build/plugins` from parent. | Check inheritance/`inherited=false`/intended execution scope. |
+| `mvn -f build-parent/pom.xml verify` does not build core/CLI. | Parent is separated and has no `<modules>`. | Run from the **aggregator root**. |
+| Running from CLI folder fails even though root build passes. | Child does not automatically form a full reactor from parent; core not installed. | Use root `-pl :greeting-cli -am` or install dependencies. |
+| CI on clean checkout reports missing parent. | Parent only existed in laptop local cache or is unpublished. | Publish/install parent per policy or check out parent source with proper `relativePath`. |
+| After splitting, consumer fails to resolve child POM. | Child references new parent not yet published. | Publish parent first/per release workflow and inspect POM metadata. |
+| Root POM produces no JAR. | `pom` packaging working as designed. | Look for JARs in `greeting-core/target` or `greeting-cli/target`. |
+| `java -jar greeting-cli-1.0.0.jar` does not run. | No `Main-Class` and core dependency is not bundled. | Use `java -cp` as shown, or configure an executable/fat JAR separately. |
+| `mvn -N verify` builds only root. | `-N` disables recursion. | Remove `-N` when you want to build modules. |
+| Parent build policy changed, yet children behave differently. | A module has overridden profiles/plugins/dependencies. | Inspect effective POM per module and plugin execution logs. |
+| Shared parent breaks on older Java/Maven. | Parent upgraded compiler/plugin versions not yet supported by downstream toolchain. | Pin/check build toolchain, release notes, and test parent upgrades per product. |
+| Aggregator contains personal machine module paths. | `<modules>` declared absolute/non-portable paths. | Use valid relative paths from the aggregator POM. |
 
-**Quy trình chẩn đoán:** kiểm project đang chạy từ POM nào → kiểm aggregator `<modules>` → kiểm child `<parent>`/`relativePath` → kiểm effective POM → kiểm dependency thực tế giữa modules → kiểm reactor build order → kiểm plugins và command-line selection.
+**Diagnostic flow:** check which POM the project is being run from → check aggregator `<modules>` → check child `<parent>`/`relativePath` → check effective POM → check actual dependencies between modules → check reactor build order → check plugins and CLI selection.
 
-## 27. Checklist thiết kế trước khi chọn mô hình
+## 27. Design Checklist Before Choosing a Model
 
-- [ ] Đã phân biệt inheritance, aggregation và project dependencies là **ba quan hệ khác nhau**.
-- [ ] Biết project nào là parent thật và POM nào là aggregator root.
-- [ ] Parent POM packaging `pom`, tọa độ GAV rõ.
-- [ ] Aggregator POM packaging `pom` và `<modules>` ghi đúng đường dẫn tương đối.
-- [ ] Child `<parent>` trỏ đúng tọa độ/`relativePath`, không đoán từ tên thư mục.
-- [ ] Nếu muốn kế thừa groupId/version, child không ghi giá trị khác ngoài chủ đích.
-- [ ] Mỗi child có artifactId riêng.
-- [ ] Version cho inter-module dependency được quản lý hoặc khai báo rõ.
-- [ ] Child thực sự dùng library khác phải có `<dependencies>`; management không tự thêm.
-- [ ] Plugin versions và build policies được quản lý tại parent, custom executions đặt đúng project/phase.
-- [ ] Reactor order được kiểm theo instantiated dependencies, không dựa tuyệt đối vào danh sách modules.
-- [ ] Nếu tách parent, đã quyết định có publish/build parent cùng root reactor hay không.
-- [ ] CI chạy từ aggregator root, trừ khi cố ý chỉ build parent.
-- [ ] `-pl/-am/-amd/-N/-rf` được dùng có chủ đích, không nhầm với inheritance.
-- [ ] Child cần build độc lập có thể resolve parent lẫn project dependencies.
-- [ ] Test reports và JAR outputs được kiểm ở đúng child `target/`.
-- [ ] Shared parent không kéo execution/dependency không phù hợp vào mọi child.
-- [ ] Khi phát hành, Maven consumer có thể resolve parent POM của published child.
-- [ ] Có tài liệu release/version governance nếu parent được chia sẻ liên repository.
-- [ ] Sau migration, đã so effective POM và chạy build sạch trước/sau.
+- [ ] Distinguished inheritance, aggregation, and project dependencies as **three different relationships**.
+- [ ] Know which project is the actual parent and which POM is the aggregator root.
+- [ ] Parent POM has `pom` packaging and clear GAV coordinates.
+- [ ] Aggregator POM has `pom` packaging and `<modules>` specifies valid relative paths.
+- [ ] Child `<parent>` points to accurate coordinates/`relativePath`, rather than guessing from folder names.
+- [ ] If intending to inherit `groupId`/`version`, child does not specify conflicting values unintentionally.
+- [ ] Each child has a distinct `artifactId`.
+- [ ] Versions for inter-module dependencies are managed or declared explicitly.
+- [ ] Any child actually using another library must have `<dependencies>`; management does not add them automatically.
+- [ ] Plugin versions and build policies are managed in the parent, with custom executions placed in the right project/phase.
+- [ ] Reactor order is verified via instantiated dependencies, not relied on strictly from the modules list.
+- [ ] If splitting the parent, decided whether to publish/build the parent alongside the root reactor.
+- [ ] CI runs from the aggregator root, unless intentionally building only the parent.
+- [ ] `-pl/-am/-amd/-N/-rf` are used intentionally, not confused with inheritance.
+- [ ] Any child needing standalone builds can resolve both parent and project dependencies.
+- [ ] Test reports and JAR outputs are checked in the proper child `target/`.
+- [ ] Shared parent does not pull inappropriate executions/dependencies into every child.
+- [ ] When releasing, Maven consumers can resolve the parent POM of published children.
+- [ ] Release/version governance is documented if the parent is shared across repositories.
+- [ ] After migration, compared effective POMs and ran clean builds before/after.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. **`<parent>` trong child và `<modules>` trong root có cùng nghĩa không?**  
-   Không. Parent chỉ định nguồn **inheritance**; modules chỉ định tập project **aggregation/reactor**.
+1. **Do `<parent>` in the child and `<modules>` in the root mean the same thing?**  
+   No. Parent specifies the source of **inheritance**; modules specifies the **aggregation/reactor** project set.
 
-2. **Một root POM có thể vừa là parent vừa là aggregator không?**  
-   Có. Mô hình A dùng `greeting-root/pom.xml` packaging POM, children trỏ về root và root liệt kê modules.
+2. **Can a single root POM act as both parent and aggregator?**  
+   Yes. Model A uses `greeting-root/pom.xml` with `pom` packaging, children point to root, and root lists modules.
 
-3. **Aggregator có thể gom các project không kế thừa chính nó không?**  
-   Có. Mô hình B root `greeting-reactor` aggregate core/CLI; children kế thừa `greeting-build-parent`.
+3. **Can an aggregator gather projects that do not inherit from it?**  
+   Yes. Model B's root `greeting-reactor` aggregates core/CLI; children inherit `greeting-build-parent`.
 
-4. **Parent POM có thể không có `<modules>` không?**  
-   Có. Parent chỉ cần được child trỏ tới và có packaging POM phù hợp, không nhất thiết aggregate.
+4. **Can a parent POM have no `<modules>`?**  
+   Yes. A parent only needs to be pointed to by children and have `pom` packaging; it does not need to aggregate.
 
-5. **`<modules>greeting-core</modules>` có tự cấp classpath cho CLI không?**  
-   Không. CLI cần Maven dependency thực sự vào core. Đồng thời XML đúng là `<modules><module>greeting-core</module></modules>`.
+5. **Does `<modules>greeting-core</modules>` automatically provide a classpath to CLI?**  
+   No. CLI needs an actual Maven dependency on core. Also, the valid XML is `<modules><module>greeting-core</module></modules>`.
 
-6. **Nếu modules liệt kê CLI trước core nhưng CLI phụ thuộc core, project nào build trước?**  
-   Reactor cần build core trước CLI theo dependency edge.
+6. **If modules list CLI before core, yet CLI depends on core, which project builds first?**  
+   The reactor must build core before CLI according to the dependency edge.
 
-7. **`dependencyManagement` của parent có tự làm child import được core không?**  
-   Không. Child vẫn phải khai báo `<dependencies>`; management hỗ trợ version/scopes.
+7. **Does parent `dependencyManagement` automatically let a child import core?**  
+   No. The child must still declare `<dependencies>`; management supports versions/scopes.
 
-8. **Trong mô hình B, child để `relativePath=../pom.xml` là đúng không?**  
-   Không; đó là aggregator khác tọa độ. Dùng `../build-parent/pom.xml`.
+8. **In Model B, is setting `relativePath=../pom.xml` in the child correct?**  
+   No; that is the aggregator with different coordinates. Use `../build-parent/pom.xml`.
 
-9. **`mvn -f build-parent/pom.xml verify` có build cả reactor B không?**  
-   Không; parent không khai báo modules. Hãy chạy từ aggregator root.
+9. **Does `mvn -f build-parent/pom.xml verify` build all of Reactor B?**  
+   No; the parent declares no modules. Run from the aggregator root.
 
-10. **Parent nằm ở remote repository, có thể dùng `<relativePath/>` không?**  
-    Có, đó là cách tắt việc tìm local parent bằng relative path ở Maven 3; parent phải resolve được từ repository.
+10. **If the parent is in a remote repository, can `<relativePath/>` be used?**  
+    Yes, that disables local parent lookup by relative path in Maven 3; the parent must resolve from a repository.
 
-11. **Tại sao `mvn -pl :greeting-cli -am package` hữu ích?**  
-    Nó chọn CLI và các upstream reactor dependencies của CLI (gồm core), thay vì chỉ cố build CLI cô lập.
+11. **Why is `mvn -pl :greeting-cli -am package` useful?**  
+    It selects CLI and CLI's upstream reactor dependencies (including core), instead of trying to build CLI in isolation.
 
-12. **Cùng repository thì việc tách parent bắt buộc phải publish parent riêng không?**  
-    Không. Nếu local parent path tồn tại, reactor build có thể resolve parent từ source tree; publication cần khi build/consumer ngoài source tree cần parent.
+12. **Within the same repository, does separating the parent require publishing the parent separately?**  
+    No. If the local parent path exists, a reactor build can resolve the parent from the source tree; publication is needed when builds/consumers outside the source tree need the parent.
 
-13. **Khi publish child artifact, vì sao parent POM có thể quan trọng?**  
-    Published child POM có `<parent>`; consumer Maven cần resolve parent để dựng effective model và transitive dependency management.
+13. **When publishing a child artifact, why can the parent POM matter?**  
+    The published child POM has `<parent>`; consumer Maven builds need to resolve the parent to build the effective model and transitive dependency management.
 
-14. **`pluginManagement` có bảo đảm plugin goal custom chạy không?**  
-    Không. Nó quản lý cấu hình cho plugin được sử dụng/bind, không tự tạo mọi execution.
+14. **Does `pluginManagement` guarantee a custom plugin goal runs?**  
+    No. It manages configuration for used/bound plugins without creating all executions automatically.
 
-15. **Nếu chỉ muốn chạy một plugin ở aggregator, cần thận trọng gì khi root cũng là parent?**  
-    Xem plugin goal semantics và inheritance; một `build/plugins` execution có thể lan xuống children nếu không giới hạn.
+15. **If you only want a plugin to run on the aggregator, what should you watch out for when root is also the parent?**  
+    Check plugin goal semantics and inheritance; a `build/plugins` execution can propagate down to children unless restricted.
 
-16. **Parent version có nhất thiết bằng product version không?**  
-    Không. Một build parent chung có thể được version/release độc lập với các sản phẩm đang dùng.
+16. **Must the parent version equal the product version?**  
+    No. A shared build parent can be versioned and released independently of the products using it.
 
-17. **Một project chỉ được aggregate nhưng không inherit root có nhận project properties của root không?**  
-    Không tự động. Chỉ quan hệ inheritance hoặc cấu hình thực sự được áp dụng mới đem properties vào effective POM.
+17. **Does a project that is only aggregated (without inheriting root) receive root's project properties?**  
+    Not automatically. Only inheritance or actually applied configuration brings properties into the effective POM.
 
-18. **Bố cục nào nên chọn trước cho nhóm nhỏ, cùng release và build policy?**  
-    Parent + aggregator chung thường đơn giản hơn; chỉ tách khi có nhu cầu reuse/governance hoặc lifecycle rõ.
+18. **Which layout should be chosen first for a small team sharing releases and build policies?**  
+    Combined parent + aggregator is usually simpler; split only when there is a clear reuse/governance or lifecycle need.
 
-## 29. Tài liệu tham khảo chính thức
+## 29. Official References
 
-- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html) — định nghĩa inheritance, aggregation, `relativePath` và mô hình kết hợp cả hai.
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — reactor collection, sorting, instantiated relationships, `-am`, `-amd`, `-N` và `-rf` trong Maven 3.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — `parent`, `modules`, inheritance, `dependencyManagement`, `pluginManagement`, phần tử `build` và packaging.
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — dependencies thực tế, management và scope.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — lifecycle với packaging `pom` và `jar`, phase `test`/`verify`.
-- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html) — kiểm kết quả inheritance và active profile effects.
-- [Apache Maven Help Plugin — evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html) — xem model expressions như `project.version`.
-- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — project dependency graph và version đã resolve.
-- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html) — profile activation và inherited effects.
-- [Apache Maven Compiler Plugin — Setting the --release of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — Java release 17 trong Maven builds.
+- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html) — defines inheritance, aggregation, `relativePath`, and the combined model.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — reactor collection, sorting, instantiated relationships, `-am`, `-amd`, `-N`, and `-rf` in Maven 3.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — `parent`, `modules`, inheritance, `dependencyManagement`, `pluginManagement`, `build` element, and packaging.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — actual dependencies, management, and scope.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — lifecycles with `pom` and `jar` packaging, `test`/`verify` phases.
+- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html) — inspecting inheritance results and active profile effects.
+- [Apache Maven Help Plugin — evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html) — inspecting model expressions like `project.version`.
+- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — project dependency graph and resolved versions.
+- [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html) — profile activation and inherited effects.
+- [Apache Maven Compiler Plugin — Setting the --release of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — Java 17 release in Maven builds.
 - [Apache Maven Surefire Plugin — Using JUnit 5 Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html) — JUnit Jupiter test execution.
 
-**Kết luận:** Parent và aggregator là **hai vai trò của POM**, không phải hai loại Java code hay hai cách viết cùng một relationship. Chọn **một POM vừa làm parent vừa làm aggregator** khi các modules cùng sản phẩm, cùng policy và cần sự đơn giản; **tách một shared parent khỏi aggregator** khi muốn tái sử dụng build conventions, quản lý release độc lập hoặc có nhiều repositories với tập modules khác nhau. Trong mọi mô hình, child phải trỏ đúng `<parent>`, aggregator phải liệt kê đúng `<modules>`, và module thật sự dùng code của module khác phải có `<dependency>`. Kiểm bằng `mvn clean verify`, `-pl/-am`, effective POM và Java runtime, không đoán từ tên thư mục.
+**Conclusion:** Parent and aggregator are **two POM roles**, not two types of Java code or two ways of writing the same relationship. Choose **one POM serving as both parent and aggregator** when modules belong to the same product, share policies, and need simplicity; **separate a shared parent from the aggregator** when you want to reuse build conventions, manage releases independently, or have multiple repositories with different module sets. In every model, children must point to the right `<parent>`, the aggregator must list the right `<modules>`, and modules actually using code from another module must declare `<dependency>`. Verify with `mvn clean verify`, `-pl/-am`, effective POM, and Java runtime rather than guessing from folder names.

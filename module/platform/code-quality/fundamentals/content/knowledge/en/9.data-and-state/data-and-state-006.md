@@ -1,22 +1,22 @@
-# Sao chép phòng vệ, bản chụp và vỏ bọc chỉ đọc
+# Defensive Copying, Snapshots, and Read-Only Wrappers
 
-Một dịch vụ Java trả về danh sách sản phẩm trong giỏ hàng. Người gọi lấy danh sách, thêm một phần tử và vô tình thay đổi luôn giỏ hàng đang được dịch vụ quản lý. Ở một tình huống khác, dịch vụ trả về một danh sách “không thể sửa”, nhưng khi giỏ hàng thay đổi, danh sách mà người gọi đang giữ cũng đổi theo. Hai hiện tượng này đều liên quan đến **chia sẻ tham chiếu**, nhưng cần những giải pháp khác nhau.
+A Java service returns a list of items in a shopping cart. The caller takes the list, adds an item, and accidentally modifies the cart managed by the service. In another situation, the service returns an "unmodifiable" list, yet when the cart changes, the list held by the caller changes too. Both phenomena involve **shared references**, but they call for different solutions.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học các thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Thuộc chương **Dữ liệu và trạng thái**, bài học này tập trung vào ba kỹ thuật: **sao chép phòng vệ (defensive copying)**, **bản chụp (snapshot)** và **vỏ bọc chỉ đọc (read-only wrapper)**. Chúng giúp xác định ai có thể sửa dữ liệu, khi nào người đọc thấy thay đổi và ranh giới nào chịu trách nhiệm bảo vệ trạng thái.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that determine whether source code is **reliable, understandable, and easy to change**. Part of the **Data and State** chapter, this lesson focuses on three techniques: **defensive copying**, **snapshots**, and **read-only wrappers**. They help define who can modify data, when readers see changes, and which boundaries are responsible for protecting state.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao hai biến cùng tham chiếu một đối tượng có thể gây tác động ngoài ý muốn.
-- Phân biệt **bản sao có thể sửa**, **bản chụp không thể sửa qua API** và **vỏ bọc chỉ đọc phản ánh nguồn dữ liệu**.
-- Sử dụng `List.copyOf`, `Collections.unmodifiableList` và sao chép mảng trong đúng ngữ cảnh Java.
-- Nhận diện khác biệt giữa **sao chép nông** và **sao chép sâu**, đặc biệt với phần tử có thể thay đổi.
-- Thiết kế API giữ bất biến, viết kiểm thử chống rò rỉ trạng thái và hiểu giới hạn khi có nhiều luồng truy cập.
+- Explain why two variables referencing the same object can cause unintended side effects.
+- Distinguish a **mutable copy**, a **structurally unmodifiable snapshot**, and a **read-only wrapper reflecting the data source**.
+- Use `List.copyOf`, `Collections.unmodifiableList`, and array copying in the right Java contexts.
+- Recognize the difference between **shallow copy** and **deep copy**, especially with mutable elements.
+- Design APIs that preserve invariants, write tests guarding against state leaks, and understand limits under concurrent access.
 
-## 1. Vấn đề gốc: nhiều tham chiếu tới cùng một đối tượng
+## 1. The Root Problem: Multiple References to the Same Object
 
-Trong Java, biến tham chiếu tới đối tượng không chứa bản sao tự động của đối tượng đó. Khi gán một tham chiếu cho biến khác, cả hai biến có thể trỏ tới **cùng một đối tượng**.
+In Java, a variable referencing an object does not hold an automatic copy of that object. When you assign one reference to another variable, both variables can point to **the exact same object**.
 
 ~~~java
 import java.util.ArrayList;
@@ -31,39 +31,39 @@ alias.add("BOOK");
 System.out.println(original); // [PEN, BOOK]
 ~~~
 
-Thao tác `alias.add("BOOK")` làm thay đổi chính danh sách được đặt tên `original`. Nếu danh sách đó là dữ liệu nội bộ của một đối tượng, việc đưa tham chiếu ra ngoài có thể cho phép người gọi **bỏ qua các quy tắc cập nhật** mà đối tượng phải bảo vệ.
+Calling `alias.add("BOOK")` mutates the very list named `original`. If that list is internal data of an object, exposing its reference allows callers to **bypass the update rules** the object must enforce.
 
-Ví dụ thiếu an toàn:
+Unsafe example:
 
 ~~~java
 public final class Cart {
     private final List<String> productIds = new ArrayList<>();
 
     public List<String> getProductIds() {
-        return productIds; // Rò rỉ tham chiếu có thể sửa.
+        return productIds; // Leaks a mutable reference.
     }
 }
 ~~~
 
-Người gọi có thể viết `cart.getProductIds().clear()` hoặc `add(...)` mà không đi qua phương thức kiểm tra nghiệp vụ nào của `Cart`. Trường `private` không đủ bảo vệ trạng thái nếu phương thức công khai trả về chính tham chiếu có thể sửa.
+Callers can write `cart.getProductIds().clear()` or `add(...)` without going through any business validation method on `Cart`. A `private` field is not enough to protect state if a public method returns that mutable reference.
 
-Một lỗi tương tự có thể xuất hiện **khi nhận dữ liệu vào**:
+A similar bug can appear **on input**:
 
 ~~~java
 public final class UnsafeCart {
     private final List<String> productIds;
 
     public UnsafeCart(List<String> productIds) {
-        this.productIds = productIds; // Giữ luôn danh sách của người gọi.
+        this.productIds = productIds; // Retains the caller's list directly.
     }
 }
 ~~~
 
-Nếu sau khi tạo `UnsafeCart`, người gọi tiếp tục sửa danh sách đầu vào, trạng thái bên trong giỏ hàng cũng thay đổi. Vì vậy cần xem xét **cả ranh giới vào và ranh giới ra**, không chỉ getter.
+If after creating `UnsafeCart`, the caller keeps modifying the input list, the cart's internal state changes too. Therefore, you must examine **both input boundaries and output boundaries**, not just getters.
 
-## 2. Ba lựa chọn cho một danh sách
+## 2. Three Options for a List
 
-Giả sử:
+Suppose:
 
 ~~~java
 import java.util.ArrayList;
@@ -83,30 +83,30 @@ System.out.println(snapshot);     // [PEN]
 System.out.println(readOnlyView); // [PEN, BOOK]
 ~~~
 
-Cả ba biến đều có thể được đọc như danh sách, nhưng **quyền sửa** và **khả năng phản ánh thay đổi của nguồn** khác nhau.
+All three variables can be read like lists, yet **mutation rights** and **whether changes to the source are reflected** differ.
 
-| Cách tạo | Người giữ kết quả có thể gọi `add`/`remove`? | Khi `source` thay đổi, kết quả có đổi theo không? | Mục đích chính |
+| Creation method | Can the holder call `add`/`remove`? | When `source` changes, does the result change? | Primary purpose |
 | --- | --- | --- | --- |
-| `new ArrayList<>(source)` | **Có** | **Không**, với thay đổi cấu trúc của danh sách gốc | Tạo bản sao để người gọi tự chỉnh sửa |
-| `List.copyOf(source)` | **Không** | **Không**, với cấu trúc/phần tử tham chiếu ở thời điểm sao chép | Bản chụp cấu trúc không thể sửa qua API |
-| `Collections.unmodifiableList(source)` | **Không**, qua vỏ bọc | **Có**, khi danh sách nền thay đổi | Cung cấp cửa sổ chỉ đọc tới danh sách nền |
-| `source` hoặc một alias trực tiếp | **Có**, nếu danh sách nền cho phép | **Có** | Chia sẻ toàn quyền đối tượng; cần hợp đồng sở hữu rõ |
+| `new ArrayList<>(source)` | **Yes** | **No**, for structural changes to the original list | Create a copy for callers to edit independently |
+| `List.copyOf(source)` | **No** | **No**, for list structure/element references at copy time | A snapshot whose structure cannot be mutated via API |
+| `Collections.unmodifiableList(source)` | **No**, through the wrapper | **Yes**, when the backing list changes | Provide a read-only window onto the backing list |
+| `source` or a direct alias | **Yes**, if backing list permits | **Yes** | Full object sharing; requires clear ownership contract |
 
-Với `snapshot.add("ERASER")` hoặc `readOnlyView.clear()`, API ném `UnsupportedOperationException`. Tuy nhiên, vỏ bọc chỉ đọc **không khóa** danh sách nguồn: câu lệnh `source.add("BOOK")` vẫn thành công và thay đổi những gì `readOnlyView` nhìn thấy.
+With `snapshot.add("ERASER")` or `readOnlyView.clear()`, the API throws `UnsupportedOperationException`. However, a read-only wrapper **does not lock** the source list: `source.add("BOOK")` still succeeds and alters what `readOnlyView` observes.
 
-### Những thuật ngữ dễ nhầm
+### Easily Confused Terms
 
-**Bản sao (copy)** chỉ nói rằng ta tạo một biểu diễn khác theo một mức độ nào đó. Bản sao vẫn **có thể sửa** hoặc không thể sửa.
+A **copy** only says that we created a separate representation to some degree. A copy can still be **mutable** or unmodifiable.
 
-**Bản chụp (snapshot)** nói về **thời điểm quan sát**: kết quả biểu diễn trạng thái nguồn tại lúc lấy bản chụp, trong phạm vi dữ liệu được sao chép. Bản chụp có thể được cung cấp dưới dạng có thể sửa hoặc không thể sửa.
+A **snapshot** speaks to the **time of observation**: the result represents the source's state at the moment the snapshot was taken, within the scope of copied data. A snapshot may be provided as mutable or unmodifiable.
 
-**Vỏ bọc chỉ đọc (read-only wrapper)** nói về **quyền thao tác thông qua một giao diện**. Nó có thể tiếp tục phản ánh mọi thay đổi được thực hiện qua một tham chiếu khác tới nguồn.
+A **read-only wrapper** speaks to **operation permissions through an interface**. It can continue reflecting every change made through another reference to the source.
 
-**Bất biến (immutable)** là thuộc tính của dữ liệu hoặc đối tượng trong phạm vi được xét: trạng thái quan sát được của đối tượng không thể bị thay đổi sau khi tạo. Một API không có setter hoặc một trường `final` **chưa đủ** để chứng minh toàn bộ đồ thị đối tượng bất biến.
+**Immutable** is a property of data or an object within the considered scope: the object's observable state cannot be changed after creation. An API without setters or a `final` field is **not enough** to prove the whole object graph is immutable.
 
-## 3. Khi nào dùng vỏ bọc chỉ đọc?
+## 3. When to Use a Read-Only Wrapper?
 
-Giả sử giao diện cần hiển thị số lượng học viên hiện tại trong một khóa học. Người xem không được thêm/xóa trực tiếp, nhưng khi hệ thống ghi danh thêm học viên, giao diện được phép thấy dữ liệu mới.
+Suppose the UI needs to display current students enrolled in a course. Viewers must not add/remove directly, yet when the system enrolls another student, the UI is allowed to see the new data.
 
 ~~~java
 import java.util.ArrayList;
@@ -117,7 +117,7 @@ public final class EnrollmentStore {
     private final List<String> studentIds = new ArrayList<>();
 
     public void enroll(String id) {
-        studentIds.add(id); // Ví dụ tối giản, chưa kiểm tra trùng.
+        studentIds.add(id); // Minimal example; duplicate check omitted.
     }
 
     public List<String> enrolledStudentsView() {
@@ -137,42 +137,42 @@ System.out.println(view); // [ST-001, ST-002]
 // view.add("ST-003");   // UnsupportedOperationException
 ~~~
 
-Đây là **khung nhìn đang sống (live view)**: người gọi không thể sửa thông qua `view`, nhưng vẫn nhìn thấy các thay đổi từ `EnrollmentStore`. Điều này có thể là chủ đích nếu API được mô tả rõ.
+This is a **live view**: callers cannot mutate through `view`, yet still see additions from `EnrollmentStore`. This can be intentional if the API documents it clearly.
 
-Tuy nhiên, live view có những rủi ro cần chấp nhận hoặc kiểm soát:
+However, a live view carries risks that must be accepted or controlled:
 
-- Người gọi có thể nghĩ mình đang giữ một danh sách ổn định để tính toán, trong khi danh sách thay đổi ở lần đọc sau.
-- Nếu danh sách nền bị sửa trong lúc duyệt, một số iterator có thể ném `ConcurrentModificationException`; việc không ném lỗi cũng **không chứng minh** đọc đồng thời an toàn.
-- Với cấu trúc chứa phần tử có thể sửa, vỏ bọc chỉ ngăn thay danh sách, **không ngăn sửa từng phần tử**.
-- Việc đổi triển khai nội bộ từ một danh sách có thứ tự sang nguồn dữ liệu khác có thể làm thay đổi ý nghĩa của live view.
+- Callers might assume they hold a stable list for calculations while the list changes on a later read.
+- If the backing list is mutated during iteration, some iterators may throw `ConcurrentModificationException`; not throwing an exception also **does not prove** concurrent reads are safe.
+- For structures holding mutable elements, the wrapper only blocks changing the list, **not mutating individual elements**.
+- Changing the internal implementation from an ordered list to another data source could alter the semantics of the live view.
 
-Nếu người gọi cần một tập dữ liệu **ổn định trong suốt quá trình xử lý**, nên cân nhắc cung cấp bản chụp thay vì live view.
+If callers need a dataset that stays **stable throughout processing**, consider returning a snapshot instead of a live view.
 
-## 4. Khi nào dùng bản chụp?
+## 4. When to Use a Snapshot?
 
-Một chức năng xuất hóa đơn có thể cần danh sách dòng hàng **cố định cho lần xuất**. Nếu giỏ hàng tiếp tục thay đổi trong lúc tạo tệp PDF hoặc gửi thông điệp, việc đọc live view ở nhiều bước có thể cho ra kết quả không nhất quán.
+An invoice export feature may need a **fixed list of order lines for that export**. If the cart continues changing while generating a PDF or sending a message, reading a live view across multiple steps can produce inconsistent results.
 
 ~~~java
 List<String> productIdsAtExportTime =
     List.copyOf(cartProductIds);
 ~~~
 
-Sau khi tạo `productIdsAtExportTime`, thêm/xóa phần tử trong `cartProductIds` không làm thay đổi **cấu trúc danh sách** của bản chụp.
+After creating `productIdsAtExportTime`, adding or removing items in `cartProductIds` does not change the snapshot's **list structure**.
 
-Với Java 10 trở lên, `List.copyOf(collection)` tạo ra một danh sách không thể sửa qua các phương thức cập nhật. Nếu đầu vào đã là một danh sách bất biến phù hợp, triển khai **có thể tái sử dụng đối tượng đầu vào**; không nên dựa vào việc mỗi lần gọi chắc chắn tạo tham chiếu mới. Điều được cần đến là **ngữ nghĩa không thay đổi**, không phải danh tính tham chiếu.
+In Java 10 and later, `List.copyOf(collection)` produces a list that cannot be modified through mutator methods. If the input is already an appropriate unmodifiable list, the implementation **may reuse the input object**; do not rely on every call creating a fresh reference. What matters is **immutability semantics**, not reference identity.
 
-Các giới hạn cần lưu ý:
+Limitations to note:
 
-- `List.copyOf` **không chấp nhận phần tử `null`**; sẽ ném `NullPointerException` nếu nguồn chứa `null`.
-- Kết quả **không thể sửa qua API của danh sách**, nhưng không tự sao chép sâu các đối tượng phần tử.
-- Việc tạo bản chụp cần duyệt và lưu các tham chiếu tới phần tử (trừ trường hợp tối ưu tái sử dụng), nên với dữ liệu lớn hoặc tần suất gọi cao có chi phí đáng cân nhắc.
-- Bản chụp thể hiện dữ liệu **tại một thời điểm lấy mẫu**; nó có thể cũ sau khi nguồn được cập nhật. Đây có thể là hành vi đúng nếu người gọi cần tính ổn định.
+- `List.copyOf` **does not accept `null` elements**; it throws `NullPointerException` if the source contains `null`.
+- The result is **unmodifiable via the list API**, yet does not automatically deep-copy element objects.
+- Creating a snapshot requires iterating and storing references to elements (barring reuse optimization), so for large data or high call frequency the cost is worth weighing.
+- A snapshot reflects data **at one sampling point**; it can become stale after the source updates. That may be the right behavior if callers need stability.
 
-**Bản chụp không phải lời hứa rằng dữ liệu vẫn là mới nhất.** API cần thể hiện rõ liệu người gọi đang nhận “trạng thái hiện tại” hay “trạng thái đã chốt tại một mốc thời gian”.
+**A snapshot is not a promise that data remains up to date.** The API should clarify whether callers receive "current state" or "state frozen at a point in time."
 
-## 5. Sao chép phòng vệ ở cả đầu vào và đầu ra
+## 5. Defensive Copying on Both Input and Output
 
-Xét mô hình giỏ hàng đơn giản với các dòng hàng bất biến. Ví dụ sử dụng Java 17.
+Consider a simple shopping cart model with immutable order lines. Examples use Java 17.
 
 ~~~java
 public record CartLine(String sku, int quantity) {
@@ -187,7 +187,7 @@ public record CartLine(String sku, int quantity) {
 }
 ~~~
 
-`CartLine` chứa `String` (bất biến) và `int`, vì vậy một dòng hàng không thể bị sửa sau khi tạo. Ta có thể thiết kế `ShoppingCart`:
+`CartLine` contains `String` (immutable) and `int`, so a line cannot be mutated after creation. We can design `ShoppingCart`:
 
 ~~~java
 import java.util.ArrayList;
@@ -221,19 +221,19 @@ public final class ShoppingCart {
 }
 ~~~
 
-Ở constructor, `ShoppingCart` **không giữ nguyên tham chiếu** tới `initialLines`. Nó lấy những dòng hàng đầu vào vào một danh sách thuộc quyền quản lý của giỏ. Người gọi có thể `clear()` danh sách ban đầu mà không làm mất dữ liệu bên trong giỏ.
+In the constructor, `ShoppingCart` **does not keep the direct reference** to `initialLines`. It copies the input lines into a list owned by the cart. The caller can `clear()` the original list without wiping data inside the cart.
 
-Ở đầu ra, hai phương thức diễn đạt hai hợp đồng khác nhau:
+On output, the two methods express two different contracts:
 
-- `itemsSnapshot()`: danh sách tại lúc gọi, không nhận thêm phần tử khi giỏ hàng thay đổi sau đó.
-- `itemsReadOnlyView()`: danh sách không thể sửa qua vỏ bọc, nhưng tiếp tục phản ánh các lần thêm phần tử vào giỏ.
+- `itemsSnapshot()`: list at call time; does not gain new elements when the cart changes later.
+- `itemsReadOnlyView()`: list unmodifiable through the wrapper, yet continues reflecting additions to the cart.
 
 ~~~java
 List<CartLine> input = new ArrayList<>();
 input.add(new CartLine("PEN", 1));
 
 ShoppingCart cart = new ShoppingCart(input);
-input.clear(); // Không xóa dòng hàng trong cart.
+input.clear(); // Does not delete lines in cart.
 
 List<CartLine> snapshot = cart.itemsSnapshot();
 List<CartLine> view = cart.itemsReadOnlyView();
@@ -244,17 +244,17 @@ System.out.println(snapshot.size()); // 1
 System.out.println(view.size());     // 2
 ~~~
 
-Đoạn mã này làm rõ **quyền sở hữu**: giỏ hàng kiểm soát việc thêm dòng, còn người gọi chỉ nhận dữ liệu theo hợp đồng đã đặt tên. Thiết kế này giả định các lời gọi không diễn ra đồng thời; trường hợp nhiều luồng sẽ được xét ở phần sau.
+This snippet clarifies **ownership**: the cart controls adding lines, while callers receive data per the named contract. This design assumes calls are not concurrent; multithreading is addressed later.
 
-### Vì sao không chỉ trả về `new ArrayList<>(lines)`?
+### Why Not Just Return `new ArrayList<>(lines)`?
 
-Đó cũng là **sao chép phòng vệ hợp lệ** ở đầu ra: người gọi có thể thêm, xóa trên bản sao mà không sửa `lines`. Nhưng bản sao đó **có thể sửa**, nên nếu API muốn người dùng đối xử với kết quả như một dữ liệu đã chốt, `List.copyOf(lines)` diễn đạt ý định rõ hơn.
+That is also a **valid defensive copy** on output: callers can add or remove on the copy without mutating `lines`. Yet that copy is **mutable**, so if the API wants consumers to treat the result as finalized data, `List.copyOf(lines)` states the intent more clearly.
 
-Trong một số trường hợp như trình chỉnh sửa bản nháp, việc trả **bản sao có thể sửa** là chính xác. Điều quan trọng là chọn quyền sửa phù hợp với hợp đồng, không áp đặt “mọi danh sách đều phải bất biến”.
+In some cases like a draft editor, returning a **mutable copy** is right. What matters is matching mutability rights to the contract rather than forcing "every list must be immutable."
 
-## 6. Sao chép nông và sao chép sâu
+## 6. Shallow Copy vs. Deep Copy
 
-Những ví dụ trên an toàn ở mức phần tử vì `CartLine` là kiểu giá trị bất biến. Nhưng nếu phần tử **có thể sửa**, việc sao chép danh sách chỉ tạo một lớp bảo vệ.
+The examples above are safe at the element level because `CartLine` is an immutable value type. However, if elements are **mutable**, copying the list provides only one layer of protection.
 
 ~~~java
 import java.util.ArrayList;
@@ -270,24 +270,24 @@ mutableName.append("-BLUE");
 System.out.println(snapshot.get(0)); // PEN-BLUE
 ~~~
 
-`List.copyOf(source)` đã ngăn sửa **cấu trúc danh sách**, nhưng danh sách vẫn giữ tham chiếu tới cùng một `StringBuilder`. Đây là **sao chép nông (shallow copy)**: phần tử tham chiếu chưa được nhân bản.
+`List.copyOf(source)` prevented editing **the list structure**, yet the list still holds a reference to the same `StringBuilder`. This is a **shallow copy**: referenced elements have not been cloned.
 
-| Cấp độ | Được bảo vệ điều gì? | Điều vẫn có thể thay đổi? |
+| Level | What is protected? | What can still change? |
 | --- | --- | --- |
-| Vỏ bọc `unmodifiableList` | Không thể thay cấu trúc qua vỏ bọc | Danh sách gốc và phần tử có thể đổi |
-| `List.copyOf` | Cấu trúc danh sách không đổi qua thời gian sau bản chụp | Trạng thái bên trong phần tử có thể đổi |
-| Sao chép các phần tử có thể sửa | Có thể tách cả danh sách và trạng thái phần tử đã sao chép | Các đối tượng lồng sâu chưa sao chép vẫn có thể được chia sẻ |
-| Đồ thị giá trị bất biến | Trạng thái quan sát được không thay đổi trong phạm vi mô hình | Dữ liệu ở hệ thống ngoài vẫn có thể đổi |
+| `unmodifiableList` wrapper | Cannot change structure through wrapper | Original list and elements can change |
+| `List.copyOf` | List structure does not change over time after snapshot | Internal state of elements can change |
+| Copying mutable elements | Can isolate both list and copied element state | Uncopied deeply nested objects may still be shared |
+| Immutable value graph | Observable state does not change within model scope | Data in external systems can still change |
 
-**Sao chép sâu (deep copy)** thường chỉ việc sao chép cả những đối tượng lồng bên trong để không còn chia sẻ phần trạng thái có thể thay đổi cần bảo vệ. Nhưng thế nào là “sâu đủ” phải được xác định theo **đồ thị đối tượng và ranh giới sở hữu**, đặc biệt khi có tài nguyên I/O, đối tượng dùng chung hoặc quan hệ vòng.
+**Deep copy** generally refers to copying nested objects too so no mutable state requiring protection remains shared. Yet what counts as "deep enough" must be defined by the **object graph and ownership boundaries**, especially when I/O resources, shared singletons, or cyclic relationships exist.
 
-Một lựa chọn khác là **chuyển phần tử thành kiểu giá trị bất biến**; cách này thường đơn giản hơn việc liên tục tạo bản sao sâu cho cả cấu trúc.
+Another option is **converting elements into immutable value types**; this is often simpler than repeatedly deep-copying an entire structure.
 
-## 7. Mảng và `record` cũng có thể làm rò rỉ dữ liệu
+## 7. Arrays and `record`s Can Also Leak Data
 
-Mảng trong Java có thể sửa từng phần tử. Trường `private final byte[]` chỉ cố định **tham chiếu mảng**; nó không ngăn thay đổi nội dung mảng.
+Java arrays allow mutating individual elements. A `private final byte[]` field fixes only **the array reference**; it does not prevent altering the array's contents.
 
-Ví dụ thiếu bảo vệ:
+Unprotected example:
 
 ~~~java
 public final class UnsafeAttachment {
@@ -303,9 +303,9 @@ public final class UnsafeAttachment {
 }
 ~~~
 
-Người gọi có thể đổi byte trong mảng được truyền vào constructor **sau khi tạo đối tượng**, hoặc sửa trực tiếp mảng mà getter trả về. Hai đường này đều thay đổi trạng thái nội bộ.
+Callers can alter bytes in the array passed to the constructor **after object creation**, or directly mutate the array returned by the getter. Both paths modify internal state.
 
-Cách bảo vệ ở cả hai đầu:
+Protecting both ends:
 
 ~~~java
 import java.util.Objects;
@@ -335,20 +335,20 @@ System.out.println(attachment.content()[0]); // 1
 System.out.println(attachment.content()[1]); // 2
 ~~~
 
-Ở đây `clone()` của mảng byte tạo mảng mới chứa các **giá trị nguyên thủy**, đủ tách trạng thái vì byte không tham chiếu đối tượng có thể sửa. Với mảng đối tượng, `clone()` chỉ sao chép các **tham chiếu phần tử**, nên vẫn là sao chép nông.
+Here `clone()` on a byte array produces a new array holding **primitive values**, which suffices to isolate state because bytes do not reference mutable objects. For an object array, `clone()` copies only **element references**, so it remains a shallow copy.
 
-Java `record` không tự bảo đảm bất biến sâu. Ví dụ:
+Java `record`s do not automatically ensure deep immutability. For example:
 
 ~~~java
 public record Picture(byte[] pixels) {
 }
 ~~~
 
-Trường của `record` là `final`, nhưng `pixels` vẫn là mảng có thể sửa; accessor được sinh tự động sẽ trả về chính mảng đó. Nếu cần bảo vệ dữ liệu, phải kiểm soát việc sao chép ở constructor và accessor, hoặc chọn một kiểu dữ liệu thực sự bất biến.
+The record field is `final`, yet `pixels` is still a mutable array; the generated accessor returns that exact array. If data needs protection, control copying in the constructor and accessor, or choose a genuinely immutable type.
 
-## 8. Kiểm thử ranh giới sở hữu dữ liệu
+## 8. Testing Data Ownership Boundaries
 
-JUnit 5 có thể kiểm tra chính những đường gây rò rỉ trạng thái. Ví dụ:
+JUnit 5 can test the exact paths that leak state. Example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -413,21 +413,21 @@ class ShoppingCartTest {
 }
 ~~~
 
-Các test này kiểm tra **hợp đồng bảo vệ trạng thái**, không chỉ kiểm tra danh sách có bao nhiêu phần tử ở một thời điểm. Khi refactor getter hoặc constructor, chúng có thể bắt lỗi vô tình trả lại tham chiếu gốc.
+These tests verify the **state-protection contract**, not merely how many items are in a list at one instant. When refactoring getters or constructors, they can catch accidentally returning the original reference.
 
-Nếu phần tử là kiểu có trạng thái thay đổi được, hãy thêm test sửa phần tử **qua nguồn ban đầu** và **qua dữ liệu trả về**. Test phải chứng minh đúng mức độc lập mà API cam kết: tách cấu trúc, tách phần tử hay tách toàn bộ đồ thị.
+If elements have mutable state, add tests that mutate an element **via the initial source** and **via the returned data**. Tests should prove the exact level of isolation promised by the API: structure isolation, element isolation, or full graph isolation.
 
-## 9. “Bản chụp” trong chương trình đa luồng cần điều kiện gì?
+## 9. What Conditions Does a "Snapshot" Need in Multithreaded Programs?
 
-Một nhầm lẫn phổ biến là nghĩ:
+A common mistake is thinking:
 
 ~~~java
 List<CartLine> snapshot = List.copyOf(sharedList);
 ~~~
 
-sẽ tự động tạo **bản chụp nguyên tử** khi luồng khác đang sửa `sharedList`. Điều này **không được bảo đảm**. Với danh sách thông thường như `ArrayList`, sao chép đồng thời với thêm/xóa có thể tạo kết quả không nhất quán hoặc lỗi; bản thân việc dùng một vỏ bọc chỉ đọc cũng không làm danh sách trở nên thread-safe.
+automatically produces an **atomic snapshot** while another thread modifies `sharedList`. This is **not guaranteed**. With ordinary lists like `ArrayList`, copying concurrently with add/remove can yield inconsistent results or exceptions; using a read-only wrapper by itself does not make a list thread-safe either.
 
-Nếu yêu cầu là chụp nhất quán danh sách đang được nhiều luồng sử dụng, mọi thao tác đọc/ghi có liên quan phải theo **cùng một giao thức đồng bộ**. Ví dụ phác thảo:
+If the requirement is a consistent snapshot of a list used by multiple threads, all related reads and writes must follow **the same synchronization protocol**. Sketch example:
 
 ~~~java
 private final Object lock = new Object();
@@ -446,50 +446,50 @@ public List<CartLine> snapshot() {
 }
 ~~~
 
-Đây là các thành viên minh họa cho một lớp quản lý giỏ hàng, **không phải đoạn mã độc lập để dán vào ngoài lớp**. Khi **mọi thao tác sửa cùng danh sách đều dùng `lock` đó**, việc sao chép và việc sửa không xen vào nhau. Nếu có thành phần khác giữ tham chiếu và sửa trực tiếp danh sách, cam kết này bị phá vỡ.
+These are illustrative members of a cart-management class, **not standalone code to paste outside a class**. When **every operation mutating the same list uses that `lock`**, copying and mutating do not interleave. If another component holds a reference and mutates the list directly, this guarantee breaks.
 
-Nếu các phần tử bên trong cũng có thể thay đổi, chỉ khóa danh sách chưa đủ bảo đảm nhất quán cho **trạng thái phần tử**. Cần bảo đảm phần tử bất biến, hoặc đồng bộ và sao chép trạng thái phần tử theo cùng hợp đồng.
+If inner elements can also change, locking the list alone does not ensure consistency of **element state**. Ensure elements are immutable, or synchronize and copy element state under the same contract.
 
-Tùy bài toán, có thể dùng cấu trúc dữ liệu bất biến, lưu phiên bản, `CopyOnWriteArrayList` cho trường hợp nhiều đọc ít ghi, hoặc cơ chế transaction ở tầng lưu trữ. Mỗi lựa chọn có chi phí và ngữ nghĩa khác nhau; “copy” không tự giải quyết mọi vấn đề đồng thời.
+Depending on the problem, you might use immutable data structures, versioning, `CopyOnWriteArrayList` for read-heavy/write-rare workloads, or storage-layer transactions. Each choice has different costs and semantics; "copying" does not automatically solve every concurrency problem.
 
-## 10. Chọn giải pháp dựa trên hợp đồng API
+## 10. Choosing a Solution Based on the API Contract
 
-Không phải lúc nào cũng cần bản chụp. Trước khi chọn kỹ thuật, cần trả lời:
+You do not always need a snapshot. Before selecting a technique, answer:
 
-1. **Ai sở hữu dữ liệu?** Thành phần hiện tại hay người gọi? Có được phép chia sẻ tham chiếu không?
-2. **Người nhận cần sửa dữ liệu không?** Nếu cần chỉnh bản nháp độc lập, dùng bản sao có thể sửa. Nếu chỉ đọc, chọn API chỉ đọc.
-3. **Người nhận cần thấy cập nhật mới không?** Nếu có, live view có thể phù hợp; nếu cần dữ liệu chốt tại một mốc, dùng snapshot.
-4. **Các phần tử có thể sửa không?** Nếu có, cần quyết định có sao chép phần tử hoặc chuyển sang kiểu bất biến không.
-5. **Có truy cập đồng thời không?** Cần cơ chế bảo đảm nhất quán tại thời điểm lấy dữ liệu.
-6. **Chi phí sao chép có phù hợp không?** Dữ liệu lớn, tần suất cao hoặc đồ thị đối tượng sâu có thể đòi hỏi cách tổ chức khác.
-7. **API cần xử lý `null` thế nào?** `List.copyOf` không chấp nhận phần tử `null`; chuyển từ một danh sách trước đó cho phép `null` sang `List.copyOf` có thể làm thay đổi hành vi.
+1. **Who owns the data?** The current component or the caller? Is sharing references allowed?
+2. **Does the recipient need to edit the data?** If editing an independent draft, return a mutable copy. If read-only, choose a read-only API.
+3. **Does the recipient need to see new updates?** If yes, a live view may suit; if data frozen at a point in time is needed, use a snapshot.
+4. **Are elements mutable?** If yes, decide whether to copy elements or switch to immutable types.
+5. **Is there concurrent access?** You need a mechanism guaranteeing consistency at read time.
+6. **Is the copy cost acceptable?** Large data, high frequency, or deep object graphs may demand a different organization.
+7. **How should the API handle `null`?** `List.copyOf` rejects `null` elements; switching from a list that previously allowed `null` to `List.copyOf` can change behavior.
 
-| Nhu cầu | Lựa chọn thường phù hợp | Điều kiện cần nhớ |
+| Need | Usually appropriate choice | Condition to remember |
 | --- | --- | --- |
-| Người gọi muốn tự sửa bản nháp, không ảnh hưởng dữ liệu gốc | `new ArrayList<>(source)` | Phần tử vẫn chia sẻ nếu có thể sửa |
-| Trả danh sách chỉ đọc và ổn định về cấu trúc | `List.copyOf(source)` | Sao chép nông; nguồn cần ổn định lúc sao chép |
-| Trả danh sách chỉ đọc luôn phản ánh dữ liệu nền | `Collections.unmodifiableList(source)` | Chỉ chặn sửa qua wrapper; không thread-safe tự động |
-| Lưu mảng byte đầu vào, không cho thay đổi sau khi tạo | `clone()` khi nhận và khi trả | Phù hợp mảng kiểu nguyên thủy; mảng object cần xem sâu hơn |
-| Tạo đối tượng giá trị không đổi | Thành phần bất biến + sao chép phòng vệ cần thiết | Kiểm tra cả các cấp tham chiếu lồng nhau |
-| Giữ tính nhất quán trong môi trường đồng thời | Đồng bộ, dữ liệu bất biến, versioning hoặc transaction | Snapshot phải có phạm vi và mốc thời gian rõ |
+| Caller wants to edit a draft independently without affecting original data | `new ArrayList<>(source)` | Elements remain shared if mutable |
+| Return a read-only and structurally stable list | `List.copyOf(source)` | Shallow copy; source must be stable during copy |
+| Return a read-only list always reflecting backing data | `Collections.unmodifiableList(source)` | Only blocks edits via wrapper; not automatically thread-safe |
+| Store an input byte array, disallowing edits after creation | `clone()` on input and output | Suits primitive arrays; object arrays require deeper inspection |
+| Create an unmodifiable value object | Immutable components + needed defensive copies | Check nested reference levels too |
+| Maintain consistency in concurrent environments | Synchronization, immutable data, versioning, or transactions | Snapshot must have clear scope and timestamp |
 
-Một cách tổ chức API tốt là **đặt tên theo ngữ nghĩa**: `snapshot()` gợi ý dữ liệu chốt tại thời điểm gọi; `view()` gợi ý cửa sổ nhìn vào dữ liệu được quản lý ở nơi khác. Nhưng tên gọi chỉ giúp người đọc; hành vi thực tế phải được tài liệu hóa và kiểm thử.
+A good API organization habit is **semantic naming**: `snapshot()` suggests data frozen at call time; `view()` suggests a window into data managed elsewhere. Yet names only help readers; actual behavior must be documented and tested.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Nhận định sai | Vì sao sai | Cách sửa |
+| Misconception | Why it is wrong | How to fix |
 | --- | --- | --- |
-| “Trường `final` nên đối tượng chắc chắn bất biến.” | `final` cố định tham chiếu, không cố định nội dung mảng/list | Dùng kiểu giá trị bất biến và sao chép phòng vệ |
-| “`unmodifiableList` chính là snapshot.” | Wrapper vẫn nhìn thấy cập nhật từ danh sách nền | Dùng `List.copyOf` hoặc copy + wrapper khi cần bản chụp |
-| “`List.copyOf` làm mọi phần tử bất biến.” | Phần tử vẫn có thể là đối tượng mutable | Sao chép phần tử hoặc dùng kiểu bất biến |
-| “Getter chỉ đọc nên trả collection gốc cũng an toàn.” | Người gọi có thể sửa collection gốc qua getter | Trả snapshot hoặc read-only view theo hợp đồng |
-| “Copy collection là đủ để an toàn đồng thời.” | Nguồn có thể bị sửa trong lúc copy | Đồng bộ và xác định mốc nhất quán |
-| “Cứ dùng deep copy là tốt nhất.” | Tốn chi phí, khó xác định với tài nguyên/đồ thị phức tạp | Chỉ sao chép những trạng thái cần tách theo ranh giới sở hữu |
-| “Bản chụp luôn là dữ liệu mới nhất.” | Nguồn có thể thay đổi ngay sau đó | Công bố thời điểm chụp, version hoặc cơ chế làm mới khi cần |
+| "The field is `final`, so the object is definitely immutable." | `final` fixes the reference, not list/array contents | Use immutable value types and defensive copying |
+| "`unmodifiableList` is a snapshot." | The wrapper still sees updates to the backing list | Use `List.copyOf` or copy + wrapper when a snapshot is needed |
+| "`List.copyOf` makes every element immutable." | Elements can still be mutable objects | Copy elements or use immutable types |
+| "The getter is read-only, so returning the original collection is safe." | Callers can mutate the original collection via the getter | Return a snapshot or read-only view per contract |
+| "Copying the collection is enough for thread safety." | The source can be modified during the copy | Synchronize and define a consistent point in time |
+| "Deep copy is always best." | Expensive and hard to define for resources/complex graphs | Copy only state that must be isolated across ownership boundaries |
+| "A snapshot is always the latest data." | The source can change immediately afterward | Publish capture time, version, or refresh mechanism when needed |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-Xét đoạn mã:
+Consider the code:
 
 ~~~java
 List<StringBuilder> source = new ArrayList<>();
@@ -503,26 +503,26 @@ source.add(new StringBuilder("B"));
 source.get(0).append("1");
 ~~~
 
-**Câu hỏi A.** Sau các thao tác cuối, `view.size()` và `snapshot.size()` là bao nhiêu?
+**Question A.** After the final operations, what are `view.size()` and `snapshot.size()`?
 
-**Câu hỏi B.** Giá trị `snapshot.get(0).toString()` là gì? Tại sao?
+**Question B.** What is the value of `snapshot.get(0).toString()`? Why?
 
-**Câu hỏi C.** Nếu ứng dụng yêu cầu “danh sách và nội dung mỗi phần tử không thay đổi sau khi chụp”, cần sửa mô hình như thế nào?
+**Question C.** If the application requires "neither the list nor the contents of any element change after capture," how should the model be revised?
 
-**Câu hỏi D.** Nếu một luồng khác thêm phần tử vào `source` trong lúc gọi `List.copyOf(source)`, có thể khẳng định đó là bản chụp nguyên tử không?
+**Question D.** If another thread adds an element to `source` during `List.copyOf(source)`, can you claim it is an atomic snapshot?
 
-### Gợi ý đáp án
+### Answer Hints
 
-**A.** `view.size()` là **2** vì wrapper phản ánh thay đổi cấu trúc của danh sách gốc; `snapshot.size()` là **1** vì bản chụp chỉ chứa tham chiếu tới phần tử tại thời điểm sao chép.
+**A.** `view.size()` is **2** because the wrapper reflects structural changes to the original list; `snapshot.size()` is **1** because the snapshot holds only references to elements present at copy time.
 
-**B.** Giá trị là **"A1"**. Cả `source` và `snapshot` đều chứa tham chiếu tới cùng đối tượng `StringBuilder` ban đầu; `List.copyOf` không tạo bản sao của phần tử.
+**B.** The value is **"A1"**. Both `source` and `snapshot` hold references to the same initial `StringBuilder` object; `List.copyOf` does not copy elements.
 
-**C.** Có thể chuyển nội dung sang kiểu bất biến như `String` rồi dùng `List.copyOf`. Nếu bắt buộc sử dụng đối tượng mutable, phải sao chép nội dung của từng phần tử và bảo đảm kết quả không cho người ngoài sửa lại những phần tử đã chụp.
+**C.** Switch contents to an immutable type like `String` and use `List.copyOf`. If mutable objects are strictly required, copy each element's contents and ensure outsiders cannot mutate the captured elements afterward.
 
-**D.** Không. Cần một cơ chế kiểm soát truy cập đồng thời nhất quán, hoặc một nguồn dữ liệu có ngữ nghĩa snapshot rõ ràng. Việc gọi `List.copyOf` riêng lẻ không biến một `ArrayList` dùng chung thành cấu trúc thread-safe.
+**D.** No. A consistent concurrency-control mechanism or a data source with explicit snapshot semantics is required. Calling `List.copyOf` on its own does not turn a shared `ArrayList` into a thread-safe structure.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Sao chép phòng vệ bảo vệ ranh giới sở hữu; bản chụp bảo vệ trạng thái quan sát được tại một mốc; vỏ bọc chỉ đọc giới hạn quyền sửa qua một tham chiếu.** Ba kỹ thuật này giải quyết những vấn đề khác nhau và có thể được kết hợp khi cần.
+**Defensive copying protects ownership boundaries; snapshots protect observable state at a point in time; read-only wrappers restrict mutation through a single reference.** These three techniques solve different problems and can be combined when needed.
 
-Để mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi, hãy làm rõ **ai sở hữu dữ liệu, ai có quyền sửa, phần nào cần bất biến, người đọc cần trạng thái mới nhất hay một bản chụp**, và **điều kiện đồng thời nào phải được bảo đảm**. Chọn giải pháp theo hợp đồng dữ liệu thay vì chỉ nhìn tên API Java.
+To keep code reliable, understandable, and easy to change, clarify **who owns the data, who may mutate it, which parts must be immutable, whether readers need live state or a snapshot**, and **which concurrency conditions must hold**. Choose solutions according to the data contract rather than looking only at Java API names.

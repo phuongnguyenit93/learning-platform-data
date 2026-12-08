@@ -1,138 +1,138 @@
-# So sánh phân chia điểm với phân chia vùng dữ liệu
+# Comparing Point-Based Partitioning vs. Region-Based Partitioning
 
-Chỉ mục không gian sắp xếp dữ liệu theo tọa độ để trả lời các truy vấn như tìm điểm trong một khu vực, tìm đối tượng gần nhất hoặc tìm những hình học giao với một vùng. Nếu không có chỉ mục, chương trình thường phải kiểm tra lần lượt toàn bộ dữ liệu, khiến một truy vấn có thể tốn thời gian tuyến tính theo số đối tượng.
+Spatial indexes organize data by coordinates to answer queries such as finding points within an area, finding the nearest object, or finding geometries intersecting a region. Without an index, a program typically must inspect all data sequentially, causing a query to take linear time in the number of objects.
 
-Có hai cách tổ chức thường gặp: **phân chia dựa trên điểm** (point-based partitioning) và **phân chia dựa trên vùng** (region-based partitioning). Khác biệt cốt lõi nằm ở cách tạo ranh giới phân hoạch:
+There are two common organizational approaches: **point-based partitioning** and **region-based partitioning**. The core difference lies in how partition boundaries are created:
 
-- Phân chia điểm lấy tọa độ của các điểm dữ liệu làm cơ sở đặt đường chia.
-- Phân chia vùng bắt đầu từ một miền không gian và chia miền đó thành các ô hoặc vùng con theo quy tắc hình học.
+- Point-based partitioning uses the coordinates of data points as the basis for placing split lines.
+- Region-based partitioning starts from a spatial domain and subdivides that domain into cells or subregions using geometric rules.
 
-Hai cách này là chiến lược tổ chức chỉ mục, không đơn thuần là phân biệt dữ liệu đầu vào có kiểu điểm hay kiểu đa giác. Một hệ thống có thể dùng dữ liệu điểm với cả hai chiến lược; dữ liệu đường hoặc vùng còn cần xử lý thêm phần hình học mở rộng.
+These two approaches are index-organization strategies, not merely a distinction between point-typed and polygon-typed input data. A system can use point data with either strategy; line or area data additionally requires handling extended geometry.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để chọn cấu trúc phù hợp. Chỉ mục không gian là một ứng dụng của tư duy đó: ta chọn cách phân hoạch, cấu trúc nút và quy tắc truy vấn dựa trên dạng dữ liệu cũng như thao tác cần tối ưu.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to read invariants and evaluate time and space complexity to select suitable structures. Spatial indexing is an application of that mindset: we choose partitioning methods, node structures, and query rules based on data shape as well as the operations to optimize.
 
-## 1. Bài toán và khái niệm chung
+## 1. Problem and General Concepts
 
-Giả sử mỗi bản ghi có vị trí hai chiều **(x, y)**. Với dữ liệu địa lý, vị trí có thể có thêm độ cao hoặc nhiều thành phần tọa độ khác. Các truy vấn không gian phổ biến gồm:
+Suppose each record has a two-dimensional position **(x, y)**. For geographic data, a position may also include elevation or other coordinate components. Common spatial queries include:
 
-- **Truy vấn phạm vi:** tìm tất cả điểm nằm trong hình chữ nhật hoặc đa giác đã cho.
-- **Truy vấn lân cận:** tìm điểm gần một vị trí truy vấn nhất, hoặc tìm tất cả điểm trong bán kính cho trước.
-- **Truy vấn giao nhau:** tìm đường, vùng hoặc hộp bao có giao với một hình học truy vấn.
-- **Truy vấn chứa:** xác định đối tượng nào chứa một điểm hoặc một vùng khác.
+- **Range queries:** find all points lying inside a given rectangle or polygon.
+- **Proximity / nearest-neighbor queries:** find the point closest to a query location, or all points within a given radius.
+- **Intersection queries:** find lines, regions, or bounding boxes that intersect a query geometry.
+- **Containment queries:** determine which object contains a point or another region.
 
-Một chỉ mục thường lưu thêm thông tin về miền không gian mà mỗi nút hoặc ô đại diện. Khi truy vấn, chương trình dùng thông tin này để loại bỏ nhanh những nhánh chắc chắn không thể chứa kết quả. Phần dữ liệu còn lại là **ứng viên**; với hình học phức tạp, chương trình vẫn cần kiểm tra chính xác để loại các ứng viên không thật sự thỏa điều kiện.
+An index typically stores extra information about the spatial region each node or cell represents. When querying, the program uses this information to eliminate branches guaranteed to hold no results quickly. The remaining data forms **candidates**; for complex geometries, the program still needs exact checks to discard candidates that do not actually satisfy the condition.
 
-Ví dụ, truy vấn hình chữ nhật chỉ cần xét những nhánh có miền giao với hình chữ nhật đó. Nếu miền của một nhánh hoàn toàn nằm ngoài truy vấn, có thể bỏ qua toàn bộ nhánh mà không kiểm tra từng điểm bên trong.
+For example, a rectangular query only needs to examine branches whose regions intersect that rectangle. If a branch's region lies completely outside the query, the entire branch can be skipped without checking individual points inside.
 
-## 2. Phân chia dựa trên điểm
+## 2. Point-Based Partitioning
 
-Trong phân chia dựa trên điểm, các điểm dữ liệu quyết định vị trí của một hoặc nhiều đường chia. Một nút có thể lưu một điểm đại diện; tọa độ của điểm đó được dùng làm ngưỡng để chia tập dữ liệu hoặc miền tìm kiếm thành các phần.
+In point-based partitioning, data points determine the locations of one or more split lines. A node can store a representative point; that point's coordinate is used as a threshold to divide the dataset or search domain into parts.
 
-### 2.1. Cây k-d
+### 2.1. k-d Trees
 
-Cây k-d (k-dimensional tree) là ví dụ điển hình. Với dữ liệu hai chiều, mỗi nút chọn một trục để chia:
+A k-d tree (k-dimensional tree) is a classic example. For two-dimensional data, each node selects an axis to split along:
 
-1. Ở độ sâu chẵn, nút có thể chia theo trục **x**; ở độ sâu lẻ, chia theo trục **y**.
-2. Nút chọn một điểm và dùng tọa độ trên trục đang xét làm ngưỡng.
-3. Các điểm có tọa độ nhỏ hơn ngưỡng đi về một nhánh; các điểm còn lại đi về nhánh kia. Quy tắc xử lý điểm có tọa độ bằng ngưỡng phải nhất quán.
-4. Các tầng tiếp theo tiếp tục chia theo trục luân phiên hoặc theo lịch chọn trục đã định.
+1. At even depths, a node may split along the **x** axis; at odd depths, along the **y** axis.
+2. The node selects a point and uses its coordinate on the active axis as the threshold.
+3. Points with coordinates less than the threshold go to one branch; remaining points go to the other branch. The rule for points whose coordinate equals the threshold must be consistent.
+4. Subsequent levels continue splitting along alternating axes or a defined axis schedule.
 
-Mỗi đường chia là một siêu phẳng vuông góc với trục được chọn. Trong hai chiều, đường chia theo **x** là đường thẳng đứng; đường chia theo **y** là đường nằm ngang.
+Each split line is a hyperplane perpendicular to the chosen axis. In two dimensions, an **x**-axis split line is vertical; a **y**-axis split line is horizontal.
 
-Ví dụ, nút chứa điểm **C(4, 4)** và chia theo trục **x** có thể đưa các điểm có **x < 4** sang trái, các điểm có **x >= 4** sang phải. Hai nhánh tương ứng với hai nửa mặt phẳng. Ở tầng tiếp theo, mỗi nhánh có thể được chia theo **y**.
+For example, a node holding point **C(4, 4)** and splitting along the **x** axis can send points with **x < 4** to the left and points with **x >= 4** to the right. The two branches correspond to two half-planes. At the next level, each branch can be split along **y**.
 
-Để cây cân bằng, cách dựng phổ biến là chọn điểm có tọa độ trung vị trên trục đang chia. Nếu mỗi lần chia đều tách tập điểm thành hai phần có kích thước gần bằng nhau, chiều cao cây thường ở mức **O(log n)**. Nếu chọn điểm tùy tiện hoặc chèn dữ liệu theo một thứ tự bất lợi, cây có thể lệch và cao đến **O(n)**.
+To balance the tree, a common construction method picks the point with the median coordinate along the active axis. If each split divides the point set into two nearly equal parts, tree height is typically around **O(log n)**. If points are chosen arbitrarily or inserted in an adverse order, the tree can become skewed and reach height **O(n)**.
 
-### 2.2. Point quadtree
+### 2.2. Point Quadtrees
 
-Point quadtree cũng dùng tọa độ của điểm để tạo ranh giới, nhưng mỗi nút chia mặt phẳng thành bốn góc phần tư. Với nút chứa điểm **(x0, y0)**, hai đường đi qua tọa độ **x0** và **y0** tạo ra bốn vùng: tây nam, tây bắc, đông nam và đông bắc. Mỗi vùng có một nhánh con tương ứng.
+A point quadtree also uses point coordinates to create boundaries, except each node divides the plane into four quadrants. For a node holding point **(x0, y0)**, two lines passing through coordinates **x0** and **y0** form four regions: southwest, northwest, southeast, and northeast. Each region has a corresponding child branch.
 
-Điểm mới được đưa xuống nhánh phù hợp dựa trên vị trí của nó so với điểm tại nút. Vì vị trí đường chia phụ thuộc vào điểm được chèn, thứ tự chèn có thể ảnh hưởng mạnh đến hình dạng cây. Dữ liệu được chèn gần như theo một hướng có thể tạo ra cây rất sâu.
+A new point is routed down the appropriate branch based on its position relative to the node's point. Because split positions depend on inserted points, insertion order strongly influences tree shape. Data inserted predominantly along one direction can produce a very deep tree.
 
-### 2.3. Bất biến và đặc điểm
+### 2.3. Invariants and Characteristics
 
-Với cây k-d, bất biến quan trọng là mọi điểm trong một cây con phải thỏa tất cả ràng buộc phân hoạch từ các nút tổ tiên. Chẳng hạn, nếu nhánh trái của nút gốc có điều kiện **x < 4**, không điểm nào trong toàn bộ nhánh đó được vi phạm điều kiện này. Với point quadtree, mỗi điểm trong cây con phải thuộc đúng góc phần tư được xác định bởi điểm chia ở tổ tiên.
+For a k-d tree, the key invariant is that every point in a subtree must satisfy all partitioning constraints from ancestor nodes. For instance, if the root's left branch enforces **x < 4**, no point anywhere in that branch may violate this condition. For a point quadtree, every point in a subtree must lie in the exact quadrant determined by the split points at its ancestors.
 
-Ưu điểm:
+Advantages:
 
-- Ranh giới được đặt theo dữ liệu, nên cây có thể thích nghi với phân bố điểm.
-- Khi cây cân bằng, việc tìm kiếm và loại bỏ nhánh không liên quan thường hiệu quả.
-- Cây k-d hỗ trợ tốt các truy vấn phạm vi và truy vấn láng giềng trong không gian có số chiều thấp.
-- Không cần tạo trước một lưới ô phủ kín toàn bộ miền tọa độ.
+- Boundaries are placed according to the data, so the tree can adapt to point distribution.
+- When the tree is balanced, searching and eliminating irrelevant branches is usually efficient.
+- k-d trees support range and nearest-neighbor queries well in low-dimensional spaces.
+- No need to pre-allocate a grid covering the entire coordinate domain.
 
-Hạn chế:
+Limitations:
 
-- Cây dễ mất cân bằng nếu chọn điểm chia hoặc thứ tự chèn không phù hợp.
-- Chèn và xóa động có thể làm cấu trúc lệch; một số cách triển khai cần dựng lại một phần cây.
-- Khi số chiều tăng cao, nhiều nhánh có thể trở thành ứng viên và lợi ích cắt tỉa giảm.
-- Điểm trùng tọa độ đòi hỏi quy tắc phụ, chẳng hạn so sánh thêm mã định danh, gom điểm trùng vào cùng nút hoặc lưu danh sách tại nút.
+- Trees can easily become unbalanced if split points or insertion orders are unfavorable.
+- Dynamic insertions and deletions can skew the structure; some implementations must rebuild parts of the tree.
+- As dimensionality rises, many branches can become candidates and pruning gains shrink.
+- Coincident coordinates require tie-breaking rules, such as comparing a secondary identifier, grouping duplicates in the same node, or storing a list at the node.
 
-## 3. Phân chia dựa trên vùng
+## 3. Region-Based Partitioning
 
-Phân chia dựa trên vùng bắt đầu từ một miền không gian xác định, chẳng hạn hình chữ nhật bao phủ toàn bộ khu vực cần lập chỉ mục. Miền được chia thành các ô con theo quy tắc hình học. Ranh giới có thể được đặt trước hoặc được tạo bằng cách chia đôi miền hiện tại; vị trí các điểm không trực tiếp quyết định tọa độ đường chia.
+Region-based partitioning begins from a defined spatial domain, such as a rectangle covering the entire area to index. The domain is split into subcells according to geometric rules. Boundaries may be predetermined or created by bisecting the current region; point positions do not directly dictate split line coordinates.
 
-### 3.1. Lưới đều
+### 3.1. Uniform Grids
 
-Lưới đều (regular grid) chia miền thành các ô có kích thước cố định. Với gốc lưới **(xmin, ymin)**, chiều rộng ô **w** và chiều cao ô **h**, chỉ số ô chứa điểm **(x, y)** có thể được tính bằng:
+A uniform grid (regular grid) divides the domain into fixed-size cells. Given grid origin **(xmin, ymin)**, cell width **w**, and cell height **h**, the cell indices containing point **(x, y)** can be computed by:
 
 ~~~text
 column = floor((x - xmin) / w)
 row    = floor((y - ymin) / h)
 ~~~
 
-Phép tính này giúp ánh xạ một điểm vào ô trong thời gian hằng số. Mỗi ô lưu danh sách các điểm hoặc tham chiếu đến các đối tượng thuộc ô đó. Khi truy vấn một hình chữ nhật, chỉ cần xét các ô giao với hình chữ nhật rồi lọc các đối tượng bên trong các ô ấy.
+This calculation maps a point to a cell in constant time. Each cell stores a list of points or references to objects belonging to that cell. When querying a rectangle, only cells intersecting the rectangle need to be examined, followed by filtering objects inside those cells.
 
-Lưới phù hợp khi miền tọa độ và độ phân giải mong muốn đã biết, đồng thời các thao tác thêm điểm diễn ra thường xuyên. Tuy nhiên, kích thước ô ảnh hưởng trực tiếp đến hiệu quả:
+A grid works well when the coordinate domain and desired resolution are known in advance, and point insertions occur frequently. However, cell size directly affects efficiency:
 
-- Ô quá lớn chứa nhiều điểm, khiến mỗi truy vấn phải kiểm tra nhiều ứng viên.
-- Ô quá nhỏ làm tăng số ô cần quản lý và số ô mà một truy vấn lớn phải đi qua.
-- Nếu điểm tập trung ở một khu vực, một số ô có thể rất đông trong khi phần lớn ô trống.
+- Overly large cells hold many points, forcing every query to inspect many candidates.
+- Overly small cells increase the number of cells to manage and the number of cells a large query must traverse.
+- If points cluster in one area, a few cells become very crowded while most cells remain empty.
 
-Có thể lưu lưới dày bằng mảng khi số ô vừa phải, hoặc dùng bảng băm ánh xạ tọa độ ô sang danh sách điểm để chỉ cấp phát những ô đang có dữ liệu.
+A dense grid can be stored with an array when cell count is moderate, or a hash table can map cell coordinates to point lists so only populated cells are allocated.
 
-### 3.2. Region quadtree
+### 3.2. Region Quadtrees
 
-Region quadtree cũng chia miền thành bốn vùng con, nhưng đường chia đi qua trung điểm của vùng hiện tại, không đi qua tọa độ của một điểm dữ liệu. Mỗi vùng có thể được chia tiếp khi số điểm vượt ngưỡng, mật độ quá cao hoặc cần đạt độ phân giải nhất định.
+A region quadtree also divides a domain into four subregions, except split lines pass through the midpoint of the current region rather than through the coordinates of a data point. Each region can be subdivided further when point count exceeds a threshold, density is too high, or a target resolution is needed.
 
-Một vùng hình chữ nhật được chia thành bốn phần:
+A rectangular region is divided into four parts:
 
 ~~~text
 +-------------+-------------+
-| Tây Bắc     | Đông Bắc    |
+| Northwest   | Northeast   |
 |             |             |
 +-------------+-------------+
-| Tây Nam     | Đông Nam    |
+| Southwest   | Southeast   |
 |             |             |
 +-------------+-------------+
 ~~~
 
-Quá trình chia có thể dừng khi vùng chứa không quá số điểm cho phép, khi cạnh vùng nhỏ hơn độ phân giải tối thiểu hoặc khi đạt độ sâu tối đa. Các vùng rỗng có thể được giữ dưới dạng nút rỗng hoặc không cần tạo nút con, tùy cách cài đặt.
+Subdivision can stop when a region holds no more than the allowed number of points, when cell side length drops below a minimum resolution, or when maximum depth is reached. Empty regions may be kept as empty nodes or omitted without creating child nodes, depending on implementation.
 
-Region quadtree thích nghi với mật độ dữ liệu bằng cách chia sâu hơn ở khu vực đông điểm. Dù quyết định có chia tiếp hay không có thể dựa trên số điểm trong vùng, vị trí đường chia vẫn được xác định bởi hình học của vùng: các đường đi qua trung điểm.
+A region quadtree adapts to data density by subdividing deeper in point-dense areas. Although the decision to subdivide further may depend on point count inside the region, split line positions are still determined by the region's geometry: the lines pass through midpoints.
 
-### 3.3. Bất biến và đặc điểm
+### 3.3. Invariants and Characteristics
 
-Với lưới hoặc region quadtree, các ô con phải phủ đúng vùng cha và phần bên trong của chúng không chồng lấn. Cần có quy ước biên rõ ràng để một điểm nằm trên đường chia chỉ thuộc một ô. Một quy ước thường dùng là các khoảng nửa kín, ví dụ **[xmin, xmax)** và **[ymin, ymax)**, với cách xử lý riêng cho biên ngoài cùng.
+For a grid or region quadtree, child cells must cover the parent region exactly and their interiors must not overlap. A clear boundary convention is required so a point lying on a split line belongs to only one cell. A common convention uses half-open intervals, such as **[xmin, xmax)** and **[ymin, ymax)**, with special handling for the outermost boundary.
 
-Ưu điểm:
+Advantages:
 
-- Cấu trúc vùng dễ giải thích và dễ xác định ô chứa một điểm.
-- Lưới đều cho phép ánh xạ tọa độ sang ô nhanh, thuận tiện khi thêm dữ liệu.
-- Region quadtree phân giải thích nghi: vùng đông điểm được chia nhỏ, vùng thưa có thể giữ ở mức thô.
-- Các ô tạo thành đơn vị tự nhiên để phân vùng công việc, lưu trữ hoặc xử lý song song.
+- Region structures are easy to explain and make locating the cell containing a point straightforward.
+- Uniform grids allow fast coordinate-to-cell mapping, convenient when adding data.
+- Region quadtrees provide adaptive resolution: dense areas are subdivided finely while sparse areas remain coarse.
+- Cells form natural units for work partitioning, storage, or parallel processing.
 
-Hạn chế:
+Limitations:
 
-- Lưới đều có thể phân bố tải không đều khi dữ liệu tập trung ở một số khu vực.
-- Truy vấn lớn có thể giao với rất nhiều ô; ô nhỏ làm tăng chi phí duyệt ô.
-- Region quadtree có thể phát triển sâu khi nhiều điểm nằm sát nhau; cần giới hạn độ sâu hoặc xử lý điểm trùng.
-- Với đường hoặc đa giác kéo qua nhiều ô, một đối tượng có thể cần được tham chiếu từ nhiều ô. Khi truy vấn phải loại kết quả trùng lặp.
+- Uniform grids can suffer uneven load distribution when data clusters in certain areas.
+- Large queries may intersect very many cells; small cells increase cell-traversal overhead.
+- Region quadtrees can grow deep when many points lie close together; depth limits or duplicate handling are needed.
+- For lines or polygons spanning multiple cells, an object may need references from multiple cells. Queries must deduplicate results.
 
-## 4. Ví dụ trên cùng một tập điểm
+## 4. Example on the Same Point Set
 
-Xét sáu điểm trong miền tọa độ **[0, 10) × [0, 10)**:
+Consider six points in the coordinate domain **[0, 10) × [0, 10)**:
 
-| Điểm | Tọa độ |
+| Point | Coordinates |
 |---|---|
 | A | (1, 2) |
 | B | (2, 7) |
@@ -141,117 +141,117 @@ Xét sáu điểm trong miền tọa độ **[0, 10) × [0, 10)**:
 | E | (8, 8) |
 | F | (9, 1) |
 
-### 4.1. Dùng cây k-d
+### 4.1. Using a k-d Tree
 
-Chọn **C(4, 4)** làm điểm gốc và chia theo trục **x**. Các điểm có **x < 4** đi vào cây con trái, gồm A và B; các điểm có **x > 4** đi vào cây con phải, gồm D, E và F. Sau đó, mỗi cây con tiếp tục chia theo trục **y**.
+Choose **C(4, 4)** as the root and split along the **x** axis. Points with **x < 4** go to the left subtree (A and B); points with **x > 4** go to the right subtree (D, E, and F). Each subtree then continues splitting along the **y** axis.
 
-Ranh giới đầu tiên là đường thẳng **x = 4**. Nó được đặt theo tọa độ của điểm C. Nếu tập điểm thay đổi đáng kể, việc chọn lại các điểm trung vị có thể tạo ra một cây cân bằng hơn.
+The first boundary is the line **x = 4**. It is placed according to point C's coordinate. If the point set changes significantly, re-selecting median points can produce a more balanced tree.
 
-### 4.2. Dùng lưới vùng
+### 4.2. Using a Region Grid
 
-Chia miền thành bốn ô bằng nhau với đường **x = 5** và **y = 5**. Các điểm được gán vào ô theo vị trí:
+Divide the domain into four equal cells with lines **x = 5** and **y = 5**. Points are assigned to cells by position:
 
-| Ô | Miền tọa độ | Điểm |
+| Cell | Coordinate Domain | Points |
 |---|---|---|
-| Tây Nam | [0, 5) × [0, 5) | A, C |
-| Tây Bắc | [0, 5) × [5, 10) | B |
-| Đông Nam | [5, 10) × [0, 5) | D, F |
-| Đông Bắc | [5, 10) × [5, 10) | E |
+| Southwest | [0, 5) × [0, 5) | A, C |
+| Northwest | [0, 5) × [5, 10) | B |
+| Southeast | [5, 10) × [0, 5) | D, F |
+| Northeast | [5, 10) × [5, 10) | E |
 
-Các đường **x = 5** và **y = 5** được xác định bởi cách chia miền thành bốn phần, không phụ thuộc vào vị trí của A, B, C, D, E hay F. Nếu một điểm được thêm vào, lưới vẫn giữ nguyên ranh giới.
+Lines **x = 5** and **y = 5** are determined by dividing the domain into four parts, independent of the positions of A, B, C, D, E, or F. If another point is added, the grid keeps the exact same boundaries.
 
-### 4.3. Cùng một truy vấn phạm vi
+### 4.3. Running the Same Range Query
 
-Giả sử cần tìm điểm trong hình chữ nhật **0 ≤ x ≤ 3** và **0 ≤ y < 5**.
+Suppose we want points inside the rectangle **0 ≤ x ≤ 3** and **0 ≤ y < 5**.
 
-- Với cây k-d, hình chữ nhật truy vấn nằm hoàn toàn về phía **x < 4**. Có thể bỏ qua cây con phải tại nút gốc, rồi kiểm tra các điểm còn lại ở cây con trái. A thỏa điều kiện; B bị loại vì **y = 7**.
-- Với lưới, hình chữ nhật chỉ giao với ô Tây Nam. Ta đọc A và C trong ô đó rồi kiểm tra chính xác tọa độ; A thỏa điều kiện, còn C bị loại vì **x = 4**.
+- With the k-d tree, the query rectangle lies entirely on the **x < 4** side. We can skip the right subtree at the root and inspect the remaining points in the left subtree. A satisfies the condition; B is rejected because **y = 7**.
+- With the grid, the rectangle intersects only the Southwest cell. We read A and C in that cell and check exact coordinates; A satisfies the condition, while C is rejected because **x = 4**.
 
-Hai chỉ mục trả về cùng kết quả, nhưng cách cắt tỉa khác nhau. Cây k-d dùng ranh giới gắn với điểm chia; lưới dùng ranh giới cố định của ô. Với một truy vấn khác, số nhánh hoặc số ô phải kiểm tra có thể thay đổi.
+Both indexes return the same result, though they prune differently. The k-d tree uses boundaries tied to split points; the grid uses fixed cell boundaries. For a different query, the number of branches or cells inspected may change.
 
-## 5. So sánh trực tiếp
+## 5. Direct Comparison
 
-| Tiêu chí | Phân chia dựa trên điểm | Phân chia dựa trên vùng |
+| Criterion | Point-Based Partitioning | Region-Based Partitioning |
 |---|---|---|
-| Cơ sở đặt ranh giới | Tọa độ của điểm đại diện hoặc giá trị tọa độ lấy từ dữ liệu | Miền không gian, kích thước ô và quy tắc chia vùng |
-| Ví dụ | Cây k-d, point quadtree | Lưới đều, region quadtree |
-| Hình dạng phân hoạch | Cây k-d tạo các nửa không gian; point quadtree chia theo điểm thành bốn vùng | Các ô phủ miền; quadtree chia vùng cha thành bốn vùng con |
-| Khả năng thích nghi | Phụ thuộc cách chọn điểm chia và cân bằng cây | Lưới đều không thích nghi; region quadtree có thể chia sâu ở vùng đông |
-| Thêm điểm | Có thể phải đi qua cây; thứ tự chèn ảnh hưởng hình dạng cây | Tính ô chứa điểm rồi thêm vào danh sách của ô |
-| Phân bố lệch | Cây có thể mất cân bằng nếu điểm chia không tốt | Lưới có thể có ô quá đông; quadtree có thể chia sâu ở vùng tập trung |
-| Truy vấn phạm vi | Cắt tỉa cây bằng các ràng buộc phân hoạch | Duyệt các ô giao với vùng truy vấn rồi lọc ứng viên |
-| Bộ nhớ | Lưu nút, điểm chia và thông tin cây; không cần lưu mọi ô của miền | Lưu ô hoặc nút vùng; lưới dày có thể tốn chỗ cho ô rỗng |
-| Dữ liệu mở rộng | Cần quy tắc lưu hình học theo miền hoặc hộp bao | Đối tượng có thể xuất hiện trong nhiều ô và cần loại trùng |
+| Basis for boundary placement | Coordinates of representative points or data-derived coordinate values | Spatial domain, cell size, and region-subdivision rules |
+| Examples | k-d tree, point quadtree | Uniform grid, region quadtree |
+| Partition shape | k-d tree forms half-spaces; point quadtree splits by point into four regions | Cells cover the domain; quadtree splits parent region into four subregions |
+| Adaptability | Depends on split-point selection and tree balance | Uniform grid does not adapt; region quadtree subdivides deeply in dense areas |
+| Insertion | May require tree traversal; insertion order affects tree shape | Compute containing cell and append to that cell's list |
+| Skewed distributions | Tree can become unbalanced with poor split points | Grid cells can get overloaded; quadtree can subdivide deeply in clusters |
+| Range queries | Prune tree using partitioning constraints | Visit cells intersecting query region and filter candidates |
+| Memory | Stores nodes, split points, and tree links; no need to store all domain cells | Stores cells or region nodes; dense grids may spend space on empty cells |
+| Extended objects | Requires rules for storing geometry by region or bounding box | Objects can appear in multiple cells and require deduplication |
 
-Không có chiến lược nào luôn nhanh hơn. Hiệu quả phụ thuộc vào phân bố dữ liệu, kích thước và hình dạng truy vấn, số chiều, tỷ lệ cập nhật và giới hạn bộ nhớ.
+Neither strategy is always faster. Effectiveness depends on data distribution, query size and shape, dimensionality, update rate, and memory constraints.
 
-## 6. Độ phức tạp và các thao tác chính
+## 6. Complexity and Key Operations
 
-Ký hiệu **n** là số điểm, **k** là số kết quả truy vấn và **c** là số ô được truy cập. Các mức dưới đây là mô hình thường gặp; dữ liệu lệch, số chiều cao hoặc cách cài đặt cụ thể có thể làm kết quả xấu hơn.
+Let **n** denote the number of points, **k** the number of query results, and **c** the number of visited cells. The bounds below reflect typical models; skewed data, high dimensions, or specific implementations can perform worse.
 
-### Cây k-d và point quadtree
+### k-d Trees and Point Quadtrees
 
-- **Dựng cây k-d:** có thể đạt **O(n log n)** khi chọn trung vị hiệu quả ở mỗi tầng. Nếu sắp xếp lại toàn bộ tập con ở từng tầng, cách dựng đơn giản có thể tốn **O(n log² n)**.
-- **Tìm kiếm hoặc chèn:** thường khoảng **O(log n)** khi cây cân bằng và số chiều thấp; trường hợp xấu có thể là **O(n)** khi cây lệch.
-- **Truy vấn phạm vi:** trong hai chiều, cây k-d cân bằng thường có mức tham khảo **O(√n + k)** cho truy vấn trực giao; trường hợp xấu vẫn có thể phải xét **O(n)** điểm.
-- **Tìm láng giềng gần nhất:** thường cắt tỉa được nhiều nhánh trong không gian ít chiều, nhưng trường hợp xấu vẫn là **O(n)**. Khi số chiều tăng, cắt tỉa thường kém hiệu quả.
-- **Xóa:** phức tạp hơn chèn vì phải giữ các ràng buộc phân hoạch. Một cách triển khai có thể dựng lại cây con bị ảnh hưởng.
+- **Building a k-d tree:** can achieve **O(n log n)** when medians are selected efficiently at each level. If the entire subset is re-sorted at every level, simple builds can take **O(n log² n)**.
+- **Search or insertion:** typically around **O(log n)** when balanced and low-dimensional; worst case can be **O(n)** when skewed.
+- **Range queries:** in 2D, balanced k-d trees typically have an **O(√n + k)** reference bound for orthogonal queries; worst case may still examine **O(n)** points.
+- **Nearest-neighbor search:** typically prunes many branches in low dimensions, yet worst case remains **O(n)**. As dimensionality increases, pruning generally becomes less effective.
+- **Deletion:** harder than insertion because partitioning constraints must be preserved. One approach rebuilds the affected subtree.
 
-Với point quadtree, thời gian đi xuống cây phụ thuộc chiều cao **h**: thao tác có thể tốn **O(h)**. Cây cân bằng có chiều cao nhỏ, nhưng thứ tự chèn bất lợi có thể khiến **h** tiến gần **n**.
+For a point quadtree, tree descent time depends on height **h**: operations can cost **O(h)**. A balanced tree has small height, but adverse insertion order can push **h** close to **n**.
 
-### Lưới đều và region quadtree
+### Uniform Grids and Region Quadtrees
 
-- **Ánh xạ một điểm vào ô lưới:** **O(1)** khi kích thước ô và gốc lưới đã biết.
-- **Thêm điểm vào ô:** thường **O(1)** nếu danh sách của ô hỗ trợ thêm cuối danh sách và không cần xử lý phụ.
-- **Truy vấn lưới:** chi phí gồm duyệt **c** ô giao truy vấn và kiểm tra các ứng viên trong các ô đó. Có thể biểu diễn gần đúng là **O(c + m)**, với **m** là số ứng viên phải kiểm tra; trường hợp xấu vẫn là **O(n)**.
-- **Region quadtree:** nếu độ sâu cây là **d**, việc định vị vùng thường tốn **O(d)**, sau đó cộng chi phí kiểm tra các điểm hoặc đối tượng ứng viên. Độ sâu phụ thuộc độ phân giải tối đa và tiêu chí chia.
-- **Bộ nhớ lưới:** lưới dày cần bộ nhớ theo tổng số ô, kể cả ô rỗng; lưới thưa có thể dùng bảng băm để chỉ lưu ô có dữ liệu.
+- **Mapping a point to a grid cell:** **O(1)** when cell size and origin are known.
+- **Adding a point to a cell:** typically **O(1)** if the cell list supports O(1) append without extra processing.
+- **Grid queries:** cost consists of traversing **c** cells intersecting the query and checking candidates in those cells. Roughly **O(c + m)**, where **m** is the number of candidates checked; worst case remains **O(n)**.
+- **Region quadtree:** if tree depth is **d**, locating a region typically takes **O(d)**, plus the cost of checking candidate points or objects. Depth depends on maximum resolution and split criteria.
+- **Grid memory:** dense grids require space proportional to total cells, including empty ones; sparse grids can use hash tables to store only populated cells.
 
-Các con số này không nên được so sánh tách rời. Ví dụ, một lưới có thể định vị ô trong **O(1)** nhưng vẫn chậm nếu ô chứa quá nhiều điểm. Một cây có chiều cao **O(log n)** cũng chưa bảo đảm truy vấn láng giềng nhanh nếu nhiều miền con vẫn có khoảng cách tối thiểu gần như nhau so với điểm truy vấn.
+These figures should not be compared in isolation. For instance, a grid can locate a cell in **O(1)** yet still be slow if that cell contains too many points. Likewise, a tree of height **O(log n)** does not guarantee fast neighbor queries if many subregions have nearly equal minimum distances to the query point.
 
-## 7. Chọn chiến lược nào?
+## 7. Which Strategy Should You Choose?
 
-**Ưu tiên cây k-d** khi dữ liệu là điểm, số chiều thấp, cần truy vấn phạm vi hoặc láng giềng và có thể xây dựng cây cân bằng. Cách chọn điểm trung vị giúp hạn chế cây lệch. Nếu dữ liệu cập nhật liên tục, cần cân nhắc chi phí tái cân bằng hoặc dựng lại.
+**Prefer a k-d tree** when data consists of points in low dimensions, range or nearest-neighbor queries are needed, and a balanced tree can be built. Median selection helps prevent tree skew. If data updates continuously, weigh rebalancing or rebuilding costs.
 
-**Ưu tiên lưới đều** khi miền tọa độ và độ phân giải có thể xác định trước, thao tác thêm điểm diễn ra thường xuyên và mật độ dữ liệu không quá chênh lệch. Lưới cũng hữu ích khi cần gom dữ liệu theo ô để xử lý theo khu vực.
+**Prefer a uniform grid** when the coordinate domain and desired resolution are known ahead of time, point insertions are frequent, and data density does not vary too wildly. Grids are also useful when grouping data by cell for region-based processing.
 
-**Ưu tiên region quadtree** khi mật độ điểm thay đổi mạnh theo vị trí. Cấu trúc này có thể chia nhỏ khu vực đông dữ liệu trong khi giữ vùng thưa ở mức lớn, nhờ đó tránh phải dùng một kích thước ô rất nhỏ cho toàn miền.
+**Prefer a region quadtree** when point density varies sharply across space. This structure subdivides dense areas finely while keeping sparse areas coarse, avoiding a tiny global cell size across the entire domain.
 
-**Cân nhắc cấu trúc khác cho hình học mở rộng.** Đường, đa giác và vùng thường chiếm một miền diện tích thay vì một tọa độ đơn. R-tree và các biến thể như R*-tree tổ chức các hộp bao tối thiểu (minimum bounding rectangles) theo nhiều tầng. Các hộp bao ở cùng tầng có thể chồng lấn, nên R-tree là chỉ mục phân cấp theo vùng bao chứ không phải một phép chia miền thành các ô con rời nhau như region quadtree. Đây thường là lựa chọn phù hợp hơn khi cần tìm các hình học giao nhau.
+**Consider other structures for extended geometry.** Lines, polygons, and regions occupy an area rather than a single coordinate. R-trees and variants like R*-trees organize minimum bounding rectangles across multiple levels. Bounding boxes at the same level can overlap, making an R-tree a hierarchical bounding index rather than a partition into disjoint subcells like a region quadtree. This is often a better choice when searching for intersecting geometries.
 
-Trước khi chọn, hãy trả lời bốn câu hỏi:
+Before choosing, answer four questions:
 
-1. Dữ liệu chủ yếu là điểm hay là đường, đa giác và vùng có kích thước?
-2. Truy vấn cần tối ưu là truy vấn phạm vi, tìm láng giềng hay kiểm tra giao nhau?
-3. Phân bố điểm đồng đều hay tập trung thành cụm?
-4. Dữ liệu được nạp một lần rồi đọc nhiều, hay được thêm và xóa liên tục?
+1. Is the data mostly points, or lines, polygons, and regions with extent?
+2. Are the queries to optimize range queries, neighbor searches, or intersection checks?
+3. Is point distribution uniform or clustered?
+4. Is data loaded once and read heavily, or inserted and deleted continuously?
 
-## 8. Các bất biến cần bảo vệ khi cài đặt
+## 8. Invariants to Protect During Implementation
 
-### Quy tắc biên và điểm trùng
+### Boundary Rules and Duplicate Points
 
-Một điểm nằm đúng trên đường chia phải được gán theo một quy tắc duy nhất. Chẳng hạn, với cây k-d, mọi điểm có tọa độ bằng ngưỡng có thể được đưa sang nhánh phải; với lưới, có thể dùng khoảng nửa kín để mỗi điểm thuộc đúng một ô. Nếu quy tắc không nhất quán giữa lúc thêm và lúc truy vấn, chỉ mục có thể bỏ sót kết quả.
+A point lying right on a split line must be assigned by a single consistent rule. For example, in a k-d tree, all points equal to the threshold can go to the right branch; in a grid, half-open intervals ensure each point belongs to exactly one cell. If insertion and query rules diverge, the index can miss results.
 
-Nếu nhiều điểm có cùng tọa độ, không nên để phép so sánh tạo ra vòng lặp chèn hoặc làm mất điểm. Có thể lưu một danh sách điểm tại cùng vị trí, hoặc dùng thêm khóa phụ ổn định như mã bản ghi.
+If multiple points share identical coordinates, comparisons must not cause infinite insertion loops or lose points. Store a list of points at the same location, or use a stable secondary key such as a record ID.
 
-### Phạm vi vùng và tính đầy đủ
+### Region Extent and Completeness
 
-Với region quadtree, hợp của bốn vùng con phải bằng đúng vùng cha và phần trong của các vùng con không được chồng lấn. Với cây k-d, mọi điểm trong cây con phải tiếp tục thỏa các điều kiện từ tất cả nút tổ tiên. Đây là các bất biến cốt lõi để truy vấn cắt tỉa mà không làm mất kết quả hợp lệ.
+In a region quadtree, the union of the four subregions must equal the parent region exactly, and subregion interiors must not overlap. In a k-d tree, every point in a subtree must continue to satisfy constraints from all ancestor nodes. These are core invariants enabling pruning without losing valid results.
 
-### Đối tượng chiếm nhiều ô
+### Objects Spanning Multiple Cells
 
-Một điểm chỉ thuộc một ô theo quy ước gán ô. Ngược lại, một đường hoặc đa giác có thể giao với nhiều ô. Nếu lưu tham chiếu đối tượng trong từng ô giao nhau, truy vấn cần loại các mã đối tượng đã gặp hoặc hợp nhất kết quả trước khi trả về. Sau bước lấy ứng viên, hãy kiểm tra lại quan hệ hình học chính xác để tránh trả về đối tượng chỉ có hộp bao giao truy vấn nhưng bản thân hình học không giao.
+A point belongs to only one cell under cell-assignment rules. Conversely, a line or polygon can intersect multiple cells. If object references are stored in every intersecting cell, queries must deduplicate seen object IDs or merge results before returning. After retrieving candidates, verify exact geometric relationships to avoid returning objects whose bounding boxes intersect the query while their true geometry does not.
 
-### Hệ tọa độ và khoảng cách
+### Coordinate Systems and Distance
 
-Không nên mặc định khoảng cách Euclid trên kinh độ, vĩ độ luôn phản ánh đúng khoảng cách địa lý. Với dữ liệu địa lý, cần chọn hệ tọa độ và phép đo phù hợp với khu vực cũng như yêu cầu chính xác. Nếu dùng phép chiếu phẳng, phải hiểu giới hạn biến dạng của phép chiếu; nếu dùng tọa độ cầu, bước tính cận khoảng cách để cắt tỉa cũng phải phù hợp.
+Do not assume Euclidean distance on longitude and latitude always reflects true geographic distance. For geographic data, select a coordinate system and distance metric suited to the area and accuracy requirements. If using a planar projection, understand its distortion limits; if using spherical coordinates, distance bounds for pruning must match as well.
 
-### Cân bằng và cập nhật
+### Balance and Updates
 
-Theo dõi chiều cao cây, số điểm trung bình trong ô và tỷ lệ ô rỗng giúp phát hiện cấu trúc đang hoạt động kém. Khi phân bố dữ liệu thay đổi, có thể cần dựng lại cây k-d, chia tiếp một vùng của quadtree hoặc điều chỉnh kích thước ô lưới. Việc cập nhật phải duy trì cùng quy tắc phân hoạch mà truy vấn đang sử dụng.
+Tracking tree height, average points per cell, and empty-cell ratio helps detect when a structure is underperforming. When data distribution shifts, you may need to rebuild a k-d tree, subdivide a quadtree region further, or adjust grid cell size. Updates must preserve the same partitioning rules used by queries.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Phân chia dựa trên điểm đặt ranh giới theo tọa độ của các điểm dữ liệu; cây k-d và point quadtree là những ví dụ tiêu biểu. Phân chia dựa trên vùng chia một miền hình học thành các ô; lưới đều và region quadtree là những ví dụ phổ biến. Cây k-d có thể thích nghi với dữ liệu khi được cân bằng tốt, lưới đều đơn giản và nhanh khi ánh xạ điểm vào ô, còn region quadtree thích nghi với mật độ không gian không đồng đều.
+Point-based partitioning places boundaries according to the coordinates of data points; k-d trees and point quadtrees are representative examples. Region-based partitioning divides a geometric domain into cells; uniform grids and region quadtrees are common examples. A well-balanced k-d tree adapts to data, uniform grids are simple and fast at mapping points to cells, and region quadtrees adapt to uneven spatial density.
 
-Khi thiết kế chỉ mục, hãy xác định loại truy vấn cần tối ưu, phân bố dữ liệu và nhịp độ cập nhật trước. Sau đó kiểm tra bất biến phân hoạch, quy tắc biên và chi phí bộ nhớ. Đó là cách áp dụng tư duy chọn cấu trúc dữ liệu theo thao tác và độ phức tạp vào bài toán không gian.
+When designing an index, first identify the query types to optimize, data distribution, and update cadence. Then verify partitioning invariants, boundary rules, and memory costs. That is how data-structure selection based on operations and complexity applies to spatial problems.

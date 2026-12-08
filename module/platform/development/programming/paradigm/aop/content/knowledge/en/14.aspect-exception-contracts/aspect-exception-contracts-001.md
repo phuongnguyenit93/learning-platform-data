@@ -1,16 +1,16 @@
-# Điều kiện trước, điều kiện sau và bất biến của chương trình trong AOP
+# Preconditions, Postconditions, and Program Invariants in AOP
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Design by Contract (DbC)** xem một thao tác như một thỏa thuận giữa **bên gọi** và **bên cung cấp**:
+**Design by Contract (DbC)** treats an operation as an agreement between the **caller** and the **supplier**:
 
-- **Điều kiện trước (precondition):** những gì phải đúng trước khi thao tác bắt đầu trong phạm vi hợp đồng.
-- **Điều kiện sau (postcondition):** những gì được bảo đảm khi thao tác kết thúc theo đường kết quả mà hợp đồng mô tả.
-- **Bất biến (invariant):** tính chất cần được duy trì tại các điểm quan sát hợp lệ trong vòng đời của đối tượng/hệ thống.
+- **Precondition:** what must be true before the operation begins within the scope of the contract.
+- **Postcondition:** what is guaranteed when the operation finishes along the outcome path described by the contract.
+- **Invariant:** a property that must be maintained at valid observation points across the lifecycle of the object/system.
 
-Trong **Aspect-Oriented Programming (AOP)**, **aspect** cho phép gắn logic xuyên suốt vào các **join point** được **pointcut** lựa chọn; **advice** có thể quan sát hoặc thay đổi đường vào, đường ra và đường lỗi. Vì thế AOP vừa là một công cụ để **kiểm tra hợp đồng một cách tập trung**, vừa có thể là **nguồn phá vỡ hợp đồng** khi advice đổi tham số, kết quả, ngoại lệ hoặc trạng thái.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** lets you attach cross-cutting logic to **join points** selected by a **pointcut**; **advice** can observe or alter the entry path, exit path, and error path. Therefore, AOP is both a tool for **centralized contract checking** and a **potential source of contract violations** when advice alters parameters, results, exceptions, or state.
 
-Ví dụ: một thao tác cộng số dư có hợp đồng:
+Example: an operation that adds to a balance has the contract:
 
 ```text
 Pre:  delta > 0
@@ -18,41 +18,41 @@ Post: newBalance == oldBalance + delta
 Inv:  balance >= 0
 ```
 
-Nếu một around advice trả `oldBalance` thay vì kết quả mới mà không gọi phần gốc, caller có thể nhận một giá trị đúng kiểu Java nhưng **sai hậu điều kiện**. Nếu after advice ném lỗi sau khi nghiệp vụ đã cập nhật số dư, caller nhận exception nhưng trạng thái vẫn có thể đã thay đổi.
+If an around advice returns `oldBalance` instead of the new result without calling the original target, the caller can receive a value of the correct Java type that **violates the postcondition**. If an after advice throws an error after the business logic has already updated the balance, the caller receives an exception, yet the state may still have changed.
 
-Bài tập trung vào **AOP nói chung**, không phụ thuộc một framework cụ thể. Cú pháp kiểu `around/proceed` ở các phần khái niệm là **mã giả**; khả năng join point, thứ tự advice, ngoại lệ và weaving phải đối chiếu với công cụ thực tế.
+This lesson focuses on **AOP in general**, without depending on a specific framework. Syntax such as `around/proceed` in conceptual sections is **pseudocode**; join point capabilities, advice ordering, exceptions, and weaving must be verified against the actual tool.
 
-Kết thúc bài, người học cần:
+By the end of this lesson, you should be able to:
 
-1. Phân biệt precondition, postcondition và invariant với input validation hoặc monitoring đơn thuần.
-2. Biết điểm kiểm tra hợp đồng khi có before, after returning, after throwing và around advice.
-3. Nhận ra cách một advice có thể làm hợp đồng mạnh hơn, yếu đi hoặc sai lệch.
-4. Thiết kế hợp đồng cho nhánh thành công **và** nhánh ngoại lệ.
-5. Hiểu giới hạn proxy, weaving, lời gọi nội bộ và dữ liệu bất đồng bộ.
-6. Viết được kiểm thử phát hiện vi phạm thay vì chỉ xác nhận method trả đúng kiểu.
-7. Dùng Java 17 để tái hiện đầy đủ các đường hợp đồng bình thường và bất thường.
+1. Distinguish preconditions, postconditions, and invariants from mere input validation or monitoring.
+2. Identify contract checking points when before, after-returning, after-throwing, and around advice are present.
+3. Recognize how an advice can strengthen, weaken, or distort a contract.
+4. Design contracts for both the success path **and** the exception path.
+5. Understand the limitations of proxies, weaving, internal calls, and asynchronous data.
+6. Write tests that detect contract violations rather than only confirming that a method returns the right type.
+7. Use Java 17 to reproduce both normal and exceptional contract paths in full.
 
-## 2. Hợp đồng phương thức dưới dạng bộ ba Hoare
+## 2. Method Contracts as Hoare Triples
 
-Một mô hình kinh điển là:
+A classic model is:
 
 ```text
 { P } Operation { Q }
 ```
 
-Trong đó:
+Where:
 
-- `P` là điều kiện trước.
-- `Operation` là thao tác đang xét.
-- `Q` là điều kiện sau của **đường kết thúc được giả thiết**, thường là kết thúc bình thường nếu không định nghĩa riêng nhánh exception.
+- `P` is the precondition.
+- `Operation` is the operation under consideration.
+- `Q` is the postcondition of the **assumed termination path**, typically normal termination unless an exception path is separately defined.
 
-Ý nghĩa cơ bản: **nếu `P` đúng trước khi chạy, và thao tác kết thúc bình thường theo các giả thiết phù hợp, thì `Q` phải đúng sau thao tác**.
+Basic meaning: **if `P` holds before execution, and the operation terminates normally under the appropriate assumptions, then `Q` must hold after the operation**.
 
-Ký hiệu này **không tự bảo đảm** chương trình sẽ kết thúc, không tự ngụ ý rollback khi ném exception và không bảo đảm mọi side effect bên ngoài đều được hoàn tác.
+This notation **does not by itself guarantee** that the program will terminate, does not imply rollback when an exception is thrown, and does not guarantee that all external side effects are undone.
 
-### 2.1. Ví dụ trạng thái
+### 2.1. Stateful Example
 
-Một đối tượng `Counter` có giá trị `balance`:
+A `Counter` object has a `balance` value:
 
 ```text
 pre_add(delta): delta > 0
@@ -62,56 +62,56 @@ post_add(old, delta, result, current):
 invariant: current >= 0
 ```
 
-Điều kiện trước ràng buộc **trách nhiệm caller**. Hậu điều kiện và bất biến công khai ràng buộc **trách nhiệm implementation** khi caller đã đáp ứng tiền điều kiện.
+The precondition binds the **caller's responsibility**. The published postcondition and invariant bind the **implementation's responsibility** once the caller has satisfied the precondition.
 
-Với số nguyên hữu hạn của Java, còn phải định nghĩa **chính sách tràn số**. Nếu dùng `int`, phép cộng có thể overflow; một thiết kế production có thể dùng `Math.addExact` hoặc ràng buộc đầu vào sao cho không vượt miền giá trị. Ví dụ chạy bên dưới dùng số nhỏ để không chạm tình huống ấy, nhưng không nên coi đây là chi tiết có thể bỏ qua khi thiết kế hợp đồng thật.
+For Java's finite integers, an **overflow policy** must also be defined. When using `int`, addition can overflow; a production design might use `Math.addExact` or constrain inputs so they do not exceed the value range. The runnable example below uses small numbers to avoid hitting that case, but this should not be treated as a detail you can ignore when designing a real contract.
 
-### 2.2. Trách nhiệm khi tiền điều kiện sai
+### 2.2. Responsibility When a Precondition Is Violated
 
-Nếu `delta <= 0`, hợp đồng trên không cam kết thực hiện phép cộng thành công. API có thể chọn ném `IllegalArgumentException` hay một lỗi riêng, nhưng phải **nêu rõ trong hợp đồng**, thay vì để caller đoán.
+If `delta <= 0`, the contract above does not commit to executing the addition successfully. The API may choose to throw `IllegalArgumentException` or a custom error, but it must **state this explicitly in the contract**, rather than leaving the caller to guess.
 
-Không nên đồng nhất kiểm tra precondition với một cơ chế bảo vệ hoàn chỉnh. Với một bất biến bảo mật quan trọng, việc xác thực tại ranh giới tin cậy vẫn cần thiết, kể cả khi một caller “được kỳ vọng” cung cấp dữ liệu hợp lệ.
+Precondition checking should not be equated with a complete protection mechanism. For a critical security invariant, validation at the trust boundary remains necessary even when a caller is "expected" to supply valid data.
 
-## 3. Phân biệt ba loại khẳng định
+## 3. Distinguishing the Three Kinds of Assertions
 
-| Tiêu chí | Precondition | Postcondition | Invariant |
+| Criterion | Precondition | Postcondition | Invariant |
 | --- | --- | --- | --- |
-| Được kiểm tra khi nào? | Trước khi vào thao tác được bảo vệ | Sau khi thao tác hoàn tất theo nhánh được mô tả | Ở các ranh giới trạng thái quan sát được phù hợp |
-| Dựa trên dữ liệu gì? | Tham số, quyền, trạng thái ban đầu | Kết quả, trạng thái mới, trạng thái cũ | Trạng thái tổng quát của đối tượng/hệ thống |
-| Ai chịu trách nhiệm chính? | Caller đáp ứng hợp đồng | Implementation/advice có trách nhiệm bảo đảm | Thành phần quản lý vòng đời và các phép biến đổi |
-| Ví dụ | Số tiền dương | Số dư mới đúng bằng số dư cũ cộng tiền | Số dư không âm |
-| Vi phạm thường gây gì? | Từ chối lời gọi/lỗi đầu vào | Lỗi correctness sau một thao tác | Phát hiện object đang ở trạng thái không hợp lệ |
-| Điều gì không suy ra được? | Không xác nhận thao tác đã chạy | Không bảo đảm rollback nếu sai | Không nhất thiết đúng tại mọi instruction nội bộ |
+| When is it checked? | Before entering the protected operation | After the operation completes along the described path | At appropriate observable state boundaries |
+| What data is it based on? | Parameters, permissions, initial state | Result, new state, old state | Overall state of the object/system |
+| Who bears primary responsibility? | Caller meets the contract | Implementation/advice is responsible for guaranteeing | Components managing the lifecycle and state transitions |
+| Example | Positive amount | New balance equals old balance plus amount | Non-negative balance |
+| What does a violation usually cause? | Call rejection/input error | Correctness bug after an operation | Detection that the object is in an invalid state |
+| What cannot be inferred? | Does not confirm the operation ran | Does not guarantee rollback if violated | Need not hold at every internal instruction |
 
-**Bất biến không có nghĩa mọi trạng thái trung gian đều hợp lệ.** Một thuật toán có thể tạm thay đổi nhiều field trong một vùng xử lý được đồng bộ hóa rồi khôi phục tính nhất quán trước khi công bố kết quả. Ranh giới kiểm tra invariant phải xác định trước, không tự áp đặt kiểm tra tại từng dòng nguồn.
+**An invariant does not mean every intermediate state is valid.** An algorithm may temporarily modify multiple fields within a synchronized processing region and then restore consistency before publishing the result. Invariant check boundaries must be defined in advance, not enforced blindly at every line of source code.
 
-## 4. Vì sao AOP hữu ích khi kiểm tra hợp đồng?
+## 4. Why Is AOP Useful for Contract Checking?
 
-Một số hợp đồng xuất hiện lặp lại ở nhiều thao tác:
+Certain contracts recur across many operations:
 
-- Tham số không null, nằm trong miền hợp lệ.
-- Đối tượng đang ở một trạng thái vòng đời cho phép thực hiện operation.
-- Kết quả không null với nhóm API cam kết không null.
-- Thời lượng hoặc số lần gọi nằm trong một giới hạn chính sách được xác định.
-- Sau một thao tác, invariant của một tập object còn đúng.
-- Khi kết thúc bằng exception, trạng thái được giữ trong tập trạng thái hợp lệ cho phép.
+- Non-null parameters within a valid domain.
+- The object is in a lifecycle state that permits the operation.
+- Non-null results for API groups that promise non-null return values.
+- Duration or invocation count within a defined policy limit.
+- After an operation, the invariant of a set of objects still holds.
+- Upon exiting with an exception, the state remains within the permitted set of valid states.
 
-Một aspect có thể đặt các kiểm tra này ở những join point phù hợp mà không lặp lại từng khối mã trong mọi method.
+An aspect can place these checks at appropriate join points without repeating the same block of code in every method.
 
-Tuy nhiên, **điểm chọn sai hoặc thứ tự sai** có thể biến kiểm tra hợp đồng thành lỗi khó bảo trì:
+However, **the wrong pointcut or wrong ordering** can turn contract checking into hard-to-maintain bugs:
 
-- Pointcut quá rộng kiểm tra method không thuộc hợp đồng.
-- Before advice nhìn dữ liệu đã bị một advice khác thay đổi thay vì input gốc.
-- After advice kiểm tra kết quả **trước khi** một advice khác biến đổi kết quả.
-- Một around advice bỏ `proceed` nhưng vẫn trả giá trị giả thành công.
-- Hợp đồng chỉ chạy qua proxy; lời gọi trực tiếp target đi vòng.
-- Kiểm tra invariant dùng getter mà getter cũng thuộc pointcut, gây vòng lặp advice.
+- An overly broad pointcut checks methods that do not belong to the contract.
+- A before advice inspects data already modified by another advice instead of the original input.
+- An after advice checks the result **before** another advice transforms the result.
+- An around advice skips `proceed` yet returns a fake success value.
+- Contracts only run through a proxy; direct calls to the target bypass them.
+- Invariant checks call a getter that is also matched by the pointcut, causing advice recursion.
 
-AOP giúp **tách riêng** một phần kiểm tra, nhưng không biến tính đúng đắn thành hệ quả tự động của việc khai báo pointcut.
+AOP helps **separate** part of the checking logic, but it does not make correctness an automatic consequence of declaring a pointcut.
 
-## 5. Đặt precondition trong chuỗi before advice
+## 5. Placing Preconditions in the Before-Advice Chain
 
-Mô hình đơn giản:
+Simple model:
 
 ```text
 Caller
@@ -119,7 +119,7 @@ Caller
        -> OriginalMethod
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 around add(delta):
@@ -127,51 +127,51 @@ around add(delta):
     return proceed(delta)
 ```
 
-Khi `delta <= 0`, một contract advice có thể chặn ngay **trước khi chạy target**, nếu nó đã là lớp ngoài thích hợp.
+When `delta <= 0`, a contract advice can reject the call **before the target runs**, provided it sits at the appropriate outer layer.
 
-### 5.1. Thứ tự với advice biến đổi input
+### 5.1. Ordering with Input-Transforming Advice
 
-Giả sử có hai advice:
+Suppose there are two advices:
 
-- `NormalizeAdvice` sửa dữ liệu đầu vào.
-- `ContractAdvice` kiểm tra precondition.
+- `NormalizeAdvice` modifies input data.
+- `ContractAdvice` checks the precondition.
 
-Hai thứ tự khác nhau:
+Two different orderings:
 
 ```text
 Contract(Normalize(Business))
 Normalize(Contract(Business))
 ```
 
-Nếu normalization thay đổi tham số, `Contract` ở ngoài kiểm tra **input do caller cung cấp**; ở trong nó kiểm tra **input sau normalization**. Cả hai có thể hợp lý tùy hợp đồng, nhưng không tương đương.
+If normalization alters parameters, an outer `Contract` checks **the input supplied by the caller**; an inner `Contract` checks **the input after normalization**. Both can make sense depending on the contract, but they are not equivalent.
 
-Ví dụ:
+Example:
 
 ```text
 Caller passes rawId = "   A   "
 Normalize trims to "A"
 
-Contract outer: kiểm tra input thô
-Contract inner: kiểm tra input đã chuẩn hóa
+Contract outer: checks raw input
+Contract inner: checks normalized input
 ```
 
-Phải chọn ngữ nghĩa rõ ràng: **ai chịu trách nhiệm làm dữ liệu hợp lệ?** Nếu hợp đồng của public API cho phép khoảng trắng và chủ động chuẩn hóa, kiểm tra giá trị thô bằng điều kiện quá mạnh có thể từ chối một input hợp lệ.
+You must choose clear semantics: **who is responsible for making the data valid?** If the public API contract allows whitespace and actively normalizes it, checking the raw value with an overly strict condition can reject a valid input.
 
-### 5.2. Không biến precondition thành một lỗi quan sát phụ
+### 5.2. Do Not Turn a Precondition Failure into an Auxiliary Observation Error
 
-Nếu advice trước chỉ dùng telemetry, đừng để lỗi telemetry trở thành “không đáp ứng precondition” trừ khi hợp đồng thật yêu cầu. Precondition thất bại thường cần **thông báo đúng loại**, tách khỏi lỗi của cơ chế ghi log.
+If a preceding advice is only for telemetry, do not let a telemetry failure turn into "precondition not met" unless the real contract requires it. Precondition failures generally need **the proper exception/notification type**, separate from failures of the logging mechanism.
 
-## 6. Kiểm tra postcondition sau khi trả kết quả bình thường
+## 6. Checking Postconditions After Normal Return
 
-Một hậu điều kiện có thể phụ thuộc:
+A postcondition may depend on:
 
-- Giá trị trả về.
-- Trạng thái mới của object.
-- Tham số đã được truyền.
-- Trạng thái trước khi vào operation (ký hiệu `old`).
-- Tác dụng phụ được cam kết trong ranh giới quan sát được.
+- The return value.
+- The new state of the object.
+- The arguments that were passed.
+- The state prior to entering the operation (denoted `old`).
+- Side effects promised within the observable boundary.
 
-Mã giả:
+Pseudocode:
 
 ```text
 around add(delta):
@@ -182,39 +182,39 @@ around add(delta):
     return result
 ```
 
-Đây là mã giả không thuộc một DSL cụ thể. `require` sau `proceed` biểu diễn **kiểm tra postcondition**, không phải precondition về mặt ý nghĩa.
+This is pseudocode not tied to any specific DSL. `require` after `proceed` represents a **postcondition check**, not a semantic precondition.
 
-### 6.1. Vì sao cần `old`?
+### 6.1. Why Is `old` Needed?
 
-Nếu chỉ xem trạng thái sau:
+If you only inspect the post-state:
 
 ```text
 result >= 0
 ```
 
-ta chưa chứng minh phép cộng đã thêm đúng `delta`. Hợp đồng mạnh hơn so sánh trạng thái cũ và mới:
+you have not proven that the addition added the exact `delta`. A stronger contract compares the old and new states:
 
 ```text
 newBalance == oldBalance + delta
 ```
 
-Phần `oldBalance` cần được ghi lại **trước khi operation tạo side effect**, và phải bảo đảm snapshot đại diện đúng đối tượng/invocation được kiểm tra.
+The `oldBalance` value must be captured **before the operation produces side effects**, and the snapshot must accurately represent the specific object/invocation being checked.
 
-### 6.2. Chụp snapshot không miễn phí
+### 6.2. Capturing Snapshots Is Not Free
 
-Sao chép toàn bộ object graph chỉ để xác minh hậu điều kiện có thể tốn bộ nhớ, thời gian hoặc tạo vòng lặp khi có object tham chiếu lẫn nhau. Với API lớn, chọn **những thuộc tính cần thiết** và dùng cơ chế snapshot/differencing có hợp đồng rõ ràng.
+Copying an entire object graph just to verify a postcondition can cost memory and time, or create cycles when objects reference each other. For large APIs, select **only the necessary properties** and use a snapshot/differencing mechanism with a clear contract.
 
-Cần phân biệt **bản sao giá trị** với reference đến object mutable. Lưu `oldList = currentList` rồi sửa `currentList` sẽ không cho một bản chụp độc lập để kiểm tra thay đổi.
+Distinguish a **value copy** from a reference to a mutable object. Saving `oldList = currentList` and then mutating `currentList` will not yield an independent snapshot for verifying changes.
 
-### 6.3. Postcondition chỉ kiểm được phần có thể quan sát
+### 6.3. Postconditions Can Only Check What Is Observable
 
-Nếu operation gửi message sang hệ thống ngoài rồi trả `accepted`, việc kiểm tra một biến cục bộ không chứng minh phía nhận đã xử lý message. Hợp đồng nên tách “đã gửi”, “đã được broker chấp nhận” và “đã được consumer xử lý”, vì đây là các ranh giới khác nhau.
+If an operation sends a message to an external system and returns `accepted`, checking a local variable does not prove the receiving side processed the message. The contract should separate "sent", "accepted by broker", and "processed by consumer", because these are distinct boundaries.
 
-## 7. Bất biến của đối tượng và các ranh giới kiểm tra
+## 7. Object Invariants and Check Boundaries
 
-Một **class invariant** diễn tả trạng thái hợp lệ của một object tại các điểm công khai được xác định.
+A **class invariant** expresses the valid state of an object at defined public boundaries.
 
-Ví dụ:
+Example:
 
 ```text
 Account:
@@ -223,66 +223,66 @@ Account:
     accountId != null
 ```
 
-Một chiến lược kiểm tra:
+One checking strategy:
 
-1. Kiểm invariant khi nhận lời gọi vào public operation.
-2. Kiểm precondition của operation.
-3. Thực hiện operation.
-4. Kiểm postcondition trên đường trả bình thường.
-5. Kiểm invariant trước khi trả control cho caller.
-6. Với exception, áp dụng **hợp đồng trạng thái lỗi** (nếu có) thay vì mặc định mọi hậu điều kiện thông thường vẫn đúng.
+1. Check the invariant upon receiving a call to a public operation.
+2. Check the operation's precondition.
+3. Execute the operation.
+4. Check the postcondition on the normal return path.
+5. Check the invariant before returning control to the caller.
+6. On exception, apply the **exceptional state contract** (if any) rather than assuming all normal postconditions still hold.
 
-**Điểm quan trọng:** không phải invariant nào cũng phải đúng ngay trong constructor trước khi toàn bộ field được thiết lập. Các public method được gọi trong constructor còn có rủi ro “object chưa hoàn tất khởi tạo”.
+**Important point:** not every invariant must hold inside a constructor before all fields are initialized. Calling public methods from within a constructor also carries the risk of observing an "incompletely initialized object".
 
-### 7.1. Invariant và thao tác private/helper
+### 7.1. Invariants and Private/Helper Operations
 
-Một public method có thể gọi các private helper làm trạng thái tạm thời không nhất quán rồi phục hồi trước khi return. Nếu một aspect weave vào mọi method execution (bao cả helper), việc áp invariant tại từng helper có thể **báo false positive**.
+A public method may call private helpers that leave state temporarily inconsistent and then restore it before returning. If an aspect weaves into every method execution (including helpers), enforcing the invariant on every helper can **report false positives**.
 
-Cần định nghĩa hợp đồng ở đúng boundary (public operation, transaction boundary, quiescent state...) và hiểu khả năng can thiệp nội bộ của công cụ.
+Contracts must be defined at the right boundary (public operation, transaction boundary, quiescent state, etc.), and you must understand the tool's internal interception capabilities.
 
-### 7.2. Shared state và tính nhất quán
+### 7.2. Shared State and Consistency
 
-Trong hệ thống concurrent, đọc từng field không có đồng bộ thích hợp có thể thấy **snapshot không nhất quán**. Một invariant có thể đúng ở cả trước và sau update nhưng bộ kiểm tra đọc xen vào giữa và cho kết quả sai.
+In concurrent systems, reading fields individually without proper synchronization can observe an **inconsistent snapshot**. An invariant may hold both before and after an update, yet a checker reading in between can get a wrong result.
 
-Các lựa chọn cần xét: lock, immutable snapshot, versioning, atomic state, transaction isolation hoặc quy tắc thread confinement. Kiểm tra hợp đồng không thay thế cơ chế đồng bộ và còn có thể ảnh hưởng lịch chạy của thread.
+Options to consider: locks, immutable snapshots, versioning, atomic state, transaction isolation, or thread confinement rules. Contract checking does not replace synchronization mechanisms and can itself affect thread scheduling.
 
-## 8. Đường lỗi: hợp đồng nào còn có hiệu lực?
+## 8. Error Paths: Which Contracts Still Apply?
 
-Một điểm dễ sai là áp postcondition của đường thành công sau **mọi** ngoại lệ.
+A common mistake is applying the success-path postcondition after **every** exception.
 
-Ví dụ:
+Example:
 
 ```text
 Pre: transfer amount > 0
 Normal Post: debit completed AND credit completed
-Exceptional Guarantee: không có chuyển khoản được xác nhận thành công
-Invariant: tổng số dư nội bộ thỏa điều kiện nhất quán
+Exceptional Guarantee: no transfer is confirmed as successful
+Invariant: internal total balance satisfies consistency condition
 ```
 
-Nếu transfer ném lỗi mạng ở giữa, **không thể** suy rằng Normal Post vẫn phải đúng. Thay vào đó, hợp đồng cần nói rõ:
+If `transfer` throws a network error mid-way, you **cannot** assume Normal Post must still hold. Instead, the contract needs to state clearly:
 
-- Exception nào có thể thoát?
-- Trạng thái nào vẫn được phép sau exception?
-- Có bảo đảm rollback hay không?
-- Có thể đã tạo side effect ở hệ thống ngoài không?
-- Caller được phép retry trong điều kiện nào?
-- Trạng thái có thể xác minh lại qua request ID/idempotency key không?
+- Which exceptions can escape?
+- Which states remain permitted after an exception?
+- Is rollback guaranteed or not?
+- Could side effects already have been produced in external systems?
+- Under what conditions is the caller allowed to retry?
+- Can state be verified again via a request ID/idempotency key?
 
-### 8.1. Ba mức bảo đảm an toàn khi exception
+### 8.1. Three Exception-Safety Guarantee Levels
 
-Trong thiết kế exception-safety thường phân biệt những mục tiêu:
+In exception-safety design, the following goals are commonly distinguished:
 
-| Bảo đảm | Nghĩa khái quát | Không đồng nghĩa |
+| Guarantee | General Meaning | What It Does Not Mean |
 | --- | --- | --- |
-| **No-throw guarantee** | Thao tác được thiết kế không cho exception thoát trong phạm vi công bố | Không phải mọi hoạt động đều chắc chắn thành công nếu có kênh báo lỗi khác |
-| **Strong guarantee** | Khi thao tác thất bại, trạng thái liên quan được giữ như trước, theo phạm vi xác định | Không có nghĩa mọi side effect từ xa cũng rollback |
-| **Basic guarantee** | Sau lỗi, đối tượng vẫn ở trạng thái hợp lệ, không rò tài nguyên, nhưng một phần trạng thái có thể thay đổi | Không phải operation đã hoàn tất |
+| **No-throw guarantee** | The operation is designed not to let exceptions escape within its published scope | Does not mean every operation is guaranteed to succeed if another error channel exists |
+| **Strong guarantee** | When an operation fails, relevant state is preserved as before, within the defined scope | Does not mean all remote side effects are also rolled back |
+| **Basic guarantee** | After an error, the object remains in a valid state with no resource leaks, though part of the state may have changed | Does not mean the operation completed |
 
-Các từ trên là **mức bảo đảm theo hợp đồng thiết kế**, không phải tự động có sẵn do AOP hay Java exception. Một thao tác có thể chọn bảo đảm phù hợp với miền nghiệp vụ.
+These terms are **design-by-contract guarantee levels**, not properties automatically provided by AOP or Java exceptions. An operation can choose the guarantee suited to its business domain.
 
-### 8.2. After throwing có thể kiểm exceptional invariant
+### 8.2. After-Throwing Can Check Exceptional Invariants
 
-Một after-throwing advice có thể ghi nguyên nhân rồi kiểm trạng thái còn hợp lệ:
+An after-throwing advice can record the cause and then verify that the state remains valid:
 
 ```text
 try:
@@ -294,11 +294,11 @@ catch original:
     throw original
 ```
 
-Đây là mã giả. Cẩn thận: nếu `checkNormalPost` nằm trong `try`, lỗi do **chính kiểm tra hậu điều kiện** cũng đi vào catch và bị gán nhầm là lỗi từ `proceed`. Nên thiết kế phạm vi `try/catch` theo đúng **nguồn lỗi muốn phân loại**.
+This is pseudocode. Be careful: if `checkNormalPost` is inside the `try`, an error thrown by **the postcondition check itself** also enters the `catch` and gets misattributed as an error from `proceed`. Scope your `try/catch` blocks to match the exact **error sources you want to classify**.
 
-## 9. Thứ tự advice quyết định hợp đồng đang kiểm tra cái gì
+## 9. Advice Ordering Determines What Contract Is Being Checked
 
-Giả sử:
+Suppose:
 
 ```text
 ContractAdvice(
@@ -308,9 +308,9 @@ ContractAdvice(
 )
 ```
 
-Contract ngoài nhìn thấy input thô và kết quả **đã đi qua Normalize**.
+The outer Contract sees the raw input and the result **after it has passed through Normalize**.
 
-Nếu đảo lại:
+If reversed:
 
 ```text
 NormalizeAdvice(
@@ -320,73 +320,73 @@ NormalizeAdvice(
 )
 ```
 
-Contract trong có thể nhìn input đã biến đổi, nhưng chưa thấy biến đổi kết quả do Normalize ngoài thực hiện sau khi tiếp tục.
+The inner Contract can see the transformed input, but does not see result transformations performed by the outer Normalize after proceeding.
 
-Từ góc độ correctness, cần quyết định **hợp đồng của tầng nào**:
+From a correctness perspective, you must decide **which layer's contract** is being checked:
 
-- Contract của **target gốc**.
-- Contract của **public facade/proxy** mà caller nhìn thấy.
-- Contract của **một advice** độc lập.
-- Contract của **composition** gồm tất cả advice.
+- Contract of the **original target**.
+- Contract of the **public facade/proxy** seen by the caller.
+- Contract of an **individual advice**.
+- Contract of the **composition** comprising all advices.
 
-Một hệ thống có thể cần nhiều lớp kiểm tra khác nhau để bảo đảm **mỗi tầng** và **kết quả cuối cùng** đều đúng.
+A system may need multiple layers of checks to ensure **each layer** and **the final outcome** are correct.
 
-### 9.1. Chỉ kiểm target không đủ
+### 9.1. Checking Only the Target Is Not Enough
 
-Nếu target trả kết quả đúng hậu điều kiện nhưng after advice cộng thêm phí hoặc đổi đối tượng trả về, hợp đồng public của caller có thể bị vi phạm **sau khi target kết thúc**.
+If the target returns a result satisfying its postcondition, but an after advice adds a fee or replaces the returned object, the caller's public contract can be violated **after the target finishes**.
 
-### 9.2. Chỉ kiểm kết quả cuối cũng chưa đủ
+### 9.2. Checking Only the Final Result Is Also Not Enough
 
-Nếu một advice bên trong gây side effect không phù hợp rồi advice ngoài sửa lại output, caller có thể nhận kết quả hợp lệ nhưng hệ thống đã thay đổi trạng thái sai.
+If an inner advice produces an improper side effect and an outer advice fixes up the output, the caller might receive a valid result while the system has entered an invalid state.
 
-Khi cần tính đúng đắn nội bộ, phải có invariant/contract tương ứng ở tầng phát sinh side effect, không chỉ ở lớp ngoài cùng.
+When internal correctness matters, corresponding invariants/contracts must exist at the layer where side effects occur, not just at the outermost layer.
 
-## 10. Around advice có thể phá vỡ hợp đồng thế nào?
+## 10. How Can Around Advice Break Contracts?
 
-Around advice có thể thực hiện các thay đổi mạnh:
+Around advice can make powerful changes:
 
-1. **Không gọi proceed:** chặn operation.
-2. **Gọi proceed một lần:** phần gốc hoạt động bình thường.
-3. **Gọi proceed nhiều lần:** retry/repetition, nếu công cụ cho phép.
-4. **Thay tham số:** phần gốc nhận input khác input caller.
-5. **Thay kết quả:** caller nhận result khác target tạo.
-6. **Bắt và đổi exception:** caller quan sát kiểu lỗi khác.
-7. **Trả fallback:** một lỗi từ phần gốc biến thành kết quả bình thường.
+1. **Skip calling proceed:** blocks the operation.
+2. **Call proceed once:** the original logic runs normally.
+3. **Call proceed multiple times:** retry/repetition, if the tool allows it.
+4. **Modify arguments:** the original logic receives different input from the caller's input.
+5. **Modify the result:** the caller receives a different result from what the target produced.
+6. **Catch and replace exceptions:** the caller observes a different error type.
+7. **Return a fallback:** an error from the original logic becomes a normal result.
 
-Mỗi thay đổi phải có **hợp đồng công khai** và kiểm thử tương ứng.
+Each modification must have a **published contract** and corresponding tests.
 
-### 10.1. Short-circuit và postcondition
+### 10.1. Short-Circuiting and Postconditions
 
-Nếu một around advice không gọi `proceed` nhưng trả `0`, trong khi hợp đồng của operation yêu cầu:
+If an around advice does not call `proceed` and returns `0`, while the operation's contract requires:
 
 ```text
 result == old + delta
 ```
 
-thì có thể vi phạm postcondition, dù Java type-check hoàn toàn hợp lệ.
+it can violate the postcondition even though Java type-checking passes completely.
 
-Nếu yêu cầu cho phép trả fallback, **hợp đồng nên mô tả trạng thái fallback** và bảo đảm giá trị trả về không giả thành công. Ví dụ “trả bản cache có độ mới tối đa 30 giây” là một nhánh hợp đồng khác với “đã cập nhật cơ sở dữ liệu”.
+If requirements allow returning a fallback, **the contract should describe the fallback state** and ensure the return value does not pretend to represent normal success. For example, "return a cached entry at most 30 seconds old" is a different contract branch from "database updated".
 
-### 10.2. Retry và hậu điều kiện
+### 10.2. Retries and Postconditions
 
-Nếu `proceed` chạy hai lần, invariant có thể được giữ sau mỗi lần nhưng **hậu điều kiện của operation logic một lần** bị sai (số dư tăng gấp đôi). Một around advice retry phải hiểu operation có idempotent không và thử lại có tái thực thi side effect không.
+If `proceed` runs twice, the invariant may hold after each attempt, yet the **postcondition of a single logical operation** is violated (balance doubled). A retry around advice must know whether the operation is idempotent and whether retrying re-executes side effects.
 
-### 10.3. Exception translation
+### 10.3. Exception Translation
 
-Đổi `IOException` thành `DomainUnavailable` có thể hợp đồng public, nhưng nếu không giữ `cause` sẽ khó truy vết nguyên nhân. Nếu error taxonomy làm caller retry sai, đó cũng là một vấn đề hợp đồng, không chỉ logging.
+Translating `IOException` to `DomainUnavailable` can be part of the public contract, but dropping the `cause` makes root-cause diagnosis difficult. If the error taxonomy causes the caller to retry incorrectly, that is also a contract issue, not just a logging detail.
 
-## 11. Mã Java 17 chạy được: pre, post, invariant và exception path
+## 11. Runnable Java 17 Code: Pre, Post, Invariant, and Exception Paths
 
-Java không có cú pháp AOP weaving chung tích hợp trong ngôn ngữ. Ví dụ dùng **JDK dynamic proxy** làm một lớp interceptor để minh họa việc kiểm tra hợp đồng tại **lời gọi qua giao diện**.
+Java has no built-in general AOP weaving syntax in the language. This example uses a **JDK dynamic proxy** as an interceptor layer to illustrate contract checking at **interface-based calls**.
 
-Chương trình có bốn trường hợp:
+The program has four cases:
 
-- **`ok`:** precondition, postcondition và invariant đều đúng.
-- **`invalid`:** input vi phạm precondition, target không được gọi thêm.
-- **`broken-post`:** target thực sự thay đổi state nhưng trả kết quả sai hậu điều kiện.
-- **`throw-after-mutation`:** target thay đổi state rồi ném exception; invariant vẫn đúng nhưng không có strong rollback guarantee.
+- **`ok`:** precondition, postcondition, and invariant all hold.
+- **`invalid`:** input violates the precondition; the target is not invoked.
+- **`broken-post`:** the target actually mutates state, yet returns a result that violates the postcondition.
+- **`throw-after-mutation`:** the target mutates state and then throws an exception; the invariant still holds, but there is no strong rollback guarantee.
 
-Tạo tệp `AopContractDemo.java`:
+Create the file `AopContractDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -525,14 +525,14 @@ public class AopContractDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac AopContractDemo.java
 java AopContractDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 case:ok
@@ -568,40 +568,40 @@ caller:error:IllegalStateException:storage unavailable
 caller:state:15
 ```
 
-### 11.1. Trường hợp `ok`
+### 11.1. The `ok` Case
 
-Input `amount=5` thỏa precondition. Snapshot `oldValue=10`. Target tăng `total` thành 15 và trả 15, nên postcondition `result == old+amount` đúng. Invariant `total>=0` vẫn đúng. Caller nhận kết quả 15.
+Input `amount=5` satisfies the precondition. Snapshot `oldValue=10`. The target increments `total` to 15 and returns 15, so the postcondition `result == old+amount` holds. The invariant `total>=0` still holds. The caller receives 15.
 
-### 11.2. Trường hợp `invalid`
+### 11.2. The `invalid` Case
 
-`amount=0` vi phạm precondition. Handler ném `IllegalArgumentException` **trước khi vào khối chứa lời gọi target**; vì vậy không có dòng `business:add`, `advice:before` hay `advice:finally` cho ca này. State vẫn là 15 sau ca trước.
+`amount=0` violates the precondition. The handler throws `IllegalArgumentException` **before entering the block containing the target call**; therefore, there are no `business:add`, `advice:before`, or `advice:finally` lines for this case. State remains 15 from the previous case.
 
-Đây là ví dụ cho thấy **không phải mọi finally của mọi advice đều bắt buộc chạy khi precondition thất bại**: điều đó còn phụ thuộc phạm vi try/finally đã được thiết lập.
+This example shows that **not every `finally` of every advice is guaranteed to run when a precondition fails**: it depends on where the `try/finally` scope is established.
 
-### 11.3. Trường hợp `broken-post`
+### 11.3. The `broken-post` Case
 
-Target tăng state từ 10 lên 15 nhưng cố ý trả 16. Handler phát hiện hậu điều kiện sai rồi ném `IllegalStateException`.
+The target increments state from 10 to 15 but intentionally returns 16. The handler detects the postcondition violation and throws `IllegalStateException`.
 
-**Quan sát quan trọng:** caller nhận exception **nhưng state đã là 15**. Phát hiện postcondition sai **không tự hoàn tác mutation**. Nếu cần strong exception guarantee, cơ chế transaction/compensation hoặc thiết kế phép biến đổi phải thực sự cung cấp bảo đảm ấy.
+**Important observation:** the caller receives an exception **yet the state is already 15**. Detecting a postcondition violation **does not automatically undo mutations**. If a strong exception guarantee is needed, a transaction/compensation mechanism or the transformation design itself must actually provide that guarantee.
 
-### 11.4. Trường hợp `throw-after-mutation`
+### 11.4. The `throw-after-mutation` Case
 
-Target cập nhật state lên 15 rồi ném `IllegalStateException("storage unavailable")`. Handler kiểm **exceptional invariant** `total>=0` và truyền lỗi gốc lên caller.
+The target updates state to 15 and then throws `IllegalStateException("storage unavailable")`. The handler checks the **exceptional invariant** `total>=0` and propagates the original error to the caller.
 
-Ở đây **basic guarantee** về invariant vẫn có thể đúng trong khi **strong guarantee** không đúng: state thay đổi so với trước khi gọi.
+Here, the **basic guarantee** on the invariant can still hold while the **strong guarantee** does not: the state changed relative to before the call.
 
-### 11.5. Giới hạn ví dụ
+### 11.5. Limitations of the Example
 
-- Đây là **wrapper qua JDK proxy**, không phải công cụ tự phân tích pointcut hay weave bytecode.
-- Chỉ invocation đi qua `Counter` proxy mới kích hoạt các kiểm tra; gọi trực tiếp `CoreCounter` sẽ bỏ qua handler.
-- Handler chỉ áp hợp đồng riêng cho `add`; `value` được ủy quyền như getter để đọc state phục vụ ví dụ.
-- `Method.invoke` bọc exception do target ném trong `InvocationTargetException`; code gỡ wrapper để giữ cause từ target.
-- Ví dụ xử lý `int` với số nhỏ; bản production cần xử lý overflow và concurrent updates.
-- Hợp đồng đang được kiểm tra tại **ranh giới proxy**, không chứng minh mọi method nội bộ hoặc lời gọi ngoài proxy đều được bảo vệ.
+- This is a **JDK proxy wrapper**, not a tool that parses pointcuts or weaves bytecode.
+- Only invocations going through the `Counter` proxy trigger the checks; calling `CoreCounter` directly bypasses the handler.
+- The handler enforces the contract specifically for `add`; `value` is delegated as a getter to read state for the example.
+- `Method.invoke` wraps exceptions thrown by the target in `InvocationTargetException`; the code unwraps it to preserve the target's cause.
+- The example handles `int` with small numbers; production code must handle overflow and concurrent updates.
+- The contract is checked at the **proxy boundary**, which does not prove that internal methods or off-proxy calls are protected.
 
-## 12. Vì sao phạm vi try/catch khi kiểm postcondition phải rõ?
+## 12. Why Must Try/Catch Scopes for Postcondition Checks Be Clear?
 
-Một cách viết dễ nhầm:
+An error-prone way to write it:
 
 ```text
 try:
@@ -614,9 +614,9 @@ catch error:
     throw error
 ```
 
-Nếu `checkPostcondition` ném `ContractViolation`, catch cũng gắn nhãn “business failure”, mặc dù phần gốc có thể đã hoàn tất. Nếu `logSuccess` ném lỗi, tình trạng tương tự xảy ra.
+If `checkPostcondition` throws `ContractViolation`, the `catch` also labels it "business failure", even though the original logic may have completed. If `logSuccess` throws an error, the same thing happens.
 
-Một tổ chức ranh giới dễ hiểu hơn:
+A clearer boundary organization:
 
 ```text
 try:
@@ -630,11 +630,11 @@ checkInvariant()
 return result
 ```
 
-Cần định nghĩa chính sách cho **lỗi của chính phép kiểm tra hợp đồng**. Nó không phải lúc nào cũng nên bị xử lý như lỗi từ `proceed`.
+You need a defined policy for **errors from the contract check itself**. They should not always be treated the same as errors from `proceed`.
 
-### 12.1. Thứ tự giữa kiểm postcondition và kiểm invariant
+### 12.1. Ordering Between Postcondition Checks and Invariant Checks
 
-Một thiết kế có thể chọn:
+One design might choose:
 
 ```text
 Business return
@@ -643,52 +643,52 @@ Business return
   -> return caller
 ```
 
-Thiết kế khác có thể kiểm invariant trước postcondition. **Không có thứ tự được mọi AOP engine bảo đảm**. Nếu một phép kiểm tra ném lỗi, các phép kiểm tra sau có thể không chạy, khiến hệ thống chỉ báo một vi phạm trong nhiều vi phạm.
+Another design might check the invariant before the postcondition. **No single order is guaranteed by every AOP engine**. If one check throws an error, subsequent checks may not run, causing the system to report only one violation out of several.
 
-Hãy xác định thứ tự phục vụ **ngữ nghĩa và chẩn đoán**, tránh dựa vào thứ tự tình cờ giữa nhiều advice chưa khai báo precedence.
+Define an ordering that serves **semantics and diagnostics**, avoiding reliance on accidental ordering among multiple advices without declared precedence.
 
-## 13. Hợp đồng của advice: aspect cũng là thành phần có trách nhiệm
+## 13. Advice Contracts: Aspects Are Components with Responsibilities Too
 
-Không chỉ method nghiệp vụ mới có hợp đồng. Một advice cũng có thể yêu cầu:
+Business methods are not the only components with contracts. An advice may also require:
 
-- Đầu vào context phải có thuộc tính cần thiết.
-- Không được ghi dữ liệu nhạy cảm trong telemetry.
-- Nếu chỉ đo thời gian, phải giữ nguyên return value/exception theo chính sách.
-- Nếu có quyền retry, phải tôn trọng giới hạn attempt và idempotency.
-- Nếu tự thay kết quả, kết quả thay phải thỏa hợp đồng public.
-- Khi cleanup thất bại, phải xử lý primary/suppressed theo chính sách.
-- Không giữ mutable invocation state giữa hai request độc lập.
-- Không gọi `proceed` nếu điều kiện bảo mật từ chối.
+- Context input must contain the required attributes.
+- Sensitive data must not be written to telemetry.
+- If it only measures duration, it must preserve return values/exceptions according to policy.
+- If it performs retries, it must respect attempt limits and idempotency.
+- If it replaces the result itself, the replacement result must satisfy the public contract.
+- When cleanup fails, primary/suppressed errors must be handled according to policy.
+- Do not retain mutable invocation state across two independent requests.
+- Do not call `proceed` if a security condition denies access.
 
-### 13.1. Advice quan sát có “hợp đồng không can thiệp”
+### 13.1. Observation Advice Has a "Non-Interference Contract"
 
-Với aspect chỉ logging, một yêu cầu tự nhiên:
+For a logging-only aspect, a natural requirement is:
 
 ```text
-Nếu target returns R: caller vẫn nhận R.
-Nếu target throws E: caller vẫn nhận E.
-Số lần target chạy không bị thay đổi.
-Advice không sửa args hoặc domain state.
+If target returns R: caller still receives R.
+If target throws E: caller still receives E.
+Target execution count is unchanged.
+Advice does not mutate args or domain state.
 ```
 
-Đây là **hợp đồng về tính trong suốt quan sát**. Nhưng chính logger có thể ném exception hoặc thay timing/locking, nên cần thiết kế cách xử lý telemetry failure và kiểm thử thực tế.
+This is an **observational transparency contract**. However, the logger itself can throw exceptions or alter timing/locking, so telemetry failure handling must be designed and tested in practice.
 
-### 13.2. Advice làm chính sách cần hợp đồng mạnh hơn
+### 13.2. Policy Advice Needs a Stronger Contract
 
-Với authorization advice, **thay đổi hành vi** là có chủ đích: nó có thể không gọi `proceed` khi không được phép. Khi đó postcondition của nghiệp vụ gốc **không phải điều kiện phải đúng cho nhánh bị từ chối**. Thay vào đó cần một hợp đồng riêng:
+With authorization advice, **changing behavior** is intentional: it may skip calling `proceed` when unauthorized. In that case, the original business operation's postcondition **is not a condition that must hold on the rejected branch**. Instead, a separate contract is needed:
 
 ```text
-Nếu không được phép:
+If unauthorized:
     target invocation count == 0
-    caller nhận lỗi từ chối phù hợp
-    không có side effect bị cấm
+    caller receives appropriate rejection error
+    no prohibited side effects occur
 ```
 
-Đây là cách hợp đồng được mô tả theo **nhánh thực thi**, tránh coi mọi return/throw giống nhau.
+This is how contracts are described by **execution branch**, avoiding treating every return/throw identically.
 
-## 14. Thiết kế hợp đồng theo lớp: target, aspect, public API
+## 14. Layered Contract Design: Target, Aspect, Public API
 
-Trong hệ thống có nhiều aspect:
+In a system with multiple aspects:
 
 ```text
 Caller
@@ -698,75 +698,75 @@ Caller
                  -> Business
 ```
 
-Ta cần phân biệt:
+We must distinguish:
 
-1. **Target contract:** điều kiện mà Business cam kết khi được gọi đúng cách.
-2. **Aspect contract:** hành vi mà Normalization/Authorization cam kết.
-3. **Composed contract:** điều kiện toàn bộ chuỗi cung cấp cho caller.
+1. **Target contract:** what Business commits to when called properly.
+2. **Aspect contract:** what behavior Normalization/Authorization commits to.
+3. **Composed contract:** what the entire chain provides to the caller.
 
-Một target có thể chấp nhận chuỗi đã chuẩn hóa; public API có thể chấp nhận input chưa chuẩn hóa rồi normalize. Nếu dời precondition của target ra ngoài Normalization mà không điều chỉnh, ta có thể **vô tình siết chặt public precondition**.
+A target may accept normalized strings; the public API may accept unnormalized input and normalize it. Moving the target's precondition outside Normalization without adjustment can **accidentally tighten the public precondition**.
 
-Tương tự, nếu Business trả một ID nội bộ nhưng public API trả token khác, postcondition public cần kiểm tra **token**, không chỉ ID ở lớp trong.
+Similarly, if Business returns an internal ID while the public API returns a different token, the public postcondition must check the **token**, not just the inner-layer ID.
 
-### 14.1. Chịu trách nhiệm khi vi phạm
+### 14.1. Attribution When a Violation Occurs
 
-Khi một precondition public thất bại, caller có thể sai đầu vào. Khi target postcondition thất bại dù precondition đúng, implementation hoặc một advice bên trong có thể sai. Khi chỉ public postcondition thất bại, nguyên nhân có thể do advice biến đổi kết quả.
+When a public precondition fails, the caller may have provided invalid input. When a target postcondition fails despite a valid precondition, the implementation or an inner advice may be buggy. When only the public postcondition fails, the cause may be an advice that transformed the result.
 
-**Đừng chỉ in “contract violated”** rồi mất thông tin. Nên ghi rõ:
+**Do not just print "contract violated"** and lose diagnostic context. Record:
 
-- Hợp đồng ở ranh giới nào.
-- Điều kiện nào không thỏa.
-- Trạng thái/giá trị liên quan đã được phép ghi.
-- Aspect/operation/invocation ID tương ứng.
-- Phân biệt vi phạm trước, sau hay bất biến.
-- Cause chain nếu có lỗi khác kèm theo.
+- Which boundary's contract failed.
+- Which condition was violated.
+- Relevant state/values permitted to be logged.
+- The corresponding aspect/operation/invocation ID.
+- Whether it was a pre, post, or invariant violation.
+- The cause chain if another error was involved.
 
-## 15. Subtyping và nguyên tắc thay thế theo hợp đồng
+## 15. Subtyping and the Substitution Principle Under Contracts
 
-Khi một class triển khai interface hoặc một class con thay thế class cha, **nguyên tắc thay thế** khuyến khích:
+When a class implements an interface or a subclass substitutes for a parent class, the **substitution principle** prescribes:
 
-- **Không tăng yêu cầu lên caller** một cách bất ngờ: subtype không nên đòi tiền điều kiện mạnh hơn hợp đồng supertype.
-- **Không giảm bảo đảm cho caller**: subtype không nên hứa hậu điều kiện yếu hơn hợp đồng đã công bố.
-- Giữ những bất biến có liên quan đến hợp đồng thay thế công khai.
+- **Do not unexpectedly increase demands on the caller:** a subtype should not require a stronger precondition than the supertype contract.
+- **Do not weaken guarantees for the caller:** a subtype should not promise a weaker postcondition than the published contract.
+- Preserve invariants relevant to the public substitution contract.
 
-Ví dụ interface cho phép `amount>=0`, nhưng một proxy subclass đột ngột chỉ cho `amount>100` mà caller không được thông báo. Nó có thể từ chối các lời gọi hợp lệ theo interface, làm phá khả năng thay thế.
+For example, if an interface allows `amount>=0`, but a proxy subclass suddenly allows only `amount>100` without informing the caller, it can reject calls that are valid under the interface, breaking substitutability.
 
-### 15.1. Làm yếu precondition và làm mạnh postcondition
+### 15.1. Weakening Preconditions and Strengthening Postconditions
 
-Nếu implementation chấp nhận **nhiều input hợp lệ hơn** và vẫn đáp ứng bảo đảm cũ, đó thường là mở rộng an toàn hơn. Nếu implementation cung cấp **bảo đảm mạnh hơn** cho kết quả đúng tiền điều kiện, caller cũ vẫn có thể hoạt động.
+If an implementation accepts **more valid inputs** while still fulfilling the old guarantees, that is usually a safer extension. If an implementation provides **stronger guarantees** on results for valid preconditions, existing callers can continue working.
 
-Ngược lại, giới hạn input đột ngột hoặc hạ bảo đảm đầu ra có thể phá hợp đồng mà caller dựa vào.
+Conversely, abruptly restricting inputs or lowering output guarantees can break the contract callers rely on.
 
-### 15.2. Aspect chính sách có thể thay đổi hợp đồng có chủ đích
+### 15.2. Policy Aspects Can Intentionally Change Contracts
 
-Một security aspect có thể cố ý từ chối operation cho người dùng không có quyền. Điều này phải là **một phần công khai của hợp đồng public** hoặc boundary tin cậy, không bí mật xem như một before advice “không thay đổi API”.
+A security aspect may intentionally deny an operation to unauthorized users. This must be **a published part of the public contract** or trust boundary, not secretly treated as a before advice that "does not change the API".
 
-**Khi advice thay đổi hợp đồng, hãy phiên bản hóa và mô tả thay đổi như thay đổi API/behavior**, không chỉ một cấu hình kỹ thuật.
+**When an advice changes a contract, version and document the change as an API/behavior change**, not merely a technical configuration tweak.
 
-## 16. Ngoại lệ và bất biến không hoàn toàn độc lập
+## 16. Exceptions and Invariants Are Not Completely Independent
 
-Một lời gọi có thể thất bại ở nhiều giai đoạn:
+An invocation can fail at multiple stages:
 
-| Giai đoạn | Ví dụ lỗi | Điều cần kiểm |
+| Stage | Error Example | What to Check |
 | --- | --- | --- |
-| Kiểm precondition | Input không hợp lệ | Target đã chạy chưa? |
-| Entry invariant | Object đã có state sai trước lời gọi | Ai đã làm sai và còn an toàn để xử lý không? |
-| Before advice phụ | Logger không sẵn sàng | Có được phép che/chặn nghiệp vụ không? |
-| Business body | I/O hoặc domain failure | Exceptional guarantee và state hiện tại |
-| Normal postcondition | Result/state không như cam kết | Có side effect cần phục hồi không? |
-| Exit invariant | Object rời operation với state sai | Có thể cô lập object hoặc chặn công bố không? |
-| After advice phụ | Metrics/audit lỗi sau business | Caller thấy lỗi gì, có được retry không? |
-| Cleanup/finally | Giải phóng tài nguyên thất bại | Giữ primary error/cause/suppressed đúng chính sách |
+| Precondition check | Invalid input | Has the target run yet? |
+| Entry invariant | Object already had invalid state before call | Who corrupted it and is it safe to proceed? |
+| Auxiliary before advice | Logger unavailable | Is it allowed to mask/block business logic? |
+| Business body | I/O or domain failure | Exceptional guarantee and current state |
+| Normal postcondition | Result/state does not match promise | Are there side effects needing recovery? |
+| Exit invariant | Object leaves operation in invalid state | Can the object be isolated or publication blocked? |
+| Auxiliary after advice | Metrics/audit failed after business | What error does caller see; is retry allowed? |
+| Cleanup/finally | Resource release failed | Preserve primary error/cause/suppressed per policy |
 
-Nếu postcondition ném exception, lỗi ấy có thể lan lên after-throwing advice của **lớp ngoài**, mặc dù business đã return bình thường. Vì thế phân loại “thrown branch” ở một lớp không đồng nghĩa body nghiệp vụ ném exception.
+If a postcondition throws an exception, that error can propagate to an **outer layer's** after-throwing advice even though the business method returned normally. Therefore, entering a "thrown branch" at one layer does not imply the business body threw the exception.
 
-### 16.1. Exception của check không phải một phép rollback
+### 16.1. A Check Exception Is Not a Rollback
 
-Một `ContractViolation` có thể xuất hiện **sau khi state đã bị thay đổi**. Muốn rollback cần cơ chế transaction hoặc compensation có hợp đồng riêng. Đừng viết test “thấy lỗi thì state không đổi” trừ khi operation cam kết strong guarantee và có implementation đúng.
+A `ContractViolation` can occur **after state has already been mutated**. Rollback requires a transaction or compensation mechanism with its own contract. Do not write tests asserting "if an error occurs, state did not change" unless the operation promises a strong guarantee and has an implementation that enforces it.
 
-## 17. Tác động của around advice và thứ tự nhiều aspect
+## 17. Impact of Around Advice and Multi-Aspect Ordering
 
-Giả sử có:
+Suppose you have:
 
 ```text
 ContractAround(
@@ -776,9 +776,9 @@ ContractAround(
 )
 ```
 
-Contract ngoài chụp snapshot trước **toàn bộ retry** và kiểm tra trạng thái cuối. Nếu retry khiến Business chạy hai lần, postcondition của “một operation logic” có thể sai.
+The outer Contract takes a snapshot before **all retry attempts** and checks the final state. If retry causes Business to run twice, the postcondition of "one logical operation" can fail.
 
-Đảo thứ tự:
+Reversing the order:
 
 ```text
 RetryAround(
@@ -788,82 +788,82 @@ RetryAround(
 )
 ```
 
-Contract trong có thể kiểm tra **mỗi attempt**, nhưng tổng thể retry vẫn có thể tạo side effect sai cho caller.
+The inner Contract can check **each attempt**, yet the overall retry can still produce wrong side effects for the caller.
 
-Do đó không chỉ quan tâm “ai chạy trước”; phải biết:
+Therefore, it is not enough to ask "who runs first"; you must know:
 
-- Contract đo theo invocation logic hay theo từng attempt?
-- Snapshot được lấy khi nào?
-- Có cách nhận diện idempotent request không?
-- Exception của chính ContractAround có bị RetryAround bắt và retry không?
-- Retry có được phép xử lý **contract violation** không? Thường không nên thử lại bug logic chỉ vì một exception là unchecked.
+- Is the contract measured per logical invocation or per attempt?
+- When is the snapshot taken?
+- Is there a way to identify idempotent requests?
+- Can an exception from ContractAround itself be caught and retried by RetryAround?
+- Is retry allowed to handle a **contract violation**? Usually you should not retry a logic bug simply because an exception is unchecked.
 
-### 17.1. Lỗi từ hợp đồng cần loại khác lỗi tạm thời
+### 17.1. Contract Errors Must Be Distinguished from Transient Errors
 
-Nếu retry bắt toàn bộ `RuntimeException`, một `PostconditionViolation` có thể khiến target chạy lại mặc dù lần đầu đã hoàn tất mutation. **Chỉ retry nhóm lỗi đã được phân loại là có thể retry**, và luôn xét idempotency/trạng thái thực tế.
+If retry catches all `RuntimeException`s, a `PostconditionViolation` can cause the target to run again even though the first run already completed the mutation. **Only retry error categories classified as retryable**, and always consider idempotency and actual state.
 
-### 17.2. Aspect nào quan sát kết quả cuối?
+### 17.2. Which Aspect Observes the Final Result?
 
-Một contract checker đặt **bên trong** result-transforming advice có thể kiểm kết quả trước khi transform. Một checker **bên ngoài** có thể kiểm API đã transform. Khi cần cả hai, phải định nghĩa hai contract khác nhau thay vì cho một công thức áp dụng mù quáng.
+A contract checker placed **inside** a result-transforming advice can check the result before transformation. An **outer** checker can check the transformed API result. When both are needed, define two distinct contracts rather than blindly applying one rule.
 
-## 18. AOP qua proxy và lỗ hổng phạm vi hợp đồng
+## 18. Proxy-Based AOP and Contract Coverage Gaps
 
-Một proxy checker có thể áp đặt tiền điều kiện ở public interface. Nhưng nếu ứng dụng có:
+A proxy checker can enforce preconditions on a public interface. However, if the application has:
 
 ```text
 Caller A -> Proxy -> Contract -> Target
 Caller B ---------------------> Target
 ```
 
-thì Caller B **không chạy contract advice**.
+then Caller B **does not execute the contract advice**.
 
-Các đường dễ bypass:
+Common bypass paths:
 
-- Caller dùng `new Target()` thay vì factory trả proxy.
-- Một reference tới target gốc bị lưu trong cache/registry.
-- Target gọi `this.otherMethod()` mà không quay qua proxy.
-- Thư viện ngoài tự tạo object.
-- Callback giữ raw target.
-- Method final/private/static không thuộc cơ chế override mong đợi.
+- Caller instantiates `new Target()` directly instead of using the factory returning a proxy.
+- A reference to the raw target is stored in a cache/registry.
+- Target calls `this.otherMethod()` without going back through the proxy.
+- An external library constructs objects directly.
+- A callback holds the raw target.
+- `final`/`private`/`static` methods do not participate in the expected override mechanism.
 
-**Không suy rằng contract chỉ tồn tại ở proxy là một bảo đảm an toàn tuyệt đối.** Với invariant hoặc quyền bảo mật trọng yếu, cần bảo vệ ở boundary đáng tin và kiểm thử đường trực tiếp. Nếu muốn can thiệp vào method body hoặc call sites rộng hơn, phải xem khả năng weaving của công cụ thực tế.
+**Do not assume a contract enforced only on a proxy is an absolute safety guarantee.** For critical invariants or security permissions, enforce them at a trusted boundary and test the direct path. If you need to intercept method bodies or broader call sites, check the weaving capabilities of the actual tool.
 
-### 18.1. Kiểm invariant tại public boundary khác kiểm mọi helper
+### 18.1. Checking Invariants at Public Boundaries vs. Every Helper
 
-Một method private có thể được gọi nội bộ trong lúc object đang tạm biến đổi trạng thái. Dệt kiểm invariant lên mọi helper có thể báo lỗi sai, vì hợp đồng invariant thường được xác định tại những trạng thái quan sát được từ bên ngoài.
+A private method may be called internally while the object is temporarily mutating state. Weaving invariant checks onto every helper can report false violations, because invariants are typically specified at externally observable states.
 
-Điểm kiểm tra phải **khớp abstraction boundary**, không chạy ở mọi vị trí chỉ vì công cụ có thể weave.
+Checkpoints must **match the abstraction boundary**, not run everywhere just because a tool can weave there.
 
-## 19. Contract assertions khác `assert` của Java
+## 19. Contract Assertions vs. Java `assert`
 
-Java cung cấp câu lệnh:
+Java provides the statement:
 
 ```java
 assert amount > 0 : "amount must be positive";
 ```
 
-Đây là mảnh code Java. Các **assertion Java thường bị tắt mặc định**, được bật theo cấu hình runtime như `-ea`; ngoài ra assertion có ngữ nghĩa riêng và khi sai ném `AssertionError`.
+This is a Java code snippet. **Java assertions are normally disabled by default**, enabled via runtime flags such as `-ea`; furthermore, assertions have their own semantics and throw `AssertionError` on failure.
 
-Vì thế:
+Therefore:
 
-- Đừng dùng `assert` làm **cơ chế kiểm tra đầu vào/bảo mật bắt buộc** nếu cấu hình runtime có thể tắt.
-- Một AOP contract checker chủ động ném `IllegalArgumentException` hoặc lỗi riêng có thể vẫn chạy khi Java assertion bị tắt, nhưng lại phụ thuộc việc invocation có đi qua interceptor và advice được bật hay không.
-- Một chương trình Java không tự động có DbC đầy đủ chỉ vì có `assert`.
-- Nếu checker được disable ở production, cần quyết định những invariant nào vẫn phải được bảo vệ trong code nghiệp vụ.
+- Do not use `assert` as a **mandatory input/security check mechanism** if runtime configuration can disable it.
+- An AOP contract checker that actively throws `IllegalArgumentException` or a custom error can still run when Java assertions are disabled, though it depends on invocations going through the interceptor and the advice being enabled.
+- A Java program does not automatically have full DbC simply because it contains `assert`.
+- If a checker is disabled in production, decide which invariants must still be enforced inside business code.
 
-### 19.1. Contract checking trong production
+### 19.1. Contract Checking in Production
 
-Có thể phân loại:
+You can categorize checks as:
 
-1. **Validation bắt buộc tại trust boundary:** không thể tùy ý tắt.
-2. **Internal correctness checks:** có thể bật ở test/staging và một phần production theo chính sách.
-3. **Diagnostics đắt tiền:** có thể kiểm theo sampling hoặc chế độ điều tra, nếu không ảnh hưởng cam kết bắt buộc.
+1. **Mandatory validation at trust boundaries:** cannot be arbitrarily disabled.
+2. **Internal correctness checks:** can be enabled in test/staging and selectively in production per policy.
+3. **Expensive diagnostics:** can be checked via sampling or investigation mode, provided mandatory commitments are unaffected.
 
-Không gọi mọi hợp đồng là “chỉ để debug”. Nếu caller được hứa rằng một mutation không bao giờ làm state âm, việc vô hiệu hóa checker không làm lời hứa hết hiệu lực; implementation vẫn phải đúng.
+Do not label every contract "debug-only". If the caller is promised that a mutation never makes state negative, disabling the checker does not void the promise; the implementation must still be correct.
 
-## 20. Contract checks nên ít side effect và không tái nhập
+## 20. Contract Checks Should Have Minimal Side Effects and Be Non-Reentrant
 
-Một phương thức kiểm postcondition có thể gọi getter. Nếu getter lại khớp pointcut giống method gốc, checker có thể vô tình tái kích hoạt chính aspect:
+A postcondition check method might call a getter. If the getter matches the same pointcut as the original method, the checker can accidentally re-trigger the same aspect:
 
 ```text
 ContractAdvice -> checkInvariant() -> getState()
@@ -871,20 +871,20 @@ ContractAdvice -> checkInvariant() -> getState()
                     +---- interception--+
 ```
 
-Các kỹ thuật tránh:
+Techniques to avoid this:
 
-- Giới hạn pointcut loại trừ những method của checker.
-- Định nghĩa contract trên các API đọc trạng thái đã được thiết kế không tái nhập.
-- Quản lý reentrancy theo invocation phù hợp.
-- Không dùng cờ global đơn giản làm tắt checker của request khác.
-- Không ghi log toàn bộ object bằng `toString()` nếu `toString` có side effect hoặc tự bị intercept.
-- Kiểm tra những giá trị được truy cập có phù hợp visibility/module và concurrency model không.
+- Narrow the pointcut to exclude checker methods.
+- Define contracts over state-reading APIs designed to be non-reentrant.
+- Manage reentrancy per invocation appropriately.
+- Do not use a simple global flag that disables checkers for other requests.
+- Do not log entire objects with `toString()` if `toString` has side effects or is itself intercepted.
+- Verify that accessed values fit the visibility/module and concurrency model.
 
-**Một phép kiểm tra lý tưởng nên có tính xác định và ít side effect.** Nếu chính checker thay đổi trạng thái rồi làm invariant sai, nó không còn là một công cụ quan sát đáng tin.
+**An ideal check should be deterministic and have minimal side effects.** If the checker itself mutates state and breaks an invariant, it is no longer a trustworthy observer.
 
-## 21. Điều kiện trước/sau với API bất đồng bộ
+## 21. Pre/Postconditions with Asynchronous APIs
 
-Ví dụ một method Java trả `CompletableFuture<Result>`:
+Consider a Java method returning `CompletableFuture<Result>`:
 
 ```text
 caller -> method executes -> returns Future
@@ -894,36 +894,36 @@ caller -> method executes -> returns Future
                             +-- Future completes later
 ```
 
-Nếu advice kiểm postcondition **ngay sau khi method trả Future**, nó có thể chỉ kiểm **hợp đồng trả handle**, không thể kết luận tác vụ đã hoàn tất.
+If an advice checks the postcondition **right after the method returns the Future**, it may only verify **the handle-return contract**, and cannot conclude the task has finished.
 
-Phải định nghĩa hai ranh giới:
+Two boundaries must be defined:
 
-- **Synchronous method postcondition:** Future không null, được đăng ký/có ID phù hợp.
-- **Asynchronous completion contract:** khi Future hoàn tất bình thường, kết quả đáp ứng Q; khi hoàn tất đặc biệt, lỗi và trạng thái đáp ứng exceptional guarantee.
+- **Synchronous method postcondition:** the Future is non-null and properly registered/identified.
+- **Asynchronous completion contract:** when the Future completes normally, the result satisfies Q; when it completes exceptionally, the error and state satisfy the exceptional guarantee.
 
-Một after throwing bao method execution có thể không nhận lỗi xảy ra **về sau** trong task. Kiểm completion cần API stage/handler tương ứng.
+An after-throwing advice wrapping method execution may not see errors that happen **later** inside the task. Checking completion requires the appropriate stage/handler API.
 
-### 21.1. Callback kiểm hợp đồng có thể tự tạo lỗi
+### 21.1. Contract-Checking Callbacks Can Introduce Errors
 
-Nếu thêm `handle`, `thenApply` hoặc `whenComplete` vào một stage, callback có thể ném exception. Nó có thể làm stage tiếp theo thất bại hoặc làm thay đổi đường kết thúc tùy API và loại callback.
+If you attach `handle`, `thenApply`, or `whenComplete` to a stage, the callback itself can throw an exception. It may fail downstream stages or alter the completion path depending on the API and callback type.
 
-Cần phân biệt lỗi business với lỗi do **contract checker trong completion handler**; không chỉ gộp mọi exceptional completion thành “business threw”.
+Distinguish business errors from errors caused by **the contract checker inside the completion handler**; do not lump every exceptional completion into "business threw".
 
-### 21.2. Context và snapshot qua thread
+### 21.2. Context and Snapshots Across Threads
 
-Nếu postcondition dùng `oldBalance` được lưu trong ThreadLocal, task chạy trên thread khác có thể không có snapshot đúng. Nên mang context theo invocation/task với vòng đời rõ, không phụ thuộc rằng thread ID đại diện cho request.
+If a postcondition relies on `oldBalance` stored in a `ThreadLocal`, a task running on another thread may lack the right snapshot. Carry context with the invocation/task using an explicit lifecycle, rather than assuming a thread ID represents a request.
 
-## 22. Hợp đồng trong hệ thống nhiều luồng
+## 22. Contracts in Multithreaded Systems
 
-Một contract:
+A contract:
 
 ```text
 post: value == oldValue + delta
 ```
 
-không thể được kiểm đúng nếu **một thread khác cũng thay đổi value giữa lúc lấy snapshot và lúc kiểm**, trừ khi operation/hợp đồng có mô hình đồng bộ thích hợp.
+cannot be checked accurately if **another thread also modifies `value` between snapshot capture and post-check**, unless the operation/contract has an appropriate synchronization model.
 
-Ví dụ:
+Example:
 
 ```text
 T1: old = 10
@@ -932,247 +932,247 @@ T2: add(2) -> total = 17
 T1: check total == 15 -> false
 ```
 
-Nếu cả hai phép cộng đều hợp lệ, checker của T1 có thể báo **false positive** chỉ vì snapshot và post-check không thuộc một vùng atomic.
+If both additions are valid, T1's checker can report a **false positive** solely because the snapshot and post-check were not inside an atomic region.
 
-Giải pháp tùy miền:
+Domain-dependent solutions:
 
-- Khóa để gắn pre/body/post vào critical section thích hợp.
-- Cấu trúc immutable/atomic với linearization point rõ.
-- So sánh theo version hoặc operation result thay vì trạng thái toàn cục sau khi thread khác chạy.
-- Hợp đồng mô tả tính nhất quán theo event/session, không giả định chạy tuần tự.
-- Tách hợp đồng thread-safe API khỏi hợp đồng truy cập dữ liệu nội bộ.
+- Locks binding pre/body/post into an appropriate critical section.
+- Immutable/atomic structures with clear linearization points.
+- Comparing against a version or operation result rather than global state after other threads have run.
+- Contracts specifying event/session consistency instead of assuming sequential execution.
+- Separating thread-safe API contracts from internal data-access contracts.
 
-Một aspect tự động bao method **không tạo ra atomicity** chỉ nhờ thêm các phép đọc trước/sau. Nếu advice cầm lock, phải đánh giá deadlock, thứ tự khóa và latency.
+Automatically wrapping a method with an aspect **does not create atomicity** merely by adding reads before and after. If an advice holds a lock, evaluate deadlock risk, lock ordering, and latency.
 
-## 23. Hợp đồng phân tán và bất biến liên đối tượng
+## 23. Distributed Contracts and Cross-Object Invariants
 
-Một invariant đơn giản `balance>=0` có thể kiểm cục bộ. Nhưng invariant:
+A simple invariant like `balance>=0` can be checked locally. However, an invariant like:
 
 ```text
 totalDebits == totalCredits
 ```
 
-trên nhiều kho dữ liệu/dịch vụ có thể cần cách thiết kế khác.
+across multiple data stores or services may require a different design.
 
-Không nên dùng một after advice kiểm hai cơ sở dữ liệu tại một thời điểm rồi kết luận toàn bộ hệ thống “vi phạm” nếu hệ thống được thiết kế **eventual consistency** và cho phép trạng thái trung gian.
+Do not use an after advice that queries two databases at a single instant and declares the whole system "in violation" if the system is designed for **eventual consistency** and permits intermediate states.
 
-Cần xác định:
+You need to determine:
 
-1. Invariant là **tức thời** hay **cuối cùng phải đạt**?
-2. Điểm quan sát hợp lệ là sau commit, sau message ack hay sau saga completion?
-3. Có operation bù (compensation) nếu một bước thất bại không?
-4. Có correlation ID để ghép các sự kiện liên quan không?
-5. Có timeout và trạng thái không xác định không?
-6. Có contract riêng cho mỗi service/boundary không?
+1. Is the invariant **immediate** or **eventually achieved**?
+2. Is the valid observation point after commit, after message ack, or after saga completion?
+3. Is there a compensating operation if a step fails?
+4. Is there a correlation ID to join related events?
+5. Are there timeouts and indeterminate states?
+6. Is there a separate contract for each service/boundary?
 
-AOP có thể ghi telemetry hoặc kiểm guard tại từng API, nhưng **không tự chuyển hệ thống phân tán thành giao dịch nguyên tử**.
+AOP can record telemetry or enforce guards at individual APIs, but it **does not automatically turn a distributed system into an atomic transaction**.
 
-## 24. Contract violation phải mang thông tin chẩn đoán phù hợp
+## 24. Contract Violations Must Carry Diagnostic Context
 
-Khi một check thất bại, nên phân biệt rõ:
+When a check fails, distinguish clearly:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
 | Contract kind | Precondition, normal postcondition, exceptional condition, invariant |
-| Boundary | Public proxy, target method, advice hoặc async completion |
-| Operation | Loại join point và chữ ký có ý nghĩa |
-| Invocation ID | Phân biệt các lần gọi lồng nhau/đa luồng |
-| Violation code | Mã ổn định cho automation/monitoring |
-| Expected predicate | Điều kiện muốn giữ, không cần in bí mật |
-| Observed state | Những giá trị đã được phép ghi |
-| Cause | Lỗi gốc nếu một checker chuyển đổi/bao lỗi |
-| Build/config ID | Biết chính sách pointcut/advice nào đang áp dụng |
+| Boundary | Public proxy, target method, advice, or async completion |
+| Operation | Join point kind and meaningful signature |
+| Invocation ID | Distinguishes nested or concurrent calls |
+| Violation code | Stable code for automation/monitoring |
+| Expected predicate | Condition intended to hold, without printing secrets |
+| Observed state | Values permitted to be recorded |
+| Cause | Root error if a checker wraps/translates an error |
+| Build/config ID | Identifies which pointcut/advice policy is active |
 
-Không nên log toàn bộ `args` hoặc domain object theo mặc định. Contract context có thể chứa token, thông tin tài chính hoặc dữ liệu người dùng. Dùng danh sách trường cho phép, che dữ liệu nhạy cảm và giới hạn thông tin công bố bên ngoài.
+Do not log all `args` or domain objects by default. Contract context can contain tokens, financial data, or user data. Use an allowlist of fields, mask/redact sensitive data, and restrict externally exposed details.
 
-### 24.1. Lỗi của logging không nên vô tình che vi phạm gốc
+### 24.1. Logging Errors Should Not Accidentally Mask the Original Violation
 
-Nếu checker phát hiện `PostconditionViolation` rồi logging ném `MetricUnavailable`, caller có thể chỉ thấy lỗi logger. Cần xác định primary/secondary error, có thể giữ lỗi phụ bằng `suppressed` khi phù hợp.
+If a checker detects `PostconditionViolation` and logging throws `MetricUnavailable`, the caller might only see the logger error. Define primary/secondary error handling, preserving secondary errors via `suppressed` where appropriate.
 
-Nhưng đừng coi mọi audit failure là lỗi phụ có thể bỏ qua: yêu cầu pháp lý hoặc an ninh có thể quy định hành vi khác.
+However, do not treat every audit failure as an ignorable secondary error: regulatory or security requirements may dictate different behavior.
 
-## 25. Ma trận kiểm thử Design by Contract qua AOP
+## 25. Design by Contract Testing Matrix Through AOP
 
-| Trường hợp | Precondition | Business/advice | Postcondition / invariant | Kỳ vọng |
+| Case | Precondition | Business/advice | Postcondition / invariant | Expected |
 | --- | --- | --- | --- | --- |
-| Input hợp lệ | Đúng | Business chạy 1 lần | Đúng | Trả kết quả |
-| Input sai | Sai | Business không chạy | Không kiểm normal post | Lỗi đầu vào rõ |
-| Business trả sai giá trị | Đúng | Body đã chạy | Post sai | Báo violation, kiểm state thực |
-| Business ném trước mutate | Đúng | Ném exception | Exceptional guarantee | Lỗi gốc/contract đúng |
-| Business ném sau mutate | Đúng | Một phần state thay đổi | Basic invariant có thể còn đúng | Không mặc định rollback |
-| Advice sửa args trước target | Tùy ranh giới | Input tới target khác | Contract public/target có thể khác | Test hai lớp contract |
-| Advice trả fallback | Có thể đúng | Target có thể không chạy | Contract nhánh fallback | Không trả thành công giả |
-| Advice đổi result sau body | Đúng | Body đã hoàn tất | Public post có thể sai | Checker đúng lớp ngoài phát hiện |
-| Advice sau body tự ném | Đúng | Body đã thành công | Không có return bình thường ở lớp ngoài | Không nhầm lỗi business |
-| Retry operation | Đúng | Body có thể chạy nhiều lần | Post cho operation logic | Không nhân đôi side effect |
-| Direct target call | Không qua proxy | Body chạy | Proxy checker bị bypass | Architecture test phát hiện |
-| Self-invocation | Tùy receiver | Lời gọi nội bộ | Checker method trong có thể bypass | Test đúng proxy/weaving |
-| Concurrent updates | Đúng | Thread khác xen kẽ | Snapshot có thể cũ | Không báo sai vì race |
-| Future trả trước completion | Đúng | Task chạy sau | Completion contract riêng | Không kết luận từ method return |
-| Cleanup cùng lỗi gốc | Đúng | Business hoặc checker ném | Lỗi phụ cũng phát sinh | Cause/suppressed theo policy |
+| Valid input | True | Business runs once | True | Return result |
+| Invalid input | False | Business does not run | Normal post not checked | Clear input error |
+| Business returns wrong value | True | Body ran | Post false | Report violation, inspect actual state |
+| Business throws before mutate | True | Throws exception | Exceptional guarantee | Original error/contract holds |
+| Business throws after mutate | True | State partially changed | Basic invariant may still hold | Do not assume rollback |
+| Advice modifies args before target | Boundary-dependent | Target receives different input | Public/target contracts may differ | Test both contract layers |
+| Advice returns fallback | May be true | Target may not run | Fallback branch contract | Do not return fake success |
+| Advice alters result after body | True | Body completed | Public post may fail | Outer checker catches it |
+| Advice after body throws | True | Body succeeded | No normal return at outer layer | Do not mislabel as business error |
+| Retry operation | True | Body may run multiple times | Post for logical operation | Do not duplicate side effects |
+| Direct target call | Bypasses proxy | Body runs | Proxy checker bypassed | Architecture test detects it |
+| Self-invocation | Receiver-dependent | Internal call | Inner method checker may be bypassed | Test actual proxy/weaving |
+| Concurrent updates | True | Other thread interleaves | Snapshot may be stale | No false positives from race |
+| Future returns before completion | True | Task runs later | Separate completion contract | Do not conclude from method return |
+| Cleanup fails alongside root error | True | Business or checker throws | Secondary error also occurs | Cause/suppressed per policy |
 
-### 25.1. Kiểm thử cả đường không được chọn
+### 25.1. Testing Excluded Paths Too
 
-Không nên chỉ assert checker chạy khi method khớp pointcut. Cần có **negative tests**:
+Do not only assert that the checker runs when a method matches the pointcut. Include **negative tests**:
 
-- Method không thuộc scope không bị can thiệp.
-- Constructor/helper nội bộ không bị check invariant ở thời điểm tạm mất nhất quán ngoài chủ đích.
-- DTO/value object không cần contract advice không bị wrap chỉ vì có tên method giống nhau.
-- Caller đi qua target trực tiếp được nhận diện là bypass nếu chính sách bắt buộc không cho phép.
+- Out-of-scope methods are not intercepted.
+- Constructors/internal helpers are not invariant-checked during intentional temporary inconsistency.
+- DTOs/value objects not needing contract advice are not wrapped merely for having similar method names.
+- Callers accessing the target directly are detected as bypasses if mandatory policy forbids it.
 
-### 25.2. Kiểm tra thứ tự và identity của exception
+### 25.2. Checking Exception Order and Identity
 
-Nếu thiết kế truyền nguyên `IllegalStateException` từ target, có thể kiểm tra identity `caught == original` khi mô hình cho phép. Nếu advice wrap, kiểm tra `getCause()`, contract loại lỗi và những trường được phép công bố.
+If the design propagates the original `IllegalStateException` from the target, you can verify identity `caught == original` when the model allows it. If an advice wraps it, check `getCause()`, the error type contract, and permitted fields.
 
-### 25.3. Kiểm tra không lặp side effect
+### 25.3. Checking Against Repeated Side Effects
 
-Khi checker phát hiện postcondition sai sau mutation, một retry mechanism bên ngoài không được tự động chạy lại phép biến đổi nếu chưa chứng minh an toàn. Test nên đếm số lần business chạy và trạng thái cuối.
+When a checker detects a postcondition violation after mutation, an outer retry mechanism must not automatically re-run the mutation unless proven safe. Tests should count business executions and inspect final state.
 
-## 26. Quy trình áp dụng hợp đồng vào một mã nguồn AOP thật
+## 26. Workflow for Applying Contracts to a Real AOP Codebase
 
-1. **Viết hợp đồng trước:** đâu là input hợp lệ, normal post, exceptional guarantee và invariant?
-2. **Chọn boundary:** public API, method execution, call site, task completion hay transaction?
-3. **Xác định pointcut:** chỉ chọn những operation có contract tương ứng, tránh wildcard quá rộng.
-4. **Phân loại advice:** trước, sau returning, sau throwing, finally hoặc quanh.
-5. **Vẽ precedence:** checker nhìn input/result ở tầng nào, trước hay sau normalization/error translation?
-6. **Chọn snapshot tối thiểu:** cần “old” ở những field nào, có an toàn với mutable/concurrent state không?
-7. **Thiết kế loại lỗi vi phạm:** phân biệt caller violation, implementation violation, exceptional invariant.
-8. **Giữ thông tin nguyên nhân:** cause/suppressed/trace ID; bảo vệ dữ liệu nhạy cảm.
-9. **Kiểm thử đường thành công và thất bại:** bao gồm lỗi do advice tự tạo.
-10. **Đo chi phí runtime:** reflection, snapshot, I/O, allocation, locking.
-11. **Kiểm thử đường bypass:** direct target, self-invocation, external objects, async tasks.
-12. **Đối chiếu yêu cầu production:** checker nào bắt buộc, checker nào chỉ debug, ai có quyền disable?
-13. **Đánh giá khả năng phục hồi:** phát hiện vi phạm có cần cô lập object, rollback hay báo trạng thái chưa xác định?
-14. **Theo dõi khi thay đổi API:** nếu public contract đổi, caller và test cũng phải được xem xét.
+1. **Write the contract first:** what are valid inputs, normal post, exceptional guarantee, and invariants?
+2. **Choose the boundary:** public API, method execution, call site, task completion, or transaction?
+3. **Define the pointcut:** select only operations with matching contracts, avoiding overly broad wildcards.
+4. **Classify advice:** before, after-returning, after-throwing, finally, or around.
+5. **Map precedence:** at which layer does the checker see inputs/results—before or after normalization/error translation?
+6. **Select minimal snapshots:** which fields need `old` values, and are they safe under mutable/concurrent state?
+7. **Design violation error types:** distinguish caller violation, implementation violation, and exceptional invariant violation.
+8. **Preserve causal context:** cause/suppressed/trace ID; protect sensitive data.
+9. **Test both success and failure paths:** including errors generated by advice itself.
+10. **Measure runtime overhead:** reflection, snapshots, I/O, allocations, locking.
+11. **Test bypass paths:** direct target, self-invocation, external objects, async tasks.
+12. **Verify production requirements:** which checkers are mandatory vs. debug-only, and who can disable them?
+13. **Evaluate recovery:** does detecting a violation require isolating the object, rolling back, or reporting an indeterminate state?
+14. **Track API changes:** if the public contract changes, review callers and tests accordingly.
 
-Một contract aspect ngắn không thay thế được bước **xác định nghĩa của contract**. Nếu `oldState`, outcome hay transaction boundary mơ hồ, tự động hóa kiểm tra sẽ tạo kết quả khó tin.
+A short contract aspect cannot replace **defining what the contract means**. If `oldState`, outcome, or transaction boundaries are ambiguous, automated checking will produce unreliable results.
 
-## 27. Những hiểu nhầm thường gặp
+## 27. Common Misconceptions
 
-**“Precondition chỉ là if-check trước method.”** Không đủ. Nó còn là một phần của hợp đồng caller/supplier và phụ thuộc vị trí trong chuỗi advice.
+**"A precondition is just an if-check before a method."** Insufficient. It is also part of the caller/supplier agreement and depends on position in the advice chain.
 
-**“Postcondition đúng nghĩa là chương trình chắc chắn không có bug.”** Không. Nó chứng minh một số thuộc tính được kiểm ở một boundary cụ thể, không bảo đảm mọi thuộc tính và side effect khác.
+**"A passing postcondition means the program definitely has no bugs."** No. It proves certain checked properties at a specific boundary, not all other properties and side effects.
 
-**“Invariant phải đúng sau từng instruction.”** Không nhất thiết. Nhiều invariant được quy định tại trạng thái công khai/quiescent.
+**"Invariants must hold after every instruction."** Not necessarily. Many invariants are defined at public/quiescent states.
 
-**“Nếu có exception, tất cả hậu điều kiện vẫn phải đúng.”** Sai. Normal post và exceptional guarantee cần tách riêng.
+**"If an exception occurs, all postconditions must still hold."** False. Normal postconditions and exceptional guarantees must be separated.
 
-**“Postcondition violation sẽ rollback state.”** Sai. Exception từ checker không tự thực hiện compensation.
+**"A postcondition violation will roll back state."** False. An exception from a checker does not automatically perform compensation.
 
-**“Dùng after returning là luôn kiểm kết quả cuối caller nhận.”** Chưa chắc. Một advice ngoài có thể tiếp tục đổi kết quả.
+**"Using after-returning always checks the final result the caller receives."** Not necessarily. An outer advice can still alter the result.
 
-**“Kiểm contract chỉ ở target đủ cho mọi aspect.”** Không khi advice thay đổi args/result/error hoặc side effect.
+**"Checking contracts only on the target is enough for all aspects."** Not when advice changes args/results/errors or side effects.
 
-**“Aspect đặt ở proxy sẽ bao toàn bộ lời gọi method của class.”** Không nếu caller bypass proxy hoặc lời gọi nội bộ không đi qua interceptor.
+**"An aspect on a proxy covers all calls to the class's methods."** Not if callers bypass the proxy or internal calls skip the interceptor.
 
-**“Dùng Java assert là luôn kiểm hợp đồng trong production.”** Sai: assertion thường tắt mặc định, và không thay thế validation/bảo mật bắt buộc.
+**"Using Java `assert` always checks contracts in production."** False: assertions are usually off by default and cannot replace mandatory validation/security.
 
-**“Một snapshot reference tới object mutable tương đương old-value.”** Không nếu object tiếp tục thay đổi.
+**"A snapshot reference to a mutable object is equivalent to an old-value."** Not if the object continues to be mutated.
 
-**“Racing concurrent check chứng minh invariant sai.”** Chưa đủ nếu phép đọc không atomic hoặc không theo consistency model.
+**"A racing concurrent check proves the invariant is broken."** Insufficient if reads are not atomic or do not follow the consistency model.
 
-**“Advice chỉ logging không thể phá contract.”** Có thể ném lỗi, thay timing, reentrancy hoặc lộ dữ liệu.
+**"A logging-only advice cannot break a contract."** It can throw errors, alter timing, cause reentrancy, or leak data.
 
-**“Retry mọi ContractViolation sẽ tự sửa lỗi.”** Nguy hiểm: có thể nhân đôi side effect, che bug hoặc làm trạng thái lệch hơn.
+**"Retrying every `ContractViolation` will fix the error."** Dangerous: it can duplicate side effects, mask bugs, or corrupt state further.
 
-**“Future trả bình thường đồng nghĩa task thành công.”** Không. Method return và completion là hai thời điểm khác nhau.
+**"A Future returning normally means the task succeeded."** No. Method return and completion are two different points in time.
 
-**“Checker kiểm đúng một thuộc tính nghĩa hệ thống phân tán đã nhất quán.”** Không. Phải xác định consistency window và phạm vi bảo đảm.
+**"A checker verifying one property means the distributed system is consistent."** No. Consistency windows and guarantee scopes must be defined.
 
-## 28. Bài tập luyện tập có đáp án
+## 28. Practice Exercises with Answers
 
-### Bài 1. Precondition ở ngoài hay trong normalization?
+### Exercise 1. Precondition Outside or Inside Normalization?
 
-Public API cho phép `id = "  A  "` và cam kết tự trim. Target yêu cầu id đã trim. Đặt một contract check đòi “không có khoảng trắng” ở ngoài normalization có đúng không?
+The public API allows `id = "  A  "` and promises to trim it automatically. The target requires a trimmed id. Is placing a contract check requiring "no whitespace" outside normalization right?
 
-**Đáp án:** Không phù hợp public contract đã nêu. Public checker nên chấp nhận input được hứa hỗ trợ, còn target checker có thể yêu cầu giá trị đã normalize.
+**Answer:** It does not fit the stated public contract. The public checker should accept inputs promised to be supported, whereas the target checker can require normalized values.
 
-### Bài 2. Normal post sau exception?
+### Exercise 2. Normal Post After Exception?
 
-Một method cam kết normal post `result == old + delta` nhưng ném `IOException` sau khi đã cập nhật state. Có bắt buộc normal post đúng không?
+A method promises normal post `result == old + delta` yet throws `IOException` after updating state. Must the normal post hold?
 
-**Đáp án:** Không thể suy ra. Cần đọc exceptional guarantee. Có thể chỉ cam kết invariant cơ bản; một exception không tự rollback mutation.
+**Answer:** Cannot be inferred. Check the exceptional guarantee. Perhaps only a basic invariant is promised; an exception does not automatically roll back mutations.
 
-### Bài 3. Lỗi do after advice?
+### Exercise 3. Bug Caused by After Advice?
 
-Target trả result đúng, nhưng after advice đổi result thành một giá trị sai. Checker ở trong after advice ấy có phát hiện được sai phạm ở caller không?
+The target returns the right result, but an after advice modifies the result to a wrong value. Will a checker inside that after advice detect the violation seen by the caller?
 
-**Đáp án:** Chưa chắc. Checker trong có thể chỉ thấy result trước biến đổi. Cần checker tại public boundary hoặc contract riêng cho advice đổi result.
+**Answer:** Not necessarily. An inner checker may only see the pre-transformation result. You need a checker at the public boundary or a dedicated contract for the result-transforming advice.
 
-### Bài 4. Retry sau postcondition violation?
+### Exercise 4. Retry After Postcondition Violation?
 
-Target đã ghi giao dịch xong, checker phát hiện postcondition sai và ném exception. Retry ngoài có nên gọi lại không?
+The target has committed a transaction, and the checker detects a postcondition violation and throws an exception. Should an outer retry call it again?
 
-**Đáp án:** Không tự động. Phải xác minh trạng thái và idempotency; ContractViolation thường chỉ ra lỗi cần sửa/điều tra chứ không phải transient failure mặc định.
+**Answer:** Not automatically. State and idempotency must be verified; `ContractViolation` usually indicates a bug needing fixing/investigation rather than a default transient failure.
 
-### Bài 5. Bất biến trong helper?
+### Exercise 5. Invariant Inside a Helper?
 
-Một helper tạm để `a=0` trước khi cập nhật `b`, sau đó khôi phục invariant `a+b==10` trước khi method public return. Dệt checker vào mọi helper exit có thể báo gì?
+A helper temporarily sets `a=0` before updating `b`, then restores the invariant `a+b==10` before the public method returns. What can weaving the checker into every helper exit report?
 
-**Đáp án:** Có thể báo false positive nếu contract chỉ yêu cầu invariant tại public boundary/quiescent state.
+**Answer:** It can report false positives if the contract only requires the invariant at public boundaries/quiescent states.
 
-### Bài 6. Race condition?
+### Exercise 6. Race Condition?
 
-T1 đọc old=10, cộng 5 xong; T2 cộng 2 trước khi T1 đọc new=17. T1 kiểm `new==old+5` thất bại. Có thể kết luận implementation của T1 sai không?
+T1 reads `old=10` and finishes adding 5; T2 adds 2 before T1 reads `new=17`. T1's check `new==old+5` fails. Can we conclude T1's implementation is wrong?
 
-**Đáp án:** Chưa thể. Snapshot/post-check không nằm trong ranh giới atomic; cần consistency model hoặc synchronization thích hợp.
+**Answer:** Not yet. Snapshot and post-check are not within an atomic boundary; an appropriate consistency model or synchronization is needed.
 
-### Bài 7. Caller bypass proxy?
+### Exercise 7. Caller Bypasses Proxy?
 
-Một class có contract advice trên interface proxy nhưng caller gọi target tạo bằng `new`. Advice có chắc chạy không?
+A class has contract advice on an interface proxy, yet the caller calls a target created with `new`. Is the advice guaranteed to run?
 
-**Đáp án:** Không trong mô hình JDK proxy delegation; lời gọi không qua handler. Một công cụ weaving body có thể khác.
+**Answer:** No, under a JDK proxy delegation model; the call does not go through the handler. A body-weaving tool may behave differently.
 
-### Bài 8. After throwing đọc gì?
+### Exercise 8. What Does After-Throwing Read?
 
-Một around advice trong biến `IOException` thành `DomainUnavailable`, ngoài nó có checker after throwing. Checker ngoài nhìn exception nào?
+An inner around advice converts `IOException` into `DomainUnavailable`, and outside it is an after-throwing checker. Which exception does the outer checker see?
 
-**Đáp án:** Nó có thể nhìn `DomainUnavailable` vì đó là outcome của continuation ở lớp ngoài. Muốn tìm `IOException` có thể cần `getCause()` nếu lỗi gốc được bảo toàn.
+**Answer:** It may see `DomainUnavailable` because that is the outcome of the continuation at the outer layer. Finding `IOException` may require `getCause()` if the original error was preserved.
 
-### Bài 9. Java `assert` bị tắt?
+### Exercise 9. Java `assert` Disabled?
 
-Nếu code chỉ dùng `assert amount > 0` và runtime không bật assertion, có được bảo đảm input luôn được từ chối khi `amount=0` không?
+If code only uses `assert amount > 0` and assertions are not enabled at runtime, is input guaranteed to be rejected when `amount=0`?
 
-**Đáp án:** Không. Validation bắt buộc phải dùng cơ chế luôn được thực thi ở boundary phù hợp.
+**Answer:** No. Mandatory validation must use a mechanism that always executes at the appropriate boundary.
 
-### Bài 10. Fallback có hợp đồng không?
+### Exercise 10. Does a Fallback Have a Contract?
 
-Một phương thức cập nhật trả `receiptId`. Around advice bắt mọi exception và trả `"OK"`. Đúng kiểu `String` nghĩa đã đúng hợp đồng chưa?
+An update method returns `receiptId`. An around advice catches all exceptions and returns `"OK"`. Does matching the `String` type mean the contract is satisfied?
 
-**Đáp án:** Chưa. Receipt phải có ý nghĩa xác nhận hợp lệ; lỗi có thể xảy ra sau side effect hoặc trước commit. Cần contract rõ cho nhánh fallback hoặc không cung cấp fallback giả thành công.
+**Answer:** Not yet. A receipt must carry valid confirmation meaning; an error could have occurred after side effects or before commit. You need an explicit contract for the fallback branch or avoid supplying a fake-success fallback.
 
-## 29. Checklist trước khi đưa Contract Aspect vào sử dụng
+## 29. Checklist Before Deploying a Contract Aspect
 
-- [ ] Có văn bản precondition của public API.
-- [ ] Có normal postcondition với kết quả/trạng thái và dữ liệu old cần thiết.
-- [ ] Có invariant ở đúng boundary, không kiểm bừa trạng thái trung gian.
-- [ ] Có exceptional guarantee riêng, không giả định rollback.
-- [ ] Đã phân biệt target contract, advice contract và composed/public contract.
-- [ ] Biết advice nào có thể sửa args, result, exception hoặc trạng thái.
-- [ ] Đã vẽ thứ tự/precedence giữa contract checker và các aspect khác.
-- [ ] Không vô tình kiểm hậu điều kiện trước khi advice ngoài sửa result.
-- [ ] Không retry ContractViolation trừ khi có lý do và cơ chế an toàn cụ thể.
-- [ ] Có snapshot old-state không bị thay đổi và đúng concurrency model.
-- [ ] Kiểm tra tràn số/precision/timezone khi predicate liên quan dữ liệu ấy.
-- [ ] Contract check ít side effect, không gây reentrancy ngoài ý muốn.
-- [ ] Không dùng một global mutable state để giữ context giữa invocation.
-- [ ] Có test direct target, self-invocation và phạm vi weaving/proxy.
-- [ ] Có test lỗi business, lỗi advice, lỗi post và lỗi cleanup.
-- [ ] Có test violation sau mutation để thấy state không tự rollback.
-- [ ] Có test concurrent/async nếu ranh giới hoạt động liên quan.
-- [ ] Có chính sách error type, cause/suppressed và telemetry an toàn.
-- [ ] Bảo vệ thông tin nhạy cảm khi log contract context.
-- [ ] Có cơ chế xử lý object ở trạng thái không hợp lệ sau violation.
-- [ ] Có đo overhead snapshot/checker trên workload thực tế.
-- [ ] Không dựa vào Java assertions có thể tắt cho validation bắt buộc.
-- [ ] Có quy trình đổi contract cùng version và regression tests.
-- [ ] Xác định quyền tắt/bật checker cho từng loại hợp đồng.
-- [ ] Bảo đảm invariant cốt lõi vẫn được bảo vệ ở trust boundary đáng tin.
+- [ ] Documented preconditions for the public API.
+- [ ] Normal postconditions with expected result/state and necessary `old` data.
+- [ ] Invariants at proper boundaries, not blindly checking intermediate states.
+- [ ] Separate exceptional guarantees, without assuming rollback.
+- [ ] Distinguished target contract, advice contract, and composed/public contract.
+- [ ] Identified which advices can modify args, results, exceptions, or state.
+- [ ] Mapped ordering/precedence between the contract checker and other aspects.
+- [ ] Not accidentally checking postconditions before an outer advice modifies the result.
+- [ ] Not retrying `ContractViolation` without specific justification and safety mechanisms.
+- [ ] Old-state snapshots that cannot be mutated and match the concurrency model.
+- [ ] Checked overflow/precision/timezone when predicates involve such data.
+- [ ] Contract checks have minimal side effects and do not trigger unintended reentrancy.
+- [ ] No global mutable state holding per-invocation context.
+- [ ] Tests for direct target calls, self-invocation, and weaving/proxy coverage.
+- [ ] Tests for business errors, advice errors, postcondition errors, and cleanup errors.
+- [ ] Tests for post-mutation violations showing state does not auto-rollback.
+- [ ] Concurrent/async tests if the operating boundary involves them.
+- [ ] Safe policies for error types, cause/suppressed, and telemetry.
+- [ ] Protected sensitive data when logging contract context.
+- [ ] Mechanism to handle objects left in an invalid state after a violation.
+- [ ] Measured snapshot/checker overhead on realistic workloads.
+- [ ] Not relying on disableable Java assertions for mandatory validation.
+- [ ] Process for evolving contracts alongside versions and regression tests.
+- [ ] Defined authority for toggling checkers per contract category.
+- [ ] Ensured core invariants remain protected at a reliable trust boundary.
 
-## 30. Tổng kết
+## 30. Summary
 
-**Precondition nói khi nào thao tác được phép chạy; postcondition nói thao tác cam kết điều gì sau khi hoàn tất theo nhánh được định nghĩa; invariant nói trạng thái nào được coi là hợp lệ ở các ranh giới quan sát thích hợp.**
+**A precondition states when an operation is allowed to run; a postcondition states what the operation promises upon finishing along a defined path; an invariant states what state is considered valid at appropriate observation boundaries.**
 
-Trong AOP, các điều kiện ấy phải được xem là **hợp đồng của cả đường thực thi**, không chỉ hợp đồng của thân phương thức nghiệp vụ. Before advice có thể từ chối trước target; around advice có thể thay input, bỏ `proceed`, thử lại hoặc trả fallback; after advice có thể đổi result hoặc ném lỗi sau khi trạng thái đã thay đổi. Bởi vậy thứ tự advice, phạm vi try/catch, nơi kiểm tra old/new state và loại exception đều ảnh hưởng tính đúng đắn.
+In AOP, these conditions must be viewed as **contracts of the entire execution path**, not just contracts of the business method body. Before advice can reject before the target; around advice can alter inputs, skip `proceed`, retry, or return fallbacks; after advice can modify results or throw after state has already changed. Consequently, advice ordering, `try/catch` scopes, where old/new state is checked, and exception types all affect correctness.
 
-Một giải pháp bền vững cần kết hợp **hợp đồng được viết rõ**, **kiểm tra ở ranh giới phù hợp**, **các bảo đảm riêng cho đường ngoại lệ**, **kiểm thử cả đường bypass và side effect**, cùng hiểu biết về concurrent/async execution. Việc phát hiện vi phạm là bằng chứng cần xử lý — **không phải bằng chứng thao tác được hoàn tác**.
+A durable solution combines **explicitly written contracts**, **checks at appropriate boundaries**, **separate guarantees for exception paths**, **tests covering both bypass paths and side effects**, and an understanding of concurrent/async execution. Detecting a violation is evidence that action is required — **not evidence that the operation was undone**.

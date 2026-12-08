@@ -1,14 +1,14 @@
-# Tập trung khai báo phiên bản và hạn chế cấu hình trùng lặp
+# Centralizing Version Declarations and Reducing Duplicate Configuration
 
-Khi một dự án Java có nhiều module, cùng một thư viện có thể được khai báo ở nhiều `build.gradle` hoặc `pom.xml`. Nếu mỗi module tự ghi version, repository và các tùy chọn giống nhau, cấu hình nhanh chóng bị lặp. Một lần nâng cấp thư viện có thể phải sửa nhiều file; nếu bỏ sót một module, các phần của ứng dụng có thể dùng những version khác nhau.
+When a Java project has multiple modules, the same library may be declared across many `build.gradle` or `pom.xml` files. If each module writes its own versions, repositories, and identical options, configuration quickly becomes duplicated. A single library upgrade can require editing multiple files; if one module is missed, parts of the application may end up using different versions.
 
-Build tool cung cấp nhiều cơ chế để tổ chức cấu hình dùng chung. Trong Gradle, **Version Catalog** giúp tập trung tên và version dependency, **platform/BOM** giúp căn chỉnh version của một nhóm thư viện, còn cấu hình ở Settings hoặc convention plugin giúp thống nhất repository và quy ước giữa các module. Trong Maven, có thể dùng properties, `dependencyManagement`, BOM và parent POM để đạt mục tiêu tương tự.
+Build tools provide multiple mechanisms for organizing shared configuration. In Gradle, a **Version Catalog** centralizes dependency names and versions, a **platform/BOM** aligns versions across a group of libraries, and Settings configuration or convention plugins unify repositories and conventions across modules. In Maven, you can use properties, `dependencyManagement`, BOMs, and a parent POM to achieve similar goals.
 
-Điều quan trọng là phân biệt từng cơ chế giải quyết vấn đề nào. Tập trung khai báo giúp tránh lặp lại thông tin; quản lý version trong dependency graph giúp các thư viện tương thích được chọn cùng nhau; convention plugin hoặc parent POM giúp các module tuân theo một quy tắc cấu hình chung.
+What matters is distinguishing which problem each mechanism solves. Centralizing declarations avoids repeating information; managing versions in the dependency graph ensures compatible libraries are chosen together; convention plugins or a parent POM help modules follow a common configuration rule set.
 
-## 1. Vì sao cần tập trung quản lý phiên bản?
+## 1. Why Centralize Version Management?
 
-Giả sử một build có ba module `api`, `worker` và `admin`. Cả ba đều dùng Jackson:
+Suppose a build has three modules `api`, `worker`, and `admin`. All three use Jackson:
 
 ```groovy
 // api/build.gradle
@@ -27,41 +27,41 @@ dependencies {
 }
 ```
 
-Ba khai báo này đang lặp cùng một tọa độ và version. Khi nâng Jackson lên version mới, người bảo trì phải tìm và sửa cả ba nơi. Nếu một module vẫn giữ version cũ, build có thể phân giải graph khác nhau theo module hoặc tạo ra hành vi khó dự đoán.
+These three declarations repeat the exact same coordinates and version. When upgrading Jackson to a new version, a maintainer must locate and edit all three places. If one module retains the old version, the build can resolve different graphs per module or produce unpredictable behavior.
 
-Những vấn đề thường gặp khi cấu hình bị lặp:
+Common problems when configuration is duplicated:
 
-- **Khó nâng cấp:** một thay đổi version cần sửa nhiều file.
-- **Lệch phiên bản:** các module vô tình dùng version khác nhau.
-- **Khó review:** người đọc phải tìm nhiều nơi để biết chính sách version của dự án.
-- **Cấu hình phân tán:** repository, exclusion, dependency constraint hoặc tùy chọn dùng chung có thể bị khai báo không nhất quán.
-- **Khó tái lập:** máy local và CI có thể nhận cấu hình khác nhau nếu mỗi nơi bổ sung giá trị riêng.
+- **Harder upgrades:** a single version change requires editing many files.
+- **Version drift:** modules accidentally use different versions.
+- **Harder reviews:** readers must check multiple places to know the project's version policy.
+- **Scattered configuration:** repositories, exclusions, dependency constraints, or shared options may be declared inconsistently.
+- **Harder to reproduce:** local machines and CI can receive different configurations if each place adds its own values.
 
-Tập trung cấu hình làm cho version và quy ước dùng chung có một nơi quản lý rõ ràng. Các module vẫn khai báo những dependency mà chính chúng sử dụng, nhưng có thể tham chiếu cùng một nguồn version hoặc chính sách chung.
+Centralizing configuration gives shared versions and conventions one clear place to be managed. Modules still declare the dependencies they themselves use, yet can reference the same version source or shared policy.
 
-## 2. Các mức độ tập trung cấu hình
+## 2. Levels of Configuration Centralization
 
-Không phải mọi loại cấu hình đều nên được gom vào cùng một cơ chế. Có thể phân biệt ba lớp:
+Not every kind of configuration should be lumped into the same mechanism. You can distinguish three layers:
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế tiêu biểu |
+| Layer | Question to Answer | Typical Mechanism |
 |---|---|---|
-| Khai báo và đặt tên | Dependency nào được sử dụng, alias của nó là gì, version tham chiếu ở đâu? | Gradle Version Catalog, Maven properties |
-| Căn chỉnh và giải quyết version | Các module thư viện liên quan cần dùng version nào trong dependency graph? | Gradle platform/BOM, dependency constraints, Maven BOM và `dependencyManagement` |
-| Quy ước build dùng chung | Module nào dùng repository, plugin, toolchain hoặc cấu hình test nào? | Gradle Settings, convention plugin, root build logic; Maven parent POM |
+| Declaration and naming | Which dependency is used, what is its alias, where is the version referenced? | Gradle Version Catalog, Maven properties |
+| Version alignment and resolution | Which versions should related library modules use in the dependency graph? | Gradle platform/BOM, dependency constraints, Maven BOM and `dependencyManagement` |
+| Shared build conventions | Which repositories, plugins, toolchains, or test settings do modules use? | Gradle Settings, convention plugins, root build logic; Maven parent POM |
 
-Ví dụ, Version Catalog có thể định nghĩa alias `jackson-databind` và version `jackson`. Nhưng catalog không tự đưa thư viện vào classpath và cũng không thay thế cơ chế BOM để căn chỉnh một nhóm thư viện. Project vẫn phải khai báo dependency trong configuration thích hợp.
+For example, a Version Catalog can define the alias `jackson-databind` and version `jackson`. Yet the catalog does not automatically place the library on the classpath, nor does it replace a BOM for aligning a group of libraries. Projects still must declare dependencies in the appropriate configurations.
 
 ## 3. Gradle Version Catalog
 
-### 3.1. Version Catalog là gì?
+### 3.1. What Is a Version Catalog?
 
-Version Catalog là một danh mục tập trung tên alias, tọa độ và version của dependency hoặc plugin. Catalog mặc định của Gradle thường được đặt tại `gradle/libs.versions.toml`. Gradle tự động nạp file mặc định này thành catalog tên `libs`.
+A Version Catalog is a central catalog of aliases, coordinates, and versions for dependencies or plugins. Gradle's default catalog is typically placed at `gradle/libs.versions.toml`. Gradle automatically loads this default file as a catalog named `libs`.
 
-Các build script có thể dùng accessor được sinh ra để tham chiếu dependency mà không phải lặp lại tọa độ và version.
+Build scripts can use generated accessors to reference dependencies without repeating coordinates and versions.
 
-### 3.2. Khai báo version và library trong TOML
+### 3.2. Declaring Versions and Libraries in TOML
 
-Ví dụ file `gradle/libs.versions.toml`:
+Example `gradle/libs.versions.toml` file:
 
 ```toml
 [versions]
@@ -76,16 +76,16 @@ slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 ```
 
-File này có hai phần chính:
+This file has two primary sections:
 
-- `[versions]` đặt các version có tên để tái sử dụng.
-- `[libraries]` định nghĩa alias cho module và tham chiếu version bằng `version.ref`.
+- `[versions]` defines named versions for reuse.
+- `[libraries]` defines module aliases and references versions via `version.ref`.
 
-`module` chứa tọa độ `group:artifact`. Khi version được tham chiếu bằng `version.ref`, alias dùng version đã khai báo trong phần `[versions]`.
+`module` holds the `group:artifact` coordinates. When the version is referenced via `version.ref`, the alias uses the version declared in the `[versions]` section.
 
-### 3.3. Sử dụng alias trong build script
+### 3.3. Using Aliases in Build Scripts
 
-Với Kotlin DSL (`build.gradle.kts`):
+With Kotlin DSL (`build.gradle.kts`):
 
 ```kotlin
 dependencies {
@@ -95,7 +95,7 @@ dependencies {
 }
 ```
 
-Với Groovy DSL (`build.gradle`):
+With Groovy DSL (`build.gradle`):
 
 ```groovy
 dependencies {
@@ -105,20 +105,20 @@ dependencies {
 }
 ```
 
-Gradle tạo accessor từ alias. Dấu gạch ngang trong tên alias được chuyển thành các phần accessor lồng nhau; ví dụ `jackson-databind` có thể được truy cập qua `libs.jackson.databind`.
+Gradle generates accessors from aliases. Hyphens in an alias name become nested accessor segments; for instance, `jackson-databind` can be accessed via `libs.jackson.databind`.
 
-Khi cần nâng Jackson, chỉ cần cập nhật version:
+When Jackson needs an upgrade, simply update the version:
 
 ```toml
 [versions]
 jackson = "2.18.0"
 ```
 
-Các alias dùng `version.ref = "jackson"` sẽ tham chiếu version mới. Không cần sửa từng module đang sử dụng alias.
+Aliases using `version.ref = "jackson"` will reference the new version. There is no need to edit every module using the alias.
 
-### 3.4. Alias không tự thêm dependency vào project
+### 3.4. An Alias Does Not Automatically Add a Dependency to the Project
 
-Một mục trong catalog chỉ là định nghĩa có thể tham chiếu. Khai báo alias trong TOML không có nghĩa tất cả project đều tự động có thư viện đó. Project cần sử dụng nó vẫn phải khai báo:
+An entry in the catalog is merely a referenceable definition. Declaring an alias in TOML does not mean all projects automatically receive that library. A project needing to use it still must declare it:
 
 ```groovy
 dependencies {
@@ -126,18 +126,18 @@ dependencies {
 }
 ```
 
-Configuration `implementation`, `testImplementation`, `runtimeOnly` hoặc configuration khác tiếp tục quyết định phạm vi sử dụng. Catalog chỉ giúp tập trung cách mô tả dependency.
+Configurations such as `implementation`, `testImplementation`, `runtimeOnly`, or others continue to determine usage scope. The catalog only centralizes how dependencies are described.
 
-### 3.5. Dùng version trực tiếp hoặc version reference
+### 3.5. Using Inline Versions or Version References
 
-Một library alias có thể chứa version trực tiếp:
+A library alias can contain a version directly:
 
 ```toml
 [libraries]
 some-library = { module = "com.example:some-library", version = "1.4.0" }
 ```
 
-Hoặc tham chiếu version dùng chung:
+Or reference a shared version:
 
 ```toml
 [versions]
@@ -147,11 +147,11 @@ some-library = "1.4.0"
 some-library = { module = "com.example:some-library", version.ref = "some-library" }
 ```
 
-Nếu nhiều module của cùng một thư viện hoặc nhiều alias cần dùng chung một version, `version.ref` giúp giảm lặp. Nếu một artifact có version độc lập và chỉ được dùng ở một nơi, version trực tiếp cũng có thể dễ hiểu. Điều quan trọng là giữ chính sách version rõ ràng và tránh tạo quá nhiều tên version không cần thiết.
+If multiple modules of the same library or multiple aliases need to share one version, `version.ref` reduces duplication. If an artifact has an independent version and is used in only one place, an inline version can also be clear. What matters is keeping the version policy clear and avoiding creating excessive unnecessary version names.
 
-### 3.6. Dùng bundle để nhóm dependency thường đi cùng nhau
+### 3.6. Using Bundles to Group Dependencies Often Used Together
 
-Catalog hỗ trợ bundle, cho phép nhóm nhiều alias thành một tập hợp có tên:
+Catalogs support bundles, allowing multiple aliases to be grouped into a named collection:
 
 ```toml
 [versions]
@@ -166,7 +166,7 @@ slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 json-logging = ["jackson-databind", "slf4j-api"]
 ```
 
-Project có thể khai báo bundle:
+Projects can declare the bundle:
 
 ```groovy
 dependencies {
@@ -174,13 +174,13 @@ dependencies {
 }
 ```
 
-Bundle giúp giảm số dòng khai báo khi một nhóm thư viện thường được sử dụng cùng nhau. Tuy nhiên, bundle vẫn chỉ là cách nhóm các dependency declaration. Nó không tạo ra một platform và không đảm bảo các thư viện có version tương thích với nhau.
+Bundles reduce declaration lines when a group of libraries is routinely used together. However, a bundle is still merely a way to group dependency declarations. It does not create a platform and does not guarantee the libraries have mutually compatible versions.
 
-Không nên tạo bundle quá rộng hoặc gộp các dependency chỉ tình cờ xuất hiện cùng nhau. Bundle nên đại diện cho một nhóm có ý nghĩa trong cách sử dụng của project.
+Do not create overly broad bundles or lump together dependencies that merely happen to appear together. A bundle should represent a meaningful grouping in how the project uses them.
 
-### 3.7. Dùng catalog cho nhiều module
+### 3.7. Using a Catalog Across Multiple Modules
 
-Các project trong cùng Gradle build có thể dùng catalog `libs` mặc định. Khi mỗi module có build script riêng, chúng vẫn có thể tham chiếu cùng alias:
+Projects in the same Gradle build can use the default `libs` catalog. When each module has its own build script, they can still reference the same aliases:
 
 ```groovy
 // api/build.gradle
@@ -195,11 +195,11 @@ dependencies {
 }
 ```
 
-Hai module sử dụng cùng alias và do đó cùng định nghĩa version trong catalog. Mỗi module vẫn quyết định dependency nào thực sự cần thiết.
+Both modules use the same alias and therefore the same version definition in the catalog. Each module still decides which dependencies it actually needs.
 
-### 3.8. Catalog bổ sung hoặc catalog từ file khác
+### 3.8. Additional Catalogs or Catalogs from Other Files
 
-Gradle cho phép tạo thêm version catalog trong Settings:
+Gradle lets you create additional version catalogs in Settings:
 
 ```kotlin
 // settings.gradle.kts
@@ -212,21 +212,21 @@ dependencyResolutionManagement {
 }
 ```
 
-Sau đó, build script có thể dùng catalog `testLibs` với accessor tương ứng. Thông thường, một catalog `libs` rõ ràng đã đủ cho đa số dự án. Chỉ tạo nhiều catalog khi có ranh giới quản lý hợp lý, ví dụ danh mục công cụ kiểm thử riêng hoặc catalog dùng chung được nhập từ một build convention.
+Build scripts can then use the `testLibs` catalog with its corresponding accessor. Usually, one clear `libs` catalog is enough for most projects. Only create multiple catalogs when there is a sensible management boundary, such as a separate testing tools catalog or a shared catalog imported from build conventions.
 
-## 4. Dùng platform và BOM để căn chỉnh version
+## 4. Using Platforms and BOMs to Align Versions
 
-### 4.1. Catalog và BOM giải quyết hai vấn đề khác nhau
+### 4.1. Catalogs and BOMs Solve Two Different Problems
 
-Version Catalog tập trung tọa độ, alias và version để build script không lặp chuỗi dependency. BOM (Bill of Materials) hoặc platform mô tả một tập version tương thích của nhiều module.
+A Version Catalog centralizes coordinates, aliases, and versions so build scripts do not repeat dependency strings. A BOM (Bill of Materials) or platform describes a compatible set of versions across multiple modules.
 
-Ví dụ, một framework có nhiều module như core, web, security và test. Nhà phát hành framework có thể cung cấp BOM để chỉ định các version được thiết kế để hoạt động cùng nhau. Nếu tự đặt version từng module trong catalog, project vẫn có thể vô tình trộn các version không tương thích.
+For example, a framework has multiple modules such as core, web, security, and test. The framework publisher can provide a BOM to specify versions designed to work together. If you set each module's version manually in a catalog, the project could still accidentally mix incompatible versions.
 
-Khi đó, BOM/platform là nguồn chính sách version cho dependency graph. Catalog vẫn có thể dùng để đặt alias cho các dependency mà project khai báo.
+In that case, the BOM/platform is the source of version policy for the dependency graph. The catalog can still be used to assign aliases to the dependencies the project declares.
 
-### 4.2. Import Maven BOM trong Gradle
+### 4.2. Importing a Maven BOM in Gradle
 
-Gradle có thể sử dụng Maven BOM thông qua `platform(...)`:
+Gradle can consume a Maven BOM via `platform(...)`:
 
 ```groovy
 dependencies {
@@ -236,9 +236,9 @@ dependencies {
 }
 ```
 
-BOM cung cấp dependency constraints để các module Spring Boot được căn chỉnh version. Các starter vẫn phải được khai báo nếu project muốn sử dụng chúng. Chỉ import BOM không tự đưa tất cả dependency trong BOM vào classpath.
+The BOM supplies dependency constraints so Spring Boot modules have aligned versions. The starters still must be declared if the project wants to use them. Merely importing the BOM does not automatically place every dependency in the BOM onto the classpath.
 
-Nếu muốn tập trung version BOM trong catalog, có thể khai báo:
+If you want to centralize the BOM version in a catalog, you can declare:
 
 ```toml
 [versions]
@@ -250,7 +250,7 @@ spring-boot-web = { module = "org.springframework.boot:spring-boot-starter-web" 
 spring-boot-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }
 ```
 
-Sau đó dùng trong build script:
+Then use them in the build script:
 
 ```groovy
 dependencies {
@@ -260,11 +260,11 @@ dependencies {
 }
 ```
 
-Trong ví dụ, catalog giữ tọa độ và version BOM, còn BOM cung cấp các version được quản lý cho starter. Hai cơ chế phối hợp nhưng không thay thế nhau.
+In the example, the catalog holds the BOM's coordinates and version, while the BOM provides managed versions for the starters. The two mechanisms work together without replacing each other.
 
-### 4.3. Tạo platform riêng cho tổ chức
+### 4.3. Creating an Internal Platform for Your Organization
 
-Nếu tổ chức có nhiều project cần dùng một nhóm version chung, có thể tạo Gradle platform project bằng plugin `java-platform`:
+If an organization has multiple projects that need to use a shared set of versions, it can create a Gradle platform project using the `java-platform` plugin:
 
 ```groovy
 // platform/build.gradle
@@ -281,7 +281,7 @@ dependencies {
 }
 ```
 
-Các module sử dụng platform:
+Modules consuming the platform:
 
 ```groovy
 dependencies {
@@ -291,13 +291,13 @@ dependencies {
 }
 ```
 
-Platform công bố version constraints. Module tiêu thụ khai báo các dependency thực sự sử dụng nhưng có thể không cần lặp version vì platform đã quản lý chúng.
+The platform publishes version constraints. Consuming modules declare the dependencies they actually use yet can omit repeating versions because the platform already manages them.
 
-Platform là một project chuyên quản lý version, không phải ứng dụng thông thường. Nó hữu ích khi một tổ chức muốn phát hành bộ version chuẩn cho nhiều module hoặc nhiều repository.
+A platform is a project dedicated to version management, not a normal application. It is useful when an organization wants to publish a standard version set across many modules or repositories.
 
-### 4.4. Dependency constraints
+### 4.4. Dependency Constraints
 
-Khi không cần một BOM đầy đủ, Gradle cho phép khai báo constraint:
+When a full BOM is unnecessary, Gradle lets you declare constraints:
 
 ```groovy
 dependencies {
@@ -309,24 +309,24 @@ dependencies {
 }
 ```
 
-Constraint ảnh hưởng đến version được chọn nếu module đó xuất hiện trong graph. Bản thân constraint không nhất thiết thêm module vào graph. Đây là điểm khác với khai báo dependency:
+A constraint influences the selected version if that module appears in the graph. The constraint itself does not necessarily add the module to the graph. This differs from a dependency declaration:
 
-- Dependency declaration yêu cầu module có mặt trong configuration.
-- Dependency constraint cung cấp quy tắc version cho module khi nó được yêu cầu.
+- A dependency declaration requests the module be present in the configuration.
+- A dependency constraint provides a version rule for the module when it is requested.
 
-Không nên dùng constraint thay cho dependency declaration khi project trực tiếp cần API của thư viện.
+Do not use a constraint in place of a dependency declaration when the project directly needs the library's API.
 
-### 4.5. Platform thường và enforcedPlatform
+### 4.5. Standard Platform and enforcedPlatform
 
-Gradle có `platform(...)` và `enforcedPlatform(...)`. Platform thông thường đưa các constraints vào resolution; các yêu cầu khác trong graph vẫn có thể ảnh hưởng đến version được chọn theo quy tắc Gradle. `enforcedPlatform` áp đặt version mạnh hơn và có thể truyền ảnh hưởng đó tới project tiêu thụ.
+Gradle has `platform(...)` and `enforcedPlatform(...)`. A standard platform brings constraints into resolution; other requests in the graph can still affect the selected version according to Gradle's rules. `enforcedPlatform` enforces versions more strongly and can propagate that influence to consuming projects.
 
-Chỉ dùng `enforcedPlatform` khi thực sự cần chính sách version bắt buộc và đã hiểu ảnh hưởng tới consumer. Với thư viện được phát hành để project khác sử dụng, một enforced platform có thể áp đặt lựa chọn mà consumer không mong muốn. Trong nhiều trường hợp, platform thông thường hoặc constraints là lựa chọn linh hoạt hơn.
+Use `enforcedPlatform` only when a mandatory version policy is genuinely needed and the impact on consumers is understood. For libraries published for other projects to consume, an enforced platform can impose choices that consumers do not want. In many cases, a standard platform or constraints are a more flexible choice.
 
-## 5. Tập trung repository và cấu hình dependency trong Gradle
+## 5. Centralizing Repositories and Dependency Configuration in Gradle
 
-### 5.1. Khai báo repository ở Settings
+### 5.1. Declaring Repositories in Settings
 
-Trong build nhiều module, nếu mỗi `build.gradle` tự khai báo `mavenCentral()`, cấu hình repository bị lặp. Gradle cho phép quản lý repository dependency ở cấp Settings:
+In a multi-module build, if every `build.gradle` declares `mavenCentral()` on its own, repository configuration is duplicated. Gradle lets you manage dependency repositories at the Settings level:
 
 ```kotlin
 // settings.gradle.kts
@@ -343,9 +343,9 @@ rootProject.name = "order-platform"
 include("api", "worker", "admin")
 ```
 
-Khi repository được quản lý ở Settings, các project có thể dùng chung danh sách repository. `dependencyResolutionManagement` cũng hỗ trợ `repositoriesMode` để quyết định cách xử lý khi project tự khai báo repository.
+When repositories are managed in Settings, projects can share the repository list. `dependencyResolutionManagement` also supports `repositoriesMode` to decide how to handle projects that declare repositories themselves.
 
-Ví dụ:
+Example:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -356,11 +356,11 @@ dependencyResolutionManagement {
 }
 ```
 
-`FAIL_ON_PROJECT_REPOS` làm build thất bại nếu project tự khai báo repository, giúp enforce chính sách tập trung. Các mode khác có hành vi khác nhau; hãy chọn theo mức kiểm soát mà tổ chức muốn.
+`FAIL_ON_PROJECT_REPOS` fails the build if a project declares its own repositories, helping enforce centralized policy. Other modes behave differently; choose according to the level of control the organization wants.
 
-### 5.2. Phân biệt repository plugin và repository dependency
+### 5.2. Distinguishing Plugin Repositories from Dependency Repositories
 
-Repository cho plugin được cấu hình trong `pluginManagement.repositories`. Repository cho thư viện của project được cấu hình trong `dependencyResolutionManagement.repositories` hoặc `repositories` của project.
+Plugin repositories are configured in `pluginManagement.repositories`. Repositories for project libraries are configured in `dependencyResolutionManagement.repositories` or a project's `repositories`.
 
 ```kotlin
 // settings.gradle.kts
@@ -378,13 +378,13 @@ dependencyResolutionManagement {
 }
 ```
 
-Tập trung repository giúp mọi module dùng cùng nguồn artifact, giảm tình trạng một module tìm thư viện ở repository riêng mà module khác không biết. Với repository nội bộ, cần quản lý credentials qua cơ chế bảo mật của môi trường build; không ghi token hoặc mật khẩu vào file được commit.
+Centralizing repositories ensures every module uses the same artifact sources, reducing cases where one module looks up a library in a private repository unknown to other modules. For internal repositories, manage credentials through the build environment's secure mechanisms; never write tokens or passwords into committed files.
 
-## 6. Maven properties để giảm lặp version
+## 6. Maven Properties to Reduce Version Duplication
 
-### 6.1. Dùng property cho version
+### 6.1. Using Properties for Versions
 
-Trong Maven, có thể khai báo version dưới `<properties>`:
+In Maven, versions can be declared under `<properties>`:
 
 ```xml
 <properties>
@@ -406,13 +406,13 @@ Trong Maven, có thể khai báo version dưới `<properties>`:
 </dependencies>
 ```
 
-Khi nâng Jackson, chỉ cần thay `<jackson.version>`. Mọi dependency tham chiếu property này sẽ dùng version mới.
+When upgrading Jackson, you only need to change `<jackson.version>`. Every dependency referencing this property will use the new version.
 
-Properties giúp giảm lặp chuỗi version, nhưng mỗi module vẫn có thể phải khai báo tọa độ dependency và tham chiếu property. Trong build nhiều module, parent POM và `dependencyManagement` có thể tập trung hơn nữa.
+Properties help reduce repeated version strings, though each module may still have to declare dependency coordinates and reference the property. In multi-module builds, a parent POM and `dependencyManagement` can centralize further.
 
-### 6.2. Parent POM và dependencyManagement
+### 6.2. Parent POM and dependencyManagement
 
-Parent POM có thể quản lý version dependency cho các module con:
+A parent POM can manage dependency versions for child modules:
 
 ```xml
 <!-- Parent pom.xml -->
@@ -450,7 +450,7 @@ Parent POM có thể quản lý version dependency cho các module con:
 </project>
 ```
 
-Module con có thể khai báo dependency mà không lặp version:
+Child modules can declare dependencies without repeating versions:
 
 ```xml
 <!-- api/pom.xml -->
@@ -462,11 +462,11 @@ Module con có thể khai báo dependency mà không lặp version:
 </dependencies>
 ```
 
-`dependencyManagement` cung cấp version và cấu hình quản lý cho dependency khi module con khai báo nó. Nó không tự thêm dependency vào classpath của mọi module. Module nào cần Jackson vẫn phải khai báo trong `<dependencies>`.
+`dependencyManagement` supplies the managed version and configuration when a child module declares a dependency. It does not automatically add the dependency to every module's classpath. Any module needing Jackson still must declare it in `<dependencies>`.
 
-### 6.3. Import BOM trong Maven
+### 6.3. Importing a BOM in Maven
 
-Khi một framework cung cấp BOM, parent POM có thể import BOM trong `dependencyManagement`:
+When a framework provides a BOM, the parent POM can import the BOM inside `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -482,7 +482,7 @@ Khi một framework cung cấp BOM, parent POM có thể import BOM trong `depen
 </dependencyManagement>
 ```
 
-Sau đó module có thể khai báo starter mà không cần lặp version:
+Modules can then declare starters without repeating versions:
 
 ```xml
 <dependencies>
@@ -493,31 +493,31 @@ Sau đó module có thể khai báo starter mà không cần lặp version:
 </dependencies>
 ```
 
-BOM tập trung version của một hệ sinh thái thư viện. Parent POM tập trung cấu hình cho các module con của dự án. Hai cơ chế có thể được kết hợp: parent POM import BOM và các module kế thừa parent.
+A BOM centralizes versions for a library ecosystem. A parent POM centralizes configuration for the project's child modules. The two mechanisms can be combined: the parent POM imports the BOM and child modules inherit from the parent.
 
-### 6.4. `dependencies` và `dependencyManagement` khác nhau
+### 6.4. `dependencies` and `dependencyManagement` Are Different
 
-| Phần POM | Chức năng |
+| POM Section | Function |
 |---|---|
-| `<dependencies>` | Khai báo dependency thực sự của project |
-| `<dependencyManagement>` | Quản lý version, scope và cấu hình mặc định cho dependency khi nó được khai báo hoặc kế thừa trong phạm vi phù hợp |
-| `<properties>` | Đặt giá trị có tên để tham chiếu lại trong POM |
-| BOM import | Nhập một bộ quy tắc quản lý dependency từ POM khác |
+| `<dependencies>` | Declares actual dependencies of the project |
+| `<dependencyManagement>` | Manages default version, scope, and configuration for dependencies when declared or inherited within the appropriate scope |
+| `<properties>` | Defines named values to reference elsewhere in the POM |
+| BOM import | Imports a set of dependency management rules from another POM |
 
-Một dependency xuất hiện trong `dependencyManagement` không tự động trở thành dependency trực tiếp. Điều này tương tự sự khác biệt giữa version catalog/constraint và dependency declaration trong Gradle: nơi quản lý version không nhất thiết là nơi yêu cầu thư viện xuất hiện trong classpath.
+A dependency appearing in `dependencyManagement` does not automatically become a direct dependency. This resembles the difference between a version catalog/constraint and a dependency declaration in Gradle: where versions are managed is not necessarily where libraries are requested to appear on the classpath.
 
-## 7. Tập trung plugin và cấu hình build dùng chung
+## 7. Centralizing Plugins and Shared Build Configuration
 
-Ngoài dependency version, build nhiều module thường lặp lại repository, Java toolchain, test options và plugin. Có thể tổ chức các phần này ở phạm vi phù hợp.
+Beyond dependency versions, multi-module builds often repeat repositories, Java toolchains, test options, and plugins. These parts can be organized at an appropriate scope.
 
-### 7.1. Gradle convention plugin
+### 7.1. Gradle Convention Plugins
 
-Convention plugin đóng gói cấu hình dùng chung cho một loại module. Ví dụ, các Java library trong tổ chức đều cần Java 21, JUnit Platform và một số quy tắc kiểm tra.
+A convention plugin packages shared configuration for a category of modules. For instance, Java libraries in an organization all need Java 21, JUnit Platform, and certain check rules.
 
-Một convention plugin có thể áp dụng Java Library plugin, cấu hình toolchain và test. Các module chỉ cần áp dụng convention plugin thay vì lặp lại toàn bộ cấu hình.
+A convention plugin can apply the Java Library plugin, configure the toolchain, and configure tests. Modules simply apply the convention plugin instead of repeating all configuration.
 
 ```groovy
-// Trong build-logic/src/main/groovy/company.java-library-conventions.gradle
+// In build-logic/src/main/groovy/company.java-library-conventions.gradle
 plugins {
     id 'java-library'
 }
@@ -533,7 +533,7 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Module áp dụng:
+Module applies it:
 
 ```groovy
 plugins {
@@ -541,25 +541,25 @@ plugins {
 }
 ```
 
-Convention plugin phù hợp để chia sẻ **cách cấu hình**. Version Catalog phù hợp để chia sẻ **tên và version dependency**. Có thể dùng cả hai: convention plugin áp dụng cấu hình chuẩn và tham chiếu dependency alias từ catalog.
+Convention plugins are suited for sharing **how builds are configured**. Version Catalogs are suited for sharing **dependency names and versions**. Both can be used together: a convention plugin applies standard configuration and references dependency aliases from the catalog.
 
-### 7.2. Maven parent POM
+### 7.2. Maven Parent POM
 
-Parent POM có thể quản lý:
+A parent POM can manage:
 
-- `properties` dùng chung.
+- Shared `properties`.
 - `dependencyManagement`.
 - `pluginManagement`.
-- Cấu hình compiler, test và các plugin khác.
-- Repository hoặc distribution management theo chính sách tổ chức.
+- Compiler, test, and other plugin configurations.
+- Repositories or distribution management per organizational policy.
 
-Các module kế thừa parent có thể dùng cấu hình đó mà không phải sao chép mọi phần vào từng POM. Tuy nhiên, parent POM quá lớn hoặc chứa nhiều cấu hình không liên quan có thể làm module con khó hiểu. Nên giữ parent tập trung vào quy ước thực sự dùng chung.
+Modules inheriting from the parent can reuse that configuration without copying every section into each POM. However, a parent POM that is too large or holds many unrelated settings can make child modules hard to understand. Keep the parent focused on genuinely shared conventions.
 
-## 8. Tránh cấu hình trùng lặp nhưng vẫn giữ dependency rõ ràng
+## 8. Avoiding Duplicate Configuration While Keeping Dependencies Clear
 
-Tập trung version không có nghĩa gom toàn bộ dependency của mọi module vào một danh sách rồi áp dụng cho tất cả. Mỗi module vẫn nên khai báo đúng những thư viện nó sử dụng.
+Centralizing versions does not mean lumping all dependencies of every module into one list and applying it to all of them. Each module should still declare only the libraries it uses.
 
-Ví dụ, `api` cần Jackson nhưng `worker` chỉ cần SLF4J. Cả hai có thể dùng cùng catalog:
+For example, `api` needs Jackson while `worker` only needs SLF4J. Both can use the same catalog:
 
 ```groovy
 // api/build.gradle
@@ -573,104 +573,104 @@ dependencies {
 }
 ```
 
-Catalog giúp cả hai dùng chung nguồn version. Nó không buộc worker phải nhận Jackson hoặc api phải nhận JUnit nếu không cần.
+The catalog lets both share the same version source. It does not force worker to receive Jackson or api to receive JUnit if unneeded.
 
-Những nguyên tắc nên giữ:
+Principles to keep:
 
-- **Tập trung version, phân tán dependency declaration theo module.** Mỗi module khai báo những gì nó thực sự dùng.
-- **Dùng BOM/platform cho nhóm thư viện cần căn chỉnh.** Không tự đồng bộ các version không liên quan chỉ vì chúng cùng xuất hiện trong một catalog.
-- **Dùng convention plugin cho cấu hình lặp lại.** Tránh sao chép các khối task, toolchain và test options.
-- **Giữ repository theo chính sách chung.** Tránh mỗi module thêm repository tùy ý mà không có lý do.
-- **Không tạo alias hoặc bundle quá mức.** Tên cần phản ánh thành phần và mục đích sử dụng.
-- **Không khai báo version ở nhiều tầng mà không hiểu độ ưu tiên.** Nếu catalog, platform và constraint cùng tác động một module, cần xem kết quả resolution thực tế.
+- **Centralize versions, keep dependency declarations per module.** Each module declares what it actually uses.
+- **Use a BOM/platform for groups of libraries needing alignment.** Do not artificially synchronize unrelated versions just because they appear in the same catalog.
+- **Use convention plugins for repeated configuration.** Avoid copying task blocks, toolchains, and test options.
+- **Keep repositories under shared policy.** Avoid individual modules adding arbitrary repositories without reason.
+- **Avoid excessive aliases or bundles.** Names should reflect the component and intended usage.
+- **Do not declare versions at multiple layers without understanding precedence.** If a catalog, platform, and constraint all act on one module, check the actual resolution outcome.
 
-## 9. Các lỗi thường gặp khi tập trung quản lý version
+## 9. Common Errors When Centralizing Version Management
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `libs.some.library` không được nhận diện | Alias sai hoặc catalog chưa được nạp | Kiểm tra TOML, tên alias và accessor được sinh ra |
-| Module vẫn dùng version cũ | Build script còn khai báo version trực tiếp hoặc dùng catalog khác | Tìm mọi khai báo, xác định nguồn version có hiệu lực |
-| BOM không thêm thư viện vào classpath | BOM chỉ quản lý version, không khai báo dependency sử dụng | Khai báo library trong `dependencies` hoặc `<dependencies>` |
-| Các module vẫn resolve version khác nhau | Platform không được áp dụng vào configuration cần thiết hoặc graph khác nhau | Kiểm tra configuration và dependencyInsight |
-| Một module có dependency thừa | Dùng chung bundle hoặc convention quá rộng | Giữ dependency declaration theo nhu cầu của module |
-| Gradle báo repository project bị cấm | `repositoriesMode` đang enforce Settings repository | Chuyển repository về Settings hoặc điều chỉnh policy có chủ đích |
-| Maven module không nhận version được quản lý | Module không kế thừa parent hoặc không import BOM đúng phạm vi | Kiểm tra parent relationship và `dependencyManagement` |
-| Version bị ghi đè ngoài dự kiến | Constraint, platform hoặc dependency declaration cùng tác động | Xem dependency graph và lý do version được chọn |
+| `libs.some.library` is not recognized | Wrong alias or catalog not loaded | Check TOML, alias name, and generated accessor |
+| Module still uses the old version | Build script still declares an explicit version or uses another catalog | Search all declarations, identify the effective version source |
+| BOM does not add libraries to the classpath | BOM only manages versions, does not declare used dependencies | Declare the library in `dependencies` or `<dependencies>` |
+| Modules still resolve different versions | Platform not applied to the required configuration or graphs differ | Check configurations and dependencyInsight |
+| A module has excess dependencies | Overly broad shared bundle or convention | Keep dependency declarations tailored to module needs |
+| Gradle reports project repositories are forbidden | `repositoriesMode` enforces Settings repositories | Move repositories to Settings or adjust policy intentionally |
+| Maven module does not pick up managed version | Module does not inherit parent or import BOM at the right scope | Check parent relationship and `dependencyManagement` |
+| Version overridden unexpectedly | Constraints, platforms, or dependency declarations interact | Inspect the dependency graph and reason the version was chosen |
 
-## 10. Kiểm tra dependency sau khi tập trung cấu hình
+## 10. Inspecting Dependencies After Centralizing Configuration
 
-Sau khi chuyển version sang catalog hoặc BOM, hãy xác nhận dependency graph vẫn đúng.
+After moving versions to a catalog or BOM, confirm the dependency graph remains accurate.
 
 ### 10.1. Gradle
 
 ```bash
-# Xem dependency của một module
+# View dependencies of a module
 ./gradlew :api:dependencies
 
-# Xem runtime classpath
+# View runtime classpath
 ./gradlew :api:dependencies --configuration runtimeClasspath
 
-# Truy tìm lý do một version được chọn
+# Trace why a version was selected
 ./gradlew :api:dependencyInsight \
     --dependency jackson-databind \
     --configuration runtimeClasspath
 
-# Chạy kiểm tra của build
+# Run build checks
 ./gradlew build
 ```
 
-`dependencies` hiển thị graph của configuration. `dependencyInsight` cho biết các yêu cầu version, đường dẫn và lý do Gradle chọn version cụ thể. Dùng lệnh trên từng module khi cần xác nhận các module thực sự nhận cùng chính sách version.
+`dependencies` displays the configuration's graph. `dependencyInsight` shows version requests, paths, and why Gradle chose a specific version. Run these commands per module when confirming that modules actually receive the same version policy.
 
 ### 10.2. Maven
 
 ```bash
-# Xem dependency tree
+# View dependency tree
 ./mvnw dependency:tree
 
-# Xem dependency tree của module cụ thể trong reactor build
+# View dependency tree of a specific module in a reactor build
 ./mvnw -pl api dependency:tree
 
-# Chạy kiểm tra đến verify
+# Run checks through verify
 ./mvnw verify
 ```
 
-`dependency:tree` giúp xác nhận dependency trực tiếp, bắc cầu, scope và version được chọn. Khi version được quản lý qua parent POM hoặc BOM, hãy kiểm tra tree của từng module tiêu thụ.
+`dependency:tree` helps confirm direct dependencies, transitive dependencies, scopes, and selected versions. When versions are managed through a parent POM or BOM, inspect the tree of each consuming module.
 
-## 11. Quản lý nâng cấp version và tính tái lập
+## 11. Managing Version Upgrades and Reproducibility
 
-Tập trung version giúp thay đổi dễ hơn, nhưng nâng cấp vẫn cần được kiểm tra. Một version mới có thể thay đổi API, hành vi hoặc dependency bắc cầu.
+Centralizing versions makes changes easier, yet upgrades still need verification. A new version can change APIs, behavior, or transitive dependencies.
 
-### 11.1. Nâng cấp theo nhóm có liên quan
+### 11.1. Upgrading by Related Groups
 
-Nếu nhiều module thuộc cùng một hệ sinh thái, hãy nâng BOM/platform hoặc version reference chung. Đọc release notes để biết các breaking change và yêu cầu JDK/Gradle mới. Chạy compile, test và package cho các module bị ảnh hưởng.
+If multiple modules belong to the same ecosystem, upgrade their BOM/platform or shared version reference. Read release notes for breaking changes and new JDK/Gradle requirements. Run compile, test, and package for affected modules.
 
-Không nên nâng tất cả dependency cùng lúc nếu dự án có nhiều thư viện độc lập và không có kế hoạch kiểm thử phù hợp. Chia thay đổi theo nhóm giúp dễ tìm nguyên nhân khi build hoặc test thất bại.
+Avoid upgrading all dependencies at once if the project has many independent libraries and lacks an adequate testing plan. Grouping changes makes it easier to pinpoint causes when builds or tests fail.
 
-### 11.2. Dependency locking
+### 11.2. Dependency Locking
 
-Gradle dependency locking có thể ghi nhận version đã được phân giải cho các configuration được khóa. Nhờ đó, build không tự chuyển sang version mới chỉ vì metadata trong repository thay đổi.
+Gradle dependency locking can record resolved versions for locked configurations. That way, builds do not automatically shift to new versions merely because repository metadata changed.
 
-Locking bổ sung cho Version Catalog hoặc platform:
+Locking complements Version Catalogs or platforms:
 
-- Catalog giúp tập trung version và alias.
-- Platform/BOM căn chỉnh version liên quan.
-- Locking ghi nhận kết quả resolution đã chọn.
+- Catalogs centralize versions and aliases.
+- Platforms/BOMs align related versions.
+- Locking records the selected resolution outcomes.
 
-Khi nâng cấp có chủ đích, nhóm cập nhật lock state và review diff để biết chính xác những module nào đổi version.
+When intentionally upgrading, the team updates the lock state and reviews the diff to see exactly which modules changed versions.
 
-### 11.3. Dependency verification
+### 11.3. Dependency Verification
 
-Gradle dependency verification hỗ trợ kiểm tra checksum hoặc chữ ký của artifact đã tải. Cơ chế này giúp phát hiện artifact không khớp với dữ liệu đã được tin cậy. Nó giải quyết tính toàn vẹn của artifact, không thay thế catalog, BOM hoặc locking.
+Gradle dependency verification supports checking checksums or signatures of downloaded artifacts. This mechanism helps detect artifacts that do not match trusted data. It addresses artifact integrity and does not replace catalogs, BOMs, or locking.
 
-### 11.4. Không dùng version động cho build cần tái lập
+### 11.4. Avoid Dynamic Versions for Reproducible Builds
 
-Các khai báo như `1.+` hoặc `latest.release` có thể khiến lần chạy sau chọn version khác khi repository xuất hiện release mới. Dù version được tập trung ở một file, version động vẫn có thể làm kết quả thay đổi theo thời điểm.
+Declarations such as `1.+` or `latest.release` can cause subsequent runs to select different versions when new releases appear in repositories. Even when centralized in one file, dynamic versions can still make results vary over time.
 
-Với build cần tái lập, ưu tiên version cụ thể, platform/BOM có version rõ ràng và dependency locking khi phù hợp. Việc cập nhật nên là một thay đổi được review và kiểm thử.
+For builds needing reproducibility, prefer explicit versions, platforms/BOMs with clear versions, and dependency locking where appropriate. Updates should be reviewed and tested changes.
 
-## 12. Ví dụ hoàn chỉnh: Gradle multi-project dùng catalog và platform
+## 12. Complete Example: Gradle Multi-Project Using Catalog and Platform
 
-Giả sử build có ba project:
+Suppose a build has three projects:
 
 ```text
 order-platform/
@@ -757,19 +757,19 @@ dependencies {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Catalog tập trung tọa độ và version của Jackson, SLF4J và JUnit.
-- Platform project công bố constraints dùng chung cho các module.
-- `api` chỉ khai báo dependency nó cần là Jackson và SLF4J.
-- `worker` chỉ khai báo SLF4J và JUnit trong phạm vi test.
-- Repository Maven Central được cấu hình tập trung ở Settings.
+- The catalog centralizes coordinates and versions for Jackson, SLF4J, and JUnit.
+- The platform project publishes shared constraints for the modules.
+- `api` declares only the dependencies it needs: Jackson and SLF4J.
+- `worker` declares only SLF4J and JUnit in test scope.
+- The Maven Central repository is configured centrally in Settings.
 
-Khi nâng Jackson, thay version trong catalog rồi kiểm tra graph và chạy build. Các module tham chiếu catalog và platform sẽ sử dụng chính sách version mới theo cấu hình.
+When upgrading Jackson, change the version in the catalog, then inspect the graph and run the build. Modules referencing the catalog and platform will pick up the new version policy per configuration.
 
-## 13. Ví dụ hoàn chỉnh: Maven parent POM và BOM
+## 13. Complete Example: Maven Parent POM and BOM
 
-Một cấu trúc Maven nhiều module có thể dùng parent POM:
+A multi-module Maven structure can use a parent POM:
 
 ```text
 order-platform/
@@ -780,7 +780,7 @@ order-platform/
     └── pom.xml
 ```
 
-Parent POM quản lý version và import BOM:
+The parent POM manages versions and imports the BOM:
 
 ```xml
 <project>
@@ -814,7 +814,7 @@ Parent POM quản lý version và import BOM:
 </project>
 ```
 
-Module `api` khai báo dependency cần dùng mà không lặp version:
+The `api` module declares needed dependencies without repeating versions:
 
 ```xml
 <project>
@@ -836,48 +836,48 @@ Module `api` khai báo dependency cần dùng mà không lặp version:
 </project>
 ```
 
-Module `worker` có thể khai báo starter khác từ cùng BOM. Version Spring Boot chỉ được quản lý tại parent POM, còn mỗi module khai báo dependency thực sự cần dùng.
+The `worker` module can declare other starters from the same BOM. The Spring Boot version is managed only in the parent POM, while each module declares the dependencies it actually needs.
 
-## 14. Lựa chọn cơ chế nào cho tình huống nào?
+## 14. Which Mechanism to Choose for Which Situation?
 
-| Nhu cầu | Gradle | Maven |
+| Need | Gradle | Maven |
 |---|---|---|
-| Tập trung tọa độ và version | Version Catalog | Properties và dependencyManagement |
-| Đặt version cho một nhóm thư viện tương thích | Platform/BOM | Import BOM trong dependencyManagement |
-| Quản lý version đã phân giải | Dependency locking | Quản lý version trong parent/BOM và cơ chế build phù hợp |
-| Tập trung repository | `dependencyResolutionManagement` trong Settings | Repository ở parent POM hoặc Settings của Maven theo chính sách tổ chức |
-| Chia sẻ quy tắc cấu hình build | Convention plugin | Parent POM và pluginManagement |
-| Xem dependency graph | `dependencies`, `dependencyInsight` | `dependency:tree` |
+| Centralize coordinates and versions | Version Catalog | Properties and dependencyManagement |
+| Set versions for a group of compatible libraries | Platform/BOM | Import BOM in dependencyManagement |
+| Manage resolved versions | Dependency locking | Manage versions in parent/BOM and suitable build mechanisms |
+| Centralize repositories | `dependencyResolutionManagement` in Settings | Repositories in parent POM or Maven Settings per organizational policy |
+| Share build configuration rules | Convention plugins | Parent POM and pluginManagement |
+| Inspect dependency graph | `dependencies`, `dependencyInsight` | `dependency:tree` |
 
-Không có một cơ chế duy nhất giải quyết mọi vấn đề. Chọn công cụ theo mục tiêu: catalog/properties giảm lặp khai báo; BOM/platform đồng bộ version; parent/convention plugin chia sẻ quy ước; locking giúp giữ kết quả resolution ổn định.
+No single mechanism solves every problem. Choose the tool by its purpose: catalogs/properties reduce duplicate declarations; BOMs/platforms align versions; parent/convention plugins share conventions; locking keeps resolution outcomes stable.
 
-## 15. Nguyên tắc duy trì cấu hình tập trung
+## 15. Principles for Maintaining Centralized Configuration
 
-- **Có một nguồn version dễ tìm.** Người bảo trì nên biết cần sửa file nào khi nâng thư viện.
-- **Module tự khai báo nhu cầu của mình.** Đừng thêm dependency không cần thiết vào mọi module chỉ để giảm số dòng cấu hình.
-- **Dùng BOM/platform cho bộ thư viện liên quan.** Không tự tạo một danh sách version chung thiếu căn cứ tương thích.
-- **Không nhầm quản lý version với khai báo dependency.** Catalog, constraint và dependencyManagement không nhất thiết làm thư viện xuất hiện trong classpath.
-- **Tập trung repository theo chính sách.** Hạn chế repository tùy tiện và quản lý credentials an toàn.
-- **Dùng convention plugin hoặc parent POM cho cấu hình lặp lại.** Tránh sao chép toolchain, test options và plugin configuration.
-- **Tránh nhiều nguồn ghi đè không rõ ràng.** Nếu catalog, BOM, constraint và khai báo trực tiếp cùng tác động, hãy kiểm tra version thực sự được chọn.
-- **Review thay đổi version.** Đọc release notes, kiểm tra compatibility và chạy test sau khi nâng cấp.
-- **Giữ build có thể tái lập.** Dùng version cụ thể, locking hoặc verification khi mức độ ổn định của dự án yêu cầu.
+- **Have one easy-to-find source of versions.** Maintainers should know which file to edit when upgrading a library.
+- **Let modules declare their own needs.** Do not add unnecessary dependencies to every module just to reduce configuration lines.
+- **Use a BOM/platform for related library suites.** Do not hand-assemble a shared version list without evidence of compatibility.
+- **Do not confuse version management with dependency declaration.** Catalogs, constraints, and dependencyManagement do not necessarily make a library appear on the classpath.
+- **Centralize repositories by policy.** Restrict arbitrary repositories and manage credentials securely.
+- **Use convention plugins or a parent POM for repeated configuration.** Avoid duplicating toolchains, test options, and plugin configurations.
+- **Avoid unclear multi-layer overrides.** If a catalog, BOM, constraint, and direct declaration all act together, inspect which version is actually selected.
+- **Review version changes.** Read release notes, check compatibility, and run tests after upgrading.
+- **Keep builds reproducible.** Use explicit versions, locking, or verification when the project's stability level requires it.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercise
 
-Một hệ thống có bốn module `api`, `worker`, `admin` và `reporting`. Cả bốn đều dùng SLF4J; `api` và `reporting` dùng Jackson; `worker` dùng JUnit trong test. Nhóm muốn nâng SLF4J và Jackson nhưng tránh sửa nhiều file.
+A system has four modules: `api`, `worker`, `admin`, and `reporting`. All four use SLF4J; `api` and `reporting` use Jackson; `worker` uses JUnit in tests. The team wants to upgrade SLF4J and Jackson without editing multiple files.
 
-Hãy xác định:
+Determine:
 
-1. Những version nào nên được khai báo tập trung trong Gradle Version Catalog?
-2. Mỗi module vẫn cần khai báo những dependency nào trong configuration của nó?
-3. Nếu các module Jackson cần cùng một release line, khi nào nên dùng BOM/platform?
-4. Vì sao Version Catalog không tự đảm bảo các module Jackson tương thích với nhau?
-5. Có thể dùng Settings để quản lý repository chung như thế nào?
-6. Nếu dùng Maven, nên đặt version trong properties, parent `dependencyManagement` hay import BOM trong trường hợp nào?
-7. Sau khi nâng version, dùng lệnh nào để xác nhận dependency graph và version được chọn?
-8. Dependency locking và dependency verification giải quyết hai vấn đề gì khác nhau?
+1. Which versions should be centralized in the Gradle Version Catalog?
+2. Which dependencies does each module still need to declare in its own configurations?
+3. If the Jackson modules need the same release line, when should a BOM/platform be used?
+4. Why does a Version Catalog not automatically guarantee Jackson modules are mutually compatible?
+5. How can Settings be used to manage shared repositories?
+6. If using Maven, when should versions be placed in properties, parent `dependencyManagement`, or an imported BOM?
+7. After upgrading versions, which commands verify the dependency graph and selected versions?
+8. What two different problems do dependency locking and dependency verification solve?
 
-Có thể thực hành bằng cách tạo `libs.versions.toml`, khai báo alias và tham chiếu trong hai module. Sau đó thêm một platform, chạy `./gradlew dependencies` và `./gradlew dependencyInsight` để quan sát tác động của catalog và platform. Với Maven, thử chuyển version sang parent POM rồi chạy `./mvnw dependency:tree`.
+You can practice by creating `libs.versions.toml`, declaring aliases, and referencing them in two modules. Then add a platform, and run `./gradlew dependencies` and `./gradlew dependencyInsight` to observe the effects of the catalog and platform. With Maven, try moving versions to a parent POM and running `./mvnw dependency:tree`.
 
-Khi cấu hình build bắt đầu lặp lại giữa nhiều module, hãy xác định phần nào là version, phần nào là chính sách căn chỉnh dependency và phần nào là quy ước build. Đặt mỗi loại thông tin vào cơ chế phù hợp giúp việc nâng cấp có một điểm kiểm soát rõ ràng, trong khi từng module vẫn thể hiện đúng những thư viện mà nó thực sự cần.
+When build configuration starts repeating across multiple modules, identify which parts are versions, which are dependency alignment policies, and which are build conventions. Placing each kind of information in the right mechanism provides a clear point of control for upgrades, while each module still explicitly states the libraries it actually needs.

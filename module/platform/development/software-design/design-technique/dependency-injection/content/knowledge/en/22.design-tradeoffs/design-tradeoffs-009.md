@@ -1,105 +1,105 @@
-# Checklist lựa chọn hợp đồng, nơi lắp ghép, scope và quyền sở hữu
+# Checklist for Choosing Contracts, Composition Roots, Scopes, and Ownership
 
-Khi áp dụng **Dependency Injection (DI)**, câu hỏi không chỉ là “có nên truyền dependency qua constructor không?”. Một thiết kế DI hoạt động đúng còn phải trả lời bốn câu hỏi liên kết với nhau:
+When applying **Dependency Injection (DI)**, the question is not merely "should dependencies be passed via constructor?". A sound DI design must answer four interconnected questions:
 
-1. **Hợp đồng (contract):** Consumer thực sự cần hành vi nào, ở mức trừu tượng nào?
-2. **Nơi lắp ghép (composition root):** Ai chọn implementation và tạo object graph?
-3. **Scope:** Một instance được chia sẻ trong phạm vi nào, và trạng thái của nó thuộc về ai?
-4. **Quyền sở hữu (ownership):** Ai phải đóng hoặc giải phóng resource, kể cả khi có ngoại lệ?
+1. **Contract:** What behavior does the consumer genuinely need, and at what level of abstraction?
+2. **Composition root:** Who selects implementations and constructs the object graph?
+3. **Scope:** How widely is an instance shared, and who owns its state?
+4. **Ownership:** Who is responsible for closing or releasing resources, including when exceptions occur?
 
-Nếu chỉ tối ưu một câu hỏi, hệ thống vẫn có thể khó kiểm thử hoặc vận hành sai. Ví dụ, chuyển từ `new JdbcRepository()` trong service sang constructor injection giúp thay implementation, nhưng nếu composition root lại tiêm **cùng một database session mang trạng thái transaction** cho mọi request, ta đã thay một lỗi phụ thuộc ngầm bằng lỗi scope. Ngược lại, dùng connection pool đúng scope mà không rõ ai đóng từng connection cũng có thể dẫn đến cạn pool.
+Optimizing only one question can still leave a system hard to test or broken in production. For instance, moving from `new JdbcRepository()` inside a service to constructor injection makes implementations swappable, yet if the composition root injects **the exact same transaction-stateful database session** into every request, you have traded a hidden-dependency bug for a scope bug. Conversely, using a properly scoped connection pool without clarifying who closes each connection can exhaust the pool.
 
-Bài này thuộc chương **Đánh đổi thiết kế** của module **Dependency Injection**. Ta sẽ dùng một checklist có thể áp dụng trước khi viết code, lúc review pull request và khi refactor. Sau đó thực hành **Java 17 thuần**, kết hợp constructor injection, factory có kiểu cụ thể, composition root, scope và cleanup; cuối cùng xác định khi nào một DI container có thể hỗ trợ và khi nào vẫn cần quyết định kiến trúc từ phía ứng dụng.
+This lesson belongs to the **Design Tradeoffs** chapter of the **Dependency Injection** module. We will use a checklist applicable before coding, during pull request reviews, and when refactoring. Then we will practice in **plain Java 17**, combining constructor injection, explicitly typed factories, a composition root, scopes, and cleanup; and finally identify when a DI container helps and when architectural decisions must still come from the application.
 
-## 1. Bốn quyết định phải nhất quán với nhau
+## 1. Four decisions that must stay consistent
 
-Sơ đồ dưới mô tả một cách tổ chức trách nhiệm phổ biến:
+The diagram below shows a common way to organize these responsibilities:
 
 ~~~mermaid
 flowchart TD
-    Requirements["Nhu cầu nghiệp vụ"] --> Contract["Chọn hợp đồng / port"]
-    Contract --> Root["Composition root: chọn implementation"]
-    Root --> Scope["Chọn scope / object identity"]
-    Scope --> Ownership["Chọn owner và cleanup"]
-    Ownership --> Test["Kiểm thử behavior, wiring và lifecycle"]
-    Test --> Review["Review đánh đổi, rủi ro, thay đổi trong tương lai"]
+    Requirements["Business needs"] --> Contract["Choose contracts / ports"]
+    Contract --> Root["Composition root: pick implementations"]
+    Root --> Scope["Choose scope / object identity"]
+    Scope --> Ownership["Choose owners and cleanup"]
+    Ownership --> Test["Test behavior, wiring, and lifecycle"]
+    Test --> Review["Review tradeoffs, risks, future changes"]
 ~~~
 
-Đây là **trình tự suy nghĩ**, không phải bắt buộc triển khai các lớp theo đúng số bước. Bốn lựa chọn ảnh hưởng lẫn nhau: một contract trả về resource mới cần nói rõ ownership; một factory tạo instance theo request phải tương thích scope của consumer; một object dùng chung cần kiểm tra thread safety.
+This is a **reasoning sequence**, not a mandate to structure files into that exact number of layers. The four decisions influence one another: a contract returning fresh resources must clarify ownership; a factory creating per-request instances must align with the consumer's scope; a shared object must be checked for thread safety.
 
-| Quyết định | Câu hỏi quan trọng nhất | Triệu chứng khi chọn sai |
+| Decision | Most important question | Symptoms when chosen poorly |
 | --- | --- | --- |
-| **Contract** | Consumer có biết quá nhiều chi tiết hạ tầng hoặc có đang tự tra cứu dịch vụ? | Test phải dựng cả hệ thống; đổi adapter khiến nghiệp vụ phải sửa |
-| **Composition root** | Quyết định implementation nằm trong lớp nghiệp vụ hay ở ranh giới ứng dụng? | `new`, `System.getenv`, service locator phân tán trong use case |
-| **Scope** | Đúng instance nào được tái sử dụng, trong bao lâu? | Lẫn dữ liệu request, race condition, tạo lại resource quá tốn kém |
-| **Ownership** | Instance được mượn hay được chuyển giao quyền đóng? | Cạn connection, socket rò rỉ, đóng sớm resource dùng chung |
-| **Verification** | Có test nào chứng minh lựa chọn đã hoạt động đúng? | Unit test xanh nhưng production wiring, lifecycle hoặc hạ tầng sai |
+| **Contract** | Does the consumer know too many infrastructure details or look up services itself? | Tests must boot the whole system; swapping adapters forces business edits |
+| **Composition root** | Do implementation choices live in business classes or at the application boundary? | `new`, `System.getenv`, and service locators scattered inside use cases |
+| **Scope** | Which exact instance is reused, and for how long? | Cross-request data leaks, race conditions, excessively costly re-creation |
+| **Ownership** | Is the instance borrowed or is closing responsibility transferred? | Connection exhaustion, socket leaks, premature closing of shared resources |
+| **Verification** | Which tests prove these choices actually work? | Unit tests pass while production wiring, lifecycle, or infra fails |
 
-**Nguyên tắc:** DI là phương pháp **tách việc sử dụng phụ thuộc khỏi việc lựa chọn và lắp ghép phụ thuộc**; nó không tự giải quyết các lỗi concurrency, transaction hay giao thức đóng resource. Những vấn đề đó vẫn cần hợp đồng và kiểm thử cụ thể.
+**Principle:** DI is a technique for **separating dependency usage from dependency selection and wiring**; it does not automatically solve concurrency, transaction, or resource-closing bugs. Those still require explicit contracts and targeted tests.
 
-## 2. Checklist A — Chọn hợp đồng mà consumer thật sự cần
+## 2. Checklist A — Choosing the contract the consumer actually needs
 
-Một contract tốt giúp consumer biểu đạt **hành vi nó cần**, không buộc nó biết cách triển khai hạ tầng. Tuy nhiên, tạo interface cho mọi class bằng mọi giá cũng làm code rườm rà.
+A good contract lets the consumer express **the behavior it needs** without forcing it to know infrastructure implementation details. However, creating an interface for every class at any cost makes code bloated.
 
-### Những câu hỏi nên trả lời
+### Questions to answer
 
-- **[ ] Nhu cầu có thể mô tả bằng một hành vi gắn kết không?** Ví dụ `OrderStore.save(order)`, `ReceiptPublisher.publish(receipt)` thay vì cung cấp cả `DatabaseConnection` hoặc `ApplicationContext`.
-- **[ ] Contract có nhỏ và hướng tới consumer không?** Một interface với các thao tác consumer thực sự cần thường ổn định hơn một interface phơi toàn bộ SDK/hạ tầng.
-- **[ ] Có lý do thay implementation hoặc fake dependency không?** Có thể là kiểm thử, thay môi trường, nhiều provider, yêu cầu bảo mật, hoặc chính sách vòng đời.
-- **[ ] Concrete class có đủ phù hợp không?** Một helper ổn định, không mang phụ thuộc hạ tầng, không cần hoán đổi có thể nhận trực tiếp qua constructor mà không cần interface mới.
-- **[ ] Dependency bắt buộc có xuất hiện trong constructor không?** Nếu không có nó thì object không thể thực hiện nhiệm vụ, hãy kiểm tra khi khởi tạo thay vì đến nhánh chạy muộn mới báo lỗi.
-- **[ ] Giá trị theo từng lần gọi có nên là method parameter không?** `RequestContext`, người dùng hiện tại hoặc idempotency key thường không nên bị giữ trong singleton service.
-- **[ ] Cần tạo mới theo thao tác hay chỉ dùng một instance có sẵn?** Nếu cần tạo mới, cân nhắc typed `SessionFactory`/`Supplier<Session>` với hợp đồng scope và ownership.
-- **[ ] Có vô tình dùng dependency bag/service locator không?** `Dependencies.get(Class<T>)` cho phép consumer tự tìm mọi thứ sẽ che giấu nhu cầu thực.
+- **[ ] Can the need be expressed as a cohesive behavior?** For example, `OrderStore.save(order)` and `ReceiptPublisher.publish(receipt)` rather than exposing `DatabaseConnection` or `ApplicationContext`.
+- **[ ] Is the contract small and consumer-oriented?** An interface containing only the operations the consumer actually needs is usually more stable than one exposing an entire SDK/infrastructure API.
+- **[ ] Is there a reason to swap implementations or fake the dependency?** Reasons include testing, environment differences, multiple providers, security isolation, or lifecycle policies.
+- **[ ] Would a concrete class suffice?** A stable helper with no infrastructure dependencies and no need for substitution can be passed directly via constructor without a new interface.
+- **[ ] Do required dependencies appear in the constructor?** If an object cannot fulfill its role without one, fail at initialization rather than letting a late runtime branch fail.
+- **[ ] Should per-call values be method parameters instead?** `RequestContext`, current user, or idempotency keys generally do not belong inside a singleton service.
+- **[ ] Must a fresh instance be created per operation, or is an existing instance reused?** If fresh creation is needed, consider a typed `SessionFactory`/`Supplier<Session>` with clear scope and ownership contracts.
+- **[ ] Are you accidentally using a dependency bag/service locator?** `Dependencies.get(Class<T>)` lets consumers pull anything and hides real needs.
 
-### Phân biệt interface, concrete class, config và factory
+### Distinguishing interfaces, concrete classes, configs, and factories
 
-| Nhu cầu | Lựa chọn thường hợp lý | Đánh đổi cần chấp nhận |
+| Need | Typically sensible choice | Tradeoff to accept |
 | --- | --- | --- |
-| Thay adapter lưu trữ, dễ tạo fake | Port `OrderStore` | Thêm một lớp abstraction cần duy trì |
-| Đối tượng giá trị bất biến và ổn định | `record Money(...)` hoặc concrete class | Không nhất thiết cần interface để tiêm |
-| Các giá trị liên quan về timeout/endpoint | Typed `ClientSettings` | Phải xác minh và bảo vệ bất biến |
-| Mỗi thao tác cần một session mới | `SessionFactory.open()` | Phải ghi rõ ai đóng session và khi nào |
-| Nhiều dịch vụ phối hợp thành một hành vi rõ | Facade `PaymentProcessor.authorize(...)` | Facade phải có trách nhiệm thật, không chỉ là túi getter |
-| Một use case muốn lấy tùy ý mọi dịch vụ | Tránh truyền container/registry vào domain | Composition root cần lắp ghép tường minh hơn |
+| Swap persistence adapter; easy fakes | `OrderStore` port | One extra abstraction layer to maintain |
+| Immutable, stable value object | `record Money(...)` or concrete class | No interface required just for injection |
+| Related timeout/endpoint values | Typed `ClientSettings` | Must validate and preserve immutability |
+| Each operation needs a fresh session | `SessionFactory.open()` | Must document who closes the session and when |
+| Multiple services combine into one clear capability | Facade `PaymentProcessor.authorize(...)` | Facade must hold real responsibility, not just be a bag of getters |
+| A use case wants arbitrary access to all services | Avoid passing container/registry into domain | Composition root must wire dependencies more explicitly |
 
-Ví dụ sự khác biệt giữa hai constructor:
+Compare the two constructors:
 
 ~~~java
-// Che giấu dependency thực:
+// Hides real dependencies:
 CheckoutService(Dependencies dependencies);
 
-// Bộc lộ hợp đồng của consumer:
+// Exposes consumer contracts:
 CheckoutService(OrderStore store, ReceiptPublisher publisher, Clock clock);
 ~~~
 
-Các kiểu ở đây là minh họa; chương trình đầy đủ ở mục 7. Constructor thứ hai **không chứng minh mọi implementation đều đúng**, nhưng giúp compiler, người review và test nhìn thấy chính xác những cộng tác viên bắt buộc.
+These types are illustrative; the full program appears in Section 7. The second constructor **does not prove every implementation is right**, yet lets the compiler, reviewers, and tests see the exact required collaborators.
 
-### Khi nào không nên trừu tượng hóa?
+### When should you NOT abstract?
 
-Đừng tạo `IOrderFormatter`, `OrderFormatterImpl` và một binding DI chỉ vì formatter là một class. Nếu formatter là thuật toán thuần, không có policy thay đổi và rất dễ test trực tiếp, concrete class có thể đủ. Tạo abstraction khi có **ranh giới biến động, trách nhiệm hoặc khả năng thay thế có ý nghĩa**.
+Do not create `IOrderFormatter`, `OrderFormatterImpl`, and a DI binding simply because the formatter is a class. If the formatter is a pure algorithm with no varying policy and easy direct tests, the concrete class is enough. Introduce abstractions when there is a **meaningful variation boundary, responsibility split, or substitution need**.
 
-Ngược lại, không nên chờ đến khi có ba implementation mới tạo port cho database/network: **khả năng thay một dependency có side effect trong test** cũng là lý do chính đáng.
+Conversely, do not wait for three implementations before creating a port for databases or networks: **being able to substitute a side-effecting dependency in tests** is already a valid reason.
 
-## 3. Checklist B — Chọn nơi lắp ghép object graph
+## 3. Checklist B — Choosing where to assemble the object graph
 
-**Composition root** là nơi ứng dụng xác định **implementation nào được dùng**, tạo resource và nối các dependency. Với Java thuần, đó có thể là `main()` hoặc một hàm bootstrap. Với ứng dụng dùng DI container, đó có thể là module cấu hình, registration, bean definitions hoặc nơi tạo application context.
+The **composition root** is where the application determines **which implementations are used**, creates resources, and wires dependencies. In plain Java, this may be `main()` or a bootstrap function. In a DI container application, it may be configuration modules, registrations, bean definitions, or where the application context is built.
 
-### Câu hỏi review composition root
+### Composition root review questions
 
-- **[ ] Lớp nghiệp vụ có tự gọi `new` để tạo database client, HTTP client, queue publisher không?** Nếu có, cân nhắc chuyển việc chọn adapter ra root.
-- **[ ] Service có tự đọc `System.getenv` hoặc file cấu hình triển khai không?** Validation config và chọn adapter nên nằm ở biên ứng dụng.
-- **[ ] Có một nơi rõ ràng kiểm tra cấu hình trước khi mở resource không?** Cấu hình thiếu hoặc sai nên bị chặn trước I/O khi có thể.
-- **[ ] Dependency được tạo **một lần hay nhiều lần** có chủ đích?** Root phải quyết định identity theo scope, không vô tình tạo hai kho trạng thái độc lập.
-- **[ ] Lớp library có ép ứng dụng dùng một backend hay secret source cố định không?** Library nên nhận config/ports tường minh; factory nội bộ được tạo helper nhưng không nên tự chọn hạ tầng của caller.
-- **[ ] Khi cần cấu hình khác nhau ở hai ứng dụng/test, có tạo được hai object graph độc lập không?** Tránh mutable global registry hoặc Singleton pattern dùng sai chỗ.
-- **[ ] Nếu có DI container, business service có đang gọi `container.getBean(...)` không?** Container nên phục vụ root, không trở thành dependency locator bên trong domain.
-- **[ ] Có test lắp ghép tối thiểu hoặc smoke test khởi tạo các binding quan trọng không?**
+- **[ ] Do business classes call `new` directly to construct database clients, HTTP clients, or queue publishers?** If so, consider moving adapter selection to the root.
+- **[ ] Do services read `System.getenv` or deployment config files themselves?** Config validation and adapter selection belong at the application boundary.
+- **[ ] Is there a clear place validating configuration before opening resources?** Missing or invalid config should be rejected before I/O whenever possible.
+- **[ ] Are dependencies created **once or multiple times** deliberately?** The root must enforce scoped identity rather than accidentally creating two separate state stores.
+- **[ ] Does a library class force applications into a fixed backend or secret source?** Libraries should accept explicit configs/ports; internal factories may create helpers without dictating the caller's infrastructure.
+- **[ ] When two apps or tests need different configs, can two independent object graphs be built?** Avoid mutable global registries or misapplied Singleton patterns.
+- **[ ] If using a DI container, are business services calling `container.getBean(...)`?** The container should serve the root, not act as a dependency locator inside the domain.
+- **[ ] Is there at least a minimal wiring or smoke test initializing critical bindings?**
 
-### Manual DI không phải trạng thái kém hoàn chỉnh
+### Manual DI is not an incomplete state
 
 ~~~java
-// Minh họa lắp ghép bằng Java thuần.
+// Illustrates plain Java wiring.
 OrderStore store = createOrderStore(settings);
 ReceiptPublisher publisher = createPublisher(settings);
 Clock clock = Clock.systemUTC();
@@ -107,122 +107,122 @@ Clock clock = Clock.systemUTC();
 OrderService service = new OrderService(store, publisher, clock);
 ~~~
 
-Một ứng dụng nhỏ có thể dừng ở manual DI nếu cấu hình dễ đọc, phạm vi và cleanup rõ ràng. DI container hữu ích khi số lượng binding, scope, module, lifecycle callback hoặc yêu cầu cấu hình vượt khả năng quản lý thuận tiện bằng tay. **Container không thay thế việc lựa chọn contract và ownership**; nó chỉ tự động hóa một phần lắp ghép và vòng đời theo quy tắc của nó.
+A small application can stay on manual DI if configuration is easy to read and scopes and cleanup are clear. A DI container pays off when the volume of bindings, scopes, modules, lifecycle callbacks, or configuration needs outgrows comfortable manual management. **Containers do not replace choosing contracts and ownership**; they only automate parts of assembly and lifecycle per their rules.
 
-### Lưu ý về nhiều entrypoint
+### Note on multiple entry points
 
-Web server, CLI command, background job và integration test có thể có **điểm bắt đầu khác nhau**. Không cần cưỡng ép chúng dùng một global root duy nhất. Mỗi entrypoint có thể có bootstrap riêng, nhưng nên **tái sử dụng các factory/hợp đồng lắp ghép rõ ràng**, tránh tạo ra những cấu hình ngầm mâu thuẫn.
+A web server, CLI command, background job, and integration test can have **different starting points**. Do not force them into one monolithic global root. Each entry point may have its own bootstrap, while **reusing explicit wiring factories/contracts** to avoid conflicting implicit configurations.
 
-## 4. Checklist C — Chọn scope và identity của instance
+## 4. Checklist C — Choosing instance scope and identity
 
-Scope trả lời: **một dependency được tái sử dụng trong giới hạn nào?** Nó không tự bảo đảm thread safety, tính bất biến hoặc tính đúng của giao dịch.
+Scope answers: **within what boundary is a dependency reused?** It does not automatically guarantee thread safety, immutability, or transactional correctness.
 
-| Scope | Ý nghĩa thường gặp | Ví dụ | Cần cảnh giác |
+| Scope | Typical meaning | Examples | What to watch for |
 | --- | --- | --- | --- |
-| **Application/singleton-scoped** | Cùng binding/context dùng lại một instance | Connection pool, stateless service, cache có chính sách rõ | Chia sẻ state mutable, thread safety, teardown |
-| **Request-scoped** | Một instance trong mỗi request | Request metadata, unit of work, một số transaction context | Bị singleton giữ tham chiếu quá lâu |
-| **Operation/transient** | Mỗi lần mở/tạo có instance riêng | Session/stream cho một thao tác, stateful processor | Tạo tốn kém, quên cleanup, chi phí mở tài nguyên |
-| **Factory/provider-scoped** | Factory có scope riêng và cấp sản phẩm theo contract | Pool dùng chung cấp session từng lần | Nhầm scope factory với scope sản phẩm |
-| **Custom scope** | Theo job, tenant session, transaction hoặc ranh giới khác | Context của một batch job | Kết thúc scope không rõ, async task chạy quá hạn |
+| **Application/singleton-scoped** | Same binding/context reuses one instance | Connection pools, stateless services, policy-bound caches | Shared mutable state, thread safety, teardown |
+| **Request-scoped** | One instance per request | Request metadata, unit of work, certain transaction contexts | Retained too long by a singleton |
+| **Operation/transient** | Fresh instance per open/creation | Per-operation sessions/streams, stateful processors | Costly creation, forgotten cleanup, resource open cost |
+| **Factory/provider-scoped** | Factory has its own scope and issues products per contract | Shared pool issuing per-call sessions | Confusing factory scope with product scope |
+| **Custom scope** | Per job, tenant session, transaction, or other boundary | Batch job context | Unclear scope end, async tasks outliving scope |
 
-### Checklist xác định scope
+### Scope checklist
 
-- **[ ] Object có mutable state hay không?** Nếu có, state thuộc toàn ứng dụng, request, user hay một thao tác?
-- **[ ] Nhiều luồng có truy cập chung không?** Nếu có, implementation có hợp đồng thread safety hoặc đồng bộ hóa thích hợp không?
-- **[ ] Có cần chia sẻ **đúng cùng reference** giữa nhiều consumer không?** Kiểm tra identity bằng `==` ở wiring test nếu đây là yêu cầu.
-- **[ ] Hai registration cùng class có được phép tách instance không?** Singleton của DI container thường là chính sách theo binding/context, **không phải một object duy nhất trong toàn JVM**.
-- **[ ] Một singleton có đang giữ dependency ngắn hạn hơn nó không?** Đây là *captive dependency*: ví dụ singleton giữ `RequestContext` của request đầu tiên.
-- **[ ] Factory cấp sản phẩm mới hay trả instance cached?** Không thể suy chỉ từ tên `Provider`/`Supplier`.
-- **[ ] Khi request kết thúc, mọi tham chiếu tới resource request-scoped có còn bị giữ bởi job hoặc callback không?**
-- **[ ] Một cache/pool dùng chung có được phép phục vụ nhiều tenant không?** Nếu không, cần isolation hoặc phân vùng rõ ràng.
+- **[ ] Does the object hold mutable state?** If so, does that state belong to the whole app, a request, a user, or one operation?
+- **[ ] Will multiple threads access it concurrently?** If so, does the implementation have thread-safety guarantees or proper synchronization?
+- **[ ] Must multiple consumers share the **exact same reference**?** Assert reference identity with `==` in wiring tests if required.
+- **[ ] Are two registrations of the same class allowed separate instances?** A DI container singleton is usually scoped per binding/context, **not a single JVM-wide instance**.
+- **[ ] Is a singleton holding a dependency shorter-lived than itself?** That is a *captive dependency*: e.g., a singleton retaining the first request's `RequestContext`.
+- **[ ] Does the factory issue fresh products or cached instances?** Never infer this solely from the name `Provider` or `Supplier`.
+- **[ ] When a request finishes, can any job or callback retain references to request-scoped resources?**
+- **[ ] Is a shared cache/pool allowed to serve multiple tenants?** If not, enforce explicit isolation or partitioning.
 
 ~~~mermaid
 flowchart TD
-    Root["Application root"] --> Pool["Pool dùng chung"]
-    Root --> Service["OrderService dùng chung"]
+    Root["Application root"] --> Pool["Shared pool"]
+    Root --> Service["Shared OrderService"]
     ReqA["Request A"] --> CtxA["RequestContext A"]
     ReqB["Request B"] --> CtxB["RequestContext B"]
-    ReqA -->|"truyền context theo lời gọi"| Service
-    ReqB -->|"truyền context theo lời gọi"| Service
-    Service -->|"mở session cho mỗi thao tác"| Factory["SessionFactory"]
-    Factory -->|"mượn tài nguyên"| Pool
+    ReqA -->|"passes context per call"| Service
+    ReqB -->|"passes context per call"| Service
+    Service -->|"opens session per operation"| Factory["SessionFactory"]
+    Factory -->|"borrows resource"| Pool
 ~~~
 
-Ở sơ đồ này, **service dùng chung** không giữ trực tiếp `RequestContext`. Nó nhận dữ liệu request qua tham số, trong khi factory được phép dùng chung để tạo session cho từng tác vụ. Cần tránh giả định rằng “ít instance hơn” luôn nhanh hơn hoặc an toàn hơn: một session mutable dùng chung có thể phá isolation, còn nhiều kết nối được mở trực tiếp có thể quá tốn kém.
+In this diagram, the **shared service** does not store `RequestContext`. It accepts request data as a parameter, while the factory can be shared to create per-task sessions. Avoid assuming "fewer instances" is always faster or safer: sharing a mutable session breaks isolation, whereas opening raw connections repeatedly can be far too expensive.
 
-## 5. Checklist D — Xác định quyền sở hữu và cleanup
+## 5. Checklist D — Defining ownership and cleanup
 
-**Ownership** trả lời: *ai phải đảm bảo `close()` hoặc thao tác giải phóng được thực hiện?* Nơi tạo, nơi dùng và owner có thể trùng hoặc khác nhau.
+**Ownership** answers: *who must ensure `close()` or resource release runs?* Creator, user, and owner may be the same or different.
 
-| Tình huống | Owner điển hình | Quy tắc |
+| Situation | Typical owner | Rule |
 | --- | --- | --- |
-| Composition root tự tạo pool/client dùng chung | Composition root/lifecycle manager | Đóng sau khi consumer ngừng sử dụng |
-| Service mở session mới qua typed factory có hợp đồng caller-owned | Service trong phạm vi thao tác | Dùng `try-with-resources`, kể cả khi lỗi |
-| Service chỉ mượn connection pool từ constructor | Owner bên ngoài service | Service không tự đóng pool sau một request |
-| Factory mở resource rồi cấu hình thất bại trước khi trả | Factory | Dọn tất cả resource đã mở dở |
-| Container tự tạo managed bean có lifecycle callback | Container theo registration/framework | Xem quy tắc disposal thực tế |
-| Caller cấp instance có sẵn cho container | Theo hợp đồng chuyển giao | Không mặc định container được quyền đóng resource bên ngoài |
+| Composition root creates shared pool/client | Composition root / lifecycle manager | Close after all consumers stop using it |
+| Service opens new session via caller-owned typed factory | Service for the duration of the operation | Use `try-with-resources`, including error paths |
+| Service merely borrows connection pool via constructor | Owner outside the service | Service never closes the pool after one request |
+| Factory opens a resource and fails mid-setup before returning | Factory | Clean up all partially opened resources |
+| Container creates managed bean with lifecycle callbacks | Container per registration/framework | Check actual framework disposal rules |
+| Caller supplies pre-built instance to container | Per handoff contract | Never assume the container may close external resources |
 
-### Checklist ownership
+### Ownership checklist
 
-- **[ ] API trả về `AutoCloseable` có ghi rõ *owned* hay *borrowed* không?**
-- **[ ] Nếu factory tạo mới mỗi lần, từng instance có owner và giới hạn sống cụ thể không?**
-- **[ ] Nếu resource dùng chung, các consumer có biết rằng họ chỉ được mượn không?**
-- **[ ] Nếu bước khởi tạo thứ hai thất bại, những resource được mở trước đó có được dọn không?**
-- **[ ] Nếu thao tác nghiệp vụ thất bại, cleanup có chạy trong `finally`/`try-with-resources` không?**
-- **[ ] Nếu `close()` cũng ném lỗi, ngoại lệ gốc có được giữ lại hoặc ghi nhận phù hợp không?**
-- **[ ] Các tác vụ async có còn dùng resource sau khi method trả về không?** Nếu có, không đóng quá sớm.
-- **[ ] Khi container/context kết thúc, đã ngừng nhận tác vụ mới, xử lý tác vụ đang chạy và đóng dependency nền đúng thứ tự chưa?**
-- **[ ] Có test/metric phát hiện tài nguyên đang active tăng mãi không?**
+- **[ ] Do APIs returning `AutoCloseable` specify *owned* vs. *borrowed*?**
+- **[ ] If a factory creates fresh instances each call, does every instance have a clear owner and lifetime?**
+- **[ ] For shared resources, do consumers know they are only borrowing access?**
+- **[ ] If a second initialization step fails, are earlier opened resources cleaned up?**
+- **[ ] When a business operation fails, does cleanup run in `finally`/`try-with-resources`?**
+- **[ ] If `close()` also throws, is the primary exception preserved or handled properly?**
+- **[ ] Do async tasks continue using the resource after the method returns?** If so, do not close early.
+- **[ ] On container/context shutdown, are new tasks rejected, in-flight tasks drained, and underlying dependencies closed in proper order?**
+- **[ ] Do tests or metrics detect steadily climbing active resources?**
 
-### Không suy ownership từ annotation
+### Never infer ownership from annotations
 
-Một factory singleton-scoped có thể cấp hàng nghìn session caller-owned. Container quản lý **factory** không tự theo dõi mọi sản phẩm do factory thủ công tạo ngoài cơ chế đăng ký của nó. Ngược lại, một framework có thể quản lý lifecycle cho object được tạo theo registration cụ thể. Cần kiểm tra contract của **factory**, **binding** và **container đang sử dụng**.
+A singleton-scoped factory may issue thousands of caller-owned sessions. A container managing the **factory** does not automatically track every product manually instantiated by that factory outside container registration. Conversely, a framework may manage lifecycles for objects instantiated through specific registrations. Inspect the contracts of the **factory**, **binding**, and **container in use**.
 
-### Tài nguyên đóng quá sớm cũng nguy hiểm
+### Closing resources too early is equally dangerous
 
 ~~~java
-// Pseudocode: sai nếu việc bất đồng bộ còn dùng session.
+// Pseudocode: wrong if async work still uses the session.
 try (OrderSession session = factory.open()) {
     return CompletableFuture.runAsync(
             () -> session.insert(order));
 }
-// session có thể bị đóng trước khi tác vụ chạy.
+// session may be closed before the task executes.
 ~~~
 
-Đây là đoạn minh họa trong phương thức giả định, không phải ví dụ Java chạy độc lập. `try-with-resources` chỉ biết phạm vi khối lệnh đồng bộ. Với async, thường cần **mở và đóng session trong chính tác vụ** hoặc có owner điều phối tới khi công việc cuối cùng hoàn tất.
+This illustrates a hypothetical method, not a standalone runnable Java example. `try-with-resources` only knows synchronous block scope. With async work, you typically need to **open and close the session inside the task itself** or coordinate ownership until final completion.
 
-## 6. Ma trận quyết định: rủi ro nào cần ưu tiên?
+## 6. Decision matrix: which risks take priority?
 
-Không cần tranh luận trừu tượng “mọi singleton đều xấu” hoặc “mọi class phải có interface”. Hãy xem **chi phí thay đổi và hậu quả khi chọn sai**.
+There is no need for abstract debates like "all singletons are bad" or "every class must have an interface." Look at **cost of change and the consequences of getting it wrong**.
 
-| Quyết định | Lợi ích | Chi phí/đánh đổi | Dấu hiệu phải kiểm tra thêm |
+| Decision | Benefit | Cost/tradeoff | Signal requiring deeper review |
 | --- | --- | --- | --- |
-| Interface/port nhỏ | Thay adapter, test fake, ranh giới rõ | Thêm kiểu và hợp đồng cần bảo trì | Port chỉ bọc một class không có lý do biến động |
-| Inject concrete class | Ít ceremony, dễ đọc | Khó thay khi concrete phụ thuộc hạ tầng | Test phải mở mạng/database thật |
-| Manual composition root | Rõ wiring, không lệ thuộc framework | Root có thể dài khi ứng dụng lớn | Wiring bị lặp ở nhiều entrypoint |
-| DI container | Tự động hóa binding/scope/lifecycle | Cấu hình ngầm, proxy, lỗi scope khó quan sát | Test chỉ chạy với container nên khó phân lập logic |
-| Singleton/application scope | Giảm chi phí tạo, chia sẻ resource | State mutable, thread safety, cleanup | Có request/user state trong object |
-| Per-operation instance | Cô lập trạng thái, vòng đời rõ | Chi phí tạo, cleanup mỗi lần | Mở socket thật liên tục thay vì dùng pool |
-| Factory typed | Tạo khi cần, giữ abstraction | Ownership sản phẩm phải rõ | Provider trả borrowed instance nhưng caller đóng |
-| Config object có kiểu | Nhóm giá trị liên quan, kiểm tra bất biến | Có thể thành “bag” nếu nhồi mọi thứ vào | Consumer nhận toàn bộ app settings không cần thiết |
+| Small interface/port | Swappable adapters, fake tests, clear boundaries | Extra types and contracts to maintain | Port merely wraps one class with no variation reason |
+| Inject concrete class | Low ceremony, readable | Hard to swap if concrete depends on infra | Tests must open real network/database |
+| Manual composition root | Clear wiring, framework-free | Root can grow long in large apps | Wiring duplicated across many entry points |
+| DI container | Automates bindings/scopes/lifecycle | Implicit config, proxies, harder-to-see scope bugs | Tests only run with container, hiding isolation issues |
+| Singleton/application scope | Cuts creation cost, shares resources | Mutable state, thread safety, cleanup | Request/user state stored inside the object |
+| Per-operation instance | Isolates state, clear lifecycle | Creation cost, per-call cleanup | Opening real sockets repeatedly instead of pooling |
+| Typed factory | On-demand creation, preserves abstraction | Product ownership must be explicit | Provider returns borrowed instance yet caller closes it |
+| Typed config object | Groups related values, validates invariants | Can become a "bag" if everything is stuffed in | Consumer receives full app settings unnecessarily |
 
-**Ưu tiên review những lỗi có hậu quả nghiêm trọng**: lộ dữ liệu giữa request/tenant, double charge, mất audit, rò rỉ connection, đóng sai pool, hoặc chạy production với adapter mặc định không bền vững. Cải thiện tên interface/constructor là hữu ích nhưng không quan trọng hơn sự an toàn của trạng thái và resource.
+**Prioritize reviewing high-impact failures**: cross-request/tenant data leaks, double charges, lost audits, connection leaks, closing the wrong pool, or running production with an unresilient default adapter. Polishing interface or constructor names helps, yet never outweighs state and resource safety.
 
-## 7. Thực hành Java 17: quyết định cả bốn trục trong một object graph
+## 7. Java 17 practice: deciding all four axes in one object graph
 
-Tình huống: service nhận đơn hàng, dùng một **session mới cho mỗi lần lưu**, phát biên nhận sau khi lưu, và lấy thời gian từ `Clock`. Hai lần gọi khác nhau có request context riêng; composition root tạo một pool giả dùng chung để cấp session. Ta cố ý dùng Java thuần để thấy rõ quyết định ở đâu.
+Scenario: a service accepts orders, uses a **fresh session for every save**, publishes a receipt afterward, and gets timestamps from `Clock`. Different calls carry distinct request contexts; the composition root creates a shared fake pool to issue sessions. We intentionally use plain Java so every decision stays visible.
 
-Thiết kế:
+Design:
 
-| Thành phần | Contract | Scope | Owner |
+| Component | Contract | Scope | Owner |
 | --- | --- | --- | --- |
-| `OrderService` | Nhận `OrderSessionFactory`, `ReceiptPublisher` và `Clock` | Có thể dùng chung trong mô hình tuần tự này | Composition root |
-| `InMemorySessionPool` | Factory cấp `OrderSession` và giữ dữ liệu | Một instance dùng chung trong ứng dụng demo | Composition root đóng |
-| `OrderSession` | `insert(order)` và `close()` | Một instance cho mỗi lần xử lý đơn | `OrderService.accept()` đóng |
-| `RequestContext` | Dữ liệu request, `requesterId` | Một giá trị cho từng lời gọi | Caller cung cấp, không cần `close()` |
-| `RecordingPublisher` | Phát biên nhận, trong ví dụ chỉ ghi danh sách | Một fake dùng chung trong test | Test/composition root |
-| `Clock` | Nguồn thời gian | Chia sẻ được trong ví dụ | Composition root |
+| `OrderService` | Accepts `OrderSessionFactory`, `ReceiptPublisher`, and `Clock` | Shareable in this sequential model | Composition root |
+| `InMemorySessionPool` | Factory issuing `OrderSession` and holding data | Single shared instance in demo app | Closed by composition root |
+| `OrderSession` | `insert(order)` and `close()` | One instance per order processing call | Closed by `OrderService.accept()` |
+| `RequestContext` | Request data, `requesterId` | One value per invocation | Supplied by caller; no `close()` needed |
+| `RecordingPublisher` | Publishes receipts; records to a list in demo | Shared fake in test | Test/composition root |
+| `Clock` | Time source | Shareable in demo | Composition root |
 
 ~~~mermaid
 flowchart LR
@@ -233,11 +233,11 @@ flowchart LR
     Factory --> Service["OrderService"]
     Publisher --> Service
     Clock --> Service
-    Request["RequestContext theo lời gọi"] --> Service
-    Service -->|"open/close mỗi lần"| Session["OrderSession"]
+    Request["Per-call RequestContext"] --> Service
+    Service -->|"open/close each time"| Session["OrderSession"]
 ~~~
 
-Lưu toàn bộ mã sau vào một tệp `Main.java`. Các kiểu ngoài `Main` được khai báo package-private để có thể chạy trong một file. Khi tách thành thư viện/ứng dụng thực, hãy chọn package và mức truy cập phù hợp cho API công khai.
+Save all code below into a single `Main.java` file. Types other than `Main` are package-private so it runs in a single file. When splitting into a real library or application, pick appropriate packages and visibility for public APIs.
 
 ~~~java
 import java.time.Clock;
@@ -285,7 +285,7 @@ interface OrderSession extends AutoCloseable {
 
 @FunctionalInterface
 interface OrderSessionFactory {
-    // Hợp đồng: open trả một session MỚI do caller sở hữu.
+    // Contract: open returns a FRESH session owned by the caller.
     OrderSession open();
 }
 
@@ -294,8 +294,8 @@ interface ReceiptPublisher {
     void publish(Receipt receipt);
 }
 
-// Fake pool cho demo: giữ dữ liệu chung, cấp session ngắn hạn.
-// Không có concurrency/transaction thật.
+// Demo fake pool: holds shared data, issues short-lived sessions.
+// No real concurrency or transactions.
 final class InMemorySessionPool implements AutoCloseable {
     private final Map<String, Order> rows = new HashMap<>();
     private int opened;
@@ -392,13 +392,13 @@ final class OrderService {
         Objects.requireNonNull(order, "order");
         Objects.requireNonNull(request, "request");
 
-        // Session caller-owned chỉ sống trong một lần xử lý.
+        // Caller-owned session lives only within a single processing call.
         try (OrderSession session =
                      Objects.requireNonNull(sessions.open(), "session")) {
             session.insert(order);
         }
 
-        // Dữ liệu request không được giữ trong field của service.
+        // Request data is never stored in a service field.
         Receipt receipt = new Receipt(
                 order.id(), request.requesterId(), Instant.now(clock));
         publisher.publish(receipt);
@@ -412,7 +412,7 @@ public class Main {
                 Instant.parse("2026-06-01T00:00:00Z"), ZoneOffset.UTC);
         RecordingPublisher notices = new RecordingPublisher();
 
-        // Composition root sở hữu pool, không phải OrderService.
+        // Composition root owns the pool, not OrderService.
         InMemorySessionPool pool = new InMemorySessionPool();
         try (pool) {
             OrderSessionFactory factory = pool::open;
@@ -430,7 +430,7 @@ public class Main {
             check(pool.openedCount() == 1 && pool.releasedCount() == 1,
                     "Session must be closed once");
 
-            // Không lưu lại context của alice cho request tiếp theo.
+            // Never retain alice's context for the next request.
             OrderService otherService =
                     new OrderService(factory, notices, fixed);
             Receipt second = otherService.accept(
@@ -440,7 +440,7 @@ public class Main {
             check(pool.openedCount() == 2 && pool.releasedCount() == 2,
                     "Each operation needs its own closed session");
 
-            // Đường lỗi: insert thất bại nhưng session vẫn được đóng.
+            // Error path: insert fails yet session still closes.
             boolean duplicateRejected = false;
             try {
                 service.accept(new Order("O-1", 3),
@@ -454,7 +454,7 @@ public class Main {
             check(notices.sent().size() == 2,
                     "Failed insert must not publish receipt");
 
-            // Thiếu dữ liệu request bị chặn trước khi mở session.
+            // Missing request data is rejected before opening a session.
             int before = pool.openedCount();
             boolean requestRejected = false;
             try {
@@ -465,7 +465,7 @@ public class Main {
             check(requestRejected && pool.openedCount() == before,
                     "Invalid request must not open resources");
 
-            // Root có quyền đóng pool sau khi các consumer đã xong.
+            // Root retains authority to close pool after consumers finish.
             check(!pool.isClosed(), "Pool must be open inside root scope");
         }
         check(pool.isClosed(), "Composition root must close pool");
@@ -483,182 +483,182 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 Main.java
 java Main
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS
 ~~~
 
-### Đọc lại bốn quyết định qua ví dụ
+### Reviewing all four decisions in the example
 
-**Contract.** `OrderService` chỉ nhận `OrderSessionFactory`, `ReceiptPublisher` và `Clock`. Nó không biết `InMemorySessionPool` là implementation cụ thể, cũng không nhận `ApplicationContext` để tự tìm repository. `RequestContext` là **tham số từng lần gọi**, không phải dependency sống cùng service.
+**Contract.** `OrderService` accepts only `OrderSessionFactory`, `ReceiptPublisher`, and `Clock`. It neither knows `InMemorySessionPool` as the concrete implementation nor receives `ApplicationContext` to look up repositories itself. `RequestContext` is a **per-call parameter**, not a dependency sharing the service's lifetime.
 
-**Composition root.** `Main` tạo pool, publisher và clock; chọn `pool::open` làm factory; tạo hai service dùng cùng factory. `OrderService` không tự tạo pool hay quyết định loại lưu trữ.
+**Composition root.** `Main` creates the pool, publisher, and clock; selects `pool::open` as the factory; and builds two services sharing that factory. `OrderService` neither creates the pool nor decides the storage type.
 
-**Scope.** Pool được chia sẻ giữa hai service. Mỗi lần `accept` tạo **một session riêng** và xử lý request context tương ứng. Đoạn kiểm tra `openedCount() == releasedCount()` chứng minh số phiên đã được hoàn trả trong demo.
+**Scope.** The pool is shared between two services. Each `accept` call opens **a separate session** and processes its own request context. Checking `openedCount() == releasedCount()` proves all sessions were returned in the demo.
 
-**Ownership.** `try (pool)` biểu diễn root sở hữu pool; `try (OrderSession session = ...)` biểu diễn service sở hữu session được factory cấp trong phạm vi thao tác. Khi đơn trùng, exception vẫn khiến `close()` của session chạy.
+**Ownership.** `try (pool)` expresses root ownership of the pool; `try (OrderSession session = ...)` expresses service ownership of each factory-issued session for the duration of the operation. On a duplicate order, the exception still triggers session `close()`.
 
-### Giới hạn và đánh đổi của mô hình
+### Model limitations and tradeoffs
 
-- `InMemorySessionPool` chỉ là **fake** dùng `HashMap` và bộ đếm; nó **không thread-safe**, không phải connection pool thật và không mô phỏng transaction. Không dùng trực tiếp mã này cho production.
-- Sau khi `session.insert(order)` thành công, `publisher.publish(receipt)` vẫn có thể thất bại. Khi ấy đơn đã được ghi nhưng biên nhận chưa phát; DI và `try-with-resources` **không tạo transaction xuyên qua hai hệ thống**. Nếu cần tin cậy, hãy thiết kế transaction/outbox, retry và idempotency tùy yêu cầu.
-- Session được đóng **trước** khi publish. Đây là một lựa chọn vòng đời trong ví dụ, không phải luật áp dụng cho mọi workflow: một số use case cần transaction bao một nhóm bước khác và phải thiết kế lại contract.
-- Với HTTP/JDBC thật, factory thường cấp wrapper/session mà `close()` trả về pool, không nhất thiết hủy kết nối vật lý. Hợp đồng ownership vẫn yêu cầu caller hoàn tất cleanup đúng lúc.
-- `Clock.fixed(...)` giúp test ổn định; production thường dùng đồng hồ hệ thống được composition root cấp.
+- `InMemorySessionPool` is only a **fake** backed by a `HashMap` and counters; it is **not thread-safe**, not a real connection pool, and does not simulate transactions. Do not use this code directly in production.
+- After `session.insert(order)` succeeds, `publisher.publish(receipt)` can still fail. The order is persisted while no receipt is published; DI and `try-with-resources` **do not create a transaction spanning two systems**. When reliability is needed, design transactions/outbox, retries, and idempotency per requirements.
+- The session is closed **before** publishing. That is one lifecycle choice in this example, not a rule for all workflows: some use cases need a transaction spanning multiple steps and must design contracts accordingly.
+- With real HTTP/JDBC, factories often issue wrappers/sessions whose `close()` returns them to a pool rather than destroying physical connections. The ownership contract still requires callers to finish cleanup on time.
+- `Clock.fixed(...)` stabilizes tests; production usually uses a system clock supplied by the composition root.
 
-## 8. Điểm kiểm tra trước khi viết DI container configuration
+## 8. Checkpoint before writing DI container configuration
 
-Một DI container có thể đăng ký nhiều object theo scope, nhưng **không nên chuyển sang container trước khi mô tả được các quyết định bằng ngôn ngữ độc lập framework**.
+A DI container can register objects across scopes, yet **you should not move to a container before you can describe these decisions in framework-independent terms**.
 
-Một mẫu bản ghi quyết định (*decision record*) ngắn:
+A short *decision record* template:
 
-| Trường | Ví dụ cho OrderService |
+| Field | Example for OrderService |
 | --- | --- |
 | **Consumer** | `OrderService` |
-| **Hợp đồng bắt buộc** | `OrderSessionFactory`, `ReceiptPublisher`, `Clock` |
-| **Nguồn lựa chọn implementation** | Composition root của ứng dụng |
-| **Phạm vi consumer** | Dùng chung nếu stateless và dependency phù hợp |
-| **Phạm vi dependency dùng chung** | Pool theo application |
-| **Phạm vi sản phẩm factory** | Một session mỗi thao tác |
-| **Dữ liệu request** | `RequestContext` theo method parameter |
-| **Owner/cleanup** | Root đóng pool; `accept` đóng session |
-| **Đường lỗi** | Insert thất bại không publish; session vẫn đóng |
-| **Rủi ro còn lại** | Publish thất bại sau khi insert; concurrency chưa được kiểm chứng |
-| **Test cần có** | Behavior, duplicate/failure, scope identity, lifecycle, integration |
+| **Required contracts** | `OrderSessionFactory`, `ReceiptPublisher`, `Clock` |
+| **Source of implementation choice** | Application composition root |
+| **Consumer scope** | Shareable if stateless and dependencies fit |
+| **Shared dependency scope** | Application-scoped pool |
+| **Factory product scope** | One session per operation |
+| **Per-request data** | `RequestContext` via method parameter |
+| **Owner/cleanup** | Root closes pool; `accept` closes session |
+| **Error path** | Failed insert does not publish; session still closes |
+| **Remaining risks** | Publish failure after insert; concurrency unverified |
+| **Required tests** | Behavior, duplicate/failure, scope identity, lifecycle, integration |
 
-Khi chuyển sang container thật, có thể áp dụng singleton/application scope cho factory/pool nếu framework và implementation hỗ trợ; service có thể được tạo theo scope phù hợp; còn session vẫn được cấp theo từng thao tác hoặc transaction. **Không được tiêm một session caller-owned duy nhất làm singleton chỉ vì factory là singleton.**
+When moving to a real container, singleton/application scope can apply to the factory/pool if supported by the framework and implementation; the service can receive an appropriate scope; and sessions continue to be issued per operation or transaction. **Never inject a single caller-owned session as a singleton just because its factory is a singleton.**
 
-Để tránh lỗi cấu hình ngầm, nên có một **wiring smoke test** tạo application context, resolve entrypoint chính, kiểm tra các dependency bắt buộc và xác minh callback teardown. Unit test của `OrderService` vẫn có thể dùng fake bằng Java thuần mà không cần container.
+To prevent silent config bugs, add a **wiring smoke test** that builds the application context, resolves key entry points, verifies required dependencies, and checks teardown callbacks. Unit tests for `OrderService` can remain plain Java using fakes without needing a container.
 
-## 9. Checklist review theo mức ưu tiên
+## 9. Priority-ordered review checklist
 
-Với pull request có thay đổi DI, có thể dùng thứ tự kiểm tra sau:
+For pull requests introducing DI changes, review in this order:
 
-### Mức 1 — Phải giải quyết trước khi hợp nhất
+### Tier 1 — Must be resolved before merging
 
-- **[ ] Không có rò rỉ dữ liệu giữa request/user/tenant** do chia sẻ sai instance.
-- **[ ] Không có resource caller-owned bị bỏ quên hoặc resource dùng chung bị đóng sớm.**
-- **[ ] Không có đường lỗi làm phát side effect thành công giả** (ví dụ lưu thất bại nhưng vẫn gửi xác nhận).
-- **[ ] Không có fallback ngầm từ dependency production bắt buộc sang No-Op/in-memory** khi cấu hình sai.
-- **[ ] Dependency ngắn hạn không bị singleton giữ lại ngoài vòng đời hợp lệ.**
-- **[ ] Những thao tác đa luồng trên dependency dùng chung có hợp đồng thread safety.**
+- **[ ] No cross-request/user/tenant data leaks** caused by sharing the wrong instance.
+- **[ ] No forgotten caller-owned resources or prematurely closed shared resources.**
+- **[ ] No failure paths emitting false-success side effects** (e.g., save fails yet confirmation still sends).
+- **[ ] No silent fallback from a required production dependency to a No-Op/in-memory adapter** on misconfiguration.
+- **[ ] No short-lived dependencies retained by singletons beyond valid lifetimes.**
+- **[ ] Concurrent operations on shared dependencies have clear thread-safety contracts.**
 
-### Mức 2 — Cần chứng minh trước khi đưa vào vận hành
+### Tier 2 — Must be proven before going to production
 
-- **[ ] Constructor nêu rõ các dependency bắt buộc, không dùng dependency bag không giới hạn.**
-- **[ ] Composition root xác minh config trước khi mở resource khi có thể.**
-- **[ ] Factory/provider có hợp đồng tạo mới, cache, scope và ownership.**
-- **[ ] Shutdown, lỗi khởi tạo dở, timeout và async cleanup có đường xử lý.**
-- **[ ] Unit test bảo vệ behavior; wiring/integration test bảo vệ binding và resource thật.**
+- **[ ] Constructors explicitly list required dependencies, without unbounded dependency bags.**
+- **[ ] Composition root validates config before opening resources whenever possible.**
+- **[ ] Factories/providers document fresh creation, caching, scope, and ownership contracts.**
+- **[ ] Shutdown, partial init failures, timeouts, and async cleanup have defined paths.**
+- **[ ] Unit tests protect behavior; wiring/integration tests protect real bindings and resources.**
 
-### Mức 3 — Cải thiện khả năng duy trì
+### Tier 3 — Maintainability improvements
 
-- **[ ] Mỗi port có ranh giới nghiệp vụ rõ, không tạo abstraction vô ích.**
-- **[ ] Constructor không dài do một class gánh quá nhiều trách nhiệm.**
-- **[ ] Không phụ thuộc annotation/proxy khi một decorator hoặc Java thuần đơn giản là đủ.**
-- **[ ] Các tradeoff được ghi lại để người sau hiểu vì sao chọn scope và owner.**
-- **[ ] Có kế hoạch refactor theo bước nhỏ nếu mã cũ còn tự tạo dependency.**
+- **[ ] Every port has a clear business boundary, with no pointless abstractions.**
+- **[ ] Constructors are not bloated from a class holding too many responsibilities.**
+- **[ ] Annotations/proxies are not used where a simple decorator or plain Java suffices.**
+- **[ ] Tradeoffs are documented so future maintainers understand scope and owner choices.**
+- **[ ] An incremental refactoring plan exists if legacy code still creates dependencies inline.**
 
-Chia theo mức ưu tiên giúp nhóm không sa vào tranh luận tên interface trước khi xử lý một rủi ro thực sự như **cạn pool** hoặc **sai phạm vi trạng thái**.
+Tiering helps the team avoid bikeshedding over interface names before fixing genuine risks like **pool exhaustion** or **broken state scoping**.
 
-## 10. Tình huống thường gặp và cách áp dụng checklist
+## 10. Common scenarios and how to apply the checklist
 
-### 10.1. Một service chỉ có một concrete collaborator
+### 10.1. A service has only one concrete collaborator
 
-Nếu `TaxCalculator` thuần tính toán, không giữ state, không cần fake và không có khả năng thay implementation trong tương lai gần, inject concrete class có thể hợp lý. Constructor injection vẫn giúp thể hiện quan hệ phụ thuộc. Không cần tạo interface chỉ để đủ “DI”.
+If `TaxCalculator` is pure math, stateless, needs no fake, and is unlikely to swap implementations soon, injecting the concrete class makes sense. Constructor injection still makes the dependency relationship explicit. There is no need to add an interface just to satisfy "DI."
 
-**Đổi quyết định khi:** thuật toán thuế phụ thuộc quốc gia/provider, cần giả lập lỗi hoặc cần thay implementation theo cấu hình.
+**Revisit when:** tax rules vary by country/provider, failure simulation is needed, or implementations must swap by configuration.
 
-### 10.2. Hai service cần cùng kho trạng thái trong bộ nhớ
+### 10.2. Two services need the same in-memory state store
 
-Composition root nên tạo **một instance** và đưa đúng cùng reference vào cả hai nếu chia sẻ là chủ đích. Test wiring nên kiểm tra identity/trạng thái xuyên service. Không bắt buộc dùng Singleton pattern; scope do root/container quyết định.
+The composition root should create **one instance** and pass the exact same reference to both if sharing is intentional. Wiring tests should assert identity/state across services. Using the Singleton pattern is not required; scope is decided by the root/container.
 
-**Rủi ro:** nếu kho mutable và phục vụ nhiều request, cần thread safety, isolation và giới hạn dữ liệu phù hợp.
+**Risk:** if the store is mutable and serves multiple requests, ensure thread safety, isolation, and proper data bounds.
 
-### 10.3. Đưa một JDBC Connection vào constructor singleton service
+### 10.3. Injecting a JDBC Connection into a singleton service constructor
 
-Một connection/session có trạng thái transaction thường không phù hợp chia sẻ toàn ứng dụng. Có thể inject **DataSource/pool hoặc typed session factory** phù hợp, rồi mượn/trả connection cho từng thao tác theo contract.
+A transaction-stateful connection/session rarely fits application-wide sharing. Inject an appropriate **DataSource/pool or typed session factory**, then borrow/return connections per operation according to contract.
 
-**Rủi ro:** session bị giữ quá lâu, không trả về pool hoặc đóng nhầm pool.
+**Risk:** holding sessions too long, failing to return to pool, or closing the pool itself.
 
-### 10.4. Library muốn dùng lại giữa nhiều ứng dụng
+### 10.4. A library meant for reuse across multiple applications
 
-Library nên công khai **port hoặc API cấu hình tường minh**, không tự đọc biến môi trường và tự quyết định backend của mọi caller. Ứng dụng chọn adapter tại composition root; library có thể tạo helper nội bộ.
+Libraries should expose **explicit ports or configuration APIs**, rather than reading environment variables and picking backends for every caller. Applications choose adapters at their composition roots; libraries may build internal helpers.
 
-**Rủi ro:** mutable global registry khiến hai application/test cấu hình khác nhau ảnh hưởng lẫn nhau.
+**Risk:** a mutable global registry causes two differently configured apps or tests to interfere with each other.
 
-### 10.5. Một service singleton cần dữ liệu người dùng hiện tại
+### 10.5. A singleton service needs the current user's data
 
-Không giữ `RequestContext` của request đầu tiên trong constructor singleton. Truyền dữ liệu cần thiết qua **method parameter** hoặc dùng typed scoped provider/proxy nếu framework hỗ trợ.
+Never store the first request's `RequestContext` in a singleton constructor. Pass needed data as **method parameters** or use a typed scoped provider/proxy if supported by the framework.
 
-**Rủi ro:** captive dependency, lẫn người dùng và truy cập resource đã đóng.
+**Risk:** captive dependencies, user mix-ups, and accessing closed resources.
 
-### 10.6. Muốn chọn giữa decorator và proxy
+### 10.6. Choosing between a decorator and a proxy
 
-Decorator tường minh dễ nhìn tại root, dễ kiểm thử thuần Java. Framework proxy hữu ích cho chính sách cắt ngang được framework hỗ trợ, nhưng cần kiểm tra **đường gọi qua proxy**, self-invocation, thứ tự advice và scope.
+Explicit decorators are easy to see at the root and easy to test in plain Java. Framework proxies are helpful for framework-supported cross-cutting concerns, yet you must check **proxy call paths**, self-invocation, advice ordering, and scopes.
 
-**Rủi ro:** nghĩ annotation đã áp dụng nhưng gọi trực tiếp trên target hoặc gọi nội bộ khiến advice không chạy.
+**Risk:** assuming an annotation applies while direct target calls or internal self-calls bypass advice.
 
-## 11. Những sai lầm khi dùng checklist
+## 11. Mistakes when using the checklist
 
-**Checklist không phải công thức tạo vô hạn abstraction.** Việc đánh dấu “có interface” không chứng minh contract được thiết kế tốt. Một interface khổng lồ hoặc bag có type vẫn có thể giấu nhu cầu.
+**The checklist is not a formula for creating infinite abstractions.** Checking off "has interface" does not prove the contract is well designed. A bloated interface or typed dependency bag can still hide needs.
 
-**Scope không phải bài toán tối thiểu số instance.** Singleton giúp tái sử dụng resource đắt, nhưng state request không nên được chia sẻ chỉ để giảm khởi tạo.
+**Scope is not a game of minimizing instance counts.** Singletons reuse expensive resources, yet request state must never be shared just to save allocations.
 
-**Lifecycle không kết thúc ở `close()`.** Đối tượng có callback/async task có thể tiếp tục dùng resource sau khi method trả về. Cần gắn cleanup với **lần sử dụng cuối cùng**.
+**Lifecycle does not end at `close()`.** Objects with callbacks or async tasks can keep using resources after a method returns. Tie cleanup to **final usage completion**.
 
-**Test chỉ dùng fake chưa đủ.** Fake có thể không mô phỏng isolation, transaction hoặc lỗi mạng; khi dùng JDBC/HTTP thật cần contract/integration test.
+**Fake-only tests are insufficient.** Fakes may not mirror isolation, transactions, or network errors; real JDBC/HTTP requires contract and integration tests.
 
-**Cấu hình container không thay thế composition root có chủ đích.** Một DI container nhận registration mà application root đưa vào; nó không thể tự biết đâu là lựa chọn đúng cho scope, business constraint hoặc quyền sở hữu.
+**Container configuration does not replace an intentional composition root.** A DI container receives the registrations supplied by the application root; it cannot guess the right scopes, business constraints, or ownership rules on its own.
 
-**Đừng mặc định mọi tài nguyên do container có tham chiếu đều được container đóng.** Ownership phụ thuộc cơ chế đăng ký, việc transfer instance và lifecycle contract của framework.
+**Never assume every resource referenced by a container is closed by the container.** Ownership depends on registration mechanics, instance handoff, and framework lifecycle contracts.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài 1 — Điền ma trận bốn trục.** Một `ReportService` cần repository JDBC, formatter và đồng hồ; mỗi request có người dùng riêng. Chọn contract, nơi lắp ghép, scope của từng dependency và owner của connection pool/session. Giải thích vì sao formatter thuần có thể không cần interface.
+**Exercise 1 — Fill in the four-axis matrix.** A `ReportService` needs a JDBC repository, a formatter, and a clock; each request has its own user. Choose contracts, composition site, scope for each dependency, and owner of the connection pool/session. Explain why a pure formatter might not need an interface.
 
-**Bài 2 — Phát hiện captive dependency.** Một singleton `EmailService` nhận `RequestContext` vào constructor. Hãy chỉ ra rủi ro; thiết kế lại để request data không bị giữ quá scope.
+**Exercise 2 — Spot the captive dependency.** A singleton `EmailService` accepts `RequestContext` in its constructor. Point out the risks, and redesign it so request data is not retained beyond its scope.
 
-**Bài 3 — Đổi factory thành session dùng chung.** Trong `Main.java`, giả sử root mở một `OrderSession` duy nhất rồi inject thẳng cho `OrderService`. Liệt kê các lỗi có thể xuất hiện khi hai request dùng đồng thời, khi một thao tác đóng session và khi root đóng pool.
+**Exercise 3 — Turning a factory into a shared session.** In `Main.java`, suppose the root opens a single `OrderSession` and injects it straight into `OrderService`. List the bugs that can occur when two requests run concurrently, when one operation closes the session, and when the root closes the pool.
 
-**Bài 4 — Ownership khi lỗi.** Factory mở connection rồi khởi tạo encoder nhưng bước thứ hai ném ngoại lệ. Ai đóng connection chưa được trả cho caller? Thiết kế cơ chế cleanup để giữ ngoại lệ gốc.
+**Exercise 4 — Ownership on failure.** A factory opens a connection and then initializes an encoder, yet the second step throws an exception. Who closes the connection that was never returned to the caller? Design cleanup so the original exception is preserved.
 
-**Bài 5 — Thêm test.** Mở rộng ví dụ để `ReceiptPublisher` ném ngoại lệ sau khi insert thành công. Xác định trạng thái thực tế và mô tả các lựa chọn giao dịch/outbox; không mặc định DI có rollback.
+**Exercise 5 — Add a test.** Extend the example so `ReceiptPublisher` throws after a successful insert. Identify the resulting state and describe transaction/outbox options; do not assume DI provides rollback.
 
-**Bài 6 — Quyết định có dùng container không.** Một CLI nhỏ có 5 service, không có request scope, chỉ dùng một client cần đóng. So sánh lợi ích/chi phí giữa manual DI với container. Đề xuất tiêu chí chuyển đổi khi ứng dụng lớn lên.
+**Exercise 6 — Deciding whether to use a container.** A small CLI has 5 services, no request scope, and only one closable client. Compare benefits/costs of manual DI vs. a container. Propose criteria for migrating as the app grows.
 
-**Bài 7 — Viết decision record.** Với một use case thực tế trong dự án, ghi contract, implementation root, scope, owner, đường lỗi, test và rủi ro chưa giải quyết. Không chỉ ghi “dùng singleton” mà bỏ qua lý do.
+**Exercise 7 — Write a decision record.** For a real use case in your project, document contracts, root implementations, scopes, owners, error paths, tests, and unresolved risks. Do not merely write "use singleton" without explaining why.
 
-## 13. Tự kiểm tra hiểu bài
+## 13. Self-check comprehension
 
-**Câu 1.** Vì sao một thiết kế DI cần xem xét cả contract và scope? **Vì** nhận dependency đúng interface không bảo đảm instance được chia sẻ hoặc cô lập đúng theo trạng thái nghiệp vụ.
+**Question 1.** Why must a DI design consider both contract and scope? **Because** accepting a dependency of the right interface does not guarantee the instance is shared or isolated properly for business state.
 
-**Câu 2.** Constructor injection có cần mọi dependency đều là interface không? **Không.** Concrete class cũng có thể được inject; abstraction nên có lý do về trách nhiệm, khả năng thay thế hoặc test.
+**Question 2.** Does constructor injection require every dependency to be an interface? **No.** Concrete classes can also be injected; abstractions should be justified by responsibility, substitutability, or testing.
 
-**Câu 3.** Một factory singleton-scoped trả session mới mỗi lần. Session có tự thành singleton không? **Không.** Scope của factory và sản phẩm được nó cấp là hai hợp đồng khác nhau.
+**Question 3.** A singleton-scoped factory returns a fresh session each time. Do those sessions automatically become singletons? **No.** The factory's scope and its issued products' scope are two distinct contracts.
 
-**Câu 4.** Service dùng chung có nên giữ `RequestContext` trong field không? **Thường không** nếu context thuộc từng request; truyền qua method hoặc provider theo scope phù hợp.
+**Question 4.** Should a shared service store `RequestContext` in a field? **Usually no** if the context belongs to each request; pass it via method parameters or an appropriately scoped provider.
 
-**Câu 5.** Nếu composition root tạo pool và service mượn pool, ai đóng pool? **Composition root/lifecycle manager** theo hợp đồng; service không tự đóng resource dùng chung sau từng thao tác.
+**Question 5.** If the composition root creates a pool and a service borrows it, who closes the pool? **The composition root/lifecycle manager** per contract; the service must not close a shared resource after individual operations.
 
-**Câu 6.** `try-with-resources` xử lý điều gì và không xử lý điều gì? **Nó đóng resource caller-owned** trong phạm vi khối lệnh đồng bộ, kể cả đường ngoại lệ; nó không tự giải quyết transaction xuyên hệ thống hoặc vòng đời của công việc bất đồng bộ chạy sau khối.
+**Question 6.** What does `try-with-resources` handle, and what does it not handle? **It closes caller-owned resources** within a synchronous block scope, including exception paths; it does not solve cross-system transactions or the lifecycle of async work running after the block exits.
 
-**Câu 7.** DI container có thay thế việc chọn ownership không? **Không.** Container chỉ quản lý vòng đời theo registration và contract đã cấu hình; tài nguyên tạo ngoài quản lý vẫn cần owner rõ.
+**Question 7.** Does a DI container eliminate choosing ownership? **No.** A container only manages lifecycles according to configured registrations and contracts; resources created outside its management still need explicit owners.
 
-**Câu 8.** Loại test nào kiểm tra identity và vòng đời các binding thật? **Wiring/integration test** ở composition root/container; unit test của consumer bảo vệ behavior khi đã được cấp dependency phù hợp.
+**Question 8.** Which tests verify identity and lifecycles of real bindings? **Wiring/integration tests** at the composition root/container; consumer unit tests protect behavior once appropriate dependencies are supplied.
 
-## Ghi nhớ
+## Takeaways
 
-- **Chọn contract theo nhu cầu thực** của consumer: port nhỏ khi có ranh giới thay đổi, concrete class khi đủ, typed factory cho resource theo tác vụ, tránh dependency bag và service locator trong domain.
-- **Composition root** chọn và lắp ghép implementation, xác minh cấu hình, quyết định instance nào được dùng chung; DI container có thể tự động hóa nhưng không thay thế các quyết định này.
-- **Scope** phải đi cùng trạng thái và thread safety: chia sẻ pool/factory không giống chia sẻ session; dữ liệu request không nên bị singleton giữ lại.
-- **Ownership** phải tường minh ở cả factory, consumer và container: ai tạo, ai mượn, ai nhận chuyển giao, ai đóng khi thành công và khi lỗi.
-- **Checklist chỉ có giá trị khi gắn với bằng chứng**: unit test cho behavior, wiring test cho identity/scope, integration test cho resource thật và một decision record ngắn cho những đánh đổi quan trọng.
+- **Choose contracts based on real consumer needs:** small ports at variation boundaries, concrete classes when sufficient, typed factories for per-task resources, avoiding dependency bags and domain service locators.
+- **The composition root** selects and wires implementations, validates config, and decides which instances are shared; a DI container can automate this without replacing those decisions.
+- **Scope** must align with state and thread safety: sharing a pool/factory is not the same as sharing a session; request data must not be captured by singletons.
+- **Ownership** must be explicit across factories, consumers, and containers: who creates, who borrows, who receives handoff, and who closes on both success and failure.
+- **A checklist is only valuable when backed by evidence:** unit tests for behavior, wiring tests for identity/scopes, integration tests for real resources, and brief decision records for key tradeoffs.

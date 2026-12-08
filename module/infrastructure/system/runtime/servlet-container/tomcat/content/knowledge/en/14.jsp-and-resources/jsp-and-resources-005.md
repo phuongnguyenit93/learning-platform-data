@@ -1,26 +1,26 @@
-# Tài nguyên tĩnh qua DefaultServlet
+# Serving Static Resources via DefaultServlet
 
-Apache Tomcat là Servlet container cho ứng dụng web Java, nhưng không phải mọi HTTP request đều cần đi qua Servlet nghiệp vụ hoặc JSP. Khi client yêu cầu một tệp CSS, JavaScript, ảnh, font hay tài liệu nằm trong vùng tài nguyên công khai của ứng dụng, Tomcat thường giao request cho **DefaultServlet**. Thành phần này xác định tài nguyên web, đọc nội dung và tạo HTTP response phù hợp, bao gồm thông tin kiểu nội dung, điều kiện cache, xử lý `HEAD` và đôi khi cả yêu cầu tải một phần tệp.
+Apache Tomcat is a Servlet container for Java web applications, yet not every HTTP request needs to pass through a business Servlet or JSP. When a client requests a CSS file, JavaScript file, image, font, or document located in the application's public resource area, Tomcat typically delegates the request to **DefaultServlet**. This component locates the web resource, reads its contents, and builds an appropriate HTTP response, including content type, caching headers, `HEAD` handling, and sometimes partial file downloads.
 
-Hiểu DefaultServlet giúp giải thích vì sao `/assets/app.css` trả `404`, vì sao JSP chạy nhưng ảnh không tải, tại sao một mapping `/*` chặn mất tài nguyên tĩnh, hoặc vì sao browser vẫn hiển thị phiên bản JavaScript cũ sau khi triển khai WAR mới. Bài này tập trung vào đường đi của tài nguyên tĩnh từ URL đến WAR/JAR, các quy tắc ánh xạ Servlet, cấu hình an toàn và phương pháp kiểm tra trong production.
+Understanding `DefaultServlet` explains why `/assets/app.css` returns `404`, why JSPs work while images fail to load, why a `/*` mapping blocks static assets, or why browsers still show an older JavaScript version after deploying a new WAR. This lesson focuses on the path of static resources from URL to WAR/JAR, Servlet mapping precedence rules, safe configuration, and production verification methods.
 
-## 1. DefaultServlet là gì?
+## 1. What Is DefaultServlet?
 
-Trong Tomcat, `org.apache.catalina.servlets.DefaultServlet` là Servlet mặc định dùng để phục vụ các tài nguyên web không được một Servlet mapping cụ thể hơn xử lý. Trong cấu hình chuẩn, Tomcat khai báo Servlet tên `default` và ánh xạ nó với URL pattern `/` thông qua cấu hình `conf/web.xml` dùng chung cho các ứng dụng.
+In Tomcat, `org.apache.catalina.servlets.DefaultServlet` is the default Servlet used to serve web resources that are not handled by a more specific Servlet mapping. In a standard setup, Tomcat declares a Servlet named `default` and maps it to URL pattern `/` in the shared `conf/web.xml` configuration across applications.
 
-DefaultServlet không phải là Servlet mang nghiệp vụ của ứng dụng. Nó chủ yếu thực hiện những việc sau:
+`DefaultServlet` is not an application business-logic Servlet. It primarily performs the following tasks:
 
-- Tìm tài nguyên tương ứng với URL bên trong **web resource root** của Context.
-- Đọc và trả nội dung tệp được phép công khai như HTML, CSS, JavaScript, ảnh, font hoặc tài liệu tải xuống.
-- Trả `404` khi không có tài nguyên hợp lệ tương ứng; xử lý yêu cầu thư mục và welcome file theo cấu hình.
-- Đáp ứng các ngữ nghĩa HTTP hữu ích cho tài nguyên tĩnh như `GET`, `HEAD`, `ETag`, `Last-Modified`, conditional requests và byte ranges khi áp dụng được.
-- Phối hợp với Connector và hệ thống resource của Tomcat để tối ưu truyền tệp và cache tài nguyên nội bộ.
+- Resolves the resource corresponding to the URL inside the Context's **web resource root**.
+- Reads and returns publicly permitted files such as HTML, CSS, JavaScript, images, fonts, or downloadable documents.
+- Returns `404` when no valid matching resource exists; handles directory requests and welcome files per configuration.
+- Satisfies HTTP semantics useful for static resources such as `GET`, `HEAD`, `ETag`, `Last-Modified`, conditional requests, and byte ranges when applicable.
+- Cooperates with the Connector and Tomcat's resource subsystem to optimize file transfer and internal resource caching.
 
-**DefaultServlet không đồng nghĩa với JspServlet.** JSP được Tomcat/Jasper biên dịch thành Servlet và thường được xử lý bởi ánh xạ dạng `*.jsp`; DefaultServlet không có nhiệm vụ biên dịch JSP. Tương tự, nếu một framework đăng ký DispatcherServlet hoặc một Servlet tùy chỉnh bao phủ đường dẫn, request có thể không đến DefaultServlet.
+**DefaultServlet is not the same as JspServlet.** JSPs are compiled into Servlets by Tomcat/Jasper and are normally handled by mappings such as `*.jsp`; `DefaultServlet` is not responsible for compiling JSPs. Likewise, if a framework registers `DispatcherServlet` or a custom Servlet covering a path, requests may not reach `DefaultServlet`.
 
-## 2. Đường đi của một yêu cầu tài nguyên tĩnh
+## 2. Path of a Static Resource Request
 
-Giả sử triển khai `shop.war` thành Context `/shop`, trong đó có `assets/css/app.css`. Client gửi:
+Suppose `shop.war` is deployed as Context `/shop`, containing `assets/css/app.css`. The client sends:
 
 ```http
 GET /shop/assets/css/app.css HTTP/1.1
@@ -28,37 +28,37 @@ Host: shop.example.com
 Accept: text/css,*/*
 ```
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```mermaid
 flowchart TD
     C[Browser / reverse proxy] --> CN[Tomcat HTTP Connector]
-    CN --> H[Mapper chọn Host]
-    H --> CT[Mapper chọn Context /shop]
-    CT --> SM{Có Servlet mapping cụ thể hơn?}
-    SM -->|Có| APP[Servlet ứng dụng / JSP / framework]
-    SM -->|Không| DS[DefaultServlet mapping /]
-    DS --> RES[WebResourceRoot tìm /assets/css/app.css]
-    RES --> FOUND{Tìm được tài nguyên công khai?}
-    FOUND -->|Có| HTTP[Kiểm tra HTTP condition, range và tạo response]
-    FOUND -->|Không| ERR[404 hoặc lỗi thích hợp]
+    CN --> H[Mapper selects Host]
+    H --> CT[Mapper selects Context /shop]
+    CT --> SM{More specific Servlet mapping?}
+    SM -->|Yes| APP[Application Servlet / JSP / framework]
+    SM -->|No| DS[DefaultServlet mapping /]
+    DS --> RES[WebResourceRoot looks up /assets/css/app.css]
+    RES --> FOUND{Public resource found?}
+    FOUND -->|Yes| HTTP[Check HTTP conditions, range, and build response]
+    FOUND -->|No| ERR[404 or appropriate error]
     HTTP --> C
     ERR --> C
 ```
 
-Các bước cần phân biệt:
+Key steps to distinguish:
 
-1. Connector nhận và phân tích HTTP request.
-2. Mapper chọn virtual Host và Context phù hợp. Phần `/shop` là context path của ứng dụng.
-3. Mapper so khớp đường dẫn còn lại `/assets/css/app.css` với các servlet mapping trong Context.
-4. Nếu không có mapping exact, path-prefix hoặc extension phù hợp hơn, mapping mặc định `/` dẫn đến DefaultServlet.
-5. DefaultServlet tra cứu tài nguyên theo đường dẫn trong vùng tài nguyên của ứng dụng, kiểm tra các điều kiện HTTP rồi trả response.
+1. The Connector receives and parses the HTTP request.
+2. The Mapper selects the matching virtual Host and Context. `/shop` is the application's context path.
+3. The Mapper matches the remaining path `/assets/css/app.css` against servlet mappings in the Context.
+4. If no exact, path-prefix, or extension mapping matches better, the default `/` mapping routes to `DefaultServlet`.
+5. `DefaultServlet` looks up the resource by path within the application's resource space, evaluates HTTP conditions, and returns the response.
 
-Query string không được dùng để chọn tệp vật lý. Ví dụ `/shop/assets/css/app.css?v=2026-11` vẫn tham chiếu tài nguyên `/assets/css/app.css`; `v` là tham số phía URL, có thể ảnh hưởng cache key của browser/CDN nhưng không biến thành tên tệp mới trên đĩa.
+Query strings are not used to select physical files. For example, `/shop/assets/css/app.css?v=2026-11` still references `/assets/css/app.css`; `v` is a URL parameter that may affect browser/CDN cache keys, yet does not become part of a filename on disk.
 
-## 3. Vị trí tài nguyên trong WAR
+## 3. Resource Locations in a WAR
 
-Một WAR thông thường có thể được xây dựng từ cấu trúc sau:
+A typical WAR might be built from this structure:
 
 ```text
 src/main/webapp/
@@ -81,24 +81,24 @@ src/main/webapp/
         └── checkout.jsp
 ```
 
-Nếu WAR được triển khai ở Context `/shop`, các địa chỉ công khai thường là:
+If the WAR is deployed at Context `/shop`, public addresses are typically:
 
-| Tài nguyên trong webapp | URL client yêu cầu | Hành vi mong đợi |
+| Resource in Webapp | Client Request URL | Expected Behavior |
 |---|---|---|
-| `/index.html` | `/shop/index.html` | DefaultServlet có thể trả HTML |
-| `/assets/css/app.css` | `/shop/assets/css/app.css` | DefaultServlet trả CSS |
-| `/assets/js/app.4f82c1.js` | `/shop/assets/js/app.4f82c1.js` | DefaultServlet trả JavaScript |
-| `/assets/img/logo.svg` | `/shop/assets/img/logo.svg` | DefaultServlet trả ảnh SVG |
-| `/WEB-INF/views/checkout.jsp` | `/shop/WEB-INF/views/checkout.jsp` | Không được phục vụ trực tiếp từ URL client |
-| `/WEB-INF/lib/ui-components.jar` | `/shop/WEB-INF/lib/ui-components.jar` | Không được tải trực tiếp từ URL client |
+| `/index.html` | `/shop/index.html` | `DefaultServlet` can return HTML |
+| `/assets/css/app.css` | `/shop/assets/css/app.css` | `DefaultServlet` returns CSS |
+| `/assets/js/app.4f82c1.js` | `/shop/assets/js/app.4f82c1.js` | `DefaultServlet` returns JavaScript |
+| `/assets/img/logo.svg` | `/shop/assets/img/logo.svg` | `DefaultServlet` returns SVG image |
+| `/WEB-INF/views/checkout.jsp` | `/shop/WEB-INF/views/checkout.jsp` | Must not be served directly from client URL |
+| `/WEB-INF/lib/ui-components.jar` | `/shop/WEB-INF/lib/ui-components.jar` | Must not be downloaded directly from client URL |
 
-Các thư mục `WEB-INF` và `META-INF` ở web application root có quy tắc bảo vệ của Servlet container; chúng không phải thư mục tải xuống công khai. JSP đặt dưới `WEB-INF/views` có thể được ứng dụng sử dụng thông qua dispatch nội bộ phù hợp, nhưng browser không được truy cập trực tiếp vào JSP đó qua HTTP URL.
+The `WEB-INF` and `META-INF` directories at the web application root carry Servlet container protection rules; they are not public download directories. A JSP under `WEB-INF/views` can be used by the application via an appropriate internal dispatch, yet browsers cannot access that JSP directly by HTTP URL.
 
-**Đừng đặt mật khẩu, file `.env`, private key, backup database hoặc cấu hình nội bộ trong vùng tài nguyên công khai**, kể cả khi đặt tên file khó đoán. Cần bảo vệ dữ liệu bằng vị trí lưu trữ và kiểm soát quyền, không dựa vào việc URL chưa được ai biết.
+**Never store passwords, `.env` files, private keys, database backups, or internal configuration in the public resource tree**, even under hard-to-guess filenames. Protect data through storage location and access control, not by assuming a URL is unknown.
 
-### 3.1. Tài nguyên nằm trong JAR của ứng dụng
+### 3.1. Resources Inside Application JARs
 
-Servlet specification hỗ trợ tài nguyên tĩnh được đóng gói dưới `META-INF/resources` trong các JAR thuộc `WEB-INF/lib`. Ví dụ:
+The Servlet specification supports static resources packaged under `META-INF/resources` inside JARs in `WEB-INF/lib`. Example:
 
 ```text
 WEB-INF/lib/ui-components.jar
@@ -109,40 +109,40 @@ WEB-INF/lib/ui-components.jar
             └── icons.svg
 ```
 
-Các tài nguyên tương ứng có thể được truy cập theo đường dẫn web `/ui/components.css` hoặc `/ui/icons.svg` khi chúng được container đưa vào resource set của web application và không bị một tài nguyên ưu tiên cao hơn che khuất. Đây là cách thư viện UI đóng gói asset dùng chung mà không cần copy thủ công từng file vào thư mục public của WAR.
+Those resources can be accessed via web paths `/ui/components.css` or `/ui/icons.svg` once the container adds them to the web application's resource set and they are not shadowed by a higher-priority resource. This allows UI libraries to bundle shared assets without manually copying files into the WAR's public folder.
 
-Ví dụ đó **không có nghĩa client được phép duyệt toàn bộ nội dung JAR** hay truy cập trực tiếp `WEB-INF/lib/ui-components.jar`. Chỉ các resource theo vị trí và quy tắc Servlet web resource được công khai; thứ tự ưu tiên có thể phụ thuộc các resource set được cấu hình và những tài nguyên trùng tên.
+This example **does not mean clients are allowed to browse the entire JAR** or directly fetch `WEB-INF/lib/ui-components.jar`. Only resources matching the Servlet web resource location and rules are exposed; precedence can depend on configured resource sets and duplicate paths.
 
-### 3.2. Document base và WebResourceRoot
+### 3.2. Document Base and WebResourceRoot
 
-Context của Tomcat có `docBase`, trỏ tới thư mục web application đã bung hoặc WAR tương ứng. Tomcat sử dụng hệ thống `WebResourceRoot` (thường là `StandardRoot`) để trình bày tài nguyên của Context. Nó có thể kết hợp tài nguyên chính, tài nguyên trong JAR và các resource set được cấu hình bổ sung.
+A Tomcat Context has a `docBase` pointing to the unpacked web application directory or matching WAR. Tomcat uses `WebResourceRoot` (typically `StandardRoot`) to present the Context's resources. It can combine primary resources, JAR resources, and additionally configured resource sets.
 
-Vì vậy, **URL không phải đường dẫn tuyệt đối của hệ điều hành**. Không lấy chuỗi URL rồi tự ghép với `$CATALINA_HOME` để xác định file, đặc biệt khi ứng dụng chạy từ WAR chưa bung, có resource set bên ngoài hoặc triển khai trên nhiều instance với `CATALINA_BASE` khác nhau.
+Therefore, **a URL is not an absolute OS filesystem path**. Do not take a URL string and concatenate it onto `$CATALINA_HOME` to locate files, especially when running from an unpacked-disabled WAR, using external resource sets, or running across multiple instances with different `CATALINA_BASE` paths.
 
-## 4. Servlet mapping quyết định ai phục vụ file
+## 4. Servlet Mapping Decides Who Serves the File
 
-Quy tắc ưu tiên URL pattern trong Servlet container thường theo trình tự:
+URL pattern precedence rules in a Servlet container generally follow this order:
 
-1. **Exact mapping:** ví dụ `/assets/manifest.json`.
-2. **Longest path-prefix mapping:** ví dụ `/assets/*`, `/api/*` hoặc `/*`; prefix phù hợp dài nhất được chọn.
-3. **Extension mapping:** ví dụ `*.jsp` hoặc `*.do`.
-4. **Default mapping:** pattern `/`, thường thuộc DefaultServlet nếu không bị thay thế.
+1. **Exact mapping:** e.g., `/assets/manifest.json`.
+2. **Longest path-prefix mapping:** e.g., `/assets/*`, `/api/*`, or `/*`; the longest matching prefix wins.
+3. **Extension mapping:** e.g., `*.jsp` or `*.do`.
+4. **Default mapping:** pattern `/`, normally belonging to `DefaultServlet` unless replaced.
 
-| Request trong Context `/shop` | Mapping có thể khớp | Servlet được chọn |
+| Request in Context `/shop` | Matching Mappings | Selected Servlet |
 |---|---|---|
-| `/shop/assets/app.css` | Chỉ mapping `/` | DefaultServlet |
-| `/shop/report.jsp` | `*.jsp` và `/` | JspServlet (extension mapping) |
-| `/shop/api/orders` | `/api/*` và `/` | Servlet cho API |
-| `/shop/assets/app.css` | `/assets/*` và `/` | Servlet ánh xạ `/assets/*` |
-| `/shop/assets/app.css` | `/*` và `/` | Servlet ánh xạ `/*`, không phải DefaultServlet |
+| `/shop/assets/app.css` | Only `/` mapping | `DefaultServlet` |
+| `/shop/report.jsp` | `*.jsp` and `/` | `JspServlet` (extension mapping) |
+| `/shop/api/orders` | `/api/*` and `/` | API Servlet |
+| `/shop/assets/app.css` | `/assets/*` and `/` | Servlet mapped to `/assets/*` |
+| `/shop/assets/app.css` | `/*` and `/` | Servlet mapped to `/*`, not `DefaultServlet` |
 
-**Phân biệt `/` với `/*`:** `/` là default mapping dùng khi không có mapping cụ thể hơn; `/*` là path-prefix mapping rộng và thường được ưu tiên trước extension mapping như `*.jsp`. Vì vậy, đăng ký một Servlet tại `/*` có thể vô tình chặn cả CSS, JS, hình ảnh và JSP, trong khi đăng ký ở `/` có semantics khác.
+**Distinguish `/` from `/*`:** `/` is the default mapping used when no more specific mapping matches; `/*` is a broad path-prefix mapping that takes precedence over extension mappings like `*.jsp`. Consequently, registering a Servlet at `/*` can accidentally intercept CSS, JS, images, and JSPs, whereas registering at `/` has different semantics.
 
-### 4.1. Khi framework chiếm default mapping
+### 4.1. When Frameworks Claim the Default Mapping
 
-Một số ứng dụng Spring MVC đăng ký `DispatcherServlet` với mapping `/`. Khi đó request chưa khớp Servlet khác sẽ đến DispatcherServlet của framework, không tự động đi vào DefaultServlet của Tomcat. Framework cần có resource handler hoặc cơ chế chuyển request tài nguyên tĩnh cho default servlet phù hợp.
+Some Spring MVC applications register `DispatcherServlet` with mapping `/`. Requests not matching another Servlet then go to the framework's `DispatcherServlet` rather than automatically hitting Tomcat's `DefaultServlet`. The framework needs resource handlers or a mechanism to delegate static asset requests to the appropriate default servlet.
 
-Ví dụ Java config Spring MVC (minh họa riêng cho framework):
+Example Spring MVC Java config (framework-specific illustration):
 
 ```java
 @Configuration
@@ -156,15 +156,15 @@ public class WebMvcConfig implements WebMvcConfigurer {
 }
 ```
 
-Cấu hình trên yêu cầu Spring MVC phục vụ asset từ resource location đã khai báo. Đó là logic resource handler của **Spring**, không phải bằng chứng Tomcat DefaultServlet được gọi. Với cấu hình khác, framework có thể dùng named dispatcher để chuyển tiếp tới Servlet tên `default`; cần xem framework đang cấu hình theo cách nào.
+This configuration instructs Spring MVC to serve assets from the declared resource location. That is **Spring's** resource handler logic, not evidence that Tomcat's `DefaultServlet` was called. Under other setups, the framework might use a named dispatcher to forward to the servlet named `default`; check which configuration the framework uses.
 
-Khi asset trả `404`, hãy xác định request thực sự đã đến Servlet nào trước khi kết luận DefaultServlet không tìm thấy file.
+When an asset returns `404`, determine which Servlet actually received the request before concluding `DefaultServlet` could not find the file.
 
-## 5. Cấu hình DefaultServlet trong Tomcat
+## 5. Configuring DefaultServlet in Tomcat
 
-Tomcat chuẩn khai báo DefaultServlet trong `conf/web.xml`. Cấu hình dùng chung này cung cấp default servlet và các mapping phổ biến cho webapp. Có thể cấu hình hành vi ở cấp application `WEB-INF/web.xml` nếu cần, nhưng phải hiểu rằng việc khai báo/ghi đè mapping có thể ảnh hưởng những Servlet khác.
+Standard Tomcat declares `DefaultServlet` in `conf/web.xml`. This shared configuration supplies the default servlet and common mappings for webapps. Behavior can be configured at the application level in `WEB-INF/web.xml` if needed, bearing in mind that overriding declarations or mappings can affect other Servlets.
 
-Ví dụ khai báo minh họa trong `WEB-INF/web.xml` của một ứng dụng:
+Illustrative declaration in an application's `WEB-INF/web.xml`:
 
 ```xml
 <servlet>
@@ -187,29 +187,29 @@ Ví dụ khai báo minh họa trong `WEB-INF/web.xml` của một ứng dụng:
 </servlet-mapping>
 ```
 
-Ở đây, `listings=false` ngăn tạo danh sách thư mục tự động, còn `readonly=true` ngăn các thao tác ghi tệp qua DefaultServlet. Đây là lựa chọn phù hợp cho phần lớn ứng dụng public; đừng bật ghi file từ HTTP nếu không có nhu cầu và cơ chế bảo vệ đã được kiểm chứng.
+Here, `listings=false` prevents automatic directory listings, while `readonly=true` blocks file-modification HTTP methods through `DefaultServlet`. This is the right choice for most public applications; do not enable HTTP file writes without a clear requirement and verified security controls.
 
-Một số tham số DefaultServlet thường được nhắc tới:
+Frequently referenced `DefaultServlet` parameters:
 
-| Tham số | Ý nghĩa | Lưu ý vận hành |
+| Parameter | Meaning | Operational Note |
 |---|---|---|
-| `listings` | Cho phép/không cho phép hiển thị danh sách thư mục | Nên để `false` trừ khi có yêu cầu rất cụ thể |
-| `readonly` | Cho phép hay ngăn thay đổi tài nguyên bằng các HTTP method ghi | Nên giữ `true` với asset web |
-| `sendfileSize` | Ngưỡng kích thước để dùng sendfile khi endpoint hỗ trợ | Có thể tối ưu file lớn, phụ thuộc Connector và môi trường |
-| `useAcceptRanges` | Hỗ trợ byte range theo khả năng của phiên bản Tomcat | Hữu ích cho download/seek, cần kiểm tra response thật |
-| `precompressed` | Cho phép tìm và dùng biến thể đã nén sẵn khi được hỗ trợ | Cần cấu hình, artifact nén và `Accept-Encoding` nhất quán |
+| `listings` | Enables/disables directory listing display | Keep `false` unless there is a very specific need |
+| `readonly` | Allows or blocks modifying resources via write HTTP methods | Keep `true` for web assets |
+| `sendfileSize` | Size threshold to use sendfile when the endpoint supports it | Can optimize large files; depends on Connector and environment |
+| `useAcceptRanges` | Supports byte ranges per Tomcat version capabilities | Useful for downloads/seeking; verify actual responses |
+| `precompressed` | Allows finding and serving precompressed variants when supported | Requires consistent configuration, compressed artifacts, and `Accept-Encoding` |
 
-Tập tham số, giá trị mặc định và chi tiết hiệu lực thay đổi theo phiên bản Tomcat. Không copy nguyên cấu hình tối ưu từ Tomcat 9 sang Tomcat 10/11 mà không đối chiếu tài liệu của phiên bản triển khai. Nếu sửa cấu hình dùng chung, hãy đánh giá tác động tới **mọi ứng dụng** trong instance; nếu thay cấu hình một webapp, xác minh cấu hình đó có được áp dụng đúng khi redeploy.
+Available parameters, defaults, and exact behavior vary across Tomcat versions. Do not copy optimization configs verbatim from Tomcat 9 to Tomcat 10/11 without checking docs for the deployed version. If editing shared configuration, evaluate the impact on **every application** in the instance; if configuring per webapp, verify the configuration takes effect on redeploy.
 
-### 5.1. Chú ý khi thay đổi mapping `/`
+### 5.1. Caution When Changing the `/` Mapping
 
-Nếu một Servlet khác được đăng ký với mapping `/`, Servlet đó sẽ thay thế vai trò default mapping cho web application; DefaultServlet không còn tự động nhận các request chưa khớp mapping khác. Để khắc phục lỗi asset, cần sửa đúng routing hoặc cấu hình resource serving của framework, chứ không nên thêm nhiều khai báo trùng mapping với hy vọng container tự chọn đúng.
+If another Servlet is registered at `/`, that Servlet replaces the default mapping role for the web application; `DefaultServlet` will no longer automatically receive unmatched requests. To fix broken assets, repair routing or framework resource-serving configuration instead of adding duplicate mappings hoping the container will pick the right one.
 
-## 6. Welcome file và yêu cầu thư mục
+## 6. Welcome Files and Directory Requests
 
-Khi browser yêu cầu context root hoặc một thư mục, Servlet container có cơ chế welcome file để tìm tài nguyên mặc định phù hợp, chẳng hạn `index.html`, `index.htm` hoặc `index.jsp`.
+When a browser requests the context root or a directory, the Servlet container uses the welcome-file mechanism to find an appropriate default resource, such as `index.html`, `index.htm`, or `index.jsp`.
 
-Ví dụ `web.xml`:
+Example `web.xml`:
 
 ```xml
 <welcome-file-list>
@@ -218,36 +218,36 @@ Ví dụ `web.xml`:
 </welcome-file-list>
 ```
 
-Giả sử `/shop/index.html` tồn tại, request tới `/shop/` có thể được xử lý thông qua welcome-file resolution và trả tài nguyên HTML đó. Nếu chỉ có `index.jsp`, request có thể được chuyển theo mapping dành cho JSP thay vì đưa file JSP thô vào DefaultServlet.
+Assuming `/shop/index.html` exists, a request to `/shop/` can be handled via welcome-file resolution and return that HTML resource. If only `index.jsp` exists, the request can be dispatched to the JSP mapping rather than serving raw JSP bytes through `DefaultServlet`.
 
-Nếu không có welcome file hợp lệ, container sẽ xử lý yêu cầu thư mục theo quy tắc của DefaultServlet. Với `listings=false`, không nên trông đợi việc duyệt nội dung thư mục tự động. Chi tiết status cho một URL thư mục không có welcome file có thể phụ thuộc cấu hình và phiên bản; hãy thử bằng `curl` thay vì giả định luôn có trang danh mục.
+If no valid welcome file exists, the container handles the directory request per `DefaultServlet` rules. With `listings=false`, do not expect automatic directory contents browsing. Exact status codes for a directory URL lacking a welcome file can depend on configuration and version; test with `curl` instead of assuming a directory page always appears.
 
-Một URL thư mục thiếu dấu `/` cuối có thể được container chuẩn hóa/redirect đến URL dạng thư mục nếu cần bảo đảm relative URL hoạt động đúng. Khi xây dựng link asset, nên dùng URL tuyệt đối theo context hoặc cơ chế URL rewriting của framework để tránh sai đường dẫn tương đối.
+A directory URL missing a trailing `/` may be normalized/redirected by the container to the slash-terminated URL when needed so relative URLs resolve properly. When building asset links, prefer context-relative absolute paths or framework URL rewriting to avoid fragile relative paths.
 
-## 7. DefaultServlet trả những HTTP response nào?
+## 7. What HTTP Responses Does DefaultServlet Return?
 
-DefaultServlet không chỉ đọc file rồi trả toàn bộ body. Nó cần đáp ứng nhiều ngữ nghĩa HTTP để browser, CDN và client tải tệp hiệu quả.
+`DefaultServlet` does more than read a file and return the full body. It supports HTTP semantics so browsers, CDNs, and clients fetch files efficiently.
 
-### 7.1. GET và HEAD
+### 7.1. GET and HEAD
 
-- `GET /shop/assets/css/app.css`: trả body của tài nguyên nếu file tồn tại và request hợp lệ.
-- `HEAD /shop/assets/css/app.css`: thường trả các header mô tả nội dung tương ứng mà **không** gửi body.
-- Nếu file không tồn tại hoặc đường dẫn không được công khai, container trả mã lỗi thích hợp; đừng giả định mọi lỗi tài nguyên tĩnh đều là `500`.
+- `GET /shop/assets/css/app.css`: returns the resource body if the file exists and the request is valid.
+- `HEAD /shop/assets/css/app.css`: normally returns descriptive headers **without** sending the body.
+- If the file does not exist or the path is not public, the container returns an appropriate error status; do not assume every static resource failure is `500`.
 
-Ví dụ:
+Examples:
 
 ```bash
 curl -i https://shop.example.com/shop/assets/css/app.css
 curl -I https://shop.example.com/shop/assets/css/app.css
 ```
 
-Trong response thành công có thể thấy `Content-Type`, `Content-Length`, `Last-Modified`, `ETag`, `Accept-Ranges` hoặc các header khác tùy phiên bản, Connector, reverse proxy và cách resource được phục vụ.
+A successful response may contain `Content-Type`, `Content-Length`, `Last-Modified`, `ETag`, `Accept-Ranges`, or other headers depending on Tomcat version, Connector, reverse proxy, and how the resource is served.
 
-### 7.2. MIME type
+### 7.2. MIME Types
 
-Browser cần biết nội dung là CSS, JavaScript, ảnh hay font. Tomcat xác định MIME type theo cấu hình MIME mapping và phần mở rộng tài nguyên.
+Browsers need to know whether content is CSS, JavaScript, an image, or a font. Tomcat determines MIME types from MIME mappings and the resource filename extension.
 
-| Tệp | MIME type thường dùng |
+| File | Common MIME Type |
 |---|---|
 | `.css` | `text/css` |
 | `.js` | `text/javascript` |
@@ -256,7 +256,7 @@ Browser cần biết nội dung là CSS, JavaScript, ảnh hay font. Tomcat xác
 | `.webp` | `image/webp` |
 | `.woff2` | `font/woff2` |
 
-Khi dùng một định dạng ít phổ biến, có thể bổ sung mapping trong `WEB-INF/web.xml`:
+When using an uncommon format, add a mapping in `WEB-INF/web.xml`:
 
 ```xml
 <mime-mapping>
@@ -265,11 +265,11 @@ Khi dùng một định dạng ít phổ biến, có thể bổ sung mapping tro
 </mime-mapping>
 ```
 
-Nếu browser báo stylesheet có MIME type không hợp lệ, cần kiểm tra cả response status và body. Một URL CSS thực tế bị redirect tới trang đăng nhập hoặc trả HTML `404` có thể khiến browser thông báo lỗi MIME, dù file CSS trên đĩa hoàn toàn bình thường.
+If the browser complains that a stylesheet has an invalid MIME type, inspect both the response status and body. A CSS URL redirected to a login page or returning an HTML `404` can trigger a MIME error in the browser even when the CSS file on disk is completely fine.
 
-### 7.3. Conditional requests: ETag và Last-Modified
+### 7.3. Conditional Requests: ETag and Last-Modified
 
-Sau lần tải đầu, client có thể gửi thông tin xác thực cache để hỏi file có thay đổi hay chưa:
+After the first download, a client can send cache validators to ask whether the file has changed:
 
 ```http
 GET /shop/assets/js/app.4f82c1.js HTTP/1.1
@@ -277,21 +277,21 @@ Host: shop.example.com
 If-None-Match: "etag-copied-from-previous-response"
 ```
 
-Nếu validator còn phù hợp, server có thể trả `304 Not Modified` mà không gửi lại body. `If-Modified-Since` hoạt động tương tự với thời gian sửa đổi tài nguyên. Header `ETag` thực tế có thể khác ví dụ; client cần gửi lại nguyên giá trị do server cấp, bao gồm dấu nháy hoặc tiền tố weak validator nếu có.
+If the validator still matches, the server can return `304 Not Modified` without resending the body. `If-Modified-Since` works similarly using the resource modification timestamp. Actual `ETag` headers may differ from examples; clients must send back the exact value issued by the server, including quotes or any weak validator prefix.
 
 ```bash
 curl -I https://shop.example.com/shop/assets/js/app.4f82c1.js
 
-# Thay ETag dưới đây bằng giá trị ETag thật nhận từ response trước.
+# Replace the ETag below with the real ETag received from the prior response.
 curl -i -H 'If-None-Match: "actual-etag-from-server"' \
   https://shop.example.com/shop/assets/js/app.4f82c1.js
 ```
 
-`304` không có nghĩa file rỗng hay Tomcat đọc file lỗi; nó thường biểu thị client đã có bản cache phù hợp. Khi kiểm tra lỗi cache, so sánh request headers, response headers và phiên bản asset chứ không chỉ nhìn mã trạng thái.
+`304` does not mean the file is empty or Tomcat failed to read it; it indicates the client already has a valid cached copy. When debugging cache issues, compare request headers, response headers, and asset versions rather than looking only at the status code.
 
-### 7.4. Byte ranges và tải một phần tệp
+### 7.4. Byte Ranges and Partial Downloads
 
-Đối với tài nguyên thích hợp, client có thể yêu cầu một đoạn nội dung:
+For eligible resources, clients can request a byte slice:
 
 ```http
 GET /shop/assets/video/demo.mp4 HTTP/1.1
@@ -299,7 +299,7 @@ Host: shop.example.com
 Range: bytes=0-999
 ```
 
-Nếu server chấp nhận range và tài nguyên đủ lớn, response có thể là `206 Partial Content` cùng `Content-Range` và phần body tương ứng. Range không hợp lệ hoặc vượt kích thước tài nguyên có thể dẫn đến `416 Range Not Satisfiable`. Khi server không hỗ trợ hoặc không áp dụng range, nó có thể trả toàn bộ nội dung thay vì một đoạn.
+If the server honors the range and the resource is large enough, the response can be `206 Partial Content` with `Content-Range` and the corresponding slice. Invalid or out-of-bounds ranges can yield `416 Range Not Satisfiable`. When range requests are unsupported or not applied, the server may return the full resource instead of a slice.
 
 ```bash
 curl -sS -D - -H 'Range: bytes=0-999' \
@@ -307,23 +307,23 @@ curl -sS -D - -H 'Range: bytes=0-999' \
   -o /dev/null
 ```
 
-Lệnh trên in response headers nhờ `-D -` và bỏ phần body bằng `-o /dev/null`. Nếu muốn lưu cả đoạn dữ liệu đã tải để kiểm tra, thay `/dev/null` bằng tên file như `partial.bin` trong thư mục kiểm tra.
+This command prints response headers via `-D -` and discards the body with `-o /dev/null`. To save the downloaded slice for inspection, replace `/dev/null` with a filename such as `partial.bin` inside a test directory.
 
-## 8. Cache của browser/CDN khác cache tài nguyên nội bộ Tomcat
+## 8. Browser/CDN Cache vs. Tomcat's Internal Resource Cache
 
-Có ít nhất ba lớp cache dễ bị nhầm:
+At least three cache layers are easily confused:
 
-| Lớp cache | Lưu gì? | Điều khiển/quan sát ở đâu? |
+| Cache Layer | What It Stores | Where to Control/Observe |
 |---|---|---|
-| Web resource cache của Tomcat | Metadata và nội dung tài nguyên đã tra cứu nội bộ khi phù hợp | Cấu hình `Resources`, các chỉ số/log resource của Tomcat |
-| Browser HTTP cache | Response đã tải ở trình duyệt | `Cache-Control`, `ETag`, `Last-Modified`, browser DevTools |
-| Reverse proxy/CDN cache | Response HTTP ở tầng trung gian | Quy tắc CDN/proxy, response header, cache key, purge policy |
+| Tomcat web resource cache | Metadata and contents of internally looked-up web resources when eligible | `Resources` configuration, Tomcat resource metrics/logs |
+| Browser HTTP cache | Downloaded responses in the browser | `Cache-Control`, `ETag`, `Last-Modified`, browser DevTools |
+| Reverse proxy/CDN cache | HTTP responses at intermediary layers | CDN/proxy rules, response headers, cache keys, purge policies |
 
-Tăng cache tài nguyên nội bộ Tomcat không tự động đặt `Cache-Control: public, max-age=...` cho browser. Ngược lại, CDN có thể tiếp tục phục vụ một bản JavaScript cũ dù WAR mới đã được deploy và Tomcat resource cache đã thay đổi.
+Increasing Tomcat's internal resource cache does not automatically send `Cache-Control: public, max-age=...` to browsers. Conversely, a CDN can keep serving an old JavaScript file even after a new WAR is deployed and Tomcat's resource cache has updated.
 
-### 8.1. Cache busting bằng tên file có hash
+### 8.1. Cache Busting with Hashed Filenames
 
-Một chiến lược phát hành frontend phổ biến là đổi tên asset theo hash nội dung:
+A common frontend release strategy renames assets using content hashes:
 
 ```text
 assets/js/app.4f82c1.js
@@ -331,155 +331,155 @@ assets/js/app.91d0ae.js
 assets/css/site.2d19a7.css
 ```
 
-HTML mới tham chiếu tên mới, nhờ đó asset cũ và mới có thể cùng tồn tại trong giai đoạn rollout. Với nội dung bất biến theo hash, reverse proxy/CDN có thể cấu hình cache dài theo chính sách phù hợp. HTML entrypoint hoặc asset có tên cố định nên có chính sách kiểm tra lại cache ngắn hơn để browser phát hiện bản mới.
+New HTML references the new name, allowing old and new assets to coexist during rollout. For content-hashed immutable assets, reverse proxies/CDNs can configure long cache lifetimes per policy. HTML entrypoints or fixed-name assets should use shorter revalidation policies so browsers notice new releases.
 
-Không gắn cache dài cho nội dung thay đổi theo user, response có token hoặc file cần thu hồi nhanh. Nếu CDN đang cache nhầm trang HTML hoặc trang lỗi, cần kiểm tra status, Content-Type và cache policy trước khi nghi ngờ DefaultServlet.
+Never apply long public caching to per-user content, responses with tokens, or files needing quick revocation. If a CDN mistakenly caches an HTML page or error page, verify status, `Content-Type`, and cache policies before blaming `DefaultServlet`.
 
-### 8.2. Các tình huống nhiều phiên bản cùng tồn tại
+### 8.2. Scenarios Where Multiple Versions Coexist
 
-Trong rolling deployment, phiên bản HTML mới có thể được phục vụ từ node A trong khi request asset tiếp theo được load balancer đưa tới node B còn chạy WAR cũ. Nếu WAR cũ không có file hash mới, browser có thể nhận `404` dù bản phát hành mới đúng.
+During a rolling deployment, new HTML might be served from node A while the subsequent asset request hits node B still running the older WAR. If the older WAR lacks the new hashed file, browsers can receive `404` even though the new release itself is valid.
 
-Hướng xử lý gồm:
+Mitigations include:
 
-- Phát hành asset lên shared static origin/CDN trước khi đổi HTML tham chiếu chúng.
-- Giữ asset của các phiên bản gần đây trong giai đoạn mixed-version nếu thiết kế cho phép.
-- Dùng routing hoặc rollout plan bảo đảm HTML và asset tương thích trong suốt quá trình phát hành.
-- Không xóa asset cũ ngay khi còn người dùng đang mở trang tham chiếu phiên bản đó.
+- Publish assets to a shared static origin/CDN before updating HTML references to them.
+- Retain recent versions' assets during mixed-version windows if architecture permits.
+- Use routing or rollout plans ensuring HTML and assets remain compatible throughout rollout.
+- Do not delete old assets immediately while active users still hold pages referencing them.
 
-## 9. Hiệu năng: sendfile, compression và phân phối qua CDN
+## 9. Performance: sendfile, Compression, and CDN Offloading
 
 ### 9.1. Sendfile
 
-Khi Connector hỗ trợ, Tomcat có thể dùng cơ chế sendfile của hệ điều hành để truyền tệp lớn hiệu quả hơn, giảm một số bước copy dữ liệu qua user-space. DefaultServlet có tham số liên quan như `sendfileSize`, và Connector có cấu hình sendfile tùy implementation.
+When supported by the Connector, Tomcat can use OS `sendfile` to transfer large files more efficiently, avoiding extra copies through user space. `DefaultServlet` exposes parameters such as `sendfileSize`, and the Connector provides implementation-specific sendfile configuration.
 
-Sendfile không phải lúc nào cũng khả dụng: loại Connector, TLS termination, bộ lọc response, resource không phải file vật lý thông thường và cơ chế nén có thể ảnh hưởng đường truyền thực tế. Không coi việc bật sendfile là bảo đảm tối ưu mọi file. Nên đo CPU, throughput, latency và bytes sent trước/sau thay đổi.
+Sendfile is not always active: Connector type, TLS termination, response filters, non-filesystem resources, and compression can affect the actual transfer path. Do not treat enabling sendfile as a blanket guarantee for every file. Measure CPU, throughput, latency, and bytes sent before and after changes.
 
-### 9.2. Nén response
+### 9.2. Response Compression
 
-Connector có thể hỗ trợ HTTP compression cho MIME type đủ điều kiện, ví dụ CSS và JavaScript, dựa trên `Accept-Encoding`, kích thước và cấu hình. Một số phiên bản Tomcat cũng hỗ trợ tài nguyên đã nén sẵn, ví dụ biến thể `.gz` hoặc `.br`, qua cấu hình DefaultServlet thích hợp.
+Connectors can support HTTP compression for eligible MIME types, such as CSS and JavaScript, based on `Accept-Encoding`, size, and configuration. Some Tomcat versions also support precompressed resources, such as `.gz` or `.br` variants, via appropriate `DefaultServlet` settings.
 
-Điều cần kiểm tra là **response thực tế**:
+Verify the **actual response**:
 
 ```bash
 curl -I -H 'Accept-Encoding: gzip' \
   https://shop.example.com/shop/assets/js/app.4f82c1.js
 ```
 
-Nếu server/proxy nén response, có thể thấy `Content-Encoding: gzip`. Không bật nén tùy tiện với dữ liệu bí mật lẫn dữ liệu do đối thủ kiểm soát trong cùng response; cần xem xét rủi ro side channel với những trường hợp nhạy cảm. Bảo đảm proxy/CDN phân biệt biến thể response theo `Accept-Encoding` khi cần.
+If the server or proxy compresses the response, `Content-Encoding: gzip` may appear. Do not enable compression blindly when secrets and attacker-controlled inputs share the same response; evaluate side-channel risks in sensitive cases. Ensure proxies/CDNs vary cached variants by `Accept-Encoding` as needed.
 
-### 9.3. Khi nào nên để CDN hoặc reverse proxy phục vụ tĩnh?
+### 9.3. When Should a CDN or Reverse Proxy Serve Static Files?
 
-Tomcat có thể phục vụ tài nguyên tĩnh đúng chuẩn, rất phù hợp cho triển khai đơn giản, trang quản trị nội bộ hoặc asset gắn chặt với WAR. Với hệ thống công khai lưu lượng lớn, chuyển các asset public, bất biến sang CDN hoặc static origin riêng thường có lợi về latency, cache, giảm băng thông và tải cho JVM.
+Tomcat serves static resources reliably and is well-suited for simple deployments, internal admin tools, or assets tightly coupled to a WAR. For high-traffic public systems, offloading public immutable assets to a CDN or dedicated static origin often improves latency and caching while reducing bandwidth and JVM load.
 
-Quyết định cần dựa trên đo lường: số request tài nguyên tĩnh, tỷ lệ cache hit, kích thước file, địa lý người dùng, yêu cầu xác thực và quy trình invalidation. Không phải mọi file có đuôi `.jpg` đều nên public hoặc được cache chung cho mọi người dùng.
+Base decisions on measurements: static request volume, cache hit ratio, file sizes, user geography, authentication needs, and invalidation workflows. Not every `.jpg` file should be public or globally cached across users.
 
-## 10. Bảo mật tài nguyên tĩnh
+## 10. Static Resource Security
 
-### 10.1. Nguyên tắc giữ vùng public nhỏ nhất
+### 10.1. Principle of Minimal Public Surface
 
-- Chỉ đóng gói nội dung cần public dưới vị trí có thể phục vụ trực tiếp.
-- Giữ config nội bộ và class/JAR bên trong `WEB-INF`, secret ở hệ thống quản lý secret hoặc đường dẫn bên ngoài web root.
-- Không đưa file backup như `database.sql`, `app.properties.bak`, `.git` hoặc file debug vào WAR public.
-- Không bật directory listing cho ứng dụng public nếu không có nhu cầu rất cụ thể.
-- Giữ `readonly=true` với DefaultServlet; việc cho phép PUT/DELETE đòi hỏi thiết kế xác thực, phân quyền, kiểm soát path và audit riêng.
-- Không cho phép tải file người dùng upload trực tiếp từ vùng chạy mã ứng dụng nếu upload chưa được kiểm tra và xử lý an toàn.
+- Package only content meant to be public in directly servable locations.
+- Keep internal configs and classes/JARs under `WEB-INF`, and secrets in a secrets manager or outside the web root.
+- Do not include backup files such as `database.sql`, `app.properties.bak`, `.git`, or debug files in public WAR paths.
+- Do not enable directory listings on public applications unless strictly required.
+- Keep `readonly=true` on `DefaultServlet`; supporting PUT/DELETE demands dedicated authentication, authorization, path validation, and auditing.
+- Do not allow user-uploaded files to be downloaded directly from code-execution areas without proper validation and safe handling.
 
-### 10.2. Đường dẫn đặc biệt và canonicalization
+### 10.2. Special Paths and Canonicalization
 
-Request có thể chứa ký tự percent-encoded, dấu `..`, slash hoặc backslash. Tomcat và reverse proxy có thể có chính sách chuẩn hóa/từ chối đường dẫn khác nhau tùy phiên bản. Không tự ghép `request.getPathInfo()` với đường dẫn file rồi đọc file không qua resource security của container.
+Requests may contain percent-encoded characters, `..` segments, slashes, or backslashes. Tomcat and reverse proxies may normalize or reject paths differently depending on version. Never concatenate `request.getPathInfo()` onto a filesystem path and read files outside the container's resource security boundaries.
 
-Đừng tắt các cơ chế từ chối đường dẫn mơ hồ chỉ để làm một URL cũ hoạt động. Khi proxy rewrite path, cần kiểm tra chính sách của proxy và Connector thống nhất để không tạo đường vượt qua kiểm soát truy cập.
+Do not disable ambiguous-path protections just to make an old URL work. When a proxy rewrites paths, verify proxy and Connector policies align so they do not create a bypass around access controls.
 
-### 10.3. Kiểu nội dung và browser security
+### 10.3. Content Types and Browser Security
 
-Kiểm tra MIME type và các header bảo vệ phù hợp cho nội dung phục vụ công khai. Ví dụ `X-Content-Type-Options: nosniff` giúp hạn chế browser đoán kiểu nội dung sai; Content Security Policy có thể giảm rủi ro thực thi script không mong muốn trong ứng dụng. Các header này thường được cấu hình qua Filter, proxy hoặc security layer khác, không nên giả định DefaultServlet luôn tự đặt chúng.
+Verify MIME types and protective headers on publicly served content. For instance, `X-Content-Type-Options: nosniff` helps prevent browsers from guessing an unintended content type; Content Security Policy reduces unintended script execution risks. These headers are typically set by a Filter, proxy, or security layer—do not assume `DefaultServlet` sets them automatically.
 
-SVG và HTML là nội dung có khả năng tương tác/script trong các tình huống nhất định; đừng coi mọi định dạng ảnh hoặc text là an toàn chỉ vì được phục vụ như file tĩnh. Với file do người dùng upload, nên tách domain hoặc origin, đặt content-disposition và kiểm soát kiểu file theo mô hình bảo mật của hệ thống.
+SVG and HTML can carry interactive/scripting capabilities in certain contexts; do not treat every image or text format as harmless merely because it is served as a static file. For user-uploaded files, consider isolating origins/domains, setting `Content-Disposition`, and enforcing file-type policies matching your threat model.
 
-## 11. Thực hành kiểm tra tài nguyên tĩnh
+## 11. Hands-On Verification of Static Resources
 
-Giả sử deploy `shop.war` ở `/shop` và có file `/assets/css/app.css`. Các bước tối thiểu:
+Assume `shop.war` is deployed at `/shop` with `/assets/css/app.css`. Minimum checks:
 
-### 11.1. Kiểm tra đúng URL và Context
+### 11.1. Verify URL and Context
 
 ```bash
-# Kiểm tra HTTP status, Content-Type và phần header khác.
+# Check HTTP status, Content-Type, and other headers.
 curl -i https://shop.example.com/shop/assets/css/app.css
 
-# HEAD: kiểm tra metadata mà không tải body.
+# HEAD: check metadata without downloading the body.
 curl -I https://shop.example.com/shop/assets/css/app.css
 
-# URL sai: kỳ vọng lỗi chứ không phải âm thầm trả HTML thành công.
+# Missing URL: expect an error, not a silent HTML success page.
 curl -i https://shop.example.com/shop/assets/missing.css
 ```
 
-Nếu `/shop/assets/css/app.css` thành công nhưng `/assets/css/app.css` trả `404`, cần kiểm tra context path. Nếu response CSS chứa trang HTML, cần kiểm tra redirect của proxy, xác thực, framework routing và mapping Servlet.
+If `/shop/assets/css/app.css` works yet `/assets/css/app.css` returns `404`, check the context path. If a CSS response contains HTML, inspect proxy redirects, authentication, framework routing, and Servlet mappings.
 
-### 11.2. Kiểm tra conditional request và range
+### 11.2. Check Conditional Requests and Ranges
 
 ```bash
-# Xem validator thật từ server.
+# Retrieve actual validators from the server.
 curl -sS -D - -o /dev/null \
   https://shop.example.com/shop/assets/js/app.4f82c1.js
 
-# Thay giá trị bằng ETag trả về từ lệnh trên.
+# Substitute the ETag returned by the command above.
 curl -sS -D - -o /dev/null \
   -H 'If-None-Match: "actual-etag-from-server"' \
   https://shop.example.com/shop/assets/js/app.4f82c1.js
 
-# Byte range nếu tài nguyên và endpoint hỗ trợ.
+# Byte range if supported by resource and endpoint.
 curl -sS -D - -o /dev/null \
   -H 'Range: bytes=0-99' \
   https://shop.example.com/shop/assets/video/demo.mp4
 ```
 
-Kết quả có thể lần lượt là `200`, `304` và `206` khi server áp dụng điều kiện tương ứng. Nếu response đi qua CDN/proxy, header có thể do lớp trung gian quyết định; hãy thử cả đường public và đường tới backend được phép kiểm tra.
+Expected statuses can be `200`, `304`, and `206` respectively when the server applies those semantics. If requests pass through a CDN/proxy, intermediary rules may alter headers; test both the public path and direct backend path when permitted.
 
-### 11.3. Kiểm tra nội dung artifact thực tế
+### 11.3. Inspect Actual Artifact Contents
 
 ```bash
-# Liệt kê entry công khai và nội bộ trong WAR.
+# List public and internal entries in the WAR.
 jar tf shop.war | grep -E '^(assets/|WEB-INF/|META-INF/)'
 
-# Xác nhận đúng file có trong WAR.
+# Confirm the exact file is present in the WAR.
 jar tf shop.war | grep '^assets/css/app.css$'
 ```
 
-Nếu file có mặt trong mã nguồn frontend nhưng không có trong WAR, hãy kiểm tra bước build/copy asset và cấu hình packaging. Nếu WAR có file nhưng URL trả `404`, hãy kiểm tra Context đã deploy đúng artifact chưa, mapping nào xử lý URL, resource set và trạng thái deploy của instance nhận request.
+If the file exists in frontend sources yet is missing from the WAR, check the asset build/copy step and packaging config. If the WAR contains the file yet the URL returns `404`, check whether the Context deployed the right artifact, which mapping handles the URL, resource sets, and deployment status on the serving instance.
 
-## 12. Các lỗi thường gặp trong production
+## 12. Common Production Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra trước |
+| Symptom | Possible Cause | First Checks |
 |---|---|---|
-| Mọi asset đều `404` nhưng API hoạt động | Sai context path, Servlet/framework đã thay mapping `/`, WAR không đóng gói asset | Xác nhận Context, servlet mapping và nội dung WAR |
-| Chỉ asset từ một JAR không tải được | Tài nguyên không nằm đúng `META-INF/resources`, JAR không ở `WEB-INF/lib` hoặc bị che khuất | Kiểm tra cấu trúc JAR, resource root và tài nguyên trùng path |
-| CSS bị báo sai MIME type | URL trả HTML lỗi/redirect hoặc thiếu MIME mapping | Xem status, `Content-Type`, body và redirect chain |
-| JSP được tải thay vì xử lý | Mapping JSP bị chặn hoặc cấu hình JSP servlet sai | Xem `*.jsp`, mapping `/*` và cấu hình Jasper |
-| URL thư mục hiện danh sách file | `listings` được bật | Kiểm tra DefaultServlet init-param và cấu hình chung |
-| Browser vẫn dùng JS cũ sau deploy | HTTP cache, CDN cache hoặc HTML tham chiếu asset cũ | Xem `Cache-Control`, ETag, HTML, cache key và asset hash |
-| Asset mới `404` ngẫu nhiên giữa các node | Rolling deploy có node vẫn dùng WAR cũ | Đối chiếu build ID/asset inventory của từng node |
-| `GET` thành công nhưng `HEAD` hoặc `Range` bất thường | Proxy/Filter/resource handler can thiệp hoặc endpoint có quy tắc riêng | Thử trực tiếp backend, xem request/response headers |
-| File static tải chậm, CPU cao | Compression không phù hợp, thiếu cache hit hoặc quá nhiều traffic tĩnh | Đo request rate, cache hit, bytes, CPU và sendfile |
-| Request tĩnh bị chặn trước khi vào DefaultServlet | Security Filter, authentication hoặc Servlet mapping khác | Kiểm tra Filter chain và Servlet được chọn |
-| File tồn tại nhưng server từ chối truy cập | Đường dẫn thuộc vùng bảo vệ hoặc bị từ chối theo quy tắc security | Kiểm tra `WEB-INF`, `META-INF`, URL normalization và quyền |
+| All assets `404` while APIs work | Wrong context path, Servlet/framework took over `/`, WAR missing assets | Confirm Context, servlet mappings, and WAR contents |
+| Only assets from a JAR fail to load | Resources not under `META-INF/resources`, JAR not in `WEB-INF/lib`, or shadowed | Inspect JAR layout, resource root, and colliding paths |
+| CSS rejected for wrong MIME type | URL returns error/redirect HTML or missing MIME mapping | Check status, `Content-Type`, body, and redirect chain |
+| JSP downloaded instead of executed | JSP mapping blocked or misconfigured JSP servlet | Check `*.jsp`, `/*` mappings, and Jasper configuration |
+| Directory URL shows file list | `listings` enabled | Check `DefaultServlet` `init-param` and shared config |
+| Browser runs old JS after deploy | HTTP cache, CDN cache, or HTML pointing to old asset | Inspect `Cache-Control`, ETag, HTML, cache key, and asset hash |
+| New asset randomly `404`s across nodes | Rolling deploy has nodes still running old WAR | Compare build IDs and asset inventory per node |
+| `GET` works yet `HEAD` or `Range` behaves oddly | Proxy/Filter/resource handler intervening or custom endpoint rules | Test backend directly, compare request/response headers |
+| Static files slow, high CPU | Poor compression setup, low cache hits, or excessive static traffic | Measure request rate, cache hits, bytes, CPU, and sendfile |
+| Static request blocked before `DefaultServlet` | Security Filter, authentication, or another Servlet mapping | Inspect Filter chain and selected Servlet |
+| File exists yet server denies access | Protected area or rejected by security rules | Check `WEB-INF`, `META-INF`, URL normalization, and permissions |
 
-Trong log và metrics, nên phân loại các request `/assets/*` riêng với request nghiệp vụ; theo dõi tỉ lệ 404 asset, Content-Type lỗi, response bytes và cache hit của proxy/CDN. Một lượng lớn `404` cho file hash cũ sau deploy có thể là lỗi tương thích giữa HTML và asset trong rollout, không phải Tomcat tự mất file ngẫu nhiên.
+In logs and metrics, separate `/assets/*` requests from business requests; track asset 404 rates, bad Content-Types, response bytes, and proxy/CDN cache hit ratios. A spike in `404`s for older hashed filenames right after deployment often points to HTML/asset version skew during rollout rather than Tomcat randomly losing files.
 
-## 13. Checklist vận hành DefaultServlet
+## 13. DefaultServlet Operations Checklist
 
-- [ ] Đã xác nhận Context path và đường dẫn asset trong WAR đang chạy.
-- [ ] Đã phân biệt Servlet mapping `/`, `/*`, `*.jsp` và các mapping của framework.
-- [ ] DefaultServlet hoặc resource handler phù hợp đang thực sự nhận request tĩnh.
-- [ ] Tài nguyên công khai nằm trong web root hoặc `META-INF/resources` hợp lệ của JAR; secret nằm ngoài vùng public.
-- [ ] `listings=false` và `readonly=true` trừ trường hợp được phê duyệt đặc biệt.
-- [ ] MIME type đúng cho CSS, JS, SVG, ảnh và font.
-- [ ] `GET`/`HEAD` hoạt động, conditional request và byte range được kiểm tra khi nghiệp vụ cần.
-- [ ] Có chính sách browser/CDN cache tách biệt với Tomcat resource cache.
-- [ ] Asset có hash và rollout hỗ trợ giai đoạn nhiều phiên bản nếu hệ thống deploy rolling.
-- [ ] Đã kiểm tra nén, sendfile và CDN bằng số liệu thực tế, không theo giả định.
-- [ ] Proxy và Tomcat thống nhất chính sách đường dẫn, bảo mật và response header.
-- [ ] Đã smoke test các asset trọng yếu sau mỗi lần deploy và theo dõi 404 theo version/node.
+- [ ] Confirmed Context path and asset paths inside the running WAR.
+- [ ] Distinguished Servlet mappings `/`, `/*`, `*.jsp`, and framework mappings.
+- [ ] `DefaultServlet` or the proper resource handler actually serves static requests.
+- [ ] Public resources live in web root or valid `META-INF/resources` in JARs; secrets stay outside public areas.
+- [ ] `listings=false` and `readonly=true` unless explicitly approved otherwise.
+- [ ] Correct MIME types for CSS, JS, SVG, images, and fonts.
+- [ ] `GET`/`HEAD` work; conditional requests and byte ranges verified where required.
+- [ ] Browser/CDN caching policy managed separately from Tomcat's internal resource cache.
+- [ ] Assets are hashed and rollout supports mixed-version windows for rolling deployments.
+- [ ] Compression, sendfile, and CDN verified with real metrics rather than assumptions.
+- [ ] Proxy and Tomcat align on path handling, security, and response headers.
+- [ ] Smoke-tested critical assets after every deploy and monitored 404s by version/node.
 
-## Kết luận
+## Conclusion
 
-DefaultServlet là thành phần phục vụ tài nguyên tĩnh mặc định của Tomcat khi request không được một Servlet mapping cụ thể hơn nhận. Nó tra cứu tài nguyên công khai trong web resource root của Context, xử lý các ngữ nghĩa HTTP như `GET`, `HEAD`, conditional requests và byte ranges, rồi trả response phù hợp. Để vận hành ổn định, cần hiểu rõ vị trí asset trong WAR/JAR, thứ tự ưu tiên Servlet mapping, sự khác biệt giữa DefaultServlet và JspServlet/framework resource handler, cũng như chính sách cache, MIME type và bảo mật. Khi asset lỗi, hãy kiểm tra tuần tự **URL và Context → Servlet mapping → resource có thực trong artifact → HTTP headers/proxy → trạng thái deployment**, thay vì chỉ tăng cache hoặc restart Tomcat.
+`DefaultServlet` is Tomcat's default static resource component when requests do not match a more specific Servlet mapping. It resolves public resources within the Context's web resource root, implements HTTP semantics such as `GET`, `HEAD`, conditional requests, and byte ranges, and returns appropriate responses. Stable operations require understanding asset placement in WAR/JARs, Servlet mapping precedence, the difference between `DefaultServlet` and `JspServlet`/framework resource handlers, as well as caching, MIME types, and security. When an asset breaks, trace **URL and Context → Servlet mapping → resource presence in artifact → HTTP headers/proxy → deployment state** in order rather than blindly raising cache sizes or restarting Tomcat.

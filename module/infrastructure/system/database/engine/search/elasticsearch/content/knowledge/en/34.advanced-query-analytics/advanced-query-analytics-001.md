@@ -1,26 +1,26 @@
-# Elasticsearch SQL và cách tiếp cận dữ liệu theo bảng
+# Elasticsearch SQL and the Tabular Data Approach
 
-Elasticsearch lưu dữ liệu dưới dạng document JSON trong index hoặc data stream. Cách truy vấn gốc của Elasticsearch là Query DSL, nhưng nhiều nhóm phân tích, vận hành và BI quen làm việc với bảng, cột và câu lệnh `SELECT`. Elasticsearch SQL cung cấp một giao diện SQL-like để đọc dữ liệu Elasticsearch theo dạng hàng và cột, lọc, sắp xếp, nhóm và tổng hợp dữ liệu.
+Elasticsearch stores data as JSON documents inside an index or data stream. Elasticsearch's native query language is Query DSL, but many analytics, operations, and BI teams are accustomed to working with tables, columns, and `SELECT` statements. Elasticsearch SQL provides an SQL-like interface to read Elasticsearch data in rows and columns, as well as to filter, sort, group, and aggregate data.
 
-Elasticsearch SQL chạy bên trong cluster và chuyển câu SQL thành các truy vấn tìm kiếm hoặc aggregation phù hợp. Bạn có thể gửi câu lệnh qua REST API, dùng SQL CLI, JDBC hoặc ODBC để kết nối công cụ phân tích. SQL giúp người đã quen với cơ sở dữ liệu quan hệ tiếp cận dữ liệu document nhanh hơn, đồng thời vẫn sử dụng khả năng tìm kiếm và phân tích của Elasticsearch.
+Elasticsearch SQL runs inside the cluster and translates SQL statements into appropriate search or aggregation queries. You can send statements through the REST API, or use the SQL CLI, JDBC, or ODBC to connect analytics tools. SQL helps users familiar with relational databases access document data faster while still leveraging Elasticsearch's search and analytics capabilities.
 
-Điều quan trọng là hiểu đúng mô hình dữ liệu: một index không trở thành cơ sở dữ liệu quan hệ đầy đủ chỉ vì có thể truy vấn bằng SQL. Elasticsearch SQL là giao diện đọc dữ liệu theo bảng, có tập cú pháp và giới hạn riêng. Nó không cung cấp giao dịch quan hệ, khóa ngoại, phép join tổng quát hoặc các câu lệnh ghi kiểu `INSERT`, `UPDATE`, `DELETE`.
+It is important to understand the data model accurately: an index does not become a full relational database just because it can be queried with SQL. Elasticsearch SQL is a tabular read interface with its own syntax subset and limitations. It does not provide relational transactions, foreign keys, general-purpose joins, or write statements such as `INSERT`, `UPDATE`, or `DELETE`.
 
-## 1. Tư duy dữ liệu dạng bảng trong Elasticsearch
+## 1. Thinking in Tabular Data in Elasticsearch
 
-Elasticsearch SQL ánh xạ cấu trúc document sang cách nhìn quen thuộc của SQL:
+Elasticsearch SQL maps the document structure to familiar SQL concepts:
 
-| Khái niệm SQL | Khái niệm Elasticsearch | Ý nghĩa |
+| SQL Concept | Elasticsearch Concept | Meaning |
 |---|---|---|
-| Database/catalog | Cluster | Nơi chứa các index và dữ liệu được truy vấn |
-| Table | Index, alias hoặc data stream | Nguồn document được đọc trong câu `FROM` |
-| Row | Document | Một bản ghi JSON trong index |
-| Column | Field | Một thuộc tính trong mapping/document |
-| Column type | Field type trong mapping | Quy định cách lưu trữ, tìm kiếm và biểu diễn giá trị |
-| Document identifier | `_id` của document | Định danh document trong một index; không tự động trở thành khóa chính quan hệ hoặc ràng buộc duy nhất xuyên nhiều index |
-| Aggregation | Elasticsearch aggregation | Tính toán thống kê theo bucket hoặc trên tập document |
+| Database/catalog | Cluster | Holds the indices and data being queried |
+| Table | Index, alias, or data stream | The document source read in the `FROM` clause |
+| Row | Document | A JSON record in an index |
+| Column | Field | An attribute in the mapping/document |
+| Column type | Field type in mapping | Defines how values are stored, searched, and represented |
+| Document identifier | Document `_id` | Identifies a document within an index; does not automatically become a relational primary key or a unique constraint across multiple indices |
+| Aggregation | Elasticsearch aggregation | Computes bucketed statistics or metrics across a document set |
 
-Ví dụ một document đơn hàng:
+Example of an order document:
 
 ```json
 {
@@ -34,29 +34,29 @@ Ví dụ một document đơn hàng:
 }
 ```
 
-Trong cách nhìn dạng bảng, document này tương ứng với một hàng; `order_id`, `customer_id`, `status`, `created_at`, `total_amount` và các field khác tương ứng với cột.
+In the tabular view, this document corresponds to a row; `order_id`, `customer_id`, `status`, `created_at`, `total_amount`, and the other fields correspond to columns.
 
-Có một số khác biệt quan trọng so với RDBMS:
+There are several important differences compared to an RDBMS:
 
-- Mapping mô tả kiểu field và cấu trúc tìm kiếm. Document có thể thiếu field hoặc chứa giá trị `null`; Elasticsearch không bắt buộc mọi document phải có đủ các field như một bảng có `NOT NULL`.
-- Index có thể chứa document với cấu trúc khác nhau nếu mapping cho phép dynamic fields. Khi truy vấn nhiều index bằng một pattern, Elasticsearch SQL yêu cầu mapping giống nhau để tạo schema bảng thống nhất.
-- Một field có thể chứa nhiều giá trị. Mapping không khai báo rõ field đó là scalar hay array, vì vậy Elasticsearch SQL có một số giới hạn khi đọc field đa trị.
-- Object và nested là cấu trúc document, không tương đương trực tiếp với bảng con có khóa ngoại.
-- Elasticsearch SQL hiện hỗ trợ một table trong `FROM` của một câu `SELECT`. Không nên kỳ vọng các phép join nhiều bảng như trong hệ quản trị quan hệ.
+- The mapping describes field types and search structure. A document can be missing fields or contain `null` values; Elasticsearch does not require every document to have all fields like a table with `NOT NULL`.
+- An index can contain documents with different structures if the mapping allows dynamic fields. When querying multiple indices with a pattern, Elasticsearch SQL requires identical mappings to build a unified table schema.
+- A field can contain multiple values. The mapping does not explicitly declare whether a field is scalar or an array, so Elasticsearch SQL has certain limitations when reading multi-valued fields.
+- Object and nested are document structures, not directly equivalent to child tables with foreign keys.
+- Elasticsearch SQL currently supports one table in the `FROM` clause of a `SELECT` statement. You should not expect multi-table joins as in relational database management systems.
 
-## 2. Elasticsearch SQL khác ES|QL như thế nào?
+## 2. How Does Elasticsearch SQL Differ from ES|QL?
 
-Elasticsearch có nhiều ngôn ngữ truy vấn phục vụ những mục tiêu khác nhau. Elasticsearch SQL và ES|QL đều có thể phân tích dữ liệu, nhưng cú pháp và cách tổ chức pipeline khác nhau.
+Elasticsearch has multiple query languages serving different goals. Both Elasticsearch SQL and ES|QL can analyze data, but their syntax and pipeline organization differ.
 
-| Tiêu chí | Elasticsearch SQL | ES|QL |
-|---|---|---|
-| Cách viết | SQL-like: `SELECT ... FROM ... WHERE ...` | Pipeline với các lệnh `FROM`, `WHERE`, `STATS` nối tiếp nhau bằng dấu pipe |
-| Cách tiếp cận | Bảng, hàng, cột, biểu thức SQL | Pipeline các lệnh biến đổi dữ liệu |
-| Truy vấn phổ biến | Lọc, sort, group, aggregate, BI/JDBC/ODBC | Lọc, enrich, eval, stats, xử lý dữ liệu theo chuỗi lệnh |
-| Giao diện | REST `_sql`, SQL CLI, JDBC, ODBC | REST `_query`, ES|QL editor và các client hỗ trợ |
-| Mục tiêu học tập | Dùng SQL quen thuộc để đọc dữ liệu Elasticsearch | Học ngôn ngữ phân tích chuyên biệt của Elasticsearch |
+| Criterion | Elasticsearch SQL | ES|QL |
+|---|---|---|---|
+| Syntax style | SQL-like: `SELECT ... FROM ... WHERE ...` | Pipeline with `FROM`, `WHERE`, `STATS` commands chained with pipe symbols |
+| Approach | Tables, rows, columns, SQL expressions | Pipeline of data-transformation commands |
+| Common queries | Filtering, sorting, grouping, aggregating, BI/JDBC/ODBC | Filtering, enriching, evaluating, stats, chained command processing |
+| Interfaces | REST `_sql`, SQL CLI, JDBC, ODBC | REST `_query`, ES|QL editor, and supported clients |
+| Learning goal | Use familiar SQL to read Elasticsearch data | Learn Elasticsearch's dedicated analytics language |
 
-Ví dụ cùng một ý tưởng lọc đơn hàng đã thanh toán:
+Example of the same idea—filtering paid orders:
 
 ```sql
 SELECT order_id, total_amount
@@ -72,35 +72,35 @@ FROM orders-sql-lab
 | LIMIT 10
 ```
 
-Hai ví dụ trên thuộc hai ngôn ngữ khác nhau. Endpoint, cú pháp, kiểu dữ liệu và khả năng của chúng cũng khác nhau. Bài học này tập trung vào Elasticsearch SQL, đặc biệt là giao diện truy vấn theo bảng và cách kết nối các công cụ SQL.
+The two examples above belong to two different languages. Their endpoints, syntax, data types, and capabilities also differ. This lesson focuses on Elasticsearch SQL, specifically its tabular query interface and how to connect SQL tools.
 
-## 3. Chuẩn bị mapping phù hợp với cách truy vấn dạng bảng
+## 3. Preparing Mappings Suitable for Tabular Queries
 
-Elasticsearch SQL dựa vào mapping để xác định cột, kiểu dữ liệu và khả năng thực hiện filter, sort hoặc aggregation. Thiết kế mapping ngay từ đầu giúp câu SQL hoạt động đúng và tránh những truy vấn không thể thực hiện trên field type đã chọn.
+Elasticsearch SQL relies on the mapping to determine columns, data types, and the ability to filter, sort, or aggregate. Designing the mapping upfront helps SQL queries work properly and avoids queries that cannot execute on the chosen field type.
 
-### 3.1. Chọn kiểu field theo mục đích
+### 3.1. Choosing Field Types by Purpose
 
-| Nhu cầu | Field type thường dùng | Cách dùng trong SQL |
+| Need | Commonly Used Field Type | Usage in SQL |
 |---|---|---|
-| Mã đơn hàng, trạng thái, tenant, danh mục | `keyword` | So sánh chính xác, `GROUP BY`, `ORDER BY` |
-| Nội dung cần full-text search | `text` | Dùng hàm `MATCH()` hoặc `QUERY()` |
-| Giá trị số, số lượng | `integer`, `long`, `double`, `scaled_float` | Range, sort, `SUM`, `AVG`, `MIN`, `MAX` |
-| Thời gian | `date`, `date_nanos` | Lọc theo khoảng, hàm ngày giờ và histogram |
-| Cờ đúng/sai | `boolean` | Điều kiện `= TRUE` hoặc `= FALSE` |
-| Địa chỉ IP | `ip` | Lọc và truy xuất giá trị IP trong các trường hợp được hỗ trợ |
-| Object | `object` | Truy cập field con theo đường dẫn |
-| Nested object | `nested` | Truy cập field con trong giới hạn hỗ trợ của Elasticsearch SQL |
+| Order ID, status, tenant, category | `keyword` | Exact comparison, `GROUP BY`, `ORDER BY` |
+| Content requiring full-text search | `text` | Use `MATCH()` or `QUERY()` functions |
+| Numeric values, quantities | `integer`, `long`, `double`, `scaled_float` | Range, sort, `SUM`, `AVG`, `MIN`, `MAX` |
+| Timestamps | `date`, `date_nanos` | Range filtering, date/time functions, and histograms |
+| Boolean flags | `boolean` | Conditions `= TRUE` or `= FALSE` |
+| IP addresses | `ip` | Filtering and retrieving IP values in supported cases |
+| Object | `object` | Accessing sub-fields by path |
+| Nested object | `nested` | Accessing sub-fields within Elasticsearch SQL's supported limits |
 
-Trong Elasticsearch SQL, field Elasticsearch kiểu `date` thường được biểu diễn bằng kiểu SQL `DATETIME`. Các kiểu như `object` và `nested` được thể hiện gần với `STRUCT`; không phải mọi field type Elasticsearch đều có kiểu SQL tương ứng.
+In Elasticsearch SQL, an Elasticsearch `date` field is typically represented by the SQL `DATETIME` type. Types like `object` and `nested` are represented close to `STRUCT`; not every Elasticsearch field type has a corresponding SQL type.
 
-### 3.2. Phân biệt `text` và `keyword`
+### 3.2. Distinguishing `text` and `keyword`
 
-Một chuỗi thường có hai cách sử dụng:
+A string typically has two usage patterns:
 
-- Tìm kiếm toàn văn cần analyzer tách chuỗi thành token. Field `text` phục vụ mục đích này.
-- So sánh chính xác, sort và aggregation cần giá trị nguyên vẹn. Field `keyword` phục vụ mục đích này.
+- Full-text search requires an analyzer to split the string into tokens. A `text` field serves this purpose.
+- Exact comparison, sorting, and aggregation require intact values. A `keyword` field serves this purpose.
 
-Một mapping thường dùng multi-fields để index cùng một chuỗi theo cả hai cách:
+A mapping often uses multi-fields to index the same string both ways:
 
 ```http
 PUT /products-sql-lab
@@ -131,23 +131,23 @@ PUT /products-sql-lab
 }
 ```
 
-Trong Elasticsearch SQL, khi cần so sánh chính xác một field `text`, engine có thể tự tìm multi-field `keyword` phù hợp và dùng nó. Ví dụ điều kiện `product_name = 'Tai nghe Bluetooth X200'` có thể được chuyển thành truy vấn trên `product_name.raw`.
+In Elasticsearch SQL, when an exact comparison on a `text` field is needed, the engine can automatically locate an appropriate `keyword` multi-field and use it. For example, the condition `product_name = 'Tai nghe Bluetooth X200'` can be translated into a query against `product_name.raw`.
 
-Với truy vấn toàn văn, dùng `MATCH(product_name, 'tai nghe bluetooth')`. Không dùng `fielddata` để biến `text` thành field sort/aggregation nếu mapping có thể cung cấp một multi-field `keyword` phù hợp.
+For full-text queries, use `MATCH(product_name, 'tai nghe bluetooth')`. Do not use `fielddata` to turn `text` into a sortable/aggregatable field if the mapping can provide an appropriate `keyword` multi-field.
 
-Lưu ý: SQL không hỗ trợ các `keyword` field đã được cấu hình `normalizer` trong một số ngữ cảnh. Nếu cần truy vấn SQL trên chuỗi chính xác, hãy kiểm tra mapping và giới hạn của field type trước khi thiết kế.
+Note: SQL does not support `keyword` fields configured with a `normalizer` in certain contexts. If you need to run SQL queries on exact strings, check the mapping and field type limitations before designing.
 
-### 3.3. Doc values và `_source`
+### 3.3. Doc Values and `_source`
 
-Sort và aggregation cần truy cập giá trị field theo từng document. Elasticsearch thường dùng `doc_values` cho mục đích đó. Các field `keyword`, số, ngày và nhiều kiểu dữ liệu khác thường có doc values theo mặc định.
+Sorting and aggregation require per-document access to field values. Elasticsearch typically uses `doc_values` for that purpose. `keyword`, numeric, date, and many other field types usually have doc values enabled by default.
 
-Nếu tắt doc values trên một field, truy vấn SQL có thể không sort hoặc aggregate được field đó. Tương tự, SQL lấy giá trị cột qua Search API `fields`; nếu `_source` bị tắt hoặc field không có cách truy xuất được hỗ trợ, kết quả có thể không đọc được như mong muốn.
+If doc values are disabled on a field, SQL queries may be unable to sort or aggregate on that field. Similarly, SQL retrieves column values through the Search API `fields` parameter; if `_source` is disabled or a field lacks a supported retrieval method, results may not be readable as expected.
 
-Với các truy vấn SQL thường xuyên dùng để báo cáo, hãy kiểm tra mapping, doc values và cách lưu source trước khi đưa index vào sử dụng.
+For SQL queries frequently used for reporting, verify the mapping, doc values, and source storage settings before putting the index into production.
 
-## 4. Khám phá bảng và cột
+## 4. Exploring Tables and Columns
 
-Trước khi viết truy vấn, hãy xác định tên index, field và kiểu dữ liệu. Elasticsearch SQL cung cấp các lệnh metadata quen thuộc:
+Before writing queries, identify the index names, fields, and data types. Elasticsearch SQL provides familiar metadata commands:
 
 ```sql
 SHOW CATALOGS;
@@ -157,21 +157,21 @@ DESCRIBE TABLE "orders-sql-lab";
 SHOW COLUMNS FROM "orders-sql-lab";
 ```
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `SHOW CATALOGS` | Liệt kê catalog/cluster có thể truy vấn |
-| `SHOW TABLES` | Liệt kê các index, alias hoặc nguồn bảng mà SQL nhìn thấy |
-| `SHOW COLUMNS` | Liệt kê cột và kiểu dữ liệu của bảng |
-| `DESCRIBE TABLE` | Xem chi tiết cấu trúc cột của một bảng |
-| `SHOW FUNCTIONS` | Khám phá các hàm SQL được hỗ trợ |
+| `SHOW CATALOGS` | List queryable catalogs/clusters |
+| `SHOW TABLES` | List indices, aliases, or table sources visible to SQL |
+| `SHOW COLUMNS` | List a table's columns and data types |
+| `DESCRIBE TABLE` | Inspect detailed column structure of a table |
+| `SHOW FUNCTIONS` | Discover supported SQL functions |
 
-Các tên index chứa dấu gạch ngang, dấu chấm hoặc ký tự đặc biệt nên được đặt trong dấu nháy kép:
+Index names containing hyphens, dots, or special characters should be enclosed in double quotes:
 
 ```sql
 DESCRIBE TABLE "orders-sql-lab";
 ```
 
-`FROM` có thể trỏ đến index cụ thể, alias, data stream hoặc pattern. Ví dụ:
+`FROM` can point to a specific index, alias, data stream, or pattern. For example:
 
 ```sql
 SELECT order_id, status
@@ -179,11 +179,11 @@ FROM "orders-2026.*"
 LIMIT 20;
 ```
 
-Khi dùng pattern trên nhiều index, các index cụ thể được khớp cần có mapping giống nhau để SQL tạo một schema bảng thống nhất. Nếu mapping khác nhau, kể cả khác kiểu của một field cùng tên, SQL có thể từ chối truy vấn.
+When using a pattern across multiple indices, the matched concrete indices must have identical mappings so that SQL can build a unified table schema. If mappings differ—even differing types for a field with the same name—SQL may reject the query.
 
-## 5. Tạo bộ dữ liệu thực hành
+## 5. Creating a Practice Dataset
 
-Phần thực hành sử dụng một index đơn hàng. Mapping khai báo rõ kiểu dữ liệu để các câu lệnh SQL có thể lọc, sắp xếp và tổng hợp.
+The hands-on section uses an orders index. The mapping explicitly declares data types so SQL statements can filter, sort, and aggregate.
 
 ```http
 PUT /orders-sql-lab
@@ -223,7 +223,7 @@ PUT /orders-sql-lab
 }
 ```
 
-Nạp một số document bằng Bulk API:
+Ingest several documents using the Bulk API:
 
 ```http
 POST /orders-sql-lab/_bulk?refresh=true
@@ -241,17 +241,17 @@ POST /orders-sql-lab/_bulk?refresh=true
 {"order_id":"O-1006","customer_id":"C-004","status":"paid","created_at":"2026-11-05T16:10:00Z","total_amount":1750000,"items_count":2,"product_name":"Tai nghe Bluetooth chống ồn X200"}
 ```
 
-Kiểm tra mapping trước khi truy vấn:
+Verify the mapping before querying:
 
 ```http
 GET /orders-sql-lab/_mapping
 ```
 
-## 6. Viết câu SELECT cơ bản
+## 6. Writing Basic SELECT Statements
 
-### 6.1. Chọn các cột cần thiết
+### 6.1. Selecting Required Columns
 
-`SELECT` lấy các cột cần hiển thị. Hạn chế `SELECT *` trong truy vấn báo cáo vì nó có thể đọc nhiều field hơn mức cần thiết.
+`SELECT` retrieves the columns to display. Avoid `SELECT *` in reporting queries because it may read more fields than necessary.
 
 ```sql
 SELECT order_id, customer_id, status, total_amount
@@ -259,7 +259,7 @@ FROM "orders-sql-lab"
 LIMIT 10;
 ```
 
-Đặt alias cho biểu thức để tên cột kết quả dễ đọc:
+Assign aliases to expressions so result column names are easy to read:
 
 ```sql
 SELECT
@@ -271,7 +271,7 @@ ORDER BY amount_vnd DESC
 LIMIT 5;
 ```
 
-Elasticsearch SQL cũng hỗ trợ biểu thức trong danh sách `SELECT`, ví dụ:
+Elasticsearch SQL also supports expressions in the `SELECT` list, for example:
 
 ```sql
 SELECT
@@ -282,9 +282,9 @@ FROM "orders-sql-lab"
 LIMIT 10;
 ```
 
-### 6.2. Lọc bằng WHERE
+### 6.2. Filtering with WHERE
 
-`WHERE` lọc từng document trước khi tổng hợp:
+`WHERE` filters individual documents before aggregation:
 
 ```sql
 SELECT order_id, status, total_amount
@@ -294,7 +294,7 @@ WHERE status = 'paid'
 ORDER BY total_amount DESC;
 ```
 
-Một số điều kiện thường dùng:
+Commonly used conditions:
 
 ```sql
 SELECT order_id, created_at, total_amount
@@ -306,11 +306,11 @@ WHERE created_at >= '2026-11-01'
 ORDER BY created_at DESC;
 ```
 
-Elasticsearch SQL hỗ trợ các toán tử so sánh, logic, `IN`, `BETWEEN`, `IS NULL`, `IS NOT NULL` và các biểu thức được tài liệu SQL liệt kê. Kiểm tra kiểu dữ liệu và cách chuyển đổi trước khi so sánh ngày, số hoặc chuỗi.
+Elasticsearch SQL supports comparison operators, logical operators, `IN`, `BETWEEN`, `IS NULL`, `IS NOT NULL`, and the expressions listed in the SQL documentation. Check data types and conversions before comparing dates, numbers, or strings.
 
-### 6.3. Lọc chuỗi bằng LIKE
+### 6.3. String Filtering with LIKE
 
-`LIKE` dùng mẫu chuỗi với `%` đại diện cho không hoặc nhiều ký tự, `_` đại diện cho một ký tự:
+`LIKE` uses string patterns where `%` represents zero or more characters and `_` represents a single character:
 
 ```sql
 SELECT order_id, product_name
@@ -318,17 +318,17 @@ FROM "orders-sql-lab"
 WHERE product_name LIKE 'Tai nghe%';
 ```
 
-`LIKE` hoạt động trên giá trị chính xác (thường là `keyword` hoặc multi-field keyword). Nếu field chỉ có `text` mà không có exact sub-field phù hợp, truy vấn có thể không thực hiện được.
+`LIKE` operates on exact values (typically `keyword` or a keyword multi-field). If a field only has `text` without an appropriate exact sub-field, the query may fail to execute.
 
-`RLIKE` hỗ trợ biểu thức chính quy, nhưng pattern phức tạp có thể tốn tài nguyên. Với tìm kiếm nội dung, ưu tiên full-text predicate `MATCH()` hoặc `QUERY()` thay vì cố mô phỏng full-text bằng `LIKE`/`RLIKE`.
+`RLIKE` supports regular expressions, but complex patterns can be resource-intensive. For content search, prefer full-text predicates `MATCH()` or `QUERY()` instead of trying to emulate full-text search with `LIKE`/`RLIKE`.
 
-## 7. Tìm kiếm toàn văn và relevance trong SQL
+## 7. Full-Text Search and Relevance in SQL
 
-Elasticsearch SQL không chỉ lọc theo giá trị chính xác. Nó còn cung cấp hàm tìm kiếm toàn văn để tận dụng analyzer và relevance scoring của Elasticsearch.
+Elasticsearch SQL does not only filter by exact values. It also provides full-text search functions to leverage Elasticsearch's analyzers and relevance scoring.
 
 ### 7.1. MATCH
 
-`MATCH(field, text)` thực hiện tìm kiếm kiểu match trên một field:
+`MATCH(field, text)` performs a match-style search on a field:
 
 ```sql
 SELECT order_id, product_name
@@ -336,7 +336,7 @@ FROM "orders-sql-lab"
 WHERE MATCH(product_name, 'tai nghe chống ồn');
 ```
 
-Có thể tìm trên nhiều field văn bản và đặt boost. Ví dụ dưới đây giả sử index `articles` có hai field `title` và `summary` đều được map để full-text search:
+You can search across multiple text fields and apply boosts. The example below assumes an `articles` index has two fields, `title` and `summary`, both mapped for full-text search:
 
 ```sql
 SELECT article_id, title, SCORE() AS relevance
@@ -346,11 +346,11 @@ ORDER BY SCORE() DESC
 LIMIT 10;
 ```
 
-Boost `^3` làm field `title` đóng góp trọng số cao hơn field `summary` trong truy vấn multi-field. Có thể truyền thêm các tùy chọn như `operator`, `fuzziness` và `minimum_should_match` theo biến thể `MATCH` được hỗ trợ.
+The `^3` boost gives the `title` field a higher weight than `summary` in the multi-field query. Additional options such as `operator`, `fuzziness`, and `minimum_should_match` can be passed according to the supported `MATCH` variants.
 
 ### 7.2. QUERY
 
-`QUERY()` nhận cú pháp `query_string` của Elasticsearch. Nó hữu ích khi cần chỉ rõ field hoặc dùng cú pháp truy vấn nâng cao:
+`QUERY()` accepts Elasticsearch's `query_string` syntax. It is useful when you need to specify fields explicitly or use advanced query syntax:
 
 ```sql
 SELECT order_id, product_name, SCORE() AS relevance
@@ -359,11 +359,11 @@ WHERE QUERY('product_name.raw:Tai* OR product_name:bluetooth')
 ORDER BY SCORE() DESC;
 ```
 
-`QUERY()` mạnh và linh hoạt nhưng đầu vào query string cần được kiểm soát. Nếu đưa nội dung do người dùng nhập trực tiếp vào query string, hãy xử lý escaping, giới hạn cú pháp và field được phép truy vấn. Không mở rộng quyền tìm kiếm chỉ vì người dùng có thể tự viết query string.
+`QUERY()` is powerful and flexible, but query string input must be controlled. If passing user-supplied input directly into a query string, handle escaping and restrict allowed syntax and queryable fields. Do not broaden search permissions simply because users can write their own query strings.
 
 ### 7.3. SCORE
 
-`SCORE()` trả về `_score` của kết quả trong ngữ cảnh full-text search:
+`SCORE()` returns the `_score` of results in a full-text search context:
 
 ```sql
 SELECT
@@ -375,20 +375,20 @@ WHERE MATCH(product_name, 'tai nghe bluetooth')
 ORDER BY SCORE() DESC;
 ```
 
-Điểm `_score` phục vụ sắp xếp mức độ phù hợp trong truy vấn đó. Không nên xem nó là điểm xác suất hoặc so sánh trực tiếp giữa hai câu truy vấn khác nhau để kết luận chất lượng tìm kiếm.
+The `_score` value serves to rank relevance within that query. You should not treat it as a probability score or compare it directly across two different queries to draw conclusions about search quality.
 
-## 8. Tổng hợp dữ liệu với GROUP BY và HAVING
+## 8. Aggregating Data with GROUP BY and HAVING
 
-Elasticsearch SQL chuyển các phép tổng hợp thành aggregation của Elasticsearch. Một số hàm tổng hợp thường dùng:
+Elasticsearch SQL translates aggregate operations into Elasticsearch aggregations. Common aggregate functions include:
 
-- `COUNT(*)`: số document.
-- `COUNT(field)`: số giá trị được tính theo quy tắc của hàm.
-- `SUM(field)`: tổng.
-- `AVG(field)`: trung bình.
-- `MIN(field)` và `MAX(field)`: giá trị nhỏ nhất/lớn nhất.
-- Các hàm thống kê khác như `STDDEV_POP`, `VAR_POP`, `PERCENTILE` và những hàm được liệt kê trong `SHOW FUNCTIONS`.
+- `COUNT(*)`: number of documents.
+- `COUNT(field)`: number of values counted according to the function's rules.
+- `SUM(field)`: sum.
+- `AVG(field)`: average.
+- `MIN(field)` and `MAX(field)`: minimum/maximum value.
+- Other statistical functions such as `STDDEV_POP`, `VAR_POP`, `PERCENTILE`, and those listed in `SHOW FUNCTIONS`.
 
-### 8.1. Đếm số đơn theo trạng thái
+### 8.1. Counting Orders by Status
 
 ```sql
 SELECT
@@ -399,7 +399,7 @@ GROUP BY status
 ORDER BY order_count DESC;
 ```
 
-### 8.2. Tổng doanh thu theo khách hàng
+### 8.2. Total Revenue by Customer
 
 ```sql
 SELECT
@@ -413,9 +413,9 @@ GROUP BY customer_id
 ORDER BY total_revenue DESC;
 ```
 
-### 8.3. Lọc nhóm bằng HAVING
+### 8.3. Filtering Groups with HAVING
 
-`WHERE` lọc document trước khi nhóm; `HAVING` lọc các nhóm sau khi tính aggregate:
+`WHERE` filters documents before grouping; `HAVING` filters groups after aggregates are computed:
 
 ```sql
 SELECT
@@ -429,11 +429,11 @@ HAVING COUNT(*) >= 2
 ORDER BY total_revenue DESC;
 ```
 
-Nếu đặt điều kiện aggregate trong `WHERE`, câu truy vấn sẽ không hợp lệ vì lúc đó chưa có kết quả nhóm để so sánh.
+If an aggregate condition is placed in `WHERE`, the query is invalid because group results do not yet exist for comparison at that stage.
 
-### 8.4. Histogram theo thời gian
+### 8.4. Time Histograms
 
-Hàm `HISTOGRAM()` gom giá trị vào các bucket cố định. Với ngày giờ, có thể dùng `INTERVAL`:
+The `HISTOGRAM()` function groups values into fixed buckets. For dates/times, `INTERVAL` can be used:
 
 ```sql
 SELECT
@@ -446,11 +446,11 @@ GROUP BY day_bucket
 ORDER BY day_bucket ASC;
 ```
 
-Histogram SQL chỉ trả về bucket có dữ liệu và nhóm `null` khi có giá trị thiếu; nó không tự tạo các bucket rỗng như một số cách hiển thị histogram truyền thống. Với khoảng thời gian lịch, hãy phân biệt calendar interval và fixed interval để tránh hiểu sai ranh giới ngày/tháng.
+SQL histograms only return buckets that contain data and a `null` group when values are missing; they do not automatically generate empty buckets like some traditional histogram displays. For calendar intervals, distinguish between calendar intervals and fixed intervals to avoid misunderstanding day/month boundaries.
 
-### 8.5. PIVOT cho bảng chéo
+### 8.5. PIVOT for Cross-Tabulation
 
-`PIVOT` xoay giá trị của một cột thành các cột kết quả, hữu ích khi cần bảng báo cáo chéo. Ví dụ cú pháp:
+`PIVOT` rotates values of a column into result columns, useful when a cross-tabulated report is needed. Syntax example:
 
 ```sql
 SELECT *
@@ -465,11 +465,11 @@ PIVOT (
 ORDER BY customer_id;
 ```
 
-Elasticsearch SQL hiện chỉ hỗ trợ một aggregate expression trong một `PIVOT`; danh sách giá trị trong `IN` cần được cung cấp trực tiếp dưới dạng literal. Hãy kiểm tra giới hạn này nếu thiết kế báo cáo nhiều chiều.
+Elasticsearch SQL currently supports only one aggregate expression in a `PIVOT`; the value list in `IN` must be provided directly as literals. Check this limitation when designing multi-dimensional reports.
 
-## 9. Gửi SQL qua REST API
+## 9. Sending SQL via the REST API
 
-SQL Search API nhận câu SQL trong JSON và trả kết quả theo format yêu cầu. Ví dụ:
+The SQL Search API accepts an SQL statement in JSON and returns results in the requested format. Example:
 
 ```http
 POST /_sql?format=json
@@ -482,7 +482,7 @@ Content-Type: application/json
 }
 ```
 
-Khi giá trị điều kiện đến từ người dùng hoặc ứng dụng, hãy truyền chúng qua `params` thay vì nối trực tiếp vào chuỗi SQL:
+When condition values come from users or applications, pass them through `params` instead of concatenating them directly into the SQL string:
 
 ```http
 POST /_sql?format=json
@@ -494,31 +494,31 @@ Content-Type: application/json
 }
 ```
 
-Mỗi dấu `?` nhận giá trị kế tiếp trong mảng `params`. Cách này tách câu lệnh khỏi dữ liệu đầu vào và giảm nguy cơ SQL injection. Nếu tên bảng hoặc tên cột cần thay đổi động, hãy kiểm tra bằng allowlist của ứng dụng; placeholder giá trị không thay thế cho việc xác thực identifier.
+Each `?` receives the next value in the `params` array. This separates the statement from input data and reduces the risk of SQL injection. If table names or column names need to change dynamically, validate them against an application allowlist; value placeholders do not replace identifier validation.
 
-Các thuộc tính thường gặp:
+Common properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `query` | Câu lệnh SQL cần thực thi |
-| `fetch_size` | Số hàng tối đa được trả trong một trang |
-| `time_zone` | Múi giờ dùng khi diễn giải các biểu thức ngày giờ |
-| `filter` | Query DSL bổ sung để lọc dữ liệu ở phía Elasticsearch |
-| `allow_partial_search_results` | Cho phép hay từ chối kết quả một phần khi shard timeout/failure |
-| `columnar` | Trả dữ liệu theo hướng cột cho các format được hỗ trợ |
+| `query` | The SQL statement to execute |
+| `fetch_size` | Maximum number of rows returned in one page |
+| `time_zone` | Time zone used when interpreting date/time expressions |
+| `filter` | Additional Query DSL to filter data on the Elasticsearch side |
+| `allow_partial_search_results` | Allow or reject partial results on shard timeout/failure |
+| `columnar` | Return data in columnar orientation for supported formats |
 
-`format` có thể được chỉ định trong URL hoặc qua HTTP `Accept` header. Một số format thường dùng:
+`format` can be specified in the URL or via the HTTP `Accept` header. Common formats:
 
-| Format | Nội dung |
+| Format | Content |
 |---|---|
-| `json` | JSON có metadata `columns` và dữ liệu `rows` |
+| `json` | JSON with `columns` metadata and `rows` data |
 | `csv` | Comma-separated values |
 | `tsv` | Tab-separated values |
-| `txt` | Bảng văn bản dễ đọc trên CLI |
+| `txt` | Human-readable text table for CLI |
 | `yaml` | YAML |
-| `cbor`, `smile` | Format nhị phân |
+| `cbor`, `smile` | Binary formats |
 
-Ví dụ xuất CSV cho công cụ xử lý file:
+Example exporting CSV for file-processing tools:
 
 ```http
 POST /_sql?format=csv
@@ -530,7 +530,7 @@ Content-Type: application/json
 }
 ```
 
-Với `format=json`, response thường có dạng:
+With `format=json`, the response typically looks like:
 
 ```json
 {
@@ -546,11 +546,11 @@ Với `format=json`, response thường có dạng:
 }
 ```
 
-`columns` mô tả tên và kiểu cột; `rows` là danh sách hàng, trong đó thứ tự giá trị khớp với thứ tự cột. Với format CSV/TSV/TXT, cursor có thể được trả về trong HTTP header thay vì body JSON.
+`columns` describes column names and types; `rows` is the list of rows, where value order matches column order. For CSV/TSV/TXT formats, the cursor may be returned in an HTTP header instead of the JSON body.
 
-## 10. Phân trang kết quả lớn bằng cursor
+## 10. Paginating Large Results with Cursors
 
-`fetch_size` giới hạn số hàng trong một response. Nếu còn dữ liệu, response trả về một `cursor`. Gửi cursor đó trong request tiếp theo để lấy trang sau:
+`fetch_size` limits the number of rows in a single response. If more data remains, the response returns a `cursor`. Send that cursor in the next request to retrieve the next page:
 
 ```http
 POST /_sql?format=json
@@ -562,7 +562,7 @@ Content-Type: application/json
 }
 ```
 
-Request tiếp theo dùng cursor từ response trước:
+The next request uses the cursor from the previous response:
 
 ```http
 POST /_sql?format=json
@@ -573,9 +573,9 @@ Content-Type: application/json
 }
 ```
 
-Lặp lại cho đến khi response không còn trường `cursor`. Metadata `columns` chỉ xuất hiện trong trang đầu tiên; client nên giữ metadata đó để diễn giải các hàng ở những trang sau.
+Repeat until the response no longer includes the `cursor` field. The `columns` metadata only appears in the first page; the client should retain that metadata to interpret rows on subsequent pages.
 
-Cursor có thể giữ trạng thái tìm kiếm phía Elasticsearch, tương tự cơ chế scroll. Nếu dừng đọc trước khi lấy hết dữ liệu, hãy đóng cursor để giải phóng tài nguyên:
+A cursor can hold search state on the Elasticsearch side, similar to the scroll mechanism. If you stop reading before fetching all data, close the cursor to free resources:
 
 ```http
 POST /_sql/close
@@ -586,13 +586,13 @@ Content-Type: application/json
 }
 ```
 
-Khi lấy hết trang cuối cùng, Elasticsearch tự giải phóng trạng thái cursor. Không lưu cursor lâu hơn cần thiết và không chia sẻ cursor giữa các phiên người dùng.
+When the last page is retrieved, Elasticsearch automatically frees the cursor state. Do not keep cursors open longer than necessary and do not share cursors across user sessions.
 
-Với truy vấn lớn hoặc dữ liệu frozen có thể mất nhiều thời gian, SQL hỗ trợ chạy bất đồng bộ bằng `wait_for_completion_timeout`. Khi thời gian chờ đồng bộ hết, API trả search ID cùng trạng thái `is_partial` và `is_running`; client có thể kiểm tra kết quả bằng API async SQL search. Cần xóa search đã lưu khi không còn cần thiết và đặt thời gian giữ kết quả phù hợp.
+For large queries or frozen data that may take a long time, SQL supports asynchronous execution via `wait_for_completion_timeout`. When the synchronous wait expires, the API returns a search ID along with `is_partial` and `is_running` statuses; the client can check results using the async SQL search API. Delete stored searches when no longer needed and configure an appropriate result retention period.
 
-## 11. Dùng Translate API để hiểu SQL thành Query DSL
+## 11. Using the Translate API to Understand SQL to Query DSL Translation
 
-Elasticsearch SQL chuyển câu SQL thành request tìm kiếm hoặc aggregation. Translate API cho phép xem request Query DSL mà SQL engine dự kiến thực thi:
+Elasticsearch SQL translates an SQL statement into a search or aggregation request. The Translate API lets you inspect the Query DSL request the SQL engine intends to execute:
 
 ```http
 POST /_sql/translate
@@ -604,22 +604,22 @@ Content-Type: application/json
 }
 ```
 
-Response là Query DSL tương ứng, có thể gồm `query`, `sort`, `fields`, `size`, `aggregations` và các thuộc tính khác tùy câu SQL. Đây là công cụ hữu ích khi:
+The API returns the corresponding Query DSL, which may include `query`, `sort`, `fields`, `size`, `aggregations`, and other properties depending on the SQL statement. This is a useful tool when you:
 
-- Cần hiểu SQL được chuyển thành truy vấn nào.
-- Muốn kiểm tra filter và sort có được push xuống Elasticsearch hay không.
-- Cần so sánh SQL với một request Query DSL viết trực tiếp.
-- Muốn tìm nguyên nhân một truy vấn không đáp ứng kỳ vọng về hiệu năng.
+- Need to understand what query the SQL translates into.
+- Want to verify whether filters and sorts are pushed down to Elasticsearch.
+- Need to compare SQL against a hand-written Query DSL request.
+- Want to find why a query is not meeting performance expectations.
 
-Translate API không thực thi truy vấn để trả dữ liệu; nó chỉ chuyển đổi câu SQL thành request tìm kiếm tương ứng. Request body của Translate API tương tự SQL Search API, nhưng không nhận `cursor`.
+The Translate API does not execute the query to return data; it only translates the SQL statement into the corresponding search request. The Translate API request body is similar to the SQL Search API, except it does not accept `cursor`.
 
-## 12. Kết nối JDBC từ Java
+## 12. Connecting via JDBC from Java
 
-JDBC driver của Elasticsearch là Type 4 driver viết bằng Java, chuyển lời gọi JDBC thành Elasticsearch SQL. Nó phù hợp khi ứng dụng Java hoặc công cụ BI cần dùng `java.sql.Connection`, `Statement` và `ResultSet`.
+Elasticsearch's JDBC driver is a Type 4 driver written in Java that translates JDBC calls into Elasticsearch SQL. It is suitable when a Java application or BI tool needs to use `java.sql.Connection`, `Statement`, and `ResultSet`.
 
-### 12.1. Thêm dependency
+### 12.1. Adding the Dependency
 
-Thêm JDBC driver với phiên bản tương thích với Elasticsearch server. Không dùng driver mới hơn server; hãy đối chiếu version compatibility trước khi triển khai.
+Add the JDBC driver with a version compatible with the Elasticsearch server. Do not use a driver newer than the server; check version compatibility before deploying.
 
 ```xml
 <dependency>
@@ -629,9 +629,9 @@ Thêm JDBC driver với phiên bản tương thích với Elasticsearch server. 
 </dependency>
 ```
 
-Thay `${elasticsearch.version}` bằng phiên bản driver tương thích với cluster đang dùng. Không tự động nâng driver độc lập với Elasticsearch mà chưa kiểm tra bảng tương thích.
+Replace `${elasticsearch.version}` with a driver version compatible with the cluster in use. Do not automatically upgrade the driver independently of Elasticsearch without checking the compatibility matrix.
 
-### 12.2. Mở kết nối và đọc ResultSet
+### 12.2. Opening a Connection and Reading ResultSet
 
 ```java
 import java.sql.Connection;
@@ -669,40 +669,40 @@ public class ElasticsearchSqlExample {
 }
 ```
 
-Ví dụ dùng biến môi trường cho thông tin đăng nhập để tránh ghi mật khẩu trực tiếp trong source code. Với HTTPS, cần cấu hình truststore/certificate phù hợp để xác minh danh tính server; không tắt xác minh TLS trong production.
+The example uses environment variables for credentials to avoid hardcoding passwords in source code. For HTTPS, configure an appropriate truststore/certificate to verify server identity; do not disable TLS verification in production.
 
-JDBC driver không tự cung cấp connection pool. Nếu ứng dụng cần pooling, hãy cấu hình một pool bên ngoài và kiểm thử cách pool đóng/mở connection với driver. Với truy vấn phân trang, JDBC có các thuộc tính như `page.size`, `page.timeout`, `query.timeout` và `timezone`; hãy kiểm tra giá trị mặc định và đặt phù hợp với tốc độ xử lý của client.
+The JDBC driver does not provide a built-in connection pool. If the application needs pooling, configure an external pool and test how the pool opens and closes connections with the driver. For paginated queries, JDBC has properties such as `page.size`, `page.timeout`, `query.timeout`, and `timezone`; review the defaults and set them to match client processing speed.
 
-### 12.3. Khi nào nên dùng JDBC?
+### 12.3. When Should You Use JDBC?
 
-- Ứng dụng Java cần một API chuẩn `java.sql` để chạy truy vấn đọc.
-- Công cụ BI hoặc SQL client hỗ trợ JDBC.
-- Muốn nhận metadata cột và đọc kết quả qua `ResultSet`.
-- Muốn tái sử dụng một mô hình truy cập dữ liệu JDBC trong ứng dụng báo cáo.
+- A Java application needs a standard `java.sql` API to run read queries.
+- A BI tool or SQL client supports JDBC.
+- You want to receive column metadata and read results via `ResultSet`.
+- You want to reuse a JDBC data access pattern in a reporting application.
 
-JDBC SQL không thay thế Elasticsearch Java API Client cho mọi thao tác. Nếu ứng dụng cần ghi document, bulk indexing, quản lý index hoặc dùng các tính năng Query DSL chuyên sâu, hãy dùng API tương ứng của Elasticsearch.
+JDBC SQL does not replace the Elasticsearch Java API Client for all operations. If an application needs to write documents, perform bulk indexing, manage indices, or use advanced Query DSL features, use the corresponding Elasticsearch API.
 
-## 13. Kết nối ODBC và công cụ BI
+## 13. Connecting ODBC and BI Tools
 
-ODBC cung cấp giao diện tiêu chuẩn cho ứng dụng desktop và BI. Các công cụ có thể kết nối qua driver ODBC để chạy truy vấn SQL, ví dụ Power BI Desktop, Tableau hoặc các công cụ phân tích khác có hỗ trợ ODBC.
+ODBC provides a standard interface for desktop and BI applications. Tools can connect through the ODBC driver to run SQL queries, such as Power BI Desktop, Tableau, or other analytics tools that support ODBC.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Tải đúng ODBC driver theo phiên bản Elasticsearch và hệ điều hành.
-2. Cài driver theo kiến trúc ứng dụng (32-bit hoặc 64-bit).
-3. Tạo Data Source Name (DSN) với hostname, port, thông tin xác thực và cấu hình TLS.
-4. Kiểm tra kết nối bằng công cụ quản trị ODBC.
-5. Chọn DSN trong công cụ BI, khám phá bảng và chạy truy vấn.
+1. Download the right ODBC driver for your Elasticsearch version and operating system.
+2. Install the driver matching the application architecture (32-bit or 64-bit).
+3. Create a Data Source Name (DSN) with hostname, port, authentication credentials, and TLS configuration.
+4. Test the connection using the ODBC administrator tool.
+5. Select the DSN in the BI tool, explore tables, and run queries.
 
-Elasticsearch SQL REST API và CLI có thể dùng ở Basic subscription. JDBC và ODBC driver hiện yêu cầu Platinum hoặc Trial theo trang tải driver của Elastic; cần xác minh license của cluster trước khi chọn cách kết nối. Driver cũng phải tương thích với phiên bản Elasticsearch server.
+The Elasticsearch SQL REST API and CLI can be used with a Basic subscription. The JDBC and ODBC drivers currently require Platinum or Trial according to Elastic's driver download page; verify the cluster license before choosing a connection method. The driver must also be compatible with the Elasticsearch server version.
 
-ODBC/JDBC giúp các công cụ BI nhìn dữ liệu theo bảng, nhưng không biến Elasticsearch thành hệ quản trị quan hệ. Khi tạo báo cáo, hãy chọn cột cần dùng, đặt `LIMIT` khi phù hợp, kiểm soát kích thước trang và tránh truy vấn toàn bộ dữ liệu không cần thiết.
+ODBC/JDBC lets BI tools view data as tables, but does not turn Elasticsearch into a relational database management system. When building reports, select only the needed columns, set `LIMIT` when appropriate, control page size, and avoid querying all data unnecessarily.
 
-## 14. Bảo mật truy vấn SQL
+## 14. Securing SQL Queries
 
-SQL API dùng quyền đọc index. Với user chỉ cần chạy truy vấn trên một nhóm index, hãy cấp quyền theo đúng index pattern thay vì dùng quyền quản trị cluster.
+The SQL API uses index read privileges. For users who only need to run queries against a set of indices, grant permissions scoped to the exact index pattern instead of cluster admin privileges.
 
-Ví dụ role giới hạn truy vấn vào các index đơn hàng:
+Example role restricting queries to order indices:
 
 ```http
 POST /_security/role/orders_sql_reader
@@ -716,45 +716,45 @@ POST /_security/role/orders_sql_reader
 }
 ```
 
-Một số thao tác khám phá metadata qua JDBC/CLI có thể cần quyền metadata bổ sung, chẳng hạn `indices:admin/get` trên index và `cluster:monitor/main` ở cấp cluster theo tài liệu SQL Security. Chỉ cấp các quyền cần thiết cho cách kết nối đang dùng.
+Some metadata discovery operations via JDBC/CLI may require additional metadata privileges, such as `indices:admin/get` on indices and `cluster:monitor/main` at the cluster level per the SQL Security documentation. Grant only the privileges needed for the connection method in use.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Dùng user/API key chỉ có quyền `read` trên index cần truy vấn.
-- Bật HTTPS và xác minh certificate/hostname.
-- Không ghi credential trong SQL query, notebook, dashboard export hoặc log.
-- Kiểm soát ai được phép gửi SQL tùy ý; không nối chuỗi đầu vào không tin cậy vào câu SQL.
-- Giới hạn index pattern, số hàng trả về và quyền truy cập dữ liệu theo tenant.
-- Kiểm tra document-level security và field-level security nếu môi trường dùng các cơ chế này; xác nhận hành vi SQL với đúng phiên bản và license.
-- Theo dõi truy vấn tốn tài nguyên, truy vấn wildcard và truy vấn báo cáo chạy quá lâu.
+- Use a user/API key with only `read` privilege on the indices to be queried.
+- Enable HTTPS and verify certificates/hostnames.
+- Do not write credentials inside SQL queries, notebooks, dashboard exports, or logs.
+- Control who is allowed to submit arbitrary SQL; never concatenate untrusted input into an SQL statement.
+- Limit index patterns, returned row counts, and data access by tenant.
+- Test document-level security and field-level security if your environment uses them; verify SQL behavior against your exact version and license.
+- Monitor expensive queries, wildcard queries, and long-running reporting queries.
 
-## 15. Các giới hạn quan trọng của Elasticsearch SQL
+## 15. Important Limitations of Elasticsearch SQL
 
-SQL của Elasticsearch có cú pháp quen thuộc nhưng không hỗ trợ toàn bộ ANSI SQL hoặc hành vi của RDBMS.
+Elasticsearch's SQL has familiar syntax, but it does not support full ANSI SQL or RDBMS behavior.
 
-| Giới hạn | Ảnh hưởng | Cách xử lý |
+| Limitation | Impact | Workaround |
 |---|---|---|
-| Chỉ một table trong `FROM` | Không có join tổng quát giữa nhiều index/table | Denormalize dữ liệu, enrich khi ingest hoặc dùng ngôn ngữ/công cụ phù hợp cho bước kết hợp |
-| Không có DML kiểu `INSERT`, `UPDATE`, `DELETE` | Không thể ghi document bằng câu SQL | Dùng Index API, Bulk API, Update API hoặc Delete API |
-| Field array không được khai báo rõ trong mapping | SQL không luôn biết field là scalar hay multi-valued | Thiết kế dữ liệu dạng scalar cho báo cáo hoặc dùng `field_multi_value_leniency` sau khi hiểu rõ kết quả |
-| Nested bị giới hạn | Không thể truy vấn đồng thời nhiều nested path theo cách tùy ý | Xem lại mapping, truy vấn bằng Query DSL hoặc chuyển đổi dữ liệu cho báo cáo |
-| `keyword` normalized không được hỗ trợ trong một số truy vấn SQL | Có thể không lọc/sort theo field như kỳ vọng | Tạo exact keyword field không normalized phù hợp với SQL |
-| Text cần exact sub-field cho so sánh/sort/aggregation | Không thể dùng text đã phân tích như một giá trị chính xác tùy ý | Dùng multi-field keyword; dùng `MATCH` cho full-text |
-| Sub-select chỉ hỗ trợ ở mức hạn chế | Không thể dùng mọi truy vấn lồng nhau như SQL database | Viết lại thành truy vấn phẳng hoặc dùng Query DSL/ES|QL |
-| Sắp xếp kết quả aggregate có giới hạn | Sort theo aggregate bị giới hạn ở 10.000 nhóm trong một số đường thực thi; các biểu thức sort phức tạp không được hỗ trợ | Dùng `LIMIT`, giảm số nhóm hoặc chọn cách phân tích khác |
-| Truy vấn dài và wildcard có thể tốn tài nguyên | Parser hoặc query engine có thể tiêu thụ bộ nhớ/CPU đáng kể | Giới hạn query length, phạm vi index và input pattern |
+| Single table in `FROM` | No general-purpose joins across multiple indices/tables | Denormalize data, enrich at ingest time, or use an appropriate language/tool for the combination step |
+| No DML such as `INSERT`, `UPDATE`, `DELETE` | Cannot write documents using SQL statements | Use Index API, Bulk API, Update API, or Delete API |
+| Array fields are not explicitly declared in mapping | SQL cannot always tell if a field is scalar or multi-valued | Design scalar data for reporting or use `field_multi_value_leniency` after understanding the output |
+| Nested support is limited | Cannot arbitrarily query multiple nested paths simultaneously | Review mapping, query with Query DSL, or transform data for reporting |
+| Normalized `keyword` is not supported in some SQL queries | May fail to filter/sort by the field as expected | Create a non-normalized exact keyword field suitable for SQL |
+| Text requires an exact sub-field for comparison/sort/aggregation | Cannot use analyzed text as an arbitrary exact value | Use a keyword multi-field; use `MATCH` for full-text |
+| Sub-selects are only partially supported | Cannot use every nested query like an SQL database | Rewrite as a flat query or use Query DSL/ES|QL |
+| Sorting aggregate results has limits | Sorting by aggregate is capped at 10,000 groups in some execution paths; complex sort expressions are unsupported | Use `LIMIT`, reduce group count, or choose another analysis approach |
+| Long queries and wildcards can be resource-intensive | Parser or query engine can consume significant memory/CPU | Limit query length, index scope, and input patterns |
 
-Đặc biệt với field đa trị, REST API có `field_multi_value_leniency` để điều khiển hành vi (mặc định `false`). JDBC driver có thuộc tính `field.multi.value.leniency` với mặc định `true`. Khi bật leniency, SQL có thể trả một giá trị trong số nhiều giá trị mà không đảm bảo giá trị nào được chọn; điều đó có thể làm báo cáo sai về mặt nghiệp vụ. Không bật tùy chọn này để che giấu dữ liệu không đúng mô hình.
+Specifically for multi-valued fields, the REST API has `field_multi_value_leniency` to control behavior (default `false`). The JDBC driver has the `field.multi.value.leniency` property defaulting to `true`. When leniency is enabled, SQL may return one value out of several with no guarantee on which value is chosen; this can cause business-logic inaccuracies in reports. Do not enable this option to hide improperly modeled data.
 
-Elasticsearch SQL nhận một command trong mỗi request. Không ghép nhiều câu lệnh SQL phân tách bằng dấu chấm phẩy vào cùng một request.
+Elasticsearch SQL accepts one command per request. Do not combine multiple SQL statements separated by semicolons into a single request.
 
-## 16. Tối ưu truy vấn và kết quả báo cáo
+## 16. Optimizing Queries and Reporting Results
 
-Elasticsearch SQL tận dụng Search API và aggregation. Những nguyên tắc tối ưu Query DSL vẫn có ý nghĩa khi viết SQL.
+Elasticsearch SQL leverages the Search API and aggregations. Query DSL optimization principles still apply when writing SQL.
 
-### 16.1. Chọn cột cần thiết
+### 16.1. Select Only Required Columns
 
-Ưu tiên:
+Prefer:
 
 ```sql
 SELECT order_id, status, total_amount
@@ -763,18 +763,18 @@ WHERE status = 'paid'
 LIMIT 100;
 ```
 
-Thay vì:
+Instead of:
 
 ```sql
 SELECT *
 FROM "orders-sql-lab";
 ```
 
-Chỉ lấy các field mà báo cáo thực sự sử dụng để giảm dữ liệu cần đọc và truyền về client.
+Fetch only the fields the report actually uses to reduce data read and transmitted back to the client.
 
-### 16.2. Lọc sớm và giới hạn phạm vi index
+### 16.2. Filter Early and Narrow Index Scope
 
-Đặt điều kiện trong `WHERE` và dùng index pattern hẹp. Khi chỉ cần một khoảng thời gian, tránh truy vấn pattern bao phủ mọi năm nếu không cần thiết.
+Put conditions in `WHERE` and use a narrow index pattern. When only a specific time range is needed, avoid querying a pattern spanning all years unnecessarily.
 
 ```sql
 SELECT status, COUNT(*) AS total
@@ -784,92 +784,92 @@ WHERE created_at >= '2026-11-01'
 GROUP BY status;
 ```
 
-Điều kiện lọc phù hợp giúp Elasticsearch giảm lượng document cần xử lý. Kiểm tra Translate API để xem các điều kiện được chuyển thành Query DSL như thế nào.
+Appropriate filter conditions help Elasticsearch reduce the number of documents it must process. Check the Translate API to see how conditions are converted into Query DSL.
 
-### 16.3. Dùng LIMIT và fetch_size đúng mục tiêu
+### 16.3. Use LIMIT and fetch_size for Their Intended Purpose
 
-`LIMIT` giới hạn số hàng của truy vấn. `fetch_size` giới hạn số hàng trong một response/trang. Hai tham số này giải quyết hai việc khác nhau:
+`LIMIT` bounds the number of rows returned by the query. `fetch_size` bounds the number of rows in a single response/page. These two parameters solve different problems:
 
-- `LIMIT` quyết định số hàng tối đa của kết quả logic.
-- `fetch_size` điều khiển kích thước mỗi lần truyền dữ liệu.
+- `LIMIT` determines the maximum row count of the logical result set.
+- `fetch_size` controls the size of each data transfer batch.
 
-Với báo cáo top N, hãy dùng `ORDER BY ... LIMIT N`. Với export lớn, dùng cursor theo từng trang và đóng cursor khi dừng sớm.
+For top-N reports, use `ORDER BY ... LIMIT N`. For large exports, paginate with a cursor and close the cursor if stopping early.
 
-### 16.4. Tối ưu GROUP BY
+### 16.4. Optimize GROUP BY
 
-Aggregation có chi phí theo số lượng bucket và cardinality của field. Tránh `GROUP BY` trên field có hàng triệu giá trị duy nhất nếu báo cáo chỉ cần nhóm theo danh mục, trạng thái hoặc ngày.
+Aggregations incur costs proportional to bucket count and field cardinality. Avoid `GROUP BY` on fields with millions of unique values if the report only needs grouping by category, status, or date.
 
-Khi sort kết quả theo aggregate, hãy đặt `LIMIT` phù hợp. Elasticsearch SQL có giới hạn số kết quả cần giữ và sắp xếp ở phía SQL; không nên yêu cầu sort toàn bộ nhóm có cardinality rất lớn.
+When sorting results by an aggregate, set an appropriate `LIMIT`. Elasticsearch SQL limits how many results it keeps and sorts on the SQL side; you should not ask it to sort all groups with very high cardinality.
 
-### 16.5. Dùng Translate API để kiểm tra truy vấn
+### 16.5. Use the Translate API to Inspect Queries
 
-Khi SQL chậm, hãy kiểm tra request DSL được sinh ra. Sau đó có thể thử cùng request bằng Search API, bổ sung profile hoặc xem shard/aggregation nào gây chi phí lớn. SQL là lớp cú pháp; việc tối ưu cuối cùng vẫn cần hiểu request Elasticsearch thực thi.
+When SQL is slow, inspect the generated DSL request. You can then test the same request via the Search API, add profiling, or see which shard/aggregation causes high cost. SQL is a syntax layer; final optimization still requires understanding the underlying Elasticsearch request executed.
 
-## 17. Quy trình chọn giao diện truy vấn
+## 17. Workflow for Choosing a Query Interface
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 |---|---|
-| Người dùng quen SQL muốn lọc và tổng hợp index | Elasticsearch SQL REST API hoặc SQL CLI |
-| Ứng dụng Java cần đọc qua chuẩn JDBC | Elasticsearch SQL JDBC driver |
-| Công cụ BI cần kết nối chuẩn ODBC | Elasticsearch SQL ODBC driver |
-| Cần kiểm tra SQL được dịch thành Query DSL ra sao | SQL Translate API |
-| Cần truy vấn phức tạp theo Query DSL hoặc full-text ranking chuyên sâu | Elasticsearch Search API / Query DSL |
-| Cần pipeline phân tích theo lệnh nối tiếp | ES|QL |
-| Cần ghi hoặc cập nhật document | Index, Bulk, Update hoặc Delete API |
+| Users familiar with SQL wanting to filter and aggregate indices | Elasticsearch SQL REST API or SQL CLI |
+| Java applications needing standard JDBC reads | Elasticsearch SQL JDBC driver |
+| BI tools needing standard ODBC connectivity | Elasticsearch SQL ODBC driver |
+| Need to inspect how SQL translates to Query DSL | SQL Translate API |
+| Complex Query DSL queries or deep full-text ranking | Elasticsearch Search API / Query DSL |
+| Analytical pipeline with chained commands | ES|QL |
+| Need to write or update documents | Index, Bulk, Update, or Delete API |
 
-Không chọn JDBC/ODBC chỉ vì công cụ có nút “Connect to database”. Hãy xác nhận subscription, driver compatibility, TLS, quyền truy cập, schema/mapping và giới hạn SQL trước khi xây dựng báo cáo production.
+Do not choose JDBC/ODBC merely because a tool has a "Connect to database" button. Verify subscription, driver compatibility, TLS, access privileges, schema/mapping, and SQL limitations before building production reports.
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-Bạn được giao xây dựng báo cáo đơn hàng cho nhóm vận hành. Index `orders-sql-lab` đã được tạo và nạp dữ liệu mẫu ở phần 5.
+You are tasked with building an order report for the operations team. The `orders-sql-lab` index was created and populated with sample data in Section 5.
 
-Hãy thực hiện các nhiệm vụ sau:
+Complete the following tasks:
 
-1. Dùng `SHOW TABLES` và `DESCRIBE TABLE` để khám phá bảng và các cột.
-2. Viết truy vấn lấy 10 đơn hàng mới nhất, chỉ chọn `order_id`, `customer_id`, `status` và `total_amount`.
-3. Lọc các đơn `paid` có `total_amount` lớn hơn hoặc bằng 1.000.000 và sắp xếp theo số tiền giảm dần.
-4. Tìm các đơn có `product_name` khớp nội dung `tai nghe chống ồn` bằng `MATCH()`.
-5. Trả về `SCORE()` và sắp xếp theo relevance.
-6. Dùng `GROUP BY` để đếm số đơn theo `status` và tính tổng doanh thu.
-7. Dùng `HAVING` để chỉ giữ các khách hàng có từ hai đơn đã thanh toán.
-8. Dùng `HISTOGRAM()` để thống kê số đơn và doanh thu theo ngày.
-9. Gửi một câu SQL qua REST API ở format JSON với `fetch_size` nhỏ; lấy trang tiếp theo bằng cursor và đóng cursor trước khi kết thúc sớm.
-10. Gọi `_sql/translate` cho truy vấn ở nhiệm vụ 3 và giải thích các thành phần Query DSL được sinh ra.
-11. Nếu có JDBC driver và license phù hợp, kết nối từ Java, đọc kết quả bằng `ResultSet` và đóng tài nguyên bằng try-with-resources.
-12. Viết một truy vấn không được hỗ trợ do giới hạn SQL, giải thích nguyên nhân và đề xuất cách thay thế bằng Query DSL hoặc ES|QL.
+1. Use `SHOW TABLES` and `DESCRIBE TABLE` to explore the table and columns.
+2. Write a query to retrieve the 10 latest orders, selecting only `order_id`, `customer_id`, `status`, and `total_amount`.
+3. Filter `paid` orders with `total_amount` greater than or equal to 1,000,000 and sort by amount descending.
+4. Find orders whose `product_name` matches `tai nghe chống ồn` using `MATCH()`.
+5. Return `SCORE()` and sort by relevance.
+6. Use `GROUP BY` to count orders by `status` and compute total revenue.
+7. Use `HAVING` to keep only customers with at least two paid orders.
+8. Use `HISTOGRAM()` to summarize order count and revenue by day.
+9. Send an SQL query via the REST API in JSON format with a small `fetch_size`; fetch the next page using the cursor and close the cursor early before finishing.
+10. Call `_sql/translate` on the query from Task 3 and explain the generated Query DSL components.
+11. If you have a JDBC driver and appropriate license, connect from Java, read results using `ResultSet`, and close resources with try-with-resources.
+12. Write a query that is unsupported due to SQL limitations, explain why, and propose an alternative using Query DSL or ES|QL.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Một index được ánh xạ thành table như thế nào trong Elasticsearch SQL?
-2. Vì sao Elasticsearch SQL không biến Elasticsearch thành một RDBMS?
-3. Khi nào nên dùng `MATCH()` thay vì `LIKE`?
-4. Tại sao một field `text` thường cần multi-field `keyword` cho sort và aggregation?
-5. Sự khác nhau giữa `WHERE` và `HAVING` là gì?
-6. `fetch_size` khác `LIMIT` như thế nào?
-7. Khi nào cần gửi request `/_sql/close`?
-8. SQL Translate API giúp ích gì khi tối ưu truy vấn?
-9. Vì sao field array có thể gây lỗi hoặc kết quả không chắc chắn trong SQL?
-10. Khi nào nên dùng JDBC/ODBC, khi nào nên dùng Query DSL hoặc ES|QL?
-11. Elasticsearch SQL có thể ghi document bằng `INSERT` hoặc `UPDATE` không? Nếu cần ghi, nên dùng API nào?
-12. Vì sao cần kiểm tra mapping tương thích khi truy vấn một index pattern gồm nhiều index?
+1. How is an index mapped to a table in Elasticsearch SQL?
+2. Why does Elasticsearch SQL not turn Elasticsearch into an RDBMS?
+3. When should you use `MATCH()` instead of `LIKE`?
+4. Why does a `text` field often need a `keyword` multi-field for sorting and aggregation?
+5. What is the difference between `WHERE` and `HAVING`?
+6. How does `fetch_size` differ from `LIMIT`?
+7. When should you send a `/_sql/close` request?
+8. How does the SQL Translate API help when optimizing queries?
+9. Why can array fields cause errors or non-deterministic results in SQL?
+10. When should you use JDBC/ODBC versus Query DSL or ES|QL?
+11. Can Elasticsearch SQL write documents with `INSERT` or `UPDATE`? If you need to write, which API should you use?
+12. Why should you check mapping compatibility when querying an index pattern spanning multiple indices?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Elasticsearch SQL overview](https://www.elastic.co/docs/reference/query-languages/sql) — kiến trúc, cách sử dụng và các giao diện SQL.
-- [Getting started with Elasticsearch SQL](https://www.elastic.co/docs/reference/query-languages/sql/sql-getting-started) — tạo dữ liệu mẫu và chạy câu SQL đầu tiên.
-- [SQL commands](https://www.elastic.co/docs/reference/query-languages/sql/sql-commands) — `SELECT`, `SHOW`, `DESCRIBE` và các lệnh được hỗ trợ.
-- [SELECT syntax](https://www.elastic.co/docs/reference/query-languages/sql/sql-syntax-select) — `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT` và `PIVOT`.
-- [SQL data types](https://www.elastic.co/docs/reference/query-languages/sql/sql-data-types) — ánh xạ Elasticsearch field type sang SQL type và cách xử lý multi-fields.
-- [SQL REST API](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-overview) — gửi câu SQL qua HTTP.
-- [SQL response formats](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-format) — JSON, CSV, TSV, TXT và các format khác.
-- [SQL pagination](https://www.elastic.co/docs/reference/query-languages/sql/sql-pagination) — phân trang bằng cursor và đóng cursor.
-- [SQL Translate API](https://www.elastic.co/docs/reference/query-languages/sql/sql-translate) — chuyển SQL thành Query DSL.
-- [SQL full-text search functions](https://www.elastic.co/docs/reference/query-languages/sql/sql-functions-search) — `MATCH`, `QUERY` và `SCORE`.
-- [SQL grouping functions](https://www.elastic.co/docs/reference/query-languages/sql/sql-functions-grouping) — `HISTOGRAM` và các cách nhóm dữ liệu.
-- [SQL limitations](https://www.elastic.co/docs/reference/query-languages/sql/sql-limitations) — giới hạn về nested, arrays, sub-select và aggregation sorting.
-- [SQL security](https://www.elastic.co/docs/reference/query-languages/sql/sql-security) — quyền truy cập cần thiết cho REST, JDBC và CLI.
-- [SQL JDBC driver](https://www.elastic.co/docs/reference/query-languages/sql/sql-jdbc) — cấu hình URL, xác thực, TLS và driver properties.
-- [SQL ODBC driver](https://www.elastic.co/docs/reference/query-languages/sql/sql-odbc) — kết nối công cụ BI qua ODBC.
-- [Passing parameters to a SQL query](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-params) — dùng placeholder `?` và mảng `params` để truyền giá trị an toàn.
-- [Elastic subscriptions](https://www.elastic.co/subscriptions) — ma trận tính năng và cấp subscription.
-- [JDBC driver download](https://www.elastic.co/downloads/jdbc-client) và [ODBC driver download](https://www.elastic.co/downloads/odbc-client) — phiên bản driver hiện hành và yêu cầu subscription.
+- [Elasticsearch SQL overview](https://www.elastic.co/docs/reference/query-languages/sql) — architecture, usage, and SQL interfaces.
+- [Getting started with Elasticsearch SQL](https://www.elastic.co/docs/reference/query-languages/sql/sql-getting-started) — creating sample data and running your first SQL query.
+- [SQL commands](https://www.elastic.co/docs/reference/query-languages/sql/sql-commands) — `SELECT`, `SHOW`, `DESCRIBE`, and supported commands.
+- [SELECT syntax](https://www.elastic.co/docs/reference/query-languages/sql/sql-syntax-select) — `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, and `PIVOT`.
+- [SQL data types](https://www.elastic.co/docs/reference/query-languages/sql/sql-data-types) — mapping Elasticsearch field types to SQL types and handling multi-fields.
+- [SQL REST API](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-overview) — sending SQL statements over HTTP.
+- [SQL response formats](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-format) — JSON, CSV, TSV, TXT, and other formats.
+- [SQL pagination](https://www.elastic.co/docs/reference/query-languages/sql/sql-pagination) — cursor pagination and closing cursors.
+- [SQL Translate API](https://www.elastic.co/docs/reference/query-languages/sql/sql-translate) — translating SQL to Query DSL.
+- [SQL full-text search functions](https://www.elastic.co/docs/reference/query-languages/sql/sql-functions-search) — `MATCH`, `QUERY`, and `SCORE`.
+- [SQL grouping functions](https://www.elastic.co/docs/reference/query-languages/sql/sql-functions-grouping) — `HISTOGRAM` and grouping methods.
+- [SQL limitations](https://www.elastic.co/docs/reference/query-languages/sql/sql-limitations) — limitations regarding nested, arrays, sub-selects, and aggregation sorting.
+- [SQL security](https://www.elastic.co/docs/reference/query-languages/sql/sql-security) — required privileges for REST, JDBC, and CLI.
+- [SQL JDBC driver](https://www.elastic.co/docs/reference/query-languages/sql/sql-jdbc) — URL configuration, authentication, TLS, and driver properties.
+- [SQL ODBC driver](https://www.elastic.co/docs/reference/query-languages/sql/sql-odbc) — connecting BI tools via ODBC.
+- [Passing parameters to a SQL query](https://www.elastic.co/docs/reference/query-languages/sql/sql-rest-params) — using `?` placeholders and the `params` array to pass values safely.
+- [Elastic subscriptions](https://www.elastic.co/subscriptions) — feature matrix and subscription tiers.
+- [JDBC driver download](https://www.elastic.co/downloads/jdbc-client) and [ODBC driver download](https://www.elastic.co/downloads/odbc-client) — current driver versions and subscription requirements.

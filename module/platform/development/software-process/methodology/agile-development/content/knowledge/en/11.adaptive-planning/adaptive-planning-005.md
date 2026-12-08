@@ -1,155 +1,155 @@
-# Lập kế hoạch theo năng lực thực tế và dữ liệu đã có
+# Planning Based on Realistic Capacity and Available Data
 
-Một nhóm phát triển phần mềm có thể lập kế hoạch rất chi tiết mà vẫn thường xuyên trễ hạn. Lý do không nhất thiết vì thành viên làm việc thiếu cố gắng: nhóm có thể đã tính **mọi ngày làm việc là ngày dành cho tính năng mới**, đánh giá thấp công việc hỗ trợ và sửa lỗi, dùng một ước lượng duy nhất cho công việc còn nhiều bất định hoặc xem tốc độ của một Sprint thuận lợi là mức có thể duy trì mãi mãi.
+A software development team can build a very detailed plan and still miss deadlines repeatedly. The reason is not necessarily lack of effort: the team may have counted **every workday as a day for new features**, underestimated support and bug fixing, used a single estimate for highly uncertain work, or treated the pace of one favorable Sprint as permanently sustainable.
 
-Trong **Agile**, lập kế hoạch là hoạt động liên tục nhằm chọn bước tiếp theo có giá trị, phối hợp người liên quan và phản ứng trước điều vừa học được. Một kế hoạch tốt cần dựa trên **mục tiêu rõ ràng, năng lực thực sự có thể sử dụng, dữ liệu đã quan sát, rủi ro và những giả định còn mở**. Kế hoạch có thể điều chỉnh khi bằng chứng thay đổi, nhưng các điều kiện về chất lượng, an toàn và những cam kết bắt buộc vẫn phải được tôn trọng.
+In **Agile**, planning is an ongoing activity to pick the next valuable step, align stakeholders, and respond to what was just learned. A good plan relies on **clear goals, genuinely available capacity, observed data, risks, and open assumptions**. Plans can adapt as evidence changes, while standards for quality, safety, and mandatory commitments must still be respected.
 
-Bài học thuộc chương **Kế hoạch thích ứng** của module **AGILE_DEVELOPMENT**, nơi người học thực hành tư duy phản hồi sớm, giao giá trị tăng dần và cải tiến liên tục. Cách lập kế hoạch này gắn trực tiếp với user story, Product Backlog, Scrum, Kanban, XP và các chỉ số dòng công việc. Trọng tâm không phải tìm một công thức dự báo đúng tuyệt đối; đó là **đưa ra quyết định hữu ích với mức chắc chắn phù hợp**.
+This lesson belongs to the **Adaptive Planning** chapter of the **AGILE_DEVELOPMENT** module, where learners practice early feedback, incremental value delivery, and continuous improvement. This planning approach connects directly to user stories, the Product Backlog, Scrum, Kanban, XP, and workflow metrics. The focus is not finding an exact forecasting formula; it is **making useful decisions with appropriate levels of certainty**.
 
-## 1. Kế hoạch thích ứng cần trả lời những câu hỏi nào?
+## 1. What Questions Should an Adaptive Plan Answer?
 
-Một kế hoạch hữu ích cần làm rõ:
+A useful plan clarifies:
 
-1. **Vì sao làm?** Kết quả nào của người dùng hoặc nghiệp vụ đang được ưu tiên?
-2. **Làm điều gì tiếp theo?** Những hạng mục nào trong backlog mang lại giá trị hoặc giảm rủi ro lớn nhất?
-3. **Ai có thể làm và có bao nhiêu năng lực?** Thành viên có mặt, kỹ năng, công việc hỗ trợ, phụ thuộc và thời gian làm việc thực tế ra sao?
-4. **Bằng chứng nào hỗ trợ dự báo?** Nhóm đã từng hoàn tất bao nhiêu việc tương đương, mất bao lâu và thường vướng ở đâu?
-5. **Điều gì chưa biết?** Hạng mục nào còn lớn, công nghệ nào chưa được kiểm chứng và cam kết nào nằm ngoài quyền quyết định của nhóm?
-6. **Khi nào xem lại?** Những sự kiện, số đo hoặc phản hồi nào sẽ khiến nhóm điều chỉnh thứ tự, phạm vi hoặc thời điểm?
+1. **Why do this?** Which user or business outcome is currently prioritized?
+2. **What to do next?** Which backlog items bring the greatest value or reduce the biggest risks?
+3. **Who can do it and with how much capacity?** What is the reality of member availability, skills, support work, dependencies, and actual working time?
+4. **What evidence supports the forecast?** How many similar items has the team finished before, how long did they take, and where do delays usually occur?
+5. **What is unknown?** Which items are still too large, which technologies are unverified, and which commitments sit outside the team's control?
+6. **When do we revisit?** Which events, metrics, or feedback will trigger reordering, rescoping, or shifting timelines?
 
-Những câu hỏi này giúp tránh hai cực đoan: kế hoạch cứng nhắc không đổi dù thực tế khác đi, và cách làm thiếu định hướng chỉ chọn việc theo yêu cầu mới nhất.
+These questions avoid two extremes: rigid plans unchanged despite shifting reality, and directionless work picking only the latest request.
 
-### Kế hoạch có nhiều mức độ chi tiết
+### Plans Have Multiple Levels of Detail
 
-| Mức kế hoạch | Mục đích | Thông tin cần đáng tin | Khả năng điều chỉnh |
+| Plan Level | Purpose | Information That Must Be Reliable | Adaptability |
 | --- | --- | --- | --- |
-| **Định hướng sản phẩm** | Chọn kết quả dài hạn, ưu tiên lớn và các ràng buộc | Product Goal, nhu cầu, ngân sách và thời điểm bắt buộc | Xem lại khi chiến lược hoặc bằng chứng thị trường thay đổi |
-| **Roadmap / kế hoạch phát hành** | Phối hợp các mốc giá trị, phụ thuộc và người liên quan | Phạm vi tối thiểu, năng lực gần đây, rủi ro và mức bất định | Điều chỉnh trình tự hoặc phương án để giữ kết quả quan trọng |
-| **Kế hoạch Sprint** nếu dùng Scrum | Xác định Sprint Goal, những Product Backlog Item được chọn và kế hoạch thực hiện | Công việc đủ hiểu, khả năng thực hiện trong Sprint, Definition of Done | Developers thích ứng kế hoạch khi học thêm, không làm nguy hại Sprint Goal |
-| **Kế hoạch theo dòng công việc** nếu dùng Kanban | Chọn việc khi có khả năng xử lý, giữ WIP trong giới hạn | Chính sách kéo việc, tuổi hạng mục, throughput và điểm tắc | Điều chỉnh thường xuyên dựa trên dòng chảy |
-| **Phối hợp hằng ngày** | Phát hiện trở ngại, giúp nhau hoàn tất và điều chỉnh công việc | Trạng thái thật, phụ thuộc đang chờ và rủi ro mới | Thường xuyên; không phải lập lại cam kết ngày hoàn tất cho từng người |
+| **Product direction** | Choose long-term outcomes, major priorities, and constraints | Product Goal, needs, budget, and mandatory dates | Revisited when strategy or market evidence changes |
+| **Roadmap / release plan** | Align value milestones, dependencies, and stakeholders | Minimum scope, recent capability, risks, and uncertainty | Adjust sequence or options to protect key outcomes |
+| **Sprint plan** if using Scrum | Define Sprint Goal, selected Product Backlog Items, and execution plan | Sufficiently understood work, feasibility in Sprint, Definition of Done | Developers adapt plan as they learn, without endangering Sprint Goal |
+| **Flow-based plan** if using Kanban | Pull work when capacity opens, keeping WIP within limits | Pull policies, work item age, throughput, and bottlenecks | Adjusted continuously based on workflow |
+| **Daily coordination** | Spot impediments, help each other finish, and adapt work | True status, waiting dependencies, and emerging risks | Frequent; not re-committing per-person finish dates |
 
-**Mức càng xa, độ chi tiết thường càng ít**, bởi nhiều nhu cầu và giải pháp vẫn là giả thuyết. Một mốc thời gian bắt buộc có thể không đổi, nhưng nhóm vẫn cần lựa chọn phạm vi khả thi và công khai hệ quả.
+**The further out the horizon, the less detail is usually appropriate**, because many needs and solutions remain hypotheses. A mandatory milestone may stay fixed, yet the team still chooses feasible scope and makes consequences transparent.
 
-## 2. Phân biệt năng lực, khối lượng công việc và tốc độ hoàn tất
+## 2. Distinguishing Capacity, Workload, and Completion Rate
 
-Các khái niệm dưới đây liên quan nhưng không thể thay thế cho nhau:
+The concepts below are related but not interchangeable:
 
-| Thuật ngữ | Định nghĩa thực dụng | Ví dụ | Không nên hiểu thành |
+| Term | Pragmatic Definition | Example | Do Not Misinterpret As |
 | --- | --- | --- | --- |
-| **Năng lực khả dụng** (*available capacity*) | Phần thời gian và khả năng thực sự có thể dành cho công việc trong một giai đoạn | Số ngày công còn lại sau nghỉ phép, hỗ trợ và các nghĩa vụ khác | Tổng số ngày trên lịch của cả nhóm |
-| **Nhu cầu công việc** (*demand*) | Những hạng mục cần xử lý, kèm độ lớn, độ khẩn và yêu cầu kỹ năng | Story mới, lỗi sản phẩm, hỗ trợ, bảo mật, bảo trì | Chỉ các tính năng mà Product Owner muốn thêm |
-| **Velocity** | Tổng đơn vị ước lượng tương đối của công việc hoàn thành trong một Sprint theo quy ước của cùng nhóm | Nhóm hoàn tất 18 điểm trong một Sprint | Số giờ làm việc hoặc năng suất dùng so sánh các nhóm |
-| **Throughput** | Số hạng mục công việc hoàn tất trong một đơn vị thời gian theo định nghĩa nhất quán | 5 hạng mục đạt điều kiện hoàn tất trong một tuần | Giá trị kinh doanh hoặc số tính năng lớn đã tạo ra |
-| **Cycle time** | Thời gian một hạng mục đi từ lúc bắt đầu xử lý tới khi hoàn tất theo chính sách đo | Một story mất 6 ngày từ lúc vào trạng thái đang làm tới Done | Số giờ một người trực tiếp gõ mã |
-| **Lead time** | Thời gian từ một mốc yêu cầu/đặt hàng được xác định tới mốc hoàn tất/giao giá trị đã thống nhất | 14 ngày từ khi yêu cầu được chấp nhận tới khi bàn giao | Một đại lượng có chung điểm đầu ở mọi nhóm |
-| **Work item age** | Thời gian một hạng mục đã bắt đầu nhưng chưa hoàn tất tồn tại tới thời điểm hiện tại | Story đang làm được 9 ngày và vẫn chờ kiểm thử | Cycle time của hạng mục đã hoàn thành |
-| **WIP** (*work in progress*) | Số hạng mục đã bắt đầu nhưng chưa hoàn tất | Có 7 việc trong các trạng thái đang làm/đang kiểm tra | Mức độ bận rộn càng cao càng tốt |
+| **Available capacity** | Portion of time and capability genuinely available for planned work in a period | Person-days left after leave, support, and other obligations | Total calendar days of the whole team |
+| **Demand / workload** | All items needing handling, with size, urgency, and skill needs | New stories, production bugs, support, security, maintenance | Only the features the Product Owner wants to add |
+| **Velocity** | Total relative estimation units completed in a Sprint per the same team's convention | Team finishes 18 points in a Sprint | Hours worked or productivity to compare across teams |
+| **Throughput** | Number of work items completed per time unit under a consistent definition | 5 items meeting Done criteria in one week | Business value or number of large features delivered |
+| **Cycle time** | Time an item takes from starting work to completion per measurement policy | A story takes 6 days from entering In Progress to Done | Hours an individual spent typing code |
+| **Lead time** | Time from an identified request/order milestone to an agreed completion/delivery milestone | 14 days from request acceptance to delivery | A metric with an identical starting point across all teams |
+| **Work item age** | Time an in-progress, unfinished item has existed so far | Story active for 9 days and still waiting on testing | Cycle time of a finished item |
+| **WIP** (*work in progress*) | Number of items started but not yet finished | 7 items across In Progress / Testing states | Higher busyness is better |
 
-Ví dụ, bốn người có thể cùng làm đủ giờ nhưng **throughput thấp** nếu nhiều việc chờ phê duyệt và tích hợp. Ngược lại, tuần có nhiều việc nhỏ hoàn tất chưa chắc giá trị lớn hơn tuần xử lý được một sự cố dữ liệu nghiêm trọng.
+For example, four people can work full hours yet produce **low throughput** if many items wait on approvals and integration. Conversely, a week finishing many small items is not necessarily more valuable than a week resolving a severe data incident.
 
-Một kế hoạch cần kết hợp **năng lực đầu vào** với **bằng chứng về công việc thực sự hoàn tất**, đồng thời hiểu kết quả sử dụng chứ không chỉ đếm hoạt động.
+A plan must combine **input capacity** with **evidence of actually completed work**, while understanding user outcomes rather than merely counting activities.
 
-## 3. Dữ liệu nào nên lấy trước khi lập kế hoạch?
+## 3. What Data Should Be Gathered Before Planning?
 
-Nhóm không cần có hệ thống phân tích phức tạp để bắt đầu. Cần nhất là **dữ liệu đủ gần bối cảnh hiện tại, có định nghĩa nhất quán và được dùng với mức tin cậy phù hợp**.
+Teams do not need a complex analytics system to begin. What matters most is **data close enough to current context, consistently defined, and used with appropriate confidence**.
 
-### 3.1. Bốn nhóm dữ liệu nền
+### 3.1. Four Foundational Data Groups
 
-| Nhóm dữ liệu | Cần thu thập | Giá trị khi lập kế hoạch |
+| Data Group | What to Collect | Planning Value |
 | --- | --- | --- |
-| **Năng lực** | Thành viên và kỹ năng sẵn có, nghỉ phép, công việc vận hành, hỗ trợ, đào tạo, nghĩa vụ phối hợp | Biết nhóm có thể nhận bao nhiêu việc mà vẫn giữ chất lượng |
-| **Lịch sử hoàn tất** | Số PBI hoàn thành theo Sprint; throughput theo tuần; cycle time và tuổi công việc | Có cơ sở dự báo hơn là đoán từ cảm giác |
-| **Chất lượng và gián đoạn** | Lỗi khẩn, làm lại, sự cố, thời gian chờ review, kiểm thử, triển khai hoặc phía đối tác | Nhìn thấy phần công sức thường bị bỏ quên |
-| **Nhu cầu và rủi ro** | Product Goal, backlog có thứ tự, kích thước hạng mục, phụ thuộc, hạn bắt buộc, giả định chưa xác minh | Biết việc nào cần làm trước và mức bất định của dự báo |
+| **Capacity** | Available members and skills, leave, operations, support, training, coordination duties | Know how much work the team can accept while preserving quality |
+| **Completion history** | PBIs completed per Sprint; weekly throughput; cycle time and work item age | Forecast from evidence rather than gut feel |
+| **Quality and interruptions** | Urgent bugs, rework, incidents, wait times for review, testing, deploy, or partners | See effort that is commonly forgotten |
+| **Demand and risk** | Product Goal, ordered backlog, item sizes, dependencies, hard deadlines, unverified assumptions | Know what goes first and the forecast's uncertainty |
 
-Không được tự suy rằng một thành viên hiện diện tám giờ nghĩa là có tám giờ viết tính năng mới. Trao đổi với người dùng, review, kiểm thử, hỗ trợ đồng nghiệp và xử lý sự cố đều có giá trị nhưng sử dụng năng lực thật.
+Never assume an eight-hour workday means eight hours for building new features. User conversations, reviews, testing, helping teammates, and incident response all add value and consume real capacity.
 
-### 3.2. Kiểm tra chất lượng dữ liệu trước khi dùng
+### 3.2. Checking Data Quality Before Using It
 
-Hãy đặt câu hỏi:
+Ask:
 
-- **Điểm đầu và điểm kết thúc có nhất quán không?** Nếu Sprint trước tính Done khi hoàn thành code còn Sprint này yêu cầu tích hợp và kiểm thử, hai số throughput chưa trực tiếp so sánh được.
-- **Các hạng mục có tương đồng không?** Việc sửa nhãn nút và thay luồng phân quyền có độ lớn/rủi ro khác nhau; đếm như nhau cần thận trọng.
-- **Bối cảnh có đổi không?** Đổi đội hình, công nghệ, yêu cầu chất lượng, quy trình review hoặc loại sản phẩm có thể làm dữ liệu cũ ít đại diện.
-- **Có bỏ sót công việc ngắt quãng không?** Nếu support không được ghi nhận, dự báo chỉ dựa vào story mới sẽ thường quá lạc quan.
-- **Dữ liệu có bị thao túng bởi chỉ tiêu không?** Khi thành công được đo bằng số story đóng, nhóm có thể chia việc giả tạo hoặc đóng trước kiểm thử.
-- **Lượng quan sát có đủ không?** Một Sprint hoặc một tuần thuận lợi không thể đại diện cho toàn bộ khả năng trong tương lai.
+- **Are start and end points consistent?** If last Sprint counted Done at code-complete while this Sprint requires integration and testing, the two throughput numbers are not directly comparable.
+- **Are items comparable?** Changing a button label and rewriting an authorization flow differ in size and risk; counting them identically requires caution.
+- **Has the context changed?** Changes in team makeup, tech stack, quality bars, review process, or product type can make older data unrepresentative.
+- **Is interrupt work missing?** If support work goes unrecorded, forecasts built solely from new stories will routinely be overly optimistic.
+- **Is data distorted by quotas?** When success is measured by closed story count, teams may artificially split work or close items before testing.
+- **Is the observation sample large enough?** One favorable Sprint or week cannot represent all future capability.
 
-Nếu câu trả lời chưa rõ, **ghi đó là giới hạn của dự báo** và cải thiện cách thu số liệu. Không biến dữ liệu thô thành “bằng chứng chắc chắn” chỉ vì được trình bày trong bảng.
+If answers are unclear, **note that as a limit of the forecast** and improve how data is captured. Never turn raw data into "certain proof" merely because it sits in a table.
 
-## 4. Tính năng lực thực tế cho một giai đoạn
+## 4. Calculating Realistic Capacity for a Period
 
-Hãy tưởng tượng một nhóm có **4 người** và Sprint dài **10 ngày làm việc**. Tổng ngày công lý thuyết là:
+Imagine a team of **4 people** and a Sprint of **10 working days**. Theoretical calendar person-days are:
 
 \[
-4\ \text{người} \times 10\ \text{ngày làm việc} = 40\ \text{ngày-người}.
+4\ \text{people} \times 10\ \text{working days} = 40\ \text{person-days}.
 \]
 
-Nhưng nhóm biết trước trong Sprint này có nghỉ phép, trực hỗ trợ và các hoạt động phối hợp. Bảng sau là **số liệu minh họa, không phải tỷ lệ chuẩn cho các nhóm Agile**.
+However, the team knows in advance this Sprint has leave, support shifts, and coordination activities. The table below shows **illustrative figures, not standard ratios for Agile teams**.
 
-| Khoản mục | Ngày-người | Giải thích |
+| Item | Person-Days | Explanation |
 | --- | ---: | --- |
-| Tổng số ngày công theo lịch | 40 | 4 người × 10 ngày |
-| Nghỉ phép và vắng mặt đã biết | −5 | Chỉ trừ phần thực sự nằm trong Sprint |
-| Trực hỗ trợ, vận hành và xử lý việc cố định | −7 | Phần thời gian đã biết không thể dùng cho kế hoạch tính năng |
-| Hoạt động phối hợp, họp và đào tạo dự kiến | −6 | Không tính trùng với các khoản đã trừ |
-| **Năng lực có thể phân bổ ban đầu** | **22** | 40 − 5 − 7 − 6 |
+| Total calendar person-days | 40 | 4 people × 10 days |
+| Known leave and absences | −5 | Subtract only days actually falling in the Sprint |
+| Support rotation, operations, and fixed duties | −7 | Known time unavailable for feature plans |
+| Expected coordination, meetings, and training | −6 | Do not double-count against items already subtracted |
+| **Initial allocatable capacity** | **22** | 40 − 5 − 7 − 6 |
 
-Con số **22 ngày-người** là ước lượng thời gian khả dụng cho công việc đã chọn, **không có nghĩa nhóm sẽ hoàn thành đúng 22 story point hay 22 PBI**. Công việc xây dựng, review, kiểm thử và sửa lỗi của các hạng mục đã chọn vẫn phải nằm trong phần năng lực ấy.
+The figure **22 person-days** is an estimate of available time for selected work; **it does not mean the team will finish exactly 22 story points or 22 PBIs**. Building, reviewing, testing, and fixing defects for selected items must all fit inside that capacity.
 
-Nếu lịch sử cho thấy vẫn thường có sự cố chưa báo trước, nhóm nên tính tới **khả năng biến động**: ví dụ minh họa, dự kiến giữ một phần năng lực chưa phân bổ ngay cho những việc phát sinh. Không có phần trăm “buffer” cố định áp dụng cho mọi đội; mức dự phòng phụ thuộc dữ liệu và hậu quả trễ hạn.
+If history shows unannounced incidents still occur regularly, the team should account for **variability**: for illustration, holding back part of capacity unallocated for emergent work. There is no fixed "buffer" percentage for every team; reserve levels depend on data and the cost of missing deadlines.
 
-### 4.1. Những lỗi thường xảy ra khi tính capacity
+### 4.1. Common Mistakes When Calculating Capacity
 
-1. **Đếm trùng hoặc bỏ quên công việc:** Họp review đã tính trong hoạt động phối hợp nhưng lại bị trừ lần nữa trong support; hoặc công việc trực hệ thống không được tính ở đâu.
-2. **Cho rằng mọi người thay thế nhau hoàn toàn:** Ba người còn rảnh không tự động thay được chuyên gia duy nhất đang nghỉ nếu công việc yêu cầu quyền hoặc kỹ năng riêng.
-3. **Bỏ qua việc chờ phụ thuộc:** Nhóm có thể có ngày công nhưng không thể tích hợp khi API đối tác chưa sẵn sàng.
-4. **Xếp đầy toàn bộ thời gian:** Việc đã bắt đầu có thể gặp lỗi, cần học công nghệ hoặc kiểm thử phát hiện vấn đề. Kế hoạch kín không còn chỗ phản ứng.
-5. **Dùng capacity để ép tăng velocity:** Capacity là thông tin về khả năng hiện diện; velocity là kết quả lịch sử của công việc theo cách đo của nhóm. Chúng không chuyển đổi tuyến tính.
+1. **Double-counting or omitting work:** Review meetings counted under coordination get subtracted again under support; or on-call work goes uncounted anywhere.
+2. **Assuming everyone is fully interchangeable:** Three idle teammates cannot automatically cover the sole specialist on leave if work requires specific permissions or expertise.
+3. **Ignoring dependency waits:** The team may have person-days available yet be unable to integrate while a partner API is unready.
+4. **Packing 100% of time:** Started work can hit bugs, require learning new tech, or uncover test issues. A packed plan leaves no room to react.
+5. **Using capacity to pressure higher velocity:** Capacity reflects availability; velocity is historical output under the team's measurement convention. They do not convert linearly.
 
-Capacity hữu ích nhất như **kiểm tra tính khả thi của kế hoạch gần**. Lịch sử hoàn tất và rủi ro của từng hạng mục vẫn là cơ sở để xem số việc dự định có hợp lý.
+Capacity is most useful as a **feasibility check for near-term plans**. Completion history and per-item risks remain essential to judge whether planned volume is reasonable.
 
-## 5. Dùng velocity khi nhóm làm việc theo Sprint
+## 5. Using Velocity When Working in Sprints
 
-Một nhóm Scrum có thể ước lượng Product Backlog Item bằng **story point** và nhìn vào lượng điểm hoàn tất mỗi Sprint. Story point thể hiện quy ước ước lượng tương đối của **chính nhóm đó**, thường phản ánh độ lớn, phức tạp hoặc bất định; nó không phải đơn vị thời gian phổ quát và cũng không phải thành phần bắt buộc của Scrum.
+A Scrum team may estimate Product Backlog Items with **story points** and observe points completed per Sprint. Story points express **that specific team's** relative estimation convention, typically reflecting size, complexity, or uncertainty; they are neither a universal time unit nor a mandatory Scrum component.
 
-Giả sử bốn Sprint gần nhất, cùng độ dài, cùng quy tắc Done và bối cảnh tương đối ổn định, có kết quả **minh họa**:
+Suppose the last four Sprints had the same length, same Done rules, and relatively stable context, yielding **illustrative** results:
 
-| Sprint | Điểm đã hoàn tất và đạt DoD |
+| Sprint | Points Completed & Meeting DoD |
 | --- | ---: |
 | 1 | 17 |
 | 2 | 22 |
 | 3 | 19 |
 | 4 | 20 |
-| **Trung bình** | **19,5** |
+| **Average** | **19.5** |
 
-Trong ví dụ:
+In this example:
 
 \[
-\text{Velocity trung bình} = (17+22+19+20)/4 = 19{,}5.
+\text{Average velocity} = (17+22+19+20)/4 = 19{,}5.
 \]
 
-**19,5 điểm không phải cam kết Sprint sau sẽ giao 19,5 điểm.** Nó chỉ là thông tin tham khảo để lập kế hoạch, với mức dao động lịch sử từ 17 đến 22 điểm. Nếu Sprint tới có nhiều người vắng, công việc nghiên cứu mới hoặc nợ kỹ thuật lớn, kỳ vọng cần được giảm hoặc công khai rủi ro.
+**19.5 points is not a commitment that the next Sprint will deliver 19.5 points.** It is only reference data for planning, with historical variation from 17 to 22 points. If the next Sprint has more absences, new research, or heavy technical debt, expectations should be lowered or risks made explicit.
 
-### Cách dùng velocity có trách nhiệm
+### Responsible Use of Velocity
 
-- Ưu tiên **Sprint Goal** và những Product Backlog Item thực sự cần để đạt mục tiêu, thay vì “lấp đủ điểm”.
-- Developers xem xét năng lực Sprint tới, công việc đang dở, độ hiểu biết về PBI và kết quả Sprint trước khi chọn việc.
-- Chỉ tính công việc **đạt Definition of Done** theo thỏa thuận; không cộng điểm cho phần mới hoàn thành một tầng kỹ thuật nếu chưa có Increment hoàn chỉnh.
-- Dùng biến động qua nhiều Sprint để trao đổi về khả năng thực hiện; không dùng một mức cao nhất làm chỉ tiêu phải vượt.
-- Nếu đội hình, cách ước lượng hoặc tiêu chuẩn hoàn thành đổi đáng kể, cần **thiết lập lại cách diễn giải dữ liệu**, tránh ghép hai thước đo không tương thích.
-- Không dùng velocity hoặc story point để xếp hạng cá nhân hay so sánh năng suất các đội.
+- Prioritize the **Sprint Goal** and the Product Backlog Items truly needed to meet it, rather than "filling up to the points."
+- Developers consider next-Sprint capacity, in-progress work, PBI understanding, and prior Sprint outcomes before selecting work.
+- Count only work **meeting the agreed Definition of Done**; never award points for finishing a single technical layer without a complete Increment.
+- Use multi-Sprint variation to discuss delivery capability; never treat the highest peak as a quota to beat.
+- If team composition, estimation style, or Done criteria change significantly, **reset how data is interpreted** instead of mixing incompatible metrics.
+- Never use velocity or story points to rank individuals or compare productivity across teams.
 
-### Không chuyển story point thành giờ một cách máy móc
+### Do Not Mechanically Convert Story Points to Hours
 
-Nếu nhóm đã làm được 20 điểm với 40 ngày-người theo lịch, không thể kết luận “một điểm = hai ngày-người” rồi tính mọi hạng mục tương lai bằng công thức ấy. Điểm là đơn vị tương đối, thành phần kỹ năng và rủi ro khác nhau; ngày theo lịch cũng không bằng năng lực thực hiện. Việc ép quy đổi có thể làm **cả hai thước đo mất ý nghĩa**.
+If a team completed 20 points with 40 calendar person-days, you cannot conclude "1 point = 2 person-days" and calculate all future items with that formula. Points are relative units across differing skills and risks; calendar days are not execution capacity either. Forcing conversion can make **both measures meaningless**.
 
-## 6. Dự báo bằng throughput và cycle time trong dòng công việc
+## 6. Forecasting with Throughput and Cycle Time in Workflows
 
-Một nhóm khác không dùng story point mà theo dõi số hạng mục hoàn tất mỗi tuần. Trong sáu tuần gần đây, số liệu **minh họa** như sau:
+Another team does not use story points and instead tracks items completed per week. Over the past six weeks, **illustrative** numbers are:
 
-| Tuần | Hạng mục hoàn tất theo cùng định nghĩa Done |
+| Week | Items Completed Under Same Done Definition |
 | --- | ---: |
 | 1 | 4 |
 | 2 | 6 |
@@ -157,395 +157,395 @@ Một nhóm khác không dùng story point mà theo dõi số hạng mục hoàn
 | 4 | 3 |
 | 5 | 7 |
 | 6 | 5 |
-| **Tổng** | **30** |
-| **Trung bình/tuần** | **5** |
+| **Total** | **30** |
+| **Weekly average** | **5** |
 
-Nếu backlog có **12 hạng mục tương đối tương đồng** đã đủ rõ và chưa bắt đầu, phép chia đơn giản:
+If the backlog has **12 relatively similar items** clarified enough and not yet started, simple division:
 
 \[
-12/5 = 2{,}4\ \text{tuần}
+12/5 = 2{,}4\ \text{weeks}
 \]
 
-chỉ là **mốc tham khảo để kiểm tra quy mô công việc**, không phải lời hứa sẽ hoàn tất trong 2,4 tuần. Dữ liệu vừa cho thấy throughput dao động từ **3 đến 7 hạng mục/tuần**; việc mới có thể lớn hơn, phát sinh lỗi, phụ thuộc và hàng đợi. Nếu hạng mục còn quá lớn hoặc lẫn nhiều loại việc, phải làm rõ/chia nhỏ trước khi sử dụng đếm số hạng mục như dữ liệu dự báo.
+is only a **reference check on work scale**, not a promise to finish in 2.4 weeks. The data shows throughput ranged from **3 to 7 items/week**; new items may be bigger, trigger defects, face dependencies, and sit in queues. If items are still too large or mix disparate work types, clarify/split them before using item counts for forecasting.
 
-### 6.1. Vì sao chỉ nhìn giá trị trung bình thường thiếu?
+### 6.1. Why Looking Only at Averages Often Falls Short
 
-Hai nhóm có trung bình 5 hạng mục/tuần nhưng biến động rất khác nhau:
+Two teams averaging 5 items/week can have very different variability:
 
-- Nhóm A hoàn tất gần như 5 việc mỗi tuần.
-- Nhóm B có tuần hoàn tất 1 việc, tuần khác 9 việc.
+- Team A completes nearly 5 items every single week.
+- Team B completes 1 item one week and 9 items another.
 
-Cùng trung bình nhưng khả năng hứa một mốc ngắn hạn và rủi ro với các bên liên quan khác nhau. Nên xem **phân bố lịch sử, tuần bất thường, loại việc và điểm nghẽn**, không chỉ một con số trung bình.
+Same average, yet different ability to promise short-term milestones and different stakeholder risk. Inspect **historical distribution, outlier weeks, work types, and bottlenecks**, not just a single average.
 
-### 6.2. Cycle time giúp trả lời câu hỏi khác
+### 6.2. Cycle Time Answers a Different Question
 
-Throughput phản ánh tốc độ hoàn tất nhiều hạng mục; **cycle time** phản ánh một hạng mục đã bắt đầu phải chờ bao lâu tới Done. Ví dụ:
+Throughput reflects completion rate across many items; **cycle time** reflects how long an item waits once started until Done. Example:
 
-| Hạng mục hoàn tất | Cycle time minh họa |
+| Completed Item | Illustrative Cycle Time |
 | --- | ---: |
-| Sửa trạng thái xác nhận | 3 ngày |
-| Xem lịch đăng ký | 5 ngày |
-| Xử lý yêu cầu hủy | 6 ngày |
-| Thay đổi API tích hợp | 12 ngày |
-| Sửa lỗi dữ liệu sau phát hành | 4 ngày |
+| Fix confirmation status | 3 days |
+| View registration calendar | 5 days |
+| Handle cancellation request | 6 days |
+| Modify integration API | 12 days |
+| Fix post-release data bug | 4 days |
 
-Nhìn riêng năm số đo này, nhóm có thể nói “việc tích hợp API mất lâu hơn nhiều việc khác trong mẫu”. Chưa đủ căn cứ kết luận rằng mọi API tương lai đều mất 12 ngày hoặc rằng đội có xác suất hoàn tất 85% trong một ngưỡng nào đó. Muốn tạo **Service Level Expectation (SLE)** từ cycle time, cần số quan sát có định nghĩa và bối cảnh phù hợp, rồi công khai ngưỡng và tỷ lệ lịch sử đã quan sát thay vì suy đoán.
+Looking at these five points alone, the team can note "API integration took longer than most other items in the sample." It is not enough evidence to conclude every future API takes 12 days or that the team has an 85% probability within some threshold. Building a **Service Level Expectation (SLE)** from cycle time requires enough observations with clear definitions and context, then openly stating the threshold and observed historical rate rather than guessing.
 
-### 6.3. Work item age cảnh báo trước khi việc hoàn thành
+### 6.3. Work Item Age Warns Before Completion
 
-Cycle time của hạng mục chỉ được biết khi hạng mục đã Done. Trong lúc đang làm, **work item age** cho biết một việc đã tồn tại bao lâu từ lúc bắt đầu. Nếu phần lớn công việc tương tự trước đây hoàn tất trong khoảng 4–7 ngày, còn một story hiện đã 11 ngày vẫn chờ review, nhóm có lý do kiểm tra ngay điểm nghẽn hoặc phụ thuộc.
+An item's cycle time is known only once it is Done. While active, **work item age** shows how long a work item has existed since starting. If most similar past work finished in 4–7 days, and a current story is at day 11 waiting on review, the team has reason to inspect bottlenecks or dependencies right away.
 
-Đừng chỉ tăng người hoặc mở thêm việc mới; trước hết hỏi **vì sao hạng mục đang chờ**, liệu có thể hỗ trợ hoàn tất, giảm WIP hoặc điều chỉnh chính sách.
+Do not just add people or start more work; first ask **why the item is waiting**, and whether you can help finish it, lower WIP, or adjust policies.
 
-## 7. Lập dự báo có khoảng bất định thay vì một con số chắc chắn
+## 7. Forecasting with Uncertainty Ranges Instead of One Certain Number
 
-Kế hoạch dựa trên dữ liệu cần phân biệt **một ước lượng**, **một kịch bản** và **một cam kết**.
+Data-based planning must distinguish **an estimate**, **a scenario**, and **a commitment**.
 
-| Cách diễn đạt | Ý nghĩa | Điểm cần nói rõ |
+| Phrasing | Meaning | What to Clarify |
 | --- | --- | --- |
-| “Nếu throughput trung bình giữ nguyên, 12 PBI tương đương khoảng 2–3 tuần xử lý” | Ước lượng kiểm tra quy mô | Các PBI tương đồng? Có chờ phụ thuộc hay đã có việc dở? |
-| “Với các điều kiện thuận lợi, mốc gần nhất có thể sớm hơn; nếu phát sinh tích hợp hoặc lỗi có thể muộn hơn” | Kịch bản | Điều kiện nào tạo ra từng kịch bản? |
-| “Mục tiêu phát hành phiên bản tối thiểu trước sự kiện X; các tính năng bổ sung có thể dời” | Cam kết có ranh giới | Phạm vi tối thiểu và yêu cầu chất lượng không thể bỏ là gì? |
-| “Mốc P85 được tính từ mô phỏng dữ liệu lịch sử phù hợp” | Dự báo xác suất khi có phương pháp hỗ trợ | Dữ liệu nào, giả định nào, cách tính và phạm vi hiệu lực? |
+| "If average throughput holds, 12 equivalent PBIs take roughly 2–3 weeks" | Scale-check estimate | Are PBIs comparable? Are dependencies waiting or work already in flight? |
+| "Under favorable conditions, the nearest milestone could be earlier; if integration or defects arise, later" | Scenario | Which conditions produce each scenario? |
+| "Goal is releasing a minimum version before event X; extra features can move later" | Bounded commitment | What is the minimum scope and non-negotiable quality requirements? |
+| "P85 milestone calculated from simulation of suitable historical data" | Probabilistic forecast when method-backed | Which data, assumptions, calculation method, and validity scope? |
 
-**Không được tùy tiện gắn nhãn “80% chắc chắn” hay “P85” cho một ngày được đoán.** Xác suất có ý nghĩa khi xuất phát từ dữ liệu và phương pháp rõ ràng, với những giả định về sự tương đồng của tương lai.
+**Never arbitrarily attach "80% sure" or "P85" to a guessed date.** Probabilities carry meaning only when derived from explicit data and methods, under clear assumptions about future similarity.
 
-### 7.1. Dự báo bằng kịch bản
+### 7.1. Scenario-Based Forecasting
 
-Từ thông tin hiện có, nhóm có thể dựng ba kịch bản định tính:
+From current information, a team can build three qualitative scenarios:
 
-| Kịch bản | Điều kiện minh họa | Cách ra quyết định |
+| Scenario | Illustrative Conditions | Decision Approach |
 | --- | --- | --- |
-| **Thuận lợi** | Phụ thuộc sẵn sàng; PBI đủ nhỏ; ít việc khẩn | Có thể kéo thêm hạng mục giá trị tiếp theo sau khi đạt DoD |
-| **Cơ sở** | Năng lực và lưu lượng công việc gần với lịch sử đại diện | Chọn một tập hạng mục ưu tiên theo mục tiêu, giữ khả năng đổi phạm vi |
-| **Bất lợi** | Vắng chuyên gia, lỗi dữ liệu, thay đổi hợp đồng tích hợp | Bảo vệ phạm vi tối thiểu và chất lượng; xem lại thứ tự, mốc và phụ thuộc |
+| **Favorable** | Dependencies ready; PBIs small; few urgent interrupts | Can pull the next valuable item after reaching DoD |
+| **Baseline** | Capacity and work inflow close to representative history | Select priority items around the goal, keeping scope flexibility |
+| **Adverse** | Specialist absent, data defect, integration contract change | Protect minimum scope and quality; revisit order, dates, and dependencies |
 
-Các kịch bản nên kèm **tín hiệu quan sát**: nếu API đối tác không sẵn vào ngày đã thống nhất, nhóm kích hoạt phương án thử bằng stub trong môi trường phù hợp hoặc chuyển sang hạng mục không phụ thuộc; nếu lỗi bảo mật được phát hiện, ưu tiên khắc phục trước khi mở rộng phát hành.
+Scenarios should include **observable triggers**: if the partner API is unavailable by the agreed date, the team activates stub testing in a suitable environment or shifts to independent items; if a security flaw is found, prioritize fixing it before expanding release.
 
-### 7.2. Khi nào có thể mô phỏng Monte Carlo?
+### 7.2. When Is Monte Carlo Simulation Useful?
 
-Với nhiều tuần dữ liệu throughput tương đối đại diện, nhóm có thể lấy mẫu từ phân bố lịch sử để mô phỏng nhiều đường hoàn tất backlog và ước lượng những khoảng thời gian theo xác suất. Tuy nhiên, cần thận trọng:
+With many weeks of fairly representative throughput data, a team can sample from the historical distribution to simulate numerous backlog completion paths and estimate probabilistic date ranges. Still, exercise caution:
 
-- Mô hình chỉ hữu ích nếu **đơn vị công việc, quy tắc Done và bối cảnh gần tương đương**.
-- Những thay đổi lớn về đội hình, cấu trúc sản phẩm, phụ thuộc hoặc kích cỡ hạng mục làm giả định lấy mẫu lịch sử kém đáng tin.
-- Một vài tuần dữ liệu như bảng trên **chưa đủ để khẳng định** một phân bố rủi ro chính xác.
-- Kết quả mô phỏng nên được cập nhật khi có dữ liệu mới và diễn giải cùng những rủi ro nằm ngoài lịch sử.
+- The model helps only if **work units, Done rules, and context remain comparable**.
+- Major changes in team makeup, product architecture, dependencies, or item sizes weaken historical sampling assumptions.
+- A few weeks of data like the table above **are not enough to establish** an accurate risk distribution.
+- Simulation outputs should be refreshed with new data and interpreted alongside risks outside historical patterns.
 
-Không cần áp dụng Monte Carlo cho mọi dự án. Khi dữ liệu còn ít, **dự báo theo khoảng, làm rõ điều kiện và kiểm tra lại thường xuyên** vẫn tốt hơn một ngày hoàn tất được trình bày như sự thật.
+Not every project needs Monte Carlo. When data is sparse, **range forecasts, explicit conditions, and frequent re-checks** beat a single completion date presented as fact.
 
-## 8. Chọn việc dựa trên năng lực và kết quả, không chỉ nhét đủ hạng mục
+## 8. Selecting Work by Capacity and Outcomes, Not Just Packing Items
 
-Một Product Backlog có thứ tự giúp nhóm biết **điều gì đáng làm**, còn năng lực và dữ liệu dòng công việc giúp biết **điều gì có thể làm tốt trong giai đoạn tới**. Hai câu hỏi này phải được xử lý cùng nhau.
+An ordered Product Backlog tells the team **what is worth doing**, while capacity and workflow data tell **what can be done well in the coming period**. Both questions must be addressed together.
 
-### Ví dụ backlog đăng ký workshop
+### Example: Workshop Registration Backlog
 
-| Hạng mục được xem xét | Giá trị hoặc rủi ro | Ghi chú về kế hoạch |
+| Candidate Item | Value or Risk | Planning Notes |
 | --- | --- | --- |
-| Học viên đăng ký chỗ còn trống và nhận trạng thái đáng tin | Luồng giá trị cốt lõi | Lát cắt đầu phải bao gồm quyền truy cập, chống vượt sức chứa và kiểm thử cần thiết |
-| Học viên xem các đăng ký của mình | Tăng minh bạch, giảm hỗ trợ thủ công | Có thể là lát cắt tương đối nhỏ sau luồng đăng ký |
-| Học viên tự hủy trong điều kiện hợp lệ | Giảm thao tác hỗ trợ và sai lệch chỗ trống | Cần làm rõ chính sách và xử lý đồng thời |
-| Gửi email xác nhận hoặc nhắc lịch | Cải thiện thông tin và giảm bỏ lỡ | Cần trạng thái đăng ký chính xác, kế hoạch khi dịch vụ email lỗi |
-| Bộ lọc nâng cao và lịch tháng | Có thể tăng tiện ích | Cần thêm bằng chứng người dùng thực sự cần |
-| Theo dõi lỗi, cảnh báo và xử lý sự cố đăng ký | Duy trì độ tin cậy | Một phần quan sát thiết yếu nằm ngay trong DoD/lát cắt; năng lực giám sát chung có thể là hạng mục riêng |
+| Learner registers for open slot and gets reliable status | Core value flow | First slice must include permissions, overbooking prevention, and essential tests |
+| Learner views own registrations | Increases transparency, cuts manual support | Can be a relatively small follow-on slice after registration flow |
+| Learner self-cancels under valid conditions | Cuts support effort and seat inaccuracies | Requires clarifying policy and concurrency handling |
+| Send confirmation or reminder email | Improves clarity and reduces no-shows | Needs accurate registration status and fallback when email service fails |
+| Advanced filters and monthly calendar | May improve convenience | Needs stronger evidence users actually need it |
+| Error monitoring, alerting, and registration incident handling | Maintains reliability | Essential observability sits inside DoD/slices; general monitoring can be separate |
 
-Nhóm không nên chọn “đăng ký cơ bản” vào Sprint rồi nói sẽ thêm **kiểm tra quyền và tính nhất quán dữ liệu ở Sprint sau** nếu đã định phát hành chức năng cho người dùng thật. Chia nhỏ phải giữ **một dòng giá trị hoàn chỉnh và an toàn**, không phải dồn nợ chất lượng sang tương lai.
+A team should not pull "basic registration" into a Sprint saying it will add **permission checks and data consistency in the next Sprint** if planning to release to real users. Slicing must preserve **a complete, safe value flow**, not push quality debt into the future.
 
-### 8.1. Một mục tiêu, nhiều cách đạt
+### 8.1. One Goal, Multiple Paths
 
-Giả sử nhóm đặt mục tiêu: **“Học viên tự đăng ký được workshop và biết chắc trạng thái chỗ đã xác nhận”**.
+Suppose the team sets the goal: **"Learners register themselves for a workshop and know for sure their seat is confirmed."**
 
-Có thể đạt mục tiêu bằng một lát cắt đầu hỗ trợ danh sách khung giờ đơn giản và kiểm soát số chỗ đúng; **không nhất thiết** phải kèm lịch tháng, mã ưu đãi, dashboard quản trị và mọi kênh thông báo. Nhóm ưu tiên một giải pháp đủ dùng rồi nhận phản hồi.
+This goal can be achieved via a first slice supporting a simple time-slot list and accurate capacity enforcement; it **does not require** a monthly calendar, promo codes, admin dashboards, and all notification channels upfront. The team prioritizes a good-enough solution, then gathers feedback.
 
-Đây là cách giải bài toán năng lực bằng **thay đổi phạm vi tùy chọn**, thay vì ép người thực hiện tăng giờ hoặc bỏ kiểm thử.
+This solves capacity constraints by **adjusting optional scope**, rather than forcing overtime or skipping tests.
 
-### 8.2. Lập kế hoạch theo mức tự tin của từng hạng mục
+### 8.2. Planning by Per-Item Confidence Level
 
-| Trạng thái hiểu biết | Cách xử lý hợp lý |
+| Understanding State | Reasonable Handling |
 | --- | --- |
-| **Rõ mục tiêu, nhỏ và ít phụ thuộc** | Có thể chọn triển khai nếu phù hợp năng lực và thứ tự backlog |
-| **Đã hiểu giá trị nhưng hạng mục quá lớn** | Chia thành lát cắt dọc có tiêu chí chấp nhận và DoD |
-| **Chưa rõ nhu cầu người dùng** | Làm bản mẫu hoặc phỏng vấn có mục đích; xác định quyết định cần học |
-| **Chưa rõ kỹ thuật hoặc rủi ro tích hợp** | Spike giới hạn thời gian và kết quả cần kiểm chứng |
-| **Phụ thuộc bên ngoài chưa có thời điểm đáng tin** | Xác minh điều kiện, lộ trình hỗ trợ và phương án thay thế; thể hiện mức bất định |
-| **Việc khẩn về bảo mật hoặc dữ liệu** | Đánh giá hậu quả, xử lý theo chính sách ưu tiên/sự cố, cập nhật kế hoạch công khai |
+| **Clear goal, small, few dependencies** | Can pull for implementation if capacity and backlog order fit |
+| **Understood value but item too large** | Split into vertical slices with acceptance criteria and DoD |
+| **User demand unclear** | Build prototype or targeted interviews; define decision to learn |
+| **Unclear tech or integration risk** | Timeboxed spike with explicit results to verify |
+| **External dependency lacks reliable timing** | Verify conditions, support path, and fallback; surface uncertainty |
+| **Urgent security or data issue** | Assess impact, handle per priority/incident policy, update plan openly |
 
-Khi hạng mục có bất định cao, “chốt ước lượng thật chi tiết” chưa chắc là cách tốt nhất. Một phép thử nhỏ có thể tạo ra **thông tin giúp ước lượng thực tế hơn** trước khi nhóm cam kết nguồn lực lớn.
+For high-uncertainty items, "locking down ultra-detailed estimates" is rarely best. A small test can produce **information that makes estimates more realistic** before committing heavy resources.
 
-## 9. Tình huống xuyên suốt: lập kế hoạch hai Sprint cho chức năng workshop
+## 9. End-to-End Scenario: Planning Two Sprints for Workshop Features
 
-Nhóm giả định gồm bốn thành viên đa kỹ năng, làm việc theo Scrum với Sprint hai tuần. Trong bốn Sprint gần nhất, họ hoàn tất lần lượt **4, 5, 3 và 4 Product Backlog Item**, theo cùng một Definition of Done. Dữ liệu này chỉ dùng làm **tham khảo thô**, vì các PBI không hoàn toàn đồng kích thước.
+Assume a cross-functional team of four members working in two-week Sprints in Scrum. Over the last four Sprints, they finished **4, 5, 3, and 4 Product Backlog Items** under the same Definition of Done. This data serves only as a **rough reference**, because PBIs are not strictly equal in size.
 
-Trong Sprint tới, nhóm có **22 ngày-người khả dụng ban đầu** như ví dụ ở phần 4, ít hơn một Sprint bình thường do nghỉ phép và trực hỗ trợ. Product Owner đã làm rõ Product Goal; Developers kiểm tra các hạng mục sắp chọn, rủi ro bảo mật và khả năng tích hợp.
+Next Sprint, the team has **22 initial available person-days** as in section 4, lower than normal due to leave and support duties. The Product Owner clarified the Product Goal; Developers checked upcoming items, security risks, and integration feasibility.
 
-### 9.1. Chọn mục tiêu cho Sprint đầu
+### 9.1. Choosing the Goal for the First Sprint
 
-**Sprint Goal minh họa:** Học viên đủ điều kiện đăng ký được một workshop còn chỗ và nhận trạng thái nhất quán.
+**Illustrative Sprint Goal:** Eligible learners can register for an available workshop and receive consistent status.
 
-Để tiến tới mục tiêu, nhóm có thể chọn một tập PBI nhỏ và liên quan chặt chẽ:
+To progress toward the goal, the team can pick a small, tightly linked set of PBIs:
 
-1. Hiển thị một danh sách workshop hợp lệ, có chỗ còn trống theo dữ liệu thật.
-2. Đăng ký chỗ với kiểm tra quyền, giới hạn sức chứa, phản hồi thành công/thất bại rõ.
-3. Thiết lập khả năng quan sát lỗi tối thiểu cần thiết và kiểm thử cho luồng đã mở.
+1. Display a list of valid workshops with real remaining seats.
+2. Register a seat with permission checks, capacity limits, and clear success/failure feedback.
+3. Establish minimum required error observability and tests for the opened flow.
 
-Không nên hiểu đây là **ba việc có thể làm độc lập rồi ghép ở cuối**. Các thành phần cần được tích hợp thành một lát cắt đầu cuối đạt DoD; nhóm có thể chia PBI thêm nếu điều đó giúp kiểm tra giá trị sớm. Phạm vi chính xác phải được Developers quyết định qua Sprint Planning dựa trên năng lực và mức hiểu biết thực tế.
+Do not treat these as **three independent pieces to glue together at the end**. Components must integrate into an end-to-end slice meeting DoD; the team can split PBIs further if that enables earlier value validation. Exact scope must be decided by Developers in Sprint Planning based on real capacity and understanding.
 
-### 9.2. Các lựa chọn cho Sprint tiếp theo
+### 9.2. Options for the Next Sprint
 
-Sau Sprint đầu, nhóm mới có dữ liệu về lỗi, cách người học thao tác và lượng công việc còn lại. Nếu kết quả tích cực, có thể cân nhắc Sprint Goal tiếp theo: **“Học viên xem và tự hủy đăng ký đúng chính sách”**. Nếu phát hiện nguy cơ mất dữ liệu, kế hoạch phải ưu tiên xử lý nguyên nhân trước khi mở thêm tính năng.
+Only after the first Sprint will the team have data on bugs, user interactions, and remaining work. If results are positive, the next Sprint Goal might be: **"Learners view and self-cancel registrations per policy."** If data-loss risks appear, the plan must prioritize root-cause fixes before adding features.
 
-Việc dự tính hai Sprint ngay từ đầu có ích để **nhìn phụ thuộc và phối hợp kỳ vọng**, nhưng không biến danh sách của Sprint thứ hai thành cam kết bất biến. Khi Sprint đầu kết thúc, nhóm cập nhật dữ liệu, backlog và rủi ro rồi lập kế hoạch mới.
+Sketching two Sprints ahead helps **see dependencies and align expectations**, without turning the second Sprint's list into a fixed commitment. Once the first Sprint ends, the team updates data, backlog, and risks, then replans.
 
-### 9.3. Một bản tin kế hoạch minh bạch
+### 9.3. A Transparent Planning Brief
 
-> **Mục tiêu gần:** Giao luồng đăng ký có thể kiểm chứng và đáng tin. **Năng lực:** Sprint tới có 22 ngày-người khả dụng sau các nghĩa vụ đã biết; còn rủi ro hỗ trợ đột xuất. **Dữ liệu:** Bốn Sprint trước hoàn tất 3–5 PBI mỗi Sprint, nhưng kích thước có khác nhau. **Điều chưa chắc:** Xử lý hai yêu cầu đồng thời và tích hợp trạng thái chỗ. **Quyết định:** Ưu tiên lát cắt đăng ký an toàn; bộ lọc nâng cao để sau. **Mốc xem lại:** Khi kiểm thử cạnh tranh và phản hồi từ bản đầu có kết quả.
+> **Near-term goal:** Deliver a verifiable, reliable registration flow. **Capacity:** Next Sprint has 22 available person-days after known obligations; risk of unscheduled support remains. **Data:** Past four Sprints finished 3–5 PBIs each, though sizes varied. **Uncertainties:** Concurrent request handling and seat-status integration. **Decision:** Prioritize safe registration slice; defer advanced filters. **Review checkpoint:** Once concurrency tests and initial build feedback arrive.
 
-Thông điệp như vậy giúp người liên quan hiểu **vì sao phạm vi được chọn**, điều gì có thể thay đổi và bằng chứng nào đang chờ, thay vì chỉ thấy một bảng ngày giao màu xanh.
+Such a message lets stakeholders understand **why scope was selected**, what might change, and what evidence is awaited, rather than merely seeing a green delivery-date table.
 
-## 10. Lập kế hoạch khi thời hạn, phạm vi hoặc ngân sách bị ràng buộc
+## 10. Planning When Deadlines, Scope, or Budget Are Constrained
 
-Không phải nhóm nào cũng có quyền thay đổi tất cả yếu tố. Có dự án phải ra mắt trước ngày khai giảng, tuân thủ một ngày hiệu lực pháp lý hoặc không được vượt ngân sách. Agile vẫn có ích nếu nhóm **nói rõ điều gì cố định và điều gì có thể điều chỉnh**.
+Not every team has authority to change all variables. Some projects must launch before course start day, meet a regulatory effective date, or stay within budget. Agile remains useful when teams **explicitly state what is fixed and what can adjust**.
 
-| Ràng buộc chính | Cách xây kế hoạch thực tế | Điều không nên đánh đổi |
+| Primary Constraint | Practical Planning Approach | What Must Not Be Traded Away |
 | --- | --- | --- |
-| **Ngày phát hành cố định** | Làm rõ phạm vi tối thiểu có giá trị, phân nhóm bắt buộc/tùy chọn; tạo Increment nhỏ sớm; theo dõi tín hiệu trễ | Quyền truy cập, tính đúng đắn dữ liệu, kiểm tra an toàn thiết yếu |
-| **Phạm vi bắt buộc** | Dùng năng lực và tốc độ lịch sử để đưa ra khoảng thời gian/chi phí có điều kiện; xử lý phụ thuộc và rủi ro | Che giấu độ bất định để công bố một ngày không có căn cứ |
-| **Ngân sách hoặc số người cố định** | Ưu tiên giá trị, giới hạn WIP, giảm làm lại; thử phương án nhỏ trước khi đầu tư lớn | Giả định tăng làm thêm giờ liên tục là kế hoạch bền vững |
-| **Nhiều phụ thuộc hoặc phê duyệt** | Công khai mốc chờ, người phụ trách, điều kiện đầu vào/đầu ra và lựa chọn thay thế | Ghi phụ thuộc thành “đã xong” khi bên liên quan chưa xác nhận |
-| **Yêu cầu chất lượng đặc biệt** | Đưa kiểm thử, bảo mật, vận hành và bằng chứng tuân thủ vào hạng mục/DoD và kế hoạch phát hành | Trì hoãn toàn bộ kiểm chứng tới một giai đoạn cuối |
+| **Fixed release date** | Clarify minimum valuable scope, separate mandatory/optional; build small Increments early; track delay signals | Access permissions, data correctness, essential safety checks |
+| **Mandatory scope** | Use capacity and historical pace for conditional time/cost ranges; tackle dependencies and risks | Hiding uncertainty to announce an unfounded date |
+| **Fixed budget or headcount** | Prioritize value, limit WIP, reduce rework; test small options before big bets | Assuming continuous overtime is a sustainable plan |
+| **Many dependencies or approvals** | Make wait milestones, owners, entry/exit criteria, and fallbacks explicit | Marking dependencies "done" before stakeholders confirm |
+| **Special quality requirements** | Embed testing, security, ops, and compliance evidence inside items/DoD and release plans | Deferring all verification to a final phase |
 
-### Cách nói chuyện khi cả ba yếu tố đều bị cố định
+### How to Discuss When All Three Factors Are Fixed
 
-Nếu bên liên quan muốn **ngày, phạm vi và ngân sách đều chắc chắn**, nhưng công việc có nhiều bất định, nhóm cần nêu rõ các đánh đổi và giới hạn. Có thể đề xuất:
+If stakeholders demand **fixed date, scope, and budget**, yet work holds high uncertainty, the team must surface trade-offs and limits. You can propose:
 
-- **Phương án A:** Giữ mốc, giao phần cốt lõi an toàn, dời tính năng tùy chọn.
-- **Phương án B:** Giữ phạm vi, dự báo lại thời điểm dựa trên năng lực và phụ thuộc hiện có.
-- **Phương án C:** Kiểm chứng rủi ro trọng yếu trước, rồi quyết định lại phạm vi hoặc nguồn lực với thông tin tốt hơn.
+- **Option A:** Keep the milestone, deliver safe core flows, defer optional features.
+- **Option B:** Keep scope, re-forecast timing based on current capacity and dependencies.
+- **Option C:** Validate critical risks first, then re-decide scope or resources with better information.
 
-Việc bổ sung người không bảo đảm tiến độ giảm tương ứng: thành viên mới cần thời gian làm quen, có thể làm tăng nhu cầu phối hợp, và không giải quyết được mọi phụ thuộc. Nếu một cam kết không còn khả thi với năng lực hiện có, nhóm nên **báo sớm bằng bằng chứng và lựa chọn cụ thể**, không chờ tới ngày cuối mới thừa nhận.
+Adding people does not guarantee proportional schedule compression: new members need onboarding, increase coordination needs, and cannot solve every dependency. If a commitment becomes infeasible with current capacity, the team should **surface it early with evidence and concrete options**, not admit it on the final day.
 
-## 11. Scrum, Kanban và XP hỗ trợ lập kế hoạch theo dữ liệu ra sao?
+## 11. How Do Scrum, Kanban, and XP Support Data-Driven Planning?
 
-### 11.1. Scrum: mục tiêu Sprint và kiểm tra định kỳ
+### 11.1. Scrum: Sprint Goals and Periodic Inspection
 
-Trong Scrum:
+In Scrum:
 
-- Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog có thứ tự.
-- Scrum Team cùng xác định Sprint Goal trong Sprint Planning; Developers chọn khối lượng công việc cho Sprint qua trao đổi với Product Owner và lập kế hoạch thực hiện.
-- Developers thường xuyên kiểm tra tiến độ tới Sprint Goal và thích ứng Sprint Backlog.
-- Sprint Review giúp kiểm tra Increment cùng bên liên quan và điều chỉnh Product Backlog; Sprint Retrospective giúp cải tiến cách làm.
-- Sprint Goal định hướng sự tập trung, còn Definition of Done bảo vệ chất lượng Increment.
+- The Product Owner is accountable for maximizing value and managing an ordered Product Backlog.
+- The Scrum Team defines the Sprint Goal during Sprint Planning; Developers select Sprint workload in discussion with the Product Owner and craft the execution plan.
+- Developers regularly inspect progress toward the Sprint Goal and adapt the Sprint Backlog.
+- Sprint Review inspects the Increment with stakeholders and adapts the Product Backlog; Sprint Retrospective improves how work is done.
+- The Sprint Goal focuses attention, while the Definition of Done protects Increment quality.
 
-Velocity và dự báo năng lực **có thể** hỗ trợ Sprint Planning, nhưng Scrum không bắt buộc story point hoặc một công thức velocity. Sprint là nhịp kiểm tra và thích ứng, không phải lời hứa rằng tất cả PBI đã chọn chắc chắn hoàn tất bất kể dữ liệu mới.
+Velocity and capacity forecasts **can** support Sprint Planning, yet Scrum does not mandate story points or a velocity formula. A Sprint is a cadence for inspection and adaptation, not a promise that all selected PBIs will finish regardless of new data.
 
-### 11.2. Kanban: quản lý dòng công việc đang thực sự xảy ra
+### 11.2. Kanban: Managing Workflow as It Actually Happens
 
-Kanban giúp nhóm:
+Kanban helps teams:
 
-1. Trực quan hóa các bước và hàng đợi công việc.
-2. Đặt **giới hạn WIP** phù hợp để giảm mở việc mới khi việc cũ chưa xong.
-3. Theo dõi throughput, cycle time, work item age và những trạng thái bị chờ.
-4. Nêu chính sách kéo công việc và xử lý hạng mục khẩn cấp.
-5. Dựa vào dữ liệu dòng chảy để dự báo và cải tiến.
+1. Visualize workflow steps and queues.
+2. Set suitable **WIP limits** to avoid starting new work while old work remains unfinished.
+3. Track throughput, cycle time, work item age, and waiting states.
+4. Make pull policies and urgent-item handling explicit.
+5. Forecast and improve using workflow data.
 
-Ví dụ, nếu hầu hết công việc chờ kiểm thử nhiều ngày, việc tăng số story bắt đầu không giải quyết nguyên nhân. Nhóm có thể điều chỉnh năng lực kiểm thử, cách tích hợp và kích thước công việc, rồi quan sát liệu cycle time và độ ổn định được cải thiện.
+For example, if most work waits days for testing, starting more stories will not fix the cause. The team can adjust test capacity, integration style, and item sizing, then observe whether cycle time and stability improve.
 
-### 11.3. XP: giữ cho dự báo không bị phá vỡ bởi làm lại
+### 11.3. XP: Keeping Forecasts from Breaking Under Rework
 
-Extreme Programming (XP) đề cao kiểm thử, tích hợp liên tục, refactoring, thiết kế đơn giản và phản hồi nhanh. Những thực hành kỹ thuật này làm giảm rủi ro lỗi tích tụ, khiến nhóm có thể tạo Increment nhỏ và điều chỉnh kế hoạch dựa trên phần mềm thật.
+Extreme Programming (XP) promotes testing, continuous integration, refactoring, simple design, and fast feedback. These technical practices reduce accumulating defects, letting teams build small Increments and adapt plans using real software.
 
-**Một kế hoạch chạy nhanh bằng cách hoãn kiểm thử có thể làm tăng công việc làm lại ở những Sprint tiếp theo.** Vì vậy, khi đo năng lực hoàn tất, cần tính đúng **Definition of Done** và chất lượng, không chỉ đếm phần mã vừa được viết.
+**A plan that moves fast by postponing testing can inflate rework in subsequent Sprints.** Therefore, when measuring completion capability, properly account for the **Definition of Done** and quality—not just newly written code.
 
-### Có thể kết hợp các thực hành
+### Practices Can Be Combined
 
-Một nhóm dùng Scrum để xác định mục tiêu và phản hồi theo Sprint, dùng các chỉ số dòng công việc của Kanban để phát hiện hàng đợi, và thực hành kỹ thuật XP để giữ khả năng thay đổi an toàn. Việc phối hợp phải giải quyết một vấn đề thực tế của nhóm, thay vì áp thêm nghi thức không đem lại bằng chứng hoặc giá trị.
+A team can use Scrum for Sprint goals and feedback, Kanban flow metrics to expose queues, and XP engineering practices to keep changes safe. Any combination should solve an actual team problem rather than adding ceremonies that bring neither evidence nor value.
 
-## 12. Các nguồn khiến kế hoạch sai lệch và cách phản ứng
+## 12. Sources of Plan Drift and How to Respond
 
-| Nguồn sai lệch | Dấu hiệu | Cách phản ứng |
+| Source of Drift | Signal | Response |
 | --- | --- | --- |
-| **Lấy Sprint tốt nhất làm chuẩn** | Kế hoạch luôn bằng hoặc cao hơn mức lịch sử cao nhất | Xem nhiều chu kỳ và độ biến động; điều chỉnh theo năng lực thật |
-| **Không tính hỗ trợ và sự cố** | Người làm thường bị kéo khỏi story, rồi phải tăng giờ | Ghi nhận loại việc, dành khả năng ứng phó và xem lại chính sách hỗ trợ |
-| **Ước lượng một hạng mục quá lớn** | Công việc gần hết Sprint vẫn không thể giao phần chạy được | Chia lát cắt dọc, thử rủi ro sớm, giới hạn WIP |
-| **Gộp dữ liệu không tương đồng** | Velocity tăng đột ngột sau khi đổi quy tắc Done | Tách giai đoạn dữ liệu; nêu rõ cách đo mới |
-| **Thiếu kỹ năng ở một vị trí** | Mọi hạng mục chờ cùng một chuyên gia | Chia sẻ kiến thức, phối hợp trước, xem lại kế hoạch theo năng lực kỹ năng |
-| **Đổi ưu tiên liên tục** | Nhiều việc bắt đầu rồi bỏ dở, work item age tăng | Nêu chính sách việc khẩn, bảo vệ mục tiêu và giới hạn việc đang làm |
-| **Phụ thuộc bên ngoài** | Công việc kẹt dù nhóm còn người | Xác nhận người chịu trách nhiệm, mốc phối hợp và phương án dự phòng |
-| **Bỏ chất lượng để giữ lịch** | Lỗi tăng, làm lại nhiều, phát hành rủi ro | Giữ DoD; giảm phạm vi tùy chọn hoặc thương lượng thời điểm |
-| **Chỉ đo điểm/nhiệm vụ, không đo kết quả** | Báo cáo đẹp nhưng người dùng vẫn gặp vấn đề | Thêm dữ liệu hành vi, lỗi và chất lượng của phần mềm đã giao |
-| **Dự báo như lời hứa chắc chắn** | Một con số được lặp lại không kèm giả định | Công khai khoảng, điều kiện và thời điểm cập nhật dự báo |
-| **Dự phòng quá lớn nhưng không giải thích** | Nguồn lực bị giữ mơ hồ, khó ưu tiên | Dùng lịch sử biến động và rủi ro cụ thể để thống nhất mức dự phòng |
-| **Bỏ qua việc đang làm dở** | Dự báo chỉ đếm hạng mục mới, không xử lý nợ công việc | Xem work item age/WIP, hoàn tất việc đang làm trước khi mở nhiều việc mới |
+| **Using best Sprint as the baseline** | Plans consistently equal or exceed historical maximum | Inspect multiple cycles and variability; adjust to real capacity |
+| **Ignoring support and incidents** | Members keep getting pulled off stories, then work overtime | Log work types, allocate response capacity, revisit support policy |
+| **Estimating overly large items** | Near Sprint end, work still cannot yield running software | Slice vertically, test risks early, limit WIP |
+| **Mixing incompatible data** | Velocity jumps suddenly after changing Done rules | Separate data eras; clarify new measurement rules |
+| **Single-person skill bottleneck** | Every item waits on the same specialist | Share knowledge, coordinate early, plan around skill capacity |
+| **Constant reprioritization** | Many started-then-abandoned items, rising work item age | Define urgent policies, protect goals, limit active work |
+| **External dependencies** | Work stalls even with available teammates | Confirm owners, alignment milestones, and fallbacks |
+| **Skipping quality to hold schedule** | Rising defects, heavy rework, risky releases | Uphold DoD; trim optional scope or renegotiate dates |
+| **Measuring points/tasks instead of outcomes** | Pretty reports while users still struggle | Add behavioral, defect, and delivered-quality metrics |
+| **Treating forecasts as hard promises** | One number repeated without assumptions | Publish ranges, conditions, and forecast update points |
+| **Large unexplained buffers** | Capacity held vaguely, hard to prioritize | Use variability history and concrete risks to align reserve levels |
+| **Ignoring in-progress work** | Forecasts count only new items, ignoring queued work | Check work item age/WIP; finish open work before starting more |
 
-Lập kế hoạch thích ứng không được đánh giá bằng việc **mọi dự báo luôn đúng từng ngày**. Một nhóm minh bạch có thể cập nhật dự báo thường xuyên vì đã phát hiện thông tin mới; điều quan trọng là họ **dự báo có căn cứ, báo thay đổi kịp thời và cải thiện khả năng giao giá trị**.
+Adaptive planning is not judged by **every forecast landing on the exact day**. A transparent team may update forecasts often because it uncovered new information; what matters is **evidence-backed forecasting, timely change notices, and improving value delivery**.
 
-## 13. Cách đọc kết quả khi kế hoạch và thực tế khác nhau
+## 13. Interpreting Results When Plan and Reality Diverge
 
-Khi nhóm giao ít việc hơn dự kiến, việc đầu tiên không phải tìm ai “làm chậm”. Hãy phân tích:
+When a team delivers less than projected, the first step is not finding who "worked slowly." Analyze:
 
-1. **Đầu vào có sai không?** Năng lực đã trừ đúng nghỉ phép, hỗ trợ, họp và trách nhiệm khác chưa?
-2. **Khối lượng việc có thay đổi không?** Tiêu chí chấp nhận mới, lỗi dữ liệu, yêu cầu bảo mật hoặc phụ thuộc mới xuất hiện?
-3. **Dòng công việc bị chờ ở đâu?** Review, kiểm thử, tích hợp, phê duyệt hay hỗ trợ người dùng?
-4. **Chất lượng có làm lại nhiều không?** Lỗi được phát hiện muộn khiến một phần việc phải sửa lặp lại?
-5. **Đơn vị đo có còn tương thích không?** Nhóm vừa thay đổi DoD, chia lại PBI hoặc đổi vai trò?
-6. **Giả thuyết giá trị đã thay đổi chưa?** Một hạng mục được dừng do phản hồi cho thấy ít giá trị, điều đó có thể là quyết định đúng.
+1. **Were inputs wrong?** Did capacity properly subtract leave, support, meetings, and other duties?
+2. **Did workload change?** Did new acceptance criteria, data bugs, security requirements, or dependencies emerge?
+3. **Where did workflow wait?** Review, testing, integration, approvals, or user support?
+4. **Did quality cause rework?** Did late-found bugs force repeated fixes?
+5. **Are units still comparable?** Did the team change DoD, PBI slicing, or roles?
+6. **Did the value hypothesis change?** If an item was stopped because feedback showed low value, that may be the right decision.
 
-### Phân biệt ba kết quả khác nhau
+### Distinguishing Three Different Outcomes
 
-| Kết quả | Cách đánh giá |
+| Outcome | How to Evaluate |
 | --- | --- |
-| **Không đạt kế hoạch nhưng học được điều quan trọng** | Có thể là kết quả hữu ích nếu nhóm công khai rủi ro và điều chỉnh hướng đi |
-| **Đạt số PBI dự kiến nhưng chất lượng suy giảm** | Không được xem là thành công chỉ vì đạt số lượng |
-| **Giao ít tính năng hơn nhưng người dùng đạt kết quả tốt hơn** | Cần xem đó có thể là ưu tiên tốt, đặc biệt nếu giảm lỗi và làm lại |
+| **Missed plan yet learned something crucial** | Can be a useful result if risks are surfaced and direction adjusted |
+| **Hit planned PBI count yet quality degraded** | Must not be counted as success merely for hitting volume |
+| **Delivered fewer features yet users achieved better outcomes** | Recognize this can be smart prioritization, especially if bugs and rework dropped |
 
-Những kết luận này phải dựa trên bằng chứng thực tế, không dùng như lý do tùy tiện để bỏ cam kết. Khi có người dùng hoặc bộ phận phụ thuộc vào mốc giao, nhóm cần thông báo rõ **tác động và phương án tiếp theo**.
+Conclusions must rely on real evidence, not serve as arbitrary excuses to drop commitments. When users or teams depend on milestones, communicate **impacts and next options** clearly.
 
-## 14. Quy trình lập kế hoạch dựa trên năng lực và dữ liệu
+## 14. Process for Capacity- and Data-Based Planning
 
-### Bước 1. Viết kết quả cần đạt và các ràng buộc
+### Step 1. Write Target Outcomes and Constraints
 
-Làm rõ Product Goal hoặc kết quả của giai đoạn, người dùng hưởng lợi và những điều bắt buộc giữ: chính sách, chất lượng, bảo mật, ngân sách, hợp đồng, ngày quan trọng. Kế hoạch của nhóm cần phục vụ mục tiêu chung.
+Clarify the Product Goal or phase outcome, benefiting users, and non-negotiable rules: policies, quality, security, budget, contracts, key dates. The team's plan must serve the shared goal.
 
-### Bước 2. Chuẩn bị backlog có thứ tự và làm rõ phần gần
+### Step 2. Prepare an Ordered Backlog and Clarify Near-Term Items
 
-Phân biệt công việc cốt lõi, tùy chọn, công việc rủi ro, việc hỗ trợ và lỗi. Chia PBI lớn thành các lát cắt dọc; ghi giả định và phụ thuộc chưa rõ. Chỉ đầu tư chi tiết tương xứng với khả năng sắp thực hiện.
+Separate core work, optional work, risky work, support, and bugs. Split large PBIs into vertical slices; note assumptions and unclear dependencies. Invest detail proportional to nearness to execution.
 
-### Bước 3. Xác nhận năng lực thực sự
+### Step 3. Confirm Realistic Capacity
 
-Tính số ngày làm việc thực tế, nghỉ, công việc vận hành, hỗ trợ, hoạt động phối hợp và năng lực kỹ năng. Tránh tính trùng; ghi rõ công việc đã dự kiến và vùng bất định.
+Calculate actual working days, leave, operational duties, support, coordination, and skill availability. Avoid double-counting; list planned work and uncertainty zones explicitly.
 
-### Bước 4. Xem dữ liệu hoàn tất và chất lượng gần đây
+### Step 4. Review Recent Completion and Quality Data
 
-Chọn các Sprint/tuần đại diện, thống nhất tiêu chí Done; xem velocity nếu nhóm dùng ước lượng điểm, throughput/cycle time/WIP nếu theo dòng công việc. Ghi nhận sự cố, làm lại và bối cảnh thay đổi.
+Select representative Sprints/weeks with agreed Done criteria; review velocity if using points, or throughput/cycle time/WIP if flow-based. Note incidents, rework, and context shifts.
 
-### Bước 5. Chọn hạng mục phù hợp với mục tiêu và năng lực
+### Step 5. Select Items Matching Goals and Capacity
 
-Không chọn chỉ để “đạt chỉ tiêu số lượng”. Ưu tiên phần tạo giá trị, giảm rủi ro và có thể hoàn thành đạt DoD. Nếu quá nhiều bất định, thử nghiệm nhỏ trước khi chốt phạm vi lớn.
+Do not pick items just to "hit a volume quota." Prioritize items that create value, cut risk, and can reach DoD. When uncertainty is high, run a small test before locking large scope.
 
-### Bước 6. Công bố dự báo và các điều kiện
+### Step 6. Publish Forecast and Conditions
 
-Trình bày mục tiêu, tập phạm vi ưu tiên, mức năng lực, dữ liệu lịch sử, rủi ro và kịch bản. Phân biệt việc nào **đã cam kết**, việc nào **dự kiến nếu điều kiện thuận lợi**.
+Present the goal, prioritized scope, capacity level, historical data, risks, and scenarios. Distinguish what is **committed** from what is **projected if conditions hold**.
 
-### Bước 7. Thực hiện và quan sát dòng công việc
+### Step 7. Execute and Observe Workflow
 
-Giảm WIP, hỗ trợ hoàn tất, kiểm tra lỗi và phụ thuộc; báo sớm khi thay đổi làm kế hoạch không còn khả thi. Giữ chất lượng bằng kiểm thử và tích hợp liên tục.
+Lower WIP, help finish items, check defects and dependencies; surface early when changes make the plan infeasible. Protect quality with testing and continuous integration.
 
-### Bước 8. Nhận phản hồi, xem lại dự báo và cải tiến
+### Step 8. Gather Feedback, Revisit Forecasts, and Improve
 
-Đánh giá Increment hoặc kết quả thử nghiệm, xem các chỉ số dòng công việc và kết quả người dùng. Cập nhật backlog, giả định, phạm vi và các dự báo tiếp theo. Retrospective hoặc buổi xem xét dòng chảy là cơ hội tìm một thay đổi thực hành có thể kiểm chứng.
+Evaluate the Increment or experiment results, review workflow metrics, and check user outcomes. Update the backlog, assumptions, scope, and subsequent forecasts. Retrospectives or flow reviews are chances to pick one testable practice improvement.
 
-### Vòng lập kế hoạch thích ứng
+### Adaptive Planning Loop
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu và ràng buộc"] --> B["Backlog có thứ tự, phần gần đủ rõ"]
-    B --> C["Năng lực thực tế + dữ liệu hoàn tất"]
-    C --> D["Chọn lát cắt và dự báo có điều kiện"]
-    D --> E["Xây, kiểm thử và hoàn tất đạt DoD"]
-    E --> F["Quan sát dòng công việc và kết quả người dùng"]
-    F --> G{"Giả định hoặc bối cảnh có thay đổi?"}
-    G -->|"Có"| H["Điều chỉnh ưu tiên, phạm vi hoặc dự báo"]
-    G -->|"Không"| I["Tiếp tục mục tiêu với dữ liệu mới"]
+    A["Goals and constraints"] --> B["Ordered backlog, near-term clarified"]
+    B --> C["Realistic capacity + completion data"]
+    C --> D["Select slices and conditional forecast"]
+    D --> E["Build, test, and finish to DoD"]
+    E --> F["Observe workflow and user outcomes"]
+    F --> G{"Did assumptions or context change?"}
+    G -->|"Yes"| H["Adjust priorities, scope, or forecast"]
+    G -->|"No"| I["Continue goal with new data"]
     H --> B
     I --> C
 ~~~
 
-Đầu ra của mỗi vòng không chỉ là một bản kế hoạch mới, mà là **hiểu biết tốt hơn về năng lực, công việc, giới hạn và giá trị thực sự**.
+The output of each loop is not merely a new plan, but **better understanding of capacity, work, limits, and real value**.
 
-## 15. Mẫu kế hoạch ngắn cho một Sprint hoặc chu kỳ làm việc
+## 15. Short Plan Template for a Sprint or Work Cycle
 
-Mẫu này phù hợp khi nhóm cần ghi lại lập luận để người liên quan có thể xem xét. Không cần điền mọi trường chi tiết nếu rủi ro và phạm vi nhỏ.
+This template fits when a team needs to document reasoning for stakeholders to review. Do not fill every detailed field if risks and scope are small.
 
 ~~~text
-GIAI ĐOẠN / SPRINT:
-MỤC TIÊU CẦN ĐẠT:
-NGƯỜI DÙNG / GIÁ TRỊ KỲ VỌNG:
-RÀNG BUỘC KHÔNG ĐƯỢC BỎ:
+PERIOD / SPRINT:
+TARGET GOAL:
+USERS / EXPECTED VALUE:
+NON-NEGOTIABLE CONSTRAINTS:
 
-NĂNG LỰC KHẢ DỤNG:
-- Thành viên / kỹ năng sẵn sàng:
-- Ngày nghỉ / trực vận hành / công việc cố định:
-- Phần dự phòng / nguồn bất định:
-- Các phụ thuộc có thể làm giảm năng lực:
+AVAILABLE CAPACITY:
+- Available members / skills:
+- Leave / ops rotation / fixed duties:
+- Buffer / sources of uncertainty:
+- Dependencies that may reduce capacity:
 
-DỮ LIỆU LỊCH SỬ ĐƯỢC DÙNG:
-- Giai đoạn và cách đo:
-- Velocity hoặc throughput / cycle time:
-- Biến động và điểm nghẽn:
-- Khác biệt giữa lịch sử và giai đoạn tới:
+HISTORICAL DATA USED:
+- Period and measurement rule:
+- Velocity or throughput / cycle time:
+- Variability and bottlenecks:
+- Differences between history and upcoming period:
 
-BACKLOG ƯU TIÊN:
-- Những lát cắt cần để đạt mục tiêu:
-- Những hạng mục có thể dời:
-- Công việc chất lượng / bảo mật / vận hành:
-- Giả định cần thử trước:
+PRIORITIZED BACKLOG:
+- Slices needed to meet goal:
+- Items that can be deferred:
+- Quality / security / operational work:
+- Assumptions to test early:
 
-DỰ BÁO:
-- Phạm vi / thời điểm có điều kiện:
-- Kịch bản cơ sở và tình huống bất lợi:
-- Điều gì là cam kết; điều gì vẫn là dự báo:
+FORECAST:
+- Conditional scope / timing:
+- Baseline and adverse scenarios:
+- What is committed; what remains forecast:
 
-KIỂM CHỨNG:
-- Tiêu chí chấp nhận / Definition of Done:
-- Bằng chứng và người đánh giá:
-- Chỉ số dòng công việc / kết quả người dùng:
+VERIFICATION:
+- Acceptance criteria / Definition of Done:
+- Evidence and reviewers:
+- Workflow / user outcome metrics:
 
-XEM LẠI:
-- Tín hiệu buộc phải cập nhật kế hoạch:
-- Thời điểm và người chịu trách nhiệm truyền đạt:
-- Quyết định sau khi có dữ liệu mới:
+REVIEW:
+- Signals requiring plan update:
+- Timing and owner for communication:
+- Decisions after new data arrives:
 ~~~
 
-Hãy giữ mẫu này như **công cụ hỗ trợ hội thoại và quyết định**. Việc điền đầy đủ trường không thay thế được thảo luận và phản hồi từ phần mềm hoạt động được.
+Keep this template as a **tool to support conversation and decisions**. Filling every box never replaces dialogue and feedback from working software.
 
-## 16. Bài tập ứng dụng: lập kế hoạch mà không tăng giờ làm
+## 16. Applied Exercise: Planning Without Overtime
 
-**Tình huống:** Một nhóm 5 người chuẩn bị Sprint hai tuần để phát triển tính năng theo dõi tiến độ học. Nhóm có dữ liệu **minh họa**:
+**Scenario:** A 5-person team is preparing a two-week Sprint to build a learning-progress tracking feature. The team has **illustrative** data:
 
-- Sprint gần đây hoàn thành lần lượt **5, 4, 6, 3** PBI đạt DoD, với kích thước tương đối tương đồng nhưng vẫn có biến động.
-- Một thành viên nghỉ 4 ngày, một thành viên trực hỗ trợ nửa thời gian trong Sprint.
-- Có lỗi **mất tiến độ học khi đổi thiết bị** cần xử lý trước khi mở rộng tính năng.
-- Product Backlog còn các đề xuất: sửa lỗi tiến độ, nút “Học tiếp”, dashboard biểu đồ, bảng xếp hạng, gửi thông báo nhắc học, bổ sung dữ liệu đo hành vi học tiếp.
-- Bên liên quan yêu cầu giao dashboard trong Sprint, nhưng nhóm chưa biết nó có giúp người học quay lại hay không.
+- Recent Sprints completed **5, 4, 6, 3** PBIs meeting DoD, relatively similar in size yet showing variance.
+- One member takes 4 days leave; one member covers support half-time during the Sprint.
+- There is a **cross-device progress-loss bug** that must be fixed before expanding features.
+- Product Backlog also has proposals: fix progress bug, "Continue learning" button, chart dashboard, leaderboard, study reminder emails, and telemetry for continuation behavior.
+- A stakeholder demands the dashboard in this Sprint, though the team does not yet know if it helps learners return.
 
-Hãy lập kế hoạch theo các câu hỏi:
+Plan around these questions:
 
-1. **Năng lực:** Bạn cần hỏi thêm những dữ kiện gì trước khi biết sức chứa Sprint? Vì sao 5 người × 10 ngày không phải năng lực cho tính năng mới?
-2. **Dữ liệu:** Trung bình bốn Sprint là bao nhiêu PBI? Có nên chọn đúng số ấy vào Sprint mới khi đã biết có người nghỉ và trực hỗ trợ không?
-3. **Mục tiêu:** Sprint Goal nào giúp người học tiến bộ thực tế và vẫn tập trung xử lý rủi ro mất dữ liệu?
-4. **Ưu tiên:** Lỗi mất tiến độ nên được đánh giá thế nào so với dashboard? Có hạng mục nào cần thử trước khi xây đầy đủ?
-5. **Phạm vi:** Hãy chia một lát cắt đủ nhỏ để học viên tìm được bài tiếp theo và vẫn đáp ứng các điều kiện dữ liệu, phân quyền và kiểm thử cần thiết.
-6. **Dự báo:** Bạn sẽ nói thế nào với bên liên quan về phạm vi có khả năng giao, phần chưa chắc chắn và mốc xem lại?
-7. **Phản hồi:** Sau Sprint, nếu nút “Học tiếp” được nhấn nhiều nhưng tỷ lệ hoàn thành bài tiếp theo không tăng, backlog nên thay đổi ra sao?
+1. **Capacity:** What extra facts must you ask before knowing Sprint capacity? Why is 5 people × 10 days not capacity for new features?
+2. **Data:** What is the four-Sprint average in PBIs? Should the team pull that exact count into the new Sprint knowing someone is on leave and another on support?
+3. **Goal:** Which Sprint Goal helps learners practically while staying focused on fixing the data-loss risk?
+4. **Priority:** How should the progress-loss bug be weighed against the dashboard? Which item needs testing before full build?
+5. **Scope:** Split a slice small enough to help learners find the next lesson while still satisfying required data, authorization, and testing conditions.
+6. **Forecast:** How would you tell stakeholders about likely deliverable scope, uncertainties, and review checkpoints?
+7. **Feedback:** After the Sprint, if "Continue learning" gets many clicks yet next-lesson completion does not rise, how should the backlog change?
 
-### Gợi ý hướng giải
+### Suggested Solution Guide
 
-Trung bình lịch sử là:
+Historical average is:
 
 \[
-(5+4+6+3)/4=4{,}5\ \text{PBI/Sprint}.
+(5+4+6+3)/4=4{,}5\ \text{PBIs/Sprint}.
 \]
 
-Đây **không phải mục tiêu bắt buộc** cho Sprint mới: vắng mặt, trực hỗ trợ, tính phức tạp và lỗi đang cần xử lý làm bối cảnh khác lịch sử. Cần tính năng lực cụ thể theo lịch, khả năng kỹ năng, những công việc cố định và rủi ro còn lại.
+This is **not a mandatory target** for the new Sprint: absences, support rotation, complexity, and the bug needing resolution make context different from history. Calculate specific capacity from schedules, skill availability, fixed duties, and remaining risks.
 
-Nhóm có thể chọn mục tiêu như **“Tiến độ của người học được ghi nhận đáng tin và người học biết bài phù hợp cần học tiếp”**. Lỗi mất tiến độ là rủi ro trực tiếp đối với giá trị và niềm tin, cần ưu tiên dựa trên tác động. Có thể triển khai lát cắt nhỏ cho nút “Học tiếp” sau khi bảo đảm dữ liệu tiến độ chính xác, kèm đo lường hành vi cần thiết; dashboard nhiều biểu đồ và bảng xếp hạng nên chờ bằng chứng về giá trị. Tập công việc cụ thể do Developers lựa chọn qua Sprint Planning cùng Product Owner, theo năng lực và Sprint Goal.
+The team can select a goal like **"Learner progress is recorded reliably and learners know the right next lesson to study."** The progress-loss bug directly threatens value and trust, requiring priority based on impact. A small slice for the "Continue learning" button can be built once progress data is accurate, paired with needed behavior telemetry; chart-heavy dashboards and leaderboards should wait for value evidence. Exact work items are selected by Developers during Sprint Planning with the Product Owner, per capacity and Sprint Goal.
 
-Nếu bằng chứng cho thấy người học vẫn dừng vì bài tiếp theo quá khó, nhóm cần **cập nhật giả thuyết và Product Backlog** thay vì chỉ tối ưu màu sắc nút. Một dự báo có trách nhiệm sẽ ghi rõ điều kiện, rủi ro, phần có thể dời và thời điểm xem lại.
+If evidence shows learners still stop because the next lesson is too hard, the team should **update hypotheses and the Product Backlog** rather than just tweaking button colors. A responsible forecast states conditions, risks, deferrable parts, and review points.
 
-## 17. Ghi nhớ và tự kiểm tra
+## 17. Key Takeaways and Self-Check
 
-**Lập kế hoạch theo năng lực thực tế và dữ liệu đã có** nghĩa là nối mục tiêu sản phẩm, backlog có thứ tự, sức chứa thực tế của nhóm, bằng chứng về công việc đã hoàn tất và độ bất định thành **một quyết định có thể điều chỉnh**. Capacity cho biết phần nguồn lực sẵn có; velocity hoặc throughput và cycle time giúp hiểu khả năng hoàn tất đã quan sát; nhưng không chỉ số nào tự bảo đảm kết quả tương lai.
+**Planning based on realistic capacity and available data** means connecting product goals, an ordered backlog, real team capacity, completion evidence, and uncertainty into **an adjustable decision**. Capacity shows available resources; velocity or throughput and cycle time reveal observed completion ability; yet no metric guarantees future results by itself.
 
-Tự kiểm tra:
+Self-check:
 
-1. Vì sao tổng ngày-người theo lịch không bằng năng lực có thể dành cho backlog trong một Sprint?
-2. Velocity khác throughput, cycle time và lead time ở đơn vị và mục đích sử dụng như thế nào?
-3. Vì sao story point không thể quy đổi cố định ra giờ hoặc dùng để so sánh các nhóm?
-4. Một nhóm có throughput tăng nhưng lỗi sau phát hành tăng thì kế hoạch có thật sự hiệu quả không?
-5. Khi chỉ có dữ liệu của một Sprint thuận lợi, có nên công bố một ngày hoàn thành với xác suất 85% không? Vì sao?
-6. Tại sao cần xem work item age và WIP của những hạng mục đang làm, không chỉ đếm việc đã hoàn thành?
-7. Khi mốc phát hành cố định nhưng năng lực giảm, nhóm nên thương lượng điều gì trước khi nghĩ tới bỏ kiểm thử?
-8. Product Backlog, Sprint Goal và Definition of Done giúp cân bằng ưu tiên, tập trung và chất lượng ra sao?
-9. Khi nhu cầu hoặc dữ liệu mới khiến nhóm đổi dự báo, phải truyền đạt những điều kiện và quyết định gì?
-10. Hãy nêu một ví dụ mà **giảm phạm vi tính năng tùy chọn** giúp giao giá trị sớm hơn mà vẫn giữ trách nhiệm với người dùng.
+1. Why do total calendar person-days not equal backlog capacity in a Sprint?
+2. How does velocity differ from throughput, cycle time, and lead time in units and intended use?
+3. Why cannot story points convert fixedly to hours or be used to compare teams?
+4. If a team's throughput rises while post-release bugs also rise, is the plan truly effective?
+5. When having data from only one favorable Sprint, should you publish a completion date at 85% probability? Why or why not?
+6. Why inspect work item age and WIP of in-progress items rather than only counting finished items?
+7. When a release milestone is fixed yet capacity drops, what should the team negotiate before thinking of cutting testing?
+8. How do the Product Backlog, Sprint Goal, and Definition of Done balance priorities, focus, and quality?
+9. When new needs or data alter the forecast, what conditions and decisions must be communicated?
+10. Give an example where **reducing optional feature scope** delivers value sooner while upholding responsibility to users.
 
-Trước mỗi lần chốt kế hoạch, hãy hỏi: **“Chúng ta đang cam kết kết quả nào, năng lực và dữ liệu nào thực sự hỗ trợ lựa chọn này, và tín hiệu nào sẽ khiến chúng ta điều chỉnh?”** Kế hoạch tốt trong Agile không né tránh sự bất định; nó làm sự bất định **nhìn thấy được, có thể quản lý và giảm dần qua mỗi lần giao sản phẩm và nhận phản hồi**.
+Before locking any plan, ask: **"Which outcome are we committing to, what capacity and data genuinely support this choice, and what signals will prompt us to adjust?"** Good Agile planning does not dodge uncertainty; it makes uncertainty **visible, manageable, and progressively smaller with each product delivery and feedback cycle**.

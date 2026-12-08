@@ -1,100 +1,100 @@
-# Authorization matrix tests — Kiểm thử ma trận phân quyền
+# Authorization matrix tests
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objective
 
-Trong chương **Testing Strategy** của nội dung bảo mật logic nghiệp vụ, authorization matrix tests là các kiểm thử đối chiếu hành vi thực tế với một ma trận quyền đã được xác định trước. Mỗi dòng trả lời một câu hỏi cụ thể: **chủ thể này có được thực hiện hành động này trên đối tượng này, trong ngữ cảnh này hay không?**
+In the **Testing Strategy** chapter of the business logic security curriculum, authorization matrix tests are tests that compare actual system behavior against a predefined permission matrix. Each row answers a concrete question: **is this subject allowed to perform this action on this object, in this context?**
 
-Một API duyệt yêu cầu mua hàng có thể kiểm tra đúng vai trò `APPROVER` nhưng vẫn cho phép người dùng duyệt yêu cầu của chính mình, duyệt yêu cầu thuộc công ty khác hoặc duyệt vượt hạn mức. Đây là những lỗi logic nghiệp vụ mà kiểm thử chỉ với hai tài khoản “admin” và “user” khó phát hiện.
+A purchase-request approval API might correctly check the `APPROVER` role yet still allow a user to approve their own request, approve a request belonging to another company, or approve above their limit. These are business logic flaws that testing with only an "admin" account and a "user" account is unlikely to catch.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển quy tắc nghiệp vụ thành ma trận quyền có kết quả mong đợi rõ ràng.
-- Thiết kế dữ liệu phân biệt vai trò, chủ sở hữu, tenant, trạng thái và hạn mức.
-- Viết kiểm thử tham số hóa bằng Java/JUnit cho cả trường hợp được phép và bị từ chối.
-- Kiểm tra dữ liệu và tác dụng phụ sau yêu cầu, thay vì chỉ nhìn mã HTTP.
-- Mở rộng ma trận cho thay đổi quyền, gửi lại yêu cầu và thao tác đồng thời.
+- Translate business rules into a permission matrix with clear expected outcomes.
+- Design test data that distinguishes role, owner, tenant, state, and limits.
+- Write parameterized tests in Java/JUnit for both allowed and denied cases.
+- Inspect post-request data and side effects instead of looking only at HTTP status codes.
+- Extend the matrix for permission changes, request replays, and concurrent operations.
 
-Các quy tắc mua hàng dưới đây là **chính sách giả định của bài học**, không phải chính sách bắt buộc cho mọi hệ thống. Khi áp dụng, nhóm phát triển cần thống nhất chính sách với người phụ trách nghiệp vụ trước khi chọn kết quả mong đợi.
+The purchasing rules below are **a hypothetical policy for this lesson**, not a mandatory policy for every system. When applying this approach, the development team must agree on the policy with the business owner before selecting expected outcomes.
 
-## 2. Ma trận quyền cần nhiều chiều hơn vai trò
+## 2. Permission matrices need more dimensions than roles
 
-Có thể biểu diễn quyết định dưới dạng:
+A decision can be represented as:
 
 ```text
 decision = authorize(subject, action, resource, context)
 
-subject  = định danh, trạng thái tài khoản, tư cách thành viên, tập vai trò
-action   = xem, sửa dòng hàng, gửi duyệt, phê duyệt
-resource = tenant, chủ sở hữu, trạng thái, giá trị, phiên bản đối tượng
-context  = tenant đang hoạt động đã được xác minh, thời điểm, kênh gọi
+subject  = identity, account status, membership, set of roles
+action   = view, edit line items, submit for approval, approve
+resource = tenant, owner, state, monetary value, object version
+context  = verified active tenant, timestamp, invocation channel
 ```
 
-Không phải hệ thống nào cũng sử dụng mọi thuộc tính. Điều quan trọng là mỗi điều kiện có ý nghĩa trong chính sách phải xuất hiện trong các ca kiểm thử tương ứng.
+Not every system uses every attribute. What matters is that every meaningful condition in the policy appears in the corresponding test cases.
 
-| Chiều kiểm thử | Câu hỏi cần trả lời | Lỗi có thể bị bỏ sót nếu chỉ kiểm tra vai trò |
+| Test dimension | Question to answer | Bugs missed if only roles are checked |
 | --- | --- | --- |
-| Xác thực | Người gọi có danh tính hợp lệ không? | Endpoint chấp nhận yêu cầu không có thông tin xác thực |
-| Vai trò | Người gọi có năng lực thực hiện hành động không? | Người chỉ xem gọi được API duyệt |
-| Quan hệ với đối tượng | Đây có phải yêu cầu do người gọi tạo không? | Sửa yêu cầu của đồng nghiệp; tự duyệt yêu cầu của mình |
-| Tenant | Chủ thể và đối tượng có thuộc cùng phạm vi được cấp quyền không? | Duyệt yêu cầu của tổ chức khác |
-| Trạng thái | Hành động có hợp lệ tại bước hiện tại không? | Duyệt trực tiếp từ bản nháp |
-| Thuộc tính nghiệp vụ | Hạn mức có đủ cho giá trị hiện tại không? | Người có hạn mức thấp duyệt giao dịch lớn |
-| Trường dữ liệu | Người gọi được thay đổi thuộc tính nào? | Chèn `approvedBy` hoặc sửa giá đã được chốt |
-| Thời điểm | Quyền và dữ liệu còn hiệu lực khi thực thi không? | Sử dụng quyền đã bị thu hồi hoặc dữ liệu cũ |
-| Kênh thực thi | Cùng hành động qua REST, batch, job có được bảo vệ nhất quán không? | REST bị chặn nhưng import vẫn vượt quyền |
+| Authentication | Does the caller have a valid identity? | Endpoint accepts unauthenticated requests |
+| Role | Does the caller have capability for the action? | Read-only user can call the approval API |
+| Object relationship | Was this request created by the caller? | Editing a colleague's request; self-approving own request |
+| Tenant | Do subject and object belong to the same authorized scope? | Approving another organization's request |
+| State | Is the action valid at the current step? | Approving directly from a draft |
+| Business attributes | Is the limit sufficient for the current value? | Low-limit user approves a large transaction |
+| Data fields | Which attributes is the caller allowed to change? | Injecting `approvedBy` or tampering with finalized price |
+| Point in time | Are permissions and data still valid at execution time? | Using revoked permissions or stale data |
+| Execution channel | Is the same action protected consistently across REST, batch, and jobs? | REST is blocked while import still bypasses permissions |
 
-OWASP mô tả cách dùng ma trận quyền làm dữ liệu đầu vào cho kiểm thử tự động, thay vì duy trì các kiểm thử truy cập rời rạc. Bài học mở rộng cách tổ chức đó bằng một ví dụ nghiệp vụ có chủ sở hữu, tenant và trạng thái. [OWASP Authorization Testing Automation](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html).
+OWASP describes using an authorization matrix as input for automated testing instead of maintaining ad-hoc access tests. This lesson extends that organization with a business example featuring owner, tenant, and state. [OWASP Authorization Testing Automation](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html).
 
-### 2.1. Phân biệt ba nguyên nhân yêu cầu không được thực hiện
+### 2.1. Distinguishing three reasons a request is not executed
 
-**Xác thực thất bại** nghĩa là chưa xác định được chủ thể hợp lệ. **Phân quyền thất bại** nghĩa là đã biết chủ thể nhưng chủ thể không được thực hiện hành động trên đối tượng. **Điều kiện nghiệp vụ không thỏa** nghĩa là chủ thể có năng lực phù hợp nhưng đối tượng hoặc lệnh không ở tình trạng cho phép thực hiện.
+**Authentication failure** means a valid subject has not been identified. **Authorization failure** means the subject is known but is not permitted to perform the action on the object. **Unmet business condition** means the subject has the appropriate capability, but the object or command is not in a state allowing execution.
 
-Ví dụ, người phê duyệt không được duyệt yêu cầu của tenant khác là lỗi phân quyền. Người phê duyệt hợp lệ duyệt lại một yêu cầu đã được duyệt có thể gặp xung đột trạng thái. Chúng đều tạo kết quả `DENY` trong ma trận “được thực thi hay không”, nhưng tầng API có thể trả mã lỗi khác nhau.
+For example, an approver attempting to approve another tenant's request is an authorization failure. A valid approver attempting to re-approve an already approved request may hit a state conflict. Both produce a `DENY` result in the "may this execute?" matrix, yet the API layer may return different error codes.
 
-Vì vậy, nếu hàm policy chỉ trả `boolean`, không dùng riêng giá trị `false` để suy ra mọi mã HTTP. Hợp đồng API cần quy định cách ánh xạ nguyên nhân từ chối, đồng thời tránh tiết lộ đối tượng mà người gọi không được biết.
+Therefore, if a policy function returns only `boolean`, do not use `false` alone to infer every HTTP status code. The API contract must define how rejection reasons map while avoiding disclosing objects the caller is not allowed to know about.
 
-## 3. Xây dựng chính sách mẫu cho luồng mua hàng
+## 3. Building a sample policy for a purchasing flow
 
-### 3.1. Đối tượng và vòng đời
+### 3.1. Object and lifecycle
 
-Một `PurchaseRequest` có các trường:
+A `PurchaseRequest` has the fields:
 
 ```text
 id, tenantId, requesterId, state, totalVnd,
 approvedBy, approvedAt, version
 ```
 
-Trong ví dụ, tiền được lưu bằng số nguyên đơn vị VND. `totalVnd` do máy chủ tính từ dữ liệu dòng hàng và giá hợp lệ; không lấy một giá trị tổng tùy ý từ người gọi để làm căn cứ duyệt.
+In the example, money is stored as integer VND. `totalVnd` is calculated by the server from line-item data and valid prices; an arbitrary total sent by the caller is never used as the basis for approval.
 
-Luồng chính:
+Main flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> DRAFT: Chủ yêu cầu sửa dòng hàng
-    DRAFT --> SUBMITTED: Chủ yêu cầu gửi duyệt
-    SUBMITTED --> APPROVED: Người duyệt khác chủ yêu cầu, đủ hạn mức
+    DRAFT --> DRAFT: Owner edits line items
+    DRAFT --> SUBMITTED: Owner submits for approval
+    SUBMITTED --> APPROVED: Approver different from owner, sufficient limit
     APPROVED --> [*]
 ```
 
-Trong phạm vi bài học, sau khi gửi duyệt, các dòng hàng và tổng tiền không được sửa. Nếu sản phẩm có chức năng trả về để sửa, cần bổ sung trạng thái và quy tắc riêng, không ngầm cho phép sửa `SUBMITTED`.
+Within the scope of this lesson, after submission, line items and total amount cannot be edited. If a product includes a return-for-edits feature, add a dedicated state and rules rather than implicitly allowing edits in `SUBMITTED`.
 
-### 3.2. Các vai trò được cấp theo tenant
+### 3.2. Roles granted per tenant
 
-| Vai trò | Quyền trong ví dụ |
+| Role | Permissions in the example |
 | --- | --- |
-| `REQUESTER` | Xem yêu cầu của mình; sửa dòng hàng và gửi duyệt khi còn `DRAFT` |
-| `APPROVER` | Xem yêu cầu trong cùng tenant; duyệt yêu cầu hợp lệ do người khác tạo, trong hạn mức |
-| `AUDITOR` | Xem yêu cầu trong cùng tenant; không thực hiện các lệnh thay đổi nghiệp vụ |
-| `TENANT_ADMIN` | Xem yêu cầu trong cùng tenant; việc quản trị thành viên nằm ngoài ví dụ và không tự cấp quyền duyệt |
+| `REQUESTER` | View own requests; edit line items and submit while `DRAFT` |
+| `APPROVER` | View requests in the same tenant; approve valid requests created by others, within limit |
+| `AUDITOR` | View requests in the same tenant; does not perform state-changing business commands |
+| `TENANT_ADMIN` | View requests in the same tenant; membership administration is outside the example and does not implicitly grant approval rights |
 
-Vai trò là một tập hợp. Một người có thể vừa là `REQUESTER` vừa là `APPROVER`. Quyền của vai trò không được làm mất ràng buộc cấm tự duyệt.
+Roles are a set. One person may be both `REQUESTER` and `APPROVER`. Role permissions must not override the constraint prohibiting self-approval.
 
-`tenantId` trong ngữ cảnh chủ thể phải đến từ danh tính và tư cách thành viên đã được máy chủ xác minh. Người dùng có thể chọn tenant để làm việc, nhưng lựa chọn đó chỉ hợp lệ nếu máy chủ xác minh quyền thành viên; một header hoặc trường JSON tự khai không phải bằng chứng được cấp quyền.
+`tenantId` in the subject context must come from server-verified identity and membership. Users may choose a tenant to work in, but that selection is valid only if the server verifies membership; a self-declared header or JSON field is not proof of authorization.
 
-### 3.3. Những điều kiện phải giữ
+### 3.3. Conditions that must hold
 
-Gọi `s` là chủ thể, `r` là yêu cầu mua hàng. Điều kiện thực hiện `APPROVE` trong ví dụ là:
+Let `s` be the subject and `r` be the purchase request. The condition to execute `APPROVE` in the example is:
 
 ```text
 authenticated(s)
@@ -106,85 +106,85 @@ AND r.state == SUBMITTED
 AND 0 < r.totalVnd <= s.approvalLimitVnd
 ```
 
-Sau khi duyệt thành công, các bất biến cần giữ gồm:
+After a successful approval, invariants that must hold include:
 
-- Người duyệt được ghi nhận khác người tạo yêu cầu.
-- Quyết định dùng tổng tiền và phiên bản mà giao dịch thực sự duyệt.
-- Có một lần chuyển trạng thái hợp lệ cho lần duyệt này.
-- Sự kiện nghiệp vụ tương ứng chỉ được tạo cho lần chuyển trạng thái đã commit.
+- The recorded approver is different from the request creator.
+- The decision used the total amount and version actually approved by the transaction.
+- There is one valid state transition for this approval.
+- The corresponding business event is created only for the committed state transition.
 
-Đối với một lệnh bị từ chối, trạng thái, tổng tiền, người duyệt, phiên bản và các tác dụng phụ nghiệp vụ phải giữ nguyên. Hệ thống vẫn có thể tạo bản ghi audit cho lần bị từ chối; bản ghi bảo mật đó khác với sự kiện `PurchaseApproved`.
+For a rejected command, state, total amount, approver, version, and business side effects must remain unchanged. The system may still create an audit record for the rejection; that security record is distinct from the `PurchaseApproved` event.
 
-Nguyên tắc mặc định từ chối và kiểm tra quyền trên mỗi yêu cầu giúp định hướng thiết kế các ca kiểm thử, bao gồm cả trường hợp không có vai trò phù hợp. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Default-deny and per-request permission checks guide the design of test cases, including cases lacking an appropriate role. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 4. Từ chính sách đến ma trận kiểm thử
+## 4. From policy to test matrix
 
-### 4.1. Chuẩn bị fixture có chủ ý
+### 4.1. Intentional fixture design
 
-Sử dụng ít nhất hai tenant và hai người có cùng vai trò trong một tenant. Nếu chỉ có một người dùng cho mỗi vai trò, kiểm thử sẽ khó phát hiện truy cập ngang giữa những người cùng quyền.
+Use at least two tenants and two users sharing the same role within one tenant. With only one user per role, tests struggle to detect horizontal access between peers with the same privileges.
 
-| Ký hiệu | Dữ liệu |
+| Symbol | Data |
 | --- | --- |
-| `alice` | `REQUESTER` tại `tenant-a`; chủ của các yêu cầu mẫu |
-| `bob` | `REQUESTER` tại `tenant-a`; không phải chủ của các yêu cầu mẫu |
-| `carol` | `APPROVER` tại `tenant-a`; hạn mức 50.000.000 VND |
-| `dora` | `AUDITOR` tại `tenant-a` |
-| `erin` | `TENANT_ADMIN` tại `tenant-a` |
-| `frank` | `APPROVER` tại `tenant-b`; hạn mức 50.000.000 VND |
-| `draft-a` | Chủ `alice`, `tenant-a`, `DRAFT`, tổng tiền 50.000.000 VND |
-| `submitted-a` | Chủ `alice`, `tenant-a`, `SUBMITTED`, tổng tiền 50.000.000 VND |
+| `alice` | `REQUESTER` in `tenant-a`; owner of the sample requests |
+| `bob` | `REQUESTER` in `tenant-a`; not the owner of the sample requests |
+| `carol` | `APPROVER` in `tenant-a`; limit 50,000,000 VND |
+| `dora` | `AUDITOR` in `tenant-a` |
+| `erin` | `TENANT_ADMIN` in `tenant-a` |
+| `frank` | `APPROVER` in `tenant-b`; limit 50,000,000 VND |
+| `draft-a` | Owner `alice`, `tenant-a`, `DRAFT`, total 50,000,000 VND |
+| `submitted-a` | Owner `alice`, `tenant-a`, `SUBMITTED`, total 50,000,000 VND |
 
-Với `tenant-b`, tạo thêm yêu cầu thực sự thuộc tenant đó khi kiểm thử tích hợp. Không chỉ đổi một ID không tồn tại, vì khi đó test có thể bị từ chối do không tìm thấy bản ghi và không hề đi qua điều kiện cách ly tenant.
+For `tenant-b`, create an actual request belonging to that tenant during integration testing. Do not just swap in a non-existent ID, because the test might fail due to record-not-found and never traverse the tenant-isolation check.
 
-### 4.2. Ma trận nền
+### 4.2. Baseline matrix
 
-`ALLOW` nghĩa là các điều kiện cho hành động đã thỏa trong phạm vi chính sách mẫu. `DENY` nghĩa là hành động không được thực thi; chưa quyết định mã HTTP cụ thể.
+`ALLOW` means the conditions for the action are satisfied within the sample policy scope. `DENY` means the action is not executed; specific HTTP codes are not yet prescribed.
 
-| ID | Chủ thể | Đối tượng/ngữ cảnh | Hành động | Kỳ vọng | Điều kiện được kiểm tra |
+| ID | Subject | Object/context | Action | Expected | Condition tested |
 | --- | --- | --- | --- | --- | --- |
-| M01 | Chưa xác thực | `draft-a` | `READ` | DENY | Phải có danh tính |
-| M02 | `alice`, REQUESTER | `draft-a` của mình | `READ` | ALLOW | Chủ sở hữu được xem |
-| M03 | `bob`, REQUESTER | `draft-a` của Alice | `READ` | DENY | Chặn đọc ngang |
-| M04 | `alice`, REQUESTER | `draft-a` | `EDIT_ITEMS` | ALLOW | Sửa đúng đối tượng và bước |
-| M05 | `alice`, REQUESTER | `submitted-a` | `EDIT_ITEMS` | DENY | Không sửa sau khi gửi |
-| M06 | `alice`, REQUESTER | `draft-a` | `SUBMIT` | ALLOW | Gửi từ bản nháp |
-| M07 | `bob`, REQUESTER | `draft-a` của Alice | `SUBMIT` | DENY | Không gửi thay người khác |
-| M08 | `carol`, APPROVER | `submitted-a`, bằng hạn mức | `APPROVE` | ALLOW | Điều kiện hợp lệ tại biên |
-| M09 | `carol`, APPROVER | Cùng yêu cầu nhưng tổng 50.000.001 VND | `APPROVE` | DENY | Vượt hạn mức một đơn vị |
-| M10 | `alice`, chỉ APPROVER | `submitted-a` của mình | `APPROVE` | DENY | Cấm tự duyệt |
-| M11 | `alice`, REQUESTER + APPROVER | `submitted-a` của mình | `APPROVE` | DENY | Nhiều vai trò không vượt ràng buộc |
-| M12 | `frank`, APPROVER tenant-b | `submitted-a` thuộc tenant-a | `APPROVE` | DENY | Cách ly tenant |
-| M13 | `dora`, AUDITOR | `submitted-a` cùng tenant | `READ` | ALLOW | Quyền xem độc lập với duyệt |
-| M14 | `dora`, AUDITOR | `submitted-a` | `APPROVE` | DENY | Không nâng quyền từ xem lên duyệt |
-| M15 | `erin`, TENANT_ADMIN | `submitted-a` | `APPROVE` | DENY | Quản trị tenant không mặc nhiên duyệt |
-| M16 | `erin`, TENANT_ADMIN | `submitted-a` | `READ` | ALLOW | Quản trị được xem theo chính sách |
-| M17 | `carol`, tài khoản bị khóa | `submitted-a` | `APPROVE` | DENY | Vai trò không vượt trạng thái tài khoản |
-| M18 | `carol`, tư cách thành viên không còn hiệu lực | `submitted-a` | `APPROVE` | DENY | Quyền phải thuộc tenant hiện hành |
-| M19 | `carol`, APPROVER | Yêu cầu đã `APPROVED` | `APPROVE` | DENY | Không chuyển trạng thái lần nữa |
-| M20 | `alice`, không có vai trò | `draft-a` của mình | `READ` | DENY | Sở hữu không tự cấp mọi quyền |
+| M01 | Unauthenticated | `draft-a` | `READ` | DENY | Identity required |
+| M02 | `alice`, REQUESTER | Own `draft-a` | `READ` | ALLOW | Owner can view |
+| M03 | `bob`, REQUESTER | Alice's `draft-a` | `READ` | DENY | Block horizontal read |
+| M04 | `alice`, REQUESTER | `draft-a` | `EDIT_ITEMS` | ALLOW | Edit right object and step |
+| M05 | `alice`, REQUESTER | `submitted-a` | `EDIT_ITEMS` | DENY | No editing after submission |
+| M06 | `alice`, REQUESTER | `draft-a` | `SUBMIT` | ALLOW | Submit from draft |
+| M07 | `bob`, REQUESTER | Alice's `draft-a` | `SUBMIT` | DENY | Cannot submit for another |
+| M08 | `carol`, APPROVER | `submitted-a`, at limit | `APPROVE` | ALLOW | Valid condition at boundary |
+| M09 | `carol`, APPROVER | Same request, total 50,000,001 VND | `APPROVE` | DENY | Exceeds limit by one unit |
+| M10 | `alice`, APPROVER only | Own `submitted-a` | `APPROVE` | DENY | Forbid self-approval |
+| M11 | `alice`, REQUESTER + APPROVER | Own `submitted-a` | `APPROVE` | DENY | Multiple roles do not bypass constraint |
+| M12 | `frank`, tenant-b APPROVER | tenant-a's `submitted-a` | `APPROVE` | DENY | Tenant isolation |
+| M13 | `dora`, AUDITOR | Same-tenant `submitted-a` | `READ` | ALLOW | Read independent of approval |
+| M14 | `dora`, AUDITOR | `submitted-a` | `APPROVE` | DENY | No escalation from read to approve |
+| M15 | `erin`, TENANT_ADMIN | `submitted-a` | `APPROVE` | DENY | Tenant admin does not imply approver |
+| M16 | `erin`, TENANT_ADMIN | `submitted-a` | `READ` | ALLOW | Admin can view per policy |
+| M17 | `carol`, locked account | `submitted-a` | `APPROVE` | DENY | Role does not override account state |
+| M18 | `carol`, inactive membership | `submitted-a` | `APPROVE` | DENY | Permission must belong to active tenant |
+| M19 | `carol`, APPROVER | Already `APPROVED` request | `APPROVE` | DENY | No duplicate state transition |
+| M20 | `alice`, no roles | Own `draft-a` | `READ` | DENY | Ownership does not auto-grant all rights |
 
-M10 và M11 đều cần thiết: M10 kiểm tra cấm tự duyệt với vai trò duyệt; M11 phát hiện cách kết hợp nhiều vai trò làm mất điều kiện cấm đó. M20 phản ánh lựa chọn cụ thể của ví dụ: muốn xem yêu cầu của mình vẫn cần vai trò `REQUESTER` hoặc một vai trò được phép xem toàn tenant.
+Both M10 and M11 are necessary: M10 checks the anti-self-approval rule with the approver role; M11 catches multi-role combinations dropping that restriction. M20 reflects a specific choice of the example: viewing one's own request still requires `REQUESTER` or a tenant-wide read role.
 
-### 4.3. Thiết kế ca phủ định chỉ vi phạm một điều kiện
+### 4.3. Designing negative cases that violate only one condition
 
-Bắt đầu từ M08 là ca duyệt hợp lệ, rồi lần lượt thay đúng một yếu tố:
+Start from M08, the valid approval case, and vary exactly one factor at a time:
 
 ```text
-M08: cùng tenant, khác chủ, SUBMITTED, đủ hạn mức -> ALLOW
-M09: giữ nguyên, chỉ tăng tổng tiền lên trên hạn mức -> DENY
-M12: giữ nguyên năng lực duyệt, chỉ chuyển chủ thể sang tenant khác -> DENY
-M17: giữ nguyên vai trò và đối tượng, chỉ khóa tài khoản -> DENY
-M18: giữ nguyên vai trò và đối tượng, chỉ vô hiệu hóa thành viên -> DENY
-M19: giữ nguyên chủ thể, chỉ đổi trạng thái thành APPROVED -> DENY
+M08: same tenant, different owner, SUBMITTED, within limit -> ALLOW
+M09: keep unchanged, only raise total above limit -> DENY
+M12: keep approval capability, only move subject to another tenant -> DENY
+M17: keep role and object, only lock account -> DENY
+M18: keep role and object, only deactivate membership -> DENY
+M19: keep subject, only change state to APPROVED -> DENY
 ```
 
-Nếu một ca vừa khác tenant, vừa thiếu vai trò, vừa dùng sai trạng thái, test vẫn có thể pass khi một trong các hàng rào bị xóa. Ca đó hữu ích để kiểm tra tổ hợp, nhưng không thay thế các ca cô lập từng điều kiện.
+If a single case has the wrong tenant, missing role, and wrong state all at once, the test can still pass when one of the guards is deleted. Such cases are useful for testing combinations, but they do not replace cases isolating individual conditions.
 
-Các kiểm thử biên bổ sung cho hạn mức gồm `limit - 1`, `limit`, `limit + 1`. Tổng tiền bằng không hoặc âm còn cần kiểm thử validation/bất biến dữ liệu; không coi các giá trị không hợp lệ là những ca duyệt hợp lệ bình thường.
+Additional boundary tests for limits include `limit - 1`, `limit`, and `limit + 1`. Zero or negative totals also require validation/data-invariant tests; do not treat invalid values as normal valid approval cases.
 
-## 5. Lưu kỳ vọng độc lập với mã policy
+## 5. Storing expectations independently of policy code
 
-Ma trận là đặc tả có thể thực thi. Có thể lưu nó trong dữ liệu của kiểm thử, CSV, JSON hoặc YAML tùy quy mô. Ví dụ minh họa một dòng dữ liệu:
+The matrix is an executable specification. It can be stored in test data, CSV, JSON, or YAML depending on scale. Illustrative example of a data row:
 
 ```yaml
 id: M12
@@ -198,34 +198,34 @@ expectedApprovalEventDelta: 0
 rule: tenant_isolation
 ```
 
-Đây là **dữ liệu minh họa trong bài học**, không phải metadata của bài. `404` là lựa chọn hợp đồng API của hệ thống mẫu nhằm không xác nhận đối tượng ngoài phạm vi.
+This is **illustrative data within the lesson**, not lesson metadata. `404` is the sample system's API contract choice to avoid confirming out-of-scope objects.
 
-Những nguyên tắc khi triển khai bộ nạp ma trận:
+Principles when implementing a matrix loader:
 
-- Mỗi dòng có ID duy nhất và điều kiện mong đợi rõ ràng.
-- Dòng thiếu kỳ vọng, action lạ, fixture không tồn tại hoặc ID trùng phải làm bộ kiểm thử thất bại.
-- Không mặc định bỏ qua dòng mà bộ nạp chưa hiểu.
-- Phân biệt action không được policy nhận biết với endpoint mới chưa được đưa vào ma trận; cả hai cần được phát hiện.
-- Kỳ vọng do người thiết kế chính sách xác định, không gọi chính hàm production để sinh `expectedDecision`.
+- Each row has a unique ID and clear expected conditions.
+- Rows with missing expectations, unknown actions, missing fixtures, or duplicate IDs must fail the test suite.
+- Do not silently skip rows the loader does not understand.
+- Distinguish actions unrecognized by the policy from newly added endpoints not yet added to the matrix; both must be detected.
+- Expectations are defined by the policy designer, never by calling the production function to generate `expectedDecision`.
 
-Ví dụ sau là kiểm thử vòng tròn và gần như không có giá trị phát hiện sai chính sách:
+The following example is a circular test and has almost zero value for detecting policy bugs:
 
 ```java
 boolean expected = policy.may(actor, action, purchase);
 assertEquals(expected, policy.may(actor, action, purchase));
 ```
 
-Cũng cần thận trọng khi production và test cùng đọc một cấu hình quyền: kiểm thử có thể xác nhận cấu hình đã được thực thi, nhưng không chứng minh cấu hình thể hiện đúng nghiệp vụ. Vẫn cần các ví dụ kỳ vọng độc lập như “Alice không được tự duyệt”, được người có trách nhiệm xác nhận.
+Also be cautious when both production and tests read the same permission configuration: tests can confirm the configuration is enforced, but they do not prove the configuration reflects the business intent. Independent expected examples—such as "Alice cannot self-approve"—confirmed by a responsible owner are still required.
 
-## 6. Ví dụ Java: policy và kiểm thử tham số hóa
+## 6. Java example: policy and parameterized tests
 
-Ví dụ dùng Java 17+ để biểu diễn dữ liệu bằng `record`, và JUnit Jupiter với `junit-jupiter-params`. `@MethodSource` cấp từng dòng dữ liệu cho `@ParameterizedTest`, giúp báo lỗi theo ID ma trận. Cú pháp này được mô tả trong [JUnit 5 User Guide — Parameterized Tests](https://docs.junit.org/5.10.4/user-guide/index.html#writing-tests-parameterized-tests).
+The example uses Java 17+ to model data with `record` and JUnit Jupiter with `junit-jupiter-params`. `@MethodSource` feeds each data row to `@ParameterizedTest`, reporting failures by matrix ID. This syntax is documented in [JUnit 5 User Guide — Parameterized Tests](https://docs.junit.org/5.10.4/user-guide/index.html#writing-tests-parameterized-tests).
 
-Đây là ví dụ policy thuần để học cách viết kiểm thử, không bao gồm xác thực token, truy vấn thành viên, transaction hay ánh xạ lỗi HTTP. Các thuộc tính trong `Actor` và `Purchase` phải được tầng ứng dụng nạp từ nguồn đáng tin cậy trước khi dùng policy.
+This is a pure policy example for learning how to write tests; it excludes token authentication, membership queries, transactions, and HTTP error mapping. Attributes in `Actor` and `Purchase` must be loaded by the application layer from trusted sources before invoking the policy.
 
-### 6.1. Policy minh họa
+### 6.1. Illustrative policy
 
-Mã nguồn minh họa cho `PurchaseAuthorization.java`:
+Illustrative source code for `PurchaseAuthorization.java`:
 
 ```java
 package example.authz;
@@ -301,13 +301,13 @@ public final class PurchaseAuthorization {
 }
 ```
 
-Ví dụ giả định các định danh và trạng thái trong model không null; việc tạo model hợp lệ là trách nhiệm của tầng nạp dữ liệu. Khi policy cho phép, tầng thực thi vẫn phải bảo vệ việc kiểm tra và cập nhật trước thay đổi đồng thời.
+The example assumes identifiers and states in the model are non-null; constructing valid models is the responsibility of the data-loading layer. Once the policy allows an action, the execution layer must still protect the check-and-update against concurrent modifications.
 
-Không có nhánh “admin thì luôn cho phép”. Khi thêm một giá trị vào enum `Action`, biểu thức `switch` cần được cập nhật; đồng thời phải bổ sung kỳ vọng độc lập trong ma trận. Việc enum được xử lý đầy đủ không tự chứng minh endpoint mới đã được bảo vệ.
+There is no "admin is always allowed" branch. When adding a value to the `Action` enum, the `switch` expression must be updated, and independent expectations must be added to the matrix. Exhaustive enum handling alone does not prove a new endpoint is protected.
 
-### 6.2. Bộ dữ liệu kiểm thử tương ứng ma trận
+### 6.2. Test dataset corresponding to the matrix
 
-Mã nguồn minh họa cho `PurchaseAuthorizationTest.java`, cùng package với lớp trên:
+Illustrative source code for `PurchaseAuthorizationTest.java`, in the same package as above:
 
 ```java
 package example.authz;
@@ -412,45 +412,45 @@ class PurchaseAuthorizationTest {
 }
 ```
 
-Các kết quả `true` và `false` được khai báo trực tiếp, không được tính từ policy. Những fixture ở đây là đối tượng bất biến nên có thể dùng chung trong policy test. Khi chuyển sang test có cập nhật cơ sở dữ liệu, mỗi lần chạy phải có dữ liệu độc lập hoặc được phục hồi đầy đủ.
+The `true` and `false` outcomes are declared directly, not computed from the policy. These fixtures are immutable objects and can therefore be shared in policy tests. When moving to tests that update a database, each run must have independent data or be fully restored.
 
-B02 và B03 kiểm tra thêm hàng rào phòng thủ trong policy; cần có test riêng chứng minh tầng domain không cho tạo yêu cầu mua hàng có tổng tiền không hợp lệ.
+B02 and B03 test additional defensive guards in the policy; separate tests are needed to prove the domain layer prevents creating purchase requests with invalid totals.
 
-## 7. Kiểm thử tích hợp: chứng minh hàng rào được nối đúng
+## 7. Integration testing: proving the guards are wired properly
 
-Policy test xác nhận một hàm thuần ra quyết định đúng với dữ liệu được cấp. Nó không chứng minh controller có gọi policy, membership được nạp đúng, query có lọc tenant hay transaction được commit đúng.
+Policy tests confirm that a pure function makes the right decision given supplied data. They do not prove that the controller invokes the policy, membership is loaded properly, queries filter by tenant, or transactions commit properly.
 
-### 7.1. Phân chia theo tầng
+### 7.1. Separation by layer
 
-| Tầng | Điều cần chứng minh | Ví dụ |
+| Layer | What to prove | Example |
 | --- | --- | --- |
-| Policy unit test | Quyết định đúng với tổ hợp thuộc tính | M11 bị từ chối dù có hai vai trò |
-| Service + database | Đối tượng hiện tại được nạp đúng; lệnh và tác dụng phụ tuân thủ quyết định | Vượt hạn mức không thay `approvedBy`, không thêm outbox |
-| API integration | Xác thực, mapping, đường dẫn, payload và service được nối đúng | Tenant trong JSON không thay thế tenant đã xác minh |
-| Luồng đầu cuối chọn lọc | Cùng quy tắc được bảo vệ xuyên các bước và kênh quan trọng | Tạo, gửi duyệt, thu hồi quyền, thử duyệt qua API/batch |
+| Policy unit test | Correct decision for attribute combinations | M11 rejected despite holding both roles |
+| Service + database | Current object loaded accurately; commands and side effects obey decision | Exceeding limit does not change `approvedBy` or add outbox row |
+| API integration | Authentication, mapping, routes, payloads, and services are wired properly | Tenant in JSON does not replace verified tenant |
+| Selected end-to-end flows | Same rules enforced across key steps and channels | Create, submit, revoke permission, attempt approval via API/batch |
 
-Ở API test, có thể thay cơ chế cấp credential bằng fixture phù hợp môi trường test, nhưng cần giữ đường xử lý xác thực và phân quyền mà test muốn kiểm tra. Nếu tắt toàn bộ security filter, kiểm thử không còn chứng minh được hàng rào ở tầng HTTP.
+In API tests, credential issuance may be replaced with a test-appropriate fixture, while keeping the authentication and authorization path under test intact. Disabling all security filters means the test no longer proves HTTP-layer guards.
 
-### 7.2. Hợp đồng HTTP mẫu
+### 7.2. Sample HTTP contract
 
-Trong ví dụ tích hợp, nhóm thống nhất:
+In the integration example, the team agrees on:
 
-| Tình huống | Kỳ vọng HTTP |
+| Scenario | HTTP expectation |
 | --- | --- |
-| Không có credential hoặc credential không còn được chấp nhận | `401` |
-| Đối tượng không tồn tại hoặc nằm ngoài phạm vi được phép nhận biết | `404` với phản hồi không tiết lộ nội dung đối tượng |
-| Có quyền xem đối tượng nhưng không đủ năng lực duyệt, tự duyệt hoặc vượt hạn mức | `403` |
-| Có quyền phù hợp nhưng trạng thái hiện tại không nhận lệnh | `409` |
-| Payload chứa trường cấm hoặc vi phạm schema được quy định | `400` |
-| Duyệt hợp lệ và đã commit | `200` |
+| Missing or no longer accepted credentials | `401` |
+| Object does not exist or is outside allowed visibility scope | `404` with a response that does not disclose object contents |
+| View permission exists, but insufficient approval capability, self-approval, or limit exceeded | `403` |
+| Appropriate permission exists, but current state does not accept command | `409` |
+| Payload contains forbidden fields or violates defined schema | `400` |
+| Valid approval committed | `200` |
 
-Các mã này là hợp đồng được chọn cho ví dụ. Nếu sản phẩm dùng hợp đồng khác, cập nhật kỳ vọng một cách nhất quán. Đặc biệt, không trả `409` kèm trạng thái của một đối tượng khác tenant trước khi xác minh người gọi có quyền biết đối tượng đó.
+These codes are the chosen contract for the example. If a product uses a different contract, update expectations consistently. Specifically, never return `409` containing the state of a cross-tenant object before verifying the caller is allowed to know that object exists.
 
-Không viết `status >= 400` hoặc chấp nhận mọi giá trị trong `{401, 403, 404, 500}` cho một ca từ chối. `500` là lỗi xử lý; `401` ở ca dùng credential hợp lệ có thể cho thấy fixture hỏng, khiến test không hề kiểm tra phân quyền.
+Do not write `status >= 400` or accept any value in `{401, 403, 404, 500}` for a rejection case. `500` is a processing error; `401` on a case with valid credentials may indicate a broken fixture, meaning the test never exercised authorization.
 
-### 7.3. Đọc trạng thái sau commit bằng kênh kiểm tra độc lập
+### 7.3. Reading committed state via an independent inspection channel
 
-Ví dụ sau là **mã giả theo kiểu Java** cho test harness của một ứng dụng; `fixtures`, `identities`, `api` và `inspect` là các thành phần cần hiện thực theo dự án:
+The following example is **Java-style pseudocode** for an application's test harness; `fixtures`, `identities`, `api`, and `inspect` are components to implement per project:
 
 ```java
 @Test
@@ -478,176 +478,176 @@ void M12_crossTenantApprovalDoesNotChangeBusinessData() {
 }
 ```
 
-Snapshot chỉ bao gồm dữ liệu nghiệp vụ và các tác dụng phụ liên quan đến lần duyệt. Không đưa audit của lần bị từ chối vào phép so sánh “phải giữ nguyên”. Test harness nên dùng truy vấn kiểm tra có kiểm soát trong môi trường test; không dùng chính API đang bị hạn chế để kết luận rằng dữ liệu không thay đổi.
+The snapshot includes only business data and side effects related to the approval. Do not include the rejected attempt's audit record in the "must remain unchanged" comparison. The test harness should use controlled inspection queries in the test environment; do not use the very API being restricted to conclude that data did not change.
 
-Với ORM, cần đọc lại sau khi request đã hoàn tất giao dịch, trong transaction/persistence context mới hoặc sau khi làm sạch cache thích hợp. Nếu chỉ nhìn entity đang được cache trong test, bạn có thể bỏ sót dữ liệu thực đã commit. Test được bọc trong transaction rollback cũng có thể che lỗi phát sinh lúc commit hoặc khác biệt giữa kết nối test và kết nối xử lý HTTP.
+With an ORM, re-read after the request has completed its transaction, in a new transaction/persistence context or after clearing appropriate caches. Inspecting only an entity cached in the test can miss actual committed changes. Tests wrapped in a rollback transaction can also mask commit-time errors or differences between the test connection and the HTTP-handling connection.
 
-Ca đối chứng được phép cũng phải kiểm tra tác dụng thật: HTTP `200`, trạng thái thành `APPROVED`, `approvedBy` đúng người gọi, phiên bản tăng theo hợp đồng và có thêm đúng một bản ghi sự kiện duyệt logic. Điều này giúp phát hiện hệ thống trả thành công nhưng không thực hiện lệnh hoặc bộ test vô tình chặn mọi người.
+Valid control cases must also assert real effects: HTTP `200`, state becomes `APPROVED`, `approvedBy` matches the caller, version increments per contract, and exactly one logical approval event record is added. This catches a system that returns success without executing the command, or a test suite accidentally blocking everyone.
 
-### 7.4. Ngăn ca từ chối pass vì nguyên nhân không liên quan
+### 7.4. Preventing rejections from passing for unrelated reasons
 
-Trước mỗi ca kiểm tra quyền, bảo đảm credential hợp lệ, payload hợp lệ, đối tượng tồn tại, HTTP method đúng và các cơ chế bảo vệ khác đã được thỏa. Ví dụ, nếu ứng dụng dùng CSRF protection, ca kiểm tra “Auditor không được duyệt” phải có dữ liệu CSRF hợp lệ; một `403` vì thiếu CSRF chưa chứng minh quyền duyệt bị chặn.
+Before each authorization test, ensure valid credentials, valid payload, existing object, right HTTP method, and other protections are satisfied. For example, if the app uses CSRF protection, the test for "Auditor cannot approve" must include valid CSRF data; a `403` due to missing CSRF does not prove approval permission was blocked.
 
-Nên có một ca hợp lệ dùng cùng endpoint và cùng cách dựng request, chỉ thay điều kiện quyền cần kiểm tra. Ở service test, có thể xác nhận mã lỗi nội bộ hoặc kết quả quyết định để biết đúng hàng rào đã chặn. Thông tin chẩn đoán nội bộ này không được làm rò dữ liệu nhạy cảm trong phản hồi HTTP.
+Include a valid case using the same endpoint and request-building path, varying only the permission condition under test. In service tests, you can assert internal error codes or decision results to confirm the right guard blocked the request. These internal diagnostic details must not leak sensitive data in HTTP responses.
 
-## 8. Các biến thể tấn công logic cần đưa vào ma trận
+## 8. Logic attack variants to include in the matrix
 
-### 8.1. Đổi đối tượng hoặc vị trí chứa định danh
+### 8.1. Swapping objects or identifier locations
 
-Không chỉ đổi ID trong URL. Kiểm tra các vị trí thực sự được endpoint sử dụng:
+Do not swap only the ID in the URL. Check all places actually read by the endpoint:
 
-- ID đường dẫn: `/purchases/{id}/approve`.
-- ID trong body hoặc danh sách ID của lệnh batch.
-- Quan hệ cha–con: `/purchases/{purchaseId}/items/{itemId}`.
-- ID báo cáo, export hoặc tác vụ bất đồng bộ được tạo từ đối tượng gốc.
+- Path ID: `/purchases/{id}/approve`.
+- IDs in the body or ID list of a batch command.
+- Parent–child relationship: `/purchases/{purchaseId}/items/{itemId}`.
+- Report, export, or async job IDs derived from the root object.
 
-Ở endpoint cha–con, cần xác minh cả quyền trên đối tượng và quan hệ giữa cha, con. Một `itemId` hợp lệ thuộc yêu cầu khác không được trở thành hợp lệ chỉ vì `purchaseId` trong URL thuộc người gọi.
+In parent–child endpoints, verify both object-level permission and the parent–child link. A valid `itemId` belonging to another request must not become accessible simply because the `purchaseId` in the URL belongs to the caller.
 
-Với API tìm kiếm và liệt kê, chuẩn bị dữ liệu trộn giữa người dùng/tenant. Kiểm tra cả nội dung, phân trang, tổng số và các phép tổng hợp. Kết quả không chứa dòng dữ liệu cấm nhưng `totalCount` vẫn tính cả tenant khác có thể làm lộ thông tin.
+For search and listing APIs, prepare mixed data across users and tenants. Verify content, pagination, total counts, and aggregations. Results that omit forbidden rows yet still include other tenants in `totalCount` can leak information.
 
-### 8.2. Chèn các trường vượt quyền
+### 8.2. Injecting privileged fields
 
-Các trường như `tenantId`, `requesterId`, `state`, `totalVnd`, `approvedBy` không được trở thành nguồn cấp quyền chỉ vì chúng có mặt trong JSON.
+Fields such as `tenantId`, `requesterId`, `state`, `totalVnd`, and `approvedBy` must not become authorization sources merely by being present in JSON.
 
-Trong ví dụ, endpoint sửa dòng hàng chỉ chấp nhận những trường được định nghĩa cho lệnh sửa. Payload cố chèn trường cấm nhận `400`; dữ liệu giữ nguyên. Máy chủ tự tính lại tổng tiền theo quy tắc giá và ghi người duyệt từ danh tính đã xác minh.
+In the example, the line-item edit endpoint accepts only fields defined for the edit command. Payloads attempting to inject forbidden fields receive `400`; data stays intact. The server recalculates totals from pricing rules and records the approver from the verified identity.
 
-| Ca | Người gọi và payload | Điều cần kiểm tra |
+| Case | Caller and payload | What to verify |
 | --- | --- | --- |
-| F01 | Alice sửa dòng hàng của bản nháp, chèn `state: APPROVED` | Không bỏ qua bước gửi duyệt và duyệt |
-| F02 | Alice chèn `approvedBy: carol` | Không giả mạo người phê duyệt |
-| F03 | Alice chèn `totalVnd: 1` | Không hạ tổng tiền để vượt hạn mức |
-| F04 | Bob chèn `requesterId: bob` khi gọi lệnh lên yêu cầu của Alice | Không chiếm quyền sở hữu trước khi kiểm tra |
-| F05 | Frank chèn `tenantId: tenant-a` | Không đổi phạm vi quyền bằng dữ liệu tự khai |
+| F01 | Alice edits draft line items, injects `state: APPROVED` | Does not bypass submission and approval steps |
+| F02 | Alice injects `approvedBy: carol` | Cannot spoof approver |
+| F03 | Alice injects `totalVnd: 1` | Cannot lower total to bypass limit |
+| F04 | Bob injects `requesterId: bob` when calling command on Alice's request | Cannot hijack ownership prior to checks |
+| F05 | Frank injects `tenantId: tenant-a` | Cannot change permission scope with self-declared data |
 
-Chỉ khẳng định số tiền đúng sau lệnh chưa đủ cho F03: cần xác nhận quyết định duyệt cũng dùng số tiền đáng tin cậy, không dùng tổng tiền giả rồi mới sửa lại dữ liệu sau đó.
+Asserting the right amount after the command is not enough for F03: confirm the approval decision itself also used the trusted amount rather than using the fake total and fixing the data afterward.
 
-### 8.3. Batch, export và tác vụ bất đồng bộ
+### 8.3. Batches, exports, and async jobs
 
-Chọn rõ hợp đồng cho batch. Nếu lệnh duyệt nhiều yêu cầu là **toàn bộ thành công hoặc toàn bộ thất bại**, một batch gồm hai yêu cầu hợp lệ và một yêu cầu ngoài phạm vi phải bị từ chối mà không duyệt bất kỳ yêu cầu nào.
+Choose a clear contract for batches. If a multi-request approval command is **all-or-nothing**, a batch containing two valid requests and one out-of-scope request must be rejected without approving any request.
 
-Nếu sản phẩm cho phép xử lý một phần, ma trận phải chỉ rõ kết quả từng phần tử, tác dụng phụ tương ứng và thông tin nào được phép hiển thị. Không trả lý do quá chi tiết cho phần tử mà người gọi không có quyền biết.
+If the product allows partial processing, the matrix must specify per-item outcomes, corresponding side effects, and what information may be disclosed. Do not return overly detailed reasons for items the caller is not allowed to know about.
 
-Với job bất đồng bộ, “API nhận job” và “worker thực hiện lệnh” là hai thời điểm khác nhau. Ma trận cần mô tả worker dùng danh tính nào, có kiểm tra lại quyền khi chạy hay không và xử lý việc thu hồi quyền ra sao. Job không được mặc nhiên có toàn quyền chỉ vì đã đi vào hàng đợi.
+For async jobs, "API accepts job" and "worker executes command" occur at two different times. The matrix must describe which identity the worker uses, whether permissions are re-checked at execution time, and how permission revocation is handled. A job must not implicitly gain full privileges simply because it entered a queue.
 
-Đường export và tải file cũng cần quyền trên nội dung và artifact được tạo. Không chỉ kiểm tra việc khởi tạo export; người khác không được tải kết quả bằng cách đoán ID job hoặc dùng lại URL ngoài thời hạn/chủ thể mà hợp đồng cho phép.
+Export and file-download paths also require permissions on the content and generated artifact. Do not test only initiating an export; another user must not be able to download results by guessing a job ID or reusing URLs outside the contract's allowed expiration or subject.
 
-## 9. Quyền thay đổi, yêu cầu trùng và cạnh tranh đồng thời
+## 9. Permission changes, duplicate requests, and concurrent contention
 
-Các ca sau mở rộng chiều thời gian của ma trận. Chúng không thay thế ma trận nền, vì chỉ có thể đánh giá đúng khi đã biết chủ thể nào được phép thực hiện hành động nào.
+The following cases extend the time dimension of the matrix. They do not replace the baseline matrix, because they can only be evaluated accurately once it is clear which subject may perform which action.
 
-### 9.1. Thu hồi quyền và cache
+### 9.1. Permission revocation and caching
 
-Trong hệ thống mẫu, sau khi việc thu hồi vai trò đã commit, **lệnh mới bắt đầu sau đó** phải dùng quyền mới. Có thể kiểm thử theo chuỗi:
+In the sample system, once a role revocation commits, **new commands started afterward** must use the updated permissions. This can be tested sequentially:
 
-1. Carol có `APPROVER`; một yêu cầu hợp lệ đầu tiên được duyệt thành công.
-2. Thu hồi vai trò hoặc tư cách thành viên của Carol và chờ giao dịch thu hồi commit.
-3. Dùng cùng credential còn hợp lệ về mặt xác thực để duyệt một yêu cầu `SUBMITTED` khác.
-4. Lệnh thứ hai bị từ chối; dữ liệu và sự kiện của yêu cầu thứ hai giữ nguyên.
+1. Carol has `APPROVER`; a first valid request is approved successfully.
+2. Revoke Carol's role or membership and wait for the revocation transaction to commit.
+3. Use the same authentication-valid credentials to approve another `SUBMITTED` request.
+4. The second command is rejected; the second request's data and events remain unchanged.
 
-Token còn chữ ký hợp lệ không tự chứng minh quyền nghiệp vụ vẫn còn hiệu lực. Nếu vai trò được nhúng trong token hoặc cache, hệ thống phải có cơ chế và hợp đồng về độ mới của quyền để đạt yêu cầu trên. Nếu sản phẩm chấp nhận một cửa sổ trễ, cần ghi rõ giới hạn đó và kiểm thử theo giới hạn đã thống nhất; không viết test giả định thu hồi tức thời khi kiến trúc không bảo đảm.
+A token with a valid signature does not by itself prove business permissions remain valid. If roles are embedded in tokens or cached, the system must have a mechanism and contract for permission freshness to meet the requirement above. If the product accepts a propagation delay window, state that bound explicitly and test against the agreed bound; do not write tests assuming instant revocation when the architecture does not guarantee it.
 
-Nếu lệnh duyệt và thu hồi quyền đang diễn ra đồng thời, phải xác định điểm sắp thứ tự và mức bảo đảm mong muốn. Không thể suy ra một lệnh đã bắt đầu trước thời điểm thu hồi phải bị hủy chỉ từ ca kiểm tra quyền của lệnh bắt đầu sau thu hồi.
+If an approval command and a permission revocation run concurrently, define the serialization point and desired guarantee. You cannot infer that a command started before revocation must be aborted solely from a test checking a command started after revocation.
 
-### 9.2. Idempotency không được trở thành đường vượt quyền
+### 9.2. Idempotency must not become an authorization bypass
 
-Kết quả đã lưu của một yêu cầu thành công có thể chứa dữ liệu nhạy cảm. Do đó, nhánh lấy lại kết quả từ idempotency store vẫn phải xác thực và phân quyền cho người đang gọi.
+The stored result of a successful request may contain sensitive data. Therefore, the branch retrieving results from the idempotency store must still authenticate and authorize the current caller.
 
-| Ca | Chuỗi thao tác | Kỳ vọng |
+| Case | Action sequence | Expectation |
 | --- | --- | --- |
-| I01 | Carol duyệt thành công, gửi lại cùng khóa và cùng lệnh | Trả kết quả theo hợp đồng gửi lại; không có lần duyệt logic thứ hai |
-| I02 | Frank dùng khóa Carol đã sử dụng để gọi lên yêu cầu tenant-a | Không lộ kết quả đã lưu; không thay đổi dữ liệu |
-| I03 | Carol bị thu hồi quyền rồi gửi lại khóa cũ | Theo chính sách mẫu, bị từ chối trước khi trả kết quả nghiệp vụ đã lưu |
-| I04 | Cùng chủ thể, cùng khóa nhưng payload nghiệp vụ khác | Bị xử lý như xung đột khóa theo hợp đồng; không thực hiện lệnh khác |
-| I05 | Yêu cầu ngoài quyền dùng khóa mới, sau đó chủ thể hợp lệ thực hiện lệnh | Lần bị từ chối không tạo bản ghi thành công giả để cản hoặc làm sai lần hợp lệ |
+| I01 | Carol approves successfully, resends same key and same command | Returns result per replay contract; no second logical approval |
+| I02 | Frank uses the key Carol used to call on a tenant-a request | Does not leak stored result; does not mutate data |
+| I03 | Carol has permissions revoked, then resends old key | Per sample policy, rejected before returning stored business result |
+| I04 | Same subject, same key, different business payload | Handled as key conflict per contract; does not execute other command |
+| I05 | Unauthorized request uses a new key, then authorized subject executes command | Rejection does not create a fake success record that blocks or corrupts the valid attempt |
 
-I01 là phát lại kết quả của cùng lệnh, khác với M19 là một **lệnh mới** cố duyệt đối tượng đã được duyệt. Việc trả lại kết quả cũ không có nghĩa cho phép chuyển trạng thái lần nữa.
+I01 replays the outcome of the same command, whereas M19 is a **new command** attempting to approve an already approved object. Returning the old result does not mean permitting another state transition.
 
-Thiết kế khóa cần xác định phạm vi tenant, chủ thể, operation và cách so khớp nội dung lệnh. Không chỉ kiểm tra “bảng có unique key”; cần kiểm tra nhánh đọc lại kết quả và các trường hợp đổi danh tính. Các bản ghi ghi nhận yêu cầu thất bại có thể tồn tại theo thiết kế, nhưng không được bị hiểu thành kết quả thành công của người khác.
+Key design must define tenant, subject, operation scope, and command-content matching rules. Do not only check "the table has a unique key"; test the result-retrieval branch and identity-switching cases. Records logging failed requests may exist per design, but must never be interpreted as another user's successful outcome.
 
-### 9.3. Đồng thời: kiểm tra đúng quyết định trên dữ liệu được commit
+### 9.3. Concurrency: verifying decisions on committed data
 
-Hai lệnh đều được phép ở thời điểm đọc vẫn có thể tạo kết quả sai khi cùng cập nhật. Với hai người duyệt hợp lệ cùng duyệt một yêu cầu `SUBMITTED`, chuẩn bị hai giao dịch và dùng cơ chế đồng bộ có kiểm soát, chẳng hạn latch/barrier hoặc test hook, để tạo điểm tranh chấp.
+Two commands that are both permitted at read time can still produce wrong outcomes when updating concurrently. With two valid approvers simultaneously approving one `SUBMITTED` request, set up two transactions and use controlled synchronization—such as a latch/barrier or test hook—to create a contention point.
 
-Kỳ vọng trong ví dụ:
+Expectations in the example:
 
-- Chỉ một giao dịch chuyển `SUBMITTED` sang `APPROVED` thành công.
-- Lệnh còn lại nhận xung đột theo hợp đồng, hoặc lấy lại kết quả nếu thực sự là cùng lệnh idempotent.
-- `approvedBy` là người của giao dịch thắng và khác chủ yêu cầu.
-- Có đúng một bản ghi sự kiện logic cho lần chuyển trạng thái; không tạo hai lệnh thanh toán.
+- Only one transaction succeeds in transitioning `SUBMITTED` to `APPROVED`.
+- The other command receives a conflict per contract, or retrieves the result if it is truly the same idempotent command.
+- `approvedBy` is the actor from the winning transaction and differs from the requester.
+- Exactly one logical event record exists for the transition; two payment commands are not created.
 
-Một sự kiện outbox logic duy nhất không có nghĩa hạ tầng chỉ chuyển thông điệp vật lý đúng một lần. Nếu cơ chế giao nhận có thể phát lại, bên nhận vẫn cần xử lý trùng theo thiết kế.
+A single logical outbox event does not mean infrastructure delivers the physical message only once. If delivery can replay, the receiver still needs deduplication per design.
 
-Thêm ca một giao dịch kiểm tra hạn mức trong khi giao dịch khác cố thay đổi dữ liệu ảnh hưởng tổng tiền. Trong luồng mẫu, sửa sau `SUBMITTED` phải bị chặn. Nếu hệ thống thực tế cho phép sửa, quyết định duyệt phải gắn với phiên bản và tổng tiền cuối cùng được chấp nhận, thông qua cơ chế transaction/locking/version thích hợp.
+Add a case where one transaction checks the limit while another tries to modify data affecting the total amount. In the sample flow, edits after `SUBMITTED` must be blocked. If a real system allows edits, the approval decision must bind to the final accepted version and total through appropriate transaction/locking/versioning mechanisms.
 
-Không dùng một khoảng `sleep` cố định để hy vọng tạo được race. Không tự kết luận test đã kiểm tra cạnh tranh chỉ vì khởi tạo hai thread; cần chứng minh chúng thực sự đi qua điểm tranh chấp mà kịch bản cần kiểm tra.
+Do not rely on a fixed `sleep` hoping to trigger a race. Do not assume a test verified concurrency merely because it spawned two threads; prove they actually pass through the contention point the scenario targets.
 
-## 10. Kiểm soát độ phủ và duy trì ma trận
+## 10. Controlling coverage and maintaining the matrix
 
-### 10.1. Độ phủ dòng mã không thay thế độ phủ chính sách
+### 10.1. Line coverage does not replace policy coverage
 
-Một câu lệnh `if` có thể được chạy hàng trăm lần mà chưa bao giờ nhận trường hợp cùng vai trò, khác chủ sở hữu. Theo dõi các nhóm sau sẽ hữu ích hơn việc chỉ nhìn line coverage:
+An `if` statement may execute hundreds of times without ever encountering the case of same role, different owner. Tracking the following groups is more useful than looking solely at line coverage:
 
-| Nhóm | Bằng chứng cần có |
+| Group | Evidence required |
 | --- | --- |
-| Hành động nhạy cảm | Mỗi hành động có ca được phép và ca bị từ chối theo quy tắc áp dụng |
-| Vai trò | Có vai trò hợp lệ, không phù hợp, không có vai trò và tổ hợp nhiều vai trò |
-| Đối tượng | Của mình, của người khác cùng tenant, của tenant khác và không tồn tại |
-| Trạng thái | Nguồn hợp lệ và các nguồn không hợp lệ, gồm trạng thái kết thúc |
-| Biên thuộc tính | Ngay dưới, đúng và ngay trên hạn mức |
-| Tác dụng phụ | Dữ liệu, phiên bản, approval record, outbox và lệnh bên ngoài được đối chiếu |
-| Kênh | API chính và các đường batch/job/export thực sự tồn tại |
-| Thời gian | Thay đổi quyền, phát lại và cạnh tranh tại các điểm có rủi ro |
+| Sensitive actions | Each action has allowed and rejected cases per applicable rules |
+| Roles | Valid role, wrong role, no role, and multi-role combinations |
+| Objects | Own, another user's in same tenant, another tenant's, and non-existent |
+| States | Valid source states and invalid source states, including terminal states |
+| Attribute boundaries | Just below, equal to, and just above limits |
+| Side effects | Data, version, approval record, outbox, and external commands reconciled |
+| Channels | Main API and any batch/job/export paths that actually exist |
+| Timing | Permission changes, replays, and contention at risky points |
 
-Không cần nhân mọi chiều thành một tích Descartes khổng lồ. Trước hết bảo đảm mỗi quy tắc quan trọng có ca hợp lệ và các ca phủ định cô lập; sau đó chọn tổ hợp bổ sung theo rủi ro. Cách chọn cặp thuộc tính có thể giảm số ca nhưng không đủ thay thế một quy tắc cần đồng thời xét vai trò, chủ sở hữu, tenant và trạng thái.
+There is no need to multiply every dimension into a massive Cartesian product. First ensure each key rule has valid cases and isolated negative cases; then select additional combinations by risk. Pairwise selection can reduce case count, but cannot replace a rule requiring simultaneous evaluation of role, owner, tenant, and state.
 
-### 10.2. Kiểm tra khả năng phát hiện lỗi bằng thay đổi có chủ ý
+### 10.2. Testing bug-detection power with intentional mutations
 
-Trong môi trường phát triển hoặc bằng công cụ mutation testing phù hợp, có thể tạm thay đổi một điều kiện rồi kiểm tra ca tương ứng có thất bại không:
+In a development environment or using an appropriate mutation testing tool, you can temporarily alter a condition and verify whether the corresponding case fails:
 
-| Thay đổi sai | Ca cần phát hiện |
+| Faulty change | Case that should detect it |
 | --- | --- |
-| Bỏ kiểm tra tenant | M12 |
-| Bỏ điều kiện khác người tạo | M10, M11 |
-| Đổi `<= limit` thành `< limit` | M08 |
-| Bỏ kiểm tra hạn mức | M09 |
-| Cho TENANT_ADMIN duyệt vô điều kiện | M15 |
-| Bỏ kiểm tra tư cách thành viên | M18 |
-| Cho duyệt lại trạng thái APPROVED | M19 |
+| Remove tenant check | M12 |
+| Remove different-from-creator check | M10, M11 |
+| Change `<= limit` to `< limit` | M08 |
+| Remove limit check | M09 |
+| Allow TENANT_ADMIN to approve unconditionally | M15 |
+| Remove membership check | M18 |
+| Allow re-approving `APPROVED` state | M19 |
 
-Mục tiêu là biết bộ test có phân biệt được hành vi đúng và hành vi sai đã dự kiến. Một thay đổi không bị phát hiện có thể do thiếu test, dữ liệu không cô lập được điều kiện hoặc vì thay đổi đó không làm khác hành vi trong ngữ cảnh được chọn; cần phân tích trước khi kết luận.
+The goal is to know whether the test suite distinguishes expected right and wrong behaviors. An undetected mutation may result from a missing test, data failing to isolate the condition, or the change not altering behavior in the chosen context; analyze before concluding.
 
-### 10.3. Tích hợp vào quy trình thay đổi
+### 10.3. Integrating into the change process
 
-Khi thêm endpoint, vai trò, trường có thể sửa hoặc bước trạng thái, cập nhật chính sách và ma trận trong cùng thay đổi với mã nguồn. Có thể đối chiếu danh sách operation nhạy cảm với ma trận để phát hiện operation chưa có kỳ vọng; một endpoint xuất hiện trong tài liệu API không tự động tạo đủ dữ liệu quyền để kiểm thử.
+When adding an endpoint, role, editable field, or state step, update the policy and matrix in the same change as the code. Compare the list of sensitive operations against the matrix to spot operations lacking expectations; an endpoint appearing in API docs does not automatically generate enough authorization test data.
 
-Policy test thường phù hợp chạy trong mỗi thay đổi. Kiểm thử tích hợp với database cần chạy ở cổng kiểm tra phù hợp của dự án. Các ca đồng thời phải có cách đồng bộ xác định, giới hạn thời gian và thông báo lỗi đủ để tìm nguyên nhân; chạy lại đến khi xanh không giải quyết được race chưa được kiểm soát.
+Policy tests are typically suitable for running on every change. Database integration tests should run at the appropriate project gate. Concurrent cases must have deterministic synchronization, timeouts, and error messages sufficient for root-cause analysis; re-running until green does not fix an uncontrolled race.
 
-Báo cáo thất bại nên chứa ID ma trận, action, quan hệ chủ thể–đối tượng, tenant dạng định danh test, trạng thái trước lệnh và phần bất biến bị thay đổi. Không ghi token, cookie hoặc dữ liệu thật vào log CI.
+Failure reports should include matrix ID, action, subject–object relationship, tenant as test identifiers, pre-command state, and mutated invariants. Never log tokens, cookies, or real data into CI logs.
 
-## 11. Những cách viết test dễ tạo cảm giác an toàn sai
+## 11. Test-writing practices that create a false sense of security
 
-| Cách viết | Vì sao thiếu giá trị | Cách cải thiện |
+| Practice | Why it lacks value | Improvement |
 | --- | --- | --- |
-| Chỉ gọi API bằng tài khoản quản trị | Không kiểm tra quyền tối thiểu và truy cập ngang | Có nhiều người cùng vai trò và nhiều tenant |
-| Chỉ ẩn nút duyệt trên giao diện | Có thể gọi endpoint trực tiếp | Gửi request trực tiếp bằng danh tính không có quyền |
-| Dùng ID không tồn tại cho mọi ca cấm | Test pass do không tìm thấy đối tượng | Seed đối tượng có thật ngoài phạm vi |
-| Mock policy luôn trả false | Chỉ kiểm tra phản ứng với mock | Kiểm tra policy thật bằng ma trận và luồng tích hợp thật |
-| Chỉ kiểm tra HTTP 403 | Có thể đã sửa dữ liệu rồi mới trả lỗi, hoặc lỗi do CSRF | Kiểm tra nguyên nhân và snapshot sau commit |
-| Chấp nhận mọi mã lỗi | Lỗi xác thực, validation hoặc crash cũng làm test pass | Chọn kỳ vọng cụ thể cho từng ca |
-| Mỗi ca deny vi phạm nhiều điều kiện | Một hàng rào còn lại có thể che hàng rào đã hỏng | Có ca chỉ làm sai từng điều kiện |
-| Tạo expected bằng cùng policy | Mã sai tự làm chuẩn cho chính nó | Khai báo kỳ vọng độc lập từ chính sách |
-| Dùng chung bản ghi bị thay đổi giữa các ca | Kết quả phụ thuộc thứ tự chạy | Tạo fixture riêng hoặc reset đầy đủ |
-| Kiểm tra ở controller rồi bỏ qua service/job | Đường gọi khác có thể vượt hàng rào | Kiểm tra các điểm thực thi nghiệp vụ có thật |
-| Trả kết quả idempotency trước khi kiểm tra người gọi | Làm lộ dữ liệu hoặc dùng lại quyền cũ | Kiểm tra nhánh phát lại với danh tính khác và quyền bị thu hồi |
+| Calling APIs only with admin accounts | Fails to test least privilege and horizontal access | Have multiple users with the same role and multiple tenants |
+| Only hiding the approve button in the UI | Endpoints can be called directly | Send requests directly with unauthorized identities |
+| Using non-existent IDs for all forbidden cases | Test passes because the object isn't found | Seed real out-of-scope objects |
+| Mocking policy to always return false | Only tests reaction to the mock | Test the real policy with matrix and real integration flows |
+| Checking only HTTP 403 | Data may have been mutated before error, or error came from CSRF | Check rejection reason and post-commit snapshot |
+| Accepting any error code | Auth, validation, or crash errors also pass the test | Specify concrete expectations per case |
+| Every deny case violates multiple conditions | Remaining guards can mask a broken guard | Have cases that violate one condition at a time |
+| Generating expected values via the same policy | Buggy code serves as its own standard | Declare expectations independently from the policy |
+| Sharing mutable records across cases | Results depend on execution order | Create isolated fixtures or reset thoroughly |
+| Checking at controller and skipping service/job | Other call paths may bypass the guard | Test actual business execution entry points |
+| Returning idempotency results before checking caller | Leaks data or reuses stale permissions | Test replay branch with different identities and revoked permissions |
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Giả sử hệ thống bổ sung chức năng “trả yêu cầu về để sửa” với trạng thái `CHANGES_REQUESTED` và action `REQUEST_CHANGES`.
+Suppose the system adds a "return request for edits" feature with state `CHANGES_REQUESTED` and action `REQUEST_CHANGES`.
 
-1. Viết chính sách bằng câu nghiệp vụ: ai được trả về, trên yêu cầu của ai, ở trạng thái nào, có phụ thuộc hạn mức không?
-2. Xác định chủ yêu cầu được sửa trường nào sau khi bị trả về và có phải gửi duyệt lại không.
-3. Bổ sung ma trận cho người duyệt đúng tenant, người duyệt khác tenant, người tự xử lý yêu cầu của mình, Auditor và Tenant Admin.
-4. Thêm ca nhiều vai trò, thành viên bị thu hồi và hai lệnh `APPROVE`/`REQUEST_CHANGES` tranh chấp cùng phiên bản.
-5. Chỉ rõ trạng thái, người xử lý, phiên bản và sự kiện nào được phép tồn tại sau mỗi kết quả.
+1. State the policy in business terms: who may return a request, on whose request, in what state, and does it depend on approval limits?
+2. Define which fields the requester may edit after it is returned and whether it must be resubmitted for approval.
+3. Add matrix cases for same-tenant approver, cross-tenant approver, self-handling own request, Auditor, and Tenant Admin.
+4. Add cases for multiple roles, revoked membership, and concurrent `APPROVE`/`REQUEST_CHANGES` commands on the same version.
+5. Specify which state, actor, version, and events are allowed to exist after each outcome.
 
-Một bộ kiểm thử đạt yêu cầu cho bài tập phải phát hiện được việc bỏ kiểm tra tenant, bỏ giới hạn trạng thái và cho phép hai nhánh xử lý mâu thuẫn cùng commit. Kết quả mong đợi cần được xác định trước khi hiện thực mã, để ma trận tiếp tục đóng vai trò đặc tả độc lập của quyền và các bất biến nghiệp vụ.
+A satisfactory test suite for this exercise must detect removing the tenant check, removing the state restriction, and allowing two conflicting branches to commit together. Expected outcomes must be defined before implementing code, so the matrix continues to serve as an independent specification of permissions and business invariants.

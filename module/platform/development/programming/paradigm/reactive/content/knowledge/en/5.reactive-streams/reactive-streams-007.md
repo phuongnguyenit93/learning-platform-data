@@ -1,28 +1,28 @@
-# Quan hệ giữa số phần tử yêu cầu và số phần tử được phát
+# Relationship Between Requested Elements and Emitted Elements
 
-Trong Reactive Streams, subscriber điều khiển tốc độ nhận dữ liệu bằng cách gọi request(n) trên Subscription. Con số n biểu thị số phần tử mà subscriber sẵn sàng nhận thêm. Publisher phải tôn trọng nhu cầu đó: tổng số phần tử phát qua onNext không được vượt quá tổng số phần tử đã được yêu cầu cho subscription tương ứng.
+In Reactive Streams, a subscriber controls the rate of receiving data by calling request(n) on a Subscription. The number n represents the number of additional elements the subscriber is ready to receive. The publisher must respect that demand: the total number of elements emitted via onNext must not exceed the total number of elements requested for that subscription.
 
-Quy tắc này là nền tảng của backpressure. Nó giúp một consumer xử lý chậm có thể giới hạn lượng dữ liệu được chuyển đến mình, thay vì để publisher phát vô hạn và làm tăng hàng đợi hoặc bộ nhớ. Trong hệ sinh thái Java, Reactor hiện thực hợp đồng này cho Mono và Flux; các toán tử có thể phối hợp nhu cầu giữa downstream và upstream để điều tiết một pipeline.
+This rule is the foundation of backpressure. It enables a slow-processing consumer to limit the amount of data forwarded to it, rather than letting the publisher emit unboundedly and grow queues or memory. In the Java ecosystem, Reactor implements this contract for Mono and Flux; operators can coordinate demand between downstream and upstream to throttle a pipeline.
 
-## 1. Nhu cầu dữ liệu là gì?
+## 1. What Is Data Demand?
 
-Khi subscriber nhận onSubscribe(subscription), nó có thể gọi subscription.request(n). Đây là yêu cầu phát thêm tối đa n phần tử. Nhu cầu được tính riêng cho từng subscription, vì mỗi lần subscribe tạo ra một quan hệ điều khiển độc lập.
+When a subscriber receives onSubscribe(subscription), it can call subscription.request(n). This is a request to emit at most n additional elements. Demand is tracked per subscription, because each subscribe call creates an independent control relationship.
 
-Ví dụ, nếu subscriber gọi request(3), publisher được phép phát tối đa ba phần tử qua onNext theo nhu cầu hiện tại. Sau khi phát ba phần tử, publisher phải chờ thêm nhu cầu trước khi phát phần tử tiếp theo. Nếu subscriber tiếp tục gọi request(2), publisher có thể phát thêm tối đa hai phần tử.
+For example, if the subscriber calls request(3), the publisher is allowed to emit at most three elements via onNext under current demand. After emitting three elements, the publisher must wait for more demand before emitting the next element. If the subscriber calls request(2), the publisher can emit at most two more elements.
 
-Điểm quan trọng là request(n) biểu thị **mức nhu cầu**, không phải lệnh bắt buộc publisher phải lập tức phát đủ n phần tử. Publisher có thể phát ít hơn nếu nguồn chỉ còn ít dữ liệu, nguồn hoàn tất sớm hoặc xảy ra lỗi. Nếu nguồn không có dữ liệu, publisher có thể gửi onComplete mà không cần phát onNext nào.
+The crucial point is that request(n) indicates **a level of demand**, not a command forcing the publisher to immediately emit n elements. The publisher may emit fewer if the source has little data left, completes early, or encounters an error. If the source has no data, the publisher can send onComplete without emitting any onNext.
 
-Các tín hiệu kết thúc không tiêu thụ nhu cầu. Publisher có thể gửi onComplete hoặc onError ngay cả khi subscriber chưa yêu cầu phần tử nào. Nhu cầu chỉ giới hạn số lần phát onNext.
+Terminal signals do not consume demand. A publisher can send onComplete or onError even when the subscriber has not requested any elements. Demand only bounds the number of onNext emissions.
 
-## 2. Quy tắc đếm giữa request và onNext
+## 2. Counting Rule Between request and onNext
 
-Hãy xem nhu cầu còn lại như một bộ đếm. Mỗi lần request(n) với n dương sẽ cộng thêm n vào nhu cầu chưa được đáp ứng. Mỗi lần publisher phát một onNext hợp lệ, nhu cầu còn lại giảm đi một nếu nó đang hữu hạn.
+Think of remaining demand as a counter. Each request(n) with positive n adds n to unfulfilled demand. Each time the publisher emits a valid onNext, remaining demand decreases by one if it is finite.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Thao tác | Nhu cầu còn lại |
+| Time | Action | Remaining Demand |
 |---|---|---:|
-| Bắt đầu | Chưa yêu cầu phần tử | 0 |
+| Start | No elements requested yet | 0 |
 | 1 | request(3) | 3 |
 | 2 | onNext(A) | 2 |
 | 3 | onNext(B) | 1 |
@@ -31,68 +31,68 @@ Ví dụ:
 | 6 | onNext(D) | 1 |
 | 7 | onNext(E) | 0 |
 
-Sau bước 7, publisher không được phát phần tử tiếp theo cho đến khi nhận thêm request. Bảng mô tả nhu cầu của một subscription; các phần tử A, B, C, D và E chỉ là dữ liệu minh họa.
+After step 7, the publisher must not emit the next element until it receives another request. The table describes demand for a single subscription; elements A, B, C, D, and E are purely illustrative data.
 
-Có thể biểu diễn quy tắc bằng công thức khái quát:
+The rule can be expressed by a general formula:
 
-    nhu_cau_con_lai = tong_nhu_cau_da_yeu_cau - so_onNext_da_phat
+    remaining_demand = total_requested_demand - emitted_onNext_count
 
-Trong triển khai thực tế, phép cộng nhu cầu phải tránh tràn số. Reactive Streams quy định nhu cầu tích lũy được bão hòa ở Long.MAX_VALUE thay vì quay vòng thành số âm. Khi nhu cầu đạt Long.MAX_VALUE, publisher có thể xem đó là nhu cầu không giới hạn.
+In actual implementations, adding demand must avoid numeric overflow. Reactive Streams specifies that accumulated demand saturates at Long.MAX_VALUE instead of wrapping around into a negative number. Once demand reaches Long.MAX_VALUE, the publisher can treat it as unbounded demand.
 
-Mỗi request(n) phải có n lớn hơn 0. Request bằng 0 hoặc số âm là yêu cầu không hợp lệ; publisher phải kết thúc subscription bằng onError với IllegalArgumentException theo hợp đồng. Ở phía ứng dụng, hãy bảo đảm giá trị yêu cầu luôn dương và kiểm tra phép tính trước khi truyền số lượng vào request.
+Every request(n) must have n greater than 0. A request of 0 or a negative number is an invalid request; the publisher must terminate the subscription with onError passing IllegalArgumentException per contract. On the application side, ensure requested values are always positive and validate calculations before passing the count to request.
 
-## 3. Số lượng yêu cầu không đồng nghĩa số lượng chắc chắn được phát
+## 3. Requested Amount Does Not Mean Guaranteed Emitted Amount
 
-Publisher bị giới hạn bởi nhu cầu, nhưng không bị buộc phải sử dụng hết nhu cầu. Hãy phân biệt ba đại lượng:
+A publisher is bounded by demand, but is not forced to exhaust all demand. Distinguish three quantities:
 
-- **Số lượng yêu cầu:** tổng các phần tử subscriber đã yêu cầu.
-- **Số lượng đã phát:** số lần publisher đã gọi onNext.
-- **Nhu cầu còn lại:** phần yêu cầu chưa được đáp ứng.
+- **Requested amount:** total elements the subscriber has requested.
+- **Emitted amount:** number of times the publisher has called onNext.
+- **Remaining demand:** portion of requested demand not yet fulfilled.
 
-Ví dụ, subscriber yêu cầu năm phần tử nhưng nguồn chỉ có hai phần tử. Publisher phát hai onNext rồi onComplete. Nhu cầu còn lại không được chuyển thành hai phần tử giả và cũng không khiến publisher phải chờ nguồn phát thêm.
+For example, a subscriber requests five elements while the source only has two elements. The publisher emits two onNext signals and then onComplete. Remaining demand is not turned into two dummy elements nor does it make the publisher wait for the source to produce more.
 
-Tương tự, nếu nguồn gặp lỗi sau khi phát hai phần tử, publisher gửi onError và kết thúc. Nó không phải phát nốt các phần tử còn thiếu để đáp ứng số lượng đã yêu cầu.
+Similarly, if the source encounters an error after emitting two elements, the publisher sends onError and terminates. It does not have to emit the missing elements to satisfy the requested count.
 
-Một vài tình huống điển hình:
+Several typical cases:
 
-| Nguồn và nhu cầu | Tín hiệu có thể quan sát | Giải thích |
+| Source and Demand | Observable Signals | Explanation |
 |---|---|---|
-| Yêu cầu 3, nguồn có ít nhất 3 phần tử | 3 lần onNext nếu nguồn tiếp tục phát, sau đó có thể còn dữ liệu | Nhu cầu cho phép tối đa 3 phần tử |
-| Yêu cầu 5, nguồn chỉ có 2 phần tử | 2 lần onNext rồi onComplete | Nguồn kết thúc sớm |
-| Yêu cầu 0, nguồn rỗng | onComplete sau onSubscribe | Tín hiệu kết thúc không cần nhu cầu |
-| Yêu cầu 2, nguồn lỗi trước khi phát | onError sau onSubscribe | Lỗi kết thúc luồng, không cần tiêu thụ nhu cầu |
-| Yêu cầu 2, nguồn có nhiều dữ liệu | Tối đa 2 lần onNext cho đến khi có request mới | Phần tử tiếp theo phải chờ nhu cầu |
+| Request 3, source has at least 3 elements | 3 onNext calls if source keeps emitting, then more data may remain | Demand allows up to 3 elements |
+| Request 5, source has only 2 elements | 2 onNext calls then onComplete | Source ends early |
+| Request 0, empty source | onComplete after onSubscribe | Terminal signal requires no demand |
+| Request 2, source fails before emitting | onError after onSubscribe | Error terminates stream, consumes no demand |
+| Request 2, source has plenty of data | At most 2 onNext calls until a new request arrives | Next element must wait for demand |
 
-Với Mono, nguồn phát tối đa một phần tử. request(1) đủ để cho phép phần tử đó được phát; nếu Mono rỗng thì subscriber chỉ nhận onComplete. Với Flux, số phần tử có thể lớn hơn một, vì vậy việc quản lý nhu cầu và bổ sung request thường ảnh hưởng rõ rệt đến thông lượng.
+With Mono, the source emits at most one element. request(1) is enough to allow that element to be emitted; if the Mono is empty, the subscriber only receives onComplete. With Flux, element counts can exceed one, so managing demand and replenishing requests noticeably impacts throughput.
 
-## 4. Tích lũy request và nhu cầu không giới hạn
+## 4. Accumulating Requests and Unbounded Demand
 
-Nhiều lần gọi request được cộng dồn. Nếu subscriber lần lượt gọi request(2), request(3) trước khi publisher phát dữ liệu, nhu cầu tổng cộng là năm phần tử. Publisher không cần chờ mỗi request được đáp ứng xong mới nhận request tiếp theo.
+Multiple request calls accumulate. If a subscriber calls request(2) and then request(3) before the publisher emits data, total demand is five elements. The publisher does not need to wait for each request to be satisfied before accepting the next request.
 
-Sơ đồ sau minh họa cách nhu cầu tích lũy và được tiêu thụ:
+The following diagram shows how demand accumulates and is consumed:
 
     request(2) ----+
-                  +----> Nhu cầu còn lại: 5
+                  +----> Remaining demand: 5
     request(3) ----+             |
                                  | onNext(item-1)
                                  v
-                          Nhu cầu còn lại: 4
+                          Remaining demand: 4
                                  |
                                  | onNext(item-2)
                                  v
-                          Nhu cầu còn lại: 3
+                          Remaining demand: 3
                                  |
                               ...
 
-request(Long.MAX_VALUE) là cách yêu cầu không giới hạn. Đây là giá trị hữu ích khi subscriber có thể xử lý dữ liệu theo tốc độ của publisher hoặc khi không cần điều tiết thủ công. Tuy vậy, nó loại bỏ giới hạn nhu cầu ở subscription đó; nếu downstream chậm, các thành phần trung gian vẫn có thể phải giữ dữ liệu hoặc tiêu tốn tài nguyên.
+request(Long.MAX_VALUE) is how unbounded demand is requested. This value is useful when the subscriber can process data at the publisher's pace or when manual throttling is unnecessary. However, it removes the demand cap on that subscription; if downstream is slow, intermediate components may still have to hold data or consume resources.
 
-Nhu cầu không giới hạn cũng không có nghĩa nguồn nhất thiết phát vô hạn. Publisher vẫn có thể hoàn tất, báo lỗi hoặc bị hủy. Giá trị này chỉ nói rằng subscriber không đặt giới hạn số phần tử được phép phát.
+Unbounded demand also does not mean the source necessarily emits infinitely. The publisher can still complete, signal an error, or be canceled. This value only states that the subscriber imposes no limit on the number of elements permitted to be emitted.
 
-## 5. Subscriber yêu cầu theo từng đợt
+## 5. Subscriber Requesting in Batches
 
-Một cách điều tiết đơn giản là yêu cầu một lượng phần tử ban đầu, xử lý chúng rồi yêu cầu thêm. Ví dụ, consumer yêu cầu hai phần tử mỗi đợt. Khi xử lý xong một đợt, nó bổ sung nhu cầu cho đợt kế tiếp.
+A simple throttling approach is to request an initial number of elements, process them, and then request more. For instance, a consumer requests two elements per batch. Once a batch is processed, it replenishes demand for the next batch.
 
-Trong Reactor, BaseSubscriber cho phép tùy chỉnh thời điểm gọi request:
+In Reactor, BaseSubscriber allows customizing when request is called:
 
     import org.reactivestreams.Subscription;
     import reactor.core.publisher.BaseSubscriber;
@@ -103,100 +103,100 @@ Trong Reactor, BaseSubscriber cho phép tùy chỉnh thời điểm gọi reques
             Flux.range(1, 5).subscribe(new BaseSubscriber<Integer>() {
                 @Override
                 protected void hookOnSubscribe(Subscription subscription) {
-                    System.out.println("Đăng ký; yêu cầu 2 phần tử");
+                    System.out.println("Subscribed; requesting 2 elements");
                     request(2);
                 }
 
                 @Override
                 protected void hookOnNext(Integer value) {
-                    System.out.println("Nhận: " + value);
+                    System.out.println("Received: " + value);
 
                     if (value % 2 == 0) {
-                        System.out.println("Bổ sung nhu cầu: 2 phần tử");
+                        System.out.println("Replenishing demand: 2 elements");
                         request(2);
                     }
                 }
 
                 @Override
                 protected void hookOnComplete() {
-                    System.out.println("Nguồn đã hoàn tất");
+                    System.out.println("Source completed");
                 }
 
                 @Override
                 protected void hookOnError(Throwable error) {
-                    System.err.println("Lỗi: " + error.getMessage());
+                    System.err.println("Error: " + error.getMessage());
                 }
             });
         }
     }
 
-Với nguồn Flux.range(1, 5), subscriber ban đầu yêu cầu hai phần tử. Sau khi nhận phần tử thứ hai, nó yêu cầu thêm hai; sau phần tử thứ tư, nó yêu cầu thêm hai lần nữa. Nguồn chỉ còn một phần tử ở đợt cuối, nên publisher phát phần tử thứ năm rồi hoàn tất.
+With Flux.range(1, 5), the subscriber initially requests two elements. After receiving the second element, it requests two more; after the fourth element, it requests two more again. The source only has one element left in the final batch, so the publisher emits the fifth element and completes.
 
-Kết quả minh họa:
+Sample output:
 
-    Đăng ký; yêu cầu 2 phần tử
-    Nhận: 1
-    Nhận: 2
-    Bổ sung nhu cầu: 2 phần tử
-    Nhận: 3
-    Nhận: 4
-    Bổ sung nhu cầu: 2 phần tử
-    Nhận: 5
-    Nguồn đã hoàn tất
+    Subscribed; requesting 2 elements
+    Received: 1
+    Received: 2
+    Replenishing demand: 2 elements
+    Received: 3
+    Received: 4
+    Replenishing demand: 2 elements
+    Received: 5
+    Source completed
 
-Nếu subscriber chỉ yêu cầu hai phần tử và không bao giờ bổ sung nhu cầu, publisher có thể phát hai phần tử rồi tạm dừng. Subscription vẫn còn hoạt động; nó chưa hoàn tất vì nguồn chưa thể phát phần tử tiếp theo và cũng chưa gửi tín hiệu kết thúc. Ứng dụng phải quyết định khi nào yêu cầu tiếp, hủy subscription hoặc áp dụng một chính sách timeout phù hợp.
+If a subscriber only requests two elements and never replenishes demand, the publisher can emit two elements and pause. The subscription remains active; it has not completed because the source cannot emit the next element yet and has not sent a terminal signal. The application must decide when to request more, cancel the subscription, or apply an appropriate timeout policy.
 
-## 6. Quan hệ giữa nhu cầu downstream và upstream trong Reactor
+## 6. Relationship Between Downstream and Upstream Demand in Reactor
 
-Trong một pipeline có nhiều toán tử, subscriber cuối cùng không nhất thiết gọi request trực tiếp lên nguồn gốc. Mỗi toán tử trung gian nhận nhu cầu từ downstream, rồi quyết định cách yêu cầu dữ liệu upstream để thực hiện công việc của mình.
+In a multi-operator pipeline, the final subscriber does not necessarily call request directly on the root source. Each intermediate operator receives demand from downstream and decides how to request data upstream to do its work.
 
-Ví dụ:
+Example:
 
     Flux.range(1, 100)
         .filter(value -> value % 2 == 0)
         .map(value -> value * 10)
         .subscribe(value -> process(value));
 
-Subscriber cuối nhận các giá trị đã lọc và biến đổi. Một yêu cầu một phần tử ở downstream không nhất thiết chỉ làm nguồn range phát đúng một phần tử, bởi filter có thể phải kiểm tra nhiều phần tử upstream mới tìm được một giá trị phù hợp. Toán tử filter có thể yêu cầu thêm dữ liệu để bù cho các phần tử bị loại bỏ, trong khi vẫn bảo đảm số phần tử phát ra downstream không vượt quá nhu cầu downstream.
+The final subscriber receives filtered and transformed values. A request for one element downstream does not necessarily cause the range source to emit exactly one element, because filter may need to inspect multiple upstream elements to find one matching value. The filter operator can request additional data to compensate for discarded elements, while still guaranteeing that the number of elements emitted downstream does not exceed downstream demand.
 
-Điều này cho thấy nhu cầu được phối hợp qua pipeline chứ không phải một con số đơn giản được sao chép nguyên vẹn qua mọi toán tử. Các toán tử như buffer có thể gom nhiều phần tử thành một nhóm; flatMap có thể theo dõi nhiều inner publisher đồng thời; publishOn có thể dùng hàng đợi và prefetch để tách nhịp giữa hai scheduler.
+This shows that demand is coordinated through the pipeline rather than being a single number copied verbatim across every operator. Operators like buffer can group multiple elements into one batch; flatMap can track multiple inner publishers concurrently; publishOn can use a queue and prefetching to decouple pacing between two schedulers.
 
-### 6.1. Prefetch và lượng dữ liệu được yêu cầu trước
+### 6.1. Prefetch and Prefetched Data Volume
 
-Một số toán tử chủ động yêu cầu trước một lượng dữ liệu để cải thiện thông lượng. Lượng yêu cầu trước này thường được gọi là prefetch. Nó giúp downstream không phải chờ từng phần tử mới bắt đầu xử lý phần tiếp theo, nhưng cũng có nghĩa dữ liệu có thể được giữ trong hàng đợi nội bộ.
+Some operators proactively prefetch an amount of data to improve throughput. This prefetched amount is commonly called prefetch. It prevents downstream from having to wait for each individual element before starting the next step, yet also means data may be held in internal queues.
 
-Ví dụ, flatMap có thể xử lý nhiều inner publisher đồng thời và mỗi inner publisher có một mức prefetch. Tăng concurrency hoặc prefetch có thể cải thiện thông lượng khi downstream đủ năng lực, nhưng cũng có thể tăng lượng dữ liệu đang chờ và áp lực bộ nhớ.
+For instance, flatMap can process multiple inner publishers concurrently and each inner publisher has a prefetch level. Increasing concurrency or prefetch can improve throughput when downstream has enough capacity, yet can also increase pending data volume and memory pressure.
 
-Vì vậy, khi điều chỉnh pipeline, cần xem xét cùng lúc:
+Therefore, when tuning a pipeline, consider all at once:
 
-- Nhu cầu subscriber cuối cùng.
-- Mức prefetch của các toán tử trung gian.
-- Số inner publisher được xử lý đồng thời.
-- Dung lượng hàng đợi hoặc buffer.
-- Tốc độ và giới hạn của dịch vụ downstream.
+- Final subscriber demand.
+- Prefetch levels of intermediate operators.
+- Number of inner publishers processed concurrently.
+- Queue or buffer capacity.
+- Speed and limits of downstream services.
 
-Không nên kết luận rằng request(1) ở subscriber luôn đồng nghĩa chỉ có một phần tử tồn tại trong toàn bộ pipeline. Nó giới hạn phần tử phát đến subscription ở ranh giới đó; các toán tử trung gian có thể có dữ liệu đã yêu cầu trước và đang giữ trong bộ đệm.
+Do not conclude that request(1) on a subscriber always means only one element exists in the entire pipeline. It bounds elements emitted to the subscription at that boundary; intermediate operators may have prefetched data held in buffers.
 
-## 7. Backpressure bảo vệ hệ thống như thế nào?
+## 7. How Does Backpressure Protect the System?
 
-Giả sử một nguồn phát một nghìn phần tử mỗi giây, trong khi consumer chỉ xử lý được một trăm phần tử mỗi giây. Nếu hệ thống không điều tiết, chênh lệch tốc độ sẽ làm công việc tồn đọng tăng dần. Một hàng đợi không giới hạn có thể tiêu thụ hết bộ nhớ; hàng đợi có giới hạn cuối cùng phải từ chối, chặn, bỏ hoặc chuyển dữ liệu đi nơi khác.
+Suppose a source emits one thousand elements per second, while a consumer can only process one hundred elements per second. Without throttling, the speed mismatch causes backlog to grow steadily. An unbounded queue can exhaust memory; a bounded queue must eventually reject, block, drop, or offload data elsewhere.
 
-Backpressure cho phép consumer biểu thị lượng dữ liệu mà nó có thể nhận. Với nguồn Reactive Streams tuân thủ hợp đồng, publisher không phát onNext vượt quá nhu cầu còn lại. Khi consumer chậm và chưa yêu cầu thêm, publisher phải giảm hoặc dừng việc phát ở ranh giới subscription đó.
+Backpressure allows the consumer to signal the amount of data it can receive. With a contract-compliant Reactive Streams source, the publisher does not emit onNext beyond remaining demand. When the consumer is slow and has not requested more, the publisher must slow down or pause emission at that subscription boundary.
 
-Tuy nhiên, backpressure không tự giải quyết mọi trường hợp:
+However, backpressure does not automatically solve every case:
 
-- Nó điều tiết số phần tử, không trực tiếp điều tiết số byte. Một phần tử rất lớn vẫn có thể chiếm nhiều bộ nhớ.
-- Nguồn bên ngoài như callback API, socket adapter hoặc thiết bị cảm biến có thể không hỗ trợ tạm dừng. Adapter phải chọn cách buffer, drop, giữ giá trị mới nhất hoặc báo lỗi.
-- Các toán tử có prefetch hoặc buffer có thể giữ dữ liệu đã được yêu cầu trước.
-- Nếu subscriber yêu cầu không giới hạn, nó đã chủ động bỏ giới hạn nhu cầu tại subscription đó.
+- It throttles element count, not byte count directly. A very large element can still occupy significant memory.
+- External sources such as callback APIs, socket adapters, or sensor devices may not support pausing. The adapter must choose to buffer, drop, keep the latest value, or signal an error.
+- Operators with prefetch or buffers can retain prefetched data.
+- If the subscriber makes an unbounded request, it has deliberately removed the demand limit at that subscription.
 
-Với nguồn không thể tạm dừng, hãy chọn chính sách phù hợp với ý nghĩa dữ liệu. Sự kiện thanh toán hoặc thay đổi trạng thái đơn hàng thường không thể tùy tiện bỏ. Luồng cập nhật vị trí hoặc số liệu hiển thị có thể chỉ cần giá trị mới nhất. Buffer có giới hạn phù hợp khi có thể hấp thụ một đợt tải ngắn và có hành vi rõ ràng khi đầy.
+For non-pausable sources, choose a policy matching data semantics. Payment events or order status changes usually cannot be arbitrarily dropped. Location update streams or display metrics may only need the latest value. Bounded buffers fit when absorbing short load bursts with explicit full-buffer behavior.
 
-## 8. Kiểm thử quan hệ request và onNext bằng StepVerifier
+## 8. Testing the request and onNext Relationship with StepVerifier
 
-StepVerifier cho phép đặt nhu cầu ban đầu và bổ sung request theo từng bước. Cách này giúp xác minh publisher không phát vượt quá số phần tử đã yêu cầu.
+StepVerifier lets you set initial demand and replenish requests step by step. This verifies that a publisher does not emit beyond the requested element count.
 
-Ví dụ, bắt đầu với nhu cầu bằng không, sau đó yêu cầu lần lượt hai, hai và một phần tử:
+For example, starting with zero demand, then requesting two, two, and one element in turn:
 
     import reactor.core.publisher.Flux;
     import reactor.test.StepVerifier;
@@ -211,15 +211,15 @@ Ví dụ, bắt đầu với nhu cầu bằng không, sau đó yêu cầu lần 
         .expectNext(5)
         .verifyComplete();
 
-Ở đây:
+Here:
 
-1. Initial request bằng 0 nên verifier chưa yêu cầu phần tử nào.
-2. thenRequest(2) cho phép publisher phát hai phần tử.
-3. Sau khi xác nhận hai phần tử đầu, verifier yêu cầu thêm hai.
-4. Cuối cùng, verifier yêu cầu một phần tử và xác nhận phần tử thứ năm.
-5. verifyComplete xác nhận nguồn kết thúc bình thường sau khi phát đủ dữ liệu.
+1. Initial request is 0 so the verifier has not requested any elements yet.
+2. thenRequest(2) allows the publisher to emit two elements.
+3. After verifying the first two elements, the verifier requests two more.
+4. Finally, the verifier requests one element and verifies the fifth element.
+5. verifyComplete confirms the source terminates normally after emitting all data.
 
-Có thể kiểm tra một nguồn ngắn hơn nhu cầu. Subscriber yêu cầu năm phần tử nhưng nguồn chỉ có hai:
+You can test a source shorter than demand. The subscriber requests five elements while the source has only two:
 
     StepVerifier.create(Flux.just("A", "B"), 0)
         .expectSubscription()
@@ -227,32 +227,32 @@ Có thể kiểm tra một nguồn ngắn hơn nhu cầu. Subscriber yêu cầu 
         .expectNext("A", "B")
         .verifyComplete();
 
-Publisher phát hai phần tử rồi hoàn tất. Không có lỗi vì nguồn không cần đáp ứng đủ số lượng yêu cầu.
+The publisher emits two elements and completes. There is no error because the source does not need to fulfill the entire requested count.
 
-## 9. Những lỗi thường gặp khi làm việc với request
+## 9. Common Mistakes When Working with request
 
-**Cho rằng request(n) là số phần tử publisher bắt buộc phải phát.** Đây là mức tối đa được phép phát theo nhu cầu hiện tại. Nguồn có thể kết thúc sớm hoặc báo lỗi.
+**Assuming request(n) is the number of elements the publisher must emit.** It is the maximum permitted emission under current demand. The source may terminate early or signal an error.
 
-**Quên rằng nhiều request được cộng dồn.** request(2) rồi request(3) tạo nhu cầu tổng cộng năm phần tử nếu chưa có onNext tiêu thụ nhu cầu.
+**Forgetting that multiple requests accumulate.** request(2) followed by request(3) creates a total demand of five elements if no onNext has consumed demand yet.
 
-**Gọi request(0) để tạm dừng.** Giá trị không dương không phải lệnh tạm dừng; nó là yêu cầu không hợp lệ và dẫn đến onError. Để tạm dừng, subscriber chỉ cần không yêu cầu thêm phần tử.
+**Calling request(0) to pause.** A non-positive value is not a pause command; it is an invalid request leading to onError. To pause, the subscriber simply refrains from requesting more elements.
 
-**Không bổ sung nhu cầu sau khi đã tiêu thụ hết.** Publisher sẽ dừng phát onNext khi nhu cầu hữu hạn về không. Nếu subscriber muốn tiếp tục, nó phải gọi request thêm.
+**Failing to replenish demand after consuming everything.** The publisher stops emitting onNext when finite demand reaches zero. If the subscriber wants to continue, it must call request again.
 
-**Đồng nhất nhu cầu downstream với dung lượng toàn pipeline.** Toán tử trung gian có thể prefetch và buffer dữ liệu. Cần xem xét hàng đợi nội bộ và concurrency khi ước lượng bộ nhớ.
+**Equating downstream demand with whole-pipeline capacity.** Intermediate operators can prefetch and buffer data. Account for internal queues and concurrency when estimating memory.
 
-**Dùng nhu cầu không giới hạn cho mọi nguồn.** Long.MAX_VALUE thuận tiện nhưng không tạo ra cơ chế bảo vệ khi consumer chậm. Chỉ sử dụng khi ứng dụng có thể chấp nhận cách tiêu thụ đó.
+**Using unbounded demand for every source.** Long.MAX_VALUE is convenient yet offers no protection when a consumer is slow. Only use it when the application can tolerate that consumption pattern.
 
-## 10. Checklist đọc một pipeline theo nhu cầu
+## 10. Checklist for Reading a Demand-Driven Pipeline
 
-Khi phân tích một pipeline Reactive Streams, hãy xác định:
+When analyzing a Reactive Streams pipeline, determine:
 
-1. Subscription nào đang được điều khiển và subscriber nào sở hữu nó?
-2. Nhu cầu ban đầu là bao nhiêu: bằng không, hữu hạn hay không giới hạn?
-3. Những nơi nào gọi request bổ sung, và mỗi lần yêu cầu bao nhiêu?
-4. Có bao nhiêu onNext đã được phát tại ranh giới subscriber đang quan sát?
-5. Toán tử nào lọc, gom nhóm, prefetch hoặc tạo nhiều luồng con?
-6. Khi nhu cầu về không, pipeline sẽ chờ, buffer, drop hay kết thúc?
-7. Nguồn có thật sự hỗ trợ backpressure, hay adapter cần một chính sách riêng?
+1. Which Subscription is being controlled and which subscriber owns it?
+2. What is the initial demand: zero, finite, or unbounded?
+3. Where are additional request calls made, and how much is requested each time?
+4. How many onNext signals have been emitted at the observed subscriber boundary?
+5. Which operators filter, batch, prefetch, or spawn multiple inner streams?
+6. When demand hits zero, will the pipeline wait, buffer, drop, or terminate?
+7. Does the source genuinely support backpressure, or does the adapter need a dedicated policy?
 
-Khi trả lời được các câu hỏi này, ta có thể dự đoán số phần tử tối đa được phát đến từng subscriber, giải thích vì sao pipeline tạm dừng và chọn cách điều tiết phù hợp. Quan hệ giữa request và onNext chính là cơ chế định lượng giúp Reactive Streams phối hợp tốc độ giữa bên sản xuất và bên tiêu thụ trong một hệ thống bất đồng bộ.
+Once you can answer these questions, you can predict the maximum number of elements emitted to each subscriber, explain why a pipeline pauses, and choose an appropriate throttling strategy. The relationship between request and onNext is precisely the quantitative mechanism enabling Reactive Streams to coordinate pace between producers and consumers in an asynchronous system.

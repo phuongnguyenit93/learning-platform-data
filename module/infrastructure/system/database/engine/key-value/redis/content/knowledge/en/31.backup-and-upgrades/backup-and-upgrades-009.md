@@ -1,36 +1,36 @@
-# Di chuyển dữ liệu bằng DUMP, RESTORE hoặc MIGRATE trong Redis
+# Migrating Data with DUMP, RESTORE, or MIGRATE in Redis
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Lesson Objectives
 
-Redis lưu trữ dữ liệu dưới nhiều cấu trúc như String, Hash, List, Set, Sorted Set, Streams; ứng dụng Java có thể cần **đưa một số key từ instance Redis này sang instance khác** trong quá trình phân tách dịch vụ, thay đổi hạ tầng, nâng cấp hệ thống hoặc tái tổ chức keyspace.
+Redis stores data across multiple structures such as String, Hash, List, Set, Sorted Set, and Streams; a Java application may need to **move selected keys from one Redis instance to another** during service splitting, infrastructure migration, system upgrades, or keyspace reorganization.
 
-Đối với **một key**, Redis có hai cách tiếp cận chính:
+For **individual keys**, Redis offers two main approaches:
 
-- **`DUMP` + `RESTORE`:** ứng dụng hoặc công cụ lấy payload nhị phân từ source rồi tái tạo key ở target.
-- **`MIGRATE`:** Redis source tự kết nối target, thực hiện các bước tương tự DUMP/RESTORE và **xóa source sau khi đích xác nhận thành công**, trừ khi chỉ định `COPY`.
+- **`DUMP` + `RESTORE`:** an application or tool fetches a binary payload from the source and recreates the key on the target.
+- **`MIGRATE`:** the source Redis connects directly to the target, performs the equivalent of DUMP/RESTORE, and **deletes the source key once the target confirms success**, unless `COPY` is specified.
 
-Những thao tác này rất hữu ích, nhưng **không thay thế kế hoạch backup toàn bộ hệ thống** và không tự bảo đảm tính nhất quán của một luồng nghiệp vụ đang liên tục ghi vào Redis.
+These operations are very useful, yet **do not replace a full-system backup plan** and do not inherently guarantee consistency for a business flow actively writing to Redis.
 
-Bài thuộc chương **Sao lưu và nâng cấp** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, gắn với kiến thức thiết kế key/TTL, replication, Redis Cluster, persistence, Java client và chẩn đoán vận hành.
+This lesson belongs to the **Backup and Upgrades** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, tying together key/TTL design, replication, Redis Cluster, persistence, Java clients, and operational diagnostics.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt chuyển **một key/một nhóm key** với backup RDB/AOF, replication và resharding Redis Cluster.
-2. Giải thích payload của `DUMP`, tính nhị phân, checksum, RDB version và **việc không chứa expire metadata**.
-3. Thực hiện `RESTORE` với TTL tương đối, `ABSTTL` và `REPLACE`; hiểu `BUSYKEY`.
-4. Sử dụng `PTTL` và `PEXPIRETIME` để quản lý vòng đời key khi sao chép.
-5. Giải thích cú pháp `MIGRATE` và các tùy chọn `COPY`, `REPLACE`, `KEYS`, `AUTH`/`AUTH2`.
-6. Nhận diện `OK`, `NOKEY`, `IOERR`, timeout và **trạng thái nguồn/đích không rõ** sau lỗi truyền.
-7. Xây dựng công cụ Java/Jedis chuyển key mà không phá payload nhị phân.
-8. Thiết kế **preflight, đối soát, freeze writes, rollback, canary, observability và cutover**.
-9. Đánh giá memory, latency, TTL race, ACL/TLS và khác biệt phiên bản Redis trước khi chạy.
-10. Phân biệt Redis standalone/Sentinel với Redis Cluster, không tự dùng `MIGRATE` làm “cluster rebalance”.
-11. Thực hành các lệnh trên **hai Redis lab độc lập**, có key test, không đụng dữ liệu production.
-12. Đưa ra quyết định: khi nào dùng `MIGRATE`, khi nào cần ứng dụng dual-write hoặc quy trình backup/restore khác.
+1. Distinguish migrating **one key or a group of keys** from RDB/AOF backups, replication, and Redis Cluster resharding.
+2. Explain the `DUMP` payload, its binary nature, checksum, RDB version, and **absence of expiration metadata**.
+3. Execute `RESTORE` with relative TTL, `ABSTTL`, and `REPLACE`; understand `BUSYKEY`.
+4. Use `PTTL` and `PEXPIRETIME` to manage key lifetimes during copying.
+5. Explain `MIGRATE` syntax and options `COPY`, `REPLACE`, `KEYS`, and `AUTH`/`AUTH2`.
+6. Identify `OK`, `NOKEY`, `IOERR`, timeouts, and **ambiguous source/target state** after transfer failures.
+7. Build a Java/Jedis key-transfer utility without corrupting binary payloads.
+8. Design **preflight checks, reconciliation, write freezes, rollback, canaries, observability, and cutover**.
+9. Evaluate memory, latency, TTL races, ACL/TLS, and Redis version differences before running.
+10. Distinguish standalone/Sentinel Redis from Redis Cluster, never misusing `MIGRATE` as "cluster rebalancing."
+11. Practice commands across **two isolated lab Redis instances**, using test keys without touching production data.
+12. Decide when to use `MIGRATE`, when to use application dual-write, or when another backup/restore workflow is needed.
 
-> **Cảnh báo:** `MIGRATE` mặc định có thể **xóa key nguồn** sau khi target xác nhận RESTORE; `RESTORE ... REPLACE` có thể **ghi đè key đích**. Mọi ví dụ thay đổi dữ liệu chỉ thực hiện trên lab hoặc theo change plan được phê duyệt. Không dùng key nghiệp vụ đang có traffic thật để thử lệnh.
+> **Warning:** By default, `MIGRATE` can **delete the source key** once the target confirms RESTORE; `RESTORE ... REPLACE` can **overwrite the target key**. All data-mutating examples must run only in a lab or under an approved change plan. Never test commands against live business keys serving real traffic.
 
-## 2. Bức tranh ba công cụ và điều chúng không bảo đảm
+## 2. Overview of the Three Tools and What They Do Not Guarantee
 
 ```text
                           Source Redis
@@ -41,63 +41,63 @@ Sau khi học, bạn có thể:
              DUMP                              MIGRATE
                |                                 |
        RESP bulk bytes                          |
-               |                         Redis source kết nối
-       Công cụ/ứng dụng Java                 Redis target
+               |                         Source Redis connects
+       Java tool / app                       Target Redis
                |                                 |
              RESTORE                              |
-               |                     DUMP + RESTORE tại target
+               |                     DUMP + RESTORE on target
                v                                 |
           Target Redis                  target OK -> source DEL
-                                         (trừ tùy chọn COPY)
+                                         (unless COPY option)
 ```
 
-### 2.1. Bảng lựa chọn nhanh
+### 2.1. Quick Selection Table
 
-| Nhiệm vụ | Công cụ phù hợp | Vì sao |
+| Task | Suitable tool | Why |
 | --- | --- | --- |
-| Lấy snapshot **giá trị một key** | `DUMP` | Trả payload nhị phân Redis-specific |
-| Tái tạo key từ payload | `RESTORE` | Deserialize ra data type tương ứng |
-| Sao chép một key và giữ nguồn | `DUMP` + `RESTORE` hoặc `MIGRATE ... COPY` | Không xóa key nguồn |
-| Di chuyển một key và xóa nguồn sau khi đích OK | `MIGRATE` không `COPY` | Redis phối hợp việc gửi/nhận rồi DEL |
-| Di chuyển nhiều key trong một lệnh | `MIGRATE ... KEYS ...` | Pipelining nhiều key trong một invocation |
-| Chuyển cả hàng triệu key | Migration plan có batching/SCANNING, copy/cutover phù hợp | Tránh lệnh dài và blocking/timeout |
-| Khôi phục toàn Redis từ bản sao lưu | RDB/AOF/backup chính thức | Giữ scope lớn hơn key-level payload |
-| Thay primary khi primary chết | Replication/Sentinel/Cluster failover | Không phải công việc của MIGRATE |
-| Cân bằng slot Redis Cluster | Resharding/cluster orchestration hợp lệ | Phải cập nhật slot ownership và redirect |
+| Snapshot **a single key's value** | `DUMP` | Returns Redis-specific binary payload |
+| Recreate key from payload | `RESTORE` | Deserializes into corresponding data type |
+| Copy one key while keeping source | `DUMP` + `RESTORE` or `MIGRATE ... COPY` | Does not delete source key |
+| Move one key and delete source on target OK | `MIGRATE` without `COPY` | Redis coordinates transfer then runs DEL |
+| Move multiple keys in one command | `MIGRATE ... KEYS ...` | Pipelines multiple keys in a single invocation |
+| Migrate millions of keys | Migration plan with batching/SCAN, copy/cutover | Avoids long commands, blocking, and timeouts |
+| Restore entire Redis from backup | Official RDB/AOF/backup workflow | Covers broader scope than key-level payloads |
+| Replace primary on primary crash | Replication/Sentinel/Cluster failover | Not the job of MIGRATE |
+| Rebalance Redis Cluster slots | Proper resharding/cluster orchestration | Must update slot ownership and redirects |
 
-### 2.2. Không đồng nhất “sao lưu” với DUMP
+### 2.2. Do Not Equate "Backup" With DUMP
 
-Một `DUMP` không phải một backup chiến lược vì:
-- Chỉ chứa **giá trị của một key**, không tự chứa tên key.
-- **Không chứa TTL/expire metadata**.
-- Không tự bao gồm các key liên quan, user ACL, Redis config hoặc cluster topology.
-- Không tạo ảnh chụp nhất quán của hàng nghìn key nếu ứng dụng vẫn ghi.
-- Phải dùng đúng cơ chế truyền/lưu binary và lưu metadata riêng nếu cần phục hồi lâu dài.
-- Format có version/checksum, không phải chuẩn độc lập Redis mãi mãi.
-- Không bảo đảm bảo vệ trước lỗi ổ đĩa, sự cố region hoặc mất backup storage.
+A `DUMP` is not a backup strategy because:
+- It contains only **one key's value**, without the key name itself.
+- It **contains no TTL/expire metadata**.
+- It excludes related keys, ACL users, Redis config, and cluster topology.
+- It cannot produce a consistent snapshot across thousands of keys while apps keep writing.
+- It requires binary-safe transport/storage and separate metadata for long-term recovery.
+- The format carries a version/checksum and is not a Redis-version-independent eternal standard.
+- It offers no protection against disk loss, regional outages, or backup vault loss.
 
-Khi mục tiêu là RPO/RTO, retention, disaster recovery, hãy thiết kế backup RDB/AOF, bản sao ngoài máy, kiểm tra restore và replica/failover đúng SLA.
+When the goal is RPO/RTO, retention, and disaster recovery, design RDB/AOF backups, off-host copies, restore tests, and replicas/failover per SLA.
 
-## 3. DUMP: trả về những gì?
+## 3. DUMP: What Does It Return?
 
-Cú pháp:
+Syntax:
 
 ```redis
 DUMP key
 ```
 
-Ví dụ trên Redis lab:
+Example in a Redis lab:
 
 ```redis
 SET demo:move:source "hello" EX 600
 DUMP demo:move:source
 ```
 
-`DUMP` trả về **một RESP bulk string chứa bytes nhị phân**. Khi redis-cli hiển thị payload, có thể xuất hiện các ký tự escaped như `\\x00`; đó chỉ là **cách hiển thị**, không phải chuỗi JSON/UTF-8 cần tự copy bằng tay.
+`DUMP` returns **a RESP bulk string containing raw binary bytes**. When `redis-cli` prints the payload, escaped characters like `\\x00` may appear; that is purely **display formatting**, not a JSON/UTF-8 string to copy manually.
 
-### 3.1. Payload là Redis-specific binary format
+### 3.1. Payload Uses Redis-Specific Binary Format
 
-Một payload của DUMP chứa thông tin serial hóa value, dùng cùng dạng biểu diễn cơ bản của RDB, cùng checksum 64-bit và thông tin RDB version để xác minh khi RESTORE.
+A DUMP payload contains serialized value data using the same core encoding as RDB, plus a 64-bit checksum and RDB version metadata checked during RESTORE.
 
 ```text
           DUMP key
@@ -111,11 +111,11 @@ Một payload của DUMP chứa thông tin serial hóa value, dùng cùng dạng
   RESP bulk bytes (opaque)
 ```
 
-Sơ đồ mang tính mô hình; **không** dùng để tự parse hoặc ghép payload ở production.
+Diagram is conceptual; **never** hand-parse or assemble payloads in production.
 
-### 3.2. DUMP không chứa TTL
+### 3.2. DUMP Does Not Include TTL
 
-Đây là bẫy quan trọng nhất:
+This is the most critical pitfall:
 
 ```redis
 SET demo:move:ttl "short-lived" PX 120000
@@ -123,240 +123,240 @@ DUMP demo:move:ttl
 PTTL demo:move:ttl
 ```
 
-DUMP chỉ trả binary representation của value. Để giữ thời hạn, ứng dụng phải **đọc `PTTL` hoặc `PEXPIRETIME` riêng** rồi truyền TTL thích hợp cho RESTORE.
+`DUMP` returns only the serialized value. To preserve expiration, the application must **separately read `PTTL` or `PEXPIRETIME`** and pass the right TTL to `RESTORE`.
 
-Không được giả định RESTORE có thể “phát hiện lại TTL” từ payload.
+Never assume `RESTORE` can "auto-detect TTL" from the payload.
 
-### 3.3. Nếu key không tồn tại
+### 3.3. If the Key Does Not Exist
 
 ```redis
 DUMP demo:move:not-found
 ```
 
-Kết quả là nil/null. Không tạo một payload rỗng giả để RESTORE; phải xem đây là key không tồn tại và xử lý ở migration report.
+The result is nil/null. Never fabricate an empty payload for `RESTORE`; treat it as a missing key and log it in the migration report.
 
-### 3.4. Không dùng String để chứa payload
+### 3.4. Never Store Payloads in a String
 
-Sai về mặt dữ liệu:
+Data-corrupting mistake:
 
 ```java
 byte[] payload = source.dump("demo:move:source");
-String text = new String(payload);       // Có thể làm hỏng binary
-byte[] roundtrip = text.getBytes();      // Không bảo đảm giống payload
+String text = new String(payload);       // Can corrupt binary bytes
+byte[] roundtrip = text.getBytes();      // Not guaranteed to match payload
 ```
 
-Đúng:
+Correct:
 
 ```java
 byte[] payload = source.dump("demo:move:source");
 target.restore("demo:move:target", 0L, payload);
 ```
 
-Giữ **nguyên byte array**, không qua UTF-8 string, JSON hay Base64 rồi chuyển ngược sai cách. Base64 chỉ dùng khi bạn chủ động thiết kế một container/storage transport phù hợp, có checksum và metadata riêng.
+Keep it as an **untouched `byte[]`**, without converting through UTF-8 strings, JSON, or poorly handled Base64. Use Base64 only if you intentionally design a proper storage/transport wrapper with dedicated checksums and metadata.
 
-### 3.5. Không coi DUMP là lệnh miễn phí
+### 3.5. DUMP Is Not Free
 
-Với key rất lớn, serializing cần thời gian CPU, RAM tạm và tạo lưu lượng network; DUMP có thể làm tăng latency trên Redis event loop. Trước khi xử lý key hàng trăm MB, hãy đo `MEMORY USAGE`/`TYPE`, kích thước RESP, băng thông và load test.
+For very large keys, serialization consumes CPU time, temporary RAM, and network bandwidth; `DUMP` can spike latency on Redis's event loop. Before handling keys of hundreds of MBs, measure `MEMORY USAGE`/`TYPE`, RESP size, bandwidth, and load-test.
 
-## 4. TTL: vì sao phải đọc và chuyển cùng payload?
+## 4. TTL: Why Read and Transfer Alongside the Payload?
 
-`RESTORE` nhận tham số TTL **tính bằng mili giây** (khác `EXPIRE` thường dùng giây). Nếu truyền `0`, key được tạo **không có expiration**.
+`RESTORE` takes its TTL argument **in milliseconds** (unlike `EXPIRE`, which takes seconds). Passing `0` creates the key **with no expiration**.
 
-Các kết quả `PTTL` thường gặp:
+Common `PTTL` values:
 
-| `PTTL key` | Diễn giải | Quyết định |
+| `PTTL key` | Interpretation | Decision |
 | ---: | --- | --- |
-| `-2` | Key không còn tồn tại | Bỏ qua, không restore từ dữ liệu cũ |
-| `-1` | Key tồn tại, không có expire | RESTORE với ttl `0` |
-| `0` | Key gần hết hạn (còn dưới 1 ms hoặc sát biên) | Đánh giá race; không biến thành persistent key |
-| Giá trị dương | Thời gian còn lại, mili giây | Dùng TTL phù hợp và xét thời gian truyền |
+| `-2` | Key no longer exists | Skip; do not restore from stale data |
+| `-1` | Key exists without expiration | `RESTORE` with ttl `0` |
+| `0` | Key nearly expired (< 1 ms left or on boundary) | Evaluate race; never turn into a persistent key |
+| Positive value | Remaining lifetime, milliseconds | Pass appropriate TTL accounting for transfer time |
 
-### 4.1. Đọc DUMP rồi PTTL có race
+### 4.1. Reading DUMP Then PTTL Has a Race Condition
 
 ```text
 T0: source DUMP key  -> bytes A
-T1: ứng dụng khác SET key -> value B
-T2: source PTTL key  -> TTL của B
-T3: target RESTORE  -> value A + TTL của B
+T1: another app SETs key -> value B
+T2: source PTTL key  -> TTL of B
+T3: target RESTORE  -> value A + TTL of B
 ```
 
-Vì DUMP và PTTL là **hai lệnh riêng**, chúng không tạo một snapshot thống nhất khi key đang bị sửa.
+Because `DUMP` and `PTTL` are **two separate commands**, they do not yield an atomic snapshot while the key is being mutated.
 
-Ngược lại, nếu đọc `PTTL` trước `DUMP`, key có thể expire hoặc thay đổi trong khoảng giữa. Đổi thứ tự **không giải quyết đầy đủ vấn đề concurrency**.
+Conversely, reading `PTTL` before `DUMP` still lets the key expire or mutate in between. Reordering **does not fully solve concurrency**.
 
-### 4.2. TTL tương đối bị tiêu hao trong lúc chuyển
+### 4.2. Relative TTL Elapses During Transfer
 
-Giả sử key còn 5 giây ở source:
+Suppose a key has 5 seconds left on source:
 
 ```text
 12:00:00 PTTL = 5000 ms
 12:00:03 target RESTORE key 5000 payload
-12:00:08 target key mới hết hạn
+12:00:08 target key finally expires
 ```
 
-Tại thời điểm restore, nếu bạn truyền nguyên `5000`, thời hạn target **muộn hơn khoảng 3 giây** so với source.
+If you pass `5000` verbatim at restore time, target expiration shifts **about 3 seconds later** than source.
 
-Điều này có thể chấp nhận với cache nhưng nguy hiểm cho token, lease hoặc session cần expire không muộn hơn deadline gốc.
+This may be fine for caches, yet dangerous for tokens, leases, or sessions that must expire no later than their original deadline.
 
-### 4.3. Giữ hạn tuyệt đối với PEXPIRETIME và ABSTTL
+### 4.3. Preserve Absolute Deadlines With PEXPIRETIME and ABSTTL
 
-Redis 7.0+ có:
+Redis 7.0+ provides:
 
 ```redis
 PEXPIRETIME demo:move:ttl
 ```
 
-Lệnh trả **Unix timestamp mili giây** của expiration, hoặc `-1` khi không có expire, `-2` khi không tồn tại.
+This returns the **Unix expiration timestamp in milliseconds**, `-1` if persistent, or `-2` if missing.
 
-Kết hợp với `RESTORE ... ABSTTL` (có từ Redis 5.0) có thể truyền deadline tuyệt đối:
+Combined with `RESTORE ... ABSTTL` (available since Redis 5.0), you can pass an absolute deadline:
 
 ```redis
 RESTORE demo:move:target <unix-expire-ms> <binary-payload> ABSTTL
 ```
 
-Đây là **mẫu cú pháp** vì binary payload không thể thay bằng literal `<binary-payload>`. Thực hiện qua client hỗ trợ truyền bytes hoặc cơ chế di chuyển đã kiểm thử.
+This is a **syntax pattern**, since `<binary-payload>` cannot be pasted as a literal. Execute via a binary-safe client or verified migration tooling.
 
-Với key không có expire, truyền ttl `0`. Với expiration timestamp đã qua hoặc sát hiện tại, không phục hồi thành key “sống thêm” ngoài mục tiêu nghiệp vụ; xác định policy **skip/expire/reconcile**.
+For non-expiring keys, pass ttl `0`. When an expiration timestamp is already in the past or near current time, never restore it as a key "living longer" past business limits; enforce a **skip/expire/reconcile** policy.
 
-### 4.4. ABSTTL vẫn không làm DUMP và deadline atomic
+### 4.4. ABSTTL Still Does Not Make DUMP and Deadline Atomic
 
-Một phiên khác có thể thay value/TTL giữa hai lệnh. `ABSTTL` chỉ xử lý tốt hơn **deadline drift**, không cung cấp snapshot nguyên tử của value+expire metadata giữa hai Redis instances.
+Another session can modify the value or TTL between the two commands. `ABSTTL` only handles **deadline drift** better—it does not provide an atomic value+expiration snapshot across two Redis instances.
 
-Nếu cần consistency mạnh, phải **quiesce writes**, khóa theo protocol ứng dụng hoặc dùng chiến lược source of truth/versioning có thể đối soát.
+When strong consistency is required, **quiesce writes**, lock at the application protocol level, or use a reconcilable source of truth / versioning strategy.
 
-## 5. RESTORE: tạo key từ binary payload
+## 5. RESTORE: Creating a Key from a Binary Payload
 
-Cú pháp chính thức:
+Official syntax:
 
 ```redis
 RESTORE key ttl serialized-value [REPLACE] [ABSTTL] [IDLETIME seconds] [FREQ frequency]
 ```
 
-Tham số:
+Parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `key` | Tên key sẽ tạo ở Redis đích |
-| `ttl` | TTL tương đối (ms), `0` là không expire |
-| `serialized-value` | Binary payload từ `DUMP` |
-| `REPLACE` | Cho phép ghi đè key đích đã tồn tại |
-| `ABSTTL` | Hiểu `ttl` là Unix timestamp **ms** tuyệt đối |
-| `IDLETIME seconds` | Đặt idle time metadata dùng cho LRU |
-| `FREQ frequency` | Đặt access frequency metadata dùng cho LFU |
+| `key` | Target key name to create in target Redis |
+| `ttl` | Relative TTL (ms); `0` means no expiration |
+| `serialized-value` | Binary payload from `DUMP` |
+| `REPLACE` | Permits overwriting an existing target key |
+| `ABSTTL` | Interprets `ttl` as an absolute Unix timestamp in **ms** |
+| `IDLETIME seconds` | Sets idle time metadata for LRU eviction |
+| `FREQ frequency` | Sets access frequency metadata for LFU eviction |
 
-### 5.1. Các trường hợp RESTORE
+### 5.1. RESTORE Outcomes
 
-- Target chưa có key, payload hợp lệ → trả `OK`, tạo key.
-- Target có key, không `REPLACE` → trả lỗi `BUSYKEY` (target key is busy).
-- Target có key và `REPLACE` → key cũ bị **thay thế**.
-- Payload checksum sai/RDB version không tương thích → trả lỗi, không phục hồi value như kỳ vọng.
-- TTL bằng 0 → key **không có expire** dù source trước đó từng có TTL.
-- TTL dương → key sẽ expire theo giá trị được truyền, không theo source tự động.
+- Target lacks key, valid payload → returns `OK`, creates key.
+- Target has key, no `REPLACE` → returns `BUSYKEY` error (target key is busy).
+- Target has key and `REPLACE` set → old key is **replaced**.
+- Bad payload checksum / incompatible RDB version → returns error, fails to restore value.
+- TTL equals 0 → key has **no expiration**, even if source previously had a TTL.
+- Positive TTL → key expires per supplied value, not automatically synced with source.
 
-### 5.2. RESTORE có thể tốn CPU
+### 5.2. RESTORE Can Be CPU-Intensive
 
-Redis cần deserialize và tạo cấu trúc tương ứng; với Hash/Set/Sorted Set/Stream cực lớn, chi phí có thể lớn đáng kể. `RESTORE` thuộc nhóm command có thể ảnh hưởng latency; không nên gửi một key hàng trăm MB trong giờ cao điểm mà không load test và capacity plan.
+Redis must deserialize and allocate the internal structure; for huge Hashes, Sets, Sorted Sets, or Streams, cost can be substantial. `RESTORE` can impact latency; avoid sending a multi-hundred-MB key during peak hours without load testing and capacity planning.
 
-### 5.3. IDLETIME và FREQ không phải TTL
+### 5.3. IDLETIME and FREQ Are Not TTLs
 
-`IDLETIME`/`FREQ` đặt metadata liên quan eviction policy (LRU/LFU). Chúng **không** thay đổi TTL và không bảo đảm target bị evict giống source. Nếu dự án cần giữ access statistics, phải xem server version, eviction policy và API có hỗ trợ; không tự coi DUMP lưu đầy đủ LRU/LFU history.
+`IDLETIME`/`FREQ` set eviction metadata (LRU/LFU). They **do not** modify TTL and do not guarantee target evicts identically to source. If access statistics matter, verify server version, eviction policy, and API support; do not assume `DUMP` preserves full LRU/LFU history.
 
-### 5.4. RESTORE không thực thi business merge
+### 5.4. RESTORE Performs No Business Merge
 
-Nếu target đang có version mới hơn còn payload DUMP lấy từ source cũ, `RESTORE ... REPLACE` **ghi đè** target, không tự so version hoặc merge JSON/Hash.
+If target holds a newer version while the `DUMP` payload came from an older source, `RESTORE ... REPLACE` **overwrites** target without checking versions or merging JSON/Hashes.
 
-Vì vậy, lệnh này **không an toàn** như một cơ chế đồng bộ hai chiều nếu ứng dụng vẫn có thể ghi vào cả hai bên.
+Therefore, it is **unsafe** as a bidirectional sync mechanism if applications can still write to both sides.
 
-## 6. BUSYKEY và quyết định có được REPLACE không
+## 6. BUSYKEY and Deciding Whether to REPLACE
 
-Ví dụ:
+Example:
 
 ```text
 Source: order:42 = PENDING (version=3)
 Target: order:42 = PAID    (version=4)
 
-RESTORE order:42 ... (không REPLACE)
+RESTORE order:42 ... (without REPLACE)
 -> BUSYKEY
 
 RESTORE order:42 ... REPLACE
--> target có thể thành PENDING
+-> target may revert to PENDING
 ```
 
-`BUSYKEY` không phải lỗi phải “fix bằng REPLACE cho chạy qua”. Nó thường là **tín hiệu có key collision** cần phân loại.
+`BUSYKEY` is not an error to "fix by slapping REPLACE on it." It is usually a **key collision signal** requiring triage.
 
-### 6.1. Chính sách ba lựa chọn
+### 6.1. Three Policy Options
 
-1. **Fail on collision:** không REPLACE; ghi nhận conflict, dừng/đối soát.
-2. **Skip existing:** bỏ key đích khi đã tồn tại theo quy tắc migration cụ thể.
-3. **Replace intentionally:** chỉ ghi đè khi có bằng chứng nguồn đúng và target có thể bỏ, qua change approval.
+1. **Fail on collision:** no `REPLACE`; log conflict, halt/reconcile.
+2. **Skip existing:** skip target key when already present per defined migration rules.
+3. **Replace intentionally:** overwrite only with proof source is authoritative and target can be discarded, under change approval.
 
-Nếu target chứa dữ liệu do client khác ghi trong thời gian chuyển, `REPLACE` có thể gây mất dữ liệu nghiệp vụ dù Redis trả `OK`.
+If target holds data written by another client mid-migration, `REPLACE` can cause business data loss even while Redis returns `OK`.
 
-### 6.2. EXISTS preflight không loại bỏ race
+### 6.2. EXISTS Preflight Does Not Eliminate Races
 
-`EXISTS targetKey` rồi `RESTORE` là hai thao tác riêng. Một client khác có thể tạo targetKey ở giữa. Đừng tự viết fallback “nếu BUSYKEY thì RESTORE REPLACE” mà chưa có policy conflict.
+`EXISTS targetKey` followed by `RESTORE` are two separate operations. Another client can create `targetKey` in between. Never write a fallback "if `BUSYKEY`, retry with `RESTORE REPLACE`" without an explicit conflict policy.
 
-## 7. RDB version, checksum và khả năng tương thích
+## 7. RDB Version, Checksum, and Compatibility
 
-`DUMP` payload có metadata **RDB version** và checksum; `RESTORE` sẽ kiểm tra trước khi tạo key.
+A `DUMP` payload carries **RDB version** metadata and a checksum; `RESTORE` validates both before creating the key.
 
-### 7.1. Vì sao cùng là Redis vẫn có thể restore lỗi?
+### 7.1. Why Can Two Redis Instances Still Fail to Restore?
 
-Một source Redis mới có thể tạo serialized format mà target Redis cũ **không hiểu**. Không thể suy rằng DUMP trên version bất kỳ luôn RESTORE được ở version khác.
+A newer source Redis can emit a serialized format an older target Redis **does not understand**. Never assume a `DUMP` from any version always `RESTORE`s on another version.
 
-Trước khi migration:
-- Ghi Redis source/target version.
-- Kiểm tra module/data type cần thiết trên target.
-- Chạy canary DUMP/RESTORE trên **một key thử đại diện**, không có dữ liệu quan trọng.
-- Kiểm tra TTL và encoding sau restore.
-- Xác minh API/client không đổi bytes.
-- Không chọn kiểu “source mới hơn target nên vẫn ổn” nếu chưa có compatibility test.
+Before migrating:
+- Record source/target Redis versions.
+- Verify required modules/data types on target.
+- Run a `DUMP`/`RESTORE` canary on **a representative test key** without sensitive data.
+- Verify TTL and encoding post-restore.
+- Confirm APIs/clients did not alter bytes.
+- Never assume "source is newer than target so it'll be fine" without compatibility tests.
 
-### 7.2. Checksum bảo vệ gì?
+### 7.2. What Does the Checksum Protect Against?
 
-Checksum phát hiện **payload bị hỏng** trong quá trình truyền/lưu hoặc bị chỉnh sửa không nhất quán. Nó không chứng minh:
-- Payload chứa đúng version nghiệp vụ.
-- Target đủ memory.
-- ACL đã cho phép lệnh.
-- Source và target đã ngừng nhận write.
-- Multi-key transaction được chuyển nguyên tử.
+The checksum detects **payload corruption** during transit/storage or inconsistent tampering. It does not prove:
+- The payload holds the right business version.
+- Target has enough memory.
+- ACLs allow the command.
+- Source and target stopped receiving writes.
+- Multi-key transactions moved atomically.
 
-Không tự sửa checksum hoặc ghép byte để vượt kiểm tra version; cần quy trình nâng cấp và chuyển đổi phù hợp.
+Never manually patch checksums or bytes to bypass version checks; use proper upgrade and conversion workflows.
 
-### 7.3. Các Redis module có thể cần điều kiện riêng
+### 7.3. Redis Modules May Have Separate Requirements
 
-Nếu một key thuộc RedisJSON, Search index metadata hay module type khác, khả năng phục hồi phụ thuộc target có module/type serializer tương thích. Không coi “cả hai đều Redis” là đủ.
+If a key belongs to RedisJSON, Search index metadata, or another module type, restorability depends on target having compatible module/type serializers. "Both are Redis" is not enough.
 
-Một số Redis managed service có hạn chế hỗ trợ DUMP/RESTORE hoặc MIGRATE theo gói dịch vụ; kiểm tra quyền và sản phẩm thực tế trước khi chạy.
+Some managed Redis services restrict `DUMP`/`RESTORE` or `MIGRATE` by tier; check permissions and actual product docs before running.
 
-## 8. MIGRATE: Redis source tự chuyển key sang target
+## 8. MIGRATE: Source Redis Transfers Keys to Target Directly
 
-Cú pháp:
+Syntax:
 
 ```redis
 MIGRATE host port key destination-db timeout [COPY] [REPLACE] [AUTH password | AUTH2 username password] [KEYS key [key ...]]
 ```
 
-Trong đó:
-- Lệnh được gửi đến **Redis source**.
-- `host port` là **Redis target** mà **source server** sẽ mở connection đến.
-- `key` là key đơn lẻ cần chuyển; dùng `""` nếu chọn chế độ `KEYS` nhiều key.
-- `destination-db` là DB index ở target.
-- `timeout` là timeout truyền tính bằng **mili giây**; Redis mô tả chủ yếu là thời gian idle tối đa của đường truyền.
-- `COPY` giữ key ở source sau khi chuyển.
-- `REPLACE` cho phép ghi đè key đã có ở target.
-- `AUTH`/`AUTH2` xác thực source server với target nếu target yêu cầu.
+Where:
+- Sent to **source Redis**.
+- `host port` is the **target Redis** that **source server** opens a connection to.
+- `key` is the single key to migrate; pass `""` when using multi-key `KEYS` mode.
+- `destination-db` is the DB index on target.
+- `timeout` is transfer timeout in **milliseconds**; Redis primarily describes it as maximum idle time on communication steps.
+- `COPY` keeps the key on source after transfer.
+- `REPLACE` allows overwriting an existing key on target.
+- `AUTH`/`AUTH2` authenticates source server against target if target requires auth.
 
-### 8.1. Sơ đồ nội bộ của MIGRATE
+### 8.1. Internal Flow of MIGRATE
 
 ```text
-Client / admin -> MIGRATE trên SOURCE
+Client / admin -> MIGRATE on SOURCE
                     |
                     v
            DUMP serializes key
                     |
-          Redis source mở kết nối
-                 tới target
+          Source Redis opens connection
+                 to target
                     |
                     v
              TARGET RESTORE
@@ -365,18 +365,18 @@ Client / admin -> MIGRATE trên SOURCE
                 |       |
              target OK  Error/timeout
                 |       |
-           SOURCE DEL   Không thể coi
-           (nếu !COPY) outcome đã rõ
+           SOURCE DEL   Outcome cannot be
+           (if !COPY)   assumed clear
                 |
                 v
                OK
 ```
 
-Redis mô tả `MIGRATE` là chuyển key mang tính **atomic** giữa hai instance trên đường thành công, theo nghĩa key được chuyển và xóa nguồn theo quy trình. Nhưng không được mở rộng điều này thành **distributed transaction** của toàn bộ dataset hoặc bảo đảm khi timeout.
+Redis describes `MIGRATE` as **atomic** per key transfer between two instances on the success path, meaning the key transfers and is deleted from source per protocol. Do not stretch this into a **distributed transaction** over the whole dataset or a guarantee across timeouts.
 
-### 8.2. Lệnh cơ bản trong lab
+### 8.2. Basic Lab Command
 
-Giả sử có hai Redis standalone lab:
+Suppose two standalone lab Redis instances exist:
 
 ```text
 Source: 127.0.0.1:6379
@@ -384,136 +384,136 @@ Target: 127.0.0.1:6380
 DB index: 0
 ```
 
-Trong kết nối tới source:
+Connected to source:
 
 ```redis
 SET demo:migrate:move:1 "from-source" EX 180
 MIGRATE 127.0.0.1 6380 demo:migrate:move:1 0 3000
 ```
 
-Nếu thành công, nguồn thường không còn key này; target có key được RESTORE với expiration phù hợp.
+On success, source normally no longer holds the key; target holds the `RESTORE`d key with matching expiration.
 
-**Không chạy MIGRATE trên Redis production có key thật**, vì mặc định di chuyển **và xóa nguồn**.
+**Never run `MIGRATE` on production Redis with real keys**, because by default it moves **and deletes from source**.
 
-### 8.3. Tại sao timeout không phải “thời lượng toàn lệnh”?
+### 8.3. Why Timeout Is Not "Total Command Duration"?
 
-Theo Redis, timeout của MIGRATE là khoảng **idle tối đa ở các điểm truyền thông với target**, không nhất thiết tổng thời gian hoàn tất chuyển toàn bộ dữ liệu.
+Per Redis docs, `MIGRATE` timeout bounds **maximum idle time during communication with target**, not necessarily total duration to transfer everything.
 
-Với key lớn hoặc nhiều key, tổng thời gian có thể vượt con số timeout nếu data transfer tiếp tục tiến triển. Nên giới hạn batch/key size và quan sát latency, thay vì coi `timeout=3000` nghĩa lệnh chắc chắn trả trong 3 giây.
+With large keys or many keys, total duration can exceed the timeout value if bytes continue flowing. Bound batch/key sizes and monitor latency rather than assuming `timeout=3000` guarantees the command returns within 3 seconds.
 
-## 9. MIGRATE COPY: sao chép, không xóa source
+## 9. MIGRATE COPY: Copy Without Deleting Source
 
-Ví dụ trong **source Redis lab**:
+Example on **source lab Redis**:
 
 ```redis
 SET demo:migrate:copy:1 "keep-source" EX 240
 MIGRATE 127.0.0.1 6380 demo:migrate:copy:1 0 3000 COPY
 ```
 
-Khi thành công:
-- Source vẫn giữ key `demo:migrate:copy:1`.
-- Target có bản sao key, với TTL được MIGRATE xử lý.
-- Từ thời điểm này, **hai key có thể phân kỳ** nếu ứng dụng tiếp tục ghi một hoặc cả hai nơi.
+On success:
+- Source retains `demo:migrate:copy:1`.
+- Target has a copy of the key, with TTL handled by `MIGRATE`.
+- From this point on, **the two keys can diverge** if applications keep writing to one or both sides.
 
-`COPY` không thiết lập replication, CDC hay dual-write tự động. Nó chỉ giữ lại source.
+`COPY` does not set up replication, CDC, or automatic dual-write. It merely retains the source key.
 
-### 9.1. Khi nào nên dùng COPY?
+### 9.1. When to Use COPY?
 
-- Thử canary trước khi cutover.
-- Di chuyển cache có thể tái tạo và vẫn muốn rollback.
-- Chuẩn bị target trước khi dừng ghi.
-- So sánh dữ liệu nguồn/đích trong cửa sổ tạm thời.
+- Canary testing before cutover.
+- Migrating rebuildable caches while preserving rollback.
+- Pre-populating target before pausing writes.
+- Comparing source/target data during a temporary window.
 
-### 9.2. Khi nào COPY không đủ?
+### 9.2. When Is COPY Insufficient?
 
-Nếu source đang nhận write liên tục, snapshot tại T0 sẽ cũ dần sau T0. Muốn chuyển workflow quan trọng, phải có bước **quiesce writes/delta replay/version reconciliation** trước khi client chuyển hẳn target.
+If source takes continuous writes, a snapshot from T0 grows stale after T0. To migrate critical workflows, include **write quiesce / delta replay / version reconciliation** before switching clients fully to target.
 
-## 10. MIGRATE REPLACE: xử lý collision có chủ đích
+## 10. MIGRATE REPLACE: Intentional Collision Handling
 
-Ví dụ trong lab, target cố ý có key cùng tên:
+In the lab, suppose target intentionally already holds a key with the same name:
 
 ```redis
 SET demo:migrate:copy:1 "existing-target"
 ```
 
-Nếu chạy lại `MIGRATE` **không REPLACE**, target có thể từ chối vì key đã tồn tại.
+Re-running `MIGRATE` **without REPLACE** will fail because target already has the key.
 
-Khi có phê duyệt rõ rằng target được ghi đè:
+With explicit approval to overwrite target:
 
 ```redis
 MIGRATE 127.0.0.1 6380 demo:migrate:copy:1 0 3000 COPY REPLACE
 ```
 
-**REPLACE không tự so data version, không merge và không kiểm tra requestId.**
+**`REPLACE` does not compare data versions, merge fields, or check request IDs.**
 
-### 10.1. Không bao giờ auto-REPLACE chỉ vì retry
+### 10.1. Never Auto-REPLACE Simply on Retry
 
-Nếu MIGRATE lần đầu timeout sau khi target đã nhận key, lần retry không REPLACE có thể báo BUSYKEY. Đây là dấu hiệu cần **kiểm tra trạng thái ở cả hai phía**, không phải bằng chứng phải REPLACE mù.
+If the first `MIGRATE` timed out after target already received the key, retrying without `REPLACE` can return `BUSYKEY`. That signals the need to **inspect state on both sides**, not blindly add `REPLACE`.
 
-Đặc biệt nếu target đã bắt đầu nhận write mới sau cutover, REPLACE từ source cũ có thể hủy thay đổi mới nhất.
+Specifically, if target already began taking new writes post-cutover, `REPLACE` from an older source can wipe newer updates.
 
-## 11. MIGRATE KEYS: nhiều key trong một lệnh
+## 11. MIGRATE KEYS: Multiple Keys in One Command
 
-Từ các phiên bản có hỗ trợ `KEYS`, có thể di chuyển danh sách key trong một invocation:
+On versions supporting `KEYS`, you can migrate a list of keys in one invocation:
 
 ```redis
 MIGRATE 127.0.0.1 6380 "" 0 3000 COPY KEYS demo:migrate:k1 demo:migrate:k2 demo:migrate:k3
 ```
 
-**Điểm quan trọng:** khi dùng `KEYS`, đối số `key` đơn lẻ phải là chuỗi **rỗng `""`**. Nếu điền key khác và đồng thời thêm `KEYS`, command có thể không hợp lệ.
+**Crucial detail:** when using `KEYS`, the single `key` argument must be the **empty string `""`**. Supplying another key name alongside `KEYS` is invalid.
 
-### 11.1. Vì sao KEYS hữu ích?
+### 11.1. Why Is KEYS Useful?
 
-Redis có thể pipeline chuyển nhiều key trong một lệnh, tránh phải thực hiện connection/setup đầy đủ cho từng key và tăng throughput cho batch nhỏ.
+Redis pipelines multiple keys within one command, avoiding per-key connection/setup overhead and improving throughput for small batches.
 
-### 11.2. KEYS không đồng nghĩa một transaction nghiệp vụ đa key
+### 11.2. KEYS Does Not Mean a Multi-Key Business Transaction
 
-- Một lệnh MIGRATE nhiều key không bảo đảm các command ứng dụng khác trên hai Redis dừng ghi.
-- Không tạo transaction ACID xuyên hai Redis servers.
-- Không tự di chuyển các key phụ có liên hệ nếu chưa liệt kê.
-- Khi lỗi/timeout, cần kiểm kê trạng thái từng key theo quy trình chứ không giả định cả batch thành công hay thất bại đồng loạt.
+- A multi-key `MIGRATE` does not block other application writes on either Redis instance.
+- It provides no cross-server ACID transaction.
+- It does not automatically migrate unlisted related keys.
+- On error/timeout, inspect each key individually per procedure rather than assuming the entire batch succeeded or failed atomically.
 
-### 11.3. Giới hạn batch
+### 11.3. Bounding Batches
 
-Không gửi hàng trăm nghìn key trong một `MIGRATE ... KEYS` đơn lẻ mà chưa benchmark. Chia batch theo:
-- Tổng payload bytes.
-- Số key.
-- Độ lớn key lớn nhất.
-- TTL còn lại.
+Never send hundreds of thousands of keys in a single `MIGRATE ... KEYS` without benchmarking. Size batches by:
+- Total payload bytes.
+- Key count.
+- Largest single key size.
+- Remaining TTL.
 - Latency SLO.
-- Băng thông/CPU/cluster bus và load Redis target.
+- Network/CPU/cluster bus and target Redis load.
 
-Tốt hơn là dùng batching có thể **tạm dừng, checkpoint, kiểm toán và chạy lại có điều kiện**.
+Prefer batching that supports **pausing, checkpointing, auditing, and conditional retries**.
 
-## 12. MIGRATE AUTH, AUTH2 và ACL
+## 12. MIGRATE AUTH, AUTH2, and ACLs
 
-Khi target yêu cầu xác thực:
+When target requires authentication:
 
 ```redis
 MIGRATE 127.0.0.1 6380 demo:migrate:1 0 3000 COPY AUTH LAB_ONLY_PASSWORD
 ```
 
-Với named ACL user trên Redis 6+:
+For named ACL users on Redis 6+:
 
 ```redis
 MIGRATE 127.0.0.1 6380 demo:migrate:1 0 3000 COPY AUTH2 svc_migration LAB_ONLY_SECRET
 ```
 
-- `AUTH` cung cấp một password cho target, thường phù hợp user `default` tương thích cũ.
-- `AUTH2` cung cấp username + password cho target.
-- Hai tùy chọn **loại trừ nhau**.
-- User ở source cần quyền thực hiện `MIGRATE`; user target phải cho phép những command Redis cần trong quá trình restore và chọn DB theo triển khai.
-- Production phải bảo vệ secret khỏi history, log và command tracing.
+- `AUTH` supplies a single password for target, typically matching the legacy `default` user.
+- `AUTH2` supplies username + password for target.
+- The two options are **mutually exclusive**.
+- The source user needs permission to run `MIGRATE`; the target user must permit Redis commands required during restore and DB selection per deployment.
+- Production must keep secrets out of shell history, logs, and command tracing.
 
-### 12.1. Quyền trên target không giống quyền đọc
+### 12.1. Target Permissions Differ From Read Permissions
 
-Một user `svc_migration` dùng cho target có thể cần `RESTORE`, `SELECT` (nếu có DB selection) và các command handshake theo implementation, cùng key pattern đúng namespace. Đây là **quyền ghi mạnh**, không cấp cho user chỉ GET cache.
+A `svc_migration` user on target may need `RESTORE`, `SELECT` (if selecting DBs), and implementation handshake commands, scoped to the right key patterns. This is **powerful write access**—never grant it to read-only cache users.
 
-### 12.2. Source phải đi được tới target
+### 12.2. Source Must Be Able to Reach Target
 
-Khác với Java `DUMP` rồi `RESTORE` (client kết nối hai Redis), `MIGRATE` yêu cầu **source Redis process mở TCP/TLS connection tới target**. Firewall/routing/NAT/Service Mesh có thể cho Java→target nhưng lại chặn Redis source→target.
+Unlike Java `DUMP` followed by `RESTORE` (where the client connects to both Redis instances), `MIGRATE` requires the **source Redis process to open a TCP/TLS connection to target**. Firewalls, routing, NAT, or service meshes might permit Java→target while blocking Redis source→target.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Java admin tool
@@ -524,88 +524,88 @@ Source Redis -----------------> Target Redis
                  network path
 ```
 
-Nếu source không đi được target, tăng timeout hoặc cấp quyền ACL cho Java **không tự giải quyết lỗi mạng**.
+If source cannot reach target, raising timeouts or granting Java ACLs **will not fix the network error**.
 
-### 12.3. TLS và managed service caveat
+### 12.3. TLS and Managed Service Caveats
 
-Cách MIGRATE tự mở connection đến target có thể không phù hợp một số mô hình TLS-only/proxy/managed Redis; cú pháp command không cung cấp một switch TLS chung cho mọi topology. **Kiểm thử rõ khả năng transport/ACL của đúng phiên bản và môi trường**. Nếu hệ thống yêu cầu TLS end-to-end mà MIGRATE không hỗ trợ đường truyền phù hợp, dùng Java client TLS ở hai phía hoặc migration tool chính thức thay vì hạ chính sách TLS.
+How `MIGRATE` opens connections to target may not fit some TLS-only, proxy, or managed Redis models; command syntax does not offer a universal TLS switch for every topology. **Explicitly test transport/ACL support for your exact version and environment.** If end-to-end TLS is required and `MIGRATE` lacks compatible transport, use dual TLS Java connections or official migration tools instead of weakening TLS policies.
 
-### 12.4. Bảo vệ quyền và network
+### 12.4. Protecting Permissions and Networks
 
-- Chỉ admin/migration job được cấp `+migrate`.
-- Hạn chế outbound Redis source→target bằng network policy khi không cần migration.
-- Không cấp `+@all` cho runtime user.
-- Không đưa password vào command arguments ghi lại trong audit/log ngoài ý muốn.
-- Thu hồi user/secret migration sau khi kết thúc.
-- Đảm bảo người quản lý có thể dừng job trước khi gây quá tải.
+- Grant `+migrate` only to admin/migration jobs.
+- Restrict outbound Redis source→target network paths via network policy outside migration windows.
+- Never grant `+@all` to runtime users.
+- Keep passwords out of command arguments that might be captured in audit logs.
+- Revoke migration users/secrets upon completion.
+- Ensure operators can halt jobs before overload occurs.
 
-## 13. IOERR và timeout: kết quả chuyển key không chắc chắn
+## 13. IOERR and Timeouts: Uncertain Transfer Outcomes
 
-Redis mô tả `MIGRATE` là **atomic trong đường thành công**: Redis source gửi dữ liệu, đợi target xác nhận rồi mới xóa source nếu không có `COPY`. Tuy vậy, khi gặp lỗi truyền thông `IOERR`, ứng dụng không được suy rằng “không có gì đã xảy ra”.
+Redis describes `MIGRATE` as **atomic on the success path**: source sends data, waits for target confirmation, and only then deletes from source if `COPY` is absent. However, upon a communication error `IOERR`, the application must never assume "nothing happened."
 
-Hai khả năng Redis nêu rõ khi lỗi I/O/timeout là:
+Two possibilities Redis explicitly notes on I/O or timeout errors:
 
-1. Key chỉ tồn tại ở source.
-2. Key tồn tại ở **cả source và target**.
+1. The key exists only on source.
+2. The key exists on **both source and target**.
 
 ```text
-T0  Source K=v1, target chưa có K
-T1  MIGRATE gửi DUMP/RESTORE
-T2  Target đã tạo K=v1
-T3  Response bị mất trước khi source nhận
-T4  Source báo IOERR, vẫn có K
-T5  Target cũng có K
+T0  Source K=v1, target lacks K
+T1  MIGRATE sends DUMP/RESTORE
+T2  Target creates K=v1
+T3  Response lost before source receives it
+T4  Source reports IOERR, still has K
+T5  Target also has K
 ```
 
-Nếu code retry với `REPLACE` không kiểm tra, nó có thể ghi đè giá trị mới được cập nhật ở target sau T2. Nếu tự `DEL` source ngay, bạn có thể xóa điểm rollback duy nhất.
+If code blindly retries with `REPLACE`, it can overwrite newer values updated on target after T2. If you blindly `DEL` source immediately, you may delete the sole rollback copy.
 
-### 13.1. Quy tắc sau lỗi IOERR
+### 13.1. Rules After IOERR
 
-- Ghi status `UNKNOWN` thay vì `FAILED_NOTHING_CHANGED`.
-- Giữ request/migration ID, source/target, tên key đã redact, timestamp.
-- Tạm dừng retry hoặc cleanup đối với key bị ảnh hưởng.
-- Đọc `EXISTS`, `TYPE`, `PTTL` và **version/value nghiệp vụ** từ hai phía.
-- Nếu target đã bắt đầu nhận write mới, không tự `REPLACE` bằng payload cũ.
-- Chọn skip/replace/delete/retry theo policy có phê duyệt và có thể đối soát.
-- Với dữ liệu tài chính, session quan trọng hoặc event, dựa vào source of truth/event log nếu cần.
+- Record status `UNKNOWN` rather than `FAILED_NOTHING_CHANGED`.
+- Log request/migration ID, source/target, redacted key name, timestamp.
+- Pause automated retries or cleanup for affected keys.
+- Read `EXISTS`, `TYPE`, `PTTL`, and **business version/value** from both sides.
+- If target already began receiving new writes, never `REPLACE` with old payloads.
+- Pick skip/replace/delete/retry per approved, reconcilable policy.
+- For financial data, critical sessions, or events, rely on the source of truth / event log if needed.
 
-### 13.2. Timeout ở client khác IOERR ở server
+### 13.2. Client Timeouts Differ From Server IOERR
 
-Nếu client Java gửi lệnh MIGRATE rồi **mất kết nối tới source trước khi nhận response**, kết quả cũng không chắc chắn: Redis source có thể đã hoàn tất lệnh. Một ngoại lệ socket ở Java không chứng minh source chưa xóa key.
+If a Java client sends `MIGRATE` and **loses connection to source before receiving the reply**, the outcome is likewise uncertain: source Redis may have completed the command. A Java socket exception does not prove source did not delete the key.
 
-### 13.3. MIGRATE không phải distributed transaction của ứng dụng
+### 13.3. MIGRATE Is Not an Application Distributed Transaction
 
-Một lần MIGRATE trả OK **không** bảo đảm đồng bộ nguyên tử những key liên quan, không fence mọi writer, không cung cấp two-phase commit khi network partition, và không bảo đảm durability sau failover khi Redis dùng replication bất đồng bộ.
+`MIGRATE` returning `OK` **does not** atomically sync related keys, fence writers, provide two-phase commit across network partitions, or guarantee durability across async replication failovers.
 
-## 14. Phân loại NOKEY, BUSYKEY và những lỗi khác
+## 14. Classifying NOKEY, BUSYKEY, and Other Errors
 
-| Phản hồi | Diễn giải đầu tiên | Hành động |
+| Response | Initial interpretation | Action |
 | --- | --- | --- |
-| `OK` | Command đã hoàn tất theo giao thức | Xác minh target, TTL, source và business consistency |
-| `NOKEY` | Không thấy key trong source cho lệnh đó | Kiểm tra expire, DB index, owner hoặc worker khác |
-| `IOERR` | Lỗi I/O/timeout; có thể có hai bản | Dừng auto-retry, kiểm tra source/target |
-| `BUSYKEY` | Target đã có key, không cho REPLACE | Phân loại collision/version |
-| `WRONGPASS`/`NOAUTH` | Target/source authentication không phù hợp | Kiểm tra AUTH2, ACL, secret |
-| `NOPERM` | Lệnh hoặc key namespace bị chặn | Cấp đúng quyền theo migration contract |
-| Lỗi checksum/RDB version | Payload không được chấp nhận | Xem compatibility, không sửa bytes thủ công |
-| OOM/eviction | Target thiếu RAM hoặc policy memory | Capacity planning, không tăng maxmemory tùy tiện |
-| Socket timeout Java | Có thể đã thực thi mà reply mất | Outcome unknown, đối soát |
+| `OK` | Protocol-level command finished | Verify target, TTL, source, and business consistency |
+| `NOKEY` | Key not found on source for that command | Check expiration, DB index, ownership, or another worker |
+| `IOERR` | I/O or timeout error; two copies may exist | Halt auto-retry, inspect source/target |
+| `BUSYKEY` | Target already has key, `REPLACE` not given | Classify collision/version |
+| `WRONGPASS`/`NOAUTH` | Target/source auth mismatch | Check `AUTH2`, ACL, secrets |
+| `NOPERM` | Command or key namespace blocked | Grant proper permissions per migration contract |
+| Checksum / RDB version error | Payload rejected | Check compatibility; never hand-edit bytes |
+| OOM / eviction | Target out of RAM or memory policy triggered | Capacity plan; never raise `maxmemory` blindly |
+| Java socket timeout | May have executed while reply was lost | Outcome unknown; reconcile |
 
-### 14.1. NOKEY có thể là trạng thái bình thường
+### 14.1. NOKEY Can Be Normal
 
-Khi key sắp hết TTL, nó có thể expire giữa `SCAN` và `MIGRATE`. Nếu contract cho phép, ghi nhận `EXPIRED/SKIPPED`; không tạo key thay thế rỗng và không tự retry đến vô hạn.
+For keys near TTL expiry, a key can expire between `SCAN` and `MIGRATE`. If permitted by contract, record `EXPIRED/SKIPPED`; never fabricate empty placeholder keys or retry indefinitely.
 
-### 14.2. BUSYKEY có thể báo một phiên bản mới
+### 14.2. BUSYKEY Can Indicate a Newer Version
 
-Giả sử target `order:42` là `PAID v4`, source `PENDING v3`. `RESTORE ... REPLACE`/`MIGRATE ... REPLACE` có thể làm target lùi phiên bản, dẫn đến lỗi nghiệp vụ. Cần policy conflict theo version, không dùng REPLACE chỉ để đạt throughput.
+Suppose target `order:42` is `PAID v4` while source is `PENDING v3`. `RESTORE ... REPLACE` / `MIGRATE ... REPLACE` would revert target to an older version, causing business bugs. Enforce version-based conflict policies—never add `REPLACE` just for throughput.
 
-### 14.3. Đừng chuyển lỗi Redis thành cache miss
+### 14.3. Never Turn Redis Errors Into Cache Misses
 
-Nếu target chưa sẵn sàng hoặc Redis trả OOM/NOPERM, code Java không nên catch mọi exception rồi trả `null`; điều đó biến sự cố hạ tầng thành “dữ liệu không tồn tại”.
+If target is unready or returns `OOM`/`NOPERM`, Java code must not catch every exception and return `null`; that disguises infrastructure failures as "data does not exist."
 
-## 15. Preflight: những gì cần xác minh trước khi di chuyển
+## 15. Preflight: What to Verify Before Migrating
 
-Trên **cả source và target**, dùng các lệnh quan sát theo quyền được cấp:
+On **both source and target**, run authorized observation commands:
 
 ```redis
 INFO server
@@ -617,24 +617,24 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-### 15.1. Ma trận kiểm tra
+### 15.1. Verification Matrix
 
-| Kiểm tra | Vì sao |
+| Check | Why |
 | --- | --- |
-| Redis version/RDB compatibility | Target có thể không đọc payload do source mới tạo |
-| Data types/module | Module-specific values cần module hỗ trợ tương thích |
-| Maxmemory/headroom | RESTORE có thể OOM, COPY tạm giữ hai bản |
-| Eviction policy | Target có thể evict key ngay sau chuyển |
-| RDB/AOF | Bản sao vừa chuyển cần độ bền theo SLA |
-| Replication lag | Target failover có thể mất write vừa RESTORE |
-| AUTH2/ACL | Target cho phép RESTORE/key pattern nào |
-| Network/TLS | Redis source có mở connection được tới target không |
-| DB index | Standalone có thể nhiều DB; Cluster chỉ DB 0 |
-| Key collision/version | Target đã tồn tại dữ liệu mới hơn chưa |
-| Source writers | Có thể freeze writes/delta reconcile không |
-| Rollback | Nếu source bị DEL, có backup/quy trình quay lại không |
+| Redis version / RDB compatibility | Target may reject payloads generated by newer source |
+| Data types / modules | Module values require compatible module support |
+| `maxmemory` / headroom | `RESTORE` can OOM; `COPY` temporarily holds two copies |
+| Eviction policy | Target could evict keys right after transfer |
+| RDB / AOF | Newly transferred copies need durability per SLA |
+| Replication lag | Target failover can lose freshly `RESTORE`d writes |
+| `AUTH2` / ACL | What `RESTORE` / key patterns target allows |
+| Network / TLS | Can source Redis open connections to target? |
+| DB index | Standalone supports multiple DBs; Cluster uses only DB 0 |
+| Key collisions / versions | Does target already hold newer data? |
+| Source writers | Can writes be frozen or delta-reconciled? |
+| Rollback | If source is `DEL`eted, is there a backup/revert path? |
 
-### 15.2. Kiểm tra key đại diện
+### 15.2. Inspect Representative Keys
 
 ```redis
 TYPE demo:move:sample
@@ -643,199 +643,199 @@ MEMORY USAGE demo:move:sample
 OBJECT ENCODING demo:move:sample
 ```
 
-Kiểm tra String, Hash, List, Set, Sorted Set, Stream và module type nếu có. Không đo kích thước key lớn bằng giả định "mọi key nhỏ hơn 1 KB".
+Inspect String, Hash, List, Set, Sorted Set, Stream, and module types if present. Never estimate large keys by assuming "all keys are under 1 KB."
 
-### 15.3. Không chạy cùng lúc với incident chưa ổn định
+### 15.3. Never Run Alongside an Unstable Incident
 
-Nếu Sentinel đang switch-master liên tục, Cluster đang `fail`, AOF rewrite thất bại hoặc replication lag cao, việc chuyển key có thể tăng rủi ro mất dữ liệu. Dừng để xử lý tình trạng hệ thống trước khi tiếp tục.
+If Sentinel is flapping primaries, Cluster state is `fail`, AOF rewrites are failing, or replication lag is high, key migration increases data-loss risk. Pause and stabilize system health before proceeding.
 
-## 16. Redis Cluster: di chuyển key khác với resharding slot
+## 16. Redis Cluster: Moving Keys Differs From Slot Resharding
 
-Redis Cluster dùng **16.384 hash slot**, mỗi key thuộc một slot với một primary owner. `MIGRATE` tự nó không thay đổi **slot ownership** trong Cluster.
+Redis Cluster uses **16,384 hash slots**, with each key mapped to a slot owned by one primary. `MIGRATE` by itself does not change **slot ownership** in the Cluster.
 
 ```text
-Redis Cluster bình thường:
+Normal Redis Cluster:
   Slot 8400 -> Primary A
 
-Dùng MIGRATE thủ công:
-  Key thuộc slot 8400 được đặt lên Primary B
-  Nhưng slot 8400 vẫn được định tuyến tới A
-  => client không tự biết key ở B
+Manual MIGRATE:
+  Key in slot 8400 placed on Primary B
+  Yet slot 8400 still routes to A
+  => clients will not automatically know the key is on B
 ```
 
-### 16.1. Phải phối hợp cluster migration protocol
+### 16.1. Must Coordinate Cluster Migration Protocol
 
-Resharding hợp lệ gồm bước chuẩn bị owner nguồn/đích, trạng thái `MIGRATING`/`IMPORTING`, chuyển key, đổi ownership, cập nhật epoch và client redirect `ASK`/`MOVED`.
+Valid resharding involves preparing source/target owners, `MIGRATING`/`IMPORTING` states, moving keys, updating ownership, bumping epochs, and client `ASK`/`MOVED` redirects.
 
-Redis có `RESTORE-ASKING` dành cho đường di chuyển cluster nội bộ; không dùng nó như RESTORE thông thường trong application.
+Redis provides `RESTORE-ASKING` for internal cluster migration paths; never invoke it as a normal `RESTORE` in applications.
 
-### 16.2. Dùng công cụ đúng mục tiêu
+### 16.2. Use Tools Matched to the Goal
 
 ```bash
 redis-cli --cluster check 127.0.0.1:7000
 redis-cli --cluster reshard 127.0.0.1:7000
 ```
 
-`check` giúp quan sát; `reshard` **thay đổi topology và di chuyển dữ liệu**. Chỉ chạy reshard theo kế hoạch được duyệt; không tự gọi `CLUSTER SETSLOT` hay `RESTORE-ASKING` để “chữa MOVED”.
+`check` observes; `reshard` **changes topology and moves data**. Run `reshard` only under approved plans; never manually call `CLUSTER SETSLOT` or `RESTORE-ASKING` to "fix MOVED."
 
-### 16.3. Cluster chỉ hỗ trợ DB 0
+### 16.3. Cluster Supports Only DB 0
 
-Ở Redis standalone, MIGRATE có thể dùng đích DB index khác 0 nếu được cấu hình/hỗ trợ. Redis Cluster chỉ dùng DB 0; không cố migrate vào DB 1 rồi xem đó là namespace mới của cluster.
+On standalone Redis, `MIGRATE` can target non-zero DB indices if configured/supported. Redis Cluster uses only DB 0; never attempt migrating into DB 1 as a "new cluster namespace."
 
-### 16.4. Import standalone vào Cluster cần workflow riêng
+### 16.4. Importing Standalone Into Cluster Needs Its Own Workflow
 
-Redis CLI có công cụ `--cluster import` cho một số luồng nhập dữ liệu vào Cluster có sẵn; lệnh có thể **di chuyển/xóa keys nguồn**. Phải đánh giá key naming, hash tags, conflicts, TTL, versions, ACL, source/target transports và client routing trước khi chạy.
+`redis-cli --cluster import` supports certain workflows importing into an existing Cluster; it can **move/delete source keys**. Evaluate key naming, hash tags, conflicts, TTLs, versions, ACLs, source/target transports, and client routing before running.
 
-### 16.5. Hash tags và nhiều key
+### 16.5. Hash Tags and Multi-Key Commands
 
-Nếu ứng dụng dùng `{tenant42}` để giữ nhiều key cùng slot cho `MULTI`/Lua, đổi tên key trong migration có thể gây `CROSSSLOT`. Tính `CLUSTER KEYSLOT` khi cần; không thay đổi key format mà chưa kiểm tra atomicity của nghiệp vụ.
+If the app uses `{tenant42}` to colocate keys in one slot for `MULTI`/Lua, renaming keys during migration can trigger `CROSSSLOT`. Compute `CLUSTER KEYSLOT` when needed; never alter key formats without verifying business atomicity.
 
-## 17. Replication, Sentinel và failover trong migration
+## 17. Replication, Sentinel, and Failovers During Migration
 
-`MIGRATE` không cô lập source/target khỏi các failover độc lập.
+`MIGRATE` does not isolate source or target from independent failovers.
 
-### 17.1. Source failover giữa chuyển dữ liệu
+### 17.1. Source Failover Mid-Migration
 
-Source primary có thể đã trả OK cho một số lệnh, nhưng replica được promote chưa có toàn bộ thay đổi. Client Java có thể rớt kết nối giữa lệnh. Cần đối soát target và primary mới của source nếu failover xen vào migration.
+Source primary may have ACKed some commands while a newly promoted replica lacks every change. Java clients may drop connections mid-command. Reconcile target with the new source primary if failover occurs during migration.
 
-### 17.2. Target failover sau RESTORE
+### 17.2. Target Failover After RESTORE
 
-Target có thể trả OK khi replica chưa kịp nhận hoặc fsync value. Nếu target primary fail, key mới RESTORE có thể mất theo giới hạn replication async. Không tuyên bố RPO=0 chỉ vì một MIGRATE OK.
+Target may return `OK` before replicas receive or fsync the value. If target primary fails, newly `RESTORE`d keys can be lost per async replication limits. Never claim RPO=0 solely because `MIGRATE` returned `OK`.
 
-### 17.3. Khi nào tạm dừng
+### 17.3. When to Pause
 
-- Replication link down hoặc lag quá SLA.
-- RDB/AOF báo lỗi.
-- Cluster `fail` hoặc reshard còn dở.
-- Sentinel liên tục thay primary.
-- Target memory sát giới hạn, eviction/OOM.
-- Không thể quiesce writers và không có version/event log.
-- IOERR/conflict vượt error budget.
+- Replication link down or lag exceeds SLA.
+- RDB/AOF errors reported.
+- Cluster `fail` or interrupted resharding.
+- Sentinel repeatedly switching primaries.
+- Target memory near limits, evictions/OOM occurring.
+- Unable to quiesce writers and lacking versions/event logs.
+- `IOERR`/conflicts exceed error budget.
 
-### 17.4. WAIT/WAITAOF không thay phép kiểm tra nghiệp vụ
+### 17.4. WAIT/WAITAOF Do Not Replace Business Verification
 
-`WAIT`/`WAITAOF` có thể cải thiện mức bảo đảm ACK/fsync ở phạm vi connection/version phù hợp, nhưng không biến migration thành distributed transaction hoặc đảm bảo replica nào sẽ được promote. Không xem chúng là bằng chứng Redis Cluster/Sentinel có linearizability.
+`WAIT`/`WAITAOF` can strengthen ACK/fsync guarantees within compatible connection/version scopes, but do not turn migration into a distributed transaction or guarantee which replica gets promoted. Never treat them as proof of linearizability in Redis Cluster/Sentinel.
 
-## 18. Concurrent writes và quyền sở hữu dữ liệu
+## 18. Concurrent Writes and Data Ownership
 
-`COPY`/DUMP+RESTORE là ảnh chụp **tại thời điểm được thực hiện**, không tạo replication stream.
+`COPY` or `DUMP`+`RESTORE` captures state **at execution time**, creating no replication stream.
 
 ```text
 T0 Source: K=v1
 T1 COPY -> Target: K=v1
-T2 API Java vẫn SET Source: K=v2
-T3 Target còn K=v1
-T4 Cutover thiếu delta -> đọc dữ liệu cũ
+T2 Java API still SETs Source: K=v2
+T3 Target still holds K=v1
+T4 Cutover misses delta -> reads stale data
 ```
 
-### 18.1. Freeze writes phải bao phủ mọi producer
+### 18.1. Write Freezes Must Cover Every Producer
 
-Không chỉ dừng API HTTP: còn job scheduler, consumer Streams, cron, admin scripts và các service liên quan. Nếu không thể freeze, cần CDC/outbox/event log và reconciliation theo version.
+Do not stop only HTTP APIs: cover job schedulers, Stream consumers, cron jobs, admin scripts, and all related services. If freezing is impossible, use CDC/outbox/event logs and version-based reconciliation.
 
-### 18.2. Business versions và fencing
+### 18.2. Business Versions and Fencing
 
-Với dữ liệu quan trọng:
-- Có `eventId`/requestId cố định qua retry.
-- Giá trị có business version tăng đơn điệu từ nguồn đáng tin.
-- Target không được ghi đè phiên bản mới bằng payload cũ.
-- Cutover ghi nhận một marker và danh sách request có outcome unknown.
-- Đối soát trước khi xóa source.
+For critical data:
+- Use consistent `eventId`/requestId across retries.
+- Attach monotonically increasing business versions from an authoritative source.
+- Never let target overwrite a newer version with an older payload.
+- Record a cutover marker and list of `UNKNOWN`-outcome requests.
+- Reconcile before deleting source.
 
-Redis `REPLACE` không thực hiện version check.
+Redis `REPLACE` performs no version checks.
 
-### 18.3. Multi-key invariant
+### 18.3. Multi-Key Invariants
 
-Nếu một order được lưu qua `order:state`, `order:items`, `order:payment`, di chuyển thiếu một key sẽ tạo trạng thái không nhất quán. `MIGRATE ... KEYS` không tự bảo đảm business transaction toàn cục khi nhiều client vẫn có thể ghi.
+If an order spans `order:state`, `order:items`, and `order:payment`, missing one key creates inconsistent state. `MIGRATE ... KEYS` does not guarantee a global business transaction while multiple clients keep writing.
 
-### 18.4. Vì sao dual-write không mặc nhiên giải quyết?
+### 18.4. Why Dual-Write Does Not Automatically Solve Everything?
 
-Ghi source và target có thể thành công một phía, thất bại phía kia; retry và ordering có thể tạo xung đột. Cần idempotency, retry queue, version order và reconciliation rõ ràng. Đừng chỉ thêm hai câu `SET` trong Java rồi gọi là migration an toàn.
+Writes to source and target can succeed on one side and fail on the other; retries and reordering cause conflicts. You need explicit idempotency, retry queues, version ordering, and reconciliation. Never add two `SET` calls in Java and call it a safe migration.
 
-## 19. TTL: relative, absolute và expiry race
+## 19. TTL: Relative, Absolute, and Expiry Races
 
-| Kỹ thuật | Lợi ích | Giới hạn |
+| Technique | Benefit | Limitation |
 | --- | --- | --- |
-| `DUMP + PTTL + RESTORE ttl` | Đơn giản và phổ biến | TTL bị kéo dài do transfer delay, race |
-| `DUMP + PEXPIRETIME + RESTORE ABSTTL` | Giữ deadline tuyệt đối gần hơn | Phụ thuộc Redis version và đồng hồ; vẫn race |
-| `MIGRATE` | Server xử lý việc truyền key kèm expiration | IOERR/timeout/concurrent writes cần xử lý riêng |
+| `DUMP + PTTL + RESTORE ttl` | Simple and widely supported | TTL gets extended by transfer delay; race window |
+| `DUMP + PEXPIRETIME + RESTORE ABSTTL` | Preserves absolute deadline more closely | Depends on Redis version and synchronized clocks; still races |
+| `MIGRATE` | Server handles key transfer with expiration | `IOERR`/timeouts/concurrent writes need separate handling |
 
-### 19.1. Các giá trị cần giữ đúng
+### 19.1. Values to Handle Correctly
 
-- `PTTL=-1` → key tồn tại nhưng không TTL: RESTORE `0`.
-- `PTTL=-2` → key không còn: không restore từ payload cũ.
-- `PTTL=0` → key sát expire: **không** chuyển thành RESTORE `0`, vì 0 tạo persistent key.
-- `PTTL>0` → TTL mili giây; cần xem delay trước khi restore.
+- `PTTL=-1` → key exists without TTL: `RESTORE` with `0`.
+- `PTTL=-2` → key is gone: do not restore from old payload.
+- `PTTL=0` → key about to expire: **never** convert to `RESTORE 0`, because `0` makes it persistent.
+- `PTTL>0` → milliseconds remaining; account for transfer delay before restoring.
 
-### 19.2. ABSTTL tốt hơn khi deadline là bất biến
+### 19.2. ABSTTL Is Better When Deadlines Are Invariant
 
-Với token/session/lease, việc kéo dài TTL vài giây đôi khi không chấp nhận. Khi target hỗ trợ, `PEXPIRETIME` cung cấp deadline và `RESTORE ... ABSTTL` có thể bảo toàn nó tốt hơn. Tuy nhiên source và target cần đồng bộ giờ và phải xử lý key đã hết hạn.
+For tokens/sessions/leases, stretching TTL by a few seconds may be unacceptable. When target supports it, `PEXPIRETIME` gives the deadline and `RESTORE ... ABSTTL` preserves it better. However, source and target clocks must be synchronized and already-expired keys must be handled.
 
-### 19.3. Không biến TTL thành source of truth về quyền
+### 19.3. Never Make TTL the Sole Source of Truth for Permissions
 
-Ngay cả khi ABSTTL đúng, Redis replication/failover, event lag hay ACL không bảo đảm token đã bị revoke trong mọi trường hợp. Những hệ thống nhạy cảm cần policy authorization và dữ liệu nguồn đáng tin riêng.
+Even with accurate `ABSTTL`, Redis replication/failover, event lag, or ACLs cannot guarantee revoked tokens never appear in every failure mode. Sensitive systems require dedicated authorization policies and authoritative backing stores.
 
-## 20. Hiệu năng: độ lớn key, event loop và bộ nhớ tạm
+## 20. Performance: Key Size, Event Loop, and Temporary Memory
 
-`DUMP` cần serialize, `RESTORE` cần deserialize/allocate, `MIGRATE` thêm network I/O và xóa nguồn. Key nhiều MB hoặc cấu trúc hàng triệu phần tử có thể làm tăng Redis latency.
+`DUMP` serializes, `RESTORE` deserializes/allocates, and `MIGRATE` adds network I/O plus source deletion. Multi-MB keys or structures with millions of elements can spike Redis latency.
 
-Một job migration nên có:
-- Giới hạn số key/batch và tổng bytes/batch.
-- Giới hạn key lớn nhất cần xử lý tự động.
-- Concurrency và throughput limit.
-- Giới hạn thời gian/timeout theo profile đo được.
-- Bounded retries, pause/resume/cancel.
-- Thống kê lỗi theo key và checkpoint.
-- Memory headroom target/replica đủ cho copy-on-write, replication buffers và AOF.
+A migration job should enforce:
+- Limits on keys/batch and total bytes/batch.
+- A cap on the largest key processed automatically.
+- Concurrency and throughput limits.
+- Timeouts/deadlines calibrated to measured profiles.
+- Bounded retries, pause/resume/cancel controls.
+- Per-key error stats and checkpoints.
+- Memory headroom on target/replicas for copy-on-write, replication buffers, and AOF.
 
-### 20.1. SCAN thay KEYS
+### 20.1. SCAN Instead of KEYS
 
-Để tìm key trong namespace lớn:
+To find keys in a large namespace:
 
 ```redis
 SCAN 0 MATCH "cache:catalog:*" COUNT 100
 ```
 
-Tiếp tục theo cursor cho tới khi trả `0`. `COUNT` là gợi ý chứ không phải giới hạn cứng; SCAN có thể trả duplicate và không cho snapshot nhất quán trong khi keyspace thay đổi. Trên Redis Cluster, cần scan **từng primary**, không tự coi một connection bao phủ mọi slot.
+Iterate the cursor until `0` is returned. `COUNT` is a hint rather than a hard cap; `SCAN` can emit duplicates and does not provide a consistent snapshot while the keyspace mutates. In Redis Cluster, scan **each primary** rather than assuming one connection covers all slots.
 
-### 20.2. COPY tăng sử dụng bộ nhớ hệ thống
+### 20.2. COPY Increases System Memory Footprint
 
-Trong giai đoạn copy, source và target cùng giữ dữ liệu. Target còn tốn RAM cho client buffers/AOF/replica và COW. Không sizing chỉ bằng `used_memory_dataset`; so `INFO memory`, `maxmemory` và host/container RSS.
+During copying, source and target both hold the data. Target also spends RAM on client buffers, AOF/replication buffers, and COW. Never size solely by `used_memory_dataset`; compare `INFO memory`, `maxmemory`, and host/container RSS.
 
-### 20.3. Không chuyển một key cực lớn bằng batch mặc định
+### 20.3. Never Move Huge Keys With Default Batches
 
-Nếu `MEMORY USAGE` một key là hàng trăm MB, cần thử trên lab với kích thước thực và đo p99 latency. Có thể phải đổi schema, tách key hoặc chọn maintenance window. `MIGRATE` với timeout nhỏ **không biến thao tác lớn thành non-blocking**.
+If a key's `MEMORY USAGE` is hundreds of MBs, test with real sizes in a lab and measure p99 latency. You may need schema changes, key splitting, or a maintenance window. A small timeout on `MIGRATE` **does not make large transfers non-blocking**.
 
-## 21. Manifest và ghi nhận kết quả theo key
+## 21. Manifests and Per-Key Outcome Tracking
 
-Một migration plan có thể lưu **metadata** (không lưu plaintext payload nhạy cảm):
+A migration plan can store **metadata** (never plaintext sensitive payloads):
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `migration_id` | `catalog-2026-q4` | Nhận diện đợt di chuyển |
-| `source/target` | `redis-a`/`redis-b` | Phạm vi instance |
-| `namespace` | `cache:catalog:*` | Chỉ phần được phép |
-| `key_hash` | Hash/ID đã bảo vệ | Không bắt buộc xuất raw key |
-| `source_type` | `hash` | Kiểm tra kiểu dữ liệu |
-| `source_ttl` | `300000` | TTL lúc khảo sát |
-| `business_version` | `42` | So sánh phiên bản |
-| `action` | COPY/MOVE/SKIP | Quy tắc |
-| `result` | OK/IOERR/BUSYKEY | Kết quả command |
-| `verify_status` | verified/unknown | Sau đối soát |
-| `timestamp` | UTC | Điều tra race |
+| `migration_id` | `catalog-2026-q4` | Identifies migration run |
+| `source/target` | `redis-a`/`redis-b` | Instance scope |
+| `namespace` | `cache:catalog:*` | Authorized scope only |
+| `key_hash` | Protected hash/ID | Avoids logging raw keys unnecessarily |
+| `source_type` | `hash` | Data type check |
+| `source_ttl` | `300000` | TTL at inspection |
+| `business_version` | `42` | Version comparison |
+| `action` | `COPY`/`MOVE`/`SKIP` | Policy rule |
+| `result` | `OK`/`IOERR`/`BUSYKEY` | Command outcome |
+| `verify_status` | `verified`/`unknown` | Post-reconciliation status |
+| `timestamp` | UTC | Race investigation |
 
-### 21.1. Trạng thái cần phân biệt
+### 21.1. Statuses to Distinguish
 
-- `COPIED_VERIFIED`: target có nội dung theo chính sách, source còn.
-- `MOVED_VERIFIED`: target đúng và source đã chuyển/xóa theo chính sách.
-- `SKIPPED_EXPIRED`: source key đã hết hạn.
-- `CONFLICT`: target tồn tại và chưa có quyết định replace/skip.
-- `UNKNOWN`: I/O/timeout/role changes, cần điều tra.
+- `COPIED_VERIFIED`: target matches policy, source intact.
+- `MOVED_VERIFIED`: target verified and source transferred/deleted per policy.
+- `SKIPPED_EXPIRED`: source key already expired.
+- `CONFLICT`: target exists with no replace/skip decision yet.
+- `UNKNOWN`: I/O, timeout, or role change occurred; needs investigation.
 
-### 21.2. Không log raw DUMP
+### 21.2. Never Log Raw DUMP Payloads
 
-Payload có thể chứa session, token và PII. Nếu cần lưu payload dài hạn phải dùng backup storage mã hóa và policy truy cập/retention riêng; bài này không khuyến nghị ghi raw payload vào logs.
+Payloads can hold sessions, tokens, and PII. Long-term payload storage requires encrypted backup vaults with dedicated access/retention policies; this lesson never recommends logging raw payloads.
 
-## 22. Cutover plan an toàn
+## 22. Safe Cutover Plan
 
 ```text
 Inventory -> Preflight -> Canary COPY -> Batch copy
@@ -844,70 +844,70 @@ Inventory -> Preflight -> Canary COPY -> Batch copy
     -> Grace window -> Decommission/rollback
 ```
 
-### 22.1. Inventory và tiêu chí thành công
+### 22.1. Inventory and Success Criteria
 
-Trước khi chạy, ghi:
-- Namespace, owner, người phê duyệt.
-- Data types và key sizes.
-- TTL contract, nguồn dữ liệu bền.
-- Những client đọc/ghi, workflow liên quan.
-- Redis topology, source/target version/module.
+Before running, record:
+- Namespaces, owners, approvers.
+- Data types and key sizes.
+- TTL contract, durable source of truth.
+- Reading/writing clients and related workflows.
+- Redis topology, source/target versions/modules.
 - Conflict policy, rollback plan.
-- Mức lỗi được chấp nhận, RPO/RTO/SLO.
+- Acceptable error budget, RPO/RTO/SLO.
 
-### 22.2. Canary bằng COPY
+### 22.2. Canary via COPY
 
-Chọn một số key lab/không quan trọng có String, Hash, Stream, có TTL/không TTL, key lớn và case collision. COPY rồi xác minh type, value, TTL và latency trước khi xử lý batch lớn.
+Select a few non-critical/lab keys covering String, Hash, Stream, with/without TTL, large keys, and collision cases. `COPY` and verify types, values, TTLs, and latency before running large batches.
 
-### 22.3. Freeze/delta reconciliation
+### 22.3. Freeze / Delta Reconciliation
 
-Trước khi chuyển production writers, dừng tất cả producers hợp lệ hoặc replay update từ outbox/event log theo thứ tự. Không dùng COPY từ T0 rồi đến T5 trỏ client sang target khi source đã có thêm write mà không replay.
+Before switching production writers, stop all valid producers or replay updates from an outbox/event log in order. Never run `COPY` at T0 and point clients to target at T5 while source kept receiving writes without replay.
 
-### 22.4. Cutover và grace window
+### 22.4. Cutover and Grace Window
 
-- Cập nhật endpoint/client pool/Cluster routing theo topology.
-- Kiểm tra key sample trên target từ client Java thực.
-- Quan sát error rates, latency, memory, evictions, stale reads.
-- Giữ source an toàn theo policy trong cửa sổ rollback nếu có thể.
-- Chỉ delete/decommission sau khi đối soát và có approval.
+- Update endpoints, client pools, and Cluster routing per topology.
+- Verify sample keys on target from real Java clients.
+- Monitor error rates, latency, memory, evictions, and stale reads.
+- Keep source intact per policy during a rollback grace window if possible.
+- Delete/decommission only after reconciliation and formal approval.
 
-## 23. Rollback không chỉ là đổi endpoint ngược
+## 23. Rollback Is More Than Flipping the Endpoint Back
 
-Nếu dùng `MIGRATE` không COPY, source có thể đã bị xóa; đưa Java trỏ lại source sẽ làm nhiều key **không tồn tại**.
+If `MIGRATE` ran without `COPY`, source keys may already be deleted; pointing Java back to source will leave many keys **missing**.
 
-### 23.1. Nếu muốn rollback nhanh
+### 23.1. If You Want Fast Rollback
 
-Ưu tiên giai đoạn COPY + verify + freeze/delta replay + cutover; giữ source ở trạng thái có thể phục hồi theo chính sách. Khi target đã nhận write mới, không tự COPY payload cũ ngược lại với `REPLACE`.
+Prefer `COPY` + verify + freeze/delta replay + cutover; keep source recoverable per policy. Once target has received new writes, never blindly `COPY` old payloads back with `REPLACE`.
 
-### 23.2. Nếu đã MOVE
+### 23.2. If You Already Ran MOVE
 
-Muốn quay lại có thể phải:
-- Freeze writes tại target.
-- Lập manifest key đang ở đâu.
-- So sánh version/value, xử lý xung đột.
-- Chuyển ngược với tool được thử và approval.
-- Xác minh TTL và business invariants.
-- Đối soát request timeout.
-- Cutover clients một lần nữa.
+Reverting may require:
+- Freezing writes on target.
+- Building a manifest of where keys live.
+- Comparing versions/values and resolving conflicts.
+- Migrating back using tested tooling and approval.
+- Verifying TTLs and business invariants.
+- Reconciling timed-out requests.
+- Cutting clients over once more.
 
-### 23.3. Dữ liệu quan trọng
+### 23.3. Critical Data
 
-Redis cache có thể tái tạo từ source of truth, nhưng job queue, session hay payment marker có thể không. Một rollback script chỉ xử lý keys không tự khôi phục mọi side effect nghiệp vụ.
+Redis caches can rebuild from a source of truth, whereas job queues, sessions, and payment markers often cannot. A key-level rollback script alone does not undo external business side effects.
 
-## 24. Bảo mật dữ liệu khi DUMP/MIGRATE
+## 24. Data Security During DUMP/MIGRATE
 
-- `DUMP` chứa raw value, phải bảo vệ như dữ liệu gốc.
-- Bảo vệ credential AUTH2 trong secret manager; không đưa vào shell history/ticket/log.
-- Sử dụng TLS khi môi trường yêu cầu; xác minh khả năng **source→target** cho MIGRATE.
-- Với Java DUMP/RESTORE, dùng hai Redis connections có TLS và certificate validation thích hợp.
-- Hạn chế `+migrate`/`+restore`/`+dump` theo role và namespace. Không cấp `+@all` cho web service.
-- Hạn chế outbound network source→target và ACL key patterns.
-- Thu hồi user migration sau hoàn tất.
-- Managed Redis có thể không hỗ trợ MIGRATE, dùng tool/API chính thức thay vì bypass.
+- `DUMP` holds raw values and must be protected like original data.
+- Store `AUTH2` credentials in a secrets manager; never leave them in shell history, tickets, or logs.
+- Use TLS when required by environment; verify **source→target** reachability for `MIGRATE`.
+- With Java `DUMP`/`RESTORE`, use two Redis connections with TLS and proper certificate validation.
+- Restrict `+migrate`/`+restore`/`+dump` by role and namespace. Never grant `+@all` to web services.
+- Restrict outbound source→target network paths and ACL key patterns.
+- Revoke migration users when finished.
+- Managed Redis may not support `MIGRATE`; use official tools/APIs rather than workarounds.
 
-## 25. Observability và tiêu chí dừng
+## 25. Observability and Stop Criteria
 
-### 25.1. Redis metrics
+### 25.1. Redis Metrics
 
 ```redis
 INFO memory
@@ -919,45 +919,45 @@ SLOWLOG GET 10
 LATENCY LATEST
 ```
 
-Quan sát trên cả source và target: Redis latency p95/p99, used memory/RSS, eviction/OOM, replication lag, RDB/AOF status, network bytes, source/target connection failures.
+Monitor both source and target: Redis p95/p99 latency, used memory/RSS, evictions/OOM, replication lag, RDB/AOF status, network bytes, and source/target connection failures.
 
-### 25.2. Migration metrics
+### 25.2. Migration Metrics
 
 - Keys/bytes scanned, copied, moved, verified.
 - Keys expired/skipped.
-- BUSYKEY collisions.
-- IOERR/timeout/UNKNOWN.
-- Thời gian chờ và retry.
-- TTL drift vượt policy.
-- Versions mismatch.
-- Backend cache-miss rate và request errors sau cutover.
+- `BUSYKEY` collisions.
+- `IOERR`/timeouts/`UNKNOWN`.
+- Wait times and retries.
+- TTL drift beyond policy.
+- Version mismatches.
+- Backend cache-miss rate and request errors post-cutover.
 
-### 25.3. Khi nào dừng ngay?
+### 25.3. When to Stop Immediately?
 
-Dừng nếu target bắt đầu eviction key quan trọng, persistence lỗi, IOERR vượt threshold, latency vượt SLO, có writer không kiểm soát hoặc metadata/versions không khớp. Đừng tự tăng concurrency hoặc tự bật REPLACE để đạt tiến độ.
+Halt if target starts evicting critical keys, persistence fails, `IOERR` exceeds thresholds, latency breaches SLO, uncontrolled writers appear, or metadata/versions mismatch. Never raise concurrency or turn on `REPLACE` just to push progress.
 
-## 26. Ma trận chọn công cụ
+## 26. Tool Selection Matrix
 
-| Nhu cầu | Công cụ cân nhắc |
+| Need | Tool to consider |
 | --- | --- |
-| Clone một key, giữ nguồn | DUMP + RESTORE hoặc MIGRATE COPY |
-| Chuyển hẳn key, nguồn có thể bị xóa | MIGRATE với kiểm soát và rollback |
-| Target chỉ cho TLS mà MIGRATE không đáp ứng | Java TLS connections + DUMP/RESTORE |
-| Muốn kiểm soát TTL tuyệt đối | PEXPIRETIME + RESTORE ABSTTL (nếu version hỗ trợ) |
-| Một nhóm key, muốn truyền theo batch | MIGRATE KEYS với batch giới hạn |
-| Reshard Redis Cluster | Redis Cluster orchestration chính thức |
-| Nhập Redis standalone vào Cluster | Tool/import workflow đã kiểm thử |
-| Backup cả database | RDB/AOF và backup/restore process |
-| Nhiều writers liên tục, tính đúng đắn cao | CDC/outbox/version reconciliation |
-| Source và target có module/version khác nhau | Canary/compatibility test trước |
+| Clone a key, keep source | `DUMP` + `RESTORE` or `MIGRATE COPY` |
+| Permanently move key, source may delete | Controlled `MIGRATE` with rollback plan |
+| Target allows only TLS unsupported by `MIGRATE` | Java TLS connections + `DUMP`/`RESTORE` |
+| Preserve absolute TTL strictly | `PEXPIRETIME` + `RESTORE ABSTTL` (if version supports) |
+| Batch-transfer a key list | `MIGRATE KEYS` with bounded batches |
+| Reshard Redis Cluster | Official Redis Cluster orchestration |
+| Import standalone Redis into Cluster | Tested import tool/workflow |
+| Back up entire database | RDB/AOF and backup/restore pipeline |
+| Continuous concurrent writers, high correctness | CDC/outbox/version reconciliation |
+| Source and target differ in modules/versions | Canary/compatibility test first |
 
-**Điểm quyết định không nằm ở cú pháp ngắn nhất** mà nằm ở TTL, consistency, security, rollback và SLO.
+**The decision criterion is not shortest syntax**—it is TTL, consistency, security, rollback, and SLOs.
 
-## 27. Java/Jedis: chuyển một key bằng DUMP + RESTORE
+## 27. Java/Jedis: Copying a Key Using DUMP + RESTORE
 
-Một lý do thực tế chọn Java thay vì `MIGRATE` là **Java client kết nối được cả hai Redis** qua những kết nối bảo mật do driver quản lý, còn Redis source không được phép mở connection tới target.
+One practical reason to pick Java over `MIGRATE` is that **Java clients connect to both Redis instances** over driver-managed secure connections, whereas source Redis is blocked from opening connections to target.
 
-Ví dụ dưới đây là **copy**, không delete source; chỉ chạy trên **hai Redis lab không bật auth/TLS** tại `127.0.0.1:6379` và `127.0.0.1:6380`. Với production phải dùng named ACL users, TLS, secret manager, timeout, pool và monitoring của tổ chức.
+The example below **copies** without deleting source; run only against **two lab Redis instances without auth/TLS** at `127.0.0.1:6379` and `127.0.0.1:6380`. Production requires named ACL users, TLS, secrets management, timeouts, connection pools, and organizational monitoring.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -970,33 +970,33 @@ public final class RedisKeyCopyLab {
         try (Jedis source = new Jedis("127.0.0.1", 6379);
              Jedis target = new Jedis("127.0.0.1", 6380)) {
 
-            // Chỉ dữ liệu lab.
+            // Lab data only.
             source.setex(sourceKey, 300, "value-for-demo");
 
-            // DUMP trả byte[]: tuyệt đối không chuyển qua String.
+            // DUMP returns byte[]: never convert through String.
             byte[] payload = source.dump(sourceKey);
             if (payload == null) {
                 System.out.println("Source key does not exist");
                 return;
             }
 
-            // PTTL trả ms; -1 = persistent, -2 = disappeared.
+            // PTTL returns ms; -1 = persistent, -2 = disappeared.
             long pttl = source.pttl(sourceKey);
             if (pttl == -2L) {
                 System.out.println("Key expired during copy");
                 return;
             }
 
-            // PTTL == 0 là gần hết hạn, RESTORE 0 sẽ tạo
-            // persistent key, nên không được làm như vậy.
+            // PTTL == 0 is about to expire; RESTORE 0 would create a
+            // persistent key, which must not happen.
             if (pttl == 0L) {
                 System.out.println("Key is about to expire; skip");
                 return;
             }
 
             long restoreTtlMs = pttl == -1L ? 0L : pttl;
-            // Không REPLACE: nếu target tồn tại sẽ báo BUSYKEY.
-            // Một số Jedis version có overload với RestoreParams.
+            // Without REPLACE: throws BUSYKEY if target exists.
+            // Some Jedis versions provide overloads accepting RestoreParams.
             target.restore(targetKey, restoreTtlMs, payload);
 
             System.out.println("Source value = " + source.get(sourceKey));
@@ -1007,29 +1007,29 @@ public final class RedisKeyCopyLab {
 }
 ```
 
-### 27.1. Mã minh họa vẫn có race
+### 27.1. The Illustrative Code Still Has a Race
 
-Nếu sourceKey bị cập nhật giữa `DUMP` và `PTTL`, code có thể dùng payload value cũ với TTL mới. Vì vậy, **code không đủ để đảm bảo snapshot consistency** cho key đang được ghi. Ví dụ chỉ phù hợp lab hoặc copy dữ liệu đã quiesce writes.
+If `sourceKey` is updated between `DUMP` and `PTTL`, the code pairs an older payload with a newer TTL. Hence, **this code alone does not guarantee snapshot consistency** for actively mutated keys. Use only in labs or after writes are quiesced.
 
-### 27.2. Trên production phải giới hạn kích thước payload
+### 27.2. Production Must Bound Payload Sizes
 
-`byte[] payload` đưa toàn bộ serialized key vào heap Java. Với key hàng trăm MB, bộ nhớ JVM và GC có thể quá tải. Thực hiện size preflight, bounded batch, metrics, timeout và heap budget trước khi copy.
+`byte[] payload` loads the entire serialized key onto the Java heap. Multi-hundred-MB keys can overwhelm JVM memory and GC. Implement size preflight checks, bounded batches, metrics, timeouts, and heap budgets before copying.
 
-### 27.3. Không biến RESTORE BUSYKEY thành REPLACE tự động
+### 27.3. Never Turn RESTORE BUSYKEY Into Automatic REPLACE
 
-Nếu targetKey đã tồn tại, code sẽ gặp Redis error. Đây là chủ đích để **không ghi đè dữ liệu**. Cần so version/giá trị theo policy rồi mới chọn RESTORE có `REPLACE`, không catch mọi exception và đổi sang overwrite.
+If `targetKey` already exists, the code receives a Redis error. That is intentional to **prevent overwriting data**. Compare versions/values per policy before opting for `RESTORE` with `REPLACE`—never catch every exception and flip to overwrite mode.
 
-### 27.4. TTL tương đối và phiên bản API
+### 27.4. Relative TTL and API Versions
 
-Code sử dụng TTL tương đối. Với deadline tuyệt đối, ở Redis hỗ trợ cần lấy `PEXPIRETIME` và sử dụng tùy chọn `ABSTTL` thông qua API/params của Jedis version thực tế. Không suy rằng truyền Unix timestamp vào overload không có `ABSTTL` sẽ làm đúng.
+The snippet uses relative TTL. For absolute deadlines on supported Redis versions, fetch `PEXPIRETIME` and pass `ABSTTL` via your Jedis version's API/`RestoreParams`. Never assume passing a Unix timestamp to a non-`ABSTTL` overload works properly.
 
-### 27.5. Kiểm tra data types
+### 27.5. Checking Data Types
 
-Ví dụ dùng String để dễ thấy kết quả. `DUMP`/`RESTORE` còn áp dụng cho Hash/Set/Sorted Set/List/Stream khi target hỗ trợ data type và RDB format liên quan. Với structured data, kiểm chứng bằng lệnh đúng kiểu như `HLEN`/`HGETALL`/`SCARD`/`ZCARD`/`XLEN` thay vì luôn gọi `GET`.
+The example uses a String for clarity. `DUMP`/`RESTORE` also work for Hash/Set/Sorted Set/List/Stream when target supports the data type and RDB format. For structured types, verify with type-appropriate commands like `HLEN`/`HGETALL`/`SCARD`/`ZCARD`/`XLEN` instead of calling `GET`.
 
-## 28. Java: thao tác với binary payload và đối soát
+## 28. Java: Handling Binary Payloads and Reconciliation
 
-Một công cụ migration đáng tin nên có cấu trúc:
+A reliable migration tool should follow this flow:
 
 ```text
 sourceClient (authenticated, TLS)
@@ -1049,51 +1049,51 @@ sourceClient (authenticated, TLS)
        +-- Only after approval, cleanup source
 ```
 
-### 28.1. Không so binary DUMP như một business version duy nhất
+### 28.1. Do Not Compare Raw DUMP Bytes as Sole Business Version
 
-Payload RDB là format Redis-specific, có thể khác theo version/encoding mà dữ liệu logic tương đương. So khớp dữ liệu nghiệp vụ nên dựa trên:
-- Key identity và data type.
-- Count/length của cấu trúc.
-- Business version/updatedAt từ nguồn có thẩm quyền.
-- Hash/checksum **logic** đã được thiết kế khi cần.
-- TTL/expiration deadline theo tolerance.
-- Những side effects liên quan, ví dụ event đã xử lý hay chưa.
+RDB payloads are Redis-specific and can differ across versions/encodings while representing identical logical data. Business reconciliation should rely on:
+- Key identity and data type.
+- Structure counts/lengths.
+- Authoritative business version/`updatedAt`.
+- Well-defined **logical** hashes/checksums when needed.
+- TTL/expiration deadline within tolerance.
+- Related side effects, such as whether events were processed.
 
-### 28.2. Không tạo key prefix bằng cách nối input không tin cậy
+### 28.2. Never Build Key Prefixes From Untrusted Input
 
-Nếu tool cho phép user tự nhập key name, phải có namespace allowlist và quyền ACL. Đừng để một tham số HTTP trở thành lệnh copy/delete bất kỳ `session:*` hoặc `payment:*`.
+If a tool accepts user-supplied key names, enforce namespace allowlists and ACL permissions. Never let an HTTP parameter trigger copying/deleting arbitrary `session:*` or `payment:*` keys.
 
-### 28.3. Không tự ghi payload ra log
+### 28.3. Never Print Payloads to Logs
 
-Log nên có migrationId, key hash có kiểm soát, data type, bytes count, TTL và result. Không log toàn bộ `byte[]`, raw Redis URI có password hoặc bản dump chứa PII.
+Logs should capture migrationId, a controlled key hash, data type, byte count, TTL, and outcome. Never log full `byte[]` payloads, raw Redis URIs with passwords, or dumps containing PII.
 
-### 28.4. Retry phải có trạng thái
+### 28.4. Retries Must Be Stateful
 
-Một API copy idempotent về mặt nghiệp vụ vẫn cần collision handling: lần đầu RESTORE đã thành công nhưng Java timeout, lần thứ hai có thể gặp BUSYKEY. Không coi BUSYKEY là failure có thể retry REPLACE vô hạn.
+Even a logically idempotent copy API needs collision handling: if the first `RESTORE` succeeded right as Java timed out, the retry sees `BUSYKEY`. Never treat `BUSYKEY` as a failure safe for infinite `REPLACE` retries.
 
-## 29. Lab A — hai Redis độc lập và MIGRATE COPY
+## 29. Lab A — Two Isolated Redis Instances and MIGRATE COPY
 
-**Chỉ chạy trong lab cô lập**, có hai Redis standalone độc lập:
+**Run only in an isolated lab**, with two standalone Redis instances:
 - Source: `127.0.0.1:6379`.
 - Target: `127.0.0.1:6380`.
-- Cùng DB 0.
-- Không có dữ liệu production.
-- Không cần sửa network trên host để làm bài.
+- Both on DB 0.
+- Zero production data.
+- No host network changes needed for the lab.
 
-Từ terminal, chuẩn bị key ở source:
+From a terminal, prepare a key on source:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 SET demo:migrate:copy "hello-from-source" EX 180
 redis-cli -h 127.0.0.1 -p 6379 PTTL demo:migrate:copy
 ```
 
-Trên source, chạy:
+On source, run:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 MIGRATE 127.0.0.1 6380 demo:migrate:copy 0 3000 COPY
 ```
 
-Kiểm tra cả hai phía:
+Check both sides:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 GET demo:migrate:copy
@@ -1103,38 +1103,38 @@ redis-cli -h 127.0.0.1 -p 6379 PTTL demo:migrate:copy
 redis-cli -h 127.0.0.1 -p 6380 PTTL demo:migrate:copy
 ```
 
-### 29.1. Kỳ vọng
+### 29.1. Expectations
 
-- `MIGRATE ... COPY` trả `OK` nếu target chưa có key và điều kiện truyền thành công.
-- Source và target đều có cùng value ở thời điểm kiểm tra.
-- TTL hai bên dương và giảm theo thời gian, không nhất thiết bằng đúng từng mili giây.
-- Nếu target không reachable, nhận lỗi và phải phân loại/network debug.
+- `MIGRATE ... COPY` returns `OK` when target lacks the key and transfer conditions hold.
+- Source and target both hold the same value when inspected.
+- Both TTLs are positive and decrease over time, though not necessarily identical to the millisecond.
+- If target is unreachable, an error is returned for network classification/debugging.
 
-### 29.2. Không chạy lại nguyên lệnh COPY khi target đã tồn tại
+### 29.2. Do Not Re-Run Plain COPY Once Target Exists
 
-Lần chạy thứ hai có thể gặp `BUSYKEY`. Đây là cơ hội thực hành conflict policy: **không tự thêm REPLACE** khi chưa biết target có bản cập nhật mới hay không.
+A second run hits `BUSYKEY`. Use this to practice conflict policy: **do not automatically add `REPLACE`** without knowing whether target received newer updates.
 
-### 29.3. Dọn đúng namespace lab
+### 29.3. Clean Up Only the Lab Namespace
 
-Sau khi xác minh, có thể xóa **chỉ key demo** trên cả hai Redis:
+After verifying, delete **only the demo key** on both Redis instances:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 UNLINK demo:migrate:copy
 redis-cli -h 127.0.0.1 -p 6380 UNLINK demo:migrate:copy
 ```
 
-Không dùng `FLUSHALL`/`FLUSHDB` để dọn lab nếu Redis phục vụ bất kỳ chương trình nào khác.
+Never use `FLUSHALL`/`FLUSHDB` to clean up labs if Redis serves anything else.
 
-## 30. Lab B — MIGRATE mặc định sẽ xóa key nguồn
+## 30. Lab B — Default MIGRATE Deletes the Source Key
 
-Chỉ dùng key mới với prefix `demo:migrate:*` trong lab:
+Use a fresh key under `demo:migrate:*` in the lab:
 
 ```bash
 redis-cli -p 6379 SET demo:migrate:move "lab-move" EX 240
 redis-cli -p 6379 MIGRATE 127.0.0.1 6380 demo:migrate:move 0 3000
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 redis-cli -p 6379 EXISTS demo:migrate:move
@@ -1142,46 +1142,46 @@ redis-cli -p 6380 GET demo:migrate:move
 redis-cli -p 6380 PTTL demo:migrate:move
 ```
 
-Kỳ vọng khi `MIGRATE` trả `OK`:
-- Source `EXISTS` trả `0`.
-- Target chứa value và TTL còn lại.
-- Lần gọi lại từ source có thể trả `NOKEY`.
+Expected when `MIGRATE` returns `OK`:
+- Source `EXISTS` returns `0`.
+- Target holds the value and remaining TTL.
+- Re-running from source can return `NOKEY`.
 
-### 30.1. Giới hạn diễn giải
+### 30.1. Interpretation Limits
 
-Đây không phải chứng nhận backup: nếu target bị lỗi ổ đĩa/failover mất dữ liệu sau đó, việc source đã xóa key làm recovery khó hơn. Chỉ dùng MOVE khi target và rollback plan đáp ứng SLA.
+This does not certify a backup: if target loses a disk or loses data during failover afterward, having deleted the source key makes recovery harder. Use `MOVE` only when target and rollback plans satisfy SLA.
 
-### 30.2. Không gọi MIGRATE vào chính source
+### 30.2. Never Call MIGRATE Against Source Itself
 
-Trong lab phải có hai Redis instances độc lập. Nếu target port sai hoặc cùng nơi đang phục vụ dữ liệu không mong muốn, lệnh có thể thất bại hoặc gây collision. Xác nhận endpoint/DB trước khi chạy.
+The lab requires two independent Redis instances. If target port is wrong or points to an instance serving unintended data, the command can fail or cause collisions. Verify endpoint/DB before running.
 
-## 31. Lab C — RESTORE, TTL và BUSYKEY bằng Java
+## 31. Lab C — RESTORE, TTL, and BUSYKEY in Java
 
-Một tình huống cần kiểm chứng:
+Scenario to verify:
 
-1. Source có key `demo:migrate:java:source` với TTL 5 phút.
-2. Java `DUMP` nhận `byte[]`.
-3. Java đọc `PTTL`.
-4. Java `RESTORE` sang key khác trên target.
-5. Java đọc lại `TYPE`/`GET`/`PTTL`.
-6. Chạy lại với cùng target key và quan sát `BUSYKEY`.
-7. Không thêm `REPLACE` nếu chưa xác nhận người học **được phép ghi đè key lab**.
+1. Source has `demo:migrate:java:source` with a 5-minute TTL.
+2. Java `DUMP` retrieves `byte[]`.
+3. Java reads `PTTL`.
+4. Java `RESTORE`s to a different key on target.
+5. Java reads back `TYPE`/`GET`/`PTTL`.
+6. Run again against the same target key and observe `BUSYKEY`.
+7. Do not add `REPLACE` unless the learner confirms **overwriting the lab key is permitted**.
 
-### 31.1. Khi thử REPLACE trong lab
+### 31.1. When Testing REPLACE in the Lab
 
-Nếu muốn quan sát `REPLACE`, chỉ dùng key target tạm do bạn tạo và không chứa dữ liệu quan trọng. Kiểm tra value trước/sau và mô tả việc dữ liệu cũ **biến mất** — không gọi đó là merge.
+If testing `REPLACE`, use only a temporary target key you created with no important data. Inspect values before/after and note the old value **disappears**—do not call that a merge.
 
-### 31.2. Kiểm tra key không TTL
+### 31.2. Test Keys Without TTL
 
-Tạo một source key không expire. `PTTL=-1` nên RESTORE với `ttl=0`. Nếu source có TTL dương, không được truyền 0.
+Create a non-expiring source key. `PTTL=-1` so `RESTORE` uses `ttl=0`. If source has a positive TTL, never pass `0`.
 
-### 31.3. Kiểm tra key đã expire giữa hai lệnh
+### 31.3. Test Keys Expiring Between Commands
 
-Dùng TTL rất ngắn ở lab rồi cố ý để key hết hạn trước lần đọc PTTL/RESTORE. Khi `DUMP` trả nil hoặc `PTTL=-2`, job phải **skip/expired**, không tạo key persistent.
+Use a very short TTL in the lab and intentionally let the key expire before `PTTL`/`RESTORE`. When `DUMP` returns nil or `PTTL=-2`, the job must **skip/mark expired**, never creating a persistent key.
 
-## 32. Lab D — chuyển nhiều keys bằng KEYS
+## 32. Lab D — Migrating Multiple Keys With KEYS
 
-Tạo ba key lab trên source, bảo đảm target chưa có key cùng tên:
+Create three lab keys on source, ensuring target lacks keys with those names:
 
 ```redis
 SET demo:migrate:k1 v1 EX 300
@@ -1189,100 +1189,100 @@ SET demo:migrate:k2 v2 EX 300
 SET demo:migrate:k3 v3 EX 300
 ```
 
-Trong kết nối source Redis:
+Connected to source Redis:
 
 ```redis
 MIGRATE 127.0.0.1 6380 "" 0 3000 COPY KEYS demo:migrate:k1 demo:migrate:k2 demo:migrate:k3
 ```
 
-### 32.1. Cần quan sát gì?
+### 32.1. What to Observe?
 
-- Các key cùng có ở source/target sau COPY thành công.
-- TTL từng key tương ứng.
-- Kết quả `NOKEY` hoặc key vừa expire được phân loại theo workflow.
-- Không kết luận một batch nhiều key có tính nguyên tử nghiệp vụ toàn cục.
-- Khi batch quá lớn, Redis latency tăng; luôn giới hạn batch.
+- All keys appear on both source and target after `COPY` succeeds.
+- Each key retains a corresponding TTL.
+- `NOKEY` or newly expired keys are classified per workflow.
+- Do not conclude a multi-key batch provides global business atomicity.
+- Overly large batches raise Redis latency; always bound batch size.
 
-### 32.2. Không gửi KEYS wildcard
+### 32.2. Do Not Pass Wildcards to KEYS
 
-`MIGRATE ... KEYS cache:*` **không** có nghĩa tự duyệt mọi key prefix. `KEYS` trong MIGRATE là **danh sách key cụ thể**, không phải pattern-matching scanner.
+`MIGRATE ... KEYS cache:*` does **not** scan every prefix key. `KEYS` in `MIGRATE` is an **explicit list of literal key names**, not a pattern-matching scanner.
 
-Muốn chuyển theo prefix, dùng SCAN có giới hạn để lấy danh sách, xử lý cursor, duplicate và các key biến mất trong lúc quét. Không dùng `KEYS *` trên dataset lớn.
+To migrate by prefix, use bounded `SCAN`, handling cursors, duplicates, and keys disappearing mid-scan. Never use `KEYS *` on large datasets.
 
-## 33. Lab E — phân tích IOERR mà không ngắt mạng thật
+## 33. Lab E — Analyzing IOERR Without Cutting Live Networks
 
-Không cần phá firewall/mạng production để học failure mode.
+You do not need to break production firewalls/networks to learn failure modes.
 
-Giả sử tool nhận được:
+Suppose a tool receives:
 
 ```text
 MIGRATE K -> IOERR
 ```
 
-Và kết quả đọc sau đó:
+And subsequent reads show:
 
-| Source K | Target K | Khả năng | Quyết định khởi đầu |
+| Source K | Target K | Likely cause | Initial decision |
 | --- | --- | --- | --- |
-| Có v1 | Không có | Target chưa nhận key hoặc restore thất bại | Xem lỗi, có thể retry theo policy |
-| Có v1 | Có v1 | Target restore xong nhưng source chưa DEL | Ghi UNKNOWN; xem target writes và TTL |
-| Có v1 | Có v2 mới hơn | Target đã được cập nhật | Không REPLACE bằng source v1 |
-| Không có | Có v1 | Command có thể đã xong nhưng client mất reply | Verify, không tự chuyển lại |
-| Không có | Không có | Có thể expire/failover/eviction hoặc quan sát nhầm node | Điều tra, không xóa chứng cứ |
+| Has v1 | Missing | Target never received key or restore failed | Inspect error, retry per policy |
+| Has v1 | Has v1 | Target restored key, but source never ran `DEL` | Mark `UNKNOWN`; check target writes and TTL |
+| Has v1 | Has newer v2 | Target already received an update | Never `REPLACE` with source v1 |
+| Missing | Has v1 | Command may have finished while client lost reply | Verify; do not blindly re-run |
+| Missing | Missing | Expired, failover, eviction, or queried wrong node | Investigate; preserve evidence |
 
-Hai trường hợp đầu phù hợp với các tình huống I/O error Redis tài liệu hóa; các dòng khác minh họa những hiện tượng **sau lỗi nhìn từ client**, khi thời gian trôi qua, node đổi role hoặc có thêm writes.
+The first two rows match documented Redis I/O error scenarios; the others illustrate **post-error client observations** as time elapses, roles shift, or more writes arrive.
 
-**Bài tập:** thiết kế một state machine `PENDING → COPIED → VERIFIED → CUTOVER` và nhánh `UNKNOWN → RECONCILE`. Vì sao không đặt `UNKNOWN → REPLACE` tự động?
+**Exercise:** design a state machine `PENDING → COPIED → VERIFIED → CUTOVER` with an `UNKNOWN → RECONCILE` branch. Why not automate `UNKNOWN → REPLACE`?
 
-## 34. Tình huống nghiệp vụ: chuyển session store
+## 34. Business Case: Migrating a Session Store
 
-Một service Java lưu session:
+A Java service stores sessions:
 
 ```text
 session:web:<token>
-TTL = 30 phút
+TTL = 30 minutes
 ```
 
-Khi chuyển Redis:
-- Session có thể được đọc/gia hạn liên tục.
-- `DUMP` không chứa expiration.
-- `PTTL` có thể đổi giữa lệnh.
-- COPY để target giữ bản cũ, trong khi source tiếp tục renew TTL.
-- Nếu target restore lâu hơn deadline cũ, session có thể sống quá thời hạn mong muốn.
-- Nếu dùng MOVE rồi rollback, session có thể không còn ở source.
+When migrating Redis:
+- Sessions can be read and renewed continuously.
+- `DUMP` excludes expiration.
+- `PTTL` can change between commands.
+- `COPY` leaves target with an older snapshot while source keeps renewing TTLs.
+- If target restores past the old deadline, sessions can outlive intended lifetimes.
+- If using `MOVE` then rolling back, sessions may no longer exist on source.
 
-### 34.1. Hướng an toàn hơn
+### 34.1. Safer Approach
 
-1. Quyết định **absolute expiry** và idle timeout, không chỉ TTL trôi.
-2. Chặn/điều phối session writers trong cutover.
-3. Dùng deadline tuyệt đối phù hợp hoặc tái tạo session theo nguồn xác thực.
-4. Không overwrite session version mới tại target bằng payload cũ.
-5. Kiểm tra logout/revocation, không chỉ key GET tồn tại.
-6. Có phương án buộc re-login nếu SLA cho phép, thay vì rủi ro sai authorization.
+1. Define **absolute expiry** and idle timeouts, not just drifting TTLs.
+2. Fence/coordinate session writers during cutover.
+3. Use appropriate absolute deadlines or regenerate sessions from an authoritative auth store.
+4. Never overwrite a newer session version on target with an older payload.
+5. Verify logouts/revocations, not merely key presence via `GET`.
+6. Have a fallback to force re-login if SLA permits, rather than risking broken authorization.
 
-### 34.2. Vì sao cache đơn giản dễ hơn session?
+### 34.2. Why Is a Simple Cache Easier Than Sessions?
 
-Một cache sản phẩm có thể bỏ key và tải lại từ database; session cần hợp đồng bảo mật/expiry/revocation. Cùng lệnh MIGRATE nhưng **mức chấp nhận mất hoặc lùi dữ liệu khác nhau**.
+A product cache can drop keys and reload from the database; sessions carry security, expiry, and revocation contracts. The same `MIGRATE` command faces **different tolerances for data loss or stale state**.
 
-## 35. Runbook sự cố sau MIGRATE
+## 35. Post-MIGRATE Incident Runbook
 
-### Bước 1. Ngừng thao tác gây thay đổi
+### Step 1. Halt Mutating Actions
 
-Nếu gặp `IOERR`, `BUSYKEY`, OOM, mismatch hay tăng lỗi ứng dụng:
-- Tạm dừng worker migration/batch mới.
-- Không tự thêm `REPLACE`.
-- Không `DEL` nguồn để “dọn phần đã chuyển”.
-- Không tự đổi Redis Cluster slot ownership.
-- Bảo vệ manifest, logs và backup trước khi retry.
+If `IOERR`, `BUSYKEY`, OOM, mismatches, or rising app errors occur:
+- Pause migration workers and new batches.
+- Never automatically add `REPLACE`.
+- Never `DEL` source to "clean up migrated keys."
+- Never manually alter Redis Cluster slot ownership.
+- Preserve manifests, logs, and backups before retrying.
 
-### Bước 2. Xác minh topology
+### Step 2. Verify Topology
 
-- Source/target nào là primary hiện tại?
-- Redis Sentinel/Cluster có failover/reshard không?
-- Java client đang ghi vào endpoint nào?
-- Source Redis có kết nối được target?
-- Target có cùng module/version không?
+- Which source/target nodes are currently primary?
+- Did Redis Sentinel/Cluster fail over or reshard?
+- Which endpoint are Java clients writing to?
+- Can source Redis reach target?
+- Does target share matching modules/versions?
 
-### Bước 3. Kiểm tra key ở cả hai phía
+### Step 3. Inspect Keys on Both Sides
 
 ```redis
 EXISTS demo:migrate:example
@@ -1291,149 +1291,147 @@ PTTL demo:migrate:example
 MEMORY USAGE demo:migrate:example
 ```
 
-Đọc lệnh ở **đúng instance**; khi cần đọc value, chọn command theo type (`GET`/`HGETALL`/`ZCARD`/`XLEN`...). Không đụng raw data nhạy cảm ngoài quyền được cấp.
+Query **the right instance**; when reading values, use type-appropriate commands (`GET`/`HGETALL`/`ZCARD`/`XLEN`...). Never access sensitive raw data beyond authorized scope.
 
-### Bước 4. Đối soát version và TTL
+### Step 4. Reconcile Versions and TTLs
 
-Kiểm tra nguồn nghiệp vụ, timestamp, eventId, dữ liệu mới nhất, expiration deadline, side effects từ các client từng timeout. Không dùng raw DUMP byte equality làm phiên bản kinh doanh duy nhất.
+Check business sources, timestamps, eventIds, newest data, expiration deadlines, and side effects from timed-out clients. Never rely solely on raw `DUMP` byte equality as a business version.
 
-### Bước 5. Chọn hành động có kiểm soát
+### Step 5. Take Controlled Action
 
-- Key source đã hết hạn hợp lệ → `SKIPPED_EXPIRED`.
-- Target đúng, source còn và không còn writer → có thể hoàn tất cleanup nếu policy cho phép.
-- Target mới hơn → giữ target, đối soát source.
-- Target thiếu và source đúng → retry theo hướng an toàn, không REPLACE ngoài ý muốn.
-- Trạng thái không phân định → giữ `UNKNOWN`, escalated review.
+- Source key expired legitimately → `SKIPPED_EXPIRED`.
+- Target verified, source remains with no active writers → complete cleanup if policy allows.
+- Target is newer → keep target, reconcile source.
+- Target lacks key and source is valid → retry safely without accidental `REPLACE`.
+- State remains ambiguous → keep `UNKNOWN`, escalate for review.
 
-### Bước 6. Xác minh lại hệ thống
+### Step 6. Re-Verify the System
 
-- Sample keys và TTL đúng.
-- Không có key conflict chưa giải quyết.
-- Chỉ target được dùng cho write sau cutover.
-- Redis latency/memory/replication/persistence trong ngưỡng.
-- Java không retry lệnh ghi không idempotent vô điều kiện.
-- RPO/RTO và side effects nghiệp vụ đã được đối soát.
+- Sample keys and TTLs match.
+- Zero unresolved key conflicts.
+- Only target receives post-cutover writes.
+- Redis latency/memory/replication/persistence are within thresholds.
+- Java never unconditionally retries non-idempotent writes.
+- RPO/RTO and business side effects are reconciled.
 
-## 36. Những sai lầm thường gặp
+## 36. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right practice |
 | --- | --- | --- |
-| DUMP đã gồm TTL | Key target sống vô hạn | Đọc PTTL/PEXPIRETIME riêng |
-| Coi DUMP là JSON/text | Hỏng binary payload | Giữ byte[] nguyên vẹn |
-| Coi DUMP là backup toàn Redis | Thiếu key/config/TTL | RDB/AOF backup/restore phù hợp |
-| RESTORE TTL dùng giây | TTL sai gấp 1000 lần | TTL tính ms |
-| `RESTORE 0` cho key sắp expire | Key persistent không chủ đích | Phân biệt PTTL 0/-1/-2 |
-| RESTORE REPLACE khi BUSYKEY | Ghi đè version mới | Conflict policy/đối soát |
-| MIGRATE mặc định giữ nguồn | Xóa nguồn ngoài ý muốn | Dùng COPY khi cần |
-| COPY đồng bộ mọi write tương lai | Target stale | Freeze/delta replay |
-| KEYS là pattern trong MIGRATE | Không chọn đúng keys | KEYS là danh sách literal |
-| Timeout là tổng thời lượng chắc chắn | Lệnh dài hơn dự kiến | Đo idle timeout, batch bounded |
-| IOERR = chưa chuyển gì | Trùng key/mất update | Kiểm tra cả hai phía |
-| Retry với REPLACE vô điều kiện | Hủy target data mới | State machine và version |
-| Dùng MIGRATE làm Cluster reshard | Slot owner không đổi | Cluster migration orchestration |
-| Redis Cluster có DB 1 | Lỗi SELECT/target DB | Cluster dùng DB 0 |
-| Source→target network luôn mở | IOERR/firewall | Test server-to-server path |
-| Tắt TLS cho MIGRATE | Rò rỉ payload/secret | Công cụ TLS tương thích |
-| Chỉ nhìn MIGRATE OK | Bỏ sót failover/persistence | Verify data và RPO |
-| Không dự trù RAM COPY | Target OOM/evict | Capacity/headroom |
-| Xóa source trước đối soát | Rollback khó hoặc không thể | Grace period + approval |
-| Retry Java INCR sau timeout | Double count | Idempotency/source of truth |
-| SCAN một node trong Cluster | Thiếu key shard khác | Scan từng primary |
-| In DUMP payload vào log | Lộ PII/secret | Aggregate metadata, redaction |
-| Coi MOVE là transaction đa key | Nửa trạng thái nghiệp vụ | Application protocol |
-| Giả định module RDB tương thích | RESTORE lỗi | Compatibility canary |
+| Assuming `DUMP` includes TTL | Target key lives forever | Read `PTTL`/`PEXPIRETIME` separately |
+| Treating `DUMP` as JSON/text | Corrupts binary payload | Keep `byte[]` intact |
+| Treating `DUMP` as full Redis backup | Missing keys/config/TTLs | Use proper RDB/AOF backup/restore |
+| Passing seconds to `RESTORE` TTL | TTL off by 1000x | TTL is in milliseconds |
+| `RESTORE 0` for nearly expired keys | Unintended persistent key | Distinguish `PTTL` `0`/`-1`/`-2` |
+| `RESTORE REPLACE` on `BUSYKEY` | Overwrites newer version | Use conflict policy / reconciliation |
+| Assuming `MIGRATE` keeps source by default | Unexpectedly deletes source | Pass `COPY` when keeping source |
+| Assuming `COPY` syncs future writes | Target becomes stale | Freeze / delta replay |
+| Treating `KEYS` in `MIGRATE` as a pattern | Fails to match keys | `KEYS` takes literal key names |
+| Treating `timeout` as hard total cap | Command runs longer than expected | Account for idle timeout, bound batches |
+| Treating `IOERR` as nothing transferred | Duplicate keys / lost updates | Inspect both sides |
+| Unconditional retry with `REPLACE` | Destroys newer target data | Stateful workflow and versions |
+| Using `MIGRATE` for Cluster resharding | Slot owner stays unchanged | Use Cluster migration orchestration |
+| Assuming Redis Cluster has DB 1 | `SELECT`/target DB errors | Cluster uses DB 0 only |
+| Assuming source→target network is always open | `IOERR`/firewall blocks | Test server-to-server path |
+| Disabling TLS for `MIGRATE` | Exposes payloads/secrets | Use TLS-capable tooling |
+| Checking only `MIGRATE OK` | Misses failover/persistence | Verify data and RPO |
+| Ignoring RAM headroom for `COPY` | Target OOM/evictions | Capacity plan / headroom |
+| Deleting source before reconciliation | Hard or impossible rollback | Grace period + approval |
+| Retrying Java `INCR` after timeout | Double counting | Idempotency / source of truth |
+| Scanning one node in a Cluster | Misses other shards' keys | Scan every primary |
+| Printing `DUMP` payloads in logs | Leaks PII/secrets | Aggregate metadata, redact |
+| Treating `MOVE` as multi-key transaction | Half-migrated business state | Application-level protocols |
+| Assuming module RDBs always match | `RESTORE` errors | Compatibility canary |
 
-## 37. Checklist production trước và sau khi chuyển key
+## 37. Production Pre- and Post-Migration Checklist
 
-1. Phạm vi namespace và owner được xác nhận.
-2. Source/target endpoint và Redis version được kiểm tra.
-3. Tính năng DUMP/RESTORE/MIGRATE hỗ trợ trong sản phẩm được xác nhận.
-4. Data type/module compatibility test đạt.
-5. TTL semantics được xác định: no TTL/relative/absolute.
-6. Không chuyển PTTL 0 thành RESTORE 0.
-7. Có quy tắc collision rõ ràng, không auto-REPLACE.
-8. Có migration ID, checkpoint và per-key statuses.
-9. Source→target network/TLS/ACL được kiểm thử.
-10. Không dùng credential admin của app để migration.
-11. Target đủ RAM/CPU/network và headroom cho AOF/replication/COW.
-12. Eviction policy tương thích độ quan trọng dữ liệu.
-13. RDB/AOF/backup và restore drill đã được chuẩn bị.
-14. Sentinel/Cluster topology đủ khỏe để thực hiện.
-15. Với Cluster, slot ownership do tooling chính thức quản lý.
-16. Writers, workers, cron, consumers được inventory.
-17. Có freeze writes hoặc delta reconciliation đáng tin.
-18. Có business version và request idempotency khi cần.
-19. Có canary COPY trước cutover.
-20. Key cực lớn có quy trình riêng, không chuyển hàng loạt vô hạn.
-21. SCAN bounded/throttled và biết duplicate/race.
-22. Java dùng byte[] cho DUMP payload.
-23. Không ghi raw DUMP/secret vào logs.
-24. Có error budget, pause/resume/cancel.
-25. IOERR/timeout chuyển sang UNKNOWN và reconciliation.
-26. Không retry REPLACE theo phản xạ.
-27. Xác minh TYPE/value/TTL ở target.
-28. Sau cutover, client chỉ ghi nơi chủ đích.
-29. Quan sát latency/memory/replication/evictions.
-30. Có rollback/restore plan trước khi source bị xóa.
-31. Có đối soát business invariants và side effects.
-32. Có ngày/hạn decommission source có phê duyệt.
-33. Đã thu hồi credential/network rule migration khi hoàn thành.
-34. Đã lưu báo cáo kết quả và những key exception theo retention.
+1. Namespace scope and owner confirmed.
+2. Source/target endpoints and Redis versions checked.
+3. `DUMP`/`RESTORE`/`MIGRATE` support confirmed in product/tier.
+4. Data type and module compatibility tests passed.
+5. TTL semantics defined: no TTL / relative / absolute.
+6. Never convert `PTTL 0` into `RESTORE 0`.
+7. Explicit collision rules in place; no auto-`REPLACE`.
+8. Migration ID, checkpoints, and per-key statuses recorded.
+9. Source→target network/TLS/ACL tested.
+10. App admin credentials not reused for migration.
+11. Target has sufficient RAM/CPU/network plus headroom for AOF/replication/COW.
+12. Eviction policy aligns with data criticality.
+13. RDB/AOF backups and restore drill prepared.
+14. Sentinel/Cluster topology healthy enough to proceed.
+15. For Cluster, slot ownership managed by official tooling.
+16. All writers, workers, cron jobs, and consumers inventoried.
+17. Reliable write freeze or delta reconciliation ready.
+18. Business versions and request idempotency in place where needed.
+19. Canary `COPY` completed prior to cutover.
+20. Huge keys handled with dedicated workflow, not unbounded batches.
+21. `SCAN` bounded/throttled, accounting for duplicates/races.
+22. Java uses `byte[]` for `DUMP` payloads.
+23. No raw `DUMP` payloads or secrets in logs.
+24. Error budget and pause/resume/cancel controls active.
+25. `IOERR`/timeouts transition to `UNKNOWN` and reconciliation.
+26. No reflexive `REPLACE` retries.
+27. `TYPE`/value/TTL verified on target.
+28. Post-cutover, clients write exclusively to intended target.
+29. Latency/memory/replication/evictions monitored.
+30. Rollback/restore plan ready before deleting source.
+31. Business invariants and side effects reconciled.
+32. Source decommission date/window approved.
+33. Migration credentials and network rules revoked upon completion.
+34. Outcome report and key exceptions archived per retention.
 
-## 38. Câu hỏi tự đánh giá
+## 38. Self-Assessment Questions
 
-1. DUMP lưu TTL của key hay không?
-2. DUMP trả RESP loại gì? Vì sao không chuyển nó thành Java String?
-3. Vì sao RESTORE cần kiểm tra checksum và RDB version?
-4. `PTTL=-1` khác `PTTL=-2` như thế nào?
-5. RESTORE ttl=0 có ý nghĩa gì?
-6. Khi nào `ABSTTL` hữu ích hơn TTL tương đối?
-7. `REPLACE` có thực hiện merge dữ liệu không?
-8. `BUSYKEY` có nên tự động retry bằng REPLACE không?
-9. MIGRATE được chạy trên source hay target?
-10. Host/port của MIGRATE là endpoint nào?
-11. `timeout` trong MIGRATE tính bằng đơn vị gì, có chắc là tổng thời gian không?
-12. MIGRATE không COPY sẽ làm gì với source key sau khi target OK?
-13. MIGRATE COPY có tự đồng bộ write tiếp theo không?
-14. Cách dùng `KEYS` nhiều key yêu cầu giá trị đối số key đơn lẻ ra sao?
-15. `AUTH` khác `AUTH2` trong MIGRATE thế nào?
-16. Vì sao Java tới được target không bảo đảm MIGRATE tới được?
-17. Sau `IOERR`, key có thể ở những đâu?
-18. Nếu Java timeout giữa MIGRATE, có thể kết luận command chưa thực hiện không?
-19. `NOKEY` có thể xuất hiện khi source key vừa expire không?
-20. Vì sao DUMP/RESTORE không phải backup database đầy đủ?
-21. Tại sao source/target Redis khác version có thể lỗi restore?
-22. Khi nào Redis module phải có trên target?
-23. Tại sao không dùng MIGRATE thủ công thay Cluster reshard?
-24. Redis Cluster dùng DB index nào?
-25. Tại sao COPY + cutover ngay có thể làm target stale?
-26. Vì sao cần quiesce mọi writer chứ không chỉ API HTTP?
-27. Multi-key workflow cần bảo vệ invariant bằng cách nào?
-28. Vì sao target OK không đủ chứng minh durability qua failover?
-29. PTTLs ở hai node không bằng nhau có nhất thiết là lỗi không?
-30. Một job tốt có những limits/batch checkpoints nào?
-31. DUMP một key 500 MB tác động Java heap/Redis latency thế nào?
-32. Vì sao source đã bị DEL có thể khiến rollback khó?
-33. TTL của session cần policy gì khi migration?
-34. Những metrics nào giúp quyết định pause migration?
-35. Bạn sẽ thiết kế reconciliation sau IOERR như thế nào?
+1. Does `DUMP` include a key's TTL?
+2. What RESP type does `DUMP` return? Why must you not convert it to a Java `String`?
+3. Why does `RESTORE` validate checksums and RDB versions?
+4. How does `PTTL=-1` differ from `PTTL=-2`?
+5. What does `RESTORE` with `ttl=0` mean?
+6. When is `ABSTTL` better than relative TTL?
+7. Does `REPLACE` merge data?
+8. Should `BUSYKEY` trigger an automatic retry with `REPLACE`?
+9. Is `MIGRATE` executed on source or target?
+10. Which endpoint do `MIGRATE`'s `host` and `port` refer to?
+11. What unit is `timeout` in `MIGRATE`, and is it guaranteed to cap total command runtime?
+12. What does `MIGRATE` without `COPY` do to the source key after target returns `OK`?
+13. Does `MIGRATE COPY` automatically sync subsequent writes?
+14. When using multi-key `KEYS`, what must the single-key argument be set to?
+15. How does `AUTH` differ from `AUTH2` in `MIGRATE`?
+16. Why does Java reaching target not guarantee `MIGRATE` can reach target?
+17. After `IOERR`, where might the key exist?
+18. If Java times out mid-`MIGRATE`, can you conclude the command never ran?
+19. Can `NOKEY` happen when a source key just expired?
+20. Why are `DUMP`/`RESTORE` not a full database backup?
+21. Why can differing source/target Redis versions fail restore?
+22. When must Redis modules exist on target?
+23. Why not use manual `MIGRATE` instead of Cluster resharding?
+24. Which DB index does Redis Cluster use?
+25. Why can `COPY` followed immediately by cutover leave target stale?
+26. Why must every writer—not only HTTP APIs—be quiesced?
+27. How should multi-key workflows protect invariants?
+28. Why is target returning `OK` insufficient to prove durability across failover?
+29. Are unequal `PTTL` values across two nodes necessarily an error?
+30. Which limits and checkpoints should a solid migration job include?
+31. How does `DUMP`ing a 500 MB key affect Java heap and Redis latency?
+32. Why does `DEL` on source make rollback harder?
+33. What policy should session TTLs follow during migration?
+34. Which metrics help decide when to pause a migration?
+35. How would you design reconciliation after `IOERR`?
 
-## 39. Tài liệu tham khảo chính thức
+## 39. Official References
 
-- Redis — [DUMP](https://redis.io/docs/latest/commands/dump/): binary serialization, checksum/RDB version và việc payload không chứa expiration.
-- Redis — [RESTORE](https://redis.io/docs/latest/commands/restore/): TTL mili giây, `REPLACE`, `ABSTTL`, `IDLETIME`, `FREQ` và lỗi compatibility.
-- Redis — [MIGRATE](https://redis.io/docs/latest/commands/migrate/): source→target transfer, `COPY`, `REPLACE`, `KEYS`, `AUTH2`, `NOKEY` và `IOERR`.
-- Redis — [PTTL](https://redis.io/docs/latest/commands/pttl/): TTL còn lại trong milliseconds, `-1`/`-2`.
-- Redis — [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/): Unix expiration deadline theo mili giây.
-- Redis — [TYPE](https://redis.io/docs/latest/commands/type/) và [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/): phân loại và ước lượng key size.
-- Redis — [SCAN](https://redis.io/docs/latest/commands/scan/): duyệt keyspace theo cursor và những giới hạn snapshot.
-- Redis — [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): replication bất đồng bộ và hạn chế acknowledged-write durability.
-- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): backup bằng RDB/AOF, fork/COW và khôi phục.
-- Redis — [Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/): slot migration, redis-cli --cluster reshard/import và kiểm tra cluster.
-- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): 16.384 slots, ASK/MOVED, migration state và failover.
-- Redis — [Jedis client](https://redis.io/docs/latest/develop/clients/jedis/): thao tác Redis từ Java và lựa chọn API kết nối.
-- Redis — [Redis security/ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/): quyền source/target, user, command/key restrictions.
+- Redis — [DUMP](https://redis.io/docs/latest/commands/dump/): binary serialization, checksum/RDB version, and omission of expiration.
+- Redis — [RESTORE](https://redis.io/docs/latest/commands/restore/): millisecond TTL, `REPLACE`, `ABSTTL`, `IDLETIME`, `FREQ`, and compatibility errors.
+- Redis — [MIGRATE](https://redis.io/docs/latest/commands/migrate/): source→target transfer, `COPY`, `REPLACE`, `KEYS`, `AUTH2`, `NOKEY`, and `IOERR`.
+- Redis — [PTTL](https://redis.io/docs/latest/commands/pttl/): remaining TTL in milliseconds, `-1`/`-2`.
+- Redis — [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/): Unix expiration deadline in milliseconds.
+- Redis — [TYPE](https://redis.io/docs/latest/commands/type/) and [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/): key classification and size estimation.
+- Redis — [SCAN](https://redis.io/docs/latest/commands/scan/): cursor-based keyspace iteration and snapshot limitations.
+- Redis — [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): asynchronous replication and acknowledged-write durability limits.
+- Redis — [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/): RDB/AOF backups, fork/COW, and recovery.
+- Redis — [Scale with Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/): slot migration, `redis-cli --cluster reshard/import`, and cluster checks.
+- Redis — [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): 16,384 slots, `ASK`/`MOVED`, migration state, and failover.
+- Redis — [Jedis client](https://redis.io/docs/latest/develop/clients/jedis/): operating Redis from Java and connection API choices.
+- Redis — [Redis security/ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/): source/target permissions, users, and command/key restrictions.
 
-**Kết luận:** `DUMP` trả payload nhị phân của **giá trị một key nhưng không có TTL**; `RESTORE` tái tạo value với TTL do caller quyết định và có thể ghi đè nếu dùng `REPLACE`; `MIGRATE` cho source tự chuyển key và thường xóa nguồn sau khi target OK, trừ `COPY`. Những tiện ích này **không tự tạo backup toàn database, snapshot nhất quán đa key hoặc distributed transaction**. Khi xảy ra `IOERR`/timeout, phải đối chiếu cả hai Redis thay vì retry/REPLACE mù. Migration an toàn cần preflight version/module/ACL/TLS/RAM, bounded batches, xử lý TTL và collision, freeze/delta reconcile, canary, validation, rollback và giám sát. Với Redis Cluster, hãy dùng quy trình reshard chính thức để bảo vệ slot ownership và tính đúng đắn của ứng dụng Java.
-
-
+**Conclusion:** `DUMP` returns a binary payload of **a key's value without its TTL**; `RESTORE` recreates the value with a caller-supplied TTL and can overwrite when `REPLACE` is given; `MIGRATE` lets source transfer keys directly and normally deletes source after target `OK`, unless `COPY` is used. These utilities **do not automatically create full-database backups, multi-key consistent snapshots, or distributed transactions**. Upon `IOERR`/timeouts, reconcile both Redis instances instead of blindly retrying with `REPLACE`. Safe migration requires preflight checks across versions/modules/ACLs/TLS/RAM, bounded batches, proper TTL and collision handling, write freezes or delta reconciliation, canaries, validation, rollback plans, and monitoring. For Redis Cluster, use official resharding workflows to protect slot ownership and Java application correctness.

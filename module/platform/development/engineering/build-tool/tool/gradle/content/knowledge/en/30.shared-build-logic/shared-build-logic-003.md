@@ -1,18 +1,18 @@
-# buildSrc trong Gradle: cấu trúc, dependencies và ảnh hưởng tới build
+# `buildSrc` in Gradle: Structure, Dependencies, and Build Impact
 
-## 1. buildSrc là gì và khi nào nên dùng?
+## 1. What is `buildSrc` and when should it be used?
 
-Khi repository Gradle có nhiều modules, các build scripts thường lặp cùng cấu hình Java toolchain, compiler options, test tasks, publishing hoặc kiểm tra chất lượng. Nếu copy-paste trong `app/build.gradle.kts`, `lib/build.gradle.kts` và nhiều module khác, mỗi lần nâng cấp sẽ phải sửa nhiều nơi và dễ xuất hiện những module có policy khác nhau mà không ai nhận ra.
+When a Gradle repository has multiple modules, build scripts often repeat the same Java toolchain, compiler options, test tasks, publishing, or quality check configurations. Copy-pasting across `app/build.gradle.kts`, `lib/build.gradle.kts`, and many other modules forces every upgrade to touch multiple places and easily leaves some modules with inconsistent policies without anyone noticing.
 
-**`buildSrc`** là một thư mục đặc biệt tại **root của Gradle build**. Khi nhận diện thư mục `buildSrc/`, Gradle xem nó như một **build độc lập được quản lý ngầm**, biên dịch code và precompiled scripts ở đó trước khi những **project build scripts** của main build cần dùng chúng, rồi đưa output lên build-script classpath. Nhờ vậy bạn có thể:
+**`buildSrc`** is a special directory at the **root of a Gradle build**. When Gradle detects a `buildSrc/` directory, it treats it as an **implicitly managed independent build**, compiles code and precompiled scripts there before any **project build scripts** of the main build need them, and puts the output onto the build-script classpath. As a result, you can:
 
-- Đưa helper Java/Kotlin/Groovy classes dùng bởi Gradle scripts vào một chỗ.
-- Tạo custom task types và plugin implementations.
-- Định nghĩa **precompiled script convention plugins** để subprojects áp dụng bằng plugin ID ngắn.
-- Viết unit tests hoặc Gradle TestKit tests cho build logic như một project Gradle bình thường.
-- Giảm việc lặp cấu hình và tránh `subprojects { ... }` tác động ngầm lên tất cả project.
+- Centralize Java/Kotlin/Groovy helper classes used by Gradle scripts in one place.
+- Create custom task types and plugin implementations.
+- Define **precompiled script convention plugins** so subprojects apply them by a short plugin ID.
+- Write unit tests or Gradle TestKit tests for build logic like a normal Gradle project.
+- Reduce configuration duplication and avoid `subprojects { ... }` implicitly mutating every project.
 
-Ví dụ:
+Example:
 
 ```text
 workspace/
@@ -30,7 +30,7 @@ workspace/
     └── src/main/java/...
 ```
 
-File `buildSrc/src/main/kotlin/java-conventions.gradle.kts`, khi buildSrc áp dụng plugin `kotlin-dsl`, được Gradle biên dịch thành plugin có ID `java-conventions`. Các module có thể dùng:
+The file `buildSrc/src/main/kotlin/java-conventions.gradle.kts`, when `buildSrc` applies the `kotlin-dsl` plugin, is compiled by Gradle into a plugin with ID `java-conventions`. Modules can use:
 
 ```kotlin
 plugins {
@@ -38,65 +38,65 @@ plugins {
 }
 ```
 
-mà **không phải thêm `includeBuild("buildSrc")`** trong root Settings. Đây là khác biệt quan trọng với included build có tên thông thường như `build-logic`.
+without **having to add `includeBuild("buildSrc")`** in root Settings. This is an important difference from an ordinary included build such as `build-logic`.
 
-**Giới hạn quan trọng:** buildSrc chứa **logic dùng để xây dự án**, không phải source runtime của ứng dụng. Class từ `buildSrc` được đưa vào classpath của Gradle scripts, **không tự thêm vào Java application's `compileClasspath` hay `runtimeClasspath`**.
+**Important limitation:** `buildSrc` contains **logic used to build the project**, not runtime source code for the application. Classes from `buildSrc` are placed on the Gradle scripts' classpath, **not automatically added to the Java application's `compileClasspath` or `runtimeClasspath`**.
 
-### Mục tiêu sau bài học
+### Learning objectives
 
-Bạn sẽ biết cấu trúc `buildSrc`, cơ chế tự phát hiện/biên dịch, Gradle classpaths, repositories/dependencies/version catalogs riêng, cách dùng helper Java 17, cách tạo convention plugins Kotlin và Groovy, ảnh hưởng lên Configuration Cache/incremental build/classloaders, cách test buildSrc, các lỗi phổ biến và khi nào nên chuyển sang included build `build-logic`.
+You will learn the structure of `buildSrc`, auto-detection/compilation mechanics, Gradle classpaths, isolated repositories/dependencies/version catalogs, how to use a Java 17 helper, how to create Kotlin and Groovy convention plugins, impacts on Configuration Cache/incremental builds/classloaders, how to test `buildSrc`, common pitfalls, and when to migrate to an included build `build-logic`.
 
-## 2. buildSrc không phải một subproject bình thường
+## 2. `buildSrc` is not an ordinary subproject
 
-Phân biệt ba loại thành phần:
+Distinguish three kinds of components:
 
-| Loại | Cách tham gia build | Công dụng |
+| Kind | How it joins the build | Purpose |
 | --- | --- | --- |
-| `:app`, `:lib` | `include(":app", ":lib")` trong root Settings. | Modules tạo application/library artifacts. |
-| `buildSrc/` | Được Gradle tự phát hiện tại root. | Tạo các compiled build logic classes/plugins cho project scripts. |
-| `build-logic/` | Được khai báo tường minh với `includeBuild(...)`, thường trong `pluginManagement`. | Included build cung cấp versioned/structured plugins với classpath scope rõ hơn. |
+| `:app`, `:lib` | `include(":app", ":lib")` in root Settings. | Modules producing application/library artifacts. |
+| `buildSrc/` | Auto-detected by Gradle at the root. | Produces compiled build logic classes/plugins for project scripts. |
+| `build-logic/` | Explicitly declared with `includeBuild(...)`, usually in `pluginManagement`. | Included build providing versioned/structured plugins with clearer classpath scope. |
 
-Vì là **build riêng**, `buildSrc` có thể chứa:
-- `buildSrc/build.gradle.kts` hoặc `buildSrc/build.gradle`.
-- `buildSrc/settings.gradle.kts`/`settings.gradle` nếu cần Settings riêng.
-- `src/main/java`, `src/main/kotlin`, `src/main/groovy` tùy plugin.
-- `src/main/resources` cho resource metadata.
-- `src/test/java` hoặc `src/test/kotlin` và tương đương để test build logic.
-- Repositories, plugins, dependencies, sourceSets và tasks riêng.
+Because it is a **separate build**, `buildSrc` can contain:
+- `buildSrc/build.gradle.kts` or `buildSrc/build.gradle`.
+- `buildSrc/settings.gradle.kts`/`settings.gradle` if separate Settings are needed.
+- `src/main/java`, `src/main/kotlin`, `src/main/groovy` depending on plugins.
+- `src/main/resources` for resource metadata.
+- `src/test/java` or `src/test/kotlin` and equivalents for testing build logic.
+- Its own repositories, plugins, dependencies, sourceSets, and tasks.
 
-Nó **không** được khai báo `include(":buildSrc")` trong Settings của main build. Nếu bạn đặt `buildSrc` ở một folder không phải root build đang chạy, nó không trở thành build logic dùng chung chỉ nhờ cái tên. Muốn rõ ràng xuyên builds, dùng included build.
+It is **not** declared with `include(":buildSrc")` in the main build's Settings. If you place `buildSrc` in a folder that is not the root of the running build, it does not become shared build logic just because of its name. For clarity across builds, use an included build.
 
-### 2.1. Vòng đời giản lược
+### 2.1. Simplified lifecycle
 
-Khi chạy `./gradlew :app:run`:
+When running `./gradlew :app:run`:
 
-1. Gradle khởi chạy bằng Gradle Wrapper/JVM phù hợp và xử lý Settings.
-2. Gradle nhận diện `buildSrc`, cấu hình build logic và biên dịch hoặc lấy output/cache khi cần.
-3. Những classes/plugins của buildSrc được thêm vào classpath cho root/subproject **build scripts**.
-4. Main build scripts được cấu hình; modules có thể import helper hoặc apply plugin từ buildSrc.
-5. Gradle lên task graph và chạy những tasks cần để build/test/run app.
+1. Gradle launches using the appropriate Gradle Wrapper/JVM and processes Settings.
+2. Gradle detects `buildSrc`, configures the build logic, and compiles or fetches outputs/cache as needed.
+3. Classes/plugins from `buildSrc` are added to the classpath of root/subproject **build scripts**.
+4. Main build scripts are configured; modules can import helpers or apply plugins from `buildSrc`.
+5. Gradle builds the task graph and executes the tasks required to build/test/run the app.
 
-Đừng diễn giải là “Gradle luôn compile lại toàn bộ buildSrc mỗi lần chạy”. Incremental compilation, up-to-date checks và caching có thể tránh công việc khi inputs không đổi. Nhưng khi **code hoặc dependency của buildSrc** thay đổi, Gradle phải xem xét lại nhiều tầng vì classpath của project build scripts đã đổi.
+Do not interpret this as "Gradle always recompiles all of `buildSrc` on every run." Incremental compilation, up-to-date checks, and caching can avoid work when inputs have not changed. However, when **`buildSrc` code or dependencies** change, Gradle must reconsider multiple layers because the classpath of project build scripts has changed.
 
-### 2.2. buildSrc không tự làm Settings plugin
+### 2.2. `buildSrc` cannot act as a Settings plugin automatically
 
-Trong các Gradle builds hiện đại, buildSrc compiled code được làm sẵn cho **project build scripts**. Không nên dựa vào nó để resolve một plugin dùng ngay ở **root `settings.gradle.kts`** trước khi buildSrc được chuẩn bị. Với Settings plugins, cách rõ hơn là dùng published plugin hoặc một plugin-producing included build được khai báo trong `pluginManagement { includeBuild("...") }`.
+In modern Gradle builds, `buildSrc` compiled code is made available to **project build scripts**. Do not rely on it to resolve a plugin used immediately inside **root `settings.gradle.kts`** before `buildSrc` is prepared. For Settings plugins, the cleaner approach is a published plugin or a plugin-producing included build declared in `pluginManagement { includeBuild("...") }`.
 
-## 3. Có thể chia sẻ những loại build logic nào?
+## 3. What kinds of build logic can be shared?
 
-**Helper class:** Một Java/Kotlin helper kiểm tra format, đặt conventions, tạo ID hoặc xác định file paths được script gọi. Dễ test, nhưng nếu mỗi module vẫn lặp cấu hình tasks/plugins thì chưa thay thế được convention plugin.
+**Helper class:** A Java/Kotlin helper that validates formats, enforces naming conventions, builds IDs, or computes file paths called by scripts. Easy to test, though if every module still repeats task/plugin configuration it does not replace a convention plugin.
 
-**Precompiled script plugin:** Một `*.gradle.kts` hoặc `*.gradle` nằm trong plugin source set, được Gradle compile thành plugin với ID suy từ filename/package. Nó thích hợp cho Java conventions, test settings, publishing defaults và logic khai báo đơn giản.
+**Precompiled script plugin:** A `*.gradle.kts` or `*.gradle` file in a plugin source set, compiled by Gradle into a plugin whose ID is derived from filename/package. Well suited for Java conventions, test settings, publishing defaults, and simple declarative logic.
 
-**Binary Gradle plugin:** Class implement `Plugin<Project>`, có extensions, task types với `Property<T>`, work actions, validation và tests. Phù hợp với build logic phức tạp, yêu cầu typed API hoặc chia sẻ qua nhiều repositories.
+**Binary Gradle plugin:** A class implementing `Plugin<Project>`, with extensions, task types using `Property<T>`, work actions, validation, and tests. Suited for complex build logic, typed API requirements, or sharing across multiple repositories.
 
-Cả ba có thể nằm trong buildSrc. Với quy mô lớn, **Gradle Best Practices** hiện nay khuyến nghị xem một included build `build-logic` là vị trí ưu tiên cho reusable plugins và conventions vì có ranh giới classloader/dependency tốt hơn.
+All three can live inside `buildSrc`. At larger scale, **Gradle Best Practices** currently recommends preferring an included build `build-logic` for reusable plugins and conventions due to better classloader/dependency boundaries.
 
-## 4. Demo A — Java 17 helper class trong buildSrc
+## 4. Demo A — Java 17 helper class in `buildSrc`
 
-Đầu tiên tạo một project **không có dependency bên ngoài**, dùng `buildSrc` để cung cấp class Java cho Gradle script. Demo A độc lập với Demo B ở phần sau; không kết hợp cả hai cấu hình buildSrc trong cùng project mà không chủ động thiết kế lại.
+First, create a project **with no external dependencies**, using `buildSrc` to provide a Java class to a Gradle script. Demo A is independent of Demo B later on; do not combine both `buildSrc` configurations in the same project without intentionally redesigning it.
 
-### 4.1. Cấu trúc files
+### 4.1. File layout
 
 ```text
 buildsrc-helper-lab/
@@ -117,9 +117,9 @@ rootProject.name = "buildsrc-helper-lab"
 include(":app")
 ```
 
-Root `build.gradle.kts` có thể rỗng nếu root không cần plugins/tasks. Không thêm `include(":buildSrc")`: Gradle tự phát hiện special directory.
+Root `build.gradle.kts` can be empty if root needs no plugins/tasks. Do not add `include(":buildSrc")`: Gradle auto-detects the special directory.
 
-### 4.2. buildSrc/build.gradle.kts
+### 4.2. `buildSrc/build.gradle.kts`
 
 ```kotlin
 plugins {
@@ -133,9 +133,9 @@ java {
 }
 ```
 
-Java Library plugin biên dịch Java code trong `buildSrc/src/main/java`. Vì ví dụ chỉ dùng Java standard library, buildSrc không cần khai báo `repositories`/`dependencies`. Đặt Java toolchain 17 **cho buildSrc** không tự đặt Java 17 cho mọi application module.
+The Java Library plugin compiles Java code in `buildSrc/src/main/java`. Since the example only uses the Java standard library, `buildSrc` does not need to declare `repositories`/`dependencies`. Setting Java toolchain 17 **for `buildSrc`** does not automatically set Java 17 for every application module.
 
-### 4.3. buildSrc/src/main/java/demo/build/BuildText.java
+### 4.3. `buildSrc/src/main/java/demo/build/BuildText.java`
 
 ```java
 package demo.build;
@@ -160,7 +160,7 @@ public final class BuildText {
 }
 ```
 
-Đây là Java 17 code hợp lệ, biên dịch/chạy **không cần Gradle**:
+This is valid Java 17 code that compiles and runs **without Gradle**:
 
 ```bash
 mkdir -p manual-out
@@ -168,15 +168,15 @@ javac --release 17 -d manual-out buildSrc/src/main/java/demo/build/BuildText.jav
 java -cp manual-out demo.build.BuildText
 ```
 
-Stdout **chính xác**:
+**Exact** stdout:
 
 ```text
 DEMO:JAVA17
 ```
 
-`javac --release 17` bảo đảm Java language/bytecode/API level của class. Nhưng compile bằng `javac` chưa chứng minh Gradle đã phát hiện buildSrc; bước tiếp theo dùng class ngay trong `app/build.gradle.kts`.
+`javac --release 17` enforces the class's Java language/bytecode/API level. Compiling with `javac` does not prove Gradle detected `buildSrc`, though; the next step uses the class directly inside `app/build.gradle.kts`.
 
-### 4.4. app/build.gradle.kts
+### 4.4. `app/build.gradle.kts`
 
 ```kotlin
 import demo.build.BuildText
@@ -219,41 +219,41 @@ public final class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew -q :app:printBuildLabel
 ./gradlew -q :app:run
 ```
 
-Stdout của **`printBuildLabel`**:
+Stdout of **`printBuildLabel`**:
 
 ```text
 APP:JAVA17
 ```
 
-Stdout của **`:app:run`** khi dùng launcher Java 17:
+Stdout of **`:app:run`** when using a Java 17 launcher:
 
 ```text
 APP_RUNTIME=17
 ```
 
-Hai dòng này đến từ hai ngữ cảnh khác nhau:
-- `BuildText` thuộc build logic, được Gradle scripts/task sử dụng.
-- `demo.app.Main` thuộc application code, chạy trong Java process của task `run`.
+These two lines come from two different contexts:
+- `BuildText` belongs to build logic, used by Gradle scripts/tasks.
+- `demo.app.Main` belongs to application code, running in the `run` task's Java process.
 
-Nếu bạn thêm `import demo.build.BuildText;` vào `app/src/main/java/demo/app/Main.java`, JavaCompile của app **không tự thấy class** chỉ vì nó tồn tại trong buildSrc. Muốn dùng chung class runtime, hãy chuyển logic đó thành Java library module và khai báo `implementation(project(":..."))` phù hợp, thay vì phụ thuộc ngược vào buildSrc.
+If you add `import demo.build.BuildText;` to `app/src/main/java/demo/app/Main.java`, the app's `JavaCompile` **will not automatically see the class** just because it exists in `buildSrc`. To share runtime classes, extract that logic into a Java library module and declare the appropriate `implementation(project(":..."))`, instead of reverse-depending on `buildSrc`.
 
-### 4.5. Groovy DSL thay thế cho Demo A
+### 4.5. Groovy DSL alternative for Demo A
 
-Giữ nguyên các Java classes. Thay `settings.gradle.kts` bằng **`settings.gradle`**:
+Keep the Java classes unchanged. Replace `settings.gradle.kts` with **`settings.gradle`**:
 
 ```groovy
 rootProject.name = 'buildsrc-helper-lab'
 include 'app'
 ```
 
-Thay `buildSrc/build.gradle.kts` bằng **`buildSrc/build.gradle`**:
+Replace `buildSrc/build.gradle.kts` with **`buildSrc/build.gradle`**:
 
 ```groovy
 plugins {
@@ -295,13 +295,13 @@ tasks.register('printBuildLabel') {
 }
 ```
 
-Stdout vẫn là `APP:JAVA17` và `APP_RUNTIME=17` trong môi trường Java 17 phù hợp. Kotlin DSL và Groovy DSL là **hai lựa chọn build scripts khác nhau**, không phải hai đoạn cùng dán vào một file.
+Stdout remains `APP:JAVA17` and `APP_RUNTIME=17` in a matching Java 17 environment. Kotlin DSL and Groovy DSL are **two distinct build script options**, not two snippets pasted into the same file.
 
-## 5. Demo B — convention plugin để chia sẻ Java 17 configuration
+## 5. Demo B — convention plugin to share Java 17 configuration
 
-Một helper class tốt để tái sử dụng thuật toán, nhưng vẫn có thể phải copy nhiều block cấu hình tasks/plugins. Convention plugin giải quyết vấn đề này tốt hơn. Demo B có `:lib` và `:app`, cả hai áp dụng chung `java-conventions`.
+A helper class is good for reusing algorithms, but you may still have to copy many task/plugin configuration blocks. Convention plugins solve this better. Demo B has `:lib` and `:app`, both applying a shared `java-conventions`.
 
-### 5.1. Cấu trúc
+### 5.1. Structure
 
 ```text
 buildsrc-convention-lab/
@@ -324,7 +324,7 @@ rootProject.name = "buildsrc-convention-lab"
 include(":lib", ":app")
 ```
 
-### 5.2. buildSrc/build.gradle.kts
+### 5.2. `buildSrc/build.gradle.kts`
 
 ```kotlin
 plugins {
@@ -336,9 +336,9 @@ repositories {
 }
 ```
 
-`kotlin-dsl` hỗ trợ phát triển Kotlin-based Gradle build logic, đồng thời xử lý compilation của `*.gradle.kts` precompiled script plugins trong `src/main/kotlin`. Repositories của buildSrc được khai báo cho **build riêng này**; nếu CI hạn chế mạng, dùng approved mirror/cache tương ứng.
+`kotlin-dsl` supports developing Kotlin-based Gradle build logic and handles compiling `*.gradle.kts` precompiled script plugins in `src/main/kotlin`. `buildSrc` repositories are declared for **this separate build**; if CI restricts network access, use the corresponding approved mirror/cache.
 
-### 5.3. buildSrc/src/main/kotlin/java-conventions.gradle.kts
+### 5.3. `buildSrc/src/main/kotlin/java-conventions.gradle.kts`
 
 ```kotlin
 plugins {
@@ -352,12 +352,12 @@ java {
 }
 ```
 
-Gradle biên dịch precompiled plugin với ID **`java-conventions`** suy từ filename. Plugin áp dụng `java-library` và Java toolchain 17. Không cần khai báo một `gradlePlugin { plugins {...} }` chỉ để tạo ID cho precompiled script plugin.
+Gradle compiles the precompiled plugin with ID **`java-conventions`** inferred from the filename. The plugin applies `java-library` and Java toolchain 17. You do not need to declare `gradlePlugin { plugins {...} }` just to generate an ID for a precompiled script plugin.
 
-Có thể bổ sung compiler encoding và target một cách tập trung:
+Compiler encoding and target can be added centrally:
 
 ```kotlin
-// Phần thêm vào cuối java-conventions.gradle.kts nếu cần.
+// Optional addition at the bottom of java-conventions.gradle.kts if needed.
 import org.gradle.api.tasks.compile.JavaCompile
 
 tasks.withType<JavaCompile>().configureEach {
@@ -366,9 +366,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Đây là snippet **minh họa bổ sung**: các import trong file script thật nên đặt ở đầu file, trước `plugins`. Với toolchain 17, `--release 17` phù hợp; khi dùng compiler/toolchain version khác, phải kiểm tra mục tiêu compatibility. Không cần đoạn này để chạy lab cơ bản.
+This is an **illustrative supplementary snippet**: imports in a real script file should be placed at the top of the file, before `plugins`. With toolchain 17, `--release 17` fits; when using other compiler/toolchain versions, check compatibility targets. This snippet is not required to run the basic lab.
 
-### 5.4. lib/build.gradle.kts và Java library
+### 5.4. `lib/build.gradle.kts` and Java library
 
 ```kotlin
 plugins {
@@ -391,9 +391,9 @@ public final class Greeting {
 }
 ```
 
-Module `lib` nhận `java-library` plugin và Java 17 toolchain từ convention. Không lặp lại cùng cấu hình trong `lib/build.gradle.kts`.
+Module `lib` receives the `java-library` plugin and Java 17 toolchain from the convention. The configuration is not repeated in `lib/build.gradle.kts`.
 
-### 5.5. app/build.gradle.kts và Java application
+### 5.5. `app/build.gradle.kts` and Java application
 
 ```kotlin
 plugins {
@@ -426,9 +426,9 @@ public final class Main {
 }
 ```
 
-`implementation(project(":lib"))` đưa production classes từ `:lib` vào app. **BuildSrc không làm việc này**. `application` plugin cung cấp task `run`; convention cung cấp `java-library` và Java toolchain.
+`implementation(project(":lib"))` brings production classes from `:lib` into the app. **`buildSrc` does not do this.** The `application` plugin provides the `run` task; the convention provides `java-library` and the Java toolchain.
 
-### 5.6. Chạy và xác minh
+### 5.6. Run and verify
 
 ```bash
 ./gradlew -q javaToolchains
@@ -436,16 +436,16 @@ public final class Main {
 ./gradlew -q :app:run
 ```
 
-Stdout của **application** khi launcher là Java 17:
+**Application** stdout when the launcher is Java 17:
 
 ```text
 Hello, Gradle!
 runtime.major=17
 ```
 
-Các Gradle task logs, repository resolution và `javaToolchains` outputs sẽ thay đổi theo môi trường. Không ghi nhớ một output Gradle dài cố định; chỉ hai dòng `System.out.println` trên là output được Java code xác định.
+Gradle task logs, repository resolution, and `javaToolchains` output will vary by environment. Do not memorize a fixed long Gradle output; only the two `System.out.println` lines above are deterministic output from the Java code.
 
-Có thể compile hai classes thủ công với JDK 17 khi đã tạo files:
+You can compile both classes manually with JDK 17 once the files are created:
 
 ```bash
 mkdir -p out
@@ -455,18 +455,18 @@ javac --release 17 -d out \
 java -cp out demo.Main
 ```
 
-Nếu lệnh `java` dùng JDK/JRE 17 thì stdout cũng gồm hai dòng trên. Nếu runtime trên PATH là Java 21, dòng thứ hai sẽ là `runtime.major=21`; vì thế **Java toolchain Gradle và PATH runtime không phải một khái niệm**.
+If the `java` command uses JDK/JRE 17, stdout will likewise consist of the two lines above. If the runtime on `PATH` is Java 21, the second line will be `runtime.major=21`; therefore, **Gradle's Java toolchain and the `PATH` runtime are not the same concept**.
 
-### 5.7. Groovy DSL cho convention plugin
+### 5.7. Groovy DSL for the convention plugin
 
-Giữ nguyên Java sources. Dùng **`settings.gradle`**:
+Keep the Java sources unchanged. Use **`settings.gradle`**:
 
 ```groovy
 rootProject.name = 'buildsrc-convention-lab'
 include 'lib', 'app'
 ```
 
-Dùng **`buildSrc/build.gradle`**:
+Use **`buildSrc/build.gradle`**:
 
 ```groovy
 plugins {
@@ -517,26 +517,26 @@ application {
 }
 ```
 
-`groovy-gradle-plugin` compile `*.gradle` scripts trong `src/main/groovy` thành precompiled plugins; Kotlin dùng `kotlin-dsl` và `*.gradle.kts` trong `src/main/kotlin`. Với cả hai, plugin ID `java-conventions` và hành vi application là như nhau.
+`groovy-gradle-plugin` compiles `*.gradle` scripts in `src/main/groovy` into precompiled plugins; Kotlin uses `kotlin-dsl` and `*.gradle.kts` in `src/main/kotlin`. In both cases, the `java-conventions` plugin ID and application behavior are the same.
 
-## 6. Từ helper sang convention plugin: ưu và nhược điểm
+## 6. From helper to convention plugin: pros and cons
 
-Một helper `BuildText.label` hỗ trợ logic tái sử dụng, nhưng nếu mọi module vẫn lặp `java { toolchain { ... } }` hoặc `tasks.test { ... }` thì duplication vẫn còn.
+A helper like `BuildText.label` helps reuse algorithms, yet every module may still duplicate `java { toolchain { ... } }` or `tasks.test { ... }` blocks.
 
-Convention plugin:
-- Đóng gói **cấu hình** có thể áp dụng bằng plugin ID.
-- Giúp scripts ngắn, dễ nhận biết một module có tuân thủ policy nào.
-- Cho phép quản lý một nơi khi đổi toolchain/test settings.
-- Dễ có test riêng và IDE support.
-- Giảm nhu cầu block `allprojects { ... }`/`subprojects { ... }` cấu hình tràn lan.
+Convention plugins:
+- Package **configuration** that can be applied by plugin ID.
+- Keep scripts short and make it obvious which policies a module obeys.
+- Allow single-place updates when changing toolchain/test settings.
+- Easily support dedicated tests and IDE assistance.
+- Reduce the need for sprawling `allprojects { ... }`/`subprojects { ... }` blocks.
 
-Tuy nhiên cần chia plugin theo vai trò thực. Library và application có thể khác Java target, test suites hoặc artifact packaging. Android/Kotlin/Scala/native builds có settings riêng. Không áp đặt một “super-conventions” plugin cho mọi module nếu scope của nó không phù hợp.
+However, split plugins by actual role. Libraries and applications may differ in Java targets, test suites, or artifact packaging. Android/Kotlin/Scala/native builds have their own settings. Do not force one "super-conventions" plugin onto every module when its scope does not fit.
 
-## 7. Dependencies của buildSrc: ranh giới classpath quan trọng nhất
+## 7. Dependencies of `buildSrc`: the most important classpath boundary
 
-**BuildSrc dependencies thuộc build logic classpath**, không phải production runtime classpath.
+**`buildSrc` dependencies belong to the build logic classpath**, not the production runtime classpath.
 
-Giả sử `buildSrc/build.gradle.kts` có:
+Suppose `buildSrc/build.gradle.kts` has:
 
 ```kotlin
 plugins {
@@ -553,9 +553,9 @@ dependencies {
 }
 ```
 
-Lúc này Kotlin/Java code trong **buildSrc** có thể gọi Commons Lang3 nếu source/API tương thích. Nhưng Java source trong `app/src/main/java` **không tự có** `org.apache.commons.lang3.StringUtils`.
+Now Kotlin/Java code inside **`buildSrc`** can call Commons Lang3 if source/APIs are compatible. However, Java source in `app/src/main/java` **does not automatically get** `org.apache.commons.lang3.StringUtils`.
 
-Để app dùng Commons Lang3 ở runtime, phải khai báo trong **`app/build.gradle.kts`**:
+For the app to use Commons Lang3 at runtime, declare it in **`app/build.gradle.kts`**:
 
 ```kotlin
 repositories {
@@ -567,27 +567,27 @@ dependencies {
 }
 ```
 
-Hai dependencies trùng tọa độ nhưng được resolve trong **hai builds/contexts khác nhau**. Một build dùng helper ở configuration phase, một build dùng library trong application. Không nhầm `buildSrc` với `src/main/java` của app.
+Both dependencies share coordinates but are resolved in **two different builds/contexts**. One build uses the helper in the configuration phase; the other uses the library inside the application. Do not confuse `buildSrc` with the app's `src/main/java`.
 
-### 7.1. Ba classpaths cần nhớ
+### 7.1. Three classpaths to remember
 
-| Classpath | Chứa gì? | Ai dùng? |
+| Classpath | What does it contain? | Who uses it? |
 | --- | --- | --- |
-| BuildSrc compile/runtime classpaths | Gradle API, Kotlin/Groovy runtime theo plugin, external build logic libraries. | Biên dịch và chạy classes/plugins trong buildSrc. |
-| Project build-script classpath | Gradle DSL/Plugins, compiled buildSrc outputs/deps được Gradle phơi bày. | Cấu hình app/lib tasks, repositories, plugins. |
-| Production app compile/runtime classpaths | `implementation`, `api`, `runtimeOnly` và project dependencies. | `javac`/Java application/test processes. |
+| `buildSrc` compile/runtime classpaths | Gradle API, Kotlin/Groovy runtime per plugin, external build logic libraries. | Compiling and running classes/plugins inside `buildSrc`. |
+| Project build-script classpath | Gradle DSL/Plugins, compiled `buildSrc` outputs/deps exposed by Gradle. | Configuring `app`/`lib` tasks, repositories, plugins. |
+| Production app compile/runtime classpaths | `implementation`, `api`, `runtimeOnly`, and project dependencies. | `javac`/Java application/test processes. |
 
-Tài liệu Gradle chỉ rõ buildSrc output được đưa lên classpath của project build scripts; **không có nghĩa mọi class đó sẽ nằm trong application JAR**.
+Gradle documentation makes clear that `buildSrc` outputs are placed on the classpath of project build scripts; **that does not mean those classes end up inside the application JAR**.
 
-### 7.2. Rủi ro classloader và dependency version conflict
+### 7.2. Classloader risks and dependency version conflicts
 
-Vì buildSrc classes/dependencies xuất hiện rộng trong script classpath, một số version conflicts có thể xuất hiện giữa plugin jars, Gradle API và thư viện mà buildSrc kéo theo. Triệu chứng như `NoSuchMethodError` hoặc `ClassNotFoundException` ở **Gradle configuration phase** không nhất thiết liên quan production dependencies.
+Because `buildSrc` classes/dependencies appear broadly on script classpaths, version conflicts can arise between plugin JARs, the Gradle API, and libraries pulled in by `buildSrc`. Symptoms such as `NoSuchMethodError` or `ClassNotFoundException` during the **Gradle configuration phase** are not necessarily related to production dependencies.
 
-Một dependency thêm “cho tiện” vào buildSrc có thể khiến nhiều scripts phải resolve lại classpath hoặc không tương thích với plugin khác. Giữ buildSrc dependencies nhỏ, versioned và tested; đừng copy `implementation` list của app vào buildSrc.
+A dependency added "for convenience" to `buildSrc` can force many scripts to re-resolve their classpaths or conflict with another plugin. Keep `buildSrc` dependencies small, versioned, and tested; do not copy the app's `implementation` list into `buildSrc`.
 
-## 8. Repositories của buildSrc không tự kế thừa root
+## 8. `buildSrc` repositories are not automatically inherited from root
 
-Root `settings.gradle.kts` có thể viết:
+Root `settings.gradle.kts` might say:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -597,7 +597,7 @@ dependencyResolutionManagement {
 }
 ```
 
-Nhưng buildSrc là build riêng. Không nên giả định nó luôn có đúng repositories, pluginManagement, credentials hoặc version catalogs của root. Nếu buildSrc cần external plugin/library, cấu hình đúng trong **buildSrc**:
+However, `buildSrc` is a separate build. Do not assume it always gets the root's exact repositories, `pluginManagement`, credentials, or version catalogs. If `buildSrc` needs external plugins/libraries, configure them properly inside **`buildSrc`**:
 
 ```kotlin
 // buildSrc/settings.gradle.kts
@@ -615,13 +615,13 @@ dependencyResolutionManagement {
 }
 ```
 
-Ví dụ dùng public repositories vì dễ học; CI enterprise có thể thay bằng internal mirrors và credentials được quản lý. Không đưa token/password vào Git.
+The example uses public repositories for ease of learning; enterprise CI can substitute internal mirrors and managed credentials. Never commit tokens/passwords to Git.
 
-**Nhận biết lỗi:** Main `implementation(...)` resolve được nhưng `buildSrc:compileKotlin` fail `Could not resolve...` thì thường cần xem **buildSrc repositories/dependencies**, không sửa app's repositories.
+**Recognizing the error:** If main `implementation(...)` resolves fine while `buildSrc:compileKotlin` fails with `Could not resolve...`, check **`buildSrc` repositories/dependencies** instead of modifying the app's repositories.
 
-## 9. Root version catalog có tự xuất hiện trong buildSrc không?
+## 9. Does the root version catalog automatically appear in `buildSrc`?
 
-**Không.** `gradle/libs.versions.toml` của root được Gradle import theo Settings của main build, còn buildSrc có Settings riêng. Muốn dùng chung catalog, khai báo trong **`buildSrc/settings.gradle.kts`**:
+**No.** Root's `gradle/libs.versions.toml` is imported by Gradle under the main build's Settings, whereas `buildSrc` has its own Settings. To share the catalog, declare it in **`buildSrc/settings.gradle.kts`**:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -633,7 +633,7 @@ dependencyResolutionManagement {
 }
 ```
 
-Giả sử file TOML có alias thích hợp, `buildSrc/build.gradle.kts` có thể sử dụng catalog để khai báo dependency:
+Assuming the TOML file contains the matching alias, `buildSrc/build.gradle.kts` can then use the catalog to declare dependencies:
 
 ```kotlin
 dependencies {
@@ -641,18 +641,18 @@ dependencies {
 }
 ```
 
-Đây là snippet **có điều kiện**, không tự chạy nếu alias `commons-lang3` chưa có trong TOML. Khi buildSrc có own `gradle/libs.versions.toml`, chú ý không tạo duplicate catalog definition.
+This is a **conditional** snippet that will not run if the `commons-lang3` alias is not yet in the TOML file. When `buildSrc` has its own `gradle/libs.versions.toml`, take care not to create duplicate catalog definitions.
 
-### 9.1. Plugin aliases trong precompiled scripts
+### 9.1. Plugin aliases in precompiled scripts
 
-Điểm dễ nhầm: trong `plugins { ... }` của **precompiled script plugin**, việc dùng `alias(libs.plugins.somePlugin)` không giống `plugins` block của root project. Theo Gradle Version Catalog docs, precompiled script plugin không truy cập plugin catalog aliases trực tiếp ở block đó.
+A common point of confusion: inside `plugins { ... }` of a **precompiled script plugin**, using `alias(libs.plugins.somePlugin)` does not work like the root project's `plugins` block. Per Gradle Version Catalog documentation, precompiled script plugins cannot access plugin catalog aliases directly in that block.
 
-Cách được khuyến nghị khi apply external plugin:
+The recommended approach when applying an external plugin:
 
-1. Khai báo **plugin implementation artifact** làm `implementation` dependency của buildSrc.
-2. Apply **plugin ID không kèm version** trong precompiled script plugin.
+1. Declare the **plugin implementation artifact** as an `implementation` dependency of `buildSrc`.
+2. Apply the **plugin ID without a version** in the precompiled script plugin.
 
-Ví dụ minh họa lấy từ Gradle docs (không phải một bài thực hành Docker hoàn chỉnh):
+Illustrative example from Gradle docs (not a complete Docker lab):
 
 ```kotlin
 // buildSrc/build.gradle.kts
@@ -676,15 +676,15 @@ plugins {
 }
 ```
 
-Version của external plugin ở **buildSrc dependency declaration**; `plugins { id(...) }` trong precompiled plugin chỉ áp dụng plugin. `6.4.0` là version ví dụ trong tài liệu, **không phải khẳng định plugin này là bản mới nhất hoặc phù hợp mọi Gradle version**.
+The external plugin's version lives in the **`buildSrc` dependency declaration**; `plugins { id(...) }` in the precompiled plugin only applies the plugin. `6.4.0` is an example version from documentation, **not an assertion that this plugin is the latest or compatible with every Gradle version**.
 
-## 10. Test buildSrc là một build riêng
+## 10. Testing `buildSrc` as a separate build
 
-Bạn có thể viết unit tests cho helper classes hoặc TestKit tests cho behavior của convention/binary plugins. Một phần cần nhớ: **chạy root `check` không mặc nhiên chạy mọi unit test riêng của buildSrc**. BuildSrc code cần được biên dịch để main build dùng, nhưng team nên có QA gate riêng cho build logic.
+You can write unit tests for helper classes or TestKit tests for convention/binary plugin behavior. One detail to remember: **running root `check` does not automatically run all separate unit tests inside `buildSrc`**. `buildSrc` code must be compiled for the main build to use it, yet teams should maintain a separate QA gate for build logic.
 
-### 10.1. Java 17 smoke test độc lập
+### 10.1. Standalone Java 17 smoke test
 
-Dựa trên helper `BuildText.java` của Demo A, tạo một file **`BuildTextCheck.java`** ở root (dùng để thử Java class, không phải tự động JUnit test):
+Based on `BuildText.java` from Demo A, create a **`BuildTextCheck.java`** file at the root (to test the Java class, not an automated JUnit test):
 
 ```java
 import demo.build.BuildText;
@@ -703,7 +703,7 @@ public final class BuildTextCheck {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 mkdir -p test-out
@@ -719,10 +719,10 @@ Stdout:
 BUILD_LOGIC_TEST_OK
 ```
 
-Đây là test Java thủ công cho thuật toán, **không có Gradle/JUnit task**. Khi phát triển buildSrc production, hãy đặt JUnit tests dưới `buildSrc/src/test/java` và cấu hình test dependencies của buildSrc:
+This is a manual Java test for the algorithm, **with no Gradle/JUnit task**. When developing production `buildSrc`, place JUnit tests under `buildSrc/src/test/java` and configure `buildSrc`'s test dependencies:
 
 ```kotlin
-// Bổ sung vào buildSrc/build.gradle.kts phù hợp plugin test hiện có.
+// Add to buildSrc/build.gradle.kts alongside the active test plugin.
 repositories {
     mavenCentral()
 }
@@ -737,76 +737,76 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Khi đã có các test sources hợp lệ, CI có thể chạy:
+Once valid test sources exist, CI can run:
 
 ```bash
 ./gradlew -p buildSrc test
 ./gradlew -p buildSrc check
 ```
 
-Đó là **test của buildSrc build**, không phải `:app:test`. Với included build `build-logic` cũng nên chạy tests của chính included build.
+Those are **tests of the `buildSrc` build**, not `:app:test`. Likewise, with an included build `build-logic`, you should run the included build's own tests.
 
-### 10.2. Gradle TestKit cho plugin behavior
+### 10.2. Gradle TestKit for plugin behavior
 
-Nếu convention plugin cần đảm bảo task configuration, plugin application hoặc generated outputs, JUnit test chỉ kiểm tra helper có thể chưa đủ. Gradle TestKit tạo temporary build và gọi `GradleRunner` để test plugin như consumer sẽ dùng; có thể assert task outcome/output.
+If a convention plugin needs to guarantee task configuration, plugin application, or generated outputs, JUnit tests checking only helpers may not be enough. Gradle TestKit creates a temporary build and invokes `GradleRunner` to test the plugin as a consumer would use it; you can assert task outcomes/output.
 
-TestKit phải được cấu hình trong plugin development project (thường có `java-gradle-plugin`), dùng thư mục tạm và Gradle version/test configuration phù hợp. **Không coi một `BuildText.main` pass là toàn bộ convention plugin functional test đã đạt.**
+TestKit must be configured in the plugin development project (usually with `java-gradle-plugin`), using a temporary directory and compatible Gradle version/test configuration. **Do not treat a passing `BuildText.main` as passing a full convention plugin functional test.**
 
-## 11. Tác động tới configuration phase và build performance
+## 11. Impact on the configuration phase and build performance
 
-Tài liệu **Gradle Best Practices** khuyên ưu tiên included `build-logic` cho build logic lớn vì buildSrc có scope classpath lớn. Một thay đổi trong buildSrc có thể ảnh hưởng cấu hình của **nhiều modules**, kể cả những modules không trực tiếp dùng helper vừa sửa.
+**Gradle Best Practices** documentation recommends preferring included `build-logic` for large build logic because `buildSrc` has a broad classpath scope. A change in `buildSrc` can affect the configuration of **many modules**, even modules that do not directly use the edited helper.
 
-Tuy nhiên cần phân biệt:
+However, distinguish the layers:
 
-| Tầng | BuildSrc thay đổi có thể tác động thế nào? |
+| Layer | How might a `buildSrc` change affect it? |
 | --- | --- |
-| BuildSrc compilation | Source/dependency inputs đổi thì tasks buildSrc có thể recompile hoặc lấy từ cache. |
-| Kotlin/Groovy build scripts | Compiled script classpath đổi, có thể phải compile/configure lại. |
-| Configuration Cache | buildSrc sources/build scripts/intermediate outputs là configuration inputs, có thể invalidate cache entry. |
-| Task graph/configuration time | Cache miss khiến project configuration cần chạy lại. |
-| `:app:compileJava`/`:lib:test` | Task inputs/up-to-date checks độc lập; **không chắc chắn mọi task rerun** chỉ vì buildSrc đổi. |
+| `buildSrc` compilation | When source/dependency inputs change, `buildSrc` tasks may recompile or pull from cache. |
+| Kotlin/Groovy build scripts | Compiled script classpath changes, potentially requiring recompilation/reconfiguration. |
+| Configuration Cache | `buildSrc` sources/build scripts/intermediate outputs are configuration inputs and can invalidate cache entries. |
+| Task graph/configuration time | A cache miss forces project configuration to run again. |
+| `:app:compileJava`/`:lib:test` | Task inputs/up-to-date checks are independent; **not every task is guaranteed to rerun** just because `buildSrc` changed. |
 
-**Đừng nói quá:** “Mọi thay đổi buildSrc bắt Gradle biên dịch lại tất cả Java code” là không chính xác. Vấn đề lớn nhất là **script classpath/configuration invalidation scope**. Một build có nhiều modules/plugins có thể mất đáng kể thời gian cấu hình dù task compilation/test outputs vẫn UP-TO-DATE.
+**Do not overstate it:** claiming "Every `buildSrc` change forces Gradle to recompile all Java code" is inaccurate. The biggest issue is **script classpath/configuration invalidation scope**. A build with many modules/plugins can spend significant configuration time even when compilation/test outputs remain `UP-TO-DATE`.
 
-### 11.1. Ví dụ ảnh hưởng lan rộng
+### 11.1. Example of wide impact
 
-Một monorepo có 80 modules, nhưng một helper buildSrc chỉ được gọi ở 3 modules. Khi sửa helper:
-- BuildSrc compile output thay đổi.
-- Các project scripts chia sẻ buildSrc classpath có thể mất cache reuse.
-- Nhiều modules có thể phải được cấu hình lại.
-- Những JavaCompile tasks có inputs không đổi vẫn có thể UP-TO-DATE.
+A monorepo has 80 modules, while a `buildSrc` helper is only called in 3 modules. When editing the helper:
+- `buildSrc` compile output changes.
+- Project scripts sharing the `buildSrc` classpath may lose cache reuse.
+- Many modules may have to be reconfigured.
+- `JavaCompile` tasks whose inputs did not change can still remain `UP-TO-DATE`.
 
-Nếu helper chuyển vào plugin của included build và chỉ 3 modules apply plugin đó, scope classpath/build invalidation **có thể nhỏ hơn**. Cải thiện không bảo đảm mọi lần; cần đo theo project thực tế.
+If the helper is moved into a plugin in an included build and only the 3 modules apply that plugin, the classpath/build invalidation scope **may be smaller**. Improvement is not guaranteed in every case; measure on the actual project.
 
-### 11.2. Configuration Cache khác Build Cache
+### 11.2. Configuration Cache vs Build Cache
 
-| Cache | Chức năng |
+| Cache | Function |
 | --- | --- |
-| **Configuration Cache** | Lưu/reuse trạng thái configuration và task graph khi inputs không đổi. |
-| **Build Cache** | Lưu/reuse outputs của cacheable tasks khi inputs hash phù hợp. |
-| **Incremental compilation** | Compile phần source liên quan thay vì toàn bộ khi compiler có đủ thông tin. |
-| **Dependency cache** | Lưu resolved module artifacts/metadata. |
+| **Configuration Cache** | Stores/reuses configuration state and the task graph when inputs do not change. |
+| **Build Cache** | Stores/reuses outputs of cacheable tasks when input hashes match. |
+| **Incremental compilation** | Compiles affected sources instead of everything when the compiler has enough info. |
+| **Dependency cache** | Stores resolved module artifacts/metadata. |
 
-Đừng thấy output `FROM-CACHE` rồi kết luận Configuration Cache reused; hai cache có điều kiện và log riêng. Cũng không nên tắt tất cả caching để “chữa” plugin invalidation khi chưa xác định nguyên nhân.
+Do not see `FROM-CACHE` in output and conclude the Configuration Cache was reused; the two caches have separate conditions and logs. Nor should you disable all caching to "fix" plugin invalidation before finding the root cause.
 
-## 12. Kiểm tra Configuration Cache với buildSrc
+## 12. Checking Configuration Cache with `buildSrc`
 
-Chạy hai lần:
+Run twice:
 
 ```bash
 ./gradlew :app:run --configuration-cache
 ./gradlew :app:run --configuration-cache
 ```
 
-Nếu build logic đáp ứng requirements và không có input nào thay đổi, lần sau Gradle có thể báo **configuration cache reused**. Sau khi đổi source của `buildSrc`, entry có thể bị invalidated vì Gradle theo dõi buildSrc trong configuration inputs.
+If the build logic meets requirements and no inputs change, on the second run Gradle may report **configuration cache reused**. After editing `buildSrc` sources, the entry may be invalidated because Gradle tracks `buildSrc` as a configuration input.
 
-Trong Gradle hiện hành, có thể bật qua `org.gradle.configuration-cache=true` trong `gradle.properties`, nhưng lab chỉ cần flag. **Đừng hard-code stdout Gradle**, vì cache state, Gradle version và machine khác nhau.
+In current Gradle versions, it can be enabled via `org.gradle.configuration-cache=true` in `gradle.properties`, though the lab only needs the flag. **Do not hard-code Gradle stdout**, because cache state, Gradle version, and machine differ.
 
-### 12.1. Custom tasks cần Property/Provider API
+### 12.1. Custom tasks need the Property/Provider API
 
-Trong build logic tốt, task inputs/outputs nên được khai báo theo Gradle APIs như `@Input`, `@OutputFile`, `Property<String>`, `RegularFileProperty`. Đừng giữ tham chiếu tới `Project` hoặc script instance trong task actions rồi mong Configuration Cache serialize an toàn.
+In good build logic, task inputs/outputs should be declared with Gradle APIs like `@Input`, `@OutputFile`, `Property<String>`, and `RegularFileProperty`. Do not hold references to `Project` or script instances in task actions and expect Configuration Cache to serialize them safely.
 
-**Ví dụ Java custom task type mang tính khái niệm**:
+**Conceptual Java custom task type example**:
 
 ```java
 package demo.build;
@@ -827,9 +827,9 @@ public abstract class PrintLabelTask extends DefaultTask {
 }
 ```
 
-**Đây là code cần Gradle API classpath**, không phải một chương trình có thể compile bằng `javac` chỉ với JDK. Để chứa Java Gradle plugin/task types, buildSrc có thể dùng plugin `java-gradle-plugin` hoặc cấu hình Gradle API dependency phù hợp; Demo A trước đó không cần Gradle API vì chỉ dùng Java standard library.
+**This code requires the Gradle API classpath**, not a program compilable with `javac` using only the JDK. To host Java Gradle plugin/task types, `buildSrc` can apply the `java-gradle-plugin` plugin or configure the appropriate Gradle API dependency; Demo A earlier did not need the Gradle API because it only used the Java standard library.
 
-Khi type đã nằm trên script classpath, có thể đăng ký:
+Once the type is on the script classpath, it can be registered:
 
 ```kotlin
 import demo.build.PrintLabelTask
@@ -839,13 +839,13 @@ tasks.register<PrintLabelTask>("printGreeting") {
 }
 ```
 
-Khi task được đăng ký đúng và chạy:
+When properly registered and executed:
 
 ```text
 HELLO_FROM_BUILDSRC
 ```
 
-`@Input Property` giúp Gradle theo dõi state và serializable task configuration. Trái lại, mã như:
+`@Input Property` lets Gradle track state and serialize task configuration. Conversely, code like:
 
 ```kotlin
 tasks.register("badTask") {
@@ -855,47 +855,47 @@ tasks.register("badTask") {
 }
 ```
 
-có thể vi phạm Configuration Cache vì task action tham chiếu `Project` ở execution time. Nên gán project name vào task property ở configuration time và chỉ đọc `Property` trong `@TaskAction`.
+can violate Configuration Cache because the task action references `Project` at execution time. Assign the project name to a task property at configuration time and read only `Property` inside `@TaskAction`.
 
-### 12.2. Đọc environment, external process và files
+### 12.2. Reading environment, external processes, and files
 
-Nếu build logic đọc environment/version/commit:
-- Dùng `providers.gradleProperty("...")`, `providers.environmentVariable("...")` và `providers.fileContents(...)` khi phù hợp.
-- Với external process ở configuration phase, cân nhắc `ValueSource` hoặc đưa data từ CI thành build property có input tracking.
-- Không chạy shell/network bất ngờ ở configuration time nếu có thể trì hoãn tới task execution.
-- Không in credentials/secrets ra task logs hoặc đưa chúng vào output artifacts.
+If build logic reads environment/version/commit data:
+- Use `providers.gradleProperty("...")`, `providers.environmentVariable("...")`, and `providers.fileContents(...)` where appropriate.
+- For external processes in the configuration phase, consider `ValueSource` or passing data from CI as a build property with input tracking.
+- Do not run unexpected shell/network calls at configuration time if they can be deferred to task execution.
+- Do not print credentials/secrets to task logs or embed them into output artifacts.
 
-Configuration Cache theo dõi nhiều loại inputs nhưng plugin/task vẫn phải tuân thủ requirements. Khi có report lỗi, sửa chính logic khiến việc serialize hoặc tracking không an toàn; không biến `--configuration-cache-problems=warn` thành policy lâu dài chỉ để build xanh.
+Configuration Cache tracks many kinds of inputs, yet plugins/tasks must still obey its rules. When errors are reported, fix the logic causing unsafe serialization or tracking; do not make `--configuration-cache-problems=warn` a permanent policy just to get a green build.
 
-## 13. Vì sao Gradle khuyên build-logic included build trong project lớn?
+## 13. Why does Gradle recommend an included build `build-logic` in large projects?
 
-Gradle Best Practices hiện hành nói **included build**, thường tên `build-logic`, là cách nên ưu tiên cho reusable build logic của dự án lớn. `buildSrc` thuận tiện để prototype nhưng có một số đánh đổi:
+Current Gradle Best Practices states that an **included build**, commonly named `build-logic`, is the preferred way to organize reusable build logic in large projects. `buildSrc` is convenient for prototyping, with several tradeoffs:
 
-1. Compiled output/dependencies của buildSrc xuất hiện rộng trên classpath project scripts, làm tăng invalidation.
-2. Classloader và dependency resolution của buildSrc có những khác biệt subtle so với included plugin builds.
-3. Khó phân chia nhiều convention plugins thành những classpaths được attach theo nhu cầu từng module.
-4. Build logic settings/credentials/dependencies có thể bị hiểu nhầm là root build config.
-5. Không tự có một versioned plugin artifact để share across repositories.
-6. Dùng plugin trong Settings có thể cần cơ chế pluginManagement khác với buildSrc.
-7. Code build logic không có tests/ownership rõ sẽ trở thành “thư viện tiện ích ngầm” khó bảo trì.
+1. Compiled outputs/dependencies of `buildSrc` appear widely on project script classpaths, increasing invalidation.
+2. Classloaders and dependency resolution of `buildSrc` have subtle differences from included plugin builds.
+3. Hard to split multiple convention plugins into separate classpaths attached per module need.
+4. Build logic settings/credentials/dependencies can be mistaken for root build config.
+5. Does not naturally produce a versioned plugin artifact for sharing across repositories.
+6. Using plugins inside Settings may require different `pluginManagement` mechanics than `buildSrc`.
+7. Build logic code without clear tests/ownership easily becomes an unmaintainable "implicit utility library."
 
-**Không có nghĩa buildSrc đã bị xóa hoặc bị cấm.** Với một repo nhỏ, một convention plugin, ít thay đổi và CI nhanh, buildSrc có thể là giải pháp đơn giản, hiệu quả. Nên quyết định bằng requirements và profiling thực tế.
+**That does not mean `buildSrc` has been removed or forbidden.** For a small repo with one convention plugin, few changes, and fast CI, `buildSrc` can be a simple, effective choice. Decide based on requirements and actual profiling.
 
-### 13.1. Bảng so sánh
+### 13.1. Comparison table
 
-| Tiêu chí | buildSrc | Included build `build-logic` |
+| Criterion | `buildSrc` | Included build `build-logic` |
 | --- | --- | --- |
-| Đăng ký trong root Settings | Tự nhận diện theo tên ở root. | Cần `includeBuild` hoặc `pluginManagement.includeBuild`. |
-| Script classpath | BuildSrc output sẵn cho root/subproject scripts. | Plugin classpath gắn nơi plugin được apply. |
-| Scope invalidation | Có thể rộng khi buildSrc đổi. | Có thể nhỏ hơn với plugins/modules chia nhỏ. |
-| Dependency/Version Catalog | Của buildSrc riêng. | Của included build riêng. |
-| Unit/TestKit tests | Có thể viết trong buildSrc. | Có thể viết trong included build. |
-| Chia sẻ ngoài repo | Thường phải copy/refactor/publish. | Dễ tách plugin package để dùng nhiều builds. |
-| Prototype đơn giản | Rất tiện. | Setup nhiều hơn. |
+| Registration in root Settings | Auto-detected by name at root. | Requires `includeBuild` or `pluginManagement.includeBuild`. |
+| Script classpath | `buildSrc` output available to root/subproject scripts. | Plugin classpath attached where the plugin is applied. |
+| Invalidation scope | Can be wide when `buildSrc` changes. | Can be narrower with granular plugins/modules. |
+| Dependency/Version Catalog | `buildSrc`'s own. | Included build's own. |
+| Unit/TestKit tests | Can be written in `buildSrc`. | Can be written in the included build. |
+| Sharing outside repo | Usually requires copying/refactoring/publishing. | Easier to extract plugin package for reuse across builds. |
+| Simple prototyping | Very convenient. | More setup. |
 
-## 14. Migration từ buildSrc sang build-logic included build
+## 14. Migrating from `buildSrc` to a `build-logic` included build
 
-Giữ convention plugin từ Demo B nhưng di chuyển sang included build rõ ràng:
+Keep the convention plugin from Demo B, but move it into an explicit included build:
 
 ```text
 buildsrc-convention-lab/
@@ -959,34 +959,34 @@ java {
 }
 ```
 
-`app/build.gradle.kts` và `lib/build.gradle.kts` **giữ nguyên** `id("java-conventions")`. Plugin được resolve thông qua `pluginManagement.includeBuild("build-logic")`.
+`app/build.gradle.kts` and `lib/build.gradle.kts` **keep** `id("java-conventions")` unchanged. The plugin is resolved via `pluginManagement.includeBuild("build-logic")`.
 
-### 14.1. Tại sao nên dùng pluginManagement.includeBuild?
+### 14.1. Why use `pluginManagement.includeBuild`?
 
-Included builds có nhiều vai trò (develop libraries together, compose repositories, share plugins). Khi một build **cung cấp plugins dùng trong `plugins { ... }`**, khai báo trong `pluginManagement` của root Settings thể hiện rõ mục đích plugin resolution. Với Settings plugins được áp dụng ngay trong Settings file, điều này đặc biệt quan trọng.
+Included builds serve several roles (developing libraries together, composing repositories, sharing plugins). When a build **provides plugins used in `plugins { ... }`**, declaring it inside `pluginManagement` of root Settings clearly signals plugin resolution. For Settings plugins applied right inside the Settings file, this is especially important.
 
-**Không thêm `includeBuild("buildSrc")`** để “tối ưu” buildSrc. Với included build mới, tên và đường dẫn `build-logic` phải khớp file tree thật.
+**Do not add `includeBuild("buildSrc")`** to "optimize" `buildSrc`. With a new included build, the name and path `build-logic` must match the real directory tree.
 
-### 14.2. Bẫy migration: helper classes mất khả năng import trực tiếp
+### 14.2. Migration trap: helper classes lose direct importability
 
-Một điểm rất dễ quên: ở buildSrc, project build scripts có thể import `demo.build.BuildText` **trực tiếp**. Khi chuyển class đó sang included build `build-logic`, class **không còn tự ở trên script classpath** của mọi module. Chỉ những plugin outputs được resolve/apply qua plugin mechanism mới hiện diện theo contract.
+An easy-to-miss point: with `buildSrc`, project build scripts could import `demo.build.BuildText` **directly**. When moving that class into included build `build-logic`, the class **is no longer automatically on the script classpath** of every module. Only plugin outputs resolved/applied through the plugin mechanism are exposed per contract.
 
-Do đó, nếu nhiều scripts đang gọi static helpers, cần chuyển behavior đó thành convention plugin/extension/task type API hoặc khai báo plugin classpath phù hợp. Không được di chuyển folder rồi giả định imports vẫn compile.
+Therefore, if multiple scripts call static helpers, convert that behavior into a convention plugin/extension/task type API or declare an appropriate plugin classpath. Do not simply move the folder and assume imports will still compile.
 
-### 14.3. Lộ trình migration thực tế
+### 14.3. Practical migration roadmap
 
-1. Liệt kê các convention plugins và helpers trong buildSrc.
-2. Phân nhóm theo vai trò: Java library/application/test/publish.
-3. Tạo `build-logic` với Settings, plugin build, repositories, dependencies riêng.
-4. Chuyển precompiled plugins vào `src/main/kotlin` hoặc `src/main/groovy`.
-5. Khai báo `pluginManagement.includeBuild("build-logic")` ở root.
-6. Giữ hoặc sửa plugin IDs ở modules để trỏ đúng plugin.
-7. Chuyển direct helper imports thành plugin/extension API khi cần.
-8. Chạy buildSrc/plugin tests, Java compile/test và CLI smoke tests.
-9. Đo performance/configuration-cache reuse trước và sau.
-10. Tránh giữ hai plugins cùng ID trong buildSrc và build-logic vì resolution/ownership sẽ mơ hồ.
+1. Inventory convention plugins and helpers in `buildSrc`.
+2. Group them by role: Java library/application/test/publish.
+3. Create `build-logic` with its own Settings, plugin build, repositories, and dependencies.
+4. Move precompiled plugins into `src/main/kotlin` or `src/main/groovy`.
+5. Declare `pluginManagement.includeBuild("build-logic")` at the root.
+6. Keep or update plugin IDs in modules to point to the right plugin.
+7. Convert direct helper imports into plugin/extension APIs where needed.
+8. Run `buildSrc`/plugin tests, Java compile/test, and CLI smoke tests.
+9. Measure performance/configuration-cache reuse before and after.
+10. Avoid keeping two plugins with the same ID in both `buildSrc` and `build-logic` because resolution/ownership will be ambiguous.
 
-### 14.4. Groovy included build tương đương
+### 14.4. Groovy included build equivalent
 
 **Root `settings.gradle`**:
 
@@ -1029,140 +1029,140 @@ java {
 }
 ```
 
-Project build scripts Groovy vẫn dùng `plugins { id 'java-conventions' }`. Đây là một cấu trúc khác buildSrc, mặc dù cùng source convention logic.
+Groovy project build scripts still use `plugins { id 'java-conventions' }`. This is a different structure from `buildSrc`, even though the source convention logic is the same.
 
-## 15. Tác động lên CI, Gradle Wrapper và môi trường phát triển
+## 15. Impact on CI, Gradle Wrapper, and development environments
 
-Một team sử dụng buildSrc nên quản lý hai lớp JDK:
-- **JVM chạy Gradle**: phải tương thích với Gradle Wrapper/plugins.
-- **Toolchain của buildSrc và application tasks**: theo `java.toolchain` của từng build/module.
+A team using `buildSrc` should manage two JDK layers:
+- **JVM running Gradle**: must be compatible with the Gradle Wrapper/plugins.
+- **Toolchains of `buildSrc` and application tasks**: governed by each build/module's `java.toolchain`.
 
-Không có gì bảo đảm buildSrc và app tự có cùng Java toolchain nếu không cấu hình. Với Kotlin DSL buildSrc, version Kotlin/Gradle APIs do `kotlin-dsl`/Gradle distribution quản lý và nên kiểm tra tương thích plugin/Gradle/JDK trước upgrade.
+Nothing guarantees `buildSrc` and the app automatically share the same Java toolchain unless configured. With Kotlin DSL `buildSrc`, Kotlin/Gradle API versions are managed by `kotlin-dsl`/the Gradle distribution and should be checked for plugin/Gradle/JDK compatibility before upgrading.
 
-CI nên:
-- Sử dụng Gradle Wrapper của repository.
-- Cài hoặc provision JDK toolchains cần thiết.
-- Kiểm thử build logic **riêng**: `./gradlew -p buildSrc check` khi dùng buildSrc; hoặc tests của included build.
-- Chạy main app/library `check`, integration tests theo policy.
-- Chạy `--configuration-cache` trong một test workflow khi dự án muốn tận dụng tính năng này.
-- Đảm bảo approved plugin repositories/mirrors và credentials không hard-code.
-- Không coi việc compile buildSrc thành công là đủ để chứng minh plugin conventions hoạt động ở consumer project.
+CI should:
+- Use the repository's Gradle Wrapper.
+- Install or provision required JDK toolchains.
+- Test build logic **separately**: `./gradlew -p buildSrc check` when using `buildSrc`, or the included build's tests.
+- Run main app/library `check` and integration tests per policy.
+- Run `--configuration-cache` in a test workflow when the project wants to leverage that feature.
+- Ensure approved plugin repositories/mirrors and no hard-coded credentials.
+- Not treat `buildSrc` compiling successfully as sufficient proof that plugin conventions work in consumer projects.
 
-### 15.1. Đo performance thay vì đoán
+### 15.1. Measure performance instead of guessing
 
-Một kịch bản benchmark:
-1. Chạy một clean build (sau khi Gradle caches lạnh nếu muốn đo cold).
-2. Chạy lại cùng tasks để đo up-to-date/cache reuse.
-3. Sửa một convention script trong buildSrc; đo configuration time và task work.
-4. Chuyển convention vào included build; chạy cùng tình huống với cùng Gradle/JDK/dependencies.
-5. So sánh median time nhiều runs, số scripts recompiled, number of tasks executed/UP-TO-DATE/FROM-CACHE, configuration cache status.
+A benchmark scenario:
+1. Run a clean build (after cold Gradle caches if measuring cold builds).
+2. Re-run the same tasks to measure up-to-date/cache reuse.
+3. Edit a convention script in `buildSrc`; measure configuration time and task work.
+4. Move the convention to an included build; run the same scenario with identical Gradle/JDK/dependencies.
+5. Compare median times over multiple runs, number of scripts recompiled, tasks executed/`UP-TO-DATE`/`FROM-CACHE`, and configuration cache status.
 
-Không tuyên bố một migration luôn nhanh hơn theo tỷ lệ cố định. Với project nhỏ, lợi ích của included build có thể chủ yếu là code ownership/classpath boundaries.
+Do not claim a migration is always faster by a fixed percentage. For small projects, the benefit of an included build may primarily be code ownership/classpath boundaries.
 
-## 16. Troubleshooting buildSrc
+## 16. Troubleshooting `buildSrc`
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| `Unresolved reference: BuildText` trong Gradle Kotlin script | Class/package/import sai, file không nằm `buildSrc/src/main`, hoặc buildSrc compile lỗi. | Kiểm tra paths, `./gradlew -p buildSrc build`, log compiler. |
-| `Plugin [id: 'java-conventions'] was not found` | Script plugin sai tên/vị trí/DSL plugin, hoặc migration included build thiếu pluginManagement.includeBuild. | Kiểm tra `src/main/kotlin/*.gradle.kts`, `kotlin-dsl` và Settings. |
-| `Could not resolve ...` trong buildSrc | BuildSrc thiếu repositories, network/credentials/mirror. | Kiểm tra buildSrc Settings/build file, không sửa nhầm root app repos. |
-| `Unresolved reference: libs` ở buildSrc | Root version catalog không tự được share. | Import catalog trong buildSrc Settings hoặc dùng dependency notation tường minh. |
-| `alias(libs.plugins...)` không dùng được trong precompiled script | Plugin alias access limitation của plugin source set. | Thêm plugin implementation dependency và apply ID không version. |
-| Build scripts thấy helper nhưng `Main.java` không import được | buildSrc là build script classpath, không phải app compileClasspath. | Tách logic runtime thành library module với `implementation`. |
-| Plugin configuration báo `NoSuchMethodError` | Plugin/Gradle API version/classloader dependency conflict. | Kiểm tra buildSrc dependency versions và compatibility matrix. |
-| Đổi buildSrc khiến nhiều modules reconfigure | Shared script classpath invalidation. | Đo CC/cache và cân nhắc included build scope nhỏ. |
-| `:app:compileJava` không chạy được vì buildSrc lỗi | BuildSrc compile xảy ra trước khi project build scripts dùng nó. | Sửa buildSrc compiler/dependencies trước. |
-| Root `check` pass nhưng buildSrc tests chưa chạy | Chỉ compile build logic, không mặc nhiên chạy test suite riêng. | CI chạy `-p buildSrc check`. |
-| Configuration Cache fail | Task action capture `Project`, nonserializable state hoặc undeclared inputs. | Đọc report, dùng Property/Provider/ValueSource APIs. |
-| `No matching toolchains found` cho buildSrc | JDK version của buildSrc không tìm thấy/provision. | Kiểm tra `javaToolchains` và JDK setup. |
-| BuildSrc plugin và build-logic plugin trùng ID | Hai sources plugin có khả năng resolution conflict. | Chỉ giữ một nguồn ID và kiểm tra explicit inclusion. |
-| Custom Java task compile lỗi `DefaultTask` không tìm thấy | Chưa có Gradle API compile classpath đúng. | Dùng `java-gradle-plugin` hoặc Gradle API dependency. |
-| External plugin đã thêm trong root mà convention plugin không thấy | BuildSrc là build độc lập, external plugin implementation thiếu. | Đưa plugin implementation dependency vào buildSrc. |
-| Runtime Java của app khác Gradle Daemon JDK | Java toolchain và daemon JVM là hai context. | Kiểm tra `./gradlew --version`, `javaToolchains`, `:app:run`. |
+| `Unresolved reference: BuildText` in Gradle Kotlin script | Wrong class/package/import, file not under `buildSrc/src/main`, or `buildSrc` compile error. | Check paths, `./gradlew -p buildSrc build`, and compiler logs. |
+| `Plugin [id: 'java-conventions'] was not found` | Wrong script plugin name/location/DSL plugin, or included build migration missing `pluginManagement.includeBuild`. | Check `src/main/kotlin/*.gradle.kts`, `kotlin-dsl`, and Settings. |
+| `Could not resolve ...` in `buildSrc` | `buildSrc` missing repositories, network/credentials/mirror issues. | Check `buildSrc` Settings/build file; do not mistakenly edit root app repos. |
+| `Unresolved reference: libs` in `buildSrc` | Root version catalog is not shared automatically. | Import catalog in `buildSrc` Settings or use explicit dependency notation. |
+| `alias(libs.plugins...)` unusable in precompiled script | Plugin alias access limitation in plugin source sets. | Add plugin implementation dependency and apply ID without version. |
+| Build scripts see helper, but `Main.java` cannot import it | `buildSrc` is build script classpath, not app `compileClasspath`. | Extract runtime logic into a library module with `implementation`. |
+| Plugin configuration throws `NoSuchMethodError` | Plugin/Gradle API version/classloader dependency conflict. | Check `buildSrc` dependency versions and compatibility matrix. |
+| Editing `buildSrc` causes many modules to reconfigure | Shared script classpath invalidation. | Measure CC/cache and consider smaller-scoped included build. |
+| `:app:compileJava` cannot run due to `buildSrc` error | `buildSrc` compiles before project build scripts use it. | Fix `buildSrc` compiler/dependencies first. |
+| Root `check` passes, but `buildSrc` tests haven't run | Main build only compiles build logic, does not run its separate test suite by default. | Have CI run `-p buildSrc check`. |
+| Configuration Cache fails | Task action captures `Project`, nonserializable state, or undeclared inputs. | Read report, use `Property`/`Provider`/`ValueSource` APIs. |
+| `No matching toolchains found` for `buildSrc` | JDK version for `buildSrc` not found/provisioned. | Check `javaToolchains` and JDK setup. |
+| `buildSrc` plugin and `build-logic` plugin share the same ID | Two plugin sources causing potential resolution conflict. | Keep only one source per ID and check explicit inclusion. |
+| Custom Java task compile error `DefaultTask` not found | Missing proper Gradle API compile classpath. | Use `java-gradle-plugin` or Gradle API dependency. |
+| External plugin added in root, yet convention plugin cannot see it | `buildSrc` is an independent build, missing external plugin implementation. | Add the plugin implementation dependency to `buildSrc`. |
+| App's Java runtime differs from Gradle Daemon JDK | Java toolchain and daemon JVM are separate contexts. | Check `./gradlew --version`, `javaToolchains`, `:app:run`. |
 
-### 16.1. Những lệnh chẩn đoán hữu ích
+### 16.1. Useful diagnostic commands
 
 ```bash
 ./gradlew --version
 ./gradlew tasks --all
 
-# Xem tasks và build riêng của buildSrc.
+# Inspect buildSrc's own tasks and build.
 ./gradlew -p buildSrc tasks
 ./gradlew -p buildSrc build
 ./gradlew -p buildSrc dependencies --configuration runtimeClasspath
 
-# Kiểm tra main project.
+# Inspect main project.
 ./gradlew -q javaToolchains
 ./gradlew :app:run --info
 
-# Kiểm tra Configuration Cache hai lần.
+# Test Configuration Cache twice.
 ./gradlew :app:run --configuration-cache
 ./gradlew :app:run --configuration-cache
 ```
 
-`--info` chỉ để debug; terminal logs sẽ phụ thuộc Gradle version, environment, cache state và plugins. Nếu buildSrc compiler fail, đừng chữa bằng cách thêm `implementation(...)` vào app khi lỗi xuất phát từ **buildSrc compile classpath**.
+`--info` is for debugging only; terminal logs depend on Gradle version, environment, cache state, and plugins. If `buildSrc` compilation fails, do not try to fix it by adding `implementation(...)` to the app when the error originates from the **`buildSrc` compile classpath**.
 
-## 17. Best practices và tiêu chí ra quyết định
+## 17. Best practices and decision criteria
 
-- Đặt `buildSrc` đúng **root build**. Không biến nó thành application source module.
-- Giữ buildSrc dependencies/repositories/version catalogs rõ và riêng; tránh leak plugin dependencies.
-- Dùng `kotlin-dsl`/`groovy-gradle-plugin` khi tạo precompiled script plugins tương ứng.
-- Dùng convention plugins có mục đích để giảm copy-paste và tránh global `subprojects` mutation.
-- Chia Java library/application/test conventions theo contract, tránh một plugin áp quá nhiều.
-- Đặt custom tasks trong typed classes và dùng `Property/Provider` API, khai báo inputs/outputs.
-- Test helpers và convention plugins; build logic quality gate là một phần release pipeline.
-- Kiểm tra Gradle Wrapper/JDK/plugin compatibility trước mỗi nâng version.
-- Quan sát configuration-cache misses và đo warm/cold build thay vì phỏng đoán.
-- Chọn included build `build-logic` khi repository lớn hoặc cần classpath isolation.
-- Không chuyển helpers sang included build mà bỏ qua direct import dependencies.
-- Không nhúng secrets/tokens vào buildSrc hoặc logs.
-- Đừng ép migrate buildSrc nhỏ, ít thay đổi, đang hoạt động tốt nếu không có lợi ích cụ thể.
+- Place `buildSrc` directly at the **build root**. Do not turn it into an application source module.
+- Keep `buildSrc` dependencies/repositories/version catalogs clear and separate; avoid leaking plugin dependencies.
+- Use `kotlin-dsl`/`groovy-gradle-plugin` when authoring corresponding precompiled script plugins.
+- Use purposeful convention plugins to reduce copy-paste and avoid global `subprojects` mutation.
+- Split Java library/application/test conventions by contract; avoid one plugin applying too much.
+- Put custom tasks in typed classes and use the `Property`/`Provider` API with declared inputs/outputs.
+- Test helpers and convention plugins; a build logic quality gate is part of the release pipeline.
+- Check Gradle Wrapper/JDK/plugin compatibility before every version upgrade.
+- Observe configuration-cache misses and measure warm/cold builds instead of guessing.
+- Choose included build `build-logic` when the repository is large or needs classpath isolation.
+- Do not move helpers to an included build while overlooking direct import dependencies.
+- Never embed secrets/tokens in `buildSrc` or logs.
+- Do not force-migrate a small, rarely changing, working `buildSrc` without concrete benefit.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. **buildSrc có cần `include(":buildSrc")`?** — Không, Gradle tự nhận diện thư mục tại root.
-2. **buildSrc `implementation("commons-lang3")` có làm app tự compile với Commons Lang3 không?** — Không, classpath của application là scope khác.
-3. **Plugin ID của `src/main/kotlin/java-conventions.gradle.kts` là gì?** — `java-conventions`.
-4. **Root `libs.versions.toml` có tự truyền vào buildSrc?** — Không, import/catalog trong Settings của buildSrc riêng.
-5. **Vì sao `plugins` block precompiled plugin khác root?** — External plugin implementation cần trên build logic classpath; thường khai báo version qua buildSrc dependencies.
-6. **buildSrc có thể được test?** — Có, chạy `./gradlew -p buildSrc test/check` khi đã cấu hình test tasks.
-7. **Đổi buildSrc có chắc mọi JavaCompile task chạy lại?** — Không, có nhiều cơ chế up-to-date/cache; nhưng configuration/script classpath invalidation có thể rộng.
-8. **Khi nào dùng build-logic included build?** — Khi cần tách plugins/classpaths và thu hẹp scope ảnh hưởng trên build lớn.
-9. **Helper class được import trực tiếp từ buildSrc khi chuyển sang included build còn thấy tự động?** — Không; cần plugin/extension hoặc classpath design mới.
-10. **Gradle Daemon JDK và Java toolchain của app có phải cùng version?** — Không bắt buộc, chúng có vai trò khác nhau.
+1. **Does `buildSrc` need `include(":buildSrc")`?** — No, Gradle automatically detects the directory at the root.
+2. **Does `buildSrc` `implementation("commons-lang3")` allow the app to compile with Commons Lang3?** — No, the application's classpath is a different scope.
+3. **What is the plugin ID of `src/main/kotlin/java-conventions.gradle.kts`?** — `java-conventions`.
+4. **Is root `libs.versions.toml` automatically passed into `buildSrc`?** — No, import/declare the catalog separately in `buildSrc` Settings.
+5. **Why does a precompiled plugin's `plugins` block differ from the root's?** — External plugin implementations are needed on the build logic classpath; versions are usually declared via `buildSrc` dependencies.
+6. **Can `buildSrc` be tested?** — Yes, run `./gradlew -p buildSrc test`/`check` once test tasks are configured.
+7. **Does changing `buildSrc` necessarily make every `JavaCompile` task rerun?** — No, there are up-to-date/cache mechanisms; however, configuration/script classpath invalidation can be broad.
+8. **When should you use a `build-logic` included build?** — When you need to separate plugins/classpaths and narrow the impact scope in large builds.
+9. **When moving a directly imported helper class from `buildSrc` to an included build, is it still automatically visible?** — No; a plugin/extension or new classpath design is required.
+10. **Must the Gradle Daemon JDK and the app's Java toolchain be the same version?** — Not necessarily; they serve different roles.
 
-## 19. Bảng tra nhanh
+## 19. Quick reference table
 
-| Nội dung | Cấu hình/cách làm |
+| Item | Configuration/practice |
 | --- | --- |
-| buildSrc location | `<root>/buildSrc/` |
+| `buildSrc` location | `<root>/buildSrc/` |
 | Kotlin convention plugin source | `buildSrc/src/main/kotlin/name.gradle.kts` |
 | Groovy convention plugin source | `buildSrc/src/main/groovy/name.gradle` |
-| Kotlin build logic plugin | `plugins { `kotlin-dsl` }` (cú pháp trong code fence Kotlin). |
+| Kotlin build logic plugin | ``plugins { `kotlin-dsl` }`` (syntax inside Kotlin code fence). |
 | Groovy build logic plugin | `plugins { id 'groovy-gradle-plugin' }` |
 | Apply convention plugin | `plugins { id("java-conventions") }` |
-| Java helper in buildSrc | `buildSrc/src/main/java/demo/build/BuildText.java` |
-| Test buildSrc | `./gradlew -p buildSrc check` |
-| Xem buildSrc dependencies | `./gradlew -p buildSrc dependencies --configuration runtimeClasspath` |
-| Cấu hình buildSrc repositories | `buildSrc/build.gradle(.kts)`/`buildSrc/settings.gradle(.kts)` |
-| Share root version catalog | Import `../gradle/libs.versions.toml` trong buildSrc Settings. |
+| Java helper in `buildSrc` | `buildSrc/src/main/java/demo/build/BuildText.java` |
+| Test `buildSrc` | `./gradlew -p buildSrc check` |
+| View `buildSrc` dependencies | `./gradlew -p buildSrc dependencies --configuration runtimeClasspath` |
+| Configure `buildSrc` repositories | `buildSrc/build.gradle(.kts)`/`buildSrc/settings.gradle(.kts)` |
+| Share root version catalog | Import `../gradle/libs.versions.toml` in `buildSrc` Settings. |
 | Explicit plugin build | `pluginManagement { includeBuild("build-logic") }` |
 | Configuration Cache | `./gradlew --configuration-cache <task>` |
 | Custom task state | `@Input Property<T>`, `@OutputFile`, `Provider` APIs. |
-| Dùng helper ở application runtime | Tạo library dependency thực, không dựa vào buildSrc classpath. |
-| Đo tác động buildSrc | So configuration cache reuse, script recompilation và task UP-TO-DATE trước/sau thay đổi. |
+| Using helper in application runtime | Create a real library dependency instead of relying on `buildSrc` classpath. |
+| Measure `buildSrc` impact | Compare configuration cache reuse, script recompilation, and task `UP-TO-DATE` before/after changes. |
 
-**Kết luận:** `buildSrc` là một **Gradle build đặc biệt được biên dịch tự động để cung cấp build logic cho project scripts**. Nó giúp tập trung conventions và helpers, nhưng cũng tạo **classpath coupling**: thay đổi dependencies/sources của buildSrc có thể làm nhiều scripts/configuration caches mất khả năng reuse. Cần phân biệt rõ buildSrc dependencies với runtime dependencies của app, quản lý riêng repositories/catalogs, test build logic và sử dụng typed Gradle APIs. Với build lớn, một **included build `build-logic`** thường dễ bảo trì và có thể giới hạn phạm vi invalidation tốt hơn; với build nhỏ, buildSrc vẫn là lựa chọn đơn giản đáng dùng.
+**Conclusion:** `buildSrc` is a **special Gradle build compiled automatically to provide build logic to project scripts**. It helps centralize conventions and helpers, but also introduces **classpath coupling**: changing `buildSrc` dependencies/sources can invalidate many scripts and configuration caches. Clearly separate `buildSrc` dependencies from app runtime dependencies, manage repositories/catalogs independently, test build logic, and use typed Gradle APIs. For large builds, an **included build `build-logic`** is usually easier to maintain and can better bound invalidation; for small builds, `buildSrc` remains a simple, worthwhile choice.
 
-### Tài liệu chính thức
+### Official documentation
 
-- [Gradle — Sharing Build Logic using buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): tự nhận diện, compilation và script classpath.
-- [Gradle — Structuring and Organizing Gradle Projects](https://docs.gradle.org/current/userguide/organizing_build_logic.html): buildSrc và reusable logic.
-- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): ưu tiên included build và phân tích invalidation.
-- [Gradle — Pre-compiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): Kotlin/Groovy plugin source, plugin IDs, external dependencies.
+- [Gradle — Sharing Build Logic using buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): auto-detection, compilation, and script classpath.
+- [Gradle — Structuring and Organizing Gradle Projects](https://docs.gradle.org/current/userguide/organizing_build_logic.html): `buildSrc` and reusable logic.
+- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): preferring included builds and invalidation analysis.
+- [Gradle — Pre-compiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): Kotlin/Groovy plugin sources, plugin IDs, external dependencies.
 - [Gradle — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): convention plugin patterns.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): explicit includeBuild/pluginManagement.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): catalog import vào buildSrc.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): tracked inputs và cache invalidation.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): typed task state và Providers.
-- [Gradle — Implementing Gradle Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): binary/precompiled plugins và testing.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): explicit `includeBuild`/`pluginManagement`.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): importing catalogs into `buildSrc`.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): tracked inputs and cache invalidation.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): typed task state and Providers.
+- [Gradle — Implementing Gradle Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): binary/precompiled plugins and testing.

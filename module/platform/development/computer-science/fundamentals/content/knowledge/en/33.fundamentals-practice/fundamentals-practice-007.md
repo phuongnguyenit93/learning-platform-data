@@ -1,21 +1,21 @@
-# Tổ chức chương trình thành hàm, mô-đun và hợp đồng rõ ràng
+# Organizing Programs into Functions, Modules, and Clear Contracts
 
-Khi mới học lập trình, ta có thể đặt toàn bộ câu lệnh vào một tệp và chạy từ trên xuống dưới. Cách đó đủ cho một phép tính nhỏ, nhưng nhanh chóng khó sửa khi chương trình phải đọc dữ liệu, kiểm tra lỗi, xử lý thuật toán, trình bày kết quả và giao tiếp với hệ thống khác. Một thay đổi ở bước đọc tệp có thể vô tình làm sai phép tính; một hàm gọi được ở nhiều chỗ có thể gây lỗi vì mỗi nơi hiểu đầu vào theo cách khác nhau.
+When first learning to program, one might place every statement in a single file executed top to bottom. That suffices for a small calculation, yet quickly becomes hard to maintain once a program must read data, validate errors, run algorithms, format output, and communicate with external systems. A change in file reading can inadvertently break a calculation; a function called in several places can fail because each caller interprets inputs differently.
 
-Để xây dựng nền tảng khoa học máy tính vững chắc, cần biết cách **chia bài toán thành các hàm có trách nhiệm rõ ràng**, **nhóm các hàm và kiểu dữ liệu thành mô-đun có quan hệ hợp lý**, đồng thời định nghĩa **hợp đồng** giữa những phần đó. Hợp đồng mô tả đầu vào hợp lệ, kết quả được bảo đảm, lỗi có thể xảy ra và phần việc mà bên gọi phải chịu trách nhiệm.
+To build a solid computer science foundation, you need to know how to **divide a problem into functions with clear responsibilities**, **group functions and data types into logically cohesive modules**, and define **contracts** between them. A contract specifies valid inputs, guaranteed outputs, possible errors, and caller responsibilities.
 
-Trong bài thực hành này, ta phát triển một chương trình Python nhỏ để phân tích nhật ký phản hồi HTTP. Qua đó, người học vận dụng tư duy phân rã, kiểu dữ liệu, logic điều kiện, thuật toán duyệt, độ phức tạp, thao tác tệp của hệ điều hành và cách tổ chức mã nguồn để dễ kiểm thử, thay đổi và tái sử dụng.
+In this practice lesson, we develop a small Python program to analyze HTTP response logs. Through it, learners apply problem decomposition, data types, conditional logic, traversal algorithms, complexity, operating system file operations, and source organization for testability, adaptability, and reuse.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Biến một yêu cầu thực tế thành danh sách trách nhiệm và hợp đồng đầu vào/đầu ra.
-- Phân biệt hàm, mô-đun, gói, giao diện và điểm khởi chạy chương trình.
-- Viết và kiểm thử các hàm có kết quả rõ ràng, kiểm tra dữ liệu tại ranh giới và xử lý ngoại lệ có chủ đích.
-- Tổ chức một luồng xử lý có thể mở rộng từ tệp CSV sang API hoặc cơ sở dữ liệu mà không phải viết lại thuật toán thống kê.
+- Turn a practical requirement into a list of responsibilities and input/output contracts.
+- Distinguish functions, modules, packages, interfaces, and program entry points.
+- Write and test functions with clear outputs, boundary validation, and intentional exception handling.
+- Organize a processing pipeline extensible from CSV files to APIs or databases without rewriting statistical algorithms.
 
-## 1. Bắt đầu từ một bài toán cụ thể
+## 1. Starting from a Concrete Problem
 
-Một dịch vụ web xuất dữ liệu thống kê yêu cầu dưới dạng CSV:
+A web service exports request statistics as CSV:
 
 ```csv
 status_code,duration_ms
@@ -25,15 +25,15 @@ status_code,duration_ms
 503,60
 ```
 
-Chương trình cần:
+The program must:
 
-1. Đọc tệp CSV với hai cột bắt buộc `status_code` và `duration_ms`.
-2. Bảo đảm mã HTTP là số nguyên trong khoảng từ 100 đến 599; thời gian xử lý là số hữu hạn và không âm.
-3. Đếm tổng số yêu cầu và số phản hồi **5xx** (mã 500–599).
-4. Tính thời gian xử lý trung bình theo mili giây; nếu không có bản ghi, hiển thị “N/A”.
-5. In kết quả dễ đọc ra terminal; nếu dữ liệu hoặc tệp không hợp lệ, báo lỗi có ý nghĩa.
+1. Read a CSV file with two required columns: `status_code` and `duration_ms`.
+2. Ensure HTTP status codes are integers between 100 and 599; duration is a finite non-negative number.
+3. Count total requests and **5xx** responses (codes 500–599).
+4. Compute average duration in milliseconds; if there are no records, display "N/A".
+5. Print a human-readable summary to the terminal; if the data or file is invalid, report a meaningful error.
 
-Với dữ liệu mẫu, kết quả mong muốn là:
+For the sample data, expected output is:
 
 ```text
 Số yêu cầu: 4
@@ -41,97 +41,97 @@ Lỗi 5xx: 2 (50.0%)
 Thời gian trung bình: 30.0 ms
 ```
 
-Một cách viết ban đầu là tạo một hàm `run()` vừa mở tệp, vừa chuyển kiểu, cộng số liệu, vừa in. Nếu sau đó chương trình cần nhận dữ liệu từ cơ sở dữ liệu hoặc xuất JSON, ta phải chạm vào cùng hàm lớn. Ta có thể giải quyết tận gốc bằng cách tách thành bốn câu hỏi:
+An initial approach might put file opening, type parsing, summation, and printing inside one `run()` function. If the program later needs database input or JSON output, we would have to touch that same monolithic function. We can solve this cleanly by splitting into four questions:
 
-| Câu hỏi | Phần chịu trách nhiệm | Kết quả |
+| Question | Responsible Part | Outcome |
 |---|---|---|
-Một bản ghi hợp lệ trông thế nào? | Mô hình dữ liệu | `Request` và `Summary` có bất biến |
-Chuyển CSV thành bản ghi như thế nào? | Bộ phân tích đầu vào | Luồng các `Request` hợp lệ hoặc lỗi rõ ràng |
-Tính số liệu từ các bản ghi như thế nào? | Thuật toán thống kê | Một `Summary` |
-Đưa kết quả tới người dùng thế nào? | Định dạng và điểm khởi chạy | Chuỗi báo cáo, in ra terminal và mã thoát |
+| What does a valid record look like? | Data model | `Request` and `Summary` with invariants |
+| How is CSV converted into records? | Input parser | Stream of valid `Request`s or clear errors |
+| How are metrics computed from records? | Statistics algorithm | A `Summary` |
+| How are results delivered to the user? | Formatting and entry point | Report string, terminal output, and exit code |
 
-Việc phân chia dựa trên **trách nhiệm thay đổi độc lập**, không chỉ để tạo nhiều tệp. Nếu sau này định dạng dữ liệu từ CSV chuyển sang JSON, thuật toán tính trung bình và đếm 5xx vẫn có thể giữ nguyên.
+Splitting is driven by **independent reasons to change**, not merely creating many files. If the data format later shifts from CSV to JSON, the average and 5xx counting algorithm can remain unchanged.
 
-## 2. Hàm là một đơn vị hành vi có hợp đồng
+## 2. Functions as Behavioral Units with Contracts
 
-Một hàm nhận tham số, thực hiện một hành vi đã xác định và có thể trả kết quả. Việc tách hàm giúp đặt tên cho từng bước giải quyết vấn đề:
+A function accepts arguments, performs a defined behavior, and may return a result. Extracting functions names individual steps of problem-solving:
 
 ```python
 def is_server_error(status_code: int) -> bool:
-    """Trả True nếu status_code thuộc dải HTTP 5xx."""
+    """Return True if status_code is in the HTTP 5xx range."""
     return 500 <= status_code <= 599
 ```
 
-Hàm trên có **tên diễn đạt ý định**, **đầu vào rõ ràng**, **kiểu đầu ra rõ ràng** và một hành vi có thể kiểm tra. Tuy nhiên, chú thích kiểu `int` trong Python không tự động ngăn bên gọi truyền chuỗi hoặc số thực. Vì thế, một hợp đồng hoàn chỉnh còn phải nói rõ những giá trị nào hợp lệ và ai chịu trách nhiệm kiểm tra.
+This function has an **intention-revealing name**, **clear inputs**, **clear return type**, and testable behavior. However, the `int` type annotation in Python does not stop callers from passing a string or float at runtime. Thus a complete contract also states which values are valid and who enforces validation.
 
-### 2.1. Tiền điều kiện, hậu điều kiện và bất biến
+### 2.1. Preconditions, Postconditions, and Invariants
 
-- **Tiền điều kiện (precondition):** Điều phải đúng trước khi gọi. Ví dụ `status_code` phải là số nguyên hợp lệ.
-- **Hậu điều kiện (postcondition):** Điều được bảo đảm khi hàm kết thúc thành công. Ví dụ kết quả của `is_server_error` là `True` nếu và chỉ nếu mã nằm trong khoảng 500–599.
-- **Bất biến (invariant):** Điều luôn phải đúng với một đối tượng hoặc trạng thái hợp lệ. Ví dụ một bản ghi yêu cầu không thể có thời gian xử lý âm.
+- **Precondition:** what must hold before calling. For instance, `status_code` must be a valid integer.
+- **Postcondition:** what is guaranteed when the function returns normally. For instance, `is_server_error` returns `True` if and only if the code is in 500–599.
+- **Invariant:** what must always hold for a valid object or state. For instance, a request record cannot have negative duration.
 
-Có thể viết hợp đồng dưới dạng logic:
+We can state the contract logically:
 
 \[
 \operatorname{isServerError}(c)=
 \begin{cases}
 \text{True}, & 500\le c\le599,\\
-\text{False}, & \text{ngược lại}.
+\text{False}, & \text{otherwise}.
 \end{cases}
 \]
 
-Với tiền điều kiện `c` là số nguyên từ 100 đến 599, hàm luôn trả một giá trị Boolean. Đây là hợp đồng về **ngữ nghĩa**, không chỉ là hình dạng của dữ liệu.
+Under the precondition that `c` is an integer from 100 to 599, the function always returns a Boolean. This is a **semantic** contract, not merely data shape.
 
-### 2.2. Một hàm nên làm bao nhiêu việc?
+### 2.2. How Much Should One Function Do?
 
-Một hàm tốt thường làm **một công việc có thể đặt tên và mô tả rõ ràng**. Không cần biến mỗi dòng lệnh thành một hàm mới. Hãy tách khi có ít nhất một lý do thực tế: hành vi cần được kiểm thử riêng, có thể tái sử dụng, có quy tắc lỗi riêng, hoặc thay đổi vì một nguyên nhân độc lập.
+A good function performs **one namable, clearly describable job**. There is no need to turn every statement into a separate function. Split when at least one practical reason exists: behavior needs independent testing, can be reused, has distinct error rules, or changes for an independent reason.
 
-Ví dụ, `parse_duration` có thể chuyển một ô CSV sang số; `summarize` chỉ nên tính thống kê từ những bản ghi đã hợp lệ. Nếu `summarize` vừa đọc tệp vừa tính toán, ta khó kiểm thử thuật toán mà không phải tạo dữ liệu trên đĩa.
+For example, `parse_duration` can convert a CSV cell to a number; `summarize` should only compute statistics from already-validated records. If `summarize` both reads files and computes statistics, testing the algorithm requires creating files on disk.
 
-### 2.3. Hàm thuần và tác dụng phụ
+### 2.3. Pure Functions and Side Effects
 
-Một **hàm thuần (pure function)** cho cùng đầu vào sẽ tạo cùng kết quả và không tạo tác dụng phụ quan sát được như ghi tệp, gửi yêu cầu mạng hay thay đổi biến toàn cục. Hàm tính toán thuần thường dễ kiểm thử và kết hợp:
+A **pure function** produces the same output for the same inputs and causes no observable side effects such as writing files, making network calls, or mutating global state. Pure computational functions are easy to test and compose:
 
 ```python
 def average(total_ms: float, count: int) -> float | None:
     if count < 0:
-        raise ValueError("count không được âm")
+        raise ValueError("count must not be negative")
     if count == 0:
         return None
     return total_ms / count
 ```
 
-Hàm `average` minh họa cách biểu diễn trường hợp “không có giá trị trung bình” bằng `None` thay vì trả 0 gây hiểu nhầm. Để biến nó thành hợp đồng đầy đủ cho dữ liệu không âm, vẫn cần kiểm tra cả `total_ms` hoặc bảo đảm đầu vào được tạo từ một lớp dữ liệu đã hợp lệ. Đó là ví dụ cho thấy **ghi chú kiểu, kiểm tra ở ranh giới và quy tắc gọi hàm phải thống nhất**.
+`average` shows how to represent "no average available" with `None` instead of returning a misleading `0`. To make it a full contract for non-negative data, `total_ms` must also be checked or guaranteed by passing data from a validated data class. This illustrates that **type annotations, boundary validation, and calling rules must align**.
 
-Không phải mọi hàm đều cần thuần: chương trình vẫn phải đọc tệp, gọi API và ghi báo cáo. Cách tổ chức hiệu quả là giữ **phần tính toán thuần ở lõi** và gom **tác dụng phụ ở ranh giới**.
+Not every function can be pure: programs must read files, call APIs, and write reports. An effective structure keeps **pure computation at the core** and concentrates **side effects at the boundaries**.
 
-## 3. Mô-đun, gói và hướng phụ thuộc
+## 3. Modules, Packages, and Dependency Direction
 
-Trong Python, **mô-đun (module)** thường là một tệp `.py` chứa các hàm, lớp và hằng số. **Gói (package)** nhóm nhiều mô-đun dưới một tên chung; thư mục có `__init__.py` là dạng gói truyền thống dễ hiểu cho người mới học.
+In Python, a **module** is typically a `.py` file containing functions, classes, and constants. A **package** groups related modules under a shared namespace; a directory with `__init__.py` is the classic beginner-friendly package form.
 
-Cấu trúc đề xuất cho ví dụ:
+Suggested layout for the example:
 
 ```text
 project/
 ├── request_monitor/
 │   ├── __init__.py
-│   ├── model.py       # Kiểu dữ liệu và bất biến
-│   ├── parser.py      # Đọc và kiểm tra CSV
-│   ├── stats.py       # Tính thống kê
-│   ├── report.py      # Tạo chuỗi kết quả
-│   └── main.py        # Giao diện dòng lệnh
+│   ├── model.py       # Data types and invariants
+│   ├── parser.py      # CSV reading and validation
+│   ├── stats.py       # Statistics calculation
+│   ├── report.py      # Output text formatting
+│   └── main.py        # Command-line interface
 └── tests/
     ├── test_stats.py
     └── test_parser.py
 ```
 
-Các tệp trên là **cấu trúc minh họa bên trong bài học**; người học có thể tự tạo chúng trong một dự án thử nghiệm để thực hành. Khi chạy lệnh từ thư mục `project/`, Python có thể tìm gói `request_monitor` trên đường dẫn import.
+These files are an **illustrative in-lesson project layout**; learners can create them in a practice project to experiment. Running commands from `project/` lets Python locate the `request_monitor` package on the import path.
 
-Hướng phụ thuộc mong muốn:
+Desired dependency direction:
 
 ```mermaid
 flowchart TD
-    A["main.py: xử lý CLI / tệp"] --> B["parser.py: CSV → Request"]
+    A["main.py: CLI / file handling"] --> B["parser.py: CSV → Request"]
     A --> C["stats.py: Request → Summary"]
     A --> D["report.py: Summary → text"]
     B --> E["model.py: Request, Summary"]
@@ -139,23 +139,23 @@ flowchart TD
     D --> E
 ```
 
-Mô-đun `stats.py` không cần biết dữ liệu đến từ CSV, HTTP hay bảng SQL. Mô-đun `report.py` không cần mở tệp. Sự tách biệt này gọi là **ghép nối lỏng (low coupling)**: các phần phụ thuộc vào ít chi tiết của nhau nhất có thể. Mỗi mô-đun cũng nên có **tính kết dính cao (high cohesion)**: những thành phần trong đó phục vụ một trách nhiệm gần nhau.
+`stats.py` does not need to know whether records came from CSV, HTTP, or an SQL table. `report.py` does not need to open files. This separation is **low coupling**: components depend on as few details of one another as possible. Each module should also exhibit **high cohesion**: elements inside it serve closely related responsibilities.
 
-### 3.1. Hợp đồng công khai giữa các mô-đun
+### 3.1. Public Contracts Between Modules
 
-| Thành phần | Đầu vào | Đầu ra thành công | Lỗi được công bố |
+| Component | Input | Success Output | Declared Errors |
 |---|---|---|---|
-`Request(status_code, duration_ms)` | Mã HTTP, thời gian tính bằng ms | Đối tượng bất biến chứa bản ghi hợp lệ | `ValueError` nếu ngoài miền giá trị |
-`iter_requests(source)` | Luồng văn bản CSV có hai cột bắt buộc | Iterator các `Request` hợp lệ | `ValueError` nếu dữ liệu sai; lỗi đọc từ nguồn có thể nổi lên |
-`summarize(requests)` | Iterable các `Request` hợp lệ | `Summary` với số lượng, số lỗi và trung bình | Sai hợp đồng đầu vào có thể gây lỗi thay vì tự sửa ngầm |
-`render_summary(summary)` | `Summary` hợp lệ | Chuỗi nhiều dòng để hiển thị | Không truy cập tệp, không in |
-`main(argv)` | Tham số dòng lệnh và hệ thống tệp | Mã thoát 0 khi thành công, 2 cho lỗi dữ liệu/tệp | Báo chi tiết lỗi ra stderr |
+| `Request(status_code, duration_ms)` | HTTP status code, duration in ms | Immutable object holding valid record | `ValueError` if out of range |
+| `iter_requests(source)` | Text CSV stream with two required columns | Iterator of valid `Request`s | `ValueError` on invalid data; stream I/O errors may propagate |
+| `summarize(requests)` | Iterable of valid `Request`s | `Summary` with counts and average | Violated input contract may raise errors instead of silently fixing |
+| `render_summary(summary)` | Valid `Summary` | Multi-line display string | No file access, no printing |
+| `main(argv)` | CLI arguments and filesystem | Exit code 0 on success, 2 on data/file error | Writes error details to stderr |
 
-Lỗi trong mô-đun cũng là một phần của hợp đồng. Trả một chuỗi rỗng khi tệp hỏng có thể khiến bên gọi lầm tưởng rằng dữ liệu hợp lệ nhưng không có yêu cầu nào. Với lỗi dữ liệu, **báo lỗi có cấu trúc rõ ràng thường tốt hơn âm thầm tạo số liệu sai**.
+Errors are also part of a module's contract. Returning an empty sequence for a corrupted file misleads callers into thinking the data was valid with zero requests. For data errors, **structured explicit errors are usually better than silently fabricating metrics**.
 
-## 4. Bước 1 — Mô hình dữ liệu với bất biến
+## 4. Step 1 — Data Model with Invariants
 
-Trong `request_monitor/model.py`, dùng `dataclass` để biểu diễn dữ liệu và dùng `__post_init__` để kiểm tra bất biến:
+In `request_monitor/model.py`, use `dataclass` to model records and `__post_init__` to enforce invariants:
 
 ```python
 # request_monitor/model.py
@@ -170,7 +170,7 @@ class Request:
 
     def __post_init__(self) -> None:
         if type(self.status_code) is not int or not (100 <= self.status_code <= 599):
-            raise ValueError("status_code phải là số nguyên từ 100 đến 599")
+            raise ValueError("status_code must be an integer from 100 to 599")
 
         duration = self.duration_ms
         if (
@@ -179,7 +179,7 @@ class Request:
             or not isfinite(duration)
             or duration < 0
         ):
-            raise ValueError("duration_ms phải là số hữu hạn không âm")
+            raise ValueError("duration_ms must be a finite non-negative number")
 
 
 @dataclass(frozen=True)
@@ -190,36 +190,36 @@ class Summary:
 
     def __post_init__(self) -> None:
         if type(self.total) is not int or self.total < 0:
-            raise ValueError("total phải là số nguyên không âm")
+            raise ValueError("total must be a non-negative integer")
         if (
             type(self.server_errors) is not int
             or not (0 <= self.server_errors <= self.total)
         ):
-            raise ValueError("server_errors không hợp lệ")
+            raise ValueError("invalid server_errors")
 
         if self.total == 0:
             if self.average_ms is not None:
-                raise ValueError("Tập rỗng phải có average_ms=None")
+                raise ValueError("Empty set must have average_ms=None")
         elif (
             isinstance(self.average_ms, bool)
             or not isinstance(self.average_ms, (int, float))
             or not isfinite(self.average_ms)
             or self.average_ms < 0
         ):
-            raise ValueError("average_ms phải là số hữu hạn không âm")
+            raise ValueError("average_ms must be a finite non-negative number")
 ```
 
-`frozen=True` ngăn các thao tác gán trường thông thường sau khi đối tượng được tạo, giúp hạn chế trạng thái bị sửa ngoài ý muốn. Nó **không phải cơ chế bất biến tuyệt đối trước mọi kỹ thuật phản chiếu trong Python**; với các kiểu dữ liệu đơn giản của ví dụ, đó là lựa chọn phù hợp.
+`frozen=True` blocks normal attribute reassignment after instantiation, preventing accidental state mutation. It is **not absolute immutability against reflection tricks in Python**; for simple value models like these, it is an appropriate choice.
 
-**Tại sao kiểm tra cả `NaN` và vô cực?** Python chấp nhận `float("nan")` và `float("inf")`, nhưng chúng không đại diện cho thời gian xử lý hợp lệ. Nếu để lọt vào phép tính trung bình, chương trình có thể sinh kết quả khó hiểu. `isfinite` giúp bảo đảm số thực hữu hạn.
+**Why check both `NaN` and infinity?** Python accepts `float("nan")` and `float("inf")`, yet neither represents a valid processing duration. Letting them slip into averaging yields confusing metrics. `isfinite` guarantees finite floating-point values.
 
-**Tại sao kiểm tra `type(...) is int` ở `status_code`?** Trong Python, `bool` là kiểu con của `int`: `isinstance(True, int)` trả `True`. Ở đây mã HTTP phải là số nguyên thật, không phải giá trị Boolean hoặc số thực.
+**Why check `type(...) is int` on `status_code`?** In Python, `bool` is a subclass of `int`: `isinstance(True, int)` returns `True`. Here an HTTP status code must be a true integer, not a Boolean or float.
 
-Đây là ví dụ về **thiết kế kiểu dữ liệu để trạng thái sai khó xuất hiện**. Những kiểm tra lặp lại tại mọi nơi sử dụng `Request` được gom về ranh giới tạo đối tượng.
+This exemplifies **making invalid states difficult to represent**. Validation that would otherwise be repeated everywhere `Request` is consumed is centralized at object creation.
 
-## 5. Bước 2 — Chuyển dữ liệu ngoài thành dữ liệu miền
+## 5. Step 2 — Converting External Input into Domain Data
 
-Tệp CSV là dữ liệu văn bản; trước khi được kiểm tra, các ô `"500"` và `"20"` vẫn chỉ là chuỗi. Mô-đun `parser.py` chịu trách nhiệm đọc, chuyển kiểu và phát hiện lỗi:
+A CSV file is plain text; before validation, `"500"` and `"20"` are merely strings. `parser.py` handles reading, type conversion, and error detection:
 
 ```python
 # request_monitor/parser.py
@@ -234,7 +234,7 @@ REQUIRED_COLUMNS = {"status_code", "duration_ms"}
 
 
 def iter_requests(source: TextIO) -> Iterator[Request]:
-    """Đọc các bản ghi CSV; cột bắt buộc phải có tên chính xác."""
+    """Read CSV records; required columns must have exact names."""
     rows = csv.DictReader(source)
 
     if (
@@ -243,36 +243,36 @@ def iter_requests(source: TextIO) -> Iterator[Request]:
         or not REQUIRED_COLUMNS.issubset(rows.fieldnames)
     ):
         raise ValueError(
-            "CSV phải có hai cột không trùng: status_code, duration_ms"
+            "CSV must contain two unique columns: status_code, duration_ms"
         )
 
     for row in rows:
         line_no = rows.line_num
         try:
             if None in row:
-                raise ValueError("Số cột vượt quá tiêu đề")
+                raise ValueError("More columns than header fields")
 
             status_code = int(row["status_code"])
             duration_ms = float(row["duration_ms"])
             yield Request(status_code=status_code, duration_ms=duration_ms)
         except (TypeError, ValueError, KeyError) as exc:
-            raise ValueError(f"Dòng {line_no}: dữ liệu không hợp lệ") from exc
+            raise ValueError(f"Line {line_no}: invalid data") from exc
 ```
 
-Ở đây, `iter_requests` là **generator**: nó sinh từng `Request` khi bên gọi duyệt, thay vì bắt buộc tạo danh sách chứa toàn bộ tệp. Điều này hữu ích khi nhật ký có hàng triệu bản ghi.
+Here, `iter_requests` is a **generator**: it yields each `Request` lazily as the caller iterates rather than forcing a full list in memory. This helps when logs contain millions of records.
 
-Hợp đồng của parser có vài chi tiết cần hiểu:
+Notable contract details of the parser:
 
-- Tên cột phải chính xác, không trùng; thứ tự các cột có thể thay đổi và có thể có cột bổ sung.
-- Ô thiếu, ô không chuyển được thành số, mã HTTP ngoài miền giá trị và thời gian `NaN`/vô cực đều gây `ValueError`.
-- Lỗi kèm số dòng CSV giúp xác định nơi cần sửa. Với trường CSV nhiều dòng đặt trong dấu nháy kép, `rows.line_num` tính số dòng vật lý đến cuối bản ghi hiện tại.
-- Parser **không tự đóng** `source` vì nó không sở hữu luồng đã được truyền vào. Bên gọi chịu trách nhiệm mở và đóng; việc duyệt generator phải diễn ra khi luồng còn mở.
+- Column names must be exact and unique; column order may vary and extra columns are permitted.
+- Missing cells, unparseable numbers, out-of-range HTTP codes, and `NaN`/infinite durations all raise `ValueError`.
+- Errors include the CSV line number to pinpoint fixes. For multi-line quoted CSV fields, `rows.line_num` counts physical lines up to the end of the current record.
+- The parser **does not close** `source` because it does not own the passed stream. The caller opens and closes the stream, and generator iteration must happen while the stream remains open.
 
-Nhờ vậy, bộ thống kê không phải đoán xem một chuỗi “không có dữ liệu” có nghĩa là giá trị 0, thiếu dữ liệu hay lỗi.
+Consequently, the statistics module never has to guess whether an empty string means zero, missing data, or an error.
 
-## 6. Bước 3 — Thuật toán thống kê chỉ xử lý dữ liệu hợp lệ
+## 6. Step 3 — Statistics Algorithm Operating Only on Valid Data
 
-Trong `request_monitor/stats.py`:
+In `request_monitor/stats.py`:
 
 ```python
 # request_monitor/stats.py
@@ -282,7 +282,7 @@ from .model import Request, Summary
 
 
 def summarize(requests: Iterable[Request]) -> Summary:
-    """Duyệt một lượt để thống kê phản hồi HTTP."""
+    """Single-pass aggregation of HTTP response statistics."""
     total = 0
     server_errors = 0
     total_duration = 0.0
@@ -301,7 +301,7 @@ def summarize(requests: Iterable[Request]) -> Summary:
     )
 ```
 
-Tại sao không mở tệp bên trong `summarize`? Bởi vì phép tính không phụ thuộc CSV. Có thể gọi hàm này từ:
+Why not open the file inside `summarize`? Because the calculation does not depend on CSV. It can be called directly like this:
 
 ```python
 from request_monitor.model import Request
@@ -320,37 +320,37 @@ print(result.server_errors)  # 2
 print(result.average_ms)     # 30.0
 ```
 
-Đây là ví dụ của **đảo phụ thuộc theo cách thực dụng**: thay vì thuật toán tự tìm nguồn dữ liệu, bên gọi cung cấp một iterable. Một iterator từ tệp, danh sách trong bộ nhớ hoặc luồng dữ liệu từ cơ sở dữ liệu đều có thể đáp ứng cùng giao diện duyệt.
+This is a pragmatic example of **dependency inversion**: instead of the algorithm locating its data source, the caller supplies an iterable. A file iterator, in-memory list, or database stream can all satisfy the same iteration interface.
 
-### 6.1. Phân tích độ phức tạp
+### 6.1. Complexity Analysis
 
-Giả sử có `n` bản ghi hợp lệ. Hàm `summarize` duyệt qua mỗi bản ghi đúng một lần và thực hiện số phép toán hằng số cho mỗi lần:
+Given `n` valid records, `summarize` visits each record once and performs constant work per record:
 
 \[
 T(n)=O(n).
 \]
 
-Nó chỉ giữ ba biến cộng dồn và một đối tượng kết quả, nên phần bộ nhớ tăng thêm do thuật toán là:
+It retains only three accumulators and one result object, so auxiliary memory added by the algorithm is:
 
 \[
 S(n)=O(1).
 \]
 
-Nếu `requests` là danh sách có sẵn, danh sách đó vẫn chiếm `O(n)` bộ nhớ; kết luận `O(1)` chỉ nói về **bộ nhớ bổ sung của `summarize`**. Khi parser và thuật toán được ghép theo kiểu generator, chương trình có thể xử lý dữ liệu tuần tự mà không phải giữ toàn bộ tệp trong RAM.
+If `requests` is a pre-built list, that list still occupies `O(n)` memory; `O(1)` describes **only the extra space of `summarize`**. When parser and statistics are chained as generators, the program streams records without holding the entire file in RAM.
 
-### 6.2. Bất biến của vòng lặp
+### 6.2. Loop Invariant
 
-Sau khi xử lý `k` bản ghi, các biến phải thỏa:
+After processing `k` records, variables satisfy:
 
 - `total = k`.
-- `server_errors` bằng số bản ghi có mã trong khoảng 500–599 thuộc `k` bản ghi đầu.
-- `total_duration` bằng tổng thời gian của `k` bản ghi đầu (trong giới hạn số học dấu phẩy động).
+- `server_errors` equals the count of records with codes in 500–599 among the first `k` records.
+- `total_duration` equals the sum of durations of the first `k` records (within floating-point arithmetic precision).
 
-Đây là **bất biến vòng lặp**: khởi đầu đúng ở `k=0`, mỗi bước duy trì tính đúng đắn và khi kết thúc suy ra kết quả. Phân tích này cho thấy việc tổ chức hàm hỗ trợ cả **lập luận logic về thuật toán**, không chỉ cải thiện cách đọc mã.
+This is a **loop invariant**: true initially at `k=0`, preserved at every step, and yielding the result upon termination. This shows how organizing functions also supports **logical reasoning about algorithms**, not just code readability.
 
-## 7. Bước 4 — Định dạng kết quả tách khỏi tính toán
+## 7. Step 4 — Separating Result Formatting from Computation
 
-Mô-đun `request_monitor/report.py` biến đối tượng `Summary` thành chuỗi:
+`request_monitor/report.py` turns a `Summary` into a string:
 
 ```python
 # request_monitor/report.py
@@ -373,13 +373,13 @@ def render_summary(summary: Summary) -> str:
     )
 ```
 
-Hàm này **không gọi `print`** và không ghi tệp. Do đó, khi muốn hiển thị trên web, lưu báo cáo hoặc viết bài kiểm thử, chương trình có thể dùng cùng chuỗi theo cách khác. Giá trị `N/A` cho tệp rỗng làm rõ rằng trung bình và tỷ lệ lỗi **chưa có mẫu để tính**, khác với giá trị số 0.
+This function **neither calls `print` nor writes files**. Therefore, whether displaying on the web, saving a report, or writing tests, callers can reuse the exact string flexibly. Using `N/A` for empty inputs makes clear that average and error rate **have no sample to compute**, distinct from numeric 0.
 
-Việc trình bày một chữ số sau dấu phẩy là yêu cầu giao diện. Khi cần phân tích thống kê chính xác hơn, dữ liệu gốc vẫn là số thực trong `Summary`; không nên dùng chuỗi đã làm tròn làm đầu vào cho phép tính tiếp theo.
+Rounding to one decimal place is a presentation requirement. For further statistical analysis, the raw floating-point value remains in `Summary`; never feed rounded display strings back into subsequent calculations.
 
-## 8. Bước 5 — Điểm khởi chạy phối hợp các mô-đun
+## 8. Step 5 — Entry Point Coordinating the Modules
 
-Mô-đun `request_monitor/main.py` sở hữu thao tác tệp và xuất thông tin ra terminal:
+`request_monitor/main.py` owns file handling and terminal output:
 
 ```python
 # request_monitor/main.py
@@ -395,16 +395,16 @@ from .stats import summarize
 
 def main(argv: list[str] | None = None) -> int:
     cli = argparse.ArgumentParser(
-        description="Thống kê thời gian phản hồi và số yêu cầu 5xx."
+        description="Summarize response durations and 5xx error counts."
     )
-    cli.add_argument("csv_path", type=Path, help="Đường dẫn tệp CSV")
+    cli.add_argument("csv_path", type=Path, help="Path to CSV file")
     args = cli.parse_args(argv)
 
     try:
         with args.csv_path.open("r", encoding="utf-8", newline="") as source:
             summary = summarize(iter_requests(source))
     except (OSError, ValueError, csv.Error) as exc:
-        print(f"Lỗi: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
 
     print(render_summary(summary))
@@ -415,29 +415,29 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-Giả sử đã tạo các tệp đúng cấu trúc `project/` và lưu dữ liệu mẫu thành `requests.csv` tại thư mục đó, có thể chạy từ `project/`:
+Assuming the files are created under `project/` and sample data is saved as `requests.csv` there, run from `project/`:
 
 ```bash
 python -m request_monitor.main requests.csv
 ```
 
-Lệnh `python -m` thực thi mô-đun trong ngữ cảnh gói, nên những import tương đối như `from .parser import ...` có ngữ cảnh phù hợp. Chạy trực tiếp `python request_monitor/main.py` có thể khiến import tương đối lỗi vì mô-đun không được thực thi với cùng ngữ cảnh gói.
+`python -m` executes the module within package context, so relative imports like `from .parser import ...` resolve properly. Running `python request_monitor/main.py` directly can break relative imports because the module lacks package context.
 
-Ở đây có ba lớp trách nhiệm:
+Three layers of responsibility exist here:
 
-1. **Hệ điều hành** cung cấp cơ chế mở tệp, đọc ký tự, ghi chuẩn ra (`stdout`), ghi lỗi (`stderr`) và mã thoát của tiến trình.
-2. **Mô-đun điều phối** quyết định trình tự đọc → phân tích → trình bày và bắt các lỗi được quy định ở ranh giới.
-3. **Lõi tính toán** chỉ cần các đối tượng hợp lệ, không phụ thuộc đường dẫn, terminal hay kiểu tệp.
+1. **Operating system** provides file opening, character reading, standard output (`stdout`), error output (`stderr`), and process exit codes.
+2. **Coordinator module** sequences read → parse → render and catches boundary errors defined by the contract.
+3. **Computational core** requires only valid objects, independent of file paths, terminals, or file types.
 
-Một điểm dễ bỏ sót là generator `iter_requests(source)` được tiêu thụ **bên trong** khối `with`. Nếu trả generator ra ngoài khối rồi mới duyệt, tệp có thể đã đóng. Quyền sở hữu tài nguyên cũng là một phần của hợp đồng.
+An easy-to-miss detail is that the generator `iter_requests(source)` is consumed **inside** the `with` block. Returning the generator outside the block before iterating would iterate over a closed file. Resource ownership is part of the contract.
 
-## 9. Kiểm thử từng hợp đồng và tích hợp chúng
+## 9. Testing Individual Contracts and Their Integration
 
-Các hàm nhỏ cho phép kiểm thử những hành vi cốt lõi mà không cần khởi động toàn bộ chương trình.
+Small functions let us test core behavior without launching the entire CLI program.
 
-### 9.1. Kiểm thử thuật toán độc lập với tệp
+### 9.1. Testing the Algorithm Independently of Files
 
-Trong `tests/test_stats.py`:
+In `tests/test_stats.py`:
 
 ```python
 import unittest
@@ -476,11 +476,11 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-Kiểm thử trên cho biết thuật toán có xử lý đúng trường hợp thông thường, dữ liệu rỗng và điều kiện bất biến của mô hình dữ liệu hay không.
+These tests verify normal aggregation, empty inputs, and data model invariants.
 
-### 9.2. Kiểm thử bộ phân tích dữ liệu
+### 9.2. Testing the Parser
 
-Trong `tests/test_parser.py`:
+In `tests/test_parser.py`:
 
 ```python
 import unittest
@@ -516,129 +516,129 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-Ví dụ dùng `StringIO` làm nguồn dữ liệu trong bộ nhớ. Đây là **thay thế phụ thuộc** ở mức đơn giản: parser chỉ cần đối tượng cung cấp giao diện đọc văn bản tương thích, không yêu cầu một tệp thật trên đĩa.
+The example uses `StringIO` as an in-memory input stream. This is simple **dependency substitution**: the parser only requires an object supporting a compatible text-stream interface, not a real file on disk.
 
-Sau khi tạo các tệp ví dụ, từ thư mục `project/` có thể chạy:
+After creating the example files, run from `project/`:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-Ngoài các bài kiểm thử đơn vị, nên kiểm tra luồng từ đầu đến cuối bằng một tệp CSV mẫu, xác minh mã thoát và chuỗi in ra. Những tình huống bổ sung có giá trị gồm tệp không tồn tại, thiếu cột, dữ liệu bị thiếu, mã HTTP ở biên 499/500/599 và tệp rỗng chỉ có dòng tiêu đề.
+Beyond unit tests, verify the end-to-end pipeline with a sample CSV file, checking exit code and printed output. Valuable extra scenarios include missing file, missing column, missing cell, boundary HTTP codes 499/500/599, and a header-only empty CSV.
 
-**Không nên kiểm thử chỉ bằng cách lặp lại mã nguồn trong bài kiểm thử.** Hãy dựa vào hợp đồng và kết quả mong đợi. Nếu implementation thay đổi nhưng vẫn giữ đúng hợp đồng, kiểm thử nên tiếp tục đạt.
+**Avoid testing by merely mirroring implementation code inside the test.** Base tests on the contract and expected outputs. When internal implementation changes while preserving the contract, tests should continue passing.
 
-## 10. Hợp đồng rõ ràng còn bao gồm lỗi, trạng thái và quyền sở hữu
+## 10. Clear Contracts Also Cover Errors, State, and Ownership
 
-### 10.1. Trả kết quả hay phát sinh ngoại lệ?
+### 10.1. Returning Result Values or Raising Exceptions?
 
-Có hai cách phổ biến để biểu diễn trường hợp không thành công:
+Two common approaches represent failure:
 
-- **Ngoại lệ (exception):** phù hợp khi dữ liệu vi phạm tiền điều kiện hoặc việc truy cập tệp thất bại. Ví dụ, mã HTTP `700` không hợp lệ nên tạo `Request` gây `ValueError`.
-- **Giá trị kết quả có trạng thái:** hữu ích khi thất bại là khả năng được kỳ vọng thường xuyên, ví dụ API trả về đối tượng chứa `success`, `value` và `error`. Một số ngôn ngữ cung cấp kiểu `Result<T, E>` hoặc `Either`.
+- **Exceptions:** suited when inputs violate preconditions or file access fails. For instance, HTTP code `700` is invalid, so creating `Request` raises `ValueError`.
+- **Status result objects:** useful when failure is a routine expected outcome, such as an API returning an object with `success`, `value`, and `error`. Some languages provide `Result<T, E>` or `Either`.
 
-Không có một cách dùng duy nhất cho mọi hệ thống. Điều quan trọng là **bên gọi biết phải xử lý trường hợp không thành công ra sao**. Trong ví dụ này, parser báo lỗi; `main` dịch lỗi thành thông báo và mã thoát. Không được bắt mọi ngoại lệ rồi tiếp tục trả kết quả giả như không có dữ liệu.
+No single style fits every system. What matters is that **callers know how to handle failure**. Here, the parser raises errors; `main` translates them into messages and an exit code. Never catch all exceptions and return fake results as if no data existed.
 
-### 10.2. Đừng dùng `assert` để xác nhận dữ liệu không tin cậy
+### 10.2. Do Not Use `assert` to Validate Untrusted Data
 
-`assert` hữu ích khi kiểm tra giả định nội bộ trong lúc phát triển, nhưng trong Python các câu lệnh `assert` có thể bị bỏ qua khi chạy chế độ tối ưu hóa (`python -O`). Vì vậy, điều kiện bắt buộc để chấp nhận dữ liệu ngoài nên được kiểm tra bằng điều kiện tường minh và phát sinh ngoại lệ phù hợp:
+`assert` helps check internal assumptions during development, but in Python `assert` statements are stripped under optimization mode (`python -O`). Therefore, mandatory checks on external data must use explicit conditionals and raise appropriate exceptions:
 
 ```python
 def parse_port(raw: str) -> int:
     try:
         port = int(raw)
     except ValueError as exc:
-        raise ValueError("Cổng mạng phải là số nguyên") from exc
+        raise ValueError("Network port must be an integer") from exc
 
     if not (1 <= port <= 65535):
-        raise ValueError("Cổng mạng phải nằm trong khoảng 1..65535")
+        raise ValueError("Network port must be in range 1..65535")
     return port
 ```
 
-Ví dụ này còn minh họa quan hệ giữa **biểu diễn văn bản** và **giá trị số**: chuyển kiểu phải được thực hiện trước khi kiểm tra miền giá trị.
+This example also illustrates the link between **text representation** and **numeric value**: type conversion must precede range validation.
 
-### 10.3. Làm rõ tác dụng phụ và quyền sở hữu tài nguyên
+### 10.3. Clarifying Side Effects and Resource Ownership
 
-Hợp đồng nên trả lời được:
+A contract should answer:
 
-- Hàm có sửa đối tượng đầu vào không?
-- Hàm có truy cập tệp, cơ sở dữ liệu, mạng hoặc đồng hồ hệ thống không?
-- Nếu gọi hai lần, kết quả có giống nhau không?
-- Ai mở và đóng tệp hoặc kết nối? Có trả một iterator chỉ còn hợp lệ khi nguồn đang mở không?
-- Hàm có thể ném ngoại lệ nào; những ngoại lệ đó được xử lý ở đâu?
+- Does the function mutate input objects?
+- Does it access files, databases, the network, or the system clock?
+- If called twice, are results identical?
+- Who opens and closes files or connections? Does it return an iterator valid only while a source stays open?
+- Which exceptions can it raise, and where are they handled?
 
-Ví dụ, một hàm truy vấn dữ liệu từ mạng cần mô tả thêm timeout, khả năng lỗi kết nối và việc gọi lại có an toàn không. Đây là lúc các khái niệm **hệ điều hành, mạng, cơ sở dữ liệu và hợp đồng API** kết nối trực tiếp với cách chia mô-đun.
+For example, a function querying the network must also document timeouts, connection errors, and retry safety. Here **operating systems, networks, databases, and API contracts** tie directly into module boundaries.
 
-## 11. Tránh các lỗi thiết kế thường gặp
+## 11. Avoiding Common Design Mistakes
 
-| Dấu hiệu | Vì sao gây vấn đề? | Cách cải thiện |
+| Smell | Why It Causes Problems | How to Improve |
 |---|---|---|
-Một hàm vừa đọc tệp, tính toán, in báo cáo và gửi HTTP | Khó kiểm thử riêng; thay đổi I/O ảnh hưởng thuật toán | Đưa I/O ra ranh giới, giữ hàm tính toán nhận dữ liệu đã hợp lệ |
-Hàm có tên `process_data` hoặc `handle` nhưng làm nhiều việc | Người đọc không biết hợp đồng cụ thể | Đặt tên theo kết quả như `iter_requests`, `summarize`, `render_summary` |
-Hàm trả `0` khi dữ liệu rỗng dù 0 là giá trị hợp lệ | Không phân biệt “không có dữ liệu” và “trung bình bằng 0” | Dùng `None` hoặc kiểu kết quả diễn đạt rõ trường hợp vắng giá trị |
-Tham số truyền bằng thứ tự mà không rõ đơn vị | Dễ nhầm giây với mili giây, hoặc phần trăm với tỷ lệ 0–1 | Dùng tên chứa đơn vị, kiểu có ý nghĩa và tài liệu hợp đồng |
-Mô-đun import lẫn nhau theo vòng | Khó xác định thứ tự khởi tạo; kiến trúc phụ thuộc chồng chéo | Tách kiểu dữ liệu/hợp đồng chung xuống mô-đun thấp hơn |
-Biến toàn cục bị sửa từ nhiều hàm | Khó tìm nguyên nhân và tái hiện lỗi | Truyền trạng thái tường minh hoặc gói trạng thái trong một đối tượng có hợp đồng |
-Hàm bắt `Exception` rồi bỏ qua | Lỗi dữ liệu và lỗi lập trình có thể bị che mất | Bắt ngoại lệ dự kiến ở ranh giới có khả năng xử lý |
-Chia một dòng mã thành một mô-đun riêng | Nhiều tệp nhưng không thêm ranh giới trách nhiệm hữu ích | Chia theo những lý do thay đổi độc lập, tránh phân mảnh quá mức |
+| One function reads files, computes, prints reports, and sends HTTP | Hard to test in isolation; I/O changes affect algorithms | Push I/O to boundaries, pass validated data to computation |
+| Functions named `process_data` or `handle` doing many jobs | Readers cannot tell the specific contract | Name by outcome, e.g., `iter_requests`, `summarize`, `render_summary` |
+| Returning `0` on empty data when 0 is valid | Cannot tell "no data" apart from "average is 0" | Use `None` or a result type expressing absence |
+| Positional parameters with unclear units | Easy to confuse seconds with ms, or percent with 0–1 ratio | Include units in names, meaningful types, and contract docs |
+| Circular module imports | Hard to determine initialization order; tangled architecture | Move shared data types/contracts down to a lower module |
+| Global variables mutated by multiple functions | Hard to trace causes and reproduce bugs | Pass state explicitly or encapsulate in an object with a contract |
+| Catching `Exception` and ignoring it | Data errors and coding bugs get swallowed | Catch expected exceptions at a boundary able to handle them |
+| Putting one line of code into its own module | Many files without useful responsibility boundaries | Split along independent reasons for change; avoid over-fragmentation |
 
-### 11.1. Sử dụng kiểu dữ liệu để chống nhầm lẫn
+### 11.1. Using Data Types to Prevent Confusion
 
-Xét hai giá trị `duration_ms = 300` và `duration_seconds = 300`. Cả hai đều là số, nhưng mang ý nghĩa khác nhau. Với hệ thống lớn, có thể dùng kiểu riêng, đối tượng giá trị (*value object*) hoặc kiểu có nhãn để giảm nguy cơ nhầm đơn vị. Bài thực hành đơn giản đã dùng tên `duration_ms` và kiểm tra số không âm như bước khởi đầu.
+Consider `duration_ms = 300` and `duration_seconds = 300`. Both are numbers, yet carry different meanings. In larger systems, dedicated types, value objects, or tagged units reduce unit mismatches. This small practice uses clear naming `duration_ms` and non-negative validation as a starting point.
 
-### 11.2. Hợp đồng phải ổn định khi thay đổi implementation
+### 11.2. Contracts Must Remain Stable When Implementations Change
 
-Một mô-đun có thể thay danh sách bằng generator, thay thuật toán cộng lặp bằng cách khác, hoặc dùng thư viện phân tích CSV mới. Nếu đầu vào, đầu ra, quy tắc lỗi và hành vi quan sát được của giao diện công khai vẫn đúng, phần còn lại của chương trình ít phải thay đổi.
+A module may switch from lists to generators, change accumulation algorithms, or adopt a new CSV library. As long as inputs, outputs, error rules, and observable public behavior stay intact, the rest of the program rarely needs edits.
 
-Đây là lý do **kiểm thử hợp đồng** quan trọng: nó bảo vệ điều người dùng và mô-đun khác đang dựa vào, thay vì buộc mọi chi tiết bên trong phải giữ nguyên.
+This is why **contract tests** matter: they protect what users and peer modules rely on without locking down internal details.
 
-## 12. Bài thực hành mở rộng
+## 12. Extended Practice
 
-### Bài 1 — Thêm tỷ lệ lỗi 4xx mà vẫn giữ phân chia trách nhiệm
+### Exercise 1 — Adding 4xx Error Rate While Preserving Separation of Concerns
 
-Yêu cầu: đếm thêm các yêu cầu có mã 400–499. Xác định những phần thực sự cần sửa. Một hướng giải quyết là thêm trường `client_errors` vào `Summary`, cập nhật `summarize` để đếm, và cập nhật `render_summary` để hiển thị. Parser CSV và điểm mở tệp không cần thay đổi. Nhớ bổ sung bất biến `0 <= client_errors <= total` và kiểm thử trường hợp mã 399, 400, 499, 500.
+Requirement: also count requests with codes 400–499. Identify which parts truly need changes. One approach adds `client_errors` to `Summary`, updates `summarize` to count them, and updates `render_summary` to display them. The CSV parser and file-opening entry point need no edits. Remember to add the invariant `0 <= client_errors <= total` and test codes 399, 400, 499, and 500.
 
-**Điều cần rút ra:** thay đổi một quy tắc nghiệp vụ không nên buộc sửa các lớp đọc tệp vốn không liên quan.
+**Takeaway:** changing one business rule should not force edits to unrelated file-reading layers.
 
-### Bài 2 — Thay CSV bằng dữ liệu từ cơ sở dữ liệu
+### Exercise 2 — Replacing CSV with Database Input
 
-Giả sử một truy vấn SQL trả các hàng có `status_code` và `duration_ms`. Hãy viết một adapter chuyển từng hàng thành `Request` hợp lệ rồi đưa vào `summarize`. Cần xử lý lỗi truy vấn, vòng đời kết nối và giá trị SQL `NULL`. Thuật toán thống kê không nên phụ thuộc tên bảng hoặc loại cơ sở dữ liệu.
+Suppose an SQL query returns rows containing `status_code` and `duration_ms`. Write an adapter converting each row into a valid `Request` and feeding it into `summarize`. Handle query errors, connection lifecycle, and SQL `NULL` values. The statistics algorithm must not depend on table names or database engines.
 
-**Điều cần rút ra:** tách phần **cung cấp dữ liệu** khỏi phần **xử lý dữ liệu** làm chương trình dễ mở rộng.
+**Takeaway:** separating **data provision** from **data processing** makes programs easy to extend.
 
-### Bài 3 — Kiểm chứng độ phức tạp với nhật ký lớn
+### Exercise 3 — Checking Complexity on Large Logs
 
-Tạo tập dữ liệu có `n` và `2n` bản ghi, ước lượng thời gian xử lý khi chạy trong cùng điều kiện, rồi so sánh với kỳ vọng `O(n)`. Số đo thực tế chịu ảnh hưởng của đọc đĩa, cache, bộ lập lịch tiến trình và môi trường chạy, nên không nhất thiết thời gian tăng chính xác gấp đôi.
+Generate datasets of `n` and `2n` records, measure runtime under identical conditions, and compare with the `O(n)` expectation. Actual measurements reflect disk reads, caching, process scheduling, and runtime overhead, so execution time will not necessarily double identically.
 
-**Điều cần rút ra:** phân tích độ phức tạp là mô hình lý thuyết; đo hiệu năng giúp hiểu thêm tác động của hệ điều hành và I/O.
+**Takeaway:** complexity analysis is a theoretical model; empirical measurement clarifies OS and I/O effects.
 
-### Bài 4 — Thiết kế hợp đồng trước khi viết mã
+### Exercise 4 — Designing Contracts Before Coding
 
-Chọn bài toán: “đọc danh sách điểm số và tìm điểm trung bình cho từng lớp”. Tự viết hợp đồng cho bốn trách nhiệm: đọc dữ liệu, kiểm tra điểm hợp lệ, nhóm theo lớp và định dạng báo cáo. Trả lời rõ điều gì xảy ra khi lớp không có học viên, điểm ngoài khoảng 0–10 hoặc tệp không tồn tại. Sau đó mới viết mã.
+Pick the problem: "read a list of scores and find the average score per class". Write contracts for four responsibilities: reading data, validating scores, grouping by class, and formatting the report. Clearly answer what happens when a class has zero students, a score falls outside 0–10, or the file does not exist. Only then write the code.
 
-**Điều cần rút ra:** hợp đồng làm rõ các quyết định thường bị bỏ sót, nhất là trường hợp biên và lỗi.
+**Takeaway:** contracts expose decisions commonly missed, especially edge cases and error paths.
 
-## 13. Checklist khi tổ chức một chương trình mới
+## 13. Checklist When Structuring a New Program
 
-Trước khi coi chương trình đã hoàn chỉnh, kiểm tra:
+Before considering a program complete, verify:
 
-1. **Trách nhiệm:** Mỗi hàm và mô-đun có mục đích mô tả được bằng một câu không?
-2. **Đầu vào:** Kiểu, miền giá trị, đơn vị đo và thứ tự tham số đã rõ chưa?
-3. **Đầu ra:** Kết quả có ý nghĩa xác định, kể cả trường hợp tập rỗng không?
-4. **Bất biến:** Dữ liệu sai được chặn tại ranh giới thích hợp chưa?
-5. **Lỗi:** Bên gọi biết ngoại lệ hoặc trạng thái lỗi nào có thể xảy ra chưa?
-6. **Tác dụng phụ:** Hàm nào được phép đọc/ghi tệp, dùng mạng hoặc thay đổi trạng thái?
-7. **Phụ thuộc:** Thuật toán cốt lõi có tránh phụ thuộc trực tiếp chi tiết I/O không?
-8. **Kiểm thử:** Có kiểm tra kết quả đúng, trường hợp biên và đầu vào sai không?
-9. **Hiệu năng:** Có hiểu độ phức tạp theo kích thước dữ liệu và mức dùng bộ nhớ không?
-10. **Tái sử dụng:** Thay nguồn dữ liệu hoặc cách hiển thị có cần sửa thuật toán không?
+1. **Responsibility:** Can each function and module's purpose be described in one sentence?
+2. **Inputs:** Are types, value domains, measurement units, and parameter order clear?
+3. **Outputs:** Do outputs have well-defined meaning, including for empty sets?
+4. **Invariants:** Is invalid data rejected at appropriate boundaries?
+5. **Errors:** Do callers know which exceptions or error states can occur?
+6. **Side effects:** Which functions are allowed to read/write files, use the network, or mutate state?
+7. **Dependencies:** Does the core algorithm avoid direct dependence on I/O details?
+8. **Testing:** Are normal outputs, edge cases, and invalid inputs tested?
+9. **Performance:** Do you understand time complexity and memory growth with data size?
+10. **Reuse:** Would changing the data source or display format require rewriting the algorithm?
 
-Không nhất thiết tạo một hệ thống nhiều lớp cho mọi bài tập năm dòng. Mục tiêu là chọn **mức cấu trúc đủ rõ để người khác hiểu và kiểm tra**, tương ứng với quy mô, số lần thay đổi và rủi ro của chương trình.
+Not every five-line exercise warrants a multi-layer architecture. The goal is choosing **a level of structure clear enough for others to understand and test**, matching program scale, change frequency, and risk.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Hàm** đóng gói một hành vi có đầu vào, đầu ra và quy tắc xác định. **Mô-đun** nhóm các thành phần có trách nhiệm gần nhau và cung cấp giao diện để những phần khác sử dụng. **Hợp đồng** nêu rõ tiền điều kiện, hậu điều kiện, bất biến, lỗi và tác dụng phụ. Khi các khái niệm này kết hợp đúng cách, chương trình dễ hiểu hơn, dễ kiểm thử hơn và có thể thay đổi một phần mà ít ảnh hưởng phần khác.
+**Functions** encapsulate behaviors with defined inputs, outputs, and rules. **Modules** group closely related components and expose interfaces for others to use. **Contracts** state preconditions, postconditions, invariants, errors, and side effects. Combined well, these concepts make programs easier to read, test, and modify locally without unintended ripple effects.
 
-Bài phân tích nhật ký HTTP minh họa một quy trình đầy đủ: kiểm tra kiểu dữ liệu ở mô hình `Request`, chuyển CSV thành bản ghi hợp lệ ở `parser.py`, tính thống kê trong `stats.py`, định dạng kết quả tại `report.py` và giao tiếp với hệ điều hành qua `main.py`. Thuật toán tính toán chỉ cần một lượt duyệt `O(n)` và bộ nhớ bổ sung `O(1)`, thể hiện cách tư duy phân rã và tổ chức phần mềm gắn trực tiếp với logic, cấu trúc dữ liệu và độ phức tạp.
+The HTTP log analyzer illustrates a complete pipeline: validating data in `Request`, parsing CSV into valid records in `parser.py`, computing statistics in `stats.py`, formatting output in `report.py`, and interfacing with the OS in `main.py`. The computation takes a single `O(n)` pass and `O(1)` auxiliary memory, demonstrating problem decomposition and software organization tied directly to logic, data structures, and complexity.
 
-Khi thiết kế bài toán tiếp theo, hãy bắt đầu bằng câu hỏi: **“Thành phần này cam kết điều gì với bên sử dụng, và nó có cần biết chi tiết bên trong của thành phần khác không?”** Trả lời rõ hai điều đó là nền tảng để xây dựng chương trình có cấu trúc và đáng tin cậy.
+When designing your next problem, start with the question: **"What does this component promise its callers, and does it need to know the internal details of other components?"** Answering those two questions clearly lays the foundation for structured, reliable software.

@@ -1,48 +1,48 @@
-# Quan hệ thứ tự giữa advice trước, sau và khi có lỗi trong phối hợp nhiều aspect
+# Ordering Relationships Between Before, After, and Error Advices in Multi-Aspect Coordination
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, một **aspect** đóng gói hành vi xuyên suốt như kiểm toán, kiểm tra quyền, logging, đo thời gian, retry và điều phối giao dịch. **Pointcut** chọn các **join point** thuộc mô hình thực thi được công cụ AOP hỗ trợ; **advice** xác định việc cần làm tại điểm đã chọn.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** encapsulates cross-cutting behavior such as auditing, authorization checking, logging, timing, retry, and transaction coordination. A **pointcut** selects **join points** within the execution model supported by the AOP tool; **advice** defines what to do at the selected point.
 
-Khi **nhiều aspect cùng áp dụng tại một join point**, chỉ biết “advice A và advice B đều khớp” là chưa đủ. Thứ tự hiệu lực có thể quyết định:
+When **multiple aspects apply at the same join point**, simply knowing “advice A and advice B both match” is not enough. Effective order can determine:
 
-- Ai được kiểm tra quyền trước?
-- Advice nào quan sát kết quả nghiệp vụ gốc và advice nào chỉ thấy kết quả đã biến đổi?
-- Logging xảy ra trước hay sau khi một advice khác chuyển đổi exception?
-- Một before advice ném lỗi có ngăn một advice khác chạy không?
-- After returning, after throwing và after/finally chạy trong nhánh nào?
-- Một after advice tự ném lỗi có thể khiến caller nhận gì?
-- Advice bên ngoài có thấy lỗi phát sinh từ advice bên trong không?
-- Một around advice không gọi tiếp có làm mất những advice dự kiến không?
+- Who gets to check permissions first?
+- Which advice observes the original business result and which sees only a transformed result?
+- Does logging happen before or after another advice converts an exception?
+- Does a throwing `before` advice prevent another advice from running?
+- On which branches do `after returning`, `after throwing`, and `after/finally` execute?
+- If an `after` advice itself throws an error, what might the caller receive?
+- Does an outer advice see errors originating from an inner advice?
+- Does an `around` advice that does not call next cause expected advices to be skipped?
 
-Bài này cung cấp một **mô hình suy luận theo lớp bao (nested execution)**, các bảng đường đi thành công/thất bại, ví dụ Java 17 độc lập và chiến lược kiểm thử. **Không có một thứ tự cố định áp dụng cho mọi công cụ AOP**; khi nói về một quy tắc precedence riêng, bài nêu rõ ngữ cảnh công cụ.
+This lesson provides a **nested-execution reasoning model**, success/failure path tables, a standalone Java 17 example, and a testing strategy. **There is no fixed ordering that applies across all AOP tools**; whenever a specific precedence rule is discussed, the lesson explicitly states the tool context.
 
-## 2. Thuật ngữ cần phân biệt
+## 2. Terms to distinguish
 
-| Thuật ngữ | Ý nghĩa | Ảnh hưởng tới thứ tự |
+| Term | Meaning | Impact on ordering |
 | --- | --- | --- |
-| **Join point** | Điểm/sự kiện mà cơ chế AOP có thể can thiệp | Xác định ranh giới cùng được advice |
-| **Pointcut** | Quy tắc chọn join point | Nhiều pointcut có thể cùng khớp |
-| **Before advice** | Hành vi trước phần tiếp tục | Có thể chặn phần bên trong nếu ném lỗi |
-| **After returning advice** | Hành vi trên đường hoàn tất bình thường | Chỉ chạy khi phần được quan sát trả bình thường theo ngữ nghĩa của nó |
-| **After throwing advice** | Hành vi trên đường thoát bằng lỗi phù hợp | Có thể thấy lỗi nghiệp vụ hoặc lỗi từ tầng advice trong |
-| **After/finally advice** | Hành vi ở điểm kết thúc | Thường có vai trò tương tự finally tại ranh giới được bao |
-| **Around advice** | Bao quanh và điều khiển phần được tiếp tục | Có thể gọi, bỏ qua, gọi lại hoặc biến đổi kết quả nếu công cụ cho phép |
-| **Precedence/priority** | Quan hệ ưu tiên giữa các advice/aspect | Xác định ai bao ai và ai chạy trước ở từng giai đoạn |
-| **Proceed/continuation** | Chuyển điều khiển tới phần có thứ tự thấp hơn hoặc thao tác gốc | Quyết định có tới phần nghiệp vụ hay không |
-| **Caller** | Mã ngoài quan sát return hoặc exception | Chỉ thấy kết quả sau các lớp advice |
+| **Join point** | Point/event where the AOP mechanism can intervene | Defines the shared advised boundary |
+| **Pointcut** | Rule selecting join points | Multiple pointcuts can match together |
+| **Before advice** | Behavior prior to continuation | Can block inner layers if it throws |
+| **After returning advice** | Behavior on normal completion path | Only runs when the observed part returns normally per its semantics |
+| **After throwing advice** | Behavior on a matching error exit path | May see business errors or errors from inner advice layers |
+| **After/finally advice** | Behavior at exit | Typically acts like `finally` at the enclosed boundary |
+| **Around advice** | Surrounds and controls the continuation | Can call, skip, re-call, or transform the result if supported by the tool |
+| **Precedence/priority** | Priority relationship among advices/aspects | Determines who wraps whom and who runs first at each phase |
+| **Proceed/continuation** | Transfers control to lower-precedence parts or the original operation | Determines whether the business body is reached |
+| **Caller** | External code observing return or exception | Sees only the outcome after all advice layers |
 
-**Ưu tiên cao hơn** không có nghĩa “mọi đoạn mã của aspect đó luôn chạy sớm hơn mọi đoạn mã của aspect ưu tiên thấp”. Trong mô hình bao quanh, **phần vào** có thể đi từ ngoài vào trong, còn **phần kết thúc** trở ra từ trong ra ngoài.
+**Higher priority** does not mean “every code block of that aspect always runs earlier than every code block of a lower-priority aspect”. In a surrounding model, **entry parts** can run outer-to-inner, whereas **exit parts** unwind inner-to-outer.
 
-## 3. Mô hình xếp lớp: chìa khóa để hiểu thứ tự
+## 3. The layered model: the key to understanding order
 
-Giả sử hai aspect cùng áp dụng cho thao tác `placeOrder()`:
+Suppose two aspects apply to the operation `placeOrder()`:
 
-- **Aspect A** ở lớp ngoài.
-- **Aspect B** ở lớp trong.
-- `BusinessOperation` là phần xử lý cuối.
+- **Aspect A** on the outer layer.
+- **Aspect B** on the inner layer.
+- `BusinessOperation` as the final target processing.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Caller
@@ -66,13 +66,13 @@ Aspect A: after / exit
 Caller
 ```
 
-Biểu thức tư duy:
+Mental expression:
 
 ```text
 A(B(BusinessOperation))
 ```
 
-Khi mọi tầng **chuyển tiếp bình thường**, thứ tự điển hình là:
+When every layer **forwards normally**, a typical sequence is:
 
 ```text
 A.before
@@ -84,11 +84,11 @@ A.afterReturning
 A.afterFinally
 ```
 
-Nhưng không được đọc dòng trên như một đặc tả chung cho mọi DSL. Đó là **một chuỗi minh họa có thứ tự A ngoài, B trong**, mỗi lớp có các hook nhất định. Một công cụ có thể đặt một advice ở ranh giới khác hoặc có quy tắc precedence riêng.
+However, do not read the lines above as a universal specification for every DSL. That is **one illustrative sequence ordered with A outer, B inner**, where each layer has specific hooks. A tool may attach an advice at a different boundary or apply its own precedence rules.
 
-### 3.1. Phân biệt thứ tự “đi vào” và “đi ra”
+### 3.1. Distinguishing “entry” order and “exit” order
 
-Hình dung `A` và `B` như hai cặp ngoặc:
+Picture `A` and `B` as two pairs of parentheses:
 
 ```text
 A.before (
@@ -98,11 +98,11 @@ A.before (
 ) A.after
 ```
 
-Phần before xuất hiện theo hướng **ngoài → trong**. Phần after xuất hiện theo hướng **trong → ngoài**. Đây là một tính chất của **lồng nhau có thứ tự xác định**, không đơn thuần là danh sách các hàm chạy nối đuôi nhau.
+The before parts appear in **outer → inner** order. The after parts appear in **inner → outer** order. This is a property of **deterministically ordered nesting**, not merely a flat list of functions running sequentially.
 
-### 3.2. Khi có ba aspect
+### 3.2. With three aspects
 
-Với `Security(Audit(Metrics(Business)))`:
+With `Security(Audit(Metrics(Business)))`:
 
 ```text
 Security.before
@@ -114,59 +114,59 @@ Audit.after
 Security.after
 ```
 
-Nếu `Security.before` từ chối trước khi tiếp tục, `Audit`, `Metrics` và `Business` có thể không được vào. Nhưng cleanup hoặc after của **một lớp ngoài đã bắt đầu bao quanh đường đi** vẫn có thể chạy tùy phạm vi của nó.
+If `Security.before` rejects before continuing, `Audit`, `Metrics`, and `Business` may never be entered. However, cleanup or after logic of **an outer layer that has already begun wrapping the path** may still run depending on its scope.
 
-## 4. Before advice: thứ tự và quyền chặn phần tiếp tục
+## 4. Before advice: ordering and authority to block continuation
 
-**Before advice** chạy trước phần mà nó quan sát. Nếu có nhiều before advice, công cụ có thể dùng precedence để quyết định thứ tự.
+**Before advice** runs prior to the part it observes. With multiple before advices, the tool may use precedence to determine order.
 
-Trong một mô hình thứ tự ưu tiên:
+In a prioritized model:
 
 ```text
 A.before -> B.before -> business
 ```
 
-Nếu `A.before` ném `AccessDenied`:
+If `A.before` throws `AccessDenied`:
 
 ```text
 A.before -> throw AccessDenied
-            B.before: chưa chạy
-            business: chưa chạy
+            B.before: not yet run
+            business: not yet run
 ```
 
-Nếu `B.before` ném lỗi:
+If `B.before` throws:
 
 ```text
 A.before
 B.before -> throw ValidationFailure
-            business: chưa chạy
-            A.outerCatch/outerFinally: có thể quan sát khi unwinding
+            business: not yet run
+            A.outerCatch/outerFinally: may observe during unwinding
 ```
 
-**Hai lưu ý:**
+**Two notes:**
 
-1. Việc một before advice ném lỗi có ngăn advice khác hay không phụ thuộc **vị trí thực tế trong chain**.
-2. Không thể khẳng định “mọi after advice đều chạy dù before đầu tiên thất bại”. Nếu phần mà after bao chưa được bắt đầu, hook đó có thể không có cơ hội chạy.
+1. Whether a throwing `before` advice prevents another advice depends on **actual position in the chain**.
+2. You cannot claim “every after advice runs even when the first before fails”. If the scope wrapped by an after advice has not started yet, that hook may never get a chance to run.
 
-### 4.1. Before được dùng để từ chối có chủ đích
+### 4.1. Before used for intentional rejection
 
-Một advice bảo mật có thể phải chặn thao tác trước khi mã nghiệp vụ thực thi. Khi đó **sự vắng mặt của log business** là đúng. Kiểm thử cần xác minh target chạy **0 lần**, không chỉ assert loại exception.
+A security advice may need to block an operation before business code executes. In that case, **the absence of business logs** is correct. Tests must verify the target ran **0 times**, not merely assert the exception type.
 
-### 4.2. Before chỉ dùng telemetry phải xử lý lỗi riêng
+### 4.2. Before used only for telemetry must handle its own errors
 
-Nếu before chỉ ghi metric nhưng chính metric client ném lỗi, nó có thể làm gián đoạn nghiệp vụ ngoài ý định. Chính sách có thể yêu cầu:
+If a `before` advice only records metrics yet the metric client itself throws, it can unintentionally disrupt business execution. Policy may require:
 
-- Metrics tùy chọn: giữ đường nghiệp vụ, báo lỗi phụ trợ an toàn.
-- Audit bắt buộc: có thể fail-closed nếu không ghi được chứng cứ cần thiết.
-- Kiểm soát quyền: lỗi kiểm tra không được mặc định chuyển thành “cho phép”.
+- Optional metrics: keep the business path running, report auxiliary errors safely.
+- Mandatory audit: may fail-closed if required evidence cannot be recorded.
+- Access control: check failures must not default to “allow”.
 
-Đây là quyết định thiết kế, không tự suy từ loại advice.
+This is a design decision, not something automatically inferred from the advice type.
 
-## 5. After returning: chạy sau khi phần được quan sát trả bình thường
+## 5. After returning: runs after the observed part returns normally
 
-Một **after returning advice** gắn với đường kết thúc **bình thường**. Nếu phần tiếp tục ném lỗi phù hợp, advice này thường **không chạy** cho đường thất bại đó.
+An **after returning advice** is tied to the **normal** completion path. If the continuation throws a matching error, this advice typically **does not run** for that failure path.
 
-Trong mô hình `A(B(Business))` thành công:
+In a successful `A(B(Business))` model:
 
 ```text
 A.before
@@ -177,11 +177,11 @@ A.afterReturning
 Caller -> "OK"
 ```
 
-Nếu business ném lỗi và không có tầng trong nào phục hồi, hai after returning trong mô hình trên sẽ không chạy.
+If business throws and no inner layer recovers, neither after returning in the model above will run.
 
-### 5.1. “Trả bình thường” là tương đối theo lớp
+### 5.1. “Normal return” is relative to each layer
 
-Ví dụ:
+Example:
 
 ```text
 A(
@@ -191,21 +191,21 @@ A(
 )
 ```
 
-Nếu `B.around` bắt `KnownFailure` và trả giá trị fallback hợp lệ, thì từ góc nhìn `A`, `proceed` đã **trả bình thường**. Lúc đó after returning ở lớp ngoài **có thể chạy**, dù thân nghiệp vụ ban đầu ném exception.
+If `B.around` catches `KnownFailure` and returns a valid fallback value, then from `A`'s perspective, `proceed` **returned normally**. At that point, after returning on the outer layer **can run**, even though the original business body threw an exception.
 
-Vì vậy đừng khẳng định “after returning chạy thì business chắc chắn thành công ở tầng gốc”. Nó chỉ cho biết **đường được advice đó quan sát** trả bình thường theo ngữ nghĩa engine.
+Therefore, never assert “if after returning runs, business definitely succeeded at the root layer”. It only indicates that **the path observed by that advice** returned normally under engine semantics.
 
-### 5.2. After returning có thể tự thất bại
+### 5.2. After returning can itself fail
 
-Giả sử business đã tạo đơn và trả ID, sau đó advice đo metric ném `MetricFailure`. Caller có thể nhận exception thay vì order ID, dù side effect đã xảy ra.
+Suppose business already created an order and returned an ID, and then a metric-recording advice throws `MetricFailure`. The caller may receive an exception instead of the order ID, even though the side effect already occurred.
 
-Đây là rủi ro quan trọng với retry: **caller nhận lỗi không đồng nghĩa nghiệp vụ chưa hoàn thành**. Khi phối hợp nhiều aspect, lỗi hậu xử lý của lớp trong có thể đến after throwing ở lớp ngoài.
+This is a major risk for retries: **the caller receiving an error does not mean the business operation did not complete**. When coordinating multiple aspects, a post-processing error in an inner layer can reach after throwing on an outer layer.
 
-## 6. After throwing: nhìn nhánh lỗi theo đúng ranh giới
+## 6. After throwing: observing the error branch at the right boundary
 
-**After throwing advice** được kích hoạt khi phần thực thi nó quan sát thoát bằng một exception **phù hợp điều kiện loại lỗi**, theo ngữ nghĩa công cụ.
+**After throwing advice** is triggered when the execution it observes exits via an exception **matching the error type filter**, per tool semantics.
 
-Ví dụ mô hình:
+Model example:
 
 ```text
 A.before
@@ -216,11 +216,11 @@ A.afterThrowing(BusinessFailure)
 Caller catches BusinessFailure
 ```
 
-Nhiều công cụ cho phép binding exception để ghi kiểu/message hoặc context.
+Many tools allow binding the exception to log its type/message or context.
 
-Nhưng trong phối hợp nhiều aspect có ba biến thể cần phân biệt.
+In multi-aspect coordination, however, three variants must be distinguished.
 
-### 6.1. Advice trong ném lỗi mới thay vì ném lỗi gốc
+### 6.1. Inner advice throws a new error instead of the original
 
 ```text
 Business -> throw BusinessFailure
@@ -229,9 +229,9 @@ A.afterThrowing -> sees AuditFailure
 Caller -> AuditFailure
 ```
 
-Tùy thiết kế, lỗi `BusinessFailure` có thể bị mất nếu `B` không giữ nó trong `cause` hoặc `suppressed`.
+Depending on the design, `BusinessFailure` can be lost if `B` does not preserve it in `cause` or `suppressed`.
 
-### 6.2. Advice trong trả fallback
+### 6.2. Inner advice returns a fallback
 
 ```text
 Business -> throw BusinessFailure
@@ -240,9 +240,9 @@ A.afterReturning(FALLBACK)
 Caller -> FALLBACK
 ```
 
-Tại lớp ngoài, không còn nhánh thrown từ continuation nên after throwing ở lớp ngoài có thể không chạy; thay vào đó after returning phù hợp với kết quả đã được phục hồi.
+At the outer layer, there is no thrown branch exiting the continuation, so outer after throwing may not run; instead, after returning matches the recovered result.
 
-### 6.3. Lỗi có thể từ advice, không phải business
+### 6.3. Errors can come from advice, not business
 
 ```text
 Business -> return "OK"
@@ -250,17 +250,17 @@ B.afterReturning -> throw MetricFailure
 A.afterThrowing -> sees MetricFailure
 ```
 
-Đừng dùng tên sự kiện “business-error” chỉ vì after throwing của lớp ngoài thấy lỗi; cần biết nguồn lỗi trong chain.
+Do not name an event “business-error” simply because outer after throwing saw an error; know the error's source in the chain.
 
-### 6.4. Bộ lọc theo kiểu lỗi
+### 6.4. Filtering by error type
 
-Nếu một after throwing chỉ nhận `IOException`, còn lỗi là `IllegalArgumentException`, advice đó có thể không khớp. Khi nhiều after throwing bắt các kiểu khác nhau, tập advice thực sự chạy phụ thuộc quan hệ kiểu exception, không chỉ precedence.
+If an after throwing accepts only `IOException` while the error is `IllegalArgumentException`, that advice may not match. When multiple after throwing advices match different types, which advices actually run depends on exception type relationships, not only precedence.
 
-## 7. After/finally: khái niệm “luôn chạy” phải có ranh giới
+## 7. After/finally: the concept of “always runs” has boundaries
 
-Một **after/finally advice** thường mô tả công việc khi join point hoặc phần được bao quanh kết thúc **bình thường hoặc bằng exception**.
+An **after/finally advice** typically describes work performed when the join point or surrounded scope terminates **normally or via exception**.
 
-Với lớp đã được vào:
+For a layer already entered:
 
 ```text
 try:
@@ -269,9 +269,9 @@ finally:
     finalizeForThisLayer()
 ```
 
-Đây là **mã giả**; phạm vi `try` và vị trí before của mỗi engine cần được xét cụ thể.
+This is **pseudocode**; the `try` scope and placement of `before` in each engine must be examined specifically.
 
-Ví dụ khi business thất bại:
+Example when business fails:
 
 ```text
 A.before
@@ -284,13 +284,13 @@ A.afterFinally
 Caller -> exception
 ```
 
-Nếu `B.before` ném lỗi **trước khi đi vào vùng try/finally của B**, `B.afterFinally` trong một implementation thủ công **sẽ không chạy**. Ngược lại, `A.afterFinally` vẫn có thể chạy vì lớp A đã thiết lập finally bao quanh lời gọi B.
+If `B.before` throws **before entering B's try/finally region**, `B.afterFinally` in a manual implementation **will not run**. Conversely, `A.afterFinally` can still run because layer A already established a `finally` wrapping the call to B.
 
-**“Finally luôn chạy” chỉ đúng trong phạm vi điều khiển thật sự đã được thiết lập**, với những giới hạn ngôn ngữ/runtime tương ứng; không có lời hứa rằng mọi after advice trong cả hệ thống đều chạy sau bất cứ lỗi nào.
+**“Finally always runs” holds only within the control scope actually established**, subject to language/runtime limits; there is no promise that every after advice across the whole system runs after every error.
 
-### 7.1. Một cleanup thất bại có thể che lỗi cũ
+### 7.1. A failing cleanup can mask an earlier error
 
-Trong Java:
+In Java:
 
 ```java
 static void example() {
@@ -302,24 +302,24 @@ static void example() {
 }
 ```
 
-Đây là **mảnh Java minh họa**. Caller nhận `IllegalStateException("cleanup")`; lỗi `IllegalArgumentException("original")` không tự động được gắn vào cause/suppressed.
+This is an **illustrative Java snippet**. The caller receives `IllegalStateException("cleanup")`; `IllegalArgumentException("original")` is not automatically attached to `cause` or `suppressed`.
 
-Khi nhiều aspect đều làm cleanup, một lỗi ở lớp ngoài có thể che lỗi của lớp trong. Cần thiết kế **ưu tiên lỗi chính/phụ** và chính sách bảo toàn nguyên nhân rõ ràng.
+When multiple aspects perform cleanup, an error in an outer layer can mask an inner layer's error. Design clear **primary/secondary error priority** and cause-preservation policies.
 
-## 8. Precedence là thứ tự ưu tiên, không phải thứ tự tất cả các dòng log
+## 8. Precedence is priority order, not the order of all log lines
 
-Giả sử `A` có precedence cao hơn `B` tại cùng join point.
+Suppose `A` has higher precedence than `B` at the same join point.
 
-Với **mô hình nested advice** thông thường:
+In a typical **nested advice model**:
 
-- Ở đường **vào**, `A.before` có thể chạy trước `B.before`.
-- Ở đường **ra**, after của `B` có thể chạy trước after của `A`.
-- `A.around` có thể có quyền quyết định có tiếp tục xuống phần `B` không.
-- `A` có thể nhìn thấy kết quả hoặc lỗi đã được `B` biến đổi.
+- On the **entry** path, `A.before` may run before `B.before`.
+- On the **exit** path, `B`'s after may run before `A`'s after.
+- `A.around` may have authority to decide whether to continue down to `B`.
+- `A` may observe the result or error already transformed by `B`.
 
-Hãy nghĩ đến **quyền bao phần thực thi bên dưới** hơn là bảng “A luôn trước B”.
+Think in terms of **authority to wrap the execution beneath** rather than a flat table “A always comes before B”.
 
-Ví dụ:
+Example:
 
 ```text
 A [entry]
@@ -329,57 +329,57 @@ A [entry]
 A [exit]
 ```
 
-Để biết thứ tự thật trong một công cụ cần đọc:
+To know the real order in a tool, read:
 
-1. Quy tắc precedence giữa các **aspect khác nhau**.
-2. Quy tắc giữa các advice **trong cùng aspect**.
-3. Quy tắc cho before / after returning / after throwing / finally / around.
-4. Thứ tự khi nhiều pointcut cùng khớp.
-5. Trường hợp không có khai báo thứ tự rõ: công cụ có bảo đảm hay không?
+1. Precedence rules across **different aspects**.
+2. Rules among advices **within the same aspect**.
+3. Rules for before / after returning / after throwing / finally / around.
+4. Ordering when multiple pointcuts match together.
+5. Cases with no explicit order declaration: does the tool guarantee one or not?
 
-### 8.1. Precedence không phải tổng thứ tự trong mọi mô hình
+### 8.1. Precedence is not a total order in every model
 
-Một hệ thống có thể chỉ khai báo:
+A system may only declare:
 
 ```text
-Security trước Metrics
-Audit trước Metrics
+Security before Metrics
+Audit before Metrics
 ```
 
-Nhưng **không nói** Security và Audit ai trước. Đó là **partial order**, không đủ để khẳng định một thứ tự duy nhất.
+Yet **say nothing** about whether Security or Audit comes first. That is a **partial order**, insufficient to assert a unique sequence.
 
-Nếu hai advice không có quan hệ precedence được xác định, kết quả có thể phụ thuộc công cụ hoặc không được bảo đảm. Không viết ứng dụng phụ thuộc vào thứ tự ngẫu nhiên của build, danh sách component hay thứ tự reflection.
+If two advices have no defined precedence relation, the result may depend on the tool or be unspecified. Never write applications relying on accidental build order, component list order, or reflection order.
 
-## 9. Một công cụ AOP dùng để đối chiếu ngữ nghĩa precedence
+## 9. One AOP tool for contrasting precedence semantics
 
-Để minh họa việc **thứ tự là ngữ nghĩa được công cụ quy định**, có thể xem **AspectJ** như **một ví dụ cụ thể** (không phải quy tắc chung của mọi hệ thống AOP).
+To illustrate that **ordering is tool-specified semantics**, we can look at **AspectJ** as **one concrete example** (not a universal rule for all AOP systems).
 
-Trong ngữ nghĩa advice của công cụ này:
+In this tool's advice semantics:
 
-- Có thể khai báo quan hệ ưu tiên giữa các aspect bằng `declare precedence`.
-- Một advice precedence cao hơn bao quanh việc chạy các advice precedence thấp hơn ở cùng join point theo các quy tắc của công cụ.
-- Before ở precedence cao có thể ngăn advice thấp hơn nếu ném exception.
-- After returning / after throwing / after thông thường hoạt động sau khi phần có precedence thấp hơn hoàn tất theo điều kiện kết thúc.
-- Với advice nằm **trong cùng một aspect**, thứ tự khai báo và loại advice có quy tắc riêng; không suy từ “cùng aspect” rằng luôn là thứ tự viết trước.
-- Khi hai aspect không có quan hệ precedence được xác định, thứ tự giữa chúng có thể **không được xác định** theo ngữ nghĩa của chính công cụ này.
+- Precedence relations between aspects can be declared using `declare precedence`.
+- A higher-precedence advice wraps the execution of lower-precedence advices at the same join point according to the tool's rules.
+- A high-precedence `before` can prevent lower-precedence advices if it throws an exception.
+- `after returning` / `after throwing` / `after` normally act after lower-precedence parts complete under the corresponding exit condition.
+- For advices **within the same aspect**, declaration order and advice kind follow specific rules; do not infer from “same aspect” that it is always textual top-to-bottom order.
+- When two aspects have no defined precedence relation, their relative order may be **undefined** under the tool's own semantics.
 
-Ví dụ **cú pháp đặc thù AspectJ**, không phải mã Java 17 thuần và không biên dịch bằng `javac` đơn lẻ:
+Example of **AspectJ-specific syntax**, not plain Java 17 code and does not compile with standalone `javac`:
 
 ```java
 declare precedence: SecurityAspect, AuditAspect, MetricsAspect;
 ```
 
-Đoạn trên minh họa khai báo ưu tiên, không phải một chương trình độc lập. Khi dùng DSL khác, phải sử dụng cơ chế cấu hình thứ tự tương ứng với công cụ đó, không sao chép cú pháp trên.
+The snippet above illustrates a precedence declaration, not a standalone program. When using another DSL, use that tool's corresponding ordering mechanism rather than copying the syntax above.
 
-**Quan trọng:** không nên lấy quy tắc của một công cụ rồi áp đặt lên mọi engine proxy, compiler-based weaving hoặc interception middleware.
+**Important:** never take one tool's rules and impose them onto every proxy engine, compiler-based weaver, or interception middleware.
 
-Nguồn ngữ nghĩa để đối chiếu:
-- [Eclipse AspectJ — Advice và advice precedence](https://eclipse.dev/aspectj/doc/released/progguide/semantics-advice.html)
-- [Eclipse AspectJ — Khai báo precedence](https://eclipse.dev/aspectj/doc/released/progguide/semantics-declare.html)
+Reference semantics for comparison:
+- [Eclipse AspectJ — Advice and advice precedence](https://eclipse.dev/aspectj/doc/released/progguide/semantics-advice.html)
+- [Eclipse AspectJ — Precedence declarations](https://eclipse.dev/aspectj/doc/released/progguide/semantics-declare.html)
 
-## 10. Around advice là ranh giới có sức ảnh hưởng mạnh nhất
+## 10. Around advice is the boundary with the strongest influence
 
-Một around advice có thể bao toàn bộ phần còn lại:
+An around advice can enclose everything beneath it:
 
 ```text
 around A:
@@ -389,11 +389,11 @@ around A:
     return result
 ```
 
-`proceed` là ký hiệu có nghĩa **tiếp tục xuống phần có precedence phù hợp**, không mặc định chỉ gọi trực tiếp body nghiệp vụ.
+`proceed` is the symbol meaning **continue down to the parts with appropriate precedence**, not by default calling the business body directly.
 
-Những tình huống đặc biệt:
+Special scenarios:
 
-### 10.1. Không gọi `proceed`
+### 10.1. Not calling `proceed`
 
 ```text
 A.around:
@@ -403,9 +403,9 @@ A.around:
         return proceed()
 ```
 
-Đây là mã giả. Nếu `A` không gọi `proceed`, những advice được xếp **bên trong** và business có thể không chạy.
+This is pseudocode. If `A` does not call `proceed`, advices ordered **inside** it and the business logic may not run.
 
-### 10.2. Gọi `proceed` rồi biến đổi kết quả
+### 10.2. Calling `proceed` and transforming the result
 
 ```text
 B.business returns 10
@@ -414,9 +414,9 @@ A.around returns 20
 Caller sees 20
 ```
 
-After returning **ngoài A** có thể thấy 20; after returning **bên trong A** có thể đã thấy 10. Không được nói mọi advice quan sát cùng một giá trị.
+After returning **outside A** may see 20; after returning **inside A** may have seen 10. Never say all advices observe the same value.
 
-### 10.3. Bắt exception và trả fallback
+### 10.3. Catching an exception and returning a fallback
 
 ```text
 B/business throws TemporaryFailure
@@ -424,45 +424,45 @@ A.around catches -> return CACHED
 Outside afterReturning -> sees CACHED
 ```
 
-Một advice ngoài có thể coi nhánh này hoàn tất bình thường trong khi business gốc đã thất bại.
+An outer advice can treat this branch as completing normally even though the original business failed.
 
-### 10.4. Retry `proceed`
+### 10.4. Retrying `proceed`
 
-Nếu mô hình cho phép, calling `proceed` nhiều lần có thể thực thi nhiều tầng advice và phần gốc nhiều lần. Mỗi lần còn có thể kích hoạt before/after tương ứng ở **bên trong**.
+If the model allows it, calling `proceed` multiple times can execute multiple inner advice layers and the original body multiple times. Each iteration can also trigger corresponding `before`/`after` hooks **inside**.
 
-Với giao dịch không idempotent, retry vì lỗi metrics sau khi business đã thành công có thể tạo trùng side effect. Cần xác định điểm nào có thể an toàn thử lại.
+For non-idempotent transactions, retrying due to a metrics error after business succeeded can duplicate side effects. Identify which points are safe to retry.
 
-## 11. Bảng tóm tắt thứ tự theo nhánh trong mô hình A ngoài – B trong
+## 11. Summary table of branch ordering in the A-outer / B-inner model
 
-| Tình huống | Đường đi minh họa | Ghi chú |
+| Situation | Illustrative path | Notes |
 | --- | --- | --- |
-| Thành công | A.before → B.before → Business → B.afterReturning → A.afterReturning | Các after/finally thích hợp còn chạy theo phạm vi |
-| Business ném lỗi | A.before → B.before → Business throws → B.afterThrowing → A.afterThrowing | Không chạy afterReturning của nhánh lỗi ấy |
-| A.before ném lỗi | A.before throws | B và business có thể chưa bắt đầu |
-| B.before ném lỗi | A.before → B.before throws → A xử lý lỗi | B.after có chạy hay không tùy ranh giới setup của B |
-| B afterReturning ném lỗi | Business success → B afterReturning throws → A afterThrowing | Caller có thể thấy lỗi B |
-| B afterThrowing ném lỗi mới | Business throws E → B throws F → A thấy F | E có thể bị che |
-| B.around trả fallback | Business throws → B returns fallback → A afterReturning | Outer thấy normal return |
-| A.around không proceed | A short-circuit → caller | Advice bên trong và body có thể không chạy |
-| Cleanup ngoài ném lỗi | B/Business kết thúc → A finally throws G | Caller có thể thấy G thay vì outcome trước |
-| Guard động không khớp một advice | Advice đó không chạy | Không suy ra mọi advice đều chạy chỉ từ precedence |
+| Success | A.before → B.before → Business → B.afterReturning → A.afterReturning | Appropriate after/finally hooks also run per scope |
+| Business throws | A.before → B.before → Business throws → B.afterThrowing → A.afterThrowing | After returning on that error branch does not run |
+| A.before throws | A.before throws | B and business may not have started |
+| B.before throws | A.before → B.before throws → A handles error | Whether B.after runs depends on B's setup boundary |
+| B afterReturning throws | Business success → B afterReturning throws → A afterThrowing | Caller may see B's error |
+| B afterThrowing throws new error | Business throws E → B throws F → A sees F | E may be masked |
+| B.around returns fallback | Business throws → B returns fallback → A afterReturning | Outer sees normal return |
+| A.around skips proceed | A short-circuit → caller | Inner advices and body may not run |
+| Outer cleanup throws | B/Business ends → A finally throws G | Caller may see G instead of prior outcome |
+| Dynamic guard mismatches one advice | That advice does not run | Do not assume all advices run solely from precedence |
 
-Bảng giả định các advice đã được sắp xếp theo lớp A ngoài, B trong và loại advice phù hợp. Nó không thay thế việc kiểm tra order do engine thật công bố.
+The table assumes advices are ordered with A outer, B inner, and matching advice kinds. It does not replace verifying the order published by the real engine.
 
-## 12. Ví dụ Java 17 độc lập: mô phỏng chuỗi nhiều aspect
+## 12. Standalone Java 17 example: simulating a multi-aspect chain
 
-Java thuần không tích hợp ngôn ngữ pointcut và advice weaving. Để thấy **trật tự sự kiện một cách xác định**, ví dụ sau dùng **hàm wrapper thủ công** làm vai trò của các lớp advice.
+Plain Java does not include a built-in pointcut language and advice weaver. To observe **deterministic event ordering**, the following example uses **manual wrapper functions** acting as advice layers.
 
-Điểm thiết kế:
+Design points:
 
-- `A` là lớp ngoài; `B` là lớp trong.
-- Mỗi lớp ghi `before`, `afterReturning`, `afterThrowing`, `afterFinally`.
-- `B.before` có thể từ chối trước khi bước vào vùng `try/finally` của B.
-- Business có thể thành công hoặc ném lỗi.
-- `B.afterReturning` có thể tự ném lỗi, và lỗi ấy đi ra tới catch của A.
-- Catch của mỗi lớp chỉ bao **continuation**, để không gán nhãn sai chính lỗi `afterReturning` của lớp đó thành lỗi phần tiếp tục.
+- `A` is the outer layer; `B` is the inner layer.
+- Each layer prints `before`, `afterReturning`, `afterThrowing`, and `afterFinally`.
+- `B.before` can reject before entering B's `try/finally` region.
+- Business can succeed or throw an error.
+- `B.afterReturning` can itself throw an error, which propagates out to A's catch block.
+- Each layer's catch wraps only **continuation**, so an `afterReturning` error of that layer is not mislabeled as an error from the continuation.
 
-Tạo file `AdviceOrderDemo.java`:
+Create the file `AdviceOrderDemo.java`:
 
 ```java
 public class AdviceOrderDemo {
@@ -528,14 +528,14 @@ public class AdviceOrderDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ```bash
 javac AdviceOrderDemo.java
 java AdviceOrderDemo
 ```
 
-**Stdout chính xác của chương trình:**
+**Exact stdout of the program:**
 
 ```text
 case:ok
@@ -573,52 +573,52 @@ A:afterFinally
 caller:error:IllegalArgumentException:after failed
 ```
 
-### 12.1. Vì sao case `ok` có thứ tự này?
+### 12.1. Why does case `ok` have this order?
 
-`A` in before rồi gọi `B`. `B` in before rồi gọi business. Business trả bình thường, nên `B` in afterReturning và afterFinally trước khi trả về `A`. Sau đó `A` in afterReturning và afterFinally.
+`A` prints `before` and calls `B`. `B` prints `before` and calls business. Business returns normally, so `B` prints `afterReturning` and `afterFinally` before returning to `A`. Afterward, `A` prints `afterReturning` and `afterFinally`.
 
-Đây là mô hình **before ngoài trước, after trong trước** khi các tầng được bao quanh đúng thứ tự.
+This is the **outer before first, inner after first** model when layers wrap in the proper order.
 
-### 12.2. Vì sao case `fail` không in afterReturning?
+### 12.2. Why does case `fail` not print `afterReturning`?
 
-Business ném `IllegalStateException`. `B` bắt ngoại lệ thoát từ `next.call`, in afterThrowing rồi ném lại. Finally của B in before khi lỗi lan lên `A`. Sau đó `A` bắt, in afterThrowing, chạy finally và để caller bắt lỗi gốc.
+Business throws `IllegalStateException`. `B` catches the exception exiting `next.call`, prints `afterThrowing`, and rethrows. B's `finally` prints before the error propagates up to `A`. Then `A` catches it, prints `afterThrowing`, runs `finally`, and lets the caller catch the original error.
 
-### 12.3. Vì sao case `block` không in `B.afterFinally`?
+### 12.3. Why does case `block` not print `B.afterFinally`?
 
-`B` ném `SecurityException` **trước khi vào khối try/finally của B**. Do đó finally của B **chưa được thiết lập**. `A` đã bước vào khối try bao lời gọi B nên catch/finally của A vẫn chạy.
+`B` throws `SecurityException` **before entering B's try/finally block**. Therefore B's `finally` **has not been established**. `A` already entered its `try` block wrapping the call to B, so A's `catch`/`finally` still run.
 
-Điều này minh họa quy tắc: **không thể nói after/finally của mọi advice luôn chạy nếu một advice trước đã chặn tiến trình**. Cần xem advice nào đã được tiến tới và ranh giới setup tương ứng.
+This illustrates the rule: **you cannot say every advice's after/finally always runs if a prior advice blocked progress**. Check which advice was reached and its actual setup boundary.
 
-### 12.4. Vì sao case `postfail` chỉ có `A.afterThrowing`?
+### 12.4. Why does case `postfail` only have `A.afterThrowing`?
 
-Trong B, đoạn xử lý lỗi chỉ bao `next.call(mode)`; nó **không bao** chính `B.afterReturning`. Vì vậy khi B afterReturning in rồi ném `IllegalArgumentException`, catch của B không xử lý nhầm lỗi của chính mình. Nhưng continuation của A **bao toàn bộ B**, nên catch của A nhận lỗi ấy và in afterThrowing.
+Inside B, the error-handling block wraps only `next.call(mode)`; it **does not wrap** `B.afterReturning` itself. So when `B.afterReturning` prints and throws `IllegalArgumentException`, B's `catch` does not mistakenly handle its own error. However, A's continuation **encloses all of B**, so A's `catch` receives that error and prints `afterThrowing`.
 
-Điều cần hiểu: **đường lỗi ở mỗi lớp phản ánh kết quả phần được lớp đó quan sát**, không mặc định mọi lớp cùng nhìn thấy lỗi của cùng một nguồn.
+Key takeaway: **the error path at each layer reflects the outcome of what that layer observes**; do not assume all layers see errors from the same source.
 
-### 12.5. Những gì chương trình không chứng minh
+### 12.5. What the program does not prove
 
-- Nó **không** tự phân tích pointcut hoặc tạo join point shadow.
-- Nó **không** chứng minh AspectJ hay bất kỳ compiler AOP nào phát ra code y hệt.
-- Nó **không** quy định thứ tự giữa advice nằm trong một aspect thật khi công cụ có quy tắc riêng.
-- Nó chỉ minh họa **một thứ tự lồng nhau được khai báo rõ bằng Java**.
+- It **does not** parse pointcuts or create join point shadows.
+- It **does not** prove AspectJ or any AOP compiler emits identical code.
+- It **does not** prescribe ordering among advices within a real aspect when the tool has its own rules.
+- It only illustrates **a nested order explicitly declared in Java**.
 
-## 13. Phân biệt thứ tự “đăng ký”, “ưu tiên” và “thực thi”
+## 13. Distinguishing “registration”, “precedence”, and “execution” order
 
-Ba loại thứ tự thường bị nhầm:
+Three kinds of order are often confused:
 
-### 13.1. Thứ tự đăng ký/khởi tạo
+### 13.1. Registration/instantiation order
 
-Một aspect hoặc interceptor có thể được đăng ký trước hay sau. Đây là chuyện tạo component, không tự bảo đảm ai bao ai khi runtime.
+An aspect or interceptor may be registered earlier or later. That is a matter of component creation, not an automatic guarantee of who wraps whom at runtime.
 
-### 13.2. Thứ tự ưu tiên có hiệu lực
+### 13.2. Effective precedence order
 
-Công cụ có thể giải quyết precedence từ annotation, cấu hình, DSL, thứ bậc kế thừa, thứ tự khai báo hoặc quy tắc khác. Một số cặp có quan hệ rõ; số khác có thể không được đảm bảo.
+A tool may resolve precedence from annotations, configuration, DSL, inheritance hierarchy, declaration order, or other rules. Some pairs have a clear relation; others may be unspecified.
 
-### 13.3. Thứ tự sự kiện thực tế
+### 13.3. Actual runtime event order
 
-Khi chạy, thứ tự còn phụ thuộc nhánh trả về, exception, guard, việc quanh-advice có proceed hay không và dữ liệu runtime.
+At runtime, order also depends on return branches, exceptions, guards, whether around advices call `proceed`, and runtime data.
 
-Ví dụ `A` được ưu tiên cao hơn `B` nhưng trong ca lỗi:
+For example, `A` has higher precedence than `B`, yet in an error case:
 
 ```text
 A.before
@@ -628,57 +628,57 @@ B.afterThrowing
 A.afterThrowing
 ```
 
-Khi quan sát log, `B` xuất hiện sau business nhưng **trước** `A` trong phần thoát. Điều đó **không mâu thuẫn** với việc `A` là lớp ngoài ưu tiên cao.
+Looking at the logs, `B` appears after business yet **before** `A` on the exit side. That **does not contradict** `A` being the higher-precedence outer layer.
 
-## 14. Nhiều advice bên trong cùng một aspect
+## 14. Multiple advices inside the same aspect
 
-Một aspect có thể có **nhiều advice cùng khớp một join point**, thậm chí nhiều before, after hoặc around.
+One aspect can have **multiple advices matching the same join point**, even multiple `before`, `after`, or `around` advices.
 
-Đừng suy rằng:
+Do not assume:
 
-- Chúng luôn chạy theo thứ tự tên method.
-- Thứ tự source file tự quyết định ở mọi công cụ.
-- Nhóm before/after có cùng quy tắc sort.
-- Advice được khai báo cùng aspect được chạy đồng thời.
-- Một method advice gắn nhiều pointcut sẽ được gọi đúng một lần bất kể số matching được mô hình hóa.
+- They always run in method-name order.
+- Source-file order automatically decides in every tool.
+- Before/after groups share the exact same sorting rule.
+- Advices declared in the same aspect run concurrently.
+- One advice method bound to multiple pointcuts runs exactly once regardless of how matches are modeled.
 
-Trong **AspectJ** chẳng hạn, có quy tắc riêng khi **hai advice thuộc cùng aspect**: một số trường hợp liên quan `after` được xét khác với trường hợp không có after. Đặc tả cũng nói về các tình huống quan hệ precedence không xác định giữa các aspect.
+In **AspectJ**, for example, there are specific rules when **two advices belong to the same aspect**: some cases involving `after` are treated differently from cases without `after`. Its specification also describes situations of undefined precedence between aspects.
 
-Với công cụ dùng reflection để tìm advice methods, thứ tự xuất hiện của các method reflection **không nên được coi là cam kết về declaration order** trừ khi tài liệu công cụ bảo đảm.
+With tools using reflection to discover advice methods, the order returned for reflection methods **should not be treated as a guarantee of declaration order** unless the tool documentation guarantees it.
 
-**Khuyến nghị:** nếu thứ tự trong cùng một aspect ảnh hưởng correctness, hãy gom các bước phụ thuộc thứ tự thành **một đơn vị điều phối rõ ràng**, hoặc khai báo precedence qua cơ chế chính thức và kiểm thử nó.
+**Recommendation:** if order within the same aspect affects correctness, combine order-dependent steps into **one explicit coordination unit**, or declare precedence through the official mechanism and test it.
 
-## 15. Advice trước và sau có thể không “đối xứng”
+## 15. Before and after advices may not be “symmetric”
 
-Một hệ thống có thể có:
+A system may have:
 
-- `Security.before` nhưng **không có** Security.after.
-- `Audit.afterReturning` và `Audit.afterThrowing` nhưng không có before.
-- `Metrics.around` với `finally` đo thời lượng.
-- `Transaction.around` mở và đóng phạm vi công việc.
-- `Recovery.around` bắt một lỗi nhất định và trả fallback.
+- `Security.before` with **no** `Security.after`.
+- `Audit.afterReturning` and `Audit.afterThrowing` with no `before`.
+- `Metrics.around` with `finally` measuring duration.
+- `Transaction.around` opening and closing a unit of work.
+- `Recovery.around` catching a specific error and returning a fallback.
 
-Vì thế không phải mỗi `before` đều có đúng một `after` “cùng cặp”.
+Therefore, not every `before` has an exact “paired” `after`.
 
-Ngay cả khi có cặp, advice sau có thể chỉ áp dụng đường bình thường, chỉ đường lỗi, hoặc cả hai. Thứ tự quan sát phải gắn với **loại advice**, không tạo ra quy tắc “đảo ngược tất cả dòng log trước/sau” quá đơn giản.
+Even when paired, the `after` advice may apply only on normal paths, only on error paths, or on both. Observed ordering must be tied to **advice type**, rather than inventing an oversimplified “reverse all before/after log lines” rule.
 
-## 16. After returning, after throwing, after finally: ma trận đường thoát
+## 16. After returning, after throwing, after finally: exit path matrix
 
-| Kết quả phần tiếp tục | After returning | After throwing | After/finally |
+| Continuation outcome | After returning | After throwing | After/finally |
 | --- | --- | --- | --- |
-| Trả giá trị bình thường | Có thể chạy nếu điều kiện khớp | Không cho lỗi không tồn tại | Có thể chạy nếu advice/range đã thiết lập |
-| Ném exception thuộc loại phù hợp | Không trên nhánh ấy | Có thể chạy | Có thể chạy |
-| Ném exception không hợp type filter | Không trên nhánh ấy | Advice có filter không khớp sẽ không chạy | Có thể chạy |
-| Around bên trong bắt lỗi, trả fallback | Với lớp ngoài là return bình thường | Không tại lớp ngoài nếu không có lỗi thoát | Có thể chạy |
-| Before bên trong ném lỗi trước body | Tùy advice nào đã được vào | Lớp ngoài có thể quan sát lỗi | Tùy phạm vi finally thực tế |
-| After returning bên trong tự ném | Lớp ngoài không nhận return bình thường | Lớp ngoài có thể nhận lỗi advice | Finally lớp đã thiết lập có thể chạy |
-| Cleanup bên trong tự ném | Kết quả trước có thể bị che | Lớp ngoài có thể bắt cleanup error | Các finally ngoài có thể vẫn chạy |
+| Returns normal value | Can run if conditions match | No, for nonexistent error | Can run if advice/range was established |
+| Throws matching exception type | No on that branch | Can run | Can run |
+| Throws non-matching type filter | No on that branch | Advice with mismatched filter will not run | Can run |
+| Inner around catches error, returns fallback | Normal return for outer layer | No at outer layer if no error escapes | Can run |
+| Inner before throws before body | Depends on which advices were entered | Outer layer can observe error | Depends on actual finally scope |
+| Inner after returning itself throws | Outer does not receive normal return | Outer may receive the advice error | Established layer finally can run |
+| Inner cleanup itself throws | Earlier result may be masked | Outer may catch cleanup error | Outer finally blocks may still run |
 
-**Lưu ý về chữ “có thể”:** bảng diễn tả điều kiện logic và ranh giới của mô hình. Đúng loại event chưa đủ nếu pointcut không khớp, runtime guard sai hoặc advice không nằm trên đường đã được thực thi.
+**Note on “can/may”:** the table expresses logical conditions and model boundaries. Having the right event kind is insufficient if the pointcut does not match, a runtime guard fails, or the advice was not on the executed path.
 
-## 17. Lỗi từ advice làm thay đổi thứ tự các advice còn lại
+## 17. Advice errors alter the order of remaining advices
 
-Tình huống:
+Scenario:
 
 ```text
 A.before
@@ -690,68 +690,68 @@ A.afterFinally
 Caller receives MetricFailure
 ```
 
-Những hệ quả:
+Consequences:
 
-1. Business **đã thành công**, nhưng caller nhận lỗi.
-2. `A.afterReturning` không chạy trong mô hình này, dù business đã return.
-3. `A.afterThrowing` chạy do **lỗi phát sinh từ B**, không từ business.
-4. Nếu caller retry, side effect business có thể bị nhân đôi.
-5. Nếu `A` chuyển đổi lỗi tiếp, exception cuối cùng có thể còn khác `MetricFailure`.
+1. Business **succeeded**, yet caller receives an error.
+2. `A.afterReturning` does not run in this model, even though business returned.
+3. `A.afterThrowing` runs due to **an error raised by B**, not from business.
+4. If the caller retries, business side effects may be duplicated.
+5. If `A` translates errors further, the final exception may even differ from `MetricFailure`.
 
-Vì vậy khi logging exception, cần ghi thêm **phase/source** (business, advice before, advice after, cleanup) nếu có chứng cứ, không gắn nhãn “business failed” cho mọi exception thoát từ continuation.
+Therefore, when logging exceptions, include **phase/source** (business, before advice, after advice, cleanup) when evidence exists; do not label every exception escaping a continuation as “business failed”.
 
-## 18. Giữ nguyên nhân lỗi qua nhiều tầng: cause và suppressed
+## 18. Preserving error causes across multiple layers: cause and suppressed
 
-Có ba lựa chọn thường gặp:
+Three common options exist:
 
-**Truyền tiếp nguyên dạng:**
+**Forwarding as-is:**
 
 ```java
 throw original;
 ```
 
-Giữ đối tượng exception gốc. Đây là **mảnh Java**, giả định biến `original` đang được bắt và hợp đồng cho phép ném lại nó.
+Preserves the original exception object. This is a **Java snippet**, assuming `original` is caught and the contract permits rethrowing it.
 
-**Chuyển đổi có cause:**
+**Converting with cause:**
 
 ```java
 throw new IllegalStateException("audit failure", original);
 ```
 
-Caller nhận lỗi mới, nhưng `getCause()` giúp truy nguyên lỗi trước.
+The caller receives a new error, yet `getCause()` lets them trace the earlier error.
 
-**Giữ lỗi phụ bằng suppressed:**
+**Preserving secondary error via suppressed:**
 
 ```java
 primary.addSuppressed(secondary);
 throw primary;
 ```
 
-Đây là mảnh Java, giả định cả hai là `Throwable` khác nhau và kiểu ném hợp lệ. `addSuppressed` không tự ném lại; cần thao tác `throw` sau đó.
+This is a Java snippet assuming both are distinct `Throwable` instances and the throw type is valid. `addSuppressed` does not rethrow on its own; a subsequent `throw` is required.
 
-### 18.1. Khi hai tầng đều ném lỗi
+### 18.1. When two layers both throw errors
 
-Giả sử business ném `E1`, advice B ném `E2` và advice A ném `E3`. Nếu mỗi tầng thay thế lỗi trước bằng lỗi mới **không có cause**, caller có thể chỉ thấy `E3`.
+Suppose business throws `E1`, advice B throws `E2`, and advice A throws `E3`. If each layer replaces the previous error with a new one **without a cause**, the caller may see only `E3`.
 
-Điều đó làm chẩn đoán sai: lỗi `E1` quan trọng nhất có thể biến mất.
+That leads to misdiagnosis: the most important error `E1` can vanish.
 
-Một chính sách error model nên phân biệt:
+An error-model policy should distinguish:
 
-- Lỗi nghiệp vụ chính.
-- Lỗi của công việc quan sát/cleanup.
-- Lỗi của cơ chế interception.
-- Lỗi đang được dịch để công bố API.
-- Thông tin chẩn đoán có thể ghi lại mà không tiết lộ bí mật.
+- Primary business error.
+- Observation/cleanup work error.
+- Interception mechanism error.
+- Error translated for public API publication.
+- Diagnostic details safe to record without leaking secrets.
 
-### 18.2. Không phải mọi lỗi phụ trợ đều có thể bỏ qua
+### 18.2. Not every auxiliary error can be ignored
 
-Metrics tùy chọn khác audit bắt buộc và kiểm soát quyền. Nếu business thất bại và audit cũng không lưu được, có thể cần một trạng thái lỗi tổng hợp hoặc cơ chế phục hồi được thiết kế riêng.
+Optional metrics differ from mandatory auditing and access control. If business fails and auditing also fails to save, a composite error state or dedicated recovery mechanism may be needed.
 
-Không tùy tiện nuốt `Throwable` hoặc biến mọi lỗi thành kết quả thành công.
+Never arbitrarily swallow `Throwable` or turn every error into a successful result.
 
-## 19. Transaction và advice order
+## 19. Transactions and advice order
 
-Một ứng dụng có thể có nhiều mối quan tâm cùng áp dụng cho một operation:
+An application may have multiple concerns applying to the same operation:
 
 ```text
 Authorization
@@ -760,7 +760,7 @@ Authorization
            -> Business
 ```
 
-Ở đường thành công, ví dụ một thứ tự hiệu lực mong muốn là:
+On the success path, an example desired effective order is:
 
 ```text
 authorize
@@ -772,24 +772,24 @@ commit/finish transaction
 return caller
 ```
 
-Nhưng một thiết kế khác có thể chủ đích ghi audit **sau commit**. Hai thiết kế mang ý nghĩa khác nhau về tính bền vững và nhất quán.
+However, another design might intentionally record audit **after commit**. The two designs carry different meanings regarding durability and consistency.
 
-Cần quyết định:
+Decide:
 
-- Audit thuộc cùng giao dịch hay kho dữ liệu khác?
-- Khi business ném lỗi, transaction sẽ rollback theo chính sách nào?
-- Advice audit có nhìn thấy lỗi gốc trước hay sau error translation?
-- Khi commit thất bại **sau business return**, caller thấy lỗi nào?
-- Logging `afterReturning` nằm trước hay sau commit của một wrapper bên ngoài?
-- Có yêu cầu tránh side effect lặp lại khi caller retry?
+- Does audit belong to the same transaction or a separate data store?
+- When business throws, under which policy does the transaction roll back?
+- Does the audit advice see the original error before or after error translation?
+- When commit fails **after business returns**, which error does the caller see?
+- Does logging `afterReturning` sit before or after an outer wrapper's commit?
+- Is there a requirement to avoid repeated side effects when the caller retries?
 
-Không có bảo đảm “hễ advice ném RuntimeException thì mọi side effect đều rollback”. Một email, HTTP request hoặc hệ thống ngoài giao dịch có thể đã xử lý yêu cầu.
+There is no guarantee that “whenever an advice throws `RuntimeException`, all side effects roll back”. An email, HTTP request, or non-transactional external system may already have processed the request.
 
-## 20. Security và quan hệ ưu tiên
+## 20. Security and precedence relations
 
-Kiểm tra quyền thường là hành vi **cần diễn ra trước** những thao tác không đáng tin, nhưng vị trí thật còn phụ thuộc mục tiêu chính sách.
+Permission checking is typically behavior that **needs to occur before** untrusted operations, yet its exact position still depends on policy goals.
 
-Ví dụ:
+Example:
 
 ```text
 Security.before
@@ -799,7 +799,7 @@ Tracing.after
 Security.after
 ```
 
-Trong mô hình này, nếu Security từ chối, Tracing có thể **không có event của lần từ chối** vì nó chưa được vào. Nếu audit an ninh cần ghi **mọi attempt kể cả bị từ chối**, có thể cần một lớp ngoài Security:
+In this model, if Security rejects, Tracing may **have no event for that rejection** because it was never entered. If security auditing must record **every attempt including rejections**, a layer outside Security may be needed:
 
 ```text
 SecurityAudit(
@@ -809,17 +809,17 @@ SecurityAudit(
 )
 ```
 
-Khi đó SecurityAudit có thể ghi nhận hành vi từ chối ở đường lỗi, với điều kiện audit wrapper đã vào và xử lý exception đúng.
+Then SecurityAudit can record the rejection on the error path, provided the audit wrapper already entered and handles the exception properly.
 
-Điều này cho thấy “aspect quan trọng nhất phải ưu tiên cao nhất” **chưa đủ để quyết định tất cả thứ tự**: hãy xuất phát từ **yêu cầu quan sát**, đường dữ liệu và ranh giới tin cậy.
+This shows “the most important aspect must have the highest priority” **is not enough to decide every ordering**: start from **observation requirements**, data flow, and trust boundaries.
 
-### 20.1. Không dựa duy nhất vào proxy dễ bypass để bảo vệ bất biến
+### 20.1. Do not rely solely on an easily bypassed proxy to protect invariants
 
-Nếu AOP chạy qua proxy, lời gọi trực tiếp target có thể đi vòng chuỗi advice. Một chính sách bảo mật bắt buộc phải được bảo vệ ở boundary phù hợp và kiểm thử cả đường bypass, không chỉ thứ tự khi đã ở trong chain.
+If AOP operates via a proxy, direct calls to the target can bypass the advice chain. A mandatory security policy must be enforced at an appropriate boundary and tested for bypass paths, not only ordering once inside the chain.
 
-## 21. Retry và thứ tự các lớp
+## 21. Retry and layer ordering
 
-Giả sử:
+Suppose:
 
 ```text
 RetryAround(
@@ -829,9 +829,9 @@ RetryAround(
 )
 ```
 
-Nếu Metrics ném lỗi **sau khi business đã thành công**, RetryAround có thể bắt lỗi đó và chạy lại `proceed`, khiến business thực hiện thêm lần nữa.
+If Metrics throws an error **after business succeeded**, RetryAround can catch that error and re-run `proceed`, causing business to execute another time.
 
-Đảo thứ tự thành:
+Reversing the order to:
 
 ```text
 MetricsAround(
@@ -841,50 +841,50 @@ MetricsAround(
 )
 ```
 
-có thể thay đổi phạm vi đo metric, số lần log và loại lỗi mà retry quan sát. Ví dụ outer Metrics đo toàn bộ thời gian của mọi attempt, còn inner Metrics có thể đo từng attempt riêng, tùy cách code được triển khai.
+can alter the metric scope, log counts, and error types observed by retry. For instance, outer Metrics measures total duration across all attempts, while inner Metrics can measure each attempt individually, depending on how code is implemented.
 
-Câu hỏi thiết kế:
+Design questions:
 
-- Retry được phép xử lý những kiểu lỗi nào?
-- Lỗi sau commit/side effect có được phép retry không?
-- Retry chạy lại cả chuỗi advice hay chỉ phần business?
-- Metrics đếm request logic hay số attempt?
-- Transaction được mở cho mỗi attempt hay bao toàn bộ?
-- Có idempotency key hoặc cách kiểm tra trạng thái đã hoàn tất không?
+- Which error types is retry allowed to handle?
+- Are errors after commit/side effects allowed to be retried?
+- Does retry re-run the entire advice chain or only the business part?
+- Do metrics count logical requests or attempts?
+- Is a transaction opened per attempt or wrapping the whole operation?
+- Is there an idempotency key or way to verify already-completed state?
 
-**Thứ tự aspect là một phần của thiết kế nghiệp vụ**, không chỉ là cấu hình thẩm mỹ.
+**Aspect order is part of business design**, not merely cosmetic configuration.
 
-## 22. Những lưu ý riêng cho bất đồng bộ
+## 22. Specific considerations for asynchronous operations
 
-Với Java, một method có thể trả `CompletableFuture<Result>`:
+In Java, a method can return `CompletableFuture<Result>`:
 
 ```text
 Caller
- -> Advice trước
+ -> Before advice
  -> Method returns Future
- -> Advice sau method-return
+ -> After method-return advice
  -> Task completes later (success/failure)
 ```
 
-Một after returning tại **method execution** có thể chạy khi Future **được trả ra**, không phải khi công việc bên trong Future hoàn tất.
+An `after returning` at **method execution** may run when the Future **is returned**, not when the work inside the Future finishes.
 
-Nếu task về sau ném lỗi, nó có thể được biểu diễn bằng **exceptional completion** ở stage tương ứng. Một after throwing quanh lời gọi tạo Future không tự động nhìn thấy lỗi ấy.
+If the task later throws an error, it may be represented as **exceptional completion** on the corresponding stage. An `after throwing` around the Future-creating call does not automatically see that error.
 
-Muốn quan sát completion:
+To observe completion:
 
-- Phải gắn handler tại đúng stage và hiểu việc handler tạo stage mới.
-- Context/correlation ID cần được truyền qua task/thread.
-- Callback quan sát có thể tự ném lỗi, tạo một nhánh lỗi khác.
-- Không ghi “operation succeeded” chỉ vì method trả Future bình thường.
-- Thứ tự completion giữa hai task độc lập không tự bảo đảm bởi precedence của advice tại method entry.
+- Attach handlers at the right stage and understand that handlers create new stages.
+- Context/correlation IDs must propagate across tasks/threads.
+- Observation callbacks can themselves throw errors, creating another error branch.
+- Do not record “operation succeeded” simply because the method returned a Future normally.
+- Completion order between two independent tasks is not automatically guaranteed by advice precedence at method entry.
 
-Với nhiều aspect bất đồng bộ, cần phân biệt **thứ tự đăng ký callback** và **thứ tự callback chạy thực tế** do API completion/thread scheduler quy định.
+With multiple async aspects, distinguish **callback registration order** from **actual callback execution order** determined by the completion API and thread scheduler.
 
-## 23. Thứ tự advice khi có nhiều join point khác nhau
+## 23. Advice ordering across different join points
 
-Precedence của các advice **cùng một join point** không đồng nghĩa tổng thứ tự trên **mọi sự kiện của chương trình**.
+Precedence of advices **at the same join point** does not imply a total order across **every event in the program**.
 
-Ví dụ một method `checkout` gọi `reserve` rồi `charge`. Advice cùng loại ở `reserve` và `charge` có thể xen kẽ theo call stack, không nhất thiết mọi before của toàn bộ chương trình chạy trước mọi after.
+For example, a `checkout` method calls `reserve` and then `charge`. Advices of the same kind on `reserve` and `charge` can interleave following the call stack, rather than every `before` in the entire program running before every `after`.
 
 ```text
 checkout before
@@ -897,36 +897,36 @@ checkout before
 checkout after
 ```
 
-Nếu recursion hoặc async có mặt, log nhiều join point càng dễ xen kẽ.
+If recursion or async is present, logs across multiple join points interleave even more readily.
 
-Cần giữ **join-point identity** và **invocation ID** để phân tích thứ tự, không kết luận từ một stream log thiếu ngữ cảnh.
+Preserve **join-point identity** and **invocation ID** when analyzing order; do not draw conclusions from a context-free log stream.
 
-## 24. Kiểm thử thứ tự: không chỉ kiểm tra có log
+## 24. Testing order: do not just check that logs exist
 
-Kiểm thử đúng nên thu event vào một danh sách với thứ tự xác định cho **một invocation đồng bộ**.
+Proper tests should collect events into a deterministic ordered list for **one synchronous invocation**.
 
-Ma trận đề xuất:
+Recommended matrix:
 
-| Ca | Kỳ vọng kiểm thử |
+| Case | Test expectation |
 | --- | --- |
-| Thành công | Before ngoài → before trong → business → after trong → after ngoài |
-| Business ném lỗi | Không có after returning trên nhánh thất bại; after throwing phù hợp chạy |
-| Before ngoài từ chối | Inner/business chưa chạy |
-| Before trong từ chối | Outer có thể nhận lỗi; không giả định inner finally đã thiết lập |
-| Inner after returning lỗi | Outer thấy lỗi advice, không nhầm nguồn business |
-| Inner after throwing lỗi | Outer thấy ngoại lệ mới/cause đúng |
-| Around trong trả fallback | Outer thấy kết quả bình thường |
-| Around ngoài không proceed | Inner/business không chạy |
-| Cleanup lỗi sau business failure | Cause/suppressed/primary theo chính sách |
-| Hai aspect không có precedence rõ | Test phát hiện không được phép phụ thuộc thứ tự ngẫu nhiên |
-| Retry bao ngoài | Số lần business và advice phù hợp; không lặp side effect ngoài chủ đích |
-| Transaction + audit | Quan sát đúng trước/sau commit, rollback và ngoại lệ |
-| Async | Không nhầm return Future với task completion |
-| Concurrent | Event nhóm theo invocation, không trộn request |
+| Success | Outer before → inner before → business → inner after → outer after |
+| Business throws | No after returning on the failure branch; matching after throwing runs |
+| Outer before denies | Inner/business have not run |
+| Inner before denies | Outer can receive error; do not assume inner finally was established |
+| Inner after returning errors | Outer sees advice error, not misattributed to business |
+| Inner after throwing errors | Outer sees new exception / proper cause |
+| Inner around returns fallback | Outer sees normal result |
+| Outer around skips proceed | Inner/business do not run |
+| Cleanup fails after business failure | Cause/suppressed/primary per policy |
+| Two aspects with unclear precedence | Test catches forbidden reliance on accidental order |
+| Outer retry | Business and advice counts match; no unintended repeated side effects |
+| Transaction + audit | Correct observation before/after commit, rollback, and exceptions |
+| Async | Do not confuse returning a Future with task completion |
+| Concurrent | Events grouped per invocation, no request mixing |
 
-### 24.1. Event collector trong kiểm thử
+### 24.1. Event collector in tests
 
-Nên thu event như:
+Collect events such as:
 
 ```text
 A.before
@@ -938,142 +938,142 @@ A.afterReturning
 A.afterFinally
 ```
 
-rồi so sánh với expected list. Tránh phụ thuộc timestamp wall-clock để chứng minh thứ tự khi các event có thể có cùng độ phân giải thời gian.
+and compare against an expected list. Avoid relying on wall-clock timestamps to prove order when events can share the same time resolution.
 
-### 24.2. Kiểm thử một phương thức không được advice
+### 24.2. Testing a non-advised method
 
-Ngoài ca dương tính, cần ca âm tính: điểm không khớp pointcut không được advice, dù aspect có precedence cao. Precedence **chỉ có ý nghĩa khi lời advice thực sự cùng áp dụng**.
+Alongside positive cases, include negative cases: points not matching the pointcut are not advised, even if the aspect has high precedence. Precedence **only matters when advices actually apply together**.
 
-### 24.3. Kiểm thử đường exception identity
+### 24.3. Testing exception identity paths
 
-Nếu policy là truyền tiếp nguyên ngoại lệ, so sánh identity `caught == original` khi phù hợp. Nếu policy là wrap, kiểm tra `getCause()`. Nếu cleanup thêm suppressed, kiểm tra `getSuppressed()`.
+If policy is forwarding the original exception, compare identity `caught == original` where appropriate. If policy wraps, check `getCause()`. If cleanup attaches suppressed errors, check `getSuppressed()`.
 
-## 25. Làm sao tìm thứ tự khi kết quả chạy khác dự đoán?
+## 25. How to find the actual order when runtime differs from expectations?
 
-Quy trình chẩn đoán:
+Diagnostic procedure:
 
-1. **Xác định join point**: call, execution hoặc loại nào công cụ hỗ trợ?
-2. **Liệt kê aspect thực sự khớp**: không phán đoán từ tên class.
-3. **Kiểm tra pointcut/guard động**: advice không chạy có thể do không khớp.
-4. **Xác định precedence có hiệu lực**: ưu tiên giữa aspect, trong cùng aspect, trường hợp không xác định.
-5. **Vẽ lớp ngoài/trong**: ai gọi `proceed` tới ai?
-6. **Đánh dấu mọi đường throw/return**: before fail, business fail, after fail, cleanup fail.
-7. **Tìm advice short-circuit**: có quanh-advice không gọi tiếp không?
-8. **Xác định loại after**: returning, throwing hay finally; binding type có khớp không?
-9. **Phân biệt nguồn exception**: từ body, advice trong hay advice hiện tại.
-10. **Kiểm tra proxy/weaving reachability**: lời gọi có thực sự đi qua lớp can thiệp không?
-11. **Kiểm tra async/concurrency**: log nhiều invocation có bị xen kẽ không?
-12. **Tái hiện với event collector nhỏ** và kiểm chứng chuỗi thực tế.
+1. **Identify the join point**: call, execution, or whichever kind the tool supports?
+2. **List aspects that actually match**: do not guess from class names.
+3. **Check dynamic pointcuts/guards**: missing advice may be due to non-match.
+4. **Determine effective precedence**: across aspects, within one aspect, undefined cases.
+5. **Draw outer/inner layers**: who calls `proceed` into whom?
+6. **Mark all throw/return paths**: before failure, business failure, after failure, cleanup failure.
+7. **Look for short-circuiting advices**: is any around advice not calling next?
+8. **Identify after types**: returning, throwing, or finally; do binding types match?
+9. **Distinguish exception source**: from body, inner advice, or current advice.
+10. **Check proxy/weaving reachability**: does the call truly pass through the interception layer?
+11. **Check async/concurrency**: are logs from multiple invocations interleaved?
+12. **Reproduce with a small event collector** and verify the actual sequence.
 
-Khi chưa rõ nguyên nhân, không sửa cấu hình priority chỉ để “log nhìn đẹp hơn”. Nó có thể đổi ranh giới transaction, quyền kiểm soát truy cập và xử lý ngoại lệ.
+Until the root cause is clear, do not tweak priority config just to “make logs look prettier”. It can alter transaction boundaries, access control, and exception handling.
 
-## 26. Các hiểu nhầm phổ biến
+## 26. Common misconceptions
 
-**“Aspect ưu tiên cao luôn chạy mọi advice trước aspect ưu tiên thấp.”** Không. Với nesting, after có thể chạy theo chiều ngược của trước.
+**“A high-priority aspect always runs all its advices before a low-priority aspect.”** No. With nesting, `after` can run in the reverse direction of `before`.
 
-**“Sau khi business xong, mọi after advice đều chạy.”** Không. After returning/throwing có điều kiện theo đường thoát; pointcut và phạm vi còn quyết định.
+**“After business finishes, all after advices run.”** No. After returning/throwing depend on exit paths; pointcuts and scopes also decide.
 
-**“After throwing chắc chắn thấy lỗi từ business.”** Không. Lỗi có thể do advice bên trong ném.
+**“After throwing definitely sees errors from business.”** No. The error may be thrown by an inner advice.
 
-**“Business trả thành công nghĩa outer after returning chắc chắn chạy.”** Không nếu một advice trong ném lỗi sau business return.
+**“Business returning success means outer after returning definitely runs.”** No if an inner advice throws after business returns.
 
-**“Before ném lỗi thì mọi finally của mọi aspect vẫn chạy.”** Không. Chỉ những ranh giới đã được thiết lập và có semantics phù hợp mới có thể cleanup.
+**“If before throws, every finally of every aspect still runs.”** No. Only boundaries already established with suitable semantics can run cleanup.
 
-**“Đảo priority chỉ thay đổi thứ tự log.”** Không. Nó có thể thay đổi retry, transaction, security và loại lỗi cuối.
+**“Flipping priority only changes log order.”** No. It can alter retries, transactions, security, and final error types.
 
-**“Thứ tự declaration luôn là thứ tự run.”** Không thể mặc định; phải xem quy tắc tool và loại advice.
+**“Declaration order is always runtime order.”** Never assume this; check tool rules and advice kinds.
 
-**“Cùng một aspect thì thứ tự các advice chắc chắn ổn định.”** Không được tự suy; một số công cụ có quy tắc riêng hoặc trường hợp không xác định.
+**“Within one aspect, advice order is definitely stable.”** Do not assume; some tools have special rules or undefined cases.
 
-**“After finally luôn giữ exception gốc.”** Không. Cleanup ném lỗi có thể che nguyên nhân ban đầu.
+**“After finally always preserves the original exception.”** No. Failing cleanup can mask the original cause.
 
-**“Một after-returning trên Future nghĩa tác vụ thành công.”** Không. Đó có thể chỉ là return của method, không phải completion.
+**“An after-returning on a Future means the task succeeded.”** No. That may only be method return, not completion.
 
-**“Tất cả advice khớp cùng pointcut luôn chạy.”** Không nếu around ngoài short-circuit, before chặn, guard không khớp hoặc đường gọi bypass proxy.
+**“All advices matching the same pointcut always run.”** No if outer around short-circuits, before blocks, guards mismatch, or calls bypass the proxy.
 
-**“Đo thứ tự qua timestamp log toàn cục là đủ.”** Không trong concurrent/async; cần invocation ID và test per-call.
+**“Measuring order via global log timestamps is enough.”** No in concurrent/async code; use invocation IDs and per-call tests.
 
-## 27. Bài tập tự luyện
+## 27. Practice exercises
 
-### Bài 1 — Thành công với hai lớp
+### Exercise 1 — Success with two layers
 
-`A(B(Business))`, cả A và B có before/after returning/after finally; body trả bình thường. Hãy viết thứ tự.
+`A(B(Business))`, both A and B have before/after returning/after finally; body returns normally. Write the order.
 
-**Gợi ý:** A.before → B.before → Business → B.afterReturning → B.afterFinally → A.afterReturning → A.afterFinally.
+**Hint:** A.before → B.before → Business → B.afterReturning → B.afterFinally → A.afterReturning → A.afterFinally.
 
-### Bài 2 — Lỗi từ business
+### Exercise 2 — Error from business
 
-Body ném `DomainFailure` và không có fallback. Những after nào chạy?
+Body throws `DomainFailure` and there is no fallback. Which after advices run?
 
-**Gợi ý:** after throwing của lớp đã vào và có type filter khớp, cùng các finally thích hợp; after returning trên nhánh đó không chạy.
+**Hint:** after throwing of layers already entered with matching type filters, plus appropriate finally blocks; after returning on that branch does not run.
 
-### Bài 3 — Before lớp trong từ chối
+### Exercise 3 — Inner before rejects
 
-A đã vào vùng try, nhưng B.before ném trước khi B thiết lập finally. Ai thấy lỗi, có chắc B.finally chạy không?
+A already entered its try block, yet B.before throws before B establishes finally. Who sees the error, and is B.finally guaranteed to run?
 
-**Gợi ý:** A có thể catch và finally; B.finally của vùng chưa vào không chạy trong cấu trúc đã nêu.
+**Hint:** A can catch and run finally; B.finally for a region never entered does not run in the stated structure.
 
-### Bài 4 — After returning của B ném
+### Exercise 4 — B's after returning throws
 
-Body trả `OK`, B.afterReturning ném `MetricFailure`. A có thể chạy advice nào?
+Body returns `OK`, B.afterReturning throws `MetricFailure`. Which advice can A run?
 
-**Gợi ý:** A có thể quan sát thrown branch từ phần B; không mặc định A.afterReturning chạy chỉ vì body thành công.
+**Hint:** A can observe the thrown branch from B; do not assume A.afterReturning runs merely because body succeeded.
 
-### Bài 5 — B bắt và chuyển lỗi thành fallback
+### Exercise 5 — B catches and converts error to fallback
 
-Business ném `ReadFailure`, B.around trả `CACHED`. A thấy gì?
+Business throws `ReadFailure`, B.around returns `CACHED`. What does A see?
 
-**Gợi ý:** phần tiếp tục của A trả bình thường; A.afterReturning có thể nhận `CACHED`.
+**Hint:** A's continuation returns normally; A.afterReturning can receive `CACHED`.
 
-### Bài 6 — Tracing quanh security
+### Exercise 6 — Tracing around security
 
-Nếu audit cần ghi lại cả request bị Security từ chối, nên đặt audit ngoài hay trong lớp Security?
+If audit must record requests rejected by Security as well, should audit be placed outside or inside the Security layer?
 
-**Gợi ý:** một lớp audit ngoài security có thể thấy attempt/từ chối, miễn nó thực sự đã bắt đầu và không bị bỏ qua bởi cơ chế khác.
+**Hint:** an audit layer outside security can observe attempts/rejections, provided it actually started and was not bypassed by another mechanism.
 
-### Bài 7 — Lỗi cleanup
+### Exercise 7 — Cleanup error
 
-Business ném `E1` và finally ném `E2`. Caller nhận gì trong Java finally thủ công nếu không bảo toàn `E1`?
+Business throws `E1` and finally throws `E2`. What does the caller receive in manual Java finally if `E1` is not preserved?
 
-**Gợi ý:** lỗi cleanup `E2` có thể thay thế `E1`. Cần chính sách cause/suppressed khi muốn giữ cả hai.
+**Hint:** cleanup error `E2` can replace `E1`. A cause/suppressed policy is needed when preserving both.
 
-### Bài 8 — Retry và metrics
+### Exercise 8 — Retry and metrics
 
-RetryOutside(MetricsInside(Business)), business đã tạo đơn nhưng metrics ném lỗi. Rủi ro?
+`RetryOutside(MetricsInside(Business))`, business already created an order, yet metrics throws an error. Risk?
 
-**Gợi ý:** retry bao cả metrics có thể gọi business lần nữa, nhân đôi đơn hàng. Cần phân loại lỗi và idempotency.
+**Hint:** retry wrapping metrics can invoke business again, duplicating orders. Error classification and idempotency are needed.
 
-### Bài 9 — Thứ tự không xác định
+### Exercise 9 — Undefined order
 
-Hai aspect không có quan hệ precedence được công cụ bảo đảm, nhưng ứng dụng yêu cầu Audit luôn bao Security. Nên làm gì?
+Two aspects lack tool-guaranteed precedence, yet the application requires Audit always to wrap Security. What should you do?
 
-**Gợi ý:** khai báo quan hệ thứ tự tường minh hoặc thiết kế lại thành một orchestration rõ ràng và kiểm thử; đừng dựa vào thứ tự tình cờ.
+**Hint:** declare an explicit ordering relationship or redesign into clear orchestration and test it; do not rely on accidental order.
 
-## 28. Checklist áp dụng khi phối hợp nhiều aspect
+## 28. Checklist when coordinating multiple aspects
 
-- [ ] Đã liệt kê chính xác các join point và advice cùng khớp.
-- [ ] Phân biệt before, after returning, after throwing, after/finally và around.
-- [ ] Xác định precedence giữa những aspect có quan hệ phụ thuộc.
-- [ ] Đã kiểm tra quy tắc thứ tự **trong cùng một aspect** của công cụ.
-- [ ] Không phụ thuộc vào thứ tự không được công cụ bảo đảm.
-- [ ] Có sơ đồ ai ngoài, ai trong, ai gọi `proceed`.
-- [ ] Có kiểm thử cả đường return và đường throw.
-- [ ] Có test before advice chặn trước khi body chạy.
-- [ ] Có test advice sau tự ném exception sau khi business thành công.
-- [ ] Có test exception filtering cho after throwing.
-- [ ] Giữ cause/suppressed theo chính sách khi nhiều tầng cùng thất bại.
-- [ ] Có chính sách rõ với audit, authorization và transaction.
-- [ ] Retry chỉ áp dụng lỗi hợp lệ, kiểm soát idempotency.
-- [ ] Phân biệt method return và async task completion.
-- [ ] Trace có invocation ID để phân biệt log đa luồng.
-- [ ] Có ca âm tính cho điểm không khớp hoặc đường proxy bypass.
-- [ ] Có cơ chế kiểm tra chuỗi event theo từng invocation.
-- [ ] Không để logic log/metrics làm mất lỗi chính ngoài ý định.
-- [ ] Đã đo overhead của nhiều tầng interception khi cần.
-- [ ] Có tài liệu về những thứ tự ảnh hưởng correctness, không chỉ hiệu năng.
+- [ ] Listed exact matching join points and advices.
+- [ ] Distinguished before, after returning, after throwing, after/finally, and around.
+- [ ] Defined precedence between dependent aspects.
+- [ ] Checked tool ordering rules **within the same aspect**.
+- [ ] Avoided relying on orderings not guaranteed by the tool.
+- [ ] Diagrammed who is outer, who is inner, and who calls `proceed`.
+- [ ] Tested both return and throw paths.
+- [ ] Tested before advice blocking before body runs.
+- [ ] Tested after advice throwing after business succeeds.
+- [ ] Tested exception filtering for after throwing.
+- [ ] Preserved cause/suppressed per policy when multiple layers fail.
+- [ ] Established clear policies for audit, authorization, and transactions.
+- [ ] Restricted retry to valid errors with idempotency control.
+- [ ] Distinguished method return from async task completion.
+- [ ] Included invocation IDs in traces to separate multi-threaded logs.
+- [ ] Added negative cases for non-matching points or proxy bypass paths.
+- [ ] Added mechanisms verifying per-invocation event sequences.
+- [ ] Prevented logging/metrics logic from unintentionally losing primary errors.
+- [ ] Measured multi-layer interception overhead where needed.
+- [ ] Documented orderings that affect correctness, not only performance.
 
-## 29. Tổng kết
+## 29. Summary
 
-**Quan hệ thứ tự giữa advice trước, sau và khi có lỗi phải được hiểu như một chuỗi thực thi lồng nhau, không chỉ một danh sách hàm có số thứ tự.** Với A bao B, đường vào thường đi A → B → business, còn đường ra thường đi business → B → A. Nhưng nhánh **return**, **throw**, **fallback**, **short-circuit** và **lỗi do chính advice tạo ra** có thể thay đổi những advice nào thực sự chạy.
+**Ordering relationships among before, after, and error advices must be understood as a nested execution chain, not merely a numbered list of functions.** With A wrapping B, entry typically goes A → B → business, while exit typically goes business → B → A. However, **return**, **throw**, **fallback**, **short-circuit**, and **errors thrown by advice itself** branches can change which advices actually execute.
 
-Một thiết kế AOP đáng tin cần xác định **precedence chính thức**, **ranh giới proceed**, **kiểu after advice**, **nguồn exception**, **tác dụng phụ** và **đường thực thi thật**. Kiểm thử nên xác minh cả thứ tự event lẫn kết quả/ngoại lệ mà caller quan sát, đặc biệt khi phối hợp security, transaction, retry, metrics và audit.
+A reliable AOP design defines **formal precedence**, **proceed boundaries**, **after-advice types**, **exception sources**, **side effects**, and **actual execution paths**. Testing should verify both event order and the result/exception observed by the caller, especially when coordinating security, transactions, retry, metrics, and auditing.

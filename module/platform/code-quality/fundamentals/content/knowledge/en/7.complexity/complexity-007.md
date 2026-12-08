@@ -1,16 +1,16 @@
-# Quá nhiều lớp gián tiếp và chi phí lần theo hành vi
+# Too Many Layers of Indirection and the Cost of Tracing Behavior
 
-Một phương thức có thể chỉ dài ba dòng nhưng để hiểu kết quả của nó, lập trình viên phải mở thêm sáu tệp. Controller gọi facade; facade gọi manager; manager gọi handler; handler gọi processor; processor gọi service; cuối cùng service mới truy cập dữ liệu hoặc thực thi quy tắc. Mỗi lớp đứng riêng đều có vẻ đơn giản, trong khi **hành vi tổng thể lại khó lần theo**.
+A method may be only three lines long, yet to understand its output, a developer must open six more files. The controller calls a facade; the facade calls a manager; the manager calls a handler; the handler calls a processor; the processor calls a service; finally the service accesses data or executes rules. Each class on its own looks simple, while **the overall behavior becomes hard to trace**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không. Chủ đề **Độ phức tạp** không chỉ nói về số lượng nhánh **if** hay vòng lặp. Nó còn liên quan **chi phí nhận thức khi lần theo lời gọi, dữ liệu và tác dụng phụ** qua nhiều lớp gián tiếp.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the attributes that determine whether source code is reliable, understandable, and modifiable. The topic of **Complexity** is not solely about the number of **if** branches or loops. It also concerns **the cognitive cost of tracing calls, data, and side effects** across many layers of indirection.
 
-Mục tiêu của bài học là nhận diện sự gián tiếp dư thừa, hiểu khi nào một lớp trung gian có giá trị thật, và biết cách giảm độ khó bảo trì mà không vô tình làm thay đổi hành vi.
+The goal of this lesson is to recognize redundant indirection, understand when an intermediate layer brings real value, and know how to reduce maintenance difficulty without accidentally changing behavior.
 
-## 1. Gián tiếp trong phần mềm là gì?
+## 1. What Is Indirection in Software?
 
-**Indirection (gián tiếp)** xảy ra khi bên gọi không làm việc trực tiếp với thành phần thực hiện nhiệm vụ mà đi qua một đối tượng, interface, adapter, handler hoặc phương thức trung gian.
+**Indirection** occurs when a caller does not interact directly with the component performing the task, instead going through an intermediate object, interface, adapter, handler, or method.
 
-Ví dụ đường đi của một API xem trạng thái đơn hàng:
+Example path of an order-status query API:
 
 ~~~mermaid
 flowchart LR
@@ -22,47 +22,47 @@ flowchart LR
     F --> G[("Database")]
 ~~~
 
-Một lớp trung gian có thể có vai trò tốt: tách giao thức khỏi nghiệp vụ, kiểm soát transaction, giới hạn phụ thuộc bên ngoài hoặc cung cấp hợp đồng ổn định. Vấn đề xuất hiện khi **lớp chỉ chuyển lời gọi**, không thêm trách nhiệm hoặc ý nghĩa nào đáng kể.
+An intermediate layer can play a valid role: separating protocols from business logic, managing transactions, isolating external dependencies, or providing a stable contract. Trouble begins when **a layer merely forwards calls**, adding no meaningful responsibility or semantics.
 
-| Khái niệm | Câu hỏi cần đặt ra | Ví dụ |
+| Concept | Question to ask | Example |
 | --- | --- | --- |
-| **Lớp gián tiếp** | Lời gọi đi qua bước nào trước khi tới nơi thực hiện? | Controller → Facade → Service. |
-| **Trừu tượng hóa có ích** | Bước trung gian có giấu chi tiết dễ thay đổi hoặc tạo hợp đồng rõ không? | PaymentGateway tách nghiệp vụ khỏi API thanh toán. |
-| **Gián tiếp dư thừa** | Nếu bỏ bước này, có mất quy tắc hoặc trách nhiệm thật không? | Manager chỉ gọi cùng một phương thức trên Service. |
-| **Chi phí lần theo hành vi** | Cần tìm qua bao nhiêu nơi để hiểu dữ liệu, quyết định, lỗi và tác dụng phụ? | Phải mở nhiều interface và implementation mới thấy nơi kiểm tra quyền. |
+| **Layer of indirection** | Which steps does a call pass through before reaching execution? | Controller → Facade → Service. |
+| **Useful abstraction** | Does the intermediate step hide volatile details or create a clear contract? | PaymentGateway isolates business logic from payment SDKs. |
+| **Redundant indirection** | If we remove this step, do we lose any real rule or responsibility? | Manager merely calls the exact same method on Service. |
+| **Cost of tracing behavior** | How many places must be searched to understand data, decisions, errors, and side effects? | Opening multiple interfaces and implementations just to find permission checks. |
 
-**Không có quy tắc cố định rằng ít lớp luôn tốt hơn.** Một hệ thống có nhiều tầng được phân trách nhiệm rõ có thể dễ hiểu hơn một lớp khổng lồ. Cần đánh giá giá trị của từng ranh giới.
+**There is no fixed rule that fewer classes is always better.** A multi-layered system with well-separated responsibilities can be easier to understand than one giant class. You must evaluate the value of each boundary.
 
-## 2. Vì sao nhiều lớp trung gian gây khó hiểu?
+## 2. Why Do Too Many Intermediate Layers Harm Understandability?
 
-Khi một người bảo trì muốn sửa hành vi, họ thường cần trả lời:
+When a maintainer wants to modify behavior, they usually need to answer:
 
-1. **Điểm vào ở đâu?** Endpoint, job, message consumer hay method được gọi từ nơi khác?
-2. **Bản triển khai thực tế nào chạy?** Interface có nhiều implementation không? Dependency injection lựa chọn thế nào?
-3. **Quyết định nằm ở đâu?** Điều kiện nghiệp vụ, phân quyền và validation được kiểm tra tại bước nào?
-4. **Dữ liệu thay đổi ra sao?** DTO được ánh xạ, trạng thái được cập nhật và giá trị được biến đổi ở đâu?
-5. **Tác dụng phụ xảy ra khi nào?** Truy vấn CSDL, phát sự kiện, gửi thanh toán hoặc gọi mạng nằm ở tầng nào?
-6. **Đường thất bại đi đâu?** Lớp nào bắt ngoại lệ, rollback, retry hoặc thay đổi mã lỗi?
-7. **Kết quả trả về thế nào?** Lớp nào biến kết quả nội bộ thành phản hồi cho người dùng?
+1. **Where is the entry point?** An endpoint, job, message consumer, or method called elsewhere?
+2. **Which actual implementation runs?** Does the interface have multiple implementations? How does dependency injection pick one?
+3. **Where are decisions made?** At which step are business conditions, authorization, and validation checked?
+4. **How does data change?** Where are DTOs mapped, state updated, and values transformed?
+5. **When do side effects occur?** At which layer do DB queries, event emissions, payments, or network calls happen?
+6. **Where do failure paths go?** Which class catches exceptions, rolls back, retries, or translates error codes?
+7. **How is the return value shaped?** Which class converts internal results into the user response?
 
-Mỗi lần phải chuyển tệp hoặc tìm implementation là thêm một **bước điều hướng**. Mỗi điều kiện, kiểu dữ liệu và quan hệ cần nhớ làm tăng **gánh nặng nhận thức**.
+Every file switch or implementation lookup adds a **navigation step**. Every condition, data type, and relationship to remember increases **cognitive load**.
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-| Biểu hiện | Hậu quả đối với việc hiểu và sửa mã |
+| Symptom | Impact on understanding and editing code |
 | --- | --- |
-| Nhiều method tên **handle / process / execute** | Người đọc khó biết method nào thật sự sở hữu quy tắc. |
-| Các lớp chỉ có một dependency và một lời gọi chuyển tiếp | Tăng tệp và bước điều hướng nhưng không bổ sung thông tin. |
-| Interface không thể hiện hợp đồng riêng | Phải nhảy từ khai báo sang implementation mà chưa hiểu thêm. |
-| DTO giống nhau được chuyển đổi qua nhiều tầng | Tăng công việc mapping và nguy cơ bỏ sót trường. |
-| Ngoại lệ được bọc nhiều lần không có lý do | Khó tìm nguyên nhân gốc và hợp đồng lỗi thật. |
-| Hành vi được gắn bằng annotation hoặc cấu hình ẩn | Mã nhìn đơn giản nhưng runtime có thể thực hiện thêm công việc. |
+| Many methods named **handle / process / execute** | Readers struggle to tell which method truly owns the rule. |
+| Classes with a single dependency and one forwarding call | Increases files and navigation hops without adding information. |
+| Interfaces that express no distinct contract | Forces jumping from declaration to implementation without learning anything new. |
+| Identical DTOs converted across multiple layers | Adds mapping work and risks dropping fields. |
+| Exceptions wrapped repeatedly without reason | Obscures root cause and real error contracts. |
+| Behavior attached via annotations or hidden config | Code looks simple while runtime performs extra work. |
 
-Đây chủ yếu là **chi phí hiểu mã**, khác với chi phí runtime. Một lời gọi Java bổ sung không nhất thiết làm API chậm đáng kể, nhưng vẫn có thể khiến việc sửa một quy tắc tốn thời gian.
+This is primarily a **code comprehension cost**, distinct from runtime cost. An extra Java method call will not necessarily slow an API noticeably, yet it can still make editing a rule time-consuming.
 
-## 3. Ví dụ: chuỗi lớp chỉ chuyển lời gọi
+## 3. Example: A Chain of Pass-Through Classes
 
-Giả sử hệ thống có đường đi:
+Suppose a system has the path:
 
 ~~~text
 OrderStatusController
@@ -73,7 +73,7 @@ OrderStatusController
           -> OrderRepository
 ~~~
 
-Các lớp trung gian tương tự nhau. Đoạn dưới đây minh họa ba lớp chuyển tiếp, với kiểu **Status** giả định đã được khai báo trong mô hình đơn hàng:
+The intermediate classes look alike. The snippet below illustrates three forwarding layers, assuming a **Status** type declared in the order model:
 
 ~~~java
 final class OrderStatusFacade {
@@ -113,15 +113,15 @@ final class OrderStatusQueryHandler {
 }
 ~~~
 
-Ba lớp đều giữ nguyên tham số và kết quả. Chúng không áp dụng quy tắc truy cập, không chuyển đổi dữ liệu, không điều phối các bước và không tạo ra hợp đồng riêng có thể thấy trong ví dụ. Người đọc muốn biết **ai được xem trạng thái đơn hàng** phải lần tới OrderStatusService.
+All three classes preserve identical parameters and return values. They apply no access rules, perform no data conversion, coordinate no multiple steps, and introduce no visible contract in the example. A reader wanting to know **who may view an order's status** must trace all the way down to OrderStatusService.
 
-Khi một API cần thêm tham số **tenantId**, tham số có thể phải đi qua hàng loạt chữ ký không làm gì với nó. Cấu trúc này làm tăng **phạm vi thay đổi cơ học**, ngay cả khi hành vi chỉ đổi ở một nơi.
+When the API needs a new **tenantId** parameter, it may have to pass through a whole chain of signatures that do nothing with it. This structure increases **mechanical scope of change**, even when behavior changes in only one spot.
 
-Nhưng chưa nên xóa lớp chỉ vì thân method có một dòng: cần kiểm tra **caller, annotation, proxy, transaction, interceptor, hợp đồng công khai và cấu hình framework**. Giá trị hoặc tác dụng phụ có thể nằm ngoài thân phương thức.
+Still, never delete a class solely because its method body is one line: check **callers, annotations, proxies, transactions, interceptors, public contracts, and framework configuration**. Value or side effects may live outside the method body.
 
-## 4. Cấu trúc gọn hơn và ranh giới còn lại
+## 4. Cleaner Structure and Remaining Boundaries
 
-Với ca sử dụng đọc trạng thái đơn hàng, một đường đi rõ ràng hơn có thể là:
+For the order-status read use case, a clearer path might be:
 
 ~~~mermaid
 flowchart LR
@@ -130,9 +130,9 @@ flowchart LR
     C --> D[("Database")]
 ~~~
 
-Controller chịu trách nhiệm chuyển đổi HTTP. Service thực hiện quy tắc nghiệp vụ và phân quyền. Repository cách ly chi tiết truy xuất dữ liệu.
+The Controller handles HTTP translation. The Service executes business rules and authorization. The Repository isolates data-access details.
 
-Ví dụ Java 17 minh họa nơi sở hữu hành vi:
+Java 17 example showing where behavior belongs:
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -171,31 +171,31 @@ public final class OrderStatusService {
 }
 ~~~
 
-Ở đây, các câu hỏi quan trọng được giải quyết tại những nơi dễ dự đoán:
+Here, key questions are answered in predictable places:
 
-- **Controller:** Request, response HTTP và thông tin người dùng xác thực được chuyển như thế nào?
-- **OrderStatusService:** Đầu vào hợp lệ không? Người gọi có được xem đơn này không?
-- **OrderRepository:** Đơn hàng được truy xuất từ kho lưu trữ ra sao?
+- **Controller:** How are HTTP requests, responses, and authenticated user info translated?
+- **OrderStatusService:** Are inputs valid? Is the caller allowed to view this order?
+- **OrderRepository:** How is the order retrieved from storage?
 
-Đoạn ví dụ chưa phải thiết kế đầy đủ cho hệ thống thực tế. **actorId phải đến từ ngữ cảnh xác thực đáng tin cậy ở máy chủ**; cần xem xét phân quyền đa tenant, quyền được ủy quyền và cách phản hồi tránh tiết lộ sự tồn tại của tài nguyên. Việc đơn giản hóa luồng gọi không được làm mất các yêu cầu bảo mật này.
+This snippet is not yet a complete production design. **actorId must come from a trusted server-side authentication context**; multi-tenant authorization, delegated permissions, and response shaping to avoid leaking resource existence must also be considered. Simplifying the call flow must not drop these security requirements.
 
-**Mục tiêu không phải chuyển SQL hoặc logic phân quyền vào Controller.** Mục tiêu là bỏ các bước trung gian không có trách nhiệm để người bảo trì tìm đúng nơi quyết định nhanh hơn.
+**The goal is not to push SQL or authorization logic into the Controller.** The goal is to remove intermediate steps that hold no responsibility so maintainers find decision points faster.
 
-## 5. Lớp gián tiếp nào có giá trị thật?
+## 5. Which Layers of Indirection Bring Real Value?
 
-Một ranh giới có thể đáng giữ dù implementation ngắn, nếu nó bảo vệ một trách nhiệm rõ ràng:
+A boundary can be worth keeping even with a short implementation if it protects a clear responsibility:
 
-| Ranh giới | Giá trị tạo ra | Khi nào thường hợp lý |
+| Boundary | Value created | When it is usually justified |
 | --- | --- | --- |
-| **HTTP Controller/Adapter** | Cô lập giao thức, phân tích request, ánh xạ response. | Các ca sử dụng phục vụ HTTP hoặc cần hợp đồng API rõ. |
-| **Application Service** | Điều phối một ca sử dụng và các quy tắc nghiệp vụ. | Có điều kiện, thứ tự thao tác hoặc giao dịch cần giữ. |
-| **Repository** | Giấu SQL, CSDL, mapping lưu trữ khỏi nghiệp vụ. | Logic ứng dụng không cần biết chi tiết persistence. |
-| **PaymentGateway** | Tách nghiệp vụ khỏi nhà cung cấp thanh toán. | Có hợp đồng tính phí/hoàn tiền ổn định, cần adapter riêng. |
-| **Authorization Policy** | Đóng gói quy tắc quyền được nhiều luồng dùng. | Quy tắc có ý nghĩa và cần kiểm thử độc lập. |
-| **Retry/Cache Decorator** | Áp dụng chính sách kỹ thuật nhất quán. | Có tính an toàn, phạm vi và cách quan sát được xác định rõ. |
-| **Public Facade** | Giữ API ổn định cho các bên sử dụng. | Có caller bên ngoài hoặc yêu cầu tương thích lâu dài. |
+| **HTTP Controller / Adapter** | Isolates protocol, request parsing, response mapping. | Use cases serving HTTP or needing an explicit API contract. |
+| **Application Service** | Orchestrates a use case and business rules. | When conditions, operation ordering, or transactions must be upheld. |
+| **Repository** | Hides SQL, DB, and storage mapping from business logic. | Application logic should not depend on persistence details. |
+| **PaymentGateway** | Separates business logic from payment providers. | Stable charge/refund contract requiring dedicated adapters. |
+| **Authorization Policy** | Encapsulates permission rules used across flows. | Meaningful rules needing independent testing. |
+| **Retry / Cache Decorator** | Applies cross-cutting technical policies consistently. | Safety, scope, and observability are well defined. |
+| **Public Facade** | Keeps API stable for consumers. | External callers or long-term compatibility requirements exist. |
 
-Ví dụ một ranh giới ra bên ngoài:
+Example of an outward-facing boundary:
 
 ~~~java
 public interface PaymentGateway {
@@ -203,109 +203,109 @@ public interface PaymentGateway {
 }
 ~~~
 
-Dù chỉ có một implementation, hợp đồng này giúp nghiệp vụ tránh phụ thuộc vào kiểu HTTP request, định dạng lỗi hoặc thư viện SDK cụ thể của nhà cung cấp. Nếu sau đó thêm **PaymentGatewayManager** rồi **PaymentGatewayInvoker** chỉ để gọi tiếp, hai lớp mới có thể không mang thêm giá trị.
+Even with a single implementation, this contract keeps business logic from depending on provider-specific HTTP request types, error formats, or SDK libraries. If someone later adds **PaymentGatewayManager** and **PaymentGatewayInvoker** merely to forward calls, those two new classes likely add no value.
 
-**Một interface với một implementation không tự động là thiết kế thừa.** Nó có thể tạo biên giới kiến trúc, tách mô-đun hoặc ngăn phụ thuộc vào hạ tầng. Cần đánh giá hợp đồng thay vì chỉ đếm implementation.
+**An interface with one implementation is not automatically redundant design.** It can establish an architectural boundary, decouple modules, or block infrastructure dependencies. Evaluate the contract rather than merely counting implementations.
 
-## 6. Trừu tượng hóa quá sớm có thể tạo độ phức tạp
+## 6. Premature Abstraction Can Create Complexity
 
-Một số cấu trúc đáng xem xét lại:
+Some constructs deserve another look:
 
-- **Factory** chỉ khởi tạo một đối tượng đơn giản, không có chính sách hoặc nhiều cách tạo.
-- **Strategy** có một implementation duy nhất và chưa có khác biệt hành vi thực tế.
-- **Base class** mang nhiều hook không được dùng nhưng buộc lớp con biết chi tiết nội bộ.
-- **Generic Handler** dùng nhiều tham số kiểu làm mờ ca sử dụng cụ thể.
-- **Chuỗi mapper 1:1** thay tên kiểu dữ liệu mà không có chuyển đổi ngữ nghĩa.
-- **Interface cho mọi class** theo quy ước cứng nhắc, không tạo ranh giới phụ thuộc có ý nghĩa.
+- A **Factory** that merely instantiates one simple object with no policy or creation variants.
+- A **Strategy** with a single implementation and no real behavioral variation yet.
+- A **Base class** carrying many unused hooks while forcing subclasses to know internal details.
+- A **Generic Handler** loaded with type parameters that obscure the concrete use case.
+- A **chain of 1:1 mappers** renaming data types without semantic transformation.
+- An **interface for every class** out of rigid convention without creating a meaningful dependency boundary.
 
-Một phép thử hữu ích: **“Nếu bỏ lớp này và nối caller tới nơi thực sự xử lý, chúng ta mất điều gì?”**
+A helpful test: **“If we remove this layer and connect the caller directly to where work actually happens, what do we lose?”**
 
-Nếu câu trả lời chỉ là “mất một tệp và một lời gọi”, có thể nên đơn giản hóa. Nếu câu trả lời là “mất hợp đồng công khai, kiểm soát transaction, khả năng cách ly hạ tầng hoặc chính sách dùng chung”, lớp đó có vai trò cần bảo vệ.
+If the answer is only “one file and one method call,” simplifying may help. If the answer is “a public contract, transaction control, infrastructure isolation, or a shared policy,” that layer plays a role worth keeping.
 
-Không nên tạo hàng loạt lớp dựa trên khả năng **có thể sẽ cần trong tương lai** khi chưa có trường hợp sử dụng rõ. Trừu tượng hóa giúp quản lý sự khác biệt hiện có hoặc đủ chắc chắn, không phải để dự đoán mọi thay đổi.
+Do not build stacks of layers based on **what might be needed someday** when no clear use case exists yet. Abstraction manages current or well-evidenced variation, not every conceivable future change.
 
-## 7. Gián tiếp ẩn trong framework và runtime
+## 7. Indirection Hidden in Frameworks and Runtime
 
-Không phải lớp trung gian nào cũng xuất hiện trong đường gọi Java tường minh:
+Not every intermediate layer appears in explicit Java call chains:
 
-- **Dependency injection** chọn implementation dựa trên cấu hình hoặc profile.
-- **Proxy/AOP** thêm transaction, logging, security hoặc cache quanh lời gọi.
-- **Annotation** kích hoạt hành vi framework tại thời điểm chạy.
-- **Event bus** làm một lời gọi publish dẫn đến nhiều consumer, có thể bất đồng bộ.
-- **Reflection/dynamic dispatch** chọn kiểu triển khai lúc chạy.
-- **Serialization/mapper** thay đổi dữ liệu ngoài thân service.
+- **Dependency injection** selects implementations from configuration or profiles.
+- **Proxies / AOP** wrap calls with transactions, logging, security, or caching.
+- **Annotations** trigger framework behavior at runtime.
+- **Event buses** make one publish call fan out to multiple, possibly asynchronous consumers.
+- **Reflection / dynamic dispatch** selects implementation types at runtime.
+- **Serialization / mappers** transform data outside the service body.
 
-Ví dụ một phương thức chỉ gọi service.submit() nhưng có annotation quản lý giao dịch có thể không phải wrapper vô nghĩa. Nếu bỏ lớp đó, **ranh giới transaction** cũng có thể thay đổi. Tương tự, đổi đường gọi từ qua proxy sang gọi trực tiếp trong cùng đối tượng có thể khiến interceptor không được áp dụng, tùy framework.
+For example, a method that only calls `service.submit()` yet carries a transaction management annotation may not be a pointless wrapper. Removing that class could alter **transaction boundaries**. Similarly, changing a call through a proxy into a direct self-invocation inside the same object can bypass interceptors depending on the framework.
 
-Vì vậy, **“method chỉ có một dòng” là tín hiệu điều tra**, chưa đủ kết luận phải xóa.
+Therefore, **“a one-line method” is a signal to investigate**, not sufficient proof to delete it.
 
-## 8. Lần theo một hành vi cụ thể như thế nào?
+## 8. How to Trace a Concrete Behavior
 
-Xét một request xem trạng thái đơn:
+Consider a request to check order status:
 
 ~~~text
 GET /orders/{id}/status
-  -> HTTP Controller nhận request
-  -> Cơ chế xác thực cung cấp actorId
-  -> OrderStatusService kiểm tra đầu vào và quyền
-  -> OrderRepository tải dữ liệu
-  -> Service trả trạng thái hoặc từ chối
-  -> Controller ánh xạ kết quả thành HTTP response
+  -> HTTP Controller receives request
+  -> Authentication mechanism supplies actorId
+  -> OrderStatusService validates input and permissions
+  -> OrderRepository loads data
+  -> Service returns status or rejects
+  -> Controller maps result to HTTP response
 ~~~
 
-Để phân tích mã hiện tại, thực hiện theo thứ tự:
+To analyze existing code, proceed in order:
 
-1. **Bắt đầu bằng hành vi quan sát được.** Ví dụ endpoint, job hoặc message tạo ra kết quả gì?
-2. **Tìm điểm vào thực sự.** Kiểm tra route, handler hoặc cấu hình để tránh suy từ tên class.
-3. **Lần theo từng lời gọi.** Ghi rõ lớp nào kiểm tra, biến đổi dữ liệu, điều phối hay chỉ chuyển tiếp.
-4. **Đánh dấu ranh giới kỹ thuật.** CSDL, mạng, transaction, cache, hàng đợi, event và tác vụ bất đồng bộ.
-5. **Tìm nơi sở hữu bất biến.** Ví dụ, “chỉ chủ đơn được xem trạng thái” phải có chỗ chịu trách nhiệm rõ.
-6. **Lần theo các nhánh lỗi.** Kiểm tra exception mapping, rollback, retry, fallback và thông tin được trả cho phía gọi.
-7. **Kiểm chứng đường chạy thực tế.** Khi có nhiều implementation hoặc proxy, dùng cấu hình, debugger, log và trace để xác định đúng đích.
+1. **Start from observable behavior.** What result does the endpoint, job, or message produce?
+2. **Find the real entry point.** Check routes, handlers, or config instead of guessing from class names.
+3. **Trace call by call.** Note which class validates, transforms data, orchestrates, or merely forwards.
+4. **Mark technical boundaries.** DB, network, transactions, cache, queues, events, and async jobs.
+5. **Locate invariant owners.** For instance, “only the order owner can view status” must have a clear responsible owner.
+6. **Trace failure paths.** Inspect exception mapping, rollback, retry, fallback, and what is returned to callers.
+7. **Verify the actual runtime path.** With multiple implementations or proxies, use configuration, a debugger, logs, and traces to confirm the true target.
 
-Khi IDE đưa bạn tới **interface** qua chức năng “Go to definition”, hãy tiếp tục tìm implementation được dùng trong runtime. Không nên coi định nghĩa interface là nơi duy nhất quyết định hành vi.
+When the IDE jumps to an **interface** via “Go to definition,” continue to the runtime implementation. Never treat the interface declaration as the sole source of behavior.
 
-### Bản đồ trách nhiệm sau khi lần theo
+### Responsibility Map After Tracing
 
-| Thành phần | Quyết định nó sở hữu | Điều nó không nên phải biết |
+| Component | Decisions it owns | What it should not need to know |
 | --- | --- | --- |
-| Controller | Cách chuyển request/response HTTP | SQL và chi tiết lưu trữ. |
-| OrderStatusService | Quy tắc xem trạng thái, kiểm tra quyền | Cấu trúc bảng hoặc HTTP SDK. |
-| OrderRepository | Cách đọc đơn và ánh xạ dữ liệu | Chính sách trình bày HTTP. |
+| Controller | Translating HTTP requests/responses | SQL and storage details. |
+| OrderStatusService | Rules for viewing status, permission checks | Table schemas or HTTP SDKs. |
+| OrderRepository | Reading orders and data mapping | HTTP presentation policies. |
 
-Nếu thêm một **OrderStatusManager** chỉ có nhiệm vụ “gọi OrderStatusService”, bản đồ trách nhiệm sẽ không có câu trả lời rõ ràng cho lớp mới.
+Adding an **OrderStatusManager** whose only job is “calling OrderStatusService” leaves the responsibility map with no clear answer for the new class.
 
-## 9. Phân biệt độ phức tạp đọc mã và hiệu năng
+## 9. Distinguish Code-Reading Complexity from Performance
 
-Đừng đánh đồng nhiều bước gọi với thuật toán chậm:
+Do not equate many call steps with a slow algorithm:
 
-| Loại chi phí | Điều cần quan sát | Công cụ/biện pháp phù hợp |
+| Cost type | What to observe | Appropriate tool / measure |
 | --- | --- | --- |
-| **Chi phí nhận thức** | Mất bao nhiêu công để hiểu hoặc sửa ca sử dụng? | Review luồng thực tế, xác định các bước điều hướng và trách nhiệm. |
-| **Độ phức tạp thuật toán** | Công sức tăng ra sao theo kích thước đầu vào? | Phân tích thuật toán, độ phức tạp thời gian/bộ nhớ. |
-| **Overhead runtime** | Bước trung gian có làm tăng thời gian chạy hoặc tài nguyên? | Profiler, benchmark, distributed tracing và số đo latency. |
+| **Cognitive cost** | How much effort to understand or edit a use case? | Review the real flow, identify navigation steps and responsibilities. |
+| **Algorithmic complexity** | How work scales with input size? | Algorithm analysis, time/space complexity. |
+| **Runtime overhead** | Do intermediate steps increase latency or resource usage? | Profiler, benchmarks, distributed tracing, and latency metrics. |
 
-Bốn method Java chỉ chuyển tiếp có thể gây nhiều công đọc hơn công chạy. Nhưng nếu mỗi tầng gọi CSDL, mạng, serialize một object lớn hoặc giữ lock, chi phí runtime cũng có thể tăng rõ rệt.
+Four pass-through Java methods likely cost more reading effort than CPU time. However, if each layer hits a DB, network, serializes large objects, or holds locks, runtime cost can grow significantly too.
 
-Không kết luận rằng xóa ba lớp sẽ làm API nhanh hơn ba lần nếu không có số đo. Lợi ích chắc chắn cần đánh giá trước hết là **khả năng hiểu và thay đổi**; hiệu năng phải được xác minh riêng.
+Never conclude that deleting three classes will make an API three times faster without measurements. The primary guaranteed benefit to evaluate first is **understandability and modifiability**; performance must be verified separately.
 
-## 10. Refactor an toàn khi muốn bỏ lớp gián tiếp
+## 10. Safe Refactoring When Removing Indirection
 
-Giả sử các lớp **Facade → Manager → Handler** chỉ chuyển tiếp và chưa tìm thấy trách nhiệm độc lập. Một quy trình an toàn gồm:
+Suppose **Facade → Manager → Handler** classes merely forward calls and no independent responsibility is found. A safe workflow includes:
 
-1. **Xác nhận caller và hợp đồng.** Ai đang gọi? API có được module khác dùng hay không?
-2. **Kiểm tra hành vi ẩn.** Tìm transaction, security, cache, retry, metrics, tracing, exception mapping, listener và cấu hình dependency injection.
-3. **Xác định nơi sở hữu logic.** Giữ quy tắc trong service, truy cập dữ liệu ở repository và giao thức trong adapter.
-4. **Thay đường gọi một cách có kiểm soát.** Kết nối caller tới đúng service hoặc hợp đồng phù hợp.
-5. **Xóa cấu trúc không còn dùng.** Loại class, interface, mapping và cấu hình thừa trong phạm vi đã xác nhận.
-6. **Kiểm chứng hành vi.** So sánh đầu ra, ngoại lệ, quyền truy cập, transaction, số lần gọi phụ thuộc và tác dụng phụ.
-7. **Đọc lại luồng sau sửa.** Một người khác có thể tìm nơi đưa ra quyết định mà không phải lần qua các lớp vô nghĩa không?
+1. **Verify callers and contracts.** Who is calling? Is the API consumed by other modules?
+2. **Check hidden behavior.** Look for transactions, security, caching, retries, metrics, tracing, exception mapping, listeners, and DI configuration.
+3. **Confirm logic ownership.** Keep rules in the service, data access in the repository, and protocol concerns in the adapter.
+4. **Rewire call paths in a controlled way.** Connect callers to the right service or contract.
+5. **Remove unused structures.** Delete redundant classes, interfaces, mappings, and config within the confirmed scope.
+6. **Verify behavior.** Compare outputs, exceptions, permissions, transactions, dependency call counts, and side effects.
+7. **Re-read the flow after editing.** Can someone else locate where decisions are made without tracing through pointless layers?
 
-Nếu lớp đang là API công khai, không nên phá tương thích một cách vô tình; có thể cần giữ facade trong giai đoạn chuyển đổi hoặc có phương án migration rõ ràng.
+If a class is part of a public API, avoid breaking compatibility accidentally; you may need to keep the facade during a transition period or follow a clear migration plan.
 
-### Ví dụ JUnit 5 bảo vệ ca sử dụng
+### JUnit 5 Example Protecting the Use Case
 
-Đoạn kiểm thử sau sử dụng repository giả lập cho OrderStatusService ở phần 4:
+The following tests use an in-memory stub repository for `OrderStatusService` from Section 4:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -357,96 +357,96 @@ class OrderStatusServiceTest {
 }
 ~~~
 
-Các ca trên bảo vệ một số quy tắc của **service**; chúng chưa kiểm thử được cấu hình framework, transaction hay mapping HTTP. Nếu refactor thay đổi những điểm này, cần kiểm thử tích hợp phù hợp để chứng minh hành vi vẫn đúng.
+These cases protect several rules of the **service**; they do not test framework configuration, transactions, or HTTP mapping. If refactoring alters those areas, add appropriate integration tests to verify behavior remains intact.
 
-## 11. Khi nào nên giữ các lớp trung gian?
+## 11. When Should Intermediate Layers Be Kept?
 
-Có nhiều trường hợp lớp trung gian có vai trò rõ rệt:
+There are many cases where an intermediate layer serves a distinct purpose:
 
-**Ranh giới giao dịch:** Application service điều phối nhiều thao tác ghi và xác định nơi commit/rollback. Gộp không cân nhắc có thể làm trạng thái bị cập nhật nửa chừng.
+**Transaction boundaries:** Application services coordinate multiple writes and define commit/rollback scope. Merging carelessly can leave partially updated state.
 
-**Ranh giới với hạ tầng:** PaymentGateway tách nghiệp vụ khỏi SDK và giao thức nhà cung cấp. Bỏ ranh giới khiến thay đổi API bên ngoài lan vào logic nghiệp vụ.
+**Infrastructure boundaries:** PaymentGateway isolates business logic from vendor SDKs and protocols. Removing the boundary lets external API changes leak into business logic.
 
-**Quy tắc dùng chung:** Authorization policy tập trung quy tắc quyền để tránh các ca sử dụng thực hiện không nhất quán.
+**Shared rules:** An authorization policy centralizes permission rules so use cases do not implement them inconsistently.
 
-**Ranh giới bảo mật:** Lớp quản lý tenant, kiểm tra quyền hoặc audit có thể có trách nhiệm bắt buộc. Không được xóa chỉ để giảm số lần gọi.
+**Security boundaries:** Layers handling tenant isolation, authorization checks, or auditing may hold mandatory responsibilities. Never remove them just to cut call counts.
 
-**Tích hợp bất đồng bộ:** Consumer, handler và lớp điều phối có thể sở hữu retry, xác nhận message, chống xử lý lặp và truy vết sự kiện.
+**Asynchronous integration:** Consumers, handlers, and orchestrators can own retries, message acknowledgments, deduplication, and event tracing.
 
-**Hợp đồng công khai ổn định:** Facade giữ API tương thích trong khi implementation phía sau thay đổi theo thời gian.
+**Stable public contracts:** Facades keep APIs compatible while underlying implementations evolve over time.
 
-Điểm chung: người bảo trì có thể giải thích **vì sao lớp tồn tại** và **điều gì sẽ mất nếu bỏ nó**.
+Common thread: maintainers can explain **why the layer exists** and **what would be lost by removing it**.
 
-## 12. Đánh đổi khi giảm tầng gián tiếp
+## 12. Trade-offs of Reducing Indirection Layers
 
-| Lợi ích có thể đạt | Rủi ro cần kiểm tra |
+| Potential benefit | Risk to verify |
 | --- | --- |
-| Ít bước điều hướng để tìm quy tắc | API wrapper có thể đang được caller khác sử dụng. |
-| Ít tệp và chữ ký phải chỉnh sửa cơ học | Annotation/proxy có thể chứa hành vi không hiển thị trong thân method. |
-| Đường đi từ điểm vào tới side effect rõ hơn | Mất chỗ áp dụng validation, caching hoặc mapping riêng nếu bỏ nhầm. |
-| Dễ nhận biết chủ sở hữu quy tắc | Gộp quá mức có thể tạo một class chứa nhiều trách nhiệm. |
-| Đường lỗi có thể đơn giản hơn | Có thể làm mất thông tin trace/metrics hoặc exception mapping có ý nghĩa. |
+| Fewer navigation steps to locate rules | A wrapper API might still be used by other callers. |
+| Fewer files and signatures needing mechanical edits | Annotations/proxies may hold behavior invisible inside the method body. |
+| Clearer path from entry point to side effects | Risk losing dedicated validation, caching, or mapping if removed carelessly. |
+| Easier to identify the rule owner | Over-merging can create one class carrying too many responsibilities. |
+| Simpler error paths | Could lose meaningful trace/metrics metadata or exception mapping. |
 
-Không cố tối thiểu số class bằng mọi giá. Hãy tìm **mức gián tiếp vừa đủ để che giấu thay đổi và làm rõ trách nhiệm**.
+Do not minimize class count at all costs. Aim for **just enough indirection to hide volatile details and clarify responsibilities**.
 
-## 13. Checklist review một chuỗi gọi nhiều tầng
+## 13. Checklist for Reviewing a Multi-Layer Call Chain
 
-Khi gặp một tầng trung gian, hãy tự hỏi:
+When encountering an intermediate layer, ask yourself:
 
-- **Trách nhiệm:** Tầng này thực sự kiểm tra, quyết định, biến đổi, điều phối hay chỉ chuyển tiếp?
-- **Hợp đồng:** Nó có bảo vệ interface/biên mô-đun hoặc một đặc tính độc lập không?
-- **Caller:** Thành phần nào khác đang phụ thuộc vào nó?
-- **Framework:** Có transaction, proxy, caching, security hoặc interceptor không?
-- **Dữ liệu:** Nó có làm mất thông tin hoặc ánh xạ dữ liệu cần thiết không?
-- **Lỗi:** Nó có đổi, nuốt, ghi nhận hoặc phục hồi lỗi không?
-- **Khả năng điều hướng:** Sau khi đọc tên và trách nhiệm của lớp, ta có biết hành vi thật nằm đâu không?
-- **Kiểm chứng:** Nếu rút gọn, có thể bảo vệ hành vi bằng kiểm thử hoặc bằng chứng runtime nào?
+- **Responsibility:** Does this layer genuinely validate, decide, transform, or orchestrate, or does it merely forward?
+- **Contract:** Does it protect an interface/module boundary or an independent property?
+- **Callers:** What else depends on it?
+- **Framework:** Are there transactions, proxies, caching, security, or interceptors?
+- **Data:** Does it drop information or perform necessary data mapping?
+- **Errors:** Does it translate, swallow, log, or recover from errors?
+- **Navigability:** After reading the class name and responsibility, can we tell where actual behavior lives?
+- **Verification:** If simplified, what tests or runtime evidence can protect behavior?
 
-**Tín hiệu thực tế:** Nếu ba lớp liên tiếp nhận và trả nguyên dữ liệu, không có trách nhiệm riêng, nên xem lại. Đó là **lý do để điều tra**, không phải quy định phải xóa ngay.
+**Practical signal:** If three consecutive classes accept and return the exact same data without distinct responsibilities, investigate. That is **a reason to investigate**, not a rule to delete immediately.
 
-## 14. Tình huống tự luyện
+## 14. Practice Scenarios
 
-### A. Chuỗi wrapper
+### A. Wrapper Chain
 
 ~~~text
 Controller -> CustomerFacade -> CustomerManager
            -> CustomerQueryHandler -> CustomerRepository
 ~~~
 
-Ba lớp ở giữa chỉ chuyển cùng lệnh **findCustomerById**, không có kiểm tra, mapping, annotation hoặc hợp đồng bên ngoài.
+The three middle layers merely pass along **findCustomerById**, with no validation, mapping, annotations, or external contracts.
 
-**Câu hỏi:** Bạn sẽ cải thiện cấu trúc bằng cách nào?
+**Question:** How would you improve this structure?
 
-**Gợi ý:** Xác minh caller và cấu hình rồi cân nhắc đưa logic truy vấn và kiểm tra nghiệp vụ vào CustomerService, với repository vẫn chịu trách nhiệm truy xuất dữ liệu. Không chuyển SQL vào Controller.
+**Hint:** Verify callers and configuration, then consider placing query logic and business checks in CustomerService while keeping CustomerRepository responsible for data retrieval. Do not move SQL into the Controller.
 
-### B. Ranh giới thanh toán
+### B. Payment Boundary
 
 ~~~text
 CheckoutService -> PaymentGateway -> ExternalPaymentAdapter
 ~~~
 
-Gateway định nghĩa hợp đồng charge/refund, adapter chuyển đổi định dạng và lỗi riêng của nhà cung cấp.
+The gateway defines a charge/refund contract, and the adapter converts vendor-specific formats and errors.
 
-**Câu hỏi:** Có phải gián tiếp dư thừa không?
+**Question:** Is this redundant indirection?
 
-**Gợi ý:** Thường là ranh giới cần thiết: nó cô lập phụ thuộc bên ngoài. Hãy xem xét vai trò của từng lớp thay vì chỉ đếm số tầng.
+**Hint:** Usually a necessary boundary: it isolates an external dependency. Inspect each layer's role rather than counting layers alone.
 
-### C. Wrapper có annotation transaction
+### C. Wrapper with a Transaction Annotation
 
-Một lớp chỉ gọi service.submit(), nhưng đang là nơi framework bắt đầu transaction. Lập trình viên xóa lớp và gọi service trực tiếp, không kiểm tra lại transaction.
+A class only calls `service.submit()`, yet it is where the framework begins a transaction. A developer deletes the class and calls the service directly without rechecking transactions.
 
-**Câu hỏi:** Vì sao một thay đổi cấu trúc nhỏ có thể làm sai dữ liệu?
+**Question:** Why can a small structural change corrupt data?
 
-**Gợi ý:** Thay đổi đường gọi hoặc vị trí annotation có thể thay đổi ranh giới transaction và rollback. Cần xem hành vi của framework và kiểm thử các trường hợp ghi thất bại.
+**Hint:** Changing the call path or annotation placement can alter transaction and rollback boundaries. Inspect framework behavior and test write-failure cases.
 
-### D. API chậm và có sáu method
+### D. Slow API Passing Through Six Methods
 
-API phản hồi chậm; luồng gọi Java đi qua sáu method. Chưa có số đo của từng bước.
+An API responds slowly; the Java call flow crosses six methods. No per-step measurements exist yet.
 
-**Câu hỏi:** Có thể kết luận sáu lớp gây chậm không?
+**Question:** Can we conclude the six layers cause the slowness?
 
-**Gợi ý:** Chưa. Cần dùng profiler, trace hoặc benchmark để tìm thời gian thật tiêu tốn ở mạng, CSDL, serialization, lock hoặc thuật toán. Vấn đề khó điều hướng và vấn đề hiệu năng cần bằng chứng riêng.
+**Hint:** Not yet. Use a profiler, traces, or benchmarks to find where real time goes—network, DB, serialization, locks, or algorithms. Navigation difficulty and performance require separate evidence.
 
 ---
 
-**Ghi nhớ:** Gián tiếp hữu ích khi tạo hợp đồng rõ, phân trách nhiệm hoặc bảo vệ ranh giới thay đổi. Gián tiếp trở thành gánh nặng khi người đọc phải lần qua nhiều lớp chỉ để tìm một quyết định mà mỗi lớp gần như không bổ sung thông tin. Hãy đánh giá **đường đi thực tế, trách nhiệm và hành vi ẩn**, rồi tinh giản những lớp dư thừa bằng refactor có kiểm chứng.
+**Key takeaway:** Indirection helps when it creates clear contracts, separates responsibilities, or guards change boundaries. Indirection becomes a burden when readers must trace through many layers just to find a single decision while each layer adds almost no information. Evaluate **actual paths, responsibilities, and hidden behavior**, then trim redundant layers through verified refactoring.

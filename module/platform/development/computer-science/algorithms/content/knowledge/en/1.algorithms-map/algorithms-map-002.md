@@ -1,64 +1,64 @@
-# Đầu vào, đầu ra, bước xử lý và điều kiện kết thúc
+# Inputs, Outputs, Processing Steps, and Termination Conditions
 
-Một thuật toán là một dãy chỉ dẫn xác định nhằm giải một bài toán. Để hiểu hoặc thiết kế thuật toán, trước tiên cần trả lời bốn câu hỏi: **thuật toán nhận gì, phải tạo ra gì, biến đổi dữ liệu như thế nào và khi nào chắc chắn dừng**. Bốn thành phần này là khung cơ bản để đọc giả mã, vẽ lưu đồ, viết chương trình và kiểm tra tính đúng đắn.
+An algorithm is a well-defined sequence of instructions intended to solve a problem. To understand or design an algorithm, you must first answer four questions: **what does the algorithm receive, what must it produce, how does it transform the data, and when is it guaranteed to stop?** These four components form the foundational framework for reading pseudocode, drawing flowcharts, writing programs, and checking correctness.
 
-## 1. Bản đồ bốn thành phần
+## 1. Map of the Four Components
 
-| Thành phần | Câu hỏi phải trả lời | Ví dụ: tìm một số trong mảng |
+| Component | Question to Answer | Example: Finding a Number in an Array |
 | --- | --- | --- |
-| **Đầu vào (input)** | Dữ liệu ban đầu là gì, kiểu và điều kiện hợp lệ ra sao? | Mảng số nguyên `values` và số cần tìm `target`. |
-| **Đầu ra (output)** | Kết quả nào được coi là đúng; xử lý trường hợp không có kết quả thế nào? | Vị trí xuất hiện đầu tiên của `target`, hoặc `-1` nếu không thấy. |
-| **Bước xử lý (processing steps)** | Những thao tác nào được thực hiện, theo thứ tự và điều kiện nào? | Kiểm tra lần lượt các phần tử từ trái sang phải. |
-| **Điều kiện kết thúc (termination)** | Sự kiện nào làm thuật toán dừng, và vì sao nó không lặp vô hạn? | Tìm thấy phần tử hoặc đã kiểm tra hết mảng. |
+| **Input** | What is the initial data, its type, and its validity conditions? | An integer array `values` and the number to find `target`. |
+| **Output** | What result is considered correct; how is the "not found" case handled? | The index of the first occurrence of `target`, or `-1` if not found. |
+| **Processing steps** | What operations are performed, in what order and under what conditions? | Inspect elements sequentially from left to right. |
+| **Termination** | What event causes the algorithm to stop, and why does it not loop forever? | The element is found or the entire array has been checked. |
 
-Bốn thành phần phải khớp nhau. Chẳng hạn, nếu đầu ra yêu cầu **vị trí đầu tiên**, một thuật toán trả về vị trí xuất hiện cuối cùng dù vẫn tìm đúng giá trị là **sai đặc tả**. Nếu các bước có thể lặp mãi, chưa thể khẳng định thuật toán hoàn tất trên mọi đầu vào hợp lệ.
+The four components must align. For example, if the output requires the **first position**, an algorithm that returns the last occurrence—even though it finds the right value—**violates the specification**. If the steps can loop indefinitely, the algorithm cannot be claimed to finish on all valid inputs.
 
-## 2. Đầu vào: xác định rõ dữ liệu và miền hợp lệ
+## 2. Input: Clearly Define the Data and Valid Domain
 
-Đầu vào là thông tin thuật toán cần để bắt đầu. Nó có thể được truyền qua tham số hàm, đọc từ tệp, lấy từ bộ nhớ hoặc cảm biến; **không nhất thiết** phải được nhập bằng bàn phím.
+Input is the information an algorithm needs to begin. It may be passed via function parameters, read from a file, fetched from memory, or obtained from sensors; it does **not necessarily** have to be typed on a keyboard.
 
-Khi mô tả đầu vào, hãy nêu:
+When describing input, specify:
 
-- **Kiểu và cấu trúc:** số nguyên, chuỗi, mảng, đồ thị, danh sách, v.v.
-- **Ràng buộc hợp lệ (tiền điều kiện):** ví dụ, mảng không phải `null`, kích thước không âm, dữ liệu đã sắp xếp nếu dùng tìm kiếm nhị phân.
-- **Trường hợp biên:** đầu vào rỗng, một phần tử, trùng lặp, giá trị âm, dữ liệu rất lớn.
-- **Khả năng thay đổi:** thuật toán có được sửa trực tiếp đầu vào hay phải giữ nguyên?
+- **Type and structure:** integer, string, array, graph, list, etc.
+- **Validity constraints (preconditions):** for example, the array is non-`null`, size is non-negative, data is sorted if using binary search.
+- **Edge cases:** empty input, single element, duplicates, negative values, very large data.
+- **Mutability:** may the algorithm modify the input in place or must it leave it unchanged?
 
-Với bài toán `firstIndexOf(values, target)`, ta quy định `values` là mảng `int` **khác `null`**, có thể rỗng; `target` là một số `int` bất kỳ. Mảng không cần sắp xếp. Việc truyền `null` là vi phạm tiền điều kiện và chương trình minh họa sẽ báo lỗi rõ ràng.
+For the `firstIndexOf(values, target)` problem, we specify that `values` is a **non-`null`** `int` array, which may be empty, and `target` is any `int`. The array does not need to be sorted. Passing `null` violates the precondition, and the demonstration program will explicitly report an error.
 
-Một đặc tả thiếu ràng buộc dễ dẫn đến cách cài đặt sai: tìm kiếm nhị phân chỉ đúng khi dữ liệu tuân thủ điều kiện sắp xếp, còn tìm kiếm tuần tự không cần điều kiện ấy.
+A specification missing constraints easily leads to a buggy implementation: binary search is only correct when data obeys a sorted order, whereas sequential search does not require that condition.
 
-## 3. Đầu ra: xác định chính xác ý nghĩa của kết quả
+## 3. Output: Precisely Define the Meaning of the Result
 
-Đầu ra là kết quả thuật toán cam kết cung cấp. Nó có thể là một giá trị, một tập dữ liệu, một trạng thái được cập nhật hoặc một hành động có thể quan sát. **In ra màn hình chỉ là một cách trình bày đầu ra**, không phải định nghĩa duy nhất của nó.
+Output is the result the algorithm commits to providing. It can be a value, a dataset, an updated state, or an observable action. **Printing to the screen is only one way to present output**, not its sole definition.
 
-Trong bài toán tìm vị trí đầu tiên:
+In the first-occurrence search problem:
 
-- Nếu `target` có trong mảng, trả về chỉ số nhỏ nhất `k` sao cho `values[k] == target`. Chỉ số bắt đầu từ `0`.
-- Nếu không có phần tử phù hợp, trả về `-1`. Quy ước này không mơ hồ vì chỉ số mảng hợp lệ không âm.
-- Thuật toán không thay đổi các phần tử của `values`.
+- If `target` is in the array, return the smallest index `k` such that `values[k] == target`. Indexing starts at `0`.
+- If no matching element exists, return `-1`. This convention is unambiguous because valid array indices are non-negative.
+- The algorithm does not modify the elements of `values`.
 
-Đây là **hậu điều kiện**: với kết quả `k >= 0`, phải có `values[k] == target` và mọi vị trí trước `k` đều khác `target`; với kết quả `-1`, không có phần tử nào bằng `target`.
+This is the **postcondition**: for a result `k >= 0`, we must have `values[k] == target` and every position before `k` must differ from `target`; for a result of `-1`, no element equals `target`.
 
-Viết được hậu điều kiện giúp phân biệt kết quả “có vẻ hợp lý” với kết quả thật sự đúng yêu cầu. Nếu miền kết quả hợp lệ cũng chứa `-1`, cần một cơ chế báo “không tìm thấy” khác (ví dụ kiểu kết quả có cờ trạng thái).
+Writing out the postcondition distinguishes a result that "looks plausible" from one that truly satisfies the requirement. If the valid result domain also includes `-1`, a different mechanism is needed to report "not found" (such as a result type with a status flag).
 
-## 4. Bước xử lý: diễn đạt thành chuỗi thao tác có thể thực hiện
+## 4. Processing Steps: Express as a Sequence of Executable Operations
 
-Một bước xử lý nên **rõ ràng, hữu hạn và xác định**: đọc dữ liệu nào, kiểm tra điều kiện gì, cập nhật trạng thái ra sao và chuyển sang bước nào. Các cấu trúc cơ bản là **tuần tự**, **rẽ nhánh** và **lặp**.
+A processing step should be **clear, finite, and well-defined**: which data it reads, what condition it checks, how it updates state, and which step comes next. The basic control structures are **sequence**, **branching**, and **iteration**.
 
-Với tìm kiếm tuần tự, các bước là:
+For sequential search, the steps are:
 
-1. Đặt chỉ số `i = 0`: bắt đầu ở phần tử đầu tiên.
-2. Nếu `i < values.length`, so sánh `values[i]` với `target`.
-3. Nếu bằng nhau, trả về `i` ngay; do đã quét từ trái sang phải, đó là vị trí đầu tiên.
-4. Nếu khác nhau, tăng `i` lên `1` và quay lại bước 2.
-5. Nếu `i == values.length`, nghĩa là đã xét hết mảng mà chưa thấy, trả về `-1`.
+1. Set index `i = 0`: start at the first element.
+2. If `i < values.length`, compare `values[i]` with `target`.
+3. If equal, return `i` immediately; because we scanned from left to right, this is the first position.
+4. If not equal, increment `i` by `1` and return to step 2.
+5. If `i == values.length`, meaning the entire array has been checked without finding it, return `-1`.
 
-Có thể mô tả độc lập với ngôn ngữ lập trình bằng giả mã:
+This can be described independently of any programming language using pseudocode:
 
 ```text
 firstIndexOf(values, target):
-    yêu cầu values là mảng hợp lệ, khác null
+    require values is a valid non-null array
     i <- 0
     while i < length(values):
         if values[i] == target:
@@ -67,36 +67,36 @@ firstIndexOf(values, target):
     return -1
 ```
 
-Giả mã làm rõ logic; nó không phải chương trình Java để biên dịch trực tiếp. Trạng thái `i` liên kết các bước với nhau: mỗi lần chưa tìm thấy, nó ghi nhận thêm một vị trí đã kiểm tra.
+Pseudocode clarifies the logic; it is not a Java program to compile directly. The state `i` links the steps together: each time the target is not yet found, it records one more inspected position.
 
-### Theo dõi một lần chạy
+### Tracing a Run
 
-Cho `values = [4, 9, 2, 9]` và `target = 2`:
+Given `values = [4, 9, 2, 9]` and `target = 2`:
 
-| Lần kiểm tra | `i` | `values[i]` | Kết quả |
+| Check | `i` | `values[i]` | Result |
 | --- | ---: | ---: | --- |
-| 1 | 0 | 4 | Khác 2; tăng `i` thành 1. |
-| 2 | 1 | 9 | Khác 2; tăng `i` thành 2. |
-| 3 | 2 | 2 | Bằng 2; trả về `2` và dừng. |
+| 1 | 0 | 4 | Not equal to 2; increment `i` to 1. |
+| 2 | 1 | 9 | Not equal to 2; increment `i` to 2. |
+| 3 | 2 | 2 | Equal to 2; return `2` and stop. |
 
-Nếu đổi `target = 7`, vòng lặp duyệt đủ bốn phần tử, sau đó `i = 4`; điều kiện `i < 4` sai và hàm trả `-1`.
+If we change `target = 7`, the loop scans all four elements, then `i = 4`; the condition `i < 4` becomes false and the function returns `-1`.
 
-## 5. Điều kiện kết thúc: có điểm dừng và có tiến triển
+## 5. Termination Conditions: Having a Stopping Point and Making Progress
 
-**Điều kiện tiếp tục lặp** khác với **điều kiện kết thúc cả thuật toán**. Trong ví dụ, `i < values.length` cho biết khi nào còn phần tử để xét. Hàm có hai đường kết thúc hợp lệ:
+The **loop continuation condition** differs from the **termination condition of the entire algorithm**. In the example, `i < values.length` states when there are still elements to inspect. The function has two valid exit paths:
 
-1. **Tìm thấy:** `return i` kết thúc hàm ngay, kể cả khi mảng còn phần tử chưa xét.
-2. **Duyệt hết:** `i` đạt `values.length`; vòng lặp kết thúc rồi `return -1`.
+1. **Found:** `return i` exits the function immediately, even when unexamined elements remain in the array.
+2. **Exhausted:** `i` reaches `values.length`; the loop ends and `return -1` executes.
 
-Nêu được một điều kiện dừng chưa đủ; phải giải thích vì sao sẽ đến được điều kiện đó. Với mảng hữu hạn có độ dài `n`, ở đầu mỗi vòng lặp `0 <= i < n`. Nếu chưa trả về, lệnh `i++` làm `i` tăng đúng một đơn vị. Đại lượng `n - i` là số nguyên không âm và giảm sau mỗi lần lặp chưa kết thúc, nên không thể giảm vô hạn. Vì thế hàm dừng sau tối đa `n` lần so sánh trên mọi mảng hợp lệ.
+Stating a stopping condition is not enough; you must explain why that condition will be reached. For a finite array of length `n`, at the start of each iteration `0 <= i < n`. If the function has not returned, `i++` increases `i` by exactly one. The quantity `n - i` is a non-negative integer that decreases after every non-terminating iteration, so it cannot decrease forever. Hence, the function stops after at most `n` comparisons on any valid array.
 
-Nếu bỏ bước tăng `i`, khi phần tử đầu tiên khác `target`, thuật toán sẽ cứ kiểm tra lại cùng một vị trí: đây là lỗi **lặp vô hạn**. Nếu dùng điều kiện `i <= values.length`, chương trình có thể truy cập vượt chỉ số ở `i == values.length`.
+If the step incrementing `i` is omitted, whenever the first element differs from `target`, the algorithm keeps checking the same position repeatedly: this is an **infinite loop** bug. Using the condition `i <= values.length` causes an out-of-bounds access at `i == values.length`.
 
-Trong những bài toán khác, cách chứng minh tiến triển có thể dựa trên đoạn tìm kiếm thu hẹp dần, số việc chưa xử lý giảm dần hoặc giá trị đếm tiến đến một cận. Với thuật toán đệ quy, cần tương tự một **trường hợp cơ sở** và lời gọi đệ quy làm bài toán nhỏ đi.
+In other problems, proving progress may rely on a shrinking search interval, a decreasing count of remaining tasks, or a counter approaching a bound. For recursive algorithms, you similarly need a **base case** and recursive calls that make the problem smaller.
 
-## 6. Cài đặt Java 17+ có thể chạy
+## 6. Runnable Java 17+ Implementation
 
-Tạo tệp `FirstIndexDemo.java`:
+Create the file `FirstIndexDemo.java`:
 
 ```java
 public class FirstIndexDemo {
@@ -126,14 +126,14 @@ public class FirstIndexDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ```bash
 javac FirstIndexDemo.java
 java FirstIndexDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 2
@@ -142,55 +142,55 @@ Kết quả chuẩn:
 -1
 ```
 
-Giải thích lần lượt: số `2` ở chỉ số `2`; số `9` xuất hiện đầu tiên ở chỉ số `1`; số `7` không có trong mảng; mảng rỗng không có phần tử để tìm. Với mảng rỗng, vòng `while` không chạy lần nào và hàm vẫn trả kết quả hợp lệ. Với `values == null`, hàm chủ động ném `IllegalArgumentException`, vì đầu vào không đáp ứng tiền điều kiện.
+Step-by-step explanation: `2` is at index `2`; the first occurrence of `9` is at index `1`; `7` is not in the array; an empty array has no elements to search. For an empty array, the `while` loop executes zero times and the function still returns a valid result. For `values == null`, the function explicitly throws `IllegalArgumentException`, because the input fails the precondition.
 
-Trong mã trên, `return` trả **kết quả của thuật toán** cho nơi gọi; `System.out.println` trong `main` chỉ giúp người học quan sát các kết quả đó.
+In the code above, `return` passes **the algorithm's result** back to the caller; `System.out.println` in `main` merely lets the learner observe those results.
 
-## 7. Kiểm tra tính đúng đắn, trường hợp biên và chi phí
+## 7. Checking Correctness, Edge Cases, and Cost
 
-Có hai câu hỏi tách biệt:
+There are two separate questions:
 
-- **Đúng kết quả:** nếu hàm trả `k`, `k` có thực sự là chỉ số đầu tiên hoặc `-1` đúng quy ước?
-- **Chắc chắn kết thúc:** hàm có dừng với mọi đầu vào thỏa tiền điều kiện?
+- **Correct result:** if the function returns `k`, is `k` truly the first index or `-1` according to the convention?
+- **Guaranteed termination:** does the function stop for every input satisfying the preconditions?
 
-Một lập luận ngắn cho tính đúng của kết quả: trước mỗi lần kiểm tra `values[i]`, tất cả vị trí từ `0` đến `i - 1` đã được xác nhận **khác** `target`. Khi gặp phần tử bằng `target`, `i` vì thế là vị trí đầu tiên. Nếu vòng lặp kết thúc bình thường, mọi vị trí đã được kiểm tra và đều khác `target`, nên `-1` là đúng. Kết hợp với lập luận giảm `n - i` ở mục 5, thuật toán vừa cho kết quả đúng vừa kết thúc.
+A brief argument for result correctness: before each check of `values[i]`, all positions from `0` to `i - 1` have been confirmed **not equal to** `target`. When an element equals `target`, `i` is therefore the first position. If the loop finishes normally, every position has been checked and none equaled `target`, so `-1` is right. Combined with the argument that `n - i` decreases from section 5, the algorithm both produces the right result and terminates.
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected Result |
 | --- | --- | --- |
-| Tìm thấy ngay | `[5, 8]`, tìm `5` | `0` |
-| Có phần tử trùng | `[9, 2, 9]`, tìm `9` | `0` (vị trí đầu tiên) |
-| Chỉ thấy ở cuối | `[3, 6, 4]`, tìm `4` | `2` |
-| Không tìm thấy | `[3, 6]`, tìm `1` | `-1` |
-| Mảng rỗng | `[]`, tìm `1` | `-1` |
+| Found immediately | `[5, 8]`, search `5` | `0` |
+| Duplicate elements | `[9, 2, 9]`, search `9` | `0` (first position) |
+| Found only at the end | `[3, 6, 4]`, search `4` | `2` |
+| Not found | `[3, 6]`, search `1` | `-1` |
+| Empty array | `[]`, search `1` | `-1` |
 
-Với mảng có `n` phần tử, thời gian tệ nhất là **O(n)** vì có thể phải kiểm tra đủ `n` phần tử; khi phần tử đầu khớp thì chỉ cần một phép so sánh. Bộ nhớ phụ là **O(1)** vì chỉ cần biến chỉ số `i`. Độ phức tạp cho biết mức tài nguyên tăng như thế nào, nhưng **không thay thế** việc chứng minh đúng kết quả và kết thúc.
+For an array of `n` elements, the worst-case time is **O(n)** because all `n` elements may have to be checked; when the first element matches, only one comparison is needed. Auxiliary space is **O(1)** because only the index variable `i` is needed. Complexity tells how resource usage grows, but **does not replace** proving correctness and termination.
 
-## 8. Quy trình dùng bốn thành phần khi gặp bài toán mới
+## 8. Process for Applying the Four Components to a New Problem
 
-1. **Viết đầu vào:** tên, kiểu, miền hợp lệ, dữ liệu rỗng và điều kiện đặc biệt; xác định dữ liệu có thể thay đổi hay không.
-2. **Viết đầu ra:** giá trị chính xác, các trường hợp thành công/thất bại và quy ước trả kết quả; thử mô tả bằng tiền điều kiện/hậu điều kiện.
-3. **Viết bước xử lý:** bắt đầu từ trạng thái nào, thực hiện thao tác gì, kiểm tra điều kiện và cập nhật gì; đi thử từng bước trên một ví dụ nhỏ.
-4. **Viết điều kiện kết thúc:** liệt kê mọi đường dừng; với vòng lặp/đệ quy, chỉ ra đại lượng tiến triển hoặc phạm vi thu hẹp đến điểm dừng.
-5. **Kiểm tra lại:** dùng các trường hợp thường gặp, rỗng, một phần tử, trùng lặp và không có lời giải; sau đó mới phân tích thời gian và bộ nhớ.
+1. **Write the input:** name, type, valid domain, empty data, and special conditions; determine whether the data may be mutated.
+2. **Write the output:** exact value, success/failure cases, and return convention; try expressing it with preconditions/postconditions.
+3. **Write the processing steps:** what state it starts in, what operations it performs, what conditions it checks, and what it updates; step through by hand on a small example.
+4. **Write the termination condition:** list every exit path; for loops/recursion, identify a progressing quantity or shrinking range approaching a stopping point.
+5. **Review:** test typical, empty, single-element, duplicate, and no-solution cases; only then analyze time and space.
 
-Một mẫu mô tả ngắn dùng được cho nhiều bài là: “Với **đầu vào** X thỏa điều kiện A, thực hiện các **bước** B để tạo **đầu ra** Y thỏa điều kiện C; quá trình **kết thúc** vì mỗi vòng làm đại lượng D tiến gần một giới hạn hữu hạn.”
+A short description template useful for many problems is: "Given **input** X satisfying condition A, execute **steps** B to produce **output** Y satisfying condition C; the process **terminates** because each iteration moves quantity D closer to a finite limit."
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Pitfalls
 
-- **Đầu bài mơ hồ:** “tìm một phần tử” không nói tìm vị trí nào khi có trùng lặp. Cần làm rõ đầu ra trước khi chọn bước xử lý.
-- **Thiếu tiền điều kiện:** áp dụng thuật toán cần dữ liệu sắp xếp cho dữ liệu tùy ý hoặc bỏ qua `null`/mảng rỗng.
-- **Đồng nhất kết quả với in màn hình:** hàm cần trả giá trị để thành phần khác dùng tiếp; in ra chỉ phục vụ trình bày.
-- **Quên cập nhật biến lặp:** điều kiện tiếp tục luôn đúng, khiến chương trình lặp vô hạn.
-- **Sai ranh giới:** dùng `<=` thay cho `<` khi truy cập mảng, dẫn đến lỗi vượt chỉ số.
-- **Chỉ nghĩ đến nhánh thành công:** không xác định kết quả khi duyệt hết mà vẫn chưa tìm thấy.
-- **Nhầm `break` với `return`:** `break` chỉ thoát vòng lặp gần nhất, còn `return` kết thúc phương thức và cung cấp giá trị trả về (nếu có).
+- **Vague problem statement:** "find an element" does not say which position when duplicates exist. Clarify the output before choosing processing steps.
+- **Missing preconditions:** applying an algorithm that requires sorted data to arbitrary data, or ignoring `null`/empty arrays.
+- **Equating results with screen printing:** a function must return a value for other components to use; printing is only for display.
+- **Forgetting to update the loop variable:** the continuation condition stays true, causing an infinite loop.
+- **Boundary errors:** using `<=` instead of `<` when indexing arrays, causing an out-of-bounds error.
+- **Thinking only about the success branch:** failing to define the result when the scan finishes without finding a match.
+- **Confusing `break` with `return`:** `break` only exits the nearest enclosing loop, whereas `return` ends the method and provides a return value (if any).
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-**Câu 1.** Với `[6, 6, 1]` và `target = 6`, hàm trả bao nhiêu? **Đáp án:** `0`, vì yêu cầu vị trí xuất hiện đầu tiên.
+**Question 1.** With `[6, 6, 1]` and `target = 6`, what does the function return? **Answer:** `0`, because the first occurrence is required.
 
-**Câu 2.** Với mảng rỗng, có phải vòng lặp không kết thúc vì không tìm thấy phần tử? **Đáp án:** Không. Điều kiện `0 < 0` sai ngay từ đầu; hàm trả `-1`.
+**Question 2.** For an empty array, does the loop fail to terminate because the element is not found? **Answer:** No. The condition `0 < 0` is false from the start; the function returns `-1`.
 
-**Câu 3.** Vì sao `i++` quan trọng, và nó có bảo đảm dừng khi không tìm thấy không? **Đáp án:** Nó làm số phần tử chưa xét `n - i` giảm một sau mỗi lần lặp; do `n` hữu hạn, cuối cùng `i == n` và hàm kết thúc.
+**Question 3.** Why is `i++` important, and does it guarantee termination when the target is not found? **Answer:** It decreases the number of unexamined elements `n - i` by one on each iteration; since `n` is finite, eventually `i == n` and the function terminates.
 
-**Câu 4.** Muốn đổi yêu cầu thành “trả về vị trí cuối cùng”, phần nào phải đổi? **Đáp án:** Trước hết phải đổi **đặc tả đầu ra**; sau đó điều chỉnh bước xử lý để không trả ngay ở lần khớp đầu tiên (hoặc quét từ cuối lên đầu), đồng thời kiểm tra lại điều kiện kết thúc và tính đúng đắn.
+**Question 4.** To change the requirement to "return the last position," what must change? **Answer:** First change the **output specification**; then adjust the processing steps so it does not return immediately on the first match (or scan from back to front), while re-verifying termination and correctness.

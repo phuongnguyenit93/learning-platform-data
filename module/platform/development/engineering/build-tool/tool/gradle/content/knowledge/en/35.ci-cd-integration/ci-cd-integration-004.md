@@ -1,203 +1,203 @@
-# Phân biệt cache tăng tốc với artifact cần lưu hoặc phát hành trong CI/CD dùng Gradle
+# Distinguishing Acceleration Caches from Artifacts to Retain or Release in Gradle CI/CD
 
-Trong CI/CD, hai câu nói sau **không có cùng ý nghĩa**:
+In CI/CD, the following two statements **do not share the same meaning**:
 
-- “Build đã **cache** được kết quả biên dịch, lần sau chạy nhanh hơn.”
-- “Build đã tạo một **artifact được giữ lại và có thể tải xuống/phát hành**.”
+- "The build **cached** the compilation results so the next run is faster."
+- "The build produced an **artifact that is retained and can be downloaded/released**."
 
-Cache giúp **tránh làm lại công việc tốn thời gian** khi dữ liệu phù hợp còn sẵn. Artifact phục vụ **giao nhận kết quả của một lần build, kiểm tra, triển khai hoặc phát hành**, có tên, nguồn gốc, thời hạn lưu giữ và yêu cầu kiểm soát riêng. Một cached task output *có thể* được dùng để tạo artifact, nhưng bản cache **không thay thế** cho artifact của pipeline hay gói phát hành bất biến.
+A cache helps **avoid repeating expensive work** when matching data is available. An artifact serves **to deliver the output of a build, verification, deployment, or release**, with a name, provenance, retention period, and dedicated access controls. A cached task output *can* be used to produce an artifact, yet a cache entry **is not a substitute** for a pipeline artifact or an immutable release package.
 
-Bài Knowledge **“Phân biệt cache tăng tốc với artifact cần lưu hoặc phát hành”** thuộc nhóm **Tích hợp CI/CD** của **Build Tool Gradle**. Bài phân biệt ba tầng có thể cùng chứa file JAR/ZIP nhưng mang mục đích hoàn toàn khác nhau:
+This Knowledge lesson **"Distinguishing Acceleration Caches from Artifacts to Retain or Release"** belongs to the **CI/CD Integration** group of **Gradle Build Tool**. It distinguishes three tiers that can all hold JAR/ZIP files while serving completely different purposes:
 
-1. **Gradle/CI cache:** dữ liệu có thể mất và tái tạo, chủ yếu để tăng tốc những lần build tiếp theo.
-2. **CI workflow/job artifact:** kết quả cụ thể của **một job hoặc một workflow run**, được giữ để tải xuống, kiểm tra, chuyển giữa các jobs hoặc phục vụ điều tra, thường có retention hữu hạn.
-3. **Release artifact / package registry / image registry:** bản phân phối có tọa độ, version hoặc digest, nguồn gốc kiểm chứng được, quyền truy cập và retention theo hợp đồng phát hành.
+1. **Gradle/CI cache:** data that can be lost and regenerated, primarily to speed up subsequent builds.
+2. **CI workflow/job artifact:** the concrete output of **one job or workflow run**, retained for download, inspection, passing between jobs, or investigation, typically with finite retention.
+3. **Release artifact / package registry / image registry:** a distributable with coordinates, version or digest, verifiable provenance, access control, and retention governed by release policy.
 
-Nội dung bao gồm Gradle build cache (local/remote), configuration/dependency cache, GitHub Actions/GitLab CI cache so với artifacts, chính sách tạo một lần–promote nhiều lần, Java 17 + Gradle 8.10.2 lab chạy được, pipelines có upload/download thật, SHA-256, provenance, kiểm tra bảo mật và cách xử lý khi artifact hết hạn trong khi cache vẫn còn (hoặc ngược lại).
+Contents cover Gradle build cache (local/remote), configuration/dependency caches, GitHub Actions/GitLab CI caching versus artifacts, the build-once–promote-many policy, a runnable Java 17 + Gradle 8.10.2 lab, pipelines with real upload/download, SHA-256, provenance, security checks, and how to handle expired artifacts while caches remain (or vice versa).
 
-## 1. Bảng so sánh: cache, CI artifact và release artifact
+## 1. Comparison Table: Cache, CI Artifact, and Release Artifact
 
-| Tiêu chí | Cache tăng tốc | CI job/workflow artifact | Artifact phát hành |
+| Criterion | Acceleration Cache | CI Job/Workflow Artifact | Release Artifact |
 | --- | --- | --- | --- |
-| **Mục tiêu** | Tránh tải/biên dịch/chạy lại việc đã làm | Giữ hoặc chuyển giao đầu ra của một pipeline | Cung cấp đúng phiên bản phần mềm cho consumers/deployment |
-| **Định danh** | Cache key/hash, OS/Gradle/input fingerprints | Workflow/pipeline run ID, job, artifact name | GAV, package version, image digest, release tag và checksum |
-| **Có thể bị dọn sớm?** | **Có**, eviction là hành vi bình thường | **Có**, thường theo retention của CI | Không tùy tiện; theo release/registry policy |
-| **Consumer** | Gradle tasks, package manager, jobs sau | QA, security scan, downstream job, người xem build | Deployment, hệ thống khác, khách hàng, môi trường prod |
-| **Điều kiện đúng** | Cache miss vẫn build được từ nguồn đáng tin | Artifact có thật, đúng job, đúng files và còn thời hạn | Artifact đã được kiểm thử, gắn version, traceable, integrity và access control |
-| **Có phải nguồn sự thật?** | **Không** | Nguồn chứng cứ của run trong thời gian retention | Có thể là nguồn phân phối chính thức của version |
-| **Có dùng thay nhau?** | Không nên | Không thay registry cho release lâu dài | Không dùng làm nơi lưu Gradle User Home cache |
-| **Ví dụ** | Cache JavaCompile outputs / downloaded dependencies | ZIP, JAR, test report của run #125 | Maven `group:artifact:version`, OCI image `name@sha256`, GitHub Release asset |
+| **Goal** | Avoid re-downloading/recompiling/re-running prior work | Retain or pass outputs of a pipeline run | Provide the exact software version to consumers/deployments |
+| **Identifier** | Cache key/hash, OS/Gradle/input fingerprints | Workflow/pipeline run ID, job, artifact name | GAV, package version, image digest, release tag, and checksum |
+| **Can be evicted early?** | **Yes**, eviction is normal behavior | **Yes**, typically per CI retention | Not arbitrarily; per release/registry policy |
+| **Consumer** | Gradle tasks, package manager, later jobs | QA, security scan, downstream job, build viewer | Deployment, external systems, customers, prod environments |
+| **Correctness condition** | Cache miss can still build from trusted sources | Real artifact exists, right job, right files, not expired | Tested, versioned, traceable, integrity and access-controlled |
+| **Is source of truth?** | **No** | Evidence source of a run within retention window | Can serve as official distribution source for a version |
+| **Interchangeable?** | Should not be | Does not replace a registry for long-term releases | Not used to store Gradle User Home cache |
+| **Example** | Cached `JavaCompile` outputs / downloaded dependencies | ZIP, JAR, test report of run #125 | Maven `group:artifact:version`, OCI image `name@sha256`, GitHub Release asset |
 
-Một quy tắc thiết kế hữu ích: **nếu xóa cache làm mất “bản duy nhất” của một ứng dụng mà không thể phát hành lại, pipeline đã sai.** Ngược lại, nếu bạn upload cả thư mục `~/.gradle/caches` như một release artifact, bạn đang lưu dữ liệu kỹ thuật nội bộ thay vì kết quả có ý nghĩa với consumer.
+A useful design rule: **if clearing the cache loses the "only copy" of an application so it cannot be released, the pipeline is broken.** Conversely, if you upload the entire `~/.gradle/caches` folder as a release artifact, you are storing internal technical data rather than a consumer-meaningful deliverable.
 
-## 2. Phân biệt bằng vòng đời dữ liệu
+## 2. Distinguishing by Data Lifecycle
 
 ```mermaid
 flowchart LR
     S["Source commit + build definition"] --> B["Gradle build"]
     C["Local / remote build cache"] <--> B
     D["Dependency cache"] --> B
-    B --> O["Output dưới build/libs, build/distributions"]
+    B --> O["Outputs under build/libs, build/distributions"]
     O --> V["Verify: compile, tests, security, checksum"]
     V --> U["Upload CI artifact (run ID + retention)"]
-    U --> A["Download trong job khác, so digest"]
-    A --> R["Promote bản đã duyệt tới release / registry"]
-    R --> DEP["Deploy theo version/digest"]
+    U --> A["Download in another job, verify digest"]
+    A --> R["Promote approved build to release / registry"]
+    R --> DEP["Deploy by version/digest"]
 ```
 
-Ở đây có ba ranh giới quan trọng:
+Three critical boundaries exist here:
 
-- **Build:** đầu ra được sinh hoặc restore từ cache, nhưng file phải thật sự hiện diện tại declared output path.
-- **CI artifact upload:** copy/lưu bản output của **run hiện tại** vào artifact service, không phải “cache key đã tồn tại”.
-- **Release promotion:** kiểm tra và đưa **cùng những byte đã được test** đến kho phát hành hoặc môi trường đích; không âm thầm rebuild ra byte khác.
+- **Build:** outputs are generated or restored from cache, yet the files must actually exist at the declared output paths.
+- **CI artifact upload:** copies/stores the outputs of the **current run** in the artifact service—not "a cache key already exists".
+- **Release promotion:** verifies and delivers **the exact bytes that were tested** to the release repository or target environment; never silently rebuild different bytes.
 
-Cache có thể làm mũi tên `Build` nhanh hơn. Nó không loại bỏ các yêu cầu `Verify`, `Upload` hoặc `Promote`.
+Caching can accelerate the `Build` arrow. It does not remove the requirements for `Verify`, `Upload`, or `Promote`.
 
-## 3. Định nghĩa “artifact” có ba ngữ cảnh
+## 3. "Artifact" Has Three Contexts
 
-Từ **artifact** được dùng rộng, nên khi trao đổi trong nhóm phải luôn nói rõ loại:
+The term **artifact** is used broadly, so team discussions should always specify the kind:
 
-1. **Gradle task output artifact:** file JAR, ZIP, class directory do task sinh ra dưới `build/`. Có thể là input của task khác, có thể được Gradle task output cache lưu nếu task cacheable.
-2. **CI job artifact:** file/directory được uploader của GitHub Actions hoặc GitLab CI giữ sau job. Tên như `candidate-jar` là tên object trong artifact service, không phải Maven coordinate.
-3. **Published artifact:** gói có version/digest trong Maven/Nexus/Artifactory/GitHub Packages, OCI registry, release store hoặc kho phân phối được quản lý.
+1. **Gradle task output artifact:** JAR, ZIP, or class directory produced by a task under `build/`. It can be an input to another task and may be stored by Gradle's task output cache if the task is cacheable.
+2. **CI job artifact:** file/directory retained by the GitHub Actions or GitLab CI uploader after a job. A name like `candidate-jar` is an object name in the artifact service, not a Maven coordinate.
+3. **Published artifact:** a versioned/digested package in Maven/Nexus/Artifactory/GitHub Packages, an OCI registry, a release store, or a managed distribution repository.
 
-Ví dụ cùng một file `ci-artifacts-lab-1.0.0.jar` có thể đồng thời:
+For example, the same file `ci-artifacts-lab-1.0.0.jar` can simultaneously:
 
-- Nằm ở `build/libs/` của CI runner khi job build.
-- Được upload vào workflow artifact `candidate-jar` và tải trong job xác nhận.
-- Được publish vào registry theo tên/version quản trị; nơi đó là kênh phát hành.
+- Reside in `build/libs/` on the CI runner during the build job.
+- Be uploaded as workflow artifact `candidate-jar` and downloaded in a verification job.
+- Be published to a registry under a governed name/version; that location is the release channel.
 
-**Cùng byte không làm ba storage locations trở thành một dịch vụ.** Mỗi nơi có retention, ACL, provenance và cách truy cập riêng.
+**Having the same bytes does not turn three storage locations into one service.** Each has its own retention, ACL, provenance, and access mechanisms.
 
-### “Bản được release” không đồng nghĩa “bản CI đã từng build”
+### "Released Build" Does Not Mean "A Build CI Once Ran"
 
-Một JAR xuất hiện trong một PR run không tự là bản production. Chỉ sau khi kiểm thử, phê duyệt, xác nhận đúng commit/version/digest và chuyển vào release channel theo policy, nó mới trở thành release candidate hoặc release chính thức.
+A JAR produced in a PR run is not automatically a production release. Only after testing, approval, verification of commit/version/digest, and promotion into a release channel per policy does it become a release candidate or official release.
 
-## 4. Gradle build cache: dữ liệu để không thực thi lại task
+## 4. Gradle Build Cache: Data to Avoid Re-Executing Tasks
 
-Gradle build cache lưu **task outputs** của cacheable tasks dựa trên cache key. Cache key phản ánh task implementation cùng khai báo inputs/outputs, thay vì một cái tên người dùng đặt như `release-1.0.0`.
+Gradle's build cache stores **task outputs** of cacheable tasks keyed by a cache key. The cache key reflects task implementation plus declared inputs/outputs, rather than a user-assigned label like `release-1.0.0`.
 
 ```bash
 ./gradlew build --build-cache
 ```
 
-hoặc trong `gradle.properties`:
+or in `gradle.properties`:
 
 ```properties
 org.gradle.caching=true
 ```
 
-Nếu Gradle thấy outputs tương ứng trong cache, một task như `compileJava` có thể báo:
+If Gradle finds matching outputs in the cache, a task like `compileJava` may report:
 
 ```text
 > Task :compileJava FROM-CACHE
 ```
 
-**Đây chỉ là dòng task outcome minh họa**, không phải toàn bộ Gradle log và không phải lời hứa mọi lần chạy đều FROM-CACHE. Cùng task trên workspace chưa xóa outputs có thể là `UP-TO-DATE`; task không cacheable có thể vẫn chạy.
+**This is only an illustrative task outcome line**, not a complete Gradle log and not a guarantee that every run will show `FROM-CACHE`. The same task on a workspace without deleted outputs might report `UP-TO-DATE`; non-cacheable tasks may still execute.
 
-### Những điều cache hit **không** chứng minh
+### What a Cache Hit Does **Not** Prove
 
-- Không chứng minh `jar`, `distZip`, test reports đã được upload lên CI artifact service.
-- Không chứng minh các quality/security gates của pipeline đã pass.
-- Không chứng minh bản build đã có version chính thức hoặc đã được publish.
-- Không chứng minh artifact không chứa secrets hoặc đã được ký.
-- Không chứng minh task outputs đã tồn tại ở registry cần cho deployment.
-- Không chứng minh 100% task graph đều cache hit: `jar`, `Copy` và lifecycle tasks thường không cacheable mặc định.
-- Không bảo đảm cache entry sẽ tồn tại ở tuần sau; eviction/retention là một phần thiết kế.
+- Does not prove `jar`, `distZip`, or test reports were uploaded to the CI artifact service.
+- Does not prove pipeline quality/security gates passed.
+- Does not prove the build has an official version or was published.
+- Does not prove the artifact contains no secrets or was signed.
+- Does not prove task outputs exist in the registry needed for deployment.
+- Does not guarantee 100% of the task graph hit cache: `jar`, `Copy`, and lifecycle tasks are typically not cacheable by default.
+- Does not guarantee the cache entry will still exist next week; eviction/retention are part of the design.
 
-### Cache key khác artifact digest
+### Cache Key Differs from Artifact Digest
 
-**Cache key** phục vụ xác định “task này có thể dùng lại outputs từ một lần thực thi tương đương không?”. **SHA-256 digest của JAR** phục vụ xác định “đây có đúng các byte của file JAR đã kiểm tra không?”. Hai loại hash có **ngữ nghĩa và phạm vi khác**.
+A **cache key** answers "can this task reuse outputs from an equivalent prior execution?". An **artifact JAR's SHA-256 digest** answers "are these the exact bytes of the JAR file that was verified?". Both hashes have **different semantics and scopes**.
 
-Bạn không thể lấy một build cache key làm bản thay thế cho SHA-256 của distribution hoặc xem nó là Maven artifact coordinate.
+You cannot treat a build cache key as a substitute for a distribution's SHA-256 or as a Maven artifact coordinate.
 
-## 5. Local, remote và CI platform cache: ba phạm vi
+## 5. Local, Remote, and CI Platform Caches: Three Scopes
 
-| Lớp | Vị trí thường gặp | Tại sao hữu ích? | Có dùng làm release storage? |
+| Layer | Typical Location | Why Useful? | Used as Release Storage? |
 | --- | --- | --- | --- |
-| Gradle local task output cache | `GRADLE_USER_HOME/caches/build-cache-1/` | Reuse task outputs trên một máy, kể cả sau clean | Không |
-| Gradle remote build cache | Cache server có protocol và ACL riêng | Nhiều developer/CI agent reuse cacheable task outputs | Không |
-| CI platform cache | Cache storage của GitHub Actions/GitLab Runner | Restore dependency/Gradle User Home giữa jobs/runs | Không |
-| Dependency cache | `GRADLE_USER_HOME/caches/modules-2/` | Tránh download external dependencies lặp lại | Không |
-| Configuration cache | `<root>/.gradle/configuration-cache/` | Bỏ qua configuration phase khi hợp lệ | Không |
+| Gradle local task output cache | `GRADLE_USER_HOME/caches/build-cache-1/` | Reuses task outputs on one machine, even after `clean` | No |
+| Gradle remote build cache | Cache server with its own protocol and ACL | Multiple developers/CI agents reuse cacheable task outputs | No |
+| CI platform cache | GitHub Actions/GitLab Runner cache storage | Restores dependency/Gradle User Home across jobs/runs | No |
+| Dependency cache | `GRADLE_USER_HOME/caches/modules-2/` | Avoids repeated downloads of external dependencies | No |
+| Configuration cache | `<root>/.gradle/configuration-cache/` | Skips configuration phase when valid | No |
 
-**Gradle remote build cache** và **GitHub Actions cache** không phải cùng một thứ. Remote build cache hỗ trợ Gradle task output protocol và cache keys; CI platform cache thường đóng gói một số directories/files để restore cho job sau. Có thể dùng cả hai với chính sách rõ, nhưng không cần trùng lặp mọi loại cache.
+**Gradle remote build cache** and **GitHub Actions cache** are not the same thing. Remote build cache speaks Gradle's task output protocol and cache keys; CI platform caches typically archive directories/files to restore in subsequent jobs. Both can be used with clear policies, without duplicating every cache type.
 
-### Local rồi remote
+### Local Then Remote
 
-Khi cả local và remote Gradle build cache được bật, Gradle thường thử local trước, rồi remote nếu local miss; kết quả lấy từ remote có thể được lưu lại local. Chính sách thường dùng: **trusted CI push lên remote**, developers hoặc untrusted PR chỉ đọc, có quyền truy cập và server retention phù hợp.
+When both local and remote Gradle build caches are enabled, Gradle generally checks local first, then remote on a local miss; results fetched from remote can be saved locally. A common policy: **trusted CI pushes to remote**, while developers or untrusted PRs are read-only, with appropriate access rights and server retention.
 
-**Không cho mọi forked PR quyền ghi vào shared trusted cache.** Nếu một task ghi cache entry sai hoặc dữ liệu bị can thiệp, các build consumer có thể dùng output không đúng. Cần trust boundaries, CI branch policies và đôi khi cache namespaces riêng.
+**Do not grant every forked PR write permission to a shared trusted cache.** If a task writes a bad cache entry or data is tampered with, consumer builds could use incorrect outputs. Trust boundaries, CI branch policies, and sometimes separate cache namespaces are necessary.
 
-## 6. Gradle `clean` không “cất giữ artifact” và cũng không “xóa hết cache”
+## 6. Gradle `clean` Neither "Preserves Artifacts" Nor "Wipes All Caches"
 
-Task `clean` của Base/Java/Application plugin xóa build outputs theo `layout.buildDirectory` tương ứng. Ví dụ:
+The `clean` task of the Base/Java/Application plugin deletes build outputs under the corresponding `layout.buildDirectory`. For example:
 
 ```bash
 ./gradlew clean
 ./gradlew build --build-cache
 ```
 
-Sau `clean`:
+After `clean`:
 
-- `build/libs/...jar` và `build/distributions/...zip` có thể đã bị xóa ở workspace.
-- Gradle User Home build cache và dependency cache thường **vẫn còn**.
-- Build sau có thể restore một số compile/test outputs từ cache rồi **tạo lại file đóng gói**.
-- Workflow artifact đã upload trước đó vẫn được giữ theo CI retention, độc lập với directory cục bộ.
-- Release artifact trong registry không bị xóa chỉ vì bạn chạy `clean` trên một máy.
+- `build/libs/...jar` and `build/distributions/...zip` may be deleted from the workspace.
+- Gradle User Home build cache and dependency cache typically **remain intact**.
+- A subsequent build may restore some compile/test outputs from cache and then **recreate the packaged files**.
+- Previously uploaded workflow artifacts remain retained per CI retention, independent of the local directory.
+- Release artifacts in a registry are not deleted just because you ran `clean` on a machine.
 
-**Không dùng `clean` như cách phát hành.** Nó không gọi `upload-artifact`, `publish` hoặc công cụ release. Ngược lại, không dùng `--no-build-cache` như cách “xóa artifact đã phát hành”; đó chỉ là flag cho invocation Gradle.
+**Do not use `clean` as a publishing mechanism.** It does not invoke `upload-artifact`, `publish`, or release tools. Conversely, do not use `--no-build-cache` as a way to "delete a released artifact"; it is just a flag for a Gradle invocation.
 
-## 7. Artifact retention khác cache eviction
+## 7. Artifact Retention Differs from Cache Eviction
 
-Một cache có thể bị xóa nếu lâu không dùng, có ít dung lượng, cache key đổi hoặc CI platform áp dụng eviction rules. Đây là hành vi **chấp nhận được** nếu có thể download dependencies hoặc rebuild outputs từ nguồn đã pin.
+A cache may be purged when unused for a while, low on space, when the cache key changes, or when the CI platform enforces eviction rules. This is **acceptable** behavior if dependencies can be re-downloaded or outputs rebuilt from pinned sources.
 
-Một **CI artifact** có thể có retention 7/14/30 ngày, theo cấu hình job/repository. Sau hạn đó, downstream user không thể giả định còn tải lại được JAR của run cũ. Retention không đồng nghĩa sự bảo đảm lâu dài.
+A **CI artifact** might have a retention of 7/14/30 days depending on job/repository settings. After that limit, downstream users cannot assume they can still download the JAR from an old run. Retention is not a long-term guarantee.
 
-Một **release registry** phải có policy riêng: version, ACL, artifact immutability, số phiên bản cần giữ, quy trình yanking/revocation và audit. Có thể retention lâu, nhưng không mặc định “vĩnh viễn”; đó là quyết định vận hành và hợp đồng của tổ chức.
+A **release registry** must have its own policy: versioning, ACLs, artifact immutability, number of versions to keep, yanking/revocation workflows, and auditing. Retention can be long, though not "forever" by default; that is an operational and contractual decision of the organization.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Ví dụ thời gian | Ý nghĩa |
+| Data | Example Duration | Meaning |
 | --- | --- | --- |
-| GitHub/GitLab CI cache | Theo quota/eviction, không phải thời hạn cung cấp sản phẩm | Dùng để tăng tốc, có thể miss bất cứ lúc nào |
-| CI artifact của PR | 14 ngày (policy minh họa) | Đủ cho review/debug/QA trong một khoảng hữu hạn |
-| Candidate được phê duyệt | Theo vòng đời release candidate | Chờ scan, ký, xét duyệt |
-| Released version 1.0.0 | Theo registry/release policy | Được các hệ thống hoặc người dùng tham chiếu ổn định |
+| GitHub/GitLab CI cache | Subject to quota/eviction, not a product availability SLA | For acceleration; can miss at any time |
+| PR CI artifact | 14 days (illustrative policy) | Sufficient for review/debug/QA within a finite window |
+| Approved candidate | Per release candidate lifecycle | Awaits scanning, signing, review |
+| Released version 1.0.0 | Per registry/release policy | Reliably referenced by systems or users |
 
-**Đừng nâng retention cache lên 365 ngày chỉ vì muốn lưu release.** Cache không cung cấp semantics của package registry; cũng không nên upload binary mỗi lần vào registry nếu nó chỉ là temporary compiler output.
+**Do not raise cache retention to 365 days just to store releases.** Caches do not provide package registry semantics; nor should you upload a binary to a registry on every run if it is merely a temporary compiler output.
 
-## 8. Điều quan trọng trong CI/CD: artifact là *đầu ra có hợp đồng*
+## 8. Key Principle in CI/CD: An Artifact Is a *Contractual Output*
 
-Với một ứng dụng Java, hợp đồng có thể là:
+For a Java application, the contract might specify:
 
-- **Artifact name:** `ci-artifacts-lab-1.0.0.jar` và `ci-artifacts-lab-1.0.0.zip`.
+- **Artifact name:** `ci-artifacts-lab-1.0.0.jar` and `ci-artifacts-lab-1.0.0.zip`.
 - **Build source:** commit SHA, branch/tag, workflow run, Gradle Wrapper version, Java toolchain.
-- **Validation:** Java compile, smoke checks, unit/integration tests, policy gates.
-- **Integrity:** SHA-256 của các byte file; ký/attestation nếu cần.
-- **Provenance:** build workflow, runner/toolchain, dependencies được quản lý.
-- **Storage:** CI artifact service cho run; registry/release store cho version.
-- **Retention:** 14 ngày cho candidate artifacts; registry theo release policy.
-- **Consumption:** job verify/QA tải đúng artifact name/run/digest, deployment không rebuild tình cờ.
-- **Security:** chỉ trusted CI được push release; PR có thể build nhưng không có release credentials.
+- **Validation:** Java compilation, smoke checks, unit/integration tests, policy gates.
+- **Integrity:** SHA-256 of the file bytes; signature/attestation if needed.
+- **Provenance:** build workflow, runner/toolchain, managed dependencies.
+- **Storage:** CI artifact service for the run; registry/release store for the version.
+- **Retention:** 14 days for candidate artifacts; registry per release policy.
+- **Consumption:** verify/QA jobs download the exact artifact name/run/digest; deployment does not accidentally rebuild.
+- **Security:** only trusted CI pushes releases; PRs can build without release credentials.
 
-Không phải mọi file trong `build/` đều thuộc hợp đồng. `build/tmp`, `build/classes` và Gradle caches phục vụ nội bộ. Chỉ những JAR/ZIP/report thực sự cần chuyển giao mới nên được upload theo allowlist.
+Not every file under `build/` belongs to the contract. `build/tmp`, `build/classes`, and Gradle caches are internal. Only the JAR/ZIP/reports actually needed for handoff should be uploaded via an allowlist.
 
-## 9. Lab Java 17: tạo JAR/ZIP, kiểm tra và giữ đúng kết quả
+## 9. Java 17 Lab: Building JAR/ZIP, Verifying, and Retaining Exact Results
 
-Ta xây ứng dụng Java **không phụ thuộc thư viện ngoài** để lệnh Java chạy độc lập và CI dễ tái hiện. Dùng **Gradle Wrapper 8.10.2** (hoặc phiên bản tương thích) và Java 17.
+We build a Java application **with no external library dependencies** so Java commands run standalone and CI is easy to reproduce. Use **Gradle Wrapper 8.10.2** (or a compatible version) and Java 17.
 
-Tạo:
+Produce:
 
-- JAR có `Main-Class` để chạy `java -jar`.
-- Application distribution ZIP chứa JAR và launch scripts.
-- Task `verifyApp` kiểm tra behavior bằng Java main riêng trong `src/test/java`.
-- Task `check` phụ thuộc `verifyApp`, nên `build` có smoke check mặc dù lab **không dùng JUnit**.
-- Archive options hỗ trợ reproducible entry order/timestamps.
+- A JAR with `Main-Class` runnable via `java -jar`.
+- An application distribution ZIP containing the JAR and launch scripts.
+- A `verifyApp` task checking behavior using a standalone Java main class under `src/test/java`.
+- `check` depending on `verifyApp`, so `build` includes a smoke check even though the lab **does not use JUnit**.
+- Archive options supporting reproducible entry order/timestamps.
 
-**Mục tiêu không phải chứng minh một task luôn FROM-CACHE.** Mục tiêu là **dù outputs được chạy mới hay lấy từ cache, CI vẫn phải có file artifact thật và upload đúng file ấy**.
+**The goal is not to prove a task is always `FROM-CACHE`.** The goal is that **whether outputs are freshly executed or restored from cache, CI must still end up with real artifact files and upload those exact files**.
 
-### 9.1. Cây file hoàn chỉnh
+### 9.1. Complete File Tree
 
 ```text
 ci-artifacts-lab/
@@ -218,7 +218,7 @@ ci-artifacts-lab/
         └── gradle-ci.yml
 ```
 
-`gradlew`, `gradlew.bat`, `gradle-wrapper.jar` và `gradle-wrapper.properties` cần được sinh và commit qua Gradle Wrapper task, **không** tự tạo JAR trống. GitHub workflow sẽ chỉ chạy khi source nằm trong repository GitHub; build Gradle local hoạt động không cần workflow.
+`gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, and `gradle-wrapper.properties` must be generated and committed via the Gradle Wrapper task—**never** create a dummy empty JAR. The GitHub workflow will only run when sources live in a GitHub repository; local Gradle builds work without the workflow.
 
 ### 9.2. `settings.gradle`
 
@@ -226,16 +226,16 @@ ci-artifacts-lab/
 rootProject.name = 'ci-artifacts-lab'
 ```
 
-Đây là một **single-project build**. Không cần `include` thêm module. Tên root cũng trở thành convention mặc định cho base name của JAR và application distribution.
+This is a **single-project build**. No extra modules need `include`. The root name also becomes the default convention for the base name of the JAR and application distribution.
 
 ### 9.3. `gradle.properties`
 
 ```properties
-# Tối ưu hóa Gradle task outputs; không upload release.
+# Optimize Gradle task outputs; does not upload releases.
 org.gradle.caching=true
 ```
 
-Bật task output build cache để khi test bạn có thể thấy `UP-TO-DATE`/`FROM-CACHE` trên tasks hỗ trợ. Không cấu hình nó như nơi chứa artifact chính thức.
+Enables task output build caching so during testing you may observe `UP-TO-DATE`/`FROM-CACHE` on supported tasks. Do not configure it as official artifact storage.
 
 ### 9.4. `build.gradle` (Groovy DSL)
 
@@ -262,22 +262,22 @@ application {
     mainClass = 'demo.ci.Main'
 }
 
-// Lab không có external runtime dependencies.
-// Jar vì vậy có thể chạy trực tiếp bằng java -jar.
+// Lab has no external runtime dependencies.
+// Therefore the JAR can run directly with java -jar.
 tasks.named('jar', Jar) {
     manifest {
         attributes('Main-Class': 'demo.ci.Main')
     }
 }
 
-// Dùng flags rõ ràng cho Gradle 8.10.2.
-// Gradle 9+ có mặc định reproducible tương ứng.
+// Explicit flags for Gradle 8.10.2.
+// Gradle 9+ uses corresponding reproducible defaults.
 tasks.withType(AbstractArchiveTask).configureEach {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
 }
 
-// JavaExec chạy một smoke check tự viết, không cần JUnit.
+// JavaExec runs a custom smoke check without needing JUnit.
 tasks.register('verifyApp', JavaExec) {
     group = 'verification'
     description = 'Verify the Java application behavior'
@@ -286,21 +286,21 @@ tasks.register('verifyApp', JavaExec) {
     mainClass = 'demo.ci.VerifyApp'
 }
 
-// Chỉ build thành công sau khi smoke check pass.
+// Build succeeds only after the smoke check passes.
 tasks.named('check') {
     dependsOn tasks.named('verifyApp')
 }
 ```
 
-**Giải thích từng quyết định:**
+**Explanation of each decision:**
 
-- `application` áp Java plugin và Distribution plugin, tạo `run`, `distZip` và scripts.
-- `version='1.0.0'` giúp artifact names xác định. Một dự án thật có thể lấy version từ release policy, không nên dùng cố định mãi.
-- Java toolchain 17 và `options.release=17` xác định target language/API/bytecode.
-- `jar.manifest.Main-Class` chỉ làm `java -jar` biết main class; đây **không phải** shadow/fat JAR tự chứa mọi dependency. Lab không có external dependencies nên chạy trực tiếp được.
-- `preserveFileTimestamps=false` và `reproducibleFileOrder=true` giúp archives tránh một số nguồn nondeterminism từ filesystem; **không tự bảo đảm 100% byte-for-byte reproducibility** nếu inputs hoặc toolchain khác.
-- `verifyApp` là `JavaExec` phụ thuộc classes của test source set, kiểm tra logic mà không cần tải JUnit.
-- `check.dependsOn(verifyApp)` biến smoke check thành quality gate của `build`. Default `test` task có thể `NO-SOURCE` vì lab không cung cấp JUnit test classes; **không nhầm điều đó với việc đã chạy một bộ JUnit thực**.
+- `application` applies the Java plugin and Distribution plugin, creating `run`, `distZip`, and scripts.
+- `version='1.0.0'` makes artifact names deterministic. Real projects can derive version from a release policy rather than hard-coding it forever.
+- Java toolchain 17 and `options.release=17` define language/API/bytecode targets.
+- `jar.manifest.Main-Class` only tells `java -jar` the main class; this is **not** a shadow/fat JAR bundling every dependency. The lab has no external dependencies so it runs directly.
+- `preserveFileTimestamps=false` and `reproducibleFileOrder=true` avoid some sources of filesystem nondeterminism in archives; they **do not guarantee 100% byte-for-byte reproducibility** if inputs or toolchains differ.
+- `verifyApp` is a `JavaExec` task depending on test source set classes, checking logic without downloading JUnit.
+- `check.dependsOn(verifyApp)` makes the smoke check a quality gate of `build`. The default `test` task may report `NO-SOURCE` because the lab provides no JUnit test classes; **do not mistake that for having run a real JUnit suite**.
 
 ### 9.5. `src/main/java/demo/ci/Main.java`
 
@@ -321,7 +321,7 @@ public final class Main {
 }
 ```
 
-Class không có network, clock hay random. Với Java 17 và cùng source, stdout của nó xác định.
+The class has no network, clock, or randomness. With Java 17 and the same source, its stdout is deterministic.
 
 ### 9.6. `src/test/java/demo/ci/VerifyApp.java`
 
@@ -344,17 +344,17 @@ public final class VerifyApp {
 }
 ```
 
-Đây là một **Java main-based smoke test**, không phải JUnit. Nếu assertion fail, Java process trả exit code khác 0 và Gradle `JavaExec` task fail, làm `check`/`build` không thành công. Trong sản phẩm thật, nên thêm unit/integration tests đầy đủ và giữ `verifyApp` như một bước bổ trợ, không dùng nó thay toàn bộ test suite.
+This is a **Java `main`-based smoke test**, not JUnit. If the assertion fails, the Java process returns a non-zero exit code and the Gradle `JavaExec` task fails, causing `check`/`build` to fail. In a real product, add thorough unit/integration tests and keep `verifyApp` as a supplemental step rather than replacing the full test suite.
 
-### 9.7. Tạo Wrapper và chạy
+### 9.7. Generating the Wrapper and Running
 
-Tại root project mới, khi máy đã có Gradle tương thích:
+At the new project root, when a compatible Gradle is installed:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ```
 
-Sau đó trên Linux/macOS:
+Then on Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -372,23 +372,23 @@ PowerShell:
 java -jar build/libs/ci-artifacts-lab-1.0.0.jar
 ```
 
-Stdout **do `VerifyApp.main` in**:
+Stdout **printed by `VerifyApp.main`**:
 
 ```text
 SMOKE_OK
 ```
 
-Stdout **do `Main.main` in khi chạy JAR**:
+Stdout **printed by `Main.main` when running the JAR**:
 
 ```text
 CI artifact ready
 ```
 
-Những dòng trên không phải toàn bộ console log của `gradlew build`, vì Gradle có task status, thời gian và cache behavior tùy môi trường.
+These lines are not the complete console log of `gradlew build`, since Gradle prints task statuses, timing, and cache behavior depending on the environment.
 
-### 9.8. Artifacts thực tế sau build
+### 9.8. Actual Artifacts After Build
 
-Dự kiến:
+Expected:
 
 ```text
 build/
@@ -403,11 +403,11 @@ build/
 └── ...
 ```
 
-`build` có thể tạo cả distribution archives qua Application/Distribution plugin. Trong lab, lệnh ghi rõ `distZip` để mục tiêu ZIP hiển thị tường minh. JAR và ZIP là **các file output được chọn làm CI artifacts**. Thư mục classes và temp files chủ yếu phục vụ Gradle và không phải package được đưa tới consumers.
+`build` can create distribution archives via the Application/Distribution plugins. In the lab, `distZip` is explicitly invoked so the ZIP target is visible. The JAR and ZIP are **the output files selected as CI artifacts**. The `classes` directory and temp files are mainly internal to Gradle and are not packages delivered to consumers.
 
-Một điểm dễ nhầm: cả JAR và ZIP là “artifact”, nhưng **ZIP application distribution** chứa launch scripts/runtime dependencies theo Application plugin conventions; **JAR đơn** trong lab chạy trực tiếp được vì không có external runtime dependencies. Với ứng dụng có dependencies ngoài, không được mặc định `java -jar build/libs/app.jar` sẽ có đủ dependencies; cần application distribution, classpath/launcher thích hợp hoặc fat JAR plugin riêng.
+A common point of confusion: both the JAR and ZIP are "artifacts", yet the **ZIP application distribution** contains launch scripts/runtime dependencies per Application plugin conventions; the **plain JAR** in the lab runs directly only because it has no external runtime dependencies. For apps with external dependencies, never assume `java -jar build/libs/app.jar` has all dependencies; you need an application distribution, proper classpath/launcher, or a dedicated fat JAR plugin.
 
-### 9.9. Xác minh output trước khi upload
+### 9.9. Verifying Outputs Before Uploading
 
 Linux/macOS:
 
@@ -419,7 +419,7 @@ sha256sum build/libs/ci-artifacts-lab-1.0.0.jar
 sha256sum build/distributions/ci-artifacts-lab-1.0.0.zip
 ```
 
-`test -s` kiểm tra file có tồn tại và non-empty, **không** chứng minh nó là binary đúng. `java -jar` kiểm tra entry point. SHA-256 cho digest các bytes hiện tại, không tự xác minh tính đáng tin của nguồn.
+`test -s` checks that the file exists and is non-empty, **not** that it is a valid binary. `java -jar` verifies the entry point. SHA-256 gives a digest of the current bytes, without independently authenticating the source's trustworthiness.
 
 PowerShell:
 
@@ -430,11 +430,11 @@ java -jar build/libs/ci-artifacts-lab-1.0.0.jar
 Get-FileHash -Algorithm SHA256 build/libs/ci-artifacts-lab-1.0.0.jar
 ```
 
-`Test-Path` chỉ kiểm tra tồn tại; nếu dùng trong CI phải kiểm tra kết quả và fail rõ khi false. Đối với release, cần security/compatibility gates và provenance đầy đủ hơn một lần chạy Main.
+`Test-Path` only checks existence; if used in CI, check the result and explicitly fail when false. For releases, fuller security/compatibility gates and provenance are needed beyond a single `Main` run.
 
-## 10. Chạy Java 17 độc lập bằng javac/java
+## 10. Running Java 17 Standalone with `javac`/`java`
 
-Vì mã nguồn không có external dependencies, có thể xác nhận logic Java mà không dùng Gradle:
+Because the source code has no external dependencies, Java logic can be confirmed without Gradle:
 
 Linux/macOS:
 
@@ -456,24 +456,24 @@ java -cp manual-classes demo.ci.VerifyApp
 java -cp manual-classes demo.ci.Main
 ```
 
-Kết quả của **hai lệnh `java` theo thứ tự**:
+Output of the **two `java` commands in order**:
 
 ```text
 SMOKE_OK
 CI artifact ready
 ```
 
-**Giới hạn:** `javac` chỉ tạo class files trong `manual-classes`, không tạo Gradle JAR, application ZIP, Gradle cache entries hay CI artifacts. Kết quả Java đúng không đồng nghĩa pipeline đã upload file hay đã phát hành gói. Đây là bài học quan trọng về ranh giới build logic và artifact lifecycle.
+**Limitation:** `javac` only generates class files in `manual-classes`; it does not produce the Gradle JAR, application ZIP, Gradle cache entries, or CI artifacts. Correct Java execution does not mean the pipeline uploaded files or published a package. This is a key lesson about the boundary between build logic and the artifact lifecycle.
 
-## 11. Kotlin DSL tương đương (không cần viết lại Java)
+## 11. Equivalent Kotlin DSL (Without Rewriting Java)
 
-Nếu nhóm dùng Kotlin DSL, thay `settings.gradle` bằng `settings.gradle.kts`:
+If the team uses Kotlin DSL, replace `settings.gradle` with `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "ci-artifacts-lab"
 ```
 
-Và thay `build.gradle` bằng `build.gradle.kts`:
+And replace `build.gradle` with `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -522,22 +522,22 @@ tasks.named("check") {
 }
 ```
 
-Java sources không đổi, `gradle.properties` vẫn là `org.gradle.caching=true`. Chạy bằng cùng Wrapper, `java -jar` và `javac`; stdout vẫn `SMOKE_OK` và `CI artifact ready`.
+Java sources stay unchanged, and `gradle.properties` remains `org.gradle.caching=true`. Run with the same Wrapper, `java -jar`, and `javac`; stdout remains `SMOKE_OK` and `CI artifact ready`.
 
-**Đây là một phương án thay thế toàn bộ build scripts**, không giữ cả hai files `build.gradle`/`build.gradle.kts` cùng điều khiển một project rồi mong Gradle kết hợp. Không trộn Groovy property assignment với Kotlin DSL `Property.set(...)` trong cùng file.
+**This is a full build script replacement**, not keeping both `build.gradle`/`build.gradle.kts` controlling one project and expecting Gradle to merge them. Do not mix Groovy property assignment with Kotlin DSL `Property.set(...)` in the same file.
 
-## 12. GitHub Actions: cache để tăng tốc, artifact để chuyển giao
+## 12. GitHub Actions: Cache for Speed, Artifact for Handoff
 
-Theo tài liệu GitHub, dependency caching và workflow artifacts giải quyết hai nhu cầu khác nhau: **caching** tăng tốc giữa các workflow runs; **artifacts** lưu files sau workflow run và đưa từ job này sang job khác. Hai cơ chế có API/retention/permissions riêng.
+According to GitHub documentation, dependency caching and workflow artifacts address two different needs: **caching** speeds up across workflow runs; **artifacts** persist files after a workflow run and pass them from one job to another. The two mechanisms have separate APIs/retentions/permissions.
 
-Trong ví dụ sau:
+In the following example:
 
-- `gradle/actions/setup-gradle` quản lý cache cho phần Gradle User Home; không dùng đồng thời `actions/cache` và `setup-java cache: gradle` cho cùng home.
-- `actions/upload-artifact` upload **JAR, checksum và ZIP**, không upload cả `~/.gradle`.
-- `actions/download-artifact` tải bản JAR đã được build trong job trước; job nhận **không rebuild**.
-- Action majors trong ví dụ phản ánh tài liệu chính thức được đối chiếu (checkout v7, setup-java v6, setup-gradle v6, upload-artifact v7, download-artifact v8); trong môi trường production hãy pin từng action theo **full commit SHA đã review** và kiểm tra runner/GHES compatibility trước khi nâng.
+- `gradle/actions/setup-gradle` manages caching for parts of Gradle User Home; do not simultaneously use `actions/cache` and `setup-java cache: gradle` for the same home.
+- `actions/upload-artifact` uploads the **JAR, checksum, and ZIP**, not all of `~/.gradle`.
+- `actions/download-artifact` downloads the JAR built in the previous job; the consuming job **does not rebuild**.
+- Action majors in the example reflect official documentation checked at the time (`checkout` v7, `setup-java` v6, `setup-gradle` v6, `upload-artifact` v7, `download-artifact` v8); in production, pin each action to a **reviewed full commit SHA** and verify runner/GHES compatibility before upgrading.
 
-### 12.1. Workflow đầy đủ `.github/workflows/gradle-ci.yml`
+### 12.1. Complete Workflow `.github/workflows/gradle-ci.yml`
 
 ```yaml
 name: Gradle CI - cache vs artifacts
@@ -623,25 +623,25 @@ jobs:
           java -jar ci-artifacts-lab-1.0.0.jar
 ```
 
-**Vì sao đây là hai chức năng khác biệt?**
+**Why are these two distinct functions?**
 
-- `setup-gradle` có thể restore Gradle dependencies/scripts/outputs để làm job build nhanh hơn. **Không job nào sau được phép coi cache entry là output phát hành đã được kiểm chứng.**
-- `upload-artifact` kiểm tra những **đường dẫn file cụ thể** và lưu chúng vào workflow artifacts trong 14 ngày theo cấu hình của ví dụ.
-- `consume-same-binary` không có `checkout` hoặc `./gradlew build`. Nó tải đúng JAR đã tạo ở job `build-and-upload`, kiểm checksum và chạy nó.
-- CI caching không ảnh hưởng đến việc job thứ hai cần **download-artifact**: hai dịch vụ khác nhau.
-- `if-no-files-found: error` buộc workflow fail thay vì “thành công nhưng không upload gì” khi artifact path sai.
-- `needs` tạo quan hệ phụ thuộc job; job consume không chạy khi job build upload không pass.
-- Workflow chỉ có **một build job** upload artifact với từng name; nếu chạy matrix có nhiều jobs ghi cùng name, cần naming/aggregation strategy riêng để tránh conflicts của artifact immutable.
-- `retention-days: 14` là **retention của workflow artifact**, không phải của Gradle User Home cache hay bản release trong registry.
+- `setup-gradle` may restore Gradle dependencies/scripts/outputs to make the build job faster. **No subsequent job may treat a cache entry as a verified release output.**
+- `upload-artifact` checks **specific file paths** and stores them as workflow artifacts for 14 days per the example configuration.
+- `consume-same-binary` has no `checkout` or `./gradlew build`. It downloads the exact JAR produced in `build-and-upload`, verifies its checksum, and runs it.
+- CI caching has no bearing on the second job needing `download-artifact`: they are two different services.
+- `if-no-files-found: error` forces the workflow to fail instead of "succeeding without uploading anything" if an artifact path is wrong.
+- `needs` establishes a job dependency; the consume job does not run unless the build-and-upload job succeeds.
+- The workflow has only **one build job** uploading artifacts per name; in a matrix where multiple jobs write the same name, a dedicated naming/aggregation strategy is needed to avoid immutable artifact conflicts.
+- `retention-days: 14` is the **workflow artifact retention**, not the retention of the Gradle User Home cache or a registry release.
 
-### 12.2. Giải thích action version và caching policy
+### 12.2. Explaining Action Version and Caching Policy
 
-Tại thời điểm kiểm tra hướng dẫn, `gradle/actions/setup-gradle@v6` cung cấp caching providers. Mẫu trên chọn `cache-provider: basic` là phương án dựa trên CI cache quen thuộc; nếu tổ chức dùng provider khác, đánh giá licensing/permission/quota phù hợp.
+At the time of verifying the guide, `gradle/actions/setup-gradle@v6` provides caching providers. The sample picks `cache-provider: basic`, a familiar CI-cache-backed option; if an organization uses another provider, evaluate licensing/permissions/quotas accordingly.
 
-Không thêm:
+Do not add:
 
 ```yaml
-# Không thêm đồng thời cho cùng Gradle User Home.
+# Do not add concurrently for the same Gradle User Home.
 # - uses: actions/setup-java@v6
 #   with:
 #     cache: gradle
@@ -650,49 +650,49 @@ Không thêm:
 #     path: ~/.gradle
 ```
 
-vào cùng workflow khi `setup-gradle` đã quản lý cache, vì nhiều cơ chế save/restore cùng `GRADLE_USER_HOME` có thể cạnh tranh, ghi đè state hoặc làm cache miss khó truy tìm.
+to the same workflow when `setup-gradle` already manages caching, because multiple mechanisms saving/restoring the same `GRADLE_USER_HOME` can race, overwrite state, or make cache misses hard to trace.
 
-**Khi không có cache:** `setup-gradle` cache miss sẽ làm job biên dịch/tải những thứ cần thiết rồi tiếp tục. **Khi không có artifact:** `consume-same-binary` không được lấy một cache entry ngẫu nhiên làm thay thế JAR đã upload; job phải fail hoặc yêu cầu upstream rerun.
+**When there is no cache:** a `setup-gradle` cache miss causes the job to compile/download what is needed and continue. **When there is no artifact:** `consume-same-binary` must not pick a random cache entry as a substitute for the uploaded JAR; the job must fail or require an upstream rerun.
 
-### 12.3. Stdout của job consume
+### 12.3. Stdout of the Consume Job
 
-Bước `sha256sum --check` có thể in:
+The `sha256sum --check` step prints:
 
 ```text
 ci-artifacts-lab-1.0.0.jar: OK
 ```
 
-Dòng này là output của công cụ checksum **khi file khớp**. Bước `java -jar` kế tiếp in:
+This line is the output of the checksum tool **when the file matches**. The next `java -jar` step prints:
 
 ```text
 CI artifact ready
 ```
 
-Đây là output có điều kiện xác nhận file đúng; không phải toàn bộ job logs. Nếu checksum fail, shell trong workflow sẽ dừng bước (exit code khác 0) và không nên coi artifact là hợp lệ.
+This is conditional output confirming the file is valid, not the entire job log. If the checksum fails, the shell in the workflow exits on that step (non-zero exit code), and the artifact must not be considered valid.
 
-### 12.4. Tại sao cache không thay `upload-artifact`?
+### 12.4. Why Does Caching Not Replace `upload-artifact`?
 
-Một Gradle cache entry:
+A Gradle cache entry:
 
-- Có thể chỉ chứa classes của `compileJava`, không có JAR/ZIP kết quả cuối.
-- Có thể bị evict theo quota, retention hoặc thay đổi input/toolchain.
-- Không có contract “candidate-jar của run N” và không có UI/API phân phối tương đương.
-- Có thể bị cache poisoning nếu trust policy yếu.
-- Không phục vụ phê duyệt/traceability tới cùng một workflow run theo cách CI artifact làm.
+- May only contain `compileJava` classes, without the final JAR/ZIP.
+- May be evicted by quota, retention, or input/toolchain changes.
+- Lacks a "candidate-jar of run N" contract and lacks an equivalent UI/distribution API.
+- Could suffer cache poisoning if trust policy is weak.
+- Does not serve approvals/traceability to a specific workflow run the way CI artifacts do.
 
-Ngay cả nếu `jar`/`distZip` được tạo nhanh từ reused compile outputs, vẫn cần **upload những file cụ thể**.
+Even if `jar`/`distZip` are built quickly from reused compile outputs, you still must **upload those concrete files**.
 
-### 12.5. Khả năng tải artifact giữa jobs và workflows
+### 12.5. Downloading Artifacts Across Jobs and Workflows
 
-Trong cùng workflow, `download-artifact` có thể tải artifact theo name hoặc ID được upload trước đó. Với **workflow run khác/repository khác**, cần xác định run ID/repository và permissions/token phù hợp theo docs; không suy rằng tên `candidate-jar` duy nhất trên toàn repository vĩnh viễn.
+Within the same workflow, `download-artifact` can fetch artifacts by name or ID uploaded earlier. Across **different workflow runs/repositories**, you need to specify run ID/repository and appropriate permissions/tokens per docs; do not assume the name `candidate-jar` is globally unique across the repository forever.
 
-Đối với promotion nhiều ngày sau, phụ thuộc duy nhất vào workflow artifact có retention ngắn dễ dẫn tới “artifact not found”. Cách bền hơn là chuyển bản đã duyệt vào một artifact registry hoặc release store có version/retention phù hợp, kèm digest.
+For promotions occurring days later, relying solely on short-retention workflow artifacts easily leads to "artifact not found". A more durable approach is promoting approved builds into an artifact registry or release store with appropriate versioning/retention and digests.
 
-## 13. GitLab CI: `cache:` và `artifacts:` là hai keyword khác nhau
+## 13. GitLab CI: `cache:` and `artifacts:` Are Two Different Keywords
 
-GitLab docs phân biệt: **cache** thường dành cho downloaded dependencies và dữ liệu tái tạo được giữa pipelines; **job artifacts** dùng để chuyển kết quả giữa stages, lưu reports/binaries gắn với pipeline. Khi kết quả phải có URL/version ổn định và tồn tại lâu hơn pipeline, hãy dùng **package registry/release store**.
+GitLab docs distinguish: **cache** is normally for downloaded dependencies and regenerable data across pipelines; **job artifacts** pass results between stages and store pipeline-bound reports/binaries. When outputs require a stable URL/version and must outlive the pipeline, use a **package registry/release store**.
 
-Ví dụ `.gitlab-ci.yml` cho cùng Groovy lab (cấu hình riêng nếu dùng GitLab, không chạy song song với GitHub workflow trong cùng nền tảng):
+Example `.gitlab-ci.yml` for the same Groovy lab (separate config if using GitLab; do not run concurrently with the GitHub workflow on the same platform):
 
 ```yaml
 image: eclipse-temurin:17-jdk
@@ -737,109 +737,109 @@ inspect_candidate:
     - java -jar build/libs/ci-artifacts-lab-1.0.0.jar
 ```
 
-Điểm đáng học:
+Key takeaways:
 
-- `GRADLE_USER_HOME` được đặt dưới project directory để GitLab runner cache có thể nhận các paths tương đối; đây là lựa chọn CI-specific, không phải bắt buộc khi build local.
-- `cache:key:files` tạo key từ các file cấu hình được chỉ ra; khi version/build definition thay đổi, cache namespace có thể đổi. Đây là **tăng tốc**, job phải chịu được cache miss.
-- `cache:paths` giữ một phần Gradle User Home; **không** coi nó là output của pipeline.
-- `artifacts:paths` giữ JAR và ZIP của job sau khi build thành công, với `expire_in: 14 days`.
-- `inspect_candidate` nhận artifacts từ job `compile_candidate` theo `needs:artifacts`, không phụ thuộc việc GitLab cache có được restore hay không.
-- Ví dụ cố tình **không cache `build/` như một directory tùy tiện**: Gradle task history, timestamps và outputs có thể khác khi phục hồi nguyên trạng; dùng Gradle-aware caching/remote build cache hoặc chính sách đo đạc rõ.
-- Dùng `sh ./gradlew` trong container tránh phụ thuộc executable bit khi checkout; trong repo thực cần commit Wrapper JAR/properties đáng tin. Nếu image/runner khác, điều chỉnh shell phù hợp.
-- GitLab artifacts thường có retention theo instance/project policy; `expire_in` là yêu cầu thời hạn, còn cấu hình giữ artifacts của pipeline gần nhất có thể tác động đến thời gian thực tế.
+- `GRADLE_USER_HOME` is placed under the project directory so GitLab runner caching can pick up relative paths; this is a CI-specific choice, not required for local builds.
+- `cache:key:files` derives the key from the listed configuration files; when versions/build definitions change, the cache namespace can change. This is an **acceleration**, and jobs must tolerate cache misses.
+- `cache:paths` keeps part of Gradle User Home; **do not** treat it as a pipeline output.
+- `artifacts:paths` retains the job's JAR and ZIP upon build success, with `expire_in: 14 days`.
+- `inspect_candidate` receives artifacts from `compile_candidate` via `needs:artifacts`, independent of whether the GitLab cache was restored.
+- The example intentionally **does not cache `build/` as an arbitrary directory**: Gradle task history, timestamps, and outputs can behave differently when restored verbatim; use Gradle-aware caching/remote build cache or a well-measured policy.
+- Using `sh ./gradlew` inside containers avoids depending on the checkout executable bit; real repos should still commit trusted Wrapper JAR/properties. Adjust the shell if using a different image/runner.
+- GitLab artifacts are also governed by instance/project retention policies; `expire_in` requests a duration, while settings keeping artifacts from the latest pipeline can affect actual retention.
 
-Nếu project dùng `build.gradle.kts`, phải sửa `cache:key:files` thích hợp; ví dụ YAML đang khớp **Groovy build script** của lab.
+If the project uses `build.gradle.kts`, update `cache:key:files` accordingly; the YAML example matches the lab's **Groovy build script**.
 
-## 14. CI artifact có thể được tạo từ cached outputs mà vẫn hợp lệ
+## 14. A CI Artifact Built from Cached Outputs Is Still Valid
 
-Một build có thể có chuỗi:
+A build might show the sequence:
 
 ```text
 compileJava         FROM-CACHE
 processResources    NO-SOURCE
 classes             lifecycle
-jar                 EXECUTED / UP-TO-DATE tùy lần chạy
-distZip             EXECUTED / UP-TO-DATE tùy lần chạy
+jar                 EXECUTED / UP-TO-DATE depending on run
+distZip             EXECUTED / UP-TO-DATE depending on run
 verifyApp           EXECUTED
-upload-artifact     upload file JAR/ZIP từ build/
+upload-artifact     uploads JAR/ZIP files from build/
 ```
 
-Đây là **một trường hợp minh họa**, không phải log cố định. Điều quan trọng là pipeline phải **kiểm tra file output thực** và qua quality gates trước khi upload/promote.
+This is an **illustrative case**, not a fixed log. What matters is that the pipeline **verifies the actual output files** and passes quality gates before uploading/promoting.
 
-Lấy cached compile output không làm một JAR “kém đáng tin” hơn nếu cache được bảo vệ và task inputs/outputs chính xác. Tuy nhiên:
+Using cached compile outputs does not make a JAR "less trustworthy" if the cache is protected and task inputs/outputs are accurate. However:
 
-- Cache server phải có trust policy phù hợp.
-- Build scripts/plugins/toolchain cần được pin và review.
-- Kết quả test cần được chạy hoặc có cơ chế quyết định không chạy test rõ ràng.
-- Checksums/provenance nên được tính trên **file artifact cuối**.
-- Không được phê duyệt release chỉ vì cache hit.
+- The cache server must have a proper trust policy.
+- Build scripts/plugins/toolchains must be pinned and reviewed.
+- Tests must run or have an explicit, policy-approved decision for skipping.
+- Checksums/provenance should be computed on the **final artifact files**.
+- Releases must never be approved merely because of a cache hit.
 
-Một lỗi nghiệp vụ là dùng cache key làm “đường dẫn đến bản đã được QA pass” và bỏ qua CI artifact storage. Cache key không mang đủ metadata policy của QA approval.
+A common process flaw is using a cache key as a "pointer to the QA-passed build" and skipping CI artifact storage. A cache key does not carry QA approval metadata or policy.
 
-## 15. Build once, promote the same bytes
+## 15. Build Once, Promote the Same Bytes
 
-Nguyên tắc CD thường được diễn đạt: **build một lần, dùng chính artifact đó qua các môi trường**.
+The CD principle is often stated as: **build once, promote the exact same artifact across environments**.
 
-Ví dụ tốt:
+Good example:
 
 ```text
 Commit abc123 -> CI build -> JAR sha256=H1
                          -> unit/integration/security gates
                          -> Candidate artifact + H1
-                         -> Staging tải H1
+                         -> Staging downloads H1
                          -> Approval
-                         -> Production tải đúng H1
+                         -> Production downloads exact H1
 ```
 
-Ví dụ dễ gây lệch:
+Drift-prone example:
 
 ```text
-Commit abc123 -> CI build JAR sha256=H1 -> QA pass
-              -> Deploy job chạy lại ./gradlew build -> JAR sha256=H2
-              -> Deploy H2 (chưa chắc đúng byte đã kiểm thử)
+Commit abc123 -> CI builds JAR sha256=H1 -> QA passes
+              -> Deploy job re-runs ./gradlew build -> JAR sha256=H2
+              -> Deploys H2 (not guaranteed identical to tested bytes)
 ```
 
-Dù cả hai build từ cùng commit, nếu có timestamps, dynamic dependencies, generated code, environment hoặc tool versions khác, **H2 có thể khác H1**. Build lại không phải lúc nào cũng sai, nhưng nếu release contract yêu cầu deploy **đúng binary đã test**, quy trình phải tải và promote artifact, không âm thầm biên dịch lại.
+Even though both build from the same commit, differences in timestamps, dynamic dependencies, generated code, environment, or tool versions can make **H2 differ from H1**. Rebuilding is not always wrong, but if the release contract demands deploying **the exact binary tested**, the workflow must download and promote the artifact rather than silently recompiling.
 
-### Registry theo loại sản phẩm
+### Registry by Product Type
 
-- **Java library**: Maven repository qua `maven-publish`, tọa độ `group:artifactId:version`.
-- **Containerized application**: OCI registry với image tag và đặc biệt immutable digest `sha256`.
-- **Standalone Java application**: distribution ZIP/TAR, package repository, object storage/release assets có version/ACL/retention.
-- **Mobile/Desktop installers**: signing, release channels và kho phân phối tương ứng.
+- **Java library**: Maven repository via `maven-publish`, coordinates `group:artifactId:version`.
+- **Containerized application**: OCI registry with image tag and especially immutable `sha256` digest.
+- **Standalone Java application**: ZIP/TAR distribution, package repository, object storage/release assets with version/ACL/retention.
+- **Mobile/Desktop installers**: signing, release channels, and corresponding distribution stores.
 
-Không dùng “cache server của Gradle” như một Maven repository. Cache keys và Maven coordinates phục vụ hai hợp đồng khác nhau.
+Do not use a "Gradle cache server" as a Maven repository. Cache keys and Maven coordinates serve two different contracts.
 
-## 16. Gắn identity cho artifact thay vì phụ thuộc tên file đơn giản
+## 16. Attaching Identity to Artifacts Instead of Relying on Simple Filenames
 
-`ci-artifacts-lab-1.0.0.jar` chỉ cho biết artifact base name/version được build script đặt. Với CI/CD thật, cần thêm metadata:
+`ci-artifacts-lab-1.0.0.jar` only indicates the base name/version configured by the build script. Real CI/CD needs additional metadata:
 
-| Trường | Ví dụ ý nghĩa |
+| Field | Example Meaning |
 | --- | --- |
-| Source repository | URL/ID repo source đã build |
-| Commit SHA | Commit bất biến được checkout |
-| Build run ID/attempt | Lần chạy CI tạo artifact |
-| Gradle version | Wrapper distribution được commit |
+| Source repository | URL/ID of source repo that built it |
+| Commit SHA | Immutable commit checked out |
+| Build run ID/attempt | CI run that produced the artifact |
+| Gradle version | Committed Wrapper distribution |
 | Java runtime/toolchain | JDK major/version/vendor policy |
-| Artifact version | Semantic version hoặc CI build version |
-| SHA-256 | Digest file JAR/ZIP đã upload |
+| Artifact version | Semantic version or CI build version |
+| SHA-256 | Digest of uploaded JAR/ZIP file |
 | Quality results | Unit, integration, SAST, licensing, policy gates |
 | Artifact provenance | Workflow identity, runner/build parameters |
-| Release approval | Ai/quy tắc nào cho phép promote |
-| Retention | Được giữ tới khi nào và tại store nào |
+| Release approval | Who/which rule authorized promotion |
+| Retention | Retained until when and in which store |
 
-Nếu lưu artifact ở một object store riêng, có thể lưu metadata JSON sidecar cùng JAR/ZIP. Nếu dùng package registry, điền metadata vào hệ thống registry và ghi commit/run provenance. **Không cần nhét mọi metadata vào filename**, nhưng phải có cách tìm bản chính xác.
+If storing artifacts in a separate object store, you can store a sidecar JSON metadata file alongside the JAR/ZIP. If using a package registry, populate registry metadata and record commit/run provenance. **You do not need to cram every piece of metadata into the filename**, yet you must have a way to locate the exact build.
 
-### Hash không đồng nghĩa chữ ký
+### Hash Does Not Equal Signature
 
-`sha256sum` phát hiện file đã đổi so với checksum đáng tin. Nếu attacker sửa **cả file và checksum cùng nơi**, checksum không tự xác minh ai đã xây bản đó. Ký số và build provenance/attestations cung cấp bảo đảm bổ sung khi được tạo và xác minh qua trust anchors phù hợp.
+`sha256sum` detects whether a file changed compared to a trusted checksum. If an attacker modifies **both the file and the checksum in the same place**, the checksum alone cannot verify who built it. Digital signatures and build provenance/attestations provide additional assurance when generated and verified against proper trust anchors.
 
-## 17. Artifact attestation và SBOM cho release an toàn
+## 17. Artifact Attestation and SBOM for Secure Releases
 
-GitHub Actions hỗ trợ **artifact attestations** để tạo bằng chứng về nơi/cách artifact được build. Ví dụ **đoạn tùy chọn nâng cao**, không phải phần bắt buộc để chạy workflow lab:
+GitHub Actions supports **artifact attestations** to generate verifiable evidence of where/how an artifact was built. Example **advanced optional snippet**, not required to run the lab workflow:
 
 ```yaml
-# Snippet cần permissions phù hợp và GitHub plan hỗ trợ.
+# Snippet requires appropriate permissions and GitHub plan support.
 permissions:
   contents: read
   id-token: write
@@ -852,38 +852,38 @@ steps:
       subject-path: build/libs/ci-artifacts-lab-1.0.0.jar
 ```
 
-Đây **không phải một workflow đầy đủ**: phải ghép vào workflow có artifact được build trước đó, đảm bảo GitHub plan/repository eligibility, permissions và policy tổ chức. Dùng action/CLI xác minh attestation tại deploy hoặc release gate.
+This **is not a complete workflow**: it must be integrated into a workflow where the artifact was built earlier, ensuring GitHub plan/repository eligibility, permissions, and organizational policy. Use an action/CLI to verify the attestation at deploy or release gates.
 
-**SBOM** (Software Bill of Materials) mô tả dependencies/components. Nếu policy yêu cầu SBOM, hãy tạo bằng công cụ được duyệt, gắn nó với artifact digest/version và lưu như một release companion artifact. Không đặt SBOM chỉ trong cache ephemeral rồi nghĩ người dùng downstream có thể kiểm tra supply-chain sau nhiều tháng.
+An **SBOM** (Software Bill of Materials) describes dependencies/components. If policy requires an SBOM, generate it with an approved tool, bind it to the artifact digest/version, and store it as a companion release artifact. Never leave the SBOM solely in an ephemeral cache expecting downstream users to audit the supply chain months later.
 
-### Ký và phát hành tách khỏi build trên PR
+### Separating Signing and Publishing from PR Builds
 
-- Build PR có thể dùng read-only cache và upload candidate artifacts để review.
-- Release job chỉ chạy từ ref/tag/branch tin cậy, có approvals và scoped credentials.
-- Không đặt registry write token cho untrusted fork PR.
-- Dùng OIDC và short-lived credentials khi nền tảng hỗ trợ, tránh hard-code secrets.
-- Production deploy nên xác minh digest/provenance trước khi chạy binary.
-- Release metadata cần ghi lại artifact ID/digest, không chỉ “workflow green”.
+- PR builds can use a read-only cache and upload candidate artifacts for review.
+- Release jobs run only from trusted refs/tags/branches, with approvals and scoped credentials.
+- Never supply registry write tokens to untrusted fork PRs.
+- Use OIDC and short-lived credentials when supported by the platform, avoiding hard-coded secrets.
+- Production deploys should verify digest/provenance before running binaries.
+- Release metadata must record artifact ID/digest, not just "workflow green".
 
-## 18. Tại sao Gradle cache không phải kho backup
+## 18. Why Gradle Cache Is Not a Backup Store
 
-Một build cache được thiết kế để hỗ trợ **eviction**. Server có thể xóa entry theo retention/quota, thay cache format, restart hoặc bị reset. Điều này bình thường vì task output có thể được tái tạo từ source/inputs. Một binary chỉ tồn tại trong cache là **một điểm mất dữ liệu có thể dự đoán được**.
+A build cache is designed to support **eviction**. A server may delete entries by retention/quota, change cache formats, restart, or be reset. This is normal because task outputs can be regenerated from sources/inputs. A binary that exists only in a cache is **a predictable single point of data loss**.
 
-Với CI artifact service, dữ liệu cũng có expiration; tuy nhiên nó có **hợp đồng riêng**: artifact name/run, download APIs và retention đã cấu hình. Nếu tổ chức cần artifact trong nhiều năm, nên **promote sang registry/release storage thích hợp**, không đơn thuần tăng workflow retention nếu quá quota/policy.
+With CI artifact services, data also expires; however, they have an **explicit contract**: artifact name/run, download APIs, and configured retention. If the organization needs artifacts for years, **promote them to an appropriate registry/release storage** rather than simply increasing workflow retention beyond quotas/policies.
 
-### Câu hỏi phục hồi quan trọng
+### The Crucial Recovery Question
 
-“Sau sáu tháng, tôi có tải được **chính xác bản đã đưa production** không?”
+"Six months from now, can I download **the exact build deployed to production**?"
 
-- Nếu chỉ có build cache: **không được bảo đảm**.
-- Nếu chỉ có CI artifact 14 ngày: **không được bảo đảm**.
-- Nếu có package/image/release artifact immutable theo retention thích hợp, digest và provenance: **có cơ sở kiểm soát việc truy xuất**, tùy chính sách lưu trữ và quyền truy cập thực tế.
+- If only in build cache: **not guaranteed**.
+- If only in a 14-day CI artifact: **not guaranteed**.
+- If in an immutable package/image/release artifact with proper retention, digest, and provenance: **there is a controlled basis for retrieval**, subject to actual storage policy and access controls.
 
-Đó là khác biệt cốt lõi giữa **acceleration** và **record of release**.
+That is the core difference between **acceleration** and **record of release**.
 
-## 19. Reproducible archives có liên quan nhưng không thay artifact storage
+## 19. Reproducible Archives Are Related but Do Not Replace Artifact Storage
 
-Một kỹ thuật để binary ổn định hơn:
+A technique for more stable binaries:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -892,93 +892,93 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Gradle 9+ đặt các defaults reproducible tương ứng; với Gradle 8.10.2 lab dùng flags tường minh. Điều này giúp tránh timestamps và filesystem traversal order ảnh hưởng JAR/ZIP contents.
+Gradle 9+ sets corresponding reproducible defaults; with Gradle 8.10.2, the lab configures the flags explicitly. This prevents timestamps and filesystem traversal order from affecting JAR/ZIP contents.
 
-Nhưng byte-identical artifacts còn phụ thuộc:
+However, byte-identical artifacts still depend on:
 
-- Java toolchain/vendor/version khác nhau có thể ảnh hưởng compiled bytecode.
-- Dependencies/SNAPSHOT/dynamic versions có thể thay đổi.
-- Annotation processor/code generator đọc clock, hostname hoặc locale.
-- ZIP/JAR manifest, file permissions, generated metadata có thể khác.
-- Resource processing có thể ghi absolute paths hoặc timestamps.
-- Cùng source commit nhưng Gradle plugin versions và external tools khác.
+- Different Java toolchains/vendors/versions affecting compiled bytecode.
+- Dependencies/SNAPSHOTs/dynamic versions changing.
+- Annotation processors/code generators reading the clock, hostname, or locale.
+- Differences in ZIP/JAR manifests, file permissions, or generated metadata.
+- Resource processing embedding absolute paths or timestamps.
+- Same source commit yet different Gradle plugin versions and external tools.
 
-Nếu phát hành binary quan trọng, hãy kiểm tra reproducibility bằng **hai builds độc lập và so digests**, không chỉ nhìn hai flags. Và kể cả khi rebuild tạo đúng SHA-256 như cũ, **registry/release artifact vẫn phải được lưu** để consumer lấy bản được cấp phép một cách đáng tin.
+For critical binary releases, test reproducibility via **two independent builds and compare digests**, not merely by glancing at two flags. And even when a rebuild yields the exact same SHA-256, **the registry/release artifact must still be stored** so consumers can reliably fetch the authorized build.
 
-## 20. Cache hit rate không phải artifact success rate
+## 20. Cache Hit Rate Is Not Artifact Success Rate
 
-Trong dashboard CI có thể thấy:
+A CI dashboard might show:
 
 - Dependency cache hit 90%.
 - Task output build cache hit 70%.
-- P95 build time giảm từ 12 phút xuống 5 phút.
+- P95 build time dropped from 12 minutes to 5 minutes.
 - Artifact upload success 99%.
 - Release publication success 100%.
 
-Đây là các **chỉ số khác loại**. Một pipeline có thể build rất nhanh vì cache nhưng **upload sai path** và không có artifact; hoặc artifact upload thành công nhưng quality gate sau đó thất bại.
+These are **different categories of metrics**. A pipeline can build fast thanks to caching yet **upload the wrong path** and end up with no artifact; or artifact upload can succeed while a subsequent quality gate fails.
 
-Nên đo riêng:
+Measure separately:
 
-| Mục tiêu | Metric phù hợp |
+| Goal | Appropriate Metric |
 | --- | --- |
-| Tăng tốc | Cache hit/miss, remote cache latency, time saved, CPU/network, eviction |
-| Chất lượng build | Test pass rate, code coverage, scan results, repeatability |
-| Đầu ra CI | Artifact exists, exact path/size/digest, upload/download success |
-| Truy xuất | Retention phù hợp, artifact run ID và metadata |
+| Acceleration | Cache hit/miss, remote cache latency, time saved, CPU/network, eviction |
+| Build quality | Test pass rate, code coverage, scan results, repeatability |
+| CI output | Artifact exists, exact path/size/digest, upload/download success |
+| Traceability | Proper retention, artifact run ID, and metadata |
 | Release | Registry publication ID/version, digest, attestation, deploy verification |
-| Bảo mật | Cache push ACL, artifact access control, credential scope, provenance verification |
+| Security | Cache push ACL, artifact access control, credential scope, provenance verification |
 
-**Không dùng cache hit % làm release KPI**; không dùng “upload OK” làm performance KPI.
+**Do not use cache hit % as a release KPI**; do not use "upload OK" as a performance KPI.
 
-## 21. Khi không có cache và khi không có artifact: hành vi phải khác
+## 21. Missing Cache vs Missing Artifact: Behavior Must Differ
 
-### Nếu cache miss
+### On Cache Miss
 
-Đây phải là tình trạng bình thường có thể xử lý:
+This must be a normal, recoverable condition:
 
-1. Gradle download dependencies nếu cần.
-2. Gradle compile/test/package lại những tasks.
-3. Pipeline vẫn tiếp tục nếu build logic và nguồn đầu vào đúng.
-4. Thời gian chạy tăng, nhưng artifact cuối không mất tính đúng đắn.
+1. Gradle downloads dependencies if needed.
+2. Gradle recompiles/retests/repackages those tasks.
+3. The pipeline continues if build logic and source inputs are sound.
+4. Runtime increases, while the final artifact retains correctness.
 
-Nếu cache miss làm build fail do một JAR không được version/publish chỉ tồn tại trong cache, đó là lỗi **hermeticity/dependency provenance**, không phải lỗi của cache service.
+If a cache miss breaks the build because an unversioned/unpublished JAR existed only in cache, that is a **hermeticity/dependency provenance bug**, not a cache service bug.
 
-### Nếu artifact upload miss
+### On Artifact Upload Miss
 
-Đây phải là **pipeline failure** khi downstream cần file:
+This must be a **pipeline failure** when downstream needs the file:
 
-1. Kiểm tra `build/libs`, `build/distributions`.
-2. Kiểm tra version/name và task được gọi.
-3. Đặt `if-no-files-found: error` ở uploader.
-4. Chỉ chạy downstream khi upstream thật sự upload thành công.
-5. Không để downstream tự build lại “cho có artifact” nếu đang cần **đúng candidate đã test**.
+1. Check `build/libs`, `build/distributions`.
+2. Check version/name and invoked tasks.
+3. Set `if-no-files-found: error` on the uploader.
+4. Run downstream jobs only when upstream genuinely uploaded successfully.
+5. Never let downstream rebuild "just to have an artifact" when **the exact tested candidate** is required.
 
-### Nếu release artifact không tìm thấy
+### On Missing Release Artifact
 
-Không dùng Gradle cache làm fallback tự động. Phải xác minh version/digest, permissions và registry status; nếu mất bản release đã phát hành, cần quy trình phục hồi/rebuild có audit, không im lặng đổi sang một binary mới cùng version.
+Do not use Gradle cache as an automatic fallback. Verify version/digest, permissions, and registry status; if a released artifact is lost, follow an audited recovery/rebuild procedure rather than silently swapping in a new binary under the same version.
 
-## 22. Điều gì nên cache và điều gì nên upload?
+## 22. What Should Be Cached vs What Should Be Uploaded?
 
-| File/directory | Cache tăng tốc? | CI artifact? | Release registry? |
+| File/Directory | Acceleration Cache? | CI Artifact? | Release Registry? |
 | --- | --- | --- | --- |
-| `~/.gradle/caches/modules-2` | Có thể được CI/Gradle cache | Không | Không |
-| `~/.gradle/caches/build-cache-1` | Có thể được Gradle-aware CI cache | Không | Không |
-| `.gradle/configuration-cache` | Tùy policy/secret encryption | Không | Không |
-| `build/classes/java/main` | Gradle task cache quản lý khi hợp lệ | Thường không | Không |
-| `build/libs/app.jar` | Không dùng toàn bộ folder làm CI cache mặc định; task producer có thể cache output | **Có** nếu là deliverable | **Có** nếu là artifact cần phát hành |
-| `build/distributions/app.zip` | Tương tự, producer có thể được tối ưu | **Có** | **Có** khi là distribution |
-| `build/reports/tests` | Không phải acceleration cache mặc định | Có thể, để QA/debug | Chỉ khi release policy cần |
-| JUnit XML/coverage report | Không phải artifact sản phẩm | Nên lưu theo QA policy | Không thường xuyên, trừ audit contract |
-| Docker image | Build layers có cache riêng | Có thể metadata/digest | OCI registry theo tag/digest |
-| SBOM và attestation | Không để duy nhất trong cache | Có, nếu review trong run | Nên gắn release theo policy |
-| `gradlew`/`gradle-wrapper.jar` | Source/bootstrap được commit | Không cần upload làm deliverable | Không dùng cache để thay Git |
-| Secrets/credentials | **Không lưu** như cache input/output | **Không upload** | **Không phát hành** |
+| `~/.gradle/caches/modules-2` | Can be CI/Gradle cached | No | No |
+| `~/.gradle/caches/build-cache-1` | Can be Gradle-aware CI cached | No | No |
+| `.gradle/configuration-cache` | Depends on policy/secret encryption | No | No |
+| `build/classes/java/main` | Managed by Gradle task cache when valid | Usually no | No |
+| `build/libs/app.jar` | Do not use whole folder as default CI cache; producer task may cache output | **Yes** if deliverable | **Yes** if release artifact |
+| `build/distributions/app.zip` | Similarly, producer may be optimized | **Yes** | **Yes** when distribution |
+| `build/reports/tests` | Not a default acceleration cache | Maybe, for QA/debug | Only if release policy requires |
+| JUnit XML/coverage report | Not a product artifact | Should be retained per QA policy | Infrequently, unless audit contract |
+| Docker image | Build layers have their own cache | Possibly metadata/digest | OCI registry by tag/digest |
+| SBOM and attestation | Do not leave solely in cache | Yes, if reviewed in run | Should accompany release per policy |
+| `gradlew`/`gradle-wrapper.jar` | Committed source/bootstrap | No need to upload as deliverable | Do not use cache to replace Git |
+| Secrets/credentials | **Do not store** as cache input/output | **Do not upload** | **Do not release** |
 
-Một artifact upload manifest nên là **allowlist** các đường dẫn. Tránh upload `build/**` không chọn lọc vì có thể lẫn temp files, logs chứa secrets, test fixtures, caches hoặc dữ liệu lớn không cần thiết.
+An artifact upload manifest should be an **allowlist** of paths. Avoid unselective `build/**` uploads that may include temp files, secret-bearing logs, test fixtures, caches, or unnecessary large data.
 
-## 23. Artifact identity trong multi-project Gradle
+## 23. Artifact Identity in Multi-Project Gradle
 
-Ví dụ multi-project:
+Multi-project example:
 
 ```text
 :
@@ -987,7 +987,7 @@ Ví dụ multi-project:
 └── :cli
 ```
 
-Mỗi project có thể có `build/libs/` và `build/distributions/` riêng. CI nên dùng **task path và artifact path rõ ràng**, không giả định mọi output nằm ở root.
+Each subproject can have its own `build/libs/` and `build/distributions/`. CI should use **explicit task paths and artifact paths**, never assuming all outputs sit at the root.
 
 ```bash
 ./gradlew :core:build :service:build :cli:distZip
@@ -1001,11 +1001,11 @@ service/build/libs/service-1.0.0.jar
 cli/build/distributions/cli-1.0.0.zip
 ```
 
-Đây là **minh họa cho một layout theo convention**, không phải file tree runnable bổ sung của lab chính. Actual names phụ thuộc root/module versions và archive settings. Nếu module đã remap `projectDir`, physical outputs sẽ nằm dưới directory thật. Cấu hình CI upload phải dựa vào **task output location**, không tự biến Gradle project path `:service` thành filesystem path mọi lúc.
+This **illustrates a conventional layout**, not an extra runnable file tree of the main lab. Actual names depend on root/module versions and archive settings. If a module remaps `projectDir`, physical outputs reside under the real directory. CI upload configurations should rely on **task output locations** rather than mechanically converting Gradle project path `:service` into a filesystem path in every case.
 
-### Tùy chỉnh archiveBaseName
+### Customizing `archiveBaseName`
 
-Nếu team yêu cầu tên gói khác tên project, nên dùng API archive/publication:
+If the team requires a package name different from the project name, use the archive/publication API:
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -1013,17 +1013,17 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Đây là snippet không thuộc lab chính. Khi thay archive name, phải sửa CI path selectors và artifact manifest. **Đừng đổi tên file sau build bằng một shell step âm thầm** rồi để task output metadata và publishing policy bị lệch.
+This snippet is not part of the main lab. When changing archive names, update CI path selectors and artifact manifests. **Do not silently rename the file in a post-build shell step**, leaving task output metadata and publishing policy out of sync.
 
-## 24. Maven `publish` khác `upload-artifact`
+## 24. Maven `publish` Differs from `upload-artifact`
 
-Đối với Java library, Gradle `maven-publish` tạo publication và tasks publish lên một repository. Việc đó khác với GitHub/GitLab CI uploader:
+For a Java library, Gradle `maven-publish` creates publications and tasks to publish to a repository. That differs from GitHub/GitLab CI uploaders:
 
-- `upload-artifact`: thường gắn với CI run và retention hữu hạn; consumer dùng workflow/job artifact API.
-- `publish`: ghi package vào Maven repository bằng **Maven coordinates, metadata, version và repository policy**.
-- `gradle build cache`: lưu cacheable task outputs, không có Maven module metadata/version hợp đồng.
+- `upload-artifact`: usually tied to a CI run with finite retention; consumers use workflow/job artifact APIs.
+- `publish`: writes a package to a Maven repository with **Maven coordinates, metadata, version, and repository policy**.
+- `gradle build cache`: stores cacheable task outputs, without Maven module metadata/version contracts.
 
-Một snippet định hướng cho **Java library**:
+An illustrative snippet for a **Java library**:
 
 ```groovy
 plugins {
@@ -1043,11 +1043,11 @@ publishing {
 }
 ```
 
-**Đây là snippet của loại dự án khác, không phải file chạy độc lập**: production cần repository target, credentials, signing và release checks. Không thay app `application` của lab thành Maven library mà không có nhu cầu thật.
+**This is a snippet for a different project type, not a standalone runnable file**: production requires a target repository, credentials, signing, and release checks. Do not convert the lab's `application` app into a Maven library without a real need.
 
-Đối với Java application, distribution ZIP/TAR hoặc container image thường phù hợp hơn. Việc chọn registry phụ thuộc **loại artifact và consumer**, không phụ thuộc “đều có file .jar nên cứ Maven publish”.
+For a Java application, a ZIP/TAR distribution or container image is usually more suitable. Registry selection depends on **artifact type and consumer**, not "both have `.jar` files so let's Maven publish".
 
-## 25. Checksums, signatures và provenance là ba lớp
+## 25. Checksums, Signatures, and Provenance Are Three Layers
 
 **Checksum:**
 
@@ -1055,297 +1055,297 @@ publishing {
 sha256sum build/libs/ci-artifacts-lab-1.0.0.jar
 ```
 
-cho một digest xác định của file hiện tại. Nó phát hiện khác byte khi đem so với digest đáng tin.
+produces a deterministic digest of the current file. It detects byte changes when compared against a trusted digest.
 
-**Signature:** cho phép kiểm chứng việc ký bằng key/certificate đáng tin; phải quản lý private key, key rotation, revocation và verification policy. Không lưu signing key trong artifact bundle.
+**Signature:** enables verification of signing using a trusted key/certificate; private keys, key rotation, revocation, and verification policy must be managed. Never store signing keys inside the artifact bundle.
 
-**Provenance/attestation:** liên kết artifact với workflow, source repository, commit và build environment theo phương thức chứng thực; cần kiểm chứng chữ ký, identity và subject digest. Có thể gắn SBOM cho supply-chain audit.
+**Provenance/attestation:** links the artifact to the workflow, source repository, commit, and build environment in an authenticated way; requires verifying the signature, identity, and subject digest. An SBOM can be attached for supply-chain auditing.
 
-Không biến checksum file đi kèm artifact thành lời khẳng định “an toàn tuyệt đối”: nếu cùng attacker đổi cả file và checksum, người kiểm tra không biết đó là artifact đã QA duyệt. Release gate cần trust anchor và policy thích hợp.
+Do not turn a checksum file bundled alongside an artifact into a claim of "absolute safety": if the same attacker alters both the file and the checksum, the verifier will not know it is no longer the QA-approved artifact. Release gates need proper trust anchors and policies.
 
-## 26. Chọn retention theo người sử dụng và nghĩa vụ vận hành
+## 26. Choosing Retention Based on Consumers and Operational Obligations
 
-| Nhóm | Lựa chọn minh họa | Hệ quả |
+| Group | Illustrative Choice | Consequence |
 | --- | --- | --- |
-| PR candidate JAR | 7–14 ngày | Đủ thời gian review; sau đó phải build lại hoặc tìm release chính thức |
-| Integration test logs/reports | 14–30 ngày | Phục vụ phân tích lỗi, có thể chứa thông tin nhạy cảm cần lọc |
-| Nightly snapshot | Theo quy tắc snapshots | Không giả định nightly là bản release vĩnh viễn |
-| Release candidate | Đến khi chấp thuận/từ chối và hết yêu cầu audit | Có traceability và digest |
-| Official release 1.0.0 | Theo policy registry/version retention | Consumer/deploy phải có cách tải bản được hỗ trợ |
-| Gradle cache | Theo usage/quota/eviction | Bị dọn không được làm mất deliverable |
+| PR candidate JAR | 7–14 days | Enough for review; afterward must rebuild or look up official release |
+| Integration test logs/reports | 14–30 days | Aids failure analysis; may contain sensitive info needing filtering |
+| Nightly snapshot | Per snapshot rules | Do not assume nightly is a permanent release |
+| Release candidate | Until approved/rejected and audit requirements end | Provides traceability and digest |
+| Official release 1.0.0 | Per registry/version retention policy | Consumers/deployments can reliably download supported builds |
+| Gradle cache | Per usage/quota/eviction | Eviction must never lose deliverables |
 
-Đây là ví dụ policy để ra quyết định, **không phải defaults của GitHub/GitLab hay Gradle**. Giới hạn retention thực tế phụ thuộc platform/repository/plan settings. Khi chọn retention cần cân nhắc chi phí storage, thời gian debug, legal/audit, nghĩa vụ rollback, dữ liệu nhạy cảm và release lifecycle.
+These are policy examples for decision-making, **not defaults of GitHub/GitLab or Gradle**. Actual retention limits depend on platform/repository/plan settings. When choosing retention, consider storage cost, debugging windows, legal/audit needs, rollback obligations, sensitive data, and release lifecycle.
 
-**Rollback không được phụ thuộc vào một CI workflow artifact đã hết hạn.** Nếu cần rollback nhiều tháng sau, phải lưu versioned release binary/digest tại store phù hợp.
+**Rollbacks must never depend on an expired CI workflow artifact.** If rollback is needed months later, versioned release binaries/digests must be stored in an appropriate repository.
 
-## 27. Khi có nhiều OS/JDK versions: matrix artifacts và cache keys
+## 27. Multiple OS/JDK Versions: Matrix Artifacts and Cache Keys
 
-Với matrix CI chạy Linux/Windows/macOS hoặc Java 17/21:
+For CI matrices running Linux/Windows/macOS or Java 17/21:
 
-- Cache key nên xét OS/architecture/Gradle/JDK/build definition khi dữ liệu không portable.
-- Artifact filename/name nên ghi rõ target nếu binary/platform dependent.
-- Không cho hai matrix jobs cùng upload vào **một artifact name** mà uploader immutable không hỗ trợ merge/update như mong muốn.
-- Có thể có `app-linux-x64`, `app-windows-x64`, `app-macos-arm64` với digest riêng.
-- Một ứng dụng Java thuần có thể dùng chung JAR bytecode target 17, nhưng launcher/distribution/scripts và native libraries có thể platform-dependent.
-- Release metadata phải chỉ ra platform/architecture/JDK requirement.
-- Đừng chọn artifact Windows khi deployment là Linux chỉ vì cùng version string.
+- Cache keys should consider OS/architecture/Gradle/JDK/build definition when data is non-portable.
+- Artifact filenames/names should indicate the target if binary/platform-dependent.
+- Do not let two matrix jobs upload to **the same artifact name** when an immutable uploader does not support merging/updating as intended.
+- You can have `app-linux-x64`, `app-windows-x64`, `app-macos-arm64` with separate digests.
+- A pure Java app may share a JAR targeting bytecode 17, while launchers/distributions/scripts and native libraries can be platform-dependent.
+- Release metadata must specify platform/architecture/JDK requirements.
+- Never pick a Windows artifact for a Linux deployment just because the version string matches.
 
-Nếu matrix tests cho cùng một JAR, một cách tránh lệch là build JAR ở **một job producer**, upload, rồi mỗi test job tải artifact đó và chạy trên platform mục tiêu. Đây là ví dụ của **build once + test same candidate**, khác với việc từng matrix job tự compile một bản rồi đều gọi là release candidate.
+If matrix tests evaluate the same JAR, one way to avoid drift is building the JAR in **a single producer job**, uploading it, and having each test job download that artifact to run on its target platform. This exemplifies **build once + test same candidate**, unlike each matrix job compiling its own copy and calling all of them release candidates.
 
-## 28. Release không đồng nghĩa deployment
+## 28. Release Does Not Equal Deployment
 
-**Release** là công bố versioned artifact có thể tiêu thụ theo policy. **Deployment** là đưa một artifact cụ thể vào môi trường thực thi.
+**Release** publishes a versioned artifact consumable per policy. **Deployment** places a specific artifact into an execution environment.
 
-Một hệ thống có thể:
+A system might:
 
-- Publish `1.0.0` vào Maven/OCI registry.
-- Deploy digest ấy lên staging.
-- Kiểm thử staging và phê duyệt.
-- Promote **chính digest đó** lên production.
-- Roll back về digest của release trước.
+- Publish `1.0.0` to a Maven/OCI registry.
+- Deploy that digest to staging.
+- Test staging and approve.
+- Promote **that exact digest** to production.
+- Roll back to the previous release's digest.
 
-Không nên để deploy job rebuild code mà không xác minh digest, nhất là nếu dependencies có dynamic/changing versions. Đối với container images, deploy bằng immutable image digest thường chắc chắn hơn dùng mutable tag `latest` một mình.
+Deploy jobs should not rebuild code without verifying digests, especially if dependencies have dynamic/changing versions. For container images, deploying by immutable image digest is generally safer than relying on the mutable `latest` tag alone.
 
-### “Đã publish” cũng phải được kiểm tra
+### "Published" Must Also Be Verified
 
-Nên xác minh:
+Verify:
 
-1. Registry nhận đúng tọa độ và version.
-2. File bytes/digest khớp candidate đã test.
-3. Signature/attestation có thể verify.
-4. ACL cho consumers đúng.
-5. Package metadata không thiếu.
-6. Release note/SBOM theo policy đã gắn.
-7. Artifact có thể tải bằng consumer thực tế, không chỉ admin CI.
-8. Retention/immutability phù hợp rollback.
+1. The registry received the right coordinates and version.
+2. File bytes/digest match the tested candidate.
+3. Signatures/attestations verify cleanly.
+4. Consumer ACLs are correct.
+5. Package metadata is complete.
+6. Release notes/SBOM are attached per policy.
+7. Artifacts can be downloaded by an actual consumer, not just CI admin.
+8. Retention/immutability support rollback.
 
-Một lệnh publish trả exit code 0 là cần thiết, nhưng với hệ thống quan trọng vẫn nên xác nhận artifact có thể đọc/verify ở nơi đến.
+A publish command returning exit code 0 is necessary, yet for critical systems you should confirm the artifact is readable/verifiable at the destination.
 
-## 29. CI cache bảo mật khác artifact access security
+## 29. CI Cache Security Differs from Artifact Access Security
 
 ### Cache
 
-- Cần read/write separation; trusted CI mới được push cache entries vào shared namespace.
-- Không cache credentials hoặc generated outputs chứa secrets.
-- Cache restore của untrusted PR không được tạo quyền ghi vào release registry.
-- Cache contents có thể không đáng tin tuyệt đối; task input modeling và trusted provenance vẫn quan trọng.
-- Không dùng shared writable filesystem cache giữa isolated containers không hỗ trợ locks/synchronization đúng.
+- Requires read/write separation; only trusted CI may push cache entries into shared namespaces.
+- Never cache credentials or generated outputs containing secrets.
+- Cache restores in untrusted PRs must never grant write access to release registries.
+- Cache contents cannot be trusted blindly; task input modeling and trusted provenance remain critical.
+- Never share a writable filesystem cache across isolated containers lacking proper locking/synchronization.
 
-### CI artifacts
+### CI Artifacts
 
-- Người có quyền đọc workflow artifact có thể tải những files được upload theo quyền platform.
-- Không upload toàn thư mục workspace chứa secrets, keystore hoặc private keys.
-- Với logs/test reports, lọc tokens/personal data/sensitive payloads.
-- Artifact name/run ID/digest cần được dùng để tránh tải nhầm bản.
-- Retention phù hợp với data classification và audit.
+- Anyone with read access to workflow artifacts can download uploaded files per platform permissions.
+- Never upload entire workspace directories containing secrets, keystores, or private keys.
+- In logs/test reports, filter tokens/personal data/sensitive payloads.
+- Artifact name/run ID/digest should be used to avoid downloading the wrong build.
+- Retention should align with data classification and audit needs.
 
-### Release storage
+### Release Storage
 
-- Publisher permissions phải tối thiểu; release từ protected ref/approval.
-- Không cho untrusted PR có release tokens.
-- Artifact signing/provenance verification ở promotion/deploy.
-- Áp version immutability; tránh âm thầm overwrite `1.0.0` bằng bytes mới.
-- Theo dõi package revocation/withdrawal và incident response.
+- Publisher permissions must be minimal; release only from protected refs/approvals.
+- Never give untrusted PRs release tokens.
+- Verify artifact signing/provenance at promotion/deploy time.
+- Enforce version immutability; avoid silently overwriting `1.0.0` with new bytes.
+- Maintain package revocation/withdrawal and incident response procedures.
 
-Cache và artifact đều cần security, nhưng **threat models khác nhau**: cache poisoning gây wrong reused outputs; artifact substitution/release tampering gây phát hành/triển khai sai binary.
+Both caches and artifacts need security, yet their **threat models differ**: cache poisoning causes wrong reused outputs; artifact substitution/release tampering causes publishing/deploying the wrong binary.
 
-## 30. Chẩn đoán lỗi theo lớp
+## 30. Diagnosing Failures by Layer
 
-| Triệu chứng | Lớp có khả năng lỗi | Cách điều tra |
+| Symptom | Likely Failing Layer | How to Investigate |
 | --- | --- | --- |
-| CI chậm hơn dù source không đổi | Cache miss/eviction/network | Gradle task outcomes, CI cache summary, remote cache connectivity |
-| `compileJava FROM-CACHE` nhưng không có JAR | Packaging task chưa chạy/path khác | Chạy `jar`/`build`, xem `build/libs` |
-| `upload-artifact` cảnh báo no files | CI artifact path/version sai | Dùng `if-no-files-found: error`; inspect output path |
-| Artifact upload được nhưng không có checksum | Packaging manifest thiếu bước digest | Hash **file cuối**, upload checksum với JAR |
-| Job test tải nhầm bản | Artifact name/run selection sai | Dùng job `needs`, artifact ID/name và digest |
-| Artifact của PR đã hết hạn | CI artifact retention | Rerun từ source hoặc tìm bản release chính thức, không kéo từ cache ngẫu nhiên |
-| Cache miss khiến pipeline fail | Build phụ thuộc dữ liệu chỉ nằm trong cache | Pin/repository đúng; cache phải là optimization |
-| Release 1.0.0 không tải được | Registry/permissions/retention | Kiểm tra publication metadata và ACL |
-| Digest deploy khác digest đã test | Rebuild/tamper/misrouting | Chặn deploy; xác minh source/byte identity |
-| JAR chạy local nhưng fail khi tải xuống | Missing runtime deps/manifest/corrupt artifact | Kiểm tra application distribution và checksum |
-| Test report biến mất sau workflow | Chưa upload hoặc retention ngắn | Upload báo cáo riêng với retention policy |
-| `setup-gradle` và `setup-java cache: gradle` cùng chạy | Overlapping cache mechanisms | Chọn một Gradle User Home caching strategy |
-| Remote cache có entry độc hại | Push policy/trust boundary yếu | Khóa remote push, phân lập namespace, rebuild xác nhận |
-| Matrix job artifact name conflict | Nhiều uploads cùng tên | Tên unique per matrix hoặc job aggregator |
-| File release tồn tại nhưng thiếu provenance | Build/release metadata thiếu | Attestation, source SHA, audit trail và signature policy |
-| Đổi version nhưng CI vẫn lấy path cũ | Hard-coded `1.0.0` trong uploader | Đồng bộ version/pipeline contract, fail khi missing |
-| User cần rollback nhưng release chỉ lưu 14 ngày | Sai storage tier | Dùng registry/release retention phù hợp |
+| CI slower despite unchanged source | Cache miss/eviction/network | Gradle task outcomes, CI cache summary, remote cache connectivity |
+| `compileJava FROM-CACHE` yet no JAR | Packaging task didn't run/wrong path | Run `jar`/`build`, inspect `build/libs` |
+| `upload-artifact` warns no files | Wrong CI artifact path/version | Use `if-no-files-found: error`; inspect output path |
+| Artifact uploaded without checksum | Packaging manifest missed digest step | Hash the **final file**, upload checksum with JAR |
+| Test job downloaded wrong build | Wrong artifact name/run selection | Use job `needs`, artifact ID/name, and digest |
+| PR artifact expired | CI artifact retention | Rerun from source or fetch official release, do not pull from random cache |
+| Cache miss causes pipeline failure | Build depends on data existing only in cache | Pin/configure repositories properly; cache must remain an optimization |
+| Release 1.0.0 cannot be downloaded | Registry/permissions/retention | Check publication metadata and ACLs |
+| Deployed digest differs from tested digest | Rebuild/tampering/misrouting | Block deploy; verify source/byte identity |
+| JAR runs locally yet fails when downloaded | Missing runtime deps/manifest/corrupt artifact | Check application distribution and checksum |
+| Test report disappears after workflow | Not uploaded or short retention | Upload reports separately with retention policy |
+| `setup-gradle` and `setup-java cache: gradle` run together | Overlapping cache mechanisms | Choose a single Gradle User Home caching strategy |
+| Remote cache contains malicious entry | Weak push policy/trust boundary | Lock down remote push, isolate namespaces, rebuild to verify |
+| Matrix job artifact name conflict | Multiple uploads with same name | Unique names per matrix leg or aggregator job |
+| Release file exists yet lacks provenance | Missing build/release metadata | Attestation, source SHA, audit trail, and signature policy |
+| Changed version yet CI grabs old path | Hard-coded `1.0.0` in uploader | Sync version/pipeline contract, fail when missing |
+| Need rollback yet release only kept 14 days | Wrong storage tier | Use registry/release retention appropriately |
 
-### Runbook an toàn trước khi “xóa cache”
+### Safe Runbook Before "Clearing Cache"
 
-1. Xác định lỗi là **build**, **CI cache**, **CI artifact**, **registry** hay **deployment**.
-2. Đọc task outcomes và artifact upload/download logs.
-3. Kiểm tra đường dẫn file thật và version/commit/digest.
-4. Nếu nghi task cache sai, so với `--no-build-cache --rerun-tasks`.
-5. Nếu nghi dependency metadata stale, dùng `--refresh-dependencies` đúng mục tiêu.
-6. Nếu lỗi là artifact upload missing, **không xóa `~/.gradle`**; sửa paths/task graph.
-7. Nếu release registry missing, kiểm tra publication/permissions, không coi cache là backup.
-8. Chỉ dùng targeted cache cleanup khi có bằng chứng corruption/eviction policy thật sự liên quan.
+1. Identify whether the failure is in **build**, **CI cache**, **CI artifact**, **registry**, or **deployment**.
+2. Read task outcomes and artifact upload/download logs.
+3. Inspect actual file paths and version/commit/digest.
+4. If task cache is suspected wrong, compare with `--no-build-cache --rerun-tasks`.
+5. If stale dependency metadata is suspected, use targeted `--refresh-dependencies`.
+6. If the error is a missing artifact upload, **do not delete `~/.gradle`**; fix paths/task graph.
+7. If missing from the release registry, check publication/permissions rather than treating cache as a backup.
+8. Perform targeted cache cleanup only when there is real evidence of corruption/eviction policy involvement.
 
-## 31. Một bảng quyết định cho người thiết kế pipeline
+## 31. Decision Table for Pipeline Designers
 
-| Câu hỏi | Quyết định |
+| Question | Decision |
 | --- | --- |
-| File có thể mất và tạo lại từ declared inputs không? | Có thể đặt vào **cache**, nhưng vẫn cần security/retention/quota. |
-| File phải được job kế tiếp sử dụng **đúng bản đã tạo ở job trước**? | Dùng **CI artifacts** và kiểm tra identity/digest. |
-| Người review cần tải logs/reports trong vài tuần? | Upload workflow artifacts với retention phù hợp. |
-| Sản phẩm cần được deploy/rollback sau nhiều tháng? | Dùng **versioned release/registry storage**, không chỉ workflow artifacts. |
-| Chỉ muốn compile nhanh hơn? | Gradle task output cache/CI dependency cache. |
-| Chỉ muốn tránh download Maven modules? | Dependency cache; không upload JAR sản phẩm thay thế. |
-| Muốn chia sẻ task output giữa CI và developers? | Remote Gradle build cache có read/push ACL. |
-| Muốn chứng minh “đúng binary được test” đã deploy? | Promote artifact theo immutable digest; kiểm attestations/signatures. |
-| Muốn giữ JAR trên CI sau `clean`? | Upload trước khi workspace bị dọn, hoặc để artifact service giữ. |
-| Muốn giảm dung lượng artifact? | Upload allowlist, tách reports/binaries, retention hợp lý; không trộn cache. |
+| Can the file be lost and regenerated from declared inputs? | Can go into **cache**, while still needing security/retention/quotas. |
+| Must the next job use **the exact build created in the previous job**? | Use **CI artifacts** and verify identity/digest. |
+| Do reviewers need to download logs/reports for a few weeks? | Upload workflow artifacts with appropriate retention. |
+| Must the product be deployed/rolled back months later? | Use **versioned release/registry storage**, not workflow artifacts alone. |
+| Only want faster compilation? | Gradle task output cache/CI dependency cache. |
+| Only want to avoid downloading Maven modules? | Dependency cache; do not upload product JARs as a substitute. |
+| Want to share task outputs between CI and developers? | Remote Gradle build cache with read/push ACLs. |
+| Want to prove "the exact tested binary" was deployed? | Promote artifact by immutable digest; verify attestations/signatures. |
+| Want to keep the JAR on CI after `clean`? | Upload before workspace cleanup, or let the artifact service store it. |
+| Want to shrink artifact size? | Upload an allowlist, separate reports/binaries, set sensible retention; never mix in cache. |
 
-Một câu kiểm tra rất hiệu quả: **“Nếu cache server bị xóa ngay lúc này, tôi còn truy xuất được mọi bản đang được hỗ trợ ngoài production không?”** Nếu không, nghĩa là release/artifact storage đang thiếu trách nhiệm.
+A very effective test question: **"If the cache server were wiped right now, could I still retrieve every version currently supported in production?"** If not, release/artifact storage is missing its responsibilities.
 
-## 32. Bài tập tự kiểm tra có đáp án
+## 32. Self-Check Exercises with Answers
 
-**Câu 1.** Tại sao `compileJava FROM-CACHE` không có nghĩa JAR đã được phát hành?
+**Q1.** Why does `compileJava FROM-CACHE` not mean the JAR has been released?
 
-**Đáp án:** FROM-CACHE chỉ cho biết task outputs được reuse; phát hành cần file artifact cuối, quality gates và bước upload/publish vào store phù hợp.
+**Answer:** `FROM-CACHE` only shows task outputs were reused; releasing requires the final artifact file, quality gates, and uploading/publishing to the appropriate store.
 
-**Câu 2.** Cache miss có nên làm CI fail không?
+**Q2.** Should a cache miss fail CI?
 
-**Đáp án:** Không, nếu source/dependencies/toolchain sẵn có và cache đúng nghĩa acceleration. Build có thể chậm hơn nhưng vẫn chạy được.
+**Answer:** No, if sources/dependencies/toolchains are available and cache genuinely serves as acceleration. The build may be slower yet still succeed.
 
-**Câu 3.** Workflow artifact khác Maven repository ở đâu?
+**Q3.** How does a workflow artifact differ from a Maven repository?
 
-**Đáp án:** Workflow artifact gắn một CI run và retention, còn Maven repository cung cấp artifacts/metadata theo tọa độ versioned package cho consumers.
+**Answer:** A workflow artifact is bound to a CI run and retention, whereas a Maven repository serves artifacts/metadata by versioned package coordinates to consumers.
 
-**Câu 4.** `./gradlew clean` có xóa remote build cache không?
+**Q4.** Does `./gradlew clean` delete the remote build cache?
 
-**Đáp án:** Không. Nó xóa configured build outputs; local/remote caches có lifecycle riêng.
+**Answer:** No. It deletes configured build outputs; local/remote caches have separate lifecycles.
 
-**Câu 5.** Cùng byte JAR có thể nằm tại `build/libs`, CI artifact và registry không?
+**Q5.** Can the exact same JAR bytes live in `build/libs`, CI artifacts, and a registry?
 
-**Đáp án:** Có, đó là ba storage locations với mục đích và retention khác nhau.
+**Answer:** Yes, those are three storage locations with different purposes and retention policies.
 
-**Câu 6.** Vì sao không upload `~/.gradle/caches` làm release?
+**Q6.** Why should `~/.gradle/caches` not be uploaded as a release?
 
-**Đáp án:** Đó là dữ liệu Gradle nội bộ theo cache key/retention, không có artifact/package identity hoặc release contract phù hợp.
+**Answer:** It is internal Gradle data keyed by cache keys/retention, lacking artifact/package identity or an appropriate release contract.
 
-**Câu 7.** Trong lab, `Main.main` in gì?
+**Q7.** In the lab, what does `Main.main` print?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 CI artifact ready
 ```
 
-**Câu 8.** `VerifyApp.main` in gì khi pass?
+**Q8.** What does `VerifyApp.main` print when passing?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 SMOKE_OK
 ```
 
-**Câu 9.** Tại sao `build` trong lab có verify gate dù không dùng JUnit?
+**Q9.** Why does `build` in the lab have a verify gate even without JUnit?
 
-**Đáp án:** `check` được cấu hình `dependsOn verifyApp`; `verifyApp` là JavaExec smoke task thực thi class `VerifyApp`.
+**Answer:** `check` is configured with `dependsOn verifyApp`; `verifyApp` is a `JavaExec` smoke task executing `VerifyApp`.
 
-**Câu 10.** Output JAR chính của lab là file nào?
+**Q10.** What is the main JAR output file of the lab?
 
-**Đáp án:** `build/libs/ci-artifacts-lab-1.0.0.jar` theo root project name/version và Jar conventions đã thiết lập.
+**Answer:** `build/libs/ci-artifacts-lab-1.0.0.jar` per the configured root project name/version and `Jar` conventions.
 
-**Câu 11.** Application ZIP tên gì theo lab?
+**Q11.** What is the application ZIP named in the lab?
 
-**Đáp án:** `build/distributions/ci-artifacts-lab-1.0.0.zip`.
+**Answer:** `build/distributions/ci-artifacts-lab-1.0.0.zip`.
 
-**Câu 12.** JAR của một app có external dependencies có luôn chạy được bằng `java -jar` không?
+**Q12.** Can a JAR of an app with external dependencies always run via `java -jar`?
 
-**Đáp án:** Không. Cần classpath hoặc distribution/fat JAR đúng, vì manifest Main-Class không tự đóng gói dependencies.
+**Answer:** No. A proper classpath, distribution, or fat JAR is needed, because a `Main-Class` manifest does not bundle dependencies automatically.
 
-**Câu 13.** Vai trò của `actions/upload-artifact` khác `gradle/actions/setup-gradle`?
+**Q13.** How does `actions/upload-artifact`'s role differ from `gradle/actions/setup-gradle`?
 
-**Đáp án:** Uploader lưu file outputs của run để tải/chuyển giao; setup-gradle hỗ trợ caching Gradle User Home để tăng tốc.
+**Answer:** The uploader retains run output files for download/handoff; `setup-gradle` supports caching Gradle User Home for speed.
 
-**Câu 14.** Trong workflow GitHub lab, job thứ hai chạy Gradle build lại không?
+**Q14.** In the lab's GitHub workflow, does the second job re-run the Gradle build?
 
-**Đáp án:** Không. Nó tải `candidate-jar`, kiểm checksum, chạy chính JAR đã upload.
+**Answer:** No. It downloads `candidate-jar`, verifies the checksum, and runs the exact uploaded JAR.
 
-**Câu 15.** `retention-days: 14` có đặt retention của Gradle local build cache không?
+**Q15.** Does `retention-days: 14` set the retention of the Gradle local build cache?
 
-**Đáp án:** Không. Nó áp cho workflow artifact của `upload-artifact`.
+**Answer:** No. It applies to the workflow artifact of `upload-artifact`.
 
-**Câu 16.** GitLab `cache:paths` và `artifacts:paths` có thể cùng xuất hiện không?
+**Q16.** Can GitLab `cache:paths` and `artifacts:paths` appear together?
 
-**Đáp án:** Có. Chúng phục vụ hai mục đích khác nhau và có lifecycle/semantics riêng.
+**Answer:** Yes. They serve two different purposes with distinct lifecycles/semantics.
 
-**Câu 17.** `cache:key:files` giúp gì trên GitLab?
+**Q17.** What does `cache:key:files` do on GitLab?
 
-**Đáp án:** Tạo cache key phụ thuộc nội dung các file được chọn; giúp tránh reuse cache namespace một cách quá rộng, không biến cache thành artifact.
+**Answer:** Derives the cache key from the contents of selected files; avoids reusing an overly broad cache namespace, without turning caches into artifacts.
 
-**Câu 18.** SHA-256 của JAR có thay cho chữ ký đáng tin không?
+**Q18.** Does a JAR's SHA-256 replace a trusted signature?
 
-**Đáp án:** Không. Digest kiểm byte identity; signature/attestation mới bổ sung nguồn gốc và trust kiểm chứng được.
+**Answer:** No. A digest verifies byte identity; signatures/attestations add verifiable provenance and trust.
 
-**Câu 19.** Vì sao `build once, promote the same bytes` quan trọng?
+**Q19.** Why does `build once, promote the same bytes` matter?
 
-**Đáp án:** Tránh rebuild ở deploy job tạo binary khác bản đã được QA test; promote theo artifact digest giúp traceability.
+**Answer:** Prevents deploy-job rebuilds from producing a binary different from what QA tested; promoting by artifact digest supports traceability.
 
-**Câu 20.** Một CI artifact giữ 14 ngày có đủ cho rollback sau sáu tháng?
+**Q20.** Is a CI artifact retained for 14 days enough for a rollback six months later?
 
-**Đáp án:** Không được bảo đảm. Cần versioned registry/release artifact có retention phù hợp.
+**Answer:** Not guaranteed. You need a versioned registry/release artifact with appropriate retention.
 
-**Câu 21.** Cache entry bị eviction có làm mất phiên bản đã release không?
+**Q21.** Should cache entry eviction cause a released version to be lost?
 
-**Đáp án:** Không được làm mất, nếu release đúng nghĩa đã lưu ở registry/release storage riêng.
+**Answer:** Never, provided real releases are stored in dedicated registry/release storage.
 
-**Câu 22.** Có nên bật remote cache push cho untrusted fork PR?
+**Q22.** Should remote cache push be enabled for untrusted fork PRs?
 
-**Đáp án:** Không mặc định. Dùng read-only hoặc isolated namespaces để giảm cache poisoning.
+**Answer:** Not by default. Use read-only or isolated namespaces to reduce cache poisoning.
 
-**Câu 23.** Vì sao `if-no-files-found: error` hữu ích?
+**Q23.** Why is `if-no-files-found: error` useful?
 
-**Đáp án:** Làm job fail rõ khi CI artifact path không có file, thay vì tuyên bố thành công dù thiếu deliverable.
+**Answer:** Fails the job explicitly when the CI artifact path contains no files, instead of reporting success despite a missing deliverable.
 
-**Câu 24.** Artifact name giống nhau trên hai workflow runs có đủ xác định byte không?
+**Q24.** Is the same artifact name across two workflow runs enough to identify bytes?
 
-**Đáp án:** Không. Phải chỉ ra run/artifact ID và tốt hơn là digest/version/provenance.
+**Answer:** No. You must specify the run/artifact ID, and better yet the digest/version/provenance.
 
-**Câu 25.** `reproducibleFileOrder` và `preserveFileTimestamps` giúp gì?
+**Q25.** What do `reproducibleFileOrder` and `preserveFileTimestamps` help with?
 
-**Đáp án:** Giảm nondeterminism ở archive entry order và timestamps, nhưng không tự bảo đảm mọi build bytes giống nhau.
+**Answer:** Reduce nondeterminism in archive entry ordering and timestamps, though they do not guarantee identical build bytes by themselves.
 
-**Câu 26.** Vì sao không upload toàn bộ `build/**`?
+**Q26.** Why not upload all of `build/**`?
 
-**Đáp án:** Dễ lẫn temp files, generated intermediates, dữ liệu nhạy cảm và files không thuộc contract; nên upload allowlist.
+**Answer:** Easily sweeps in temp files, generated intermediates, sensitive data, and non-contract files; upload an allowlist instead.
 
-**Câu 27.** Một release cần lưu cả source SHA và artifact digest không?
+**Q27.** Should a release record both the source SHA and the artifact digest?
 
-**Đáp án:** Nên có, vì source SHA nói commit nào; artifact digest nói binary bytes nào. Hai giá trị không thay thế nhau.
+**Answer:** Yes, because the source SHA states which commit, while the artifact digest states which binary bytes. Neither replaces the other.
 
-**Câu 28.** Khi Gradle build cache hit 100% mà artifact upload fail, pipeline thành công không?
+**Q28.** When Gradle build cache hits 100% yet artifact upload fails, does the pipeline succeed?
 
-**Đáp án:** Không nếu artifact upload là deliverable bắt buộc. Cache success không bù được artifact failure.
+**Answer:** No, if artifact upload is a required deliverable. Cache success does not compensate for artifact failure.
 
-**Câu 29.** Maven `publish` có tương đương GitHub `upload-artifact` không?
+**Q29.** Is Maven `publish` equivalent to GitHub `upload-artifact`?
 
-**Đáp án:** Không. Maven publishing tạo versioned module coordinates/metadata trong repository; workflow artifact gắn với run.
+**Answer:** No. Maven publishing creates versioned module coordinates/metadata in a repository; workflow artifacts are tied to a run.
 
-**Câu 30.** Công thức ngắn để chọn nơi lưu output?
+**Q30.** Short rule of thumb for choosing where to store outputs?
 
-**Đáp án:** **Dùng cache để tăng tốc; CI artifact để chuyển giao và kiểm chứng một run; registry/release store để phân phối versioned binary có thể truy xuất.**
+**Answer:** **Use caches for speed; CI artifacts to pass along and verify a run; registry/release stores to distribute traceable, versioned binaries.**
 
-## 33. Nguồn tham khảo chính thức
+## 33. Official References
 
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task cache key, `FROM-CACHE`, local/remote caches, tính đúng đắn của declared inputs/outputs và giới hạn cacheable tasks.
-- [Gradle — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): fingerprint, repeatable outputs và cache hits.
-- [Gradle — Build Cache Use Cases](https://docs.gradle.org/current/userguide/build_cache_use_cases.html): shared cache giữa developers/CI và trust policies khi push remote cache.
-- [Gradle — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): Gradle User Home, cache directories và project-local state.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): khác biệt với task output cache.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `jar`/`distZip`, application distribution và startup scripts.
-- [Gradle — Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html): reproducible file order và timestamps.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pin Gradle distribution trong local/CI.
-- [GitHub Docs — Dependency Caching vs Artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/dependency-caching): hai tính năng không thay thế nhau.
-- [GitHub Docs — Workflow Artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts): upload/download, artifacts của một workflow run.
-- [GitHub — Gradle Setup Action](https://github.com/gradle/actions/blob/main/docs/setup-gradle.md): Gradle User Home caching, cache providers và tránh cơ chế cache trùng lặp.
-- [GitHub — upload-artifact](https://github.com/actions/upload-artifact): upload behavior, `if-no-files-found`, `retention-days` và immutability theo version.
-- [GitHub — download-artifact](https://github.com/actions/download-artifact): cách tải artifacts theo name/ID và workflow.
-- [GitHub Docs — Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations): provenance, signing/verification và plan eligibility.
-- [GitLab Docs — Caching in CI/CD](https://docs.gitlab.com/ci/caching/): cache cho dependencies và tăng tốc, khác job artifacts.
-- [GitLab Docs — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): `artifacts:paths`, `expire_in`, downstream jobs và registry dùng cho release.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task cache key, `FROM-CACHE`, local/remote caches, correctness of declared inputs/outputs, and limits of cacheable tasks.
+- [Gradle — Build Cache Concepts](https://docs.gradle.org/current/userguide/build_cache_concepts.html): fingerprinting, repeatable outputs, and cache hits.
+- [Gradle — Build Cache Use Cases](https://docs.gradle.org/current/userguide/build_cache_use_cases.html): shared caches across developers/CI and trust policies when pushing to remote cache.
+- [Gradle — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): Gradle User Home, cache directories, and project-local state.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): differences from task output cache.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `jar`/`distZip`, application distribution, and startup scripts.
+- [Gradle — Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html): reproducible file order and timestamps.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinning Gradle distribution locally and in CI.
+- [GitHub Docs — Dependency Caching vs Artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/dependency-caching): two non-interchangeable features.
+- [GitHub Docs — Workflow Artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts): upload/download, artifacts of a workflow run.
+- [GitHub — Gradle Setup Action](https://github.com/gradle/actions/blob/main/docs/setup-gradle.md): Gradle User Home caching, cache providers, and avoiding overlapping caches.
+- [GitHub — upload-artifact](https://github.com/actions/upload-artifact): upload behavior, `if-no-files-found`, `retention-days`, and version immutability.
+- [GitHub — download-artifact](https://github.com/actions/download-artifact): downloading artifacts by name/ID and workflow.
+- [GitHub Docs — Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations): provenance, signing/verification, and plan eligibility.
+- [GitLab Docs — Caching in CI/CD](https://docs.gitlab.com/ci/caching/): caching for dependencies and acceleration, distinct from job artifacts.
+- [GitLab Docs — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): `artifacts:paths`, `expire_in`, downstream jobs, and registries for releases.
 
-**Kết luận:** Gradle build cache, dependency cache và CI caching là **cơ chế tăng tốc có thể bị loại bỏ**; chúng không phải kho lưu bản release. `build/libs/*.jar` và `build/distributions/*.zip` là outputs thực của build; muốn downstream QA dùng đúng chúng, cần **upload CI artifacts có tên/run/retention và kiểm tra file/digest**. Muốn phát hành lâu dài, phải **promote đúng byte đã test vào registry/release store** với version/digest, quyền, provenance và chính sách lưu giữ. Một pipeline đúng luôn chịu được **cache miss**, nhưng **không nên chấp nhận thiếu artifact bắt buộc**.
+**Conclusion:** Gradle build cache, dependency cache, and CI caching are **disposable acceleration mechanisms**; they are not release storage. `build/libs/*.jar` and `build/distributions/*.zip` are the actual build outputs; for downstream QA to consume the exact right ones, **upload CI artifacts with explicit name/run/retention and verify files/digests**. For long-term distribution, **promote the exact tested bytes into a registry/release store** with version/digest, permissions, provenance, and retention policy. A sound pipeline always tolerates a **cache miss**, yet **must never accept missing mandatory artifacts**.

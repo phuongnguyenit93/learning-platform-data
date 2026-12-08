@@ -1,212 +1,212 @@
-# Phân biệt tính nhất quán bản sao với tính cô lập của giao dịch
+# Distinguishing Replica Consistency from Transaction Isolation
 
-Một cơ sở dữ liệu phân tán có thể lưu cùng dữ liệu trên nhiều replica để tăng khả năng chịu lỗi và mở rộng đọc. Đồng thời, nhiều transaction có thể chạy đồng thời và cùng đọc hoặc cập nhật dữ liệu. Hai cơ chế này tạo ra hai câu hỏi khác nhau:
+A distributed database may store the same data across multiple replicas to improve fault tolerance and scale reads. At the same time, multiple transactions can run concurrently and read or update overlapping data. These two mechanisms raise two distinct questions:
 
-- **Replica consistency (tính nhất quán bản sao):** các replica nhìn thấy và áp dụng các lần ghi theo thứ tự nào? Một lần ghi đã được xác nhận có xuất hiện khi client đọc từ replica khác không?
-- **Transaction isolation (tính cô lập của giao dịch):** các transaction đồng thời được phép quan sát ảnh hưởng của nhau đến mức nào? Một transaction có thể thấy dữ liệu chưa commit, đọc hai lần ra hai kết quả hoặc tạo ra trạng thái vi phạm quy tắc nghiệp vụ không?
+- **Replica consistency:** in what order do replicas observe and apply writes? Will an acknowledged write appear when a client reads from another replica?
+- **Transaction isolation:** to what degree are concurrent transactions allowed to observe one another's effects? Can a transaction see uncommitted data, read twice and get different results, or produce a state violating business rules?
 
-Hai bảo đảm này liên quan nhưng độc lập. Một hệ thống có thể sao chép dữ liệu rất nhất quán nhưng vẫn cho phép anomaly do transaction isolation yếu. Ngược lại, một replica đơn lẻ có thể thực thi transaction ở mức Serializable nhưng một client đọc từ replica trễ vẫn thấy dữ liệu cũ. Muốn đánh giá đúng hành vi database, cần xác định cả mô hình nhất quán giữa replica và mức cô lập transaction.
+These two guarantees are related yet independent. A system can replicate data very consistently and still permit anomalies caused by weak transaction isolation. Conversely, a single primary can execute transactions at Serializable isolation while a client reading from a lagging replica still sees stale data. To evaluate database behavior accurately, you must examine both the inter-replica consistency model and the transaction isolation level.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối replication, thời gian, đồng thời, MVCC và độ tin cậy dữ liệu. Ta sẽ phân biệt các mô hình nhất quán replica, các mức cô lập SQL, các anomaly phổ biến, linearizability và serializability, sau đó áp dụng vào định tuyến đọc/ghi, giao dịch phân tán và kiểm thử hệ thống.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects replication, time, concurrency, MVCC, and data reliability. We will distinguish replica consistency models, SQL isolation levels, common anomalies, linearizability, and serializability, then apply them to read/write routing, distributed transactions, and system testing.
 
-## 1. Hai lớp bảo đảm, hai câu hỏi
+## 1. Two Guarantee Layers, Two Questions
 
-Hãy hình dung một database có primary P và hai replica R1, R2:
+Imagine a database with primary P and two replicas R1 and R2:
 
 ~~~text
                   +----> Replica R1
 Client -> Primary P
                   +----> Replica R2
 
-Transaction concurrency: nhiều client cùng đọc/ghi trên P
-Replication: thay đổi từ P được truyền đến R1 và R2
+Transaction concurrency: multiple clients concurrently reading/writing on P
+Replication: changes from P propagate to R1 and R2
 ~~~
 
-Khi hai client cùng cập nhật số dư trên P, transaction isolation quyết định chúng có thể nhìn thấy và ghi đè thay đổi của nhau ra sao.
+When two clients concurrently update a balance on P, transaction isolation determines how they can see and overwrite each other's changes.
 
-Sau khi một transaction commit trên P, replication consistency quyết định khi nào R1 và R2 nhận thay đổi, thứ tự chúng áp dụng và liệu một client đọc từ R2 có thấy lần ghi vừa được xác nhận hay không.
+Once a transaction commits on P, replication consistency determines when R1 and R2 receive the changes, the order they apply them, and whether a client reading from R2 sees the newly acknowledged write.
 
-Ví dụ:
+Example:
 
-1. Transaction T1 cập nhật số dư từ 100 lên 80 và commit trên P.
-2. P xác nhận commit cho client.
-3. R2 chưa nhận log mới.
-4. Client gửi truy vấn đọc đến R2 và nhận 100.
+1. Transaction T1 updates balance from 100 to 80 and commits on P.
+2. P acknowledges the commit to the client.
+3. R2 has not yet received the new log.
+4. A client sends a read query to R2 and receives 100.
 
-Đây có thể là replica lag; nó không tự chứng minh transaction isolation trên P bị lỗi. Nếu T1 và T2 trên P có thể đọc/ghi lẫn nhau theo một cách gây vi phạm invariant, đó là câu hỏi isolation riêng.
+This may simply be replica lag; it does not prove transaction isolation on P is broken. If T1 and T2 on P can interleave reads/writes in a way that breaks an invariant, that is a separate isolation question.
 
-## 2. Từ consistency có nhiều nghĩa
+## 2. The Word "Consistency" Has Multiple Meanings
 
-Từ **consistency** thường được dùng trong nhiều ngữ cảnh:
+The term **consistency** appears in several different contexts:
 
-| Cụm từ | Ý nghĩa |
+| Phrase | Meaning |
 |---|---|
-| ACID consistency | Transaction đưa database từ một trạng thái thỏa invariant sang trạng thái khác cũng thỏa invariant, nếu ứng dụng và constraint được định nghĩa đúng |
-| Replica consistency | Các bản sao có quan hệ và thứ tự quan sát dữ liệu theo một mô hình đã định nghĩa |
-| Strong consistency | Cụm từ tổng quát thường chỉ một bảo đảm đọc/ghi mạnh; cần nêu chính xác linearizability, sequential consistency hoặc semantics khác |
-| Eventual consistency | Nếu không có ghi mới và việc truyền thông tiếp tục, các replica cuối cùng sẽ hội tụ |
-| Transaction isolation | Quy tắc kiểm soát cách các transaction đồng thời quan sát và tác động lên nhau |
+| ACID consistency | A transaction moves the database from one invariant-satisfying state to another invariant-satisfying state, provided application logic and constraints are properly defined |
+| Replica consistency | Replicas maintain relationships and observation orders over data according to a defined model |
+| Strong consistency | Umbrella term usually indicating a strong read/write guarantee; specify linearizability, sequential consistency, or exact semantics |
+| Eventual consistency | If writes stop and communication continues, replicas will eventually converge |
+| Transaction isolation | Rules governing how concurrent transactions observe and affect one another |
 
-ACID consistency không đồng nghĩa replica consistency. ACID consistency nói về invariant dữ liệu trước và sau transaction; replica consistency nói về quan hệ giữa các bản sao. Transaction isolation là một thuộc tính khác trong ACID, điều khiển tương tác đồng thời.
+ACID consistency does not mean replica consistency. ACID consistency is about data invariants before and after a transaction; replica consistency is about relationships among copies. Transaction isolation is another ACID property, controlling concurrent interaction.
 
-Khi tài liệu nói database có strong consistency, cần hỏi strong theo nghĩa nào, ở thao tác đọc/ghi nào, với phạm vi replica nào và trong điều kiện lỗi nào.
+When documentation claims a database has "strong consistency," ask: strong in what sense, for which read/write operations, across which replicas, and under what failure conditions?
 
-## 3. Replication: dữ liệu được sao chép ra sao?
+## 3. Replication: How Is Data Copied?
 
-Replication duy trì nhiều bản sao của dữ liệu hoặc log để tăng availability, throughput đọc và khả năng khôi phục.
+Replication maintains multiple copies of data or logs to increase availability, read throughput, and recoverability.
 
-### Primary-replica (leader-follower)
+### Primary-Replica (Leader-Follower)
 
-Một primary nhận ghi và phát thay đổi sang các replica:
+One primary receives writes and ships changes to replicas:
 
-1. Client gửi transaction đến primary.
-2. Primary thực hiện transaction và tạo log record.
-3. Log được gửi đến replica.
-4. Replica nhận, ghi hoặc áp dụng log theo chính sách.
-5. Các replica phục vụ đọc theo routing và consistency policy.
+1. Clients send transactions to the primary.
+2. The primary executes the transaction and produces log records.
+3. Logs are sent to replicas.
+4. Replicas receive, persist, or apply logs per policy.
+5. Replicas serve reads per routing and consistency policies.
 
-Mô hình này đơn giản hóa thứ tự ghi vì một primary quyết định thứ tự cho phạm vi dữ liệu mà nó quản lý. Nó không tự bảo đảm mọi replica đọc đều mới nhất; điều đó phụ thuộc replication mode và read policy.
+This model simplifies write ordering because one primary establishes order for the data scope it manages. It does not automatically ensure every replica read is up to date; that depends on replication mode and read policy.
 
-### Multi-leader
+### Multi-Leader
 
-Nhiều node có thể nhận ghi. Cần có cơ chế phân vùng dữ liệu, xác định thứ tự hoặc giải quyết xung đột. Nếu hai leader cập nhật cùng một đối tượng trong lúc partition, hệ thống có thể tạo các phiên bản khác nhau.
+Multiple nodes can accept writes. Mechanisms are needed to partition data, establish order, or resolve conflicts. If two leaders update the same object during a partition, the system can create diverging versions.
 
-### Leaderless/quorum replication
+### Leaderless / Quorum Replication
 
-Client có thể đọc/ghi qua nhiều replica. Hệ thống dùng quorum, version hoặc reconciliation để xác định kết quả. Quorum có thể cải thiện khả năng đọc thấy ghi, nhưng điều kiện R/W, membership, versioning và conflict resolution phải được xem xét cùng nhau.
+Clients can read/write across multiple replicas. The system uses quorums, versioning, or reconciliation to determine outcomes. Quorums can improve the chance of reading recent writes, though R/W settings, membership, versioning, and conflict resolution must be evaluated together.
 
-## 4. Synchronous và asynchronous replication
+## 4. Synchronous vs. Asynchronous Replication
 
-Khác biệt quan trọng là thời điểm primary xác nhận commit so với thời điểm replica nhận hoặc lưu bền vững log.
+A critical distinction is when the primary acknowledges commit relative to when replicas receive or durably store the log.
 
-| Kiểu | Hành vi khái quát | Đánh đổi |
+| Mode | General behavior | Trade-off |
 |---|---|---|
-| Asynchronous replication | Primary có thể xác nhận commit trước khi replica nhận log | Latency thấp hơn, nhưng replica có thể trễ và failover có thể mất các ghi gần nhất |
-| Synchronous replication | Commit chờ một hoặc nhiều replica xác nhận theo cấu hình | Có thể giảm nguy cơ mất dữ liệu đã xác nhận, đổi lại tăng latency và phụ thuộc khả năng liên lạc |
+| Asynchronous replication | Primary can acknowledge commit before replicas receive the log | Lower latency, but replicas can lag and failover may lose recent writes |
+| Synchronous replication | Commit waits for one or more replicas to acknowledge per config | Reduces risk of losing acknowledged data, at the cost of higher latency and connectivity dependence |
 
-Từ synchronous vẫn cần làm rõ ACK có nghĩa là:
+Even the word "synchronous" needs clarification of what ACK means:
 
-- Replica đã nhận byte vào RAM.
-- Replica đã ghi log vào page cache của hệ điều hành.
-- Replica đã flush log xuống storage bền vững.
-- Replica đã áp dụng log vào data page.
+- Replica received bytes into RAM.
+- Replica wrote log to the OS page cache.
+- Replica flushed log to durable storage.
+- Replica applied log to data pages.
 
-Các hệ thống có thể chỉ cần replica flush log, chưa cần apply vào data page, để xác nhận durability. Vì vậy, replication lag có thể được đo ở nhiều giai đoạn: received, flushed, replayed/applied.
+Systems may require replicas only to flush logs, not apply them to data pages, before confirming durability. Hence replication lag can be measured across stages: received, flushed, replayed/applied.
 
-Synchronous replication không tự động bảo đảm transaction isolation cao. Nó chủ yếu thay đổi điều kiện commit và khả năng các replica có log đã xác nhận.
+Synchronous replication does not automatically provide high transaction isolation. It primarily changes commit conditions and replica log durability.
 
-## 5. Các mô hình nhất quán giữa replica
+## 5. Consistency Models Across Replicas
 
-Mỗi mô hình định nghĩa những gì client được phép quan sát khi đọc/ghi qua nhiều replica.
+Each model defines what clients are permitted to observe when reading/writing across replicas.
 
 ### Linearizability
 
-Một thao tác đọc/ghi được xem như xảy ra tại một thời điểm duy nhất nằm giữa lúc bắt đầu và kết thúc thao tác. Nếu một write hoàn tất trước khi một read bắt đầu, read phải thấy write đó hoặc một write mới hơn theo thứ tự tuyến tính.
+A read/write operation is treated as occurring at a single instant between its start and completion. If a write completes before a read begins, the read must see that write or a newer one in linear order.
 
-Linearizability bảo toàn thứ tự thời gian thực của các thao tác đã hoàn tất. Nó thường là mục tiêu của hệ thống cần một góc nhìn mới nhất thống nhất cho từng đối tượng.
+Linearizability preserves real-time order of completed operations. It is typically the target for systems requiring a unified latest view per object.
 
-### Sequential consistency
+### Sequential Consistency
 
-Kết quả tương đương với một thứ tự tuần tự của các thao tác, và thứ tự thao tác của từng process được giữ. Nhưng thứ tự toàn cục không nhất thiết phải tôn trọng quan hệ thời gian thực giữa các client khác nhau.
+Results are equivalent to some sequential order of operations, preserving each process's operation order. Yet the global order need not respect real-time relationships across different clients.
 
-Do đó, linearizability mạnh hơn sequential consistency ở yêu cầu real-time order.
+Thus, linearizability is stronger than sequential consistency due to the real-time order requirement.
 
-### Causal consistency
+### Causal Consistency
 
-Các thao tác có quan hệ nhân quả phải được quan sát theo thứ tự nhân quả ở mọi replica. Các thao tác không có quan hệ nhân quả có thể được quan sát theo thứ tự khác nhau ở các replica.
+Causally related operations must be observed in causal order at all replicas. Unrelated concurrent operations may be observed in different orders across replicas.
 
-Ví dụ, nếu người dùng đăng bài rồi một người khác bình luận dựa trên bài đó, replica không nên hiển thị bình luận trước khi hiển thị bài gốc. Hai bài đăng độc lập có thể xuất hiện theo thứ tự khác nhau.
+For example, if a user publishes a post and someone comments on it, a replica should not show the comment before showing the original post. Two independent posts may appear in different orders.
 
-### Eventual consistency
+### Eventual Consistency
 
-Nếu ngừng ghi mới và các bản sao tiếp tục trao đổi, chúng sẽ hội tụ về cùng trạng thái theo cơ chế merge của hệ thống. Trong thời gian hội tụ, client có thể đọc các giá trị khác nhau từ các replica.
+If new writes stop and replicas keep communicating, they will converge to the same state per the system's merge rules. While converging, clients can read differing values from different replicas.
 
-Eventual consistency không quy định chính xác replica sẽ trễ bao lâu và không tự bảo đảm mọi cập nhật được merge đúng nghiệp vụ. Cần hiểu conflict resolution và durability riêng.
+Eventual consistency does not specify exact lag bounds and does not automatically ensure updates merge cleanly per business rules. Conflict resolution and durability must be understood separately.
 
-### Bounded staleness
+### Bounded Staleness
 
-Hệ thống cho phép replica trễ nhưng giới hạn độ cũ theo thời gian, số phiên bản hoặc vị trí log. Ví dụ, một read có thể trả về dữ liệu trễ tối đa một khoảng đã cấu hình, nếu hệ thống thực sự cung cấp và bảo đảm giới hạn đó.
+The system allows replicas to lag while bounding staleness by time, version count, or log position. For example, a read returns data stale by at most a configured interval, provided the system actually enforces and guarantees that bound.
 
-## 6. Session guarantees
+## 6. Session Guarantees
 
-Một số hệ thống cung cấp bảo đảm theo phiên client, yếu hơn linearizability toàn cục nhưng hữu ích cho trải nghiệm ứng dụng:
+Some systems offer per-client-session guarantees, weaker than global linearizability yet practical for application experience:
 
-- **Read-your-writes:** sau khi client ghi thành công, các lần đọc tiếp theo của cùng phiên phải thấy ghi đó.
-- **Monotonic reads:** một phiên không bị đọc lùi về phiên bản cũ hơn sau khi đã thấy phiên bản mới.
-- **Monotonic writes:** các lần ghi của một phiên được áp dụng theo thứ tự của phiên.
-- **Writes-follow-reads:** một lần ghi sau đó không được đi trước các thao tác mà phiên đã đọc và phụ thuộc vào.
+- **Read-your-writes:** after a client writes successfully, subsequent reads in the same session see that write.
+- **Monotonic reads:** a session does not regress to an older version after observing a newer one.
+- **Monotonic writes:** writes within a session are applied in session order.
+- **Writes-follow-reads:** a subsequent write does not precede operations the session read and depended upon.
 
-Các bảo đảm này có thể được thực hiện bằng session affinity, token phiên bản, causal metadata hoặc routing đến primary. Chúng không nhất thiết bảo đảm mọi client đều nhìn thấy cùng trạng thái ngay lập tức.
+These can be implemented via session affinity, version tokens, causal metadata, or routing to the primary. They do not automatically ensure every client immediately sees the exact same state.
 
-## 7. Replica lag và read-after-write
+## 7. Replica Lag and Read-After-Write
 
-Replica lag là khoảng cách giữa trạng thái log hoặc dữ liệu của primary và replica. Có thể đo theo:
+Replica lag is the gap between log or data state on the primary and a replica. It can be measured by:
 
-- Thời gian trễ.
-- Số byte log chưa nhận.
-- LSN/offset chưa flush.
-- LSN/offset chưa replay/apply.
-- Số transaction chưa được áp dụng.
+- Time delay.
+- Bytes of unreceived log.
+- Unflushed LSN/offset.
+- Unreplayed/unapplied LSN/offset.
+- Number of unapplied transactions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Primary:  LSN 500 --------------------> LSN 560
 Replica:  LSN 500 ------> LSN 530
                          |
-                         +-- còn thiếu 30 đơn vị log
+                         +-- missing 30 log units
 ~~~
 
-Client vừa cập nhật hồ sơ trên primary rồi chuyển sang đọc từ replica có thể thấy hồ sơ cũ. Đây là read-after-write inconsistency nếu ứng dụng kỳ vọng đọc thấy ngay thay đổi của chính mình.
+A client who updates their profile on the primary and then reads from a replica may see the old profile. This is a read-after-write inconsistency if the application expects users to immediately see their own changes.
 
-Một số cách xử lý:
+Common mitigations:
 
-1. Gửi các lần đọc sau ghi đến primary trong một khoảng thời gian.
-2. Gắn session token/LSN vào response ghi; replica chỉ phục vụ read khi đã replay ít nhất đến mốc đó.
-3. Dùng session affinity để một phiên đọc từ replica có đủ độ mới.
-4. Trả trạng thái pending hoặc dữ liệu từ cache của client cho đến khi replica bắt kịp.
+1. Route reads to the primary for a window after a write.
+2. Return a session token / LSN with the write response; replicas serve reads only after replaying at least that position.
+3. Use session affinity so a session reads from a sufficiently fresh replica.
+4. Render pending state or client-cached data until the replica catches up.
 
-Không nên chờ replica theo một khoảng sleep cố định rồi giả định đã bắt kịp. Cần kiểm tra replication position hoặc dùng API consistency token của database.
+Do not sleep for a fixed delay and assume the replica caught up. Check replication position or use the database's consistency-token API.
 
-## 8. Quorum đọc/ghi và giới hạn của phép cộng R + W
+## 8. Read/Write Quorums and Limits of the R + W Formula
 
-Trong một hệ có N replica, một số thiết kế dùng:
+In an N-replica system, some designs configure:
 
-- W: số replica cần xác nhận write.
-- R: số replica được hỏi khi read.
+- W: replicas required to acknowledge a write.
+- R: replicas queried on a read.
 
-Điều kiện số học R + W > N làm hai tập quorum giao nhau trong một cấu hình replica cố định. W > N/2 cũng làm hai quorum ghi có giao nhau.
+The arithmetic condition `R + W > N` makes read and write quorum sets intersect under a fixed replica configuration. `W > N/2` also ensures any two write quorums intersect.
 
-Tuy nhiên, giao nhau không tự bảo đảm linearizability. Cần thêm:
+However, intersection alone does not guarantee linearizability. You still need:
 
-- Cách xác định version mới nhất.
-- Cách xử lý concurrent write và conflict.
-- Cách xử lý replica lỗi hoặc membership thay đổi.
-- Read repair hoặc anti-entropy.
-- Quy tắc commit và durability.
-- Một thuật toán bảo đảm thứ tự ghi nếu cần strong consistency.
+- A rule to identify the newest version.
+- Concurrent write and conflict handling.
+- Handling for failed replicas or membership changes.
+- Read repair or anti-entropy.
+- Commit and durability rules.
+- An algorithm enforcing write order when strong consistency is needed.
 
-Quorum là thành phần của giao thức, không phải phép cộng đơn giản thay thế cho protocol correctness.
+Quorums are a protocol building block, not a simple arithmetic substitute for protocol correctness.
 
-## 9. Transaction isolation là gì?
+## 9. What Is Transaction Isolation?
 
-Transaction là một nhóm thao tác đọc/ghi được database xử lý theo một đơn vị logic. Khi nhiều transaction chạy đồng thời, database cần quyết định chúng có thể nhìn thấy các thay đổi của nhau ra sao.
+A transaction is a group of read/write operations processed by a database as one logical unit. When multiple transactions execute concurrently, the database must govern how they see each other's changes.
 
-**Transaction isolation** định nghĩa mức độ tách biệt giữa các transaction đồng thời. Mục tiêu là ngăn các lịch thực thi gây ra trạng thái không hợp lệ hoặc khó dự đoán, đồng thời cho phép concurrency để tăng throughput.
+**Transaction isolation** defines the degree of separation among concurrent transactions. The goal is to prevent execution schedules that produce invalid or unpredictable states while allowing concurrency for throughput.
 
-Ví dụ, hai transaction cùng đọc số lượng hàng tồn là 1:
+For example, two transactions both read an inventory count of 1:
 
-- T1 kiểm tra còn hàng rồi tạo đơn.
-- T2 cũng kiểm tra còn hàng rồi tạo đơn.
-- Cả hai cùng giảm tồn kho.
+- T1 checks stock > 0 and creates an order.
+- T2 also checks stock > 0 and creates an order.
+- Both decrement inventory.
 
-Nếu database không kiểm soát xung đột phù hợp, cả hai có thể cùng bán một sản phẩm cuối cùng. Đây là vấn đề concurrency/isolation, dù tất cả thao tác diễn ra trên một primary duy nhất và replication không liên quan.
+Without proper conflict control, both can sell the last unit. This is a concurrency/isolation issue, even if everything runs on a single primary with no replication involved.
 
-## 10. Các anomaly phổ biến
+## 10. Common Anomalies
 
-### Dirty read
+### Dirty Read
 
-Transaction T2 đọc dữ liệu do T1 ghi nhưng T1 chưa commit. Nếu T1 rollback, T2 đã đọc một giá trị không bao giờ trở thành trạng thái commit.
+Transaction T2 reads data written by T1 before T1 commits. If T1 rolls back, T2 has read a value that never became committed state.
 
 ~~~text
 T1: UPDATE balance = 50
@@ -214,63 +214,63 @@ T2: SELECT balance -> 50
 T1: ROLLBACK
 ~~~
 
-T2 đã thấy dữ liệu chưa commit.
+T2 saw uncommitted data.
 
-### Non-repeatable read
+### Non-Repeatable Read
 
-T1 đọc cùng một hàng hai lần, nhưng giữa hai lần đọc T2 cập nhật và commit hàng đó. T1 nhận hai giá trị khác nhau.
+T1 reads the same row twice, and between the two reads T2 updates and commits that row. T1 observes two different values.
 
-### Phantom read
+### Phantom Read
 
-T1 truy vấn một tập hàng theo điều kiện. T2 thêm hoặc xóa hàng thỏa điều kiện rồi commit. Khi T1 chạy lại truy vấn, tập kết quả thay đổi.
+T1 queries a set of rows matching a predicate. T2 inserts or deletes rows matching that predicate and commits. When T1 reruns the query, the result set changes.
 
-### Lost update
+### Lost Update
 
-Hai transaction cùng đọc một giá trị, tính toán độc lập và ghi lại. Ghi của transaction sau có thể ghi đè kết quả của transaction trước.
+Two transactions read the same value, compute independently, and write back. The later write overwrites the earlier transaction's update.
 
-### Write skew
+### Write Skew
 
-Hai transaction đọc cùng một snapshot và cập nhật các hàng khác nhau, nhưng kết hợp hai thay đổi làm vi phạm invariant chung.
+Two transactions read the same snapshot and update different rows, yet combining both changes violates a shared invariant.
 
-Ví dụ có hai bác sĩ A và B đang trực, quy tắc yêu cầu luôn có ít nhất một bác sĩ trực. T1 đọc cả hai đang trực rồi cho A nghỉ; T2 cũng đọc snapshot đó rồi cho B nghỉ. Hai transaction cập nhật hai hàng khác nhau nên có thể cùng commit dưới snapshot isolation, làm không còn ai trực.
+For example, doctors A and B are both on call, and a rule requires at least one doctor on call. T1 reads both on call and takes A off call; T2 reads the same snapshot and takes B off call. Because they update different rows, both can commit under snapshot isolation, leaving nobody on call.
 
-### Read skew
+### Read Skew
 
-Transaction đọc nhiều giá trị liên quan ở những thời điểm không nhất quán. Ví dụ đọc số dư A trước khi chuyển tiền và số dư B sau khi chuyển tiền, khiến tổng tạm thời không khớp.
+A transaction reads related values at inconsistent points in time—for example, reading account A before a transfer and account B after the transfer, causing the temporary sum to mismatch.
 
-Các anomaly cụ thể phụ thuộc database, isolation level và implementation. Cùng một tên isolation level có thể có khác biệt giữa các hệ quản trị.
+Exact anomalies depend on the database, isolation level, and implementation. Identically named isolation levels can differ across database engines.
 
-## 11. Các mức isolation thường gặp trong SQL
+## 11. Common Isolation Levels in SQL
 
-SQL định nghĩa các mức isolation tiêu chuẩn, nhưng database có thể triển khai bằng locking, MVCC hoặc kết hợp.
+SQL defines standard isolation levels, though databases implement them using locking, MVCC, or a hybrid.
 
-| Mức | Bảo đảm khái quát | Anomaly còn có thể gặp |
+| Level | General guarantee | Anomalies that may still occur |
 |---|---|---|
-| Read Uncommitted | Có thể đọc dữ liệu chưa commit | Dirty read và các anomaly khác |
-| Read Committed | Mỗi câu lệnh đọc dữ liệu đã commit tại thời điểm đọc | Non-repeatable read, phantom và lost update tùy implementation |
-| Repeatable Read | Các hàng đã đọc được bảo vệ/nhìn nhất quán trong transaction theo semantics của DB | Phantom hoặc write skew có thể còn tùy DB |
-| Snapshot Isolation | Transaction đọc từ một snapshot nhất quán; nhiều implementation phát hiện xung đột ghi trên cùng hàng | Write skew và một số serialization anomaly vẫn có thể xảy ra |
-| Serializable | Kết quả tương đương một thứ tự tuần tự của các transaction | Database có thể abort/retry transaction để giữ tính tương đương |
+| Read Uncommitted | Can read uncommitted data | Dirty reads and other anomalies |
+| Read Committed | Each statement reads committed data as of read time | Non-repeatable reads, phantoms, and lost updates depending on implementation |
+| Repeatable Read | Read rows remain consistent within the transaction per DB semantics | Phantoms or write skew may remain depending on DB |
+| Snapshot Isolation | Transaction reads from a consistent snapshot; many implementations detect write-write conflicts on the same row | Write skew and certain serialization anomalies can still occur |
+| Serializable | Outcome equivalent to a serial order of transactions | Database may abort/retry transactions to preserve equivalence |
 
-Đây là bảng khái quát, không thay thế tài liệu cụ thể của PostgreSQL, MySQL/InnoDB, SQL Server, Oracle hoặc hệ quản trị khác.
+This table is a high-level summary and does not replace specific documentation for PostgreSQL, MySQL/InnoDB, SQL Server, Oracle, or other engines.
 
 ### Read Committed
 
-Mỗi statement thường nhìn thấy dữ liệu đã commit trước thời điểm statement bắt đầu hoặc theo snapshot của statement. Hai SELECT trong cùng transaction có thể thấy hai phiên bản khác nhau nếu transaction khác commit giữa chúng.
+Each statement generally sees data committed before the statement started or per statement snapshot. Two SELECTs in the same transaction can see different versions if another transaction commits in between.
 
 ### Repeatable Read
 
-Mục tiêu là bảo đảm transaction đọc lại cùng dữ liệu đã đọc vẫn thấy phiên bản ổn định theo semantics của hệ quản trị. Cách xử lý phantom và write skew khác nhau theo implementation.
+Aims to ensure rereading the same data within a transaction sees a stable version per the DBMS's semantics. Phantom and write-skew behavior varies by engine.
 
 ### Serializable
 
-Database bảo đảm các transaction đồng thời có kết quả tương đương với một lịch thực thi tuần tự. Cơ chế có thể khóa, phát hiện xung đột hoặc kiểm tra dependency. Transaction có thể bị abort và ứng dụng cần retry toàn bộ transaction khi nhận serialization failure.
+The database ensures concurrent transactions produce results equivalent to some serial execution schedule. Mechanisms may use locks, conflict detection, or dependency tracking. Transactions may abort, requiring applications to retry the entire transaction upon serialization failures.
 
-## 12. MVCC và snapshot
+## 12. MVCC and Snapshots
 
-**Multi-Version Concurrency Control (MVCC)** lưu nhiều phiên bản của một hàng để reader có thể đọc snapshot phù hợp trong khi writer tạo phiên bản mới.
+**Multi-Version Concurrency Control (MVCC)** retains multiple versions of a row so readers can read an appropriate snapshot while writers create new versions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Row account_1:
@@ -281,67 +281,67 @@ Transaction Tread started before v2 commit -> may read v1
 Transaction Tnew started after v2 commit  -> may read v2
 ~~~
 
-MVCC giảm việc reader và writer chặn nhau trong nhiều workload. Tuy nhiên, MVCC không tự làm mọi transaction Serializable. Snapshot isolation có thể cho phép write skew; mức Serializable thường cần kiểm soát dependency bổ sung hoặc cơ chế khác.
+MVCC reduces reader-writer blocking across many workloads. However, MVCC does not automatically make all transactions Serializable. Snapshot isolation can allow write skew; Serializable typically requires extra dependency checks or another mechanism.
 
-**Snapshot Isolation (SI)** thường cấp cho transaction một snapshot nhất quán tại thời điểm bắt đầu (hoặc một mốc snapshot do engine xác định). Các transaction có thể đọc song song từ snapshot của mình; khi hai transaction cùng ghi một hàng, nhiều implementation sẽ phát hiện xung đột và abort một transaction. Nhưng nếu chúng ghi các hàng khác nhau trong khi cùng dựa trên một invariant chung, cả hai vẫn có thể commit và tạo write skew. SI vì thế mạnh hơn Read Committed trong nhiều tình huống đọc lặp, nhưng không tương đương Serializable.
+**Snapshot Isolation (SI)** generally assigns a transaction a consistent snapshot at its start (or an engine-defined snapshot point). Transactions read concurrently from their own snapshots; when two transactions write the same row, many implementations detect the conflict and abort one. Yet if they write different rows while relying on a shared invariant, both can commit and cause write skew. SI is therefore stronger than Read Committed for many repeated-read cases, yet not equivalent to Serializable.
 
-MVCC trong một database cũng khác với replication: nhiều phiên bản phục vụ snapshot của transaction là vấn đề concurrency control; nhiều replica giữ bản sao dữ liệu là vấn đề phân phối dữ liệu.
+MVCC inside a single database also differs from replication: multiple versions serving transaction snapshots are a concurrency control mechanism; multiple replicas holding copies of data are a data distribution mechanism.
 
-## 13. Serializability và linearizability không giống nhau
+## 13. Serializability and Linearizability Are Not the Same
 
-Hai thuật ngữ đều nói về thứ tự nhưng bảo vệ những điều khác nhau:
+Both terms concern ordering, yet they protect different things:
 
-| Thuộc tính | Đơn vị được sắp thứ tự | Yêu cầu chính |
+| Property | Unit ordered | Key requirement |
 |---|---|---|
-| Serializability | Transaction | Kết quả tương đương một thứ tự tuần tự của transaction |
-| Linearizability | Thao tác đọc/ghi trên đối tượng | Mỗi thao tác có điểm hiệu lực giữa invocation/response và tôn trọng real-time order |
-| Strict serializability | Transaction | Serializability cộng với việc bảo toàn thứ tự thời gian thực giữa transaction |
+| Serializability | Transactions | Outcome equivalent to some serial order of transactions |
+| Linearizability | Read/write operations on an object | Each operation takes effect between invocation/response and respects real-time order |
+| Strict serializability | Transactions | Serializability plus preserving real-time order across transactions |
 
-Một database đơn nút có thể cung cấp Serializable transaction nhưng không có replica. Một hệ replication linearizable vẫn cần định nghĩa transaction semantics; linearizability của thao tác đơn không tự bảo đảm một transaction nhiều bước là Serializable nếu transaction không được bao phủ bởi protocol phù hợp.
+A single-node database can offer Serializable transactions without having replicas. A linearizable replication system still needs transaction semantics; linearizability of individual operations does not automatically make a multi-step transaction Serializable unless the transaction is governed by an appropriate protocol.
 
-Strong replica consistency và strong transaction isolation có thể cùng cần thiết, nhưng không thể thay thế cho nhau.
+Strong replica consistency and strong transaction isolation may both be required, yet neither substitutes for the other.
 
-## 14. Hai trục độc lập: replica consistency và transaction isolation
+## 14. Two Orthogonal Axes: Replica Consistency and Transaction Isolation
 
-Có thể xem chất lượng database theo hai trục:
+Database behavior can be viewed along two axes:
 
-| | Isolation yếu | Isolation mạnh |
+| | Weak isolation | Strong isolation |
 |---|---|---|
-| Replica consistency yếu | Transaction có thể gặp anomaly và replica có thể trả dữ liệu cũ/phân kỳ | Transaction trên một node có thể Serializable, nhưng đọc qua replica trễ vẫn có thể cũ |
-| Replica consistency mạnh | Các replica phối hợp thứ tự đọc/ghi tốt, nhưng transaction đồng thời vẫn có thể gây anomaly theo isolation level | Cả thứ tự replica và tương tác transaction đều được kiểm soát theo mục tiêu mạnh |
+| Weak replica consistency | Transactions can hit anomalies and replicas can return stale/divergent data | Single-node transactions may be Serializable, yet reads from lagging replicas can still be stale |
+| Strong replica consistency | Replicas coordinate read/write ordering well, yet concurrent transactions can still trigger anomalies per isolation level | Both replica ordering and transaction interactions are strongly controlled |
 
-Ví dụ cụ thể:
+Concrete examples:
 
-- **Replica mạnh, isolation yếu:** primary và replica tuân theo một thứ tự cập nhật đồng nhất, nhưng database chạy Read Committed và hai transaction vẫn có thể gặp lost update nếu ứng dụng dùng read-modify-write không được bảo vệ.
-- **Isolation mạnh, replica yếu:** transaction trên primary chạy Serializable, nhưng ứng dụng đọc từ async replica nên có thể thấy trạng thái cũ so với một commit vừa hoàn tất.
-- **Cả hai mạnh:** transaction được thực thi theo semantics Serializable/strict serializable và các read/write phân tán tuân thủ linearizable hoặc mô hình mạnh đã công bố.
-- **Cả hai yếu:** có thể vừa thấy dữ liệu cũ trên replica vừa gặp anomaly do transaction concurrency.
+- **Strong replicas, weak isolation:** primary and replicas follow an identical commit order, yet the database runs Read Committed and two transactions can hit lost updates if the app uses unprotected read-modify-write.
+- **Strong isolation, weak replicas:** transactions on the primary run Serializable, yet the app reads from an async replica and sees stale state relative to a just-completed commit.
+- **Both strong:** transactions run under Serializable / strict serializable semantics and distributed reads/writes obey linearizable or declared strong guarantees.
+- **Both weak:** clients can observe both stale replica data and transaction concurrency anomalies.
 
-Không thể suy ra một trục từ trục còn lại.
+You cannot infer one axis from the other.
 
-## 15. Ví dụ 1: replica trễ không phải dirty read
+## 15. Example 1: A Lagging Replica Is Not a Dirty Read
 
-Giả sử:
+Suppose:
 
-1. T1 cập nhật tên khách hàng từ Lan thành Linh.
-2. T1 commit trên primary.
-3. Replica R1 chưa replay log mới.
-4. Client đọc từ R1 và nhận tên Lan.
+1. T1 updates customer name from Lan to Linh.
+2. T1 commits on the primary.
+3. Replica R1 has not yet replayed the new log.
+4. A client reads from R1 and receives Lan.
 
-Đây là stale read do replication lag. Giá trị Lan có thể là một phiên bản đã commit trước đó; nó không phải dữ liệu chưa commit.
+This is a stale read caused by replication lag. The value Lan was a previously committed version; it is not uncommitted data.
 
-Dirty read lại là trường hợp client thấy một thay đổi chưa commit, có thể bị rollback. Hai trường hợp có ý nghĩa khác nhau:
+A dirty read is when a client observes an uncommitted change that may later roll back. The two phenomena have different causes:
 
-| Hiện tượng | Nguồn gốc | Ví dụ |
+| Phenomenon | Origin | Example |
 |---|---|---|
-| Stale read | Replica chưa nhận/apply phiên bản mới | R1 trả về Lan sau khi primary đã commit Linh |
-| Dirty read | Isolation cho phép thấy dữ liệu chưa commit | T2 thấy Linh trước khi T1 commit; T1 sau đó rollback |
+| Stale read | Replica has not received/applied the newer version | R1 returns Lan after primary already committed Linh |
+| Dirty read | Isolation permits seeing uncommitted data | T2 sees Linh before T1 commits; T1 then rolls back |
 
-## 16. Ví dụ 2: replica mạnh không ngăn write skew
+## 16. Example 2: Strong Replicas Do Not Prevent Write Skew
 
-Giả sử database dùng một cơ chế replication đồng bộ, mọi replica đều nhận cùng lịch sử commit theo thứ tự nhất quán. Nhưng transaction engine dùng Snapshot Isolation.
+Suppose a database uses synchronous replication so every replica receives the exact same commit history in consistent order. Yet the transaction engine uses Snapshot Isolation.
 
-Hai transaction cùng đọc bảng lịch trực:
+Two transactions concurrently read the on-call schedule table:
 
 ~~~text
 Initial state: Doctor A on_call = true
@@ -358,117 +358,117 @@ T1 commits
 T2 commits (different rows; no write-write conflict)
 ~~~
 
-Các replica có thể sao chép chính xác cả hai commit. Dữ liệu sau replication nhất quán giữa các replica nhưng invariant nghiệp vụ đã bị vi phạm. Đây là write skew do isolation, không phải replication divergence.
+Replicas accurately replicate both commits. Post-replication data matches across all replicas, yet the business invariant is broken. This is write skew due to isolation, not replication divergence.
 
-Để ngăn anomaly, có thể dùng Serializable, khóa một hàng đại diện cho invariant, hoặc thiết kế constraint/transaction phù hợp với database.
+To prevent the anomaly, use Serializable isolation, lock a row representing the invariant, or design database constraints/transactions appropriately.
 
-## 17. Ví dụ 3: Serializable transaction nhưng đọc replica cũ
+## 17. Example 3: Serializable Transaction Yet Reading from a Stale Replica
 
-Giả sử primary thực thi transaction Serializable:
+Suppose the primary runs a Serializable transaction:
 
-1. T1 chuyển 20 đơn vị từ A sang B và commit.
-2. Primary có A=80, B=70.
-3. Replica R2 chưa replay transaction, vẫn có A=100, B=50.
-4. Một client đọc cả hai số dư từ R2 và nhận tổng 150, nhưng từng số dư chưa phản ánh giao dịch mới.
+1. T1 transfers 20 units from A to B and commits.
+2. Primary holds A=80, B=70.
+3. Replica R2 has not replayed the transaction and still holds A=100, B=50.
+4. A client reads both balances from R2 and sees total 150, though individual balances do not reflect the new transfer.
 
-Transaction trên primary có thể hoàn toàn Serializable. Client vẫn thấy trạng thái cũ do read routing sang replica trễ. Nếu client đọc A từ primary và B từ replica, nó thậm chí có thể ghép hai phiên bản khác thời điểm và nhận một tổ hợp không tương ứng với snapshot nhất quán.
+The transaction on the primary may be completely Serializable. The client still sees stale state due to read routing to a lagging replica. If the client reads A from the primary and B from the replica, it could even combine two different points in time and observe a combination matching no consistent snapshot.
 
-Muốn đọc một tập dữ liệu nhất quán, cần dùng cùng snapshot/transaction semantics trên một nguồn có bảo đảm phù hợp, hoặc dùng replica có thể phục vụ tại một consistency point đã xác định.
+To read a consistent data set, use consistent snapshot/transaction semantics on a source with suitable guarantees, or a replica capable of serving at a defined consistency point.
 
-## 18. Read routing: primary, replica và session
+## 18. Read Routing: Primary, Replicas, and Sessions
 
-Read routing quyết định client đọc từ đâu:
+Read routing determines where clients read from:
 
-- **Read from primary:** thường thấy các commit đã được primary xác nhận theo semantics của primary, nhưng tăng tải đọc trên primary.
-- **Read from any replica:** mở rộng throughput nhưng có thể trả dữ liệu cũ nếu replica lag.
-- **Read from replica with consistency token:** replica chỉ phục vụ khi đạt mốc log/session cần thiết.
-- **Session stickiness:** giữ một phiên đọc/ghi trên cùng node hoặc đảm bảo node được chọn có đủ phiên bản.
+- **Read from primary:** generally sees commits acknowledged by the primary per primary semantics, at the cost of higher read load on the primary.
+- **Read from any replica:** scales throughput, but can return stale data when replicas lag.
+- **Read from replica with consistency token:** replica serves only once it reaches the required log/session mark.
+- **Session stickiness:** pins a read/write session to the same node or ensures the selected node is sufficiently fresh.
 
-Một ứng dụng có thể chọn chính sách theo loại truy vấn:
+Applications can pick policies per query type:
 
-| Truy vấn | Chính sách gợi ý |
+| Query | Suggested policy |
 |---|---|
-| Hiển thị hồ sơ ngay sau khi người dùng cập nhật | Primary hoặc read-your-writes token |
-| Báo cáo tổng hợp chấp nhận trễ vài giây | Replica với bounded staleness |
-| Kiểm tra số dư trước giao dịch | Transaction có isolation phù hợp và nguồn đọc có consistency phù hợp |
-| Feed xã hội có thể hội tụ dần | Causal/session consistency có thể đủ tùy trải nghiệm |
-| Kiểm tra invariant quan trọng | Nguồn và transaction semantics mạnh, không đọc tùy ý từ replica trễ |
+| Show profile immediately after user edits it | Primary or read-your-writes token |
+| Aggregate report tolerating a few seconds delay | Replica with bounded staleness |
+| Balance check before transfer | Transaction with proper isolation and consistent read source |
+| Social feed able to converge gradually | Causal/session consistency may suffice depending on UX |
+| Critical invariant check | Strong source and transaction semantics; avoid arbitrary lagging replica reads |
 
-Chính sách cần được ghi rõ ở API/service contract, không để mỗi endpoint tự chọn ngẫu nhiên.
+Policies must be specified clearly in API/service contracts rather than chosen ad hoc per endpoint.
 
-## 19. Đọc nhiều hàng cần một snapshot nhất quán
+## 19. Reading Multiple Rows Needs a Consistent Snapshot
 
-Ngay cả khi từng lần đọc riêng lẻ là linearizable, một chuỗi nhiều lần đọc không nhất thiết tạo thành một snapshot chung nếu giữa các lần đọc có ghi mới.
+Even if each individual read is linearizable, a sequence of separate reads does not automatically form a shared snapshot if writes occur in between.
 
-Ví dụ:
+Example:
 
-1. Client đọc A=100.
-2. Transaction chuyển 20 từ A sang B và commit.
-3. Client đọc B=70.
+1. Client reads A=100.
+2. A transaction transfers 20 from A to B and commits.
+3. Client reads B=70.
 
-Client ghép A cũ và B mới, tạo tổng 170 trong khi tổng thực tế luôn là 150. Đây là read skew do các lần đọc không cùng snapshot.
+The client mixes old A and new B, getting a sum of 170 when the true total is always 150. This is read skew from reading across different snapshots.
 
-Một transaction read-only với snapshot ổn định có thể giải quyết vấn đề ở tầng isolation. Nhưng nếu snapshot được lấy từ một replica chưa đồng bộ đến mốc mong muốn, dữ liệu vẫn có thể cũ so với primary. Vì vậy, cần cả snapshot isolation và replica freshness phù hợp.
+A read-only transaction with a stable snapshot solves this at the isolation layer. Still, if the snapshot is taken on a replica not caught up to the desired point, the data can still be stale relative to the primary. Hence both snapshot isolation and appropriate replica freshness are needed.
 
-## 20. Transaction isolation trên nhiều replica hoặc shard
+## 20. Transaction Isolation Across Multiple Replicas or Shards
 
-Trong database phân mảnh, một transaction có thể đọc/ghi nhiều shard. Isolation cần điều phối xung đột giữa các shard, còn replication cần sao chép log của từng shard.
+In a sharded database, one transaction can read/write multiple shards. Isolation must coordinate conflicts across shards, while replication copies each shard's log.
 
-Các cơ chế có thể gồm:
+Mechanisms may include:
 
 - Distributed locking.
-- Two-phase commit (2PC) để thống nhất commit/abort giữa participant.
-- Distributed timestamp hoặc snapshot timestamp.
-- Serializable validation trên các shard.
-- Consensus để thống nhất log/leader của từng shard.
+- Two-phase commit (2PC) to agree on commit/abort across participants.
+- Distributed timestamps or snapshot timestamps.
+- Serializable validation across shards.
+- Consensus to agree on each shard's log/leader.
 
-**Atomic commit không đồng nghĩa transaction isolation.** 2PC có thể bảo đảm các participant cùng commit hoặc cùng abort, nhưng riêng 2PC không ngăn mọi anomaly do các transaction đồng thời. Isolation cần protocol concurrency control phù hợp.
+**Atomic commit does not equal transaction isolation.** 2PC ensures participants either all commit or all abort, yet 2PC alone does not prevent all concurrency anomalies across transactions. Isolation requires an appropriate concurrency control protocol.
 
-Tương tự, consensus trên từng shard giúp replica của shard thống nhất log, nhưng không tự tạo một snapshot toàn cục nhất quán cho transaction đọc nhiều shard.
+Similarly, consensus within each shard keeps that shard's replicas agreed on its log, yet does not automatically provide a globally consistent snapshot for transactions spanning multiple shards.
 
-## 21. Replication và durability
+## 21. Replication and Durability
 
-Durability trả lời câu hỏi: sau khi commit được xác nhận, dữ liệu có tồn tại qua sự cố theo hợp đồng hệ thống không?
+Durability answers: once a commit is acknowledged, will the data survive failures per the system contract?
 
-Replication có thể hỗ trợ durability bằng cách lưu log trên nhiều node, nhưng cần xác định:
+Replication can aid durability by storing logs across multiple nodes, yet you must clarify:
 
-- Commit chờ bao nhiêu replica?
-- Replica ACK khi nhận hay khi flush?
-- Primary có thể xác nhận khi mất quorum không?
-- Failover chọn replica nào?
-- Có thể mất các ghi đã ACK trong một failure mode nào không?
+- How many replicas must commit wait for?
+- Do replicas ACK upon receive or upon flush?
+- Can the primary acknowledge when quorum is lost?
+- Which replica is chosen on failover?
+- Can acknowledged writes be lost under any failure mode?
 
-Transaction isolation không bảo đảm durability. Một transaction Serializable vẫn có thể mất sau crash nếu commit chưa được lưu bền vững theo cam kết.
+Transaction isolation does not guarantee durability. Even a Serializable transaction can be lost after a crash if the commit was not persisted per durability commitments.
 
-Replica consistency cũng không tự bảo đảm backup. Nếu một thao tác xóa nhầm được replicate đến mọi node, mọi replica có thể nhất quán với nhau nhưng dữ liệu vẫn mất. Backup và point-in-time recovery giải quyết bài toán khác.
+Nor does replica consistency guarantee backups. If an accidental delete replicates to all nodes, all replicas stay consistent with one another while the data is gone. Backups and point-in-time recovery solve a different problem.
 
-## 22. Các tình huống lỗi và điều cần phân biệt
+## 22. Failure Scenarios and What to Distinguish
 
-| Tình huống | Vấn đề chính | Câu hỏi cần kiểm tra |
+| Scenario | Primary issue | Questions to check |
 |---|---|---|
-| Primary commit, replica chưa nhận log | Replication lag | Read có được phép stale không? |
-| Transaction đọc dữ liệu chưa commit | Isolation | Isolation level có cho dirty read không? |
-| Hai transaction cập nhật hàng khác nhau, phá invariant chung | Isolation | Có write skew/serialization anomaly không? |
-| Client đọc từ hai replica khác nhau và thấy phiên bản lùi | Session/replica consistency | Có monotonic reads/read-your-writes không? |
-| Hai leader ghi độc lập khi partition | Replication/conflict control | Có quorum, fencing hoặc conflict resolution không? |
-| Transaction nhiều shard commit một phần | Atomic commit/durability | Có distributed commit protocol không? |
-| Commit đã xác nhận nhưng mất sau crash | Durability | ACK/flush/replication contract là gì? |
-| Hai lần SELECT trong transaction thấy snapshot khác | Isolation | Isolation level và MVCC snapshot semantics ra sao? |
+| Primary commits, replica has not received log | Replication lag | Are stale reads allowed? |
+| Transaction reads uncommitted data | Isolation | Does the isolation level permit dirty reads? |
+| Two transactions update different rows, breaking shared invariant | Isolation | Is there write skew or a serialization anomaly? |
+| Client reads from different replicas and sees version regress | Session/replica consistency | Are monotonic reads / read-your-writes enforced? |
+| Two leaders write independently during partition | Replication/conflict control | Are quorums, fencing, or conflict resolution in place? |
+| Multi-shard transaction partially commits | Atomic commit/durability | Is a distributed commit protocol used? |
+| Acknowledged commit lost after crash | Durability | What is the ACK/flush/replication contract? |
+| Two SELECTs in one transaction see different snapshots | Isolation | What are the isolation level and MVCC snapshot semantics? |
 
-Phân loại đúng giúp chọn đúng biện pháp. Tăng isolation không sửa được routing đến replica quá cũ; tăng replication không sửa được write skew trong transaction engine.
+Accurate classification leads to the right fix. Raising isolation does not fix routing to an overly stale replica; tightening replication does not fix write skew inside the transaction engine.
 
-## 23. Thiết kế API với consistency requirement rõ ràng
+## 23. Designing APIs with Explicit Consistency Requirements
 
-Thay vì dùng một nhãn chung như strong consistency, API có thể mô tả yêu cầu cụ thể:
+Instead of vague labels like "strong consistency," APIs can specify concrete requirements:
 
-- Read-your-writes cho phiên vừa cập nhật.
-- Monotonic reads để client không thấy dữ liệu lùi.
-- Bounded staleness tối đa theo thời gian hoặc log position.
-- Linearizable read cho thao tác cần trạng thái mới nhất.
-- Snapshot read cho nhiều truy vấn cần cùng một điểm nhìn.
-- Serializable transaction cho cập nhật có invariant liên hàng.
+- Read-your-writes for a session that just updated data.
+- Monotonic reads so clients never see regressed data.
+- Bounded staleness up to a time or log-position limit.
+- Linearizable reads for operations requiring the newest state.
+- Snapshot reads for multiple queries needing a shared point-in-time view.
+- Serializable transactions for updates with cross-row invariants.
 
-Ví dụ API cập nhật hồ sơ có thể trả về một consistency token:
+For example, a profile-update API can return a consistency token:
 
 ~~~json
 {
@@ -477,27 +477,27 @@ Ví dụ API cập nhật hồ sơ có thể trả về một consistency token:
 }
 ~~~
 
-Client gửi token trong lần đọc sau. Service có thể chờ replica đạt position đó hoặc route đến primary. Token là minh họa; định dạng và semantics thực tế phụ thuộc database.
+The client passes the token on the next read. The service can wait for a replica to reach that position or route to the primary. This token is illustrative; actual format and semantics depend on the database.
 
-## 24. Chọn isolation level theo invariant
+## 24. Choosing Isolation Levels by Invariant
 
-Không nên chọn Serializable cho mọi thao tác chỉ vì đó là mức mạnh nhất, cũng không nên chọn Read Committed chỉ vì throughput cao. Hãy xác định invariant:
+Do not pick Serializable for everything just because it is strongest, nor Read Committed just for throughput. Identify invariants first:
 
-- Mỗi đơn hàng chỉ được trừ tồn kho nếu tồn kho đủ.
-- Tổng tiền chuyển giữa hai tài khoản phải được bảo toàn.
-- Luôn có ít nhất một người trực.
-- Một mã định danh chỉ được cấp một lần.
-- Một reservation không được vượt quá capacity.
+- An order may decrement inventory only if sufficient stock exists.
+- The sum transferred between two accounts must be conserved.
+- At least one person must always remain on call.
+- An identifier must be issued only once.
+- A reservation must never exceed capacity.
 
-Sau đó xác định các transaction có thể xung đột trên hàng, predicate hoặc aggregate nào. Dùng unique constraint, check constraint, row lock, optimistic version hoặc Serializable tùy trường hợp.
+Then identify which rows, predicates, or aggregates concurrent transactions can conflict on. Use unique constraints, check constraints, row locks, optimistic versioning, or Serializable as appropriate.
 
-Một số invariant có thể được bảo vệ bằng constraint ở database, hiệu quả và rõ ràng hơn việc dựa vào code đọc-kiểm tra-ghi không khóa.
+Some invariants are best enforced directly via database constraints, which are clearer and more reliable than unlocked read-check-write application code.
 
-## 25. Kiểm thử transaction isolation
+## 25. Testing Transaction Isolation
 
-Kiểm thử isolation cần chạy nhiều transaction đồng thời với lịch xen kẽ được kiểm soát.
+Testing isolation requires running concurrent transactions with controlled interleavings.
 
-Ví dụ lost update:
+Lost update example:
 
 ~~~text
 Initial value = 10
@@ -513,167 +513,167 @@ Expected under a correct protected increment:
 value = 12 if increments are serialized (10 + 1 + 1)
 ~~~
 
-Nếu kết quả cuối là 11 hoặc 12 tùy thứ tự ghi mà một increment bị mất, ứng dụng cần atomic update, locking hoặc isolation phù hợp. Một test đơn lẻ không đủ; cần lặp lại với nhiều interleaving và kiểm tra invariant.
+If the final result is 11 or 12 depending on write order with one increment lost, the app needs atomic updates, locking, or stronger isolation. A single test run is insufficient; repeat across many interleavings and assert invariants.
 
-## 26. Kiểm thử replica consistency
+## 26. Testing Replica Consistency
 
-Kiểm thử replica consistency tập trung vào lịch sử thao tác qua các node:
+Replica consistency testing focuses on operation histories across nodes:
 
-1. Ghi một giá trị kèm request ID và thời gian bắt đầu/kết thúc.
-2. Chờ response commit.
-3. Đọc ngay từ primary và từng replica.
-4. Ghi nhận phiên bản/LSN và kết quả.
-5. Thử đọc đồng thời trong lúc replication lag hoặc network partition.
-6. Kiểm tra read-your-writes, monotonic reads và giới hạn staleness theo hợp đồng.
-7. Thử failover và xác minh các write đã ACK còn tồn tại theo durability contract.
+1. Write a value along with a request ID and start/end times.
+2. Wait for the commit response.
+3. Read immediately from the primary and each replica.
+4. Record versions/LSNs and results.
+5. Test concurrent reads during replication lag or network partitions.
+6. Verify read-your-writes, monotonic reads, and staleness bounds per contract.
+7. Trigger failover and verify acknowledged writes survive per the durability contract.
 
-Với linearizability, cần kiểm tra lịch sử operation và real-time ordering, không chỉ so sánh snapshot cuối cùng. Với eventual consistency, cần kiểm tra hội tụ khi ngừng ghi và mạng hoạt động lại, đồng thời kiểm tra conflict resolution.
+For linearizability, verify operation histories and real-time ordering, not just final snapshots. For eventual consistency, verify convergence after writes stop and networks recover, along with conflict resolution.
 
-## 27. Observability: đo hai lớp riêng
+## 27. Observability: Measuring the Two Layers Separately
 
-Nên tách dashboard và alert cho replication với transaction isolation.
+Separate dashboards and alerts for replication versus transaction isolation.
 
-### Replica/replication metrics
+### Replica / Replication Metrics
 
-- Replication lag theo thời gian, byte và log position.
-- Received, flushed và replayed LSN/offset.
-- Số replica healthy, quorum state và leader term.
-- Read routing theo primary/replica.
-- Stale read hoặc consistency-token wait.
-- Conflict, reconciliation và anti-entropy activity.
-- Failover và dữ liệu có nguy cơ mất theo RPO.
+- Replication lag by time, bytes, and log position.
+- Received, flushed, and replayed LSN/offset.
+- Healthy replica count, quorum state, and leader term.
+- Read routing split between primary and replicas.
+- Stale reads or consistency-token wait time.
+- Conflicts, reconciliation, and anti-entropy activity.
+- Failovers and potential data loss per RPO.
 
-### Transaction/concurrency metrics
+### Transaction / Concurrency Metrics
 
-- Transaction duration và số transaction đồng thời.
-- Lock wait time, deadlock count.
-- Serialization failure và retry count.
-- Conflict/abort rate.
-- Long-running transaction và snapshot age.
-- Query latency theo isolation level.
-- Constraint violation và application invariant failure.
+- Transaction duration and concurrent transaction count.
+- Lock wait time and deadlock count.
+- Serialization failures and retry counts.
+- Conflict/abort rates.
+- Long-running transactions and snapshot age.
+- Query latency broken down by isolation level.
+- Constraint violations and application invariant failures.
 
-Một hệ thống có replication lag bằng 0 vẫn có thể có deadlock hoặc write skew. Một hệ thống không có serialization failure vẫn có thể trả stale read từ replica. Hai nhóm metrics cần được xem cùng nhau nhưng không gộp thành một chỉ số.
+A system with zero replication lag can still suffer deadlocks or write skew. A system with zero serialization failures can still serve stale reads from replicas. Both metric groups must be monitored together without conflating them into a single metric.
 
-## 28. Quy trình chẩn đoán khi client thấy dữ liệu sai
+## 28. Diagnostic Workflow When Clients See Incorrect Data
 
-Khi người dùng báo dữ liệu cũ hoặc không nhất quán, hãy thu thập:
+When users report stale or inconsistent data, collect:
 
-1. Request đã đọc/ghi vào endpoint nào?
-2. Transaction nào đã commit, isolation level nào được dùng?
-3. Read xảy ra trên primary hay replica?
-4. Replica đã nhận, flush và replay đến log position nào?
-5. Client có yêu cầu read-your-writes hoặc snapshot semantics không?
-6. Có transaction đồng thời nào cập nhật cùng hàng hoặc invariant liên quan không?
-7. Có retry, timeout hoặc commit outcome không rõ không?
-8. Có failover, partition hoặc conflict resolution gần thời điểm đó không?
+1. Which endpoint did the request read from or write to?
+2. Which transactions committed, and at what isolation level?
+3. Did the read hit the primary or a replica?
+4. What log position had the replica received, flushed, and replayed?
+5. Did the client require read-your-writes or snapshot semantics?
+6. Were concurrent transactions updating the same rows or shared invariants?
+7. Were there retries, timeouts, or uncertain commit outcomes?
+8. Did a failover, partition, or conflict resolution occur around that time?
 
-Sau đó phân loại:
+Then classify:
 
-- Giá trị cũ nhưng đã commit trước đó: kiểm tra replica lag và session guarantees.
-- Giá trị chưa commit: kiểm tra dirty-read behavior và transaction isolation.
-- Mất cập nhật: kiểm tra lost update, locking và write conflict.
-- Tập kết quả thay đổi trong cùng transaction: kiểm tra snapshot và isolation level.
-- Hai nhánh dữ liệu khác nhau: kiểm tra multi-leader, partition và conflict resolution.
+- Stale but previously committed value: check replica lag and session guarantees.
+- Uncommitted value: check dirty-read behavior and transaction isolation.
+- Lost update: check lost-update protection, locking, and write conflicts.
+- Result set changed inside the same transaction: check snapshots and isolation level.
+- Two diverging data branches: check multi-leader setup, partitions, and conflict resolution.
 
-Không nên kết luận database bị hỏng chỉ từ một read stale; cũng không nên bỏ qua anomaly nghiệp vụ chỉ vì replica cuối cùng đã hội tụ.
+Do not conclude a database is corrupted from one stale read; nor ignore a business invariant violation simply because replicas eventually converged.
 
-## 29. Ví dụ lựa chọn bảo đảm cho ứng dụng
+## 29. Example Guarantee Choices for Applications
 
 | Use case | Replica consistency | Transaction isolation |
 |---|---|---|
-| Trang hồ sơ vừa cập nhật | Read-your-writes hoặc đọc primary | Read Committed thường đủ nếu cập nhật một hàng |
-| Báo cáo phân tích trễ vài phút | Eventual/bounded staleness có thể chấp nhận | Snapshot read để báo cáo có điểm nhìn ổn định |
-| Chuyển tiền giữa hai tài khoản | Read/write route đến nguồn có consistency phù hợp; commit durability rõ | Serializable hoặc transaction/locking bảo toàn invariant |
-| Đặt chỗ cuối cùng | Strong read/write hoặc reservation protocol có quyền sở hữu rõ | Serializable/constraint/atomic conditional update |
-| Feed nhiều vùng | Causal/session consistency có thể phù hợp | Isolation theo từng thao tác ghi và quy tắc merge |
-| Counter telemetry | Eventual consistency hoặc CRDT nếu phép merge hợp lệ | Có thể dùng atomic update/sharded counter; không cần Serializable toàn cục |
+| Profile page just updated | Read-your-writes or read primary | Read Committed often suffices for single-row updates |
+| Analytics report delayed by minutes | Eventual / bounded staleness acceptable | Snapshot read so the report sees a stable point in time |
+| Transferring funds between accounts | Route reads/writes to consistent source; clear commit durability | Serializable or transactions/locking preserving invariants |
+| Booking the last available seat | Strong read/write or reservation protocol with clear ownership | Serializable / constraints / atomic conditional update |
+| Multi-region social feed | Causal/session consistency may fit | Per-write isolation plus merge rules |
+| Telemetry counters | Eventual consistency or CRDTs if mergeable | Atomic updates / sharded counters; global Serializable unnecessary |
 
-Đây là gợi ý thiết kế, không phải cấu hình mặc định cho mọi database. Cần xác minh semantics thực tế của engine và nghiệp vụ.
+These are design suggestions, not universal defaults for every database. Always verify actual engine semantics and business rules.
 
-## 30. Những hiểu nhầm thường gặp
+## 30. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Replica đồng bộ nghĩa là transaction Serializable | Replication đồng bộ không tự ngăn write skew hoặc lost update |
-| Serializable nghĩa là đọc từ replica nào cũng mới nhất | Serializable nói về transaction schedule; replica freshness là bảo đảm khác |
-| Eventual consistency nghĩa là dữ liệu có thể mất | Eventual convergence và durability là hai thuộc tính khác nhau |
-| Replica lag là dirty read | Replica lag thường trả phiên bản cũ đã commit; dirty read thấy dữ liệu chưa commit |
-| Quorum luôn bảo đảm linearizability | Còn phụ thuộc protocol, versioning, membership và quy tắc read/write |
-| 2PC bảo đảm transaction isolation | 2PC bảo đảm atomic commit; isolation cần concurrency control riêng |
-| MVCC tự động cung cấp Serializable | Snapshot isolation có thể vẫn cho write skew |
-| Linearizability và serializability là một | Một cái nói về thứ tự thao tác theo real time; một cái nói về thứ tự transaction |
-| Strong consistency là một thuật ngữ đủ rõ | Cần nêu mô hình, phạm vi và failure assumptions |
-| Backup và replication là tương đương | Xóa nhầm có thể được replicate; backup phục vụ khôi phục độc lập |
+| Synchronous replicas mean Serializable transactions | Synchronous replication does not prevent write skew or lost updates |
+| Serializable means reading any replica returns the newest data | Serializable governs transaction schedules; replica freshness is a separate guarantee |
+| Eventual consistency means data can be lost | Eventual convergence and durability are two distinct properties |
+| Replica lag is a dirty read | Replica lag typically returns an older committed version; dirty reads expose uncommitted data |
+| Quorums always guarantee linearizability | Still depends on protocol, versioning, membership, and read/write rules |
+| 2PC guarantees transaction isolation | 2PC ensures atomic commit; isolation requires separate concurrency control |
+| MVCC automatically provides Serializable | Snapshot isolation can still allow write skew |
+| Linearizability and serializability are identical | One governs real-time operation order; the other governs transaction equivalence |
+| "Strong consistency" is clear enough on its own | Must specify model, scope, and failure assumptions |
+| Backups and replication are equivalent | Accidental deletes replicate too; backups serve independent recovery |
 
-## 31. Bài tập phân loại anomaly
+## 31. Anomaly Classification Exercise
 
-Với mỗi tình huống, hãy xác định vấn đề chính là replica consistency, transaction isolation, durability hay nhiều lớp cùng lúc:
+For each scenario, identify whether the primary issue is replica consistency, transaction isolation, durability, or multiple layers:
 
-1. T1 commit trên primary; client đọc từ replica và thấy giá trị cũ.
-2. T2 đọc giá trị T1 chưa commit; sau đó T1 rollback.
-3. Hai transaction đọc cùng tồn kho rồi cùng bán sản phẩm cuối cùng.
-4. Một commit đã ACK nhưng mất sau khi primary và replica cùng gặp sự cố.
-5. Client đọc phiên bản 12 rồi chuyển sang replica trả phiên bản 10.
-6. Hai transaction cùng snapshot, cập nhật hai hàng khác nhau và làm vi phạm invariant tổng.
+1. T1 commits on primary; client reads from replica and sees old value.
+2. T2 reads a value T1 has not committed; T1 later rolls back.
+3. Two transactions read the same inventory and both sell the last item.
+4. An acknowledged commit is lost after both primary and replica fail.
+5. Client reads version 12, then switches to a replica returning version 10.
+6. Two transactions share a snapshot, update different rows, and break a sum invariant.
 
-Gợi ý:
+Hints:
 
-- (1) Replica lag/session consistency.
-- (2) Dirty read/isolation.
-- (3) Isolation và invariant nghiệp vụ.
-- (4) Durability/replication ACK contract.
-- (5) Monotonic reads/session consistency.
-- (6) Write skew/isolation.
+- (1) Replica lag / session consistency.
+- (2) Dirty read / isolation.
+- (3) Isolation and business invariants.
+- (4) Durability / replication ACK contract.
+- (5) Monotonic reads / session consistency.
+- (6) Write skew / isolation.
 
-## 32. Bài tập thiết kế
+## 32. Design Exercise
 
-Một dịch vụ đặt chỗ có primary và hai replica. Người dùng có thể đọc danh sách chỗ trống từ replica, nhưng thao tác đặt chỗ được ghi vào primary. Hai người dùng đồng thời đặt chỗ cuối cùng.
+A reservation service has a primary and two replicas. Users can browse available slots from replicas, while booking writes go to the primary. Two users concurrently book the last slot.
 
-Hãy trả lời:
+Answer:
 
-1. Replica consistency nào phù hợp cho màn hình danh sách chỗ trống?
-2. Có thể chấp nhận danh sách trễ vài giây không?
-3. Thao tác đặt chỗ cần isolation/constraint gì để không đặt trùng?
-4. Sau khi đặt thành công, làm sao bảo đảm người dùng đọc lại thấy chỗ đã đặt?
-5. Nếu primary failover ngay sau commit, durability contract nào cần kiểm tra?
+1. Which replica consistency fits the availability list screen?
+2. Is a list delayed by a few seconds acceptable?
+3. What isolation/constraints does the booking operation need to prevent double booking?
+4. After booking succeeds, how do we ensure the user sees their booked slot on reload?
+5. If the primary fails over right after commit, what durability contract must be checked?
 
-Một thiết kế có thể cho phép danh sách hiển thị stale trong giới hạn, nhưng thao tác đặt phải được xác thực nguyên tử trên nguồn có quyền ghi. Sau khi thành công, service có thể trả consistency token hoặc route lần đọc tiếp theo đến primary/replica đã bắt kịp.
+A sound design can allow the browse list to be boundedly stale, while booking must be atomically validated on the authoritative write source. After success, the service can return a consistency token or route the next read to the primary or a caught-up replica.
 
-## 33. Checklist đánh giá database
+## 33. Database Evaluation Checklist
 
-### Replica consistency
+### Replica Consistency
 
-- [ ] Mô hình là primary-replica, multi-leader hay quorum/leaderless?
-- [ ] Commit ACK khi log được nhận, flush hay apply?
-- [ ] Replica lag được đo theo received/flushed/replayed position chưa?
-- [ ] Read routing có thể trả stale read không?
-- [ ] Có read-your-writes và monotonic reads không?
-- [ ] Có bounded staleness hoặc consistency token không?
-- [ ] Quorum và conflict resolution có được mô tả rõ không?
-- [ ] Failover có bảo toàn các write đã ACK theo durability contract không?
+- [ ] Is the model primary-replica, multi-leader, or quorum/leaderless?
+- [ ] Does commit ACK occur when logs are received, flushed, or applied?
+- [ ] Is replica lag measured by received/flushed/replayed positions?
+- [ ] Can read routing return stale reads?
+- [ ] Are read-your-writes and monotonic reads supported?
+- [ ] Is bounded staleness or a consistency token available?
+- [ ] Are quorum and conflict resolution rules clearly documented?
+- [ ] Does failover preserve acknowledged writes per the durability contract?
 
-### Transaction isolation
+### Transaction Isolation
 
-- [ ] Isolation level mặc định của database là gì?
-- [ ] Có thể gặp dirty read, non-repeatable read, phantom, lost update hoặc write skew không?
-- [ ] Invariant nghiệp vụ nào cần được bảo vệ?
-- [ ] Có constraint, atomic update, row lock hoặc Serializable phù hợp không?
-- [ ] Ứng dụng xử lý serialization failure/deadlock bằng retry có giới hạn không?
-- [ ] Nhiều truy vấn cần cùng snapshot có nằm trong một transaction không?
-- [ ] Transaction dài có giữ snapshot/lock quá lâu không?
+- [ ] What is the database's default isolation level?
+- [ ] Can dirty reads, non-repeatable reads, phantoms, lost updates, or write skew occur?
+- [ ] Which business invariants must be protected?
+- [ ] Are appropriate constraints, atomic updates, row locks, or Serializable used?
+- [ ] Does the app handle serialization failures/deadlocks with bounded retries?
+- [ ] Are multiple queries needing the same snapshot wrapped in one transaction?
+- [ ] Do long transactions hold snapshots/locks too long?
 
-### End-to-end
+### End-to-End
 
-- [ ] API có công bố rõ consistency và isolation semantics không?
-- [ ] Có test lịch concurrent transaction và test replica history không?
-- [ ] Dashboard tách replication lag khỏi lock/serialization metrics không?
-- [ ] Backup/PITR có được kiểm tra độc lập với replication không?
+- [ ] Does the API clearly publish consistency and isolation semantics?
+- [ ] Are there tests for concurrent transaction schedules and replica histories?
+- [ ] Do dashboards separate replication lag from lock/serialization metrics?
+- [ ] Are backups/PITR tested independently of replication?
 
-## 34. Kết nối với thời gian, replication và đồng thời
+## 34. Connecting Time, Replication, and Concurrency
 
-Replica consistency xác định cách các bản sao quan sát thứ tự ghi và mức độ mới của dữ liệu. Transaction isolation xác định cách các transaction đồng thời nhìn thấy và thay đổi dữ liệu. Linearizability, sequential consistency, causal consistency và eventual consistency mô tả hành vi giữa các replica; Read Committed, Repeatable Read, Snapshot Isolation và Serializable mô tả tương tác giữa transaction.
+Replica consistency defines how copies observe write order and data freshness. Transaction isolation defines how concurrent transactions view and modify data. Linearizability, sequential consistency, causal consistency, and eventual consistency describe behavior across replicas; Read Committed, Repeatable Read, Snapshot Isolation, and Serializable describe interactions among transactions.
 
-Hai lớp cần phối hợp ở đường đọc/ghi. Một transaction Serializable có thể được thực thi đúng trên primary nhưng client vẫn đọc dữ liệu cũ từ replica trễ. Các replica có thể hội tụ hoàn hảo nhưng vẫn sao chép một kết quả write skew đã vi phạm invariant. Atomic commit, durability, backup và conflict resolution tiếp tục là các khía cạnh riêng cần thiết kế.
+Both layers must align along the read/write path. A Serializable transaction can execute properly on the primary while clients still read stale data from a lagging replica. Replicas can converge cleanly while still replicating a write-skew outcome that broke an invariant. Atomic commit, durability, backups, and conflict resolution remain separate design concerns.
 
-Khi đánh giá một database, hãy hỏi hai câu riêng: **các replica bảo đảm client nhìn thấy phiên bản nào và theo thứ tự nào; các transaction đồng thời được phép quan sát và tạo ra những lịch thực thi nào?** Khi câu trả lời được định nghĩa rõ cho từng API và nghiệp vụ, hệ thống mới có thể cân bằng tính đúng đắn, latency, throughput và khả năng chịu lỗi.
+When evaluating a database, ask two distinct questions: **which version and in what order do replicas guarantee clients see; and which execution schedules are concurrent transactions allowed to observe and produce?** Only when both answers are explicitly defined per API and business flow can a system balance correctness, latency, throughput, and fault tolerance.

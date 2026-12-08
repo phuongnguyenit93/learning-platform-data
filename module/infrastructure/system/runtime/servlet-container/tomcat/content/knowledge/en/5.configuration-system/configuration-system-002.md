@@ -1,28 +1,28 @@
-# context.xml và cấu hình ứng dụng web
+# context.xml and Web Application Configuration
 
-Trong Apache Tomcat, cấu hình ứng dụng web được chia thành nhiều lớp. Một số cấu hình thuộc về toàn bộ server hoặc Host, một số thuộc riêng từng ứng dụng, và một số được khai báo trong chuẩn Servlet để mô tả servlet, filter, listener cùng các thành phần web của chính ứng dụng.
+In Apache Tomcat, web application configuration is divided into multiple layers. Some settings belong to the entire server or Host, some belong to individual applications, and some are declared in the Servlet specification to describe servlets, filters, listeners, and the application's own web components.
 
-Hai tệp thường dễ nhầm lẫn là **context.xml** và **WEB-INF/web.xml**:
+Two files that are often confused are **context.xml** and **WEB-INF/web.xml**:
 
-- **context.xml** là descriptor riêng của Tomcat. Nó cấu hình cách Tomcat triển khai và cung cấp tài nguyên cho một web application, chẳng hạn JNDI DataSource, Environment Entry, session manager hoặc các thiết lập Context.
-- **WEB-INF/web.xml** là deployment descriptor theo chuẩn Servlet/Jakarta Servlet. Nó mô tả thành phần web và quy tắc xử lý của ứng dụng như servlet mapping, filter, listener, context parameter, session và security constraint.
+- **context.xml** is a Tomcat-specific descriptor. It configures how Tomcat deploys and provides resources to a web application, such as JNDI DataSources, Environment Entries, session managers, or Context settings.
+- **WEB-INF/web.xml** is the deployment descriptor according to the Servlet/Jakarta Servlet specification. It describes web components and processing rules of the application, such as servlet mappings, filters, listeners, context parameters, sessions, and security constraints.
 
-Một ứng dụng có thể sử dụng cả hai. Tomcat đọc cấu hình Context để tạo môi trường triển khai, đồng thời kết hợp web.xml với annotation và web fragment để xây dựng cấu hình web hiệu lực. Đặt đúng cấu hình vào đúng lớp giúp ứng dụng dễ đóng gói, triển khai và vận hành trên nhiều môi trường.
+An application can use both. Tomcat reads the Context configuration to build the deployment environment while combining `web.xml` with annotations and web fragments to build the effective web configuration. Placing the right configuration in the right layer makes applications easier to package, deploy, and operate across environments.
 
-## 1. Bức tranh các lớp cấu hình
+## 1. Overview of Configuration Layers
 
-Một Tomcat instance thường có nhiều nguồn cấu hình:
+A Tomcat instance typically has multiple configuration sources:
 
-| Vị trí | Phạm vi | Nội dung thường đặt ở đó |
+| Location | Scope | Typical contents |
 |---|---|---|
-| CATALINA_BASE/conf/server.xml | Server, Service, Engine, Host và Connector | Cổng, địa chỉ bind, TLS Connector, Host, GlobalNamingResources |
-| CATALINA_BASE/conf/context.xml | Mặc định cho các Context | Thiết lập Context dùng chung, tài nguyên hoặc watched resource mặc định |
-| CATALINA_BASE/conf/[engine]/[host]/[app].xml | Một ứng dụng cụ thể trên một Host | Context descriptor bên ngoài, JNDI resource và thiết lập triển khai riêng |
-| META-INF/context.xml trong ứng dụng | Ứng dụng được đóng gói | Context descriptor đi kèm WAR hoặc thư mục ứng dụng, nếu Host cho phép deploy |
-| WEB-INF/web.xml | Một web application | Servlet, filter, listener, mapping, context parameter, session và security constraint |
-| META-INF/web-fragment.xml bên trong JAR ở WEB-INF/lib | Phần cấu hình web do một thư viện cung cấp | Servlet/filter/listener và metadata do thư viện khai báo |
+| CATALINA_BASE/conf/server.xml | Server, Service, Engine, Host, and Connector | Ports, bind addresses, TLS Connectors, Host, GlobalNamingResources |
+| CATALINA_BASE/conf/context.xml | Default for Contexts | Shared Context settings, default resources or watched resources |
+| CATALINA_BASE/conf/[engine]/[host]/[app].xml | A specific application on a Host | External Context descriptor, JNDI resources, and custom deployment settings |
+| META-INF/context.xml inside the application | Packaged application | Context descriptor bundled with a WAR or app directory, if Host allows deployment |
+| WEB-INF/web.xml | A single web application | Servlets, filters, listeners, mappings, context parameters, sessions, and security constraints |
+| META-INF/web-fragment.xml inside a JAR in WEB-INF/lib | Web configuration provided by a library | Servlets/filters/listeners and metadata declared by the library |
 
-Đường dẫn trên dùng CATALINA_BASE, tức thư mục cấu hình và dữ liệu của instance đang chạy. Nếu CATALINA_HOME và CATALINA_BASE trùng nhau trong cài đặt đơn giản, các đường dẫn tương ứng nằm dưới cùng thư mục. Khi tách nhiều instance, mỗi CATALINA_BASE có thể có cấu hình Context riêng dù dùng chung bộ binary.
+The paths above use CATALINA_BASE, which is the configuration and data directory of the running instance. If CATALINA_HOME and CATALINA_BASE are the same in a simple setup, the corresponding paths reside under the same directory. When separating multiple instances, each CATALINA_BASE can have its own Context configuration while sharing the same binary distribution.
 
 ~~~mermaid
 flowchart TD
@@ -44,30 +44,30 @@ flowchart TD
     C --> R
 ~~~
 
-Sơ đồ mô tả các nguồn cấu hình và nơi chúng có tác động. Các nguồn không có cùng mục đích và không phải mọi file đều ghi đè lẫn nhau. Tomcat áp dụng quy tắc triển khai Context; Servlet container xây dựng cấu hình web hiệu lực từ deployment descriptor, web fragments và annotation theo quy định của phiên bản Servlet.
+The diagram illustrates the configuration sources and where they take effect. The sources do not share the same purpose, and not every file overrides another. Tomcat applies Context deployment rules; the Servlet container constructs the effective web configuration from deployment descriptors, web fragments, and annotations as defined by the Servlet version.
 
-## 2. Context là gì?
+## 2. What Is a Context?
 
-Trong Tomcat, một **Context** đại diện cho một web application được triển khai bên trong một Host. Context quản lý đường dẫn ứng dụng, tài nguyên ứng dụng, classloader, session manager, naming environment và vòng đời triển khai của ứng dụng.
+In Tomcat, a **Context** represents a web application deployed inside a Host. The Context manages the application's path, application resources, classloader, session manager, naming environment, and deployment lifecycle.
 
-Ví dụ, một Host có thể chứa các ứng dụng:
+For example, a Host can contain these applications:
 
-| Context path | Ứng dụng |
+| Context path | Application |
 |---|---|
-| / | Ứng dụng ROOT |
-| /orders | Hệ thống quản lý đơn hàng |
-| /admin | Giao diện quản trị |
-| /reports | Dịch vụ báo cáo |
+| / | ROOT application |
+| /orders | Order management system |
+| /admin | Administration interface |
+| /reports | Reporting service |
 
-Khi request đến Host, Tomcat chọn Context phù hợp với context path rồi tiếp tục ánh xạ URL tới servlet. Context path là một phần của URL bên ngoài ứng dụng; nó không phải tên package Java hay tên servlet.
+When a request arrives at a Host, Tomcat selects the Context matching the context path and then continues mapping the URL to a servlet. The context path is part of the external application URL; it is not a Java package name or a servlet name.
 
-Một Context thường có một descriptor riêng. Root element của descriptor là phần tử Context, trong đó có thể khai báo các thuộc tính và phần tử con mà Tomcat hỗ trợ. Không phải mọi phần tử bên trong Context đều là chuẩn Jakarta Servlet; nhiều cấu hình là đặc thù của Tomcat.
+A Context typically has its own descriptor. The root element of the descriptor is the `Context` element, inside which Tomcat-supported attributes and child elements can be declared. Not every element inside Context is part of the Jakarta Servlet standard; many settings are Tomcat-specific.
 
-## 3. Các vị trí đặt context.xml
+## 3. Where to Place context.xml
 
-Tomcat hỗ trợ một số vị trí khác nhau cho Context descriptor. Cần chọn vị trí theo phạm vi và cách đóng gói mong muốn.
+Tomcat supports several locations for Context descriptors. Choose the location based on the desired scope and packaging approach.
 
-### 3.1. Cấu hình mặc định cho mọi ứng dụng
+### 3.1. Default Configuration for All Applications
 
 File:
 
@@ -75,31 +75,31 @@ File:
 $CATALINA_BASE/conf/context.xml
 ~~~
 
-Đây là cấu hình Context mặc định áp dụng cho các web application trên instance, trừ khi có thiết lập cụ thể khác. Nó phù hợp với các thiết lập chung thực sự cần dùng cho mọi ứng dụng, ví dụ một watched resource mặc định hoặc chính sách Context thống nhất.
+This is the default Context configuration applied to web applications in the instance, unless overridden by more specific settings. It is suited for common settings genuinely needed by every application, such as a default watched resource or a uniform Context policy.
 
-Không nên đặt DataSource hoặc thông tin bí mật riêng của một ứng dụng vào file mặc định này. Mọi ứng dụng có thể kế thừa cấu hình chung, khiến phạm vi tài nguyên và quyền truy cập khó kiểm soát.
+Do not place application-specific DataSources or secrets in this default file. Every application can inherit the shared configuration, making resource scope and access control difficult to manage.
 
-### 3.2. Descriptor bên ngoài cho từng ứng dụng
+### 3.2. External Descriptor for Each Application
 
-Tomcat hỗ trợ Context descriptor trong thư mục cấu hình của Host:
+Tomcat supports Context descriptors in the Host's configuration directory:
 
 ~~~text
 $CATALINA_BASE/conf/<engine>/<host>/<app>.xml
 ~~~
 
-Ví dụ với Engine tên Catalina và Host localhost:
+For example, with Engine named `Catalina` and Host `localhost`:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ~~~
 
-Tên file thường quyết định context path. Ví dụ orders.xml tương ứng với /orders, còn ROOT.xml tương ứng với context root /. Các quy tắc tên file đặc biệt và parallel deployment cần được đối chiếu tài liệu đúng phiên bản.
+The filename usually determines the context path. For example, `orders.xml` corresponds to `/orders`, while `ROOT.xml` corresponds to the root context `/`. Special filename rules and parallel deployment should be checked against the documentation for your exact version.
 
-Đây là vị trí hữu ích khi muốn tách cấu hình vận hành khỏi artifact ứng dụng. WAR có thể giữ nguyên giữa các môi trường trong khi descriptor bên ngoài cung cấp JDBC URL, tên JNDI hoặc đường dẫn dữ liệu phù hợp từng môi trường.
+This location is useful when separating operational configuration from the application artifact. The WAR can remain unchanged across environments while the external descriptor supplies the JDBC URL, JNDI name, or data paths suitable for each environment.
 
-### 3.3. Descriptor đóng gói trong ứng dụng
+### 3.3. Descriptor Packaged Inside the Application
 
-Một ứng dụng có thể chứa:
+An application can contain:
 
 ~~~text
 myapp/
@@ -111,27 +111,27 @@ myapp/
     lib/
 ~~~
 
-Khi đóng gói WAR, META-INF/context.xml nằm ở cấp gốc của archive. Host của Tomcat có thuộc tính triển khai như deployXML để quyết định có đọc Context descriptor được đóng gói hay không. Chính sách này cần được kiểm tra trong cấu hình Host của môi trường.
+When packaged as a WAR, `META-INF/context.xml` sits at the root level of the archive. A Tomcat Host has deployment attributes such as `deployXML` that determine whether packaged Context descriptors are read. This policy should be checked in the environment's Host configuration.
 
-Descriptor đi kèm ứng dụng giúp nhóm phát triển mô tả cấu hình Tomcat cần thiết cùng artifact. Tuy nhiên, nếu muốn giữ thông tin môi trường và bí mật bên ngoài WAR, nên dùng descriptor bên ngoài trong CATALINA_BASE/conf và quản lý quyền truy cập riêng.
+A descriptor bundled with the application helps the development team describe required Tomcat settings alongside the artifact. However, if you want to keep environment information and secrets outside the WAR, use an external descriptor in `CATALINA_BASE/conf` and manage its access permissions separately.
 
-Nếu có descriptor bên ngoài tương ứng trong thư mục cấu hình Host, Tomcat ưu tiên descriptor bên ngoài thay cho descriptor đóng gói trong ứng dụng theo quy tắc deploy của nó. Hành vi copy hoặc lưu descriptor đóng gói vào thư mục cấu hình còn phụ thuộc các thuộc tính triển khai như copyXML và phiên bản Tomcat.
+If a corresponding external descriptor exists in the Host configuration directory, Tomcat prioritizes the external descriptor over the packaged descriptor according to its deployment rules. Behavior around copying or saving the packaged descriptor into the configuration directory also depends on deployment attributes such as `copyXML` and the Tomcat version.
 
-### 3.4. Khai báo Context trong server.xml
+### 3.4. Declaring Context in server.xml
 
-Tomcat có thể khai báo phần tử Context bên trong Host trong server.xml, nhưng cách này thường không được khuyến nghị cho triển khai ứng dụng thông thường. server.xml là cấu hình lõi của server; lỗi XML hoặc lỗi Context có thể làm quá trình khởi động gặp sự cố, và việc deploy/undeploy ứng dụng kém linh hoạt hơn.
+Tomcat allows declaring a `Context` element inside a `Host` in `server.xml`, but this approach is generally discouraged for normal application deployments. `server.xml` is the core server configuration; an XML or Context error can cause startup issues, and deploying/undeploying applications becomes less flexible.
 
-Ưu tiên dùng descriptor bên ngoài trong CATALINA_BASE/conf/[engine]/[host]/ hoặc META-INF/context.xml khi chính sách Host cho phép. Chỉ dùng Context trong server.xml khi có lý do vận hành rõ ràng và đã hiểu tác động của cách triển khai đó.
+Prefer external descriptors in `CATALINA_BASE/conf/[engine]/[host]/` or `META-INF/context.xml` when Host policy permits. Only place Context inside `server.xml` when there is a clear operational reason and you understand the deployment impact.
 
-### 3.5. Không tự đặt path tùy tiện trong descriptor
+### 3.5. Do Not Set path Arbitrarily in Descriptors
 
-Với Context descriptor dạng file riêng hoặc META-INF/context.xml, context path thường được suy ra từ tên file hoặc tên ứng dụng triển khai. Không nên thêm thuộc tính path vào các descriptor này theo thói quen. Thuộc tính path chủ yếu liên quan tới cách khai báo Context trực tiếp trong server.xml; cách dùng sai có thể gây xung đột hoặc bị Tomcat bỏ qua.
+For standalone Context descriptor files or `META-INF/context.xml`, the context path is usually derived from the filename or deployed application name. Do not add a `path` attribute to these descriptors out of habit. The `path` attribute primarily relates to declaring Context directly in `server.xml`; improper use can cause conflicts or be ignored by Tomcat.
 
-docBase cũng chỉ nên khai báo khi cần chỉ định vị trí ứng dụng khác với vị trí Tomcat tự suy ra trong appBase. Nếu ứng dụng đã được triển khai từ WAR hoặc thư mục trong appBase, tránh khai báo docBase trùng lặp không cần thiết.
+`docBase` should also only be declared when pointing to an application location different from what Tomcat automatically infers inside `appBase`. If the application is already deployed from a WAR or directory inside `appBase`, avoid declaring redundant `docBase` attributes.
 
-## 4. Cấu trúc cơ bản của Context descriptor
+## 4. Basic Structure of a Context Descriptor
 
-Một descriptor có thể rất nhỏ:
+A descriptor can be very minimal:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -140,37 +140,37 @@ Một descriptor có thể rất nhỏ:
 </Context>
 ~~~
 
-Root element là Context. Các thuộc tính và phần tử con được Tomcat diễn giải khi tạo web application. Một số ví dụ thường gặp:
+The root element is `Context`. Attributes and child elements are interpreted by Tomcat when creating the web application. Common examples:
 
-| Cấu hình | Mục đích |
+| Setting | Purpose |
 |---|---|
-| docBase | Chỉ định vị trí ứng dụng khi cần khác vị trí mặc định |
-| reloadable | Theo dõi thay đổi class/library để reload ứng dụng trong một số môi trường |
-| crossContext | Cho phép Context truy cập Context khác qua ServletContext API theo cấu hình |
-| WatchedResource | Khai báo file mà Tomcat theo dõi để phát hiện thay đổi và reload |
-| Resource | Khai báo tài nguyên JNDI như DataSource |
-| Environment | Khai báo Environment Entry trong naming context |
-| ResourceLink | Liên kết tài nguyên toàn cục vào naming context của ứng dụng |
-| Manager | Cấu hình thành phần quản lý session |
-| CookieProcessor | Cấu hình cách xử lý cookie của Tomcat |
+| docBase | Specifies application location when different from default |
+| reloadable | Watches class/library changes to reload the application in certain environments |
+| crossContext | Allows a Context to access another Context via the ServletContext API as configured |
+| WatchedResource | Declares files Tomcat watches to detect changes and reload |
+| Resource | Declares JNDI resources such as a DataSource |
+| Environment | Declares an Environment Entry in the naming context |
+| ResourceLink | Links a global resource into the application's naming context |
+| Manager | Configures the session management component |
+| CookieProcessor | Configures how Tomcat handles cookies |
 
-Các thuộc tính có thể thay đổi theo phiên bản và có thể tác động tới hiệu năng hoặc bảo mật. Chỉ bật chức năng khi ứng dụng có nhu cầu cụ thể.
+Attributes can vary by version and may impact performance or security. Enable features only when the application has a specific requirement.
 
-### 4.1. reloadable và WatchedResource
+### 4.1. reloadable and WatchedResource
 
-reloadable="true" cho phép Tomcat theo dõi thay đổi ở một số thư mục class và thư viện của ứng dụng để tự reload Context. Tính năng này tiện trong phát triển, nhưng việc quét và reload có thể tạo overhead, gây gián đoạn request và làm lộ lỗi vòng đời nếu thư viện giữ tài nguyên ngoài container.
+`reloadable="true"` allows Tomcat to monitor changes in certain application class and library directories and automatically reload the Context. This feature is convenient during development, but scanning and reloading can introduce overhead, disrupt requests, and expose lifecycle bugs if libraries hold resources outside the container.
 
-Trong production, thông thường nên đóng gói phiên bản artifact bất biến và triển khai lại có kiểm soát thay vì bật reloadable. WatchedResource có thể chỉ định các file cấu hình mà Tomcat cần theo dõi; ví dụ phổ biến là WEB-INF/web.xml.
+In production, it is generally best to package immutable artifact versions and perform controlled redeployments instead of enabling `reloadable`. `WatchedResource` can specify configuration files Tomcat should monitor; a common example is `WEB-INF/web.xml`.
 
 ### 4.2. crossContext
 
-Theo mặc định, các web application được cô lập ở mức ServletContext. crossContext có thể cho phép một ứng dụng lấy ServletContext của ứng dụng khác trên cùng Host thông qua API tương ứng. Đây là một cơ chế tích hợp đặc thù, không nên bật rộng nếu không có yêu cầu rõ ràng.
+By default, web applications are isolated at the `ServletContext` level. `crossContext` can allow one application to obtain the `ServletContext` of another application on the same Host via the corresponding API. This is a specialized integration mechanism and should not be enabled broadly without a clear requirement.
 
-Nếu hai ứng dụng cần trao đổi dữ liệu, thường nên cân nhắc API hoặc messaging rõ ràng, thay vì tạo phụ thuộc trực tiếp vào Context nội bộ của nhau. Điều này giúp deploy, mở rộng và thay đổi phiên bản độc lập hơn.
+If two applications need to exchange data, usually consider explicit APIs or messaging instead of creating direct dependencies on each other's internal Contexts. This makes deployment, scaling, and version changes more independent.
 
-### 4.3. CookieProcessor và SameSite
+### 4.3. CookieProcessor and SameSite
 
-Tomcat có thể cấu hình chính sách SameSite thông qua CookieProcessor ở cấp Context trên các phiên bản hỗ trợ thuộc tính này:
+Tomcat can configure the SameSite policy through `CookieProcessor` at the Context level on versions supporting this attribute:
 
 ~~~xml
 <Context>
@@ -178,13 +178,13 @@ Tomcat có thể cấu hình chính sách SameSite thông qua CookieProcessor �
 </Context>
 ~~~
 
-Các giá trị thường được hỗ trợ gồm unset, none, lax và strict; cần kiểm tra tài liệu của đúng phiên bản Tomcat. SameSite=None thường phải đi cùng Secure để trình duyệt chấp nhận cookie trong ngữ cảnh cross-site. Chọn chính sách dựa trên luồng đăng nhập, SSO, iframe và điều hướng của ứng dụng; đặt Strict quá sớm có thể làm hỏng một số luồng xác thực hợp lệ.
+Commonly supported values include `unset`, `none`, `lax`, and `strict`; check the documentation for your exact Tomcat version. `SameSite=None` typically must be paired with `Secure` for browsers to accept cookies in cross-site contexts. Choose the policy based on the application's login, SSO, iframe, and navigation flows; setting `Strict` prematurely can break valid authentication flows.
 
-## 5. Cấu hình WEB-INF/web.xml
+## 5. Configuring WEB-INF/web.xml
 
-WEB-INF/web.xml là deployment descriptor thuộc về web application. Nó mô tả các thành phần theo Servlet specification và được đóng gói cùng WAR. File này có thể khai báo servlet, filter, listener, URL mapping, context parameter, session timeout, welcome file, error page và security constraint.
+`WEB-INF/web.xml` is the deployment descriptor belonging to the web application. It describes components according to the Servlet specification and is packaged with the WAR. This file can declare servlets, filters, listeners, URL mappings, context parameters, session timeouts, welcome files, error pages, and security constraints.
 
-Ví dụ dưới đây sử dụng namespace và phiên bản Jakarta Servlet 6.0. Chỉ dùng descriptor này khi Tomcat và ứng dụng mục tiêu hỗ trợ Servlet 6.0; với Tomcat/Servlet phiên bản khác, cần dùng schema và namespace tương ứng.
+The example below uses the Jakarta Servlet 6.0 namespace and version. Use this descriptor only when the target Tomcat and application support Servlet 6.0; for other Tomcat/Servlet versions, use the corresponding schema and namespace.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -238,57 +238,57 @@ Ví dụ dưới đây sử dụng namespace và phiên bản Jakarta Servlet 6.
 </web-app>
 ~~~
 
-Đây là ví dụ minh họa cấu trúc descriptor; các class Java phải tồn tại trong ứng dụng. Thuộc tính cookie secure chỉ phù hợp khi ứng dụng được truy cập qua HTTPS theo đúng kiến trúc. Nếu TLS kết thúc ở reverse proxy, cần cấu hình Tomcat nhận biết scheme/secure của request qua cơ chế proxy tương ứng để ứng dụng tạo redirect và cookie đúng.
+This is an illustrative descriptor structure; the Java classes must exist in the application. The `secure` cookie attribute is only appropriate when the application is accessed over HTTPS according to the architecture. If TLS terminates at a reverse proxy, configure Tomcat to recognize the request's scheme/secure state via the appropriate proxy mechanism so the application generates redirects and cookies correctly.
 
-### 5.1. Servlet và servlet-mapping
+### 5.1. Servlet and servlet-mapping
 
-Phần servlet khai báo tên logic và class triển khai Servlet. servlet-mapping ánh xạ URL pattern tới servlet đó. Một servlet có thể có nhiều URL pattern, và một ứng dụng có thể có nhiều servlet.
+The `servlet` element declares the logical name and Servlet implementation class. `servlet-mapping` maps a URL pattern to that servlet. A servlet can have multiple URL patterns, and an application can have multiple servlets.
 
-load-on-startup cho phép container khởi tạo servlet khi ứng dụng khởi động thay vì chờ request đầu tiên. Giá trị số xác định thứ tự khởi tạo tương đối giữa các servlet có khai báo thuộc tính này. Chỉ nên dùng cho servlet cần khởi tạo sớm; việc khởi tạo nặng có thể kéo dài thời gian deploy.
+`load-on-startup` instructs the container to initialize the servlet at application startup rather than waiting for the first request. Numeric values determine the relative initialization order among servlets declaring this attribute. Use it only for servlets that need early initialization; heavy initialization can prolong deployment time.
 
-### 5.2. Filter và filter-mapping
+### 5.2. Filter and filter-mapping
 
-Filter chạy trước hoặc sau servlet để xử lý các mối quan tâm chung như xác thực, logging, CORS, mã hóa hoặc correlation ID. filter-mapping xác định URL pattern và dispatcher type mà filter áp dụng, chẳng hạn REQUEST, FORWARD, INCLUDE, ERROR hoặc ASYNC.
+Filters run before or after a servlet to handle cross-cutting concerns such as authentication, logging, CORS, encoding, or correlation IDs. `filter-mapping` defines the URL patterns and dispatcher types to which the filter applies, such as `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, or `ASYNC`.
 
-Thứ tự khai báo filter mapping có ý nghĩa với chuỗi filter. Khi thay đổi thứ tự, cần kiểm tra tác động tới authentication, authorization, request wrapping và xử lý lỗi.
+The declaration order of `filter-mapping` entries matters for the filter chain. When changing the order, check the impact on authentication, authorization, request wrapping, and error handling.
 
 ### 5.3. Listener
 
-Listener nhận sự kiện vòng đời của ServletContext, session hoặc request. Có thể khai báo listener bằng listener element trong web.xml hoặc annotation phù hợp. Listener thường được dùng để khởi tạo và dọn dẹp tài nguyên thuộc ứng dụng; không nên tự tạo thread nền không được quản lý hoặc giữ tài nguyên sau khi Context đã undeploy.
+Listeners receive lifecycle events for `ServletContext`, sessions, or requests. Listeners can be declared using the `listener` element in `web.xml` or appropriate annotations. Listeners are often used to initialize and clean up application-owned resources; do not create unmanaged background threads or leave resources unreleased after the Context is undeployed.
 
-### 5.4. context-param và init-param
+### 5.4. context-param and init-param
 
-context-param khai báo tham số chung cho toàn bộ web application; code có thể đọc bằng ServletContext.getInitParameter(...).
+`context-param` declares parameters shared across the entire web application; code can read them via `ServletContext.getInitParameter(...)`.
 
-init-param nằm bên trong khai báo servlet và chỉ áp dụng cho servlet tương ứng; code đọc qua ServletConfig.getInitParameter(...).
+`init-param` resides inside a `servlet` declaration and applies only to that servlet; code reads it via `ServletConfig.getInitParameter(...)`.
 
-Không nhầm các tham số này với thuộc tính Context của Tomcat hoặc biến môi trường của hệ điều hành. Chúng có phạm vi và cách truy cập khác nhau.
+Do not confuse these parameters with Tomcat Context attributes or operating system environment variables. They have different scopes and access mechanisms.
 
-### 5.5. Session, welcome file và error page
+### 5.5. Session, Welcome Files, and Error Pages
 
-session-config có thể khai báo thời gian timeout và cách theo dõi session. Cookie config trong web.xml hỗ trợ các thuộc tính như HttpOnly, Secure và max-age. SameSite không phải thuộc tính chuẩn của phần cookie-config trong web.xml 6.0; với Tomcat có thể cấu hình qua CookieProcessor theo phiên bản, hoặc qua cơ chế của ứng dụng/proxy. Không bật Secure nếu client thực sự truy cập ứng dụng bằng HTTP thuần; trong môi trường production, nên dùng HTTPS và kiểm tra proxy scheme.
+`session-config` can declare session timeout and tracking modes. `cookie-config` in `web.xml` supports attributes like `HttpOnly`, `Secure`, and `max-age`. `SameSite` is not a standard attribute of `cookie-config` in `web.xml` 6.0; in Tomcat it can be configured via `CookieProcessor` depending on the version, or via application/proxy mechanisms. Do not enable `Secure` if clients actually access the application over plain HTTP; in production, use HTTPS and verify the proxy scheme.
 
-welcome-file-list quy định các tài nguyên mặc định khi request tới context root hoặc thư mục. error-page ánh xạ mã lỗi HTTP hoặc exception type tới trang xử lý lỗi. Trang lỗi production cần tránh hiển thị stack trace, thông tin kết nối hoặc dữ liệu nội bộ.
+`welcome-file-list` specifies default resources when a request targets the context root or a directory. `error-page` maps HTTP status codes or exception types to error-handling pages. Production error pages should avoid exposing stack traces, connection details, or internal data.
 
-## 6. Quan hệ giữa web.xml, annotation và web-fragment.xml
+## 6. Relationship Between web.xml, Annotations, and web-fragment.xml
 
-Một ứng dụng hiện đại có thể khai báo Servlet component ở nhiều nơi:
+Modern applications can declare Servlet components in multiple places:
 
-- WEB-INF/web.xml của ứng dụng.
-- Annotation như @WebServlet, @WebFilter, @WebListener.
-- META-INF/web-fragment.xml ở gốc của mỗi thư viện JAR được đóng gói trong WEB-INF/lib.
+- The application's `WEB-INF/web.xml`.
+- Annotations such as `@WebServlet`, `@WebFilter`, `@WebListener`.
+- `META-INF/web-fragment.xml` at the root of each JAR library packaged in `WEB-INF/lib`.
 
-Servlet container kết hợp các nguồn này theo quy tắc của phiên bản Servlet. Nếu có nhiều fragment, thứ tự có thể ảnh hưởng tới thứ tự cấu hình và mapping. absolute-ordering trong web.xml cho phép ứng dụng xác định thứ tự hoặc giới hạn các fragment được xét.
+The Servlet container merges these sources according to the rules of the Servlet version. When multiple fragments exist, ordering can affect configuration and mapping order. `absolute-ordering` in `web.xml` lets the application specify the order or limit which fragments are considered.
 
-Thuộc tính metadata-complete trên web-app có thể yêu cầu container bỏ qua một số quá trình phát hiện metadata bằng annotation hoặc web fragment theo quy định của Servlet specification. Bật thuộc tính này có thể giảm bước scanning nhưng cũng khiến annotation hoặc fragment không được áp dụng như mong đợi.
+The `metadata-complete` attribute on `web-app` instructs the container to skip certain metadata discovery steps via annotations or web fragments as specified by the Servlet specification. Enabling this attribute can reduce scanning time, but it also prevents annotations or fragments from being applied as expected.
 
-Không nên dùng web.xml để lặp lại mọi annotation nếu không cần. Hãy chọn một cách quản lý cấu hình nhất quán và kiểm tra thứ tự filter, servlet mapping, listener cùng fragment khi ứng dụng có nhiều thư viện tích hợp.
+Do not use `web.xml` to duplicate every annotation unnecessarily. Choose a consistent configuration management approach and verify the order of filters, servlet mappings, listeners, and fragments when the application integrates multiple libraries.
 
-## 7. Khai báo JNDI Resource trong context.xml
+## 7. Declaring JNDI Resources in context.xml
 
-Một trường hợp phổ biến của Context descriptor là khai báo DataSource để ứng dụng lấy kết nối database qua JNDI. Tomcat tạo resource theo cấu hình và công bố nó trong naming context của ứng dụng.
+A common use case for a Context descriptor is declaring a `DataSource` so the application obtains database connections via JNDI. Tomcat creates the resource as configured and publishes it in the application's naming context.
 
-Ví dụ sau sử dụng Tomcat JDBC Pool:
+The following example uses Tomcat JDBC Pool:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -310,11 +310,11 @@ Ví dụ sau sử dụng Tomcat JDBC Pool:
 </Context>
 ~~~
 
-Các thông số trong ví dụ là minh họa. Driver class, JDBC URL, pool factory và thuộc tính pool phải khớp database, JDBC driver và phiên bản Tomcat đang dùng. Không đưa mật khẩu thật vào WAR hoặc repository; trong production, cấp bí mật qua cơ chế quản lý secret phù hợp và giới hạn quyền đọc file cấu hình.
+The values in the example are illustrative. The driver class, JDBC URL, pool factory, and pool attributes must match the database, JDBC driver, and Tomcat version in use. Do not place real passwords in the WAR or repository; in production, supply secrets via an appropriate secret management mechanism and restrict read permissions on configuration files.
 
-### 7.1. Khai báo resource-ref trong web.xml
+### 7.1. Declaring resource-ref in web.xml
 
-Ứng dụng có thể mô tả dependency JNDI trong web.xml:
+The application can describe the JNDI dependency in `web.xml`:
 
 ~~~xml
 <resource-ref>
@@ -325,11 +325,11 @@ Các thông số trong ví dụ là minh họa. Driver class, JDBC URL, pool fac
 </resource-ref>
 ~~~
 
-Tên res-ref-name phải tương ứng với tên resource được khai báo trong Context. Resource-ref mô tả resource mà ứng dụng cần; Context descriptor cung cấp cách Tomcat tạo hoặc liên kết resource đó.
+`res-ref-name` must match the resource name declared in Context. `resource-ref` describes the resource the application needs; the Context descriptor provides how Tomcat creates or links that resource.
 
-### 7.2. Lấy DataSource trong Java
+### 7.2. Obtaining DataSource in Java
 
-Với Jakarta Servlet, ứng dụng có thể inject resource bằng annotation:
+With Jakarta Servlet, the application can inject the resource using an annotation:
 
 ~~~java
 import jakarta.annotation.Resource;
@@ -341,7 +341,7 @@ public class OrderRepository {
 }
 ~~~
 
-Hoặc tra cứu trực tiếp:
+Or look it up directly:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -352,15 +352,15 @@ DataSource dataSource =
     (DataSource) context.lookup("java:comp/env/jdbc/Orders");
 ~~~
 
-javax.sql.DataSource vẫn thuộc Java SE JDBC API; nó không đổi package cùng với Servlet API. Khi sử dụng annotation, cần bảo đảm dependency Jakarta Annotations tương thích với runtime và cách build ứng dụng.
+`javax.sql.DataSource` remains part of the Java SE JDBC API; it did not change packages alongside the Servlet API. When using annotations, ensure the Jakarta Annotations dependency is compatible with the runtime and application build.
 
-Driver JDBC phải nằm ở vị trí classloader mà pool factory có thể nhìn thấy. Với resource do container tạo, thường đặt driver trong thư mục lib của CATALINA_BASE hoặc CATALINA_HOME theo mô hình cài đặt, sau đó restart Tomcat để nạp thư viện. Không đóng gói nhiều bản driver xung đột trong cả common loader và WEB-INF/lib nếu chưa hiểu hệ quả classloading.
+The JDBC driver must reside in a classloader visible to the pool factory. For container-created resources, the driver is usually placed in the `lib` directory of `CATALINA_BASE` or `CATALINA_HOME` depending on the installation model, followed by a Tomcat restart to load the library. Do not package conflicting driver versions in both the common loader and `WEB-INF/lib` without understanding classloading consequences.
 
-### 7.3. GlobalNamingResources và ResourceLink
+### 7.3. GlobalNamingResources and ResourceLink
 
-Nếu nhiều ứng dụng cần dùng một resource do container quản lý chung, có thể khai báo resource ở mức Server trong GlobalNamingResources của server.xml, sau đó tạo ResourceLink trong Context để công bố resource vào naming context của từng ứng dụng.
+If multiple applications need to use a single container-managed resource, the resource can be declared at the Server level in `GlobalNamingResources` of `server.xml`, and then a `ResourceLink` is created in Context to expose the resource into each application's naming context.
 
-Ví dụ Context descriptor:
+Example Context descriptor:
 
 ~~~xml
 <Context>
@@ -371,13 +371,13 @@ Ví dụ Context descriptor:
 </Context>
 ~~~
 
-ResourceLink chỉ tạo liên kết tới resource toàn cục đã tồn tại và được cấu hình đúng. Nó không tự tạo database pool. Cần cân nhắc phạm vi chia sẻ, quyền truy cập, vòng đời và ảnh hưởng khi một ứng dụng bị undeploy.
+`ResourceLink` only creates a link to an existing, properly configured global resource. It does not create a database pool on its own. Consider sharing scope, access permissions, lifecycle, and the impact when one application is undeployed.
 
-## 8. Environment Entry và tham số Context của Tomcat
+## 8. Environment Entry and Tomcat Context Parameters
 
 ### 8.1. Environment Entry
 
-Phần tử Environment tạo một giá trị trong naming context của ứng dụng:
+The `Environment` element creates a value in the application's naming context:
 
 ~~~xml
 <Context>
@@ -389,7 +389,7 @@ Phần tử Environment tạo một giá trị trong naming context của ứng 
 </Context>
 ~~~
 
-Ứng dụng có thể tra cứu giá trị qua:
+The application can look up the value via:
 
 ~~~java
 Object value = new javax.naming.InitialContext()
@@ -397,11 +397,11 @@ Object value = new javax.naming.InitialContext()
 Boolean maintenance = (Boolean) value;
 ~~~
 
-Environment Entry phù hợp với giá trị cấu hình dạng scalar cần truy cập qua JNDI. Không nên dùng nó để nhét một cấu trúc cấu hình lớn hoặc bí mật nhạy cảm nếu hệ thống có cơ chế quản lý cấu hình/secret chuyên dụng.
+Environment Entry is suited for scalar configuration values accessed via JNDI. Do not use it to store large configuration structures or sensitive secrets if the system has a dedicated configuration/secret management mechanism.
 
-### 8.2. Context Parameter của Tomcat
+### 8.2. Tomcat Context Parameter
 
-Tomcat hỗ trợ phần tử Parameter trong Context để đưa tham số vào ServletContext:
+Tomcat supports the `Parameter` element in Context to inject parameters into `ServletContext`:
 
 ~~~xml
 <Context>
@@ -412,85 +412,85 @@ Tomcat hỗ trợ phần tử Parameter trong Context để đưa tham số vào
 </Context>
 ~~~
 
-Code ứng dụng đọc bằng ServletContext.getInitParameter("feature.readOnly"). Đây là cơ chế đặc thù của Tomcat. Nếu cần tính di động giữa các servlet container, cân nhắc khai báo context-param trong web.xml hoặc dùng cơ chế cấu hình do framework quản lý.
+Application code reads it using `ServletContext.getInitParameter("feature.readOnly")`. This is a Tomcat-specific mechanism. If portability across servlet containers is required, consider declaring `context-param` in `web.xml` or using a framework-managed configuration mechanism.
 
-## 9. Chọn nơi đặt cấu hình
+## 9. Choosing Where to Place Configuration
 
-| Yêu cầu | Vị trí phù hợp thường gặp | Lý do |
+| Requirement | Common suitable location | Reason |
 |---|---|---|
-| Địa chỉ bind, port và TLS Connector | server.xml | Thuộc cấu hình server và giao tiếp mạng |
-| Giá trị Context mặc định cho nhiều ứng dụng | conf/context.xml | Áp dụng ở mức instance |
-| JNDI DataSource riêng từng ứng dụng | Context descriptor bên ngoài trong conf/[engine]/[host]/ | Tách cấu hình môi trường khỏi WAR |
-| JNDI Resource cần dùng chung | GlobalNamingResources và ResourceLink | Container quản lý resource chung, ứng dụng được liên kết tường minh |
-| Servlet, Filter, Listener và URL mapping | WEB-INF/web.xml hoặc annotation | Thuộc cấu hình web application theo Servlet |
-| Tham số chung cho ServletContext | context-param trong web.xml hoặc Tomcat Parameter | Chọn theo yêu cầu tính di động |
-| Session timeout và cookie config | session-config trong web.xml | Thuộc hành vi web theo Servlet |
-| Cấu hình Tomcat đóng gói theo ứng dụng | META-INF/context.xml | Đi cùng artifact nếu chính sách deploy cho phép |
+| Bind address, port, and TLS Connector | server.xml | Belongs to server and network communication configuration |
+| Default Context values for multiple apps | conf/context.xml | Applies at the instance level |
+| Per-application JNDI DataSource | External Context descriptor in conf/[engine]/[host]/ | Separates environment configuration from WAR |
+| Shared JNDI Resource | GlobalNamingResources and ResourceLink | Container manages shared resource; apps link explicitly |
+| Servlet, Filter, Listener, and URL mapping | WEB-INF/web.xml or annotations | Belongs to web application config per Servlet spec |
+| Shared parameters for ServletContext | context-param in web.xml or Tomcat Parameter | Choose based on portability requirements |
+| Session timeout and cookie config | session-config in web.xml | Belongs to web behavior per Servlet spec |
+| Application-bundled Tomcat settings | META-INF/context.xml | Travels with the artifact if deployment policy allows |
 
-Nguyên tắc thực tế là đặt cấu hình ở lớp sở hữu trách nhiệm đó. Không đưa cấu hình Connector vào web.xml; không khai báo servlet mapping trong context.xml; không đặt mật khẩu database trong file được commit vào source control.
+The practical rule is to place configuration in the layer that owns that responsibility. Do not put Connector configuration into `web.xml`; do not declare servlet mappings in `context.xml`; do not put database passwords into files committed to source control.
 
-## 10. Quy trình triển khai và kiểm tra cấu hình
+## 10. Deployment and Configuration Verification Workflow
 
-Khi deploy một ứng dụng mới hoặc thay đổi Context descriptor, nên kiểm tra theo từng bước:
+When deploying a new application or modifying a Context descriptor, check step by step:
 
-1. Xác định context path, tên Host và artifact WAR/thư mục ứng dụng.
-2. Chọn vị trí Context descriptor phù hợp: external descriptor hoặc META-INF/context.xml.
-3. Kiểm tra XML well-formed, đúng tên phần tử và thuộc tính được phiên bản Tomcat hỗ trợ.
-4. Kiểm tra JNDI resource, driver, URL database, tài khoản và quyền truy cập secret.
-5. Kiểm tra WEB-INF/web.xml cùng annotation và web fragments để bảo đảm servlet/filter/listener được phát hiện đúng.
-6. Deploy ứng dụng và xem log Catalina/Host/Context để tìm lỗi khởi tạo, naming resource hoặc classloading.
-7. Kiểm tra URL thực tế, servlet mapping, health endpoint, session và kết nối database.
-8. Thử undeploy/redeploy hoặc restart theo quy trình để bảo đảm tài nguyên được đóng và mở lại đúng cách.
+1. Identify the context path, Host name, and WAR/application directory artifact.
+2. Choose the right Context descriptor location: external descriptor or `META-INF/context.xml`.
+3. Verify well-formed XML, valid element names, and attributes supported by the Tomcat version.
+4. Check JNDI resources, drivers, database URLs, accounts, and secret access permissions.
+5. Check `WEB-INF/web.xml` along with annotations and web fragments to ensure servlets/filters/listeners are discovered properly.
+6. Deploy the application and review Catalina/Host/Context logs for initialization, naming resource, or classloading errors.
+7. Test the actual URLs, servlet mappings, health endpoint, sessions, and database connectivity.
+8. Test undeploy/redeploy or restart according to procedure to ensure resources are properly closed and reopened.
 
-### 10.1. Kiểm tra XML trước khi deploy
+### 10.1. Validating XML Before Deployment
 
-Có thể dùng XML parser hoặc công cụ kiểm tra cấu hình trong pipeline CI để phát hiện lỗi cú pháp. Tuy nhiên, XML hợp lệ không bảo đảm mọi thuộc tính đều được Tomcat hỗ trợ hoặc resource có thể khởi tạo thành công.
+You can use an XML parser or configuration validation tools in the CI pipeline to catch syntax errors. However, valid XML does not guarantee all attributes are supported by Tomcat or that resources can initialize successfully.
 
-Đối với web.xml, dùng schema đúng với Servlet/Jakarta Servlet version mà ứng dụng nhắm tới. Đối với context.xml, kiểm tra tài liệu Context của đúng nhánh Tomcat vì đây là descriptor đặc thù container.
+For `web.xml`, use the schema matching the Servlet/Jakarta Servlet version targeted by the application. For `context.xml`, check the Context documentation for the exact Tomcat branch because this is a container-specific descriptor.
 
-### 10.2. Log khi Context không khởi động
+### 10.2. Logs When a Context Fails to Start
 
-Các lỗi thường xuất hiện trong log Catalina hoặc log của Host:
+Errors commonly appear in the Catalina log or Host log:
 
-- Context descriptor sai XML hoặc có thuộc tính không hợp lệ.
-- docBase không tồn tại hoặc quyền đọc không đủ.
-- JNDI Resource không tạo được do thiếu JDBC driver hoặc sai factory.
-- web.xml hoặc web fragment không tương thích phiên bản Servlet.
-- Servlet/filter/listener không nạp được do class thiếu hoặc dependency xung đột.
-- Ứng dụng không giải phóng tài nguyên khi reload hoặc undeploy.
+- Context descriptor has invalid XML or unsupported attributes.
+- `docBase` does not exist or lacks read permissions.
+- JNDI Resource fails to create due to missing JDBC driver or wrong factory.
+- `web.xml` or web fragment is incompatible with the Servlet version.
+- Servlet/filter/listener fails to load due to missing classes or conflicting dependencies.
+- Application fails to release resources on reload or undeploy.
 
-Khi Context không khởi động, tìm exception đầu tiên trong chuỗi log thay vì chỉ xử lý các lỗi phát sinh tiếp theo. Lỗi đầu tiên thường chỉ ra nguyên nhân gốc như sai XML, class không tìm thấy hoặc không kết nối được database.
+When a Context fails to start, find the first exception in the log chain rather than addressing only subsequent cascading errors. The first error usually reveals the root cause such as malformed XML, a missing class, or inability to connect to the database.
 
-## 11. Các lỗi cấu hình thường gặp
+## 11. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Context path không đúng như mong đợi | Tên Context descriptor hoặc tên WAR không khớp quy tắc deploy | Kiểm tra tên file, Host và context path |
-| Thay META-INF/context.xml nhưng Tomcat vẫn dùng cấu hình cũ | Có external descriptor được ưu tiên hoặc copyXML/deployXML ảnh hưởng cách deploy | Kiểm tra descriptor trong CATALINA_BASE/conf và thuộc tính Host |
-| Ứng dụng không thấy JNDI DataSource | Resource name, ResourceLink hoặc naming scope không khớp | So sánh Resource name, resource-ref và lookup java:comp/env |
-| NameNotFoundException | Resource chưa được khai báo hoặc Context chưa tạo naming entry | Kiểm tra Context descriptor và log khởi tạo resource |
-| ClassNotFoundException của JDBC driver | Driver không nằm trong classloader nhìn thấy bởi pool factory | Đặt driver đúng vị trí và restart Tomcat |
-| Servlet hoặc Filter không được gọi | Mapping sai, annotation không được scan hoặc fragment bị loại khỏi ordering | Kiểm tra web.xml, metadata-complete, fragment ordering và URL pattern |
-| Ứng dụng reload liên tục | reloadable hoặc watched resource phát hiện thay đổi liên tục | Kiểm tra file bị cập nhật, deployment pipeline và tắt reloadable trong production nếu không cần |
-| Context khởi động nhưng trả lỗi 500 | Servlet init hoặc dependency runtime thất bại | Xem stack trace đầu tiên, resource, classloading và log ứng dụng |
+| Context path is not as expected | Context descriptor name or WAR name does not match deployment rules | Check filename, Host, and context path |
+| Modified META-INF/context.xml but Tomcat still uses old config | An external descriptor takes precedence or `copyXML`/`deployXML` affects deployment | Check descriptors in `CATALINA_BASE/conf` and Host attributes |
+| Application cannot see JNDI DataSource | Resource name, ResourceLink, or naming scope mismatch | Compare Resource name, `resource-ref`, and `java:comp/env` lookup |
+| NameNotFoundException | Resource not declared or Context has not created the naming entry | Check Context descriptor and resource initialization logs |
+| ClassNotFoundException for JDBC driver | Driver is not in a classloader visible to the pool factory | Place driver in the right location and restart Tomcat |
+| Servlet or Filter is not invoked | Wrong mapping, annotations not scanned, or fragment excluded by ordering | Check `web.xml`, `metadata-complete`, fragment ordering, and URL patterns |
+| Application reloads continuously | `reloadable` or watched resource detects continuous changes | Check updated files, deployment pipeline, and disable `reloadable` in production if unneeded |
+| Context starts but returns 500 | Servlet init or runtime dependency fails | Inspect first stack trace, resources, classloading, and application logs |
 
-## 12. Bảo mật và vận hành cấu hình
+## 12. Configuration Security and Operations
 
-Context descriptor và web.xml có thể chứa thông tin quan trọng của ứng dụng. Một số nguyên tắc nên áp dụng:
+Context descriptors and `web.xml` can contain important application information. Principles to follow:
 
-- Giới hạn quyền đọc file cấu hình có chứa username, password hoặc endpoint nội bộ.
-- Không commit bí mật thật vào repository hoặc đóng gói trong WAR.
-- Dùng secret manager, biến môi trường hoặc cơ chế cấp secret của nền tảng triển khai; chỉ đưa secret vào cấu hình runtime khi cần.
-- Chỉ khai báo resource mà ứng dụng thực sự cần; không chia sẻ DataSource giữa các ứng dụng nếu chưa đánh giá ranh giới quyền và vòng đời.
-- Không bật crossContext hoặc reloadable rộng rãi trong production khi không có lý do.
-- Giữ cấu hình theo môi trường ở external descriptor hoặc hệ thống cấu hình triển khai để có thể promote cùng artifact qua dev, staging và production.
-- Quản lý thay đổi cấu hình bằng version control và quy trình review; bảo vệ file chứa secret bằng cơ chế riêng.
-- Kiểm tra cookie Secure, HttpOnly, SameSite, TLS và proxy scheme theo đường truy cập thực tế.
+- Restrict read permissions on configuration files containing usernames, passwords, or internal endpoints.
+- Do not commit real secrets to repositories or package them inside WARs.
+- Use a secret manager, environment variables, or the deployment platform's secret injection mechanism; pass secrets into runtime configuration only as needed.
+- Declare only resources the application genuinely needs; do not share a DataSource across applications without evaluating permission boundaries and lifecycle.
+- Do not enable `crossContext` or `reloadable` broadly in production without justification.
+- Keep environment-specific configuration in external descriptors or deployment configuration systems so the same artifact can be promoted through dev, staging, and production.
+- Manage configuration changes with version control and review workflows; protect files containing secrets via separate mechanisms.
+- Verify cookie `Secure`, `HttpOnly`, `SameSite`, TLS, and proxy scheme according to the actual access path.
 
-Một Context descriptor sai có thể làm một ứng dụng không deploy được; lỗi trong cấu hình mặc định hoặc server.xml có thể ảnh hưởng nhiều ứng dụng hoặc cả instance. Phạm vi tác động là lý do cần giới hạn thay đổi vào đúng lớp cấu hình.
+A broken Context descriptor can prevent one application from deploying; an error in the default configuration or `server.xml` can affect multiple applications or the entire instance. Blast radius is why changes should be confined to the appropriate configuration layer.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**context.xml** mô tả cách Tomcat tạo và vận hành một Context: nơi triển khai ứng dụng, JNDI resource, Environment Entry, session manager và các thiết lập đặc thù container. **WEB-INF/web.xml** mô tả thành phần web theo Servlet specification: servlet, filter, listener, mapping, tham số, session và bảo mật.
+**context.xml** describes how Tomcat creates and operates a Context: where the application is deployed, JNDI resources, Environment Entries, session managers, and container-specific settings. **WEB-INF/web.xml** describes web components according to the Servlet specification: servlets, filters, listeners, mappings, parameters, sessions, and security.
 
-Hãy đặt Connector và cấu hình server trong server.xml; thiết lập mặc định Context ở conf/context.xml; thiết lập riêng ứng dụng trong external Context descriptor hoặc META-INF/context.xml; và cấu hình thành phần Servlet trong WEB-INF/web.xml hoặc annotation. Khi triển khai, kiểm tra cả descriptor, naming resource, classloading và log khởi động để xác nhận cấu hình hiệu lực đúng với môi trường.
+Place Connectors and server settings in `server.xml`; instance-wide Context defaults in `conf/context.xml`; application-specific Tomcat settings in external Context descriptors or `META-INF/context.xml`; and Servlet components in `WEB-INF/web.xml` or annotations. During deployment, inspect descriptors, naming resources, classloading, and startup logs to confirm the effective configuration matches the environment.

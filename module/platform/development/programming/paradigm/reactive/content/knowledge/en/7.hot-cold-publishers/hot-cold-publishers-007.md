@@ -1,12 +1,12 @@
-# Tái kết nối sau khi tất cả bên đăng ký rời đi
+# Reconnecting After All Subscribers Leave
 
-Một nguồn dữ liệu được chia sẻ cho nhiều subscriber thường chỉ cần một kết nối upstream. Khi subscriber đầu tiên xuất hiện, ứng dụng bắt đầu nhận dữ liệu; các subscriber đến sau cùng quan sát luồng đang chạy. Khi tất cả subscriber rời đi, ứng dụng có thể hủy kết nối upstream để giải phóng tài nguyên. Nếu một subscriber mới xuất hiện sau đó, nguồn được đăng ký lại và một kết nối mới được tạo.
+A data source shared across multiple subscribers typically needs only one upstream connection. When the first subscriber appears, the application begins receiving data; later subscribers observe the running stream together. When all subscribers leave, the application can cancel the upstream connection to release resources. If a new subscriber appears afterward, the source is subscribed again and a new connection is created.
 
-Trong Reactor, `publish().refCount()` và toán tử rút gọn `share()` thường được dùng cho vòng đời này. Hiểu rõ thời điểm kết nối, ngắt kết nối và tái kết nối giúp thiết kế nguồn nóng/lạnh, tránh tạo nhiều kết nối không cần thiết và dự đoán chính xác dữ liệu mà subscriber mới có thể quan sát.
+In Reactor, `publish().refCount()` and the shorthand operator `share()` are commonly used for this lifecycle. Understanding connection, disconnection, and reconnection timing helps design hot/cold sources, avoid creating unnecessary connections, and accurately predict what data a new subscriber will observe.
 
-## 1. Kết nối được chia sẻ có vòng đời riêng
+## 1. A Shared Connection Has Its Own Lifecycle
 
-Một publisher cold thường tạo hoặc khởi động công việc nguồn cho mỗi lần subscribe. Nếu nhiều subscriber subscribe độc lập vào một nguồn cold, mỗi subscriber có thể tạo một lần thực thi riêng. Khi muốn nhiều subscriber cùng quan sát một lần thực thi upstream, có thể biến nguồn thành `ConnectableFlux` bằng `publish()`:
+A cold publisher usually creates or starts source work for each subscription. If multiple subscribers subscribe independently to a cold source, each subscriber may trigger a separate execution. When you want multiple subscribers to observe a single upstream execution together, you can turn the source into a `ConnectableFlux` with `publish()`:
 
 ```java
 Flux<Long> source = Flux.interval(Duration.ofSeconds(1));
@@ -14,7 +14,7 @@ Flux<Long> source = Flux.interval(Duration.ofSeconds(1));
 ConnectableFlux<Long> shared = source.publish();
 ```
 
-`publish()` chưa tự kết nối nguồn. Có thể gọi `connect()` thủ công để bắt đầu nguồn, hoặc dùng `refCount` để tự động quản lý kết nối theo số subscriber:
+`publish()` does not connect the source on its own. You can call `connect()` manually to start the source, or use `refCount` to automatically manage the connection based on subscriber count:
 
 ```java
 Flux<Long> shared = Flux.interval(Duration.ofSeconds(1))
@@ -22,22 +22,22 @@ Flux<Long> shared = Flux.interval(Duration.ofSeconds(1))
     .refCount(1);
 ```
 
-Với `refCount(1)`, subscriber đầu tiên làm số subscriber đạt ngưỡng một và kích hoạt kết nối upstream. Các subscriber khác đăng ký trong khi kết nối đang hoạt động sẽ cùng nhận tín hiệu từ kết nối đó. Khi subscriber cuối cùng hủy subscription, số subscriber giảm xuống dưới ngưỡng và kết nối upstream được ngắt.
+With `refCount(1)`, the first subscriber brings the subscriber count to the threshold of one and activates the upstream connection. Other subscribers that subscribe while the connection is active receive signals from that same connection. When the last subscriber cancels its subscription, the subscriber count drops below the threshold and the upstream connection is cancelled.
 
-`share()` là cách viết gọn cho mô hình `publish().refCount()` với ngưỡng mặc định một subscriber:
+`share()` is shorthand for the `publish().refCount()` pattern with a default threshold of one subscriber:
 
 ```java
 Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
-    .doOnSubscribe(ignored -> log.info("Bắt đầu đăng ký nguồn tick"))
-    .doOnCancel(() -> log.info("Đã hủy đăng ký nguồn tick"))
+    .doOnSubscribe(ignored -> log.info("Starting tick source subscription"))
+    .doOnCancel(() -> log.info("Cancelled tick source subscription"))
     .share();
 ```
 
-Điều quan trọng là `share()` chia sẻ một kết nối đang hoạt động. Nó không mặc định lưu lại toàn bộ phần tử đã phát cho subscriber đến muộn. Một subscriber mới tham gia khi kết nối đang chạy chỉ quan sát các tín hiệu từ thời điểm tham gia trở đi.
+Importantly, `share()` shares an active connection. It does not automatically store all emitted elements for late subscribers. A new subscriber joining while the connection is running observes only signals from the time it joins onward.
 
-## 2. Diễn tiến khi subscriber cuối cùng rời đi
+## 2. Progression When the Last Subscriber Leaves
 
-Với `refCount(1)`, vòng đời điển hình có thể đọc như sau:
+With `refCount(1)`, a typical lifecycle unfolds as follows:
 
 ```mermaid
 sequenceDiagram
@@ -46,56 +46,56 @@ sequenceDiagram
     participant R as refCount / shared Flux
     participant U as Upstream
     A->>R: subscribe
-    R->>U: subscribe (kết nối mới)
+    R->>U: subscribe (new connection)
     U-->>A: onNext(1)
     B->>R: subscribe
     U-->>A: onNext(2)
     U-->>B: onNext(2)
     A->>R: cancel
-    Note over R,U: B vẫn còn đăng ký
+    Note over R,U: B is still subscribed
     U-->>B: onNext(3)
     B->>R: cancel
-    R->>U: cancel (không còn subscriber)
-    Note over R,U: Kết nối upstream được ngắt
+    R->>U: cancel (no subscribers left)
+    Note over R,U: Upstream connection disconnected
 ```
 
-Nếu sau đó C đăng ký, `refCount(1)` thiết lập một subscription upstream mới:
+If C subscribes later, `refCount(1)` establishes a new upstream subscription:
 
 ```text
-Kết nối thứ nhất:   --●1--●2--●3--X cancel
-Khoảng không có subscriber:       (không có kết nối được chia sẻ)
-Kết nối thứ hai:                               --●1--●2--...
-Subscriber mới C:                              --●1--●2--...
+First connection:   --●1--●2--●3--X cancel
+Gap with no subscribers:          (no shared connection)
+Second connection:                             --●1--●2--...
+New subscriber C:                              --●1--●2--...
 ```
 
-Trong sơ đồ, `X cancel` biểu diễn hành động hủy kết nối upstream để minh họa, không phải tín hiệu `onError`. Subscriber cuối cùng rời đi không làm publisher gửi lỗi cho các subscriber đã hủy; subscription đó đơn giản được dispose/cancel. Khi có subscriber mới đạt ngưỡng, publisher được đăng ký lại với nguồn.
+In the diagram, `X cancel` illustrates cancelling the upstream connection, not an `onError` signal. The last subscriber leaving does not cause the publisher to send errors to already cancelled subscribers; the subscription is simply disposed/cancelled. When a new subscriber reaches the threshold, the publisher is subscribed to the source again.
 
-Với nguồn cold như `Flux.interval`, subscription mới tạo một vòng thực thi mới. Bộ đếm trong ví dụ bắt đầu lại từ giá trị đầu tiên của nguồn. Với nguồn cold thực hiện truy vấn hoặc gọi dịch vụ, kết nối lại có thể chạy lại truy vấn hoặc lặp lại tác dụng phụ. Vì vậy, hãy xem mỗi lần tái kết nối là một lần thực thi nguồn mới.
+With a cold source such as `Flux.interval`, the new subscription starts a new execution cycle. The counter in the example restarts from the source's initial value. With a cold source performing queries or service calls, reconnecting can re-run the query or repeat side effects. Therefore, treat every reconnection as a new source execution.
 
-## 3. Phân biệt tái kết nối với replay
+## 3. Distinguishing Reconnection from Replay
 
-`publish().refCount(1)` chia sẻ tín hiệu trong thời gian kết nối đang hoạt động, nhưng không phát lại lịch sử cho subscriber mới. Ví dụ:
+`publish().refCount(1)` shares signals while the connection is active, but does not replay history to new subscribers. For example:
 
 ```text
-Nguồn đang chạy:     --●a--●b--●c--●d--●e--|
-Subscriber A:        --●a--●b--●c--●d--●e--|
-Subscriber B đến muộn:          --●c--●d--●e--|
+Running source:       --●a--●b--●c--●d--●e--|
+Subscriber A:         --●a--●b--●c--●d--●e--|
+Late subscriber B:              --●c--●d--●e--|
 ```
 
-B chỉ nhận các phần tử được phát sau khi B đăng ký. Nếu A rời đi nhưng B vẫn còn, kết nối vẫn được duy trì. Khi B cũng rời đi, kết nối bị hủy; subscriber C đến sau sẽ tạo kết nối mới và không tự động nhận `a`, `b`, `c`, `d` hay `e` từ kết nối cũ.
+B receives only elements emitted after B subscribed. If A leaves while B remains, the connection is maintained. When B also leaves, the connection is cancelled; subscriber C arriving afterward creates a new connection and does not automatically receive `a`, `b`, `c`, `d`, or `e` from the old connection.
 
-Nếu yêu cầu nghiệp vụ là subscriber đến muộn phải nhận một phần lịch sử, hãy cân nhắc `replay()` hoặc một chiến lược cache có giới hạn. Ví dụ `replay(2)` tạo luồng chia sẻ có thể phát lại tối đa hai phần tử đã lưu cho subscriber tham gia sau khi kết nối được thiết lập:
+If business requirements dictate that late subscribers receive a portion of history, consider `replay()` or a bounded cache strategy. For instance, `replay(2)` creates a shared stream that can replay up to two stored elements to subscribers joining after the connection is established:
 
 ```java
 ConnectableFlux<Event> replaying = eventSource.replay(2);
 Flux<Event> sharedWithHistory = replaying.refCount(1);
 ```
 
-Replay thay đổi hợp đồng dữ liệu và tiêu thụ bộ nhớ để giữ phần tử. Cần xác định số phần tử hoặc khoảng thời gian lưu, hành vi khi nguồn kết thúc và chính sách reset của phiên bản/operator đang dùng. `cache()` còn có chính sách giữ và phát lại riêng; nó không nên được xem như một bí danh của `share()` vì mục tiêu vòng đời khác nhau.
+Replay changes the data contract and consumes memory to retain elements. Determine the number of elements or retention duration, behavior when the source terminates, and the reset policy of the operator/version in use. `cache()` also has its own retention and replay policy; it should not be treated as an alias for `share()` because their lifecycle goals differ.
 
-## 4. Ngưỡng subscriber với refCount(n)
+## 4. Subscriber Threshold with `refCount(n)`
 
-`refCount(n)` cho phép đặt số subscriber tối thiểu cần có trước khi kết nối upstream được khởi động. Ví dụ:
+`refCount(n)` lets you set the minimum number of subscribers required before the upstream connection starts. For example:
 
 ```java
 Flux<Quote> quotes = quoteSource()
@@ -103,19 +103,19 @@ Flux<Quote> quotes = quoteSource()
     .refCount(2);
 ```
 
-Trong trường hợp này, một subscriber đơn lẻ chưa làm nguồn bắt đầu phát qua kết nối được chia sẻ. Khi subscriber thứ hai tham gia, ngưỡng đạt hai và nguồn được kết nối. Nếu số subscriber giảm xuống dưới hai, kết nối upstream được ngắt theo chính sách của `refCount`.
+In this case, a single subscriber does not start emitting through the shared connection yet. When the second subscriber joins, the threshold of two is reached and the source connects. If the subscriber count drops below two, the upstream connection is cancelled according to `refCount`'s policy.
 
-| Cấu hình | Khi nào kết nối | Khi nào ngắt kết nối |
+| Configuration | When It Connects | When It Disconnects |
 | --- | --- | --- |
-| `refCount(1)` | Subscriber đầu tiên đăng ký | Số subscriber giảm xuống 0 |
-| `refCount(2)` | Có ít nhất hai subscriber | Số subscriber giảm xuống dưới 2 |
-| `refCount(n)` | Có ít nhất `n` subscriber | Số subscriber giảm xuống dưới `n` |
+| `refCount(1)` | First subscriber subscribes | Subscriber count drops to 0 |
+| `refCount(2)` | At least two subscribers | Subscriber count drops below 2 |
+| `refCount(n)` | At least `n` subscribers | Subscriber count drops below `n` |
 
-Ngưỡng lớn hơn một hữu ích khi nguồn chỉ nên chạy khi có đủ người tiêu thụ. Tuy nhiên, nếu subscriber đến và đi liên tục quanh ngưỡng, kết nối có thể bị tạo rồi hủy nhiều lần. Điều này gây chi phí khởi tạo, đóng kết nối và có thể làm nguồn cold thực thi lặp lại.
+A threshold greater than one is useful when a source should run only when enough consumers are present. However, if subscribers repeatedly arrive and leave around the threshold, the connection may be created and torn down many times. This incurs connection setup/teardown overhead and can cause cold sources to execute repeatedly.
 
-## 5. Dùng grace period để tránh ngắt kết nối quá sớm
+## 5. Using a Grace Period to Avoid Disconnecting Too Early
 
-Một số ứng dụng có khoảng nghỉ ngắn giữa hai nhóm subscriber. Nếu ngắt nguồn ngay khi subscriber cuối cùng rời đi, một subscriber mới đến sau vài mili giây có thể khiến nguồn phải khởi động lại. `refCount` có overload nhận grace period để trì hoãn việc ngắt kết nối:
+Some applications experience brief gaps between two groups of subscribers. If the source disconnects the moment the last subscriber leaves, a new subscriber arriving a few milliseconds later forces the source to restart. `refCount` provides an overload accepting a grace period to delay disconnection:
 
 ```java
 Flux<Metric> metrics = metricSource()
@@ -123,87 +123,87 @@ Flux<Metric> metrics = metricSource()
     .refCount(1, Duration.ofSeconds(5));
 ```
 
-Khi số subscriber giảm xuống dưới ngưỡng, Reactor chờ hết khoảng năm giây trước khi ngắt kết nối. Nếu subscriber mới đến trong khoảng chờ, việc ngắt kết nối đang chờ được hủy và kết nối hiện tại tiếp tục được dùng. Nếu hết grace period mà vẫn không có đủ subscriber, upstream bị hủy. Một subscriber đến sau thời điểm đó sẽ kích hoạt kết nối mới.
+When the subscriber count drops below the threshold, Reactor waits for five seconds before disconnecting. If a new subscriber arrives within the wait window, the pending disconnection is cancelled and the current connection continues to be used. If the grace period expires without enough subscribers, upstream is cancelled. A subscriber arriving after that point triggers a new connection.
 
 ```text
 Subscriber A:       subscribe -------- cancel
 Subscriber B:                         subscribe
                                     <--- grace --->
-Upstream:           connect ====================== tiếp tục
+Upstream:           connect ====================== continues
 
-Trường hợp khác:
+Another case:
 Subscriber A:       subscribe -------- cancel
                                     <--- grace --->
 Upstream:           connect ====================== X cancel
 Subscriber B:                                                subscribe
-Upstream mới:                                               connect ===
+New upstream:                                                connect ===
 ```
 
-Grace period là lựa chọn cân bằng giữa độ trễ tái kết nối và thời gian giữ tài nguyên. Khoảng chờ quá dài có thể giữ socket, listener hoặc tác vụ nền không cần thiết; khoảng chờ quá ngắn có thể làm kết nối dao động khi subscriber thường xuyên xuất hiện rồi biến mất. Hãy chọn thời lượng theo đặc điểm của nguồn và hành vi thực tế của subscriber.
+A grace period trades off reconnection latency against resource retention time. Too long a wait window can hold sockets, listeners, or background tasks unnecessarily; too short a window can cause connection flapping when subscribers frequently appear and vanish. Choose the duration based on the source's characteristics and actual subscriber behavior.
 
-## 6. Nguồn cold và hot có hành vi khác nhau khi kết nối lại
+## 6. Cold and Hot Sources Behave Differently on Reconnection
 
-Việc `refCount` đăng ký lại upstream không có nghĩa mọi loại nguồn đều tạo lại cùng một dữ liệu.
+The fact that `refCount` resubscribes upstream does not mean every kind of source recreates the exact same data.
 
-**Nguồn cold** tạo luồng dữ liệu theo từng subscription. Khi kết nối cũ bị hủy và subscriber mới xuất hiện, một lần subscription mới thường bắt đầu một lần thực thi mới:
+A **cold source** generates a data stream per subscription. When the old connection is cancelled and a new subscriber appears, a new subscription typically starts a fresh execution:
 
 ```java
 Flux<Integer> coldSequence = Flux.defer(() -> {
-    log.info("Tạo lần đọc dữ liệu mới");
+    log.info("Creating a fresh data read");
     return Flux.range(1, 3);
 }).share();
 ```
 
-Nếu nhóm subscriber đầu tiên nhận `1, 2, 3` rồi rời đi, nhóm subscriber sau có thể kích hoạt lần đọc mới và cũng nhận `1, 2, 3`. Với nguồn đọc tệp, truy vấn database hoặc gọi API, điều đó có thể làm công việc được thực hiện lại.
+If the first group of subscribers receives `1, 2, 3` and leaves, a subsequent group of subscribers can trigger a new read and also receive `1, 2, 3`. For sources reading files, querying databases, or calling APIs, this can cause the work to be performed again.
 
-**Nguồn hot** phát dữ liệu độc lập với một subscriber cụ thể. Nếu upstream hot tiếp tục phát khi không có kết nối downstream, những tín hiệu trong khoảng gián đoạn có thể bị bỏ lỡ. Khi `refCount` kết nối lại, subscriber mới chỉ nhận tín hiệu mà nguồn hot phát từ thời điểm đăng ký mới:
+A **hot source** emits data independently of specific subscribers. If a hot upstream keeps emitting while there is no downstream connection, signals during the gap may be missed. When `refCount` reconnects, new subscribers receive only signals emitted by the hot source from the new subscription point onward:
 
 ```text
-Nguồn hot:           --●a--●b--●c--●d--●e--●f-->
-Kết nối chia sẻ:     --●a--●b--X cancel       --●e--●f-->
+Hot source:          --●a--●b--●c--●d--●e--●f-->
+Shared connection:   --●a--●b--X cancel       --●e--●f-->
 Subscriber:          --●a--●b                 --●e--●f-->
-                                      c, d bị bỏ lỡ
+                                      c, d missed
 ```
 
-Nếu không được phép mất sự kiện trong thời gian không có subscriber, cần một cơ chế lưu trữ hoặc replay phù hợp, chẳng hạn broker bền vững, log sự kiện hoặc buffer có giới hạn và chính sách overflow rõ ràng. `refCount` chỉ quản lý vòng đời subscription; nó không tự lưu dữ liệu đã phát khi không có subscriber.
+If losing events while no subscribers are attached is unacceptable, use an appropriate storage or replay mechanism, such as a durable broker, event log, or bounded buffer with an explicit overflow policy. `refCount` manages only subscription lifecycle; it does not automatically store data emitted while no subscribers are present.
 
-## 7. Kết nối lại không đồng nghĩa phục hồi sau mọi terminal signal
+## 7. Reconnection Is Not Recovery from Every Terminal Signal
 
-Ngắt kết nối do số subscriber giảm xuống dưới ngưỡng là một sự kiện vòng đời do subscription điều khiển. Nó khác với việc nguồn tự kết thúc bằng `onComplete` hoặc `onError`:
+Disconnecting because the subscriber count dropped below the threshold is a subscription-driven lifecycle event. It differs from the source itself terminating with `onComplete` or `onError`:
 
-- `cancel` do subscriber rời đi yêu cầu upstream ngừng phát cho kết nối đó.
-- `onComplete` cho biết nguồn đã kết thúc bình thường.
-- `onError` cho biết nguồn kết thúc do lỗi.
+- `cancel` from departing subscribers asks upstream to stop emitting for that connection.
+- `onComplete` indicates the source ended normally.
+- `onError` indicates the source terminated due to an error.
 
-Không nên xem `refCount` như một chính sách tự động retry sau lỗi. Nếu nguồn lỗi, cần xác định rõ subscriber tiếp theo sẽ quan sát terminal state hay một lần đăng ký mới được tạo theo ngữ nghĩa của publisher/operator cụ thể. Hành vi sau terminal signal có thể khác với tình huống tất cả subscriber chủ động cancel, và các operator có replay/cache có chính sách giữ terminal signal riêng.
+Do not treat `refCount` as an automatic retry-after-error policy. If the source errors, determine clearly whether subsequent subscribers will observe the terminal state or whether a new subscription will be created according to the specific publisher/operator semantics. Behavior after a terminal signal can differ from the scenario where all subscribers actively cancel, and operators with replay/cache have their own terminal-signal retention policies.
 
-Nếu muốn thử lại nguồn sau lỗi, hãy dùng `retry` hoặc `retryWhen` với điều kiện và giới hạn phù hợp. Nếu muốn khởi động lại khi không còn subscriber rồi có subscriber mới, dùng `refCount`/`share` với nguồn có thể subscribe lại. Hai chính sách này giải quyết hai nguyên nhân khác nhau và cần được kiểm thử độc lập.
+If you want to retry a source after an error, use `retry` or `retryWhen` with appropriate conditions and bounds. If you want to restart when all subscribers leave and a new subscriber later joins, use `refCount`/`share` with a re-subscribable source. These two policies address two different causes and should be tested independently.
 
-## 8. So sánh refCount, autoConnect và connect thủ công
+## 8. Comparing `refCount`, `autoConnect`, and Manual `connect`
 
-Ba cách điều khiển kết nối có vòng đời khác nhau:
+Three ways of controlling connection have distinct lifecycles:
 
-| Cách dùng | Bắt đầu nguồn | Khi subscriber rời đi |
+| Usage | Starts Source | When Subscribers Leave |
 | --- | --- | --- |
-| `publish().refCount(n)` | Khi số subscriber đạt `n` | Tự ngắt khi số subscriber xuống dưới `n` |
-| `publish().autoConnect(n)` | Khi số subscriber đạt `n` | Không tự ngắt chỉ vì subscriber rời đi |
-| `publish()` + `connect()` | Khi thành phần quản lý gọi `connect()` | Thành phần quản lý phải giữ và dispose `Disposable` kết nối |
+| `publish().refCount(n)` | When subscriber count reaches `n` | Auto-disconnects when subscriber count drops below `n` |
+| `publish().autoConnect(n)` | When subscriber count reaches `n` | Does not auto-disconnect solely because subscribers leave |
+| `publish()` + `connect()` | When the managing component calls `connect()` | Managing component must keep and dispose the connection `Disposable` |
 
-`autoConnect` phù hợp khi nguồn nên chạy sau khi đã được khởi động và tiếp tục chạy dù subscriber tạm thời không còn. `refCount` phù hợp khi kết nối chỉ cần tồn tại trong lúc có đủ subscriber. `connect()` thủ công phù hợp khi lifecycle của nguồn gắn với một thành phần điều phối khác, chẳng hạn lifecycle ứng dụng:
+`autoConnect` fits when the source should run once started and keep running even if subscribers temporarily disappear. `refCount` fits when the connection should exist only while enough subscribers are present. Manual `connect()` fits when the source's lifecycle is tied to another orchestrating component, such as the application lifecycle:
 
 ```java
 ConnectableFlux<Event> connectable = eventSource().publish();
 Disposable connection = connectable.connect();
 
-// Khi thành phần sở hữu nguồn dừng:
+// When the component owning the source stops:
 connection.dispose();
 ```
 
-Với `connect()` thủ công, không được quên lưu `Disposable`. Nếu không dispose khi thành phần dừng, nguồn có thể tiếp tục chạy và giữ tài nguyên dù không còn subscriber.
+With manual `connect()`, do not forget to store the `Disposable`. Failing to dispose it when the component shuts down can leave the source running and holding resources even with no subscribers left.
 
-## 9. Kiểm thử hành vi disconnect và reconnect
+## 9. Testing Disconnect and Reconnect Behavior
 
-Nên kiểm thử vòng đời kết nối bằng cách đếm số lần upstream được subscribe và cancel. Ví dụ dùng `AtomicInteger` để quan sát:
+Lifecycle behavior should be tested by counting how many times upstream is subscribed and cancelled. For example, use `AtomicInteger` to observe:
 
 ```java
 AtomicInteger subscriptions = new AtomicInteger();
@@ -215,17 +215,17 @@ Flux<Long> shared = Flux.interval(Duration.ofMillis(100))
     .share();
 ```
 
-Một bài kiểm thử nên bao phủ các bước:
+A test suite should cover these steps:
 
-1. Subscriber A đăng ký; xác minh upstream được subscribe một lần.
-2. Subscriber B đăng ký khi A còn hoạt động; xác minh không tạo thêm subscription upstream.
-3. A hủy; xác minh upstream chưa bị cancel vì B vẫn còn.
-4. B hủy; xác minh upstream nhận một lần cancel.
-5. Subscriber C đăng ký sau khi kết nối đã ngắt; xác minh upstream có subscription mới.
+1. Subscriber A subscribes; verify upstream is subscribed once.
+2. Subscriber B subscribes while A is active; verify no additional upstream subscription is created.
+3. A cancels; verify upstream is not cancelled yet because B remains.
+4. B cancels; verify upstream receives one cancellation.
+5. Subscriber C subscribes after the connection disconnected; verify upstream receives a new subscription.
 
-Với grace period, dùng `StepVerifier.withVirtualTime` hoặc cơ chế điều khiển thời gian phù hợp để xác minh subscriber mới đến trước hạn sẽ giữ kết nối, còn subscriber đến sau hạn sẽ kích hoạt kết nối mới. Không dựa vào `Thread.sleep` dài trong unit test vì kết quả dễ phụ thuộc tốc độ máy và lịch chạy thread.
+For grace periods, use `StepVerifier.withVirtualTime` or an appropriate time-control mechanism to verify that a new subscriber arriving before the deadline preserves the connection, whereas one arriving after the deadline triggers a new connection. Do not rely on long `Thread.sleep` calls in unit tests because outcomes easily depend on machine speed and thread scheduling.
 
-Ví dụ kiểm tra hai subscriber dùng chung một kết nối và subscriber mới tạo kết nối sau khi tất cả subscriber cũ đã hủy:
+Example testing that two subscribers share one connection and a new subscriber creates a fresh connection after all previous subscribers cancel:
 
 ```java
 AtomicInteger runs = new AtomicInteger();
@@ -242,20 +242,20 @@ Disposable b = shared.subscribe();
 assertEquals(1, runs.get());
 
 a.dispose();
-assertEquals(0, cancellations.get()); // B vẫn giữ kết nối.
+assertEquals(0, cancellations.get()); // B still holds the connection.
 
 b.dispose();
-assertEquals(1, cancellations.get()); // Subscriber cuối cùng đã rời đi.
+assertEquals(1, cancellations.get()); // Last subscriber has left.
 
 Disposable c = shared.subscribe();
 assertEquals(2, runs.get());
 c.dispose();
 ```
 
-`Flux.defer` tăng bộ đếm mỗi khi `share()` tạo subscription upstream. `Flux.interval` giữ nguồn hoạt động cho tới khi bị hủy, nên ví dụ có thể xác minh chia sẻ và tái kết nối mà không cần chờ nguồn hoàn tất. Trong test thực tế, thêm assertion cho `cancellations` sau khi C dispose và dùng `StepVerifier` hoặc virtual time khi cần kiểm tra phần tử phát ra hay grace period.
+`Flux.defer` increments the counter each time `share()` creates an upstream subscription. `Flux.interval` keeps the source alive until cancelled, allowing the example to verify sharing and reconnection without waiting for source completion. In production tests, add an assertion for `cancellations` after C disposes and use `StepVerifier` or virtual time when verifying emitted elements or grace periods.
 
-## 10. Chọn chính sách vòng đời theo yêu cầu dữ liệu
+## 10. Choosing a Lifecycle Policy Based on Data Requirements
 
-Trước khi dùng `share()` hoặc `refCount`, hãy xác định nguồn là cold hay hot, có thể subscribe lại hay không, và điều gì xảy ra khi không còn subscriber. Nếu mỗi nhóm subscriber cần một lần thực thi cold mới, `refCount(1)` có thể phù hợp. Nếu subscriber thường xuyên rời đi trong khoảng ngắn, grace period có thể tránh tạo kết nối liên tục. Nếu subscriber đến muộn cần dữ liệu cũ, cần replay hoặc lưu trữ riêng. Nếu nguồn phải chạy suốt vòng đời ứng dụng, `autoConnect` hoặc `connect()` do lifecycle quản lý có thể phù hợp hơn.
+Before using `share()` or `refCount`, determine whether the source is cold or hot, whether it can be resubscribed, and what should happen when no subscribers remain. If each group of subscribers needs a fresh cold execution, `refCount(1)` may fit. If subscribers frequently leave briefly, a grace period avoids repeated connection setup. If late subscribers need older data, replay or dedicated storage is required. If the source must run for the entire application lifecycle, `autoConnect` or lifecycle-managed `connect()` may be more appropriate.
 
-Hãy phân biệt việc kết nối lại sau khi tất cả subscriber cancel với retry sau `onError`, và với replay cho subscriber đến muộn. Mỗi hành vi có một hợp đồng riêng. Khi đã chọn chính sách, kiểm thử số lần subscribe/cancel, dữ liệu bị bỏ lỡ, nguồn cold có chạy lại hay không và hành vi khi nguồn hoàn tất hoặc lỗi. Như vậy, vòng đời nguồn nóng/lạnh sẽ rõ ràng với cả upstream lẫn mọi subscriber downstream.
+Distinguish reconnecting after all subscribers cancel from retrying after `onError`, and from replaying for late subscribers. Each behavior has its own contract. Once a policy is chosen, test subscribe/cancel counts, missed data, whether cold sources re-run, and behavior when the source completes or errors. That way, the hot/cold source lifecycle stays clear for both upstream and all downstream subscribers.

@@ -1,38 +1,38 @@
-# Thiết kế truy vấn nhiều trường cho tìm kiếm sản phẩm hoặc bài viết
+# Designing Multi-Field Queries for Product or Article Search
 
-## 1. Vì sao cần tìm kiếm trên nhiều trường?
+## 1. Why Search Across Multiple Fields?
 
-Một cửa hàng trực tuyến có document sản phẩm gồm tên, thương hiệu, mô tả, danh mục và mã SKU. Người dùng có thể nhập “bàn phím cơ”, “Logitech”, hoặc “KB-1001”. Họ mong đợi:
+An online store has product documents containing name, brand, description, category, and SKU. Users might enter "bàn phím cơ", "Logitech", or "KB-1001". They expect:
 
-- Tên sản phẩm khớp tốt được xếp cao hơn mô tả chỉ nhắc đến từ khóa.
-- Thương hiệu và danh mục vẫn đóng góp vào kết quả.
-- Mã SKU khớp chính xác được ưu tiên mạnh.
-- Sản phẩm đang bán được hiển thị, sản phẩm ngừng kinh doanh bị lọc.
-- Cụm từ gần như nguyên văn có thể được ưu tiên hơn kết quả chỉ chứa các từ rời rạc.
+- Products matching well in the name to rank higher than descriptions merely mentioning a keyword.
+- Brand and category to still contribute to results.
+- Exact SKU matches to be strongly prioritized.
+- In-stock / active products to appear while discontinued products are filtered out.
+- Near-exact phrases to rank above documents containing scattered words.
 
-Một hệ thống quản lý bài viết có nhu cầu tương tự: tìm trong tiêu đề, tóm tắt, nội dung, tác giả và tag; tiêu đề thường quan trọng hơn phần thân bài.
+An article management system shares similar needs: searching across title, summary, body, author, and tags, where the title typically outweighs the body.
 
-Đây là bài toán **multi-field full-text search**. Thay vì chỉ gọi `match` trên một field, ứng dụng phối hợp nhiều field, analyzer và chiến lược relevance để vừa tăng khả năng tìm thấy tài liệu, vừa giữ thứ hạng hợp lý.
+This is the **multi-field full-text search** problem. Rather than issuing `match` on a single field, the application coordinates multiple fields, analyzers, and relevance strategies to boost recall while preserving sensible ranking.
 
-Bài thuộc chương **Tìm kiếm toàn văn** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Nội dung liên kết mapping, analyzer, Query DSL, relevance scoring, synonym, exact match, aggregation và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Full-Text Search** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The content connects mappings, analyzers, Query DSL, relevance scoring, synonyms, exact matches, aggregations, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế mapping cho sản phẩm hoặc bài viết có nhiều trường văn bản.
-2. Chọn giữa `best_fields`, `most_fields`, `cross_fields` và truy vấn phrase.
-3. Kết hợp full-text query với `bool`, exact filter và điều kiện nghiệp vụ.
-4. Dùng field boost, phrase boost và exact identifier để điều khiển relevance.
-5. Thiết kế truy vấn gợi ý khi người dùng đang gõ, fuzzy matching và highlighting.
-6. Phân tích thứ hạng bằng `_explain`, `profile` và tập truy vấn đánh giá.
-7. Gọi truy vấn bằng REST, Java API Client và Spring Data Elasticsearch.
+1. Design mappings for products or articles with multiple text fields.
+2. Choose among `best_fields`, `most_fields`, `cross_fields`, and phrase queries.
+3. Combine full-text queries with `bool`, exact filters, and business rules.
+4. Use field boosts, phrase boosts, and exact identifiers to steer relevance.
+5. Design typeahead suggestions, fuzzy matching, and highlighting.
+6. Analyze rankings via `_explain`, `profile`, and evaluation query sets.
+7. Execute queries via REST, Java API Client, and Spring Data Elasticsearch.
 
-## 2. Bắt đầu từ cấu trúc dữ liệu và mục đích của từng field
+## 2. Start from Data Structure and Each Field's Purpose
 
-Không nên chọn multi-field query trước khi hiểu dữ liệu nào được lưu trong từng field và field đó phục vụ mục đích gì.
+Never pick a multi-field query before understanding what data each field stores and what role that field serves.
 
-### 2.1. Ví dụ document sản phẩm
+### 2.1. Sample Product Document
 
 ```json
 {
@@ -49,23 +49,23 @@ Không nên chọn multi-field query trước khi hiểu dữ liệu nào đư�
 }
 ```
 
-Các field không có cùng vai trò:
+Fields do not play the same role:
 
-| Field | Vai trò tìm kiếm | Mapping thường dùng |
+| Field | Search Role | Typical Mapping |
 |---|---|---|
-| `name` | Nội dung quan trọng nhất, full-text | `text`; có thể thêm subfield `keyword` |
-| `brand` | Có thể tìm toàn văn hoặc lọc chính xác | `keyword`, hoặc multi-field nếu cần cả hai |
-| `category` | Lọc theo danh mục | `keyword` |
-| `description` | Full-text, thường trọng số thấp hơn tên | `text` |
-| `tags` | Lọc/tag exact, hoặc tìm toàn văn tùy yêu cầu | `keyword` hoặc mô hình riêng |
-| `sku` | Mã định danh cần exact match | `keyword` |
-| `active` | Lọc sản phẩm đang bán | `boolean` |
-| `price_vnd` | Range, sort và aggregation | `long` |
-| `popularity` | Tín hiệu xếp hạng phụ | `integer`/`long` |
+| `name` | Most important content, full-text | `text`; optionally with a `keyword` subfield |
+| `brand` | Full-text searchable or exact filter | `keyword`, or multi-field if both are needed |
+| `category` | Category filtering | `keyword` |
+| `description` | Full-text, usually weighted lower than name | `text` |
+| `tags` | Exact filtering/tagging, or full-text per requirements | `keyword` or dedicated model |
+| `sku` | Identifier requiring exact matching | `keyword` |
+| `active` | Filter active products | `boolean` |
+| `price_vnd` | Ranges, sorting, and aggregations | `long` |
+| `popularity` | Secondary ranking signal | `integer`/`long` |
 
-Một truy vấn tốt không nhất thiết tìm trên mọi field. SKU, trạng thái và giá có ý nghĩa khác với tên/mô tả. Nếu đưa mọi field vào `multi_match`, truy vấn có thể rộng, score khó kiểm soát và kết quả sai mục tiêu.
+A good query does not necessarily search every field. SKU, status, and price serve different purposes than name/description. Dumping every field into `multi_match` broadens queries indiscriminately, makes scoring hard to control, and yields off-target hits.
 
-### 2.2. Ví dụ document bài viết
+### 2.2. Sample Article Document
 
 ```json
 {
@@ -80,21 +80,21 @@ Một truy vấn tốt không nhất thiết tìm trên mọi field. SKU, trạn
 }
 ```
 
-Với bài viết:
+For articles:
 
-- `title` thường có trọng số cao nhất.
-- `summary` giúp xác định nội dung tổng quát.
-- `body` rộng hơn và thường có trọng số thấp hơn.
-- `author_name` có thể được tìm theo tên, nhưng không nên lấn át nội dung.
-- `tags` và `status` thường dùng filter chính xác.
+- `title` usually carries the highest weight.
+- `summary` helps identify the high-level topic.
+- `body` is broader and usually weighted lower.
+- `author_name` can be searched by name, but should not overshadow article content.
+- `tags` and `status` are typically exact filters.
 
-Thiết kế query phải phản ánh thứ tự quan trọng này, không chỉ đơn giản cộng tất cả field vào một danh sách.
+Query design must reflect this hierarchy rather than simply tossing all fields into one list.
 
-## 3. Mapping và analyzer cho tìm kiếm nhiều trường
+## 3. Mappings and Analyzers for Multi-Field Search
 
-### 3.1. Tạo index sản phẩm mẫu
+### 3.1. Creating a Sample Product Index
 
-Ví dụ sau tạo index có field full-text, exact, sort/filter và gợi ý khi nhập:
+The example below creates an index with full-text, exact, sort/filter, and typeahead fields:
 
 ```http
 PUT /products-multifield-search-lab
@@ -174,34 +174,34 @@ PUT /products-multifield-search-lab
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `name` và `description` là `text` để phân tích thành token và phục vụ full-text.
-- `name.raw` là multi-field `keyword` để exact match, sort hoặc aggregation theo toàn bộ tên.
-- `sku` là `keyword`; normalizer giúp so khớp không phân biệt chữ hoa/thường và dấu theo bộ filter được khai báo.
-- `brand` và `tags` dùng `keyword` vì ví dụ ưu tiên filter và exact match.
-- `name_suggest` dùng `search_as_you_type`; `copy_to` đưa nội dung từ `name` vào field gợi ý mà không cần lặp key này trong JSON nguồn.
-- `dynamic: strict` giúp phát hiện field ngoài schema. Nó không kiểm tra quyền truy cập hoặc quy tắc nghiệp vụ.
+- `name` and `description` are `text` for tokenization and full-text search.
+- `name.raw` is a `keyword` multi-field for exact matching, sorting, or aggregating on the full name.
+- `sku` is `keyword`; the normalizer allows case-insensitive and diacritic-folded matching per the declared filter chain.
+- `brand` and `tags` use `keyword` since this example prioritizes filtering and exact matching.
+- `name_suggest` uses `search_as_you_type`; `copy_to` copies `name` content into the suggestion field without duplicating the key in source JSON.
+- `dynamic: strict` helps catch unexpected fields outside the schema. It does not enforce access control or business validation.
 
-`number_of_replicas: 0` chỉ dành cho lab một node. Production cần chọn replica theo yêu cầu chịu lỗi và khả năng cluster.
+`number_of_replicas: 0` is only for single-node labs. Production requires replicas sized for fault tolerance and cluster capacity.
 
-### 3.2. Analyzer ảnh hưởng kết quả ở cả index và search time
+### 3.2. Analyzers Affect Results at Both Index and Search Time
 
-Analyzer `catalog_text` dùng tokenizer standard, lowercase và asciifolding. Ví dụ tên:
+The `catalog_text` analyzer uses the standard tokenizer, lowercase, and asciifolding. For example, the name:
 
 ```text
 Bàn phím cơ không dây Logitech
 ```
 
-có thể được phân tích thành các token dạng:
+can be analyzed into tokens like:
 
 ```text
 ban, phim, co, khong, day, logitech
 ```
 
-Đây là minh họa; token thực tế phụ thuộc analyzer và phiên bản. `asciifolding` giúp xử lý khác biệt dấu ở mức ký tự, **không phải bộ phân tích tiếng Việt chuyên sâu** và không giải quyết đầy đủ từ ghép, lỗi chính tả hay đồng nghĩa.
+This is illustrative; exact tokens depend on analyzer and version. `asciifolding` addresses diacritic differences at the character level; it is **not a deep Vietnamese linguistic analyzer** and does not fully solve compound words, typos, or synonyms.
 
-Kiểm tra bằng:
+Inspect via:
 
 ```http
 POST /products-multifield-search-lab/_analyze
@@ -211,9 +211,9 @@ POST /products-multifield-search-lab/_analyze
 }
 ```
 
-Đối với field `keyword`, normalizer tạo một giá trị token chuẩn hóa, không chia câu thành các từ như analyzer của `text`.
+For `keyword` fields, a normalizer emits one normalized token value rather than splitting sentences into words like a `text` analyzer.
 
-### 3.3. Nạp dữ liệu mẫu
+### 3.3. Indexing Sample Data
 
 ```http
 POST /products-multifield-search-lab/_bulk?refresh=wait_for
@@ -229,13 +229,13 @@ POST /products-multifield-search-lab/_bulk?refresh=wait_for
 {"product_id":"p-1005","sku":"MN-1005","name":"Màn hình 27 inch","brand":"Dell","category":"monitor","description":"Màn hình độ phân giải cao dành cho văn phòng","tags":["display","office"],"active":true,"price_vnd":3690000,"popularity":700}
 ```
 
-Bulk body là NDJSON, không phải JSON array. Mỗi action và source là một dòng riêng; HTTP request thật cần newline cuối. Kiểm tra `errors` và từng `items`. `refresh=wait_for` giúp kết quả search lab nhìn thấy các document sau khi ghi.
+Bulk payloads use NDJSON, not JSON arrays. Every action and source document sits on its own line; real HTTP requests require a trailing newline. Check `errors` and individual `items`. `refresh=wait_for` makes written documents immediately visible to lab search queries.
 
-## 4. Multi-field query với `multi_match`
+## 4. Multi-Field Queries with `multi_match`
 
-`multi_match` tìm cùng một chuỗi trên nhiều field. Nó là một trong những query quan trọng nhất khi xây tìm kiếm sản phẩm hoặc bài viết.
+`multi_match` searches the same query string across multiple fields. It is one of the primary queries when building product or article search.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -252,11 +252,11 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-Nếu không khai báo `fields`, query có thể dùng default field theo cấu hình cluster/index; không nên dựa vào mặc định này cho API nghiệp vụ quan trọng. Khai báo tường minh giúp kiểm soát field và relevance ổn định hơn.
+If `fields` is omitted, the query may fall back to cluster/index default-field settings; never rely on that default for critical business APIs. Explicit declaration gives tighter field control and stabler relevance.
 
-### 4.1. Boost field bằng ký hiệu `^`
+### 4.1. Field Boosting with the `^` Symbol
 
-Ví dụ:
+Example:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -273,32 +273,32 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`name^4` tăng trọng số đóng góp từ field `name` so với field mô tả. Hệ số boost là một phần của scoring, **không có nghĩa kết quả chắc chắn có điểm gấp đúng bốn lần**; điểm còn phụ thuộc BM25, term frequency, inverse document frequency, độ dài field và loại multi-match query.
+`name^4` increases the score weight contributed by `name` relative to `description`. A boost factor is one part of scoring—**it does not guarantee a result receives literally four times the score**; final scores also depend on BM25, term frequency, inverse document frequency, field length, and the `multi_match` type.
 
-Thông thường:
+Typically:
 
-- `name^4`: tên sản phẩm là tín hiệu mạnh.
-- `brand^2`: thương hiệu có trọng số trung bình nếu tìm kiếm thương hiệu là use case phổ biến.
-- `description^1`: mô tả đóng góp bổ sung.
+- `name^4`: product name is a strong signal.
+- `brand^2`: brand has medium weight if brand search is a common use case.
+- `description^1`: description provides supporting signals.
 
-Không nên chọn boost chỉ theo cảm tính. Dùng bộ query đánh giá, quan sát top-k và điều chỉnh theo chất lượng relevance.
+Never pick boosts purely by intuition. Use an evaluation query set, inspect top-k results, and tune based on relevance quality.
 
-### 4.2. Các loại `multi_match` quan trọng
+### 4.2. Key `multi_match` Types
 
-`multi_match` có nhiều `type`, mỗi loại kết hợp score của field khác nhau.
+`multi_match` supports several `type` modes, each combining field scores differently.
 
-| Type | Cách hiểu | Dùng khi |
+| Type | Interpretation | When to Use |
 |---|---|---|
-| `best_fields` | Tìm field khớp tốt nhất, các field khác có thể đóng góp qua `tie_breaker` | Một field đơn lẻ thường chứa đủ cụm truy vấn, ví dụ tên hoặc mô tả. |
-| `most_fields` | Kết hợp điểm từ nhiều field khớp | Cùng nội dung được index nhiều cách, ví dụ `title` và các subfield analyzer khác. |
-| `cross_fields` | Xem nhiều field như các phần của một nội dung; term có thể xuất hiện ở các field khác nhau | Trường dữ liệu được tách thành nhiều phần như first name/last name hoặc tên và thương hiệu trong mô hình phù hợp. |
-| `phrase` | Tìm cụm từ trên từng field | Muốn ưu tiên cụm từ xuất hiện liên tiếp. |
-| `phrase_prefix` | Tìm cụm từ có token cuối là prefix | Gợi ý tìm kiếm khi người dùng đang gõ; cần kiểm soát mở rộng. |
-| `bool_prefix` | Kết hợp bool matching và prefix cho token cuối | Tìm kiếm tức thời với `search_as_you_type`. |
+| `best_fields` | Finds the best-matching field; other fields can contribute via `tie_breaker` | One field usually holds most of the query phrase, e.g., name or description. |
+| `most_fields` | Combines scores across multiple matching fields | Same content indexed in multiple ways, e.g., `title` and alternate analyzer subfields. |
+| `cross_fields` | Treats multiple fields as parts of a single logical text; terms can appear across different fields | Data split into components such as first/last name or compatible combined text attributes. |
+| `phrase` | Searches for phrases within each field | Want to prioritize consecutive words. |
+| `phrase_prefix` | Phrase search where the final token is a prefix | Search-as-you-type phrase suggestions; requires limiting expansion. |
+| `bool_prefix` | Combines boolean matching with prefix matching on the final token | Instant typeahead with `search_as_you_type`. |
 
-### 4.3. `best_fields`: ưu tiên field khớp tốt nhất
+### 4.3. `best_fields`: Prioritizing the Best-Matching Field
 
-Đây là type mặc định của `multi_match`. Nó sử dụng cách kết hợp gần với `dis_max`: field có score cao nhất là tín hiệu chính, các field khác có thể đóng góp thêm qua `tie_breaker`.
+This is the default type for `multi_match`. It combines branches roughly like `dis_max`: the highest-scoring field supplies the main signal, while other fields can add partial weight via `tie_breaker`.
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -317,17 +317,17 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`tie_breaker` từ 0 đến 1 điều chỉnh mức đóng góp của các field không có điểm cao nhất. Giá trị lớn hơn làm nhiều field cùng khớp đóng góp nhiều hơn. Nếu muốn chỉ lấy field tốt nhất, giá trị mặc định 0 thường phù hợp.
+`tie_breaker` from 0 to 1 tunes how much non-winning matching fields contribute. Larger values reward matching across multiple fields more strongly. If you only want the best field, the default of 0 is usually suitable.
 
-Dùng `best_fields` khi một sản phẩm có thể được nhận diện bởi tên hoặc mô tả, nhưng khớp tốt trong tên quan trọng hơn nhiều field cùng nhắc một từ.
+Use `best_fields` when a product can be identified by either name or description, yet a strong match in the name outweighs scattered mentions across fields.
 
-### 4.4. `most_fields`: kết hợp nhiều biểu diễn của cùng nội dung
+### 4.4. `most_fields`: Combining Multiple Representations of the Same Content
 
-Ví dụ một tiêu đề có các biểu diễn:
+For instance, a title with multiple representations:
 
-- `title`: analyzer chuẩn.
-- `title.folded`: bỏ dấu.
-- `title.stemmed`: analyzer stemming cho ngôn ngữ phù hợp.
+- `title`: standard analyzer.
+- `title.folded`: diacritic-folded.
+- `title.stemmed`: language-appropriate stemming analyzer.
 
 Query:
 
@@ -348,11 +348,11 @@ GET /articles/_search
 }
 ```
 
-`most_fields` cộng/kết hợp tín hiệu từ nhiều field khớp. Cách này có thể tăng điểm khi nhiều cách phân tích cùng hỗ trợ truy vấn, nhưng cũng có nguy cơ **tính lặp tín hiệu** nếu các field chỉ là những bản sao gần như giống nhau. Cần đo kết quả thực tế.
+`most_fields` sums/combines signals across matching fields. This can boost confidence when multiple analysis paths support the query, yet risks **double-counting signals** when fields are near-duplicates. Measure results on real data.
 
-### 4.5. `cross_fields`: một truy vấn trải trên nhiều field
+### 4.5. `cross_fields`: A Single Query Spanning Multiple Fields
 
-Giả sử tên sản phẩm được lưu trong hai field:
+Suppose a product name is stored across two fields:
 
 ```json
 {
@@ -361,9 +361,9 @@ Giả sử tên sản phẩm được lưu trong hai field:
 }
 ```
 
-Người dùng nhập `"logitech ban phim"`. Nếu dùng `best_fields`, một field riêng lẻ có thể không chứa đủ các term. `cross_fields` phù hợp với trường hợp các field là những phần của một nội dung cần được xem xét cùng nhau:
+A user types `"logitech ban phim"`. With `best_fields`, neither field alone may contain all terms. `cross_fields` fits cases where fields form parts of one logical text that should be evaluated together:
 
-Ví dụ phù hợp hơn là hồ sơ tác giả có hai field `first_name` và `last_name`, đều là `text` và dùng cùng search analyzer:
+A cleaner example is an author profile with `first_name` and `last_name`, both `text` using the same search analyzer:
 
 ```http
 GET /authors/_search
@@ -382,22 +382,22 @@ GET /authors/_search
 }
 ```
 
-Một document có `first_name: "Nguyen"` và `last_name: "An"` có thể khớp vì các term được tìm xuyên qua nhóm field tương thích. Ví dụ này giả định mapping của cả hai field dùng cùng analyzer. Không nên lấy `brand` dạng `keyword` và `name` dạng `text` ở index sản phẩm làm một nhóm cross-fields tương đương; analyzer khác nhau có thể khiến Elasticsearch chia chúng thành các nhóm riêng.
+A document with `first_name: "Nguyen"` and `last_name: "An"` can match because terms are searched across the compatible field group. This example assumes both fields share the same analyzer. Do not treat `keyword` `brand` and `text` `name` in the product index as a single uniform `cross_fields` group; differing analyzers cause Elasticsearch to split them into separate groups.
 
-Với `cross_fields`:
+With `cross_fields`:
 
-- Các field có cùng search analyzer thường được nhóm để xử lý theo hướng term-centric.
-- Từng term có thể được tìm trên một trong các field trong nhóm.
-- Nếu analyzer khác nhau, các field có thể được tách thành những nhóm khác nhau, làm hành vi không còn như một field hợp nhất.
-- `operator` và `minimum_should_match` có ý nghĩa theo nhóm field, cần đọc kết quả thực tế.
+- Fields sharing the same search analyzer are typically grouped for term-centric processing.
+- Each term can match in any field within the group.
+- If analyzers differ, fields are split into separate groups, losing unified single-field behavior.
+- `operator` and `minimum_should_match` apply per field group; inspect actual execution behavior.
 
-Đừng dùng `cross_fields` chỉ vì có nhiều field. Nó phù hợp nhất khi các field đại diện cho **các phần của cùng một thuộc tính logic**. Với tên sản phẩm và mô tả dài có vai trò khác nhau, `best_fields` thường dễ kiểm soát hơn.
+Do not use `cross_fields` merely because multiple fields exist. It works best when fields represent **components of the same logical attribute**. For product names and long descriptions with distinct roles, `best_fields` is usually easier to control.
 
-## 5. Phrase matching và ưu tiên cụm từ chính xác
+## 5. Phrase Matching and Prioritizing Exact Phrases
 
 ### 5.1. `match_phrase`
 
-`match_phrase` yêu cầu token khớp theo thứ tự/vị trí gần nhau theo cách query định nghĩa:
+`match_phrase` requires tokens to match in order and close proximity per query definition:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -413,11 +413,11 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`slop: 0` yêu cầu phrase liền nhau theo vị trí token. Tăng `slop` cho phép một số khoảng cách/hoán vị nhất định; không nên tăng quá lớn nếu cụm từ cần chính xác.
+`slop: 0` requires tokens to be adjacent in position. Raising `slop` allows limited gaps/transpositions; keep it small when exact phrasing matters.
 
-### 5.2. `multi_match` kiểu phrase
+### 5.2. `multi_match` of Type `phrase`
 
-Khi cần tìm phrase trên nhiều field:
+When searching phrases across multiple fields:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -436,11 +436,11 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-Phrase query thường nên dùng như tín hiệu bổ sung trong `bool.should` để tăng điểm kết quả có cụm khớp tốt, trong khi `match` bình thường vẫn cung cấp recall rộng hơn.
+Phrase queries are commonly used as a supplementary signal inside `bool.should` to boost documents with matching phrases, while a regular `match` maintains broader recall.
 
-### 5.3. Phrase prefix
+### 5.3. Phrase Prefix
 
-`phrase_prefix` hỗ trợ query trong đó token cuối là prefix. Ví dụ:
+`phrase_prefix` supports queries where the final token is a prefix. Example:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -456,29 +456,29 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`max_expansions` giới hạn số prefix expansion ở token cuối. Dạng này có thể hữu ích cho gợi ý cụm từ, nhưng cần giới hạn expansion và đánh giá hiệu năng. Với search-as-you-type, `bool_prefix` thường là lựa chọn phù hợp hơn.
+`max_expansions` caps prefix expansion on the final token. This can assist phrase suggestions, provided expansions are bounded and performance is evaluated. For search-as-you-type, `bool_prefix` is usually a better choice.
 
-## 6. Kết hợp multi-field query với bool
+## 6. Combining Multi-Field Queries with `bool`
 
-Một truy vấn sản phẩm thực tế thường gồm:
+A production product query typically includes:
 
-- Điều kiện full-text bắt buộc.
-- Điều kiện lọc nghiệp vụ.
-- Các tín hiệu boost tùy chọn.
-- Có thể có exact match SKU hoặc phrase match.
+- Mandatory full-text conditions.
+- Business filtering conditions.
+- Optional boosting signals.
+- Optional exact SKU or phrase matches.
 
-### 6.1. Phân biệt must, should và filter
+### 6.1. Distinguishing `must`, `should`, and `filter`
 
-| Clause | Ảnh hưởng tập kết quả | Ảnh hưởng score |
+| Clause | Affects Result Set | Affects Score |
 |---|---|---|
-| `must` | Document phải khớp | Có |
-| `filter` | Document phải khớp | Không |
-| `should` | Tùy `minimum_should_match`; thường là tín hiệu tùy chọn khi có must/filter | Có |
-| `must_not` | Loại document khớp | Không |
+| `must` | Document must match | Yes |
+| `filter` | Document must match | No |
+| `should` | Depends on `minimum_should_match`; typically optional when `must`/`filter` exist | Yes |
+| `must_not` | Excludes matching documents | No |
 
-Điều kiện như `active=true`, category, khoảng giá hoặc tenant thường đặt trong `filter`. Tìm kiếm văn bản đặt trong `must` hoặc `should` tùy nghiệp vụ.
+Conditions such as `active=true`, category, price range, or tenant usually belong in `filter`. Text queries belong in `must` or `should` depending on business logic.
 
-### 6.2. Truy vấn sản phẩm tổng hợp
+### 6.2. Comprehensive Product Query
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -556,20 +556,20 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-Phân tích:
+Breakdown:
 
-1. `must` yêu cầu sản phẩm khớp full-text trên tên hoặc mô tả.
-2. `name^4` ưu tiên tên hơn mô tả.
-3. `minimum_should_match: "75%"` yêu cầu một tỷ lệ term phù hợp theo semantics của query type.
-4. `filter` loại sản phẩm không active, sai category hoặc vượt giá; các filter không làm tăng relevance score.
-5. `should` tăng điểm nếu tên khớp phrase, SKU khớp chính xác hoặc thương hiệu khớp.
-6. Sort theo `_score` trước, popularity sau; popularity chỉ được dùng làm tiêu chí tiếp theo khi giá trị sort trước đó bằng nhau.
+1. `must` requires the product to match full-text on name or description.
+2. `name^4` prioritizes name over description.
+3. `minimum_should_match: "75%"` enforces a matching term ratio per the query type's semantics.
+4. `filter` removes inactive products, wrong categories, or out-of-budget items without adding to relevance score.
+5. `should` boosts scores for phrase matches in name, exact SKU matches, or brand matches.
+6. Sort by `_score` first, then `popularity`; popularity acts as a tie-breaker when preceding sort values are equal.
 
-**Lưu ý:** `should` ở cấp `bool` là tùy chọn mặc định khi cùng query có `must` hoặc `filter`. Ở ví dụ này nó chỉ boost. Nếu muốn ít nhất một tín hiệu should phải khớp, thêm `minimum_should_match: 1` ở cấp bool; điều này thay đổi tập kết quả.
+**Note:** `should` at the `bool` level is optional by default when `must` or `filter` is present. In this example it only boosts scores. If at least one `should` signal must match, add `minimum_should_match: 1` at the `bool` level; doing so changes which documents are returned.
 
-### 6.3. Tìm SKU mà không bắt buộc full-text match
+### 6.3. Matching SKUs Without Requiring a Full-Text Match
 
-Truy vấn ở trên đặt full-text trong `must`, nên một SKU exact match nhưng không khớp tên/mô tả vẫn không được trả về. Nếu nghiệp vụ muốn SKU chính xác có thể tự nó đủ điều kiện, chuyển các tín hiệu tìm kiếm vào `should` và yêu cầu tối thiểu một nhánh:
+The query above puts full-text inside `must`, so an exact SKU match that does not match name/description would still be excluded. If business logic dictates an exact SKU match qualifies on its own, move search branches into `should` and require at least one branch:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -602,13 +602,13 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-Đây là một quyết định nghiệp vụ quan trọng: **SKU exact match có phải một đường tìm kiếm độc lập hay chỉ là tín hiệu boost cho kết quả full-text?** Chọn cấu trúc bool theo câu trả lời đó.
+This is a key business decision: **is an exact SKU match an independent search path, or merely a boosting signal on full-text results?** Structure the `bool` query according to that answer.
 
-## 7. Thiết kế truy vấn nhiều trường cho bài viết
+## 7. Designing Multi-Field Queries for Articles
 
-Với bài viết, tiêu đề và tóm tắt thường có trọng số cao hơn nội dung dài.
+For articles, titles and summaries generally carry higher weight than long bodies.
 
-### 7.1. Mapping minh họa
+### 7.1. Illustrative Mapping
 
 ```http
 PUT /articles-multifield-search-lab
@@ -661,7 +661,7 @@ PUT /articles-multifield-search-lab
 }
 ```
 
-### 7.2. Query ưu tiên title, summary và body
+### 7.2. Query Prioritizing title, summary, and body
 
 ```http
 GET /articles-multifield-search-lab/_search
@@ -708,21 +708,21 @@ GET /articles-multifield-search-lab/_search
 }
 ```
 
-Ở đây:
+Here:
 
-- `title^5` ưu tiên tiêu đề.
-- `summary^3` có vai trò hỗ trợ.
-- `body` cung cấp recall rộng.
-- `status=published` nằm trong filter, không làm tăng score.
-- Phrase match trên title và tag là tín hiệu boost.
+- `title^5` prioritizes the title.
+- `summary^3` plays a supporting role.
+- `body` provides broad recall.
+- `status=published` sits in `filter`, adding no score.
+- Phrase matches on title and exact tag matches act as boost signals.
 
-Nếu người dùng tìm theo tác giả, nên thêm một nhánh query có chủ đích cho `author_name` hoặc một search mode riêng. Đưa mọi field vào cùng một `multi_match` có thể khiến bài viết được xếp cao chỉ vì tên tác giả trùng từ khóa trong khi nội dung không liên quan.
+If users search by author, add an intentional query branch for `author_name` or a dedicated search mode. Dumping every field into one `multi_match` can rank articles highly just because an author's name matches a keyword while the content is unrelated.
 
-## 8. Hiểu các tham số ảnh hưởng số term phải khớp
+## 8. Understanding Parameters Affecting Matching Term Count
 
 ### 8.1. `operator`
 
-`operator` có thể là `or` hoặc `and`:
+`operator` can be `or` or `and`:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -738,14 +738,14 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-- `or` cho phép document chứa một hoặc nhiều term phù hợp; recall cao hơn.
-- `and` yêu cầu mọi term sau phân tích đều phù hợp; precision có thể cao hơn nhưng dễ bỏ sót nếu query dài hoặc người dùng gõ thừa từ.
+- `or` allows documents containing one or more matching terms; higher recall.
+- `and` requires all analyzed terms to match; precision can be higher, yet risks missing results when queries are long or users add extra words.
 
-Với `best_fields`, `operator` thường áp dụng trong từng field; không nên giả định nó tự chia các term tùy ý giữa mọi field. Nếu cần term-centric matching qua nhiều field, xem `cross_fields` hoặc `combined_fields` tùy phiên bản và use case.
+With `best_fields`, `operator` usually applies within each field; do not assume it splits terms arbitrarily across fields. When term-centric matching across fields is needed, evaluate `cross_fields` or `combined_fields` depending on version and use case.
 
 ### 8.2. `minimum_should_match`
 
-Cho phép yêu cầu một số lượng/tỷ lệ term tối thiểu khớp:
+Allows requiring a minimum count or percentage of matching terms:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -761,23 +761,23 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-Giá trị có thể là số tuyệt đối, phần trăm hoặc biểu thức phức tạp. Tỷ lệ được tính trên số clause/term sau quá trình phân tích theo semantics của query. Cần thử với truy vấn ngắn và dài, vì một ngưỡng quá cao có thể làm mất recall, còn quá thấp có thể trả nhiều kết quả nhiễu.
+Values can be absolute counts, percentages, or complex conditional expressions. Percentages are computed against post-analysis clauses/terms per the query's semantics. Test both short and long queries, as an overly high threshold drops recall while an overly low threshold introduces noise.
 
-### 8.3. Field boost và query boost khác nhau
+### 8.3. Field Boosts Differ from Query Boosts
 
-- **Field boost**: `name^4` ưu tiên một field trong `multi_match`.
-- **Query boost**: `"boost": 3` tăng trọng số của một nhánh query cụ thể.
-- **Function score**: kết hợp score văn bản với tín hiệu bên ngoài như popularity, freshness hoặc rating.
+- **Field boost**: `name^4` prioritizes one field inside `multi_match`.
+- **Query boost**: `"boost": 3` increases the weight of a specific query branch.
+- **Function score**: combines text scores with external signals such as popularity, freshness, or rating.
 
-Boost không phải xác suất và không có đơn vị kinh doanh. Không nên diễn giải `_score=12` là sản phẩm “liên quan gấp đôi” sản phẩm có `_score=6`.
+Boost is not a probability and has no business unit. Do not interpret `_score=12` as a product being "twice as relevant" as a product with `_score=6`.
 
-## 9. Tìm kiếm khi người dùng đang nhập
+## 9. Searching While Users Are Typing
 
-Full-text search cho chuỗi hoàn chỉnh và typeahead có mục tiêu khác nhau. Khi người dùng mới nhập `ban phi`, token cuối chưa hoàn chỉnh; query thường cần prefix matching.
+Full-text search for completed strings and typeahead serve different goals. When a user has only typed `ban phi`, the final token is incomplete; queries usually need prefix matching.
 
-### 9.1. `search_as_you_type` và `bool_prefix`
+### 9.1. `search_as_you_type` and `bool_prefix`
 
-Index lab đã có field `name_suggest` dạng `search_as_you_type`. Query:
+The lab index already includes `name_suggest` mapped as `search_as_you_type`. Query:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -796,23 +796,23 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`search_as_you_type` tạo các subfield phục vụ prefix và shingles. Query `bool_prefix` phân tích query, dùng term matching cho các token trước và prefix matching cho token cuối theo cơ chế query type.
+`search_as_you_type` builds subfields for prefixes and shingles. The `bool_prefix` query analyzes the query, applying term matching to preceding tokens and prefix matching to the final token per the query type's mechanics.
 
-Lợi ích:
+Benefits:
 
-- Hỗ trợ tìm khi người dùng chưa nhập xong từ cuối.
-- Có thể tận dụng subfield shingle để ưu tiên cụm liền nhau.
-- Không cần tự xây nhiều truy vấn prefix riêng lẻ cho mọi vị trí.
+- Supports matching before the user finishes typing the last word.
+- Leverages shingle subfields to prioritize adjacent phrases.
+- Eliminates manually building separate prefix queries for every position.
 
-Đổi lại, field này có chi phí index bổ sung. Chỉ bật cho các field cần typeahead, không áp dụng tràn lan cho toàn bộ text.
+In exchange, this field incurs additional indexing overhead. Enable it only for fields requiring typeahead rather than applying it across all text fields indiscriminately.
 
-### 9.2. Prefix và phrase_prefix
+### 9.2. `prefix` and `phrase_prefix`
 
-`prefix` trên keyword field phù hợp khi tìm prefix của một mã hoặc giá trị keyword. `phrase_prefix` trên text query phù hợp gợi ý cụm từ, nhưng số expansion cần được giới hạn. Đừng dùng wildcard `*term*` trên mọi field cho mỗi ký tự người dùng gõ; truy vấn có thể tốn tài nguyên.
+`prefix` on a `keyword` field fits prefix lookup on codes or keyword values. `phrase_prefix` on text queries fits phrase suggestions, provided expansions are bounded. Never run `*term*` wildcards across all fields on every keystroke; such queries can become very expensive.
 
-### 9.3. Fuzzy matching cho lỗi gõ
+### 9.3. Fuzzy Matching for Typos
 
-Nếu người dùng gõ `logiteh` thay vì `logitech`, fuzzy matching có thể tìm các term gần nhau:
+If a user types `logiteh` instead of `logitech`, fuzzy matching can find nearby terms:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -829,19 +829,19 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-Fuzzy matching dùng khoảng cách chỉnh sửa ký tự (edit distance) và có thể tăng số term expansion. Hãy giới hạn:
+Fuzzy matching relies on character edit distance and increases term expansions. Constrain it:
 
-- Dùng fuzzy cho field text thích hợp, không dùng cho SKU/mã cần exact.
-- Đặt `prefix_length` để giữ một phần đầu term chính xác.
-- Giới hạn `max_expansions`.
-- Không mặc định kết hợp fuzzy với mọi loại multi-match; một số query type như phrase không hỗ trợ `fuzziness`.
-- Cân nhắc chỉ bật fuzzy khi truy vấn bình thường không có kết quả hoặc khi độ dài term đủ lớn.
+- Use fuzziness on appropriate text fields, never on SKUs/codes requiring exact matches.
+- Set `prefix_length` to keep initial characters exact.
+- Cap `max_expansions`.
+- Do not assume fuzziness combines with every `multi_match` type; types like `phrase` do not support `fuzziness`.
+- Consider enabling fuzziness only when normal queries return zero results or when terms are sufficiently long.
 
-Fuzzy không hiểu đồng nghĩa. `laptop` và `máy tính xách tay` cần synonym hoặc semantic search, không phải fuzzy.
+Fuzziness does not understand synonyms. `laptop` and `máy tính xách tay` require synonyms or semantic search, not fuzziness.
 
-## 10. Highlight kết quả
+## 10. Highlighting Results
 
-Highlight giúp UI hiển thị đoạn văn bản có term khớp:
+Highlighting helps the UI show text snippets containing matched terms:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -868,27 +868,27 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`number_of_fragments: 0` yêu cầu trả toàn bộ field trong highlight theo cách phù hợp; với description dài, fragment giúp giới hạn đoạn trích. Highlight:
+`number_of_fragments: 0` returns the entire field in the highlight as supported; for long descriptions, fragments cap snippet length. Highlighting:
 
-- Không thay đổi tập hit hoặc relevance score.
-- Có thể khác nhau theo highlighter type và analyzer.
-- Có thể trả nội dung source đã được đánh dấu; UI phải escape/hiển thị an toàn, không chèn HTML tùy ý vào DOM.
-- Không phải bằng chứng đầy đủ rằng mọi từ trong query đều khớp ở đúng vị trí.
+- Does not change the hit set or relevance scores.
+- Can vary depending on highlighter type and analyzer.
+- Returns marked-up source text; the UI must safely escape/sanitize output rather than injecting raw HTML into the DOM.
+- Is not complete proof that every query word matched in exact positions.
 
-## 11. Kết hợp relevance với popularity hoặc freshness
+## 11. Combining Relevance with Popularity or Freshness
 
-BM25 là cơ chế scoring mặc định thường gặp cho text fields. Nhưng hệ thống sản phẩm/bài viết đôi khi cần thêm tín hiệu nghiệp vụ:
+BM25 is the standard default scoring mechanism for text fields. However, product/article systems often need additional business signals:
 
-- Popularity/view count.
-- Ngày xuất bản hoặc độ mới.
-- Rating/quality score.
-- Tồn kho hoặc trạng thái ưu tiên.
+- Popularity / view count.
+- Publication date or freshness.
+- Rating / quality score.
+- Stock status or priority flags.
 
-Không nên sort hoàn toàn theo popularity nếu mục tiêu là relevance; một sản phẩm nổi tiếng nhưng không liên quan có thể vượt lên trên kết quả đúng.
+Never sort purely by popularity when relevance is the goal; a popular yet unrelated product could outrank exact matches.
 
-### 11.1. Function score
+### 11.1. Function Score
 
-Ví dụ kết hợp text relevance với tín hiệu popularity:
+Example combining text relevance with a popularity signal:
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -914,11 +914,11 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`log1p` giúp giảm ảnh hưởng quá lớn của popularity khi giá trị tăng cao. `factor` và `boost_mode` quyết định mức độ tín hiệu này kết hợp với score văn bản. Cần hiệu chỉnh bằng đánh giá offline và A/B test; một công thức score đẹp về mặt kỹ thuật chưa chắc cải thiện conversion hoặc satisfaction.
+`log1p` dampens extreme popularity values as counts grow large. `factor` and `boost_mode` control how strongly this signal combines with the text score. Calibrate using offline evaluations and A/B tests; a mathematically clean formula does not automatically improve conversion or user satisfaction.
 
-### 11.2. Sort và score là hai mục tiêu khác nhau
+### 11.2. Sorting and Scoring Serve Different Goals
 
-Nếu request có:
+If a request specifies:
 
 ```json
 {
@@ -928,13 +928,13 @@ Nếu request có:
 }
 ```
 
-thì kết quả được sắp xếp theo giá, không còn ưu tiên `_score` như thứ tự chính. Nếu muốn relevance trước, thêm `"_score": "desc"` trước field sort. Nếu mục tiêu thật sự là giá thấp nhất, hãy chấp nhận đó là một chế độ sắp xếp nghiệp vụ khác.
+results are ordered by price, no longer prioritizing `_score` as the primary sort key. If relevance should come first, place `"_score": "desc"` before the field sort. If the true goal is lowest price first, treat it explicitly as a separate business sort mode.
 
-## 12. Debug relevance: explain và profile
+## 12. Debugging Relevance: Explain and Profile
 
-### 12.1. Explain cho một document
+### 12.1. Explain for a Single Document
 
-Khi một document được xếp quá cao hoặc quá thấp:
+When a document ranks surprisingly high or low:
 
 ```http
 GET /products-multifield-search-lab/_explain/p-1001
@@ -949,16 +949,16 @@ GET /products-multifield-search-lab/_explain/p-1001
 }
 ```
 
-`_explain` giúp phân rã lý do một document khớp và các thành phần đóng góp vào score. Dùng nó để hiểu:
+`_explain` breaks down why a document matched and how components contributed to its score. Use it to see:
 
-- Field nào khớp query.
-- Term nào đóng góp điểm.
-- Boost tác động thế nào.
-- Vì sao một document được đánh giá cao/thấp.
+- Which fields matched the query.
+- Which terms contributed score.
+- How boosts took effect.
+- Why one document scored higher or lower than another.
 
-Không nên bật explain cho toàn bộ kết quả production vì response lớn và chi phí cao.
+Do not enable explain across all production responses due to large payloads and high overhead.
 
-### 12.2. Profile query
+### 12.2. Profile Query
 
 ```http
 GET /products-multifield-search-lab/_search
@@ -974,53 +974,53 @@ GET /products-multifield-search-lab/_search
 }
 ```
 
-`profile` cung cấp thông tin thời gian thực thi nội bộ của query trên shard. Nó hữu ích để điều tra query tốn tài nguyên, nhưng bản thân profiling thêm overhead và response phức tạp. Không dùng `profile:true` mặc định cho mọi request người dùng.
+`profile` reports internal shard-level execution timing of query parts. It helps diagnose expensive queries, though profiling adds overhead and verbose output. Never enable `profile: true` by default on user requests.
 
-### 12.3. Bộ truy vấn đánh giá relevance
+### 12.3. Relevance Evaluation Query Suite
 
-Nên lưu một bộ truy vấn đại diện:
+Maintain a representative query suite:
 
-| Query | Kết quả mong đợi | Điều cần kiểm tra |
+| Query | Expected Outcome | What to Verify |
 |---|---|---|
-| `ban phim` | Sản phẩm bàn phím lên cao | Tên có boost hơn mô tả không? |
-| `logitech` | Sản phẩm Logitech | Brand exact/filter có hoạt động? |
-| `KB-1001` | SKU tương ứng đứng đầu | Exact identifier có được ưu tiên? |
-| `ban phim khong day` | Tên khớp cụm lên cao | Phrase boost có hữu ích? |
-| `logiteh` | Kết quả gần đúng nếu fuzzy bật | Fuzzy có sinh false positive? |
-| `man hinh` | Màn hình, không phải bàn phím | Query có đủ precision? |
+| `ban phim` | Keyboard products rank near the top | Is name boosted over description? |
+| `logitech` | Logitech products | Do exact/brand filters work? |
+| `KB-1001` | Matching SKU ranks first | Is exact identifier prioritized? |
+| `ban phim khong day` | Exact phrase in name ranks highest | Does phrase boost help? |
+| `logiteh` | Approximate matches if fuzziness is on | Does fuzziness produce false positives? |
+| `man hinh` | Monitors, not keyboards | Does the query have adequate precision? |
 
-Đo các chỉ số như Precision@k, Recall@k, MRR hoặc NDCG khi có tập nhãn relevance. Nếu chưa có nhãn, bắt đầu bằng đánh giá thủ công có tiêu chí và log truy vấn thực tế.
+Measure metrics such as Precision@k, Recall@k, MRR, or NDCG when relevance labels exist. If labels do not exist yet, start with structured manual reviews and real query logs.
 
-## 13. Tối ưu hiệu năng cho multi-field search
+## 13. Performance Optimization for Multi-Field Search
 
-### 13.1. Không tìm trên mọi field
+### 13.1. Do Not Search Every Field
 
-Mỗi field bổ sung có thể tăng công việc query và scoring. Chỉ đưa vào `fields` những field có giá trị tìm kiếm rõ ràng. Không thêm:
+Every extra field adds query and scoring work. Include in `fields` only fields with clear search value. Avoid adding:
 
-- Các field số/boolean vào multi_match text.
-- Field metadata hoặc mã cần exact vào full-text query.
-- Field body rất dài với boost cao nếu title/summary đã đủ phân biệt.
-- Hàng loạt subfield gần như trùng nhau chỉ để tăng số lần match.
+- Numeric/boolean fields to text `multi_match`.
+- Metadata or exact-match code fields to full-text queries.
+- Very long `body` fields with high boosts when title/summary suffice.
+- Dozens of near-duplicate subfields merely to inflate match counts.
 
-### 13.2. Dùng filter cho điều kiện không cần score
+### 13.2. Use Filters for Non-Scored Conditions
 
-Đưa active/category/tenant/status/range vào `bool.filter` để không tính relevance cho điều kiện cấu trúc. Filter context có thể tận dụng cơ chế cache phù hợp, nhưng không nên giả định mọi filter luôn được cache hoặc làm query nhanh hơn trong mọi tình huống.
+Place active/category/tenant/status/range conditions in `bool.filter` so structural checks skip relevance scoring. Filter contexts can leverage caching mechanisms, though you should not assume every filter is cached or accelerates every query unconditionally.
 
-### 13.3. Giới hạn kết quả và payload
+### 13.3. Limit Results and Payloads
 
-- Chọn `size` phù hợp.
-- Dùng `_source` filtering để chỉ lấy field UI cần.
-- Giới hạn total hit tracking khi không cần tổng chính xác.
-- Dùng PIT + `search_after` cho phân trang sâu thay vì tăng `from` vô hạn.
-- Tránh highlight body dài với quá nhiều fragment nếu không cần.
+- Choose an appropriate `size`.
+- Use `_source` filtering to return only UI-required fields.
+- Cap exact total hit tracking when exact totals are unnecessary.
+- Use PIT + `search_after` for deep pagination instead of growing `from` indefinitely.
+- Avoid highlighting huge body fields with many fragments needlessly.
 
-### 13.4. Tối ưu mapping trước khi tối ưu query
+### 13.4. Optimize Mappings Before Tuning Queries
 
-Nếu query cần exact match, hãy dùng keyword subfield thay vì bật fielddata trên text. Nếu cần autocomplete, dùng search_as_you_type hoặc mô hình prefix đã đánh giá thay vì wildcard tràn lan. Nếu cần synonym, cân nhắc search-time synonym graph và kiểm tra query expansion.
+If queries need exact matching, add a `keyword` subfield rather than enabling `fielddata` on `text`. If autocomplete is needed, use `search_as_you_type` or an evaluated prefix model rather than broad wildcards. If synonyms are needed, consider search-time `synonym_graph` and monitor query expansion.
 
-## 14. Java API Client: truy vấn nhiều trường
+## 14. Java API Client: Multi-Field Queries
 
-Ví dụ Java API Client:
+Java API Client example:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -1058,11 +1058,11 @@ public class ProductSearchService {
 }
 ```
 
-Ví dụ trên thể hiện query text và filter active. Trong code thật, nên kiểm tra chuỗi query rỗng, giới hạn độ dài, thêm filter tenant từ identity đã xác thực, kiểm soát size và xử lý timeout/partial shard failure.
+The example shows text querying plus an active filter. In production code, validate blank queries, enforce length limits, add tenant filters from authenticated identity, cap `size`, and handle timeouts/partial shard failures.
 
-### 14.1. Exact SKU cùng full-text
+### 14.1. Exact SKU Alongside Full-Text
 
-Có thể thêm nhánh should trong builder:
+You can add a `should` branch in the builder:
 
 ```java
 .should(sq -> sq.term(t -> t
@@ -1072,11 +1072,11 @@ Có thể thêm nhánh should trong builder:
 ))
 ```
 
-Đoạn builder này là một phần bổ sung trong lambda `bool` ở ví dụ trên. Nếu muốn exact SKU tự nó đủ điều kiện trả kết quả, cần đặt full-text và exact branch trong `should` với `minimum_should_match(1)`; nếu không, `must` full-text vẫn bắt buộc.
+This builder snippet augments the `bool` lambda above. If an exact SKU match should qualify on its own, put both the full-text and exact branches inside `should` with `minimum_should_match(1)`; otherwise, the full-text `must` clause remains mandatory.
 
 ## 15. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp repository và `ElasticsearchOperations` để thực hiện search. Có thể dùng `@Query` với JSON Query DSL cho truy vấn đơn giản:
+Spring Data Elasticsearch provides repositories and `ElasticsearchOperations` for executing searches. You can use `@Query` with JSON Query DSL for simpler queries:
 
 ```java
 import org.springframework.data.elasticsearch.annotations.Query;
@@ -1108,13 +1108,13 @@ public interface ProductRepository
 }
 ```
 
-Ví dụ minh họa cách khai báo JSON query trong annotation. Cú pháp text block yêu cầu Java hỗ trợ text blocks; cách bind tham số và giới hạn annotation cần đối chiếu đúng phiên bản Spring Data Elasticsearch của dự án.
+This example illustrates declaring JSON queries inside an annotation. Text block syntax requires a Java version supporting text blocks; parameter binding and annotation constraints must be verified against your project's Spring Data Elasticsearch version.
 
-Khi query có nhiều điều kiện động, sort, highlight, aggregations hoặc multi-tenant filters, nên xây query ở service bằng `NativeQuery`/`ElasticsearchOperations` hoặc dùng Java API Client. Tránh nối chuỗi JSON thủ công từ input vì dễ lỗi escaping và có thể mở ra truy vấn ngoài phạm vi dự kiến.
+When queries involve dynamic conditions, sorting, highlighting, aggregations, or multi-tenant filters, construct them in the service layer via `NativeQuery`/`ElasticsearchOperations` or the Java API Client. Never concatenate raw JSON strings from user input, as that invites escaping bugs and unintended query injections.
 
-### 15.1. Tách query builder khỏi controller
+### 15.1. Separating the Query Builder from the Controller
 
-Một kiến trúc hợp lý:
+A clean architecture:
 
 ```text
 HTTP Controller
@@ -1135,103 +1135,103 @@ Spring Data Elasticsearch / Java API Client
 Elasticsearch index
 ```
 
-Controller chỉ nhận tham số người dùng và trả response; service quyết định field nào được tìm, tenant nào được phép truy cập và trọng số relevance. Điều này giúp tránh việc client gửi tên field, index hoặc Painless script tùy ý.
+The controller only accepts user parameters and returns responses; the service decides which fields are searched, which tenant is authorized, and how relevance weights apply. This prevents clients from supplying arbitrary field names, indexes, or Painless scripts.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Tìm thấy trong description nhưng title match không nổi bật | Boost field chưa phù hợp hoặc query type không như dự kiến | Đo relevance, tăng/giảm field boost và dùng explain. |
-| Query nhiều từ không khớp khi từ nằm ở nhiều field | Dùng best_fields với operator and khiến từng field phải chứa đủ term | Xem cross_fields/combined_fields nếu các field cùng logic; hoặc điều chỉnh query. |
-| Kết quả lặp điểm bất thường với nhiều subfield | most_fields cộng tín hiệu từ nhiều biểu diễn tương tự | Giảm số subfield, điều chỉnh boost hoặc dùng best_fields. |
-| SKU không được ưu tiên | SKU được đưa vào text query thay vì exact keyword branch | Dùng term query trên keyword field và boost. |
-| Bài viết cũ đứng trên bài mới dù relevance tương đương | Chưa đưa freshness vào score/sort | Thêm tín hiệu freshness có kiểm soát hoặc sort theo score rồi ngày. |
-| Typeahead chậm | Prefix expansion quá rộng, query trên nhiều field hoặc batch size lớn | Dùng search_as_you_type, giới hạn fields/size và benchmark. |
-| Fuzzy trả quá nhiều kết quả | Fuzziness/max_expansions quá rộng hoặc áp dụng lên field không phù hợp | Giới hạn fuzziness, prefix_length và chỉ bật khi cần. |
-| Highlight không giống kết quả match | Highlighter và analyzer/field mapping khác nhau, fragment giới hạn | Kiểm tra field highlight, analyzer và highlighter type. |
-| Sort theo tên không theo thứ tự mong muốn | Sort trên keyword không áp dụng collation nghiệp vụ | Tạo sort key/normalizer phù hợp và test dữ liệu ngôn ngữ. |
-| Query chỉ trả active nhưng không đúng tenant | Thiếu tenant filter hoặc tenant lấy từ client | Gắn tenant filter từ identity đã xác thực; dùng DLS nếu phù hợp. |
-| Query builder Java lỗi compile | Version Java API Client khác ví dụ | Dùng API đúng dependency, kiểm tra generated builder/enum. |
+| Found in description, yet title match is not prominent | Inappropriate field boost or unexpected query type | Measure relevance, adjust field boosts, and inspect with explain. |
+| Multi-word query fails when words sit across different fields | Using `best_fields` with `operator: and` forces one field to contain all terms | Evaluate `cross_fields`/`combined_fields` for logically shared fields, or adjust query. |
+| Abnormally inflated scores across subfields | `most_fields` sums signals from similar representations | Reduce subfields, tune boosts, or switch to `best_fields`. |
+| SKUs are not prioritized | SKU included in text query instead of exact keyword branch | Use a `term` query on a `keyword` field with boost. |
+| Older articles outrank newer ones at similar relevance | Freshness omitted from score/sort | Add a controlled freshness signal or sort by score then date. |
+| Typeahead is slow | Over-broad prefix expansion, too many fields, or large batch size | Use `search_as_you_type`, limit fields/size, and benchmark. |
+| Fuzziness returns too many results | Overly wide fuzziness/`max_expansions` or applied to unsuitable fields | Cap fuzziness, `prefix_length`, and enable only when needed. |
+| Highlighting mismatches query results | Highlighter differs from field analyzer/mapping or fragment limits | Verify highlighted fields, analyzers, and highlighter type. |
+| Name sorting does not follow expected order | Sorting on `keyword` lacks language collation | Create an appropriate sort key/normalizer and test language data. |
+| Query returns active items across wrong tenants | Missing tenant filter or client-supplied tenant ID | Derive tenant filter from authenticated identity; use DLS if applicable. |
+| Java query builder fails to compile | Java API Client version differs from example | Use APIs matching your dependency version; check generated builders/enums. |
 
-## 17. Checklist thiết kế truy vấn sản phẩm hoặc bài viết
+## 17. Product or Article Query Design Checklist
 
-**Dữ liệu và mapping**
+**Data and Mapping**
 
-- Field nào là full-text? Field nào chỉ exact/filter?
-- Có analyzer phù hợp ngôn ngữ, dấu và synonym không?
-- Có keyword subfield cho sort/exact/aggregation không?
-- Có field typeahead riêng khi cần autocomplete không?
+- Which fields are full-text? Which are strictly exact/filter?
+- Are analyzers suited to language, diacritics, and synonyms?
+- Are there `keyword` subfields for sorting/exact match/aggregations?
+- Is there a dedicated typeahead field when autocomplete is required?
 
-**Query và relevance**
+**Query and Relevance**
 
-- Chọn `best_fields`, `most_fields` hay `cross_fields` theo cấu trúc dữ liệu?
-- Field boost phản ánh đúng tầm quan trọng nghiệp vụ?
-- Phrase và exact match được dùng làm tín hiệu bổ sung hay nhánh tìm độc lập?
-- Filter có được tách khỏi score trong `bool.filter`?
-- `minimum_should_match` có hợp lý với query ngắn/dài?
+- Did you pick `best_fields`, `most_fields`, or `cross_fields` based on data relationships?
+- Do field boosts reflect actual business priority?
+- Are phrase and exact matches boosting signals or standalone search paths?
+- Are non-scored filters separated into `bool.filter`?
+- Is `minimum_should_match` sensible for both short and long queries?
 
-**Hiệu năng và vận hành**
+**Performance and Operations**
 
-- Có giới hạn size, fields, highlight và fuzzy expansion?
-- Có benchmark với truy vấn đại diện và tập relevance?
-- Có dùng explain/profile khi điều tra và tắt ở luồng thông thường?
-- Có xử lý phân trang sâu bằng PIT + `search_after`?
-- Tenant filter/authorization được áp dụng ở server?
+- Are size, fields, highlighting, and fuzzy expansions bounded?
+- Have you benchmarked representative queries and relevance sets?
+- Are explain/profile used during diagnostics and disabled on normal traffic?
+- Is deep pagination handled via PIT + `search_after`?
+- Are tenant filters / authorization enforced on the server?
 
-## 18. Bài tập thực hành và câu hỏi tự kiểm tra
+## 18. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Thiết kế search cho catalog
+### Exercise 1 — Designing Catalog Search
 
-Với index `products-multifield-search-lab`:
+Using index `products-multifield-search-lab`:
 
-1. Tạo query tìm `logitech ban phim khong day` trên name, description và brand.
-2. Ưu tiên name hơn description.
-3. Chỉ trả active products, category keyboard và giá dưới 2 triệu.
-4. Boost SKU exact match nếu query trùng SKU.
-5. Bổ sung phrase boost và highlight name/description.
+1. Write a query for `logitech ban phim khong day` across name, description, and brand.
+2. Prioritize name over description.
+3. Return only active products in category `keyboard` priced under 2,000,000.
+4. Boost exact SKU matches if the query equals a SKU.
+5. Add phrase boosting and highlight name/description.
 
-Giải thích vì sao mỗi clause nằm trong must, should hay filter.
+Explain why each clause belongs in `must`, `should`, or `filter`.
 
-### Bài tập 2 — Thiết kế search cho bài viết
+### Exercise 2 — Designing Article Search
 
-Tạo query trên title, summary và body với trọng số 5:3:1. Chỉ trả bài published, ưu tiên phrase trong title và tag exact. Đánh giá kết quả với ít nhất năm truy vấn đại diện.
+Write a query across `title`, `summary`, and `body` with weights 5:3:1. Return only published articles, boosting phrases in `title` and exact `tags`. Evaluate results on at least five representative queries.
 
-### Bài tập 3 — So sánh multi_match type
+### Exercise 3 — Comparing `multi_match` Types
 
-Với cùng bộ document và query:
+Against the same document set and queries:
 
-- Chạy `best_fields`.
-- Chạy `most_fields` trên các subfield khác analyzer.
-- Chạy `cross_fields` trên những field đại diện cùng nội dung.
+- Run `best_fields`.
+- Run `most_fields` across subfields with different analyzers.
+- Run `cross_fields` across fields representing parts of the same entity.
 
-Ghi lại top 10, score và giải thích thay đổi thứ hạng.
+Record the top 10 hits, scores, and explain ranking shifts.
 
-### Bài tập 4 — Typeahead và fuzzy
+### Exercise 4 — Typeahead and Fuzziness
 
-Thử `bool_prefix` cho `name_suggest` với query chưa hoàn chỉnh. So sánh với fuzzy query cho lỗi gõ. Đo p95 latency và số false positives.
+Test `bool_prefix` on `name_suggest` with incomplete queries. Compare with fuzzy queries for typos. Measure p95 latency and false-positive counts.
 
-### Câu hỏi
+### Questions
 
-1. Khi nào nên dùng best_fields thay cho most_fields?
-2. Vì sao cross_fields phù hợp với field là các phần của cùng một nội dung?
-3. Field boost có phải score cuối cùng nhân đúng hệ số boost không?
-4. Vì sao điều kiện active/category nên đặt trong filter?
-5. `should` có mặc định bắt buộc khớp khi bool đã có must không?
-6. Khi nào exact SKU phải là nhánh độc lập thay vì chỉ boost?
-7. Search_as_you_type khác fuzzy matching thế nào?
-8. Highlight có làm thay đổi score hoặc tập hit không?
-9. Vì sao cần explain và bộ truy vấn đánh giá relevance?
-10. Khi nào sort theo popularity/price làm mất ưu tiên relevance?
+1. When should `best_fields` be chosen over `most_fields`?
+2. Why does `cross_fields` fit fields representing parts of the same content?
+3. Does field boost multiply the final score strictly by the boost factor?
+4. Why should active/category conditions be placed inside `filter`?
+5. Are `should` clauses required to match by default when a `bool` query already has `must`?
+6. When must an exact SKU match be an independent branch rather than just a boost?
+7. How does `search_as_you_type` differ from fuzzy matching?
+8. Does highlighting alter scores or the matched hit set?
+9. Why are `_explain` and a relevance evaluation query suite necessary?
+10. When does sorting by popularity/price override relevance priority?
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): các type `best_fields`, `most_fields`, `cross_fields`, phrase và bool prefix.
-- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): full-text query, analyzer, operator và minimum_should_match.
-- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query): must, should, filter và must_not.
-- [Search as you type field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): mapping và query cho typeahead.
-- [Highlighting](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/highlighting): hiển thị đoạn văn bản khớp.
-- [Explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-explain): phân tích score của một document.
-- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): điều tra chi phí thực thi query.
-- [Function score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score-query): kết hợp text score với tín hiệu nghiệp vụ.
+- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): `best_fields`, `most_fields`, `cross_fields`, phrase, and bool prefix types.
+- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): full-text query, analyzer, operator, and `minimum_should_match`.
+- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query): must, should, filter, and `must_not`.
+- [Search as you type field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): mapping and queries for typeahead.
+- [Highlighting](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/highlighting): displaying matched text snippets.
+- [Explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-explain): analyzing a document's score.
+- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): investigating query execution cost.
+- [Function score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score-query): combining text score with business signals.
 
-**Ghi nhớ:** Tìm kiếm nhiều trường không chỉ là thêm nhiều tên field vào `multi_match`. Hãy chọn đúng field type và analyzer, xác định field nào quan trọng hơn, chọn `best_fields`/`most_fields`/`cross_fields` theo quan hệ giữa dữ liệu, rồi kết hợp full-text với exact query và filter bằng `bool`. Đánh giá relevance trên truy vấn thực tế, dùng phrase/boost có chủ đích và theo dõi chi phí khi thêm fuzzy, typeahead hoặc nhiều subfield. Một thiết kế tốt giúp sản phẩm hoặc bài viết liên quan xuất hiện đúng vị trí, đồng thời giữ truy vấn dễ hiểu, dễ tối ưu và dễ bảo trì.
+**Key takeaway:** Multi-field search is more than tossing extra field names into `multi_match`. Pick the right field types and analyzers, decide which fields matter most, choose `best_fields`/`most_fields`/`cross_fields` according to data relationships, and combine full-text with exact queries and filters using `bool`. Evaluate relevance on real queries, apply phrases/boosts intentionally, and track overhead when adding fuzziness, typeahead, or extra subfields. A well-crafted design surfaces relevant products or articles at the right rank while keeping queries understandable, tunable, and maintainable.

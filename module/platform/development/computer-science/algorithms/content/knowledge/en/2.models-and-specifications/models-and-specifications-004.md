@@ -1,136 +1,136 @@
-# Mô hình hóa trạng thái và các phép chuyển trong thuật toán
+# Modeling States and Transitions in Algorithms
 
-## 1. Vì sao cần mô hình hóa trạng thái?
+## 1. Why Model States?
 
-Nhiều bài toán không thể giải chỉ bằng cách nhìn vào một giá trị hiện tại: robot phải nhớ đã nhặt chìa khóa hay chưa; trò chơi phải nhớ quân cờ ở đâu; hệ thống đặt hàng phải biết đơn đang chờ, đã thanh toán hay đã hủy. Để thiết kế thuật toán, ta cần biểu diễn **trạng thái** của hệ thống và những **phép chuyển** hợp lệ từ trạng thái này sang trạng thái khác.
+Many problems cannot be solved by looking only at a single current value: a robot must remember whether it has picked up a key; a game must remember where the pieces are; an order system must know whether an order is pending, paid, or canceled. To design an algorithm, we need to represent the system's **state** and the valid **transitions** from one state to another.
 
-- **Trạng thái (state)** là tập thông tin đủ để xác định các hành động có thể thực hiện tiếp theo và kết quả của chúng.
-- **Phép chuyển (transition)** là sự thay đổi trạng thái sau một hành động hoặc sự kiện, với điều kiện áp dụng rõ ràng.
-- **Không gian trạng thái (state space)** là tập tất cả trạng thái có thể xét; **đồ thị trạng thái** có đỉnh là trạng thái và cạnh có hướng là phép chuyển.
-- **Đường đi** là chuỗi trạng thái nối bởi các phép chuyển hợp lệ. Tìm lời giải thường là tìm đường từ trạng thái ban đầu tới một trạng thái đích.
+- **State** is the set of information sufficient to determine the actions that can be performed next and their outcomes.
+- **Transition** is the change of state after an action or event, with clear applicability conditions.
+- **State space** is the set of all representable states; the **state graph** has states as vertices and directed transitions as edges.
+- **Path** is a sequence of states connected by valid transitions. Finding a solution often means finding a path from an initial state to a goal state.
 
-Mục đích của mô hình không phải mô tả mọi chi tiết vật lý mà là giữ đúng những thông tin có thể làm thay đổi quyết định trong tương lai. Một trạng thái tốt phải **đủ thông tin**, **không mơ hồ** và **tránh biến dư thừa**.
+The goal of modeling is not to describe every physical detail, but to retain exactly the information that can alter future decisions. A good state must have **sufficient information**, be **unambiguous**, and **avoid redundant variables**.
 
-## 2. Mô hình toán học cơ bản
+## 2. Basic Mathematical Model
 
-Một hệ chuyển trạng thái hữu hạn có thể ký hiệu:
+A finite state-transition system can be denoted:
 
 **M = (S, I, A, T, G, c)**
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **S** | Tập trạng thái có thể biểu diễn. |
-| **I ⊆ S** | Tập trạng thái ban đầu; nhiều bài toán chỉ có một trạng thái đầu. |
-| **A** | Tập hành động hoặc sự kiện. |
-| **T ⊆ S × A × S** | Quan hệ chuyển. Bộ (s, a, s′) ∈ T nghĩa là từ s có thể làm hành động a để đến s′. |
-| **G ⊆ S** | Tập trạng thái thỏa điều kiện đích. |
-| **c** (tùy chọn) | Chi phí của một phép chuyển, ví dụ thời gian, năng lượng hoặc số tiền. |
+| **S** | Set of representable states. |
+| **I ⊆ S** | Set of initial states; many problems have only one start state. |
+| **A** | Set of actions or events. |
+| **T ⊆ S × A × S** | Transition relation. A triple (s, a, s′) ∈ T means action a can be taken from s to reach s′. |
+| **G ⊆ S** | Set of states satisfying the goal condition. |
+| **c** (optional) | Cost of a transition, such as time, energy, or money. |
 
-Viết **s —a→ s′** khi hành động a đưa s đến s′. Với mỗi hành động a, có thể mô tả bằng:
+Write **s —a→ s′** when action a takes s to s′. Each action a can be described by:
 
-1. **Guard / tiền điều kiện** gₐ(s): hành động chỉ được phép nếu điều kiện đúng.
-2. **Effect / hậu trạng thái** fₐ(s): trạng thái sau khi thực hiện hành động.
-3. **Bất biến** Inv(s): tính chất cần đúng ở mọi trạng thái có thể đạt tới.
+1. **Guard / precondition** gₐ(s): the action is allowed only if the condition holds.
+2. **Effect / post-state** fₐ(s): the state after performing the action.
+3. **Invariant** Inv(s): a property that must hold in every reachable state.
 
-Với mô hình xác định, khi gₐ(s) đúng thì fₐ(s) trả về duy nhất một trạng thái. Với mô hình **không xác định**, cùng trạng thái và hành động có thể dẫn đến nhiều trạng thái kế tiếp, ví dụ sự kiện nhận phản hồi từ mạng có thể thành công hoặc thất bại. Không xác định không có nghĩa là mô hình sai: nó có thể phản ánh đầu vào, môi trường hoặc sự lựa chọn chưa biết.
+In a deterministic model, when gₐ(s) holds, fₐ(s) returns a unique state. In a **nondeterministic** model, the same state and action can lead to multiple next states—for example, receiving a network response may succeed or fail. Nondeterminism does not mean the model is wrong: it can reflect inputs, the environment, or unresolved choices.
 
-Đặt **Succ(s) = {s′ ∈ S | tồn tại a ∈ A: (s, a, s′) ∈ T}**. Từ đây, bài toán **reachability** hỏi có đường đi từ I đến G hay không; bài toán **shortest path** còn tối ưu số bước hoặc tổng chi phí. Một trạng thái đích không nhất thiết là trạng thái kết thúc không có cạnh đi ra: thuật toán có thể chủ động dừng ngay khi đạt đích.
+Let **Succ(s) = {s′ ∈ S | there exists a ∈ A: (s, a, s′) ∈ T}**. From here, the **reachability** problem asks whether a path exists from I to G; the **shortest path** problem further optimizes the number of steps or total cost. A goal state does not have to be a terminal sink with no outgoing edges: the algorithm can actively stop as soon as a goal is reached.
 
-## 3. Cách chọn trạng thái đúng
+## 3. How to Choose the Right State
 
-### 3.1. Thông tin phải đủ cho quyết định tương lai
+### 3.1. Information Must Suffice for Future Decisions
 
-Xét robot đi trên lưới có một cửa khóa và một chìa khóa. Nếu chỉ lưu vị trí **(hàng, cột)**, ta không biết robot có thể đi qua cửa khi quay lại cùng ô đó hay không. Trạng thái phù hợp là **(hàng, cột, đãCóChìaKhóa)**. Hai lần robot ở cùng tọa độ nhưng khác giá trị đãCóChìaKhóa là **hai trạng thái khác nhau**, vì các phép chuyển hợp lệ về sau khác nhau.
+Consider a robot moving on a grid with one locked door and one key. If you only store position **(row, col)**, you do not know whether the robot can pass through the door when returning to the same cell. An appropriate state is **(row, col, hasKey)**. Two visits by the robot to the same coordinates with different values of hasKey are **two distinct states**, because future valid transitions differ.
 
-Nguyên tắc thực hành: nếu hai lịch sử dẫn đến cùng một trạng thái được lưu, thì mọi lựa chọn và kết quả tương lai liên quan đến bài toán phải giống nhau. Nếu không, mô hình đang thiếu biến trạng thái.
+Practical principle: if two histories lead to the same stored state, then all future choices and outcomes relevant to the problem must be identical. Otherwise, the model is missing state variables.
 
-### 3.2. Không lưu dữ liệu suy ra được hoặc không ảnh hưởng tương lai
+### 3.2. Do Not Store Derived Data or Data That Does Not Affect the Future
 
-Nếu đang tìm ít bước nhất bằng BFS, **số bước đã đi** thường được lưu riêng trong mảng khoảng cách hoặc cấu trúc truy vết, không cần đưa vào khóa định danh trạng thái nếu nó không ảnh hưởng các hành động tiếp theo. Ngược lại, nếu bài toán đặt giới hạn tối đa 10 lượt, số lượt còn lại có thể là một phần của trạng thái vì nó quyết định hành động nào còn hợp lệ.
+If finding the fewest steps using BFS, the **number of steps taken** is usually stored separately in a distance array or backtracking structure, rather than included in the state identifier key if it does not affect subsequent actions. Conversely, if the problem imposes a limit of at most 10 turns, the remaining turns may be part of the state because it determines which actions remain valid.
 
-Ví dụ: vị trí của quân mã trên bàn cờ 8 × 8 có thể mã hóa bằng cặp (r, c), với 0 ≤ r, c < 8. Không cần lưu toàn bộ chuỗi nước đi trước đó khi luật chỉ phụ thuộc ô hiện tại.
+For example: a knight's position on an 8 × 8 chessboard can be encoded as the pair (r, c), with 0 ≤ r, c < 8. There is no need to store the entire prior move sequence when the rules depend only on the current square.
 
-### 3.3. Định nghĩa phạm vi và tính hợp lệ
+### 3.3. Define Ranges and Validity
 
-Cần ghi rõ kiểu dữ liệu, miền giá trị và ràng buộc. Với cặp bình dung tích 4 lít và 3 lít, trạng thái (a, b) thỏa **0 ≤ a ≤ 4** và **0 ≤ b ≤ 3**. Vì lượng nước được xét theo số lít nguyên, tập ứng viên có tối đa **5 × 4 = 20** trạng thái. Đây là số trạng thái có thể biểu diễn; số trạng thái **thực sự đạt được** còn phụ thuộc luật chuyển.
+Record data types, value domains, and constraints clearly. With a pair of jugs of capacity 4 liters and 3 liters, state (a, b) satisfies **0 ≤ a ≤ 4** and **0 ≤ b ≤ 3**. Since water amounts are measured in integer liters, the candidate set has at most **5 × 4 = 20** states. This is the number of representable states; the number of **actually reachable** states also depends on the transition rules.
 
-Nếu trạng thái có nhiều trường, cân nhắc một kiểu bất biến (immutable) như Java **record** để việc so sánh, băm và đưa vào tập visited an toàn. Tránh dùng khóa chứa đối tượng bị sửa sau khi thêm vào HashSet hoặc HashMap.
+If a state has multiple fields, consider an immutable type like a Java **record** so equality comparison, hashing, and insertion into a visited set are safe. Avoid using keys containing objects that are mutated after being added to a HashSet or HashMap.
 
-## 4. Thiết kế các phép chuyển
+## 4. Designing Transitions
 
-Quy trình hợp lý:
+A sound workflow:
 
-1. Xác định **đơn vị bước**: một lần rót nước, một nước cờ, một sự kiện mạng hay một lần xử lý lệnh?
-2. Liệt kê tất cả hành động có ý nghĩa, kèm **guard** kiểm tra khi nào được thực hiện.
-3. Viết hiệu ứng trên **tất cả biến bị thay đổi**; giữ nguyên các biến còn lại.
-4. Bảo đảm mọi kết quả vẫn nằm trong miền trạng thái hợp lệ.
-5. Xác định chi phí mỗi bước, điều kiện đích, và có cần biểu diễn lựa chọn của môi trường hay không.
-6. Thử các ca biên và kiểm tra có thiếu/nhân đôi hành động không.
+1. Identify the **step unit**: one pour, one chess move, one network event, or one command execution?
+2. List all meaningful actions, along with a **guard** checking when each may execute.
+3. Write the effect on **all modified variables**; leave the remaining variables unchanged.
+4. Ensure every outcome remains inside the valid state domain.
+5. Define per-step cost, goal condition, and whether environment choices need representation.
+6. Test boundary cases and verify no actions are missing or duplicated.
 
-Hai cách mô tả thường gặp:
+Two common ways to express transitions:
 
-- **Hàm chuyển:** next = f(state, action), có thể dùng khi mọi hành động tạo tối đa một kết quả. Trước khi gọi f phải kiểm tra guard.
-- **Quan hệ hoặc bộ sinh kế tiếp:** successors(state) trả về danh sách các cặp (action, nextState); phù hợp cho BFS, DFS, Dijkstra và các mô hình có nhiều nhánh.
+- **Transition function:** next = f(state, action), usable when every action produces at most one outcome. Guards must be checked before calling f.
+- **Relation or successor generator:** successors(state) returns a list of (action, nextState) pairs; suitable for BFS, DFS, Dijkstra, and models with multiple branches.
 
-Một phép chuyển phải có ranh giới **nguyên tử** rõ ràng: thuật toán xem hành động là một bước hoàn chỉnh. Nếu cần mô phỏng các giai đoạn trung gian của thao tác, hãy bổ sung trạng thái trung gian thay vì ngầm giả định các thay đổi diễn ra cùng lúc.
+A transition must have a clear **atomic** boundary: the algorithm treats the action as one complete step. If intermediate phases of an operation must be simulated, add intermediate states instead of implicitly assuming changes occur simultaneously.
 
-## 5. Ví dụ đầy đủ: hai bình nước 4 lít và 3 lít
+## 5. Full Example: Two Water Jugs of 4 Liters and 3 Liters
 
-**Đề bài:** Có hai bình A, B có dung tích lần lượt 4 và 3 lít; được phép đổ đầy, đổ hết hoặc rót từ bình này sang bình kia cho tới khi bình nguồn cạn hay bình đích đầy. Bắt đầu với hai bình rỗng. Hãy tìm số thao tác ít nhất để một bình chứa đúng **2 lít**.
+**Problem:** Two jugs A and B have capacities 4 and 3 liters respectively; you may fill a jug completely, empty it completely, or pour from one jug into the other until the source jug is empty or the target jug is full. Start with both jugs empty. Find the minimum number of operations so that one jug contains exactly **2 liters**.
 
-**Trạng thái:** s = (a, b), trong đó a là lượng nước ở A và b là lượng nước ở B.
+**State:** s = (a, b), where a is the amount of water in A and b is the amount of water in B.
 
-**Khởi tạo:** I = {(0, 0)}.
+**Initial state:** I = {(0, 0)}.
 
-**Đích:** G = {(a, b) | a = 2 hoặc b = 2}.
+**Goal:** G = {(a, b) | a = 2 or b = 2}.
 
-**Tập hành động** được mô tả chính xác như sau:
+**Action set** described precisely as follows:
 
-| Hành động | Điều kiện cho phép | Trạng thái kế tiếp |
+| Action | Guard Condition | Next State |
 | --- | --- | --- |
-| Đổ đầy A | a < 4 | (4, b) |
-| Đổ đầy B | b < 3 | (a, 3) |
-| Đổ hết A | a > 0 | (0, b) |
-| Đổ hết B | b > 0 | (a, 0) |
-| Rót A sang B | a > 0 và b < 3 | t = min(a, 3 − b); (a − t, b + t) |
-| Rót B sang A | b > 0 và a < 4 | t = min(b, 4 − a); (a + t, b − t) |
+| Fill A | a < 4 | (4, b) |
+| Fill B | b < 3 | (a, 3) |
+| Empty A | a > 0 | (0, b) |
+| Empty B | b > 0 | (a, 0) |
+| Pour A to B | a > 0 and b < 3 | t = min(a, 3 − b); (a − t, b + t) |
+| Pour B to A | b > 0 and a < 4 | t = min(b, 4 − a); (a + t, b − t) |
 
-Lưu ý: đổ đầy và đổ hết trao đổi nước với bên ngoài. **Tổng a + b không phải bất biến của toàn bộ hệ.** Chỉ trong một thao tác rót giữa hai bình thì tổng lượng nước được bảo toàn.
+Note: filling and emptying exchange water with the outside. **The sum a + b is not an invariant of the whole system.** Only during a pour between the two jugs is the total water volume conserved.
 
-Một đường đi đạt đích:
+A path reaching the goal:
 
-1. (0, 0) —Đổ đầy B→ (0, 3)
-2. (0, 3) —Rót B sang A→ (3, 0)
-3. (3, 0) —Đổ đầy B→ (3, 3)
-4. (3, 3) —Rót B sang A→ (4, 2)
+1. (0, 0) —Fill B→ (0, 3)
+2. (0, 3) —Pour B to A→ (3, 0)
+3. (3, 0) —Fill B→ (3, 3)
+4. (3, 3) —Pour B to A→ (4, 2)
 
-Có **4 phép chuyển**. Vì mọi hành động đều có chi phí 1, duyệt BFS trên đồ thị trạng thái sẽ kiểm chứng đây là một lời giải ngắn nhất.
+There are **4 transitions**. Since every action has cost 1, BFS on the state graph verifies this is a shortest solution.
 
-### 5.1. Bất biến và kiểm tra chuyển
+### 5.1. Invariant and Transition Checks
 
-Bất biến cốt lõi là **Inv(a, b) ≡ 0 ≤ a ≤ 4 và 0 ≤ b ≤ 3**. Ban đầu (0, 0) thỏa Inv. Đổ đầy hoặc đổ hết đặt một lượng nước bằng 0 hay đúng dung tích, nên không vượt biên. Khi rót A → B, lượng chuyển t = min(a, 3 − b) bảo đảm 0 ≤ a − t và b + t ≤ 3; rót ngược lại tương tự. Theo quy nạp số bước, mọi trạng thái tạo bởi các phép chuyển hợp lệ đều thỏa Inv.
+The core invariant is **Inv(a, b) ≡ 0 ≤ a ≤ 4 and 0 ≤ b ≤ 3**. Initially (0, 0) satisfies Inv. Filling or emptying sets an amount to 0 or full capacity, so bounds are never exceeded. When pouring A → B, the transferred amount t = min(a, 3 − b) ensures 0 ≤ a − t and b + t ≤ 3; pouring the other way is analogous. By induction on the number of steps, every state produced by valid transitions satisfies Inv.
 
-Guard cũng giúp tránh **self-loop vô nghĩa**, như đổ đầy một bình đã đầy hoặc rót vào bình đã kín. Tuy nhiên, visited vẫn cần thiết: nhiều chuỗi hành động khác nhau có thể dẫn tới cùng một trạng thái.
+Guards also prevent **meaningless self-loops**, such as filling an already full jug or pouring into an already full jug. However, visited tracking is still necessary: different action sequences can lead to the same state.
 
-## 6. Tìm đường bằng BFS trên đồ thị trạng thái
+## 6. Pathfinding with BFS on the State Graph
 
-Với mỗi trạng thái lấy ra từ hàng đợi, BFS sinh các trạng thái kế tiếp thông qua đúng sáu luật chuyển. Một tập **visited** bảo đảm mỗi trạng thái chỉ đưa vào hàng đợi một lần. Hai bảng **parent** và **via** lưu trạng thái trước và tên hành động, từ đó dựng lại đường đi.
+For each state dequeued, BFS generates successor states using the exact six transition rules. A **visited** set ensures each state is enqueued only once. Two maps **parent** and **via** store the previous state and action name, from which the path is reconstructed.
 
-Thuật toán:
+Algorithm:
 
-1. Đưa trạng thái ban đầu vào hàng đợi và visited.
-2. Lấy trạng thái đầu hàng đợi. Nếu thỏa đích thì dừng.
-3. Sinh toàn bộ phép chuyển hợp lệ; với mỗi trạng thái mới chưa thăm, đánh dấu visited **ngay khi đưa vào hàng đợi**, ghi parent/via.
-4. Lặp đến khi tìm được đích hoặc hàng đợi rỗng.
-5. Truy ngược parent từ đích về trạng thái đầu, rồi đảo danh sách thao tác.
+1. Add the initial state to the queue and visited.
+2. Remove the front state from the queue. If it satisfies the goal, stop.
+3. Generate all valid transitions; for each unvisited next state, mark it visited **immediately upon enqueuing**, and record parent/via.
+4. Repeat until a goal is found or the queue is empty.
+5. Trace parent backward from the goal to the initial state, then reverse the step list.
 
-Với đồ thị hữu hạn, BFS duyệt mỗi đỉnh và cạnh tối đa một số lần hằng số: **O(|S| + |E|)** thời gian và **O(|S|)** bộ nhớ (gồm hàng đợi, visited và truy vết). Với bài toán hai bình nước, |S| ≤ 20 và mỗi trạng thái có tối đa sáu hành động. Khi mọi cạnh có chi phí bằng nhau, BFS tìm số bước tối thiểu. Nếu chi phí không âm nhưng khác nhau, dùng **Dijkstra**; nếu chỉ cần kiểm tra có đạt đích hay không, DFS cũng có thể đủ nhưng không bảo đảm ít bước nhất.
+For a finite graph, BFS visits each vertex and edge at most a constant number of times: **O(|S| + |E|)** time and **O(|S|)** memory (including queue, visited, and backtracking). For the two-jug problem, |S| ≤ 20 and each state has at most six actions. When all edges have equal cost, BFS finds the minimum number of steps. If costs are nonnegative but unequal, use **Dijkstra**; if only checking reachability, DFS may suffice but does not guarantee fewest steps.
 
-## 7. Java 17: cài đặt mô hình và truy vết lời giải
+## 7. Java 17: Implementing the Model and Reconstructing the Solution
 
-Ví dụ dưới đây là chương trình độc lập. Mỗi **State** là một record bất biến; **Move** mang tên hành động và trạng thái kế tiếp. Thứ tự sinh hành động được cố định để ví dụ có đầu ra tái lập.
+The example below is a standalone program. Each **State** is an immutable record; **Move** holds the action name and next state. Action generation order is fixed so the example has reproducible output.
 
-Lưu mã vào tệp **StateTransitionBfs.java**:
+Save the code into **StateTransitionBfs.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -155,18 +155,18 @@ public class StateTransitionBfs {
         int b = state.b();
         List<Move> result = new ArrayList<>();
 
-        if (a < CAP_A) result.add(new Move("Đổ đầy A", new State(CAP_A, b)));
-        if (b < CAP_B) result.add(new Move("Đổ đầy B", new State(a, CAP_B)));
-        if (a > 0) result.add(new Move("Đổ hết A", new State(0, b)));
-        if (b > 0) result.add(new Move("Đổ hết B", new State(a, 0)));
+        if (a < CAP_A) result.add(new Move("Fill A", new State(CAP_A, b)));
+        if (b < CAP_B) result.add(new Move("Fill B", new State(a, CAP_B)));
+        if (a > 0) result.add(new Move("Empty A", new State(0, b)));
+        if (b > 0) result.add(new Move("Empty B", new State(a, 0)));
 
         if (a > 0 && b < CAP_B) {
             int t = Math.min(a, CAP_B - b);
-            result.add(new Move("Rót A sang B", new State(a - t, b + t)));
+            result.add(new Move("Pour A to B", new State(a - t, b + t)));
         }
         if (b > 0 && a < CAP_A) {
             int t = Math.min(b, CAP_A - a);
-            result.add(new Move("Rót B sang A", new State(a + t, b - t)));
+            result.add(new Move("Pour B to A", new State(a + t, b - t)));
         }
         return result;
     }
@@ -203,7 +203,7 @@ public class StateTransitionBfs {
         }
 
         if (goal == null) {
-            System.out.println("Không có lời giải.");
+            System.out.println("No solution.");
             return;
         }
 
@@ -213,88 +213,88 @@ public class StateTransitionBfs {
         }
         Collections.reverse(steps);
 
-        System.out.println("Bắt đầu: " + start);
+        System.out.println("Start: " + start);
         for (int i = 0; i < steps.size(); i++) {
             System.out.println((i + 1) + ". " + steps.get(i));
         }
-        System.out.println("Số phép chuyển: " + steps.size());
+        System.out.println("Transitions: " + steps.size());
     }
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên, lưu tệp ở UTF-8:
+Compile and run with JDK 17 or later, saving the file as UTF-8:
 
 ~~~text
 javac -encoding UTF-8 StateTransitionBfs.java
 java StateTransitionBfs
 ~~~
 
-Đầu ra của chương trình:
+Program output:
 
 ~~~text
-Bắt đầu: State[a=0, b=0]
-1. Đổ đầy B -> State[a=0, b=3]
-2. Rót B sang A -> State[a=3, b=0]
-3. Đổ đầy B -> State[a=3, b=3]
-4. Rót B sang A -> State[a=4, b=2]
-Số phép chuyển: 4
+Start: State[a=0, b=0]
+1. Fill B -> State[a=0, b=3]
+2. Pour B to A -> State[a=3, b=0]
+3. Fill B -> State[a=3, b=3]
+4. Pour B to A -> State[a=4, b=2]
+Transitions: 4
 ~~~
 
-**Giải thích:** phương thức successors cài đặt duy nhất bộ luật chuyển; điều kiện trong từng nhánh chính là guard. record tự cung cấp equals và hashCode theo hai trường a, b, nên HashSet nhận biết đúng trạng thái đã thăm. Việc đánh dấu visited lúc thêm vào hàng đợi tránh cùng trạng thái xuất hiện nhiều lần. parent và via lưu riêng thông tin truy vết, không làm phình to định nghĩa State.
+**Explanation:** method successors implements the single set of transition rules; the condition in each branch is the guard. record automatically provides equals and hashCode over fields a and b, so HashSet accurately recognizes visited states. Marking visited upon enqueue avoids adding the same state multiple times. parent and via store backtracking metadata separately without bloating the definition of State.
 
-## 8. Lập luận đúng đắn của mô hình và thuật toán
+## 8. Correctness Reasoning for the Model and Algorithm
 
-Một lời giải dựa trên mô hình trạng thái nên trả lời được ba câu hỏi:
+A solution built on a state model should answer three questions:
 
-**(1) Mô hình có an toàn không?** Trạng thái đầu thỏa bất biến; từng phép chuyển đều bảo toàn bất biến. Ví dụ hai bình đã chứng minh lượng nước luôn trong sức chứa. Nếu tồn tại chuyển tạo trạng thái ngoài miền, mô hình hoặc guard đang sai.
+**(1) Is the model safe?** Initial states satisfy the invariant; every transition preserves the invariant. The two-jug example proved water amounts always stay within capacity. If any transition produces an out-of-domain state, the model or guard is wrong.
 
-**(2) Mô hình có bao phủ mọi thao tác được phép không?** Bộ sinh successors phải liệt kê đủ mọi thao tác hợp lệ theo đề bài, và không thêm thao tác cấm. Nếu bỏ thiếu luật chuyển, thuật toán có thể kết luận “không có lời giải” sai; nếu thêm thao tác không thực tế, đường đi tìm được có thể không thi hành được.
+**(2) Does the model cover all allowed operations?** The successors generator must list every valid operation per the problem statement, without adding forbidden ones. Omitting a transition rule can cause the algorithm to falsely report "no solution"; adding an unrealistic operation can yield an unexecutable path.
 
-**(3) Thuật toán tìm kiếm có bảo đảm yêu cầu không?** BFS xét các trạng thái theo số bước không giảm. Khi tất cả cạnh có cùng chi phí, trạng thái đích đầu tiên được lấy ra khỏi hàng đợi có số bước nhỏ nhất. Do không gian hữu hạn và mỗi trạng thái được thăm tối đa một lần, BFS sẽ kết thúc. Kết luận tối ưu theo **số thao tác**, không suy ra tối ưu theo lượng nước tiêu hao hay thời gian nếu các thao tác có chi phí khác nhau.
+**(3) Does the search algorithm guarantee the requirements?** BFS explores states in nondecreasing order of step count. When all edges share the same cost, the first goal state dequeued has the fewest steps. Since the space is finite and each state is visited at most once, BFS terminates. Optimality is guaranteed in **number of operations**, which does not imply optimality in water consumed or time if operations have different costs.
 
-Phân biệt các thuộc tính thường dùng:
+Distinguish commonly used properties:
 
-- **Reachability:** có tồn tại đường đi từ trạng thái đầu đến đích?
-- **Safety:** trạng thái “xấu” có bao giờ đạt tới không? Ví dụ lượng nước vượt dung tích.
-- **Liveness:** một sự kiện mong muốn cuối cùng có xảy ra không? Trong hệ có lựa chọn không xác định, kết luận liveness cần làm rõ giả thiết về lịch thực thi và tính công bằng.
-- **Termination:** thuật toán hoặc tiến trình có dừng không? Một trạng thái có chu trình đi về chính nó có thể khiến mô phỏng dừng không được nếu thiếu điều kiện kiểm soát.
+- **Reachability:** does a path exist from an initial state to a goal?
+- **Safety:** can a "bad" state ever be reached? For example, water exceeding capacity.
+- **Liveness:** does a desired event eventually occur? In systems with nondeterministic choices, liveness conclusions require clarifying assumptions about scheduling and fairness.
+- **Termination:** does the algorithm or process halt? A state with a cycle back to itself can prevent a simulation from halting if control conditions are missing.
 
-## 9. Cùng một tư duy cho các loại thuật toán khác
+## 9. Applying the Same Mindset to Other Algorithm Families
 
-**Quy hoạch động (DP):** trạng thái là các tham số xác định một bài toán con, chẳng hạn (i, remainingCapacity) trong bài toán ba lô. Phép chuyển tương ứng chọn hoặc không chọn vật i; công thức truy hồi tổng hợp giá trị tối ưu của các trạng thái kế tiếp. Cần xác định hướng phụ thuộc và điều kiện biên để tránh phụ thuộc vòng không có lời giải rõ ràng.
+**Dynamic programming (DP):** a state consists of the parameters defining a subproblem, such as (i, remainingCapacity) in the knapsack problem. Transitions correspond to choosing or skipping item i; the recurrence combines optimal values of successor states. You must determine dependency direction and base cases to avoid circular dependencies without a clear solution.
 
-**Đường đi trên lưới:** trạng thái (r, c) đủ khi khả năng di chuyển chỉ phụ thuộc vị trí; cần thêm hasKey, số nhiên liệu hoặc mặt nạ bit các công tắc khi các yếu tố đó thay đổi tính hợp lệ của bước tiếp theo. Phép chuyển là đi lên/xuống/trái/phải với guard kiểm tra biên, vật cản và điều kiện cửa.
+**Grid paths:** state (r, c) suffices when movement depends only on position; you need to add hasKey, fuel level, or a bitmask of switches when those factors alter valid next moves. Transitions are moving up/down/left/right with guards checking bounds, obstacles, and door conditions.
 
-**Giao thức hoặc workflow:** trạng thái có thể là (phase, retryCount), với phase thuộc {IDLE, WAITING, DONE, FAILED}. Sự kiện Send chuyển IDLE → WAITING; Ack chuyển WAITING → DONE; Timeout có thể tăng retryCount hoặc chuyển FAILED khi quá giới hạn. Cần chỉ rõ sự kiện ngoài hệ thống có thể đến vào thời điểm nào.
+**Protocols or workflows:** state can be (phase, retryCount), with phase in {IDLE, WAITING, DONE, FAILED}. Event Send transitions IDLE → WAITING; Ack transitions WAITING → DONE; Timeout can increment retryCount or transition to FAILED when exceeding a limit. It is necessary to specify when external events may arrive.
 
-**Hệ đồng thời:** trạng thái toàn cục là tổ hợp trạng thái của các tác vụ và tài nguyên dùng chung. Phép chuyển phải mô tả thao tác nguyên tử; nếu hai thao tác có thể xen kẽ, không được tự gộp thành một bước không thể bị ngắt. Điều này quan trọng khi tìm deadlock, race condition và vi phạm bất biến.
+**Concurrent systems:** global state is the combination of states of tasks and shared resources. Transitions must describe atomic operations; if two operations can interleave, do not merge them into one uninterruptible step. This is crucial when detecting deadlocks, race conditions, and invariant violations.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thiếu biến quyết định tương lai | Hai tình huống khác nhau bị nhập làm một; visited bỏ sót lời giải. | Đặt câu hỏi: “cùng state lưu nhưng lịch sử khác thì bước kế tiếp có khác không?” |
-| Thừa lịch sử, sao chép cả đường đi vào state | Không gian trạng thái phình to, khó so sánh trùng. | Chỉ lưu thông tin ảnh hưởng tương lai; đường đi lưu bằng parent. |
-| Không kiểm tra guard hoặc điều kiện biên | Sinh trạng thái không hợp lệ, tràn dung tích, vượt lưới. | Viết điều kiện trước hiệu ứng và thử ca biên. |
-| Quên visited ở đồ thị có chu trình | Duyệt lặp vô hạn hoặc tốn bộ nhớ. | Đánh dấu lúc enqueue; dùng khóa trạng thái bất biến. |
-| Gộp hai hành động thành một “bước” không được đề cho phép | Kết quả số bước tối ưu bị sai. | Định nghĩa rõ đơn vị cạnh từ quy tắc của đề. |
-| Dùng BFS cho cạnh có chi phí khác nhau | Ít cạnh chưa chắc ít tổng chi phí. | Dùng Dijkstra cho trọng số không âm; thiết kế lại mô hình chi phí khi cần. |
-| Chỉ kiểm tra vài ví dụ và cho rằng đã chứng minh đúng | Có thể bỏ sót trường hợp biên hoặc nhánh không xác định. | Kết hợp thử nghiệm với bất biến, kiểm tra độ bao phủ luật và lập luận thuật toán. |
+| Missing a variable affecting future decisions | Two different situations merge into one; visited misses solutions. | Ask: "With the same stored state but different history, can the next step differ?" |
+| Storing excess history, copying entire path into state | State space blows up, hard to detect duplicates. | Store only future-relevant info; store paths via parent. |
+| Missing guards or boundary checks | Generates invalid states, capacity overflows, out-of-grid moves. | Write conditions before effects and test edge cases. |
+| Forgetting visited in cyclic graphs | Infinite traversal loops or excessive memory. | Mark upon enqueue; use immutable state keys. |
+| Merging two actions into one "step" not allowed by problem | Optimal step count becomes wrong. | Clearly define edge units from problem rules. |
+| Using BFS for edges with unequal costs | Fewer edges does not mean lower total cost. | Use Dijkstra for nonnegative weights; redesign cost model if needed. |
+| Testing only a few examples and claiming correctness is proved | May miss edge cases or nondeterministic branches. | Combine testing with invariants, rule-coverage checks, and algorithmic reasoning. |
 
-**Bùng nổ trạng thái:** nếu có n công tắc độc lập thì riêng tổ hợp bật/tắt đã có thể tạo 2ⁿ trạng thái. Giảm kích thước bằng cách bỏ biến không liên quan, chuẩn hóa trạng thái tương đương, nén bitmask, duyệt theo nhu cầu hoặc dùng tìm kiếm có heuristic. Chỉ gộp hai trạng thái khi việc gộp **bảo toàn các hành động và kết quả liên quan tới mục tiêu**; nếu không sẽ làm sai lời giải.
+**State explosion:** if there are n independent switches, on/off combinations alone can generate 2ⁿ states. Reduce size by dropping irrelevant variables, canonicalizing equivalent states, bitmask compression, on-demand exploration, or heuristic search. Only merge two states when merging **preserves all actions and goal-relevant outcomes**; otherwise the solution becomes wrong.
 
-## 11. Checklist tự kiểm tra mô hình
+## 11. Model Self-Check Checklist
 
-- Có viết rõ trạng thái gồm những trường nào, miền giá trị và ý nghĩa của từng trường?
-- Có định nghĩa đúng tập trạng thái đầu, đích và các trạng thái lỗi cần tránh?
-- Có liệt kê đủ các hành động và guard, bảo đảm hiệu ứng không ra ngoài miền?
-- Hai lịch sử cùng được mã hóa thành một trạng thái có thật sự có tương lai tương đương?
-- Có nêu bất biến, chi phí cạnh, tiêu chí tối ưu và điều kiện dừng?
-- Thuật toán tìm kiếm/DP có phù hợp với tính chất đồ thị và chi phí?
-- Có kiểm thử trạng thái đầu, biên, chu trình, trạng thái không đạt được và trường hợp vô nghiệm?
+- Are the state fields, value domains, and meaning of each field clearly written?
+- Are initial states, goal states, and error states to avoid properly defined?
+- Are all actions and guards listed, ensuring effects stay within the domain?
+- Do two histories encoded into the same state truly have equivalent futures?
+- Are invariants, edge costs, optimization criteria, and termination conditions stated?
+- Does the search/DP algorithm match graph and cost properties?
+- Have initial, boundary, cyclic, unreachable, and unsolvable states been tested?
 
-**Bài tập vận dụng:** (1) Với robot trên lưới có chìa khóa và cửa khóa, đề xuất state, guard khi qua cửa và guard khi nhặt chìa khóa; giải thích vì sao (r, c) không đủ. (2) Với máy bán hàng có số dư và sản phẩm còn lại, định nghĩa một state và hai transition “nạp tiền” và “mua”, bảo đảm không bán khi thiếu tiền hoặc hết hàng. (3) Sửa bài toán hai bình thành “mỗi lần đổ đầy tốn 5, mỗi lần rót tốn 1”; nêu vì sao BFS có thể không còn tìm chi phí nhỏ nhất và chọn thuật toán thích hợp.
+**Practice exercises:** (1) For a robot on a grid with a key and locked door, propose the state, guard for passing the door, and guard for picking up the key; explain why (r, c) is insufficient. (2) For a vending machine with balance and remaining stock, define a state and two transitions "insert money" and "buy," ensuring no sale occurs when funds are insufficient or stock is empty. (3) Modify the two-jug problem so "each fill costs 5, each pour costs 1"; state why BFS may no longer find minimum cost and choose an appropriate algorithm.
 
-**Gợi ý đáp án ngắn:** (1) state = (r, c, hasKey); qua cửa chỉ hợp lệ khi hasKey = true; gặp ô chìa khóa đặt hasKey = true. (2) state = (balance, stock), nạp tiền tăng balance với lượng hợp lệ; mua chỉ khi stock > 0 và balance ≥ price, rồi trừ price và giảm stock. (3) Gán trọng số theo thao tác và dùng Dijkstra vì các chi phí không âm.
+**Short answer hints:** (1) state = (r, c, hasKey); passing door is valid only when hasKey = true; stepping on key cell sets hasKey = true. (2) state = (balance, stock); inserting money increases balance by a valid amount; buying requires stock > 0 and balance ≥ price, then subtracts price and decrements stock. (3) Assign weights per operation and use Dijkstra since costs are nonnegative.
 
-Mô hình hóa trạng thái tốt tạo ra một “hợp đồng” rõ ràng giữa **đề bài**, **bộ luật chuyển** và **thuật toán**. Khi hợp đồng này đúng, việc chọn BFS, DFS, Dijkstra, DP hay kiểm chứng bất biến trở nên có cơ sở và có thể giải thích, kiểm thử được.
+Good state modeling creates a clear "contract" between the **problem statement**, **transition rules**, and **algorithm**. When this contract is sound, choosing BFS, DFS, Dijkstra, DP, or invariant verification becomes well-grounded, explainable, and testable.

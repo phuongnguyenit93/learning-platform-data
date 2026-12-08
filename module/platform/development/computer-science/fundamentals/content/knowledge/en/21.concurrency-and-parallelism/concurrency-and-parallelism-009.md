@@ -1,24 +1,24 @@
-# Nhóm luồng, hàng đợi công việc và giới hạn số việc đang xử lý
+# Thread Pools, Work Queues, and Bounding Concurrency
 
-## 1. Vì sao không tạo một luồng mới cho mỗi công việc?
+## 1. Why Not Spawn a New Thread for Every Task?
 
-Giả sử một nền tảng học tập phải xử lý nhiều yêu cầu cùng lúc: chấm điểm bài kiểm tra, ghi tiến độ vào cơ sở dữ liệu, gửi thông báo và tổng hợp thống kê. Một yêu cầu có thể tốn rất ít CPU nhưng phải **chờ mạng hoặc DB**. Nếu thực hiện mọi việc tuần tự, công việc đang chờ có thể khiến công việc khác bị trì hoãn.
+Suppose a learning platform handles many requests simultaneously: grading quizzes, persisting progress to a database, sending notifications, and computing analytics. A request may use very little CPU yet spend most of its time **waiting on the network or database**. Running everything sequentially lets waiting tasks stall unrelated work.
 
-Phản ứng đơn giản là tạo một luồng (*thread*) cho từng yêu cầu. Nhưng nếu hàng chục nghìn yêu cầu đến cùng lúc, cách làm này có thể gây:
+The naive reaction is spawning one *thread* per request. If tens of thousands of requests arrive together, however, that approach causes:
 
-- Tốn bộ nhớ cho stack và dữ liệu trạng thái mỗi thread.
-- Tăng chi phí tạo/hủy thread và context switching.
-- Tranh chấp CPU, lock, socket hoặc connection DB.
-- Tăng số hoạt động đang thực thi vượt khả năng phục vụ của tài nguyên phía sau.
-- Khó dừng chương trình, xử lý lỗi và kiểm soát quá tải.
+- Heavy memory consumption for each thread's stack and runtime state.
+- High thread creation/teardown overhead and excessive context switching.
+- Contention over CPUs, locks, sockets, or DB connections.
+- Active execution exceeding the serving capacity of downstream resources.
+- Difficulty shutting down cleanly, handling failures, and controlling overload.
 
-Thay vì tạo thread không giới hạn, ta sử dụng **nhóm luồng (thread pool)**: một tập worker có thể tái sử dụng, lấy công việc từ **hàng đợi công việc (work queue)** và thực thi trong phạm vi **giới hạn đồng thời**.
+Instead of creating threads unboundedly, we use a **thread pool**: a reusable set of workers pulling jobs from a **work queue** and executing within a **concurrency limit**.
 
 ~~~text
-            Công việc đến từ nhiều nơi
+            Tasks arriving from many sources
                        |
                        v
-                 [ Bộ tiếp nhận ]
+                  [ Admission ]
                        |
                   Bounded queue
              +---------+---------+
@@ -32,172 +32,172 @@ Thay vì tạo thread không giới hạn, ta sử dụng **nhóm luồng (threa
              v                   v
         CPU / I/O / DB      CPU / I/O / DB
              |                   |
-             +------ kết quả ----+
+             +------ results ----+
 ~~~
 
-Trong sơ đồ, **`C`** là số worker tối đa đang làm việc cùng lúc theo pool; hàng đợi chứa các việc **đang chờ được nhận**. Giới hạn số worker và giới hạn độ dài queue **là hai tham số khác nhau**.
+In this diagram, **`C`** is the maximum number of active workers executing concurrently in the pool; the queue holds tasks **waiting to be picked up**. Worker count and queue capacity **are two distinct parameters**.
 
-Bài này thuộc chương **Đồng thời và song song**, module **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung giúp nối tư duy thuật toán, cấu trúc dữ liệu, độ phức tạp, hệ điều hành, I/O, mạng và cơ sở dữ liệu với cách tổ chức một chương trình phục vụ nhiều công việc thực tế.
+This lesson belongs to the **Concurrency and Parallelism** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module, bridging algorithms, data structures, complexity, operating systems, I/O, networking, and databases to how practical multi-task services operate.
 
-### 1.1. Kết quả cần đạt
+### 1.1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thread, worker, task, pool, queue, in-flight** và **backpressure**.
-2. Vẽ quá trình một task từ lúc đến, đợi trong queue, chạy trên worker đến khi thành công hoặc thất bại.
-3. Giải thích vì sao `max_workers=8` **không tự giới hạn hàng đợi ở tám phần tử**.
-4. Sử dụng `ThreadPoolExecutor` và `Future` của Python, nhận kết quả/ngoại lệ đúng cách.
-5. Viết worker queue có **giới hạn dung lượng**, `task_done` và quá trình shutdown được kiểm soát.
-6. Dùng **semaphore** để giới hạn số công việc đang xử lý hoặc đang được gửi vào executor.
-7. Đọc các đại lượng **arrival rate, service rate, queueing delay, utilization, Little's Law**.
-8. Nhận diện **race condition, deadlock, starvation, retry storm, unbounded backlog**.
-9. Phân biệt bài toán **I/O-bound** với **CPU-bound**, chọn thread/process/async phù hợp.
-10. Thiết kế một phương án xử lý yêu cầu có timeout, cancellation, kết quả và metrics rõ ràng.
+1. Distinguish **thread, worker, task, pool, queue, in-flight**, and **backpressure**.
+2. Trace a task lifecycle from arrival, queueing, and worker execution to success or failure.
+3. Explain why `max_workers=8` **does not automatically cap the queue at eight items**.
+4. Use Python's `ThreadPoolExecutor` and `Future`, collecting results and exceptions properly.
+5. Build a **bounded worker queue** with `task_done` tracking and controlled shutdown.
+6. Use **semaphores** to bound active or submitted outstanding work.
+7. Interpret **arrival rate, service rate, queueing delay, utilization, and Little's Law**.
+8. Identify **race conditions, deadlocks, starvation, retry storms, and unbounded backlogs**.
+9. Distinguish **I/O-bound** from **CPU-bound** workloads and choose threads, processes, or async appropriately.
+10. Design a request-processing architecture with clear timeouts, cancellation, result handling, and metrics.
 
-### 1.2. Ranh giới mô hình
+### 1.2. Model Boundaries
 
-Các ví dụ dùng Python 3 và API tiêu chuẩn để minh họa. Chúng không thay thế kiểm thử, giám sát hay cấu hình của hệ thống production. Hiệu năng và mức độ song song phụ thuộc **Python implementation**, phiên bản, khả năng GIL/free-threading, hệ điều hành, phần cứng, loại tác vụ và tài nguyên ngoài như DB.
+Examples use Python 3 and its standard library for illustration. They do not replace load testing, monitoring, or production configuration. Actual performance and parallelism depend on **Python implementation**, version, GIL vs. free-threaded builds, OS, hardware, workload profile, and external dependencies like databases.
 
-Không được đọc một sơ đồ pool như cam kết “hai worker luôn chạy trên hai CPU core khác nhau”: **đồng thời** và **song song vật lý** là hai ý niệm khác nhau.
+Never read a pool diagram as a guarantee that "two workers always execute on two separate CPU cores": **concurrency** and **hardware parallelism** are distinct concepts.
 
-## 2. Thread, task, worker, pool và queue là gì?
+## 2. What Are Threads, Tasks, Workers, Pools, and Queues?
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Process** | Đơn vị thực thi có không gian tài nguyên và bảo vệ của OS theo mô hình | Một tiến trình chạy dịch vụ |
-| **Thread** | Luồng điều khiển có stack/trạng thái thực thi; các thread trong process thường chia sẻ bộ nhớ | Thread đọc socket, thread ghi DB |
-| **Task / job / work item** | Một đơn vị công việc logic có đầu vào và kết quả/lỗi | “Chấm bài của S-101” |
-| **Worker** | Thực thể nhận và thực thi task, có thể là thread/process/coroutine tùy kiến trúc | Worker thread 1 |
-| **Pool** | Tập worker hoặc tài nguyên được quản lý/tái sử dụng | 8 worker threads |
-| **Work queue** | Cấu trúc giữ task chưa được worker nhận xử lý | Queue chờ 200 bài |
-| **Concurrency limit** | Số công việc có thể hoạt động đồng thời trong phạm vi quy định | Tối đa 8 task chạy |
-| **Queue capacity** | Số task chờ tối đa mà queue lưu | Tối đa 100 task chưa chạy |
-| **In-flight** | Các việc đã được chấp nhận nhưng chưa kết thúc theo định nghĩa của hệ thống | Đang chờ + đang chạy |
-| **Backpressure** | Cơ chế yêu cầu bên tạo task chậm lại khi bên tiêu thụ không theo kịp | `queue.put` chờ khi đầy |
-| **Future / Promise** | Đại diện kết quả của công việc có thể hoàn tất về sau | `Future.result()` |
+| **Process** | Execution unit with OS-managed address space and resource isolation | A running service process |
+| **Thread** | Control flow with its own stack/execution state; threads in one process normally share memory | Socket reader thread, DB writer thread |
+| **Task / job / work item** | Logical unit of work with inputs and outcome/error | "Grade submission S-101" |
+| **Worker** | Entity claiming and running tasks (thread, process, or coroutine depending on design) | Worker thread 1 |
+| **Pool** | Managed, reusable collection of workers or resources | 8 worker threads |
+| **Work queue** | Structure holding tasks not yet picked up by a worker | Queue holding 200 submissions |
+| **Concurrency limit** | Maximum tasks allowed active simultaneously within a scope | Up to 8 running tasks |
+| **Queue capacity** | Maximum queued tasks retained before waiting/rejecting | At most 100 queued tasks |
+| **In-flight** | Accepted tasks not yet in a terminal state per system definition | Queued + running |
+| **Backpressure** | Mechanism slowing or rejecting producers when consumers fall behind | `queue.put` blocking when full |
+| **Future / Promise** | Handle representing the outcome of work completing later | `Future.result()` |
 
-Một số hệ thống dùng từ **worker** cho process thay vì thread. Muốn trao đổi chính xác, nên ghi rõ “thread worker”, “process worker” hoặc “async task worker”.
+Some systems use **worker** to mean process rather than thread. For precision, specify "thread worker," "process worker," or "async task worker."
 
-### 2.1. Task không phải thread
+### 2.1. A Task Is Not a Thread
 
-Một task là **đơn vị việc phải làm**. Thread là **tài nguyên thực thi**. Một thread worker có thể chạy nhiều task **lần lượt** trong suốt vòng đời của nó:
+A task is a **unit of work**. A thread is an **execution resource**. One worker thread executes many tasks **sequentially** over its lifetime:
 
 ~~~text
 Worker 1:
-  nhận T1 -> hoàn tất T1 -> nhận T4 -> hoàn tất T4 -> nhận T7 ...
+  take T1 -> finish T1 -> take T4 -> finish T4 -> take T7 ...
 ~~~
 
-Do đó `N` task không đồng nghĩa tạo `N` thread. Đây là lợi ích cơ bản của mô hình pool.
+Thus `N` tasks do not require spawning `N` threads—that is the core advantage of pooling.
 
-### 2.2. Thread chia sẻ bộ nhớ trong cùng process
+### 2.2. Threads Share Memory Within One Process
 
-Hai thread thường có stack riêng nhưng có thể truy cập những đối tượng chung trên heap hoặc dữ liệu toàn cục của process. Điều đó cho phép dùng chung queue và cache kết quả, nhưng cũng tạo rủi ro **race condition** khi nhiều thread đọc/ghi cùng trạng thái mà thiếu đồng bộ.
+Threads normally have private stacks while accessing shared heap objects and process globals. That allows sharing queues and caches conveniently, while introducing **race conditions** whenever threads read and write shared state without synchronization.
 
-### 2.3. Queue chứa dữ liệu hay chức năng?
+### 2.3. Does a Queue Hold Data or Behavior?
 
-Một queue có thể chứa:
+A queue may carry:
 
-- Cặp `(function, args)` để worker gọi.
-- Đối tượng `Job` có `id`, payload, deadline và metadata.
-- ID của bản ghi trong database, để worker tự tải dữ liệu.
-- Một thông điệp đã serialize nếu queue nằm ngoài process.
+- A `(function, args)` pair for the worker to invoke.
+- A `Job` object containing `id`, payload, deadline, and metadata.
+- A database record ID so the worker fetches state itself.
+- A serialized message when the queue spans process boundaries.
 
-Thiết kế task nên mô tả rõ **kết quả**, **lỗi**, **khả năng retry** và **quyền sở hữu dữ liệu**, không chỉ “chạy một hàm nào đó”.
+Task design should specify **outputs, error handling, retryability, and data ownership**, not merely "run some function."
 
-## 3. Đồng thời khác song song và khác bất đồng bộ
+## 3. Concurrency vs. Parallelism vs. Asynchrony
 
-**Concurrency (đồng thời)** là khả năng nhiều công việc cùng tiến triển trong một khoảng thời gian, có thể được xen kẽ.
+**Concurrency** means multiple tasks progress over an overlapping time period, possibly interleaved.
 
-**Parallelism (song song)** là việc nhiều phép xử lý thực sự diễn ra cùng lúc trên nhiều đơn vị thực thi.
+**Parallelism** means multiple operations genuinely execute simultaneously on multiple execution units.
 
-**Asynchrony (bất đồng bộ)** là cách tổ chức lấy kết quả về sau thay vì yêu cầu người gọi giữ luồng điều khiển đợi kết quả ngay.
+**Asynchrony** structures completion notification so callers need not block their current control flow waiting immediately for the result.
 
 ~~~text
-Đồng thời trên một lõi (mô hình):
-Thời gian --->
+Concurrency on one core (conceptual):
+Time --->
 CPU: [T1][T2][T1][T3][T2][T3]
 
-Song song trên hai lõi:
-Thời gian --->
+Parallelism across two cores:
+Time --->
 Core A: [T1------][T3------]
 Core B: [T2----------][T4--]
 ~~~
 
-Một thread pool có thể tạo concurrency vì nhiều task đang chạy hoặc chờ độc lập; nó **có thể** chạy song song thật nếu runtime và OS cho phép, nhưng điều đó không được bảo đảm chỉ từ tên “thread pool”.
+A thread pool provides concurrency as tasks progress or wait independently; it **may** run truly in parallel if the runtime and OS permit, though the label "thread pool" alone does not guarantee it.
 
-### 3.1. I/O-bound và CPU-bound
+### 3.1. I/O-Bound vs. CPU-Bound
 
-- **I/O-bound:** phần lớn thời gian chờ network, file, DB hoặc thiết bị; nhiều task có thể chồng lấp thời gian đợi.
-- **CPU-bound:** phần lớn thời gian dành cho tính toán; tăng số task/thread chưa chắc tăng throughput nếu CPU hoặc runtime đã là giới hạn.
+- **I/O-bound:** tasks spend most time waiting on networks, disks, DBs, or devices; waiting periods overlap cleanly.
+- **CPU-bound:** tasks spend most time computing; adding tasks or threads may not raise throughput once CPUs or runtime locks saturate.
 
-Ví dụ gọi API mạng rồi chờ 200 ms có thể phù hợp với nhiều thread hoặc async. Ví dụ chạy một thuật toán tính toán thuần Python hàng tỷ phép toán có thể cần hướng khác để tận dụng đa lõi.
+Calling a network API with a 200 ms wait suits multiple threads or async I/O. Running billions of pure-Python arithmetic iterations may require different approaches to utilize multiple cores.
 
-### 3.2. “Có 16 thread” không nói lên hiệu năng
+### 3.2. "Has 16 Threads" Says Nothing About Performance Alone
 
-Cần biết:
+You also need to know:
 
-- Bao nhiêu thread **runnable** hay đang chờ I/O?
-- Có bao nhiêu CPU core và mức sử dụng CPU?
-- Có GIL hoặc khóa chung nào giới hạn thực thi?
-- Các task có tranh một connection DB hay một mutex?
-- Mỗi task chiếm bao nhiêu bộ nhớ và bao lâu?
+- How many threads are **runnable** vs. blocked on I/O?
+- How many CPU cores exist and what is CPU utilization?
+- Does a GIL or shared lock serialize execution?
+- Are tasks contending on one DB connection or one mutex?
+- How much RAM and duration does each task consume?
 
-Một pool lớn hơn không tự giải quyết bottleneck ở DB hoặc CPU.
+A larger pool does not fix a database or CPU bottleneck on its own.
 
-## 4. Vì sao thread pool tồn tại?
+## 4. Why Thread Pools Exist
 
-Một pool tạo hoặc duy trì worker để **tái sử dụng** thay vì tạo và hủy thread cho từng task. Nó có thể cung cấp:
+A pool maintains workers for **reuse** instead of allocating and destroying threads per task. It typically provides:
 
-1. **Giới hạn worker:** không cho quá nhiều thread thực thi task cùng lúc trong pool.
-2. **Lập lịch hàng đợi:** task mới chờ khi tất cả worker đang bận.
-3. **Tái sử dụng:** giảm chi phí khởi tạo/hủy cho nhiều task nhỏ.
-4. **Thu thập kết quả:** future, callback hoặc kênh kết quả riêng.
-5. **Quản lý vòng đời:** shutdown, từ chối submit mới, đợi task đang chạy.
-6. **Điều phối lỗi:** ghi nhận exception, retry hoặc báo thất bại theo hợp đồng.
+1. **Worker bounding:** caps how many threads run pool tasks concurrently.
+2. **Queue scheduling:** holds incoming tasks while all workers are busy.
+3. **Reuse:** amortizes thread creation/teardown across many small tasks.
+4. **Result collection:** futures, callbacks, or result channels.
+5. **Lifecycle management:** controlled shutdown, rejecting new submits, draining active work.
+6. **Error propagation:** capturing exceptions, retrying, or reporting failure per contract.
 
-Một số pool tạo thread **lười (lazy)** khi có công việc, một số tạo sẵn. Một số hỗ trợ thay đổi quy mô động, ưu tiên hoặc work stealing. Không nên suy rằng mọi pool có cùng chính sách scheduling và queue.
+Some pools create threads **lazily** on demand while others pre-spawn them; some support dynamic resizing, priorities, or work stealing. Never assume every pool shares the same queueing and scheduling semantics.
 
-### 4.1. Vòng lặp của một worker
+### 4.1. Worker Loop
 
 ~~~text
-while pool chưa dừng:
-    task = chờ_lấy_từ_queue()
-    nếu task là tín hiệu dừng:
-        kết thúc
-    thử:
+while pool not stopped:
+    task = dequeue_wait()
+    if task is STOP_SIGNAL:
+        exit loop
+    try:
         result = execute(task)
-        thông_báo_thành_công(result)
-    nếu có lỗi:
-        thông_báo_thất_bại(error)
-    cuối cùng:
-        đánh_dấu_task_đã_được_xử_lý()
+        report_success(result)
+    catch error:
+        report_failure(error)
+    finally:
+        mark_task_processed()
 ~~~
 
-Đây là **pseudo-code**. Vị trí đánh dấu hoàn tất và cách xử lý cancellation phải được lựa chọn cẩn thận; “đánh dấu đã lấy ra khỏi queue” không có nghĩa “nghiệp vụ đã commit”.
+This is **pseudocode**. Where completion is marked and how cancellation behaves must be designed carefully; "dequeued and marked processed" does not mean "business state committed."
 
-### 4.2. Worker có thể bị chặn
+### 4.2. Workers Can Block
 
-Nếu một worker gọi một API blocking, nó không nhận task tiếp theo cho tới khi cuộc gọi trả về. Pool vẫn có thể làm việc vì worker khác xử lý những task khác; nếu **tất cả** worker đều bị chặn, queue sẽ tích lũy công việc mới.
+If a worker makes a blocking call, it takes no further tasks until that call returns. Other workers keep the pool moving until **all** workers block, at which point new tasks accumulate in the queue.
 
-### 4.3. Thread không phải tài nguyên miễn phí
+### 4.3. Threads Are Not Free
 
-Thêm worker có thể tăng stack memory, context switch, cache contention và số hoạt động đồng thời ở tầng dưới. Nếu hệ thống có giới hạn 10 connection DB, một pool 500 worker cùng đợi lấy connection có thể tạo rất nhiều overhead mà không tăng throughput DB.
+More workers increase stack memory, context switches, cache contention, and downstream pressure. If the DB pool permits 10 connections, a 500-worker pool lining up for connections adds overhead without boosting DB throughput.
 
-## 5. Dòng đời task: submitted, queued, running và terminal
+## 5. Task Lifecycle: Submitted, Queued, Running, and Terminal
 
-Một task có thể đi qua những trạng thái logic:
+A task moves through logical states:
 
 ~~~text
         SUBMITTED
             |
-      được chấp nhận?
-        /          \
-      Có           Không
-      |              |
-      v              v
-    QUEUED         REJECTED
+        accepted?
+        /        \
+      Yes         No
+      |            |
+      v            v
+    QUEUED      REJECTED
       |
-  worker nhận
+  worker claims
       |
       v
     RUNNING
@@ -208,236 +208,236 @@ Một task có thể đi qua những trạng thái logic:
    SUCCESS   FAILED       CANCELLED
 ~~~
 
-Sơ đồ đơn giản hóa; một task có thể được thực thi ngay khi submit, hoặc cancellation có thể thành công **trước khi chạy** và không dừng một task đã chạy.
+Simplified view: a task might run immediately upon submit, or cancellation may succeed **before start** without stopping an already-running task.
 
-### 5.1. Từ “in-flight” phải có định nghĩa
+### 5.1. "In-Flight" Needs an Explicit Definition
 
-Có hai cách đếm thường gặp:
+Two common counts:
 
-- **Active / running:** task đang thực sự được worker thực thi.
-- **Outstanding / in-flight:** task đã được chấp nhận và chưa đạt trạng thái terminal, gồm **queued + running**.
+- **Active / running:** tasks currently executing on workers.
+- **Outstanding / in-flight:** accepted tasks not yet terminal (**queued + running**).
 
-Một API nói “giới hạn in-flight = 20” có thể khác một API chỉ giới hạn “running = 20”. Khi thiết kế alert và quota cần ghi rõ đang đếm theo cách nào.
+"Max in-flight = 20" differs from "max running = 20." Document which metric alerts and quotas measure.
 
-### 5.2. Hàng đợi không nói gì về thứ tự hoàn thành
+### 5.2. Queues Make No Promise About Completion Order
 
-Một queue FIFO có thể cấp task theo thứ tự `T1,T2,T3`. Nhưng nếu có hai worker, `T2` có thể hoàn thành trước `T1` vì thời gian xử lý khác nhau.
+A FIFO queue dispatches `T1, T2, T3` in order, yet with two workers `T2` can finish before `T1` due to differing service durations.
 
 **FIFO dequeue order ≠ FIFO completion order.**
 
-### 5.3. Task bị lỗi vẫn phải có trạng thái kết thúc
+### 5.3. Failed Tasks Still Need a Terminal State
 
-Nếu một worker gặp exception rồi bỏ qua nó mà không đánh dấu việc đã lấy khỏi queue, hệ thống có thể đợi mãi ở `queue.join()`. Ngược lại, nếu đánh dấu xong trước khi lưu kết quả đúng cách, phía điều phối có thể tưởng tác vụ nghiệp vụ đã hoàn tất. Cần một **hợp đồng lifecycle** rõ ràng.
+If a worker throws an exception and skips marking the item done in the queue, `queue.join()` can wait forever. Conversely, marking done before persisting outcomes misleads coordinators. Define a clear **lifecycle contract**.
 
-## 6. Hai giới hạn cần tách bạch: số worker và độ dài queue
+## 6. Separating Two Limits: Workers and Queue Capacity
 
-Giả sử:
+Suppose:
 
-- `C=4` worker tối đa.
-- Queue giữ được `Q=20` task đang chờ.
+- `C=4` max workers.
+- Queue holds `Q=20` waiting tasks.
 
-Trong một thiết kế đơn giản với một pool cố định, ở trạng thái đầy:
+In a simple fixed-pool model when full:
 
 ~~~text
-4 task đang chạy trên worker
-20 task đang chờ trong queue
+4 tasks running on workers
+20 tasks waiting in queue
 --------------------------------
-24 task đã được chấp nhận nhưng chưa hoàn tất
+24 accepted tasks not yet finished
 ~~~
 
-Tổng outstanding lý tưởng tối đa:
+Ideal upper bound on outstanding tasks:
 
 \[
 N_{\text{outstanding}}\le C+Q.
 \]
 
-Công thức đúng trong **mô hình** mà mỗi worker giữ tối đa một task, tất cả công việc chờ đều nằm trong queue được giới hạn và không có buffer/queue phụ khác. Nếu phía tiếp nhận giữ thêm task ở danh sách tạm, hoặc có retry queue riêng, tổng thực tế có thể lớn hơn.
+This holds in a **model** where each worker runs at most one task, all waiting tasks sit inside that bounded queue, and no secondary buffers exist. Additional temporary lists or retry queues raise the real total.
 
-### 6.1. max_workers không đồng nghĩa max_queue_size
+### 6.1. `max_workers` Does Not Mean `max_queue_size`
 
-Nếu chỉ giới hạn `max_workers=4` nhưng cho phép submit hàng triệu task vào một hàng đợi không bị ràng buộc, ta đã giới hạn **số task đang chạy**, nhưng **không giới hạn số task đang chờ**.
+Setting `max_workers=4` while accepting millions of tasks into an unbounded queue bounds **running tasks**, leaving **queued tasks unbounded**.
 
-Đây là một nguyên nhân phổ biến gây:
+Common failure modes:
 
-- Memory pressure hoặc out-of-memory.
-- Task chờ quá lâu đến khi không còn có ích.
-- Shutdown kéo dài.
-- Timeout dây chuyền khi backlog tiếp tục lớn.
-- Khó quan sát vì CPU chưa chắc quá cao trong khi hàng đợi tăng.
+- Memory pressure or OOM crashes.
+- Tasks expiring in the queue before ever starting.
+- Prolonged shutdown drains.
+- Cascading timeouts as backlog balloons.
+- Blind monitoring when CPU stays normal while the queue grows silently.
 
-### 6.2. Queue capacity khác số request chờ ngoài hệ thống
+### 6.2. Queue Capacity Differs from Total Pending Requests Outside
 
-Ngay cả khi `queue.maxsize=20`, producer có thể còn chờ ở:
+Even with `queue.maxsize=20`, producers or upstream systems may buffer requests in:
 
-- Socket receive buffer.
-- HTTP server accept queue.
-- Gateway hoặc load balancer.
-- Bounded semaphore trước khi submit.
-- DB pool hoặc message broker.
+- Socket receive buffers.
+- HTTP server accept backlogs.
+- API gateways or load balancers.
+- Bounded semaphores guarding submission.
+- DB pools or message brokers.
 
-Giới hạn ở một điểm **không có nghĩa toàn bộ hệ thống chỉ có 20 việc đang chờ**. Nên xét ranh giới và đường đi của request.
+Bounding one queue **does not cap pending work across the entire system**. Trace end-to-end request paths.
 
-## 7. FIFO queue, bounded queue và tính đúng đồng thời
+## 7. FIFO Queues, Bounded Queues, and Concurrent Correctness
 
-Một **queue** thường cung cấp phép đưa vào (*enqueue/put*) và lấy ra (*dequeue/get*). Với FIFO, phần tử vào trước được cấp ra trước theo chính sách queue.
+A **queue** supports `put/enqueue` and `get/dequeue`. FIFO releases items in enqueue order per queue policy.
 
-### 7.1. Queue đồng bộ giữa các thread
+### 7.1. Thread-Safe Synchronization
 
-Một queue dùng chung cho nhiều worker cần cơ chế đồng bộ để tránh:
+A multi-worker queue needs synchronization to prevent:
 
-- Hai worker cùng lấy một phần tử vì race.
-- Một producer ghi đè vùng dữ liệu chưa tiêu thụ.
-- Mất task khi nhiều producer submit cùng lúc.
-- Trạng thái queue bị hỏng do cập nhật không nguyên tử.
+- Two workers popping the same task via a race.
+- Producers overwriting unread entries.
+- Lost submissions under concurrent puts.
+- Corrupted queue internals from non-atomic updates.
 
-Python `queue.Queue` được thiết kế cho **giao tiếp nhiều thread** và cung cấp `put/get` cùng cơ chế chờ phù hợp. Không nên tự dùng một `list` chia sẻ rồi giả định mọi chuỗi thao tác `append/pop/check-length` đều là giao thức đa luồng an toàn trong mọi Python runtime.
+Python's `queue.Queue` is built for **multi-thread communication** with coordinated `put/get` waiting. Never assume a shared Python `list` with ad-hoc `append/pop/len` checks forms a safe multi-threaded queue across runtimes.
 
-### 7.2. Bounded queue
+### 7.2. Bounded Queues
 
-Với `queue.Queue(maxsize=10)`, tại thời điểm đó queue giữ nhiều nhất 10 phần tử **đang chờ trong queue** theo hợp đồng của nó. `put` mặc định có thể chờ khi đầy, hoặc `put_nowait` có thể báo `queue.Full`.
+With `queue.Queue(maxsize=10)`, at most 10 items **wait in the queue** per its contract. Default `put` blocks when full, while `put_nowait` raises `queue.Full`.
 
-### 7.3. FIFO chỉ là một chính sách
+### 7.3. FIFO Is Just One Policy
 
-Một hệ thống có thể cần:
+Systems may instead need:
 
-- **Priority queue:** việc quan trọng được ưu tiên, nhưng dễ gây starvation nếu liên tục có ưu tiên cao.
-- **Deadline-aware scheduling:** việc quá hạn được loại bỏ/ưu tiên theo policy.
-- **Fair scheduling:** chia lượt giữa người dùng/tenant/loại công việc.
-- **Work stealing:** worker rảnh lấy việc từ queue của worker khác theo cơ chế pool.
-- **Per-key serialization:** mọi cập nhật cùng một học viên/tài khoản không được chạy song song nếu yêu cầu tính đúng.
+- **Priority queues:** urgent work runs sooner, though continuous high-priority traffic can starve lower priorities.
+- **Deadline-aware scheduling:** expired items are dropped or prioritized per SLA.
+- **Fair scheduling:** sharing turns across users, tenants, or classes.
+- **Work stealing:** idle workers pull tasks from busy peers' local queues.
+- **Per-key serialization:** updates for the same student/account run sequentially when required for correctness.
 
-Mỗi chính sách có chi phí và điều kiện đúng riêng. Không có một queue duy nhất tối ưu cho mọi nghiệp vụ.
+Every policy has distinct overhead and correctness conditions. No one queue suits all workloads.
 
-## 8. Backpressure: khi đầu vào nhanh hơn tốc độ xử lý
+## 8. Backpressure: When Arrival Exceeds Service Rate
 
-**Backpressure** là phản hồi từ hệ thống xử lý tới nguồn tạo công việc để **giảm tốc, chờ, từ chối hoặc điều chỉnh lượng công việc**, thay vì tích lũy backlog không giới hạn.
+**Backpressure** signals or forces task sources to **slow down, wait, reject, or shed load** instead of building unbounded backlogs.
 
-Giả sử:
+Suppose:
 
-- Tốc độ task đến `\lambda=100` task/s.
-- Pool hoàn tất tối đa `\mu_{\text{total}}=60` task/s, giả định bền vững.
+- Task arrival rate is `\lambda=100` tasks/s.
+- Sustainable pool throughput is `\mu_{\text{total}}=60` tasks/s.
 
-Nếu hệ thống cứ nhận hết và không có giới hạn, trong một khoảng tải ổn định backlog tăng trung bình:
+Accepting everything into an unbounded queue grows backlog during steady overload at roughly:
 
 \[
 \Delta Q\approx(\lambda-\mu_{\text{total}})\Delta t.
 \]
 
-Sau 10 giây theo mô hình:
+After 10 seconds under this simplified model:
 
 \[
-(100-60)\times10=400\text{ task}.
+(100-60)\times10=400\text{ tasks}.
 \]
 
-Nếu mỗi task đang chờ giữ một payload lớn, RAM có thể tăng nhanh ngay cả khi tất cả worker đều bận tối đa.
+If each queued task holds a large payload, RAM climbs rapidly even while workers run at 100%.
 
-### 8.1. Bốn chiến lược khi queue đầy
+### 8.1. Four Policies When the Queue Is Full
 
-| Chính sách | Cách làm | Đánh đổi |
+| Policy | Behavior | Trade-off |
 | --- | --- | --- |
-| **Block producer** | `put` chờ có chỗ | Truyền áp lực ngược lại; tăng latency bên gửi |
-| **Reject** | Báo overloaded/busy | Bảo vệ hệ thống; phía gọi cần retry hợp lệ |
-| **Drop** | Bỏ việc theo quy tắc rõ ràng | Mất dữ liệu; chỉ hợp lệ khi nghiệp vụ cho phép |
-| **Coalesce/replace** | Gộp hoặc chỉ giữ sự kiện mới nhất | Giảm tải nhưng thay ngữ nghĩa sự kiện |
+| **Block producer** | `put` waits for space | Propagates pressure backward; increases sender latency |
+| **Reject** | Fails fast as busy/overloaded | Protects memory/latency; caller needs valid retry logic |
+| **Drop** | Discards work per explicit rule | Loses items; valid only if business semantics allow |
+| **Coalesce / replace** | Merges or keeps latest update only | Cuts load yet changes event semantics |
 
-Với sự kiện “cập nhật biểu đồ tạm thời”, bỏ các giá trị cũ có thể chấp nhận. Với sự kiện “ghi nhận học viên đã hoàn thành bài kiểm tra”, **âm thầm drop** có thể vi phạm nghiệp vụ. Chính sách khi đầy phải dựa vào **hợp đồng dữ liệu**, không chỉ tối ưu tốc độ.
+For transient dashboard chart updates, dropping stale values may be fine. For "record student quiz submission," **silent dropping** violates business correctness. Full-queue policies are **domain contracts**, not pure speed tweaks.
 
-### 8.2. Từ chối là một phần của thiết kế chịu tải
+### 8.2. Rejection Is Part of Overload Design
 
-Một server có thể trả HTTP `429` hoặc `503` theo ý nghĩa và chính sách thích hợp khi quá tải. Mức thành công/thất bại phải được **quan sát và xử lý có chủ đích**, không được lén cho request chờ vô hạn.
+Servers return HTTP `429` or `503` when overloaded under clear policies. Rejection and failure rates must be **explicitly surfaced and handled**, never hidden behind infinite queues.
 
-### 8.3. Queue hữu hạn không tự tạo throughput
+### 8.3. Bounded Queues Do Not Create Throughput
 
-Tăng queue từ 100 lên 10.000 giúp **hấp thụ burst lớn hơn**, nhưng **không làm worker thực thi nhanh hơn** khi nguồn lực giới hạn. Nếu arrival rate liên tục cao hơn service rate, mọi queue hữu hạn cuối cùng sẽ đầy.
+Growing a queue from 100 to 10,000 **absorbs larger bursts**, without **speeding up workers** on constrained hardware. When sustained arrivals exceed service capacity, every finite queue eventually fills.
 
-## 9. Arrival rate, service rate và utilization
+## 9. Arrival Rate, Service Rate, and Utilization
 
-Để chọn quy mô pool, cần hiểu một số đại lượng:
+Pool sizing relies on key quantities:
 
-- `\lambda`: **arrival rate** (task/s đến hệ thống).
-- `S`: **service time** trung bình của một task khi chạy trên worker, không tính thời gian chờ queue nếu định nghĩa theo mô hình.
-- `\mu=1/E[S]`: service rate trung bình của **một worker**, khi mô hình đơn giản cho phép.
-- `C`: số worker.
-- `\rho`: tỷ lệ tải tương đối so với năng lực xử lý danh nghĩa.
+- `\lambda`: **arrival rate** (tasks/sec entering the system).
+- `S`: average **service time** of one task executing on a worker (excluding queue wait per standard definition).
+- `\mu=1/E[S]`: average service rate of **one worker** in a simple model.
+- `C`: worker count.
+- `\rho`: nominal utilization ratio relative to nominal capacity.
 
-Với `C` worker tương đương, công việc độc lập, không có bottleneck chia sẻ và overhead đáng kể, có thể ước tính:
+With `C` identical independent workers and negligible shared contention or overhead:
 
 \[
 \rho=\frac{\lambda}{C\mu}
      =\frac{\lambda E[S]}{C}.
 \]
 
-Ví dụ `\lambda=40` task/s, mỗi worker cần trung bình `E[S]=0.1` s/task, `C=5`:
+For `\lambda=40` tasks/s, `E[S]=0.1` s/task, and `C=5`:
 
 \[
 \rho=\frac{40\times0.1}{5}=0.8.
 \]
 
-Đây là **80% năng lực danh nghĩa** trong mô hình. Trong thực tế, service time có thể tăng khi concurrency tăng do tranh chấp CPU/DB, nên công thức không phải bảo đảm throughput thực tế.
+This represents **80% nominal capacity** in the model. In reality, contention over CPU or DB can lengthen `E[S]` as concurrency rises, so this equation is never a hard throughput guarantee.
 
-### 9.1. Tại sao ρ gần 1 làm queue nhạy cảm?
+### 9.1. Why Does `\rho` Near 1 Make Queues Sensitive?
 
-Khi một hệ thống gần bão hòa, các biến động đến ngẫu nhiên hoặc service time dài có thể làm queue tăng mạnh. Chỉ vì `\lambda<C\mu` trên trung bình **không có nghĩa không bao giờ có hàng chờ**.
+Near saturation, random arrival bursts or slower tasks cause queues to spike sharply. Having `\lambda < C\mu` on average **never guarantees queues stay empty**.
 
-Một hệ thống với tải ổn định gần 100% thường thiếu biên dự phòng để hấp thụ burst và những task chậm.
+Systems running close to 100% average utilization lack headroom for bursts and slow tail items.
 
-### 9.2. Không thay công thức cho các tài nguyên không độc lập
+### 9.2. Do Not Apply Independent-Worker Formulas to Shared Bottlenecks
 
-Nếu mọi worker dùng chung một DB chỉ xử lý tối đa 20 query/s, mở thêm 100 worker không làm DB tự xử lý 100 query/s. Công thức `C\mu` chỉ hợp lý khi giả định năng lực worker **không bị giới hạn bởi nguồn chung**.
+If all workers hit one DB capped at 20 queries/sec, spawning 100 workers will not magically produce 100 queries/sec. `C\mu` applies only when workers are **not throttled by a shared resource**.
 
-Phải xác định bottleneck thực: CPU, network, DB pool, lock, disk, memory bandwidth hoặc rate limit của dịch vụ ngoài.
+Identify the true bottleneck: CPU, network, DB pool, locks, disk, memory bandwidth, or external rate limits.
 
-## 10. Little's Law: liên hệ concurrency, throughput và thời gian
+## 10. Little's Law: Linking Concurrency, Throughput, and Time
 
-**Little's Law** cho hệ thống ổn định theo điều kiện thích hợp:
+**Little's Law** for stable systems under steady boundaries states:
 
 \[
 L=\lambda W.
 \]
 
-Trong đó:
+Where:
 
-- `L`: số công việc trung bình **trong phạm vi hệ thống đang xét**.
-- `\lambda`: tốc độ công việc qua hệ thống (theo phạm vi nhất quán).
-- `W`: thời gian trung bình một công việc ở trong phạm vi ấy.
+- `L`: average number of items **inside the bounded system**.
+- `\lambda`: throughput rate through that system (consistent scope).
+- `W`: average duration an item spends inside that scope.
 
-### 10.1. Ví dụ concurrency trung bình
+### 10.1. Average Concurrency Example
 
-Một API hoàn tất `200` request/s với thời gian trung bình end-to-end `0.05` s:
+An API completes `200` requests/s with `0.05` s average end-to-end latency:
 
 \[
 L=200\times0.05=10.
 \]
 
-Trung bình có khoảng **10 request** ở trong hệ thống theo ranh giới đo. Không được coi đây là 10 thread cần thiết trong mọi thiết kế: request có thể ở queue, đang đợi I/O, đang tính toán hoặc đi qua những dịch vụ khác.
+Roughly **10 requests** reside inside the measured boundary on average. Do not equate this mechanically with "exact 10 threads needed": items may be waiting in queues, I/O, computation, or downstream services.
 
-### 10.2. Little's Law cho queue riêng
+### 10.2. Little's Law Applied to a Queue Alone
 
-Nếu một queue ổn định có arrival/throughput `100` task/s và **queue wait trung bình** `0.02` s:
+If a stable queue handles `100` tasks/s with `0.02` s average **queue wait**:
 
 \[
-L_q=100\times0.02=2\text{ task đang chờ trung bình}.
+L_q=100\times0.02=2\text{ queued tasks on average}.
 \]
 
-Phải dùng **queue wait** nếu đang tính độ dài queue, không dùng tổng response time gồm cả service.
+Use **queue wait** (not total response time) when estimating average queue length.
 
-### 10.3. Công thức ước lượng số công việc đồng thời cần thiết
+### 10.3. Rough Initial Concurrency Estimate
 
-Với workload I/O-bound và thời gian hoạt động `W` tương đối ổn định, số công việc concurrent thường được ước lượng sơ bộ:
+For I/O-bound workloads with fairly steady latency `W`, initial target concurrency is often estimated around:
 
 \[
 C_{\text{needed}}\approx \lambda W.
 \]
 
-Đây là **điểm xuất phát để thử nghiệm**, không phải đáp án tối ưu khi có các giới hạn CPU, DB connections, tail latency, variation hoặc queueing. Nên đo load thật và chọn biên an toàn.
+Treat this as an **empirical starting baseline**, not a final setting ignoring CPU, DB connections, tail latency, variance, and queueing. Benchmark under realistic load with safety margins.
 
-### 10.4. Không suy p99 từ giá trị trung bình
+### 10.4. Never Infer p99 from Averages
 
-Little's Law liên hệ **các giá trị trung bình**, không hứa request p99 hoàn thành trong `W` hoặc queue không vượt `L` tại một thời điểm burst. Để kiểm soát tail latency cần xét phân bố service time, deadline, admission control và các giới hạn cụ thể.
+Little's Law relates **long-run averages**, offering no guarantee that p99 finishes within `W` or queues never exceed `L` during bursts. Controlling tail latency requires analyzing distributions, deadlines, admission control, and bounds.
 
-## 11. Python queue.Queue: giao tiếp có giới hạn giữa nhiều thread
+## 11. Python `queue.Queue`: Bounded Multi-Thread Coordination
 
-Python `queue.Queue` hỗ trợ nhiều producer và consumer thao tác `put/get` với đồng bộ phù hợp.
+Python's `queue.Queue` supports multi-producer, multi-consumer `put/get` safely synchronized.
 
 ~~~python
 import queue
@@ -450,50 +450,50 @@ tasks.put("C")
 try:
     tasks.put_nowait("D")
 except queue.Full:
-    print("Queue đang đầy")
+    print("Queue is full")
 
 print(tasks.get())  # A
 tasks.task_done()
 ~~~
 
-Trong ví dụ đơn giản này, queue giữ tối đa ba item đang chờ. Nếu producer gọi `put` khi queue đầy, lời gọi có thể đợi cho tới khi có vị trí trống; `put_nowait` báo `queue.Full`.
+Here the queue holds at most three waiting items. Calling `put` when full waits for space; `put_nowait` raises `queue.Full`.
 
-### 11.1. Những thao tác quan trọng
+### 11.1. Key Operations
 
-| Lệnh | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `put(item)` | Đưa item vào; có thể chờ khi đầy |
-| `put(item, timeout=t)` | Đợi tối đa theo timeout, đầy thì báo `Full` |
-| `put_nowait(item)` | Không đợi; đầy thì báo `Full` |
-| `get()` | Đợi có item rồi lấy |
-| `get(timeout=t)` | Đợi có giới hạn; hết thời gian thì báo `Empty` |
-| `task_done()` | Đánh dấu một item đã lấy được xử lý xong ở mức quản lý queue |
-| `join()` | Đợi bộ đếm item chưa được `task_done` trở về 0 |
-| `qsize()` | Số item quan sát được tại thời điểm gọi, có thể thay đổi ngay sau đó |
+| `put(item)` | Enqueue item; blocks if full |
+| `put(item, timeout=t)` | Wait up to timeout; raises `Full` if still full |
+| `put_nowait(item)` | Non-blocking; raises `Full` immediately if full |
+| `get()` | Block until item available, then dequeue |
+| `get(timeout=t)` | Bounded wait; raises `Empty` on expiration |
+| `task_done()` | Decrement queue's unfinished-task counter |
+| `join()` | Block until unfinished-task count reaches 0 |
+| `qsize()` | Point-in-time size estimate, may be stale immediately after returning |
 
-### 11.2. Đừng dùng qsize để thay cơ chế đồng bộ
+### 11.2. Never Substitute `qsize()` for Synchronization
 
-Trong chương trình có nhiều thread, kết quả `qsize()` có thể **thay đổi ngay sau khi hàm trả**. Vì thế:
+In multi-threaded programs, `qsize()` can **change right after returning**. Hence:
 
 ~~~python
-# KHÔNG phải giao thức đồng bộ đáng tin cậy:
+# NOT a reliable synchronization protocol:
 # if tasks.qsize() < 3:
 #     tasks.put_nowait(item)
 ~~~
 
-Một producer khác có thể đưa item vào giữa phép kiểm tra và `put_nowait`. Code vẫn phải xử lý `queue.Full` hoặc dùng `put` có timeout đúng hợp đồng.
+Another producer may insert an item between the check and `put_nowait`. Always catch `queue.Full` or use `put(timeout=...)`.
 
-### 11.3. task_done không phải commit DB
+### 11.3. `task_done` Does Not Mean DB Commit
 
-`task_done` thông báo item đã được xử lý theo quy trình queue; nó **không bảo đảm** công việc nghiệp vụ đã hoàn tất hay một transaction đã commit. Worker cần báo kết quả/lỗi ở một cơ chế khác nếu ứng dụng phải biết thành công thực sự.
+`task_done` notifies the queue's internal completion tracker; it **never guarantees** business work succeeded or a DB transaction committed. Workers must report outcomes/errors separately when callers need confirmation.
 
-### 11.4. queue.Queue khác asyncio.Queue
+### 11.4. `queue.Queue` Differs from `asyncio.Queue`
 
-`queue.Queue` dành cho giao tiếp giữa **các OS thread**. `asyncio.Queue` dùng cho **coroutine trên event loop**, có các thao tác `await queue.put/get` và không được mặc định dùng như một queue thread-safe xuyên các OS thread.
+`queue.Queue` coordinates **OS threads**. `asyncio.Queue` coordinates **coroutines on an event loop** via `await put/get` and is not thread-safe across arbitrary OS threads.
 
-## 12. ThreadPoolExecutor: submit hàm, tái sử dụng worker
+## 12. `ThreadPoolExecutor`: Submitting Functions and Reusing Workers
 
-`concurrent.futures.ThreadPoolExecutor` quản lý một nhóm thread và cung cấp `Future` đại diện kết quả của các hàm đã gửi.
+`concurrent.futures.ThreadPoolExecutor` manages a thread pool and returns `Future` objects tracking submitted calls.
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -501,7 +501,7 @@ import time
 
 
 def fetch_record(record_id: int) -> str:
-    time.sleep(0.05)  # Mô phỏng chờ I/O.
+    time.sleep(0.05)  # Simulate I/O wait.
     return f"record-{record_id}"
 
 
@@ -512,28 +512,28 @@ with ThreadPoolExecutor(max_workers=3) as pool:
         print(future.result())
 ~~~
 
-Kết quả có thể in **không theo đúng thứ tự submit** vì `as_completed` trả future theo thứ tự hoàn thành.
+Results print **in completion order**, not necessarily submission order, because `as_completed` yields futures as they finish.
 
-### 12.1. max_workers chỉ giới hạn worker
+### 12.1. `max_workers` Only Caps Active Workers
 
-`max_workers=3` giới hạn số thread worker mà executor tạo và dùng để thực thi hàm đồng thời trong pool này. Nó **không** đặt một giới hạn công khai về tổng số task mà chương trình có thể submit.
+`max_workers=3` caps how many threads execute tasks concurrently in the pool. It **does not** enforce a public bound on total submitted tasks waiting.
 
 ~~~python
 with ThreadPoolExecutor(max_workers=3) as pool:
     futures = [pool.submit(fetch_record, i) for i in range(100_000)]
 ~~~
 
-Dù chỉ ba worker đang chạy, rất nhiều task/future có thể ở trạng thái chưa hoàn tất, tạo áp lực bộ nhớ. Không được suy từ tên `max_workers` rằng “hàng đợi tối đa cũng chỉ ba”.
+Only three workers run simultaneously, yet tens of thousands of pending futures sit in memory. Never confuse `max_workers` with "max queue size = 3."
 
-### 12.2. Khối with và shutdown
+### 12.2. The `with` Block and Shutdown
 
-Khi thoát khối `with` theo hợp đồng executor, thread pool thực hiện shutdown và đợi các task đã gửi hoàn tất theo cách quản lý của thư viện. Nếu một task chặn mãi ở I/O không có timeout, việc shutdown đợi cũng có thể bị kéo dài.
+Exiting the `with` context triggers executor shutdown and waits for submitted tasks to finish per library contract. If a task blocks on I/O without a timeout, shutdown can stall indefinitely.
 
-## 13. Future: lấy kết quả, lỗi, timeout và cancellation
+## 13. `Future`: Outcomes, Errors, Timeouts, and Cancellation
 
-Một `Future` có thể ở trạng thái chưa chạy, đang chạy, đã hoàn tất, đã lỗi hoặc đã được hủy thành công theo điều kiện API.
+A `Future` may be pending, running, completed, failed, or cancelled per API state transitions.
 
-### 13.1. Nhận kết quả hoặc exception
+### 13.1. Retrieving Values or Exceptions
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -552,12 +552,12 @@ with ThreadPoolExecutor(max_workers=2) as pool:
     try:
         bad.result()
     except ZeroDivisionError:
-        print("Task thất bại vì chia cho 0")
+        print("Task failed due to division by zero")
 ~~~
 
-Lỗi từ hàm worker được chuyển vào Future để bên dùng `result()` biết và xử lý. **Bỏ qua mọi Future** có thể khiến lỗi nghiệp vụ không được quan sát/đối soát đúng.
+Exceptions inside workers are captured on the `Future` and raised when calling `result()`. **Ignoring Futures** hides business failures from monitoring and recovery.
 
-### 13.2. Timeout của result không dừng task
+### 13.2. `result(timeout=...)` Does Not Stop the Worker
 
 ~~~python
 from concurrent.futures import TimeoutError
@@ -565,23 +565,23 @@ from concurrent.futures import TimeoutError
 try:
     answer = future.result(timeout=1.0)
 except TimeoutError:
-    print("Chờ quá giới hạn, task có thể vẫn đang chạy")
+    print("Wait exceeded timeout; task may still be running")
 ~~~
 
-`result(timeout=1)` giới hạn thời gian **người gọi đợi**; nó không tự đặt deadline cho công việc đang làm tại worker.
+`result(timeout=1)` bounds **the caller's wait**, not the worker's execution.
 
-### 13.3. cancel thường không ngắt thread đã chạy
+### 13.3. `cancel()` Usually Cannot Interrupt Running Threads
 
-`future.cancel()` có thể thành công khi task chưa bắt đầu. Nếu worker đã chạy, `cancel` thường không hủy được và không cung cấp cách an toàn để tùy tiện giết thread. Muốn dừng task đang chạy cần **cooperative cancellation** hoặc API I/O hỗ trợ timeout/hủy.
+`future.cancel()` can cancel pending unstarted tasks. Once a worker starts executing, `cancel()` normally returns `False` and never forcibly kills OS threads. Stopping running work requires **cooperative cancellation** or I/O timeouts.
 
-### 13.4. Callback trạng thái hoàn tất
+### 13.4. Completion Callbacks
 
 ~~~python
 def on_done(future):
     try:
-        print("Kết quả:", future.result())
+        print("Result:", future.result())
     except Exception as exc:
-        print("Lỗi task:", exc)
+        print("Task error:", exc)
 
 
 with ThreadPoolExecutor(max_workers=1) as pool:
@@ -589,11 +589,11 @@ with ThreadPoolExecutor(max_workers=1) as pool:
     f.add_done_callback(on_done)
 ~~~
 
-Callback có thể được gọi ngay nếu Future đã hoàn tất khi đăng ký, hoặc chạy trong ngữ cảnh thread theo hợp đồng `Future`. Không nên thực hiện I/O lâu hoặc khóa phức tạp trong callback giải phóng tài nguyên quan trọng.
+Callbacks may run immediately if already done or on a pool thread per `Future` semantics. Avoid long I/O or complex locking inside completion callbacks releasing permits.
 
-## 14. BoundedSemaphore: chặn submit khi có quá nhiều task outstanding
+## 14. `BoundedSemaphore`: Blocking Submissions Past an In-Flight Cap
 
-Một cách đặt **global in-flight limit** cho một executor là lấy một permit **trước khi submit** và trả permit **khi Future trở thành terminal**.
+A **global in-flight limit** for an executor acquires a permit **before `submit`** and releases it **when the `Future` reaches terminal state**.
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -610,7 +610,7 @@ def work(x: int) -> int:
 
 
 def bounded_submit(pool, fn, *args, **kwargs):
-    permits.acquire()  # Producer đợi nếu đã đủ 8 task outstanding.
+    permits.acquire()  # Producer waits if 8 tasks are already outstanding.
 
     try:
         future = pool.submit(fn, *args, **kwargs)
@@ -632,35 +632,35 @@ with ThreadPoolExecutor(max_workers=3) as pool:
 print(results)
 ~~~
 
-### 14.1. Hai ngưỡng có ý nghĩa khác nhau
+### 14.1. Two Distinct Thresholds
 
-- `max_workers=3`: tối đa ba task **đang chạy** trong pool ở thời điểm tương ứng.
-- `MAX_OUTSTANDING=8`: theo giao thức submit này, tối đa tám task **đã submit mà chưa terminal**.
-- Khi ba worker bận và đủ tám outstanding, có thể có **tối đa năm task queued** trong mô hình này.
+- `max_workers=3`: at most three tasks **running** simultaneously in the pool.
+- `MAX_OUTSTANDING=8`: under this submission wrapper, at most eight tasks **submitted and non-terminal**.
+- When three workers are busy and eight tasks are outstanding, **at most five sit queued** in this model.
 
-`BoundedSemaphore(8)` không có nghĩa chính internal queue được định nghĩa là `maxsize=8`.
+`BoundedSemaphore(8)` does not mean the executor's internal queue exposes `maxsize=8`.
 
-### 14.2. Khi submit thất bại phải trả permit
+### 14.2. Release the Permit If Submission Fails
 
-Nếu executor đã shutdown hoặc `submit` ném exception, đoạn `except` trả permit để không mất capacity vĩnh viễn.
+If the executor was shut down or `submit` raises an exception, the `except` handler releases the permit so capacity is never leaked permanently.
 
-### 14.3. Future callback và hủy
+### 14.3. Future Callbacks and Cancellation
 
-Khi task hoàn tất, lỗi hoặc được cancel thành công, done callback được thực thi theo hợp đồng và permit được trả. Callback được viết **rất ngắn** để tránh làm chậm luồng xử lý completion.
+When a task completes, fails, or is cancelled before running, its done callback executes per contract and releases the permit. Keep callbacks **brief** so completion handling stays fast.
 
-### 14.4. Không giữ hàng triệu Future đã kết thúc
+### 14.4. Do Not Retain Millions of Completed Futures
 
-Trong ví dụ chỉ có 12 Future nên `futures` là list nhỏ. Nếu ứng dụng dài hạn **cất mọi Future vào một list** dù chúng đã hoàn tất, bộ nhớ vẫn tăng theo tổng số task lịch sử. Global outstanding limit không giới hạn kích thước **kho lưu kết quả/đối tượng Future đã hoàn tất**.
+Here only 12 futures exist so `futures` is tiny. In long-running services, **appending every Future to a list forever** still leaks memory across lifetime submissions. An in-flight permit cap does not bound **result archives**.
 
-Cần **thu kết quả rồi bỏ tham chiếu**, ghi kết quả theo stream hoặc quản lý một cửa sổ nhỏ.
+**Consume results and drop references**, stream outputs, or keep a small sliding window.
 
-### 14.5. Bẫy submit lồng nhau
+### 14.5. Nested Submission Deadlock Trap
 
-Một worker giữ permit rồi chờ có permit để submit task con vào **cùng pool và cùng semaphore** có thể deadlock nếu mọi permit đã bị giữ. Nên tránh blocking dependency lồng nhau trên cùng nhóm tài nguyên hoặc dùng coordinator/tầng pool phù hợp.
+A worker holding a permit that waits to acquire another permit to submit a child task into **the same pool and semaphore** deadlocks once all permits are consumed. Avoid nested blocking waits on shared pools/permits, or coordinate across separate layers.
 
-## 15. Worker queue hoàn chỉnh ở mức tối giản
+## 15. Minimal Complete Worker Queue
 
-Ví dụ này minh họa **bounded queue**, hai worker, kết quả, exception và cơ chế dừng rõ ràng.
+This example demonstrates a **bounded queue**, two workers, results, exceptions, and explicit shutdown.
 
 ~~~python
 from queue import Queue
@@ -669,11 +669,11 @@ import time
 
 STOP = object()
 tasks = Queue(maxsize=3)
-results = Queue()  # Demo hữu hạn; sản xuất phải giới hạn kênh kết quả.
+results = Queue()  # Bounded demo only; bound result channels in production.
 
 
 def process(item: int) -> int:
-    time.sleep(0.02)  # Mô phỏng I/O.
+    time.sleep(0.02)  # Simulate I/O.
     return item * item
 
 
@@ -703,9 +703,9 @@ for t in threads:
     t.start()
 
 for value in range(10):
-    tasks.put(value)  # Producer đợi khi 3 vị trí queue đều bận.
+    tasks.put(value)  # Producer blocks whenever 3 queue slots are occupied.
 
-tasks.join()  # Mọi item thật đã có task_done.
+tasks.join()  # All real items marked task_done.
 
 for _ in threads:
     tasks.put(STOP)
@@ -718,37 +718,37 @@ collected = [results.get_nowait() for _ in range(10)]
 print(len(collected))  # 10
 ~~~
 
-### 15.1. Vì sao task_done nằm trong finally?
+### 15.1. Why Put `task_done` in `finally`?
 
-Mỗi `get` cần có một `task_done` tương ứng để bộ đếm unfinished tasks về 0. Nếu `process` ném exception hoặc item là `STOP` mà quên `task_done`, `tasks.join()` có thể **chờ mãi**.
+Every `get` requires one matching `task_done` for the unfinished-task counter to reach 0. Forgetting `task_done` on exceptions or `STOP` leaves `tasks.join()` **blocked forever**.
 
-### 15.2. Một sentinel cho mỗi worker
+### 15.2. One Sentinel per Worker
 
-Vì mỗi worker đang `get` trong vòng lặp riêng, ta đặt **mỗi worker một tín hiệu STOP**, sau khi đã chắc mọi producer không còn gửi task mới và các item trước đó đã xử lý theo hợp đồng.
+Because each worker calls `get` in its own loop, enqueue **one `STOP` sentinel per worker** only after producers stop submitting and prior tasks finish per contract.
 
-`STOP=object()` tạo một giá trị chỉ dùng để báo dừng, được kiểm tra bằng `is`, tránh lẫn với payload hợp lệ như `None`.
+`STOP = object()` creates a unique identity marker tested with `is`, preventing collisions with valid payloads like `None`.
 
-### 15.3. Phân biệt queue kết quả
+### 15.3. Watch Result Queues Too
 
-`results` được dùng để báo thành công/thất bại. Nếu sản phẩm chạy vô hạn mà không có consumer lấy kết quả, `results` vẫn tăng vô hạn dù `tasks` bounded. Trong production, cần giới hạn/kênh lưu phù hợp để **toàn bộ hệ thống** không giữ dữ liệu không giới hạn.
+`results` carries success/failure records. In a continuous service lacking a result consumer, `results` grows unboundedly even with a bounded `tasks` queue. Bound or stream outputs so **the whole system** stays memory-bounded.
 
-### 15.4. task_done không chứng minh DB commit
+### 15.4. `task_done` Does Not Prove a DB Commit
 
-Worker đánh dấu task_done sau khi bắt exception và đưa kết quả thất bại vào `results`. Phía điều phối phải kiểm tra **success flag** hoặc trạng thái nghiệp vụ tương ứng trước khi công bố thành công.
+The worker marks `task_done` after catching exceptions and writing error records to `results`. Coordinators must inspect **success flags** or authoritative business state before claiming success.
 
-### 15.5. Phạm vi minh họa
+### 15.5. Scope of This Demo
 
-Code này có **một producer hữu hạn**, không có admission sau khi bắt đầu shutdown, xử lý các exception kế thừa từ `Exception` nhưng không thiết kế cho mọi trường hợp dừng bất thường như process kill. Thiết kế lâu dài cần quy tắc producer lifecycle, stop deadlines, metrics và hồi phục khi worker chết.
+This snippet uses **one finite producer**, stops admission before shutdown, handles `Exception` subclasses, and does not survive hard process kills. Real services need producer shutdown coordination, stop deadlines, metrics, and worker-crash recovery.
 
-## 16. Shutdown có kiểm soát: đừng bỏ task hoặc treo mãi
+## 16. Controlled Shutdown: Neither Drop Work Nor Hang Forever
 
-Một quy trình **graceful shutdown** thường gồm:
+A **graceful shutdown** typically follows five phases:
 
-1. **Ngừng nhận task mới** và thông báo cho producer.
-2. **Drain hoặc cancel** các task đã nhận theo hợp đồng.
-3. **Dừng worker** bằng sentinel/cancellation sau khi quyết định số phận backlog.
-4. **Giải phóng tài nguyên**: file, socket, DB connection, thread/process.
-5. **Đối soát kết quả**: task nào hoàn tất, thất bại, chưa được xử lý.
+1. **Stop admitting new tasks** and notify producers.
+2. **Drain or cancel** accepted tasks per contract.
+3. **Stop workers** via sentinels or cancellation once backlog handling completes.
+4. **Release resources:** files, sockets, DB connections, threads/processes.
+5. **Reconcile state:** record what succeeded, failed, or stayed unfinished.
 
 ~~~text
 RUNNING
@@ -766,11 +766,11 @@ STOP_WORKERS
 TERMINATED
 ~~~
 
-### 16.1. Vấn đề timeout ở worker
+### 16.1. Worker Timeout Issues
 
-Nếu worker đang chặn trong một syscall mạng không có deadline, `join` hoặc `shutdown(wait=True)` có thể chờ rất lâu. Dùng timeout ở I/O và cooperative cancellation phù hợp để giới hạn thời gian dừng.
+If a worker hangs in a network syscall with no deadline, `join()` or `shutdown(wait=True)` can hang indefinitely. Combine I/O timeouts with cooperative cancellation to bound shutdown latency.
 
-### 16.2. ThreadPoolExecutor.shutdown
+### 16.2. `ThreadPoolExecutor.shutdown`
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -784,28 +784,28 @@ finally:
     pool.shutdown(wait=True)
 ~~~
 
-Ở các phiên bản hỗ trợ `cancel_futures=True`, các Future **chưa chạy** có thể bị hủy; những task đang chạy **không tự bị giết**. `shutdown(wait=False)` cũng không nên được hiểu là đảm bảo process chấm dứt ngay.
+In versions supporting `cancel_futures=True`, **unstarted queued Futures** can be cancelled; **already running tasks are not killed automatically**. Nor does `shutdown(wait=False)` guarantee the process exits immediately.
 
-### 16.3. Producer đang chặn trên queue đầy
+### 16.3. Producer Blocked on a Full Queue
 
-Nếu shutdown đợi producer dừng, nhưng producer bị chặn ở `queue.put` vì queue đầy trong lúc worker đã bị yêu cầu dừng, có thể xảy ra deadlock. Cần tổ chức thứ tự dừng và timeout/đóng admission sao cho **luôn tồn tại đường tiến**.
+If shutdown waits for producers to exit while a producer blocks on `queue.put` because workers already stopped draining, you create a shutdown deadlock. Order shutdown steps or enforce admission/put timeouts so **progress always remains possible**.
 
-## 17. Race condition: queue thread-safe không làm mọi dữ liệu tự an toàn
+## 17. Race Conditions: A Thread-Safe Queue Does Not Make All Data Safe
 
-Các thread chia sẻ bộ nhớ và có thể cùng cập nhật một biến. Nếu phép tính cần đọc–sửa–ghi bị xen kẽ, có thể xảy ra **lost update**.
+Threads share memory and can read/write shared variables concurrently. Unsynchronized read–modify–write produces **lost updates**.
 
 ~~~text
 counter = 0
-Worker A đọc 0
-Worker B đọc 0
-Worker A ghi 1
-Worker B ghi 1
-=> Hai lần tăng nhưng kết quả chỉ 1 trong mô hình này.
+Worker A reads 0
+Worker B reads 0
+Worker A writes 1
+Worker B writes 1
+=> Two increments yet final count is 1 in this schedule.
 ~~~
 
-Đây là mô hình xen kẽ để minh họa, không phải cam kết đúng lịch thực thi của một đoạn Python cụ thể.
+This conceptual interleaving illustrates the race rather than guaranteeing exact scheduling for a specific Python build.
 
-### 17.1. Dùng lock để bảo vệ invariant
+### 17.1. Guard Invariants with Locks
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -830,115 +830,115 @@ with ThreadPoolExecutor(max_workers=4) as pool:
 print(count)  # 4000
 ~~~
 
-Lock bảo vệ cập nhật nhiều bước trong **critical section**, miễn những đường truy cập cạnh tranh khác cũng dùng giao thức đồng bộ thích hợp.
+Locks protect compound critical-section updates provided all concurrent access paths follow the same synchronization protocol.
 
-### 17.2. Giữ critical section ngắn khi có thể
+### 17.2. Keep Critical Sections Short When Possible
 
-Một worker giữ global mutex trong lúc gọi API mạng chờ 2 giây có thể khiến những worker khác **chờ lock** dù CPU còn rảnh. Khi hợp đồng cho phép, nên tách I/O chậm khỏi vùng cập nhật trạng thái nhỏ.
+Holding a global mutex during a 2-second network call stalls other workers even with idle CPU. Move slow I/O outside state-update locks whenever business contracts allow.
 
-Nhưng **không tùy tiện bỏ lock** nếu bất biến yêu cầu giữ nguyên tử qua nhiều bước; có thể cần transaction hoặc state machine.
+Never **drop locks arbitrarily** if invariants span multiple steps; use transactions or explicit state machines instead.
 
-### 17.3. queue.Queue chỉ đồng bộ thao tác queue
+### 17.3. `queue.Queue` Synchronizes Only Queue Operations
 
-Nếu producer đưa một list mutable vào queue rồi vẫn sửa list trong lúc worker xử lý, queue thread-safe không loại bỏ race/aliasing trên **chính list ấy**. Có thể dùng immutable payload, copy hoặc chuyển quyền sở hữu rõ ràng.
+Putting a mutable `list` into a queue and mutating it in the producer while a worker reads it still creates **aliasing races on that list**. Use immutable payloads, defensive copies, or strict ownership handoff.
 
-### 17.4. Không dựa vào GIL để bảo đảm logic thread-safe
+### 17.4. Never Rely on the GIL for Logic Safety
 
-CPython có những phiên bản/cấu hình sử dụng GIL trong thực thi Python, nhưng không được suy rằng mọi biểu thức nhiều bước, thao tác extension hoặc bản Python free-threaded đều tự nguyên tử. Cần dùng những primitive được bảo đảm bởi API và hiểu mô hình bộ nhớ của runtime thực tế.
+Standard CPython uses a GIL in bytecode execution, yet compound expressions, C extensions, and free-threaded Python builds do not guarantee arbitrary business atomicity. Use explicit synchronization primitives matching your runtime memory model.
 
-## 18. Deadlock: worker chờ task khác trong pool đã hết capacity
+## 18. Deadlock: Worker Waiting on a Same-Pool Subtask
 
-Một tình huống deadlock rất khó nhìn thấy là một task **giữ worker** rồi submit task con vào cùng pool và đợi kết quả.
+A subtle deadlock occurs when a task **holds a pool worker**, submits a child task to the same pool, and blocks waiting on its result.
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
 
-# MÃ MINH HỌA DEADLOCK -- KHÔNG CHẠY TRỰC TIẾP!
+# DEADLOCK ILLUSTRATION -- DO NOT RUN DIRECTLY!
 def parent():
     child = pool.submit(lambda: 42)
     return child.result()
 
 pool = ThreadPoolExecutor(max_workers=1)
 outer = pool.submit(parent)
-# parent chờ child, nhưng child cần chính worker đang chạy parent.
+# parent waits for child, while child needs the sole worker held by parent.
 ~~~
 
-### 18.1. Vì sao thêm vài worker không là giải pháp tổng quát?
+### 18.1. Why Adding More Workers Is Not a General Fix
 
-Với hai worker, hai task cha có thể **đồng thời** submit task con và đợi, khiến cả hai worker đều bị giữ. Nguyên nhân thực là **vòng phụ thuộc tài nguyên**, không chỉ số worker quá nhỏ.
+With two workers, two parent tasks can **simultaneously** submit child tasks and block, tying up both workers. The true cause is a **resource dependency cycle**, not merely too few threads.
 
-### 18.2. Đổi kiến trúc phụ thuộc
+### 18.2. Fix the Dependency Architecture
 
-Có thể để coordinator ở ngoài pool chịu trách nhiệm submit và thu kết quả; thay một bước blocking wait bằng callback, continuation hoặc event loop phù hợp; hoặc dùng pool riêng nếu thực sự có nhiều loại tác vụ cần độc lập.
+Submit child tasks from an external coordinator, replace blocking waits with callbacks, continuations, or async event loops, or separate pools for parent vs. leaf work.
 
-### 18.3. Deadlock khác starvation/overload
+### 18.3. Deadlock vs. Starvation / Overload / Livelock
 
-- **Deadlock:** các bên chờ lẫn nhau, không bên nào tạo tiến độ.
-- **Starvation:** một task liên tục không nhận tài nguyên do scheduling/priority.
-- **Overload:** tốc độ task đến vượt năng lực phục vụ.
-- **Livelock:** các bên hoạt động/đổi trạng thái nhưng không tiến đến mục tiêu.
+- **Deadlock:** tasks block on each other cyclically with zero progress.
+- **Starvation:** a task repeatedly misses turns due to scheduling/priorities.
+- **Overload:** arrivals exceed service capacity.
+- **Livelock:** tasks stay active/changing state without completing useful work.
 
-Mỗi nguyên nhân cần cách xử lý khác. “Tăng max_workers” không tự sửa lock order sai hoặc một hàng đợi thiếu backpressure.
+Each demands a different fix. Increasing `max_workers` never fixes inverted lock orders or missing backpressure.
 
-## 19. Thứ tự và fairness: FIFO nhận việc không phải FIFO kết quả
+## 19. Ordering and Fairness: FIFO Dispatch ≠ FIFO Completion
 
-Giả sử queue có:
+Suppose a queue contains:
 
 ~~~text
 T1: 500 ms
 T2:  20 ms
 T3:  20 ms
 
-Worker A nhận T1.
-Worker B nhận T2 và sau đó T3.
-=> T2, T3 có thể hoàn thành trước T1.
+Worker A takes T1.
+Worker B takes T2 and then T3.
+=> T2 and T3 can finish before T1.
 ~~~
 
-Dù dequeue theo FIFO, **completion order** không nhất thiết là FIFO khi worker chạy nhiều task đồng thời.
+Even with FIFO dequeue, **completion order** varies across concurrent workers.
 
-### 19.1. Thứ tự cho cùng một key
+### 19.1. Ordering per Key
 
-Nếu nghiệp vụ yêu cầu các bản cập nhật của **cùng học viên** chạy theo thứ tự phiên bản, có thể dùng:
+If updates for **the same student** must commit in version order, use:
 
-- **Partition theo student_id** để cùng key đi qua một worker/queue.
-- **Per-key lock**, chú ý dọn lock khi key không còn dùng.
-- **DB transaction/version check** hoặc optimistic concurrency.
-- **Reorder buffer** nếu phải công bố kết quả theo đúng sequence.
+- **Partitioning by `student_id`** so matching keys route to one sequential worker/queue.
+- **Per-key locks**, remembering cleanup for unused keys.
+- **DB transactions / version checks** or optimistic concurrency.
+- **Reorder buffers** if downstream outputs must emit in exact sequence.
 
-Không được cho rằng một hàng đợi FIFO với nhiều worker tự bảo đảm thứ tự commit DB.
+Never assume a multi-worker FIFO queue orders DB commits automatically.
 
-### 19.2. Priority và starvation
+### 19.2. Priority and Starvation
 
-Priority queue ưu tiên việc gấp, nhưng nếu task ưu tiên cao đến liên tục, task ưu tiên thấp có thể **không được xử lý**. Có thể dùng aging, quota theo nhóm hoặc weighted fairness để giữ tiến độ cho mọi lớp workload quan trọng.
+Priority queues favor urgent work, yet sustained high-priority floods **starve** low-priority jobs. Add aging, per-class quotas, or weighted fairness to preserve progress across all essential classes.
 
-### 19.3. Task dài làm tăng tail latency
+### 19.3. Long Tasks Inflate Tail Latency
 
-Một task rất dài giữ worker khiến các task ngắn sau đó chờ. Chia task dài thành bước nhỏ, tách pool theo lớp công việc hoặc giới hạn tối đa thời gian mỗi task có thể hữu ích; tuy nhiên cần kiểm tra thay đổi này không làm sai transaction hoặc overhead tăng quá nhiều.
+One slow task tying up a worker delays short jobs behind it. Splitting huge jobs, segregating pools by task duration, or bounding execution duration helps—checking carefully that transactions stay intact and overhead stays acceptable.
 
-## 20. Batching: nhiều việc nhỏ có thể được gom thành một việc lớn
+## 20. Batching: Combining Many Tiny Tasks
 
-Một task quá nhỏ có thể tốn gần hết thời gian cho submit, scheduling, Future allocation, syscall hoặc DB round-trip. **Batch processing** gom nhiều item trước khi chạy:
+Tiny tasks can spend more overhead in submission, scheduling, Future allocation, syscalls, or DB round-trips than actual work. **Batch processing** groups items per execution:
 
 ~~~text
-Không batch: T1->DB, T2->DB, T3->DB ... T100->DB
+Unbatched:     T1->DB, T2->DB, T3->DB ... T100->DB
 Batch size 20: [T1..T20]->DB, [T21..T40]->DB, ...
 ~~~
 
-Batching có thể giảm overhead, cải thiện data locality và tận dụng các API bulk. Nhưng nó **đổi lấy độ trễ**: item đầu trong batch phải chờ các item khác hoặc timeout.
+Batching cuts per-item overhead, improves locality, and leverages bulk APIs, **trading latency for throughput** while early items wait for a full batch or timer.
 
-Một thiết kế thường cần cả **max_batch_size** và **max_batch_wait**. Đừng đợi vô hạn chỉ để gom đủ batch. Nếu batch chỉ thành công một phần, cần hợp đồng báo kết quả từng item; retry cả batch phải tránh lặp side effect bằng idempotency.
+Good batchers bound both **`max_batch_size`** and **`max_batch_wait`**—never wait forever to fill a batch. Handle partial-batch errors per item and guard full-batch retries with idempotency.
 
-## 21. Tách pool theo loại việc: bulkhead isolation
+## 21. Pool Isolation by Workload: Bulkhead Isolation
 
-Một pool chung có thể bị nhóm công việc chậm chiếm hết:
+A single shared pool can be monopolized by one slow workload:
 
 ~~~text
-8 worker đều đang đợi API email 5 giây
-1 request quan trọng để ghi kết quả học viên đến sau
-=> request phải chờ dù CPU/DB còn năng lực.
+All 8 workers block waiting on a 5-second email API
+1 critical request to save a student exam arrives
+=> Must wait even though CPU and DB sit idle.
 ~~~
 
-**Bulkhead isolation** chia capacity theo loại task:
+**Bulkhead isolation** partitions pool capacity by class:
 
 ~~~text
              Admissions
@@ -949,18 +949,18 @@ Một pool chung có thể bị nhóm công việc chậm chiếm hết:
    4 workers       2 workers
    queue 100       queue 500
        |               |
-  DB update         Email/API
+  DB updates        Email / API
 ~~~
 
-Số liệu chỉ minh họa. Tách pool có thể giảm việc email chậm ảnh hưởng nhiệm vụ quan trọng. Tuy nhiên, các pool vẫn có thể chia sẻ CPU, RAM, NIC hoặc DB. **Pool isolation không tự cô lập mọi tài nguyên**.
+Numbers are illustrative. Splitting pools prevents slow emails from blocking DB saves, though separate pools still share host CPU, RAM, NICs, and DBs—**pool isolation does not isolate hardware automatically**.
 
-Quá nhiều pool cũng có chi phí thread, memory và khó giám sát. Chỉ tách khi có khác biệt rõ về ưu tiên, thời gian chờ và tài nguyên downstream.
+Avoid creating dozens of pools that waste memory and complicate monitoring; isolate only where priorities, wait times, or downstream dependencies diverge clearly.
 
-## 22. I/O-bound và CPU-bound: thread phù hợp việc nào?
+## 22. I/O-Bound vs. CPU-Bound: Where Threads Fit
 
-### 22.1. Công việc I/O-bound
+### 22.1. I/O-Bound Workloads
 
-Một worker gọi API mạng có thể chờ 200 ms trong khi CPU thực dùng rất ít. Một nhóm worker giúp **chồng lấp những khoảng đợi** nếu mỗi yêu cầu độc lập và downstream cho phép concurrency.
+A worker calling a network API may wait 200 ms with minimal CPU time. A thread pool **overlaps waiting intervals** when requests are independent and downstream tolerates concurrency.
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -978,9 +978,9 @@ with ThreadPoolExecutor(max_workers=4) as pool:
 print(results)
 ~~~
 
-`time.sleep` chỉ mô phỏng chờ; network thực có connection pool, timeout, rate limits và lỗi.
+`time.sleep` merely simulates waiting; real networking adds connection pools, timeouts, rate limits, and retries.
 
-### 22.2. Công việc CPU-bound
+### 22.2. CPU-Bound Workloads
 
 ~~~python
 def cpu_heavy(n: int) -> int:
@@ -990,15 +990,15 @@ def cpu_heavy(n: int) -> int:
     return total
 ~~~
 
-Với CPython thông thường có **GIL**, tăng số thread thường không làm đoạn tính toán thuần Python nặng này tăng tốc tuyến tính theo số core. Nhưng một số thư viện native có thể **giải phóng GIL**, và các bản build Python **free-threaded** hoặc runtime khác có đặc tính riêng. Không được tuyên bố “thread Python không bao giờ song song” cho mọi cấu hình.
+Under standard CPython with a **GIL**, adding threads rarely scales pure-Python loops linearly across CPU cores. However, native libraries can **release the GIL**, and **free-threaded** Python builds or other runtimes behave differently—never state "Python threads never run in parallel" unconditionally.
 
-### 22.3. Đọc nút thắt thật
+### 22.3. Identify the Real Bottleneck
 
-Nếu CPU đã bão hòa, tăng thread thường làm thêm context switching và tranh chấp cache. Nếu các worker đang chờ connection DB, thêm worker không tăng số connection. Cần đo **CPU time, wall time, queue wait, external latency, throughput** trước khi chọn.
+When CPU is pegged, more threads add context-switching and cache-thrashing overhead. When workers block on DB connections, more threads do not add DB connections. Measure **CPU time, wall time, queue wait, external latency, and throughput** first.
 
-## 23. ProcessPoolExecutor: song song bằng nhiều process
+## 23. `ProcessPoolExecutor`: Multi-Core Parallelism via Processes
 
-Khi task CPU-bound độc lập và có thể chia nhỏ, `ProcessPoolExecutor` có thể dùng nhiều process để khai thác nhiều CPU core tùy môi trường.
+For independent, divisible CPU-bound jobs, `ProcessPoolExecutor` runs separate processes across cores depending on environment.
 
 ~~~python
 from concurrent.futures import ProcessPoolExecutor
@@ -1021,23 +1021,23 @@ if __name__ == "__main__":
     main()
 ~~~
 
-### 23.1. Chi phí của process pool
+### 23.1. Process Pool Costs
 
-- Process thường có **không gian địa chỉ riêng**.
-- Task, input và output có thể phải serialize/deserialize qua IPC.
-- Runtime và dữ liệu có thể dùng thêm RAM.
-- Khởi tạo process tốn chi phí hơn nhiều thao tác thread thường gặp.
-- Hàm/đối số phải có khả năng chuyển qua cơ chế multiprocessing phù hợp.
+- Processes normally occupy **separate address spaces**.
+- Tasks, arguments, and outputs must be serialized/deserialized over IPC.
+- Each process adds runtime and data memory overhead.
+- Process startup costs far more than typical thread creation.
+- Target callables and args must satisfy multiprocessing pickling/transfer rules.
 
-Không nên gửi object khổng lồ qua lại cho từng phép toán nhỏ rồi kỳ vọng luôn nhanh hơn.
+Never ship huge objects across IPC for trivial per-item computation expecting guaranteed speedups.
 
-### 23.2. max_workers vẫn không giới hạn toàn bộ outstanding
+### 23.2. `max_workers` Still Leaves Outstanding Work Unbounded
 
-Chỉ có hai process worker không nghĩa hàng triệu task đã gửi đều không gây áp lực. Vẫn cần bounded admission, giới hạn dữ liệu giữ chờ, thu kết quả và lifecycle shutdown.
+Having two process workers does not protect memory if millions of jobs are submitted at once. Keep bounded admission, bounded payload buffering, prompt result draining, and clean shutdown.
 
-## 24. asyncio.Semaphore: concurrency limit cho coroutine
+## 24. `asyncio.Semaphore`: Concurrency Limits for Coroutines
 
-`asyncio.Semaphore` giới hạn số coroutine có thể đồng thời bước vào một vùng xử lý.
+`asyncio.Semaphore` bounds how many coroutines concurrently execute inside a protected block.
 
 ~~~python
 import asyncio
@@ -1062,21 +1062,21 @@ if __name__ == "__main__":
     asyncio.run(main())
 ~~~
 
-### 24.1. Task count có thể lớn hơn semaphore count
+### 24.1. Task Count Can Exceed Semaphore Permits
 
-Trong ví dụ, `gather` có thể tạo/lập lịch 12 task, nhưng chỉ tối đa bốn task cùng thực thi đoạn trong semaphore. Nếu thay 12 bằng hàng triệu, ứng dụng vẫn có thể giữ hàng triệu **coroutine/task object đang chờ**.
+This spawns 12 tasks while permitting at most four inside the guarded region simultaneously. Replace 12 with millions and memory still bloats holding millions of **queued coroutine/task objects**.
 
-Muốn giới hạn **bộ nhớ và số task được tạo**, cần queue hữu hạn hoặc **sliding window**: chỉ sinh thêm task khi task trước đã terminal.
+To bound **memory and created tasks**, combine fixed worker tasks with a bounded queue or **sliding window** creating new tasks only as previous ones terminate.
 
-### 24.2. Scope của semaphore
+### 24.2. Semaphore Scope
 
-Nếu mỗi handler HTTP tự tạo `Semaphore(4)` thì nhiều handler có thể cùng thực hiện nhiều lần bốn request. Muốn **global limit trong process**, các handler phải chia sẻ một semaphore phù hợp. Chạy nhiều instance thì semaphore trong process không tự tạo limit toàn cụm.
+Creating `Semaphore(4)` inside each HTTP handler allows four per request, not four globally. Share one semaphore instance across handlers for a **process-wide limit**, and recognize separate service instances require distributed coordination for **cluster-wide limits**.
 
-### 24.3. Async không tự tăng tốc CPU-bound
+### 24.3. Async Does Not Accelerate CPU-Bound Code
 
-Một coroutine CPU-heavy không có điểm nhường vẫn có thể chặn một event loop thread. Async phù hợp với việc **chồng lấp I/O waiting**, không tự tăng số CPU core tính toán.
+A coroutine running heavy CPU code without yielding still stalls the event loop thread. Async **overlaps I/O waits**; it does not add CPU cores.
 
-## 25. asyncio.Queue: số worker cố định và hàng đợi có giới hạn
+## 25. `asyncio.Queue`: Fixed Workers and Bounded Queues
 
 ~~~python
 import asyncio
@@ -1091,7 +1091,7 @@ async def process_item(item: int) -> int:
 
 async def run_pipeline():
     tasks = asyncio.Queue(maxsize=3)
-    results = []  # Demo hữu hạn 10 item.
+    results = []  # Finite 10-item demo.
     errors = []
 
     async def worker():
@@ -1131,23 +1131,23 @@ if __name__ == "__main__":
     print(len(results), len(errors))  # 10 0
 ~~~
 
-### 25.1. Queue và worker thực hiện vai trò khác nhau
+### 25.1. Distinct Roles of Workers and Queue
 
-- Hai coroutine worker ⇒ tối đa hai `process_item` đang hoạt động trong pipeline này.
-- `maxsize=3` ⇒ tối đa ba item **chờ trong queue**.
-- `await tasks.put` đợi nếu queue đầy ⇒ backpressure tới producer.
-- `task_done` trong `finally` giữ bộ đếm unfinished items cân bằng.
-- `STOP` được gửi **mỗi worker một lần** sau khi xử lý các item thật.
+- Two worker coroutines ⇒ at most two `process_item` calls run concurrently.
+- `maxsize=3` ⇒ at most three items **queued** awaiting pickup.
+- `await tasks.put` suspends when full ⇒ backpressure onto producers.
+- `task_done` inside `finally` keeps the unfinished count accurate.
+- `STOP` sent **once per worker** after real items complete.
 
-### 25.2. Demo chưa tự là một hệ thống production
+### 25.2. Demo Is Not Yet Production-Ready
 
-Ví dụ này không xử lý đầy đủ **external cancellation**: nếu mọi worker bị cancel khi queue còn item, `join` có thể kẹt vì không ai tiêu thụ item đó. Trong production cần state machine shutdown, cancel deadline, error policy và nơi lưu kết quả phù hợp.
+This omits **external cancellation**: if workers get cancelled while items sit in the queue, `join()` hangs unless shutdown cancels or drains cleanly. Production pipelines need shutdown state machines, deadlines, error routing, and bounded sinks.
 
-`asyncio.Queue` không được coi là container **thread-safe** giữa nhiều OS threads. Nếu có thread ngoài cần gửi dữ liệu vào event loop, hãy dùng primitive được runtime hỗ trợ cho thread-safe scheduling.
+Note also `asyncio.Queue` is **not thread-safe** across multiple OS threads; use runtime-supported cross-thread scheduling bridges when external threads feed an event loop.
 
-## 26. Giới hạn theo tài nguyên: DB pool, API quota và buffer
+## 26. Resource Bounds: DB Pools, API Quotas, and Memory Buffers
 
-Một task có thể cần nhiều tài nguyên liên tiếp:
+One task often traverses sequential resource bounds:
 
 ~~~text
 Task admitted
@@ -1165,102 +1165,102 @@ External API concurrency permit
 Result buffer / queue
 ~~~
 
-| Giới hạn | Ý nghĩa |
+| Limit | Meaning |
 | --- | --- |
-| Worker count = 8 | Tối đa 8 task chạy trong thread pool |
-| Waiting queue = 100 | Queue này chứa tối đa 100 item chờ |
-| In-flight permits = 50 | Giới hạn tổng task đã submit và chưa terminal theo hợp đồng |
-| DB connection pool = 10 | Tối đa 10 connection được pool cấp tại một thời điểm |
-| External API = 20 calls | Tối đa 20 cuộc gọi đồng thời trong phạm vi điều phối |
-| Rate limit = 100/s | Giới hạn **tốc độ** chấp nhận/gọi trong khoảng thời gian |
-| Byte budget = 128 MiB | Giới hạn dung lượng payload đang được giữ |
-| FD/socket count | Giới hạn file descriptor hoặc kết nối theo hệ điều hành |
+| Worker count = 8 | At most 8 tasks executing in thread pool |
+| Waiting queue = 100 | Holds at most 100 queued items |
+| In-flight permits = 50 | Total submitted non-terminal tasks per contract |
+| DB connection pool = 10 | At most 10 concurrent DB connections leased |
+| External API = 20 calls | At most 20 concurrent calls within this coordinator |
+| Rate limit = 100/s | Maximum admission/call **rate** over a time window |
+| Byte budget = 128 MiB | Maximum buffered payload bytes retained |
+| FD / socket count | OS limits on open descriptors and sockets |
 
-### 26.1. Rate limit khác concurrency limit
+### 26.1. Rate Limit Differs from Concurrency Limit
 
-Concurrency limit kiểm soát **bao nhiêu việc đang hoạt động**, rate limit kiểm soát **bao nhiêu việc bắt đầu trong một cửa sổ thời gian**.
+Concurrency limits bound **simultaneous active operations**; rate limits bound **operation starts per unit time**.
 
-Cùng concurrency = 10, nếu mỗi task mất 0,01 s thì thông lượng lý tưởng có thể cao; nếu mỗi task mất 10 s thì thông lượng rất thấp. Vì thế concurrency không tự xác định số task/s.
+With concurrency = 10, 0.01 s tasks reach high throughput while 10 s tasks drop near 1/sec. Concurrency alone never defines rate, nor vice versa.
 
-### 26.2. Thứ tự lấy permit cũng có thể gây deadlock
+### 26.2. Permit Acquisition Order Can Deadlock Too
 
-Nếu Task A giữ DB permit chờ API permit, còn Task B giữ API permit chờ DB permit, có thể hình thành **vòng đợi**. Cần thống nhất thứ tự lấy tài nguyên, trả trong `finally` và tránh giữ permit không cần thiết qua những chặng I/O dài.
+If Task A holds a DB permit waiting for an API permit while Task B holds the API permit waiting for a DB permit, they form a **wait cycle**. Enforce uniform resource acquisition order, release in `finally`, and avoid holding scarce permits across slow I/O.
 
-### 26.3. Nhiều instance cần quota tổng
+### 26.3. Multi-Instance Clusters Need Cluster Quotas
 
-Mười instance, mỗi instance có giới hạn 20 calls ⇒ cụm có thể tạo tới 200 calls nếu mọi instance cùng bận. Nếu downstream chỉ chịu được 50, phải phân phối quota hoặc dùng một điều phối chung; semaphore riêng trong process không tạo global limit 50.
+Ten instances each enforcing 20 concurrent calls can collectively fire 200 calls. If downstream allows only 50, partition quotas or coordinate globally—local semaphores do not create cluster caps.
 
-## 27. Queue wait, service time, timeout và deadline
+## 27. Queue Wait, Service Time, Timeouts, and Deadlines
 
-Một request có thể hết thời hạn **khi chưa được worker lấy khỏi queue**.
+A request can expire **before a worker even dequeues it**.
 
-### 27.1. Ba khoảng thời gian
+### 27.1. Three Durations
 
-- **Queue wait:** từ khi accepted đến khi worker bắt đầu.
-- **Service time:** thời gian worker xử lý, có thể gồm blocking I/O.
-- **Response time:** thời gian người gọi chờ theo phạm vi đo.
+- **Queue wait:** admission to worker pickup.
+- **Service time:** worker execution including blocking I/O.
+- **Response time:** total wait observed by caller per measurement scope.
 
-Trong mô hình đơn giản:
+Simple model:
 
 \[
 ResponseTime\approx QueueWait+ServiceTime.
 \]
 
-Nếu có nhiều chặng mạng, retry, gateway hoặc DB queue, cần cộng đúng các khoảng liên quan theo định nghĩa thực tế.
+Multi-hop networks, retries, gateways, and DB queues add their corresponding stages.
 
-### 27.2. Deadline end-to-end
+### 27.2. End-to-End Deadlines
 
-Nếu client đặt deadline **2 giây**, task chờ queue 1,8 giây chỉ còn khoảng **0,2 giây** theo ngân sách thời gian từ lúc được nhận. Không nên cấp thêm 2 giây mới mỗi khi task chuyển từ queue sang running nếu mục tiêu là deadline tổng.
+Under a **2-second** client deadline, a task stuck in queue for 1.8 seconds has roughly **0.2 seconds** left in its budget. Never grant a fresh 2-second timeout at every stage if enforcing a total deadline.
 
-### 27.3. Cancellation hợp tác
+### 27.3. Cooperative Cancellation
 
-`Future.cancel()` có thể hủy task chưa chạy, không buộc thread đã chạy tự dừng. Một task có thể cần kiểm tra stop event định kỳ, đặt timeout cho I/O và cleanup tài nguyên trong `finally`.
+`Future.cancel()` skips unstarted tasks without forcibly interrupting running threads. Workers should check stop events periodically, enforce I/O timeouts, and clean up inside `finally`.
 
-Một thao tác DB đã commit **không tự rollback** chỉ vì caller hủy Future hoặc timeout. Trạng thái nghiệp vụ cần được tra cứu/đối soát riêng.
+A committed DB write **never rolls back automatically** because the caller timed out or cancelled a Future. Check authoritative state before acting.
 
-### 27.4. Bỏ task quá hạn có hợp lệ không?
+### 27.4. When Is Dropping Expired Tasks Valid?
 
-Với telemetry không quan trọng, bỏ một item quá hạn có thể được phép. Với giao dịch đã được chấp nhận theo cam kết **phải xử lý**, âm thầm bỏ có thể vi phạm hợp đồng. Có thể cần durable queue hoặc ghi trạng thái chờ xử lý để hoàn tất sau.
+Dropping expired low-value telemetry may be desirable to recover from saturation. Silently discarding an accepted durable transaction violates its contract; persist accepted jobs durably or reject before acceptance.
 
-## 28. Retry, idempotency và hàng đợi bền vững
+## 28. Retries, Idempotency, and Durable Queues
 
-Nếu task lỗi do mạng/DB, producer có thể thử lại. Nhưng thử lại vô hạn và ngay lập tức có thể gây **retry storm** khi downstream vốn đã quá tải.
+On transient network/DB errors, producers may retry—yet immediate unbounded retries spark a **retry storm** against an already struggling downstream service.
 
-### 28.1. Một chính sách retry phù hợp có thể gồm
+### 28.1. Elements of a Sound Retry Policy
 
-1. Chỉ retry những lỗi **tạm thời** hoặc thao tác có hợp đồng retry an toàn.
-2. Sử dụng **backoff tăng dần** và jitter.
-3. Giới hạn số lần thử và deadline tổng.
-4. Đặt capacity cho retry queue/scheduler.
-5. Theo dõi tỷ lệ retry, lỗi và thời gian chờ.
-6. Dùng idempotency key cho các thao tác có side effect cần tránh trùng.
+1. Retry only **transient errors** or operations with safe retry contracts.
+2. Apply **exponential backoff** with jitter.
+3. Cap maximum attempts and total deadline.
+4. Bound retry queue/scheduler capacity.
+5. Track retry rates, failures, and wait latencies.
+6. Attach idempotency keys to side-effecting writes.
 
-### 28.2. Timeout không chứng minh thất bại
+### 28.2. Timeout Does Not Prove Failure
 
-Ví dụ client gửi “hoàn thành bài học” tới server, nhưng response bị mất sau khi DB đã commit. Client timeout rồi retry có thể tạo hai bản ghi nếu server không kiểm soát duplicate.
+Suppose a client submits "mark lesson complete," the DB commits, and the reply drops. A naive retry creates duplicate state without deduplication.
 
-Một cách là gắn `request_id` duy nhất và ghi nhận request/result trong giao dịch phù hợp. Khi nhận lại cùng ID, server trả kết quả cũ thay vì lặp side effect.
+Attach a unique `request_id` and store the request outcome atomically alongside the business write so retries return the stored result without repeating side effects.
 
-### 28.3. Queue trong memory không phải durable broker
+### 28.3. In-Memory Queues Are Not Durable Brokers
 
-`queue.Queue` và backlog của executor nằm trong process và có thể mất khi process crash. Nếu yêu cầu **không mất công việc đã chấp nhận**, cần thiết kế lưu bền như message broker, DB job table hoặc transactional outbox theo contract.
+`queue.Queue` and executor backlogs vanish on process crashes. If accepted jobs **must survive restarts**, use durable brokers, DB job tables, or transactional outboxes per SLA.
 
-### 28.4. ACK sau commit cũng có thể tạo duplicate
+### 28.4. Post-Commit ACKs Can Still Deliver Duplicates
 
-Với một message broker giao hàng lại khi worker chưa ACK:
+With at-least-once brokers redelivering unacknowledged jobs:
 
 ~~~text
-Worker nhận event
-Worker commit DB
-Worker crash trước ACK
-Broker giao lại event
+Worker receives event
+Worker commits DB write
+Worker crashes before ACK
+Broker redelivers event
 ~~~
 
-Do đó **at-least-once delivery** yêu cầu xử lý duplicate/idempotency. ACK trước commit có nguy cơ mất việc, ACK sau commit có thể nhận lại; lựa chọn phải phối hợp transaction và hợp đồng.
+Hence **at-least-once delivery** demands idempotent consumers or deduplication. ACKing before commit risks losing work; ACKing after commit risks redelivery—coordinate transactions accordingly.
 
-## 29. Queue bounded theo số item chưa chắc bounded theo số byte
+## 29. Item-Bounded Queues Are Not Byte-Bounded
 
-Giả sử 500 item chờ, mỗi payload có thể dài 100 KiB:
+With 500 queued items carrying 100 KiB payloads each:
 
 \[
 500\times100\text{ KiB}
@@ -1268,71 +1268,71 @@ Giả sử 500 item chờ, mỗi payload có thể dài 100 KiB:
 \approx48.8\text{ MiB}.
 \]
 
-Đó mới là payload, chưa tính object Python, metadata, Future, thread stack và result buffer.
+That counts raw payload bytes alone—excluding Python objects, metadata, Futures, thread stacks, and output buffers.
 
-Một closure được submit có thể giữ tham chiếu tới cả một object graph lớn, khiến vài nghìn item chờ giữ hàng GB RAM. Muốn kiểm soát memory cần:
+One captured closure can pin large object graphs, letting a few thousand queued items exhaust gigabytes of RAM. Control memory by:
 
-- Giới hạn kích thước từng payload.
-- Quota **total queued bytes**, không chỉ số item, khi cần.
-- Truyền ID rồi nạp dữ liệu lúc worker xử lý thay vì giữ toàn bộ dữ liệu.
-- Stream chunk cho file lớn.
-- Không giữ lịch sử mọi Future và kết quả vô hạn.
-- Giới hạn theo tenant để một khách hàng không chiếm hết memory.
+- Capping individual payload size at ingress.
+- Enforcing **total queued bytes**, not item count alone, when item sizes vary.
+- Passing compact IDs and fetching large objects inside workers.
+- Streaming large files in small chunks.
+- Dropping references to completed Futures promptly.
+- Enforcing per-tenant quotas so one client cannot monopolize memory.
 
-Queue quá lớn tăng tail latency và RAM; queue quá nhỏ dễ từ chối burst hợp lệ. Chọn dung lượng theo **burst budget, thời hạn request, memory/item và tốc độ phục vụ**.
+Oversized queues worsen tail latency and RAM; undersized queues reject harmless bursts. Tune to **burst budgets, deadlines, bytes per item, and service rate**.
 
-## 30. Co giãn số worker: cần biết vì sao backlog tăng
+## 30. Scaling Workers: Know Why the Backlog Grew First
 
-Tăng worker có thể giúp khi các task chủ yếu đợi I/O độc lập và CPU/downstream còn năng lực. Nó có thể **làm hại** khi CPU đã bão hòa, DB hết connection, API bị rate limit hoặc nhiều task retry storm.
+Adding workers helps when tasks block on independent I/O and downstream/CPU have spare headroom. It **hurts** when CPUs are saturated, DB pools are exhausted, APIs rate-limit you, or tasks are stuck in retry storms.
 
-### 30.1. Nên quan sát
+### 30.1. Metrics to Watch
 
-- Active workers và utilization.
-- Queue length **và tuổi của item lâu nhất**.
+- Active workers and utilization.
+- Queue length **and oldest item age**.
 - Queue wait p50/p95/p99.
-- CPU usage, context switch, thread count.
-- DB connection wait và external API latency.
-- Tỷ lệ lỗi, timeout và retry.
-- RSS/heap và số bytes đang chờ.
+- CPU utilization, context switches, thread count.
+- DB connection wait and external API latency.
+- Error, timeout, and retry rates.
+- RSS/heap memory and queued payload bytes.
 
-### 30.2. Tránh scale theo một tín hiệu tức thời
+### 30.2. Avoid Reacting to Fleeting Spikes
 
-Một burst 100 ms có thể không cần tăng thêm hàng trăm worker. Thường cần ngưỡng bền vững, hysteresis, min/max limits và scale rate limit để tránh dao động và tranh chấp.
+A 100 ms burst rarely warrants spawning hundreds of workers. Use sustained thresholds, hysteresis, min/max bounds, and scaling cooldowns to avoid thrashing.
 
-### 30.3. Thêm process/instance khác tăng thread trong process
+### 30.3. Adding Instances Differs from Adding Threads
 
-Thêm worker tăng concurrency trong một process, còn thêm instance làm tăng cả số process, RAM, pool connections và backlog độc lập. Nếu cụm có nhiều instance, cần xét **global quotas** và cách phân phối công việc, không chỉ cấu hình local.
+More threads scale concurrency within one host; more instances multiply processes, RAM, DB pools, and local backlogs. Multi-instance clusters need **global quota awareness** and work distribution, not isolated local tuning.
 
-## 31. Metrics: biết pool đang chậm ở đâu
+## 31. Metrics: Pinpointing Where a Pool Slows Down
 
-Chỉ biết “pool có tám thread” chưa đủ để biết hệ thống có phục vụ tốt không. Nên đo **lượng việc tới, số việc đang làm, số việc chờ, thời gian chờ và tỷ lệ thành công**.
+Knowing "the pool has eight threads" reveals nothing about service health. Measure **arrivals, active work, queued work, wait time, and outcomes**.
 
-| Metric | Câu hỏi giúp trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| Arrival rate | Có bao nhiêu task/s đi vào ranh giới hệ thống? |
-| Accepted/rejected rate | Có bao nhiêu task được nhận hoặc bị từ chối? |
-| Completion rate | Pool thực sự hoàn tất bao nhiêu task/s? |
-| Active/idle workers | Bao nhiêu worker bận/rảnh? |
-| Queue length | Có bao nhiêu item chưa được lấy ra? |
-| Oldest queue age | Công việc lâu nhất đang chờ bao lâu? |
-| Queue wait p50/p95/p99 | Task có bị đợi quá lâu trước khi chạy? |
-| Service time | Một worker giữ task bao lâu? |
-| Outstanding count | Bao nhiêu task accepted nhưng chưa terminal? |
-| Error/timeout/retry | Bao nhiêu task không tiến triển đúng? |
-| DB pool wait | Task phải chờ connection bao lâu? |
-| Queued payload bytes | Có nguy cơ tăng RAM quá mức không? |
-| CPU, RSS, thread count | Hệ thống đang dùng tài nguyên nào? |
+| Arrival rate | How many tasks/s arrive at the boundary? |
+| Accepted / rejected rate | How many are admitted vs. rejected? |
+| Completion rate | How many tasks/s actually finish? |
+| Active / idle workers | How many workers are busy vs. free? |
+| Queue length | How many items await pickup? |
+| Oldest queue age | How long has the oldest queued item waited? |
+| Queue wait p50/p95/p99 | Are tasks waiting too long before execution? |
+| Service time | How long does a worker hold a task? |
+| Outstanding count | How many accepted tasks are not yet terminal? |
+| Error / timeout / retry | How many tasks fail to progress cleanly? |
+| DB pool wait | How long do tasks wait for DB connections? |
+| Queued payload bytes | Is buffered data threatening memory limits? |
+| CPU, RSS, thread count | What host resources are consumed? |
 
-### 31.1. Vì sao queue age có thể hữu ích hơn queue length?
+### 31.1. Why Queue Age Beats Queue Length Alone
 
-Hai hệ thống đều có 100 item trong queue:
+Two queues both contain 100 items:
 
-- Hệ A hoàn tất 1000 item/s ⇒ số task chờ tương đương khoảng 0,1 s công việc trong mô hình đơn giản.
-- Hệ B chỉ hoàn tất 10 item/s ⇒ backlog tương đương khoảng 10 s công việc.
+- System A completes 1,000 items/s ⇒ backlog clears in ~0.1 s under simple rates.
+- System B completes 10 items/s ⇒ backlog represents ~10 s of work.
 
-Độ dài queue giống nhau nhưng trải nghiệm người dùng rất khác. Đặc biệt khi request có deadline, nên đo **thời gian chờ thực tế** chứ không chỉ số lượng chờ.
+Same length, vastly different user delay. Under deadlines, always monitor **wait duration/age**, not item count alone.
 
-### 31.2. Theo dõi task theo ID
+### 31.2. Tracing by Task ID
 
 ~~~text
 task_id=evt-101
@@ -1346,98 +1346,98 @@ status=success
 attempt=1
 ~~~
 
-Các mốc giúp tách **queue wait**, **DB wait**, **service time** và **end-to-end latency**. Chỉ ghi thông tin đủ để quan sát; không đưa dữ liệu cá nhân nhạy cảm vào log không cần thiết.
+Timestamps separate **queue wait**, **DB wait**, **service time**, and **end-to-end latency**. Log minimal operational fields without exposing sensitive personal data.
 
-### 31.3. Phân bố quan trọng hơn chỉ trung bình
+### 31.3. Distributions Beat Averages
 
-`p50/p95/p99` theo loại task có thể cho thấy một nhóm bị starvation dù toàn bộ pool có throughput cao. Đừng chỉ báo số trung bình hoặc chọn lần chạy tốt nhất khi báo cáo hiệu năng.
+`p50/p95/p99` per task class reveals starvation of subgroups even while overall throughput looks strong. Never judge health from averages or best-case runs alone.
 
-## 32. Load testing: kiểm tra backpressure trước khi sản xuất bị quá tải
+## 32. Load Testing: Verify Backpressure Before Production Saturates
 
-Một kế hoạch thử tải minh họa:
+Illustrative stepped load plan:
 
 ~~~text
-Pool: 4 worker
+Pool: 4 workers
 Queue: maxsize 20
 
-Bước 1: 10 task/s
-Bước 2: 30 task/s
-Bước 3: 60 task/s
-Bước 4: 100 task/s
+Step 1: 10 tasks/s
+Step 2: 30 tasks/s
+Step 3: 60 tasks/s
+Step 4: 100 tasks/s
 
-Mỗi bước giữ tải đủ thời gian quan sát.
-Ghi latency, queue age, reject, error, CPU/RAM, DB wait.
+Hold each step long enough to observe steady trends.
+Record latency, queue age, rejections, errors, CPU/RAM, DB wait.
 ~~~
 
-Các con số là **giả định**, không phải phép đo đã thực hiện hay lời khuyên cấu hình.
+Numbers are **hypothetical**, not empirical measurements or universal tuning advice.
 
-### 32.1. Open-loop và closed-loop
+### 32.1. Open-Loop vs. Closed-Loop Generators
 
-- **Open-loop:** phát task theo nhịp định sẵn, không nhất thiết đợi server trả lời trước khi gửi task mới.
-- **Closed-loop:** mỗi client thường gửi task mới sau khi task cũ hoàn tất hoặc theo số request đồng thời giới hạn.
+- **Open-loop:** injects tasks on a fixed schedule regardless of server replies.
+- **Closed-loop:** each virtual user sends the next request only after the previous finishes (or up to fixed concurrency).
 
-Closed-loop có thể làm arrival rate giảm khi server chậm, che đi một số rủi ro backlog; cần biết loại load generator được dùng khi đọc số liệu.
+Closed-loop generators slow down automatically as the server stalls, hiding backlog blowups. Know your generator mode when interpreting benchmarks.
 
-### 32.2. Các thử nghiệm lỗi quan trọng
+### 32.2. Essential Failure Tests
 
-1. Queue đầy: producer bị chặn hay nhận reject đúng hợp đồng?
-2. Worker gặp exception: `task_done`/semaphore permit có được trả?
-3. Worker giữ lock lâu: những task khác có bị starvation?
-4. DB pool cạn: queue upstream có tăng vượt hạn mức?
-5. Process bị kill: task được cam kết nhận có được phục hồi?
-6. Client retry khi timeout: duplicate side effect có bị ngăn?
-7. Một tenant gửi burst: tenant khác còn capacity?
-8. Kênh kết quả không tiêu thụ: RAM tăng không?
-9. Task cha đợi task con trên cùng pool: có deadlock?
-10. Shutdown có producer đang chặn ở `put`: có thoát đúng?
+1. Full queue: does the producer block or reject cleanly per contract?
+2. Worker exception: are `task_done` and semaphore permits always released?
+3. Slow lock holder: do other classes suffer starvation?
+4. Exhausted DB pool: do upstream queues grow safely within bounds?
+5. Process kill: are accepted durable jobs recovered?
+6. Client retries on timeout: are duplicate side effects prevented?
+7. One tenant bursts: does another tenant retain capacity?
+8. Unconsumed result channel: does RAM climb unchecked?
+9. Parent awaits same-pool child: is nested deadlock avoided?
+10. Shutdown with blocked producer: does shutdown finish cleanly?
 
-### 32.3. Đo cả tính đúng, không chỉ throughput
+### 32.3. Measure Correctness Alongside Throughput
 
-Hai biến thể chỉ so được nếu cùng nghiệp vụ, validation, transaction và cách tính lỗi. Một biến thể âm thầm bỏ task có thể đạt throughput “cao” nhưng không xử lý đủ việc.
+Two implementations are comparable only when enforcing identical validation, transactions, and failure guarantees. Silently dropping work yields impressive fake throughput while failing business rules.
 
-**Từ chối có kiểm soát** có thể tốt hơn nhận quá tải rồi crash, nếu hợp đồng cho phép từ chối.
+**Controlled rejection** beats accepting overload until OOM crashes—when the API contract allows rejection.
 
-## 33. Security và công bằng trong hệ thống đa tenant
+## 33. Security and Multi-Tenant Fairness
 
-Pool là nơi nhiều nguồn chia sẻ CPU, RAM và I/O, nên cần chính sách admission theo nguồn và loại task.
+Shared pools share CPU, RAM, and I/O across callers, demanding per-source admission controls.
 
-### 33.1. Một task có thể giữ quá nhiều tài nguyên
+### 33.1. One Oversized Task Can Starve Thousands
 
-Một item có payload hàng trăm MiB hoặc một task không bao giờ dừng có thể tiêu tốn tài nguyên hơn hàng nghìn task nhỏ. Cần quota **kích thước input, queued bytes, deadline và tài nguyên bên dưới**, không chỉ số task.
+A single 500 MiB payload or infinite loop consumes more resources than thousands of small jobs. Cap **payload bytes, queued bytes, execution deadlines, and downstream quotas**, not just item counts.
 
-### 33.2. Noisy neighbor
+### 33.2. Noisy Neighbors
 
-Nếu tenant A liên tục submit task dài, tenant B có thể chờ quá lâu dù cả hai có quyền truy cập hợp lệ. Một số giải pháp:
+If tenant A submits heavy batches continuously, tenant B waits unfairly despite valid credentials. Mitigations:
 
-- Per-tenant rate limit và outstanding quota.
-- Priority/fair scheduling có aging hoặc weighted fairness.
-- Pool/queue riêng cho các lớp dịch vụ.
-- Giới hạn task duration và admission.
-- Metrics theo tenant/loại công việc, có bảo vệ dữ liệu nhạy cảm.
+- Per-tenant rate limits and in-flight quotas.
+- Priority/fair scheduling with aging or weighted fairness.
+- Dedicated pools/queues per service tier.
+- Task duration bounds and admission controls.
+- Per-tenant/class metrics protecting sensitive fields.
 
-### 33.3. Thread pool không phải sandbox
+### 33.3. Thread Pools Are Not Security Sandboxes
 
-Một callback thực thi trong worker thread của cùng process thường có quyền truy cập nhiều dữ liệu/tài nguyên của process ấy. Không được coi pool là biện pháp cô lập mã không đáng tin cậy. Nếu chạy code do người dùng cung cấp, cần sandbox và chính sách quyền ở cấp phù hợp.
+Callbacks running on pool threads share process memory and privileges. Never treat a thread pool as isolation for untrusted code; use true OS/container/runtime sandboxes with strict privilege bounds.
 
-### 33.4. Lock trong process không tạo tính nhất quán toàn cụm
+### 33.4. In-Process Locks Do Not Provide Cluster Consistency
 
-Một lock Python chỉ có phạm vi những thread dùng chung lock trong process đó. Nếu hai server instance cùng cập nhật một bản ghi, cần transaction/constraint/version ở DB hoặc một cơ chế phân tán phù hợp, không dựa vào lock local.
+A Python lock coordinates only threads inside that single process. Multiple instances updating shared records require DB transactions, constraints, versions, or distributed locks—never local mutexes alone.
 
-## 34. Ca tích hợp: xử lý bài nộp của nền tảng học tập
+## 34. Integration Case: Learning-Platform Submission Processing
 
-Dịch vụ giả định tiếp nhận hàng nghìn lượt nộp bài, chấm điểm, lưu kết quả và trả trạng thái cho người học.
+A service receives thousands of student submissions, grades them, persists scores, and returns status.
 
-### 34.1. Yêu cầu nghiệp vụ
+### 34.1. Business Requirements
 
-- `submission_id` định danh duy nhất một lượt nộp.
-- Đầu vào cần được xác thực và kiểm tra định dạng trước khi xử lý.
-- Không thực hiện tác dụng phụ chấm/ghi DB trùng khi client retry.
-- Không nhận vô hạn task/buffer vào RAM.
-- Giới hạn tác vụ CPU-bound và truy cập DB riêng nếu cần.
-- Có thể tra cứu trạng thái khi client timeout.
-- Task chỉ thành công khi mốc nghiệp vụ như **DB commit** đạt được.
+- `submission_id` uniquely identifies each submission.
+- Inputs are authenticated and schema-validated before queueing.
+- Retries never trigger duplicate grading or double DB writes.
+- Unbounded payloads/tasks cannot exhaust RAM.
+- CPU-heavy grading and DB access respect separate bounds.
+- Clients can query status after timeouts.
+- Success means reaching a durable business milestone like **DB commit**.
 
-### 34.2. Sơ đồ pipeline
+### 34.2. Pipeline Diagram
 
 ~~~text
              HTTP / API ingress
@@ -1463,9 +1463,9 @@ Dịch vụ giả định tiếp nhận hàng nghìn lượt nộp bài, chấm 
                API response
 ~~~
 
-`C` và `D` là **hai giới hạn riêng**. Nếu `C=12` mà DB chỉ có `D=4` connection, các worker có thể đợi DB; tăng `C` lên 100 chưa chắc giúp.
+`C` and `D` are **independent bounds**. With `C=12` workers and `D=4` DB connections, workers queue on DB access; raising `C` to 100 yields little gain.
 
-### 34.3. State machine theo job ID
+### 34.3. Job State Machine
 
 ~~~text
 RECEIVED
@@ -1474,7 +1474,7 @@ RECEIVED
 VALIDATED
    |
    v
-ACCEPTED (theo hợp đồng có thể phải lưu bền)
+ACCEPTED (may require durable persistence per contract)
    |
    v
 QUEUED -> RUNNING
@@ -1484,465 +1484,464 @@ QUEUED -> RUNNING
       v      v          v
   COMMITTED FAILED   RETRY_WAIT
       |                 |
-      v                 +--> QUEUED sau backoff
+      v                 +--> QUEUED after backoff
      DONE
 ~~~
 
-Tình huống queue đầy có thể chuyển tới `REJECTED` trước khi hệ thống cam kết nhận. Task quá hạn có thể chuyển `EXPIRED` theo hợp đồng; không âm thầm bỏ công việc đã cam kết lưu bền.
+Full queues reject to `REJECTED` before acceptance is promised. Expired items transition explicitly to `EXPIRED` per contract rather than vanishing silently after durable acceptance.
 
-### 34.4. Giới hạn mô hình
+### 34.4. Model Bounds
 
-Giả sử `C=8` worker, queue `Q=32` item, mỗi payload chờ tối đa `64 KiB`, DB pool `D=5`:
+Suppose `C=8` workers, queue `Q=32` items at most `64 KiB` per queued payload, and DB pool `D=5`:
 
 \[
 N_{\text{outstanding}}\le C+Q=40
 \]
 
-trong mô hình một task mỗi worker, không có queue phụ. Dung lượng payload **riêng queue** tối đa:
+with one task per worker and no side buffers. Queued payload bytes alone top out at:
 
 \[
 32\times64\text{ KiB}=2\text{ MiB}.
 \]
 
-Chưa tính kết quả, object overhead, buffer socket, worker stack và dữ liệu ở gateway.
+Excluding result objects, Python overhead, socket buffers, worker stacks, and gateway buffers.
 
-### 34.5. Khi quá tải
+### 34.5. Handling Overload
 
-Hệ thống có thể **từ chối có trạng thái** trước khi cam kết nhận hoặc ghi job vào durable queue rồi trả receipt, nếu cần hoàn tất sau. Không được nhận vô hạn rồi âm thầm bỏ việc.
+Return explicit busy errors before acceptance, or persist jobs to a durable queue returning a receipt if asynchronous completion is permitted. Never accept unboundedly and drop silently.
 
-### 34.6. Đúng nghiệp vụ quan trọng hơn số việc submit
+### 34.6. Business Correctness Outweighs Raw Submit Count
 
-- Worker tính xong điểm trong RAM chưa nghĩa đã commit DB.
-- Process chết sau commit trước ACK có thể dẫn đến job được giao lại; cần idempotency.
-- Timeout của caller không chứng minh task chưa chạy.
-- Một queue FIFO nhiều worker không tự đảm bảo cập nhật cùng học viên được commit đúng thứ tự.
-- “100.000 task accepted” không phải “100.000 task được xử lý thành công”.
+- Grading in RAM is not committed until the DB transaction commits.
+- Crashing after commit before ACK causes redelivery—requiring idempotency.
+- Caller timeout never proves the job did not execute.
+- A multi-worker FIFO queue never guarantees commit order for the same student automatically.
+- "100,000 tasks accepted" ≠ "100,000 tasks succeeded."
 
-### 34.7. Phương pháp tối ưu
+### 34.7. Optimization Method
 
-1. Đo arrival/completion/rejection rate và queue wait.
-2. Xác định bottleneck CPU, DB, lock, memory hay network.
-3. Tách workload có hành vi khác nhau khi cần.
-4. Chọn worker/queue/db quota theo tải đại diện.
-5. Thử batching nếu giữ được tính đúng.
-6. Kiểm tra retry, crash và concurrent updates.
-7. Đo p95/p99, RAM và throughput cùng lúc.
-8. Chỉ scale khi downstream còn capacity.
+1. Measure arrival, completion, rejection rates, and queue wait.
+2. Locate the actual bottleneck: CPU, DB, locks, memory, or network.
+3. Isolate divergent workloads when warranted.
+4. Tune worker, queue, and DB quotas against representative load.
+5. Apply batching only where correctness holds.
+6. Test retries, crashes, and concurrent updates.
+7. Track p95/p99 latency, RAM, and throughput simultaneously.
+8. Scale workers only when downstream has headroom.
 
-**Thông điệp:** một hệ thống nhanh nhưng ghi trùng hoặc mất kết quả học tập không phải hệ thống đúng. Bounded concurrency phải đi cùng **tính đúng, giới hạn tài nguyên, quan sát và cơ chế phục hồi**.
+**Core message:** a fast service that duplicates or drops grades is broken. Bounded concurrency goes hand-in-hand with **correctness, resource bounds, observability, and recovery**.
 
-## 35. Bài tập có đáp án và lời giải
+## 35. Exercises with Answers and Explanations
 
-Các bài dưới đây dùng **mô hình và giả định được cho trong đề**. Hãy thử giải hoặc vẽ sơ đồ trạng thái trước khi đọc lời giải.
+These exercises rely on **stated model assumptions**. Sketch state diagrams or solve independently before checking solutions.
 
-### Bài 1. Task khác thread ở đâu?
+### Exercise 1. How Does a Task Differ from a Thread?
 
-**Đề:** Một pool có ba worker và nhận 100 task. Có cần tạo 100 thread không?
+**Prompt:** A pool has three workers and receives 100 tasks. Must it spawn 100 threads?
 
-**Lời giải:** Không. Ba worker có thể lần lượt thực thi nhiều task. **Task** là đơn vị công việc, **thread** là tài nguyên thực thi được tái sử dụng.
+**Solution:** No. Three workers execute tasks sequentially over time. A **task** is a unit of work; a **thread** is a reusable execution resource.
 
-### Bài 2. Concurrency và parallelism
+### Exercise 2. Concurrency vs. Parallelism
 
-**Đề:** Một CPU core xen kẽ ba thread theo thời gian. Có concurrency không? Có bắt buộc parallelism thật không?
+**Prompt:** One CPU core interleaves three threads over time. Is there concurrency? Is true hardware parallelism guaranteed?
 
-**Lời giải:** Có **concurrency** vì nhiều công việc cùng tiến triển qua xen kẽ. Không bắt buộc có **parallelism** vật lý vì chỉ một core có thể chạy từng phần tại một thời điểm.
+**Solution:** There is **concurrency** because multiple tasks progress through interleaving. True hardware **parallelism** is not achieved since one core runs one instruction stream at an instant.
 
-### Bài 3. Số worker
+### Exercise 3. Worker Count
 
-**Đề:** `max_workers=4` và có 12 task I/O-bound. Tối đa bao nhiêu hàm có thể đang được worker của pool thực thi cùng lúc?
+**Prompt:** `max_workers=4` with 12 I/O-bound tasks submitted. At most how many functions run simultaneously on pool workers?
 
-**Lời giải:** **4**, trong mô hình mỗi worker chạy một task tại thời điểm đó. Tám task khác có thể chờ trong queue hoặc trạng thái khác.
+**Solution:** **4**, assuming one task per worker. The remaining eight wait in the queue or pending states.
 
-### Bài 4. Worker và queue đều có giới hạn
+### Exercise 4. Bounded Workers and Bounded Queue
 
-**Đề:** Pool cố định `C=6`, queue `Q=14`. Nếu mọi task waiting đều ở queue này, tối đa bao nhiêu task outstanding được giữ trong mô hình?
+**Prompt:** Fixed pool `C=6`, queue `Q=14`. If all waiting tasks sit in that queue, at most how many outstanding tasks exist in the model?
 
-**Lời giải:**
+**Solution:**
 
 \[
 C+Q=6+14=20.
 \]
 
-Trong đó tối đa 6 running và 14 queued. Đây là giới hạn của **mô hình**, không tính queue/buffer khác.
+Up to 6 running and 14 queued—excluding external buffers not in the model.
 
-### Bài 5. max_workers có giới hạn queue không?
+### Exercise 5. Does `max_workers` Bound the Queue?
 
-**Đề:** `ThreadPoolExecutor(max_workers=2)` được submit 100.000 task. Có được kết luận hệ thống chỉ giữ tối đa hai task chưa hoàn tất?
+**Prompt:** `ThreadPoolExecutor(max_workers=2)` receives 100,000 submitted tasks. Can you conclude the system holds at most two incomplete tasks?
 
-**Lời giải:** Không. `max_workers` giới hạn worker chạy, không tự tạo giới hạn public về toàn bộ outstanding. Cần bounded admission và không giữ lịch sử Future vô hạn.
+**Solution:** No. `max_workers` caps concurrent runners, not queued submissions. Enforce bounded admission and avoid accumulating futures forever.
 
-### Bài 6. Queue đầy
+### Exercise 6. Full Queue Behavior
 
-**Đề:** `Queue(maxsize=3)` đã chứa ba item, không consumer nào lấy. `put_nowait("X")` làm gì?
+**Prompt:** `Queue(maxsize=3)` already holds three items with no active consumer. What does `put_nowait("X")` do?
 
-**Lời giải:** Báo `queue.Full`, thay vì chờ có chỗ.
+**Solution:** Raises `queue.Full` immediately instead of blocking.
 
-### Bài 7. put blocking
+### Exercise 7. Blocking `put`
 
-**Đề:** Cũng queue đầy ở bài 6, `put("X")` mặc định có thể làm gì?
+**Prompt:** On the same full queue in Exercise 6, what does default `put("X")` do?
 
-**Lời giải:** Có thể **chờ** tới khi consumer lấy bớt item hoặc có điều kiện lỗi/dừng theo API. Đây là cách truyền **backpressure** về producer.
+**Solution:** Blocks until a consumer removes an item (or raises on shutdown/error per API), exerting **backpressure** on the producer.
 
-### Bài 8. qsize có phải phép giữ chỗ?
+### Exercise 8. Is `qsize()` a Reservation?
 
-**Đề:** Một producer kiểm tra `qsize()<maxsize` rồi sau đó gọi `put_nowait`. Có chắc không bị `Full` không?
+**Prompt:** A producer checks `qsize() < maxsize` and then calls `put_nowait`. Is it guaranteed never to hit `Full`?
 
-**Lời giải:** Không. Producer khác có thể xen vào giữa phép kiểm tra và phép thêm. Phải dùng API nguyên tử phù hợp, xử lý `Full` hoặc `put` với timeout.
+**Solution:** No. Another producer can enqueue between the check and `put_nowait`. Use atomic queue APIs, catch `Full`, or use `put(timeout=...)`.
 
-### Bài 9. task_done
+### Exercise 9. `task_done` Tracking
 
-**Đề:** Worker lấy một item bằng `get` rồi exception khiến nó không gọi `task_done`. `queue.join()` có thể gặp gì?
+**Prompt:** A worker dequeues via `get`, raises an exception, and skips `task_done`. What happens to `queue.join()`?
 
-**Lời giải:** Có thể chờ **mãi**, vì bộ đếm item chưa hoàn tất không được giảm tương ứng. Thường đặt `task_done` trong `finally` theo hợp đồng worker.
+**Solution:** `join()` can block **indefinitely** because unfinished count never returns to zero. Call `task_done` in `finally` per worker contract.
 
-### Bài 10. Hai worker, một STOP
+### Exercise 10. Two Workers, One `STOP`
 
-**Đề:** Hai worker đều lặp `get()` vô hạn, nhưng coordinator chỉ gửi một sentinel STOP. Có đảm bảo cả hai dừng không?
+**Prompt:** Two workers loop on `get()`, and the coordinator puts one `STOP` sentinel. Are both guaranteed to exit?
 
-**Lời giải:** Không. Chỉ một worker nhận sentinel; worker kia có thể tiếp tục chờ ở `get`. Ví dụ phổ biến đặt một sentinel **cho mỗi worker** khi đã ngừng nhận task mới.
+**Solution:** No. Only one worker dequeues `STOP`; the other remains blocked in `get()`. Typically enqueue one sentinel **per worker** after shutting off producers.
 
-### Bài 11. FIFO không phải FIFO completion
+### Exercise 11. FIFO Dispatch ≠ FIFO Completion
 
-**Đề:** T1 cần 500 ms, T2 cần 10 ms; hai worker nhận T1 và T2 theo thứ tự. T2 có thể hoàn thành trước T1 không?
+**Prompt:** T1 takes 500 ms and T2 takes 10 ms; two workers take T1 then T2. Can T2 finish before T1?
 
-**Lời giải:** **Có.** FIFO chỉ quy định thứ tự lấy item từ queue trong mô hình, không bảo đảm thứ tự kết thúc khi xử lý song song.
+**Solution:** **Yes.** FIFO defines queue dispatch order, not parallel completion order.
 
-### Bài 12. Outstanding semaphore
+### Exercise 12. Outstanding Semaphore
 
-**Đề:** Executor có `max_workers=3` và bounded semaphore có tám permit, được lấy trước submit và trả sau terminal. Khi đầy, tối đa bao nhiêu task queued trong mô hình?
+**Prompt:** An executor has `max_workers=3` and an 8-permit bounded semaphore acquired before `submit` and released at terminal state. When saturated, at most how many tasks sit queued in the model?
 
-**Lời giải:** Nếu cả ba worker đều bận và đã có tám outstanding, tối đa **5 task queued**. Semaphore giới hạn **queued + running**, không chỉ queued.
+**Solution:** With all three workers busy and eight permits held, at most **5 queued tasks**. The semaphore bounds **queued + running**, not queued alone.
 
-### Bài 13. Quên trả permit
+### Exercise 13. Forgotten Permit Release
 
-**Đề:** Một hàm bounded submit lấy permit rồi `pool.submit` ném ngoại lệ vì pool đã shutdown; code quên `release`. Rủi ro gì?
+**Prompt:** `bounded_submit` acquires a permit, `pool.submit` raises because the pool shut down, and code forgets `release()`. What is the risk?
 
-**Lời giải:** Permit bị mất, làm capacity quan sát thấp hơn thiết kế hoặc khiến producer khác chờ vô thời hạn. Cần trả permit nếu submit thất bại và khi Future terminal.
+**Solution:** The permit leaks permanently, shrinking capacity or deadlocking future producers. Always release on submission exceptions as well as terminal callbacks.
 
-### Bài 14. Future.result
+### Exercise 14. `Future.result`
 
-**Đề:** Hàm worker ném `ValueError`. Nếu caller gọi `future.result()` sau khi task kết thúc, điều gì xảy ra?
+**Prompt:** A worker function raises `ValueError`. When the caller invokes `future.result()` after completion, what happens?
 
-**Lời giải:** `result()` thường **nêu lại exception tương ứng**, để caller xử lý. Không phải mọi task đều trả một giá trị “thành công”.
+**Solution:** `result()` **re-raises the stored `ValueError`** so the caller must handle failures explicitly.
 
-### Bài 15. Timeout của Future
+### Exercise 15. `Future` Wait Timeout
 
-**Đề:** `future.result(timeout=1)` báo timeout. Có chắc worker đã dừng không?
+**Prompt:** `future.result(timeout=1)` raises `TimeoutError`. Has the worker necessarily stopped?
 
-**Lời giải:** **Không.** Timeout áp cho **thread gọi result đang đợi**, không tự hủy tác vụ đang chạy.
+**Solution:** **No.** The timeout ends only **the caller's wait**; the worker thread may keep executing.
 
-### Bài 16. Cancellation
+### Exercise 16. Cancellation Limits
 
-**Đề:** `future.cancel()` được gọi khi task đã chạy. Có thể dùng nó để cưỡng bức dừng thread bất kỳ không?
+**Prompt:** `future.cancel()` is called after a task starts running. Can it forcibly terminate an arbitrary running thread?
 
-**Lời giải:** Không. Hủy Future đã running thường không thành công và không bảo đảm dừng thread; dùng cooperative cancellation, timeout ở I/O hoặc kiến trúc có contract phù hợp.
+**Solution:** No. `cancel()` fails on running thread-pool tasks; use cooperative cancellation, I/O timeouts, or shutdown contracts instead.
 
-### Bài 17. Lost update
+### Exercise 17. Lost Updates
 
-**Đề:** Hai worker đọc chung `count=0`, mỗi worker tính `count+1` rồi ghi. Vì sao có thể chỉ nhận kết quả 1 trong mô hình?
+**Prompt:** Two workers read shared `count=0`, compute `count+1`, and write back. Why can the result be 1 in this model?
 
-**Lời giải:** Cả hai đọc 0 trước khi bên nào ghi, rồi cùng ghi 1. Đó là **race condition/lost update**. Cần lock/atomic/transaction theo phạm vi chia sẻ.
+**Solution:** Both read 0 before either wrote, then both wrote 1—a **race condition / lost update**. Guard compound updates with locks, atomics, or transactions.
 
-### Bài 18. Deadlock trong pool một worker
+### Exercise 18. Single-Worker Pool Deadlock
 
-**Đề:** Worker duy nhất đang chạy một task cha; task cha submit task con vào cùng pool rồi gọi `child.result()`. Vì sao có thể deadlock?
+**Prompt:** The sole worker runs a parent task that submits a child task to the same pool and calls `child.result()`. Why does this deadlock?
 
-**Lời giải:** Task cha giữ worker trong khi chờ con; task con cần worker rảnh để chạy. Không còn đường tiến triển. Nên đổi cách biểu diễn phụ thuộc hoặc tách nguồn thực thi phù hợp.
+**Solution:** The parent occupies the sole worker waiting for the child, while the child needs a free worker to run. Refactor dependencies or separate pools.
 
-### Bài 19. Utilization
+### Exercise 19. Utilization
 
-**Đề:** `\lambda=40` task/s, service time trung bình `0.1` s, `C=5` worker độc lập. Tính utilization danh nghĩa.
+**Prompt:** `\lambda=40` tasks/s, mean service time `0.1` s, `C=5` independent workers. Compute nominal utilization.
 
-**Lời giải:**
+**Solution:**
 
 \[
 \rho=\frac{\lambda E[S]}{C}
 =\frac{40\times0.1}{5}=0.8.
 \]
 
-Đó là 80% trong mô hình đơn giản, không phải số đo CPU của máy.
+80% in the simplified model—distinct from physical host CPU%.
 
-### Bài 20. Nếu ρ lớn hơn 1
+### Exercise 20. When `\rho > 1`
 
-**Đề:** Một pool tối đa 60 task/s nhưng đầu vào ổn định 90 task/s. Nếu cứ nhận hết vào queue không giới hạn thì sao?
+**Prompt:** A pool sustains 60 tasks/s max while steady arrivals hit 90 tasks/s into an unbounded queue. What happens?
 
-**Lời giải:** Backlog trung bình **tăng khoảng 30 task/s** trong mô hình năng lực cố định. Hàng đợi hữu hạn cuối cùng đầy; cần backpressure, tăng năng lực thực hoặc giảm đầu vào.
+**Solution:** Backlog grows at roughly **30 tasks/s** on average under constant capacity. Any finite queue fills; apply backpressure, add real capacity, or shed load.
 
-### Bài 21. Số item tồn đọng
+### Exercise 21. Backlog Growth
 
-**Đề:** Arrival 100 task/s, completion 60 task/s, duy trì 10 giây, không reject. Backlog tăng khoảng bao nhiêu?
+**Prompt:** Arrival rate 100 tasks/s, completion 60 tasks/s, sustained for 10 seconds with no rejections. Roughly how much backlog accumulates?
 
-**Lời giải:**
+**Solution:**
 
 \[
-(100-60)\times10=400\text{ task}.
+(100-60)\times10=400\text{ tasks}.
 \]
 
-Nếu mỗi task giữ nhiều dữ liệu, memory tăng cùng backlog.
+Memory rises correspondingly with per-task payload retention.
 
-### Bài 22. Little's Law cho hệ thống
+### Exercise 22. System-Wide Little's Law
 
-**Đề:** Dịch vụ ổn định hoàn tất 200 request/s, response time trung bình 50 ms. Trung bình có bao nhiêu request trong hệ thống?
+**Prompt:** A stable service completes 200 req/s with 50 ms average response time. How many requests occupy the system on average?
 
-**Lời giải:**
+**Solution:**
 
 \[
 L=200\times0.05=10.
 \]
 
-Đây là số **công việc trong hệ thống**, không tự là số worker tối ưu.
+Average **in-system work**, not automatically optimal worker count.
 
-### Bài 23. Little's Law cho queue
+### Exercise 23. Queue-Only Little's Law
 
-**Đề:** Queue ổn định xử lý 100 task/s, queue wait trung bình 20 ms. Queue length trung bình bao nhiêu?
+**Prompt:** A stable queue processes 100 tasks/s with 20 ms average queue wait. What is average queue length?
 
-**Lời giải:**
+**Solution:**
 
 \[
 L_q=100\times0.02=2.
 \]
 
-Phải dùng **queue wait**, không dùng tổng response time nếu chỉ muốn queue length.
+Use **queue wait**, not total response time, when measuring queue depth.
 
-### Bài 24. Concurrency khác rate
+### Exercise 24. Concurrency vs. Rate
 
-**Đề:** Hai hệ thống đều cho 10 task chạy cùng lúc. A xử lý mỗi task trong 0,01 s; B trong 10 s. Throughput lý tưởng có giống nhau không?
+**Prompt:** Both systems allow 10 concurrent tasks. A finishes each in 0.01 s; B finishes each in 10 s. Do they achieve identical ideal throughput?
 
-**Lời giải:** Không. A có thể phục vụ gần `10/0.01=1000` task/s, B gần `10/10=1` task/s trong mô hình các task độc lập, không overhead và luôn đủ tải. **Concurrency limit không phải rate limit.**
+**Solution:** No. A sustains ~`10/0.01 = 1000` tasks/s while B sustains ~`10/10 = 1` task/s under independent no-overhead assumptions. **Concurrency limit ≠ rate limit.**
 
-### Bài 25. Memory của queue
+### Exercise 25. Queue Memory
 
-**Đề:** Queue tối đa 500 item, mỗi payload 100 KiB. Dung lượng payload chờ tối đa khoảng bao nhiêu?
+**Prompt:** A queue holds at most 500 items of 100 KiB payload each. Approximately how much payload memory can wait?
 
-**Lời giải:**
+**Solution:**
 
 \[
 500\times100\text{ KiB}=50000\text{ KiB}\approx48.8\text{ MiB}.
 \]
 
-Chưa tính Future, metadata, stack và buffer khác.
+Plus Futures, metadata, thread stacks, and buffers.
 
-### Bài 26. asyncio.Semaphore và task creation
+### Exercise 26. `asyncio.Semaphore` and Task Allocation
 
-**Đề:** `asyncio.gather` tạo/lập lịch một triệu task, mỗi task `async with Semaphore(5)` trước khi gọi API. Có chắc chỉ giữ năm task object trong memory không?
+**Prompt:** `asyncio.gather` schedules one million tasks, each acquiring `Semaphore(5)` before calling an API. Does RAM only hold five task objects?
 
-**Lời giải:** **Không.** Chỉ tối đa năm task vào critical section, nhưng phần lớn task còn lại vẫn có thể tồn tại và đợi semaphore. Muốn bounded memory cần bounded task creation/queue.
+**Solution:** **No.** Only five enter the guarded block, while nearly one million waiting tasks sit in memory. Use bounded worker pools + bounded queues or lazy creation.
 
-### Bài 27. I/O-bound và CPU-bound
+### Exercise 27. I/O-Bound vs. CPU-Bound
 
-**Đề:** Một chương trình CPython thông thường có GIL tính tổng số học thuần Python rất nặng. Tăng từ 4 lên 40 worker thread có chắc giảm thời gian theo tỷ lệ 10 lần không?
+**Prompt:** Standard CPython with a GIL runs heavy pure-Python arithmetic loops. Will raising worker threads from 4 to 40 speed it up 10x?
 
-**Lời giải:** Không. GIL/cpu contention/scheduling có thể hạn chế; hãy xem process pool, native code, thuật toán hoặc mô hình thích hợp. Những bản Python free-threaded và thư viện native có đặc tính khác.
+**Solution:** No. The GIL, CPU contention, and scheduling prevent linear pure-Python thread speedup; evaluate process pools, native code, or better algorithms (noting free-threaded Python and native extensions differ).
 
-### Bài 28. Worker pool và DB connection pool
+### Exercise 28. Worker Pool vs. DB Connection Pool
 
-**Đề:** Pool có 100 worker, DB pool 5 connection, mỗi task phải giữ connection để chạy query. Có chắc 100 query chạy song song trong DB không?
+**Prompt:** A pool has 100 workers sharing a 5-connection DB pool, and every task needs a DB connection. Can 100 queries execute concurrently in the DB?
 
-**Lời giải:** Không. Nhiều worker phải chờ connection; số query đang dùng connection do **DB pool limit** và điều kiện DB quyết định.
+**Solution:** No. Excess workers queue on connections; concurrency at the DB is governed by the **DB pool cap** and DB behavior.
 
-### Bài 29. Global limit trên nhiều instance
+### Exercise 29. Multi-Instance Global Limits
 
-**Đề:** Có 10 instance, mỗi instance giữ semaphore 20. Global concurrent calls tới API có thể lên tới bao nhiêu?
+**Prompt:** Across 10 instances, each holds a local semaphore of 20. How high can global concurrent API calls climb?
 
-**Lời giải:** Lên tới **200** trong mô hình tất cả instance bận và có đủ request. Semaphore local không tự cấp global limit 20.
+**Solution:** Up to **200** when all instances are busy. Local semaphores do not enforce a global limit of 20.
 
-### Bài 30. Retry và duplicate commit
+### Exercise 30. Retries and Duplicate Commits
 
-**Đề:** Task cập nhật kết quả bài thi đã commit DB nhưng worker chết trước ACK. Broker giao lại task. Làm thế nào tránh ghi trùng?
+**Prompt:** An exam-grading task commits to DB then dies before ACKing the broker, which redelivers the task. How do you prevent double writes?
 
-**Lời giải:** Dùng `submission_id/request_id` và kiểm tra idempotency trong transaction/constraint phù hợp; ACK phải theo đúng mốc nghiệp vụ. Chỉ dựa vào FIFO hoặc số worker không ngăn duplicate.
+**Solution:** Track `submission_id/request_id` idempotently within the DB transaction/constraint and align ACKs with business commits; neither FIFO nor worker counts prevent redelivery duplicates.
 
-### Bài 31. Thread pool có cô lập mã không tin cậy không?
+### Exercise 31. Is a Thread Pool a Sandbox?
 
-**Đề:** Chạy một hàm do người dùng gửi trong worker thread của dịch vụ. Có thể coi nó là sandbox bảo mật không?
+**Prompt:** Running user-submitted functions on service worker threads—is that a security sandbox?
 
-**Lời giải:** Không. Thread cùng process thường chia sẻ bộ nhớ/quyền. Muốn chạy code không tin cậy cần sandbox và hạn mức chuyên biệt theo yêu cầu bảo mật.
+**Solution:** No. Same-process threads share memory and permissions. Untrusted code requires dedicated sandboxes and strict privilege isolation.
 
-### Bài 32. Burst và bounded queue
+### Exercise 32. Bursts and Bounded Queues
 
-**Đề:** Queue bị đầy trong một đợt tải ngắn. Có nhất thiết cần tăng worker ngay không?
+**Prompt:** A queue fills briefly during a short spike. Must you immediately double worker count?
 
-**Lời giải:** Không. Cần đo queue age, tải theo thời gian, CPU/DB capacity và deadline. Một burst có thể được hấp thụ bởi buffer hiện có hoặc cần reject hợp lệ; tăng worker quá nhanh có thể làm downstream quá tải.
+**Solution:** No. Inspect queue age, load duration, CPU/DB headroom, and SLAs. Buffers absorb short bursts or reject cleanly; blind worker scaling can overload downstream dependencies.
 
-### Bài 33. Shutdown với producer bị chặn
+### Exercise 33. Shutdown with Blocked Producer
 
-**Đề:** Coordinator đợi producer dừng, nhưng producer đang chờ `put` trên queue đầy và worker đã dừng. Nguy cơ gì?
+**Prompt:** The coordinator awaits producer exit while the producer blocks in `put` on a full queue and workers already stopped. What happens?
 
-**Lời giải:** Có thể **deadlock**. Cần dừng admission theo thứ tự phù hợp, cho các consumer tiến triển hoặc chủ động hủy/thoát producer bằng cơ chế có deadline.
+**Solution:** Potential **deadlock**. Stop producers or close admission first, keep consumers draining, or give producer `put` calls bounded timeouts/cancellation.
 
-### Bài 34. Queue FIFO và thứ tự cập nhật học viên
+### Exercise 34. FIFO Queue vs. Per-Student DB Order
 
-**Đề:** Hai task cập nhật cùng học viên đi vào FIFO theo thứ tự phiên bản 1 rồi 2. Có hai worker. Có chắc DB commit phiên bản 1 trước 2 không?
+**Prompt:** Two tasks updating the same student enter a FIFO queue as version 1 then version 2 across two workers. Is DB commit order guaranteed to be 1 then 2?
 
-**Lời giải:** Không. Worker xử lý có tốc độ khác nhau. Cần version check, transaction hoặc serialization theo key.
+**Solution:** No. Different worker execution speeds can reorder commits. Enforce version checks, transactions, or per-key serialization.
 
-### Bài 35. Tăng queue capacity có tăng throughput không?
+### Exercise 35. Does Bigger Queue Equal Higher Throughput?
 
-**Đề:** Pool chỉ phục vụ 10 task/s, input ổn định 30 task/s. Tăng queue từ 100 lên 10000 có làm throughput bền vững thành 30 task/s không?
+**Prompt:** A pool finishes 10 tasks/s against steady 30 tasks/s arrivals. Does raising queue size from 100 to 10,000 raise sustainable throughput to 30 tasks/s?
 
-**Lời giải:** Không. Queue lớn chỉ giữ được backlog nhiều hơn và trì hoãn quá tải, không tăng năng lực xử lý. Cần backpressure và điều chỉnh bottleneck thực.
+**Solution:** No. Bigger queues buffer longer and delay failure without adding processing capacity. Apply backpressure or scale the real bottleneck.
 
-### Bài 36. Lỗi bị che
+### Exercise 36. Swallowed Failures
 
-**Đề:** Submit 100 task, tất cả trả Future, nhưng code không lấy `result()`, không đăng ký callback và không ghi status. Rủi ro gì?
+**Prompt:** Code submits 100 tasks producing Futures yet never calls `result()`, attaches callbacks, or logs statuses. What is the risk?
 
-**Lời giải:** Exception/tình trạng thất bại của task có thể không được ứng dụng quan sát/đối soát đúng. Cần thu kết quả hoặc có cơ chế trạng thái/giám sát phù hợp.
+**Solution:** Exceptions and failed business tasks vanish silently without observability or recovery. Always collect outcomes or track statuses.
 
-## 36. Những ngộ nhận phổ biến
+## 36. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Reality |
 | --- | --- |
-| “Một task tương đương một thread.” | Task là đơn vị việc; worker thread có thể xử lý nhiều task lần lượt. |
-| “Nhiều thread luôn có nghĩa tính toán song song trên nhiều lõi.” | Concurrency không bảo đảm parallelism thật; phụ thuộc scheduler/runtime/CPU. |
-| “Đặt `max_workers=4` thì tối đa chỉ nhận bốn task.” | Executor có thể nhận thêm task đang chờ; cần giới hạn admission/queue riêng. |
-| “Một queue hữu hạn sẽ làm hệ thống xử lý nhanh hơn.” | Nó kiểm soát backlog và memory, không tự tăng service capacity. |
-| “Nếu queue dài thì chỉ cần tăng worker.” | Nút thắt có thể là CPU, DB, lock, rate limit hoặc retry storm. |
-| “Queue có `maxsize=100` thì dùng nhiều nhất 100 byte.” | Đây thường là **100 item**; tổng byte tùy payload. |
-| “Queue thread-safe nên mọi object gửi qua queue thread-safe.” | Đồng bộ queue không bảo vệ nội dung mutable payload sau khi lấy ra. |
-| “`qsize()` rồi `put_nowait` là thao tác giữ chỗ an toàn.” | Hai thao tác không là một giao dịch; có thể gặp race. |
-| “`task_done` có nghĩa đã commit DB.” | Nó chỉ cập nhật bộ đếm queue theo quy trình, không báo thành công nghiệp vụ. |
-| “Task ném exception thì thread pool chắc chắn crash.” | Executor thường giữ exception trong Future; caller phải kiểm tra/thu kết quả. |
-| “`Future.result(timeout=1)` dừng task sau một giây.” | Chỉ giới hạn thời gian caller chờ; worker có thể vẫn chạy. |
-| “`future.cancel()` giết được mọi thread đang thực thi.” | Task running thường không bị hủy cưỡng bức theo cách này. |
-| “FIFO queue ⇒ FIFO hoàn thành.” | Nhiều worker có service time khác nhau nên hoàn thành có thể đảo thứ tự. |
-| “Thêm worker luôn sửa deadlock.” | Vòng phụ thuộc lock/future vẫn có thể tồn tại khi pool lớn hơn. |
-| “GIL tự bảo đảm `counter += 1` an toàn với mọi Python.” | Không được dựa vào giả định này; dùng primitive đồng bộ/hợp đồng runtime. |
-| “Thread Python không bao giờ chạy song song.” | Native extension, free-threaded build và runtime khác có thể khác. |
-| “Process pool không có overhead.” | Có serialization, IPC, startup và RAM của process riêng. |
-| “`asyncio.Semaphore(4)` nghĩa chỉ tạo bốn coroutine.” | Có thể tạo rất nhiều task đang chờ permit; cần bounded creation. |
-| “`asyncio.Queue` thread-safe như `queue.Queue`.” | Hai API dành cho mô hình scheduling khác nhau. |
-| “Bounded queue bảo đảm mọi buffer đều bounded.” | Result queue, retries, task list và network buffer cũng cần xem xét. |
-| “Outstanding limit = active worker count.” | Outstanding thường gồm **queued + running**, tùy định nghĩa. |
-| “Số queue length cho biết đủ thời gian chờ.” | Cần completion rate, queue wait/age và phân bố service time. |
-| “Little's Law đưa ra p99 và số worker tối ưu.” | Nó liên hệ giá trị **trung bình ở trạng thái ổn định** theo phạm vi thống nhất. |
-| “Concurrency limit = rate limit.” | Concurrency đếm việc đang hoạt động; rate giới hạn số việc trên đơn vị thời gian. |
-| “Nhiều pool nghĩa cô lập hoàn toàn.” | Các pool vẫn chia sẻ CPU, RAM, DB, mạng hoặc lock. |
-| “Giới hạn 10 mỗi instance là giới hạn 10 toàn cụm.” | Tổng có thể nhân với số instance; cần quota global nếu nghiệp vụ yêu cầu. |
-| “Đã accepted task vào RAM queue là không thể mất.” | Process crash có thể làm mất queue; muốn durable cần cơ chế lưu bền. |
-| “Timeout nghĩa task không commit.” | Task có thể đã commit rồi mới timeout ở caller/ACK. |
-| “Retry luôn an toàn.” | Phải xét idempotency, duplicate side effects và retry storm. |
-| “Priority queue chắc chắn công bằng.” | Ưu tiên cao liên tục có thể khiến task thấp bị starvation. |
-| “Batching luôn giảm latency.” | Batch có thể tăng queue wait, dù giảm overhead/round-trip. |
-| “Thread pool là sandbox bảo mật.” | Thread cùng process không tạo ranh giới bảo mật cho mã tùy ý. |
-| “Báo throughput mà không báo lỗi/reject là đủ.” | Có thể đang bỏ task hoặc vi phạm nghiệp vụ; đo correctness cùng performance. |
+| "One task equals one thread." | Tasks are work units; worker threads reuse across many sequential tasks. |
+| "Many threads always mean multi-core parallelism." | Concurrency does not guarantee parallel execution; it depends on scheduler, runtime, and CPU. |
+| "`max_workers=4` admits at most four tasks." | Executors buffer pending tasks; enforce bounded admission/queues explicitly. |
+| "A finite queue makes processing faster." | It bounds backlog and memory without increasing service capacity. |
+| "Long queue → just add workers." | The bottleneck may be CPU, DB, locks, rate limits, or retry storms. |
+| "`maxsize=100` caps RAM at 100 bytes." | It counts **100 items**; memory depends on payload sizes. |
+| "Thread-safe queue makes sent objects thread-safe." | Queue synchronization does not prevent races inside shared mutable payloads. |
+| "`qsize()` then `put_nowait` is atomic reservation." | Two separate steps race; handle `Full` or use blocking `put` with timeout. |
+| "`task_done` means DB committed." | It only decrements the queue's unfinished counter. |
+| "Task exception crashes the thread pool." | Executors store exceptions inside Futures for callers to inspect. |
+| "`Future.result(timeout=1)` aborts the task after 1s." | It limits caller waiting only; the worker keeps running. |
+| "`future.cancel()` kills any running thread." | Running threads are not killed automatically; use cooperative cancellation. |
+| "FIFO queue ⇒ FIFO completion." | Variable worker times reorder completion. |
+| "Adding workers always fixes deadlock." | Wait cycles over locks/futures can still deadlock larger pools. |
+| "GIL makes `counter += 1` safe everywhere." | Never assume that; rely on explicit primitives and runtime memory guarantees. |
+| "Python threads can never parallelize." | Native extensions, free-threaded builds, and other runtimes differ. |
+| "Process pools have zero overhead." | IPC serialization, startup cost, and per-process RAM are significant. |
+| "`asyncio.Semaphore(4)` creates at most four coroutines." | Millions of coroutines can queue waiting on permits unless bounded upstream. |
+| "`asyncio.Queue` is thread-safe like `queue.Queue`." | They target different concurrency models (event loop vs. OS threads). |
+| "One bounded queue bounds all buffers." | Check result queues, retries, task lists, and network buffers too. |
+| "Outstanding limit = active worker count." | Outstanding normally counts **queued + running** per contract. |
+| "Queue length alone shows wait time." | You need completion rates, queue age, and service distributions. |
+| "Little's Law predicts p99 and optimal worker counts." | It relates **steady-state averages** under consistent boundaries. |
+| "Concurrency limit = rate limit." | Concurrency caps active count; rate caps starts per time interval. |
+| "Separate pools give complete isolation." | Pools still share CPU, RAM, DBs, NICs, and locks. |
+| "Limit 10 per instance means 10 cluster-wide." | Aggregate load scales with instance count without global quotas. |
+| "Queued in RAM means safe from loss." | Crashes wipe RAM queues; durability requires persistent storage. |
+| "Timeout means the task never committed." | Commits may finish before timeout or reply loss. |
+| "Retries are always safe." | Require idempotency, deduplication, and storm control. |
+| "Priority queues are always fair." | Sustained urgent work starves low-priority work without aging/quotas. |
+| "Batching always lowers latency." | Waiting to fill batches raises wait latency even as overhead falls. |
+| "Thread pools act as security sandboxes." | Same-process threads share memory and host rights. |
+| "Reporting throughput without errors/rejects is enough." | Dropped or corrupted tasks inflate fake throughput; verify correctness alongside speed. |
 
-## 37. Checklist thiết kế và review worker pool
+## 37. Worker Pool Design and Review Checklist
 
-Trước khi triển khai hoặc điều chỉnh một pool, hãy kiểm tra:
+Before shipping or tuning a pool, verify:
 
-1. **Task được định nghĩa rõ chưa?** Input, output, lỗi, deadline và side effect?
-2. **Tác vụ I/O-bound hay CPU-bound?** Có căn cứ bằng đo thực tế?
-3. **Chọn thread, process hay coroutine vì lý do gì?**
-4. **Giới hạn worker có phù hợp tài nguyên CPU/OS không?**
-5. **Có giới hạn số item đang chờ không?** `max_queue_size` của queue do ứng dụng kiểm soát?
-6. **Có giới hạn tổng outstanding không?** Queued + running có được đếm nhất quán?
-7. **Có giới hạn bytes và kích thước payload không?**
-8. **Producer làm gì khi queue đầy?** Chờ, từ chối, drop hay coalesce theo hợp đồng?
-9. **Đã xem xét retry queue và result queue chưa?** Chúng có thể lớn vô hạn không?
-10. **Có global quota cho downstream DB/API không?**
-11. **Quota có phải toàn process hay toàn cụm?** Nhiều instance cần cách điều phối nào?
-12. **Có nhầm concurrency limit với rate limit không?**
-13. **Có kiểm tra timeout và deadline từ lúc admission không?**
-14. **Task đã quá hạn trong queue được xử lý theo policy nào?**
-15. **Cancellation có phải hợp tác và có cleanup đúng không?**
-16. **Mỗi Future có được thu kết quả/exception hoặc báo trạng thái không?**
-17. **Mỗi queue.get có task_done tương ứng không?**
-18. **Shutdown có dừng producer trước khi gửi STOP không?**
-19. **Có deadline shutdown để không chờ worker treo mãi không?**
-20. **Có đường deadlock do worker chờ task con trong cùng pool không?**
-21. **Có lock order hoặc semaphore order nhất quán không?**
-22. **Shared mutable state có được bảo vệ theo đúng phạm vi không?**
-23. **Có cần bảo đảm thứ tự theo key không?** Queue FIFO nhiều worker chưa đủ.
-24. **Có nguy cơ starvation do ưu tiên hoặc task dài không?**
-25. **Có nên tách pool theo workload/bulkhead không?** Tài nguyên còn chia sẻ ở đâu?
-26. **Batching có làm tăng thời gian chờ quá mức không?**
-27. **Task có thể bị giao lại không?** Cần idempotency, request ID, durable queue?
-28. **Điểm ACK của message broker đã đúng mốc nghiệp vụ chưa?**
-29. **Có thể khôi phục sau process crash/instance restart không?**
-30. **Có per-tenant limit và chính sách công bằng không?**
-31. **Metrics arrival/accepted/completed/rejected có đầy đủ không?**
-32. **Đã đo queue wait, queue age và service time riêng không?**
-33. **Có p95/p99 latency, error/timeout và queued bytes không?**
-34. **Đã thử tải burst, open-loop và giới hạn quá tải chưa?**
-35. **Có xác minh correctness khi retry, concurrent updates, shutdown không?**
-36. **Kết luận về worker count có đúng OS, Python version và workload thật không?**
+1. **Clear task contract:** inputs, outputs, errors, deadlines, and side effects defined?
+2. **Workload profile:** measured whether I/O-bound or CPU-bound?
+3. **Execution model:** justified choice of threads, processes, or coroutines?
+4. **Worker bounds:** matched to CPU, memory, and OS resources?
+5. **Queue bounds:** explicit app-controlled `max_queue_size`?
+6. **Total outstanding cap:** queued + running tracked consistently?
+7. **Byte budgets:** per-payload and total queued byte caps enforced?
+8. **Full-queue policy:** block, reject, drop, or coalesce aligned with domain contracts?
+9. **Auxiliary queues checked:** retry queues and result queues bounded too?
+10. **Downstream quotas:** DB/API pools protected explicitly?
+11. **Global vs. local limits:** accounted for multi-instance multipliers?
+12. **Rate vs. concurrency:** neither conflated with the other?
+13. **End-to-end deadlines:** propagated from admission onward?
+14. **Queue expiration policy:** defined cleanly when queued items exceed deadlines?
+15. **Cooperative cancellation:** cleanup in `finally` paths verified?
+16. **Outcome retrieval:** every Future checked via `result()`, callbacks, or error logs?
+17. **Counter balance:** every `queue.get()` paired with exactly one `task_done()`?
+18. **Shutdown sequence:** producers stopped before sending `STOP` sentinels?
+19. **Shutdown deadline:** bounded wait avoiding hung workers?
+20. **Same-pool nesting:** verified tasks never wait synchronously on same-pool children?
+21. **Permit/lock ordering:** globally consistent order across shared resources?
+22. **Shared mutable data:** protected properly rather than relying on queue synchronization alone?
+23. **Per-key ordering:** enforced via partitioning, DB versions, or locks where needed?
+24. **Starvation defenses:** aging, quotas, or class isolation configured?
+25. **Bulkhead boundaries:** pools separated safely where latency/priorities diverge?
+26. **Batching limits:** `max_batch_wait` caps added latency?
+27. **Redelivery safety:** idempotency keys, request IDs, and durable storage ready?
+28. **Broker ACK timing:** aligned with business commits?
+29. **Crash recovery:** durable state survives hard process kills?
+30. **Multi-tenant fairness:** per-tenant quotas and noisy-neighbor defenses active?
+31. **Core metrics:** arrivals, accepts, completions, and rejects instrumented?
+32. **Wait telemetry:** queue wait, queue age, and service time tracked separately?
+33. **Tail and memory metrics:** p95/p99, timeouts, retries, and queued bytes tracked?
+34. **Load testing:** bursts, open-loop arrivals, and overload tested?
+35. **Correctness testing:** verified under retries, concurrency, and shutdown?
+36. **Environment accuracy:** worker tuning validated on target OS, Python version, and real load?
 
-## 38. Bảng thuật ngữ
+## 38. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Concurrency** | Nhiều tác vụ tiến triển trong cùng một khoảng thời gian, có thể xen kẽ |
-| **Parallelism** | Nhiều công việc thật sự thực thi cùng lúc trên nhiều đơn vị |
-| **Process** | Đơn vị thực thi/tài nguyên được OS quản lý với không gian địa chỉ phù hợp |
-| **Thread** | Luồng điều khiển có stack/trạng thái riêng, thường chia sẻ memory trong process |
-| **Task / Job / Work item** | Đơn vị công việc logic mà hệ thống cần thực hiện |
-| **Worker** | Thực thể thực thi task, có thể là thread, process hoặc coroutine |
-| **Thread pool** | Tập worker thread được quản lý và tái sử dụng |
-| **Process pool** | Tập worker process để thực thi những task phù hợp |
-| **Work queue** | Hàng đợi giữ những công việc chờ được worker nhận |
-| **FIFO** | First In First Out, item vào trước được lấy trước theo chính sách |
-| **Bounded queue** | Hàng đợi giới hạn số item hoặc byte theo hợp đồng |
-| **Queue capacity** | Lượng item hoặc dữ liệu tối đa được queue chấp nhận |
-| **Queue length** | Số item đang ở trong queue tại một thời điểm |
-| **Queue wait** | Thời gian một item chờ trước khi bắt đầu được xử lý |
-| **Active worker** | Worker đang thực thi task |
-| **Idle worker** | Worker không thực thi task, sẵn sàng nhận việc |
-| **Outstanding / in-flight** | Task đã accepted mà chưa terminal, có thể gồm queued và running |
-| **Admission control** | Quy tắc quyết định nhận, chặn hoặc từ chối việc mới |
-| **Backpressure** | Cơ chế truyền áp lực quá tải về producer để điều hòa đầu vào |
-| **Semaphore** | Primitive kiểm soát số permit cùng được giữ |
-| **BoundedSemaphore** | Semaphore kiểm tra giới hạn số permit được release theo API |
-| **Mutex / Lock** | Primitive bảo vệ critical section hoặc trạng thái chia sẻ |
-| **Future** | Đối tượng đại diện kết quả/lỗi của một task có thể hoàn tất sau |
-| **Callback** | Hàm được gọi khi một sự kiện/kết quả có trạng thái phù hợp |
-| **Cancellation** | Yêu cầu dừng task, có giới hạn theo cơ chế và trạng thái |
-| **Cooperative cancellation** | Task chủ động kiểm tra tín hiệu dừng và cleanup |
-| **Deadline** | Thời điểm muộn nhất cho phép hoàn tất theo hợp đồng |
-| **Timeout** | Giới hạn thời gian chờ một thao tác |
-| **Graceful shutdown** | Ngừng admission, xử lý/hủy backlog có kiểm soát rồi dừng worker |
-| **Poison pill / Sentinel** | Item đặc biệt báo worker kết thúc |
-| **Race condition** | Kết quả phụ thuộc lịch xen kẽ các thao tác không được phối hợp đúng |
-| **Deadlock** | Vòng chờ khiến các tác vụ không thể tiến |
-| **Starvation** | Tác vụ không nhận đủ cơ hội xử lý do chính sách/tải |
-| **Livelock** | Các tác vụ hoạt động nhưng không tạo tiến độ hữu ích |
-| **Fair scheduling** | Chính sách phân chia tài nguyên nhằm tránh bất công/bỏ đói |
-| **Priority queue** | Queue có chính sách chọn item dựa trên mức ưu tiên |
-| **Bulkhead isolation** | Phân chia capacity theo nhóm công việc để giảm lan truyền chậm/lỗi |
-| **Batching** | Gom nhiều item vào một lượt xử lý để giảm overhead |
-| **Arrival rate** | Tốc độ task mới đến một ranh giới hệ thống |
-| **Service time** | Thời gian worker phục vụ một task theo phạm vi đã định nghĩa |
-| **Service rate** | Số task hoàn tất một đơn vị thời gian theo mô hình |
-| **Utilization** | Tỷ lệ dùng năng lực phục vụ theo mô hình hoặc phép đo |
-| **Little's Law** | Quan hệ trung bình `L=\lambda W` ở hệ thống ổn định theo điều kiện |
-| **Throughput** | Số task/byte hoàn tất trên mỗi đơn vị thời gian |
-| **Latency** | Thời gian một task đi qua một phạm vi xử lý |
-| **Tail latency** | Phần đuôi phân bố thời gian như p95/p99 |
-| **GIL** | Global Interpreter Lock trong những cấu hình CPython, ảnh hưởng khả năng song song Python bytecode |
-| **Coroutine** | Đơn vị thực thi có thể tạm dừng/tiếp tục theo runtime |
-| **asyncio.Queue** | Queue cho coroutine trong event loop Python |
-| **IPC** | Inter-process communication, trao đổi giữa các process |
-| **Retry** | Thử lại công việc khi thất bại hoặc chưa rõ trạng thái |
-| **Backoff** | Tăng khoảng chờ giữa những lần retry theo policy |
-| **Idempotency** | Thực hiện lại cùng thao tác không lặp hiệu ứng nghiệp vụ theo hợp đồng |
-| **Durable queue** | Hàng đợi có cơ chế tồn tại qua những lỗi/crash thuộc phạm vi cam kết |
-| **Acknowledgment** | Xác nhận task/message đã đạt một mốc xử lý theo protocol |
-| **Autoscaling** | Tự điều chỉnh số worker/instance theo tín hiệu và giới hạn |
-| **Multi-tenant fairness** | Chính sách phân chia capacity giữa nhiều nhóm người dùng/khách hàng |
-| **Observability** | Metrics, traces, logs giúp suy ra trạng thái và nguyên nhân hệ thống |
+| **Concurrency** | Multiple tasks progressing over overlapping intervals, possibly interleaved |
+| **Parallelism** | Multiple computations genuinely executing simultaneously on distinct hardware units |
+| **Process** | OS-managed execution/resource unit with isolated address space |
+| **Thread** | Execution stream with private stack, usually sharing process memory |
+| **Task / Job / Work item** | Logical unit of work the system must perform |
+| **Worker** | Entity running tasks (thread, process, or coroutine) |
+| **Thread pool** | Managed pool of reusable worker threads |
+| **Process pool** | Pool of worker processes for parallel execution |
+| **Work queue** | Queue holding tasks waiting for worker pickup |
+| **FIFO** | First In, First Out queue dispatch policy |
+| **Bounded queue** | Queue capping maximum item count or bytes per contract |
+| **Queue capacity** | Maximum items or bytes a queue permits |
+| **Queue length** | Current number of waiting items in a queue |
+| **Queue wait** | Time an item spends queued before execution starts |
+| **Active worker** | Worker currently executing a task |
+| **Idle worker** | Worker available to pick up work |
+| **Outstanding / in-flight** | Accepted tasks not yet terminal (commonly queued + running) |
+| **Admission control** | Rules governing whether new work is accepted, blocked, or rejected |
+| **Backpressure** | Propagation of downstream saturation backward to throttle producers |
+| **Semaphore** | Synchronization primitive tracking a fixed permit count |
+| **BoundedSemaphore** | Semaphore raising errors if released beyond initial permit count |
+| **Mutex / Lock** | Primitive enforcing mutual exclusion around critical sections |
+| **Future** | Handle representing eventual result or error of an async/pooled task |
+| **Callback** | Function invoked upon reaching a target state/completion |
+| **Cancellation** | Request to abort a task, subject to runtime/execution constraints |
+| **Cooperative cancellation** | Task explicitly checking stop signals and cleaning up safely |
+| **Deadline** | Latest acceptable completion timestamp per contract |
+| **Timeout** | Maximum wait duration for an operation |
+| **Graceful shutdown** | Stopping admission, draining/cancelling backlog safely, then stopping workers |
+| **Poison pill / Sentinel** | Special marker item signaling a worker to exit |
+| **Race condition** | Timing-dependent bug from uncoordinated concurrent operations |
+| **Deadlock** | Cyclic wait blocking involved tasks permanently |
+| **Starvation** | Task denied execution turns due to policy or sustained load |
+| **Livelock** | Tasks actively changing state without achieving useful progress |
+| **Fair scheduling** | Allocation policy preventing indefinite starvation |
+| **Priority queue** | Queue selecting items according to assigned priority |
+| **Bulkhead isolation** | Capacity partitioning across classes to contain slowdowns/failures |
+| **Batching** | Grouping items together to amortize fixed overhead |
+| **Arrival rate** | Rate at which new tasks enter a system boundary |
+| **Service time** | Execution duration of one task on a worker per model scope |
+| **Service rate** | Task completion rate per unit time in a model |
+| **Utilization** | Fraction of nominal service capacity consumed |
+| **Little's Law** | Average steady-state relation `L=\lambda W` under consistent boundaries |
+| **Throughput** | Completed tasks or bytes per unit time |
+| **Latency** | Elapsed time for a task through a defined scope |
+| **Tail latency** | Upper percentiles of latency distributions (e.g., p95/p99) |
+| **GIL** | Global Interpreter Lock in standard CPython builds affecting Python bytecode parallelism |
+| **Coroutine** | Suspendable and resumable execution unit coordinated by a runtime |
+| **`asyncio.Queue`** | Event-loop queue for Python coroutines |
+| **IPC** | Inter-process communication across process boundaries |
+| **Retry** | Re-attempting failed or ambiguous operations |
+| **Backoff** | Increasing wait intervals between successive retries |
+| **Idempotency** | Repeating an operation produces no extra business side effects |
+| **Durable queue** | Queue engineered to persist across process restarts/crashes |
+| **Acknowledgment** | Confirmation that a task/message crossed a processing milestone |
+| **Autoscaling** | Automatic adjustment of workers/instances from load signals |
+| **Multi-tenant fairness** | Capacity isolation across distinct users or customer groups |
+| **Observability** | Metrics, traces, and logs revealing internal state and root causes |
 
-## 39. Tổng kết: giới hạn đúng chỗ để hệ thống tiến triển ổn định
+## 39. Summary: Bounding the Right Points for Stable Progress
 
-**Nhóm luồng** giúp tái sử dụng worker để nhiều task tiến triển mà không tạo một thread mới cho mỗi việc. **Hàng đợi** cho phép hấp thụ các đợt công việc đến nhanh hơn tốc độ xử lý trong một khoảng thời gian. Nhưng nếu chỉ giới hạn số worker mà để backlog tăng không giới hạn, hệ thống có thể hết RAM, tăng p99 latency hoặc mất kiểm soát khi shutdown.
+**Thread pools** reuse workers so concurrent tasks make progress without allocating a thread per job. **Work queues** absorb transient spikes when arrivals temporarily exceed capacity. Yet capping active workers while letting backlogs grow unchecked still triggers OOM failures, tail-latency spikes, and hung shutdowns.
 
-Ba giới hạn phải được hiểu riêng:
+Keep three separate bounds distinct:
 
-- **Số worker đang chạy**: bao nhiêu task có thể thực thi đồng thời trong pool.
-- **Số task đang chờ**: queue giữ bao nhiêu item trước khi producer phải đợi hoặc bị từ chối.
-- **Tổng outstanding và tài nguyên downstream**: bao nhiêu việc đã được nhận mà chưa terminal, bao nhiêu DB connection, external API call hoặc byte payload được phép tồn tại đồng thời.
+- **Active workers:** how many tasks execute concurrently inside the pool.
+- **Queued tasks:** how many items wait in queues before producers block or receive rejections.
+- **Total outstanding and downstream capacity:** total accepted non-terminal tasks plus simultaneous DB connections, external API calls, and buffered bytes.
 
-`ThreadPoolExecutor` phù hợp cho nhiều việc I/O-bound, nhưng cần thêm bounded admission nếu số task submit lớn. `ProcessPoolExecutor` có thể phù hợp cho tính toán CPU-bound độc lập, đánh đổi bằng IPC và memory. `asyncio` giúp tổ chức các công việc chờ I/O, nhưng semaphore chỉ giới hạn đoạn chạy, không tự giới hạn số task đã được tạo.
+`ThreadPoolExecutor` works well for I/O-bound tasks when paired with bounded admission. `ProcessPoolExecutor` targets independent CPU-bound work at the cost of IPC and RAM. `asyncio` structures non-blocking I/O cleanly, though semaphores guard execution slots rather than bounding task creation.
 
-Một hệ thống production còn cần **deadline, cancellation, exception handling, graceful shutdown, retry idempotent, công bằng giữa workload và metrics theo dõi queue wait**. Việc tăng worker chỉ có ích khi tài nguyên phía sau còn khả năng phục vụ; nếu DB đã quá tải, thêm thread có thể khiến mọi thứ chậm hơn.
+Production systems also demand **deadlines, cooperative cancellation, exception handling, graceful shutdown, idempotent retries, cross-workload fairness, and queue-wait metrics**. Adding workers helps only while downstream systems retain headroom; when a DB is saturated, extra threads slow everything down further.
 
-Nguyên tắc thiết kế cuối cùng là: **“Giới hạn số việc đang thực thi, giới hạn số việc được phép chờ và giới hạn cả tài nguyên mà mỗi việc chiếm giữ; khi quá tải, phải có một hành vi rõ ràng, quan sát được và đúng với hợp đồng nghiệp vụ.”**
-
+Final design rule: **"Bound active work, bound queued work, and bound per-task resource consumption; under overload, fail or slow down explicitly, observably, and in strict alignment with your business contract."**

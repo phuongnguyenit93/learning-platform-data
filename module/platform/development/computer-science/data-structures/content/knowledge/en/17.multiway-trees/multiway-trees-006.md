@@ -1,17 +1,17 @@
-# Chèn vào B-tree bằng tách nút đầy
+# Inserting into a B-tree by Splitting Full Nodes
 
-> **Chương:** Cây nhiều nhánh  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Multiway Trees  
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-B-tree là cây tìm kiếm nhiều nhánh, được thiết kế để lưu nhiều khóa trong mỗi nút. Cấu trúc này thường được dùng trong chỉ mục cơ sở dữ liệu, hệ thống tệp và lưu trữ ngoài bộ nhớ: một nút có thể vừa trong một page hoặc block, nên mỗi lần đọc nút mang về nhiều khóa và nhiều nhánh tiếp theo.
+A B-tree is a multiway search tree designed to store multiple keys in each node. This structure is commonly used in database indexes, file systems, and external-memory storage: one node can fit inside a page or block, so each node read retrieves many keys and multiple outgoing branches.
 
-Thách thức khi chèn là mỗi nút chỉ chứa được một số khóa tối đa. Khi cần đi xuống một **nút con đã đầy**, thuật toán phải tách nút đó thành hai nút và **đưa khóa giữa lên cha**. Nếu cha cũng đầy, việc tách phải được xử lý trước khi tiếp tục đi xuống. Bài học này dùng chiến lược **top-down insertion**: tách gốc đầy trước, sau đó tách mỗi con đầy trước khi đi vào nó. Vì thế, nút lá cuối cùng luôn còn chỗ để nhận khóa mới.
+The challenge on insertion is that each node can hold only a maximum number of keys. When descending into a **full child node**, the algorithm must split that node into two nodes and **promote the middle key to the parent**. If the parent is also full, the split must be handled before descending further. This lesson uses the **top-down insertion** strategy: split a full root first, then split any full child before entering it. Consequently, the final leaf node always has space to accept the new key.
 
-Bài học dùng quy ước minimum degree `t`, làm rõ bất biến số khóa, số con, khoảng khóa và độ sâu lá; trình bày thao tác split, xử lý gốc đầy, ví dụ Python/C++, chính sách khóa trùng, chứng minh tính đúng và phân tích chi phí CPU, bộ nhớ, I/O. Đây là một ứng dụng cụ thể của việc lựa chọn cấu trúc dữ liệu theo bất biến và độ phức tạp trong phạm vi `COMPUTER_SCIENCE_DATA_STRUCTURES`.
+This lesson uses the minimum degree `t` convention, clarifies invariants on key count, child count, key intervals, and leaf depth; presents the split operation, handling a full root, Python/C++ examples, duplicate-key policies, correctness proofs, and CPU, memory, and I/O cost analysis. It is a concrete application of choosing data structures based on invariants and complexity within `COMPUTER_SCIENCE_DATA_STRUCTURES`.
 
-## 1. B-tree lưu nhiều khóa trong một nút
+## 1. B-trees Store Multiple Keys per Node
 
-B-tree là cây tìm kiếm có thứ tự. Mỗi nút chứa một dãy khóa đã sắp xếp:
+A B-tree is an ordered search tree. Each node holds a sorted sequence of keys:
 
 ```text
                  [ 20 | 40 ]
@@ -19,150 +19,150 @@ B-tree là cây tìm kiếm có thứ tự. Mỗi nút chứa một dãy khóa �
                /      |      \
        [5 | 10]  [25 | 30]  [45 | 50 | 60]
 
-Các khóa trong một nút được sắp xếp.
-Mỗi khoảng khóa tương ứng với một cây con.
+Keys within a node are sorted.
+Each key interval corresponds to a subtree.
 ```
 
-Nếu một nút chứa `r` khóa:
+If a node contains `r` keys:
 
 \[
 k_0 < k_1 < \cdots < k_{r-1},
 \]
 
-thì nút trong có `r+1` cây con. Các khóa trong từng cây con phải nằm trong khoảng được xác định bởi khóa phân cách:
+then an internal node has `r+1` subtrees. Keys in each subtree must lie within the interval defined by the separator keys:
 
-- Con 0 chứa các khóa nhỏ hơn `k_0`.
-- Con `i` với `0<i<r` chứa các khóa nằm giữa `k_{i-1}` và `k_i`.
-- Con r chứa các khóa lớn hơn `k_{r-1}`.
+- Child 0 contains keys less than `k_0`.
+- Child `i` with `0<i<r` contains keys between `k_{i-1}` and `k_i`.
+- Child `r` contains keys greater than `k_{r-1}`.
 
-Khi tìm khóa `x`, thuật toán tìm vị trí của nó trong dãy khóa trong nút. Nếu không thấy, khoảng mà `x` thuộc về xác định cây con tiếp theo.
+When searching for key `x`, the algorithm finds its position in the node's key sequence. If not found, the interval to which `x` belongs identifies the next subtree.
 
-B-tree thường được dùng cho chỉ mục cơ sở dữ liệu, hệ thống tệp và lưu trữ ngoài bộ nhớ. Một nút có thể được thiết kế vừa một page/block; đọc một page mang về nhiều khóa và nhiều liên kết con, giảm số lần truy cập page trên đường từ gốc tới lá.
+B-trees are commonly used for database indexes, file systems, and external-memory storage. A node can be sized to fit a page/block; reading one page fetches many keys and child links, reducing page accesses on a root-to-leaf path.
 
-## 2. Quy ước minimum degree t
+## 2. Minimum Degree t Convention
 
-Tài liệu về B-tree có thể dùng từ “order” theo các quy ước khác nhau. Để tránh nhầm lẫn, bài học dùng **minimum degree `t`**, với `t≥2`. Các công thức sau luôn dựa trên quy ước này.
+B-tree literature may use the word "order" under different conventions. To avoid confusion, this lesson uses **minimum degree `t`**, with `t≥2`. The following formulas always adhere to this convention.
 
-| Thuộc tính | Số lượng |
+| Property | Count |
 |---|---:|
-| Khóa tối đa trong một nút | `2t-1` |
-| Khóa tối thiểu trong nút không phải gốc | `t-1` |
-| Con tối đa của nút trong | `2t` |
-| Con tối thiểu của nút trong không phải gốc | `t` |
-| Khóa tối thiểu của gốc khi cây không rỗng | 1 |
-| Khóa tối đa của gốc | `2t-1` |
+| Max keys in a node | `2t-1` |
+| Min keys in a non-root node | `t-1` |
+| Max children of an internal node | `2t` |
+| Min children of a non-root internal node | `t` |
+| Min keys of root when tree is non-empty | 1 |
+| Max keys of root | `2t-1` |
 
-Gốc là ngoại lệ đối với mức tối thiểu. Nếu gốc là nút trong, nó có ít nhất hai con. Nếu cây rỗng, gốc có thể là nút lá không chứa khóa.
+The root is an exception to the minimum bound. If the root is an internal node, it has at least two children. If the tree is empty, the root may be a leaf node containing zero keys.
 
-### 2.1. Ví dụ với t = 2
+### 2.1. Example with t = 2
 
-Khi `t=2`:
+When `t=2`:
 
-- Mỗi nút chứa tối đa 3 khóa.
-- Mỗi nút không phải gốc chứa ít nhất 1 khóa.
-- Nút trong không phải gốc có từ 2 đến 4 con.
-- Tách một nút đầy có 3 khóa sẽ đưa khóa giữa lên cha, để lại 1 khóa ở mỗi nút mới.
+- Each node holds at most 3 keys.
+- Each non-root node holds at least 1 key.
+- Non-root internal nodes have from 2 to 4 children.
+- Splitting a full node of 3 keys pushes the middle key up to the parent, leaving 1 key in each new node.
 
 ```text
-Nút đầy trước khi tách:
+Full node before split:
 
        [ 10 | 20 | 30 ]
 
-Sau khi tách:
+After split:
 
              20
             /  \
          [10]  [30]
 ```
 
-### 2.2. Các bất biến của B-tree
+### 2.2. B-tree Invariants
 
-Một B-tree hợp lệ theo minimum degree `t` thỏa mãn:
+A valid B-tree of minimum degree `t` satisfies:
 
-1. Khóa trong từng nút được sắp xếp tăng nghiêm ngặt.
-2. Một nút có `r` khóa thì nếu là nút trong, nó có đúng `r+1` con.
-3. Mọi khóa trong mỗi cây con nằm trong khoảng được xác định bởi các khóa phân cách của cha.
-4. Mỗi nút không phải gốc có từ `t-1` đến `2t-1` khóa.
-5. Gốc không rỗng có từ 1 đến `2t-1` khóa; gốc rỗng chỉ xuất hiện khi cây rỗng.
-6. Mọi lá nằm ở **cùng một độ sâu**.
-7. Mỗi nút chỉ thuộc một vị trí trong cây; không có chu trình hoặc một nút con được chia sẻ bởi hai cha.
+1. Keys within each node are sorted in strictly increasing order.
+2. A node with `r` keys, if internal, has exactly `r+1` children.
+3. Every key in each subtree lies within the interval defined by its parent's separator keys.
+4. Every non-root node has from `t-1` to `2t-1` keys.
+5. A non-empty root has from 1 to `2t-1` keys; an empty root appears only when the tree is empty.
+6. All leaves lie at **the same depth**.
+7. Each node belongs to a single position in the tree; there are no cycles or child nodes shared by two parents.
 
-Các bất biến này giải thích vì sao B-tree vừa giữ thứ tự tìm kiếm vừa giữ chiều cao nhỏ. Thao tác chèn phải bảo toàn tất cả, không chỉ thứ tự các khóa trong một nút.
+These invariants explain why B-trees maintain search order while keeping height small. Insertion must preserve all of them, not just key ordering within one node.
 
-## 3. Tại sao phải tách nút đầy?
+## 3. Why Must Full Nodes Split?
 
-Một nút chỉ chứa tối đa `2t-1` khóa. Nếu đi xuống một nút con đã đầy rồi chèn thêm một khóa vào đó, nút sẽ có `2t` khóa và vượt giới hạn.
+A node can hold at most `2t-1` keys. Descending into a full child node and inserting another key into it would give `2t` keys, violating the limit.
 
-Chiến lược top-down **tách nút con trước khi đi vào**. Nút cha lúc đó còn chỗ để nhận khóa median:
+The top-down strategy **splits a child node before entering it**. The parent node then has room to receive the median key:
 
 ```text
-Cha trước khi tách:
+Parent before split:
 
              [ 40 ]
              /    \
        [10|20|30] [50|60]
 
-Tách con trái đầy, đẩy 20 lên cha:
+Split full left child, push 20 to parent:
 
            [20 | 40]
           /    |    \
        [10]  [30] [50|60]
 
-Giờ có thể chọn một trong ba con để tiếp tục.
+Now we can pick one of the three children to continue.
 ```
 
-Điểm then chốt: trước khi tách, cha phải **chưa đầy**. Thuật toán bảo đảm điều này bằng cách tách gốc trước nếu gốc đầy, rồi chỉ tách con của một nút cha chưa đầy.
+Key point: before splitting, the parent must be **non-full**. The algorithm guarantees this by splitting the root first if the root is full, and thereafter only splitting children of a non-full parent.
 
-Nếu không tách gốc trước, gốc có thể không còn chỗ nhận median. Nếu không tách con trước khi đi xuống, thuật toán phải xử lý overflow khi quay lui và có thể phải tiếp tục tách cả một chuỗi tổ tiên.
+Without splitting the root first, the root might lack space for a promoted median. Without splitting children before descending, the algorithm would have to handle overflow during backtracking and potentially split a chain of ancestors.
 
-## 4. Tách một nút con đầy
+## 4. Splitting a Full Child Node
 
-Giả sử `x` là nút cha chưa đầy và `y=x.child[i]` là nút con đầy với `2t-1` khóa:
+Suppose `x` is a non-full parent node and `y=x.child[i]` is a full child node with `2t-1` keys:
 
 \[
 y.keys=[a_0,a_1,\ldots,a_{2t-2}].
 \]
 
-Khóa ở chỉ số `t-1` được đưa lên cha:
+The key at index `t-1` is promoted to the parent:
 
 \[
 median=a_{t-1}.
 \]
 
-Sau khi tách:
+After the split:
 
-- Nút trái `y` giữ các khóa `a_0,\ldots,a_{t-2}` — đúng `t-1` khóa.
-- Nút phải mới `z` giữ các khóa `a_t,\ldots,a_{2t-2}` — đúng `t-1` khóa.
-- Cha `x` chèn `median` vào vị trí `i` và chèn `z` làm con `i+1`.
+- Left node `y` retains keys `a_0,\ldots,a_{t-2}` — exactly `t-1` keys.
+- New right node `z` receives keys `a_t,\ldots,a_{2t-2}` — exactly `t-1` keys.
+- Parent `x` inserts `median` at index `i` and inserts `z` as child `i+1`.
 
 ```text
-Nút đầy trước khi tách:
+Full node before split:
 
        [ 10 | 20 | 30 | 40 | 50 ]
 
-Tách, đưa 30 lên cha:
+Split, push 30 to parent:
 
                [ 30 ]
                /    \
         [10 | 20]  [40 | 50]
 ```
 
-### 4.1. Nếu nút đầy là nút trong
+### 4.1. If the Full Node Is an Internal Node
 
-Một nút trong có `2t-1` khóa sẽ có đúng `2t` con. Khi tách:
+An internal node with `2t-1` keys has exactly `2t` children. When splitting:
 
-- Nút trái giữ `t` con đầu.
-- Nút phải giữ `t` con cuối.
-- Các con vẫn nằm trong đúng khoảng khóa sau khi median được đưa lên cha.
+- Left node retains the first `t` children.
+- Right node receives the last `t` children.
+- The children remain in the proper key intervals after the median is promoted to the parent.
 
 ```text
-Nút y trước khi tách (t=2):
+Node y before split (t=2):
 
           [10 | 20 | 30]
          /    |    |    \
         C0   C1   C2    C3
 
-Sau khi tách, 20 được đẩy lên:
+After split, 20 is promoted:
 
               [20]
              /    \
@@ -171,82 +171,82 @@ Sau khi tách, 20 được đẩy lên:
         C0  C1   C2  C3
 ```
 
-Không chỉ chia khóa mà còn phải chia **con trỏ cây con**. Nếu quên chuyển các con, khóa có thể vẫn có vẻ đúng thứ tự nhưng một phần dữ liệu sẽ bị mất hoặc gắn sai khoảng.
+Not only must keys be divided, but **subtree pointers** must also be divided. Forgetting to transfer the children may leave keys looking ordered while losing part of the data or attaching it to the wrong interval.
 
-### 4.2. Cập nhật mảng trong nút cha
+### 4.2. Updating Arrays in the Parent Node
 
-Nếu nút cha đang có `r` khóa và chèn median tại chỉ số `i`:
+If the parent currently has `r` keys and inserts median at index `i`:
 
-1. Dịch các khóa từ vị trí `i` trở đi sang phải một ô.
-2. Đặt median tại vị trí `i`.
-3. Dịch các con từ vị trí `i+1` trở đi sang phải một ô.
-4. Đặt nút phải mới vào vị trí con `i+1`.
-5. Tăng số khóa của cha lên một.
+1. Shift keys from index `i` onward one slot to the right.
+2. Place median at index `i`.
+3. Shift children from index `i+1` onward one slot to the right.
+4. Place the new right node at child index `i+1`.
+5. Increment the parent's key count by one.
 
-Việc dịch phải thực hiện từ **cuối về đầu** để không ghi đè dữ liệu chưa được chuyển. Với mảng/vector trong một nút, chi phí dịch là `O(t)`.
+Shifting must proceed from **back to front** so unshifted data is not overwritten. For an array/vector inside a node, shifting takes `O(t)` work.
 
-## 5. Thuật toán top-down insertion
+## 5. Top-Down Insertion Algorithm
 
-Thuật toán có hai thao tác:
+The algorithm consists of two operations:
 
-- `split_child(x,i)`: tách con đầy `x.children[i]`, với điều kiện `x` chưa đầy.
-- `insert_non_full(x,k)`: chèn `k` vào cây có gốc `x` mà `x` chưa đầy; trước khi đi vào con nào đầy, tách con đó.
+- `split_child(x,i)`: splits full child `x.children[i]`, given that `x` is non-full.
+- `insert_non_full(x,k)`: inserts `k` into the subtree rooted at non-full node `x`; before entering any full child, splits that child.
 
-### 5.1. Chèn vào nút lá chưa đầy
+### 5.1. Inserting into a Non-Full Leaf
 
-Tìm vị trí của khóa mới trong dãy khóa, dịch các khóa lớn hơn sang phải rồi đặt khóa mới:
+Locate the position for the new key in the key sequence, shift larger keys right, and place the new key:
 
 ```text
-Trước: [ 10 | 20 | 40 ]
-Chèn 30:
+Before: [ 10 | 20 | 40 ]
+Insert 30:
 
-Dịch 40 sang phải
+Shift 40 to the right
 [ 10 | 20 | 30 | 40 ]
 ```
 
-Ví dụ trên chỉ minh họa vị trí chèn. Nếu nút có `2t-1` khóa thì không được chèn trực tiếp. Top-down bảo đảm nút lá tới được đã chưa đầy.
+The example above only illustrates insertion placement. If a node has `2t-1` keys, direct insertion is forbidden. Top-down guarantees any reached leaf is non-full.
 
-### 5.2. Chèn vào nút trong
+### 5.2. Inserting into an Internal Node
 
-Với nút `x` có các khóa đã sắp xếp, xác định chỉ số con `i` mà khóa mới thuộc về. Nếu con đó đầy:
+Given node `x` with sorted keys, find the child index `i` to which the new key belongs. If that child is full:
 
-1. Gọi `split_child(x,i)`.
-2. Median vừa đưa lên cha tạo thêm một ranh giới.
-3. So sánh khóa mới với median để chọn con trái hoặc con phải của median.
-4. Tiếp tục chèn vào nút con đã chọn.
+1. Call `split_child(x,i)`.
+2. The promoted median introduces an additional boundary.
+3. Compare the new key with the median to select the child to the left or right of the median.
+4. Continue insertion into the chosen child node.
 
-Nếu khóa mới nhỏ hơn median, đi vào nút trái; nếu lớn hơn median, đi vào nút phải. Với chính sách khóa phân biệt, trường hợp bằng median đã được loại trừ.
+If the new key is less than the median, descend into the left node; if greater than the median, descend into the right node. Under a distinct-key policy, matching the median has already been ruled out.
 
-### 5.3. Tách gốc khi gốc đầy
+### 5.3. Splitting the Root When Full
 
-Gốc là trường hợp đặc biệt: không có cha để nhận median. Nếu gốc đang đầy:
+The root is a special case: it has no parent to receive a median. If the root is full:
 
-1. Tạo một gốc mới `s`.
-2. Đặt gốc cũ làm con duy nhất `s.children[0]`.
-3. Tách con 0 của `s`.
-4. Median được đưa vào `s`; hai nửa trở thành hai con.
-5. Tiếp tục chèn từ gốc mới chưa đầy.
+1. Allocate a new root `s`.
+2. Make the old root the sole child `s.children[0]`.
+3. Split child 0 of `s`.
+4. The median is placed in `s`; the two halves become two children.
+5. Continue inserting from the new non-full root.
 
 ```text
-Trước:
+Before:
 
              [10 | 20 | 30]
-             (gốc đầy)
+             (full root)
 
-Tạo gốc mới rồi tách:
+Create new root then split:
 
                   [20]
                  /    \
               [10]    [30]
 
-Sau đó chèn vào một trong hai nhánh.
+Then insert into one of the two branches.
 ```
 
-Đây là lúc chiều cao cây tăng thêm đúng một mức. Vì mọi lá cũ đều ở cùng độ sâu, việc tạo gốc mới phía trên tất cả giữ nguyên tính chất mọi lá cùng độ sâu.
+This is the moment tree height increases by exactly one level. Because all old leaves share the same depth, creating a new root above everything preserves equal leaf depth.
 
-## 6. Pseudocode đầy đủ
+## 6. Full Pseudocode
 
-Bài học dùng chính sách **khóa phân biệt**. Kiểm tra khóa tồn tại trước khi sửa cây để nếu gặp khóa trùng, thao tác trả về mà không thực hiện những lần tách không cần thiết.
+This lesson uses a **distinct keys** policy. Check whether the key already exists before modifying the tree so duplicate keys return without performing unnecessary splits.
 
 ```text
 B_TREE_INSERT(T, k):
@@ -300,11 +300,11 @@ INSERT_NON_FULL(x, k):
     INSERT_NON_FULL(x.children[i], k)
 ```
 
-Ở đây thao tác tìm kiếm được chạy trước để giữ chính sách **không nhận khóa trùng**. Nếu B-tree lưu map, thay vì trả trạng thái trùng, có thể cập nhật value tương ứng; nếu lưu multiset, tăng bộ đếm của khóa. Không nên để chính sách trùng ngầm quyết định bằng vị trí chèn.
+Here, search runs first to enforce a **no-duplicate-keys** policy. If the B-tree implements a map, instead of returning duplicate status it can update the associated value; if it implements a multiset, increment the key's counter. Do not leave duplicate semantics implicitly decided by insertion position.
 
-## 7. Ví dụ Python hoàn chỉnh
+## 7. Complete Python Example
 
-Cài đặt dưới đây dùng `t` là minimum degree, khóa nguyên phân biệt, danh sách Python làm vùng chứa khóa và con. Trong một B-tree thực tế, các list này tương ứng với vùng lưu trong một node/page có dung lượng cố định.
+The implementation below uses `t` as minimum degree, distinct integer keys, and Python lists for storing keys and children. In an actual B-tree, these lists correspond to fixed-capacity storage inside a node/page.
 
 ```python
 from __future__ import annotations
@@ -487,75 +487,75 @@ assert not tree.insert(10)
 assert tree.validate()
 ```
 
-### 7.1. Đọc các phần quan trọng trong code
+### 7.1. Reading Key Parts of the Code
 
-- `search` tìm vị trí bằng binary search trong nút, rồi trả kết quả hoặc đi xuống con tương ứng.
-- `_split_child` chỉ được gọi khi cha chưa đầy và con có đúng `2t-1` khóa.
-- Nút phải nhận các khóa từ chỉ số `t` trở đi; khóa ở `t-1` được đưa lên cha; nút trái giữ phần trước median.
-- Với nút trong, nút phải nhận nửa sau các con từ chỉ số `t`, còn nút trái giữ `t` con đầu.
-- `_insert_non_full` tách con đầy trước khi đi xuống; sau khi tách, so sánh với median mới để chọn đúng nửa.
-- `insert` tách gốc trước nếu cần; gốc mới có chỗ nhận median.
-- `validate` xác nhận số khóa, số con, giới hạn khóa, không có nút lặp và độ sâu đồng nhất của các lá.
+- `search` locates positions via binary search inside a node, then returns the result or descends to the corresponding child.
+- `_split_child` is only called when parent is non-full and child has exactly `2t-1` keys.
+- Right node receives keys from index `t` onward; key at `t-1` is promoted to parent; left node keeps the keys before median.
+- For internal nodes, right node gets the second half of children from index `t`, while left node keeps the first `t` children.
+- `_insert_non_full` splits a full child before descending; after splitting, compares against the new median to pick the right half.
+- `insert` splits the root first if needed; the new root has space for the median.
+- `validate` checks key count, child count, key bounds, no duplicate nodes, and uniform leaf depth.
 
-Code dùng slicing và `list.insert` để minh họa thao tác. Các thao tác này có chi phí dịch/copy trong phạm vi một nút, tối đa `O(t)` phần tử; không phải một phép chèn toàn cục miễn phí.
+The code uses slicing and `list.insert` to illustrate the mechanics. These operations incur shifting/copying costs within a single node, up to `O(t)` elements; they are not globally free insertions.
 
-## 8. Minh họa từng bước chèn và tách gốc
+## 8. Step-by-Step Trace of Insertion and Root Split
 
-Dùng `t=2`, mỗi nút tối đa ba khóa. Chèn lần lượt:
+Use `t=2`, at most three keys per node. Insert sequentially:
 
 ```text
 10, 20, 5, 6, 12, 30, 7, 17
 ```
 
-### Bước 1–3: lấp đầy gốc
+### Steps 1–3: Filling the Root
 
 ```text
-Chèn 10:       [10]
+Insert 10:     [10]
 
-Chèn 20:       [10 | 20]
+Insert 20:     [10 | 20]
 
-Chèn 5:        [5 | 10 | 20]   (gốc đã đầy)
+Insert 5:      [5 | 10 | 20]   (root is now full)
 ```
 
-Gốc hiện có `2t-1=3` khóa. Trước khi chèn khóa thứ tư, phải tách gốc.
+The root currently has `2t-1=3` keys. Before inserting the fourth key, we must split the root.
 
-### Bước 4: tách gốc rồi chèn 6
+### Step 4: Splitting Root Then Inserting 6
 
-Khóa giữa 10 được đưa lên gốc mới:
+Middle key 10 is promoted to the new root:
 
 ```text
               [10]
              /    \
            [5]    [20]
 
-6 < 10 nên đi vào con trái:
+6 < 10 so go into left child:
 
               [10]
              /    \
          [5 | 6]  [20]
 ```
 
-Gốc mới không đầy; con trái cũng chưa đầy sau tách.
+The new root is non-full; the left child is also non-full after the split.
 
-### Bước 5–6: chèn 12 và 30
+### Steps 5–6: Inserting 12 and 30
 
 ```text
-Sau chèn 12:
+After inserting 12:
 
               [10]
              /    \
          [5 | 6] [12 | 20]
 
-Sau chèn 30:
+After inserting 30:
 
               [10]
              /    \
          [5 | 6] [12 | 20 | 30]
 ```
 
-Nút phải hiện đầy. Khi chèn 7, thuật toán chọn nhánh trái nên không cần tách nút phải.
+The right node is now full. When inserting 7, the algorithm chooses the left branch, so it does not need to split the right node.
 
-### Bước 7: chèn 7
+### Step 7: Inserting 7
 
 ```text
               [10]
@@ -563,27 +563,27 @@ Nút phải hiện đầy. Khi chèn 7, thuật toán chọn nhánh trái nên k
       [5 | 6 | 7] [12 | 20 | 30]
 ```
 
-### Bước 8: chèn 17, tách con phải trước khi đi xuống
+### Step 8: Inserting 17, Splitting Full Right Child Before Descending
 
-Con phải đầy nên tách và đẩy 20 lên gốc:
+The right child is full, so split it and promote 20 to the root:
 
 ```text
                  [10 | 20]
                 /    |    \
        [5 | 6 | 7] [12]   [30]
 
-17 nằm giữa 10 và 20 nên được chèn vào con giữa:
+17 lies between 10 and 20 so it is inserted into the middle child:
 
                  [10 | 20]
                 /    |    \
        [5 | 6 | 7] [12 | 17] [30]
 ```
 
-Tất cả lá vẫn ở cùng độ sâu. Mỗi nút không phải gốc có ít nhất một khóa và không nút nào vượt ba khóa.
+All leaves remain at the same depth. Every non-root node has at least one key and no node exceeds three keys.
 
-## 9. Ví dụ C++: tách nút với mảng dung lượng cố định
+## 9. C++ Example: Splitting a Node with Fixed-Capacity Arrays
 
-Với C++, một node có thể dùng mảng cố định để phù hợp kích thước page. Ví dụ dưới đây chọn `T=3`, nghĩa là tối đa năm khóa và sáu con. Đoạn code tập trung vào thao tác tách một con đầy; hàm gọi phải bảo đảm cha chưa đầy.
+In C++, a node can use fixed-size arrays to match page size. The example below chooses `T=3`, meaning at most five keys and six children. The snippet focuses on splitting a full child; the caller must ensure the parent is non-full.
 
 ```cpp
 #include <array>
@@ -642,246 +642,249 @@ void split_child(Node& parent, std::size_t index) {
 }
 ```
 
-Các điểm cần kiểm tra khi chuyển đoạn này thành thư viện:
+Checks needed when turning this snippet into a library:
 
-- Mọi chỉ số `index` phải nằm trong khoảng con hiện có.
-- `parent.count < MAX_KEYS` là tiền điều kiện; nếu cha đầy, phải xử lý cha trước theo chiến lược top-down.
-- Nếu nút trong, các con được chuyển quyền sở hữu bằng `std::move`; không copy `unique_ptr`.
-- Sau khi giảm `left.count`, những ô mảng cũ phía cuối không còn thuộc phạm vi logic. Các handle đã được chuyển là rỗng.
-- Ví dụ không lưu `parent` thô trong node. Nếu thêm liên kết ngược, cần cập nhật parent của mọi con được chuyển sang nút phải.
+- Every `index` must lie within the active child range.
+- `parent.count < MAX_KEYS` is a precondition; if the parent is full, handle the parent first via the top-down strategy.
+- If internal, child ownership transfers via `std::move`; do not copy `unique_ptr`.
+- After shrinking `left.count`, trailing array slots no longer belong to the logical range. Moved-from handles are null.
+- The example does not store raw `parent` pointers in nodes. If back-links are added, update the parent of every child moved to the right node.
 
-## 10. Chứng minh split và insertion giữ bất biến
+## 10. Proving Split and Insertion Preserve Invariants
 
-### 10.1. Thứ tự khóa sau split
+### 10.1. Key Ordering After Split
 
-Trước split, các khóa của `y` tăng dần. Median là khóa ở vị trí `t-1`:
+Before the split, keys in `y` are ascending. The median is the key at index `t-1`:
 
-- Mọi khóa giữ lại bên trái nhỏ hơn median.
-- Mọi khóa chuyển sang phải lớn hơn median.
-- Median được chèn vào cha giữa các khóa phân cách cũ.
+- Every key kept on the left is smaller than the median.
+- Every key moved to the right is larger than the median.
+- The median is inserted into the parent between existing separator keys.
 
-Vì vậy thứ tự khóa của cha và hai nút con được giữ.
+Thus key ordering of the parent and both child nodes is preserved.
 
-### 10.2. Số lượng khóa sau split
+### 10.2. Key Count After Split
 
-Nút đầy có `2t-1` khóa. Sau split:
+A full node has `2t-1` keys. After the split:
 
-- Trái giữ `t-1`.
-- Một khóa được đưa lên cha.
-- Phải giữ `t-1`.
+- Left keeps `t-1`.
+- One key is promoted to the parent.
+- Right keeps `t-1`.
 
-Tổng số khóa không mất và không nhân đôi:
+Total keys are neither lost nor duplicated:
 
 \[
 (t-1)+1+(t-1)=2t-1.
 \]
 
-Hai nút mới đều đạt mức tối thiểu của nút không phải gốc và không vượt giới hạn tối đa.
+Both new nodes meet the non-root minimum and stay within the maximum bound.
 
-### 10.3. Số lượng con sau split
+### 10.3. Child Count After Split
 
-Nếu nút đầy là nút trong, nó có `2t` con. Sau split:
+If the full node is internal, it has `2t` children. After the split:
 
-- Nút trái giữ `t` con.
-- Nút phải giữ `t` con.
+- Left node keeps `t` children.
+- Right node keeps `t` children.
 
-Mỗi nút trong có số con bằng số khóa cộng một:
+Each internal node has child count equal to key count plus one:
 
 \[
 t=(t-1)+1.
 \]
 
-Các khoảng khóa của con cũng được giữ vì median chia miền khóa thành hai phía.
+Child key intervals are also preserved because the median partitions the key domain into two halves.
 
-### 10.4. Tính cân bằng theo độ sâu lá
+### 10.4. Balance by Equal Leaf Depth
 
-Split một nút không tạo thêm hoặc bỏ một tầng lá. Nó thay một nút bằng hai nút **ở cùng độ sâu** và đưa median lên cha. Nếu tách gốc, gốc mới được tạo phía trên toàn bộ cây cũ, làm mọi lá tăng độ sâu cùng một đơn vị.
+Splitting a node does not add or remove a leaf level, except when splitting the root:
 
-Do đó tính chất mọi lá cùng độ sâu được bảo toàn.
+- Splitting a non-root node replaces one node with two nodes **at the same depth** and promotes the median to the parent.
+- Splitting the root creates a new root above the entire existing tree, increasing all leaves' depth uniformly by one.
 
-### 10.5. Vì sao insert_non_full không làm nút vượt dung lượng?
+Therefore, equal leaf depth is preserved.
 
-Thuật toán chỉ gọi `insert_non_full` trên một nút chưa đầy:
+### 10.5. Why Doesn't `insert_non_full` Overflow Nodes?
 
-- Nếu là lá, thêm một khóa làm số khóa tăng tối đa từ `2t-2` lên `2t-1`.
-- Nếu là nút trong, trước khi đi xuống một con đầy, tách con đó. Nút hiện tại còn chỗ để nhận median; con được chọn sau split có `t-1` khóa, chưa đầy.
-- Gốc đầy được tách trước, nên lời gọi đầu tiên cũng nhận gốc chưa đầy.
+The algorithm only calls `insert_non_full` on a non-full node:
 
-Vì vậy không nút nào vượt `2t-1` khóa.
+- If a leaf, adding one key raises key count at most from `2t-2` to `2t-1`.
+- If an internal node, before descending into a full child, split that child. The current node has space to accept the median; the chosen child after splitting has `t-1` keys, which is non-full.
+- A full root is split upfront, so the initial call also receives a non-full root.
 
-## 11. Độ phức tạp: CPU, bộ nhớ và I/O
+Hence no node ever exceeds `2t-1` keys.
 
-Gọi `n` là số khóa, `t` là minimum degree. Mỗi nút có tối đa `2t-1` khóa, nên một nút chứa nhiều khóa hơn khi `t` lớn.
+## 11. Complexity: CPU, Memory, and I/O
 
-### 11.1. Chiều cao cây
+Let `n` be the number of keys and `t` be the minimum degree. Each node holds at most `2t-1` keys, so a node holds more keys when `t` is larger.
 
-Vì mỗi nút trong không phải gốc có ít nhất `t` con, chiều cao B-tree bị chặn bởi logarithm cơ số `t` theo số khóa:
+### 11.1. Tree Height
+
+Since every non-root internal node has at least `t` children, B-tree height is bounded logarithmically in base `t` with respect to key count:
 
 \[
 h=O(\log_t n).
 \]
 
-Tăng `t` làm giảm số tầng phải đi qua. Đây là lý do B-tree hiệu quả khi mỗi nút/page chứa được nhiều khóa.
+Increasing `t` reduces the number of levels traversed. This is why B-trees are efficient when each node/page holds many keys.
 
-### 11.2. Số lần truy cập nút
+### 11.2. Node Accesses
 
-Một thao tác tìm kiếm hoặc chèn đi qua tối đa một đường từ gốc tới lá. Trên đường đó, mỗi nút được đọc/xử lý một số lần hằng số:
+A search or insertion traverses at most one path from root to leaf. Along that path, each node is read/processed a constant number of times:
 
-- Số nút được thăm: `O(log_t n)`.
-- Nếu một nút tương ứng một page trên đĩa, số lần đọc/ghi page là `O(log_t n)`.
-- Một lần chèn top-down có thể split tối đa một nút ở mỗi mức, nên số lần split là `O(log_t n)`.
+- Nodes visited: `O(log_t n)`.
+- If one node maps to one page on disk, page reads/writes are `O(log_t n)`.
+- A top-down insertion splits at most one node per level, so splits are `O(log_t n)`.
 
-### 11.3. Chi phí trong một nút
+### 11.3. In-Node Work
 
-Nếu tìm vị trí khóa bằng quét tuyến tính trong node:
+If finding the key position via linear scan inside a node:
 
-- So sánh trong node: `O(t)`.
-- Dịch khóa/con để chèn median hoặc khóa mới: `O(t)`.
+- Comparisons per node: `O(t)`.
+- Shifting keys/children to insert median or new key: `O(t)`.
 
-Vì có `O(log_t n)` mức, cận CPU đơn giản là:
+Since there are `O(log_t n)` levels, a simple CPU bound is:
 
 \[
 O(t\log_t n)
 \]
 
-cho một thao tác chèn với mảng khóa trong node. Nếu dùng binary search trong node, số phép so sánh có thể giảm, nhưng việc dịch mảng vẫn có thể tốn `O(t)`.
+for one insertion using key arrays inside nodes. If using binary search in nodes, comparison count drops, though array shifting may still take `O(t)`.
 
-Trong hệ thống ngoài bộ nhớ, mục tiêu thường là giảm số lần I/O page; một node được chọn sao cho đọc một page chứa nhiều khóa, nhờ vậy `O(log_t n)` page access có thể quan trọng hơn số phép so sánh CPU nhỏ bên trong page.
+In external-memory systems, the goal is usually minimizing page I/O; nodes are sized so reading one page fetches many keys, making `O(log_t n)` page accesses far more consequential than small CPU comparisons inside the page.
 
-### 11.4. Bộ nhớ
+### 11.4. Memory
 
-- Cây lưu `n` khóa: `O(n)`.
-- Mỗi nút có tối đa `2t` liên kết con.
-- Thuật toán top-down đệ quy dùng call stack `O(log_t n)`.
-- Phiên bản lặp có thể giữ đường đi và chỉ số con, cũng cần `O(log_t n)` frame nếu phải quay lui.
-- Một split tạo tối đa một node mới tại mức đang xử lý.
+- Tree storing `n` keys: `O(n)`.
+- Each node has at most `2t` child links.
+- Recursive top-down algorithm uses `O(log_t n)` call stack.
+- An iterative version storing paths and child indices also needs `O(log_t n)` frames if backtracking were needed.
+- Each split allocates at most one new node at the active level.
 
-Bộ nhớ thực tế phụ thuộc dung lượng node, cách cấp phát page, metadata, con trỏ và phần trống còn lại trong mỗi node.
+Actual memory depends on node capacity, page allocation, metadata, pointers, and unused free space within each node.
 
-## 12. Top-down và bottom-up insertion
+## 12. Top-Down vs. Bottom-Up Insertion
 
-Có hai chiến lược phổ biến:
+There are two common strategies:
 
-| Tiêu chí | Top-down | Bottom-up |
+| Criterion | Top-down | Bottom-up |
 |---|---|---|
-| Thời điểm tách | Tách con đầy trước khi đi xuống | Chèn trước, xử lý tràn khi quay lui |
-| Tiền điều kiện | Cha hiện tại chưa đầy khi tách con | Có thể phải truyền trạng thái tràn lên cha |
-| Tách gốc | Tách gốc trước khi bắt đầu | Có thể tạo gốc mới sau khi tràn lan lên gốc |
-| Cách suy luận | Mỗi nút sắp vào đều chưa đầy | Phải xử lý chuỗi tràn khi quay lui |
-| Phù hợp | Dễ cài đặt bằng một lượt đi xuống | Có thể phù hợp với thiết kế cập nhật/ghi nhận tràn khác |
+| When splits happen | Split full child before descending | Insert first, handle overflow while backtracking |
+| Precondition | Current parent is non-full when splitting child | May need to propagate overflow status to parent |
+| Root split | Split root before starting | May create new root after overflow reaches root |
+| Reasoning | Every node entered is already non-full | Must handle cascading overflow on return |
+| Suitability | Easy to implement in a single downward pass | May suit designs that update/record overflow differently |
 
-Bài học chọn **top-down** vì tiền điều kiện của split rõ ràng: cha chưa đầy. Khi chèn, thuật toán không phải quay lui để sửa một chuỗi nút đã vượt dung lượng.
+This lesson chooses **top-down** because the split precondition is clean: the parent is non-full. During insertion, the algorithm never backtracks to fix a chain of overfull nodes.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Dùng nhầm quy ước order và minimum degree | Tính sai số khóa tối đa/tối thiểu | Ghi rõ `t` và công thức `2t-1` |
-| Đưa sai khóa median lên cha | Hai khoảng khóa bị sai | Với chỉ số 0-based, đưa khóa `t-1` lên |
-| Chia mỗi nửa thành `t` khóa | Vượt tổng số khóa hoặc mất median | Mỗi nửa giữ đúng `t-1` khóa |
-| Quên chia con khi tách nút trong | Mất nhánh hoặc sai khoảng | Chuyển `t` con đầu và `t` con cuối |
-| Tách con khi cha đã đầy | Cha cũng vượt dung lượng | Tách gốc trước và chỉ split con của cha chưa đầy |
-| Chọn nhầm nhánh sau khi split | Khóa đi vào sai khoảng | So sánh khóa mới với median vừa được đẩy lên |
-| Dịch mảng từ đầu sang cuối | Ghi đè khóa/con chưa chuyển | Dịch từ cuối về vị trí chèn |
-| Tách nút lá nhưng tạo con giả | Sai trạng thái leaf/internal | Nút phải giữ cùng trạng thái lá với nút trái |
-| Không xử lý khóa trùng | Có thể chèn trùng hoặc sai invariant | Chọn map/multiset/unique-key policy |
-| Chỉ kiểm tra số khóa, không kiểm tra độ sâu lá | Có thể chấp nhận cây mất cân bằng | Xác minh tất cả lá cùng độ sâu |
-| Nghĩ một split luôn tăng chiều cao | Mọi split bị hiểu sai | Chỉ split gốc mới thêm một tầng cho toàn cây |
-| Dùng binary-tree intuition cho B-tree | Bỏ sót nhiều con và khoảng khóa | Một node r khóa có r+1 con |
+| Confusing order and minimum degree conventions | Wrong min/max key counts | Explicitly state `t` and `2t-1` |
+| Promoting the wrong median key to parent | Both key intervals are wrong | With 0-based indexing, promote index `t-1` |
+| Giving each half `t` keys | Exceeds total keys or loses median | Each half keeps exactly `t-1` keys |
+| Forgetting to split children when splitting internal node | Loses branches or breaks intervals | Transfer first `t` children and last `t` children |
+| Splitting a child when parent is already full | Parent also overflows | Split root first and only split children of non-full parents |
+| Picking the wrong branch after split | Key enters wrong interval | Compare new key with newly promoted median |
+| Shifting array from front to back | Overwrites unshifted keys/children | Shift from end back to insertion index |
+| Splitting a leaf but creating bogus children | Breaks leaf/internal status | New right node must inherit leaf status of left node |
+| Ignoring duplicate keys | Can insert duplicates or break invariant | Choose map/multiset/unique-key policy |
+| Checking only key count, not leaf depth | Can accept an unbalanced tree | Verify all leaves share the same depth |
+| Thinking every split increases height | Misunderstands all splits | Only root splits add a level to the tree |
+| Applying binary-tree intuition to B-trees | Misses multiple children and intervals | A node with r keys has r+1 children |
 
-## 14. Trường hợp biên cần kiểm tra
+## 14. Edge Cases to Test
 
-- **Cây rỗng:** gốc là lá không khóa; chèn khóa đầu tiên tạo gốc một khóa.
-- **Gốc đầy:** phải tạo gốc mới và split con 0 trước khi insert.
-- **Con đầy ở vị trí đầu/cuối:** dịch mảng con và khóa phải xử lý đúng biên.
-- **Split nút lá:** hai node sau split đều là lá và không có danh sách con.
-- **Split nút trong:** cả hai nửa có đúng `t` con.
-- **Khóa mới nhỏ hơn median:** đi trái; lớn hơn median: đi phải.
-- **Khóa trùng median:** với unique-key policy, phát hiện trước khi sửa cây hoặc cập nhật giá trị theo hợp đồng.
-- **Gốc có một khóa và hai con:** đây là gốc nội bộ hợp lệ.
-- **Nút không phải gốc chỉ có `t-1` khóa:** hợp lệ, không được coi là thiếu khóa.
-- **Nút có `2t-1` khóa:** đầy nhưng vẫn hợp lệ; chỉ split khi chuẩn bị đi vào hoặc theo chiến lược bảo trì được chọn.
+- **Empty tree:** root is an empty leaf; inserting the first key creates a 1-key root.
+- **Full root:** must allocate a new root and split child 0 before inserting.
+- **Full child at start/end position:** array shifts for children and keys must handle boundaries cleanly.
+- **Splitting a leaf:** both resulting nodes are leaves with empty child lists.
+- **Splitting an internal node:** both halves have exactly `t` children.
+- **New key less than median:** descend left; greater than median: descend right.
+- **Key matching median:** under a unique-key policy, detect before mutating the tree or update value per contract.
+- **Root with one key and two children:** valid internal root.
+- **Non-root node with only `t-1` keys:** valid, must not be treated as underflowing.
+- **Node with `2t-1` keys:** full yet still valid; only split when about to descend into it or per chosen maintenance policy.
 
-## 15. Khi nào B-tree phù hợp?
+## 15. When Is a B-tree Appropriate?
 
-B-tree phù hợp khi:
+B-trees are suitable when:
 
-- Dữ liệu lớn hơn bộ nhớ chính hoặc nằm trên SSD/HDD.
-- Đọc/ghi theo page/block; giảm số tầng và số I/O quan trọng.
-- Cần duy trì thứ tự khóa và hỗ trợ tìm kiếm theo khoảng.
-- Mỗi node có thể chứa nhiều khóa, giảm số con trỏ và độ sâu cây.
-- Chèn/xóa động cần được xử lý mà vẫn giữ các giới hạn occupancy.
+- Data exceeds main memory or resides on SSD/HDD.
+- Reads/writes occur in pages/blocks; reducing levels and I/Os is crucial.
+- Key ordering must be maintained and range queries supported.
+- Each node can hold many keys, reducing pointer overhead and tree depth.
+- Dynamic insertions/deletions must be handled while preserving occupancy bounds.
 
-Một BST nhị phân có thể có chiều cao logarithm nếu cân bằng, nhưng thường mỗi nút chỉ chứa một khóa; đường đi qua nhiều nút có thể dẫn tới nhiều lần truy cập bộ nhớ/page. B-tree gom nhiều khóa vào một nút nên giảm số lần truy cập tầng.
+A binary BST can have logarithmic height if balanced, but each node usually holds only one key; traversing many nodes can trigger many memory/page accesses. B-trees pack many keys into a node, reducing level traversals.
 
-Nếu dữ liệu hoàn toàn nằm trong RAM và workload chủ yếu là tra cứu khóa đơn không cần thứ tự, hash table có thể là lựa chọn khác. Nếu cần thứ tự và dữ liệu nhỏ hơn, AVL/Red–Black Tree có thể phù hợp. B-tree là lựa chọn có chủ đích cho **nhiều khóa mỗi nút và chi phí I/O**.
+If data fits entirely in RAM and the workload is mostly single-key lookups without ordering, a hash table may be another option. If ordering is needed and data is smaller, AVL/Red–Black trees may fit. B-trees are a deliberate choice for **many keys per node and I/O efficiency**.
 
-## 16. Bài tập tự luyện và gợi ý
+## 16. Self-Practice Exercises and Hints
 
-**Bài 1 — Công thức dung lượng.** Với minimum degree `t=4`, một nút có tối đa bao nhiêu khóa và bao nhiêu con? Nút không phải gốc có tối thiểu bao nhiêu khóa?
+**Exercise 1 — Capacity formulas.** For minimum degree `t=4`, what are the max keys and max children of a node? What are the min keys of a non-root node?
 
-*Gợi ý:* Tối đa 7 khóa, 8 con; tối thiểu 3 khóa.
+*Hint:* Max 7 keys, 8 children; min 3 keys.
 
-**Bài 2 — Tìm median.** Nút đầy với `t=3` có khóa `[2, 5, 8, 11, 14]`. Khóa nào được đưa lên cha? Hai nửa giữ những khóa nào?
+**Exercise 2 — Finding the median.** A full node with `t=3` has keys `[2, 5, 8, 11, 14]`. Which key is promoted to the parent? Which keys do the two halves retain?
 
-*Gợi ý:* Chỉ số `t-1=2`, median 8; trái `[2,5]`, phải `[11,14]`.
+*Hint:* Index `t-1=2`, median 8; left `[2,5]`, right `[11,14]`.
 
-**Bài 3 — Chia con.** Nút trong đầy với `t=2` có ba khóa và bốn con `[C0,C1,C2,C3]`. Sau split, mỗi nửa giữ những con nào?
+**Exercise 3 — Partitioning children.** A full internal node with `t=2` has three keys and four children `[C0,C1,C2,C3]`. After splitting, which children does each half keep?
 
-*Gợi ý:* Trái giữ C0,C1; phải giữ C2,C3.
+*Hint:* Left keeps C0,C1; right keeps C2,C3.
 
-**Bài 4 — Vì sao cha chưa đầy?** Nếu cha đã có `2t-1` khóa và nhận thêm median từ split, điều gì xảy ra?
+**Exercise 4 — Why non-full parent?** If a parent already has `2t-1` keys and receives another median from a split, what happens?
 
-*Gợi ý:* Cha vượt dung lượng. Top-down tránh tình huống này bằng cách split gốc trước và chỉ split con dưới một cha chưa đầy.
+*Hint:* Parent overflows. Top-down avoids this by splitting the root first and only splitting children under a non-full parent.
 
-**Bài 5 — Tách gốc.** Gốc đầy `[10,20,30]` với `t=2`. Hãy vẽ cây ngay sau khi tạo gốc mới và split, trước khi chèn khóa tiếp theo.
+**Exercise 5 — Splitting the root.** Full root `[10,20,30]` with `t=2`. Draw the tree right after creating the new root and splitting, before inserting the next key.
 
-*Gợi ý:* Gốc mới `[20]`, con trái `[10]`, con phải `[30]`.
+*Hint:* New root `[20]`, left child `[10]`, right child `[30]`.
 
-**Bài 6 — Chọn nhánh.** Cha có khóa `[20,40]` sau một split. Khóa mới 35 thuộc con nào?
+**Exercise 6 — Choosing a branch.** Parent has keys `[20,40]` after a split. Which child does new key 35 belong to?
 
-*Gợi ý:* Nằm giữa 20 và 40, đi vào con chỉ số 1.
+*Hint:* Between 20 and 40, goes into child index 1.
 
-**Bài 7 — Thứ tự dịch mảng.** Khi chèn median vào giữa mảng khóa của cha, vì sao phải dịch từ cuối về đầu?
+**Exercise 7 — Array shift order.** When inserting a median into the middle of the parent's key array, why must shifting proceed from back to front?
 
-*Gợi ý:* Dịch từ đầu sẽ ghi đè phần tử chưa được chuyển; đi ngược giữ dữ liệu cũ.
+*Hint:* Shifting from front overwrites elements not yet moved; going backward preserves existing data.
 
-**Bài 8 — Bất biến số con.** Một nút trong có 4 khóa. Nó phải có bao nhiêu con? Nếu có 4 con thì sai ở đâu?
+**Exercise 8 — Child-count invariant.** An internal node has 4 keys. How many children must it have? What is wrong if it has 4 children?
 
-*Gợi ý:* 5 con; luôn có số con bằng số khóa cộng một.
+*Hint:* 5 children; child count always equals key count plus one.
 
-**Bài 9 — Độ sâu lá.** Vì sao tách một nút con không làm các lá của nhánh đó sâu thêm một mức, nhưng tách gốc làm mọi lá sâu thêm một mức?
+**Exercise 9 — Leaf depth.** Why doesn't splitting a child node push leaves in that branch one level deeper, whereas splitting the root pushes all leaves one level deeper?
 
-*Gợi ý:* Split con thay một node bằng hai node cùng độ sâu; split gốc tạo một tầng cha mới phía trên toàn cây.
+*Hint:* Splitting a child replaces one node with two nodes at the same depth; splitting the root adds a new parent level above the whole tree.
 
-**Bài 10 — Khóa trùng.** Nếu B-tree là map và khóa 17 đã tồn tại, thao tác insert nên làm gì?
+**Exercise 10 — Duplicate keys.** If a B-tree is a map and key 17 already exists, what should insert do?
 
-*Gợi ý:* Trả trạng thái duplicate hoặc cập nhật value theo API; không tạo thêm một khóa 17 nếu invariant yêu cầu khóa phân biệt.
+*Hint:* Return duplicate status or update the value per API; do not create a second key 17 if the invariant requires distinct keys.
 
-**Bài 11 — Độ phức tạp.** Vì sao số node được thăm trong một lần tìm/chèn là `O(log_t n)`?
+**Exercise 11 — Complexity.** Why is the number of nodes visited in a search/insert `O(log_t n)`?
 
-*Gợi ý:* Mỗi nút trong không phải gốc có ít nhất t con, nên số mức tăng logarithm cơ số t theo số khóa.
+*Hint:* Every non-root internal node has at least t children, so levels grow logarithmically base t in key count.
 
-**Bài 12 — CPU trong node.** Nếu tìm vị trí bằng quét tuyến tính, chi phí trong một node là bao nhiêu? Vì sao tổng có thể ghi là `O(t log_t n)`?
+**Exercise 12 — CPU inside a node.** If locating a key uses linear scan, what is the in-node cost? Why can total cost be written `O(t log_t n)`?
 
-*Gợi ý:* O(t) so sánh/dịch trong node, nhân O(log_t n) mức.
+*Hint:* O(t) comparisons/shifts per node, times O(log_t n) levels.
 
-**Bài 13 — Page I/O.** Vì sao node có nhiều khóa giúp B-tree giảm I/O trên đĩa?
+**Exercise 13 — Page I/O.** Why does storing many keys per node reduce disk I/O in a B-tree?
 
-*Gợi ý:* Một lần đọc page mang nhiều khóa và nhiều nhánh; cây thấp hơn nên cần ít page access hơn.
+*Hint:* One page read fetches many keys and branches; a shallower tree requires fewer page accesses.
 
-**Bài 14 — Top-down và bottom-up.** Nêu khác biệt cốt lõi về thời điểm split.
+**Exercise 14 — Top-down vs. bottom-up.** State the core difference in when splitting occurs.
 
-*Gợi ý:* Top-down split con đầy trước khi đi vào; bottom-up xử lý overflow sau khi chèn và quay lui.
+*Hint:* Top-down splits full children before entering them; bottom-up handles overflow after insertion while backtracking.
 
-**Bài 15 — Mô phỏng.** Với `t=2`, chèn `[10,20,5,6,12,30,7,17]`. Vẽ cây sau từng lần chèn và xác định thời điểm split gốc, split con.
+**Exercise 15 — Trace.** With `t=2`, insert `[10,20,5,6,12,30,7,17]`. Draw the tree after each insertion and note when root split and child split happen.
 
-*Gợi ý:* Gốc đầy sau khi chèn 5, 10, 20; split gốc trước khi chèn 6; split con phải trước khi chèn 17. Kết quả inorder `[5,6,7,10,12,17,20,30]`.
+*Hint:* Root fills after 5, 10, 20; root splits before inserting 6; right child splits before inserting 17. Final inorder `[5,6,7,10,12,17,20,30]`.
 
-**Bài 16 — Thiết kế.** Một hệ thống lưu hàng triệu bản ghi theo khóa, đọc theo khoảng và truy cập page theo block. Vì sao B-tree thường hợp lý hơn BST nhị phân?
+**Exercise 16 — Design.** A system stores millions of keyed records, performs range reads, and accesses pages by block. Why is a B-tree generally more reasonable than a binary BST?
 
-*Gợi ý:* Nhiều khóa trên một node/page làm giảm chiều cao và số I/O; vẫn duy trì thứ tự để tìm theo khoảng.
+*Hint:* Many keys per node/page reduce height and I/O; still preserves order for range lookups.
 
 ---
 
-**Điểm cần nắm:** B-tree theo minimum degree `t` cho phép tối đa `2t-1` khóa mỗi nút. Khi một con đầy, **đẩy khóa median ở chỉ số `t-1` lên cha**, giữ `t-1` khóa ở mỗi nửa và chia đều các con nếu nút trong. Top-down insertion luôn tách gốc đầy trước, rồi tách từng con đầy **trước khi đi xuống**, vì vậy cha nhận median luôn còn chỗ và nút lá cuối cùng chưa đầy. Bất biến thứ tự, occupancy và độ sâu lá được giữ; chiều cao là `O(log_t n)`, số page access tìm/chèn cùng bậc, còn công việc dịch khóa trong một node tối đa `O(t)`. Xác định chính sách khóa trùng và quy ước minimum degree ngay từ đầu để tránh nhầm với định nghĩa order khác.
+**Key takeaways:** A B-tree of minimum degree `t` allows up to `2t-1` keys per node. When a child is full, **promote the median key at index `t-1` to the parent**, retain `t-1` keys in each half, and evenly partition children if internal. Top-down insertion always splits a full root first, then splits every full child **before descending**, so the parent receiving the median always has space and the final leaf is non-full. Ordering, occupancy, and equal-leaf-depth invariants are preserved; height is `O(log_t n)`, search/insert page accesses share that order, and key shifting within a single node is at most `O(t)`. Clarify duplicate-key policies and the minimum degree convention up front to avoid mixing them with other order definitions.

@@ -1,94 +1,94 @@
-# Quyền của pipeline pull request so với pipeline xuất bản trong Maven
+# Pull Request Pipeline Permissions vs. Publishing Pipeline Permissions in Maven
 
-## 1. Vấn đề: cùng là CI nhưng mức độ tin cậy khác nhau
+## 1. Problem: Same CI Platform, Different Trust Levels
 
-Một repository chứa dự án Java được xây bằng Maven. Nhóm muốn:
-- Mỗi pull request (PR) tự động chạy compile, unit tests, kiểm tra chất lượng.
-- Khi maintainer phát hành bản `1.0.0`, CI tạo JAR và upload lên Maven registry.
-- Contributor từ một fork bên ngoài vẫn gửi PR được nhưng **không nhận được token xuất bản**.
+A repository hosts a Java project built with Maven. The team wants:
+- Every pull request (PR) to automatically run compile, unit tests, and quality checks.
+- When a maintainer releases `1.0.0`, CI to build the JAR and upload it to a Maven registry.
+- External fork contributors to still submit PRs while **never receiving publishing tokens**.
 
-Nếu dùng cùng một workflow, cùng `settings.xml` chứa credentials và cùng quyền ghi repository cho cả hai trường hợp, một contributor có thể sửa `pom.xml` để thêm Maven plugin execution chạy lệnh bất kỳ ngay tại phase `validate`. Khi pipeline gọi `mvn verify`, đó là mã của contributor đang chạy trong runner — **không phải chỉ dữ liệu cấu hình để đọc**. Nếu runner có quyền `packages: write` hoặc Maven deploy secret, người gửi PR có thể tìm cách đọc và lạm dụng chúng.
+If both cases share the same workflow, the same credentialed `settings.xml`, and the same repository write permissions, a contributor could edit `pom.xml` to bind a Maven plugin execution running arbitrary commands right at the `validate` phase. When the pipeline runs `mvn verify`, it is the contributor's code executing on the runner—**not merely passive config data being read**. If the runner holds `packages: write` or a Maven deploy secret, the PR author can attempt to extract and abuse them.
 
-Ranh giới quan trọng nhất:
+The most important boundary:
 
-> **PR pipeline kiểm tra mã chưa được chấp nhận, vì vậy phải chạy trong môi trường ít quyền, không có bí mật phát hành. Publish pipeline thực hiện hành động có tác động lâu dài, vì vậy chỉ được chạy từ mã đã được kiểm soát và cấp quyền phát hành có điều kiện.**
+> **The PR pipeline tests unapproved code, so it must run in a low-privilege environment with zero release secrets. The publish pipeline performs high-impact actions, so it must run only on controlled code with conditional release privileges.**
 
-Nội dung thuộc mục **IDE và CI — Build Tool Maven**, minh họa bằng **Maven 3.9.x**, **Java 17**, **JUnit 5** và GitHub Actions. Các nguyên tắc tương tự áp dụng cho GitLab CI, Jenkins, Azure Pipelines, nhưng cách đặt tên tokens, fork policy và protected environment khác nhau.
+This lesson belongs to **IDE and CI — Build Tool Maven**, illustrated with **Maven 3.9.x**, **Java 17**, **JUnit 5**, and GitHub Actions. Similar principles apply to GitLab CI, Jenkins, and Azure Pipelines, though token names, fork policies, and protected environments differ.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-Bạn sẽ:
-1. Phân biệt trust level của pull request, merge branch, protected tag và deployment.
-2. Hiểu vì sao `mvn clean verify` có thể chạy code của người gửi PR.
-3. Cấp `GITHUB_TOKEN` theo nguyên tắc least privilege, không mặc định `write-all`.
-4. Biết vì sao forked PR không được nhận secrets trong cấu hình GitHub thông thường và các ngoại lệ nguy hiểm.
-5. Tránh lạm dụng `pull_request_target` và `workflow_run` để chạy code PR với quyền cao.
-6. Viết workflow PR có `contents: read` và không cấp `packages: write`.
-7. Viết workflow phát hành chỉ chạy với event `release.published`, tag đúng version, protected environment và token ghi đúng registry.
-8. Hiểu Maven `distributionManagement/repository/id` khớp `settings.xml/server/id`.
-9. Dùng `actions/setup-java` để cấu hình Maven server credentials từ environment variables, không hard-code token vào POM.
-10. Hiểu OIDC có thể thay static cloud credentials khi registry/identity provider hỗ trợ, nhưng không phải registry nào cũng dùng OIDC.
-11. Nhận diện rủi ro cache poisoning, artifact poisoning, self-hosted runner và action supply chain.
-12. Xây bài lab Java 17/JUnit 5 runnable và một checklist kiểm quyền trước khi publish.
+You will learn how to:
+1. Distinguish trust levels across pull requests, merge branches, protected tags, and deployments.
+2. Understand why `mvn clean verify` can execute a PR contributor's code.
+3. Scope `GITHUB_TOKEN` using least privilege instead of defaulting to `write-all`.
+4. Understand why forked PRs do not receive secrets in default GitHub configurations, plus dangerous exceptions.
+5. Avoid misusing `pull_request_target` and `workflow_run` to run PR code with elevated privileges.
+6. Author a PR workflow with `contents: read` and no `packages: write`.
+7. Author a publish workflow triggered only on `release.published`, matching tag version, protected environment, and scoped registry token.
+8. Align Maven `distributionManagement/repository/id` with `settings.xml/server/id`.
+9. Use `actions/setup-java` to configure Maven server credentials from env vars without hardcoding tokens in the POM.
+10. Understand when OIDC can replace static cloud credentials where supported by registries/IdPs, while noting not all registries use OIDC.
+11. Recognize risks of cache poisoning, artifact poisoning, self-hosted runners, and action supply chains.
+12. Build a runnable Java 17/JUnit 5 lab project and a pre-publish permission checklist.
 
-## 2. Tài sản nào cần bảo vệ?
+## 2. Which Assets Need Protection?
 
-### 2.1. Quyền đọc và quyền ghi không tương đương
+### 2.1. Read Access and Write Access Are Not Equivalent
 
-Một pipeline chỉ chạy test thường cần:
-- đọc source code từ repository;
-- tải dependencies từ Maven repository công khai hoặc một mirror **read-only**;
-- chạy Maven Compiler, Surefire, static checks;
-- công bố kết quả test có giới hạn.
+A test-only pipeline typically needs to:
+- read source code from the repository;
+- download dependencies from public Maven repositories or a **read-only** mirror;
+- run Maven Compiler, Surefire, and static checks;
+- report bounded test results.
 
-Một pipeline xuất bản có thể cần thêm:
-- upload JAR/POM/sources/Javadoc vào Maven registry;
-- ký artifact bằng signing key;
-- tạo release metadata hoặc provenance;
-- cập nhật tag/release nếu đó là trách nhiệm đã được phê duyệt;
-- truy cập repository credentials/secrets hay identity federation.
+A publishing pipeline may additionally need to:
+- upload JAR/POM/sources/Javadoc to a Maven registry;
+- sign artifacts with a signing key;
+- generate release metadata or provenance;
+- update tags/releases if that is an approved responsibility;
+- access repository credentials/secrets or identity federation.
 
-**Quyền upload Maven packages không cần thiết để đọc source và chạy unit tests**. Việc tách quyền giảm tác động nếu source PR hoặc dependency build bị lợi dụng.
+**Maven package upload permissions are unnecessary for reading source and running unit tests.** Separating permissions limits the blast radius if PR code or a build dependency is abused.
 
-### 2.2. Bảng ranh giới tin cậy
+### 2.2. Trust Boundary Table
 
-| Thuộc tính | PR pipeline | Pipeline xuất bản |
+| Property | PR pipeline | Publishing pipeline |
 | --- | --- | --- |
-| Mục đích | Kiểm compile/test/chất lượng | Build và publish release artifact |
-| Source | Commit/merge ref của PR, có thể do contributor ngoài kiểm soát | Commit/tag đã được duyệt |
-| Tính tin cậy của code | **Không tin cậy** cho tới khi review và merge | Chỉ tin cậy sau source/release controls |
-| Token GitHub tối thiểu | `contents: read` | `contents: read` + `packages: write` nếu publish GitHub Packages |
-| Maven repository access | Public hoặc read-only scoped | Write token scoped đúng registry/repository |
-| Signing keys | Không cấp | Chỉ cấp trong publish job được bảo vệ |
-| Cloud OIDC | Không cần; nên tắt trong PR | Có thể cấp `id-token: write` nếu federation cần |
-| Environment | Runner cách ly, không production secrets | Protected release environment |
-| Kích hoạt | `pull_request` | `release: published`/protected tag/manual approval |
-| Artifact output | Test reports, ephemeral JAR | Release JAR/POM và checksum/signature |
-| Side effects | Không publish, không push tag | Có upload; có thể không hoàn tác |
-| Khi fail | Báo status fail để chặn merge | Dừng publish, kiểm trạng thái staging/registry |
+| Purpose | Check compile/tests/quality | Build and publish release artifact |
+| Source | PR commit/merge ref, potentially external contributor | Approved commit/tag |
+| Code trust | **Untrusted** until reviewed and merged | Trusted only after source/release controls |
+| Minimum GitHub token | `contents: read` | `contents: read` + `packages: write` if publishing to GitHub Packages |
+| Maven repository access | Public or scoped read-only | Write token scoped to target registry/repository |
+| Signing keys | Not supplied | Supplied only in protected publish job |
+| Cloud OIDC | Unneeded; disable on PRs | May grant `id-token: write` if federation needed |
+| Environment | Isolated runner, zero production secrets | Protected release environment |
+| Trigger | `pull_request` | `release: published` / protected tag / manual approval |
+| Artifact output | Test reports, ephemeral JAR | Release JAR/POM plus checksums/signatures |
+| Side effects | No publishing, no tag pushes | Remote upload; potentially irreversible |
+| On failure | Report failing status to block merge | Halt publish, inspect staging/registry state |
 
-Đây là **policy khuyến nghị**, không phải tuyên bố mọi provider tự áp dụng đúng bảng. Repo/admin settings vẫn có thể làm yếu các mặc định, đặc biệt với private forks hoặc self-hosted runners.
+This is a **recommended policy**, not a claim that every provider enforces this table by default. Repo/admin settings can weaken defaults, especially on private forks or self-hosted runners.
 
-### 2.3. Vì sao POM của PR được xem là executable?
+### 2.3. Why Is a PR's POM Considered Executable?
 
-Maven xử lý `pom.xml` để xác định plugins và goals. Một PR có thể thay đổi:
-- `<build><plugins>` và `<executions>` được bind vào `validate`, `test` hoặc `package`;
-- Maven profiles và extensions trong `.mvn/extensions.xml`;
-- các scripts như `mvnw`, `mvnw.cmd`;
-- source Java và unit tests;
-- surefire plugin configuration, forked JVM arguments;
-- third-party plugins cùng dependencies của chúng;
-- cấu hình download repository, annotation processor hoặc generated source.
+Maven parses `pom.xml` to determine plugins and goals. A PR can alter:
+- `<build><plugins>` and `<executions>` bound to `validate`, `test`, or `package`;
+- Maven profiles and extensions in `.mvn/extensions.xml`;
+- scripts such as `mvnw` and `mvnw.cmd`;
+- Java sources and unit tests;
+- Surefire plugin configuration and forked JVM arguments;
+- third-party plugins and their dependencies;
+- download repository configs, annotation processors, or code generators.
 
-Khi CI thực thi `mvn clean verify`, Maven có thể nạp plugin code và chạy source/tests từ PR. Vì vậy **review chỉ file workflow YAML chưa đủ** để ngăn code execution. Nếu runner đã có deploy secret, code PR có thể tìm cách đọc secret đó trước khi job đến bước `deploy`.
+When CI runs `mvn clean verify`, Maven can load plugin code and execute PR sources/tests. Thus **reviewing only the workflow YAML file cannot prevent code execution**. If the runner holds a deploy secret, PR code can attempt to read it long before the job reaches `deploy`.
 
-Nguyên tắc đúng là **không đặt secret/token có giá trị cao vào môi trường đang chạy PR code**.
+The right rule is to **keep high-value secrets/tokens completely out of any environment running PR code**.
 
-## 3. GitHub Actions: event và token theo nguồn code
+## 3. GitHub Actions: Events and Tokens by Code Origin
 
-### 3.1. pull_request
+### 3.1. `pull_request`
 
-Một workflow:
+A workflow:
 
 ```yaml
 on:
@@ -96,40 +96,40 @@ on:
     types: [opened, synchronize, reopened]
 ```
 
-thường được kích hoạt khi PR mở hoặc cập nhật. Với PR từ fork, GitHub mặc định:
-- cấp `GITHUB_TOKEN` **read-only**;
-- **không chuyển repository/organization secrets** (trừ `GITHUB_TOKEN`);
-- có các chính sách approval cho contributor mới;
-- có một số cấu hình admin dành cho forked PR/private repositories có thể thay đổi behavior mặc định.
+runs when a PR is opened or updated. For forked PRs, GitHub by default:
+- issues a **read-only** `GITHUB_TOKEN`;
+- **withholds repository/organization secrets** (other than `GITHUB_TOKEN`);
+- applies approval policies for first-time contributors;
+- exposes certain admin settings for forked PRs/private repositories that can alter default behavior.
 
-Tài liệu GitHub nói rõ `GITHUB_TOKEN` từ forked `pull_request` thường chỉ đọc, nhưng có các settings như **Send write tokens to workflows from pull requests** hoặc **Send secrets to workflows from pull requests** ở những phạm vi được hỗ trợ. **Không dựa riêng vào default**; đặt `permissions` tường minh và khóa policy tại repo/org.
+GitHub docs state that `GITHUB_TOKEN` on forked `pull_request` runs is normally read-only, yet admin settings like **Send write tokens to workflows from pull requests** or **Send secrets to workflows from pull requests** exist in supported scopes. **Never rely solely on defaults**; declare explicit `permissions` and lock repo/org policies.
 
-Với PR từ branch **cùng repository**, runner có thể có các quyền/secret khác so với fork, tùy event, configuration và quyền actor. Vì thế workflow PR vẫn phải cấp token ít quyền và không tiêm release secrets, kể cả khi contributors đều là nhân sự nội bộ.
+For PRs from branches **in the same repository**, runners may have different privileges/secrets than forks depending on events, configuration, and actor permissions. Keep PR workflows low-privilege and free of release secrets even when all contributors are internal staff.
 
-### 3.2. pull_request_target
+### 3.2. `pull_request_target`
 
-`pull_request_target` khác `pull_request`. Nó chạy trong ngữ cảnh của **base repository**, thường dùng khi maintainer muốn làm công việc được cấp quyền như thêm label, đóng/mở issue, hoặc đăng một comment xác thực.
+`pull_request_target` differs from `pull_request`. It executes in the context of the **base repository**, typically for maintainer tasks like applying labels, managing issues, or posting verified comments.
 
-Rủi ro nghiêm trọng xuất hiện khi workflow `pull_request_target`:
-1. Có quyền ghi hoặc có repository secrets;
-2. Checkout **head commit của PR từ fork**;
-3. Chạy `mvn test`, shell script hoặc tool có khả năng thực thi mã của PR.
+Severe risk arises when a `pull_request_target` workflow:
+1. Holds write permissions or repository secrets;
+2. Checks out the **forked PR's head commit**;
+3. Runs `mvn test`, shell scripts, or tools capable of executing PR code.
 
-Khi đó untrusted code có thể chạy cùng các bí mật/quyền của base repo — kiểu **pwn request**. GitHub đã bổ sung một số chặn mặc định trong `actions/checkout@v7` đối với fork code ở privileged triggers, nhưng **không được dựa vào chặn riêng của checkout để thay trust boundary**: người viết workflow có thể fetch code bằng lệnh khác, hoặc chạy input chưa được kiểm soát theo nhiều con đường.
+Untrusted code then runs alongside the base repo's secrets and write rights—the classic **pwn request** vulnerability. GitHub has added default protections in `actions/checkout@v7` against checking out fork code on privileged triggers, yet **never rely on checkout guards alone as your trust boundary**: workflow authors might fetch code via other commands or execute untrusted inputs in other ways.
 
-**Quy tắc:** Không dùng `pull_request_target` để build/test mã PR cùng secrets. Nếu workflow cần tự động label, nó chỉ nên xử lý metadata ở dạng dữ liệu và không chạy script từ PR head.
+**Rule:** never use `pull_request_target` to build/test PR code with secrets. If a workflow auto-labels PRs, process metadata strictly as data without running scripts from the PR head.
 
-### 3.3. workflow_run
+### 3.3. `workflow_run`
 
-`workflow_run` có thể được kích hoạt khi workflow khác kết thúc. Một workflow “PR tests” ít quyền có thể upload artifact, còn workflow “post-process” có quyền cao muốn tải artifact đó để báo cáo.
+`workflow_run` triggers after another workflow finishes. A low-privilege "PR tests" workflow might upload an artifact, while a privileged "post-process" workflow downloads it to report results.
 
-Đây là **một ranh giới tin cậy mới**: artifact từ PR có thể bị người gửi PR kiểm soát. Không tải artifact PR rồi thực thi binary/script của nó trong workflow có deployment secrets hoặc token ghi. Nếu chỉ cần đọc test results, xử lý như dữ liệu không tin cậy; chống path traversal/zip slip, parse injection, workflow input interpolation và cache poisoning.
+This crosses **a trust boundary**: PR-uploaded artifacts can be attacker-controlled. Never download a PR artifact and execute its binaries/scripts in a workflow holding deploy secrets or write tokens. If you only parse test results, treat them as untrusted data—defend against path traversal/zip slip, parser injection, workflow input interpolation, and cache poisoning.
 
-Nếu thực sự cần publish sau CI, **đừng xem `workflow_run concluded success` của untrusted source là giấy phép phát hành**. Publish phải kiểm lại source commit/tag, reviewer/protection, registry version và quality gates trên trusted workflow.
+If you need post-CI publishing, **never treat `workflow_run concluded success` from an untrusted source as authorization to release**. Publishing must independently verify the source commit/tag, reviewers/protections, registry version, and quality gates inside a trusted workflow.
 
-### 3.4. release và push tag
+### 3.4. `release` and Tag Pushes
 
-Một workflow publish có thể bắt đầu từ:
+A publish workflow may trigger on:
 
 ```yaml
 on:
@@ -137,35 +137,35 @@ on:
     types: [published]
 ```
 
-hoặc `push.tags` nếu chính sách release dựa trên protected tags. Tuy nhiên việc event là `published` **không tự chứng minh tag được tạo từ reviewed main**. Chính sách tạo GitHub release/tag, tag protections/rulesets, branch protection và quyền tạo release phải được cấu hình ngoài YAML.
+or `push.tags` when release policy relies on protected tags. Yet the `published` event **alone does not prove the tag came from reviewed `main`**. Policies governing GitHub release/tag creation, tag protections/rulesets, branch protection, and release permissions must be configured outside YAML.
 
-Ngay cả workflow phát hành cũng không nên trao `contents: write` nếu nó chỉ **đọc tag và upload Maven package**. Mỗi quyền ghi phải gắn với một action được giải thích.
+Even a publishing workflow should not be granted `contents: write` if it only **reads the tag and uploads a Maven package**. Every write scope must correspond to an explicit, justified action.
 
-## 4. Cách dùng permissions: tối thiểu và có phạm vi
+## 4. Using `permissions`: Minimal and Scoped
 
-### 4.1. GITHUB_TOKEN nhận scopes nào?
+### 4.1. Which Scopes Does `GITHUB_TOKEN` Receive?
 
-Ở GitHub Actions, `permissions` có thể đặt ở workflow hoặc từng job. Ví dụ:
-
-```yaml
-permissions:
-  contents: read
-```
-
-Theo GitHub Workflow Syntax, khi bạn khai báo một hoặc vài scope, **các scope khác không được liệt kê sẽ là `none`**. Vì vậy workflow trên không có `packages: write`, `id-token: write`, `issues: write`.
-
-Trong workflow PR, chỉ `contents: read` là đủ cho `actions/checkout` truy cập source; một số workflow cần `checks: write` để tự đăng check run, nhưng **không cấp nếu không cần**. Test reports vẫn có thể được hiển thị qua job status mà không cấp khả năng ghi Packages.
-
-### 4.2. Job-level permissions giới hạn write
-
-Một workflow có thể định nghĩa mặc định:
+In GitHub Actions, `permissions` can be declared at workflow or job level. For example:
 
 ```yaml
 permissions:
   contents: read
 ```
 
-và chỉ trong publish job:
+Per GitHub Workflow Syntax, once you specify one or more scopes, **all unlisted scopes default to `none`**. Thus the workflow above lacks `packages: write`, `id-token: write`, and `issues: write`.
+
+In PR workflows, `contents: read` suffices for `actions/checkout`; some workflows request `checks: write` to post custom check runs, though **omit it unless needed**. Test results still appear via job status without granting Packages write access.
+
+### 4.2. Job-Level Permissions Restricting Write Access
+
+A workflow can set a baseline default:
+
+```yaml
+permissions:
+  contents: read
+```
+
+and grant write access solely on the publish job:
 
 ```yaml
 jobs:
@@ -175,34 +175,34 @@ jobs:
       packages: write
 ```
 
-Job này có thêm khả năng ghi GitHub Packages (nếu package/registry policy cho phép). Không cấp `write-all` cho cả workflow. Việc có token scope `packages: write` **không vượt qua mọi package ACL/registry policy** và cũng không tạo được Central Portal publisher token.
+That job gains GitHub Packages write access (if package/registry policies permit). Never grant `write-all` to the entire workflow. Having `packages: write` **does not bypass package ACLs/registry policies**, nor does it provide a Central Portal publisher token.
 
-### 4.3. persist-credentials: false
+### 4.3. `persist-credentials: false`
 
-`actions/checkout` có tùy chọn:
+`actions/checkout` offers:
 
 ```yaml
 with:
   persist-credentials: false
 ```
 
-Nó hạn chế việc Git credentials được lưu sẵn để các bước sau dùng lại khi thực thi `git push`. Trong PR job, đây là defense-in-depth. Nhưng:
-- Nó không làm PR code “an toàn”.
-- Nó không vô hiệu hóa `GITHUB_TOKEN` nếu bạn chủ động đưa token vào environment.
-- Nó không xóa các quyền cloud/network của self-hosted runner.
-- Publish workflow vẫn có thể dùng `GITHUB_TOKEN` riêng cho registry upload trong đúng bước cần thiết.
+This prevents Git credentials from remaining saved on disk for later `git push` commands. In PR jobs, this is sound defense-in-depth. However:
+- It does not make PR code "safe."
+- It does not disable `GITHUB_TOKEN` if you explicitly inject it into the environment.
+- It does not strip cloud/network privileges from a self-hosted runner.
+- Publish workflows can still pass `GITHUB_TOKEN` specifically at the registry upload step.
 
-### 4.4. Actions version và supply-chain risk
+### 4.4. Action Versions and Supply-Chain Risk
 
-Ví dụ bên dưới dùng `actions/checkout@v7` và `actions/setup-java@v6` theo docs công bố vào năm 2026, phù hợp GitHub-hosted runner hỗ trợ runtime tương ứng. Những major tags là **references có thể thay đổi**. Với production có yêu cầu supply chain nghiêm ngặt, pin third-party và first-party actions theo **full commit SHA được kiểm tra**, dùng Dependabot hoặc policy để nâng có review. Không tự bịa SHA trong tutorial.
+Examples below use `actions/checkout@v7` and `actions/setup-java@v6` per docs published in 2026, fitting GitHub-hosted runners supporting those runtimes. Major tags are **mutable references**. Under strict production supply-chain controls, pin third-party and first-party actions to **audited full commit SHAs**, updating via Dependabot or reviewed PRs. Never invent SHAs in tutorials.
 
-Với self-hosted runners, các actions mới có thể yêu cầu runner version tối thiểu. Nếu job báo runtime Node/action compatibility, kiểm docs/runner version thay vì hạ quyền bảo mật.
+On self-hosted runners, newer actions may require a minimum runner version. If a job reports Node/action runtime incompatibility, check docs and upgrade the runner rather than weakening security controls.
 
-## 5. Bài lab Java 17: project dùng cả PR verify và publish workflow
+## 5. Java 17 Lab: Project with Both PR Verify and Publish Workflows
 
-Project ví dụ nhỏ, không cần database/HTTP/cloud để chạy unit tests. Mục tiêu là thấy rằng **cùng Maven POM, cách CI cấp quyền quyết định build có khả năng publish hay không**.
+A compact example needing no database, HTTP server, or cloud to run unit tests. The point is seeing that **with the exact same Maven POM, CI permissions dictate whether a build can publish**.
 
-### 5.1. Cấu trúc project
+### 5.1. Project Structure
 
 ```text
 pr-publish-boundary-lab/
@@ -216,9 +216,9 @@ pr-publish-boundary-lab/
         └── publish.yml
 ```
 
-`pom.xml` chứa cấu hình Maven Build và một đích Maven registry **mẫu**. `pr-verify.yml` chạy từ PR không có credentials. `publish.yml` chỉ chạy từ GitHub release được phê duyệt và yêu cầu environment bảo vệ.
+`pom.xml` configures the Maven build and a **sample** Maven registry destination. `pr-verify.yml` runs on PRs with zero credentials. `publish.yml` runs only from an approved GitHub release inside a protected environment.
 
-### 5.2. pom.xml đầy đủ
+### 5.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -283,19 +283,19 @@ pr-publish-boundary-lab/
 </project>
 ```
 
-Đây là POM hoàn chỉnh hợp lệ cho **`mvn clean verify`** mà không cần registry credentials: Maven không upload gì trong phase `verify`. URL `OWNER/REPO` chỉ là placeholder của `distributionManagement`; **không được dùng `mvn deploy` trước khi đổi thành repository GitHub Packages thực tế và cấu hình quyền publish**.
+This is a complete POM valid for **`mvn clean verify`** without registry credentials: Maven uploads nothing during `verify`. `OWNER/REPO` is a `distributionManagement` placeholder; **never run `mvn deploy` before replacing it with a real GitHub Packages repository and configuring publish permissions**.
 
-Chi tiết:
-- Version khởi đầu là `1.0.0-SNAPSHOT` để phát triển. Muốn publish release `v1.0.0`, POM **ở commit được gắn tag** phải là `1.0.0`, không còn `-SNAPSHOT`.
-- `maven.compiler.release=17` yêu cầu JDK phù hợp.
-- JUnit Jupiter là `test` dependency.
-- Compiler/Surefire/JAR/Deploy Plugin versions được pin để không phụ thuộc plugin resolution ngẫu nhiên.
-- `distributionManagement/repository/id=github` phải khớp server ID mà `setup-java` tạo trong Maven `settings.xml`.
-- POM **không chứa mật khẩu hoặc token**. Repo đích được mô tả ở POM, authentication của release job được cung cấp riêng.
-- GitHub Packages có package/repository access policies riêng; cùng `GITHUB_TOKEN` có thể được phép trong repository này nhưng không được phép viết vào package khác.
-- Nếu dùng Maven Central, workflow và publisher credentials/protocol cần khác; không giả định có thể đổi mỗi URL và dùng nguyên `GITHUB_TOKEN`.
+Details:
+- Initial version is `1.0.0-SNAPSHOT` for development. To publish release `v1.0.0`, the POM **at the tagged commit** must be `1.0.0`, without `-SNAPSHOT`.
+- `maven.compiler.release=17` requires a supporting JDK.
+- JUnit Jupiter is a `test` dependency.
+- Compiler/Surefire/JAR/Deploy Plugin versions are pinned to avoid arbitrary plugin resolution.
+- `distributionManagement/repository/id=github` must match the server ID `setup-java` writes into Maven `settings.xml`.
+- The POM **contains no passwords or tokens**. The destination repo is declared in the POM while authentication is supplied separately to the release job.
+- GitHub Packages enforces its own package/repository ACLs; the same `GITHUB_TOKEN` may be authorized in this repository while denied on another package.
+- When targeting Maven Central, workflow and publisher credentials/protocols differ; never assume changing only the URL works with `GITHUB_TOKEN`.
 
-### 5.3. src/main/java/dev/example/pipeline/ReportFormatter.java
+### 5.3. `src/main/java/dev/example/pipeline/ReportFormatter.java`
 
 ```java
 package dev.example.pipeline;
@@ -320,9 +320,9 @@ public final class ReportFormatter {
 }
 ```
 
-Ứng dụng chỉ xử lý chuỗi, không gọi network hay lấy environment secrets. `Locale.ROOT` giúp lowercasing xác định, không phụ thuộc locale hệ điều hành. `String.isBlank` và `strip` được Java 17 hỗ trợ. Test có thể chạy hoàn toàn offline khi Maven/JUnit plugins đã có trong cache.
+The app performs only string processing, making no network calls and reading no environment secrets. `Locale.ROOT` keeps lowercasing deterministic regardless of OS locale. `String.isBlank` and `strip` are available in Java 17. Tests run completely offline once Maven/JUnit plugins are cached.
 
-### 5.4. src/test/java/dev/example/pipeline/ReportFormatterTest.java
+### 5.4. `src/test/java/dev/example/pipeline/ReportFormatterTest.java`
 
 ```java
 package dev.example.pipeline;
@@ -352,9 +352,9 @@ final class ReportFormatterTest {
 }
 ```
 
-Có **3 unit tests** xác định. Maven Surefire phát hiện class `*Test` theo convention; JUnit Jupiter engine có qua `junit-jupiter`. Nếu tests run=0, không coi là PASS cho PR gate.
+There are **3 deterministic unit tests**. Maven Surefire discovers `*Test` classes by convention; JUnit Jupiter engine comes from `junit-jupiter`. If tests run = 0, never count that as a PASS for PR gates.
 
-### 5.5. Chạy local, hoàn toàn không có quyền publish
+### 5.5. Running Locally with Zero Publish Permissions
 
 ```bash
 mvn -version
@@ -362,24 +362,24 @@ mvn -B -ntp -C clean verify
 java -cp target/classes dev.example.pipeline.ReportFormatter
 ```
 
-Với Maven 3.9.x, JDK 17+ và dependencies resolve được, log test có thể tóm tắt:
+With Maven 3.9.x, JDK 17+, and resolved dependencies, test logs summarize as:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là **tóm tắt log Maven kỳ vọng**, không phải bản sao nguyên văn console. **Stdout chính xác** của chương trình Java:
+This is an **expected Maven log summary**, not a verbatim console transcript. **Exact stdout** of the Java program:
 
 ```text
 status:ready
 ```
 
-`mvn verify` không publish artifact ra registry. `java -cp` chạy class main, còn `java -jar target/pr-publish-boundary-lab-1.0.0-SNAPSHOT.jar` không được đảm bảo hoạt động vì POM không đặt `Main-Class` trong manifest.
+`mvn verify` does not publish artifacts to any registry. `java -cp` launches the main class, whereas `java -jar target/pr-publish-boundary-lab-1.0.0-SNAPSHOT.jar` is not guaranteed to run since the POM omits `Main-Class` in the manifest.
 
-## 6. Workflow PR: không có release secret và không có write permission
+## 6. PR Workflow: No Release Secrets and No Write Permissions
 
-### 6.1. .github/workflows/pr-verify.yml
+### 6.1. `.github/workflows/pr-verify.yml`
 
 ```yaml
 name: Verify pull request
@@ -413,50 +413,50 @@ jobs:
         run: mvn -B -ntp -C clean verify
 ```
 
-**Các điểm bảo vệ quan trọng:**
+**Key safeguards:**
 
-1. Event là `pull_request`, không phải `pull_request_target`. Workflow chạy trên PR ref/merge commit theo semantics GitHub.
-2. Token chỉ `contents: read`. Các scopes không khai, gồm `packages: write` và `id-token: write`, trở thành `none`.
-3. Không có `secrets.MAVEN_DEPLOY_TOKEN`, `secrets.GPG_PRIVATE_KEY` hay credential injection vào steps.
-4. `persist-credentials: false` giảm cơ hội code PR sử dụng Git auth đã được lưu sẵn.
-5. Runner `ubuntu-latest` là GitHub-hosted ephemeral environment trong cấu hình GitHub tiêu chuẩn; không mount nội bộ production.
-6. `mvn clean verify` chạy compile, 3 unit tests, package và verification; không có `deploy`.
-7. Cờ `-C` yêu cầu strict checksum checking trên dependency/plugin transfers được Resolver xử lý; nó không xác minh mọi dependency publisher signature.
-8. Không dùng `cache: maven` trong ví dụ để tránh yếu tố cache lẫn môi trường. Khi thêm cache, cần xét policy read/write và không truyền artifacts PR vào privileged cache.
-9. Step `if` chỉ bỏ qua draft PR; nó không làm PR branch đáng tin hơn, và không phải release approval.
-10. Về nguồn, PR có thể sửa cả `pom.xml` nên job vẫn chạy **untrusted code**. Việc an toàn phụ thuộc runner ít quyền, không phải file Java mẫu đang lành tính.
+1. Event is `pull_request`, not `pull_request_target`. The workflow runs on the PR ref/merge commit per GitHub semantics.
+2. Token has only `contents: read`. Undeclared scopes, including `packages: write` and `id-token: write`, default to `none`.
+3. Zero `secrets.MAVEN_DEPLOY_TOKEN`, `secrets.GPG_PRIVATE_KEY`, or credential injections in steps.
+4. `persist-credentials: false` minimizes chances of PR code reusing persisted Git auth.
+5. `ubuntu-latest` is an ephemeral GitHub-hosted environment in standard setups with no internal production mounts.
+6. `mvn clean verify` runs compile, 3 unit tests, packaging, and verification—never `deploy`.
+7. `-C` enforces strict checksum verification on Resolver dependency/plugin transfers; it does not verify every publisher signature.
+8. Dependency caching (`cache: maven`) is omitted here to reduce variables; if added, enforce read/write policies and never leak PR artifacts into privileged caches.
+9. The `if` skips draft PRs; it does not make a PR branch trustworthy and is not a release approval.
+10. Because a PR can modify `pom.xml`, the job always runs **untrusted code**. Safety relies on the low-privilege runner, not on the sample Java file currently being benign.
 
-**Cần cấu hình bên ngoài YAML:** Đặt job `verify` làm required status check trong branch protection/ruleset để merge không bỏ qua tests. Việc đó không tự tạo release permission.
+**Required outside YAML:** configure `verify` as a required status check in branch protection/rulesets so merges cannot bypass tests. That does not grant release permissions either.
 
-### 6.2. PR có cần quyền đăng comment hoặc cập nhật check run không?
+### 6.2. What If the PR Needs to Post Comments or Update Check Runs?
 
-Nếu muốn bot comment vào PR, hãy tách bước đó vào một workflow **metadata-only** với quyền `pull-requests: write` đúng mức, không chạy PR source dưới token ghi. Có thể dùng GitHub App token hạn chế, event `pull_request_target` được kiểm soát hoặc API integration riêng, nhưng không được checkout/test fork head trong privileged job.
+If a bot needs to comment on PRs, split that into a **metadata-only** workflow with appropriately scoped `pull-requests: write`—never run PR sources under a write token. You can use a scoped GitHub App token, a tightly controlled `pull_request_target`, or a separate API integration, without checking out/testing the fork head inside a privileged job.
 
-Không cần cấp `contents: write` hoặc `packages: write` cho toàn bộ test workflow chỉ để post trạng thái PASS/FAIL; GitHub Actions tự cung cấp job status.
+Never grant `contents: write` or `packages: write` to the whole test workflow merely to post PASS/FAIL status; GitHub Actions reports job status automatically.
 
-### 6.3. Forked PR và repository-owned branch khác nhau
+### 6.3. Forked PRs vs. Repository-Owned Branches
 
-Với forked PR, GitHub thường tước write token và secrets, nhưng GitHub cho admins một số policy flags để thay đổi; private repo settings cần kiểm. Với PR đến từ branch cùng repo, người tạo branch có thể có thêm trust/permissions; nhưng vì branch vẫn là mã **chưa review**, không đặt deploy credentials vào job PR.
+On forked PRs, GitHub usually strips write tokens and secrets, though admins have policy flags that can override defaults; inspect private repo settings carefully. On same-repo branches, authors may already hold broader repo trust/permissions; yet because unreviewed branch code is still **unapproved**, keep deploy credentials out of PR jobs.
 
-**Thực tế an toàn nhất là explicit deny-by-omission:** PR workflow chỉ định `contents: read`, và release secrets chỉ tồn tại trong protected publish environment.
+**Safest practice is explicit deny-by-omission:** PR workflows declare only `contents: read`, and release secrets exist exclusively inside protected publish environments.
 
-## 7. Workflow xuất bản: chỉ từ release tag, chỉ job publish có quyền ghi
+## 7. Publishing Workflow: Release Tags Only, Write Access Only on the Publish Job
 
-### 7.1. Bước cấu hình bên ngoài workflow
+### 7.1. Configuration Steps Outside the Workflow
 
-Trước khi bật publish:
-1. Tạo repository GitHub Packages đích, kiểm quyền người tạo package.
-2. Thay `OWNER/REPO` trong POM bằng org/user + repository thật.
-3. Tạo environment có tên `maven-release` trên GitHub.
-4. Thiết lập deployment protection rules phù hợp plan/repository: required reviewers, hạn chế branches/tags được phép deploy, không cho self-review nếu policy yêu cầu.
-5. Dùng branch/tag rulesets hạn chế ai tạo/push tag `v*`, bắt buộc code review và test gate trước khi release.
-6. Thiết lập quyền tạo GitHub release cho đúng maintainer/bot đã được duyệt.
-7. Đảm bảo `1.0.0` chưa tồn tại trong registry; release versions nên immutable.
-8. Kiểm runner, Maven/JDK versions, build reproducibility và ký artifact nếu registry/policy yêu cầu.
+Before enabling publishing:
+1. Create the target GitHub Packages repository and verify package creator permissions.
+2. Replace `OWNER/REPO` in the POM with your real org/user and repository.
+3. Create a GitHub Environment named `maven-release`.
+4. Configure deployment protection rules per your plan/repository: required reviewers, allowed branches/tags, and preventing self-review if policy demands.
+5. Use branch/tag rulesets to restrict who can create/push `v*` tags and mandate code reviews and test gates before release.
+6. Restrict GitHub release creation rights to approved maintainers/bots.
+7. Verify `1.0.0` does not already exist in the registry; release versions should be immutable.
+8. Verify runner, Maven/JDK versions, build reproducibility, and artifact signing if required by registry/policy.
 
-**Lưu ý tính sẵn có:** GitHub Environments và required-reviewer rules có giới hạn phụ thuộc plan, visibility public/private/internal và chính sách tổ chức. Nếu tài khoản không hỗ trợ reviewer protection, không mô tả workflow này là đã có approval: cần một deployment approval gate khác do tổ chức kiểm soát.
+**Availability note:** GitHub Environments and required-reviewer rules vary by plan, public/private/internal visibility, and organization settings. If your tier lacks reviewer protection, never claim this workflow has approval gates: enforce an organization-controlled deployment approval gate elsewhere.
 
-### 7.2. .github/workflows/publish.yml
+### 7.2. `.github/workflows/publish.yml`
 
 ```yaml
 name: Publish approved Maven release
@@ -520,35 +520,35 @@ jobs:
         run: mvn -B -ntp -C clean deploy
 ```
 
-**Vì sao workflow này dùng ít quyền hơn nhiều hướng dẫn cũ?**
-- `permissions` cấp mặc định `contents: read`; chỉ job publish có `packages: write`. Không có `contents: write` vì workflow không tạo tag/commit.
-- `GITHUB_TOKEN` chỉ được đặt trong environment của step `deploy`, không tiêm vào `Verify tag`. Tuy nhiên **job-level permissions vẫn tồn tại suốt job**; mọi action có khả năng lấy token theo platform API nếu có quyền. Không coi việc đặt env chỉ ở một step là security boundary hoàn toàn.
-- `environment: maven-release` yêu cầu môi trường đã được cấu hình bảo vệ, ngăn upload trước approval theo policy.
-- Trigger `release.published` giúp quy trình phát hành do người có quyền khởi tạo; **không đủ một mình** để chứng minh Git tag nằm trên branch được review.
-- `actions/checkout` chỉ checkout `github.event.release.tag_name`, không checkout một PR head bất kỳ.
-- Step version guard so `vVERSION` với tag, chặn mismatch và `-SNAPSHOT`. Nó **không chứng minh tag đã được approved/không bị thay đổi**; cần tags protection, provenance và repository policy.
-- `setup-java@v6` tạo Maven `settings.xml` server `github` với **tên biến môi trường**, không đưa secret vào `pom.xml`.
-- `mvn clean deploy` đi qua test lifecycle trước upload trong Maven default lifecycle. **Một POM đã bị chỉnh bởi người có quyền tạo release vẫn có thể chạy plugin code**; do đó source tag trust là điều kiện thiết yếu.
-- Cờ `-C` là checksum policy, không thay chữ ký hoặc SCA.
-- Job không xin `id-token: write`, vì GitHub Packages được xác thực bằng `GITHUB_TOKEN`. OIDC chỉ dùng nếu registry/cloud provider có trust federation tương ứng.
+**Why does this workflow require far fewer privileges than many legacy guides?**
+- Top-level `permissions` grants only `contents: read`; only the `publish` job receives `packages: write`. `contents: write` is absent because the workflow creates no tags or commits.
+- `GITHUB_TOKEN` is injected into the `deploy` step's environment, omitted from `Verify tag`. Still, **job-level permissions persist across the entire job**; actions can access the token via platform APIs if permitted, so never treat step-level env injection alone as a complete security boundary.
+- `environment: maven-release` requires the configured protected environment, blocking uploads before policy approval.
+- The `release.published` trigger restricts initiation to authorized release creators; **alone, it does not prove the Git tag points to reviewed `main`**.
+- `actions/checkout` checks out `github.event.release.tag_name`, never an arbitrary PR head.
+- The version guard compares `vVERSION` to the tag, blocking mismatches and `-SNAPSHOT`s. It **does not prove the tag was approved/immutable**; you still need tag protections, provenance, and repository policies.
+- `setup-java@v6` writes `settings.xml` server `github` referencing **environment variable names**, keeping secrets out of `pom.xml`.
+- `mvn clean deploy` runs tests before uploading in the default Maven lifecycle. **A POM edited by someone with release-creation rights can still execute plugin code**; hence trusted source tags are essential.
+- `-C` enforces checksum checking, not signatures or SCA.
+- The job does not request `id-token: write`, because GitHub Packages authenticates via `GITHUB_TOKEN`. Request OIDC only when a registry/cloud provider uses trust federation.
 
-**Trước publish thật:** Project POM đang `1.0.0-SNAPSHOT` và URL `OWNER/REPO` là placeholder. Phải đổi đúng version `1.0.0` ở commit release và thay registry URL. Chỉ sau đó workflow publish mới có thể vượt qua version guard và kết nối registry. Điều này là có chủ đích: ví dụ compile/test chạy được ngay, còn upload yêu cầu cấu hình và quyền thật.
+**Before real publishing:** the project POM sits at `1.0.0-SNAPSHOT` with placeholder `OWNER/REPO`. On the release commit, bump to `1.0.0` and set the real registry URL. Only then can the publish workflow pass the version guard and reach the registry. This is intentional: compile/test run immediately, while publishing requires explicit setup and real permissions.
 
-### 7.3. Tại sao chọn clean deploy thay vì skipTests?
+### 7.3. Why Run `clean deploy` Instead of `skipTests`?
 
-`mvn deploy` theo default lifecycle sẽ chạy cả compile/test/package trước deploy. Với ví dụ ba tests, nếu test fail, deploy không được thực thi. Đừng thêm `-DskipTests` chỉ để tiết kiệm vài phút trong một quy trình công bố artifact chính thức mà chưa có kiểm chứng tương đương từ **cùng tagged commit**.
+In the default lifecycle, `mvn deploy` runs compile, test, and package before uploading. With three unit tests, any test failure blocks deployment. Never add `-DskipTests` just to save a few minutes in an official release flow unless equivalent verification already ran on **the exact tagged commit**.
 
-Một quy trình production quy mô lớn có thể tách build/verify và publish thành các jobs, nhưng cần chuyển artifacts được ký/provenance đảm bảo đúng commit, không build lại từ dữ liệu PR chưa tin cậy hoặc cùng một mutable cache. Tách jobs không được làm đứt chuỗi xác minh.
+Large production pipelines can split build/verify and publish into separate jobs, provided verified/signed artifacts with provenance transfer cleanly across the boundary without rebuilding from untrusted PR data or sharing mutable caches. Splitting jobs must never break the verification chain.
 
-### 7.4. GitHub Packages và Maven Central không giống nhau
+### 7.4. GitHub Packages vs. Maven Central
 
-Ví dụ dùng endpoint `https://maven.pkg.github.com/OWNER/REPO` và `GITHUB_TOKEN`. Với Maven Central, ngày nay bạn cần theo **Central Portal Publishing**/publisher integration phù hợp, tài khoản namespace đã xác minh, token và chữ ký/metadata theo requirements. **Không copy nguyên `packages: write` và GitHub Package endpoint rồi khẳng định đang publish Maven Central.**
+This example uses `https://maven.pkg.github.com/OWNER/REPO` and `GITHUB_TOKEN`. For Maven Central today, you need **Central Portal Publishing** or a supported publisher integration, a verified namespace account, dedicated tokens, and required signatures/metadata. **Never copy `packages: write` and a GitHub Packages endpoint and claim you are publishing to Maven Central.**
 
-## 8. Maven settings.xml và server IDs: bí mật nằm ở đâu?
+## 8. Maven `settings.xml` and Server IDs: Where Do Secrets Live?
 
-### 8.1. distributionManagement chỉ chứa đích, không chứa mật khẩu
+### 8.1. `distributionManagement` Declares the Destination, Not Passwords
 
-Trong `pom.xml`:
+In `pom.xml`:
 
 ```xml
 <distributionManagement>
@@ -559,11 +559,11 @@ Trong `pom.xml`:
 </distributionManagement>
 ```
 
-`<id>github</id>` là tên định danh repository. Để Maven Deploy Plugin upload có authentication, nó tìm server entry có cùng `id` trong Maven `settings.xml`.
+`<id>github</id>` identifies the repository. To authenticate uploads, Maven Deploy Plugin looks for a `<server>` entry with the matching `id` in Maven `settings.xml`.
 
-### 8.2. Maven settings do setup-java tạo
+### 8.2. Maven Settings Generated by `setup-java`
 
-Một cấu trúc tương đương, chỉ để minh họa:
+Equivalent conceptual structure (illustrative only):
 
 ```xml
 <settings>
@@ -577,19 +577,19 @@ Một cấu trúc tương đương, chỉ để minh họa:
 </settings>
 ```
 
-**Đây là fragment mô tả ý tưởng server credentials**, không phải yêu cầu viết nguyên file vào source repository. Với `setup-java@v6`, các inputs `server-username-env-var` và `server-password-env-var` chỉ định **tên** environment variable mà settings tham chiếu; job xuất bản mới cấp chúng. Dấu `${env...}` trong bản mẫu được dùng để biểu diễn Maven environment property, khác GitHub expression `${{ ... }}`.
+**This fragment illustrates server credentials**, not a file to commit into the source repository. With `setup-java@v6`, `server-username-env-var` and `server-password-env-var` pass the **names** of environment variables referenced by settings, which the publish job supplies at runtime. `${env...}` represents Maven environment property syntax, distinct from GitHub expression syntax `${{ ... }}`.
 
-Quan trọng:
-- POM có thể public nhưng token không được public.
-- Không gửi secret trong Maven `-Dpassword=...` vì logs/process list có thể lộ.
-- Đảm bảo server ID khớp chính xác: `github` khác `releases`.
-- GitHub Packages API có ACL riêng; thiếu quyền package gây 403 ngay cả khi token hợp lệ.
-- Với secret nhân sự/tổ chức, dùng environment/repository secrets bảo vệ đúng permission.
-- Không dùng personal access token quyền rộng cho PR chỉ để Maven resolve một dependency công khai.
+Important points:
+- A POM may be public, yet tokens must stay private.
+- Never pass secrets via `-Dpassword=...` where logs or process lists expose them.
+- Match server IDs accurately: `github` is not `releases`.
+- GitHub Packages enforces separate package ACLs; missing package permissions cause 403 even with a valid token.
+- For org/personal secrets, use properly scoped environment/repository secrets.
+- Never pass a broad personal access token into PRs merely to resolve public dependencies.
 
-### 8.3. OIDC khác static secret như thế nào?
+### 8.3. How Does OIDC Differ from Static Secrets?
 
-OpenID Connect cho phép workflow có quyền `id-token: write` xin một JWT danh tính ngắn hạn từ GitHub, rồi đổi JWT lấy credentials của cloud provider/registry **nếu provider có cấu hình federation**.
+OpenID Connect lets a workflow with `id-token: write` request a short-lived identity JWT from GitHub and exchange it for cloud/registry credentials **when the provider supports federation**.
 
 ```yaml
 permissions:
@@ -597,41 +597,41 @@ permissions:
   id-token: write
 ```
 
-Đây là **fragment chỉ dành cho job được phép dùng OIDC**, không thuộc PR workflow trong bài. Bản thân `id-token: write` **không cấp quyền sửa cloud resources**; IAM trust policy ở phía cloud phải ràng buộc repository, ref/tag, environment, audience và phạm vi role. Nếu trust policy cho mọi PR/fork hoặc role quá rộng, OIDC cũng có thể bị lạm dụng.
+This **fragment applies strictly to jobs authorized for OIDC**, never the PR workflow here. `id-token: write` alone **grants zero permissions on cloud resources**; the cloud IAM trust policy must constrain repository, ref/tag, environment, audience, and role scope. If a trust policy accepts any PR/fork or grants overly broad roles, OIDC can still be abused.
 
-GitHub Packages trong ví dụ dùng `GITHUB_TOKEN packages: write`, không cần OIDC. Khi chuyển sang AWS/Azure/GCP hoặc registry có trusted publishing, hãy theo đúng flow provider và hạn chế token lifetime/scope.
+GitHub Packages in this lesson uses `GITHUB_TOKEN` (`packages: write`) and needs no OIDC. When integrating AWS/Azure/GCP or trusted-publishing registries, follow provider flows and minimize token lifetimes and scopes.
 
-### 8.4. Secrets không được truyền tới forked PR — nhưng có ngoại lệ policy
+### 8.4. Secrets Are Normally Withheld from Forked PRs—With Policy Exceptions
 
-GitHub mặc định không chuyển repository/organization secrets tới `pull_request` từ forks, nhưng tổ chức có thể có settings cho forked workflows. Một bài kiểm bảo mật không được dừng ở câu “GitHub luôn an toàn”: cần xác nhận:
-- repository/org Actions permissions defaults;
-- workflow/job `permissions`;
-- fork PR settings;
-- secret scopes, environment rules;
+GitHub withholds repository/organization secrets from forked `pull_request` workflows by default, yet org/repo admins can toggle settings for forked workflows. Security reviews must never stop at "GitHub is safe by default"—verify:
+- repo/org Actions default permissions;
+- workflow/job `permissions` blocks;
+- fork PR policies;
+- secret scopes and environment protection rules;
 - self-hosted runner network/IAM privileges;
-- workflow triggers và code checkout behavior.
+- workflow triggers and checkout refs.
 
-**Cấu hình rõ ràng và policy ngoài YAML là hai lớp bổ sung.**
+**Explicit YAML configs and external repo/org policies are two complementary layers.**
 
-## 9. Attack scenarios và cách phòng tránh
+## 9. Attack Scenarios and Mitigations
 
-### 9.1. Một PR thêm plugin Maven chạy ở validate
+### 9.1. A PR Adds a Maven Plugin Running at `validate`
 
-PR thay `pom.xml` để thêm Maven plugin có goal chạy lệnh ở phase `validate`. Pipeline gọi `mvn verify` nên thực thi goal này **trước cả khi unit tests bắt đầu**.
+A PR edits `pom.xml` to bind a Maven plugin goal executing commands at `validate`. The pipeline invokes `mvn verify`, executing that goal **before unit tests even start**.
 
-**Nếu PR runner có Maven publish secret:** attacker có thể tìm cách lấy secret.  
-**Nếu PR runner chỉ có read-only token, không có secrets, mạng nội bộ bị hạn chế:** tác động bị giới hạn hơn; PR job vẫn có thể gây compute abuse, sửa workspace của chính job, tác động cache hoặc đọc các tài nguyên runner có quyền.
+**If the PR runner holds a Maven publish secret:** the attacker can exfiltrate it.  
+**If the PR runner holds only a read-only token, zero secrets, and restricted internal networking:** impact is much smaller, though the PR job could still abuse compute, alter its own workspace, influence caches, or read whatever resources the runner can reach.
 
-Phòng ngừa:
-- tách PR job khỏi publish credentials;
-- runner ephemeral/isolated;
-- không dùng privileged self-hosted runner kết nối production cho PR ngoài;
-- review plugin executions và `.mvn/extensions.xml`;
-- pin actions/toolchains và giới hạn mạng theo policy.
+Mitigations:
+- keep publish credentials completely out of PR jobs;
+- use ephemeral/isolated runners;
+- never run external PRs on privileged self-hosted runners connected to production;
+- review plugin executions and `.mvn/extensions.xml`;
+- pin actions/toolchains and restrict egress per policy.
 
-### 9.2. pull_request_target checkout PR head rồi test
+### 9.2. `pull_request_target` Checks Out PR Head and Runs Tests
 
-Một anti-pattern:
+An anti-pattern:
 
 ```yaml
 on:
@@ -644,7 +644,7 @@ jobs:
   unsafe:
     runs-on: ubuntu-latest
     steps:
-      # Ví dụ cố ý NGUY HIỂM, KHÔNG sao chép vào CI thật:
+      # Intentionally DANGEROUS example — NEVER copy into real CI:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -652,133 +652,133 @@ jobs:
       - run: mvn test
 ```
 
-Đoạn trên **cố ý là ví dụ không an toàn**, không phải workflow khuyến nghị. `pull_request_target` là privileged trigger; bật `allow-unsafe-pr-checkout` rồi chạy Maven code PR trong ngữ cảnh có quyền ghi tạo rủi ro pwn request. Với checkout v7, input override có tên rất rõ để cảnh báo, không phải giải pháp để dùng tùy tiện.
+This snippet is **intentionally unsafe**, not a recommended workflow. `pull_request_target` is a privileged trigger; enabling `allow-unsafe-pr-checkout` and running PR Maven code with write permissions creates a pwn-request vulnerability. In checkout v7, that input name explicitly warns against misuse rather than making it safe.
 
-**Cách xử lý:** dùng `pull_request` cho build/test. Nếu phải dùng `pull_request_target` cho label/comment, giữ workflow **metadata-only**, quyền đúng tối thiểu, không chạy bất kỳ code từ head PR.
+**Proper handling:** use `pull_request` for building/testing. If you must use `pull_request_target` for labeling/commenting, keep the workflow **metadata-only**, least-privilege, and never execute code from the PR head.
 
-### 9.3. workflow_run tải artifact do PR gửi
+### 9.3. `workflow_run` Downloads a PR-Produced Artifact
 
-Một PR pipeline upload ZIP chứa kết quả tests hoặc generated scripts. Workflow privileged kích hoạt sau đó tải ZIP và giải nén/execute, tin rằng “CI đã PASS”.
+A PR pipeline uploads a ZIP containing test outputs or generated scripts. A privileged follow-up workflow downloads and extracts/executes it, assuming "CI PASSED."
 
-Rủi ro:
-- Artifact có thể chứa file/script do PR kiểm soát.
-- File paths có thể gây archive traversal nếu extractor không an toàn.
-- Kết quả build có thể bị sửa để giả PASS.
-- Cache hoặc build output có thể bị poisoned để đưa binary sai vào publish.
+Risks:
+- The artifact may hold PR-controlled files or scripts.
+- Paths may exploit archive traversal (zip slip) if extracted unsafely.
+- Build results could be forged to look like PASS.
+- Caches or build outputs could be poisoned to smuggle altered binaries into publishing.
 
-Giảm thiểu:
-- Chỉ xử lý PR artifacts như **untrusted data**;
-- Không thực thi PR-supplied binary/script với secrets;
-- Không dùng file PR artifact làm nguồn release khi chưa xác minh commit/provenance và policy;
-- Publish từ **trusted tag**, kiểm version/hash và thực thi verification trong privileged release pipeline;
-- Giữ PR job và publisher job trên runners/workspaces tách biệt.
+Mitigations:
+- Treat PR artifacts strictly as **untrusted data**;
+- Never execute PR-supplied binaries/scripts in secret-bearing jobs;
+- Never promote PR artifact files to release without verified commit/provenance and policy;
+- Publish from a **trusted tag**, verifying version/hash and running verification inside the privileged release pipeline;
+- Keep PR jobs and publisher jobs on isolated runners/workspaces.
 
-### 9.4. Cache poisoning
+### 9.4. Cache Poisoning
 
-Maven cache như `~/.m2/repository` có thể chứa JAR và plugins. Nếu untrusted PR job có khả năng ghi cache được shared với release job, attacker có thể tìm cách khiến privileged job dùng cached artifact sai.
+Maven caches like `~/.m2/repository` hold JARs and plugins. If an untrusted PR job can write into a cache later restored by a release job, an attacker can feed altered cached artifacts to the privileged job.
 
-GitHub đã bổ sung cache access controls cho low-trust triggers, nhưng vẫn cần:
-- không chia sẻ cache write access giữa PR và release ở cùng trust domain;
-- không override `cache-mode: write` trên low-trust triggers nếu chưa có đánh giá;
-- key/scoping đúng, restore policy riêng;
-- ký/verify artifacts và strict checksums;
-- release job không tin cache từ PR là artifact được phê duyệt.
+GitHub provides cache access scoping for low-trust triggers, yet you should still:
+- forbid shared cache writes between PRs and releases in the same trust domain;
+- never override `cache-mode: write` on low-trust triggers without review;
+- scope keys and restore policies properly;
+- sign/verify artifacts and enable strict checksums;
+- never treat a PR-populated cache as an approved artifact source for releases.
 
-Bài mẫu **không bật dependency cache** để giảm biến số; production có thể bật cache sau khi review rủi ro.
+The sample workflow **omits dependency caching** to minimize variables; production workflows can add caching after reviewing risks.
 
-### 9.5. Self-hosted runner có quyền cloud nội bộ
+### 9.5. Self-Hosted Runners with Internal Cloud Privileges
 
-Dù GitHub token `contents: read`, một self-hosted runner có thể:
-- có IAM instance role hoặc cloud credentials;
-- mount Docker socket;
-- đọc filesystem có ssh keys;
-- truy cập registry/VPC/internal services;
-- giữ process/cache từ jobs trước.
+Even with `GITHUB_TOKEN` set to `contents: read`, a self-hosted runner may:
+- carry an IAM instance role or cloud credentials;
+- mount the Docker socket;
+- have SSH keys on its filesystem;
+- reach internal registries, VPCs, or services;
+- retain processes or caches from previous jobs.
 
-Vì vậy `permissions` không phải toàn bộ sandbox. Với PR từ nguồn ít tin cậy, ưu tiên GitHub-hosted runner hoặc self-hosted **ephemeral** bị cô lập mạng và không gắn cloud role có quyền. Không chạy PR công khai trên runner production có tài sản nhạy cảm.
+Thus `permissions` is not a full sandbox. For untrusted PRs, prefer GitHub-hosted runners or **ephemeral** self-hosted runners that are network-isolated with zero privileged cloud roles. Never run public PRs on production-connected runners.
 
-### 9.6. Trusted tag vẫn có thể trỏ tới mã chưa review
+### 9.6. A Trusted Tag Can Still Point to Unreviewed Code
 
-Một maintainer tạo tag `v1.0.0` từ một commit chưa được merge/review, rồi publish release. Workflow có `release.published` và `packages: write` có thể chạy, dù source không được duyệt.
+A maintainer pushes tag `v1.0.0` from an unmerged/unreviewed commit and publishes a release. A workflow listening to `release.published` with `packages: write` runs even though source review was bypassed.
 
-Cần:
-- branch protection và required checks;
+Controls needed:
+- branch protection and required checks;
 - protected tag rules;
-- review quyền tạo tags/releases;
-- optional kiểm commit ancestry với protected main;
-- environment approval và trusted reviewer;
-- immutable package policy/provenance.
+- restricted permissions to create tags/releases;
+- optional commit ancestry checks against protected `main`;
+- environment approvals and trusted reviewers;
+- immutable package policies and provenance.
 
-**Tag format guard không thay thế source trust.** Nó chỉ ngăn POM version và tag name lệch nhau.
+**A tag format guard does not replace source trust.** It only prevents POM version and tag name drift.
 
-## 10. Kiểm quyền trong YAML và ngoài GitHub UI
+## 10. Auditing Permissions Inside YAML and Outside GitHub UI
 
-### 10.1. Các quyền nên kiểm tường minh
+### 10.1. Permissions to Verify Explicitly
 
-| Mục | PR verify | Publish job |
+| Item | PR verify | Publish job |
 | --- | --- | --- |
 | `contents` | `read` | `read` |
-| `packages` | `none` | `write` nếu dùng GitHub Packages |
-| `id-token` | `none` | `none` trong ví dụ, `write` chỉ khi cần OIDC |
+| `packages` | `none` | `write` if using GitHub Packages |
+| `id-token` | `none` | `none` in example; `write` only if using OIDC |
 | `pull-requests` | `none` | `none` |
 | `issues` | `none` | `none` |
-| `deployments` | `none` | Chỉ xin thêm nếu workflow cần thao tác deployment API |
-| Repository secrets | Không tiêm publisher secrets | Chỉ cấp những secrets được duyệt |
-| Environment secrets | Không có | Chỉ sau protection rules |
-| Self-hosted privileged runner | Không | Chỉ theo policy có audit |
-| Maven deploy | Tuyệt đối không | Chỉ từ trusted release source |
+| `deployments` | `none` | Add only if workflow calls deployment API |
+| Repository secrets | Never inject publisher secrets | Supply only approved secrets |
+| Environment secrets | None | Only behind protection rules |
+| Self-hosted privileged runner | No | Only per audited policy |
+| Maven deploy | Strictly no | Only from trusted release sources |
 
-Khi `permissions` khai một vài scope, GitHub áp `none` cho scopes còn lại theo Workflow Syntax. Tuy nhiên các quyền của **credentials bên ngoài** (ví dụ AWS instance role, PAT, Maven token trong file settings có sẵn) **không bị thu hẹp tự động** bởi block `permissions` của GitHub.
+When `permissions` lists specific scopes, GitHub sets remaining scopes to `none` per Workflow Syntax. However, **external credentials** (e.g., AWS instance roles, PATs, pre-placed Maven tokens in settings files) **are not automatically restricted** by GitHub's `permissions` block.
 
-### 10.2. Branch protection/rulesets
+### 10.2. Branch Protection / Rulesets
 
-Một repo nên yêu cầu:
-- PR review tối thiểu trước merge;
+A repository should require:
+- minimum PR reviews before merging;
 - required CI status check `verify`;
-- hạn chế force push và tag deletion;
-- bảo vệ release tags;
-- CODEOWNERS review cho `pom.xml`, `.mvn/`, `.github/workflows/` và release scripts;
-- approver độc lập cho publish environment nếu plan hỗ trợ.
+- blocks on force pushes and tag deletions;
+- protection on release tags;
+- CODEOWNERS review for `pom.xml`, `.mvn/`, `.github/workflows/`, and release scripts;
+- independent approvers on publish environments where supported by plan.
 
-Chỉ một kiểm tra YAML trong PR không chống được maintainer bị compromise, nhưng làm giảm rủi ro cấp quyền vô tình.
+Checking YAML inside a PR alone cannot stop a compromised maintainer, yet it prevents accidental privilege escalation.
 
-### 10.3. Publisher approval và race conditions
+### 10.3. Publisher Approvals and Race Conditions
 
-Nếu có nhiều jobs/phát hành cùng GAV:
-- environment chỉ cho deploy một release hợp lệ tại thời điểm cần thiết;
-- dùng concurrency controls theo tag/version;
-- kiểm registry version chưa tồn tại, tránh overwrite;
-- xác minh tag/commit checksum và deploy state;
-- sau timeout/HTTP 409, **không retry cùng version mù quáng**.
+If multiple publish jobs target the same GAV:
+- configure the environment to allow only one valid release deploy at a time;
+- use concurrency groups keyed by tag/version;
+- verify the registry version does not already exist to avoid overwrites;
+- verify tag/commit checksums and deployment state;
+- after a timeout or HTTP 409, **never blindly retry the same version**.
 
-Đặc biệt với Maven Central, released artifacts là immutable. Với GitHub Packages và internal registries, policy có thể khác; tổ chức vẫn nên tránh ghi đè cùng GAV để bảo toàn reproducibility.
+In Maven Central, published artifacts are immutable. In GitHub Packages and internal registries, policies vary; organizations should still forbid overwriting the same GAV to preserve reproducibility.
 
-### 10.4. Không cấp “write-all” chỉ để tránh lỗi 403
+### 10.4. Never Grant `write-all` Just to Fix a 403 Error
 
-Khi `mvn deploy` bị 403, phải phân biệt:
-- `packages: write` thiếu;
-- package registry không cho repository này ghi;
-- `distributionManagement` URL sai;
-- `settings.xml/server/id` không khớp;
-- token bị hạn chế scope/repo;
-- protected environment chưa duyệt;
-- registry yêu cầu credentials khác (Maven Central vs GitHub Packages);
-- version đã tồn tại hoặc bị policy từ chối.
+When `mvn deploy` returns 403, distinguish:
+- missing `packages: write`;
+- package registry denies writes from this repository;
+- wrong `distributionManagement` URL;
+- mismatched `settings.xml/server/id`;
+- token scope/repo restriction;
+- protected environment awaiting approval;
+- registry requires different credentials (Maven Central vs. GitHub Packages);
+- version already exists or violates immutability policy.
 
-**Không giải quyết bằng cách tăng mọi quyền PR và publish lên `write-all`.** Tăng quyền nên có lý do và phạm vi rõ.
+**Never fix it by granting `write-all` to PR and publish workflows.** Permission increases require explicit justification and minimal scope.
 
-## 11. GitLab CI/Jenkins: cùng nguyên tắc nhưng tên quyền khác
+## 11. GitLab CI / Jenkins: Same Principles, Different Permission Names
 
 ### 11.1. GitLab CI
 
-GitLab phân biệt merge request pipeline và tag/release jobs. Các yếu tố cần kiểm:
-- `CI_JOB_TOKEN` có permissions và allowlist riêng, không đồng nghĩa GitHub `GITHUB_TOKEN`;
-- protected branches/tags và protected CI/CD variables;
-- protected environments và deployment approvals;
-- rules chỉ cho job publish chạy ở tag/ref được phép;
-- forked merge requests có chính sách runner/variables khác nhau, nhất là nếu chạy trong parent project.
+GitLab distinguishes merge request pipelines from tag/release jobs. Audit:
+- `CI_JOB_TOKEN` permissions and allowlists (distinct from GitHub's `GITHUB_TOKEN`);
+- protected branches/tags and protected CI/CD variables;
+- protected environments and deployment approvals;
+- `rules` restricting publish jobs to authorized tags/refs;
+- forked merge request runner/variable policies, especially when running in the parent project.
 
-Ví dụ **fragment minh họa về routing jobs**, không phải file đủ deploy:
+**Illustrative routing fragment** (not sufficient for live deploy by itself):
 
 ```yaml
 stages:
@@ -802,193 +802,193 @@ publish-tag:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
 ```
 
-**Fragment trên không đủ an toàn nếu tự đưa vào production:** phải dùng runner image/JDK đúng, protected tag, protected variable/registry credentials, approvals và code verification. Một tag matching regex không chứng minh source đã review.
+**This fragment is unsafe to deploy as-is in production:** add vetted runner images/JDKs, protected tags, protected registry variables/credentials, approvals, and code verification. A tag matching a regex does not prove the source was reviewed.
 
 ### 11.2. Jenkins
 
-Jenkins Multibranch Pipeline thường chạy PR builds từ fork/branch. Nếu Jenkins agent có toàn quyền vào credential store, Docker socket hoặc internal network, PR build rất nguy hiểm. Nên tách:
-- PR verifier agents không có publish credentials;
-- trusted release branch/tag pipeline trên agents được quản lý;
-- Jenkins Credentials Binding chỉ trong publish stage, không dùng chung workspace với PR;
-- lock resource/repository permissions;
-- approvals và audit.
+Jenkins Multibranch Pipelines commonly build PRs from forks/branches. If Jenkins agents hold broad access to credential stores, Docker sockets, or internal networks, PR builds pose severe risk. Separate:
+- PR verifier agents with zero publish credentials;
+- trusted release branch/tag pipelines on controlled agents;
+- Jenkins Credentials Binding scoped strictly to the publish stage, without sharing workspaces with PRs;
+- locked resource/repository permissions;
+- approvals and auditing.
 
-Không khai publisher token trong global environment của Jenkinsfile được PR sửa. Đọc POM và Jenkinsfile từ PR như code không tin cậy khi chạy trên agent.
+Never place publisher tokens in the global environment of a `Jenkinsfile` editable by PRs. Treat PR-modified POMs and Jenkinsfiles as untrusted code when executing on agents.
 
-### 11.3. IDE không mang quyền CI production
+### 11.3. IDEs Do Not Carry Production CI Privileges
 
-Developer chạy `mvn verify` từ IDE (IntelliJ IDEA, Eclipse, VS Code) thường dùng local settings/cache/credentials. Đừng lấy cấu hình IDE local làm mẫu để cấp quyền PR runner:
-- IDE có thể có `~/.m2/settings.xml` chứa server token riêng;
-- IDE đã đăng nhập registry/private Maven mirror;
-- local machine có SSH keys;
-- CI PR phải có credential policy riêng và ít quyền hơn.
+Developers running `mvn verify` inside IDEs (IntelliJ IDEA, Eclipse, VS Code) use local settings, caches, and credentials. Never model PR runner permissions after a local IDE setup:
+- an IDE may use `~/.m2/settings.xml` containing personal server tokens;
+- the IDE may already be logged into private Maven mirrors;
+- local workstations hold SSH keys;
+- CI PRs need a dedicated, far more restricted credential policy.
 
-Nếu PR cần đọc private dependency, cân nhắc tạo **read-only scoped token** cho một registry proxy, không dùng publish token. Chỉ cấp nếu policy chấp nhận chạy untrusted code với quyền đọc này; một số private packages vẫn là dữ liệu nhạy cảm.
+If PRs must read private dependencies, consider a **scoped read-only token** for a proxy repository—never a publish token. Only supply it if policy accepts running untrusted code with read access to those packages, as private packages themselves can be sensitive.
 
-## 12. Các thí nghiệm để kiểm trust boundary
+## 12. Experiments to Test the Trust Boundary
 
-### 12.1. Kiểm tra bản PR không thể deploy
+### 12.1. Verify PRs Cannot Deploy
 
-Tạo PR từ fork sandbox chứa POM/Java files. PR workflow phải:
-1. Chạy `mvn -B -ntp -C clean verify`.
-2. Có 3 tests PASS.
-3. Không có `mvn deploy`.
-4. Không có `packages: write` hoặc `id-token: write`.
-5. Không có release secrets.
-6. Không có quyền Git push/tạo tag.
-7. Không có quyền truy cập self-hosted production runner.
+Open a sandbox fork PR containing the POM and Java files. Confirm the PR workflow:
+1. Runs `mvn -B -ntp -C clean verify`.
+2. Passes 3 tests.
+3. Never runs `mvn deploy`.
+4. Lacks `packages: write` and `id-token: write`.
+5. Has zero release secrets.
+6. Cannot push to Git or create tags.
+7. Cannot access privileged self-hosted production runners.
 
-**Không cần cố tình exfiltrate token để thử**. Dựa trên job permissions, environment configuration và audit/logs không chứa secret. Có thể dùng workflow linter/policy-as-code để kiểm các trường cấu hình.
+**Never attempt actual token exfiltration to test controls.** Audit job permissions, environment configs, and logs for secret absence. Workflow linters/policy-as-code can verify configuration fields.
 
-### 12.2. Chứng minh Maven verify không cần deploy credential
+### 12.2. Prove `mvn verify` Needs No Deploy Credentials
 
-Trên local máy mới hoặc runner sandbox chỉ có public dependency access, chạy:
+On a fresh local machine or sandbox runner with only public dependency access, run:
 
 ```bash
 mvn -B -ntp -C clean verify
 java -cp target/classes dev.example.pipeline.ReportFormatter
 ```
 
-Kết quả Maven PASS, Java stdout `status:ready`. Không có `GITHUB_TOKEN`, JAR vẫn build được. Đây là minh họa **test không đòi secret publish**. Một build không có token vẫn có thể tải public dependencies.
+Maven PASSES and Java prints `status:ready`. Even without `GITHUB_TOKEN`, the JAR builds cleanly. This demonstrates **testing requires no publish secrets**. Unauthenticated builds can still download public dependencies.
 
-### 12.3. Kiểm release tag/POM không khớp
+### 12.3. Test Tag/POM Version Mismatch
 
-Giả sử tag là `v1.0.0` nhưng POM trong tag vẫn là `1.0.0-SNAPSHOT`. Workflow publish sẽ lấy version bằng Maven Help Plugin rồi so:
-- `v1.0.0-SNAPSHOT` khác `v1.0.0`;
-- bước version guard FAIL;
-- `mvn deploy` không được chạy.
+Suppose the tag is `v1.0.0` while the POM in that tag remains `1.0.0-SNAPSHOT`. The publish workflow evaluates the POM version with Maven Help Plugin and checks:
+- `v1.0.0-SNAPSHOT` ≠ `v1.0.0`;
+- the version guard step FAILS;
+- `mvn deploy` never runs.
 
-Đây là guard giúp tránh publish SNAPSHOT như release. Nó **không thay thế** review mã, tag protection hoặc check registry version.
+This guard prevents accidentally publishing a SNAPSHOT as a release. It **does not replace** code reviews, tag protections, or registry version checks.
 
-### 12.4. Kiểm thiếu quyền packages
+### 12.4. Test Missing `packages` Permission
 
-Trên sandbox registry, nếu publish job có `contents: read` nhưng không có `packages: write`, `mvn deploy` tới GitHub Packages thường bị từ chối vì thiếu quyền ghi. Đây là failure đúng của least-privilege policy, **không phải lý do để thêm write permission vào PR job**.
+On a sandbox registry, if the publish job has `contents: read` without `packages: write`, `mvn deploy` to GitHub Packages is denied due to missing write permissions. That is the least-privilege policy working properly, **never a reason to grant write permission to PR jobs**.
 
-Chỉ cần kiểm cấu hình trong một repo sandbox với release được cho phép; không dùng production để tạo lỗi cố ý hay publish một artifact rác.
+Verify this only in an authorized sandbox repository; never intentionally trigger errors or publish junk artifacts in production.
 
-### 12.5. Kiểm reviewer/environment gate
+### 12.5. Test the Reviewer / Environment Gate
 
-Nếu GitHub environment có required reviewers và phù hợp plan:
-- Tạo release tag được bảo vệ trên sandbox.
-- Kích hoạt `release.published`.
-- Confirm publish job chờ approval.
-- Khi chưa approve, không được upload package.
-- Sau approval và verification, upload mới được phép.
+If your GitHub environment supports required reviewers:
+- Create a protected release tag in the sandbox.
+- Trigger `release.published`.
+- Confirm the publish job pauses awaiting approval.
+- Before approval, no package upload occurs.
+- Only after approval and verification does upload proceed.
 
-Không nhầm việc ghi `environment: maven-release` trong YAML với **đã cấu hình required reviewers**: environment name có thể được tạo tự động mà không có protection rules, tùy platform.
+Never confuse writing `environment: maven-release` in YAML with **having required reviewers configured**: environments may be auto-created without protection rules depending on the platform.
 
-## 13. Troubleshooting theo pipeline
+## 13. Pipeline Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Xử lý đúng |
+| Symptom | Common cause | Proper fix |
 | --- | --- | --- |
-| Forked PR không đọc được secret | GitHub cố ý không gửi secrets | Thiết kế PR không cần publisher secret |
-| Forked PR không comment được | Token chỉ đọc | Metadata-only job hoặc bot scoped, không cấp write cho test |
-| PR cần private dependency | Registry chỉ cho credentialed reads | Read-only proxy/token đã review, không dùng deploy token |
-| PR Maven test có hành vi lạ | PR sửa POM/plugins/scripts | Coi code là untrusted, cô lập runner |
-| `pull_request_target` chạy PR head | Pwn request risk | Dùng `pull_request`, không checkout PR under secrets |
-| `workflow_run` tải artifact PR | Artifact poisoning | Không execute artifact trong privileged job |
-| Cache từ PR được publish job restore | Cache poisoning risk | Cache separation, read-only low-trust mode |
-| Publish step 403 | `packages: write`/ACL thiếu | Cấp đúng quyền trong publish job, không PR |
-| Publish step 401 | Maven settings credentials/server ID sai | So `distributionManagement/id` và settings server |
-| Publish 404 | URL repository sai hoặc package scope chưa cho phép | Kiểm OWNER/REPO và ACL |
-| GitHub Packages trả conflict | Version tồn tại/redeploy policy | Kiểm artifact state; dùng new version khi cần |
-| Maven Central không nhận `GITHUB_TOKEN` | Registry identity khác | Dùng Central publisher flow |
-| Publish job có `id-token: write` nhưng cloud fail | OIDC trust/audience/claims sai | Kiểm cloud IAM federation, không tăng quyền PR |
-| Release tag không khớp POM | `-SNAPSHOT` hoặc wrong tag | Chặn publish, tạo release đúng |
-| Publish từ code chưa review | Tag không bảo vệ | Branch/tag ruleset, approvals, provenance |
-| Action checkout/runtime fail | Runner quá cũ | Nâng self-hosted runner, xem action requirements |
-| Java test local PASS nhưng CI fail | JDK/Maven/settings khác | So toolchains và dependencies |
-| Maven install plugin fail | Repo/mirror/cache sai | Phân biệt dependency vs plugin repositories |
-| Upload step test bị skip | Dùng `-DskipTests` hoặc workflow condition | Không publish khi gate chưa đạt |
-| Secret xuất hiện trong log | In env/unsafe debug | Thu hồi token, hạn chế logs và masks |
-| PR chạy trên self-hosted production runner | Runner network/IAM có quyền cao | Tách runner pools, ephemeral isolation |
-| Environment không chờ review | Chưa cấu hình approval/plan không hỗ trợ | Bổ sung protection gate ngoài YAML |
-| Hai publish jobs chạy cùng tag | Thiếu concurrency/idempotency | Lock tag/GAV và kiểm registry |
-| Build chỉ có `verify` nhưng tưởng đã upload | `verify` không chạy deploy | Publish job cần deploy riêng |
-| Token ghi vẫn hoạt động trên PR | Repo/admin settings lỏng hoặc secret injection | Giảm org policy, explicit permissions, audit |
-| Generated JAR từ PR được đưa vào release | Trust boundary giữa jobs bị vượt qua | Rebuild từ trusted tag hoặc verify provenance mạnh |
+| Forked PR cannot read secret | GitHub intentionally withholds secrets | Design PRs without publisher secrets |
+| Forked PR cannot post comments | Token is read-only | Metadata-only job or scoped bot; never grant write to test job |
+| PR needs private dependency | Registry requires authenticated reads | Reviewed read-only proxy/token; never a deploy token |
+| PR Maven test behaves suspiciously | PR edited POM/plugins/scripts | Treat code as untrusted; isolate runner |
+| `pull_request_target` runs PR head | Pwn-request vulnerability | Switch to `pull_request`; never check out PR under secrets |
+| `workflow_run` loads PR artifact | Artifact poisoning risk | Never execute PR artifacts in privileged jobs |
+| Publish job restores PR cache | Cache poisoning risk | Isolate caches; read-only mode on low-trust triggers |
+| Publish step gets 403 | Missing `packages: write`/ACL | Grant permission only in publish job, never PR |
+| Publish step gets 401 | Wrong Maven settings credentials/server ID | Match `distributionManagement/id` and settings server |
+| Publish gets 404 | Wrong repository URL or package scope denied | Check `OWNER/REPO` and ACLs |
+| GitHub Packages returns conflict | Version exists / redeploy blocked | Check artifact state; bump version when needed |
+| Maven Central rejects `GITHUB_TOKEN` | Different registry identity | Use Central publisher flow |
+| Publish has `id-token: write` yet cloud fails | Wrong OIDC trust/audience/claims | Fix cloud IAM federation; never widen PR perms |
+| Release tag mismatches POM | `-SNAPSHOT` or wrong tag | Block publish, cut proper release |
+| Published from unreviewed code | Unprotected tags | Enforce branch/tag rulesets, approvals, provenance |
+| Checkout/action runtime fails | Outdated self-hosted runner | Upgrade runner per action requirements |
+| Java test passes locally, fails on CI | Different JDK/Maven/settings | Align toolchains and dependencies |
+| Maven plugin install fails | Wrong repo/mirror/cache | Distinguish `repositories` vs. `pluginRepositories` |
+| Upload step skipped tests | `-DskipTests` or wrong workflow condition | Never publish if gates didn't pass |
+| Secret appeared in logs | Printed env or unsafe debug flags | Revoke token, restrict logs, improve masking |
+| PR ran on self-hosted prod runner | High-privilege runner network/IAM | Separate runner pools with ephemeral isolation |
+| Environment didn't wait for review | Protection rules unconfigured / unsupported plan | Add external protection gate beyond YAML |
+| Two publish jobs run on same tag | Missing concurrency/idempotency | Lock tag/GAV and verify registry |
+| Build ran `verify` thinking it uploaded | `verify` never runs `deploy` | Publish job needs explicit `deploy` |
+| Write token still active on PRs | Loose repo/admin settings or secret leak | Tighten org policy, explicit permissions, audit |
+| PR-built JAR entered release | Trust boundary crossed between jobs | Rebuild from trusted tag or enforce strong provenance |
 
-## 14. Checklist thiết kế CI Maven an toàn
+## 14. Checklist for Designing Secure Maven CI
 
-### PR verify
+### PR Verify
 
-- [ ] Trigger dùng `pull_request` cho test code PR.
-- [ ] Workflow/job chỉ `contents: read` nếu không cần quyền khác.
-- [ ] Không cấp `packages: write`, `id-token: write` hoặc `contents: write`.
-- [ ] Không truyền repository/cloud/deploy signing secrets vào PR.
-- [ ] Không dùng publisher `settings.xml` trong runner PR.
-- [ ] Không sử dụng `pull_request_target` để checkout và thực thi mã PR.
-- [ ] Maven plugins/POM/scripts được xem là executable, không chỉ data.
-- [ ] Runner ephemeral hoặc cô lập; không có IAM/internal production access.
-- [ ] Cache không cho PR ghi dữ liệu trusted publish job sử dụng thiếu kiểm chứng.
-- [ ] Tests run > 0 và không bị skip tùy tiện.
-- [ ] Required status checks chặn merge khi fail.
-- [ ] Forked PR/admin settings được kiểm và phù hợp chính sách least privilege.
+- [ ] Trigger uses `pull_request` for testing PR code.
+- [ ] Workflow/job specifies only `contents: read` unless more is justified.
+- [ ] Never grant `packages: write`, `id-token: write`, or `contents: write`.
+- [ ] Never pass repository/cloud/deploy signing secrets to PRs.
+- [ ] Never use publisher `settings.xml` on PR runners.
+- [ ] Never use `pull_request_target` to check out and execute PR code.
+- [ ] Treat Maven plugins/POMs/scripts as executable code, not passive data.
+- [ ] Use ephemeral or isolated runners with zero IAM/internal production access.
+- [ ] Prevent PRs from writing cache entries consumed unverified by trusted publish jobs.
+- [ ] Confirm tests run > 0 with no unauthorized skips.
+- [ ] Require status checks to block merges on failure.
+- [ ] Audit forked PR/admin settings to enforce least privilege.
 
 ### Publish
 
-- [ ] Trigger dùng approved release/required protected tag, không trực tiếp từ PR.
-- [ ] Source tag/commit đã được review và có required checks.
-- [ ] Environment bảo vệ, required reviewers hoặc gate tương đương đã cấu hình thực sự.
-- [ ] Chỉ publish job có `packages: write` nếu dùng GitHub Packages.
-- [ ] Không cấp `contents: write` trừ khi job phải tạo Git release/tag.
-- [ ] Chỉ cấp `id-token: write` khi có OIDC trust policy đúng.
-- [ ] `distributionManagement/repository/id` khớp Maven settings server ID.
-- [ ] Token registry/signing key không nằm trong POM, source, logs hoặc PR job.
-- [ ] Release tag `vVERSION` khớp POM version không SNAPSHOT.
-- [ ] `mvn clean deploy` chạy kiểm thử trước upload (hoặc có equivalent verified artifact).
-- [ ] Registry version chưa tồn tại; policy chống overwrite được tuân thủ.
-- [ ] Signing, SBOM, SCA, provenance và artifact metadata theo policy.
-- [ ] Không import untrusted PR artifacts/cache vào job có secrets.
-- [ ] CI logs, approval, tag SHA và artifact checksums được lưu để audit.
-- [ ] Có runbook khi timeout hoặc publish partial; không retry mù.
-- [ ] Quyền publisher token có phạm vi nhỏ và thời hạn ngắn nhất có thể.
+- [ ] Trigger uses approved releases or protected tags, never PRs directly.
+- [ ] Source tag/commit was reviewed and passed required checks.
+- [ ] Protected environments, required reviewers, or equivalent gates are genuinely configured.
+- [ ] Only the publish job receives `packages: write` when targeting GitHub Packages.
+- [ ] Omit `contents: write` unless the job must create Git releases/tags.
+- [ ] Grant `id-token: write` only with a strict OIDC trust policy.
+- [ ] `distributionManagement/repository/id` matches the Maven settings server ID.
+- [ ] Registry tokens and signing keys never appear in POMs, sources, logs, or PR jobs.
+- [ ] Release tag `vVERSION` matches a non-SNAPSHOT POM version.
+- [ ] `mvn clean deploy` runs tests before upload (or promotes an equivalently verified artifact).
+- [ ] Registry version does not yet exist; immutability/no-overwrite policies are honored.
+- [ ] Signing, SBOM, SCA, provenance, and artifact metadata match policy.
+- [ ] Untrusted PR artifacts/caches never enter secret-bearing jobs.
+- [ ] CI logs, approvals, tag SHAs, and artifact checksums are retained for audit.
+- [ ] Runbooks handle timeouts or partial publishes without blind retries.
+- [ ] Publisher tokens carry the smallest scope and shortest lifetime practical.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Vì sao `mvn verify` trên PR nguy hiểm nếu có deploy secret? Vì PR có thể sửa POM/plugins/scripts/test code, khiến Maven thực thi lệnh của người gửi PR trước cả bước deploy.
+**Q1.** Why is `mvn verify` on a PR dangerous if deploy secrets are present? Because a PR can modify POMs/plugins/scripts/tests, executing contributor commands inside Maven long before `deploy`.
 
-**Câu 2.** PR từ fork GitHub mặc định có repository secrets không? Không, thường không; `GITHUB_TOKEN` chỉ đọc. Nhưng repo/org policy có ngoại lệ cần kiểm.
+**Q2.** Do forked GitHub PRs receive repository secrets by default? No, normally not; `GITHUB_TOKEN` is read-only. However, check repo/org policy exceptions.
 
-**Câu 3.** `permissions: contents: read` có ý nghĩa với packages? Các scopes không liệt kê trở thành `none`; không có `packages: write`.
+**Q3.** What does `permissions: contents: read` imply for `packages`? Unlisted scopes default to `none`; `packages: write` is absent.
 
-**Câu 4.** `pull_request_target` có thể an toàn cho việc thêm label không? Có thể, khi xử lý metadata và không chạy PR head code dưới privileged token.
+**Q4.** Can `pull_request_target` be safe for adding labels? Yes, when processing metadata only without running PR head code under a privileged token.
 
-**Câu 5.** `pull_request_target` checkout head PR rồi `mvn test` với secrets có an toàn không? Không; nguy cơ pwn request.
+**Q5.** Is `pull_request_target` checking out PR head and running `mvn test` with secrets safe? No; that creates a pwn-request vulnerability.
 
-**Câu 6.** Vì sao publish workflow cần `packages: write`? Vì Maven Deploy Plugin upload artifacts vào GitHub Packages; read-only token không đủ.
+**Q6.** Why does the publish workflow need `packages: write`? Because Maven Deploy Plugin uploads artifacts to GitHub Packages; a read-only token is insufficient.
 
-**Câu 7.** Có cần `contents: write` để publish package từ tag đã có không? Không, nếu job chỉ checkout và upload registry, `contents: read` là đủ.
+**Q7.** Is `contents: write` needed to publish a package from an existing tag? No; if the job only checks out and uploads to a registry, `contents: read` suffices.
 
-**Câu 8.** Khi nào dùng `id-token: write`? Chỉ trong job cần xin OIDC JWT để đổi lấy quyền cloud/registry thông qua trust policy phù hợp.
+**Q8.** When should `id-token: write` be granted? Only in jobs that request an OIDC JWT to exchange for cloud/registry access via a matching trust policy.
 
-**Câu 9.** `id-token: write` tự cấp quyền AWS Administrator không? Không; IAM/cloud side phải có role/trust policy và scopes riêng.
+**Q9.** Does `id-token: write` automatically grant AWS Administrator rights? No; the cloud/IAM side enforces roles, trust policies, and scopes.
 
-**Câu 10.** Maven lấy deploy credentials từ POM `distributionManagement` không? Không; POM xác định repository URL/id, credentials thường ở `settings.xml`/CI secrets.
+**Q10.** Does Maven read deploy credentials from POM `distributionManagement`? No; the POM declares repository URL/id, while credentials come from `settings.xml`/CI secrets.
 
-**Câu 11.** Nếu `distributionManagement/id=github` nhưng settings server ID là `central`, chuyện gì? Maven không tìm đúng credentials cho repo, deploy có thể fail 401.
+**Q11.** If `distributionManagement/id=github` while the settings server ID is `central`, what happens? Maven fails to match credentials for that repo, and deployment typically fails with 401.
 
-**Câu 12.** Vì sao PR job không cần Maven deploy token để chạy 3 tests? `verify` không upload artifact, chỉ compile/test/package.
+**Q12.** Why doesn't the PR job need a Maven deploy token to run the 3 tests? `verify` uploads no artifacts—it only compiles, tests, and packages.
 
-**Câu 13.** Mốc nào đủ để nói source publish đáng tin? Reviewed source commit/tag, protected rules, required CI checks và approval; chỉ tên tag matching regex chưa đủ.
+**Q13.** What proves a publish source is trustworthy? Reviewed source commit/tag, protection rules, required CI checks, and approvals; a regex-matching tag name alone is insufficient.
 
-**Câu 14.** `workflow_run` sau PR SUCCESS có thể thực thi luôn binary từ PR trong publish job không? Không nên; đó là vượt trust boundary nếu artifact chưa được xác minh.
+**Q14.** Can `workflow_run` after a passing PR immediately execute a PR-built binary inside a publish job? No; that crosses the trust boundary unless the artifact is strongly verified.
 
-**Câu 15.** `persist-credentials: false` có chặn mọi cách lấy GITHUB_TOKEN không? Không; nó chỉ giới hạn việc checkout lưu credentials, không thay job token permissions hoặc environment.
+**Q15.** Does `persist-credentials: false` block all ways of accessing `GITHUB_TOKEN`? No; it only prevents checkout from saving credentials on disk—it does not change job token permissions or env vars.
 
-**Câu 16.** Production actions có nên pin major mutable tag mãi không? Nên cân nhắc pin full commit SHA được kiểm và cập nhật qua review.
+**Q16.** Should production workflows pin mutable major tags indefinitely? Prefer pinning audited full commit SHAs and updating through review.
 
-**Câu 17.** Nếu GitHub Environments không hỗ trợ required reviewers trên plan/repo này, viết `environment: release` đã đủ approval chưa? Chưa; cần kiểm UI và dùng gate tương đương được cho phép.
+**Q17.** If GitHub Environments lacks required reviewers on your plan/repo, is writing `environment: release` enough for approval? No; inspect the UI and enforce an equivalent supported gate.
 
-**Câu 18.** Release từ tag `v1.0.0` nhưng POM `1.0.0-SNAPSHOT` có nên deploy? Không; fail version guard và tạo release hợp lệ mới.
+**Q18.** A release triggers from tag `v1.0.0` while the POM says `1.0.0-SNAPSHOT`—should it deploy? No; fail the version guard and cut a valid release.
 
-**Câu 19.** CI PR có token đọc, nhưng self-hosted runner có IAM quyền production. Đã an toàn chưa? Chưa; runner/network là trust boundary khác.
+**Q19.** A PR CI job has only a read-only GitHub token, yet runs on a self-hosted runner with production IAM permissions. Is it safe? No; the runner and network form a separate trust boundary.
 
-**Câu 20.** `mvn clean deploy` fail sau khi upload timeout, có tự retry same GAV được không? Cần kiểm registry state, tránh double publish/overwrite.
+**Q20.** `mvn clean deploy` fails after an upload timeout—can you blindly retry the same GAV? Check registry state first to avoid partial double-publishing or overwrites.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Hai pipeline Maven cần hai **trust domains** khác nhau:
+Two Maven pipelines require two distinct **trust domains**:
 
 ```text
 Pull request from contributor
@@ -1014,9 +1014,9 @@ Scoped registry credentials / packages: write
 mvn clean deploy -> release artifact -> audit
 ```
 
-**Quy tắc dễ nhớ:** Một PR cần được **kiểm chứng**, không cần được **ủy quyền phát hành**. Một release cần được **ủy quyền phát hành**, nhưng chỉ sau khi code/tag đã được kiểm soát và kiểm thử. Với GitHub Actions, dùng `pull_request` + `contents: read` cho PR, tách `release.published` + protected environment + `packages: write` cho Maven registry. Không để thay đổi trong PR kéo theo quyền ghi, ký artifact hay truy cập bí mật production.
+**Rule of thumb:** a PR needs to be **verified**, not **authorized to publish**. A release needs **authorization to publish**, only after code and tags have been reviewed and tested. In GitHub Actions, pair `pull_request` + `contents: read` for PRs, and separate `release.published` + protected environments + `packages: write` for the Maven registry. Never let PR edits inherit write permissions, signing keys, or production secrets.
 
-### Tài liệu chính thức để đối chiếu
+### Official References for Verification
 
 - [GitHub Actions — Events that trigger workflows, PR from forks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
 - [GitHub Actions — Workflow syntax and GITHUB_TOKEN permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)

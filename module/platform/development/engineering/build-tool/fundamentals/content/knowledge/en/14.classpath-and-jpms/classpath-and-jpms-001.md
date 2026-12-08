@@ -1,18 +1,18 @@
-# Classpath là gì và cách JVM tìm lớp từ thư mục hoặc JAR
+# What the Classpath Is and How the JVM Finds Classes from Directories or JARs
 
-Khi chạy một chương trình Java, JVM cần tìm được các lớp mà chương trình sử dụng. Một lớp có thể nằm trong thư mục chứa các file `.class` đã biên dịch, trong một file JAR, hoặc trong một thư viện được build tool đưa vào môi trường chạy. Danh sách các vị trí mà Java dùng để tìm lớp và tài nguyên được gọi là **classpath**.
+When running a Java program, the JVM needs to locate the classes that the program uses. A class may reside in a directory containing compiled `.class` files, in a JAR file, or in a library added to the runtime environment by a build tool. The list of locations that Java uses to search for classes and resources is called the **classpath**.
 
-Classpath là một phần quan trọng của môi trường biên dịch và chạy Java. Nếu một thư viện có trong compile classpath nhưng thiếu trong runtime classpath, mã nguồn có thể biên dịch thành công nhưng ứng dụng lại lỗi khi chạy. Nếu khai báo sai thư mục gốc, JVM có thể không tìm thấy lớp dù file `.class` đang tồn tại trên ổ đĩa. Nếu có nhiều JAR chứa cùng một lớp, kết quả còn có thể phụ thuộc vào thứ tự classpath và cách class loader nạp lớp.
+The classpath is a critical part of the Java compilation and execution environment. If a library is present on the compile classpath but missing from the runtime classpath, the source code may compile successfully yet the application will fail at runtime. If the wrong root directory is declared, the JVM may fail to find a class even though the `.class` file exists on disk. If multiple JARs contain the same class, the outcome can also depend on classpath order and how the class loader loads classes.
 
-## 1. Classpath là gì?
+## 1. What is the classpath?
 
-Classpath là danh sách các vị trí mà Java class loader có thể sử dụng để tìm bytecode và tài nguyên. Mỗi phần tử của danh sách thường là:
+The classpath is a list of locations that a Java class loader can use to find bytecode and resources. Each element in the list is typically:
 
-- Một thư mục gốc chứa cây thư mục package và các file `.class`.
-- Một file JAR chứa các lớp và tài nguyên.
-- Một file ZIP có cấu trúc phù hợp để được dùng như classpath entry.
+- A root directory containing a package directory tree and `.class` files.
+- A JAR file containing classes and resources.
+- A ZIP file with an appropriate structure to be used as a classpath entry.
 
-Ví dụ một chương trình có cấu trúc:
+For example, consider a program with the following structure:
 
 ```text
 my-app/
@@ -25,20 +25,20 @@ my-app/
     └── helper.jar
 ```
 
-Classpath có thể gồm hai entry:
+The classpath may consist of two entries:
 
 ```text
 out/classes
 libs/helper.jar
 ```
 
-Entry đầu tiên là thư mục chứa lớp ứng dụng. Entry thứ hai là JAR chứa thư viện phụ trợ.
+The first entry is the directory containing the application classes. The second entry is a JAR containing a supporting library.
 
-Classpath không phải là danh sách file `.java`. JVM chạy bytecode đã được biên dịch. Khi biên dịch, `javac` cũng nhận classpath để tìm những lớp mà mã nguồn tham chiếu.
+The classpath is not a list of `.java` files. The JVM executes compiled bytecode. During compilation, `javac` also accepts a classpath to locate classes referenced by the source code.
 
-## 2. Từ tên lớp đến đường dẫn file
+## 2. From class name to file path
 
-Java nhận diện một lớp thông thường bằng tên nhị phân (*binary name*). Ví dụ:
+Java identifies an ordinary class by its binary name. For example:
 
 ```java
 package com.example;
@@ -50,13 +50,13 @@ public class Main {
 }
 ```
 
-Tên lớp đầy đủ là:
+The fully qualified class name is:
 
 ```text
 com.example.Main
 ```
 
-Khi tìm lớp này trong classpath, tên package được chuyển thành đường dẫn thư mục và tên lớp thành tên file `.class`:
+When searching for this class on the classpath, the package name is converted into a directory path and the class name becomes the `.class` file name:
 
 ```text
 com.example.Main
@@ -65,79 +65,79 @@ com.example.Main
 com/example/Main.class
 ```
 
-Nếu classpath entry là `out/classes`, class loader tìm:
+If the classpath entry is `out/classes`, the class loader looks for:
 
 ```text
 out/classes/com/example/Main.class
 ```
 
-Nếu classpath entry là `libs/application.jar`, JAR phải chứa entry:
+If the classpath entry is `libs/application.jar`, the JAR must contain the entry:
 
 ```text
 com/example/Main.class
 ```
 
-Điểm cần nhớ: classpath trỏ đến **thư mục gốc của cây package**, không trỏ trực tiếp đến thư mục package chứa file `.class`.
+Key point to remember: the classpath points to the **root directory of the package tree**, not directly to the package directory containing the `.class` file.
 
-Ví dụ, nếu file nằm ở:
+For example, if the file is located at:
 
 ```text
 build/classes/java/main/com/example/Main.class
 ```
 
-thì classpath entry là:
+then the classpath entry is:
 
 ```text
 build/classes/java/main
 ```
 
-Không phải:
+Not:
 
 ```text
 build/classes/java/main/com/example
 ```
 
-Nếu trỏ đến thư mục package `com/example`, class loader sẽ tiếp tục tìm `com/example/Main.class` bên dưới nó và không tìm thấy lớp theo tên `com.example.Main`.
+If it points to the `com/example` package directory, the class loader will look for `com/example/Main.class` beneath it and fail to find the class named `com.example.Main`.
 
-## 3. Class loader tìm lớp như thế nào?
+## 3. How does a class loader find classes?
 
-JVM sử dụng các class loader để nạp định nghĩa lớp vào runtime. Trong ứng dụng Java thông thường, class loader ứng dụng (*application/system class loader*) có thể tìm lớp và tài nguyên từ classpath của ứng dụng. Class loader cũng có thể ủy quyền việc tìm kiếm cho class loader cha theo mô hình delegation.
+The JVM uses class loaders to load class definitions into the runtime. In a typical Java application, the application class loader (*application/system class loader*) can search for classes and resources from the application's classpath. A class loader can also delegate the lookup to its parent class loader under the delegation model.
 
-Quy trình khái quát:
+General process:
 
 ```text
-Ứng dụng cần lớp com.example.Main
+Application needs class com.example.Main
              |
              v
-      Class loader nhận yêu cầu
+    Class loader receives request
              |
              v
-   Kiểm tra lớp đã được nạp chưa
+  Check if class is already loaded
              |
              v
-   Ủy quyền theo class-loader hierarchy
+  Delegate along class-loader hierarchy
              |
              v
-  Tìm định nghĩa lớp từ các nguồn được quản lý
+ Search for class definition from managed sources
              |
        +-----+-----+
        |           |
-    Tìm thấy    Không tìm thấy
+     Found     Not found
        |           |
        v           v
-  Nạp và liên kết  Báo lỗi phù hợp
+ Load and link   Report appropriate error
        |
        v
-  JVM thực thi bytecode
+  JVM executes bytecode
 ```
 
-Với các class loader tích hợp thông thường, cơ chế parent delegation thường được dùng: class loader con hỏi class loader cha trước, rồi mới tìm ở các nguồn do nó quản lý. Cơ chế này giúp những lớp nền tảng và lớp đã được nạp ở cấp cha có tính nhất quán trong phạm vi loader hierarchy.
+With standard built-in class loaders, parent delegation is typically used: a child class loader asks its parent class loader first before searching the sources it manages itself. This mechanism helps ensure that platform classes and classes already loaded at the parent level remain consistent within the loader hierarchy.
 
-Không nên hiểu rằng JVM luôn quét mọi thư mục và JAR từ đầu cho mỗi lần dùng lớp. Class loader quản lý quá trình nạp và lưu lớp đã nạp; lớp thường chỉ được nạp khi cần. Ngoài class loader mặc định, ứng dụng hoặc framework còn có thể tạo class loader riêng để nạp plugin, ứng dụng con hoặc thành phần cách ly.
+Do not assume that the JVM always scans every directory and JAR from scratch on every use of a class. The class loader manages loading and caches already-loaded classes; a class is normally loaded only when needed. Beyond the default class loaders, an application or framework can also create custom class loaders to load plugins, sub-applications, or isolated components.
 
-## 4. Classpath gồm nhiều entry và thứ tự tìm kiếm
+## 4. Multi-entry classpaths and search order
 
-Một classpath có thể gồm nhiều thư mục và JAR:
+A classpath can contain multiple directories and JARs:
 
 ```text
 out/classes
@@ -146,131 +146,131 @@ libs/json.jar
 libs/database-driver.jar
 ```
 
-Khi một lớp chưa được nạp cần được tìm từ classpath của cùng class loader, thứ tự entry có thể ảnh hưởng đến kết quả. Nếu hai entry cùng chứa một lớp có cùng binary name, lớp được tìm thấy trước theo quy tắc của loader sẽ được sử dụng.
+When an unloaded class needs to be found from the classpath of the same class loader, entry order can affect the result. If two entries both contain a class with the same binary name, the class found first according to the loader's rules will be used.
 
-Ví dụ:
+For example:
 
 ```text
 classpath = old-library.jar : new-library.jar
 ```
 
-Giả sử cả hai JAR đều chứa:
+Suppose both JARs contain:
 
 ```text
 com/example/util/Formatter.class
 ```
 
-Nếu loader tìm thấy lớp trong `old-library.jar` trước, ứng dụng có thể dùng định nghĩa cũ dù `new-library.jar` cũng nằm trong classpath.
+If the loader finds the class in `old-library.jar` first, the application may use the old definition even though `new-library.jar` is also on the classpath.
 
-Đây là một nguyên nhân phổ biến của lỗi khó hiểu sau khi nâng cấp thư viện: build file có thể đã thêm JAR mới nhưng vẫn còn một JAR cũ xuất hiện trước trong classpath.
+This is a common cause of confusing errors after upgrading a library: the build file may have added the new JAR while an old JAR still appears earlier on the classpath.
 
-### Tránh hai thư viện chứa cùng một lớp
+### Avoid having two libraries contain the same class
 
-Hai dependency không nên cùng đóng gói một binary class nếu không có chủ đích rõ ràng. Các tình huống này có thể gây:
+Two dependencies should not package the same binary class without an explicit reason. These situations can cause:
 
-- Chạy nhầm implementation cũ.
-- Lỗi `NoSuchMethodError` khi mã được biên dịch với API mới nhưng runtime nạp lớp cũ.
-- Hành vi không nhất quán giữa môi trường phát triển và CI do thứ tự dependency khác nhau.
-- Lỗi liên quan đến kiểu dữ liệu hoặc serialization khi các thành phần không cùng phiên bản.
+- Running the wrong old implementation.
+- `NoSuchMethodError` when code is compiled against the new API but the runtime loads the old class.
+- Inconsistent behavior between development environments and CI due to differing dependency order.
+- Type or serialization errors when components have mismatched versions.
 
-Khi nghi ngờ trùng lớp, hãy kiểm tra nội dung các JAR và dependency graph thay vì chỉ thêm JAR mới vào đầu hoặc cuối classpath.
+When duplicate classes are suspected, inspect the contents of the JARs and the dependency graph rather than simply prepending or appending the new JAR to the classpath.
 
-## 5. Phân cách các entry theo hệ điều hành
+## 5. Separating entries by operating system
 
-Giá trị classpath là một danh sách đường dẫn. Ký tự phân cách khác nhau theo hệ điều hành:
+A classpath value is a list of paths. The separator character differs by operating system:
 
-| Hệ điều hành | Ký tự phân cách |
+| Operating system | Separator character |
 |---|---|
-| Windows | Dấu chấm phẩy `;` |
-| Linux | Dấu hai chấm `:` |
-| macOS | Dấu hai chấm `:` |
+| Windows | Semicolon `;` |
+| Linux | Colon `:` |
+| macOS | Colon `:` |
 
-Ví dụ Windows:
+Windows example:
 
 ```powershell
 java -cp "out\classes;libs\helper.jar" com.example.Main
 ```
 
-Ví dụ Linux/macOS:
+Linux/macOS example:
 
 ```bash
 java -cp "out/classes:libs/helper.jar" com.example.Main
 ```
 
-Nếu đường dẫn có dấu cách, hãy đặt toàn bộ giá trị classpath trong dấu ngoặc kép để shell truyền nó thành một đối số. Cần dùng đúng ký tự phân cách của môi trường đang chạy; dấu `:` không phải dấu phân cách classpath trên Windows.
+If a path contains spaces, wrap the entire classpath value in quotes so the shell passes it as a single argument. Be sure to use the separator appropriate for the running environment; `:` is not a classpath separator on Windows.
 
-## 6. Dùng `-cp` hoặc `-classpath` khi chạy Java
+## 6. Using `-cp` or `-classpath` when running Java
 
-Java launcher cho phép chỉ định classpath bằng tùy chọn `-cp` hoặc `-classpath`. Hai tùy chọn này tương đương.
+The Java launcher allows specifying the classpath with either `-cp` or `-classpath`. These two options are equivalent.
 
-Ví dụ:
+Example:
 
 ```bash
 java -cp out/classes com.example.Main
 ```
 
-Lệnh yêu cầu Java tìm lớp chính `com.example.Main` trong `out/classes` và các nguồn classpath được chỉ định.
+The command tells Java to look for the main class `com.example.Main` in `out/classes` and the specified classpath sources.
 
-Nếu ứng dụng cần thêm JAR:
+If the application needs an additional JAR:
 
 ```bash
 java -cp "out/classes:libs/helper.jar" com.example.Main
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java -cp "out\classes;libs\helper.jar" com.example.Main
 ```
 
-Khi có nhiều dependency, có thể liệt kê từng JAR hoặc dùng wildcard cho các JAR trực tiếp trong một thư mục.
+When there are many dependencies, you can list each JAR individually or use a wildcard for JARs directly inside a directory.
 
-### Wildcard cho thư mục chứa JAR
+### Wildcard for a directory containing JARs
 
-Java launcher hỗ trợ wildcard `*` trong classpath để đưa tất cả file JAR trong một thư mục vào danh sách:
+The Java launcher supports the `*` wildcard in the classpath to include all JAR files in a directory in the list:
 
 ```bash
 java -cp "out/classes:libs/*" com.example.Main
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java -cp "out\classes;libs\*" com.example.Main
 ```
 
-Wildcard này áp dụng cho các JAR trực tiếp trong thư mục `libs`, không tự quét đệ quy các thư mục con. Thứ tự các JAR được mở rộng từ wildcard không nên được dùng làm cơ chế chọn phiên bản. Nếu nhiều JAR có lớp trùng nhau, hãy loại bỏ xung đột hoặc khai báo classpath tường minh.
+This wildcard applies to JARs directly inside the `libs` directory; it does not recursively scan subdirectories. The order in which JARs are expanded from a wildcard should not be relied upon as a version-selection mechanism. If multiple JARs have duplicate classes, eliminate the conflict or declare the classpath explicitly.
 
-## 7. Biến môi trường CLASSPATH
+## 7. The CLASSPATH environment variable
 
-Java launcher có thể nhận classpath mặc định từ biến môi trường `CLASSPATH` khi lệnh không chỉ định `-cp` hoặc `-classpath`. Nếu biến này không được đặt, classpath mặc định của user thường là thư mục hiện tại (`.`).
+The Java launcher can pick up a default classpath from the `CLASSPATH` environment variable when the command does not specify `-cp` or `-classpath`. If this variable is not set, the default user classpath is usually the current directory (`.`).
 
-Ví dụ trên PowerShell:
+Example on PowerShell:
 
 ```powershell
 $env:CLASSPATH = 'out\classes;libs\helper.jar'
 java com.example.Main
 ```
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ```bash
 export CLASSPATH="out/classes:libs/helper.jar"
 java com.example.Main
 ```
 
-Tuy nhiên, cấu hình classpath toàn cục qua biến môi trường dễ làm các dự án ảnh hưởng lẫn nhau. Một terminal có thể mang giá trị cũ khiến chương trình chạy được trên máy cá nhân nhưng không chạy được ở terminal hoặc CI khác.
+However, configuring the classpath globally via an environment variable makes it easy for projects to interfere with one another. A terminal may retain a stale value, causing a program to run on a personal machine but fail in another terminal or on CI.
 
-Trong script chạy ứng dụng, nên chỉ định classpath rõ bằng `-cp`, hoặc để build tool tạo runtime classpath. Cách này giúp người đọc biết chính xác ứng dụng cần những thư viện nào.
+In application launch scripts, it is best to specify the classpath explicitly with `-cp`, or let the build tool construct the runtime classpath. This approach makes it clear to readers exactly which libraries the application requires.
 
-## 8. Biên dịch và chạy chương trình với classpath
+## 8. Compiling and running a program with the classpath
 
-Classpath có hai vai trò thường gặp:
+The classpath has two common roles:
 
-- Khi biên dịch, `javac` dùng classpath để tìm những lớp mà source code tham chiếu.
-- Khi chạy, Java launcher truyền classpath cho môi trường chạy để class loader tìm lớp và tài nguyên.
+- During compilation, `javac` uses the classpath to find classes referenced by the source code.
+- At runtime, the Java launcher passes the classpath to the runtime environment so the class loader can locate classes and resources.
 
-Giả sử project có cấu trúc:
+Suppose a project has the following structure:
 
 ```text
 sample/
@@ -281,7 +281,7 @@ sample/
 └── out/
 ```
 
-Mã nguồn `Main.java` sử dụng một lớp trong `helper.jar`:
+The `Main.java` source code uses a class from `helper.jar`:
 
 ```java
 package com.example;
@@ -295,28 +295,28 @@ public class Main {
 }
 ```
 
-### Biên dịch trên Linux/macOS
+### Compiling on Linux/macOS
 
 ```bash
 mkdir -p out/classes
 javac -cp libs/helper.jar -d out/classes src/com/example/Main.java
 ```
 
-`-cp` cung cấp JAR cần thiết cho compiler. `-d` chỉ định thư mục lưu lớp đã biên dịch. Vì `Main` thuộc package `com.example`, file kết quả nằm ở:
+`-cp` provides the JAR required by the compiler. `-d` specifies the directory to store compiled classes. Because `Main` belongs to package `com.example`, the resulting file is placed at:
 
 ```text
 out/classes/com/example/Main.class
 ```
 
-### Chạy trên Linux/macOS
+### Running on Linux/macOS
 
 ```bash
 java -cp "out/classes:libs/helper.jar" com.example.Main
 ```
 
-Runtime classpath cần chứa cả lớp ứng dụng đã biên dịch lẫn thư viện mà ứng dụng sử dụng.
+The runtime classpath needs to contain both the compiled application classes and the libraries the application uses.
 
-### Biên dịch và chạy trên Windows PowerShell
+### Compiling and running on Windows PowerShell
 
 ```powershell
 New-Item -ItemType Directory -Force out\classes | Out-Null
@@ -324,17 +324,17 @@ javac -cp "libs\helper.jar" -d "out\classes" "src\com\example\Main.java"
 java -cp "out\classes;libs\helper.jar" com.example.Main
 ```
 
-Việc biên dịch thành công không đảm bảo lệnh chạy sẽ thành công nếu runtime classpath thiếu JAR. Hai classpath có thể giống nhau, nhưng không bắt buộc phải giống: compiler có thể cần annotation processor hoặc thư viện chỉ dùng lúc biên dịch; runtime cần những thư viện thực sự cần để thực thi.
+Successful compilation does not guarantee the run command will succeed if the runtime classpath is missing a JAR. The two classpaths may be identical, but they do not have to be: the compiler may need annotation processors or compile-only libraries, while runtime needs the libraries actually required for execution.
 
-## 9. Đóng gói lớp vào JAR
+## 9. Packaging classes into a JAR
 
-Một JAR là archive chứa lớp và tài nguyên theo cấu trúc đường dẫn. Ví dụ, từ thư mục `out/classes`, có thể tạo JAR:
+A JAR is an archive containing classes and resources organized by path structure. For example, from the `out/classes` directory, you can create a JAR:
 
 ```bash
 jar --create --file app.jar -C out/classes .
 ```
 
-JAR tạo ra có thể chứa:
+The resulting JAR may contain:
 
 ```text
 app.jar
@@ -345,50 +345,50 @@ app.jar
         └── Main.class
 ```
 
-Khi đưa `app.jar` vào classpath:
+When putting `app.jar` on the classpath:
 
 ```bash
 java -cp app.jar com.example.Main
 ```
 
-Class loader có thể tìm `com/example/Main.class` bên trong JAR.
+The class loader can locate `com/example/Main.class` inside the JAR.
 
-Có thể kiểm tra nội dung JAR bằng:
+You can inspect the contents of a JAR with:
 
 ```bash
 jar --list --file app.jar
 ```
 
-Lệnh này hữu ích khi nghi ngờ JAR thiếu lớp hoặc cấu trúc package bên trong không đúng.
+This command is useful when you suspect a JAR is missing classes or has an incorrect internal package structure.
 
-## 10. Khác biệt giữa `-cp` và `-jar`
+## 10. Differences between `-cp` and `-jar`
 
-Java launcher hỗ trợ hai kiểu khởi chạy phổ biến:
+The Java launcher supports two common launch modes:
 
-**Chạy lớp chính với classpath tường minh:**
+**Running a main class with an explicit classpath:**
 
 ```bash
 java -cp "app.jar:libs/helper.jar" com.example.Main
 ```
 
-Bạn chỉ rõ tên lớp chính và toàn bộ classpath cần dùng.
+You explicitly specify the main class name and the entire classpath to use.
 
-**Chạy JAR có manifest:**
+**Running a JAR with a manifest:**
 
 ```bash
 java -jar app.jar
 ```
 
-Trong trường hợp này, manifest của JAR cần khai báo `Main-Class`, ví dụ:
+In this case, the JAR's manifest needs to declare `Main-Class`, for example:
 
 ```text
 Manifest-Version: 1.0
 Main-Class: com.example.Main
 ```
 
-Khi dùng `-jar`, Java launcher lấy lớp chính từ manifest. Các thiết lập user classpath khác như `-cp` không được dùng để bổ sung classpath cho kiểu khởi chạy này. Nếu ứng dụng cần JAR phụ trợ, manifest có thể khai báo thuộc tính `Class-Path`, hoặc ứng dụng phải được đóng gói theo một cách phân phối có chứa và nạp các dependency đó.
+When using `-jar`, the Java launcher reads the main class from the manifest. Other user classpath settings such as `-cp` are not used to supplement the classpath for this launch mode. If the application needs supporting JARs, the manifest can declare the `Class-Path` attribute, or the application must be packaged in a distribution format that includes and loads those dependencies.
 
-Ví dụ manifest có dependency tương đối:
+Example of a manifest with relative dependencies:
 
 ```text
 Manifest-Version: 1.0
@@ -396,7 +396,7 @@ Main-Class: com.example.Main
 Class-Path: libs/helper.jar libs/logging.jar
 ```
 
-Các URL trong manifest `Class-Path` được phân giải tương đối với vị trí JAR chứa manifest. Vì vậy, nếu `app.jar` nằm ở thư mục gốc và helper nằm trong `libs/`, cấu trúc phân phối cần giữ đúng đường dẫn:
+The URLs in the manifest `Class-Path` are resolved relative to the location of the JAR containing the manifest. Therefore, if `app.jar` is at the root directory and the helpers are in `libs/`, the distribution structure must preserve the corresponding paths:
 
 ```text
 distribution/
@@ -406,11 +406,11 @@ distribution/
     └── logging.jar
 ```
 
-Nếu di chuyển JAR mà không di chuyển các dependency theo cấu trúc tương ứng, launcher có thể không tìm thấy chúng.
+If you move the JAR without moving the dependencies in the corresponding structure, the launcher may fail to find them.
 
-## 11. JAR lồng bên trong JAR không tự động có trên classpath
+## 11. Nested JARs inside a JAR are not automatically on the classpath
 
-Một JAR có thể chứa một JAR khác như một file tài nguyên:
+One JAR can contain another JAR as a resource file:
 
 ```text
 application.jar
@@ -419,27 +419,27 @@ application.jar
     └── helper.jar
 ```
 
-Classpath chuẩn không tự động mở `application.jar`, tìm các file JAR lồng trong đó rồi thêm chúng vào classpath. Nó chỉ xử lý các classpath entry được cung cấp theo cơ chế mà launcher/class loader hỗ trợ.
+The standard classpath does not automatically open `application.jar`, find JAR files nested inside it, and add them to the classpath. It only processes classpath entries provided through mechanisms supported by the launcher and class loader.
 
-Để phân phối ứng dụng với dependency, có thể:
+To distribute an application with its dependencies, you can:
 
-- Phân phối JAR ứng dụng cùng thư mục `libs/` và khai báo manifest `Class-Path`.
-- Tạo một JAR hợp nhất (*fat JAR* hoặc *uber JAR*) chứa lớp ứng dụng và lớp dependency theo cấu trúc phù hợp.
-- Dùng plugin hoặc launcher framework có khả năng nạp các JAR lồng theo cơ chế riêng.
-- Để build tool hoặc hệ thống triển khai tạo runtime classpath và khởi chạy ứng dụng.
+- Distribute the application JAR alongside a `libs/` directory and declare the manifest `Class-Path`.
+- Build a unified JAR (*fat JAR* or *uber JAR*) containing the application classes and dependency classes in an appropriate structure.
+- Use a plugin or launcher framework capable of loading nested JARs via its own mechanism.
+- Let a build tool or deployment system construct the runtime classpath and launch the application.
 
-Không nên giả định chỉ cần copy các JAR vào `application.jar/libs/` là Java launcher có thể tìm thấy chúng.
+Do not assume that simply copying JARs into `application.jar/libs/` allows the Java launcher to find them.
 
-## 12. Tìm tài nguyên trên classpath
+## 12. Finding resources on the classpath
 
-Classpath không chỉ phục vụ tìm `.class`. Class loader còn có thể tìm tài nguyên như:
+The classpath is not only for finding `.class` files. A class loader can also locate resources such as:
 
 - `application.properties`.
-- File JSON hoặc XML mẫu.
-- Template HTML.
-- Ảnh, schema hoặc dữ liệu tĩnh.
+- Sample JSON or XML files.
+- HTML templates.
+- Images, schemas, or static data.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 out/classes/
@@ -448,7 +448,7 @@ out/classes/
     └── application.properties
 ```
 
-Ứng dụng có thể đọc tài nguyên qua class loader:
+The application can read the resource through a class loader:
 
 ```java
 import java.io.InputStream;
@@ -462,219 +462,219 @@ public class ConfigLoader {
 }
 ```
 
-Đường dẫn truyền vào `ClassLoader.getResourceAsStream` được tính từ gốc classpath, thường không bắt đầu bằng dấu `/`.
+The path passed to `ClassLoader.getResourceAsStream` is resolved from the classpath root and typically does not start with `/`.
 
-`Class.getResource(...)` có quy tắc hơi khác:
+`Class.getResource(...)` has slightly different rules:
 
 ```java
-// Đường dẫn tuyệt đối từ classpath root
+// Absolute path from the classpath root
 var rootResource = ConfigLoader.class.getResource("/config/application.properties");
 
-// Đường dẫn tương đối với package của ConfigLoader
+// Relative path to ConfigLoader's package
 var packageResource = ConfigLoader.class.getResource("application.properties");
 ```
 
-Với đường dẫn bắt đầu bằng `/`, `Class.getResource` tìm từ root. Không có `/` thì đường dẫn được tính tương đối với package của lớp gọi.
+With a leading `/`, `Class.getResource` searches from the root. Without `/`, the path is resolved relative to the calling class's package.
 
-Nếu tài nguyên không có trong thư mục/JAR thuộc classpath runtime, kết quả có thể là `null`. Một lỗi thường gặp là file nằm trong `src/main/resources` nhưng quá trình build không đưa nó vào output directory hoặc JAR.
+If the resource is not present in any directory or JAR on the runtime classpath, the result may be `null`. A common mistake is having a file in `src/main/resources` that the build process fails to copy into the output directory or JAR.
 
-## 13. Classpath trong Maven và Gradle
+## 13. Classpath in Maven and Gradle
 
-Khi sử dụng build tool, thông thường không cần tự ghép danh sách JAR bằng tay. Plugin Java và dependency configurations tạo classpath phù hợp cho từng công việc.
+When using a build tool, you usually do not assemble the JAR list manually. Java plugins and dependency configurations construct the appropriate classpath for each task.
 
-### Gradle: compile classpath và runtime classpath
+### Gradle: compile classpath and runtime classpath
 
-Với plugin Java, các configuration thường gặp:
+With the Java plugin, common configurations include:
 
-- `compileClasspath`: dependency cần khi biên dịch mã nguồn chính.
-- `runtimeClasspath`: dependency cần khi chạy ứng dụng hoặc thành phần chính.
-- `testCompileClasspath`: dependency cần khi biên dịch mã kiểm thử.
-- `testRuntimeClasspath`: dependency cần khi chạy kiểm thử.
+- `compileClasspath`: dependencies needed when compiling the main source code.
+- `runtimeClasspath`: dependencies needed when running the main application or component.
+- `testCompileClasspath`: dependencies needed when compiling test code.
+- `testRuntimeClasspath`: dependencies needed when running tests.
 
-Có thể xem dependency graph:
+You can inspect the dependency graph:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Đầu ra của các task như `compileJava` và `test` được cấu hình từ các source set và dependency configuration tương ứng. Nếu tự tạo task chạy Java, nên dùng runtime classpath provider của source set hoặc application plugin thay vì tự quét thư mục `libs`.
+The inputs/outputs of tasks like `compileJava` and `test` are wired from the corresponding source sets and dependency configurations. If you create a custom task to run Java, use the runtime classpath provider from the source set or the application plugin rather than manually scanning a `libs` directory.
 
 ### Maven: dependency classpath
 
-Maven Compiler Plugin sử dụng dependency phù hợp để biên dịch. Các plugin chạy ứng dụng hoặc kiểm thử cũng xây dựng classpath theo scope/configuration. Có thể xem dependency graph bằng:
+The Maven Compiler Plugin uses the appropriate dependencies for compilation. Plugins that run the application or tests also construct classpaths based on scopes and configurations. You can view the dependency graph with:
 
 ```bash
 mvn dependency:tree
 ```
 
-Nếu cần in classpath thực tế để phục vụ một script, Maven Dependency Plugin có goal `build-classpath`, ví dụ:
+If you need to print the actual classpath for a script, the Maven Dependency Plugin provides the `build-classpath` goal, for example:
 
 ```bash
 mvn dependency:build-classpath -Dmdep.outputFile=target/classpath.txt
 ```
 
-Kết quả có thể được dùng để chẩn đoán hoặc tích hợp với công cụ khác. Trong ứng dụng bình thường, nên để Maven plugin hoặc packaging plugin quản lý cách chạy và phân phối dependency.
+The output can be used for diagnostics or integration with other tools. In a normal application, let Maven plugins or packaging plugins manage how dependencies are run and distributed.
 
-## 14. Classpath và module path trong JPMS
+## 14. Classpath and module path in JPMS
 
-Từ Java 9, Java Platform Module System (JPMS) bổ sung khái niệm module path. Classpath và module path đều có thể cung cấp lớp cho ứng dụng, nhưng chúng có ngữ nghĩa khác nhau.
+Starting in Java 9, the Java Platform Module System (JPMS) introduced the concept of the module path. Both the classpath and the module path can supply classes to an application, but they have different semantics.
 
 | Classpath | Module path |
 |---|---|
-| Cung cấp lớp và tài nguyên theo mô hình classpath truyền thống | Cung cấp các module được nhận diện theo module descriptor hoặc quy tắc automatic module |
-| Lớp ứng dụng thường thuộc unnamed module của class loader | Các lớp thuộc named module hoặc automatic module |
-| Không áp dụng đầy đủ ranh giới `exports`/`requires` như named modules | JPMS kiểm tra quan hệ module, exports và readability |
-| Khởi chạy lớp chính phổ biến với `-cp` | Có thể khởi chạy module với `--module-path` và `--module` |
+| Supplies classes and resources using the traditional classpath model | Supplies modules identified by a module descriptor or automatic module rules |
+| Application classes typically belong to the class loader's unnamed module | Classes belong to a named module or an automatic module |
+| Does not enforce full `exports`/`requires` boundaries like named modules | JPMS checks module relationships, exports, and readability |
+| Main class commonly launched with `-cp` | Modules can be launched with `--module-path` and `--module` |
 
-Ví dụ classpath:
+Classpath example:
 
 ```bash
 java -cp "app.jar:libs/*" com.example.Main
 ```
 
-Ví dụ module path:
+Module path example:
 
 ```bash
 java --module-path mods -m com.example.app/com.example.Main
 ```
 
-Với module path, module thường có `module-info.java` hoặc được nhận diện theo cơ chế automatic module. Không nên nhầm `--module-path` với `-cp`: cách Java tìm và kiểm tra lớp trong hai mô hình khác nhau.
+With the module path, modules usually have a `module-info.java` or are recognized via the automatic module mechanism. Do not confuse `--module-path` with `-cp`: the way Java locates and validates classes differs between the two models.
 
-Một ứng dụng cũ có thể tiếp tục chạy trên classpath dù các dependency chưa được modular hóa. Khi chuyển sang JPMS, cần xem xét tên module, `requires`, `exports`, module split package và khả năng tương thích của các thư viện.
+A legacy application can continue running on the classpath even if its dependencies are not modularized. When migrating to JPMS, you need to consider module names, `requires`, `exports`, split packages, and library compatibility.
 
-## 15. Classpath và class loader tùy chỉnh
+## 15. Classpath and custom class loaders
 
-Trong ứng dụng thông thường, classpath do launcher hoặc build tool cung cấp thường là đủ. Tuy nhiên, một số ứng dụng cần nạp lớp động:
+In typical applications, the classpath provided by the launcher or build tool is sufficient. However, some applications require dynamic class loading:
 
-- IDE nạp plugin.
-- Máy chủ ứng dụng cô lập từng web application.
-- Hệ thống plugin nạp extension từ thư mục riêng.
-- Công cụ chạy script hoặc kiểm thử tạo class loader riêng.
+- IDEs loading plugins.
+- Application servers isolating individual web applications.
+- Plugin systems loading extensions from dedicated directories.
+- Script runners or test tools creating separate class loaders.
 
-Java cho phép tạo class loader tùy chỉnh. Một class loader có thể lấy lớp từ thư mục hoặc nguồn riêng, nhưng cần tuân theo các nguyên tắc về delegation, identity và lifecycle.
+Java allows creating custom class loaders. A class loader can load classes from custom directories or sources, but it must adhere to principles of delegation, identity, and lifecycle.
 
-Hai lớp có cùng tên nhị phân nhưng được định nghĩa bởi hai class loader khác nhau được xem là hai kiểu runtime khác nhau. Vì vậy, nếu một plugin và ứng dụng chính cùng nạp một bản sao của API class bằng hai loader độc lập, có thể xuất hiện lỗi ép kiểu dù tên lớp giống nhau.
+Two classes with the same binary name defined by two different class loaders are treated as two distinct runtime types. Therefore, if a plugin and the main application both load a copy of an API class using two independent loaders, a cast error can occur even though the class names are identical.
 
-Đây là lý do trong môi trường plugin hoặc application server, việc xác định class loader sở hữu một lớp quan trọng không kém việc xem classpath có chứa JAR hay không.
+This is why in plugin or application server environments, identifying which class loader owns a class is just as important as checking whether the classpath contains the JAR.
 
-## 16. Những lỗi classpath thường gặp
+## 16. Common classpath errors
 
 ### `Could not find or load main class`
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Tên lớp chính viết sai.
-- Classpath trỏ sai thư mục gốc.
-- File `.class` chưa được biên dịch hoặc không nằm trong cấu trúc package mong đợi.
-- Lệnh chạy thiếu output directory hoặc JAR.
+- The main class name is misspelled.
+- The classpath points to the wrong root directory.
+- The `.class` file has not been compiled or is not in the expected package structure.
+- The run command is missing the output directory or JAR.
 
-Ví dụ, nếu file nằm ở `out/classes/com/example/Main.class`, hãy dùng:
+For example, if the file is at `out/classes/com/example/Main.class`, use:
 
 ```bash
 java -cp out/classes com.example.Main
 ```
 
-Không dùng `com/example/Main.class` làm tên lớp chính.
+Do not use `com/example/Main.class` as the main class name.
 
 ### `ClassNotFoundException`
 
-Lỗi này thường xuất hiện khi ứng dụng yêu cầu nạp một lớp theo tên, ví dụ qua `Class.forName(...)`, nhưng class loader không tìm thấy định nghĩa lớp. Hãy kiểm tra tên lớp, runtime classpath và class loader đang thực hiện yêu cầu.
+This error typically appears when the application requests loading a class by name, for example via `Class.forName(...)`, and the class loader cannot find the class definition. Check the class name, the runtime classpath, and the class loader performing the request.
 
 ### `NoClassDefFoundError`
 
-Lỗi này xảy ra khi runtime cần một định nghĩa lớp mà không thể sử dụng được. Một trường hợp phổ biến là lớp có khi biên dịch nhưng thiếu ở runtime. Cũng có thể lớp từng thất bại khi khởi tạo hoặc một lỗi liên kết trước đó khiến lớp không dùng được.
+This error occurs when the runtime needs a class definition that cannot be used. A common case is a class that was present at compile time but missing at runtime. It can also happen if the class previously failed initialization or an earlier linkage error rendered the class unusable.
 
-Hãy kiểm tra runtime classpath và dependency graph, đồng thời đọc phần `Caused by` trong stack trace.
+Check the runtime classpath and dependency graph, and read the `Caused by` section in the stack trace.
 
-### `NoSuchMethodError` hoặc `NoSuchFieldError`
+### `NoSuchMethodError` or `NoSuchFieldError`
 
-Các lỗi này thường cho thấy runtime đã nạp một phiên bản lớp khác với phiên bản mà mã được biên dịch dựa trên đó. Nguyên nhân có thể là hai JAR chứa cùng lớp, dependency bắc cầu chọn phiên bản cũ hoặc classpath order không như mong đợi.
+These errors usually indicate that the runtime loaded a different version of a class than the one the code was compiled against. Possible causes include two JARs containing the same class, a transitive dependency selecting an older version, or an unexpected classpath order.
 
-Kiểm tra dependency graph, nội dung JAR và thứ tự classpath. Chỉ thêm một bản JAR mới mà không loại bỏ bản cũ có thể không giải quyết được lỗi.
+Check the dependency graph, JAR contents, and classpath order. Simply adding a new JAR without removing the old one may not resolve the error.
 
-### `ClassCastException` với hai lớp có cùng tên
+### `ClassCastException` with two classes of the same name
 
-Nếu cùng một binary class được nạp bởi hai class loader khác nhau, hai kiểu runtime không nhất thiết tương thích để ép kiểu. Thông báo lỗi có thể hiển thị hai lớp cùng tên nhưng kèm thông tin loader khác nhau. Cần kiểm tra kiến trúc class loader và tránh nạp trùng API dùng chung ở các loader độc lập khi không có chủ đích.
+If the same binary class is loaded by two different class loaders, the two runtime types are not necessarily cast-compatible. The error message may show two classes with the same name along with different loader information. Inspect the class loader architecture and avoid redundantly loading shared APIs across independent loaders unless intentional.
 
-## 17. Cách kiểm tra JAR và classpath khi gặp lỗi
+## 17. How to inspect JARs and the classpath when errors occur
 
-Khi nghi ngờ một lớp không có trong JAR, có thể kiểm tra nội dung:
+When you suspect a class is missing from a JAR, you can inspect its contents:
 
 ```bash
 jar --list --file libs/helper.jar
 ```
 
-Tìm entry theo đường dẫn package, ví dụ:
+Look for the entry by package path, for example:
 
 ```text
 com/vendor/Helper.class
 ```
 
-Nếu muốn xác định lớp được nạp từ nguồn nào, có thể bật log class loading của JVM:
+If you want to determine which source a class is loaded from, you can enable JVM class-loading logs:
 
 ```bash
 java -Xlog:class+load=info -cp "out/classes:libs/*" com.example.Main
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java -Xlog:class+load=info -cp "out\classes;libs\*" com.example.Main
 ```
 
-Log này cho biết các lớp được nạp và nguồn liên quan. Nó hữu ích khi có nhiều JAR hoặc class loader tùy chỉnh. Đầu ra có thể rất dài, vì vậy có thể lọc theo tên lớp hoặc package cần điều tra.
+This log shows the loaded classes and their associated sources. It is helpful when there are many JARs or custom class loaders. Output can be very verbose, so you can filter by the class name or package under investigation.
 
-Trong Java code, có thể xem class loader của một lớp:
+In Java code, you can check a class's class loader:
 
 ```java
 System.out.println(Main.class.getClassLoader());
 System.out.println(Main.class.getResource("Main.class"));
 ```
 
-`getResource` có thể trả về URL chỉ ra lớp đến từ thư mục hoặc JAR nào. Cách này hữu ích để chẩn đoán lớp bị nạp từ nguồn không mong đợi.
+`getResource` can return a URL indicating which directory or JAR the class came from. This is useful for diagnosing classes loaded from an unexpected source.
 
-## 18. Quy trình chẩn đoán lỗi classpath
+## 18. Classpath troubleshooting workflow
 
-Khi ứng dụng báo không tìm thấy lớp hoặc dùng sai phiên bản, hãy kiểm tra theo trình tự:
+When an application reports a missing class or uses the wrong version, check in sequence:
 
-1. **Xác định binary name của lớp.** Ví dụ `com.example.Main` tương ứng với `com/example/Main.class`.
-2. **Xác định vị trí thật của file.** File nằm trong output directory hay JAR nào?
-3. **Xác định classpath root.** Nếu là thư mục, entry phải là thư mục gốc trước phần package; nếu là JAR, JAR phải chứa entry đúng.
-4. **Kiểm tra lệnh chạy.** Có `-cp` hoặc `-classpath` chưa? Dấu phân cách có đúng hệ điều hành không? Có dùng `-jar` khiến classpath ngoài bị bỏ qua không?
-5. **Kiểm tra compile và runtime riêng.** Dependency có ở compile classpath nhưng thiếu runtime classpath không?
-6. **Kiểm tra thứ tự và lớp trùng.** Có nhiều JAR chứa cùng binary class không?
-7. **Kiểm tra class loader.** Lớp có được nạp bởi loader tùy chỉnh hoặc loader cha không?
-8. **Xem log và dependency graph.** Dùng `-Xlog:class+load=info`, `gradle dependencies` hoặc `mvn dependency:tree` để xác định nguồn.
+1. **Identify the class's binary name.** For example, `com.example.Main` corresponds to `com/example/Main.class`.
+2. **Locate the actual file.** Is the file in an output directory or a JAR?
+3. **Verify the classpath root.** For a directory, the entry must be the root directory above the package portion; for a JAR, the JAR must contain the proper entry.
+4. **Check the run command.** Are `-cp` or `-classpath` present? Is the separator right for the OS? Is `-jar` causing an external classpath to be ignored?
+5. **Check compile and runtime separately.** Is the dependency on the compile classpath but missing from the runtime classpath?
+6. **Check order and duplicate classes.** Do multiple JARs contain the same binary class?
+7. **Check the class loader.** Is the class loaded by a custom loader or a parent loader?
+8. **Inspect logs and the dependency graph.** Use `-Xlog:class+load=info`, `gradle dependencies`, or `mvn dependency:tree` to identify the source.
 
-Không nên giải quyết lỗi bằng cách copy ngẫu nhiên thêm JAR vào thư mục hoặc thêm mọi JAR trên máy vào classpath. Cách đó có thể làm build chạy được tạm thời nhưng khiến dependency không được quản lý và khó tái lập.
+Do not solve errors by randomly copying extra JARs into directories or adding every JAR on the machine to the classpath. Doing so may make the build run temporarily, but it leaves dependencies unmanaged and hard to reproduce.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Classpath trỏ trực tiếp đến thư mục package | Classpath trỏ đến root của cây package, phía trên `com/`, `org/`... |
-| JVM tìm file `.java` khi chạy | JVM nạp bytecode `.class` và tài nguyên; mã nguồn phải được biên dịch trước. |
-| `import` trong Java tự thêm thư viện | `import` chỉ giúp tham chiếu tên lớp; build phải cung cấp dependency trên classpath. |
-| Có JAR trên ổ đĩa nghĩa là JVM tự tìm thấy | JAR phải được đưa vào classpath hoặc được một loader phù hợp nạp. |
-| `-cp` và `-jar` có thể cộng dồn tùy ý | Khi dùng `-jar`, user classpath từ `-cp` không được dùng như classpath bổ sung. |
-| Wildcard `libs/*` tìm JAR ở mọi thư mục con | Wildcard chỉ mở rộng các JAR trực tiếp trong thư mục được chỉ định. |
-| JAR lồng trong JAR tự động được tìm thấy | Classpath chuẩn không tự nạp JAR lồng; cần packaging hoặc loader hỗ trợ. |
-| Compile classpath và runtime classpath luôn giống nhau | Mỗi giai đoạn có nhu cầu khác nhau và build tool quản lý configuration riêng. |
-| Classpath và module path giống nhau | Module path áp dụng mô hình JPMS với named/automatic module và quy tắc module. |
+| Classpath points directly to the package directory | Classpath points to the root of the package tree, above `com/`, `org/`, etc. |
+| JVM searches for `.java` files at runtime | JVM loads `.class` bytecode and resources; source code must be compiled beforehand. |
+| `import` in Java automatically adds libraries | `import` only helps reference class names; the build must supply the dependency on the classpath. |
+| Having a JAR on disk means the JVM finds it automatically | The JAR must be placed on the classpath or loaded by an appropriate loader. |
+| `-cp` and `-jar` can be combined arbitrarily | When using `-jar`, the user classpath from `-cp` is not used as an additional classpath. |
+| Wildcard `libs/*` finds JARs in all subdirectories | The wildcard only expands JARs directly inside the specified directory. |
+| A JAR nested inside a JAR is found automatically | The standard classpath does not load nested JARs automatically; packaging or loader support is required. |
+| Compile classpath and runtime classpath are always identical | Each stage has different needs and build tools manage separate configurations. |
+| Classpath and module path are the same | The module path applies the JPMS model with named/automatic modules and module rules. |
 
-## 20. Các nguyên tắc nên nhớ
+## 20. Principles to remember
 
-- Đặt classpath entry ở thư mục gốc chứa cây package hoặc chỉ định trực tiếp JAR.
-- Dùng tên lớp đầy đủ khi chạy main class, ví dụ `com.example.Main`.
-- Dùng `-cp`/`-classpath` để làm rõ classpath của lệnh chạy.
-- Dùng đúng dấu phân cách classpath: `;` trên Windows, `:` trên Linux/macOS.
-- Kiểm tra cả compile classpath và runtime classpath.
-- Tránh nhiều JAR chứa cùng một binary class.
-- Không dựa vào thứ tự mở rộng wildcard để chọn phiên bản.
-- Dùng manifest `Class-Path` hoặc packaging/launcher phù hợp khi phân phối JAR cùng dependency.
-- Không giả định JAR lồng được nạp bởi classpath chuẩn.
-- Phân biệt classpath truyền thống với module path của JPMS.
-- Dùng log class loading và dependency graph để xác định nguồn lớp khi có lỗi.
+- Place classpath entries at the root directory containing the package tree or specify JARs directly.
+- Use the fully qualified class name when running a main class, e.g., `com.example.Main`.
+- Use `-cp`/`-classpath` to make the launch command's classpath explicit.
+- Use the right classpath separator: `;` on Windows, `:` on Linux/macOS.
+- Check both the compile classpath and the runtime classpath.
+- Avoid having multiple JARs contain the same binary class.
+- Do not rely on wildcard expansion order to select versions.
+- Use manifest `Class-Path` or appropriate packaging/launchers when distributing a JAR with dependencies.
+- Do not assume nested JARs are loaded by the standard classpath.
+- Distinguish the traditional classpath from the JPMS module path.
+- Use class-loading logs and dependency graphs to identify class origins when errors occur.
 
-Classpath là danh sách nguồn mà class loader sử dụng để tìm bytecode và tài nguyên. Hiểu cách tên lớp ánh xạ thành đường dẫn, cách thư mục và JAR được đưa vào classpath, cũng như cách launcher và class loader phối hợp sẽ giúp chẩn đoán chính xác lỗi thiếu lớp, nạp nhầm phiên bản và khác biệt giữa môi trường biên dịch với môi trường chạy.
+The classpath is the list of sources a class loader uses to locate bytecode and resources. Understanding how class names map to paths, how directories and JARs are placed on the classpath, and how the launcher and class loaders interact helps you accurately diagnose missing-class errors, wrong-version loads, and differences between compile and runtime environments.

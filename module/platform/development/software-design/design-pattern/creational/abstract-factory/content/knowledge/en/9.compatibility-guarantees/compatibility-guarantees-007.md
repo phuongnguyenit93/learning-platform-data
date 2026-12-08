@@ -1,51 +1,51 @@
-# Phân tích giới hạn của Abstract Factory khi client vẫn có thể lấy sản phẩm từ nguồn khác
+# Analyzing the Limits of Abstract Factory When Clients Can Still Obtain Products from Other Sources
 
-**Abstract Factory** là mẫu thiết kế khởi tạo (creational design pattern) giúp client yêu cầu **một họ sản phẩm tương thích** thông qua một hợp đồng chung. Ví dụ, `LightUiFactory` tạo `LightButton` và `LightDialog`, còn `DarkUiFactory` tạo `DarkButton` và `DarkDialog`. Nếu client luôn tạo cả hai sản phẩm qua **cùng một factory đã chọn**, việc giữ chúng trong cùng một họ trở nên dễ quản lý.
+**Abstract Factory** is a creational design pattern that lets a client request **a family of compatible products** through a shared contract. For example, `LightUiFactory` creates `LightButton` and `LightDialog`, while `DarkUiFactory` creates `DarkButton` and `DarkDialog`. If the client always creates both products through **the same selected factory**, keeping them within the same family becomes easy to manage.
 
-Nhưng **Abstract Factory không tự cấm client lấy một sản phẩm từ nguồn khác**. Client vẫn có thể tự `new DarkDialog()`, nhận dialog từ một dependency injection (DI) container, lấy một widget cũ từ cache, hoặc gọi một factory khác. Khi ấy, giao diện factory được thiết kế tốt vẫn không ngăn được cặp `LightButton` và `DarkDialog` xuất hiện cùng nhau.
+However, **Abstract Factory does not automatically forbid a client from obtaining a product from another source**. The client can still call `new DarkDialog()` directly, receive a dialog from a dependency injection (DI) container, pull a stale widget from a cache, or invoke a different factory. When that happens, even a well-designed factory interface cannot stop a `LightButton` and a `DarkDialog` from appearing together.
 
-Bài thuộc chương **Bảo đảm tương thích** của module **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** — học về Abstract Factory trong design pattern. Mục tiêu là xác định chính xác **pattern bảo đảm được gì, không bảo đảm được gì**, vì sao chỉ dùng product interface chưa đủ, và cách tăng mức bảo vệ bằng ranh giới phụ thuộc, thiết kế API, kiểm tra runtime và kiểm thử.
+This lesson belongs to the **Compatibility Guarantees** chapter of module **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** — learning about Abstract Factory in design patterns. Its goal is to pinpoint **what the pattern guarantees, what it does not guarantee**, why product interfaces alone are insufficient, and how to strengthen protection through dependency boundaries, API design, runtime checks, and testing.
 
-## 1. Bảo đảm có điều kiện: tất cả sản phẩm phải đi qua cùng một factory
+## 1. Conditional guarantee: all products must go through the same factory
 
-Giả sử giao diện cần hai loại sản phẩm: `Button` và `Dialog`. Mỗi loại có hai biến thể theo theme:
+Suppose the UI requires two product types: `Button` and `Dialog`. Each type has two theme variants:
 
-| Họ sản phẩm | `Button` | `Dialog` |
+| Product Family | `Button` | `Dialog` |
 | --- | --- | --- |
 | `LIGHT` | `LightButton` | `LightDialog` |
 | `DARK` | `DarkButton` | `DarkDialog` |
 
-Một `LightUiFactory` triển khai đúng hợp đồng sẽ trả về sản phẩm LIGHT ở **cả hai phương thức**:
+A `LightUiFactory` that properly implements its contract returns LIGHT products from **both methods**:
 
 ```java
 UiFactory factory = new LightUiFactory();
 Button button = factory.createButton();
 Dialog dialog = factory.createDialog();
-// Cả hai thuộc họ LIGHT nếu LightUiFactory được triển khai đúng.
+// Both belong to the LIGHT family if LightUiFactory is implemented correctly.
 ```
 
-Đây là đoạn minh họa ngắn; chương trình Java đầy đủ có ở phần 4. Phát biểu **"nếu factory được triển khai đúng"** là thiết yếu. Giao diện `UiFactory` quy định kiểu trả về là `Button` và `Dialog`, nhưng bản thân Java không biết `LIGHT` hoặc `DARK` là yêu cầu tương thích nghiệp vụ.
+This is a short illustrative snippet; a complete Java program appears in Section 4. The clause **"if the factory is implemented correctly"** is essential. The `UiFactory` interface specifies `Button` and `Dialog` return types, but Java itself does not know that `LIGHT` or `DARK` is a business compatibility requirement.
 
-Hãy phân biệt ba tầng:
+Distinguish three layers:
 
-| Tầng | Có thể bảo vệ điều gì? | Không tự bảo vệ điều gì? |
+| Layer | What Can It Protect? | What Does It Not Protect Automatically? |
 | --- | --- | --- |
-| **Hệ thống kiểu Java** | `createButton()` phải trả về một giá trị tương thích với `Button` | Không biết `LightButton` phải ghép với `LightDialog` |
-| **Quy ước Abstract Factory** | Một concrete factory có trách nhiệm tạo đúng một họ sản phẩm | Không cấm client bỏ qua factory hoặc concrete factory triển khai sai |
-| **Ranh giới kiến trúc + kiểm tra bổ sung** | Có thể hạn chế đường khởi tạo, phát hiện tổ hợp không hợp lệ và kiểm chứng hành vi | Không tự chứng minh mọi tương thích ở cấp SDK, giao thức hoặc môi trường triển khai |
+| **Java type system** | `createButton()` must return a value compatible with `Button` | Does not know `LightButton` must pair with `LightDialog` |
+| **Abstract Factory convention** | One concrete factory is responsible for creating a single product family | Does not forbid clients from bypassing the factory or a concrete factory from being buggy |
+| **Architectural boundaries + extra checks** | Can restrict creation paths, detect invalid combinations, and verify behavior | Does not automatically prove all SDK-, protocol-, or deployment-level compatibility |
 
-Vì vậy, câu **"Abstract Factory bảo đảm mọi sản phẩm luôn tương thích"** chỉ đúng theo nghĩa thiết kế có điều kiện: *các sản phẩm được tạo qua cùng một concrete factory, concrete factory tuân thủ bất biến cùng họ, và client không trộn sản phẩm đến từ những nguồn khác*.
+Thus, the statement **"Abstract Factory guarantees all products are always compatible"** holds only in a conditional design sense: *products are created through the same concrete factory, the concrete factory upholds the same-family invariant, and the client does not mix in products from other sources*.
 
-## 2. Các đường dẫn khiến một sản phẩm lọt ra ngoài ranh giới factory
+## 2. Paths through which a product leaks outside the factory boundary
 
 ```mermaid
 flowchart TD
-    Root["Composition root\nchọn LightUiFactory"]
+    Root["Composition root\nselects LightUiFactory"]
     Factory["LightUiFactory"]
     Screen["ProfileScreen"]
     Button["LightButton"]
     LightDialog["LightDialog"]
-    External["Nguồn ngoài:\nnew / DI / cache / factory khác"]
+    External["External source:\nnew / DI / cache / another factory"]
     DarkDialog["DarkDialog"]
 
     Root --> Factory
@@ -53,30 +53,30 @@ flowchart TD
     Factory -->|createButton| Button
     Factory -->|createDialog| LightDialog
     Button --> Screen
-    LightDialog -->|đường đúng| Screen
+    LightDialog -->|correct path| Screen
     External --> DarkDialog
-    DarkDialog -->|đường lọt, dễ trộn họ| Screen
+    DarkDialog -->|leak path, risks family mixing| Screen
 ```
 
-Sơ đồ thể hiện **các nguồn sản phẩm lúc chạy**. Client có thể giữ tham chiếu kiểu `Dialog` tới cả `LightDialog` lẫn `DarkDialog`, nên lỗi khó được phát hiện chỉ qua chữ ký method.
+The diagram shows **runtime product origins**. A client can hold `Dialog`-typed references to both `LightDialog` and `DarkDialog`, making bugs hard to spot from method signatures alone.
 
-Những nguồn ngoài factory thường gặp:
+Common out-of-factory sources include:
 
-| Nguồn khác | Một ví dụ | Rủi ro |
+| Other Source | Example | Risk |
 | --- | --- | --- |
-| **Khởi tạo trực tiếp** | `new DarkDialog()` trong client | Bỏ qua factory đã chọn cho màn hình LIGHT |
-| **Factory thứ hai** | `buttonFactory` dùng LIGHT, `dialogFactory` dùng DARK | Hai quyết định chọn họ độc lập, có thể lệch nhau |
-| **DI container inject sản phẩm riêng lẻ** | Inject `UiFactory` LIGHT nhưng `Dialog` bean DARK | Cùng interface không chứng minh bean thuộc đúng họ |
-| **Cache hoặc object sống lâu** | Giữ `LightDialog` sau khi đổi sang DARK | Sản phẩm mới và sản phẩm cũ cùng xuất hiện |
-| **Service locator/static accessor** | `GlobalWidgets.getDialog()` | Nguồn tạo sản phẩm bị ẩn, khó xác định họ |
-| **Đối tượng truyền từ module/plugin khác** | Plugin trả một `Dialog` không cùng theme | Không có cam kết về provenance của đối tượng |
-| **Dữ liệu được khôi phục từ trạng thái cũ** | Deserialize widget config theo theme cũ | Cấu hình hiện tại và trạng thái phục hồi không đồng nhất |
+| **Direct instantiation** | `new DarkDialog()` in the client | Bypasses the factory chosen for the LIGHT screen |
+| **A second factory** | `buttonFactory` uses LIGHT, `dialogFactory` uses DARK | Two independent family decisions can diverge |
+| **DI container injecting individual products** | Injecting LIGHT `UiFactory` but a DARK `Dialog` bean | Same interface does not prove the bean belongs to the right family |
+| **Cache or long-lived objects** | Keeping `LightDialog` after switching to DARK | New and old products appear side by side |
+| **Service locator / static accessor** | `GlobalWidgets.getDialog()` | Product creation source is hidden, making family hard to determine |
+| **Object passed from another module/plugin** | Plugin returns a `Dialog` with a different theme | No guarantee regarding the object's provenance |
+| **Data restored from old state** | Deserializing widget config under an old theme | Current config and restored state are out of sync |
 
-Không phải mọi trường hợp kết hợp sản phẩm khác họ đều sai. **Sai hay đúng phụ thuộc bất biến của ứng dụng**. Nếu màn hình yêu cầu tất cả widget cùng theme, cặp LIGHT/DARK là không mong muốn. Nếu sản phẩm được thiết kế độc lập với theme và tương thích chéo, việc trộn có thể hoàn toàn hợp lệ. Phải xác định yêu cầu trước khi áp quy tắc.
+Not every combination of products from different families is wrong. **Right or wrong depends on the application's invariants**. If a screen requires all widgets to share a theme, a LIGHT/DARK pair is undesirable. If products are designed to be theme-independent and cross-compatible, mixing may be completely valid. Requirements must be established before enforcing rules.
 
-## 3. Phản ví dụ: đã inject Abstract Factory nhưng client vẫn trộn họ
+## 3. Counterexample: Abstract Factory is injected, yet the client still mixes families
 
-Xem đoạn mã:
+Look at this snippet:
 
 ```java
 final class ProfileScreen {
@@ -95,20 +95,20 @@ final class ProfileScreen {
 }
 ```
 
-Đoạn này minh họa vấn đề thiết kế, với `show(...)`, `UiFactory`, `Button`, `Dialog` được giả định đã định nghĩa. `ProfileScreen` **có phụ thuộc vào abstract factory** nhưng lại còn nhận một `Dialog` từ bên ngoài. Nếu composition root inject `LightUiFactory` và `DarkDialog`, không có lỗi kiểu dữ liệu nào: cả hai dependency đều hợp lệ theo interface của riêng chúng.
+This snippet illustrates a design flaw, assuming `show(...)`, `UiFactory`, `Button`, and `Dialog` are already defined. `ProfileScreen` **does depend on an abstract factory**, yet still accepts a `Dialog` from outside. If the composition root injects `LightUiFactory` and `DarkDialog`, there is no type error: both dependencies are valid according to their own interfaces.
 
-Điểm quan trọng là **constructor injection không tự động tạo ra bất biến cùng họ**. Nó chỉ làm rõ dependency. Người lắp ghép phải bảo đảm tính nhất quán giữa các dependency hoặc giới hạn API để không có đường đưa `Dialog` từ nguồn không kiểm soát vào client.
+The key point is that **constructor injection does not automatically enforce a same-family invariant**. It merely makes dependencies explicit. Whoever wires them must ensure consistency across dependencies or constrain the API so there is no path bringing a `Dialog` from an uncontrolled source into the client.
 
-Hai cách tổ chức thường được cân nhắc:
+Two approaches are commonly considered:
 
-- **Client chỉ nhận `UiFactory`** và yêu cầu cả `Button`, `Dialog` từ factory đó trong một tác vụ.
-- **Client nhận một bộ sản phẩm đã lắp ghép** theo hợp đồng chặt hơn, ví dụ `UiKit` gồm `Button` và `Dialog` cùng một theme, và điểm tạo `UiKit` chịu trách nhiệm kiểm tra bất biến.
+- **The client receives only `UiFactory`** and requests both `Button` and `Dialog` from that factory within one task.
+- **The client receives a pre-assembled product bundle** under a tighter contract—such as a `UiKit` containing `Button` and `Dialog` of the same theme—and the `UiKit` creation point is responsible for checking the invariant.
 
-Cách thứ hai phù hợp khi cần dựng sẵn bộ widget hoặc khi client không nên tự quyết định thời điểm tạo. Nhưng một `UiKit` có constructor công khai nhận hai object bất kỳ vẫn có thể bị tạo từ sản phẩm khác họ nếu không có kiểm tra hoặc hạn chế quyền tạo.
+The second option works well when widget bundles need to be pre-built or the client should not decide creation timing. However, a `UiKit` with a public constructor taking two arbitrary objects can still be constructed from mismatched families unless there is validation or restricted creation access.
 
-## 4. Java 17 chạy độc lập: quan sát lỗi lọt nguồn
+## 4. Standalone Java 17 example: observing a source-leak bug
 
-Ví dụ `ExternalProductLeakDemo.java` dưới đây minh họa ba việc: factory tạo đúng họ, một client cố ý lấy `Dialog` từ nguồn ngoài, và bộ kiểm tra runtime phát hiện tổ hợp không hợp lệ. Chỉ dùng chuỗi để người học thấy lỗi mà không cần framework UI.
+The `ExternalProductLeakDemo.java` example below demonstrates three things: a factory creating the right family, a client intentionally pulling `Dialog` from an external source, and a runtime check catching the invalid combination. Strings are used so learners can see the bug without needing a UI framework.
 
 ```java
 import java.util.Objects;
@@ -174,18 +174,18 @@ public final class ExternalProductLeakDemo {
         public Dialog createDialog() { return new DarkDialog(); }
     }
 
-    // Cho phép truyền hai sản phẩm hợp lệ về kiểu nhưng có thể khác họ.
+    // Allows passing two type-valid products that may belong to different families.
     static String renderUnchecked(Button button, Dialog dialog) {
         return button.render() + " | " + dialog.render();
     }
 
-    // Ràng buộc mạnh hơn: kiểm tra theme của bộ sản phẩm tại ranh giới.
+    // Stronger constraint: checks the bundle's theme at the boundary.
     record UiKit(Button button, Dialog dialog) {
         UiKit {
             Objects.requireNonNull(button, "button");
             Objects.requireNonNull(dialog, "dialog");
             if (button.theme() != dialog.theme()) {
-                throw new IllegalArgumentException("Không thể trộn hai theme");
+                throw new IllegalArgumentException("Cannot mix two themes");
             }
         }
 
@@ -203,21 +203,21 @@ public final class ExternalProductLeakDemo {
             this.externalDialog = Objects.requireNonNull(externalDialog);
         }
 
-        // Lỗi: lấy Button từ factory nhưng Dialog từ nguồn bên ngoài.
+        // Bug: gets Button from factory but Dialog from an external source.
         String renderUnsafe() {
             Button button = factory.createButton();
             Dialog dialog = externalDialog.get();
             return renderUnchecked(button, dialog);
         }
 
-        // Đúng: cả hai sản phẩm từ cùng một factory đã chọn.
+        // Correct: both products come from the same selected factory.
         String renderSafe() {
             Button button = factory.createButton();
             Dialog dialog = factory.createDialog();
             return new UiKit(button, dialog).render();
         }
 
-        // Phát hiện lỗi nếu buộc phải tiếp nhận nguồn bên ngoài.
+        // Catches the error if forced to accept an external source.
         String renderCheckedExternal() {
             return new UiKit(factory.createButton(), externalDialog.get()).render();
         }
@@ -239,33 +239,33 @@ public final class ExternalProductLeakDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 ExternalProductLeakDemo.java
 java ExternalProductLeakDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 unsafe: LIGHT button | DARK dialog
 safe: LIGHT button | LIGHT dialog
-checked: Không thể trộn hai theme
+checked: Cannot mix two themes
 ```
 
-**Phân tích:** `LightUiFactory` vẫn được viết đúng và luôn tạo `LightButton`/`LightDialog`. Lỗi của `renderUnsafe()` xuất hiện vì client **không dùng factory để tạo dialog**. `renderSafe()` giải quyết tại nguồn bằng cách giữ một đường tạo bộ sản phẩm. `renderCheckedExternal()` thêm một rào chắn khi phải nhận đối tượng từ bên ngoài, nhưng nó **chỉ kiểm tra được dữ liệu mà `UiKit` nhìn thấy**.
+**Analysis:** `LightUiFactory` is still written properly and always creates `LightButton`/`LightDialog`. The bug in `renderUnsafe()` happens because the client **did not use the factory to create the dialog**. `renderSafe()` fixes the issue at the source by keeping a single product-bundle creation path. `renderCheckedExternal()` adds a guard when objects must be accepted from outside, though it **can only inspect data visible to `UiKit`**.
 
-Trường `theme()` là **metadata được bổ sung có chủ đích trong ví dụ**, không phải phương thức bắt buộc của Abstract Factory. Trong hệ thống thật, độ tương thích có thể phụ thuộc phiên bản giao thức, dialect CSDL, tenant, khóa mã hóa hoặc ngữ cảnh vận hành mà một enum theme chưa mô tả hết.
+The `theme()` field is **metadata added intentionally in the example**, not a required method of Abstract Factory. In a real system, compatibility might depend on protocol versions, database dialects, tenants, encryption keys, or runtime contexts that a theme enum cannot fully capture.
 
-## 5. Vì sao interface không thể chứng minh sản phẩm cùng họ?
+## 5. Why can interfaces not prove products share a family?
 
-Hai interface `Button` và `Dialog` mô tả **loại đối tượng** và các phương thức client được phép gọi. Chúng không mô tả quan hệ **giữa hai instance**. Java kiểm tra rằng một giá trị phù hợp với kiểu `Button`, nhưng không kiểm tra rằng một `Button` và một `Dialog` phải được tạo bởi cùng factory.
+The two interfaces `Button` and `Dialog` describe **object kinds** and the methods clients may call. They do not describe a relationship **between two instances**. Java verifies that a value conforms to type `Button`, not that a `Button` and a `Dialog` were created by the same factory.
 
-Ngay cả khi client chỉ gọi phương thức qua `UiFactory`, một concrete factory vẫn có thể triển khai sai:
+Even when the client calls methods strictly through `UiFactory`, a concrete factory can still be implemented incorrectly:
 
 ```java
-// Sai bất biến nhưng vẫn hợp lệ theo kiểu trả về Dialog.
+// Violates invariant yet remains valid for the Dialog return type.
 final class BrokenLightFactory implements UiFactory {
     @Override
     public Button createButton() { return new LightButton(); }
@@ -275,18 +275,18 @@ final class BrokenLightFactory implements UiFactory {
 }
 ```
 
-Đoạn mã minh họa giả định các interface và product class cùng phạm vi truy cập. Trình biên dịch chấp nhận vì `DarkDialog implements Dialog`. Vì vậy cần tách hai dạng lỗi:
+This snippet assumes the interfaces and product classes share visibility. The compiler accepts it because `DarkDialog implements Dialog`. Thus, two failure modes must be separated:
 
-1. **Factory tạo nhầm sản phẩm:** cần sửa implementation và bổ sung contract test áp dụng cho từng concrete factory.
-2. **Client lấy sản phẩm ngoài factory:** cần sửa đường phụ thuộc, API hoặc chính sách kết hợp; kiểm thử mỗi factory riêng lẻ **không phát hiện được** đường trộn này.
+1. **Factory creates the wrong product:** fix the implementation and add contract tests applied to every concrete factory.
+2. **Client obtains a product outside the factory:** fix dependency paths, APIs, or composition policies; testing each factory in isolation **will not catch** this mixing path.
 
-Một bộ test chỉ kiểm tra `new LightUiFactory().createButton()` và `createDialog()` sẽ bỏ sót trường hợp `Screen` vẫn nhận dialog từ cache hoặc container bên ngoài. Điều cần kiểm tra là **luồng sử dụng thực tế**.
+A test suite that only checks `new LightUiFactory().createButton()` and `createDialog()` will miss the case where `Screen` still pulls a dialog from an external cache or container. What must be tested is **the actual usage flow**.
 
-## 6. Bốn lớp bảo vệ, từ quy ước tới kiểm chứng
+## 6. Four layers of defense, from convention to verification
 
-### 6.1. Ràng buộc kiến trúc: client không được tạo concrete product
+### 6.1. Architectural constraint: clients must not instantiate concrete products
 
-Đặt product interface và abstract factory ở package contract; concrete product/factory ở package triển khai. Cho client chỉ phụ thuộc vào contract, nhận một `UiFactory` qua constructor rồi dùng nó để tạo toàn bộ sản phẩm của một tác vụ.
+Put product interfaces and the abstract factory in a contract package; put concrete products and factories in implementation packages. Have clients depend only on contracts, accept a `UiFactory` via constructor, and use it to create every product for a task.
 
 ```text
 ui.api: Button, Dialog, UiFactory
@@ -296,13 +296,13 @@ app: Screen
 bootstrap: Main / UiFactorySelector
 ```
 
-Concrete product có thể dùng visibility `package-private` để hạn chế client gọi constructor trực tiếp, hoặc chia module để `app` không phụ thuộc tới implementation. Tuy nhiên, **package không tự cấm import class public** nếu module/classpath cho phép; cần kiểm tra dependency và ranh giới truy cập cụ thể.
+Concrete products can use `package-private` visibility to keep clients from calling constructors directly, or split modules so `app` does not depend on implementations. However, **packages do not automatically forbid importing public classes** if the module/classpath allows it; specific dependencies and access boundaries must be enforced.
 
-Ví dụ quy tắc kiến trúc có thể kiểm tra: `app` không được phụ thuộc vào `..ui.theme..`; chỉ `bootstrap` được phép chọn concrete factory. Quy tắc này giúp giảm đường khởi tạo ngoài ý muốn, nhưng chưa ngăn một dependency bên ngoài trả về product khác họ qua cùng interface.
+Example testable architecture rule: `app` must not depend on `..ui.theme..`; only `bootstrap` may select concrete factories. This rule reduces accidental direct creation, though it does not prevent an external dependency from returning a wrong-family product behind the same interface.
 
-### 6.2. Ràng buộc API: đưa cả bộ sản phẩm vào một hợp đồng
+### 6.2. API constraint: bundle the entire product set into one contract
 
-Nếu client luôn cần `Button` và `Dialog` cùng nhau, có thể cho factory tạo một `UiKit` thay vì để client tự ghép hai sản phẩm:
+If the client always needs `Button` and `Dialog` together, the factory can produce a `UiKit` instead of letting the client pair two products itself:
 
 ```java
 interface UiKitFactory {
@@ -310,24 +310,24 @@ interface UiKitFactory {
 }
 ```
 
-Đây là hướng thiết kế minh họa, giả định `UiKit` được định nghĩa với ràng buộc tương thích. Một nhà máy tạo sẵn bộ sản phẩm giúp **giảm số chỗ có thể ghép sai**. Nó đặc biệt phù hợp với nhóm sản phẩm luôn cùng vòng đời. Ngược lại, nếu `Button` và `Dialog` có vòng đời và nhu cầu tạo độc lập, bắt mọi nơi tạo cả bộ có thể lãng phí hoặc làm API cồng kềnh.
+This is an illustrative design direction, assuming `UiKit` is defined with compatibility constraints. A factory that builds a pre-packaged product bundle **reduces places where mismatches can occur**. It fits especially well for product groups that always share a lifecycle. Conversely, if `Button` and `Dialog` have independent lifecycles and creation needs, forcing every caller to build the whole set can be wasteful or make the API cumbersome.
 
-Tăng mức bảo vệ có thể bao gồm constructor hạn chế visibility, factory method tập trung, `record` bất biến hoặc kiểu dữ liệu biểu diễn ngữ cảnh. **Nhưng chỉ đóng gói sản phẩm vào record không tự bảo đảm tương thích** nếu caller được tự do truyền hai sản phẩm bất kỳ và record không kiểm tra ràng buộc.
+Stronger protections can include restricted constructor visibility, centralized factory methods, immutable `record` types, or context-carrying types. **Simply wrapping products in a record does not guarantee compatibility**, however, if callers can freely pass any two products and the record does not enforce constraints.
 
-### 6.3. Ràng buộc runtime: kiểm tra bất biến tại ranh giới tin cậy
+### 6.3. Runtime constraint: verify invariants at trust boundaries
 
-Khi ứng dụng phải nhận đối tượng từ plugin, thư viện cũ, cache hoặc một service khác, có thể không loại bỏ được đường sản phẩm bên ngoài. Khi đó, hãy kiểm tra bất biến ở ranh giới ghép sản phẩm:
+When an application must accept objects from plugins, legacy libraries, caches, or another service, external product paths may be unavoidable. In those cases, check invariants at the product-assembly boundary:
 
-- Theme hoặc platform của các sản phẩm phải khớp.
-- Dialect của `Connection` và `SqlQueryBuilder` phải tương thích.
-- `MessageEncoder` và `MessageDecoder` phải thống nhất phiên bản giao thức được hỗ trợ.
-- Storage và event publisher phải dùng đúng tenant/namespace của cùng workflow.
+- The theme or platform of products must match.
+- The SQL dialect of `Connection` and `SqlQueryBuilder` must be compatible.
+- `MessageEncoder` and `MessageDecoder` must agree on a supported protocol version.
+- Storage and event publisher must target the same tenant/namespace for the workflow.
 
-Kiểm tra `button.theme() == dialog.theme()` trong ví dụ là phù hợp cho demo, nhưng **không thể thay thế phép thử tương thích thực tế** của SDK hoặc hệ thống dữ liệu. Metadata có thể sai, thiếu hoặc không bao quát trường hợp ngoại lệ. Với API quan trọng, cần test hành vi tổ hợp và xử lý lỗi khi ràng buộc không đạt.
+Checking `button.theme() == dialog.theme()` in the example suits a demo, yet **cannot replace real compatibility checks** for an SDK or data platform. Metadata can be wrong, missing, or incomplete for edge cases. For critical APIs, test combined behavior and handle failures when constraints are not met.
 
-### 6.4. Ràng buộc bằng kiểu mạnh hơn: dùng khi đáng chi phí
+### 6.4. Stronger type constraints: use when worth the cost
 
-Trong một số hệ thống, kiểu generic hoặc marker type có thể biểu diễn họ ngay trên chữ ký, ví dụ về mặt ý tưởng:
+In some systems, generics or marker types can represent the family directly in signatures, conceptually like this:
 
 ```java
 interface Button<F> { String render(); }
@@ -338,55 +338,55 @@ static <F> void renderTogether(Button<F> button, Dialog<F> dialog) {
 }
 ```
 
-Nếu các factory trả `Button<LightTheme>` và `Dialog<LightTheme>`, một lời gọi truyền lẫn `Button<LightTheme>` với `Dialog<DarkTheme>` sẽ khó được chấp nhận theo kiểu tĩnh **khi API gắn đúng ràng buộc**. Đây chỉ là ví dụ phác thảo API, không phải mô hình đầy đủ cho mọi Java class; việc dùng raw type, ép kiểu không an toàn hoặc thiết kế generic lỏng vẫn có thể phá bảo đảm. Generic tăng độ phức tạp và không phù hợp mọi UI framework hoặc plugin API.
+If factories return `Button<LightTheme>` and `Dialog<LightTheme>`, a call mixing `Button<LightTheme>` with `Dialog<DarkTheme>` is hard to accept statically **when APIs preserve those constraints**. This is only an API sketch, not a full model for every Java class; raw types, unsafe casts, or loose generic designs can still break the guarantee. Generics increase complexity and do not fit every UI framework or plugin API.
 
-## 7. Cẩn thận với dependency injection: một bean type không chứng minh một họ
+## 7. Beware of dependency injection: one bean type does not prove one family
 
-Giả sử composition root có:
+Suppose the composition root has:
 
 ```java
-// Mã minh họa lắp ghép dependency.
+// Illustrative dependency-wiring snippet.
 UiFactory factory = new LightUiFactory();
 Dialog dialog = new DarkDialog();
 ProfileScreen screen = new ProfileScreen(factory, dialog);
 ```
 
-Không có cơ chế DI nào tự hiểu yêu cầu “`Dialog` phải thuộc cùng theme với `UiFactory`”. Một container có thể inject đúng type nhưng sai **qualifier, scope hoặc điều kiện cấu hình**. Với Spring hoặc Guice, cần định nghĩa rõ nơi chọn factory, mức scope, bean name/qualifier và quy tắc tạo bộ sản phẩm.
+No DI mechanism automatically understands the rule “`Dialog` must belong to the same theme as `UiFactory`.” A container can inject the right type with the wrong **qualifier, scope, or configuration condition**. With Spring or Guice, clearly define where the factory is chosen, scope levels, bean names/qualifiers, and bundle-creation rules.
 
-Giải pháp thường gọn nhất là **inject một abstract factory đã được chọn**, để client gọi nó tạo mọi sản phẩm liên quan. Nếu phải inject các sản phẩm riêng lẻ vì hiệu năng hoặc vòng đời, composition root cần tạo chúng từ **cùng một ngữ cảnh cấu hình** và kiểm tra ràng buộc khi cần. Không dựa vào tên bean giống nhau để coi là bằng chứng tương thích.
+The cleanest solution is usually to **inject a selected abstract factory**, letting the client call it to create all related products. If individual products must be injected separately for performance or lifecycle reasons, the composition root should build them from **the same configuration context** and enforce constraints where needed. Never rely on matching bean names as proof of compatibility.
 
-## 8. Bài toán thời gian: cùng factory ở hai thời điểm vẫn có thể sai
+## 8. The time problem: the same factory at two points in time can still fail
 
-Sản phẩm có thể đến từ **factory đúng nhưng của hai phiên cấu hình khác nhau**:
+Products can come from **the right factory, yet from two different configuration sessions**:
 
-1. Người dùng mở màn hình khi theme là LIGHT. `LightDialog` được lưu trong cache.
-2. Ứng dụng chuyển sang DARK và cấp `DarkUiFactory` cho tác vụ mới.
-3. Tác vụ mới tạo `DarkButton` nhưng lấy lại `LightDialog` trong cache.
-4. Màn hình trộn họ dù cả hai sản phẩm đều từng được tạo bởi factory hợp lệ.
+1. The user opens a screen while the theme is LIGHT. `LightDialog` is cached.
+2. The application switches to DARK and supplies `DarkUiFactory` to a new task.
+3. The new task creates `DarkButton` but retrieves the cached `LightDialog`.
+4. The screen mixes families even though both products were originally created by valid factories.
 
-Vì vậy, ngoài câu hỏi **"factory nào tạo sản phẩm?"**, cần hỏi **"sản phẩm đó thuộc phiên/ngữ cảnh nào?"**. Một số biện pháp:
+Therefore, beyond asking **"which factory created the product?"**, ask **"which session/context does that product belong to?"**. Remedies include:
 
-- Gắn version/theme/tenant vào cache key; vô hiệu hóa hoặc tái tạo cả nhóm sản phẩm khi đổi ngữ cảnh.
-- Khi bắt đầu một workflow, lấy **một snapshot factory** rồi dùng xuyên suốt tác vụ; không tra `currentFactory()` lại sau mỗi bước.
-- Nếu một factory đổi hành vi theo mutable state, cân nhắc dùng các concrete factory ổn định, bất biến theo họ thay vì thay đổi nội bộ liên tục.
-- Với tài nguyên như connection pool hoặc SDK client, không đóng tài nguyên thuộc factory cũ trước khi tác vụ đang sử dụng nó hoàn thành.
+- Include version/theme/tenant in cache keys; invalidate or recreate the entire product group when context changes.
+- At the start of a workflow, capture **a factory snapshot** and use it throughout the task; do not re-query `currentFactory()` before each step.
+- If a factory changes behavior based on mutable state, prefer stable, immutable per-family concrete factories instead of mutating internals continuously.
+- For resources like connection pools or SDK clients, do not close resources belonging to the old factory before in-flight tasks finish using them.
 
-Abstract Factory giải quyết cách tạo một họ; **chính sách chuyển đổi phiên và vòng đời sản phẩm** cần được thiết kế bổ sung.
+Abstract Factory solves how to create a family; **session-switching policies and product lifecycles** must be designed alongside it.
 
-## 9. Kiểm thử đúng mức: kiểm tra cả nguồn sản phẩm và tổ hợp cuối
+## 9. Testing at the right level: test both product sources and final combinations
 
-Chỉ kiểm thử từng concrete factory là chưa đủ nếu client có thêm một đường nhận sản phẩm. Nên kết hợp:
+Testing each concrete factory alone is insufficient if the client has an additional path for obtaining products. Combine:
 
-| Loại kiểm tra | Phát hiện điều gì? | Ví dụ |
+| Check Type | What Does It Catch? | Example |
 | --- | --- | --- |
-| **Contract test từng factory** | Factory tạo các loại sản phẩm đúng họ | `LightUiFactory` trả `LightButton` và `LightDialog` |
-| **Client test** | Client có tự trộn product từ nguồn khác không? | `Screen.renderSafe()` không gọi `externalDialog` |
-| **Negative test** | Tổ hợp sai có được phát hiện ở biên ghép không? | `UiKit(LightButton, DarkDialog)` bị từ chối |
-| **Architecture test** | Client có import concrete product/factory không? | `app` không import `ui.theme.*` |
-| **Integration test** | Các sản phẩm tương tác đúng trong workflow thật không? | Encoder/decoder cùng protocol; storage/publisher đúng tenant |
-| **Lifecycle test** | Có trộn trạng thái sau đổi theme/tenant không? | Cache cũ không lọt vào tác vụ của phiên mới |
+| **Per-factory contract test** | Factory creates the right product types for its family | `LightUiFactory` returns `LightButton` and `LightDialog` |
+| **Client test** | Does the client mix in a product from another source? | `Screen.renderSafe()` does not call `externalDialog` |
+| **Negative test** | Are invalid combinations rejected at assembly boundaries? | `UiKit(LightButton, DarkDialog)` is rejected |
+| **Architecture test** | Does the client import concrete products/factories? | `app` does not import `ui.theme.*` |
+| **Integration test** | Do products interact properly in a real workflow? | Encoder/decoder share protocol; storage/publisher share tenant |
+| **Lifecycle test** | Is state mixed after a theme/tenant change? | Stale cache entries do not leak into a new session's task |
 
-Ví dụ test JUnit 5 cho file `ExternalProductLeakDemo.java` ở phần 4. Đặt test cùng package mặc định của file demo; dự án thật cần cấu hình dependency JUnit Jupiter và package theo quy ước của dự án.
+JUnit 5 test example for `ExternalProductLeakDemo.java` from Section 4. Place the test in the demo file's default package; real projects should configure the JUnit Jupiter dependency and packages according to project conventions.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -423,62 +423,62 @@ class ExternalProductLeakDemoTest {
 }
 ```
 
-Ở đây test thứ hai **cố ý tái hiện phản ví dụ** để minh họa đường lọt sản phẩm. Nó không phải bài test bắt buộc giữ nguyên sau khi refactor loại bỏ `renderUnsafe()`. Sau khi khóa đường trộn họ, nên thay bằng test xác minh client không còn phụ thuộc vào nguồn ngoài, và kiểm tra invariant ở ranh giới lắp ghép thực tế.
+Here the second test **intentionally reproduces the counterexample** to demonstrate the product-leak path. It is not a test you must keep unchanged after refactoring to remove `renderUnsafe()`. Once the family-mixing path is closed, replace it with tests verifying the client no longer depends on external sources, and verify invariants at real assembly boundaries.
 
-## 10. Phân biệt rủi ro trộn họ với các hình thức tương thích khác
+## 10. Distinguishing family-mixing risks from other forms of compatibility
 
-**Tương thích theo họ** thường nói về việc các sản phẩm cùng sử dụng một lựa chọn cấu hình chung. Nhưng sản phẩm **cùng họ** vẫn có thể không tương thích về hành vi nếu implementation lỗi hoặc môi trường không đúng. Ví dụ:
+**Family compatibility** generally refers to products sharing a common configuration choice. Yet **same-family** products can still be behaviorally incompatible if an implementation has bugs or the environment is wrong. For example:
 
-| Tình huống | Cùng họ đã đủ chưa? | Cần kiểm tra thêm |
+| Situation | Is Same Family Enough? | What Else Must Be Checked? |
 | --- | --- | --- |
-| `LightButton` + `LightDialog` cùng một theme | Thường đủ về yêu cầu theme cơ bản | Layout, accessibility, trạng thái UI |
-| Query builder và connection đều gắn nhãn PostgreSQL | Chưa chắc | Phiên bản engine, SQL dialect thực tế, quyền truy cập |
-| Encoder và decoder cùng ghi protocol v2 | Chưa chắc | Schema, cấu hình mã hóa, khả năng round-trip dữ liệu |
-| Storage và publisher cùng provider AWS | Chưa chắc | Region, account, tenant, topic, permission và transaction semantics |
+| `LightButton` + `LightDialog` in the same theme | Usually enough for basic theme requirements | Layout, accessibility, UI state |
+| Query builder and connection both labeled PostgreSQL | Not necessarily | Engine version, actual SQL dialect, permissions |
+| Encoder and decoder both declare protocol v2 | Not necessarily | Schema, encryption config, data round-trip capability |
+| Storage and publisher both use provider AWS | Not necessarily | Region, account, tenant, topic, permissions, and transaction semantics |
 
-Abstract Factory **tập trung quyền chọn họ** và có thể giảm số đường tạo không nhất quán; nó **không thay cho test tích hợp, kiểm tra cấu hình, quản lý vòng đời hay ràng buộc giao thức**. Việc nói rõ giới hạn này giúp tránh nhầm “dùng đúng design pattern” với “hệ thống đã được chứng minh đúng”.
+Abstract Factory **centralizes family selection** and can reduce inconsistent creation paths; it **does not replace integration tests, configuration checks, lifecycle management, or protocol constraints**. Stating this limit clearly prevents confusing “using the right design pattern” with “the system is proven correct.”
 
-## 11. Khi nào cần bảo vệ chặt, khi nào có thể giữ thiết kế đơn giản?
+## 11. When do we need strict guards, and when can the design stay simple?
 
-Không phải mọi ứng dụng đều cần generic phức tạp, runtime guard cho từng widget hoặc một module riêng cho mỗi theme. Mức bảo vệ nên tương xứng với hậu quả khi trộn sản phẩm:
+Not every application needs complex generics, runtime guards on every widget, or a separate module per theme. Protection should match the consequences of mixing products:
 
-| Bối cảnh | Biện pháp thường phù hợp |
+| Context | Typically Suitable Measures |
 | --- | --- |
-| Demo UI, một client, theme cố định | Một `UiFactory` được inject và test đúng họ có thể đủ |
-| Nhiều client cùng tạo widget theo theme | Tập trung chọn factory, giới hạn import concrete product, contract test |
-| UI có thể đổi theme trong lúc chạy | Snapshot theo tác vụ/render, tái tạo hoặc vô hiệu hóa widget cũ |
-| Plugin bên thứ ba trả product | Bundle có kiểm tra invariant tại ranh giới nhận plugin, test contract |
-| Nhiều tenant / cloud provider có nguy cơ định tuyến dữ liệu sai | Ràng buộc tenant/provider theo request, kiểm tra scope, test tích hợp và giám sát |
-| API nội bộ cần kiểm soát rất mạnh về họ | Cân nhắc marker/generic type hoặc module visibility nếu lợi ích bù được chi phí |
+| UI demo, single client, fixed theme | One injected `UiFactory` and same-family tests may suffice |
+| Multiple clients creating themed widgets | Centralize factory selection, restrict concrete product imports, contract tests |
+| UI that can switch themes at runtime | Per-task/render snapshots, recreating or invalidating old widgets |
+| Third-party plugins returning products | Bundle with invariant checks at plugin boundary, contract tests |
+| Multi-tenant / multi-cloud with risk of misrouting data | Per-request tenant/provider binding, scope checks, integration tests, and monitoring |
+| Internal API requiring very strict family control | Consider marker/generic types or module visibility if benefits outweigh cost |
 
-Một cách đánh giá là: **có bao nhiêu đường đưa product vào cùng workflow và mức độ nguy hiểm nếu một đường chọn sai?** Nếu mọi sản phẩm đều do một factory tạo và không có cache/plugin/DI riêng lẻ, thiết kế đơn giản có thể đáp ứng. Nếu có nhiều nguồn khó kiểm soát, cần tăng ràng buộc ở nơi chúng giao nhau.
+One rule of thumb is: **how many paths bring products into the same workflow, and how severe is the impact if one path picks wrongly?** If every product is created by a single factory with no separate caches/plugins/DI beans, a simple design works well. If there are multiple hard-to-control sources, add constraints where those paths meet.
 
-## 12. Bài tập tình huống: trộn hai nhà cung cấp trong một lần nhập dữ liệu
+## 12. Case study: mixing two providers during a data import
 
-Ứng dụng dùng `CloudFactory` tạo `BlobStore` và `EventPublisher`. Theo cấu hình tenant A, composition root inject `AwsCloudFactory` vào `ImportWorkflow`. Nhưng team tối ưu hiệu năng tạo một bean `EventPublisher` dùng chung, được cấu hình sẵn cho GCP. Workflow dùng `factory.createBlobStore()` để lưu tệp rồi dùng bean `EventPublisher` kia để gửi sự kiện.
+An application uses `CloudFactory` to create `BlobStore` and `EventPublisher`. Under tenant A's config, the composition root injects `AwsCloudFactory` into `ImportWorkflow`. However, a performance-optimization team creates a shared `EventPublisher` bean preconfigured for GCP. The workflow uses `factory.createBlobStore()` to store the file and then uses that shared `EventPublisher` bean to emit the event.
 
-Hãy phân tích:
+Analyze the case:
 
-1. **Có vi phạm contract Java không?** Không nhất thiết. `BlobStore` và `EventPublisher` đều đúng kiểu; Java không biết chúng phải cùng provider/tenant.
-2. **`AwsCloudFactory` có sai không?** Không nhất thiết. Factory có thể tạo đúng cả hai sản phẩm AWS, nhưng workflow đã **bỏ qua** một phương thức của nó.
-3. **Rủi ro nghiệp vụ là gì?** Dữ liệu được lưu ở AWS nhưng sự kiện được phát qua GCP; consumer mong nhận sự kiện trong hạ tầng AWS có thể không thấy thông báo, hoặc dữ liệu bị định tuyến sang ngữ cảnh sai.
-4. **Sửa tại đâu?** Đưa việc chọn cặp storage/publisher về **một factory theo tenant/tác vụ**, hoặc thiết kế một bundle có ràng buộc provider/tenant được dựng tại composition root.
-5. **Kiểm thử gì?** Test luồng `ImportWorkflow` với cặp đồng bộ; test cấu hình DI, trường hợp cache/singleton dùng chung và kiểm tra integration của nhà cung cấp thực.
+1. **Is a Java contract violated?** Not necessarily. `BlobStore` and `EventPublisher` are both type-correct; Java does not know they must share a provider/tenant.
+2. **Is `AwsCloudFactory` wrong?** Not necessarily. The factory may create both AWS products properly, yet the workflow **bypassed** one of its methods.
+3. **What is the business risk?** Data is stored in AWS while the event is published through GCP; consumers expecting events inside AWS infrastructure may never see notifications, or data may be routed into the wrong context.
+4. **Where to fix it?** Bring storage/publisher selection back to **one per-tenant/per-task factory**, or design a provider/tenant-bound bundle built at the composition root.
+5. **What to test?** Test the `ImportWorkflow` flow with matched pairs; test DI wiring, shared cache/singleton cases, and real-provider integration checks.
 
-Tình huống cho thấy **sự hiện diện của Abstract Factory trong kiến trúc chưa đủ**. Để đạt bất biến tương thích, **các đối tượng thực sự được sử dụng phải nằm trong ranh giới tạo và lắp ghép đã được kiểm soát**.
+This scenario shows that **the mere presence of Abstract Factory in the architecture is not enough**. To achieve the compatibility invariant, **the objects actually used must stay within controlled creation and assembly boundaries**.
 
-## 13. Checklist review giới hạn bảo đảm tương thích
+## 13. Checklist for reviewing compatibility-guarantee limits
 
-- [ ] Đã xác định rõ các **loại sản phẩm** và **họ sản phẩm** phải tương thích trong cùng một tác vụ.
-- [ ] Mỗi concrete factory có contract test bảo đảm các phương thức trả về sản phẩm đúng họ.
-- [ ] Client cần phối hợp nhiều sản phẩm nhận **một factory thống nhất** hoặc một bundle đã kiểm tra.
-- [ ] Đã rà soát các đường lấy sản phẩm ngoài factory: `new`, factory khác, DI, service locator, cache, plugin và dữ liệu phục hồi.
-- [ ] Có quy tắc package/module hoặc kiểm tra kiến trúc hạn chế client phụ thuộc vào concrete product khi cần.
-- [ ] Nếu bắt buộc nhận sản phẩm từ nguồn ngoài, có ràng buộc runtime/contract đủ để phát hiện tổ hợp không hợp lệ.
-- [ ] Có chính sách scope theo request, tenant, phiên hoặc tác vụ; không trộn sản phẩm của các phiên cấu hình khác nhau.
-- [ ] Khi chuyển biến thể trong lúc chạy, product cũ được tái tạo, vô hiệu hóa hoặc sử dụng theo chính sách rõ ràng.
-- [ ] Đã kiểm tra DI wiring và các cache/singleton không đưa product sai họ vào workflow.
-- [ ] Test tích hợp xác nhận tương thích **hành vi thực tế**, không chỉ tên class hoặc nhãn theme/provider.
-- [ ] Không dùng cơ chế generic/guard phức tạp hơn mức rủi ro cần kiểm soát.
+- [ ] Identified the **product types** and **product families** that must be compatible within the same task.
+- [ ] Each concrete factory has contract tests verifying its methods return products from the right family.
+- [ ] Clients coordinating multiple products receive **one unified factory** or a pre-validated bundle.
+- [ ] Audited out-of-factory product sources: `new`, other factories, DI, service locators, caches, plugins, and restored data.
+- [ ] Package/module rules or architecture tests limit client dependencies on concrete products where needed.
+- [ ] If external product sources are unavoidable, runtime/contract constraints detect invalid combinations.
+- [ ] Scopes are enforced per request, tenant, session, or task; products from different config sessions are never mixed.
+- [ ] When switching variants at runtime, old products are recreated, invalidated, or handled under a clear policy.
+- [ ] Verified that DI wiring and caches/singletons cannot inject wrong-family products into workflows.
+- [ ] Integration tests confirm **actual behavioral compatibility**, not merely class names or theme/provider labels.
+- [ ] Generics or guards are not made more complex than the risk being controlled warrants.
 
-**Ghi nhớ:** Abstract Factory giúp **một concrete factory chịu trách nhiệm tạo một họ sản phẩm nhất quán**; nó không tự kiểm soát mọi nguồn sản phẩm mà client có thể sử dụng. Khi client vẫn tự khởi tạo, nhận bean độc lập, đọc cache hoặc dùng factory khác, rủi ro trộn họ vẫn tồn tại. Muốn tăng mức bảo đảm, cần **khép kín đường tạo sản phẩm trong ngữ cảnh sử dụng**, giữ đúng scope, giới hạn những lối đi ngoài contract, kiểm tra bất biến ở ranh giới cần thiết và kiểm thử cả **tổ hợp cuối cùng**.
+**Takeaway:** Abstract Factory makes **one concrete factory responsible for creating a consistent family of products**; it does not automatically control every product source a client could tap into. Whenever clients still instantiate directly, receive independent beans, read caches, or call other factories, the risk of family mixing remains. To raise assurance, **enclose product creation within the usage context**, maintain proper scopes, close off out-of-contract paths, check invariants at necessary boundaries, and test **the final assembled combination**.

@@ -1,12 +1,12 @@
-# Data Lake Formation và quản lý metadata của data lake trên Alibaba Cloud
+# Data Lake Formation and Data Lake Metadata Management on Alibaba Cloud
 
-> **Chương:** Nền tảng dữ liệu và phân tích  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud; dữ liệu nghiệp vụ phát sinh trong RDS, OSS, ECS, ACK hoặc SAE và được đưa vào nền tảng phân tích. Bài học tập trung vào **Alibaba Cloud Data Lake Formation (DLF)** để tổ chức catalog, mô tả dữ liệu trong data lake, quản lý vòng đời metadata, phối hợp truy vấn bằng engine phân tích và thiết kế quyền truy cập an toàn.
+> **Chapter:** Data and Analytics Platforms  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Building and operating Java/Spring Boot applications on Alibaba Cloud; business data originates in RDS, OSS, ECS, ACK, or SAE and feeds into an analytics platform. This lesson focuses on **Alibaba Cloud Data Lake Formation (DLF)** to organize catalogs, describe data across the data lake, manage metadata lifecycles, coordinate queries across analytics engines, and design secure access permissions.
 
-## 1. Bài toán: có hàng terabyte trên OSS nhưng không biết dữ liệu nào là gì
+## 1. The Problem: Terabytes on OSS Without Knowing What Data Is What
 
-Một cửa hàng trực tuyến sử dụng Spring Boot và Alibaba Cloud RDS for MySQL để ghi đơn hàng. Hệ thống đẩy event, logs và dữ liệu phân tích lên Object Storage Service (OSS). Sau một năm, bucket chứa rất nhiều file:
+An online store uses Spring Boot and Alibaba Cloud RDS for MySQL to record orders. The system pushes events, logs, and analytics data to Object Storage Service (OSS). After one year, the bucket holds a mix of files:
 
 ```text
 oss://company-data-lake/
@@ -19,46 +19,46 @@ oss://company-data-lake/
   unknown/5f2d8c.bin
 ```
 
-Nhóm phân tích đặt câu hỏi: file nào chứa giao dịch hoàn tất? Schema có những cột nào? Cột `paid_at` đang là UTC hay giờ Việt Nam? Dữ liệu nào được phép cho bộ phận marketing đọc? Nếu một partition mới được upload, làm sao Spark truy vấn được ngay? Nếu ứng dụng đổi kiểu của `order_total`, ai sẽ phát hiện những bảng phân tích bị ảnh hưởng?
+The analytics team asks: which file holds completed transactions? What columns are in the schema? Is `paid_at` in UTC or Vietnam time? Which datasets may the marketing team read? When a new partition is uploaded, how can Spark query it immediately? If the application changes the type of `order_total`, who detects which analytical tables break?
 
-OSS **lưu object**, nhưng tên file/bucket tự nó không giải thích quan hệ giữa **dataset, bảng, schema, partition, owner, định dạng, chất lượng và chính sách quyền**.
+OSS **stores objects**, but file and bucket names alone do not explain relationships among **datasets, tables, schemas, partitions, owners, formats, quality, and access policies**.
 
-**Data Lake Formation (DLF)** của Alibaba Cloud hỗ trợ bài toán tổ chức và quản trị metadata cho data lake qua các khả năng catalog/quản lý dữ liệu được sản phẩm và phiên bản cung cấp. DLF không phải “nơi chứa mọi file”: dữ liệu vật lý thường nằm trong OSS hoặc các hệ thống khác; DLF quản lý **thông tin mô tả** để các công cụ hợp lệ có thể khám phá và sử dụng.
+**Alibaba Cloud Data Lake Formation (DLF)** helps solve data lake metadata organization and governance through catalog and data management capabilities provided by the specific product and version. DLF is not "a container holding every physical file": physical data usually resides in OSS or other storage systems; DLF manages **descriptive information** so authorized tools can discover and use it.
 
-### 1.1. Bạn sẽ học được gì?
+### 1.1. What Will You Learn?
 
-1. Phân biệt **data lake**, **object storage**, **data catalog/metastore**, **query engine**, **ETL/ELT** và **data warehouse**.
-2. Hiểu các đối tượng metadata như catalog, database, table, column, partition, location, owner và properties; không lẫn metadata với file thực.
-3. Thiết kế các vùng `raw/bronze`, `clean/silver`, `serving/gold` trên OSS với tiêu chuẩn đặt tên và ownership.
-4. Tạo hoặc đăng ký bảng trong DLF theo cách mà edition/engine hỗ trợ; kiểm tra Spark/SQL engine nhìn thấy cùng schema.
-5. Quản lý metadata partition, schema evolution, file format, snapshot và cập nhật khi dữ liệu thay đổi.
-6. Phân tích quyền ở **hai lớp khác nhau**: DLF/catalog và **OSS/RAM/data engine**, tránh ngộ nhận phân quyền metadata đồng nghĩa cấm truy cập file thô.
-7. Kết hợp RDS CDC/batch, Spark trên EMR, Spring Boot, DataWorks hoặc công cụ phù hợp thành một pipeline có kiểm thử.
-8. Theo dõi metadata freshness, lineage, data quality, hiệu năng, bảo mật, chi phí và khôi phục sự cố.
+1. Distinguish **data lake**, **object storage**, **data catalog/metastore**, **query engine**, **ETL/ELT**, and **data warehouse**.
+2. Understand metadata objects such as catalog, database, table, column, partition, location, owner, and properties; avoid confusing metadata with physical files.
+3. Design `raw/bronze`, `clean/silver`, and `serving/gold` zones on OSS with naming and ownership standards.
+4. Create or register tables in DLF in ways supported by your edition/engine; verify that Spark/SQL engines see the same schema.
+5. Manage partition metadata, schema evolution, file formats, snapshots, and updates when data changes.
+6. Analyze permissions across **two distinct layers**: DLF/catalog and **OSS/RAM/data engines**, avoiding the misconception that metadata permissions block raw file access.
+7. Combine RDS CDC/batch, Spark on EMR, Spring Boot, DataWorks, or suitable tools into a testable pipeline.
+8. Monitor metadata freshness, lineage, data quality, performance, security, cost, and incident recovery.
 
-**Phạm vi và độ tin cậy:** Alibaba Cloud DLF có thể thay đổi khả năng giữa phiên bản/edition, Region, giao diện quản trị và cách tích hợp với EMR, Spark, DataWorks, MaxCompute, Hologres hoặc các engine khác. Những ví dụ SQL dưới đây thuộc **engine đọc/ghi dữ liệu**, không phải lời khẳng định DLF Console là một SQL engine. Các tên trường giao diện, metadata API, crawler/discovery, quản trị quyền, lakehouse table format và tính năng lineage phải được **xác minh trên DLF và engine đang dùng**. Không dùng pseudo-schema ví dụ như API chính thức.
+**Scope and Reliability:** Alibaba Cloud DLF capabilities vary by version/edition, Region, management console UI, and integrations with EMR, Spark, DataWorks, MaxCompute, Hologres, or other engines. The SQL examples below belong to **engines that read/write data**, not a claim that the DLF Console itself is a SQL engine. Console field names, metadata APIs, crawlers/discovery, permission governance, lakehouse table formats, and lineage features must be **verified on the actual DLF and engine version in use**. Do not treat illustrative pseudo-schemas as official APIs.
 
-## 2. Đặt DLF vào đúng vị trí của kiến trúc Alibaba Cloud
+## 2. Placing DLF in the Alibaba Cloud Architecture
 
-| Thành phần | Trách nhiệm chính | Không tự động thực hiện |
-| --- | --- | --- |
-| **OSS** | Lưu objects, file Parquet/JSON/CSV, lifecycle/retention | Hiểu schema và quan hệ nghiệp vụ của từng file |
-| **DLF / Data Catalog** | Quản lý metadata được hỗ trợ: cấu trúc bảng, partition, nguồn dữ liệu, quản trị catalog | Truy vấn SQL, sửa mọi file lỗi, bảo đảm mọi engine enforce quyền |
-| **EMR/Spark/engine phân tích** | Đọc file, thực thi SQL/jobs, xử lý và tính toán | Tự đồng bộ metadata DLF khi chưa cấu hình tích hợp |
-| **RDS** | Giao dịch OLTP, source of truth cho đơn hàng | Là data lake phục vụ scan hàng tỷ logs tối ưu |
-| **DataWorks/ETL/CDC** | Điều phối, đồng bộ, xử lý pipeline theo tính năng cụ thể | Tự bảo đảm exactly-once hoặc schema hợp lệ mọi bước |
-| **MaxCompute/Hologres/warehouse** | Dịch vụ phân tích/lưu trữ/serving theo sản phẩm | Mặc nhiên chia sẻ một namespace hoặc quyền DLF nếu chưa tích hợp |
-| **RAM/OSS policy/KMS** | Identity và truy cập tài nguyên cloud/objects | Phân loại business data, tự đặt SQL row-level rule |
-| **Quick BI/BI tools** | Trực quan và phân tích | Tự tạo dữ liệu gốc có chất lượng |
+| Component | Primary Responsibility | Does Not Automatically Do |
+|---|---|---|
+| **OSS** | Store objects, Parquet/JSON/CSV files, lifecycle/retention | Understand each file's schema and business relationships |
+| **DLF / Data Catalog** | Manage supported metadata: table structures, partitions, data sources, catalog governance | Run SQL queries, fix bad files, guarantee every engine enforces permissions |
+| **EMR/Spark/analytics engines** | Read files, execute SQL/jobs, process and compute | Auto-sync DLF metadata without integration configured |
+| **RDS** | OLTP transactions, source of truth for orders | Act as a data lake optimized for scanning billions of logs |
+| **DataWorks/ETL/CDC** | Orchestrate, sync, process pipelines per product features | Automatically guarantee exactly-once or valid schemas at every step |
+| **MaxCompute/Hologres/warehouse** | Analytics/storage/serving services per product | Share a single namespace or DLF permissions without integration |
+| **RAM/OSS policy/KMS** | Identity and cloud resource/object access | Classify business data or enforce SQL row-level rules |
+| **Quick BI/BI tools** | Visualization and analysis | Automatically produce clean source data |
 
-### 2.1. Metadata không phải dữ liệu
+### 2.1. Metadata Is Not Data
 
 ```mermaid
 flowchart LR
     App["Spring Boot / RDS / Events"] --> Ingest["CDC / ETL jobs"]
     Ingest --> OSS["OSS data lake\nraw / curated / serving"]
     Catalog["Alibaba Cloud DLF\ncatalog / schema / partition"] -. "Metadata" .-> OSS
-    Catalog --> Engine["EMR Spark / query engine\nđã tích hợp"]
+    Catalog --> Engine["EMR Spark / integrated\nquery engine"]
     OSS --> Engine
     Engine --> BI["Dashboards / Analytics"]
     Engine --> DS["Machine learning / reports"]
@@ -68,55 +68,55 @@ flowchart LR
     Ops -. "Observe" .-> Catalog
 ```
 
-Một engine biết đường tới OSS file chưa chắc cần DLF để đọc trực tiếp theo path. Ngược lại, một table đã có metadata trong DLF **chưa chắc có file tồn tại** ở location đó, hoặc engine có quyền đọc file.
+An engine that knows the path to an OSS file may not need DLF to read directly by path. Conversely, a table registered in DLF metadata **is not guaranteed to have existing files** at that location, nor is the engine guaranteed permission to read them.
 
-### 2.2. Vì sao cần một catalog dùng chung?
+### 2.2. Why Do We Need a Shared Catalog?
 
-Nếu mỗi Spark job hardcode một path và tự định nghĩa schema:
+If every Spark job hardcodes a path and defines its own schema:
 
-- Tên/kiểu cột có thể khác giữa các nhóm.
-- Đường dẫn đổi làm hàng loạt ứng dụng hỏng.
-- Không ai biết bảng nào là chính thức, bảng nào là thử nghiệm.
-- Việc phân quyền khó audit.
-- Partition mới không được phát hiện nhất quán.
-- Tìm nguồn gốc báo cáo và lịch sử schema phức tạp.
+- Column names and types diverge across teams.
+- Path changes break multiple applications.
+- No one knows which tables are official versus experimental.
+- Auditing access permissions becomes difficult.
+- New partitions are not discovered consistently.
+- Tracing report origins and schema history becomes complex.
 
-Một catalog có governance giúp **công bố dataset có tên, schema, mô tả, người sở hữu và quy tắc truy cập**. Tuy vậy, catalog chỉ hữu ích khi cập nhật cùng vòng đời dữ liệu thực và được công cụ truy vấn sử dụng đúng cách.
+A governed catalog lets you **publish datasets with names, schemas, descriptions, owners, and access rules**. Still, a catalog is only useful when kept synchronized with the real data lifecycle and properly consumed by query tools.
 
-## 3. Các thuật ngữ nền tảng
+## 3. Foundational Terminology
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Data lake** | Kiến trúc lưu dữ liệu nhiều định dạng, thường dựa trên object storage | OSS chứa JSON/Parquet |
-| **Metastore/Catalog** | Kho thông tin mô tả dataset/table | DLF quản lý metadata |
-| **Namespace/Database** | Nhóm logic bảng/đối tượng theo cơ chế catalog | `commerce_analytics` |
-| **Table** | Dataset có tên và schema dùng để truy vấn | `orders_curated` |
-| **Schema** | Danh sách cột, kiểu, cấu trúc và quy tắc liên quan | `order_id STRING`, `total DECIMAL` |
-| **Partition** | Phân chia dữ liệu để quản lý và truy vấn chọn lọc | `dt=2026-11-29` |
-| **Location** | Vị trí vật lý/định danh dữ liệu | Prefix `oss://.../orders/` |
-| **Format** | Cách mã hóa file/table | Parquet, ORC, CSV, JSON, Iceberg khi hỗ trợ |
-| **Lineage** | Dữ liệu/bảng được tạo từ nguồn và transformation nào | RDS `orders` → curated `orders` |
-| **Schema evolution** | Thay đổi schema theo thời gian | Thêm cột `currency` |
-| **Metadata freshness** | Mức độ metadata phản ánh dữ liệu hiện tại | Partition mới đã đăng ký? |
-| **Data quality** | Độ đúng, đủ, hợp lệ, duy nhất, kịp thời | `order_id` không NULL |
-| **Governance** | Ownership, phân loại, quyền, retention, audit | PII chỉ nhóm được phép đọc |
+| Term | Meaning | Example |
+|---|---|---|
+| **Data lake** | Architecture storing multi-format data, typically on object storage | OSS holding JSON/Parquet |
+| **Metastore/Catalog** | Repository of descriptive information for datasets/tables | DLF managing metadata |
+| **Namespace/Database** | Logical grouping of tables/objects per catalog mechanism | `commerce_analytics` |
+| **Table** | Named dataset with a schema used for querying | `orders_curated` |
+| **Schema** | List of columns, types, structure, and related rules | `order_id STRING`, `total DECIMAL` |
+| **Partition** | Data division for management and selective querying | `dt=2026-11-29` |
+| **Location** | Physical path/identifier of data | Prefix `oss://.../orders/` |
+| **Format** | How files/tables are encoded | Parquet, ORC, CSV, JSON, Iceberg when supported |
+| **Lineage** | Sources and transformations that produced a dataset/table | RDS `orders` → curated `orders` |
+| **Schema evolution** | Changes to schema over time | Adding a `currency` column |
+| **Metadata freshness** | How closely metadata reflects current data | Is the new partition registered? |
+| **Data quality** | Accuracy, completeness, validity, uniqueness, timeliness | `order_id` is not NULL |
+| **Governance** | Ownership, classification, permissions, retention, audit | PII readable only by authorized groups |
 
-**Metadata phải có vòng đời như code:** review, version, owner, test, triển khai và rollback. Không coi catalog là danh sách tự động luôn đúng.
+**Metadata must share a code-like lifecycle:** review, version, owner, test, deploy, and rollback. Never treat a catalog as an auto-generated list that is always accurate.
 
-## 4. Các lớp metadata: kỹ thuật, nghiệp vụ và vận hành
+## 4. Metadata Layers: Technical, Business, and Operational
 
-Một bảng có thể có nhiều loại metadata:
+A table can carry multiple categories of metadata:
 
-**Metadata kỹ thuật:** tên catalog, database, table, column, data types, serialization, file format, OSS location, partition columns, engine table properties.
+**Technical metadata:** catalog name, database, table, columns, data types, serialization, file format, OSS location, partition columns, and engine table properties.
 
-**Metadata nghiệp vụ:** định nghĩa “doanh thu”, tên owner, nguồn chính thức, data classification, timezone, grain, mức refresh, điều kiện loại trừ đơn hủy.
+**Business metadata:** definition of "revenue," owner name, authoritative source, data classification, timezone, grain, refresh level, and rules for excluding canceled orders.
 
-**Metadata vận hành:** pipeline ID, job run ID, ingestion timestamp, checksum/count, last successful refresh, DQ test status, lineage, retention deadline, SLA và cảnh báo.
+**Operational metadata:** pipeline ID, job run ID, ingestion timestamp, checksum/count, last successful refresh, DQ test status, lineage, retention deadline, SLA, and alerts.
 
-### 4.1. Mẫu mô tả dataset cho nhóm kỹ thuật
+### 4.1. Dataset Description Template for Engineering Teams
 
 ```yaml
-# HỢP ĐỒNG METADATA MINH HỌA, KHÔNG PHẢI SCHEMA DLF API.
+# ILLUSTRATIVE METADATA CONTRACT, NOT A DLF API SCHEMA.
 dataset_id: commerce.orders_curated
 owner: data-platform
 business_owner: commerce-analytics
@@ -144,18 +144,18 @@ quality_checks:
   - nonnegative_total_for_applicable_status
 ```
 
-Không đưa plaintext secrets, AccessKeys, password, customer email hoặc raw PII vào description/tags. Metadata thường được nhiều nhóm khám phá; chính bản thân nó có thể lộ thông tin về hệ thống nếu không kiểm soát quyền.
+Never put plaintext secrets, AccessKeys, passwords, customer emails, or raw PII into descriptions/tags. Metadata is typically discoverable by multiple teams; metadata itself can leak system details if access is uncontrolled.
 
-### 4.2. Định nghĩa một bảng chưa đủ
+### 4.2. Defining a Table Schema Alone Is Insufficient
 
-Ví dụ `total_amount DECIMAL(18,2)` không nói rõ đó là tổng đã trừ hoàn tiền, gồm thuế hay không, đơn vị tiền tệ, hay một order có thể có nhiều payment. Bảng phục vụ BI phải có **business semantics**; nếu không, cùng một cột có thể sinh ra hai báo cáo “doanh thu” khác nhau dù SQL đều chạy thành công.
+For instance, `total_amount DECIMAL(18,2)` does not clarify whether it is net of refunds, includes taxes, uses VND or USD, or whether an order can have multiple payments. BI tables must carry **business semantics**; otherwise, the same column can yield two different "revenue" reports even though both SQL queries succeed.
 
-## 5. Hiểu đối tượng Catalog → Database → Table → Partition
+## 5. Understanding Catalog → Database → Table → Partition Objects
 
-Một mô hình khái quát thường gặp ở các hệ thống metastore:
+A generalized model common in metastore systems:
 
 ```text
-Catalog (theo phạm vi DLF/engine hỗ trợ)
+Catalog (per DLF/engine scope support)
 └── Database: commerce_analytics
     ├── Table: orders_raw
     │   └── Partitions: dt=2026-11-29, dt=2026-11-30
@@ -168,36 +168,36 @@ Catalog (theo phạm vi DLF/engine hỗ trợ)
         └── Location: oss://bucket/gold/daily-revenue/
 ```
 
-**Chú ý phiên bản:** không phải DLF edition nào cũng biểu diễn hierarchy/catalogs hay quyền trên từng cấp bằng cùng một tên màn hình/API. Các phần sau sử dụng **khái niệm metastore tiêu chuẩn**; bước mapping vào DLF thực tế phải theo tài liệu và connector engine đang dùng.
+**Version note:** not every DLF edition represents hierarchies/catalogs or per-level permissions with identical screen/API names. Subsequent sections use **standard metastore concepts**; mapping into real DLF must follow documentation for your actual engine and connector.
 
-### 5.1. Table name khác Object prefix
+### 5.1. Table Name Differs from Object Prefix
 
-Có thể có:
+You might have:
 
 ```text
 Logical table: commerce_analytics.orders_curated
 Physical prefix: oss://company-data-lake/silver/orders/
 ```
 
-Đổi table name/alias trong metastore không tự di chuyển hàng nghìn objects trên OSS. Đổi OSS prefix mà không cập nhật table location có thể khiến query trả rỗng hoặc lỗi file not found.
+Renaming a table/alias in the metastore does not automatically move thousands of objects on OSS. Renaming an OSS prefix without updating the table location can cause queries to return empty results or fail with file-not-found errors.
 
-### 5.2. Catalog metadata và table format metadata
+### 5.2. Catalog Metadata vs. Table Format Metadata
 
-Với một bảng Parquet đơn giản, catalog có thể lưu schema, partitions và location. Với định dạng table transactional như **Apache Iceberg** khi stack hỗ trợ, còn có **table metadata/snapshots/manifests** quản lý danh sách data files và phiên bản dữ liệu. Không nhầm metadata cấp DLF với toàn bộ metadata nội tại của Iceberg.
+For a simple Parquet table, the catalog stores schema, partitions, and location. For transactional table formats like **Apache Iceberg** when supported by the stack, there are also **table metadata/snapshots/manifests** managing data file lists and versions. Do not confuse DLF-level metadata with all internal Iceberg metadata.
 
-## 6. Thiết kế vùng lưu trữ trên OSS
+## 6. Designing Storage Zones on OSS
 
-Một data lake có governance rõ nên phân vùng theo mức xử lý và quyền.
+A well-governed data lake separates zones by processing stage and access permissions.
 
-| Zone | Nội dung | Nguồn | Đặc điểm |
-| --- | --- | --- | --- |
-| **Raw/Bronze** | Dữ liệu nạp gần nguyên trạng, có audit/replay | CDC từ RDS, events, logs | Có schema drift; hạn chế người đọc |
-| **Clean/Silver** | Dữ liệu chuẩn hóa, deduplicate, parse types | ETL/Spark | Có kiểm thử chất lượng |
-| **Serving/Gold** | KPI/bảng tổng hợp phục vụ BI/ML | Từ Silver | Có định nghĩa nghiệp vụ và SLA |
-| **Quarantine** | Bản ghi không hợp lệ chờ xử lý | Validate/ETL | Hạn chế truy cập, retention riêng |
-| **Sandbox** | Thử nghiệm có TTL/owner | Nhóm phân tích | Không được coi là nguồn chính thức |
+| Zone | Contents | Source | Characteristics |
+|---|---|---|---|
+| **Raw/Bronze** | Near-original ingested data for audit/replay | RDS CDC, events, logs | Subject to schema drift; restricted readers |
+| **Clean/Silver** | Standardized, deduplicated, typed data | ETL/Spark | Validated by quality checks |
+| **Serving/Gold** | KPIs/aggregated tables for BI/ML | From Silver | Clear business definitions and SLAs |
+| **Quarantine** | Invalid records awaiting triage | Validation/ETL | Restricted access, separate retention |
+| **Sandbox** | Experiments with TTL/owner | Analytics teams | Must not be treated as authoritative |
 
-### 6.1. Ví dụ OSS prefix
+### 6.1. OSS Prefix Example
 
 ```text
 oss://acme-data-lake/
@@ -218,30 +218,30 @@ oss://acme-data-lake/
     pipeline-audit/
 ```
 
-Tên bucket là giả định, không có quyền đọc/ghi mặc định. `oss://` là cú pháp khái niệm; **scheme và OSS filesystem connector** thật trong Spark/EMR phụ thuộc phiên bản, plugin và cấu hình. Không copy một path như thể engine nào cũng hiểu được.
+The bucket name is illustrative and carries no default read/write permissions. `oss://` is conceptual syntax; the actual **scheme and OSS filesystem connector** in Spark/EMR depend on version, plugins, and configuration. Do not copy a path assuming every engine interprets it identically.
 
-### 6.2. Phân quyền theo zone
+### 6.2. Permissions by Zone
 
-- Raw thường chứa dữ liệu gốc/PII và cần hạn chế hơn Gold.
-- Gold dành cho báo cáo không có PII có thể cấp cho nhiều nhóm hơn.
-- Quarantine có thể chứa bản ghi lỗi giàu thông tin nhạy cảm, không mở cho mọi analyst.
-- OSS bucket và KMS key nên có quyền theo service identity/role; không dùng public-read.
-- Lifecycle/retention khác nhau theo zone và ràng buộc nghiệp vụ.
+- Raw typically contains original data/PII and requires stricter limits than Gold.
+- Gold intended for PII-free reporting can be granted to broader groups.
+- Quarantine may hold failed records rich in sensitive data; do not open it to all analysts.
+- OSS buckets and KMS keys should be scoped by service identity/role; never use public-read.
+- Lifecycle/retention varies by zone and business constraints.
 
-### 6.3. Không đặt object name là chứng chỉ dữ liệu đúng
+### 6.3. Object Names Do Not Certify Clean Data
 
-Một file nằm dưới `silver/` không chứng minh nó đã qua quality checks. Muốn công bố là curated, pipeline phải tạo manifest/quality signal, xác nhận schema và commit/visibility theo phương án được thiết kế. Không chuyển prefix của file lỗi sang `silver` để biến nó thành “đã sạch”.
+A file located under `silver/` does not prove it passed quality checks. To publish as curated, the pipeline must produce manifests/quality signals, validate schemas, and commit/expose data via a designed protocol. Never move a bad file's prefix to `silver` to pretend it is "clean."
 
-## 7. Từ RDS và ứng dụng Spring Boot tới data lake
+## 7. From RDS and Spring Boot Applications to the Data Lake
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart LR
     App["Spring Boot order-service"] --> RDS[("RDS MySQL\nOLTP")]
-    App --> Outbox["Transactional outbox\nnếu cần sự kiện"]
-    RDS --> CDC["DTS / DataWorks / ETL\nchọn theo hỗ trợ"]
-    Outbox --> MQ["Durable message bus\nkhi sử dụng"]
+    App --> Outbox["Transactional outbox\nwhen events needed"]
+    RDS --> CDC["DTS / DataWorks / ETL\nchosen by support"]
+    Outbox --> MQ["Durable message bus\nwhen used"]
     MQ --> Ingest["Stream/batch ingestion"]
     CDC --> Raw["OSS Raw\nappend/CDC events"]
     Ingest --> Raw
@@ -252,21 +252,21 @@ flowchart LR
     Catalog --> BI["Approved query engine / BI"]
 ```
 
-**Đây là kiến trúc có thể xây**, không khẳng định một connector DTS/Message Queue/DataWorks luôn hoạt động trực tiếp với mọi chế độ DLF. Cần kiểm tra hỗ trợ sản phẩm, Region, dữ liệu và quyền.
+**This is a buildable architecture**, not a guarantee that every DTS/Message Queue/DataWorks connector works directly with every DLF mode. Verify product, Region, data, and permission support.
 
-### 7.1. Snapshot và CDC có thể gây trùng lặp
+### 7.1. Snapshots and CDC Can Cause Duplicates
 
-Trong nạp dữ liệu từ RDS:
+When ingesting from RDS:
 
-- Một lần full snapshot ban đầu có thể chứa các row.
-- CDC sau đó có update/delete hoặc các event trùng ở cửa sổ chuyển giao.
-- “Append mọi event vào Parquet và COUNT” không đồng nghĩa số đơn hàng hiện tại.
-- Cần khoá nghiệp vụ, ordering/LSN/binlog position, schema version và dedup/merge logic.
-- Nên lưu metadata ingestion: nguồn, thời điểm, batch ID và watermark.
+- An initial full snapshot contains existing rows.
+- Subsequent CDC emits updates/deletes or duplicate events across the handoff window.
+- "Append every event to Parquet and COUNT" does not equal current order count.
+- You need business keys, LSN/binlog position ordering, schema versions, and dedup/merge logic.
+- Store ingestion metadata: source, timestamp, batch ID, and watermark.
 
-### 7.2. Raw nên đủ thông tin để replay
+### 7.2. Raw Should Retain Enough Detail for Replay
 
-Một record CDC giả định:
+An illustrative CDC record:
 
 ```json
 {
@@ -285,75 +285,75 @@ Một record CDC giả định:
 }
 ```
 
-Đây là **schema logic minh họa**, không phải định dạng event thực của DTS/CDC Alibaba Cloud. Nếu có PII, cần masking/hạn chế quyền ngay cả ở raw và log ETL.
+This is an **illustrative logical schema**, not the actual Alibaba Cloud DTS/CDC event format. If PII is present, apply masking/restricted permissions even in raw storage and ETL logs.
 
-### 7.3. Metadata catalog không khôi phục được event đã mất
+### 7.3. Metadata Catalogs Cannot Recover Lost Events
 
-DLF ghi rằng table `orders_raw` có cột `operation` và location `raw/orders`, nhưng không thay thế outbox, CDC offset checkpoint hay backup RDS. Nếu pipeline mất một khoảng binlog, chỉ sửa metadata table không tái tạo được giao dịch đã mất.
+DLF records that `orders_raw` has an `operation` column and location `raw/orders`, but it does not replace outbox tables, CDC offset checkpoints, or RDS backups. If a pipeline drops a binlog window, editing table metadata cannot reconstruct lost transactions.
 
-## 8. Chọn định dạng file và table cho data lake
+## 8. Choosing File and Table Formats for the Data Lake
 
-| Định dạng | Ưu điểm | Điểm cần cân nhắc |
-| --- | --- | --- |
-| JSON Lines | Dễ nạp event, schema linh hoạt, dễ kiểm tra | Scan tốn tài nguyên, types dễ thiếu nhất quán |
-| CSV | Tương thích rộng, đơn giản | Escape/quote/null/encoding, schema không tự mô tả |
-| Parquet | Columnar, nén, predicate pushdown theo engine | Cần schema, file compaction và quản lý partition |
-| ORC | Columnar, phù hợp hệ sinh thái Hive/engines hỗ trợ | Tương thích/phân tích phụ thuộc engine |
-| Apache Iceberg | Table metadata, snapshots và thay đổi dữ liệu theo tính năng engine | Cần catalog/connector/version tương thích, maintenance |
-| Apache Hudi/Delta Lake | Upsert/transactions theo công nghệ | Khả năng tích hợp DLF/EMR thay đổi theo version |
+| Format | Advantages | Considerations |
+|---|---|---|
+| JSON Lines | Easy event ingestion, flexible schema, easy to inspect | Expensive scans, inconsistent types |
+| CSV | Broad compatibility, simple | Escaping/quoting/null/encoding issues, not self-describing |
+| Parquet | Columnar, compressed, engine predicate pushdown | Needs schema, file compaction, and partition management |
+| ORC | Columnar, fits Hive-ecosystem/compatible engines | Engine-dependent compatibility/analytics |
+| Apache Iceberg | Table metadata, snapshots, and mutations per engine features | Needs compatible catalog/connector/versions, maintenance |
+| Apache Hudi/Delta Lake | Upserts/transactions per technology | DLF/EMR integration varies by version |
 
-**Không giả định DLF tự hỗ trợ đọc, ghi, time travel và tối ưu mọi table format kể trên.** Khả năng phụ thuộc bản DLF, EMR/Spark, connector và engine. Với một data lake mới, chọn format dựa vào update pattern, latency, concurrency và công cụ được tổ chức hỗ trợ thực tế.
+**Do not assume DLF natively supports reading, writing, time travel, and optimizing every format listed above.** Capabilities depend on DLF edition, EMR/Spark, connectors, and engines. For a new data lake, pick formats based on update patterns, latency, concurrency, and tools genuinely supported by your organization.
 
-### 8.1. Khi nào Parquet hợp lý?
+### 8.1. When Does Parquet Make Sense?
 
-Curated order analytics thường cần quét một số cột trên hàng triệu đơn hàng, lọc theo ngày, tính doanh thu theo currency. Parquet giảm dữ liệu đọc so với JSON/CSV vì lưu theo cột và hỗ trợ compression/predicate pushdown khi engine tương thích.
+Curated order analytics frequently scan a subset of columns across millions of orders, filtering by date and summing revenue by currency. Parquet reduces bytes read compared to JSON/CSV via columnar storage, compression, and predicate pushdown when supported by the engine.
 
-Tuy nhiên, hàng triệu file Parquet vài kilobyte có thể làm engine tốn thời gian listing/open files. **Small-file problem** là lý do phải thiết kế batch size, compaction và partition đúng.
+However, millions of Parquet files a few kilobytes each cause excessive file listing/opening overhead. **The small-file problem** is why batch sizing, compaction, and partitioning must be designed carefully.
 
-## 9. Chuẩn hóa table contract trước khi đăng ký vào DLF
+## 9. Standardizing the Table Contract Before Registering in DLF
 
-Ví dụ bảng `orders_curated`:
+Example `orders_curated` table:
 
-| Cột | Kiểu logic | Null? | Diễn giải |
-| --- | --- | --- | --- |
-| `order_id` | STRING | Không | Mã đơn hàng opaque; không dùng làm PII |
-| `tenant_id` | STRING | Không | Tenant đã xác thực từ nguồn dữ liệu |
-| `paid_at_utc` | TIMESTAMP | Có | Instant thanh toán theo UTC contract |
-| `total_amount` | DECIMAL(18,2) | Không | Số tiền theo đơn vị currency, chưa làm tròn bằng FLOAT |
-| `currency` | STRING | Không | Mã tiền tệ có validation |
-| `status` | STRING | Không | Trạng thái đơn hàng có enum được version |
-| `updated_at_utc` | TIMESTAMP | Không | Thời điểm cập nhật event/projection |
-| `dt` | STRING/DATE theo engine | Không | Partition ngày UTC theo contract |
+| Column | Logical Type | Nullable? | Description |
+|---|---|---|---|
+| `order_id` | STRING | No | Opaque order ID; do not use as PII |
+| `tenant_id` | STRING | No | Authenticated tenant from source |
+| `paid_at_utc` | TIMESTAMP | Yes | Payment instant per UTC contract |
+| `total_amount` | DECIMAL(18,2) | No | Monetary amount in currency units, never FLOAT |
+| `currency` | STRING | No | Validated currency code |
+| `status` | STRING | No | Versioned enum of order status |
+| `updated_at_utc` | TIMESTAMP | No | Event/projection update instant |
+| `dt` | STRING/DATE per engine | No | UTC date partition per contract |
 
-### 9.1. Vì sao cần cả schema và định nghĩa nghiệp vụ?
+### 9.1. Why Are Both Schema and Business Definitions Needed?
 
-`total_amount` ở báo cáo “đơn đã trả tiền” có thể khác tổng trước khuyến mãi và hoàn tiền. Chỉ biết `DECIMAL(18,2)` chưa nói liệu dùng đơn vị VND hay USD, đã bao gồm thuế chưa hay event là transaction hay snapshot row. Catalog nên có mô tả và owner để người đọc biết **ngữ nghĩa**.
+`total_amount` in a "paid orders" report may differ from gross pre-discount and post-refund totals. Knowing `DECIMAL(18,2)` alone does not tell you whether the currency is VND or USD, whether tax is included, or whether a row represents a transaction or snapshot. The catalog should carry descriptions and owners so readers know the **semantics**.
 
-### 9.2. Không dùng FLOAT cho số tiền
+### 9.2. Do Not Use FLOAT for Money
 
-Khi dữ liệu từ RDS `DECIMAL` sang Spark/Parquet, chọn decimal precision/scale phù hợp. Float/double không biểu diễn chính xác mọi số thập phân; phép cộng doanh thu có thể lệch. Schema evolution cũng phải kiểm tra precision overflow, đặc biệt khi tăng số lượng giao dịch hoặc thêm currency.
+When moving data from RDS `DECIMAL` into Spark/Parquet, pick appropriate decimal precision and scale. Float/double cannot represent all decimal fractions exactly; revenue sums can drift. Schema evolution must also guard against precision overflow, especially as transaction volumes grow or currencies change.
 
-### 9.3. Time zone là metadata nghiệp vụ
+### 9.3. Time Zone Is Business Metadata
 
-`paid_at_utc` phải có contract rõ: thời điểm tuyệt đối UTC, precision và cách serialize. `dt` có thể là **ngày xử lý UTC**, khác **ngày thanh toán theo thị trường**. Nếu dashboard cần doanh thu ngày ở Việt Nam, chuyển time range theo `Asia/Ho_Chi_Minh` trước khi aggregate. Đừng coi partition `dt=2026-11-29` đương nhiên là ngày theo zone của khách hàng.
+`paid_at_utc` needs a clear contract: absolute UTC instant, precision, and serialization format. `dt` may represent the **UTC processing date**, which differs from the **local market payment date**. If a dashboard needs daily revenue in Vietnam, convert the time range to `Asia/Ho_Chi_Minh` before aggregating. Never assume partition `dt=2026-11-29` automatically equals the customer's local date.
 
-## 10. Quy trình tạo Data Catalog/Database/Table trên DLF
+## 10. Workflow to Create a Data Catalog/Database/Table in DLF
 
-**Preflight bắt buộc:** xác minh tên sản phẩm DLF edition/Region, quyền người thao tác, VPC/OSS access, engine tích hợp, khả năng metastore và catalog API. Tên nút, field trong Console và cách gắn engine có thể khác.
+**Mandatory preflight:** verify the DLF product edition/Region, operator permissions, VPC/OSS access, integrated engines, metastore capabilities, and catalog APIs. Button names, console fields, and engine binding flows can differ.
 
-### 10.1. Bước A — Tạo và phân quyền catalog
+### 10.1. Step A — Create and Authorize the Catalog
 
-1. Chọn Alibaba Cloud account, Region và workspace/data lake được phê duyệt.
-2. Bật hoặc truy cập DLF theo edition có quyền sử dụng.
-3. Xác nhận catalog mặc định hoặc tạo catalog nếu sản phẩm hỗ trợ phân cấp đó.
-4. Quy hoạch database namespace, owner và naming rules.
-5. Thiết lập principal/role có quyền catalog metadata theo mô hình DLF thực tế.
-6. Tách quyền của **platform administrator**, **pipeline writer** và **analyst reader**.
-7. Ghi audit trail cho thay đổi metadata và IAM/OSS.
+1. Select the approved Alibaba Cloud account, Region, and workspace/data lake.
+2. Activate or access DLF according to your licensed edition.
+3. Confirm the default catalog or create a catalog if the product supports that hierarchy.
+4. Plan database namespaces, owners, and naming rules.
+5. Configure principals/roles with catalog metadata permissions according to the actual DLF model.
+6. Separate roles for **platform administrator**, **pipeline writer**, and **analyst reader**.
+7. Record audit trails for metadata and IAM/OSS changes.
 
-### 10.2. Bước B — Tạo database logic
+### 10.2. Step B — Create a Logical Database
 
-Ví dụ:
+Example:
 
 ```text
 Catalog: approved-default-or-named-catalog
@@ -363,42 +363,42 @@ Purpose: Analytics for paid orders
 Location: oss://approved-bucket/silver/commerce/
 ```
 
-Đây là bảng thông tin kế hoạch, **không phải JSON request có thể gửi thẳng vào OpenAPI DLF**. Không hardcode bucket production trong repo public.
+This is a planning table, **not a JSON request you can send straight to the DLF OpenAPI**. Do not hardcode production buckets in public repositories.
 
-### 10.3. Bước C — Đăng ký table
+### 10.3. Step C — Register the Table
 
-Xác nhận tối thiểu:
+Confirm at minimum:
 
-- Table name và owner.
-- Storage location tồn tại.
-- File format và serialization tương ứng.
-- Column names/types/nullable theo engine/catalog.
-- Partition columns và loại partition.
-- Description, classification/tags nếu có.
-- Data refresh policy và lineage reference.
-- Ai được sửa schema/location hoặc drop table?
-- Engine nào cần thấy metadata và connector nào cung cấp visibility?
+- Table name and owner.
+- Storage location exists.
+- Matching file format and serialization.
+- Column names/types/nullability aligned with engine/catalog.
+- Partition columns and partition types.
+- Description and classification/tags if applicable.
+- Data refresh policy and lineage reference.
+- Who is allowed to alter schema/location or drop the table.
+- Which engines need visibility and which connector provides it.
 
-### 10.4. Bước D — Kiểm chứng bằng query engine
+### 10.4. Step D — Verify with a Query Engine
 
-Đăng ký metadata thành công trong DLF **chưa đủ**. Dùng engine đã được tích hợp:
+Successfully registering metadata in DLF **is not enough**. Using an integrated engine:
 
-1. List database/table.
+1. List databases/tables.
 2. Describe schema.
-3. Read một partition nhỏ.
-4. Đối chiếu row count và sample với manifest/source.
-5. Test người đọc được phép.
-6. Test người không được phép.
-7. Test nếu object/file không tồn tại và metadata stale.
+3. Read a small partition.
+4. Reconcile row counts and samples with the manifest/source.
+5. Test an authorized reader.
+6. Test an unauthorized reader.
+7. Test behavior when objects/files are missing or metadata is stale.
 
-Nếu engine không thấy table, điều tra **DLF metastore/catalog integration** và permission của engine, không tạo table trùng trong một metastore khác chỉ để truy vấn chạy.
+If an engine cannot see the table, investigate **DLF metastore/catalog integration** and engine permissions rather than creating a duplicate table in another metastore just to make a query run.
 
-## 11. SQL ví dụ: đăng ký external Parquet table
+## 11. Example SQL: Registering an External Parquet Table
 
-Ví dụ sau thuộc **Spark SQL/Hive-style syntax** trên engine đã cấu hình DLF catalog/metastore thích hợp; **không phải SQL chạy bên trong DLF Console**. Khả năng dùng `USING PARQUET`, `LOCATION`, `CREATE EXTERNAL TABLE` và partition discovery phụ thuộc catalog adapter và Spark/Hive version.
+The following example uses **Spark SQL/Hive-style syntax** on an engine configured with the appropriate DLF catalog/metastore; **it is not SQL run inside the DLF Console**. Support for `USING PARQUET`, `LOCATION`, `CREATE EXTERNAL TABLE`, and partition discovery depends on the catalog adapter and Spark/Hive version.
 
 ```sql
--- MẪU SPARK SQL CHO LAB: chỉnh theo catalog/engine thực.
+-- LAB SPARK SQL TEMPLATE: adjust for your actual catalog/engine.
 CREATE DATABASE IF NOT EXISTS commerce_analytics;
 
 CREATE TABLE IF NOT EXISTS commerce_analytics.orders_curated (
@@ -416,12 +416,12 @@ PARTITIONED BY (dt)
 LOCATION 'oss://<approved-bucket>/silver/commerce/orders/';
 ```
 
-**Chú ý quan trọng:** nhiều engine dùng **partition columns trong DDL khác nhau**. Ở một số Spark data source table, partition columns được khai báo trong `CREATE TABLE` như ví dụ; ở Hive SerDe external table, chúng có thể tách trong `PARTITIONED BY (dt STRING)` và sử dụng `STORED AS PARQUET`. Không trộn hai dialect rồi kỳ vọng query chạy trên mọi phiên bản.
+**Important note:** different engines handle **partition columns in DDL differently**. In some Spark data source tables, partition columns are declared inside `CREATE TABLE` as shown above; in Hive SerDe external tables, they are separated into `PARTITIONED BY (dt STRING)` with `STORED AS PARQUET`. Do not mix both dialects expecting queries to work across all versions.
 
-### 11.1. Một ví dụ Hive-style khác
+### 11.1. Another Hive-Style Example
 
 ```sql
--- MẪU HIVE-SERDE EXTERNAL TABLE: kiểm tra engine compatibility.
+-- HIVE-SERDE EXTERNAL TABLE TEMPLATE: verify engine compatibility.
 CREATE EXTERNAL TABLE commerce_analytics.orders_hive_lab (
     order_id STRING,
     tenant_id STRING,
@@ -433,15 +433,15 @@ STORED AS PARQUET
 LOCATION 'oss://<approved-bucket>/silver/commerce/orders_hive_lab/';
 ```
 
-Hai kiểu table trên có thể không cùng semantics, engine và metadata format. **Chọn một đường đăng ký được hệ thống hỗ trợ** thay vì tạo song song các object trùng tên/đường dẫn ở production.
+These two table styles may differ in semantics, engines, and metadata format. **Choose one supported registration path** rather than creating parallel objects with duplicate names or paths in production.
 
-### 11.2. Không phải cứ tạo table là có dữ liệu
+### 11.2. Creating a Table Does Not Populate Data
 
-Nếu OSS prefix trống, `SELECT COUNT(*)` có thể trả 0. Nếu files tồn tại nhưng partition metadata chưa được đăng ký, engine có thể không đọc đủ. Nếu files không phải Parquet dù suffix `.parquet`, query có thể thất bại hoặc dữ liệu sai.
+If the OSS prefix is empty, `SELECT COUNT(*)` can return 0. If files exist but partition metadata is unregistered, the engine may fail to read everything. If files are not actually Parquet despite a `.parquet` suffix, queries will fail or return corrupt data.
 
-## 12. Partition là metadata cực kỳ quan trọng
+## 12. Partitions Are Critical Metadata
 
-Giả sử có 3 năm giao dịch nhưng truy vấn chỉ cần ngày 29/11/2026.
+Suppose you have 3 years of transactions, but a query only needs November 29, 2026:
 
 ```sql
 SELECT currency, SUM(total_amount) AS revenue
@@ -451,9 +451,9 @@ WHERE dt = '2026-11-29'
 GROUP BY currency;
 ```
 
-Nếu `dt` là partition column, engine có thể **partition prune** và chỉ xét prefix của ngày đó, thay vì liệt kê/đọc toàn bộ lake.
+If `dt` is a partition column, the engine can perform **partition pruning** and inspect only that day's prefix instead of listing and reading the entire lake.
 
-### 12.1. Cấu trúc partition trên OSS
+### 12.1. Partition Layout on OSS
 
 ```text
 silver/commerce/orders/
@@ -463,66 +463,66 @@ silver/commerce/orders/
   dt=2026-11-30/part-00001.parquet
 ```
 
-Đừng mặc định tên thư mục `dt=...` **tự đồng bộ** với DLF metadata ngay khi một file mới được upload. Tùy engine/catalog, có thể cần explicit add partition, discovery/refresh, repair command hoặc transactional table metadata commit.
+Do not assume a folder named `dt=...` **auto-syncs** to DLF metadata the moment a file is uploaded. Depending on the engine/catalog, you may need explicit partition additions, discovery/refresh, repair commands, or transactional table metadata commits.
 
-### 12.2. Ví dụ kiểm tra partition
+### 12.2. Example Partition Inspection
 
 ```sql
--- Mẫu Hive-compatible engine khi có hỗ trợ:
+-- Hive-compatible engine template when supported:
 SHOW PARTITIONS commerce_analytics.orders_curated;
 
--- Một số triển khai hỗ trợ:
+-- Supported in some deployments:
 MSCK REPAIR TABLE commerce_analytics.orders_curated;
 ```
 
-**Cảnh báo:** `MSCK REPAIR TABLE` không được hỗ trợ hoặc có hành vi khác ở từng table format/catalog; có thể tốn nhiều thời gian/liệt kê rất nhiều OSS objects. Không chạy trên prefix lớn trong production chỉ để “làm cho partition hiện lên” mà không dự toán API listing/compute và xác nhận engine.
+**Warning:** `MSCK REPAIR TABLE` is not supported everywhere or behaves differently across table formats/catalogs; it can take a long time and list massive numbers of OSS objects. Do not run it across large production prefixes just to "make partitions appear" without estimating listing API/compute costs and confirming engine behavior.
 
-### 12.3. Partition quá nhỏ là phản tác dụng
+### 12.3. Over-Granular Partitions Backfire
 
-Phân partition theo `user_id` với hàng triệu user có thể tạo quá nhiều partitions, metadata overhead lớn và query planning chậm. Cân nhắc:
+Partitioning by `user_id` across millions of users creates excessive partitions, heavy metadata overhead, and slow query planning. Consider:
 
-- Ngày (`dt`) hoặc giờ (`hour`) khi tỷ lệ scan và volume phù hợp.
-- Tenant nếu số tenant/usage thực sự hợp lý và access model cần, nhưng tránh cardinality rất lớn.
-- Những cột filter phổ biến và phân bố dữ liệu.
-- Mức file size, số partition/ngày và query workload.
+- Day (`dt`) or hour (`hour`) when scan ratio and volume fit.
+- Tenant only if tenant count/usage is manageable and the access model demands it, avoiding very high cardinality.
+- Common filter columns and data distribution.
+- File sizes, partitions per day, and query workload.
 
-Partition cardinality là quyết định thiết kế **storage + metadata + compute**, không chỉ thêm một cột vào SQL.
+Partition cardinality is a combined **storage + metadata + compute** design choice, not merely adding a column in SQL.
 
-## 13. Metadata freshness: đồng bộ những gì, khi nào?
+## 13. Metadata Freshness: What Syncs and When?
 
-Có ít nhất bốn trục freshness:
+There are at least four freshness axes:
 
-1. **Dữ liệu đã đến OSS chưa?**
-2. **Table/partition metadata đã được cập nhật chưa?**
-3. **Engine đã refresh/cập nhật catalog cache/snapshot chưa?**
-4. **Dữ liệu đã qua quality checks và được công bố cho người dùng chưa?**
+1. **Has the data arrived in OSS?**
+2. **Has table/partition metadata been updated?**
+3. **Has the engine refreshed/updated its catalog cache/snapshot?**
+4. **Has the data passed quality checks and been published to users?**
 
-Một job ghi file `dt=2026-11-29` thành công nhưng đăng ký partition thất bại sẽ tạo hiện tượng “file có nhưng BI báo không có doanh thu”. Một job chỉ cập nhật metadata trước khi upload xong có thể cho người đọc thấy dữ liệu thiếu một phần.
+A job that writes `dt=2026-11-29` successfully but fails to register the partition causes "files exist, yet BI reports zero revenue." A job that updates metadata before uploads finish can expose partial data to readers.
 
-### 13.1. Publish protocol mẫu
+### 13.1. Sample Publish Protocol
 
 ```mermaid
 flowchart TD
     Extract["Extract CDC/batch"] --> Stage["Write temporary/staging objects"]
     Stage --> Validate["Schema + row counts + DQ checks"]
     Validate --> Pass{"Valid?"}
-    Pass -->|Không| Quarantine["Quarantine + incident"]
-    Pass -->|Có| Commit["Publish data / table snapshot\naccording to format"]
+    Pass -->|No| Quarantine["Quarantine + incident"]
+    Pass -->|Yes| Commit["Publish data / table snapshot\naccording to format"]
     Commit --> Register["Update metadata/partition"]
     Register --> Verify["Read via integrated query engine"]
     Verify --> Mark["Publish ready marker / freshness"]
     Mark --> Consumers["BI / downstream"]
 ```
 
-**OSS object prefixes không có atomic rename giống filesystem truyền thống trong mọi connector.** Không coi “move staging directory sang final” là giao dịch atomic nếu công cụ thực hiện copy/delete. Với transactional lake table format, dùng cơ chế **snapshot commit** được engine/catalog hỗ trợ; với plain Parquet hãy thiết kế manifest/publish gating và tính nhất quán đọc phù hợp.
+**OSS object prefixes do not provide atomic rename like traditional filesystems across all connectors.** Do not treat "move staging directory to final" as an atomic transaction if the tool performs copy/delete. For transactional lake table formats, use the engine/catalog's **snapshot commit** mechanism; for plain Parquet, design manifest/publish gating and appropriate read consistency.
 
-### 13.2. Watermark và late-arriving data
+### 13.2. Watermarks and Late-Arriving Data
 
-Nếu `dt` là ngày sự kiện UTC, dữ liệu đến muộn có thể bổ sung lại một ngày đã công bố. Pipeline phải có **lookback/reprocess policy** và đánh dấu partition cần cập nhật. Không dùng `last_ingest_date` đơn giản để khẳng định tất cả event của ngày cũ đã đầy đủ.
+If `dt` is the UTC event date, late-arriving data may backfill an already published day. Pipelines need a **lookback/reprocess policy** and a way to flag partitions requiring updates. Never rely on a simple `last_ingest_date` to assert that all events for a past day are complete.
 
-## 14. Schema evolution: thêm, đổi kiểu, xóa cột
+## 14. Schema Evolution: Adding, Changing Types, and Dropping Columns
 
-Một schema có thể đổi theo thời gian:
+A schema changes over time:
 
 ```text
 Version 1:
@@ -543,42 +543,42 @@ Version 3:
   dt STRING
 ```
 
-Không phải engine nào cũng xử lý schema merge, column defaults, rename và type widening giống nhau. Thêm cột nullable thường dễ hơn đổi kiểu hoặc xóa cột được downstream phụ thuộc.
+Not every engine handles schema merging, column defaults, renames, and type widening the same way. Adding nullable columns is usually safer than changing types or dropping columns depended upon downstream.
 
-### 14.1. Ma trận thay đổi
+### 14.1. Change Matrix
 
-| Thay đổi | Rủi ro | Kiểm thử |
-| --- | --- | --- |
-| Thêm cột nullable | File cũ có thể trả NULL | Query đọc cả partition cũ/mới |
-| Thêm cột NOT NULL | File cũ không có giá trị | Backfill/default/compatibility |
-| Đổi INT → BIGINT | Type promotion engine-dependent | Parquet/JDBC schema read |
-| DECIMAL precision/scale | Rounding/overflow | Aggregation và financial invariants |
-| Đổi tên cột | Downstream SQL có thể fail | Contract/consumer inventory |
-| Xóa cột | Mất dữ liệu hoặc query hỏng | Lineage và deprecation period |
-| Đổi partition spec | Layout mới/cũ và pruning | Table format migration |
-| Đổi timezone semantics | Sai báo cáo lịch sử | Compare instants và local dates |
+| Change | Risk | Testing |
+|---|---|---|
+| Add nullable column | Older files may return NULL | Query across both old and new partitions |
+| Add NOT NULL column | Older files lack values | Backfill/default/compatibility |
+| Change INT → BIGINT | Engine-dependent type promotion | Parquet/JDBC schema reads |
+| DECIMAL precision/scale | Rounding/overflow | Aggregations and financial invariants |
+| Rename column | Downstream SQL can fail | Contract/consumer inventory |
+| Drop column | Data loss or broken queries | Lineage and deprecation window |
+| Change partition spec | Old/new layout and pruning | Table format migration |
+| Change timezone semantics | Historical reporting errors | Compare instants and local dates |
 
-### 14.2. Quy trình evolution an toàn
+### 14.2. Safe Evolution Process
 
-1. Tạo proposal có schema diff và business reason.
-2. Đối chiếu table format/engine support.
-3. Tìm consumers phụ thuộc qua lineage, logs/job definitions khi có.
-4. Dùng chiến lược **expand-contract**: thêm field, cập nhật jobs, backfill/đọc tương thích, rồi mới bỏ field cũ.
-5. Test trên nhiều partitions, đặc biệt file thuộc schema cũ.
-6. Kiểm tra count/checksum, monetary sums và null distribution.
-7. Version metadata contract, ghi audit người phê duyệt.
-8. Có plan rollback metadata và dữ liệu; chỉ rollback schema catalog có thể không sửa được physical Parquet files đã viết.
+1. Draft a proposal with schema diff and business reason.
+2. Check table format and engine support.
+3. Identify dependent consumers via lineage, logs, and job definitions when available.
+4. Use an **expand-contract** strategy: add the new field, update jobs, backfill/read compatibly, and only then drop the old field.
+5. Test across multiple partitions, especially files using the old schema.
+6. Verify counts/checksums, monetary sums, and null distributions.
+7. Version the metadata contract and log approver audits.
+8. Prepare a metadata and data rollback plan; rolling back catalog schema alone may not fix physical Parquet files already written.
 
-## 15. Schema-on-read không có nghĩa schema tùy ý
+## 15. Schema-on-Read Does Not Mean Arbitrary Schema
 
-Data lake thường được mô tả là **schema-on-read** vì file có thể được đọc và diễn giải theo schema khi query. Tuy nhiên:
+Data lakes are often described as **schema-on-read** because files can be read and interpreted against a schema at query time. However:
 
-- File Parquet chứa thông tin schema vật lý; engine còn áp logic table schema/column mapping.
-- JSON cho phép nhiều shape, nhưng query engine có thể chuyển các bản ghi lỗi thành NULL hoặc reject theo mode.
-- Collation, timezone, DECIMAL, nested structs và arrays có semantics engine-dependent.
-- Schema drift không được kiểm soát sẽ khiến dashboard “chạy được nhưng số liệu sai”.
+- Parquet files embed physical schema; engines also apply logical table schema/column mapping.
+- JSON permits arbitrary shapes, yet query engines may turn malformed records into NULL or reject them depending on mode.
+- Collation, timezones, DECIMAL, nested structs, and arrays carry engine-dependent semantics.
+- Uncontrolled schema drift makes dashboards "run successfully while displaying wrong numbers."
 
-Cần phân loại lỗi:
+Categorize errors clearly:
 
 ```text
 Invalid JSON line
@@ -592,24 +592,24 @@ Late/duplicate CDC event
 Unrecognized enum value
 ```
 
-Lỗi phải được ghi vào quarantine với reason code và source reference; không âm thầm drop bản ghi rồi báo cáo dữ liệu “đầy đủ”.
+Errors must go to quarantine with reason codes and source references; never silently drop records and report data as "complete."
 
-## 16. Query engine và DLF metastore integration
+## 16. Query Engines and DLF Metastore Integration
 
-Một ứng dụng Spark/EMR chỉ nhìn thấy catalog của DLF khi **đã cấu hình integration đúng**. Những quyết định:
+A Spark/EMR application can only see the DLF catalog when **integration is properly configured**. Key questions:
 
-- Engine/cluster/workspace nào hỗ trợ DLF catalog hoặc metastore version đang dùng?
-- DLF account/Region có khớp với tài nguyên OSS/data engine không?
-- Engine service identity có được phép **list/read metadata**?
-- Engine runtime identity có quyền **read OSS objects** qua đúng VPC/endpoint?
-- Có catalog cache, TTL, refresh hoặc metadata propagation delay không?
-- Table format/connector và file system implementation có tương thích?
-- Quota/API rate limits của DLF catalog có đáp ứng workload query không?
+- Which engine/cluster/workspace supports your DLF catalog or metastore version?
+- Do the DLF account and Region match your OSS and data engine resources?
+- Is the engine service identity allowed to **list/read metadata**?
+- Does the engine runtime identity have permission to **read OSS objects** over the right VPC/endpoint?
+- Are there catalog caches, TTLs, refreshes, or metadata propagation delays?
+- Are the table format/connector and filesystem implementation compatible?
+- Do DLF catalog quotas/API rate limits accommodate query concurrency?
 
-### 16.1. Trình tự kiểm tra
+### 16.1. Verification Sequence
 
 ```sql
--- Chạy trên SQL engine đã kết nối DLF và hỗ trợ dialect thích hợp:
+-- Run on a SQL engine connected to DLF supporting the appropriate dialect:
 SHOW DATABASES;
 
 SHOW TABLES IN commerce_analytics;
@@ -621,30 +621,30 @@ FROM commerce_analytics.orders_curated
 WHERE dt = '2026-11-29';
 ```
 
-Các lệnh `SHOW`/`DESCRIBE` khác nhau giữa Spark, Hive, Trino và engine SQL của Alibaba Cloud. Điều quan trọng là kiểm chứng **catalog view và actual data read** trong cùng session/identity.
+`SHOW`/`DESCRIBE` syntax varies across Spark, Hive, Trino, and Alibaba Cloud SQL engines. What matters is verifying **both catalog view and actual data read** within the same session/identity.
 
-### 16.2. Nếu engine không nhìn thấy table
+### 16.2. If the Engine Cannot See the Table
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Đã chọn đúng engine catalog/database chưa?
-2. DLF integration được bật và version tương thích chưa?
-3. Quyền truy cập metadata của identity đúng chưa?
-4. Table có tạo trong DLF hay trong metastore riêng của engine?
-5. Có delay/cache cần refresh theo cách được hỗ trợ không?
-6. Nếu thấy table nhưng query lỗi: OSS permissions, region/connector, file format, location và partition metadata.
+1. Are you using the right engine catalog/database?
+2. Is DLF integration enabled and version-compatible?
+3. Are the identity's metadata access permissions correct?
+4. Was the table created in DLF or in an engine-local metastore?
+5. Is there a cache/delay needing a supported refresh?
+6. If the table appears but querying fails: check OSS permissions, region/connector, file format, location, and partition metadata.
 
-Không nới quyền thành administrator hoặc cấp OSS `*` chỉ để sửa lỗi không thấy metadata.
+Never escalate to administrator privileges or grant OSS `*` just to make a missing metadata error go away.
 
-## 17. Ví dụ Spark đọc dữ liệu có metadata DLF
+## 17. Example: Spark Reading Data with DLF Metadata
 
-Ví dụ Python dành cho một Spark environment **đã cấu hình DLF metastore và OSS connector**:
+Python example for a Spark environment **already configured with DLF metastore and OSS connector**:
 
 ```python
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
-# SparkSession được triển khai trong environment đã được phê duyệt.
+# SparkSession deployed in an approved environment.
 spark = SparkSession.builder.appName("orders-revenue-check").getOrCreate()
 
 orders = (
@@ -661,9 +661,9 @@ result = (
 result.show(truncate=False)
 ```
 
-**Không có DLF SDK call trong snippet trên:** `spark.table` chỉ dùng metastore mà Spark environment đã kết nối. Nếu Spark session chưa trỏ đúng DLF, nó có thể báo table không tồn tại hoặc đọc table cùng tên từ metastore khác. Không lấy `show()` làm phương án xuất dữ liệu nhạy cảm ở production logs.
+**There is no direct DLF SDK call in this snippet:** `spark.table` simply queries whichever metastore the Spark environment is wired to. If the Spark session is not pointed at DLF, it may report table-not-found or read an identically named table from another metastore. Do not use `show()` to dump sensitive data into production logs.
 
-### 17.1. Java/Spark cho nhóm phát triển Java
+### 17.1. Java/Spark for Java Engineering Teams
 
 ```java
 import org.apache.spark.sql.Dataset;
@@ -698,15 +698,15 @@ public class OrdersRevenueJob {
 }
 ```
 
-Đoạn Java là **core job**; để biên dịch/chạy cần build dependencies và Spark runtime tương thích, driver/executor credentials, classpath và DLF/OSS configuration do platform team cung cấp. Với production, tránh `show()` in hàng chứa PII vào logs; ghi kết quả vào bảng serving hoặc sink có quyền hợp lệ.
+This Java snippet is the **core job**; compiling and running it requires compatible build dependencies, Spark runtime, driver/executor credentials, classpath, and DLF/OSS configuration supplied by the platform team. In production, avoid printing PII rows via `show()` into logs; write outputs to a properly permissioned serving table or sink.
 
-### 17.2. Không xử lý hồ sơ tỷ bản ghi trong Spring Boot request thread
+### 17.2. Do Not Process Billion-Row Scans Inside a Spring Boot Request Thread
 
-Một REST controller Spring Boot không nên mở Spark job quét toàn bộ lake rồi giữ HTTP request chờ hàng phút. Dùng orchestration/batch/async job, xuất aggregate vào serving layer, trả job ID/ready report và phân quyền truy cập. Spring Boot phù hợp làm **API quản lý job và trả kết quả đã tổng hợp**, không phải thay thế compute engine phân tích phân tán.
+A Spring Boot REST controller should never launch a Spark job scanning the entire lake and block an HTTP request for minutes. Use orchestration/batch/async jobs, materialize aggregates into a serving layer, return a job ID or ready report, and enforce access control. Spring Boot works well as an **API managing jobs and serving aggregated results**, not as a replacement for a distributed analytics compute engine.
 
-## 18. Metadata governance và phân quyền nhiều lớp
+## 18. Metadata Governance and Multi-Layer Authorization
 
-Một rủi ro lớn là tin rằng “chặn quyền đọc table trong DLF” sẽ tự ngăn mọi cách đọc bytes trên OSS. Thực tế cần phân biệt:
+A major risk is assuming "blocking table read permission in DLF" automatically blocks reading raw bytes on OSS. In reality, you must distinguish:
 
 ```mermaid
 flowchart TB
@@ -716,69 +716,69 @@ flowchart TB
     IAM["RAM / OSS policy / KMS"] -. "AuthZ/AuthN" .-> OSS
     Gov["DLF/engine authorization\nwhen supported"] -. "Catalog/table permission" .-> Engine
     Admin["Platform admin"] --> Gov
-    Threat["Principal with raw OSS access"] -. "Có thể bypass engine/table policy" .-> OSS
+    Threat["Principal with raw OSS access"] -. "May bypass engine/table policy" .-> OSS
 ```
 
-### 18.1. Những lớp kiểm soát cần phối hợp
+### 18.1. Control Layers That Must Work Together
 
-| Lớp | Câu hỏi bảo mật | Kiểm soát |
-| --- | --- | --- |
-| RAM | Principal nào được gọi API DLF/OSS/engine? | RAM roles/policies |
-| DLF catalog | Ai xem/sửa metadata, catalog/table? | DLF permission/governance theo tính năng |
-| SQL engine | Ai được SELECT/WRITE/DDL? Có masking/row filter không? | Engine-specific access controls |
-| OSS | Ai GET/LIST/PUT/DELETE object prefix? | Bucket policy/RAM/KMS/VPC |
-| Data processing | Job nào được đọc raw PII và ghi silver? | Job identity và secrets |
-| Application | Tenant nào được xem dữ liệu của tenant nào? | Spring Security/service authorization |
-| Audit | Ai truy cập hay thay metadata? | Audit logs phù hợp từng dịch vụ |
+| Layer | Security Question | Control |
+|---|---|---|
+| RAM | Which principal may call DLF/OSS/engine APIs? | RAM roles/policies |
+| DLF catalog | Who may view/edit metadata, catalogs, or tables? | Feature-supported DLF permissions/governance |
+| SQL engine | Who may SELECT/WRITE/DDL? Are masking/row filters applied? | Engine-specific access controls |
+| OSS | Who may GET/LIST/PUT/DELETE object prefixes? | Bucket policies/RAM/KMS/VPC |
+| Data processing | Which job may read raw PII and write Silver? | Job identities and secrets |
+| Application | Which tenant may view which tenant's data? | Spring Security/service authorization |
+| Audit | Who accessed or changed metadata? | Service-appropriate audit logs |
 
-**Nguyên tắc:** bảng `orders_curated` bị ẩn với analyst không bảo đảm người đó không đọc được `oss://.../silver/orders/` bằng SDK nếu RAM/OSS vẫn cho quyền. Cần chặn **đường truy cập file thô** hoặc thiết kế chỉ cho đọc qua engine enforce quyền.
+**Rule:** hiding `orders_curated` from an analyst does not guarantee they cannot read `oss://.../silver/orders/` via SDK if RAM/OSS still grants access. Block **direct raw file access** or architect reads exclusively through engines enforcing authorization.
 
-### 18.2. Các vai trò ví dụ
+### 18.2. Example Roles
 
-- **Data platform admin:** quản trị catalog, pipeline, permissions và governance; không dùng root cho thao tác thường ngày.
-- **ETL writer:** đọc prefix raw được duyệt, ghi silver, tạo/cập nhật partition metadata thuộc phạm vi sở hữu.
-- **Analyst reader:** chỉ SELECT các bảng Gold phù hợp; không có OSS raw direct read nếu policy yêu cầu.
-- **Data steward:** quản lý mô tả, classification và data quality definitions trong phạm vi được cấp.
-- **Auditor:** xem policy/audit/trạng thái dữ liệu theo quyền; không có quyền xóa log.
-- **Spring Boot runtime:** chỉ đọc serving result/metadata cần thiết, không cấp DLF admin hoặc OSS bucket wildcard.
+- **Data platform admin:** manages catalogs, pipelines, permissions, and governance; never uses the root account for daily operations.
+- **ETL writer:** reads approved raw prefixes, writes Silver, creates/updates partition metadata within owned scope.
+- **Analyst reader:** only SELECTs approved Gold tables; no direct raw OSS read if policy forbids it.
+- **Data steward:** manages descriptions, classifications, and data quality definitions within granted scope.
+- **Auditor:** inspects policies, audits, and data status as permitted; cannot delete logs.
+- **Spring Boot runtime:** reads only needed serving results/metadata, never granted DLF admin or wildcard OSS bucket access.
 
-Các quyền cụ thể phụ thuộc cơ chế IAM/DLF/engine của edition; role names chỉ là mô hình tổ chức.
+Exact permissions depend on the IAM/DLF/engine mechanisms of your edition; role names here represent an organizational model.
 
-## 19. PII, retention, encryption và data classification
+## 19. PII, Retention, Encryption, and Data Classification
 
-Dữ liệu đơn hàng có thể gồm email, số điện thoại, địa chỉ, tên người mua và lịch sử mua hàng. Tạo bảng trong DLF không có nghĩa dữ liệu được phép công khai cho mọi analyst.
+Order data may contain emails, phone numbers, addresses, buyer names, and purchase histories. Registering a table in DLF does not mean the data is safe for every analyst.
 
-### 19.1. Phân loại cột
+### 19.1. Column Classification
 
-| Cột | Phân loại minh họa | Hành động |
-| --- | --- | --- |
-| `order_id` | Internal | Có thể xuất dạng opaque ID |
-| `tenant_id` | Internal/restricted | Bảo vệ tenant boundary |
-| `buyer_email` | PII | Mask/hash hoặc loại khỏi serving |
-| `delivery_address` | Sensitive PII | Chỉ role nghiệp vụ cần thiết |
-| `total_amount` | Business confidential | Hạn chế ngoài nhóm được duyệt |
-| `currency` | Low sensitivity | Cho phép trong aggregate |
-| `paid_at_utc` | Internal | Thận trọng khi kết hợp định danh cá nhân |
-| `dt` | Low sensitivity | Có thể dùng partition/filter |
+| Column | Illustrative Classification | Action |
+|---|---|---|
+| `order_id` | Internal | Can expose as opaque ID |
+| `tenant_id` | Internal/restricted | Enforce tenant boundary |
+| `buyer_email` | PII | Mask/hash or exclude from serving |
+| `delivery_address` | Sensitive PII | Restrict to necessary operational roles |
+| `total_amount` | Business confidential | Restrict outside approved groups |
+| `currency` | Low sensitivity | Allowed in aggregates |
+| `paid_at_utc` | Internal | Caution when combined with personal identifiers |
+| `dt` | Low sensitivity | Usable for partitioning/filtering |
 
-### 19.2. Security controls
+### 19.2. Security Controls
 
-- OSS server-side encryption theo lựa chọn được hỗ trợ (SSE/KMS) và quản trị key rotation/access.
-- TLS cho data in transit giữa app/ETL/query engine và các dịch vụ.
-- RAM roles/temporary credentials; không nhúng AccessKey vào Spark config/Notebook public.
-- OSS bucket policy/private VPC endpoint và hạn chế direct access.
-- Query-engine masking/row filters **chỉ khi engine thực sự hỗ trợ**, kiểm tra negative tests.
-- Kết quả BI được aggregate/masked, không chứa raw PII tùy tiện.
-- Lifecycle/retention và deletion requests cần được áp tới **objects, snapshots, partitions, backups, derived tables**, không chỉ metadata record.
-- Đánh giá data residency nếu đồng bộ Region hoặc cấp quyền cross-account.
+- Supported OSS server-side encryption (SSE/KMS) with key rotation and access governance.
+- TLS for data in transit across apps, ETL, query engines, and services.
+- RAM roles/temporary credentials; never embed AccessKeys in Spark configs or public notebooks.
+- OSS bucket policies, private VPC endpoints, and restricted direct access.
+- Query-engine masking/row filters **only when genuinely supported by the engine**, verified with negative tests.
+- BI outputs aggregated/masked, free of arbitrary raw PII.
+- Lifecycle/retention and erasure requests applied across **objects, snapshots, partitions, backups, and derived tables**, not just metadata entries.
+- Assess data residency when replicating across Regions or granting cross-account access.
 
-### 19.3. Xóa metadata không xóa dữ liệu
+### 19.3. Deleting Metadata Does Not Delete Data
 
-`DROP TABLE` hoặc xóa metadata entry có thể **không xóa OSS objects**; ngược lại, xóa prefix OSS có thể làm table tồn tại nhưng trỏ vào dữ liệu không còn. Semantics phụ thuộc external/managed table format và engine. Trước thao tác xóa cần backup, kiểm tra dependency, yêu cầu pháp lý, khóa KMS, lifecycle/snapshot và quyền thực tế. Không chạy `DROP TABLE` production chỉ để dọn catalog.
+`DROP TABLE` or deleting a metadata entry may **leave OSS objects intact**; conversely, deleting an OSS prefix leaves a table entry pointing at missing data. Semantics depend on external vs. managed table formats and engines. Before deleting, verify backups, dependencies, legal holds, KMS keys, lifecycle/snapshots, and actual permissions. Never run `DROP TABLE` in production merely to tidy up a catalog.
 
-## 20. Lineage: nguồn → biến đổi → bảng đích
+## 20. Lineage: Source → Transformation → Target Table
 
-Ví dụ:
+Example:
 
 ```text
 RDS commerce.orders
@@ -792,48 +792,48 @@ RDS commerce.orders
   → Quick BI dashboard
 ```
 
-Một lineage hữu ích chứa:
+Useful lineage includes:
 
-- Source dataset/table/event stream.
-- Job/pipeline version và execution ID.
-- Input/output partitions và thời điểm.
+- Source datasets/tables/event streams.
+- Job/pipeline versions and execution IDs.
+- Input/output partitions and timestamps.
 - Transformation business logic.
 - Schema contract version.
-- Owner và lịch sử phê duyệt.
-- Chất lượng và trạng thái publish.
+- Owner and approval history.
+- Quality and publication status.
 
-**Không mặc định DLF tự thu thập lineage của mọi Spark SQL, DataWorks job và BI dashboard.** Tính năng lineage tự động, khả năng liên thông và độ chi tiết column-level phụ thuộc tích hợp. Nếu không có, giữ lineage trong pipeline manifest/data contract và tooling governance khác được tổ chức phê duyệt.
+**Do not assume DLF automatically collects lineage for every Spark SQL job, DataWorks job, and BI dashboard.** Automatic lineage, interoperability, and column-level granularity depend on integrations. Where missing, record lineage in pipeline manifests, data contracts, and organization-approved governance tooling.
 
-### 20.1. Vì sao lineage cần trước schema change?
+### 20.1. Why Lineage Is Needed Before Schema Changes
 
-Khi muốn đổi `total_amount` thành `decimal(20,4)`, cần biết bảng nào, report nào, model ML nào dựa vào cột đó. Không có lineage, nhóm thường phát hiện lỗi sau khi BI báo số sai. Lineage kết hợp test consumer contracts giúp phát hiện trước deploy.
+When changing `total_amount` to `decimal(20,4)`, you must know which tables, reports, and ML models depend on that column. Without lineage, teams often discover breakages only after BI reports wrong figures. Lineage paired with consumer contract tests catches impact before deployment.
 
-## 21. Data quality và metadata quality
+## 21. Data Quality and Metadata Quality
 
-**Metadata đúng kiểu chưa chắc dữ liệu đúng nghiệp vụ.** Hai mức kiểm thử:
+**Valid metadata types do not guarantee valid business data.** Check at two levels:
 
-### 21.1. Metadata checks
+### 21.1. Metadata Checks
 
-- Table tồn tại đúng catalog/DB.
-- Schema khớp data contract được phê duyệt.
-- OSS location trỏ đúng bucket/prefix môi trường.
-- Partition mới đã publish/được discover đúng.
-- Owner, classification, retention, lineage có giá trị hợp lệ.
-- Không có metadata object mồ côi sau cleanup.
-- Không có quyền broad grants ngoài policy.
+- Table exists in the right catalog/DB.
+- Schema matches the approved data contract.
+- OSS location points to the right environment's bucket/prefix.
+- New partitions are published/discovered properly.
+- Owner, classification, retention, and lineage have valid values.
+- No orphaned metadata objects remain after cleanup.
+- No overly broad grants outside policy.
 
-### 21.2. Data checks
+### 21.2. Data Checks
 
-- `order_id`/`tenant_id` không NULL.
-- Duplicate business keys được giải quyết.
-- Amount/currency theo contract, không overflow.
-- CDC deletes/updates có xử lý nhất quán.
-- Counts đối chiếu RDS theo snapshot/watermark được định nghĩa.
-- Tỷ lệ late records dưới ngưỡng SLO.
-- Không có dữ liệu của tenant khác trong aggregate.
-- Báo cáo theo UTC/local business zone chính xác.
+- `order_id`/`tenant_id` are non-NULL.
+- Duplicate business keys are resolved.
+- Amount/currency conform to contract without overflow.
+- CDC deletes/updates are handled consistently.
+- Counts reconcile against RDS per defined snapshot/watermark.
+- Late-record rate stays under the SLO threshold.
+- No cross-tenant data leakage in aggregates.
+- Reporting aligns accurately with UTC/local business timezones.
 
-### 21.3. DQ query ví dụ
+### 21.3. Example DQ Query
 
 ```sql
 SELECT
@@ -843,7 +843,7 @@ FROM commerce_analytics.orders_curated
 WHERE dt = '2026-11-29';
 ```
 
-`COUNT_IF` không có ở tất cả SQL engines/dialects. Có thể dùng biểu thức phổ biến hơn:
+`COUNT_IF` is not available in all SQL engines/dialects. A more portable expression is:
 
 ```sql
 SELECT
@@ -854,77 +854,77 @@ FROM commerce_analytics.orders_curated
 WHERE dt = '2026-11-29';
 ```
 
-Tương tự, một row-count lệch không chứng minh dữ liệu mất nếu hai bên đang dùng **khác định nghĩa snapshot/late-arrival/deleted rows**. DQ baseline phải xác định semantics trước.
+Similarly, a row-count mismatch does not prove data loss if the two sides use **different snapshot, late-arrival, or deleted-row definitions**. DQ baselines must establish semantics first.
 
-## 22. Stale metadata, orphan files và sự cố thường gặp
+## 22. Stale Metadata, Orphan Files, and Common Incidents
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
-| --- | --- | --- |
-| Table không xuất hiện | Catalog/metastore sai, permission thiếu | Engine integration, DLF scope |
-| Table hiện nhưng query 0 rows | Location trống hoặc partition chưa đăng ký | OSS objects, partitions |
-| Partition mới không query được | Catalog freshness/registration | Publish job, refresh/discovery |
-| Query `file not found` | File đã xóa/di chuyển nhưng metadata cũ | Object listing, location |
-| Type mismatch | Schema evolution không tương thích | Parquet physical schema, catalog schema |
-| Revenue bị nhân đôi | CDC snapshot + events bị double count | Dedup keys, watermarks |
-| Query quá chậm | Small files, quá nhiều partitions, scan rộng | File sizes, pruning, EXPLAIN |
-| Analyst bị deny | DLF/engine hoặc OSS permission | Principal/role tại từng layer |
-| Analyst đọc được raw trái phép | OSS direct grants quá rộng | Bucket/RAM policy |
-| Dữ liệu sau delete vẫn tồn tại | Orphan files/snapshots/backups | Retention, table format cleanup |
-| Lineage thiếu | Integration chưa hỗ trợ/không thu thập | Job manifest, connector |
-| BI số liệu cũ | Serving layer chưa refresh | Gold job version, watermark |
-| Spark đọc sai cột | Schema/catalog/format drift | DDL, Parquet metadata, schema tests |
-| Cost tăng mạnh | OSS requests + compute + logs | Query scan, small files, retention |
+| Symptom | Possible Cause | Check |
+|---|---|---|
+| Table does not appear | Wrong catalog/metastore, missing permission | Engine integration, DLF scope |
+| Table appears but returns 0 rows | Empty location or unregistered partition | OSS objects, partitions |
+| New partition unqueryable | Catalog freshness/registration | Publish job, refresh/discovery |
+| Query `file not found` | Files deleted/moved with stale metadata | Object listing, location |
+| Type mismatch | Incompatible schema evolution | Physical Parquet schema, catalog schema |
+| Revenue doubled | CDC snapshot + events double-counted | Dedup keys, watermarks |
+| Query very slow | Small files, too many partitions, broad scan | File sizes, pruning, EXPLAIN |
+| Analyst denied | DLF/engine or OSS permission | Principal/role at every layer |
+| Analyst reads raw unauthorized | Overly broad OSS direct grants | Bucket/RAM policies |
+| Data persists after delete | Orphan files/snapshots/backups | Retention, table format cleanup |
+| Missing lineage | Unsupported/unconfigured integration | Job manifests, connectors |
+| BI shows stale numbers | Serving layer unrefreshed | Gold job version, watermark |
+| Spark reads wrong columns | Schema/catalog/format drift | DDL, Parquet metadata, schema tests |
+| Cost spikes | OSS requests + compute + logs | Query scans, small files, retention |
 
-### 22.1. Orphan objects và metadata orphan
+### 22.1. Orphan Objects and Orphan Metadata
 
-- **Orphan data files:** OSS objects tồn tại nhưng không còn thuộc bảng/snapshot hiện hành.
-- **Orphan metadata:** table/partition còn trong catalog nhưng data prefix đã xóa hoặc không còn hợp lệ.
+- **Orphan data files:** OSS objects that exist on storage but no longer belong to any current table/snapshot.
+- **Orphan metadata:** catalog tables/partitions whose underlying data prefix was deleted or invalidated.
 
-Dọn orphan files có thể giúp giảm chi phí nhưng rất nguy hiểm với transactional table snapshots, time travel và các readers đang chạy. Chỉ xóa theo **cơ chế retention/vacuum/expire snapshots chính thức của table format**, sau khi phân tích dependencies và business retention.
+Cleaning orphan files saves cost but is risky for transactional table snapshots, time travel, and active readers. Only delete using **official table format retention/vacuum/expire-snapshot mechanisms** after analyzing dependencies and business retention.
 
-## 23. Performance: partition pruning và small-file problem
+## 23. Performance: Partition Pruning and the Small-File Problem
 
-Giả sử lake có 365 ngày dữ liệu, mỗi ngày 10 GB, bảng gần 3,65 TB. Query một ngày nên đọc gần mức dữ liệu của partition tương ứng chứ không quét toàn bộ. Tuy nhiên, lợi ích phụ thuộc engine có nhận diện partition và lọc đúng hay không.
+Suppose a lake holds 365 days of data at 10 GB/day (~3.65 TB). Querying a single day should read roughly that day's partition rather than scanning everything. Still, this gain depends on the engine recognizing partitions and pruning accurately.
 
 ```sql
--- Truy vấn có khả năng tận dụng partition pruning
+-- Query capable of leveraging partition pruning
 SELECT status, COUNT(*)
 FROM commerce_analytics.orders_curated
 WHERE dt = '2026-11-29'
 GROUP BY status;
 ```
 
-Tránh biến cột partition thành biểu thức không cần thiết trong điều kiện:
+Avoid wrapping partition columns in unnecessary expressions in filters:
 
 ```sql
--- Có thể làm khó partition pruning tùy engine:
+-- May inhibit partition pruning depending on engine:
 WHERE substr(dt, 1, 7) = '2026-11'
 ```
 
-Nên truy vấn phạm vi partition trực tiếp theo datatype và convention được chọn.
+Query partition ranges directly matching your chosen datatype and convention.
 
-### 23.1. File compaction
+### 23.1. File Compaction
 
-Một ngày có 100.000 file Parquet dung lượng 20 KB sẽ tạo nhiều request mở file/listing và task scheduling overhead. Compaction gộp thành các file lớn hơn **theo throughput/engine optimal size thực tế** có thể tăng hiệu năng.
+A day containing 100,000 Parquet files of 20 KB each causes excessive file-open/listing requests and task scheduling overhead. Compaction merges them into larger files **sized to actual throughput and engine optimums** to improve performance.
 
-Nhưng compaction phải xử lý:
+However, compaction must account for:
 
-- Reader đang dùng file cũ.
-- Atomic publish/snapshot commit nếu table format hỗ trợ.
-- Quản lý object cũ và snapshot retention.
-- Quota/chi phí OSS PUT/LIST/GET và compute.
-- Metadata/file manifest update.
-- Reconciliation nếu compaction job bị crash.
+- Concurrent readers using older files.
+- Atomic publishing/snapshot commits if supported by the table format.
+- Managing old objects and snapshot retention.
+- OSS PUT/LIST/GET quotas/costs and compute usage.
+- Metadata/file manifest updates.
+- Reconciliation if a compaction job crashes.
 
-Không chọn “một file khổng lồ” cho mọi dataset; song song xử lý và partition pruning cũng cần số file hợp lý.
+Do not aim for "one giant file" for every dataset; parallel execution and partition pruning still need an appropriate file count.
 
-### 23.2. Cost-based optimization
+### 23.2. Cost-Based Optimization
 
-Một số engines tận dụng column statistics, file statistics và metadata để tối ưu query. DLF không tự bảo đảm mọi engine thấy statistics mới hoặc hỗ trợ cùng cơ chế. Nếu query plan kém, xem **EXPLAIN**, partition stats, file layout và engine catalog cache trước khi mua thêm compute.
+Some engines leverage column statistics, file statistics, and metadata to optimize queries. DLF does not automatically guarantee every engine sees fresh statistics or supports identical optimizations. If a query plan is poor, inspect **EXPLAIN**, partition stats, file layouts, and engine catalog caches before buying more compute.
 
-## 24. Metadata lifecycle: tạo, cập nhật, deprecate, xóa
+## 24. Metadata Lifecycle: Create, Update, Deprecate, Delete
 
-Một workflow governance rõ ràng:
+A clear governance workflow:
 
 ```mermaid
 flowchart LR
@@ -940,94 +940,94 @@ flowchart LR
     Retain --> Delete["Controlled delete\nmetadata + data when authorized"]
 ```
 
-### 24.1. Những quy tắc nên có
+### 24.1. Recommended Rules
 
-- Mỗi table có **owner** và người duyệt khi đổi schema.
-- Đặt tên theo ngữ cảnh nghiệp vụ, không theo người tạo.
-- Table description có grain, timezone, data quality và classification.
-- Cập nhật metadata không được vượt quá data publishing state.
-- Có thời gian deprecation trước khi drop columns hoặc đổi location.
-- Metadata/ACL changes phải có audit và rollback reference.
-- Không xóa dữ liệu chỉ vì đổi tên bảng.
+- Every table has an **owner** and schema change approvers.
+- Name datasets after business concepts, not creators.
+- Table descriptions record grain, timezone, data quality, and classification.
+- Metadata updates must not get ahead of physical data publishing state.
+- Enforce a deprecation notice period before dropping columns or changing locations.
+- Metadata/ACL changes require audit trails and rollback references.
+- Never delete physical data simply because a table was renamed.
 
-## 25. Reliability, backup và disaster recovery cho data lake
+## 25. Reliability, Backup, and Disaster Recovery for Data Lakes
 
-Đừng chỉ backup OSS data mà quên catalog, cũng đừng chỉ export catalog rồi quên data objects.
+Do not back up OSS data while forgetting the catalog, nor export only the catalog while forgetting data objects.
 
-### 25.1. Các thành phần cần phục hồi
+### 25.1. Components Requiring Recovery
 
-| Thành phần | Bản sao/khả năng phục hồi | Kiểm thử |
-| --- | --- | --- |
-| OSS objects | Versioning/backup/replication theo policy | Phục hồi một prefix và kiểm tra hash |
-| Table definitions | IaC/manifest/metadata export khi được hỗ trợ | Register table trong lab mới |
-| Partition entries | Reconstruct/discovery hoặc export metadata | Query một ngày lịch sử |
-| Lake table snapshots | Backup/retention theo format | Đọc snapshot hợp lệ sau restore |
-| Pipeline code | Git/artifact registry và CI definitions | Chạy lại job từ checkpoint |
-| Job state/watermarks | Durable state/checkpoints | Không double count khi resume |
-| IAM/permissions | Versioned policy và audit | Positive/negative authorization |
-| KMS keys | Key lifecycle/availability | Decrypt object sau restore |
-| BI/serving layer | Dashboard/query definitions | Kết quả khớp expected totals |
+| Component | Copy/Recoverability | Verification |
+|---|---|---|
+| OSS objects | Policy-based versioning/backup/replication | Restore a prefix and verify hashes |
+| Table definitions | IaC/manifests/metadata exports where supported | Re-register table in a new lab |
+| Partition entries | Reconstruct/discover or export metadata | Query a historical date |
+| Lake table snapshots | Format-specific backup/retention | Read a valid snapshot after restore |
+| Pipeline code | Git/artifact registry and CI definitions | Rerun job from checkpoint |
+| Job state/watermarks | Durable state/checkpoints | Verify no double counting on resume |
+| IAM/permissions | Versioned policies and audits | Positive/negative authorization tests |
+| KMS keys | Key lifecycle/availability | Decrypt objects after restore |
+| BI/serving layer | Dashboard/query definitions | Outputs match expected totals |
 
-### 25.2. RPO/RTO phải định nghĩa theo dataset
+### 25.2. RPO/RTO Must Be Defined per Dataset
 
-- Raw CDC: có thể replay từ source bao xa và giữ offset bao lâu?
-- Silver: có thể rebuild từ Raw, mất mấy giờ?
-- Gold: có thể recompute từ Silver, dashboard được phép trễ bao lâu?
-- Catalog: nếu metadata service tạm gián đoạn, engine có cache không, query có chạy không?
-- DR Region: data, metadata, IAM, encryption, engine và DNS có đồng bộ đủ không?
+- Raw CDC: how far back can you replay from source and how long are offsets retained?
+- Silver: can it be rebuilt from Raw, and how many hours does that take?
+- Gold: can it be recomputed from Silver, and how much dashboard delay is acceptable?
+- Catalog: if the metadata service is briefly unavailable, do engines cache metadata or fail?
+- DR Region: are data, metadata, IAM, encryption, engines, and DNS sufficiently synchronized?
 
-**Một data lake có OSS cross-region replication chưa chắc sẵn sàng ở Region thứ hai** nếu catalog, quyền/KMS hoặc engine chưa có hoặc chưa tương thích. Thiết kế DR cần cả control plane lẫn data plane.
+**A data lake with OSS cross-region replication is not automatically ready in Region B** if catalogs, permissions/KMS, or engines are absent or incompatible. DR design covers both the control plane and the data plane.
 
-## 26. Giám sát, audit và xử lý sự cố
+## 26. Monitoring, Auditing, and Troubleshooting
 
-### 26.1. Những tín hiệu nên đo
+### 26.1. Signals to Measure
 
-| Nhóm | Metric/sự kiện | Câu hỏi |
-| --- | --- | --- |
-| Ingestion | Rows/files/bytes per batch, lag | Dữ liệu tới kịp không? |
-| Catalog | Table changes, metadata API errors, partition count | Metadata có hiện hành không? |
-| Query | Success/error, duration, scan bytes | Người dùng truy vấn được không? |
-| Data quality | Null/duplicate/schema rejects | Dữ liệu có tin cậy không? |
-| Security | Failed access, unexpected grants, OSS public flags | Có truy cập không đúng quyền không? |
-| Infrastructure | OSS operations, EMR compute/engine health | I/O/compute có nghẽn không? |
-| Lineage | Missing job/version/owner | Có giải thích nguồn số liệu không? |
-| Cost | OSS storage/requests, ETL compute, catalog/API charges khi áp dụng | Có vượt ngân sách không? |
-| DR | Backup age, restore test, watermark gap | Khôi phục được không? |
+| Group | Metric/Event | Question |
+|---|---|---|
+| Ingestion | Rows/files/bytes per batch, lag | Is data arriving on time? |
+| Catalog | Table changes, metadata API errors, partition count | Is metadata current? |
+| Query | Success/error, duration, bytes scanned | Can users query successfully? |
+| Data quality | Null/duplicate/schema rejects | Is the data trustworthy? |
+| Security | Failed access, unexpected grants, OSS public flags | Are there unauthorized access attempts? |
+| Infrastructure | OSS operations, EMR compute/engine health | Are I/O or compute bottlenecked? |
+| Lineage | Missing job/version/owner | Can report numbers be traced to sources? |
+| Cost | OSS storage/requests, ETL compute, catalog/API fees if applicable | Are we within budget? |
+| DR | Backup age, restore tests, watermark gaps | Can we recover? |
 
-Nguồn quan sát có thể là Alibaba Cloud CloudMonitor, SLS, ActionTrail, job logs, DataWorks/EMR monitoring và billing data theo khả năng sản phẩm. **Không mặc định ActionTrail ghi tất cả từng thay đổi SQL trong DLF hay từng lần đọc object nếu chưa xác minh dịch vụ/audit configuration.**
+Telemetry can come from Alibaba Cloud CloudMonitor, SLS, ActionTrail, job logs, DataWorks/EMR monitoring, and billing data depending on product features. **Do not assume ActionTrail logs every DLF SQL statement or every object read unless you have verified service and audit configuration.**
 
-### 26.2. Runbook: table có metadata nhưng truy vấn thất bại
+### 26.2. Runbook: Table Has Metadata but Queries Fail
 
-1. Xác định account/Region/DLF catalog/database/table/engine và user principal.
-2. Ghi release/pipeline/job run và mốc thời gian UTC.
-3. Kiểm tra table schema/location/partition metadata.
-4. Kiểm tra OSS objects có tồn tại và đúng format.
-5. Kiểm tra quyền metadata và quyền OSS (không mặc định là cùng role).
-6. Kiểm tra engine OSS connector/VPC endpoint/KMS decrypt.
-7. Query một partition nhỏ, dùng EXPLAIN/log nếu phù hợp.
-8. Đánh giá schema evolution và file compatibility.
-9. Phục hồi catalog entry hoặc dữ liệu theo backup/manifest nếu cần.
-10. Ghi root cause, tác động dashboard, corrective action.
+1. Identify account, Region, DLF catalog, database, table, engine, and user principal.
+2. Record release, pipeline, job run, and UTC timestamp.
+3. Inspect table schema, location, and partition metadata.
+4. Check whether OSS objects exist and match the expected format.
+5. Check both metadata permissions and OSS permissions (do not assume they share the same role).
+6. Check the engine's OSS connector, VPC endpoint, and KMS decrypt rights.
+7. Query a small partition using EXPLAIN/logs where appropriate.
+8. Evaluate schema evolution and file compatibility.
+9. Restore catalog entries or data from backups/manifests if needed.
+10. Document root cause, dashboard impact, and corrective actions.
 
-### 26.3. Runbook: dashboard thiếu ngày dữ liệu
+### 26.3. Runbook: Dashboard Missing a Day of Data
 
-1. Xem ingestion pipeline đã hoàn thành theo business watermark chưa.
-2. Kiểm tra raw files của ngày đó.
-3. Kiểm tra silver/gold publish và DQ gates.
-4. Kiểm tra partition registration/catalog freshness.
-5. Kiểm tra query filter timezone và date semantics.
-6. Check late-arriving events/reprocessing policy.
-7. Reprocess hoặc register metadata theo quy trình được phê duyệt.
-8. So sánh metrics/totals trước khi công bố “đã sửa”.
+1. Verify whether the ingestion pipeline completed through the business watermark.
+2. Check raw files for that date.
+3. Check Silver/Gold publication and DQ gates.
+4. Check partition registration and catalog freshness.
+5. Check query filter timezones and date semantics.
+6. Check late-arriving events and reprocessing policies.
+7. Reprocess or register metadata through approved procedures.
+8. Verify metrics/totals before announcing the issue is resolved.
 
-Không “sửa nhanh” bằng cách tạo table mới chỉ để có dữ liệu nếu làm phân mảnh catalog và mất lineage.
+Never "quick-fix" by creating a duplicate table just to display numbers if it fragments the catalog and breaks lineage.
 
-## 27. Chi phí quản lý metadata và data lake
+## 27. Metadata Management and Data Lake Costs
 
-Chi phí data lake không chỉ là số GB OSS.
+Data lake costs go beyond OSS gigabytes stored.
 
 ```text
-Total analytical platform cost (khái niệm) =
+Total analytical platform cost (conceptual) =
     OSS stored bytes + requests + transfers + lifecycle
   + ETL/CDC ingestion and job compute
   + EMR/Spark/SQL analytical compute and scan
@@ -1038,44 +1038,44 @@ Total analytical platform cost (khái niệm) =
   + backup, DR, test environments
 ```
 
-**Không khẳng định DLF có/không có phí riêng cho mọi phiên bản.** Kiểm tra bảng giá, quotas, feature matrix và Region hiện hành.
+**Do not assume DLF is free or carries identical fees across all editions.** Check current pricing tables, quotas, feature matrices, and your Region.
 
-### 27.1. Bốn nguồn phí thường bị quên
+### 27.1. Four Often-Forgotten Cost Drivers
 
-1. **Listing/open file overhead:** quá nhiều small files, quá nhiều partitions.
-2. **Chạy lại ETL:** dữ liệu late hoặc schema drift gây backfill lặp.
-3. **Duplicate copies:** raw, silver, gold, staging, backup và orphan files.
-4. **Dữ liệu truy cập xuyên Region:** analytics engine và OSS không cùng Region, phát sinh latency/transfer/tuân thủ.
+1. **Listing/file-open overhead:** too many small files or partitions.
+2. **ETL reruns:** late data or schema drift triggering repeated backfills.
+3. **Duplicate copies:** raw, silver, gold, staging, backups, and orphan files.
+4. **Cross-Region data access:** analytics engine and OSS in different Regions, causing latency, transfer fees, and compliance exposure.
 
-### 27.2. Giảm chi phí mà không phá governance
+### 27.2. Reducing Cost Without Breaking Governance
 
-- Chọn columnar format và nén phù hợp.
-- Partition theo filter phổ biến, tránh cardinality quá cao.
-- Compaction trên lịch có kiểm soát, giữ snapshots theo retention.
-- Theo dõi số lần query quét toàn bảng và query scan bytes.
-- Đặt OSS lifecycle cho raw, staging, quarantine và backup theo policy, không xóa data phục vụ audit.
-- Dùng serverless/batch compute khi phù hợp, đo CPU time/throughput trước.
-- Giới hạn catalog discovery/repeated crawling/listing nếu làm tốn API/quota.
-- Dọn table/sandbox mồ côi **sau** khi xác minh physical data và quyền xóa.
+- Use columnar formats and appropriate compression.
+- Partition along common filters, avoiding excessive cardinality.
+- Schedule controlled compaction and keep snapshots per retention policy.
+- Monitor full-table scans and query bytes scanned.
+- Configure OSS lifecycle policies for raw, staging, quarantine, and backups per policy without deleting audit-required data.
+- Use serverless/batch compute where appropriate after measuring CPU time and throughput.
+- Limit repeated catalog discovery/crawling/listing if it consumes API calls/quotas.
+- Clean up orphaned tables/sandboxes **only after** verifying physical data and deletion authorization.
 
-## 28. Thực hành 1: tạo metadata catalog cho dữ liệu Parquet
+## 28. Lab 1: Creating a Metadata Catalog for Parquet Data
 
-**Điều kiện:** tài khoản Alibaba Cloud lab, DLF edition/Region được phép, OSS bucket private test, một query engine (ví dụ EMR Spark) đã được tích hợp DLF theo tài liệu chính thức. Không chạy trên production hoặc dùng dữ liệu khách hàng thật.
+**Prerequisites:** an Alibaba Cloud lab account, authorized DLF edition/Region, a private test OSS bucket, and a query engine (e.g., EMR Spark) integrated with DLF per official docs. Never run in production or use real customer data.
 
-### 28.1. Bộ dữ liệu mẫu
+### 28.1. Sample Dataset
 
-Tạo những bản ghi synthetic, không có PII:
+Generate synthetic, PII-free records:
 
 ```json
 {"order_id":"o-001","tenant_id":"tenant-demo","paid_at_utc":"2026-11-29T02:00:00Z","total_amount":"125000.00","currency":"VND","status":"PAID"}
 {"order_id":"o-002","tenant_id":"tenant-demo","paid_at_utc":"2026-11-29T03:00:00Z","total_amount":"250000.00","currency":"VND","status":"PAID"}
 ```
 
-Đây là **JSON Lines**, không phải một JSON document hoàn chỉnh; muốn lưu thành Parquet phải chuyển bằng Spark/ETL/engine phù hợp. Không đổi đuôi `.jsonl` thành `.parquet` rồi kỳ vọng engine hiểu.
+This is **JSON Lines**, not a single JSON array document; converting to Parquet requires Spark/ETL/an appropriate engine. Never rename `.jsonl` to `.parquet` expecting engines to read it.
 
-### 28.2. Viết Parquet trong môi trường Spark lab
+### 28.2. Writing Parquet in a Spark Lab Environment
 
-Ví dụ PySpark, chỉ chạy khi Spark có quyền ghi OSS qua connector đã cấu hình:
+PySpark example—run only when Spark has OSS write permissions via a configured connector:
 
 ```python
 from pyspark.sql import SparkSession
@@ -1107,217 +1107,217 @@ df = (
       .withColumn("dt", F.lit("2026-11-29"))
 )
 
-# Placeholder: thay bằng OSS prefix lab đã được duyệt.
+# Placeholder: replace with an approved lab OSS prefix.
 target = "oss://<approved-bucket>/silver/commerce/orders_lab/"
 df.write.mode("append").partitionBy("dt").parquet(target)
 ```
 
-**Lưu ý kỹ thuật:** parse `F.to_timestamp`, timezone của Spark session và connector OSS phụ thuộc cấu hình. Trước khi áp mô hình UTC cho production cần thiết lập và xác minh Spark session timezone, rồi thực hiện round-trip tests. `append` có thể tạo bản ghi trùng khi rerun job; lab minh họa thao tác ghi, **không phải exactly-once pipeline**. Với production dùng run ID, manifest và idempotent publish/snapshot commit phù hợp.
+**Technical notes:** `F.to_timestamp` parsing, Spark session timezone, and the OSS connector depend on configuration. Before adopting UTC in production, explicitly configure and verify Spark session timezone and run round-trip tests. `append` can duplicate records on rerun; this lab demonstrates writes, **not an exactly-once pipeline**. Production requires run IDs, manifests, and idempotent publish/snapshot commits.
 
-### 28.3. Đăng ký và kiểm thử DLF
+### 28.3. DLF Registration and Verification
 
-1. Tạo/đăng ký database `commerce_analytics` qua đường DLF/engine được hỗ trợ.
-2. Đăng ký table external `orders_lab` trỏ tới OSS prefix lab.
-3. Xác nhận schema, partition `dt`, định dạng Parquet và owner.
-4. Kiểm tra engine có thể `DESCRIBE` và `SELECT`.
-5. Thử truy vấn `WHERE dt='2026-11-29'`.
-6. Ghi bucket/prefix, catalog, engine version và query count.
-7. Dùng second identity không có quyền để kiểm thử deny.
-8. Dọn data/table sau khi lab kết thúc theo quy trình.
+1. Create/register the `commerce_analytics` database via a DLF/engine-supported method.
+2. Register the external `orders_lab` table pointing to the lab OSS prefix.
+3. Confirm schema, `dt` partition, Parquet format, and owner.
+4. Verify the engine can run `DESCRIBE` and `SELECT`.
+5. Test querying `WHERE dt='2026-11-29'`.
+6. Record bucket/prefix, catalog, engine version, and query count.
+7. Use a second unauthorized identity to verify access denial.
+8. Clean up lab data and tables upon completion per procedure.
 
-**Kỳ vọng:** người học nêu được rằng **table metadata và file physical là hai thực thể**; thiếu một trong hai, query có thể thất bại.
+**Expected takeaway:** learners should articulate that **table metadata and physical files are two separate entities**; if either is missing, queries can fail.
 
-## 29. Thực hành 2: partition mới, schema drift và metadata freshness
+## 29. Lab 2: New Partitions, Schema Drift, and Metadata Freshness
 
-### 29.1. Kịch bản
+### 29.1. Scenario
 
-- Ngày đầu đã có `dt=2026-11-29`.
-- Pipeline ghi thêm `dt=2026-11-30`.
-- Version schema mới có cột `discount_amount` nullable.
-- Engine query theo table metadata cũ.
+- Day one already has `dt=2026-11-29`.
+- The pipeline writes `dt=2026-11-30`.
+- A new schema version adds a nullable `discount_amount` column.
+- The engine queries using the older table metadata.
 
-### 29.2. Bước thử
+### 29.2. Test Steps
 
-1. Ghi một partition mới vào OSS lab, dùng data synthetic.
-2. Chưa cập nhật metadata, thử truy vấn ngày mới.
-3. Quan sát: engine có thể chưa nhìn partition hoặc có hành vi khác tùy table format.
-4. Đăng ký/refresh partition theo cách **được DLF/engine hỗ trợ**.
-5. Thử truy vấn lại và ghi metadata refresh lag.
-6. Thêm cột nullable vào schema theo quy trình versioned.
-7. Đọc cả partition cũ và mới, kiểm tra cột mới có `NULL`/default hợp lệ.
-8. Chạy DQ checks: order IDs không null, totals đúng.
-9. Quan sát lineage/consumer impact và metadata audit.
-10. Ghi rollback plan nếu schema mới làm query consumer lỗi.
+1. Write a new partition to the lab OSS path using synthetic data.
+2. Before updating metadata, query the new date.
+3. Observe: the engine may not see the partition yet or behave differently depending on table format.
+4. Register/refresh the partition using a **DLF/engine-supported mechanism**.
+5. Re-query and record metadata refresh lag.
+6. Add the nullable column via a versioned schema process.
+7. Read both old and new partitions, checking that the new column returns valid `NULL`/defaults.
+8. Run DQ checks: non-null order IDs, accurate totals.
+9. Observe lineage/consumer impact and metadata audit logs.
+10. Document a rollback plan in case the new schema breaks downstream consumers.
 
-### 29.3. Bảng kết quả
+### 29.3. Results Matrix
 
-| Thử nghiệm | Kỳ vọng |
-| --- | --- |
-| File đã upload, metadata chưa sync | Hiểu có thể bị thiếu partition hoặc schema |
-| Refresh/register partition | Query thấy dữ liệu mới theo semantics engine |
-| Cột nullable mới | File cũ đọc được khi engine hỗ trợ evolution |
-| Cột đổi kiểu không tương thích | Test bắt lỗi trước production |
-| File đúng nhưng location sai | Query lỗi hoặc trả rỗng; có cách chẩn đoán |
-| Quality fail | Data không được publish làm curated |
-| Analyst không được cấp quyền | Bị từ chối theo engine/OSS policy thực |
-| Metadata update audit | Có evidence ai/when/what |
-| Cleanup | Không xóa nhầm source/production objects |
+| Test | Expected Outcome |
+|---|---|
+| File uploaded, metadata unsynced | Understand why partitions or columns may appear missing |
+| Partition refreshed/registered | Queries see new data per engine semantics |
+| New nullable column | Older files remain readable when engine supports evolution |
+| Incompatible column type change | Caught by pre-production tests |
+| Valid file at wrong location | Query fails or returns empty; diagnosable |
+| Quality check fails | Data blocked from publishing as curated |
+| Unauthorized analyst | Denied per real engine/OSS policies |
+| Metadata update audit | Evidence capturing who/when/what |
+| Cleanup | No accidental deletion of source/production objects |
 
-## 30. Thực hành 3: phân quyền DLF/engine và OSS không bị bypass
+## 30. Lab 3: Non-Bypassable DLF/Engine and OSS Authorization
 
-**Mục tiêu:** chứng minh tách biệt authorization giữa catalog và storage.
+**Goal:** demonstrate authorization separation between catalog and storage.
 
-### 30.1. Hai principals
+### 30.1. Two Principals
 
-- `etl-writer-lab`: được ghi OSS prefix lab và quản lý metadata table do nhóm sở hữu.
-- `analyst-reader-lab`: được SELECT bảng aggregate `daily_revenue_lab` qua approved engine; **không có direct read OSS raw** nếu policy thiết kế như vậy.
+- `etl-writer-lab`: allowed to write to the lab OSS prefix and manage team-owned table metadata.
+- `analyst-reader-lab`: allowed to SELECT the `daily_revenue_lab` aggregate table via an approved engine; **has no direct read access to raw OSS** per policy.
 
-### 30.2. Positive/negative tests
+### 30.2. Positive/Negative Tests
 
-1. Writer đăng ký metadata của bảng lab thành công.
-2. Reader query bảng Gold theo quyền được cấp thành công.
-3. Reader thử query raw PII table và bị từ chối.
-4. Reader thử direct OSS GET trên raw prefix và bị từ chối.
-5. Writer thử sửa một catalog/DB không thuộc sở hữu và bị từ chối.
-6. Không cấp wildcard RAM permission để “vượt qua lỗi” khi test.
-7. Audit event cho phép xác minh principal/action/resource theo khả năng từng dịch vụ.
-8. Đặt secret/credentials đúng cơ chế, không để access tokens trong notebook output.
-9. Review negative tests sau mỗi thay đổi DLF/OSS/RAM policy.
+1. Writer registers lab table metadata successfully.
+2. Reader queries the Gold table per granted permissions successfully.
+3. Reader attempts to query the raw PII table and is denied.
+4. Reader attempts direct OSS GET on the raw prefix and is denied.
+5. Writer attempts to alter an unowned catalog/DB and is denied.
+6. Never grant wildcard RAM permissions to "work around" test errors.
+7. Audit events verify principal/action/resource per service capabilities.
+8. Manage secrets/credentials properly, keeping access tokens out of notebook outputs.
+9. Re-run negative tests after every DLF/OSS/RAM policy change.
 
-**Giới hạn:** nếu DLF/engine của edition hiện tại không hỗ trợ một lớp quyền/masking kỳ vọng, phải ghi rõ và triển khai guardrail bằng engine/OSS architecture được phê duyệt. Không khẳng định DLF tự enforcement mọi quyền chỉ vì thao tác metadata trả thành công.
+**Limitation:** if your current edition of DLF/engine does not support an expected permission or masking layer, document the gap and implement guardrails using approved engine/OSS architecture. Never claim DLF enforces all permissions merely because a metadata operation succeeded.
 
-## 31. Thực hành 4: phục hồi metadata khi bảng bị mất
+## 31. Lab 4: Recovering Metadata After Table Loss
 
-**Chỉ thực hiện trên tài nguyên thử nghiệm**, không xóa bảng production.
+**Perform only on test resources**—never drop production tables.
 
-1. Lưu manifest table contract và thông tin location/partition trước thử.
-2. Đăng ký table lab, query một partition thành công.
-3. Trong môi trường riêng, mô phỏng mất metadata entry theo phương thức được cho phép; không xóa OSS data.
-4. Kiểm tra file Parquet vẫn nằm trên OSS.
-5. Khôi phục table metadata bằng manifest/IaC hoặc cách import/registration DLF hỗ trợ.
-6. Register/refresh partitions theo engine.
-7. Query lại count/sum và so với kết quả baseline.
-8. Kiểm thử ACL/OSS permissions không bị thay vô tình.
-9. Ghi recovery elapsed time, scope và audit logs.
-10. Cleanup resource theo phê duyệt.
+1. Save the table contract manifest, location, and partition details beforehand.
+2. Register the lab table and query a partition successfully.
+3. In an isolated environment, simulate metadata loss using an approved method without deleting OSS data.
+4. Verify Parquet files still reside on OSS.
+5. Restore table metadata via manifest/IaC or DLF-supported import/registration.
+6. Register/refresh partitions per engine.
+7. Re-query counts/sums and compare against the baseline.
+8. Verify ACLs and OSS permissions were not inadvertently altered.
+9. Record recovery elapsed time, scope, and audit logs.
+10. Clean up test resources as approved.
 
-**Ý nghĩa:** một bản backup OSS không khôi phục được catalog definition nếu bạn không có contract/metadata export; ngược lại một catalog table definition không giúp nếu objects đã bị xóa.
+**Significance:** an OSS backup alone cannot restore a catalog definition without a contract/metadata export; conversely, a catalog table definition is useless if the underlying objects were deleted.
 
-## 32. Ma trận nghiệm thu cho hệ thống dữ liệu
+## 32. Data System Acceptance Matrix
 
-| Tiêu chí | Bằng chứng cần có |
-| --- | --- |
-| Dữ liệu đã đến | OSS object count/size, ingestion manifest |
-| Metadata hiện hành | DLF table/schema/partition đọc được |
-| Query chạy đúng | Engine query result và reconciled totals |
-| Schema ổn định | Schema version, compatibility tests |
-| Data quality | DQ test pass và quarantine report |
-| Ownership | Owner/business owner, documentation |
-| Quyền metadata | Catalog/table access theo role |
-| Quyền storage | OSS GET/LIST/PUT negative tests |
-| PII an toàn | Masked serving data, no public raw bucket |
-| Metadata freshness | Watermark và thời gian cập nhật partition |
-| Lineage | Nguồn, job version, sink, downstream |
-| Recoverability | Restore thử metadata + data |
+| Criterion | Required Evidence |
+|---|---|
+| Data arrived | OSS object counts/sizes, ingestion manifest |
+| Metadata current | DLF table/schema/partitions readable |
+| Queries accurate | Engine query results and reconciled totals |
+| Schema stable | Schema versions, compatibility tests |
+| Data quality | Passing DQ tests and quarantine reports |
+| Ownership | Technical/business owners, documentation |
+| Metadata permissions | Catalog/table access scoped by role |
+| Storage permissions | OSS GET/LIST/PUT negative tests |
+| PII protected | Masked serving data, no public raw buckets |
+| Metadata freshness | Watermarks and partition update timestamps |
+| Lineage | Sources, job versions, sinks, downstream |
+| Recoverability | Tested restore of metadata + data |
 | Performance | Partition pruning, file size metrics |
-| Cost | OSS/storage/requests + compute + catalog khi áp dụng |
-| Audit | Change logs cho schema, permissions và publish |
-| Cleanup | Xóa đúng lab objects, không tác động production |
+| Cost | OSS storage/requests + compute + catalog if applicable |
+| Audit | Change logs for schemas, permissions, and publishes |
+| Cleanup | Lab objects deleted cleanly without touching production |
 
-## 33. Checklist production
+## 33. Production Checklist
 
-- [ ] Xác nhận chính xác Alibaba Cloud DLF edition/Region, engine integration và giới hạn hỗ trợ.
-- [ ] Mỗi dataset có owner, business meaning, classification, SLA/freshness và retention.
-- [ ] OSS raw/silver/gold/quarantine zones có prefix và policy rõ.
-- [ ] Không đặt secret/AccessKey/PII raw trong catalog properties.
-- [ ] Schema table, physical Parquet schema và app data contract tương thích.
-- [ ] Có quy tắc nullable, decimal, timezone, enums, normalization và primary keys.
-- [ ] Partition strategy được đo theo filter pattern và cardinality; không tạo quá nhiều partitions.
-- [ ] Job publish chỉ công bố dữ liệu sau schema/quality verification.
-- [ ] Metadata partition được cập nhật/refresh theo engine đúng thời điểm.
-- [ ] CDC snapshot/update/delete/dedup/watermark được xử lý có quy tắc.
-- [ ] Schema changes có diff, owner approval, consumer tests và rollback.
-- [ ] Iceberg/Hudi/Delta chỉ được dùng khi tất cả engine/catalog supports đã kiểm chứng.
-- [ ] Metadata object và OSS physical files có vòng đời được quản lý độc lập nhưng phối hợp.
-- [ ] RAM/DLF/query engine/OSS/KMS permissions được kiểm thử theo positive/negative cases.
-- [ ] Không cho analyst direct read raw OSS ngoài phạm vi được duyệt.
-- [ ] Có DQ metrics, metadata freshness, orphan objects và lag alerts.
-- [ ] Có lineage từ RDS/event tới Raw/Silver/Gold và dashboard.
-- [ ] File compaction, retention và snapshot cleanup không phá active readers.
-- [ ] Sizing compute/scan và billing của OSS/EMR/ETL/catalog/logs được dự toán.
-- [ ] Có backup/restore test cho data objects, metadata, policies và pipeline state.
-- [ ] Có runbook khi table không thấy, partition stale, schema mismatch hoặc query denied.
-- [ ] Tài khoản thử nghiệm và dữ liệu giả được xóa đúng hạn sau lab.
+- [ ] Verified exact Alibaba Cloud DLF edition/Region, engine integrations, and support limits.
+- [ ] Every dataset has an owner, business meaning, classification, freshness SLA, and retention.
+- [ ] OSS raw/silver/gold/quarantine zones have clear prefixes and policies.
+- [ ] No secrets, AccessKeys, or raw PII placed in catalog properties.
+- [ ] Table schemas, physical Parquet schemas, and app data contracts are compatible.
+- [ ] Rules defined for nullability, decimals, timezones, enums, normalization, and primary keys.
+- [ ] Partition strategy sized by filter patterns and cardinality without over-partitioning.
+- [ ] Publish jobs expose data only after schema/quality verification.
+- [ ] Partition metadata is updated/refreshed cleanly per engine timing.
+- [ ] CDC snapshots/updates/deletes/dedup/watermarks handled systematically.
+- [ ] Schema changes go through diffs, owner approvals, consumer tests, and rollback plans.
+- [ ] Iceberg/Hudi/Delta used only after verifying all engine/catalog support.
+- [ ] Metadata objects and physical OSS files have independent yet coordinated lifecycles.
+- [ ] RAM/DLF/query engine/OSS/KMS permissions verified with positive and negative tests.
+- [ ] Analysts blocked from direct raw OSS reads outside approved scopes.
+- [ ] Alerts active for DQ metrics, metadata freshness, orphan objects, and lag.
+- [ ] Lineage documented from RDS/events through Raw/Silver/Gold to dashboards.
+- [ ] Compaction, retention, and snapshot cleanup do not disrupt active readers.
+- [ ] Compute/scan sizing and billing estimated across OSS/EMR/ETL/catalog/logs.
+- [ ] Backup/restore tested for data objects, metadata, policies, and pipeline state.
+- [ ] Runbooks ready for missing tables, stale partitions, schema mismatches, and denied queries.
+- [ ] Test accounts and synthetic data deleted on schedule after labs.
 
-## 34. Câu hỏi ôn tập
+## 34. Review Questions
 
-1. DLF khác OSS ở điểm nào? Vì sao không nên coi chúng là một dịch vụ?
-2. Một bảng xuất hiện trong catalog có nghĩa file OSS đã tồn tại không?
-3. Vì sao một Spark job có thể đọc file theo path dù chưa đăng ký table DLF?
-4. Catalog/database/table/partition khác nhau thế nào?
-5. Metadata kỹ thuật khác metadata nghiệp vụ và vận hành ra sao?
-6. Vì sao schema `DECIMAL(18,2)` chưa đủ để định nghĩa “doanh thu”?
-7. Raw/Bronze, Clean/Silver và Serving/Gold có trách nhiệm gì?
-8. Vì sao đặt tên file “curated” không chứng minh dữ liệu đã được làm sạch?
-9. RDS CDC snapshot và updates có thể tạo duplicate row thế nào?
-10. Vì sao cần outbox hoặc checkpoint cho sự kiện nghiệp vụ quan trọng?
-11. Truy vấn `WHERE dt='2026-11-29'` có lợi gì?
-12. Khi nào chia partition theo tenant gây vấn đề về metadata?
-13. Vì sao upload `dt=2026-11-30` chưa chắc query engine thấy partition mới?
-14. Metadata freshness khác data freshness thế nào?
-15. Schema evolution thêm nullable column và đổi DECIMAL scale có rủi ro khác nhau ra sao?
-16. Vì sao plain Parquet và Iceberg không dùng cùng cơ chế commit/cleanup?
-17. DLF có mặc nhiên là SQL engine không?
-18. Vì sao `spark.table` chạy được trong cluster A nhưng không thấy bảng ở cluster B?
-19. Data Catalog permission có tự chặn OSS SDK direct GET không?
-20. RAM role của ETL writer khác analyst reader thế nào?
-21. Vì sao xóa table metadata không đồng nghĩa đã xóa dữ liệu người dùng?
-22. Lineage giúp gì khi chuẩn bị rename một cột?
-23. Vì sao DQ test phải xét unique business keys và watermark?
-24. Small-file problem gây phí hoặc latency thế nào?
-25. Những gì cần phục hồi nếu mất cả OSS data và DLF catalog?
-26. Tại sao OSS replication tới Region B chưa đủ để DR analytics?
-27. Chi phí catalog, listing, compute và object storage phối hợp ra sao?
-28. Khi query engine báo “permission denied”, điều tra theo những lớp nào?
-29. Vì sao report theo ngày Việt Nam không thể chỉ dựa vào partition ngày UTC?
-30. Thế nào là bằng chứng một dataset đã sẵn sàng công bố cho BI?
+1. How does DLF differ from OSS? Why should they not be treated as one service?
+2. Does a table appearing in a catalog guarantee that OSS files already exist?
+3. Why can a Spark job read files by path even before registering a DLF table?
+4. How do catalog, database, table, and partition differ?
+5. How does technical metadata differ from business and operational metadata?
+6. Why is `DECIMAL(18,2)` alone insufficient to define "revenue"?
+7. What are the responsibilities of Raw/Bronze, Clean/Silver, and Serving/Gold?
+8. Why does naming a file "curated" not prove the data has been cleaned?
+9. How can RDS CDC snapshots and updates generate duplicate rows?
+10. Why are outboxes or checkpoints needed for critical business events?
+11. What advantage does `WHERE dt='2026-11-29'` provide?
+12. When does partitioning by tenant create metadata problems?
+13. Why might a query engine fail to see a newly uploaded `dt=2026-11-30` partition?
+14. How does metadata freshness differ from data freshness?
+15. How do the risks of adding a nullable column differ from changing DECIMAL scale during schema evolution?
+16. Why do plain Parquet and Iceberg use different commit and cleanup mechanisms?
+17. Is DLF a SQL engine by default?
+18. Why might `spark.table` succeed in cluster A yet fail to see the table in cluster B?
+19. Do Data Catalog permissions automatically block direct OSS SDK GET requests?
+20. How does an ETL writer's RAM role differ from an analyst reader's role?
+21. Why does deleting table metadata not equal deleting user data?
+22. How does lineage help before renaming a column?
+23. Why must DQ tests examine unique business keys and watermarks?
+24. How does the small-file problem drive up costs or latency?
+25. What must be recovered if both OSS data and the DLF catalog are lost?
+26. Why is OSS replication to Region B insufficient on its own for analytics DR?
+27. How do catalog, listing, compute, and object storage costs interact?
+28. When a query engine reports "permission denied," which layers should you investigate?
+29. Why can a Vietnam daily report not rely solely on a UTC date partition?
+30. What constitutes proof that a dataset is ready to publish to BI?
 
-## 35. Đồ án: quản lý metadata cho nền tảng thương mại điện tử
+## 35. Capstone Project: Metadata Management for an E-Commerce Platform
 
-**Bối cảnh:** Spring Boot `order-service` chạy trên ACK/SAE, dữ liệu giao dịch ở RDS MySQL; object hóa đơn trong OSS. Đội phân tích cần dashboard doanh thu theo Việt Nam và một số thị trường quốc tế. Pipeline phải xử lý CDC, late events, data quality, catalog và quyền truy cập.
+**Context:** Spring Boot `order-service` runs on ACK/SAE with transaction data in RDS MySQL and invoice objects in OSS. Analytics needs revenue dashboards for Vietnam and several international markets. The pipeline must handle CDC, late events, data quality, catalog governance, and access control.
 
-**Yêu cầu đầu ra:**
+**Deliverables:**
 
-1. Thiết kế OSS raw/silver/gold với prefix, định dạng, partition strategy và retention.
-2. Vẽ luồng RDS/DTS hoặc CDC → Raw → EMR Spark → Silver/Gold → DLF catalog → query/BI.
-3. Định nghĩa metadata contract cho `orders_curated` và `daily_revenue`: cột/kiểu, timezone, owner, business semantics, classification.
-4. Thiết kế partition strategy: `dt` là ngày event UTC hay ingestion UTC, ảnh hưởng đến late-arriving data và query BI.
-5. Lập quy trình register/update table và partitions vào DLF theo engine tích hợp.
-6. Viết SQL kiểm tra revenue, null/duplicates, row count và partition pruning.
-7. Đề xuất schema evolution khi bổ sung `discount_amount` và đổi kiểu decimal.
-8. Mô hình RAM/OSS/DLF/engine permissions cho ETL writer, BI reader và auditor.
-9. Tạo ít nhất một test **deny direct OSS read** cho analyst không được phép.
-10. Thiết kế lineage, ownership và quality gates trước khi publish.
-11. Tính sơ bộ số objects, chi phí listing/compute, storage growth, compaction và backup.
-12. Viết runbook khi partition của hôm nay không xuất hiện, hoặc schema trong DLF lệch Parquet.
-13. Thiết kế DR: phục hồi metadata, objects, IAM/KMS và pipelines ở Region khác.
-14. Giải thích vì sao dataset tổng hợp không thể thay thế RDS transaction source of truth.
+1. Design OSS raw/silver/gold with prefixes, formats, partition strategies, and retention.
+2. Diagram the RDS/DTS or CDC → Raw → EMR Spark → Silver/Gold → DLF catalog → query/BI flow.
+3. Define metadata contracts for `orders_curated` and `daily_revenue`: columns/types, timezone, owner, business semantics, classification.
+4. Design the partition strategy: clarify whether `dt` is UTC event date or UTC ingestion date and its impact on late-arriving data and BI queries.
+5. Document how tables and partitions are registered/updated in DLF per integrated engine.
+6. Write SQL checking revenue, nulls/duplicates, row counts, and partition pruning.
+7. Propose schema evolution steps to add `discount_amount` and change decimal types.
+8. Model RAM/OSS/DLF/engine permissions for ETL writers, BI readers, and auditors.
+9. Create at least one test **denying direct OSS reads** for an unauthorized analyst.
+10. Design lineage, ownership, and quality gates prior to publication.
+11. Estimate object counts, listing/compute costs, storage growth, compaction, and backups.
+12. Write runbooks for when today's partition fails to appear or DLF schema diverges from Parquet.
+13. Design DR: recovering metadata, objects, IAM/KMS, and pipelines in another Region.
+14. Explain why aggregated datasets cannot replace the RDS transactional source of truth.
 
-**Tiêu chí đạt:** có manifest schema/ownership, bảng và partition query được qua engine đã tích hợp, data quality đủ tin cậy, phân quyền đa lớp được **kiểm chứng bằng allow/deny**, có lifecycle/lineage/freshness/restore plan và tính được tác động chi phí.
+**Acceptance Criteria:** schema/ownership manifests exist, tables and partitions are queryable through an integrated engine, data quality is trustworthy, multi-layer authorization is **proven with allow/deny tests**, lifecycle/lineage/freshness/restore plans exist, and cost impacts are calculated.
 
-## 36. Nguồn chính thức cần đối chiếu khi triển khai thật
+## 36. Official References for Production Deployment
 
-Để tránh sai lệch giữa các edition, trước khi triển khai production hãy đối chiếu tài liệu **đúng thời điểm và Region**:
+To avoid discrepancies across editions, verify documentation **for your exact timeframe and Region** before production rollout:
 
-- **Alibaba Cloud Data Lake Formation:** tổng quan sản phẩm, hỗ trợ Data Catalog/metadata, permission/governance features, phiên bản, quotas và pricing.
-- **Alibaba Cloud DLF metadata/catalog management:** database/table/partition operations, metadata import/discovery khi có, engine integrations và API/reference.
-- **Alibaba Cloud EMR/Spark:** DLF metastore/catalog connector, OSS filesystem, Spark SQL dialect và supported table formats.
-- **Alibaba Cloud OSS:** buckets/prefixes, access policies, lifecycle, encryption, replication, consistency và OSS request costs.
-- **Alibaba Cloud DataWorks/DTS:** tích hợp dữ liệu, CDC, orchestration, mapping source/sink và monitoring.
-- **Alibaba Cloud RAM/KMS/ActionTrail/CloudMonitor/SLS:** identity, encryption, audit, alarms và operational logs.
-- **Apache Spark SQL:** data source tables, schema evolution, partitions và query optimization.
-- **Apache Hive Metastore:** external table definitions, SerDe, partition registration và metadata semantics.
-- **Apache Iceberg/Hudi/Delta Lake:** table format metadata, snapshots, schema evolution, compaction và deletion nếu stack hỗ trợ.
-- **Spring Boot/RDS/JDBC:** source-of-truth transactions, timestamps/UTC, decimal precision, outbox, idempotency và data contracts.
+- **Alibaba Cloud Data Lake Formation:** product overview, Data Catalog/metadata support, permission/governance features, versions, quotas, and pricing.
+- **Alibaba Cloud DLF metadata/catalog management:** database/table/partition operations, metadata import/discovery where available, engine integrations, and API references.
+- **Alibaba Cloud EMR/Spark:** DLF metastore/catalog connectors, OSS filesystem, Spark SQL dialect, and supported table formats.
+- **Alibaba Cloud OSS:** buckets/prefixes, access policies, lifecycle, encryption, replication, consistency, and OSS request costs.
+- **Alibaba Cloud DataWorks/DTS:** data integration, CDC, orchestration, source/sink mappings, and monitoring.
+- **Alibaba Cloud RAM/KMS/ActionTrail/CloudMonitor/SLS:** identity, encryption, auditing, alarms, and operational logs.
+- **Apache Spark SQL:** data source tables, schema evolution, partitions, and query optimization.
+- **Apache Hive Metastore:** external table definitions, SerDe, partition registration, and metadata semantics.
+- **Apache Iceberg/Hudi/Delta Lake:** table format metadata, snapshots, schema evolution, compaction, and deletion if supported by the stack.
+- **Spring Boot/RDS/JDBC:** source-of-truth transactions, UTC timestamps, decimal precision, outbox, idempotency, and data contracts.
 
-**Nguyên tắc cuối cùng:** **OSS lưu bytes; DLF/catalog mô tả datasets và quyền metadata theo tính năng được hỗ trợ; query engine đọc/xử lý dữ liệu; còn pipeline và nhóm ứng dụng chịu trách nhiệm tính đúng đắn, cập nhật, bảo mật và vòng đời dữ liệu.** Một data lake đáng tin không chỉ có nhiều file, mà phải có metadata có chủ sở hữu, schema kiểm chứng được, partition hiện hành, nguồn gốc rõ ràng, quyền truy cập không bị bypass, khả năng khôi phục và chi phí có thể giải thích.
+**Final Principle:** **OSS stores bytes; DLF/catalogs describe datasets and metadata permissions per supported features; query engines read and process data; and pipelines plus application teams own correctness, freshness, security, and data lifecycles.** A trustworthy data lake is not merely a pile of files—it has owned metadata, verifiable schemas, up-to-date partitions, clear lineage, unbypassable access controls, recoverability, and explainable costs.

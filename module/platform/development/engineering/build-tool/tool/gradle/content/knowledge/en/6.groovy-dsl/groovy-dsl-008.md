@@ -1,20 +1,20 @@
-# Lỗi thường gặp do tên thuộc tính, kiểu dữ liệu và thời điểm cấu hình trong Gradle Groovy DSL
+# Common Errors Caused by Property Names, Data Types, and Configuration Timing in Gradle Groovy DSL
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Gradle Groovy DSL dùng cú pháp ngắn gọn, ví dụ **version = '1.0'**, **dependencies { implementation 'group:module:version' }** hoặc **tasks.register('hello') { ... }**. Sự linh hoạt của Groovy tạo ra ba loại lỗi rất phổ biến:
+Gradle Groovy DSL uses concise syntax, such as **version = '1.0'**, **dependencies { implementation 'group:module:version' }**, or **tasks.register('hello') { ... }**. Groovy's flexibility leads to three very common classes of errors:
 
-- **Tên thuộc tính**: tên có đúng chính tả và thuộc Project, plugin extension, task, đối tượng trong block hay biến Groovy không?
-- **Kiểu dữ liệu**: giá trị đang là String, Integer, Boolean, File, Provider, Property hay một loại đối tượng có kiểu khác?
-- **Thời điểm cấu hình**: lúc truy cập giá trị, plugin/task đã được tạo chưa; logic đang chạy ở configuration hay execution; giá trị đã được cung cấp hoặc khóa chưa?
+- **Property names**: is the name spelled accurately, and does it belong to `Project`, a plugin extension, a task, an object inside a block, or a Groovy variable?
+- **Data types**: is the value a `String`, `Integer`, `Boolean`, `File`, `Provider`, `Property`, or another typed object?
+- **Configuration timing**: when the value is accessed, has the plugin/task been created yet; is the logic running during configuration or execution; has the value been provided or finalized?
 
-Bài học giúp bạn phân biệt nguyên nhân thực của **unknown property**, **could not find method**, **cannot set value**, **no value available** và tình trạng “build thành công nhưng hành vi sai”. Bạn sẽ biết cách tra API, sửa đúng đối tượng và áp dụng các API lazy hiện đại mà không cần dựa vào **afterEvaluate** cho mọi tình huống.
+This lesson helps you pinpoint the real causes behind **unknown property**, **could not find method**, **cannot set value**, **no value available**, and "build succeeds with wrong behavior." You will learn how to consult the API, fix the right object, and apply modern lazy APIs without relying on **afterEvaluate** for everything.
 
-## 2. Cơ chế tên thuộc tính trong Groovy DSL
+## 2. How Property Names Work in Groovy DSL
 
-### 2.1. Không phải mọi tên đều thuộc Project
+### 2.1. Not Every Name Belongs to `Project`
 
-Ở cấp cao nhất của **build.gradle**, **version** và **group** thông thường là thuộc tính của đối tượng **Project**:
+At the top level of **build.gradle**, **version** and **group** are normally properties of the **Project** object:
 
 ~~~groovy
 group = 'com.example'
@@ -24,19 +24,19 @@ println project.group
 println project.version
 ~~~
 
-Nhưng khi vào block cấu hình task:
+However, inside a task configuration block:
 
 ~~~groovy
 tasks.register('inspect') {
     group = 'verification'
-    description = 'Kiểm tra cấu hình'
+    description = 'Check configuration'
     doLast {
         println 'Inspection complete'
     }
 }
 ~~~
 
-**group** ở đây là **Task.group**, không phải **Project.group**. Nếu cần cả hai, viết rõ:
+**group** here is **Task.group**, not **Project.group**. If you need both, write them explicitly:
 
 ~~~groovy
 project.group = 'com.example'
@@ -46,45 +46,45 @@ tasks.register('inspect') {
 }
 ~~~
 
-Sự trùng tên tạo ra lỗi khó thấy: hai giá trị đều hợp lệ, build vẫn có thể chạy, nhưng module được publish với group hoặc task được hiển thị ở nhóm sai nếu đặt nhầm block.
+Name collisions create subtle bugs: both values are valid, the build may still succeed, yet the module gets published under the wrong group or the task appears in the wrong group if placed in the wrong block.
 
-Trong **application { ... }**, một tên như **mainClass** thuộc Application plugin extension; trong **dependencies { ... }**, **implementation** được giải quyết trên dependency handler với configuration tương ứng; trong **tasks.named('jar') { ... }**, **archiveBaseName** thuộc archive task. Một tên có nghĩa ở một block không bảo đảm có nghĩa ở block khác.
+Inside **application { ... }**, a name like **mainClass** belongs to the Application plugin extension; inside **dependencies { ... }**, **implementation** is resolved on the dependency handler for the matching configuration; inside **tasks.named('jar') { ... }**, **archiveBaseName** belongs to the archive task. A name that is meaningful in one block is not guaranteed to have meaning in another.
 
-### 2.2. Property syntax, getter/setter và method call
+### 2.2. Property Syntax, Getters/Setters, and Method Calls
 
-Groovy cho phép viết **project.version** thay **project.getVersion()**, và **project.version = '1.0'** thay **project.setVersion('1.0')** khi API có các getter/setter thích hợp. Nhưng những lời gọi sau có ý nghĩa khác nhau:
+Groovy lets you write **project.version** instead of **project.getVersion()**, and **project.version = '1.0'** instead of **project.setVersion('1.0')** when the API exposes matching getters/setters. Still, these two calls have different meanings:
 
 ~~~groovy
 repositories {
-    mavenCentral()           // gọi phương thức
+    mavenCentral()           // method call
 }
 
-version = '1.0'              // gán property
+version = '1.0'              // property assignment
 ~~~
 
-Viết nhầm **mavenCentral = true** hoặc **version('1.0')** có thể gây lỗi do đang gọi sai loại API. Khi Javadoc chỉ hiện method **getX()**, **setX(...)**, hãy đối chiếu với Groovy DSL Reference để xác định tên property. Tên Groovy phân biệt chữ hoa/thường: **mainClass** khác **mainclass** và **archiveBaseName** khác **archiveBasename**.
+Mistakenly writing **mavenCentral = true** or **version('1.0')** can fail because you are calling the wrong kind of API. When Javadoc only shows **getX()** and **setX(...)** methods, cross-check the Groovy DSL Reference to confirm the property name. Groovy names are case-sensitive: **mainClass** differs from **mainclass** and **archiveBaseName** differs from **archiveBasename**.
 
-### 2.3. Local variable, extra property, build property
+### 2.3. Local Variables, Extra Properties, and Build Properties
 
-Ba trường hợp sau không đồng nghĩa:
+These three are not synonymous:
 
 ~~~groovy
-def localTag = 'preview'           // biến local của script
-ext.releaseChannel = 'preview'    // extra property gắn trên Project
+def localTag = 'preview'           // script local variable
+ext.releaseChannel = 'preview'    // extra property attached to Project
 def releaseTag = providers.gradleProperty('release.tag').orElse('dev')
 ~~~
 
-- **localTag** là biến lexical của Groovy; không tự trở thành project property.
-- **releaseChannel** là extra property gắn trên đối tượng Project; chỗ khác muốn đọc phải truy cập đúng đối tượng và phạm vi.
-- **releaseTag** ở ví dụ là **Provider<String>** được tạo từ Gradle property cấp build, có mặc định **dev**.
+- **localTag** is a Groovy lexical variable; it does not automatically become a project property.
+- **releaseChannel** is an extra property attached to the `Project` object; reading it elsewhere requires accessing the proper object and scope.
+- **releaseTag** in this example is a **Provider<String>** created from a build-level Gradle property, defaulting to **dev**.
 
-**providers.gradleProperty('key')** có thể đọc từ **-P**, các nguồn Gradle property có quy định ưu tiên và **gradle.properties** phù hợp. Nó không tự đọc mọi extra property hoặc **gradle.properties** của từng thư mục subproject. Trong Gradle 9.x, tra property động theo cha ở multi-project đã bị deprecated; nên dùng input cấp build rõ ràng hoặc truyền cấu hình tường minh thay vì ngầm tìm ở parent.
+**providers.gradleProperty('key')** can read from **-P**, Gradle property sources following precedence rules, and the appropriate **gradle.properties**. It does not automatically read arbitrary extra properties or per-subproject **gradle.properties** files. In Gradle 9.x, dynamic parent property lookup in multi-project builds was deprecated; use explicit build-level inputs or pass configuration explicitly rather than implicitly searching parent projects.
 
-## 3. Lỗi tên thuộc tính và cách sửa
+## 3. Property Name Errors and Fixes
 
-### 3.1. Sai chính tả hoặc tên API đã đổi
+### 3.1. Typos or Renamed APIs
 
-**Đoạn sai để nhận biết lỗi, không đưa vào build chạy thật:**
+**Broken snippet for recognizing the error—do not use in real builds:**
 
 ~~~groovy
 plugins {
@@ -92,11 +92,11 @@ plugins {
 }
 
 application {
-    mainClas = 'demo.Main' // sai: thiếu chữ s
+    mainClas = 'demo.Main' // wrong: missing s
 }
 ~~~
 
-**Đúng:**
+**Correct:**
 
 ~~~groovy
 application {
@@ -104,9 +104,9 @@ application {
 }
 ~~~
 
-Nếu báo **Could not set unknown property 'mainClas' for extension ...**, kiểm tra tên theo đúng tài liệu plugin và bản Gradle hiện dùng. Đừng đổi bừa một tên API theo ví dụ cũ trên Internet.
+If Gradle reports **Could not set unknown property 'mainClas' for extension ...**, verify the exact name in the documentation for your plugin and Gradle version. Do not blindly copy API names from old online snippets.
 
-Với task **Jar**, property hiện đại là **archiveBaseName**:
+For the **Jar** task, the modern property is **archiveBaseName**:
 
 ~~~groovy
 plugins {
@@ -118,11 +118,11 @@ tasks.named('jar', Jar) {
 }
 ~~~
 
-Tên **archiveBaseNames** hoặc **archiveBasename** không tương đương. Mỗi **Property<T>** có kiểu dữ liệu và API riêng; cách viết **set(...)** làm rõ đang cấu hình property chứ không gọi hàm bất kỳ.
+Names like **archiveBaseNames** or **archiveBasename** are not equivalent. Each **Property<T>** has its own data type and API; writing **set(...)** makes it clear you are configuring a property rather than calling an arbitrary function.
 
-### 3.2. Plugin chưa tạo ra block hoặc configuration
+### 3.2. Plugin Has Not Created the Block or Configuration
 
-Ví dụ sau sai vì chưa áp dụng plugin tương ứng:
+The following snippet fails because the corresponding plugin is not applied:
 
 ~~~groovy
 application {
@@ -130,7 +130,7 @@ application {
 }
 ~~~
 
-**application** không phải từ khóa của ngôn ngữ Groovy, mà là DSL block do plugin cung cấp. Cấu hình đúng:
+**application** is not a Groovy language keyword; it is a DSL block provided by a plugin. Proper configuration:
 
 ~~~groovy
 plugins {
@@ -142,11 +142,11 @@ application {
 }
 ~~~
 
-Tương tự, configuration **implementation** trong **dependencies { implementation '...' }** được cung cấp bởi plugin hỗ trợ Java (chẳng hạn **java**, **java-library**, **application**). Khi gặp **Could not find method implementation() on dependency handler**, xác minh plugin và block trước khi sửa tọa độ dependency.
+Similarly, the **implementation** configuration inside **dependencies { implementation '...' }** is provided by Java-supporting plugins (such as **java**, **java-library**, **application**). When encountering **Could not find method implementation() on dependency handler**, check plugins and blocks before changing dependency coordinates.
 
-### 3.3. Có property nhưng đang cấu hình sai đối tượng
+### 3.3. Property Exists, but Wrong Object Is Configured
 
-Ví dụ:
+Example:
 
 ~~~groovy
 version = '2.0'
@@ -156,19 +156,19 @@ tasks.register('packageReport') {
 }
 ~~~
 
-Đây không phải ví dụ cần chạy: **Task** thông thường không có property **version** của Project. Thay vì đặt version trong task, hãy dùng **project.version = '2.0'** bên ngoài block task; nếu task cần đọc version, truyền một giá trị đầu vào rõ ràng.
+This is not an example to run: a regular **Task** does not have `Project`'s **version** property. Rather than setting `version` inside a task, use **project.version = '2.0'** outside the task block; if the task needs to read `version`, pass it as an explicit input value.
 
-Mẫu kiểm tra khi có lỗi property:
+Checklist when a property error occurs:
 
-1. Xem **đối tượng** được nhắc tới trong thông báo: root project, task, extension, dependencies hoặc settings.
-2. Kiểm tra **plugin** đã được áp dụng và phiên bản plugin có hỗ trợ property đó.
-3. Tra **Groovy DSL Reference** hoặc Javadoc của đúng đối tượng.
-4. Kiểm tra dấu hoa/thường, các hậu tố **Name**, **File**, **Directory**, tên singular/plural.
-5. Xác định xem đây là property **được đọc**, **được gán** hay **phương thức có tham số**.
+1. Check **which object** is mentioned in the error message: root project, task, extension, dependencies, or settings.
+2. Verify the **plugin** is applied and its version supports that property.
+3. Consult the **Groovy DSL Reference** or Javadoc for that exact object.
+4. Check casing, suffixes like **Name**, **File**, **Directory**, and singular/plural names.
+5. Determine whether it is a **read property**, **assigned property**, or **method with parameters**.
 
-### 3.4. Tên task và tên project không phải cùng một namespace
+### 3.4. Task Names and Project Names Do Not Share the Same Namespace
 
-**project(':utils')** chỉ một subproject đã được include trong **settings.gradle**; **tasks.named('utils')** tìm một task tên **utils**. Nếu không có task **test** ở project hiện tại, **tasks.named('test')** thất bại dù subproject khác có task **:service:test**. Dùng:
+**project(':utils')** refers to a subproject included in **settings.gradle**; **tasks.named('utils')** searches for a task named **utils**. If there is no **test** task in the current project, **tasks.named('test')** fails even if another subproject has **:service:test**. Run:
 
 ~~~bash
 ./gradlew projects
@@ -176,43 +176,43 @@ Mẫu kiểm tra khi có lỗi property:
 ./gradlew :service:tasks --all
 ~~~
 
-Lệnh cuối chỉ hợp lệ khi **:service** thực sự tồn tại. Trong build nhiều module, nên gọi task với path đầy đủ **:module:task** và tránh suy đoán tên từ thư mục vật lý.
+The last command is only valid when **:service** actually exists. In multi-module builds, invoke tasks with their full path **:module:task** and avoid guessing names from directory names.
 
-## 4. Lỗi kiểu dữ liệu: String, Boolean, Integer, File và Provider
+## 4. Data Type Errors: `String`, `Boolean`, `Integer`, `File`, and `Provider`
 
-### 4.1. Chuỗi 'false' vẫn là truthy trong Groovy
+### 4.1. The String `'false'` Is Still Truthy in Groovy
 
-Đây là lỗi nguy hiểm vì code có thể **không báo lỗi**:
+This is a dangerous pitfall because the code may **produce no error**:
 
 ~~~groovy
 def enabled = 'false'
 if (enabled) {
-    println 'BẬT'
+    println 'ENABLED'
 }
 ~~~
 
 **Stdout:**
 
 ~~~text
-BẬT
+ENABLED
 ~~~
 
-Groovy xem **String không rỗng** là true khi kiểm tra truthiness. Trong khi đó **-Pfeature.enabled=false** đưa vào một chuỗi **'false'**, không phải Boolean false. Vì thế viết **if (project.findProperty('feature.enabled'))** có thể chạy nhầm nhánh.
+Groovy treats any **non-empty String** as true in truthiness checks. Meanwhile, **-Pfeature.enabled=false** supplies the string **'false'**, not Boolean `false`. Hence writing **if (project.findProperty('feature.enabled'))** can enter the wrong branch.
 
-Hãy parse nghiêm ngặt:
+Parse strictly:
 
 ~~~groovy
 def featureEnabled = providers.gradleProperty('feature.enabled').map { raw ->
     if (raw != 'true' && raw != 'false') {
-        throw new GradleException('feature.enabled phải là true hoặc false')
+        throw new GradleException('feature.enabled must be true or false')
     }
     raw == 'true'
 }.orElse(false)
 ~~~
 
-Đây là **Provider<Boolean>** có mặc định false. Đọc giá trị ở nơi thực sự cần. Cách **Boolean.parseBoolean('typo')** trả về false cho chuỗi bất kỳ không phải **true** nên có thể che giấu lỗi cấu hình; khi người dùng chỉ được nhập hai lựa chọn, hãy validate như trên.
+This yields a **Provider<Boolean>** defaulting to `false`. Read the value where actually needed. Using **Boolean.parseBoolean('typo')** returns `false` for any string other than **true** and can mask configuration typos; when users must enter one of two choices, validate as shown above.
 
-### 4.2. Project property chứa số vẫn thường là chuỗi
+### 4.2. Numeric Project Properties Are Still Usually Strings
 
 File **gradle.properties**:
 
@@ -220,33 +220,33 @@ File **gradle.properties**:
 demo.repeat=3
 ~~~
 
-Đừng mặc định đây là kiểu int. Có thể map và kiểm tra phạm vi:
+Do not assume this is an `int`. You can map and validate its range:
 
 ~~~groovy
 def repeatCount = providers.gradleProperty('demo.repeat').map { raw ->
     int parsed = Integer.parseInt(raw)
     if (parsed < 1 || parsed > 5) {
-        throw new GradleException('demo.repeat phải nằm trong [1, 5]')
+        throw new GradleException('demo.repeat must be in [1, 5]')
     }
     parsed
 }.orElse(2)
 ~~~
 
-**repeatCount** là Provider đại diện cho Integer. Nếu **-Pdemo.repeat=abc**, **Integer.parseInt** thất bại khi provider được tính; lỗi thuộc input build, không phải lỗi class Java. Nếu không truyền property, giá trị mặc định là 2.
+**repeatCount** is a `Provider` representing an `Integer`. If **-Pdemo.repeat=abc** is passed, **Integer.parseInt** fails when the provider is evaluated; the error comes from build input, not Java class compilation. If the property is omitted, the default is `2`.
 
-### 4.3. Provider<T> khác Property<T>
+### 4.3. `Provider<T>` Differs from `Property<T>`
 
-| Loại | Bản chất | Cách dùng |
+| Type | Nature | Usage |
 | --- | --- | --- |
-| **String**, **int**, **boolean** | Giá trị trực tiếp | Khởi tạo và sử dụng theo kiểu |
-| **Provider<T>** | Giá trị có thể được tính sau; thường chỉ đọc | **map**, **flatMap**, **orElse**, **get** |
-| **Property<T>** | Property có kiểu, có thể cấu hình bằng giá trị hoặc Provider | **set**, **convention**, **get** |
-| **DirectoryProperty**, **RegularFileProperty** | Property thể hiện thư mục/file trong mô hình Gradle | **set**, **dir**, **file** theo API |
-| **ListProperty<T>**, **SetProperty<T>**, **MapProperty<K,V>** | Collection property có kiểu | **add**, **addAll**, **put**, **set** |
+| **String**, **int**, **boolean** | Direct value | Initialize and use per type |
+| **Provider<T>** | Value that may be computed later; typically read-only | **map**, **flatMap**, **orElse**, **get** |
+| **Property<T>** | Typed property configurable with a value or `Provider` | **set**, **convention**, **get** |
+| **DirectoryProperty**, **RegularFileProperty** | Properties representing directories/files in the Gradle model | **set**, **dir**, **file** per API |
+| **ListProperty<T>**, **SetProperty<T>**, **MapProperty<K,V>** | Typed collection properties | **add**, **addAll**, **put**, **set** |
 
-**Property.set(value)** ghi giá trị; **Property.set(provider)** liên kết đến nguồn giá trị. **Property.convention(default)** đặt mặc định có thể bị ghi đè. **Provider.orElse(default)** cung cấp fallback; **Provider.get()** đọc giá trị thực và có thể thất bại nếu không có dữ liệu.
+**Property.set(value)** writes a value; **Property.set(provider)** links it to a value source. **Property.convention(default)** sets an overridable default. **Provider.orElse(default)** provides a fallback; **Provider.get()** reads the actual value and can fail if missing.
 
-Ví dụ cho task Java:
+Example for a Java task:
 
 ~~~groovy
 tasks.named('jar', Jar) {
@@ -254,9 +254,9 @@ tasks.named('jar', Jar) {
 }
 ~~~
 
-Property này nhận **String**, không phải một Integer, File hoặc boolean tùy ý. Một số API Groovy có thể chuyển kiểu ngầm; đừng trông chờ phép chuyển kiểu tự động khi giá trị đi qua Property/Provider có type rõ ràng.
+This property accepts a **String**, not an arbitrary `Integer`, `File`, or `boolean`. Some Groovy APIs may perform implicit type conversions; do not rely on automatic coercion when passing values through strongly typed `Property`/`Provider` APIs.
 
-### 4.4. File path không đồng nghĩa một String hoặc DirectoryProperty
+### 4.4. A File Path Is Not the Same as a `String` or `DirectoryProperty`
 
 ~~~groovy
 def pathText = 'reports'                         // String
@@ -264,7 +264,7 @@ def pathFile = file('reports')                   // java.io.File
 def outputDir = layout.buildDirectory.dir('reports') // Provider<Directory>
 ~~~
 
-Khi cấu hình task **Copy**, dùng method của chính task:
+When configuring a **Copy** task, use the task's own methods:
 
 ~~~groovy
 tasks.register('copyReports', Copy) {
@@ -273,9 +273,9 @@ tasks.register('copyReports', Copy) {
 }
 ~~~
 
-Ví dụ này chỉ tạo kết quả hữu ích nếu có thư mục nguồn; đây là đoạn **minh họa API**, không phải ứng dụng độc lập. Không nhầm **into** với property tên **outputDirectory** của loại task khác. Nếu API yêu cầu **RegularFileProperty**, hãy dùng một file provider phù hợp; nếu API yêu cầu **DirectoryProperty**, dùng directory provider.
+This example only produces useful output if the source directory exists; it is an **API illustration**, not a standalone application. Do not confuse **into** with a property named **outputDirectory** on a different task type. If an API expects a **RegularFileProperty**, pass a suitable file provider; if it expects a **DirectoryProperty**, pass a directory provider.
 
-### 4.5. Dấu nháy đơn và kép thay đổi giá trị String
+### 4.5. Single vs. Double Quotes Change String Values
 
 ~~~groovy
 def moduleName = 'billing'
@@ -290,9 +290,9 @@ module=$moduleName
 module=billing
 ~~~
 
-Chuỗi nháy đơn giữ nguyên ký tự **$**; chuỗi nháy kép (GString) cho phép nội suy. Khi build artifact hoặc đường dẫn chứa version, lỗi dấu nháy có thể làm tên file mang ký tự **$** thay vì giá trị. Với giá trị lấy từ Provider, ưu tiên **map** để biến đổi lazily, tránh ép nó thành GString rồi đọc ngay ở configuration.
+Single-quoted strings keep literal **$** characters; double-quoted strings (GString) allow interpolation. When constructing artifact names or paths containing versions, using the wrong quote style can leave literal **$** signs in filenames instead of values. For values from a `Provider`, prefer **map** for lazy transformation rather than forcing them into a `GString` and reading them eagerly during configuration.
 
-### 4.6. Java toolchain cần kiểu đúng
+### 4.6. Java Toolchain Requires the Proper Type
 
 ~~~groovy
 plugins {
@@ -306,73 +306,73 @@ java {
 }
 ~~~
 
-**JavaLanguageVersion.of(17)** tạo đối tượng đúng loại. Nó không đồng nghĩa mọi property tên **languageVersion** đều có thể nhận chuỗi **'17'**. Tra chính API của plugin. Trong ví dụ này, **version = '1.0'** ở project lại hợp lý vì đó là phiên bản artifact, không phải JavaLanguageVersion.
+**JavaLanguageVersion.of(17)** constructs the expected object type. This does not mean every property named **languageVersion** accepts the string **'17'**. Check the plugin's own API. In the same script, **version = '1.0'** on the project makes sense because it is an artifact version, not a `JavaLanguageVersion`.
 
-## 5. Lỗi thời điểm: configuration, execution và lazy API
+## 5. Timing Errors: Configuration, Execution, and Lazy APIs
 
-### 5.1. Ba phase của Gradle
+### 5.1. Gradle's Three Phases
 
 ~~~text
 INITIALIZATION
-  settings.gradle(.kts) -> xác định các project tham gia
+  settings.gradle(.kts) -> determine participating projects
          |
          v
 CONFIGURATION
-  build.gradle(.kts) -> plugin, extension, task, dependency, provider wiring
+  build.gradle(.kts) -> plugins, extensions, tasks, dependencies, provider wiring
          |
          v
 EXECUTION
-  chạy task action cần thiết, xử lý input và tạo output
+  run needed task actions, process inputs and produce outputs
 ~~~
 
-Mã top-level của build script chạy khi project được cấu hình. Code trong **doLast { ... }** chỉ chạy nếu task được thực thi. Với **tasks.register**, closure cấu hình task có thể không chạy cho đến khi task cần được hiện thực.
+Top-level build script code runs when the project is configured. Code inside **doLast { ... }** only runs if the task executes. With **tasks.register**, the task configuration closure may not run until the task needs to be realized.
 
 ~~~groovy
-println 'CONFIG: đánh giá build script'
+println 'CONFIG: evaluating build script'
 
 tasks.register('phaseDemo') {
-    println 'CONFIG: cấu hình phaseDemo'
+    println 'CONFIG: configuring phaseDemo'
     doLast {
-        println 'EXEC: chạy phaseDemo'
+        println 'EXEC: running phaseDemo'
     }
 }
 ~~~
 
-Khi gọi **./gradlew -q help**, phần top-level có thể in; **phaseDemo** không cần chạy. Khi gọi **./gradlew -q phaseDemo** trong build sạch không dùng configuration cache, ba dòng thường xuất hiện theo thứ tự CONFIG build, CONFIG task, EXEC task. Khi configuration cache được tái sử dụng, các bước cấu hình có thể không chạy lại, vì thế không đặt logic nghiệp vụ vào **println** hoặc side effect tại configuration.
+When running **./gradlew -q help**, the top-level line may print; **phaseDemo** does not need to run. When running **./gradlew -q phaseDemo** in a clean build without the configuration cache, the three lines typically appear in order: CONFIG build, CONFIG task, EXEC task. When the configuration cache is reused, configuration steps may not re-run, so never put business logic into configuration-time **println** or side effects.
 
-### 5.2. tasks.register, tasks.named và TaskProvider
+### 5.2. `tasks.register`, `tasks.named`, and `TaskProvider`
 
-**tasks.register('taskName')** trả về **TaskProvider**, giúp Gradle không cần hiện thực/configure task khi nó không cần tham gia build. **tasks.create('taskName')** hiện thực task eager. **tasks.named('existingTask')** lấy provider của task đã đăng ký; nếu không có task đó, lệnh có thể thất bại.
+**tasks.register('taskName')** returns a **TaskProvider**, allowing Gradle to avoid realizing/configuring the task when it does not participate in the build. **tasks.create('taskName')** realizes the task eagerly. **tasks.named('existingTask')** retrieves the provider of an already registered task; if no such task exists, the call fails.
 
-Ví dụ chạy được trong build Gradle có cấu hình cơ bản:
+Runnable example in a basic Gradle build:
 
 ~~~groovy
 def reportTask = tasks.register('report') {
     doLast {
-        println 'Báo cáo'
+        println 'Report'
     }
 }
 
 tasks.register('verifyReport') {
     dependsOn(reportTask)
     doLast {
-        println 'Xác nhận'
+        println 'Verified'
     }
 }
 ~~~
 
-**./gradlew -q verifyReport** in từ hai task action:
+**./gradlew -q verifyReport** prints from the two task actions:
 
 ~~~text
-Báo cáo
-Xác nhận
+Report
+Verified
 ~~~
 
-Quan hệ **dependsOn(reportTask)** chấp nhận TaskProvider. Không cần **reportTask.get()** để buộc tạo task ngay trong configuration. **get()** có thể gây eager realization, làm chậm cấu hình và ảnh hưởng các task khác.
+**dependsOn(reportTask)** accepts a `TaskProvider`. You do not need **reportTask.get()** to force task creation during configuration. **get()** can trigger eager realization, slowing down configuration and impacting other tasks.
 
-### 5.3. tasks.named và configureEach thay cho eager configuration
+### 5.3. `tasks.named` and `configureEach` Instead of Eager Configuration
 
-Nếu Java plugin đã được áp dụng:
+If the Java plugin is already applied:
 
 ~~~groovy
 tasks.named('jar', Jar) {
@@ -384,9 +384,9 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-**tasks.named** phù hợp khi chỉ nhắm đúng một task. **tasks.withType(Test).configureEach** phù hợp khi nhiều task cùng kiểu có thể được đăng ký về sau và muốn cấu hình khi cần. Đoạn **tasks.withType(Test) { ... }** kiểu cũ có thể khiến task bị hiện thực sớm.
+**tasks.named** fits when targeting a single task. **tasks.withType(Test).configureEach** fits when multiple tasks of that type may be registered later and should be configured lazily as needed. The older **tasks.withType(Test) { ... }** form can force eager task realization.
 
-Nếu plugin **java** chỉ được áp dụng có điều kiện:
+If the **java** plugin is applied conditionally:
 
 ~~~groovy
 pluginManager.withPlugin('java') {
@@ -396,11 +396,11 @@ pluginManager.withPlugin('java') {
 }
 ~~~
 
-Callback chỉ thực hiện khi plugin tương ứng xuất hiện. Nếu build luôn có **plugins { id 'java' }**, cách cấu hình trực tiếp đơn giản hơn.
+The callback runs only when the corresponding plugin is present. If the build always has **plugins { id 'java' }**, direct configuration is simpler.
 
-### 5.4. Không dùng afterEvaluate như “thuốc chữa mọi lỗi”
+### 5.4. Do Not Use `afterEvaluate` as a "Cure-All"
 
-Ví dụ cách sửa thiếu cơ sở:
+Unfounded workaround example:
 
 ~~~groovy
 afterEvaluate {
@@ -410,19 +410,19 @@ afterEvaluate {
 }
 ~~~
 
-**afterEvaluate** trì hoãn callback đến sau khi project được đánh giá nhưng không làm tên property đúng hơn, không tự tạo task thiếu plugin và có thể tạo phụ thuộc thứ tự khó kiểm soát. Gradle khuyến nghị dùng **Provider/Property**, **register/named/configureEach**, hoặc callback **pluginManager.withPlugin**. Chỉ cân nhắc **afterEvaluate** trong trường hợp thật sự được API và thiết kế yêu cầu, sau khi xác định vấn đề.
+**afterEvaluate** defers the callback until after the project is evaluated, but it does not fix wrong property names, does not create tasks missing a plugin, and can introduce hard-to-control ordering dependencies. Gradle recommends **Provider/Property**, **register/named/configureEach**, or **pluginManager.withPlugin** callbacks. Only consider **afterEvaluate** when genuinely required by an API and design, after identifying the underlying issue.
 
-### 5.5. Provider.get() quá sớm
+### 5.5. Premature `Provider.get()`
 
-**Dễ lỗi:**
+**Error-prone:**
 
 ~~~groovy
 def tag = providers.gradleProperty('release.tag').get()
 ~~~
 
-Nếu không có property **release.tag**, lời gọi có thể báo **Cannot query the value ... because it has no value available**. Đọc ngay ở configuration cũng làm mất tính lazy.
+If **release.tag** is unset, the call fails with **Cannot query the value ... because it has no value available**. Reading immediately during configuration also defeats laziness.
 
-**Tốt khi có mặc định:**
+**Good when a default exists:**
 
 ~~~groovy
 def tag = providers.gradleProperty('release.tag').orElse('dev')
@@ -434,57 +434,57 @@ tasks.register('showTag') {
 }
 ~~~
 
-Nếu tag bắt buộc, hãy thiết kế validation với thông báo rõ tên input thiếu; không lặng lẽ mặc định **dev** cho một yêu cầu release production. Cũng đừng suy rằng **mọi get() tự khóa property**: lỗi **value is final and cannot be changed** phụ thuộc trạng thái finalize/disallowChanges hoặc chu kỳ sử dụng property, cần tra nguồn gốc việc khóa.
+If `tag` is mandatory, design validation with a clear message naming the missing input; do not silently default to **dev** for a production release requirement. Also do not assume **every `get()` locks the property**: **value is final and cannot be changed** errors depend on finalize/disallowChanges state or property usage cycles—trace where finalization happens.
 
-### 5.6. Cấu hình sau khi giá trị đã khóa
+### 5.6. Configuring After a Value Has Been Finalized
 
-Một số property có thể được finalize bởi Gradle/plugin hoặc bởi logic sử dụng. Khi cố đổi sau đó, thông báo thường nhắc **final and cannot be changed**. Hướng xử lý:
+Some properties may be finalized by Gradle, a plugin, or consuming logic. Attempting to modify them afterward typically reports **final and cannot be changed**. How to handle it:
 
-- Cấu hình bằng **set(provider)** hoặc **convention(...)** từ sớm.
-- Chỉ đọc giá trị vào thời điểm cần thiết, thường là task action.
-- Tránh gán cùng property ở nhiều callback có thứ tự không rõ.
-- Tránh chỉnh sửa model của task khác từ **doLast**.
-- Nếu task A cần output task B, kết nối qua Provider có task dependency đúng API thay vì đọc file output trước khi task B chạy.
+- Configure early using **set(provider)** or **convention(...)**.
+- Read the value only when needed, usually inside a task action.
+- Avoid assigning the same property in multiple callbacks with unclear ordering.
+- Avoid mutating another task's model from inside **doLast**.
+- If task A needs task B's output, connect them via a `Provider` carrying task dependencies through the proper API instead of reading the output file before task B runs.
 
-Thay đổi thứ tự dòng ngẫu nhiên có thể làm lỗi tạm biến mất nhưng không giải quyết coupling và lazy behavior.
+Randomly reordering lines may make an error temporarily disappear, but it does not fix coupling or lazy behavior.
 
-## 6. Ma trận triệu chứng và nguyên nhân
+## 6. Symptom-to-Cause Matrix
 
-| Thông báo hoặc hành vi | Nguyên nhân hay gặp | Hướng kiểm tra |
+| Message or behavior | Common cause | Where to check |
 | --- | --- | --- |
-| **Could not get unknown property 'x'** | Sai tên, thiếu khai báo, scope/owner không đúng | Xem Project/Task/Extension được nhắc; tra API/plugin |
-| **Could not set unknown property 'x'** | Không có setter, sai block hoặc property cũ | Kiểm tra tên property và kiểu đối tượng |
-| **Could not find method foo()** | Nhầm method/property, thiếu plugin, sai argument | Xem signature của method và cấu hình plugin |
-| **Could not find method implementation()** | Plugin Java không tạo configuration implementation | Thêm đúng plugin nếu module cần Java; không sửa repository một cách tùy tiện |
-| **No signature of method ...** | Số lượng hoặc kiểu tham số sai | Kiểm tra overload API, String/number/File/Provider |
-| **Cannot set value ... using instance of ...** | Giá trị không khớp **Property<T>** | Dùng đúng type, **set** và Provider thích hợp |
-| **'false' nhưng điều kiện vẫn đúng** | String không rỗng là truthy | Parse boolean rõ ràng, validate input |
-| **No value available** | **Provider.get()** với property thiếu | **orElse** khi có mặc định hoặc lỗi đầu vào có ngữ cảnh |
-| **final and cannot be changed** | Cấu hình muộn sau khi property bị khóa | Tìm điểm finalize, wire sớm và đọc muộn |
-| **Task with name 'test' not found** | Plugin/task chưa được đăng ký, sai project | Dùng **tasks --all**, **projects**, đúng task path |
-| **Task chưa chạy nhưng code đã in** | Side effect nằm ở top-level configuration | Đặt công việc vào task action |
-| **Task đã register nhưng chưa in gì** | Task chưa cần hiện thực hoặc chưa chạy | Gọi đúng task và đặt action trong **doLast** |
-| **Build chậm vì nhiều task cấu hình** | **create**, **getByName**, **TaskProvider.get**, **all** | Dùng lazy APIs **register/named/configureEach** |
+| **Could not get unknown property 'x'** | Typo, missing declaration, wrong scope/owner | Check Project/Task/Extension mentioned; verify API/plugin |
+| **Could not set unknown property 'x'** | No setter, wrong block, or legacy property name | Check property name and object type |
+| **Could not find method foo()** | Confused method/property, missing plugin, wrong arguments | Check method signature and plugin setup |
+| **Could not find method implementation()** | No Java plugin creating `implementation` configuration | Add proper plugin if module needs Java; do not tweak repositories arbitrarily |
+| **No signature of method ...** | Wrong argument count or types | Check API overloads, String/number/File/Provider |
+| **Cannot set value ... using instance of ...** | Value does not match **Property<T>** | Use matching type, **set**, and appropriate Provider |
+| **'false' yet condition evaluates true** | Non-empty String is truthy | Parse boolean explicitly, validate input |
+| **No value available** | **Provider.get()** on missing property | Use **orElse** if default exists or fail with contextual input error |
+| **final and cannot be changed** | Late configuration after property was locked | Find where finalized, wire early and read late |
+| **Task with name 'test' not found** | Plugin/task not registered, wrong project | Run **tasks --all**, **projects**, use right task path |
+| **Task has not run yet code printed** | Side effect placed in top-level configuration | Move work into a task action |
+| **Task registered yet prints nothing** | Task not yet realized or did not run | Invoke the right task and put action inside **doLast** |
+| **Build slow due to many tasks configuring** | **create**, **getByName**, **TaskProvider.get**, **all** | Use lazy APIs **register/named/configureEach** |
 
-Nguyên văn lỗi tùy Gradle/plugin version; bảng này là cách định hướng, không phải khẳng định mọi Gradle đều in đúng từng chữ.
+Exact error wording depends on Gradle/plugin versions; this table is a guide, not a guarantee of verbatim output across every Gradle release.
 
-## 7. Ví dụ Java 17 và build.gradle hoàn chỉnh
+## 7. Complete Java 17 and `build.gradle` Example
 
-Đây là project **độc lập có thể chạy**, dùng Application plugin và Groovy DSL. Nó minh họa các giải pháp đúng: plugin tạo extension, Java toolchain có type, parse tham số **-P**, task action đọc Provider ở đúng thời điểm, và cấu hình tên JAR bằng Property<String>.
+This is a **runnable standalone** project using the Application plugin and Groovy DSL. It demonstrates proper solutions: plugin creating an extension, typed Java toolchain, parsing **-P** parameters, task action reading Providers at the right time, and configuring the JAR name via `Property<String>`.
 
-### 7.1. Cấu trúc
+### 7.1. Structure
 
 ~~~text
 groovy-dsl-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                       # Sinh bằng Gradle Wrapper
-├── gradlew.bat                   # Sinh bằng Gradle Wrapper
-├── gradle/wrapper/...            # Sinh bằng Gradle Wrapper
+├── gradlew                       # Generated via Gradle Wrapper
+├── gradlew.bat                   # Generated via Gradle Wrapper
+├── gradle/wrapper/...            # Generated via Gradle Wrapper
 └── src/main/java/demo/GroovyDslApp.java
 ~~~
 
-Nếu máy đã có Gradle CLI, chạy **gradle wrapper** một lần trong root để sinh Wrapper; sau đó dùng Wrapper. Cần JDK có thể chạy bản Gradle được chọn và Java 17 toolchain có sẵn hoặc được cấu hình provisioning phù hợp.
+If the machine already has the Gradle CLI, run **gradle wrapper** once in the root to generate the Wrapper; afterward use the Wrapper. You need a JDK capable of running the chosen Gradle version and a Java 17 toolchain available or configured for provisioning.
 
 **settings.gradle:**
 
@@ -515,7 +515,7 @@ application {
 def repeatCount = providers.gradleProperty('demo.repeat').map { raw ->
     int count = Integer.parseInt(raw)
     if (count < 1 || count > 5) {
-        throw new GradleException('demo.repeat phải từ 1 đến 5')
+        throw new GradleException('demo.repeat must be from 1 to 5')
     }
     count
 }.orElse(2)
@@ -524,7 +524,7 @@ def label = providers.gradleProperty('demo.label').orElse('Groovy DSL')
 
 tasks.register('explainConfig') {
     group = 'help'
-    description = 'Hiển thị cấu hình an toàn'
+    description = 'Display safe configuration'
 
     doLast {
         println('label=' + label.get())
@@ -552,9 +552,9 @@ public final class GroovyDslApp {
 }
 ~~~
 
-File Java phải đúng package và class. Plugin **application** áp dụng hỗ trợ Java, tạo task **run** và **jar**; vì vậy các block **java**, **application**, **tasks.named('jar', Jar)** hợp lệ. **repeatCount** và **label** là Provider; task **explainConfig** đọc chúng khi chạy.
+The Java file must match the package and class name. The **application** plugin applies Java support and creates **run** and **jar** tasks; therefore **java**, **application**, and **tasks.named('jar', Jar)** are valid. **repeatCount** and **label** are Providers; **explainConfig** reads them when executed.
 
-### 7.2. Lệnh chạy và output
+### 7.2. Commands and Output
 
 **Linux/macOS:**
 
@@ -574,35 +574,35 @@ File Java phải đúng package và class. Plugin **application** áp dụng h�
 .\gradlew.bat jar
 ~~~
 
-Không có **demo.repeat** hoặc **demo.label** từ nguồn Gradle property nào, stdout **action explainConfig** mặc định là:
+With neither **demo.repeat** nor **demo.label** set in any Gradle property source, the default **explainConfig action** stdout is:
 
 ~~~text
 label=Groovy DSL
 repeat=2
 ~~~
 
-Khi truyền **-Pdemo.repeat=3 -Pdemo.label=CI**, stdout action là:
+When passing **-Pdemo.repeat=3 -Pdemo.label=CI**, the action stdout is:
 
 ~~~text
 label=CI
 repeat=3
 ~~~
 
-Dòng do Java main in ra khi gọi **run**:
+Line printed by Java `main` when calling **run**:
 
 ~~~text
 Groovy DSL: Java 17 OK
 ~~~
 
-Gradle có thể in thêm log task hoặc cảnh báo ngoài stdout ứng dụng. Khi **jar** thành công, file dự kiến là:
+Gradle may print additional task logs or warnings outside the application stdout. When **jar** succeeds, the expected file is:
 
 ~~~text
 build/libs/dsl-safety-1.0.jar
 ~~~
 
-Đây là JAR thông thường, không tự động là fat JAR hoặc có manifest **Main-Class** để dùng trực tiếp **java -jar**. Chạy ứng dụng bằng **run** như trên.
+This is a standard JAR, not automatically a fat JAR or one with a **Main-Class** manifest entry for running directly with **java -jar**. Run the app via **run** as shown above.
 
-Bạn có thể kiểm tra Java độc lập với Gradle:
+You can test the Java code independently of Gradle:
 
 ~~~bash
 mkdir -p out
@@ -610,33 +610,33 @@ javac --release 17 -d out src/main/java/demo/GroovyDslApp.java
 java -cp out demo.GroovyDslApp
 ~~~
 
-Lệnh **java** cũng in chính xác **Groovy DSL: Java 17 OK**. Trên PowerShell tạo thư mục bằng **New-Item -ItemType Directory -Force out** trước khi gọi **javac** và **java** tương đương. Biên dịch tay chỉ xác minh Java source, còn xác minh Groovy DSL cần chạy task Gradle.
+The **java** command also prints **Groovy DSL: Java 17 OK** verbatim. On PowerShell, create the directory with **New-Item -ItemType Directory -Force out** before running the corresponding **javac** and **java** commands. Manual compilation only verifies the Java source, whereas verifying Groovy DSL requires running a Gradle task.
 
-### 7.3. Thử lỗi có kiểm soát
+### 7.3. Controlled Error Experiments
 
-Chỉ thử một lỗi mỗi lần và hoàn tác trước khi làm lỗi khác:
+Test only one error at a time and revert before trying another:
 
-1. **Sai tên:** đổi **mainClass** thành **mainClas**, chạy **./gradlew help --stacktrace**; lỗi thuộc extension.
-2. **Thiếu plugin:** bỏ **id 'application'** nhưng giữ **application { ... }**; Gradle không còn extension (và cũng có thể thiếu cấu hình Java/task).
-3. **Sai kiểu số:** chạy **./gradlew -q explainConfig -Pdemo.repeat=abc**; provider thất bại ở parse số.
-4. **Sai miền giá trị:** chạy **./gradlew -q explainConfig -Pdemo.repeat=10**; validation **1..5** từ chối.
-5. **Sai tên task:** đổi **tasks.named('jar', Jar)** thành **tasks.named('missingJar', Jar)**; Gradle không có task ấy.
-6. **Sai thời điểm:** thêm **println 'CONFIG'** ở top-level rồi gọi **./gradlew -q help**; thấy side effect dù không gọi task **explainConfig**. Xóa dòng sau khi quan sát.
+1. **Wrong name:** change **mainClass** to **mainClas**, run **./gradlew help --stacktrace**; the error points to the extension.
+2. **Missing plugin:** remove **id 'application'** while keeping **application { ... }**; Gradle no longer has the extension (and may also lack Java/task configuration).
+3. **Invalid number format:** run **./gradlew -q explainConfig -Pdemo.repeat=abc**; the provider fails while parsing the integer.
+4. **Out-of-range value:** run **./gradlew -q explainConfig -Pdemo.repeat=10**; the **1..5** validation rejects it.
+5. **Wrong task name:** change **tasks.named('jar', Jar)** to **tasks.named('missingJar', Jar)**; Gradle has no such task.
+6. **Wrong timing:** add **println 'CONFIG'** at top level and run **./gradlew -q help**; observe the side effect even without invoking **explainConfig**. Remove the line afterward.
 
-Không đưa những ví dụ cố ý lỗi vào bản chạy chuẩn cùng lúc vì bạn sẽ không tách được nguyên nhân đầu tiên và những lỗi dây chuyền.
+Do not introduce multiple intentional errors into a normal build at the same time, as you will not be able to separate the root cause from cascading errors.
 
-## 8. Quy trình chẩn đoán theo ba câu hỏi
+## 8. Three-Question Diagnostic Workflow
 
-**Bước 1 — xác minh phiên bản và build:**
+**Step 1 — verify version and build:**
 
 ~~~bash
 ./gradlew --version
 ./gradlew help
 ~~~
 
-Nếu file build lỗi ở subproject, kiểm tra đúng root và module trước khi tiếp tục.
+If the build fails in a subproject, check both root and module before proceeding.
 
-**Bước 2 — lấy log đủ ngữ cảnh:**
+**Step 2 — gather contextual logs:**
 
 ~~~bash
 ./gradlew help --stacktrace
@@ -644,60 +644,60 @@ Nếu file build lỗi ở subproject, kiểm tra đúng root và module trướ
 ./gradlew tasks --all
 ~~~
 
-Nếu lỗi nằm ở task action, thay **help** bằng task có lỗi. **--stacktrace** chỉ nơi phát sinh, **--warning-mode all** giúp phát hiện API deprecated. Không đăng toàn bộ log chứa credential lên nơi công khai.
+If the error occurs in a task action, replace **help** with the failing task. **--stacktrace** reveals where the failure originated, and **--warning-mode all** helps spot deprecated APIs. Never post full logs containing credentials in public spaces.
 
-**Bước 3 — phân loại:**
+**Step 3 — classify:**
 
-- **Tên:** đang trỏ tới Project, extension, task, DependencyHandler hay biến local? Có plugin tạo property đó chưa? Tên có đúng chữ hoa/thường không?
-- **Kiểu:** là String hay Boolean? Số lấy từ **-P** đã parse chưa? API yêu cầu **Property<T>**, Provider hay File?
-- **Thời điểm:** code chạy ở phase nào? Task đã được register chưa? Có đọc **get()** trước khi có giá trị? Property đã finalized? Có dựa vào **afterEvaluate** khó dự đoán không?
+- **Name:** is it targeting `Project`, an extension, a task, `DependencyHandler`, or a local variable? Has a plugin created that property? Is casing exact?
+- **Type:** is it `String` or `Boolean`? Has a number from **-P** been parsed? Does the API expect **Property<T>**, `Provider`, or `File`?
+- **Timing:** which phase is the code running in? Has the task been registered? Was **get()** read before a value was available? Was the property already finalized? Is it relying on unpredictable **afterEvaluate**?
 
-**Bước 4 — sửa đúng nguồn và kiểm chứng:** sửa một vấn đề, chạy lại **help** (kiểm tra configuration), task cụ thể (kiểm tra execution), rồi **test/build** của dự án. Không dùng **clean** hoặc xóa cache để che lỗi tên property.
+**Step 4 — fix the root cause and verify:** fix one issue, re-run **help** (to verify configuration), the specific task (to verify execution), and then the project's **test/build**. Do not use **clean** or clear caches to mask property-name errors.
 
 ~~~text
-Lỗi DSL?
+DSL error?
     |
     +--> Unknown property / method
-    |       kiểm tra tên + scope + plugin
+    |       check name + scope + plugin
     |
     +--> Argument type / cannot set
-    |       kiểm tra String / boolean / số / Provider / Property
+    |       check String / boolean / number / Provider / Property
     |
     +--> No value / task missing / finalized
-            kiểm tra register/named + phase + lazy wiring
+            check register/named + phase + lazy wiring
     |
     v
-Chỉnh đúng đối tượng, đúng type, đúng thời điểm
+Fix right object, right type, right timing
     |
     v
-help -> task liên quan -> test/build
+help -> relevant task -> test/build
 ~~~
 
-## 9. Các nguyên tắc cần ghi nhớ
+## 9. Core Principles to Remember
 
-- Dùng **tên API chính xác** từ phiên bản Gradle/plugin đang chạy; sai một chữ cũng có thể tạo một property không tồn tại.
-- Đặt cấu hình trên đúng chủ sở hữu: **Project.group** khác **Task.group**; **application.mainClass** khác một tên không rõ scope.
-- Với giá trị từ **-P** hoặc **gradle.properties**, hãy **parse và validate** kiểu Boolean/Integer trước khi ra quyết định.
-- Ưu tiên **Provider/Property** cho giá trị có thể tính sau; dùng **set/map/flatMap/orElse/convention** theo API và tránh **get()** ở configuration nếu chưa cần.
-- Tạo và cấu hình task bằng **register**, **named**, **configureEach**; chỉ dùng eager API khi thực sự có lý do.
-- Giữ **side effect** trong task action, không vô tình chạy khi gọi **help**.
-- Hạn chế **afterEvaluate** và đổi giá trị sau khi finalized.
-- Dùng **Gradle Wrapper**, kiểm tra plugin/JDK tương thích và xem warning khi nâng phiên bản.
+- Use **exact API names** from your running Gradle/plugin version; even a single-letter typo can fail on a nonexistent property.
+- Configure the right owner: **Project.group** differs from **Task.group**; **application.mainClass** differs from an unscoped variable name.
+- For values from **-P** or **gradle.properties**, **parse and validate** `Boolean`/`Integer` types before making decisions.
+- Prefer **Provider/Property** for values computed later; use **set/map/flatMap/orElse/convention** per the API and avoid **get()** during configuration unless necessary.
+- Create and configure tasks using **register**, **named**, **configureEach**; only use eager APIs when genuinely justified.
+- Keep **side effects** inside task actions so they do not run accidentally on **help**.
+- Minimize **afterEvaluate** and mutating values after finalization.
+- Use the **Gradle Wrapper**, verify plugin/JDK compatibility, and watch warnings during version upgrades.
 
-## 10. Câu hỏi kiểm tra
+## 10. Check Questions
 
-1. Vì sao **group** trong block **tasks.register** không nhất thiết là **Project.group**?
-2. Tại sao **-Pfeature.enabled=false** có thể khiến **if (value)** vẫn đúng?
-3. Khác nhau giữa **def x**, **ext.x** và **providers.gradleProperty('x')**?
-4. Vì sao **tasks.named('test')** có thể lỗi dù task **:service:test** tồn tại?
-5. **Provider.get()**, **Property.set()** và **orElse()** dùng để làm gì?
-6. Vì sao **tasks.register** tốt hơn **tasks.create** cho phần lớn custom task?
-7. Vì sao **afterEvaluate** hiếm khi là giải pháp tốt cho lỗi tên hoặc kiểu?
-8. Khi gặp thông báo **final and cannot be changed**, cần điều tra thứ tự cấu hình và cơ chế nào?
+1. Why is **group** inside a **tasks.register** block not necessarily **Project.group**?
+2. Why can **-Pfeature.enabled=false** still cause **if (value)** to evaluate true?
+3. What is the difference between **def x**, **ext.x**, and **providers.gradleProperty('x')**?
+4. Why can **tasks.named('test')** fail even though task **:service:test** exists?
+5. What are **Provider.get()**, **Property.set()**, and **orElse()** used for?
+6. Why is **tasks.register** better than **tasks.create** for most custom tasks?
+7. Why is **afterEvaluate** rarely a good fix for name or type errors?
+8. When seeing **final and cannot be changed**, what configuration ordering and mechanism should you investigate?
 
-**Gợi ý:** (1) closure task có chủ sở hữu khác; (2) 'false' là String không rỗng; (3) biến lexical, extra property, Provider của Gradle property build-level; (4) task phụ thuộc project và plugin; (5) đọc, gán và giá trị mặc định; (6) tránh hiện thực task không cần; (7) không sửa tên/type và dễ tạo phụ thuộc thứ tự; (8) thời điểm finalize/disallowChanges và cách wiring provider.
+**Hints:** (1) task closure has a different owner/delegate; (2) `'false'` is a non-empty String; (3) lexical variable, extra property, build-level Gradle property Provider; (4) tasks depend on project and plugin; (5) reading, setting, and fallback default; (6) avoids unnecessary task realization; (7) does not fix names/types and easily introduces order dependencies; (8) when finalize/disallowChanges runs and how providers are wired.
 
-## 11. Tài liệu chính thức
+## 11. Official Documentation
 
 - [Gradle — Groovy Build Script Primer](https://docs.gradle.org/current/userguide/groovy_build_script_primer.html)
 - [Gradle — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html)
@@ -709,4 +709,4 @@ help -> task liên quan -> test/build
 - [Gradle — General Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html)
 - [Gradle — Upgrading Within Gradle 9](https://docs.gradle.org/current/userguide/upgrading_version_9.html)
 
-**Cốt lõi:** khi Groovy DSL lỗi, hãy xác minh **đúng tên trên đúng đối tượng**, **đúng kiểu giá trị** và **đúng thời điểm cung cấp/đọc cấu hình**. Tách ba câu hỏi này giúp sửa nguyên nhân và giữ build nhất quán từ máy cá nhân đến CI.
+**Bottom line:** when Groovy DSL fails, verify **the right name on the right object**, **the right value type**, and **the right timing for providing/reading configuration**. Separating those three questions helps fix root causes and keep builds consistent from local machines to CI.

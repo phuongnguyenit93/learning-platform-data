@@ -1,309 +1,308 @@
-# Nút độc lập, độ trễ mạng và thiếu một góc nhìn toàn cục tức thời
+# Independent Nodes, Network Latency, and the Lack of an Instant Global View
 
-## 1. Một hệ thống phân tán khác gì một máy tính đơn?
+## 1. How Does a Distributed System Differ from a Single Computer?
 
-Một ứng dụng trên máy tính cá nhân có thể gọi hàm, đọc bộ nhớ và cập nhật dữ liệu trong cùng một tiến trình. Các thao tác thường diễn ra trong một không gian thực thi do một hệ điều hành quản lý. Khi ứng dụng được triển khai trên nhiều máy tính, những giả định này không còn đúng: mỗi máy có CPU, bộ nhớ, hệ điều hành và trạng thái riêng; các máy trao đổi thông tin qua mạng, nơi thông điệp có thể đến chậm, bị mất, đến lặp hoặc không đến được đích.
+An application on a personal computer can call functions, read memory, and update data within a single process. Operations typically occur inside one execution space managed by a single operating system. When an application is deployed across multiple computers, these assumptions no longer hold: each machine has its own CPU, memory, operating system, and state; machines exchange information over a network where messages can arrive late, be lost, arrive duplicated, or fail to reach their destination.
 
-**Hệ thống phân tán (distributed system)** là tập hợp các máy tính hoặc tiến trình độc lập phối hợp với nhau qua cơ chế giao tiếp để cung cấp một dịch vụ hoặc hoàn thành một công việc chung. Mỗi thành phần có thể tiếp tục thực thi độc lập trong khi chờ thông điệp từ thành phần khác.
+A **distributed system** is a collection of independent computers or processes collaborating via a communication mechanism to provide a service or complete a shared task. Each component can continue executing independently while waiting for messages from other components.
 
-Ba đặc điểm tạo nên nhiều thách thức cốt lõi:
+Three characteristics create many of the core challenges:
 
-1. **Các nút độc lập:** mỗi nút có tài nguyên và trạng thái cục bộ, có thể chạy tiến trình riêng và không chia sẻ trực tiếp bộ nhớ vật lý với nút khác.
-2. **Độ trễ và tính không chắc chắn của mạng:** thời gian truyền thông điệp biến động; một yêu cầu có thể chậm, mất hoặc bị gửi lại.
-3. **Thiếu một góc nhìn toàn cục tức thời:** không nút nào mặc nhiên biết chính xác trạng thái hiện tại của mọi nút và thứ tự tuyệt đối của mọi sự kiện trên toàn hệ thống.
+1. **Independent nodes:** each node has local resources and local state, can run its own processes, and does not directly share physical memory with other nodes.
+2. **Network latency and uncertainty:** message transmission times vary; a request may be delayed, lost, or retransmitted.
+3. **Lack of an instant global view:** no node inherently knows the exact current state of every node or the absolute order of all events across the entire system.
 
-Các đặc điểm này ảnh hưởng đến cách thiết kế giao thức, lưu trữ, đồng bộ, xử lý lỗi và bảo đảm tính nhất quán. Chúng cũng giải thích vì sao một thao tác đơn giản trong ứng dụng cục bộ có thể trở thành một quy trình phức tạp khi dữ liệu và dịch vụ được phân bố trên nhiều máy.
+These characteristics affect how protocols, storage, synchronization, failure handling, and consistency guarantees are designed. They also explain why an operation that is simple in a local application can become a complex workflow when data and services are distributed across multiple machines.
 
-## 2. Nút độc lập và trạng thái cục bộ
+## 2. Independent Nodes and Local State
 
-### 2.1. Nút là gì?
+### 2.1. What Is a Node?
 
-**Nút (node)** là một thành phần có khả năng thực thi và tham gia giao tiếp trong hệ thống phân tán. Một nút có thể là máy chủ vật lý, máy ảo, container, tiến trình hoặc một thiết bị mạng tùy phạm vi mô hình đang xét.
+A **node** is a component capable of executing and participating in communication within a distributed system. A node can be a physical server, virtual machine, container, process, or network device depending on the scope of the model under consideration.
 
-Mỗi nút thường có:
+Each node typically has:
 
-- CPU và bộ nhớ riêng.
-- Hệ điều hành hoặc môi trường thực thi riêng.
-- Trạng thái cục bộ, chẳng hạn dữ liệu trong RAM, hàng đợi và nội dung lưu trữ.
-- Danh tính hoặc địa chỉ để các thành phần khác gửi yêu cầu.
-- Cơ chế gửi và nhận thông điệp qua mạng hoặc IPC.
+- Its own CPU and memory.
+- Its own operating system or runtime environment.
+- Local state, such as data in RAM, queues, and storage contents.
+- An identity or address so other components can send requests.
+- A mechanism for sending and receiving messages over a network or IPC.
 
-Các nút không cần chạy cùng tốc độ. Một máy có thể xử lý nhanh, một máy khác đang chịu tải cao; một nút có thể khởi động lại trong khi những nút còn lại vẫn hoạt động.
+Nodes do not need to run at the same speed. One machine may process quickly while another is under heavy load; a node may restart while the remaining nodes continue operating.
 
-### 2.2. Không có bộ nhớ dùng chung mặc định
+### 2.2. No Shared Memory by Default
 
-Trong một chương trình đa luồng trên cùng máy, các luồng có thể truy cập cùng vùng nhớ và phối hợp bằng mutex, semaphore hoặc biến điều kiện. Trong một hệ thống phân tán, hai tiến trình trên hai máy thường không thể đọc và ghi trực tiếp cùng một địa chỉ RAM.
+In a multithreaded program on the same machine, threads can access the same memory region and coordinate using mutexes, semaphores, or condition variables. In a distributed system, two processes on two machines generally cannot read and write directly to the same RAM address.
 
-Thay vào đó, chúng trao đổi **thông điệp (message)**. Thông điệp có thể mang yêu cầu, dữ liệu, kết quả hoặc sự kiện. Bên nhận phân tích thông điệp rồi cập nhật trạng thái cục bộ của mình.
+Instead, they exchange **messages**. Messages can carry requests, data, results, or events. The receiver parses the message and updates its own local state.
 
-Ví dụ, dịch vụ đơn hàng và dịch vụ kho hàng có thể chạy trên hai nút:
+For example, an order service and an inventory service may run on two nodes:
 
-- Dịch vụ đơn hàng lưu trạng thái đơn hàng.
-- Dịch vụ kho lưu số lượng tồn kho.
-- Khi khách đặt hàng, dịch vụ đơn hàng gửi yêu cầu giữ hàng tới dịch vụ kho.
-- Dịch vụ kho kiểm tra số lượng và trả lời chấp nhận hoặc từ chối.
+- The order service stores order states.
+- The inventory service stores stock quantities.
+- When a customer places an order, the order service sends a reservation request to the inventory service.
+- The inventory service checks the quantity and responds with acceptance or rejection.
 
-Hai dịch vụ có trạng thái riêng. Việc thay đổi trạng thái kho không tự động xuất hiện trong bộ nhớ của dịch vụ đơn hàng; thông tin phải được truyền qua giao thức.
+The two services have separate states. Changing inventory state does not automatically appear in the order service's memory; information must be transmitted through a protocol.
 
-### 2.3. Trao đổi thông điệp thay cho gọi hàm trực tiếp
+### 2.3. Message Passing Instead of Direct Function Calls
 
-Gọi hàm cục bộ thường có chi phí tương đối thấp và có ngữ nghĩa trả về rõ ràng: hàm được gọi trong cùng tiến trình, hoặc lỗi xảy ra trong tiến trình đó. Gọi dịch vụ từ xa cần đóng gói yêu cầu, truyền qua mạng, chờ máy khác xử lý và nhận phản hồi.
+Local function calls usually have relatively low overhead and clear return semantics: the function executes within the same process, or an error occurs within that process. Calling a remote service requires serializing the request, transmitting over the network, waiting for the remote machine to process it, and receiving a response.
 
-Một lời gọi thủ tục từ xa (Remote Procedure Call, RPC) cố gắng cung cấp giao diện giống gọi hàm, nhưng mạng vẫn tạo ra các trường hợp đặc biệt. Máy gọi có thể hết thời gian chờ trong khi máy đích vẫn đang xử lý; phản hồi có thể bị mất dù thao tác đã hoàn tất.
+A Remote Procedure Call (RPC) attempts to provide an interface resembling a function call, yet the network still introduces special cases. The caller may time out while the target machine is still processing; the response may be lost even though the operation completed.
 
-Vì vậy, API từ xa cần quy định rõ timeout, cách thử lại, mã lỗi, định danh yêu cầu và hành vi khi kết quả chưa rõ.
+Therefore, remote APIs must clearly define timeouts, retry behavior, error codes, request identifiers, and behavior when the outcome is uncertain.
 
-## 3. Độ trễ mạng: giao tiếp không diễn ra tức thời
+## 3. Network Latency: Communication Is Not Instantaneous
 
-### 3.1. Độ trễ và thông lượng
+### 3.1. Latency and Throughput
 
-**Độ trễ (latency)** là thời gian từ lúc một thao tác giao tiếp được bắt đầu đến khi có kết quả hoặc dữ liệu liên quan được nhận. **Thông lượng (throughput)** mô tả lượng dữ liệu hoặc số yêu cầu được xử lý trong một đơn vị thời gian.
+**Latency** is the time from when a communication operation begins until a result or relevant data is received. **Throughput** describes the amount of data or number of requests processed per unit of time.
 
-Hai đại lượng có liên quan nhưng khác nhau. Một liên kết có thông lượng cao vẫn có thể có độ trễ lớn; một yêu cầu nhỏ có thể phải chờ lâu dù chỉ truyền vài byte.
+The two quantities are related but distinct. A high-throughput link can still have high latency; a small request may have to wait a long time even if it transmits only a few bytes.
 
-Thời gian một yêu cầu mạng thường gồm nhiều thành phần:
+The duration of a network request typically includes multiple components:
 
-- Thời gian xử lý tại ứng dụng gửi.
-- Thời gian xếp hàng và xử lý tại hệ điều hành, card mạng hoặc thiết bị trung gian.
-- Thời gian truyền tín hiệu qua đường mạng.
-- Thời gian xử lý tại máy nhận.
-- Thời gian chờ và truyền phản hồi về.
+- Processing time at the sending application.
+- Queueing and processing time at the operating system, network interface card, or intermediary devices.
+- Signal propagation time over the network link.
+- Processing time at the receiving machine.
+- Waiting and transmission time for the response to return.
 
-Với một thao tác cần gọi nhiều dịch vụ tuần tự, các độ trễ có thể cộng dồn. Nếu một yêu cầu phải chờ dịch vụ A, sau đó B, rồi C, thời gian hoàn thành tối thiểu thường bị chi phối bởi tổng thời gian của các chặng tuần tự.
+For an operation that calls multiple services sequentially, latencies add up. If a request must wait for service A, then B, then C, the minimum completion time is typically dominated by the sum of the sequential hops.
 
-### 3.2. Độ trễ biến động và hàng đợi
+### 3.2. Variable Latency and Queueing
 
-Thời gian truyền không cố định. Nó thay đổi theo khoảng cách, tuyến mạng, mức tải, kích thước thông điệp, hàng đợi, mất gói và việc truyền lại. Một hệ thống có thể có độ trễ trung bình thấp nhưng đôi lúc xuất hiện yêu cầu rất chậm.
+Transmission time is not fixed. It changes with distance, network routing, load level, message size, queues, packet loss, and retransmissions. A system can have low average latency while occasionally experiencing very slow requests.
 
-Các phân vị như p50, p95 và p99 giúp mô tả độ trễ ở những mức khác nhau:
+Percentiles such as p50, p95, and p99 help describe latency at different levels:
 
-- p50 là mốc mà một nửa số yêu cầu hoàn tất trong khoảng thời gian đó hoặc nhanh hơn.
-- p95 là mốc mà 95% yêu cầu hoàn tất trong khoảng thời gian đó hoặc nhanh hơn.
-- p99 tập trung vào nhóm yêu cầu chậm nhất trong một tập đo.
+- p50 is the threshold at which half of the requests complete in that time or faster.
+- p95 is the threshold at which 95% of requests complete in that time or faster.
+- p99 focuses on the slowest group of requests in a measurement set.
 
-Trong dịch vụ có nhiều lời gọi phụ thuộc, đuôi độ trễ (tail latency) đặc biệt quan trọng. Nếu một trang tổng hợp dữ liệu phải chờ nhiều dịch vụ cùng trả lời, chỉ một dịch vụ chậm cũng có thể kéo dài toàn bộ yêu cầu.
+In services with multiple dependent calls, tail latency is especially important. If a data aggregation page must wait for multiple services to reply together, just one slow service can delay the entire request.
 
-### 3.3. Timeout không chứng minh máy đích đã thất bại
+### 3.3. A Timeout Does Not Prove the Target Machine Failed
 
-Giả sử nút A gửi yêu cầu cập nhật tới nút B. A chờ 2 giây nhưng không nhận phản hồi nên timeout. Có nhiều khả năng:
+Suppose node A sends an update request to node B. A waits 2 seconds without receiving a response and times out. There are multiple possibilities:
 
-1. Yêu cầu chưa tới B.
-2. Yêu cầu đã tới nhưng B đang xử lý chậm.
-3. B đã cập nhật dữ liệu nhưng phản hồi bị mất.
-4. Phản hồi đang trên đường về nhưng bị trễ.
-5. B đã dừng hoạt động hoặc mạng giữa A và B bị gián đoạn.
+1. The request never reached B.
+2. The request arrived, but B is processing slowly.
+3. B updated the data, but the response was lost.
+4. The response is on its way back, but delayed.
+5. B has stopped operating, or the network between A and B is disrupted.
 
-Từ góc nhìn của A, các trường hợp này có thể trông giống nhau: chưa có phản hồi. A không thể chỉ dựa vào timeout để biết chắc B đã thực hiện thao tác hay chưa.
+From A's perspective, these cases can look identical: no response has arrived. A cannot rely solely on a timeout to know for sure whether B executed the operation.
 
-Đây là một khác biệt quan trọng giữa gọi hàm cục bộ và gọi từ xa. Với lời gọi từ xa, **không nhận được phản hồi không đồng nghĩa thao tác chưa xảy ra**.
+This is a critical difference between local function calls and remote calls. With remote calls, **receiving no response does not mean the operation did not happen**.
 
-### 3.4. Thử lại và nguy cơ thực hiện trùng
+### 3.4. Retries and the Risk of Duplicate Execution
 
-Thử lại (retry) giúp vượt qua lỗi tạm thời, nhưng nếu yêu cầu đầu tiên đã hoàn tất và phản hồi bị mất, lần thử lại có thể thực hiện thao tác lần thứ hai.
+Retries help overcome transient failures, but if the first request completed and the response was lost, a retry may execute the operation a second time.
 
-Ví dụ, khách hàng nhấn “Thanh toán” và trình duyệt gửi yêu cầu. Máy chủ đã tạo giao dịch nhưng phản hồi bị mất. Nếu trình duyệt gửi lại yêu cầu như một giao dịch mới, khách hàng có thể bị trừ tiền hai lần.
+For example, a customer clicks "Pay" and the browser sends a request. The server creates the transaction, but the response is lost. If the browser resends the request as a new transaction, the customer could be charged twice.
 
-Một cách xử lý phổ biến là **idempotency key** (khóa định danh thao tác lặp an toàn). Máy khách tạo một mã duy nhất cho thao tác logic; máy chủ lưu kết quả theo mã đó. Nếu nhận lại cùng mã, máy chủ trả kết quả đã ghi nhận hoặc tiếp tục quy trình an toàn thay vì tạo tác dụng phụ lần nữa.
+A common approach is an **idempotency key** (a key identifying safe repeated operations). The client generates a unique code for a logical operation; the server stores the result under that key. If it receives the same key again, the server returns the recorded result or safely continues the workflow instead of producing the side effect again.
 
-Retry cần đi cùng các nguyên tắc:
+Retries should follow key principles:
 
-- Chỉ thử lại lỗi có khả năng tạm thời.
-- Dùng backoff, thường kèm jitter, để tránh nhiều máy cùng thử lại đồng thời.
-- Đặt giới hạn số lần thử và tổng thời gian.
-- Gắn mã yêu cầu ổn định cho một thao tác logic.
-- Thiết kế thao tác có tính idempotent hoặc có cơ chế khử trùng lặp khi phù hợp.
+- Only retry errors that are likely transient.
+- Use backoff, typically with jitter, to prevent many machines from retrying simultaneously.
+- Set limits on the number of attempts and total duration.
+- Attach a stable request ID for a single logical operation.
+- Design operations to be idempotent or provide deduplication where appropriate.
 
-## 4. Lỗi từng phần: một phần hệ thống hỏng trong khi phần khác vẫn chạy
+## 4. Partial Failure: Part of the System Fails While Other Parts Keep Running
 
-### 4.1. Lỗi từng phần là gì?
+### 4.1. What Is Partial Failure?
 
-Trong một máy tính đơn, khi hệ điều hành hoặc nguồn điện dừng, nhiều thành phần cùng mất khả năng hoạt động. Trong hệ phân tán, một nút hoặc một liên kết có thể gặp sự cố trong khi các nút khác vẫn tiếp tục chạy. Đây là **lỗi từng phần (partial failure)**.
+On a single computer, when the operating system or power stops, many components lose the ability to operate together. In a distributed system, a single node or link can fail while other nodes continue running. This is **partial failure**.
 
-Một số tình huống thường gặp:
+Common situations include:
 
-- Một tiến trình bị crash nhưng máy chủ vật lý vẫn hoạt động.
-- Một máy chủ không truy cập được do mất mạng.
-- Một nút vẫn chạy nhưng xử lý quá chậm.
-- Một vùng lưu trữ bị lỗi trong khi dịch vụ mạng còn hoạt động.
-- Một phản hồi bị mất trên đường về dù yêu cầu đã được thực hiện.
+- A process crashes while the physical host remains up.
+- A server becomes unreachable due to network loss.
+- A node keeps running but processes extremely slowly.
+- A storage volume fails while the network service remains operational.
+- A response is lost on the return path even though the request was executed.
 
-Lỗi từng phần khó xử lý vì các thành phần còn hoạt động có thể không phân biệt được nút kia đã hỏng hay chỉ đang chậm.
+Partial failure is difficult to handle because active components cannot always distinguish whether the remote node has crashed or is merely slow.
 
-### 4.2. Phát hiện lỗi chỉ là suy đoán có căn cứ
+### 4.2. Failure Detection Is Only an Informed Guess
 
-Hệ thống thường dùng heartbeat, health check hoặc timeout để đánh giá một nút có còn hoạt động hay không. Ví dụ, bộ điều phối gửi heartbeat định kỳ và đánh dấu nút là nghi ngờ khi không nhận được phản hồi trong một khoảng thời gian.
+Systems typically use heartbeats, health checks, or timeouts to evaluate whether a node is still alive. For example, a coordinator sends periodic heartbeats and marks a node as suspected when no response arrives within a time window.
 
-Tuy nhiên, heartbeat bị trễ có thể do mạng nghẽn, CPU quá tải hoặc tiến trình bị dừng tạm thời. Nếu đánh dấu nút khỏe thành lỗi quá sớm, hệ thống có thể loại bỏ một nút vẫn đang xử lý; nếu chờ quá lâu, dịch vụ có thể không kịp chuyển sang nút dự phòng.
+However, delayed heartbeats can result from network congestion, CPU overload, or a temporarily paused process. If a healthy node is marked failed too early, the system may remove a node that is still processing; if it waits too long, the service may fail to switch to a standby node in time.
 
-Vì vậy, nhiều hệ thống dùng trạng thái như **healthy**, **suspected**, **unavailable** thay vì khẳng định chắc chắn chỉ từ một lần timeout. Chính sách phát hiện lỗi là sự cân bằng giữa tốc độ phản ứng và nguy cơ báo lỗi nhầm.
+Therefore, many systems use states such as **healthy**, **suspected**, and **unavailable** rather than asserting certainty from a single timeout. Failure detection policy is a balance between reaction speed and the risk of false failure reports.
 
-### 4.3. Phân vùng mạng
+### 4.3. Network Partitions
 
-**Phân vùng mạng (network partition)** xảy ra khi một số nhóm nút không thể giao tiếp với nhau qua mạng, dù từng nhóm vẫn có thể hoạt động nội bộ. Ví dụ, cụm có ba nút bị chia thành nhóm hai nút và nhóm một nút.
+A **network partition** occurs when some groups of nodes cannot communicate with one another over the network, even though each group can still operate internally. For example, a three-node cluster splits into a group of two nodes and a group of one node.
 
-Trong tình huống này, nhóm hai nút có thể liên lạc với nhau nhưng không nhận được thông tin mới từ nút còn lại. Nút đơn lẻ cũng có thể tiếp tục xử lý yêu cầu nếu không có cơ chế ngăn nó hoạt động độc lập. Nếu cả hai phía cùng cho phép ghi dữ liệu, trạng thái có thể phân nhánh và gây xung đột khi kết nối phục hồi.
+In this situation, the two-node group can communicate internally but receives no new information from the remaining node. The isolated single node might also continue processing requests if no mechanism stops it from acting independently. If both sides allow writes, state can diverge and cause conflicts when connectivity recovers.
 
-Thiết kế cần quy định phía nào được quyền tiếp tục xử lý, thao tác nào phải từ chối hoặc trì hoãn, và cách hợp nhất trạng thái sau khi mạng trở lại. Một số hệ thống ưu tiên tính nhất quán bằng cách yêu cầu quorum; hệ thống khác chấp nhận một mức nhất quán yếu hơn để duy trì khả năng phục vụ.
+The design must specify which side is allowed to continue processing, which operations must be rejected or delayed, and how state is reconciled after the network returns. Some systems prioritize consistency by requiring a quorum; others accept a weaker consistency level to preserve availability.
 
-### 4.4. Phân biệt crash failure và omission failure
+### 4.4. Distinguishing Crash Failures and Omission Failures
 
-- **Crash failure:** một tiến trình hoặc nút dừng hoạt động và không tiếp tục gửi thông điệp.
-- **Omission failure:** một thông điệp hoặc thao tác gửi/nhận bị bỏ sót, chẳng hạn gói tin bị mất hoặc một nút không gửi được phản hồi.
-- **Timing failure:** thành phần trả lời nhưng quá muộn so với giới hạn thời gian mà hệ thống yêu cầu.
-- **Byzantine failure:** thành phần có thể hành xử tùy ý hoặc gửi thông tin mâu thuẫn, kể cả do lỗi hoặc bị kiểm soát độc hại.
+- **Crash failure:** a process or node stops operating and ceases sending messages.
+- **Omission failure:** a message or send/receive operation is dropped, such as a lost packet or a node failing to send a response.
+- **Timing failure:** a component responds, but too late relative to the time bound required by the system.
+- **Byzantine failure:** a component can behave arbitrarily or send conflicting information, whether due to bugs or malicious control.
 
-Không phải hệ thống nào cũng cần chịu được Byzantine failure. Mô hình lỗi cần được xác định theo yêu cầu và môi trường triển khai; giả định quá mạnh có thể làm thiết kế tốn kém không cần thiết, còn giả định quá yếu có thể bỏ sót rủi ro thực tế.
+Not every system needs to tolerate Byzantine failures. The fault model must be defined according to requirements and deployment environment; overly strong assumptions can make the design unnecessarily expensive, while overly weak assumptions can miss real-world risks.
 
-## 5. Không có góc nhìn toàn cục tức thời
+## 5. No Instant Global View
 
-### 5.1. Trạng thái phân tán nằm ở nhiều nơi
+### 5.1. Distributed State Lives in Multiple Places
 
-Trong hệ thống tập trung, một thành phần có thể quản lý trạng thái chính. Trong hệ thống phân tán, trạng thái được chia giữa các nút. Mỗi nút biết trạng thái cục bộ của nó và những thông điệp nó đã nhận, nhưng không nhất thiết biết mọi thay đổi vừa xảy ra ở các nút khác.
+In a centralized system, one component can manage the primary state. In a distributed system, state is divided among nodes. Each node knows its local state and the messages it has received, but does not necessarily know every change that just occurred on other nodes.
 
-Ví dụ, dịch vụ kho vừa giảm tồn kho từ 10 xuống 9, nhưng dịch vụ báo cáo chưa nhận sự kiện cập nhật nên vẫn hiển thị 10. Cả hai nút đều có một góc nhìn cục bộ hợp lý theo thời điểm và thông điệp chúng đã nhận; chưa có một ảnh chụp tức thời được chia sẻ tự động giữa toàn hệ thống.
+For example, the inventory service just reduced stock from 10 to 9, while the reporting service has not yet received the update event and still displays 10. Both nodes have a valid local view based on their point in time and the messages they have received; there is no automatically shared instantaneous snapshot across the entire system.
 
-### 5.2. Không có đồng hồ toàn cục hoàn hảo
+### 5.2. No Perfect Global Clock
 
-Mỗi máy có đồng hồ vật lý riêng. Đồng hồ có thể lệch nhau do sai số bộ dao động, cấu hình, độ trễ đồng bộ và việc điều chỉnh thời gian. NTP hoặc các giao thức đồng bộ thời gian khác giúp giảm độ lệch, nhưng không biến mọi đồng hồ thành một nguồn thời gian hoàn hảo và tuyệt đối.
+Each machine has its own physical clock. Clocks can diverge due to oscillator error, configuration, synchronization delay, and time adjustments. NTP or other time synchronization protocols help reduce skew, but do not turn all clocks into a single perfect and absolute time source.
 
-Nếu máy A ghi sự kiện lúc 10:00:00.100 và máy B ghi sự kiện lúc 10:00:00.090, không thể kết luận chắc chắn sự kiện ở B xảy ra trước sự kiện ở A nếu chưa biết sai số đồng hồ và cách đồng bộ.
+If machine A records an event at 10:00:00.100 and machine B records an event at 10:00:00.090, one cannot conclude with certainty that B's event occurred before A's event without knowing clock error bounds and synchronization behavior.
 
-Dấu thời gian hữu ích để quan sát và xử lý nghiệp vụ, nhưng không nên dùng như bằng chứng duy nhất về thứ tự nhân quả trong mọi hệ thống.
+Timestamps are useful for observability and business processing, but should not be used as the sole proof of causal order in every system.
 
-### 5.3. Thứ tự nhân quả và quan hệ happens-before
+### 5.3. Causal Order and the Happens-Before Relation
 
-Thay vì cố gắng xác định một thứ tự thời gian tuyệt đối cho mọi sự kiện, hệ phân tán có thể mô tả quan hệ nhân quả:
+Instead of attempting to establish an absolute chronological order for all events, a distributed system can describe causal relationships:
 
-- Hai sự kiện trong cùng một tiến trình có thứ tự theo thứ tự thực thi.
-- Việc gửi một thông điệp xảy ra trước việc nhận thông điệp đó.
-- Nếu A xảy ra trước B và B xảy ra trước C, thì A xảy ra trước C theo quan hệ bắc cầu.
+- Two events within the same process are ordered by execution order.
+- Sending a message happens before receiving that message.
+- If A happens before B and B happens before C, then A happens before C by transitivity.
 
-Quan hệ này được gọi là **happens-before**. Hai sự kiện không có quan hệ happens-before theo bất kỳ chiều nào có thể được xem là đồng thời theo mô hình nhân quả, dù đồng hồ vật lý hiển thị hai thời điểm khác nhau.
+This relation is called **happens-before**. Two events with no happens-before relation in either direction can be considered concurrent in the causal model, even if physical clocks show different times.
 
-Ví dụ, nút A cập nhật đơn hàng rồi gửi thông điệp cho nút B. Việc cập nhật ở A happens-before việc B nhận thông điệp. Nhưng một sự kiện độc lập tại nút C có thể không có quan hệ nhân quả với hai sự kiện đó.
+For example, node A updates an order and then sends a message to node B. The update on A happens-before B receives the message. However, an independent event on node C may have no causal relationship with those two events.
 
-### 5.4. Đồng hồ logic Lamport
+### 5.4. Lamport Logical Clocks
 
-Đồng hồ Lamport gán một bộ đếm logic cho sự kiện để bảo đảm nếu A happens-before B thì timestamp của A nhỏ hơn timestamp của B. Quy tắc cơ bản:
+A Lamport clock assigns a logical counter to events to ensure that if A happens-before B, then A's timestamp is less than B's timestamp. Basic rules:
 
-1. Mỗi nút duy trì bộ đếm L.
-2. Trước mỗi sự kiện cục bộ, tăng L lên 1.
-3. Khi gửi thông điệp, gắn giá trị L hiện tại vào thông điệp.
-4. Khi nhận thông điệp mang timestamp T, cập nhật L = max(L, T) + 1.
+1. Each node maintains a counter L.
+2. Before each local event, increment L by 1.
+3. When sending a message, attach the current value of L to the message.
+4. When receiving a message carrying timestamp T, update L = max(L, T) + 1.
 
-Đồng hồ Lamport bảo toàn thứ tự nhân quả theo chiều một: nếu A xảy ra trước B thì L(A) nhỏ hơn L(B). Chiều ngược lại không đúng; L(A) nhỏ hơn L(B) không đủ chứng minh A có quan hệ nhân quả với B.
+Lamport clocks preserve causal order in one direction: if A happens before B, then L(A) is less than L(B). The converse does not hold; L(A) less than L(B) is not sufficient to prove A is causally related to B.
 
-Để biểu diễn quan hệ nhân quả chi tiết hơn, một số hệ thống dùng **vector clock**. Vector clock lưu bộ đếm theo từng nút hoặc thành phần; so sánh hai vector có thể cho biết một sự kiện có quan hệ trước, sau hay không thể so sánh với sự kiện kia. Đổi lại, kích thước vector và chi phí quản lý tăng theo số thành phần được theo dõi.
+To represent causal relationships in finer detail, some systems use **vector clocks**. A vector clock stores counters per node or component; comparing two vectors can indicate whether one event happened before, after, or is incomparable with another. In return, vector size and management overhead grow with the number of tracked components.
 
-## 6. Hệ quả đối với thiết kế giao thức và dữ liệu
+## 6. Implications for Protocol and Data Design
 
-### 6.1. Cần định nghĩa rõ trạng thái và chủ sở hữu dữ liệu
+### 6.1. Clearly Define State and Data Ownership
 
-Khi nhiều nút cùng lưu hoặc cập nhật dữ liệu, hệ thống cần quy định dữ liệu nào là nguồn sự thật, nút nào có quyền ghi, và thay đổi được truyền sang các bản sao bằng cách nào.
+When multiple nodes store or update data together, the system must define which data is the source of truth, which node has write authority, and how changes propagate to replicas.
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Một nút hoặc một nhóm nút điều phối quyền ghi.
-- Phân vùng dữ liệu theo khóa hoặc theo phạm vi.
-- Sao chép dữ liệu sang nhiều nút để tăng khả năng đọc và chịu lỗi.
-- Dùng log sự kiện hoặc cơ chế đồng bộ để truyền thay đổi.
-- Dùng quorum hoặc giao thức đồng thuận để thống nhất một số quyết định.
+- A single node or group of nodes coordinating write authority.
+- Partitioning data by key or range.
+- Replicating data across multiple nodes to increase read capacity and fault tolerance.
+- Using an event log or synchronization mechanism to propagate changes.
+- Using a quorum or consensus protocol to agree on certain decisions.
 
-Không có một cách tổ chức phù hợp với mọi workload. Hệ thống cần cân nhắc độ trễ, thông lượng, tính sẵn sàng, mức nhất quán và chi phí vận hành.
+No single organization fits every workload. The system must balance latency, throughput, availability, consistency level, and operational cost.
 
-### 6.2. Nhất quán và tính sẵn sàng khi có phân vùng
+### 6.2. Consistency and Availability Under Partitions
 
-Khi mạng bị phân vùng, các nút ở hai phía không thể trao đổi thông tin cần thiết để biết đầy đủ trạng thái của nhau. Một hệ thống phải chọn cách phản ứng phù hợp với mục tiêu:
+When a network is partitioned, nodes on the two sides cannot exchange the information needed to know each other's full state. A system must choose a response aligned with its goals:
 
-- Có thể từ chối hoặc trì hoãn một số thao tác ghi để bảo vệ tính nhất quán.
-- Có thể tiếp tục phục vụ một số yêu cầu đọc hoặc ghi cục bộ, rồi đồng bộ và xử lý xung đột sau.
-- Có thể yêu cầu quorum để một thao tác được chấp nhận, nhờ đó phía không có đủ thành viên không tự quyết định.
+- Reject or delay some write operations to protect consistency.
+- Continue serving some local reads or writes, then synchronize and resolve conflicts later.
+- Require a quorum for an operation to be accepted, preventing a side without enough members from deciding on its own.
 
-Định lý CAP thường được dùng để thảo luận lựa chọn khi xảy ra network partition: một hệ thống phân tán không thể đồng thời bảo đảm mọi yêu cầu đọc/ghi đều có phản hồi (availability theo định nghĩa của CAP) và tính nhất quán tuyến tính (linearizability) trong mọi tình huống phân vùng. CAP không có nghĩa hệ thống chỉ được chọn hai trong ba thuộc tính một cách đơn giản ở mọi thời điểm; điểm mấu chốt là khi phân vùng xảy ra, thiết kế phải xác định ưu tiên nào được giữ.
+The CAP theorem is often used to discuss the choice during a network partition: a distributed system cannot simultaneously guarantee responses to all read/write requests (availability as defined by CAP) and linearizability under all partition scenarios. CAP does not mean a system simply picks two out of three properties at all times; the key point is that when a partition occurs, the design must define which priority is preserved.
 
-### 6.3. Idempotency, deduplication và xử lý yêu cầu
+### 6.3. Idempotency, Deduplication, and Request Handling
 
-Vì phản hồi có thể mất, máy khách thường phải thử lại. Hệ thống cần phân biệt yêu cầu mới với lần gửi lại cùng một yêu cầu logic.
+Because responses can be lost, clients often must retry. The system needs to distinguish a new request from a retransmission of the same logical request.
 
-Một API thanh toán có thể nhận `Idempotency-Key`. Máy chủ lưu khóa cùng trạng thái và kết quả giao dịch. Khi nhận lại khóa đã xử lý, nó trả kết quả cũ thay vì tạo khoản thanh toán mới. Để cơ chế đúng, thao tác kiểm tra khóa và ghi nhận tác dụng phụ phải được phối hợp nguyên tử trong phạm vi lưu trữ có thẩm quyền.
+A payment API may accept an `Idempotency-Key`. The server stores the key along with transaction state and result. When it receives an already-processed key, it returns the previous result rather than creating a new payment. For the mechanism to be correct, checking the key and recording the side effect must be coordinated atomically within authoritative storage.
 
-Định danh yêu cầu không thay thế việc xác thực và phân quyền. Máy chủ vẫn phải kiểm tra người gọi có quyền thực hiện thao tác và khóa idempotency được gắn với đúng ngữ cảnh tài khoản hoặc phiên.
+A request identifier does not replace authentication and authorization. The server must still verify that the caller has permission to perform the operation and that the idempotency key is scoped to the right account or session context.
 
-### 6.4. Timeout, deadline và backpressure
+### 6.4. Timeouts, Deadlines, and Backpressure
 
-Timeout giới hạn thời gian một thành phần chờ phản hồi. **Deadline** là thời điểm cuối cùng mà toàn bộ thao tác còn có giá trị. Khi một yêu cầu gọi qua nhiều dịch vụ, deadline nên được truyền hoặc tính toán nhất quán để tránh mỗi chặng tự chờ thêm một khoảng dài.
+A timeout bounds how long a component waits for a response. A **deadline** is the final point in time at which the overall operation is still valid. When a request calls across multiple services, the deadline should be propagated or computed consistently to avoid each hop adding another long wait.
 
-**Backpressure** là cơ chế báo cho thành phần gửi giảm tốc khi thành phần nhận hoặc hàng đợi không thể xử lý thêm. Nếu không có giới hạn hàng đợi và backpressure, hệ thống có thể tiếp tục nhận yêu cầu, tiêu thụ bộ nhớ và làm độ trễ tăng cho đến khi sụp đổ.
+**Backpressure** is a mechanism that signals upstream senders to slow down when the receiver or queue cannot process more work. Without bounded queues and backpressure, a system can continue accepting requests, consuming memory and increasing latency until collapse.
 
-Các cơ chế như giới hạn đồng thời, hàng đợi có dung lượng, rate limiting, circuit breaker và load shedding giúp kiểm soát quá tải. Chúng không loại bỏ độ trễ mạng nhưng làm hệ thống phản ứng có kiểm soát hơn.
+Mechanisms such as concurrency limits, bounded queues, rate limiting, circuit breakers, and load shedding help control overload. They do not eliminate network latency, but make the system react in a controlled manner.
 
-## 7. Ví dụ tổng hợp: dịch vụ đặt hàng phân tán
+## 7. Integrated Example: Distributed Ordering Service
 
-Giả sử một nền tảng thương mại điện tử có ba dịch vụ:
+Suppose an e-commerce platform has three services:
 
-- Order Service quản lý đơn hàng.
-- Inventory Service quản lý tồn kho.
-- Payment Service xử lý thanh toán.
+- Order Service manages orders.
+- Inventory Service manages stock.
+- Payment Service processes payments.
 
-Một yêu cầu đặt hàng có thể đi qua các bước:
+An order request may go through these steps:
 
-1. Trình duyệt gửi yêu cầu tạo đơn tới Order Service.
-2. Order Service tạo mã đơn và gửi yêu cầu giữ hàng tới Inventory Service.
-3. Inventory Service kiểm tra tồn kho và phản hồi.
-4. Order Service yêu cầu Payment Service xử lý thanh toán.
-5. Payment Service trả trạng thái thành công hoặc thất bại.
-6. Order Service cập nhật trạng thái đơn và trả kết quả cho trình duyệt.
+1. The browser sends an order-creation request to Order Service.
+2. Order Service creates an order ID and sends a stock-reservation request to Inventory Service.
+3. Inventory Service checks stock and responds.
+4. Order Service requests Payment Service to process the payment.
+5. Payment Service returns a success or failure status.
+6. Order Service updates the order status and returns the result to the browser.
 
-Ở mỗi bước, các nút hoạt động độc lập và trao đổi thông điệp. Một dịch vụ có thể timeout trong khi dịch vụ khác vẫn chạy. Nếu Payment Service đã trừ tiền nhưng phản hồi bị mất, Order Service không thể kết luận thanh toán thất bại chỉ vì hết thời gian chờ.
+At each step, nodes act independently and exchange messages. One service may time out while another continues running. If Payment Service has already charged the customer but the response is lost, Order Service cannot conclude that the payment failed solely because the wait timed out.
 
-Thiết kế cần mã giao dịch và cơ chế idempotency để tránh thanh toán trùng; trạng thái đơn cần biểu diễn các bước đang chờ hoặc cần đối soát; các dịch vụ cần timeout, retry có giới hạn và quan sát trạng thái vận hành.
+The design needs transaction IDs and idempotency mechanisms to prevent duplicate charges; order states must represent pending or reconciliation-needed steps; services need timeouts, bounded retries, and operational state observability.
 
-Nếu Inventory Service tạm thời không truy cập được, hệ thống phải quyết định có nhận đơn ở trạng thái chờ giữ hàng hay từ chối ngay. Nếu mạng bị phân vùng, các dịch vụ không thể có cùng một góc nhìn tức thời về đơn hàng. Sự kiện cập nhật có thể tới trễ và bảng báo cáo có thể tạm thời hiển thị dữ liệu cũ.
+If Inventory Service is temporarily unreachable, the system must decide whether to accept the order in a pending-reservation state or reject it immediately. If the network is partitioned, services cannot share an instant global view of the order. Update events may arrive late and reporting dashboards may temporarily show stale data.
 
-Ví dụ này cho thấy độ tin cậy không đến từ việc giả định mạng luôn hoạt động, mà từ việc xác định rõ trạng thái trung gian, cách xử lý lỗi và quy tắc phục hồi.
+This example shows that reliability comes not from assuming the network always works, but from clearly defining intermediate states, failure handling, and recovery rules.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-**“Timeout nghĩa là máy chủ không thực hiện yêu cầu.”** Timeout chỉ cho biết bên gọi chưa nhận được phản hồi trong thời hạn. Máy chủ có thể đã hoàn tất thao tác.
+**"A timeout means the server did not execute the request."** A timeout only indicates that the caller did not receive a response within the time limit. The server may have already completed the operation.
 
-**“Gửi lại một yêu cầu luôn an toàn.”** Retry có thể tạo tác dụng phụ lặp nếu yêu cầu không idempotent hoặc không có cơ chế khử trùng lặp.
+**"Resending a request is always safe."** Retries can create duplicate side effects if the request is not idempotent or lacks deduplication.
 
-**“Heartbeat chứng minh nút kia đã chết.”** Heartbeat bị thiếu có thể do nút dừng, mạng gián đoạn hoặc xử lý quá chậm. Đây là tín hiệu để nghi ngờ, không phải bằng chứng tuyệt đối trong môi trường bất đồng bộ.
+**"A missing heartbeat proves the other node is dead."** Missing heartbeats can result from a stopped node, network disruption, or slow processing. It is a signal for suspicion, not absolute proof in an asynchronous environment.
 
-**“Đồng hồ của các máy giống nhau nên timestamp xác định thứ tự sự kiện.”** Đồng hồ vật lý có độ lệch và sai số. Thứ tự nhân quả cần được suy ra từ quan hệ gửi/nhận hoặc đồng hồ logic phù hợp.
+**"Machine clocks are the same, so timestamps determine event order."** Physical clocks have skew and drift. Causal order must be inferred from send/receive relationships or appropriate logical clocks.
 
-**“Một hệ thống phân tán có một trạng thái toàn cục luôn mới nhất.”** Mỗi nút chỉ biết trạng thái cục bộ và thông điệp đã nhận. Bản sao dữ liệu có thể cập nhật chậm và không có một ảnh chụp tức thời miễn phí.
+**"A distributed system always has an up-to-date global state."** Each node only knows its local state and received messages. Data replicas may lag, and there is no free instantaneous snapshot.
 
-**“CAP yêu cầu mọi hệ thống chọn đúng hai thuộc tính.”** CAP tập trung vào đánh đổi giữa tính nhất quán tuyến tính và tính sẵn sàng khi có phân vùng mạng. Ngoài thời điểm phân vùng, hệ thống vẫn có thể đạt nhiều thuộc tính khác nhau.
+**"CAP requires every system to pick exactly two properties."** CAP focuses on the trade-off between linearizability and availability during a network partition. Outside partition events, systems can achieve various combinations of properties.
 
-**“Nhiều nút đồng nghĩa hệ thống luôn nhanh hơn.”** Phân tán có thể tăng khả năng mở rộng, nhưng giao tiếp mạng, đồng bộ, sao chép và điều phối tạo thêm độ trễ và chi phí.
+**"More nodes always mean a faster system."** Distribution can increase scalability, but network communication, synchronization, replication, and coordination add latency and overhead.
 
-## 9. Cách phân tích một hệ thống phân tán
+## 9. How to Analyze a Distributed System
 
-Khi đọc kiến trúc hoặc điều tra sự cố, hãy lần lượt đặt các câu hỏi:
+When reviewing an architecture or investigating an incident, ask these questions in order:
 
-1. **Thành phần:** có những nút và dịch vụ nào? Mỗi nút sở hữu trạng thái nào?
-2. **Giao tiếp:** các nút dùng request/response, message queue, stream hay giao thức khác?
-3. **Độ trễ:** chặng nào nằm trên đường đi tuần tự? Có đo p95/p99 và deadline không?
-4. **Lỗi:** điều gì xảy ra nếu yêu cầu hoặc phản hồi mất, nút khởi động lại hay mạng bị phân vùng?
-5. **Thử lại:** yêu cầu có idempotent không? Hệ thống nhận diện lần gửi trùng bằng cách nào?
-6. **Thời gian và thứ tự:** có cần thứ tự nhân quả không? Timestamp vật lý có đủ hay cần sequence number, Lamport clock hoặc vector clock?
-7. **Dữ liệu:** nguồn sự thật nằm ở đâu? Bản sao được cập nhật theo cơ chế nào? Hệ thống chấp nhận mức nhất quán nào?
-8. **Quá tải:** hàng đợi có giới hạn không? Có backpressure, rate limiting và load shedding không?
+1. **Components:** what nodes and services exist? Which state does each node own?
+2. **Communication:** do nodes use request/response, message queues, streams, or another protocol?
+3. **Latency:** which hops lie on the sequential path? Are p95/p99 and deadlines measured?
+4. **Failures:** what happens if a request or response is lost, a node restarts, or the network partitions?
+5. **Retries:** are requests idempotent? How does the system detect duplicate submissions?
+6. **Time and ordering:** is causal ordering required? Are physical timestamps sufficient or are sequence numbers, Lamport clocks, or vector clocks needed?
+7. **Data:** where is the source of truth? How are replicas updated? What consistency level does the system accept?
+8. **Overload:** are queues bounded? Are backpressure, rate limiting, and load shedding in place?
 
-Không phải ứng dụng nào cũng cần đồng thuận phân tán, vector clock hay kiến trúc nhiều vùng. Cần chọn cơ chế dựa trên yêu cầu thực tế và mô hình lỗi mà hệ thống phải chịu được.
+Not every application needs distributed consensus, vector clocks, or multi-region architecture. Mechanisms should be chosen based on actual requirements and the failure model the system must tolerate.
 
-## 10. Kết nối với nền tảng hệ thống máy tính
+## 10. Connecting to Computer System Foundations
 
-Các đặc điểm của hệ thống phân tán mở rộng những khái niệm đã học ở các phần khác:
+The characteristics of distributed systems extend concepts covered in other areas:
 
-- **CPU, tiến trình và luồng:** mỗi nút có lịch thực thi và tranh chấp tài nguyên cục bộ.
-- **Hệ điều hành:** socket, bộ đệm mạng, timeout và driver là nền tảng để tiến trình giao tiếp qua mạng.
-- **Bộ nhớ và lưu trữ:** mỗi nút có trạng thái RAM và dữ liệu bền vững riêng; sao chép dữ liệu tạo ra vấn đề đồng bộ bản sao.
-- **Mạng máy tính:** độ trễ, mất gói, định tuyến, thông lượng và phân vùng tác động trực tiếp đến hành vi dịch vụ.
-- **Ảo hóa và container:** nhiều nút logic có thể chạy trên cùng hạ tầng vật lý, nhưng vẫn phải tính đến lỗi host và miền lỗi chung.
-- **Mật mã và kênh an toàn:** xác thực nút, bảo vệ thông điệp và chống phát lại giúp giao tiếp giữa dịch vụ đáng tin cậy hơn.
-- **Quản lý dữ liệu:** giao dịch, WAL, bản sao và phục hồi cần phối hợp khi dữ liệu được lưu trên nhiều nút.
+- **CPU, processes, and threads:** each node has local execution scheduling and resource contention.
+- **Operating systems:** sockets, network buffers, timeouts, and drivers form the foundation for processes to communicate over the network.
+- **Memory and storage:** each node has separate RAM state and persistent data; replicating data introduces replica synchronization challenges.
+- **Computer networks:** latency, packet loss, routing, throughput, and partitions directly impact service behavior.
+- **Virtualization and containers:** multiple logical nodes may run on the same physical infrastructure, yet host failures and shared failure domains must still be accounted for.
+- **Cryptography and secure channels:** node authentication, message protection, and replay protection make inter-service communication more trustworthy.
+- **Data management:** transactions, WAL, replicas, and recovery must coordinate when data is stored across multiple nodes.
 
-Một hệ thống phân tán không có góc nhìn toàn cục tức thời vì mỗi nút chỉ quan sát được trạng thái cục bộ và thông điệp đến với độ trễ không cố định. Khi chấp nhận đặc điểm này như một điều kiện thiết kế, ta có thể xây dựng giao thức rõ ràng hơn cho timeout, đồng bộ, nhất quán và phục hồi lỗi.
-
+A distributed system lacks an instant global view because each node observes only its local state and messages arriving with non-constant latency. Accepting this characteristic as a design condition enables clearer protocols for timeouts, synchronization, consistency, and failure recovery.

@@ -1,86 +1,86 @@
-# Cửa sổ trượt có độ dài cố định
+# Fixed-Size Sliding Window
 
-**Cửa sổ trượt có độ dài cố định** (*fixed-size sliding window*) là kỹ thuật xử lý các **đoạn liên tiếp gồm đúng k phần tử** trong một dãy. Thay vì tính lại thông tin của từng đoạn từ đầu, ta giữ một trạng thái của cửa sổ hiện tại, **bỏ đóng góp của phần tử rời cửa sổ** và **thêm đóng góp của phần tử mới đi vào**. Với những đại lượng cập nhật được trong O(1), chẳng hạn tổng, kỹ thuật này giúp giảm thời gian từ O(nk) xuống **O(n)**.
+A **fixed-size sliding window** is a technique for processing **contiguous segments of exactly `k` elements** in a sequence. Instead of recomputing information for each segment from scratch, we maintain a state for the current window, **remove the contribution of the element leaving the window**, and **add the contribution of the new element entering**. For quantities updatable in O(1), such as sums, this technique reduces time complexity from O(nk) down to **O(n)**.
 
-Đây là một **mẫu thiết kế thuật toán** trong chủ đề xử lý dãy. Dãy đầu vào có thể lưu bằng mảng, danh sách hoặc chuỗi; cửa sổ là một **khoảng chỉ số liên tục**, không nhất thiết là một mảng con được sao chép. Khái niệm “cửa sổ” chỉ cách chọn nhóm phần tử đang xét và quy tắc dịch chuyển nó.
+This is an **algorithmic design pattern** in sequence processing. The input sequence may be stored as an array, list, or string; the window is a **contiguous range of indices**, not necessarily a copied subarray. The concept of a "window" simply denotes the active group of elements and the rule for shifting it.
 
-## 1. Bài toán mẫu và cách biểu diễn cửa sổ
+## 1. Sample Problem and Window Representation
 
-Cho mảng `a` có n phần tử và một số nguyên `k` thỏa **1 ≤ k ≤ n**. Cần tìm **tổng lớn nhất trong mọi đoạn liên tiếp có đúng k phần tử**.
+Given an array `a` of `n` elements and an integer `k` satisfying **1 ≤ k ≤ n**, find the **maximum sum among all contiguous segments of exactly `k` elements**.
 
-Ví dụ:
+Example:
 
 ```text
 a = [2, -1, 3, 4, -2, 5, 1]
 k = 3
 
-Cửa sổ 0: [ 2, -1,  3]               tổng 4
-Cửa sổ 1:     [-1,  3,  4]           tổng 6
-Cửa sổ 2:         [ 3,  4, -2]       tổng 5
-Cửa sổ 3:             [ 4, -2,  5]   tổng 7  <- lớn nhất
-Cửa sổ 4:                 [-2, 5, 1] tổng 4
+Window 0: [ 2, -1,  3]               sum 4
+Window 1:     [-1,  3,  4]           sum 6
+Window 2:         [ 3,  4, -2]       sum 5
+Window 3:             [ 4, -2,  5]   sum 7  <- maximum
+Window 4:                 [-2, 5, 1] sum 4
 ```
 
-Mỗi cửa sổ có đúng k phần tử; các cửa sổ có thể **chồng lấn** nhau. Với chỉ số bắt đầu `s`, cửa sổ là:
+Each window has exactly `k` elements; windows can **overlap**. For starting index `s`, the window is:
 
-- **Dạng đoạn đóng:** `[s, s + k - 1]`, gồm cả hai đầu.
-- **Dạng đoạn nửa mở:** `[s, s + k)`, gồm s và không gồm `s + k`.
-- Chỉ số bắt đầu hợp lệ: `s = 0, 1, ..., n - k`.
-- **Số cửa sổ:** `n - k + 1` khi `1 ≤ k ≤ n`.
+- **Closed interval form:** `[s, s + k - 1]`, both ends inclusive.
+- **Half-open interval form:** `[s, s + k)`, including `s` and excluding `s + k`.
+- Valid starting indices: `s = 0, 1, ..., n - k`.
+- **Number of windows:** `n - k + 1` when `1 ≤ k ≤ n`.
 
-Vì k **cố định**, khi dịch sang phải một vị trí, ta luôn **bỏ đúng một phần tử bên trái** và **thêm đúng một phần tử bên phải**. Đây là điểm phân biệt với cửa sổ trượt có độ dài thay đổi, nơi hai con trỏ có thể di chuyển độc lập để thỏa một điều kiện.
+Because `k` is **fixed**, shifting one position to the right always **removes one element on the left** and **adds one element on the right**. This distinguishes it from a variable-size sliding window, where two pointers can move independently to satisfy a condition.
 
-### Vì sao cách làm ngây thơ chậm hơn?
+### Why Is the Naive Approach Slower?
 
-Một cách trực tiếp là duyệt từng vị trí s, rồi tính tổng k phần tử `a[s] ... a[s+k-1]`. Có `n - k + 1` cửa sổ, mỗi cửa sổ cần k phép cộng, nên thời gian **O((n - k + 1)k)**. Khi k cỡ n/2, đây là O(n²). Tuy nhiên nếu k = 1 hoặc k = n thì cận cụ thể có thể vẫn O(n), vì vậy không nên khẳng định cách ngây thơ luôn “O(n²)” với mọi giá trị k.
+A direct approach loops over each starting index `s`, then sums the `k` elements `a[s] ... a[s+k-1]`. There are `n - k + 1` windows, each taking `k` additions, giving **O((n - k + 1)k)** time. When `k` is around `n / 2`, this is O(n²). However, if `k = 1` or `k = n`, the specific bound can still be O(n), so one should not claim the naive approach is always "O(n²)" for every `k`.
 
-Kỹ thuật cửa sổ trượt tái sử dụng kết quả của cửa sổ trước và làm ít thao tác hơn nhiều.
+The sliding window technique reuses the previous window's result and performs far fewer operations.
 
-## 2. Công thức trượt: trừ phần tử ra, cộng phần tử vào
+## 2. Sliding Formula: Subtract Outgoing Element, Add Incoming Element
 
-Đặt `S(s)` là tổng của cửa sổ bắt đầu tại s:
+Let `S(s)` be the sum of the window starting at `s`:
 
 ```text
 S(s) = a[s] + a[s+1] + ... + a[s+k-1]
 ```
 
-Cửa sổ kế tiếp, bắt đầu tại `s+1`, bỏ `a[s]` và thêm `a[s+k]`. Vì các phần tử giữa được giữ nguyên:
+The next window, starting at `s + 1`, drops `a[s]` and adds `a[s + k]`. Because the middle elements stay the same:
 
-**Công thức chuyển trạng thái:**
+**State transition formula:**
 
 ```text
 S(s+1) = S(s) - a[s] + a[s+k]
 ```
 
-Công thức chỉ áp dụng khi **còn cửa sổ tiếp theo**, tức `s+1 ≤ n-k`. Để tránh dùng nhầm chỉ số, có thể viết theo biến `right` là chỉ số phần tử **mới đi vào**:
+This formula applies only when **a next window exists**, i.e., `s + 1 ≤ n - k`. To avoid index confusion, it can be written using `right`, the index of the **newly entering** element:
 
 ```java
-windowSum += a[right];         // Thêm đầu phải mới
-windowSum -= a[right - k];     // Bỏ đầu trái cũ
+windowSum += a[right];         // Add new right end
+windowSum -= a[right - k];     // Drop old left end
 ```
 
-Ở đây `right` chạy từ k đến n − 1; cửa sổ mới bắt đầu tại `right - k + 1`.
+Here `right` runs from `k` to `n − 1`; the new window starts at `right - k + 1`.
 
-Ví dụ k=3 và tổng đầu tiên là 4:
+Example with `k = 3` and initial sum `4`:
 
-- Sang cửa sổ 1: `4 - a[0] + a[3] = 4 - 2 + 4 = 6`.
-- Sang cửa sổ 2: `6 - a[1] + a[4] = 6 - (-1) + (-2) = 5`.
-- Sang cửa sổ 3: `5 - a[2] + a[5] = 5 - 3 + 5 = 7`.
-- Sang cửa sổ 4: `7 - a[3] + a[6] = 7 - 4 + 1 = 4`.
+- Move to window 1: `4 - a[0] + a[3] = 4 - 2 + 4 = 6`.
+- Move to window 2: `6 - a[1] + a[4] = 6 - (-1) + (-2) = 5`.
+- Move to window 3: `5 - a[2] + a[5] = 5 - 3 + 5 = 7`.
+- Move to window 4: `7 - a[3] + a[6] = 7 - 4 + 1 = 4`.
 
-Việc có **số âm** không làm công thức sai. Ta cộng/trừ đúng phần tử đi vào/đi ra, không dựa trên giả định tổng sẽ tăng hay giảm khi dịch cửa sổ.
+Having **negative numbers** does not break the formula. We add/subtract the exact entering/leaving elements without assuming the sum will increase or decrease when sliding.
 
-## 3. Quy trình triển khai từng bước
+## 3. Step-by-Step Implementation Procedure
 
-Với `1 ≤ k ≤ n`:
+For `1 ≤ k ≤ n`:
 
-1. **Khởi tạo:** Tính tổng của k phần tử đầu tiên, ứng với cửa sổ `[0, k)`. Công việc này tốn O(k).
-2. **Ghi nhận cửa sổ đầu:** Nếu tìm tổng lớn nhất, đặt `bestSum = windowSum` và `bestStart = 0`.
-3. **Dịch cửa sổ:** Với từng `right = k, k+1, ..., n-1`, cộng `a[right]` và trừ `a[right-k]`.
-4. **Cập nhật kết quả:** Sau khi trượt, cửa sổ mới bắt đầu ở `right-k+1`. So sánh tổng hiện tại với kết quả tốt nhất hoặc ghi kết quả của cửa sổ vào đầu ra.
-5. **Trả kết quả:** Với bài tìm cực đại, trả tổng tốt nhất cùng chỉ số bắt đầu; nếu trả mọi cửa sổ, cần bộ nhớ để lưu toàn bộ kết quả.
+1. **Initialize:** compute the sum of the first `k` elements, corresponding to window `[0, k)`. This takes O(k).
+2. **Record the first window:** if finding the maximum sum, set `bestSum = windowSum` and `bestStart = 0`.
+3. **Slide the window:** for each `right = k, k + 1, ..., n - 1`, add `a[right]` and subtract `a[right - k]`.
+4. **Update result:** after sliding, the new window starts at `right - k + 1`. Compare the current sum with the best result or record the window's output.
+5. **Return result:** for maximum sum, return the best sum and starting index; if returning all windows, memory is needed to store all results.
 
-Pseudo-code dễ chuyển sang nhiều ngôn ngữ:
+Pseudocode easily ported to many languages:
 
 ```text
 require 1 <= k <= n
@@ -98,110 +98,110 @@ for right = k .. n-1:
 return (best, bestStart)
 ```
 
-Ở đoạn trên dùng dấu `>` (không dùng `>=`) để **giữ cửa sổ xuất hiện sớm nhất nếu có nhiều cửa sổ cùng tổng lớn nhất**. Nếu yêu cầu chọn cửa sổ xuất hiện muộn nhất, phải thay điều kiện hoặc xác định quy tắc hòa khác một cách rõ ràng.
+Above, `>` is used (not `>=`) to **keep the earliest window when multiple windows tie for the largest sum**. If the latest window is required, change the condition or define a different tie-breaking rule explicitly.
 
-### Hai kiểu viết chỉ số
+### Two Indexing Styles
 
-Cả hai đều đúng nếu dùng nhất quán:
+Both are correct if used consistently:
 
-- **Theo điểm bắt đầu s:** Tính S(0); khi s đi từ 1 đến n-k, cập nhật `sum += a[s+k-1] - a[s-1]`.
-- **Theo điểm phải mới right:** Tính S(0); khi right đi từ k đến n-1, cập nhật `sum += a[right] - a[right-k]`.
+- **By starting index `s`:** compute `S(0)`; as `s` goes from `1` to `n - k`, update `sum += a[s + k - 1] - a[s - 1]`.
+- **By new right endpoint `right`:** compute `S(0)`; as `right` goes from `k` to `n - 1`, update `sum += a[right] - a[right - k]`.
 
-Không pha trộn `s` và `right` trong một phép tính mà không chỉ rõ ý nghĩa. Sai lệch 1 ở chỉ số là lỗi phổ biến nhất của kỹ thuật này.
+Do not mix `s` and `right` in the same expression without clarifying their meanings. Off-by-one index errors are the most common pitfall of this technique.
 
-## 4. Chứng minh tính đúng bằng bất biến vòng lặp
+## 4. Proving Correctness via Loop Invariants
 
-Ta chứng minh thuật toán tìm tổng cửa sổ lớn nhất đúng trên mọi mảng có n phần tử với `1 ≤ k ≤ n`.
+We prove the maximum window sum algorithm is correct for any array of `n` elements with `1 ≤ k ≤ n`.
 
-**Bất biến 1 — Tổng cửa sổ:** Sau khi khởi tạo và sau mỗi lần trượt, biến `windowSum` bằng **tổng đúng k phần tử của cửa sổ hiện tại**.
+**Invariant 1 — Window sum:** after initialization and after each slide, `windowSum` equals **the sum of the exact `k` elements in the current window**.
 
-- **Cơ sở:** Vòng lặp khởi tạo cộng chính xác `a[0], ..., a[k-1]`, nên bất biến đúng cho cửa sổ đầu.
-- **Bước duy trì:** Giả sử `windowSum = S(s)`. Cửa sổ mới `[s+1, s+k+1)` giữ chung k−1 phần tử, chỉ bỏ a[s] và thêm a[s+k]. Gán `windowSum = windowSum - a[s] + a[s+k]`, nên `windowSum = S(s+1)`.
-- **Kết luận:** Theo quy nạp, tổng được tính đúng cho **mọi** cửa sổ.
+- **Base case:** the initialization loop sums `a[0], ..., a[k - 1]` accurately, so the invariant holds for the first window.
+- **Maintenance:** assume `windowSum = S(s)`. The new window `[s + 1, s + k + 1)` shares `k − 1` elements, dropping only `a[s]` and adding `a[s + k]`. Assigning `windowSum = windowSum - a[s] + a[s + k]` yields `windowSum = S(s + 1)`.
+- **Conclusion:** by induction, the sum is computed accurately for **every** window.
 
-**Bất biến 2 — Kết quả tốt nhất:** Sau khi xem xét cửa sổ hiện tại, `bestSum` là tổng lớn nhất trong **tất cả các cửa sổ đã duyệt**; `bestStart` là vị trí xuất hiện đầu tiên đạt tổng ấy.
+**Invariant 2 — Best result:** after inspecting the current window, `bestSum` is the largest sum among **all windows scanned so far**; `bestStart` is the first position achieving that sum.
 
-- **Cơ sở:** Chỉ mới xét cửa sổ đầu nên best nhận đúng giá trị đầu tiên, vị trí 0.
-- **Bước duy trì:** Nếu tổng mới lớn hơn best, cập nhật cả tổng lẫn vị trí. Nếu nhỏ hơn hoặc bằng, giữ best; đặc biệt khi bằng thì giữ vị trí sớm hơn.
-- **Kết thúc:** Mỗi bước trượt tăng chỉ số bắt đầu đúng 1, từ 0 đến n−k. Sau khi xét `n-k+1` cửa sổ, best là đáp án tối ưu toàn cục theo quy tắc hòa đã chọn.
+- **Base case:** only the first window has been examined, so `best` takes the first value at index `0`.
+- **Maintenance:** if the new sum is strictly greater than `best`, update both sum and position. If smaller or equal, keep `best`; in particular, ties retain the earlier position.
+- **Termination:** each slide increments the starting index by `1`, from `0` to `n − k`. After examining all `n - k + 1` windows, `best` is the global optimum under the chosen tie-breaking rule.
 
-**Chứng minh kết thúc:** Vòng lặp tính tổng đầu có k lượt hữu hạn. Vòng trượt có n−k lượt hữu hạn. Có thể chọn đại lượng giảm `V = n - right` trong vòng trượt (trước mỗi lượt `right < n`), giảm 1 khi `right` tăng. Vì vậy thuật toán kết thúc.
+**Termination proof:** the initial sum loop runs `k` finite iterations. The sliding loop runs `n − k` finite iterations. We can pick the decreasing variant `V = n - right` in the sliding loop (before each iteration `right < n`), decreasing by `1` as `right` increases. Hence the algorithm terminates.
 
-Điểm quan trọng: bất biến **tổng cửa sổ** chỉ cho biết phép tính trượt đúng; bất biến **kết quả tốt nhất** mới chứng minh cách chọn đáp án đúng.
+Key point: the **window sum** invariant only establishes that the sliding arithmetic is right; the **best result** invariant proves the answer selection is right.
 
-## 5. Phân tích thời gian và bộ nhớ
+## 5. Time and Space Analysis
 
-Giả sử truy cập một phần tử mảng và phép cộng/trừ số nguyên có chi phí O(1):
+Assuming array access and integer addition/subtraction take O(1):
 
-| Phần việc | Số lần / chi phí |
+| Step | Count / cost |
 | --- | --- |
-| Kiểm tra k và n | O(1) |
-| Khởi tạo tổng cửa sổ đầu | O(k) |
-| Dịch từ cửa sổ đầu tới cuối | n − k lần, mỗi lần O(1) |
-| Cập nhật best | O(1) trong mỗi lần dịch |
-| **Tổng thời gian** | **O(k + (n-k)) = O(n)** |
-| **Bộ nhớ phụ khi chỉ trả best** | **O(1)** |
-| **Bộ nhớ nếu lưu tổng của mọi cửa sổ** | **O(n-k+1)** cho mảng kết quả |
+| Validate `k` and `n` | O(1) |
+| Initialize first window sum | O(k) |
+| Slide from first to last window | `n − k` times, O(1) each |
+| Update `best` | O(1) per slide |
+| **Total time** | **O(k + (n - k)) = O(n)** |
+| **Auxiliary space when returning only `best`** | **O(1)** |
+| **Space if storing sums of all windows** | **O(n - k + 1)** for the result array |
 
-Với n≥k≥1, thuật toán phải đọc mọi phần tử có thể ảnh hưởng đến kết quả, nên trong mô hình tổng quát việc quét O(n) là hợp lý. Một vòng lặp chỉ có O(n) lượt **chưa đủ** để khẳng định O(n) thời gian nếu trạng thái mỗi cửa sổ là cấu trúc cần tính lại bằng O(k) hoặc O(log k) thao tác. Phải phân tích **chi phí cập nhật** thực sự.
+With `n ≥ k ≥ 1`, the algorithm must read every element that can affect the result, so an O(n) scan is natural in the general model. A loop with O(n) iterations is **not enough** to claim O(n) time if each window's state requires O(k) or O(log k) recomputation. The actual **update cost** must be analyzed.
 
-Nếu dùng `long[]` hoặc trả danh sách các cửa sổ, không gian của **đầu ra** phải được tách khỏi **bộ nhớ phụ để vận hành**. Kỹ thuật tính tổng trượt chỉ cần một biến `long`, nhưng việc yêu cầu trả về mọi tổng buộc phải cấp phát n−k+1 ô.
+When returning `long[]` or a list of all windows, **output** space must be separated from **working auxiliary space**. Tracking a rolling sum needs only one `long` variable, whereas returning all sums requires allocating `n − k + 1` slots.
 
-### So sánh với prefix sum
+### Comparison with Prefix Sums
 
-**Mảng tổng tiền tố** (*prefix sums*) lưu `prefix[i] = a[0] + ... + a[i-1]`, nên tổng cửa sổ `[s, s+k)` bằng `prefix[s+k] - prefix[s]`. Tiền xử lý O(n), mỗi truy vấn tổng đoạn O(1), thêm bộ nhớ O(n).
+A **prefix sum** array stores `prefix[i] = a[0] + ... + a[i - 1]`, so the sum of window `[s, s + k)` is `prefix[s + k] - prefix[s]`. Preprocessing is O(n), each range sum query is O(1), and extra memory is O(n).
 
-- Với **một lần quét tất cả cửa sổ có cùng k**, rolling sum thường đơn giản hơn, chỉ O(1) bộ nhớ phụ.
-- Với **nhiều truy vấn tổng đoạn tùy ý** hoặc nhiều k khác nhau trên dãy không đổi, prefix sum có thể tiện lợi hơn.
-- Nếu dãy bị cập nhật phần tử liên tục, prefix sum tĩnh cần xử lý lại hoặc dùng cấu trúc dữ liệu hỗ trợ cập nhật/truy vấn như Fenwick tree hay segment tree. Đây là nhu cầu khác với việc trượt một cửa sổ cố định.
+- For **one pass over all windows of the same `k`**, a rolling sum is usually simpler with only O(1) auxiliary space.
+- For **many arbitrary range sum queries** or varying `k` values on a static sequence, prefix sums may be more convenient.
+- If the sequence receives frequent element updates, static prefix sums require recomputation or a dynamic update/query structure such as a Fenwick tree or segment tree. That is a different requirement from sliding a fixed window.
 
-## 6. Biến thể phổ biến vẫn giữ k cố định
+## 6. Common Variants That Keep `k` Fixed
 
-### 6.1 Tổng nhỏ nhất, trung bình và số cửa sổ thỏa ngưỡng
+### 6.1 Minimum Sum, Moving Average, and Counting Windows Above Threshold
 
-Từ `windowSum`:
+From `windowSum`:
 
-- **Tổng nhỏ nhất:** Khởi tạo `minSum` bằng tổng cửa sổ đầu, rồi cập nhật nếu `windowSum < minSum`.
-- **Trung bình trượt:** Trung bình cửa sổ bằng `windowSum / k`. Dùng chia số thực để không mất phần thập phân, ví dụ `(double) windowSum / k`.
-- **Đếm cửa sổ thỏa ngưỡng:** Sau mỗi lần có tổng, nếu `windowSum >= threshold` thì tăng bộ đếm. Kết quả đếm không cần lưu các tổng riêng lẻ.
-- **Phát hiện một cửa sổ thỏa điều kiện:** Có thể dừng sớm nếu chỉ yêu cầu tìm bất kỳ cửa sổ nào, nhưng điều kiện có thể không mang tính đơn điệu khi dãy có số âm.
+- **Minimum sum:** initialize `minSum` with the first window sum, and update whenever `windowSum < minSum`.
+- **Moving average:** window average equals `windowSum / k`. Use floating-point division so fractional parts are not lost, e.g., `(double) windowSum / k`.
+- **Counting windows meeting a threshold:** after obtaining each sum, if `windowSum >= threshold`, increment a counter. Counting does not require storing individual sums.
+- **Detecting one qualifying window:** can exit early if any single qualifying window suffices, though the condition may not be monotonic when the array contains negative numbers.
 
-Mỗi bài cần xác định rõ “đúng k phần tử”, điều kiện so sánh, và yêu cầu xử lý trường hợp bằng nhau.
+Each problem must specify "exactly `k` elements", the comparison operator, and equality handling.
 
-### 6.2 Số giá trị phân biệt trong mỗi cửa sổ
+### 6.2 Number of Distinct Values in Each Window
 
-Với dãy `[2,1,2,3,1]`, k=3, các cửa sổ:
+Given `[2, 1, 2, 3, 1]`, `k = 3`, the windows are:
 
 ```text
-[2,1,2] -> 2 giá trị phân biệt
-[1,2,3] -> 3 giá trị phân biệt
-[2,3,1] -> 3 giá trị phân biệt
+[2, 1, 2] -> 2 distinct values
+[1, 2, 3] -> 3 distinct values
+[2, 3, 1] -> 3 distinct values
 ```
 
-Không thể cập nhật **số lượng phần tử phân biệt** chỉ bằng trừ 1/cộng 1 đơn giản, vì giá trị rời cửa sổ có thể còn bản sao khác ở bên trong. Cần cấu trúc **bảng tần suất** (*frequency map*):
+We cannot update the **number of distinct elements** simply by subtracting `1`/adding `1`, because the value leaving the window may have another copy still inside. A **frequency map** is needed:
 
-1. Đếm tần suất k phần tử trong cửa sổ đầu.
-2. Khi trượt, giảm tần suất của phần tử rời; nếu về 0 thì xóa khỏi bảng.
-3. Tăng tần suất phần tử đi vào.
-4. Số khóa đang có tần suất dương chính là số giá trị phân biệt hiện tại.
+1. Count frequencies of the `k` elements in the first window.
+2. When sliding, decrement the leaving element's frequency; if it drops to `0`, remove it from the map.
+3. Increment the entering element's frequency.
+4. The number of keys with positive frequency is the current distinct count.
 
-Với `HashMap<Integer,Integer>`, chi phí cập nhật trung bình/kỳ vọng O(1) mỗi lượt, nên cả bài O(n) kỳ vọng, dùng O(min(k, U)) bộ nhớ cho bảng tần suất với U là số giá trị khác nhau có thể xuất hiện, cộng O(n−k+1) nếu phải trả về mọi số lượng. Các thao tác bảng băm không được bảo đảm O(1) tuyệt đối trong mọi trường hợp.
+With `HashMap<Integer, Integer>`, expected update cost is O(1) per step, making the whole problem O(n) expected time, using O(min(k, U)) space for the frequency map where `U` is the number of distinct possible values, plus O(n − k + 1) if returning all counts. Hash map operations do not carry an absolute worst-case O(1) guarantee across all inputs.
 
-### 6.3 Cực đại/cực tiểu trong từng cửa sổ
+### 6.3 Maximum/Minimum in Each Window
 
-Không thể dùng quy tắc “cực đại mới = cực đại cũ − phần tử cũ + phần tử mới”. Khi giá trị lớn nhất rời cửa sổ, phải tìm ứng viên lớn nhất còn lại.
+You cannot apply a rule like "new max = old max − old element + new element." When the maximum element leaves the window, the largest remaining candidate must be found.
 
-- Quét lại mỗi cửa sổ: O(nk) với cách trực tiếp.
-- Dùng **deque đơn điệu** chứa chỉ số ứng viên theo thứ tự giá trị giảm dần: tổng thời gian O(n) và bộ nhớ O(k), vì mỗi chỉ số được đưa vào và loại khỏi deque tối đa một lần.
-- Dùng cây cân bằng/multiset: thường O(n log k), đổi lại tiện hỗ trợ một số loại cập nhật/truy vấn.
+- Rescanning every window: O(nk) directly.
+- Using a **monotonic deque** holding candidate indices in decreasing order of value: O(n) total time and O(k) space, because each index enters and leaves the deque at most once.
+- Using a balanced tree/multiset: typically O(n log k), trading speed for support of other updates/queries.
 
-Đây vẫn là **cửa sổ có k phần tử**, nhưng **trạng thái cần giữ** và thuật toán cập nhật đã khác. “Sliding window O(n)” chỉ đúng khi cấu trúc và cách duy trì đại lượng đáp ứng độ phức tạp tương ứng.
+This is still a **window of `k` elements**, yet the **state maintained** and update algorithm differ. "O(n) sliding window" holds only when the structure and maintenance operations match that complexity.
 
-## 7. Chương trình Java 17+ hoàn chỉnh
+## 7. Complete Java 17+ Program
 
-Chương trình sau minh họa: tổng của tất cả cửa sổ k phần tử, cửa sổ có tổng lớn nhất kèm khoảng chỉ số, đếm số cửa sổ vượt ngưỡng, và số giá trị phân biệt mỗi cửa sổ. Dùng `long` cho tổng để tránh tràn khi cộng nhiều giá trị `int`; kết quả trung bình cần ép kiểu sang `double`. Tất cả phương thức thống nhất **chỉ nhận k từ 1 đến n**, vì bài toán không định nghĩa cửa sổ có độ dài 0 hoặc dài hơn dãy.
+The program below demonstrates: sums of all `k`-element windows, maximum-sum window with index range, counting windows above a threshold, and distinct counts per window. Sums use `long` to prevent overflow when adding many `int` values; average output casts to `double`. All methods consistently **accept only `k` from `1` to `n`**, because windows of length `0` or longer than the sequence are undefined here.
 
-Lưu toàn bộ thành tệp **`FixedSlidingWindow.java`**:
+Save the entire code to file **`FixedSlidingWindow.java`**:
 
 ```java
 import java.util.Arrays;
@@ -330,14 +330,14 @@ public class FixedSlidingWindow {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FixedSlidingWindow.java
 java FixedSlidingWindow
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 All sums: [4, 6, 5, 7, 4]
@@ -350,97 +350,97 @@ Tie earliest start: 0
 k equals n: [12]
 ```
 
-**Giải thích kết quả:** Có 5 cửa sổ độ dài 3 và các tổng lần lượt là 4, 6, 5, 7, 4. Tổng lớn nhất 7 ứng với đoạn nửa mở `[3,6)`, tức các phần tử `[4,-2,5]`. Ba cửa sổ có tổng ít nhất 5. Trung bình cửa sổ tốt nhất là 7/3, in hai chữ số thập phân thành 2.33. Dãy `[2,1,2,3,1]` cho lần lượt 2, 3, 3 giá trị phân biệt. Với toàn số âm, best **phải khởi tạo từ cửa sổ đầu**; khởi tạo bằng 0 sẽ cho kết quả sai.
+**Output explanation:** there are `5` windows of length `3` with sums `4, 6, 5, 7, 4`. The maximum sum `7` corresponds to the half-open range `[3, 6)`, i.e., `[4, -2, 5]`. Three windows have sum at least `5`. The best window's average is `7/3`, printed to two decimal places as `2.33`. Sequence `[2, 1, 2, 3, 1]` yields `2, 3, 3` distinct values respectively. With all negative numbers, `best` **must be initialized from the first window**; initializing to `0` would produce the wrong result.
 
-**Chi phí của từng phương thức:**
+**Cost per method:**
 
-- `maxSumWindow` và `countSumsAtLeast`: O(n) thời gian và O(1) bộ nhớ phụ.
-- `allWindowSums`: O(n) thời gian; O(n−k+1) bộ nhớ cho mảng kết quả.
-- `distinctCounts`: O(n) **kỳ vọng** khi thao tác bảng băm có thời gian kỳ vọng O(1); bảng tần suất O(k) trong trường hợp xấu nhất, cộng O(n−k+1) cho kết quả. Cụ thể số khóa của bảng không quá k; không tăng vô hạn vì khóa có tần suất 0 được xóa.
+- `maxSumWindow` and `countSumsAtLeast`: O(n) time and O(1) auxiliary space.
+- `allWindowSums`: O(n) time; O(n − k + 1) space for the result array.
+- `distinctCounts`: O(n) **expected** time when hash map operations are O(1) expected; frequency map uses O(k) worst-case space, plus O(n − k + 1) for the output. Specifically, the map holds at most `k` keys; it never grows unbounded because keys reaching frequency `0` are removed.
 
-Tệp dùng cấu trúc `record` có từ Java 16 nên **Java 17+** chạy được.
+The file uses `record` syntax introduced in Java 16, so **Java 17+** runs it cleanly.
 
-## 8. Trường hợp biên, lỗi chỉ số và lựa chọn hợp đồng API
+## 8. Edge Cases, Index Bugs, and API Contract Choices
 
-| Trường hợp | Kết quả hoặc cách xử lý hợp lý |
+| Case | Result or reasonable handling |
 | --- | --- |
-| `k = 1` | Có đúng n cửa sổ, mỗi cửa sổ là một phần tử; tổng lớn nhất bằng phần tử lớn nhất |
-| `k = n` | Có đúng một cửa sổ, tổng là tổng toàn dãy; vòng trượt không chạy |
-| `k = 0` | Không có cửa sổ độ dài dương; ví dụ này **ném IllegalArgumentException** |
-| `k > n` | Không có cửa sổ gồm k phần tử; ví dụ này **ném IllegalArgumentException** |
-| `k < 0` | Độ dài không hợp lệ; ví dụ này **ném IllegalArgumentException** |
-| Mảng rỗng `n = 0` | Với hợp đồng k ≥ 1, không có k hợp lệ; ví dụ từ chối |
-| Mảng null | Ví dụ từ chối bằng `IllegalArgumentException` |
-| Toàn số âm | Khởi tạo best từ cửa sổ đầu, không mặc định 0 |
-| Nhiều cửa sổ cùng tổng tốt nhất | Ví dụ giữ vị trí **sớm nhất** vì chỉ cập nhật khi tổng lớn hơn |
-| Tổng `int` có thể tràn | Dùng `long` cho biến cộng dồn và kết quả tổng |
-| Một phần tử đi ra có nhiều bản sao | Với bảng tần suất, chỉ xóa khóa khi bộ đếm về 0 |
+| `k = 1` | Exactly `n` windows, each a single element; max sum equals max element |
+| `k = n` | Exactly one window, sum equals total array sum; sliding loop does not run |
+| `k = 0` | No positive-length window; this example **throws `IllegalArgumentException`** |
+| `k > n` | No window of `k` elements exists; this example **throws `IllegalArgumentException`** |
+| `k < 0` | Invalid length; this example **throws `IllegalArgumentException`** |
+| Empty array `n = 0` | Under contract `k ≥ 1`, no valid `k` exists; example rejects |
+| Null array | Example rejects with `IllegalArgumentException` |
+| All negative numbers | Initialize `best` from the first window, do not default to `0` |
+| Multiple windows tie for best sum | Example keeps the **earliest** position because it updates only when strictly greater |
+| `int` sum can overflow | Use `long` for accumulator and sum outputs |
+| Leaving element has duplicate copies | With a frequency map, remove the key only when its count drops to `0` |
 
-**Cảnh báo off-by-one:** Với `right = k`, phần tử vào là `a[k]` và phần tử rời là `a[0]`; vị trí bắt đầu sau trượt bằng 1. Với `right = n-1`, cửa sổ cuối bắt đầu `n-k`. Vòng lặp chỉ chạy nếu `right < n`; nếu dùng `right <= n` sẽ truy cập vượt mảng.
+**Off-by-one warning:** at `right = k`, the entering element is `a[k]` and the leaving element is `a[0]`; the start position after sliding is `1`. At `right = n - 1`, the final window starts at `n - k`. The loop runs only while `right < n`; using `right <= n` goes out of bounds.
 
-**Không cấp phát lại đoạn con cho mỗi cửa sổ:** Việc dùng `Arrays.copyOfRange(a, start, start + k)` ở mọi lượt sao chép k phần tử và có thể đẩy thời gian cùng lượng cấp phát lên O(nk). Trượt cửa sổ cần **chỉ số và trạng thái cập nhật**, không cần tạo một mảng mới cho từng đoạn.
+**Do not reallocate a slice per window:** calling `Arrays.copyOfRange(a, start, start + k)` each iteration copies `k` elements and pushes time and allocation volume up to O(nk). Sliding a window needs **indices and an updated state**, not a fresh array for every segment.
 
-**Số học và độ chính xác:** Biến tổng kiểu `int` có thể tràn ngay khi cộng vài giá trị lớn; ví dụ tính tổng hai phần tử `Integer.MAX_VALUE` không vừa `int`. Với mảng `int[]` và kích thước mảng hợp lệ của Java, `long` đủ biểu diễn tổng nguyên của các phần tử; nếu dữ liệu là kiểu có độ chính xác hoặc độ lớn khác, chọn kiểu số tương ứng. Với trung bình, phép chia nguyên `sum / k` làm mất phần thập phân; ép sang `double` nếu chấp nhận kết quả gần đúng.
+**Arithmetic and precision:** an `int` sum can overflow even when summing just a few large values; e.g., the sum of two `Integer.MAX_VALUE` elements overflows `int`. For `int[]` arrays of valid Java lengths, `long` is sufficient to represent the integer sum of elements; if data uses types with different precision or magnitude, choose an appropriate numeric type. For averages, integer division `sum / k` truncates decimals; cast to `double` when floating-point approximation is acceptable.
 
-## 9. Phân biệt cửa sổ cố định và cửa sổ biến đổi
+## 9. Fixed Window vs. Variable Window
 
-Ví dụ: “Tìm **tổng lớn nhất của đúng k phần tử liên tiếp**” là cửa sổ cố định. “Tìm **đoạn ngắn nhất** có tổng ít nhất T” không xác định sẵn độ dài; đây có thể là cửa sổ thay đổi độ dài, với điều kiện riêng để dịch hai đầu.
+Example: "Find the **maximum sum of exactly `k` contiguous elements**" is a fixed window. "Find the **shortest subarray** with sum at least `T`" does not fix the length ahead of time; it can be a variable-size window with separate rules for advancing both ends.
 
-| Thuộc tính | Cửa sổ cố định | Cửa sổ biến đổi độ dài |
+| Property | Fixed window | Variable-size window |
 | --- | --- | --- |
-| Độ dài | Luôn đúng k | Phụ thuộc điều kiện bài toán |
-| Đầu trái/đầu phải | Cùng dịch 1 sau khi đủ k phần tử | Có thể tiến độc lập |
-| Công thức cập nhật tổng | Bỏ đúng một, thêm đúng một | Có thể thêm nhiều/bỏ nhiều theo điều kiện |
-| Ví dụ điển hình | Trung bình mọi k ngày, tổng lớn nhất k phần tử | Đoạn con ngắn nhất thỏa ngưỡng dưới giả định thích hợp |
-| Rủi ro lập luận | Sai biên, sai k, quên cửa sổ đầu | Độ đơn điệu, số âm, điều kiện thu hẹp |
+| Length | Always exactly `k` | Depends on problem condition |
+| Left/right endpoints | Advance together by `1` once `k` elements are reached | May advance independently |
+| Sum update formula | Drop one, add one | May add multiple or drop multiple per condition |
+| Typical examples | `k`-day moving average, max sum of `k` elements | Shortest subarray meeting threshold under valid assumptions |
+| Reasoning risks | Wrong bounds, wrong `k`, missing first window | Monotonicity, negative numbers, shrinking condition |
 
-Không nên dùng chiến lược “mở rộng tới khi đủ, rồi thu hẹp khi tổng đạt ngưỡng” cho mọi dãy có số âm mà không chứng minh tính đơn điệu. Ngược lại, cửa sổ độ dài k cố định **vẫn hoạt động chính xác với số âm**, bởi mỗi phép chuyển luôn là một phép cộng/trừ đại số.
+Do not blindly apply "expand until satisfied, then shrink while satisfied" to arrays with negative numbers without proving monotonicity. Conversely, a fixed-size window of length `k` **works accurately with negative numbers**, because every transition is simply an algebraic addition and subtraction.
 
-## 10. Những sai lầm thường gặp và cách sửa
+## 10. Common Pitfalls and How to Fix Them
 
-1. **Quên tính cửa sổ đầu:** Nếu chỉ cập nhật trong vòng `right = k .. n-1` mà không xét tổng khởi tạo, sẽ bỏ mất vị trí bắt đầu 0. Với k=n còn có thể không xét cửa sổ nào.
-2. **Trừ nhầm phần tử:** Với right là phần tử mới, phải trừ `a[right-k]`, không phải `a[right-k+1]`. Phần tử ở chỉ số `right-k+1` thuộc cửa sổ mới.
-3. **Cộng vượt biên:** Phần tử mới cuối cùng là `a[n-1]`. Kiểm tra `right < n` và `1 ≤ k ≤ n`.
-4. **Khởi tạo best bằng 0:** Sai với các tổng cửa sổ đều âm; dùng chính tổng cửa sổ đầu.
-5. **Nhầm giữa độ dài k và số cửa sổ:** Số cửa sổ là n−k+1, không phải n hoặc n−k.
-6. **Quên giữ quy tắc hòa:** Cập nhật bằng `>` giữ cửa sổ tối ưu đầu tiên; `>=` sẽ lấy cửa sổ xuất hiện sau cùng trong những cửa sổ bằng nhau.
-7. **Coi mọi thống kê đều cập nhật được trong O(1):** Tổng có phép cập nhật đơn giản; maximum per window cần cấu trúc khác nếu muốn nhanh.
-8. **Quên đầu ra cũng tốn bộ nhớ:** Trả một tổng tốt nhất dùng O(1) bộ nhớ phụ, nhưng trả n−k+1 tổng cần mảng kết quả.
-9. **Dùng giá trị `int` cho tổng lớn:** Có thể tràn dù từng phần tử đều là int hợp lệ; dùng long.
-10. **Xóa khóa tần suất quá sớm:** Với các phần tử trùng nhau, giá trị ra khỏi cửa sổ có thể vẫn xuất hiện ở vị trí khác; phải giảm bộ đếm trước, xóa khi bằng 0.
-11. **Không phân biệt “liên tiếp” và “chọn tùy ý”:** Sliding window chỉ xét các đoạn con liên tiếp; bài chọn k phần tử bất kỳ là một bài toán khác.
-12. **Không chứng minh trạng thái được duy trì:** Một đoạn mã chạy vài test nhỏ chưa bảo đảm đúng; bất biến tổng cửa sổ là cơ sở để tin công thức với mọi k hợp lệ.
+1. **Forgetting the first window:** updating only in the `right = k .. n - 1` loop without checking the initial sum skips index `0`. When `k = n`, no window would be checked at all.
+2. **Subtracting the wrong element:** when `right` is the new element, subtract `a[right - k]`, not `a[right - k + 1]`. Index `right - k + 1` belongs to the new window.
+3. **Reading past the end:** the last new element is `a[n - 1]`. Check `right < n` and `1 ≤ k ≤ n`.
+4. **Initializing `best` to `0`:** fails when all window sums are negative; use the first window's sum.
+5. **Confusing length `k` with number of windows:** there are `n − k + 1` windows, not `n` or `n − k`.
+6. **Ignoring tie-breaking rules:** updating with `>` keeps the first optimal window; `>=` keeps the last one among ties.
+7. **Assuming every statistic updates in O(1):** sum has a simple O(1) update; per-window maximum needs a different structure to stay fast.
+8. **Forgetting output takes space too:** returning one best sum uses O(1) auxiliary space, whereas returning `n − k + 1` sums requires an output array.
+9. **Using `int` for large sums:** can overflow even when every individual element is a valid `int`; use `long`.
+10. **Removing frequency keys too early:** with duplicates, a leaving value may still appear elsewhere inside the window; decrement first and delete only at `0`.
+11. **Not distinguishing "contiguous" from "arbitrary selection":** sliding window considers only contiguous subarrays; choosing any `k` elements is a different problem.
+12. **Not proving state maintenance:** code passing a few small tests is not a guarantee; the window sum invariant justifies the formula for all valid `k`.
 
-## 11. Bài tập tự kiểm tra có đáp án
+## 11. Self-Check Exercises with Answers
 
-**Bài 1.** Cho `a = [1, 4, -3, 2, 6]` và k = 2. Liệt kê mọi tổng cửa sổ, tổng lớn nhất và vị trí bắt đầu (đếm từ 0).
+**Exercise 1.** Given `a = [1, 4, -3, 2, 6]` and `k = 2`, list all window sums, the maximum sum, and its starting index (0-based).
 
-**Đáp án:** Các cửa sổ có tổng `5, 1, -1, 8`. Tổng lớn nhất **8**, từ vị trí **3**, tương ứng đoạn `[2, 6]`.
+**Answer:** the windows have sums `5, 1, -1, 8`. Maximum sum is **8**, starting at index **3**, corresponding to `[2, 6]`.
 
-**Bài 2.** Với n=12, k=5, có bao nhiêu cửa sổ và bao nhiêu lần trượt sau khi tính cửa sổ đầu?
+**Exercise 2.** For `n = 12`, `k = 5`, how many windows exist and how many slides occur after computing the first window?
 
-**Đáp án:** Có `12−5+1 = 8` cửa sổ; sau khởi tạo có `12−5 = 7` lần trượt.
+**Answer:** there are `12 − 5 + 1 = 8` windows; after initialization there are `12 − 5 = 7` slides.
 
-**Bài 3.** Vì sao khi có số âm, tổng cửa sổ sau khi trượt có thể tăng hoặc giảm, nhưng thuật toán vẫn đúng?
+**Exercise 3.** Why does the sliding algorithm remain correct with negative numbers even though the window sum can rise or fall?
 
-**Đáp án:** Bản chất thuật toán là thay đúng phần tử ra/vào: `S(s+1)=S(s)-a[s]+a[s+k]`. Công thức không dựa vào dấu của số hạng, nên luôn cho tổng của cửa sổ mới.
+**Answer:** the algorithm essentially swaps the exact leaving and entering elements: `S(s + 1) = S(s) - a[s] + a[s + k]`. The formula does not depend on element signs, so it always yields the new window's sum.
 
-**Bài 4.** Xét `a = [-10, -3, -5]`, k=2. Nếu khởi tạo `best = 0` thì lỗi gì xảy ra?
+**Exercise 4.** Consider `a = [-10, -3, -5]`, `k = 2`. What error happens if `best = 0` is initialized?
 
-**Đáp án:** Các tổng thực tế là `-13` và `-8`; cực đại đúng là **-8** tại vị trí 1. Khởi tạo bằng 0 trả sai vì 0 không phải tổng của bất kỳ cửa sổ hợp lệ nào.
+**Answer:** actual sums are `-13` and `-8`; the true maximum is **-8** at index `1`. Initializing to `0` returns the wrong answer because `0` is not the sum of any valid window.
 
-**Bài 5.** Với `a = [4, 4, 1, 4]`, k=2, vì sao bảng tần suất cần đếm chứ không chỉ dùng một tập hợp rồi xóa phần tử ra?
+**Exercise 5.** For `a = [4, 4, 1, 4]`, `k = 2`, why does distinct-value tracking require counting frequencies rather than keeping a set and deleting the leaving element?
 
-**Đáp án:** Cửa sổ đầu `[4,4]` chứa hai bản sao 4. Khi trượt thành `[4,1]`, một số 4 rời đi nhưng vẫn còn một số 4 trong cửa sổ. Xóa 4 khỏi tập hợp ngay khi thấy phần tử rời sẽ làm mất thông tin về bản sao còn lại; bảng tần suất giảm 2 xuống 1 nên vẫn giữ khóa 4.
+**Answer:** the first window `[4, 4]` has two copies of `4`. Sliding to `[4, 1]` removes one `4` while another `4` remains inside. Deleting `4` from a set upon seeing a leaving `4` loses information about the remaining copy; a frequency map decrements `2` to `1` and keeps key `4`.
 
-**Bài 6.** Cần trả về **tổng của mọi cửa sổ** trong mảng lớn. Vì sao thuật toán có thể dùng O(n) thời gian nhưng O(n−k+1) bộ nhớ?
+**Exercise 6.** When required to return **the sum of every window** on a large array, why can an algorithm take O(n) time yet O(n − k + 1) space?
 
-**Đáp án:** Mỗi cửa sổ kế tiếp chỉ cần O(1) phép tính, nhưng có n−k+1 kết quả phải giữ. Phần bộ nhớ cho kết quả không thể tính là O(1) nếu yêu cầu trả về toàn bộ mảng tổng.
+**Answer:** each subsequent window needs only O(1) operations, yet `n − k + 1` results must be retained. Result storage cannot be counted as O(1) if the entire array of sums must be returned.
 
-**Bài 7.** Cửa sổ cực đại theo phần tử (không phải tổng) có thể cập nhật bằng công thức trừ/cộng tổng không?
+**Exercise 7.** Can per-window maximum element (not sum) be updated with the subtract/add sum formula?
 
-**Đáp án:** Không. Khi phần tử cực đại rời cửa sổ, phải biết phần tử lớn kế tiếp còn lại. Một deque đơn điệu giúp giải quyết tất cả cực đại cửa sổ độ dài k trong O(n) thời gian, O(k) bộ nhớ.
+**Answer:** No. When the maximum element leaves the window, you must know the next largest remaining element. A monotonic deque solves all length-`k` window maxima in O(n) time and O(k) space.
 
-## Ghi nhớ
+## Key Takeaways
 
-Cửa sổ trượt độ dài cố định luôn xét **đúng k phần tử liên tiếp**. Tính cửa sổ đầu, sau đó dịch từng bước bằng quy tắc **“trừ giá trị đi ra, cộng giá trị đi vào”** khi thống kê có thể cập nhật như tổng; ghi nhận kết quả ở cả cửa sổ đầu và các cửa sổ sau. Chỉ số đúng, xử lý k hợp lệ, bất biến tổng, cách khởi tạo best và phân tích bộ nhớ đầu ra là những điểm quyết định để có lời giải vừa đúng vừa hiệu quả.
+A fixed-size sliding window always examines **exactly `k` contiguous elements**. Compute the first window, then step forward using **"subtract outgoing value, add incoming value"** for updatable statistics like sum; record results for both the first window and all subsequent windows. Accurate indexing, handling invalid `k`, the sum invariant, proper `best` initialization, and separating output space are what make a solution both correct and efficient.

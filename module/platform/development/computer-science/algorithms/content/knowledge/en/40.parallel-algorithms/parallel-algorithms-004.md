@@ -1,37 +1,37 @@
-# Tổng tiền tố song song (parallel scan)
+# Parallel Prefix Sum (Parallel Scan)
 
-**Parallel scan** là phép biến đổi một dãy thành các **tổng tích lũy theo tiền tố**, nhưng phân phối phép tính lên nhiều luồng xử lý thay vì buộc một luồng cộng tuần tự từ đầu đến cuối. Đây là một **parallel primitive** quan trọng: ngoài tổng tiền tố, cùng mẫu thuật toán được dùng cho stream compaction, radix sort, dựng chỉ mục, xử lý vector, phân đoạn dữ liệu và nhiều phép tổng hợp song song trên CPU/GPU.
+**Parallel scan** transforms a sequence into its **cumulative prefix sums**, distributing the computation across multiple execution threads rather than forcing one thread to sum sequentially from start to finish. It is a foundational **parallel primitive**: beyond prefix sums, the same algorithmic pattern powers stream compaction, radix sort, index construction, vector processing, data segmentation, and many parallel aggregations on CPU and GPU.
 
-Điểm cốt lõi: tổng tiền tố tuần tự có **O(n) công việc (work)** nhưng cũng có chuỗi phụ thuộc dài O(n) nếu trực tiếp cập nhật từng phần tử. Thuật toán song song tổ chức phép tính thành **cây và nhiều pha đồng bộ**, nhằm rút ngắn **đường phụ thuộc dài nhất (span/depth)** xuống **O(log n)**, đôi khi phải đánh đổi thêm work.
+The core idea: sequential prefix sum requires **O(n) work** yet also has an O(n)-length dependency chain if each element is updated directly in order. Parallel algorithms organize the computation into **trees and synchronized phases** to shorten the **longest dependency path (span/depth)** to **O(log n)**, sometimes trading off extra work.
 
-Bài thuộc nhóm **Thuật toán song song**, làm rõ:
+This lesson belongs to the **Parallel Algorithms** group and clarifies:
 
-- **Inclusive scan** khác **exclusive scan** thế nào.
-- Phép toán kết hợp (associative operator) và phần tử đơn vị (identity) là điều kiện cần cho scan tổng quát.
-- **Hillis–Steele** (còn thường thấy dưới dạng kiểu Kogge–Stone) có O(n log n) work, O(log n) span với bộ đệm riêng từng pha.
-- **Blelloch scan** theo **upsweep/downsweep** có O(n) work và O(log n) span trong mô hình song song lý tưởng.
-- **Blocked scan** thực dụng trên CPU: scan cục bộ song song, scan các tổng khối, cộng offset.
-- API **Arrays.parallelPrefix** của Java 17, cách tổ chức đồng bộ để tránh race và lý do bài nhỏ có thể chạy chậm hơn tuần tự.
-- Ứng dụng: truy vấn tổng đoạn tĩnh, stream compaction, segmented scan, prefix cho mảng 2D và chuẩn bị dữ liệu trên GPU.
-- Chương trình **Java 17+ độc lập**, ví dụ đầu ra, kiểm chứng bằng oracle tuần tự và kiểm thử ngẫu nhiên.
+- How **inclusive scan** differs from **exclusive scan**.
+- Why an associative operator and an identity element are required for general scan.
+- How **Hillis–Steele** (also seen in Kogge–Stone-style patterns) achieves O(n log n) work and O(log n) span using separate per-phase buffers.
+- How **Blelloch scan** via **upsweep/downsweep** achieves O(n) work and O(log n) span in the ideal parallel model.
+- Practical **blocked scan** on CPUs: parallel local scans, scanning block totals, and adding offsets.
+- Java 17's **`Arrays.parallelPrefix`** API, synchronization layout to prevent races, and why small arrays may run slower than sequential code.
+- Applications: static range-sum queries, stream compaction, segmented scan, 2D array prefix sums, and GPU data preparation.
+- A standalone **Java 17+ program**, sample output, verification against a sequential oracle, and randomized checks.
 
-Các minh họa chính dùng mảng **int[]** và tính tổng bằng **long** để tránh tràn int. Phân tích work/span giả sử phép cộng word có chi phí O(1); thời gian chạy Java thực tế còn phụ thuộc lập lịch, độ lớn mảng, băng thông bộ nhớ và số lõi.
+Main demonstrations use **`int[]`** arrays and compute sums in **`long`** to prevent `int` overflow. Work/span analysis assumes word addition costs O(1); actual Java runtime still depends on scheduling, array size, memory bandwidth, and core count.
 
-## 1. Nhắc lại tổng tiền tố tuần tự
+## 1. Review of Sequential Prefix Sum
 
-Cho dãy:
+Given sequence:
 
 **a=[a₀,a₁,...,aₙ₋₁]**.
 
-Định nghĩa tổng tiền tố **bao gồm phần tử hiện tại (inclusive)**:
+Definition of **inclusive** prefix sum:
 
-**S[i]=Σ_{j=0}^{i} a[j]**, với 0≤i<n.
+**S[i]=Σ_{j=0}^{i} a[j]**, for 0≤i<n.
 
-Định nghĩa tổng tiền tố **không bao gồm phần tử hiện tại (exclusive)**:
+Definition of **exclusive** prefix sum:
 
-**E[i]=Σ_{j=0}^{i−1} a[j]**, với 0≤i<n và E[0]=0.
+**E[i]=Σ_{j=0}^{i−1} a[j]**, for 0≤i<n with E[0]=0.
 
-Với dãy:
+For sequence:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
@@ -43,21 +43,21 @@ Exclusive E:
     [0, 3, 1, 6, 13, 13]
 ~~~
 
-Nếu muốn một mảng prefix quen thuộc để truy vấn đoạn nửa mở, có thể tạo P độ dài n+1:
+To obtain the familiar prefix array of length n+1 for half-open range queries, construct P:
 
-**P[0]=0** và **P[i+1]=S[i]**.
+**P[0]=0** and **P[i+1]=S[i]**.
 
-Vậy:
+Thus:
 
 ~~~text
 P = [0, 3, 1, 6, 13, 13, 9]
 ~~~
 
-Với 0≤l≤r≤n:
+For 0≤l≤r≤n:
 
 **sum[l,r)=P[r]−P[l]**.
 
-### Thuật toán tuần tự
+### Sequential Algorithm
 
 ~~~text
 P[0] = 0
@@ -65,105 +65,105 @@ for i from 0 to n-1:
     P[i+1] = P[i] + a[i]
 ~~~
 
-Tổng cộng n phép cộng, nên **work Θ(n)**. Nhưng vì P[i+1] phụ thuộc P[i], nếu dùng đúng vòng lặp này thì **span Θ(n)**. Để chạy song song hiệu quả, cần một **sơ đồ phụ thuộc khác**, không phải đơn giản thêm nhiều threads quanh vòng lặp phụ thuộc.
+There are n additions in total, so **work is Θ(n)**. However, because P[i+1] depends on P[i], running this exact loop gives **span Θ(n)**. Effective parallelization requires a **different dependency graph**, not merely wrapping multiple threads around a dependent loop.
 
-## 2. Điều kiện toán học: monoid
+## 2. Mathematical Requirement: Monoid
 
-Scan không chỉ dành cho phép cộng. Xét một tập giá trị và toán tử nhị phân:
+Scan is not limited to addition. Consider a set of values and a binary operator:
 
 **x ⊕ y**.
 
-Muốn dùng các thuật toán scan dạng cây một cách tổng quát, ta cần:
+To apply tree-based scan algorithms generally, we need:
 
-**Tính kết hợp (associativity):**
+**Associativity:**
 
 **(a⊕b)⊕c = a⊕(b⊕c)**.
 
-**Phần tử đơn vị e (identity):**
+**Identity element e:**
 
 **e⊕a=a⊕e=a**.
 
-Một tập cùng toán tử có hai tính chất ấy gọi là **monoid**.
+A set equipped with an operator satisfying both properties is a **monoid**.
 
-Ví dụ:
+Examples:
 
-| Phép toán | Identity | Có thể scan dạng cây? |
+| Operation | Identity | Tree-scannable? |
 | --- | --- | --- |
-| Tổng số nguyên | 0 | Có |
-| Tích số nguyên trong miền được quy định | 1 | Có |
-| XOR bitwise | 0 | Có |
-| OR bitwise | 0 | Có |
-| Min trên miền có +∞ | +∞ | Có |
-| Max trên miền có −∞ | −∞ | Có |
-| Nối chuỗi theo thứ tự | Chuỗi rỗng | Có, nhưng phải giữ thứ tự |
+| Integer addition | 0 | Yes |
+| Integer multiplication in a specified domain | 1 | Yes |
+| Bitwise XOR | 0 | Yes |
+| Bitwise OR | 0 | Yes |
+| Min on a domain with +∞ | +∞ | Yes |
+| Max on a domain with −∞ | −∞ | Yes |
+| Ordered string concatenation | Empty string | Yes, while preserving order |
 
-**Không yêu cầu tính giao hoán.** Nối chuỗi nói chung có a⊕b khác b⊕a, nhưng vẫn kết hợp. Vì thế thuật toán scan phải giữ đúng **thứ tự trái trước phải** khi gộp các đoạn.
+**Commutativity is not required.** String concatenation generally has a⊕b different from b⊕a, yet remains associative. Scan algorithms must therefore preserve **left-before-right order** when combining segments.
 
-### Vì sao không dùng mọi phép toán?
+### Why Not Every Operator?
 
-Phép trừ và phép chia không có tính kết hợp chung. Với chúng, đổi cách đặt ngoặc sẽ đổi kết quả; một parallel reduction hình cây không thể tự động thay thế phép tính tuần tự mà vẫn giữ cùng semantics.
+Subtraction and division are not associative in general. Changing parentheses changes their results; a tree-based parallel computation cannot automatically replace sequential evaluation while keeping identical semantics.
 
-### Số thực dấu phẩy động
+### Floating-Point Numbers
 
-Phép cộng float/double không kết hợp **một cách chính xác về mặt bit** do làm tròn:
+`float`/`double` addition is not **bit-exact** associative due to rounding:
 
-**(a+b)+c** có thể khác **a+(b+c)**.
+**(a+b)+c** can differ from **a+(b+c)**.
 
-Vì vậy một parallel scan số thực có thể có sai khác làm tròn so với cộng tuần tự. Cần quy định tolerance, thứ tự cố định khi muốn reproducibility, hoặc sử dụng kỹ thuật tăng ổn định số học; không tuyên bố kết quả floating-point luôn bitwise giống nhau.
+Thus a parallel floating-point scan may show rounding differences compared with sequential summation. Specify a tolerance, enforce a fixed evaluation order when reproducibility is required, or use numerically more stable techniques; never claim floating-point results are always bitwise identical.
 
-## 3. Work, span và speedup
+## 3. Work, Span, and Speedup
 
-Để đánh giá thuật toán song song, dùng ít nhất ba khái niệm:
+To evaluate parallel algorithms, use at least three metrics:
 
-**Work W(n):** tổng số thao tác được thực hiện bởi tất cả worker.
+**Work W(n):** total operations executed across all workers.
 
-**Span S(n):** độ dài đường phụ thuộc dài nhất nếu có đủ bộ xử lý và thao tác cơ bản đồng thời hoàn hảo.
+**Span S(n):** length of the longest dependency path given sufficient processors and ideally concurrent primitive operations.
 
-**Thời gian T_p(n):** thời gian chạy với p bộ xử lý thực tế.
+**Execution time T_p(n):** execution time with p actual processors.
 
-Một lower bound phổ biến:
+A standard lower bound:
 
 **T_p(n)≥max(W(n)/p,S(n))**,
 
-nếu bỏ qua các hằng số và overhead đặc thù.
+ignoring constant factors and implementation-specific overhead.
 
-### Ví dụ
+### Examples
 
-- Vòng lặp prefix tuần tự: W=Θ(n), S=Θ(n).
-- Hillis–Steele: W=Θ(n log n), S=Θ(log n) trong mô hình ideal parallel rounds.
+- Sequential prefix loop: W=Θ(n), S=Θ(n).
+- Hillis–Steele: W=Θ(n log n), S=Θ(log n) in the ideal parallel-rounds model.
 - Blelloch: W=Θ(n), S=Θ(log n).
-- Blocked scan với p khối và scan tổng khối **tuần tự**: W=Θ(n+p), span/critical time ở mô hình p workers khoảng **O(n/p+p)**.
+- Blocked scan with p blocks and **sequential** scan of block totals: W=Θ(n+p), span/critical time in the p-worker model roughly **O(n/p+p)**.
 
-### Vì sao cần cả W và S?
+### Why Track Both W and S?
 
-Một thuật toán có span ngắn nhưng dùng n log n work có thể kém trên máy ít lõi hoặc dataset khổng lồ. Một thuật toán work-efficient có thể tốt hơn về tổng tài nguyên nhưng vẫn bị overhead đồng bộ làm chậm ở kích thước nhỏ.
+An algorithm with short span that performs n log n work can perform poorly on machines with few cores or massive datasets. A work-efficient algorithm saves total resources yet can still be slowed down on small inputs by synchronization overhead.
 
-**Speedup(p)=T_1/T_p** không được bảo đảm bằng p. Memory bandwidth, synchronization và số thread thực có thể là nút cổ chai.
+**Speedup(p)=T_1/T_p** is not guaranteed to equal p. Memory bandwidth, synchronization, and physical core counts can become bottlenecks.
 
-## 4. Hillis–Steele: cộng theo khoảng cách gấp đôi
+## 4. Hillis–Steele: Doubling-Stride Addition
 
-Hillis–Steele xây inclusive scan theo **các pha**. Ở pha thứ d, mỗi phần tử cộng thêm giá trị cách nó **2^d** vị trí về bên trái, nếu tồn tại.
+Hillis–Steele builds an inclusive scan in **phases**. In phase d, each element adds the value **2^d** positions to its left, if one exists.
 
-Gọi X^(0)[i]=a[i]. Với offset=1,2,4,8,...:
+Let X^(0)[i]=a[i]. For offset=1, 2, 4, 8, ...:
 
-**X_new[i] = X_old[i]** nếu i<offset.
+**X_new[i] = X_old[i]** if i<offset.
 
-**X_new[i] = X_old[i−offset] + X_old[i]** nếu i≥offset.
+**X_new[i] = X_old[i−offset] + X_old[i]** if i≥offset.
 
-Sau ceil(log₂ n) pha, X là inclusive scan.
+After ceil(log₂ n) phases, X holds the inclusive scan.
 
-### Vì sao tăng offset gấp đôi?
+### Why Double the Offset?
 
-- Sau offset=1, mỗi phần tử tổng hợp tối đa 2 phần tử gần nhất.
-- Sau offset=2, mỗi phần tử tổng hợp tối đa 4 phần tử gần nhất.
-- Sau offset=4, mỗi phần tử tổng hợp tối đa 8 phần tử gần nhất.
-- Tiếp tục tới khi phạm vi che phủ đủ n phần tử.
+- After offset=1, each element aggregates at most its 2 nearest elements.
+- After offset=2, each element aggregates at most its 4 nearest elements.
+- After offset=4, each element aggregates at most its 8 nearest elements.
+- Repeat until the span covers all n elements.
 
-Cách này biến chuỗi phụ thuộc dài thành **logarithmic number of globally synchronized stages**.
+This converts a linear dependency chain into a **logarithmic number of globally synchronized stages**.
 
-## 5. Ví dụ từng pha Hillis–Steele
+## 5. Step-by-Step Hillis–Steele Example
 
-Với dãy sáu phần tử:
+With a six-element sequence:
 
 ~~~text
 Initial:
@@ -179,100 +179,100 @@ Offset 4:
 [3, 1, 6, 13, 13, 9]
 ~~~
 
-Sau offset 4, ta được inclusive scan đúng:
+After offset 4, we obtain the exact inclusive scan:
 
 **[3,1,6,13,13,9]**.
 
-Ví dụ ở phần tử cuối:
+Tracing the last element:
 
-- Sau offset 1, −4 chưa cộng được giá trị xa hơn một vị trí.
-- Sau offset 2, nó đã cộng ảnh hưởng từ một nhóm gồm tối đa 4 phần tử.
-- Sau offset 4, nó cộng nốt nhóm đầu dãy và đạt tổng 9.
+- After offset 1, −4 has not yet incorporated values further left than one step.
+- After offset 2, it has accumulated contributions from a group of up to 4 elements.
+- After offset 4, it incorporates the head of the sequence and reaches 9.
 
-### Quan trọng: luôn đọc dữ liệu của pha trước
+### Crucial Rule: Always Read from the Previous Phase
 
-Trong mỗi pha, các phép cộng phải cùng đọc **X_old**, không dùng giá trị vừa bị một thread khác sửa trong chính pha ấy.
+Within each phase, every addition must read **X_old**, never a value freshly overwritten by another thread in the same phase.
 
-Nếu cập nhật in-place tùy tiện và cho các thread chạy tự do, kết quả phụ thuộc thứ tự chạy, có thể không còn là Hillis–Steele hợp lệ.
+Updating in-place freely without synchronization yields schedule-dependent results and ceases to be a valid Hillis–Steele scan.
 
-Mã Java dùng **hai mảng old/new mỗi pha** và một rào đồng bộ khi terminal operation của parallel stream kết thúc.
+The Java code allocates **two arrays (old/next) per phase** and relies on the synchronization barrier at the end of the parallel stream terminal operation.
 
-## 6. Chi phí Hillis–Steele
+## 6. Cost of Hillis–Steele
 
-Với n là lũy thừa của hai, tại offset=2^d có khoảng:
+When n is a power of two, at offset=2^d there are:
 
-**n−2^d phép cộng**.
+**n−2^d additions**.
 
-Tổng các pha:
+Summed across all phases:
 
 **Σ_{d=0}^{log₂n−1}(n−2^d) = nlog₂n−(n−1)**.
 
-Với n=8:
+For n=8:
 
-- Offset 1: 7 phép cộng.
-- Offset 2: 6 phép cộng.
-- Offset 4: 4 phép cộng.
-- Tổng: **17 phép cộng**, ngoài các phép copy.
+- Offset 1: 7 additions.
+- Offset 2: 6 additions.
+- Offset 4: 4 additions.
+- Total: **17 additions**, excluding copies.
 
-Vì thế:
+Hence:
 
 **Work W(n)=Θ(n log n)**.
 
-Các phép toán trong cùng một pha độc lập về dữ liệu cũ; có khoảng log n pha phụ thuộc nối tiếp:
+Operations within a single phase depend only on prior-phase data, and there are roughly log n sequential phases:
 
 **Span S(n)=Θ(log n)**
 
-trong mô hình đủ processors, mỗi thao tác O(1).
+given sufficient processors and O(1) operations.
 
-### Khi nào cách này vẫn hữu ích?
+### When Is This Useful?
 
-- Mô tả đơn giản, dễ kiểm chứng.
-- Hợp với một số mô hình SIMD/GPU khi chi phí đồng bộ giữa phases và truy cập memory phù hợp.
-- Có thể nhanh cho kích thước dữ liệu vừa phải và kiến trúc cụ thể.
+- Simple to describe and verify.
+- Fits certain SIMD/GPU execution models where inter-phase barriers and memory access patterns align well.
+- Can be fast on moderate dataset sizes and specific architectures.
 
-Nhưng vì work không tối ưu, nó thường không phải phương án đầu tiên khi tối ưu tổng throughput cho dữ liệu lớn.
+However, because its work is suboptimal, it is rarely the first choice when optimizing total throughput on large datasets.
 
-## 7. Blelloch scan: hai lượt trên cây
+## 7. Blelloch Scan: Two Passes Over a Tree
 
-**Blelloch scan** tổ chức phép tính trên cây nhị phân cân bằng với hai pha:
+**Blelloch scan** structures the computation on a balanced binary tree in two phases:
 
-1. **Upsweep (reduce):** từ lá lên gốc, mỗi node chứa tổng của một đoạn con.
-2. **Downsweep:** từ gốc xuống lá, phân phối cho mỗi node lượng tổng đứng **trước** đoạn con ấy.
+1. **Upsweep (reduce):** from leaves to root, each node stores the sum of a subrange.
+2. **Downsweep:** from root to leaves, propagate to each node the sum of everything strictly **preceding** its subrange.
 
-Kết quả downsweep tại lá là **exclusive scan**. Inclusive có thể nhận được bằng:
+The downsweep result at the leaves is the **exclusive scan**. The inclusive scan follows via:
 
 **S[i]=E[i]+a[i]**,
 
-hoặc tạo mảng prefix P độ dài n+1 theo:
+or build the length-(n+1) prefix array P directly via:
 
-**P[i]=E[i]** với 0≤i<n,
+**P[i]=E[i]** for 0≤i<n,
 
-và **P[n]=E[n−1]+a[n−1]** nếu n>0.
+and **P[n]=E[n−1]+a[n−1]** when n>0.
 
-### Đệm đến lũy thừa hai
+### Padding to a Power of Two
 
-Để giải thích chỉ số cây bằng mảng dễ hơn, đặt:
+To simplify array-based tree indexing, let:
 
 **m=2^{ceil(log₂ max(1,n))}**.
 
-Sao chép n phần tử vào mảng dài m; phần tử còn lại gán **identity=0**.
+Copy the n elements into an array of length m; assign **identity=0** to the remaining slots.
 
-Padding bằng 0 không đổi tổng các phần tử thật.
+Zero padding does not alter the sums of the real elements.
 
-Với n=6, m=8:
+For n=6, m=8:
 
 ~~~text
 Original: [3, -2, 5, 7, 0, -4]
 Padded:   [3, -2, 5, 7, 0, -4, 0, 0]
 ~~~
 
-Vì **n≤m<2n** với n>0, padding không làm độ phức tạp vượt bậc O(n).
+Since **n≤m<2n** for n>0, padding keeps complexity within O(n).
 
-## 8. Upsweep: tích lũy theo các nhánh
+## 8. Upsweep: Accumulating Subtrees
 
-Ở mức đầu tiên, cộng từng cặp lá. Ở mức tiếp theo, cộng kết quả của hai đoạn dài 2. Sau đó là các đoạn dài 4,8,...
+At the first level, pair adjacent leaves. At the next level, combine pairs of length-2 segments. Continue with lengths 4, 8, ...
 
-Với n=8 và m=8:
+For n=8 and m=8:
 
 ~~~text
 for halfSpan = 1, 2, 4:
@@ -284,27 +284,27 @@ for halfSpan = 1, 2, 4:
         tree[right] += tree[left]
 ~~~
 
-Các right nodes ở cùng một mức thuộc **những đoạn không giao nhau**, nên cập nhật được song song mà không tranh ghi.
+The `right` nodes at any single level belong to **disjoint segments**, so they can update in parallel without write conflicts.
 
-Sau tất cả các mức, **tree[m−1]** là tổng toàn bộ dãy đã padding.
+After all levels, **tree[m−1]** holds the sum of the entire padded sequence.
 
-### Chứng minh bằng quy nạp trên độ dài nhóm
+### Proof by Induction on Group Length
 
-- Ban đầu, mỗi lá đại diện đúng một phần tử.
-- Nếu hai đoạn con trái/phải mỗi đoạn có tổng đúng, phép cộng ở node cha cho tổng toàn đoạn ghép.
-- Sau log₂m mức, root chứa tổng của tất cả m phần tử.
+- Initially, every leaf represents a single element.
+- If left and right sub-segments hold accurate sums, adding them into the parent node yields the sum of the combined segment.
+- After log₂m levels, the root contains the sum of all m elements.
 
-Với phép toán không giao hoán, thứ tự phải là **left ⊕ right**, không tùy tiện đảo vị trí.
+For non-commutative operators, the order must be **left ⊕ right**, never reversed.
 
-## 9. Downsweep: mang tổng từ trái sang phải
+## 9. Downsweep: Propagating Left Sums Rightward
 
-Sau upsweep, đặt:
+After upsweep, set:
 
 **tree[m−1]=0**,
 
-vì tổng **trước toàn bộ dãy** là identity.
+because the sum **preceding the entire sequence** is the identity.
 
-Đi từ nhóm lớn xuống nhóm nhỏ:
+Proceed from large groups down to small groups:
 
 ~~~text
 for halfSpan = m/2, m/4, ..., 1:
@@ -319,16 +319,16 @@ for halfSpan = m/2, m/4, ..., 1:
         tree[right] = tree[right] + t
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Node bên trái nhận tổng đứng **trước cả nhóm**.
-- Node bên phải nhận tổng đứng trước cả nhóm **cộng tổng đoạn con trái**.
+- The left child receives the prefix sum **preceding the entire group**.
+- The right child receives the prefix preceding the group **plus the left sub-segment's sum**.
 
-Khi tới lá i, giá trị tại lá là tổng tất cả phần tử đứng trước a[i], tức **E[i]**.
+Upon reaching leaf i, its value is the sum of all elements before a[i], namely **E[i]**.
 
-### Ví dụ
+### Example
 
-Với [3,−2,5,7,0,−4] được padding lên 8:
+For `[3,−2,5,7,0,−4]` padded to 8:
 
 ~~~text
 Exclusive for padded 8 leaves:
@@ -341,88 +341,88 @@ Full prefix P of length n+1:
 [0, 3, 1, 6, 13, 13, 9]
 ~~~
 
-Các số 0 padding **không đại diện phần tử đầu vào mới**; loại chúng khỏi kết quả cuối.
+The padded zeros **do not represent new input elements**; discard them from the final output.
 
-## 10. Chứng minh work/span của Blelloch
+## 10. Work/Span Proof for Blelloch
 
-Cây đủ m lá có **m−1 node trong**.
+A complete tree with m leaves has **m−1 internal nodes**.
 
-**Upsweep** thực hiện một phép gộp ở mỗi node trong:
+**Upsweep** executes one combine per internal node:
 
-**m−1 phép kết hợp**.
+**m−1 combines**.
 
-**Downsweep** xử lý mỗi node trong một lần, với một phép gộp và một số phép gán:
+**Downsweep** visits each internal node once, doing one combine and assignments:
 
-**m−1 bước xử lý node**.
+**m−1 node updates**.
 
-Do m<2n khi n>0:
+Since m<2n for n>0:
 
 **Work = Θ(m)=Θ(n)**.
 
-Chiều cao cây:
+Tree height:
 
 **log₂m=Θ(log n)**.
 
-Upsweep đi lên log₂m mức; downsweep đi xuống log₂m mức. Từng mức có thể chạy các nhóm song song nên:
+Upsweep climbs log₂m levels; downsweep descends log₂m levels. Groups at each level run in parallel, giving:
 
 **Span = Θ(log n)**
 
-trong mô hình ideal PRAM không tính chi phí scheduling/memory barriers.
+in an ideal PRAM model ignoring scheduling and memory-barrier costs.
 
-### Khác biệt quan trọng
+### Key Distinction
 
-Hillis–Steele giảm span nhưng **tăng tổng work lên Θ(n log n)**.
+Hillis–Steele reduces span at the cost of **raising total work to Θ(n log n)**.
 
-Blelloch vừa có **work Θ(n)** như tuần tự, vừa có **span Θ(log n)** — đó là ý nghĩa của **work-efficient parallel scan**.
+Blelloch retains **Θ(n) work** like the sequential scan while achieving **Θ(log n) span**—that is what **work-efficient parallel scan** means.
 
-Không nên biến kết quả này thành phát biểu “Java dùng parallel stream luôn đạt T=O(log n)”: trên p lõi thực, phải tính W/p và overhead, không có vô hạn processors.
+Do not turn this into a claim that "Java parallel streams always run in T=O(log n)": on p real cores, W/p and overhead still apply, and you do not have infinite processors.
 
-## 11. Chuyển exclusive scan thành inclusive và P
+## 11. Converting Exclusive Scan to Inclusive Scan and P
 
-Với n>0:
+For n>0:
 
 **S[i]=E[i]⊕a[i]**.
 
-Với phép cộng:
+For addition:
 
 **S[i]=E[i]+a[i]**.
 
-Muốn có mảng P độ dài n+1:
+To form array P of length n+1:
 
 **P[0]=0**,
 
 **P[i+1]=S[i]**.
 
-Có thể tạo P từ Blelloch theo cách giảm công:
+You can construct P from Blelloch with minimal extra work:
 
-- Ghi E[0..n−1] vào P[0..n−1].
-- Tính P[n]=E[n−1]+a[n−1].
+- Copy E[0..n−1] into P[0..n−1].
+- Compute P[n]=E[n−1]+a[n−1].
 
-Với n=0, mảng prefix chuẩn là:
+For n=0, the standard prefix array is:
 
 **P=[0]**.
 
-### Truy vấn đoạn
+### Range Queries
 
-Một khi P được xây đúng:
+Once P is built properly:
 
 **sum(l,r)=P[r]−P[l]**, 0≤l≤r≤n.
 
-Việc dựng P song song chỉ giúp **giai đoạn tiền xử lý**, không đổi bản chất query O(1) của prefix tổng đoạn tĩnh.
+Building P in parallel speeds up only the **preprocessing phase**; it does not change the O(1) query nature of static range sums.
 
-Nếu a bị cập nhật, P cũng không tự động thay đổi. Parallel scan thường hữu ích khi tạo mới prefix cho **một batch dữ liệu hoặc một phiên bản snapshot**, không phải phép màu khiến point updates tự có O(1).
+If `a` mutates, P does not automatically update. Parallel scan is suited for building prefixes over **a static batch or snapshot**, not for making dynamic point updates O(1).
 
-## 12. Blocked parallel scan: cách tiếp cận thực dụng
+## 12. Blocked Parallel Scan: A Practical Approach
 
-Trên máy nhiều lõi, tạo một task cho từng node ở mỗi mức cây có thể tạo overhead lớn. Một cách gần với triển khai CPU hơn là **chia dãy thành p khối liên tục**.
+On multicore machines, spawning tasks per tree node at every level can incur heavy overhead. A more CPU-friendly strategy **partitions the array into p contiguous blocks**.
 
-Ba bước:
+Three steps:
 
-1. **Local scan:** song song tính prefix cục bộ của mỗi khối, giả sử mỗi khối bắt đầu từ 0; đồng thời lưu tổng khối.
-2. **Scan block totals:** tính tổng của các khối đứng trước mỗi khối, tức **offset**.
-3. **Fix-up:** song song cộng offset của khối vào mọi prefix cục bộ trong khối ấy.
+1. **Local scan:** in parallel, compute local prefix sums per block assuming each block starts at 0, while recording each block's total.
+2. **Scan block totals:** compute the sum of preceding blocks for each block, yielding **offsets**.
+3. **Fix-up:** in parallel, add each block's offset to all local prefix entries in that block.
 
-Ví dụ với:
+Example with:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
@@ -445,107 +445,107 @@ Block 1: [6, 13]
 Block 2: [13, 9]
 ~~~
 
-Ghép lại inclusive:
+Combined inclusive result:
 
 **[3,1,6,13,13,9]**.
 
-### Vì sao local scan của block b cần offset?
+### Why Does Block b's Local Scan Need an Offset?
 
-Local scan chỉ biết phần tử trong block b. Mỗi phần tử ở block b còn phải cộng tổng của **toàn bộ block 0..b−1**. Offset đó chính là exclusive scan của mảng block totals.
+The local scan only sees elements inside block b. Every element in block b also needs the sum of **all preceding blocks 0..b−1**. That offset is precisely the exclusive scan of the block totals array.
 
-## 13. Phân tích blocked scan theo cách tính offsets
+## 13. Analyzing Blocked Scan by How Offsets Are Computed
 
-Giả sử chia n phần tử vào p khối tương đối đều, p≤n.
+Suppose n elements are divided roughly evenly across p blocks, p≤n.
 
-**Local scan song song:** mỗi worker xử lý khoảng n/p phần tử; tổng work O(n).
+**Parallel local scan:** each worker handles roughly n/p elements; total work O(n).
 
-**Scan p block totals:**
+**Scanning p block totals:**
 
-- Nếu làm tuần tự: O(p) work, span O(p).
-- Nếu dùng parallel tree scan: O(p) work, span O(log p).
+- If done sequentially: O(p) work, O(p) span.
+- If done via parallel tree scan: O(p) work, O(log p) span.
 
-**Fix-up song song:** mỗi worker cập nhật khoảng n/p phần tử, work O(n).
+**Parallel fix-up:** each worker updates roughly n/p elements; work O(n).
 
-Vậy với offsets **tuần tự** như mã Java trong bài:
+Thus, with **sequential** offsets as in the Java demo below:
 
-**Work Θ(n+p)=Θ(n)** khi p≤n.
+**Work Θ(n+p)=Θ(n)** when p≤n.
 
-**Span/time theo mô hình p processors ≈ O(n/p+p)**.
+**Span/time in a p-processor model ≈ O(n/p+p)**.
 
-Nếu scan block totals cũng được triển khai bằng work-efficient parallel scan, có thể đạt:
+If scanning block totals is also implemented with a work-efficient parallel scan, it can reach:
 
 **Span ≈ O(n/p+log p)**
 
-trong mô hình ideal đủ workers, không tính scheduler/memory overhead.
+in an ideal model with enough workers and ignoring scheduler/memory overhead.
 
-### Lựa chọn p
+### Choosing p
 
-Không nên đặt p=n cho mọi input: khi mỗi khối chỉ có một phần tử, bước scan offsets tuần tự lại trở thành O(n).
+Do not set p=n for arbitrary inputs: when every block has length 1, a sequential offset scan degrades back to O(n).
 
-Thường có thể dùng số khối gần số worker thực, hoặc nhiều khối hơn một chút để cân bằng tải rồi **scan block totals song song** nếu cần. Hiệu quả phụ thuộc p, kích thước batch và băng thông RAM.
+Typically choose a block count near the physical worker count, or slightly higher for load balancing combined with **parallel block-total scanning** if needed. Actual efficiency depends on p, batch size, and RAM bandwidth.
 
-## 14. Java Arrays.parallelPrefix
+## 14. Java `Arrays.parallelPrefix`
 
-Java 17 có API trong **java.util.Arrays**:
+Java 17 provides an API in **`java.util.Arrays`**:
 
-**Arrays.parallelPrefix(array, operator)**.
+**`Arrays.parallelPrefix(array, operator)`**.
 
-Với mảng **long[]** và phép cộng:
+With a **`long[]`** array and addition:
 
 ~~~java
 Arrays.parallelPrefix(values, Long::sum);
 ~~~
 
-Kết quả là **inclusive scan tại chỗ** trên mảng values.
+The result is an **in-place inclusive scan** on `values`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Before: [3, -2, 5, 7, 0, -4]
 After:  [3, 1, 6, 13, 13, 9]
 ~~~
 
-### Chú ý
+### Notes
 
-- API này là **inclusive**; nếu cần P độ dài n+1, đặt P[0]=0 rồi copy kết quả vào P[1..n].
-- API có quyền cập nhật mảng truyền vào, nên hãy **clone/copy** nếu muốn giữ dữ liệu gốc.
-- Phép operator phải **associative** theo hợp đồng thuật toán.
-- API có thể dùng ForkJoin common pool và tối ưu riêng; không bắt buộc mọi input nhỏ đều thực sự được xử lý trên nhiều lõi.
-- Không coi performance hoặc quy tắc scheduling nội bộ là cố định giữa các phiên bản JVM.
+- This API is **inclusive**; if you need P of length n+1, set P[0]=0 and copy the result into P[1..n].
+- It mutates the passed array in-place, so **clone/copy** first if you need to preserve the original input.
+- The operator must be **associative** per the algorithm's contract.
+- It may use the ForkJoin common pool and internal optimizations; small inputs are not guaranteed to execute across multiple cores.
+- Do not treat internal scheduling rules or performance as fixed across JVM versions.
 
-Trong bài, Arrays.parallelPrefix đóng vai trò **API production-oriented để đối chiếu** với hai triển khai tự học Hillis–Steele và Blelloch.
+In this lesson, `Arrays.parallelPrefix` serves as a **production-oriented reference API** alongside the custom educational Hillis–Steele and Blelloch implementations.
 
-## 15. Race condition và rào đồng bộ giữa các mức
+## 15. Race Conditions and Inter-Level Barriers
 
-Thuật toán song song đúng không chỉ cần một công thức toán học đúng; còn phải đảm bảo **hành vi bộ nhớ** đúng.
+A correct parallel algorithm requires not just valid algebra, but also valid **memory behavior**.
 
 ### Hillis–Steele
 
-Trong một mức:
+Within a level:
 
-- Mọi worker **đọc mảng old** chỉ đọc.
-- Mỗi worker ghi **một chỉ số riêng** của mảng next.
-- Sau khi tất cả worker hoàn thành, mới hoán đổi old/next.
+- All workers only **read** the `old` array.
+- Each worker writes to **its own distinct index** of the `next` array.
+- Only after all workers finish are `old` and `next` swapped.
 
-Nếu cho worker ghi thẳng lên old rồi một worker khác đọc một ô vừa đổi, kết quả có thể phụ thuộc interleaving.
+Allowing workers to write directly into `old` while another worker reads a freshly modified slot yields interleaving-dependent results.
 
 ### Blelloch
 
-Tại một mức upsweep hoặc downsweep:
+At any upsweep or downsweep level:
 
-- Mỗi nhóm là một đoạn con không giao nhau với nhóm khác.
-- Chỉ những vị trí của nhóm ấy được ghi.
-- Sau khi hết mức, toàn bộ tác vụ phải hoàn thành trước khi bắt đầu mức kế tiếp.
+- Each group covers a subrange disjoint from all other groups.
+- Only slots belonging to that group are modified.
+- At the end of a level, all tasks must finish before starting the next level.
 
-Trong code, mỗi lời gọi terminal:
+In code, each terminal call:
 
-**IntStream.range(...).parallel().forEach(...)**
+**`IntStream.range(...).parallel().forEach(...)`**
 
-chỉ trả về sau khi xử lý xong các phần tử của stream. Vì vậy vòng lặp mức kế tiếp không bắt đầu trước khi mức hiện tại kết thúc.
+returns only after all stream elements have finished processing. Therefore the next level's loop never begins before the current level completes.
 
-### Không dùng parallel cho vòng lặp có phụ thuộc thực
+### Never Parallelize a Truly Dependent Loop Directly
 
-Đoạn code:
+The loop:
 
 ~~~java
 for (int i = 0; i < n; i++) {
@@ -553,38 +553,38 @@ for (int i = 0; i < n; i++) {
 }
 ~~~
 
-không thể đơn thuần đổi thành parallel forEach theo i, bởi prefix[i+1] **đọc kết quả của iteration trước**. Cần dùng Hillis–Steele, cây Blelloch hoặc partition + offsets như các mục trên.
+cannot simply be converted to a `parallel().forEach` over i, because `prefix[i+1]` **reads the result of the preceding iteration**. Use Hillis–Steele, Blelloch's tree, or partitioning + offsets as shown above.
 
-## 16. False sharing, bandwidth và granularity
+## 16. False Sharing, Bandwidth, and Granularity
 
-Ngay cả khi các worker ghi các chỉ số **khác nhau**, chúng vẫn có thể tranh giành đường truyền cache nếu các chỉ số nằm trên **cùng cache line**.
+Even when workers write to **distinct indices**, they can still contend on cache transfers if those indices share the **same cache line**.
 
-Hiện tượng **false sharing** xảy ra khi nhiều core ghi những vùng độc lập về logic nhưng cùng nằm trong đơn vị coherence, làm cache line ping-pong.
+**False sharing** happens when multiple cores modify logically independent slots within the same coherency unit, causing cache-line ping-pong.
 
-Các yếu tố thực tế:
+Practical considerations:
 
-- **Granularity:** task quá nhỏ có chi phí scheduling lớn.
-- **Memory bandwidth:** scan thường chỉ làm vài phép cộng cho mỗi phần tử, nên có thể bị giới hạn bởi tốc độ di chuyển dữ liệu.
-- **Allocation:** Hillis–Steele tạo mảng next mỗi mức, tăng lượng copy và áp lực GC.
-- **Cache locality:** blocked scan đi qua các đoạn liên tục, thường thuận lợi cho CPU caches.
-- **Synchronization:** mỗi level cần barrier; log n level vẫn có overhead.
-- **NUMA:** nhiều socket có latency truy cập bộ nhớ khác nhau.
+- **Granularity:** tiny tasks incur high scheduling overhead.
+- **Memory bandwidth:** scans perform only a handful of additions per element and often hit memory-transfer limits.
+- **Allocation:** Hillis–Steele allocates a `next` array at every level, increasing copying and GC pressure.
+- **Cache locality:** blocked scan sweeps contiguous chunks, which is generally favorable for CPU caches.
+- **Synchronization:** every level needs a barrier; log n levels still add overhead.
+- **NUMA:** multi-socket systems have non-uniform memory access latencies.
 
-Bởi vậy, **span O(log n)** trong lý thuyết không có nghĩa một scan 100 phần tử trên Java sẽ nhanh hơn vòng for. Benchmark cần làm ở kích thước đủ lớn và điều kiện tải phù hợp.
+Accordingly, a theoretical **O(log n) span** does not mean scanning 100 elements in Java will beat a simple `for` loop. Benchmark at realistic sizes and conditions.
 
-## 17. Prefix cho truy vấn tổng đoạn sau khi dựng song song
+## 17. Range-Sum Queries After Parallel Prefix Construction
 
-Dù prefix được tạo bằng tuần tự, Blelloch, blocked hoặc Arrays.parallelPrefix, kết quả P phải giống nhau trong số học nguyên chính xác:
+Whether P is built sequentially, via Blelloch, blocked scan, or `Arrays.parallelPrefix`, P must match under exact integer arithmetic:
 
 **P[0]=0**.
 
 **P[k]=Σ_{i=0}^{k−1}a[i]**.
 
-Sau đó:
+Then:
 
 **rangeSum(l,r)=P[r]−P[l]**.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
@@ -595,19 +595,19 @@ sum[2,6) = P[6]-P[2] = 9-1 = 8
 sum[3,3) = 0
 ~~~
 
-### Tại sao không tính query bằng scan mỗi lần?
+### Why Not Re-Scan per Query?
 
-Nếu a không thay đổi và có nhiều range-sum queries, xây P một lần có lợi hơn chạy scan lại cho mỗi query.
+If `a` is static and there are many range-sum queries, building P once outperforms scanning per query.
 
-Parallel scan đặc biệt thích hợp khi **n rất lớn, có nhiều tài nguyên song song** và chi phí khởi tạo prefix chiếm phần đáng kể của pipeline.
+Parallel scan is especially useful when **n is very large, parallel hardware is plentiful**, and prefix construction represents a major pipeline stage.
 
-Với q truy vấn nhỏ và n cũng nhỏ, một vòng lặp tuần tự có thể đơn giản, nhanh và ít overhead hơn.
+For small q and small n, a simple sequential loop is simpler, faster, and lower overhead.
 
-## 18. Ứng dụng stream compaction
+## 18. Application: Stream Compaction
 
-**Stream compaction** giữ các phần tử thỏa một predicate nhưng vẫn bảo toàn thứ tự tương đối ban đầu.
+**Stream compaction** retains elements satisfying a predicate while preserving their original relative order.
 
-Cho:
+Given:
 
 ~~~text
 a = [4, -1, 0, 7, -3, 2]
@@ -615,73 +615,73 @@ Keep positive values (>0).
 Flags = [1, 0, 0, 1, 0, 1]
 ~~~
 
-Tính **exclusive scan của flags**:
+Compute the **exclusive scan of flags**:
 
 ~~~text
 Positions = [0, 1, 1, 1, 2, 2]
 ~~~
 
-Mỗi phần tử có flag=1 sẽ được scatter đến chỉ số Positions[i]:
+Each element with `flag=1` is scattered to index `Positions[i]`:
 
-- a[0]=4 → output[0].
-- a[3]=7 → output[1].
-- a[5]=2 → output[2].
+- `a[0]=4` → `output[0]`.
+- `a[3]=7` → `output[1]`.
+- `a[5]=2` → `output[2]`.
 
-Kết quả:
+Result:
 
 **[4,7,2]**.
 
-Tổng số phần tử được giữ:
+Total kept elements:
 
 **count = Positions[n−1] + Flags[n−1] = 3**,
 
-hoặc dùng P[n] từ full exclusive prefix độ dài n+1.
+or read `P[n]` from a full length-(n+1) exclusive prefix.
 
-### Tại sao scatter không đụng nhau?
+### Why Do Scatters Never Collide?
 
-Các vị trí có flag=1 được gán chỉ số bằng số phần tử được giữ trước đó. Vì thế mỗi phần tử được giữ có một vị trí output **duy nhất** và các vị trí tăng theo thứ tự input.
+Positions with `flag=1` receive indices equal to the count of kept elements preceding them. Thus every kept element gets a **unique** output slot, strictly increasing with input index.
 
-Điều này làm compaction có thể thực hiện song song: mỗi thread tính predicate cục bộ, dùng scan để tìm output offsets, rồi ghi vào output riêng không chồng lấp.
+This makes compaction parallelizable: threads compute predicates locally, run a scan for output offsets, and write to disjoint output positions.
 
-### Edge cases
+### Edge Cases
 
-Nếu không có phần tử được giữ, output dài 0. Nếu tất cả được giữ, Positions là [0,1,...,n−1]. Nếu input rỗng, count=0, không truy cập Positions[−1].
+If no element is kept, output length is 0. If all are kept, `Positions` is `[0,1,...,n−1]`. If input is empty, `count=0`; never access `Positions[−1]`.
 
-## 19. Ứng dụng trong parallel radix sort
+## 19. Application in Parallel Radix Sort
 
-Một lượt của **radix sort** thường phân loại phần tử theo bit hoặc chữ số hiện tại.
+One pass of **radix sort** classifies elements by the current bit or digit.
 
-Với bản **binary stable partition** theo một bit:
+For a **binary stable partition** on one bit:
 
-1. Tính bit flag của mỗi phần tử.
-2. Scan các flag để biết thứ tự nội bộ trong nhóm bit=1.
-3. Từ số lượng phần tử bit=0, tính vị trí bắt đầu nhóm bit=1.
-4. Scatter mỗi phần tử tới vị trí duy nhất, giữ thứ tự ban đầu trong từng nhóm.
+1. Compute each element's bit flag.
+2. Scan flags to find relative order within the `bit=1` group.
+3. From the total number of `bit=0` elements, determine the starting offset of the `bit=1` group.
+4. Scatter each element to its unique slot, preserving original order within each group.
 
-Ví dụ với bit=1:
+For `bit=1`:
 
 **oneBefore(i)=exclusiveScan(flag)[i]**.
 
 **zeroBefore(i)=i−oneBefore(i)**.
 
-Nếu tổng số zeros là Z:
+If total zeros is Z:
 
-- Phần tử bit=0 → dest=zeroBefore(i).
-- Phần tử bit=1 → dest=Z+oneBefore(i).
+- `bit=0` elements → `dest=zeroBefore(i)`.
+- `bit=1` elements → `dest=Z+oneBefore(i)`.
 
-Nhờ các destination không trùng và thứ tự trong nhóm tăng dần, phép phân vùng **ổn định (stable)**.
+Because destinations are unique and increase within each group, partitioning is **stable**.
 
-Một radix sort nhiều bit sẽ lặp nhiều lượt partition theo digit/bit, kết hợp scan, histogram và scatter.
+A multi-bit radix sort repeats digit/bit passes combining scan, histogram, and scatter.
 
-### Không tự suy ra radix sort luôn O(n)
+### Do Not Assume Radix Sort Is Always O(n)
 
-Nếu số digits cố định và mỗi lượt O(n), tổng có thể tuyến tính theo n; nhưng phải tính cả **số lượt digits**, kích thước key, bộ nhớ phụ và bandwidth. Scan chỉ là một primitive trong pipeline.
+If digit count is fixed and each pass is O(n), total work can be linear in n; yet you must still account for **number of digit passes**, key size, auxiliary memory, and bandwidth. Scan is just one primitive in the pipeline.
 
-## 20. Segmented scan: nhiều prefix độc lập trong một dãy
+## 20. Segmented Scan: Multiple Independent Prefixes in One Sequence
 
-Trong nhiều bài, input là các nhóm liên tiếp (segments), mỗi nhóm cần prefix riêng.
+Often the input consists of contiguous groups (segments), each needing its own prefix.
 
-Ví dụ:
+Example:
 
 ~~~text
 a     = [3, -2, 5 | 7, 0 | -4]
@@ -700,113 +700,113 @@ start = [1,  0, 0 | 1, 0 |  1]
 [0, 3, 1 | 0, 7 | 0]
 ~~~
 
-Ở đầu mỗi segment, tổng phải bắt đầu lại từ identity thay vì nhận prefix của segment trước.
+At the start of each segment, the sum must reset to identity instead of inheriting the previous segment's prefix.
 
-### Có thể biến thành scan trên cặp trạng thái
+### Casting as a Scan Over State Pairs
 
-Mỗi phần tử được biểu diễn bằng cặp:
+Represent each element as a pair:
 
 **(value, startFlag)**.
 
-Với hai cặp (x,hx) và (y,hy), định nghĩa phép gộp theo thứ tự trái→phải:
+For two pairs `(x,hx)` and `(y,hy)`, define left-to-right combination:
 
 **(x,hx) ⊗ (y,hy) = (hy ? y : x+y, hx OR hy)**.
 
-Nếu vế phải chứa một điểm bắt đầu segment mới, giá trị tích lũy của segment cuối nằm hoàn toàn trong vế phải, nên bỏ tích lũy bên trái. Nếu không, cộng tiếp từ trái.
+If the right operand contains a segment start, the final segment's accumulated value lies entirely inside the right operand, so discard the left accumulation. Otherwise, add onto the left sum.
 
-Toán tử này kết hợp khi hiểu mỗi cặp là summary của một đoạn, và identity là **(0,false)**. Vì vậy có thể sử dụng cùng kiến trúc parallel scan, nhưng state và proof khác phép cộng thường.
+This operator is associative when each pair represents a segment summary, with identity **(0,false)**. Therefore the same parallel scan architecture applies, though the state and proof differ from plain addition.
 
-### Ứng dụng
+### Applications
 
-- Prefix theo từng nhóm khóa đã sort.
-- Ragged batches, xử lý dữ liệu dạng CSR.
-- Thống kê theo phân đoạn tín hiệu.
-- Grouped running totals trên GPU.
+- Per-key prefixes on sorted groups.
+- Ragged batches and CSR-format processing.
+- Signal-segment statistics.
+- Grouped running totals on GPUs.
 
-Không được dùng scan toàn dãy rồi chỉ trừ một hằng số nếu boundary metadata thay đổi bất kỳ mà không chứng minh phép biến đổi tương đương.
+Never run a flat scan and subtract a constant if boundary metadata varies arbitrarily without proving the transformation valid.
 
-## 21. Parallel scan hai chiều
+## 21. Two-Dimensional Parallel Scan
 
-Với ma trận tĩnh R×C, prefix 2D có thể dựng từ hai nhóm scan 1D:
+For a static R×C matrix, a 2D prefix table can be built from two sets of 1D scans:
 
-1. Scan theo hàng để nhận tổng từ cột 0 tới cột hiện tại.
-2. Scan theo cột trên các kết quả ấy để tích lũy các hàng trước.
+1. Scan along each row to accumulate columns 0 through the current column.
+2. Scan along each column over those results to accumulate preceding rows.
 
-Sau khi thêm hàng 0/cột 0, truy vấn rectangle có công thức:
+After adding a zero row and zero column, rectangle queries follow:
 
 **sum([r1,r2)×[c1,c2))=P[r2][c2]−P[r1][c2]−P[r2][c1]+P[r1][c1]**.
 
-### Hai trục song song khác nhau
+### Two Different Parallel Axes
 
-Các hàng độc lập có thể scan đồng thời. Khi scan theo cột, những cột độc lập cũng có thể làm song song, nhưng truy cập memory theo cột có thể kém liên tục hơn trên dữ liệu row-major.
+Rows can be scanned independently in parallel. When scanning columns, independent columns can also run in parallel, though column-wise access has poorer spatial locality in row-major layouts.
 
-Tối ưu có thể cần tiling/transposition hoặc thực hiện scan theo block để tăng locality. Chi phí overhead và memory layout đôi khi quan trọng hơn số mức log.
+Optimization may call for tiling/transposition or block scans to improve locality. Memory layout and overhead can outweigh logarithmic depth.
 
-### Ma trận động
+### Dynamic Matrices
 
-Nếu giá trị ma trận thường xuyên thay đổi, một bảng prefix đã materialize trở thành snapshot cũ. Parallel scan giúp **rebuild nhanh hơn khi đủ tài nguyên**, không tự hỗ trợ point updates/rectangle queries động ở O(1).
+If matrix entries update frequently, a materialized prefix table becomes a stale snapshot. Parallel scan **speeds up full rebuilds when resources permit**; it does not magically give O(1) dynamic point updates and rectangle queries.
 
-## 22. Parallel scan trên GPU
+## 22. Parallel Scan on GPUs
 
-GPU thường có nhiều thread và chi phí truy cập bộ nhớ khác CPU. Parallel scan là primitive chuẩn vì:
+GPUs have massive thread counts and distinct memory hierarchies compared with CPUs. Parallel scan is a standard GPU primitive because:
 
-- Nhiều nhóm có thể xử lý từng tile độc lập.
-- Mỗi tile có thể thực hiện upsweep/downsweep trong shared memory.
-- Các tile totals được scan ở cấp cao hơn.
-- Kết quả được cộng offsets để hoàn tất global prefix.
+- Thread blocks can process independent tiles.
+- Each tile can perform upsweep/downsweep in shared memory.
+- Tile totals are scanned at a higher level.
+- Block offsets are added back to finalize the global prefix.
 
-### Những vấn đề cần xử lý
+### Practical Concerns
 
-- **Synchronization:** thread trong cùng block có barrier, giữa blocks cần nhiều kernel launches hoặc các giao thức an toàn.
-- **Memory coalescing:** các thread lân cận nên truy cập địa chỉ gần nhau.
-- **Bank conflicts:** tổ chức shared memory không phù hợp gây tranh chấp.
-- **Occupancy:** tile quá lớn chiếm nhiều register/shared memory.
-- **Multi-level scan:** dataset lớn hơn một block cần scan block totals ở cấp cao hơn.
-- **Determinism:** floating-point reduction tree có thể làm thay đổi thứ tự cộng.
+- **Synchronization:** threads within a block use barriers; across blocks require multiple kernel launches or safe protocols.
+- **Memory coalescing:** adjacent threads should access adjacent addresses.
+- **Bank conflicts:** poorly strided shared memory layouts cause stalls.
+- **Occupancy:** overly large tiles consume excessive registers/shared memory.
+- **Multi-level scan:** datasets exceeding one block require scanning block totals recursively.
+- **Determinism:** floating-point reduction trees can change summation order.
 
-Khái niệm Blelloch work-efficient rất hữu ích, nhưng code Java với parallel streams **không phải CUDA kernel**. Đừng sao chép cận memory/latency từ GPU sang Java CPU mà không đo.
+Blelloch's work-efficient concept transfers cleanly, but Java code with parallel streams is **not a CUDA kernel**. Never extrapolate GPU memory/latency metrics directly to Java CPUs without measuring.
 
-## 23. Quản lý lỗi tràn và kiểu số
+## 23. Overflow Management and Numeric Types
 
-Trong Java, int là signed 32-bit; long là signed 64-bit.
+In Java, `int` is signed 32-bit; `long` is signed 64-bit.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [2147483647, 2147483647, -2147483648, 1]
 P = [0, 2147483647, 4294967294, 2147483646, 2147483647]
 ~~~
 
-Nếu cộng hai int đầu tiên bằng toán tử int:
+Adding the first two `int`s with `int` arithmetic:
 
 **2147483647+2147483647**
 
-sẽ overflow int, làm hỏng tổng toán học chính xác.
+overflows `int`, corrupting the exact mathematical sum.
 
-Cách an toàn hơn khi input là int[]:
+Safer practice when input is `int[]`:
 
-- Sao chép từng a[i] vào long trước khi cộng.
-- Dùng long[] cho cây/prefix.
-- Khi input là long[] hoặc tổng vượt miền long, cân nhắc Math.addExact để phát hiện overflow hoặc BigInteger để tính chính xác.
+- Widen each `a[i]` to `long` before adding.
+- Use `long[]` for trees and prefix arrays.
+- When input is `long[]` or sums can exceed `long`, consider `Math.addExact` to detect overflow or `BigInteger` for exact results.
 
-### Tính kết hợp modulo và tính kết hợp toán học
+### Modular Associativity vs. Mathematical Associativity
 
-Phép cộng long overflow trong Java theo modulo 2^64 vẫn có tính kết hợp modulo, nhưng kết quả không còn là tổng số nguyên toán học nếu vượt miền long.
+Wrapping `long` addition in Java modulo 2^64 remains modularly associative, yet no longer equals the mathematical integer sum once `long` range is exceeded.
 
-Bài demo dùng n phần tử int với số lượng phần tử mà Java có thể lưu trong mảng, nên tổng của các int vẫn nằm trong long theo các giới hạn kích thước mảng thực tế. Đây không phải bảo đảm cho mọi kiểu input hoặc mô hình số học mở rộng.
+The demo takes `n` `int` elements bounded by Java array limits, so the sum of `int`s fits safely within `long`. That is not an automatic guarantee for arbitrary input types or extended arithmetic models.
 
-## 24. Chương trình Java 17+ độc lập: bốn cách scan
+## 24. Standalone Java 17+ Program: Four Scan Approaches
 
-Chương trình sau triển khai:
+The program implements:
 
-1. **sequentialPrefix**: oracle tuần tự, trả P độ dài n+1.
-2. **hillisSteeleInclusive**: song song theo từng offset, dùng mảng next riêng mỗi pha, trả inclusive n phần tử.
-3. **blellochPrefix**: upsweep/downsweep theo cây đã padding, trả full prefix n+1, không làm đổi input.
-4. **blockedPrefix**: chia thành số khối do người gọi chọn, local scan/fix-up song song, scan block totals **tuần tự**, trả full prefix n+1.
-5. **libraryPrefix**: gọi **Arrays.parallelPrefix** của Java 17, chuyển kết quả inclusive thành P.
-6. **show**: so từng kết quả với oracle và in prefix cho các input gồm số âm, cực trị int, n=0, n=1, n không là lũy thừa hai.
+1. **`sequentialPrefix`**: sequential oracle returning P of length n+1.
+2. **`hillisSteeleInclusive`**: parallel across offsets, allocating a fresh `next` array per phase, returning an n-element inclusive scan.
+3. **`blellochPrefix`**: upsweep/downsweep on a padded tree, returning the full n+1 prefix without modifying input.
+4. **`blockedPrefix`**: divides into caller-specified blocks, runs parallel local scans and fix-ups with a **sequential** block-totals scan, returning the full n+1 prefix.
+5. **`libraryPrefix`**: calls Java 17's **`Arrays.parallelPrefix`** and converts the inclusive result into P.
+6. **`show`**: verifies every implementation against the oracle and prints prefixes for cases including negatives, `int` extremes, n=0, n=1, and non-powers of two.
 
-**Tên tệp: ParallelScanDemo.java**
+**Filename: ParallelScanDemo.java**
 
 ~~~java
 import java.util.Arrays;
@@ -1083,14 +1083,14 @@ public class ParallelScanDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 ParallelScanDemo.java
 java ParallelScanDemo
 ~~~
 
-**Đầu ra chính xác dự kiến:**
+**Exact expected output:**
 
 ~~~text
 Base blocks=3: prefix=[0, 3, 1, 6, 13, 13, 9], total=9
@@ -1104,25 +1104,25 @@ Base range [1,5): 10
 All four scan methods match the sequential oracle.
 ~~~
 
-### Lý do chọn cấu trúc code này
+### Rationale Behind This Code Structure
 
-**Hillis–Steele** được triển khai bằng mảng mới ở từng pha để tránh đọc/ghi chéo và làm rõ O(n log n) work.
+**Hillis–Steele** allocates a fresh array per phase to prevent cross-reads/writes and make the O(n log n) work clear.
 
-**Blelloch** dùng mảng long đã padding và các groups không giao nhau trong từng mức. Khi n=0, kết quả là [0]. Khi n>0, P[n] được khôi phục từ exclusive prefix và phần tử cuối.
+**Blelloch** uses a padded `long` array and disjoint groups per level. When n=0, it returns `[0]`. When n>0, `P[n]` is reconstructed from the exclusive prefix and the last element.
 
-**Blocked** không sao chép toàn dãy theo mỗi pha. Các khối ghi các đoạn riêng của prefix; bước offset chạy một vòng p khối tuần tự, nên phần giới hạn span là O(n/p+p), không giả là O(n/p+log p).
+**Blocked** avoids copying the entire sequence at every phase. Blocks write to disjoint slices of `prefix`; the offset scan loops sequentially over p blocks, giving span bound O(n/p+p) without falsely claiming O(n/p+log p).
 
-**Arrays.parallelPrefix** nhận long[] và toán tử Long::sum, tránh tràn int trong chuỗi mẫu.
+**`Arrays.parallelPrefix`** receives `long[]` and `Long::sum`, avoiding `int` overflow on extreme inputs.
 
-**show** đối chiếu cả bốn phương án với oracle tuần tự và kiểm tra mảng input không bị thay đổi.
+**`show`** checks all four implementations against the sequential oracle and verifies the input array remains unchanged.
 
-### Không nhầm demo với một benchmark
+### Do Not Mistake the Demo for a Benchmark
 
-Ví dụ đo tính đúng, không dùng các mảng chỉ vài phần tử để kết luận speedup. Java parallel stream và ForkJoinPool có overhead đáng kể với input nhỏ. Muốn đo performance cần dùng benchmark riêng với warmup, mảng lớn, nhiều lần lặp và số worker thích hợp.
+This example verifies correctness; do not use tiny arrays to draw conclusions about speedup. Java parallel streams and `ForkJoinPool` have significant overhead on small inputs. Performance testing requires a dedicated benchmark with warm-up, large arrays, repeated trials, and tuned worker counts.
 
-## 25. Kiểm chứng từng biến thể bằng oracle độc lập
+## 25. Verifying Every Variant with an Independent Oracle
 
-Oracle đáng tin nhất cho prefix tổng số nguyên trên mảng nhỏ là vòng lặp:
+The most reliable oracle for integer prefix sums on small arrays is the loop:
 
 ~~~text
 P[0] = 0
@@ -1130,251 +1130,251 @@ for i = 0 .. n-1:
     P[i+1] = P[i] + a[i]
 ~~~
 
-Khi kiểm thử parallel scan, không chỉ so hai thuật toán tree với nhau vì chúng có thể cùng mắc lỗi indexing.
+When testing parallel scan, never compare only two tree algorithms against each other, as both could share the same indexing bug.
 
-Các phép so:
+Comparisons to run:
 
-- **Hillis inclusive[i] == P[i+1]**.
-- **Blelloch fullPrefix[i] == P[i]** cho i=0..n.
-- **Blocked fullPrefix[i] == P[i]** cho i=0..n.
-- **Arrays.parallelPrefix inclusive[i] == P[i+1]**.
-- **Input array không đổi** nếu API wrapper cam kết không mutate.
-- **Range sum P[r]−P[l]** bằng tổng trực tiếp qua [l,r).
+- **Hillis `inclusive[i] == P[i+1]`**.
+- **Blelloch `fullPrefix[i] == P[i]`** for i=0..n.
+- **Blocked `fullPrefix[i] == P[i]`** for i=0..n.
+- **`Arrays.parallelPrefix` `inclusive[i] == P[i+1]`**.
+- **Input array unmodified** if the wrapper API promises immutability.
+- **Range sum `P[r]−P[l]`** matches a direct sum over `[l,r)`.
 
-### Test quan trọng
+### Key Test Cases
 
-1. n=0, output [0].
-2. n=1, ví dụ [7] → [0,7].
-3. n=2,4,8,16 đúng lũy thừa hai.
-4. n=3,5,6,7,9 chưa phải lũy thừa hai — kiểm tra padding.
-5. Toàn số 0.
-6. Toàn số âm.
+1. n=0, output `[0]`.
+2. n=1, e.g. `[7]` → `[0,7]`.
+3. n=2, 4, 8, 16 (exact powers of two).
+4. n=3, 5, 6, 7, 9 (non-powers of two) — exercises padding.
+5. All zeros.
+6. All negatives.
 7. Mixed signs.
-8. Giá trị Integer.MIN_VALUE và Integer.MAX_VALUE.
-9. Một phần tử cực trị ở cuối.
-10. Requested blocks lớn hơn n.
-11. Requested blocks bằng 1.
-12. n nhỏ hơn số worker có sẵn.
-13. Chia n cho p có dư.
-14. Một số khối có kích thước khác khối kế.
-15. Cùng một mảng với nhiều giá trị p khác nhau.
-16. Truy vấn đoạn rỗng, toàn mảng và một phần tử.
+8. `Integer.MIN_VALUE` and `Integer.MAX_VALUE`.
+9. An extreme element at the very end.
+10. Requested blocks greater than n.
+11. Requested blocks equal to 1.
+12. n smaller than available worker threads.
+13. n not divisible by p.
+14. Blocks of unequal lengths.
+15. Same array tested across varying p values.
+16. Empty, full-array, and single-element range queries.
 
-Không thể khẳng định code thread-safe chỉ vì random tests chạy đúng; điều kiện ghi disjoint, dữ liệu chỉ đọc giữa barrier và thứ tự phases phải được chứng minh độc lập.
+Passing random tests alone does not prove thread safety; disjoint writes, read-only input between barriers, and phase ordering must be proved independently.
 
-## 26. Bất biến cụ thể của Hillis và Blelloch
+## 26. Specific Invariants of Hillis–Steele and Blelloch
 
-**Hillis–Steele** sau pha với offset 2^d:
+**Hillis–Steele** after phase with offset 2^d:
 
-Mỗi X[i] là tổng của tối đa **2^{d+1} phần tử gần nhất kết thúc ở i**. Khi số phần tử được bao phủ ≥n, đó là inclusive prefix.
+Each `X[i]` equals the sum of at most **2^{d+1} consecutive elements ending at i**. Once coverage ≥n, it equals the inclusive prefix.
 
 **Blelloch upsweep**:
 
-Sau mức với groupSize g, ô đại diện nhóm chứa tổng của **g phần tử tương ứng**. Các nhóm không chồng lấp ở cùng mức.
+After the level with `groupSize` g, each group representative holds the sum of its **g corresponding elements**. Groups at the same level do not overlap.
 
 **Blelloch downsweep**:
 
-Trước khi xử lý một nhóm, node root của nhóm chứa tổng của **mọi phần tử đứng trước nhóm**. Con trái nhận nguyên prefix ấy; con phải nhận prefix ấy cộng tổng đoạn con trái.
+Before processing a group, its root holds the sum of **all elements strictly preceding the group**. The left child receives that prefix unchanged; the right child receives that prefix plus the left sub-segment's sum.
 
 **Blocked**:
 
-- Local scan đúng trong từng khối.
-- Offset[b] bằng tổng của tất cả block đứng trước b.
-- Sau fix-up, mỗi phần tử nhận tổng toàn bộ phần tử trước hoặc bằng nó.
+- Local scan is exact within each block.
+- `Offset[b]` equals the sum of all blocks before b.
+- After fix-up, every position holds the sum of all elements up to or before it.
 
-Viết các bất biến này giúp tách lỗi tính toán khỏi lỗi lập lịch khi triển khai parallel scan trên môi trường khác Java.
+Writing down these invariants separates arithmetic bugs from scheduling bugs when implementing parallel scan outside Java.
 
-## 27. Cách đánh giá performance công bằng
+## 27. Fair Performance Evaluation
 
-Muốn so sequentialPrefix với các biến thể song song:
+To compare `sequentialPrefix` against parallel variants:
 
-1. Dùng **cùng dữ liệu** cho mọi thuật toán.
-2. Tách chi phí **cấp phát, copy input, padding** nếu muốn đo riêng kernel; hoặc tính chúng nhất quán nếu so API end-to-end.
-3. Chạy JVM warm-up trước đo; với công việc Java đáng kể, cân nhắc benchmark framework như JMH.
-4. Đo nhiều lần, báo phân phối thời gian thay vì một số duy nhất.
-5. Tránh đo cả lúc JVM đang bị các tác vụ khác chiếm hết cores.
-6. Thử n từ rất nhỏ đến rất lớn, gồm n không là lũy thừa hai.
-7. Ghi số core, tình trạng CPU load, heap/GC và memory bandwidth.
-8. Tránh chạy nhiều benchmark song song tự cạnh tranh băng thông.
-9. Kiểm tra kết quả với oracle **trước** khi tối ưu.
-10. Phân biệt thông số **work/span lý thuyết** với throughput đo được.
+1. Use **identical data** across all algorithms.
+2. Separate **allocation, input copying, and padding** if benchmarking just the kernel; or include them consistently when benchmarking end-to-end APIs.
+3. Run JVM warm-up before measuring; consider a benchmarking framework such as JMH for serious Java work.
+4. Measure multiple iterations and report distributions instead of a single number.
+5. Avoid benchmarking while other heavy processes occupy CPU cores.
+6. Test n from very small to very large, including non-powers of two.
+7. Record core counts, CPU load, heap/GC activity, and memory bandwidth.
+8. Avoid running competing benchmarks concurrently on the same machine.
+9. Verify correctness against the oracle **before** optimizing.
+10. Distinguish theoretical **work/span** from measured throughput.
 
-### Điều gì có thể xảy ra?
+### What Can Happen?
 
-Với n=100, vòng for tuần tự có thể thắng mọi cách parallel vì overhead.
+For n=100, a sequential `for` loop typically beats every parallel variant due to overhead.
 
-Với n lớn, blocked scan có thể có locality tốt và tránh tạo mảng mới qua nhiều phases.
+For large n, blocked scan often benefits from good cache locality and avoids allocating fresh arrays per phase.
 
-Blelloch đạt work-efficient về mặt phép toán nhưng triển khai parallel stream theo mỗi mức có thể phát sinh overhead; một implementation tối ưu có thể dùng chunk-level parallelism và phân phối offsets khác.
+Blelloch is work-efficient in operation count, yet firing a parallel stream per level can incur scheduling overhead; optimized implementations use chunk-level parallelism and alternative offset distribution.
 
-### Không đánh đồng tốc độ với số luồng
+### Do Not Equate Speed with Thread Count
 
-Thêm threads không làm phép cộng nhanh hơn nếu workload đã memory-bandwidth-bound. Speedup có thể bão hòa trước khi dùng hết cores.
+Adding threads cannot accelerate additions once the workload is memory-bandwidth-bound. Speedup can saturate well before using all cores.
 
-## 28. Các lỗi lập trình song song phổ biến
+## 28. Common Parallel Programming Mistakes
 
-1. **Đổi vòng for prefix tuần tự thành parallel forEach trực tiếp**, tạo dependency race.
-2. **Cập nhật Hillis–Steele in-place trong cùng pha** mà không bảo đảm đọc snapshot old.
-3. **Không chờ tất cả workers của một pha**, mức sau đọc dữ liệu chưa hoàn tất.
-4. **Cho hai nhóm Blelloch ghi cùng một vị trí**, không còn disjoint.
-5. **Nhầm inclusive với exclusive**, làm lệch mọi chỉ số.
-6. **Quên identity=0 cho phép cộng**, khiến padding làm hỏng total.
-7. **Padding bằng phần tử bất kỳ thay vì identity**, làm sai root total.
-8. **Không xử lý n=0**, đọc tree[-1] hoặc dùng log₂0.
-9. **Không xử lý n=1**, thực hiện downsweep sai.
-10. **Cắt bỏ padding nhưng quên P[n]**, thiếu tổng toàn bộ input.
-11. **Không dùng kiểu long**, tổng int có thể overflow.
-12. **Cho rằng long không bao giờ overflow với mọi input long[]**, không đúng.
-13. **Dùng toán tử không kết hợp**, kết quả thay đổi theo cây.
-14. **Dùng double rồi đòi bitwise identical với kết quả cộng tuần tự**, bỏ roundoff.
-15. **Nhầm work với span**, quảng cáo O(log n) tổng phép cộng cho Blelloch.
-16. **Gọi Hillis–Steele O(n) work**, thực tế O(n log n).
-17. **Cho rằng blocked scan với offsets tuần tự có span O(log p)**, thực tế có đoạn O(p).
-18. **Chọn p=n với offset scan tuần tự**, tạo nút cổ chai O(n).
-19. **Coi mọi parallel stream đều chạy đồng thời trên n lõi**, không đúng.
-20. **Benchmark mảng quá nhỏ rồi kết luận parallel scan vô ích ở mọi cỡ**, thiếu dữ liệu lớn.
-21. **Benchmark mảng quá lớn nhưng không tính GC/padding**, so không công bằng.
-22. **Giữ reference vào input và sửa input ngoài luồng khi scan đang chạy**, dữ liệu cạnh tranh.
-23. **Ghi đè input bằng Arrays.parallelPrefix dù caller muốn immutable**, vi phạm API contract.
-24. **Gộp đoạn theo thứ tự phải→trái với toán tử không giao hoán**, phá ngữ nghĩa.
-25. **Scan nội bộ các block nhưng không cộng offsets**, chỉ có local prefixes.
-26. **Cộng sai offsets vào cả P[0]**, làm đoạn đầu không còn 0.
-27. **Tính start/end block bằng int multiplication có thể overflow**, nên tính trung gian long.
-28. **Giả sử n chia hết p**, bỏ đuôi hoặc ghi ngoài mảng.
-29. **Gọi local prefix inclusive nhưng xử lý như exclusive**, lệch một vị trí.
-30. **Nhầm offset của block b với chính blockSum[b]**, phải dùng tổng các block trước b.
-31. **Dùng scan số thực mà không quan tâm tính ổn định số**, có thể gây sai số lớn khi hiệu hai prefix gần nhau.
-32. **Không kiểm tra tính đúng cho n không là lũy thừa hai**, bỏ bug padding.
-33. **Không kiểm tra extremes int**, phát sinh lỗi dấu.
-34. **Nhầm parallel scan với parallel reduction**, reduction chỉ trả tổng một giá trị, scan trả mọi tiền tố.
-35. **Cho rằng mọi range query sau khi scan tĩnh vẫn đúng nếu dữ liệu cập nhật**, prefix cũ là snapshot.
-36. **Tự áp dụng kết quả GPU work/span cho Java CPU**, bỏ layout/barriers/overhead.
-37. **Cho rằng mọi phép loại trừ phần tử khỏi tổng quát monoid đều có inverse**, monoid không bắt buộc có phép nghịch đảo.
-38. **Dùng exclusive scan nhưng muốn stream compaction mà không lưu số phần tử cuối**, không biết output size.
-39. **Dùng segmented scan không reset ở head flag**, nối nhầm hai nhóm.
-40. **Tối ưu tốc độ trước khi kiểm chứng bất biến**, dẫn tới code nhanh nhưng sai ngẫu nhiên.
-41. **Đếm thời gian toàn bộ chương trình in stdout như thời gian scan**, bị I/O console chi phối.
-42. **Không tách độ phức tạp CPU và băng thông RAM**, giải thích speedup sai.
+1. **Turning a sequential prefix `for` loop directly into a parallel `forEach`**, creating a dependency race.
+2. **Updating Hillis–Steele in-place within the same phase** without reading from a frozen `old` snapshot.
+3. **Failing to wait for all workers in a phase**, letting the next level read incomplete data.
+4. **Letting two Blelloch groups write to the same location**, breaking disjointness.
+5. **Confusing inclusive with exclusive**, shifting every index by one.
+6. **Forgetting identity=0 for addition**, corrupting totals via padding.
+7. **Padding with arbitrary values instead of the identity**, corrupting the root total.
+8. **Failing to handle n=0**, indexing `tree[-1]` or taking `log₂0`.
+9. **Failing to handle n=1**, executing downsweep incorrectly.
+10. **Trimming padding while forgetting `P[n]`**, dropping the total of the input.
+11. **Using `int` instead of `long`**, allowing sums to overflow.
+12. **Assuming `long` never overflows for arbitrary `long[]` inputs**, which is false.
+13. **Using a non-associative operator**, causing results to vary with tree shape.
+14. **Using `double` and expecting bitwise equality with sequential sums**, ignoring rounding.
+15. **Confusing work with span**, claiming Blelloch does O(log n) total additions.
+16. **Calling Hillis–Steele O(n) work**, when it is O(n log n).
+17. **Claiming blocked scan with sequential offsets has O(log p) span**, when it has an O(p) stage.
+18. **Choosing p=n with a sequential offset scan**, creating an O(n) bottleneck.
+19. **Assuming every parallel stream runs simultaneously on n cores**, which is false.
+20. **Benchmarking tiny arrays and concluding parallel scan is useless at all sizes.**
+21. **Benchmarking huge arrays while ignoring GC/padding costs**, producing unfair comparisons.
+22. **Keeping an external reference and mutating the input during a scan**, causing data races.
+23. **Overwriting input via `Arrays.parallelPrefix` when callers expect immutability**, breaking the API contract.
+24. **Combining segments right-to-left with a non-commutative operator**, breaking semantics.
+25. **Scanning blocks locally without adding offsets**, leaving only local prefixes.
+26. **Adding offsets into `P[0]` as well**, making the start non-zero.
+27. **Computing block start/end via `int` multiplication that overflows**, instead of widening to `long`.
+28. **Assuming n is divisible by p**, dropping the tail or indexing out of bounds.
+29. **Treating an inclusive local prefix as exclusive**, shifting indices by one.
+30. **Confusing block b's offset with `blockSum[b]` itself**, instead of summing preceding blocks.
+31. **Ignoring numerical stability in floating-point scans**, risking catastrophic cancellation when subtracting close prefixes.
+32. **Failing to test non-power-of-two n**, missing padding bugs.
+33. **Failing to test `int` extremes**, missing sign/overflow bugs.
+34. **Confusing parallel scan with parallel reduction** (reduction returns one value; scan returns all prefixes).
+35. **Assuming static prefix range queries remain valid after input updates**, when the prefix is a stale snapshot.
+36. **Applying GPU work/span performance directly to Java CPUs**, ignoring memory layout, barriers, and overhead.
+37. **Assuming every monoid supports element removal via subtraction**, when monoids need not have inverses.
+38. **Using exclusive scan for stream compaction without computing total kept count**, losing output size.
+39. **Using segmented scan without resetting at head flags**, bleeding sums across groups.
+40. **Optimizing for speed before verifying invariants**, yielding fast but intermittently wrong code.
+41. **Timing console `stdout` printing as scan runtime**, skewing results with console I/O.
+42. **Failing to separate CPU complexity from RAM bandwidth limits**, misinterpreting speedup.
 
-## 29. Bài tập tự luyện kèm đáp án
+## 29. Practice Exercises with Answers
 
-**Bài 1.** Với a=[3,−2,5,7,0,−4], inclusive scan là gì?  
-**Đáp án:** [3,1,6,13,13,9].
+**Exercise 1.** Given `a=[3,−2,5,7,0,−4]`, what is the inclusive scan?  
+**Answer:** `[3,1,6,13,13,9]`.
 
-**Bài 2.** Exclusive scan của dãy ấy?  
-**Đáp án:** [0,3,1,6,13,13].
+**Exercise 2.** What is the exclusive scan of that sequence?  
+**Answer:** `[0,3,1,6,13,13]`.
 
-**Bài 3.** Full prefix P độ dài n+1?  
-**Đáp án:** [0,3,1,6,13,13,9].
+**Exercise 3.** What is the full prefix array P of length n+1?  
+**Answer:** `[0,3,1,6,13,13,9]`.
 
-**Bài 4.** Tổng [1,5)?  
-**Đáp án:** P[5]−P[1]=13−3=10.
+**Exercise 4.** Sum of `[1,5)`?  
+**Answer:** `P[5]−P[1]=13−3=10`.
 
-**Bài 5.** Tại sao không đơn giản parallelize vòng lặp P[i+1]=P[i]+a[i]?  
-**Đáp án:** Iteration i+1 phụ thuộc giá trị được iteration i tính, tạo data race nếu chạy tùy ý.
+**Exercise 5.** Why not simply parallelize `P[i+1]=P[i]+a[i]`?  
+**Answer:** Iteration i+1 depends on the value written by iteration i, causing data races under concurrent execution.
 
-**Bài 6.** Hillis–Steele dùng các offset nào với n=6?  
-**Đáp án:** 1,2,4.
+**Exercise 6.** Which offsets does Hillis–Steele use for n=6?  
+**Answer:** 1, 2, 4.
 
-**Bài 7.** Hillis–Steele có work và ideal span thế nào?  
-**Đáp án:** Work O(n log n), span O(log n).
+**Exercise 7.** What are the work and ideal span of Hillis–Steele?  
+**Answer:** Work O(n log n), span O(log n).
 
-**Bài 8.** Với n=8, Hillis–Steele có bao nhiêu phép cộng theo các offset?  
-**Đáp án:** 7+6+4=17, không tính copy.
+**Exercise 8.** For n=8, how many additions does Hillis–Steele perform across its offsets?  
+**Answer:** `7+6+4=17`, excluding copies.
 
-**Bài 9.** Blelloch có hai pha nào?  
-**Đáp án:** Upsweep (reduce) và downsweep (distribute exclusive prefixes).
+**Exercise 9.** What are Blelloch's two phases?  
+**Answer:** Upsweep (reduce) and downsweep (distribute exclusive prefixes).
 
-**Bài 10.** Blelloch có work và ideal span thế nào?  
-**Đáp án:** Work O(n), span O(log n).
+**Exercise 10.** What are Blelloch's work and ideal span?  
+**Answer:** Work O(n), span O(log n).
 
-**Bài 11.** Khi upsweep kết thúc, root giữ gì?  
-**Đáp án:** Tổng của tất cả phần tử sau padding với identity.
+**Exercise 11.** When upsweep finishes, what does the root hold?  
+**Answer:** The sum of all elements after padding with identity.
 
-**Bài 12.** Tại sao đặt root=0 trước downsweep?  
-**Đáp án:** Prefix đứng trước toàn bộ dãy là empty sum, bằng 0.
+**Exercise 12.** Why set `root=0` before downsweep?  
+**Answer:** The prefix preceding the entire sequence is the empty sum, 0.
 
-**Bài 13.** Tại sao padding n=6 lên 8 bằng 0 không đổi tổng?  
-**Đáp án:** 0 là identity của phép cộng.
+**Exercise 13.** Why does padding n=6 to 8 with 0 not change sums?  
+**Answer:** 0 is the additive identity.
 
-**Bài 14.** Với n=0, full prefix nên là gì?  
-**Đáp án:** [0].
+**Exercise 14.** For n=0, what should the full prefix array be?  
+**Answer:** `[0]`.
 
-**Bài 15.** Với n=1,a=[7], full prefix là gì?  
-**Đáp án:** [0,7].
+**Exercise 15.** For n=1, `a=[7]`, what is the full prefix array?  
+**Answer:** `[0,7]`.
 
-**Bài 16.** Blocked scan gồm những bước nào?  
-**Đáp án:** Local scans, scan block totals để lấy offsets, fix-up mỗi block.
+**Exercise 16.** What are the steps of blocked scan?  
+**Answer:** Local scans, scan block totals to get offsets, and fix-up each block.
 
-**Bài 17.** Có p blocks, offsets tính tuần tự, ideal critical time?  
-**Đáp án:** O(n/p+p) khi p worker xử lý các blocks tương đối đều.
+**Exercise 17.** With p blocks and sequential offset scan, what is the ideal critical time?  
+**Answer:** O(n/p+p) when p workers handle roughly balanced blocks.
 
-**Bài 18.** Nếu parallelize scan block totals work-efficient, lý tưởng có thể có critical time?  
-**Đáp án:** O(n/p+log p), với giả thiết tài nguyên và scheduling phù hợp.
+**Exercise 18.** If scanning block totals is also parallelized work-efficiently, what ideal critical time is possible?  
+**Answer:** O(n/p+log p), given appropriate resources and scheduling.
 
-**Bài 19.** Arrays.parallelPrefix trả inclusive hay exclusive?  
-**Đáp án:** Inclusive.
+**Exercise 19.** Does `Arrays.parallelPrefix` return inclusive or exclusive results?  
+**Answer:** Inclusive.
 
-**Bài 20.** Java Long::sum có cần commutative để scan đúng?  
-**Đáp án:** Monoid tổng không cần commutativity cho scan nói chung, chỉ cần associativity và identity; phép cộng số nguyên đồng thời commutative.
+**Exercise 20.** Does Java `Long::sum` require commutativity for scan correctness?  
+**Answer:** A sum monoid does not need commutativity for scan in general, only associativity and identity; integer addition also happens to be commutative.
 
-**Bài 21.** Toán tử nối chuỗi có dùng scan được không?  
-**Đáp án:** Có, vì kết hợp và có identity chuỗi rỗng, nhưng phải giữ thứ tự.
+**Exercise 21.** Can string concatenation be scanned?  
+**Answer:** Yes, because it is associative with empty-string identity, provided order is preserved.
 
-**Bài 22.** Floating-point scan có nhất thiết bitwise giống tuần tự?  
-**Đáp án:** Không, do cách đặt ngoặc/phép làm tròn.
+**Exercise 22.** Must a floating-point scan match sequential addition bit-for-bit?  
+**Answer:** No, due to parenthesization and rounding differences.
 
-**Bài 23.** Stream compaction của [4,−1,0,7,−3,2] giữ số dương cho kết quả?  
-**Đáp án:** [4,7,2].
+**Exercise 23.** Stream compaction of `[4,−1,0,7,−3,2]` keeping positives produces what?  
+**Answer:** `[4,7,2]`.
 
-**Bài 24.** Flags [1,0,0,1,0,1] có exclusive scan nào?  
-**Đáp án:** [0,1,1,1,2,2].
+**Exercise 24.** What is the exclusive scan of flags `[1,0,0,1,0,1]`?  
+**Answer:** `[0,1,1,1,2,2]`.
 
-**Bài 25.** Với radix stable binary partition, oneBefore(i) lấy từ đâu?  
-**Đáp án:** Exclusive scan của bit flags.
+**Exercise 25.** In stable binary radix partitioning, where does `oneBefore(i)` come from?  
+**Answer:** Exclusive scan of the bit flags.
 
-**Bài 26.** Segmented inclusive scan của [3,−2,5 | 7,0 | −4]?  
-**Đáp án:** [3,1,6 | 7,7 | −4].
+**Exercise 26.** Segmented inclusive scan of `[3,−2,5 | 7,0 | −4]`?  
+**Answer:** `[3,1,6 | 7,7 | −4]`.
 
-**Bài 27.** Tại sao parallel scan có thể không nhanh hơn tuần tự với n=100?  
-**Đáp án:** Scheduling/barriers/allocation overhead có thể lớn hơn công việc cộng.
+**Exercise 27.** Why might parallel scan not beat sequential for n=100?  
+**Answer:** Scheduling, barrier, and allocation overhead can exceed the addition work.
 
-**Bài 28.** Nếu input có giá trị Integer.MAX_VALUE lặp, nên dùng prefix kiểu nào?  
-**Đáp án:** long nếu bound tổng vẫn trong miền long.
+**Exercise 28.** If input contains repeated `Integer.MAX_VALUE`, which type should prefix use?  
+**Answer:** `long`, assuming the total stays within `long` bounds.
 
-**Bài 29.** Parallel scan có tự giải quyết point updates cho prefix tĩnh không?  
-**Đáp án:** Không; cần rebuild hoặc cấu trúc cập nhật động.
+**Exercise 29.** Does parallel scan automatically solve point updates for static prefixes?  
+**Answer:** No; it requires rebuilding or using a dynamic data structure.
 
-**Bài 30.** Nếu dùng query đoạn [l,r), công thức tổng sau scan là gì?  
-**Đáp án:** P[r]−P[l].
+**Exercise 30.** For range query `[l,r)`, what is the sum formula after scanning?  
+**Answer:** `P[r]−P[l]`.
 
-## 30. Checklist triển khai và kết luận
+## 30. Implementation Checklist and Conclusion
 
-Trước khi sử dụng parallel scan trong Java hoặc môi trường song song khác:
+Before deploying parallel scan in Java or another parallel environment:
 
-1. **Xác định inclusive hay exclusive**, không nhập nhằng chỉ số.
-2. **Định nghĩa toán tử có tính kết hợp** và phần tử đơn vị.
-3. **Giữ đúng thứ tự trái→phải** nếu toán tử không giao hoán.
-4. **Chọn kiểu dữ liệu đủ lớn**, phân biệt integer exact và floating-point rounded.
-5. **Nêu work và span riêng**, không gọi O(log n) span là O(log n) tổng work.
-6. **Hillis–Steele phải đọc snapshot pha trước**, không sửa in-place vô rào chắn.
-7. **Blelloch phải upsweep đúng, root=identity, downsweep đúng**.
-8. **Padding bằng identity**, cắt bỏ các lá đệm khỏi kết quả cuối.
-9. **Xử lý n=0,n=1 và n không là lũy thừa hai**.
-10. **Phân chia các nhóm không chồng lấp ở từng level**, tránh race.
-11. **Chờ xong level trước khi chạy level mới**.
-12. **Nếu blocked, tính offsets bằng exclusive scan của block totals**, không lấy nhầm tổng block hiện tại.
-13. **Phân tích span O(n/p+p) nếu offsets tính tuần tự**, không quảng cáo O(n/p+log p).
-14. **Chọn p không quá lớn so với n và số worker**, tránh overhead.
-15. **Nếu dùng Arrays.parallelPrefix, copy input khi cần immutability**.
-16. **Kiểm chứng với oracle tuần tự và nhiều kích thước**, đặc biệt các biên.
-17. **So sum(l,r) với direct scan**, không chỉ so hai implementation prefix.
-18. **Kiểm tra stream compaction/segmented scan với head flags**, nếu bài ứng dụng cần.
-19. **Đo throughput và latency thực**, không suy speedup chỉ từ số lõi.
-20. **Theo dõi memory bandwidth, GC và task synchronization**.
-21. **Tránh đọc/ghi đồng thời vào cùng dữ liệu đang được sử dụng làm input snapshot**.
-22. **Chọn API thư viện ổn định khi production phù hợp**, dùng code minh họa để học thuật toán.
-23. **Xem xét layout/blocking khi chuyển CPU sang GPU**, không áp dụng thẳng chi phí.
-24. **Xác nhận đúng version dữ liệu nếu có updates**, scan trả prefix của một snapshot.
+1. **Specify inclusive vs. exclusive** without index ambiguity.
+2. **Define an associative operator** and its identity element.
+3. **Preserve left-to-right order** when the operator is non-commutative.
+4. **Choose a sufficiently wide numeric type**, distinguishing exact integers from rounded floating point.
+5. **State work and span separately**; never call O(log n) span "O(log n) total work."
+6. **Hillis–Steele must read the previous phase's snapshot**, never mutating in-place without barriers.
+7. **Blelloch must perform upsweep properly, set root=identity, and perform downsweep properly.**
+8. **Pad with identity**, and strip padded leaves from the final output.
+9. **Handle n=0, n=1, and non-power-of-two n.**
+10. **Partition into non-overlapping groups at every level** to prevent races.
+11. **Await completion of level k before starting level k+1.**
+12. **In blocked scan, compute offsets as the exclusive scan of block totals**, not the current block's total.
+13. **Report O(n/p+p) span if offsets are sequential**, not O(n/p+log p).
+14. **Avoid choosing p far larger than n or worker capacity**, preventing excess overhead.
+15. **Copy input before calling `Arrays.parallelPrefix` when immutability is required.**
+16. **Verify against a sequential oracle across diverse sizes**, especially boundary cases.
+17. **Compare `sum(l,r)` against direct summation**, not merely two scan implementations against each other.
+18. **Test stream compaction and segmented scan with head flags** if used.
+19. **Measure real throughput and latency** rather than inferring speedup from core count alone.
+20. **Monitor memory bandwidth, GC, and task synchronization.**
+21. **Avoid concurrent reads/writes on data acting as the input snapshot.**
+22. **Prefer battle-tested library APIs in production when appropriate**, using educational code to understand internals.
+23. **Re-evaluate memory layout and tiling when porting from CPU to GPU** rather than transferring costs blindly.
+24. **Confirm data versioning under concurrent updates**, since scan yields prefixes of a snapshot.
 
-**Kết luận:** parallel scan là một ví dụ tiêu biểu về việc **thay đổi cấu trúc phụ thuộc** để biến một phép tính tiền tố tưởng như tuần tự thành công việc có thể phân phối. Hillis–Steele đơn giản với O(log n) pha nhưng trả giá O(n log n) work; Blelloch dùng upsweep/downsweep để đạt **O(n) work và O(log n) span** trong mô hình song song lý tưởng. Blocked scan và Arrays.parallelPrefix giúp kết nối ý tưởng với CPU Java thực tế. Hiểu đúng work/span, barrier, inclusive/exclusive và đặc tính toán tử là nền tảng để sử dụng scan an toàn trong truy vấn, xử lý dữ liệu, stream compaction, radix sort và pipeline song song.
+**Conclusion:** parallel scan is a quintessential example of **restructuring dependencies** to turn an apparently sequential prefix computation into distributable work. Hillis–Steele is simple with O(log n) phases at the price of O(n log n) work; Blelloch uses upsweep/downsweep to achieve **O(n) work and O(log n) span** in the ideal parallel model. Blocked scan and `Arrays.parallelPrefix` bridge the theory to real Java CPUs. Understanding work/span, barriers, inclusive vs. exclusive indexing, and operator properties is essential for safely using scans in queries, data pipelines, stream compaction, and radix sort.

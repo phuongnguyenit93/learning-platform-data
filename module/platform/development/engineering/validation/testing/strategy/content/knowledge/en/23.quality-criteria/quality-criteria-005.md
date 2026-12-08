@@ -1,837 +1,837 @@
-# Quy định bằng chứng bắt buộc và điều kiện đo hợp lệ
+# Defining Mandatory Evidence and Valid Measurement Conditions
 
-Trong module **VALIDATION_TESTING_STRATEGY**, một kết quả kiểm thử chỉ có giá trị khi có đủ bằng chứng để người khác hiểu điều gì đã được kiểm tra, điều kiện nào đã được sử dụng và vì sao có thể tin vào kết luận. Việc ghi “PASS” hoặc “đạt” mà không xác định dữ liệu, môi trường, phép đo và nguồn quan sát khiến kết quả khó tái hiện, khó đánh giá và dễ bị diễn giải vượt quá phạm vi.
+In the **VALIDATION_TESTING_STRATEGY** module, a test result is only valuable when backed by sufficient evidence for others to understand what was tested, which conditions were used, and why the conclusion is trustworthy. Recording "PASS" or "passed" without specifying data, environment, measurements, and observation sources makes results hard to reproduce, hard to evaluate, and easy to interpret beyond their actual scope.
 
-**Bằng chứng bắt buộc** là tập thông tin và dữ liệu cần được thu thập để chứng minh một tiêu chí chất lượng đã được kiểm tra theo cách có thể đánh giá. **Điều kiện đo hợp lệ** là các điều kiện bảo đảm phép đo phản ánh đúng thuộc tính cần đánh giá, dùng phương pháp phù hợp và có độ tin cậy đủ cho quyết định. Hai yếu tố này liên quan chặt chẽ: có nhiều log nhưng phép đo sai thì kết luận vẫn không hợp lệ; phép đo đúng nhưng không lưu dữ liệu và ngữ cảnh thì người khác không thể xác minh.
+**Mandatory evidence** is the set of information and data that must be collected to prove a quality criterion has been verified in an evaluable way. **Valid measurement conditions** are the conditions ensuring that a measurement accurately reflects the attribute under evaluation, uses an appropriate method, and is reliable enough for decision making. These two factors are closely linked: abundant logs with a flawed measurement still yield an invalid conclusion; a sound measurement without retained data and context cannot be verified by others.
 
-Bài học này hướng dẫn cách quy định bằng chứng trước khi chạy kiểm thử, lựa chọn nguồn và định dạng bằng chứng, xác định điều kiện đo hợp lệ, kiểm soát độ chính xác và tính đại diện, xử lý kết quả thiếu hoặc không ổn định, bảo vệ tính toàn vẹn của bằng chứng và liên kết kết quả với quyết định chất lượng. Mục tiêu là tạo ra kết luận có thể truy vết, tái lập và giới hạn đúng theo những gì đã được chứng minh.
+This lesson guides how to define required evidence before running tests, select evidence sources and formats, establish valid measurement conditions, control accuracy and representativeness, handle missing or unstable results, protect evidence integrity, and tie results to quality decisions. The goal is producing conclusions that are traceable, reproducible, and strictly bounded to what has been proven.
 
-## 1. Hiểu bằng chứng và tính hợp lệ của phép đo
+## 1. Understanding Evidence and Measurement Validity
 
-### 1.1. Bằng chứng kiểm thử là gì?
+### 1.1. What Is Test Evidence?
 
-Bằng chứng kiểm thử (test evidence) là thông tin được thu thập trong quá trình chuẩn bị, thực thi và đánh giá để hỗ trợ kết luận về một yêu cầu, tiêu chí hoặc thuộc tính chất lượng.
+Test evidence is information collected during preparation, execution, and evaluation to support conclusions about a requirement, criterion, or quality attribute.
 
-Bằng chứng có thể bao gồm:
+Evidence may include:
 
-- Test case, bước thực hiện, tiền điều kiện và dữ liệu đã dùng.
-- Kết quả thực tế so với kết quả mong đợi.
-- Request, response, mã trạng thái và payload đã được làm sạch.
-- Bản ghi dữ liệu trước và sau thao tác.
-- Log, trace, event ID và correlation ID.
-- Metrics, biểu đồ, kết quả đo và báo cáo phân tích.
-- Ảnh chụp màn hình, video hoặc bản ghi thao tác.
-- Artifact, package digest, build ID và cấu hình môi trường.
-- Báo cáo quét, findings, kết quả kiểm tra bảo mật.
-- Biên bản rà soát, quyết định và phê duyệt.
-- Thông tin về giới hạn, sai lệch và rủi ro còn lại.
+- Test cases, execution steps, preconditions, and data used.
+- Actual results compared against expected results.
+- Sanitized requests, responses, status codes, and payloads.
+- Before-and-after data records.
+- Logs, traces, event IDs, and correlation IDs.
+- Metrics, charts, measurement outputs, and analysis reports.
+- Screenshots, videos, or interaction recordings.
+- Artifacts, package digests, build IDs, and environment configurations.
+- Scan reports, findings, and security check results.
+- Review records, decisions, and approvals.
+- Information on limitations, deviations, and residual risks.
 
-Không phải trường hợp nào cũng cần tất cả các loại bằng chứng. Tập bằng chứng cần thiết phụ thuộc vào điều cần chứng minh và mức độ hậu quả nếu kết luận sai.
+Not every case requires all types of evidence. The required evidence set depends on what must be proven and the consequences of a wrong conclusion.
 
-### 1.2. Bằng chứng khác với nhận xét hoặc kết luận
+### 1.2. Evidence Differs from Observations or Conclusions
 
-Cần phân biệt:
+Distinguish between:
 
-- **Quan sát:** điều thực tế đã xảy ra, ví dụ API trả về HTTP 409.
-- **Bằng chứng:** dữ liệu hoặc bản ghi giúp người khác xác minh quan sát, ví dụ response đã lưu cùng request ID, timestamp và phiên bản dịch vụ.
-- **Diễn giải:** ý nghĩa của quan sát so với tiêu chí, ví dụ trạng thái đơn không cho phép thao tác hủy.
-- **Kết luận:** quyết định về tiêu chí, ví dụ trường hợp không đạt vì API chấp nhận yêu cầu hủy trái chính sách.
+- **Observation:** what actually happened, e.g., the API returned HTTP 409.
+- **Evidence:** data or records enabling others to verify the observation, e.g., the saved response along with request ID, timestamp, and service version.
+- **Interpretation:** meaning of the observation relative to criteria, e.g., the order state prohibits cancellation.
+- **Conclusion:** decision on the criterion, e.g., the case failed because the API accepted an unauthorized cancellation request.
 
-Câu “kiểm thử đã thành công” là kết luận, không phải bằng chứng. Câu “request với đơn hàng trạng thái SHIPPED trả 409, trạng thái đơn không đổi và bản ghi được truy vấn lại sau thao tác” mô tả quan sát có thể kiểm chứng.
+The statement "testing succeeded" is a conclusion, not evidence. The statement "request on order in SHIPPED state returned 409, order state remained unchanged, and record was re-queried afterward" describes a verifiable observation.
 
-### 1.3. Điều kiện đo hợp lệ là gì?
+### 1.3. What Are Valid Measurement Conditions?
 
-Một phép đo hợp lệ khi nó thực sự đo thuộc tính mà tiêu chí yêu cầu, được thực hiện bằng phương pháp và công cụ phù hợp, trong điều kiện được kiểm soát hoặc được mô tả đầy đủ.
+A measurement is valid when it genuinely measures the attribute required by the criterion, using appropriate methods and tools, under controlled or fully documented conditions.
 
-Ví dụ:
+Examples:
 
-- Nếu tiêu chí yêu cầu thời gian phản hồi ở percentile 95, chỉ đo thời gian trung bình là chưa đủ.
-- Nếu tiêu chí yêu cầu hệ thống chịu tải 500 request/giây, chạy 500 request tổng cộng không chứng minh thông lượng đó.
-- Nếu tiêu chí yêu cầu khả năng truy cập bằng bàn phím, ảnh chụp giao diện không chứng minh người dùng có thể hoàn thành tác vụ.
-- Nếu tiêu chí yêu cầu không tạo giao dịch trùng sau retry, response thành công không đủ; cần kiểm tra số giao dịch và trạng thái cuối.
+- If the criterion requires response time at the 95th percentile, measuring only average time is insufficient.
+- If the criterion requires the system to sustain 500 requests/second, running 500 total requests does not prove that throughput.
+- If the criterion requires keyboard accessibility, UI screenshots do not prove users can complete tasks.
+- If the criterion requires no duplicate transactions after retries, a success response is insufficient; transaction count and final state must be checked.
 
-Phép đo sai thuộc tính hoặc sai điều kiện có thể tạo ra con số chính xác về mặt tính toán nhưng không trả lời câu hỏi chất lượng.
+Measuring the wrong attribute or under wrong conditions can produce mathematically accurate numbers that fail to answer the quality question.
 
-### 1.4. Ba câu hỏi cần trả lời trước khi chấp nhận kết quả
+### 1.4. Three Questions to Answer Before Accepting Results
 
-1. **Đã thu thập đủ bằng chứng chưa?** Có dữ liệu, ngữ cảnh và nguồn quan sát để xác minh tiêu chí không?
-2. **Phép đo có hợp lệ không?** Công cụ, phương pháp, đơn vị, mẫu và điều kiện có phù hợp không?
-3. **Kết luận có nằm trong phạm vi bằng chứng không?** Có giới hạn hoặc yếu tố chưa kiểm tra nào cần nêu rõ không?
+1. **Has sufficient evidence been collected?** Are data, context, and observation sources available to verify the criterion?
+2. **Is the measurement valid?** Are tools, methods, units, samples, and conditions appropriate?
+3. **Does the conclusion stay within the evidence scope?** Are there limitations or untested factors that must be explicitly stated?
 
-Chỉ khi ba câu hỏi được trả lời thỏa đáng, kết quả mới có thể được dùng làm căn cứ cho quyết định chất lượng.
+Only when all three questions are answered satisfactorily can results be used as the basis for quality decisions.
 
-## 2. Quy định bằng chứng bắt buộc từ tiêu chí chất lượng
+## 2. Deriving Mandatory Evidence from Quality Criteria
 
-### 2.1. Bắt đầu từ tiêu chí có thể xác minh
+### 2.1. Start from Verifiable Criteria
 
-Trước khi thiết kế kiểm thử, chuyển yêu cầu chất lượng thành tiêu chí có:
+Before designing tests, translate quality requirements into criteria specifying:
 
-- Đối tượng hoặc thành phần được đánh giá.
-- Thuộc tính cần xác minh.
-- Điều kiện hoặc tải áp dụng.
-- Phương pháp đo hoặc kiểm tra.
-- Ngưỡng chấp nhận.
-- Nguồn dữ liệu có thẩm quyền.
-- Phạm vi và ngoại lệ.
-- Bằng chứng cần lưu.
+- Subject or component being evaluated.
+- Attribute to verify.
+- Applied conditions or load.
+- Measurement or testing method.
+- Acceptance threshold.
+- Authoritative data source.
+- Scope and exceptions.
+- Evidence to retain.
 
-Ví dụ, tiêu chí “API phải nhanh” chưa đủ để xác định bằng chứng. Có thể cụ thể hóa thành: “Trong môi trường performance được chỉ định, với tải ổn định 200 request/giây trong 15 phút và dataset đã định nghĩa, p95 latency của endpoint tìm kiếm không vượt 400 ms; tỷ lệ lỗi dưới ngưỡng đã thống nhất; kết quả phải kèm cấu hình tải, phiên bản artifact và metrics hệ thống.”
+For example, the criterion "API must be fast" is insufficient to define evidence. It can be made concrete as: "In the designated performance environment, under steady load of 200 requests/second for 15 minutes with the defined dataset, p95 latency of the search endpoint must not exceed 400 ms; error rate must stay below the agreed threshold; results must include load config, artifact version, and system metrics."
 
-Các con số trong ví dụ chỉ minh họa cách viết. Ngưỡng thật cần được xác nhận từ yêu cầu sản phẩm, mục tiêu vận hành hoặc thỏa thuận dịch vụ.
+Numbers in the example only illustrate phrasing. Actual thresholds must be confirmed from product requirements, operational targets, or service agreements.
 
-### 2.2. Lập ma trận tiêu chí – phép kiểm tra – bằng chứng
+### 2.2. Build a Criterion – Check – Evidence Matrix
 
-Mỗi tiêu chí cần liên kết với phương pháp kiểm tra và bằng chứng tương ứng.
+Each criterion should link to its verification method and corresponding evidence.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Criterion ID | Tiêu chí nào đang được xác minh? | PERF-API-01 |
-| Thuộc tính | Điều gì cần đo hoặc quan sát? | p95 response time |
-| Điều kiện | Trong môi trường và tải nào? | 200 req/s, 15 phút |
-| Phương pháp | Đo bằng công cụ hoặc quy trình nào? | Load test với kịch bản cố định |
-| Ngưỡng | Điều kiện đạt là gì? | p95 không vượt ngưỡng đã duyệt |
-| Nguồn có thẩm quyền | Dữ liệu nào được dùng để kết luận? | Load generator và telemetry server |
-| Bằng chứng bắt buộc | Cần lưu những gì? | Kết quả thô, cấu hình tải, metrics, build ID |
-| Người đánh giá | Ai xác nhận kết quả? | QA/performance owner |
-| Giới hạn | Điều gì chưa được kiểm tra? | Chưa đo trên topology production |
+| Criterion ID | Which criterion is being verified? | PERF-API-01 |
+| Attribute | What must be measured or observed? | p95 response time |
+| Conditions | In what environment and load? | 200 req/s, 15 minutes |
+| Method | Measured via which tool or process? | Load test with fixed scenario |
+| Threshold | What is the pass condition? | p95 does not exceed approved threshold |
+| Authoritative source | Which data determines the conclusion? | Load generator and server telemetry |
+| Mandatory evidence | What must be saved? | Raw results, load config, metrics, build ID |
+| Reviewer | Who confirms the result? | QA / performance owner |
+| Limitations | What remains untested? | Not yet measured on production topology |
 
-Ma trận này giúp tránh trường hợp có test case nhưng không có cách xác định bằng chứng cần lưu, hoặc có số liệu nhưng không biết nó chứng minh tiêu chí nào.
+This matrix prevents having test cases without knowing what evidence to save, or having metrics without knowing which criterion they prove.
 
-### 2.3. Xác định mức bằng chứng theo rủi ro
+### 2.3. Scale Evidence Depth by Risk
 
-Không phải mọi tiêu chí đều cần cùng mức chi tiết. Có thể chia theo mức rủi ro:
+Not every criterion requires the same level of detail. Categorize by risk level:
 
-- **Rủi ro thấp:** kết quả test, phiên bản và dữ liệu chính có thể đủ.
-- **Rủi ro trung bình:** cần thêm cấu hình môi trường, log hoặc dữ liệu trước/sau để tái hiện.
-- **Rủi ro cao:** cần bằng chứng độc lập hoặc đối chiếu chéo, kiểm soát tính toàn vẹn, người đánh giá và quyết định được ghi nhận.
-- **Rủi ro trọng yếu:** cần nguồn dữ liệu có thẩm quyền, kiểm tra chéo, kiểm soát truy cập và phê duyệt theo quy trình của tổ chức.
+- **Low risk:** test result, version, and primary data may suffice.
+- **Medium risk:** additionally requires environment config, logs, or before/after data for reproduction.
+- **High risk:** requires independent evidence or cross-checking, integrity controls, reviewer, and recorded decision.
+- **Critical risk:** requires authoritative data sources, cross-verification, access controls, and approval per organizational process.
 
-Ví dụ, kiểm tra văn bản trợ giúp có thể chỉ cần ảnh chụp và checklist review. Kiểm tra số tiền hoàn cần request, giao dịch gốc, giao dịch hoàn, trạng thái cuối và đối soát từ nguồn có thẩm quyền.
+For example, checking help text may only need screenshots and a review checklist. Verifying refund amounts requires the request, original transaction, refund transaction, final state, and reconciliation from an authoritative source.
 
-### 2.4. Quy định bằng chứng trước khi thực thi
+### 2.4. Specify Evidence Before Execution
 
-Bằng chứng cần được xác định trong test plan hoặc test design trước khi chạy, không đợi đến lúc kiểm thử thất bại mới tìm cách thu thập. Trước khi chạy, cần biết:
+Evidence must be specified in the test plan or test design before running—not improvised after a test fails. Before running, know:
 
-- Công cụ nào tạo ra bằng chứng?
-- Bằng chứng được lưu ở đâu?
-- Có cần thu thập dữ liệu thô hay chỉ báo cáo tổng hợp?
-- Ai có quyền đọc và phê duyệt?
-- Thời gian lưu là bao lâu?
-- Có dữ liệu nhạy cảm cần che hoặc loại bỏ không?
-- Nếu nguồn đo bị lỗi thì kết quả được phân loại thế nào?
+- Which tool produces the evidence?
+- Where is the evidence stored?
+- Must raw data be collected or only summary reports?
+- Who has read and approval permissions?
+- How long is the retention period?
+- Is there sensitive data to mask or remove?
+- If the measurement source fails, how is the result classified?
 
-Nếu không thể thu thập một bằng chứng bắt buộc, cần ghi nhận điều đó là giới hạn hoặc blocker thay vì mặc định tiêu chí đã đạt.
+If mandatory evidence cannot be collected, record it as a limitation or blocker rather than assuming the criterion passed.
 
-## 3. Chọn loại bằng chứng phù hợp với mục tiêu
+## 3. Selecting Evidence Types Matching Objectives
 
-### 3.1. Bằng chứng thực thi
+### 3.1. Execution Evidence
 
-Bằng chứng thực thi mô tả test case đã được chạy như thế nào:
+Execution evidence describes how a test case was run:
 
-- Test ID và phiên bản test.
-- Tiền điều kiện và dữ liệu.
-- Các bước hoặc hành động.
-- Kết quả mong đợi và thực tế.
-- Trạng thái pass, fail, blocked hoặc skipped.
-- Thời điểm và người hoặc hệ thống thực hiện.
+- Test ID and test version.
+- Preconditions and data.
+- Steps or actions.
+- Expected and actual results.
+- Status: pass, fail, blocked, or skipped.
+- Timestamp and human or system executor.
 
-Bằng chứng này giúp xác định một trường hợp đã chạy thật hay chỉ được đánh dấu hoàn tất trong công cụ quản lý.
+This evidence helps confirm whether a case actually ran rather than merely being marked complete in a management tool.
 
-### 3.2. Bằng chứng trạng thái và dữ liệu
+### 3.2. State and Data Evidence
 
-Dùng khi cần xác nhận tác dụng phụ hoặc kết quả nghiệp vụ:
+Used when confirming side effects or business outcomes:
 
-- Bản ghi trước và sau thao tác.
-- Mã định danh đối tượng.
-- Trạng thái và các trường quan trọng.
-- Số lượng, số tiền hoặc quan hệ giữa các bản ghi.
-- Event hoặc giao dịch phát sinh.
-- Kết quả đối soát từ nguồn dữ liệu có thẩm quyền.
+- Before-and-after records.
+- Object identifiers.
+- State and key fields.
+- Counts, monetary amounts, or relationships between records.
+- Generated events or transactions.
+- Reconciliation results from an authoritative data source.
 
-Ví dụ, để xác nhận hủy đơn, cần chứng minh trạng thái đơn đã chuyển đúng và không có giao dịch hoặc tác dụng phụ trái quy tắc. Chỉ có toast “Đã hủy” trên giao diện là bằng chứng chưa đủ nếu dữ liệu phía server chưa được xác minh.
+For example, to confirm order cancellation, prove the order state transitioned properly and no transactions or rule-violating side effects occurred. A "Canceled" UI toast alone is insufficient evidence if server-side data remains unverified.
 
-### 3.3. Bằng chứng kỹ thuật và quan sát hệ thống
+### 3.3. Technical and System Observability Evidence
 
-Có thể bao gồm:
+May include:
 
-- Log ứng dụng và nền tảng.
-- Trace phân tán.
-- Metrics tài nguyên và dịch vụ.
-- Event ID, queue offset hoặc message metadata.
-- Network trace hoặc thông tin giao tiếp.
-- Deployment status và cấu hình.
-- Crash report hoặc dump theo chính sách.
+- Application and platform logs.
+- Distributed traces.
+- Resource and service metrics.
+- Event IDs, queue offsets, or message metadata.
+- Network traces or communication details.
+- Deployment status and configuration.
+- Crash reports or dumps per policy.
 
-Các nguồn này giúp chẩn đoán nguyên nhân và liên kết sự kiện xuyên hệ thống. Cần biết nguồn nào có thể bị sampling, trễ, mất hoặc thay đổi định dạng.
+These sources help diagnose root causes and correlate events across systems. Know which sources may be sampled, delayed, dropped, or altered in format.
 
-### 3.4. Bằng chứng đo lường
+### 3.4. Measurement Evidence
 
-Bằng chứng đo lường cần có giá trị thô hoặc dữ liệu đủ để kiểm tra phép tính:
+Measurement evidence needs raw values or enough data to audit calculations:
 
-- Mẫu thời gian phản hồi.
-- Số request thành công và thất bại.
-- Throughput theo khoảng thời gian.
-- Phân bố độ trễ và percentile.
-- CPU, RAM, I/O và queue depth.
-- Kích thước dữ liệu và số bản ghi.
-- Độ chính xác hoặc sai số của kết quả.
-- Cấu hình, công cụ và phiên bản đo.
+- Response time samples.
+- Successful and failed request counts.
+- Throughput over time intervals.
+- Latency distribution and percentiles.
+- CPU, RAM, I/O, and queue depth.
+- Data size and record count.
+- Accuracy or margin of error of results.
+- Measurement configuration, tool, and version.
 
-Chỉ lưu một ảnh biểu đồ hoặc một con số cuối có thể không đủ để xác minh cách tổng hợp. Với tiêu chí quan trọng, giữ dữ liệu thô hoặc báo cáo máy đọc được cùng phương pháp tính.
+Saving only a chart image or a final number may be insufficient to verify aggregation logic. For critical criteria, retain raw data or machine-readable reports alongside calculation methods.
 
-### 3.5. Bằng chứng trực quan và đánh giá chuyên gia
+### 3.5. Visual Evidence and Expert Evaluation
 
-Ảnh chụp, video, bản ghi thao tác hoặc checklist review hữu ích cho:
+Screenshots, videos, interaction recordings, or review checklists are useful for:
 
-- Giao diện và hành trình người dùng.
-- Khả năng truy cập.
-- Nội dung và thông báo.
-- Hành vi tương tác.
-- Quy trình nghiệp vụ cần đánh giá trực quan.
+- UI and user journeys.
+- Accessibility.
+- Content and messaging.
+- Interactive behavior.
+- Business workflows requiring visual inspection.
 
-Bằng chứng trực quan cần gắn với phiên bản, thiết bị, trình duyệt, kích thước màn hình và trạng thái đã kiểm tra. Một ảnh đơn lẻ không chứng minh toàn bộ hành trình hoặc khả năng sử dụng trong mọi điều kiện.
+Visual evidence must be tied to version, device, browser, screen size, and tested state. A single screenshot does not prove an entire journey or usability under all conditions.
 
-### 3.6. Bằng chứng phê duyệt và quyết định
+### 3.6. Approval and Decision Evidence
 
-Với tiêu chí có ngoại lệ hoặc rủi ro còn lại, lưu:
+For criteria with exceptions or residual risks, save:
 
-- Người có thẩm quyền quyết định.
-- Phạm vi và lý do chấp nhận.
-- Bằng chứng đã xem xét.
-- Biện pháp giảm thiểu.
-- Điều kiện hoặc thời hạn xem xét lại.
-- Liên kết tới lỗi, risk record hoặc release decision.
+- Authorized decision maker.
+- Scope and rationale for acceptance.
+- Reviewed evidence.
+- Mitigation measures.
+- Re-review conditions or deadline.
+- Links to defects, risk records, or release decisions.
 
-Sự đồng ý bằng lời nói không có ghi nhận có thể không đủ để truy vết sau này.
+Unrecorded verbal agreement may be insufficient for future traceability.
 
-## 4. Xác định điều kiện đo hợp lệ
+## 4. Defining Valid Measurement Conditions
 
-### 4.1. Đo đúng thuộc tính cần đánh giá
+### 4.1. Measure the Right Attribute
 
-Trước tiên, xác định phép đo có đại diện cho khái niệm cần đánh giá hay không (construct validity).
+First, verify whether the measurement represents the concept under evaluation (construct validity).
 
-Ví dụ:
+Examples:
 
-- Nếu cần đo trải nghiệm phản hồi của người dùng, đo từ phía client có thể phù hợp hơn chỉ đo thời gian xử lý nội bộ của server.
-- Nếu cần đo tỷ lệ giao dịch hoàn tất, không thể chỉ đếm HTTP 200 nếu nghiệp vụ còn xử lý bất đồng bộ.
-- Nếu cần đo khả năng hoàn thành tác vụ bằng bàn phím, phải thực hiện tác vụ bằng bàn phím thay vì suy luận từ DOM.
-- Nếu cần đo tính sẵn sàng của dịch vụ, một lần gọi health endpoint không đủ đại diện cho thời gian hoạt động trong cả tháng.
+- To measure user response experience, client-side measurement may be more suitable than measuring only internal server processing time.
+- To measure completed transaction rate, counting HTTP 200 is insufficient if business processing continues asynchronously.
+- To measure keyboard task completion, actually complete the task via keyboard rather than inferring from DOM attributes.
+- To measure service availability, a single health endpoint call does not represent availability over an entire month.
 
-Cần mô tả chính xác điểm bắt đầu, điểm kết thúc và ý nghĩa của phép đo.
+Clearly define the start point, end point, and meaning of the measurement.
 
-### 4.2. Công cụ đo phù hợp và được kiểm tra
+### 4.2. Suitable and Verified Measurement Tools
 
-Công cụ cần phù hợp với đại lượng và phạm vi:
+Tools must fit the measured quantity and scope:
 
-- Đồng hồ hoặc timer đủ độ phân giải cho thời gian cần đo.
-- Load generator đủ năng lực để tạo tải mục tiêu.
-- Metrics collector có đơn vị và sampling interval rõ.
-- Công cụ kiểm tra tương phản hoặc accessibility phù hợp với tiêu chí.
-- Bộ đếm hoặc nguồn dữ liệu có thẩm quyền cho số giao dịch.
-- Instrumentation không làm thay đổi đáng kể hành vi được đo.
+- Clocks or timers with sufficient resolution for the target duration.
+- Load generators capable of producing target load.
+- Metrics collectors with clear units and sampling intervals.
+- Contrast or accessibility checkers suited to the criteria.
+- Counters or authoritative data sources for transaction counts.
+- Instrumentation that does not significantly alter measured behavior.
 
-Kiểm tra phiên bản, cấu hình, giới hạn và cách công cụ tính kết quả. Nếu công cụ có sai số, sampling hoặc làm tròn, cần hiểu ảnh hưởng của chúng đến ngưỡng chấp nhận.
+Verify tool version, configuration, limits, and calculation formulas. If a tool introduces error, sampling, or rounding, understand its effect on acceptance thresholds.
 
-### 4.3. Độ chính xác, độ chụm và độ phân giải
+### 4.3. Accuracy, Precision, and Resolution
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Độ chính xác (accuracy):** mức gần với giá trị đúng hoặc giá trị tham chiếu.
-- **Độ chụm (precision):** mức độ các phép đo lặp lại gần nhau.
-- **Độ phân giải (resolution):** mức thay đổi nhỏ nhất mà công cụ có thể phân biệt.
+- **Accuracy:** closeness to the true or reference value.
+- **Precision:** how close repeated measurements are to one another.
+- **Resolution:** smallest change a tool can distinguish.
 
-Một timer chỉ ghi đến giây không phù hợp để đánh giá ngưỡng 50 ms. Một load generator tự nó đã quá tải có thể báo latency cao dù server chưa đạt giới hạn. Một metric được làm tròn có thể che việc giá trị nằm sát ngưỡng.
+A timer recording only to seconds is unsuitable for evaluating a 50 ms threshold. An overloaded load generator can report high latency even when the server is not saturated. A rounded metric can mask values hovering near the threshold.
 
-Khi ngưỡng chấp nhận gần với sai số đo, cần cải thiện công cụ hoặc phương pháp, dùng khoảng không chắc chắn phù hợp hoặc xác định vùng cần đánh giá thêm.
+When acceptance thresholds sit close to measurement error, improve tools or methods, use an appropriate uncertainty band, or define zones requiring further evaluation.
 
-### 4.4. Độ lặp lại và khả năng tái lập
+### 4.4. Repeatability and Reproducibility
 
-- **Repeatability:** kết quả gần nhau khi cùng người, cùng công cụ, cùng phương pháp và điều kiện gần như không đổi.
-- **Reproducibility:** kết quả có thể được tạo lại khi thay đổi người thực hiện, thiết bị hoặc môi trường trong phạm vi được xác định.
+- **Repeatability:** close results when the same person, tool, and method run under nearly constant conditions.
+- **Reproducibility:** results can be recreated when changing executors, devices, or environments within a defined scope.
 
-Đối với kiểm thử tự động, cần lưu phiên bản test, dữ liệu, seed, cấu hình và artifact. Đối với đo hiệu năng, cần ghi mô hình tải, thời gian warm-up, thời gian đo, số lần chạy và trạng thái hạ tầng.
+For automated tests, save test version, data, seed, configuration, and artifacts. For performance measurements, record load model, warm-up time, measurement duration, run count, and infrastructure state.
 
-Không yêu cầu mọi lần đo phải có kết quả giống hệt nhau. Cần xác định mức biến thiên chấp nhận được và phân biệt biến thiên tự nhiên với lỗi của sản phẩm hoặc phương pháp.
+Identical results across every run are not required. Define acceptable variance and distinguish natural variance from product or methodology defects.
 
-### 4.5. Hiệu chuẩn và kiểm tra công cụ đo
+### 4.5. Calibration and Verification of Measurement Tools
 
-Với thiết bị hoặc công cụ đo có yêu cầu chính xác, xác định:
+For measurement devices or tools with precision requirements, determine:
 
-- Công cụ có cần hiệu chuẩn định kỳ không?
-- Có chứng nhận hoặc nguồn tham chiếu không?
-- Phiên bản phần mềm và cấu hình nào ảnh hưởng kết quả?
-- Có kiểm tra trước khi dùng không?
-- Khi công cụ hết hạn hiệu chuẩn hoặc có lỗi, các kết quả trước đó có bị ảnh hưởng không?
+- Does the tool require periodic calibration?
+- Are certifications or reference sources available?
+- Which software versions and configurations affect results?
+- Is there a pre-use check?
+- When calibration expires or a tool fails, are prior results impacted?
 
-Trong kiểm thử phần mềm, “hiệu chuẩn” có thể là kiểm tra timer, đồng bộ đồng hồ, xác minh load generator, đối chiếu metric với nguồn độc lập hoặc xác nhận bộ đếm. Không phải mọi công cụ đều cần chứng nhận đo lường chính thức; mức kiểm soát phải tương xứng với quyết định dựa trên phép đo.
+In software testing, "calibration" can mean checking timers, synchronizing clocks, verifying load generators, cross-checking metrics against an independent source, or validating counters. Not every tool needs formal metrology certification; control rigor must match the decision resting on the measurement.
 
-## 5. Kiểm soát điều kiện môi trường và yếu tố gây nhiễu
+## 5. Controlling Environment Conditions and Confounding Factors
 
-### 5.1. Ghi điều kiện môi trường
+### 5.1. Record Environment Conditions
 
-Một phép đo chỉ có thể được diễn giải khi biết điều kiện thực thi. Ghi các thông tin liên quan:
+A measurement can only be interpreted when execution conditions are known. Record relevant details:
 
-- Môi trường, vùng và topology.
-- Phiên bản ứng dụng, service và dependency.
-- CPU, RAM, lưu trữ và giới hạn tài nguyên.
-- Cấu hình, feature flag và cache.
-- Dataset, trạng thái ban đầu và kích thước dữ liệu.
-- Mạng, latency và phụ thuộc ngoài.
-- Số lượng worker, thread hoặc instance.
-- Thời gian, timezone và lịch chạy.
-- Tải nền và các job khác đang hoạt động.
+- Environment, region, and topology.
+- Versions of application, services, and dependencies.
+- CPU, RAM, storage, and resource limits.
+- Configuration, feature flags, and caches.
+- Dataset, initial state, and data size.
+- Network, latency, and external dependencies.
+- Number of workers, threads, or instances.
+- Time, timezone, and schedule.
+- Background load and other active jobs.
 
-Không cần ghi mọi chi tiết nếu chúng không ảnh hưởng phép đo, nhưng phải nêu các điều kiện có khả năng làm thay đổi kết quả.
+Not every detail needs recording if it does not affect measurement, yet any condition capable of altering results must be noted.
 
-### 5.2. Nhận diện yếu tố gây nhiễu
+### 5.2. Identify Confounding Factors
 
-Yếu tố gây nhiễu (confounding factor) là biến ngoài mục tiêu có thể ảnh hưởng kết quả, khiến nhóm quy nhầm nguyên nhân.
+A confounding factor is an out-of-target variable that can influence results, causing the team to misattribute the cause.
 
-Ví dụ khi đo latency:
+Examples when measuring latency:
 
-- Một job backup chạy cùng thời điểm.
-- Cache đã nóng ở lần chạy thứ hai.
-- Load generator dùng chung CPU với ứng dụng.
-- Một dịch vụ ngoài có độ trễ biến động.
-- Network route khác giữa các lần chạy.
-- Dataset thay đổi hoặc phân bố không giống nhau.
+- A backup job running simultaneously.
+- Warm cache on the second run.
+- Load generator sharing CPU with the application.
+- An external service having fluctuating latency.
+- Different network routes between runs.
+- Changed dataset or differing distributions.
 
-Khi có yếu tố gây nhiễu, hãy cô lập, kiểm soát hoặc ghi nhận để phân tích. Không nên loại một kết quả bất lợi chỉ vì nó không giống mong đợi; cần có căn cứ cho thấy phép đo bị ảnh hưởng ngoài phạm vi.
+When confounding factors exist, isolate, control, or record them for analysis. Do not discard an unfavorable result merely because it differs from expectations; substantiate that the measurement was affected outside scope.
 
-### 5.3. Chuẩn bị trạng thái ban đầu
+### 5.3. Prepare Initial State
 
-Trước khi đo hoặc chạy kiểm thử:
+Before measuring or running tests:
 
-- Xác nhận dữ liệu và trạng thái đúng.
-- Xác định cache nóng hay lạnh theo mục tiêu.
-- Làm rõ dịch vụ đã warm-up chưa.
-- Kiểm tra queue tồn đọng hoặc job nền.
-- Xác nhận cấu hình và số instance.
-- Bảo đảm các test khác không thay đổi dữ liệu dùng chung.
-- Ghi nhận mọi thao tác setup có thể ảnh hưởng kết quả.
+- Confirm data and states are accurate.
+- Determine warm or cold cache per objective.
+- Clarify whether services are warmed up.
+- Check queue backlogs or background jobs.
+- Confirm configuration and instance counts.
+- Ensure other tests do not mutate shared data.
+- Record any setup actions that may affect results.
 
-Nếu tiêu chí cần đo cold start, không được warm-up theo cách làm mất điều kiện cần đo. Nếu mục tiêu là hiệu năng ổn định, cần xác định warm-up và thời gian đo riêng.
+If the criterion measures cold start, do not warm up in a way that removes the measured condition. If the goal is steady-state performance, separate warm-up from the measurement window.
 
-### 5.4. Kiểm soát tải và lấy mẫu
+### 5.4. Control Load and Sampling
 
-Với performance test, mô tả:
+For performance tests, describe:
 
-- Số virtual users hoặc request rate.
-- Phân bố hành động và think time.
-- Ramp-up, steady state và ramp-down.
-- Thời gian warm-up.
-- Cửa sổ đo.
-- Số lần lặp.
-- Phân bố dữ liệu và tỷ lệ cache hit dự kiến.
-- Tỷ lệ lỗi và timeout được tính thế nào.
+- Virtual user count or request rate.
+- Action distribution and think time.
+- Ramp-up, steady state, and ramp-down.
+- Warm-up duration.
+- Measurement window.
+- Number of iterations.
+- Data distribution and expected cache hit rate.
+- How error rate and timeouts are calculated.
 
-Với phép đo khác, cũng cần xác định mẫu đại diện. Ví dụ, kiểm tra accessibility trên một số trang phải chọn trang theo mẫu component và hành trình; kiểm tra dữ liệu cần bao phủ các nhóm, trạng thái và giá trị biên quan trọng.
+For other measurements, also define representative samples. For instance, accessibility checks across pages must sample by component and journey patterns; data checks must cover key groups, states, and boundary values.
 
-### 5.5. Kiểm tra tính đầy đủ của dữ liệu đo
+### 5.5. Check Completeness of Measurement Data
 
-Một phép đo có thể không hợp lệ nếu:
+A measurement may be invalid if:
 
-- Một phần request không được ghi nhận.
-- Log bị sampling mà không có thông tin về tỷ lệ.
-- Metrics mất dữ liệu trong khoảng quan trọng.
-- Clock giữa các nguồn lệch đáng kể.
-- Collector bị quá tải.
-- Kết quả bị cắt do timeout hoặc giới hạn lưu trữ.
-- Bộ đếm tính trùng hoặc bỏ sót sự kiện.
+- Some requests are not recorded.
+- Logs are sampled without information on sampling rate.
+- Metrics lose data during critical intervals.
+- Clocks across sources drift significantly.
+- Collectors become overloaded.
+- Results are truncated by timeouts or storage limits.
+- Counters double-count or miss events.
 
-Trước khi đánh giá ngưỡng, xác nhận dữ liệu đo đầy đủ trong phạm vi cần thiết. Nếu thiếu dữ liệu, phân loại kết quả là không đủ bằng chứng hoặc không kết luận được.
+Before evaluating against thresholds, confirm measurement data is complete within the required scope. If data is missing, classify the result as insufficient evidence or inconclusive.
 
-## 6. Quy định phép đo, đơn vị và ngưỡng chấp nhận
+## 6. Defining Measurements, Units, and Acceptance Thresholds
 
-### 6.1. Định nghĩa phép đo không mơ hồ
+### 6.1. Define Measurements Unambiguously
 
-Mỗi metric cần có:
+Each metric needs:
 
-- Tên và mục đích.
-- Định nghĩa chính xác.
-- Công thức hoặc cách thu thập.
-- Đơn vị.
-- Nguồn dữ liệu.
-- Cửa sổ thời gian.
-- Cách xử lý mẫu thiếu hoặc lỗi.
-- Phương pháp tổng hợp.
-- Ngưỡng và điều kiện đạt.
+- Name and purpose.
+- Exact definition.
+- Formula or collection method.
+- Unit.
+- Data source.
+- Time window.
+- Handling of missing or failed samples.
+- Aggregation method.
+- Threshold and pass condition.
 
-Ví dụ, “error rate” cần nói rõ mẫu số là tổng request, request hợp lệ hay giao dịch đã bắt đầu; lỗi client, lỗi server và timeout có được tính không; retry có được tính là request mới không.
+For example, "error rate" must state whether the denominator is total requests, valid requests, or started transactions; whether client errors, server errors, and timeouts count; and whether retries count as new requests.
 
-### 6.2. Chọn đúng cách tổng hợp
+### 6.2. Choose Proper Aggregation
 
-Không dùng trung bình cho mọi phân bố. Với latency, percentile thường giúp thấy trải nghiệm ở phần đuôi:
+Do not use averages for every distribution. For latency, percentiles typically reveal tail experience:
 
-- p50 mô tả trung vị.
-- p90 hoặc p95 mô tả phần lớn request ở mức chậm hơn.
-- p99 giúp quan sát tail latency.
+- p50 describes the median.
+- p90 or p95 describes most requests at the slower end.
+- p99 helps observe tail latency.
 
-Một giá trị trung bình tốt có thể che một nhóm request rất chậm. Ngược lại, percentile cao từ mẫu quá nhỏ có thể không ổn định. Cần ghi số lượng mẫu và cửa sổ đo khi diễn giải percentile.
+A good average can hide a group of very slow requests. Conversely, high percentiles from too small a sample can be unstable. Record sample count and measurement window when interpreting percentiles.
 
-Với tỷ lệ, ghi rõ tử số và mẫu số. Với dung lượng, ghi đơn vị và cách quy đổi. Với thời gian, ghi đơn vị, timezone nếu là thời điểm lịch và độ phân giải của timer.
+For ratios, specify numerator and denominator. For sizes, specify units and conversion rules. For time, specify units, timezone if calendar time, and timer resolution.
 
-### 6.3. Đặt ngưỡng và vùng không chắc chắn
+### 6.3. Set Thresholds and Uncertainty Bands
 
-Ngưỡng phải được xác định trước khi chạy, có căn cứ từ yêu cầu, baseline, SLA/SLO hoặc quyết định của chủ sở hữu chất lượng.
+Thresholds must be defined before running, grounded in requirements, baselines, SLAs/SLOs, or quality owner decisions.
 
-Ví dụ:
+Examples:
 
-- p95 latency không vượt ngưỡng.
-- Error rate thấp hơn giới hạn.
-- Không có lỗi bảo mật ở mức bị cấm theo chính sách.
-- Tỷ lệ giao dịch thành công đạt mục tiêu.
-- Migration không làm mất hoặc sai lệch dữ liệu.
-- Hành trình truy cập quan trọng hoàn thành bằng phương thức được hỗ trợ.
+- p95 latency does not exceed threshold.
+- Error rate is below limit.
+- No security defects at levels prohibited by policy.
+- Successful transaction rate meets target.
+- Migration causes no data loss or corruption.
+- Critical accessible journeys complete via supported methods.
 
-Nếu phép đo có độ không chắc chắn và kết quả nằm sát ngưỡng, không nên tự động kết luận đạt bằng cách làm tròn. Có thể cần thêm mẫu, công cụ tốt hơn hoặc quy tắc vùng quyết định được thống nhất trước.
+If a measurement has uncertainty and results sit near the threshold, do not automatically pass via rounding. Additional samples, better tools, or pre-agreed decision zone rules may be needed.
 
-### 6.4. Không thay đổi ngưỡng sau khi thấy kết quả
+### 6.4. Do Not Change Thresholds After Seeing Results
 
-Thay đổi ngưỡng sau khi đo để biến fail thành pass làm giảm độ tin cậy của đánh giá. Nếu ngưỡng cần điều chỉnh vì yêu cầu hoặc điều kiện đo đã thay đổi:
+Changing thresholds post-measurement to turn fail into pass undermines assessment credibility. If a threshold needs adjustment because requirements or measurement conditions changed:
 
-1. Ghi lý do và nguồn quyết định.
-2. Đánh giá ảnh hưởng đến tiêu chí và kết quả trước.
-3. Có người có thẩm quyền phê duyệt.
-4. Cập nhật phiên bản tiêu chí.
-5. Chạy lại hoặc đánh giá lại bằng chứng theo ngưỡng mới.
-6. Giữ lịch sử ngưỡng cũ và quyết định thay đổi.
+1. Record rationale and decision source.
+2. Assess impact on prior criteria and results.
+3. Obtain approval from an authorized person.
+4. Update criterion version.
+5. Re-run or re-evaluate evidence under the new threshold.
+6. Retain history of old thresholds and change decisions.
 
-Không xóa lịch sử kết quả bất lợi hoặc sửa report đã phát hành mà không lưu dấu vết.
+Do not delete unfavorable result histories or alter published reports without an audit trail.
 
-## 7. Ví dụ điều kiện đo hợp lệ theo loại kiểm thử
+## 7. Examples of Valid Measurement Conditions by Test Type
 
-### 7.1. Kiểm thử chức năng và API
+### 7.1. Functional and API Testing
 
-Bằng chứng cần có:
+Required evidence:
 
-- Test ID, phiên bản API và endpoint.
-- Request đã làm sạch, response và mã trạng thái.
-- Dữ liệu và trạng thái ban đầu.
-- Kết quả nghiệp vụ sau thao tác.
-- Nguồn xác minh trạng thái có thẩm quyền.
-- Timestamp, correlation ID và môi trường.
+- Test ID, API version, and endpoint.
+- Sanitized request, response, and status code.
+- Initial data and state.
+- Business outcome post-operation.
+- Authoritative state verification source.
+- Timestamp, correlation ID, and environment.
 
-Điều kiện đo hợp lệ:
+Valid measurement conditions:
 
-- Test gọi đúng phiên bản và endpoint.
-- Tài khoản có quyền phù hợp với mục tiêu.
-- Dữ liệu tiền điều kiện tồn tại và được xác minh.
-- Assertion kiểm tra đúng hành vi cần chứng minh.
-- Không có phụ thuộc bị mô phỏng ngoài phạm vi kết luận.
+- Test calls the exact version and endpoint.
+- Account has permissions matching the objective.
+- Precondition data exists and is verified.
+- Assertions check the exact behavior to prove.
+- No dependencies are simulated outside conclusion scope.
 
-Ví dụ, kiểm tra API hoàn tiền cần đối chiếu số tiền đã thu, số tiền đã hoàn, số tiền yêu cầu và giao dịch cuối cùng. Response 200 không đủ để chứng minh số tiền hoàn chính xác.
+For example, testing a refund API requires reconciling collected amount, refunded amount, requested amount, and final transaction. A 200 response alone does not prove refund accuracy.
 
-### 7.2. Kiểm thử tích hợp và E2E
+### 7.2. Integration and E2E Testing
 
-Bằng chứng cần có:
+Required evidence:
 
-- Các thành phần tham gia và phiên bản.
-- Thành phần thật, sandbox, mock hoặc stub.
-- Dữ liệu xuyên hệ thống và mã tương quan.
-- Request, event và kết quả cuối.
-- Log/trace hoặc trạng thái ở nguồn có thẩm quyền.
-- Các bước và nhánh đã chạy.
+- Participating components and versions.
+- Real components, sandboxes, mocks, or stubs.
+- Cross-system data and correlation IDs.
+- Requests, events, and final outcome.
+- Logs/traces or state at authoritative sources.
+- Executed steps and branches.
 
-Điều kiện hợp lệ:
+Valid conditions:
 
-- Các dịch vụ liên quan sẵn sàng và đúng phiên bản.
-- Hợp đồng và cấu hình phù hợp.
-- Dữ liệu được cô lập và có quan hệ đúng.
-- Trạng thái bất đồng bộ được chờ theo điều kiện quan sát.
-- Giới hạn do mock hoặc môi trường được ghi rõ.
+- Involved services are available at the right versions.
+- Contracts and configurations align.
+- Data is isolated with valid relationships.
+- Asynchronous states are awaited using observable conditions.
+- Limitations from mocks or environments are explicitly documented.
 
-### 7.3. Kiểm thử hiệu năng
+### 7.3. Performance Testing
 
-Bằng chứng cần có:
+Required evidence:
 
-- Build, cấu hình và topology.
-- Công cụ và phiên bản load generator.
-- Mô hình tải, số mẫu và thời gian chạy.
-- Dataset và trạng thái cache.
-- Latency distribution, throughput và error rate.
-- CPU, RAM, I/O, network và queue metrics.
-- Log hoặc trace khi có bất thường.
+- Build, configuration, and topology.
+- Load generator tool and version.
+- Load model, sample count, and run duration.
+- Dataset and cache state.
+- Latency distribution, throughput, and error rate.
+- CPU, RAM, I/O, network, and queue metrics.
+- Logs or traces when anomalies occur.
 
-Điều kiện hợp lệ:
+Valid conditions:
 
-- Load generator đủ năng lực và không trở thành nút thắt.
-- Tải được tạo đúng mô hình.
-- Warm-up và steady-state được phân biệt.
-- Môi trường không có yếu tố gây nhiễu không được kiểm soát.
-- Dữ liệu đủ lớn và đại diện cho mục tiêu.
-- Phương pháp tổng hợp và ngưỡng được xác định trước.
+- Load generator has sufficient capacity without bottlenecking.
+- Load follows the exact model.
+- Warm-up and steady state are separated.
+- Environment is free from uncontrolled confounding factors.
+- Data is large enough and representative of the target.
+- Aggregation methods and thresholds are defined beforehand.
 
-### 7.4. Kiểm thử bảo mật
+### 7.4. Security Testing
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Phạm vi và quyền kiểm thử được phê duyệt.
-- Phiên bản artifact, scanner và rule set.
-- Cấu hình quét và credential scope.
-- Findings, mức độ, bằng chứng tái hiện.
-- Kết quả xác minh thủ công cho phát hiện quan trọng.
-- False positive có căn cứ và quyết định xử lý.
+- Approved testing scope and authorization.
+- Artifact, scanner, and rule set versions.
+- Scan configuration and credential scopes.
+- Findings, severities, and reproduction evidence.
+- Manual verification results for critical findings.
+- Substantiated false positives and handling decisions.
 
-Điều kiện hợp lệ:
+Valid conditions:
 
-- Kiểm tra đúng tài sản và phiên bản trong phạm vi.
-- Scanner được cập nhật và cấu hình phù hợp.
-- Credential không vượt quyền được phép.
-- Không thực hiện thao tác ngoài phạm vi phê duyệt.
-- Findings được phân loại và xác minh, không chỉ dựa vào số lượng cảnh báo.
+- Checks target exact in-scope assets and versions.
+- Scanners are updated and appropriately configured.
+- Credentials do not exceed permitted privileges.
+- No out-of-scope actions are performed.
+- Findings are triaged and verified, not judged solely by alert count.
 
-### 7.5. Kiểm thử khả năng truy cập
+### 7.5. Accessibility Testing
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Tiêu chí và phiên bản tiêu chuẩn áp dụng.
-- Trang, component và hành trình đã kiểm tra.
-- Trình duyệt, hệ điều hành và công nghệ hỗ trợ.
-- Các bước bàn phím hoặc trình đọc màn hình.
-- Kết quả quét tự động và kiểm tra thủ công.
-- Ảnh, video hoặc ghi chú thao tác phù hợp.
+- Applied standard and criterion versions.
+- Pages, components, and journeys tested.
+- Browser, operating system, and assistive technology.
+- Keyboard or screen reader steps.
+- Automated scan results and manual checks.
+- Appropriate screenshots, videos, or interaction notes.
 
-Điều kiện hợp lệ:
+Valid conditions:
 
-- Công nghệ hỗ trợ thuộc ma trận mục tiêu.
-- Kiểm tra trong trạng thái và hành trình thực tế.
-- Không dùng kết quả tự động thay cho đánh giá thủ công cần thiết.
-- Nội dung và ngữ cảnh được xem xét, không chỉ thuộc tính DOM.
+- Assistive technologies belong to the target matrix.
+- Tested in realistic states and journeys.
+- Automated results do not replace necessary manual evaluation.
+- Content and context are inspected, not just DOM attributes.
 
-### 7.6. Kiểm thử migration và tính toàn vẹn dữ liệu
+### 7.6. Migration and Data Integrity Testing
 
-Bằng chứng cần có:
+Required evidence:
 
-- Phiên bản schema trước và sau.
-- Dataset và số lượng bản ghi.
-- Quy tắc chuyển đổi.
-- Kết quả đối chiếu trước/sau.
-- Số bản ghi lỗi, bỏ qua hoặc xử lý lại.
-- Log migration và thời gian thực thi.
-- Kết quả kiểm tra ràng buộc và quan hệ.
+- Before-and-after schema versions.
+- Dataset and record counts.
+- Transformation rules.
+- Before/after reconciliation results.
+- Count of errored, skipped, or retried records.
+- Migration logs and execution duration.
+- Constraint and relationship check results.
 
-Điều kiện hợp lệ:
+Valid conditions:
 
-- Dataset đại diện cho cấu trúc và trạng thái cần hỗ trợ.
-- Có baseline hoặc snapshot trước migration.
-- Đối chiếu dùng cùng quy tắc và đơn vị.
-- Không có thao tác ghi ngoài phạm vi.
-- Có thể tái hiện hoặc điều tra bản ghi sai lệch.
+- Dataset represents supported structures and states.
+- Pre-migration baseline or snapshot exists.
+- Reconciliation uses identical rules and units.
+- No out-of-scope write operations occur.
+- Discrepant records can be reproduced or investigated.
 
-## 8. Đánh giá kết quả thiếu, không ổn định hoặc mâu thuẫn
+## 8. Evaluating Missing, Unstable, or Conflicting Results
 
-### 8.1. Phân biệt các trạng thái kết quả
+### 8.1. Distinguishing Result Statuses
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 |---|---|---|
-| Pass | Bằng chứng đủ và đáp ứng tiêu chí trong điều kiện đã nêu | Ghi kết luận và phạm vi |
-| Fail | Bằng chứng hợp lệ cho thấy tiêu chí không đạt | Mở lỗi, đánh giá ảnh hưởng và xử lý |
-| Blocked | Không thể thực hiện do môi trường, quyền hoặc phụ thuộc | Ghi nguyên nhân và điều kiện cần để chạy |
-| Inconclusive | Có dữ liệu nhưng không đủ để kết luận | Bổ sung mẫu, nguồn hoặc phép đo |
-| Invalid measurement | Phương pháp hoặc điều kiện đo không hợp lệ | Không dùng kết quả để kết luận; sửa phép đo và chạy lại |
-| Skipped | Không chạy theo thiết kế hoặc quyết định | Ghi lý do và rủi ro còn lại |
-| Accepted risk | Rủi ro được người có thẩm quyền chấp nhận | Ghi quyết định, biện pháp và thời hạn xem xét |
+| Pass | Sufficient evidence satisfies the criterion under stated conditions | Record conclusion and scope |
+| Fail | Valid evidence shows the criterion is unmet | Open defect, assess impact, and resolve |
+| Blocked | Cannot execute due to environment, permissions, or dependencies | Record root cause and conditions needed to run |
+| Inconclusive | Data exists but is insufficient to conclude | Add samples, sources, or measurements |
+| Invalid measurement | Measurement method or conditions are invalid | Do not conclude from result; fix measurement and re-run |
+| Skipped | Not executed by design or decision | Record rationale and residual risk |
+| Accepted risk | Risk accepted by authorized person | Record decision, measures, and review deadline |
 
-Không nên gộp inconclusive hoặc invalid measurement vào pass. Cũng không nên xem blocked là fail của sản phẩm nếu nguyên nhân là môi trường, nhưng vẫn phải ghi rằng tiêu chí chưa được xác minh.
+Do not lump inconclusive or invalid measurement into pass. Nor should blocked be treated as a product failure if caused by the environment, yet it must still be recorded that the criterion remains unverified.
 
-### 8.2. Xử lý flaky test và biến thiên tự nhiên
+### 8.2. Handling Flaky Tests and Natural Variance
 
-Khi kết quả dao động giữa các lần chạy:
+When results fluctuate across runs:
 
-1. Lưu kết quả từng lần, không chỉ kết quả cuối.
-2. So sánh dữ liệu, cấu hình, tải và môi trường.
-3. Xác định nguồn biến thiên có thể kiểm soát.
-4. Kiểm tra trạng thái chia sẻ, thời gian, random seed và thứ tự chạy.
-5. Đánh giá xem phép đo có đủ mẫu và độ ổn định không.
-6. Sửa nguyên nhân hoặc phân loại kết quả chưa kết luận.
-7. Chỉ dùng retry theo quy tắc đã định và giữ lịch sử retry.
+1. Save per-run results, not just the final result.
+2. Compare data, configuration, load, and environment.
+3. Identify controllable sources of variance.
+4. Check shared state, timing, random seeds, and execution order.
+5. Assess whether the measurement has enough samples and stability.
+6. Fix root causes or classify the result as inconclusive.
+7. Only use retries per defined rules and retain retry history.
 
-Một lần pass sau nhiều lần fail không tự động chứng minh tiêu chí đạt. Cần hiểu vì sao các lần chạy khác nhau và xác định phương pháp đánh giá trước.
+One pass after multiple fails does not automatically prove a criterion is met. Understand why runs differed and establish evaluation rules beforehand.
 
-### 8.3. Xử lý dữ liệu đo mâu thuẫn
+### 8.3. Handling Conflicting Measurement Data
 
-Ví dụ load generator báo p95 500 ms nhưng telemetry server báo p95 200 ms. Trước khi chọn một con số:
+For example, the load generator reports p95 of 500 ms while server telemetry reports p95 of 200 ms. Before picking one number:
 
-- Xác minh hai phép đo có cùng điểm bắt đầu/kết thúc không.
-- Kiểm tra đơn vị, sampling và cửa sổ thời gian.
-- Kiểm tra request có bị loại, retry hoặc queue ở phía client không.
-- Đối chiếu correlation ID hoặc trace.
-- Kiểm tra đồng hồ và độ trễ thu thập.
-- Ghi rõ metric nào là nguồn có thẩm quyền cho tiêu chí.
+- Verify whether both measurements share the same start/end points.
+- Check units, sampling, and time windows.
+- Check whether requests were dropped, retried, or queued client-side.
+- Cross-check correlation IDs or traces.
+- Check clock synchronization and collection lag.
+- Clarify which metric is the authoritative source for the criterion.
 
-Các số liệu khác nhau không nhất thiết có một số sai. Chúng có thể đo các đoạn khác nhau của hành trình. Cần làm rõ định nghĩa trước khi so sánh.
+Different numbers do not necessarily mean one is wrong. They may measure different segments of a journey. Clarify definitions before comparing.
 
-### 8.4. Không loại bỏ outlier tùy tiện
+### 8.4. Do Not Discard Outliers Arbitrarily
 
-Một số mẫu rất chậm hoặc rất nhanh có thể là lỗi thực tế, không phải nhiễu. Nếu loại bỏ outlier:
+Some very slow or very fast samples may be real defects rather than noise. If discarding outliers:
 
-- Nêu quy tắc loại bỏ đã xác định trước.
-- Ghi số mẫu bị loại và lý do.
-- Báo cáo kết quả có và không có outlier khi phù hợp.
-- Đánh giá liệu outlier có tương ứng với rủi ro người dùng trải nghiệm.
-- Không thay đổi quy tắc chỉ để đạt ngưỡng.
+- State the pre-defined removal rule.
+- Record count of removed samples and rationale.
+- Report results both with and without outliers when appropriate.
+- Assess whether outliers correspond to real user-experienced risks.
+- Do not change rules merely to meet a threshold.
 
-Với latency, tail event có thể là phần quan trọng nhất của trải nghiệm. Cần cẩn trọng khi dùng trung bình hoặc lọc mẫu.
+For latency, tail events can be the most important part of user experience. Exercise caution when using averages or filtering samples.
 
-## 9. Bảo vệ tính toàn vẹn và khả năng truy vết của bằng chứng
+## 9. Protecting Integrity and Traceability of Evidence
 
-### 9.1. Liên kết bằng chứng với phiên bản và lần chạy
+### 9.1. Link Evidence to Version and Run
 
-Mỗi bằng chứng cần có đủ định danh để biết nó thuộc về:
+Every piece of evidence needs enough identifiers to show it belongs to:
 
-- Requirement hoặc quality criterion.
-- Test case và test suite.
-- Build, commit hoặc artifact digest.
-- Environment và cấu hình.
+- Requirement or quality criterion.
+- Test case and test suite.
+- Build, commit, or artifact digest.
+- Environment and configuration.
 - Test run ID.
-- Thời điểm và timezone.
-- Người hoặc hệ thống thực hiện.
-- Nguồn thu thập và phiên bản công cụ.
+- Timestamp and timezone.
+- Human or system executor.
+- Collection source and tool version.
 
-Nếu ảnh chụp hoặc report không có phiên bản, người đọc có thể nhầm bằng chứng của bản cũ với bản mới.
+If screenshots or reports lack versions, readers may mistake evidence from an old build for the new one.
 
-### 9.2. Bảo đảm bằng chứng không bị sửa đổi ngoài kiểm soát
+### 9.2. Ensure Evidence Is Protected Against Uncontrolled Modification
 
-Tùy mức rủi ro, có thể dùng:
+Depending on risk level, use:
 
-- Kho artifact có phân quyền.
-- Lưu trữ chỉ đọc sau khi hoàn tất.
-- Checksum hoặc hash để phát hiện thay đổi.
-- Chữ ký hoặc metadata nguồn gốc.
-- Audit log cho thao tác tải lên, sửa hoặc xóa.
-- Quy trình phê duyệt và versioning.
-- Thời hạn lưu và chính sách backup.
+- Role-restricted artifact repositories.
+- Read-only storage after completion.
+- Checksums or hashes to detect alterations.
+- Signatures or provenance metadata.
+- Audit logs for upload, edit, or delete actions.
+- Approval workflows and versioning.
+- Retention periods and backup policies.
 
-Hash có thể giúp phát hiện nội dung thay đổi so với giá trị đã ghi, nhưng không tự chứng minh người tạo hoặc tính đúng của phép đo. Cần kết hợp nguồn gốc, quyền và quy trình thu thập.
+Hashes help detect content changes relative to recorded values, yet do not inherently prove creator identity or measurement correctness. Combine provenance, permissions, and collection procedures.
 
-### 9.3. Bảo vệ dữ liệu nhạy cảm
+### 9.3. Protect Sensitive Data
 
-Bằng chứng có thể chứa token, cookie, địa chỉ email, thông tin thanh toán, dữ liệu cá nhân hoặc bí mật kinh doanh.
+Evidence may contain tokens, cookies, email addresses, payment details, personal data, or trade secrets.
 
-Cần:
+Ensure:
 
-- Thu thập lượng dữ liệu tối thiểu cần thiết.
-- Che hoặc loại bỏ secret trước khi lưu.
-- Dùng dữ liệu tổng hợp hoặc đã xử lý theo chính sách.
-- Phân quyền theo vai trò và nhu cầu.
-- Quy định thời hạn lưu và xóa.
-- Kiểm tra quyền chia sẻ report và artifact.
-- Không đính kèm dữ liệu nhạy cảm vào ticket công khai hoặc kênh không được phép.
+- Minimal necessary data is collected.
+- Secrets are masked or stripped before storage.
+- Synthetic or processed data is used per policy.
+- Access permissions follow roles and need-to-know.
+- Retention and deletion schedules are defined.
+- Sharing permissions on reports and artifacts are checked.
+- Sensitive data is never attached to public tickets or unauthorized channels.
 
-Che dữ liệu cần giữ đủ ngữ cảnh để điều tra. Ví dụ, có thể dùng mã định danh giả ổn định thay cho tên thật để vẫn liên kết được nhiều bản ghi.
+Data masking must retain enough context for investigation. For example, stable pseudonyms can replace real names while still linking multiple records.
 
-### 9.4. Quản lý lưu trữ và thời hạn giữ bằng chứng
+### 9.4. Manage Storage and Evidence Retention Periods
 
-Thời gian lưu phụ thuộc yêu cầu kiểm toán, hợp đồng, quy định và nhu cầu điều tra. Xác định:
+Retention periods depend on audit, contractual, regulatory, and investigation needs. Determine:
 
-- Loại bằng chứng nào cần lưu dài hạn.
-- Loại nào chỉ cần lưu trong thời gian ngắn.
-- Nơi lưu và người có quyền truy cập.
-- Cách tìm kiếm theo build, test run hoặc criterion.
-- Cách xóa theo retention policy.
-- Cách giữ bằng chứng khi có sự cố hoặc yêu cầu điều tra.
+- Which evidence requires long-term retention.
+- Which needs only short-term storage.
+- Storage location and access permissions.
+- Searchability by build, test run, or criterion.
+- Deletion per retention policy.
+- Legal holds during incidents or investigations.
 
-Không lưu mọi log vô thời hạn nếu điều đó làm tăng rủi ro bảo mật và chi phí. Cũng không xóa bằng chứng bắt buộc trước khi quyết định hoặc kiểm toán hoàn tất.
+Do not store all logs indefinitely if it raises security risks and costs. Nor delete mandatory evidence before decisions or audits conclude.
 
-## 10. Tổ chức quy trình thu thập và đánh giá bằng chứng
+## 10. Organizing the Evidence Collection and Evaluation Workflow
 
-### 10.1. Trước khi thực thi
+### 10.1. Before Execution
 
-- Xác định tiêu chí và phạm vi.
-- Định nghĩa phép đo, đơn vị và ngưỡng.
-- Chọn công cụ và nguồn có thẩm quyền.
-- Ghi điều kiện môi trường, dữ liệu và trạng thái.
-- Xác định bằng chứng bắt buộc và vị trí lưu.
-- Kiểm tra công cụ, clock, cấu hình và quyền truy cập.
-- Xác định người đánh giá và người phê duyệt.
+- Define criteria and scope.
+- Define measurements, units, and thresholds.
+- Select tools and authoritative sources.
+- Record environment, data, and state conditions.
+- Specify mandatory evidence and storage locations.
+- Verify tools, clocks, configuration, and access permissions.
+- Identify reviewers and approvers.
 
-### 10.2. Trong khi thực thi
+### 10.2. During Execution
 
-- Gắn test run ID hoặc correlation ID.
-- Thu thập dữ liệu theo phương pháp đã định.
-- Ghi nhận mọi thay đổi điều kiện hoặc sự cố.
-- Không sửa ngưỡng giữa lần chạy.
-- Giữ kết quả từng lần và dữ liệu cần thiết.
-- Bảo vệ secret và dữ liệu nhạy cảm.
-- Kiểm tra collector hoặc công cụ đo không bị lỗi.
+- Attach test run ID or correlation ID.
+- Collect data per defined methods.
+- Record any condition changes or incidents.
+- Do not alter thresholds mid-run.
+- Retain per-run results and required data.
+- Protect secrets and sensitive data.
+- Verify collectors or measurement tools have not failed.
 
-### 10.3. Sau khi thực thi
+### 10.3. After Execution
 
-- Xác nhận dữ liệu đo đầy đủ.
-- Tính metric theo công thức đã định.
-- Đối chiếu với ngưỡng.
-- Phân loại pass, fail, blocked, inconclusive hoặc invalid.
-- Kiểm tra bất thường và mâu thuẫn.
-- Liên kết bằng chứng với criterion và artifact.
-- Ghi giới hạn, rủi ro và hành động.
-- Đưa ra kết luận trong phạm vi đã được chứng minh.
+- Confirm measurement data is complete.
+- Calculate metrics per defined formulas.
+- Compare against thresholds.
+- Classify as pass, fail, blocked, inconclusive, or invalid.
+- Inspect anomalies and conflicts.
+- Link evidence to criteria and artifacts.
+- Record limitations, risks, and actions.
+- Draw conclusions within the proven scope.
 
-### 10.4. Luồng đánh giá bằng chứng
+### 10.4. Evidence Evaluation Flow
 
 ~~~mermaid
 flowchart TD
-    A[Tiêu chí chất lượng] --> B[Định nghĩa phép đo và bằng chứng]
-    B --> C[Kiểm tra công cụ và điều kiện]
-    C --> D[Thực thi và thu thập]
-    D --> E{Dữ liệu đầy đủ và hợp lệ?}
-    E -- Không --> F[Invalid / Inconclusive / Blocked]
-    F --> G[Bổ sung điều kiện hoặc đo lại]
+    A[Quality criterion] --> B[Define measurement and evidence]
+    B --> C[Check tools and conditions]
+    C --> D[Execute and collect]
+    D --> E{Data complete and valid?}
+    E -- No --> F[Invalid / Inconclusive / Blocked]
+    F --> G[Fix conditions or re-measure]
     G --> C
-    E -- Có --> H[Phân tích và so với ngưỡng]
-    H --> I{Đáp ứng tiêu chí?}
-    I -- Không --> J[Fail và đánh giá rủi ro]
-    I -- Có --> K[Pass trong phạm vi bằng chứng]
-    J --> L[Quyết định và hành động]
+    E -- Yes --> H[Analyze and compare to threshold]
+    H --> I{Criterion met?}
+    I -- No --> J[Fail and assess risk]
+    I -- Yes --> K[Pass within evidence scope]
+    J --> L[Decision and action]
     K --> L
 ~~~
 
-Luồng này nhấn mạnh rằng chỉ được đánh giá ngưỡng sau khi xác nhận phép đo hợp lệ. Nếu dữ liệu không đầy đủ, không nên tính ra một kết quả có vẻ chính xác rồi dùng nó để ra quyết định.
+This flow emphasizes evaluating thresholds only after confirming measurement validity. If data is incomplete, do not compute a precise-looking result and base decisions upon it.
 
-## 11. Mẫu hồ sơ bằng chứng bắt buộc
+## 11. Mandatory Evidence Record Template
 
-### 11.1. Mẫu Evidence Record
+### 11.1. Evidence Record Template
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Evidence ID | Mã bằng chứng duy nhất |
-| Criterion ID | Tiêu chí chất lượng được xác minh |
-| Requirement / Risk | Yêu cầu hoặc rủi ro liên quan |
-| Test ID / Run ID | Trường hợp và lần chạy |
-| Artifact | Build, commit, package hoặc digest |
-| Environment | Môi trường, vùng và cấu hình |
-| Preconditions | Dữ liệu và trạng thái ban đầu |
-| Method | Phương pháp thực thi hoặc đo |
-| Tool | Công cụ, phiên bản và cấu hình |
-| Measurement | Đại lượng, đơn vị, công thức và cửa sổ đo |
-| Threshold | Ngưỡng và phiên bản tiêu chí |
-| Actual result | Kết quả thực tế và dữ liệu hỗ trợ |
-| Data completeness | Tính đầy đủ và nguồn bị thiếu nếu có |
-| Validity assessment | Đánh giá công cụ, mẫu và điều kiện |
-| Evidence location | Vị trí lưu và quyền truy cập |
-| Integrity | Hash, version hoặc audit reference nếu cần |
-| Limitations | Giới hạn và giả định |
-| Verdict | Pass, fail, blocked, inconclusive hoặc invalid |
-| Reviewer | Người đánh giá |
-| Decision / Owner | Quyết định, người chịu trách nhiệm và hành động |
+| Evidence ID | Unique evidence identifier |
+| Criterion ID | Verified quality criterion |
+| Requirement / Risk | Related requirement or risk |
+| Test ID / Run ID | Case and execution run |
+| Artifact | Build, commit, package, or digest |
+| Environment | Environment, region, and configuration |
+| Preconditions | Initial data and state |
+| Method | Execution or measurement method |
+| Tool | Tool, version, and configuration |
+| Measurement | Quantity, unit, formula, and measurement window |
+| Threshold | Threshold and criterion version |
+| Actual result | Actual output and supporting data |
+| Data completeness | Completeness and missing sources if any |
+| Validity assessment | Assessment of tools, samples, and conditions |
+| Evidence location | Storage location and access permissions |
+| Integrity | Hash, version, or audit reference if needed |
+| Limitations | Limitations and assumptions |
+| Verdict | Pass, fail, blocked, inconclusive, or invalid |
+| Reviewer | Evaluator |
+| Decision / Owner | Decision, responsible owner, and action |
 
-### 11.2. Ví dụ hồ sơ cho phép đo latency
+### 11.2. Example Record for Latency Measurement
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Criterion ID | PERF-SEARCH-01 |
 | Test Run | RUN-2026-041 |
-| Artifact | Build ID và digest đã ghi nhận |
+| Artifact | Recorded Build ID and digest |
 | Environment | Performance staging |
-| Dataset | Dataset tổng hợp theo profile đã duyệt |
-| Load model | 200 request/giây, 15 phút steady state |
-| Warm-up | 5 phút, tách khỏi cửa sổ đo |
+| Dataset | Synthetic dataset per approved profile |
+| Load model | 200 requests/second, 15 minutes steady state |
+| Warm-up | 5 minutes, excluded from measurement window |
 | Metric | p95 end-to-end latency |
 | Unit | Millisecond |
-| Threshold | 400 ms theo tiêu chí minh họa |
+| Threshold | 400 ms per illustrative criterion |
 | Actual | 365 ms |
-| Samples | Số request hợp lệ được ghi nhận |
-| Error rate | Ghi riêng theo định nghĩa đã duyệt |
-| Validity | Load generator còn tài nguyên; không mất dữ liệu metrics |
-| Limitations | Hạ tầng ít node hơn production |
-| Verdict | Pass trong điều kiện staging đã nêu |
+| Samples | Recorded count of valid requests |
+| Error rate | Recorded separately per approved definition |
+| Validity | Load generator had spare capacity; zero metrics data loss |
+| Limitations | Infrastructure has fewer nodes than production |
+| Verdict | Pass under stated staging conditions |
 
-Ví dụ này chỉ minh họa cách ghi hồ sơ. Không thể kết luận hiệu năng production từ một lần đo staging nếu topology và tải khác đáng kể.
+This example only illustrates record formatting. Production performance cannot be concluded from a single staging measurement if topology and load differ significantly.
 
-### 11.3. Mẫu kết luận có giới hạn
+### 11.3. Bounded Conclusion Template
 
-Một kết luận tốt nêu:
+A good conclusion states:
 
-- Tiêu chí nào được đánh giá.
-- Phép đo và ngưỡng nào được dùng.
-- Điều kiện môi trường và dữ liệu.
-- Kết quả thực tế.
-- Tính hợp lệ và đầy đủ của phép đo.
-- Giới hạn và rủi ro còn lại.
-- Người đánh giá và quyết định.
+- Which criterion was evaluated.
+- Which measurement and threshold were used.
+- Environment and data conditions.
+- Actual results.
+- Measurement validity and completeness.
+- Limitations and residual risks.
+- Reviewer and decision.
 
-Ví dụ:
+Example:
 
-> Criterion PERF-SEARCH-01 đạt trong performance staging với artifact digest đã ghi nhận, dataset và mô hình tải được mô tả. p95 end-to-end latency nằm dưới ngưỡng đã duyệt; dữ liệu metrics đầy đủ trong cửa sổ đo và load generator không bị quá tải. Môi trường có ít node hơn production nên kết quả chỉ chứng minh hiệu năng trong topology staging. Cần bổ sung kiểm tra trên cấu hình đại diện hơn trước khi kết luận về năng lực tải production.
+> Criterion PERF-SEARCH-01 passed in performance staging with the recorded artifact digest, described dataset, and load model. p95 end-to-end latency is below the approved threshold; metrics data is complete within the measurement window and the load generator was not overloaded. The environment has fewer nodes than production, so results only prove performance within the staging topology. Additional checks on a more representative configuration are needed before concluding production load capacity.
 
-## 12. Sử dụng bằng chứng trong quality gate và quyết định phát hành
+## 12. Using Evidence in Quality Gates and Release Decisions
 
-### 12.1. Gate phải yêu cầu bằng chứng, không chỉ trạng thái
+### 12.1. Gates Must Require Evidence, Not Just Status
 
-Một quality gate có thể quy định:
+A quality gate can require:
 
-- Tiêu chí bắt buộc đã được thực thi.
-- Bằng chứng được lưu và liên kết với artifact.
-- Phép đo được xác nhận hợp lệ.
-- Ngưỡng được xác định trước.
-- Không có dữ liệu quan trọng bị thiếu.
-- Người đánh giá đã xem xét kết quả.
-- Lỗi và rủi ro còn lại được xử lý theo thẩm quyền.
+- Mandatory criteria have been executed.
+- Evidence is stored and linked to artifacts.
+- Measurements are confirmed valid.
+- Thresholds were defined beforehand.
+- No critical data is missing.
+- Reviewers have examined results.
+- Defects and residual risks are handled per authority.
 
-Pipeline xanh chỉ cho biết các điều kiện tự động được cấu hình đã thành công. Nếu một test quan trọng bị skipped, dữ liệu đo bị thiếu hoặc công cụ sai cấu hình, gate không nên tuyên bố tiêu chí đã được xác minh.
+A green pipeline only indicates configured automated checks succeeded. If a critical test was skipped, measurement data is missing, or tools were misconfigured, the gate should not declare the criterion verified.
 
-### 12.2. Phân biệt pass với miễn trừ
+### 12.2. Distinguishing Pass from Waiver
 
-Nếu một tiêu chí không thể kiểm tra trong lần phát hành:
+If a criterion cannot be checked in a release:
 
-- Ghi trạng thái blocked hoặc skipped.
-- Nêu lý do và phạm vi ảnh hưởng.
-- Xác định rủi ro còn lại.
-- Đề xuất biện pháp giảm thiểu hoặc kiểm tra thay thế.
-- Chuyển người có thẩm quyền quyết định.
-- Ghi thời hạn hoặc điều kiện xem xét lại.
+- Record blocked or skipped status.
+- State reason and impact scope.
+- Identify residual risk.
+- Propose mitigation measures or alternative checks.
+- Escalate to an authorized decision maker.
+- Record expiration or re-review conditions.
 
-Miễn trừ có phê duyệt không biến phép đo thiếu thành pass. Báo cáo cần giữ đúng trạng thái để người ra quyết định hiểu điều gì chưa được chứng minh.
+An approved waiver does not turn a missing measurement into a pass. Reports must preserve exact statuses so decision makers understand what remains unproven.
 
-### 12.3. Bằng chứng độc lập cho quyết định quan trọng
+### 12.3. Independent Evidence for Critical Decisions
 
-Với thuộc tính có hậu quả cao, cân nhắc kiểm tra chéo bằng nguồn độc lập:
+For high-consequence attributes, consider cross-checking with independent sources:
 
-- So sánh số giao dịch từ API với ledger hoặc hệ thống đối soát.
-- So sánh request count từ load generator với server metrics.
-- Đối chiếu trạng thái migration với số bản ghi trước/sau.
-- Xác minh scanner finding bằng kiểm tra thủ công.
-- Đối chiếu deployment digest với artifact đã được kiểm thử.
+- Compare API transaction counts with ledger or reconciliation systems.
+- Compare load generator request counts with server metrics.
+- Reconcile migration state against before/after record counts.
+- Verify scanner findings via manual inspection.
+- Match deployment digests against tested artifacts.
 
-Kiểm tra chéo không có nghĩa phải có hai công cụ cho mọi phép đo. Chọn nguồn độc lập khi sai số hoặc gian lận dữ liệu có thể làm thay đổi quyết định quan trọng.
+Cross-checking does not mean needing two tools for every measurement. Choose independent sources when error or data manipulation could alter critical decisions.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Chỉ lưu trạng thái PASS:** không có dữ liệu hoặc ngữ cảnh để xác minh.
-2. **Xác định bằng chứng sau khi chạy:** log hoặc metric cần thiết đã không được thu thập.
-3. **Đo sai thuộc tính:** dùng trung bình khi tiêu chí yêu cầu percentile hoặc dùng health check thay cho hành vi nghiệp vụ.
-4. **Không ghi đơn vị và công thức:** các nhóm tính cùng tên metric theo cách khác nhau.
-5. **Không kiểm soát điều kiện môi trường:** kết quả bị ảnh hưởng bởi tải nền, cache, dữ liệu hoặc cấu hình.
-6. **Dùng công cụ không đủ độ phân giải:** phép đo không thể phân biệt kết quả quanh ngưỡng.
-7. **Không kiểm tra dữ liệu đo đầy đủ:** sampling hoặc mất telemetry làm kết luận sai.
-8. **Thay ngưỡng sau khi thấy kết quả:** tạo thiên lệch và làm giảm tính khách quan.
-9. **Loại outlier tùy tiện:** che giấu lỗi hiếm nhưng có tác động lớn.
-10. **Coi retry là bằng chứng pass:** bỏ qua lịch sử thất bại và nguyên nhân biến thiên.
-11. **Không bảo vệ bằng chứng:** để lộ secret hoặc dữ liệu cá nhân trong artifact.
-12. **Không liên kết bằng chứng với artifact:** không biết kết quả thuộc phiên bản nào.
-13. **Gộp blocked hoặc inconclusive vào pass:** tạo ấn tượng rằng tiêu chí đã được xác minh.
-14. **Kết luận vượt phạm vi môi trường:** dùng kết quả staging để khẳng định mọi điều kiện production.
-15. **Không có người đánh giá và chủ sở hữu rủi ro:** không rõ ai xác nhận phép đo hoặc quyết định ngoại lệ.
+1. **Saving only PASS status:** no data or context to verify.
+2. **Defining evidence after running:** necessary logs or metrics were never collected.
+3. **Measuring the wrong attribute:** using averages when criteria require percentiles, or using health checks instead of business behavior.
+4. **Omitting units and formulas:** teams compute the same metric name differently.
+5. **Failing to control environment conditions:** results skewed by background load, cache, data, or config.
+6. **Using tools with insufficient resolution:** measurement cannot distinguish results near the threshold.
+7. **Failing to check measurement completeness:** sampling or telemetry loss skews conclusions.
+8. **Changing thresholds after seeing results:** introduces bias and reduces objectivity.
+9. **Discarding outliers arbitrarily:** hides rare yet high-impact defects.
+10. **Treating retries as pass evidence:** ignores failure history and root causes of variance.
+11. **Failing to protect evidence:** leaks secrets or personal data in artifacts.
+12. **Failing to link evidence to artifacts:** unclear which version the results belong to.
+13. **Lumping blocked or inconclusive into pass:** creates the impression that criteria are verified.
+14. **Concluding beyond environment scope:** using staging results to claim all production conditions.
+15. **Lacking reviewers and risk owners:** unclear who verifies measurements or decides exceptions.
 
-## 14. Checklist quy định bằng chứng bắt buộc và điều kiện đo hợp lệ
+## 14. Checklist for Defining Mandatory Evidence and Valid Measurement Conditions
 
-- [ ] Mỗi tiêu chí có mã, thuộc tính, điều kiện và ngưỡng rõ ràng.
-- [ ] Phương pháp đo hoặc kiểm tra được xác định trước khi thực thi.
-- [ ] Nguồn dữ liệu có thẩm quyền và loại bằng chứng bắt buộc đã được chỉ định.
-- [ ] Bằng chứng liên kết với test case, run ID, artifact và môi trường.
-- [ ] Công cụ đo phù hợp, phiên bản và cấu hình được ghi nhận.
-- [ ] Độ chính xác, độ chụm, độ phân giải và sai số được xem xét khi cần.
-- [ ] Điều kiện môi trường, dữ liệu, tải và trạng thái ban đầu được kiểm soát hoặc ghi rõ.
-- [ ] Yếu tố gây nhiễu và tính đầy đủ của dữ liệu đo được đánh giá.
-- [ ] Đơn vị, công thức, cửa sổ đo và cách tổng hợp được định nghĩa.
-- [ ] Ngưỡng được thống nhất trước và có nguồn căn cứ.
-- [ ] Kết quả sát ngưỡng hoặc có độ không chắc chắn được xử lý theo quy tắc đã định.
-- [ ] Dữ liệu thô hoặc báo cáo đủ để kiểm tra phép tính được lưu khi cần.
-- [ ] Pass, fail, blocked, skipped, inconclusive và invalid được phân biệt.
-- [ ] Retry, flaky result và outlier được xử lý có lịch sử và căn cứ.
-- [ ] Bằng chứng được bảo vệ, che dữ liệu nhạy cảm và lưu theo chính sách.
-- [ ] Người đánh giá, người phê duyệt và chủ sở hữu rủi ro được xác định.
-- [ ] Quality gate yêu cầu bằng chứng hợp lệ, không chỉ trạng thái pipeline.
-- [ ] Kết luận nêu rõ phạm vi đã chứng minh và giới hạn còn lại.
+- [ ] Each criterion has a clear ID, attribute, conditions, and threshold.
+- [ ] Measurement or verification method is defined before execution.
+- [ ] Authoritative data sources and mandatory evidence types are designated.
+- [ ] Evidence links to test case, run ID, artifact, and environment.
+- [ ] Appropriate measurement tools, versions, and configurations are recorded.
+- [ ] Accuracy, precision, resolution, and error margins are considered when needed.
+- [ ] Environment conditions, data, load, and initial state are controlled or explicitly stated.
+- [ ] Confounding factors and measurement data completeness are assessed.
+- [ ] Units, formulas, measurement windows, and aggregation methods are defined.
+- [ ] Thresholds are agreed upon beforehand with grounded rationale.
+- [ ] Near-threshold or uncertain results are handled per defined rules.
+- [ ] Raw data or reports sufficient to audit calculations are retained when needed.
+- [ ] Pass, fail, blocked, skipped, inconclusive, and invalid are separated.
+- [ ] Retries, flaky results, and outliers are handled with history and rationale.
+- [ ] Evidence is protected, sensitive data masked, and retained per policy.
+- [ ] Reviewers, approvers, and risk owners are identified.
+- [ ] Quality gates require valid evidence, not just pipeline status.
+- [ ] Conclusions state proven scope and remaining limitations.
 
-Quy định bằng chứng bắt buộc và điều kiện đo hợp lệ giúp kết quả kiểm thử trở thành căn cứ đáng tin cậy cho quyết định chất lượng. Khi tiêu chí, phương pháp, công cụ, dữ liệu, môi trường, ngưỡng và nguồn bằng chứng được xác định trước, nhóm có thể phân biệt rõ điều đã được chứng minh với điều chưa đủ căn cứ, tái hiện kết quả và quản lý rủi ro minh bạch hơn.
+Defining mandatory evidence and valid measurement conditions turns test results into a reliable basis for quality decisions. When criteria, methods, tools, data, environments, thresholds, and evidence sources are established beforehand, the team can clearly separate what has been proven from what lacks sufficient grounding, reproduce results, and manage risks transparently.

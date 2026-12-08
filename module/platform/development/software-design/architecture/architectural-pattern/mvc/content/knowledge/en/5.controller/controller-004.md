@@ -1,38 +1,38 @@
-# Phối hợp dịch vụ ứng dụng hoặc thao tác trên Model
+# Coordinating Application Services or Operating on the Model
 
-## 1. Vai trò điều phối của Controller
+## 1. The Orchestration Role of the Controller
 
-Trong kiến trúc **Model–View–Controller (MVC)**, Controller tiếp nhận tương tác từ bên ngoài và điều phối cách ứng dụng xử lý tương tác đó. Với ứng dụng web, đầu vào thường là HTTP request; đầu ra có thể là một View HTML, một redirect hoặc dữ liệu JSON.
+In the **Model–View–Controller (MVC)** architecture, the Controller receives external interactions and coordinates how the application processes those interactions. In web applications, the input is usually an HTTP request; the output can be an HTML View, a redirect, or JSON data.
 
-Controller cần chuyển yêu cầu ở mức giao thức thành một thao tác mà ứng dụng hiểu được. Ví dụ, request `POST /orders/42/cancel` thể hiện ý định hủy đơn hàng có mã `42`. Controller đọc mã đơn, thông tin người dùng và dữ liệu request, sau đó chuyển yêu cầu đến nơi có thẩm quyền thực hiện quy tắc hủy đơn.
+The Controller must translate a protocol-level request into an operation the application understands. For example, the request `POST /orders/42/cancel` expresses the intent to cancel order ID `42`. The Controller reads the order ID, user info, and request data, then forwards the request to the component authorized to execute cancellation rules.
 
-Có hai cách tổ chức thường gặp:
+There are two common organizational approaches:
 
-- **Thao tác trực tiếp trên Model:** Controller gọi một hành vi đơn giản của Model khi thao tác có phạm vi nhỏ và không cần phối hợp nhiều thành phần.
-- **Phối hợp qua dịch vụ ứng dụng (Application Service):** Controller gọi một use case hoặc dịch vụ ứng dụng khi thao tác cần phối hợp nhiều Model, repository, giao dịch, quyền truy cập hoặc tác động phụ.
+- **Operating directly on the Model:** the Controller invokes a simple Model behavior when the operation has a small scope and does not need to coordinate multiple components.
+- **Coordinating via an Application Service:** the Controller invokes a use case or application service when the operation needs to coordinate multiple Models, repositories, transactions, access permissions, or side effects.
 
-Hai cách này không loại trừ nhau. Dịch vụ ứng dụng thường gọi các hành vi của Domain Model để thực hiện nghiệp vụ. Điểm quan trọng là Controller giữ vai trò điều phối request, còn quy tắc nghiệp vụ được đặt ở thành phần có thể bảo vệ và tái sử dụng chúng.
+These two approaches are not mutually exclusive. An Application Service often invokes Domain Model behaviors to execute business logic. What matters is that the Controller maintains its request orchestration role, while business rules live in components that can protect and reuse them.
 
-## 2. Controller nên làm gì?
+## 2. What Should a Controller Do?
 
-Một Controller web thường đảm nhận các công việc sau:
+A web Controller typically handles the following tasks:
 
-1. Nhận request và xác định hành động dựa trên route, HTTP method và tham số.
-2. Đọc dữ liệu đầu vào, chuyển đổi kiểu và thực hiện validation ở ranh giới request.
-3. Lấy thông tin ngữ cảnh cần thiết như người dùng hiện tại hoặc locale.
-4. Gọi hành vi Model hoặc dịch vụ ứng dụng phù hợp.
-5. Chuyển kết quả thành dữ liệu dành cho View hoặc response theo hợp đồng HTTP.
-6. Chọn View, redirect, mã trạng thái hoặc định dạng phản hồi.
+1. Receive the request and determine the action based on route, HTTP method, and parameters.
+2. Read input data, perform type conversion, and run validation at the request boundary.
+3. Obtain required context info such as the current user or locale.
+4. Invoke the appropriate Model behavior or application service.
+5. Transform the result into data for the View or a response per the HTTP contract.
+6. Select the View, redirect, status code, or response format.
 
-Controller cũng có thể phối hợp các chi tiết giao thức như query parameter, path variable, header, cookie và multipart upload. Những chi tiết đó nên được chuyển thành kiểu dữ liệu hoặc command rõ ràng trước khi đi vào nghiệp vụ.
+The Controller can also coordinate protocol details such as query parameters, path variables, headers, cookies, and multipart uploads. Those details should be converted into clear data types or commands before entering business logic.
 
-Controller không nên trở thành nơi chứa toàn bộ quy tắc như tính giá, xác định quyền sở hữu, chuyển trạng thái đơn hàng, tính phí vận chuyển hay phối hợp hoàn tiền. Khi các quy tắc đó nằm trong Controller, chúng dễ bị lặp lại ở endpoint khác và khó kiểm thử ngoài môi trường web.
+The Controller should not become the home for rules like price calculation, ownership checks, order state transitions, shipping fee computation, or refund coordination. When those rules live in the Controller, they are easily duplicated across other endpoints and hard to test outside the web environment.
 
-## 3. Thao tác trực tiếp trên Model
+## 3. Operating Directly on the Model
 
-Trong MVC, Controller có thể gọi trực tiếp hành vi của Model khi thao tác đơn giản, có phạm vi rõ và không cần điều phối nhiều thành phần. Đây là cách thường thấy trong ví dụ MVC nhỏ hoặc một số ứng dụng có Model gắn với trạng thái giao diện.
+In MVC, the Controller may invoke Model behavior directly when the operation is simple, clearly scoped, and requires no multi-component coordination. This is common in small MVC examples or applications whose Model is tied to UI state.
 
-Ví dụ, một Model danh sách có thể quản lý mục đang được chọn:
+For example, a list Model might manage the currently selected item:
 
 ```java
 public class ProductSelectionModel {
@@ -40,7 +40,7 @@ public class ProductSelectionModel {
 
     public void select(Long productId) {
         if (productId == null || productId <= 0) {
-            throw new IllegalArgumentException("Mã sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product ID");
         }
         this.selectedProductId = productId;
     }
@@ -51,9 +51,9 @@ public class ProductSelectionModel {
 }
 ```
 
-Controller có thể tiếp nhận thao tác chọn sản phẩm và gọi `model.select(productId)`. Model tự bảo vệ điều kiện cơ bản của trạng thái mà nó quản lý. Nếu Model thông báo thay đổi cho View theo cơ chế Observer, View có thể đọc lại trạng thái mới và cập nhật giao diện.
+The Controller can accept the product selection action and call `model.select(productId)`. The Model itself protects basic conditions of the state it manages. If the Model notifies the View of changes via an Observer mechanism, the View can read the updated state and refresh the UI.
 
-Với ứng dụng web dùng Spring MVC, một ví dụ đơn giản hơn là Controller lấy một đối tượng miền từ service/repository rồi gọi hành vi của nó:
+In web apps using Spring MVC, a simpler example has the Controller retrieve a domain object from a service/repository and call its behavior:
 
 ```java
 @PostMapping("/{id}/rename")
@@ -74,66 +74,66 @@ public String rename(
 }
 ```
 
-Đoạn mã này minh họa việc gọi hành vi `rename` trên Model. Tuy nhiên, khi ứng dụng có quy tắc phân quyền, giao dịch, kiểm tra trùng tên, ghi lịch sử hoặc phát sự kiện, đưa toàn bộ các bước vào Controller sẽ làm Controller phình to. Khi đó nên chuyển use case sang dịch vụ ứng dụng.
+This snippet illustrates calling the `rename` behavior on the Model. However, once the application involves authorization rules, transactions, duplicate-name checks, audit logging, or event publishing, putting all those steps into the Controller causes it to bloat. At that point, move the use case into an application service.
 
-## 4. Khi nào cần dịch vụ ứng dụng?
+## 4. When Is an Application Service Needed?
 
-**Application Service** đại diện cho một thao tác ở cấp ứng dụng, thường được gọi là use case. Nó điều phối các thành phần cần thiết để hoàn tất thao tác và xác định ranh giới giao dịch phù hợp.
+An **Application Service** represents an application-level operation, often called a use case. It coordinates the components needed to complete the operation and defines an appropriate transaction boundary.
 
-Nên cân nhắc dịch vụ ứng dụng khi một request cần:
+Consider an application service when a request needs to:
 
-- Đọc hoặc thay đổi nhiều Domain Model hay aggregate.
-- Phối hợp nhiều repository hoặc nguồn dữ liệu.
-- Áp dụng quy tắc phân quyền gắn với tài nguyên và người dùng hiện tại.
-- Thực hiện một giao dịch gồm nhiều bước cần tính nguyên tử.
-- Ghi audit log, phát domain event hoặc gửi thông điệp sau khi nghiệp vụ thành công.
-- Được gọi từ nhiều giao diện, chẳng hạn web MVC, REST API, tác vụ nền hoặc message consumer.
-- Có luồng xử lý đủ phức tạp để cần kiểm thử như một use case độc lập.
+- Read or modify multiple Domain Models or aggregates.
+- Coordinate multiple repositories or data sources.
+- Enforce authorization rules tied to the resource and current user.
+- Execute a multi-step transaction requiring atomicity.
+- Write audit logs, emit domain events, or send messages after business logic succeeds.
+- Be invoked from multiple interfaces, such as web MVC, REST APIs, background jobs, or message consumers.
+- Have a flow complex enough to warrant testing as an independent use case.
 
-Ví dụ, hủy đơn hàng có thể yêu cầu kiểm tra trạng thái đơn, xác nhận người dùng có quyền hủy, giải phóng tồn kho đã giữ, tạo yêu cầu hoàn tiền và ghi nhận lịch sử. Controller không nên tự điều phối từng bước đó. Nó chỉ cần gọi `orderApplicationService.cancel(...)` và chuyển kết quả thành phản hồi.
+For example, cancelling an order may require checking order status, confirming the user has permission to cancel, releasing reserved inventory, creating a refund request, and recording history. The Controller should not orchestrate each of those steps itself. It only needs to call `orderApplicationService.cancel(...)` and turn the outcome into a response.
 
-## 5. Ranh giới trách nhiệm giữa Controller, Application Service và Model
+## 5. Responsibility Boundaries Between Controller, Application Service, and Model
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary responsibility | Example |
 |---|---|---|
-| Controller | Nhận request, chuyển đổi đầu vào, gọi use case, chọn response | Đọc `orderId`, lấy người dùng hiện tại, trả redirect |
-| Application Service | Điều phối một use case, quản lý giao dịch, gọi các thành phần nghiệp vụ | Hủy đơn, giải phóng tồn kho, tạo yêu cầu hoàn tiền |
-| Domain Model | Bảo vệ bất biến và hành vi của miền nghiệp vụ | `Order.cancel()`, `Inventory.reserve()` |
-| Repository | Lưu và truy xuất aggregate hoặc dữ liệu theo hợp đồng | `OrderRepository.findById()` |
-| View / Response DTO | Trình bày kết quả theo hợp đồng đầu ra | Trang chi tiết đơn hoặc JSON response |
+| Controller | Receive request, convert input, call use case, select response | Read `orderId`, get current user, return redirect |
+| Application Service | Orchestrate a use case, manage transactions, call business components | Cancel order, release stock, create refund request |
+| Domain Model | Protect domain invariants and behavior | `Order.cancel()`, `Inventory.reserve()` |
+| Repository | Persist and retrieve aggregates or data per contract | `OrderRepository.findById()` |
+| View / Response DTO | Present results per output contract | Order detail page or JSON response |
 
-Sơ đồ luồng điển hình:
+Typical flow diagram:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Controller]
-    B --> C[Parse và validate request]
+    B --> C[Parse and validate request]
     C --> D[Application Service / Use Case]
     D --> E[Repository]
     E --> F[Domain Model]
     F --> E
     D --> G[Transaction / Event]
-    D --> H[Kết quả use case]
+    D --> H[Use case result]
     H --> B
-    B --> I[View hoặc HTTP response]
+    B --> I[View or HTTP response]
 ```
 
-Application Service không nhất thiết chứa mọi quy tắc. Nó điều phối hành vi của Domain Model. Ví dụ, `OrderApplicationService` có thể tải `Order`, gọi `order.cancel(reason)`, rồi lưu lại. Quy tắc “đơn đã giao không thể hủy” nên thuộc `Order` hoặc domain policy thích hợp, để bất kỳ luồng gọi nào cũng phải tuân thủ.
+The Application Service does not necessarily hold every rule. It orchestrates the behavior of the Domain Model. For instance, `OrderApplicationService` can load `Order`, invoke `order.cancel(reason)`, and save it back. The rule "a delivered order cannot be cancelled" should belong to `Order` or an appropriate domain policy, so that any calling flow must comply.
 
-## 6. Ví dụ hoàn chỉnh với Spring MVC
+## 6. Complete Example with Spring MVC
 
-Giả sử chức năng hủy đơn hàng cần xác định người dùng, kiểm tra quyền, kiểm tra trạng thái đơn và ghi nhận thay đổi.
+Suppose the order cancellation feature needs to identify the user, check permissions, check order status, and record the change.
 
-### 6.1. Đối tượng đầu vào
+### 6.1. Input object
 
 ```java
 public record CancelOrderRequest(
         @NotBlank @Size(max = 300) String reason) {}
 ```
 
-Đối tượng này mô tả dữ liệu mà request được phép gửi. Không dùng entity `Order` làm đối tượng bind trực tiếp từ trình duyệt, vì client không nên được quyền gửi tùy ý các trường như `status`, `approvedBy` hoặc `cancelledAt`.
+This object describes the data the request is permitted to send. Do not use the `Order` entity as the direct binding target from the browser, because clients should not be allowed to arbitrarily send fields like `status`, `approvedBy`, or `cancelledAt`.
 
-### 6.2. Domain Model giữ quy tắc
+### 6.2. Domain Model holding the rules
 
 ```java
 public class Order {
@@ -155,9 +155,9 @@ public class Order {
 }
 ```
 
-`Order` bảo vệ quy tắc chuyển trạng thái. Nó không cần biết request đến từ Spring MVC, REST API hay tác vụ nền.
+`Order` protects the state transition rules. It does not need to know whether the request came from Spring MVC, a REST API, or a background job.
 
-### 6.3. Application Service điều phối use case
+### 6.3. Application Service orchestrating the use case
 
 ```java
 @Service
@@ -193,9 +193,9 @@ public class OrderApplicationService {
 }
 ```
 
-Đây là ví dụ minh họa về điều phối. Trong hệ thống thực tế, hoàn tiền hoặc giao tiếp với dịch vụ ngoài thường không thể nằm trọn trong một giao dịch cơ sở dữ liệu. Có thể cần transactional outbox, message queue, saga hoặc quy trình xử lý bất đồng bộ để bảo đảm nhất quán và xử lý thử lại an toàn. Không nên giữ transaction cơ sở dữ liệu mở trong lúc chờ một dịch vụ ngoài phản hồi lâu.
+This is an illustrative example of orchestration. In real systems, refunds or communicating with external services often cannot fit entirely within a single database transaction. A transactional outbox, message queue, saga, or asynchronous workflow may be needed to ensure consistency and safe retries. Do not hold a database transaction open while waiting on a slow external service response.
 
-### 6.4. Controller tiếp nhận request và chọn phản hồi
+### 6.4. Controller receiving the request and choosing the response
 
 ```java
 @Controller
@@ -223,66 +223,66 @@ public class OrderController {
 
         orderService.cancel(id, currentUser.id(), form.reason());
         redirectAttributes.addFlashAttribute(
-                "message", "Đơn hàng đã được gửi yêu cầu hủy.");
+                "message", "Order cancellation request has been submitted.");
         return "redirect:/orders/" + id;
     }
 }
 ```
 
-Controller không cần biết tồn kho được giải phóng như thế nào hoặc yêu cầu hoàn tiền được gửi ra sao. Nó chỉ chuyển dữ liệu đã kiểm tra ở cấp request đến use case và quyết định cách phản hồi.
+The Controller does not need to know how inventory reservations are released or how refund requests are dispatched. It simply passes request-validated data to the use case and decides how to respond.
 
-Thông báo ví dụ cần phù hợp với ngữ nghĩa thực tế của hệ thống. Nếu hoàn tiền được xử lý bất đồng bộ, không nên khẳng định tiền đã hoàn ngay; có thể thông báo rằng yêu cầu hủy đã được tiếp nhận và đang xử lý.
+Example messages must match the actual semantics of the system. If refunds are processed asynchronously, do not claim the money has been refunded immediately; instead, inform the user that the cancellation request has been received and is being processed.
 
-## 7. Validation ở Controller và quy tắc trong Model
+## 7. Validation in the Controller vs. Rules in the Model
 
-Validation thường có nhiều lớp vì mỗi lớp bảo vệ một loại điều kiện khác nhau.
+Validation often has multiple layers because each layer guards a different kind of condition.
 
-| Loại kiểm tra | Ví dụ | Nơi phù hợp |
+| Check type | Example | Appropriate place |
 |---|---|---|
-| Cú pháp và kiểu dữ liệu | `orderId` phải là số, `reason` không được rỗng | Binding / Controller |
-| Ràng buộc đầu vào | Độ dài lý do không vượt quá 300 ký tự | Request DTO / validation layer |
-| Quy tắc nghiệp vụ | Đơn đã giao không được hủy | Domain Model / Domain Policy |
-| Quyền trên tài nguyên | Người dùng chỉ được hủy đơn thuộc phạm vi của họ | Application Service / authorization policy |
-| Ràng buộc lưu trữ | Mã đơn phải duy nhất | Database constraint và lớp nghiệp vụ |
+| Syntax and data type | `orderId` must be numeric, `reason` cannot be blank | Binding / Controller |
+| Input constraints | Reason length must not exceed 300 characters | Request DTO / validation layer |
+| Business rules | Delivered orders cannot be cancelled | Domain Model / Domain Policy |
+| Resource permissions | Users may only cancel orders within their scope | Application Service / authorization policy |
+| Storage constraints | Order ID must be unique | Database constraint and business layer |
 
-Kiểm tra ở Controller giúp phản hồi sớm và gắn lỗi với trường nhập. Tuy nhiên, không nên chỉ kiểm tra nghiệp vụ ở Controller vì cùng một use case có thể được gọi từ nhiều adapter khác nhau. Domain Model và Application Service cần bảo vệ các điều kiện cốt lõi ngay cả khi request không đến từ giao diện web.
+Checks in the Controller enable early feedback and field-level errors. However, business checks should not live solely in the Controller because the same use case can be called from different adapters. The Domain Model and Application Service must protect core conditions even when requests do not originate from the web UI.
 
-## 8. Giao dịch và tác động phụ
+## 8. Transactions and Side Effects
 
-Application Service thường là nơi thích hợp để xác định ranh giới giao dịch của use case. Ví dụ, việc chuyển trạng thái đơn và lưu lịch sử có thể cần thành công hoặc thất bại cùng nhau. Domain Model quyết định chuyển trạng thái có hợp lệ; repository lưu thay đổi; transaction manager bảo đảm các thao tác cơ sở dữ liệu trong transaction tuân theo tính nguyên tử.
+The Application Service is usually the right place to define the use case's transaction boundary. For example, transitioning order status and saving history may need to succeed or fail together. The Domain Model decides whether the transition is valid; the repository persists changes; the transaction manager guarantees atomicity for database operations inside the transaction.
 
-Các tác động phụ như gửi email, phát thông điệp hoặc gọi dịch vụ thanh toán cần được cân nhắc riêng:
+Side effects such as sending emails, publishing messages, or calling payment services require separate consideration:
 
-- Không gửi email trước khi giao dịch dữ liệu được commit nếu email thông báo một thay đổi đã lưu.
-- Không giả định transaction cơ sở dữ liệu có thể rollback một request HTTP đã gửi đến dịch vụ ngoài.
-- Dùng cơ chế phát sự kiện sau commit hoặc transactional outbox khi cần bảo đảm sự kiện không bị mất giữa commit và publish.
-- Thiết kế idempotency hoặc khóa nghiệp vụ cho thao tác có thể được gửi lại, chẳng hạn tạo thanh toán hoặc yêu cầu hoàn tiền.
-- Ghi log và correlation ID để có thể lần theo một use case qua nhiều thành phần.
+- Do not send emails before the data transaction commits if the email announces a saved change.
+- Do not assume a database transaction can roll back an HTTP request already sent to an external service.
+- Use post-commit event publishing or a transactional outbox when events must not be lost between commit and publish.
+- Design idempotency or business keys for operations that might be retried, such as creating payments or refund requests.
+- Log events and correlation IDs so a use case can be traced across components.
 
-Controller không nên tự mở transaction cho mọi endpoint theo thói quen. Ranh giới giao dịch nên phản ánh use case và thường được đặt tại Application Service hoặc lớp điều phối tương ứng.
+The Controller should not habitually open transactions for every endpoint. Transaction boundaries should reflect the use case and typically sit at the Application Service or corresponding orchestration layer.
 
-## 9. Xử lý lỗi và chuyển kết quả thành response
+## 9. Error Handling and Converting Results into Responses
 
-Application Service và Domain Model có thể trả kết quả thành công hoặc phát sinh lỗi miền nghiệp vụ. Controller hoặc cơ chế xử lý lỗi tập trung chuyển kết quả đó thành phản hồi phù hợp với giao thức.
+The Application Service and Domain Model can return a success outcome or raise domain business errors. The Controller or a centralized error-handling mechanism translates that outcome into a protocol-appropriate response.
 
-Ví dụ các trường hợp thường gặp:
+Examples of common cases:
 
-| Tình huống | HTTP response thường dùng | Phản hồi cho View |
+| Situation | Common HTTP response | View feedback |
 |---|---|---|
-| Request sai định dạng | `400 Bad Request` | Lỗi gắn với trường hoặc nội dung request |
-| Chưa đăng nhập | `401 Unauthorized` hoặc chuyển đến trang đăng nhập tùy ứng dụng | Hướng dẫn xác thực |
-| Không có quyền | `403 Forbidden` hoặc `404 Not Found` theo chính sách bảo vệ tài nguyên | Thông báo không thể thực hiện |
-| Không tìm thấy đơn | `404 Not Found` | Trang không tìm thấy hoặc response lỗi |
-| Trạng thái nghiệp vụ không cho phép | `409 Conflict` trong nhiều API | Giải thích vì sao thao tác không thể hoàn tất |
-| Lỗi không dự kiến | `500 Internal Server Error` | Thông báo chung và mã theo dõi nếu có |
+| Malformed request | `400 Bad Request` | Error attached to field or request content |
+| Unauthenticated | `401 Unauthorized` or redirect to login depending on app | Authentication prompt |
+| Unauthorized | `403 Forbidden` or `404 Not Found` per resource-hiding policy | Cannot perform action message |
+| Order not found | `404 Not Found` | Not-found page or error response |
+| Business state disallows | `409 Conflict` in many APIs | Explanation of why operation cannot complete |
+| Unexpected error | `500 Internal Server Error` | Generic message and tracking ID if available |
 
-Trong Spring, có thể dùng `@ControllerAdvice` và `@ExceptionHandler` để chuyển exception thành trang lỗi hoặc response JSON nhất quán. Không để mỗi Controller tự sao chép logic xử lý mọi loại lỗi.
+In Spring, `@ControllerAdvice` and `@ExceptionHandler` can convert exceptions into consistent error pages or JSON responses. Do not let every Controller duplicate error-handling logic for all error types.
 
-Không trả stack trace, câu truy vấn, thông tin kết nối hoặc dữ liệu nhạy cảm cho client. Chi tiết điều tra nên được ghi ở log phía máy chủ với quyền truy cập phù hợp.
+Never return stack traces, query strings, connection details, or sensitive data to clients. Diagnostic details should be written to server-side logs with appropriate access control.
 
-## 10. Controller cho View HTML và Controller cho API
+## 10. Controllers for HTML Views vs. Controllers for APIs
 
-Một use case có thể được gọi từ nhiều adapter. Ví dụ, chức năng hủy đơn có thể có một Controller trả HTML và một REST Controller trả JSON. Cả hai nên gọi cùng Application Service thay vì sao chép quy tắc nghiệp vụ.
+A single use case can be invoked from multiple adapters. For instance, order cancellation might have an HTML-returning Controller and a JSON-returning REST Controller. Both should call the same Application Service rather than duplicating business rules.
 
 ```java
 @RestController
@@ -308,48 +308,48 @@ public class OrderApiController {
 }
 ```
 
-Controller HTML có thể trả tên View hoặc redirect; REST Controller trả status và body theo hợp đồng API. Cả hai đều là adapter của cùng use case. Application Service không cần biết client đang dùng HTML hay JSON.
+The HTML Controller may return a View name or redirect; the REST Controller returns status and body per the API contract. Both are adapters for the same use case. The Application Service does not need to know whether the client uses HTML or JSON.
 
-## 11. Kiểm thử Controller và Application Service
+## 11. Testing Controllers and Application Services
 
-Phân tách trách nhiệm giúp kiểm thử từng lớp với mục tiêu khác nhau:
+Separating responsibilities allows testing each layer with different goals:
 
-| Phạm vi | Điều cần kiểm tra | Cách kiểm thử |
+| Scope | What to verify | How to test |
 |---|---|---|
-| Controller | Route, binding, validation, lời gọi use case, View hoặc status được chọn | Web layer test / MockMvc |
-| Application Service | Thứ tự điều phối, quyền, giao dịch và phản ứng với kết quả từ các dependency | Unit test với dependency giả lập; integration test cho transaction |
-| Domain Model | Bất biến và chuyển trạng thái hợp lệ | Unit test độc lập |
-| Repository | Ánh xạ và truy vấn dữ liệu | Repository integration test |
-| Toàn use case | Request đi qua adapter, dịch vụ, lưu trữ và phản hồi | Integration test |
+| Controller | Routing, binding, validation, use case call, selected View or status | Web layer test / MockMvc |
+| Application Service | Orchestration order, authorization, transactions, and reaction to dependency outcomes | Unit test with mocked dependencies; integration test for transactions |
+| Domain Model | Invariants and valid state transitions | Standalone unit test |
+| Repository | Mapping and data queries | Repository integration test |
+| Full use case | Request flows through adapter, service, persistence, and response | Integration test |
 
-Ví dụ kiểm thử use case hủy đơn nên có trường hợp đơn được phép hủy, đơn đã giao, người dùng không có quyền, không tìm thấy đơn và lỗi khi giải phóng tồn kho. Controller test có thể xác minh request sai định dạng không gọi Application Service và khi thành công sẽ redirect đúng trang.
+For example, tests for the cancel-order use case should cover cancellable orders, shipped orders, unauthorized users, nonexistent orders, and errors when releasing inventory. Controller tests can verify that malformed requests do not invoke the Application Service and successful requests redirect to the right page.
 
-Không cần dựng toàn bộ giao diện để kiểm thử quy tắc hủy đơn. Ngược lại, unit test của Domain Model cũng không thay thế kiểm thử HTTP binding, status code và response của Controller.
+You do not need to spin up the entire UI to test cancellation rules. Conversely, Domain Model unit tests do not replace Controller tests for HTTP binding, status codes, and responses.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-1. **Fat Controller:** Controller chứa truy vấn, tính toán, phân quyền, giao dịch và tác động phụ. Hãy chuyển use case sang Application Service và quy tắc sang Domain Model phù hợp.
-2. **Anemic Model với quy tắc rải rác:** Model chỉ có getter/setter trong khi quy tắc chuyển trạng thái nằm ở nhiều Controller. Hãy đưa bất biến về Model hoặc domain policy.
-3. **Controller gọi Controller khác:** làm nghiệp vụ phụ thuộc vào giao thức HTTP. Dùng Application Service hoặc thành phần dùng chung ở tầng ứng dụng.
-4. **Application Service chứa toàn bộ quy tắc:** dịch vụ điều phối không nên biến thành một lớp khổng lồ. Hãy để Domain Model sở hữu hành vi và bất biến của nó.
-5. **Dùng entity làm request object:** client có thể bind vào trường nhạy cảm hoặc trường không được phép cập nhật. Dùng request DTO rõ ràng.
-6. **Đặt giao dịch ở sai ranh giới:** một phần use case được commit trong khi phần khác thất bại. Xác định transaction theo thao tác nghiệp vụ và thiết kế riêng cho tác động ngoài hệ thống.
-7. **Nuốt exception trong Controller:** trả về thành công dù use case thất bại hoặc làm mất thông tin chẩn đoán. Chuyển lỗi qua cơ chế xử lý tập trung và response đúng.
+1. **Fat Controller:** the Controller contains queries, calculations, authorization, transactions, and side effects. Move use cases to Application Services and rules to appropriate Domain Models.
+2. **Anemic Model with scattered rules:** the Model only has getters/setters while state transition rules sit across multiple Controllers. Move invariants back into the Model or domain policies.
+3. **Controller calling another Controller:** couples business logic to HTTP. Use an Application Service or shared application-layer component.
+4. **Application Service holding all rules:** an orchestration service should not turn into a bloated class. Let the Domain Model own its behavior and invariants.
+5. **Using entity as request object:** clients can bind into sensitive or non-updatable fields. Use explicit request DTOs.
+6. **Placing transaction at wrong boundary:** part of the use case commits while another part fails. Define transactions around the business operation and design separately for external side effects.
+7. **Swallowing exceptions in the Controller:** returning success even though the use case failed or losing diagnostic info. Route errors through centralized handling and proper responses.
 
-## 13. Cách quyết định giữa thao tác Model trực tiếp và Application Service
+## 13. Deciding Between Direct Model Operation and Application Service
 
-Có thể dùng các câu hỏi sau khi thiết kế một action:
+You can use these questions when designing an action:
 
-- Thao tác chỉ thay đổi một trạng thái đơn giản, có quy tắc cục bộ và không cần phối hợp repository hay dịch vụ khác không? Nếu có, gọi hành vi Model trực tiếp có thể đủ.
-- Thao tác có nhiều bước, nhiều Model hoặc cần một ranh giới giao dịch không? Nếu có, dùng Application Service để điều phối.
-- Cùng use case có thể được gọi từ web, API, tác vụ nền hoặc message consumer không? Nếu có, tách use case khỏi Controller để tái sử dụng.
-- Quy tắc có cần luôn đúng dù được gọi từ bất kỳ adapter nào không? Đặt quy tắc trong Domain Model hoặc domain policy, không chỉ trong Controller.
-- Controller có đang phải biết chi tiết lưu trữ, thanh toán, gửi thông báo hoặc thứ tự nhiều thao tác không? Nếu có, chuyển phần điều phối vào Application Service.
+- Does the operation only change a simple state with local rules and no need to coordinate repositories or other services? If yes, calling Model behavior directly may suffice.
+- Does the operation involve multiple steps, multiple Models, or need a transaction boundary? If yes, use an Application Service to orchestrate.
+- Can the same use case be called from web, API, background jobs, or message consumers? If yes, extract the use case out of the Controller for reuse.
+- Must the rule always hold regardless of which adapter calls it? Place the rule in the Domain Model or domain policy, not solely in the Controller.
+- Is the Controller having to know persistence details, payments, notifications, or the ordering of multiple operations? If yes, move the orchestration into an Application Service.
 
-Không cần tạo một service cho mỗi dòng code hoặc một lớp trung gian không có trách nhiệm thực tế. Hãy dùng service khi nó biểu diễn một use case hoặc ranh giới điều phối có ý nghĩa.
+There is no need to create a service for every line of code or an intermediate layer with no real responsibility. Use a service when it represents a meaningful use case or orchestration boundary.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Controller là adapter nhận tương tác và điều phối request trong MVC. Với thao tác nhỏ, Controller có thể gọi trực tiếp hành vi Model. Khi use case cần phối hợp nhiều Model, repository, quyền truy cập, giao dịch hoặc tác động phụ, Controller nên gọi Application Service. Application Service điều phối quy trình, còn Domain Model giữ các quy tắc và bất biến của miền nghiệp vụ.
+The Controller is the adapter that receives interactions and orchestrates requests in MVC. For small operations, the Controller can invoke Model behaviors directly. When a use case needs to coordinate multiple Models, repositories, access permissions, transactions, or side effects, the Controller should call an Application Service. The Application Service orchestrates the workflow, while the Domain Model holds domain rules and invariants.
 
-Giữ Controller tập trung vào giao thức và phản hồi, đặt quy tắc ở đúng nơi, xác định ranh giới giao dịch, xử lý lỗi nhất quán và kiểm thử từng lớp theo hợp đồng của nó. Cách tổ chức này giúp cùng một nghiệp vụ được sử dụng qua nhiều giao diện mà không phải sao chép logic xử lý.
+Keep the Controller focused on protocol and responses, place rules in the right layer, define transaction boundaries, handle errors consistently, and test each layer against its contract. This organization allows the same business logic to be used across multiple interfaces without duplicating handling code.

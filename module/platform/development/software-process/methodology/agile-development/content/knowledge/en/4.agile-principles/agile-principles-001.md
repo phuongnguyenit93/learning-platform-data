@@ -1,441 +1,441 @@
-# Nguyên tắc Agile 1: Ưu tiên sự hài lòng của khách hàng bằng phần mềm có giá trị được bàn giao sớm và liên tục
+# Agile Principle 1: Prioritizing Customer Satisfaction Through Early and Continuous Delivery of Valuable Software
 
-Trong **AGILE_DEVELOPMENT**, nền tảng của việc phát triển phần mềm thích ứng là hiểu **mình đang tạo giá trị cho ai**, **làm sao biết giá trị đó đã xuất hiện** và **khi nào người nhận có thể sử dụng hoặc kiểm chứng nó**. Nguyên tắc Agile đầu tiên diễn đạt ưu tiên này rất rõ:
+In **AGILE_DEVELOPMENT**, the foundation of adaptive software development is understanding **who we are creating value for**, **how we know that value has materialized**, and **when the recipient can use or validate it**. The first Agile principle states this priority very clearly:
 
-> **Ưu tiên cao nhất của chúng ta là làm hài lòng khách hàng thông qua việc bàn giao sớm và liên tục phần mềm có giá trị.**
+> **Our highest priority is to satisfy the customer through early and continuous delivery of valuable software.**
 
-Đây là cách diễn đạt tiếng Việt của nguyên tắc số 1 trong 12 nguyên tắc phía sau Agile Manifesto: *“Our highest priority is to satisfy the customer through early and continuous delivery of valuable software.”*
+This is the expression of Principle 1 among the 12 principles behind the Agile Manifesto: *"Our highest priority is to satisfy the customer through early and continuous delivery of valuable software."*
 
-Nguyên tắc không yêu cầu nhóm “làm thật nhiều chức năng thật nhanh” hoặc liên tục đưa mã chưa đủ chất lượng ra sử dụng. Nó yêu cầu nhóm tìm ra điều có ích cho khách hàng, tạo ra phần mềm hoạt động được, đưa phần mềm đến người có thể đánh giá, học từ kết quả và tiếp tục giao giá trị. Bài học này đi sâu vào nguyên tắc thứ nhất; user story, backlog, Scrum, Kanban, XP và các chỉ số dòng công việc được dùng như **phương tiện để thực hiện nguyên tắc**, không phải mục tiêu thay thế sự hài lòng của khách hàng.
+The principle does not ask the team to "build as many features as fast as possible" or continuously put software of insufficient quality into use. It asks the team to discover what is useful to the customer, create working software, put the software in front of people who can evaluate it, learn from the results, and continue delivering value. This lesson explores the first principle in depth; user stories, backlogs, Scrum, Kanban, XP, and workflow metrics are used as **means to carry out the principle**, not goals that replace customer satisfaction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích bốn thành tố của nguyên tắc: **khách hàng hài lòng**, **phần mềm có giá trị**, **bàn giao sớm**, **bàn giao liên tục**.
-2. Phân biệt **đầu ra** (chức năng được xây dựng) với **kết quả** (vấn đề của người dùng được giải quyết) và nhận diện những giả định cần kiểm chứng.
-3. Chia một yêu cầu lớn thành các **lát cắt giá trị** có thể kiểm thử, dùng thử và học hỏi theo từng vòng.
-4. Phác thảo một chu trình giao nhận gồm mục tiêu, backlog, điều kiện hoàn tất, kiểm thử, bàn giao, phản hồi và điều chỉnh.
-5. Chọn tín hiệu phù hợp để đánh giá giá trị, sự hài lòng và tốc độ phản hồi mà không biến số lần phát hành hay số lượng story thành mục tiêu tự thân.
+1. Explain the four components of the principle: **satisfied customer**, **valuable software**, **early delivery**, **continuous delivery**.
+2. Distinguish **outputs** (features built) from **outcomes** (user problems solved) and identify assumptions that need validation.
+3. Break a large requirement into **value slices** that can be tested, tried out, and learned from in each cycle.
+4. Sketch a delivery-and-feedback cycle including goals, backlog, completion conditions, testing, delivery, feedback, and adjustment.
+5. Choose appropriate signals to evaluate value, satisfaction, and feedback speed without turning release counts or story counts into ends in themselves.
 
-## 2. Hiểu chính xác nguyên tắc thứ nhất
+## 2. Understanding the First Principle Accurately
 
-### 2.1. “Khách hàng” là ai?
+### 2.1. Who Is the "Customer"?
 
-Trong một sản phẩm, **người trả tiền**, **người quyết định mua**, **người sử dụng**, **người vận hành** và **người chịu tác động** có thể là những người khác nhau. Nhóm cần xác định vai trò của họ trước khi đặt mục tiêu “làm hài lòng khách hàng”.
+In a product, **the payer**, **the buyer/decision-maker**, **the end user**, **the operator**, and **those impacted** can be different people. The team needs to identify their roles before setting the goal of "satisfying the customer."
 
-Ví dụ với ứng dụng đặt lịch bảo dưỡng xe:
+For example, with a vehicle maintenance booking application:
 
-| Bên liên quan | Mong muốn tiêu biểu | Cách kiểm chứng |
+| Stakeholder | Typical Desire | How to Validate |
 | --- | --- | --- |
-| Chủ gara (người đặt hàng sản phẩm) | Giảm cuộc gọi đặt lịch, sắp xếp khung giờ hiệu quả | Thời gian nhân viên dành cho việc đặt lịch; số lịch cần nhập lại |
-| Khách mang xe đi bảo dưỡng (người dùng cuối) | Biết khung giờ còn chỗ, đặt lịch nhanh, nhận xác nhận rõ ràng | Tỷ lệ đặt lịch thành công; trải nghiệm dùng thử |
-| Nhân viên tiếp nhận (người vận hành) | Không có hai khách bị xếp cùng một suất, dễ nhận biết lịch mới | Lỗi trùng lịch; số thao tác sửa lịch thủ công |
-| Nhóm kỹ thuật và hỗ trợ | Hệ thống dễ vận hành, có khả năng thay đổi mà ít gây lỗi | Tín hiệu lỗi, khả năng kiểm thử và triển khai an toàn |
+| Garage owner (product sponsor/buyer) | Reduce booking phone calls, schedule time slots efficiently | Staff time spent on booking; number of appointments needing manual re-entry |
+| Vehicle owner booking maintenance (end user) | Know available slots, book quickly, receive clear confirmation | Booking completion rate; trial-use experience |
+| Reception staff (operator) | No two customers booked into the same slot, easy to spot new bookings | Double-booking errors; number of manual schedule edits |
+| Engineering and support team | System easy to operate, changeable with minimal defects | Error signals, ability to test and deploy safely |
 
-Không nên chỉ hỏi một người có chức danh “khách hàng” rồi coi đó là toàn bộ sự thật. Chẳng hạn, chủ gara muốn thêm báo cáo doanh thu nhưng khách đặt lịch đang không biết nút xác nhận ở đâu. Nhóm cần trao đổi về ưu tiên, xác định đối tượng đang gặp vấn đề chính và chỉ rõ bằng chứng cho quyết định.
+You should not ask only one person with the title "customer" and treat that as the whole truth. For instance, the garage owner wants revenue reports added, while booking customers cannot find where the confirm button is. The team needs to discuss priorities, identify who faces the primary problem, and make the evidence behind decisions explicit.
 
-**Sự hài lòng** là cảm nhận và kết quả tích lũy theo thời gian. Việc một bên liên quan nói “ý tưởng này hay” trong cuộc họp chưa chứng minh người dùng có thể hoàn thành tác vụ hoặc sẽ tiếp tục sử dụng sản phẩm. Nhóm cần kết hợp quan sát hành vi, phản hồi trực tiếp và chỉ số kết quả.
+**Satisfaction** is a perception and result accumulated over time. A stakeholder saying "this idea is great" in a meeting does not prove users can complete the task or will continue using the product. The team needs to combine behavioral observation, direct feedback, and outcome metrics.
 
-### 2.2. Thế nào là “phần mềm có giá trị”?
+### 2.2. What Is "Valuable Software"?
 
-Một phần mềm có giá trị khi nó **giúp ai đó đạt một kết quả hữu ích** trong điều kiện sử dụng thực tế. Giá trị có thể là tiết kiệm thời gian, giảm lỗi, tăng khả năng tiếp cận, hỗ trợ một quyết định, giảm rủi ro, tăng độ tin cậy hoặc tạo ra dịch vụ mới.
+Software is valuable when it **helps someone achieve a useful outcome** under real operating conditions. Value can be saving time, reducing errors, increasing accessibility, supporting a decision, reducing risk, increasing reliability, or creating a new service.
 
-Xét các tình huống:
+Consider these scenarios:
 
-- Nhóm hoàn thành 12 màn hình nhưng khách chưa thể đặt lịch vì chưa lưu được dữ liệu: **đầu ra nhiều, giá trị sử dụng còn hạn chế**.
-- Nhóm hoàn thành một luồng chọn khung giờ → nhập thông tin tối thiểu → xác nhận, đã kiểm thử và cho khách dùng thử: **đầu ra ít hơn nhưng giả định cốt lõi đã có thể được kiểm chứng**.
-- Nhóm phát hành chức năng đặt lịch nhưng tạo lịch trùng khiến khách phải chờ tại gara: có chức năng được giao, song **giá trị bị giảm bởi lỗi và trải nghiệm xấu**.
+- The team finishes 12 screens, but customers still cannot book an appointment because data cannot be saved yet: **high output, limited usable value**.
+- The team finishes one flow—select time slot → enter minimal info → confirm—tested and tried by customers: **less output, but the core assumption can already be validated**.
+- The team releases the booking feature, but double-bookings occur, forcing customers to wait at the garage: a feature was delivered, yet **value is reduced by defects and a poor experience**.
 
-Giá trị phải đi kèm chất lượng đủ để sử dụng trong phạm vi đã thỏa thuận. Một tính năng gây rò rỉ dữ liệu, mất thông tin, hành vi khó hiểu hoặc thường xuyên ngừng hoạt động có thể làm mất lòng tin nhanh hơn lợi ích mà nó mang lại.
+Value must come with quality sufficient for use within the agreed scope. A feature that leaks data, loses information, behaves confusingly, or frequently goes down can erode trust faster than the benefit it provides.
 
-### 2.3. “Sớm” nghĩa là sớm có bằng chứng, không phải đẩy rủi ro cho khách
+### 2.3. "Early" Means Early Evidence, Not Pushing Risk onto Customers
 
-**Bàn giao sớm** là rút ngắn khoảng thời gian từ khi hình thành giả thuyết đến khi có phiên bản phần mềm hữu dụng mà khách hàng hoặc người đại diện có thể dùng và đánh giá. Không bắt buộc sản phẩm phải có mọi tính năng ngay lần đầu.
+**Early delivery** means shortening the interval from forming a hypothesis to having a usable version of the software that customers or their representatives can use and evaluate. The product does not have to contain every feature on the first release.
 
-Phạm vi bàn giao tùy mức rủi ro:
+Delivery scope depends on risk level:
 
-- Một luồng đơn giản có thể cho nhóm khách thử hạn chế ngay trong tuần đầu.
-- Tính năng liên quan đến thanh toán, quyền riêng tư hoặc dữ liệu quan trọng có thể phải kiểm tra bảo mật, tính đúng đắn và cơ chế khôi phục trước khi phát hành rộng.
-- Khi chưa có khả năng mở cho người dùng thật, một môi trường dùng thử với kịch bản và dữ liệu phù hợp vẫn giúp nhận phản hồi ban đầu; nhóm cần ghi rõ loại bằng chứng này **chưa thay thế** dữ liệu sử dụng thực tế.
+- A simple flow can be offered to a limited test group of customers in the very first week.
+- Features involving payments, privacy, or critical data may require security, correctness, and recovery checks before broad release.
+- When opening to real users is not yet possible, a trial environment with appropriate scenarios and data still helps gather initial feedback; the team should explicitly note that this type of evidence **does not replace** real-world usage data.
 
-“Sớm” là tương đối với bối cảnh và rủi ro, nhưng câu hỏi cần đặt thường xuyên là: **Chúng ta có thể thu được phản hồi đáng tin cậy sớm hơn bằng cách nào?**
+"Early" is relative to context and risk, but the question to ask regularly is: **How can we obtain reliable feedback sooner?**
 
-### 2.4. “Liên tục” nghĩa là có nhịp giao giá trị và học hỏi
+### 2.4. "Continuous" Means a Cadence of Delivering Value and Learning
 
-**Bàn giao liên tục** trong nguyên tắc Agile là đưa những phần giá trị tiếp theo đến khách hàng **đều đặn và đủ thường xuyên để thích ứng**. Không có quy định rằng mỗi ngày phải phát hành một phiên bản; nhịp giao tùy sản phẩm, khả năng triển khai và mức rủi ro.
+**Continuous delivery** in the Agile principle means bringing subsequent increments of value to customers **steadily and frequently enough to adapt**. There is no rule that a version must be released every single day; the delivery cadence depends on the product, deployment capability, and risk level.
 
-Cần phân biệt:
+Distinguish these terms:
 
-| Khái niệm | Ý nghĩa | Có đồng nghĩa với việc khách hàng nhận giá trị không? |
+| Concept | Meaning | Does It Guarantee the Customer Receives Value? |
 | --- | --- | --- |
-| Hoàn thành một tác vụ kỹ thuật | Một phần việc lập trình đã xong | Chưa chắc; có thể chưa tạo hành vi dùng được |
-| **Increment** | Phần tăng trưởng sản phẩm sử dụng được, đáp ứng tiêu chuẩn chất lượng | Có tiềm năng tạo giá trị và có thể kiểm chứng |
-| **Deployment** | Đưa một phiên bản vào môi trường vận hành hoặc kiểm thử | Chưa chắc khách đã được tiếp cận tính năng |
-| **Release** | Cho nhóm người dùng mục tiêu sử dụng một khả năng | Là cơ hội nhận giá trị và phản hồi; vẫn cần đo kết quả |
-| **Continuous Delivery** (thực hành kỹ thuật) | Giữ phần mềm luôn ở trạng thái có thể phát hành an toàn khi cần | Hỗ trợ bàn giao sớm, nhưng không tự bảo đảm khách hài lòng |
-| **Continuous Deployment** (thực hành kỹ thuật) | Tự động phát hành các thay đổi đủ điều kiện vào môi trường sản xuất | Không phải yêu cầu bắt buộc của nguyên tắc Agile |
+| Completing a technical task | A piece of coding work is done | Not necessarily; it may not yet create usable behavior |
+| **Increment** | A usable product increment meeting quality standards | Has potential to create value and can be verified |
+| **Deployment** | Putting a version into an operational or test environment | Not necessarily; customers may not yet have access to the feature |
+| **Release** | Making a capability available to a target user group | An opportunity to deliver value and get feedback; outcomes still need to be measured |
+| **Continuous Delivery** (engineering practice) | Keeping software always in a state that can be safely released when needed | Supports early delivery, but does not by itself guarantee customer satisfaction |
+| **Continuous Deployment** (engineering practice) | Automatically releasing qualified changes to production | Not a mandatory requirement of the Agile principle |
 
-Một nhóm có thể triển khai mã thường xuyên trong khi vẫn giữ tính năng sau **feature flag** hoặc phát hành cho một nhóm nhỏ. Điều quan trọng là thiết kế nhịp phản hồi đủ nhanh, có kiểm soát và phù hợp với chất lượng mong đợi.
+A team can deploy code frequently while keeping a feature behind a **feature flag** or releasing it to a small cohort. What matters is designing a feedback cadence that is fast enough, controlled, and aligned with expected quality.
 
-## 3. Vì sao giao sớm và thường xuyên giúp tăng cơ hội làm hài lòng khách hàng?
+## 3. Why Does Delivering Early and Frequently Increase Customer Satisfaction?
 
-Phần mềm thường được phát triển trong điều kiện có **bất định**: nhóm không biết chắc yêu cầu nào thực sự cần, thao tác nào gây khó khăn, thời gian phát triển bao lâu hoặc các bộ phận phụ thuộc có phối hợp đúng như dự kiến không.
+Software is typically developed under conditions of **uncertainty**: the team does not know for sure which requirements are truly needed, which interactions cause friction, how long development will take, or whether dependent parts will integrate as expected.
 
-Khi đợi đến cuối dự án mới đưa toàn bộ sản phẩm cho khách, nhóm có thể phát hiện quá muộn rằng mình đã hiểu sai ưu tiên. Những vòng bàn giao nhỏ giúp:
+When a team waits until the end of a project to hand over the entire product to the customer, they may discover too late that they misunderstood priorities. Small delivery cycles help:
 
-1. **Kiểm tra nhu cầu:** người dùng phản hồi vào thứ họ nhìn thấy và trải nghiệm được, thay vì chỉ tưởng tượng từ tài liệu.
-2. **Giảm chi phí thay đổi:** khi phạm vi đã xây dựng còn nhỏ, việc đổi hướng thường dễ hơn so với sửa toàn bộ hệ thống đã gắn kết chặt.
-3. **Nhận diện rủi ro kỹ thuật:** tích hợp, kiểm thử và triển khai lặp lại phát hiện vấn đề dần dần.
-4. **Tạo lợi ích trước khi sản phẩm hoàn chỉnh:** khách có thể dùng một khả năng hữu ích trong lúc nhóm tiếp tục xây những khả năng khác.
-5. **Duy trì đối thoại có căn cứ:** nhóm và khách cùng kiểm tra kết quả quan sát được, rồi cập nhật thứ tự ưu tiên.
+1. **Test needs:** users respond to what they can see and experience, rather than merely imagining from documents.
+2. **Reduce the cost of change:** when the scope already built is still small, changing direction is usually easier than modifying an entire tightly coupled system.
+3. **Identify technical risks:** repeated integration, testing, and deployment reveal issues gradually.
+4. **Create benefits before the product is complete:** customers can use one useful capability while the team continues building others.
+5. **Maintain evidence-based dialogue:** the team and the customer jointly inspect observed results, then update priorities.
 
 ~~~mermaid
 flowchart LR
-    A[Hiểu vấn đề và giả thuyết giá trị] --> B[Chọn một lát cắt nhỏ]
-    B --> C[Xây dựng và kiểm thử]
-    C --> D[Bàn giao an toàn để dùng thử]
-    D --> E[Quan sát hành vi và hỏi phản hồi]
-    E --> F[Đánh giá kết quả, điều chỉnh backlog]
+    A[Understand the problem and value hypothesis] --> B[Select a small slice]
+    B --> C[Build and test]
+    C --> D[Deliver safely for trial use]
+    D --> E[Observe behavior and ask for feedback]
+    E --> F[Evaluate outcomes and adjust the backlog]
     F --> B
 ~~~
 
-Vòng lặp này không bảo đảm mỗi lần giao đều làm khách hài lòng. Đôi khi phản hồi cho thấy giả thuyết sai. Phát hiện sớm một giả thuyết sai vẫn có giá trị vì giúp nhóm dừng đầu tư vào hướng ít ích lợi.
+This loop does not guarantee every delivery will satisfy the customer. Sometimes feedback shows a hypothesis is wrong. Discovering a wrong hypothesis early is still valuable because it helps the team stop investing in low-benefit directions.
 
-## 4. Tình huống xuyên suốt: cải tiến việc đặt lịch bảo dưỡng xe
+## 4. Running Scenario: Improving Vehicle Maintenance Booking
 
-Một gara nhỏ đang ghi lịch hẹn qua điện thoại và sổ tay. Khách phải gọi trong giờ làm việc, nhân viên đôi khi nhận hai lịch cùng khung giờ. Chủ gara yêu cầu “làm ứng dụng đầy đủ với hồ sơ khách hàng, tích điểm, thanh toán, thông báo, báo cáo và quản lý kho”.
+A small garage currently logs appointments by phone and paper notebook. Customers have to call during business hours, and staff sometimes book two appointments into the same slot. The garage owner asks to "build a full app with customer profiles, loyalty points, payments, notifications, reporting, and inventory management."
 
-Nếu bắt đầu bằng toàn bộ danh sách trên, nhóm có thể mất nhiều tuần mới xác nhận được liệu người dùng có tự đặt lịch được hay không.
+If the team starts with that entire list, it may take weeks just to confirm whether users can book an appointment on their own.
 
-### 4.1. Đặt giả thuyết giá trị, không mặc định giải pháp đã đúng
+### 4.1. Form a Value Hypothesis Instead of Assuming the Solution Is Right
 
-Nhóm cùng chủ gara phát biểu giả thuyết:
+Together with the garage owner, the team states a hypothesis:
 
-> Nếu khách có thể nhìn thấy khung giờ thực sự còn chỗ và đặt lịch trên điện thoại, họ sẽ cần gọi ít hơn; nhân viên sẽ giảm nhập lịch thủ công và số lịch trùng sẽ giảm.
+> If customers can see genuinely available time slots and book on their phones, they will need to call less; staff will do less manual entry and double-bookings will drop.
 
-Giả thuyết dẫn đến các câu hỏi cần khám phá:
+The hypothesis leads to questions to explore:
 
-- Khách thường biết chính xác dịch vụ cần làm hay cần tư vấn trước?
-- Khung giờ được tính theo thời gian cố định hay phụ thuộc dịch vụ, số thợ và thiết bị?
-- Khi khách không đến, gara xử lý chỗ trống thế nào?
-- Khách cần nhận xác nhận qua màn hình, SMS hay kênh khác?
-- Nhân viên có bắt buộc duyệt yêu cầu trước khi xác nhận không?
+- Do customers usually know the exact service needed, or do they need consultation first?
+- Are time slots fixed-duration, or do they depend on service type, available mechanics, and equipment?
+- When a customer does not show up, how does the garage handle the open slot?
+- Do customers need confirmation via screen, SMS, or another channel?
+- Must staff approve requests before confirmation?
 
-Không nên thiết kế các quy tắc quan trọng từ giả định của lập trình viên. Trước vòng bàn giao đầu, nhóm phải làm rõ tối thiểu cách gara quản lý sức chứa để tránh cấp chỗ sai.
+Important business rules should not be designed from developer assumptions. Before the first delivery cycle, the team must clarify at least how the garage manages capacity to avoid misallocating slots.
 
-### 4.2. Chọn hành vi đầu tiên mà khách có thể dùng
+### 4.2. Choose the First Behavior Customers Can Use
 
-Hạng mục đầu tiên có thể là:
+The first item could be:
 
-> **Là** người muốn bảo dưỡng xe, **tôi muốn** xem các khung giờ còn chỗ và gửi yêu cầu đặt lịch, **để** chủ động chọn thời gian phù hợp mà không phải gọi điện.
+> **As** someone wanting vehicle maintenance, **I want** to view available time slots and submit a booking request, **so that** I can proactively choose a suitable time without calling.
 
-Tiêu chí chấp nhận minh họa:
+Illustrative acceptance criteria:
 
 ~~~gherkin
-Tình huống: Khách đặt được một khung giờ còn chỗ
-  Cho trước khung giờ 09:00 thứ Bảy còn 1 suất
-  Khi khách chọn khung giờ đó và gửi thông tin hợp lệ
-  Thì hệ thống ghi nhận đúng một yêu cầu đặt lịch
-  Và hiển thị mã đặt lịch cùng trạng thái xác nhận
+Scenario: Customer successfully books an available slot
+  Given the Saturday 09:00 slot has 1 opening left
+  When the customer selects that slot and submits valid information
+  Then the system records exactly one booking request
+  And displays the booking code along with confirmation status
 
-Tình huống: Không nhận vượt sức chứa
-  Cho trước khung giờ 09:00 thứ Bảy đã hết suất
-  Khi khách cố gắng chọn khung giờ đó
-  Thì hệ thống không tạo lịch hẹn mới
-  Và đề nghị khách chọn khung giờ khác
+Scenario: Do not accept bookings beyond capacity
+  Given the Saturday 09:00 slot has no openings left
+  When the customer attempts to select that slot
+  Then the system does not create a new appointment
+  And prompts the customer to choose another slot
 ~~~
 
-Cần thống nhất thêm tính chất nghiệp vụ: lịch được **xác nhận tự động** hay chỉ **ghi nhận yêu cầu chờ duyệt**. Màn hình kết quả phải sử dụng đúng thuật ngữ. Một yêu cầu “đã tiếp nhận” không được hiển thị như “đã xác nhận” nếu gara còn phải kiểm tra lại.
+The business behavior also needs agreement: is an appointment **automatically confirmed**, or only **recorded as a request pending approval**? The result screen must use accurate wording. A "received" request must not be displayed as "confirmed" if the garage still has to verify it.
 
-### 4.3. Chia phạm vi để thử và nhận phản hồi
+### 4.3. Slice Scope to Test and Gather Feedback
 
-| Vòng giao thử nghiệm | Lát cắt có thể dùng được | Ai tham gia phản hồi? | Câu hỏi trọng tâm |
+| Trial Cycle | Usable Slice | Who Provides Feedback? | Key Question |
 | --- | --- | --- | --- |
-| Vòng 1 | Xem ngày/giờ còn chỗ, gửi yêu cầu và nhận kết quả rõ ràng | Một nhóm khách thử và nhân viên tiếp nhận | Khách có hoàn thành thao tác được không? Dữ liệu có đúng không? |
-| Vòng 2 | Tra cứu, đổi hoặc hủy lịch theo chính sách đã thống nhất | Khách đã đặt lịch, nhân viên điều phối | Khách có tự xử lý thay đổi được không? Có giảm cuộc gọi không? |
-| Vòng 3 | Thông báo nhắc lịch theo kênh khách đồng ý nhận, nếu nhu cầu được xác nhận | Khách và chủ gara | Thông báo có giúp giảm bỏ hẹn mà không gây phiền không? |
-| Các vòng sau | Báo cáo, thanh toán, tích điểm hoặc tính năng khác khi có căn cứ ưu tiên | Chủ gara và các nhóm sử dụng liên quan | Lợi ích có đủ lớn so với chi phí và rủi ro không? |
+| Cycle 1 | View available dates/times, submit request, and receive clear result | A group of trial customers and reception staff | Can customers complete the flow? Is the data accurate? |
+| Cycle 2 | Look up, reschedule, or cancel according to agreed policy | Customers who booked, dispatch staff | Can customers handle changes themselves? Do calls drop? |
+| Cycle 3 | Appointment reminders via customer-consented channels, if demand is confirmed | Customers and garage owner | Do reminders reduce no-shows without being annoying? |
+| Later cycles | Reporting, payments, loyalty points, or other features when prioritized with evidence | Garage owner and relevant user groups | Is the benefit large enough relative to cost and risk? |
 
-Đây là **phương án minh họa**, không phải lịch biểu bắt buộc. Nếu vòng 1 cho thấy khách khó hiểu các gói bảo dưỡng, vòng 2 có thể cần cải thiện cách mô tả dịch vụ trước khi làm đổi lịch. Việc thay đổi backlog theo phản hồi chính là hành vi Agile.
+This is an **illustrative plan**, not a mandatory schedule. If Cycle 1 shows customers struggle to understand maintenance packages, Cycle 2 may need to improve service descriptions before building rescheduling. Changing the backlog based on feedback is Agile behavior in action.
 
-## 5. Cách xác định phần giá trị nhỏ nhất nên bàn giao
+## 5. How to Identify the Smallest Valuable Slice to Deliver
 
-Đừng hỏi chỉ “Có thể chia công việc thành bao nhiêu task?”. Hãy hỏi **mỗi lát cắt có hoàn chỉnh một hành vi có ích để người khác đánh giá được không?**
+Do not ask only "How many tasks can we split this work into?" Ask: **Does each slice complete a useful behavior that others can evaluate?**
 
-### 5.1. Chia theo hành trình người dùng
+### 5.1. Slice Along the User Journey
 
-Một cách chia kém hiệu quả cho bài toán đặt lịch là:
+An ineffective split for the booking problem is:
 
-1. Làm toàn bộ cơ sở dữ liệu.
-2. Viết mọi API.
-3. Làm toàn bộ giao diện.
-4. Cuối dự án mới kiểm thử hành vi đặt lịch.
+1. Build the entire database.
+2. Write all APIs.
+3. Build the entire UI.
+4. Test the booking behavior at the end of the project.
 
-Các bước đó có thể là các tác vụ triển khai cần thiết, nhưng riêng từng bước không trả lời được “khách có đặt lịch thành công không?”.
+Those steps may be necessary implementation tasks, but individually none answers "Can a customer book an appointment successfully?"
 
-Thay vào đó, lựa chọn một **vertical slice**: giao diện chọn giờ, kiểm tra sức chứa, ghi nhận lịch và hiển thị kết quả, cùng kiểm thử cần thiết. Lát cắt hẹp hơn về phạm vi nghiệp vụ nhưng hoàn chỉnh theo chiều sử dụng. Lát cắt tiếp theo bổ sung trường hợp mới.
+Instead, select a **vertical slice**: time-slot selection UI, capacity check, booking persistence, and result display, along with necessary tests. The slice is narrower in business scope yet complete end-to-end along the usage path. Subsequent slices add new cases.
 
-### 5.2. Chọn theo giá trị, rủi ro và khả năng học
+### 5.2. Prioritize by Value, Risk, and Learning Potential
 
-Ba câu hỏi giúp sắp thứ tự Product Backlog:
+Three questions help order the Product Backlog:
 
-- **Giá trị:** hạng mục nào giải quyết điểm đau quan trọng của người dùng?
-- **Rủi ro/bất định:** hạng mục nào chứa giả định nguy hiểm nên kiểm chứng sớm?
-- **Quy mô:** hạng mục nào đủ nhỏ để xây, kiểm thử, bàn giao và nhận phản hồi trong một vòng ngắn?
+- **Value:** which item solves an important user pain point?
+- **Risk/uncertainty:** which item holds a dangerous assumption that should be validated early?
+- **Size:** which item is small enough to build, test, deliver, and get feedback on in a short cycle?
 
-Ví dụ, chức năng thanh toán trước có thể mang doanh thu, nhưng nếu gara chưa rõ khách có chấp nhận đặt lịch trực tuyến, xây thanh toán ngay có thể tạo chi phí không cần thiết. Ngược lại, nếu không kiểm soát được đặt trùng thì chức năng đặt lịch chưa đáng tin: quản lý sức chứa cần đi cùng lát cắt đầu tiên.
+For example, upfront payment might bring revenue, but if the garage does not yet know whether customers will accept online booking, building payment immediately may create unnecessary cost. Conversely, without preventing double-bookings, the booking feature is not trustworthy: capacity management must go into the first slice.
 
-Một backlog thử nghiệm có thể sắp như sau:
+A tentative backlog might be ordered as follows:
 
-| Ưu tiên tạm thời | Hạng mục | Giá trị hoặc rủi ro cần xử lý |
+| Tentative Priority | Item | Value or Risk to Address |
 | --- | --- | --- |
-| 1 | Xem khung giờ phù hợp, gửi yêu cầu và thông báo trạng thái | Kiểm tra hành vi sử dụng cốt lõi |
-| 2 | Bảo đảm không đặt quá sức chứa | Tránh phá hỏng lịch và lòng tin |
-| 3 | Cho nhân viên xem và xử lý lịch mới | Bảo đảm quy trình của gara thực sự vận hành |
-| 4 | Khách tra cứu hoặc hủy lịch theo chính sách | Giảm liên lạc thủ công |
-| 5 | Nhắc lịch theo kênh được đồng ý | Kiểm tra khả năng giảm bỏ hẹn |
-| 6 | Thống kê chi tiết, tích điểm, thanh toán nâng cao | Chỉ làm khi lợi ích và thứ tự ưu tiên được xác nhận |
+| 1 | View suitable slots, submit request, and show status | Test core usage behavior |
+| 2 | Ensure bookings do not exceed capacity | Prevent schedule corruption and loss of trust |
+| 3 | Allow staff to view and process new bookings | Ensure the garage's workflow actually operates |
+| 4 | Customer lookup or cancellation per policy | Reduce manual outreach |
+| 5 | Reminders via consented channels | Test potential to reduce no-shows |
+| 6 | Detailed analytics, loyalty points, advanced payments | Build only once value and priority are confirmed |
 
-Trong thực hành, hạng mục 1–3 có thể cần **cùng xuất hiện trong lần dùng thử đầu** để tạo một luồng hợp lệ. Bảng thể hiện các ưu tiên cần trao đổi, không hàm ý mỗi dòng nhất thiết là một lần phát hành riêng.
+In practice, items 1–3 may need to **appear together in the first trial** to form a valid flow. The table shows priorities to discuss; it does not imply each row must be a separate release.
 
-### 5.3. MVP, bản dùng thử và Increment không phải cùng một thứ
+### 5.3. MVP, Trial Version, and Increment Are Not the Same Thing
 
-- **MVP (Minimum Viable Product)** là cách kiểm chứng một giả thuyết sản phẩm với nỗ lực hợp lý nhất và sản phẩm có mức hữu dụng cần thiết; nó không đồng nghĩa bản sơ sài hay bản thiếu các yêu cầu an toàn cốt lõi.
-- **Bản dùng thử** có thể giới hạn người tham gia, quy mô hoặc dữ liệu để lấy phản hồi trước khi phát hành rộng.
-- **Increment** trong Scrum là phần tăng trưởng sử dụng được, đạt Definition of Done và làm sản phẩm tiến gần Product Goal. Increment có thể đã sẵn sàng để phát hành dù thời điểm công bố cho mọi khách là một quyết định khác.
+- **MVP (Minimum Viable Product)** is a way to validate a product hypothesis with the most reasonable effort and the necessary level of usefulness; it does not mean a sloppy build or one missing core safety requirements.
+- **Trial version** can limit participants, scale, or data to gather feedback before broad release.
+- **Increment** in Scrum is a usable stepping stone that meets the Definition of Done and moves the product closer to the Product Goal. An Increment may already be ready to release even though deciding when to announce it to all customers is a separate decision.
 
-Nhóm cần gọi đúng tên thứ mình bàn giao và nói rõ phạm vi kiểm chứng. Một prototype chỉ minh họa giao diện giúp kiểm tra cách hiểu của người dùng, nhưng chưa xác minh được các rủi ro như đặt trùng khi có nhiều yêu cầu đồng thời.
+The team needs to name what it delivers accurately and state the validation scope clearly. A UI-only prototype helps check user comprehension, but does not verify risks like double-booking under concurrent requests.
 
-## 6. Vận hành chu trình giao hàng và phản hồi
+## 6. Operating the Delivery and Feedback Cycle
 
-### 6.1. Trước khi phát triển: thống nhất kết quả mong muốn
+### 6.1. Before Development: Agree on the Desired Outcome
 
-Một mục tiêu có ích cần liên hệ với vấn đề, nhóm người dùng và tín hiệu đánh giá. Chẳng hạn:
+A useful goal connects to a problem, a user group, and evaluation signals. For example:
 
-> Trong đợt thử nghiệm có giám sát, khách có thể tự chọn một khung giờ hợp lệ và gửi yêu cầu đặt lịch; nhân viên nhìn thấy yêu cầu với trạng thái đúng và không cần nhập lại thông tin.
+> During a supervised trial, customers can independently choose a valid slot and submit a booking request; staff see the request with the correct status without re-entering information.
 
-Nhóm có thể đặt **mục tiêu tham khảo** như “ít nhất 4 trong 5 người thử hoàn thành thao tác mà không cần hướng dẫn”, nhưng phải coi đây là ngưỡng học tập trong mẫu nhỏ, **không phải bằng chứng thống kê** về toàn bộ khách hàng. Nếu người thử được chọn từ một nhóm rất rành công nghệ, kết quả có thể không đại diện cho khách hàng thực tế.
+The team may set a **reference target** such as "at least 4 out of 5 trial users complete the task without guidance," but must treat this as a learning threshold in a small sample, **not statistical proof** about all customers. If trial users are picked from a highly tech-savvy group, results may not represent actual customers.
 
-Trước khi xây dựng, ghi lại:
+Before building, record:
 
-1. Người dùng mục tiêu và tình huống họ gặp vấn đề.
-2. Giả thuyết về thay đổi hành vi hoặc lợi ích.
-3. Phần mềm cần hoạt động thế nào để thử giả thuyết.
-4. Những điều phải bảo đảm để dùng thử an toàn.
-5. Tín hiệu quan sát, người ghi nhận và thời điểm xem kết quả.
+1. Target users and the situation where they face the problem.
+2. Hypothesis about behavior change or benefit.
+3. How the software needs to behave to test the hypothesis.
+4. Conditions that must be guaranteed for safe trial use.
+5. Observed signals, who records them, and when results will be reviewed.
 
-### 6.2. Trong khi phát triển: bảo đảm chất lượng ngay từ đầu
+### 6.2. During Development: Build Quality In From the Start
 
-Một nhóm muốn giao thường xuyên cần giảm công sức kiểm tra và tích hợp mỗi lần. Các thực hành có thể kết hợp từ **XP** hoặc kỹ thuật hiện đại gồm kiểm thử tự động cho nghiệp vụ quan trọng, lập trình cặp khi phù hợp, review mã, tích hợp thường xuyên, cải tiến cấu trúc mã và quy trình triển khai lặp lại được.
+A team aiming to deliver frequently needs to reduce testing and integration effort each time. Practices that can be combined from **XP** or modern engineering include automated tests for critical business logic, pair programming when appropriate, code review, frequent integration, refactoring code structure, and repeatable deployment pipelines.
 
-Ví dụ, Definition of Done cho lát cắt đặt lịch có thể yêu cầu:
+For example, a Definition of Done for the booking slice might require:
 
-- Chức năng đáp ứng tiêu chí chấp nhận đã thống nhất.
-- Kiểm thử tự động cho đường đi chính, khung giờ hết chỗ và trường hợp gửi trùng theo thiết kế.
-- Có kiểm tra truy cập dữ liệu cá nhân, quyền xem lịch và chỉ thu thập thông tin cần thiết.
-- Mã đã được kiểm tra, tích hợp; không có lỗi nghiêm trọng đã biết trong phạm vi bàn giao.
-- Có cách triển khai và quan sát lỗi phù hợp với môi trường dùng thử.
-- Người đại diện nghiệp vụ có thể xem, hiểu và đánh giá kết quả.
+- Functionality meets agreed acceptance criteria.
+- Automated tests for the main path, full-slot case, and duplicate submission as designed.
+- Checks for personal data access, schedule viewing permissions, and collecting only necessary data.
+- Code reviewed and integrated; no known severe defects within the delivery scope.
+- Deployment and error-observability mechanisms suited to the trial environment.
+- Business representatives can view, understand, and evaluate the result.
 
-**Definition of Done** là chuẩn chất lượng chung của Increment. **Tiêu chí chấp nhận** mô tả hành vi cụ thể của từng user story. Không thể tuyên bố “đã giao giá trị” chỉ vì một lập trình viên chạy được chức năng trên máy mình.
+**Definition of Done** is the shared quality standard for the Increment. **Acceptance criteria** describe specific behavior of each user story. A team cannot claim "value delivered" just because one developer ran the feature on their laptop.
 
-### 6.3. Khi bàn giao: quyết định phạm vi sử dụng và cách quan sát
+### 6.3. At Delivery: Decide Usage Scope and Observation Approach
 
-Với chức năng mới, nhóm có thể phát hành cho vài khách tự nguyện, hướng dẫn nhân viên hỗ trợ, kiểm tra log lỗi, có cơ chế tắt tính năng hoặc quay lại quy trình cũ khi có sự cố. Cách phát hành phụ thuộc rủi ro và điều kiện vận hành.
+For a new feature, the team can release to a few volunteer customers, brief support staff, monitor error logs, and provide a feature toggle or fallback to the old process if issues occur. How a release happens depends on risk and operational conditions.
 
-Mỗi lần bàn giao nên trả lời ngắn gọn:
+Each delivery should briefly answer:
 
-| Câu hỏi | Ví dụ câu trả lời có thể kiểm chứng |
+| Question | Example of a Verifiable Answer |
 | --- | --- |
-| Khách nhận được khả năng gì? | Khách chọn giờ trống và gửi yêu cầu đặt lịch trên điện thoại |
-| Ai đã sử dụng? | Năm khách tham gia đợt thử nghiệm có hướng dẫn ban đầu |
-| Chức năng có hoạt động an toàn không? | Không ghi nhận lịch vượt sức chứa trong các tình huống đã kiểm thử |
-| Phản hồi lớn nhất là gì? | Một số người không hiểu “đã nhận yêu cầu” khác “đã xác nhận” |
-| Nhóm quyết định điều gì tiếp theo? | Làm rõ trạng thái và cách nhân viên xác nhận trước khi thêm thông báo mới |
+| What capability did customers receive? | Customers select open slots and submit booking requests on mobile |
+| Who used it? | Five customers participating in the initial guided trial |
+| Did it operate safely? | Zero over-capacity bookings recorded in tested scenarios |
+| What was the biggest feedback? | Some users did not understand that "request received" differs from "confirmed" |
+| What did the team decide next? | Clarify status wording and staff confirmation flow before adding new notifications |
 
-Không nên che giấu hạn chế của bản dùng thử. Nói rõ tính năng hiện có và điều chưa hỗ trợ giúp duy trì kỳ vọng hợp lý, qua đó hỗ trợ sự hài lòng lâu dài.
+Do not hide trial limitations. Stating clearly what is currently supported and what is not helps maintain reasonable expectations, supporting long-term satisfaction.
 
-### 6.4. Sau bàn giao: ghi nhận phản hồi thành quyết định
+### 6.4. After Delivery: Turn Feedback Into Decisions
 
-Phản hồi nên gắn với **tình huống và bằng chứng**. Câu “khách không thích giao diện” khó hành động hơn “ba trong năm người thử bỏ qua dòng thông báo, rồi hỏi nhân viên lịch đã chắc chắn chưa”.
+Feedback should be tied to **situations and evidence**. "Customers don't like the UI" is harder to act on than "three out of five trial users missed the status banner, then asked staff if their booking was confirmed."
 
-Một bản ghi ngắn có thể gồm:
+A short log can include:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Quan sát | Ba người dùng thử không nhận ra trạng thái “chờ xác nhận” |
-| Tác động | Họ không chắc có cần gọi lại gara hay không |
-| Giả thuyết nguyên nhân | Tên trạng thái khó hiểu và thiếu bước tiếp theo rõ ràng |
-| Thay đổi đề xuất | Đổi thông báo và nêu thời gian gara sẽ phản hồi |
-| Cách kiểm tra | Cho một nhóm người thử khác hoàn thành luồng, hỏi họ hiểu trạng thái thế nào |
+| Observation | Three trial users did not notice the "pending confirmation" status |
+| Impact | They were unsure whether they needed to call the garage again |
+| Cause hypothesis | Status label is unclear and lacks a clear next step |
+| Proposed change | Update message wording and state when the garage will respond |
+| How to verify | Have another trial group complete the flow and ask how they interpret the status |
 
-Nếu người dùng chỉ ra nhu cầu bất ngờ, nhóm thảo luận cùng Product Owner hoặc người chịu trách nhiệm ưu tiên để **cập nhật Product Backlog**. Không mặc định mọi yêu cầu phát sinh đều phải triển khai; cần cân nhắc giá trị, bằng chứng, chi phí và tác động đến người dùng khác.
+If users reveal an unexpected need, the team discusses with the Product Owner or priority decision-maker to **update the Product Backlog**. Do not assume every emerging request must be built; weigh value, evidence, cost, and impact on other users.
 
-## 7. Đo thế nào để biết nguyên tắc đang được thực hành?
+## 7. How to Measure Whether the Principle Is Being Practiced
 
-Không có một chỉ số đơn lẻ nào chứng minh “khách hàng hài lòng”. Nhóm cần kết hợp **tín hiệu từ hành vi**, **phản hồi trực tiếp**, **chất lượng** và **khả năng bàn giao**.
+No single metric proves "customers are satisfied." The team needs to combine **behavioral signals**, **direct feedback**, **quality**, and **delivery capability**.
 
-### 7.1. Chỉ số gắn với giá trị người dùng
+### 7.1. Metrics Tied to User Value
 
-| Tín hiệu | Câu hỏi nó trả lời | Giới hạn cần nhớ |
+| Signal | Question It Answers | Limitation to Remember |
 | --- | --- | --- |
-| Tỷ lệ hoàn tất đặt lịch | Bao nhiêu người bắt đầu và hoàn thành luồng? | Cần phân biệt lỗi kỹ thuật với người dùng cố ý dừng |
-| Thời gian hoàn thành tác vụ | Người dùng có mất nhiều công sức không? | Nên quan sát thêm khó khăn, không chỉ nhìn số trung bình |
-| Số cuộc gọi phải nhập lịch thủ công | Quy trình có giảm việc cho nhân viên? | Lượng khách hoặc mùa vụ thay đổi có thể ảnh hưởng |
-| Tỷ lệ lịch trùng hoặc sai | Hệ thống có đáng tin trong nghiệp vụ cốt lõi? | Cần có định nghĩa thế nào là lỗi và nguồn dữ liệu nhất quán |
-| Phản hồi sau khi dùng | Khách có hiểu, tin tưởng và muốn tiếp tục? | Khảo sát chủ quan; câu hỏi phải trung lập và có bối cảnh |
+| Booking completion rate | How many people start and finish the flow? | Must distinguish technical errors from intentional user drop-off |
+| Task completion time | Does the user spend excessive effort? | Should also observe friction points, not just averages |
+| Calls requiring manual entry | Does the workflow reduce staff workload? | Customer volume or seasonal changes can affect numbers |
+| Double/erroneous booking rate | Is the system reliable for core business rules? | Requires a clear definition of error and consistent data sources |
+| Post-use feedback | Do customers understand, trust, and want to keep using it? | Surveys are subjective; questions must be neutral and contextualized |
 
-Giả sử **đợt thử minh họa** có 8 người, 6 người đặt được lịch mà không cần trợ giúp. Tỷ lệ quan sát được là **6/8 = 75%**. Đây là dấu hiệu để đặt câu hỏi “hai người còn lại vướng ở đâu?”, chưa đủ cơ sở khẳng định 75% toàn bộ khách hàng đều dùng được. Kết hợp quan sát và phỏng vấn giúp xác định việc cần cải thiện.
+Suppose an **illustrative trial** has 8 people, and 6 book without assistance. The observed rate is **6/8 = 75%**. That is a prompt to ask "where did the other two get stuck?", not sufficient basis to claim 75% of all customers can use it. Combining observation and interviews helps pinpoint what to improve.
 
-### 7.2. Chỉ số về tốc độ nhận phản hồi và dòng công việc
+### 7.2. Metrics for Feedback Speed and Workflow
 
-Nhóm có thể theo dõi:
+The team can track:
 
-- **Thời gian từ ý tưởng đến phản hồi có ích:** khoảng cách giữa lúc đặt giả thuyết và lúc có bằng chứng để quyết định. Cần thống nhất mốc bắt đầu và kết thúc.
-- **Lead time:** thời gian từ khi ghi nhận yêu cầu ở mốc quy ước đến khi hoàn tất theo quy ước.
-- **Cycle time:** thời gian xử lý một hạng mục từ khi bắt đầu làm đến khi xong.
-- **Throughput:** số hạng mục hoàn tất trong một khoảng thời gian.
-- **WIP và work item age:** số việc đang làm dở và thời gian từng việc đã chờ trong luồng.
-- **Tần suất phát hành và tỷ lệ phát hành có lỗi:** cho thấy khả năng chuyển phần mềm có chất lượng đến người dùng.
+- **Time from idea to useful feedback:** gap between forming a hypothesis and having evidence to decide. Start and end milestones must be agreed.
+- **Lead time:** time from logging a request at an agreed starting point to completion per agreed definition.
+- **Cycle time:** time spent actively processing an item from starting work until completion.
+- **Throughput:** number of items completed within a time period.
+- **WIP and work item age:** number of items in progress and how long each item has been waiting in the flow.
+- **Release frequency and change failure rate:** shows capability to move quality software to users.
 
-Các chỉ số này giúp nhận ra điểm nghẽn; **không tự chứng minh giá trị người dùng**. Chẳng hạn, phát hành mười lần mỗi ngày nhưng không ai dùng tính năng mới không phải bằng chứng cho sự hài lòng. Ngược lại, có nhiều người dùng nhưng sự cố nghiêm trọng lặp lại cũng không thể coi là thành công bền vững.
+These metrics help spot bottlenecks; **they do not by themselves prove user value**. For instance, releasing ten times a day when nobody uses the new feature is not evidence of satisfaction. Conversely, having many users while recurring severe incidents occur cannot be considered sustainable success either.
 
-### 7.3. Đừng tối ưu một con số bằng mọi giá
+### 7.3. Do Not Optimize a Single Number at All Costs
 
-Các cách hiểu sai thường gặp:
+Common misconceptions:
 
-- Đếm **số tính năng** thay cho khả năng giải quyết vấn đề.
-- Đẩy việc qua cột “Hoàn tất” trước khi đáp ứng Definition of Done.
-- Tăng số lần release nhưng bỏ qua lỗi và phản hồi.
-- Chỉ đo lượt truy cập mà không biết người dùng có đạt mục tiêu hay không.
-- Dùng velocity/story points để so sánh các nhóm có ngữ cảnh, cách ước lượng khác nhau.
-- Chỉ hỏi người mua sản phẩm mà không quan sát người sử dụng và người vận hành.
+- Counting **number of features** instead of problem-solving capability.
+- Moving items to "Done" before meeting the Definition of Done.
+- Increasing release count while ignoring defects and feedback.
+- Measuring only page views without knowing whether users achieved their goal.
+- Using velocity/story points to compare teams with different contexts and estimation conventions.
+- Asking only the product buyer without observing users and operators.
 
-Khi thảo luận kết quả, nhóm cần nhìn **số liệu cùng câu chuyện sử dụng thực tế**. Nếu tỷ lệ hoàn tất tăng nhưng số cuộc gọi khiếu nại cũng tăng, cần điều tra trước khi tuyên bố thành công.
+When reviewing results, the team should look at **numbers alongside real usage stories**. If completion rate rises while complaint calls also rise, investigate before declaring success.
 
-## 8. Scrum, Kanban và XP hỗ trợ nguyên tắc này ra sao?
+## 8. How Scrum, Kanban, and XP Support This Principle
 
-Nguyên tắc Agile số 1 có thể được thực hiện bằng nhiều cách phối hợp. Các framework và thực hành không thay thế việc hiểu khách hàng:
+Agile Principle 1 can be realized through many complementary approaches. Frameworks and practices do not replace understanding the customer:
 
-| Cách tiếp cận | Giúp hiện thực hóa nguyên tắc như thế nào? | Cần tránh |
+| Approach | How It Helps Realize the Principle | What to Avoid |
 | --- | --- | --- |
-| **Product Backlog và user story** | Diễn tả nhu cầu theo giá trị, xếp ưu tiên, chia phần nhỏ để phản hồi sớm | Biến backlog thành danh sách cố định không xét lại |
-| **Scrum** | Sprint Goal giữ nhóm tập trung; Increment đáp ứng DoD; Sprint Review tạo cơ hội xem kết quả và điều chỉnh | Chỉ demo slide hoặc công việc chưa dùng được; coi Review là báo cáo thành tích |
-| **Kanban** | Trực quan hóa dòng công việc, giới hạn WIP, giải quyết điểm nghẽn để rút ngắn thời gian hoàn tất | Đẩy việc mới vào luồng dù các việc cũ đang mắc kẹt |
-| **XP** | Kiểm thử, tích hợp liên tục, refactoring và cộng tác kỹ thuật giúp thay đổi nhanh mà vẫn đáng tin | Hy sinh chất lượng để tăng tốc độ phát hành trước mắt |
-| **Khảo sát, dùng thử và quan sát** | Cung cấp bằng chứng về trải nghiệm, giá trị và mức độ hài lòng | Thu thập phản hồi nhưng không thay đổi quyết định |
+| **Product Backlog and user stories** | Express needs by value, prioritize, slice small for early feedback | Turning the backlog into a frozen list never revisited |
+| **Scrum** | Sprint Goal keeps the team focused; Increment meets DoD; Sprint Review creates an opportunity to inspect outcomes and adapt | Demoing only slides or unusable work; treating Review as a status/achievement report |
+| **Kanban** | Visualize workflow, limit WIP, resolve bottlenecks to shorten completion time | Pushing new work into the flow while existing items are stuck |
+| **XP** | Testing, continuous integration, refactoring, and technical collaboration keep changes fast yet reliable | Sacrificing quality for short-term release speed |
+| **Surveys, trials, and observation** | Provide evidence on experience, value, and satisfaction | Collecting feedback without changing decisions |
 
-**Trong Scrum:** Sprint Review là dịp kiểm tra kết quả với bên liên quan và điều chỉnh hướng đi; Scrum không quy định chỉ được release ở cuối Sprint. Một Increment đạt DoD có thể được phát hành sớm hơn nếu phù hợp.
+**In Scrum:** Sprint Review is an opportunity to inspect outcomes with stakeholders and adjust direction; Scrum does not mandate releasing only at the end of a Sprint. An Increment meeting DoD can be released earlier if appropriate.
 
-**Trong Kanban:** nhóm có thể áp dụng chính sách kéo việc mới khi còn năng lực, bàn giao theo dòng việc mà không cần cố nhét mọi yêu cầu vào Sprint. Việc giao thường xuyên được hỗ trợ bởi giới hạn WIP và quan sát thời gian chờ.
+**In Kanban:** the team can apply a pull policy when capacity opens up, delivering continuously through the flow without forcing every request into a Sprint. Frequent delivery is supported by limiting WIP and watching wait times.
 
-**Trong XP:** kiểm thử tự động và tích hợp thường xuyên giúp chi phí mỗi lần thay đổi thấp hơn, từ đó dễ thử giả thuyết nhỏ. Một quy trình release nhanh nhưng liên tục làm hỏng tính năng cũ sẽ chống lại mục tiêu thỏa mãn khách hàng.
+**In XP:** automated testing and frequent integration lower the cost of each change, making small hypotheses easier to test. A fast release process that repeatedly breaks existing features works against satisfying the customer.
 
-## 9. Những tình huống khó và cách ra quyết định
+## 9. Difficult Scenarios and How to Decide
 
-### 9.1. Khách hàng muốn mọi tính năng có ngay
+### 9.1. The Customer Wants Every Feature Immediately
 
-**Tình huống:** chủ gara cho rằng ứng dụng chỉ có giá trị nếu có đặt lịch, kho, kế toán, thanh toán và tích điểm cùng lúc.
+**Scenario:** the garage owner believes the app is only valuable if booking, inventory, accounting, payments, and loyalty points launch together.
 
-**Cách tiếp cận:** hỏi mục tiêu kinh doanh ưu tiên nhất, chỉ ra rủi ro chưa biết, cùng mô phỏng hành trình khách hàng và đề xuất thử một lát cắt hoàn chỉnh. Thống nhất trước bằng chứng nào sẽ quyết định có nên đầu tư tiếp. Nếu các tính năng bắt buộc liên quan pháp lý hoặc nghiệp vụ phải đi cùng nhau, không được bỏ chúng chỉ để gọi bản đầu là “MVP”.
+**Approach:** ask for the highest-priority business goal, point out unknown risks, walk through the customer journey together, and propose testing one complete slice. Agree upfront on what evidence will decide further investment. If legally or operationally mandatory features must ship together, do not strip them just to label the first build an "MVP."
 
-### 9.2. Nhu cầu thay đổi ngay sau khi đã phát hành
+### 9.2. Requirements Change Immediately After Release
 
-**Tình huống:** khách thử thấy khung giờ không phản ánh loại dịch vụ; nhiều người phải gọi lại.
+**Scenario:** trial customers notice time slots do not reflect service types; many have to call back.
 
-**Cách tiếp cận:** ghi nhận vấn đề, đo mức ảnh hưởng, làm rõ quy tắc lịch theo dịch vụ, chia công việc sửa thành lát cắt nhỏ. Ưu tiên việc giải quyết lỗi cốt lõi trước tính năng trang trí. Điều chỉnh kế hoạch có căn cứ không phải dấu hiệu thất bại.
+**Approach:** record the issue, measure impact, clarify slot rules by service type, and slice the fix into small deliverables. Prioritize fixing core defects over cosmetic features. Adjusting a plan based on evidence is not a sign of failure.
 
-### 9.3. Chưa thể cho người dùng thật trải nghiệm
+### 9.3. Not Yet Able to Open to Real End Users
 
-**Tình huống:** hệ thống liên quan thông tin khách hàng hoặc tích hợp vận hành chưa được phép mở công khai.
+**Scenario:** the system touches customer data or operational integrations not yet approved for public exposure.
 
-**Cách tiếp cận:** nhận phản hồi từ nhân viên nghiệp vụ trên môi trường giới hạn, dùng dữ liệu thử phù hợp, kiểm tra điều kiện bảo mật và chuẩn bị kế hoạch phát hành từng bước. Nhóm phải nói rõ độ tin cậy của bằng chứng và không đánh đồng “đã demo nội bộ” với “người dùng thực đã hài lòng”.
+**Approach:** gather feedback from business staff in a restricted environment using appropriate test data, verify security conditions, and prepare a phased rollout plan. The team must state the confidence level of the evidence and not equate "internal demo done" with "real users are satisfied."
 
-### 9.4. Giao nhanh khiến lỗi tăng
+### 9.4. Delivering Faster Increases Defects
 
-**Tình huống:** mỗi lần ra tính năng lại phát sinh lỗi trùng lịch, người dùng mất niềm tin.
+**Scenario:** each feature release introduces double-booking bugs, eroding user trust.
 
-**Cách tiếp cận:** tạm giảm lượng thay đổi, xác định nguyên nhân, bổ sung kiểm thử và quy tắc chất lượng, điều chỉnh giới hạn WIP và cách review. **Tốc độ giao giá trị bền vững** đòi hỏi kiểm soát lỗi, không chỉ rút ngắn lịch phát hành.
+**Approach:** temporarily reduce batch size of changes, identify root causes, strengthen tests and quality gates, adjust WIP limits and review practices. **Sustainable value delivery speed** requires defect control, not just shorter release schedules.
 
-### 9.5. Người mua hài lòng nhưng người dùng trực tiếp không hài lòng
+### 9.5. The Buyer Is Satisfied, but Direct Users Are Dissatisfied
 
-**Tình huống:** chủ gara thích báo cáo đẹp, nhưng nhân viên mất gấp đôi thời gian xác nhận lịch.
+**Scenario:** the garage owner likes the nice reports, while reception staff spend twice as long confirming appointments.
 
-**Cách tiếp cận:** đo cả tác động đến người vận hành, đặt kết quả của các bên trong cùng cuộc trao đổi ưu tiên và cân nhắc chi phí vận hành. Một phần mềm làm đẹp chỉ số quản lý nhưng tạo gánh nặng lớn ở bước sử dụng có thể không tạo ra giá trị ròng.
+**Approach:** measure impact on operators as well, bring outcomes for all parties into the same prioritization conversation, and weigh operational costs. Software that polishes management metrics while creating heavy burden at the point of use may fail to deliver net value.
 
-## 10. Bài thực hành nhóm: thiết kế vòng bàn giao có thể học hỏi
+## 10. Group Workshop: Designing a Learning-Oriented Delivery Cycle
 
-**Bối cảnh:** một nhóm gồm ba người phát triển, một người đại diện gara và hai người đóng vai khách dùng thử. Nhóm có tối đa một tuần để làm một phiên bản đầu tiên. Đây là khung thời gian của bài tập, không phải thời hạn chuẩn cho mọi sản phẩm.
+**Context:** a team of three developers, one garage representative, and two people role-playing trial customers. The team has at most one week to build a first version. This is an exercise timebox, not a standard deadline for all products.
 
-### Nhiệm vụ 1 — Làm rõ giá trị (15 phút)
+### Task 1 — Clarify Value (15 minutes)
 
-Viết ngắn gọn:
+Write briefly:
 
-1. Ai là người sử dụng chính và họ đang gặp khó khăn gì?
-2. Điều gì thay đổi nếu phiên bản đầu tiên có ích?
-3. Hai giả thuyết chưa chắc đúng là gì?
-4. Cần quan sát bằng chứng nào để kiểm chứng chúng?
+1. Who is the primary user and what difficulty do they face?
+2. What changes if the first version is useful?
+3. What are two uncertain assumptions?
+4. What evidence must be observed to validate them?
 
-**Sản phẩm đầu ra:** một câu mô tả mục tiêu, hai giả thuyết có thể bị bác bỏ và cách đo/quan sát tương ứng.
+**Deliverable:** one goal statement, two falsifiable hypotheses, and corresponding measurements/observations.
 
-### Nhiệm vụ 2 — Viết story và chia lát cắt (20 phút)
+### Task 2 — Write Stories and Slice (20 minutes)
 
-Viết ít nhất ba user story theo mẫu **“Là [vai trò], tôi muốn [khả năng], để [lợi ích]”**. Chọn một story làm lát cắt đầu tiên với ít nhất hai tiêu chí chấp nhận, trong đó có **một trường hợp lỗi hoặc cạnh biên**. Ghi chú các phụ thuộc thực sự cần cho việc dùng thử.
+Write at least three user stories using **"As a [role], I want [capability], so that [benefit]"**. Choose one story as the first slice with at least two acceptance criteria, including **one error or edge case**. Note only dependencies truly required for the trial.
 
-**Sản phẩm đầu ra:** backlog ngắn được xếp ưu tiên và một lát cắt có thể demo bằng phần mềm hoạt động được.
+**Deliverable:** a short prioritized backlog and one slice that can be demoed with working software.
 
-### Nhiệm vụ 3 — Thiết kế vòng bàn giao và bảo đảm chất lượng (20 phút)
+### Task 3 — Design the Delivery Cycle and Quality Assurance (20 minutes)
 
-Chọn Scrum hoặc Kanban để phối hợp, sau đó ghi:
+Choose Scrum or Kanban to coordinate, then record:
 
-- Mục tiêu vòng làm việc và Definition of Done.
-- Khi nào có phiên bản để kiểm tra, ai sẽ thử và trong môi trường nào.
-- Các kiểm thử quan trọng, cách phát hiện lỗi và kế hoạch xử lý khi tính năng có vấn đề.
-- Kênh nhận phản hồi, người tổng hợp và cuộc trao đổi quyết định thứ tự ưu tiên tiếp theo.
+- Cycle goal and Definition of Done.
+- When a version will be ready for verification, who will test it, and in what environment.
+- Key tests, how defects are detected, and a handling plan if the feature has issues.
+- Feedback channel, who synthesizes it, and the discussion to decide the next priority order.
 
-**Sản phẩm đầu ra:** kế hoạch từ lúc bắt đầu story đến khi có thể lấy phản hồi, không chỉ kế hoạch lập trình.
+**Deliverable:** a plan from starting the story to receiving feedback, not just a coding plan.
 
-### Nhiệm vụ 4 — Đọc phản hồi giả lập và đổi hướng (15 phút)
+### Task 4 — Read Simulated Feedback and Pivot (15 minutes)
 
-Giảng viên hoặc một thành viên đưa phản hồi giả định:
+The instructor or a member provides simulated feedback:
 
-> Trong sáu người thử, bốn người hoàn thành đặt lịch, nhưng ba người không biết lịch đã được xác nhận hay mới gửi yêu cầu. Nhân viên tiếp nhận cho biết nhiều khách còn gọi để hỏi lại.
+> Out of six trial users, four completed booking, but three did not know whether their appointment was confirmed or only submitted as a request. Reception staff reported many customers still called to verify.
 
-Nhóm cần:
+The team needs to:
 
-1. Phân biệt **quan sát** với **giả thuyết nguyên nhân**.
-2. Đề xuất một cải tiến nhỏ và cách kiểm chứng nó.
-3. Giải thích vì sao cần ưu tiên hoặc chưa ưu tiên cải tiến đó so với các story đang chờ.
-4. Nêu rõ số người tham gia nhỏ khiến kết luận có giới hạn ra sao.
+1. Separate **observations** from **cause hypotheses**.
+2. Propose one small improvement and how to validate it.
+3. Explain why that improvement should or should not be prioritized over waiting stories.
+4. State how the small sample size limits conclusions.
 
-**Sản phẩm đầu ra:** một quyết định backlog mới có căn cứ và một phép thử phản hồi tiếp theo.
+**Deliverable:** one evidence-based backlog decision and one next feedback experiment.
 
-### Nhiệm vụ 5 — Tự đánh giá (10 phút)
+### Task 5 — Self-Assessment (10 minutes)
 
-Đánh dấu mỗi tiêu chí là **chưa rõ**, **đạt** hoặc **vững**:
+Mark each criterion as **unclear**, **adequate**, or **strong**:
 
-| Tiêu chí | Chưa rõ | Đạt | Vững |
+| Criterion | Unclear | Adequate | Strong |
 | --- | --- | --- | --- |
-| Xác định người nhận giá trị | Chỉ nêu “khách hàng” chung chung | Chỉ ra người dùng chính và vấn đề | Xử lý được nhu cầu khác nhau của bên mua, người dùng, vận hành |
-| Định nghĩa phần mềm có giá trị | Đếm màn hình và số task | Mô tả hành vi hữu ích có thể dùng | Gắn hành vi với kết quả và rủi ro chất lượng |
-| Giao sớm | Chờ làm toàn bộ hệ thống | Có lát cắt đủ nhỏ, đạt DoD | Có cách thử an toàn, giới hạn phạm vi và học từ phản hồi |
-| Giao liên tục | Chỉ có một lần demo cuối | Có vòng kiểm chứng và điều chỉnh backlog | Có nhịp giao phù hợp, chính sách xử lý lỗi và cải tiến |
-| Đánh giá sự hài lòng | Đếm số release | Theo dõi tín hiệu hành vi và phản hồi | Biết giới hạn dữ liệu, kết hợp giá trị, chất lượng và dòng công việc |
+| Identify value recipients | Only mentions generic "customer" | Identifies primary user and problem | Addresses differing needs of buyer, users, and operators |
+| Define valuable software | Counts screens and tasks | Describes useful usable behavior | Links behavior with outcomes and quality risks |
+| Early delivery | Waits to build entire system | Has small slice meeting DoD | Has safe testing approach, scoped rollout, and learns from feedback |
+| Continuous delivery | Only one final demo | Has validation and backlog adjustment loop | Has suitable delivery cadence, defect policy, and continuous improvement |
+| Evaluate satisfaction | Counts releases | Tracks behavioral signals and feedback | Recognizes data limits, combines value, quality, and workflow |
 
-Một nhóm đạt mục tiêu của bài khi có thể **bàn giao một hành vi có ích, biết ai đã thử, hiểu họ gặp khó khăn nào và đưa ra quyết định tiếp theo dựa trên bằng chứng**. Hoàn thành đủ nghi thức Scrum hay có một bảng Kanban đẹp chưa thay thế được năng lực này.
+A team achieves the lesson's goal when it can **deliver a useful behavior, know who tried it, understand what difficulties they faced, and make the next decision based on evidence**. Completing every Scrum ceremony or having a neat Kanban board cannot replace this capability.
 
-## 11. Checklist áp dụng trong dự án thực tế
+## 11. Checklist for Real-World Projects
 
-- [ ] Nhóm xác định rõ người sử dụng, người ra quyết định và người chịu tác động.
-- [ ] Có mục tiêu kết quả cho khách hàng, không chỉ danh sách tính năng.
-- [ ] Mỗi hạng mục ưu tiên có giả thuyết giá trị hoặc rủi ro cần giải quyết.
-- [ ] Bản đầu đủ nhỏ để nhận phản hồi sớm nhưng đủ hoàn chỉnh và an toàn cho phạm vi thử.
-- [ ] User story có tiêu chí chấp nhận; Increment có Definition of Done được hiểu thống nhất.
-- [ ] Có nhịp kiểm thử, tích hợp, bàn giao và phản hồi phù hợp với bối cảnh.
-- [ ] Nhóm phân biệt deployment, release và giá trị thực sự người dùng nhận.
-- [ ] Có cách quan sát việc người dùng hoàn thành mục tiêu và cách ghi nhận vấn đề.
-- [ ] Backlog được điều chỉnh sau phản hồi; quyết định có lý do và người chịu trách nhiệm.
-- [ ] Nhóm đo chất lượng cùng tốc độ giao việc, tránh đánh đổi lòng tin để tăng số lần release.
+- [ ] The team clearly identifies users, decision-makers, and those impacted.
+- [ ] There is an outcome goal for customers, not just a feature list.
+- [ ] Each prioritized item has a value hypothesis or risk to resolve.
+- [ ] The initial release is small enough for early feedback yet complete and safe enough for trial scope.
+- [ ] User stories have acceptance criteria; Increments have a shared Definition of Done.
+- [ ] Testing, integration, delivery, and feedback follow a cadence suited to the context.
+- [ ] The team distinguishes deployment, release, and actual value received by users.
+- [ ] There is a way to observe users completing goals and to log issues.
+- [ ] The backlog is adjusted after feedback; decisions have clear rationale and owners.
+- [ ] The team measures quality alongside delivery speed, avoiding trading trust for higher release counts.
 
-Khi áp dụng nguyên tắc thứ nhất, hãy liên tục hỏi: **“Khách hàng đã nhận được lợi ích cụ thể nào từ phần mềm đang chạy, chúng ta biết điều đó bằng chứng nào, và phần hữu ích tiếp theo có thể được giao an toàn sớm đến đâu?”** Câu trả lời cho ba vế này nên dẫn dắt cách viết story, xếp backlog, tổ chức Scrum/Kanban, thực hành XP và cải tiến dòng công việc trong các vòng phát triển sau.
+When applying the first principle, keep asking: **"What concrete benefit have customers received from running software, what evidence proves it, and how soon can we safely deliver the next useful piece?"** The answers to these three parts should guide how stories are written, backlogs ordered, Scrum/Kanban organized, XP practiced, and workflows improved in subsequent development cycles.

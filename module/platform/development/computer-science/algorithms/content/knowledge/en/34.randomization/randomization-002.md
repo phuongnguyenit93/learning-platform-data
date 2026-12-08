@@ -1,91 +1,91 @@
-# Thuật toán Las Vegas và thuật toán Monte Carlo
+# Las Vegas Algorithms and Monte Carlo Algorithms
 
-**Chủ đề:** Computer Science Algorithms · Ngẫu nhiên hóa
+**Topic:** Computer Science Algorithms · Randomization
 
-## 1. Giới thiệu
+## 1. Introduction
 
-Thuật toán ngẫu nhiên hóa (randomized algorithm) sử dụng những lựa chọn ngẫu nhiên trong quá trình chạy: chọn pivot, lấy mẫu hoặc kiểm tra bằng một vector sinh ngẫu nhiên. Cùng một đầu vào có thể dẫn tới đường chạy và thời gian khác nhau, đôi khi cả kết quả khác nhau.
+A randomized algorithm makes random choices during execution: choosing a pivot, sampling, or testing with a randomly generated vector. The same input can lead to different execution paths and running times, and sometimes even different outputs.
 
-Có hai mô hình quan trọng:
+There are two fundamental models:
 
-- **Las Vegas:** nếu thuật toán trả một đáp án, đáp án **luôn đúng** bất kể các bit ngẫu nhiên. Số bước, thời gian hoặc số lần phải thử có thể phụ thuộc ngẫu nhiên.
-- **Monte Carlo:** thuật toán có một ngân sách tính toán đã xác định theo kích thước đầu vào và số lượt lấy mẫu, nhưng có **xác suất trả đáp án sai**. Xác suất đó phải được phát biểu và chứng minh rõ ràng.
+- **Las Vegas:** if the algorithm returns an answer, the answer is **always correct** regardless of the random bits. The number of steps, running time, or number of attempts may depend on randomness.
+- **Monte Carlo:** the algorithm has a fixed computational budget determined by input size and sample count, but has a **probability of returning an incorrect answer**. That probability must be clearly stated and proved.
 
-Ví dụ Las Vegas: randomized Quicksort, dùng pivot ngẫu nhiên nhưng **luôn sắp xếp đúng**. Ví dụ Monte Carlo: Freivalds kiểm tra AB=C bằng vector ngẫu nhiên. Nếu AB≠C, một lần kiểm tra **có thể chấp nhận nhầm**, nhưng xác suất sai có cận lý thuyết.
+Las Vegas example: randomized Quicksort, which uses a random pivot yet **always sorts correctly**. Monte Carlo example: Freivalds’ algorithm checking AB=C with a random vector. If AB≠C, a single check **may falsely accept**, but the error probability has a theoretical bound.
 
-Điểm khác biệt cốt lõi là **bảo đảm tính đúng của kết quả**, không phải việc có hay không gọi Random. Một số thuật toán Las Vegas như randomized Quicksort có cả cận thời gian xấu nhất hữu hạn; không nên mô tả Las Vegas là “luôn chạy không giới hạn”.
+The core distinction is the **guarantee on output correctness**, not whether Random is called or not. Some Las Vegas algorithms like randomized Quicksort also have a finite worst-case time bound; Las Vegas should not be described as “always running unboundedly”.
 
-## 2. Bảng đối chiếu
+## 2. Comparison table
 
-| Khía cạnh | Las Vegas | Monte Carlo |
+| Aspect | Las Vegas | Monte Carlo |
 |---|---|---|
-| Tính đúng khi trả đáp án | Bảo đảm đúng | Có thể sai với xác suất được chặn |
-| Đại lượng phân tích | Thời gian/số lần thử kỳ vọng và đuôi phân phối | Xác suất lỗi và chi phí theo số lần thử |
-| Random ảnh hưởng | Đường chạy, số bước; đôi khi chọn một trong nhiều đáp án đều đúng | Có thể ảnh hưởng chính đáp án đúng/sai |
-| Nếu bốc trúng lựa chọn xấu | Chậm hơn hoặc thử lại, không trả kết quả sai | Có thể trả đáp án sai |
-| Ví dụ | Quicksort ngẫu nhiên, Quickselect ngẫu nhiên | Freivalds, kiểm tra đồng nhất đa thức, lấy mẫu xấp xỉ |
-| Cách tăng độ tin cậy | Dựa vào chứng minh và bộ kiểm chứng kết quả | Lặp độc lập, gộp kết quả theo quy tắc được chứng minh |
+| Correctness when returning an answer | Guaranteed correct | Can be wrong with bounded probability |
+| Analyzed quantity | Expected time/trials and tail distribution | Error probability and cost per number of trials |
+| Randomness affects | Execution path, step count; sometimes which of several valid answers is chosen | Can affect whether the answer itself is right or wrong |
+| If unlucky choices are drawn | Slower or retries, never returns a wrong result | May return an incorrect answer |
+| Examples | Randomized Quicksort, randomized Quickselect | Freivalds, polynomial identity testing, approximate sampling |
+| How to increase confidence | Rely on proof and result verification | Independent repetitions, combining results via a proved rule |
 
-**Bảo đảm Las Vegas:** với đầu vào cố định x và bất cứ chuỗi random hợp lệ R nào, nếu A(x;R) trả đáp án thì đáp án đúng.
+**Las Vegas guarantee:** for a fixed input x and any valid random sequence R, if A(x;R) returns an answer, that answer is correct.
 
-**Bảo đảm Monte Carlo:** với mỗi x, xác suất theo việc chọn R để A(x;R) sai không vượt một cận \(\delta\):
+**Monte Carlo guarantee:** for each x, the probability over the choice of R that A(x;R) is wrong does not exceed a bound \(\delta\):
 
 \[
-\forall x:\quad \Pr_R[A(x;R)\text{ sai}]\le\delta.
+\forall x:\quad \Pr_R[A(x;R)\text{ is wrong}]\le\delta.
 \]
 
-Đây là cận **trên mỗi đầu vào cố định**, không phải “99% dữ liệu trong một tập test cho kết quả đúng”. Thống kê thực nghiệm hữu ích nhưng không thay cho chứng minh cận lỗi.
+This is a bound **for each fixed input**, not “99% of inputs in a test suite give the right answer”. Empirical statistics are useful but do not replace a proof of the error bound.
 
-## 3. Zero-error, one-sided và two-sided error
+## 3. Zero-error, one-sided, and two-sided error
 
-**Zero-error:** không có câu trả lời sai. Thuật toán có thể cần lâu mới trả lời. Nếu có deadline, trạng thái UNKNOWN/TIMEOUT phải phân biệt với YES/NO; trả “không biết” không phải trả đáp án sai.
+**Zero-error:** no wrong answers. The algorithm may take a long time to answer. If there is a deadline, an UNKNOWN/TIMEOUT state must be distinguished from YES/NO; returning “unknown” is not returning a wrong answer.
 
-**One-sided error:** chỉ một loại câu trả lời có thể sai. Freivalds có tính chất:
-- AB=C đúng ⇒ mọi vector ngẫu nhiên đều thỏa A(Br)=Cr ⇒ luôn trả true.
-- AB≠C ⇒ có thể không tìm được sai khác sau số lượt hữu hạn ⇒ đôi khi trả true nhầm.
-- Nếu đã có một vector khiến A(Br)≠Cr ⇒ chắc chắn AB≠C, nên trả false không sai.
+**One-sided error:** only one type of answer can be wrong. Freivalds has the property:
+- AB=C holds ⇒ every random vector satisfies A(Br)=Cr ⇒ always returns true.
+- AB≠C ⇒ may fail to find a discrepancy after finitely many rounds ⇒ sometimes returns true by mistake.
+- If a vector is found such that A(Br)≠Cr ⇒ definitely AB≠C, so returning false is never wrong.
 
-Vậy lỗi của Freivalds là **false positive**, không phải false negative, trong mô hình số học chính xác.
+Thus Freivalds’ error is a **false positive**, not a false negative, in the exact arithmetic model.
 
-**Two-sided error:** cả YES và NO đều có thể sai trên những đầu vào khác nhau. Muốn giảm lỗi thường dùng lấy mẫu/lặp lại và một quy tắc đa số phiếu phù hợp với chứng minh. Không tự áp dụng cách đa số phiếu của thuật toán two-sided cho Freivalds.
+**Two-sided error:** both YES and NO can be wrong on different inputs. To reduce error, one typically uses sampling/repetition and a majority-vote rule suited to the proof. Do not blindly apply a two-sided majority-vote rule to Freivalds.
 
 ## 4. Las Vegas: randomized Quicksort
 
-Quicksort chia dãy quanh một pivot, rồi đệ quy hai phía. Nếu pivot luôn là phần tử đầu, các đầu vào tăng dần có thể gây phân hoạch lệch liên tục. Chọn pivot **ngẫu nhiên đều trong vùng đang xử lý** giúp có thời gian kỳ vọng tốt.
+Quicksort partitions an array around a pivot, then recurses on both sides. If the pivot is always the first element, ascending inputs can cause repeated skewed partitions. Choosing the pivot **uniformly at random within the active range** yields good expected time.
 
-Để xử lý nhiều phần tử trùng, dùng **three-way partition** theo kiểu Dutch National Flag, chia:
-- miền các phần tử **nhỏ hơn** pivot;
-- miền các phần tử **bằng** pivot;
-- miền các phần tử **lớn hơn** pivot.
+To handle many duplicate elements, use **three-way partition** in the Dutch National Flag style, dividing into:
+- region of elements **less than** pivot;
+- region of elements **equal to** pivot;
+- region of elements **greater than** pivot.
 
-Với con trỏ low,lt,i,gt,high, duy trì:
+With pointers low,lt,i,gt,high, maintain:
 
 ~~~text
 [low .. lt-1]   < pivot
 [lt .. i-1]     = pivot
-[i .. gt]       chưa phân loại
+[i .. gt]       unclassified
 [gt+1 .. high]  > pivot
 ~~~
 
-Nếu a[i] nhỏ hơn pivot: đổi với a[lt], tăng lt và i. Nếu lớn hơn pivot: đổi với a[gt], giảm gt và **không tăng i** vì phần tử mới đổi tới chưa được kiểm tra. Nếu bằng: tăng i.
+If a[i] is less than pivot: swap with a[lt], increment lt and i. If greater than pivot: swap with a[gt], decrement gt and **do not increment i** because the newly swapped element has not been inspected yet. If equal: increment i.
 
-Sau mỗi vòng, số phần tử chưa phân loại giảm. Khi i>gt, mọi phần tử bằng pivot đã nằm đúng miền; hai miền ngoài được sắp xếp đệ quy. Chứng minh này đúng với **mọi pivot là một phần tử của đoạn hiện tại**, nên random không ảnh hưởng tính đúng.
+After each iteration, the number of unclassified elements shrinks. When i>gt, all elements equal to pivot are in their proper region; the two outer regions are sorted recursively. This proof holds for **any pivot chosen as an element of the current subarray**, so randomness does not affect correctness.
 
-### 4.1. Thời gian
+### 4.1. Running time
 
-Với pivot chọn đều và các khóa phân biệt, độ phức tạp kỳ vọng là:
+With uniformly chosen pivots and distinct keys, the expected complexity is:
 
 \[
 \mathbb E[T(n)]=O(n\log n).
 \]
 
-Với các khóa trùng nhau, three-way partition gom toàn bộ khóa bằng pivot ở một lượt, tránh worst-case do một dãy toàn phần tử giống nhau. Tuy vậy, trên các khóa phân biệt vẫn có chuỗi pivot rất lệch cho **worst-case O(n²)**.
+With duplicate keys, three-way partition groups all keys equal to the pivot in one pass, avoiding the worst case caused by an all-equal array. Nevertheless, on distinct keys there still exist very skewed pivot sequences giving **worst-case O(n²)**.
 
-Đây là cận **kỳ vọng theo random choices** cho một đầu vào đã cố định, không có nghĩa mỗi lần chạy đều O(n log n).
+This is an **expected bound over random choices** for a fixed input, and does not mean every single run is O(n log n).
 
-Bản Java luôn đệ quy phía nhỏ hơn và xử lý phía lớn hơn bằng while, giữ độ sâu stack **O(log(n+1))** trong trường hợp xấu nhất, ngoài chính mảng đầu vào. Mỗi lần phân hoạch loại ít nhất một phần tử bằng pivot, nên thuật toán luôn kết thúc.
+The Java implementation always recurses on the smaller side and processes the larger side via a while loop, keeping stack depth **O(log(n+1))** in the worst case, excluding the input array itself. Each partition eliminates at least one element equal to the pivot, so the algorithm always terminates.
 
-### 4.2. Ví dụ
+### 4.2. Example
 
 ~~~text
 Input: [9, 1, 7, 3, 3, -2, 0, 9]
@@ -93,122 +93,122 @@ Seed 17: [-2, 0, 1, 3, 3, 7, 9, 9]
 Seed 29: [-2, 0, 1, 3, 3, 7, 9, 9]
 ~~~
 
-Hai đường chạy có thể khác, nhưng đáp án giống nhau. Với dãy [5,5,5,5], three-way partition gom cả bốn giá trị bằng pivot; với dãy rỗng, kết quả vẫn rỗng.
+The two execution paths may differ, yet the answer is identical. For [5,5,5,5], three-way partition collects all four values equal to the pivot; for an empty array, the result remains empty.
 
-**Randomized Quickselect** cũng là Las Vegas: pivot ngẫu nhiên giúp thời gian tìm phần tử thứ k có kỳ vọng O(n), nhưng phần tử trả về vẫn phải đúng và worst-case vẫn có thể O(n²).
+**Randomized Quickselect** is also Las Vegas: a random pivot gives expected O(n) time to find the k-th element, yet the returned element must still be exact and the worst-case can still be O(n²).
 
-## 5. Monte Carlo: thuật toán Freivalds
+## 5. Monte Carlo: Freivalds’ algorithm
 
-Cho ma trận nguyên vuông A,B,C kích thước n×n. Ta muốn kiểm tra:
+Given square integer matrices A,B,C of size n×n. We want to test:
 
 \[
 AB=C\;?
 \]
 
-Nhân ma trận trực tiếp mất O(n³) phép toán số học. Freivalds chọn vector nhị phân ngẫu nhiên \(r\in\{0,1\}^n\) và so:
+Direct matrix multiplication takes O(n³) arithmetic operations. Freivalds picks a random binary vector \(r\in\{0,1\}^n\) and compares:
 
 \[
 \boxed{A(Br)\stackrel{?}{=}Cr}.
 \]
 
-Một lượt làm:
-1. Chọn mỗi r[j] độc lập, bằng 0 hoặc 1 với xác suất 1/2.
-2. Tính u=Br.
-3. Tính v=Au.
-4. Tính w=Cr.
-5. Nếu v khác w: trả **false** ngay, chứng minh AB≠C.
-6. Nếu v bằng w: lượt này **chưa phát hiện** lỗi. Nếu còn lượt, lấy vector mới; chỉ trả true khi mọi lượt đều qua.
+One round does:
+1. Choose each r[j] independently, equal to 0 or 1 with probability 1/2.
+2. Compute u=Br.
+3. Compute v=Au.
+4. Compute w=Cr.
+5. If v differs from w: return **false** immediately, proving AB≠C.
+6. If v equals w: this round **did not detect** an error. If rounds remain, pick a new vector; return true only if all rounds pass.
 
-Ba phép nhân ma trận-vector cần **O(n²)** phép toán mỗi lượt; t lượt cần **O(tn²)**. Có thể kết thúc sớm khi phát hiện sai khác.
+Three matrix-vector multiplications take **O(n²)** operations per round; t rounds take **O(tn²)**. It can terminate early when a discrepancy is detected.
 
-### 5.1. Tại sao đúng một phía?
+### 5.1. Why is it one-sided?
 
-Nếu AB=C, tính kết hợp cho:
+If AB=C, associativity gives:
 
 \[
 A(Br)=(AB)r=Cr
 \]
 
-với **mọi** r, nên không có false negative.
+for **all** r, so there are no false negatives.
 
-Nếu AB≠C, đặt D=AB−C≠0. Khi đó một lượt chấp nhận nhầm khi Dr=0.
+If AB≠C, let D=AB−C≠0. Then a round falsely accepts when Dr=0.
 
-Chọn một hàng i của D có ít nhất một hệ số khác 0, và cột j sao cho D[i][j]≠0. Giữ cố định tất cả bit r[k] với k≠j. Phương trình:
+Pick a row i of D with at least one nonzero entry, and a column j such that D[i][j]≠0. Hold all bits r[k] for k≠j fixed. The equation:
 
 \[
 D[i][j]r[j]+\sum_{k\ne j}D[i][k]r[k]=0
 \]
 
-có **nhiều nhất một** nghiệm r[j] trong {0,1}. Vì r[j] được rút đồng xác suất, khả năng hàng i bằng 0 không quá 1/2; việc Dr=0 còn đòi các hàng khác bằng 0 nên càng không thể có xác suất lớn hơn.
+has **at most one** solution r[j] in {0,1}. Because r[j] is drawn with equal probability, the chance row i equals 0 is at most 1/2; Dr=0 also requires all other rows to be 0, so it cannot have a larger probability.
 
-Do đó:
+Therefore:
 
 \[
-\boxed{\Pr[\text{một lượt chấp nhận nhầm}\mid AB\ne C]\le1/2}.
+\boxed{\Pr[\text{one round falsely accepts}\mid AB\ne C]\le1/2}.
 \]
 
-Đây là bảo đảm toán học cho mọi ma trận sai cố định dưới giả thiết bit r độc lập và đều; không phải một tỷ lệ được ước lượng bằng vài lần chạy test.
+This is a mathematical guarantee for any fixed wrong matrix under the assumption that bits of r are independent and uniform; not a rate estimated from a few test runs.
 
-## 6. Một false positive thực sự ở ma trận 2×2
+## 6. A concrete false positive on a 2×2 matrix
 
-Xét:
+Consider:
 
 \[
 A=\begin{pmatrix}1&2\\3&4\end{pmatrix},
 \quad B=\begin{pmatrix}5&6\\7&8\end{pmatrix}.
 \]
 
-Tích đúng:
+Exact product:
 
 \[
 AB=\begin{pmatrix}19&22\\43&50\end{pmatrix}.
 \]
 
-Cho ứng viên đúng C=AB và ứng viên sai:
+Let the correct candidate be C=AB and the wrong candidate be:
 
 \[
 C_{\mathrm{bad}}=\begin{pmatrix}20&22\\43&50\end{pmatrix}.
 \]
 
-Hiệu:
+Difference:
 
 \[
 D=AB-C_{\mathrm{bad}}=\begin{pmatrix}-1&0\\0&0\end{pmatrix}.
 \]
 
-Với r=(r0,r1), ta có Dr=(−r0,0). Lượt kiểm tra **chấp nhận nhầm** đúng khi r0=0:
-- r=(0,0) hoặc (0,1): chấp nhận nhầm.
-- r=(1,0) hoặc (1,1): phát hiện sai khác.
+For r=(r0,r1), we have Dr=(−r0,0). The check **falsely accepts** precisely when r0=0:
+- r=(0,0) or (0,1): falsely accepts.
+- r=(1,0) or (1,1): detects discrepancy.
 
-Tỷ lệ là **2/4=1/2**, đạt đúng cận trên của định lý.
+The rate is **2/4=1/2**, hitting the exact upper bound of the theorem.
 
-Với r=(1,0):
+With r=(1,0):
 
 ~~~text
 B*r        = (5,7)
 A*(B*r)    = (19,43)
 Cbad*r     = (20,43)
-=> phát hiện tích sai
+=> detects wrong product
 ~~~
 
-Nhưng với r=(0,0), cả hai vế đều bằng vector 0, nên Freivalds **trả true sai**. Vector toàn 0 là một kết quả rút thăm hợp lệ, không phải ngoại lệ mà code được phép xóa bỏ sau khi đã dùng chứng minh xác suất trên không gian vector ban đầu.
+However, with r=(0,0), both sides equal the zero vector, so Freivalds **falsely returns true**. The all-zero vector is a valid draw outcome, not an exception that code is allowed to discard after applying the probability proof over the original vector space.
 
-Trong chương trình Java 17:
-- Random(4472026L) sinh r=(0,0) ở lượt đầu. Với t=1, Cbad được chấp nhận nhầm.
-- Nếu tiếp tục **16 lượt** trên cùng một luồng random, có lượt r0=1 nên Cbad bị phát hiện.
-- Random(7L) phát hiện Cbad ngay lượt đầu.
+In the Java 17 program:
+- Random(4472026L) generates r=(0,0) on the first round. With t=1, Cbad is falsely accepted.
+- Continuing for **16 rounds** on the same random stream produces a round with r0=1, so Cbad is caught.
+- Random(7L) catches Cbad on the very first round.
 
-Seed cố định cho ví dụ giúp tái lập đường chạy; nó **không** phải nền tảng của chứng minh xác suất.
+The fixed seed for the example makes the execution path reproducible; it is **not** the basis of the probability proof.
 
-## 7. Giảm xác suất lỗi bằng lặp độc lập
+## 7. Reducing error probability by independent repetition
 
-Với ma trận sai, mỗi lượt Freivalds có xác suất chấp nhận nhầm không quá 1/2. Nếu t vector được sinh **độc lập**, và chỉ chấp nhận khi **tất cả** lượt qua, thì:
+For a wrong matrix, each round of Freivalds has false-acceptance probability at most 1/2. If t vectors are generated **independently**, and we accept only when **all** rounds pass, then:
 
 \[
-\boxed{\Pr[\text{false positive sau t lượt}]\le(1/2)^t=2^{-t}}.
+\boxed{\Pr[\text{false positive after t rounds}]\le(1/2)^t=2^{-t}}.
 \]
 
-| t | Cận lỗi |
+| t | Error bound |
 |---:|---:|
 | 1 | 1/2 |
 | 2 | 1/4 |
@@ -218,71 +218,71 @@ Với ma trận sai, mỗi lượt Freivalds có xác suất chấp nhận nhầ
 | 20 | 1/1048576 |
 | 30 | 1/1073741824 |
 
-Muốn cận lỗi nhỏ hơn hay bằng \(\delta\), chọn t≥ceil(log₂(1/δ)). Khi tăng t, thời gian kiểm tra tăng theo O(tn²) nhưng cận lỗi giảm theo lũy thừa.
+To make the error bound at most \(\delta\), choose t≥ceil(log₂(1/δ)). As t increases, verification time grows as O(tn²) while the error bound shrinks exponentially.
 
-**Không sinh lại đúng cùng một vector t lần.** Nếu r đầu không phát hiện lỗi, mọi bản sao cũng không phát hiện. Lặp như vậy **không** tạo ra cận 2^-t.
+**Do not regenerate the exact same vector t times.** If the first r fails to detect the error, every copy fails too. Repeating like that **does not** yield the 2^-t bound.
 
-**Không đổi sang quy tắc đa số phiếu** rồi dùng nguyên cận Freivalds: chứng minh 2^-t phụ thuộc quy tắc “mọi lượt đều phải qua”.
+**Do not switch to a majority-vote rule** and keep the same Freivalds bound: the 2^-t proof relies on the “all rounds must pass” rule.
 
-### 7.1. Nhiều truy vấn và union bound
+### 7.1. Multiple queries and union bound
 
-Nếu có N bài kiểm chứng riêng, mỗi bài sai có cận lỗi 2^-t, xác suất **ít nhất một lỗi trong cả lô** được chặn bởi:
+If there are N separate verifications, each wrong case having error bound 2^-t, the probability of **at least one error across the batch** is bounded by:
 
 \[
-\Pr[\text{có lỗi trong lô}]\le N2^{-t}.
+\Pr[\text{error in batch}]\le N2^{-t}.
 \]
 
-Đây là union bound, không đòi các truy vấn độc lập để cộng cận. Vì vậy số lượt t cần được chọn theo **độ tin cậy của toàn hệ thống**, không chỉ theo một phép thử riêng lẻ.
+This is the union bound, which does not require queries to be independent to sum the bounds. Therefore, t must be chosen based on **system-wide reliability**, not just a single individual test.
 
-### 7.2. Giả ngẫu nhiên trong Java
+### 7.2. Pseudorandomness in Java
 
-Java util.Random là bộ sinh **giả ngẫu nhiên theo seed**: nếu seed đã biết, toàn bộ chuỗi nextBoolean xác định. Nó tốt để minh họa và kiểm thử tái lập; không phải nguồn ngẫu nhiên mật mã và không tự bảo đảm phân phối lý tưởng đối với một đối thủ nhìn thấy/điều khiển seed.
+Java’s util.Random is a **seeded pseudorandom** generator: once the seed is known, the entire nextBoolean sequence is deterministic. It is good for illustration and reproducible testing; it is not a cryptographic source of randomness and does not guarantee ideal distribution against an adversary who observes/controls the seed.
 
-Cận Freivalds \(2^{-t}\) là định lý trong mô hình vector được rút đều và độc lập. Với ứng dụng có đối thủ chủ động, cần xem lại **mô hình đe dọa, cách giữ bí mật hoặc chọn random và quyền kiểm soát seed**. Một nguồn như SecureRandom có thể thích hợp hơn cho mục đích chống dự đoán, dù vẫn phải thiết kế đúng các lượt lấy mẫu.
+Freivalds’ \(2^{-t}\) bound is a theorem in the model of uniformly and independently drawn vectors. For applications with an active adversary, one must review the **threat model, how randomness is kept secret or chosen, and seed control**. A source like SecureRandom may be more suitable for unpredictability, though sampling rounds must still be designed properly.
 
-Không được khởi tạo new Random cùng seed **bên trong mỗi vòng**, vì sẽ lặp vector đầu tiên thay vì tiếp tục chuỗi.
+Do not instantiate a new Random with the same seed **inside every loop iteration**, as that will repeat the first vector instead of advancing the sequence.
 
-## 8. Khi áp dụng giới hạn thời gian hoặc bộ kiểm chứng
+## 8. When applying time limits or verifiers
 
-Một Las Vegas có thể chạy lại cho đến khi có lời giải thỏa một **bộ kiểm chứng chính xác**. Nếu hết ngân sách:
-- Trả UNKNOWN/TIMEOUT: không đưa ra đáp án sai, nhưng chưa giải xong.
-- Trả lời giải đã được chứng nhận đúng: giữ zero-error.
-- Đoán một đáp án để kịp deadline: **mất bảo đảm zero-error**; phải phân tích xác suất sai của cách đoán.
+A Las Vegas algorithm can re-run until a solution satisfies an **exact verifier**. If the budget runs out:
+- Return UNKNOWN/TIMEOUT: gives no wrong answer, though unsolved.
+- Return a solution already certified correct: preserves zero-error.
+- Guess an answer to meet the deadline: **loses the zero-error guarantee**; the error probability of guessing must be analyzed.
 
-Với thời gian T không âm và kỳ vọng hữu hạn, bất đẳng thức Markov:
+For non-negative runtime T with finite expectation, Markov’s inequality:
 
 \[
 \Pr[T\ge k\mathbb E T]\le 1/k
 \]
 
-(với k>1) cho cận thô về xác suất vượt ngân sách, **không** trực tiếp là xác suất sai nếu thuật toán trả TIMEOUT thay vì đoán.
+(for k>1) gives a coarse bound on the probability of exceeding the budget, **not** directly an error probability if the algorithm returns TIMEOUT instead of guessing.
 
-Có thể chuyển một kiểu “đề xuất ngẫu nhiên + kiểm chứng tất định” thành Las Vegas bằng cách chỉ xuất lời giải sau khi bộ kiểm chứng chứng nhận. Ngược lại, một phép thử Monte Carlo chỉ cho “có vẻ đúng” chưa đủ để chứng nhận tuyệt đối khi chứng minh vẫn cho xác suất false positive khác 0.
+One can convert a “random proposal + deterministic verifier” scheme into Las Vegas by outputting a solution only after the verifier certifies it. Conversely, a Monte Carlo test only saying “looks right” is insufficient for absolute certification when the proof still allows a nonzero false-positive probability.
 
-## 9. Monte Carlo quyết định và Monte Carlo ước lượng
+## 9. Decision Monte Carlo vs. estimation Monte Carlo
 
-Freivalds là **thuật toán quyết định** có one-sided error: nó trả boolean. Không phải mọi Monte Carlo đều trả boolean.
+Freivalds is a **decision algorithm** with one-sided error: it returns a boolean. Not all Monte Carlo algorithms return a boolean.
 
-Trong **ước lượng theo mẫu**, ta có thể ước lượng một xác suất p bằng \(\hat p=(X_1+\dots+X_t)/t\), với các biến Bernoulli độc lập có kỳ vọng p. Khi đó cần định nghĩa thành công bằng **sai số tối đa \(\epsilon\)**, chứ không yêu cầu \(\hat p\) trùng chính xác một số thực.
+In **sample-based estimation**, one can estimate a probability p via \(\hat p=(X_1+\dots+X_t)/t\), with independent Bernoulli variables having expectation p. Success must then be defined by a **maximum error \(\epsilon\)**, rather than demanding \(\hat p\) equal a real number exactly.
 
-Ví dụ bất đẳng thức Hoeffding:
+For example, Hoeffding’s inequality:
 
 \[
 \Pr[|\hat p-p|\ge\epsilon]\le2e^{-2t\epsilon^2}.
 \]
 
-Công thức phụ thuộc giả thiết độc lập/miền giá trị của mẫu. Không được áp dụng nguyên xi cho mẫu tương quan hoặc bị chọn thiên lệch.
+The formula relies on independence and value-domain assumptions of the samples. It cannot be applied verbatim to correlated or biased samples.
 
-Việc chọn số lượt luôn cần gắn với: loại bài toán, mô hình lỗi, phân phối ngẫu nhiên và ngân sách tính toán.
+Choosing the number of rounds always depends on: problem type, error model, random distribution, and computational budget.
 
-## 10. Java 17 hoàn chỉnh
+## 10. Complete Java 17 code
 
-Lưu file **RandomizedAlgorithmsDemo.java**. Code gồm:
-- Randomized Quicksort three-way: luôn đúng, thời gian chịu ảnh hưởng random pivot.
-- Freivalds trên ma trận vuông long với phép toán trung gian **BigInteger** để tránh overflow.
-- Oracle nhân ma trận chính xác O(n³) để kiểm chứng ví dụ nhỏ.
-- Kiểm tra lỗi ma trận rỗng, ma trận không vuông và số lượt t≤0.
-- Seed minh họa một lần Monte Carlo false positive và cách nhiều lượt phát hiện.
+Save as **RandomizedAlgorithmsDemo.java**. The code includes:
+- Randomized three-way Quicksort: always correct, time influenced by random pivot.
+- Freivalds on square long matrices with **BigInteger** intermediate arithmetic to avoid overflow.
+- Exact O(n³) matrix multiplication oracle to verify small examples.
+- Error checks for empty matrices, non-square matrices, and round count t≤0.
+- Seeds demonstrating a single Monte Carlo false positive and how multiple rounds catch it.
 
 ~~~java
 import java.math.BigInteger;
@@ -331,7 +331,7 @@ public final class RandomizedAlgorithmsDemo {
                 }
             }
 
-            // De quy nhanh nho; xu ly nhanh lon qua while.
+            // Recurse on smaller branch; handle larger branch via while.
             if (lt - low < high - gt) {
                 quickSort(a, low, lt - 1, rng);
                 low = gt + 1;
@@ -536,16 +536,16 @@ public final class RandomizedAlgorithmsDemo {
 }
 ~~~
 
-### 10.1. Biên dịch và chạy
+### 10.1. Compile and run
 
-Với JDK 17 trở lên:
+With JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 RandomizedAlgorithmsDemo.java
 java RandomizedAlgorithmsDemo
 ~~~
 
-**Stdout dự kiến với seed cố định trong mã:**
+**Expected stdout with fixed seeds in code:**
 
 ~~~text
 Las Vegas seed 17: [-2, 0, 1, 3, 3, 7, 9, 9]
@@ -567,174 +567,174 @@ Reject ragged matrix: true
 Reject empty matrix: true
 ~~~
 
-### 10.2. Giải thích điểm cốt yếu trong Java
+### 10.2. Explaining key points in Java
 
-**randomizedQuickSort:** chọn pivot bằng rng.nextInt trên số chỉ số hợp lệ, phân hoạch ba miền rồi đệ quy phía nhỏ. Nó luôn sắp mảng đúng; seed chỉ thay đổi quá trình. Không cần so kết quả với một chứng chỉ xác suất để tin mảng đã sort.
+**randomizedQuickSort:** picks a pivot using rng.nextInt over valid indices, performs three-way partition, and recurses on the smaller side. It always sorts the array correctly; the seed only changes the execution trace. You do not need to compare the result with a probabilistic certificate to trust the array is sorted.
 
-**freivalds:** chỉ gọi matrixVector với B*r, A*(B*r), C*r. Không nhân ma trận A*B đầy đủ. Trả false ngay nếu phát hiện sai khác, và true chỉ khi mọi lượt đều chấp nhận. Bảo đảm false không sai đòi phép toán số nguyên chính xác.
+**freivalds:** only calls matrixVector with B*r, A*(B*r), C*r. Never computes the full matrix A*B. Returns false immediately on a discrepancy, and true only when all rounds pass. Guaranteeing false is never wrong requires exact integer arithmetic.
 
-**exactProduct:** tính ma trận thật O(n³), tách riêng làm oracle cho ví dụ nhỏ; nếu dùng nó bên trong Freivalds thì đánh mất lợi thế O(tn²).
+**exactProduct:** computes the actual O(n³) matrix, separated as an oracle for small examples; calling it inside Freivalds would lose the O(tn²) advantage.
 
-**BigInteger:** số hạng nhân/cộng có thể vượt long, dù từng phần tử đầu vào là long. Code dùng BigInteger cho các tích và tổng, nên không bị false negative do overflow số nguyên.
+**BigInteger:** intermediate products/sums can exceed long even when each input entry is a long. The code uses BigInteger for products and sums, so it never suffers false negatives/errors from integer overflow.
 
-**Random và seed:** Random(4472026L) được tạo mới **ở các lần gọi minh họa riêng**, nhưng bên trong một lần gọi freivalds, các vector được rút **liên tiếp từ cùng một rng**. Việc đó khác lỗi tạo mới Random cùng seed bên trong từng trial.
+**Random and seed:** Random(4472026L) is created fresh **for separate demonstration calls**, while inside a single freivalds call, vectors are drawn **sequentially from the same rng**. That differs from the bug of creating a new Random with the same seed inside each trial.
 
-**Điều kiện đầu vào:** ma trận phải vuông, không rỗng, cùng kích thước; rounds phải dương. Cần thỏa các điều kiện này trước khi công bố một kết quả có cận xác suất.
+**Input preconditions:** matrices must be square, nonempty, and the same size; rounds must be positive. These conditions must hold before claiming a result with a probabilistic bound.
 
-## 11. Kiểm thử độc lập
+## 11. Independent testing
 
-### 11.1. Oracle cho Las Vegas
+### 11.1. Oracle for Las Vegas
 
-Sinh mảng gồm số âm, dương, 0, phần tử lặp, mảng đã tăng dần, giảm dần, mảng rỗng và các giá trị nguyên cực trị. Với mỗi seed:
-1. Sao chép mảng đầu vào.
-2. Dùng Arrays.sort làm oracle.
-3. Chạy randomizedQuickSort.
-4. So mảng kết quả với oracle theo từng phần tử.
-5. Kiểm tra độ dài và multiset phần tử không đổi.
+Generate arrays containing negatives, positives, 0, repeated elements, ascending arrays, descending arrays, empty arrays, and extreme integer values. For each seed:
+1. Copy the input array.
+2. Use Arrays.sort as the oracle.
+3. Run randomizedQuickSort.
+4. Compare the resulting array element-by-element against the oracle.
+5. Verify length and element multiset remain unchanged.
 
-Bảo đảm Las Vegas là kết quả luôn đúng, nên **chỉ một phản ví dụ sort sai** đủ bác bỏ tính đúng của cài đặt, không thể biện hộ là “xác suất hiếm”.
+The Las Vegas guarantee is always-correct output, so **a single wrong-sort counterexample** suffices to refute the implementation’s correctness, without excusing it as “rare probability”.
 
-### 11.2. Oracle cho Monte Carlo
+### 11.2. Oracle for Monte Carlo
 
-Với n nhỏ:
-1. Sinh A,B nguyên nhỏ.
-2. Tính AB bằng exactProduct BigInteger.
-3. Tạo C=AB và một Cbad bằng cách sửa ít nhất một phần tử.
-4. C đúng: freivalds phải **luôn trả true** với mọi seed và số lượt dương.
-5. Cbad: một số lần freivalds trả true vẫn là false positive được cho phép; nhưng mỗi false phải tương ứng một sai khác thật.
+For small n:
+1. Generate small integer A,B.
+2. Compute AB via BigInteger exactProduct.
+3. Create C=AB and a Cbad by altering at least one entry.
+4. Correct C: freivalds must **always return true** for every seed and positive round count.
+5. Cbad: some true returns from freivalds are permitted false positives; however, every false must correspond to an actual discrepancy.
 
-Có thể **liệt kê hết 2^n vector** để đo chính xác tỉ lệ chấp nhận nhầm của một lượt đối với Cbad. Với n nhỏ, tỷ lệ không được vượt 1/2. Ví dụ D=[[-1,0],[0,0]] có hai vector được chấp nhận trong bốn vector nhị phân độ dài 2.
+One can **enumerate all 2^n vectors** to measure the exact single-round false-acceptance rate for Cbad. For small n, the rate must not exceed 1/2. For example, D=[[-1,0],[0,0]] has two accepted vectors out of four length-2 binary vectors.
 
-### 11.3. Phân biệt kiểm thử và chứng minh
+### 11.3. Distinguishing testing from proof
 
-Test ngẫu nhiên có seed chỉ kiểm chứng những đường chạy cụ thể. Cận sai số \(2^{-t}\) cần chứng minh từ cơ chế phân phối bit, không suy ra từ việc 16 lần thử trong một mẫu đều qua.
+Seeded random tests only check specific execution paths. The \(2^{-t}\) error bound must be proved from the bit distribution mechanism, not inferred from 16 trials passing on one sample.
 
-Khi thấy lỗi:
-- Lưu đầu vào, seed, số vòng, vector liên quan.
-- Rút gọn phản ví dụ nếu có thể.
-- Thêm regression test không ngẫu nhiên.
-- Kiểm tra overflow, điều kiện dừng và việc reset RNG.
+When finding a bug:
+- Save input, seed, round count, and relevant vectors.
+- Minimize the counterexample if possible.
+- Add a non-random regression test.
+- Check overflow, termination conditions, and RNG resets.
 
-## 12. Chọn chiến lược theo yêu cầu
+## 12. Choosing a strategy by requirement
 
-| Nhu cầu | Hướng phù hợp |
+| Need | Suitable approach |
 |---|---|
-| Tuyệt đối không trả đáp án sai | Tất định hoặc Las Vegas có bộ chứng nhận |
-| Cần kết quả nhanh, chấp nhận xác suất lỗi nhỏ | Monte Carlo với cận lỗi và số lượt cụ thể |
-| Sort mảng, muốn tránh đầu vào xấu cho pivot cố định | Randomized three-way Quicksort |
-| Kiểm nhanh ma trận AB=C | Freivalds: O(tn²), one-sided error |
-| Phải chứng minh chắc chắn AB=C | Nhân/kiểm chứng tất định chính xác |
-| Nhiều truy vấn Monte Carlo | Tăng t theo union bound N2^-t |
-| Có đối thủ chủ động xem seed | Xét nguồn random và mô hình đe dọa |
-| Cần debug thuật toán ngẫu nhiên | Seed cố định, oracle nhỏ và regression tests |
-| Hết thời gian nhưng không được sai | Trả TIMEOUT/UNKNOWN, không đoán |
-| Ước lượng xác suất/giá trị liên tục | Phát biểu sai số epsilon và cận xác suất tương ứng |
+| Strictly never return a wrong answer | Deterministic or Las Vegas with certifier |
+| Need fast result, small error probability acceptable | Monte Carlo with explicit error bound and round count |
+| Sort an array, avoid bad inputs for fixed pivot | Randomized three-way Quicksort |
+| Quickly verify matrix AB=C | Freivalds: O(tn²), one-sided error |
+| Must prove AB=C with certainty | Exact deterministic multiplication/verification |
+| Many Monte Carlo queries | Increase t per union bound N2^-t |
+| Active adversary observing seed | Examine random source and threat model |
+| Need to debug a randomized algorithm | Fixed seed, small oracle, and regression tests |
+| Out of time but cannot return wrong answer | Return TIMEOUT/UNKNOWN, do not guess |
+| Estimate probability/continuous value | State error tolerance epsilon and corresponding probability bound |
 
-## 13. Sai lầm phổ biến
+## 13. Common mistakes
 
-1. Cho rằng hễ dùng Random thì là Monte Carlo.
-2. Cho rằng Las Vegas luôn nhanh trong mọi lần chạy.
-3. Nhầm O(n log n) kỳ vọng với worst-case O(n log n) của Quicksort.
-4. Cho rằng random pivot có thể làm quicksort trả mảng sai một cách “hợp lệ”.
-5. Không gom khóa bằng pivot, khiến dãy trùng lặp xử lý chậm.
-6. Sau khi đổi với gt trong three-way partition lại tăng i, bỏ phần tử chưa xét.
-7. Không giảm kích thước miền bài toán, tạo vòng lặp/đệ quy vô hạn.
-8. Gọi mọi Monte Carlo là two-sided error, bỏ tính one-sided của Freivalds.
-9. Nghĩ Freivalds true chứng minh AB=C tuyệt đối.
-10. Nghĩ Freivalds false có thể sai khi AB=C trong số học chính xác.
-11. Tính trực tiếp AB trong Freivalds rồi vẫn tuyên bố O(tn²).
-12. So B(Ar) hoặc rA thay cho A(Br), Cr.
-13. Nhân/cộng bằng long làm overflow rồi mới so vector.
-14. Dùng rounds=0 và coi true là kết quả có độ tin cậy.
-15. Quên kiểm tra ma trận vuông, cùng kích thước và không rỗng.
-16. Lặp lại một vector t lần nhưng vẫn sử dụng cận lỗi 2^-t.
-17. Reset Random cùng seed trong mỗi trial, khiến vector lặp.
-18. Dùng majority vote mà không chứng minh lại xác suất lỗi.
-19. Dùng Java Random cho ứng dụng đối kháng mà không phân tích seed.
-20. Thấy một false positive rồi kết luận thuật toán Monte Carlo bị lỗi, dù được phép.
-21. Lấy tỷ lệ đúng trên bộ test làm xác suất lỗi tối đa với mọi đầu vào.
-22. Chạy nhiều lần cùng seed và coi đó là các lần thử thống kê độc lập.
-23. Không dùng oracle độc lập khi kiểm thử.
-24. Cho rằng sai số 1/65536 là 0 tuyệt đối.
-25. Bỏ cận lỗi tổng cộng khi có hàng triệu phép kiểm.
-26. Trả lời phỏng đoán sau TIMEOUT nhưng vẫn tuyên bố Las Vegas zero-error.
-27. Không phân biệt fixed-seed reproducibility và chứng minh xác suất.
-28. Áp dụng Hoeffding cho mẫu phụ thuộc mà không đủ giả thiết.
-29. Không lưu seed/đầu vào khi phát hiện lỗi.
-30. Không tính chi phí thực tế của phép nhân BigInteger khi phân tích hiệu năng.
+1. Assuming any use of Random makes an algorithm Monte Carlo.
+2. Assuming Las Vegas is always fast in every run.
+3. Confusing expected O(n log n) with worst-case O(n log n) for Quicksort.
+4. Thinking a random pivot can “legitimately” cause quicksort to return an unsorted array.
+5. Not grouping keys equal to the pivot, making duplicate-heavy sequences slow.
+6. Incrementing i after swapping with gt in three-way partition, skipping the uninspected element.
+7. Failing to shrink the subproblem size, causing infinite loops/recursion.
+8. Calling every Monte Carlo algorithm two-sided error, ignoring Freivalds’ one-sidedness.
+9. Thinking Freivalds returning true proves AB=C absolutely.
+10. Thinking Freivalds returning false can be wrong when AB=C in exact arithmetic.
+11. Computing AB directly inside Freivalds and still claiming O(tn²).
+12. Comparing B(Ar) or rA instead of A(Br), Cr.
+13. Multiplying/adding with long causing overflow before comparing vectors.
+14. Using rounds=0 and treating true as a reliable result.
+15. Forgetting to check square, same-size, and nonempty matrices.
+16. Repeating one vector t times while still claiming the 2^-t error bound.
+17. Resetting Random with the same seed in each trial, repeating the vector.
+18. Using majority vote without re-proving the error probability.
+19. Using Java Random for adversarial applications without seed analysis.
+20. Seeing one false positive and concluding the Monte Carlo algorithm is buggy, even when permitted.
+21. Taking the accuracy rate on a test suite as the maximum error probability across all inputs.
+22. Running multiple times with the same seed and treating them as independent statistical trials.
+23. Not using an independent oracle during testing.
+24. Treating an error of 1/65536 as absolute 0.
+25. Ignoring the aggregate error bound when performing millions of checks.
+26. Returning a guess after TIMEOUT while still claiming zero-error Las Vegas.
+27. Confusing fixed-seed reproducibility with a probability proof.
+28. Applying Hoeffding to dependent samples without satisfying assumptions.
+29. Failing to record seed/input when a bug is discovered.
+30. Ignoring the actual cost of BigInteger multiplication when analyzing performance.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Las Vegas khác Monte Carlo ở đâu?
+**Question 1.** How does Las Vegas differ from Monte Carlo?
 
-**Đáp án:** Las Vegas trả đáp án luôn đúng; Monte Carlo có xác suất lỗi được phân tích, đổi lại có thể tiết kiệm tính toán.
+**Answer:** Las Vegas returns an always-correct answer; Monte Carlo has an analyzed error probability in exchange for potential computational savings.
 
-**Câu 2.** Vì sao randomized Quicksort vẫn là Las Vegas khi pivot lựa chọn ngẫu nhiên?
+**Question 2.** Why is randomized Quicksort still Las Vegas when the pivot is chosen randomly?
 
-**Đáp án:** Bất biến phân hoạch đúng với mọi pivot được chọn; random chỉ ảnh hưởng thời gian.
+**Answer:** The partition invariant holds for any chosen pivot; randomness only affects running time.
 
-**Câu 3.** Thời gian kỳ vọng và worst-case của randomized Quicksort?
+**Question 3.** Expected and worst-case time of randomized Quicksort?
 
-**Đáp án:** Kỳ vọng O(n log n), worst-case O(n²) trên khóa phân biệt.
+**Answer:** Expected O(n log n), worst-case O(n²) on distinct keys.
 
-**Câu 4.** Freivalds tính những vector nào?
+**Question 4.** Which vectors does Freivalds compute?
 
-**Đáp án:** Br, A(Br) và Cr.
+**Answer:** Br, A(Br), and Cr.
 
-**Câu 5.** Vì sao Freivalds không bác nhầm một tích đúng?
+**Question 5.** Why does Freivalds never falsely reject a correct product?
 
-**Đáp án:** AB=C suy ra A(Br)=Cr với mọi r.
+**Answer:** AB=C implies A(Br)=Cr for every r.
 
-**Câu 6.** Freivalds có thể sai loại nào?
+**Question 6.** What kind of error can Freivalds make?
 
-**Đáp án:** False positive: AB≠C nhưng kiểm tra không phát hiện.
+**Answer:** False positive: AB≠C yet the check fails to detect it.
 
-**Câu 7.** Vì sao cận lỗi một lượt không quá 1/2?
+**Question 7.** Why is the single-round error bound at most 1/2?
 
-**Đáp án:** Với D=AB−C khác 0, một hệ số D[i][j] khác 0 làm phương trình hàng i có nhiều nhất một lựa chọn bit r[j] phù hợp khi các bit khác cố định.
+**Answer:** For D=AB−C nonzero, a nonzero entry D[i][j] leaves at most one choice of bit r[j] that satisfies row i’s equation when all other bits are fixed.
 
-**Câu 8.** Cận lỗi sau t lượt độc lập?
+**Question 8.** Error bound after t independent rounds?
 
-**Đáp án:** 2^-t.
+**Answer:** 2^-t.
 
-**Câu 9.** Với 16 lượt, cận lỗi là bao nhiêu?
+**Question 9.** With 16 rounds, what is the error bound?
 
-**Đáp án:** 1/65536 cho một ma trận sai cố định trong mô hình bit rút độc lập đều.
+**Answer:** 1/65536 for a fixed wrong matrix under the model of uniformly and independently drawn bits.
 
-**Câu 10.** Vì sao vector r toàn 0 dễ làm Freivalds chấp nhận nhầm?
+**Question 10.** Why does the all-zero vector r easily cause Freivalds to falsely accept?
 
-**Đáp án:** Vì mọi ma trận nhân vector 0 đều được vector 0.
+**Answer:** Because any matrix multiplied by the zero vector gives the zero vector.
 
-**Câu 11.** Có thể reset cùng seed giữa các lượt không?
+**Question 11.** Can you reset the same seed between rounds?
 
-**Đáp án:** Không nếu muốn các vector mới; reset sẽ lặp lại vector đầu tiên.
+**Answer:** Not if you want fresh vectors; resetting repeats the first vector.
 
-**Câu 12.** BigInteger cần để làm gì?
+**Question 12.** What is BigInteger needed for?
 
-**Đáp án:** Tránh overflow khi nhân/cộng ma trận-vector trong số học nguyên.
+**Answer:** Avoiding overflow during matrix-vector multiplication/addition in integer arithmetic.
 
-**Câu 13.** Kết quả false của Freivalds có chứng minh AB≠C không?
+**Question 13.** Does a false result from Freivalds prove AB≠C?
 
-**Đáp án:** Có, nếu các phép toán chính xác và dữ liệu không bị thay đổi trong lúc kiểm tra.
+**Answer:** Yes, if arithmetic is exact and data is not mutated during verification.
 
-**Câu 14.** Hết thời gian trong Las Vegas nên làm gì nếu không được phép trả sai?
+**Question 14.** What should be done on timeout in Las Vegas if wrong answers are forbidden?
 
-**Đáp án:** Trả UNKNOWN/TIMEOUT riêng hoặc chỉ trả lời giải đã kiểm chứng.
+**Answer:** Return a distinct UNKNOWN/TIMEOUT or only return an already-verified solution.
 
-**Câu 15.** Nếu có N phép kiểm, cận có ít nhất một false positive là gì?
+**Question 15.** If there are N checks, what is the bound on having at least one false positive?
 
-**Đáp án:** Không quá N2^-t theo union bound.
+**Answer:** At most N2^-t by the union bound.
 
-**Câu 16.** Có thể dùng tỷ lệ đúng của một seed để chứng minh bound 2^-t?
+**Question 16.** Can you use the pass rate of a single seed to prove the 2^-t bound?
 
-**Đáp án:** Không. Cần chứng minh phân phối và tính độc lập các bit.
+**Answer:** No. You need a proof of bit distribution and independence.
 
-**Câu 17.** Monte Carlo ước lượng khác Monte Carlo boolean ra sao?
+**Question 17.** How does estimation Monte Carlo differ from boolean Monte Carlo?
 
-**Đáp án:** Nó trả giá trị gần đúng; bảo đảm thường nói về xác suất vượt sai số epsilon, không phải độ bằng nhau tuyệt đối.
+**Answer:** It returns an approximate value; guarantees typically state the probability of exceeding an error tolerance epsilon, rather than exact equality.
 
-**Câu 18.** Làm sao kiểm thử hai thuật toán trong bài?
+**Question 18.** How do you test the two algorithms in this lesson?
 
-**Đáp án:** So Quicksort với Arrays.sort, so Freivalds với ma trận nhân chính xác BigInteger trên ví dụ nhỏ và liệt kê toàn bộ vector n nhỏ.
+**Answer:** Compare Quicksort against Arrays.sort, compare Freivalds against exact BigInteger matrix multiplication on small examples, and enumerate all vectors for small n.
 
-**Tóm tắt:** **Las Vegas** bảo đảm đáp án đúng dù thời gian phụ thuộc ngẫu nhiên; **Monte Carlo** có xác suất sai được chứng minh và giảm nhờ lặp độc lập. Randomized Quicksort đúng với mọi pivot, kỳ vọng O(n log n). Freivalds kiểm tra AB=C bằng A(Br)=Cr với O(tn²) phép toán và cận false positive \(2^{-t}\), nhưng **true không phải chứng nhận tuyệt đối**. Luôn phân biệt ngẫu nhiên lý tưởng với seed cố định, kết quả kiểm thử với định lý và số học chính xác với overflow.
+**Summary:** **Las Vegas** guarantees a correct answer even when running time depends on randomness; **Monte Carlo** has a proved error probability reduced via independent repetition. Randomized Quicksort is correct for any pivot, expected O(n log n). Freivalds checks AB=C via A(Br)=Cr in O(tn²) operations with false-positive bound \(2^{-t}\), yet **true is not an absolute certificate**. Always distinguish ideal randomness from a fixed seed, test results from theorems, and exact arithmetic from overflow.

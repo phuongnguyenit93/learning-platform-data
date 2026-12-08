@@ -1,70 +1,70 @@
-# Phiên bản hợp đồng giao tiếp và thay đổi mô hình bên trong
+# Versioning Communication Contracts and Evolving Internal Models
 
-Trong Domain-Driven Design (DDD), domain model được thiết kế để diễn đạt quy tắc và ngôn ngữ của một bounded context. API lại phục vụ một mục tiêu khác: cung cấp hợp đồng giao tiếp ổn định cho client, đối tác hoặc hệ thống khác. Hai mô hình có liên quan nhưng không cần giống nhau.
+In Domain-Driven Design (DDD), the domain model is designed to express the rules and language of a bounded context. An API serves a different goal: providing a stable communication contract for clients, partners, or other systems. The two models are related, but they do not need to be identical.
 
-Nếu API trả thẳng entity hoặc aggregate của domain, thay đổi nội bộ như tách aggregate, đổi tên thuộc tính, thay ORM hay điều chỉnh quan hệ có thể vô tình làm thay đổi hợp đồng mà client đang sử dụng. Ngược lại, nếu API contract được thiết kế độc lập, nhóm có thể thay đổi mô hình bên trong và chuyển đổi dữ liệu tại ranh giới mà không buộc mọi client nâng cấp cùng lúc.
+If an API directly returns domain entities or aggregates, internal changes such as splitting an aggregate, renaming an attribute, changing ORMs, or adjusting relationships can unintentionally alter the contract clients rely on. Conversely, if the API contract is designed independently, the team can evolve the internal model and transform data at the boundary without forcing all clients to upgrade at once.
 
-Khi API đã được sử dụng, hợp đồng cần tiến hóa có kiểm soát. Thêm trường, đổi kiểu dữ liệu, thay ý nghĩa trạng thái hoặc loại bỏ endpoint đều có thể ảnh hưởng đến client. Versioning giúp quản lý những thay đổi không tương thích, nhưng không phải thay đổi nào cũng cần tạo phiên bản mới. Nhóm cần phân biệt thay đổi tương thích với breaking change, chọn cách version phù hợp, duy trì mapping giữa DTO và domain model, rồi triển khai theo lộ trình để các phiên bản cũ và mới có thời gian cùng hoạt động.
+Once an API is in use, the contract must evolve in a controlled way. Adding fields, changing data types, altering status meanings, or removing endpoints can all affect clients. Versioning helps manage incompatible changes, though not every change requires creating a new version. Teams must distinguish compatible changes from breaking changes, choose an appropriate versioning strategy, maintain mappings between DTOs and the domain model, and roll out changes in phases so old and new versions can coexist for a transition period.
 
-## 1. Domain model và API contract phục vụ hai mục đích khác nhau
+## 1. The Domain Model and API Contract Serve Two Different Purposes
 
-**Domain model** diễn đạt khái niệm, hành vi, identity và invariant bên trong bounded context. Nó được tối ưu để bảo vệ quy tắc nghiệp vụ và hỗ trợ thay đổi mô hình.
+The **domain model** expresses concepts, behavior, identity, and invariants inside a bounded context. It is optimized to protect business rules and support model evolution.
 
-**API contract (hợp đồng giao tiếp)** mô tả những gì một bên cung cấp và bên khác được phép gửi hoặc nhận: endpoint, phương thức, trường dữ liệu, kiểu dữ liệu, validation, lỗi, phân trang, quyền truy cập và semantics của thao tác.
+The **API contract** describes what a provider offers and what consumers are permitted to send or receive: endpoints, methods, fields, data types, validation, errors, pagination, access control, and operation semantics.
 
-Hai mô hình có thể cùng nói về một đơn hàng nhưng thể hiện các khía cạnh khác nhau:
+Both models may talk about an order while representing different aspects:
 
 | Domain model | API contract |
 | --- | --- |
-| `Order` aggregate | `OrderResponse` hoặc resource đơn hàng |
-| `OrderId` | Chuỗi `orderId` trong JSON hoặc path parameter |
-| `Money` value object | Cặp `amount` và `currency` theo schema API |
-| `confirm()` | Request gửi đến endpoint hoặc command API |
-| Invariant đơn không thể xác nhận khi rỗng | Validation/error contract mà client có thể hiểu |
-| Domain event `OrderConfirmed` | Response HTTP hoặc integration event được công bố riêng |
+| `Order` aggregate | `OrderResponse` or order resource |
+| `OrderId` | `orderId` string in JSON or path parameter |
+| `Money` value object | `amount` and `currency` pair per API schema |
+| `confirm()` | Request sent to an endpoint or API command |
+| Invariant that an empty order cannot be confirmed | Validation/error contract understandable by clients |
+| Domain event `OrderConfirmed` | HTTP response or separately published integration event |
 
-API không cần phơi bày cấu trúc aggregate, entity con hoặc tên class Java. Một domain model có thể thay đổi nhiều lần trong khi API contract vẫn giữ nguyên nếu ý nghĩa mà client sử dụng không đổi.
+The API does not need to expose aggregate structure, child entities, or Java class names. A domain model can change many times while the API contract stays intact if the meaning relied upon by clients does not change.
 
-### 1.1. Vì sao không trả trực tiếp entity hoặc aggregate?
+### 1.1. Why Not Return Entities or Aggregates Directly?
 
-Trả trực tiếp entity thường tạo ra các rủi ro:
+Returning entities directly typically introduces risks:
 
-- Client phụ thuộc vào tên và cấu trúc thuộc tính nội bộ.
-- ORM có thể serialize quan hệ lazy, gây truy vấn ngoài dự kiến hoặc vòng tham chiếu.
-- Thêm thuộc tính nội bộ có thể vô tình làm lộ dữ liệu.
-- Thay đổi aggregate hoặc quan hệ entity buộc API thay đổi theo.
-- Client có thể gửi lại các trường mà họ không được phép sửa.
-- Quy tắc bảo mật và quyền chỉnh sửa khó được kiểm soát theo từng use case.
+- Clients become coupled to internal attribute names and structures.
+- An ORM may serialize lazy relationships, triggering unexpected queries or circular references.
+- Adding an internal attribute can accidentally leak data.
+- Changing aggregate or entity relationships forces the API to change as well.
+- Clients may send back fields they are not authorized to modify.
+- Security rules and edit permissions become hard to control per use case.
 
-DTO (Data Transfer Object) tạo ra một hình dạng dữ liệu dành riêng cho việc truyền qua ranh giới. DTO giúp chọn trường nào được công bố, trường nào được nhận và cách biểu diễn dữ liệu mà không làm domain model phụ thuộc giao thức.
+A DTO (Data Transfer Object) creates a data shape dedicated to crossing boundaries. DTOs help select which fields are published, which fields are accepted, and how data is represented without coupling the domain model to protocols.
 
-### 1.2. DTO không phải domain object
+### 1.2. A DTO Is Not a Domain Object
 
-DTO thường chỉ mang dữ liệu. Nó có thể được tạo ra từ request, response hoặc message. Nó không nhất thiết có identity, hành vi hay invariant như entity và aggregate.
+A DTO typically only carries data. It may be created for a request, response, or message. It does not necessarily have identity, behavior, or invariants like entities and aggregates.
 
-Một `OrderCreateRequest` có thể chứa `productId`, `quantity` và địa chỉ giao hàng. Domain model có thể chuyển những giá trị đó thành `Order`, `OrderLine`, `ProductId`, `Quantity` và `ShippingAddress`, sau khi kiểm tra quy tắc miền. Không nên dùng request DTO làm aggregate chỉ vì các trường trông giống nhau.
+An `OrderCreateRequest` may contain `productId`, `quantity`, and a delivery address. The domain model can turn those values into `Order`, `OrderLine`, `ProductId`, `Quantity`, and `ShippingAddress` after validating domain rules. Do not treat a request DTO as an aggregate simply because their fields look alike.
 
-## 2. Hợp đồng giao tiếp là cam kết với consumer
+## 2. A Communication Contract Is a Commitment to Consumers
 
-Khi một client tích hợp với API, client dựa vào một số giả định:
+When a client integrates with an API, it relies on several assumptions:
 
-- Endpoint và HTTP method có ý nghĩa ổn định.
-- Tên trường và kiểu dữ liệu không đổi ngoài dự kiến.
-- Trường bắt buộc, tùy chọn và nullable có semantics rõ.
-- Các giá trị enum và trạng thái được diễn giải nhất quán.
-- Mã lỗi và cấu trúc lỗi có thể xử lý được.
-- Quy tắc phân trang, sắp xếp và lọc không thay đổi âm thầm.
-- Các hành động có tác dụng phụ có semantics được công bố.
+- Endpoints and HTTP methods have stable meanings.
+- Field names and data types do not change unexpectedly.
+- Required, optional, and nullable fields have clear semantics.
+- Enum values and statuses are interpreted consistently.
+- Error codes and error structures can be handled reliably.
+- Pagination, sorting, and filtering rules do not change silently.
+- Actions with side effects have published semantics.
 
-Những giả định này hình thành contract. Một thay đổi có thể không làm server compile lỗi nhưng vẫn phá client ở runtime. Ví dụ, đổi `totalAmount` từ số thập phân sang chuỗi có thể khiến client parse thất bại; thêm một giá trị mới vào enum có thể làm client cũ rơi vào nhánh không xử lý.
+These assumptions form the contract. A change may compile cleanly on the server yet still break clients at runtime. For example, changing `totalAmount` from a decimal number to a string can cause client parsing to fail; adding a new value to an enum can cause older clients to hit an unhandled branch.
 
-Hợp đồng cần được xem như sản phẩm mà provider cung cấp cho consumer. Vì thế, thay đổi phải được đánh giá từ góc nhìn của consumer, không chỉ từ góc nhìn mã nguồn phía server.
+The contract should be treated as a product the provider delivers to consumers. Therefore, changes must be evaluated from the consumer's perspective, not solely from server source code.
 
-## 3. DTO ở ranh giới API
+## 3. DTOs at the API Boundary
 
-Thông thường nên có DTO riêng cho request và response. Hai chiều có nhu cầu khác nhau: request chỉ nhận dữ liệu client được phép cung cấp; response chỉ công bố dữ liệu client được phép nhìn thấy.
+Separate DTOs should generally exist for requests and responses. The two directions have different needs: requests accept only data the client is allowed to supply; responses expose only data the client is allowed to see.
 
-Ví dụ:
+Example:
 
 ```java
 public record CreateOrderRequest(
@@ -91,176 +91,176 @@ public record MoneyResponse(
 ) {}
 ```
 
-Các DTO trên là hình dạng giao tiếp. Application layer có thể chuyển `CreateOrderRequest` thành command hoặc kiểu dữ liệu đầu vào của use case. Response được tạo từ kết quả ứng dụng hoặc read model.
+The DTOs above define the communication shape. The Application layer can convert `CreateOrderRequest` into a command or use-case input type. Responses are built from application results or read models.
 
-### 3.1. Request DTO không phải bản sao có thể ghi của entity
+### 3.1. Request DTOs Are Not Writable Copies of Entities
 
-Không nên nhận một `OrderEntity` đầy đủ rồi để client gửi mọi thuộc tính. Client không nên tự quyết định các trường như `status`, `createdAt`, `approvedBy`, `version` nội bộ hoặc `paymentCapturedAt` nếu use case không cho phép.
+Do not accept a full `OrderEntity` and let the client send every attribute. Clients should not decide fields like `status`, `createdAt`, `approvedBy`, internal `version`, or `paymentCapturedAt` unless the use case permits it.
 
-Hãy tạo request theo hành động:
+Create action-oriented requests:
 
-- `CreateOrderRequest` để tạo đơn.
-- `ChangeDeliveryAddressRequest` để đổi địa chỉ giao hàng.
-- `CancelOrderRequest` để yêu cầu hủy đơn.
-- `ConfirmOrderRequest` nếu client thực sự được phép kích hoạt use case xác nhận.
+- `CreateOrderRequest` to create an order.
+- `ChangeDeliveryAddressRequest` to change the delivery address.
+- `CancelOrderRequest` to request order cancellation.
+- `ConfirmOrderRequest` if the client is actually permitted to trigger the confirmation use case.
 
-Cách này giúp API thể hiện ý định và giới hạn quyền ghi. Với một thao tác có ý nghĩa nghiệp vụ, endpoint/command riêng thường rõ hơn một request tổng quát cho phép sửa mọi trường.
+This helps the API express intent and restrict write permissions. For an operation with business significance, a dedicated endpoint/command is usually clearer than a generic request allowing every field to be edited.
 
-### 3.2. Response DTO có thể khác nhau theo use case
+### 3.2. Response DTOs Can Vary by Use Case
 
-Màn hình danh sách có thể chỉ cần `OrderSummaryResponse`, trong khi trang chi tiết cần `OrderDetailResponse`. Một đối tác vận chuyển chỉ cần mã đơn, địa chỉ giao, kiện hàng và thời gian bàn giao. Không cần dùng một DTO khổng lồ cho mọi consumer.
+A list screen may need only `OrderSummaryResponse`, whereas a detail page needs `OrderDetailResponse`. A shipping partner needs only the order ID, delivery address, packages, and handover time. There is no need to use one giant DTO for every consumer.
 
-Tuy nhiên, đừng tạo quá nhiều DTO chỉ vì mỗi màn hình có cách hiển thị khác nhau. Hãy phân biệt nhu cầu trình bày của client với các hợp đồng nghiệp vụ cần ổn định.
+However, do not create too many DTOs merely because each screen renders things slightly differently. Distinguish client presentation needs from business contracts that require stability.
 
-## 4. Thay đổi mô hình bên trong không nhất thiết làm đổi API
+## 4. Internal Model Changes Do Not Necessarily Change the API
 
-Giả sử ban đầu `Order` lưu trực tiếp `customerName` và `customerAddress`. Sau đó nhóm chuyển sang tham chiếu `CustomerId` và lấy thông tin khách hàng qua một aggregate khác. Đây là thay đổi domain model. Nếu API vẫn cần trả tên và địa chỉ tại thời điểm đặt hàng, mapper có thể lấy snapshot phù hợp và tiếp tục trả cùng cấu trúc response.
+Suppose `Order` initially stores `customerName` and `customerAddress` directly. Later, the team switches to referencing `CustomerId` and retrieving customer info via another aggregate. This is a domain model change. If the API still needs to return the name and address at order placement time, the mapper can retrieve the appropriate snapshot and continue returning the same response structure.
 
-Một số thay đổi nội bộ thường có thể được che giấu sau mapping:
+Several internal changes can typically be hidden behind mapping:
 
-- Đổi tên class, package hoặc method.
-- Tách một entity thành nhiều value object.
-- Gộp hoặc tách aggregate.
-- Chuyển từ JPA sang JDBC hoặc thay database.
-- Đổi cấu trúc bảng và cách lưu dữ liệu.
-- Thêm domain service hoặc thay đổi policy.
-- Thay đổi cách tính toán nhưng vẫn giữ semantics API đã công bố.
+- Renaming classes, packages, or methods.
+- Splitting an entity into multiple value objects.
+- Merging or splitting aggregates.
+- Switching from JPA to JDBC or changing databases.
+- Changing table structures and storage layouts.
+- Adding domain services or modifying policies.
+- Changing calculation logic while preserving published API semantics.
 
-Điều kiện là output và hành vi quan sát được từ phía consumer vẫn đáp ứng contract. Nếu thay đổi làm đổi ý nghĩa nghiệp vụ mà client dựa vào, đó có thể là thay đổi contract dù JSON schema không đổi.
+The condition is that externally observable output and behavior from the consumer's viewpoint still satisfy the contract. If a change alters the business meaning clients rely on, it may be a contract change even if the JSON schema stays identical.
 
-### 4.1. Mapping là ranh giới bảo vệ mô hình
+### 4.1. Mapping Is the Boundary Protecting the Model
 
-Mapper chuyển đổi giữa DTO, command/query và domain/read model. Mapping không chỉ đổi tên trường; nó còn là nơi thể hiện cách biểu diễn của API tương ứng với khái niệm miền.
+Mappers convert between DTOs, commands/queries, and domain/read models. Mapping does more than rename fields; it is also where API representations correspond to domain concepts.
 
-Ví dụ, API nhận `customerId` dưới dạng chuỗi. Mapper có thể chuyển thành `CustomerId`. API nhận số lượng dạng integer. Mapper có thể chuyển thành `Quantity` value object. API trả trạng thái `CONFIRMED`, trong khi domain model dùng một kiểu trạng thái khác; mapper quyết định biểu diễn công khai nào thuộc contract.
+For example, the API accepts `customerId` as a string. The mapper can convert it into `CustomerId`. The API accepts quantity as an integer. The mapper can convert it into a `Quantity` value object. The API returns `CONFIRMED`, while the domain model uses a different status representation; the mapper decides which public representation belongs to the contract.
 
-Không nên đặt mọi quy tắc nghiệp vụ trong mapper. Mapper chuyển đổi và kiểm tra cấu trúc; domain model vẫn phải bảo vệ invariant, kể cả khi use case được gọi từ message, batch job hoặc CLI thay vì HTTP.
+Do not place all business rules inside mappers. Mappers transform data and check structure; the domain model must still protect invariants, even when the use case is invoked from messages, batch jobs, or CLIs instead of HTTP.
 
-## 5. Tương thích ngược và thay đổi phá vỡ
+## 5. Backward Compatibility and Breaking Changes
 
-Một thay đổi API cần được đánh giá theo consumer hiện tại. Trong ngữ cảnh provider cập nhật server:
+An API change must be evaluated against existing consumers. In the context of a provider updating the server:
 
-- **Tương thích với client cũ (backward-compatible provider change):** server mới vẫn chấp nhận các request hợp lệ của client cũ và vẫn trả response mà client cũ có thể hiểu.
-- **Không tương thích (breaking change):** một client đang hoạt động theo contract cũ có thể lỗi hoặc hiểu sai khi gặp server mới.
+- **Backward-compatible provider change:** the new server still accepts valid requests from older clients and returns responses older clients can understand.
+- **Breaking change:** a client functioning properly under the old contract may fail or misinterpret data when interacting with the new server.
 
-Thuật ngữ backward/forward compatibility đôi khi được dùng theo góc nhìn schema hoặc consumer, vì vậy tài liệu dự án nên nói rõ đang xét chiều nào. Điều quan trọng là kiểm tra tương tác cụ thể giữa producer/provider và consumer/client.
+The terms backward/forward compatibility are sometimes used from a schema or consumer perspective, so project documentation should clarify which direction is being evaluated. What matters is verifying concrete interactions between producer/provider and consumer/client.
 
-### 5.1. Những thay đổi thường có thể tương thích
+### 5.1. Changes That Are Usually Compatible
 
-Một số thay đổi có khả năng tương thích nếu client và server tuân thủ quy tắc phù hợp:
+Certain changes can be compatible if client and server follow appropriate rules:
 
-- Thêm trường response tùy chọn mà client cũ bỏ qua trường chưa biết.
-- Thêm endpoint mới mà không thay đổi endpoint cũ.
-- Thêm một request field tùy chọn khi server mới có default rõ và client cũ không gửi trường đó.
-- Thêm metadata không bắt buộc vào response.
-- Tối ưu implementation nội bộ mà không đổi hành vi quan sát được.
+- Adding an optional response field when old clients ignore unknown fields.
+- Adding a new endpoint without changing old endpoints.
+- Adding an optional request field when the new server has a clear default and old clients omit that field.
+- Adding optional metadata to a response.
+- Optimizing internal implementations without altering observable behavior.
 
-Tuy nhiên, “thêm trường” không tự động an toàn. Một client dùng JSON schema strict hoặc generated model có thể từ chối trường response chưa biết. Một server cũ có thể từ chối request chứa trường mới nếu cấu hình deserialization nghiêm ngặt. Cần kiểm tra hành vi thật của các consumer và provider.
+However, "adding a field" is not automatically safe. A client using strict JSON schemas or generated models may reject unknown response fields. An older server may reject requests containing new fields if deserialization is strictly configured. Real consumer and provider behavior must be verified.
 
-### 5.2. Những thay đổi thường là breaking change
+### 5.2. Changes That Are Usually Breaking Changes
 
-Các thay đổi sau thường phá hợp đồng:
+The following changes typically break the contract:
 
-- Xóa hoặc đổi tên endpoint đang được dùng.
-- Đổi HTTP method hoặc thay semantics của endpoint.
-- Xóa trường response hoặc đổi tên trường.
-- Đổi kiểu dữ liệu, đơn vị hoặc định dạng trường.
-- Thêm trường request bắt buộc mà client cũ không gửi.
-- Đổi trường optional thành required.
-- Đổi cách hiểu `null`, trường vắng mặt hoặc giá trị mặc định.
-- Đổi ý nghĩa enum, trạng thái hoặc mã lỗi.
-- Thay đổi quy tắc phân trang, sắp xếp hoặc lọc.
-- Siết validation khiến request trước đây hợp lệ bị từ chối.
-- Thay đổi semantics của thao tác nhưng giữ nguyên endpoint và schema.
+- Deleting or renaming an endpoint in active use.
+- Changing the HTTP method or altering endpoint semantics.
+- Removing or renaming a response field.
+- Changing a field's data type, unit, or format.
+- Adding a required request field that older clients do not send.
+- Changing an optional field to required.
+- Changing how `null`, absent fields, or default values are interpreted.
+- Changing the meaning of an enum, status, or error code.
+- Changing pagination, sorting, or filtering rules.
+- Tightening validation so previously valid requests are rejected.
+- Changing operation semantics while keeping the same endpoint and schema.
 
-Ví dụ, `status = "CONFIRMED"` trước đây có nghĩa đơn đã được xác nhận và kho có thể chuẩn bị hàng. Nếu server đổi ý nghĩa thành “đã gửi yêu cầu xác nhận nhưng chưa hoàn tất”, schema không đổi nhưng contract đã thay đổi về semantics.
+For instance, `status = "CONFIRMED"` previously meant the order was confirmed and the warehouse could prepare shipment. If the server changes the meaning to "confirmation requested but not yet finalized", the schema is unchanged yet the contract changed semantically.
 
-## 6. Thay đổi trường và kiểu dữ liệu
+## 6. Changing Fields and Data Types
 
-Khi thay đổi một trường, cần xem xét tên, kiểu, nullability, đơn vị, miền giá trị và semantics.
+When modifying a field, examine its name, type, nullability, units, value domain, and semantics.
 
-| Thay đổi | Rủi ro | Hướng xử lý thường gặp |
+| Change | Risk | Common Handling Approach |
 | --- | --- | --- |
-| Thêm response field optional | Client strict có thể từ chối trường lạ | Kiểm tra consumer; công bố rõ và kiểm thử |
-| Thêm request field optional | Server cũ có thể từ chối trường lạ | Chỉ gửi sau khi provider hỗ trợ hoặc version hóa |
-| Xóa field | Client đang đọc field bị lỗi | Giữ field trong thời gian deprecation, tạo phiên bản mới nếu cần |
-| Đổi tên field | Client không tìm thấy tên cũ | Thêm field mới song song, migrate consumer rồi loại bỏ ở version mới |
-| Đổi kiểu số sang chuỗi | Client parse theo kiểu cũ bị lỗi | Tạo field/contract mới hoặc API version mới |
-| Đổi đơn vị đo | Client tính toán sai dù kiểu dữ liệu không đổi | Định nghĩa trường mới có đơn vị rõ hoặc version mới |
-| Thêm enum value | Client exhaustive có thể không xử lý | Thiết kế consumer tolerant và có nhánh unknown |
-| Thêm giá trị required | Client cũ không cung cấp | Dùng default tương thích hoặc version mới |
+| Add optional response field | Strict clients may reject unknown fields | Check consumers; announce clearly and test |
+| Add optional request field | Older servers may reject unknown fields | Send only after provider supports it or version it |
+| Remove field | Clients reading the field fail | Keep field during deprecation period, create new version if needed |
+| Rename field | Clients cannot find the old name | Add new field alongside old, migrate consumers, then remove in a new version |
+| Change numeric type to string | Clients parsing old type fail | Create a new field/contract or new API version |
+| Change measurement unit | Clients miscalculate even though data type is unchanged | Define a new field with explicit units or a new version |
+| Add enum value | Exhaustive clients may fail to handle it | Design tolerant consumers with an unknown branch |
+| Add required value | Old clients do not supply it | Use a compatible default or a new version |
 
-### 6.1. Null, absent và empty là ba trạng thái khác nhau
+### 6.1. Null, Absent, and Empty Are Three Distinct States
 
-Trong JSON, một trường có thể:
+In JSON, a field can be:
 
-- Không xuất hiện: `{"name": "An"}`.
-- Xuất hiện với `null`: `{"name": "An", "middleName": null}`.
-- Xuất hiện với chuỗi rỗng: `{"name": "An", "middleName": ""}`.
+- Absent: `{"name": "An"}`.
+- Present with `null`: `{"name": "An", "middleName": null}`.
+- Present with an empty string: `{"name": "An", "middleName": ""}`.
 
-Ba trường hợp này có thể có ý nghĩa khác nhau, đặc biệt với `PATCH`. Trường vắng mặt có thể nghĩa là “không thay đổi”; `null` có thể nghĩa là “xóa giá trị”; chuỗi rỗng có thể là một giá trị không hợp lệ hoặc giá trị hợp lệ tùy miền.
+These three cases can have different meanings, especially with `PATCH`. An absent field may mean "no change"; `null` may mean "clear value"; an empty string may be invalid or valid depending on the domain.
 
-Hợp đồng phải định nghĩa rõ semantics này. Không nên đổi từ absent sang null hoặc ngược lại mà không đánh giá tác động đến client.
+The contract must define these semantics clearly. Do not switch from absent to `null` or vice versa without assessing client impact.
 
-### 6.2. Enum cần có chiến lược unknown
+### 6.2. Enums Need an Unknown Strategy
 
-Server có thể bổ sung trạng thái mới như `PARTIALLY_FULFILLED`. Client cũ có thể dùng switch exhaustive hoặc parser chỉ chấp nhận tập enum đã biết. API nên công bố khả năng xuất hiện giá trị mới và client cần có cách xử lý unknown phù hợp, nếu yêu cầu tương thích cho phép.
+The server may add a new status such as `PARTIALLY_FULFILLED`. Old clients might use exhaustive switch statements or parsers accepting only known enum values. The API should document that new values can appear, and clients need appropriate unknown-value handling if compatibility requires it.
 
-Nếu client không thể chấp nhận giá trị chưa biết, việc thêm enum có thể là breaking change. Không nên giả định enum luôn an toàn chỉ vì giá trị mới được thêm vào.
+If clients cannot accept unknown values, adding an enum value can be a breaking change. Never assume enums are always safe just because a new value is appended.
 
-## 7. Các chiến lược versioning API
+## 7. API Versioning Strategies
 
-Khi cần thay đổi không tương thích, nhóm có thể công bố một phiên bản contract mới. Có một số cách phổ biến.
+When an incompatible change is necessary, a team can publish a new contract version. Several common approaches exist.
 
-### 7.1. Version trong URL
+### 7.1. Version in the URL
 
-Ví dụ:
+Example:
 
 ```text
 GET /api/v1/orders/ORD-501
 GET /api/v2/orders/ORD-501
 ```
 
-Ưu điểm:
+Pros:
 
-- Dễ nhìn thấy và dễ thử bằng browser hoặc curl.
-- Dễ định tuyến và quan sát log theo version.
-- Tài liệu OpenAPI có thể tách rõ từng phiên bản.
+- Easy to see and test via browser or curl.
+- Easy to route and observe logs per version.
+- OpenAPI documentation can clearly separate versions.
 
-Hạn chế:
+Cons:
 
-- URL version trở thành một phần công khai của resource path.
-- Có thể tạo nhiều route/controller nếu không tổ chức mapping tốt.
-- Cần chính sách vòng đời cho các phiên bản cũ.
+- The URL version becomes a public part of the resource path.
+- Can create many routes/controllers if mapping is not well organized.
+- Requires a lifecycle policy for older versions.
 
-Đây là cách dễ hiểu và thường được sử dụng, nhưng không phải tiêu chuẩn duy nhất.
+This is straightforward and widely used, though not the only standard.
 
-### 7.2. Version qua header
+### 7.2. Version via Header
 
-Client gửi version trong request header, ví dụ:
+Clients send the version in a request header, for example:
 
 ```http
 GET /api/orders/ORD-501
 Accept: application/vnd.example.order-v2+json
 ```
 
-Ưu điểm là URI resource có thể giữ ổn định trong khi representation thay đổi. Hạn chế là version ít hiển thị hơn khi quan sát URL và cần công cụ, tài liệu hỗ trợ header rõ ràng.
+The advantage is that resource URIs stay stable while representations change. The drawback is that the version is less visible in URLs and requires clear tooling and header documentation.
 
-### 7.3. Version qua media type hoặc content negotiation
+### 7.3. Version via Media Type or Content Negotiation
 
-Client dùng `Accept` để yêu cầu representation cụ thể và có thể dùng `Content-Type` cho request body. Cách này phù hợp khi tổ chức muốn biểu diễn nhiều dạng representation cho cùng một resource.
+Clients use `Accept` to request a specific representation and may use `Content-Type` for request bodies. This works well when an organization wants to express multiple representations for the same resource.
 
-### 7.4. Version trong schema hoặc message type
+### 7.4. Version in Schema or Message Type
 
-Với message/event hoặc schema dùng chung, version có thể nằm trong subject, tên schema, envelope hoặc metadata. Ví dụ `sales.order-confirmed.v2`. Đây là vấn đề contract của message, không nhất thiết dùng cùng cách với REST API.
+For shared messages/events or schemas, the version can sit in the subject, schema name, envelope, or metadata—for example, `sales.order-confirmed.v2`. This is a message contract concern and does not have to use the same mechanism as REST APIs.
 
-### 7.5. Không version hóa mọi lần release
+### 7.5. Do Not Version Every Release
 
-API version không nên tăng chỉ vì server được deploy hoặc domain model có thêm một field nội bộ. Version phản ánh contract hoặc semantics công khai. Nếu thay đổi vẫn tương thích, có thể giữ version hiện tại và phát hành implementation mới.
+An API version should not bump just because the server is deployed or an internal field is added to the domain model. Versions reflect public contracts or semantics. If changes remain compatible, keep the current version and ship the new implementation.
 
-## 8. Duy trì nhiều phiên bản mà không nhân đôi domain model
+## 8. Maintaining Multiple Versions Without Duplicating the Domain Model
 
-Khi API v1 và v2 cùng tồn tại, không nên tạo hai domain model hoàn toàn độc lập nếu cả hai cùng phục vụ một bounded context và cùng quy tắc nghiệp vụ. Thay vào đó, có thể dùng adapter/mapper riêng cho từng contract.
+When API v1 and v2 coexist, do not build two completely separate domain models if both serve the same bounded context and business rules. Instead, use separate adapters/mappers for each contract.
 
 ```text
                  API v1 Controller
@@ -289,11 +289,11 @@ Khi API v1 và v2 cùng tồn tại, không nên tạo hai domain model hoàn to
                  API v2 Controller ----------+
 ```
 
-Hai controller hoặc adapter chuyển đổi các DTO phiên bản khác nhau về cùng command/use case nếu semantics tương đương. Response được ánh xạ từ kết quả ứng dụng sang DTO tương ứng.
+The two controllers or adapters translate different DTO versions into the same command/use case if semantics are equivalent. Responses are mapped from the application result to the respective DTO.
 
-### 8.1. Ví dụ Java: hai response contract
+### 8.1. Java Example: Two Response Contracts
 
-Giả sử v1 trả trạng thái dạng chuỗi và tổng tiền ở hai trường riêng; v2 nhóm tiền vào một object:
+Suppose v1 returns status as a string and total amount in two separate fields; v2 groups money into an object:
 
 ```java
 public record OrderResponseV1(
@@ -322,7 +322,7 @@ public enum OrderStatusResponse {
 }
 ```
 
-Mapper có thể chuyển cùng một read model sang hai hình dạng:
+A mapper can convert the same read model into both shapes:
 
 ```java
 public final class OrderResponseMapper {
@@ -357,11 +357,11 @@ public final class OrderResponseMapper {
 }
 ```
 
-Ví dụ minh họa mapping; `OrderView` là read model của ứng dụng, không nhất thiết là aggregate entity. Nếu domain có trạng thái mới mà v1 không biểu diễn được, mapper v1 phải có chính sách rõ: ánh xạ sang trạng thái tương đương đã công bố, trả lỗi có chủ đích hoặc không cung cấp dữ liệu đó cho v1. Không nên âm thầm gán sai semantics.
+The example illustrates mapping; `OrderView` is an application read model, not necessarily an aggregate entity. If the domain introduces a new status that v1 cannot represent, the v1 mapper must have an explicit policy: map to a published equivalent status, return an intentional error, or withhold that data from v1. Never silently assign misleading semantics.
 
-### 8.2. Giữ riêng request DTO theo version
+### 8.2. Keep Request DTOs Separate per Version
 
-Nếu request v1 và v2 khác nhau, hãy giữ DTO riêng:
+If v1 and v2 requests differ, keep separate DTOs:
 
 ```java
 public record CreateOrderRequestV1(
@@ -376,111 +376,111 @@ public record CreateOrderRequestV2(
 ) {}
 ```
 
-Mỗi adapter chuyển request thành command nội bộ. Không nên dùng một DTO duy nhất với nhiều trường nullable chỉ để phục vụ mọi phiên bản, vì sẽ tạo ra nhiều tổ hợp trạng thái không hợp lệ.
+Each adapter converts the request into an internal command. Do not use a single DTO with many nullable fields just to serve every version, as that creates many invalid state combinations.
 
-## 9. Mapping không phải nơi thay thế validation và domain rule
+## 9. Mapping Does Not Replace Validation and Domain Rules
 
-Validation ở ranh giới API thường kiểm tra cấu trúc và điều kiện đầu vào như trường bắt buộc, định dạng, độ dài hoặc kiểu dữ liệu. Domain model kiểm tra quy tắc nghiệp vụ và invariant.
+Validation at the API boundary typically checks structure and input preconditions such as required fields, format, length, or data types. The domain model checks business rules and invariants.
 
-Ví dụ:
+Example:
 
-- DTO validation: `quantity` phải có mặt và là số nguyên dương.
-- Domain rule: sản phẩm có thể được bán trong thời gian đặt hàng không.
-- DTO validation: `promotionCode` không vượt giới hạn độ dài.
-- Domain rule: mã khuyến mại có áp dụng cho phân khúc khách hàng và sản phẩm này không.
+- DTO validation: `quantity` must be present and a positive integer.
+- Domain rule: can the product be sold at the time of ordering?
+- DTO validation: `promotionCode` does not exceed the length limit.
+- Domain rule: does the promo code apply to this customer segment and product?
 
-Không nên chỉ dựa vào annotation validation của controller. Use case có thể được gọi từ message hoặc batch job; domain rule phải được bảo vệ trong mô hình hoặc application/domain service phù hợp.
+Do not rely solely on controller validation annotations. Use cases can be invoked from messages or batch jobs; domain rules must be protected inside the model or appropriate application/domain service.
 
-### 9.1. Tránh mass assignment
+### 9.1. Avoid Mass Assignment
 
-Nếu request được ánh xạ tự động vào entity, client có thể gửi các trường không được phép cập nhật như `status`, `ownerId`, `approvedAt` hoặc `creditLimit`. Hãy chọn trường đầu vào theo use case và tạo command tường minh.
+If requests are mapped automatically onto entities, clients can submit fields they are not allowed to update such as `status`, `ownerId`, `approvedAt`, or `creditLimit`. Select input fields by use case and build explicit commands.
 
-### 9.2. Xử lý lỗi theo contract
+### 9.2. Handle Errors According to the Contract
 
-Domain exception không nên được serialize trực tiếp thành response. API adapter hoặc exception handler chuyển lỗi ứng dụng thành cấu trúc lỗi công khai ổn định, ví dụ mã lỗi, thông điệp phù hợp, field error và correlation ID. Không để stack trace, tên class nội bộ hoặc SQL message rò rỉ ra ngoài.
+Domain exceptions should not be serialized directly into responses. The API adapter or exception handler converts application errors into a stable public error structure—such as error code, appropriate message, field errors, and correlation ID. Never let stack traces, internal class names, or SQL messages leak outward.
 
-## 10. Thay đổi API tương thích: ví dụ và điều kiện
+## 10. Compatible API Changes: Examples and Conditions
 
-Một số thay đổi thường được xem là additive, nhưng phải xác minh theo cách consumer thực sự parse contract.
+Some changes are often considered additive, yet must be verified against how consumers actually parse the contract.
 
-### 10.1. Thêm response field optional
+### 10.1. Adding an Optional Response Field
 
-Server thêm `estimatedDeliveryAt` vào response. Client cũ bỏ qua trường không biết có thể tiếp tục hoạt động. Tuy nhiên, client được sinh từ schema strict hoặc dùng deserializer từ chối unknown field có thể lỗi. Vì vậy, cần contract test hoặc xác nhận cách client parse.
+The server adds `estimatedDeliveryAt` to the response. Older clients that ignore unknown fields can continue operating. However, clients generated from strict schemas or using deserializers that reject unknown fields may fail. Thus, contract tests or confirmation of client parsing behavior are necessary.
 
-### 10.2. Thêm request field optional
+### 10.2. Adding an Optional Request Field
 
-Server mới chấp nhận `promotionCode` nhưng vẫn xử lý request cũ khi trường này vắng mặt. Đây thường là thay đổi tương thích với client cũ. Nhưng nếu client mới gửi `promotionCode` đến server cũ đang từ chối trường lạ, request có thể thất bại. Cần triển khai server hỗ trợ trước khi client bắt đầu gửi trường mới.
+The new server accepts `promotionCode` while still handling older requests where it is absent. This is usually backward-compatible with older clients. However, if a newer client sends `promotionCode` to an older server that rejects unknown fields, requests may fail. Deploy server support before clients start sending the new field.
 
-### 10.3. Thêm enum value
+### 10.3. Adding an Enum Value
 
-Server thêm trạng thái `PARTIALLY_SHIPPED`. Client cũ cần có nhánh xử lý unknown hoặc cách hiển thị fallback. Nếu client dùng enum generated và parser strict, thay đổi này có thể phá vỡ tương thích.
+The server adds the `PARTIALLY_SHIPPED` status. Older clients need an unknown-handling branch or fallback display logic. If clients use generated enums with strict parsers, this change can break compatibility.
 
-### 10.4. Thay đổi semantics
+### 10.4. Changing Semantics
 
-Server đổi `createdAt` từ thời điểm nhận request thành thời điểm commit đơn. Kiểu dữ liệu và tên không đổi, nhưng ý nghĩa thay đổi. Đây là contract change vì consumer có thể đang dùng trường để đo thời gian tiếp nhận.
+The server changes `createdAt` from request receipt time to order commit time. Data type and name remain unchanged, yet meaning changed. This is a contract change because consumers may rely on that field to measure intake latency.
 
-### 10.5. Siết validation
+### 10.5. Tightening Validation
 
-Trước đây API chấp nhận chuỗi có khoảng trắng ở đầu; sau đó server bắt đầu từ chối. Dù schema không đổi, một request trước đây hợp lệ đã trở thành không hợp lệ. Đây có thể là breaking change với client hiện tại.
+Previously, the API accepted strings with leading whitespace; later, the server starts rejecting them. Even though the schema did not change, a previously valid request has become invalid. This can be a breaking change for existing clients.
 
-## 11. Quy trình deprecation và loại bỏ phiên bản cũ
+## 11. Deprecation and Sunsetting Old Versions
 
-Khi cần thay đổi không tương thích, không nên loại bỏ version cũ ngay sau khi deploy version mới. Client có chu kỳ release và khả năng nâng cấp khác nhau.
+When an incompatible change is needed, do not remove the old version immediately after deploying the new one. Clients have varying release cycles and upgrade capabilities.
 
-Một lộ trình thường gồm:
+A typical roadmap includes:
 
-1. Công bố contract mới và lý do thay đổi.
-2. Triển khai version mới song song với version cũ.
-3. Cung cấp hướng dẫn mapping từ field/endpoint cũ sang mới.
-4. Thông báo thời gian deprecation và ngày dự kiến ngừng hỗ trợ.
-5. Theo dõi traffic theo client, version và consumer.
-6. Hỗ trợ consumer chuyển đổi và xác nhận contract test.
-7. Ngừng nhận traffic version cũ sau khi đạt điều kiện đã công bố.
-8. Loại bỏ code và mapping cũ sau khi không còn consumer hợp lệ.
+1. Publish the new contract and the reason for change.
+2. Deploy the new version alongside the old version.
+3. Provide migration mapping guides from old fields/endpoints to new ones.
+4. Announce the deprecation window and target end-of-support date.
+5. Monitor traffic by client, version, and consumer.
+6. Support consumers in migrating and verify contract tests.
+7. Stop accepting traffic on the old version once published criteria are met.
+8. Remove old code and mappings once no valid consumers remain.
 
-### 11.1. Deprecation cần có thông tin cụ thể
+### 11.1. Deprecation Needs Specific Information
 
-Một thông báo deprecation nên nêu:
+A deprecation notice should state:
 
-- API hoặc trường nào bị deprecated.
-- Thay thế bằng endpoint, field hoặc version nào.
-- Thay đổi semantics nếu có.
-- Mốc thời gian ngừng hỗ trợ.
-- Cách kiểm tra client còn sử dụng version cũ.
-- Kênh liên hệ hoặc tài liệu migration.
+- Which API or field is deprecated.
+- Which endpoint, field, or version replaces it.
+- Semantic changes, if any.
+- End-of-support timeline.
+- How to check whether clients are still calling the old version.
+- Contact channels or migration documentation.
 
-Với HTTP API, có thể dùng header như `Deprecation`, `Sunset` hoặc đường dẫn tài liệu theo chính sách tổ chức nếu hạ tầng hỗ trợ. Không nên chỉ đổi tên trong tài liệu mà không thông báo cho consumer đang sử dụng.
+For HTTP APIs, headers such as `Deprecation`, `Sunset`, or documentation links can be used per organizational policy if infrastructure supports them. Do not merely rename something in documentation without notifying active consumers.
 
-### 11.2. Theo dõi usage trước khi xóa
+### 11.2. Monitor Usage Before Removing
 
-Log hoặc metrics nên cho biết endpoint/version nào đang được gọi, client nào gọi và lỗi nào phát sinh. Tránh ghi dữ liệu nhạy cảm vào log chỉ để nhận diện consumer. Khi không còn traffic, vẫn cần kiểm tra batch job, đối tác hoặc client chạy định kỳ trước khi xóa version.
+Logs or metrics should show which endpoints/versions are being called, which clients are calling them, and what errors occur. Avoid logging sensitive data solely to identify consumers. Even when live traffic drops to zero, check batch jobs, partners, or periodically scheduled clients before deleting the version.
 
-## 12. Thay đổi mô hình và database theo Expand–Migrate–Contract
+## 12. Evolving Models and Databases with Expand–Migrate–Contract
 
-Không chỉ API cần tiến hóa. Domain model và schema database cũng thay đổi theo thời gian. Một cách triển khai an toàn là **Expand–Migrate–Contract** (mở rộng, chuyển đổi, thu gọn), giúp các phiên bản ứng dụng cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp.
+It is not just APIs that evolve. Domain models and database schemas also change over time. A safe rollout approach is **Expand–Migrate–Contract**, enabling old and new application versions to run concurrently during the transition period.
 
-Ví dụ, database có cột `customer_name`, nhóm muốn thay bằng `buyer_display_name`.
+For example, the database has a `customer_name` column, and the team wants to replace it with `buyer_display_name`.
 
-### Giai đoạn 1: Expand
+### Phase 1: Expand
 
-- Thêm cột mới `buyer_display_name`.
-- Giữ cột cũ `customer_name`.
-- Deploy code có thể đọc dữ liệu cũ và mới hoặc ghi đồng thời cả hai trong giai đoạn chuyển tiếp.
-- Không xóa cột cũ khi instance ứng dụng cũ còn sử dụng.
+- Add the new column `buyer_display_name`.
+- Keep the old column `customer_name`.
+- Deploy code capable of reading old and new data or writing both simultaneously during the transition.
+- Do not drop the old column while older application instances still use it.
 
-### Giai đoạn 2: Migrate
+### Phase 2: Migrate
 
-- Backfill dữ liệu từ cột cũ sang cột mới.
-- Kiểm tra số lượng, giá trị null và sai lệch.
-- Chuyển dần code đọc sang cột mới.
-- Theo dõi và xử lý các trường hợp ghi không đồng bộ.
+- Backfill data from the old column to the new column.
+- Verify row counts, nulls, and discrepancies.
+- Gradually switch reads to the new column.
+- Monitor and resolve out-of-sync writes.
 
-### Giai đoạn 3: Contract
+### Phase 3: Contract
 
-- Xác nhận mọi instance và job đã ngừng dùng cột cũ.
-- Ngừng ghi cột cũ.
-- Xóa cột cũ trong một lần triển khai riêng.
-- Loại bỏ mapping và code chuyển tiếp sau khi an toàn.
+- Confirm all instances and jobs have stopped using the old column.
+- Stop writing to the old column.
+- Drop the old column in a separate deployment.
+- Remove transitional mappings and code once safe.
 
 ```text
 Old schema + old application
@@ -498,155 +498,155 @@ Switch all consumers to new representation
 CONTRACT: stop old writes, remove old column/code
 ```
 
-### 12.1. Tại sao không đổi tên cột trực tiếp?
+### 12.1. Why Not Rename the Column Directly?
 
-Nếu deploy code mới chỉ đọc cột mới nhưng một instance cũ vẫn chạy và ghi cột cũ, dữ liệu có thể không được cập nhật ở nơi code mới mong đợi. Trong rolling deployment, nhiều phiên bản ứng dụng có thể cùng tồn tại. Expand–Migrate–Contract tạo khoảng tương thích để chuyển dần.
+If new code only reads the new column while an older instance is still running and writing to the old column, data will not be updated where the new code expects it. During a rolling deployment, multiple application versions coexist. Expand–Migrate–Contract creates a compatibility window for gradual transition.
 
-### 12.2. Không phải mọi thay đổi đều cần dual write
+### 12.2. Not Every Change Requires Dual Writes
 
-Dual write có thể tạo thêm rủi ro nếu hai cột không được cập nhật nguyên tử hoặc có lỗi giữa hai lần ghi. Nếu có thể dùng view, generated column, trigger được quản lý rõ hoặc một chiến lược migration khác, hãy chọn cách ít rủi ro hơn. Dù chọn cách nào, cần có quy tắc xác định nguồn dữ liệu chính trong từng giai đoạn và cách kiểm tra sai lệch.
+Dual writes can introduce extra risk if the two columns are not updated atomically or if an error occurs between writes. If a view, generated column, well-managed trigger, or alternative migration strategy works, pick the lower-risk option. Whichever approach is chosen, establish rules defining the source of truth in each phase and how to detect drift.
 
-### 12.3. Domain model có thể đổi trong khi API giữ nguyên
+### 12.3. The Domain Model Can Change While the API Stays the Same
 
-Sau khi schema mới được triển khai, domain model có thể dùng `BuyerDisplayName` thay vì `customerName`. API mapper vẫn có thể trả `customerName` cho v1 và `buyerDisplayName` cho v2. Đây là lý do cần tách contract khỏi cấu trúc lưu trữ và mô hình nội bộ.
+After the new schema is deployed, the domain model can use `BuyerDisplayName` instead of `customerName`. The API mapper can still return `customerName` for v1 and `buyerDisplayName` for v2. This is why contracts must be decoupled from storage structures and internal models.
 
-## 13. Contract testing và tài liệu API
+## 13. Contract Testing and API Documentation
 
-Kiểm thử unit cho mapper không chứng minh toàn bộ provider tương thích với consumer. Cần kiểm tra contract ở ranh giới.
+Unit tests for mappers do not prove full compatibility between provider and consumer. Contracts must be tested at the boundary.
 
-### 13.1. Provider contract test
+### 13.1. Provider Contract Tests
 
-Provider test xác nhận API thực tế trả đúng status code, header, schema, trường bắt buộc và semantics đã công bố. Có thể dùng OpenAPI validation hoặc test tích hợp gọi endpoint.
+Provider tests confirm the live API returns the published status codes, headers, schemas, required fields, and semantics. OpenAPI validation or integration tests invoking endpoints can be used.
 
-### 13.2. Consumer-driven contract test
+### 13.2. Consumer-Driven Contract Tests
 
-Consumer-driven contract test ghi lại những giả định mà consumer thực sự sử dụng. Provider chạy kiểm thử để xác nhận thay đổi của mình không phá các consumer đã đăng ký contract.
+Consumer-driven contract tests capture the assumptions consumers actually rely on. The provider runs tests to verify its changes do not break registered consumer contracts.
 
-Loại test này hữu ích khi nhiều team triển khai độc lập. Nó giúp phát hiện một thay đổi tưởng như additive nhưng thực tế phá deserializer hoặc assumptions của client.
+This kind of testing is valuable when multiple teams deploy independently. It catches changes that look additive yet actually break deserializers or client assumptions.
 
-### 13.3. Kiểm thử mapper theo từng version
+### 13.3. Testing Mappers per Version
 
-Mapper v1 và v2 nên có test riêng cho:
+Mappers for v1 and v2 should have dedicated tests for:
 
-- Trường bắt buộc và optional.
-- Giá trị enum mới hoặc trạng thái không ánh xạ được.
-- Null và absent.
-- Đơn vị tiền tệ, thời gian và số thập phân.
-- Dữ liệu nhạy cảm không được xuất hiện.
-- Trạng thái domain mới được chuyển đổi theo chính sách công khai.
+- Required and optional fields.
+- New enum values or unmappable statuses.
+- `null` and absent.
+- Currency units, timestamps, and decimals.
+- Ensuring sensitive data does not appear.
+- Translating new domain statuses according to public policy.
 
-### 13.4. OpenAPI và ví dụ thực tế
+### 13.4. OpenAPI and Concrete Examples
 
-OpenAPI có thể mô tả endpoint, request/response schema, authentication, error response và ví dụ. Tài liệu nên được cập nhật cùng code, được kiểm tra trong CI và có changelog cho thay đổi contract.
+OpenAPI can describe endpoints, request/response schemas, authentication, error responses, and examples. Documentation should be updated alongside code, validated in CI, and include a changelog for contract changes.
 
-Không nên coi file OpenAPI là nguồn sự thật duy nhất nếu nó không được kiểm tra với implementation. Contract test giúp phát hiện tài liệu và code bị lệch nhau.
+Do not treat an OpenAPI file as the single source of truth if it is never verified against the implementation. Contract tests help catch drift between documentation and code.
 
-## 14. Quy tắc thiết kế DTO để dễ tiến hóa
+## 14. Rules for Designing Evolvable DTOs
 
-Một số nguyên tắc giúp DTO ổn định hơn khi domain model thay đổi:
+Several principles keep DTOs stable as the domain model changes:
 
-- **Dùng DTO riêng cho từng hướng.** Request và response thường có quyền và nhu cầu dữ liệu khác nhau.
-- **Thiết kế theo use case hoặc resource contract.** Không serialize trực tiếp aggregate.
-- **Chọn tên theo ngôn ngữ công khai.** Tên API có thể khác tên class hoặc field nội bộ.
-- **Định nghĩa rõ optional, nullable và default.** Không để client tự suy đoán.
-- **Định nghĩa đơn vị và format.** Tiền tệ, múi giờ, trọng lượng và số lượng cần semantics rõ.
-- **Không phơi bày trường nội bộ.** Tránh `internalStatus`, database ID hoặc thông tin vận hành không thuộc contract.
-- **Có chiến lược cho enum mở rộng.** Consumer cần xử lý giá trị chưa biết theo chính sách.
-- **Giữ error contract ổn định.** Client nên dựa vào error code thay vì parse thông điệp tùy ý.
-- **Không dùng một DTO khổng lồ cho mọi version.** Giữ adapter riêng và mapping rõ ràng.
-- **Không version hóa chỉ vì release nội bộ.** Chỉ tạo version mới khi contract hoặc semantics cần thay đổi không tương thích.
+- **Use separate DTOs per direction.** Requests and responses usually have different permissions and data requirements.
+- **Design around use cases or resource contracts.** Do not serialize aggregates directly.
+- **Name fields in public language.** API names can differ from internal class or field names.
+- **Define optional, nullable, and defaults explicitly.** Never leave clients guessing.
+- **Define units and formats.** Currencies, time zones, weights, and quantities need explicit semantics.
+- **Do not expose internal fields.** Avoid `internalStatus`, database IDs, or operational info outside the contract.
+- **Have a strategy for extensible enums.** Consumers must handle unknown values per policy.
+- **Keep the error contract stable.** Clients should rely on error codes rather than parsing arbitrary messages.
+- **Do not use one giant DTO for all versions.** Keep adapters separate and mappings explicit.
+- **Do not version merely for internal releases.** Create a new version only when the contract or semantics must change incompatibly.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Trả trực tiếp JPA entity hoặc aggregate | Client bị gắn với cấu trúc nội bộ và có thể thấy dữ liệu không mong muốn | Dùng response DTO riêng |
-| Dùng cùng một DTO cho request và response | Client có thể gửi các trường chỉ server được phép quản lý | Tách DTO theo hướng và use case |
-| Đổi domain model rồi đổi API theo ngay | Thay đổi nội bộ trở thành breaking change không cần thiết | Dùng mapper giữ contract ổn định |
-| Cho rằng thêm trường luôn tương thích | Client strict hoặc server cũ có thể từ chối trường lạ | Kiểm tra cách parse và hỗ trợ của consumer/provider |
-| Đổi semantics nhưng giữ nguyên tên trường | Client hiểu sai dữ liệu mà không có lỗi parse | Xem semantics là một phần của contract |
-| Tạo version mới cho mọi lần deploy | Quá nhiều version và chi phí vận hành | Version hóa theo thay đổi contract không tương thích |
-| Dùng một DTO với nhiều trường nullable cho mọi version | Nhiều tổ hợp trạng thái không hợp lệ và khó kiểm thử | Tạo DTO/adapter riêng cho từng contract cần hỗ trợ |
-| Xóa version cũ ngay sau khi deploy version mới | Consumer chưa nâng cấp bị gián đoạn | Deprecation, đo usage và migration có thời hạn |
-| Đổi schema database trong một bước khi rolling deploy | Instance cũ và mới không tương thích | Dùng Expand–Migrate–Contract |
-| Dùng dual write không kiểm soát | Hai biểu diễn dữ liệu bị lệch | Xác định nguồn chính, transaction và kiểm tra backfill |
-| Chỉ test mapper, không test contract | API thực tế có thể lệch OpenAPI hoặc assumptions consumer | Provider/consumer contract test |
-| Ánh xạ trạng thái domain mới sang giá trị cũ một cách tùy tiện | Client nhận semantics sai | Định nghĩa mapping, fallback hoặc version mới rõ ràng |
+| Returning JPA entities or aggregates directly | Clients become coupled to internal structure and may see unintended data | Use separate response DTOs |
+| Using the same DTO for request and response | Clients can submit fields only the server should manage | Separate DTOs by direction and use case |
+| Changing the domain model and changing the API immediately to match | Internal changes become unnecessary breaking changes | Use mappers to keep contracts stable |
+| Assuming adding fields is always compatible | Strict clients or old servers may reject unknown fields | Check parsing behavior and consumer/provider support |
+| Changing semantics while keeping the same field name | Clients misinterpret data without parse errors | Treat semantics as part of the contract |
+| Creating a new version for every deployment | Version sprawl and operational overhead | Version based on incompatible contract changes |
+| Using one DTO with many nullable fields for every version | Many invalid state combinations and hard-to-test logic | Create separate DTOs/adapters per supported contract |
+| Removing old versions immediately after deploying new ones | Un-upgraded consumers suffer outages | Deprecate, measure usage, and migrate with timelines |
+| Changing database schema in one step during rolling deploys | Old and new instances are incompatible | Use Expand–Migrate–Contract |
+| Using uncontrolled dual writes | Two data representations drift out of sync | Define primary source, transactions, and backfill checks |
+| Testing only mappers without contract tests | Real API may drift from OpenAPI or consumer assumptions | Add provider/consumer contract tests |
+| Arbitrarily mapping new domain statuses to old values | Clients receive misleading semantics | Define explicit mappings, fallbacks, or new versions |
 
-## 16. Quy trình quản lý một thay đổi API
+## 16. Workflow for Managing an API Change
 
-Khi cần thay đổi API hoặc domain model, nhóm có thể thực hiện theo trình tự sau.
+When needing to modify an API or domain model, teams can follow this sequence.
 
-### Bước 1: Xác định mục tiêu thay đổi
+### Step 1: Identify the Goal of the Change
 
-Làm rõ thay đổi xuất phát từ nghiệp vụ, mô hình nội bộ, bảo mật, hiệu năng hay nhu cầu consumer. Xác định bounded context sở hữu dữ liệu và use case liên quan.
+Clarify whether the change stems from business rules, internal modeling, security, performance, or consumer needs. Identify the bounded context owning the data and related use cases.
 
-### Bước 2: Xác định phạm vi contract bị ảnh hưởng
+### Step 2: Identify the Affected Contract Scope
 
-Liệt kê endpoint, request, response, error code, enum, event hoặc schema mà consumer đang dùng. Kiểm tra cả các hành vi không thể hiện trong JSON schema như thứ tự, tính idempotent và semantics trạng thái.
+List endpoints, requests, responses, error codes, enums, events, or schemas used by consumers. Also check behaviors not captured in JSON schemas such as ordering, idempotency, and state semantics.
 
-### Bước 3: Phân loại compatibility
+### Step 3: Classify Compatibility
 
-Đánh giá thay đổi từ góc nhìn client cũ với server mới và, nếu cần, client mới với server cũ. Kiểm tra trường optional/required, unknown field, enum, nullability, format và validation.
+Evaluate the change from the perspective of old clients against the new server and, if needed, new clients against the old server. Check optional/required fields, unknown fields, enums, nullability, formatting, and validation.
 
-### Bước 4: Chọn cách tiến hóa
+### Step 4: Choose an Evolution Path
 
-Nếu tương thích, giữ version và bổ sung theo quy tắc rõ. Nếu không tương thích, chọn version mới hoặc một giai đoạn chuyển đổi tương đương. Không tạo version chỉ vì thay đổi nội bộ.
+If compatible, keep the version and extend according to clear rules. If incompatible, choose a new version or an equivalent transition period. Do not create a version merely for internal changes.
 
-### Bước 5: Thiết kế DTO và mapping
+### Step 5: Design DTOs and Mappings
 
-Tạo request/response DTO phù hợp. Ánh xạ sang command/query/domain model. Xác định cách biểu diễn trạng thái mới, snapshot, default và lỗi.
+Create suitable request/response DTOs. Map to command/query/domain models. Define how new statuses, snapshots, defaults, and errors are represented.
 
-### Bước 6: Triển khai song song khi cần
+### Step 6: Deploy Side by Side When Needed
 
-Giữ adapter cũ và mới cùng hoạt động. Chia sẻ use case/domain model nếu semantics giống nhau; tách logic khi nghiệp vụ thực sự khác.
+Keep old and new adapters running concurrently. Share use cases/domain models if semantics match; separate logic when business processes truly differ.
 
-### Bước 7: Migration dữ liệu và ứng dụng
+### Step 7: Migrate Data and Applications
 
-Nếu schema nội bộ thay đổi, dùng Expand–Migrate–Contract hoặc kế hoạch tương thích tương đương. Kiểm tra rolling deployment và job nền.
+If the internal schema changes, use Expand–Migrate–Contract or an equivalent compatibility plan. Verify rolling deployments and background jobs.
 
-### Bước 8: Kiểm thử contract
+### Step 8: Run Contract Tests
 
-Chạy unit test mapper, provider contract test, consumer-driven contract test và integration test cho các luồng quan trọng. Kiểm tra cả client strict và dữ liệu cũ.
+Run mapper unit tests, provider contract tests, consumer-driven contract tests, and integration tests for critical flows. Test strict clients and legacy data as well.
 
-### Bước 9: Deprecate và theo dõi
+### Step 9: Deprecate and Monitor
 
-Thông báo version cũ, cung cấp tài liệu migration, theo dõi usage và lỗi. Chỉ ngừng hỗ trợ khi đã đạt điều kiện công bố và xử lý các consumer còn lại.
+Announce deprecation of the old version, provide migration docs, and monitor usage and errors. Stop support only after meeting published criteria and handling remaining consumers.
 
-### Bước 10: Dọn code chuyển tiếp
+### Step 10: Clean Up Transitional Code
 
-Sau khi version cũ không còn được sử dụng, loại bỏ controller, DTO, mapper và schema cũ theo kế hoạch. Ghi lại quyết định contract để các thay đổi sau có cơ sở.
+Once the old version is no longer used, remove legacy controllers, DTOs, mappers, and schemas as planned. Document contract decisions as a reference for future changes.
 
-## 17. Nguyên tắc thực hành
+## 17. Practical Principles
 
-Khi quản lý phiên bản API và thay đổi mô hình bên trong, nhóm nên nhớ:
+When managing API versions and internal model changes, teams should remember:
 
-- **Giữ ranh giới domain/API.** Domain model bảo vệ nghiệp vụ; DTO thể hiện hợp đồng giao tiếp.
-- **Đánh giá thay đổi từ góc nhìn consumer.** Mã nguồn server compile thành công không chứng minh client vẫn hoạt động.
-- **Phân biệt cấu trúc với semantics.** Cùng JSON schema nhưng đổi ý nghĩa vẫn là thay đổi contract.
-- **Dùng mapper có chủ đích.** Mapping là ranh giới chuyển đổi, không phải nơi thay thế domain rule.
-- **Tách request và response.** Client chỉ gửi những trường use case cho phép.
-- **Không version hóa mọi thay đổi nội bộ.** Version phản ánh contract công khai.
-- **Quản lý nhiều version ở adapter.** Dùng DTO và mapper riêng nhưng có thể chia sẻ use case/domain model.
-- **Định nghĩa rõ null, absent, enum và đơn vị.** Đây là các nguồn breaking change thường bị bỏ sót.
-- **Triển khai thay đổi dữ liệu theo giai đoạn.** Expand–Migrate–Contract hỗ trợ rolling deployment.
-- **Kiểm thử hợp đồng với consumer.** OpenAPI, provider test và consumer-driven contract test bổ trợ nhau.
-- **Deprecate có thời hạn và đo usage.** Không loại bỏ version cũ khi chưa hiểu ai còn sử dụng.
-- **Giữ lịch sử và khả năng giải thích.** Với dữ liệu giao dịch, không để đổi model làm thay đổi cách diễn giải dữ liệu đã phát sinh.
+- **Maintain the domain/API boundary.** The domain model protects business logic; DTOs express the communication contract.
+- **Evaluate changes from the consumer's perspective.** Server code compiling cleanly does not prove clients still work.
+- **Distinguish structure from semantics.** The same JSON schema with altered meaning is still a contract change.
+- **Use mappers intentionally.** Mapping is a translation boundary, not a replacement for domain rules.
+- **Separate requests and responses.** Clients send only fields permitted by the use case.
+- **Do not version every internal change.** Versions reflect public contracts.
+- **Manage multiple versions in adapters.** Use separate DTOs and mappers while sharing use cases/domain models where appropriate.
+- **Explicitly define null, absent, enums, and units.** These are commonly overlooked sources of breaking changes.
+- **Roll out data changes in phases.** Expand–Migrate–Contract supports rolling deployments.
+- **Test contracts with consumers.** OpenAPI, provider tests, and consumer-driven contract tests complement each other.
+- **Deprecate with timelines and measure usage.** Never remove an old version before knowing who still calls it.
+- **Preserve history and interpretability.** For transactional data, do not let model changes alter how historical data is interpreted.
 
-API contract cần ổn định đủ lâu để consumer có thể phát triển độc lập, trong khi domain model cần tự do thay đổi để phản ánh hiểu biết nghiệp vụ mới. DTO và mapper tạo ranh giới giữa hai nhu cầu. Khi nhóm phân loại chính xác thay đổi tương thích, version hóa những thay đổi thật sự phá contract, triển khai migration theo giai đoạn và kiểm thử với consumer, hệ thống có thể tiến hóa mà không buộc mọi thành phần phải nâng cấp cùng một thời điểm.
+An API contract needs to remain stable long enough for consumers to develop independently, while the domain model needs freedom to change to reflect deeper business understanding. DTOs and mappers create the boundary between those two needs. When teams accurately classify compatible changes, version truly contract-breaking changes, roll out migrations in phases, and test against consumers, the system can evolve without forcing every component to upgrade at the exact same time.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao domain model và API contract không nên bị xem là cùng một mô hình?
-2. DTO giúp bảo vệ aggregate khỏi những thay đổi và rủi ro nào?
-3. Phân biệt request DTO, response DTO và domain object bằng ví dụ tạo đơn hàng.
-4. Thay đổi nào bên trong domain model có thể được che giấu sau mapping mà không cần tăng API version?
-5. Trong ngữ cảnh provider cập nhật server, thế nào là thay đổi tương thích với client cũ?
-6. Vì sao thêm response field hoặc enum value chưa chắc là thay đổi an toàn?
-7. Phân biệt absent, null và empty; vì sao điều này quan trọng với PATCH?
-8. So sánh version trong URL, header/media type và schema/message type.
-9. Làm thế nào để hỗ trợ API v1 và v2 mà không nhân đôi toàn bộ domain model?
-10. Expand–Migrate–Contract giải quyết vấn đề gì khi nhiều phiên bản ứng dụng cùng chạy trong rolling deployment?
-11. Provider contract test và consumer-driven contract test bổ sung cho nhau như thế nào?
-12. Hãy chọn một thay đổi API thực tế, phân loại compatibility, xác định DTO/mapper cần cập nhật, lộ trình version/deprecation và các kiểm thử cần có.
+1. Why should the domain model and API contract not be treated as the same model?
+2. What changes and risks do DTOs protect aggregates against?
+3. Distinguish a request DTO, response DTO, and domain object using an order creation example.
+4. What internal domain model changes can be hidden behind mapping without bumping the API version?
+5. In the context of a provider updating the server, what defines a change compatible with old clients?
+6. Why is adding a response field or enum value not guaranteed to be safe?
+7. Distinguish absent, `null`, and empty; why does this matter for `PATCH`?
+8. Compare versioning in the URL, header/media type, and schema/message type.
+9. How can you support API v1 and v2 without duplicating the entire domain model?
+10. What problem does Expand–Migrate–Contract solve when multiple application versions run concurrently during a rolling deployment?
+11. How do provider contract tests and consumer-driven contract tests complement each other?
+12. Pick a real API change, classify its compatibility, identify the DTOs/mappers to update, outline a version/deprecation roadmap, and specify the required tests.

@@ -1,49 +1,49 @@
-# Component template, composable index template và độ ưu tiên
+# Component Templates, Composable Index Templates, and Precedence
 
-**Chương:** Index và alias  
+**Chapter:** Indexes and Aliases  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Thiết kế cấu hình tạo index trong Elasticsearch bằng component template và composable index template; hiểu quy tắc ghép cấu hình, chọn template theo `priority`, mô phỏng trước khi tạo index và phối hợp với alias trong hệ thống tìm kiếm document.
+**Scope:** Designing index creation configurations in Elasticsearch using component templates and composable index templates; understanding composition rules, template selection by `priority`, simulating before creating indices, and coordinating with aliases in document search systems.
 
-## 1. Bài toán: tạo nhiều index nhưng vẫn kiểm soát mapping
+## 1. The Problem: Creating Many Indices While Controlling Mappings
 
-Một nền tảng bán hàng dùng Elasticsearch để tìm kiếm sản phẩm theo tên, lọc danh mục, sắp xếp giá và phân tích số lượng sản phẩm bằng aggregation. Dữ liệu được đồng bộ từ cơ sở dữ liệu nghiệp vụ. Ban đầu ứng dụng chỉ có index `catalog-demo-000001`. Sau vài tháng, đội phát triển cần tạo `catalog-demo-000002` để đổi analyzer và tái lập chỉ mục, rồi chuyển alias cho ứng dụng Java hoặc Spring Data Elasticsearch truy vấn index mới.
+An e-commerce platform uses Elasticsearch to search products by name, filter categories, sort prices, and compute product counts via aggregations. Data is synced from a business database. Initially, the application has only index `catalog-demo-000001`. A few months later, the team needs to create `catalog-demo-000002` to change an analyzer and reindex, then switch aliases so Java or Spring Data Elasticsearch applications query the new index.
 
-Nếu mỗi lần tạo index đều chép nguyên khối mapping, analyzer, settings và alias vào request thủ công, rất dễ xảy ra sai khác:
+If every index creation copies an entire block of mappings, analyzers, settings, and aliases manually, drift easily happens:
 
-- Index mới bị dynamic mapping suy đoán sai kiểu field; `price_cents` có thể không còn tối ưu cho range/aggregation.
-- Field `title` có analyzer khác khiến `match`, `multi_match` và relevance scoring thay đổi ngoài dự kiến.
-- Index mới thiếu thiết lập replica, refresh hoặc chính sách vòng đời phù hợp.
-- Một index khớp nhiều mẫu tên và được áp dụng cấu hình khác với điều người triển khai tưởng.
-- Ứng dụng chuyển alias sang index mới nhưng không kiểm tra được mapping và dữ liệu đã sẵn sàng.
+- A new index gets wrong dynamic mapping type inference; `price_cents` might no longer be optimal for ranges/aggregations.
+- The `title` field gets a different analyzer, changing `match`, `multi_match`, and relevance scoring unexpectedly.
+- A new index misses replica, refresh, or lifecycle settings.
+- An index matches multiple name patterns and receives a different configuration than operators expected.
+- The application switches aliases to a new index without verifying that mappings and data are ready.
 
-Elasticsearch giải quyết phần **quy chuẩn cấu hình index khi tạo mới** bằng hai cấp:
+Elasticsearch addresses **standardizing index creation configurations** at two levels:
 
-1. **Component template:** khối cấu hình dùng lại được, chứa một phần hoặc toàn bộ settings, mappings, aliases.
-2. **Composable index template:** quy tắc gắn với `index_patterns`, tham chiếu component qua `composed_of`, có thể bổ sung cấu hình riêng và dùng `priority` để chọn template thắng khi nhiều mẫu cùng khớp.
+1. **Component template:** a reusable configuration block holding partial or full settings, mappings, and aliases.
+2. **Composable index template:** a rule bound to `index_patterns`, referencing components via `composed_of`, optionally adding its own config, and using `priority` to pick the winning template when multiple patterns match.
 
-Các template này **không tự tạo document**, không tự viết Query DSL và không tự chuyển dữ liệu từ index cũ sang index mới. Chúng xác định cấu hình được áp dụng khi một index hoặc backing index của data stream phù hợp được tạo.
+These templates **do not create documents**, do not write Query DSL, and do not copy data from old indices to new ones. They define the configuration applied when a matching index or data stream backing index is created.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài học, bạn phải tự trả lời được:
+After this lesson, you should be able to answer:
 
-1. Khi nào tạo component template, khi nào tạo composable index template?
-2. Tại sao component template không có `index_patterns` và không có `priority`?
-3. Nếu một tên index khớp ba index template, template nào được chọn?
-4. Settings/mappings/aliases đến từ những tầng nào và tầng nào có quyền ghi đè?
-5. Làm sao kiểm tra cấu hình kết quả **trước khi** tạo index thật?
-6. Vì sao sửa template không làm mapping của index đã tồn tại tự thay đổi?
-7. Alias nào có thể đọc từ nhiều index; khi nào cần một write index được chỉ định rõ?
+1. When should you create a component template vs. a composable index template?
+2. Why do component templates have neither `index_patterns` nor `priority`?
+3. If an index name matches three index templates, which template is chosen?
+4. Which layers contribute settings/mappings/aliases, and which layer takes precedence?
+5. How can you inspect the resulting configuration **before** creating a real index?
+6. Why does editing a template not automatically alter mappings of existing indices?
+7. Which aliases can read from multiple indices, and when is an explicit write index required?
 
-## 2. Phân biệt ba đối tượng: component, index template và index thật
+## 2. Distinguishing Three Objects: Components, Index Templates, and Concrete Indices
 
-| Đối tượng | API quản lý | Chức năng | Điều không làm |
+| Object | Management API | Purpose | What It Does Not Do |
 |---|---|---|---|
-| **Component template** | `/_component_template/{name}` | Đóng gói cấu hình `settings`, `mappings`, `aliases` để tái sử dụng | Không trực tiếp chọn index theo tên; không tự áp dụng khi đứng một mình |
-| **Composable index template** | `/_index_template/{name}` | Dùng `index_patterns` chọn nhóm index, `priority` giải quyết chồng lấn, `composed_of` ghép component | Không tạo hoặc chỉnh sửa ngay những index đã có |
-| **Concrete index** | `/{index}`, `/{index}/_mapping`, `/{index}/_settings` | Lưu và tìm kiếm document thực tế trên shard/segment Lucene | Không tự nhận mọi thay đổi sau này của template nguồn |
+| **Component template** | `/_component_template/{name}` | Packages reusable `settings`, `mappings`, and `aliases` blocks | Does not match indices by name directly; does not apply on its own |
+| **Composable index template** | `/_index_template/{name}` | Uses `index_patterns` to match indices, `priority` to resolve overlaps, and `composed_of` to assemble components | Does not immediately create or modify existing indices |
+| **Concrete index** | `/{index}`, `/{index}/_mapping`, `/{index}/_settings` | Stores and searches actual documents across Lucene shards/segments | Does not automatically inherit subsequent edits to source templates |
 
-**Component template** giống một bộ cấu hình tái sử dụng; **composable index template** là chính sách xác định khi nào sử dụng những bộ cấu hình đó; **index thật** là tài nguyên được tạo sau khi Elasticsearch đã giải quyết các quy tắc.
+A **component template** is a reusable config building block; a **composable index template** is the policy deciding when those blocks apply; a **concrete index** is the resource created after Elasticsearch resolves the rules.
 
 ~~~mermaid
 flowchart LR
@@ -51,31 +51,31 @@ flowchart LR
     C2["Component: field mapping"] --> T
     C3["Component: shared settings"] --> T
     T --> P["index_patterns + priority"]
-    P --> S{"Tên index có khớp không?"}
-    S -- "Có, thắng độ ưu tiên" --> I["Concrete index mới"]
-    S -- "Không / thua ưu tiên" --> X["Không áp dụng template này"]
-    I --> L["Shard + Lucene segments"]
+    P --> S{"Does index name match?"}
+    S -- "Yes, wins priority" --> I["New concrete index"]
+    S -- "No / loses priority" --> X["Template not applied"]
+    I --> L["Shards + Lucene segments"]
     A["Index alias"] --> I
 ~~~
 
-Sơ đồ minh họa quan hệ cấu hình; alias có thể được khai báo trong template hoặc thêm/chuyển bằng API riêng. Các component không trở thành shard hay segment.
+This diagram illustrates configuration relationships; aliases can be declared inside the template or added/switched via separate APIs. Components themselves never become shards or segments.
 
-### Không nhầm với legacy index template
+### Do Not Confuse with Legacy Index Templates
 
-Elasticsearch có API template cũ dạng `/_template/{name}` (legacy). Composable index template là cơ chế hiện đại được khuyến nghị cho triển khai mới. Khi có composable template khớp tên index, nó được ưu tiên sử dụng so với legacy template. Không dựa vào giả định rằng cấu hình của legacy template và composable template sẽ luôn được ghép với nhau.
+Elasticsearch also had an older `/_template/{name}` API (legacy). Composable index templates are the modern recommended mechanism for new deployments. Whenever a composable template matches an index name, it takes precedence over legacy templates. Never assume legacy and composable templates will automatically merge together.
 
-Nếu dự án còn cấu hình cũ, cần lập kế hoạch chuyển sang component và composable template có kiểm thử thay vì chép các quy tắc cũ một cách máy móc.
+If a project still has legacy configurations, plan a tested migration to component and composable templates rather than copying old rules mechanically.
 
-## 3. Component template: đóng gói cấu hình dùng chung
+## 3. Component Templates: Packaging Shared Configuration
 
-Một component template có thể chứa:
+A component template can contain:
 
-- **`template.settings`:** cấu hình index, chẳng hạn analyzer, refresh interval hoặc các thiết lập được phép khai báo tại thời điểm tạo.
-- **`template.mappings`:** định nghĩa field, kiểu dữ liệu, analyzer, multi-field, dynamic mapping, v.v.
-- **`template.aliases`:** alias được tạo kèm index, có thể có cấu hình filter hoặc routing nếu tính năng phù hợp.
-- **`version` và `_meta`:** metadata do nhóm phát triển quản lý để theo dõi cấu hình và chủ sở hữu.
+- **`template.settings`:** index configuration such as analyzers, refresh interval, or other creation-time settings.
+- **`template.mappings`:** field definitions, data types, analyzers, multi-fields, dynamic mapping, etc.
+- **`template.aliases`:** aliases created alongside the index, optionally with filter or routing configurations where supported.
+- **`version` and `_meta`:** team-managed metadata for tracking versions and ownership.
 
-Ví dụ component chỉ quản lý analyzer:
+Example component managing only analyzers:
 
 ~~~http
 PUT /_component_template/ct_catalog_analysis_v1
@@ -101,7 +101,7 @@ PUT /_component_template/ct_catalog_analysis_v1
 }
 ~~~
 
-Ví dụ component quản lý mapping và một settings chung:
+Example component managing mappings and a shared setting:
 
 ~~~http
 PUT /_component_template/ct_catalog_fields_v1
@@ -148,31 +148,31 @@ PUT /_component_template/ct_catalog_fields_v1
 }
 ~~~
 
-Mapping trên có mục đích rõ ràng:
+Each mapping above has a clear purpose:
 
-| Field | Kiểu | Nhu cầu |
+| Field | Type | Requirement |
 |---|---|---|
-| `sku` | `keyword` | Đối sánh mã chính xác, kết nối với nguồn dữ liệu |
-| `title` | `text` | Tìm toàn văn với `match`/`multi_match`, relevance scoring |
-| `title.raw` | `keyword` | So khớp/sắp xếp theo giá trị nguyên chuỗi khi thực sự cần |
-| `category` | `keyword` | Filter, terms aggregation, facet |
-| `price_cents` | `long` | Range, sort và metrics theo đơn vị tiền nhỏ nhất |
-| `status` | `keyword` | Chỉ trả sản phẩm đang bán |
-| `updated_at` | `date` | Filter theo thời điểm, kiểm tra đồng bộ |
+| `sku` | `keyword` | Exact code matching, linking to source data |
+| `title` | `text` | Full-text search with `match`/`multi_match`, relevance scoring |
+| `title.raw` | `keyword` | Exact string matching/sorting when truly needed |
+| `category` | `keyword` | Filters, terms aggregations, facets |
+| `price_cents` | `long` | Ranges, sorting, and metrics in the smallest currency unit |
+| `status` | `keyword` | Return only active products |
+| `updated_at` | `date` | Time-based filtering, sync checks |
 
-Component `ct_catalog_fields_v1` **tham chiếu analyzer** `catalog_text_v1`, nhưng analyzer lại nằm ở component khác. Điều đó hợp lệ khi một composable index template tham chiếu **đủ cả hai** component ở thời điểm tạo index. Nếu quên component analyzer, việc tạo index có thể thất bại do tên analyzer không tồn tại.
+Component `ct_catalog_fields_v1` **references analyzer** `catalog_text_v1`, yet the analyzer definition lives in a different component. This is valid as long as a composable index template includes **both** components when creating an index. If the analyzer component is forgotten, index creation can fail because the analyzer name does not exist.
 
-> Chú ý với tiếng Việt: analyzer `standard` + `lowercase` chỉ để demo cú pháp; nó không bảo đảm tách từ ghép, bỏ dấu, đồng nghĩa hay relevance tối ưu cho tiếng Việt. Hãy thử bằng `_analyze` trên dữ liệu thật trước khi triển khai.
+> Note on Vietnamese: `standard` + `lowercase` here is only to demonstrate syntax; it does not guarantee Vietnamese compound word tokenization, accent folding, synonyms, or optimal relevance. Always test with `_analyze` on real data before deploying.
 
-### Điều gì xảy ra khi chỉ tạo component?
+### What Happens When Only a Component Is Created?
 
-Chỉ gọi `PUT /_component_template/...` **không** làm các index tên `catalog-demo-*` tự động nhận mapping trên. Component cần được một composable index template tham chiếu bằng `composed_of`. Cũng không phải cứ sửa component là Elasticsearch sẽ cập nhật những concrete index đã tạo từ trước.
+Calling `PUT /_component_template/...` alone **does not** automatically apply those mappings to `catalog-demo-*` indices. A component must be referenced by a composable index template via `composed_of`. Nor does editing a component update already-created concrete indices.
 
-Nếu component thay đổi, các index **được tạo mới về sau** thông qua index template tham chiếu nó sẽ dùng cấu hình mới (khi không bị tầng khác ghi đè). Vì vậy với thay đổi quan trọng, nên cân nhắc version hóa component để kiểm soát triển khai.
+When a component changes, **newly created indices** built later through an index template referencing it will receive the updated configuration (unless overridden by a higher layer). Therefore, for major changes, consider versioning component names to control rollouts.
 
-## 4. Composable index template: ghép component và chọn nhóm index
+## 4. Composable Index Templates: Composing Components and Matching Indices
 
-Để index có tên `catalog-demo-*` sử dụng hai component trên, tạo một composable index template:
+To apply both components above to indices matching `catalog-demo-*`, create a composable index template:
 
 ~~~http
 PUT /_index_template/it_catalog_demo_main_v1
@@ -201,117 +201,117 @@ PUT /_index_template/it_catalog_demo_main_v1
 }
 ~~~
 
-Giải thích từng trường:
+Field explanations:
 
-| Trường | Ý nghĩa | Lỗi thường gặp |
+| Field | Meaning | Common Mistake |
 |---|---|---|
-| `index_patterns` | Danh sách mẫu tên index áp dụng; hỗ trợ ký tự đại diện theo cú pháp Elasticsearch | Mẫu quá rộng làm cấu hình đè lên index của ứng dụng khác |
-| `priority` | Quyết định composable index template nào thắng khi nhiều template cùng khớp | Tưởng priority lớn hơn nghĩa là các template thấp hơn vẫn được trộn |
-| `composed_of` | Các **tên component template** được ghép theo thứ tự | Tham chiếu component chưa tồn tại hoặc bỏ sót analyzer |
-| `template.settings` | Settings riêng cho index được tạo | Ghi đè giá trị component mà không chủ ý |
-| `template.mappings` | Mapping riêng của index template nếu cần | Ghi đè field có cùng tên và kiểu không tương thích |
-| `template.aliases` | Alias tự thêm vào index được tạo bởi template | Dùng alias cho nhiều index làm nơi ghi mà không chọn write index |
-| `version` | Số phiên bản quản trị tùy chọn | Nhầm với version của Elasticsearch hoặc cơ chế upgrade tự động |
-| `_meta` | Thông tin mô tả tùy chọn | Cho rằng metadata thay đổi cách Elasticsearch chạy query |
+| `index_patterns` | List of index name patterns matched; supports Elasticsearch wildcards | Overly broad patterns overriding another app's indices |
+| `priority` | Determines which composable index template wins when multiple templates match | Thinking higher priority merges lower-priority templates underneath |
+| `composed_of` | **Component template names** merged in listed order | Referencing non-existent components or omitting analyzers |
+| `template.settings` | Settings specific to the created index | Unintentionally overriding component values |
+| `template.mappings` | Index-template-specific mappings if needed | Overriding a field with the same name and an incompatible type |
+| `template.aliases` | Aliases automatically added to indices created from the template | Writing through a multi-index alias without designating a write index |
+| `version` | Optional management version number | Confusing it with Elasticsearch version or automatic upgrade logic |
+| `_meta` | Optional descriptive metadata | Thinking metadata changes how Elasticsearch runs queries |
 
-Trong bài lab, `index.number_of_replicas: 0` và một primary shard giúp chạy trên môi trường đơn node. **Đây không phải khuyến nghị production**; replica/shard phải được tính theo dung lượng, tính sẵn sàng, tốc độ ingest và nhu cầu tìm kiếm.
+In this lab, `index.number_of_replicas: 0` and one primary shard allow running on a single-node environment. **This is not a production recommendation**; replicas and shards must be sized for storage, availability, ingest rate, and search needs.
 
-### Alias trong template được áp dụng ra sao?
+### How Are Aliases in a Template Applied?
 
-`catalog-demo-all` sẽ được khai báo khi mỗi index phù hợp được tạo từ template. Nếu tạo `catalog-demo-000001` và `catalog-demo-000002`, alias này có thể trỏ đến **cả hai index**. Điều đó phù hợp với một số nhu cầu đọc tổng hợp, nhưng có thể gây duplicate hit nếu hai index cùng lưu bản sao sản phẩm.
+`catalog-demo-all` is added whenever a matching index is created from the template. If both `catalog-demo-000001` and `catalog-demo-000002` are created, this alias can point to **both indices**. That works for some aggregate read needs, yet it can return duplicate hits if both indices hold copies of the same products.
 
-Với chiến lược reindex và chuyển phiên bản, thường cần **alias đọc hiện hành** riêng, ví dụ `catalog-demo-current`, và chuyển nó có kiểm soát qua `/_aliases` sau khi index mới đã sẵn sàng. Nếu alias trỏ nhiều index và ứng dụng muốn ghi qua alias, phải thiết kế `is_write_index` phù hợp; không mặc định một alias đa index cho phép ghi an toàn.
+For reindex and version-switching workflows, you typically need a separate **current read alias**, such as `catalog-demo-current`, switched cleanly via `/_aliases` once the new index is ready. If an alias points to multiple indices and the app writes through it, design `is_write_index` properly; never assume a multi-index alias permits safe writes.
 
-## 5. Hai cấp thứ tự ưu tiên: chọn index template và hợp nhất component
+## 5. Two Levels of Precedence: Selecting the Index Template and Merging Components
 
-Đây là phần quan trọng nhất của bài học. Có **hai bài toán độc lập**:
+This is the core of the lesson. There are **two independent steps**:
 
-1. Chọn **một composable index template thắng** trong số những template có `index_patterns` khớp tên index. Quy tắc quyết định chính là `priority`.
-2. Trong template thắng, **ghép các component được tham chiếu** rồi áp dụng cấu hình tại `template` của index template và cấu hình tường minh trong request tạo index.
+1. Pick **one winning composable index template** among those whose `index_patterns` match the index name. The primary rule is `priority`.
+2. Within the winning template, **merge the referenced components** and then apply the index template's own `template` block and explicit create-index request settings.
 
-### 5.1. Khi nhiều composable index template cùng khớp
+### 5.1. When Multiple Composable Index Templates Match
 
-Giả sử cluster có:
+Suppose the cluster has:
 
-| Index template | `index_patterns` | `priority` |
+| Index Template | `index_patterns` | `priority` |
 |---|---|---:|
 | `it_catalog_general` | `catalog-*` | 100 |
 | `it_catalog_demo` | `catalog-demo-*` | 300 |
 | `it_catalog_demo_2026` | `catalog-demo-2026-*` | 501 |
 
-Khi tạo `catalog-demo-2026-000001`, **cả ba mẫu đều khớp**, nhưng `it_catalog_demo_2026` thắng vì có priority lớn nhất.
+When creating `catalog-demo-2026-000001`, **all three patterns match**, yet `it_catalog_demo_2026` wins because it has the highest priority.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- **Template thấp priority không tự trộn vào template thắng.** Nếu cần cấu hình chung, hãy tách chúng thành component template và tham chiếu từ các index template liên quan.
-- **Độ dài hoặc độ đặc hiệu của pattern không tự quyết định thắng thua.** Một pattern rộng hơn vẫn có thể thắng nếu priority cao hơn.
-- **Component template không có priority dùng để cạnh tranh pattern.** Thứ tự của component do `composed_of` quyết định sau khi đã chọn index template.
-- Nếu không khai báo `priority`, index template dùng giá trị mặc định tương ứng của Elasticsearch (thường là `0`).
-- Các composable index template có mẫu chồng lấn và cùng priority có thể bị Elasticsearch từ chối để tránh chọn template mơ hồ. Nên thiết kế mức priority khác nhau và kiểm tra bằng API mô phỏng.
+- **Lower-priority templates do not merge into the winning template.** To share configuration, extract shared parts into component templates and reference them from each relevant index template.
+- **Pattern length or specificity does not decide the winner.** A broader pattern still wins if its priority is higher.
+- **Component templates do not have `priority` for pattern competition.** Component ordering is governed by `composed_of` after the index template has been chosen.
+- If `priority` is omitted, an index template uses Elasticsearch's default (typically `0`).
+- Composable index templates with overlapping patterns and equal priority may be rejected by Elasticsearch to prevent ambiguous selection. Assign distinct priority tiers and test with the simulation API.
 
 ~~~mermaid
 flowchart TD
-    N["Tạo index catalog-demo-2026-000001"] --> F["Tìm composable templates có pattern khớp"]
-    F --> C{"Có nhiều template?"}
-    C -- Không --> W["Dùng template khớp"]
-    C -- Có --> P["Chọn template có priority cao nhất"]
+    N["Create index catalog-demo-2026-000001"] --> F["Find composable templates with matching patterns"]
+    F --> C{"Multiple templates?"}
+    C -- No --> W["Use matching template"]
+    C -- Yes --> P["Select highest-priority template"]
     P --> W
-    W --> M["Merge component templates trong composed_of"]
-    M --> O["Áp dụng settings/mappings/aliases từ index template"]
-    O --> E["Áp dụng cấu hình tường minh trong create-index request"]
-    E --> I["Tạo concrete index"]
+    W --> M["Merge component templates in composed_of"]
+    M --> O["Apply settings/mappings/aliases from index template"]
+    O --> E["Apply explicit config from create-index request"]
+    E --> I["Create concrete index"]
 ~~~
 
-Trình tự trên mô tả các tầng cấu hình. Nếu không có composable template khớp, Elasticsearch mới xét các cơ chế còn lại phù hợp (bao gồm legacy template nếu còn dùng và các mặc định), chứ không có bước “ghép mọi composable template đang khớp”.
+This sequence describes the configuration layers. Only when no composable template matches does Elasticsearch fall back to other applicable mechanisms (such as legacy templates if used and defaults)—there is no step that "merges all matching composable templates."
 
-### 5.2. Thứ tự ghi đè cấu hình khi đã chọn template
+### 5.2. Override Order Once a Template Is Selected
 
-Hãy xét cùng một key `index.refresh_interval` được khai báo ở nhiều nơi.
+Consider the same `index.refresh_interval` key declared across multiple layers:
 
-| Nguồn | Giá trị trong ví dụ | Thứ tự xét |
+| Source | Value in Example | Evaluation Order |
 |---|---|---|
-| Component thứ nhất | `5s` | Mức component |
-| Component thứ hai, đứng sau trong `composed_of` | `10s` | Có thể ghi đè cấu hình trùng của component trước |
-| `template.settings` của composable index template | `2s` | Ghi đè cấu hình trùng từ component |
-| Settings được nêu trực tiếp khi `PUT /{index}` | `7s` | Ghi đè thiết lập template tương ứng cho index vừa tạo |
+| First component | `5s` | Component level |
+| Second component, later in `composed_of` | `10s` | Can override colliding keys from earlier components |
+| `template.settings` on composable index template | `2s` | Overrides colliding keys from components |
+| Settings explicitly passed in `PUT /{index}` | `7s` | Overrides template setting for the newly created index |
 
-Tóm lại, trong các cấu hình tương ứng: **component sau > component trước; index template > component; create-index request > index template**.
+In summary, for corresponding settings: **later component > earlier component; index template > component; create-index request > index template**.
 
-Tuy nhiên, không nên nghĩ Elasticsearch “lấy nguyên một JSON rồi ghi đè toàn bộ” theo cùng cách ở mọi nhánh: việc hợp nhất settings, mappings và aliases có quy tắc cụ thể; **mapping xung đột kiểu field** hoặc analyzer không hợp lệ có thể khiến mô phỏng/tạo index lỗi. Luôn kiểm tra kết quả sau khi merge.
+However, do not think Elasticsearch simply "replaces an entire JSON tree identically" across every branch: merging settings, mappings, and aliases follows specific rules; **incompatible field type conflicts** or invalid analyzers can cause simulation/index creation to fail. Always inspect the merged output.
 
-Ví dụ khi mapping chung khai báo `price_cents` là `long`, đừng tùy tiện khai báo lại thành `keyword` ở tầng cao hơn. Việc tạo index có thể bị từ chối hoặc cho ra cấu trúc không tương thích với range/aggregation của ứng dụng.
+For example, if a shared mapping defines `price_cents` as `long`, do not casually redeclare it as `keyword` at a higher layer. Index creation may be rejected or yield a structure incompatible with your application's range queries and aggregations.
 
-### 5.3. Composable template và cấu hình tích hợp của Elasticsearch
+### 5.3. Composable Templates and Built-In Elasticsearch Templates
 
-Một cluster có thể đã có template tích hợp cho các namespace như `logs-*-*`, `metrics-*-*` và các chức năng khác; Fleet/Integrations có thể bổ sung template. Một số phiên bản sử dụng priority thường thấy như **100** cho template tích hợp và **tới 200** cho template do Fleet quản lý. Các giá trị và mẫu chính xác cần kiểm tra trong cluster/phiên bản đang chạy.
+A cluster may include built-in templates for namespaces such as `logs-*-*`, `metrics-*-*`, and other features; Fleet/Integrations can also install templates. Some versions commonly use priority **100** for built-in templates and **up to 200** for Fleet-managed templates. Exact values and patterns should be verified on your running cluster/version.
 
-Khi tự tạo template:
+When creating your own templates:
 
-- Dùng namespace rõ ràng thuộc quyền quản lý của ứng dụng, chẳng hạn `catalog-demo-*`, để giảm nguy cơ trùng pattern.
-- **Nếu cố ý muốn thay thế template tích hợp**, có thể cần priority cao hơn (ví dụ trên 500 trong các hướng dẫn Elastic có liên quan), nhưng phải hiểu hệ quả với integration và data stream.
-- **Nếu muốn hệ thống tích hợp thắng**, để priority riêng thấp hơn các template đó và xác minh bằng mô phỏng; không suy đoán chỉ từ tên.
-- Không vô hiệu hóa toàn bộ template tích hợp để “giải quyết” một xung đột đơn lẻ.
+- Use clear application-owned namespaces, such as `catalog-demo-*`, to reduce pattern overlap.
+- **If intentionally overriding built-in templates**, higher priority (e.g., above 500 in relevant Elastic guides) may be needed, while understanding the impact on integrations and data streams.
+- **If built-in systems should win**, keep your custom priority lower than theirs and verify via simulation rather than guessing from names.
+- Never disable all built-in templates just to "fix" a single conflict.
 
-`priority: 501` trong bài lab phù hợp vì namespace `catalog-demo-*` được dành riêng. Trên hệ thống thật, hãy xem danh sách template trước khi quyết định mức ưu tiên.
+`priority: 501` in this lab works well because `catalog-demo-*` is a dedicated namespace. On real clusters, list existing templates before picking priorities.
 
-## 6. Lab thực hành: component → index template → concrete index
+## 6. Hands-on Lab: Component → Index Template → Concrete Index
 
-**Điều kiện:** Elasticsearch có quyền quản lý template và tạo index; dùng Kibana Dev Tools hoặc REST client có HTTPS/xác thực phù hợp. Tên `catalog-demo-*` được chọn cho lab. Thực hiện trên môi trường phát triển để không ghi đè template hoặc alias của nghiệp vụ thật.
+**Prerequisites:** Elasticsearch with privileges to manage templates and create indices; Kibana Dev Tools or a REST client with appropriate HTTPS/auth. `catalog-demo-*` is reserved for this lab. Run in a development environment to avoid overwriting production templates or aliases.
 
-### Bước 1 — Tạo hai component template
+### Step 1 — Create Two Component Templates
 
-Chạy hai yêu cầu `PUT /_component_template/ct_catalog_analysis_v1` và `PUT /_component_template/ct_catalog_fields_v1` từ mục 3.
+Run both `PUT /_component_template/ct_catalog_analysis_v1` and `PUT /_component_template/ct_catalog_fields_v1` from Section 3.
 
-Kiểm tra nội dung:
+Inspect their contents:
 
 ~~~http
 GET /_component_template/ct_catalog_analysis_v1
 GET /_component_template/ct_catalog_fields_v1
 ~~~
 
-Xác nhận tên analyzer trong mapping `title` trùng tên đã được định nghĩa ở component analysis.
+Confirm the analyzer name in `title`'s mapping matches the name defined in the analysis component.
 
-### Bước 2 — Thêm template priority thấp để quan sát xung đột
+### Step 2 — Add a Lower-Priority Template to Observe Overlap
 
 ~~~http
 PUT /_index_template/it_catalog_demo_fallback_v1
@@ -330,33 +330,33 @@ PUT /_index_template/it_catalog_demo_fallback_v1
 }
 ~~~
 
-Template này có cùng `index_patterns` với template chính nhưng priority thấp hơn. Sau đó tạo `it_catalog_demo_main_v1` từ mục 4 (priority **501**), để cấu hình chính có quyền thắng.
+This template shares `index_patterns` with the main template but has lower priority. Next, create `it_catalog_demo_main_v1` from Section 4 (priority **501**) so the main configuration wins.
 
-Vì Elasticsearch ngăn các trường hợp xung đột mơ hồ, đừng tạo hai template chồng lấn pattern mà có cùng priority chỉ để thử; nếu request bị từ chối, đó là cơ chế bảo vệ cấu hình.
+Because Elasticsearch blocks ambiguous overlaps, do not try creating two overlapping templates with the exact same priority just to test; if the request is rejected, that is the configuration safeguard working.
 
-### Bước 3 — Mô phỏng template được áp dụng trước khi tạo index
+### Step 3 — Simulate the Effective Template Before Creating an Index
 
 ~~~http
 POST /_index_template/_simulate_index/catalog-demo-000001
 ~~~
 
-Simulation mô phỏng kết quả cấu hình cho tên index dự kiến. Quan sát:
+Simulation previews the resolved configuration for the target index name. Observe:
 
-- Index template thắng có đúng là `it_catalog_demo_main_v1` theo mức priority hay không?
-- Mapping kết quả có `title` kiểu `text` với analyzer `catalog_text_v1`, `sku`/`category` kiểu `keyword` và `price_cents` kiểu `long` không?
-- Settings kết quả có `index.refresh_interval` tương ứng **2s**, do template chính ghi đè component `10s` không?
-- Alias `catalog-demo-all` có được đưa vào cấu hình mô phỏng không?
-- Nếu response cung cấp danh sách template chồng lấn, liệu có pattern từ template tích hợp hay dự án khác cùng khớp không?
+- Did `it_catalog_demo_main_v1` win based on priority?
+- Does the resulting mapping have `title` as `text` with analyzer `catalog_text_v1`, `sku`/`category` as `keyword`, and `price_cents` as `long`?
+- Do the resulting settings show `index.refresh_interval` as **2s**, since the main template overrides the component's `10s`?
+- Does `catalog-demo-all` appear in the simulated aliases?
+- If the response lists overlapping templates, do any built-in or other project patterns also match?
 
-Có thể mô phỏng trực tiếp một template theo tên để kiểm tra cách ghép component:
+You can also simulate a specific template by name to verify component merging:
 
 ~~~http
 POST /_index_template/_simulate/it_catalog_demo_main_v1
 ~~~
 
-**Simulation chỉ kiểm tra khả năng phân giải cấu hình.** Nó không tạo index, không chuyển dữ liệu và không chứng minh rằng truy vấn ứng dụng sẽ có relevance/latency mong muốn. Sau khi tạo index thật, vẫn phải kiểm tra `_settings` và `_mapping`.
+**Simulation checks only configuration resolution.** It does not create an index, migrate data, or prove application queries will achieve desired relevance/latency. After creating the real index, still inspect `_settings` and `_mapping`.
 
-### Bước 4 — Tạo index thật và quan sát cấu hình hiệu lực
+### Step 4 — Create a Real Index and Inspect Effective Configuration
 
 ~~~http
 PUT /catalog-demo-000001
@@ -366,9 +366,9 @@ GET /catalog-demo-000001/_settings?flat_settings=true
 GET /_alias/catalog-demo-all
 ~~~
 
-Index này được tạo từ template chính nếu không có thay đổi ngoài lab. Cần nhìn thấy mapping đã ghép và refresh interval `2s`; alias chung trỏ tới `catalog-demo-000001`.
+This index is created from the main template if no external changes exist. You should see the merged mapping, a `2s` refresh interval, and the shared alias pointing to `catalog-demo-000001`.
 
-Tạo dữ liệu:
+Index sample data:
 
 ~~~http
 PUT /catalog-demo-000001/_doc/SKU-001?refresh=wait_for
@@ -401,9 +401,9 @@ GET /catalog-demo-000001/_search
 }
 ~~~
 
-Với `refresh=wait_for`, request ghi chờ một refresh phù hợp để thay đổi có thể nhìn thấy với search. Trong workload thật, cần cân nhắc throughput và chính sách refresh; không ép refresh trên mọi document theo mặc định.
+With `refresh=wait_for`, the write request waits for an appropriate refresh so changes become visible to search. In real workloads, weigh throughput and refresh policies; avoid forcing refresh on every document by default.
 
-Để nhìn cách analyzer xử lý chuỗi, dùng:
+To see how the analyzer tokenizes a string:
 
 ~~~http
 POST /catalog-demo-000001/_analyze
@@ -413,9 +413,9 @@ POST /catalog-demo-000001/_analyze
 }
 ~~~
 
-Như vậy, component template ảnh hưởng thực tế đến cách token được tạo, sau đó ảnh hưởng `match`, relevance scoring và kết quả tìm kiếm.
+Thus, component templates directly affect token generation, which in turn affects `match`, relevance scoring, and search results.
 
-### Bước 5 — Chứng minh create-index request có quyền ghi đè
+### Step 5 — Prove Create-Index Requests Can Override
 
 ~~~http
 PUT /catalog-demo-000002
@@ -430,13 +430,13 @@ GET /catalog-demo-000002/_mapping
 GET /_alias/catalog-demo-all
 ~~~
 
-Kỳ vọng `catalog-demo-000002` vẫn nhận mapping chung và alias từ template, nhưng `index.refresh_interval` là **7s** vì được chỉ định ngay khi tạo index. Điều này chứng minh create-index request có thể ghi đè một thiết lập của template.
+Expect `catalog-demo-000002` to still receive the shared mappings and alias from the template, while `index.refresh_interval` becomes **7s** because it was specified directly on index creation. This proves a create-index request can override a template setting.
 
-Đến đây alias `catalog-demo-all` trỏ hai index. Chỉ nên dùng để đọc khi ứng dụng thực sự muốn kết hợp cả hai. Nếu index mới chứa cùng sản phẩm với index cũ sau reindex, query alias chung có thể trả trùng bản ghi, vì Elasticsearch không tự deduplicate bằng `sku` trên các index.
+At this point `catalog-demo-all` points to two indices. Only use it for reading when the application genuinely wants both combined. If the new index holds the same products as the old index after reindexing, querying the shared alias can return duplicate hits because Elasticsearch does not deduplicate by `sku` across indices.
 
-### Bước 6 — Dùng alias riêng để chuyển từ index cũ sang mới
+### Step 6 — Use a Separate Alias to Switch from Old to New Index
 
-Đầu tiên, tạo alias đọc cho bản đang phục vụ:
+First, create the read alias for the active index:
 
 ~~~http
 POST /_aliases
@@ -452,7 +452,7 @@ POST /_aliases
 }
 ~~~
 
-Sau khi đã tái lập chỉ mục/đồng bộ vào `catalog-demo-000002`, xác nhận mapping, số lượng dữ liệu, chất lượng kết quả và quyền truy cập, chuyển alias trong **một request**:
+After reindexing/syncing into `catalog-demo-000002` and verifying mappings, record counts, result quality, and permissions, switch the alias in **one request**:
 
 ~~~http
 POST /_aliases
@@ -476,13 +476,13 @@ POST /_aliases
 GET /_alias/catalog-demo-current
 ~~~
 
-Thay đổi alias trong một thao tác giúp tránh khoảng trống định tuyến giữa việc gỡ và thêm alias. Nhưng **alias switch không sao chép document**, không tự đồng bộ các cập nhật phát sinh trong lúc reindex và không chứng minh chất lượng tìm kiếm. Đội triển khai phải có kế hoạch dữ liệu đồng bộ và rollback.
+Updating aliases in one operation avoids a routing gap between removing and adding. However, **an alias switch does not copy documents**, does not sync updates occurring during reindexing, and does not prove search quality. Teams must have a data synchronization and rollback plan.
 
-Nếu ứng dụng ghi qua alias, cần xác định có đúng **một write index**. Khi alias có nhiều index, sử dụng `is_write_index` theo thiết kế; không cho nhiều writer dựa vào alias đọc chung mà thiếu quy tắc ghi.
+If the application writes through an alias, ensure there is **exactly one write index**. When an alias spans multiple indices, use `is_write_index` as designed; never let multiple writers rely on a shared read alias without explicit write rules.
 
-### Bước 7 — Dọn tài nguyên trong môi trường lab
+### Step 7 — Clean Up Lab Resources
 
-Chỉ xóa các tài nguyên `catalog-demo-*` được tạo cho bài lab và xác minh không có dữ liệu thật trước khi chạy:
+Delete only the `catalog-demo-*` resources created for this lab after confirming no real data is present:
 
 ~~~http
 DELETE /catalog-demo-000001
@@ -495,56 +495,56 @@ DELETE /_component_template/ct_catalog_fields_v1
 DELETE /_component_template/ct_catalog_analysis_v1
 ~~~
 
-Alias gắn với index sẽ mất khi index tương ứng bị xóa. Nếu bạn dùng chung tên template/component với môi trường khác, không áp dụng bước dọn tài nguyên này mà cần xác minh chủ sở hữu trước.
+Aliases attached to an index disappear when that index is deleted. If you share template/component names with another environment, skip this cleanup or verify ownership first.
 
-## 7. Thay đổi template và triển khai index phiên bản mới
+## 7. Updating Templates and Rolling Out a New Index Version
 
-Một điều cần nắm chắc: **template được áp dụng lúc tạo index, không phải một chính sách liên tục ép mọi index cũ cập nhật mapping**.
+One crucial fact to grasp: **templates apply at index creation time; they are not a continuous policy forcing old indices to rewrite mappings**.
 
-Giả sử `catalog-demo-000001` đang dùng analyzer v1. Bạn muốn thay tokenizer hoặc thêm multi-field mới:
+Suppose `catalog-demo-000001` currently uses analyzer v1. You want to swap the tokenizer or add a new multi-field:
 
-1. Tạo `ct_catalog_analysis_v2`, `ct_catalog_fields_v2` nếu có thay đổi để giữ cấu hình v1 có thể kiểm tra và rollback.
-2. Cập nhật composable index template hoặc tạo phiên bản template phù hợp để các index tiếp theo tham chiếu component v2. Kiểm soát pattern và priority tránh trùng xung đột.
-3. Chạy `_simulate_index` với **tên index mới** trước khi tạo.
-4. Tạo index `catalog-demo-000003` với cấu hình mới; xác minh settings, mappings, analyzer.
-5. Nạp dữ liệu bằng reindex hoặc tiến trình đồng bộ từ nguồn. Theo dõi lỗi Bulk API ở từng item, lag đồng bộ và giới hạn tài nguyên.
-6. Đánh giá query mẫu về exact match, full-text, BM25, aggregation, vector search nếu có, phân trang và quyền truy cập.
-7. Chuyển alias đọc và write alias theo kế hoạch, có rollback khi kết quả không đạt; chỉ loại bỏ index cũ sau thời gian theo dõi và khả năng khôi phục phù hợp.
+1. Create `ct_catalog_analysis_v2` and `ct_catalog_fields_v2` for changes so v1 remains intact for auditing and rollback.
+2. Update the composable index template or create a new template version so subsequent indices reference v2 components. Control patterns and priorities to avoid conflicts.
+3. Run `_simulate_index` against the **new index name** before creating it.
+4. Create `catalog-demo-000003` with the new configuration; verify settings, mappings, and analyzers.
+5. Populate data via reindex or source synchronization. Track per-item Bulk API errors, sync lag, and resource limits.
+6. Evaluate sample queries for exact match, full-text, BM25, aggregations, vector search (if used), pagination, and permissions.
+7. Switch read and write aliases as planned, with rollback ready if quality falls short; remove the old index only after a monitoring window and confirmed recovery capability.
 
 ~~~mermaid
 sequenceDiagram
-    participant DEV as Người triển khai
+    participant DEV as Deployer
     participant TM as Templates
     participant ES as Elasticsearch
     participant APP as Java / Spring Search API
-    DEV->>TM: Tạo components v2 và index template
+    DEV->>TM: Create v2 components and index template
     DEV->>ES: _simulate_index(catalog-demo-000003)
-    ES-->>DEV: Mapping/settings/aliases dự kiến
-    DEV->>ES: Tạo index v3, reindex và đối soát dữ liệu
-    DEV->>ES: _aliases: remove cũ + add mới
+    ES-->>DEV: Expected mapping/settings/aliases
+    DEV->>ES: Create v3 index, reindex, and reconcile data
+    DEV->>ES: _aliases: remove old + add new
     APP->>ES: Query alias catalog-demo-current
-    ES-->>APP: Trả kết quả từ index mới
+    ES-->>APP: Return results from new index
 ~~~
 
-### Những thay đổi nào cần reindex?
+### Which Changes Require Reindexing?
 
-Một số cấu hình index có thể cập nhật trên index hiện hữu, một số chỉ thay được khi tạo index, và những thay đổi mapping quan trọng (như **đổi kiểu field**, thay analyzer index-time cho field đã tồn tại) thường yêu cầu **index mới và reindex**. Cần tra khả năng cập nhật của setting cụ thể trong phiên bản Elasticsearch đang dùng.
+Some index settings can be updated on an existing index, some can only be set at creation, and major mapping changes (such as **changing a field type** or altering an index-time analyzer for an existing field) typically require a **new index and reindex**. Check the updatability rules for each specific setting in your Elasticsearch version.
 
-Đừng sửa một component template rồi kỳ vọng `_search` trên index cũ tự trả kết quả theo analyzer mới. Kiểm tra bằng `GET /{index}/_mapping`, `GET /{index}/_settings` và `_analyze` trên index cụ thể.
+Do not edit a component template and expect `_search` on an old index to suddenly return results using the new analyzer. Verify with `GET /{index}/_mapping`, `GET /{index}/_settings`, and `_analyze` on the concrete index.
 
-### Version và _meta chỉ là metadata quản lý
+### `version` and `_meta` Are Only Management Metadata
 
-`version: 2` không tự kích hoạt migration, reindex, alias switch hay nâng cấp Elasticsearch. `_meta` cũng không biến template thành quy tắc phân quyền. Nhóm phát triển phải tự quy định:
+`version: 2` does not automatically trigger migrations, reindexing, alias switches, or Elasticsearch upgrades. `_meta` does not turn a template into an access-control rule either. Teams must establish their own conventions for:
 
-- Ai sở hữu từng template và thành phần.
-- Quy tắc tên/phiên bản để không ghi đè nhầm cấu hình đang được dùng.
-- Quy trình duyệt thay đổi mapping, analyzer, shard count và ILM.
-- Cách so sánh kết quả simulation giữa môi trường dev, staging, production.
-- Phương án rollback alias và phục hồi dữ liệu khi rollout lỗi.
+- Who owns each template and component.
+- Naming/versioning rules so active configurations are not overwritten accidentally.
+- Review workflows for mapping, analyzer, shard count, and ILM changes.
+- Comparing simulation outputs across dev, staging, and production.
+- Alias rollback and data recovery procedures if a rollout fails.
 
-## 8. Tương tác với data stream và vòng đời dữ liệu
+## 8. Interaction with Data Streams and Data Lifecycle
 
-Composable index template không chỉ phục vụ concrete index thông thường. Với bài toán dạng log, metric và dữ liệu chuỗi thời gian, template có thể khai báo:
+Composable index templates are not limited to regular concrete indices. For logs, metrics, and time-series workloads, a template can declare:
 
 ~~~json
 {
@@ -555,109 +555,109 @@ Composable index template không chỉ phục vụ concrete index thông thườ
 }
 ~~~
 
-Đây là **cấu trúc minh họa**, yêu cầu component `ct_logs_fields_v1` tồn tại, các field bắt buộc phù hợp với data stream (đặc biệt timestamp) và cấu hình vận hành được kiểm tra theo phiên bản trước khi sử dụng. Nếu template có `data_stream`, cơ chế tạo/ghi backing index khác với tạo concrete index thông thường.
+This is an **illustrative structure**; it requires `ct_logs_fields_v1` to exist, required data stream fields (especially timestamp) to be valid, and operational settings to be checked against your version before use. When a template includes `data_stream`, backing index creation and writes behave differently from regular concrete indices.
 
-Khi thiết kế index theo thời gian, cần phân biệt:
+When designing time-based indices, distinguish:
 
-- **Index template:** quy định cấu hình khi index/backing index mới được tạo.
-- **Index lifecycle management (ILM)** hoặc cơ chế vòng đời tương ứng: quản lý rollover, tier, retention và xóa index theo chính sách được cấu hình.
-- **Alias:** tên tham chiếu logic đến index; có thể hỗ trợ mô hình rollover của index thông thường.
-- **Data stream:** abstraction quản lý chuỗi backing indices cho dữ liệu phù hợp; có cơ chế ghi và rollover riêng.
+- **Index template:** defines configuration applied when a new index or backing index is created.
+- **Index lifecycle management (ILM)** or equivalent lifecycle mechanism: manages rollover, tiers, retention, and index deletion per configured policy.
+- **Alias:** logical reference name to indices; can support rollover patterns for regular indices.
+- **Data stream:** abstraction managing backing index sequences for append-only data; has its own write and rollover mechanics.
 
-Không đồng nhất `priority` của template với độ ưu tiên index lifecycle hay thứ tự shard allocation. Đây là các cơ chế quản trị khác nhau.
+Do not conflate template `priority` with index lifecycle priority or shard allocation order. These are separate administrative mechanisms.
 
-## 9. Lỗi phổ biến và cách chẩn đoán
+## 9. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| Tạo index mới nhưng không có mapping mong muốn | Tên index không khớp pattern, template khác thắng, thiếu component | `_simulate_index`, kiểm tra `index_patterns` và `priority` |
-| Analyzer không tồn tại | Component mappings tham chiếu analyzer chưa được ghép | Kiểm tra `composed_of`, settings analysis trong simulation |
-| API từ chối thêm template | Chồng lấn pattern với template cùng priority hoặc nội dung không hợp lệ | Xem error response, điều chỉnh pattern/priority và mô phỏng |
-| Cấu hình component bị “mất” | Index template hoặc create-index request ghi đè key tương ứng | So cấu hình ở từng tầng, đọc index settings thật |
-| Sửa template nhưng index cũ không đổi | Template chỉ áp dụng cho lần tạo index mới | Lập kế hoạch update setting hợp lệ hoặc index mới + reindex |
-| Alias trả trùng sản phẩm | Alias trỏ đồng thời index cũ và mới cùng chứa document | Dùng alias phiên bản hiện hành thay vì alias đọc tất cả |
-| Ghi qua alias báo lỗi | Alias trỏ nhiều index nhưng thiếu hoặc có cấu hình write index không phù hợp | Thiết kế `is_write_index` và xác minh đích ghi |
-| Index mới có shard không như mong muốn | Settings bị override hoặc quy tắc tạo index khác | Kiểm tra request tạo index và `_settings` |
-| Khi triển khai data stream, index mới không đúng cấu hình | Template data stream/priority/pattern bị cạnh tranh | Mô phỏng đúng tên, kiểm tra data stream template và integration |
-| Alias đã chuyển nhưng search rỗng | Chưa reindex hoặc chưa refresh, sai filter/routing, lỗi đồng bộ | Kiểm tra count, mapping, query, indexing lag và shard health |
+| New index lacks expected mappings | Index name missed pattern, another template won, missing component | `_simulate_index`, inspect `index_patterns` and `priority` |
+| Analyzer does not exist | Mapping component references an analyzer not included in composition | Check `composed_of` and analysis settings in simulation |
+| API rejects adding template | Pattern overlap with another template at equal priority, or invalid body | Read error response, adjust pattern/priority, and simulate |
+| Component setting "disappeared" | Index template or create-index request overrode the key | Compare config at each layer; read actual index settings |
+| Edited template, but old index unchanged | Template applies only when creating new indices | Plan valid in-place setting updates or new index + reindex |
+| Alias returns duplicate products | Alias points to both old and new indices holding the same documents | Use a current-version alias rather than an all-indices read alias |
+| Writing via alias fails | Alias points to multiple indices with missing or invalid write index config | Design `is_write_index` and verify the write target |
+| New index has unexpected shard count | Settings overridden or different creation rule applied | Check create-index request and `_settings` |
+| Data stream new index gets wrong config | Competing data stream template/priority/pattern | Simulate exact name; check data stream templates and integrations |
+| Alias switched, yet search is empty | Not reindexed or not refreshed yet, wrong filter/routing, sync failure | Check counts, mappings, queries, indexing lag, and shard health |
 
-### Quy trình kiểm tra từng bước
+### Step-by-Step Verification Checklist
 
-Đối với một index chuẩn bị tạo, nên đi theo thứ tự:
+For any index about to be created, follow this sequence:
 
-1. **Tên index:** mẫu tên có đúng namespace dự kiến và không trùng pattern ngoài ý muốn?
-2. **Template thắng:** `_simulate_index` trả về cấu hình tổng hợp như thiết kế chưa?
-3. **Component:** tên và thứ tự `composed_of` có đúng; analyzer, mappings, aliases có được ghép đầy đủ?
-4. **Override:** settings/mappings tại tầng index template hoặc create-index request có vô tình ghi đè?
-5. **Index thật:** `_mapping`, `_settings`, `_alias` sau khi tạo có khớp simulation không?
-6. **Chức năng:** test truy vấn full-text, filter, sort, aggregation và các case tiếng Việt thực tế.
-7. **Vận hành:** health shard, khả năng phục hồi replica, dung lượng, refresh/merge và chính sách backup có phù hợp?
+1. **Index name:** does the name match the intended namespace without unintended pattern collisions?
+2. **Winning template:** does `_simulate_index` return the expected merged configuration?
+3. **Components:** are `composed_of` names and order right; are analyzers, mappings, and aliases all composed?
+4. **Overrides:** did settings/mappings on the index template or create-index request accidentally override something?
+5. **Concrete index:** do `_mapping`, `_settings`, and `_alias` after creation match the simulation?
+6. **Functionality:** test full-text, filter, sort, aggregation, and real Vietnamese queries.
+7. **Operations:** are shard health, replica recovery, storage, refresh/merge behavior, and backup policies suitable?
 
-Nếu một query chậm hoặc điểm BM25 sai, **template không phải bằng chứng đầy đủ**. Cần xem mapping/analyzer của concrete index, dữ liệu thực, Query DSL, shard/segment và số liệu profiling.
+If a query is slow or BM25 scoring looks wrong, **the template is not sufficient proof**. Inspect the concrete index's mapping/analyzers, actual documents, Query DSL, shards/segments, and profiling metrics.
 
-## 10. Quy tắc thiết kế cho dự án thật
+## 10. Design Rules for Production Projects
 
-### Phân tách trách nhiệm cấu hình
+### Separating Configuration Responsibilities
 
-Nên gom những phần có thể dùng chung lâu dài thành component theo trách nhiệm:
+Group long-lived reusable parts into components by responsibility:
 
-| Component mẫu | Nội dung | Khi thay đổi |
+| Sample Component | Contents | When Changed |
 |---|---|---|
-| `ct_analysis_v1` | Analyzer, normalizer, token filter | Thử `_analyze`, đánh giá tác động đến relevance |
-| `ct_fields_v1` | Mappings cho ID, text, keyword, numeric, date, vector | Kiểm tra tương thích với API và khả năng reindex |
-| `ct_common_settings_v1` | Settings chung có chủ đích, không gắn chặt một môi trường | Kiểm tra tác động đến search/indexing |
-| `ct_common_aliases_v1` | Alias thật sự dùng chung, nếu cần | Kiểm tra alias đa index và đích ghi |
-| `it_products_v1` | Patterns, priority, composed_of và override theo use case | Kiểm tra simulation, rollout và rollback |
+| `ct_analysis_v1` | Analyzers, normalizers, token filters | Test with `_analyze`; evaluate impact on relevance |
+| `ct_fields_v1` | Mappings for ID, text, keyword, numeric, date, vector | Verify API compatibility and reindexing needs |
+| `ct_common_settings_v1` | Deliberate shared settings, not tightly coupled to one environment | Evaluate search/indexing impact |
+| `ct_common_aliases_v1` | Truly shared aliases, if needed | Check multi-index aliases and write targets |
+| `it_products_v1` | Patterns, priority, `composed_of`, and use-case overrides | Verify simulation, rollout, and rollback |
 
-Không nên phân mảnh thành quá nhiều component chỉ để tăng số lượng file, cũng không nên đặt mọi trường hợp vào một template toàn cục có `index_patterns: ["*"]`. Tính tái sử dụng phải cân bằng với khả năng kiểm tra, quyền sở hữu và mức ảnh hưởng khi thay đổi.
+Do not fragment into dozens of tiny components just to multiply files, nor dump everything into one global template with `index_patterns: ["*"]`. Balance reusability with auditability, ownership, and blast radius.
 
-### Phân quyền và kiểm soát thay đổi
+### Access Control and Change Governance
 
-Template có thể thay đổi mapping, analyzer, alias và cách dữ liệu được lưu trữ; người có quyền ghi template có thể ảnh hưởng đến các index được tạo trong tương lai. Cấp quyền quản trị template và tạo index theo vai trò phù hợp; bảo vệ API quản trị bằng TLS/xác thực, lưu lịch sử thay đổi, đánh giá impact trước rollout. Không coi `_meta.owner` là cơ chế bảo mật.
+Templates can alter mappings, analyzers, aliases, and how data is stored; anyone with permission to write templates can affect future indices. Grant template and index-creation privileges according to roles; protect management APIs with TLS/auth, record change history, and review impact before rollout. Never treat `_meta.owner` as a security mechanism.
 
-Các field nhạy cảm phải được kiểm soát từ mô hình dữ liệu, ingest, mapping cho đến Query DSL và quyền truy cập API. Việc tắt index một field hoặc giấu field ở `_source` không thay thế được thiết kế quyền truy cập dữ liệu đầy đủ.
+Sensitive fields must be protected end-to-end across the data model, ingest, mappings, Query DSL, and API permissions. Disabling indexing on a field or hiding it from `_source` does not replace comprehensive data access control.
 
-### Version hóa và khả năng tái lập
+### Versioning and Reproducibility
 
-Lưu bản mô tả template theo phiên bản trong hệ thống quản lý cấu hình của nhóm phát triển, kiểm tra trước khi deploy:
+Store template definitions under version control in the team's configuration repository and review before deploying:
 
-- Component nào được thêm, xóa hoặc đổi tên?
-- Mapping/analyzer nào làm thay đổi kết quả full-text hoặc semantic/vector search?
-- `priority` mới có thắng một namespace mà nhóm khác đang dùng?
-- Thông số shard/replica/refresh có phù hợp quy mô và môi trường?
-- Template mới sẽ tác động đến index sắp rollover/create hay không?
-- Đã có bước mô phỏng, tạo index thử, truy vấn mẫu, giám sát và rollback alias chưa?
+- Which components were added, removed, or renamed?
+- Which mappings/analyzers affect full-text or semantic/vector search results?
+- Could the new `priority` override a namespace used by another team?
+- Do shard/replica/refresh settings fit the scale and environment?
+- Will the updated template affect upcoming rollovers or newly created indices?
+- Have simulation, test index creation, sample queries, monitoring, and alias rollback been prepared?
 
-Không thay template production “để xem thế nào” khi một data stream hoặc pipeline tự động có thể tạo backing index bất cứ lúc nào.
+Never tweak production templates "just to see what happens" when a data stream or automated pipeline might spawn a backing index at any moment.
 
-## 11. Câu hỏi và bài tập tự đánh giá
+## 11. Self-Assessment Questions and Exercises
 
-### Câu hỏi
+### Questions
 
-1. Component template và composable index template khác nhau ở khả năng lựa chọn tên index như thế nào?
-2. Tại sao `composed_of` không làm tất cả component có priority riêng?
-3. Có hai template khớp `products-2026-001` với priority 150 và 300. Template nào thắng? Template còn lại có được ghép tự động không?
-4. Một component định nghĩa `index.refresh_interval=10s`, index template đặt `2s`, create-index request đặt `7s`. Giá trị hiệu lực dự kiến là gì?
-5. Vì sao kiểm tra `_simulate_index` trước `PUT /{index}` lại quan trọng khi cluster có template do Fleet quản lý?
-6. Nếu index `products-000001` đã được tạo, việc thay `ct_products_fields_v1` có tự đổi mapping trong index đó không?
-7. Khi muốn thay analyzer của field `title`, tại sao phải cân nhắc tạo index mới và reindex?
-8. Alias `products-all` trỏ hai index cùng chứa SKU 100. Điều gì có thể xảy ra với `_search`?
-9. Chuyển alias trong một request có đồng nghĩa với việc mọi dữ liệu đã được đồng bộ không?
-10. Vì sao version của template và version Elasticsearch là hai khái niệm riêng?
-11. `priority` có áp dụng trực tiếp cho việc lựa chọn shard hay thời điểm rollover không?
-12. Bạn sẽ kiểm tra những API nào để chứng minh mapping đã được tạo đúng trên index thật?
+1. How do component templates and composable index templates differ in matching index names?
+2. Why doesn't `composed_of` give every component its own independent `priority`?
+3. Two templates match `products-2026-001` with priorities 150 and 300. Which wins? Is the other merged automatically?
+4. A component defines `index.refresh_interval=10s`, the index template sets `2s`, and the create-index request sets `7s`. What is the expected effective value?
+5. Why is checking `_simulate_index` before `PUT /{index}` critical when a cluster has Fleet-managed templates?
+6. If `products-000001` has already been created, does editing `ct_products_fields_v1` automatically update mappings in that index?
+7. When changing the analyzer of the `title` field, why must you consider creating a new index and reindexing?
+8. Alias `products-all` points to two indices that both hold SKU 100. What can happen on `_search`?
+9. Does switching an alias in one request mean all data has been synchronized?
+10. Why are template `version` and Elasticsearch version two separate concepts?
+11. Does `priority` directly govern shard selection or rollover timing?
+12. Which APIs would you inspect to prove mappings were created properly on a concrete index?
 
-### Bài tập thực hành mở rộng
+### Extended Practice Exercise
 
-Hãy thiết kế template cho ứng dụng **Thư viện kỹ thuật** với các index `kb-articles-000001`, `kb-articles-000002` và alias đọc `kb-current`. Dữ liệu gồm `article_id`, `title`, `body`, `tags`, `status`, `published_at`.
+Design templates for a **Technical Library** application with indices `kb-articles-000001`, `kb-articles-000002`, and read alias `kb-current`. Fields include `article_id`, `title`, `body`, `tags`, `status`, and `published_at`.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo ít nhất hai component template: một cho analyzer, một cho mappings; giải thích kiểu field của từng thuộc tính.
-2. Tạo composable index template có `index_patterns`, `composed_of`, `priority`, `version` và `_meta` rõ ràng.
-3. Tạo một index template khác có pattern chồng lấn và priority thấp hơn; dùng `_simulate_index` chứng minh template thắng.
-4. Tạo concrete index, xác nhận mapping/settings và chạy truy vấn `match` cùng `terms` aggregation.
-5. Mô phỏng yêu cầu đổi analyzer sang v2; tạo index v2, nạp dữ liệu mẫu và chuyển alias bằng `/_aliases`.
-6. Viết ngắn gọn kế hoạch rollback khi index v2 có relevance scoring không đạt hoặc dữ liệu đồng bộ thiếu.
+1. Create at least two component templates: one for analyzers and one for mappings; justify each field's type.
+2. Create a composable index template with clear `index_patterns`, `composed_of`, `priority`, `version`, and `_meta`.
+3. Create another index template with an overlapping pattern and lower priority; use `_simulate_index` to prove which template wins.
+4. Create a concrete index, verify mappings/settings, and run a `match` query together with a `terms` aggregation.
+5. Simulate upgrading the analyzer to v2; create index v2, load sample data, and switch the alias via `/_aliases`.
+6. Write a concise rollback plan in case index v2 fails relevance expectations or misses synced data.
 
-**Tiêu chí hoàn thành:** Có thể giải thích và thực hành đúng ba tầng cấu hình — component, composable index template, create-index request — biết `priority` chọn **một** template thắng, biết simulation xác nhận cấu hình dự kiến, và hiểu alias chỉ đổi đường truy cập dữ liệu chứ không tự tạo hay đồng bộ dữ liệu. Các tham số và hành vi cụ thể phải được kiểm chứng trên phiên bản Elasticsearch đang triển khai trước khi đưa vào production.
+**Completion criteria:** You can explain and demonstrate all three configuration layers—components, composable index templates, and create-index requests—know that `priority` selects **one** winning template, know how simulation validates expected configurations, and understand that aliases switch data access paths without copying or syncing data. Exact parameters and behaviors must be verified on your target Elasticsearch version before going to production.

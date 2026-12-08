@@ -1,33 +1,33 @@
-# Đo độ bao phủ kiểm thử bằng JaCoCo Ant Tasks
+# Measuring Test Coverage with JaCoCo Ant Tasks
 
-Độ bao phủ kiểm thử (test coverage) cho biết những phần nào của mã nguồn đã được thực thi khi chạy bộ kiểm thử. Trong Apache Ant, bạn có thể tích hợp **JaCoCo Ant Tasks** để thu thập dữ liệu thực thi, tạo báo cáo HTML/XML và đặt ngưỡng bao phủ cho quy trình build.
+Test coverage indicates which parts of the source code were executed when running a test suite. In Apache Ant, you can integrate **JaCoCo Ant Tasks** to collect execution data, generate HTML/XML/CSV reports, and enforce coverage thresholds in the build process.
 
-JaCoCo không thay thế framework kiểm thử như JUnit. JUnit thực thi các test case và kiểm tra kết quả; JaCoCo quan sát bytecode được chạy trong JVM, ghi dữ liệu bao phủ và tổng hợp dữ liệu thành báo cáo. Ant kết nối các bước này thành một quy trình có thể lặp lại:
+JaCoCo does not replace a testing framework such as JUnit. JUnit runs test cases and checks outcomes; JaCoCo observes bytecode executed inside the JVM, records coverage data, and aggregates that data into reports. Ant connects these steps into a repeatable workflow:
 
 ~~~text
-Biên dịch mã nguồn và test
+Compile source code and tests
           |
           v
-Chạy test trong JVM có JaCoCo agent
+Run tests in a JVM with JaCoCo agent
           |
           v
-Ghi dữ liệu thực thi (.exec)
+Record execution data (.exec)
           |
           v
-Tạo báo cáo HTML / XML / CSV
+Generate HTML / XML / CSV reports
           |
           v
-Kiểm tra ngưỡng bao phủ
+Check coverage thresholds
           |
           v
-Build thành công hoặc thất bại theo quy tắc
+Build succeeds or fails according to rules
 ~~~
 
-## 1. Độ bao phủ kiểm thử là gì?
+## 1. What Is Test Coverage?
 
-Khi chạy test, một số lớp, phương thức, câu lệnh và nhánh điều kiện được thực thi. Độ bao phủ đo phần mã đã được chạy so với tổng phần mã mà công cụ phân tích.
+When tests run, certain classes, methods, statements, and conditional branches are executed. Coverage measures the portion of code executed relative to the total code analyzed by the tool.
 
-Ví dụ một lớp có phương thức:
+Example class with a method:
 
 ~~~java
 public class Discount {
@@ -40,38 +40,38 @@ public class Discount {
 }
 ~~~
 
-Nếu bộ test chỉ gọi phương thức với member = true, nhánh dành cho thành viên được chạy, nhưng nhánh còn lại chưa được chạy. Báo cáo có thể cho thấy dòng hoặc nhánh chưa được bao phủ.
+If the test suite only calls the method with member = true, the member branch is executed, while the remaining branch is not. The report can highlight uncovered lines or branches.
 
-Coverage giúp trả lời các câu hỏi:
+Coverage helps answer questions such as:
 
-- Test đã thực thi bao nhiêu dòng mã?
-- Các nhánh điều kiện đã được kiểm tra đủ chưa?
-- Phương thức hoặc lớp nào chưa được test chạm tới?
-- Sau một thay đổi, mức bao phủ có giảm dưới ngưỡng của dự án không?
+- How many lines of code did the tests execute?
+- Have conditional branches been adequately tested?
+- Which methods or classes have not been touched by tests?
+- After a change, did coverage drop below the project's threshold?
 
-Coverage không chứng minh chương trình đúng. Một dòng có thể được thực thi mà kết quả không được kiểm tra. Vì vậy, cần đọc coverage cùng với chất lượng assertion, thiết kế test và các trường hợp biên.
+Coverage does not prove a program is correct. A line can be executed without its output being asserted. Therefore, read coverage alongside assertion quality, test design, and edge cases.
 
-## 2. JaCoCo và các thành phần chính
+## 2. JaCoCo and Core Components
 
-JaCoCo (Java Code Coverage) là công cụ đo độ bao phủ cho ứng dụng Java. JaCoCo hoạt động với bytecode đã biên dịch và có thể thu thập dữ liệu từ JVM đang chạy test hoặc ứng dụng.
+JaCoCo (Java Code Coverage) is a coverage measurement tool for Java applications. JaCoCo operates on compiled bytecode and can collect data from a JVM running tests or an application.
 
-Trong quy trình Ant, các thành phần thường dùng gồm:
+In an Ant workflow, commonly used components include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JaCoCo Ant JAR | Cung cấp các task JaCoCo cho build file. |
-| jacoco:coverage | Bọc một task có fork JVM cùng JaCoCo Java agent để thu thập dữ liệu. |
-| Execution data (.exec) | Lưu thông tin lớp và các probe đã được thực thi. |
-| jacoco:report | Đọc execution data và class files để tạo báo cáo. |
-| jacoco:check | So sánh coverage với các ngưỡng đã khai báo. |
-| jacoco:merge | Gộp nhiều execution data file thành một file. |
-| jacoco:dump | Lấy execution data từ JaCoCo agent đang chạy ở chế độ TCP server. |
+| JaCoCo Ant JAR | Provides JaCoCo tasks to the build file. |
+| jacoco:coverage | Wraps a task that forks a JVM with the JaCoCo Java agent to collect data. |
+| Execution data (.exec) | Stores class info and which probes were executed. |
+| jacoco:report | Reads execution data and class files to generate reports. |
+| jacoco:check | Compares coverage against declared thresholds. |
+| jacoco:merge | Merges multiple execution data files into a single file. |
+| jacoco:dump | Fetches execution data from a JaCoCo agent running in TCP server mode. |
 
-Trong phần lớn build dự án, ba task quan trọng nhất là coverage, report và check.
+In most project builds, the three most important tasks are coverage, report, and check.
 
-### 2.1. Cài JaCoCo Ant Tasks vào build
+### 2.1. Installing JaCoCo Ant Tasks in the Build
 
-Tải bản JaCoCo phù hợp với JDK và đặt file Ant integration, thường có tên dạng jacocoant.jar, vào thư mục công cụ của dự án, ví dụ:
+Download a JaCoCo release compatible with your JDK and place the Ant integration file, typically named jacocoant.jar, into the project's tools directory, for example:
 
 ~~~text
 project/
@@ -83,7 +83,7 @@ project/
 └── build/
 ~~~
 
-Khai báo namespace và taskdef ở đầu build file:
+Declare the namespace and taskdef at the top of the build file:
 
 ~~~xml
 <project name="coverage-demo"
@@ -103,34 +103,34 @@ Khai báo namespace và taskdef ở đầu build file:
 </project>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- xmlns:jacoco khai báo namespace cho các task JaCoCo.
-- taskdef nạp định nghĩa task từ tài nguyên org/jacoco/ant/antlib.xml.
-- classpath cho Ant biết vị trí JAR chứa các task.
-- Các task được gọi bằng tiền tố jacoco:, ví dụ jacoco:coverage và jacoco:report.
+- xmlns:jacoco declares the namespace for JaCoCo tasks.
+- taskdef loads task definitions from the org/jacoco/ant/antlib.xml resource.
+- classpath tells Ant where to locate the JAR containing the tasks.
+- Tasks are invoked with the jacoco: prefix, such as jacoco:coverage and jacoco:report.
 
-JaCoCo Ant JAR phải có mặt khi Ant đọc build file. Nếu task báo không tìm thấy namespace hoặc không nạp được task, hãy kiểm tra đường dẫn JAR, phiên bản thư viện và cách khai báo namespace.
+The JaCoCo Ant JAR must be present when Ant reads the build file. If the task reports a missing namespace or fails to load tasks, check the JAR path, library version, and namespace declaration.
 
-### 2.2. Phân biệt JaCoCo Ant JAR và JaCoCo agent
+### 2.2. Distinguishing the JaCoCo Ant JAR and JaCoCo Agent
 
-JaCoCo Ant JAR cung cấp task để điều khiển quy trình build. Agent là thành phần được gắn vào JVM để quan sát bytecode trong lúc chương trình chạy.
+The JaCoCo Ant JAR provides tasks to orchestrate the build workflow. The agent is the component attached to the JVM to observe bytecode while the program runs.
 
-Khi dùng jacoco:coverage, task quản lý việc gắn agent cho JVM con được tạo bởi task lồng bên trong. Vì vậy, bạn thường không cần tự viết tùy chọn -javaagent khi sử dụng cách tích hợp này.
+When using jacoco:coverage, the task manages attaching the agent to the child JVM spawned by the nested task. Therefore, you typically do not need to write -javaagent options manually with this integration approach.
 
-Không nhầm hai vai trò:
+Do not confuse the two roles:
 
-- JaCoCo Ant JAR giúp Ant hiểu các task JaCoCo.
-- JaCoCo agent thu thập dữ liệu thực thi trong JVM.
-- File .exec lưu kết quả để task report và check sử dụng.
+- The JaCoCo Ant JAR lets Ant understand JaCoCo tasks.
+- The JaCoCo agent collects execution data inside the JVM.
+- The .exec file stores results for use by the report and check tasks.
 
-## 3. Cấu hình thu thập coverage bằng jacoco:coverage
+## 3. Configuring Coverage Collection with jacoco:coverage
 
-### 3.1. Task coverage bọc task chạy JVM
+### 3.1. The coverage Task Wraps a JVM-Launching Task
 
-jacoco:coverage thường bọc một task Ant có khả năng khởi chạy JVM riêng, ví dụ java hoặc junit. JaCoCo agent được gắn vào JVM đó và ghi lại dữ liệu thực thi.
+jacoco:coverage usually wraps an Ant task capable of launching a separate JVM, such as java or junit. The JaCoCo agent is attached to that JVM and records execution data.
 
-Ví dụ chạy một ứng dụng Java:
+Example running a Java application:
 
 ~~~xml
 <jacoco:coverage destfile="build/coverage/app.exec">
@@ -144,18 +144,18 @@ Ví dụ chạy một ứng dụng Java:
 </jacoco:coverage>
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- destfile chỉ định file nhận execution data.
-- Task java phải chạy trong JVM được fork (fork="true") để agent được gắn vào tiến trình đó.
-- failonerror="true" làm Ant báo lỗi nếu chương trình kết thúc với mã thoát khác 0.
-- Classpath của chương trình vẫn được khai báo như cách chạy Java bình thường.
+- destfile specifies the file receiving execution data.
+- The java task must run in a forked JVM (fork="true") so the agent can attach to that process.
+- failonerror="true" causes Ant to fail if the program exits with a non-zero exit code.
+- The program's classpath is declared just like running Java normally.
 
-Với test JUnit, nguyên tắc tương tự: đặt task JUnit bên trong jacoco:coverage và bật fork cho JVM thực thi test.
+For JUnit tests, the same principle applies: place the JUnit task inside jacoco:coverage and enable forking for the test-execution JVM.
 
-### 3.2. Thu thập coverage khi chạy JUnit
+### 3.2. Collecting Coverage When Running JUnit
 
-Ví dụ:
+Example:
 
 ~~~xml
 <jacoco:coverage destfile="build/coverage/tests.exec">
@@ -174,26 +174,26 @@ Ví dụ:
 </jacoco:coverage>
 ~~~
 
-Ở đây:
+Here:
 
-- fork="true" chạy test trong JVM riêng để JaCoCo agent có thể được gắn vào.
-- forkmode="once" dùng một JVM cho lượt chạy test theo cấu hình này.
-- classpath cung cấp lớp ứng dụng, lớp test và thư viện JUnit.
-- batchtest tìm các lớp test theo mẫu.
-- haltonfailure="true" làm build thất bại nếu test thất bại.
+- fork="true" runs tests in a separate JVM so the JaCoCo agent can attach.
+- forkmode="once" uses one JVM for the test run under this configuration.
+- classpath provides application classes, test classes, and JUnit libraries.
+- batchtest discovers test classes by pattern.
+- haltonfailure="true" fails the build if tests fail.
 
-Nếu JUnit chạy trong nhiều JVM, mỗi JVM cần được cấu hình thu thập dữ liệu phù hợp. Hãy kiểm tra execution data sau khi chạy để chắc chắn mọi tiến trình test đều ghi vào vị trí mong muốn.
+If JUnit runs across multiple JVMs, each JVM must be configured properly for data collection. Verify execution data after the run to make sure every test process writes to the expected location.
 
-### 3.3. Chọn vị trí file execution data
+### 3.3. Choosing the Execution Data File Location
 
-Thông thường, file .exec được lưu trong thư mục build:
+Typically, the .exec file is stored in the build directory:
 
 ~~~xml
 <property name="coverage.dir" location="build/coverage"/>
 <property name="coverage.exec" location="${coverage.dir}/tests.exec"/>
 ~~~
 
-Tạo thư mục trước khi chạy test:
+Create the directory before running tests:
 
 ~~~xml
 <target name="prepare-coverage">
@@ -201,50 +201,50 @@ Tạo thư mục trước khi chạy test:
 </target>
 ~~~
 
-Có thể cấu hình append trên task coverage:
+You can configure append on the coverage task:
 
 ~~~xml
 <jacoco:coverage destfile="${coverage.exec}" append="false">
-    <!-- Task test được bọc ở đây -->
+    <!-- Wrapped test task goes here -->
 </jacoco:coverage>
 ~~~
 
-append="false" yêu cầu ghi dữ liệu cho lượt chạy này mà không nối tiếp dữ liệu cũ trong file. Cách này phù hợp với build sạch, nơi mỗi lượt test tạo một bộ execution data mới.
+append="false" writes data for this run without appending to existing data in the file. This suits clean builds where each test run produces a fresh execution data set.
 
-Nếu muốn tích lũy dữ liệu từ nhiều lần chạy, cần hiểu rõ dữ liệu nào thuộc cùng một phiên bản bytecode và chọn append hoặc merge có chủ đích. Không nên vô tình dùng dữ liệu cũ từ một lượt test khác để làm báo cáo của build hiện tại.
+If you want to accumulate data across multiple runs, make sure you know which data belongs to the same bytecode version and choose append or merge intentionally. Do not accidentally reuse stale data from an earlier test run for the current build's report.
 
-### 3.4. Một số tùy chọn thu thập dữ liệu
+### 3.4. Selected Data Collection Options
 
-Task coverage có các tùy chọn điều khiển JaCoCo agent, thường gặp gồm:
+The coverage task provides options controlling the JaCoCo agent, commonly including:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| destfile | File lưu execution data. |
-| append | Có nối dữ liệu vào file đã có hay không. |
-| sessionid | Gắn mã phiên vào dữ liệu thu thập. |
-| dumponexit | Ghi dữ liệu khi JVM kết thúc. |
-| output | Cách agent xuất dữ liệu, chẳng hạn ghi file hoặc giao tiếp TCP. |
-| address, port | Địa chỉ và cổng dùng trong chế độ TCP. |
-| includes, excludes | Lọc các lớp được instrument. |
-| classdumpdir | Thư mục lưu bản dump của các lớp đã được agent xử lý. |
+| destfile | File storing execution data. |
+| append | Whether to append data to an existing file. |
+| sessionid | Attaches a session ID to collected data. |
+| dumponexit | Writes data when the JVM exits. |
+| output | How the agent outputs data, such as file writing or TCP communication. |
+| address, port | Address and port used in TCP mode. |
+| includes, excludes | Filters classes to instrument. |
+| classdumpdir | Directory storing dumps of classes processed by the agent. |
 
-Đối với build thông thường, destfile và append thường đã đủ. Chỉ cấu hình chế độ TCP hoặc lọc lớp khi có nhu cầu cụ thể.
+For ordinary builds, destfile and append are usually sufficient. Only configure TCP mode or class filtering when specifically needed.
 
-includes và excludes trên agent điều khiển lớp được instrument. Việc giới hạn lớp xuất hiện trong báo cáo còn có thể thực hiện bằng fileset trong phần classfiles của report. Hai bước lọc này phục vụ những mục đích khác nhau.
+includes and excludes on the agent control which classes are instrumented. Restricting which classes appear in the report can also be done via fileset in the classfiles section of report. These two filtering steps serve different purposes.
 
-## 4. Tạo báo cáo bằng jacoco:report
+## 4. Generating Reports with jacoco:report
 
-Execution data chỉ là dữ liệu thô. Để xem coverage theo package, class, method và dòng mã, hãy dùng task jacoco:report.
+Execution data is only raw data. To view coverage by package, class, method, and source line, use the jacoco:report task.
 
-### 4.1. Các nguồn dữ liệu cần cho report
+### 4.1. Data Sources Needed for the Report
 
-Báo cáo JaCoCo cần ba nhóm thông tin:
+A JaCoCo report requires three groups of inputs:
 
-1. **Execution data**: file .exec thu được khi chạy test.
-2. **Class files**: bytecode đã biên dịch của ứng dụng cần phân tích.
-3. **Source files**: mã nguồn để báo cáo HTML có thể hiển thị dòng mã.
+1. **Execution data**: the .exec file obtained when running tests.
+2. **Class files**: compiled bytecode of the application to analyze.
+3. **Source files**: source code so the HTML report can display source lines.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <jacoco:report>
@@ -268,42 +268,42 @@ Ví dụ:
 </jacoco:report>
 ~~~
 
-executiondata có thể nhận một hoặc nhiều file execution data. classfiles trỏ đến bytecode của mã ứng dụng. sourcefiles trỏ đến mã nguồn tương ứng. Các phần tử html, xml và csv chọn định dạng báo cáo cần tạo.
+executiondata can accept one or more execution data files. classfiles points to the application code's bytecode. sourcefiles points to the corresponding source code. The html, xml, and csv elements choose which report formats to generate.
 
-### 4.2. Báo cáo HTML
+### 4.2. HTML Report
 
-HTML phù hợp để lập trình viên mở bằng trình duyệt và xem chi tiết:
+HTML is convenient for developers to open in a browser and inspect details:
 
-- Tổng quan coverage của toàn bộ bundle.
-- Coverage theo package và class.
-- Các method đã hoặc chưa được thực thi.
-- Dòng mã được đánh dấu theo trạng thái coverage.
-- Các nhánh điều kiện đã được thực thi hoặc còn thiếu.
+- Overall coverage summary of the entire bundle.
+- Coverage by package and class.
+- Methods that were or were not executed.
+- Source lines highlighted by coverage status.
+- Conditional branches executed or missed.
 
-Đường dẫn destdir là thư mục báo cáo HTML. Sau khi chạy target report, mở file index.html trong thư mục này.
+destdir specifies the HTML report directory. After running the report target, open index.html inside this directory.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <html destdir="build/reports/jacoco/html"/>
 ~~~
 
-### 4.3. Báo cáo XML và CSV
+### 4.3. XML and CSV Reports
 
-XML thường được dùng bởi công cụ CI hoặc hệ thống phân tích chất lượng mã. CSV phù hợp khi cần nhập dữ liệu vào bảng tính hoặc xử lý bằng script.
+XML is commonly consumed by CI tools or code quality analysis systems. CSV is convenient when importing data into spreadsheets or processing with scripts.
 
 ~~~xml
 <xml destfile="build/reports/jacoco/jacoco.xml"/>
 <csv destfile="build/reports/jacoco/jacoco.csv"/>
 ~~~
 
-Có thể tạo cả ba định dạng trong cùng một lần chạy report. Nếu chỉ cần báo cáo cho người phát triển, HTML có thể là đầu ra chính; nếu pipeline cần đọc coverage tự động, hãy xuất XML.
+All three formats can be generated in a single report run. If only developer-facing reports are needed, HTML can be the primary output; if the pipeline needs to read coverage automatically, emit XML.
 
-### 4.4. Class files phải khớp với bytecode đã được kiểm thử
+### 4.4. Class Files Must Match the Tested Bytecode
 
-JaCoCo liên kết execution data với lớp bằng thông tin nhận dạng bytecode. Nếu bạn biên dịch lại mã nguồn sau khi chạy test nhưng vẫn dùng file .exec cũ, dữ liệu có thể không khớp với class files mới.
+JaCoCo links execution data to classes using bytecode identity information. If you recompile source code after running tests and still use the old .exec file, the data may fail to match the new class files.
 
-Một quy trình an toàn là:
+A safe workflow is:
 
 ~~~text
 Compile
@@ -315,42 +315,42 @@ Run tests with JaCoCo
 Generate report from the same compiled classes
 ~~~
 
-Không thay đổi hoặc ghi đè thư mục class đầu ra giữa bước test và report. Nếu cần build lại, hãy chạy lại test để tạo execution data tương ứng.
+Do not modify or overwrite the class output directory between the test and report steps. If a rebuild is needed, rerun tests to generate matching execution data.
 
-## 5. Hiểu các chỉ số coverage
+## 5. Understanding Coverage Metrics
 
-JaCoCo cung cấp nhiều loại counter. Mỗi counter mô tả một góc nhìn khác nhau của mã được phân tích.
+JaCoCo provides several counter types. Each counter describes a different perspective of the analyzed code.
 
-| Counter | Ý nghĩa |
+| Counter | Meaning |
 |---|---|
-| INSTRUCTION | Số lệnh bytecode đã thực thi. |
-| LINE | Số dòng mã có thể thực thi đã được thực thi. |
-| BRANCH | Các nhánh điều kiện, ví dụ nhánh true/false của if hoặc các nhánh switch. |
-| COMPLEXITY | Độ phức tạp cyclomatic được bao phủ. |
-| METHOD | Số method đã được thực thi. |
-| CLASS | Số class có ít nhất một method được thực thi. |
+| INSTRUCTION | Number of bytecode instructions executed. |
+| LINE | Number of executable source lines executed. |
+| BRANCH | Conditional branches, such as true/false branches of if or switch branches. |
+| COMPLEXITY | Cyclomatic complexity covered. |
+| METHOD | Number of methods executed. |
+| CLASS | Number of classes with at least one executed method. |
 
-Với mỗi counter, JaCoCo có thể báo:
+For each counter, JaCoCo can report:
 
-- MISSEDCOUNT: số phần tử chưa được bao phủ.
-- COVEREDCOUNT: số phần tử đã được bao phủ.
-- TOTALCOUNT: tổng số phần tử.
-- COVEREDRATIO: tỷ lệ đã bao phủ.
-- MISSEDRATIO: tỷ lệ chưa bao phủ.
+- MISSEDCOUNT: number of uncovered elements.
+- COVEREDCOUNT: number of covered elements.
+- TOTALCOUNT: total number of elements.
+- COVEREDRATIO: covered ratio.
+- MISSEDRATIO: missed ratio.
 
-Ví dụ nếu có 80 dòng được bao phủ trên tổng 100 dòng, line coverage là 0.80, tương đương 80%.
+For example, if 80 lines are covered out of 100 total lines, line coverage is 0.80, equivalent to 80%.
 
-### 5.1. Instruction coverage và line coverage
+### 5.1. Instruction Coverage and Line Coverage
 
-Instruction coverage dựa trên bytecode. Một dòng Java có thể tạo ra nhiều lệnh bytecode, do đó instruction coverage và line coverage không nhất thiết bằng nhau.
+Instruction coverage is based on bytecode. A single Java line can compile into multiple bytecode instructions, so instruction coverage and line coverage are not necessarily equal.
 
-Line coverage dễ đọc với lập trình viên vì nó liên hệ trực tiếp với mã nguồn. Instruction coverage hữu ích khi muốn xem chi tiết mức thực thi ở cấp bytecode.
+Line coverage is easy for developers to read because it maps directly to source lines. Instruction coverage is useful when inspecting execution granularity at the bytecode level.
 
-### 5.2. Branch coverage
+### 5.2. Branch Coverage
 
-Branch coverage đo các nhánh trong điều kiện và cấu trúc rẽ nhánh được JaCoCo nhận diện.
+Branch coverage measures branches in conditions and branching constructs recognized by JaCoCo.
 
-Ví dụ:
+Example:
 
 ~~~java
 if (amount > 100) {
@@ -359,27 +359,27 @@ if (amount > 100) {
 return amount;
 ~~~
 
-Để bao phủ cả hai nhánh, test cần có ít nhất một trường hợp amount > 100 và một trường hợp không thỏa mãn điều kiện.
+To cover both branches, tests need at least one case where amount > 100 and one case where the condition is not met.
 
-Một dòng có thể được tính là covered dù một nhánh trên dòng đó chưa được thực thi. Vì vậy, line coverage cao không đồng nghĩa branch coverage cũng cao.
+A line can be marked covered even if one branch on that line was never executed. Therefore, high line coverage does not guarantee high branch coverage.
 
-### 5.3. Complexity coverage
+### 5.3. Complexity Coverage
 
-Cyclomatic complexity phản ánh số đường đi độc lập trong luồng điều khiển của method. JaCoCo ước lượng mức complexity được bao phủ dựa trên các nhánh và method.
+Cyclomatic complexity reflects the number of linearly independent paths through a method's control flow. JaCoCo estimates covered complexity based on branches and methods.
 
-Chỉ số này có thể giúp nhận ra những method có nhiều nhánh nhưng ít test chạm tới. Nó không thay thế đánh giá thiết kế hoặc độ dễ bảo trì của mã.
+This metric can help identify methods with many branches that few tests exercise. It does not replace evaluating design or code maintainability.
 
-### 5.4. Không đặt mục tiêu 100% một cách máy móc
+### 5.4. Do Not Mechanically Aim for 100%
 
-Một số dòng có thể khó hoặc không cần test trực tiếp, ví dụ mã sinh tự động, mã chuyển tiếp đơn giản hoặc phần tích hợp phụ thuộc hệ thống bên ngoài. Mục tiêu coverage nên phản ánh rủi ro và giá trị của dự án.
+Some lines may be hard or unnecessary to test directly, such as generated code, trivial forwarding code, or integration code tied to external systems. Coverage goals should reflect the project's risks and value.
 
-Nên xem các dòng và nhánh chưa được bao phủ để quyết định có cần bổ sung test hay không. Không nên thêm test chỉ để tăng phần trăm mà không kiểm tra hành vi thực tế.
+Review uncovered lines and branches to decide whether additional tests are needed. Do not add tests solely to raise percentages without verifying real behavior.
 
-## 6. Đặt ngưỡng chất lượng bằng jacoco:check
+## 6. Setting Quality Thresholds with jacoco:check
 
-Task jacoco:check giúp biến coverage thành một điều kiện của build. Nếu coverage thấp hơn ngưỡng đã định, task báo vi phạm và build có thể thất bại.
+The jacoco:check task turns coverage into a build condition. If coverage falls below defined thresholds, the task reports a violation and can fail the build.
 
-Ví dụ yêu cầu line coverage tối thiểu 80% và branch coverage tối thiểu 70% ở cấp bundle:
+Example requiring at least 80% line coverage and 70% branch coverage at the bundle level:
 
 ~~~xml
 <jacoco:check>
@@ -403,21 +403,21 @@ Ví dụ yêu cầu line coverage tối thiểu 80% và branch coverage tối th
 </jacoco:check>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- element="BUNDLE" áp dụng quy tắc cho toàn bộ ứng dụng được phân tích.
-- counter="LINE" chọn line coverage.
-- counter="BRANCH" chọn branch coverage.
-- value="COVEREDRATIO" yêu cầu kiểm tra tỷ lệ đã bao phủ.
-- minimum="0.80" là mức tối thiểu 0.80, tương đương 80%.
+- element="BUNDLE" applies the rule to the entire analyzed application.
+- counter="LINE" selects line coverage.
+- counter="BRANCH" selects branch coverage.
+- value="COVEREDRATIO" specifies checking the covered ratio.
+- minimum="0.80" sets the minimum to 0.80, equivalent to 80%.
 
-Lưu ý: JaCoCo sử dụng tỷ lệ từ 0 đến 1 trong thuộc tính minimum, không phải số phần trăm từ 0 đến 100. Vì vậy, 75% được viết là 0.75.
+Note: JaCoCo uses a ratio from 0 to 1 in the minimum attribute, not a percentage from 0 to 100. Thus, 75% is written as 0.75.
 
-### 6.1. Kiểm tra theo package hoặc class
+### 6.1. Checking by Package or Class
 
-Ngoài BUNDLE, rule có thể áp dụng cho cấp khác như PACKAGE, CLASS, SOURCEFILE hoặc METHOD tùy nhu cầu và phiên bản JaCoCo.
+Besides BUNDLE, rules can apply to other levels such as PACKAGE, CLASS, SOURCEFILE, or METHOD depending on needs and JaCoCo version.
 
-Ví dụ minh họa ngưỡng theo package:
+Illustrative example of a per-package threshold:
 
 ~~~xml
 <jacoco:check>
@@ -437,22 +437,22 @@ Ví dụ minh họa ngưỡng theo package:
 </jacoco:check>
 ~~~
 
-Khi áp dụng rule ở cấp nhỏ, hãy cân nhắc các package hoặc class có ít dòng mã. Một lớp nhỏ có thể có tỷ lệ biến động mạnh chỉ vì một test bị thiếu. Có thể cần dùng rule giới hạn theo tổng số phần tử hoặc chọn phạm vi áp dụng phù hợp với cấu trúc dự án.
+When applying rules at finer granularities, consider packages or classes with very few lines of code. A small class can have large ratio swings from a single missing test. You may need total-count rules or scope rules suited to the project structure.
 
-### 6.2. Chọn counter và ngưỡng hợp lý
+### 6.2. Choosing Appropriate Counters and Thresholds
 
-Một quy tắc thường gặp:
+A common guideline:
 
-- Dùng LINE để theo dõi mã nguồn đã được thực thi.
-- Dùng BRANCH cho logic điều kiện quan trọng.
-- Dùng METHOD hoặc CLASS để theo dõi phạm vi test ở cấp cấu trúc.
-- Dùng COMPLEXITY khi muốn quan sát các đường đi độc lập.
+- Use LINE to track executed source code.
+- Use BRANCH for critical conditional logic.
+- Use METHOD or CLASS to track structural test breadth.
+- Use COMPLEXITY when observing independent execution paths.
 
-Không nhất thiết đặt nhiều rule ngay từ đầu. Có thể bắt đầu bằng line coverage ở cấp bundle, sau đó bổ sung branch coverage cho phần logic có rủi ro cao.
+You do not need many rules upfront. You can start with bundle-level line coverage, then add branch coverage for high-risk logic.
 
-### 6.3. Tích hợp check vào target verify
+### 6.3. Integrating check into the verify Target
 
-Nên đặt check thành target riêng:
+Put check in its own target:
 
 ~~~xml
 <target name="check-coverage" depends="test">
@@ -473,7 +473,7 @@ Nên đặt check thành target riêng:
 </target>
 ~~~
 
-Sau đó target verify có thể phụ thuộc vào cả report và check:
+Then a verify target can depend on both report and check:
 
 ~~~xml
 <target name="verify" depends="report,check-coverage">
@@ -481,13 +481,13 @@ Sau đó target verify có thể phụ thuộc vào cả report và check:
 </target>
 ~~~
 
-Nếu ngưỡng không đạt, jacoco:check làm bước verify thất bại theo quy tắc của task. Pipeline CI có thể dựa vào mã thoát của Ant để chặn việc đóng gói hoặc phát hành.
+If thresholds are not met, jacoco:check fails the verify step according to task rules. CI pipelines can rely on Ant's exit code to block packaging or release.
 
-## 7. Gộp nhiều file execution data bằng jacoco:merge
+## 7. Merging Multiple Execution Data Files with jacoco:merge
 
-Một dự án có thể chạy test thành nhiều nhóm, nhiều module hoặc nhiều tiến trình. Khi mỗi lượt tạo một file .exec, dùng jacoco:merge để gộp dữ liệu trước khi tạo báo cáo.
+A project may run tests across multiple suites, modules, or processes. When each run produces a .exec file, use jacoco:merge to combine data before generating reports.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <jacoco:merge destfile="build/coverage/all-tests.exec">
@@ -497,13 +497,13 @@ Ví dụ:
 </jacoco:merge>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Thư mục build/coverage/parts chứa các file execution data đầu vào.
-- destfile là file kết quả sau khi gộp.
-- Report và check có thể đọc file đã gộp.
+- build/coverage/parts holds the input execution data files.
+- destfile is the merged output file.
+- Report and check can read the merged file.
 
-Tạo báo cáo từ dữ liệu gộp:
+Generating a report from merged data:
 
 ~~~xml
 <jacoco:report>
@@ -524,19 +524,19 @@ Tạo báo cáo từ dữ liệu gộp:
 </jacoco:report>
 ~~~
 
-Không đưa chính file đầu ra vào fileset đầu vào của merge. Hãy tách thư mục dữ liệu từng phần và file kết quả để tránh gộp lại dữ liệu cũ ngoài ý muốn.
+Do not include the output file itself in the merge input fileset. Separate the partial data directory from the merged output file to avoid unintentionally re-merging stale data.
 
-## 8. Thu thập dữ liệu từ JVM chạy lâu bằng jacoco:dump
+## 8. Collecting Data from Long-Running JVMs with jacoco:dump
 
-Với ứng dụng được khởi chạy độc lập hoặc chạy lâu trong môi trường kiểm thử, có thể cấu hình JaCoCo agent ở chế độ TCP server. Sau khi thực thi các kịch bản, task jacoco:dump kết nối đến agent để lấy execution data.
+For standalone or long-running applications in a test environment, you can configure the JaCoCo agent in TCP server mode. After executing scenarios, the jacoco:dump task connects to the agent to retrieve execution data.
 
-Một ví dụ cấu hình agent khi khởi chạy JVM độc lập:
+Example agent configuration when launching a standalone JVM:
 
 ~~~bash
 java -javaagent:lib/jacocoagent.jar=output=tcpserver,address=127.0.0.1,port=6300,destfile=build/coverage/server.exec -jar app.jar
 ~~~
 
-Sau khi ứng dụng đã chạy test hoặc kịch bản cần đo, Ant có thể lấy dữ liệu:
+After the application has run the tests or scenarios being measured, Ant can fetch the data:
 
 ~~~xml
 <jacoco:dump
@@ -546,17 +546,17 @@ Sau khi ứng dụng đã chạy test hoặc kịch bản cần đo, Ant có th�
     reset="true"/>
 ~~~
 
-Task dump dùng để lấy dữ liệu từ agent TCP đang hoạt động. Cổng và địa chỉ phải khớp với cấu hình agent. Nếu JVM không chạy hoặc không mở TCP server, thao tác dump không thể kết nối.
+The dump task retrieves data from a running TCP agent. The port and address must match the agent configuration. If the JVM is not running or has not opened the TCP server, dump cannot connect.
 
-Chế độ TCP hữu ích cho ứng dụng server hoặc kiểm thử tích hợp từ xa. Với test suite ngắn được Ant khởi chạy trực tiếp, jacoco:coverage thường đơn giản hơn.
+TCP mode is useful for server applications or remote integration tests. For short test suites launched directly by Ant, jacoco:coverage is usually simpler.
 
-## 9. Ví dụ hoàn chỉnh: Ant, JUnit và JaCoCo
+## 9. Complete Example: Ant, JUnit, and JaCoCo
 
-Phần này kết hợp các bước biên dịch, chạy test, tạo báo cáo và kiểm tra ngưỡng trong một build file.
+This section combines compilation, running tests, generating reports, and checking thresholds in one build file.
 
-### 9.1. Cấu trúc project
+### 9.1. Project Structure
 
-Giả sử dự án có cấu trúc:
+Assume the project has the following structure:
 
 ~~~text
 coverage-demo/
@@ -578,9 +578,9 @@ coverage-demo/
 └── build/
 ~~~
 
-Thư mục lib chứa các JAR JUnit và Hamcrest dùng trong ví dụ. tools/jacocoant.jar là JaCoCo Ant integration tương thích với phiên bản JDK đang dùng.
+The lib directory contains the JUnit and Hamcrest JARs used in the example. tools/jacocoant.jar is the JaCoCo Ant integration compatible with the JDK version in use.
 
-### 9.2. Mã ứng dụng
+### 9.2. Application Code
 
 File src/main/java/com/example/Calculator.java:
 
@@ -601,9 +601,9 @@ public class Calculator {
 }
 ~~~
 
-Lớp có phép cộng và phép chia. Phương thức divide có hai nhánh: chia bình thường và trường hợp mẫu số bằng 0.
+The class provides addition and division. The divide method has two branches: normal division and division by zero.
 
-### 9.3. Mã kiểm thử JUnit
+### 9.3. JUnit Test Code
 
 File test/java/com/example/CalculatorTest.java:
 
@@ -636,9 +636,9 @@ public class CalculatorTest {
 }
 ~~~
 
-Test kiểm tra kết quả của phép cộng, phép chia và trường hợp lỗi. Nhánh trong divide được thực thi ở cả hai trường hợp.
+Tests verify addition, division, and the error case. Both branches in divide are executed.
 
-### 9.4. Build file hoàn chỉnh
+### 9.4. Complete Build File
 
 File build.xml:
 
@@ -780,46 +780,46 @@ File build.xml:
 </project>
 ~~~
 
-Một số chi tiết cần lưu ý:
+A few details to note:
 
-- Taskdef JaCoCo phải trỏ đúng JAR Ant integration.
-- Taskdef JUnit cần ant-junit.jar và JUnit trên classpath của Ant.
-- Test runtime classpath có cả lớp ứng dụng, lớp test, JUnit và Hamcrest.
-- JaCoCo bọc task JUnit; JUnit được fork để agent chạy trong JVM thực thi test.
-- Report phân tích build/classes, không lấy test classes làm phạm vi coverage của ứng dụng.
-- Check dùng cùng file execution data với report.
-- verify phụ thuộc vào report và check. Target test là dependency chung nên Ant chỉ cần thực hiện target đó một lần trong cùng lượt build.
+- The JaCoCo taskdef must point to the exact Ant integration JAR.
+- The JUnit taskdef requires ant-junit.jar and JUnit on Ant's classpath.
+- The test runtime classpath includes application classes, test classes, JUnit, and Hamcrest.
+- JaCoCo wraps the JUnit task; JUnit is forked so the agent runs inside the test-execution JVM.
+- Report analyzes build/classes rather than counting test classes as application coverage scope.
+- Check uses the same execution data file as report.
+- verify depends on report and check. Because test is a shared dependency, Ant only executes it once within the same build invocation.
 
-Nếu cài Ant theo cách đã có sẵn task JUnit, hãy điều chỉnh taskdef cho phù hợp với môi trường. Đường dẫn JAR trong ví dụ cũng cần khớp với phiên bản thư viện thực tế.
+If Ant is installed with the JUnit task already built in, adjust taskdef to match the environment. JAR paths in the example must also match actual library versions.
 
-### 9.5. Chạy build
+### 9.5. Running the Build
 
-Tại thư mục chứa build.xml:
+In the directory containing build.xml:
 
 ~~~bash
 ant clean
 ant
 ~~~
 
-Target mặc định là verify, nên Ant sẽ:
+The default target is verify, so Ant will:
 
-1. Tạo thư mục đầu ra.
-2. Biên dịch mã ứng dụng.
-3. Biên dịch mã test.
-4. Chạy JUnit trong JVM được JaCoCo theo dõi.
-5. Ghi build/coverage/tests.exec.
-6. Tạo báo cáo HTML, XML và CSV.
-7. Kiểm tra line và branch coverage theo ngưỡng.
+1. Create output directories.
+2. Compile application code.
+3. Compile test code.
+4. Run JUnit in a JVM monitored by JaCoCo.
+5. Write build/coverage/tests.exec.
+6. Generate HTML, XML, and CSV reports.
+7. Verify line and branch coverage against thresholds.
 
-Sau khi chạy thành công, mở:
+After a successful run, open:
 
 ~~~text
 build/reports/jacoco/html/index.html
 ~~~
 
-Nếu coverage thấp hơn ngưỡng, task check báo vi phạm và target verify không hoàn thành thành công. Bạn có thể mở HTML report để xem package, class, method hoặc dòng nào chưa được test thực thi.
+If coverage is below the threshold, the check task reports a violation and the verify target does not complete successfully. You can open the HTML report to see which packages, classes, methods, or lines were not executed by tests.
 
-Các target có thể gọi riêng:
+Targets can also be invoked individually:
 
 ~~~bash
 ant compile
@@ -829,13 +829,13 @@ ant check-coverage
 ant verify
 ~~~
 
-Gọi ant report sẽ chạy dependency test trước nếu execution data chưa được tạo trong lượt build đó. Gọi ant check-coverage cũng yêu cầu test trước.
+Invoking ant report runs its test dependency first if execution data has not been generated in that build run. Invoking ant check-coverage also requires test first.
 
-## 10. Lọc phạm vi lớp trong báo cáo
+## 10. Filtering Class Scope in Reports
 
-Một dự án thực tế có thể có mã sinh tự động, lớp adapter, mã test hoặc thư viện được đóng gói chung trong thư mục output. Bạn thường chỉ muốn đo mã ứng dụng do nhóm phát triển quản lý.
+A real project may contain generated code, adapter classes, test code, or libraries packaged together in the output directory. You usually only want to measure application code maintained by the development team.
 
-Có thể giới hạn class files trong report bằng fileset:
+You can restrict class files in report using fileset:
 
 ~~~xml
 <classfiles>
@@ -848,78 +848,78 @@ Có thể giới hạn class files trong report bằng fileset:
 </classfiles>
 ~~~
 
-Fileset này quyết định những class files được đưa vào phân tích báo cáo. Nếu class bị loại khỏi report, coverage của nó cũng không được tính trong phạm vi report tương ứng.
+This fileset determines which class files are included in report analysis. If a class is excluded from the report, its coverage is also omitted from that report's scope.
 
-Ngoài ra, JaCoCo agent có bộ lọc includes và excludes để điều khiển lớp được instrument. Hãy chỉ dùng bộ lọc agent khi cần giảm phạm vi thu thập hoặc tránh instrument một số lớp. Đừng loại lớp khỏi report chỉ để làm tỷ lệ tăng lên mà không ghi rõ phạm vi đo.
+Additionally, the JaCoCo agent has includes and excludes filters controlling which classes get instrumented. Only use agent filters when you need to reduce collection scope or avoid instrumenting specific classes. Do not exclude classes from reports solely to inflate percentages without documenting the measurement scope.
 
-## 11. Một số vấn đề thường gặp
+## 11. Common Issues
 
-### 11.1. Không tìm thấy task jacoco:coverage
+### 11.1. jacoco:coverage Task Not Found
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Đường dẫn jacocoant.jar sai.
-- Taskdef chưa được khai báo.
-- Namespace antlib:org.jacoco.ant không khớp.
-- JAR JaCoCo không tương thích với môi trường Ant/JDK.
+- Incorrect jacocoant.jar path.
+- taskdef not declared.
+- Mismatched antlib:org.jacoco.ant namespace.
+- JaCoCo JAR incompatible with the Ant/JDK environment.
 
-Hãy kiểm tra file JAR có tồn tại và taskdef được khai báo ở cấp project trước khi gọi task.
+Check that the JAR file exists and taskdef is declared at the project level before invoking the task.
 
-### 11.2. Không tạo ra file .exec
+### 11.2. No .exec File Produced
 
-Kiểm tra:
+Check:
 
-- Task được bọc trong jacoco:coverage chưa.
-- JVM thực thi có được fork không.
-- destfile có trỏ đến thư mục tồn tại hoặc có thể tạo không.
-- JVM có kết thúc bình thường để ghi dữ liệu khi dùng chế độ dump-on-exit không.
-- Test có thực sự chạy trong tiến trình được JaCoCo theo dõi không.
+- Whether the task is wrapped inside jacoco:coverage.
+- Whether the execution JVM is forked.
+- Whether destfile points to an existing or creatable directory.
+- Whether the JVM terminates normally to write data when using dump-on-exit mode.
+- Whether tests actually run inside the process monitored by JaCoCo.
 
-Nếu test chạy trong tiến trình không được fork hoặc được khởi chạy từ một công cụ ngoài phạm vi task coverage, agent có thể không thu thập dữ liệu như mong đợi.
+If tests run in a non-forked process or are launched by a tool outside the coverage task's scope, the agent may not collect data as expected.
 
-### 11.3. Báo cáo không có dữ liệu coverage
+### 11.3. Report Shows No Coverage Data
 
-Một file .exec rỗng hoặc không có class phù hợp có thể làm báo cáo không hiển thị coverage hữu ích. Kiểm tra test có gọi mã ứng dụng không, đúng file execution data được đưa vào report chưa và class files có trùng với bytecode đã được kiểm thử không.
+An empty .exec file or mismatched classes can cause the report to display no useful coverage. Verify that tests call application code, the correct execution data file is passed to report, and class files match the tested bytecode.
 
-### 11.4. Báo cáo hiển thị lớp nhưng không có dòng mã
+### 11.4. Report Shows Classes Without Source Lines
 
-Report cần source files phù hợp để hiển thị mã nguồn. Kiểm tra đường dẫn sourcefiles, encoding và cấu trúc thư mục nguồn.
+The report needs matching source files to display source lines. Check sourcefiles paths, encoding, and source directory structure.
 
-Line coverage cũng cần thông tin debug trong bytecode. Khi biên dịch bằng Ant javac, có thể bật debug="true" để giữ thông tin debug cần thiết.
+Line coverage also requires debug information in bytecode. When compiling with Ant javac, you can enable debug="true" to preserve the necessary debug metadata.
 
-### 11.5. Class files không khớp execution data
+### 11.5. Class Files Do Not Match Execution Data
 
-Nếu mã được biên dịch lại sau khi test, execution data cũ có thể không khớp với bytecode mới. Hãy clean, compile, test và report theo đúng thứ tự trong cùng một build.
+If code is recompiled after tests run, old execution data may not match the new bytecode. Run clean, compile, test, and report in the proper order within the same build.
 
-### 11.6. Test thất bại nhưng vẫn có execution data
+### 11.6. Tests Fail Yet Execution Data Exists
 
-JaCoCo có thể ghi lại những lệnh đã chạy trước khi test thất bại. Điều đó không có nghĩa test suite thành công. Luôn để framework test báo lỗi và cấu hình Ant dừng build khi test thất bại, ví dụ bằng haltonfailure="true" và failonerror phù hợp.
+JaCoCo can record instructions executed before a test fails. That does not mean the test suite passed. Always let the test framework report errors and configure Ant to halt the build on test failure, such as with haltonfailure="true" and appropriate failonerror settings.
 
-Coverage chỉ mô tả mã đã chạy, không xác nhận assertion thành công.
+Coverage only describes executed code; it does not confirm passing assertions.
 
-### 11.7. Coverage thay đổi giữa các lần chạy
+### 11.7. Coverage Varies Across Runs
 
-Một số nguyên nhân:
+Possible causes:
 
-- Test được chạy ở các nhóm khác nhau.
-- Test không xác định hoặc phụ thuộc thứ tự.
-- Dữ liệu .exec cũ được nối vào file mới.
-- Lớp được biên dịch khác nhau giữa test và report.
-- Một phần test chạy trong JVM không được instrument.
+- Tests are run in different subsets.
+- Non-deterministic or order-dependent tests.
+- Old .exec data appended to a new file.
+- Classes compiled differently between test and report.
+- Part of the tests running in an uninstrumented JVM.
 
-Dùng clean hoặc tạo file execution data riêng cho mỗi build để dễ xác định nguồn dữ liệu. Nếu cần gộp nhiều lượt test, dùng jacoco:merge và ghi rõ phạm vi dữ liệu đầu vào.
+Use clean or create a separate execution data file per build to keep data provenance clear. When merging multiple test runs, use jacoco:merge and document the input data scope.
 
-### 11.8. Check thất bại dù report đã tạo
+### 11.8. Check Fails Even Though Report Was Generated
 
-Report và check là hai task riêng. Report tạo đầu ra để xem; check áp dụng rule và có thể làm build thất bại. Hãy kiểm tra giá trị minimum, counter, element và execution data mà check đang sử dụng.
+Report and check are separate tasks. Report creates outputs to inspect; check enforces rules and can fail the build. Check the minimum, counter, element, and execution data used by check.
 
-Tỷ lệ COVEREDRATIO dùng số thập phân từ 0 đến 1. Ví dụ 85% là 0.85, không phải 85.
+COVEREDRATIO uses decimals from 0 to 1. For instance, 85% is 0.85, not 85.
 
-## 12. Tích hợp JaCoCo vào CI
+## 12. Integrating JaCoCo into CI
 
-Trong pipeline CI, coverage thường là một bước sau khi test hoàn thành và trước khi đóng gói hoặc phát hành.
+In a CI pipeline, coverage is typically a step after tests complete and before packaging or releasing.
 
-Một thứ tự hợp lý:
+A sensible order:
 
 ~~~text
 Checkout
@@ -943,7 +943,7 @@ Check coverage threshold
 Package / Publish
 ~~~
 
-Ví dụ target:
+Example target:
 
 ~~~xml
 <target name="ci" depends="verify">
@@ -952,40 +952,39 @@ Ví dụ target:
 </target>
 ~~~
 
-Nếu verify thất bại vì test hoặc coverage, Ant không tiếp tục target ci thành công. Điều này giúp ngăn artifact được đóng gói khi chất lượng test chưa đạt tiêu chuẩn đã thống nhất.
+If verify fails due to tests or coverage, Ant does not proceed to finish the ci target successfully. This prevents packaging artifacts when test quality falls below agreed standards.
 
-Nên lưu báo cáo HTML làm artifact để nhóm có thể mở và xem chi tiết. Báo cáo XML thường hữu ích cho hệ thống CI đọc và hiển thị xu hướng coverage.
+Store HTML reports as artifacts so the team can open and inspect details. XML reports are commonly useful for CI systems to ingest and display coverage trends.
 
-Để so sánh giữa các lần chạy, hãy giữ cách chọn class files, source files, test suite và ngưỡng ổn định. Nếu thay đổi phạm vi đo, cần ghi rõ để tránh so sánh hai tỷ lệ được tính từ hai tập mã khác nhau.
+To compare across runs, keep class file selection, source file selection, test suites, and thresholds stable. If measurement scope changes, document it clearly to avoid comparing two ratios computed from different code sets.
 
-## 13. Cách thiết lập ngưỡng coverage phù hợp
+## 13. Setting Appropriate Coverage Thresholds
 
-Không có một tỷ lệ duy nhất phù hợp với mọi dự án. Khi đặt ngưỡng, hãy cân nhắc:
+No single percentage fits every project. When setting thresholds, consider:
 
-- Mức độ quan trọng của module.
-- Mức độ phức tạp và rủi ro của logic.
-- Khả năng kiểm thử các thành phần phụ thuộc bên ngoài.
-- Tỷ lệ mã sinh tự động hoặc mã tích hợp.
-- Mức coverage hiện tại và khả năng cải thiện theo từng bước.
+- Criticality of the module.
+- Complexity and risk of the logic.
+- Testability of external dependencies.
+- Proportion of generated code or integration glue code.
+- Current coverage level and incremental improvement capacity.
 
-Với một codebase lâu năm có coverage thấp, có thể đặt ngưỡng ban đầu gần mức hiện tại rồi tăng dần khi thêm test. Với module mới, có thể đặt ngưỡng cao hơn ngay từ đầu.
+For a legacy codebase with low coverage, you can set an initial threshold near the current level and raise it gradually as tests are added. For new modules, higher thresholds can be set from the start.
 
-Nên kết hợp line coverage và branch coverage cho logic quan trọng. Khi một nhánh chưa được thực thi, hãy xem đó là gợi ý để bổ sung test hoặc đánh giá xem nhánh đó có thể được loại bỏ hay không.
+Combine line coverage and branch coverage for critical logic. When a branch is unexecuted, treat it as a prompt to add tests or evaluate whether that branch can be removed.
 
-Đừng sửa hoặc xóa logic chỉ để đạt phần trăm coverage. Mục tiêu của JaCoCo là cung cấp bằng chứng về phạm vi thực thi, từ đó hỗ trợ quyết định cải thiện test.
+Do not alter or delete logic merely to hit a coverage percentage. JaCoCo's goal is to provide evidence of execution scope to guide decisions on improving tests.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **JaCoCo** đo độ bao phủ bytecode trong JVM; JUnit vẫn là framework thực thi và xác nhận test.
-- **jacoco:coverage** bọc task như java hoặc junit để thu thập dữ liệu trong JVM được fork.
-- **Execution data (.exec)** lưu thông tin thực thi, được dùng bởi report, check hoặc merge.
-- **jacoco:report** tạo báo cáo HTML, XML và CSV từ execution data, class files và source files.
-- **jacoco:check** đặt ngưỡng coverage và làm build thất bại khi có vi phạm.
-- **jacoco:merge** gộp dữ liệu từ nhiều lượt test; **jacoco:dump** lấy dữ liệu từ agent TCP đang chạy.
-- Các counter thường dùng là INSTRUCTION, LINE, BRANCH, COMPLEXITY, METHOD và CLASS.
-- Giá trị COVEREDRATIO dùng thang từ 0 đến 1; 80% được khai báo là 0.80.
-- Class files dùng để tạo report phải khớp bytecode đã được test; sourcefiles giúp hiển thị dòng mã.
-- Coverage cao không tự chứng minh test tốt hoặc chương trình đúng. Hãy đọc những dòng và nhánh chưa được bao phủ cùng với assertion và rủi ro nghiệp vụ.
+- **JaCoCo** measures bytecode coverage in the JVM; JUnit remains the framework for executing and asserting tests.
+- **jacoco:coverage** wraps tasks like java or junit to collect data in a forked JVM.
+- **Execution data (.exec)** stores execution info used by report, check, or merge.
+- **jacoco:report** creates HTML, XML, and CSV reports from execution data, class files, and source files.
+- **jacoco:check** enforces coverage thresholds and fails the build on violations.
+- **jacoco:merge** combines data from multiple test runs; **jacoco:dump** fetches data from a running TCP agent.
+- Commonly used counters are INSTRUCTION, LINE, BRANCH, COMPLEXITY, METHOD, and CLASS.
+- COVEREDRATIO uses a 0 to 1 scale; 80% is declared as 0.80.
+- Class files used for report generation must match the tested bytecode; sourcefiles enable source line display.
+- High coverage alone does not prove tests are good or the program is correct. Inspect uncovered lines and branches alongside assertions and business risks.
 
-Khi kết hợp JaCoCo với Ant, bạn có thể tự động hóa việc thu thập coverage, xuất báo cáo cho lập trình viên và áp dụng ngưỡng chất lượng ngay trong quy trình build.
-
+Combining JaCoCo with Ant lets you automate coverage collection, publish reports for developers, and enforce quality thresholds directly inside the build process.

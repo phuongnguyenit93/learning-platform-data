@@ -1,35 +1,35 @@
-# Repository, derived query và giới hạn suy diễn truy vấn
+# Repositories, Derived Queries, and Query Derivation Limits
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, bạn học cách dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Bài học thuộc chương **Spring Data Elasticsearch**, tập trung vào repository abstraction, cách Spring phân tích tên method để tạo truy vấn và những trường hợp cần viết truy vấn tường minh.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, you learn how to use Elasticsearch for indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. This lesson belongs to the **Spring Data Elasticsearch** chapter, focusing on the repository abstraction, how Spring parses method names to build queries, and the cases where explicit queries are required.
 
-Spring Data Elasticsearch cho phép khai báo một interface repository gắn với entity. Từ tên method như `findByCategoryAndPriceBetween`, Spring Data tạo truy vấn Elasticsearch tương ứng khi khởi tạo repository. Cách này giúp các thao tác phổ biến ngắn gọn và dễ đọc. Tuy nhiên, tên method chỉ diễn đạt được một tập hợp predicate đã định nghĩa. Mapping, analyzer, kiểu field, nested structure, pagination và cách Elasticsearch thực thi vẫn quyết định kết quả thực tế.
+Spring Data Elasticsearch lets you declare a repository interface bound to an entity. From a method name such as `findByCategoryAndPriceBetween`, Spring Data creates the corresponding Elasticsearch query when initializing the repository. This keeps common operations concise and readable. However, method names can only express a predefined set of predicates. Mappings, analyzers, field types, nested structures, pagination, and Elasticsearch execution still determine actual results.
 
-## 1. Repository giải quyết vấn đề gì?
+## 1. What problem do Repositories solve?
 
-Repository là lớp abstraction giữa logic nghiệp vụ và nơi lưu trữ. Service gọi các method như `findById`, `save`, `deleteById` hoặc query method do ứng dụng khai báo. Spring Data tạo proxy cho interface và ủy quyền công việc xuống implementation của Elasticsearch.
+A repository is an abstraction layer between business logic and storage. Services invoke methods like `findById`, `save`, `deleteById`, or application-defined query methods. Spring Data creates a proxy for the interface and delegates work to the Elasticsearch implementation.
 
-Repository thường phù hợp khi ứng dụng cần:
+Repositories are generally a good fit when an application needs to:
 
-- Lưu, tìm, cập nhật và xóa entity theo ID.
-- Tìm document theo một số thuộc tính phổ biến.
-- Kết hợp các điều kiện đơn giản bằng `And` và `Or`.
-- Phân trang, sắp xếp và giới hạn kết quả.
-- Tách logic truy cập dữ liệu khỏi service.
+- Save, find, update, and delete entities by ID.
+- Find documents by a few common properties.
+- Combine simple conditions using `And` and `Or`.
+- Paginate, sort, and limit results.
+- Separate data-access logic from services.
 
-Repository không thay thế toàn bộ Elasticsearch Query DSL. Khi cần nested query, aggregation phức tạp, vector search, script, runtime field hoặc kiểm soát chính xác request, có thể dùng `@Query`, `CriteriaQuery`, `NativeQuery` hoặc custom repository dựa trên `ElasticsearchOperations`.
+Repositories do not replace the full Elasticsearch Query DSL. When nested queries, complex aggregations, vector search, scripts, runtime fields, or exact request control are needed, use `@Query`, `CriteriaQuery`, `NativeQuery`, or a custom repository built on `ElasticsearchOperations`.
 
-### 1.1. Các interface nền tảng
+### 1.1. Foundational interfaces
 
-`Repository<T, ID>` là interface gốc để đánh dấu một repository quản lý domain type T với kiểu ID là ID. Các interface mở rộng cung cấp những nhóm thao tác khác nhau:
+`Repository<T, ID>` is the root marker interface indicating a repository manages domain type `T` with ID type `ID`. Extending interfaces provide different sets of operations:
 
-| Interface | Vai trò |
+| Interface | Role |
 |---|---|
-| `Repository<T, ID>` | Marker interface, không tự khai báo CRUD |
-| `CrudRepository<T, ID>` | Lưu, tìm theo ID, đếm và xóa |
-| `PagingAndSortingRepository<T, ID>` | Thêm khả năng phân trang và sắp xếp |
-| `ElasticsearchRepository<T, ID>` | Repository chuyên biệt cho Elasticsearch |
+| `Repository<T, ID>` | Marker interface, declares no CRUD methods itself |
+| `CrudRepository<T, ID>` | Save, find by ID, count, and delete |
+| `PagingAndSortingRepository<T, ID>` | Adds pagination and sorting capabilities |
+| `ElasticsearchRepository<T, ID>` | Specialized repository for Elasticsearch |
 
-Trong ứng dụng thông thường, có thể mở rộng `ElasticsearchRepository` để có sẵn các thao tác lưu trữ và tìm kiếm cơ bản, sau đó khai báo query method riêng.
+In typical applications, extend `ElasticsearchRepository` to get standard storage and search operations out of the box, then declare custom query methods.
 
 ~~~java
 public interface ProductRepository
@@ -37,11 +37,11 @@ public interface ProductRepository
 }
 ~~~
 
-`Product` là domain type và `String` là kiểu ID. Spring Data tạo bean repository khi package được scan và cấu hình Elasticsearch repository đã sẵn sàng.
+`Product` is the domain type and `String` is the ID type. Spring Data creates the repository bean when the package is scanned and Elasticsearch repository configuration is active.
 
-## 2. Khai báo entity và mapping cho repository
+## 2. Declaring entities and mappings for repositories
 
-Repository cần biết entity nào được lưu trong index nào. Spring Data Elasticsearch sử dụng annotation để mô tả index, ID và field mapping.
+Repositories need to know which entity is stored in which index. Spring Data Elasticsearch uses annotations to describe the index, ID, and field mappings.
 
 ~~~java
 @Document(indexName = "products")
@@ -68,47 +68,47 @@ public class Product {
     protected Product() {
     }
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Các annotation chính:
+Core annotations:
 
-- `@Document(indexName = "products")`: xác định index mà entity sử dụng.
-- `@Id`: đánh dấu thuộc tính làm document ID.
-- `@Field(type = ...)`: khai báo kiểu Elasticsearch cho thuộc tính.
-- `@Setting`: khai báo index settings nếu cần analyzer, số shard hoặc cấu hình khác.
+- `@Document(indexName = "products")`: specifies the index the entity uses.
+- `@Id`: marks the property serving as the document ID.
+- `@Field(type = ...)`: declares the Elasticsearch type for the property.
+- `@Setting`: declares index settings if analyzers, shard counts, or other configurations are needed.
 
-### 2.1. Mapping ảnh hưởng trực tiếp đến derived query
+### 2.1. Mappings directly affect derived queries
 
-Spring Data phân tích method name dựa trên property của entity, nhưng truy vấn được tạo ra phải phù hợp với mapping Elasticsearch.
+Spring Data parses method names based on entity properties, but the generated query must match the Elasticsearch mapping.
 
-| Property | Mapping | Ý nghĩa khi truy vấn |
+| Property | Mapping | Query implication |
 |---|---|---|
-| `sku` | `keyword` | Giá trị chính xác, terms query phù hợp |
-| `name` | `text` | Nội dung được analyzer tách token |
-| `category` | `keyword` | Lọc chính xác và aggregation |
-| `price` | `double` | So sánh và range |
-| `active` | `boolean` | Điều kiện true/false |
+| `sku` | `keyword` | Exact value, `terms` query is appropriate |
+| `name` | `text` | Content tokenized by analyzer |
+| `category` | `keyword` | Exact filtering and aggregations |
+| `price` | `double` | Comparisons and ranges |
+| `active` | `boolean` | True/false conditions |
 
-Ví dụ, tìm category `bikes` là điều kiện exact trên field `keyword`. Tìm nội dung trong `name` là truy vấn trên field `text`, chịu ảnh hưởng của analyzer. Hai thuộc tính đều có kiểu Java `String`, nhưng hành vi tìm kiếm khác nhau.
+For example, finding category `bikes` is an exact match on a `keyword` field. Searching content in `name` queries a `text` field, which is affected by its analyzer. Both properties have Java type `String`, yet their search behavior differs.
 
-### 2.2. Tạo index tự động
+### 2.2. Automatic index creation
 
-`@Document` có thuộc tính `createIndex`, mặc định là `true`. Khi repository khởi tạo, Spring Data kiểm tra index đã tồn tại chưa. Nếu index chưa tồn tại, framework có thể tạo index và ghi mapping được suy ra từ annotation entity.
+`@Document` has a `createIndex` attribute, defaulting to `true`. When the repository initializes, Spring Data checks whether the index exists. If not, the framework can create the index and write the mapping inferred from entity annotations.
 
-Điều này hữu ích khi phát triển và chạy integration test. Với production, cần hiểu rõ vòng đời mapping:
+This is helpful during development and integration testing. For production, understand the mapping lifecycle:
 
-- Việc tự động tạo index không có nghĩa mọi thay đổi annotation sẽ tự động migrate mapping hiện hữu.
-- `alwaysWriteMapping` có thể yêu cầu ghi mapping khi repository khởi tạo kể cả index đã tồn tại; thay đổi không tương thích trên field cũ vẫn có thể bị Elasticsearch từ chối.
-- Thay đổi analyzer hoặc kiểu field thường cần quy trình tạo index mới và reindex dữ liệu.
-- Nếu hạ tầng quản lý index bằng template/migration riêng, cân nhắc `createIndex = false` và triển khai mapping theo quy trình đó.
+- Automatic index creation does not mean annotation changes automatically migrate existing mappings.
+- `alwaysWriteMapping` can request writing the mapping during repository initialization even if the index already exists; incompatible changes to existing fields can still be rejected by Elasticsearch.
+- Changing an analyzer or field type generally requires creating a new index and reindexing data.
+- If infrastructure manages indices via separate templates/migrations, consider `createIndex = false` and deploy mappings through that process.
 
-Không nên xem entity annotation là công cụ migration schema hoàn chỉnh.
+Do not treat entity annotations as a complete schema migration tool.
 
-## 3. Kích hoạt repository và inject vào service
+## 3. Enabling repositories and injecting into services
 
-Với Spring Boot, auto-configuration thường tạo client và `ElasticsearchOperations` theo cấu hình ứng dụng. Repository được phát hiện qua component scanning. Nếu dùng Java configuration thủ công hoặc cần chỉ định package, có thể bật repository scanning:
+With Spring Boot, auto-configuration usually creates the client and `ElasticsearchOperations` from application configuration. Repositories are discovered via component scanning. If using manual Java configuration or needing to specify packages, enable repository scanning:
 
 ~~~java
 @Configuration
@@ -119,7 +119,7 @@ public class ElasticsearchRepositoryConfig {
 }
 ~~~
 
-Repository được inject qua constructor:
+Repositories are injected via constructor:
 
 ~~~java
 @Service
@@ -137,11 +137,11 @@ public class ProductService {
 }
 ~~~
 
-Trong cấu hình repository thủ công, cần có `ElasticsearchOperations` bean tương ứng. Không tạo repository implementation bằng tay cho từng interface; Spring Data tạo proxy khi ứng dụng khởi động.
+In manual repository configuration, a corresponding `ElasticsearchOperations` bean is required. Do not write manual repository implementations for each interface; Spring Data creates proxies on application startup.
 
-## 4. Cách Spring phân tích tên query method
+## 4. How Spring parses query method names
 
-Tên method được chia thành hai phần:
+A method name is split into two parts:
 
 ~~~text
 findByCategoryAndPriceBetween
@@ -149,12 +149,12 @@ findByCategoryAndPriceBetween
 subject        predicate
 ~~~
 
-- **Subject** mô tả loại thao tác, ví dụ `find`, `exists`, `count`, `delete`.
-- Từ khóa `By` đánh dấu nơi bắt đầu predicate.
-- **Predicate** gồm property path, toán tử và các từ nối như `And`, `Or`.
-- `OrderBy` có thể bổ sung thứ tự sắp xếp tĩnh.
+- **Subject** describes the operation type, such as `find`, `exists`, `count`, or `delete`.
+- The `By` keyword marks where the predicate begins.
+- **Predicate** consists of property paths, operators, and connectors like `And` and `Or`.
+- `OrderBy` can append a static sort order.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> findByCategoryAndPriceBetween(
@@ -164,43 +164,43 @@ List<Product> findByCategoryAndPriceBetween(
 );
 ~~~
 
-Spring phân tích method thành điều kiện category bằng giá trị đầu tiên, kết hợp với range price bằng hai giá trị tiếp theo. Method name không phải SQL; nó là cú pháp khai báo để Spring chuyển thành query phù hợp với Elasticsearch.
+Spring parses the method into a condition matching `category` to the first argument, combined with a `price` range using the next two arguments. Method names are not SQL; they are a declarative syntax that Spring translates into an Elasticsearch-compatible query.
 
 ### 4.1. Query lookup strategy
 
-Spring Data hỗ trợ các chiến lược tìm query:
+Spring Data supports several query lookup strategies:
 
-| Strategy | Hành vi |
+| Strategy | Behavior |
 |---|---|
-| `CREATE` | Luôn tạo query từ method name |
-| `USE_DECLARED_QUERY` | Tìm query được khai báo; nếu không có thì lỗi khi khởi tạo |
-| `CREATE_IF_NOT_FOUND` | Tìm query khai báo trước, nếu không có thì suy diễn từ method name |
+| `CREATE` | Always derive a query from the method name |
+| `USE_DECLARED_QUERY` | Look up a declared query; fail at initialization if none exists |
+| `CREATE_IF_NOT_FOUND` | Look up a declared query first; if missing, derive from the method name |
 
-`CREATE_IF_NOT_FOUND` là mặc định. Vì vậy, một method có `@Query` sẽ dùng query được khai báo; method không có query khai báo sẽ được phân tích tên.
+`CREATE_IF_NOT_FOUND` is the default. Thus, a method annotated with `@Query` uses the declared query; a method without a declared query has its name parsed.
 
-Spring kiểm tra property path trong quá trình tạo repository. Nếu method tham chiếu property không tồn tại hoặc không thể phân tích, ứng dụng có thể lỗi ngay khi khởi động thay vì đợi tới lúc gọi method.
+Spring validates property paths when creating the repository. If a method references a nonexistent property or cannot be parsed, the application can fail immediately at startup rather than waiting until the method is invoked.
 
-## 5. Các tiền tố method thường dùng
+## 5. Common method prefixes
 
-Một số subject keyword phổ biến:
+Common subject keywords:
 
-| Tiền tố | Mục đích | Ví dụ |
+| Prefix | Purpose | Example |
 |---|---|---|
-| `find…By` | Tìm một hoặc nhiều document | `findByCategory` |
-| `read…By` | Đọc document | `readBySku` |
-| `get…By` | Lấy document | `getBySku` |
-| `query…By` | Truy vấn document | `queryByActiveTrue` |
-| `search…By` | Tìm kiếm document | `searchByName` |
-| `stream…By` | Trả kết quả dạng stream | `streamByCategory` |
-| `exists…By` | Kiểm tra tồn tại | `existsBySku` |
-| `count…By` | Đếm document khớp điều kiện | `countByCategory` |
-| `delete…By` / `remove…By` | Xóa document khớp điều kiện | `deleteByCategory` |
+| `find…By` | Find one or more documents | `findByCategory` |
+| `read…By` | Read documents | `readBySku` |
+| `get…By` | Retrieve documents | `getBySku` |
+| `query…By` | Query documents | `queryByActiveTrue` |
+| `search…By` | Search documents | `searchByName` |
+| `stream…By` | Return results as a stream | `streamByCategory` |
+| `exists…By` | Check existence | `existsBySku` |
+| `count…By` | Count matching documents | `countByCategory` |
+| `delete…By` / `remove…By` | Delete matching documents | `deleteByCategory` |
 
-Các method `deleteBy…` có thể xóa nhiều document. Hãy thiết kế điều kiện đủ hẹp, kiểm thử trên dữ liệu mẫu và chỉ gọi từ luồng nghiệp vụ được phép xóa.
+`deleteBy…` methods can delete multiple documents. Design sufficiently narrow conditions, test on sample data, and only invoke them from authorized deletion workflows.
 
-### 5.1. Giới hạn First và Top
+### 5.1. Limiting with First and Top
 
-`First` và `Top` giới hạn số kết quả:
+`First` and `Top` limit the number of results:
 
 ~~~java
 Optional<Product> findFirstByCategoryOrderByPriceAsc(String category);
@@ -208,50 +208,50 @@ Optional<Product> findFirstByCategoryOrderByPriceAsc(String category);
 List<Product> findTop10ByCategoryOrderByPriceDesc(String category);
 ~~~
 
-Nếu không ghi số sau `First` hoặc `Top`, giới hạn mặc định là một kết quả. Có thể kết hợp giới hạn với `Pageable`; giới hạn trong tên method là trần tổng thể, còn `Pageable` có thể thu hẹp số phần tử của trang.
+If no number follows `First` or `Top`, the default limit is one result. Limits can be combined with `Pageable`; the limit in the method name sets an overall cap, while `Pageable` can further narrow the page size.
 
-`Distinct` là subject modifier chung của Spring Data, nhưng khả năng distinct phụ thuộc store và kiểu truy vấn. Không nên giả định mọi cách dùng `Distinct` trong repository quan hệ đều có cùng ngữ nghĩa trong Elasticsearch.
+`Distinct` is a general Spring Data subject modifier, but distinct capability depends on the store and query type. Do not assume every `Distinct` usage from relational repositories carries identical semantics in Elasticsearch.
 
-## 6. Predicate keyword được Spring Data Elasticsearch hỗ trợ
+## 6. Predicate keywords supported by Spring Data Elasticsearch
 
-Elasticsearch module có danh sách predicate riêng. Bảng sau tóm tắt các toán tử thường dùng trong query method:
+The Elasticsearch module maintains its own predicate list. The following table summarizes common operators in query methods:
 
-| Keyword trong method | Ý nghĩa | Ví dụ |
+| Keyword in method | Meaning | Example |
 |---|---|---|
-| `And` | Kết hợp điều kiện AND | `findByCategoryAndActiveTrue` |
-| `Or` | Kết hợp điều kiện OR | `findByCategoryOrSku` |
-| `Is`, `Equals` hoặc không ghi | So sánh bằng | `findBySku` |
-| `Not`, `IsNot` | Phủ định | `findByCategoryNot` |
-| `Between` | Trong khoảng, gồm hai biên | `findByPriceBetween` |
-| `LessThan` | Nhỏ hơn | `findByPriceLessThan` |
-| `LessThanEqual` | Nhỏ hơn hoặc bằng | `findByPriceLessThanEqual` |
-| `GreaterThan` | Lớn hơn | `findByPriceGreaterThan` |
-| `GreaterThanEqual` | Lớn hơn hoặc bằng | `findByPriceGreaterThanEqual` |
-| `Before`, `After` | Range trước/sau, thường dùng với thời gian | `findByCreatedAtAfter` |
-| `Like` | So khớp với wildcard query | `findByNameLike` |
-| `StartingWith` | Bắt đầu bằng | `findByNameStartingWith` |
-| `EndingWith` | Kết thúc bằng | `findByNameEndingWith` |
-| `Containing`, `Contains` | Có chứa chuỗi | `findByNameContaining` |
-| `In` | Nằm trong collection | `findBySkuIn` |
-| `NotIn` | Không nằm trong collection | `findBySkuNotIn` |
-| `True`, `False` | Điều kiện boolean | `findByActiveTrue` |
-| `Exists` | Field tồn tại | `findByNameExists` |
-| `IsNull` | Field không tồn tại theo truy vấn exists | `findByNameIsNull` |
-| `IsNotNull` | Field tồn tại | `findByNameIsNotNull` |
-| `IsEmpty` | Field tồn tại nhưng không khớp wildcard bất kỳ | `findByNameIsEmpty` |
-| `IsNotEmpty` | Field khớp wildcard bất kỳ | `findByNameIsNotEmpty` |
+| `And` | Combine conditions with AND | `findByCategoryAndActiveTrue` |
+| `Or` | Combine conditions with OR | `findByCategoryOrSku` |
+| `Is`, `Equals`, or omitted | Equality comparison | `findBySku` |
+| `Not`, `IsNot` | Negation | `findByCategoryNot` |
+| `Between` | Within range, inclusive of both bounds | `findByPriceBetween` |
+| `LessThan` | Less than | `findByPriceLessThan` |
+| `LessThanEqual` | Less than or equal to | `findByPriceLessThanEqual` |
+| `GreaterThan` | Greater than | `findByPriceGreaterThan` |
+| `GreaterThanEqual` | Greater than or equal to | `findByPriceGreaterThanEqual` |
+| `Before`, `After` | Range before/after, commonly used with dates | `findByCreatedAtAfter` |
+| `Like` | Match using wildcard query | `findByNameLike` |
+| `StartingWith` | Starts with | `findByNameStartingWith` |
+| `EndingWith` | Ends with | `findByNameEndingWith` |
+| `Containing`, `Contains` | Contains substring | `findByNameContaining` |
+| `In` | Contained in collection | `findBySkuIn` |
+| `NotIn` | Not contained in collection | `findBySkuNotIn` |
+| `True`, `False` | Boolean condition | `findByActiveTrue` |
+| `Exists` | Field exists | `findByNameExists` |
+| `IsNull` | Field does not exist per `exists` query | `findByNameIsNull` |
+| `IsNotNull` | Field exists | `findByNameIsNotNull` |
+| `IsEmpty` | Field exists but matches no wildcard | `findByNameIsEmpty` |
+| `IsNotEmpty` | Field matches any wildcard | `findByNameIsNotEmpty` |
 
-Danh sách và cách sinh DSL là đặc thù của phiên bản Spring Data Elasticsearch. Khi nâng cấp release train, hãy đối chiếu bảng keyword của phiên bản đang dùng.
+The keyword list and DSL generation are specific to the Spring Data Elasticsearch version. When upgrading a release train, verify the keyword table for the active version.
 
-### 6.1. And và Or được chuyển thành bool query
+### 6.1. And and Or translate to bool queries
 
-Spring Data chuyển các toán tử kết hợp thành bool query:
+Spring Data translates logical combinators into a `bool` query:
 
-- `And` thường trở thành các điều kiện trong `bool.must`.
-- `Or` trở thành các nhánh `bool.should`.
-- `Not` tạo điều kiện phủ định trong `bool.must_not`.
+- `And` generally becomes clauses inside `bool.must`.
+- `Or` becomes clauses inside `bool.should`.
+- `Not` creates negated clauses inside `bool.must_not`.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> findByCategoryAndActiveTrue(String category);
@@ -262,11 +262,11 @@ List<Product> findByCategoryOrSku(
 );
 ~~~
 
-Method đầu tìm document thỏa cả category và active. Method thứ hai tìm document thỏa category hoặc sku. Nếu cần biểu diễn các nhóm điều kiện lồng nhau như (A AND B) OR (C AND D), tên method dễ trở nên khó hiểu và không thể mô tả mọi cách nhóm tùy ý. Hãy dùng `@Query` hoặc `NativeQuery` để kiểm soát cấu trúc bool rõ ràng.
+The first method finds documents satisfying both `category` and `active`. The second finds documents satisfying `category` or `sku`. If nested condition groups such as (A AND B) OR (C AND D) are needed, method names quickly become unreadable and cannot express arbitrary grouping. Use `@Query` or `NativeQuery` to control the `bool` structure explicitly.
 
-### 6.2. Range predicate và kiểu dữ liệu
+### 6.2. Range predicates and data types
 
-Các toán tử range phù hợp với field số hoặc ngày:
+Range operators suit numeric or date fields:
 
 ~~~java
 List<Product> findByPriceBetween(Double min, Double max);
@@ -276,63 +276,63 @@ List<Product> findByPriceGreaterThanEqual(Double min);
 List<Product> findByPriceLessThan(Double max);
 ~~~
 
-`Between` tạo khoảng có hai biên. `GreaterThan` và `LessThan` là điều kiện nghiêm ngặt; các biến thể `GreaterThanEqual` và `LessThanEqual` bao gồm biên.
+`Between` creates a range with both bounds. `GreaterThan` and `LessThan` are strict conditions; the `GreaterThanEqual` and `LessThanEqual` variants include the bounds.
 
-Đừng dùng range predicate trên field `text` chỉ vì property Java có kiểu `String`. Nếu cần so sánh ngày, map field thành `date` và dùng kiểu Java biểu diễn thời gian phù hợp.
+Do not use range predicates on a `text` field just because the Java property is typed as `String`. If date comparisons are needed, map the field as `date` and use an appropriate Java temporal type.
 
-### 6.3. In và NotIn phụ thuộc mapping
+### 6.3. In and NotIn depend on mapping
 
-Đây là một khác biệt quan trọng của Spring Data Elasticsearch:
+This is an important distinction in Spring Data Elasticsearch:
 
-- Khi property được đánh dấu `@Field(type = FieldType.Keyword)`, `In` có thể được chuyển thành `terms` query.
-- Với property không phải `Keyword`, tài liệu mô tả việc tạo `query_string` chứa các giá trị.
+- When a property is annotated with `@Field(type = FieldType.Keyword)`, `In` can be translated into a `terms` query.
+- For properties that are not `Keyword`, the documentation describes generating a `query_string` containing the values.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> findBySkuIn(Collection<String> skus);
 List<Product> findByNameIn(Collection<String> names);
 ~~~
 
-Nếu `sku` là `keyword`, method đầu phù hợp với exact terms matching. `name` là `text`, nên method thứ hai có thể có ngữ nghĩa query-string khác với một danh sách giá trị chính xác. Không dùng hai method này thay thế nhau mà không kiểm tra mapping và DSL được sinh ra.
+If `sku` is `keyword`, the first method suits exact `terms` matching. `name` is `text`, so the second method may carry `query_string` semantics rather than an exact value list. Do not use these two methods interchangeably without checking the mapping and generated DSL.
 
-### 6.4. Like, StartingWith, EndingWith và Containing
+### 6.4. Like, StartingWith, EndingWith, and Containing
 
-Trong Elasticsearch, các method này được chuyển thành `query_string` với wildcard:
+In Elasticsearch, these methods are translated into `query_string` with wildcards:
 
-| Method keyword | Dạng wildcard được sinh ra |
+| Method keyword | Generated wildcard pattern |
 |---|---|
-| `Like` | Thêm wildcard ở cuối giá trị |
-| `StartingWith` | Giá trị theo sau bởi wildcard |
-| `EndingWith` | Wildcard ở trước giá trị |
-| `Containing` | Wildcard ở hai phía giá trị |
+| `Like` | Appends a wildcard at the end of the value |
+| `StartingWith` | Value followed by a wildcard |
+| `EndingWith` | Wildcard before the value |
+| `Containing` | Wildcards on both sides of the value |
 
-`Containing` thường tạo mẫu tương đương `*giá-trị*`. Đây không đơn giản là phép `contains()` trên Java String:
+`Containing` typically produces a pattern equivalent to `*value*`. This is not simply `contains()` on a Java `String`:
 
-- `text` được analyzer tách token, nên wildcard query hoạt động trên term đã được lập chỉ mục.
-- Wildcard ở đầu mẫu có thể tốn kém trên index lớn.
-- Ký tự đặc biệt của query-string có thể ảnh hưởng cách phân tích giá trị.
-- Kết quả phụ thuộc mapping và analyzer của field.
+- `text` is tokenized by an analyzer, so wildcard queries operate on indexed terms.
+- Leading wildcards can be expensive on large indices.
+- Special `query_string` characters can affect how the value is parsed.
+- Results depend on the field's mapping and analyzer.
 
-Nếu nghiệp vụ cần tìm substring chính xác trên mã hoặc chuỗi chuẩn hóa, hãy cân nhắc `keyword`/normalizer, n-gram analyzer hoặc một trường tìm kiếm riêng. Không mặc định dùng `Containing` cho mọi trường văn bản lớn.
+If business requirements need exact substring search on codes or normalized strings, consider `keyword`/normalizers, n-gram analyzers, or a dedicated search field. Do not default to `Containing` for every large text field.
 
-### 6.5. IsNull, IsNotNull và Exists
+### 6.5. IsNull, IsNotNull, and Exists
 
-Elasticsearch không lưu `null` theo cách của cột SQL. Một field có giá trị null thường không tạo indexed value; query `exists` kiểm tra field có giá trị được lập chỉ mục hay không.
+Elasticsearch does not store `null` the way SQL columns do. A field with a null value usually produces no indexed value; the `exists` query checks whether a field has an indexed value.
 
-Vì vậy:
+Therefore:
 
-- `IsNull` được triển khai bằng phủ định `exists`.
-- `IsNotNull` được triển khai bằng `exists`.
-- Chuỗi rỗng không nhất thiết giống field vắng mặt.
-- `null_value` trong mapping có thể làm thay đổi cách giá trị null được lập chỉ mục.
-- Mảng rỗng và field chỉ có giá trị null cũng cần kiểm tra theo quy tắc `exists` của Elasticsearch.
+- `IsNull` is implemented as a negated `exists` query.
+- `IsNotNull` is implemented as an `exists` query.
+- An empty string is not necessarily identical to an absent field.
+- `null_value` in the mapping can alter how null values are indexed.
+- Empty arrays and fields containing only null values must also be verified against Elasticsearch's `exists` rules.
 
-Đây không phải phép kiểm tra null hoàn toàn giống SQL. Hãy kiểm tra dữ liệu thực tế và mapping nếu logic nghiệp vụ phân biệt null, missing và empty string.
+This is not an exact SQL null check. Inspect actual data and mappings if business logic distinguishes between `null`, missing fields, and empty strings.
 
-## 7. Phân tích một số method thực tế
+## 7. Analyzing real-world methods
 
-Giả sử `Product` có các property `sku`, `name`, `category`, `price` và `active` như phần mapping:
+Suppose `Product` has properties `sku`, `name`, `category`, `price`, and `active` as in the mapping section:
 
 ~~~java
 public interface ProductRepository
@@ -360,9 +360,9 @@ public interface ProductRepository
 }
 ~~~
 
-Mỗi method có thể được đọc như một câu mô tả điều kiện. Tuy nhiên, tên method chỉ là đầu vào cho parser; để hiểu chính xác query, phải đối chiếu bảng mapping và DSL mà phiên bản Spring Data tạo ra.
+Each method can be read as a sentence describing conditions. However, the method name is only input for the parser; to understand the exact query, cross-reference the mapping and the DSL generated by your Spring Data version.
 
-### 7.1. Đọc kết quả qua repository
+### 7.1. Reading results through a repository
 
 ~~~java
 List<Product> activeBikes =
@@ -375,11 +375,11 @@ Optional<Product> product =
     repository.findFirstBySku("BIKE-001");
 ~~~
 
-`Optional` phù hợp khi kết quả tối đa một document. Nếu method có thể trả nhiều document, dùng collection, page, slice hoặc search-hit wrapper tương ứng.
+`Optional` fits when at most one document is expected. If a method can return multiple documents, use a collection, `Page`, `Slice`, or corresponding search-hit wrapper.
 
-## 8. Property path và nested property
+## 8. Property paths and nested properties
 
-Parser không chỉ nhận property trực tiếp. Nó có thể đi qua property lồng nhau trong domain object.
+The parser does not only recognize direct properties. It can traverse nested properties in domain objects.
 
 ~~~java
 class Address {
@@ -393,33 +393,33 @@ class Customer {
 }
 ~~~
 
-Repository có thể khai báo:
+A repository can declare:
 
 ~~~java
 List<Customer> findByAddressZipCode(String zipCode);
 ~~~
 
-Spring cố gắng phân tích `AddressZipCode` thành đường dẫn `address.zipCode`. Thuật toán ưu tiên thử toàn bộ tên property trước; nếu không tìm thấy, nó tách theo camel case để tìm head và tail.
+Spring attempts to parse `AddressZipCode` into path `address.zipCode`. The algorithm tries the full property name first; if not found, it splits on camel case to find head and tail segments.
 
-### 8.1. Xử lý tên property mơ hồ bằng dấu gạch dưới
+### 8.1. Resolving ambiguous property names with underscores
 
-Giả sử entity có cả `addressZip` và `address.zipCode`. Parser có thể chọn property trực tiếp `addressZip` trước, dẫn đến đường dẫn sai. Dùng `_` để chỉ rõ điểm tách:
+Suppose an entity has both `addressZip` and `address.zipCode`. The parser might pick the direct property `addressZip` first, resulting in the wrong path. Use `_` to explicitly mark the split point:
 
 ~~~java
 List<Customer> findByAddress_ZipCode(String zipCode);
 ~~~
 
-Dấu gạch dưới là ký tự đặc biệt trong property expression. Nên dùng quy tắc đặt tên Java camelCase và tránh đặt tên property có dấu gạch dưới nếu không có lý do rõ ràng.
+The underscore is a special character in property expressions. Follow Java camelCase naming conventions and avoid naming properties with underscores unless there is a clear reason.
 
-### 8.2. Phân biệt property path với Elasticsearch nested query
+### 8.2. Distinguishing property paths from Elasticsearch nested queries
 
-Việc parser hiểu `address.zipCode` chỉ xác nhận đường đi qua property của entity. Nó không tự bảo đảm query được bọc trong Elasticsearch `nested` query đúng với mapping.
+The parser understanding `address.zipCode` only confirms traversal along entity properties. It does not automatically wrap the query in an Elasticsearch `nested` query matching the mapping.
 
-Nếu một mảng object được map thành `nested`, truy vấn cần nested query để giữ mối quan hệ giữa các thuộc tính của cùng một phần tử. Một derived query thông thường không thể diễn đạt mọi nested bool/query lồng nhau. Hãy dùng `NativeQuery` hoặc custom repository và kiểm tra DSL thực tế.
+If an array of objects is mapped as `nested`, querying requires a `nested` query to preserve relationships between properties of the same element. A standard derived query cannot express all nested bool/sub-queries. Use `NativeQuery` or a custom repository and inspect the actual DSL.
 
 ## 9. Reserved method name: findById
 
-Một lỗi dễ nhầm xảy ra khi entity có property tên `id` nhưng thuộc tính được đánh dấu `@Id` lại mang tên khác.
+A common source of confusion occurs when an entity has a property named `id` while the property annotated with `@Id` has a different name.
 
 ~~~java
 class User {
@@ -430,26 +430,26 @@ class User {
 }
 ~~~
 
-Trong trường hợp này:
+In this case:
 
 ~~~java
 Optional<User> findById(Long value);
 ~~~
 
-được hiểu là method CRUD kế thừa và tìm theo identifier property `pk`, không phải derived query trên property `id`.
+is interpreted as the inherited CRUD method searching by identifier property `pk`, not a derived query on property `id`.
 
-Muốn truy vấn property `id` riêng, có thể thêm phần mô tả trước `By`:
+To query property `id` separately, add descriptive text before `By`:
 
 ~~~java
 Optional<User> findUserById(Long value);
 Optional<User> findByPk(Long value);
 ~~~
 
-Quy tắc này cũng ảnh hưởng các method reserved như `existsById` và `deleteById`. Hãy phân biệt ID của Elasticsearch document với property có tên `id` trong `_source`.
+This rule also affects reserved methods such as `existsById` and `deleteById`. Distinguish the Elasticsearch document ID from a property named `id` inside `_source`.
 
-## 10. Sắp xếp tĩnh bằng OrderBy
+## 10. Static sorting with OrderBy
 
-Có thể khai báo thứ tự sắp xếp ngay trong tên method:
+Sort order can be declared directly in the method name:
 
 ~~~java
 List<Product> findByCategoryOrderByPriceAscNameAsc(String category);
@@ -457,25 +457,25 @@ List<Product> findByCategoryOrderByPriceAscNameAsc(String category);
 List<Product> findByCategoryOrderByPriceDesc(String category);
 ~~~
 
-`Asc` là tăng dần và `Desc` là giảm dần. Nhiều property có thể nối tiếp nhau trong cùng `OrderBy`.
+`Asc` is ascending and `Desc` is descending. Multiple properties can be chained within the same `OrderBy`.
 
-Sort field phải phù hợp mapping:
+Sort fields must match the mapping:
 
-- Numeric/date/keyword thường có thể sắp xếp qua doc values.
-- `text` thường không phù hợp để sort trực tiếp; dùng multi-field `keyword` nếu cần sort chuỗi.
-- Analyzer và normalizer ảnh hưởng giá trị được lập chỉ mục nhưng không thay đổi quy tắc sort của field thành `text`.
+- Numeric/date/keyword fields can usually be sorted via doc values.
+- `text` is usually unsuitable for direct sorting; use a `keyword` multi-field if sorting strings is required.
+- Analyzers and normalizers affect indexed values, but do not change the sorting rules of a `text` field.
 
-Đừng giả định `OrderByName` luôn sắp xếp theo thứ tự chữ cái mong muốn nếu `name` là `text`. Hãy kiểm tra mapping và field thực tế được sử dụng.
+Do not assume `OrderByName` always sorts alphabetically as expected if `name` is `text`. Check the mapping and the actual field used.
 
-## 11. Phân trang và sắp xếp động
+## 11. Dynamic pagination and sorting
 
-Repository query method nhận các tham số đặc biệt:
+Repository query methods accept special parameters:
 
-- `Pageable`: phân trang và có thể chứa sort.
-- `Sort`: chỉ sắp xếp.
-- `Limit`: giới hạn số kết quả ở các phiên bản hỗ trợ.
+- `Pageable`: pagination and optional sorting.
+- `Sort`: sorting only.
+- `Limit`: limits result count in supported versions.
 
-Ví dụ:
+Example:
 
 ~~~java
 Page<Product> findByCategory(
@@ -491,7 +491,7 @@ List<Product> findByCategory(
 );
 ~~~
 
-Gọi method:
+Calling the method:
 
 ~~~java
 Pageable pageable = PageRequest.of(
@@ -506,26 +506,26 @@ Pageable pageable = PageRequest.of(
 Page<Product> page = repository.findByCategory("bikes", pageable);
 ~~~
 
-`PageRequest` bắt đầu từ trang 0. `Pageable` và `Sort` đã mô tả các khía cạnh có thể kết hợp; không truyền đồng thời `Pageable` với một `Sort` riêng hoặc `Limit` riêng trong cùng query method nếu phiên bản Spring Data quy định chúng là tham số loại trừ lẫn nhau.
+`PageRequest` starts at page 0. `Pageable` and `Sort` already cover combinable aspects; do not pass `Pageable` alongside a separate `Sort` or separate `Limit` in the same query method if your Spring Data version defines them as mutually exclusive parameters.
 
-Các API nhận `Pageable`, `Sort` hoặc `Limit` thường yêu cầu giá trị không null. Nếu không muốn áp dụng phân trang/sắp xếp, dùng `Pageable.unpaged()`, `Sort.unsorted()` hoặc `Limit.unlimited()` tương ứng.
+APIs accepting `Pageable`, `Sort`, or `Limit` typically require non-null values. When pagination/sorting is not desired, use `Pageable.unpaged()`, `Sort.unsorted()`, or `Limit.unlimited()` respectively.
 
-### 11.1. Page, Slice và List khác nhau thế nào?
+### 11.1. How do Page, Slice, and List differ?
 
-| Kiểu trả về | Thông tin | Chi phí cần lưu ý |
+| Return type | Information | Cost to note |
 |---|---|---|
-| `List<T>` | Các entity trong phạm vi truy vấn | Có thể tải toàn bộ kết quả vào bộ nhớ |
-| `Page<T>` | Nội dung trang, tổng phần tử và tổng số trang | Thường cần thêm count query |
-| `Slice<T>` | Nội dung trang và có trang tiếp theo hay không | Không cần biết tổng số kết quả |
-| `Stream<T>` | Duyệt kết quả theo luồng | Phải đóng stream để giải phóng tài nguyên |
-| `SearchHits<T>` | Hit cùng score, ID, sort values và metadata | Hữu ích khi cần thông tin search |
-| `SearchPage<T>` | Page chứa SearchHits | Kết hợp metadata search và paging |
+| `List<T>` | Entities within the query scope | May load all results into memory |
+| `Page<T>` | Page content, total elements, and total pages | Often requires an additional count query |
+| `Slice<T>` | Page content and whether a next page exists | Does not need the total result count |
+| `Stream<T>` | Stream results lazily | Stream must be closed to release resources |
+| `SearchHits<T>` | Hits along with score, ID, sort values, and metadata | Useful when search metadata is needed |
+| `SearchPage<T>` | Page wrapping SearchHits | Combines search metadata and paging |
 
-Nếu màn hình chỉ cần nút “Trang tiếp theo”, `Slice` thường phù hợp hơn `Page`. `Page` có thể kích hoạt count query để tính tổng số kết quả, việc này tốn thêm chi phí trên index lớn.
+If the UI only needs a "Next page" button, `Slice` is usually a better fit than `Page`. `Page` can trigger a count query to calculate the total number of results, which incurs extra cost on large indices.
 
-### 11.2. Stream phải được đóng
+### 11.2. Streams must be closed
 
-Với repository method trả `Stream`, dùng try-with-resources:
+For repository methods returning `Stream`, use try-with-resources:
 
 ~~~java
 try (Stream<Product> products =
@@ -537,32 +537,32 @@ try (Stream<Product> products =
 }
 ~~~
 
-Không giữ stream lâu hơn transaction/request cần thiết và không quên đóng khi có exception. Streaming không có nghĩa dữ liệu có thể được đọc vô hạn mà không tiêu tốn tài nguyên phía Elasticsearch.
+Do not hold a stream open longer than the transaction/request requires and do not forget to close it when exceptions occur. Streaming does not mean data can be read infinitely without consuming resources on the Elasticsearch side.
 
-## 12. Giới hạn của phân trang offset trong Elasticsearch
+## 12. Limits of offset pagination in Elasticsearch
 
-`Pageable` thường biểu diễn trang bằng offset và page size. Elasticsearch dùng `from` và `size` cho kiểu phân trang này. Giá trị mặc định của `index.max_result_window` là 10.000, giới hạn tổng `from + size`.
+`Pageable` typically represents pages using offset and page size. Elasticsearch uses `from` and `size` for this style of pagination. The default value of `index.max_result_window` is 10,000, bounding total `from + size`.
 
-Ví dụ:
+Example:
 
-- Trang 0, size 20: offset 0.
-- Trang 10, size 20: offset 200.
-- Trang 500, size 20: offset 10.000.
+- Page 0, size 20: offset 0.
+- Page 10, size 20: offset 200.
+- Page 500, size 20: offset 10,000.
 
-Khi offset lớn, Elasticsearch phải thu thập các hit bị bỏ qua trên từng shard trước khi trả trang cần thiết. Chi phí bộ nhớ và CPU tăng theo `from + size`. Việc tăng `max_result_window` không phải cách mở rộng phân trang miễn phí.
+With large offsets, Elasticsearch must collect skipped hits across every shard before returning the requested page. Memory and CPU costs grow with `from + size`. Increasing `max_result_window` is not a free way to scale pagination.
 
-Nếu cần đọc tập kết quả lớn:
+When reading large result sets is required:
 
-- Dùng `Stream`/scroll cho tác vụ duyệt tuần tự khi phù hợp.
-- Dùng `search_after` cùng sort ổn định cho phân trang sâu.
-- Dùng Point in Time (PIT) với `search_after` khi cần snapshot nhất quán trong lúc index tiếp tục thay đổi.
-- Tạo custom repository dựa trên `ElasticsearchOperations` để kiểm soát các tham số tìm kiếm nâng cao.
+- Use `Stream`/scroll for sequential scanning tasks when appropriate.
+- Use `search_after` with a stable sort for deep pagination.
+- Use Point in Time (PIT) with `search_after` when a consistent snapshot is needed while the index continues changing.
+- Build a custom repository on top of `ElasticsearchOperations` to control advanced search parameters.
 
-Repository abstraction không làm biến mất giới hạn của Elasticsearch Search API.
+The repository abstraction does not eliminate the limits of the Elasticsearch Search API.
 
-## 13. Query được khai báo bằng @Query
+## 13. Declaring queries with @Query
 
-Khi tên method quá dài hoặc không thể diễn đạt đúng query, dùng annotation `@Query`. Giá trị annotation là chuỗi JSON mô tả Elasticsearch query; chuỗi này được đặt làm nội dung của phần `query` trong search request.
+When method names get too long or cannot express the right query, use the `@Query` annotation. The annotation value is a JSON string describing the Elasticsearch query; this string is placed as the content of the `query` section in the search request.
 
 ~~~java
 public interface ProductRepository
@@ -584,11 +584,11 @@ public interface ProductRepository
 }
 ~~~
 
-Placeholder `?0`, `?1`, `?2` lần lượt tham chiếu tham số method theo vị trí bắt đầu từ 0. Ví dụ `?0` là `text`.
+Placeholders `?0`, `?1`, `?2` reference method parameters by zero-based position. For example, `?0` is `text`.
 
-### 13.1. Dùng @Query cho terms query
+### 13.1. Using @Query for terms queries
 
-Nếu cần exact matching trên keyword, có thể khai báo rõ `terms` query:
+When exact matching on a keyword is needed, a `terms` query can be declared explicitly:
 
 ~~~java
 @Query("""
@@ -601,11 +601,11 @@ Nếu cần exact matching trên keyword, có thể khai báo rõ `terms` query:
 List<Product> findProductsBySkus(Collection<String> skus);
 ~~~
 
-Collection được chèn dưới dạng JSON array. Không đặt dấu nháy bao quanh placeholder khi nó đại diện cho một JSON array.
+The collection is inserted as a JSON array. Do not wrap the placeholder in quotes when it represents a JSON array.
 
-### 13.2. Dùng SpEL trong @Query
+### 13.2. Using SpEL in @Query
 
-`@Query` hỗ trợ SpEL để truy cập tham số, property của tham số hoặc bean. Ví dụ:
+`@Query` supports SpEL to access parameters, parameter properties, or beans. Example:
 
 ~~~java
 @Query("""
@@ -618,22 +618,22 @@ Collection được chèn dưới dạng JSON array. Không đặt dấu nháy b
 List<Product> findBySkuValues(Collection<String> skus);
 ~~~
 
-SpEL giúp xây dựng một số cấu trúc động, nhưng cần kiểm soát dữ liệu đầu vào. Không nối chuỗi JSON tùy ý từ request người dùng vào query. Hãy ưu tiên placeholder hoặc truyền giá trị có kiểu rõ ràng; các tên field và cấu trúc query nên do ứng dụng kiểm soát.
+SpEL helps construct certain dynamic structures, but input data must be controlled. Do not concatenate arbitrary JSON strings from user requests into queries. Prefer placeholders or passing strongly typed values; field names and query structure should be controlled by the application.
 
-### 13.3. Dùng stored search template
+### 13.3. Using stored search templates
 
-Nếu query được quản lý tập trung trên Elasticsearch, repository method có thể dùng @SearchTemplateQuery để gọi stored search template:
+If queries are managed centrally on Elasticsearch, repository methods can use `@SearchTemplateQuery` to invoke a stored search template:
 
 ~~~java
 @SearchTemplateQuery(id = "product-by-category")
 SearchHits<Product> searchWithCategoryTemplate(String category);
 ~~~
 
-Các tham số method được truyền vào template dưới dạng cặp tên/giá trị. Cách này phù hợp khi nhiều ứng dụng cần dùng chung một query template; template phải được tạo và quản lý riêng trên cluster.
+Method arguments are passed to the template as key/value pairs. This fits when multiple applications share a common query template; the template must be created and managed separately on the cluster.
 
-## 14. Khi nào dùng CriteriaQuery?
+## 14. When to use CriteriaQuery?
 
-`CriteriaQuery` cho phép xây query bằng API Java thay vì ghép JSON. Cách này phù hợp với điều kiện đơn giản đến trung bình, có thể ghép `Criteria` theo chuỗi.
+`CriteriaQuery` lets you build queries using a Java API instead of assembling JSON. This fits simple to moderate conditions that can chain `Criteria` calls.
 
 ~~~java
 Criteria criteria = new Criteria("category").is("bikes")
@@ -641,26 +641,26 @@ Criteria criteria = new Criteria("category").is("bikes")
 
 Query query = new CriteriaQuery(criteria);
 
-// operations là ElasticsearchOperations bean được inject.
+// operations is an injected ElasticsearchOperations bean.
 SearchHits<Product> hits =
     operations.search(query, Product.class);
 ~~~
 
-Trong Criteria API:
+In the Criteria API:
 
-- Các điều kiện AND được ghép theo `must`.
-- Các điều kiện OR được ghép theo `should`.
-- Có thể tạo sub-criteria để nhóm điều kiện.
+- AND conditions are combined using `must`.
+- OR conditions are combined using `should`.
+- Sub-criteria can be created to group conditions.
 
-Criteria API có phạm vi biểu đạt riêng. Nếu query yêu cầu cấu trúc DSL mà Criteria không hỗ trợ hoặc khó diễn đạt, dùng `NativeQuery`.
+The Criteria API has its own expressive scope. If a query requires DSL structures that Criteria does not support or expresses awkwardly, use `NativeQuery`.
 
-## 15. NativeQuery và ElasticsearchOperations
+## 15. NativeQuery and ElasticsearchOperations
 
-`ElasticsearchOperations` cung cấp các thao tác lưu document, tìm kiếm và quản lý index. Nó phù hợp để xây custom repository khi cần kiểm soát query mà vẫn giữ mapping conversion của Spring Data.
+`ElasticsearchOperations` provides document storage, search, and index management operations. It is suitable for building custom repositories when query control is needed while retaining Spring Data mapping conversion.
 
-`NativeQuery` cho phép sử dụng các kiểu query của Elasticsearch Java API Client, do đó phù hợp với truy vấn phức tạp, aggregation hoặc tính năng không thể biểu đạt bằng tên method.
+`NativeQuery` lets you use Elasticsearch Java API Client query types, making it suitable for complex queries, aggregations, or features that cannot be expressed via method names.
 
-Ví dụ custom repository:
+Custom repository example:
 
 ~~~java
 public interface ProductSearchRepository {
@@ -713,7 +713,7 @@ public class ProductSearchRepositoryImpl
 }
 ~~~
 
-Repository chính mở rộng custom interface:
+The main repository extends the custom interface:
 
 ~~~java
 public interface ProductRepository
@@ -722,11 +722,11 @@ public interface ProductRepository
 }
 ~~~
 
-Spring Data ghép custom implementation với repository proxy theo quy ước tên implementation. Tên class và package phải phù hợp cấu hình repository fragment của phiên bản Spring Data đang dùng.
+Spring Data wires the custom implementation into the repository proxy by implementation naming convention. The class name and package must follow the repository fragment configuration of the Spring Data version in use.
 
-### 15.1. Kết hợp aggregation
+### 15.1. Combining aggregations
 
-`NativeQuery` có thể khai báo aggregation trong cùng request:
+`NativeQuery` can declare aggregations in the same request:
 
 ~~~java
 Query query = NativeQuery.builder()
@@ -747,116 +747,116 @@ SearchHits<Product> hits =
     operations.search(query, Product.class);
 ~~~
 
-Khi chỉ cần aggregation, hãy hạn chế số document hit trả về. Cách đọc aggregation từ kết quả phụ thuộc kiểu aggregation và phiên bản client; tham khảo API của `SearchHits` và `AggregationsContainer` tương ứng.
+When only aggregations are needed, limit the number of returned document hits. How aggregations are read from results depends on the aggregation type and client version; consult the corresponding `SearchHits` and `AggregationsContainer` APIs.
 
-## 16. Những giới hạn quan trọng của derived query
+## 16. Key limitations of derived queries
 
-Derived query giúp giảm code, nhưng có các giới hạn cụ thể:
+Derived queries reduce boilerplate, but they have concrete limitations:
 
-| Tình huống | Vì sao dễ gặp vấn đề | Hướng xử lý |
+| Situation | Why problems occur easily | Resolution |
 |---|---|---|
-| Query có bool lồng nhau | Method name không thể biểu diễn mọi cách nhóm điều kiện | `@Query` hoặc `NativeQuery` |
-| Exact matching trên text | `text` bị analyzer xử lý và query_string có ngữ nghĩa riêng | Dùng keyword multi-field và `term`/`terms` |
-| In trên field không phải keyword | Có thể tạo query_string thay vì terms | Kiểm tra mapping; dùng `@Query` hoặc `NativeQuery` nếu cần exact |
-| Substring/wildcard lớn | `Containing` có thể tạo wildcard ở đầu và cuối | N-gram, keyword strategy hoặc query chuyên biệt |
-| Nested document | Property traversal không tự đảm bảo nested query semantics | Dùng nested query trong `NativeQuery` |
-| Geo-shape với GeoJson | Derived method cho GeoJson geo-shape không được hỗ trợ | Custom repository với `CriteriaQuery` hoặc `NativeQuery` |
-| Aggregation, script, runtime field | Không có đủ biểu đạt trong method name | `NativeQuery` và `ElasticsearchOperations` |
-| Vector/kNN hoặc hybrid search | Cần các cấu trúc request chuyên biệt | `NativeQuery`/API tương ứng |
-| Sort trên text | Text field không phù hợp cho sort thông thường | Sort trên keyword multi-field |
-| Phân trang sâu | Offset tăng chi phí và chạm `max_result_window` | Scroll/stream hoặc `search_after` + PIT |
+| Queries with nested bools | Method names cannot express arbitrary condition grouping | `@Query` or `NativeQuery` |
+| Exact matching on text | `text` is processed by analyzers and `query_string` has distinct semantics | Use a `keyword` multi-field and `term`/`terms` |
+| `In` on non-keyword field | May generate `query_string` instead of `terms` | Check mapping; use `@Query` or `NativeQuery` if exact match is required |
+| Large substring/wildcard | `Containing` may create leading and trailing wildcards | N-gram, keyword strategy, or specialized query |
+| Nested documents | Property traversal does not automatically enforce `nested` query semantics | Use a `nested` query inside `NativeQuery` |
+| Geo-shape with GeoJson | Derived methods for GeoJson geo-shape are not supported | Custom repository with `CriteriaQuery` or `NativeQuery` |
+| Aggregations, scripts, runtime fields | Insufficient expressiveness in method names | `NativeQuery` and `ElasticsearchOperations` |
+| Vector/kNN or hybrid search | Requires specialized request structures | `NativeQuery`/corresponding API |
+| Sorting on text | `text` fields are unsuitable for regular sorting | Sort on a `keyword` multi-field |
+| Deep pagination | Offsets raise cost and hit `max_result_window` | Scroll/stream or `search_after` + PIT |
 
-### 16.1. Derived query dùng query_string cho nhiều predicate
+### 16.1. Derived queries use query_string for many predicates
 
-Trong triển khai Elasticsearch, ví dụ `findByNameAndPrice` được dịch thành bool query với các điều kiện `query_string`. Đây là chi tiết quan trọng: method name không đồng nghĩa mỗi property được chuyển thành một `term` query.
+In the Elasticsearch implementation, for example, `findByNameAndPrice` is translated into a `bool` query with `query_string` clauses. This is an important detail: a method name does not mean each property is translated into a `term` query.
 
-`query_string` có cú pháp riêng, hỗ trợ toán tử và ký tự đặc biệt. Nếu dữ liệu người dùng chứa các ký tự như `+`, `-`, `:`, `(` hoặc `)`, kết quả có thể khác với phép so sánh chuỗi đơn giản mà người gọi mong đợi.
+`query_string` has its own syntax supporting operators and special characters. If user data contains characters like `+`, `-`, `:`, `(`, or `)`, results may differ from the simple string comparison callers expect.
 
-Nếu cần semantics chính xác và dễ dự đoán, hãy chọn query DSL phù hợp với mapping:
+When precise and predictable semantics are needed, choose the Query DSL matching the mapping:
 
-- `term` hoặc `terms` cho giá trị exact trên keyword.
-- `match` cho full-text trên text.
-- `range` cho số và ngày.
-- `nested` cho nested mapping.
-- `prefix`, `wildcard` hoặc `regexp` chỉ khi đã đánh giá chi phí và mapping.
+- `term` or `terms` for exact values on `keyword`.
+- `match` for full-text on `text`.
+- `range` for numbers and dates.
+- `nested` for `nested` mappings.
+- `prefix`, `wildcard`, or `regexp` only after evaluating cost and mapping.
 
-### 16.2. Method name không kiểm tra mapping ở cluster
+### 16.2. Method names do not verify cluster mappings
 
-Spring kiểm tra property có tồn tại trong domain class. Nó không bảo đảm Elasticsearch index đang dùng có field cùng tên và đúng kiểu mapping.
+Spring checks that the property exists on the domain class. It does not guarantee the active Elasticsearch index has a field with the same name and matching mapping type.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> findByPriceBetween(Double min, Double max);
 ~~~
 
-Method có thể được tạo thành công nếu `Product` có property `price`, nhưng truy vấn vẫn có thể lỗi hoặc không đúng nếu index cũ map `price` thành `text` thay vì numeric.
+The method can be created successfully if `Product` has a `price` property, yet the query can still fail or behave incorrectly if an older index maps `price` as `text` instead of numeric.
 
-Hãy đồng bộ:
+Keep these synchronized:
 
 1. Domain class.
-2. Annotation mapping.
-3. Mapping thực tế trong Elasticsearch.
-4. Query method và kiểu tham số.
+2. Mapping annotations.
+3. Actual mapping in Elasticsearch.
+4. Query methods and parameter types.
 
-## 17. Kiểm tra query được sinh ra
+## 17. Inspecting generated queries
 
-Khi derived query trả kết quả bất ngờ, kiểm tra lần lượt:
+When a derived query returns unexpected results, check in order:
 
-1. Tên property và đường dẫn property.
-2. Mapping thực tế của field.
+1. Property name and property path.
+2. Actual field mapping.
 3. Analyzer/normalizer.
-4. Kiểu predicate được sinh ra.
-5. Sort field và pagination.
-6. Kết quả trên dữ liệu mẫu có thể dự đoán.
+4. Generated predicate type.
+5. Sort field and pagination.
+6. Results on predictable sample data.
 
-Có thể bật log phù hợp cho package Spring Data Elasticsearch và client để quan sát request trong môi trường phát triển. Tránh ghi toàn bộ query có dữ liệu nhạy cảm vào log production.
+Appropriate logging can be enabled for Spring Data Elasticsearch and client packages to observe requests in development environments. Avoid logging full queries containing sensitive data in production logs.
 
-Với query quan trọng, viết integration test dùng Elasticsearch thật hoặc Testcontainers. Kiểm thử chỉ ở repository interface không xác minh được analyzer, nested mapping, sort và query DSL trên server.
+For critical queries, write integration tests using a real Elasticsearch instance or Testcontainers. Testing only at the repository interface level does not verify analyzers, nested mappings, sorting, and Query DSL on the server.
 
-### 17.1. Kiểm thử các trường hợp biên
+### 17.1. Testing edge cases
 
-Một bộ test cho `ProductRepository` nên có:
+A test suite for `ProductRepository` should cover:
 
-- Category có nhiều sản phẩm và category không tồn tại.
-- Giá nằm đúng biên `min` và `max` của `Between`.
-- `sku` exact và `name` full-text.
-- `In` với collection rỗng, một phần tử và nhiều phần tử.
-- Chuỗi chứa ký tự đặc biệt khi dùng `Like` hoặc `Containing`.
-- Field bị thiếu, null, empty string và giá trị `null_value` nếu mapping sử dụng.
-- Trang đầu, trang cuối, sort nhiều field và tổng kết quả lớn.
-- Index mapping sai kiểu so với entity.
+- A category with multiple products and a nonexistent category.
+- Prices exactly on the `min` and `max` bounds of `Between`.
+- Exact `sku` and full-text `name`.
+- `In` with an empty collection, a single element, and multiple elements.
+- Strings containing special characters when using `Like` or `Containing`.
+- Missing fields, nulls, empty strings, and `null_value` if used by the mapping.
+- First page, last page, multi-field sorting, and large total result counts.
+- Index mapping with a mismatched type compared to the entity.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common errors and resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ứng dụng lỗi khi khởi động repository | Method name không parse được hoặc property không tồn tại | Kiểm tra subject, predicate và property path |
-| `findById` trả document khác kỳ vọng | Method trùng reserved CRUD method | Kiểm tra property `@Id`; đổi tên method như `findUserById` khi cần |
-| `findByNameContaining` chậm | Wildcard query có thể tốn kém, nhất là wildcard đầu | Dùng n-gram hoặc thiết kế field tìm kiếm riêng |
-| `In` không exact như mong muốn | Field không map `keyword`, query có thể thành query_string | Map keyword hoặc dùng terms query tường minh |
-| Không sort được field | Sort trên text hoặc field không có doc values | Dùng keyword multi-field hoặc numeric/date |
-| Page có count rất chậm | `Page` cần tính tổng số kết quả | Dùng `Slice` nếu chỉ cần biết còn trang tiếp |
-| Trang sâu bị lỗi | `from + size` vượt `index.max_result_window` | Dùng search_after/PIT hoặc streaming |
-| Kết quả nested không chính xác | Query không chạy trong nested context | Dùng nested query trong `NativeQuery` |
-| Mapping không khớp entity | Index đã tồn tại với mapping cũ | Kiểm tra mapping, tạo index mới và reindex nếu cần |
-| `@Query` JSON không hợp lệ | Query string sai cấu trúc hoặc placeholder đặt sai | Validate JSON và kiểm tra DSL |
-| Method delete xóa quá nhiều | Predicate quá rộng hoặc thiếu điều kiện | Kiểm tra query trước khi bật luồng xóa; thêm xác nhận nghiệp vụ |
+| Application fails during repository startup | Method name cannot be parsed or property does not exist | Check subject, predicate, and property path |
+| `findById` returns an unexpected document | Method collides with reserved CRUD method | Check `@Id` property; rename method e.g. `findUserById` when needed |
+| `findByNameContaining` is slow | Wildcard queries can be expensive, especially leading wildcards | Use n-grams or design a dedicated search field |
+| `In` is not exact as expected | Field not mapped as `keyword`, query may become `query_string` | Map as `keyword` or use an explicit `terms` query |
+| Cannot sort on field | Sorting on `text` or field without doc values | Use a `keyword` multi-field or numeric/date |
+| `Page` count is very slow | `Page` needs to compute total result count | Use `Slice` if only knowing whether a next page exists is needed |
+| Deep page fails | `from + size` exceeds `index.max_result_window` | Use `search_after`/PIT or streaming |
+| Nested results inaccurate | Query does not run inside a `nested` context | Use a `nested` query in `NativeQuery` |
+| Mapping does not match entity | Index already exists with older mapping | Inspect mapping, create a new index, and reindex if needed |
+| Invalid `@Query` JSON | Malformed query string or misplaced placeholder | Validate JSON and check DSL |
+| Delete method removes too much | Predicate too broad or missing conditions | Verify query before enabling delete flow; add business confirmation |
 
-## 19. Bài thực hành: repository cho catalog sản phẩm
+## 19. Hands-on exercise: repository for a product catalog
 
-### Mục tiêu
+### Objective
 
-Tạo repository cho index `products`, sử dụng derived query cho điều kiện đơn giản, phân trang/sắp xếp và chuyển một truy vấn phức tạp sang custom repository.
+Create a repository for the `products` index, use derived queries for simple conditions, pagination/sorting, and move a complex query to a custom repository.
 
-### Chuẩn bị
+### Prerequisites
 
-- Spring Boot và Spring Data Elasticsearch tương thích.
-- Elasticsearch có thể truy cập từ ứng dụng.
-- Index `products` với `sku`/`category` là keyword, `name` là text, `price` là double và `active` là boolean.
-- Domain class `Product` có `@Document`, `@Id` và `@Field`.
+- Compatible Spring Boot and Spring Data Elasticsearch.
+- Elasticsearch reachable from the application.
+- Index `products` with `sku`/`category` as `keyword`, `name` as `text`, `price` as `double`, and `active` as `boolean`.
+- Domain class `Product` with `@Document`, `@Id`, and `@Field`.
 
-### Bước 1: khai báo repository
+### Step 1: declare the repository
 
 ~~~java
 public interface ProductRepository
@@ -877,7 +877,7 @@ public interface ProductRepository
 }
 ~~~
 
-### Bước 2: gọi repository từ service
+### Step 2: invoke the repository from a service
 
 ~~~java
 Pageable firstPage = PageRequest.of(
@@ -892,11 +892,11 @@ Slice<Product> products =
 products.getContent().forEach(System.out::println);
 
 if (products.hasNext()) {
-    System.out.println("Còn trang tiếp theo");
+    System.out.println("Next page available");
 }
 ~~~
 
-### Bước 3: khai báo truy vấn tường minh
+### Step 3: declare an explicit query
 
 ~~~java
 @Query("""
@@ -931,51 +931,51 @@ List<Product> searchByNameAndPrice(
 );
 ~~~
 
-### Bước 4: so sánh kết quả
+### Step 4: compare results
 
-1. Gọi `findBySkuIn` và xác nhận `sku` là keyword.
-2. Gọi `findByNameContaining` và quan sát khác biệt với `match`.
-3. So sánh `Page` và `Slice`, kiểm tra tổng số kết quả và số request.
-4. Dùng `PageRequest` với offset lớn để quan sát giới hạn phân trang.
-5. Chuyển query nhiều điều kiện sang `@Query` hoặc `NativeQuery`.
-6. Thử một method tham chiếu property sai để quan sát lỗi khởi tạo repository.
+1. Call `findBySkuIn` and confirm `sku` is `keyword`.
+2. Call `findByNameContaining` and observe the difference compared to `match`.
+3. Compare `Page` and `Slice`, checking total result counts and request counts.
+4. Use `PageRequest` with a large offset to observe pagination limits.
+5. Move multi-condition queries to `@Query` or `NativeQuery`.
+6. Try a method referencing a wrong property to observe repository initialization failure.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-- Repository được Spring phát hiện và inject thành công.
-- CRUD và query method hoạt động với mapping đã khai báo.
-- `In` trên `sku` có exact semantics phù hợp keyword.
-- `Slice` cho biết còn trang tiếp theo mà không cần tổng số kết quả.
-- Query phức tạp được chuyển sang API truy vấn tường minh.
-- Test xác nhận hành vi với mapping thực tế, không chỉ dựa vào tên method.
+- The repository is discovered by Spring and injected successfully.
+- CRUD and query methods work with the declared mapping.
+- `In` on `sku` has exact semantics matching `keyword`.
+- `Slice` indicates whether a next page exists without requiring the total result count.
+- Complex queries are moved to explicit query APIs.
+- Tests verify behavior against the actual mapping rather than relying solely on method names.
 
-## 20. Checklist thiết kế repository
+## 20. Repository design checklist
 
-- [ ] Entity có `@Document`, `@Id` và `@Field` phù hợp mapping.
-- [ ] Index và mapping được quản lý theo quy trình rõ ràng.
-- [ ] Repository mở rộng đúng interface và đúng kiểu ID.
-- [ ] Query method chỉ dùng predicate được Elasticsearch module hỗ trợ.
-- [ ] `In`/`NotIn` được kiểm tra theo kiểu mapping.
-- [ ] `Containing`/wildcard chỉ dùng khi đã đánh giá hiệu năng.
-- [ ] Reserved method `findById` không xung đột property.
-- [ ] Property path nested được kiểm tra và không nhầm với nested query.
-- [ ] `Page` chỉ dùng khi cần total count; cân nhắc `Slice`.
-- [ ] Stream được đóng đúng cách.
-- [ ] Sort field phù hợp mapping và doc values.
-- [ ] Deep pagination dùng scroll/search_after/PIT khi phù hợp.
-- [ ] Query phức tạp dùng `@Query`, `CriteriaQuery` hoặc `NativeQuery`.
-- [ ] Delete query có predicate hẹp và được kiểm soát.
-- [ ] Có integration test trên Elasticsearch với mapping đại diện.
+- [ ] Entity has `@Document`, `@Id`, and `@Field` matching the mapping.
+- [ ] Index and mappings are managed via a clear workflow.
+- [ ] Repository extends the right interface and ID type.
+- [ ] Query methods only use predicates supported by the Elasticsearch module.
+- [ ] `In`/`NotIn` are verified against mapping types.
+- [ ] `Containing`/wildcards are used only after evaluating performance.
+- [ ] Reserved method `findById` does not conflict with properties.
+- [ ] Nested property paths are checked and not confused with `nested` queries.
+- [ ] `Page` is used only when total count is needed; consider `Slice`.
+- [ ] Streams are closed properly.
+- [ ] Sort fields match mappings and doc values.
+- [ ] Deep pagination uses scroll/`search_after`/PIT where appropriate.
+- [ ] Complex queries use `@Query`, `CriteriaQuery`, or `NativeQuery`.
+- [ ] Delete queries have narrow predicates and are tightly controlled.
+- [ ] Integration tests exist against Elasticsearch with representative mappings.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Elasticsearch Repositories](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/repositories/elasticsearch-repositories.html) — khai báo repository, entity mapping và tạo index.
-- [Query methods](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/repositories/elasticsearch-repository-queries.html) — derived query, keyword đặc thù, `@Query` và search template.
-- [Defining Query Methods](https://docs.spring.io/spring-data/elasticsearch/reference/repositories/query-methods-details.html) — parser, property expression, reserved method và pagination.
-- [Repository query keywords](https://docs.spring.io/spring-data/elasticsearch/reference/repositories/query-keywords-reference.html) — subject, predicate và modifier keyword.
-- [Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html) — `CriteriaQuery`, `StringQuery`, `NativeQuery` và `ElasticsearchOperations`.
-- [Document annotation API](https://docs.spring.io/spring-data/elasticsearch/docs/current/api/org/springframework/data/elasticsearch/annotations/Document.html) — `createIndex`, `alwaysWriteMapping` và các thuộc tính document.
-- [Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results) — `from`, `size`, `search_after` và deep pagination.
-- [General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules) — `index.max_result_window` và giới hạn kết quả.
+- [Elasticsearch Repositories](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/repositories/elasticsearch-repositories.html) — declaring repositories, entity mapping, and index creation.
+- [Query methods](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/repositories/elasticsearch-repository-queries.html) — derived queries, module-specific keywords, `@Query`, and search templates.
+- [Defining Query Methods](https://docs.spring.io/spring-data/elasticsearch/reference/repositories/query-methods-details.html) — parser, property expressions, reserved methods, and pagination.
+- [Repository query keywords](https://docs.spring.io/spring-data/elasticsearch/reference/repositories/query-keywords-reference.html) — subject, predicate, and modifier keywords.
+- [Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html) — `CriteriaQuery`, `StringQuery`, `NativeQuery`, and `ElasticsearchOperations`.
+- [Document annotation API](https://docs.spring.io/spring-data/elasticsearch/docs/current/api/org/springframework/data/elasticsearch/annotations/Document.html) — `createIndex`, `alwaysWriteMapping`, and document attributes.
+- [Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results) — `from`, `size`, `search_after`, and deep pagination.
+- [General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules) — `index.max_result_window` and result limits.
 
-Tên keyword, API và khả năng tương thích thay đổi theo phiên bản Spring Data Elasticsearch, Spring Data Commons và Elasticsearch. Hãy đối chiếu tài liệu của đúng release train trong dự án trước khi sử dụng một method hoặc query API mới.
+Keyword names, APIs, and compatibility vary across versions of Spring Data Elasticsearch, Spring Data Commons, and Elasticsearch. Cross-reference the documentation for the exact release train in your project before adopting a new method or query API.

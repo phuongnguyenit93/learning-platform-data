@@ -1,133 +1,133 @@
-# Creator approver separation: tách người tạo khỏi người phê duyệt
+# Creator approver separation
 
-## 1. Một người không được tự xác nhận công việc của chính mình
+## 1. One person must not self-certify their own work
 
-An tạo một đề nghị chi trả, sau đó dùng quyền `PAYMENT_APPROVER` để duyệt chính đề nghị đó. API kiểm tra đúng role, hồ sơ đang ở trạng thái chờ duyệt và số tiền trong hạn mức nên chấp nhận.
+An creates a disbursement request, then uses the `PAYMENT_APPROVER` permission to approve that exact request. The API checks the role, verifies the case is in pending-approval state, and confirms the amount is within the authority limit, so it accepts.
 
-Các kiểm tra riêng lẻ đều có vẻ hợp lý, nhưng hệ thống đã bỏ mất một bất biến: **người tạo đề nghị không được là người phê duyệt đề nghị đó**.
+Each individual check looks reasonable, yet the system missed an invariant: **the creator of a request must not be the approver of that request**.
 
-**Creator approver separation** là việc tách chủ thể tạo ra một đề nghị hoặc căn cứ nghiệp vụ khỏi chủ thể độc lập chấp nhận đề nghị đó. Cách tổ chức này thường được gọi là maker–checker: một bên lập, một bên kiểm tra và quyết định.
+**Creator approver separation** is the separation of the principal who creates a request or business basis from the independent principal who accepts that request. This pattern is commonly called maker–checker: one party prepares, and another party inspects and decides.
 
-Mục đích là giảm khả năng một người tự tạo điều kiện có lợi rồi tự thông qua, chẳng hạn tự duyệt khoản chi, thay thông tin người nhận rồi duyệt thay đổi, hoặc tạo yêu cầu cấp quyền và tự cấp cho mình.
+The goal is to reduce the chance of one person creating favorable conditions and then approving them—for instance, self-approving a payment, changing payee details and approving the change, or creating an access request and granting it to themselves.
 
-Để bảo vệ logic nghiệp vụ, không thể chỉ ẩn nút duyệt trên giao diện hoặc so sánh hai chuỗi tên tài khoản. Phải xác định đúng người tạo theo nghĩa nghiệp vụ, đúng người đang quyết định và đúng phiên bản hồ sơ được duyệt; sau đó giữ quy tắc này ở mọi đường thực thi.
+To protect business logic, you cannot simply hide the approve button in the UI or compare two username strings. You must identify the true creator in the business sense, the true decision-maker, and the exact version of the case being approved; then enforce this rule across every execution path.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phân vai trò tĩnh với kiểm tra không tự duyệt trên từng hồ sơ.
-- Xác định người tạo trong các luồng tạo hộ, ủy quyền, import và tự động hóa.
-- Thiết kế dữ liệu danh tính và nguồn gốc để tránh lách bằng tài khoản phụ hoặc đổi chủ hồ sơ.
-- Thực thi kiểm tra độc lập trong transaction và khi có nhiều yêu cầu đồng thời.
-- Kiểm thử các đường vòng thường gặp của quy tắc maker–checker.
+- Distinguish static role separation from per-case non-self-approval checks.
+- Identify the creator in on-behalf creation, delegation, import, and automation flows.
+- Design identity and provenance data to prevent bypasses via secondary accounts or ownership transfers.
+- Enforce independence checks inside transactions and under concurrent requests.
+- Test common bypass paths for maker–checker rules.
 
-## 2. Có role duyệt chưa đủ để được duyệt mọi hồ sơ
+## 2. Holding an approval role is not enough to approve every case
 
-Một tổ chức có thể cho An vừa tạo đề nghị vừa duyệt đề nghị của đồng nghiệp. Điều bị cấm là An duyệt hồ sơ do chính An tạo hoặc chịu trách nhiệm lập theo chính sách.
+An organization may allow An both to create requests and to approve colleagues' requests. What is prohibited is An approving a case that An created or is responsible for creating under policy.
 
-Đây là sự khác biệt giữa hai dạng phân tách nhiệm vụ:
+This is the distinction between the two forms of separation of duties:
 
-| Dạng | Quy tắc minh họa | Hệ quả |
+| Form | Illustrative rule | Consequence |
 |---|---|---|
-| Phân tách tĩnh | Không một danh tính nào được đồng thời giữ role tạo và role duyệt | Hạn chế ngay khi cấp quyền, có thể phù hợp với tổ chức chuyên trách |
-| Phân tách động | Một người có thể giữ cả hai role nhưng không được duyệt hồ sơ của chính mình | Cần kiểm tra quan hệ với từng hồ sơ tại thời điểm quyết định |
+| Static separation | No identity may simultaneously hold the creator role and the approver role | Restricted immediately at permission grant time; may suit specialized organizations |
+| Dynamic separation | One person may hold both roles but must not approve their own case | Requires checking the relationship to each case at decision time |
 
-Phân tách tĩnh không tự giải quyết mọi đường vòng nếu hệ thống cho một người dùng nhiều tài khoản không được liên kết. Phân tách động cũng không thể chỉ dựa vào role vì hai người có cùng tập role vẫn có quan hệ khác nhau với từng đề nghị.
+Static separation does not automatically close every bypass if the system allows one person to hold multiple unlinked accounts. Dynamic separation also cannot rely solely on roles, because two people with the same role set still have different relationships to each individual request.
 
-Một quyết định duyệt mới cần đồng thời thỏa mãn:
-
-```text
-được xác thực
-AND có quyền duyệt hiện hành
-AND hồ sơ thuộc phạm vi được phép
-AND người duyệt độc lập với bên lập theo chính sách
-AND trạng thái, phiên bản và các điều kiện nghiệp vụ phù hợp
-```
-
-Quy tắc không tự duyệt là một điều kiện bắt buộc trong quyết định phân quyền theo đối tượng. Nó không thay thế kiểm tra tenant, phòng ban, hạn mức hoặc state machine.
-
-### 2.1. Tách rõ các vai trò nghiệp vụ
-
-Các khái niệm sau có thể trùng người nhưng không đồng nghĩa:
-
-- **Người thao tác tạo:** tài khoản hoặc service identity thực hiện lệnh tạo.
-- **Người khởi xướng nghiệp vụ:** người đưa ra yêu cầu mà lệnh tạo đại diện.
-- **Người đứng tên hoặc chủ hồ sơ:** chủ thể được hồ sơ phục vụ hoặc đang được giao quản lý.
-- **Người sửa căn cứ:** người thay dữ liệu có thể ảnh hưởng quyết định, như số tiền hoặc người nhận.
-- **Người phê duyệt:** người thực sự ra quyết định chấp nhận.
-
-Ví dụ, trợ lý nhập hồ sơ thay An, còn đề nghị thuộc ngân sách của phòng B. Không thể chọn một trường `ownerId` rồi mặc định nó thể hiện đầy đủ mọi vai trò trên.
-
-Chính sách phải nói rõ những chủ thể nào bị cấm duyệt. Với một số quy trình, chỉ người lập bị loại; với quy trình khác, cả người khởi xướng và người sửa căn cứ trọng yếu cũng bị loại. Không mở rộng hoặc thu hẹp tập này một cách ngầm định trong code.
-
-## 3. Định nghĩa bất biến trước khi chọn cách triển khai
-
-Giả sử một quy trình chi trả nội bộ chọn chính sách:
-
-1. Người khởi xướng, người thao tác lập hồ sơ thay người khác và người sửa căn cứ trọng yếu của phiên bản đang duyệt đều không được duyệt phiên bản đó.
-2. Người duyệt phải có quyền và hạn mức phù hợp trong đúng tenant/phạm vi.
-3. Nếu quyết định được thực hiện qua ủy quyền, phải kiểm tra cả người thao tác thực tế và danh tính được đại diện theo quy tắc chống lách đã chọn.
-4. Đổi chủ hồ sơ không xóa lịch sử người lập.
-5. Mọi quyết định gắn với đúng vòng duyệt và gói căn cứ nghiệp vụ.
-
-Đây là một chính sách minh họa có chủ ý. Một sản phẩm khác có thể chọn tập người bị loại khác, nhưng cần định nghĩa cùng mức rõ ràng.
-
-Có thể mô hình hóa:
+A new approval decision must simultaneously satisfy:
 
 ```text
-M(basis) = tập danh tính bị loại vì tham gia lập căn cứ đó
-R(command) = tập danh tính phải xét của bên thực hiện quyết định
-
-độc lập ⇔ giao của M(basis) và R(command) là rỗng
+authenticated
+AND holds current approval permission
+AND case is within permitted scope
+AND approver is independent of the maker side per policy
+AND state, version, and business conditions are valid
 ```
 
-Các tập được dựng từ dữ liệu có thẩm quyền, không lấy trực tiếp từ danh sách ID do client khai.
+The no-self-approval rule is a mandatory condition within object-level authorization decisions. It does not replace tenant, department, authority limit, or state machine checks.
 
-### 3.1. Vì sao không chỉ dùng creatorId != approverId?
+### 2.1. Separate business roles clearly
 
-Điều kiện đó hữu ích trong mô hình rất đơn giản, nơi mỗi người chỉ có một tài khoản, không tạo hộ, không ủy quyền và creator được ghi đúng. Khi các giả định này không còn đúng, hai ID khác nhau có thể vẫn đại diện cùng một người.
+The following concepts may refer to the same person, but they are not synonymous:
 
-Ví dụ:
+- **Creation actor:** the account or service identity executing the create command.
+- **Business initiator:** the person initiating the request that the create command represents.
+- **Named owner or case owner:** the principal whom the case serves or who is currently assigned to manage it.
+- **Basis editor:** the person modifying data that can influence the decision, such as amount or recipient.
+- **Approver:** the person actually making the acceptance decision.
 
-| Đường vòng | So sánh tài khoản đơn thuần bỏ sót điều gì? |
+For example, an assistant enters the case on behalf of An, while the request belongs to department B's budget. You cannot pick a single `ownerId` field and assume it represents all of the roles above.
+
+Policy must specify which principals are barred from approving. For some processes, only the creator is excluded; for others, both the initiator and material basis editors are excluded as well. Do not implicitly widen or narrow this set in code.
+
+## 3. Define invariants before choosing an implementation
+
+Suppose an internal payment workflow chooses the following policy:
+
+1. The initiator, the actor who creates a case on someone's behalf, and any material basis editor of the version under review must not approve that version.
+2. The approver must hold appropriate permissions and limits within the right tenant/scope.
+3. If the decision is executed via delegation, both the actual actor and the represented identity must be checked according to the chosen anti-bypass rules.
+4. Changing case ownership does not erase creator history.
+5. Every decision is bound to the exact approval round and business basis package.
+
+This is an intentionally specific example policy. Another product may choose a different set of excluded people, but must define it with the same level of clarity.
+
+It can be modeled as:
+
+```text
+M(basis) = set of identities excluded for participating in creating that basis
+R(command) = set of identities to evaluate on the decision-making side
+
+independent ⇔ intersection of M(basis) and R(command) is empty
+```
+
+The sets are constructed from authoritative data, never taken directly from an ID list supplied by the client.
+
+### 3.1. Why not just use `creatorId != approverId`?
+
+That condition is useful in a very simple model where each person has one account, there is no on-behalf creation, no delegation, and `creator` is recorded accurately. Once those assumptions fail to hold, two different IDs can still represent the same person.
+
+For example:
+
+| Bypass path | What naive account comparison misses |
 |---|---|
-| An dùng tài khoản thường để tạo, tài khoản quản trị để duyệt | Hai tài khoản cùng một danh tính người |
-| Service tạo hộ An | `createdBy` là service nhưng người khởi xướng là An |
-| An chuyển owner sang Bình rồi duyệt | Owner hiện tại không phải lịch sử người lập |
-| Người lập dùng ngữ cảnh đại diện để duyệt | Danh tính thực hiện bị che sau danh tính được đại diện |
-| An sửa tài khoản nhận tiền trên hồ sơ của Bình rồi duyệt | Người tạo ban đầu không thể hiện người làm thay đổi căn cứ hiện tại |
-| Batch duyệt nhiều hồ sơ chỉ kiểm tra một hồ sơ đầu tiên | Một phần batch có thể chứa hồ sơ của chính người gọi |
+| An uses a regular account to create, and an admin account to approve | Two accounts share the same human identity |
+| A service creates on behalf of An | `createdBy` is the service, while the initiator is An |
+| An transfers owner to Binh and then approves | Current owner is not the creator history |
+| Creator uses a delegated context to approve | Acting identity is hidden behind the represented identity |
+| An edits the payout account on Binh's case and then approves | Original creator does not reflect who modified the current basis |
+| Batch approval checks only the first case | Part of the batch may contain the caller's own case |
 
-Điều cần bảo vệ là tính độc lập theo nghĩa nghiệp vụ, không phải sự khác nhau hình thức của hai giá trị trong request.
+What must be protected is independence in the business sense, not merely the syntactic difference between two values in a request.
 
-### 3.2. Không tự duyệt không đồng nghĩa chống được mọi gian lận
+### 3.2. No self-approval does not stop every fraud
 
-Hai người có thể thông đồng. Một người có thể dùng tài khoản của người khác nếu hệ thống xác thực hoặc quản lý tài khoản yếu. Quy tắc maker–checker giảm một nhóm rủi ro, không tự chứng minh nội dung đúng hoặc người duyệt đã kiểm tra kỹ.
+Two people can collude. One person can use another person's account if authentication or account management is weak. Maker–checker reduces one class of risk; it does not by itself prove the content is accurate or that the approver reviewed it thoroughly.
 
-Nó cần được kết hợp với bằng chứng nghiệp vụ, kiểm soát danh tính, hạn mức, kiểm tra bất thường và audit phù hợp. Không nên dùng việc “đã có hai tài khoản” làm bảo đảm tuyệt đối về tính độc lập.
+It must be paired with business evidence, identity controls, authority limits, anomaly detection, and appropriate auditing. Never treat "two accounts were involved" as an absolute guarantee of independence.
 
-## 4. Mô hình danh tính và nguồn gốc hồ sơ
+## 4. Identity model and case provenance
 
-### 4.1. Phân biệt tài khoản với danh tính người
+### 4.1. Distinguish accounts from human identities
 
-Một mô hình có thể quản lý các lớp sau:
+A model can manage the following layers:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| `principalId` | Tài khoản hoặc service identity được cơ chế xác thực nhận diện |
-| `personIdentityId` | Danh tính người được hệ thống tổ chức liên kết với một hay nhiều tài khoản |
-| `tenantMembershipId` | Quan hệ tham gia tenant, cùng trạng thái và phạm vi hiện hành |
-| `delegationId` | Căn cứ cho phép hành động thay chủ thể khác trong phạm vi xác định |
-| `originContextId` | Tham chiếu nguồn khởi xướng đã được máy chủ xác minh |
+| `principalId` | Account or service identity recognized by the authentication mechanism |
+| `personIdentityId` | Human identity linked by the organization's system to one or more accounts |
+| `tenantMembershipId` | Tenant membership relationship, with current status and scope |
+| `delegationId` | Basis authorizing action on behalf of another principal within a defined scope |
+| `originContextId` | Reference to the initiation origin verified by the server |
 
-Không phải hệ thống nào cũng có định danh người ngoài tài khoản. Nếu chưa có khả năng liên kết đáng tin, cần thừa nhận giới hạn đó thay vì tuyên bố đã chặn việc tự duyệt qua mọi tài khoản phụ.
+Not every system has human identities separate from accounts. If reliable linking is not yet available, acknowledge that limitation rather than claiming self-approval is blocked across all secondary accounts.
 
-Không dùng email, tên hiển thị, IP hoặc mã do người dùng tự nhập làm định danh người độc lập duy nhất. Các thuộc tính này có thể đổi, dùng chung hoặc bị khai giả.
+Do not use email, display name, IP address, or a user-entered code as the sole unique human identifier. Those attributes can change, be shared, or be spoofed.
 
-Nếu policy yêu cầu xác định danh tính người mà không phân giải được, cần từ chối hoặc chuyển sang quy trình xử lý được kiểm soát. Không âm thầm fallback sang “account ID khác nhau là đủ”.
+If policy requires resolving human identity and resolution fails, reject or route to a controlled handling workflow. Do not silently fall back to "different account IDs are enough."
 
-### 4.2. Dữ liệu nguồn gốc nên giữ những gì?
+### 4.2. What provenance data should be kept?
 
-Một hồ sơ có thể cần:
+A case may need:
 
 ```text
 tenantId
@@ -142,41 +142,41 @@ currentApprovalRoundId
 version
 ```
 
-Trong đó, các trường nguồn gốc đã được xác nhận không được sửa như thuộc tính thông thường. `currentOwnerId` có thể thay đổi qua lệnh được phép, nhưng không được dùng thay cho `originalInitiatorIdentityId`.
+Confirmed provenance fields must not be editable like ordinary attributes. `currentOwnerId` can change through an authorized command, but must never replace `originalInitiatorIdentityId`.
 
-Đối với người sửa căn cứ, có thể có một sổ sự kiện hoặc tập đóng góp gắn với phiên bản:
+For basis editors, there can be an event ledger or contribution set bound to the version:
 
 ```text
 requestId + basisPackageId + identityId + contributionType
 ```
 
-Ví dụ `contributionType` là khởi xướng, nhập thay hoặc sửa thông tin người nhận. Hệ thống dựng tập người bị loại theo loại đóng góp mà policy quy định.
+For example, `contributionType` could be initiation, entering on behalf of someone, or editing recipient details. The system builds the excluded-person set based on the contribution types specified by policy.
 
-### 4.3. Dữ liệu danh tính thay đổi theo thời gian
+### 4.3. Identity data changes over time
 
-Một nhân viên có thể được cấp tài khoản mới, hoặc hai tài khoản được phát hiện thuộc cùng một người. Không được làm mất liên kết với lịch sử người lập chỉ vì tài khoản cũ đã bị khóa.
+An employee may be issued a new account, or two accounts may be discovered to belong to the same person. The link to creator history must not be lost simply because the old account was locked.
 
-Có thể giữ định danh người ổn định và quan hệ tài khoản, hoặc cơ chế ánh xạ danh tính tương đương có lịch sử. Khi gộp/đổi ánh xạ, cần hiểu ảnh hưởng tới các vòng duyệt đang mở và quy tắc nhận diện hiện tại.
+You can retain a stable person identifier and account links, or an identity-equivalence mapping mechanism with history. When merging or updating mappings, understand the impact on open approval rounds and active identification rules.
 
-Không viết lại audit cũ để giả vờ rằng hệ thống đã biết một liên kết trước khi nó được xác lập. Nếu phát hiện một approval trước đây vi phạm vì thông tin mới, xử lý bằng dấu vết đánh giá hoặc khắc phục riêng.
+Do not rewrite old audit records to pretend the system knew a link before it was established. If a past approval is found to violate policy due to new information, handle it via a separate review or remediation trail.
 
-## 5. Kiểm tra độc lập theo hồ sơ, căn cứ và hành động
+## 5. Checking independence by case, basis, and action
 
-Ví dụ An có quyền duyệt trong phòng kế toán nhưng đã lập đề nghị `P-100`. Bình có cùng quyền và đủ hạn mức. Một người khác tên Chi có quyền ở tenant khác.
+Suppose An has approval authority in the accounting department but created request `P-100`. Binh has the same authority and sufficient limit. Another person, Chi, has authority in a different tenant.
 
-| Người thực hiện | Quan hệ với `P-100` | Kết quả |
+| Actor | Relationship to `P-100` | Outcome |
 |---|---|---|
-| An | Người lập, đủ role và hạn mức | Từ chối vì tự duyệt |
-| Tài khoản quản trị của An | Cùng danh tính người với người lập | Từ chối theo cùng quy tắc |
-| Bình | Độc lập, đúng phạm vi và đủ quyền | Có thể duyệt nếu các điều kiện khác đạt |
-| Chi | Độc lập nhưng ngoài tenant | Từ chối vì ngoài phạm vi |
-| Service không được cấp quyền duyệt | Không phải người lập | Từ chối vì thiếu quyền; độc lập không tự cấp quyền |
+| An | Creator, holds role and sufficient limit | Rejected as self-approval |
+| An's admin account | Same human identity as creator | Rejected under the same rule |
+| Binh | Independent, within scope, sufficient permission | May approve if all other conditions pass |
+| Chi | Independent but outside tenant | Rejected as out of scope |
+| Service without approval permission | Not the creator | Rejected for lacking permission; independence does not grant authority |
 
-### 5.1. Quy tắc cần được gọi từ mọi đường ghi
+### 5.1. The rule must be invoked from every write path
 
-Không tự duyệt phải được áp dụng ở API web, ứng dụng di động, batch, import quyết định, công cụ quản trị và worker có thể ghi approval.
+No self-approval must be enforced across web APIs, mobile apps, batch jobs, decision imports, admin tools, and workers capable of recording approvals.
 
-Một endpoint đã bảo vệ đúng không có ý nghĩa nếu endpoint tổng quát khác cho phép:
+A properly protected endpoint means little if a generic endpoint allows:
 
 ```http
 PATCH /payment-requests/P-100
@@ -189,101 +189,101 @@ Content-Type: application/json
 }
 ```
 
-Không bind các trường đặc quyền này trực tiếp vào entity rồi lưu. Chuyển trạng thái duyệt phải đi qua lệnh nghiệp vụ và policy tương ứng.
+Do not bind these privileged fields directly into an entity and save it. Approval state transitions must go through the corresponding business command and policy.
 
-### 5.2. Kiểm tra trước khi tiết lộ chi tiết
+### 5.2. Check access before disclosing details
 
-Với người ngoài phạm vi, cần từ chối mà không tiết lộ người tạo, số tiền hay cấu trúc nội bộ của hồ sơ. Đối với người được phép xem nhưng không được tự duyệt, ứng dụng có thể giải thích quy tắc phù hợp.
+For callers outside the scope, reject without disclosing the creator, amount, or internal structure of the case. For users permitted to view but barred from self-approving, the application can explain the applicable rule.
 
-Mã lỗi như `SELF_APPROVAL_NOT_ALLOWED` hữu ích cho người dùng được phép và audit. Nó không nên trở thành một cách dò xem một ID bất kỳ thuộc về ai.
+An error code like `SELF_APPROVAL_NOT_ALLOWED` is helpful for authorized users and auditing. It must not become a way to probe who owns an arbitrary ID.
 
-## 6. Tạo hộ, ủy quyền và tự động hóa
+## 6. On-behalf creation, delegation, and automation
 
-### 6.1. Trợ lý hoặc API tạo hộ
+### 6.1. Assistants or APIs creating on behalf
 
-Khi trợ lý tạo đề nghị thay An, hệ thống cần lưu đúng cả người thao tác và người khởi xướng/được đại diện theo hợp đồng nghiệp vụ.
+When an assistant creates a request on behalf of An, the system must accurately store both the actor and the initiator/represented person per the business contract.
 
-Client không được tùy ý chọn `initiatorId` chỉ để chuyển trách nhiệm sang người khác. Lệnh tạo hộ phải có quyền đại diện, phạm vi và dữ liệu nguồn được xác minh.
+Clients must not arbitrarily choose `initiatorId` merely to shift responsibility onto someone else. An on-behalf creation command requires verified representation authority, scope, and source data.
 
-Trong chính sách minh họa của bài, cả trợ lý nhập thay lẫn An đều thuộc tập người không được duyệt căn cứ đó. Nếu tổ chức chọn một quy tắc khác, cần ghi rõ và kiểm thử thay vì suy ra từ tên trường.
+In this lesson's illustrative policy, both the assistant entering the request and An belong to the set prohibited from approving that basis. If an organization chooses a different rule, it must be documented and tested rather than inferred from field names.
 
-### 6.2. Ủy quyền duyệt không xóa quan hệ với người lập
+### 6.2. Approval delegation does not erase creator relationships
 
-Ủy quyền phải trả lời được ai ủy quyền, ai thao tác, được làm gì, trên phạm vi nào, trong thời hạn và hạn mức nào.
+Delegation must answer who delegated, who acted, what actions are allowed, over what scope, and within what time window and authority limit.
 
-Không được cho người lập dùng một ngữ cảnh đại diện để che danh tính thao tác thật. Cũng không nên cho một bên đã bị loại truyền quyền qua chuỗi ủy quyền nhằm vượt chính điều kiện độc lập của hồ sơ.
+A creator must not use a delegated context to mask their true acting identity. Nor should an excluded party pass authority through a delegation chain to bypass that same case's independence requirement.
 
-Quy tắc chống lách có thể xét cả người thực hiện thực tế và người được đại diện, theo policy. Hệ thống phải dựng các danh tính này từ căn cứ ủy quyền được xác thực, không tin một trường `onBehalfOf` trong body.
+Anti-bypass rules may inspect both the actual actor and the represented person, depending on policy. The system must construct these identities from verified delegation records rather than trusting an `onBehalfOf` field in the request body.
 
-Ủy quyền chuyển khả năng thực hiện một hành động trong phạm vi được cho phép; nó không mặc định được chuyển quyền bỏ qua bất biến không tự duyệt.
+Delegation transfers the ability to perform an action within a permitted scope; it does not by default transfer the right to bypass the no-self-approval invariant.
 
-### 6.3. Service tạo hồ sơ theo yêu cầu người dùng
+### 6.3. Services creating cases on a user's behalf
 
-Một kiến trúc nhiều service có thể ghi `creationPrincipalId = payment-service`. Nếu chỉ so sánh người duyệt với service này, mọi người dùng đều trông có vẻ độc lập.
+A multi-service architecture may record `creationPrincipalId = payment-service`. If the approver is compared only against this service, every user appears independent.
 
-Cần truyền và lưu ngữ cảnh khởi xướng qua cơ chế nội bộ đáng tin, có ràng buộc nguồn, mục đích và phạm vi. Header như `X-User-Id` từ nơi không được xác thực không đủ làm bằng chứng.
+Initiation context must be propagated and stored through a trusted internal mechanism bound to source, purpose, and scope. An unauthenticated header such as `X-User-Id` is not sufficient evidence.
 
-Ví dụ cần phân biệt:
+For example, distinguish:
 
 ```text
-service thao tác: payment-service
-người khởi xướng đã xác minh: An
-hồ sơ: P-100
+acting service: payment-service
+verified initiator: An
+case: P-100
 
-An duyệt P-100 → vẫn là tự duyệt theo chính sách.
+An approves P-100 → still self-approval under policy.
 ```
 
-Một service identity không được làm mất trách nhiệm của người yêu cầu chỉ vì nó là bên trực tiếp ghi cơ sở dữ liệu.
+A service identity must not erase the requester's accountability simply because the service directly writes to the database.
 
-### 6.4. Job tạo hoàn toàn tự động
+### 6.4. Fully automated scheduled jobs
 
-Nếu job tự tạo hồ sơ theo lịch mà không có một người khởi xướng cụ thể, không nên bịa một `personIdentityId` hoặc coi việc “không có creator là người” đồng nghĩa mọi cách duyệt đều hợp lệ.
+If a scheduled job creates cases without a specific human initiator, do not fabricate a `personIdentityId` or treat "no human creator" as meaning any approval method is valid.
 
-Cần mô hình riêng cho nguồn tự động: quy tắc tạo, chủ thể chịu trách nhiệm, phạm vi và yêu cầu kiểm tra độc lập. Hai credential của cùng một workload không tự trở thành hai người độc lập.
+A dedicated model is needed for automated sources: creation rules, accountable principal, scope, and independent review requirements. Two credentials belonging to the same workload do not automatically become two independent people.
 
-Nếu nghiệp vụ cho phép tự động chấp nhận một nhóm rủi ro thấp, hãy ghi đó là quyết định tự động theo policy rõ ràng. Không ghi giả thành một lượt duyệt độc lập của con người để đáp ứng quorum vốn yêu cầu người duyệt.
+If the business permits auto-acceptance for a low-risk tier, record it as an automated decision under an explicit policy. Do not forge it as an independent human approval to satisfy a human quorum requirement.
 
-### 6.5. Chế độ hỗ trợ hoặc impersonation
+### 6.5. Support mode or impersonation
 
-Khi nhân viên hỗ trợ thao tác trong ngữ cảnh người dùng khác, phải giữ được danh tính thao tác thật. Việc hiển thị giao diện “đang là người dùng B” không làm nhân viên hỗ trợ biến thành B về mặt trách nhiệm.
+When support staff operate within another user's context, the true acting identity must be preserved. A UI banner showing "acting as user B" does not turn the support agent into B for accountability purposes.
 
-Quy trình nhạy cảm có thể cấm duyệt trong chế độ này hoặc yêu cầu kiểm tra rõ các bên và quyền đại diện. Không chỉ dùng danh tính đang hiển thị trên UI để xét tính độc lập.
+Sensitive workflows may prohibit approving in this mode or require explicit checks on all parties and representation authority. Never use only the UI-displayed identity to evaluate independence.
 
-## 7. Thay chủ, sửa căn cứ và mở vòng duyệt mới
+## 7. Ownership transfer, basis edits, and opening new rounds
 
-### 7.1. Đổi owner không đổi lịch sử người lập
+### 7.1. Changing owner does not change creator history
 
-An tạo hồ sơ, chuyển owner cho Bình rồi quay lại duyệt. Nếu hệ thống kiểm tra `currentOwnerId != actorId`, thao tác sẽ lọt.
+An creates a case, transfers ownership to Binh, and comes back to approve. If the system checks `currentOwnerId != actorId`, the action slips through.
 
-Owner hiện tại có thể phục vụ phân công xử lý. Nguồn gốc người lập phục vụ bất biến khác. Khi ownership đổi, cần giữ lịch sử và tiếp tục kiểm tra tập người bị loại theo policy.
+Current owner serves operational work assignment. Creator provenance serves a different invariant. When ownership changes, preserve history and continue checking the policy's excluded-person set.
 
-Nếu policy còn cấm owner hiện tại duyệt, hãy thêm điều kiện đó một cách rõ ràng. Không dùng nó để thay thế điều kiện về người lập.
+If policy also prohibits the current owner from approving, add that condition explicitly. Do not use it to replace the creator condition.
 
-### 7.2. Người sửa căn cứ có phải được coi là maker không?
+### 7.2. Should basis editors count as makers?
 
-Điều này phải do chính sách quyết định. Ví dụ, người thay số tiền hoặc tài khoản người nhận có thể bị coi là bên lập của căn cứ mới, dù họ không tạo hồ sơ ban đầu.
+This must be decided by policy. For example, someone who changes the amount or payee account may be treated as a maker of the new basis, even if they did not create the initial case.
 
-Không nên cấm mọi người từng thêm bình luận hoặc sửa lỗi trình bày nếu các thao tác đó không thuộc định nghĩa tham gia lập căn cứ. Quy tắc quá rộng có thể tạo cách gây khó cho người khác hoặc làm quy trình không còn ai đủ điều kiện duyệt.
+Do not exclude everyone who added a comment or fixed formatting if those actions are outside the definition of contributing to the basis. An overly broad rule can be used to obstruct colleagues or leave no one eligible to approve.
 
-Hãy phân loại các thay đổi trọng yếu và ghi đóng góp từ server. Mọi thao tác thay căn cứ phải tăng revision/version liên quan và cập nhật dữ liệu nguồn gốc trong cùng cơ chế nhất quán.
+Classify material edits and record contributions on the server. Every basis-changing operation must increment the relevant revision/version and update provenance data under the same consistency mechanism.
 
-### 7.3. Approval cũ không tự áp dụng cho căn cứ mới
+### 7.3. Old approvals do not automatically apply to a new basis
 
-Giả sử Bình duyệt hồ sơ của An. Sau đó Bình sửa người nhận. Nếu giữ nguyên approval, Bình đang sử dụng quyết định cũ để thông qua nội dung mà chính mình vừa tạo ra.
+Suppose Binh approves An's case. Then Binh changes the payee. If the approval remains intact, Binh is using an old decision to authorize content they just created themselves.
 
-Một mô hình dễ kiểm soát là đóng băng gói căn cứ, mở vòng mới khi có thay đổi cần duyệt lại và tính tập maker cho gói mới. Quyết định cũ vẫn được giữ trong lịch sử nhưng không được đếm cho nội dung mới khi policy không cho phép kế thừa.
+An easily controllable model freezes the basis package, opens a new round when changes require re-approval, and computes the maker set for the new package. Old decisions remain in history but are not counted toward the new content when policy forbids inheritance.
 
-### 7.4. Sao chép và tạo lại hồ sơ
+### 7.4. Cloning and recreating cases
 
-Nếu thao tác clone/import chỉ là cách tiếp tục cùng một nghĩa vụ nghiệp vụ, không được làm mất nguồn khởi xướng chỉ vì có request ID mới. Cần giữ liên kết nguồn phù hợp và áp dụng quy tắc chống lách đã chọn.
+If a clone/import operation is merely a continuation of the same business obligation, provenance must not be lost simply because a new request ID is issued. Preserve appropriate source linkage and apply the chosen anti-bypass rules.
 
-Nếu đó là một đề nghị mới thực sự, tập người lập cần phản ánh quá trình mới theo chính sách. Không mặc định mọi người từng xuất hiện ở mọi tài liệu nguồn đều bị cấm duyệt mãi mãi.
+If it is genuinely a new proposal, the maker set should reflect the new process per policy. Do not blindly ban everyone who ever appeared on any source document from approving forever.
 
-Điểm quan trọng là định nghĩa ranh giới nghĩa vụ và nguồn gốc, thay vì để việc đổi ID hoặc đổi tên file quyết định ai được coi là độc lập.
+The key point is defining obligation and provenance boundaries rather than letting an ID change or file rename determine who counts as independent.
 
-## 8. Thiết kế lệnh và minh họa Java
+## 8. Command design and Java illustration
 
-Một lệnh duyệt nên nhận đầu vào hẹp:
+An approval command should accept narrow input:
 
 ```http
 POST /payment-requests/{requestId}/approve
@@ -293,15 +293,15 @@ Idempotency-Key: command-key
 {
   "expectedVersion": 12,
   "basisPackageId": "basis-4",
-  "note": "Đã đối chiếu căn cứ"
+  "note": "Verified against supporting documents"
 }
 ```
 
-Người gọi không được tự gán người tạo, người duyệt hoặc tập danh tính để so sánh. Một tham chiếu ủy quyền, nếu API hỗ trợ, chỉ là đầu vào để server xác minh quyền đại diện.
+The caller must not supply the creator, approver, or identity sets to compare. A delegation reference, if supported by the API, is only an input for the server to verify representation authority.
 
-### 8.1. Service xử lý lệnh mới
+### 8.1. Service handling a new command
 
-Đoạn sau minh họa mô hình có một người duyệt độc lập là đủ khi các điều kiện khác đạt. Các dependency là hợp đồng do ứng dụng triển khai; mã không phải một ứng dụng hoàn chỉnh. Nhánh xử lý idempotency đã xác định đây là lệnh mới.
+The snippet below illustrates a model where one independent approver is sufficient when other conditions are met. Dependencies are contracts implemented by the application; the code is not a complete application. An idempotency check has already determined this is a new command.
 
 ```java
 record ApproveCommand(
@@ -361,21 +361,21 @@ ApprovalReceipt approve(UUID requestId, ApproveCommand command) {
 }
 ```
 
-Các hợp đồng phải được triển khai đúng nghĩa:
+The contracts must be faithfully implemented:
 
-- Ngữ cảnh tenant được xác minh; truy vấn theo tenant và ID không thay thế quyền đối tượng trong cùng tenant.
-- `ReviewerContext` giữ danh tính thực tế và các danh tính đại diện cần xét, không lấy từ body chưa kiểm tra.
-- `requireCompleteMakerSet` không trả tập rỗng như kết quả thành công khi bị thiếu nguồn gốc hoặc gặp lỗi tải dữ liệu.
-- `requireIndependent` so sánh danh tính đã được chuẩn hóa theo mô hình liên kết tài khoản của hệ thống.
-- `markApproved` có điều kiện theo trạng thái nguồn, version, basis và vòng duyệt; không chỉ cập nhật theo ID.
-- Quyết định, cập nhật, audit thành công và outbox bắt buộc phải cùng transaction nếu muốn nguyên tử như ví dụ.
-- Lỗi ở bất kỳ ghi bắt buộc nào dẫn tới rollback theo hợp đồng transaction manager.
+- Tenant context is verified; querying by tenant and ID does not replace object-level authorization within the same tenant.
+- `ReviewerContext` holds the actual identity and any represented identities to evaluate, never sourced from an unverified request body.
+- `requireCompleteMakerSet` never returns an empty set as a success result when provenance is missing or data loading fails.
+- `requireIndependent` compares canonicalized identities according to the system's account-linking model.
+- `markApproved` predicates on source state, version, basis, and approval round; it never updates by ID alone.
+- Decision, update, success audit, and outbox must share the same transaction to achieve atomicity as illustrated.
+- Failure in any mandatory write triggers rollback according to the transaction manager contract.
 
-Nếu cần nhiều người duyệt, thay việc lập tức đánh dấu đã duyệt bằng ghi phiếu và đánh giá quorum. Mỗi phiếu được tính vẫn phải qua cùng điều kiện độc lập với tập maker.
+If multiple approvers are required, replace immediately marking the request approved with recording a vote and evaluating quorum. Each counted vote must still pass the exact same independence check against the maker set.
 
-### 8.2. Policy so sánh danh tính
+### 8.2. Identity comparison policy
 
-Phần cốt lõi có thể được biểu diễn như sau:
+The core logic can be expressed as follows:
 
 ```java
 void requireIndependent(ReviewerContext reviewer, MakerSet makers) {
@@ -397,198 +397,198 @@ void requireIndependent(ReviewerContext reviewer, MakerSet makers) {
 }
 ```
 
-Hai tập phải cùng dùng một không gian định danh có thẩm quyền. So sánh một bên là account ID, một bên là employee ID có thể luôn cho kết quả “khác nhau” dù cùng người.
+Both sets must operate in the same authoritative identifier space. Comparing an account ID on one side against an employee ID on the other may always yield "different" even for the same person.
 
-Hàm này không tự kiểm tra role, hạn mức hoặc trạng thái. Nó là một phần của chính sách tổng thể, không phải toàn bộ quyền duyệt.
+This function does not itself check roles, limits, or state. It is one component of the overall policy, not the entirety of approval authorization.
 
-## 9. Transaction, cạnh tranh, idempotency và batch
+## 9. Transactions, concurrency, idempotency, and batching
 
-### 9.1. Bảo vệ nguồn gốc cùng với căn cứ
+### 9.1. Protect provenance alongside the basis
 
-Một khoảng hở có thể xảy ra:
-
-```text
-T1: Đọc tập maker của basis hiện tại, không có Bình.
-T2: Bình sửa tài khoản nhận tiền, nhưng đường sửa không đổi version cha.
-T1: Bình được ghi nhận duyệt theo tập maker cũ.
-```
-
-Để tránh, mọi thao tác sửa căn cứ và ghi đóng góp maker tương ứng phải tham gia cùng giao thức khóa/version. Có thể khóa aggregate cha trong transaction hoặc dùng cập nhật lạc quan với revision bao phủ các thay đổi liên quan.
-
-Khóa một hàng request không tự khóa mọi bảng con hoặc kho danh tính. Cần biết chính xác dữ liệu nào đã được bảo vệ và đường ghi nào tuân thủ cùng quy ước.
-
-### 9.2. Không đánh đồng constraint với toàn bộ bất biến
-
-Ràng buộc duy nhất theo tenant, vòng duyệt và danh tính người duyệt giúp ngăn ghi/đếm trùng. Nó không tự chứng minh người đó khác bên lập.
-
-Một điều kiện hàng đơn giản như `creator_account_id <> approver_account_id` cũng không bao phủ tài khoản phụ, tạo hộ và tập người đóng góp. Dùng constraint cho phần biểu diễn được trong mô hình dữ liệu, kết hợp policy và transaction cho các quan hệ còn lại.
-
-Các trường nguồn gốc cần được bảo vệ ở DTO, domain và quyền ghi dữ liệu thích hợp. Chặn sửa chúng ở một màn hình là chưa đủ nếu đường import vẫn có thể ghi đè.
-
-### 9.3. Quyền và ánh xạ danh tính có thể thay đổi
-
-Đọc authority trong transaction không tự tuần tự hóa với thu hồi quyền. Tương tự, đọc ánh xạ tài khoản–người không tự đóng băng một lần gộp danh tính đang chạy ở hệ thống khác.
-
-Nếu yêu cầu nhất quán rất chặt, các đường thay đổi và quyết định cần cơ chế đồng bộ hoặc phiên bản được kiểm tra đủ mạnh. Nếu chấp nhận độ trễ cache/đồng bộ, phải xác định cam kết đó và kiểm thử trong phạm vi thực tế.
-
-Không tuyên bố chặn tức thời mọi trường hợp tự duyệt khi hệ thống danh tính chỉ cập nhật theo lô mà chưa có kiểm soát bổ sung.
-
-### 9.4. Gửi lại sau khi duyệt thành công
-
-Khi response bị mất, client có thể gửi lại. Cùng một lệnh cần được nhận diện bằng idempotency trong đúng phạm vi, với fingerprint phù hợp.
-
-Nhánh replay không tạo phiếu mới và không thực hiện lại chuyển trạng thái. Nó kiểm tra quyền hiện tại để trả kết quả theo hợp đồng, thay vì đòi trạng thái nguồn vẫn là `IN_REVIEW` như một lệnh mới.
-
-Đổi idempotency key không tạo quyền duyệt hồ sơ của chính mình. Tính duy nhất của quyết định và điều kiện trạng thái vẫn cần ngăn lặp nghiệp vụ.
-
-### 9.5. Duyệt hàng loạt phải xét từng đối tượng
-
-Một batch có thể gồm 99 hồ sơ của đồng nghiệp và một hồ sơ do chính người gọi lập. Kiểm tra role một lần hoặc chỉ kiểm tra hồ sơ đầu tiên sẽ bỏ sót vi phạm.
-
-Mỗi phần tử phải có kiểm tra phạm vi, maker, basis, trạng thái và version tương ứng. API cần chọn rõ toàn bộ thành công hoặc không thành công, hay trả kết quả từng phần; không được im lặng bỏ qua policy ở phần tử khó xử lý.
-
-Nếu trả kết quả từng phần, từng quyết định cần transaction/idempotency phù hợp. Chi tiết lỗi cũng không được làm lộ hồ sơ ngoài quyền.
-
-## 10. Nhiều cấp duyệt và tách người thực thi
-
-### 10.1. Mọi phiếu được tính đều phải hợp lệ
-
-Nếu một hồ sơ cần hai người duyệt, việc người lập tự duyệt một phiếu rồi thêm một người khác không đáp ứng yêu cầu hai người duyệt độc lập với bên lập.
-
-Tập phiếu hợp lệ cần được lọc theo:
+A gap can arise as follows:
 
 ```text
-đúng hồ sơ, vòng và căn cứ
-AND quyền quyết định hợp lệ theo policy
-AND độc lập với bên lập
-AND không bị thay thế hoặc vô hiệu hóa
-AND không đếm trùng danh tính
+T1: Reads maker set of current basis; Binh is not present.
+T2: Binh edits payout account, but the edit path does not increment parent version.
+T1: Binh is recorded as approving against the stale maker set.
 ```
 
-Sau đó mới xét số lượng, vai trò, cấp duyệt và hạn mức. Không dùng `COUNT(approvals)` trên toàn bộ lịch sử làm điều kiện duy nhất.
+To prevent this, every operation editing the basis and recording the corresponding maker contribution must participate in the same locking/versioning protocol. You can lock the parent aggregate in the transaction or use optimistic concurrency with a revision covering related changes.
 
-Nếu các cấp cần những người khác nhau, phải kiểm tra độc lập giữa các cấp. Một người giữ hai role không tự trở thành hai người chỉ vì họ bấm ở hai màn hình.
+Locking a request row does not automatically lock every child table or external identity store. You must know precisely which data is protected and which write paths follow the same convention.
 
-### 10.2. Người duyệt và người thực thi là hai câu hỏi khác nhau
+### 9.2. Do not equate constraints with the full invariant
 
-Tách người tạo với người duyệt không tự yêu cầu ba người khác nhau cho tạo, duyệt và thực thi. Đó là một quy tắc bổ sung nếu rủi ro nghiệp vụ cần.
+A unique constraint on `(tenant, approval_round, reviewer_identity)` prevents duplicate recording/counting. It does not prove that the person differs from the creator side.
 
-Ví dụ một ma trận có thể chọn:
+A simple row-level constraint like `creator_account_id <> approver_account_id` also fails to cover secondary accounts, on-behalf creation, and contributor sets. Use constraints for what can be expressed in the data model, combined with policy and transactions for the remaining relationships.
 
-| Quan hệ | Quy tắc trong ví dụ |
+Provenance fields must be protected at DTOs, domain models, and appropriate data write permissions. Blocking edits on one UI screen is insufficient if an import path can still overwrite them.
+
+### 9.3. Permissions and identity mappings can change
+
+Reading authority inside a transaction does not automatically serialize with permission revocation. Similarly, reading account–person mappings does not freeze an identity merge running in another system.
+
+If very strict consistency is required, change paths and decision paths need sufficiently strong synchronization or version-checked mechanisms. If cache/sync lag is accepted, document that guarantee and test within real bounds.
+
+Do not claim immediate blocking of every self-approval case when the identity system only syncs in batches without additional controls.
+
+### 9.4. Resubmitting after successful approval
+
+When a response is lost, the client may retry. The exact same command must be recognized by idempotency within the proper scope, with a matching fingerprint.
+
+The replay branch does not create a new vote and does not re-execute the state transition. It checks current permission to return the result per contract, rather than demanding the source state still be `IN_REVIEW` like a brand-new command.
+
+Changing the idempotency key does not grant permission to approve one's own case. Decision uniqueness and state preconditions must still prevent business duplication.
+
+### 9.5. Batch approvals must evaluate each object individually
+
+A batch may contain 99 colleagues' cases and one case created by the caller. Checking roles once or checking only the first case misses the violation.
+
+Every item must undergo its own scope, maker, basis, state, and version checks. The API must clearly choose all-or-nothing vs. partial results; it must never silently skip policy on problematic items.
+
+If returning partial results, each decision needs appropriate transaction/idempotency handling. Error details must also avoid leaking out-of-scope cases.
+
+## 10. Multi-level approvals and separating executors
+
+### 10.1. Every counted vote must be valid
+
+If a case requires two approvers, having the creator cast one self-approval vote plus one other person does not satisfy the requirement for two approvers independent of the maker side.
+
+The valid vote set must be filtered by:
+
+```text
+matches case, round, and basis
+AND valid decision authority per policy
+AND independent of the maker side
+AND not superseded or invalidated
+AND no duplicate identity counted
+```
+
+Only then evaluate headcount, roles, approval tiers, and authority limits. Never use `COUNT(approvals)` over the entire history as the sole condition.
+
+If tiers require different people, check independence across tiers. One person holding two roles does not become two people simply because they click on two different screens.
+
+### 10.2. Approver and executor are two separate questions
+
+Separating creator and approver does not automatically require three distinct people for create, approve, and execute. That is an additional rule if business risk demands it.
+
+An example matrix one might choose:
+
+| Relationship | Rule in example |
 |---|---|
-| Người lập và người duyệt | Bắt buộc độc lập |
-| Hai người duyệt khi cần quorum hai người | Bắt buộc khác danh tính |
-| Người duyệt và người khởi tạo chi trả | Chỉ bắt buộc khác nếu policy quy định |
-| Worker xác nhận kết quả ngoài hệ thống | Quyền hẹp theo operation, không giả làm người duyệt |
+| Creator and approver | Strictly independent |
+| Two approvers when a two-person quorum is required | Strictly different identities |
+| Approver and disbursement initiator | Required to differ only if policy specifies |
+| Worker confirming external system result | Narrow permission per operation; does not masquerade as a human approver |
 
-Không suy ra quyền thực thi chỉ từ việc đã được duyệt. Lệnh chi trả vẫn cần quyền riêng, căn cứ đã được chấp nhận và kiểm soát chống lặp tác động.
+Do not infer execution permission solely from being approved. A payment order still requires its own authorization, an accepted basis, and anti-duplicate-execution controls.
 
-### 10.3. Approval phải còn gắn với nội dung được thực thi
+### 10.3. Approval must remain bound to the executed content
 
-Nếu người tạo có thể sửa số tiền sau khi có người khác duyệt rồi dùng approval cũ để chi, cơ chế tách người vẫn bị vô hiệu về ý nghĩa.
+If the creator can modify the amount after someone else approves and then use the old approval to disburse, the separation mechanism is effectively defeated.
 
-Hành động sau duyệt cần đối chiếu basis đã duyệt với số tiền, loại tiền và người nhận thực tế. Mọi thay đổi cần duyệt lại phải mở lại quy trình theo policy; không chỉ giữ cờ `APPROVED` rồi tin rằng đã có người kiểm tra.
+Post-approval actions must reconcile the approved basis against the actual amount, currency, and recipient. Any change requiring re-approval must reopen the workflow per policy; never just leave the `APPROVED` flag set and assume a human verified it.
 
-## 11. Quản trị quyền, ngoại lệ và các đường đặc quyền
+## 11. Privilege administration, exceptions, and privileged paths
 
-### 11.1. Người quản trị cũng có quan hệ với hồ sơ
+### 11.1. Administrators also have relationships to cases
 
-Vai trò quản trị hệ thống không mặc định cho phép tự duyệt. Nếu endpoint admin gọi một hàm bỏ qua separation policy, người có quyền quản trị và quyền lập có thể tự hoàn tất toàn bộ chuỗi.
+A system administration role does not grant permission to self-approve by default. If an admin endpoint calls a function bypassing the separation policy, someone with both admin and creator permissions can complete the entire chain alone.
 
-Cần phân biệt quản trị kỹ thuật với thẩm quyền nghiệp vụ. Công cụ sửa dữ liệu, import quyết định và tác vụ vận hành phải có phạm vi, audit và quy trình phù hợp; không coi chúng là đường vô hình ngoài bất biến.
+Technical administration must be distinguished from business authority. Data-fix tools, decision imports, and operational tasks need appropriate scope, auditing, and workflows; never treat them as invisible paths outside invariants.
 
-Nếu mô hình đe dọa bao gồm người có thể sửa trực tiếp cơ sở dữ liệu, kiểm tra trong application service không đủ chống người đó. Cần đánh giá quyền ghi, phân tách trách nhiệm quản trị và các lớp kiểm chứng/giám sát tương ứng, thay vì khẳng định policy ứng dụng bảo vệ được mọi cấp đặc quyền.
+If the threat model includes someone capable of editing the database directly, application-service checks alone cannot stop that person. Write permissions, administrative separation of duties, and corresponding verification/monitoring layers must be assessed rather than claiming application policy protects against every privilege tier.
 
-### 11.2. Ngoại lệ phải được định nghĩa riêng
+### 11.2. Exceptions must be defined separately
 
-Nếu quy tắc không tự duyệt là tuyệt đối, không có `force=true` để bỏ qua.
+If the no-self-approval rule is absolute, there is no `force=true` flag to bypass it.
 
-Nếu tổ chức cho phép một loại ngoại lệ, cần định nghĩa riêng ai được kích hoạt, điều kiện, phạm vi hồ sơ, lý do, thời hạn và cách kiểm tra bổ sung. Ghi rõ đó là quyết định ngoại lệ, không ghi giả rằng đã đáp ứng tính độc lập thông thường.
+If the organization permits an exception type, separately define who can activate it, under what conditions, case scope, justification, expiration, and additional controls. Record it explicitly as an exception decision rather than falsely logging that normal independence was satisfied.
 
-Rà soát sau sự kiện không tương đương việc có người độc lập ngăn chặn trước khi hành động xảy ra. Nó là kiểm soát bù trong một thiết kế khác, cần được đánh giá theo rủi ro thực tế.
+Post-event review is not equivalent to having an independent person block an action before it occurs. It is a compensating control in a different design, which must be evaluated against real risk.
 
-Một nút “duyệt khẩn” do chính người lập có thể tự bật không tạo ra sự phân tách nhiệm vụ.
+An "emergency approve" button that the creator can enable themselves does not create separation of duties.
 
-### 11.3. Thay policy là một hành động nhạy cảm
+### 11.3. Changing policy is a sensitive action
 
-Nếu người lập có thể tự sửa tập maker, ánh xạ danh tính hoặc policy để hợp thức hóa hồ sơ đang chờ của mình, việc kiểm tra ở endpoint duyệt vẫn có thể bị vượt qua.
+If a creator can modify the maker set, identity mappings, or policy to legitimize their own pending case, checks at the approval endpoint can still be bypassed.
 
-Các thay đổi này cần quyền và dấu vết riêng. Khi policy đổi giữa một vòng duyệt, phải xác định cách áp dụng cho hồ sơ đang mở; không âm thầm xóa quan hệ xung đột hoặc tính lại lịch sử theo cách có lợi cho người thay đổi.
+These changes require separate permissions and audit trails. When policy changes mid-round, define how it applies to open cases; never silently erase conflict relationships or recompute history in a way favorable to the person making the change.
 
-### 11.4. Chọn người kiểm tra thực sự có ý nghĩa
+### 11.4. Choose reviewers who are genuinely meaningful
 
-Tách tài khoản chỉ là một phần. Người được giao duyệt cần đủ quyền xem căn cứ và đủ khả năng đưa ra quyết định theo trách nhiệm đã giao.
+Separating accounts is only part of the picture. Assigned approvers must have sufficient access to inspect the basis and the capability to make decisions in line with their accountability.
 
-Không tự tạo một tài khoản “checker” dùng chung rồi cho người lập nắm credential. Cũng không coi một bot luôn chấp nhận mọi yêu cầu của maker là sự độc lập của con người.
+Do not create a shared "checker" account and give its credentials to the creator. Nor treat a bot that automatically accepts every maker request as human independence.
 
-## 12. Audit và quan sát vi phạm
+## 12. Auditing and monitoring violations
 
-Một quyết định nên truy vết được:
+A decision should be traceable to:
 
-- Tài khoản thực hiện và danh tính người đã phân giải.
-- Danh tính được đại diện và căn cứ ủy quyền nếu có.
-- Người khởi xướng, các đóng góp maker được xét và phiên bản tập nguồn gốc.
-- Hồ sơ, tenant, basis, vòng duyệt và version trước/sau.
-- Phiên bản policy và kết quả kiểm tra độc lập.
-- Request/correlation ID và thông tin liên quan đến idempotency.
+- The acting account and resolved human identity.
+- The represented identity and delegation basis, if any.
+- The initiator, evaluated maker contributions, and provenance-set version.
+- The case, tenant, basis, approval round, and before/after versions.
+- Policy version and independence check outcome.
+- Request/correlation ID and idempotency metadata.
 
-Audit không cần sao chép token, credential hoặc mọi dữ liệu cá nhân. Ghi các tham chiếu có kiểm soát thường hữu ích hơn lưu nguyên body chứa thông tin nhạy cảm.
+Audits do not need to copy tokens, credentials, or all personal data. Storing controlled references is usually more useful than saving raw bodies containing sensitive information.
 
-Những hành vi đáng theo dõi gồm tự duyệt bị chặn lặp lại, đổi owner ngay trước khi duyệt, nhiều tài khoản cùng một danh tính tham gia một vòng, thiếu nguồn khởi xướng ở các luồng service và các lượt dùng ngoại lệ bất thường.
+Behaviors worth monitoring include repeated blocked self-approvals, owner changes right before approval, multiple accounts of the same person participating in one round, missing initiation provenance in service flows, and unusual exception usage.
 
-Các tín hiệu này cần được diễn giải trong ngữ cảnh. Đổi owner có thể là thao tác hợp lệ; nó không tự là bằng chứng gian lận. Tuy nhiên, hệ thống vẫn phải giữ bất biến dù người vận hành chưa kịp xem cảnh báo.
+These signals must be interpreted in context. Changing an owner may be a legitimate operation; it is not automatically proof of fraud. However, the system must uphold the invariant even before an operator reviews an alert.
 
-Audit thành công có thể ghi cùng transaction với quyết định. Audit từ chối cần cơ chế phù hợp để không mất khi transaction nghiệp vụ rollback. Không biến lỗi ghi log thành lý do cho phép tự duyệt.
+Success audits can be written in the same transaction as the decision. Rejection audits need an appropriate mechanism so they are not lost when the business transaction rolls back. Never turn a logging failure into a reason to permit self-approval.
 
-## 13. Kiểm thử các đường vòng tự duyệt
+## 13. Testing self-approval bypass paths
 
-### 13.1. Ma trận tình huống cần có
+### 13.1. Essential scenario matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Người lập có role và đủ hạn mức duyệt chính hồ sơ | Bị từ chối vì không độc lập |
-| Tài khoản phụ hoặc tài khoản admin của cùng người lập duyệt | Bị từ chối khi cùng danh tính theo mô hình hệ thống |
-| Người khác độc lập nhưng ngoài tenant/phòng ban | Bị từ chối vì ngoài phạm vi |
-| Người không có role duyệt nhưng không phải maker | Bị từ chối; độc lập không tự cấp quyền |
-| Người lập chuyển owner rồi duyệt | Vẫn bị chặn theo lịch sử maker |
-| Body giả `createdBy`, `approvedBy` hoặc `initiatorId` | Không thay đổi nguồn gốc/danh tính để vượt policy |
-| Người lập dùng ngữ cảnh đại diện để duyệt | Không che được danh tính thật; xử lý đúng policy ủy quyền |
-| Service tạo hộ người dùng rồi chính người dùng đó duyệt | Không mất quan hệ khởi xướng qua service |
-| Import không có nguồn gốc bắt buộc | Không mặc định cho phép duyệt do tập maker rỗng |
-| Người sửa số tiền/người nhận trọng yếu quay lại duyệt | Bị loại nếu policy coi đóng góp đó là maker của basis |
-| Chỉ thêm bình luận không ảnh hưởng căn cứ | Không bị loại ngoài điều policy đã định |
-| Hai phiếu cùng một danh tính qua hai role | Không được đếm thành hai người độc lập trái policy |
-| Có phiếu của maker trong một quorum nhiều người | Phiếu không được chấp nhận/đếm để đạt quorum |
-| Một batch chứa cả hồ sơ của người gọi và của người khác | Kiểm tra từng hồ sơ; kết quả đúng chế độ nguyên tử/từng phần |
-| Gửi lại sau khi quyết định đã commit | Không ghi thêm phiếu hoặc thực hiện lại transition |
-| Đổi idempotency key rồi gửi lại tự duyệt | Vẫn bị chặn bởi policy nghiệp vụ |
-| Sửa căn cứ đồng thời với kiểm tra maker | Không duyệt dựa trên tập maker/basis cũ |
-| Liên kết hai tài khoản về cùng danh tính trong lúc chờ | Hành vi đúng cam kết cập nhật danh tính của hệ thống |
-| Dùng endpoint admin/import để đặt trạng thái đã duyệt | Không có đường ghi bỏ qua bất biến trái chính sách |
-| Sửa người nhận sau approval rồi thực thi | Không dùng quyết định cũ cho căn cứ mới chưa được chấp nhận |
+| Creator holds role and sufficient limit to approve own case | Rejected for lack of independence |
+| Secondary or admin account of the same creator approves | Rejected when same identity per system model |
+| Independent person outside tenant/department | Rejected as out of scope |
+| Person without approval role who is not a maker | Rejected; independence does not grant authority |
+| Creator transfers owner then approves | Still blocked by maker history |
+| Forged `createdBy`, `approvedBy`, or `initiatorId` in body | Does not alter provenance/identity to bypass policy |
+| Creator uses delegated context to approve | Does not mask true identity; handled per delegation policy |
+| Service creates on user's behalf then that user approves | Initiation relationship is not lost through the service |
+| Import missing required provenance | Not allowed to approve by default due to empty maker set |
+| Material editor of amount/payee returns to approve | Excluded if policy treats that contribution as basis maker |
+| Adding only a comment that does not affect basis | Not excluded beyond what policy specifies |
+| Two votes from the same identity via two roles | Not counted as two independent people against policy |
+| A maker's vote inside a multi-person quorum | Vote is not accepted/counted toward quorum |
+| A batch containing both caller's and others' cases | Checked per case; outcome matches atomic/partial mode |
+| Retry after decision has committed | Does not record extra vote or re-execute transition |
+| Change idempotency key and resend self-approval | Still blocked by business policy |
+| Edit basis concurrently with maker check | Does not approve against stale maker set/basis |
+| Link two accounts to same identity while pending | Behavior matches the system's identity-update guarantee |
+| Use admin/import endpoint to set approved state | No write path bypasses invariant contrary to policy |
+| Edit payee after approval then execute | Does not use old decision for unaccepted new basis |
 
-### 13.2. Kiểm tra tác động sau lỗi
+### 13.2. Checking post-failure effects
 
-Một response `403` chưa chứng minh hồ sơ không bị đổi. Sau khi chặn tự duyệt, kiểm tra không có quyết định có hiệu lực mới, không tăng quorum, không đổi trạng thái và không tạo operation thực thi ngoài ý muốn.
+A `403` response alone does not prove the case was untouched. After blocking a self-approval, verify there is no new valid decision, no quorum increment, no state change, and no unintended execution operation created.
 
-Ngược lại, với người duyệt độc lập hợp lệ, kiểm tra đúng basis/vòng, danh tính lấy từ ngữ cảnh server và các ghi bắt buộc cùng commit. Policy quá rộng làm chặn mọi người cũng là một lỗi cần phát hiện.
+Conversely, for a valid independent approver, verify the exact basis/round, server-sourced identity, and atomic commit of all mandatory writes. An overly broad policy that blocks everyone is also a bug to catch.
 
-### 13.3. Kiểm thử cạnh tranh có điều khiển
+### 13.3. Controlled concurrency testing
 
-Những lịch chạy quan trọng gồm:
+Key execution schedules include:
 
-1. Đọc maker rồi có sửa căn cứ trước cập nhật quyết định.
-2. Hai tài khoản của cùng một người cùng gửi phiếu.
-3. Giao dịch chuyển owner chạy đồng thời với duyệt.
-4. Lệnh duyệt commit nhưng response bị mất, sau đó client gửi lại.
-5. Thu hồi quyền hoặc đổi ánh xạ danh tính trong lúc quyết định đang xử lý.
+1. Reading makers followed by a basis edit before updating the decision.
+2. Two accounts of the same person submitting votes concurrently.
+3. An ownership transfer running concurrently with approval.
+4. Approval command commits but response is lost, followed by client retry.
+5. Permission revocation or identity-mapping change while a decision is in flight.
 
-Kiểm thử nên điều khiển ranh giới đọc/ghi để tạo xung đột cụ thể. Với khóa và constraint, cần kiểm thử phù hợp trên loại cơ sở dữ liệu triển khai; mock repository không chứng minh thứ tự commit thực tế.
+Tests should control read/write boundaries to trigger specific conflicts. For locks and constraints, test against the target database type used in deployment; mocked repositories do not prove real commit ordering.
 
-### 13.4. Kiểm thử chuỗi thao tác
+### 13.4. Action-sequence testing
 
-Có thể tạo chuỗi lệnh như:
+Construct command sequences such as:
 
 ```text
 create → transferOwner → approve
@@ -598,21 +598,21 @@ create → submit → approveAsOtherPerson → editAmount → execute
 create → cloneSameBusinessIntent → approveThroughAlternateAccount
 ```
 
-Không phải mọi bước đều phải được phép. Sau từng bước, kiểm tra quan hệ người lập–người duyệt và căn cứ được chấp nhận vẫn đúng. Cách này phát hiện lỗ hổng chỉ xuất hiện khi kết hợp nhiều endpoint thay vì gọi riêng từng API.
+Not every step is expected to succeed. After each step, verify the creator–approver relationship and accepted basis remain valid. This approach catches vulnerabilities that appear only when combining multiple endpoints rather than calling each API in isolation.
 
-## 14. Tự rà soát thiết kế maker–checker
+## 14. Maker–checker design self-review
 
-Trước khi coi quy tắc không tự duyệt đã được thực thi, hãy trả lời được:
+Before considering the no-self-approval rule enforced, ensure you can answer:
 
-1. “Người tạo” có nghĩa là tài khoản ghi dữ liệu, người khởi xướng hay những chủ thể nào khác theo policy?
-2. Các tài khoản của cùng một người được nhận diện ra sao và hệ thống còn giới hạn nào?
-3. Tạo hộ, ủy quyền, service trung gian và impersonation có giữ danh tính thực tế không?
-4. Đổi owner, clone hoặc import có thể làm mất nguồn gốc liên quan không?
-5. Những sửa đổi nào khiến một người trở thành maker của căn cứ mới?
-6. Mọi đường ghi approval có chạy cùng policy và kiểm tra đúng basis/vòng duyệt không?
-7. Transaction bảo vệ cả căn cứ và tập maker khỏi thay đổi cạnh tranh như thế nào?
-8. Batch, gửi lại lệnh và nhiều cấp duyệt có thể tính nhầm một người thành nhiều người không?
-9. Đường quản trị và ngoại lệ có được định nghĩa, giới hạn và truy vết đúng bản chất không?
-10. Hành động sau duyệt có thực sự dùng nội dung mà người độc lập đã chấp nhận không?
+1. Does "creator" mean the account writing the record, the initiator, or which other principals per policy?
+2. How are multiple accounts of the same person identified, and what limitations remain in the system?
+3. Do on-behalf creation, delegation, intermediary services, and impersonation preserve real identities?
+4. Can ownership transfer, cloning, or importing lose relevant provenance?
+5. Which modifications make a person a maker of a new basis?
+6. Do all approval write paths run the same policy and check the exact basis/approval round?
+7. How do transactions protect both the basis and the maker set from concurrent modification?
+8. Can batching, retries, or multiple approval tiers miscount one person as multiple people?
+9. Are admin paths and exceptions defined, restricted, and traced according to their true nature?
+10. Does post-approval execution actually use the exact content that an independent person accepted?
 
-Tách người tạo khỏi người duyệt nghĩa là giữ được tính độc lập ở cấp danh tính và căn cứ nghiệp vụ, xuyên suốt vòng đời hồ sơ. Quy tắc đó chỉ có giá trị khi không thể bị làm mất bằng cách đổi tài khoản, đổi owner, đi qua service hoặc sửa nội dung sau khi đã có quyết định.
+Creator–approver separation means maintaining independence at the level of human identity and business basis throughout the case lifecycle. That rule is only valuable when it cannot be defeated by switching accounts, transferring ownership, routing through a service, or altering content after a decision has been made.

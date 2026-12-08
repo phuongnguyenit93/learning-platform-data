@@ -1,18 +1,18 @@
-# Giới hạn thay đổi dữ liệu theo loại advice và công cụ trong AOP
+# Data Modification Limits by Advice Kind and Tool in AOP
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, *advice* là hành vi bổ sung được áp dụng tại những **join point** mà một *pointcut* lựa chọn. Người học thường biết các loại advice như “trước”, “sau khi thành công”, “sau khi lỗi”, “sau khi kết thúc” và “bao quanh”. Nhưng một câu hỏi quan trọng hơn là:
+In **Aspect-Oriented Programming (AOP)**, *advice* is additional behavior applied at **join points** selected by a *pointcut*. Learners typically know advice kinds such as "before", "after returning", "after throwing", "after completion", and "around". Yet a more important question is:
 
-**Advice có thể đọc, chỉnh sửa hoặc thay thế những dữ liệu nào của lời gọi phương thức, và việc đó có thật sự thay đổi hành vi mà người gọi quan sát không?**
+**Which data of a method call can an advice read, modify, or replace, and does doing so actually change the behavior observed by the caller?**
 
-Câu trả lời phụ thuộc vào **loại advice**, **thời điểm nó chạy**, **khả năng truy cập ngữ cảnh**, **hợp đồng của công cụ AOP** và **cách weaving/interception được triển khai**. Không thể mặc định mọi before/after advice đều được thay tham số, trả kết quả mới hoặc nuốt ngoại lệ; cũng không thể khẳng định mọi hệ thống AOP đều cung cấp một around advice có toàn quyền can thiệp như nhau.
+The answer depends on the **advice kind**, **when it runs**, **context access capabilities**, **the AOP tool's contract**, and **how weaving/interception is implemented**. You cannot assume every before/after advice can replace parameters, return a new result, or swallow exceptions; nor can you claim every AOP system provides an around advice with identical full interception power.
 
-> **Phạm vi:** Bài này trình bày AOP cơ bản và nâng cao nói chung. Các tên before, after-returning, after-throwing, after/finally và around là khái niệm; cú pháp khai báo, quy tắc binding và quyền thay đổi dữ liệu cụ thể khác nhau giữa các công cụ.
+> **Scope:** This article presents general foundational and advanced AOP concepts. Names such as before, after-returning, after-throwing, after/finally, and around are conceptual; concrete declaration syntax, binding rules, and data-mutation permissions vary across tools.
 
-## 1. Định vị advice trong mô hình AOP
+## 1. Locating advice in the AOP model
 
-Một **join point** là điểm trong quá trình chạy nơi cơ chế AOP có thể chèn hành vi, chẳng hạn một lần gọi hay thực thi phương thức. **Pointcut** lựa chọn các điểm đó theo loại, tên, chữ ký, ngữ cảnh hoặc các điều kiện được hỗ trợ. **Advice** là phần xử lý thực thi tại những điểm được chọn. **Aspect** thường đóng gói pointcut và advice phục vụ một mối quan tâm cắt ngang, chẳng hạn logging, tracing, audit, quan sát hiệu năng hoặc chính sách truy cập.
+A **join point** is a point during execution where the AOP mechanism can insert behavior, such as a method call or method execution. A **pointcut** selects those points by kind, name, signature, context, or supported conditions. **Advice** is the processing executed at those selected points. An **aspect** typically packages pointcuts and advice serving a cross-cutting concern, such as logging, tracing, auditing, performance observation, or access policies.
 
-Với lời gọi đồng bộ thông thường, luồng khái niệm:
+For an ordinary synchronous call, conceptual flow:
 
 ```text
 Caller
@@ -21,71 +21,71 @@ Caller
   v
 Target.method(arguments)
   |
-  +---- trả về kết quả ------> after-returning advice
+  +---- returns result -------> after-returning advice
   |
-  +---- ném ngoại lệ --------> after-throwing advice
+  +---- throws exception -----> after-throwing advice
   |
-  +---- kết thúc theo cả hai nhánh ---> after/finally advice
+  +---- ends on both branches -> after/finally advice
   |
-Caller nhận kết quả hoặc ngoại lệ
+Caller receives result or exception
 ```
 
-**Around advice** có thể bao phủ cả vùng này, tùy cơ chế:
+**Around advice** can cover this entire region, depending on the mechanism:
 
 ```text
-around: trước proceed
+around: before proceed
    |
-   +---- gọi tiếp target/chuỗi advice (proceed)
+   +---- forward to target/advice chain (proceed)
    |           |
-   |           +---- return hoặc throw
+   |           +---- return or throw
    |
-around: có thể quan sát, thay đổi kết quả/ngoại lệ, hoặc quyết định không proceed
+around: can observe, alter result/exception, or decide not to proceed
    |
 Caller
 ```
 
-Sơ đồ nhằm mô tả quyền kiểm soát khái niệm, **không phải lời hứa** rằng mọi AOP engine có cùng các kiểu advice, thứ tự hoặc ngôn ngữ pointcut.
+The diagrams aim to depict conceptual control rights, **not a promise** that every AOP engine shares the exact same advice types, ordering, or pointcut language.
 
-### Mấu chốt: quan sát khác với thay thế
+### Key distinction: observation vs. replacement
 
-Giả sử hàm đích nhận `String name` và trả về `String greeting`. Một advice có thể:
+Suppose a target function accepts `String name` and returns `String greeting`. An advice might:
 
-1. **Quan sát** đối số `name`, không làm thay đổi nó.
-2. **Sửa một object mutable** được tham chiếu qua đối số, làm thay đổi trạng thái mà target có thể thấy.
-3. **Thay đối số thực sự truyền tới target** (ví dụ chuyển `" a "` thành `"a"`) nếu advice và API chuyển tiếp hỗ trợ.
-4. **Quan sát** giá trị trả về.
-5. **Thay giá trị mà caller nhận** nếu vị trí advice có quyền trả kết quả thay thế.
-6. **Quan sát, truyền tiếp, chuyển đổi hoặc nuốt ngoại lệ**, nếu hợp đồng advice cho phép.
+1. **Observe** the `name` argument without altering it.
+2. **Mutate a mutable object** referenced through an argument, changing state visible to the target.
+3. **Replace the actual argument passed to the target** (for example, turning `" a "` into `"a"`) if the advice and forwarding API support it.
+4. **Observe** the return value.
+5. **Replace the value received by the caller** if the advice position is authorized to return a substitute result.
+6. **Observe, forward, convert, or swallow an exception**, if the advice contract permits.
 
-Các hành vi trên **không tương đương**. Đặc biệt, thay một biến local trong advice không tự động sửa biến local của caller hay vùng tham số đã được truyền theo giá trị của Java.
+These behaviors are **not equivalent**. In particular, modifying a local variable inside advice does not automatically alter the caller's local variable or the parameter slot passed by value in Java.
 
-## 2. Bảng so sánh quyền can thiệp theo loại advice
+## 2. Comparison table of intervention rights by advice kind
 
-| Loại advice | Khi nào chạy? | Thường làm tốt | Điều **không nên mặc định** |
+| Advice kind | When does it run? | What it does well | What **must not be assumed** |
 | --- | --- | --- | --- |
-| **Before** | Trước khi vào điểm xử lý đích | Validate, log đầu vào, khởi tạo ngữ cảnh | Trả một giá trị thay thế kết quả method; thay hẳn các argument của lời gọi theo mặc định |
-| **After-returning** | Khi thao tác kết thúc **bình thường** | Log kết quả, metric thành công, đọc return value | Thay return value cho caller chỉ bằng cách gán lại tham số advice |
-| **After-throwing** | Khi thao tác kết thúc bằng **ngoại lệ** | Audit lỗi, tracing, cleanup tùy contract | Tự biến ngoại lệ thành kết quả thành công hoặc nuốt lỗi trong mọi DSL |
-| **After/finally** | Sau thao tác trên cả nhánh bình thường và bất thường, theo semantics engine | Cleanup, đóng scope, metric kết thúc | Luôn nhận đầy đủ return/throw context hoặc chủ động thay outcome |
-| **Around** | Bao quanh bước chuyển tiếp được hỗ trợ | Điều khiển `proceed`, biến đổi arguments/return, recovery, retry | Có thể can thiệp mọi kiểu join point, mọi method, hoặc sửa tùy ý bất chấp type contract |
+| **Before** | Before entering target processing | Validate, log inputs, initialize context | Returning a value replacing the method result; replacing call arguments by default |
+| **After-returning** | When the operation ends **normally** | Log results, success metrics, read return value | Replacing the caller's return value merely by reassigning an advice parameter |
+| **After-throwing** | When the operation ends with an **exception** | Error audit, tracing, cleanup per contract | Turning an exception into a normal result or swallowing errors in every DSL |
+| **After/finally** | After the operation on both normal and abnormal branches, per engine semantics | Cleanup, closing scopes, completion metrics | Always receiving full return/throw context or proactively altering the outcome |
+| **Around** | Surrounds the supported forwarding step | Control `proceed`, transform arguments/returns, recovery, retry | Being able to intercept every join point kind, every method, or modify arbitrarily regardless of type contracts |
 
-Từ **“thường”** quan trọng: bảng mô tả mô hình phổ biến, không xác nhận một năng lực phổ quát. Có hệ thống chỉ hỗ trợ interceptor kiểu before/after; có hệ thống cho phép around chèn vào bytecode; có hệ thống cho phép binding dữ liệu nhưng không cho đổi outcome; có hệ thống đưa ra API `proceed` với những ràng buộc riêng.
+The word **"typically"** matters: the table describes common models, not a guarantee of universal capability. Some systems support only before/after-style interceptors; some let around inject into bytecode; some allow data binding without altering outcomes; some provide a `proceed` API with specific constraints.
 
-### Quy tắc thiết kế nhanh
+### Quick design rule
 
-**Nếu cần quan sát:** ưu tiên advice ít quyền nhất, ví dụ before hoặc after thích hợp. **Nếu cần thay đổi cách target được gọi hay kết quả caller thấy:** xem xét around hoặc cơ chế tương đương đã được công cụ cam kết hỗ trợ. **Nếu thao tác là bất biến nghiệp vụ hoặc bảo mật bắt buộc:** bảo vệ thêm tại ranh giới đáng tin cậy; không phụ thuộc độc nhất vào một đường can thiệp có thể bị bypass.
+**If you only need observation:** prefer the least-privileged advice, such as before or the appropriate after advice. **If you need to change how the target is invoked or what result the caller sees:** consider around or an equivalent mechanism explicitly supported by the tool. **If the operation is a mandatory business invariant or security rule:** protect it further at a trustworthy boundary; never depend solely on an interception path that can be bypassed.
 
-## 3. Before advice: được làm gì trước khi phương thức chạy?
+## 3. Before advice: what can it do before the method runs?
 
-Một **before advice** chạy trước phần công việc được chọn. Đây là vị trí thích hợp để:
+A **before advice** runs prior to the selected work. It is a fitting place to:
 
-- Ghi log tên thao tác, mã tương quan, tham số đã được ẩn dữ liệu nhạy cảm.
-- Tạo mốc đo thời gian hoặc thiết lập scope quan sát.
-- Kiểm tra các điều kiện tiền đề được phép kiểm tra tại boundary.
-- Từ chối thao tác bằng ngoại lệ nếu đó là hợp đồng được cho phép.
-- Khởi tạo tài nguyên hoặc ngữ cảnh cần được cleanup tương ứng.
+- Log the operation name, correlation ID, and parameters with sensitive data redacted.
+- Capture a timing mark or establish an observation scope.
+- Check preconditions permitted at the boundary.
+- Reject the operation with an exception if that is a permitted contract.
+- Initialize resources or context requiring corresponding cleanup.
 
-Ví dụ, **mã giả**:
+Example, **pseudocode**:
 
 ```text
 before save(document):
@@ -93,27 +93,27 @@ before save(document):
     ensureValid(document)
 ```
 
-Đây không phải cú pháp Java hay pointcut chuẩn. Nếu `ensureValid` ném lỗi trước khi target bắt đầu, target có thể không chạy. Tuy nhiên, quyền **chặn** này không biến before advice thành một cơ chế tùy ý **trả về kết quả mới**.
+This is not standard Java or pointcut syntax. If `ensureValid` throws an error before the target starts, the target may not run. However, this authority to **block** does not turn before advice into a mechanism for arbitrarily **returning a new result**.
 
-### 3.1. Vì sao before thường không thay được return value?
+### 3.1. Why can't before usually replace the return value?
 
-Tại thời điểm before chạy, target chưa trả kết quả nào. Một hàm before có tham số `String input` hoặc `Method method` không tự có hợp đồng “giá trị tôi `return` là kết quả thay thế của target”. Nhiều API before có kiểu trả về `void` hoặc bỏ qua return value của advice.
+At the time before runs, the target has not produced any result yet. A before function taking `String input` or `Method method` does not automatically carry the contract "whatever value I `return` replaces the target's result." Many before APIs have a `void` return type or ignore the advice's return value.
 
-Nếu muốn bỏ qua target và trả một giá trị thay thế cho caller, cần **điểm kiểm soát luồng** như around hoặc interception hook có return contract cụ thể. Một before advice ném ngoại lệ có thể ngăn target chạy, nhưng đó là **kết thúc bất thường**, không phải “trả kết quả thành công tùy ý”.
+To skip the target and return a substitute value to the caller, you need a **flow-control point** such as around or an interception hook with an explicit return contract. A before advice throwing an exception can prevent the target from running, yet that is an **abnormal termination**, not "returning an arbitrary success result."
 
-### 3.2. Sửa object đối số: có thể, nhưng đó là hành vi khác
+### 3.2. Mutating argument objects: possible, yet a different behavior
 
-Giả sử target nhận một `MutableRequest`. Before advice nhận tham chiếu tới cùng object rồi gọi `request.setStatus(...)`. Nếu target sau đó đọc object ấy, nó **có thể thấy trạng thái mới**. Đây là **mutation trên object chia sẻ**, không chứng minh before advice có quyền **thay instance đối số** từ A sang B.
+Suppose the target receives a `MutableRequest`. Before advice receives a reference to the same object and calls `request.setStatus(...)`. When the target later reads that object, it **can see the new state**. This is **mutation on a shared object**, not proof that before advice can **swap the argument instance** from A to B.
 
-Trong Java, tham số luôn được **truyền theo giá trị**: đối với object, giá trị được sao chép là **reference**. Việc advice gán `request = new MutableRequest(...)` cho biến local của chính advice không khiến caller hay target tự động nhận reference mới.
+In Java, parameters are always **passed by value**: for objects, the copied value is the **reference**. Having the advice assign `request = new MutableRequest(...)` to its own local variable does not cause the caller or target to automatically receive the new reference.
 
-Thậm chí khi mutation có hiệu lực, hành vi ấy có thể nguy hiểm: thay object trước validation, gây race giữa thread, phá invariant hoặc khiến log khác với dữ liệu gốc. Tốt hơn nên giữ before advice mang tính quan sát, trừ khi mutation là contract rõ ràng và được kiểm thử.
+Even when mutation takes effect, it can be dangerous: altering objects before validation, causing races across threads, breaking invariants, or making logs diverge from original data. Keep before advice observational unless mutation is an explicit, tested contract.
 
-## 4. After-returning: quan sát kết quả không đồng nghĩa thay kết quả
+## 4. After-returning: observing the result is not replacing the result
 
-Một **after-returning advice** chạy sau khi phương thức đích **kết thúc thành công**, trước khi quyền điều khiển tiếp tục theo cơ chế AOP.
+An **after-returning advice** runs after the target method **completes normally**, before control continues per the AOP mechanism.
 
-Ví dụ:
+Example:
 
 ```text
 result = target.fetch(id)
@@ -122,42 +122,42 @@ afterReturning(result):
     logMetadata(result)
 ```
 
-Điểm này thích hợp để ghi metric thành công, log thông tin kết quả không nhạy cảm hoặc cập nhật quan sát độc lập. Tuy nhiên, nếu advice chỉ nhận bản sao của tham chiếu kết quả rồi gán:
+This point is suitable for recording success metrics, logging non-sensitive result metadata, or updating independent observations. However, if the advice merely receives a copy of the result reference and assigns:
 
 ```java
-// Mã minh họa tại bên trong advice, không phải chương trình độc lập.
+// Illustrative code inside advice, not a standalone program.
 String value = "original";
 value = "replacement";
 ```
 
-thì thao tác gán vào `value` **không thay** một kết quả mà caller sẽ nhận ở bên ngoài. Việc thay return value đòi hỏi API advice có **hợp đồng thay thế giá trị trả về**; không suy luận từ việc có biến `returnValue` trong tham số advice.
+assigning to `value` **does not change** the result the caller receives outside. Replacing the return value requires an advice API with a **return-value replacement contract**; do not infer it from having a `returnValue` parameter in the advice.
 
-### 4.1. Mutable return value là một ngoại lệ dễ gây nhầm lẫn
+### 4.1. Mutable return values are an easy source of confusion
 
-Nếu target trả về một `List` mutable và after-returning advice được cấp **cùng tham chiếu** rồi gọi `list.clear()`, caller nhận cùng object nhưng thấy dữ liệu đã bị thay. Đó là **mutation trạng thái**, không phải thay reference của kết quả trả về.
+If the target returns a mutable `List` and after-returning advice receives the **same reference** and calls `list.clear()`, the caller receives the same object yet finds its data altered. That is **state mutation**, not replacing the returned reference.
 
-Tách biệt ba khả năng:
+Separate three possibilities:
 
-- **Read-only:** chỉ quan sát list.
-- **In-place mutation:** sửa các phần tử của chính list; caller có thể quan sát thay đổi.
-- **Replacement:** trả một list object hoàn toàn khác cho caller; cần contract hỗ trợ đổi outcome.
+- **Read-only:** merely inspect the list.
+- **In-place mutation:** modify elements of the same list; caller can observe the changes.
+- **Replacement:** return a completely different list object to the caller; requires an outcome-altering contract.
 
-Một công cụ AOP có thể cho phép bước thứ nhất, có thể không cấm bước thứ hai về mặt Java nếu đối tượng mutable, nhưng không nhất thiết hỗ trợ bước thứ ba từ after-returning.
+An AOP tool may permit the first, may not forbid the second in Java terms if the object is mutable, yet may not support the third from after-returning.
 
-### 4.2. Hành vi khi target ném lỗi
+### 4.2. Behavior when target throws an error
 
-Nếu target kết thúc bằng ngoại lệ, **after-returning** theo đúng nghĩa “returning bình thường” **không phải nơi quan sát lần thất bại đó**. Hãy dùng after-throwing hoặc cleanup dạng finally nếu phù hợp. Không gộp hai loại sự kiện vì chúng thể hiện hai outcome khác nhau.
+If the target ends with an exception, **after-returning** in the strict sense of "normal returning" **is not the place to observe that failure**. Use after-throwing or `finally`-style cleanup as appropriate. Do not merge the two event types since they represent two different outcomes.
 
-## 5. After-throwing: biết lỗi, nhưng được đổi lỗi đến đâu?
+## 5. After-throwing: knowing the error, yet how far can it alter errors?
 
-**After-throwing advice** gắn với trường hợp thao tác kết thúc bất thường. Nó phù hợp để:
+**After-throwing advice** attaches to the case where the operation ends abnormally. It fits:
 
-- Ghi loại lỗi, mã lỗi và ngữ cảnh an toàn.
-- Đếm metric thất bại hoặc gắn trạng thái vào trace.
-- Audit trường hợp từ chối/không thành công.
-- Thực hiện dọn dẹp theo contract nếu không có ranh giới finally khác.
+- Recording error type, error code, and safe context.
+- Counting failure metrics or tagging traces with failure status.
+- Auditing rejected/unsuccessful cases.
+- Performing cleanup per contract if no other `finally` boundary exists.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 try:
@@ -167,37 +167,37 @@ catch error:
     throw error
 ```
 
-Mục tiêu thông thường là **truyền tiếp lỗi gốc**. Một số hệ thống cho phép advice ném một ngoại lệ mới, làm thay outcome; nhưng nhiều API after-throwing **không** cho phép “trả một giá trị bình thường” thay cho ngoại lệ. Phải xem hợp đồng của công cụ.
+The usual goal is **forwarding the original error**. Some systems permit advice to throw a new exception, changing the outcome; yet many after-throwing APIs **do not** permit "returning a normal value" in place of the exception. Check the tool's contract.
 
-### 5.1. Không thể đồng nhất thay exception với recovery
+### 5.1. Do not equate replacing an exception with recovery
 
-Có ba hành vi riêng:
+There are three separate behaviors:
 
-1. **Observe + rethrow:** log rồi giữ nguyên loại/lỗi.
-2. **Map exception:** chuyển `IllegalArgumentException` thành loại lỗi khác nếu cơ chế cho phép; thay đổi contract ngoại lệ caller thấy.
-3. **Recover:** ngăn lỗi lan ra và trả kết quả thành công/fallback; thường cần cơ chế bao quanh có thể điều khiển luồng.
+1. **Observe + rethrow:** log and keep the exact original type/error.
+2. **Map exception:** convert `IllegalArgumentException` into another error type if allowed; changes the exception contract seen by the caller.
+3. **Recover:** prevent the error from escaping and return a success/fallback result; typically requires a surrounding mechanism capable of controlling flow.
 
-Một after-throwing advice có thể tự ném lỗi mới, nhưng điều đó chưa chứng minh nó có thể **khôi phục và trả giá trị bình thường** như around. Cần phân biệt “thay throwable” với “chuyển outcome từ throw thành return”.
+An after-throwing advice might throw a new error, yet that does not prove it can **recover and return a normal value** like around. Distinguish "replacing a throwable" from "converting an outcome from throw to return."
 
-### 5.2. Exception từ chính advice
+### 5.2. Exceptions from the advice itself
 
-Advice cũng là code và có thể thất bại. Nếu logger hoặc audit sink ném lỗi, ngoại lệ mới có thể che mất ngoại lệ nghiệp vụ tùy cách engine xử lý. Thiết kế phải xác định rõ *logging thất bại có được làm lời gọi thất bại hay không?*, *nên giữ lỗi nào làm nguyên nhân chính?*, và *có dùng suppressed exceptions hay báo lỗi phụ không?*.
+Advice is code and can fail. If a logger or audit sink throws an error, the new exception can mask the business exception depending on how the engine handles it. Design must explicitly decide *whether logging failure may fail the call?*, *which error should remain primary?*, and *whether to use suppressed exceptions or secondary error reporting?*.
 
-Không viết advice bắt `Throwable` rồi nuốt mọi thứ chỉ để “hệ thống không lỗi”. Điều đó che giấu cả lỗi nghiêm trọng. Khi cần giữ nguyên exception, phải truyền tiếp đúng đối tượng lỗi theo contract.
+Never write advice that catches `Throwable` and swallows everything just to "keep the system error-free." That hides critical errors. When preserving exceptions is required, forward the exact error object per contract.
 
-## 6. After/finally: cleanup cho cả hai nhánh
+## 6. After/finally: cleanup for both branches
 
-Một **after/finally advice** theo mô hình thông thường chạy khi rời join point ở cả nhánh **return** và **throw**. Nó rất có giá trị để:
+An **after/finally advice** in the standard model runs when exiting the join point on both **return** and **throw** branches. It is valuable for:
 
-- Đóng scope tracing/timing.
-- Khôi phục ngữ cảnh trước đó.
-- Giải phóng tài nguyên được advice sở hữu.
-- Ghi metric thời gian hoàn tất, bất kể outcome.
+- Closing tracing/timing scopes.
+- Restoring prior context.
+- Releasing resources owned by the advice.
+- Recording completion duration metrics regardless of outcome.
 
-Dạng logic:
+Logical form:
 
 ```java
-// Mã minh họa cách Java try/finally hoạt động.
+// Illustrative code showing how Java try/finally works.
 long start = System.nanoTime();
 try {
     work();
@@ -207,24 +207,24 @@ try {
 }
 ```
 
-Đoạn này không phải tệp Java chạy độc lập. Nó minh họa **finally chạy cả khi work trả về và khi work ném lỗi**. Tuy nhiên, không phải every “after” của mọi DSL đều có semantic finally; tên API có thể phân biệt after-returning, after-throwing, after-finally theo cách riêng.
+This snippet is not a standalone runnable Java file. It illustrates that **`finally` runs both when `work` returns and when `work` throws**. However, not every "after" in every DSL has `finally` semantics; API names may distinguish after-returning, after-throwing, and after-finally in their own ways.
 
-### 6.1. Vì sao không nên đổi outcome trong finally?
+### 6.1. Why shouldn't outcome be changed inside `finally`?
 
-Một khối `finally` thông thường dùng để cleanup, không để trả kết quả khác hoặc che lỗi. Trong Java, một `return` hoặc một exception mới từ `finally` có thể ghi đè luồng kết thúc trước đó. Trong AOP, nếu cleanup advice ném lỗi, outcome của caller có thể thay đổi tương tự theo cơ chế đang dùng.
+An ordinary `finally` block is for cleanup, not for returning a different result or masking errors. In Java, a `return` or a new exception from `finally` can override the prior completion flow. In AOP, if cleanup advice throws an error, the caller's outcome can similarly change depending on the mechanism in use.
 
-Do vậy:
+Therefore:
 
-- Không chủ ý `return` kết quả nghiệp vụ từ cleanup.
-- Đảm bảo cleanup an toàn và có chính sách xử lý lỗi phụ.
-- Với context scope, ghi nhớ giá trị cũ và **restore trong finally** ngay cả khi target ném lỗi.
-- Kiểm thử không chỉ nhánh thành công mà cả thất bại và trường hợp cleanup ném lỗi.
+- Never intentionally `return` a business result from cleanup.
+- Ensure cleanup is safe and has a secondary-error handling policy.
+- For context scopes, save the old value and **restore it in `finally`** even when the target throws.
+- Test not only the success branch, but also failures and cases where cleanup itself throws.
 
-**Một after/finally advice không mặc nhiên có quyền truy cập hoặc thay đổi return value**, dù nó biết một lượt gọi đã kết thúc.
+**An after/finally advice does not inherently have permission to access or alter the return value**, even though it knows an invocation finished.
 
-## 7. Around advice: điểm kiểm soát luồng mạnh nhất khi được hỗ trợ
+## 7. Around advice: the strongest flow-control point when supported
 
-**Around advice** có thể chạy **trước và sau** thao tác được chọn. Với một API `proceed` hay cơ chế tương đương, around quyết định khi nào/bao nhiêu lần gọi tiếp, cách đưa đối số vào bước tiếp theo, và có xử lý kết quả/ngoại lệ sau đó hay không.
+**Around advice** can run **before and after** the selected operation. With a `proceed` API or equivalent, around decides when/how many times to forward, how to pass arguments to the next step, and whether to process results/exceptions afterward.
 
 ```text
 around(arguments):
@@ -236,37 +236,37 @@ around(arguments):
         return fallback
 ```
 
-Đây là **pseudocode**, không phải cú pháp universal. Một số engine hỗ trợ `proceed(newArguments)`; số khác chỉ cung cấp `proceed()`, hoặc hạn chế số/lọai đối số có thể thay. Có engine giới hạn around cho method execution/proxy invocation; có engine hỗ trợ nhiều loại join point hơn.
+This is **pseudocode**, not universal syntax. Some engines support `proceed(newArguments)`; others provide only `proceed()`, or restrict the number/types of arguments that can change. Some engines limit around to method execution/proxy invocation; others support more join point kinds.
 
-### 7.1. Những khả năng thường gặp
+### 7.1. Common capabilities
 
-Nếu engine hỗ trợ đầy đủ, around có thể:
+When fully supported by the engine, around can:
 
-- **Quan sát** hoặc **sửa đối số** trước khi gọi tiếp.
-- **Không gọi tiếp**, qua đó bỏ qua target và trả giá trị mặc định.
-- **Gọi tiếp đúng một lần** rồi biến đổi kết quả trước khi trả cho caller.
-- **Gọi tiếp nhiều lần**, ví dụ retry có điều kiện.
-- **Bắt ngoại lệ** và giữ nguyên, chuyển đổi hoặc phục hồi.
-- **Đo thời gian** của toàn bộ chuỗi advice/target mà nó bao ngoài.
+- **Observe** or **modify arguments** before forwarding.
+- **Skip forwarding**, thereby bypassing the target and returning a default value.
+- **Forward exactly once** and transform the result before returning to the caller.
+- **Forward multiple times**, e.g., conditional retry.
+- **Catch exceptions** and preserve, convert, or recover from them.
+- **Measure duration** of the entire inner advice/target chain it wraps.
 
-Mỗi khả năng đều phải tuân theo **type contract** và **semantic contract**. Nếu method trả `int`, một around advice trả `String` có thể gây lỗi kiểu khi runtime unbox/cast. Nếu method trả `void`, return value tùy ý thường không có ý nghĩa cho caller.
+Each capability must satisfy the **type contract** and **semantic contract**. If a method returns `int`, an around advice returning `String` can cause runtime unboxing/casting errors. If a method returns `void`, an arbitrary return value is usually meaningless to the caller.
 
-### 7.2. “Có thể” không có nghĩa “nên”
+### 7.2. "Can" does not mean "should"
 
-Around quá mạnh có thể che mất hành vi nghiệp vụ: bỏ qua một thao tác cần chạy, thực thi thanh toán hai lần, nuốt lỗi giao dịch hoặc sửa kết quả không còn đúng contract. Chỉ dùng mức can thiệp này khi concern thực sự cần thay luồng và có test bảo vệ.
+Overly powerful around advice can obscure business behavior: skipping required operations, executing payments twice, swallowing transaction errors, or mutating results out of contract. Use this level of intervention only when the concern genuinely requires flow changes and has protective tests.
 
-**Một before + một after** thường dễ đọc hơn một around phức tạp nếu nhu cầu chỉ là log trước và sau. Không chọn around chỉ vì muốn viết một advice bao trùm mọi logic.
+**A before + an after** is often easier to read than a complex around when the need is merely pre/post logging. Do not pick around just to put all logic into a single catch-all advice.
 
-## 8. Ví dụ Java 17+ chạy được: before/after chỉ quan sát, around đổi argument và outcome
+## 8. Runnable Java 17+ example: observational before/after, around changing argument and outcome
 
-Ví dụ sau sử dụng hai **dynamic proxy** nối nhau để mô phỏng hai nhóm trách nhiệm:
+The following example chains two **dynamic proxies** to simulate two groups of responsibilities:
 
-1. **Proxy quan sát** in “before”, “after-returning”, “after-throwing”, “after-finally” rồi **không đổi** argument, return value hay exception.
-2. **Proxy ngoài** mô phỏng **around advice**, trim đối số trước khi gọi tiếp, bọc kết quả bình thường và phục hồi một loại ngoại lệ được nhận diện.
+1. **Observing proxy** prints "before", "after-returning", "after-throwing", and "after-finally" without **altering** the argument, return value, or exception.
+2. **Outer proxy** simulates **around advice**, trimming the argument before forwarding, wrapping the normal result, and recovering from a recognized exception type.
 
-Ví dụ chạy được với **Java 17+**, không cần thư viện AOP. Nó minh họa contract interception của proxy và **không phải DSL pointcut đầy đủ**. Đừng suy luận mọi AOP framework có đúng tập quyền như hai proxy này.
+The example runs with **Java 17+** without needing an AOP library. It illustrates proxy interception contracts and is **not a full pointcut DSL**. Do not infer that every AOP framework grants the exact same permissions as these two proxies.
 
-Lưu toàn bộ mã vào `AdviceDataLimitsDemo.java` bằng UTF-8:
+Save the entire code to `AdviceDataLimitsDemo.java` in UTF-8:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -290,7 +290,7 @@ public class AdviceDataLimitsDemo {
         }
     }
 
-    // Gọi target qua reflection nhưng chuyển tiếp lỗi gốc.
+    // Invoke target via reflection while forwarding original error.
     static Object invoke(Method method, Object target, Object[] args)
             throws Throwable {
         try {
@@ -300,7 +300,7 @@ public class AdviceDataLimitsDemo {
         }
     }
 
-    // Mô phỏng before, after-returning, after-throwing, after/finally.
+    // Simulates before, after-returning, after-throwing, after/finally.
     static Operation withObservation(Operation target) {
         return (Operation) Proxy.newProxyInstance(
                 Operation.class.getClassLoader(),
@@ -310,20 +310,20 @@ public class AdviceDataLimitsDemo {
                     try {
                         Object result = invoke(method, target, args);
                         System.out.println("after-return " + result);
-                        return result; // Giữ nguyên kết quả.
+                        return result; // Preserves original result.
                     } catch (Throwable error) {
                         System.out.println(
                                 "after-throw "
                                 + error.getClass().getSimpleName()
                                 + ":" + error.getMessage());
-                        throw error; // Giữ nguyên ngoại lệ.
+                        throw error; // Preserves original exception.
                     } finally {
                         System.out.println("after-finally");
                     }
                 });
     }
 
-    // Mô phỏng around: đổi argument, đổi kết quả, có thể recover.
+    // Simulates around: changes argument, changes result, can recover.
     static Operation withAround(Operation next) {
         return (Operation) Proxy.newProxyInstance(
                 Operation.class.getClassLoader(),
@@ -354,20 +354,20 @@ public class AdviceDataLimitsDemo {
         System.out.println("caller " + service.process(" ok "));
         System.out.println("caller " + service.process(" fail "));
 
-        // Bỏ qua cả hai proxy:
+        // Bypass both proxies:
         System.out.println("caller-direct " + target.process("plain"));
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 AdviceDataLimitsDemo.java
 java AdviceDataLimitsDemo
 ```
 
-**Đầu ra chuẩn:**
+**Standard output:**
 
 ```text
 around-enter ok
@@ -390,45 +390,45 @@ target plain
 caller-direct PLAIN
 ```
 
-### 8.1. Đường thành công
+### 8.1. Success path
 
-`service.process(" ok ")` đi qua **proxy ngoài**, nơi chuỗi được trim thành `"ok"`. Đây là **thay đối số truyền tới bước tiếp theo** bằng cách tạo `new Object[]{prepared}`, không phải “chỉnh biến local trong before”.
+`service.process(" ok ")` passes through the **outer proxy**, where the string is trimmed to `"ok"`. This is **replacing the argument passed to the next step** by creating `new Object[]{prepared}`, not "modifying a local variable in before."
 
-Proxy quan sát nhận `"ok"` và in `before ok`. Target nhận đúng `"ok"`, in `target ok` rồi trả `"OK"`. Proxy quan sát in `after-return OK`, trả **nguyên** `"OK"`, và in `after-finally`.
+The observing proxy receives `"ok"` and prints `before ok`. The target receives exact `"ok"`, prints `target ok`, and returns `"OK"`. The observing proxy prints `after-return OK`, returns `"OK"` **unchanged**, and prints `after-finally`.
 
-Proxy ngoài nhận `"OK"` và tạo kết quả mới `"<<OK>>"`. Caller vì vậy nhận `"<<OK>>"`, không nhận trực tiếp `"OK"`. **Đây là replacement của return outcome** tại ranh giới around.
+The outer proxy receives `"OK"` and builds the new result `"<<OK>>"`. Thus the caller receives `"<<OK>>"`, not `"OK"` directly. **This is replacement of the return outcome** at the around boundary.
 
-### 8.2. Đường thất bại
+### 8.2. Failure path
 
-`service.process(" fail ")` được trim thành `"fail"`. Target in `target fail` rồi ném `IllegalArgumentException("blocked")`. Hàm `invoke` mở lớp bọc `InvocationTargetException` để giữ lỗi gốc.
+`service.process(" fail ")` is trimmed to `"fail"`. The target prints `target fail` and throws `IllegalArgumentException("blocked")`. The `invoke` helper unwraps `InvocationTargetException` to preserve the original error.
 
-Proxy quan sát in `after-throw IllegalArgumentException:blocked`, chuyển tiếp cùng lỗi, rồi luôn in `after-finally`. Nó **không trả một giá trị thành công**.
+The observing proxy prints `after-throw IllegalArgumentException:blocked`, forwards the same error, and still prints `after-finally`. It **does not return a success value**.
 
-Proxy ngoài bắt `IllegalArgumentException` và quyết định **không truyền lỗi tới caller**, thay bằng chuỗi `"RECOVERED"`. Đây là recovery từ lỗi sang return outcome. Dù vậy, target vẫn đã chạy và thất bại; “caller thấy thành công” **không biến thao tác đã thất bại thành thành công về mặt nghiệp vụ**.
+The outer proxy catches `IllegalArgumentException` and decides **not to propagate the error to the caller**, substituting `"RECOVERED"`. This is recovery from an error to a return outcome. Even so, the target still ran and failed; "caller sees success" **does not turn a failed operation into business success**.
 
-### 8.3. Đường gọi trực tiếp
+### 8.3. Direct call path
 
-`target.process("plain")` không đi qua proxy nào nên chỉ có dòng `target plain`. Dù các điều kiện method có thể tương ứng với logic interceptor, **đường gọi thực tế không được weave/intercept** nên advice không chạy. Khả năng thay dữ liệu chỉ tồn tại khi execution path đi qua cơ chế AOP.
+`target.process("plain")` passes through neither proxy, so only `target plain` prints. Even though method conditions would match the interceptor logic, **the actual execution path is not woven/intercepted**, so advice does not run. Data-modification capabilities exist only when the execution path traverses the AOP mechanism.
 
-### 8.4. Những hạn chế cố ý của demo
+### 8.4. Intentional limitations of the demo
 
-- Không có pointcut DSL hay hệ thống weaving tổng quát; handler áp dụng với interface proxy.
-- Không minh họa advice cho private/static method, field access, constructor hay self-invocation.
-- Việc cast `(String) args[0]` trong around giả định đầu vào không null; code production cần contract hoặc validation rõ ràng.
-- Recovery trả `"RECOVERED"` chỉ để minh họa, **không phải một chính sách an toàn mặc định**.
-- Không hỗ trợ transaction, retry hay propagation ngữ cảnh tự động.
-- Không khẳng định một engine thực tế cho phép khai báo before/after độc lập với chính các quyền của proxy demonstration.
+- No pointcut DSL or general weaving system; handlers apply to an interface proxy.
+- Does not illustrate advice for private/static methods, field access, constructors, or self-invocation.
+- Casting `(String) args[0]` in around assumes non-null input; production code needs explicit contracts or validation.
+- Returning `"RECOVERED"` is purely illustrative, **not a default safe policy**.
+- No automatic transaction, retry, or context propagation support.
+- Does not claim a real engine allows declaring independent before/after advice with the exact capabilities of this proxy demonstration.
 
-## 9. Thay đổi đối số: thay reference khác với sửa trạng thái
+## 9. Changing arguments: replacing reference vs. mutating state
 
-Đây là nguồn nhầm lẫn lớn nhất khi người học thấy advice nhận được mảng argument.
+This is the largest source of confusion when learners see advice receive an argument array.
 
-### 9.1. Java truyền theo giá trị
+### 9.1. Java passes by value
 
-Đối với primitive, Java sao chép giá trị số/boolean. Đối với object, Java sao chép **giá trị của reference**. Vì vậy:
+For primitives, Java copies the numeric/boolean value. For objects, Java copies **the value of the reference**. Therefore:
 
 ```java
-// Hàm minh họa, có thể đặt trong một class.
+// Illustrative functions, can be placed inside a class.
 static void changeLocalReference(String name) {
     name = "new";
 }
@@ -438,57 +438,57 @@ static void mutateList(java.util.List<String> items) {
 }
 ```
 
-Sau `changeLocalReference(x)`, biến `x` bên caller vẫn giữ reference cũ. Nhưng sau `mutateList(list)`, list caller giữ có thể chứa phần tử mới vì **cùng một object bị thay đổi**.
+After `changeLocalReference(x)`, the caller's variable `x` still holds the old reference. After `mutateList(list)`, however, the list held by the caller can contain the new element because **the same object was modified**.
 
-Nếu advice giữ tham chiếu tới object được truyền vào target, nó có thể làm mutation qua API của object, dù bản thân advice không có quyền **thay argument slot** tại điểm chuyển tiếp. Nếu một API around cho phép cung cấp `newArguments` vào `proceed`, đó lại là quyền khác: **thay giá trị truyền tới bước tiếp theo**.
+If advice holds a reference to an object passed to the target, it can mutate it via the object's API, even if the advice itself lacks permission to **swap the argument slot** at the forwarding point. If an around API lets you supply `newArguments` to `proceed`, that is a different right: **replacing the value passed to the next step**.
 
-### 9.2. Đừng suy từ việc sửa Object[] thành sửa lời gọi
+### 9.2. Do not infer modifying `Object[]` changes the call
 
-Một interceptor có thể nhận `Object[] args`. Việc làm `args[0] = replacement` có thể ảnh hưởng bước chuyển tiếp trong **một implementation cụ thể** nếu nó dùng chính mảng đó để invoke target. Nhưng không thể mặc định mọi API advice chia sẻ cùng mảng, không sao chép hay cho phép thay input. Một số công cụ truyền bản sao hoặc chỉ hỗ trợ đọc. Hãy dùng API chính thức của công cụ để thay argument nếu có.
+An interceptor might receive `Object[] args`. Doing `args[0] = replacement` can affect forwarding in **one concrete implementation** if it uses that same array to invoke the target. Yet you cannot assume every advice API shares the same array, avoids copying, or allows mutating inputs. Some tools pass copies or expose read-only views. Use the tool's official API to replace arguments if available.
 
-### 9.3. Ràng buộc kiểu, số lượng và overload
+### 9.3. Type, count, and overload constraints
 
-Một method khai báo `calculate(int)` không thể nhận một `String` tùy ý chỉ vì around muốn vậy. Nếu method nhận hai tham số, mảng argument chuyển tiếp phải phù hợp về **số lượng, thứ tự và kiểu**. Với overload, method đã được chọn trước khi around can thiệp có thể không tự đổi sang overload khác sau khi argument bị biến đổi.
+A method declared `calculate(int)` cannot accept an arbitrary `String` just because around wants it to. If a method takes two parameters, the forwarded argument array must match in **count, order, and types**. With overloading, the method already resolved before around intervenes may not automatically switch to a different overload after an argument changes.
 
-Ví dụ Java về overload:
+Java overload example:
 
 ```java
-// Hai phương thức thuộc một class minh họa:
+// Two methods in an illustrative class:
 void save(String name) { }
 void save(Object value) { }
 ```
 
-Lời gọi `save((Object) "hi")` chọn overload `save(Object)` theo kiểu biểu thức compile-time. Nếu around thay value runtime bằng một `String`, điều đó **không tự bắt JVM chọn lại** overload `save(String)`. Nó vẫn cần chuyển tiếp qua method descriptor được chọn, trừ khi cơ chế AOP cố ý thực hiện một lời gọi khác.
+Calling `save((Object) "hi")` selects the `save(Object)` overload based on compile-time expression type. If around replaces the runtime value with a `String`, that **does not automatically force the JVM to re-select** the `save(String)` overload. It still forwards through the selected method descriptor unless the AOP mechanism intentionally performs a different invocation.
 
-## 10. Thay đổi kết quả: cần giữ hợp đồng phương thức
+## 10. Changing results: preserving the method contract
 
-Khi around có quyền trả kết quả thay thế, giá trị thay thế phải tương thích với kiểu trả về và semantics của API.
+When around has authority to return a substitute result, the substitute value must be compatible with the API's return type and semantics.
 
-| Return contract của target | Điều phải cân nhắc khi thay |
+| Target return contract | What to consider when replacing |
 | --- | --- |
-| `String` | Có thể trả chuỗi khác nếu contract cho phép; null có hợp lệ không? |
-| `int` | Runtime có thể yêu cầu wrapper số phù hợp rồi unbox; trả null hoặc sai loại sẽ lỗi |
-| `boolean` | Kết quả thay đổi có thể đảo quyết định nghiệp vụ |
-| `void` | Không có kết quả hữu ích để caller tiêu thụ; behavior phụ thuộc API interception |
-| `Optional<T>` | Phải giữ invariant của Optional và kiểu giá trị bên trong |
-| `CompletableFuture<T>` | Thay chính object future khác với thay kết quả bên trong future sau khi hoàn tất |
-| Một object mutable | Có thể đổi reference hoặc mutate trạng thái; hai hành vi có hệ quả khác |
+| `String` | Can return another string if contract allows; is `null` valid? |
+| `int` | Runtime may require a matching numeric wrapper and unbox; returning null or wrong type fails |
+| `boolean` | Altered result can invert business decisions |
+| `void` | No useful result for caller to consume; behavior depends on interception API |
+| `Optional<T>` | Must preserve `Optional` invariants and inner value type |
+| `CompletableFuture<T>` | Replacing the future object itself differs from transforming the value inside the future upon completion |
+| Mutable object | Can swap reference or mutate state; the two behaviors have different consequences |
 
-**Tính hợp lệ về kiểu chỉ là mức tối thiểu**. Trả một `String` đúng kiểu vẫn có thể sai nghiệp vụ, ví dụ trả “paid” trong khi giao dịch chưa được thực hiện.
+**Type validity is only the bare minimum.** Returning a well-typed `String` can still be wrong in business terms—for instance, returning `"paid"` when the transaction never executed.
 
-### 10.1. Covariant return và generic type
+### 10.1. Covariant returns and generic types
 
-Một method override có thể khai báo kiểu trả về hẹp hơn kiểu ở lớp cha theo quy tắc Java. Reflection hoặc interceptor làm việc với một method metadata cụ thể phải nắm đúng return contract, không chỉ dựa vào tên method.
+An overriding method may declare a narrower return type than the superclass per Java rules. Reflection or an interceptor working with specific method metadata must obey the exact return contract, not rely only on method name.
 
-Với generics, type erasure có thể khiến runtime chỉ thấy một raw type. Việc cast một `List<String>` có thể thành công ở mức raw `List` nhưng không chứng minh từng phần tử là `String`. Around advice thay kết quả bằng một list sai loại phần tử có thể gây lỗi **muộn hơn ở caller**. Những contract generic cần được kiểm thử ở mức hành vi, không chỉ kiểm tra `instanceof List`.
+With generics, type erasure can cause runtime to see only a raw type. Casting to a `List<String>` may succeed at the raw `List` level without proving every element is a `String`. An around advice substituting a list with wrong element types can trigger errors **later in the caller**. Generic contracts must be tested behaviorally, not merely via `instanceof List`.
 
-### 10.2. Null và giá trị mặc định
+### 10.2. Null and default values
 
-Nếu một method non-null theo contract, around trả `null` có thể gây lỗi tại caller dù chữ ký Java cho phép reference null. Với primitive return, proxy có thể gặp lỗi khi unbox null. Nếu muốn fallback, phải chọn giá trị phù hợp semantics thay vì trả tùy ý chỉ để không ném exception.
+If a method is non-null by contract, having around return `null` can cause errors at the caller even though the Java signature permits null references. With primitive returns, proxies can fail when unboxing `null`. For fallbacks, choose a semantically valid value rather than returning arbitrarily just to avoid throwing an exception.
 
-## 11. Thay đổi ngoại lệ và tính minh bạch của advice
+## 11. Changing exceptions and advice transparency
 
-Ở mức quyền kiểm soát luồng, outcome của một lời gọi có thể mô hình hóa là:
+At the flow-control level, a call's outcome can be modeled as:
 
 ```text
 Outcome<T> =
@@ -497,7 +497,7 @@ Outcome<T> =
     Throw(Throwable error)
 ```
 
-Đây là **mô hình khái niệm**, không phải khai báo kiểu Java chuẩn. Một advice quan sát lý tưởng giữ nguyên outcome. Một around advice có thể thay outcome nếu được công cụ cho phép:
+This is a **conceptual model**, not a standard Java type declaration. An ideal observational advice leaves the outcome intact. An around advice can transform the outcome if permitted by the tool:
 
 ```text
 Return(x)  -> Return(transform(x))
@@ -506,51 +506,51 @@ Throw(e)   -> Return(fallback)
 Return(x)  -> Throw(policyError)
 ```
 
-Bốn chuyển đổi này là bốn quyết định khác nhau. Mỗi chuyển đổi cần contract, test và lý do rõ ràng.
+These four transitions are four distinct decisions. Each transition needs a contract, tests, and a clear rationale.
 
-### 11.1. Đừng nuốt lỗi vô điều kiện
+### 11.1. Do not swallow errors unconditionally
 
-Một advice `catch (Exception) { return defaultValue; }` có thể khiến caller tin thao tác đã thành công, dù mục tiêu đã ném lỗi do dữ liệu không hợp lệ, lưu trữ thất bại hoặc một trạng thái bất biến bị phá. Đối với tác vụ có side effect, fallback có thể làm trạng thái hệ thống không nhất quán.
+An advice `catch (Exception) { return defaultValue; }` can make the caller believe an operation succeeded even though the target threw due to invalid data, storage failure, or a broken invariant. For operations with side effects, fallbacks can leave system state inconsistent.
 
-Nếu thực sự cần phục hồi, hãy phân loại lỗi **có thể phục hồi**, giữ lỗi gốc trong telemetry, và phân biệt rõ trạng thái như “đã dùng cache cũ” với “thực thi mới thành công”.
+If recovery is genuinely needed, classify **recoverable** errors, keep the original error in telemetry, and clearly distinguish states like "served stale cache" from "fresh execution succeeded."
 
-### 11.2. Checked exceptions và API proxy
+### 11.2. Checked exceptions and proxy APIs
 
-Trong Java, interceptor dùng reflection thường gặp `InvocationTargetException` bọc lỗi target; cần mở lớp bọc nếu muốn giữ Throwable gốc. Với proxy dựa trên interface, một checked exception không được khai báo thích hợp trong contract interface có thể bị runtime bọc dưới dạng một ngoại lệ proxy cụ thể. Vì vậy không thể tự coi “ném bất kỳ Throwable” là luôn giữ nguyên loại ngoại lệ mà caller thấy ở mọi công cụ.
+In Java, reflection-based interceptors often encounter `InvocationTargetException` wrapping the target error; unwrap it if you want to preserve the original `Throwable`. With interface-based proxies, a checked exception not properly declared in the interface contract can be wrapped at runtime in a proxy-specific exception. Thus you cannot assume "throwing any `Throwable`" always preserves the exception type seen by the caller across all tools.
 
-### 11.3. Phục hồi có ảnh hưởng tới after advice nào?
+### 11.3. Which after advice is affected by recovery?
 
-Một target ném lỗi có thể khiến after-throwing bên trong chạy. Nếu một around bên ngoài **recover** rồi trả giá trị, một advice được gắn **bên ngoài around** có thể quan sát outcome **thành công**. Không có mâu thuẫn: chúng quan sát **các ranh giới khác nhau** trong chuỗi advice. Thứ tự và mức lồng quyết định outcome mà từng advice thấy.
+A target throwing an error can trigger an inner after-throwing advice. If an outer around **recovers** and returns a value, an advice attached **outside that around** can observe a **success** outcome. There is no contradiction: they observe **different boundaries** in the advice chain. Ordering and nesting depth determine which outcome each advice sees.
 
-## 12. Thứ tự advice có thể đổi dữ liệu được quan sát
+## 12. Advice ordering can change observed data
 
-Giả sử ba aspect cùng khớp một method:
+Suppose three aspects match the same method:
 
-- **ValidationAspect:** kiểm tra đầu vào.
-- **TransformAspect:** chuẩn hóa đầu vào.
-- **AuditAspect:** ghi lại thao tác.
+- **ValidationAspect:** checks inputs.
+- **TransformAspect:** normalizes inputs.
+- **AuditAspect:** logs the operation.
 
-Nếu Validation nằm **ngoài** Transform, nó kiểm tra đầu vào trước khi chuẩn hóa. Nếu Transform nằm ngoài Validation, nó có thể biến đổi argument rồi mới đi vào Validation. Hai thứ tự tạo chính sách khác nhau.
+If Validation sits **outside** Transform, it validates the input prior to normalization. If Transform sits outside Validation, it can transform the argument before entering Validation. The two orders establish different policies.
 
 ```text
-Thứ tự A:
+Order A:
   Validate(raw)
     -> Transform(raw -> normalized)
       -> Target(normalized)
 
-Thứ tự B:
+Order B:
   Transform(raw -> normalized)
     -> Validate(normalized)
       -> Target(normalized)
 ```
 
-Cả hai sơ đồ chỉ diễn tả nesting khái niệm; khả năng thực tế phụ thuộc API around và precedence của công cụ.
+Both diagrams depict conceptual nesting only; actual capability depends on the around API and tool precedence.
 
-**Pointcut** quyết định *ở đâu* advice áp dụng. **Precedence/ordering** quyết định *lớp nào bên ngoài/lớp nào bên trong* khi nhiều advice cùng khớp. Không nên nhầm việc thay thứ tự với “đổi pointcut”. Thứ tự không được định nghĩa rõ có thể làm log nhận dữ liệu khác kết quả nghiệp vụ, hoặc khiến lỗi bị quan sát như thành công.
+**Pointcuts** determine *where* advice applies. **Precedence/ordering** determines *which layer sits outside vs. inside* when multiple advices match together. Do not confuse changing order with "changing the pointcut." Unspecified ordering can cause logs to receive different data from business processing, or cause errors to be observed as successes.
 
-### 12.1. Exception và finally khi nhiều lớp lồng nhau
+### 12.1. Exceptions and `finally` when multiple layers nest
 
-Xét quanh một target:
+Consider around a target:
 
 ```text
 OuterAround.before
@@ -562,267 +562,267 @@ OuterAround.after-or-recover
 OuterAround.finally
 ```
 
-Nếu target ném lỗi, inner có thể ghi “failed”, outer recover rồi trả fallback. Nếu audit cần ghi *kết quả caller thấy*, audit phải được đặt tại ranh giới phản ánh outcome cuối cùng, không nhất thiết sát target. Nếu audit cần ghi *target thực sự đã thất bại*, nó phải quan sát ranh giới bên trong thích hợp.
+If the target throws, inner may log "failed," while outer recovers and returns a fallback. If auditing must record *the result the caller sees*, auditing must sit at a boundary reflecting the final outcome, not necessarily right next to the target. If auditing must record *whether the target actually failed*, it must observe the appropriate inner boundary.
 
-## 13. Retry: gọi tiếp nhiều lần là thay đổi rất lớn
+## 13. Retry: proceeding multiple times is a major mutation
 
-Một around advice có thể muốn retry bằng cách gọi `proceed` nhiều lần, **nếu công cụ cho phép**. Nhưng điều đó làm phương thức đích có khả năng thực thi **nhiều lần cho một lời gọi của caller**.
+An around advice may retry by calling `proceed` multiple times, **if the tool permits**. However, that causes the target method to potentially execute **multiple times for a single caller invocation**.
 
 ```text
-Caller gọi transfer() một lần
+Caller invokes transfer() once
   AroundRetry:
-    proceed #1 -> target ghi dữ liệu rồi ném timeout
-    proceed #2 -> target ghi lại cùng dữ liệu
+    proceed #1 -> target writes data then throws timeout
+    proceed #2 -> target writes the same data again
 ```
 
-Nếu thao tác không idempotent, giá trị đã được ghi ở lần #1 có thể chưa được caller xác nhận, và lần #2 tạo side effect trùng lặp. Retry phải có:
+If the operation is not idempotent, the data written in attempt #1 might not have been acknowledged to the caller, and attempt #2 creates duplicate side effects. Retries must have:
 
-- Danh sách lỗi thực sự có thể retry.
-- Giới hạn số lần và tổng thời gian.
-- Idempotency key hoặc contract chống lặp phù hợp.
-- Timeout/deadline/cancellation nhất quán.
-- Chính sách backoff và xử lý kết quả cuối.
-- Test đối với “thành công một phần trước khi ném lỗi”.
+- A list of genuinely retryable errors.
+- Limits on attempt count and total duration.
+- An idempotency key or appropriate deduplication contract.
+- Consistent timeouts/deadlines/cancellation.
+- Backoff policy and final outcome handling.
+- Tests for "partial success before throwing."
 
-**Một around advice không tự làm retry an toàn.** Khi concern chỉ là quan sát, tuyệt đối không gọi target nhiều lần chỉ để “thử lại” sau lỗi.
+**An around advice does not make retries safe automatically.** When the concern is strictly observation, never call the target multiple times just to "retry" after an error.
 
-## 14. Quyền thay dữ liệu còn phụ thuộc loại join point
+## 14. Data-modification authority also depends on join point kind
 
-Ví dụ có hai loại join point:
+Suppose there are two join point kinds:
 
-- **Method call:** điểm phát lời gọi ở caller.
-- **Method execution:** lúc target bắt đầu thực thi.
+- **Method call:** the call expression on the caller side.
+- **Method execution:** when the target starts executing.
 
-Một cơ chế weaving vào **call site** có thể có quyền can thiệp tại phía caller. Một cơ chế weaving vào **execution entry** có thể chỉ nhìn thấy metadata/dữ liệu sau bước lựa chọn method và đánh giá arguments. Thay dữ liệu ở hai vị trí có thể mang ý nghĩa khác nhau.
+A mechanism weaving at the **call site** may have authority to intervene on the caller side. A mechanism weaving at **execution entry** may only see metadata/data after method dispatch and argument evaluation. Modifying data at these two sites can carry different meanings.
 
-Ví dụ, đối số là biểu thức có side effect:
+For example, when an argument is an expression with side effects:
 
 ```java
-// Minh họa:
+// Illustration:
 service.process(buildInput());
 ```
 
-Nếu `buildInput()` đã chạy và tạo dữ liệu trước khi advice execution bắt đầu, việc advice thay reference đối số **không “hoàn tác” tác dụng phụ của buildInput()**. Tương tự, một advice quanh method execution không nhất thiết can thiệp được vào lỗi xảy ra khi caller đang đánh giá argument trước khi vào target.
+If `buildInput()` already ran and produced data before execution advice started, having advice replace the argument reference **does not "undo" `buildInput()`'s side effects**. Similarly, advice around method execution cannot necessarily intercept errors raised while the caller evaluates arguments before entering the target.
 
-**Không mặc định AOP có quyền đảo ngược thời gian thực thi**: advice có thể chọn dữ liệu mới cho bước tiếp theo, nhưng không tự hoàn tác hiệu ứng đã diễn ra ở caller.
+**Never assume AOP can rewind execution time:** advice can choose new data for the next step, yet cannot automatically undo effects that already happened in the caller.
 
-## 15. Giới hạn của công cụ: proxy, interception và weaving
+## 15. Tool limits: proxies, interception, and weaving
 
-Một lời khuyên mạnh về mặt thiết kế vẫn vô dụng nếu đường gọi thực tế không đi qua nơi công cụ áp dụng advice.
+Even a well-designed advice is useless if actual call paths do not pass through where the tool applies advice.
 
-| Cơ chế | Vị trí can thiệp thường thấy | Giới hạn cần xem |
+| Mechanism | Typical interception point | Limits to watch |
 | --- | --- | --- |
-| **Proxy dựa trên interface** | Lời gọi đi qua object proxy | Không tự bắt trực tiếp target, private/static method hoặc self-invocation trong target |
-| **Proxy dựa trên subclass** | Override/intercept những method có thể can thiệp trong subclass | Final/private/static và việc gọi không qua proxy có thể tạo giới hạn |
-| **Compile-time weaving** | Bytecode/mã được ghép advice khi biên dịch | Phải build đúng phần mã; khả năng join point tùy engine |
-| **Post-compile weaving** | Biến đổi bytecode đã biên dịch | Phải dùng artifact đã weave và tương thích bytecode |
-| **Load-time weaving** | Kết hợp khi class được nạp | Class loader, cấu hình, thứ tự nạp và phạm vi instrument ảnh hưởng coverage |
-| **Interceptor tại pipeline** | Điểm hook do một nền tảng cung cấp | Có thể chỉ cho phép một số kiểu dữ liệu/hành vi và không phải join point tổng quát |
+| **Interface-based proxy** | Calls going through proxy object | Does not automatically intercept direct target, private/static methods, or target self-invocation |
+| **Subclass-based proxy** | Overrides/intercepts interceptable methods in subclass | `final`/`private`/`static` and non-proxy calls can create limits |
+| **Compile-time weaving** | Bytecode/code woven with advice at compile time | Must build the right code; join point capabilities depend on engine |
+| **Post-compile weaving** | Transforms already-compiled bytecode | Must use woven artifacts and compatible bytecode |
+| **Load-time weaving** | Combines when classes are loaded | Class loaders, configuration, load order, and instrumentation scope affect coverage |
+| **Pipeline interceptor** | Hook points provided by a platform | May allow only certain data/behavior types and not general join points |
 
-Một API “before callback” không trở thành around advice chỉ vì được đặt trong class tên Aspect. Ngược lại, một interceptor có khả năng nhận handler bao quanh lời gọi có thể mô phỏng một số hành vi around mà không dùng cú pháp AOP chuyên biệt.
+A "before callback" API does not become around advice just by being put inside a class named Aspect. Conversely, an interceptor accepting a handler wrapping calls can simulate some around behaviors without dedicated AOP syntax.
 
 ### 15.1. Self-invocation
 
 ```java
 class OrderService {
     void submit() {
-        validate();  // gọi nội bộ qua this
+        validate();  // internal call via this
     }
 
     void validate() { }
 }
 ```
 
-Ở kiểu proxy đứng ngoài target, lời gọi `this.validate()` trong target có thể bỏ qua proxy. Dù pointcut chọn `validate()`, advice không nhất thiết chạy nếu không có đường interception phù hợp.
+In a proxy sitting outside the target, `this.validate()` inside the target can bypass the proxy. Even if the pointcut selects `validate()`, the advice does not necessarily run without an appropriate interception path.
 
-Với weaving trực tiếp ở mức bytecode, các phương thức nội bộ có thể được nhận diện ở những join point khác, tùy công cụ. Do đó “self-invocation luôn bị bỏ qua” là kết luận quá rộng; đúng hơn phải nói **proxy-based interception có giới hạn đường đi**, còn bytecode weaving có các khả năng khác.
+With direct bytecode-level weaving, internal methods can be recognized at other join points, depending on the tool. Thus "self-invocation is always skipped" is overly broad; more accurately, **proxy-based interception has path limits**, whereas bytecode weaving offers different capabilities.
 
-### 15.2. Static, private, final, constructor và native
+### 15.2. Static, private, final, constructor, and native
 
-Không phải mọi cơ chế đều có quyền can thiệp vào những vị trí này. Một số có thể chọn method execution và chèn advice vào bytecode, nhưng cũng có giới hạn theo language/runtime. Constructor, initialization, field access hoặc exception handler có thể là các loại join point khác nếu công cụ hỗ trợ. **Không dùng cùng một bảng quyền thay argument/return cho mọi loại điểm can thiệp** mà không kiểm tra API thực tế.
+Not every mechanism has authority to intercept these sites. Some can select method execution and insert advice into bytecode, yet still face language/runtime limits. Constructors, initialization, field access, or exception handlers may be distinct join point kinds if supported by the tool. **Do not apply the same table of argument/return modification rights to every interception point kind** without checking the actual API.
 
-## 16. Binding đối số và return value: phân biệt dữ liệu đọc với dữ liệu ghi
+## 16. Binding arguments and return values: distinguishing readable data from writable data
 
-Một công cụ AOP có thể cấp các biến cho advice, ví dụ đối số, target object, method metadata, return value hoặc Throwable. Câu hỏi cần hỏi là:
+An AOP tool can pass variables to advice, such as arguments, target object, method metadata, return value, or `Throwable`. Questions to ask:
 
-1. Dữ liệu này là **bản sao, tham chiếu đến object hay một view bất biến**?
-2. Advice có được **đọc** thôi hay được sửa?
-3. Nếu sửa, thay đổi đó tác động vào **object** hay **slot argument/return**?
-4. Nếu muốn thay slot, phải gọi API đặc biệt như `proceed(arguments)` hay chỉ gán biến?
-5. Advice có được quyền **bỏ qua lời gọi tiếp** không?
-6. Nếu thất bại, Throwable nào đến caller?
-7. Khi nhiều advice cùng áp dụng, advice nào thấy dữ liệu trước và sau biến đổi?
+1. Is this data a **copy, an object reference, or an immutable view**?
+2. May the advice only **read** it or also modify it?
+3. If modified, does that change affect the **object** or the **argument/return slot**?
+4. To replace a slot, must you call a special API such as `proceed(arguments)` or merely assign a variable?
+5. Is the advice permitted to **skip the next call**?
+6. If it fails, which `Throwable` reaches the caller?
+7. When multiple advices apply together, which advice sees data before vs. after transformation?
 
-Một biến tên `result` không tự trở thành “handle cho return value của caller”. Việc API cho bind kết quả có thể chỉ nhằm **quan sát**. Tương tự, thấy mảng `arguments` không chứng minh có quyền ghi lại đúng các slot sẽ được target sử dụng.
+A variable named `result` does not automatically become a "handle for the caller's return value." An API allowing result binding may be strictly for **observation**. Likewise, seeing an `arguments` array does not prove permission to overwrite the exact slots the target will use.
 
-### 16.1. Một ví dụ sai về cách hiểu reference
+### 16.1. A flawed mental model of references
 
 ```java
-// Minh họa cục bộ; không phải một advice hoàn chỉnh.
+// Local illustration; not a complete advice.
 static void observer(String input) {
-    input = input.trim();  // Chỉ đổi biến local input.
+    input = input.trim();  // Changes only local variable input.
 }
 ```
 
-Nếu caller đã có `String raw = " x "` rồi gọi `observer(raw)`, biến `raw` vẫn tham chiếu `" x "`. Muốn target nhận `"x"`, cơ chế điều khiển bước gọi tiếp phải thực sự dùng reference mới tại ranh giới invoke/proceed.
+If the caller had `String raw = " x "` and called `observer(raw)`, variable `raw` still references `" x "`. For the target to receive `"x"`, the mechanism controlling the next call step must actually supply the new reference at the invoke/proceed boundary.
 
-## 17. Async return: after-returning của method không nhất thiết thấy kết quả cuối
+## 17. Async returns: method after-returning does not necessarily see the final result
 
-Một method có thể trả `CompletableFuture<String>` ngay sau khi lên lịch tác vụ. **After-returning của method** có thể thấy **object future**, không thấy chuỗi `String` sẽ được tính ra sau.
+A method can return `CompletableFuture<String>` immediately after scheduling work. **Method after-returning** may see the **future object**, not the `String` computed later.
 
 ```java
-// Minh họa kiểu return, chưa phải chương trình hoàn chỉnh.
+// Illustrative return style, not a complete program.
 java.util.concurrent.CompletableFuture<String> result =
         java.util.concurrent.CompletableFuture.supplyAsync(
                 () -> "finished");
 ```
 
-Những điều khác nhau:
+Distinct things:
 
-- **Return của method:** một `CompletableFuture<String>`.
-- **Completion của future:** thành công với `"finished"`, thất bại với exception hoặc cancellation.
-- **After-returning advice:** quan sát future khi method trả về, theo semantics join point.
-- **Completion callback:** có thể quan sát outcome cuối cùng khi future hoàn tất, nhưng là cơ chế/điểm xử lý khác.
+- **Method return:** a `CompletableFuture<String>`.
+- **Future completion:** succeeds with `"finished"`, fails with an exception, or is cancelled.
+- **After-returning advice:** observes the future when the method returns, per join point semantics.
+- **Completion callback:** can observe the final outcome when the future completes, yet is a separate mechanism/handling point.
 
-Nếu around advice thay **object future** bằng future khác, nó có thể thay giao diện kết quả mà caller nhận. Nếu nó muốn biến đổi giá trị bên trong future, có thể cần compose stage mới với `thenApply`/`handle`/`exceptionally` theo hợp đồng API. Việc đó khác với việc gán lại một biến `result` trong after-returning.
+If around advice replaces the **future object** with another future, it can change the result interface the caller receives. If it wants to transform the value inside the future, it may need to compose a new stage with `thenApply`/`handle`/`exceptionally` per API contract. That differs from reassigning a `result` variable inside after-returning.
 
-Không được mặc định callback chạy trong cùng thread với advice; phải cân nhắc context propagation, lỗi, cancellation và deadline.
+Never assume callbacks run on the same thread as advice; consider context propagation, errors, cancellation, and deadlines.
 
-## 18. Trạng thái, concurrency và dữ liệu mutable
+## 18. State, concurrency, and mutable data
 
-Ngay cả một advice chỉ dự định “quan sát” cũng có thể gây side effect nếu nó dùng dữ liệu mutable.
+Even advice intended solely for "observation" can cause side effects if it touches mutable data.
 
-### 18.1. Mutate tham số được chia sẻ
+### 18.1. Mutating shared parameters
 
-Nếu advice gọi setter trên một request object được dùng đồng thời, target có thể thấy giá trị trung gian hoặc race. Nếu cần chuẩn hóa, nên cân nhắc tạo **bản sao bất biến** rồi chuyển nó cho bước tiếp theo qua API cho phép đổi arguments; điều này giảm việc thay trực tiếp object chung, nhưng vẫn phải tuân thủ contract và lifetime của dữ liệu.
+If advice calls setters on a request object used concurrently, the target may observe intermediate values or races. If normalization is needed, consider creating an **immutable copy** and passing it forward via an argument-replacing API; this avoids mutating shared objects directly, while still obeying data contracts and lifetimes.
 
-### 18.2. Mutate giá trị trả về
+### 18.2. Mutating return values
 
-Thay đổi collection do target trả về có thể gây lỗi khi caller đang duyệt trên thread khác hoặc khi target giữ cùng collection. Muốn thêm metadata quan sát, không nên chèn field nhạy cảm vào object trả về chỉ để logging dễ hơn.
+Modifying a collection returned by the target can cause errors while the caller iterates on another thread or when the target retains that same collection. To attach observation metadata, do not inject sensitive fields into returned objects merely to simplify logging.
 
-### 18.3. State của aspect
+### 18.3. Aspect state
 
-Nếu một instance aspect/interceptor được chia sẻ qua nhiều thread, trường mutable như `currentArgument` hoặc `lastResult` có thể bị ghi đè chéo. Biến local theo invocation thường an toàn hơn. Với context gắn theo thread, phải truyền và restore đúng khi qua executor/async, không mặc định `ThreadLocal` đi theo tác vụ.
+If an aspect/interceptor instance is shared across threads, mutable fields like `currentArgument` or `lastResult` can be overwritten across threads. Per-invocation local variables are generally safer. For thread-bound context, propagate and restore properly across executors/async calls; never assume `ThreadLocal` follows tasks automatically.
 
 ### 18.4. Time-of-check/time-of-use
 
-Một before advice kiểm tra `request.amount`, nhưng giá trị bị thread khác sửa trước khi target sử dụng, có thể dẫn đến **TOCTOU**. AOP không tự tạo tính nguyên tử. Quy tắc nghiệp vụ quan trọng cần thực thi dưới cơ chế dữ liệu/giao dịch/snapshot đáng tin cậy.
+A before advice checks `request.amount`, yet the value is modified by another thread before the target uses it, leading to **TOCTOU**. AOP does not create atomicity automatically. Critical business rules must execute under reliable data/transaction/snapshot mechanisms.
 
-## 19. Bảo mật và bất biến nghiệp vụ: advice không phải phép màu
+## 19. Security and business invariants: advice is not magic
 
-Một **validation aspect** có thể hữu ích để áp dụng quy tắc nhập liệu chung. Nhưng nếu đường gọi trực tiếp target không đi qua advice hoặc nếu có task nội bộ bỏ qua proxy, một **security invariant** chỉ đặt ở aspect có thể bị bỏ lọt.
+A **validation aspect** can be useful for applying general input rules. Yet if a direct target call bypasses advice or an internal task bypasses the proxy, a **security invariant** placed solely in an aspect can slip through.
 
-Cần phân biệt:
+Distinguish:
 
-- **Chính sách phụ trợ:** log, tracing, metric, audit quan sát.
-- **Chính sách bảo vệ bắt buộc:** quyền truy cập, invariant trạng thái, phân quyền dữ liệu, xác thực giao dịch.
-- **Chính sách điều khiển luồng:** retry, fallback, caching, circuit breaking.
+- **Auxiliary policies:** logs, tracing, metrics, observational auditing.
+- **Mandatory protective policies:** access permissions, state invariants, data authorization, transaction verification.
+- **Flow-control policies:** retries, fallbacks, caching, circuit breaking.
 
-Các chính sách điều khiển luồng có thể có trong AOP, nhưng phải đáp ứng semantic contract. Quy tắc bảo vệ bắt buộc cần được bảo vệ ở ranh giới mà mọi đường thực thi liên quan đều đi qua, không chỉ ở một proxy dễ bypass.
+Flow-control policies can live in AOP, yet must satisfy semantic contracts. Mandatory protective rules must be enforced at boundaries traversed by all relevant execution paths, not only at an easily bypassed proxy.
 
-### Không ghi dữ liệu nhạy cảm khi “quan sát”
+### Do not log sensitive data while "observing"
 
-Một before advice có quyền đọc arguments không có nghĩa nên ghi toàn bộ object vào log. Dữ liệu có thể chứa mật khẩu, token, địa chỉ, thông tin sức khỏe hoặc nội dung bí mật. Nên chọn các trường an toàn, ẩn danh/ẩn dữ liệu nhạy cảm và giới hạn nhãn metric có cardinality cao.
+Before advice having read access to arguments does not mean it should log the entire object. Data may include passwords, tokens, addresses, health info, or secrets. Select safe fields, mask/redact sensitive data, and limit high-cardinality metric labels.
 
-## 20. Quy trình quyết định loại advice
+## 20. Decision process for choosing advice type
 
-Khi có yêu cầu mới, hỏi lần lượt:
+When a new requirement arrives, ask in order:
 
-1. **Chỉ cần chạy logic trước target?** Nếu có, xem before advice. Có cần chặn bằng lỗi không?
-2. **Chỉ cần quan sát kết quả thành công?** Xem after-returning. Có cần biết thất bại nữa không?
-3. **Chỉ cần quan sát thất bại?** Xem after-throwing. Có muốn truyền nguyên lỗi không?
-4. **Cần dọn dẹp bất kể outcome?** Xem after/finally hoặc scope có `try/finally`.
-5. **Cần thay đối số thực sự truyền tới target, bỏ qua target, đổi return hoặc recover lỗi?** Xem around hay interception API **được xác nhận có quyền điều khiển đó**.
-6. **Có nhiều aspect cùng áp dụng?** Xác định precedence trước khi chọn vị trí quan sát/biến đổi.
-7. **Có async hoặc mutable object?** Phân biệt return của method và completion của công việc; phân tích ownership/concurrency.
-8. **Có đường bypass cơ chế AOP?** Kiểm tra direct call, self-invocation, reflection, thread/task và proxy coverage.
-9. **Việc đổi outcome có an toàn nghiệp vụ không?** Xác minh contract, idempotency, type, error và logging.
-10. **Công cụ AOP thực tế hỗ trợ gì?** Đọc đặc tả tool về loại join point, binding, `proceed`, precedence, checked exception và loại return.
+1. **Need only to run logic before the target?** If yes, check before advice. Does it need to block with errors?
+2. **Need only to observe successful results?** Check after-returning. Do you also need to know about failures?
+3. **Need only to observe failures?** Check after-throwing. Do you want to forward the original error untouched?
+4. **Need cleanup regardless of outcome?** Check after/finally or a scope with `try/finally`.
+5. **Need to replace arguments passed to target, skip target, replace return, or recover from errors?** Check around or an interception API **confirmed to have that control authority**.
+6. **Do multiple aspects apply together?** Determine precedence before picking observation/transformation placement.
+7. **Are there async or mutable objects?** Distinguish method return from work completion; analyze ownership/concurrency.
+8. **Are there paths bypassing the AOP mechanism?** Check direct calls, self-invocation, reflection, threads/tasks, and proxy coverage.
+9. **Is altering the outcome safe for business logic?** Verify contracts, idempotency, types, errors, and logging.
+10. **What does the actual AOP tool support?** Read tool specs on join point kinds, binding, `proceed`, precedence, checked exceptions, and return types.
 
-### Ma trận lựa chọn nhanh
+### Quick selection matrix
 
-| Mục tiêu | Lựa chọn thường hợp lý |
+| Goal | Usually reasonable choice |
 | --- | --- |
-| Ghi nhận bắt đầu | Before |
-| Đếm thành công | After-returning |
-| Ghi nhận lỗi gốc | After-throwing |
-| Đóng trace scope ở mọi nhánh | After/finally |
-| Chuẩn hóa argument **được chuyển tiếp** | Around hoặc hook có argument replacement |
-| Bọc result trả về | Around hoặc hook có return replacement |
-| Chuyển exception thành fallback | Around hoặc mechanism hỗ trợ recovery |
-| Retry | Around có hợp đồng `proceed` và idempotency phù hợp |
-| Kiểm tra logic quyền bắt buộc | Boundary đáng tin cậy; AOP chỉ là một lớp bổ sung nếu không đảm bảo coverage |
-| Đo completion của future | Completion callback/stage observation, không chỉ after-returning của method |
+| Record start | Before |
+| Count normal completions | After-returning |
+| Record original error | After-throwing |
+| Close trace scope on all branches | After/finally |
+| Normalize **forwarded** argument | Around or hook with argument replacement |
+| Wrap returned result | Around or hook with return replacement |
+| Convert exception to fallback | Around or mechanism supporting recovery |
+| Retry | Around with appropriate `proceed` contract and idempotency |
+| Enforce mandatory permission logic | Trustworthy boundary; AOP is only an extra layer unless coverage is guaranteed |
+| Measure future completion | Completion callback/stage observation, not only method after-returning |
 
-## 21. Kiểm thử hành vi: không chỉ kiểm tra advice đã chạy
+## 21. Testing behavior: do not check only whether advice ran
 
-Muốn biết một loại advice thực sự có quyền thay dữ liệu không, phải kiểm thử từ **góc nhìn caller** và **góc nhìn target**.
+To know whether an advice type truly has permission to alter data, test from both the **caller's perspective** and the **target's perspective**.
 
-| Ca kiểm thử | Câu hỏi cần trả lời |
+| Test case | Question to answer |
 | --- | --- |
-| Before đọc argument | Target có nhận nguyên argument không? |
-| Before gán lại biến local | Caller/target có bị thay reference không? |
-| Before mutate object mutable | Target và caller có thấy mutation không, và có được phép không? |
-| After-returning quan sát | Giá trị caller nhận có giữ nguyên không? |
-| After-returning cố trả giá trị khác | Công cụ bỏ qua, hỗ trợ hay báo lỗi? |
-| After-throwing ghi lỗi | Caller nhận Throwable gốc hay bị thay? |
-| After/finally cleanup | Chạy đủ trên success và throw không? |
-| Around đổi arguments | Target nhận giá trị mới hay vẫn giá trị cũ? |
-| Around đổi result | Caller có nhận đúng kiểu/giá trị mới không? |
-| Around recover | Target đã thất bại nhưng caller có nhận fallback đúng contract không? |
-| Around không proceed | Target có thực sự không chạy không, side effect nào còn? |
-| Around proceed hai lần | Target chạy mấy lần, có side effect trùng không? |
-| Nhiều aspect | Thứ tự vào/ra và dữ liệu quan sát có đúng precedence không? |
-| Gọi target trực tiếp | Có bypass interceptor/proxy không? |
-| Async target | Advice thấy future hay kết quả completion? |
-| Exception từ advice | Lỗi chính/ phụ nào tới caller? |
-| Chạy đồng thời | Advice có lẫn argument/result giữa requests không? |
+| Before reads argument | Does target receive the original argument untouched? |
+| Before reassigns local variable | Does caller/target reference change? |
+| Before mutates mutable object | Do target and caller see the mutation, and is that permitted? |
+| After-returning observes | Is the value received by caller preserved? |
+| After-returning tries returning another value | Does the tool ignore, support, or report an error? |
+| After-throwing logs error | Does caller receive original `Throwable` or a modified one? |
+| After/finally cleanup | Does it run reliably on both success and throw? |
+| Around changes arguments | Does target receive new value or still old value? |
+| Around changes result | Does caller receive the exact new type/value? |
+| Around recovers | Target failed, yet does caller receive a contract-compliant fallback? |
+| Around skips `proceed` | Did target truly not run, and what side effects remain? |
+| Around proceeds twice | How many times did target run, and are there duplicate side effects? |
+| Multiple aspects | Do entry/exit order and observed data match precedence? |
+| Direct target call | Does it bypass interceptor/proxy? |
+| Async target | Does advice see the future or completion result? |
+| Exception from advice | Which primary/secondary error reaches caller? |
+| Concurrent runs | Does advice mix arguments/results across requests? |
 
-Một regression test nên so sánh **input mà target thực sự nhận**, **output/exception caller thực sự thấy** và **số lần target chạy**. Chỉ xác nhận log “advice activated” không chứng minh dữ liệu được thay.
+A regression test should compare **the input the target actually received**, **the output/exception the caller actually observed**, and **how many times the target ran**. Merely confirming an "advice activated" log does not prove data was altered.
 
-### Phương pháp kiểm thử từng lớp
+### Layered testing approach
 
-- **Unit test:** logic advice riêng, phân biệt observer và transformer.
-- **Integration test:** đường proxy/weaving thật, thứ tự advice và đường bypass.
-- **Contract test:** giá trị trả về, checked/unchecked exception, idempotency, null, generic type và async completion.
-- **Concurrency test:** mutable arguments, ThreadLocal/context và cleanup khi exception/cancellation.
+- **Unit tests:** advice logic in isolation, distinguishing observers from transformers.
+- **Integration tests:** real proxy/weaving paths, advice ordering, and bypass paths.
+- **Contract tests:** return values, checked/unchecked exceptions, idempotency, nulls, generic types, and async completion.
+- **Concurrency tests:** mutable arguments, `ThreadLocal`/context, and cleanup on exception/cancellation.
 
-Các công cụ AOP khác nhau có thể cho kết quả khác nhau đối với cùng một pseudocode, nên test **trên cơ chế đang triển khai**.
+Different AOP tools can yield different results for the same pseudocode, so test **on the actual deployed mechanism**.
 
-## 22. Những hiểu lầm phổ biến
+## 22. Common misconceptions
 
-1. **“Before advice có thể return để bỏ qua target.”** Không mặc định; thường cần around hoặc hook được định nghĩa để thay kết quả.
-2. **“Gán biến trong advice sẽ sửa argument của caller.”** Java truyền theo giá trị; gán reference local không thay biến bên ngoài.
-3. **“After-returning đổi giá trị bằng cách gán lại result.”** Chỉ đúng nếu tool cấp API thay return, không phải vì có biến result.
-4. **“After-throwing luôn phục hồi được lỗi.”** Quan sát/mapping/recovery là các quyền khác nhau.
-5. **“After advice luôn giống finally.”** Cần phân biệt after-returning, after-throwing và after/finally theo contract.
-6. **“Around luôn chạy target một lần.”** Nó có thể gọi không lần, một lần hoặc nhiều lần nếu API hỗ trợ.
-7. **“Đổi argument ở runtime sẽ chọn lại overload Java.”** Overload thường được lựa chọn theo kiểu tĩnh trước đó.
-8. **“Return type đúng là đủ an toàn.”** Còn invariant nghiệp vụ, nullability, idempotency và generic contract.
-9. **“Aspect quan sát không thể đổi hành vi.”** Logging có thể ném lỗi, latency tăng, hoặc mutate object nếu code viết sai.
-10. **“Có pointcut là mọi lời gọi đều được can thiệp.”** Phạm vi proxy/weaving thực tế có thể bỏ sót direct call hoặc self-invocation.
-11. **“Around retry không có hại nếu target báo timeout.”** Target có thể đã gây side effect trước khi timeout.
-12. **“Advice nào nhìn thấy exception cũng nhìn thấy cùng outcome.”** Around bên ngoài có thể recover lỗi mà advice bên trong vừa quan sát.
-13. **“Future trả về là công việc đã xong.”** Method return và asynchronous completion là hai thời điểm khác nhau.
-14. **“Mọi công cụ AOP có cùng binding/proceed.”** Cần đối chiếu khả năng cụ thể với mỗi loại advice và join point.
+1. **"Before advice can return to skip the target."** Not by default; usually requires around or a hook defined to replace results.
+2. **"Assigning a variable inside advice edits the caller's argument."** Java passes by value; reassigning a local reference does not alter external variables.
+3. **"After-returning changes the value by reassigning `result`."** True only if the tool provides a return-replacement API, not merely because a `result` variable exists.
+4. **"After-throwing can always recover from errors."** Observation, mapping, and recovery are distinct permissions.
+5. **"After advice is always like `finally`."** Distinguish after-returning, after-throwing, and after/finally per contract.
+6. **"Around always runs the target once."** It can call it zero, one, or multiple times if supported by the API.
+7. **"Changing an argument at runtime re-selects the Java overload."** Overloads are normally resolved earlier by static types.
+8. **"Having the right return type is safe enough."** There are still business invariants, nullability, idempotency, and generic contracts.
+9. **"An observational aspect cannot alter behavior."** Logging can throw errors, increase latency, or mutate objects if poorly written.
+10. **"Having a pointcut means every call is intercepted."** Actual proxy/weaving scope may miss direct calls or self-invocation.
+11. **"Around retry is harmless if the target timed out."** The target may already have caused side effects before timing out.
+12. **"Every advice seeing an exception sees the same outcome."** An outer around may recover an error that an inner advice just observed.
+13. **"A returned Future means the work is done."** Method return and asynchronous completion are two different moments.
+14. **"Every AOP tool shares identical binding and `proceed`."** Verify specific capabilities for each advice type and join point.
 
-## 23. Bài tập tự luyện
+## 23. Practice exercises
 
-1. Chạy `AdviceDataLimitsDemo.java` và giải thích tại sao `before` thấy `"ok"` chứ không phải `" ok "`.
-2. Bỏ `trim()` ở around. Xác định đầu ra và kết quả `process(" fail ")` thay đổi như thế nào; vì sao chuỗi có khoảng trắng không còn bằng `"fail"`?
-3. Đổi result wrapper từ `"<<...>>"` thành `"[...]"`. Chỉ ra dòng nào chứng minh **caller** nhận kết quả đã thay chứ không phải target tự trả kết quả đó.
-4. Chuyển `before` sang một hàm Java chỉ gán biến local `String value = "changed"`, nhưng không đổi mảng argument dùng để invoke. Target có nhận `"changed"` không? Giải thích.
-5. Cho target trả `List<String>` mutable. So sánh việc advice thêm phần tử vào cùng list với việc around trả một list khác.
-6. Cho around cố trả `null` từ method có kiểu trả `int` trong một cơ chế proxy. Cần kiểm tra loại lỗi nào và ở ranh giới nào?
-7. Viết test xác minh lỗi `IllegalArgumentException("blocked")` được before/after observer truyền tiếp nguyên vẹn khi không có around recovery.
-8. Viết test đổi thứ tự observer và transformer, rồi phân tích advice nào thấy dữ liệu gốc, advice nào thấy dữ liệu đã chuẩn hóa.
-9. Thiết kế retry cho thao tác lưu trạng thái: nêu giới hạn lần thử, idempotency key, deadline và khả năng side effect trước lỗi.
-10. Thêm một method trả `CompletableFuture<String>` và giải thích tại sao after-returning không tự thấy giá trị `String` cuối cùng.
-11. Tạo một target chứa `this.internalMethod()`, so sánh gọi qua proxy với lời gọi nội bộ. Điều gì chứng minh giới hạn can thiệp?
-12. Viết một bảng quyết định cho từng yêu cầu “quan sát”, “mutation object”, “replace argument”, “replace return”, “recover exception”; chọn loại advice tối thiểu và điều kiện công cụ cần có.
+1. Run `AdviceDataLimitsDemo.java` and explain why `before` sees `"ok"` rather than `" ok "`.
+2. Remove `trim()` from around. Determine how stdout and the result of `process(" fail ")` change; why does the string with spaces no longer equal `"fail"`?
+3. Change the result wrapper from `"<<...>>"` to `"[...]"`. Point out which line proves the **caller** received the altered result rather than the target returning it itself.
+4. Change `before` to a Java function that only assigns local variable `String value = "changed"`, without changing the argument array used for invoke. Does the target receive `"changed"`? Explain.
+5. Make the target return a mutable `List<String>`. Compare advice adding an element to the same list versus around returning a different list.
+6. Make around attempt to return `null` from a method returning `int` in a proxy mechanism. What kind of error and at which boundary must be checked?
+7. Write a test verifying `IllegalArgumentException("blocked")` is forwarded intact by before/after observers when there is no around recovery.
+8. Write a test swapping the order of observer and transformer, then analyze which advice sees raw data and which sees normalized data.
+9. Design retry for a state-persisting operation: state attempt limits, idempotency key, deadline, and possibility of side effects before failure.
+10. Add a method returning `CompletableFuture<String>` and explain why after-returning does not automatically see the final `String` value.
+11. Create a target containing `this.internalMethod()`, comparing calls through a proxy with internal calls. What proves interception limits?
+12. Build a decision table for "observation", "object mutation", "replace argument", "replace return", and "recover exception"; pick the minimum advice kind and required tool capabilities.
 
-**Tự kiểm tra:** Vì sao mutation trên object khác với thay argument slot? After-returning có mặc nhiên thay được return không? Around có thể đổi outcome theo những cách nào? Nếu around ở ngoài recover lỗi, after-throwing ở trong có còn ghi nhận target thất bại không? Làm sao chứng minh thao tác biến đổi có tác động tới caller, không chỉ tới biến local của advice?
+**Self-check:** Why does mutating an object differ from replacing an argument slot? Can after-returning replace a return value by default? In what ways can around change outcomes? If an outer around recovers an error, does an inner after-throwing still record that the target failed? How do you prove a transformation affected the caller rather than only a local variable in advice?
 
-## Kết luận
+## Conclusion
 
-**Quyền thay dữ liệu không chỉ phụ thuộc việc code được gọi là “advice”, mà phụ thuộc thời điểm chạy, loại advice, dữ liệu được bind và API điều khiển bước tiếp theo.** Before và các after advice thường phù hợp với **quan sát, validate hoặc cleanup**; chúng không mặc định thay argument slot, return value hay biến throw thành return. Around thường có khả năng **điều khiển lời gọi và outcome** rộng hơn, nhưng chỉ trong giới hạn cụ thể của engine, join point, type contract và đường weaving. Thiết kế tốt phải phân biệt **đọc**, **mutation object**, **thay input truyền tiếp**, **thay kết quả** và **thay luồng ngoại lệ**, sau đó kiểm chứng bằng kết quả caller/target thật, không chỉ nhìn log.
+**Data-modification permissions depend not merely on code being called "advice," but on execution timing, advice kind, bound data, and the API controlling the next step.** Before and after advices generally fit **observation, validation, or cleanup**; they do not by default swap argument slots, replace return values, or turn throws into returns. Around typically has broader authority to **control calls and outcomes**, yet only within concrete limits of the engine, join points, type contracts, and weaving paths. Sound design must distinguish **reading**, **object mutation**, **replacing forwarded inputs**, **replacing results**, and **altering exception flows**, and verify against real caller/target outcomes rather than logs alone.

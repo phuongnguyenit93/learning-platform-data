@@ -1,8 +1,8 @@
-# Constructor injection và cấu hình thành phần trong Spring
+# Constructor Injection and Component Configuration in Spring
 
-## 1. Từ DI thủ công đến Spring
+## 1. From Manual DI to Spring
 
-Với **Dependency Injection (DI)** bằng Java thuần, thành phần cấp cao nhận dependency qua constructor, còn **composition root** tạo và nối các đối tượng:
+With **Dependency Injection (DI)** in plain Java, high-level components receive dependencies via their constructor, while the **composition root** creates and wires the objects:
 
 ```java
 OrderStore store = new InMemoryOrderStore();
@@ -12,29 +12,29 @@ Clock clock = Clock.systemUTC();
 OrderService service = new OrderService(store, sender, clock);
 ```
 
-Khi hệ thống có hàng chục hoặc hàng trăm thành phần, những dòng lắp ghép có thể dài và phụ thuộc lẫn nhau. **Spring** cung cấp một *IoC container* để đăng ký, tạo và phân giải đối tượng, đồng thời gọi constructor với những dependency phù hợp. Tuy vậy, nguyên tắc thiết kế không thay đổi: **service khai báo nó cần gì; điểm khởi động/cấu hình quyết định cấp gì**.
+When a system has dozens or hundreds of components, those wiring statements can become long and interdependent. **Spring** provides an *IoC container* to register, create, and resolve objects, and invoke constructors with the appropriate dependencies. However, the design principle remains unchanged: **the service declares what it needs; the startup/configuration point decides what to supply**.
 
-Đây là bài thuộc chương **DI trong framework** của module **Dependency Injection**. Ta tiếp nối **Inversion of Control (IoC)**, constructor injection, composition root, scope và vòng đời, đồng thời duy trì khả năng **kiểm thử bằng Java thuần**. Ví dụ sử dụng Spring Boot 3.x với Java 17 trở lên để minh họa; các ý tưởng về constructor injection, component scanning và `@Bean` cũng áp dụng trong Spring Framework không dùng Boot. Các phiên bản và module Spring khác nhau có thể có quy tắc bổ sung, vì vậy cần phân biệt nguyên lý thiết kế với chi tiết API.
+This lesson belongs to the **DI in Frameworks** chapter of the **Dependency Injection** module. We continue building on **Inversion of Control (IoC)**, constructor injection, composition root, scope, and lifecycle, while preserving the ability to **test with plain Java**. The examples use Spring Boot 3.x with Java 17 or later for illustration; the ideas of constructor injection, component scanning, and `@Bean` also apply in Spring Framework without Boot. Different Spring versions and modules may have additional rules, so design principles must be distinguished from API details.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chỉ ra khác biệt giữa constructor injection thủ công và Spring tự lắp ghép bean.
-2. Sử dụng `@Service`, `@Repository`, `@Configuration` và `@Bean` đúng vai trò.
-3. Nhận diện và sửa lỗi thiếu bean, nhiều bean cùng kiểu, vòng phụ thuộc và sai phạm vi scan.
-4. Chọn giữa phân giải theo kiểu, `@Qualifier`, `@Primary` và cấu hình theo môi trường.
-5. Xác định ownership/scope và test service độc lập với Spring context trước khi kiểm thử cấu hình thực.
+1. Explain the difference between manual constructor injection and Spring auto-wiring beans.
+2. Use `@Service`, `@Repository`, `@Configuration`, and `@Bean` according to their proper roles.
+3. Identify and fix missing bean errors, multiple beans of the same type, circular dependencies, and incorrect scan scopes.
+4. Choose among type-based resolution, `@Qualifier`, `@Primary`, and environment-specific configuration.
+5. Determine ownership/scope and test services independently of the Spring context before testing real configuration.
 
-## 2. Spring bean và dependency được inject
+## 2. Spring Beans and Injected Dependencies
 
-**Bean** là đối tượng được Spring IoC container quản lý trong một `ApplicationContext`. Một bean có thể được đăng ký qua:
+A **bean** is an object managed by the Spring IoC container inside an `ApplicationContext`. A bean can be registered via:
 
-- **Component scanning:** Spring tìm các lớp được đánh dấu `@Component` hoặc các annotation chuyên biệt như `@Service`, `@Repository` và `@Controller` trong phạm vi được quét.
-- **Java configuration:** Phương thức `@Bean` tạo và trả về đối tượng cần đăng ký, thường đặt trong một lớp `@Configuration`.
-- **Các cơ chế đăng ký khác:** import cấu hình, cơ chế thư viện/framework hoặc đăng ký chương trình. Bài này tập trung hai lựa chọn đầu tiên.
+- **Component scanning:** Spring locates classes annotated with `@Component` or specialized annotations such as `@Service`, `@Repository`, and `@Controller` within the scanned scope.
+- **Java configuration:** `@Bean` methods construct and return the object to register, typically placed in a `@Configuration` class.
+- **Other registration mechanisms:** configuration imports, library/framework mechanisms, or programmatic registration. This lesson focuses on the first two options.
 
-Bean không đồng nghĩa với singleton toàn cục. Mặc định các bean thông thường trong Spring có **singleton scope theo từng container**, nhưng có thể dùng scope khác như prototype hoặc request (trong môi trường web). Bean cũng không nhất thiết là một interface; Spring có thể quản lý các lớp cụ thể và đối tượng có sẵn từ thư viện bên thứ ba.
+A bean is not synonymous with a global singleton. By default, regular beans in Spring have **singleton scope per container**, though other scopes such as prototype or request (in web environments) can be used. Nor does a bean have to be an interface; Spring can manage concrete classes and existing objects from third-party libraries.
 
-### 2.1. Constructor injection vẫn là Java bình thường
+### 2.1. Constructor injection is still ordinary Java
 
 ```java
 @Service
@@ -49,14 +49,14 @@ public class OrderService {
 }
 ```
 
-Điểm cốt lõi là **constructor công khai dependency bắt buộc**. Khi Spring tạo bean `OrderService`, container tìm các bean tương thích với `OrderStore` và `ReceiptSender` rồi gọi constructor.
+The core point is that **the constructor publicly declares required dependencies**. When Spring creates the `OrderService` bean, the container looks up beans compatible with `OrderStore` and `ReceiptSender` and invokes the constructor.
 
-Trong Spring hiện đại, nếu một bean chỉ có **một constructor**, thông thường **không cần `@Autowired` trên constructor đó**. Có thể ghi `@Autowired` để diễn đạt ý đồ, nhưng không bắt buộc. Khi có nhiều constructor, quy tắc chọn constructor phức tạp hơn; cần đọc hợp đồng Spring và chỉ rõ constructor cần dùng nếu cần thiết. Đừng tạo nhiều overload mơ hồ chỉ để phục vụ test.
+In modern Spring, if a bean has only **one constructor**, **`@Autowired` is normally not needed on that constructor**. You may write `@Autowired` to express intent, but it is optional. When there are multiple constructors, constructor selection rules are more complex; read the Spring contract and specify which constructor to use if needed. Do not create ambiguous overloads just for tests.
 
-### 2.2. Tránh field injection cho dependency bắt buộc
+### 2.2. Avoid field injection for required dependencies
 
 ```java
-// Không ưu tiên cho dependency bắt buộc:
+// Not preferred for required dependencies:
 @Service
 class BadOrderService {
     @Autowired
@@ -64,13 +64,13 @@ class BadOrderService {
 }
 ```
 
-Ở ví dụ trên, constructor rỗng cho phép tạo `new BadOrderService()` dù `store` chưa được gán. Unit test thuần Java phải khởi tạo container, dùng reflection hoặc setter để thiết lập trường. Với constructor injection, object được cấp đầy đủ dependency ngay khi tạo, có thể dùng trường `final` và kiểm thử bằng fake mà không cần Spring.
+In the example above, the empty constructor allows creating `new BadOrderService()` even though `store` has not been assigned. Plain-Java unit tests have to start a container, use reflection, or add setters to populate the field. With constructor injection, the object receives all dependencies upon creation, can use `final` fields, and can be tested with fakes without Spring.
 
-**Phân biệt:** `@Autowired` là cơ chế yêu cầu injection của Spring; **constructor injection** là cách thiết kế ranh giới dependency. Annotation không thay thế nhiệm vụ thiết kế constructor hợp lý.
+**Distinction:** `@Autowired` is Spring's mechanism for requesting injection; **constructor injection** is a way of designing dependency boundaries. An annotation does not replace the duty of designing a sound constructor.
 
-## 3. Ví dụ hoàn chỉnh: `@Service`, `@Repository`, `@Configuration` và `@Bean`
+## 3. Complete Example: `@Service`, `@Repository`, `@Configuration`, and `@Bean`
 
-Ta xây dựng một ứng dụng chạy một lần: tạo đơn hàng, lưu vào kho lưu tạm và gửi một dòng xác nhận. `OrderService` chỉ biết các hợp đồng nghiệp vụ; Spring chịu trách nhiệm lắp ghép:
+Let us build a single-run application: create an order, save it to an in-memory store, and send a confirmation line. `OrderService` knows only the business contracts; Spring is responsible for wiring:
 
 ```mermaid
 flowchart TD
@@ -88,7 +88,7 @@ flowchart TD
     Context --> Config
     Config --> Sender
     Config --> Clock
-    Context -->|"inject constructor"| Service
+    Context -->|"constructor injection"| Service
     Service -.->|"OrderStore"| Store
     Service -.->|"ReceiptSender"| Sender
     Service -.->|"Clock"| Clock
@@ -96,9 +96,9 @@ flowchart TD
     Runner -->|"place(orderId)"| Service
 ```
 
-Tạo một project Spring Boot có `spring-boot-starter` (và có thể thêm `spring-boot-starter-test` để viết JUnit test), chọn Java 17 trở lên. Các đoạn mã dưới đây nằm trong cùng package `example.di` tại thư mục `src/main/java/example/di/`. Nếu tổ chức theo package khác, hãy đổi thống nhất khai báo `package` và bảo đảm chúng nằm trong vùng component scanning.
+Create a Spring Boot project with `spring-boot-starter` (and optionally `spring-boot-starter-test` for writing JUnit tests), using Java 17 or later. The code snippets below reside in the same package `example.di` under `src/main/java/example/di/`. If organized into another package, update the `package` declarations consistently and ensure they fall within the component-scanning scope.
 
-### 3.1. Model và hợp đồng
+### 3.1. Model and contracts
 
 **`Order.java`**
 
@@ -130,9 +130,9 @@ public interface ReceiptSender {
 }
 ```
 
-Hai interface này là hợp đồng mà nghiệp vụ cần. `OrderStore` chưa nói gì về database, còn `ReceiptSender` chưa yêu cầu một giao thức gửi cụ thể.
+These two interfaces are the contracts required by the business logic. `OrderStore` says nothing about a database, and `ReceiptSender` requires no specific delivery protocol.
 
-### 3.2. Adapter và bean hạ tầng
+### 3.2. Adapters and infrastructure beans
 
 **`InMemoryOrderStore.java`**
 
@@ -154,7 +154,7 @@ public final class InMemoryOrderStore implements OrderStore {
 }
 ```
 
-`@Repository` là annotation chuyên biệt của `@Component`, thể hiện vai trò truy cập dữ liệu và cho phép component scanning nhận diện bean. Ví dụ chỉ lưu trong bộ nhớ, **không phải repository database production**. `ConcurrentHashMap` giúp map hỗ trợ truy cập đồng thời, nhưng không tự tạo tính nguyên tử cho mọi quy trình nghiệp vụ nhiều bước.
+`@Repository` is a specialized annotation of `@Component`, indicating a data-access role and allowing component scanning to recognize the bean. The example stores data only in memory and is **not a production database repository**. `ConcurrentHashMap` supports concurrent access on the map, but does not automatically provide atomicity for multi-step business workflows.
 
 **`ConsoleReceiptSender.java`**
 
@@ -169,7 +169,7 @@ public final class ConsoleReceiptSender implements ReceiptSender {
 }
 ```
 
-Lớp này **không** gắn `@Component`. Ta cố ý tạo nó qua phương thức `@Bean` trong cấu hình. Điều này cho thấy cách đăng ký một đối tượng bằng Java configuration, phù hợp cả với những class thư viện mà ta không thể sửa để gắn annotation.
+This class is **not** annotated with `@Component`. We intentionally instantiate it through a `@Bean` method in configuration. This demonstrates how to register an object via Java configuration, which also works for library classes we cannot edit to add annotations.
 
 **`InfrastructureConfig.java`**
 
@@ -194,11 +194,11 @@ public class InfrastructureConfig {
 }
 ```
 
-`@Configuration` đánh dấu lớp cấu hình có các định nghĩa bean. `@Bean` đăng ký kết quả của phương thức thành bean trong context; mặc định tên bean là tên phương thức (`clock`, `receiptSender`), trừ khi chỉ định tên khác. Spring biết cung cấp hai đối tượng này cho constructor yêu cầu `Clock` và `ReceiptSender`.
+`@Configuration` marks a configuration class containing bean definitions. `@Bean` registers the method's return value as a bean in the context; by default, the bean name is the method name (`clock`, `receiptSender`), unless another name is specified. Spring knows how to supply these two objects to constructors requesting `Clock` and `ReceiptSender`.
 
-Điều quan trọng: **không đồng thời đánh dấu `ConsoleReceiptSender` là `@Component` và đăng ký thêm một bean của nó qua `@Bean` nếu không chủ ý có nhiều bean `ReceiptSender`**. Việc đó dễ tạo ra nhiều ứng viên cùng kiểu và lỗi phân giải.
+Important: **do not simultaneously mark `ConsoleReceiptSender` with `@Component` and also register another bean for it via `@Bean` unless you intentionally want multiple `ReceiptSender` beans**. Doing so easily creates multiple candidates of the same type and resolution errors.
 
-### 3.3. Service dùng constructor injection
+### 3.3. Service using constructor injection
 
 **`OrderService.java`**
 
@@ -239,9 +239,9 @@ public final class OrderService {
 }
 ```
 
-`@Service` giúp Spring đăng ký `OrderService` qua component scanning, nhưng **service không import `ApplicationContext` và không gọi `getBean()`**. Code nghiệp vụ có thể hoạt động với những object được tạo bằng `new` trong test. Constructor không tự `new InMemoryOrderStore()`, không đọc cấu hình và không gửi receipt khi object mới được tạo.
+`@Service` helps Spring register `OrderService` via component scanning, yet **the service does not import `ApplicationContext` and does not call `getBean()`**. Business code can operate with objects created via `new` in tests. The constructor does not call `new InMemoryOrderStore()`, does not read configuration, and does not send a receipt simply upon construction.
 
-### 3.4. Điểm khởi động Spring Boot
+### 3.4. Spring Boot entry point
 
 **`DiApplication.java`**
 
@@ -269,37 +269,37 @@ public class DiApplication {
 }
 ```
 
-`@SpringBootApplication` kết hợp cấu hình ứng dụng, auto-configuration và component scanning. Trong ví dụ, `DiApplication` đặt cùng package với các class khác, nên chúng nằm trong phạm vi scan mặc định. `CommandLineRunner` là điểm chạy demo sau khi Spring tạo context; bản thân phương thức `demo(OrderService)` cũng nhận tham số bean do container cung cấp.
+`@SpringBootApplication` combines application configuration, auto-configuration, and component scanning. In the example, `DiApplication` is placed in the same package as the other classes, so they fall within the default scan scope. `CommandLineRunner` is a demo runner executed after Spring creates the context; the `demo(OrderService)` method itself also receives a bean parameter supplied by the container.
 
-Ứng dụng hoạt động theo thứ tự khái niệm:
+The application runs in the following conceptual order:
 
-1. Spring khởi tạo `ApplicationContext` và thu thập định nghĩa bean từ scanning cùng `@Bean`.
-2. Container xác định `OrderService` cần `OrderStore`, `ReceiptSender` và `Clock`.
-3. Spring tạo hoặc lấy ba dependency thích hợp theo scope, rồi gọi constructor `OrderService`.
-4. `CommandLineRunner` nhận `OrderService` đã được tạo và gọi `place("O-101")`.
-5. Nghiệp vụ lưu `Order` và gọi `sendReceipt` trên dependency đã inject.
+1. Spring initializes `ApplicationContext` and collects bean definitions from scanning and `@Bean` methods.
+2. The container determines that `OrderService` needs `OrderStore`, `ReceiptSender`, and `Clock`.
+3. Spring creates or retrieves the three suitable dependencies according to scope, then calls the `OrderService` constructor.
+4. `CommandLineRunner` receives the constructed `OrderService` and calls `place("O-101")`.
+5. Business logic saves the `Order` and calls `sendReceipt` on the injected dependency.
 
-Với một project Spring Boot Maven được tạo đúng, người học có thể chạy từ thư mục dự án bằng `./mvnw spring-boot:run` trên Linux/macOS hoặc `.\mvnw.cmd spring-boot:run` trên Windows PowerShell. Kết quả gồm dòng `Receipt for O-101` và thời điểm tạo đơn. Ví dụ dùng đồng hồ thật, nên mốc thời gian thay đổi giữa các lần chạy.
+With a properly created Spring Boot Maven project, learners can run it from the project directory using `./mvnw spring-boot:run` on Linux/macOS or `.\mvnw.cmd spring-boot:run` on Windows PowerShell. Output includes `Receipt for O-101` and the order creation timestamp. The example uses the real clock, so the timestamp varies across runs.
 
-**Lưu ý:** `CommandLineRunner` ở đây cố ý tạo một đơn hàng mẫu mỗi lần khởi động. Trong dịch vụ thực, điểm vào thường là controller, message consumer hoặc scheduler; không nên giữ một runner có hiệu ứng nghiệp vụ nếu chỉ phục vụ minh họa.
+**Note:** `CommandLineRunner` here intentionally creates a sample order on every startup. In a real service, the entry point is typically a controller, message consumer, or scheduler; do not leave a runner with business side effects in place if it was only meant for demonstration.
 
-## 4. Component scanning và cấu hình bằng `@Bean`: chọn khi nào?
+## 4. Component Scanning vs. `@Bean` Configuration: When to Choose Which?
 
-Hai cách cùng tạo **bean Spring**, nhưng khác nơi thể hiện quy tắc khởi tạo.
+Both approaches create **Spring beans**, but they differ in where instantiation rules are expressed.
 
-| Tiêu chí | Component scanning | `@Configuration` + `@Bean` |
+| Criterion | Component scanning | `@Configuration` + `@Bean` |
 | --- | --- | --- |
-| Cách khai báo | Gắn `@Component`, `@Service`, `@Repository`… trên class | Phương thức trả về object, có `@Bean` |
-| Phù hợp | Class do ứng dụng sở hữu, là thành phần ổn định cần quản lý | Third-party class, cần tham số cấu hình hoặc logic chọn/tạo đặc biệt |
-| Constructor | Spring gọi constructor khi tạo bean | Phương thức `@Bean` thường tự `new` và có thể nhận bean khác làm tham số |
-| Lỗi thường gặp | Package nằm ngoài vùng scan, vô tình scan thêm implementation | Đăng ký trùng, nhiều phương thức tạo cùng interface không phân biệt |
-| Thể hiện quyết định cấu hình | Annotation trên class và các điều kiện nếu có | Quy tắc tạo rõ trong lớp cấu hình |
+| How declared | Annotate classes with `@Component`, `@Service`, `@Repository`, etc. | Methods returning an object, annotated with `@Bean` |
+| Best suited for | Application-owned classes that are stable managed components | Third-party classes, items needing config parameters or special creation/selection logic |
+| Constructor | Spring calls the constructor when creating the bean | `@Bean` methods usually call `new` themselves and can accept other beans as parameters |
+| Common pitfalls | Package outside scan scope, accidentally scanning extra implementations | Duplicate registration, multiple methods producing the same interface without distinction |
+| Where config decisions live | Annotations on the class and conditions if any | Explicit creation rules inside the configuration class |
 
-Không có quy tắc “tất cả đều phải gắn `@Component`”. `java.time.Clock` là lớp JDK nên ta tạo qua `@Bean`; `OrderService` là class nghiệp vụ do ứng dụng sở hữu nên `@Service` là lựa chọn tự nhiên.
+There is no rule saying "everything must be annotated with `@Component`". `java.time.Clock` is a JDK class, so we create it via `@Bean`; `OrderService` is an application-owned business class, so `@Service` is a natural fit.
 
-### 4.1. `@Bean` cũng có thể nhận dependency làm tham số
+### 4.1. `@Bean` can also accept dependencies as parameters
 
-Nếu không muốn đánh dấu `OrderService` bằng `@Service`, có thể **thay thế** việc đăng ký bằng:
+If you prefer not to mark `OrderService` with `@Service`, you can **replace** its registration with:
 
 ```java
 @Configuration
@@ -314,19 +314,19 @@ class ServiceConfig {
 }
 ```
 
-Spring cũng inject các tham số phương thức `@Bean`. **Đây là phương án thay cho `@Service` ở ví dụ chính**, không phải đoạn mã thêm vào đồng thời: đăng ký cả hai có thể tạo hai bean `OrderService` và gây ambiguity khi consumer yêu cầu một instance.
+Spring injects `@Bean` method parameters as well. **This is an alternative to `@Service` in the main example**, not code to add simultaneously: registering both can create two `OrderService` beans and cause ambiguity when a consumer requests a single instance.
 
-Với cấu hình Java này, lớp nghiệp vụ có thể không biết Spring. Lựa chọn dùng annotation hay cấu hình tách biệt phụ thuộc mức độ độc lập với framework và quy ước kiến trúc của dự án.
+With this Java configuration, the business class can remain unaware of Spring. Choosing between annotations and separated configuration depends on the desired level of framework independence and the project's architectural conventions.
 
-### 4.2. Vùng component scanning
+### 4.2. Component scanning scope
 
-`@SpringBootApplication` thường quét package chứa lớp ứng dụng và các package con. Ví dụ nếu `DiApplication` đặt ở `example.di.app` còn `OrderService` nằm ở `example.di.service`, chúng là hai nhánh khác nhau và service có thể không được scan. Nên đặt class khởi động ở package cha chung hoặc cấu hình phạm vi scan tường minh khi cần.
+`@SpringBootApplication` typically scans the package containing the application class and its subpackages. For example, if `DiApplication` is placed in `example.di.app` while `OrderService` is in `example.di.service`, they are in separate branches and the service may not be scanned. Place the bootstrap class in a common parent package or configure the scan scope explicitly when needed.
 
-Không mở rộng scanning sang toàn bộ thư viện một cách tùy tiện: quét quá rộng có thể đăng ký thêm component ngoài ý muốn và phát sinh nhiều bean cùng kiểu.
+Do not indiscriminately broaden scanning across all libraries: overly wide scanning can register unintended components and produce multiple beans of the same type.
 
-## 5. Khi có nhiều implementation: `@Qualifier` và `@Primary`
+## 5. When Multiple Implementations Exist: `@Qualifier` and `@Primary`
 
-Trong ví dụ chính chỉ có một `ReceiptSender`. Giả sử cần hai cách gửi receipt, chẳng hạn email và SMS:
+The main example had only one `ReceiptSender`. Suppose we need two ways to send receipts, such as email and SMS:
 
 ```java
 interface ReceiptSender {
@@ -346,7 +346,7 @@ final class SmsReceiptSender implements ReceiptSender {
 }
 ```
 
-**Đây là phương án thay thế** `ReceiptSender`/`ConsoleReceiptSender` ở mục 3. Nếu đăng ký hai bean của cùng interface:
+**This is an alternative** to `ReceiptSender`/`ConsoleReceiptSender` in section 3. If both beans of the same interface are registered:
 
 ```java
 @Configuration
@@ -363,9 +363,9 @@ class ReceiptConfig {
 }
 ```
 
-constructor chỉ nhận `ReceiptSender` sẽ không biểu đạt được lựa chọn mong muốn. Khi có hai ứng viên phù hợp mà không có quy tắc phân giải khác, Spring báo lỗi nhiều bean (thường thấy dưới dạng `NoUniqueBeanDefinitionException` hoặc lỗi tạo bean bao bọc).
+a constructor that accepts only `ReceiptSender` will not express the desired choice. When two matching candidates exist without another resolution rule, Spring reports a multiple-bean error (commonly seen as `NoUniqueBeanDefinitionException` or a wrapping bean-creation failure).
 
-Ta có thể yêu cầu một vai trò tường minh tại **điểm injection**:
+We can request an explicit role at the **injection point**:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -380,7 +380,7 @@ public OrderService(
 }
 ```
 
-`@Qualifier("emailReceipt")` giúp Spring thu hẹp ứng viên. Một cách khác là đánh dấu một bean là `@Primary` để làm lựa chọn ưu tiên chung:
+`@Qualifier("emailReceipt")` helps Spring narrow down the candidates. Another approach is marking one bean as `@Primary` to act as the general preferred choice:
 
 ```java
 @Bean
@@ -390,15 +390,15 @@ ReceiptSender defaultReceiptSender() {
 }
 ```
 
-Đoạn `@Primary` minh họa lựa chọn **mặc định**; không nên thêm nó cùng các đăng ký mà không xét tổng số bean và mục đích. Một qualifier có ý nghĩa nghiệp vụ thường phù hợp hơn khi từng consumer cần những kênh gửi khác nhau. Spring cũng có quy tắc phân giải thêm như tên tham số và metadata đăng ký, nhưng không nên dựa vào việc tình cờ trùng tên biến để giấu lựa chọn quan trọng.
+The `@Primary` snippet illustrates a **default** choice; do not add it alongside other registrations without considering the total bean count and intent. A qualifier with business meaning is often better when different consumers need different delivery channels. Spring also has additional resolution rules such as parameter names and registration metadata, but you should not rely on accidental variable-name matching to hide an important choice.
 
-## 6. Cấu hình thành phần theo môi trường khởi động
+## 6. Configuring Components by Startup Environment
 
-Spring Boot cho phép đọc cấu hình từ `application.properties`/`application.yml`, biến môi trường và các nguồn cấu hình khác. **Cấu hình chọn implementation** thường nên nằm ở vùng lắp ghép, không rải `System.getenv()` trong các service.
+Spring Boot allows reading configuration from `application.properties`/`application.yml`, environment variables, and other configuration sources. **Configuration that selects implementations** should generally live in the wiring area rather than scattering `System.getenv()` calls inside services.
 
-### 6.1. Chọn theo profile
+### 6.1. Selecting by profile
 
-Ví dụ hai cấu hình có thể tạo hai implementation thay thế:
+Example of two configurations producing two alternative implementations:
 
 ```java
 @Configuration
@@ -417,13 +417,13 @@ class ReceiptProfiles {
 }
 ```
 
-Ví dụ này **thay thế** bean `receiptSender()` trong `InfrastructureConfig` của mục 3; không đăng ký chồng lên một bean đã có. Nếu chỉ profile `local` được kích hoạt, Spring có một `ReceiptSender` theo cấu hình ấy. Nếu **không profile nào** phù hợp, bean có thể bị thiếu. Nếu **cả hai** được kích hoạt, có thể xuất hiện nhiều ứng viên cùng kiểu. Quy tắc kích hoạt profile cần được xác định rõ và kiểm tra khi startup.
+This example **replaces** the `receiptSender()` bean in `InfrastructureConfig` from section 3; do not register it on top of an existing bean. If only the `local` profile is active, Spring has one `ReceiptSender` under that configuration. If **no profile** matches, the bean may be missing. If **both** are active, multiple candidates of the same type may appear. Profile activation rules must be clearly defined and verified at startup.
 
-Với Spring Boot, có thể bật profile qua `spring.profiles.active=local` trong cấu hình hoặc tùy chọn dòng lệnh `--spring.profiles.active=local`. Giá trị mặc định và cách nạp cấu hình còn phụ thuộc môi trường triển khai.
+With Spring Boot, profiles can be enabled via `spring.profiles.active=local` in configuration or the command-line option `--spring.profiles.active=local`. Default values and configuration loading also depend on the deployment environment.
 
-### 6.2. Chọn theo thuộc tính cấu hình
+### 6.2. Selecting by configuration property
 
-Khi yêu cầu là “chọn kênh bằng một thuộc tính”, Spring Boot có `@ConditionalOnProperty`:
+When the requirement is "choose the channel via a property," Spring Boot provides `@ConditionalOnProperty`:
 
 ```java
 @Configuration
@@ -448,7 +448,7 @@ class ReceiptSelectionConfig {
 }
 ```
 
-Với `application.yml`:
+With `application.yml`:
 
 ```yaml
 app:
@@ -456,28 +456,28 @@ app:
     mode: console
 ```
 
-Đoạn này cũng là **một phương án cấu hình thay thế** để minh họa, không cộng dồn với các bean `ReceiptSender` khác. `@ConditionalOnProperty` thuộc Spring Boot, không phải annotation lõi của Spring Framework. Nếu giá trị mode sai hoặc thiếu mà không có phương án phù hợp, cấu hình sẽ không tạo được bean `ReceiptSender` và dependency bắt buộc của service sẽ làm việc khởi tạo context thất bại. Đó có thể là hành vi **fail fast** hợp lý hơn âm thầm chọn kênh khác.
+This snippet is also **an alternative configuration option** for illustration, not stacked on top of other `ReceiptSender` beans. `@ConditionalOnProperty` belongs to Spring Boot, not core Spring Framework annotations. If the mode value is invalid or missing without a suitable fallback, configuration will not produce a `ReceiptSender` bean and the service's required dependency will cause context initialization to fail. That **fail-fast** behavior is often better than silently choosing a different channel.
 
-Nhiều giá trị cấu hình có liên quan nên được ánh xạ vào một object cấu hình có kiểu rõ ràng (chẳng hạn dùng `@ConfigurationProperties`) và được xác thực tại ranh giới cấu hình. Mỗi lần business service hoạt động không nên đọc lại biến môi trường để tự quyết định chọn adapter.
+Multiple related configuration values should be mapped into a strongly typed configuration object (for example using `@ConfigurationProperties`) and validated at the configuration boundary. Each time a business service runs, it should not re-read environment variables to choose an adapter itself.
 
-## 7. Scope và vòng đời: container tạo đúng bean chưa đủ
+## 7. Scope and Lifecycle: Creating the Right Bean Is Not Enough
 
-### 7.1. Bean singleton, prototype và request
+### 7.1. Singleton, prototype, and request beans
 
-Trong Spring, **singleton** thường là scope mặc định: mỗi bean definition có một instance dùng chung trong một `ApplicationContext` tương ứng. Đừng đồng nhất nó với *một instance duy nhất trên toàn bộ JVM*.
+In Spring, **singleton** is usually the default scope: each bean definition has one shared instance within its corresponding `ApplicationContext`. Do not equate this with *a single instance across the entire JVM*.
 
-| Scope | Ý nghĩa khái quát | Điều cần lưu ý |
+| Scope | General meaning | What to watch out for |
 | --- | --- | --- |
-| Singleton | Cùng một instance được chia sẻ cho các yêu cầu trong context | Phải bảo đảm an toàn khi nhiều consumer/luồng cùng sử dụng |
-| Prototype | Container tạo instance mới khi bean được yêu cầu | Container không tự theo dõi toàn bộ bước hủy của prototype sau khi cấp |
-| Request (môi trường web) | Instance gắn với một HTTP request | Không giữ trực tiếp dependency đã hết request trong singleton lâu dài |
-| Session (môi trường web) | Instance gắn với phiên HTTP | Cần quản lý state và tài nguyên theo phiên |
+| Singleton | The same instance is shared across requests within the context | Must ensure safety when multiple consumers/threads use it concurrently |
+| Prototype | Container creates a new instance each time the bean is requested | Container does not automatically track full destruction steps for a prototype after handing it out |
+| Request (web environment) | Instance bound to a single HTTP request | Do not retain an expired request dependency directly inside a long-lived singleton |
+| Session (web environment) | Instance bound to an HTTP session | Requires managing state and resources per session |
 
-Nếu singleton `OrderService` inject một prototype `Helper` **trực tiếp trong constructor**, nó thường nhận **một instance tại thời điểm tạo singleton**, chứ không được tự động cấp một Helper mới cho mỗi lời gọi. Khi thực sự cần tạo theo thao tác, hãy cân nhắc factory hoặc `ObjectProvider<Helper>` có ranh giới rõ ràng; đừng gọi container từ mỗi nhánh nghiệp vụ để lấy bean tùy tiện.
+If a singleton `OrderService` injects a prototype `Helper` **directly in its constructor**, it normally receives **one instance when the singleton is constructed**, rather than automatically receiving a new `Helper` on every call. When per-operation creation is genuinely needed, consider a factory or `ObjectProvider<Helper>` with clear boundaries; do not call the container arbitrarily from every business branch to fetch beans.
 
-### 7.2. Tài nguyên có `close()` thuộc về ai?
+### 7.2. Who owns resources with `close()`?
 
-Một service chỉ dùng API nghiệp vụ của dependency thường **mượn** bean do container sở hữu. Ví dụ:
+A service that only uses a dependency's business API typically **borrows** a container-owned bean. For example:
 
 ```java
 interface AuditLog {
@@ -485,9 +485,9 @@ interface AuditLog {
 }
 
 final class FileAuditLog implements AuditLog, AutoCloseable {
-    // implementation mở/ghi/đóng file; chi tiết lược bỏ
-    public void record(String text) { /* ghi file */ }
-    public void close() { /* đóng file */ }
+    // Implementation opens/writes/closes file; details omitted
+    public void record(String text) { /* write to file */ }
+    public void close() { /* close file */ }
 }
 
 @Configuration
@@ -499,23 +499,23 @@ class AuditConfig {
 }
 ```
 
-Trong ví dụ **phác thảo** này, Spring quản lý vòng đời singleton `FileAuditLog` và biết gọi `close()` lúc context shutdown bình thường. Các consumer inject `AuditLog` để gọi `record`; chúng không tự đóng bean dùng chung. `@Bean(destroyMethod = "close")` khai báo rõ lifecycle hook. Trong các trường hợp Spring có thể suy luận phương thức `close`/`shutdown`, vẫn nên hiểu và kiểm soát hợp đồng hủy thực tế.
+In this **sketch** example, Spring manages the lifecycle of the `FileAuditLog` singleton and knows to call `close()` during normal context shutdown. Consumers inject `AuditLog` to call `record`; they do not close the shared bean themselves. `@Bean(destroyMethod = "close")` explicitly declares the lifecycle hook. Even in cases where Spring can infer a `close`/`shutdown` method, you should understand and control the actual destruction contract.
 
-Với prototype, Spring thường chỉ tạo, cấu hình và cấp instance; phần dọn dẹp sau khi bean được đưa cho consumer là trách nhiệm cần thiết kế riêng. Với factory tự mở tài nguyên ngoài sự quản lý của context, container cũng không đương nhiên biết phải đóng chúng.
+For prototype beans, Spring normally only creates, configures, and hands out the instance; cleanup after the bean is handed to the consumer requires separate design. For factories that open resources outside context management, the container also does not automatically know to close them.
 
-### 7.3. Thứ tự shutdown và concurrency
+### 7.3. Shutdown ordering and concurrency
 
-Nếu `OrderService` hoặc worker đang xử lý bất đồng bộ khi context bắt đầu đóng, phải phối hợp dừng công việc trước khi đóng bean hạ tầng. Một tham chiếu Java vẫn có thể tồn tại sau `close()` nhưng không còn hợp lệ để sử dụng. Container có lifecycle callback, song ứng dụng vẫn phải xác định phạm vi hoạt động, thứ tự dừng và quy tắc sử dụng chung của từng resource.
+If `OrderService` or workers are processing asynchronously when the context begins closing, work must be coordinated to stop before closing infrastructure beans. A Java reference may still exist after `close()` yet no longer be valid for use. The container has lifecycle callbacks, but the application must still define operational boundaries, shutdown order, and sharing rules for each resource.
 
-**Singleton không có nghĩa thread-safe.** Một `HashMap` hoặc `BufferedWriter` bên trong bean singleton không tự an toàn chỉ nhờ annotation. Cần thiết kế state, đồng bộ hoặc giới hạn scope phù hợp với tải đồng thời.
+**Singleton does not mean thread-safe.** A `HashMap` or `BufferedWriter` inside a singleton bean does not become safe merely because of an annotation. State, synchronization, or scope limits must be designed for concurrent load.
 
-## 8. Kiểm thử bằng Java thuần trước, kiểm tra wiring sau
+## 8. Test with Plain Java First, Check Wiring Afterward
 
-### 8.1. Unit test không cần Spring context
+### 8.1. Unit tests without a Spring context
 
-Nhờ constructor injection, test có thể trực tiếp tạo `OrderService` bằng các fake. Không cần `@SpringBootTest`, component scanning, database hay annotation mock:
+Thanks to constructor injection, tests can directly instantiate `OrderService` with fakes. No `@SpringBootTest`, component scanning, database, or mocking annotations are needed:
 
-**`OrderServicePlainTest.java`** (đặt cùng package `example.di`):
+**`OrderServicePlainTest.java`** (placed in the same package `example.di`):
 
 ```java
 package example.di;
@@ -536,7 +536,7 @@ public final class OrderServicePlainTest {
         Instant fixed = Instant.parse("2025-01-01T00:00:00Z");
         Clock fixedClock = Clock.fixed(fixed, ZoneOffset.UTC);
 
-        // Cùng constructor mà Spring sẽ gọi trong ứng dụng.
+        // The same constructor Spring will call in the application.
         OrderService service =
             new OrderService(fakeStore, fakeSender, fixedClock);
         Order result = service.place("O-test");
@@ -549,7 +549,7 @@ public final class OrderServicePlainTest {
             service.place(" ");
             throw new AssertionError("expected invalid order ID");
         } catch (IllegalArgumentException expected) {
-            // Dữ liệu không hợp lệ phải bị từ chối trước khi gọi dependency.
+            // Invalid input must be rejected before calling dependencies.
         }
         check(saved.size() == 1, "invalid order was saved");
         check(receipts.size() == 1, "invalid order sent receipt");
@@ -564,11 +564,11 @@ public final class OrderServicePlainTest {
 }
 ```
 
-Đây là **unit test Java thuần về cách lắp ghép và hành vi của service**. Dù lớp `OrderService` có annotation `@Service` trên source và cần Spring trên compile classpath, test không khởi động Spring container. Có thể dùng JUnit để chạy assertion tự động trong build; nguyên tắc tạo fake bằng constructor không đổi.
+This is a **plain-Java unit test of the service's wiring and behavior**. Although `OrderService` has the `@Service` annotation in source and needs Spring on the compile classpath, the test does not start a Spring container. JUnit can be used to run assertions automatically in the build; the principle of constructing with fakes via the constructor stays the same.
 
-### 8.2. Khi nào cần test Spring context?
+### 8.2. When is a Spring context test needed?
 
-Unit test ở trên **không chứng minh rằng Spring đã scan và đăng ký đúng bean**. Vì vậy, nên có một kiểm thử cấu hình/wiring riêng, đặc biệt khi dùng nhiều qualifier, profile hoặc conditional bean:
+The unit test above **does not prove that Spring scanned and registered the right beans**. Therefore, a separate configuration/wiring test should exist, especially when using multiple qualifiers, profiles, or conditional beans:
 
 ```java
 package example.di;
@@ -590,48 +590,48 @@ class WiringTest {
 }
 ```
 
-Ví dụ này cần `spring-boot-starter-test` và runner JUnit tương ứng. `@SpringBootTest` khởi động context Spring Boot và kiểm tra việc tạo graph. Vì demo có `CommandLineRunner`, runner ấy **cũng có thể được thực thi khi khởi động test context**, gây hiệu ứng in/log hoặc xử lý ví dụ. Trong dự án thật, hãy tách hành vi demo khỏi khởi động production/test hoặc dùng cấu hình test cụ thể. Test context có chi phí cao hơn unit test thuần, nên chỉ dùng để xác nhận những điểm wiring thực sự cần thiết.
+This example requires `spring-boot-starter-test` and the corresponding JUnit runner. `@SpringBootTest` starts the Spring Boot context and verifies graph creation. Because the demo contains a `CommandLineRunner`, that runner **may also execute when starting the test context**, producing print/log side effects or sample processing. In real projects, separate demo behavior from production/test startup or use a specific test configuration. Context tests are more expensive than plain unit tests, so use them only to verify wiring points that truly require it.
 
-### 8.3. Chiến lược kiểm thử theo lớp
+### 8.3. Layered testing strategy
 
-| Phần cần xác minh | Cách kiểm thử phù hợp |
+| Part to verify | Appropriate test approach |
 | --- | --- |
-| Quy tắc nghiệp vụ của service | Tạo service qua constructor với fake/`Clock.fixed` |
-| Một implementation adapter đơn lẻ | Test unit/integration riêng cho adapter |
-| Bean/qualifier/profile có tạo được graph không | Context test hoặc configuration test của Spring |
-| Kết nối DB, API, file hoặc messaging thật | Integration test có tài nguyên và cleanup rõ |
-| Scope/shutdown của bean có tài nguyên | Test lifecycle khi ownership là phần quan trọng của hợp đồng |
+| Service business rules | Construct the service via constructor with fakes/`Clock.fixed` |
+| Single adapter implementation | Dedicated unit/integration test for the adapter |
+| Whether beans/qualifiers/profiles form a valid graph | Spring context test or configuration test |
+| Real DB, API, file, or messaging connections | Integration test with explicit resources and cleanup |
+| Scope/shutdown of resource-holding beans | Lifecycle test when ownership is an important part of the contract |
 
-Giữ unit test nhanh và độc lập giúp phát hiện lỗi logic sớm. Test context bổ sung bằng chứng về cấu hình container, nhưng không thay thế kiểm thử các trường hợp nghiệp vụ.
+Keeping unit tests fast and independent helps catch logic bugs early. Context tests provide evidence about container configuration, but do not replace tests of business cases.
 
-## 9. Chẩn đoán lỗi lắp ghép Spring thường gặp
+## 9. Diagnosing Common Spring Wiring Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| Thiếu bean `OrderStore` | Không có `@Repository`/`@Bean`, ngoài vùng scan hoặc bị profile/condition loại | Kiểm tra package của class khởi động và định nghĩa bean |
-| Nhiều bean `ReceiptSender` | Scan và `@Bean` cùng đăng ký, hoặc có nhiều implementation | Xác định vai trò; dùng `@Qualifier`, `@Primary` hoặc giới hạn đăng ký |
-| `@Autowired` field null khi dùng `new` | Object được tạo bên ngoài Spring, container không inject vào nó | Dùng constructor injection và tạo qua root/container đúng chỗ |
-| Đổi giá trị cấu hình nhưng behavior không đổi | Bean đã được tạo ở startup, chưa có cơ chế reload | Kiểm tra cấu hình có hiệu lực tại lúc tạo context; restart/rebuild có chủ đích |
-| Circular dependency ở constructor | `A` cần `B`, `B` cần `A` | Xem lại ranh giới trách nhiệm; tách dependency vòng |
-| Có bean nhưng sai scope | Singleton giữ bean request/prototype ngoài kỳ vọng | Xác định phạm vi, cân nhắc provider/factory/proxy phù hợp |
-| Service tự `getBean()` trong mỗi phương thức | Service locator che giấu dependency | Inject abstraction hoặc router/factory |
-| Bean dùng chung bị đóng khi consumer còn chạy | Trách nhiệm ownership/shutdown không rõ | Để owner/container đóng sau khi consumer ngừng |
-| Test thuần khó tạo service nếu không có Spring | Field injection hoặc logic khởi tạo phụ thuộc container | Dùng constructor injection với dependency tường minh |
-| Annotation có nhưng class không được đăng ký | Spring chỉ scan một phạm vi hoặc cấu hình import chưa đủ | Kiểm tra package root, component scan và điều kiện bean |
+| Missing `OrderStore` bean | No `@Repository`/`@Bean`, outside scan scope, or excluded by profile/condition | Check bootstrap class package and bean definitions |
+| Multiple `ReceiptSender` beans | Both scanning and `@Bean` registered, or multiple implementations exist | Identify roles; use `@Qualifier`, `@Primary`, or limit registration |
+| `@Autowired` field is null when using `new` | Object created outside Spring, so container did not inject it | Use constructor injection and create via root/container at the right place |
+| Config value changed but behavior didn't | Bean was created at startup without reload mechanism | Check effective configuration at context creation; restart/rebuild intentionally |
+| Constructor circular dependency | `A` needs `B`, `B` needs `A` | Review responsibility boundaries; break the circular dependency |
+| Bean exists but has wrong scope | Singleton holds request/prototype bean unexpectedly | Identify lifetime, consider an appropriate provider/factory/proxy |
+| Service calls `getBean()` in every method | Service locator hides dependencies | Inject an abstraction or router/factory |
+| Shared bean closed while consumer still runs | Unclear ownership/shutdown responsibility | Let owner/container close after consumers stop |
+| Hard to instantiate service in plain tests without Spring | Field injection or container-dependent initialization logic | Use constructor injection with explicit dependencies |
+| Annotation present but class not registered | Spring scans only a specific scope or imports are incomplete | Check root package, component scan, and bean conditions |
 
-### 9.1. Lỗi missing và ambiguous nên được phát hiện sớm
+### 9.1. Missing and ambiguous errors should be caught early
 
-Đừng “chữa” một bean thiếu bằng cách để service tự `new` adapter cụ thể. Việc này làm test có vẻ chạy nhưng phân tách DI bị phá vỡ. Tương tự, nếu có hai adapter cùng interface, tránh chọn theo tên trường vô tình khớp bean; hãy thể hiện lựa chọn ở cấu hình hoặc qualifier có ý nghĩa.
+Do not "fix" a missing bean by letting the service instantiate a concrete adapter with `new` itself. That makes the test appear to pass while breaking DI separation. Similarly, if two adapters share an interface, avoid picking by accidentally matching a field name to a bean name; express the selection in configuration or a meaningful qualifier.
 
-### 9.2. Không tự inject container vào mọi service
+### 9.2. Do not inject the container into every service
 
-`ApplicationContext.getBean(...)` có chỗ đứng ở các công cụ quản trị, bootstrap hoặc những ranh giới động đặc thù. Nhưng dùng nó tràn lan trong nghiệp vụ tạo **service locator**: danh sách dependency thật không còn xuất hiện ở constructor, logic sẽ phụ thuộc Spring trực tiếp và khó kiểm thử Java thuần. Ưu tiên inject interface hoặc factory/router được thiết kế cho trường hợp chọn runtime.
+`ApplicationContext.getBean(...)` has its place in administrative utilities, bootstrap code, or specific dynamic boundaries. However, using it widely in business logic creates a **service locator**: the real dependency list disappears from the constructor, logic becomes directly coupled to Spring, and plain-Java testing becomes difficult. Prefer injecting an interface or a factory/router designed for runtime selection.
 
-## 10. Từ Spring về lại nguyên lý DI và IoC
+## 10. Returning from Spring to DI and IoC Principles
 
-Một câu hỏi hữu ích khi đọc annotation Spring là: “Nếu bỏ container, có thể lắp ghép graph bằng Java thuần không?”
+A useful question when reading Spring annotations is: "If we removed the container, could we wire the graph in plain Java?"
 
-Với ví dụ ở mục 3, câu trả lời là có:
+For the example in section 3, the answer is yes:
 
 ```java
 OrderStore store = new InMemoryOrderStore();
@@ -641,58 +641,58 @@ OrderService service = new OrderService(store, sender, clock);
 service.place("O-101");
 ```
 
-Spring thực hiện tương đương quá trình đăng ký, lựa chọn, tạo và inject ở runtime, đồng thời quản lý một số vòng đời theo bean scope. **IoC không có nghĩa business object bị buộc vào API container**; ngược lại, service nên tiếp tục nhận cộng tác viên qua constructor và tập trung vào việc sử dụng chúng.
+Spring performs the runtime equivalent of registration, selection, creation, and injection, while managing certain lifecycles by bean scope. **IoC does not mean business objects are tied to container APIs**; on the contrary, services should keep receiving collaborators via constructors and focus on using them.
 
-Sự khác nhau giữa ba thiết kế:
+Differences among the three designs:
 
-| Cách tiếp cận | Nơi quyết định dependency | Hệ quả |
+| Approach | Where dependencies are decided | Consequence |
 | --- | --- | --- |
-| Service tự `new` adapter | Bên trong service | Dính chi tiết hạ tầng, khó thay trong test |
-| DI thủ công | Composition root Java thuần | Tường minh, phù hợp hệ thống nhỏ hoặc lớp học |
-| Spring constructor injection | Cấu hình và `ApplicationContext` của Spring | Tự động lắp ghép graph, có nhiều cơ chế cấu hình và scope |
+| Service `new`s adapters itself | Inside the service | Coupled to infrastructure details, hard to swap in tests |
+| Manual DI | Plain-Java composition root | Explicit, suitable for small systems or learning |
+| Spring constructor injection | Spring configuration and `ApplicationContext` | Automatic graph assembly with rich configuration and scoping mechanisms |
 
-**DI container không làm biến mất quyết định kiến trúc.** Bạn vẫn phải trả lời: bean nào được đăng ký, ứng viên nào được chọn, có thể dùng chung instance không, ai quản lý resource có `close()`, và test nào chứng minh hợp đồng nghiệp vụ?
+**A DI container does not eliminate architectural decisions.** You still have to answer: which beans are registered, which candidate is selected, can an instance be shared, who manages resources with `close()`, and which tests prove the business contract?
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercises
 
-**Bài 1 — Sửa field injection.** Một `PaymentService` có trường `@Autowired PaymentGateway gateway` và constructor rỗng. Hãy thay bằng constructor injection với trường `final`. Viết test tạo fake gateway bằng `new PaymentService(fake)` mà không khởi động Spring.
+**Exercise 1 — Fixing field injection.** A `PaymentService` has a field `@Autowired PaymentGateway gateway` and an empty constructor. Replace it with constructor injection using a `final` field. Write a test that supplies a fake gateway via `new PaymentService(fake)` without starting Spring.
 
-*Gợi ý:* constructor chỉ nhận dependency bắt buộc; một constructor duy nhất trong Spring hiện đại thường không cần annotation `@Autowired`.
+*Hint:* the constructor only accepts required dependencies; a single constructor in modern Spring normally does not need `@Autowired`.
 
-**Bài 2 — Chọn cách đăng ký.** Hệ thống có `PricingService` do dự án sở hữu, `Clock` từ JDK và `ThirdPartyClient` cần endpoint, token. Nên đăng ký từng loại bằng `@Component` hay `@Bean`?
+**Exercise 2 — Choosing registration mechanisms.** A system has a project-owned `PricingService`, `Clock` from the JDK, and a `ThirdPartyClient` requiring an endpoint and token. Should each be registered with `@Component` or `@Bean`?
 
-*Gợi ý:* `PricingService` có thể là `@Service`; `Clock` và client bên thứ ba thường được tạo ở lớp `@Configuration` với bean factory method. Đặt cấu hình và bí mật ở ranh giới hạ tầng, không trong logic giá.
+*Hint:* `PricingService` can be `@Service`; `Clock` and the third-party client are typically created in a `@Configuration` class via bean factory methods. Keep configuration and secrets at the infrastructure boundary, not inside pricing logic.
 
-**Bài 3 — Hai bean cùng interface.** `NotificationService` cần sender giao dịch, còn `CampaignService` cần sender marketing. Hai sender đều triển khai `MessageSender`. Hãy đề xuất qualifier có ý nghĩa và một test khởi tạo context để xác nhận lựa chọn.
+**Exercise 3 — Two beans with the same interface.** `NotificationService` needs a transactional sender, while `CampaignService` needs a marketing sender. Both implement `MessageSender`. Propose meaningful qualifiers and a context initialization test to verify the selection.
 
-*Gợi ý:* tránh tên hạ tầng `smtpV1`/`smtpV2` nếu vai trò nghiệp vụ là điều cần giữ ổn định. Chọn qualifier rõ, sau đó kiểm tra wiring.
+*Hint:* avoid infrastructure names like `smtpV1`/`smtpV2` if the business role is what should remain stable. Pick clear qualifiers, then test the wiring.
 
-**Bài 4 — Profile sai.** Cấu hình đăng ký `ReceiptSender` cho hai profile `local` và `production`, nhưng khi chạy test không kích hoạt profile nào. Điều gì xảy ra? Nếu cả hai profile được kích hoạt thì sao?
+**Exercise 4 — Wrong profile.** Configuration registers `ReceiptSender` for profiles `local` and `production`, but when running tests neither profile is active. What happens? What if both profiles are active?
 
-*Gợi ý:* có thể thiếu bean trong trường hợp đầu và có nhiều bean trong trường hợp sau; cấu hình cụ thể và quy tắc chọn của container quyết định lỗi cuối cùng.
+*Hint:* a missing bean can occur in the first case and multiple beans in the second; the specific configuration and container selection rules determine the final error.
 
-**Bài 5 — Scope.** Một bean singleton inject trực tiếp `RequestContext` request-scoped. Hãy giải thích vì sao cần xem lại thiết kế, và khi nào dùng provider/proxy hoặc truyền dữ liệu theo phương thức.
+**Exercise 5 — Scope.** A singleton bean directly injects a request-scoped `RequestContext`. Explain why the design needs review, and when to use a provider/proxy or pass data via method parameters.
 
-*Gợi ý:* vòng đời request ngắn hơn singleton; không dùng trực tiếp tham chiếu đã hết scope trong tác vụ dài hạn.
+*Hint:* request lifetime is shorter than singleton lifetime; do not directly use an out-of-scope reference in long-lived work.
 
-**Bài 6 — Đọc mã khởi động.** Một dự án có `@SpringBootApplication` ở package `app.api`, còn repository ở `app.persistence`. Container báo không tìm thấy repository. Hãy đề xuất cách tổ chức package hoặc scan để bean được nhìn thấy.
+**Exercise 6 — Reading startup code.** A project has `@SpringBootApplication` in package `app.api`, while repositories are in `app.persistence`. The container reports the repository cannot be found. Propose package organization or scanning configuration so the bean is discovered.
 
-*Gợi ý:* đặt lớp main ở package cha `app` để scan cả hai nhánh, hoặc cấu hình scan tường minh có kiểm soát.
+*Hint:* place the main class in the parent package `app` to scan both branches, or configure controlled explicit scanning.
 
-## 12. Checklist cho một constructor injection trong Spring
+## 12. Checklist for Constructor Injection in Spring
 
-1. **Dependency bắt buộc đã xuất hiện trong constructor chưa?** Có field injection hay service locator che giấu nhu cầu thật?
-2. **Bean được đăng ký đúng cách chưa?** Class được scan hoặc tạo bởi `@Bean` và tránh đăng ký trùng?
-3. **Spring có phân giải được từng tham số không?** Không thiếu bean, không có nhiều ứng viên mơ hồ?
-4. **Nếu có nhiều implementation, lựa chọn có được mô tả rõ không?** Qualifier, primary, profile hay điều kiện thuộc tính có phản ánh đúng nghiệp vụ?
-5. **Có giữ cấu hình ở boundary không?** Service có tự đọc env hoặc chọn adapter không?
-6. **Scope có phù hợp không?** Singleton có giữ dependency sống ngắn hoặc state mutable không an toàn?
-7. **Ownership của bean có tài nguyên đã rõ chưa?** Consumer có tự đóng resource container sở hữu không?
-8. **Test đơn vị có thể dùng Java thuần không?** Có fake, đồng hồ cố định và cùng constructor với ứng dụng không?
-9. **Có test lắp ghép quan trọng chưa?** Profile/condition/qualifier có được kiểm chứng bằng context test cần thiết?
+1. **Are all required dependencies present in the constructor?** Is field injection or a service locator hiding true needs?
+2. **Are beans registered properly?** Are classes scanned or created via `@Bean` while avoiding duplicate registration?
+3. **Can Spring resolve every parameter?** No missing beans, no multiple ambiguous candidates?
+4. **When multiple implementations exist, is selection clearly expressed?** Do qualifiers, primary, profiles, or property conditions accurately reflect business intent?
+5. **Is configuration kept at the boundary?** Does the service avoid reading environment variables or selecting adapters itself?
+6. **Are scopes appropriate?** Does any singleton hold short-lived dependencies or unsafe mutable state?
+7. **Is ownership of resource-holding beans clear?** Do consumers avoid closing container-owned resources themselves?
+8. **Can unit tests run in plain Java?** Are fakes, a fixed clock, and the same constructor as the application used?
+9. **Are critical wiring tests in place?** Are profiles/conditions/qualifiers verified by necessary context tests?
 
-## 13. Tổng kết
+## 13. Summary
 
-**Constructor injection trong Spring vẫn dựa trên hợp đồng Java đơn giản:** một class nhận cộng tác viên cần thiết qua constructor. `@Service`/`@Repository` giúp component scanning phát hiện class; `@Configuration` và `@Bean` khai báo những object cần tạo bằng mã cấu hình. Spring container phân giải dependency rồi gọi constructor, thực hiện việc lắp ghép mà composition root Java thuần phải làm thủ công.
+**Constructor injection in Spring still rests on a simple Java contract:** a class receives the collaborators it needs via its constructor. `@Service`/`@Repository` help component scanning discover classes; `@Configuration` and `@Bean` declare objects to be built via configuration code. The Spring container resolves dependencies and invokes constructors, performing the assembly that a plain-Java composition root would do manually.
 
-Hãy để nghiệp vụ phụ thuộc vào abstraction có ý nghĩa, dùng cấu hình Spring để lựa chọn triển khai và quản lý bean scope, đồng thời giữ constructor đủ rõ để **test bằng fake mà không cần khởi động context**. Khi áp dụng đúng, Spring hỗ trợ IoC và quản lý graph lớn hơn mà không đánh mất mục tiêu của DI: **tách việc sử dụng dependency khỏi quá trình tạo, cấu hình và lắp ghép đối tượng**.
+Let business logic depend on meaningful abstractions, use Spring configuration to select implementations and manage bean scopes, and keep constructors clear enough to **test with fakes without starting a context**. Applied properly, Spring supports IoC and manages larger graphs without losing the goal of DI: **separating the use of dependencies from object creation, configuration, and assembly**.

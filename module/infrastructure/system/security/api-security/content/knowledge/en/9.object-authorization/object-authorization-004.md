@@ -1,27 +1,27 @@
-# Tenant boundary và ownership
+# Tenant Boundary and Ownership
 
-Trong chương **Object authorization** của module `SECURITY_API_SECURITY`, tenant boundary và ownership là hai quan hệ cốt lõi để quyết định một danh tính có được truy cập một đối tượng cụ thể hay không. Xác thực cho biết ai đang gọi API; quyền chức năng cho biết người đó có thể thực hiện loại hành động nào; còn kiểm tra tenant và ownership xác định hành động ấy có được phép áp dụng lên đúng dữ liệu đang yêu cầu hay không.
+In the **Object authorization** chapter of the `SECURITY_API_SECURITY` module, tenant boundary and ownership are the two core relationships used to decide whether an identity can access a specific object. Authentication tells us who is calling the API; function-level permissions tell us what kinds of actions they may perform; checking tenant and ownership determines whether that action is permitted on the exact data being requested.
 
-Một người dùng đã đăng nhập và có quyền `project:read` vẫn không mặc nhiên được đọc mọi project. Project có thể thuộc tenant khác, thuộc một workspace mà người dùng không tham gia, hoặc chỉ được chia sẻ cho một nhóm nhất định. Vì vậy, API cần kiểm tra quan hệ giữa principal, tenant, đối tượng và hành động ở phía server trên mọi đường truy cập: đọc một bản ghi, liệt kê collection, cập nhật, xóa, tải tệp, tìm kiếm, xử lý hàng loạt hay chạy tác vụ nền.
+A logged-in user with `project:read` permission is still not implicitly permitted to read every project. A project may belong to another tenant, reside in a workspace the user has not joined, or be shared only with a specific group. Therefore, the API must verify the relationship between principal, tenant, object, and action on the server across every access path: reading a record, listing collections, updating, deleting, downloading files, searching, batch processing, or running background jobs.
 
-## 1. Phân biệt tenant boundary và ownership
+## 1. Distinguishing Tenant Boundary from Ownership
 
-**Tenant** là phạm vi tổ chức hoặc khách hàng mà dữ liệu và hoạt động được quản lý độc lập. Trong một hệ thống SaaS, mỗi tenant thường có người dùng, tài nguyên, cấu hình và dữ liệu nghiệp vụ riêng. Tenant boundary là ranh giới ngăn một tenant đọc, sửa, xóa hoặc gây ảnh hưởng đến dữ liệu của tenant khác.
+**Tenant** is the organizational or customer scope within which data and operations are managed independently. In a SaaS system, each tenant typically has its own users, resources, configurations, and business data. The tenant boundary prevents one tenant from reading, modifying, deleting, or impacting another tenant's data.
 
-**Ownership** là quan hệ sở hữu hoặc kiểm soát một đối tượng cụ thể. Chủ sở hữu có thể là một user, một team, một workspace hoặc chính tenant. Một đối tượng có thể thuộc tenant A nhưng chỉ một số thành viên tenant A được truy cập. Ngược lại, một người có thể là thành viên của nhiều tenant nhưng không có quyền như nhau trong từng tenant.
+**Ownership** is the relationship of owning or controlling a specific object. The owner may be a user, a team, a workspace, or the tenant itself. An object may belong to tenant A while only certain members of tenant A may access it. Conversely, one person may belong to multiple tenants without holding the same permissions in each tenant.
 
-Hai khái niệm này không thay thế nhau:
+These two concepts do not replace each other:
 
-| Kiểm tra | Câu hỏi | Ví dụ |
+| Check | Question | Example |
 |---|---|---|
-| Tenant boundary | Đối tượng có nằm trong tenant mà request đang hoạt động không? | Project thuộc tenant `acme` hay `globex`? |
-| Membership | Principal có phải thành viên hợp lệ của tenant đó không? | User còn là thành viên tenant `acme` và membership chưa bị thu hồi? |
-| Ownership / relationship | Principal có quan hệ được phép với đối tượng không? | User là owner, thành viên workspace hoặc collaborator của project? |
-| Action permission | Principal có được thực hiện hành động này không? | User được xem nhưng không được xóa project? |
+| Tenant boundary | Is the object within the tenant the request is operating in? | Does the project belong to tenant `acme` or `globex`? |
+| Membership | Is the principal an active member of that tenant? | Is the user still a member of tenant `acme` with an unrevoked membership? |
+| Ownership / relationship | Does the principal have an authorized relationship with the object? | Is the user the owner, a workspace member, or a project collaborator? |
+| Action permission | Is the principal allowed to perform this action? | Can the user view but not delete the project? |
 
-Một quyết định truy cập thường cần kết hợp cả bốn câu hỏi. Chỉ so sánh `tenantId` là chưa đủ nếu tenant có nhiều nhóm và quyền theo đối tượng. Chỉ kiểm tra `ownerId` cũng chưa đủ nếu owner đã rời tenant hoặc quyền sở hữu đã được chuyển giao.
+An access decision typically requires combining all four questions. Comparing `tenantId` alone is insufficient if a tenant has multiple groups and object-level permissions. Checking `ownerId` alone is also insufficient if the owner has left the tenant or ownership has been transferred.
 
-Ví dụ, một project có thể có dữ liệu như sau:
+For example, a project might look like this:
 
 ```text
 Tenant: acme
@@ -36,84 +36,84 @@ Tenant: globex
       owner: user-17
 ```
 
-Hai project có thể có cùng tên và cùng owner ID nếu ID được cấp trong các namespace khác nhau. Không được suy luận tenant từ tên tài nguyên hoặc chỉ từ ID. Mọi truy vấn phải gắn với tenant và quan hệ truy cập đã xác minh.
+Two projects can have the same name and even the same owner ID if IDs are issued in separate namespaces. Never infer the tenant from a resource name or solely from an ID. Every query must be bound to a verified tenant and access relationship.
 
-## 2. Xác định tenant context từ danh tính đã xác thực
+## 2. Determining Tenant Context from Verified Identity
 
-Server cần tạo một **security context** cho mỗi request. Context này chứa principal đã xác thực, tenant đang hoạt động, membership hoặc claims cần thiết và thông tin phục vụ kiểm tra quyền. Nguồn của context phải là dữ liệu đáng tin cậy như token đã xác minh, session phía server hoặc membership được tra cứu từ hệ thống quản lý danh tính.
+The server must construct a **security context** for each request. This context holds the authenticated principal, active tenant, memberships or required claims, and information used for authorization checks. The source of this context must be trusted data such as a verified token, server-side session, or membership looked up from the identity management system.
 
-Không coi các giá trị sau là bằng chứng quyền truy cập chỉ vì chúng xuất hiện trong request:
+Never treat the following values as proof of access merely because they appear in the request:
 
-- `tenantId`, `ownerId`, `userId` hoặc `role` trong JSON body.
-- Header tùy ý như `X-Tenant-Id` nếu chưa được server đối chiếu với principal.
-- Query parameter `?tenant=...` hoặc tenant nằm trong path.
-- Cookie hoặc metadata do client có thể tự sửa mà không có cơ chế xác minh.
+- `tenantId`, `ownerId`, `userId`, or `role` in the JSON body.
+- Arbitrary headers like `X-Tenant-Id` unless matched by the server against the principal.
+- Query parameter `?tenant=...` or a tenant embedded in the path.
+- Cookies or metadata that the client can tamper with without verification.
 
-Client có thể cần chọn tenant khi một người tham gia nhiều tổ chức. Việc chọn tenant chỉ là yêu cầu về ngữ cảnh; server phải xác minh principal có membership còn hiệu lực trong tenant được chọn trước khi dùng tenant đó cho truy vấn dữ liệu.
+A client may need to select a tenant when a user belongs to multiple organizations. Selecting a tenant is only a context request; the server must verify that the principal has an active membership in the chosen tenant before using that tenant for data queries.
 
-Một luồng xử lý hợp lý:
+A sound processing flow:
 
 ```mermaid
 flowchart TD
-    A[Request + access token] --> B[Xác minh token và principal]
-    B --> C[Đọc tenant được yêu cầu]
-    C --> D{Principal có membership hợp lệ?}
-    D -->|Không| X[Từ chối request]
-    D -->|Có| E[Tạo tenant security context]
-    E --> F[Truy vấn đối tượng trong tenant]
-    F --> G{Có quan hệ được phép với đối tượng?}
-    G -->|Không| Y[Từ chối theo chính sách]
-    G -->|Có| H{Có quyền thực hiện action?}
-    H -->|Không| Z[Từ chối action]
-    H -->|Có| I[Thực hiện nghiệp vụ]
+    A[Request + access token] --> B[Verify token and principal]
+    B --> C[Read requested tenant]
+    C --> D{Does principal have valid membership?}
+    D -->|No| X[Reject request]
+    D -->|Yes| E[Build tenant security context]
+    E --> F[Query object within tenant]
+    F --> G{Authorized relationship with object?}
+    G -->|No| Y[Deny per policy]
+    G -->|Yes| H{Permitted to perform action?}
+    H -->|No| Z[Deny action]
+    H -->|Yes| I[Execute business logic]
 ```
 
-Nếu token chứa `tenant_id`, cần xác định rõ claim đó biểu thị tenant duy nhất của token, tenant mặc định hay tenant đã được chọn tại thời điểm phát hành. Không dùng một claim cũ hoặc không rõ semantics để truy cập tenant khác. Nếu membership có thể bị thu hồi trong thời gian token còn hiệu lực, hệ thống phải có cơ chế phản ánh thay đổi đó theo yêu cầu bảo mật: tra cứu membership, phiên bản quyền, token ngắn hạn hoặc cơ chế thu hồi phù hợp.
+If the token contains `tenant_id`, clearly define whether that claim represents the token's sole tenant, default tenant, or tenant selected at issuance. Do not use a stale claim or ambiguous semantics to access another tenant. If membership can be revoked while a token remains valid, the system must have a mechanism to reflect that change according to security requirements: membership lookup, permission versioning, short-lived tokens, or appropriate revocation mechanisms.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /v1/tenants/acme/projects/prj_123
 Authorization: Bearer <access_token>
 ```
 
-`acme` trong path giúp định tuyến và làm rõ tài nguyên mà client muốn truy cập. Nó không tự cấp quyền cho caller. Server phải xác minh caller có thể hoạt động trong tenant `acme`, rồi kiểm tra project `prj_123` thuộc tenant đó và caller có quan hệ được phép với project.
+`acme` in the path helps route and clarify which resource the client wants to access. It does not grant permission to the caller on its own. The server must verify that the caller can operate in tenant `acme`, then verify that project `prj_123` belongs to that tenant and the caller has an authorized relationship with the project.
 
-## 3. Mô hình ownership và quan hệ truy cập
+## 3. Ownership Models and Access Relationships
 
-Không phải hệ thống nào cũng có một cột `owner_id` duy nhất. Trước khi triển khai authorization, cần mô tả mô hình quan hệ thực tế.
+Not every system has a single `owner_id` column. Before implementing authorization, describe the actual relationship model.
 
-### 3.1. Các mô hình thường gặp
+### 3.1. Common Models
 
-| Mô hình | Quan hệ | Quy tắc ví dụ |
+| Model | Relationship | Example Rule |
 |---|---|---|
-| Tenant-owned | Đối tượng thuộc tenant | Thành viên có quyền `document:read` trong tenant có thể đọc tài liệu theo policy |
-| User-owned | Đối tượng thuộc user | Chỉ owner và người được chia sẻ mới xem được hồ sơ cá nhân |
-| Team / workspace-owned | Đối tượng thuộc team hoặc workspace | Thành viên workspace có quyền tương ứng được thao tác |
-| Shared / delegated | Đối tượng được chia sẻ cho principal khác | Collaborator chỉ có quyền trong phạm vi và thời hạn được cấp |
-| System-owned | Đối tượng do nền tảng quản lý | Chỉ service hoặc vai trò vận hành được ủy quyền mới truy cập |
+| Tenant-owned | Object belongs to the tenant | Members with `document:read` in the tenant can read documents per policy |
+| User-owned | Object belongs to a user | Only the owner and shared recipients can view personal profiles |
+| Team / workspace-owned | Object belongs to a team or workspace | Workspace members with corresponding permissions can operate on it |
+| Shared / delegated | Object is shared with another principal | Collaborators only have permissions within the granted scope and duration |
+| System-owned | Object is managed by the platform | Only authorized services or operational roles can access it |
 
-Một đối tượng có thể kết hợp nhiều quan hệ. Ví dụ, báo cáo thuộc tenant, nằm trong workspace, do một user tạo và được chia sẻ cho một nhóm. Quy tắc truy cập phải xác định quan hệ nào có hiệu lực và quan hệ nào được ưu tiên khi có xung đột.
+An object can combine multiple relationships. For example, a report belongs to a tenant, resides in a workspace, was created by one user, and is shared with a group. Access rules must specify which relationships apply and which take precedence when conflicts arise.
 
-### 3.2. Owner không đồng nghĩa với creator
+### 3.2. Owner Is Not the Same as Creator
 
-`created_by` ghi nhận ai tạo đối tượng; `owner_id` thể hiện ai đang sở hữu hoặc chịu trách nhiệm; `tenant_id` xác định phạm vi tổ chức. Ba giá trị này có thể khác nhau.
+`created_by` records who created the object; `owner_id` indicates who currently owns or is responsible for it; `tenant_id` defines the organizational boundary. These three values can differ.
 
-Ví dụ, nhân viên hỗ trợ tạo ticket thay mặt khách hàng. Nhân viên là creator, khách hàng hoặc tenant là owner theo nghiệp vụ. Nếu implementation dùng `created_by` để quyết định mọi quyền truy cập, ticket có thể bị lộ cho người tạo dù người đó không còn quyền hỗ trợ hoặc không thuộc tenant.
+For example, a support agent creates a ticket on behalf of a customer. The agent is the creator, while the customer or tenant is the business owner. If the implementation uses `created_by` to decide all access rights, the ticket could remain exposed to the creator even after they lose support permissions or leave the tenant.
 
-Đặt tên trường và semantics rõ ràng. Khi chuyển giao ownership, cần cập nhật quan hệ sở hữu theo một nghiệp vụ có kiểm soát và ghi audit; không sửa `created_by` để giả lập việc chuyển chủ sở hữu.
+Keep field names and semantics distinct. When transferring ownership, update the ownership relationship through a controlled business workflow and write an audit log; never modify `created_by` to simulate an ownership transfer.
 
-### 3.3. Role không mô tả hết quan hệ đối tượng
+### 3.3. Roles Do Not Describe All Object Relationships
 
-RBAC (Role-Based Access Control) gán quyền theo vai trò, chẳng hạn `TENANT_ADMIN`, `EDITOR` hoặc `VIEWER`. Role hữu ích để mô tả quyền chức năng trong một phạm vi. Tuy nhiên, hai người cùng role có thể được truy cập các đối tượng khác nhau do ownership, membership workspace hoặc chia sẻ.
+RBAC (Role-Based Access Control) assigns permissions by role, such as `TENANT_ADMIN`, `EDITOR`, or `VIEWER`. Roles are useful for describing functional permissions within a scope. However, two users with the same role may be permitted to access different objects based on ownership, workspace membership, or sharing.
 
-Có thể kết hợp RBAC với relationship-based authorization hoặc policy theo thuộc tính:
+You can combine RBAC with relationship-based authorization or attribute-based policies:
 
-- Role xác định loại hành động mà principal có thể thực hiện.
-- Relationship xác định principal có quan hệ nào với đối tượng.
-- Attributes như trạng thái, phân loại dữ liệu, tenant và thời hạn chia sẻ bổ sung điều kiện.
+- Role determines the types of actions a principal can perform.
+- Relationship determines how the principal relates to the object.
+- Attributes such as state, data classification, tenant, and share expiration add conditions.
 
-Ví dụ policy đọc project:
+Example policy for reading a project:
 
 ```text
 ALLOW project:read WHEN
@@ -127,22 +127,22 @@ ALLOW project:read WHEN
   AND project.classification is allowed for principal
 ```
 
-Policy cần được diễn đạt bằng một cơ chế nhất quán trong ứng dụng. Tránh rải các điều kiện quyền khác nhau ở controller, repository và giao diện khiến mỗi endpoint có một cách diễn giải riêng.
+Policies should be expressed through one consistent mechanism across the application. Avoid scattering different permission conditions across controllers, repositories, and UIs so that every endpoint interprets rules differently.
 
-## 4. Enforce tenant scope ngay trong truy vấn dữ liệu
+## 4. Enforcing Tenant Scope Directly in Data Queries
 
-Một lỗi phổ biến là tìm bản ghi bằng ID trước, sau đó mới kiểm tra tenant hoặc owner. Nếu một nhánh code quên bước kiểm tra, IDOR/BOLA có thể xảy ra. Cách an toàn hơn là đưa tenant và quan hệ cần thiết vào truy vấn lấy đối tượng.
+A common mistake is looking up a record by ID first, then checking tenant or owner afterward. If a code branch skips the check, IDOR/BOLA can occur. A safer approach is to embed the tenant and required relationship conditions directly into the query that retrieves the object.
 
-Ví dụ SQL không an toàn:
+Unsafe SQL example:
 
 ```sql
--- Không giới hạn theo tenant hoặc quyền sở hữu.
+-- Not restricted by tenant or ownership.
 SELECT id, tenant_id, owner_id, name
 FROM projects
 WHERE id = :project_id;
 ```
 
-Truy vấn có tenant scope:
+Tenant-scoped query:
 
 ```sql
 SELECT p.id, p.tenant_id, p.owner_id, p.name
@@ -151,7 +151,7 @@ WHERE p.id = :project_id
   AND p.tenant_id = :tenant_id;
 ```
 
-Nếu policy yêu cầu owner hoặc collaborator, có thể đưa điều kiện quan hệ vào truy vấn:
+If policy requires owner or collaborator access, relationship conditions can be added to the query:
 
 ```sql
 SELECT p.id, p.tenant_id, p.owner_id, p.name
@@ -171,11 +171,11 @@ WHERE p.id = :project_id
   );
 ```
 
-Các giá trị `tenant_id` và `principal_id` phải đến từ security context đã xác minh, không lấy trực tiếp từ body. Cần thêm điều kiện theo membership và role của tenant nếu policy yêu cầu.
+`tenant_id` and `principal_id` must come from the verified security context, never directly from the body. Add tenant membership and role conditions if policy requires them.
 
-### 4.1. Scope cả thao tác ghi, cập nhật và xóa
+### 4.1. Scope Write, Update, and Delete Operations Too
 
-Không chỉ `SELECT` mới cần tenant scope. `UPDATE` và `DELETE` cũng phải gắn điều kiện tenant và quyền đối tượng:
+Not only `SELECT` needs tenant scoping. `UPDATE` and `DELETE` must also include tenant and object permission conditions:
 
 ```sql
 UPDATE projects
@@ -186,15 +186,15 @@ WHERE id = :project_id
   AND owner_id = :principal_id;
 ```
 
-Ứng dụng cần kiểm tra số dòng bị ảnh hưởng. Nếu bằng 0, đối tượng có thể không tồn tại trong tenant, caller không phải owner hoặc điều kiện cập nhật không còn đúng. Trả lỗi theo chính sách không tiết lộ sự tồn tại của tài nguyên.
+The application must inspect the affected row count. If it is 0, the object may not exist in the tenant, the caller is not the owner, or update conditions are no longer met. Return an error according to a policy that avoids disclosing resource existence.
 
-Đối với thao tác xóa, tránh đọc một bản ghi không giới hạn rồi gọi `deleteById(id)`. Dùng câu lệnh delete có điều kiện hoặc repository method mang tenant scope. Với thao tác nhiều bước, kiểm tra quyền và cập nhật cần nằm trong transaction phù hợp để giảm nguy cơ trạng thái thay đổi giữa hai bước.
+For delete operations, avoid reading an unscoped record and calling `deleteById(id)`. Use a conditional delete statement or a tenant-scoped repository method. For multi-step operations, keep permission checks and updates inside an appropriate transaction to reduce the risk of state changing between steps.
 
-### 4.2. Ràng buộc toàn vẹn ở database
+### 4.2. Database Integrity Constraints
 
-Authorization trong ứng dụng là cần thiết, nhưng database cũng nên giúp ngăn quan hệ dữ liệu sai. Nếu `project` thuộc tenant A thì một `project_member` hoặc `task` gắn với nó không được tham chiếu tenant B.
+Application-level authorization is essential, and the database should also help prevent invalid data relationships. If a `project` belongs to tenant A, an associated `project_member` or `task` must not reference tenant B.
 
-Một hướng thiết kế là dùng khóa duy nhất kết hợp tenant và ID, rồi tạo foreign key có cùng tenant:
+One design approach uses a composite unique key of tenant and ID, then creates foreign keys sharing the same tenant:
 
 ```sql
 CREATE TABLE projects (
@@ -216,24 +216,24 @@ CREATE TABLE tasks (
 );
 ```
 
-Đây là ví dụ mô hình quan hệ; cú pháp và lựa chọn khóa cần điều chỉnh theo database. Composite foreign key làm cho một task không thể tham chiếu project ở tenant khác qua quan hệ này. Nó không thay thế kiểm tra quyền của người gọi.
+This is a relational model example; syntax and key choices should be tailored to your database. A composite foreign key prevents a task from referencing a project in another tenant via this relationship. It does not replace caller permission checks.
 
-Các ràng buộc khác cần xem xét:
+Other constraints to consider:
 
-- Unique constraint thường phải bao gồm `tenant_id` nếu giá trị chỉ cần duy nhất trong tenant, chẳng hạn slug project.
-- Index thường cần có `tenant_id` ở đầu khi phần lớn truy vấn luôn lọc theo tenant; lựa chọn cuối cùng dựa trên workload và query plan.
-- Foreign key cần giữ tenant nhất quán giữa bảng cha và bảng con.
-- Với PostgreSQL, Row-Level Security (RLS) có thể là lớp phòng thủ bổ sung nếu session context được thiết lập an toàn và mọi connection được reset đúng cách.
+- Unique constraints should usually include `tenant_id` if values only need to be unique within a tenant, such as project slugs.
+- Indexes often need `tenant_id` as a leading column when most queries filter by tenant; final design depends on workload and query plans.
+- Foreign keys should maintain tenant consistency between parent and child tables.
+- With PostgreSQL, Row-Level Security (RLS) can provide an additional defense layer if session context is set securely and every connection is reset properly.
 
-Nếu dùng connection pool với RLS, tuyệt đối không để tenant context của request trước rò sang request tiếp theo. Thiết lập context trong transaction, dùng cơ chế local theo transaction nếu phù hợp, và kiểm thử tái sử dụng connection. RLS cấu hình sai hoặc role ứng dụng có quyền bypass policy có thể tạo cảm giác an toàn giả.
+When using connection pools with RLS, never let a previous request's tenant context leak into the next request. Set context within a transaction, use transaction-local settings where appropriate, and test connection reuse. Misconfigured RLS or an application role with policy-bypass privileges can create a false sense of security.
 
-## 5. Kiểm tra quan hệ ở mọi loại endpoint
+## 5. Checking Relationships Across All Endpoint Types
 
-Authorization phải nhất quán giữa endpoint đọc một đối tượng và endpoint truy cập cùng đối tượng qua một đường khác.
+Authorization must be consistent between an endpoint reading a single object and endpoints accessing the same object via another path.
 
-### 5.1. Collection và pagination
+### 5.1. Collections and Pagination
 
-Endpoint `GET /projects` phải lọc tenant và quan hệ truy cập trước khi phân trang. Không tải tất cả project rồi lọc trong bộ nhớ, vì cách đó vừa tốn tài nguyên vừa có thể làm rò rỉ số lượng, thứ tự hoặc metadata.
+The `GET /projects` endpoint must filter by tenant and access relationships before pagination. Do not load all projects and filter in memory, as that wastes resources and can leak counts, ordering, or metadata.
 
 ```sql
 SELECT p.id, p.name, p.updated_at
@@ -251,13 +251,13 @@ ORDER BY p.updated_at DESC, p.id DESC
 LIMIT :page_size;
 ```
 
-Cursor pagination cần ràng buộc cursor với query, tenant và bộ lọc quyền. Nếu client dùng cursor được tạo trong tenant A cho request tenant B, server phải từ chối hoặc tạo kết quả đúng theo context B; không để cursor bỏ qua tenant predicate.
+Cursor pagination must bind the cursor to the query, tenant, and permission filters. If a client uses a cursor created in tenant A for a tenant B request, the server must reject it or generate results scoped strictly to context B; never let a cursor bypass the tenant predicate.
 
-### 5.2. Tài nguyên lồng nhau
+### 5.2. Nested Resources
 
-Với route như `GET /projects/{projectId}/tasks/{taskId}`, không được chỉ kiểm tra task ID. Phải xác minh task thuộc project được chỉ định, project thuộc tenant hiện tại và caller có quyền trên project/task theo policy.
+With a route like `GET /projects/{projectId}/tasks/{taskId}`, never check only the task ID. Verify that the task belongs to the specified project, the project belongs to the current tenant, and the caller has permission on the project/task per policy.
 
-Truy vấn nên thể hiện đầy đủ quan hệ cha-con:
+Queries should fully express the parent-child relationship:
 
 ```sql
 SELECT t.id, t.title, t.status
@@ -270,35 +270,35 @@ WHERE t.id = :task_id
   AND p.tenant_id = :tenant_id;
 ```
 
-Nếu endpoint nhận cả `projectId` và `taskId`, phải xác minh chúng có quan hệ thật. Không tin việc client gửi một cặp ID hợp lệ về cú pháp.
+If an endpoint accepts both `projectId` and `taskId`, verify that a real relationship exists between them. Do not trust that the client sent a syntactically valid pair of IDs.
 
-### 5.3. Bulk operations và export
+### 5.3. Bulk Operations and Exports
 
-Với request chứa danh sách ID, cần xác minh quyền trên từng đối tượng. Một cách xử lý là truy vấn tập đối tượng theo tenant và policy, sau đó so sánh tập ID được phép với tập ID yêu cầu. Nếu một phần tử không được phép, contract phải nói rõ thao tác all-or-nothing hay cho phép kết quả từng phần.
+For requests containing a list of IDs, verify permissions on each object. One approach is querying the set of objects scoped by tenant and policy, then comparing the permitted ID set against the requested ID set. If any element is unauthorized, the contract must clearly state whether the operation is all-or-nothing or allows partial results.
 
-Không âm thầm bỏ qua ID trái phép nếu client có thể hiểu nhầm rằng mọi thao tác đã thành công. Với thao tác nhạy cảm như xóa hàng loạt hoặc chuyển quyền sở hữu, all-or-nothing trong transaction thường dễ kiểm soát hơn. Nếu nghiệp vụ cho phép partial success, response cần liệt kê kết quả từng phần tử mà không tiết lộ dữ liệu ngoài tenant.
+Do not silently skip unauthorized IDs if the client might mistakenly assume every operation succeeded. For sensitive operations like bulk delete or ownership transfer, all-or-nothing within a transaction is usually easier to control. If business rules allow partial success, the response must list per-item outcomes without exposing cross-tenant data.
 
-Export cũng là một endpoint đọc dữ liệu. Phải áp dụng cùng policy như màn hình danh sách, bao gồm tenant, membership, ownership, trường được phép xuất và giới hạn số bản ghi. Không tạo một đường export nội bộ bỏ qua authorization chỉ vì nó chạy bất đồng bộ.
+Export is also a data-read endpoint. Apply the same policy as list screens, including tenant, membership, ownership, exportable fields, and record limits. Never create an internal export path that skips authorization merely because it runs asynchronously.
 
-### 5.4. Tìm kiếm và bộ lọc
+### 5.4. Search and Filters
 
-Search index, analytics store và reporting database cũng chứa dữ liệu cần được giới hạn theo tenant. Áp dụng tenant filter ở phía server trước khi trả kết quả. Không cho client truyền một filter tenant tùy ý rồi tin rằng search engine đã áp dụng đúng.
+Search indexes, analytics stores, and reporting databases also hold data that must be scoped by tenant. Apply tenant filters on the server side before returning results. Never let clients pass an arbitrary tenant filter and assume the search engine enforced it properly.
 
-Khi tìm kiếm trả về snippet, count, facet hoặc gợi ý autocomplete, các metadata này cũng có thể làm lộ tên tài liệu hoặc sự tồn tại của đối tượng ngoài phạm vi. Mọi dạng kết quả cần tuân thủ cùng ranh giới truy cập.
+When search returns snippets, counts, facets, or autocomplete suggestions, this metadata can also reveal document titles or the existence of out-of-scope objects. All result types must respect the same access boundaries.
 
-## 6. Cập nhật quyền an toàn trong môi trường đồng thời
+## 6. Updating Permissions Safely Under Concurrency
 
-Một kiểm tra quyền đúng tại thời điểm đầu request có thể trở nên lỗi thời trước khi thao tác ghi hoàn tất. Ví dụ, user bị gỡ khỏi workspace sau khi service kiểm tra membership nhưng trước khi cập nhật project.
+A permission check that was valid at the start of a request can become stale before the write operation completes. For example, a user is removed from a workspace after the service checks membership but before updating the project.
 
-Để giảm rủi ro này:
+To reduce this risk:
 
-- Đặt kiểm tra quan hệ và thao tác ghi trong cùng transaction khi dữ liệu quyền và dữ liệu nghiệp vụ cùng database.
-- Dùng optimistic locking hoặc version để phát hiện đối tượng thay đổi đồng thời.
-- Với quyền được quản lý ở service khác, xác định semantics nhất quán: quyền được chốt tại thời điểm bắt đầu, tại thời điểm commit hay theo lease có thời hạn.
-- Khi thu hồi quyền có tác động lớn, cân nhắc version hóa policy hoặc membership để request/tác vụ cũ không tiếp tục dùng quyết định đã lỗi thời.
-- Không thực hiện side effect bên ngoài trước khi transaction và các điều kiện quyền được xác nhận; dùng outbox hoặc cơ chế phối hợp phù hợp nếu cần phát event sau commit.
+- Put relationship checks and write operations in the same transaction when permission data and business data share the same database.
+- Use optimistic locking or versioning to detect concurrent object modifications.
+- When permissions are managed in another service, define clear consistency semantics: permissions locked at start time, at commit time, or via time-limited leases.
+- When revoking high-impact permissions, consider versioning policies or memberships so stale requests/jobs cannot keep using outdated decisions.
+- Do not perform external side effects before the transaction and permission checks are confirmed; use an outbox or suitable coordination mechanism if emitting post-commit events.
 
-Ví dụ, cập nhật project có thể dùng điều kiện phiên bản:
+For example, updating a project can include a version condition:
 
 ```sql
 UPDATE projects p
@@ -318,62 +318,62 @@ WHERE p.id = :project_id
   );
 ```
 
-Nếu không có dòng nào được cập nhật, ứng dụng cần phân loại theo contract: không tìm thấy/không có quyền hay xung đột phiên bản. Không truy vấn lại bằng ID toàn cục rồi trả chi tiết để phân biệt các trường hợp nếu điều đó làm lộ tài nguyên.
+If zero rows are updated, the application must classify the outcome according to contract: not found/unauthorized versus version conflict. Never re-query by global ID and return details distinguishing the cases if doing so leaks resources.
 
-## 7. Giữ tenant boundary qua cache, file và tác vụ nền
+## 7. Preserving Tenant Boundaries Across Caches, Files, and Background Jobs
 
-Tenant isolation không kết thúc ở database chính. Dữ liệu thường đi qua cache, object storage, queue, search index, hệ thống báo cáo và log. Mỗi nơi đều có thể trở thành đường vòng vượt authorization.
+Tenant isolation does not stop at the primary database. Data flows through caches, object storage, queues, search indexes, reporting systems, and logs. Any of these can become an authorization bypass path.
 
-### 7.1. Cache
+### 7.1. Caches
 
-Cache key phải bao gồm mọi yếu tố ảnh hưởng đến kết quả và quyền truy cập. Ví dụ, key chỉ là `project:prj_123` có thể khiến response đã tạo cho tenant A được trả cho request tenant B nếu ID không toàn cục hoặc cache không kiểm tra context.
+Cache keys must include every factor affecting the result and access rights. For example, a key of just `project:prj_123` can cause a response built for tenant A to be served to a tenant B request if IDs are not globally unique or the cache does not check context.
 
-Có thể dùng cấu trúc như:
+A structure such as the following can be used:
 
 ```text
 tenant:{tenantId}:project:{projectId}:principal:{principalId}:policy:{policyVersion}
 ```
 
-Không nhất thiết mọi cache đều phải chứa `principalId`; điều đó phụ thuộc dữ liệu cache là bản ghi dùng chung trong tenant hay response đã lọc theo quyền. Nhưng key và logic invalidation phải phản ánh chính xác phạm vi dữ liệu. Khi membership hoặc share bị thu hồi, cache chứa kết quả quyền cũ cần hết hạn hoặc bị vô hiệu hóa.
+Not every cache must contain `principalId`; that depends on whether the cached entry is a shared record within a tenant or a permission-filtered response. However, keys and invalidation logic must accurately reflect data scope. When membership or sharing is revoked, cached entries holding stale permission results must expire or be invalidated.
 
-### 7.2. Object storage và signed URL
+### 7.2. Object Storage and Signed URLs
 
-Đường dẫn file nên có namespace tenant hoặc định danh opaque do server quản lý. Không cho client tự quyết định bucket/key đích. Trước khi cấp signed URL, server phải xác minh caller được đọc hoặc ghi đúng object trong tenant hiện tại.
+File paths should have a tenant namespace or server-managed opaque identifiers. Never let clients dictate the target bucket/key. Before issuing a signed URL, the server must verify the caller can read or write that exact object within the current tenant.
 
-Signed URL là bearer capability: bất kỳ ai có URL còn hiệu lực đều có thể sử dụng theo quyền mà URL cấp. Vì vậy, đặt thời hạn ngắn phù hợp, giới hạn method và object, tránh ghi URL vào log công khai, và thu hồi hoặc thay thế khi nghiệp vụ yêu cầu. Một signed URL không nên cho phép liệt kê bucket hoặc truy cập object lân cận.
+Signed URLs are bearer capabilities: anyone holding a valid URL can use it with the permissions the URL grants. Therefore, set an appropriately short lifetime, restrict HTTP method and object, avoid logging URLs in public logs, and revoke or rotate them when required. A signed URL must never permit listing a bucket or accessing neighboring objects.
 
-### 7.3. Queue và background job
+### 7.3. Queues and Background Jobs
 
-Message hoặc job cần mang theo tenant ID, actor/service identity, resource ID và mục đích xử lý ở mức cần thiết. Consumer phải xác minh message đến từ producer tin cậy và truy vấn lại tài nguyên trong tenant scope. Không coi `tenantId` trong message là đáng tin chỉ vì message nằm trong queue nội bộ.
+Messages or jobs should carry the tenant ID, actor/service identity, resource ID, and processing purpose as needed. Consumers must verify that the message came from a trusted producer and re-query resources within the tenant scope. Never trust `tenantId` in a message merely because the message arrived via an internal queue.
 
-Với job được tạo từ request người dùng, quyết định quyền cần có semantics rõ: job được phép hoàn thành theo quyền đã chốt lúc enqueue, hay phải kiểm tra lại quyền khi thực thi? Với thao tác nhạy cảm và job chạy lâu, kiểm tra lại membership, ownership và trạng thái đối tượng thường cần thiết. Nếu nghiệp vụ phải giữ quyền đã cấp tại thời điểm enqueue, lưu một authorization grant có thời hạn và phạm vi rõ ràng, không chỉ lưu một role string.
+For jobs triggered by user requests, permission decisions need clear semantics: is the job allowed to complete under the permissions frozen at enqueue time, or must permissions be re-checked at execution time? For sensitive operations and long-running jobs, re-verifying membership, ownership, and object state is usually necessary. If business rules require preserving permissions granted at enqueue time, store a scoped, time-limited authorization grant rather than just a role string.
 
-### 7.4. Search, analytics và log
+### 7.4. Search, Analytics, and Logs
 
-Index document cần có tenant key được gán từ dữ liệu server và được bảo vệ khỏi việc client ghi đè. Search query phải thêm tenant filter và policy filter. Pipeline analytics và export cần giữ tenant context qua mọi bước transform.
+Indexed documents must carry a tenant key assigned from server data and protected against client tampering. Search queries must enforce tenant filters and policy filters. Analytics and export pipelines must preserve tenant context across every transformation step.
 
-Log không nên chứa toàn bộ payload hoặc dữ liệu tenant nhạy cảm. Nếu cần correlation để điều tra, ghi tenant ID, actor ID, resource ID và kết quả policy ở mức tối thiểu; bảo vệ quyền truy cập log để người dùng tenant này không thể xem sự kiện của tenant khác.
+Logs should avoid full payloads or sensitive tenant data. When correlation is needed for investigation, log tenant ID, actor ID, resource ID, and policy decision at a minimal level; restrict log access so users of one tenant cannot view events from another tenant.
 
-## 8. Truy cập đặc quyền và luồng cross-tenant
+## 8. Privileged Access and Cross-Tenant Flows
 
-Một số nghiệp vụ hợp lệ cần truy cập nhiều tenant: nhân viên hỗ trợ xử lý ticket, nền tảng tổng hợp số liệu, migration dữ liệu hoặc đối tác thực hiện đối soát. Đây là quyền đặc biệt và cần được thiết kế như một policy riêng.
+Some legitimate business operations require accessing multiple tenants: support agents handling tickets, platform-wide metric aggregation, data migrations, or partner reconciliation. These are privileged capabilities and must be designed as explicit policies.
 
-Không tạo một cờ chung như `isAdmin=true` để bỏ qua mọi tenant check. Hãy xác định:
+Never create a generic flag such as `isAdmin=true` to bypass all tenant checks. Instead, define:
 
-- Principal/service nào được phép cross-tenant và vì mục đích nào.
-- Loại đối tượng, hành động và tenant nào nằm trong phạm vi.
-- Có cần ticket hỗ trợ, phê duyệt, thời hạn hoặc lý do truy cập không.
-- Có cần xác nhận bổ sung (step-up authentication) cho dữ liệu nhạy cảm không.
-- Sự kiện nào phải được audit và ai có quyền xem audit đó.
-- Cách thu hồi quyền đặc biệt và cách phát hiện truy cập bất thường.
+- Which principals/services are permitted cross-tenant access and for what purpose.
+- Which object types, actions, and tenants are in scope.
+- Whether a support ticket, approval, expiration, or access reason is required.
+- Whether step-up authentication is required for sensitive data.
+- Which events must be audited and who may view those audit logs.
+- How privileged access is revoked and how anomalous access is detected.
 
-Ví dụ, nhân viên hỗ trợ có thể được cấp quyền `support:read-ticket` trong tenant được chỉ định cho một ticket cụ thể, có thời hạn và ghi lý do. Quyền này không tự động cho phép đọc mọi project, hồ sơ hoặc file trong tenant đó.
+For example, a support agent may be granted `support:read-ticket` in an assigned tenant for a specific ticket, with an expiration time and a recorded reason. This grant does not automatically permit reading every project, profile, or file in that tenant.
 
-Với service-to-service, danh tính service cần được xác thực riêng và quyền cần giới hạn theo workload, tenant và operation. Không truyền access token của người dùng sang service khác một cách vô điều kiện. Nếu cần delegation, dùng cơ chế token exchange hoặc grant có audience, scope và subject rõ ràng; service nhận phải xác minh các thuộc tính đó.
+For service-to-service calls, service identities must be authenticated independently and permissions scoped by workload, tenant, and operation. Do not unconditionally forward user access tokens to other services. When delegation is needed, use token exchange or explicit grants with clear audience, scope, and subject; receiving services must verify those attributes.
 
-## 9. Ví dụ triển khai trong Java/Spring
+## 9. Implementation Example in Java/Spring
 
-Ví dụ dưới đây minh họa cách truyền tenant context đã xác minh vào service và giới hạn truy vấn ở repository. Các kiểu `CurrentPrincipal`, `TenantMembershipService` và `ProjectRepository` là kiểu minh họa; ứng dụng thực tế cần tích hợp với cơ chế xác thực và policy hiện có.
+The example below illustrates passing a verified tenant context into a service and scoping queries at the repository. Types such as `CurrentPrincipal`, `TenantMembershipService`, and `ProjectRepository` are illustrative; real applications must integrate with existing authentication and policy mechanisms.
 
 ```java
 public record TenantContext(
@@ -383,7 +383,7 @@ public record TenantContext(
 ) {}
 ```
 
-Tenant context chỉ được tạo sau khi xác minh membership:
+The tenant context is created only after verifying membership:
 
 ```java
 @Service
@@ -408,7 +408,7 @@ public class TenantContextResolver {
 }
 ```
 
-Repository nhận tenant và principal làm tham số bắt buộc:
+The repository requires tenant and principal as mandatory parameters:
 
 ```java
 public interface ProjectRepository extends JpaRepository<Project, UUID> {
@@ -438,7 +438,7 @@ public interface ProjectRepository extends JpaRepository<Project, UUID> {
 }
 ```
 
-Service thực thi quyền và nghiệp vụ trong transaction:
+The service enforces permissions and business logic inside a transaction:
 
 ```java
 @Service
@@ -462,88 +462,88 @@ public class ProjectService {
 }
 ```
 
-Điểm quan trọng là repository method biểu đạt rõ tenant và quan hệ đọc; service không gọi `findById(projectId)` rồi hy vọng mọi caller nhớ kiểm tra quyền. Trong ứng dụng thực tế, cần bổ sung quyền chức năng, quyền thuộc tính, trạng thái membership, phân loại dữ liệu và response filtering theo policy. `@PreAuthorize` có thể là lớp kiểm tra bổ sung cho quyền chức năng, nhưng không tự thay thế tenant-scoped query.
+The key point is that the repository method explicitly expresses tenant and read relationship; the service does not call `findById(projectId)` and hope every caller remembers to check permissions. In production applications, add function permissions, property permissions, membership status, data classification, and response filtering per policy. `@PreAuthorize` can serve as an additional check for function permissions, but does not replace tenant-scoped queries.
 
-Nếu controller nhận tenant ID từ path hoặc header, controller chuyển giá trị đó qua `TenantContextResolver`; không truyền trực tiếp thành tham số tin cậy cho repository. Các API nội bộ cũng cần tuân theo quy tắc tương tự.
+If a controller receives a tenant ID from a path or header, it passes that value through `TenantContextResolver`; never pass it directly as a trusted parameter to the repository. Internal APIs must follow the same rule.
 
-## 10. Kiểm thử tenant isolation và ownership
+## 10. Testing Tenant Isolation and Ownership
 
-Kiểm thử object authorization cần tạo ít nhất hai tenant độc lập và nhiều principal với quan hệ khác nhau. Chỉ kiểm thử user có quyền truy cập tài nguyên của chính mình sẽ không phát hiện lỗi cross-tenant.
+Testing object authorization requires creating at least two independent tenants and multiple principals with distinct relationships. Testing only that a user can access their own resources will not catch cross-tenant flaws.
 
-Một bộ dữ liệu mẫu:
+A sample test dataset:
 
-| Principal | Tenant membership | Quan hệ với project A | Quan hệ với project B |
+| Principal | Tenant Membership | Relationship to Project A | Relationship to Project B |
 |---|---|---|---|
-| Alice | Tenant A: active | Owner | Không có |
-| Bob | Tenant A: active | Collaborator chỉ đọc | Không có |
-| Carol | Tenant A: revoked | Owner cũ | Không có |
-| Dan | Tenant B: active | Không có | Owner |
-| Eve | Tenant A và B: active | Viewer | Editor |
+| Alice | Tenant A: active | Owner | None |
+| Bob | Tenant A: active | Read-only collaborator | None |
+| Carol | Tenant A: revoked | Former owner | None |
+| Dan | Tenant B: active | None | Owner |
+| Eve | Tenants A and B: active | Viewer | Editor |
 
-Với dữ liệu này, kiểm tra các trường hợp:
+With this dataset, verify the following cases:
 
-1. Alice đọc và cập nhật project A theo quyền owner.
-2. Bob đọc project A nhưng không được cập nhật hoặc xóa nếu chỉ có quyền đọc.
-3. Carol bị từ chối sau khi membership bị thu hồi, kể cả khi còn giữ ID hoặc token cũ theo chính sách thu hồi.
-4. Dan không thể đọc project A bằng cách đổi ID hoặc tenant trong URL, header hay query.
-5. Eve truy cập project A và B theo quyền riêng của từng tenant; membership ở tenant B không mở rộng quyền ở tenant A.
-6. Một user trong tenant A không thể dùng task ID của tenant B qua endpoint lồng nhau.
-7. Collection, pagination, search, count, autocomplete và export không chứa dữ liệu ngoài phạm vi.
-8. Bulk update/delete từ chối ID không được phép theo semantics all-or-nothing hoặc partial success đã công bố.
-9. Cache không trả response của tenant hoặc principal khác; thu hồi share làm mất hiệu lực cache theo policy.
-10. Signed URL chỉ truy cập đúng object, đúng method và trong thời hạn được cấp.
-11. Background job không tiếp tục thao tác ngoài phạm vi khi membership hoặc quyền đã bị thu hồi theo semantics đã chọn.
-12. Cross-tenant support access yêu cầu grant đặc biệt, có phạm vi và audit đúng.
+1. Alice reads and updates project A with owner permissions.
+2. Bob reads project A but cannot update or delete if he only has read permission.
+3. Carol is denied after membership revocation, even if she retains the ID or an old token according to revocation policy.
+4. Dan cannot read project A by tampering with the ID or tenant in the URL, header, or query.
+5. Eve accesses projects A and B according to her separate permissions in each tenant; membership in tenant B does not expand permissions in tenant A.
+6. A user in tenant A cannot use a task ID from tenant B via a nested endpoint.
+7. Collections, pagination, search, counts, autocomplete, and exports contain no out-of-scope data.
+8. Bulk updates/deletes reject unauthorized IDs according to the documented all-or-nothing or partial-success semantics.
+9. Caches do not return responses belonging to another tenant or principal; revoking a share invalidates caches per policy.
+10. Signed URLs access only the intended object, method, and within the granted lifetime.
+11. Background jobs do not continue out-of-scope operations when membership or permissions are revoked according to chosen semantics.
+12. Cross-tenant support access requires a special grant, is properly scoped, and is audited correctly.
 
-### 10.1. Kiểm thử âm cần kiểm tra tác động phụ
+### 10.1. Negative Testing Must Verify Side Effects
 
-Với request bị từ chối, xác minh không có dữ liệu bị đọc hoặc ghi ngoài phạm vi, không phát event, không tạo file, không gửi email và không gọi service ngoài. Một response `403` hoặc `404` không chứng minh mọi side effect đã bị ngăn.
+For denied requests, verify that no out-of-scope data is read or written, no events are emitted, no files are created, no emails are sent, and no external services are called. A `403` or `404` response alone does not prove all side effects were prevented.
 
-Thử cả các biến thể ID:
+Test ID variations as well:
 
-- ID hợp lệ của tenant khác.
-- ID không tồn tại.
-- ID của đối tượng đã bị xóa hoặc chuyển tenant.
-- ID của đối tượng con nhưng parent ID không khớp.
-- Danh sách ID trộn lẫn giữa tenant được phép và tenant khác.
-- ID có cùng giá trị ở hai tenant nếu hệ thống dùng khóa định danh theo tenant.
+- Valid ID from another tenant.
+- Non-existent ID.
+- ID of a deleted or tenant-migrated object.
+- Child object ID with a mismatched parent ID.
+- Mixed list of IDs from allowed and disallowed tenants.
+- Identical ID values across two tenants if the system uses tenant-scoped keys.
 
-Kiểm tra cả đường truy cập trực tiếp và đường gián tiếp như nested endpoint, export, download, websocket, GraphQL resolver, webhook callback và job status. Authorization chỉ có hiệu lực nếu mọi đường truy cập cùng tuân thủ policy.
+Test both direct paths and indirect paths such as nested endpoints, exports, downloads, WebSockets, GraphQL resolvers, webhook callbacks, and job status endpoints. Authorization is only effective if every access path obeys the policy.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Tin `tenantId` do client gửi | Caller tự chuyển sang tenant khác | Xác minh membership và tạo tenant context phía server |
-| Chỉ kiểm tra role | User cùng role đọc dữ liệu của nhau | Kết hợp tenant, ownership và relationship |
-| Chỉ kiểm tra owner ID | Bỏ qua tenant boundary hoặc membership đã thu hồi | Kiểm tra tenant và trạng thái quan hệ trong policy |
-| Tìm bằng ID toàn cục rồi kiểm tra ở controller | Một endpoint khác có thể quên kiểm tra | Tenant-scope ngay trong repository/query |
-| Chỉ lọc endpoint detail | List, search hoặc export vẫn lộ dữ liệu | Dùng cùng policy cho mọi hình thức truy cập |
-| Chỉ lọc database chính | Cache, file, queue hoặc search index rò dữ liệu | Mang tenant context qua mọi data store và pipeline |
-| Dùng `created_by` thay `owner_id` | Quyền tồn tại sai sau khi chuyển giao | Phân biệt creator, owner và tenant |
-| Quyền admin bỏ qua mọi kiểm tra | Tạo đường truy cập cross-tenant không giới hạn | Grant đặc biệt có scope, thời hạn và audit |
-| Không xử lý thu hồi membership | Token hoặc cache cũ tiếp tục truy cập | Version, expiry, revalidation và invalidation |
-| Chỉ kiểm thử happy path | Không phát hiện IDOR/BOLA | Kiểm thử ma trận nhiều tenant và nhiều quan hệ |
+| Trusting client-sent `tenantId` | Callers switch themselves to another tenant | Verify membership and build tenant context server-side |
+| Checking roles only | Users with the same role read each other's data | Combine tenant, ownership, and relationships |
+| Checking owner ID only | Bypasses tenant boundaries or revoked memberships | Check tenant and relationship status in policy |
+| Looking up by global ID and checking in controller | Another endpoint may forget the check | Enforce tenant scoping directly in repositories/queries |
+| Filtering only the detail endpoint | Lists, search, or exports still leak data | Use the same policy across all access forms |
+| Filtering only the primary database | Caches, files, queues, or search indexes leak data | Propagate tenant context through every data store and pipeline |
+| Using `created_by` instead of `owner_id` | Permissions persist wrongly after transfer | Separate creator, owner, and tenant |
+| Admin permission bypasses all checks | Creates unrestricted cross-tenant access paths | Use special grants with scope, expiration, and audit |
+| Ignoring membership revocation | Stale tokens or caches keep granting access | Use versioning, short expiry, revalidation, and invalidation |
+| Testing only the happy path | Fails to catch IDOR/BOLA | Test multi-tenant, multi-relationship matrices |
 
-## 12. Checklist review trước khi phát hành
+## 12. Pre-Release Review Checklist
 
-- [ ] Mỗi đối tượng có tenant hoặc phạm vi sở hữu được xác định rõ.
-- [ ] Creator, owner, tenant owner và collaborator có semantics riêng.
-- [ ] Tenant được chọn từ request đã được xác minh với membership còn hiệu lực.
-- [ ] Tenant context được tạo phía server từ principal đã xác thực.
-- [ ] Mọi truy vấn detail, list, update và delete đều có tenant scope.
-- [ ] Quyền đối tượng được kiểm tra theo ownership, membership hoặc share relationship.
-- [ ] Route lồng nhau xác minh quan hệ giữa object con và object cha.
-- [ ] Bulk, search, pagination, count và export tuân thủ cùng policy.
-- [ ] Database constraint ngăn quan hệ cha-con lệch tenant khi phù hợp.
-- [ ] Cache key và invalidation phản ánh tenant và phạm vi quyền.
-- [ ] File storage, signed URL, queue, background job và search index giữ tenant boundary.
-- [ ] Thu hồi membership/share có hiệu lực theo semantics đã công bố.
-- [ ] Cross-tenant access có grant đặc biệt, phạm vi, thời hạn và audit.
-- [ ] Kiểm thử có ít nhất hai tenant và principal với quan hệ khác nhau.
-- [ ] Request bị từ chối không tạo side effect hoặc làm lộ metadata ngoài phạm vi.
-- [ ] Log và metric hỗ trợ điều tra mà không làm lộ dữ liệu nhạy cảm.
+- [ ] Every object has a clearly defined tenant or ownership scope.
+- [ ] Creator, owner, tenant owner, and collaborator have distinct semantics.
+- [ ] A tenant selected from a request is verified against active membership.
+- [ ] Tenant context is constructed server-side from the authenticated principal.
+- [ ] All detail, list, update, and delete queries are tenant-scoped.
+- [ ] Object permissions are verified by ownership, membership, or share relationship.
+- [ ] Nested routes verify the relationship between child object and parent object.
+- [ ] Bulk operations, search, pagination, counts, and exports adhere to the same policy.
+- [ ] Database constraints prevent cross-tenant parent-child relationships where appropriate.
+- [ ] Cache keys and invalidation reflect tenant and permission scope.
+- [ ] File storage, signed URLs, queues, background jobs, and search indexes preserve tenant boundaries.
+- [ ] Membership/share revocation takes effect according to documented semantics.
+- [ ] Cross-tenant access uses special grants with scope, expiration, and auditing.
+- [ ] Tests include at least two tenants and principals with different relationships.
+- [ ] Denied requests cause no side effects and disclose no out-of-scope metadata.
+- [ ] Logs and metrics support investigation without exposing sensitive data.
 
-## Kết luận
+## Conclusion
 
-Tenant boundary xác định phạm vi dữ liệu mà một tổ chức được phép tiếp cận; ownership và các quan hệ chia sẻ xác định principal nào được thao tác trên từng đối tượng trong phạm vi đó. API an toàn cần xác minh membership, tenant, relationship và action permission ở phía server, đồng thời áp dụng cùng chính sách cho mọi đường đọc/ghi và mọi nơi dữ liệu được lưu hoặc xử lý. Khi tenant context được tin cậy, truy vấn luôn có scope, quan hệ dữ liệu được bảo vệ và kiểm thử bao phủ truy cập chéo tenant, nguy cơ BOLA/IDOR sẽ giảm đáng kể.
+The tenant boundary defines the data scope an organization may access; ownership and sharing relationships determine which principal may act on each object within that scope. A secure API must verify membership, tenant, relationships, and action permissions on the server, while applying the same policy across every read/write path and every place where data is stored or processed. When tenant context is trusted, queries are always scoped, data relationships are protected, and tests cover cross-tenant access, the risk of BOLA/IDOR drops substantially.

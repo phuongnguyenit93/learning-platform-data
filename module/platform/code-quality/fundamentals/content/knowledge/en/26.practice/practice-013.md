@@ -1,44 +1,44 @@
-# Đề xuất cổng chất lượng phù hợp cho một mô-đun Java
+# Proposing Appropriate Quality Gates for a Java Module
 
-Một nhóm đang chuẩn bị phát hành phiên bản mới của mô-đun tính giá đơn hàng. Mô-đun có unit test, integration test, phân tích tĩnh và kiểm tra bảo mật, nhưng mọi kiểm tra hiện được chạy theo một chuỗi dài. Một lỗi format đơn giản chỉ được phát hiện sau khi toàn bộ end-to-end test hoàn tất. Trong một lần khác, thay đổi migration database chỉ chạy unit test rồi được merge dù chưa kiểm chứng trên database thật.
+A team is preparing to release a new version of an order-pricing module. The module already has unit tests, integration tests, static analysis, and security checks, yet everything currently runs sequentially in one long chain. A simple formatting mistake is detected only after the entire end-to-end suite finishes. Another time, a database migration change passes unit tests and gets merged without ever running against a real database.
 
-Bài thực hành này yêu cầu bạn thiết kế **các cổng chất lượng (quality gates) phù hợp cho một mô-đun Java**, sắp xếp phản hồi từ kiểm tra nhanh đến kiểm tra tốn kém, xác định bước nào chặn merge hoặc release, và giải thích cách xử lý các trường hợp lỗi, bị bỏ qua hoặc chưa chạy.
+This practice exercise asks you to design **appropriate quality gates for a Java module**, order feedback from fast checks to expensive ones, define which steps block merge or release, and specify how to handle failures, skipped steps, and unexecuted checks.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã được xem xét qua độ tin cậy, khả năng hiểu và khả năng thay đổi. Quality gate giúp biến những kỳ vọng đó thành điều kiện có thể kiểm tra. Một pipeline tốt không phải là pipeline có nhiều job nhất; nó là pipeline tạo đủ bằng chứng cho rủi ro của thay đổi, phản hồi kịp thời và thể hiện trung thực điều gì đã được kiểm chứng.
+In the **CODE_QUALITY_FUNDAMENTALS** module, code quality is examined through reliability, understandability, and modifiability. Quality gates turn those expectations into verifiable conditions. A good pipeline is not the one with the most jobs; it is the one that produces sufficient evidence for a change's risk, delivers timely feedback, and reports honestly what was actually verified.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài tập, bạn cần có khả năng:
+After this exercise, you should be able to:
 
-1. Đọc bối cảnh mô-đun Java và xác định các rủi ro chất lượng quan trọng.
-2. Phân biệt kiểm tra nhanh, kiểm tra cần build artifact và kiểm tra cần môi trường tích hợp.
-3. Sắp xếp gate theo chi phí, dependency và khả năng phát hiện lỗi sớm.
-4. Phân loại gate thành **blocking**, **advisory** hoặc **conditional**.
-5. Chọn gate phù hợp cho local, pull request, merge vào nhánh chính, release và lịch chạy định kỳ.
-6. Thiết kế cách chạy song song mà không làm quá tải runner hoặc môi trường dùng chung.
-7. Xử lý rõ trạng thái **PASSED**, **FAILED**, **SKIPPED** và **NOT RUN**.
-8. Giải thích ngoại lệ, false positive, flaky test và cách theo dõi chúng.
-9. Trình bày quyết định bằng ma trận gate, dependency graph và tiêu chí chấp nhận.
+1. Read a Java module's context and pinpoint critical quality risks.
+2. Distinguish fast checks, artifact-dependent checks, and integration-environment checks.
+3. Order gates by cost, dependencies, and early defect detection.
+4. Classify gates as **blocking**, **advisory**, or **conditional**.
+5. Choose gates appropriate for local development, pull requests, main/merge queues, release candidates, and scheduled runs.
+6. Design parallel execution without overloading runners or shared environments.
+7. Handle **PASSED**, **FAILED**, **SKIPPED**, and **NOT RUN** statuses clearly.
+8. Explain waivers, false positives, flaky tests, and how to track them.
+9. Present decisions using a gate matrix, dependency graph, and acceptance criteria.
 
-Bạn không cần thiết kế một hệ thống CI cho mọi loại sản phẩm. Hãy tập trung vào mô-đun được mô tả và giải thích vì sao mỗi gate có mặt.
+You do not need to design a CI platform for every product type. Focus strictly on the described module and justify why each gate exists.
 
-## 2. Bối cảnh mô-đun cần thiết kế gate
+## 2. Context of the Module Requiring Gate Design
 
-Bạn tham gia nhóm phát triển mô-đun Java có tên **order-pricing**. Mô-đun tính tổng tiền đơn hàng trước khi checkout xác nhận đơn.
+You join the team building a Java module named **order-pricing**. The module computes order totals before checkout confirms an order.
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
-| Ngôn ngữ/runtime | Java 17 |
+| Language / runtime | Java 17 |
 | Build | Gradle |
-| Kiểu mô-đun | Library nghiệp vụ được ứng dụng checkout sử dụng |
-| API chính | Tính phí tiêu chuẩn, phụ phí giao nhanh, phụ phí vùng xa và giảm giá |
-| Phụ thuộc | PostgreSQL qua repository adapter; message publisher để phát sự kiện giá đã xác nhận |
-| Consumer | Checkout API và một batch repricing worker |
-| Dữ liệu nhạy cảm | Giá, mã khách hàng, mã khuyến mãi; không lưu thông tin thẻ trong mô-đun |
-| Tần suất thay đổi | Nhiều PR nhỏ mỗi ngày; release theo lịch |
-| Rủi ro chính | Tính sai tiền, áp dụng giảm giá sai điều kiện, cập nhật trạng thái không nhất quán, gửi event trùng |
+| Module type | Business library consumed by the checkout application |
+| Main API | Standard shipping fee, expedited surcharge, remote-area surcharge, and discounts |
+| Dependencies | PostgreSQL via repository adapter; message publisher emitting price-confirmed events |
+| Consumers | Checkout API and a batch repricing worker |
+| Sensitive data | Prices, customer IDs, promo codes; no payment card data stored in this module |
+| Change frequency | Multiple small PRs daily; scheduled releases |
+| Key risks | Incorrect monetary math, wrong discount eligibility, inconsistent state updates, duplicate events |
 
-Mô-đun có cấu trúc logic như sau:
+The module has the following logical structure:
 
 ~~~mermaid
 flowchart TD
@@ -53,186 +53,186 @@ flowchart TD
     I --> J["Downstream Order Consumer"]
 ~~~
 
-Một thay đổi trong PricingPolicy có thể ảnh hưởng cả checkout trực tiếp và batch repricing. Một thay đổi trong repository hoặc event publisher có thể ảnh hưởng tính nhất quán dữ liệu và xử lý downstream.
+A change to `PricingPolicy` affects both live checkout and batch repricing. A change to the repository or event publisher affects data consistency and downstream processing.
 
-### Hợp đồng nghiệp vụ đang được xác nhận
+### Confirmed Business Contract
 
-Dùng các quy tắc sau làm cơ sở thiết kế test:
+Use these rules when designing tests:
 
-- Giá trị tiền dùng **long theo đơn vị VND nguyên**; không dùng floating point cho phép tính tiền.
-- Tổng tiền hàng và các khoản phí đầu vào không được âm.
-- Giảm giá không được vượt quá tổng tiền đủ điều kiện giảm.
-- Phụ phí giao nhanh và vùng xa được tính độc lập theo chính sách đã cấu hình.
-- Một đơn đã xác nhận không được phát sinh một sự kiện xác nhận thứ hai chỉ vì message bị gửi lại.
-- Nếu lưu đơn thành công nhưng phát sự kiện thất bại, hệ thống phải có cách phục hồi đã được thiết kế, ví dụ transactional outbox.
-- Checkout API và batch worker phải dùng cùng hợp đồng tính giá, nhưng có thể có lịch chạy và workload khác nhau.
+- Monetary values use **`long` in whole VND**; never use floating-point math for money.
+- Input merchandise subtotals and fees must be non-negative.
+- Discounts must never exceed the discount-eligible subtotal.
+- Expedited and remote-area surcharges apply independently per configured policy.
+- A confirmed order must not produce a second confirmation event solely from message redelivery.
+- If saving an order succeeds while publishing the event fails, the system must have a designed recovery mechanism such as a transactional outbox.
+- Checkout API and batch worker must obey the same pricing contract while potentially having different schedules and workloads.
 
-Đây là **bối cảnh giả định cho bài thực hành**. Trong hệ thống thật, người sở hữu nghiệp vụ phải xác nhận ngưỡng, mức phí, chính sách khuyến mãi, mã lỗi và quy tắc sự kiện trước khi biến chúng thành test bắt buộc.
+This is a **hypothetical context for practice**. In a real system, business owners must confirm thresholds, fees, promotion rules, error codes, and event rules before turning them into mandatory tests.
 
-## 3. Năng lực và thời gian hiện tại của pipeline
+## 3. Current Pipeline Capacity and Timings
 
-Nhóm đã đo được thời gian trung vị của các bước trên runner CI tiêu chuẩn. Số liệu minh họa:
+The team measured median durations of checks on standard CI runners. Illustrative figures:
 
-| Kiểm tra | Thời gian trung vị | Phụ thuộc chính |
+| Check | Median Time | Key Dependency |
 | --- | ---: | --- |
-| Formatter và whitespace check | 8 giây | Source checkout |
-| Validate cấu hình và migration syntax | 12 giây | Source checkout |
-| Secret scan trên diff/source | 18 giây | Source checkout |
-| Compile production và test source | 35 giây | Dependency resolution |
-| Unit test | 55 giây | Compile output |
-| Static analysis cần bytecode | 50 giây | Compile output |
-| Dependency/license scan từ lockfile | 25 giây | Manifest/lockfile |
-| Component/integration test với PostgreSQL container | 3 phút 40 giây | Build output và database container |
-| Contract test cho event schema | 1 phút 20 giây | Build output và broker/test harness |
-| End-to-end checkout flow trên môi trường preview | 7 phút | Deploy preview và các service phụ thuộc |
-| Performance smoke test | 5 phút | Build/deploy và workload cố định |
-| Load/resilience suite đầy đủ | 25 phút | Môi trường riêng và dữ liệu đại diện |
+| Formatter and whitespace check | 8 seconds | Source checkout |
+| Config and migration syntax validation | 12 seconds | Source checkout |
+| Secret scan on diff/source | 18 seconds | Source checkout |
+| Compile production and test sources | 35 seconds | Dependency resolution |
+| Unit tests | 55 seconds | Compile output |
+| Bytecode-based static analysis | 50 seconds | Compile output |
+| Dependency/license scan from lockfile | 25 seconds | Manifest/lockfile |
+| Component/integration tests with PostgreSQL container | 3 minutes 40 seconds | Build output and database container |
+| Event schema contract tests | 1 minute 20 seconds | Build output and broker/test harness |
+| End-to-end checkout flow on preview environment | 7 minutes | Preview deploy and dependent services |
+| Performance smoke test | 5 minutes | Build/deploy and fixed workload |
+| Full load/resilience suite | 25 minutes | Dedicated environment and representative data |
 
-Các con số này là **baseline giả định để so sánh quyết định**, không phải ngưỡng bắt buộc cho mọi dự án.
+These durations are **hypothetical baselines for comparing trade-offs**, not mandatory thresholds for all projects.
 
-Nhóm có những giới hạn:
+Team constraints:
 
-- Mỗi pull request nên nhận được **feedback có thể hành động trong khoảng 3 phút** nếu lỗi thuộc các kiểm tra nhanh.
-- Các gate bắt buộc trước merge nên hoàn tất trong **khoảng 10 phút** với PR thông thường, nếu runner và môi trường ổn định.
-- Chỉ có hai môi trường integration dùng chung; chạy quá nhiều job cùng lúc có thể gây tranh chấp database.
-- Load/resilience suite đầy đủ không phù hợp chạy trên mọi commit.
-- Branch protection có thể yêu cầu các job cụ thể phải pass.
-- Một job bị bỏ qua không được hiển thị như thể đã chạy thành công.
+- Every pull request should receive **actionable feedback within roughly 3 minutes** for fast-check failures.
+- Mandatory pre-merge gates should finish within **about 10 minutes** for typical PRs, given healthy runners and environments.
+- Only two shared integration environments exist; running too many concurrent jobs causes database contention.
+- The full load/resilience suite cannot run on every commit.
+- Branch protection can require specific jobs to pass.
+- A skipped job must never appear as though it passed.
 
-Bạn cần cân bằng tốc độ phản hồi với bằng chứng cần thiết cho tính đúng đắn, bảo mật và khả năng vận hành.
+Balance feedback speed against the evidence needed for correctness, security, and operability.
 
-## 4. Các thay đổi mẫu cần xem xét
+## 4. Sample Changes to Consider
 
-Hãy dùng bốn loại PR sau để quyết định gate:
+Use these four PR types to decide gate policies:
 
-| PR | Nội dung | Rủi ro chính |
+| PR | Content | Primary Risks |
 | --- | --- | --- |
-| **PR-A: đổi tên helper và format** | Đổi tên phương thức private, format một số file, không đổi logic. | Lỗi build, thay đổi ngoài ý muốn do thao tác cơ học. |
-| **PR-B: đổi quy tắc giảm giá** | Thay đổi điều kiện áp dụng promotion và cách tính tổng tiền. | Sai số tiền, sai biên, regression ở caller. |
-| **PR-C: sửa repository/migration** | Thêm cột trạng thái và thay cách lưu giá đã xác nhận. | Schema không tương thích, transaction/rollback, dữ liệu sai. |
-| **PR-D: đổi retry và event publisher** | Thay đổi retry, acknowledgment và phát event. | Event trùng/mất, concurrency, queue backlog, lỗi phục hồi. |
+| **PR-A: helper rename and formatting** | Renames private methods, formats files, zero logic changes. | Build breakage, accidental behavior changes from mechanical edits. |
+| **PR-B: discount rule update** | Updates promotion eligibility and total calculation. | Wrong monetary math, boundary bugs, caller regressions. |
+| **PR-C: repository/migration edit** | Adds status column and updates how confirmed prices persist. | Incompatible schema, transaction/rollback bugs, corrupted data. |
+| **PR-D: retry and event publisher edit** | Updates retries, acknowledgments, and event publishing. | Lost/duplicate events, concurrency bugs, queue backlogs, recovery failures. |
 
-Không nên áp dụng cùng một mức kiểm thử cho cả bốn PR. Tuy vậy, mỗi PR vẫn phải đạt các gate nền tảng đã thống nhất như compile và những kiểm tra bắt buộc chung của repository.
+Do not apply identical test depth to all four PRs. Even so, every PR must still satisfy baseline repository gates such as compilation and mandatory core checks.
 
-## 5. Nhiệm vụ của bạn
+## 5. Your Tasks
 
-Hãy thiết kế một đề xuất có thể được nhóm áp dụng. Bài làm cần trả lời các phần sau.
+Design a proposal the team can adopt. Your submission must cover these parts.
 
-### Nhiệm vụ 1 — Lập danh mục gate
+### Task 1 — Build a Gate Catalog
 
-Liệt kê ít nhất các nhóm kiểm tra:
+Include at least these check categories:
 
 - Formatter/whitespace/config validation.
 - Secret scan.
 - Compile.
-- Unit test.
+- Unit tests.
 - Static analysis.
-- Coverage hoặc kiểm tra test quality phù hợp.
+- Coverage or test-quality checks where fitting.
 - Dependency/license/security scan.
-- Component/integration test.
-- Contract test.
-- End-to-end/smoke test.
-- Performance/load/resilience test.
-- Review con người và release approval khi cần.
+- Component/integration tests.
+- Contract tests.
+- End-to-end/smoke tests.
+- Performance/load/resilience tests.
+- Human review and release approval where needed.
 
-Với mỗi nhóm, ghi:
+For each category, state:
 
-1. Gate kiểm tra điều gì?
-2. Nó cần artifact hoặc môi trường nào?
-3. Thời gian/chi phí tương đối?
-4. Có thể chạy độc lập hay phải chờ bước khác?
-5. Có blocking, advisory hay conditional?
-6. Thất bại thì ai xử lý và bước tiếp theo là gì?
+1. What does the gate verify?
+2. Which artifacts or environment does it require?
+3. Relative duration/cost?
+4. Can it run independently or must it wait on another step?
+5. Is it blocking, advisory, or conditional?
+6. When it fails, who resolves it and what happens next?
 
-### Nhiệm vụ 2 — Sắp xếp thứ tự phản hồi
+### Task 2 — Order Feedback Flow
 
-Thiết kế luồng từ kiểm tra nhanh đến kiểm tra sâu. Bạn cần:
+Design the flow from fast checks to deep checks. Make sure to:
 
-- Đưa kiểm tra cơ học và secret scan lên sớm.
-- Đặt compile trước những bước cần bytecode.
-- Chạy unit test gần logic nghiệp vụ.
-- Chọn đúng integration/contract test cho thay đổi chạm database hoặc event.
-- Chọn E2E và performance test theo rủi ro.
-- Nêu rõ bước nào có thể chạy song song.
+- Place mechanical checks and secret scanning early.
+- Run compilation before bytecode-dependent steps.
+- Run unit tests close to business logic.
+- Trigger integration/contract tests when changes touch DB or events.
+- Trigger E2E and performance tests based on risk.
+- Specify which steps run in parallel.
 
-### Nhiệm vụ 3 — Phân loại gate theo điểm trong vòng đời
+### Task 3 — Assign Gates Across Lifecycle Points
 
-Đề xuất gate cho:
+Propose gates for:
 
-- Máy developer/local trước khi push.
+- Developer local machine before pushing.
 - Pull request.
-- Merge queue hoặc nhánh chính.
+- Merge queue or main branch.
 - Release candidate.
 - Scheduled/nightly pipeline.
 
-Không cần chạy mọi thứ ở mọi điểm. Nhưng phải giải thích **bằng chứng nào là bắt buộc trước merge và bằng chứng nào phải có trước release**.
+You do not need every check at every stage. Clearly explain **what evidence is mandatory before merge versus mandatory before release**.
 
-### Nhiệm vụ 4 — Quyết định cho bốn PR mẫu
+### Task 4 — Decisions for the Four Sample PRs
 
-Với PR-A đến PR-D, nêu:
+For PR-A through PR-D, state:
 
-- Gate nào bắt buộc chạy?
-- Gate nào có thể bỏ qua hợp lý?
-- Gate nào cần mở rộng do rủi ro?
-- Điều kiện nào khiến PR không được merge?
-- Có cần chạy lại gate khi commit mới được push không?
+- Which gates must run?
+- Which gates can legitimately be skipped?
+- Which gates must expand due to risk?
+- What conditions block merging?
+- Must gates re-run when new commits are pushed?
 
-### Nhiệm vụ 5 — Xử lý tình huống thất bại
+### Task 5 — Failure Mode Handling
 
-Giải thích cách xử lý các trường hợp:
+Explain how to handle:
 
-- Compile fail, các job phụ thuộc compile bị skip.
-- Unit test fail nhưng secret scan đã pass.
-- SAST báo finding severity cao nhưng confidence chưa rõ.
-- Integration test flaky.
-- Load test chưa chạy do môi trường không sẵn sàng.
-- Một job bị skip do path filter.
-- PR xanh nhưng có commit mới sau kết quả đó.
+- Compile fails, causing compile-dependent jobs to be skipped.
+- Unit tests fail while secret scan passes.
+- SAST flags a high-severity finding with unclear confidence.
+- Integration test is flaky.
+- Load test cannot run because the environment is unavailable.
+- A job is skipped by a path filter.
+- PR is green, then a new commit lands afterward.
 
-Không được biến **skipped/not run** thành **passed**.
+Never turn **skipped / not run** into **passed**.
 
-### Nhiệm vụ 6 — Viết tiêu chí chấp nhận
+### Task 6 — Write Acceptance Policy
 
-Đưa ra policy ngắn, đủ rõ để trả lời:
+Write a concise policy clearly answering:
 
-- Gate nào blocking?
-- Ai được phép chấp nhận ngoại lệ?
-- Ngoại lệ cần bằng chứng gì và hết hạn khi nào?
-- Điều kiện nào cần chạy lại test?
-- Khi nào cần full suite?
-- Kết quả cuối cùng được gắn với revision nào?
+- Which gates are blocking?
+- Who may approve exceptions?
+- What evidence and expiration do exceptions require?
+- When must tests re-run?
+- When is the full suite required?
+- Which revision are final results bound to?
 
-## 6. Bài nộp cần có
+## 6. Deliverables
 
-Một bài làm hoàn chỉnh nên có:
+A complete submission should include:
 
-1. **Gate matrix**: bảng kiểm tra, mục tiêu, chi phí, dependency, trạng thái và lý do.
-2. **Pipeline graph**: sơ đồ thứ tự và các nhánh song song.
-3. **PR policy matrix**: gate theo từng loại PR.
-4. **Lifecycle matrix**: local, PR, main, release, nightly.
-5. **Failure policy**: cách xử lý fail, skipped, flaky và override.
-6. **Acceptance policy**: tiêu chí merge/release.
-7. **Giải thích đánh đổi**: tại sao thứ tự đó đủ nhanh nhưng vẫn bảo vệ rủi ro.
+1. **Gate matrix:** checks, goals, cost, dependencies, blocking status, and rationale.
+2. **Pipeline graph:** execution order and parallel branches.
+3. **PR policy matrix:** gates per PR category.
+4. **Lifecycle matrix:** local, PR, main, release, nightly.
+5. **Failure policy:** handling failed, skipped, flaky, and waived states.
+6. **Acceptance policy:** merge/release criteria.
+7. **Trade-off rationale:** why the ordering stays fast while protecting risks.
 
-Nếu thiếu một phần, hãy ghi rõ giả định và điều cần xác nhận với owner.
+If any requirement is ambiguous, state your assumptions and what needs confirmation with owners.
 
-## 7. Mẫu bảng để tự điền
+## 7. Template Table to Fill Out
 
-Bạn có thể sao chép bảng này để làm bài:
+Copy this table to draft your solution:
 
-| Gate | Mục tiêu | Chi phí | Dependency | Trigger | Blocking? | Lý do/điều kiện |
+| Gate | Goal | Cost | Dependency | Trigger | Blocking? | Rationale / Condition |
 | --- | --- | --- | --- | --- | --- | --- |
 | Format/config | ... | ... | ... | ... | ... | ... |
 | Secret scan | ... | ... | ... | ... | ... | ... |
 | Compile | ... | ... | ... | ... | ... | ... |
-| Unit test | ... | ... | ... | ... | ... | ... |
+| Unit tests | ... | ... | ... | ... | ... | ... |
 | Static analysis | ... | ... | ... | ... | ... | ... |
 | Dependency/license | ... | ... | ... | ... | ... | ... |
 | Integration/contract | ... | ... | ... | ... | ... | ... |
 | E2E/smoke | ... | ... | ... | ... | ... | ... |
 | Performance/load | ... | ... | ... | ... | ... | ... |
 
-### Mẫu pipeline graph
+### Sample Pipeline Graph
 
 ~~~text
 checkout
@@ -245,7 +245,7 @@ checkout
 compile
   |
   +-- unit tests
-  +-- static analysis cần bytecode
+  +-- bytecode static analysis
   |
   v
 integration + contract tests
@@ -254,177 +254,177 @@ integration + contract tests
 preview deploy + smoke/E2E
   |
   v
-performance/release checks theo rủi ro
+risk-based performance/release checks
 ~~~
 
-Bạn cần điều chỉnh graph này theo dependency thật. Ví dụ dependency scan chỉ cần lockfile có thể chạy trước compile; static analysis cần bytecode phải đợi compile.
+Adjust this graph to reflect true dependencies. For example, lockfile-only dependency scans run before compilation, while bytecode static analysis must wait on compilation.
 
-## 8. Hướng dẫn xác định blocking và advisory
+## 8. Guidelines for Blocking vs. Advisory
 
-Một gate nên là **blocking** khi thất bại có nghĩa thay đổi chưa đạt điều kiện chấp nhận đã thống nhất.
+A gate should be **blocking** when failing means the change violates agreed acceptance criteria.
 
-Ví dụ thường blocking:
+Typical blocking examples:
 
-- Source không biên dịch.
-- Unit test bắt buộc thất bại.
-- Contract test bắt buộc phát hiện schema không tương thích.
-- Secret xác nhận bị lộ.
-- Finding bảo mật nghiêm trọng đã được xác minh và nằm trong phạm vi áp dụng policy.
-- Migration không chạy được trên phiên bản database mục tiêu.
-- Thiếu phê duyệt bắt buộc cho vùng rủi ro cao.
+- Source fails to compile.
+- Mandatory unit tests fail.
+- Mandatory contract tests reveal incompatible schemas.
+- Verified secret leak detected.
+- Verified critical security finding within active policy scope.
+- Migration fails against the target database version.
+- Required high-risk human approval is missing.
 
-Một gate có thể là **advisory** khi nó cung cấp tín hiệu cần xem xét nhưng chưa đủ căn cứ tự động chặn:
+A gate can be **advisory** when it provides useful review signals without enough grounds to auto-block:
 
-- Cảnh báo maintainability mức thấp chưa vi phạm policy.
-- Coverage giảm nhẹ nhưng không vi phạm ngưỡng đã chốt và vùng thay đổi có test phù hợp.
-- Benchmark dao động trong phạm vi nhiễu.
-- Gợi ý refactor không liên quan trực tiếp.
+- Low-severity maintainability alerts below policy limits.
+- Minor coverage dips within thresholds when touched logic has solid tests.
+- Benchmark fluctuations within noise margins.
+- Unrelated refactoring suggestions.
 
-Một gate nên là **conditional** khi chỉ áp dụng theo vùng hoặc loại thay đổi:
+A gate should be **conditional** when triggered by specific change areas or types:
 
-- Migration test khi PR chạm schema/migration.
-- Contract test khi thay API/event schema.
-- Performance test khi thay thuật toán, pool, queue hoặc đường xử lý tải.
-- Kiểm tra bảo mật chuyên sâu khi thay authentication, authorization hoặc xử lý dữ liệu nhạy cảm.
+- Migration tests when a PR touches schemas/migrations.
+- Contract tests when APIs or event schemas change.
+- Performance tests when touching algorithms, pools, queues, or hot paths.
+- Deep security checks when touching authentication, authorization, or sensitive data.
 
-**Conditional không có nghĩa là tùy chọn theo ý tác giả.** Điều kiện kích hoạt phải được định nghĩa trong policy hoặc dependency detection đủ tin cậy.
+**Conditional never means optional at the author's whim.** Trigger conditions must be encoded in policy or reliable dependency detection.
 
-## 9. Lời giải tham khảo: gate matrix
+## 9. Reference Solution: Gate Matrix
 
-Một phương án phù hợp với bối cảnh giả định:
+An approach fitting our hypothetical context:
 
-| Gate | Mục tiêu | Chi phí | Dependency | Trigger | Blocking? |
+| Gate | Goal | Cost | Dependency | Trigger | Blocking? |
 | --- | --- | --- | --- | --- | --- |
-| Formatter/whitespace | Giữ format thống nhất và diff dễ review. | Rất thấp | Source checkout | Mọi PR | Có, nếu là rule repository đã chốt. |
-| Config/migration syntax | Phát hiện cấu hình hoặc migration sai cú pháp. | Thấp | Source checkout | Mọi PR có config; migration khi có file liên quan | Có khi thay đổi chạm file đó. |
-| Secret scan | Phát hiện credential bị commit. | Thấp | Source checkout/diff | Mọi PR | Có khi finding được xác minh. |
-| Compile | Kiểm tra source và test source có build được. | Thấp-vừa | Dependency resolution | Mọi PR | Có. |
-| Unit test | Kiểm tra logic và biên nghiệp vụ. | Thấp-vừa | Compile output | Mọi PR | Có với suite bắt buộc. |
-| Static analysis | Tìm lỗi tiềm ẩn và rule nghiêm trọng. | Vừa | Source hoặc bytecode tùy tool | Mọi PR | Có với blocker theo policy; cảnh báo thấp có thể advisory. |
-| Coverage/test evidence | Kiểm tra vùng thay đổi có test phù hợp. | Vừa | Test + coverage report | Mọi PR logic | Có theo ngưỡng/tiêu chí đã chốt; không dùng phần trăm đơn lẻ. |
-| Dependency/license scan | Phát hiện CVE và license không được phép. | Thấp-vừa | Lockfile/graph | Mọi PR đổi dependency; scan đầy đủ định kỳ | Có với finding áp dụng policy. |
-| PostgreSQL integration | Kiểm tra transaction, repository và migration. | Cao | Build + DB container | PR-C và thay đổi persistence | Có với thay đổi database. |
-| Event contract test | Kiểm tra schema và compatibility consumer/provider. | Vừa-cao | Build + contract harness | PR-D và thay đổi event schema | Có khi contract bị ảnh hưởng. |
-| E2E/smoke | Kiểm tra luồng checkout quan trọng qua môi trường. | Cao | Deploy preview | PR chạm luồng checkout; release candidate | Có ở release; PR có thể chọn critical flow theo policy. |
-| Performance smoke | Phát hiện hồi quy lớn trên workload cố định. | Cao | Build/deploy | PR chạm đường tính giá nóng hoặc release candidate | Conditional; blocking nếu vi phạm SLO/threshold đã xác nhận. |
-| Full load/resilience | Đánh giá capacity, retry và phục hồi. | Rất cao | Môi trường riêng | PR-D lớn, release candidate hoặc nightly | Blocking trước release khi thay đổi làm tăng rủi ro tải/phục hồi. |
-| Human review | Xác nhận yêu cầu, thiết kế và rủi ro ngoài khả năng tự động. | Phụ thuộc | Diff và bằng chứng test | Mọi PR | Có theo branch policy. |
+| Formatter / whitespace | Keep formatting uniform and diffs clean. | Very low | Source checkout | Every PR | Yes, if agreed repository rule. |
+| Config / migration syntax | Catch malformed configs or migrations early. | Low | Source checkout | Config PRs; migration PRs | Yes when touching those files. |
+| Secret scan | Catch committed credentials. | Low | Source checkout/diff | Every PR | Yes when finding is confirmed. |
+| Compile | Verify main and test sources compile. | Low-medium | Dependency resolution | Every PR | Yes. |
+| Unit tests | Verify business logic and boundaries. | Low-medium | Compile output | Every PR | Yes for mandatory suite. |
+| Static analysis | Catch potential bugs and severe rules. | Medium | Source or bytecode per tool | Every PR | Yes for policy blockers; low warnings advisory. |
+| Coverage / test evidence | Verify changed code has meaningful tests. | Medium | Tests + coverage report | Logic PRs | Yes per agreed criteria; never a standalone % alone. |
+| Dependency / license scan | Detect CVEs and disallowed licenses. | Low-medium | Lockfile/graph | PRs changing dependencies; periodic full scans | Yes for policy-violating findings. |
+| PostgreSQL integration | Verify transactions, repository, and migrations. | High | Build + DB container | PR-C and persistence edits | Yes for database changes. |
+| Event contract tests | Verify schema and consumer/provider compatibility. | Medium-high | Build + contract harness | PR-D and event schema edits | Yes when contracts are affected. |
+| E2E / smoke | Verify critical checkout flow in real environment. | High | Preview deploy | Checkout-touching PRs; release candidates | Yes at release; critical flows per PR policy. |
+| Performance smoke | Catch major regressions on fixed workloads. | High | Build/deploy | Hot-path pricing PRs or release candidates | Conditional; blocking on SLO/threshold violation. |
+| Full load / resilience | Verify capacity, retries, and recovery. | Very high | Dedicated environment | Large PR-D, release candidates, or nightly | Blocking pre-release when load/recovery risk rises. |
+| Human review | Verify requirements, design, and non-automatable risks. | Varies | Diff and test evidence | Every PR | Yes per branch policy. |
 
-Bảng này là **đề xuất cho mô-đun giả định**. Mỗi nhóm cần điều chỉnh theo SLO, chính sách bảo mật, tần suất release và khả năng của môi trường CI.
+This table is a **proposal for the hypothetical module**. Real teams tune it to their SLOs, security standards, release cadence, and CI capacity.
 
-### Vì sao không đặt mọi gate thành blocking?
+### Why Not Make Every Gate Blocking?
 
-Nếu mỗi cảnh báo maintainability hoặc benchmark nhỏ đều chặn PR, nhóm sẽ nhận quá nhiều false positive và thời gian chờ tăng. Blocking cần dành cho điều kiện có tiêu chí chấp nhận rõ, hậu quả đủ lớn hoặc policy bắt buộc.
+Blocking PRs on every minor maintainability warning or noisy microbenchmark produces false-positive fatigue and slow queues. Reserve blocking for clear acceptance criteria, serious consequences, or mandatory policy compliance.
 
-Ngược lại, không nên biến các gate quan trọng thành advisory chỉ để đạt mục tiêu thời gian. Nếu migration có thể làm mất dữ liệu, test migration phải có chỗ trong điều kiện merge/release thích hợp.
+Conversely, never downgrade vital gates to advisory merely to hit a runtime target. If a migration can corrupt data, migration tests must remain mandatory at the right merge/release gate.
 
-## 10. Lời giải tham khảo: pipeline graph
+## 10. Reference Solution: Pipeline Graph
 
-Một pipeline có thể chạy các kiểm tra độc lập ngay sau checkout, rồi chờ compile cho những bước cần bytecode:
+A pipeline runs independent checks immediately after checkout, then waits for compilation where bytecode is needed:
 
 ~~~mermaid
 flowchart TD
-    A["Checkout + xác định revision"] --> B["Formatter / whitespace"]
+    A["Checkout + identify revision"] --> B["Formatter / whitespace"]
     A --> C["Secret scan"]
-    A --> D["Config và migration syntax"]
-    A --> E["Dependency/license scan từ lockfile"]
-    B --> F["Compile production + test"]
+    A --> D["Config and migration syntax"]
+    A --> E["Lockfile dependency/license scan"]
+    B --> F["Compile main + tests"]
     D --> F
     F --> G["Unit tests"]
-    F --> H["Static analysis cần bytecode"]
+    F --> H["Bytecode static analysis"]
     G --> I["Post-compile required gates"]
     H --> I
     E --> I
     C --> I
-    I --> J{"Thay đổi chạm persistence?"}
-    J -- "Có" --> K["PostgreSQL integration + migration test"]
-    J -- "Không" --> L["Contract/integration liên quan"]
+    I --> J{"Changes touch persistence?"}
+    J -- "Yes" --> K["PostgreSQL integration + migration tests"]
+    J -- "No" --> L["Relevant contract/integration checks"]
     K --> L
-    L --> M{"Thay đổi chạm event contract?"}
-    M -- "Có" --> N["Event contract test"]
-    M -- "Không" --> O["Gate PR hoàn tất"]
+    L --> M{"Changes touch event contract?"}
+    M -- "Yes" --> N["Event contract tests"]
+    M -- "No" --> O["PR gates complete"]
     N --> O
-    O --> P["Merge queue kiểm tra revision cuối"]
+    O --> P["Merge queue verifies final revision"]
     P --> Q["Release candidate: smoke + E2E"]
-    Q --> R["Performance/load/resilience theo rủi ro"]
+    Q --> R["Risk-based performance/load/resilience"]
     R --> S["Release approval"]
 ~~~
 
-Một số bước có thể chạy song song:
+Parallelizable steps:
 
-- **Formatter, secret scan, config validation và dependency scan từ lockfile** không cần chờ compile nếu công cụ thực sự độc lập.
-- **Unit test và static analysis cần bytecode** có thể chạy song song sau compile, miễn runner đủ tài nguyên.
-- **PostgreSQL integration và event contract test** có thể chạy song song nếu chúng dùng môi trường cô lập; nếu dùng chung broker/database thì phải giới hạn concurrency.
-- **E2E** cần preview environment đã sẵn sàng.
-- **Load/resilience** cần môi trường riêng, không tranh chấp tài nguyên với integration test.
+- **Formatter, secret scan, config validation, and lockfile dependency scan** need not wait on compilation if the tools are truly independent.
+- **Unit tests and bytecode static analysis** run in parallel after compilation if runner resources permit.
+- **PostgreSQL integration and event contract tests** run in parallel only in isolated environments; shared brokers or DBs require concurrency limits.
+- **E2E** waits for preview environment readiness.
+- **Load/resilience** needs an isolated environment so it never contends with integration runs.
 
-Sơ đồ thể hiện dependency và điều kiện kích hoạt, không phải cấu hình cú pháp của một CI provider.
+This diagram shows dependencies and triggers, not syntax for a specific CI provider.
 
-## 11. Lời giải tham khảo: gate theo vòng đời
+## 11. Reference Solution: Lifecycle Gate Matrix
 
-| Gate | Local | Pull request | Merge queue/main | Release candidate | Nightly |
+| Gate | Local | Pull Request | Merge Queue / Main | Release Candidate | Nightly |
 | --- | --- | --- | --- | --- | --- |
-| Format/config | Nên chạy | Blocking | Không cần chạy lại nếu artifact cùng revision còn hiệu lực | Có thể xác minh trạng thái cuối | Có thể kiểm tra drift |
-| Secret scan | Có thể chạy pre-commit | Blocking | Theo policy server-side | Xác nhận image/artifact nếu cần | Quét lịch sử/phạm vi rộng theo policy |
-| Compile | Nên chạy | Blocking | Chạy trên tổ hợp mã cuối | Blocking | Có |
-| Unit test | Nên chạy liên quan | Blocking | Chạy lại nếu merge queue tạo revision mới | Blocking | Full unit suite |
-| Static analysis | Có thể chạy local | Blocking theo rule nghiêm trọng | Theo policy | Xác nhận report cuối | Scan đầy đủ |
-| Dependency/license | Có thể chạy | Blocking theo policy | Xác nhận lockfile cuối | Scan artifact/image | Scan toàn dependency graph |
-| Integration/contract | Test liên quan | Conditional blocking | Chạy khi merge graph ảnh hưởng | Blocking cho luồng release quan trọng | Full suite |
-| E2E/smoke | Không bắt buộc | Critical flow theo rủi ro | Có thể chạy trên preview | Blocking cho luồng trọng yếu | Full regression |
-| Performance/load | Benchmark nhỏ khi cần | Conditional | Khi thay đổi nhạy hiệu năng | Blocking theo SLO và loại thay đổi | Full load/resilience |
-| Human review | — | Bắt buộc | Approval hợp lệ theo policy | Release approval | Review xu hướng/action |
+| Format/config | Recommended | Blocking | Skip re-run if artifact on exact revision stays valid | Can verify final state | Check for drift |
+| Secret scan | Optional pre-commit | Blocking | Per server-side policy | Verify image/artifact if needed | Broad/history scan per policy |
+| Compile | Recommended | Blocking | Run on final merge result | Blocking | Yes |
+| Unit tests | Run relevant tests | Blocking | Re-run if merge queue creates a new revision | Blocking | Full unit suite |
+| Static analysis | Optional local run | Blocking on severe rules | Per policy | Verify final report | Full scan |
+| Dependency/license | Optional local run | Blocking per policy | Verify final lockfile | Scan artifact/image | Full dependency graph scan |
+| Integration/contract | Relevant tests | Conditional blocking | Run when merge graph affects boundary | Blocking for key release flows | Full suite |
+| E2E/smoke | Optional | Risk-based critical flows | Optional preview run | Blocking for critical flows | Full regression |
+| Performance/load | Microbenchmark if needed | Conditional | For perf-sensitive changes | Blocking per SLO and change type | Full load/resilience |
+| Human review | — | Mandatory | Valid approvals per policy | Release approval | Review trends/actions |
 
-Lưu ý: “không cần chạy lại” chỉ hợp lệ nếu kết quả gắn với **đúng source revision và artifact** đang được merge. Nếu commit thay đổi hoặc merge queue tạo tổ hợp code mới, các gate bị ảnh hưởng cần chạy lại.
+Note: "skip re-run" is valid only when results bind to the **exact source revision and artifact** being merged. Any new commit or merge-queue merge commit must re-trigger affected gates.
 
-## 12. Lời giải tham khảo: policy cho bốn PR
+## 12. Reference Solution: Policy for the Four PRs
 
-| PR | Gate bắt buộc | Gate mở rộng | Điều kiện không merge |
+| PR | Mandatory Gates | Expanded Gates | Merge Blockers |
 | --- | --- | --- | --- |
-| **PR-A: rename/format** | Formatter, compile, unit test liên quan, static check cơ bản, review diff. | Có thể không cần DB integration/E2E nếu xác minh không đổi contract và call path. | Compile/test bắt buộc fail; diff cho thấy đổi hành vi ngoài ý muốn; gate nền tảng fail. |
-| **PR-B: promotion logic** | Formatter, compile, unit test biên, static analysis, coverage/test evidence, review nghiệp vụ. | Component/integration với caller checkout và batch; contract test nếu output schema thay đổi; E2E critical flow theo policy. | Test giá/discount sai, không bảo vệ biên, caller không tương thích hoặc thiếu approval nghiệp vụ. |
-| **PR-C: repository/migration** | Formatter, compile, unit test, migration validation, PostgreSQL integration trên phiên bản mục tiêu, review persistence. | Test upgrade từ schema hiện tại, rollback/recovery, contract nếu dữ liệu xuất ra consumer thay đổi. | Migration không chạy, dữ liệu/bất biến sai, rollback/roll-forward không có phương án chấp nhận được. |
-| **PR-D: retry/event publisher** | Formatter, compile, unit test retry/idempotency, static/security, review event contract. | Integration với broker, redelivery/concurrency, contract test, load/resilience và quan sát backlog. | Có nguy cơ event mất/trùng trái hợp đồng, test redelivery fail, không có recovery hoặc chưa đánh giá tác động tải. |
+| **PR-A: rename/format** | Formatter, compile, relevant unit tests, basic static checks, diff review. | Can skip DB integration/E2E if verified zero contract or call-path changes. | Compile/test failure; diff shows unintended behavior changes; baseline gate fails. |
+| **PR-B: promotion logic** | Formatter, compile, boundary unit tests, static analysis, coverage/test evidence, business review. | Component/integration with checkout and batch callers; contract tests if output changes; E2E critical flow per policy. | Wrong pricing/discount math, missing boundary protection, broken callers, missing business approval. |
+| **PR-C: repository/migration** | Formatter, compile, unit tests, migration validation, PostgreSQL integration on target version, persistence review. | Upgrade test from current schema, rollback/recovery checks, contract tests if consumer-facing data changes. | Migration fails, broken data/invariants, missing acceptable rollback/roll-forward plan. |
+| **PR-D: retry/event publisher** | Formatter, compile, retry/idempotency unit tests, static/security checks, event-contract review. | Broker integration, redelivery/concurrency tests, contract tests, load/resilience, backlog observability. | Lost/duplicate event risk violating contract, failing redelivery tests, missing recovery or unassessed load impact. |
 
-PR-A vẫn phải qua gate nền tảng; “chỉ rename” không phải lý do bỏ compile. PR-C và PR-D cần nhiều kiểm tra hơn vì chúng chạm dữ liệu bền vững, giao tiếp và phục hồi.
+PR-A still runs core baseline gates; "just a rename" never justifies skipping compilation. PR-C and PR-D demand deeper checks because they touch durable data, messaging, and recovery.
 
-## 13. Lời giải tham khảo: ví dụ cấu hình Gradle
+## 13. Reference Solution: Sample Gradle Commands
 
-Tên task thật phụ thuộc plugin và cách tổ chức repository. Ví dụ các lệnh có thể được cấu hình trong một dự án Gradle:
+Actual task names depend on plugins and repository layout. Example commands in a Gradle project:
 
 ~~~bash
-# Kiểm tra định dạng; chỉ dùng nếu dự án đã cấu hình Spotless.
+# Format check; use only if Spotless is configured in the project.
 ./gradlew spotlessCheck
 
-# Biên dịch source và test source.
+# Compile main and test sources.
 ./gradlew compileJava compileTestJava
 
-# Unit test.
+# Unit tests.
 ./gradlew test
 
-# Kiểm tra tổng hợp của các plugin đã cấu hình.
+# Aggregate verification checks across configured plugins.
 ./gradlew check
 
-# Tạo báo cáo coverage nếu dự án đã cấu hình JaCoCo.
+# Coverage report if JaCoCo is configured.
 ./gradlew jacocoTestReport
 ~~~
 
-Integration test thường được cấu hình thành source set/task riêng, ví dụ tên task integrationTest, nhưng **không phải task mặc định của mọi dự án Gradle**. Phải xem cấu hình build thực tế trước khi chọn tên task cho CI.
+Integration tests are commonly configured as a separate source set/task such as `integrationTest`, yet **that is not a built-in default in every Gradle project**. Inspect actual build config before naming CI tasks.
 
-Một số nguyên tắc:
+Key principles:
 
-- Task check có thể phụ thuộc nhiều task verification; cần biết graph thực tế để tránh chạy lặp test.
-- Không dùng build như một nhãn chung mà không biết nó chạy những gì.
-- Tách task nhanh và task dài để pipeline có thể phản hồi sớm.
-- Giữ dependency version cố định bằng lockfile/verification phù hợp.
-- Lưu test report và artifact để reviewer xem được bằng chứng.
-- Cấu hình timeout và cleanup cho container/database.
-- Không đưa credential thật vào Gradle command line hoặc log.
+- `check` may pull in multiple verification tasks; understand the task graph to avoid running tests twice.
+- Never invoke `build` blindly without knowing what it runs.
+- Separate fast tasks from slow tasks so pipelines give early feedback.
+- Pin dependency versions with lockfiles or dependency verification.
+- Archive test reports and artifacts so reviewers can inspect evidence.
+- Set explicit timeouts and cleanup for containers/databases.
+- Never pass real credentials in Gradle CLI arguments or logs.
 
-### Minh họa dependency giữa các task
+### Illustrating Task Dependencies
 
 ~~~kotlin
-// Kotlin DSL minh họa; tên task phải khớp cấu hình dự án.
+// Illustrative Kotlin DSL; task names must match project configuration.
 tasks.register("fastQualityGate") {
     dependsOn("spotlessCheck")
     dependsOn("compileJava")
@@ -433,20 +433,20 @@ tasks.register("fastQualityGate") {
 }
 ~~~
 
-Đoạn này chỉ minh họa cách gom task; không nên copy nguyên xi nếu check hoặc plugin đã định nghĩa dependency khác. Một task tổng hợp không làm cho các dependency tự chạy song song hoặc nhanh hơn; điều đó còn phụ thuộc Gradle task graph và tài nguyên runner.
+This illustrates grouping tasks; do not copy verbatim if `check` or plugins wire dependencies differently. An aggregate task does not automatically run dependencies in parallel or faster—that depends on Gradle's task graph and runner capacity.
 
-## 14. Lời giải tham khảo: test evidence cho quy tắc giá
+## 14. Reference Solution: Test Evidence for Pricing Rules
 
-Với PR-B, unit test nên kiểm tra ít nhất:
+For PR-B, unit tests should cover at least:
 
-- Dưới, tại và trên ngưỡng.
-- Promotion hợp lệ và không hợp lệ.
-- Discount không vượt quá phần tiền đủ điều kiện.
-- Phụ phí cộng độc lập theo chính sách.
-- Đầu vào âm hoặc dữ liệu không hợp lệ.
-- Kết quả của caller checkout và batch dùng cùng policy.
+- Below, at, and above thresholds.
+- Valid and invalid promotions.
+- Discounts capped at eligible subtotals.
+- Independent surcharges per policy.
+- Negative or invalid inputs.
+- Checkout and batch callers using the shared policy.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 public final class PricingPolicy {
@@ -470,7 +470,7 @@ public final class PricingPolicy {
 }
 ~~~
 
-JUnit 5 minh họa:
+Illustrative JUnit 5 tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -507,194 +507,194 @@ class PricingPolicyTest {
 }
 ~~~
 
-Các expected value được suy từ hợp đồng giả định. Coverage report có thể giúp phát hiện nhánh chưa được chạy, nhưng gate nên xem **chất lượng assertion và vùng rủi ro**, không chỉ đặt một con số phần trăm tùy ý.
+Expected values follow the hypothetical contract. Coverage reports can uncover unexecuted branches, yet gates should evaluate **assertion strength and risk coverage**, never just an arbitrary percentage target.
 
-## 15. Lời giải tham khảo: xử lý trạng thái gate
+## 15. Reference Solution: Handling Gate Statuses
 
-Một pipeline cần phân biệt:
+A pipeline must clearly distinguish:
 
-| Trạng thái | Ý nghĩa | Quyết định |
+| Status | Meaning | Decision |
 | --- | --- | --- |
-| **PASSED** | Job đã chạy trên revision xác định và đạt tiêu chí. | Đạt gate đó. |
-| **FAILED** | Job đã chạy và phát hiện lỗi hoặc không đạt tiêu chí. | Xử lý theo policy; blocking gate thì không merge. |
-| **SKIPPED** | Job bị bỏ qua do điều kiện hoặc dependency. | Không được xem là pass; xác định điều kiện skip có hợp lệ không. |
-| **NOT RUN** | Job chưa được thực thi. | Chưa có bằng chứng; chạy khi policy yêu cầu. |
-| **CANCELLED** | Job bị hủy trước khi hoàn tất. | Không có kết quả đạt; cần xác định có phải chạy lại. |
-| **ERROR/INFRA FAILURE** | Công cụ hoặc môi trường không thể đưa ra kết quả đáng tin. | Xử lý hạ tầng hoặc chạy lại có kiểm soát; không đổi thành pass. |
-| **WAIVED** | Có ngoại lệ được người có thẩm quyền chấp nhận. | Lưu lý do, owner, phạm vi, hạn và biện pháp giảm thiểu. |
+| **PASSED** | Job ran on the specified revision and met criteria. | Gate satisfied. |
+| **FAILED** | Job ran and detected errors or missed criteria. | Handle per policy; blocking gates prevent merge. |
+| **SKIPPED** | Job was skipped due to conditions or dependencies. | Never count as passed; confirm skip condition was valid. |
+| **NOT RUN** | Job did not execute. | Missing evidence; run whenever policy requires. |
+| **CANCELLED** | Job stopped before finishing. | Not a pass; determine whether re-run is required. |
+| **ERROR / INFRA FAILURE** | Tool or environment could not produce reliable output. | Fix infra or re-run cleanly; never convert to pass. |
+| **WAIVED** | Exception approved by an authorized owner. | Record reason, owner, scope, expiry, and mitigations. |
 
-Ví dụ compile fail nhưng secret scan pass:
+Example when compile fails while secret scan passes:
 
-- Secret scan giữ trạng thái **PASSED**.
-- Compile là **FAILED**.
-- Unit test cần bytecode có thể là **SKIPPED**.
-- Integration test có thể là **NOT RUN**.
-- PR vẫn bị chặn vì compile là gate bắt buộc.
+- Secret scan stays **PASSED**.
+- Compile is **FAILED**.
+- Bytecode-dependent unit tests are **SKIPPED**.
+- Integration tests may be **NOT RUN**.
+- The PR remains blocked because compilation is a mandatory gate.
 
-Nếu integration test flaky:
+If an integration test flakes:
 
-1. Lưu log và revision.
-2. Xác minh có phải lỗi code, test data, môi trường hay race.
-3. Rerun có giới hạn để thu thập bằng chứng.
-4. Nếu tái hiện không ổn định, tạo/đính kèm issue có owner và thời hạn.
-5. Không tự động xem một lần pass sau nhiều lần fail là bằng chứng đủ.
-6. Nếu test bảo vệ rủi ro nghiêm trọng, cần người có thẩm quyền quyết định điều kiện merge hoặc release.
+1. Save logs and exact revision.
+2. Determine whether the cause is product code, test data, environment, or race condition.
+3. Bounded re-runs to collect diagnostic evidence.
+4. If non-deterministic, file/link a tracked issue with owner and SLA.
+5. Never treat one lucky pass after repeated failures as proof.
+6. If the test guards a critical risk, an authorized owner must decide merge or release readiness.
 
-Nếu load test chưa chạy vì môi trường không sẵn sàng, kết quả phải là **NOT RUN/INFRA FAILURE**, không phải PASSED. Release policy cần quyết định liệu có thể trì hoãn, dùng môi trường thay thế hay phải chờ đủ bằng chứng.
+If load tests cannot run because the environment is down, mark status **NOT RUN / INFRA FAILURE**, never PASSED. Release policy decides whether to wait, switch to a validated alternate environment, or defer release until evidence exists.
 
-## 16. Ngoại lệ và false positive
+## 16. Exceptions and False Positives
 
-Một ngoại lệ hợp lệ không nên chỉ là comment “ignore this warning”.
+A valid exception must never be just a comment reading "ignore this warning."
 
-Hồ sơ ngoại lệ cần:
+An exception record requires:
 
-- Finding hoặc gate cụ thể.
-- Revision, artifact và phiên bản dependency liên quan.
-- Bằng chứng vì sao finding không áp dụng hoặc vì sao tạm chấp nhận.
-- Mức rủi ro còn lại.
-- Người/nhóm có quyền phê duyệt.
-- Biện pháp giảm thiểu.
-- Ngày hết hạn hoặc thời điểm xem lại.
-- Link tới issue khắc phục nếu là ngoại lệ tạm thời.
+- Specific finding or gate.
+- Exact revision, artifact, and dependency version.
+- Evidence showing why the finding does not apply or why temporary acceptance is safe.
+- Residual risk level.
+- Approving owner/group.
+- Mitigating controls.
+- Expiration or review date.
+- Link to remediation ticket for temporary waivers.
 
-Không cho phép developer tự miễn gate bảo mật nghiêm trọng của chính PR mà không có cơ chế phê duyệt độc lập theo policy.
+Never allow a PR author to unilaterally waive serious security gates on their own PR without independent approval per policy.
 
-**False positive được xác minh** có thể được quản lý bằng rule exception hẹp. Không nên tắt toàn bộ scanner vì một finding sai.
+**Confirmed false positives** belong in narrow rule exceptions. Never disable an entire scanner over one false alert.
 
-## 17. Chính sách chấp nhận merge và release mẫu
+## 17. Sample Merge and Release Acceptance Policy
 
-Một policy có thể viết:
+A policy might state:
 
 ~~~text
 MERGE REQUIREMENTS
-- Mọi gate blocking áp dụng cho PR phải PASSED trên revision hiện tại.
-- Compile và unit test bắt buộc không được FAILED.
-- Secret scan không có secret đã xác minh.
-- Finding security phải được xử lý hoặc có waiver hợp lệ.
-- Integration/contract test phải chạy khi thay đổi chạm ranh giới tương ứng.
-- Reviewer bắt buộc đã approve theo branch policy.
-- SKIPPED/NOT RUN không được coi là PASSED.
+- Every blocking gate applicable to the PR must be PASSED on the current revision.
+- Compile and mandatory unit tests must not be FAILED.
+- Secret scan must have zero confirmed leaked secrets.
+- Security findings must be resolved or covered by a valid waiver.
+- Integration/contract tests must run whenever changes touch corresponding boundaries.
+- Required reviewers must approve per branch policy.
+- SKIPPED / NOT RUN never count as PASSED.
 
 RELEASE REQUIREMENTS
-- Gate merge vẫn còn hiệu lực trên commit/artifact phát hành.
-- Migration và contract tương thích được xác minh trên môi trường mục tiêu.
-- Smoke/E2E của luồng quan trọng đạt.
-- Performance/load/resilience evidence đạt khi loại thay đổi hoặc SLO yêu cầu.
-- Các waiver còn hiệu lực, có owner và thời hạn.
-- Có phương án rollback/recovery phù hợp với rủi ro.
+- Merge gates remain valid for the exact release commit/artifact.
+- Migrations and contract compatibility are verified on the target environment.
+- Critical-flow smoke/E2E checks pass.
+- Performance/load/resilience evidence passes where change type or SLO requires.
+- All active waivers remain valid with assigned owners and expiration dates.
+- Rollback/recovery plan matches change risk.
 
 RERUN POLICY
-- Commit mới làm thay đổi source/dependency/config liên quan thì chạy lại gate bị ảnh hưởng.
-- Merge queue tạo merge result mới thì xác minh gate trên merge result đó.
-- Infra failure được rerun sau khi xác nhận môi trường; không tự chuyển trạng thái sang pass.
+- Any new commit modifying relevant source, dependencies, or config re-runs affected gates.
+- Merge queue creating a new merge commit verifies gates against that merge result.
+- Infra failures re-run only after verifying environment health; never manually flip to passed.
 ~~~
 
-Đây là policy mẫu. Nhóm cần điều chỉnh người phê duyệt waiver, thời hạn, mức severity và gate bắt buộc theo tiêu chuẩn nội bộ.
+This is an illustrative policy. Teams customize approvers, expirations, severity cutoffs, and required gates to their internal standards.
 
-## 18. Rubric tự đánh giá bài làm
+## 18. Self-Assessment Rubric
 
-Tổng điểm gợi ý: **100 điểm**.
+Suggested total: **100 points**.
 
-| Tiêu chí | Điểm | Mức đạt |
+| Criterion | Points | Passing Standard |
 | --- | ---: | --- |
-| Nhận diện rủi ro của order-pricing | 15 | Chỉ ra đúng tiền, promotion, persistence, event và caller. |
-| Gate matrix | 20 | Có mục tiêu, chi phí, dependency, trigger, blocking/advisory/conditional và lý do. |
-| Thứ tự và dependency graph | 15 | Kiểm tra nhanh sớm, bước cần artifact chờ đúng dependency, song song có kiểm soát. |
-| Lifecycle và PR policy | 15 | Phân biệt local/PR/main/release/nightly và bốn PR mẫu. |
-| Failure/skip/waiver policy | 15 | Phân biệt đầy đủ trạng thái, xử lý flaky và false positive. |
-| Test và security evidence | 10 | Chọn test biên, integration, contract và bảo mật theo rủi ro. |
-| Giải thích đánh đổi | 10 | Giải thích được tốc độ, chi phí CI, mức bảo vệ và giới hạn. |
+| Identifying `order-pricing` risks | 15 | Covers money math, promotions, persistence, events, and callers. |
+| Gate matrix | 20 | Specifies goal, cost, dependencies, triggers, blocking/advisory/conditional, and rationale. |
+| Ordering and dependency graph | 15 | Fast checks early, artifact-dependent steps wait properly, controlled parallelism. |
+| Lifecycle and PR policy | 15 | Distinguishes local/PR/main/release/nightly and all four sample PRs. |
+| Failure/skip/waiver policy | 15 | Distinguishes all statuses cleanly; addresses flaky tests and false positives. |
+| Test and security evidence | 10 | Selects boundary, integration, contract, and security checks by risk. |
+| Trade-off explanation | 10 | Explains speed, CI cost, protection depth, and remaining limits. |
 
-### Diễn giải kết quả
+### Interpreting Scores
 
-- **90–100:** Đề xuất có thể đưa ra review nhóm; quyết định rõ và có bằng chứng.
-- **75–89:** Khá tốt; cần làm rõ một số dependency, ngoại lệ hoặc trigger.
-- **60–74:** Có cấu trúc cơ bản nhưng thiếu phân loại rủi ro hoặc policy.
-- **Dưới 60:** Cần làm lại gate matrix và dependency graph trước khi triển khai.
+- **90–100:** Ready for team review; crisp decisions backed by solid evidence.
+- **75–89:** Strong; needs clearer dependencies, exceptions, or triggers.
+- **60–74:** Basic structure present, yet lacks risk classification or policy rigor.
+- **Below 60:** Rework gate matrix and dependency graph before adopting.
 
-Rubric này đánh giá chất lượng lập luận, không phải phép đo năng lực tuyệt đối.
+This rubric evaluates reasoning quality, not absolute engineering ability.
 
-## 19. Các lỗi thường gặp khi làm bài
+## 19. Common Mistakes When Completing This Exercise
 
-| Lỗi | Vì sao chưa phù hợp | Cách cải thiện |
+| Mistake | Why It Falls Short | How to Improve |
 | --- | --- | --- |
-| Chạy mọi test tuần tự | Feedback chậm dù có bước độc lập. | Vẽ dependency graph và chạy song song có giới hạn. |
-| Chạy mọi test song song | Có thể tranh chấp DB, broker và runner. | Cô lập môi trường, đặt concurrency limit. |
-| Đưa E2E lên trước compile | Tốn môi trường để phát hiện lỗi rẻ. | Đưa format/config/compile/unit lên sớm. |
-| Bỏ security scan để đạt 10 phút | Tốc độ không được đánh đổi bằng rủi ro không kiểm soát. | Tách scan nhanh và scan sâu theo artifact/môi trường. |
-| Dùng coverage làm tiêu chí duy nhất | Coverage không chứng minh expected đúng. | Xem assertion, nhánh rủi ro và test contract. |
-| Coi skipped là pass | Không có bằng chứng nhưng báo xanh. | Thể hiện trạng thái chính xác. |
-| Retry flaky vô hạn | Che lỗi và kéo dài pipeline. | Retry có giới hạn, điều tra và theo dõi owner. |
-| Mọi cảnh báo đều blocking | Tạo false positive và giảm niềm tin. | Severity, confidence và policy rõ. |
-| PR nhỏ bỏ mọi test | Có thể bỏ sót lỗi tương thích hoặc tác động gián tiếp. | Giữ gate nền tảng và chọn test theo rủi ro. |
-| Không chạy lại sau commit mới | Kết quả cũ không chứng minh revision mới. | Gắn gate với commit/artifact cuối. |
+| Running every check sequentially | Slow feedback despite independent steps. | Draw a dependency graph and parallelize within limits. |
+| Running everything in parallel | Starves DB, broker, and runners. | Isolate environments and set concurrency caps. |
+| Running E2E before compilation | Wastes expensive environments on cheap syntax bugs. | Put format/config/compile/unit first. |
+| Dropping security scans to hit 10 minutes | Never trade unassessed risk for speed. | Split fast diff scans from deeper artifact scans. |
+| Using coverage as sole criterion | Coverage does not prove right expectations. | Inspect assertions, risky branches, and contract tests. |
+| Treating skipped as passed | Reports green despite zero evidence. | Surface exact statuses truthfully. |
+| Retrying flaky tests infinitely | Hides bugs and clogs pipelines. | Cap retries, investigate, and track with owners. |
+| Making every warning blocking | Causes noise fatigue and distrust. | Tune by severity, confidence, and explicit policy. |
+| Skipping all tests on small PRs | Misses compatibility or indirect callers. | Retain core baseline gates and risk-based checks. |
+| Not re-running after new commits | Stale runs do not prove the new revision. | Bind gate status strictly to the latest commit/artifact. |
 
-## 20. Bài tập mở rộng
+## 20. Extension Exercises
 
-Sau khi hoàn thành lời giải cơ bản, thử điều chỉnh thiết kế trong các tình huống:
+Once the baseline proposal is complete, adapt your design to these variants:
 
-### Biến thể A — Mô-đun chỉ có pure functions
+### Variant A — Pure-Function Module Only
 
-Mô-đun chỉ tính giá, không truy cập database hoặc phát event.
+The module only calculates prices, with zero database access or event publishing.
 
-**Câu hỏi:** Gate nào có thể giảm hoặc bỏ?
+**Question:** Which gates can shrink or disappear?
 
-**Gợi ý:** Không cần PostgreSQL integration hay broker contract nếu thật sự không có ranh giới đó. Giữ compile, unit, static, dependency/security và test contract ở caller nếu public API có consumer.
+**Hint:** PostgreSQL integration and broker contract tests are unnecessary if those boundaries truly do not exist. Keep compilation, unit tests, static analysis, dependency/security scans, and caller contract checks when public APIs have consumers.
 
-### Biến thể B — Mô-đun xử lý dữ liệu tài chính nhạy cảm
+### Variant B — Module Handling Sensitive Financial Data
 
-Một thay đổi mới bổ sung xử lý dữ liệu tài chính và audit.
+A new requirement adds sensitive financial data processing and auditing.
 
-**Câu hỏi:** Cần thêm gate hoặc approval nào?
+**Question:** Which extra gates or approvals are needed?
 
-**Gợi ý:** Tăng kiểm tra authorization, audit, secret/data handling, dependency security và integration test. Release cần approval theo policy và bằng chứng phục hồi/đối soát phù hợp.
+**Hint:** Strengthen authorization, audit-trail, secret/data-handling, dependency-security, and integration checks. Releases require policy-compliant approvals plus reconciliation and recovery evidence.
 
-### Biến thể C — CI runner bị giới hạn
+### Variant C — Constrained CI Runners
 
-Runner chỉ có CPU/RAM hạn chế, chạy song song làm unit test chậm gấp đôi.
+Runners have tight CPU/RAM, causing parallel runs to double unit-test runtime.
 
-**Câu hỏi:** Có nên giữ mọi job song song?
+**Question:** Should all jobs stay parallel?
 
-**Gợi ý:** Không. Ưu tiên first actionable feedback, giới hạn concurrency và chạy các job ít tranh chấp trước. Đo wall-clock cùng chi phí tài nguyên.
+**Hint:** No. Prioritize first actionable feedback, cap concurrency, and run low-contention jobs first. Measure end-to-end wall-clock time alongside resource utilization.
 
-### Biến thể D — Thay đổi chỉ tài liệu
+### Variant D — Documentation-Only PR
 
-PR chỉ sửa README và ví dụ, không thay code hay cấu hình.
+A PR edits only README files and examples, touching zero code or config.
 
-**Câu hỏi:** Có thể chọn gate nhẹ hơn không?
+**Question:** Can lighter gates run?
 
-**Gợi ý:** Có thể bỏ integration/E2E nếu path policy đáng tin cậy và không có generated docs/config thực thi. Vẫn cần markdown/link/lint hoặc docs build phù hợp, secret scan và review.
+**Hint:** Skip integration/E2E when path filters are trustworthy and no generated docs or executable configs are touched. Keep markdown/link linting or doc builds, secret scanning, and human review.
 
-### Biến thể E — Thay đổi schema event dùng chung
+### Variant E — Shared Event Schema Change
 
-Một PR đổi field trong event được nhiều consumer sử dụng.
+A PR modifies a field in an event consumed by multiple services.
 
-**Câu hỏi:** Gate nào phải chạy trước merge và release?
+**Question:** Which gates must pass before merge and release?
 
-**Gợi ý:** Contract compatibility với consumer/provider, kiểm thử versioning và rollout theo pha. Không chỉ compile mô-đun producer.
+**Hint:** Consumer/provider contract compatibility, schema versioning checks, and phased rollout plans. Compiling only the producer module is never enough.
 
-### Biến thể F — Load test thất bại vì môi trường
+### Variant F — Load Test Fails Due to Environment Outage
 
-Performance gate không chạy được do môi trường test bị hỏng trong ngày release.
+Performance gate cannot execute because the test environment breaks on release day.
 
-**Câu hỏi:** Có thể phát hành không?
+**Question:** Can the team release?
 
-**Gợi ý:** Không tự coi là pass. Quyết định phụ thuộc mức rủi ro và policy release; có thể chờ môi trường, dùng môi trường thay thế đã được xác nhận hoặc xin waiver có thẩm quyền, phạm vi và thời hạn.
+**Hint:** Never pretend it passed. Decisions depend on risk and release policy: wait for the environment, run in a validated alternate environment, or obtain a scoped, time-bound waiver from an authorized approver.
 
-## 21. Bài nộp cuối cùng
+## 21. Final Submission
 
-Hãy hoàn thiện một đề xuất tối thiểu gồm:
+Finalize a concise proposal containing:
 
-- Gate matrix cho tất cả nhóm kiểm tra.
-- Dependency graph có nhánh song song và điều kiện trigger.
-- Lifecycle matrix cho local, PR, main, release và nightly.
-- Quyết định cho PR-A, PR-B, PR-C và PR-D.
-- Quy tắc cho failed, skipped, not run, flaky, infra failure và waiver.
-- Policy merge/release gắn với revision cuối.
-- Một đoạn giải thích vì sao thiết kế cân bằng được thời gian phản hồi, chi phí và rủi ro.
+- Gate matrix covering every check group.
+- Dependency graph showing parallel branches and trigger conditions.
+- Lifecycle matrix covering local, PR, main, release, and nightly.
+- Policies for PR-A, PR-B, PR-C, and PR-D.
+- Rules for failed, skipped, not run, flaky, infra failure, and waiver states.
+- Merge/release policies bound to the final revision.
+- A short rationale explaining how the design balances feedback time, cost, and risk.
 
-Bạn có thể dùng lời giải tham khảo để đối chiếu, nhưng hãy ghi rõ nơi bạn chọn khác và **bằng chứng/bối cảnh nào khiến lựa chọn đó hợp lý hơn**.
+Compare against the reference solution, highlighting where your choices differ and **what evidence or context makes your choice stronger**.
 
 ---
 
-**Ghi nhớ:** Đề xuất quality gate phải bắt đầu từ **rủi ro và hợp đồng của mô-đun**, sau đó mới chọn công cụ và thứ tự. Đưa kiểm tra nhanh lên sớm, chờ đúng dependency cho compile và test, chạy song song có kiểm soát, mở rộng integration/contract/performance khi thay đổi chạm các ranh giới đó. Phân biệt blocking, advisory và conditional; giữ trạng thái skipped/not run trung thực; gắn kết quả với revision cuối và quản lý waiver có owner, lý do cùng thời hạn. Một thiết kế tốt chứng minh được **vì sao từng gate tồn tại, khi nào phải chạy và điều gì đủ để merge hoặc release an toàn**.
+**Key Takeaways:** Designing quality gates must begin with **the module's risks and contracts**, before picking tools and ordering. Put fast checks early, wait on true dependencies for compilation and tests, parallelize within limits, and expand integration, contract, and performance gates when changes touch those boundaries. Distinguish blocking, advisory, and conditional gates; report skipped and unexecuted states honestly; bind results to the latest revision; and govern waivers with owners, rationale, and expiration dates. A strong gate design proves **why each gate exists, when it runs, and what suffices to merge or release safely**.

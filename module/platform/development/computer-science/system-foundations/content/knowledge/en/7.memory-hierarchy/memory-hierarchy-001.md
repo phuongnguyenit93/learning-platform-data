@@ -1,178 +1,178 @@
-# Thanh ghi, cache, RAM và lưu trữ trong tháp phân cấp bộ nhớ
+# Registers, Cache, RAM, and Storage in the Memory Hierarchy
 
-## 1. Vì sao máy tính cần nhiều tầng bộ nhớ?
+## 1. Why Does a Computer Need Multiple Memory Tiers?
 
-CPU có thể thực hiện phép toán rất nhanh, nhưng dữ liệu cần cho phép toán phải được đưa đến nơi CPU có thể đọc. Nếu mọi lần đọc đều phải chờ thiết bị lưu trữ, phần lớn thời gian CPU sẽ bị lãng phí để đợi dữ liệu. Ngược lại, dùng một loại bộ nhớ vừa cực nhanh, vừa có dung lượng rất lớn, vừa rẻ và giữ dữ liệu khi mất điện là điều không thực tế.
+A CPU can execute operations very quickly, but the data needed for those operations must be brought to a place where the CPU can read it. If every read had to wait for a storage device, most of the CPU's time would be wasted waiting for data. Conversely, using a single type of memory that is simultaneously ultra-fast, very large in capacity, inexpensive, and retains data across power loss is impractical.
 
-Máy tính giải quyết sự đánh đổi đó bằng **phân cấp bộ nhớ**: đặt một lượng nhỏ bộ nhớ rất nhanh gần CPU, các tầng lớn hơn và chậm hơn ở phía dưới, rồi dùng thiết bị lưu trữ bền vững cho dữ liệu dài hạn. Dữ liệu thường được sao chép giữa các tầng khi cần. Những gì được dùng thường xuyên hoặc vừa được dùng có cơ hội nằm ở tầng nhanh hơn.
+Computers solve this trade-off with a **memory hierarchy**: placing a small amount of very fast memory close to the CPU, larger and slower tiers below it, and using persistent storage devices for long-term data. Data is typically copied between tiers as needed. What is used frequently or was used recently has a chance of residing in a faster tier.
 
-Một hình dung khái quát:
+A high-level view:
 
 ~~~mermaid
 flowchart TB
     CPU["CPU"]
-    REG["Thanh ghi<br/>rất nhỏ · nhanh nhất"]
-    L1["Cache L1"]
-    L2["Cache L2"]
-    L3["Cache L3"]
-    RAM["RAM / bộ nhớ chính"]
+    REG["Registers<br/>very small · fastest"]
+    L1["L1 Cache"]
+    L2["L2 Cache"]
+    L3["L3 Cache"]
+    RAM["RAM / Main Memory"]
     SSD["SSD"]
-    HDD["HDD và lưu trữ dung lượng lớn"]
+    HDD["HDD and High-Capacity Storage"]
 
     CPU --> REG --> L1 --> L2 --> L3 --> RAM --> SSD --> HDD
 ~~~
 
-Sơ đồ biểu diễn xu hướng chung, không phải sơ đồ bắt buộc của mọi máy tính. Một số CPU không có cache L3; cache có thể được chia sẻ giữa các lõi hoặc tổ chức theo cách khác; hệ thống có thể dùng nhiều loại thiết bị lưu trữ. Khi đi từ trên xuống, dung lượng thường tăng, thời gian truy cập thường dài hơn và chi phí trên mỗi bit thường giảm.
+This diagram shows a general trend, not a mandatory layout for every computer. Some CPUs do not have an L3 cache; caches may be shared across cores or organized differently; systems may use multiple types of storage devices. Moving from top to bottom, capacity typically increases, access time typically grows longer, and cost per bit typically decreases.
 
-Phân cấp bộ nhớ là một chủ đề trung tâm của môn **Computer Science System Foundations**. Nó kết nối cách CPU thực thi lệnh với cách chương trình, hệ điều hành và thiết bị lưu trữ phối hợp để đạt hiệu năng và độ tin cậy.
+The memory hierarchy is a central topic in **Computer Science System Foundations**. It connects how the CPU executes instructions with how programs, the operating system, and storage devices coordinate to achieve performance and reliability.
 
-## 2. Nhìn toàn cảnh các tầng
+## 2. Overview of the Tiers
 
-Các con số dưới đây chỉ là khoảng tham khảo để hiểu chênh lệch về quy mô. Chúng thay đổi theo kiến trúc CPU, xung nhịp, loại RAM, thiết bị lưu trữ, tải hệ thống và cách đo. Không nên dùng chúng làm thông số cam kết cho một máy cụ thể.
+The figures below are only reference ranges for understanding differences in scale. They vary by CPU architecture, clock speed, RAM type, storage device, system load, and measurement methodology. They should not be treated as guaranteed specifications for a specific machine.
 
-| Tầng | Dung lượng thường gặp | Đặc điểm truy cập | Vai trò chính |
+| Tier | Typical Capacity | Access Characteristics | Primary Role |
 |---|---:|---|---|
-| Thanh ghi CPU | Hàng chục thanh ghi kiến trúc, tùy tập lệnh; CPU có thể có nhiều thanh ghi vật lý hơn | Thường chỉ vài chu kỳ CPU hoặc ít hơn | Giữ toán hạng, địa chỉ và kết quả trung gian đang được CPU xử lý |
-| Cache L1 | Vài chục KB mỗi lõi, thường tách cache lệnh và dữ liệu | Vài chu kỳ CPU | Phục vụ những truy cập gần CPU nhất |
-| Cache L2 | Vài trăm KB đến vài MB mỗi lõi hoặc cụm lõi | Nhiều chu kỳ hơn L1 | Giữ tập dữ liệu lớn hơn L1 |
-| Cache L3 hoặc cache mức cuối | Vài MB đến hàng chục MB, thường được nhiều lõi chia sẻ | Chậm hơn L2 nhưng thường nhanh hơn RAM | Giảm số lần phải truy cập RAM |
-| RAM | Vài GB đến hàng trăm GB hoặc hơn | Thường ở mức hàng chục đến hơn một trăm nano giây | Chứa mã và dữ liệu của các tiến trình đang hoạt động |
-| SSD | Hàng trăm GB đến nhiều TB | Thường ở mức micro giây cho truy cập khối, tùy thiết bị và tải | Lưu hệ điều hành, ứng dụng và tệp lâu dài |
-| HDD | Hàng trăm GB đến nhiều TB | Truy cập ngẫu nhiên thường ở mức mili giây | Lưu trữ dung lượng lớn với chi phí thấp hơn |
+| CPU Registers | Dozens of architectural registers, depending on the ISA; a CPU may have more physical registers | Typically only a few CPU cycles or less | Hold operands, addresses, and intermediate results currently being processed by the CPU |
+| L1 Cache | Tens of KB per core, typically split into instruction and data caches | A few CPU cycles | Serve the accesses closest to the CPU |
+| L2 Cache | Hundreds of KB to a few MB per core or core cluster | More cycles than L1 | Hold a larger dataset than L1 |
+| L3 Cache or Last-Level Cache | A few MB to tens of MB, often shared across multiple cores | Slower than L2 but usually faster than RAM | Reduce the number of accesses that must go to RAM |
+| RAM | A few GB to hundreds of GB or more | Typically tens to over a hundred nanoseconds | Hold code and data of active processes |
+| SSD | Hundreds of GB to many TB | Typically in microseconds for block access, depending on device and load | Store the operating system, applications, and long-term files |
+| HDD | Hundreds of GB to many TB | Random access is typically in milliseconds | High-capacity storage at lower cost |
 
-Một nano giây bằng một phần tỷ giây; một micro giây bằng một phần triệu giây; một mili giây bằng một phần nghìn giây. Vì vậy, truy cập lưu trữ có thể chậm hơn RAM nhiều bậc độ lớn. Các tầng này cũng khác nhau về cách truy cập: thanh ghi được CPU chỉ định trực tiếp trong lệnh, cache và RAM hỗ trợ truy cập theo địa chỉ bộ nhớ, còn SSD và HDD thường được hệ điều hành quản lý thông qua hệ thống tệp và các yêu cầu vào/ra.
+One nanosecond is one billionth of a second; one microsecond is one millionth of a second; one millisecond is one thousandth of a second. Therefore, storage access can be orders of magnitude slower than RAM. These tiers also differ in how they are accessed: registers are specified directly by the CPU in instructions, cache and RAM support access by memory address, while SSDs and HDDs are typically managed by the operating system through a file system and I/O requests.
 
-## 3. Thanh ghi: nơi CPU làm việc trực tiếp
+## 3. Registers: Where the CPU Works Directly
 
-**Thanh ghi (register)** là vùng lưu trữ dung lượng rất nhỏ nằm bên trong CPU. Lệnh máy có thể chỉ rõ thanh ghi nguồn và thanh ghi đích để CPU lấy toán hạng, thực hiện phép toán rồi ghi kết quả. Ví dụ, một lệnh cộng có thể cộng giá trị trong hai thanh ghi và đặt kết quả vào một thanh ghi khác.
+A **register** is a very small storage area located inside the CPU. Machine instructions can specify source and destination registers for the CPU to fetch operands, perform an operation, and write the result. For example, an addition instruction might add the values in two registers and place the result into another register.
 
-Thanh ghi thường giữ:
+Registers typically hold:
 
-- Số nguyên, số dấu phẩy động và dữ liệu vector mà lệnh đang xử lý.
-- Địa chỉ dùng để truy cập dữ liệu hoặc chuyển điều khiển.
-- Trạng thái thực thi như bộ đếm chương trình, con trỏ ngăn xếp và cờ điều kiện, tùy kiến trúc.
-- Các giá trị trung gian của một phép tính.
+- Integers, floating-point numbers, and vector data currently being processed by instructions.
+- Addresses used to access data or transfer control.
+- Execution state such as the program counter, stack pointer, and condition flags, depending on the architecture.
+- Intermediate values of a computation.
 
-Kiến trúc tập lệnh quy định tập **thanh ghi kiến trúc** mà chương trình máy có thể quan sát và sử dụng. Một số CPU còn có nhiều thanh ghi vật lý hơn số thanh ghi kiến trúc và ánh xạ chúng bằng kỹ thuật đổi tên thanh ghi (register renaming). Cách này giúp CPU thực hiện nhiều lệnh độc lập cùng lúc mà vẫn giữ đúng kết quả theo kiến trúc.
+The instruction set architecture defines the set of **architectural registers** that machine programs can observe and use. Some CPUs also have more physical registers than architectural registers and map them using register renaming. This technique allows the CPU to execute multiple independent instructions concurrently while preserving the architecturally correct results.
 
-Thanh ghi không phải là nơi chứa toàn bộ dữ liệu của chương trình. Khi dữ liệu không còn nằm trong thanh ghi, CPU có thể phải lấy nó từ cache hoặc RAM. Trình biên dịch và CPU đều góp phần quyết định giá trị nào được giữ trong thanh ghi tại một thời điểm.
+Registers are not where all of a program's data lives. When data is no longer in registers, the CPU may have to fetch it from cache or RAM. Both the compiler and the CPU contribute to deciding which values are kept in registers at any given time.
 
-## 4. Cache: giữ bản sao dữ liệu gần CPU
+## 4. Cache: Keeping Copies of Data Close to the CPU
 
-**Cache** là bộ nhớ tốc độ cao giữ bản sao của một phần dữ liệu hoặc lệnh ở tầng thấp hơn. Khi CPU cần một địa chỉ, phần cứng cache kiểm tra xem dữ liệu tương ứng đã có trong cache chưa:
+**Cache** is high-speed memory that holds copies of a portion of data or instructions from lower tiers. When the CPU needs an address, the cache hardware checks whether the corresponding data is already in the cache:
 
-- **Cache hit**: dữ liệu đã có ở tầng đang kiểm tra; CPU có thể lấy dữ liệu mà không cần đi xuống tầng thấp hơn.
-- **Cache miss**: dữ liệu chưa có; hệ thống phải tìm ở tầng tiếp theo và có thể đưa một khối dữ liệu mới vào cache.
+- **Cache hit**: the data is present in the tier being checked; the CPU can retrieve it without going down to a lower tier.
+- **Cache miss**: the data is not present; the system must look in the next tier and may bring a new block of data into the cache.
 
-Cache khai thác hai dạng **tính cục bộ (locality)**:
+Caches exploit two forms of **locality**:
 
-1. **Cục bộ theo thời gian (temporal locality):** dữ liệu vừa được dùng có khả năng sớm được dùng lại. Ví dụ, biến đếm trong một vòng lặp thường được đọc và cập nhật nhiều lần.
-2. **Cục bộ theo không gian (spatial locality):** khi một địa chỉ được dùng, các địa chỉ gần nó có khả năng cũng sớm được dùng. Ví dụ, chương trình duyệt tuần tự các phần tử liên tiếp của một mảng.
+1. **Temporal locality:** recently used data is likely to be used again soon. For example, a loop counter is typically read and updated many times.
+2. **Spatial locality:** when an address is used, nearby addresses are likely to be used soon as well. For example, a program iterates sequentially over consecutive elements of an array.
 
-Cache thường di chuyển dữ liệu theo **cache line** (dòng cache), tức một khối gồm nhiều byte liên tiếp, thay vì chỉ lấy đúng một byte mà lệnh yêu cầu. Kích thước dòng cache phụ thuộc kiến trúc; 64 byte là giá trị phổ biến trên nhiều CPU hiện đại nhưng không phải quy tắc chung. Việc lấy cả khối giúp tận dụng cục bộ theo không gian.
+Caches typically transfer data in **cache lines**, which are blocks of multiple contiguous bytes, rather than fetching only the single byte requested by an instruction. Cache line size depends on the architecture; 64 bytes is a common value on many modern CPUs, though not a universal rule. Fetching an entire block helps exploit spatial locality.
 
-### 4.1. Các mức cache
+### 4.1. Cache Levels
 
-- **L1** nằm gần lõi CPU nhất và thường được chia thành cache lệnh (L1I) và cache dữ liệu (L1D). Dung lượng nhỏ giúp nó có độ trễ thấp.
-- **L2** thường lớn hơn L1 và có thể riêng cho từng lõi hoặc được tổ chức theo cụm.
-- **L3** thường lớn hơn nữa và thường được nhiều lõi chia sẻ. Một số kiến trúc gọi tầng này là cache mức cuối (LLC); cũng có CPU không có L3.
+- **L1** is closest to the CPU core and is commonly split into an instruction cache (L1I) and a data cache (L1D). Its small capacity gives it low latency.
+- **L2** is typically larger than L1 and may be private to each core or organized per cluster.
+- **L3** is typically even larger and is often shared across multiple cores. Some architectures call this tier the last-level cache (LLC); some CPUs do not have an L3 cache.
 
-Khi L1 không tìm thấy dữ liệu, yêu cầu có thể được chuyển đến L2, rồi L3, sau đó mới đến RAM. Tên gọi và cách chia sẻ các tầng không hoàn toàn giống nhau giữa các nhà sản xuất.
+When L1 does not find the data, the request may be forwarded to L2, then L3, and only then to RAM. Naming and sharing arrangements across levels are not identical across manufacturers.
 
-### 4.2. Cache xử lý việc ghi như thế nào?
+### 4.2. How Does Cache Handle Writes?
 
-Hai chính sách ghi thường gặp là:
+Two common write policies are:
 
-- **Write-through:** khi CPU ghi dữ liệu, cache đồng thời chuyển cập nhật xuống tầng dưới theo chính sách của hệ thống. Cách này giúp dữ liệu ở các tầng dễ đồng bộ hơn nhưng có thể tạo thêm lưu lượng ghi.
-- **Write-back:** CPU cập nhật dòng cache trước; dòng được đánh dấu là đã sửa (dirty) và chỉ ghi xuống tầng dưới khi cần thay thế hoặc theo một cơ chế đồng bộ khác. Cách này giảm lưu lượng ghi nhưng đòi hỏi theo dõi trạng thái dòng cache.
+- **Write-through:** when the CPU writes data, the cache simultaneously propagates the update down to the lower tier according to the system's policy. This makes data across tiers easier to keep synchronized, though it can generate additional write traffic.
+- **Write-back:** the CPU updates the cache line first; the line is marked as modified (dirty) and is only written down to the lower tier when eviction is needed or via another synchronization mechanism. This reduces write traffic but requires tracking cache line state.
 
-Khi cache miss xảy ra lúc ghi, phần cứng còn có thể chọn **write-allocate** (đưa dòng dữ liệu vào cache rồi ghi) hoặc **no-write-allocate** (ghi xuống tầng dưới mà không đưa dòng đó vào cache). Các lựa chọn này ảnh hưởng đến hiệu năng của những kiểu truy cập khác nhau.
+When a cache miss occurs on a write, hardware may also choose **write-allocate** (bring the data line into the cache and then write) or **no-write-allocate** (write to the lower tier without bringing that line into the cache). These choices affect performance for different access patterns.
 
-### 4.3. Cache trong hệ thống nhiều lõi
+### 4.3. Cache in Multi-Core Systems
 
-Nếu nhiều lõi có cache riêng, cùng một vùng dữ liệu có thể xuất hiện trong nhiều cache. Phần cứng cần một giao thức nhất quán cache (cache coherence) để các lõi không tiếp tục sử dụng những bản sao đã lỗi thời sau khi một lõi ghi dữ liệu. Các giao thức như MESI là ví dụ về cách theo dõi trạng thái của dòng cache; chi tiết triển khai tùy CPU.
+If multiple cores have private caches, the same region of data can appear in multiple caches. Hardware needs a **cache coherence** protocol so cores do not continue using stale copies after one core writes data. Protocols such as MESI are examples of how cache line states are tracked; implementation details vary by CPU.
 
-Một vấn đề liên quan là **false sharing**. Hai luồng có thể cập nhật hai biến độc lập nhưng hai biến lại nằm trên cùng một dòng cache. Khi đó, cơ chế nhất quán có thể khiến dòng cache liên tục chuyển quyền sở hữu giữa các lõi, làm giảm hiệu năng dù các luồng không sửa cùng một biến. Căn chỉnh dữ liệu, thay đổi bố trí cấu trúc hoặc gom dữ liệu theo luồng có thể giảm vấn đề này khi phép đo cho thấy nó thực sự xảy ra.
+A related issue is **false sharing**. Two threads may update two independent variables that happen to reside on the same cache line. In that case, the coherence mechanism may repeatedly transfer ownership of the cache line between cores, degrading performance even though the threads are not modifying the same variable. Aligning data, changing struct layout, or aggregating data per thread can mitigate this issue when measurements show it is actually occurring.
 
-## 5. RAM: bộ nhớ chính của chương trình đang chạy
+## 5. RAM: Main Memory of Running Programs
 
-**RAM (Random Access Memory)** là bộ nhớ chính mà CPU và hệ điều hành dùng để chứa mã lệnh, dữ liệu và cấu trúc quản lý của các tiến trình đang hoạt động. “Truy cập ngẫu nhiên” ở đây nghĩa là có thể truy cập một vị trí theo địa chỉ mà không phải đọc tuần tự tất cả vị trí đứng trước nó.
+**RAM (Random Access Memory)** is the main memory used by the CPU and operating system to hold instructions, data, and management structures of active processes. "Random access" here means any location can be accessed by address without having to sequentially read all preceding locations.
 
-RAM phổ biến trong máy tính là **DRAM (Dynamic RAM)**. Mỗi bit được lưu bằng trạng thái điện tích trong mạch nhớ và cần được làm tươi định kỳ. DRAM có mật độ lưu trữ cao và chi phí trên mỗi bit phù hợp cho bộ nhớ chính, nhưng chậm hơn cache SRAM. Cache thường được xây dựng bằng **SRAM (Static RAM)**, loại bộ nhớ nhanh hơn và không cần làm tươi theo cách của DRAM, song chiếm diện tích chip và có chi phí trên mỗi bit cao hơn.
+The common RAM used in computers is **DRAM (Dynamic RAM)**. Each bit is stored as an electrical charge state in a memory cell and must be refreshed periodically. DRAM offers high storage density and a cost per bit suitable for main memory, but it is slower than SRAM caches. Caches are typically built with **SRAM (Static RAM)**, a faster memory type that does not require periodic refreshing like DRAM, though it occupies more chip area and has a higher cost per bit.
 
-RAM thông thường là **bộ nhớ khả biến (volatile)**: dữ liệu mất đi khi mất nguồn điện. Vì vậy, hệ điều hành và ứng dụng cần ghi dữ liệu cần giữ lâu dài xuống SSD, HDD hoặc một thiết bị lưu trữ bền vững khác.
+Standard RAM is **volatile memory**: data is lost when power is removed. Therefore, the operating system and applications must write data that needs long-term retention to an SSD, HDD, or another persistent storage device.
 
-Dung lượng RAM ảnh hưởng đến lượng dữ liệu và số tiến trình có thể cùng nằm trong bộ nhớ vật lý mà không phải thường xuyên lấy dữ liệu từ lưu trữ. Tuy nhiên, dung lượng lớn hơn không tự động làm mọi chương trình chạy nhanh hơn. Nếu tập dữ liệu đang hoạt động đã vừa với RAM và hệ thống không thiếu bộ nhớ, tăng thêm RAM có thể ít thay đổi thời gian chạy. Độ trễ, băng thông, số kênh bộ nhớ, cách truy cập và đặc tính của CPU cũng quan trọng.
+RAM capacity affects how much data and how many processes can reside together in physical memory without frequently fetching data from storage. However, larger capacity does not automatically make every program run faster. If the active dataset already fits in RAM and the system is not under memory pressure, adding more RAM may change runtime very little. Latency, bandwidth, number of memory channels, access patterns, and CPU characteristics also matter.
 
-## 6. SSD và HDD: lưu trữ bền vững
+## 6. SSD and HDD: Persistent Storage
 
-Thiết bị lưu trữ giữ dữ liệu qua lần khởi động lại và khi mất điện. Hệ điều hành thường tổ chức dữ liệu trên chúng thành tệp và thư mục thông qua **hệ thống tệp (file system)**.
+Storage devices retain data across reboots and power loss. The operating system typically organizes data on them into files and directories through a **file system**.
 
-**SSD (Solid-State Drive)** dùng bộ nhớ flash, không có đĩa quay hay đầu đọc cơ học. SSD thường có độ trễ truy cập ngẫu nhiên thấp hơn HDD, chịu va đập tốt hơn trong nhiều tình huống và phù hợp cho hệ điều hành, ứng dụng cùng dữ liệu cần truy cập thường xuyên. SSD có giới hạn ghi của ô nhớ flash; bộ điều khiển dùng các kỹ thuật như wear leveling và garbage collection để quản lý thiết bị.
+An **SSD (Solid-State Drive)** uses flash memory, with no spinning platters or mechanical read/write heads. SSDs typically have lower random-access latency than HDDs, better shock resistance in many scenarios, and are well suited for the operating system, applications, and frequently accessed data. SSDs have write endurance limits on flash cells; controllers use techniques such as wear leveling and garbage collection to manage the device.
 
-**HDD (Hard Disk Drive)** lưu dữ liệu trên các đĩa từ quay và dùng đầu đọc/ghi cơ học. Thời gian định vị đầu đọc và chờ đĩa quay làm truy cập ngẫu nhiên chậm hơn nhiều so với SSD. HDD vẫn hữu ích khi cần dung lượng lớn với chi phí trên mỗi byte thấp.
+An **HDD (Hard Disk Drive)** stores data on spinning magnetic platters and uses mechanical read/write heads. Seek time to position the head and rotational latency to wait for the platter make random access much slower than on an SSD. HDDs remain useful when high capacity at low cost per byte is needed.
 
-SSD và HDD thường truyền dữ liệu theo khối hoặc yêu cầu vào/ra. Chúng không thay thế RAM trong đường truy cập thông thường của một lệnh tải dữ liệu. Khi CPU cần một giá trị đang ở trong tệp trên SSD, hệ điều hành phải đưa dữ liệu cần thiết vào bộ nhớ chính; sau đó CPU mới có thể truy cập qua các tầng cache và RAM.
+SSDs and HDDs typically transfer data in blocks or I/O requests. They do not replace RAM in the normal access path of a data load instruction. When the CPU needs a value residing in a file on an SSD, the operating system must bring the necessary data into main memory; only then can the CPU access it through the cache and RAM tiers.
 
-## 7. Điều gì xảy ra khi chương trình đọc một địa chỉ?
+## 7. What Happens When a Program Reads an Address?
 
-Một lệnh tải dữ liệu (load) minh họa cách các tầng phối hợp:
+A data load instruction illustrates how the tiers work together:
 
-1. Lệnh tạo ra một địa chỉ ảo trong không gian địa chỉ của tiến trình.
-2. CPU tra **TLB (Translation Lookaside Buffer)**, một cache nhỏ lưu các kết quả dịch địa chỉ ảo sang địa chỉ vật lý. Nếu TLB miss, phần cứng có thể phải đi qua cấu trúc bảng trang (page table) để tìm bản dịch.
-3. Với địa chỉ vật lý, CPU kiểm tra cache dữ liệu L1, rồi các tầng cache tiếp theo theo thiết kế của bộ xử lý.
-4. Nếu mọi tầng cache đều miss, dữ liệu được lấy từ RAM và thường được nạp vào một hoặc nhiều tầng cache.
-5. Nếu trang nhớ của địa chỉ ảo chưa được ánh xạ vào RAM theo cách cần thiết, CPU phát sinh **page fault** để hệ điều hành xử lý. Hệ điều hành có thể cấp trang, ánh xạ trang đã có, hoặc đọc dữ liệu từ tệp hay vùng swap trên thiết bị lưu trữ. Sau khi xử lý xong, lệnh có thể được tiếp tục.
+1. The instruction generates a virtual address in the process's address space.
+2. The CPU looks up the **TLB (Translation Lookaside Buffer)**, a small cache storing recent virtual-to-physical address translations. On a TLB miss, hardware may have to walk the page table structure to find the translation.
+3. With the physical address, the CPU checks the L1 data cache, then subsequent cache levels according to the processor's design.
+4. If all cache levels miss, the data is fetched from RAM and typically loaded into one or more cache levels.
+5. If the memory page of the virtual address is not yet mapped into RAM as required, the CPU raises a **page fault** for the operating system to handle. The OS may allocate a page, map an existing page, or read data from a file or swap area on a storage device. Once handled, the instruction can be resumed.
 
-Page fault không phải lúc nào cũng đồng nghĩa với đọc SSD. Một số page fault có thể được xử lý ngay trong RAM, chẳng hạn khi hệ điều hành cấp một trang mới hoặc thiết lập ánh xạ. Trường hợp phải chờ đọc dữ liệu từ thiết bị lưu trữ thường đắt hơn nhiều.
+A page fault does not always mean reading from an SSD. Some page faults can be resolved entirely in RAM, such as when the OS allocates a new page or sets up a mapping. Cases that require waiting to read data from a storage device are usually much more expensive.
 
 ~~~mermaid
 flowchart TD
-    A["Lệnh load dùng địa chỉ ảo"] --> B["Tra TLB"]
-    B -->|Có bản dịch| C["Có địa chỉ vật lý"]
-    B -->|TLB miss| D["Tra bảng trang"]
-    D -->|Trang hợp lệ và có thể dùng| C
-    D -->|Cần hệ điều hành xử lý| E["Page fault"]
-    E --> F["Cấp trang, ánh xạ hoặc đọc từ lưu trữ"]
+    A["Load instruction uses virtual address"] --> B["TLB lookup"]
+    B -->|Translation found| C["Physical address obtained"]
+    B -->|TLB miss| D["Page table walk"]
+    D -->|Page valid and usable| C
+    D -->|OS handling required| E["Page fault"]
+    E --> F["Allocate page, map, or read from storage"]
     F --> C
-    C --> G["Cache L1"]
-    G -->|Hit| H["Trả dữ liệu cho CPU"]
-    G -->|Miss| I["Cache L2 rồi L3"]
+    C --> G["L1 Cache"]
+    G -->|Hit| H["Return data to CPU"]
+    G -->|Miss| I["L2 then L3 Cache"]
     I -->|Hit| H
-    I -->|Miss| J["Đọc RAM và nạp cache"]
+    I -->|Miss| J["Read RAM and fill cache"]
     J --> H
 ~~~
 
-Đường đi thực tế có thể khác về chi tiết do CPU thực hiện nhiều yêu cầu song song, dự đoán, tải trước dữ liệu (prefetching) và các tối ưu khác. Sơ đồ nhấn mạnh các lớp cần phân biệt: dịch địa chỉ, tìm dữ liệu trong cache, truy cập RAM và xử lý page fault.
+The actual path may differ in detail because CPUs execute multiple requests in parallel, perform speculation, prefetching, and other optimizations. The diagram highlights the distinct layers to keep separate: address translation, cache lookup, RAM access, and page fault handling.
 
-## 8. Đo chi phí cache miss bằng AMAT
+## 8. Measuring Cache Miss Cost with AMAT
 
-Một cách đơn giản để mô tả ảnh hưởng của cache là **thời gian truy cập bộ nhớ trung bình** (Average Memory Access Time, AMAT). Với một tầng cache:
+A simple way to describe the impact of caches is **Average Memory Access Time (AMAT)**. For a single cache level:
 
-**AMAT = thời gian hit + tỷ lệ miss × hình phạt miss**
+**AMAT = hit time + miss rate × miss penalty**
 
-Với nhiều tầng cache, có thể viết dạng lồng nhau:
+With multiple cache levels, it can be written in nested form:
 
 **AMAT = T_L1 + MR_L1 × (T_L2 + MR_L2 × T_RAM)**
 
-Trong biểu thức minh họa này, T_L1 là thời gian truy cập L1, MR_L1 là tỷ lệ miss của L1, T_L2 là thời gian truy cập L2 và MR_L2 là tỷ lệ miss cục bộ của L2; T_RAM là thời gian truy cập RAM sau khi L2 miss. Khi có L3, tiếp tục lồng thêm thời gian và tỷ lệ miss của L3. Cần phân biệt tỷ lệ miss cục bộ ở một tầng với tỷ lệ miss tổng thể tính trên mọi yêu cầu ban đầu.
+In this illustrative expression, T_L1 is the L1 access time, MR_L1 is the L1 miss rate, T_L2 is the L2 access time, and MR_L2 is the local miss rate of L2; T_RAM is the RAM access time after an L2 miss. When L3 is present, continue nesting L3's access time and miss rate. Distinguish between the local miss rate at a given level and the global miss rate calculated over all initial requests.
 
-Ví dụ đơn giản: giả sử L1 mất 1 ns khi hit, tỷ lệ miss L1 là 5%; L2 mất 4 ns và có tỷ lệ miss cục bộ 20%; RAM mất 80 ns. Khi đó:
+Simple example: suppose L1 takes 1 ns on a hit with a 5% L1 miss rate; L2 takes 4 ns and has a 20% local miss rate; RAM takes 80 ns. Then:
 
-**AMAT = 1 + 0,05 × (4 + 0,20 × 80) = 2 ns**
+**AMAT = 1 + 0.05 × (4 + 0.20 × 80) = 2 ns**
 
-Các con số chỉ nhằm minh họa cách tính. Hệ thống thật còn có thể chồng lấp nhiều yêu cầu, phục vụ dữ liệu từ cache của lõi khác, chịu tranh chấp băng thông hoặc có các chi phí khác. AMAT giúp hiểu vì sao giảm tỷ lệ miss có thể quan trọng ngang với giảm thời gian hit.
+The numbers are only meant to illustrate the calculation. Real systems can overlap multiple requests, serve data from another core's cache, suffer bandwidth contention, or incur other overheads. AMAT helps show why reducing the miss rate can be just as important as reducing hit time.
 
-## 9. Tính cục bộ thể hiện trong cách viết chương trình
+## 9. Locality in How Programs Are Written
 
-Cách tổ chức và duyệt dữ liệu ảnh hưởng trực tiếp đến số lần cache hit. Với mảng hai chiều trong C, phần tử được lưu theo thứ tự hàng (row-major). Duyệt các cột bên trong một hàng sẽ đọc những địa chỉ liên tiếp:
+How data is organized and traversed directly affects the number of cache hits. For two-dimensional arrays in C, elements are stored in row-major order. Iterating across columns within a row reads contiguous addresses:
 
 ~~~c
 #define N 1024
 int a[N][N];
 long long sum = 0;
 
-/* Truy cập tuần tự theo hàng: thường thân thiện với cache. */
+/* Row-wise sequential access: typically cache-friendly. */
 for (int i = 0; i < N; ++i) {
     for (int j = 0; j < N; ++j) {
         sum += a[i][j];
@@ -180,12 +180,12 @@ for (int i = 0; i < N; ++i) {
 }
 ~~~
 
-Nếu đổi thứ tự hai vòng lặp, chương trình nhảy giữa các hàng khi truy cập cùng một cột. Khoảng cách giữa hai phần tử liên tiếp được đọc khi đó lớn hơn, nên có thể sử dụng cache kém hiệu quả hơn:
+If the order of the two loops is swapped, the program jumps between rows when accessing the same column. The distance between two consecutively read elements is then larger, which can use the cache less effectively:
 
 ~~~c
 long long sum = 0;
 
-/* Truy cập theo cột: bước nhảy lớn trong bố trí row-major. */
+/* Column-wise access: large stride in row-major layout. */
 for (int j = 0; j < N; ++j) {
     for (int i = 0; i < N; ++i) {
         sum += a[i][j];
@@ -193,65 +193,64 @@ for (int j = 0; j < N; ++j) {
 }
 ~~~
 
-Hai đoạn mã tính cùng tổng nhưng hiệu năng có thể khác đáng kể khi mảng đủ lớn. Kết quả còn phụ thuộc kích thước cache, trình biên dịch, CPU và cách đo. Đây là lý do tối ưu hiệu năng thường bắt đầu từ việc hiểu bố trí dữ liệu và đo hành vi thực tế, thay vì chỉ đếm số phép toán.
+Both snippets compute the same sum, yet performance can differ significantly when the array is large enough. The outcome also depends on cache size, compiler, CPU, and how measurements are taken. This is why performance optimization often starts with understanding data layout and measuring actual behavior, rather than merely counting arithmetic operations.
 
-Một số nguyên tắc tận dụng phân cấp bộ nhớ:
+Several principles for leveraging the memory hierarchy:
 
-- Duyệt dữ liệu liên tiếp khi có thể để khai thác cục bộ theo không gian.
-- Tái sử dụng dữ liệu trong một khoảng thời gian ngắn để khai thác cục bộ theo thời gian.
-- Chọn cấu trúc dữ liệu phù hợp với mẫu truy cập; cấu trúc liên kết con trỏ có thể gây nhiều truy cập rời rạc.
-- Xử lý dữ liệu theo khối (blocking/tiling) khi thuật toán làm việc trên ma trận hoặc tập dữ liệu lớn.
-- Giảm sao chép và cấp phát không cần thiết, nhưng chỉ sau khi đã đo và xác định nút thắt.
-- Với chương trình đa luồng, chú ý tranh chấp cache, false sharing và đồng bộ dữ liệu dùng chung.
+- Traverse data sequentially when possible to exploit spatial locality.
+- Reuse data within a short time window to exploit temporal locality.
+- Choose data structures suited to the access pattern; pointer-linked structures can cause many scattered accesses.
+- Process data in blocks (blocking/tiling) when algorithms operate on large matrices or datasets.
+- Reduce unnecessary copies and allocations, but only after measuring and identifying the bottleneck.
+- For multithreaded programs, watch for cache contention, false sharing, and synchronization of shared data.
 
-## 10. Phân biệt độ trễ, băng thông và dung lượng
+## 10. Distinguishing Latency, Bandwidth, and Capacity
 
-Ba đại lượng thường bị nhầm lẫn:
+Three quantities are often confused:
 
-- **Độ trễ (latency):** thời gian từ lúc gửi yêu cầu đến khi có dữ liệu cần thiết. Nó đặc biệt quan trọng với các truy cập nhỏ và phụ thuộc lẫn nhau.
-- **Băng thông (bandwidth):** lượng dữ liệu có thể truyền trong một đơn vị thời gian. Nó quan trọng khi chương trình đọc hoặc ghi các khối dữ liệu lớn.
-- **Dung lượng (capacity):** tổng lượng dữ liệu một tầng có thể giữ.
+- **Latency:** the time from issuing a request until the required data is available. It is especially important for small, dependent accesses.
+- **Bandwidth:** the amount of data that can be transferred per unit of time. It matters when a program reads or writes large blocks of data.
+- **Capacity:** the total amount of data a tier can hold.
 
-Một thiết bị có băng thông cao vẫn có thể có độ trễ cho một yêu cầu đơn lẻ tương đối lớn. Tương tự, tăng dung lượng RAM không nhất thiết giảm độ trễ của một lần truy cập. Khi phân tích hiệu năng, cần xác định chương trình đang bị giới hạn bởi độ trễ, băng thông, dung lượng hay năng lực tính toán của CPU.
+A device with high bandwidth can still have relatively large latency for a single request. Similarly, increasing RAM capacity does not necessarily reduce the latency of a single access. When analyzing performance, identify whether the program is bound by latency, bandwidth, capacity, or CPU compute capability.
 
-## 11. Các hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-**“RAM và cache đều là bộ nhớ nên có thể thay thế nhau.”** Chúng có vai trò, dung lượng, độ trễ và cách quản lý khác nhau. Cache giữ bản sao tự động để tăng tốc truy cập; RAM là bộ nhớ chính mà hệ điều hành phân bổ cho tiến trình.
+**"RAM and cache are both memory, so they are interchangeable."** They have different roles, capacities, latencies, and management mechanisms. Caches automatically keep copies to speed up accesses; RAM is main memory allocated by the operating system to processes.
 
-**“SSD nhanh thì có thể dùng SSD thay RAM.”** SSD có độ trễ cao hơn RAM nhiều bậc độ lớn và được truy cập qua đường vào/ra. Hệ điều hành có thể dùng swap hoặc paging để quản lý áp lực bộ nhớ, nhưng điều đó không làm SSD có tốc độ tương đương RAM.
+**"SSDs are fast, so an SSD can replace RAM."** SSDs have latency orders of magnitude higher than RAM and are accessed through the I/O path. The OS can use swap or paging to manage memory pressure, but that does not give an SSD RAM-like speed.
 
-**“Cache miss nghĩa là chương trình phải đọc ổ đĩa.”** Phần lớn cache miss thông thường chỉ khiến yêu cầu đi xuống cache thấp hơn hoặc RAM. Đọc thiết bị lưu trữ thường liên quan đến page fault cần nạp dữ liệu hoặc thao tác vào/ra tệp.
+**"A cache miss means the program must read from disk."** Most ordinary cache misses only send the request down to a lower cache level or RAM. Reading from a storage device usually involves a page fault requiring data load or a file I/O operation.
 
-**“Có nhiều RAM hơn thì mọi chương trình đều nhanh hơn.”** RAM bổ sung có ích khi hệ thống thiếu bộ nhớ, phải thu hồi trang hoặc trao đổi dữ liệu với lưu trữ. Nếu chương trình đã chạy trong giới hạn bộ nhớ thoải mái, nút thắt có thể nằm ở CPU, cache, băng thông hoặc thuật toán.
+**"More RAM makes every program faster."** Additional RAM helps when the system is short on memory, reclaiming pages, or swapping data with storage. If a program already runs comfortably within memory limits, the bottleneck may lie in the CPU, cache, bandwidth, or algorithm.
 
-**“Cache càng lớn thì luôn càng tốt.”** Cache lớn có thể giữ được nhiều dữ liệu hơn, nhưng thiết kế còn phải cân bằng độ trễ, diện tích chip, điện năng, tính chia sẻ và độ phức tạp. Hiệu quả phụ thuộc mẫu truy cập của chương trình.
+**"A bigger cache is always better."** A larger cache can hold more data, but design must also balance latency, chip area, power, sharing, and complexity. Effectiveness depends on the program's access pattern.
 
-## 12. Cách phân tích một vấn đề hiệu năng liên quan đến bộ nhớ
+## 12. How to Analyze a Memory-Related Performance Issue
 
-Khi một chương trình chạy chậm, hãy lần lượt đặt câu hỏi:
+When a program runs slowly, ask these questions in order:
 
-1. **Tập dữ liệu hoạt động lớn đến đâu?** Nó có vừa RAM không? Có dấu hiệu hệ thống thiếu bộ nhớ hoặc phải paging nhiều không?
-2. **Chương trình truy cập dữ liệu theo cách nào?** Tuần tự, theo khối hay rải rác? Có tận dụng cục bộ theo thời gian và không gian không?
-3. **Nút thắt là gì?** Độ trễ truy cập, băng thông, cache miss, tranh chấp giữa các lõi, thao tác vào/ra hay thời gian tính toán?
-4. **Có bằng chứng đo lường nào?** Dùng bộ đo hiệu năng (profiler), bộ đếm phần cứng (performance counters), công cụ theo dõi bộ nhớ và công cụ quan sát I/O phù hợp với hệ điều hành.
-5. **Thay đổi có cải thiện đúng chỉ số không?** So sánh trên cùng dữ liệu và điều kiện chạy, lặp lại phép đo và kiểm tra cả độ đúng của kết quả.
+1. **How large is the active working set?** Does it fit in RAM? Are there signs of memory pressure or heavy paging?
+2. **How does the program access data?** Sequentially, in blocks, or scattered? Does it exploit temporal and spatial locality?
+3. **What is the bottleneck?** Access latency, bandwidth, cache misses, cross-core contention, I/O operations, or computation time?
+4. **What measurement evidence is available?** Use profilers, hardware performance counters, memory monitoring tools, and I/O observability tools appropriate for the OS.
+5. **Does the change improve the right metric?** Compare on identical data and runtime conditions, repeat measurements, and verify output correctness as well.
 
-Không nên tối ưu chỉ dựa trên phỏng đoán. Một thay đổi làm tăng cache hit có thể không giúp ích nếu chương trình đang chờ I/O hoặc bị giới hạn bởi tính toán. Ngược lại, cải thiện bố trí dữ liệu có thể giảm thời gian chạy mà không cần thay đổi thuật toán ở mức cao.
+Do not optimize based solely on guesswork. A change that increases cache hits may not help if the program is waiting on I/O or compute-bound. Conversely, improving data layout can reduce runtime without changing the high-level algorithm.
 
-## 13. Kết nối với hệ điều hành và toàn bộ hệ thống
+## 13. Connection to the Operating System and the Whole System
 
-Phân cấp bộ nhớ không chỉ là chi tiết phần cứng. Hệ điều hành quản lý không gian địa chỉ ảo, ánh xạ trang, quyền truy cập, cấp phát RAM và dữ liệu trao đổi với thiết bị lưu trữ. Trình biên dịch quyết định cách biểu diễn biến, bố trí cấu trúc và phát sinh lệnh tải/ghi; CPU thực thi lệnh và vận hành cache; chương trình đa luồng phải phối hợp truy cập dữ liệu dùng chung bằng các cơ chế đồng bộ thích hợp.
+The memory hierarchy is not merely a hardware detail. The operating system manages virtual address spaces, page mappings, access permissions, RAM allocation, and data exchanged with storage devices. The compiler decides how variables are represented, how structs are laid out, and emits load/store instructions; the CPU executes instructions and operates caches; multithreaded programs must coordinate access to shared data with appropriate synchronization mechanisms.
 
-Cùng một nguyên lý còn xuất hiện ở các tầng cao hơn. Hệ điều hành dùng cache trang (page cache) để giữ dữ liệu tệp trong RAM; ứng dụng và cơ sở dữ liệu có thể duy trì cache riêng; hệ thống phân tán có thể sao lưu dữ liệu gần nơi sử dụng để giảm độ trễ mạng. Các tầng cache này có quy tắc nhất quán và phạm vi quản lý khác với cache phần cứng, nhưng đều tận dụng việc dữ liệu có xu hướng được dùng lại.
+The same principle also appears at higher layers. The OS uses a **page cache** to keep file data in RAM; applications and databases may maintain their own caches; distributed systems may replicate data close to where it is used to reduce network latency. These caching layers have different coherence rules and management scopes than hardware caches, but all exploit the tendency of data to be reused.
 
-Khi hiểu thanh ghi, cache, RAM và lưu trữ như một hệ thống liên kết, người học có thể giải thích vì sao hai chương trình có cùng số phép toán vẫn có thời gian chạy khác nhau, vì sao thiếu RAM gây ra hiện tượng chậm rõ rệt, và vì sao đồng bộ dữ liệu giữa nhiều lõi hoặc nhiều máy ảnh hưởng đến hiệu năng và độ tin cậy.
+By understanding registers, cache, RAM, and storage as a connected system, learners can explain why two programs with the same operation count can have different runtimes, why insufficient RAM causes noticeable slowdowns, and why synchronizing data across multiple cores or machines affects both performance and reliability.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Thanh ghi giữ toán hạng và trạng thái mà CPU đang xử lý trực tiếp.
-- Cache giữ bản sao của dữ liệu gần CPU, tận dụng cục bộ theo thời gian và không gian.
-- RAM là bộ nhớ chính khả biến, chứa mã và dữ liệu của các tiến trình đang hoạt động.
-- SSD và HDD lưu dữ liệu bền vững; hệ điều hành đưa dữ liệu cần thiết vào RAM trước khi CPU sử dụng theo đường truy cập thông thường.
-- Từ tầng trên xuống tầng dưới, dung lượng thường tăng và độ trễ thường lớn hơn.
-- Hiệu năng phụ thuộc đồng thời vào độ trễ, băng thông, dung lượng, mẫu truy cập và sự phối hợp giữa phần cứng, trình biên dịch, chương trình và hệ điều hành.
-
+- Registers hold operands and state that the CPU is actively processing directly.
+- Caches hold copies of data close to the CPU, exploiting temporal and spatial locality.
+- RAM is volatile main memory containing code and data of active processes.
+- SSDs and HDDs store data persistently; the OS brings required data into RAM before the CPU uses it along the normal access path.
+- Moving from upper to lower tiers, capacity generally increases and latency generally grows.
+- Performance simultaneously depends on latency, bandwidth, capacity, access patterns, and coordination across hardware, compiler, program, and operating system.

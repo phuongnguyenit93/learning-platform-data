@@ -1,33 +1,33 @@
-# Vai trò của Presentation Model
+# The Role of the Presentation Model
 
-Trong ứng dụng MVC, View cần nhiều thông tin hơn dữ liệu nghiệp vụ thô. Một trang danh sách công việc có thể cần tiêu đề trang, nhãn trạng thái đã dịch, ngày tháng theo định dạng địa phương, bộ lọc đang chọn, trạng thái rỗng, thông tin phân trang và việc có nên hiển thị một nút thao tác hay không. Nếu View tự tính toán tất cả những điều này, template sẽ dần chứa logic và phụ thuộc vào cấu trúc của Model nghiệp vụ.
+In an MVC application, the View needs more information than raw business data. A task list page may need a page title, translated status labels, localized dates, currently selected filters, an empty state, pagination info, and whether to display an action button. If the View computes all of these itself, the template gradually accumulates logic and becomes coupled to the structure of the business Model.
 
-**Presentation Model** là một đối tượng mô hình hóa trạng thái và hành vi cần thiết cho phần trình bày. Nó tách những quyết định về cách hiển thị và tương tác khỏi mã giao diện cụ thể. View đọc Presentation Model để render; Controller hoặc presentation layer tạo và cập nhật model đó dựa trên dữ liệu từ use case cùng trạng thái tương tác.
+A **Presentation Model** is an object that models the state and behavior needed for presentation. It separates decisions about how things are displayed and interacted with from concrete UI code. The View reads the Presentation Model to render; the Controller or presentation layer creates and updates that model based on data from use cases along with interaction state.
 
-Presentation Model thường nằm trong presentation layer của ứng dụng MVC. Nó không thay thế Domain Model, không phải repository và cũng không đồng nghĩa với tham số `org.springframework.ui.Model` của Spring MVC. Mục tiêu là để View trở nên đơn giản, có thể thay đổi cách trình bày mà không phải sửa quy tắc nghiệp vụ, đồng thời giữ logic hiển thị đủ rõ để kiểm thử độc lập.
+The Presentation Model typically lives in the presentation layer of an MVC application. It does not replace the Domain Model, is not a repository, and is not synonymous with Spring MVC's `org.springframework.ui.Model` parameter. The goal is to keep the View simple, allow changing presentation without modifying business rules, and keep display logic explicit enough to be tested independently.
 
-## 1. Presentation Model là gì?
+## 1. What Is a Presentation Model?
 
-Presentation Model là một mẫu thiết kế giao diện (UI pattern) trong đó trạng thái và hành vi phục vụ trình bày được gom vào một đối tượng riêng. Đối tượng này mô tả giao diện cần biết gì để hiển thị và phản ứng với tương tác, thay vì để các quyết định đó rải rác trong từng widget hoặc template.
+A Presentation Model is a UI design pattern in which state and behavior serving presentation are grouped into a dedicated object. This object describes what the UI needs to know to render and react to interactions, rather than scattering those decisions across individual widgets or templates.
 
-Ví dụ một màn hình danh sách công việc có thể cần:
+For example, a task list screen might need:
 
-- Danh sách hàng đã được chuẩn bị để hiển thị.
-- Nhãn trạng thái dễ hiểu thay cho mã trạng thái nội bộ.
-- Ngày đến hạn theo locale và timezone phù hợp.
-- Bộ lọc, trang và thứ tự sắp xếp hiện tại.
-- Thông tin có dữ liệu hay không.
-- Các hành động có thể hiển thị với người dùng.
-- Thông báo validation hoặc thông báo kết quả thao tác.
-- Trạng thái loading, lỗi tải dữ liệu hoặc empty state nếu giao diện có những trạng thái đó.
+- A list of rows prepared for display.
+- Human-readable status labels instead of internal status codes.
+- Due dates formatted for the appropriate locale and timezone.
+- Current filter, page, and sort order.
+- Whether any data is present.
+- Actions that can be shown to the user.
+- Validation messages or action outcome notices.
+- Loading state, data-load errors, or empty state if the UI supports those states.
 
-Nếu không có Presentation Model, View có thể phải tự gọi hàm định dạng, so sánh trạng thái, kiểm tra nhiều điều kiện và ghép dữ liệu từ nhiều nguồn. Template trở nên khó đọc và khó kiểm thử.
+Without a Presentation Model, the View might have to call formatting functions itself, compare statuses, check multiple conditions, and combine data from several sources. Templates become hard to read and hard to test.
 
-Presentation Model chuyển các quyết định mang tính trình bày vào một object có cấu trúc rõ ràng. View chủ yếu đọc thuộc tính và render nội dung.
+The Presentation Model moves presentation-level decisions into a clearly structured object. The View primarily reads properties and renders content.
 
-## 2. Presentation Model nằm ở đâu trong MVC?
+## 2. Where Does Presentation Model Fit in MVC?
 
-Presentation Model thường thuộc presentation layer, nằm giữa kết quả của application use case và View. Controller nhận request, gọi application service, sau đó dùng kết quả để tạo Presentation Model.
+The Presentation Model typically belongs to the presentation layer, sitting between application use case results and the View. The Controller receives a request, calls an application service, and uses the result to build a Presentation Model.
 
 ~~~mermaid
 flowchart TD
@@ -44,120 +44,120 @@ flowchart TD
     G --> H["HTML / UI"]
 ~~~
 
-Luồng dữ liệu thường có dạng:
+The data flow typically looks like this:
 
-1. Controller tiếp nhận request và trạng thái tương tác.
-2. Application service thực hiện use case hoặc truy vấn dữ liệu.
-3. Application trả về kết quả trung lập với giao diện.
-4. Presentation layer ánh xạ kết quả đó thành Presentation Model.
-5. View đọc Presentation Model để hiển thị.
-6. Khi người dùng tương tác, View gửi lệnh mới qua Controller hoặc UI command handler.
+1. The Controller receives the request and interaction state.
+2. The application service executes the use case or queries data.
+3. The application returns a UI-neutral result.
+4. The presentation layer maps that result into a Presentation Model.
+5. The View reads the Presentation Model to render.
+6. When the user interacts, the View sends a new command through the Controller or UI command handler.
 
-Presentation Model có thể được tạo trong Controller, một presenter/assembler hoặc một factory thuộc presentation layer. Chọn vị trí sao cho Controller không phình to và logic ánh xạ có thể được kiểm thử riêng.
+The Presentation Model can be created inside the Controller, a presenter/assembler, or a factory in the presentation layer. Choose a placement that keeps the Controller from bloating and allows mapping logic to be tested separately.
 
-### 2.1. Presentation Model không phải một tầng nghiệp vụ mới
+### 2.1. Presentation Model Is Not a New Business Layer
 
-Presentation Model chỉ xử lý nhu cầu của giao diện. Nó có thể quyết định một nhãn được hiển thị ra sao, một vùng thông tin có xuất hiện hay không, hoặc cách biểu diễn một trạng thái rỗng. Nó không sở hữu quy tắc cốt lõi như “đơn hàng chỉ được hoàn tiền khi đã thanh toán”.
+A Presentation Model handles only UI needs. It can decide how a label is displayed, whether an info panel appears, or how an empty state is represented. It does not own core business rules such as "an order can only be refunded once paid."
 
-Ví dụ, Presentation Model có thể có thuộc tính `showRefundButton` để View biết có nên hiển thị nút. Nhưng khi người dùng bấm nút, application service vẫn phải xác minh quyền và trạng thái đơn hàng trước khi thực hiện hoàn tiền. Giá trị dùng để hiển thị không phải cơ chế bảo vệ nghiệp vụ.
+For example, a Presentation Model might have a `showRefundButton` property so the View knows whether to render the button. Yet when the user clicks the button, the application service must still verify permissions and order state before issuing a refund. A display flag is not a business protection mechanism.
 
-## 3. Phân biệt các khái niệm thường bị nhầm lẫn
+## 3. Distinguishing Commonly Confused Concepts
 
-Tên gọi Model được dùng ở nhiều cấp độ. Cần phân biệt Presentation Model với các object khác:
+The term Model is used at several levels. Distinguish Presentation Model from other objects:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| MVC Model | Khái niệm về dữ liệu/trạng thái mà View trình bày | Dữ liệu của một màn hình |
-| Spring `org.springframework.ui.Model` | Container chứa attribute để chuyển từ Controller sang View | `model.addAttribute("page", pageModel)` |
-| Domain Model | Mô hình hóa khái niệm và quy tắc nghiệp vụ | Task, Order, Account |
-| Application DTO/Result | Dữ liệu đầu vào/đầu ra của use case | TaskSummary, CreateTaskResult |
-| Presentation Model | Trạng thái và dữ liệu đã chuẩn bị cho giao diện | TaskListPresentationModel |
-| ViewModel | Tên thường dùng cho object mà View binding vào | Có thể tương đương Presentation Model tùy framework |
+| MVC Model | Concept of the data/state that the View presents | Data for a screen |
+| Spring `org.springframework.ui.Model` | Container holding attributes passed from Controller to View | `model.addAttribute("page", pageModel)` |
+| Domain Model | Models business concepts and rules | `Task`, `Order`, `Account` |
+| Application DTO/Result | Input/output data of a use case | `TaskSummary`, `CreateTaskResult` |
+| Presentation Model | State and data prepared for the UI | `TaskListPresentationModel` |
+| ViewModel | Common name for an object the View binds to | May be equivalent to Presentation Model depending on framework |
 
-Presentation Model là một mẫu thiết kế về cách tách logic trình bày. ViewModel là tên được dùng trong nhiều framework và kiến trúc; ở một số nơi hai khái niệm gần như đồng nghĩa, ở nơi khác ViewModel có thêm quy ước riêng.
+Presentation Model is a design pattern for separating presentation logic. ViewModel is a name used across many frameworks and architectures; in some places the two concepts are nearly synonymous, while in others a ViewModel carries additional framework conventions.
 
-Đặc biệt, tham số Spring `org.springframework.ui.Model` chỉ là một map-like container để thêm attribute vào model của View. Nó không tự động chứa Presentation Model pattern. Một Controller có thể thêm Presentation Model vào Spring Model:
+In particular, Spring's `org.springframework.ui.Model` parameter is merely a map-like container for adding attributes to the View's model. It does not automatically constitute the Presentation Model pattern. A Controller can place a Presentation Model into Spring's Model:
 
 ~~~java
 model.addAttribute("page", presentationModel);
 ~~~
 
-Trong ví dụ này, `presentationModel` mới là object mô hình hóa trạng thái giao diện; Spring Model chỉ là nơi chuyển object đó sang template.
+In this example, `presentationModel` is the object modeling UI state; Spring's Model is merely the carrier passing that object to the template.
 
-## 4. Presentation Model chịu trách nhiệm về điều gì?
+## 4. What Is the Presentation Model Responsible For?
 
-Phạm vi chính của Presentation Model là thông tin và hành vi chỉ có ý nghĩa đối với cách giao diện hoạt động.
+The primary scope of a Presentation Model is information and behavior meaningful only to how the UI operates.
 
-### 4.1. Trạng thái hiển thị
+### 4.1. Display State
 
-Ví dụ:
-- Tab đang được chọn.
-- Bộ lọc và thứ tự sắp xếp hiện tại.
-- Trang hiện tại và số trang.
-- Giá trị đang nhập trong form.
-- Thông báo thành công hoặc lỗi.
-- Loading, empty state và trạng thái hiển thị lỗi.
-- Phần nội dung đang mở hoặc thu gọn.
+Examples:
+- Currently selected tab.
+- Current filter and sort order.
+- Current page and total page count.
+- Values currently entered in a form.
+- Success or error notifications.
+- Loading, empty state, and error display state.
+- Expanded or collapsed sections.
 
-Những trạng thái này thường không thuộc domain entity. Một Task không cần biết người dùng đang chọn tab “Tất cả” hay “Đang làm”.
+These states do not belong on a domain entity. A `Task` does not need to know whether the user is currently viewing the "All" tab or the "In Progress" tab.
 
-### 4.2. Dữ liệu đã được định dạng
+### 4.2. Formatted Data
 
-Presentation Model có thể chuẩn bị:
-- Ngày theo định dạng locale.
-- Số tiền theo đơn vị tiền tệ.
-- Nhãn trạng thái đã dịch.
-- Văn bản mô tả dễ hiểu.
-- Giá trị hiển thị thay thế khi dữ liệu tùy chọn không tồn tại.
-- URL hoặc thông tin điều hướng do presentation layer tạo.
+The Presentation Model can prepare:
+- Locale-formatted dates.
+- Currency-formatted monetary amounts.
+- Translated status labels.
+- Human-readable descriptive text.
+- Fallback display values when optional data is absent.
+- URLs or navigation info built by the presentation layer.
 
-Định dạng nên dùng locale/timezone được xác định rõ. Không nên tự giả định timezone của server là timezone của người dùng.
+Formatting should use an explicit locale and timezone. Never assume the server's timezone is the user's timezone.
 
-### 4.3. Trạng thái suy ra (derived state)
+### 4.3. Derived State
 
-Một số thuộc tính được suy ra từ dữ liệu khác:
+Some properties are derived from other data:
 
-- `showEmptyState` khi danh sách không có hàng.
-- `showPagination` khi có nhiều hơn một trang.
-- `showClearFilter` khi người dùng đang dùng bộ lọc.
-- `hasValidationErrors` khi form có lỗi.
-- `showCompleteAction` khi policy cho biết hành động có thể được hiển thị.
+- `showEmptyState` when the list has no rows.
+- `showPagination` when there is more than one page.
+- `showClearFilter` when the user has an active filter.
+- `hasValidationErrors` when the form contains errors.
+- `showCompleteAction` when policy indicates the action can be displayed.
 
-Derived state giúp View tránh phải viết điều kiện phức tạp. Nếu một giá trị có thể tính một cách đơn giản từ các trường khác, có thể tạo accessor hoặc tính trong factory thay vì lưu trùng lặp.
+Derived state keeps the View from having to write complex conditionals. If a value can be computed trivially from other fields, expose an accessor or compute it in the factory instead of storing duplicate copies.
 
-### 4.4. Hành vi trình bày
+### 4.4. Presentation Behavior
 
-Với UI tương tác nhiều, Presentation Model có thể chứa các thao tác thay đổi trạng thái giao diện như:
-- Chọn tab.
-- Cập nhật bộ lọc đang nhập.
-- Mở/đóng panel.
-- Tính trạng thái nút khi form thay đổi.
-- Xác định trường nào cần hiển thị lỗi.
+In highly interactive UIs, a Presentation Model can hold operations that mutate UI state, such as:
+- Selecting a tab.
+- Updating a draft filter.
+- Opening/closing a panel.
+- Computing button state as form inputs change.
+- Determining which fields should display errors.
 
-Các thao tác này chỉ điều khiển presentation state. Thao tác nghiệp vụ như tạo đơn, chuyển tiền hoặc xóa tài khoản vẫn phải đi qua application use case.
+These operations manipulate only presentation state. Business actions such as creating an order, transferring money, or deleting an account must still go through application use cases.
 
-## 5. Điều gì không nên đặt trong Presentation Model?
+## 5. What Should Not Go into a Presentation Model?
 
-Presentation Model không nên trở thành nơi gom toàn bộ ứng dụng. Các trách nhiệm sau thuộc tầng khác:
+A Presentation Model must not become a dumping ground for the whole application. The following responsibilities belong to other layers:
 
-| Không nên đặt trong Presentation Model | Nơi phù hợp |
+| Do Not Place in Presentation Model | Appropriate Location |
 |---|---|
-| Quy tắc bất biến và chuyển trạng thái nghiệp vụ | Domain Model / Domain Policy |
-| Điều phối nhiều bước use case | Application Service |
-| Mở transaction và quản lý commit/rollback | Application layer |
-| SQL, JPQL, truy vấn database | Repository / Infrastructure |
-| Xác thực danh tính | Security infrastructure |
-| Quyết định quyền cuối cùng cho một hành động | Authorization policy / Application service |
-| Định nghĩa route và xử lý HTTP | Controller / Web adapter |
-| Gửi email hoặc gọi dịch vụ ngoài | Application use case / Infrastructure adapter |
+| Business invariants and state transitions | Domain Model / Domain Policy |
+| Multi-step use case orchestration | Application Service |
+| Opening transactions and managing commit/rollback | Application layer |
+| SQL, JPQL, database queries | Repository / Infrastructure |
+| Identity authentication | Security infrastructure |
+| Final authorization decision for an action | Authorization policy / Application service |
+| Route definitions and HTTP handling | Controller / Web adapter |
+| Sending emails or calling external services | Application use case / Infrastructure adapter |
 
-Presentation Model có thể chứa một cờ như `canEdit` để điều khiển hiển thị. Nhưng nó không được dùng thay cho kiểm tra quyền trên server. Người dùng có thể sửa request hoặc gọi endpoint trực tiếp.
+A Presentation Model may carry a flag like `canEdit` to control display. However, it must never replace server-side permission checks. Users can tamper with requests or call endpoints directly.
 
-Presentation Model cũng không nên chứa HttpServletRequest, HttpSession, EntityManager hoặc một JPA entity mutable chỉ để View đọc. Những dependency đó làm object trình bày khó kiểm thử và gắn chặt vào framework hoặc vòng đời request.
+A Presentation Model should also not hold `HttpServletRequest`, `HttpSession`, `EntityManager`, or a mutable JPA entity solely for the View to read. Those dependencies make the presentation object hard to test and tightly couple it to the framework or request lifecycle.
 
-## 6. Ví dụ: Presentation Model cho trang danh sách công việc
+## 6. Example: Presentation Model for a Task List Page
 
-Giả sử application query service trả về dữ liệu trung lập:
+Suppose an application query service returns UI-neutral data:
 
 ~~~java
 public record TaskSummary(
@@ -176,9 +176,9 @@ public record TaskListPageData(
 ) {}
 ~~~
 
-Đây là application result. Nó chứa dữ liệu cần thiết cho use case truy vấn; chưa nhất thiết có nhãn trạng thái hoặc ngày đã định dạng cho giao diện.
+This is an application result. It contains the data needed by the query use case, without necessarily having localized status labels or formatted dates for the UI.
 
-Presentation layer tạo các kiểu riêng:
+The presentation layer defines dedicated types:
 
 ~~~java
 public record TaskRowPresentation(
@@ -205,7 +205,7 @@ public record TaskListPresentationModel(
 }
 ~~~
 
-Factory ánh xạ dữ liệu:
+A factory maps the data:
 
 ~~~java
 public final class TaskListPresentationFactory {
@@ -229,7 +229,7 @@ public final class TaskListPresentationFactory {
                 task.title(),
                 statusLabel(task.status(), locale),
                 task.dueDate() == null
-                    ? "Chưa đặt hạn"
+                    ? "No due date"
                     : task.dueDate().format(dateFormatter),
                 task.completionAllowed()
             ))
@@ -240,7 +240,7 @@ public final class TaskListPresentationFactory {
             && !data.selectedStatus().isBlank();
 
         return new TaskListPresentationModel(
-            "Danh sách công việc",
+            "Task List",
             rows,
             data.selectedStatus(),
             data.page(),
@@ -267,11 +267,11 @@ public final class TaskListPresentationFactory {
 }
 ~~~
 
-Ví dụ dùng Spring `MessageSource` để lấy nhãn từ message bundle theo locale. Factory cũng có thể nhận Clock, ZoneId hoặc formatter policy nếu cách hiển thị phụ thuộc thời gian và múi giờ.
+The example uses Spring's `MessageSource` to resolve labels from a message bundle by locale. The factory can also accept a `Clock`, `ZoneId`, or formatter policy if display depends on time and timezone.
 
-Presentation Model được tạo từ dữ liệu application và quy tắc hiển thị. Nó không truy cập repository, không thay đổi Task và không tự quyết định một Task có được hoàn tất theo nghiệp vụ hay không. `completionAllowed` chỉ là thông tin để hiển thị affordance; use case complete vẫn phải xác minh quyền và trạng thái khi được gọi.
+The Presentation Model is constructed from application data and display rules. It does not access repositories, mutate `Task` entities, or decide on its own whether a `Task` is business-eligible for completion. `completionAllowed` is purely an affordance flag for display; the complete use case must still verify permissions and state when invoked.
 
-### 6.1. Controller tạo Presentation Model
+### 6.1. Controller Builds the Presentation Model
 
 ~~~java
 @Controller
@@ -307,46 +307,46 @@ class TaskController {
 }
 ~~~
 
-Controller tiếp nhận HTTP, gọi query service và đặt Presentation Model vào Spring Model. Template không cần biết application result hoặc domain status enum.
+The Controller receives HTTP, calls the query service, and puts the Presentation Model into Spring's Model. The template does not need to know about application results or domain status enums.
 
-### 6.2. View chỉ render thuộc tính
+### 6.2. View Only Renders Properties
 
-Ví dụ Thymeleaf:
+Thymeleaf example:
 
 ~~~html
-<h1 th:text="${page.pageTitle}">Danh sách công việc</h1>
+<h1 th:text="${page.pageTitle}">Task List</h1>
 
 <p th:if="${page.showEmptyState}">
-    Chưa có công việc phù hợp.
+    No matching tasks found.
 </p>
 
 <table th:if="${!page.showEmptyState}">
     <tr th:each="task : ${page.rows}">
-        <td th:text="${task.title}">Tên công việc</td>
-        <td th:text="${task.statusLabel}">Trạng thái</td>
-        <td th:text="${task.dueDateText}">Ngày đến hạn</td>
+        <td th:text="${task.title}">Task title</td>
+        <td th:text="${task.statusLabel}">Status</td>
+        <td th:text="${task.dueDateText}">Due date</td>
         <td>
             <form th:if="${task.showCompleteAction}"
                   th:action="@{/tasks/{id}/complete(id=${task.id})}"
                   method="post">
-                <button type="submit">Hoàn tất</button>
+                <button type="submit">Complete</button>
             </form>
         </td>
     </tr>
 </table>
 
 <nav th:if="${page.showPagination}">
-    <!-- Liên kết phân trang -->
+    <!-- Pagination links -->
 </nav>
 ~~~
 
-View tập trung vào cấu trúc và cách render. Nó không phải tự chuyển enum thành nhãn, định dạng ngày hoặc tính điều kiện empty state.
+The View focuses on structure and rendering. It does not have to convert enums to labels, format dates, or calculate empty-state conditions itself.
 
-## 7. Presentation Model cho biểu mẫu
+## 7. Presentation Model for Forms
 
-Form có nhiều trạng thái hơn một danh sách: dữ liệu đang nhập, lựa chọn, lỗi theo trường, thông báo chung và các option cần hiển thị.
+Forms carry more state than a list: in-progress inputs, selections, field-level errors, global messages, and available options to display.
 
-Có thể mô hình hóa một trang tạo công việc:
+A task creation page can be modeled as:
 
 ~~~java
 public record FieldMessage(
@@ -374,135 +374,135 @@ public record CreateTaskPageModel(
 }
 ~~~
 
-Khi người dùng gửi form:
-1. Controller binding dữ liệu vào Form/Request object.
-2. Validation kiểm tra định dạng và constraint.
-3. Nếu có lỗi, Controller ánh xạ BindingResult thành thông tin hiển thị.
-4. Presentation Model giữ lại giá trị đã nhập và danh sách option.
-5. View render lại form cùng lỗi ở đúng trường.
-6. Nếu hợp lệ, Controller tạo command và gọi use case.
+When the user submits the form:
+1. The Controller binds data to a Form/Request object.
+2. Validation checks formatting and constraints.
+3. If there are errors, the Controller maps `BindingResult` into display info.
+4. The Presentation Model retains entered values and the list of options.
+5. The View re-renders the form with errors next to the right fields.
+6. If valid, the Controller creates a command and invokes the use case.
 
-Không nên đưa nguyên BindingResult hoặc exception object vào Presentation Model. Hãy chuyển chúng thành thông tin trình bày ổn định, chẳng hạn field name và message đã được chọn lọc.
+Do not pass raw `BindingResult` or exception objects directly into the Presentation Model. Convert them into stable presentation information such as field names and curated messages.
 
-Presentation Model của form có thể giữ chuỗi ngày người dùng nhập để render lại đúng nội dung. Command gửi vào application layer nên dùng kiểu dữ liệu phù hợp nghiệp vụ, ví dụ LocalDate. Hai biểu diễn có mục đích khác nhau.
+A form's Presentation Model may keep the date string entered by the user so it can re-render the exact input. The command sent to the application layer should use a business-appropriate type, such as `LocalDate`. The two representations serve different purposes.
 
-### 7.1. Lỗi validation và lỗi nghiệp vụ
+### 7.1. Validation Errors and Business Errors
 
-Validation đầu vào có thể nói “Ngày đến hạn không đúng định dạng”. Lỗi nghiệp vụ có thể nói “Không thể thay đổi ngày đến hạn vì công việc đã khóa”. Cả hai có thể xuất hiện trên form nhưng nguồn phát sinh khác nhau.
+Input validation might say "Due date is not in a valid format." A business error might say "Cannot change due date because the task is locked." Both can appear on the form, yet their origins differ.
 
-Controller/presentation layer chuyển lỗi thành FieldMessage hoặc formError. Domain/application vẫn sở hữu quy tắc và không cần biết template sẽ hiển thị thông báo ở đâu.
+The Controller/presentation layer converts errors into `FieldMessage` or `formError`. The domain/application still owns the rules and does not need to know where the template displays the message.
 
-## 8. Presentation Model và trạng thái tương tác
+## 8. Presentation Model and Interactive State
 
-Presentation Model đặc biệt hữu ích khi một màn hình có nhiều trạng thái tương tác:
+A Presentation Model is particularly useful when a screen has rich interactive state:
 
-- Người dùng chọn một tab và nội dung tương ứng thay đổi.
-- Bộ lọc đang nhập khác với bộ lọc đã áp dụng.
-- Một panel mở hoặc đóng.
-- Một form có thể submit hay chưa.
-- Một thao tác đang loading và tạm khóa nút.
-- Một thông báo tạm thời cần biến mất sau khi người dùng xác nhận.
+- The user picks a tab and corresponding content updates.
+- A draft filter differs from the currently applied filter.
+- A panel opens or closes.
+- Whether a form is ready to submit.
+- An action is loading and temporarily locks a button.
+- A transient notification needs to dismiss after user confirmation.
 
-Ví dụ, với bộ lọc danh sách, có thể phân biệt:
-- `draftFilter`: giá trị người dùng đang nhập.
-- `appliedFilter`: giá trị đã gửi lên server và đang ảnh hưởng kết quả.
-- `selectedTab`: tab đang được chọn.
-- `resultState`: loading, success, empty hoặc error.
+For example, with a list filter, you can distinguish:
+- `draftFilter`: the value the user is currently typing.
+- `appliedFilter`: the value already sent to the server and affecting results.
+- `selectedTab`: the currently selected tab.
+- `resultState`: loading, success, empty, or error.
 
-Không nên gom mọi trạng thái này vào domain entity. Chúng phản ánh tiến trình tương tác của giao diện.
+Do not cram all these states into domain entities. They reflect the UI's interaction progress.
 
-### 8.1. Trạng thái suy ra thay vì lưu trùng lặp
+### 8.1. Deriving State Instead of Storing Duplicates
 
-Nếu `showClearFilter` luôn bằng `selectedStatus != null`, có thể tính trực tiếp từ selectedStatus. Nếu lưu cả hai field độc lập, chúng có thể lệch nhau sau một lần cập nhật.
+If `showClearFilter` is always equal to `selectedStatus != null`, compute it directly from `selectedStatus`. Storing both fields independently risks them drifting out of sync after an update.
 
-Quy tắc:
-- Lưu trạng thái nguồn khi cần.
-- Tính derived state từ nguồn đó.
-- Chỉ cache derived state nếu có lý do hiệu năng và có cách giữ đồng bộ.
-- Tránh tạo nhiều boolean có quan hệ mâu thuẫn như isLoading, isDone, hasError mà không định nghĩa state machine.
+Rules:
+- Store source state where needed.
+- Compute derived state from that source.
+- Cache derived state only when there is a performance reason and a way to keep it synchronized.
+- Avoid creating multiple booleans with contradictory relationships like `isLoading`, `isDone`, `hasError` without defining a state machine.
 
-Với màn hình có nhiều trạng thái, có thể dùng enum hoặc sealed type thay cho tập boolean tùy ý. Ví dụ `LoadState = Loading | Loaded(data) | Failed(message)` giúp tránh trạng thái vừa loading vừa failed.
+For screens with multiple states, consider an enum or sealed type instead of arbitrary booleans. For instance, `LoadState = Loading | Loaded(data) | Failed(message)` prevents impossible states such as being both loading and failed.
 
-## 9. Vòng đời Presentation Model trong ứng dụng server-rendered
+## 9. Presentation Model Lifecycle in Server-Rendered Apps
 
-Trong Spring MVC server-rendered, mỗi HTTP request thường tạo Presentation Model mới cho response đó. View render xong thì object không còn được dùng như một store lâu dài.
+In server-rendered Spring MVC, each HTTP request typically creates a fresh Presentation Model for that response. Once the View finishes rendering, the object is no longer kept as a long-lived store.
 
-Điều này có nghĩa:
-- Bộ lọc cần duy trì qua request nên nằm trong query parameter hoặc form state được gửi lại.
-- Thông báo sau redirect có thể dùng flash attribute hoặc cơ chế message phù hợp.
-- Dữ liệu cần tồn tại qua nhiều bước có thể nằm trong session hoặc kho lưu trữ có vòng đời rõ.
-- Không lưu Presentation Model mutable của một người dùng vào field của Controller singleton.
+This means:
+- Filters that must persist across requests should live in query parameters or resubmitted form state.
+- Post-redirect notices can use flash attributes or an appropriate messaging mechanism.
+- Data needed across multiple steps can live in a session or an explicitly scoped store.
+- Never store a user's mutable Presentation Model in a field of a singleton Controller.
 
-Một Controller singleton có thể nhận nhiều request đồng thời. Nếu giữ `currentPageModel` trong field, request của người dùng này có thể ghi đè trạng thái của người dùng khác. Hãy tạo model trong biến cục bộ cho từng request.
+A singleton Controller can serve many concurrent requests. Keeping `currentPageModel` in an instance field would allow one user's request to overwrite another user's state. Create the model in a local variable per request.
 
 ### 9.1. Post/Redirect/Get
 
-Với form thành công, mô hình Post/Redirect/Get thường được dùng:
-1. POST nhận dữ liệu và gọi use case.
-2. Server lưu thay đổi.
-3. Controller redirect sang trang kết quả.
-4. GET tạo Presentation Model mới từ dữ liệu đã lưu.
+For successful forms, the Post/Redirect/Get pattern is commonly used:
+1. POST receives data and invokes the use case.
+2. The server persists changes.
+3. The Controller redirects to the result page.
+4. GET creates a fresh Presentation Model from the saved data.
 
-Cách này tránh trình duyệt gửi lại POST khi refresh trang. Nếu cần hiển thị thông báo sau redirect, có thể dùng flash attribute, nhưng không nên coi flash attribute là nơi lưu trạng thái nghiệp vụ lâu dài.
+This avoids browser POST resubmission on page refresh. To display a notice after redirect, flash attributes can be used, though flash attributes should not be treated as long-term business state storage.
 
-## 10. Presentation Model trong SPA hoặc UI client-side
+## 10. Presentation Model in SPAs or Client-Side UIs
 
-Trong ứng dụng SPA, Presentation Model có thể nằm ở client và giữ state qua nhiều tương tác mà không cần tải lại toàn bộ trang. Framework có thể gọi object này là ViewModel, store hoặc component state.
+In an SPA, a Presentation Model can live on the client and persist state across multiple interactions without reloading the entire page. Frameworks may call this object a ViewModel, store, or component state.
 
-Ví dụ:
-- State của form.
-- Danh sách đang hiển thị.
-- Loading/error state của API call.
-- Bộ lọc và sắp xếp.
-- Trạng thái modal hoặc drawer.
-- Selection và trạng thái phân trang.
+Examples:
+- Form state.
+- Currently displayed list.
+- Loading/error state of API calls.
+- Filters and sorting.
+- Modal or drawer state.
+- Selection and pagination state.
 
-Client-side Presentation Model không phải nguồn có thẩm quyền cho dữ liệu nghiệp vụ. Người dùng có thể sửa state trong trình duyệt. Server vẫn phải xác thực, phân quyền và kiểm tra bất biến.
+A client-side Presentation Model is not an authoritative source for business data. Users can modify state in the browser. The server must still authenticate, authorize, and enforce invariants.
 
-Nếu dùng React, Vue, Angular hoặc framework khác, state có thể được quản lý qua component, store hoặc reactive model. Không cần tạo một class Presentation Model riêng cho mọi component; pattern hữu ích khi logic trình bày đủ phức tạp hoặc cần tái sử dụng/kiểm thử độc lập.
+When using React, Vue, Angular, or another framework, state can be managed via components, stores, or reactive models. You do not need a dedicated Presentation Model class for every tiny component; the pattern shines when presentation logic is complex enough or needs reuse and independent testing.
 
-## 11. Presentation Model so với MVP và MVVM
+## 11. Presentation Model vs. MVP and MVVM
 
-Presentation Model có quan hệ gần với các pattern giao diện khác, nhưng không hoàn toàn đồng nhất:
+Presentation Model is closely related to other UI patterns, yet not identical:
 
-| Pattern | Thành phần trung gian | View tương tác với logic như thế nào? |
+| Pattern | Intermediary | How Does the View Interact with Logic? |
 |---|---|---|
-| MVC | Controller và Model | Controller xử lý input; View hiển thị dữ liệu từ Model |
-| Presentation Model | Object mô hình hóa trạng thái/hành vi trình bày | View đọc và đồng bộ với Presentation Model |
-| MVP | Presenter | View thường là passive; Presenter điều khiển View qua interface |
-| MVVM | ViewModel | View binding với thuộc tính/command của ViewModel, thường qua data binding |
+| MVC | Controller and Model | Controller handles input; View displays data from Model |
+| Presentation Model | Object modeling presentation state/behavior | View reads and stays in sync with Presentation Model |
+| MVP | Presenter | View is typically passive; Presenter drives View through an interface |
+| MVVM | ViewModel | View binds to ViewModel properties/commands, typically via data binding |
 
-### 11.1. Presentation Model và MVC
+### 11.1. Presentation Model and MVC
 
-MVC truyền thống không bắt buộc phải có Presentation Model riêng. Ở ứng dụng đơn giản, Controller có thể chuẩn bị vài attribute cho View. Khi logic hiển thị tăng lên, Presentation Model giúp gom logic đó thành một object có cấu trúc và có thể kiểm thử.
+Traditional MVC does not require a separate Presentation Model. In simple apps, the Controller can prepare a few attributes for the View. As display logic grows, Presentation Model groups that logic into a structured, testable object.
 
-### 11.2. Presentation Model và MVP
+### 11.2. Presentation Model and MVP
 
-Trong MVP, Presenter thường là thành phần điều khiển View thông qua interface. Presentation Model có thể chứa trạng thái hiển thị mà View quan sát, còn Presenter có thể điều phối sự kiện và cập nhật model. Hai pattern có thể được kết hợp, nhưng không nên đồng nhất vai trò của chúng.
+In MVP, the Presenter typically controls the View through an interface. A Presentation Model can hold display state observed by the View, while the Presenter coordinates events and updates the model. The two patterns can be combined, but their roles should not be conflated.
 
-### 11.3. Presentation Model và MVVM
+### 11.3. Presentation Model and MVVM
 
-MVVM thường sử dụng data binding để View tự đồng bộ với ViewModel. ViewModel có thể chứa observable property và command. Presentation Model có thể được xem là một ý tưởng gần với ViewModel, nhưng không phải mọi Presentation Model đều có cơ chế binding hoặc command như MVVM.
+MVVM typically uses data binding so the View synchronizes automatically with the ViewModel. The ViewModel can contain observable properties and commands. Presentation Model can be viewed as an idea closely related to ViewModel, though not every Presentation Model has MVVM-style binding or commands.
 
-Tên gọi phụ thuộc framework và tài liệu. Khi đọc codebase, hãy xem object thực sự làm gì thay vì chỉ dựa vào tên class.
+Terminology depends on frameworks and literature. When reading a codebase, look at what an object actually does rather than relying solely on class names.
 
-## 12. Kiểm thử Presentation Model
+## 12. Testing Presentation Model
 
-Một lợi ích lớn của Presentation Model là có thể kiểm thử logic trình bày mà không cần render giao diện hoặc chạy database.
+A major benefit of Presentation Model is the ability to test presentation logic without rendering UI or running a database.
 
-Các nhóm test:
+Test groups:
 
-| Loại test | Nội dung |
+| Test Type | What It Verifies |
 |---|---|
-| Mapping test | Application result được ánh xạ đúng thành Presentation Model |
-| Derived state test | Empty state, pagination, filter indicator được tính đúng |
-| Formatting test | Ngày, số tiền, nhãn trạng thái theo locale/timezone |
-| Form state test | Giá trị nhập và lỗi validation được giữ đúng |
-| Interaction state test | Chọn tab, mở panel, loading/error state thay đổi đúng |
-| MVC test | Controller đặt đúng Presentation Model vào View hoặc response |
-| View test | Template render đúng thuộc tính và trạng thái |
+| Mapping tests | Application results map accurately to Presentation Model |
+| Derived state tests | Empty state, pagination, filter indicators are computed properly |
+| Formatting tests | Dates, amounts, status labels match locale/timezone |
+| Form state tests | Entered values and validation errors are preserved accurately |
+| Interaction state tests | Tab selection, panel toggling, loading/error states transition properly |
+| MVC tests | Controller puts the right Presentation Model into the View or response |
+| View tests | Template renders properties and states properly |
 
-Ví dụ unit test cho factory:
+Example unit test for the factory:
 
 ~~~java
 @Test
@@ -524,16 +524,16 @@ void createsEmptyStateWhenNoTasksExist() {
 }
 ~~~
 
-Test này không cần Spring context hoặc database. Nó chỉ xác minh quy tắc trình bày trong factory.
+This test needs no Spring context or database. It simply verifies presentation rules in the factory.
 
-Ví dụ kiểm thử nhãn và ngày:
+Example testing labels and dates:
 
 ~~~java
 @Test
 void formatsTaskRowForVietnameseLocale() {
     TaskSummary task = new TaskSummary(
         UUID.fromString("8b1e4f5a-0000-0000-0000-000000000001"),
-        "Chuẩn bị báo cáo",
+        "Prepare report",
         TaskStatus.OPEN,
         LocalDate.of(2026, 11, 19),
         true
@@ -551,86 +551,86 @@ void formatsTaskRowForVietnameseLocale() {
 
     assertThat(model.rows()).hasSize(1);
     assertThat(model.rows().get(0).statusLabel())
-        .isEqualTo("Đang mở");
+        .isEqualTo("Open");
     assertThat(model.rows().get(0).showCompleteAction())
         .isTrue();
 }
 ~~~
 
-Ngày định dạng có thể khác theo JDK locale provider; nếu cần test chuỗi chính xác, hãy cố định formatter và môi trường locale hoặc kiểm tra thuộc tính có ý nghĩa thay vì phụ thuộc cấu hình máy.
+Formatted dates can vary by JDK locale provider; if testing exact strings, fix the formatter and locale environment or assert meaningful properties rather than depending on machine configuration.
 
-### 12.1. Không kiểm thử quyền chỉ qua Presentation Model
+### 12.1. Do Not Test Permissions Solely Through Presentation Model
 
-Test xác minh `showCompleteAction == true` chỉ chứng minh giao diện được hướng dẫn hiển thị nút. Cần có test riêng cho use case complete để chứng minh server từ chối người không có quyền hoặc task không ở trạng thái phù hợp.
+A test asserting `showCompleteAction == true` only proves the UI was instructed to display the button. Separate tests on the complete use case are needed to prove the server rejects unauthorized users or tasks in an invalid state.
 
-Presentation test và authorization test bảo vệ hai trách nhiệm khác nhau.
+Presentation tests and authorization tests guard two different responsibilities.
 
-## 13. Accessibility và tính nhất quán giao diện
+## 13. Accessibility and UI Consistency
 
-Presentation Model cũng giúp View biểu diễn trạng thái một cách nhất quán và dễ tiếp cận:
+Presentation Models also help Views represent state consistently and accessibly:
 
-- Trạng thái loading có nhãn mà công nghệ hỗ trợ có thể nhận biết.
-- Lỗi form gắn với đúng trường và có thông báo rõ.
-- Empty state giải thích vì sao không có kết quả và cách tiếp tục.
-- Nút bị vô hiệu hóa có lý do nếu điều đó hữu ích.
-- Trạng thái không chỉ được biểu diễn bằng màu sắc.
-- Ngày và số được định dạng theo locale nhưng vẫn có giá trị ngữ nghĩa rõ ràng.
+- Loading states have labels recognizable by assistive technologies.
+- Form errors bind to the right fields and carry clear messages.
+- Empty states explain why there are no results and how to proceed.
+- Disabled buttons include reasons when helpful.
+- States are not conveyed by color alone.
+- Dates and numbers are locale-formatted while retaining clear semantic meaning.
 
-Không nên để Presentation Model chỉ cung cấp màu hoặc icon mà không có nhãn văn bản tương ứng. View vẫn cần dùng semantic HTML và thuộc tính accessibility phù hợp; Presentation Model cung cấp trạng thái và nội dung, còn View quyết định cấu trúc markup.
+Do not let the Presentation Model provide only colors or icons without corresponding text labels. Views must still use semantic HTML and proper accessibility attributes; the Presentation Model provides state and content, while the View decides markup structure.
 
-## 14. Khi nào nên dùng Presentation Model?
+## 14. When to Use a Presentation Model
 
-Presentation Model hữu ích khi:
-- View có nhiều điều kiện hiển thị.
-- Nhiều trường cần format hoặc dịch nhãn.
-- Một màn hình kết hợp dữ liệu từ nhiều use case.
-- Form có nhiều trạng thái và lỗi.
-- Logic hiển thị được dùng lại ở nhiều View.
-- Muốn kiểm thử logic trình bày mà không cần chạy giao diện.
-- Template hoặc UI component đang chứa nhiều biểu thức và điều kiện.
+A Presentation Model is helpful when:
+- The View has many conditional display branches.
+- Many fields need formatting or label translation.
+- A screen combines data from multiple use cases.
+- Forms have rich states and error cases.
+- Display logic is reused across multiple Views.
+- You want to test presentation logic without running the UI.
+- Templates or UI components are accumulating too many expressions and conditionals.
 
-Không nhất thiết phải tạo Presentation Model cho một trang tĩnh chỉ hiển thị một chuỗi. Nếu object chỉ sao chép từng thuộc tính từ DTO sang một object khác mà không thêm ngữ nghĩa trình bày, nó có thể tạo boilerplate không cần thiết.
+You do not need to create a Presentation Model for a static page displaying a single string. If an object merely copies fields one-for-one from a DTO into another object without adding presentation semantics, it creates unnecessary boilerplate.
 
-Có thể bắt đầu với ViewModel nhỏ khi xuất hiện logic hiển thị lặp lại, sau đó mở rộng khi nhu cầu thực sự tăng.
+You can start with a small ViewModel when repeated display logic appears, and expand as actual needs grow.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Nhầm Spring Model với Presentation Model | Chỉ có container attribute, logic hiển thị vẫn rải trong template | Tạo object riêng mô hình hóa UI state |
-| Đưa toàn bộ Domain Entity vào Presentation Model | Giao diện phụ thuộc cấu trúc nghiệp vụ và persistence | Ánh xạ sang dữ liệu trình bày tối thiểu |
-| Đưa quy tắc nghiệp vụ vào Presentation Model | Các nguồn gọi khác không được bảo vệ cùng quy tắc | Đưa invariant vào domain/application |
-| Presentation Model truy cập repository | UI object bị gắn với persistence | Tạo model từ application result |
-| Dùng cờ hiển thị thay cho authorization | Người dùng vẫn có thể gọi endpoint trực tiếp | Kiểm tra quyền ở server mỗi lần thực hiện |
-| Lưu model mutable trong singleton Controller | Request người dùng có thể ghi đè trạng thái nhau | Tạo instance theo request hoặc dùng store có phạm vi rõ |
-| Lưu trùng lặp derived state | Các thuộc tính hiển thị có thể mâu thuẫn | Tính derived state từ nguồn |
-| Nhồi mọi thứ vào một ViewModel lớn | Model khó hiểu và khó kiểm thử | Chia theo màn hình hoặc vùng trình bày |
-| Dùng Presentation Model cho trang quá đơn giản | Tăng lớp và boilerplate | Chỉ áp dụng khi có logic trình bày đáng kể |
-| Đưa HTTP/session/framework object vào model | Khó kiểm thử và phụ thuộc vòng đời ngoài | Dùng kiểu dữ liệu độc lập framework |
+| Confusing Spring Model with Presentation Model | Only an attribute container exists; display logic remains scattered in templates | Create a dedicated object modeling UI state |
+| Putting an entire Domain Entity into Presentation Model | UI couples to business and persistence structures | Map to minimal presentation data |
+| Putting business rules in Presentation Model | Other callers are not protected by the same rules | Keep invariants in domain/application |
+| Accessing repositories from Presentation Model | UI object becomes tied to persistence | Build model from application results |
+| Using display flags instead of authorization | Users can still invoke endpoints directly | Check permissions on the server every time |
+| Storing mutable models in singleton Controllers | User requests can overwrite each other's state | Create per-request instances or use explicitly scoped stores |
+| Duplicating derived state | Displayed properties can contradict each other | Compute derived state from the source |
+| Cramming everything into one huge ViewModel | Model becomes hard to understand and test | Split by screen or presentation region |
+| Using Presentation Model for overly simple pages | Increases class count and boilerplate | Apply only when presentation logic is substantial |
+| Putting HTTP/session/framework objects into the model | Hard to test and tied to external lifecycles | Use framework-independent data types |
 
-## 16. Quy trình thiết kế Presentation Model
+## 16. Presentation Model Design Process
 
-Khi một màn hình bắt đầu có logic trình bày phức tạp, hãy thực hiện:
+When a screen begins to develop complex presentation logic, follow these steps:
 
-1. Liệt kê dữ liệu mà View cần hiển thị.
-2. Liệt kê trạng thái tương tác: filter, tab, loading, empty, error và form state.
-3. Xác định thuộc tính nào là dữ liệu nguồn, thuộc tính nào có thể suy ra.
-4. Xác định dữ liệu nào đến từ application use case.
-5. Ánh xạ dữ liệu nghiệp vụ sang nhãn, định dạng và cấu trúc trình bày.
-6. Đưa logic trình bày vào factory/assembler hoặc Presentation Model khi phù hợp.
-7. Giữ quy tắc nghiệp vụ và authorization ở tầng có thẩm quyền.
-8. Chọn vòng đời model phù hợp: theo request, component hoặc store.
-9. Giữ View tập trung vào render và tương tác.
-10. Viết unit test cho mapping, derived state, formatting và validation display.
+1. List the data the View needs to display.
+2. List interaction states: filters, tabs, loading, empty, error, and form state.
+3. Identify which properties are source data and which can be derived.
+4. Identify which data comes from application use cases.
+5. Map business data to labels, formats, and presentation structures.
+6. Put presentation logic into a factory/assembler or Presentation Model where appropriate.
+7. Keep business rules and authorization in the authoritative layers.
+8. Pick an appropriate model lifecycle: per request, component, or store.
+9. Keep the View focused on rendering and interaction.
+10. Write unit tests for mapping, derived state, formatting, and validation display.
 
-Nếu màn hình được render ở server, model thường được tạo mới cho từng request. Nếu UI chạy phía client, state có thể tồn tại trong component hoặc store lâu hơn. Trong cả hai trường hợp, không được để trạng thái giao diện trở thành nguồn có thẩm quyền cho dữ liệu nghiệp vụ.
+If a screen is server-rendered, the model is usually created fresh per request. If the UI runs on the client, state may live longer inside a component or store. In either case, UI state must never become the authoritative source for business data.
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key Takeaways
 
-Presentation Model mô hình hóa trạng thái và hành vi phục vụ giao diện. Nó giúp View nhận dữ liệu đã được chuẩn bị, nhãn đã định dạng, trạng thái hiển thị và thông tin tương tác mà không phải tự thực hiện nhiều phép tính hoặc biết chi tiết domain/persistence.
+A Presentation Model models state and behavior serving the UI. It gives the View prepared data, formatted labels, display states, and interaction info without forcing the View to perform heavy calculations or know domain/persistence details.
 
-Trong MVC, Presentation Model thường thuộc presentation layer và được tạo từ kết quả application use case. Nó khác với Domain Model, application DTO và Spring `org.springframework.ui.Model`; Spring Model chỉ là container truyền attribute sang View. ViewModel là tên gần nghĩa trong nhiều framework, nhưng cần xem cách object thực sự được dùng.
+In MVC, the Presentation Model typically sits in the presentation layer and is constructed from application use case results. It differs from the Domain Model, application DTOs, and Spring's `org.springframework.ui.Model`; Spring's Model is merely a container passing attributes to the View. ViewModel is a closely related name in many frameworks, though you should examine how an object is actually used.
 
-Hãy giữ Presentation Model độc lập với database và HTTP, không đặt quy tắc nghiệp vụ hoặc quyền cuối cùng vào đó, không lưu state mutable theo người dùng trong singleton Controller và không tạo abstraction cho màn hình quá đơn giản. Kiểm thử mapping, formatting và derived state riêng; đồng thời kiểm thử use case để bảo đảm các hành động vẫn được xác thực và phân quyền ở server.
+Keep Presentation Models independent of the database and HTTP, do not place business rules or final permissions inside them, never store per-user mutable state in singleton Controllers, and avoid creating abstractions for trivial screens. Test mapping, formatting, and derived state separately, and test use cases to ensure actions remain authenticated and authorized on the server.
 
-Khi dùng đúng chỗ, Presentation Model tạo một hợp đồng rõ giữa application result và View. Giao diện có thể thay đổi cách bố trí hoặc framework trình bày mà không kéo theo thay đổi không cần thiết ở domain và persistence.
+Used in the right place, a Presentation Model establishes a clear contract between application results and the View. The UI can change its layout or presentation framework without dragging unnecessary changes into domain and persistence layers.

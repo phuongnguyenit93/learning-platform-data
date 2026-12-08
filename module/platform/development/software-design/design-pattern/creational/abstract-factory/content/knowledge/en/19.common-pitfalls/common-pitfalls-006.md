@@ -1,23 +1,23 @@
-# Trả về `null` hoặc ném `UnsupportedOperationException` để che lấp hợp đồng không phù hợp
+# Returning `null` or Throwing `UnsupportedOperationException` to Mask an Ill-Fitting Contract
 
-Trong mẫu thiết kế **Abstract Factory**, interface factory hứa cung cấp một nhóm **loại sản phẩm liên quan**; mỗi concrete factory tạo các sản phẩm thuộc một họ tương thích. Một lỗi thường gặp xuất hiện khi người thiết kế mở rộng factory chung bằng sản phẩm mà **một số họ hoàn toàn không hỗ trợ**, rồi viết các implementation không phù hợp bằng cách **trả về `null`** hoặc **ném `UnsupportedOperationException`**.
+In the **Abstract Factory** design pattern, the factory interface promises to provide a group of **related product types**; each concrete factory creates products belonging to a compatible family. A common pitfall occurs when designers extend the shared factory with a product that **some families do not support at all**, and then write the non-fitting implementations by **returning `null`** or **throwing `UnsupportedOperationException`**.
 
-Lúc này mã vẫn có thể biên dịch, nhưng lời hứa từ interface trở nên mơ hồ: phương thức có vẻ luôn tạo được sản phẩm, trong khi một số factory chỉ tạo được kết quả “không có gì” hoặc thất bại khi được gọi. Lỗi chuyển từ nơi định nghĩa kiến trúc sang nơi sử dụng, khiến client phải thêm điều kiện kiểm tra và dễ gặp sự cố runtime.
+At that point the code can still compile, yet the interface's promise becomes ambiguous: the method looks as though it always produces a product, whereas some factories produce only “nothing” or fail when invoked. The error shifts from the architectural definition site to the usage site, forcing clients to add conditional checks and inviting runtime failures.
 
-Bài thuộc phần **Lỗi thường gặp** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`, trong lộ trình **Học về abstract factory trong design pattern**. Trọng tâm là nhận ra **hợp đồng factory không phù hợp với năng lực thực tế của các họ sản phẩm**, hiểu vì sao các cách “chữa cháy” bằng `null` hoặc ngoại lệ thường làm vấn đề trầm trọng hơn, và biết cách sửa ranh giới abstraction trong Java.
+This lesson belongs to the **Common Pitfalls** section of module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`, in the **Learning About Abstract Factory in Design Patterns** track. The focus is on recognizing **a factory contract mismatched with the actual capabilities of product families**, understanding why workarounds using `null` or exceptions usually make matters worse, and knowing how to fix abstraction boundaries in Java.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Đọc một interface Abstract Factory và xác định phương thức nào đang **hứa quá khả năng** của một số concrete factory.
-- Phân biệt **thiếu implementation**, **không có năng lực**, **không có dữ liệu ở thời điểm gọi** và **lỗi runtime hợp lệ**.
-- Giải thích tác động của `null`, `UnsupportedOperationException` và đối tượng *no-op* đến mã khách hàng.
-- Cân nhắc hai hướng sửa: **tách factory theo năng lực** hoặc **định nghĩa lại loại sản phẩm chung**.
-- Viết ví dụ Java mà client chỉ yêu cầu những khả năng được bảo đảm qua type.
-- Kiểm thử hợp đồng của từng factory và phát hiện sản phẩm được tạo sai họ.
+- Read an Abstract Factory interface and identify which methods **overpromise beyond the capabilities** of some concrete factories.
+- Distinguish **missing implementation**, **lack of capability**, **missing data at call time**, and **legitimate runtime error**.
+- Explain the impact of `null`, `UnsupportedOperationException`, and *no-op* objects on client code.
+- Weigh two remediation paths: **splitting factories by capability** or **redefining the common product type**.
+- Write a Java example where clients request only capabilities guaranteed by types.
+- Test each factory's contract and detect products created from the wrong family.
 
-## 1. Hợp đồng Abstract Factory thật sự hứa điều gì?
+## 1. What Does an Abstract Factory Contract Actually Promise?
 
-Xét một ứng dụng giao diện đa nền tảng có ba họ sản phẩm: **Windows**, **macOS** và **Web**. Cả ba đều có nút bấm và ô chọn:
+Consider a cross-platform UI application with three product families: **Windows**, **macOS**, and **Web**. All three have buttons and checkboxes:
 
 ~~~java
 interface GUIFactory {
@@ -26,55 +26,55 @@ interface GUIFactory {
 }
 ~~~
 
-`Button` và `Checkbox` là hai **loại sản phẩm**; `WindowsButton`/`WindowsCheckbox`, `MacButton`/`MacCheckbox` và `WebButton`/`WebCheckbox` là các **họ sản phẩm**. Khách hàng nhận `GUIFactory` có thể sử dụng cả hai phương thức mà không cần biết họ cụ thể.
+`Button` and `Checkbox` are two **product types**; `WindowsButton`/`WindowsCheckbox`, `MacButton`/`MacCheckbox`, and `WebButton`/`WebCheckbox` are the **product families**. Clients receiving `GUIFactory` can use both methods without knowing the specific family.
 
-Về mặt kiểu dữ liệu, Java bảo đảm phương thức có kiểu trả về tương thích `Button` hoặc `Checkbox`. Java **không tự bảo đảm** kết quả khác `null`, thuộc đúng họ hay có hành vi hợp lệ. Những điều này cần được nêu rõ trong hợp đồng API và kiểm thử.
+At the type level, Java guarantees the method has a return type compatible with `Button` or `Checkbox`. Java **does not automatically guarantee** that the result is non-`null`, belongs to the right family, or behaves validly. Those guarantees must be made explicit in the API contract and tests.
 
-Một hợp đồng thiết kế tốt thường diễn đạt các kỳ vọng sau:
+A well-designed contract typically expresses the following expectations:
 
-1. **Tính đầy đủ:** mỗi concrete factory triển khai đúng những loại sản phẩm mà interface công bố.
-2. **Tính nhất quán:** những sản phẩm do cùng factory cung cấp thuộc một họ tương thích.
-3. **Tính thay thế:** client lập trình theo interface có thể dùng mọi concrete factory đúng với những điều kiện mà hợp đồng đã công bố.
-4. **Quy ước kết quả:** có trả `null` không, có ngoại lệ nào, sản phẩm sống trong bao lâu và khi nào được tạo.
+1. **Completeness:** every concrete factory implements all product types declared by the interface.
+2. **Consistency:** products supplied by the same factory belong to a compatible family.
+3. **Substitutability:** clients programmed against the interface can use any concrete factory under the conditions published in the contract.
+4. **Result conventions:** whether `null` may be returned, which exceptions can occur, product lifetime, and when creation happens.
 
-Vấn đề phát sinh khi yêu cầu thứ nhất bị phá vỡ trên thực tế, nhưng interface vẫn giả vờ như mọi họ đều hỗ trợ đủ tất cả sản phẩm.
+Trouble begins when the first requirement breaks down in reality, yet the interface continues pretending every family supports every product.
 
-## 2. Tình huống gây lỗi: thêm sản phẩm không phải họ nào cũng có
+## 2. Failure Scenario: Adding a Product That Not Every Family Has
 
-Giả sử ứng dụng desktop muốn thêm **biểu tượng trên khay hệ thống** (*native system tray icon*). Windows và macOS có khái niệm này, nhưng một ứng dụng chạy trong trang Web thông thường không có một biểu tượng khay hệ thống gốc tương đương.
+Suppose the desktop application wants to add a **native system tray icon**. Windows and macOS have this concept, whereas a regular web-page application has no equivalent native system tray icon.
 
-Ma trận sản phẩm:
+Product matrix:
 
-| Loại sản phẩm | Windows | macOS | Web |
+| Product Type | Windows | macOS | Web |
 | --- | :---: | :---: | :---: |
-| `Button` | Có | Có | Có |
-| `Checkbox` | Có | Có | Có |
-| `NativeTrayIcon` | Có | Có | Không áp dụng |
+| `Button` | Yes | Yes | Yes |
+| `Checkbox` | Yes | Yes | Yes |
+| `NativeTrayIcon` | Yes | Yes | Not applicable |
 
-Một thay đổi không cẩn thận:
+A careless change:
 
 ~~~java
 interface GUIFactory {
     Button createButton();
     Checkbox createCheckbox();
-    NativeTrayIcon createTrayIcon(); // Mọi factory bị buộc có phương thức
+    NativeTrayIcon createTrayIcon(); // Every factory is forced to have this method
 }
 ~~~
 
-Ngay lúc này `WebGUIFactory` không còn một cách triển khai **có ý nghĩa** cho `createTrayIcon()`. Nếu trả `null` hoặc ném ngoại lệ, ta chưa giải quyết nguyên nhân gốc: **`GUIFactory` đang mô tả một năng lực không thuộc mọi họ**.
+Right away, `WebGUIFactory` no longer has a **meaningful** implementation for `createTrayIcon()`. Returning `null` or throwing an exception fails to address the root cause: **`GUIFactory` is describing a capability that does not belong to every family**.
 
-### Đây là “không áp dụng” hay “chưa được làm”?
+### Is This “Not Applicable” or “Not Yet Implemented”?
 
-Hai trường hợp dẫn tới hướng xử lý rất khác:
+These two cases lead to very different remedies:
 
-- **Chưa hiện thực:** sản phẩm mới là yêu cầu chung của tất cả họ, nhưng một nhóm chưa hoàn thành. Không nên dùng `null` để hợp thức hóa mã chưa xong; cần hoàn tất implementation hoặc quản lý tiến độ/phát hành.
-- **Không áp dụng:** một họ thực sự không có và không cần hành vi tương ứng. Cần điều chỉnh ranh giới interface hoặc cách diễn đạt abstraction.
+- **Not yet implemented:** the new product is a shared requirement across all families, but one team has not finished it yet. Do not use `null` to legitimize unfinished code; finish the implementation or manage rollout/release schedule.
+- **Not applicable:** a family genuinely does not have and does not need the corresponding behavior. Adjust interface boundaries or how the abstraction is modeled.
 
-Ví dụ `TextField` là một loại điều khiển mà cả Windows, macOS và Web đều phải có theo yêu cầu sản phẩm; không thể tự viện lý do “Web chưa viết xong” để tách nó thành khả năng tùy chọn. Ngược lại, **khay hệ thống gốc** không phải sản phẩm tương đương với một vùng thông báo nằm trong trang Web.
+For example, `TextField` is a control type that Windows, macOS, and Web must all have according to product requirements; you cannot claim “Web hasn't built it yet” as an excuse to split it into an optional capability. Conversely, a **native system tray** is not equivalent to an in-page notification area on the Web.
 
-## 3. Anti-pattern thứ nhất: trả về `null`
+## 3. First Anti-Pattern: Returning `null`
 
-Một implementation sai ranh giới có thể được viết như sau:
+A misbounded implementation might be written as:
 
 ~~~java
 final class WebGUIFactory implements GUIFactory {
@@ -90,21 +90,21 @@ final class WebGUIFactory implements GUIFactory {
 
     @Override
     public NativeTrayIcon createTrayIcon() {
-        return null; // Web không có native system tray
+        return null; // Web has no native system tray
     }
 }
 ~~~
 
-Giả sử mã khách hàng tin vào interface chung:
+Suppose client code trusts the shared interface:
 
 ~~~java
 void initializeTray(GUIFactory factory) {
     NativeTrayIcon tray = factory.createTrayIcon();
-    tray.show(); // NullPointerException nếu factory là WebGUIFactory
+    tray.show(); // NullPointerException if factory is WebGUIFactory
 }
 ~~~
 
-Nếu bắt mọi client thêm kiểm tra:
+If every client is forced to add a check:
 
 ~~~java
 NativeTrayIcon tray = factory.createTrayIcon();
@@ -113,19 +113,19 @@ if (tray != null) {
 }
 ~~~
 
-ta đã biến một lời hứa “factory tạo biểu tượng” thành một giao thức ngầm: “có thể trả không có gì; client tự đoán cách xử lý”. Những hệ quả điển hình:
+we have turned a promise that “the factory creates an icon” into an implicit protocol: “it might return nothing; the client guesses how to handle it.” Typical consequences include:
 
-1. **Mất tính rõ ràng tại compile time:** loại `GUIFactory` không thể hiện factory nào thực sự có khả năng tạo tray.
-2. **Lỗi bị đẩy xuống client:** một client thiếu kiểm tra sẽ gặp `NullPointerException`.
-3. **Hành vi có thể bị bỏ qua âm thầm:** client kiểm tra `null` rồi bỏ qua việc khởi tạo tray, dù đó có thể là yêu cầu bắt buộc của giao diện desktop.
-4. **Điều kiện rò rỉ khắp codebase:** nhiều client phải học logic “Web không có tray”.
-5. **Khó viết test hợp đồng chung:** test `assertNotNull(factory.createTrayIcon())` không thể áp dụng cho mọi concrete factory.
+1. **Loss of compile-time clarity:** the `GUIFactory` type does not reveal which factories actually can create a tray icon.
+2. **Failures pushed onto clients:** any client missing the check hits a `NullPointerException`.
+3. **Behavior can be silently skipped:** a client checks for `null` and skips tray setup, even when it may be mandatory for the desktop UI.
+4. **Conditionals leak across the codebase:** many clients must learn the rule “Web has no tray.”
+5. **Hard to write shared contract tests:** a test like `assertNotNull(factory.createTrayIcon())` cannot apply to all concrete factories.
 
-Lưu ý quan trọng: **trả `null` không phải lúc nào cũng sai trong Java**. Nếu hợp đồng rõ ràng quy định một kết quả có thể vắng mặt, API có thể dùng `Optional<NativeTrayIcon>`, một kiểu kết quả có trạng thái, hoặc một quy ước `null` đã được tài liệu hóa. Tuy nhiên, nếu **khả năng hỗ trợ khác nhau theo từng họ ổn định**, `Optional` chỉ biểu diễn sự vắng mặt ở runtime; nó **không tự sửa** một interface factory đang hứa sai năng lực.
+Important note: **returning `null` is not always wrong in Java**. If the contract explicitly specifies that a result may be absent, an API can use `Optional<NativeTrayIcon>`, a status-bearing result type, or a documented `null` convention. However, when **support differs permanently by stable family**, `Optional` only represents runtime absence; it **does not fix** a factory interface promising the wrong capability.
 
-## 4. Anti-pattern thứ hai: luôn ném `UnsupportedOperationException`
+## 4. Second Anti-Pattern: Always Throwing `UnsupportedOperationException`
 
-Một cách chữa cháy khác:
+Another workaround:
 
 ~~~java
 @Override
@@ -135,66 +135,66 @@ public NativeTrayIcon createTrayIcon() {
 }
 ~~~
 
-Khác với `null`, mã không chạy tiếp với đối tượng không tồn tại; việc gọi phương thức sẽ thất bại ngay. Điều này có thể dễ chẩn đoán hơn một `NullPointerException` phát sinh xa nguồn tạo đối tượng, nhưng **không làm hợp đồng trở nên đúng** nếu client vẫn có quyền kỳ vọng mọi `GUIFactory` tạo được tray.
+Unlike `null`, execution does not continue with a nonexistent object; calling the method fails immediately. That can be easier to diagnose than a `NullPointerException` occurring far from object creation, yet **it does not make the contract right** if clients are still entitled to expect every `GUIFactory` to create a tray.
 
-Khi một client cần tray để hoàn thành công việc, việc tiêm `WebGUIFactory` vào client đó đáng ra phải bị từ chối ở bước lắp ráp dependency. Với interface chung quá rộng, ứng dụng chỉ phát hiện không phù hợp **khi thực sự gọi** `createTrayIcon()`.
+When a client needs a tray to do its job, injecting `WebGUIFactory` into that client should have been rejected during dependency wiring. With an overly broad shared interface, the application discovers the mismatch **only when `createTrayIcon()` is actually called**.
 
 ~~~mermaid
 flowchart TD
-    A["Client nhận GUIFactory"] --> B["Gọi createTrayIcon()"]
-    B --> C{"Concrete factory có năng lực?"}
-    C -->|Có| D["Trả NativeTrayIcon"]
-    C -->|Không| E["Trả null / throw"]
-    E --> F["Runtime failure hoặc client phải xử lý ngoại lệ"]
+    A["Client receives GUIFactory"] --> B["Calls createTrayIcon()"]
+    B --> C{"Does concrete factory have capability?"}
+    C -->|Yes| D["Returns NativeTrayIcon"]
+    C -->|No| E["Returns null / throws"]
+    E --> F["Runtime failure or client must handle exception"]
 ~~~
 
-Tuy nhiên, **`UnsupportedOperationException` không phải luôn là dấu hiệu vi phạm thiết kế**. Trong Java, có các interface hoặc API **công khai quy định một số thao tác là tùy chọn**. Ví dụ nhiều collection không sửa đổi cho phép đọc nhưng ném `UnsupportedOperationException` khi gọi thao tác thêm/xóa. Nếu hợp đồng đã quy định rõ điều kiện hỗ trợ, việc ném ngoại lệ có thể phù hợp.
+However, **`UnsupportedOperationException` is not always a sign of a design violation**. In Java, some interfaces or APIs **explicitly designate certain operations as optional**. For instance, many unmodifiable collections allow reads while throwing `UnsupportedOperationException` on add/remove calls. When the contract clearly states the support conditions, throwing the exception can be appropriate.
 
-Ở đây, vấn đề cụ thể là **một Abstract Factory được dùng như hợp đồng tạo một họ sản phẩm đầy đủ**, nhưng một số concrete factory **vĩnh viễn không thể cung cấp sản phẩm mà interface đang quảng bá**. Nếu mọi caller phải hiểu tập con năng lực của từng họ, nên xem lại kiểu factory hoặc cấu trúc capability.
+Here, the specific issue is that **an Abstract Factory is being used as a contract for a complete product family**, yet some concrete factories **can permanently never supply a product the interface advertises**. If every caller has to know each family's capability subset, revisit the factory types or capability structure.
 
-## 5. Anti-pattern thứ ba: trả đối tượng no-op để che thiếu năng lực
+## 5. Third Anti-Pattern: Returning a No-Op Object to Hide Missing Capability
 
-Giả sử muốn loại bỏ `null` và ngoại lệ, một nhóm tạo:
+Suppose a team wants to eliminate `null` and exceptions and creates:
 
 ~~~java
 final class NoOpTrayIcon implements NativeTrayIcon {
     @Override
     public void show() {
-        // Không thực hiện gì.
+        // Does nothing.
     }
 }
 ~~~
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 NativeTrayIcon tray = factory.createTrayIcon();
-tray.show(); // Không lỗi, nhưng cũng không hiển thị gì
+tray.show(); // No error, yet nothing is displayed either
 ~~~
 
-Nếu client cần biểu tượng khay để người dùng truy cập ứng dụng, hành vi **“không làm gì”** là thất bại về chức năng dù test chỉ kiểm tra “không ném ngoại lệ” vẫn có thể xanh.
+If the client needs a tray icon so users can reach the application, **“doing nothing”** is a functional failure even though a test checking only “does not throw” still passes.
 
-**Null Object là một mẫu hữu ích khi “không hành động” là hành vi hợp lệ theo hợp đồng.** Chẳng hạn `NoOpMetricsRecorder` có thể phù hợp nếu việc thu thập số liệu là tùy chọn và không được phép làm hỏng nghiệp vụ chính. Nhưng `NoOpTrayIcon` không thể thay thế `NativeTrayIcon` có nghĩa vụ xuất hiện trên khay hệ thống nếu người dùng yêu cầu chức năng đó.
+**Null Object is a useful pattern when “no action” is valid behavior under the contract.** For example, `NoOpMetricsRecorder` can make sense if metrics collection is optional and must not disrupt primary business logic. Yet `NoOpTrayIcon` cannot replace a `NativeTrayIcon` obligated to appear in the system tray if the user requires that feature.
 
-Khi review một no-op product, hãy hỏi: “Nếu phương thức trả thành công mà không tạo hiệu quả quan sát được, client có còn hoàn thành đúng lời hứa với người dùng không?” Nếu không, no-op chỉ đang **giấu lỗi tại một vị trí khó nhìn hơn**.
+When reviewing a no-op product, ask: “If the method returns successfully without producing any observable effect, does the client still fulfill its promise to the user?” If not, the no-op is merely **hiding the bug in a harder-to-spot place**.
 
-## 6. Phân biệt các trạng thái thường bị trộn lẫn
+## 6. Distinguishing Commonly Confused States
 
-| Tình huống | Ví dụ | Cách xử lý nên cân nhắc |
+| Situation | Example | Recommended approach |
 | --- | --- | --- |
-| **Họ không hỗ trợ năng lực** | Web không tạo native tray | Tách capability; client chuyên biệt nhận interface phù hợp |
-| **Implementation chưa hoàn tất** | Windows phải hỗ trợ tray nhưng chưa viết | Hoàn tất tính năng hoặc đánh dấu chưa sẵn sàng; không giả vờ hoàn thành |
-| **Thiếu dữ liệu của một lần gọi** | Tra cứu đơn hàng không tìm thấy | Dùng kiểu kết quả phù hợp, `Optional` nếu có ý nghĩa |
-| **Dữ liệu đầu vào không hợp lệ** | Factory cần theme nhưng nhận `null` | Xác định hợp đồng validation; ném `IllegalArgumentException` hoặc `NullPointerException` có chủ đích |
-| **Lỗi tài nguyên tại runtime** | Tray có hỗ trợ nhưng OS API tạm lỗi | Lỗi miền hoặc ngoại lệ phù hợp; xử lý/log/retry theo chính sách |
-| **Thao tác được ghi rõ là tùy chọn** | Collection không hỗ trợ sửa đổi | `UnsupportedOperationException` có thể phù hợp với hợp đồng công bố |
-| **Không hành động là kết quả hợp lệ** | Thu thập metrics bị tắt theo cấu hình | Một no-op product có thể có ý nghĩa |
+| **Family does not support capability** | Web does not create a native tray | Split capabilities; specialized clients accept the right interface |
+| **Incomplete implementation** | Windows must support tray, not written yet | Finish the feature or mark unfinished; do not pretend it is complete |
+| **Missing data on a single lookup** | Order lookup finds nothing | Use an appropriate result type, `Optional` if meaningful |
+| **Invalid input** | Factory requires theme but gets `null` | Define validation contract; throw `IllegalArgumentException` or deliberate `NullPointerException` |
+| **Runtime resource error** | Tray is supported, OS API fails temporarily | Domain error or appropriate exception; handle/log/retry per policy |
+| **Operation explicitly marked optional** | Unmodifiable collection | `UnsupportedOperationException` may fit the published contract |
+| **No action is a valid outcome** | Metrics collection disabled via config | A no-op product can make sense |
 
-Điểm chung cần tránh là dùng một biểu hiện `null`/`UnsupportedOperationException` cho **tất cả những trường hợp**. Không có dữ liệu, thiếu năng lực, lỗi cấu hình và lỗi runtime là những vấn đề khác nhau; nếu thiết kế đánh đồng chúng, code khách hàng sẽ khó xử lý chính xác.
+The common trap to avoid is using a single `null`/`UnsupportedOperationException` symptom for **all of these cases**. Missing data, missing capability, configuration errors, and runtime errors are distinct problems; if the design conflates them, client code cannot handle them accurately.
 
-## 7. Cách sửa: tách hợp đồng theo năng lực
+## 7. The Fix: Split Contracts by Capability
 
-Với ví dụ GUI, giữ `GUIFactory` mô tả **phần chung**:
+For the GUI example, keep `GUIFactory` describing **the common denominator**:
 
 ~~~java
 interface GUIFactory {
@@ -203,7 +203,7 @@ interface GUIFactory {
 }
 ~~~
 
-Tách khả năng tạo tray ra khỏi phần chung:
+Extract tray creation out of the common part:
 
 ~~~java
 interface TrayIconFactory {
@@ -211,15 +211,15 @@ interface TrayIconFactory {
 }
 ~~~
 
-Những client chỉ cần `Button` và `Checkbox` nhận `GUIFactory`. Những client **chỉ cần tray** nhận `TrayIconFactory`. Với client desktop phải tạo cả ba sản phẩm **cùng một họ**, có thể sử dụng một interface gộp:
+Clients needing only `Button` and `Checkbox` take `GUIFactory`. Clients **needing only the tray** take `TrayIconFactory`. For desktop clients that must create all three products **from the same family**, you can introduce a combined interface:
 
 ~~~java
 interface DesktopGUIFactory extends GUIFactory, TrayIconFactory {
-    // Kế thừa cả ba phương thức.
+    // Inherits all three methods.
 }
 ~~~
 
-Windows/macOS triển khai `DesktopGUIFactory`, Web chỉ triển khai `GUIFactory`. Khi đó:
+Windows/macOS implement `DesktopGUIFactory`, while Web implements only `GUIFactory`. Then:
 
 ~~~java
 final class DesktopShell {
@@ -235,11 +235,11 @@ final class DesktopShell {
 }
 ~~~
 
-`new DesktopShell(new WebGUIFactory())` sẽ **không biên dịch**, vì `WebGUIFactory` không phải `DesktopGUIFactory`. Việc thiếu khả năng được thể hiện **ngay trong kiểu tham số**, thay vì đợi đến lúc một phương thức ném ngoại lệ.
+`new DesktopShell(new WebGUIFactory())` will **fail to compile**, because `WebGUIFactory` is not a `DesktopGUIFactory`. Missing capability is expressed **directly in the parameter type**, instead of waiting until a method throws an exception.
 
-### Tại sao không truyền hai factory hoàn toàn độc lập?
+### Why Not Pass Two Completely Independent Factories?
 
-Nếu một client nhận `GUIFactory` và `TrayIconFactory` qua hai tham số:
+If a client takes `GUIFactory` and `TrayIconFactory` as two parameters:
 
 ~~~java
 DesktopShell(GUIFactory guiFactory, TrayIconFactory trayFactory) {
@@ -247,7 +247,7 @@ DesktopShell(GUIFactory guiFactory, TrayIconFactory trayFactory) {
 }
 ~~~
 
-composition root có thể vô tình ghép **Windows GUI với macOS tray**. Đó là một lỗi của **tính nhất quán họ sản phẩm**. Nếu client cần cả bộ và mọi sản phẩm phải cùng biến thể, `DesktopGUIFactory` có thể gộp hai capability dưới **một concrete factory**. Nếu các khả năng thật sự độc lập và được phép trộn, việc tiêm hai factory riêng cũng có thể hợp lý.
+the composition root might accidentally pair **Windows GUI with macOS tray**. That is a **product-family consistency** mistake. When a client needs the whole set and every product must belong to the same variant, `DesktopGUIFactory` can unite both capabilities under **one concrete factory**. If capabilities are genuinely independent and allowed to mix, injecting two separate factories can also make sense.
 
 ~~~mermaid
 classDiagram
@@ -273,11 +273,11 @@ classDiagram
     GUIFactory <|.. WebFactory
 ~~~
 
-Đây là một cách áp dụng **Interface Segregation Principle**: mỗi client chỉ phụ thuộc những phương thức nó có lý do sử dụng. Các factory Web không phải có phương thức tray giả, trong khi client desktop có hợp đồng đầy đủ.
+This is an application of the **Interface Segregation Principle**: each client depends only on the methods it has reason to use. Web factories avoid fake tray methods, while desktop clients have a complete contract.
 
-## 8. Ví dụ Java tự chứa: hợp đồng chính xác thay vì trả `null`
+## 8. Self-Contained Java Example: Accurate Contracts Instead of Returning `null`
 
-Đoạn mã sau đặt trong một file `Demo.java` (Java 8+), dùng các phương thức trả chuỗi để mô phỏng giao diện. Chỉ `Demo` là `public`; các kiểu còn lại package-private. Các đoạn mã ở các mục trước là **biến thể minh họa**, không ghép lại cùng file này.
+The following code belongs in a single file `Demo.java` (Java 8+), using string-returning methods to simulate UI. Only `Demo` is `public`; the remaining types are package-private. Earlier snippets in previous sections are **illustrative variants**, not merged into this file.
 
 ~~~java
 import java.util.Objects;
@@ -496,7 +496,7 @@ public final class Demo {
 }
 ~~~
 
-**Kết quả mô phỏng dự kiến:**
+**Expected simulated output:**
 
 ~~~text
 Windows button
@@ -509,21 +509,21 @@ Web button
 Web checkbox
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `CommonScreen` luôn nhận `GUIFactory`, vì nó chỉ cần hai sản phẩm chung.
-- `DesktopScreen` nhận `DesktopGUIFactory`, vì nó cần đủ ba loại sản phẩm và phải ghép chúng theo cùng biến thể.
-- `WebFactory` không có `createTrayIcon()`, do đó không cần trả `null` hoặc ném `UnsupportedOperationException`.
-- Composition root (ở đây là `Demo.main()`) cấp factory phù hợp với từng loại client.
-- `Objects.requireNonNull` giúp báo lỗi sớm nếu implementation vi phạm quy ước trả sản phẩm hợp lệ; **không phải** giải pháp thay thế việc thiết kế contract cho đúng.
+- `CommonScreen` always accepts `GUIFactory`, because it needs only the two shared products.
+- `DesktopScreen` accepts `DesktopGUIFactory`, because it needs all three product types and must pair them in the same variant.
+- `WebFactory` has no `createTrayIcon()`, so it never has to return `null` or throw `UnsupportedOperationException`.
+- The composition root (here `Demo.main()`) provides the right factory for each client type.
+- `Objects.requireNonNull` catches violations early if an implementation breaks the convention of returning valid products; it is **not** a substitute for designing the contract properly.
 
-Lớp `NativeTrayIcon` trong ví dụ mô phỏng sự kiện bằng `System.out.println`; nó không sử dụng API khay hệ thống thật. Trong dự án desktop thực tế có thể dùng Java AWT `SystemTray`/`TrayIcon` hoặc API của framework phù hợp, đồng thời kiểm tra khả năng hỗ trợ của hệ điều hành và môi trường đang chạy.
+`NativeTrayIcon` in the example simulates events with `System.out.println`; it does not call real system tray APIs. In a real desktop project, you can use Java AWT `SystemTray`/`TrayIcon` or the appropriate framework API while checking OS and runtime environment support.
 
-## 9. Khi nào nên giữ một sản phẩm chung thay vì tách capability?
+## 9. When Should You Keep a Common Product Instead of Splitting Capabilities?
 
-Đôi khi sản phẩm mới thực ra **có thể được trừu tượng hóa theo một nhu cầu chung**. Nếu mục tiêu là “cung cấp điều hướng chính” và cả desktop lẫn Web đều có cách cung cấp chức năng này, một interface `NavigationComponent` có thể có ý nghĩa hơn `NativeTrayIcon`.
+Sometimes the new product **can actually be abstracted around a shared need**. If the goal is “provide primary navigation” and both desktop and Web have ways to provide this capability, a `NavigationComponent` interface can make more sense than `NativeTrayIcon`.
 
-Khi đó, mọi concrete factory có thể triển khai `createNavigation()` để trả một đối tượng đáp ứng hợp đồng:
+Then every concrete factory can implement `createNavigation()` to return an object satisfying the contract:
 
 ~~~java
 interface NavigationComponent {
@@ -535,40 +535,40 @@ interface NavigationFactory {
 }
 ~~~
 
-Đây là **một thiết kế thay thế** cho một yêu cầu khác, không phải phương thức cần thêm vào `GUIFactory` của file `Demo.java`.
+This is **an alternative design** for a different requirement, not a method to append to `GUIFactory` in `Demo.java`.
 
-Hãy thận trọng: không nên đổi tên `NativeTrayIcon` thành `NavigationComponent` chỉ để “đủ số họ” nếu các client vẫn cần những hành vi chỉ có trên desktop. Abstraction chỉ tốt khi **mỗi implementation thực hiện được cùng hành vi mà client cần**, không bắt client kiểm tra `instanceof` hoặc phân nhánh theo nền tảng ở mọi nơi.
+Be careful: do not rename `NativeTrayIcon` to `NavigationComponent` just to “fill out all families” if clients still require desktop-only behaviors. An abstraction is only good when **every implementation delivers the same behavior the client needs**, without forcing clients to check `instanceof` or branch by platform everywhere.
 
-## 10. `Optional`, Result và ngoại lệ: chọn theo ý nghĩa nghiệp vụ
+## 10. `Optional`, Result, and Exceptions: Choose by Business Meaning
 
-Một số API thật sự có kết quả tùy chọn:
+Some APIs genuinely have optional results:
 
 ~~~java
 Optional<NativeTrayIcon> findExistingTrayIcon();
 ~~~
 
-Tên `findExistingTrayIcon()` thể hiện việc **tra cứu** một đối tượng đã tồn tại và có thể không tìm thấy. `Optional.empty()` phù hợp khi vắng mặt là một trường hợp bình thường **được mô tả trong hợp đồng**.
+The name `findExistingTrayIcon()` expresses **looking up** an existing object that might not be found. `Optional.empty()` fits when absence is a normal case **described in the contract**.
 
-Nhưng nếu yêu cầu của client là “tạo một native tray icon và bảo đảm nó hiển thị”, việc đổi `NativeTrayIcon createTrayIcon()` thành `Optional<NativeTrayIcon> createTrayIcon()` không giải quyết triệt để: client vẫn phải hỏi tại runtime Web có hỗ trợ hay không, dù khả năng này là đặc tính ổn định của họ.
+Yet if the client's requirement is “create a native tray icon and ensure it appears,” changing `NativeTrayIcon createTrayIcon()` to `Optional<NativeTrayIcon> createTrayIcon()` does not solve the core problem: the client still has to ask at runtime whether Web supports it, even though that capability is a static property of the family.
 
-Tương tự, khi một factory có thể hỗ trợ tray nhưng hệ điều hành hiện tại không cho phép tạo (ví dụ chế độ headless), có thể dùng một kiểu kết quả với lý do lỗi hoặc ngoại lệ thích hợp theo API. Đây là **lỗi điều kiện thực thi**, khác với việc Web factory **không có năng lực về mặt thiết kế**.
+Likewise, when a factory can support a tray in principle yet the current OS disallows creation (e.g., headless mode), you can use a result type with an error reason or an appropriate API exception. That is a **runtime execution condition**, unlike a Web factory **lacking the capability by design**.
 
-Một quy tắc thực dụng:
+A pragmatic rule:
 
-| Ý nghĩa thực tế | Cách biểu đạt thường rõ hơn |
+| Real meaning | Usually clearer expression |
 | --- | --- |
-| Client luôn cần sản phẩm và họ có thể tạo | Phương thức factory trả sản phẩm; thất bại thực sự được mô tả trong contract |
-| Một loại client cần năng lực mà nhiều họ không có | Interface capability riêng, composition root cấp đúng dependency |
-| Một đối tượng có thể không tồn tại khi tra cứu | `Optional<T>` hoặc kiểu kết quả có trạng thái |
-| Thao tác là tùy chọn theo contract được công bố | Có thể dùng ngoại lệ được quy định, hoặc phương thức kiểm tra năng lực |
-| Không hành động là kết quả hợp lệ | Null Object/no-op có thể phù hợp |
-| Khởi tạo thất bại do môi trường hoặc cấu hình | Lỗi/exception phù hợp với nguyên nhân; log và xử lý ở ranh giới thích hợp |
+| Client always needs product and family can create it | Factory method returns product; genuine failures described in contract |
+| One client kind needs a capability many families lack | Dedicated capability interface; composition root supplies the right dependency |
+| An object may not exist during lookup | `Optional<T>` or status-bearing result type |
+| Operation is optional per published contract | Documented exception or capability-query method may be used |
+| Doing nothing is a valid outcome | Null Object/no-op can fit |
+| Creation fails due to environment or config | Exception/error matching the cause; log and handle at appropriate boundary |
 
-Không có công cụ nào thay thế được việc **định nghĩa đúng lời hứa của interface**. Thay `null` bằng `Optional`, hoặc thay ngoại lệ bằng một no-op object, đôi khi chỉ đổi bề ngoài của cùng một lỗi thiết kế.
+No construct replaces **defining the interface's promise properly**. Replacing `null` with `Optional`, or replacing an exception with a no-op object, sometimes merely changes the surface appearance of the same design flaw.
 
-## 11. Unit test phải kiểm tra hợp đồng, không “hợp thức hóa” anti-pattern
+## 11. Unit Tests Must Verify the Contract, Not “Legitimize” the Anti-Pattern
 
-Một test như sau là dấu hiệu đáng nghi:
+A test like this is a red flag:
 
 ~~~java
 @Test
@@ -579,14 +579,14 @@ void webDoesNotSupportTray() {
 }
 ~~~
 
-Nếu interface có ý nghĩa **mọi factory đều phải tạo sản phẩm**, test trên đang xác nhận một implementation không phù hợp thay vì kiểm tra đúng contract. Bài kiểm tra thích hợp hơn sau khi tách interface là:
+If the interface means **every factory must create the product**, that test is validating a mismatched implementation rather than testing the proper contract. Better tests after splitting interfaces are:
 
-- Mọi `GUIFactory` tạo được `Button` và `Checkbox` phù hợp.
-- Mọi `DesktopGUIFactory` tạo được thêm `NativeTrayIcon` hợp lệ.
-- Sản phẩm tạo ra thuộc **đúng họ** và có thể phối hợp.
-- Một client desktop không nhận được Web factory qua kiểu `DesktopGUIFactory`.
+- Every `GUIFactory` creates valid `Button` and `Checkbox`.
+- Every `DesktopGUIFactory` additionally creates a valid `NativeTrayIcon`.
+- Created products belong to **the right family** and work together.
+- A desktop client cannot receive a Web factory through the `DesktopGUIFactory` type.
 
-Ví dụ JUnit Jupiter (JUnit 5) dùng các kiểu từ file `Demo.java`:
+JUnit Jupiter (JUnit 5) example using the types from `Demo.java`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -633,116 +633,116 @@ class FactoryContractTest {
 }
 ~~~
 
-`FactoryContractTest` minh họa các kiểm tra tối thiểu. `assertDoesNotThrow(tray::show)` chỉ chứng minh thao tác mô phỏng không ném ngoại lệ; **nó không tự chứng minh biểu tượng hiển thị đúng trong OS thật**. Với GUI thật cần có kiểm thử tích hợp phù hợp với framework, môi trường desktop và điều kiện hỗ trợ `SystemTray`.
+`FactoryContractTest` illustrates minimal checks. `assertDoesNotThrow(tray::show)` proves only that the simulated call throws no exception; **it does not by itself prove the icon renders properly on a real OS**. Real GUIs require integration tests tailored to the framework, desktop environment, and `SystemTray` support conditions.
 
-Một sai lầm khác là chỉ kiểm tra hai sản phẩm **cùng nhau** mà quên biến thể kỳ vọng. Ví dụ cả `Button` và `Checkbox` của `WindowsFactory` đều bị tạo theo Web; phép kiểm tra `button.platform() == checkbox.platform()` vẫn qua. Vì vậy ví dụ kiểm tra **từng sản phẩm so với `expected`** trước khi kiểm tra tính nhất quán.
+Another mistake is checking only that two products **match each other** while forgetting the expected variant. For example, if both `Button` and `Checkbox` from `WindowsFactory` were mistakenly created as Web products, `button.platform() == checkbox.platform()` would still pass. Thus the example checks **each product against `expected`** before checking consistency.
 
-## 12. Ranh giới giữa LSP, ISP và hợp đồng rõ ràng
+## 12. Boundaries Between LSP, ISP, and Clear Contracts
 
-**Interface Segregation Principle (ISP)** khuyến khích mỗi client phụ thuộc vào nhóm phương thức nó cần. Nếu client Web chỉ cần nút và ô chọn, việc buộc nó biết phương thức tray không hợp lý. Tách `GUIFactory` và `TrayIconFactory` giúp biểu đạt hai nhóm năng lực khác nhau.
+**Interface Segregation Principle (ISP)** encourages each client to depend only on the set of methods it needs. If a Web client only needs buttons and checkboxes, forcing it to know a tray method is unreasonable. Splitting `GUIFactory` and `TrayIconFactory` expresses two distinct capability groups.
 
-**Liskov Substitution Principle (LSP)** liên quan đến việc có thể thay thế một đối tượng bằng implementation của interface/base type **mà vẫn tuân theo những điều kiện đã được công bố**. Nếu client có quyền giả định `GUIFactory.createTrayIcon()` tạo được một tray hợp lệ, `WebGUIFactory` luôn trả `null` hoặc ném `UnsupportedOperationException` có thể làm hỏng khả năng thay thế ấy.
+**Liskov Substitution Principle (LSP)** concerns being able to substitute an object with any implementation of the interface/base type **while still honoring published preconditions and postconditions**. If clients are entitled to assume `GUIFactory.createTrayIcon()` produces a valid tray, `WebGUIFactory` always returning `null` or throwing `UnsupportedOperationException` can break that substitutability.
 
-Nhưng không nên kết luận “hễ ném `UnsupportedOperationException` là vi phạm LSP” trong mọi API. Nếu **hợp đồng công khai ngay từ đầu quy định rõ thao tác tùy chọn và cách xử lý khi không hỗ trợ**, các implementation làm đúng quy định có thể vẫn thỏa mãn hợp đồng. Vấn đề của bài là việc dùng ngoại lệ để **che giấu một interface đã lựa chọn sai ranh giới**, khiến client chịu chi phí kiểm tra không cần thiết.
+Yet one should not conclude that “throwing `UnsupportedOperationException` always violates LSP” in every API. If **the public contract explicitly specifies from the outset that an operation is optional and defines how unsupported cases behave**, implementations following that specification can still satisfy the contract. This lesson's issue is using exceptions to **hide a poorly bounded interface**, imposing unnecessary check costs on clients.
 
-**Dependency Inversion Principle (DIP)** xuất hiện khi client desktop phụ thuộc `DesktopGUIFactory` như một abstraction; composition root cung cấp `WindowsFactory` hoặc `MacFactory`. Mã nghiệp vụ không cần tự `new` một concrete factory rồi bắt lỗi trong từng phương thức.
+**Dependency Inversion Principle (DIP)** appears when desktop clients depend on `DesktopGUIFactory` as an abstraction; the composition root supplies `WindowsFactory` or `MacFactory`. Business code does not need to `new` concrete factories itself and catch errors in every method.
 
-Ba nguyên tắc này bổ trợ nhau, nhưng **một cấu trúc nhiều interface chưa tự động tốt hơn**. Nếu mọi họ đều hỗ trợ đầy đủ các sản phẩm và client luôn cần dùng chúng cùng nhau, một Abstract Factory thống nhất có thể đơn giản và chính xác hơn.
+These three principles reinforce one another, yet **a multi-interface structure is not automatically better**. When every family supports all products and clients always use them together, a single unified Abstract Factory can be simpler and more accurate.
 
-## 13. Quy trình refactor khi hệ thống đã có `null` hoặc ngoại lệ
+## 13. Refactoring Process When the System Already Has `null` or Exceptions
 
-Với một codebase Java hiện hữu đã thêm `createTrayIcon()` vào `GUIFactory` và Web đang trả `null`, nên tiến hành có kiểm soát:
+In an existing Java codebase where `createTrayIcon()` was added to `GUIFactory` and Web returns `null`, proceed systematically:
 
-1. **Tìm chính xác các implementation và call site:** xem interface, concrete factory, test double, adapter và các nơi gọi `createTrayIcon()`. Tập trung vào chỗ **quy tắc chọn khả năng** đang lặp hoặc bị đẩy sang client.
-2. **Làm rõ yêu cầu sản phẩm:** đánh dấu theo họ là “bắt buộc”, “không áp dụng”, “chưa triển khai” hoặc “tùy ngữ cảnh runtime”. Không xếp thiếu triển khai vào “không áp dụng” chỉ để tránh sửa.
-3. **Xác định hợp đồng chung thật sự:** giữ `createButton()`, `createCheckbox()` trong `GUIFactory` nếu mọi họ đều có; đưa `createTrayIcon()` sang `TrayIconFactory`.
-4. **Quyết định nhu cầu ghép cùng họ:** nếu client cần cả GUI và tray cùng biến thể, cân nhắc `DesktopGUIFactory extends GUIFactory, TrayIconFactory`; nếu năng lực độc lập, tiêm interface nhỏ riêng.
-5. **Chuyển các concrete factory hỗ trợ:** Windows/macOS implement interface phù hợp, trả về sản phẩm hợp lệ; Web chỉ implement phần chung.
-6. **Chuyển client:** luồng desktop khai báo constructor nhận `DesktopGUIFactory`; luồng Web không gọi phương thức tray và không cần kiểm tra `null` cho sản phẩm không áp dụng.
-7. **Cập nhật composition root/DI:** cấp đúng loại factory tại điểm lắp ráp. Không ghép các factory từ hai biến thể khác nhau trong cùng một client cần sản phẩm tương thích.
-8. **Đổi test theo đúng hợp đồng:** bỏ các test chỉ xác nhận factory Web luôn throw/null để thay bằng test phần chung, test capability và test phối hợp.
-9. **Đánh giá tương thích API:** nếu `GUIFactory` là API công khai của plugin hoặc thư viện, việc xóa phương thức có thể gây breaking change; cân nhắc adapter hoặc phiên bản API mới theo kế hoạch phát hành.
-10. **Loại bỏ đường đi lỗi thời sau khi hoàn tất chuyển đổi:** chỉ xóa nhánh trả `null`/throw và các kiểm tra vòng vo khi không còn caller hợp lệ dựa vào đường đi ấy.
+1. **Locate exact implementations and call sites:** inspect the interface, concrete factories, test doubles, adapters, and places calling `createTrayIcon()`. Focus on where **capability-selection rules** are duplicated or pushed onto clients.
+2. **Clarify product requirements:** mark each family as “required,” “not applicable,” “not yet implemented,” or “runtime-dependent.” Do not label missing implementations as “not applicable” just to avoid work.
+3. **Identify the true common contract:** keep `createButton()` and `createCheckbox()` in `GUIFactory` if all families have them; move `createTrayIcon()` to `TrayIconFactory`.
+4. **Decide whether same-family grouping is needed:** if clients need both GUI and tray from the same variant, consider `DesktopGUIFactory extends GUIFactory, TrayIconFactory`; if capabilities are independent, inject small separate interfaces.
+5. **Update supporting concrete factories:** Windows/macOS implement the appropriate interface and return valid products; Web implements only the common part.
+6. **Update clients:** desktop flows declare constructors accepting `DesktopGUIFactory`; Web flows do not call tray methods and no longer check `null` for inapplicable products.
+7. **Update composition root/DI:** supply the right factory type at assembly points. Do not pair factories from two different variants in the same client when compatible products are required.
+8. **Align tests with the true contract:** remove tests merely asserting that Web factories throw/`null`, replacing them with common-part, capability, and coordination tests.
+9. **Assess API compatibility:** if `GUIFactory` is a public API for plugins or libraries, removing a method can be a breaking change; consider adapters or a new API version according to release planning.
+10. **Remove obsolete paths after migration completes:** delete `null`/throwing branches and workaround checks only once no valid callers rely on them.
 
-### Dấu hiệu nên tìm trong review
+### Signs to Look For During Review
 
-| Dấu hiệu trong Java | Câu hỏi cần đặt |
+| Sign in Java | Question to ask |
 | --- | --- |
-| `return null;` bên trong một phương thức `create...()` | Kết quả vắng mặt có nằm trong hợp đồng hay chỉ do họ không hỗ trợ? |
-| `throw new UnsupportedOperationException(...)` trong concrete factory | Tại sao factory phải implement phương thức nó không thể thực hiện? |
-| `return new NoOp...();` | Không làm gì có thật sự là hành vi hợp lệ của sản phẩm? |
-| `if (factory instanceof WindowsFactory)` ở client | Có đang rò rỉ lựa chọn biến thể hoặc thiếu interface capability? |
-| `if (factory.createX() != null)` lặp lại | Có nên thể hiện tính tùy chọn bằng kiểu riêng hoặc chọn đúng factory sớm hơn? |
-| `@Test` xác nhận concrete factory throw cho tính năng bắt buộc | Test đang bảo vệ hợp đồng hay bảo vệ workaround? |
-| `default createX() { throw ...; }` trong interface chung | Default này có hành vi hợp lệ cho mọi factory hay chỉ tránh lỗi compile? |
+| `return null;` inside a `create...()` method | Is an absent result part of the contract, or just an unsupported family? |
+| `throw new UnsupportedOperationException(...)` in a concrete factory | Why must this factory implement a method it cannot perform? |
+| `return new NoOp...();` | Is doing nothing genuinely valid product behavior? |
+| `if (factory instanceof WindowsFactory)` in client | Is variant selection leaking or is a capability interface missing? |
+| Repeated `if (factory.createX() != null)` | Should optionality be expressed via a distinct type or by picking the right factory earlier? |
+| `@Test` asserting a concrete factory throws for a required feature | Is the test protecting the contract or protecting a workaround? |
+| `default createX() { throw ...; }` in a shared interface | Is this default valid for every factory or just dodging compile errors? |
 
-Tránh sửa theo kiểu tìm và thay thế máy móc: cùng một `return null` có thể mang ý nghĩa khác nhau tùy quy ước API. Nên đọc ngữ cảnh và kiểm tra những client thật sự đang phụ thuộc vào giá trị đó.
+Avoid mechanical find-and-replace fixes: the same `return null` can carry different meanings depending on API conventions. Read the context and verify which clients actually depend on that value.
 
-## 14. Các đánh đổi của giải pháp tách capability
+## 14. Trade-Offs of Splitting Capabilities
 
-| Lựa chọn | Điểm mạnh | Chi phí / giới hạn |
+| Option | Strengths | Costs / Limits |
 | --- | --- | --- |
-| Một interface `GUIFactory` lớn | Một entry point, dễ hiểu khi mọi họ có cùng tập sản phẩm | Nếu vài họ thiếu năng lực sẽ phát sinh throw/null/no-op và test phức tạp |
-| `GUIFactory` + `TrayIconFactory` riêng | Client chỉ phụ thuộc năng lực cần thiết | Composition root phải quản lý thêm dependency; có nguy cơ ghép sai họ nếu client nhận hai factory |
-| `DesktopGUIFactory` kế thừa hai capability | Client desktop nhận một factory có đủ ba sản phẩm | Thêm tầng interface; chỉ hợp lý nếu nhóm desktop thật sự đồng nhất |
-| Chuyển sang `NavigationComponent` chung | Có thể phù hợp nếu nhu cầu thực sự giống nhau trên mọi họ | Dễ trừu tượng hóa quá mức, giấu những khác biệt quan trọng |
-| `Optional`/Result cho phương thức tạo | Diễn tả sự vắng mặt hoặc lỗi hợp lệ khi chúng thuộc hợp đồng | Client vẫn xử lý runtime, không sửa lỗi phân loại năng lực theo họ |
+| One large `GUIFactory` interface | Single entry point, easy to understand when every family shares the same product set | If some families lack capabilities, leads to throws/null/no-op and awkward tests |
+| Separate `GUIFactory` + `TrayIconFactory` | Clients depend only on needed capabilities | Composition root manages extra dependencies; risk of mismatching families if a client takes two factories |
+| `DesktopGUIFactory` extending both capabilities | Desktop clients receive one factory with all three products | Extra interface layer; worthwhile only if the desktop group is genuinely cohesive |
+| Switching to a shared `NavigationComponent` | Can fit if requirements truly match across all families | Easy to over-abstract, hiding important differences |
+| `Optional`/Result for creation methods | Expresses absence or valid failure when part of the contract | Clients still handle it at runtime; does not fix capability classification by family |
 
-Không nên chọn giải pháp chỉ dựa trên số lượng class ít nhất. Một interface nhỏ hơn có thể giúp API chính xác và giảm thay đổi lan truyền; nhưng quá nhiều interface một phương thức cũng có thể làm sơ đồ phụ thuộc khó theo dõi. Hãy giữ những sản phẩm thực sự cần đi cùng nhau dưới một hợp đồng chung, và tách những khả năng chỉ một số client/họ sử dụng.
+Do not choose a solution purely to minimize class count. Smaller interfaces can make the API accurate and curb ripple effects; yet too many single-method interfaces can also make dependency graphs hard to trace. Keep products that genuinely belong together under a shared contract, and extract capabilities used only by certain clients or families.
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-### Bài tập A — Phân tích factory trả `null`
+### Exercise A — Analyze a Factory Returning `null`
 
-`DocumentFactory` tạo `Editor` và `Viewer` cho Windows, Web và Android. Nhóm Android muốn thêm `ShareSheet`, một sản phẩm gắn với hệ điều hành. `WebDocumentFactory.createShareSheet()` trả `null`.
+`DocumentFactory` creates `Editor` and `Viewer` for Windows, Web, and Android. The Android team wants to add `ShareSheet`, an OS-tied product. `WebDocumentFactory.createShareSheet()` returns `null`.
 
-**Yêu cầu:** nêu ba tác động đến client, xác định `ShareSheet` có phải sản phẩm chung thật sự không, và đề xuất interface capability phù hợp. Nếu một client Android cần đồng thời `Editor` và `ShareSheet` cùng ngữ cảnh, bạn bảo đảm sự tương thích như thế nào?
+**Task:** list three impacts on clients, determine whether `ShareSheet` is truly a common product, and propose suitable capability interfaces. If an Android client simultaneously needs `Editor` and `ShareSheet` in the same context, how do you ensure compatibility?
 
-### Bài tập B — Phân biệt ngoại lệ đúng và sai hợp đồng
+### Exercise B — Distinguish Compliant vs. Broken Exception Contracts
 
-Đánh giá hai trường hợp:
+Evaluate two cases:
 
-1. `WebFactory.createNativeTrayIcon()` luôn ném `UnsupportedOperationException` dù interface chung không ghi phương thức là tùy chọn.
-2. Một collection chỉ đọc ném `UnsupportedOperationException` khi gọi `add()`, đúng như hợp đồng thao tác tùy chọn đã công bố.
+1. `WebFactory.createNativeTrayIcon()` always throws `UnsupportedOperationException` even though the shared interface does not mark the method optional.
+2. A read-only collection throws `UnsupportedOperationException` when `add()` is called, as stated in its published optional-operations contract.
 
-**Yêu cầu:** giải thích vì sao không nên đánh giá cả hai trường hợp chỉ dựa vào tên exception. Quy tắc nào khác nhau trong lời hứa của API?
+**Task:** explain why both cases cannot be judged solely by the exception name. Which rule differs in the API's promise?
 
-### Bài tập C — Chọn abstraction cho client
+### Exercise C — Choose Abstractions for Clients
 
-Hệ thống có `Dashboard` chỉ dùng `Button`/`Checkbox`, `TrayService` chỉ dùng `NativeTrayIcon`, và `DesktopShell` luôn cần cả ba sản phẩm cùng nền tảng.
+A system has `Dashboard` using only `Button`/`Checkbox`, `TrayService` using only `NativeTrayIcon`, and `DesktopShell` always needing all three products for the same platform.
 
-**Yêu cầu:** gán cho từng client một trong các type `GUIFactory`, `TrayIconFactory` hoặc `DesktopGUIFactory`, rồi giải thích vì sao `DesktopShell` có thể hưởng lợi từ interface gộp.
+**Task:** assign each client one of `GUIFactory`, `TrayIconFactory`, or `DesktopGUIFactory`, and explain how `DesktopShell` benefits from the combined interface.
 
-### Bài tập D — Tránh test “xanh giả”
+### Exercise D — Avoid “False Green” Tests
 
-Một test chỉ kiểm tra:
+A test checks only:
 
 ~~~java
 assertDoesNotThrow(() -> factory.createTrayIcon().show());
 ~~~
 
-`WebFactory` trả một `NoOpTrayIcon` và test qua.
+`WebFactory` returns a `NoOpTrayIcon` and the test passes.
 
-**Yêu cầu:** test đã chứng minh được điều gì và chưa chứng minh được điều gì? Nếu yêu cầu là biểu tượng phải xuất hiện trên khay hệ thống, nên bổ sung lớp kiểm thử nào và nên cấp factory type gì cho client?
+**Task:** what has the test proven and what has it failed to prove? If the requirement is that an icon must appear in the system tray, what layer of tests should be added and what factory type should be supplied to the client?
 
-### Bài tập E — Khi không cần tách
+### Exercise E — When Not to Split
 
-Một nhóm muốn chuyển `createTextField()` khỏi `GUIFactory` chỉ vì implementation Windows chưa hoàn thành, mặc dù cả Windows, macOS, Web đều phải có text field.
+A team wants to remove `createTextField()` from `GUIFactory` merely because the Windows implementation is not finished yet, even though Windows, macOS, and Web must all have text fields.
 
-**Yêu cầu:** phân biệt “không có năng lực” với “chưa triển khai”. Giải thích vì sao giữ hợp đồng chung và hoàn tất `WindowsTextField` có thể phù hợp hơn.
+**Task:** distinguish “lacks capability” from “not yet implemented.” Explain why keeping the shared contract and completing `WindowsTextField` may be more appropriate.
 
-## 16. Checklist nhận diện và khắc phục
+## 16. Detection and Remediation Checklist
 
-- [ ] Xác định những phương thức factory có `return null`, `UnsupportedOperationException` hoặc sản phẩm no-op.
-- [ ] Đọc hợp đồng để biết kết quả có được phép vắng mặt và ngoại lệ có được công bố hay không.
-- [ ] Phân loại đúng “không áp dụng”, “chưa triển khai”, “không có dữ liệu” và “lỗi runtime”.
-- [ ] Có ma trận những loại sản phẩm mà từng họ **thực sự hỗ trợ**.
-- [ ] Interface chung chỉ cam kết những khả năng có ý nghĩa cho mọi concrete factory thực hiện nó.
-- [ ] Client chuyên biệt nhận đúng interface capability khi cần sản phẩm riêng.
-- [ ] Nếu cần nhiều loại sản phẩm **cùng họ**, có cách ghép factory nhất quán.
-- [ ] Không dùng `Optional`, no-op hoặc default throw chỉ để che việc định nghĩa sai hợp đồng.
-- [ ] Có test cho từng concrete factory theo đúng hợp đồng nó implement; test không “hợp thức hóa” lỗi thiếu năng lực.
-- [ ] Đã đánh giá thay đổi API, adapter, DI, tương thích plugin và lộ trình chuyển client.
-- [ ] Đã tính đến trường hợp ngoại lệ hoặc `null` thật sự hợp lệ theo hợp đồng đã công bố.
+- [ ] Identify factory methods containing `return null`, `UnsupportedOperationException`, or no-op products.
+- [ ] Read the contract to verify whether absent results are permitted and exceptions are published.
+- [ ] Accurately classify “not applicable,” “not yet implemented,” “missing data,” and “runtime error.”
+- [ ] Maintain a matrix of product types that each family **actually supports**.
+- [ ] Shared interfaces commit only to capabilities meaningful for every concrete factory implementing them.
+- [ ] Specialized clients accept the right capability interface when needing specific products.
+- [ ] When multiple product types **of the same family** are needed, ensure a consistent factory-wiring mechanism.
+- [ ] Do not use `Optional`, no-op, or default throws merely to cover up a misdefined contract.
+- [ ] Test every concrete factory against the contract it implements; tests must not “legitimize” missing-capability bugs.
+- [ ] Evaluate API changes, adapters, DI, plugin compatibility, and client migration paths.
+- [ ] Account for cases where exceptions or `null` are genuinely valid per the published contract.
 
-**Ghi nhớ:** Nếu một concrete factory **vĩnh viễn không thể tạo loại sản phẩm được Abstract Factory công bố**, việc trả `null` hay ném `UnsupportedOperationException` chỉ chuyển một sai lệch thiết kế thành lỗi runtime. Hãy sửa **lời hứa của interface**: giữ phần sản phẩm chung, tách capability dành cho những họ thực sự hỗ trợ và yêu cầu client nhận đúng loại factory. Khi một thao tác thật sự tùy chọn, hãy công bố và kiểm thử quy ước đó rõ ràng thay vì để client tự suy đoán.
+**Takeaway:** If a concrete factory **can permanently never create a product type advertised by the Abstract Factory**, returning `null` or throwing `UnsupportedOperationException` merely turns a design mismatch into a runtime bug. Fix **the interface's promise**: keep the common product set, extract capabilities for the families that truly support them, and require clients to accept the right factory type. When an operation is genuinely optional, publish and test that convention explicitly instead of leaving clients to guess.

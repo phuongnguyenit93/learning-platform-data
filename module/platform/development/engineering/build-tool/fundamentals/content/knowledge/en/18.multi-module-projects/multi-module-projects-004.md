@@ -1,15 +1,15 @@
-# Tách thư viện dùng chung khỏi ứng dụng sử dụng nó
+# Extracting a Shared Library from the Application That Uses It
 
-Khi một dự án Java phát triển, nhiều ứng dụng hoặc module thường cần cùng một chức năng: kiểu dữ liệu dùng chung, quy tắc kiểm tra đầu vào, xử lý ngày giờ, client gọi API, mã hóa dữ liệu hoặc các tiện ích nền tảng. Cách nhanh nhất ban đầu có thể là đặt code đó trong một ứng dụng rồi để ứng dụng khác tham chiếu trực tiếp. Nhưng khi số consumer tăng lên, cách tổ chức này khiến thư viện dùng chung bị gắn chặt với ứng dụng đầu tiên: thay đổi ở ứng dụng có thể buộc các module khác phải build lại, dependency graph dễ tạo vòng và trách nhiệm của từng module trở nên khó hiểu.
+As a Java project grows, multiple applications or modules often need the same functionality: shared data types, input validation rules, date/time handling, API clients, data encryption, or foundational utilities. The fastest initial approach may be to place that code in one application and let another application reference it directly. However, as the number of consumers grows, this setup tightly couples the shared library to the first application: changes in that application can force other modules to rebuild, the dependency graph can easily form cycles, and each module's responsibilities become hard to understand.
 
-Giải pháp là xác định phần nào thực sự là khả năng dùng chung, đưa nó vào một module thư viện độc lập và để các ứng dụng phụ thuộc vào thư viện đó theo một chiều. Thư viện sở hữu API ổn định và những dependency cần cho chức năng của chính nó; ứng dụng sử dụng API ấy và chịu trách nhiệm cho cấu hình, giao diện, triển khai hoặc quy trình riêng của ứng dụng. Cách tách này làm build graph dễ đọc, cho phép kiểm thử và phát hành thư viện độc lập, đồng thời giảm nguy cơ phụ thuộc vòng giữa các module.
+The solution is to identify what is genuinely a shared capability, move it into an independent library module, and have applications depend on that library in a single direction. The library owns a stable API and the dependencies needed for its own functionality; the application uses that API and remains responsible for its own configuration, UI, deployment, or application-specific workflows. This separation makes the build graph readable, enables independent testing and publishing of the library, and reduces the risk of circular dependencies between modules.
 
-## 1. Vì sao cần tách thư viện dùng chung?
+## 1. Why Extract a Shared Library?
 
-Giả sử một tổ chức có hai ứng dụng Java: `order-app` và `billing-app`. Cả hai đều cần chuẩn hóa mã tiền tệ, kiểm tra mã khách hàng và chuyển đổi một số kiểu dữ liệu. Ban đầu các class này được đặt trong `order-app`, sau đó `billing-app` muốn dùng lại nên tham chiếu trực tiếp output hoặc source của ứng dụng đó.
+Suppose an organization has two Java applications: `order-app` and `billing-app`. Both need to normalize currency codes, validate customer codes, and convert several data types. Initially, these classes were placed inside `order-app`, and later `billing-app` wanted to reuse them, so it referenced that application's output or source directly.
 
 ```text
-Thiết kế ban đầu dễ gây liên kết:
+Initial design prone to tight coupling:
 
 billing-app  --->  order-app
                       |
@@ -20,9 +20,9 @@ billing-app  --->  order-app
                       +-- OrderRepository
 ```
 
-`billing-app` chỉ cần một số quy tắc và kiểu dữ liệu, nhưng lại phụ thuộc vào toàn bộ module ứng dụng. Khi `order-app` thay đổi controller, cấu hình web hoặc repository, dependency của `billing-app` có thể bị ảnh hưởng dù chức năng dùng chung không thay đổi.
+`billing-app` only needs a few rules and data types, yet it depends on the entire application module. When `order-app` changes a controller, web configuration, or repository, `billing-app`'s dependencies can be affected even though the shared functionality did not change.
 
-Một cấu trúc hợp lý hơn:
+A cleaner structure:
 
 ```mermaid
 flowchart TD
@@ -30,60 +30,60 @@ flowchart TD
     S --> B["billing-app"]
 ```
 
-Thư viện dùng chung nằm ở một module độc lập. Cả hai ứng dụng phụ thuộc vào thư viện, còn thư viện không phụ thuộc vào ứng dụng nào. Thay đổi trong phần dùng chung được quản lý tại một nơi; ứng dụng vẫn có thể phát triển các phần riêng mà không kéo chúng vào classpath của nhau.
+The shared library lives in an independent module. Both applications depend on the library, while the library depends on neither application. Changes in the shared portion are managed in one place; applications can evolve their own parts without pulling them into each other's classpaths.
 
-### 1.1. Lợi ích ở cấp build
+### 1.1. Benefits at the Build Level
 
-- **Dependency graph một chiều:** ứng dụng là consumer, thư viện là producer; tránh quan hệ A phụ thuộc B rồi B lại phụ thuộc A.
-- **Build độc lập hơn:** có thể compile, test và đóng gói thư viện mà không cần build toàn bộ ứng dụng.
-- **Tái sử dụng có kiểm soát:** nhiều ứng dụng sử dụng cùng API mà không copy source hoặc phụ thuộc vào chi tiết nội bộ của nhau.
-- **Classpath nhỏ và rõ:** ứng dụng chỉ nhận những thư viện mà module dùng chung thực sự công bố.
-- **Quản lý version rõ ràng:** có thể phát hành thư viện theo version và kiểm soát thời điểm consumer nâng cấp.
-- **Kiểm thử tập trung:** quy tắc dùng chung được kiểm tra một lần ở module sở hữu chúng, sau đó được kiểm chứng thêm qua integration test của từng ứng dụng.
+- **Unidirectional dependency graph:** applications are consumers, and the library is the producer; avoids A depending on B while B also depends on A.
+- **More independent builds:** you can compile, test, and package the library without building the entire application.
+- **Controlled reuse:** multiple applications use the same API without copying source code or depending on each other's internal details.
+- **Small, clear classpath:** applications receive only the libraries that the shared module actually exposes.
+- **Clear version management:** you can release the library by version and control when consumers upgrade.
+- **Focused testing:** shared rules are verified once in the owning module, then verified further through each application's integration tests.
 
-### 1.2. Lợi ích ở cấp thiết kế
+### 1.2. Benefits at the Design Level
 
-Việc tách module buộc nhóm xác định API nào ổn định và trách nhiệm nào thuộc ứng dụng. Điều này giúp giảm sự phụ thuộc vào controller, database schema, framework configuration hoặc class nội bộ của một ứng dụng cụ thể.
+Splitting out a module forces the team to decide which API is stable and which responsibilities belong to the application. This reduces coupling to controllers, database schemas, framework configuration, or internal classes of a specific application.
 
-Tuy nhiên, không phải mọi class được sử dụng ở hai nơi đều cần trở thành thư viện riêng. Một module dùng chung cũng có chi phí: phải đặt tên, quản lý API, version, test, phát hành và tương thích. Chỉ tách khi có một ranh giới trách nhiệm đủ rõ và nhu cầu tái sử dụng thực tế.
+However, not every class used in two places needs to become a separate library. A shared module also carries costs: naming, API management, versioning, testing, publishing, and compatibility. Split only when there is a sufficiently clear responsibility boundary and a real reuse need.
 
-## 2. Xác định phần nào nên trở thành thư viện
+## 2. Identifying What Should Become a Library
 
-Trước khi tạo module mới, hãy phân loại code theo trách nhiệm. Một thư viện tốt đóng gói một khả năng có ý nghĩa, thay vì trở thành nơi chứa mọi class chưa biết đặt ở đâu.
+Before creating a new module, classify code by responsibility. A good library encapsulates a meaningful capability rather than becoming a dumping ground for every class that lacks a home.
 
-| Loại code | Có thể đưa vào thư viện dùng chung? | Lý do |
+| Code Type | Should it go into a shared library? | Reason |
 |---|---|---|
-| Kiểu dữ liệu/DTO được nhiều module trao đổi | Có, nếu hợp đồng thực sự chung | Các consumer cần cùng cấu trúc dữ liệu |
-| Value object và quy tắc nghiệp vụ ổn định | Có, nếu thuộc domain dùng chung | Quy tắc có một nơi sở hữu và kiểm thử |
-| Hàm tiện ích thuần, không phụ thuộc ứng dụng | Có | Dễ tái sử dụng và ít ràng buộc môi trường |
-| Client giao tiếp với một dịch vụ bên ngoài | Có thể | Nhiều ứng dụng cần cùng giao thức, retry hoặc serialization |
-| Adapter cho một database cụ thể của một ứng dụng | Thường không | Có thể thuộc infrastructure riêng của ứng dụng |
-| Controller, route và giao diện người dùng | Thường không | Gắn với cách ứng dụng tiếp xúc người dùng |
-| Cấu hình deployment hoặc secret | Không | Phụ thuộc môi trường và quyền truy cập của từng ứng dụng |
-| Class chỉ được dùng một lần | Chưa cần | Tách module có thể tạo thêm chi phí không cần thiết |
-| Class phụ thuộc trực tiếp vào một ứng dụng | Không nên đặt trong thư viện nền | Làm dependency direction bị đảo ngược |
+| Data types/DTOs exchanged across multiple modules | Yes, if the contract is truly shared | Consumers need the same data structure |
+| Value objects and stable business rules | Yes, if part of a shared domain | Rules have a single owner and test suite |
+| Pure utility functions with no application dependency | Yes | Easy to reuse with minimal environment coupling |
+| Client communicating with an external service | Possibly | Multiple applications need the same protocol, retry, or serialization |
+| Adapter for one specific application's database | Usually not | Likely belongs to that application's own infrastructure |
+| Controllers, routes, and user interface | Usually not | Tied to how an application interacts with users |
+| Deployment configuration or secrets | No | Depends on each application's environment and access rights |
+| Classes used in only one place | Not yet | Splitting a module may add unnecessary overhead |
+| Classes directly depending on an application | Should not be placed in a foundational library | Reverses dependency direction |
 
-### 2.1. Thư viện nên sở hữu một trách nhiệm có tên gọi
+### 2.1. A Library Should Own a Named Responsibility
 
-Tên như `shared`, `common` hoặc `utils` rất dễ bắt đầu, nhưng theo thời gian có thể biến thành module chứa đủ loại code không liên quan. Hãy ưu tiên tên thể hiện năng lực hoặc hợp đồng, ví dụ:
+Names like `shared`, `common`, or `utils` are easy to start with, but over time they can turn into modules holding all sorts of unrelated code. Prefer names that express a capability or contract, such as:
 
-- `customer-contracts`: DTO và API contract liên quan đến customer.
-- `money-domain`: value object và quy tắc tiền tệ.
-- `http-client`: client HTTP được nhiều ứng dụng sử dụng.
-- `logging-support`: cấu hình hoặc adapter logging dùng chung.
-- `validation-core`: các validator độc lập với giao diện ứng dụng.
+- `customer-contracts`: DTOs and API contracts related to customers.
+- `money-domain`: value objects and currency rules.
+- `http-client`: HTTP client used by multiple applications.
+- `logging-support`: shared logging configuration or adapters.
+- `validation-core`: validators independent of application interfaces.
 
-Tên module nên giúp người đọc hiểu vì sao một ứng dụng cần dependency đó. Nếu một module có nhiều nhóm chức năng không liên quan, cân nhắc tách thành các module nhỏ hơn khi ranh giới đã rõ.
+A module name should help readers understand why an application needs that dependency. If one module contains multiple unrelated feature groups, consider splitting it into smaller modules once boundaries become clear.
 
-### 2.2. Không biến thư viện thành bản sao của ứng dụng
+### 2.2. Do Not Turn the Library into a Copy of the Application
 
-Một thư viện dùng chung không nên kéo theo toàn bộ cấu hình runtime, controller, database migration hoặc bootstrap logic của ứng dụng gốc. Nếu consumer chỉ cần một class nhưng phải đưa hàng chục dependency framework vào classpath, có thể module đã chứa quá nhiều chi tiết triển khai.
+A shared library should not pull in all runtime configuration, controllers, database migrations, or bootstrap logic from the original application. If a consumer only needs one class yet ends up bringing dozens of framework dependencies onto its classpath, the module likely contains too many implementation details.
 
-Hãy tách phần API/logic cần chia sẻ khỏi phần tích hợp riêng. Ví dụ, `customer-contracts` có thể chứa `CustomerId` và `CustomerCreated`; `customer-service` chứa xử lý nghiệp vụ và database; `customer-web` chứa REST controller. Consumer cần hợp đồng không phải phụ thuộc vào cả web application.
+Separate the shared API/logic from application-specific integration. For example, `customer-contracts` can hold `CustomerId` and `CustomerCreated`; `customer-service` holds business processing and database logic; `customer-web` holds REST controllers. A consumer needing only the contract does not have to depend on the entire web application.
 
-## 3. Hướng phụ thuộc: thư viện là producer, ứng dụng là consumer
+## 3. Dependency Direction: Library as Producer, Application as Consumer
 
-Một quy tắc hữu ích cho build nhiều module là dependency nên đi theo hướng từ thành phần cụ thể sử dụng một khả năng đến thành phần cung cấp khả năng đó.
+A useful rule for multi-module builds is that dependencies should flow from the concrete component using a capability toward the component providing that capability.
 
 ```mermaid
 flowchart BT
@@ -92,11 +92,11 @@ flowchart BT
     B["billing-app"] --> L
 ```
 
-Trong sơ đồ, mũi tên biểu diễn consumer phụ thuộc producer. `order-app` và `billing-app` biết API của `shared-library`. Thư viện không cần biết ứng dụng nào đang sử dụng nó.
+In the diagram, arrows show consumers depending on the producer. `order-app` and `billing-app` know the API of `shared-library`. The library does not need to know which applications use it.
 
-### 3.1. Điều gì xảy ra nếu thư viện phụ thuộc ngược vào ứng dụng?
+### 3.1. What Happens If the Library Depends Back on the Application?
 
-Giả sử `shared-library` gọi một service trong `order-app`, còn `order-app` khai báo dependency đến `shared-library`:
+Suppose `shared-library` calls a service in `order-app`, while `order-app` declares a dependency on `shared-library`:
 
 ```mermaid
 flowchart LR
@@ -104,13 +104,13 @@ flowchart LR
     L --> A
 ```
 
-Quan hệ này tạo chu trình. Trong Gradle, task graph có thể không sắp xếp được các task compile/package liên quan. Trong Maven reactor, quan hệ module cũng có thể không thể sắp xếp theo dependency order. Ngay cả khi build tool có cách xử lý một số tình huống cụ thể, thiết kế vẫn cho thấy ranh giới module không ổn định.
+This relationship creates a cycle. In Gradle, the task graph may be unable to order the related compile/package tasks. In the Maven reactor, the module relationships may also be impossible to order by dependency order. Even when build tools have ways to handle certain edge cases, the design signals unstable module boundaries.
 
-Nếu thư viện cần gọi hành vi do ứng dụng cung cấp, hãy xem xét định nghĩa interface ở phía abstraction mà thư viện sở hữu hoặc ở một module contract độc lập. Ứng dụng triển khai interface đó và truyền implementation vào thư viện. Khi ấy dependency compile vẫn một chiều.
+If the library needs to invoke behavior provided by an application, consider defining an interface on the abstraction side owned by the library or in an independent contract module. The application implements that interface and passes the implementation into the library. Compile-time dependencies then remain unidirectional.
 
-### 3.2. Dependency Inversion ở mức module
+### 3.2. Dependency Inversion at the Module Level
 
-Dependency Inversion Principle khuyến khích phần cấp cao và cấp thấp cùng phụ thuộc vào abstraction thay vì phần cấp cao gọi trực tiếp implementation cụ thể. Trong build nhiều module, có thể áp dụng bằng cách đặt interface/hợp đồng tại một module ổn định:
+The Dependency Inversion Principle encourages high-level and low-level parts to both depend on abstractions rather than having high-level parts call concrete implementations directly. In a multi-module build, you can apply this by placing interfaces/contracts in a stable module:
 
 ```mermaid
 flowchart TD
@@ -120,15 +120,15 @@ flowchart TD
     A --> I
 ```
 
-`checkout-app` sử dụng abstraction từ `payment-contract`. `payment-adapter` triển khai abstraction và có thể phụ thuộc vào SDK hoặc hệ thống bên ngoài. Cả hai phụ thuộc vào contract, còn contract không phụ thuộc vào adapter hay ứng dụng.
+`checkout-app` uses abstractions from `payment-contract`. `payment-adapter` implements the abstractions and can depend on external SDKs or systems. Both depend on the contract, while the contract depends on neither the adapter nor the application.
 
-Trong một số kiến trúc, application module có thể chứa interface và adapter module phụ thuộc vào application API. Điều đó vẫn có thể tạo hướng dependency một chiều nếu module chứa interface không phụ thuộc adapter. Điều quan trọng là không để abstraction bị đặt trong module vốn cần implementation đó.
+In some architectures, an application module may hold the interface while an adapter module depends on the application API. That can still yield a unidirectional dependency if the module containing the interface does not depend on the adapter. The key is not placing the abstraction inside a module that itself requires that implementation.
 
-## 4. Cấu trúc Gradle multi-project build
+## 4. Gradle Multi-Project Build Structure
 
-Gradle multi-project build cho phép nhiều project/module cùng nằm trong một build và được điều phối bởi root project. Đây là lựa chọn thuận tiện khi các module cùng repository, cần build và test phối hợp.
+A Gradle multi-project build allows multiple projects/modules to live in the same build and be coordinated by a root project. This is convenient when modules share a repository and need coordinated builds and tests.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 shop-platform/
@@ -153,7 +153,7 @@ shop-platform/
         └── test/java/
 ```
 
-### 4.1. Khai báo project trong `settings.gradle`
+### 4.1. Declaring Projects in `settings.gradle`
 
 ```groovy
 rootProject.name = 'shop-platform'
@@ -163,9 +163,9 @@ include 'order-app'
 include 'billing-app'
 ```
 
-File settings xác định các project thuộc build. Mỗi thư mục có thể chứa build script riêng. Root project có thể quản lý plugin version, repository hoặc cấu hình dùng chung.
+The settings file defines which projects belong to the build. Each directory can have its own build script. The root project can manage plugin versions, repositories, or shared configuration.
 
-### 4.2. Cấu hình thư viện dùng chung
+### 4.2. Configuring the Shared Library
 
 `shared-library/build.gradle`:
 
@@ -192,9 +192,9 @@ tasks.test {
 }
 ```
 
-Thư viện dùng `java-library` khi cần phân biệt API công khai và implementation dependency. Nếu chỉ cần Java plugin cơ bản, `java` cũng có thể đủ; `java-library` bổ sung mô hình `api`/`implementation` hữu ích cho module thư viện.
+A library uses `java-library` when it needs to distinguish between public API and implementation dependencies. If only the basic Java plugin is needed, `java` may suffice; `java-library` adds the `api`/`implementation` model useful for library modules.
 
-Ví dụ class thuộc thư viện:
+Example class in the library:
 
 ```java
 package com.example.shop.money;
@@ -211,9 +211,9 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-`Money` là value object có ý nghĩa độc lập với controller, database hoặc framework của một ứng dụng. Các consumer có thể sử dụng nó mà không cần biết cách module tạo REST endpoint hay lưu dữ liệu.
+`Money` is a value object whose meaning is independent of any application's controllers, database, or framework. Consumers can use it without knowing how a module creates REST endpoints or persists data.
 
-### 4.3. Ứng dụng khai báo project dependency
+### 4.3. Applications Declaring Project Dependencies
 
 `order-app/build.gradle`:
 
@@ -247,27 +247,27 @@ application {
 }
 ```
 
-`project(':shared-library')` biểu diễn project dependency trong cùng Gradle build. Gradle biết module ứng dụng cần output của thư viện và tự tổ chức task graph để build thư viện trước khi compile hoặc package ứng dụng.
+`project(':shared-library')` represents a project dependency within the same Gradle build. Gradle knows the application modules require the library's outputs and automatically arranges the task graph to build the library before compiling or packaging the applications.
 
-### 4.4. Kiểm tra cấu trúc và build từng module
+### 4.4. Inspecting Structure and Building Individual Modules
 
-Từ build root:
+From the build root:
 
 ```bash
-# Liệt kê project trong build
+# List projects in the build
 ./gradlew projects
 
-# Build riêng thư viện
+# Build the library alone
 ./gradlew :shared-library:build
 
-# Build một ứng dụng và các prerequisite cần thiết
+# Build an application and its required prerequisites
 ./gradlew :order-app:build
 
-# Build cả hệ thống
+# Build the entire system
 ./gradlew build
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat projects
@@ -276,17 +276,17 @@ Trên Windows:
 .\gradlew.bat build
 ```
 
-Khi build `:order-app:build`, Gradle có thể thực hiện task cần thiết của `:shared-library`. Không cần chạy một lệnh copy JAR thủ công giữa hai module.
+When running `:order-app:build`, Gradle can execute the required tasks of `:shared-library`. There is no need to run a manual JAR copy command between the two modules.
 
-## 5. API và implementation dependency trong Gradle
+## 5. API and Implementation Dependencies in Gradle
 
-Với plugin `java-library`, Gradle phân biệt dependency được công bố qua API của thư viện và dependency chỉ cần nội bộ khi triển khai.
+With the `java-library` plugin, Gradle distinguishes dependencies exposed via the library's API from dependencies needed only internally for implementation.
 
 ### 5.1. `api`
 
-Dùng `api` khi kiểu hoặc API của dependency xuất hiện trong public API của thư viện và consumer cần dependency đó trên compile classpath để biên dịch mã sử dụng thư viện.
+Use `api` when types or APIs from the dependency appear in the library's public API and consumers need that dependency on their compile classpath to compile code using the library.
 
-Ví dụ:
+For example:
 
 ```groovy
 dependencies {
@@ -294,11 +294,11 @@ dependencies {
 }
 ```
 
-Nếu public method của `shared-library` nhận/trả về kiểu thuộc `money-types`, consumer có thể cần kiểu đó khi compile. Công bố dependency bằng `api` thể hiện rằng dependency này là một phần của API mà consumer nhìn thấy.
+If a public method of `shared-library` accepts or returns a type from `money-types`, consumers may need that type at compile time. Exposing the dependency via `api` expresses that it is part of the API visible to consumers.
 
 ### 5.2. `implementation`
 
-Dùng `implementation` khi dependency chỉ được thư viện dùng bên trong và không xuất hiện trong public API cần consumer biên dịch.
+Use `implementation` when the dependency is used only internally by the library and does not appear in the public API required for consumers to compile.
 
 ```groovy
 dependencies {
@@ -306,32 +306,32 @@ dependencies {
 }
 ```
 
-Nếu thư viện dùng `StringEscapeUtils` nội bộ nhưng không để kiểu của Commons Text xuất hiện trong public signature, consumer không cần dependency này trên compile classpath chỉ để biên dịch với API thư viện. Dependency vẫn có thể cần trên runtime classpath khi chạy code của thư viện.
+If the library uses `StringEscapeUtils` internally without exposing Commons Text types in public signatures, consumers do not need this dependency on their compile classpath merely to compile against the library's API. The dependency may still be needed on the runtime classpath when running the library's code.
 
-### 5.3. Vì sao không nên dùng `api` cho mọi dependency?
+### 5.3. Why Not Use `api` for Every Dependency?
 
-Khai báo `api` quá rộng làm dependency graph của consumer phình ra và khiến implementation detail trở thành một phần của hợp đồng công khai. Consumer có thể bị ảnh hưởng khi thư viện đổi một dependency nội bộ, dù public API không thay đổi.
+Declaring `api` too broadly bloats the consumer's dependency graph and turns implementation details into part of the public contract. Consumers can be impacted when the library swaps an internal dependency even if the public API has not changed.
 
-Ưu tiên `implementation`; chỉ công bố `api` khi consumer thực sự cần dependency đó để sử dụng public API. Điều này giúp giảm compile classpath, giảm liên kết và làm cho thay đổi nội bộ ít ảnh hưởng tới consumer.
+Prefer `implementation`; expose `api` only when consumers truly need that dependency to use the public API. This shrinks the compile classpath, reduces coupling, and keeps internal changes from affecting consumers unnecessarily.
 
-### 5.4. Các configuration khác
+### 5.4. Other Configurations
 
-| Configuration | Mục đích phổ biến |
+| Configuration | Common Purpose |
 |---|---|
-| `api` | Dependency xuất hiện trong public API của thư viện |
-| `implementation` | Dependency nội bộ cần cho compile/runtime của module |
-| `compileOnly` | Cần khi compile nhưng không được cung cấp tự động ở runtime |
-| `runtimeOnly` | Chỉ cần khi chạy, ví dụ JDBC driver |
-| `testImplementation` | Dependency chỉ dùng để biên dịch và chạy test |
-| `annotationProcessor` | Annotation processor chạy khi compile |
+| `api` | Dependency appearing in the library's public API |
+| `implementation` | Internal dependency needed for the module's compile/runtime |
+| `compileOnly` | Needed at compile time but not automatically provided at runtime |
+| `runtimeOnly` | Needed only at runtime, e.g., a JDBC driver |
+| `testImplementation` | Dependency used only to compile and run tests |
+| `annotationProcessor` | Annotation processor run during compilation |
 
-Chọn configuration đúng giúp consumer chỉ nhận dependency cần thiết. Đừng khai báo JUnit bằng `implementation` trong thư viện nếu JUnit chỉ dùng để viết test của chính thư viện.
+Choosing the right configuration ensures consumers receive only the dependencies they need. Do not declare JUnit with `implementation` in a library if JUnit is only used for writing the library's own tests.
 
-## 6. Cấu trúc Maven multi-module
+## 6. Maven Multi-Module Structure
 
-Maven dùng POM aggregator để nhóm nhiều module trong một reactor build. Một module có thể được build riêng hoặc cùng các module khác theo cấu hình aggregator và quan hệ dependency.
+Maven uses an aggregator POM to group multiple modules in a reactor build. A module can be built individually or alongside other modules depending on aggregator configuration and dependency relationships.
 
-Ví dụ:
+Example:
 
 ```text
 shop-platform/
@@ -344,7 +344,7 @@ shop-platform/
     └── pom.xml
 ```
 
-### 6.1. POM aggregator
+### 6.1. Aggregator POM
 
 `shop-platform/pom.xml`:
 
@@ -368,9 +368,9 @@ shop-platform/
 </project>
 ```
 
-`packaging` là `pom` vì module này đóng vai trò aggregator/parent. Nó liệt kê các module con; việc liệt kê module không tự động có nghĩa mỗi module phụ thuộc vào tất cả module còn lại.
+`packaging` is `pom` because this module acts as an aggregator/parent. It lists child modules; listing modules does not automatically mean every module depends on all other modules.
 
-### 6.2. POM của thư viện
+### 6.2. Library POM
 
 `shared-library/pom.xml`:
 
@@ -393,11 +393,11 @@ shop-platform/
 </project>
 ```
 
-Module thư viện tạo JAR với tọa độ `com.example.shop:shared-library:1.0.0`. Parent POM quản lý cấu hình chung; nó không đồng nghĩa với dependency runtime/compile của ứng dụng.
+The library module builds a JAR with coordinates `com.example.shop:shared-library:1.0.0`. The parent POM manages shared configuration; it is not synonymous with an application's runtime/compile dependency.
 
-### 6.3. Ứng dụng khai báo dependency vào thư viện
+### 6.3. Applications Declaring a Dependency on the Library
 
-Trong `order-app/pom.xml`:
+In `order-app/pom.xml`:
 
 ```xml
 <dependencies>
@@ -409,36 +409,36 @@ Trong `order-app/pom.xml`:
 </dependencies>
 ```
 
-`billing-app/pom.xml` khai báo dependency tương tự. Maven reactor nhận ra dependency giữa các module trong cùng reactor và sắp xếp thứ tự build để thư viện được xử lý trước consumer.
+`billing-app/pom.xml` declares a similar dependency. The Maven reactor recognizes dependencies between modules in the same reactor and orders the build so the library is processed before its consumers.
 
-### 6.4. Chạy build
+### 6.4. Running the Build
 
-Từ thư mục aggregator:
+From the aggregator directory:
 
 ```bash
-# Build toàn bộ reactor
+# Build the entire reactor
 ./mvnw clean verify
 
-# Build một module và các dependency trong reactor
+# Build one module and its dependencies in the reactor
 ./mvnw -pl order-app -am verify
 
-# Build riêng thư viện
+# Build only the library
 ./mvnw -pl shared-library verify
 ```
 
-`-pl` chọn project/module trong reactor; `-am` (also make) yêu cầu Maven build thêm các project mà module được chọn phụ thuộc. Khi chạy module con mà không có aggregator hoặc dependency đã được cài/publish, Maven có thể cần artifact tương ứng trong repository.
+`-pl` selects projects/modules in the reactor; `-am` (also make) instructs Maven to also build the projects that the selected module depends on. When running a child module without the aggregator or without having installed/published the dependency, Maven may require the corresponding artifact in a repository.
 
-### 6.5. Parent POM và dependency là hai quan hệ khác nhau
+### 6.5. Parent POM and Dependency Are Two Different Relationships
 
-Parent POM cung cấp cấu hình kế thừa như properties, plugin management và dependency management. Dependency khai báo trong `<dependencies>` thể hiện module cần thư viện đó để compile/runtime/test theo scope.
+A parent POM provides inherited configuration such as properties, plugin management, and dependency management. A dependency declared in `<dependencies>` states that the module needs that library for compile/runtime/test according to its scope.
 
-Một module có thể kế thừa cùng parent với module khác nhưng không phụ thuộc vào module đó. Ngược lại, module có thể dùng một artifact mà không kế thừa parent của artifact đó. Đừng dùng quan hệ parent chỉ để biểu diễn quan hệ sử dụng thư viện.
+A module can inherit from the same parent as another module without depending on that module. Conversely, a module can use an artifact without inheriting from that artifact's parent. Do not use a parent relationship solely to express library usage.
 
-## 7. API contract và implementation: tách đúng phần chia sẻ
+## 7. API Contract and Implementation: Extracting the Right Shared Part
 
-Khi nhiều ứng dụng cần trao đổi dữ liệu hoặc gọi cùng một khả năng, hãy quyết định phần nào là hợp đồng và phần nào là implementation.
+When multiple applications need to exchange data or invoke the same capability, decide which part is the contract and which part is the implementation.
 
-Ví dụ:
+For example:
 
 ```text
 shop-platform/
@@ -449,31 +449,31 @@ shop-platform/
 └── billing-app/
 ```
 
-Một cách tổ chức có thể là:
+One possible organization is:
 
-- `customer-contracts`: DTO, event schema, interface hoặc kiểu dữ liệu trao đổi.
-- `customer-domain`: logic và value object thuộc domain customer.
-- `customer-persistence`: adapter lưu trữ, phụ thuộc vào database framework/driver.
-- `order-app`: use case và giao diện của ứng dụng order.
-- `billing-app`: use case và giao diện của ứng dụng billing.
+- `customer-contracts`: DTOs, event schemas, interfaces, or exchanged data types.
+- `customer-domain`: logic and value objects belonging to the customer domain.
+- `customer-persistence`: storage adapter, depending on database frameworks/drivers.
+- `order-app`: use cases and interfaces for the order application.
+- `billing-app`: use cases and interfaces for the billing application.
 
-Không phải dự án nào cũng cần năm module như vậy. Chỉ tách khi trách nhiệm và vòng đời của các phần khác nhau đủ rõ. Nếu `customer-contracts` chỉ chứa một DTO và không có nhu cầu tái sử dụng độc lập, việc tạo module riêng có thể chưa cần thiết.
+Not every project needs five modules like this. Split only when responsibilities and lifecycles of the parts differ clearly enough. If `customer-contracts` contains only one DTO and has no need for independent reuse, creating a separate module may not yet be necessary.
 
-### 7.1. Hợp đồng không nên chứa implementation detail
+### 7.1. Contracts Should Not Contain Implementation Details
 
-Một contract module thường nên tránh phụ thuộc vào web framework, ORM hoặc SDK cụ thể nếu consumer không cần chúng. DTO có thể dùng kiểu Java chuẩn; interface có thể mô tả hành vi mà adapter triển khai. Điều này giúp consumer không bị buộc phải mang toàn bộ implementation framework vào compile classpath.
+A contract module should generally avoid depending on web frameworks, ORMs, or specific SDKs if consumers do not need them. DTOs can use standard Java types; interfaces can describe behaviors that adapters implement. This keeps consumers from being forced to pull an entire implementation framework onto their compile classpath.
 
-### 7.2. Không chia sẻ entity database một cách mặc định
+### 7.2. Do Not Share Database Entities by Default
 
-Database entity thường phản ánh schema và mapping của một ứng dụng. Nếu hai ứng dụng dùng chung entity chỉ để trao đổi dữ liệu, thay đổi schema có thể gây ảnh hưởng dây chuyền. Cân nhắc tạo DTO/contract ổn định cho giao tiếp và giữ entity ở module sở hữu persistence.
+Database entities usually reflect a single application's schema and mappings. If two applications share an entity just to exchange data, schema changes can cause cascading effects. Consider creating stable DTOs/contracts for communication and keeping entities in the module that owns persistence.
 
-Chỉ chia sẻ entity khi các module thực sự thuộc cùng một bounded context và cùng chấp nhận vòng đời thay đổi schema. Nếu hai ứng dụng có quyền sở hữu dữ liệu riêng, contract tách biệt thường giúp giảm coupling.
+Share entities only when modules genuinely belong to the same bounded context and accept the same schema change lifecycle. If two applications have separate data ownership, separate contracts generally reduce coupling.
 
-### 7.3. Tránh phụ thuộc framework không cần thiết
+### 7.3. Avoid Unnecessary Framework Dependencies
 
-Nếu một thư viện chỉ chứa value object hoặc thuật toán thuần, không nên thêm Spring Boot starter, servlet API hoặc ORM chỉ vì ứng dụng đầu tiên đang dùng chúng. Dependency framework làm thư viện nặng hơn và hạn chế nơi có thể sử dụng.
+If a library only contains value objects or pure algorithms, do not add a Spring Boot starter, Servlet API, or ORM just because the first application uses them. Framework dependencies make the library heavier and restrict where it can be used.
 
-Nếu thư viện thực sự cần framework integration, có thể tách core và adapter:
+If the library genuinely needs framework integration, you can separate core and adapter:
 
 ```mermaid
 flowchart TD
@@ -482,94 +482,94 @@ flowchart TD
     S --> A
 ```
 
-Consumer chỉ cần core có thể không phải kéo Spring adapter. Ứng dụng dùng Spring có thể thêm adapter riêng.
+Consumers that only need the core do not have to pull in the Spring adapter. Applications using Spring can add the adapter separately.
 
-## 8. Kiểm soát API công khai của thư viện
+## 8. Controlling the Library's Public API
 
-Một khi module được nhiều ứng dụng sử dụng, public API trở thành hợp đồng giữa producer và consumer. Thay đổi API có thể ảnh hưởng nhiều repository hoặc pipeline.
+Once a module is used by multiple applications, its public API becomes a contract between producer and consumers. API changes can impact multiple repositories or pipelines.
 
-### 8.1. Giữ public API nhỏ
+### 8.1. Keep the Public API Small
 
-Chỉ public những class, method và type consumer cần. Những helper nội bộ nên để package-private hoặc nằm trong package không được công bố. API nhỏ giúp thư viện dễ bảo trì và giảm phạm vi tương thích phải giữ.
+Make public only the classes, methods, and types that consumers need. Internal helpers should be package-private or placed in non-exported packages. A small API makes the library easier to maintain and reduces the compatibility surface that must be preserved.
 
-### 8.2. Ưu tiên kiểu dữ liệu ổn định
+### 8.2. Prefer Stable Data Types
 
-Public API nên tránh để lộ implementation class hoặc framework detail không cần thiết. Ví dụ, trả về `List<Customer>` thường linh hoạt hơn trả về một collection implementation cụ thể. Interface và immutable value object có thể giúp consumer ít phụ thuộc vào cách thư viện triển khai bên trong.
+The public API should avoid exposing implementation classes or unnecessary framework details. For instance, returning `List<Customer>` is usually more flexible than returning a specific collection implementation. Interfaces and immutable value objects help consumers rely less on how the library is implemented internally.
 
-### 8.3. Thay đổi tương thích
+### 8.3. Compatible Changes
 
-Các thay đổi sau thường có nguy cơ phá vỡ consumer:
+The following changes commonly risk breaking consumers:
 
-- Xóa hoặc đổi tên public class/method.
-- Đổi kiểu tham số hoặc kiểu trả về.
-- Giảm visibility của API.
-- Thay đổi semantics hoặc exception contract.
-- Đổi dependency public sang version không tương thích.
-- Thay đổi serialization format hoặc schema của DTO/event.
+- Removing or renaming a public class/method.
+- Changing parameter types or return types.
+- Reducing the visibility of an API.
+- Changing semantics or exception contracts.
+- Upgrading a public dependency to an incompatible version.
+- Changing serialization formats or DTO/event schemas.
 
-Khi cần thay đổi lớn, cân nhắc deprecate API cũ trước, cung cấp đường chuyển đổi hoặc phát hành major version mới theo chính sách versioning.
+When major changes are needed, consider deprecating the old API first, providing a migration path, or releasing a new major version according to versioning policy.
 
 ### 8.4. Semantic Versioning
 
-Nếu thư viện được phát hành độc lập, Semantic Versioning là một quy ước hữu ích:
+If the library is released independently, Semantic Versioning is a useful convention:
 
-- **MAJOR:** thay đổi không tương thích.
-- **MINOR:** thêm chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích ngược.
+- **MAJOR:** incompatible changes.
+- **MINOR:** backward-compatible feature additions.
+- **PATCH:** backward-compatible bug fixes.
 
-SemVer chỉ có ý nghĩa khi nhóm định nghĩa rõ public API và tuân thủ quy tắc. Thay đổi hành vi hoặc dependency public có thể phá vỡ consumer dù chữ ký Java không đổi.
+SemVer is only meaningful when the team clearly defines the public API and adheres to the rules. Changing behavior or public dependencies can break consumers even if Java method signatures remain unchanged.
 
-## 9. Kiểm thử thư viện và kiểm thử tích hợp với ứng dụng
+## 9. Library Testing and Application Integration Testing
 
-Tách module giúp kiểm thử riêng, nhưng không loại bỏ nhu cầu kiểm thử khi thư viện được sử dụng trong ứng dụng.
+Splitting out a module enables isolated testing, but it does not eliminate the need to test how the library is used inside applications.
 
-### 9.1. Unit test trong thư viện
+### 9.1. Unit Tests in the Library
 
-Thư viện nên kiểm tra quy tắc và hành vi thuộc trách nhiệm của nó. Ví dụ, `Money` cần test:
+The library should test the rules and behaviors it owns. For example, `Money` needs tests for:
 
-- Không chấp nhận amount/currency null nếu hợp đồng không cho phép.
-- So sánh hoặc tính toán tiền tệ theo quy tắc đã định nghĩa.
-- Xử lý rounding/scale đúng nếu thư viện sở hữu logic đó.
-- Không phụ thuộc vào locale/timezone của máy.
+- Rejecting null amount/currency if the contract disallows them.
+- Comparing or computing currency amounts according to defined rules.
+- Handling rounding/scale properly if the library owns that logic.
+- Not depending on machine locale/timezone.
 
-Test của thư viện chạy trong module thư viện, không cần khởi động toàn bộ ứng dụng.
+Library tests run inside the library module without booting the entire application.
 
-### 9.2. Consumer test
+### 9.2. Consumer Tests
 
-Ứng dụng cần test cách nó sử dụng thư viện: mapping dữ liệu, gọi API, xử lý lỗi hoặc tích hợp với framework. Những test này xác nhận contract và implementation phối hợp đúng trong ngữ cảnh thực tế.
+Applications need to test how they use the library: data mapping, API calls, error handling, or framework integration. These tests verify that the contract and implementation work together properly in a real context.
 
-### 9.3. Contract test khi có nhiều consumer
+### 9.3. Contract Tests When There Are Multiple Consumers
 
-Nếu nhiều ứng dụng phụ thuộc vào cùng một API hoặc schema, contract test có thể xác nhận producer vẫn đáp ứng yêu cầu của consumer. Khi thư viện thay đổi, pipeline có thể chạy các consumer test liên quan hoặc kiểm tra compatibility trước khi publish version mới.
+If multiple applications depend on the same API or schema, contract tests can verify that the producer still satisfies consumer expectations. When the library changes, the pipeline can run relevant consumer tests or compatibility checks before publishing a new version.
 
-### 9.4. Không để test dependency rò sang consumer
+### 9.4. Do Not Leak Test Dependencies to Consumers
 
-Trong Gradle, JUnit của thư viện nên ở `testImplementation`; trong Maven, dùng scope `test`. Consumer không cần nhận test framework của thư viện chỉ vì nó phụ thuộc vào JAR runtime.
+In Gradle, the library's JUnit dependency should be in `testImplementation`; in Maven, use scope `test`. Consumers do not need to receive the library's test framework simply because they depend on its runtime JAR.
 
-## 10. Versioning và phát hành thư viện dùng chung
+## 10. Versioning and Publishing Shared Libraries
 
-Trong một Gradle multi-project build, project dependency giúp module dùng output trực tiếp trong cùng build. Khi thư viện được sử dụng bởi nhiều repository hoặc phát hành độc lập, cần publish artifact lên repository để consumer resolve theo tọa độ/version.
+In a Gradle multi-project build, project dependencies allow modules to consume outputs directly within the same build. When a library is used by multiple repositories or released independently, its artifact needs to be published to a repository so consumers can resolve it by coordinates/version.
 
-### 10.1. Khi nào dùng project dependency?
+### 10.1. When to Use a Project Dependency?
 
-Dùng project dependency khi:
+Use a project dependency when:
 
-- Các module cùng thuộc một build và thường được thay đổi đồng bộ.
-- Cần build/test toàn hệ thống trong một task graph.
-- Muốn Gradle tự sắp xếp prerequisite giữa module.
-- Version của thư viện và consumer được quản lý cùng nhau.
+- Modules belong to the same build and usually change together.
+- You need to build/test the entire system within one task graph.
+- You want Gradle to automatically order prerequisites across modules.
+- Versions of the library and consumers are managed together.
 
-### 10.2. Khi nào dùng published dependency?
+### 10.2. When to Use a Published Dependency?
 
-Dùng artifact đã publish khi:
+Use a published artifact when:
 
-- Consumer nằm ở repository khác.
-- Thư viện có vòng đời phát hành riêng.
-- Nhiều nhóm cần chọn version độc lập.
-- Muốn tái sử dụng artifact đã build/test thay vì source project.
-- Cần lưu lịch sử release và kiểm soát compatibility.
+- Consumers live in other repositories.
+- The library has its own release lifecycle.
+- Different teams need to choose versions independently.
+- You want to reuse pre-built/tested artifacts rather than source projects.
+- You need release history and compatibility control.
 
-Ví dụ dependency được publish:
+Example published dependency:
 
 ```groovy
 dependencies {
@@ -587,9 +587,9 @@ Maven:
 </dependency>
 ```
 
-### 10.3. Publish từ Gradle
+### 10.3. Publishing from Gradle
 
-Gradle Maven Publish plugin có thể publish JAR và metadata:
+The Gradle Maven Publish plugin can publish JARs and metadata:
 
 ```groovy
 plugins {
@@ -615,60 +615,60 @@ publishing {
 }
 ```
 
-Ví dụ dùng thư mục `build/repo` để minh họa repository đích cục bộ; repository production thường là URL nội bộ và cần credentials được cung cấp an toàn. Không ghi token/password vào build script được commit.
+This example uses `build/repo` to illustrate a local target repository; production repositories are typically internal URLs and require securely supplied credentials. Do not put tokens/passwords into committed build scripts.
 
-### 10.4. Publish từ Maven
+### 10.4. Publishing from Maven
 
-Maven có thể cài artifact vào local repository bằng:
+Maven can install artifacts into the local repository with:
 
 ```bash
 ./mvnw install
 ```
 
-Và publish lên remote repository đã cấu hình bằng:
+And publish to a configured remote repository with:
 
 ```bash
 ./mvnw deploy
 ```
 
-`install` chỉ làm artifact sẵn có trong local Maven repository trên máy hiện tại. `deploy` đưa artifact lên remote repository theo cấu hình distribution management và credentials. Đây là hai hành động khác nhau.
+`install` only makes the artifact available in the local Maven repository on the current machine. `deploy` pushes the artifact to the remote repository according to distribution management and credentials configuration. These are two different actions.
 
-### 10.5. Consumer nên nâng version có chủ đích
+### 10.5. Consumers Should Upgrade Versions Deliberately
 
-Không nên để mọi ứng dụng tự động dùng version mới nhất của thư viện trong production. Consumer nên khai báo version rõ hoặc dùng BOM/platform/central dependency management. Khi nâng version, cần xem release notes, compatibility, dependency graph và chạy test của consumer.
+Do not let every application automatically pull the latest version of a library in production. Consumers should declare explicit versions or use a BOM/platform/central dependency management. When upgrading versions, review release notes, compatibility, and the dependency graph, and run consumer tests.
 
-## 11. Tránh dependency bắc cầu không cần thiết
+## 11. Avoiding Unnecessary Transitive Dependencies
 
-Thư viện dùng chung có thể làm consumer nhận thêm dependency bắc cầu. Một dependency nội bộ không nên trở thành public chỉ vì build script khai báo sai configuration hoặc scope.
+A shared library can cause consumers to receive extra transitive dependencies. An internal dependency should not become public simply because the build script declared the wrong configuration or scope.
 
-### 11.1. Gradle: API hay implementation
+### 11.1. Gradle: API vs. Implementation
 
-Nếu public signature của thư viện dùng kiểu từ dependency khác, dùng `api` khi consumer cần type đó trên compile classpath. Nếu dependency chỉ dùng bên trong, dùng `implementation`. Kiểm tra bằng:
+If the library's public signatures use types from another dependency, use `api` when consumers need those types on their compile classpath. If the dependency is used only internally, use `implementation`. Inspect using:
 
 ```bash
 ./gradlew :order-app:dependencies --configuration compileClasspath
 ./gradlew :order-app:dependencies --configuration runtimeClasspath
 ```
 
-So sánh compile và runtime classpath để biết dependency nào được consumer nhìn thấy ở từng giai đoạn.
+Compare compile and runtime classpaths to see which dependencies are visible to the consumer at each stage.
 
-### 11.2. Maven: scope và dependency management
+### 11.2. Maven: Scope and Dependency Management
 
-Maven scope như `compile`, `provided`, `runtime` và `test` quyết định dependency xuất hiện trong classpath và được truyền tiếp ra sao. Dependency management quản lý version/scope mặc định nhưng không tự thêm artifact vào graph.
+Maven scopes such as `compile`, `provided`, `runtime`, and `test` determine where dependencies appear on classpaths and how they propagate transitively. Dependency management governs default versions/scopes without adding artifacts to the graph on its own.
 
-Kiểm tra:
+Inspect with:
 
 ```bash
 ./mvnw -pl order-app dependency:tree
 ```
 
-Nếu consumer nhận một thư viện không cần thiết, lần theo nhánh kéo nó vào rồi sửa scope hoặc thiết kế module ở nơi sở hữu dependency. Không thêm exclusion ở consumer chỉ để che một dependency leak có thể sửa tại producer.
+If a consumer receives an unnecessary library, trace the branch pulling it in and fix the scope or module design where the dependency is owned. Do not add exclusions in the consumer merely to mask a dependency leak that can be fixed at the producer.
 
-### 11.3. Tránh phụ thuộc vào implementation của consumer
+### 11.3. Avoid Depending on Consumer Implementations
 
-Nếu thư viện dùng chung cần gọi một service do ứng dụng cung cấp, khai báo interface hoặc callback phù hợp và để ứng dụng truyền implementation. Đừng thêm dependency từ thư viện về application chỉ để truy cập class đó.
+If the shared library needs to invoke a service provided by the application, declare an appropriate interface or callback and let the application pass in the implementation. Do not add a dependency from the library back to the application just to access that class.
 
-Ví dụ contract:
+Example contract:
 
 ```java
 package com.example.shop.contract;
@@ -678,7 +678,7 @@ public interface CustomerLookup {
 }
 ```
 
-Ứng dụng có thể triển khai:
+The application can implement it:
 
 ```java
 package com.example.shop.order;
@@ -689,105 +689,105 @@ import com.example.shop.contract.CustomerSummary;
 public class OrderCustomerLookup implements CustomerLookup {
     @Override
     public CustomerSummary findById(String customerId) {
-        // Tìm customer qua service/repository thuộc order application.
+        // Look up the customer via a service/repository in the order application.
         return null;
     }
 }
 ```
 
-Ví dụ chỉ minh họa hướng phụ thuộc; implementation thật cần trả kết quả hoặc xử lý trường hợp không tìm thấy theo contract. Module chứa interface không cần biết `OrderCustomerLookup` tồn tại.
+This example only illustrates dependency direction; a real implementation must return results or handle not-found cases according to the contract. The module containing the interface does not need to know `OrderCustomerLookup` exists.
 
-## 12. Khi thư viện dùng chung trở thành điểm nghẽn
+## 12. When a Shared Library Becomes a Bottleneck
 
-Một module dùng chung quá lớn có thể trở thành “god module”: mọi ứng dụng phụ thuộc vào nó, mọi thay đổi đều tác động nhiều consumer và release thường xuyên gây rủi ro.
+An overly large shared module can become a "god module": every application depends on it, every change affects numerous consumers, and frequent releases carry high risk.
 
-Các dấu hiệu:
+Warning signs:
 
-- Module chứa nhiều chức năng không liên quan.
-- Một thay đổi nhỏ buộc tất cả ứng dụng nâng version.
-- Dependency graph có nhiều framework và driver mà consumer không cần.
-- Public API thay đổi thường xuyên.
-- Các ứng dụng dùng những phần hoàn toàn khác nhau nhưng phải nhận cùng một artifact lớn.
-- Không rõ team nào sở hữu module hoặc ai phê duyệt thay đổi.
+- The module contains many unrelated features.
+- A small change forces all applications to bump versions.
+- The dependency graph includes many frameworks and drivers that consumers do not need.
+- The public API changes frequently.
+- Applications use completely different parts yet must receive the same large artifact.
+- It is unclear which team owns the module or who approves changes.
 
-Hướng xử lý:
+How to address it:
 
-1. Tách theo trách nhiệm và bounded context, không tách theo từng class.
-2. Tạo module contract nhỏ nếu nhiều consumer chỉ cần API/data type.
-3. Đẩy adapter/framework integration ra module riêng.
-4. Giảm public API và chuyển helper nội bộ thành package-private.
-5. Quản lý version và compatibility theo nhóm consumer.
-6. Xác định owner, release policy và quy trình deprecation.
+1. Split by responsibility and bounded context, not class by class.
+2. Create small contract modules when multiple consumers only need APIs/data types.
+3. Push adapters/framework integrations into separate modules.
+4. Shrink the public API and make internal helpers package-private.
+5. Manage versioning and compatibility by consumer group.
+6. Define owners, release policies, and deprecation workflows.
 
-Không nên tách module quá vụn. Mỗi module thêm vào build tạo thêm cấu hình, test, dependency resolution và chi phí bảo trì. Hãy tìm ranh giới ổn định có ý nghĩa thay vì biến mỗi package thành một project riêng.
+Do not split modules too granularly. Every module added to the build adds configuration, tests, dependency resolution, and maintenance overhead. Seek meaningful, stable boundaries rather than turning every package into its own project.
 
-## 13. Những lựa chọn kiến trúc liên quan
+## 13. Related Architectural Choices
 
-### 13.1. Shared library hay service dùng chung?
+### 13.1. Shared Library or Shared Service?
 
-Một thư viện Java được nhúng vào ứng dụng qua classpath. Mỗi ứng dụng có bản copy dependency trong artifact/runtime của mình. Nếu cần chia sẻ trạng thái hoặc một quy trình chạy tập trung qua mạng, có thể cần một service độc lập thay vì thư viện.
+A Java library is embedded into the application via the classpath. Each application has a copy of the dependency in its artifact/runtime. If you need to share state or a centralized process over the network, an independent service may be needed instead of a library.
 
 | Shared library | Shared service |
 |---|---|
-| Chạy trong process của consumer | Chạy độc lập qua network/process riêng |
-| Consumer nâng version để nhận thay đổi | Consumer gọi endpoint/protocol ổn định |
-| Không có network latency cho lời gọi nội bộ | Có latency, timeout, retry và lỗi mạng |
-| Có thể tạo coupling ở compile/runtime dependency | Coupling chuyển sang API/protocol và vận hành |
-| Phù hợp logic/contract có thể nhúng | Phù hợp khả năng cần tập trung hoặc chia sẻ trạng thái |
+| Runs inside the consumer's process | Runs independently over a network/separate process |
+| Consumers upgrade version to receive changes | Consumers call a stable endpoint/protocol |
+| No network latency for internal calls | Has latency, timeouts, retries, and network failures |
+| Can create compile/runtime dependency coupling | Coupling shifts to API/protocol and operations |
+| Suits embeddable logic/contracts | Suits capabilities requiring centralization or shared state |
 
-Không nên tạo một service chỉ để tránh dependency module, cũng không nên nhúng một thư viện nếu yêu cầu thực tế cần một điểm xử lý tập trung.
+Do not create a service just to avoid a module dependency, and do not embed a library if actual requirements demand a centralized processing point.
 
-### 13.2. Monorepo hay repository riêng?
+### 13.2. Monorepo or Separate Repository?
 
-Thư viện có thể nằm trong cùng monorepo với ứng dụng hoặc được phát hành từ repository riêng. Monorepo thuận tiện cho thay đổi đồng bộ và project dependency. Repository riêng tạo ranh giới release rõ hơn nhưng cần publish, versioning và quy trình cập nhật consumer.
+A library can live in the same monorepo as applications or be published from a separate repository. A monorepo is convenient for synchronized changes and project dependencies. Separate repositories establish clearer release boundaries but require publishing, versioning, and consumer update workflows.
 
-Có thể bắt đầu bằng multi-project build khi nhóm cần phát triển cùng nhau, sau đó chuyển sang artifact publish khi thư viện có consumer và vòng đời độc lập. Không cần tách repository chỉ vì đã tách module.
+You can start with a multi-project build when teams need to develop together, then move to published artifacts when the library gains independent consumers and lifecycles. You do not need to split repositories simply because you split modules.
 
-### 13.3. Module Java (JPMS) và build module
+### 13.3. Java Modules (JPMS) and Build Modules
 
-Gradle/Maven project module là đơn vị build. Java Platform Module System (JPMS) với `module-info.java` là cơ chế module ở mức ngôn ngữ/runtime. Hai khái niệm liên quan nhưng không đồng nhất.
+A Gradle/Maven project module is a build unit. The Java Platform Module System (JPMS) with `module-info.java` is a language/runtime-level module mechanism. The two concepts are related but not identical.
 
-Một Gradle subproject có thể không khai báo `module-info.java`; một JAR có thể là automatic module hoặc classpath artifact. Khi dự án dùng JPMS, cần quản lý thêm `requires`, `exports` và module path. Việc tách shared library ở cấp build vẫn cần dependency direction rõ ràng dù có dùng JPMS hay không.
+A Gradle subproject might not declare `module-info.java`; a JAR can be an automatic module or a classpath artifact. When a project uses JPMS, you additionally manage `requires`, `exports`, and the module path. Extracting a shared library at the build level still requires a clear dependency direction whether JPMS is used or not.
 
-## 14. Quy trình tách một thư viện khỏi ứng dụng hiện có
+## 14. Process for Extracting a Library from an Existing Application
 
-Giả sử `order-app` đang chứa `Money`, `CurrencyRules` và `CustomerCode`, còn `billing-app` muốn sử dụng các class này. Có thể thực hiện theo các bước:
+Suppose `order-app` currently contains `Money`, `CurrencyRules`, and `CustomerCode`, and `billing-app` wants to use these classes. You can follow these steps:
 
-### Bước 1: Xác định phần thực sự dùng chung
+### Step 1: Identify What Is Genuinely Shared
 
-Tìm class được nhiều consumer cần và xem chúng phụ thuộc vào gì. Nếu `Money` chỉ dùng Java standard library, dễ tách. Nếu `CustomerCode` phụ thuộc vào Spring repository hoặc database entity của `order-app`, cần tách abstraction hoặc định nghĩa lại contract trước.
+Find classes needed by multiple consumers and check what they depend on. If `Money` only uses the Java standard library, it is easy to extract. If `CustomerCode` depends on a Spring repository or database entity in `order-app`, extract an abstraction or redefine the contract first.
 
-### Bước 2: Xác định API công khai
+### Step 2: Define the Public API
 
-Chọn class, constructor, method và type mà consumer cần. Giữ helper nội bộ ở package-private. Xác định nullability, exception, mutability và semantics để consumer hiểu hợp đồng.
+Select the classes, constructors, methods, and types consumers need. Keep internal helpers package-private. Define nullability, exceptions, mutability, and semantics so consumers understand the contract.
 
-### Bước 3: Tạo module mới
+### Step 3: Create the New Module
 
-Thêm `shared-library` vào Gradle settings hoặc Maven aggregator. Di chuyển code và test thuộc trách nhiệm của thư viện. Cập nhật package nếu cần, nhưng cân nhắc compatibility với code đã sử dụng package cũ.
+Add `shared-library` to Gradle settings or the Maven aggregator. Move the code and tests belonging to the library's responsibility. Update packages if needed, while considering compatibility with code already using the old packages.
 
-### Bước 4: Loại dependency ngược
+### Step 4: Eliminate Reverse Dependencies
 
-Kiểm tra import và build file. Nếu thư viện còn phụ thuộc `order-app`, xác định phần nào cần interface/contract độc lập hoặc phần nào nên ở lại ứng dụng. Không giữ dependency ngược chỉ để tránh phải thiết kế lại API.
+Check imports and build files. If the library still depends on `order-app`, determine which parts need independent interfaces/contracts or which parts should remain in the application. Do not keep reverse dependencies just to avoid redesigning the API.
 
-### Bước 5: Khai báo consumer dependency
+### Step 5: Declare Consumer Dependencies
 
-Thêm `implementation project(':shared-library')` trong Gradle hoặc tọa độ dependency trong Maven. Xóa bản source copy cũ để tránh hai implementation cùng tồn tại.
+Add `implementation project(':shared-library')` in Gradle or the dependency coordinates in Maven. Delete the old source copy so two implementations do not coexist.
 
-### Bước 6: Kiểm tra compile và dependency graph
+### Step 6: Verify Compilation and the Dependency Graph
 
-Build riêng thư viện, sau đó build từng consumer. Xem compile/runtime classpath để bảo đảm thư viện không kéo dependency không cần thiết. Xác nhận task/project graph không có chu trình.
+Build the library alone, then build each consumer. Inspect compile/runtime classpaths to ensure the library does not pull in unnecessary dependencies. Verify that the task/project graph has no cycles.
 
-### Bước 7: Chạy test ở cả producer và consumer
+### Step 7: Run Tests in Both Producer and Consumers
 
-Chạy unit test của thư viện và integration/consumer test của ứng dụng. Nếu API thay đổi, cập nhật consumer cùng một thay đổi hoặc phát hành version tương thích.
+Run the library's unit tests and the applications' integration/consumer tests. If the API changed, update consumers in the same change or publish a compatible version.
 
-### Bước 8: Quyết định vòng đời release
+### Step 8: Decide on the Release Lifecycle
 
-Nếu module chỉ dùng trong cùng build, project dependency có thể đủ. Nếu consumer độc lập, publish artifact và thiết lập versioning, repository, release notes và compatibility policy.
+If the module is only used within the same build, a project dependency may suffice. If consumers are independent, publish the artifact and establish versioning, repositories, release notes, and compatibility policies.
 
-## 15. Ví dụ dependency graph trước và sau khi tách
+## 15. Example Dependency Graph Before and After Extraction
 
-Trước khi tách:
+Before extraction:
 
 ```mermaid
 flowchart TD
@@ -795,9 +795,9 @@ flowchart TD
     O --> D["order database / web stack"]
 ```
 
-`billing-app` bị buộc phụ thuộc vào application module cùng các dependency của nó.
+`billing-app` is forced to depend on the application module along with its dependencies.
 
-Sau khi tách:
+After extraction:
 
 ```mermaid
 flowchart TD
@@ -807,42 +807,42 @@ flowchart TD
     B --> BD["billing infrastructure"]
 ```
 
-Các ứng dụng cùng sử dụng library, nhưng infrastructure riêng vẫn thuộc từng ứng dụng. Build có thể compile thư viện trước, rồi build từng consumer theo dependency graph.
+Both applications use the library, while application-specific infrastructure stays with each application. The build can compile the library first, then build each consumer according to the dependency graph.
 
-## 16. Các lỗi thường gặp khi tách module
+## 16. Common Mistakes When Splitting Modules
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Gradle báo circular dependency | Library và app phụ thuộc ngược nhau | Chuyển abstraction sang module độc lập, bỏ cạnh ngược |
-| Maven reactor không sắp xếp được module | Module dependency tạo vòng | Xem lại `<dependencies>` giữa các module |
-| Consumer không compile được kiểu trong API thư viện | Gradle dependency nội bộ cần công bố qua `api`, hoặc Maven scope/metadata chưa phù hợp | Kiểm tra public signature và compile classpath |
-| Consumer thiếu class khi chạy | Dependency bị khai báo sai scope/configuration hoặc artifact thiếu dependency runtime | Kiểm tra runtime classpath và publication metadata |
-| Consumer kéo framework không cần thiết | Library công bố dependency implementation như API hoặc module chứa quá nhiều integration | Chuyển sang `implementation`, tách adapter |
-| Hai bản class cùng tồn tại | Source cũ chưa xóa hoặc dependency trỏ đến version cũ | Loại source copy và kiểm tra dependency tree |
-| Build module con riêng thất bại | Thiếu project dependency trong reactor hoặc artifact chưa cài/publish | Dùng `-am`, project dependency hoặc publish/install đúng quy trình |
-| Một thay đổi nhỏ buộc nhiều ứng dụng nâng version | Public API hoặc module dùng chung quá rộng | Thu hẹp API, tách trách nhiệm, quản lý compatibility |
+| Gradle reports circular dependency | Library and app depend back on each other | Move abstractions to an independent module, remove reverse edge |
+| Maven reactor cannot order modules | Module dependencies form a cycle | Review `<dependencies>` between modules |
+| Consumer cannot compile types in library API | Gradle internal dependency needs `api`, or Maven scope/metadata is unsuitable | Check public signatures and compile classpath |
+| Consumer misses classes at runtime | Dependency declared with wrong scope/configuration or artifact lacks runtime dependencies | Check runtime classpath and publication metadata |
+| Consumer pulls in unnecessary frameworks | Library exposes implementation dependencies as API or module includes too much integration | Switch to `implementation`, extract adapters |
+| Two copies of a class coexist | Old source not deleted or dependency points to an old version | Remove source copy and inspect dependency tree |
+| Building child module alone fails | Missing project dependency in reactor or artifact not installed/published | Use `-am`, project dependencies, or proper publish/install workflow |
+| Small change forces many applications to bump versions | Public API or shared module is too broad | Narrow API, split responsibilities, manage compatibility |
 
-## 17. Các lệnh hữu ích khi làm việc với shared library
+## 17. Useful Commands When Working with Shared Libraries
 
 Gradle:
 
 ```bash
-# Xem các project trong build
+# View projects in the build
 ./gradlew projects
 
-# Build thư viện
+# Build the library
 ./gradlew :shared-library:build
 
-# Build consumer và prerequisite
+# Build consumer and prerequisites
 ./gradlew :order-app:build
 
-# Xem compile classpath của consumer
+# View consumer's compile classpath
 ./gradlew :order-app:dependencies --configuration compileClasspath
 
-# Xem runtime classpath của consumer
+# View consumer's runtime classpath
 ./gradlew :order-app:dependencies --configuration runtimeClasspath
 
-# Xem lý do một dependency xuất hiện
+# See why a dependency appears
 ./gradlew :order-app:dependencyInsight \\
     --dependency shared-library \\
     --configuration runtimeClasspath
@@ -851,33 +851,33 @@ Gradle:
 Maven:
 
 ```bash
-# Build toàn reactor
+# Build the entire reactor
 ./mvnw clean verify
 
-# Build order-app cùng các module nó phụ thuộc
+# Build order-app along with modules it depends on
 ./mvnw -pl order-app -am verify
 
-# Xem dependency tree của consumer
+# View consumer's dependency tree
 ./mvnw -pl order-app dependency:tree
 
-# Cài thư viện vào local repository nếu cần dùng ngoài reactor
+# Install the library to the local repository if needed outside the reactor
 ./mvnw -pl shared-library install
 ```
 
-Các lệnh giả định tên module và cấu trúc build như ví dụ. Trong dự án thật, dùng đúng Gradle project path hoặc Maven module path được khai báo.
+These commands assume the example module names and build structure. In a real project, use the declared Gradle project paths or Maven module paths.
 
-## 18. Nguyên tắc duy trì thư viện dùng chung lâu dài
+## 18. Principles for Maintaining a Shared Library Long-Term
 
-- Giữ dependency direction từ ứng dụng đến thư viện, không phụ thuộc ngược.
-- Đặt code dùng chung theo trách nhiệm và contract rõ ràng.
-- Giữ public API nhỏ và ổn định.
-- Dùng `api` trong Gradle chỉ khi dependency thực sự xuất hiện trong public API; ưu tiên `implementation` cho dependency nội bộ.
-- Chọn Maven scope phù hợp và quản lý version tập trung bằng parent/BOM khi cần.
-- Tách core library khỏi framework adapter nếu consumer có nhu cầu khác nhau.
-- Test thư viện độc lập và test cách consumer tích hợp nó.
-- Dùng project dependency trong một build chung; dùng published artifact khi consumer có vòng đời độc lập.
-- Pin version và ghi release notes để consumer nâng cấp có chủ đích.
-- Theo dõi dependency graph để phát hiện vòng, dependency leak và module quá lớn.
-- Xác định owner và quy trình deprecation/compatibility cho thư viện.
+- Keep dependency direction flowing from applications to the library, with no reverse dependencies.
+- Group shared code by clear responsibilities and contracts.
+- Keep the public API small and stable.
+- Use `api` in Gradle only when a dependency actually appears in the public API; prefer `implementation` for internal dependencies.
+- Choose appropriate Maven scopes and manage versions centrally via parent/BOM when needed.
+- Separate the core library from framework adapters if consumers have different needs.
+- Test the library independently and test how consumers integrate it.
+- Use project dependencies within a shared build; use published artifacts when consumers have independent lifecycles.
+- Pin versions and write release notes so consumers upgrade intentionally.
+- Monitor the dependency graph to catch cycles, dependency leaks, and oversized modules.
+- Define owners and a deprecation/compatibility policy for the library.
 
-Tách thư viện dùng chung khỏi ứng dụng sử dụng nó là việc thiết kế một ranh giới có trách nhiệm rõ ràng. Thư viện nên chứa API và logic có thể tái sử dụng mà không cần biết ứng dụng nào gọi nó; ứng dụng phụ thuộc vào thư viện để sử dụng khả năng đó và giữ lại các chi tiết giao diện, persistence, cấu hình và triển khai riêng. Trong Gradle, project dependency và `api`/`implementation` thể hiện quan hệ này trong multi-project build; trong Maven, aggregator, reactor dependency và artifact coordinates giúp build theo cùng hướng. Khi dependency graph đi một chiều, API được kiểm soát và version được quản lý có chủ đích, các module có thể build, test và phát hành độc lập hơn mà vẫn tái sử dụng được chức năng chung.
+Extracting a shared library from the application that uses it is about designing a boundary with clear responsibilities. The library should hold reusable APIs and logic without needing to know which application calls it; applications depend on the library to use that capability while retaining their own UI, persistence, configuration, and deployment details. In Gradle, project dependencies and `api`/`implementation` express this relationship in a multi-project build; in Maven, aggregators, reactor dependencies, and artifact coordinates guide builds in the same direction. When the dependency graph is unidirectional, the API is controlled, and versions are managed deliberately, modules can be built, tested, and released more independently while still reusing shared functionality.

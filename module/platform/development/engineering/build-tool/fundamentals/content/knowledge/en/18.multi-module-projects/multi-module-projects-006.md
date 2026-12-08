@@ -1,14 +1,14 @@
-# Build một mô-đun cùng các đầu vào nội bộ cần thiết
+# Building a Module Along with Its Required Internal Inputs
 
-Trong một dự án nhiều mô-đun, mỗi module có thể được phát triển và build riêng, nhưng kết quả của module này thường là đầu vào của module khác. Ví dụ, ứng dụng `app` sử dụng thư viện `domain`, còn `domain` sử dụng `common`. Khi chỉ muốn build `app`, build tool vẫn phải có các module nội bộ cần thiết để biên dịch, kiểm thử hoặc đóng gói đúng phiên bản đang có trong cùng checkout.
+In a multi-module project, each module can be developed and built individually, yet the output of one module is often an input to another. For example, the `app` application uses the `domain` library, and `domain` uses `common`. When you only want to build `app`, the build tool still needs the necessary internal modules in order to compile, test, or package the exact version currently present in the same checkout.
 
-Điều quan trọng là phân biệt **module được yêu cầu build** với **các module cần được build để cung cấp đầu vào cho nó**. Bạn có thể yêu cầu một task hoặc một module cụ thể, còn Gradle hoặc Maven sẽ dựa vào quan hệ dependency đã khai báo để xác định phần công việc cần thiết. Nếu quan hệ nội bộ bị khai báo thiếu, build tool có thể lấy nhầm artifact cũ từ local repository hoặc không biết phải tạo đầu vào trước.
+What matters is distinguishing **the module requested to be built** from **the modules that must be built to supply inputs to it**. You can request a specific task or module, and Gradle or Maven uses the declared dependency relationships to determine the required work. If internal relationships are missing, the build tool may accidentally pull an outdated artifact from the local repository or fail to know which inputs must be produced first.
 
-Bài học này trình bày cách build một module có các dependency nội bộ trong Gradle multi-project build và Maven reactor, cách kiểm tra phạm vi thực thi, cách xử lý generated/custom inputs và các lỗi thường gặp.
+This lesson explains how to build a module with internal dependencies in a Gradle multi-project build and a Maven reactor, how to verify execution scope, how to handle generated/custom inputs, and common pitfalls.
 
-## 1. Mô hình dự án nhiều mô-đun
+## 1. Multi-Module Project Model
 
-Giả sử một hệ thống bán hàng được chia thành ba module:
+Suppose a sales system is divided into three modules:
 
 ```text
 shop/
@@ -26,7 +26,7 @@ shop/
     └── src/main/java/...
 ```
 
-Quan hệ sử dụng:
+Usage relationships:
 
 ```mermaid
 flowchart TD
@@ -34,30 +34,30 @@ flowchart TD
     DOMAIN --> COMMON["common"]
 ```
 
-`app` cần API của `domain`; `domain` cần API của `common`. Nếu build `app`, đầu vào cần thiết có thể bao gồm output đã biên dịch của cả `domain` và `common`.
+`app` needs the API of `domain`; `domain` needs the API of `common`. When building `app`, the required inputs can include the compiled outputs of both `domain` and `common`.
 
-Trong một multi-module build, các module có thể có build script, source set, dependency và task riêng. Root project hoặc aggregator project tổ chức chúng thành một build thống nhất. Build tool cần biết cả cấu trúc module lẫn quan hệ dependency để chọn đúng thứ tự và phạm vi công việc.
+In a multi-module build, modules can have their own build scripts, source sets, dependencies, and tasks. The root project or aggregator project organizes them into a unified build. The build tool needs to know both the module structure and the dependency relationships to choose the right order and scope of work.
 
-## 2. Module, dependency và đầu vào nội bộ
+## 2. Modules, Dependencies, and Internal Inputs
 
-Một **module dependency nội bộ** là quan hệ mà một module sử dụng artifact hoặc output của module khác trong cùng build/repository mã nguồn.
+An **internal module dependency** is a relationship in which one module uses an artifact or output of another module within the same build or source repository.
 
-Ví dụ:
+For example:
 
-- `app` dùng class `OrderService` do `domain` cung cấp.
-- `domain` dùng class `Money` do `common` cung cấp.
-- `app` có thể cần resource hoặc generated class do một module khác tạo ra.
-- Một module có thể cần plugin hoặc convention build nội bộ để cấu hình các task.
+- `app` uses the `OrderService` class provided by `domain`.
+- `domain` uses the `Money` class provided by `common`.
+- `app` may need resources or generated classes produced by another module.
+- A module may need an internal build plugin or convention to configure its tasks.
 
-Các quan hệ này cần được mô tả bằng cơ chế build tool hiểu được. Với Gradle, thường dùng project dependency hoặc variant-aware dependency. Với Maven, dùng dependency giữa các project trong reactor và khai báo các module trong aggregator POM.
+These relationships must be expressed using mechanisms the build tool understands. With Gradle, you typically use project dependencies or variant-aware dependencies. With Maven, you use dependencies between projects in the reactor and declare modules in the aggregator POM.
 
-Không nên chỉ dựa vào việc thư mục module nằm cạnh nhau. Build tool không thể tự suy ra mọi quan hệ từ tên thư mục hoặc từ việc một module import package của module khác nếu dependency chưa được khai báo.
+Do not rely merely on module directories sitting next to each other. A build tool cannot automatically infer every relationship from directory names or from one module importing packages of another if the dependency has not been declared.
 
-## 3. Gradle: khai báo các project trong build
+## 3. Gradle: Declaring Projects in the Build
 
-Gradle multi-project build thường khai báo module trong `settings.gradle` hoặc `settings.gradle.kts`.
+A Gradle multi-project build usually declares modules in `settings.gradle` or `settings.gradle.kts`.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 // settings.gradle
@@ -66,7 +66,7 @@ rootProject.name = 'shop'
 include 'app', 'domain', 'common'
 ```
 
-Gradle nhận diện các project với project path:
+Gradle recognizes the projects with project paths:
 
 ```text
 :           root project
@@ -75,13 +75,13 @@ Gradle nhận diện các project với project path:
 :common     project common
 ```
 
-Project path là định danh của project trong build. Với cấu trúc lồng nhau, path có thể là `:services:orders` hoặc `:libraries:common`. Project path giúp chỉ định chính xác task cần chạy.
+A project path is the project's identifier in the build. With nested structures, paths can be `:services:orders` or `:libraries:common`. Project paths let you target the exact task to run.
 
-Nếu thư mục vật lý không trùng với tên project path, `settings.gradle` có thể ánh xạ project tới thư mục khác bằng `projectDir`. Điều đó không làm thay đổi nguyên tắc: build tool cần khai báo project trong settings trước khi có thể chọn task của nó.
+If the physical directory differs from the project path name, `settings.gradle` can map the project to another directory via `projectDir`. That does not change the rule: the build tool requires projects to be declared in settings before their tasks can be selected.
 
-### 3.1. Khai báo dependency giữa các Gradle project
+### 3.1. Declaring Dependencies Between Gradle Projects
 
-Trong `app/build.gradle`:
+In `app/build.gradle`:
 
 ```groovy
 plugins {
@@ -93,7 +93,7 @@ dependencies {
 }
 ```
 
-Trong `domain/build.gradle`:
+In `domain/build.gradle`:
 
 ```groovy
 plugins {
@@ -105,11 +105,11 @@ dependencies {
 }
 ```
 
-Ở đây, `app` phụ thuộc `domain`, còn `domain` công khai dependency `common` qua configuration `api`. Gradle có thể dùng quan hệ project dependency để phân giải variant và đưa output cần thiết của các module vào classpath của consumer.
+Here, `app` depends on `domain`, and `domain` exposes the `common` dependency via the `api` configuration. Gradle can use project dependency relationships to resolve variants and place the necessary outputs of those modules onto the consumer's classpath.
 
-Với Java Library plugin, `api` thường được dùng khi dependency là một phần của API mà consumer cần nhìn thấy trên compile classpath; `implementation` dùng cho dependency nội bộ của module mà không cần expose trực tiếp qua compile API. Chọn configuration đúng giúp tránh làm classpath của module downstream rộng hơn cần thiết.
+With the Java Library plugin, `api` is typically used when a dependency is part of the API that consumers need to see on their compile classpath; `implementation` is used for internal module dependencies that do not need to be exposed directly via the compile API. Choosing the right configuration prevents making downstream module classpaths broader than necessary.
 
-Nếu `domain` chỉ dùng `common` bên trong implementation, có thể khai báo:
+If `domain` only uses `common` inside its implementation, you can declare:
 
 ```groovy
 dependencies {
@@ -117,55 +117,55 @@ dependencies {
 }
 ```
 
-Hãy chọn `api` hay `implementation` theo cách API của module được sử dụng, không chỉ theo mong muốn làm cho build một module chạy được.
+Choose `api` or `implementation` based on how the module's API is used, not merely to make a single module build pass.
 
-## 4. Gradle: build một module bằng project path
+## 4. Gradle: Building One Module Using Its Project Path
 
-Khi muốn build riêng `app`, từ thư mục root của build, chạy:
+When you want to build `app` alone, from the root directory of the build, run:
 
 ```bash
 ./gradlew :app:build
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat :app:build
 ```
 
-Task path `:app:build` chỉ định task `build` của project `:app`. Nó giúp tránh nhầm lẫn với task `build` cùng tên ở root hoặc các project khác.
+The task path `:app:build` specifies the `build` task of project `:app`. It avoids confusion with `build` tasks of the same name at the root or in other projects.
 
-Một số lệnh có phạm vi nhỏ hơn:
+Some narrower commands:
 
 ```bash
-# Chỉ biên dịch mã chính của app
+# Compile only app's main code
 ./gradlew :app:compileJava
 
-# Chạy test của app
+# Run app's tests
 ./gradlew :app:test
 
-# Tạo artifact của app
+# Create app's artifact
 ./gradlew :app:assemble
 
-# Chạy đầy đủ nhóm kiểm tra và đóng gói của app
+# Run the full verification and packaging suite for app
 ./gradlew :app:build
 ```
 
-### 4.1. Gradle tự đưa project dependency cần thiết vào task graph
+### 4.1. Gradle Automatically Pulls Required Project Dependencies into the Task Graph
 
-Khi `app` khai báo `implementation project(':domain')`, Gradle biết output của `domain` là một đầu vào của `app`. Khi chạy `:app:build`, Gradle đưa các task sản xuất output cần thiết của `domain` vào task graph. Nếu `domain` phụ thuộc `common`, các task cần thiết để tạo output của `common` cũng có thể được đưa vào graph.
+When `app` declares `implementation project(':domain')`, Gradle knows `domain`'s output is an input to `app`. When running `:app:build`, Gradle adds the tasks that produce `domain`'s required output to the task graph. If `domain` depends on `common`, the tasks needed to produce `common`'s output are also added to the graph.
 
-Ví dụ khái quát:
+Conceptual illustration:
 
 ```text
-Yêu cầu: :app:build
+Request: :app:build
 
-Đầu vào project dependency:
+Project dependency inputs:
   :app
     └── :domain
           └── :common
 
-Các đầu ra cần thiết:
+Required outputs:
   :common:classes
       ↓
   :domain:compileJava / :domain:classes
@@ -175,33 +175,33 @@ Các đầu ra cần thiết:
   :app:test, :app:jar, ...
 ```
 
-Đây là sơ đồ khái quát. Task cụ thể phụ thuộc vào plugin, variant được chọn, configuration và loại artifact mà consumer cần. Gradle không nhất thiết chạy toàn bộ task `build` của từng project upstream chỉ vì một module khác phụ thuộc vào nó.
+This is a conceptual diagram. Exact tasks depend on applied plugins, selected variants, configurations, and the artifact types the consumer requires. Gradle does not necessarily run the entire `build` task of every upstream project simply because another module depends on it.
 
-### 4.2. Build module dependency không đồng nghĩa build đầy đủ mọi module upstream
+### 4.2. Building Module Dependencies Does Not Mean Full Builds of Every Upstream Module
 
-Điểm này rất quan trọng khi đọc kết quả:
+This distinction is critical when interpreting results:
 
-- `:app:build` yêu cầu build task tổng hợp của `app`.
-- Để tạo classpath/output cho `app`, Gradle chạy các producer task cần thiết của `domain` và `common`.
-- Các task test hoặc kiểm tra riêng của `domain` và `common` không nhất thiết được chạy chỉ vì `app` sử dụng output của chúng.
+- `:app:build` requests the aggregate build task of `app`.
+- To produce the classpath/outputs for `app`, Gradle runs the necessary producer tasks of `domain` and `common`.
+- The tests or standalone verification tasks of `domain` and `common` do not necessarily run just because `app` uses their outputs.
 
-Ví dụ, Gradle có thể chạy `:domain:compileJava` và `:domain:processResources` để tạo output cần cho `app`, nhưng không chạy `:domain:test` nếu task graph của `app` không khai báo dependency tới task test đó.
+For example, Gradle may run `:domain:compileJava` and `:domain:processResources` to produce the outputs needed by `app`, yet not run `:domain:test` if `app`'s task graph does not declare a dependency on that test task.
 
-Nếu chính sách yêu cầu test của tất cả module upstream phải pass trước khi build `app`, cần thiết kế task graph hoặc pipeline để yêu cầu các task kiểm tra tương ứng. Không nên suy luận rằng project dependency tự động kéo theo toàn bộ `build` của mọi module.
+If policy requires all upstream module tests to pass before building `app`, the task graph or pipeline must explicitly request those verification tasks. Do not assume that a project dependency automatically pulls in the full `build` of every module.
 
-### 4.3. Chạy nhiều module được chọn
+### 4.3. Running Multiple Selected Modules
 
-Có thể yêu cầu nhiều task path trong cùng invocation:
+You can request multiple task paths in the same invocation:
 
 ```bash
 ./gradlew :domain:build :app:build
 ```
 
-Gradle hợp nhất các task được yêu cầu vào một task graph và chỉ thực hiện task cần thiết một lần trong invocation. Nếu hai module cùng phụ thuộc `common`, các producer task của `common` không cần được thực hiện lặp lại chỉ vì có hai nhánh dependency.
+Gradle merges the requested tasks into a single task graph and runs each needed task only once per invocation. If two modules both depend on `common`, `common`'s producer tasks do not need to run repeatedly just because there are two dependency branches.
 
-## 5. Vì sao project dependency quan trọng hơn chỉ khai báo file JAR?
+## 5. Why Project Dependencies Matter More Than Declaring a JAR File Path
 
-Một cách kém rõ ràng là dùng đường dẫn file output của module khác:
+A less clear approach is referencing another module's output file path:
 
 ```groovy
 dependencies {
@@ -209,9 +209,9 @@ dependencies {
 }
 ```
 
-Khai báo file dependency chỉ nói rằng `app` cần một file ở đường dẫn đó. Nó không tự diễn tả rằng Gradle phải build project `:domain` để tạo file. Nếu JAR chưa tồn tại hoặc đã cũ, `app` có thể thất bại hoặc dùng artifact stale.
+A file dependency only states that `app` needs a file at that path. It does not express that Gradle must build project `:domain` to produce the file. If the JAR does not exist yet or is outdated, `app` may fail or use a stale artifact.
 
-Với project dependency:
+With a project dependency:
 
 ```groovy
 dependencies {
@@ -219,36 +219,36 @@ dependencies {
 }
 ```
 
-Gradle hiểu quan hệ giữa project và có thể chọn output variant phù hợp, đồng thời nối các task producer vào graph.
+Gradle understands the relationship between projects, can select the matching output variant, and wires the producer tasks into the graph.
 
-| Khai báo | Build tool hiểu gì? | Rủi ro |
+| Declaration | What does the build tool understand? | Risk |
 |---|---|---|
-| `implementation project(':domain')` | Dependency giữa hai project trong cùng Gradle build. | Cần khai báo project trong settings và cấu hình variant/plugin phù hợp. |
-| `implementation files('../domain/build/libs/domain.jar')` | Một file dependency ở đường dẫn cụ thể. | Không tự tạo task dependency tới project tạo file; có thể dùng file cũ hoặc không tồn tại. |
-| `implementation 'com.example:domain:1.0'` | Module được phân giải từ repository. | Có thể dùng bản đã publish/local cache thay vì mã nguồn trong checkout hiện tại. |
+| `implementation project(':domain')` | Dependency between two projects in the same Gradle build. | Requires declaring the project in settings and configuring suitable variants/plugins. |
+| `implementation files('../domain/build/libs/domain.jar')` | A file dependency at a specific path. | Does not automatically create a task dependency on the producing project; may use a stale or missing file. |
+| `implementation 'com.example:domain:1.0'` | A module resolved from a repository. | May use a published/local-cached version instead of the source in the current checkout. |
 
-File dependency vẫn có chỗ dùng trong một số tình huống đặc biệt, nhưng không nên dùng nó thay project dependency khi cả hai module thuộc cùng multi-project build.
+File dependencies still have their place in special situations, but should not replace project dependencies when both modules belong to the same multi-project build.
 
-## 6. Các đầu vào nội bộ ngoài project dependency
+## 6. Internal Inputs Beyond Project Dependencies
 
-Không phải mọi đầu vào nội bộ đều là thư viện project. Một module có thể cần:
+Not every internal input is a library project. A module may need:
 
-- Source hoặc resource được sinh từ schema trong module khác.
-- File cấu hình hoặc dữ liệu do task nội bộ tạo ra.
-- Convention plugin hoặc build logic dùng chung.
-- Artifact được tạo trong một project khác nhưng không được mô hình hóa như dependency library.
-- Generated source, generated resource hoặc metadata cần có trước compile/package.
+- Sources or resources generated from a schema in another module.
+- Configuration files or data produced by an internal task.
+- Shared convention plugins or build logic.
+- Artifacts created in another project that are not modeled as a library dependency.
+- Generated sources, generated resources, or metadata required before compile/package.
 
-Build tool chỉ tự sắp xếp công việc khi quan hệ đầu vào/đầu ra được khai báo rõ. Việc hai thư mục nằm trong cùng repository không tự tạo ra dependency giữa task.
+The build tool only schedules work automatically when input/output relationships are declared clearly. Two directories sitting in the same repository does not automatically create a dependency between tasks.
 
-### 6.1. Gradle: khai báo task dependency cho generated input
+### 6.1. Gradle: Declaring Task Dependencies for Generated Inputs
 
-Giả sử `app` cần file schema do task `:schema:generateSchema` tạo ra. Nếu task app đọc file này, hãy khai báo output của producer và đưa output đó thành input của consumer bằng Provider/task output API.
+Suppose `app` needs a schema file generated by task `:schema:generateSchema`. If an `app` task reads this file, declare the producer's output and connect that output as the consumer's input using the Provider/task output API.
 
-Ví dụ minh họa trong build script phù hợp:
+Illustrative example in appropriate build scripts:
 
 ```groovy
-// Trong project :schema
+// In project :schema
 def generatedSchema = layout.buildDirectory.file('generated/schema/orders.json')
 
 tasks.register('generateSchema') {
@@ -261,7 +261,7 @@ tasks.register('generateSchema') {
 }
 ```
 
-Trong `app`, nếu dùng output đó như một input task:
+In `app`, if using that output as a task input:
 
 ```groovy
 def schemaFile = project(':schema').tasks.named('generateSchema').map {
@@ -276,13 +276,13 @@ tasks.register('validateSchema') {
 }
 ```
 
-Đây là ví dụ khái niệm về việc nối producer output với consumer input; trong build thực tế nên định nghĩa task type có property `RegularFileProperty`/`DirectoryProperty` và expose output provider rõ ràng. Tránh truy cập `outputs.files.singleFile` trong build logic phức tạp khi task có nhiều output hoặc output chưa được khai báo ổn định.
+This is a conceptual example showing producer output wired to consumer input; in a real build, define a task type with `RegularFileProperty`/`DirectoryProperty` properties and expose the output provider cleanly. Avoid accessing `outputs.files.singleFile` in complex build logic when a task has multiple outputs or outputs are not yet stably declared.
 
-Khi một task consumer nhận `TaskProvider` hoặc Provider output của producer làm input, Gradle có thể suy ra quan hệ cần thiết và sắp xếp task graph. Nếu chỉ hard-code đường dẫn `schema/build/generated/schema/orders.json`, Gradle không thể luôn biết task nào phải tạo file đó trước.
+When a consumer task receives a `TaskProvider` or a producer's output Provider as an input, Gradle can infer the required relationship and order the task graph. If you only hard-code `schema/build/generated/schema/orders.json`, Gradle cannot always tell which task must create that file first.
 
-### 6.2. Gradle: dùng project dependency cho artifact nội bộ
+### 6.2. Gradle: Using Project Dependencies for Internal Artifacts
 
-Nếu đầu vào nội bộ là thư viện Java, hãy ưu tiên project dependency và variant. Ví dụ:
+If the internal input is a Java library, prefer project dependencies and variants. For example:
 
 ```groovy
 dependencies {
@@ -290,21 +290,21 @@ dependencies {
 }
 ```
 
-Nếu đầu vào là artifact không phải Java hoặc có nhiều variant, hãy xem xét outgoing configuration và artifact publication nội bộ của Gradle. Cần khai báo attribute, artifact và producer task phù hợp để consumer nhận đúng đầu ra.
+If the input is a non-Java artifact or has multiple variants, consider Gradle's outgoing configurations and internal artifact publications. Declare suitable attributes, artifacts, and producer tasks so consumers receive the right output.
 
-### 6.3. Build logic và convention plugin
+### 6.3. Build Logic and Convention Plugins
 
-Build có thể có `buildSrc` hoặc included build chứa convention plugin. Đây là đầu vào của quá trình cấu hình build, khác với project dependency của ứng dụng.
+A build may have `buildSrc` or an included build containing convention plugins. These are inputs to the build configuration phase, distinct from application project dependencies.
 
-Ví dụ, convention plugin áp dụng Java toolchain, test logging và repository policy cho các module. Nếu build logic nằm trong `buildSrc` hoặc included build, Gradle xử lý nó trong quá trình cấu hình. Khi thay đổi plugin nội bộ, các project áp dụng plugin có thể cần được cấu hình lại hoặc build lại theo dependency của build logic.
+For example, a convention plugin applies the Java toolchain, test logging, and repository policy across modules. When build logic resides in `buildSrc` or an included build, Gradle processes it during configuration. When an internal plugin changes, projects applying that plugin may need to be reconfigured or rebuilt according to build logic dependencies.
 
-Không nên nhầm `buildSrc` với một thư viện runtime mà ứng dụng sử dụng. Code trong build logic phục vụ Gradle, không tự động được đóng gói vào artifact của app.
+Do not confuse `buildSrc` with a runtime library used by the application. Code in build logic serves Gradle and is not automatically packaged into the app's artifact.
 
-## 7. Maven: cấu trúc aggregator và reactor
+## 7. Maven: Aggregator and Reactor Structure
 
-Maven multi-module build thường dùng một POM gốc có packaging `pom` để liệt kê module con.
+A Maven multi-module build typically uses a root POM with `pom` packaging to list child modules.
 
-Ví dụ:
+For example:
 
 ```text
 shop/
@@ -317,7 +317,7 @@ shop/
     └── pom.xml
 ```
 
-POM gốc:
+Root POM:
 
 ```xml
 <project>
@@ -335,9 +335,9 @@ POM gốc:
 </project>
 ```
 
-Maven reactor thu thập các project trong build và sắp xếp chúng theo quan hệ phụ thuộc để build đúng thứ tự. Thứ tự khai báo `<modules>` không phải cơ chế duy nhất quyết định thứ tự khi có dependency; reactor có thể sắp xếp module dựa trên quan hệ giữa chúng.
+The Maven reactor collects the projects in the build and orders them by their dependency relationships so they build in the proper order. The declaration order of `<modules>` is not the sole determinant of order when dependencies exist; the reactor can order modules based on relationships between them.
 
-Trong `domain/pom.xml`, khai báo dependency nội bộ:
+In `domain/pom.xml`, declare the internal dependency:
 
 ```xml
 <dependencies>
@@ -349,7 +349,7 @@ Trong `domain/pom.xml`, khai báo dependency nội bộ:
 </dependencies>
 ```
 
-Trong `app/pom.xml`:
+In `app/pom.xml`:
 
 ```xml
 <dependencies>
@@ -361,193 +361,193 @@ Trong `app/pom.xml`:
 </dependencies>
 ```
 
-Khi root aggregator và các module cùng thuộc reactor, Maven có thể dùng project hiện tại trong reactor để cung cấp dependency nội bộ theo thứ tự phù hợp, thay vì yêu cầu developer phải cài từng module vào local repository trước.
+When the root aggregator and the modules belong to the same reactor, Maven can use the current projects in the reactor to satisfy internal dependencies in the right order, rather than requiring developers to install each module into the local repository beforehand.
 
-## 8. Maven: chọn module bằng `-pl` và bao gồm dependency bằng `-am`
+## 8. Maven: Selecting Modules with `-pl` and Including Dependencies with `-am`
 
-Để build module `app` cùng các module trong reactor mà `app` cần, chạy từ thư mục chứa root aggregator POM:
+To build the `app` module along with the reactor modules that `app` needs, run from the directory containing the root aggregator POM:
 
 ```bash
 ./mvnw -pl app -am verify
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `-pl app` (`--projects app`) chọn project `app` trong reactor.
-- `-am` (`--also-make`) yêu cầu Maven thêm các project trong reactor mà project được chọn cần phụ thuộc.
-- `verify` chạy lifecycle của các project được chọn và các project được thêm, đến phase `verify`.
+- `-pl app` (`--projects app`) selects project `app` in the reactor.
+- `-am` (`--also-make`) instructs Maven to also include the reactor projects that the selected project depends on.
+- `verify` runs the lifecycle for the selected and included projects through the `verify` phase.
 
-Với sơ đồ `app -> domain -> common`, Maven có thể chọn `common`, `domain` và `app`, rồi build theo thứ tự dependency. Nhờ đó, dependency nội bộ được lấy từ đúng checkout hiện tại.
+With `app -> domain -> common`, Maven can select `common`, `domain`, and `app`, then build them in dependency order. As a result, internal dependencies are taken from the current checkout.
 
-Trên Windows, Maven Wrapper vẫn dùng cú pháp tương tự trong PowerShell:
+On Windows, the Maven Wrapper uses similar syntax in PowerShell:
 
 ```powershell
 .\mvnw.cmd -pl app -am verify
 ```
 
-Tên script wrapper có thể là `mvnw` hoặc `mvnw.cmd` tùy repository và hệ điều hành.
+The wrapper script name can be `mvnw` or `mvnw.cmd` depending on the repository and operating system.
 
-### 8.1. Các tùy chọn reactor thường dùng
+### 8.1. Commonly Used Reactor Options
 
-| Tùy chọn | Ý nghĩa | Trường hợp dùng |
+| Option | Meaning | Use Case |
 |---|---|---|
-| `-pl` / `--projects` | Chọn project hoặc danh sách project trong reactor. | Build một hoặc vài module cụ thể. |
-| `-am` / `--also-make` | Thêm các project mà project được chọn phụ thuộc vào. | Build module cùng dependency nội bộ upstream. |
-| `-amd` / `--also-make-dependents` | Thêm các project phụ thuộc vào project được chọn. | Kiểm tra ảnh hưởng của một thư viện tới module downstream. |
-| `-N` / `--non-recursive` | Không đi vào các module con. | Chỉ chạy trên aggregator/root project. |
-| `-rf` / `--resume-from` | Tiếp tục reactor từ project được chỉ định. | Tiếp tục sau khi xử lý lỗi ở module trước đó, trong điều kiện phù hợp. |
+| `-pl` / `--projects` | Selects a project or list of projects in the reactor. | Building one or a few specific modules. |
+| `-am` / `--also-make` | Includes projects that the selected project depends on. | Building a module along with its upstream internal dependencies. |
+| `-amd` / `--also-make-dependents` | Includes projects that depend on the selected project. | Checking the impact of a library on downstream modules. |
+| `-N` / `--non-recursive` | Does not recurse into child modules. | Running only on the aggregator/root project. |
+| `-rf` / `--resume-from` | Resumes the reactor from the specified project. | Continuing after fixing an error in a prior module, under suitable conditions. |
 
-Ví dụ:
+Examples:
 
 ```bash
-# Chỉ chọn app; không tự thêm module upstream
+# Select only app; do not automatically include upstream modules
 ./mvnw -pl app verify
 
-# Chọn app và thêm dependency nội bộ cần thiết
+# Select app and include required internal dependencies
 ./mvnw -pl app -am verify
 
-# Chọn common và thêm các module downstream phụ thuộc vào nó
+# Select common and include downstream modules depending on it
 ./mvnw -pl common -amd verify
 
-# Build từ một module trở đi trong reactor
+# Build starting from a specific module onward in the reactor
 ./mvnw -rf app verify
 ```
 
-`-rf` không thay thế cho `-am`. Nó dùng để tiếp tục reactor từ vị trí được chỉ định, vì vậy cần hiểu những module trước đó đã được build thành công và artifact cần thiết đã sẵn có.
+`-rf` is not a substitute for `-am`. It resumes the reactor from a specified position, so you must ensure preceding modules have already built successfully and their artifacts are available.
 
-### 8.2. Chọn module bằng đường dẫn hoặc tọa độ
+### 8.2. Selecting Modules by Path or Coordinates
 
-`-pl` có thể nhận đường dẫn module tương đối với aggregator hoặc một định danh project được Maven hỗ trợ. Ví dụ:
+`-pl` can take a module path relative to the aggregator or a project identifier supported by Maven. For example:
 
 ```bash
 ./mvnw -pl app -am verify
 ```
 
-hoặc chọn theo artifact ID:
+or selecting by artifact ID:
 
 ```bash
 ./mvnw -pl :app -am verify
 ```
 
-Với module lồng nhau, có thể dùng đường dẫn tương đối như `services/orders`. Khi project có artifact ID trùng nhau hoặc cấu trúc phức tạp, đường dẫn rõ ràng giúp tránh chọn nhầm.
+For nested modules, you can use a relative path such as `services/orders`. When projects have duplicate artifact IDs or a complex layout, explicit paths avoid selecting the wrong module.
 
-## 9. Vì sao `-pl app` có thể không đủ?
+## 9. Why `-pl app` Alone May Not Be Enough
 
-Nếu chỉ chạy:
+If you only run:
 
 ```bash
 ./mvnw -pl app verify
 ```
 
-Maven chỉ chọn `app` và các project được chọn theo cấu hình. Nó không yêu cầu thêm các module upstream trong reactor như `-am`.
+Maven selects only `app` and the projects configured by the selection. It does not request upstream modules in the reactor like `-am` does.
 
-Nếu `app` phụ thuộc `domain`, Maven có thể phân giải `domain` từ local repository hoặc repository đã cấu hình. Nếu local repository chứa một bản `domain` cũ cùng version, build có thể thành công nhưng không sử dụng mã nguồn `domain` mới nhất trong checkout hiện tại.
+If `app` depends on `domain`, Maven may resolve `domain` from the local repository or configured repositories. If the local repository contains an older `domain` build with the same version, the build may succeed without using the latest `domain` source code from the current checkout.
 
-Đây là một nguồn gây nhầm lẫn:
+This is a common source of confusion:
 
 ```text
-Checkout hiện tại:
-  domain version 1.0.0 (đã sửa mã)
+Current checkout:
+  domain version 1.0.0 (code modified)
 
 Local Maven repository:
-  domain version 1.0.0 (artifact cũ)
+  domain version 1.0.0 (stale artifact)
 
-Lệnh -pl app không thêm domain vào reactor:
-  app có thể resolve artifact đã cài trước đó.
+Command -pl app does not add domain to reactor:
+  app may resolve the previously installed artifact.
 ```
 
-Dùng:
+Using:
 
 ```bash
 ./mvnw -pl app -am verify
 ```
 
-giúp Maven đưa các dependency nội bộ có mặt trong reactor vào build và dùng output từ checkout hiện tại.
+causes Maven to bring internal dependencies present in the reactor into the build and use outputs from the current checkout.
 
-Không phải lúc nào `-pl app` cũng thất bại. Nó có thể thành công nếu dependency đã có trong local/remote repository. Điều cần kiểm tra là dependency được lấy từ nguồn nào và có đúng revision mong muốn hay không.
+`-pl app` does not always fail. It can succeed if the dependency already exists in the local/remote repository. What you must check is where the dependency was resolved from and whether it is the intended revision.
 
-## 10. Khác biệt quan trọng giữa Gradle và Maven khi build một module
+## 10. Key Differences Between Gradle and Maven When Building One Module
 
-Cả hai công cụ đều có thể build một module cùng đầu vào nội bộ, nhưng cơ chế chọn công việc và phạm vi task upstream khác nhau.
+Both tools can build a module along with its internal inputs, but their work selection mechanisms and upstream task scopes differ.
 
-| Nội dung | Gradle multi-project | Maven reactor |
+| Aspect | Gradle multi-project | Maven reactor |
 |---|---|---|
-| Chọn module | Task path như `:app:build`. | `-pl app` hoặc `-pl :app`. |
-| Khai báo dependency nội bộ | `implementation project(':domain')`. | Dependency GAV trỏ tới module cùng reactor. |
-| Bao gồm đầu vào upstream | Task producer cần cho project dependency được đưa vào task graph. | `-am` thêm project upstream cần thiết vào reactor selection. |
-| Phạm vi upstream | Thường chỉ các task tạo variant/output mà consumer cần; không tự động chạy toàn bộ `build` của upstream. | Khi dùng `-am verify`, Maven chạy lifecycle đến `verify` cho các project upstream được thêm. |
-| Xác minh dependency graph | `dependencies`, `dependencyInsight`. | `dependency:tree`, reactor summary/log. |
-| Nguy cơ artifact cũ | Dùng file dependency hoặc module repository thay vì project dependency. | Chọn `-pl` không `-am` và lấy dependency từ local repository. |
+| Selecting a module | Task path such as `:app:build`. | `-pl app` or `-pl :app`. |
+| Declaring internal dependencies | `implementation project(':domain')`. | GAV dependency pointing to a module in the same reactor. |
+| Including upstream inputs | Producer tasks required by project dependencies are added to the task graph. | `-am` adds required upstream projects to the reactor selection. |
+| Upstream scope | Typically only tasks producing variants/outputs the consumer needs; does not automatically run the full `build` of upstream modules. | With `-am verify`, Maven runs the lifecycle up to `verify` for included upstream projects. |
+| Verifying the dependency graph | `dependencies`, `dependencyInsight`. | `dependency:tree`, reactor summary/logs. |
+| Risk of stale artifacts | Using file dependencies or repository modules instead of project dependencies. | Using `-pl` without `-am` and resolving dependencies from the local repository. |
 
-Ví dụ: `./gradlew :app:build` có thể biên dịch `domain` và `common` để tạo classpath cho `app`, nhưng không nhất thiết chạy test của hai module upstream. Ngược lại, `./mvnw -pl app -am verify` yêu cầu Maven chạy lifecycle tới `verify` cho cả các module upstream được thêm vào reactor, vì vậy test của chúng thường được thực hiện theo cấu hình plugin.
+For example, `./gradlew :app:build` may compile `domain` and `common` to build the classpath for `app`, without necessarily running tests of those two upstream modules. Conversely, `./mvnw -pl app -am verify` instructs Maven to run the lifecycle up to `verify` for upstream modules added to the reactor, so their tests generally execute according to plugin configuration.
 
-Đây là khác biệt cần nhớ khi so sánh thời gian build hoặc trạng thái test giữa hai công cụ.
+This difference is important to remember when comparing build times or test coverage between the two tools.
 
-## 11. Build từ thư mục module hay từ root?
+## 11. Building from the Module Directory or from the Root?
 
-Với Gradle, wrapper thường được đặt ở root của build. Cách rõ ràng là chạy wrapper từ root và dùng task path đầy đủ:
+With Gradle, the wrapper is usually placed at the build root. The clearest approach is to run the wrapper from the root using a full task path:
 
 ```bash
 ./gradlew :app:build
 ```
 
-Nếu cần chỉ rõ project directory, có thể dùng `-p`:
+If you need to specify the project directory, you can use `-p`:
 
 ```bash
 ./gradlew -p /path/to/shop :app:build
 ```
 
-Với Maven, nên chạy từ root aggregator để Maven biết toàn bộ reactor:
+With Maven, run from the root aggregator so Maven sees the entire reactor:
 
 ```bash
 ./mvnw -pl app -am verify
 ```
 
-Nếu chạy trực tiếp từ `app/pom.xml`, Maven có thể không thu thập các module sibling vào reactor như khi chạy từ root. Khi đó dependency sibling có thể được lấy từ local repository hoặc repository bên ngoài.
+If you run directly from `app/pom.xml`, Maven may not collect sibling modules into the reactor as it does from the root. Sibling dependencies may then be pulled from the local repository or external repositories.
 
-Nếu module có parent POM nằm trong cùng checkout, chạy từ root aggregator cũng giúp Maven xử lý quan hệ parent/module theo reactor. Hãy bảo đảm parent POM và module được khai báo đúng.
+If a module has a parent POM in the same checkout, running from the root aggregator also helps Maven handle parent/module relationships within the reactor. Ensure that the parent POM and modules are declared properly.
 
-## 12. Internal dependency không có trong reactor/build
+## 12. Internal Dependencies Not in the Reactor/Build
 
-Một module có thể phụ thuộc vào thư viện nội bộ được quản lý trong repository riêng nhưng không nằm trong cùng multi-module build. Khi đó, nó không thể được build tự động chỉ bằng `:app:build` hoặc `-pl app -am`.
+A module may depend on an internal library managed in a separate repository rather than in the same multi-module build. In that case, it cannot be built automatically by `:app:build` or `-pl app -am` alone.
 
-Ví dụ:
+For example:
 
 ```text
 shop build:
   app -> domain -> company-security-sdk:2.5.0
 
 company-security-sdk:
-  được phát hành từ repository riêng, không nằm trong checkout shop
+  released from a separate repository, not in the shop checkout
 ```
 
-Gradle/Maven phải phân giải `company-security-sdk` từ repository đã cấu hình. Nếu artifact chưa được publish hoặc repository không truy cập được, build sẽ thất bại.
+Gradle/Maven must resolve `company-security-sdk` from a configured repository. If the artifact has not been published or the repository is unreachable, the build will fail.
 
-Phân biệt:
+Distinguish:
 
-- **Module trong cùng build/reactor:** build tool có thể tạo output từ source hiện tại khi quan hệ dependency được khai báo.
-- **Artifact nội bộ đã publish ở repository:** build tool tải artifact theo tọa độ và metadata.
-- **File nội bộ tùy chỉnh:** cần khai báo input/output và task dependency hoặc cơ chế tích hợp phù hợp.
+- **Modules in the same build/reactor:** the build tool can produce outputs from current sources when dependencies are declared.
+- **Internal artifacts published to a repository:** the build tool downloads artifacts by coordinates and metadata.
+- **Custom internal files:** require explicit input/output and task dependency declarations or an appropriate integration mechanism.
 
-Nếu một dependency được quản lý ở build khác, có thể dùng Gradle composite build hoặc publish/install artifact theo quy trình dự án. Maven thường dùng reactor khi các module cùng aggregator; nếu không, dependency cần có trong repository/local repository.
+If a dependency is managed in another build, you can use a Gradle composite build or publish/install the artifact according to project workflow. Maven typically uses the reactor when modules share an aggregator; otherwise, the dependency must exist in a repository/local repository.
 
-## 13. Gradle composite build và included build
+## 13. Gradle Composite Builds and Included Builds
 
-Gradle composite build cho phép một build sử dụng project từ build khác thông qua `includeBuild`. Đây là cách kết nối các build độc lập, không phải cùng một khái niệm với subproject được khai báo bằng `include` trong settings.
+A Gradle composite build allows one build to use projects from another build via `includeBuild`. This is a way of connecting independent builds, distinct from subprojects declared via `include` in settings.
 
-Ví dụ:
+For example:
 
 ```groovy
-// settings.gradle của shop
+// settings.gradle of shop
 rootProject.name = 'shop'
 
 include 'app'
 includeBuild('../shared-libraries')
 ```
 
-Nếu included build cung cấp module có tọa độ khớp với dependency được yêu cầu, Gradle có thể thay thế module repository bằng project trong included build theo cơ chế dependency substitution.
+If the included build provides a module whose coordinates match a requested dependency, Gradle can substitute the repository module with the project in the included build via dependency substitution.
 
-Ví dụ dependency trong `app`:
+Example dependency in `app`:
 
 ```groovy
 dependencies {
@@ -555,71 +555,71 @@ dependencies {
 }
 ```
 
-Nếu `shared-libraries` publish project có group/name/version tương ứng, composite build có thể dùng source project thay cho artifact đã publish. Điều này hữu ích khi phát triển song song nhiều repository.
+If `shared-libraries` publishes a project with matching group/name/version, the composite build can use the source project instead of the published artifact. This is useful when developing across multiple repositories in parallel.
 
-Composite build có các quy tắc riêng về substitution, project identity và task. Hãy kiểm tra dependency insight và log để xác nhận dependency đang được lấy từ included build hay repository.
+Composite builds have their own rules for substitution, project identity, and tasks. Check `dependencyInsight` and logs to confirm whether the dependency comes from the included build or a repository.
 
-## 14. Chạy đúng nhóm kiểm thử của module
+## 14. Running the Right Module Test Suites
 
-Khi yêu cầu build một module, cần phân biệt mục tiêu compile/package với việc kiểm tra các module upstream.
+When requesting a module build, distinguish compilation/packaging goals from verifying upstream modules.
 
 ### 14.1. Gradle
 
 ```bash
-# Build đầy đủ app
+# Full build of app
 ./gradlew :app:build
 
-# Build đầy đủ domain và app
+# Full build of domain and app
 ./gradlew :domain:build :app:build
 
-# Chạy test của các module được chỉ định
+# Run tests of specified modules
 ./gradlew :common:test :domain:test :app:test
 ```
 
-Nếu muốn `:app:build` luôn yêu cầu test của `domain` và `common`, cần thêm quan hệ task rõ ràng hoặc tạo một task/pipeline cấp cao hơn để yêu cầu các task đó. Tránh gắn dependency test một cách vô tình vào mọi compile task vì có thể làm vòng dependency hoặc tăng thời gian build không cần thiết.
+If you want `:app:build` to always require tests of `domain` and `common`, add explicit task relationships or create a higher-level task/pipeline requesting those tasks. Avoid accidentally attaching test dependencies to every compile task, as that can create dependency cycles or needlessly increase build time.
 
 ### 14.2. Maven
 
 ```bash
-# Build app cùng dependency upstream đến verify
+# Build app along with upstream dependencies through verify
 ./mvnw -pl app -am verify
 
-# Build app cùng dependency upstream nhưng bỏ qua thực thi test
+# Build app along with upstream dependencies while skipping test execution
 ./mvnw -pl app -am -DskipTests package
 ```
 
-`-DskipTests` thường bỏ qua việc chạy test nhưng vẫn biên dịch test source. `-Dmaven.test.skip=true` có thể bỏ cả compile và run test, nên phạm vi khác nhau. Không nên dùng các cờ skip trong gate chất lượng hoặc release nếu không có lý do và chính sách rõ ràng.
+`-DskipTests` usually skips running tests while still compiling test sources. `-Dmaven.test.skip=true` can skip both compiling and running tests, so their scopes differ. Do not use skip flags in quality gates or releases without clear reason and policy.
 
-## 15. Chẩn đoán phạm vi build trong Gradle
+## 15. Diagnosing Build Scope in Gradle
 
-Trước khi thay đổi build script, hãy quan sát project và task graph.
+Before modifying build scripts, observe the project and task graphs.
 
-### 15.1. Liệt kê project
+### 15.1. Listing Projects
 
 ```bash
 ./gradlew projects
 ```
 
-Lệnh này cho biết project nào thuộc build và project path tương ứng.
+This command shows which projects belong to the build and their project paths.
 
-### 15.2. Xem task của module
+### 15.2. Viewing Module Tasks
 
 ```bash
 ./gradlew :app:tasks --all
 ```
 
-Lệnh này liệt kê task của project `:app`. Có thể dùng `:domain:tasks` để xem task của module upstream.
+This command lists tasks for project `:app`. You can use `:domain:tasks` to inspect tasks of an upstream module.
 
-### 15.3. Xem dependency graph
+### 15.3. Viewing the Dependency Graph
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ```
 
-Hai lệnh giúp xác định project/module và external dependency trên compile/runtime classpath của app.
+These two commands identify project/module and external dependencies on `app`'s compile/runtime classpaths.
 
-Để tìm lý do một module được đưa vào graph:
+To trace why a module is brought into the graph:
 
 ```bash
 ./gradlew :app:dependencyInsight \
@@ -627,114 +627,114 @@ Hai lệnh giúp xác định project/module và external dependency trên compi
     --configuration compileClasspath
 ```
 
-Task `dependencyInsight` hữu ích khi cần biết version, đường dẫn và lý do dependency được chọn.
+The `dependencyInsight` task is useful when you need the version, path, and reason a dependency was selected.
 
-### 15.4. Xem task graph trước khi thực thi
+### 15.4. Viewing the Task Graph Before Execution
 
 ```bash
 ./gradlew :app:build --dry-run
 ```
 
-`--dry-run` hiển thị các task sẽ được thực hiện mà không chạy task actions. Dùng nó để kiểm tra Gradle có đưa task producer của module nội bộ vào graph hay không.
+`--dry-run` displays the tasks that will be executed without running task actions. Use it to verify whether Gradle includes producer tasks from internal modules in the graph.
 
-Nếu cần log chi tiết hơn:
+If more detailed logs are needed:
 
 ```bash
 ./gradlew :app:build --info
 ```
 
-Log `--info` có thể giúp xác định task nào up-to-date, task nào chạy và dependency nào được phân giải. Không chia sẻ log chưa rà soát nếu nó chứa đường dẫn, URL nội bộ hoặc thông tin nhạy cảm.
+The `--info` log helps determine which tasks are up-to-date, which run, and which dependencies are resolved. Do not share unreviewed logs if they contain internal paths, URLs, or sensitive information.
 
-## 16. Chẩn đoán Maven reactor
+## 16. Diagnosing the Maven Reactor
 
-### 16.1. Xem các module được Maven chọn
+### 16.1. Viewing Modules Selected by Maven
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw -pl app -am validate
 ```
 
-Quan sát thứ tự reactor trong log. Maven thường in danh sách module và trạng thái build cho từng module. Nếu `common` hoặc `domain` không xuất hiện dù `app` cần chúng, kiểm tra:
+Observe the reactor order in the log. Maven typically prints the list of modules and build status for each. If `common` or `domain` does not appear even though `app` needs them, check:
 
-- Các module có được khai báo trong `<modules>` của aggregator không?
-- Dependency GAV có khớp groupId, artifactId và version của module nội bộ không?
-- Dependency có được khai báo trong `<dependencies>` hay chỉ nằm trong `dependencyManagement`?
-- Bạn có đang chạy từ root aggregator đúng không?
+- Are the modules declared in the aggregator's `<modules>`?
+- Do the dependency GAV coordinates match the `groupId`, `artifactId`, and `version` of the internal module?
+- Is the dependency declared in `<dependencies>` rather than only in `dependencyManagement`?
+- Are you running from the right root aggregator?
 
-### 16.2. Xem dependency tree
+### 16.2. Viewing the Dependency Tree
 
 ```bash
 ./mvnw -pl app dependency:tree
 ```
 
-Lệnh này giúp xem dependency mà `app` nhận được. Nếu cần tìm một artifact:
+This command displays the dependencies `app` receives. To filter for a specific artifact:
 
 ```bash
 ./mvnw -pl app dependency:tree -Dincludes=com.example.shop:domain
 ```
 
-### 16.3. Phân biệt reactor dependency và local repository dependency
+### 16.3. Distinguishing Reactor Dependencies from Local Repository Dependencies
 
-Nếu `-pl app` chạy thành công nhưng `-am` lại build thêm `domain`, điều đó có thể cho thấy `app` trước đó lấy được artifact từ local/remote repository. Hãy kiểm tra version và nguồn artifact, vì nó có thể không phải output từ source hiện tại.
+If `-pl app` succeeds yet `-am` additionally builds `domain`, that may indicate `app` previously resolved the artifact from the local/remote repository. Check the version and source of the artifact, as it may not reflect the output of current sources.
 
-Để xác minh một thay đổi trong checkout, thường dùng:
+To verify a change in the checkout, it is common to run:
 
 ```bash
 ./mvnw -pl app -am clean verify
 ```
 
-Lệnh này chọn app và dependency upstream trong reactor, dọn output và chạy đến verify cho các project được chọn. Đây là cách hữu ích để tránh phụ thuộc vào output cũ trong thư mục `target/`.
+This command selects `app` and its upstream dependencies in the reactor, cleans outputs, and runs through `verify` for the selected projects. This is a reliable way to avoid relying on stale outputs in `target/`.
 
-## 17. Build một module khi có generated sources hoặc task nội bộ
+## 17. Building a Module with Generated Sources or Internal Tasks
 
-Project dependency không tự động giải quyết mọi generated input. Ví dụ, module `app` có thể cần source được sinh từ schema trong project `schema-tools`. Cần xác định loại quan hệ:
+Project dependencies do not automatically solve every generated input. For example, `app` may need sources generated from a schema in `schema-tools`. Identify the type of relationship:
 
-| Đầu vào | Cách mô hình hóa phù hợp |
+| Input | Appropriate Modeling |
 |---|---|
-| Java library của module khác | Gradle project dependency hoặc Maven project dependency trong reactor. |
-| Generated source thuộc cùng module | Kết nối generator task với compile task và đăng ký output source directory. |
-| Generated resource | Kết nối generator với processResources và khai báo output/input. |
-| Artifact do project khác tạo | Expose output qua configuration/variant hoặc task output provider; tránh hard-code đường dẫn. |
-| Build convention/plugin | Đưa vào build logic như `buildSrc` hoặc included build theo cơ chế Gradle. |
-| Dependency nội bộ đã publish | Khai báo tọa độ và repository; quản lý version rõ ràng. |
+| Java library from another module | Gradle project dependency or Maven project dependency in the reactor. |
+| Generated source in the same module | Wire generator task to compile task and register output source directory. |
+| Generated resource | Wire generator to `processResources` and declare outputs/inputs. |
+| Artifact created by another project | Expose output via configuration/variant or task output provider; avoid hard-coding paths. |
+| Build convention/plugin | Place in build logic such as `buildSrc` or an included build per Gradle conventions. |
+| Published internal dependency | Declare coordinates and repository; manage versions explicitly. |
 
-Nếu consumer cần một file do producer task tạo, task graph phải có quan hệ producer/consumer. Nếu không, một build trên máy có output cũ có thể thành công nhưng build sạch trên CI thất bại.
+If a consumer needs a file produced by a producer task, the task graph must reflect the producer/consumer relationship. Otherwise, a build on a developer machine with stale outputs may pass while a clean CI build fails.
 
-## 18. Các lỗi thường gặp khi build một module
+## 18. Common Mistakes When Building a Single Module
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Gradle báo không tìm thấy project path | Project chưa được `include` hoặc path sai. | Kiểm tra `settings.gradle` và chạy `gradlew projects`. |
-| `:app:compileJava` không tìm thấy class của `domain` | Chưa khai báo project dependency hoặc dependency nằm sai configuration. | Kiểm tra `dependencies` và `compileClasspath`. |
-| Gradle dùng file JAR cũ của module nội bộ | Dùng file dependency/repository dependency thay project dependency. | Khai báo `implementation project(':domain')` nếu cùng build. |
-| Task generator không chạy trước compile | Output được hard-code bằng path, thiếu quan hệ task. | Khai báo task input/output và dependency/provider đúng. |
-| `:app:build` pass nhưng test của `domain` chưa chạy | Project dependency chỉ kéo task producer cần thiết. | Yêu cầu `:domain:test` hoặc tạo verification task/pipeline phù hợp. |
-| Maven không tìm thấy sibling module | Module không thuộc reactor hoặc aggregator không được dùng. | Chạy từ root POM và dùng `-pl app -am`. |
-| Maven dùng artifact local cũ | Chọn `-pl app` mà không thêm upstream module vào reactor. | Dùng `-am` và build sạch. |
-| Maven module không được chọn bởi `-pl` | Sai module path/artifact ID hoặc không nằm trong aggregator. | Kiểm tra `<modules>` và dùng selector chính xác. |
-| Maven dependency không được build dù có trong `dependencyManagement` | `dependencyManagement` chỉ quản lý metadata/version, không thêm dependency. | Khai báo dependency trong `<dependencies>` của module cần dùng. |
-| Build module từ thư mục con thất bại | Root aggregator hoặc wrapper không được sử dụng; parent/module context thiếu. | Chạy từ root build với project path hoặc `-pl` phù hợp. |
-| CI build module khác local | Khác JDK, profile, property, environment hoặc artifact cache. | So sánh lệnh, toolchain, active profiles, properties và nguồn dependency. |
+| Gradle reports project path not found | Project not included or wrong path | Check `settings.gradle` and run `gradlew projects`. |
+| `:app:compileJava` cannot find `domain` classes | Missing project dependency or wrong configuration | Check `dependencies` and `compileClasspath`. |
+| Gradle uses an old JAR of an internal module | Used a file or repository dependency instead of a project dependency | Declare `implementation project(':domain')` if in the same build. |
+| Generator task does not run before compile | Output path hard-coded without task relationship | Declare task inputs/outputs and proper dependency/provider. |
+| `:app:build` passes yet `domain` tests did not run | Project dependency only pulls in needed producer tasks | Request `:domain:test` or create a suitable verification task/pipeline. |
+| Maven cannot find sibling module | Module not in reactor or aggregator not used | Run from root POM and use `-pl app -am`. |
+| Maven uses stale local artifact | Selected `-pl app` without adding upstream modules to reactor | Use `-am` and clean build. |
+| Maven module not selected by `-pl` | Wrong module path/artifact ID or not listed in aggregator | Check `<modules>` and use exact selector. |
+| Maven dependency not built despite being in `dependencyManagement` | `dependencyManagement` only manages metadata/versions, not dependencies | Declare the dependency in `<dependencies>` of the consuming module. |
+| Building module from subdirectory fails | Root aggregator or wrapper not used; parent/module context missing | Run from build root with appropriate project path or `-pl`. |
+| CI builds module differently from local | Different JDK, profile, property, environment, or artifact cache | Compare commands, toolchains, active profiles, properties, and dependency sources. |
 
-## 19. Quy trình thực hiện build module có đầu vào nội bộ
+## 19. Workflow for Building a Module with Internal Inputs
 
-Một quy trình có thể áp dụng cho cả Gradle và Maven:
+A workflow applicable to both Gradle and Maven:
 
-1. **Xác định module đích.** Tìm đúng project path hoặc module path/artifact ID.
-2. **Đọc dependency khai báo.** Xác định các module nội bộ trực tiếp và bắc cầu mà module đích sử dụng.
-3. **Xác nhận chúng thuộc cùng build.** Với Gradle, kiểm tra `settings.gradle`; với Maven, kiểm tra `<modules>` trong aggregator.
-4. **Kiểm tra quan hệ dependency.** Dùng project dependency/variant của Gradle hoặc GAV dependency trong Maven.
-5. **Xác định đầu vào ngoài dependency graph.** Generated files, resource hoặc custom task cần quan hệ producer/consumer rõ ràng.
-6. **Chọn lệnh có phạm vi chính xác.** Gradle dùng task path; Maven dùng `-pl` cùng `-am` khi cần upstream modules.
-7. **Quan sát kế hoạch thực thi.** Dùng Gradle `--dry-run` hoặc Maven reactor summary/log.
-8. **Build từ output sạch khi cần xác minh.** Dùng `clean` để phát hiện phụ thuộc vào artifact cũ.
-9. **Kiểm tra test coverage của upstream.** Xác nhận test nào thực sự chạy; không giả định compile dependency kéo theo test task.
-10. **Lưu lại lệnh build.** Dùng cùng wrapper và lệnh rõ ràng trong tài liệu hoặc CI để các thành viên tái hiện được.
+1. **Identify the target module.** Find the exact project path or module path/artifact ID.
+2. **Read declared dependencies.** Identify direct and transitive internal modules used by the target module.
+3. **Confirm they belong to the same build.** For Gradle, check `settings.gradle`; for Maven, check `<modules>` in the aggregator.
+4. **Verify dependency relationships.** Use Gradle project dependencies/variants or Maven GAV dependencies.
+5. **Identify inputs outside the dependency graph.** Generated files, resources, or custom tasks need explicit producer/consumer relationships.
+6. **Choose a command with exact scope.** Gradle uses task paths; Maven uses `-pl` with `-am` when upstream modules are needed.
+7. **Inspect the execution plan.** Use Gradle `--dry-run` or the Maven reactor summary/log.
+8. **Build from clean outputs when verifying.** Use `clean` to uncover reliance on stale artifacts.
+9. **Check upstream test coverage.** Confirm which tests actually run; do not assume compile dependencies trigger test tasks.
+10. **Record the build command.** Use the same wrapper and explicit command in documentation or CI so team members can reproduce it.
 
-## 20. Ví dụ hoàn chỉnh với Gradle
+## 20. Complete Gradle Example
 
-Giả sử cấu trúc:
+Suppose the structure is:
 
 ```text
 shop/
@@ -787,27 +787,27 @@ plugins {
 }
 ```
 
-Build riêng app:
+Build only `app`:
 
 ```bash
 ./gradlew :app:build
 ```
 
-Quan sát task graph:
+Inspect the task graph:
 
 ```bash
 ./gradlew :app:build --dry-run
 ```
 
-Nếu muốn kiểm tra cả test của ba module:
+If you want to run tests of all three modules as well:
 
 ```bash
 ./gradlew :common:test :domain:test :app:test
 ```
 
-Ba lệnh phục vụ ba mục tiêu khác nhau: build artifact của app cùng producer inputs; xem kế hoạch task; và yêu cầu test của từng module. Hãy chọn lệnh theo mức xác minh cần thiết.
+The three commands serve three distinct purposes: building `app`'s artifact along with producer inputs; inspecting the task plan; and requesting tests for each module. Choose the command matching the level of verification needed.
 
-## 21. Ví dụ hoàn chỉnh với Maven
+## 21. Complete Maven Example
 
 Root `pom.xml`:
 
@@ -827,120 +827,120 @@ Root `pom.xml`:
 </project>
 ```
 
-`domain/pom.xml` khai báo dependency `common`, còn `app/pom.xml` khai báo dependency `domain` với cùng group/version phù hợp.
+`domain/pom.xml` declares a dependency on `common`, and `app/pom.xml` declares a dependency on `domain` with the appropriate group/version.
 
-Build app cùng dependency upstream:
+Build `app` along with upstream dependencies:
 
 ```bash
 ./mvnw -pl app -am clean verify
 ```
 
-Maven chọn các module cần thiết trong reactor, dọn output và chạy lifecycle tới `verify` cho từng module được chọn. Xem reactor summary để xác nhận module nào đã được build.
+Maven selects the required modules in the reactor, cleans outputs, and runs the lifecycle through `verify` for each selected module. Inspect the reactor summary to confirm which modules were built.
 
-Nếu chỉ muốn xem dependency tree của app:
+If you only want to view `app`'s dependency tree:
 
 ```bash
 ./mvnw -pl app dependency:tree
 ```
 
-Nếu muốn build app và các module downstream phụ thuộc vào một module common vừa thay đổi:
+If you want to build `app` and downstream modules that depend on a recently modified `common` module:
 
 ```bash
 ./mvnw -pl common -amd verify
 ```
 
-`-amd` hữu ích khi đánh giá ảnh hưởng của thay đổi thư viện tới các module sử dụng nó. Nó có thể đưa nhiều module downstream vào reactor, nên hãy xem danh sách project được chọn trước khi chạy trên build lớn.
+`-amd` is useful when evaluating the impact of a library change on consuming modules. It can pull many downstream modules into the reactor, so inspect the list of selected projects before running on a large build.
 
-## 22. Tổ chức lệnh build trong CI
+## 22. Organizing Build Commands in CI
 
-Pipeline thường không cần build toàn bộ repository cho mọi thay đổi nếu có thể xác định module bị ảnh hưởng. Tuy nhiên, việc chọn module phải tính cả dependency upstream và downstream theo mục tiêu kiểm tra.
+Pipelines generally do not need to build the entire repository for every change if affected modules can be determined. However, module selection must account for both upstream and downstream dependencies according to verification goals.
 
-Ví dụ chính sách:
+Example policy:
 
-| Loại thay đổi | Phạm vi build gợi ý |
+| Change Type | Recommended Build Scope |
 |---|---|
-| Chỉ thay đổi module app | Build app cùng các dependency nội bộ upstream cần thiết. |
-| Thay đổi module domain | Build/test domain và các module downstream bị ảnh hưởng như app. |
-| Thay đổi module common | Build/test common và các module downstream phụ thuộc vào nó. |
-| Thay đổi root build logic hoặc convention plugin | Có thể cần cấu hình/build nhiều hoặc toàn bộ module vì nhiều project bị ảnh hưởng. |
-| Thay đổi shared schema/generator | Build generator và mọi module tiêu thụ generated output. |
+| Only `app` module changed | Build `app` along with required upstream internal dependencies. |
+| `domain` module changed | Build/test `domain` and affected downstream modules such as `app`. |
+| `common` module changed | Build/test `common` and downstream modules depending on it. |
+| Root build logic or convention plugin changed | May need to configure/build many or all modules since multiple projects are affected. |
+| Shared schema/generator changed | Build the generator and every module consuming the generated output. |
 
-Trong Gradle, project dependency và task graph giúp tự nối producer tasks, nhưng pipeline vẫn cần quyết định test/verification scope. Trong Maven, `-am` và `-amd` hỗ trợ chọn upstream/downstream trong reactor. Cần cẩn thận với bộ lọc module tự động: nếu bỏ sót một consumer, pipeline có thể xanh dù thay đổi làm hỏng module đó.
+In Gradle, project dependencies and the task graph automatically wire producer tasks, though pipelines still need to decide test/verification scope. In Maven, `-am` and `-amd` assist with selecting upstream/downstream modules in the reactor. Be careful with automated module filters: if a consumer is omitted, the pipeline can pass green even when a change breaks that module.
 
-### 22.1. Lệnh build phải có thể tái hiện
+### 22.1. Build Commands Must Be Reproducible
 
-Hãy lưu lệnh và tool version cùng pipeline:
+Keep commands and tool versions alongside the pipeline:
 
 ```bash
 ./gradlew :app:build
 ```
 
-hoặc:
+or:
 
 ```bash
 ./mvnw -pl app -am verify
 ```
 
-CI nên dùng wrapper của repository, JDK/toolchain đã xác định và profile/property rõ ràng. Tránh dùng lệnh khác nhau giữa local và CI mà không giải thích phạm vi.
+CI should use the repository's wrapper, a pinned JDK/toolchain, and explicit profiles/properties. Avoid using different commands locally and in CI without documenting the difference in scope.
 
-## 23. Những hiểu nhầm thường gặp
+## 23. Common Misconceptions
 
-### “Build một module nghĩa là chỉ chạy task của module đó”
+### "Building one module means running only that module's tasks"
 
-Không hoàn toàn. Build tool vẫn phải tạo hoặc phân giải đầu vào cần thiết từ module khác. Gradle đưa producer task của project dependency vào task graph; Maven `-am` thêm upstream modules vào reactor.
+Not entirely. The build tool still must produce or resolve required inputs from other modules. Gradle puts producer tasks of project dependencies into the task graph; Maven `-am` adds upstream modules to the reactor.
 
-### “Gradle `:app:build` tự chạy toàn bộ test của mọi project upstream”
+### "Gradle `:app:build` automatically runs all tests of every upstream project"
 
-Không. Gradle thường chạy các task tạo output mà `app` cần. Test task của upstream chỉ chạy khi được yêu cầu qua task graph hoặc pipeline.
+No. Gradle typically runs the tasks that produce outputs `app` needs. Upstream test tasks run only when requested via the task graph or pipeline.
 
-### “Maven `-pl app` luôn build các sibling dependency”
+### "Maven `-pl app` always builds sibling dependencies"
 
-Không. `-pl` chọn module; `-am` mới yêu cầu thêm các project mà module đó cần trong reactor. Nếu thiếu `-am`, Maven có thể lấy artifact đã cài trong local repository.
+No. `-pl` selects modules; `-am` is what requests adding the projects that the selected module needs in the reactor. Without `-am`, Maven may pull an artifact already installed in the local repository.
 
-### “Chỉ cần liệt kê module trong settings/POM là dependency tự xuất hiện”
+### "Simply listing a module in settings/POM creates dependencies automatically"
 
-Không. Việc include module làm nó thuộc build/reactor. Consumer vẫn phải khai báo dependency tới module đó để build tool hiểu quan hệ sử dụng.
+No. Including a module makes it part of the build/reactor. Consumers must still declare dependencies on that module for the build tool to understand the usage relationship.
 
-### “Dùng đường dẫn JAR nội bộ cũng giống project dependency”
+### "Using an internal JAR path is the same as a project dependency"
 
-Không. File dependency không tự tạo quan hệ producer task. Nó có thể trỏ tới file cũ hoặc chưa tồn tại.
+No. A file dependency does not automatically create a producer task relationship. It can point to a stale or nonexistent file.
 
-### “Dependency trong dependencyManagement tự được build”
+### "Dependencies in `dependencyManagement` are built automatically"
 
-Không. Maven `dependencyManagement` quản lý metadata và version. Dependency phải được khai báo trong `<dependencies>` để được sử dụng.
+No. Maven `dependencyManagement` manages metadata and versions. Dependencies must be declared in `<dependencies>` to be used.
 
-### “Build thành công module đích nghĩa là mọi module liên quan đều đã được test”
+### "Successfully building the target module means all related modules were tested"
 
-Không. Cần xem task graph hoặc reactor execution và xác nhận test task/phase có thực sự được chạy.
+No. Inspect the task graph or reactor execution and verify whether test tasks/phases actually ran.
 
-## 24. Thực hành: build một module cùng đầu vào nội bộ
+## 24. Practice: Building a Module with Internal Inputs
 
-Trong một multi-module project nhỏ có ba module `app`, `domain` và `common`, hãy thực hiện:
+In a small multi-module project with three modules `app`, `domain`, and `common`, practice the following:
 
-1. Khai báo cả ba module trong Gradle settings hoặc Maven aggregator POM.
-2. Khai báo `app` phụ thuộc `domain`, và `domain` phụ thuộc `common`.
-3. Chạy lệnh build chỉ định module đích: `./gradlew :app:build` hoặc `./mvnw -pl app -am verify`.
-4. Quan sát các module và task được đưa vào build.
-5. Thử chạy Gradle `:app:build --dry-run` để xem producer tasks cần thiết.
-6. Với Maven, thử `-pl app` rồi so sánh với `-pl app -am`; kiểm tra artifact nào được lấy từ local repository và module nào thuộc reactor.
-7. Thay đổi một class trong `common` rồi build lại app để xác nhận dependency nội bộ được cập nhật từ checkout hiện tại.
-8. Kiểm tra xem test của `domain` và `common` có chạy hay không. Nếu chưa, yêu cầu rõ các test task hoặc dùng Maven lifecycle phù hợp.
-9. Thêm một generated file làm đầu vào cho module đích và khai báo quan hệ producer/consumer.
-10. Chạy build từ output sạch để phát hiện dependency vào artifact cũ.
+1. Declare all three modules in Gradle settings or a Maven aggregator POM.
+2. Declare `app` depending on `domain`, and `domain` depending on `common`.
+3. Run a build command targeting `app`: `./gradlew :app:build` or `./mvnw -pl app -am verify`.
+4. Observe which modules and tasks are included in the build.
+5. Try running Gradle `:app:build --dry-run` to see the required producer tasks.
+6. With Maven, try `-pl app` and compare it with `-pl app -am`; check which artifact comes from the local repository and which modules are in the reactor.
+7. Modify a class in `common` and rebuild `app` to verify that internal dependencies update from the current checkout.
+8. Check whether `domain` and `common` tests ran. If not, explicitly request their test tasks or use the appropriate Maven lifecycle.
+9. Add a generated file as an input to the target module and declare the producer/consumer relationship.
+10. Run a build from clean outputs to uncover reliance on stale artifacts.
 
-Sau khi thực hành, hãy tự trả lời:
+After practicing, answer for yourself:
 
-- Project path Gradle và module path Maven dùng để làm gì?
-- Vì sao project dependency của Gradle tốt hơn hard-code đường dẫn JAR trong cùng build?
-- `:app:build` đưa những task upstream nào vào graph và vì sao không nhất thiết chạy test upstream?
-- `-pl` và `-am` khác nhau thế nào?
-- Vì sao `-pl app` có thể dùng artifact local cũ?
-- Khi nào cần `-amd`?
-- Làm sao khai báo task producer cho generated input?
-- Khi dependency không nằm trong cùng build/reactor, build tool lấy artifact từ đâu?
+- What are Gradle project paths and Maven module paths used for?
+- Why is a Gradle project dependency better than hard-coding a JAR path within the same build?
+- Which upstream tasks does `:app:build` add to the graph, and why does it not necessarily run upstream tests?
+- How do `-pl` and `-am` differ?
+- Why can `-pl app` use a stale local artifact?
+- When is `-amd` needed?
+- How do you declare a producer task for a generated input?
+- When a dependency is not in the same build/reactor, where does the build tool obtain the artifact?
 
-## 25. Kết luận
+## 25. Conclusion
 
-Build một module trong dự án nhiều mô-đun vẫn cần các đầu vào nội bộ mà module đó sử dụng. Trong Gradle, hãy khai báo project dependency và yêu cầu task bằng project path như `:app:build`; Gradle sẽ đưa các producer task cần thiết của dependency vào task graph. Trong Maven, hãy chạy từ root aggregator, chọn module bằng `-pl` và thêm dependency upstream bằng `-am`, ví dụ `./mvnw -pl app -am verify`.
+Building one module in a multi-module project still requires the internal inputs that module uses. In Gradle, declare project dependencies and request tasks by project path such as `:app:build`; Gradle will place the necessary producer tasks of dependencies into the task graph. In Maven, run from the root aggregator, select the module with `-pl`, and include upstream dependencies with `-am`, for example `./mvnw -pl app -am verify`.
 
-Hãy phân biệt task tạo output với task kiểm thử của module upstream: Gradle project dependency không tự động chạy toàn bộ test của mọi module phụ thuộc. Maven reactor với `-am verify` có thể chạy lifecycle tới verify cho các module được thêm. Với generated file hoặc đầu vào tùy chỉnh, cần khai báo rõ producer, output và consumer input để build sạch trên máy lập trình viên lẫn CI đều tái tạo được. Quan sát task graph hoặc reactor summary giúp xác nhận build đã chọn đúng module và đúng đầu vào.
+Distinguish tasks that produce outputs from test tasks in upstream modules: a Gradle project dependency does not automatically run all tests of every depended-upon module. A Maven reactor with `-am verify` can run the lifecycle through `verify` for added modules. For generated files or custom inputs, explicitly declare the producer, output, and consumer input so clean builds on both developer machines and CI remain reproducible. Inspecting the task graph or reactor summary confirms that the build selected the right modules and inputs.

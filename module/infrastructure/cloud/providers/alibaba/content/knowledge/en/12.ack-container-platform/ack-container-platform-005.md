@@ -1,33 +1,33 @@
-# Node pool, loại instance và phân bố node qua availability zone
+# Node Pools, Instance Types, and Node Distribution Across Availability Zones
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem Statement and Learning Objectives
 
-Một ứng dụng Spring Boot đóng gói thành container có thể chạy tốt trên một ECS, nhưng khi lượng truy cập tăng, một node duy nhất sẽ trở thành điểm lỗi chung cho mọi Pod. Nếu triển khai Kubernetes mà toàn bộ worker node lại nằm ở cùng một **Availability Zone (AZ)**, lỗi của zone đó vẫn có thể khiến dịch vụ ngừng hoạt động, dù Deployment khai báo ba hay mười replica.
+A containerized Spring Boot application may run fine on a single ECS instance, but as traffic grows, a single node becomes a single point of failure for every Pod. If Kubernetes is deployed with all worker nodes sitting in the same **Availability Zone (AZ)**, a failure of that zone can still bring down the service—even when the Deployment declares three or ten replicas.
 
-**Container Service for Kubernetes (ACK)** của Alibaba Cloud tổ chức các worker node thành **node pool** để cấu hình và quản trị theo nhóm: chọn loại ECS, phương thức thanh toán, image hệ điều hành, vSwitch/AZ, nhãn, taint, khả năng tự động mở rộng và quy trình vận hành. Quyết định chọn node pool ảnh hưởng trực tiếp đến **khả năng đặt Pod, năng lực CPU/RAM, địa chỉ IP, hiệu năng, chi phí và khả năng chịu lỗi**.
+Alibaba Cloud's **Container Service for Kubernetes (ACK)** organizes worker nodes into **node pools** to configure and govern them as groups: choosing ECS types, billing methods, OS images, vSwitches/AZs, labels, taints, autoscaling capabilities, and operational procedures. Node pool choices directly affect **Pod scheduling, CPU/RAM capacity, IP addresses, performance, cost, and fault tolerance**.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học thực hành xây dựng ứng dụng trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và sự kiện, với trọng tâm an toàn, mở rộng, giám sát và kiểm soát chi phí. Bài thuộc chương **Nền tảng container ACK** này tập trung vào **Node pool, loại instance và phân bố node qua availability zone**, tức thiết kế, quản trị và kiểm chứng lớp worker compute của ACK.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners practice building applications on Alibaba Cloud—from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, and events—with a focus on security, scalability, monitoring, and cost control. This lesson in the **ACK Container Platform** chapter focuses on **node pools, instance types, and node distribution across availability zones**, covering the design, governance, and verification of ACK's worker compute layer.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **ACK managed control plane**, worker **ECS node**, **node pool**, Pod, Deployment và vSwitch/AZ.
-- Thiết kế node pool theo loại workload, **ECS instance family**, CPU architecture, GPU, lưu trữ và yêu cầu mạng.
-- Chọn một hay nhiều node pool, **multi-instance-type**, node labels/taints và cơ chế auto scaling.
-- Phân biệt **phân bố node qua AZ** với **phân bố Pod qua AZ** bằng `topologySpreadConstraints` và anti-affinity.
-- Lập kế hoạch node/pod capacity theo **requests, allocatable, DaemonSet overhead, max Pods, ENI/IP** và quota.
-- Thử scale-out, AZ failure, drain/upgrade, quan sát và tối ưu chi phí.
+- Distinguish **ACK managed control plane**, **ECS worker nodes**, **node pools**, Pods, Deployments, and vSwitches/AZs.
+- Design node pools by workload type, **ECS instance family**, CPU architecture, GPU, storage, and networking needs.
+- Choose single vs. multiple node pools, **multi-instance-type** configurations, node labels/taints, and autoscaling mechanisms.
+- Distinguish **node distribution across AZs** from **Pod distribution across AZs** using `topologySpreadConstraints` and anti-affinity.
+- Plan node/pod capacity based on **requests, allocatable, DaemonSet overhead, max Pods, ENIs/IPs**, and quotas.
+- Test scale-out, AZ failure simulation, drain/upgrade, observability, and cost optimization.
 
-> **Phạm vi:** Ví dụ dùng ACK managed cluster chạy worker ECS. Tùy loại ACK (managed, dedicated, Auto Mode, Edge), region, Kubernetes version và add-on, tên option và cơ chế quản trị có thể khác nhau. Kiểm tra tài liệu của **đúng cluster type** trước production; những tài nguyên minh họa không phải cấu hình đang tồn tại.
+> **Scope:** Examples use ACK managed clusters running ECS workers. Depending on ACK type (managed, dedicated, Auto Mode, Edge), region, Kubernetes version, and add-ons, option names and governance mechanisms may differ. Check documentation for the **exact cluster type** before production; illustrative resources do not represent live environments.
 
-## 2. Kiến trúc: control plane, worker node và node pool
+## 2. Architecture: Control Plane, Worker Nodes, and Node Pools
 
-Trong Kubernetes, **control plane** nhận desired state, lập lịch và điều phối cluster, còn **worker node** cung cấp CPU, RAM, network và runtime để chạy Pod. Ở ACK managed cluster, Alibaba Cloud quản lý phần control plane theo dịch vụ; khách hàng vẫn chịu trách nhiệm thiết kế lớp worker, cấu hình ứng dụng, quyền truy cập, dữ liệu và khả năng sẵn sàng của workload.
+In Kubernetes, the **control plane** accepts desired state, schedules, and orchestrates the cluster, while **worker nodes** provide CPU, RAM, network, and runtime to run Pods. In an ACK managed cluster, Alibaba Cloud manages the control plane as a service; the customer remains responsible for designing the worker layer, application configuration, access permissions, data, and workload availability.
 
 ```mermaid
 flowchart TB
     USER["GitOps / kubectl / CI-CD"]
     CONTROL["ACK managed control plane<br/>API Server, scheduler, controllers"]
-    subgraph VPC["VPC trong một region"]
+    subgraph VPC["VPC in a region"]
       subgraph ZA["Availability Zone A"]
         AS["vSwitch A"]
         A1["ECS worker A1"]
@@ -42,7 +42,7 @@ flowchart TB
         C1["ECS worker C1"]
       end
     end
-    POOL["Node pool: cấu hình & chính sách scale"]
+    POOL["Node pool: config & scaling policy"]
     PODS["Workload Pods: order-api"]
     USER --> CONTROL
     CONTROL --> POOL
@@ -55,146 +55,146 @@ flowchart TB
     BS --> B1
     CS --> C1
     CONTROL -. "Scheduling" .-> PODS
-    PODS -. "Chạy trên những node đủ điều kiện" .-> A1
+    PODS -. "Run on eligible nodes" .-> A1
     PODS -.-> B1
     PODS -.-> C1
 ```
 
-### 2.1. Những khái niệm không thể thay thế nhau
+### 2.1. Concepts That Cannot Substitute for One Another
 
-| Khái niệm | Là gì? | Quyết định cái gì? |
+| Concept | What is it? | What does it decide? |
 |---|---|---|
-**ACK cluster** | Ranh giới quản trị Kubernetes và hạ tầng liên quan | API server, network plugin, phiên bản K8s, policy cluster |
-**Node pool** | Nhóm node có chung cấu hình quản trị / mẫu tạo node | Instance types, vSwitches, image, billing, scale, labels, taints |
-**ECS worker node** | Máy ảo thực tế được đăng ký với Kubernetes | Tài nguyên `Allocatable` để chạy Pod |
-**Availability Zone** | Miền hạ tầng độc lập trong một region | Vị trí vật lý logic và khả năng cô lập lỗi ở mức zone |
-**vSwitch** | Subnet VPC gắn **một AZ** | IP của ECS/ENI và vùng đặt node |
-**Pod** | Đơn vị chạy một hoặc nhiều container | Chiếm requests/limits và tài nguyên network/storage |
-**Deployment/StatefulSet** | Controller duy trì desired number/identity của Pod | Replica, update, self-healing ứng dụng |
-**Service/Ingress/ALB** | Cách dịch vụ được khám phá hoặc nhận traffic | Định tuyến tới Pod còn sẵn sàng |
+| **ACK cluster** | Management boundary for Kubernetes and related infra | API server, network plugin, K8s version, cluster policies |
+| **Node pool** | Group of nodes sharing a management config / creation template | Instance types, vSwitches, image, billing, scaling, labels, taints |
+| **ECS worker node** | Actual virtual machine registered with Kubernetes | `Allocatable` resources available to run Pods |
+| **Availability Zone** | Independent infrastructure domain within a region | Logical physical location and zone-level fault isolation |
+| **vSwitch** | VPC subnet bound to **one AZ** | ECS/ENI IPs and node placement zone |
+| **Pod** | Execution unit running one or more containers | Consumes requests/limits and network/storage resources |
+| **Deployment/StatefulSet** | Controller maintaining desired Pod count/identity | Replicas, updates, application self-healing |
+| **Service/Ingress/ALB** | How services are discovered or receive traffic | Routing to Ready Pods |
 
-**Node pool không phải Deployment**, còn nhiều node không đồng nghĩa nhiều replica. Một Deployment khai báo ba replica có thể bị scheduler đặt cả ba Pod trên một node nếu không có topology constraints hoặc các điều kiện khác. Và ba worker node nằm ở ba AZ vẫn không có ích cho HA nếu tất cả Pod nghiệp vụ bị ràng buộc vào zone A.
+**A node pool is not a Deployment**, and multiple nodes do not equal multiple replicas. A Deployment with three replicas can have all three Pods placed on a single node by the scheduler if no topology constraints or other conditions exist. And three worker nodes across three AZs still fail to deliver HA if all business Pods are pinned to zone A.
 
-### 2.2. Node pool là template cho node mới
+### 2.2. A Node Pool Is a Template for New Nodes
 
-Theo tài liệu ACK, node pool chứa cấu hình như instance family/type, billing, zone qua vSwitch, image, labels, taints, disk, network và scaling policy. Khi thêm node, ACK tạo ECS theo template rồi join cluster. **Sửa node pool chủ yếu tác động tới node tạo sau đó**, không tự thay đổi toàn bộ ECS đang chạy. Một số tính năng có thao tác đồng bộ tags/labels/taints lên node hiện hữu; đổi loại ECS, OS/disk thường cần chiến lược thay node hoặc nâng cấp riêng.
+Per ACK documentation, a node pool stores settings such as instance family/type, billing, zones via vSwitches, OS image, labels, taints, disks, networking, and scaling policies. When adding nodes, ACK provisions ECS instances from the template and joins them to the cluster. **Editing a node pool primarily affects subsequently created nodes**, rather than automatically mutating all running ECS instances. Some features allow syncing tags/labels/taints to existing nodes; changing ECS types or OS/disks generally requires a dedicated node replacement or upgrade strategy.
 
-Điều này quan trọng khi migration: sửa cấu hình node pool từ CPU architecture cũ sang mới **không tự di chuyển Pod hoặc đổi architecture của các máy hiện có**.
+This matters during migrations: changing a node pool's CPU architecture from old to new **does not automatically move Pods or convert the architecture of existing machines**.
 
-## 3. Những kiểu quản lý node pool và khi nào sử dụng
+## 3. Node Pool Management Modes and When to Use Them
 
-ACK hỗ trợ quản trị node pool theo tính năng và cluster type; không nên đánh đồng tất cả tên gọi.
+ACK supports node pool management based on features and cluster types; do not conflate all mode names.
 
-| Phương án | Điểm chính | Khi nên chọn | Điều cần kiểm tra |
+| Option | Key point | When to choose | What to verify |
 |---|---|---|---|
-**Node pool thường** | Team vận hành chủ động cấu hình/điều chỉnh node | Có quy trình quản trị ECS riêng | Tự lên lịch cập nhật, repair, capacity |
-**Managed node pool** | ACK hỗ trợ các tác vụ O&M tự động như upgrade/repair theo tùy chọn | Muốn giảm công việc bảo trì node | Lịch bảo trì, disruption, quyền, compatibility |
-**Auto Mode/intelligent-managed node pool** | Tự động hóa nhiều hơn việc chọn instance, vận hành và elasticity | Workload phù hợp mô hình quản lý của dịch vụ | Giới hạn OS, billing, image, network và các tính năng hỗ trợ |
-**Node pool chuyên GPU/Spot/system** | Tách tài nguyên theo nhiệm vụ | Batch, ML, workload chi phí cao hoặc system add-ons | Taint/toleration, CPU/GPU separation, spot eviction |
+| **Standard node pool** | Ops team actively configures/adjusts nodes | Have custom ECS management workflows | Schedule updates, repairs, capacity yourself |
+| **Managed node pool** | ACK assists automated O&M tasks like upgrades/repairs per options | Want to reduce node maintenance effort | Maintenance windows, disruption, permissions, compatibility |
+| **Auto Mode / intelligent-managed node pool** | Higher automation of instance selection, O&M, and elasticity | Workloads fit the service's management model | OS limits, billing, images, networking, supported features |
+| **Dedicated GPU/Spot/system pools** | Isolate resources by role | Batch, ML, high-cost workloads, or system add-ons | Taints/tolerations, CPU/GPU separation, spot eviction |
 
-**Auto scaling** và **managed node pool** là **hai chiều khác nhau**: một pool có thể được quản trị node tự động nhưng không nhất thiết scale theo Pod; ngược lại, pool dùng auto scaling cần cấu hình min/max, chọn loại ECS/AZ và chấp nhận tác động khi scale-in.
+**Auto scaling** and **managed node pool** are **two separate dimensions**: a pool can have automated node O&M without scaling to Pod demand; conversely, an autoscaling pool requires setting min/max bounds, choosing ECS types/AZs, and accepting scale-in impact.
 
-Trong **ACK Auto Mode cluster**, hệ thống có thể cung cấp **system node pool** chuyên chạy thành phần cluster, dùng label/taint để cô lập khỏi business workload. Đừng tự áp tên node pool hệ thống, default taint hoặc quyền truy cập của Auto Mode sang mọi ACK managed cluster thường; kiểm tra loại cluster thật.
+In an **ACK Auto Mode cluster**, the system may provide a **system node pool** dedicated to cluster components, using labels/taints to isolate them from business workloads. Do not blindly assume Auto Mode's system pool names, default taints, or access rules apply to every standard ACK managed cluster; inspect the actual cluster type.
 
-## 4. Chọn ECS instance type theo workload
+## 4. Choosing ECS Instance Types by Workload
 
-Chọn loại worker không chỉ dựa trên `vCPU`. Cần xem memory ratio, CPU architecture, performance baseline, ENI/private IP quota, storage IOPS, disk, network bandwidth, GPU và khả dụng ở AZ tương ứng.
+Worker selection is not based on `vCPU` alone. Check memory ratio, CPU architecture, performance baseline, ENI/private IP quotas, storage IOPS, disks, network bandwidth, GPU, and AZ availability.
 
-| Nhóm workload | Đặc tính | Loại ECS nên khảo sát | Điểm kiểm tra |
+| Workload group | Characteristics | ECS families to evaluate | Checkpoints |
 |---|---|---|---|
-Spring Boot REST/API hỗn hợp | CPU + RAM tương đối cân bằng | General-purpose family (ví dụ `g` series được region hỗ trợ) | JVM heap, CPU requests, GC, network |
-Xử lý event, compile hoặc encoding | CPU cao, parallelism lớn | Compute-optimized (ví dụ `c` series) | vCPU, sustained CPU, CPU architecture |
-In-memory cache, search index | RAM lớn trên mỗi vCPU | Memory-optimized (ví dụ `r` series) | Memory allocatable, OOM, eviction |
-AI inference/training | GPU/VRAM/driver CUDA phù hợp | GPU instance family riêng | GPU device plugin, image, quota, GPU taint |
-Log/scratch có I/O đặc thù | Storage bandwidth/IOPS hoặc local disk | Family phù hợp I/O hay local storage | Disk lifecycle, mất dữ liệu khi release |
-Batch không quan trọng thời gian | Có thể retry/interrupt | Spot/preemptible compute node pool | Checkpoint, eviction, fallback on-demand |
-Đa kiến trúc | ARM/AMD64 workload | Pool riêng theo `kubernetes.io/arch` | Image multi-arch, native libraries, toolchain |
+| Mixed Spring Boot REST/API | Balanced CPU + RAM | General-purpose family (e.g., region-supported `g` series) | JVM heap, CPU requests, GC, network |
+| Event processing, compiling, or encoding | High CPU, high parallelism | Compute-optimized (e.g., `c` series) | vCPU, sustained CPU, CPU architecture |
+| In-memory cache, search index | High RAM per vCPU | Memory-optimized (e.g., `r` series) | Memory allocatable, OOM, eviction |
+| AI inference/training | GPU/VRAM/compatible CUDA driver | Dedicated GPU instance families | GPU device plugin, images, quotas, GPU taints |
+| Heavy I/O logs/scratch | Storage bandwidth/IOPS or local disk | I/O-optimized or local-storage families | Disk lifecycle, data loss on release |
+| Time-insensitive batch | Retryable/interruptible | Spot/preemptible compute node pool | Checkpoints, eviction, on-demand fallback |
+| Multi-architecture | ARM/AMD64 workloads | Separate pools by `kubernetes.io/arch` | Multi-arch images, native libs, toolchains |
 
-**Không trộn GPU và non-GPU instance types trong cùng pool** khi tạo node cho GPU workloads; tài liệu ACK khuyến nghị tách, vì scheduler và autoscaler có thể đánh giá sai tài nguyên/cost và GPU quota. Tách pool theo architecture hoặc workload cũng giúp tránh lỗi image `exec format error` và quản lý dependencies của driver.
+**Do not mix GPU and non-GPU instance types in the same pool** when provisioning nodes for GPU workloads; ACK documentation recommends separating them because the scheduler and autoscaler can miscalculate resources/costs and GPU quotas. Separating pools by architecture or workload also prevents `exec format error` image issues and simplifies driver dependencies.
 
-### 4.1. Một instance type duy nhất hay nhiều lựa chọn?
+### 4.1. Single Instance Type or Multiple Choices?
 
-- **Một instance type cố định:** dễ dự báo số lượng CPU/RAM, thuận tiện tuning, nhưng scale-out có thể thất bại nếu zone hết hàng.
-- **Nhiều instance types tương đương:** tăng khả năng mua được máy khi một type/zone thiếu stock; đo và tính resource requests theo loại yếu nhất trong tập.
-- **Chọn bằng instance attributes** (số vCPU, RAM, family...): ở nơi tính năng được hỗ trợ, ACK chọn các loại đáp ứng tiêu chí; tài liệu năm 2026 ghi một số chế độ được phát hành từng giai đoạn, phải xác minh account/ticket.
+- **Fixed single instance type:** predictable CPU/RAM sizing and tuning, yet scale-out can fail if that type goes out of stock in a zone.
+- **Multiple equivalent instance types:** improves provisioning success when one type/zone lacks stock; size and compute resource requests against the weakest type in the list.
+- **Instance attribute-based selection** (vCPU count, RAM, family...): where supported, ACK picks types matching criteria; 2026 docs note some modes roll out in phases, requiring account/ticket verification.
 
-Một pool có thể chọn nhiều ECS types **cùng kiến trúc OS phù hợp**. Đừng đưa một ECS 2 vCPU/4 GiB và một ECS 16 vCPU/64 GiB vào cùng danh sách rồi giả định mỗi node đủ cho cùng một Pod 12 GiB. Một Pod lớn sẽ chỉ được schedule lên loại thỏa requests, dẫn đến autoscaler phải chọn đúng pool/type hoặc Pod tiếp tục Pending.
+A pool can combine multiple ECS types **of the same compatible OS architecture**. Do not mix a 2 vCPU/4 GiB ECS and a 16 vCPU/64 GiB ECS in one list assuming every node fits a 12 GiB Pod. A large Pod will only schedule onto the larger type, forcing the autoscaler to pick accurately or leaving Pods Pending.
 
-### 4.2. Quyết định hệ điều hành, disk và image
+### 4.2. OS, Disk, and Image Decisions
 
-- Kiểm tra image được ACK hỗ trợ: Alibaba Cloud Linux, ContainerOS hoặc distro tương thích theo cluster type.
-- Node cần system disk cho OS/container runtime và có thể data disk để lưu image layers, logs, kubelet temporary data.
-- Docker/containerd image cache, `emptyDir`, log và layer chiếm **ephemeral storage**; ECS có CPU/RAM đủ vẫn có thể bị **DiskPressure** khi disk cạn.
-- Không lưu dữ liệu nghiệp vụ bền vững chỉ trên `hostPath` hoặc disk tạm của node nếu workload phải chịu scale-in/upgrade. Chọn PVC/EBS CSI, NAS, OSS hoặc database phù hợp.
-- Image không tương thích CPU architecture và driver GPU là nguyên nhân thường gặp của node join hoặc Pod startup failure.
+- Verify ACK-supported images: Alibaba Cloud Linux, ContainerOS, or compatible distros per cluster type.
+- Nodes need a system disk for OS/container runtime and optionally a data disk for image layers, logs, and kubelet temporary data.
+- Docker/containerd image caches, `emptyDir`, logs, and layers consume **ephemeral storage**; an ECS with ample CPU/RAM can still hit **DiskPressure** if the disk fills up.
+- Never store durable business data solely on `hostPath` or node-local disks if workloads face scale-in/upgrades. Use PVC/EBS CSI, NAS, OSS, or managed databases.
+- Mismatched CPU architectures or missing GPU drivers are frequent causes of node join or Pod startup failures.
 
-## 5. Sizing node: nhìn `Allocatable`, không nhìn mỗi vCPU/RAM danh định
+## 5. Sizing Nodes: Look at `Allocatable`, Not Just Nominal vCPU/RAM
 
-Một ECS worker chạy kubelet, network agent, container runtime, system daemons và DaemonSet (monitoring/security/CNI). Vì vậy **Kubernetes node Allocatable** thường nhỏ hơn vCPU/RAM danh định.
+An ECS worker runs kubelet, network agents, container runtime, system daemons, and DaemonSets (monitoring/security/CNI). Therefore, **Kubernetes node Allocatable** is always less than nominal vCPU/RAM.
 
 ```text
-Capacity:       tài nguyên vật lý/ảo ECS quảng cáo
-Reserved:       phần dành cho hệ điều hành + kubelet + system agents
-Allocatable:    phần Kubernetes có thể xét cho các Pod
-Requests:       CPU/RAM mà scheduler dùng để xếp Pod
-Actual usage:   mức dùng thực tế theo metrics
+Capacity:       physical/virtual resources advertised by ECS
+Reserved:       portion reserved for OS + kubelet + system agents
+Allocatable:    portion Kubernetes can consider for Pods
+Requests:       CPU/RAM used by scheduler to place Pods
+Actual usage:   real runtime consumption per metrics
 
-Điều kiện sơ bộ để schedule Pod:
+Preliminary Pod scheduling condition:
   sum(pod resource requests)
-  <= node allocatable - requests của Pod đã được đặt
+  <= node allocatable - requests of already scheduled Pods
 ```
 
-Trong thực tế, còn phải xét `maxPods`, nodeSelector/affinity/taints, host ports, volumes, topology, available Pod IP và quota. **CPU/Memory limits không phải thứ scheduler dùng để bảo đảm chỗ ngay từ đầu**; scheduler dựa chủ yếu trên **requests**, còn limits kiểm soát tiêu thụ ở runtime.
+In practice, you must also factor in `maxPods`, nodeSelector/affinity/taints, host ports, volumes, topology, available Pod IPs, and quotas. **CPU/Memory limits are not what the scheduler uses to guarantee initial room**; scheduling relies primarily on **requests**, while limits cap runtime consumption.
 
-### 5.1. Ví dụ capacity planning cho order-api
+### 5.1. Capacity Planning Example for order-api
 
-Giả định **không phải thông số ECS thật**:
+Hypothetical **non-real ECS specs**:
 
 ```text
-Một worker:
+One worker:
   Capacity:      4 vCPU, 16 GiB RAM
-  Allocatable:   3,6 vCPU, 14 GiB RAM
-  DaemonSets:    0,3 vCPU request, 1 GiB RAM request
+  Allocatable:   3.6 vCPU, 14 GiB RAM
+  DaemonSets:    0.3 vCPU request, 1 GiB RAM request
 
-Tài nguyên còn cho business Pods:
-  CPU:           3,3 vCPU
+Remaining resources for business Pods:
+  CPU:           3.3 vCPU
   Memory:       13 GiB
 
-Mỗi Pod Spring Boot:
+Each Spring Boot Pod:
   request.cpu:   500m
   request.mem:   1 GiB
 
-Trần theo CPU: floor(3.300m / 500m) = 6 Pods
-Trần theo RAM: floor(13 / 1)         = 13 Pods
+CPU ceiling: floor(3,300m / 500m) = 6 Pods
+RAM ceiling: floor(13 / 1)        = 13 Pods
 
-Số có thể đặt tối đa theo hai chiều này ≈ 6 Pods/node,
-TRƯỚC KHI xét IP, maxPods, storage và phân bố theo AZ.
+Max placeable along these two dimensions ≈ 6 Pods/node,
+BEFORE considering IPs, maxPods, storage, and AZ distribution.
 ```
 
-Với 12 replica, lý thuyết cần tối thiểu 2 node theo phép chia CPU, nhưng **đó chưa phải thiết kế HA**: nếu một node lỗi thì phải còn sức chứa để đưa Pod về những node khác. Nên có **headroom**, nhiều node/AZ và kiểm thử failover, thay vì đặt `request` cực thấp để scheduler nhồi tất cả lên một máy.
+With 12 replicas, simple CPU division requires at least 2 nodes, but **that is not an HA design**: if one node fails, remaining nodes need headroom to absorb rescheduled Pods. Keep **headroom**, multiple nodes/AZs, and failover tests rather than setting tiny `requests` to pack everything onto one machine.
 
-### 5.2. Sizing Java container đúng cách
+### 5.2. Sizing Java Containers Properly
 
-- Tính **JVM heap + metaspace + direct memory + thread stacks + agent** khi đặt memory request/limit; tránh chỉ nhìn `-Xmx`.
-- CPU request quá thấp có thể gây latency/GC scheduling dưới tải; CPU limit quá chặt có thể gây throttling.
-- Đặt probe readiness/liveness/startup theo thời gian warm-up; Java app khởi động chậm dễ bị restart liên tục nếu probe quá gắt.
-- HPA tính theo CPU utilization dựa trên **requests**, nên thiếu requests hoặc không có metrics có thể làm chính sách không hoạt động như mong muốn.
-- Giữ headroom cho rolling upgrade, node drain, node repair và AZ outage theo mức độ quan trọng của dịch vụ.
+- Sum **JVM heap + metaspace + direct memory + thread stacks + agents** when setting memory requests/limits; do not size from `-Xmx` alone.
+- Too-low CPU requests can cause latency/GC starvation under load; overly tight CPU limits can trigger throttling.
+- Configure readiness/liveness/startup probes for warm-up time; slow-starting Java apps enter restart loops if probes are too aggressive.
+- HPA CPU utilization calculates against **requests**, so missing requests or missing metrics can prevent policies from working as expected.
+- Maintain headroom for rolling upgrades, node drains, node repairs, and AZ outages proportional to service criticality.
 
-## 6. Thiết kế VPC và vSwitch theo AZ
+## 6. Designing VPC and vSwitches by AZ
 
-Một **vSwitch thuộc duy nhất một AZ**. ACK node pool chọn một hoặc nhiều vSwitch đã tồn tại trong VPC cluster; những ECS tạo mới sẽ nằm ở AZ tương ứng với vSwitch được scaling policy chọn. Với HA, tài liệu ACK khuyến nghị chọn vSwitch từ **ít nhất hai AZ**, và hướng dẫn Terway network khuyến nghị cân nhắc **ba AZ** khi region hỗ trợ.
+A **vSwitch belongs to a single AZ**. An ACK node pool selects one or more existing vSwitches in the cluster VPC; newly created ECS instances land in the AZ matching the vSwitch chosen by the scaling policy. For HA, ACK documentation recommends selecting vSwitches across **at least two AZs**, and Terway network guides recommend considering **three AZs** where the region supports it.
 
 ```mermaid
 flowchart TB
-    REGION["Region của ACK cluster"]
-    VPC["VPC: 10.40.0.0/16 (minh họa)"]
+    REGION["ACK cluster Region"]
+    VPC["VPC: 10.40.0.0/16 (illustrative)"]
     A["AZ A<br/>Node vSwitch: 10.40.1.0/24"]
     B["AZ B<br/>Node vSwitch: 10.40.2.0/24"]
     C["AZ C<br/>Node vSwitch: 10.40.3.0/24"]
-    PA["Pod vSwitch A nếu dùng Terway"]
-    PB["Pod vSwitch B nếu dùng Terway"]
-    PC["Pod vSwitch C nếu dùng Terway"]
+    PA["Pod vSwitch A if using Terway"]
+    PB["Pod vSwitch B if using Terway"]
+    PC["Pod vSwitch C if using Terway"]
     NP["ACK multi-AZ node pool"]
     REGION --> VPC
     VPC --> A
@@ -208,71 +208,71 @@ flowchart TB
     C --- PC
 ```
 
-**Giả định CIDR trong sơ đồ chỉ để minh họa.** Các pod vSwitch phải được cấp dải hợp lệ, đủ địa chỉ, ở cùng AZ với node tương ứng khi dùng Terway, đồng thời tránh trùng với những mạng khác theo quy tắc plugin. Service CIDR phải không chồng lấn với các dải không được phép.
+**CIDR assumptions in the diagram are illustrative only.** Pod vSwitches must have valid, sufficiently sized ranges in the same AZ as their corresponding nodes when using Terway, while avoiding prohibited overlaps. Service CIDR must not overlap disallowed ranges.
 
-### 6.1. Node IP và Pod IP có thể dùng nguồn khác nhau
+### 6.1. Node IPs and Pod IPs Can Draw from Different Sources
 
-ACK thường dùng **Terway** hoặc **Flannel** làm CNI, với phương thức cấp Pod IP khác nhau:
+ACK typically uses **Terway** or **Flannel** as its CNI, with different Pod IP allocation mechanisms:
 
-| Network mode | Pod IP được cấp như thế nào? | Điều giới hạn |
+| Network mode | How are Pod IPs assigned? | Limiting factors |
 |---|---|---|
-**Terway shared ENI** | Pod dùng IP trên ENI của node, có thể dùng Pod vSwitch riêng | ENI quota, private IP/ENI, vSwitch free IP |
-**Terway exclusive ENI** | Pod dùng ENI chuyên dụng, tùy cấu hình hỗ trợ | ENI quota, Pod density thường thấp hơn |
-**Terway IP prefix mode** | Cấp IP theo block prefix cho ENI nếu tính năng hỗ trợ | Cần cấu hình node pool/cluster, IP contiguous và phiên bản phù hợp |
-**Flannel** | Pod CIDR / overlay networking theo cấu hình cluster | CIDR, maxPods và phạm vi plugin |
+| **Terway shared ENI** | Pods use IPs on node ENIs, optionally from separate Pod vSwitches | ENI quota, private IPs/ENI, vSwitch free IPs |
+| **Terway exclusive ENI** | Pods get dedicated ENIs per supported configuration | ENI quota, generally lower Pod density |
+| **Terway IP prefix mode** | Assigns IPs in prefix blocks to ENIs if supported | Requires node pool/cluster config, contiguous IPs, and matching version |
+| **Flannel** | Pod CIDR / overlay networking per cluster config | CIDR, maxPods, and plugin scope |
 
-Ở **Terway shared ENI truyền thống**, tài liệu đưa công thức tổng quát:
+In **traditional Terway shared ENI**, documentation provides a general formula:
 
 ```text
 Max pod IP-related count/node
-  ≈ (max ENIs của ECS instance type - 1)
-     × số private IP trên mỗi ENI
+  ≈ (max ENIs of ECS instance type - 1)
+     × private IPs per ENI
 ```
 
-Đây là công thức **theo mode tương ứng**, không áp nguyên xi cho exclusive ENI, IP prefix mode, IPv6 hay mọi version. Khi CNI hết IP, Pod có thể mắc ở `ContainerCreating` dù CPU/RAM còn rất nhiều. Khi kubelet đạt `maxPods`, Pod có thể Pending dù ENI/IP còn dư. Do đó phải theo dõi cả **ECS instance family ENI quota**, **Pod vSwitch available IP** và **node Allocatable**.
+This formula applies **to that specific mode**—do not apply it blindly to exclusive ENI, IP prefix mode, IPv6, or all versions. When CNI runs out of IPs, Pods can stick in `ContainerCreating` despite ample CPU/RAM. When kubelet reaches `maxPods`, Pods can stay Pending despite spare ENIs/IPs. Monitor **ECS instance family ENI quota**, **Pod vSwitch available IPs**, and **node Allocatable** together.
 
-### 6.2. Kiểm tra subnet trước khi chọn instance type
+### 6.2. Inspect Subnets Before Choosing Instance Types
 
-Một node pool có instance đủ lớn nhưng vSwitch chỉ còn vài IP có thể scale-out thất bại. Khi triển khai ba AZ, mỗi AZ cần đủ:
+A node pool with large instances can still fail scale-out if a vSwitch only has a few IPs left. Across three AZs, each AZ needs enough:
 
-- IP cho node ECS, ENI, Pod và hạ tầng khác dùng chung vSwitch.
-- Quota ECS instances, vCPU, ENI, private IP, EIP/NAT nếu liên quan.
-- Route/security group/NAT và truy cập tới ACR/OSS/ACK endpoints theo kiến trúc.
-- Capacity thực tế của instance type tại AZ đó; dự phòng vài loại tương đương giúp giảm thiếu stock.
+- IPs for ECS nodes, ENIs, Pods, and other infrastructure sharing the vSwitch.
+- Quotas for ECS instances, vCPU, ENIs, private IPs, and EIP/NAT if applicable.
+- Routes/security groups/NAT and reachability to ACR/OSS/ACK endpoints.
+- Real instance type capacity in that AZ; listing several equivalent types reduces stockout failures.
 
-Đối với Terway, **Pod vSwitch phải cùng AZ với node**; thêm vSwitch ở AZ khác không tự giải quyết thiếu IP của node trong AZ đang gặp vấn đề.
+For Terway, **Pod vSwitches must be in the same AZ as the nodes**; adding a vSwitch in another AZ will not fix IP exhaustion on nodes in the affected AZ.
 
-## 7. Ba scaling policy và hệ quả phân bố node qua zone
+## 7. Three Scaling Policies and Zone Distribution Outcomes
 
-Khi tạo node pool, các chính sách được tài liệu ACK mô tả gồm:
+When creating a node pool, ACK documentation describes these scaling policies:
 
-| Scaling policy | Cách chọn AZ/instance | Điểm mạnh | Đánh đổi |
+| Scaling policy | How AZ/instance is selected | Strength | Trade-off |
 |---|---|---|---|
-**Priority-based** | Ưu tiên vSwitch/AZ theo thứ tự, chuyển sang AZ khác khi ưu tiên cao không cấp được máy | Phục vụ placement có chủ đích, khu vực gần dependency | Có thể dồn node vào một AZ, không tự cân bằng HA |
-**Cost Optimization** | Ưu tiên type có giá vCPU thấp; với Spot, ưu tiên Spot và có cơ chế dùng on-demand bổ sung nếu bật | Tiết kiệm chi phí khi workload chịu biến động | Có thể lệch AZ, chịu spot reclaim và thay đổi giá |
-**Distribution Balancing** | Phân bố ECS nodes tương đối đều giữa các AZ đã cấu hình | Tốt cho chống lỗi một AZ | Vẫn phụ thuộc stock/quota và phải rebalance khi lệch |
+| **Priority-based** | Prefers vSwitches/AZs in order, falling back to another AZ if high priority fails | Intentional placement near dependencies | Can pile nodes into one AZ, does not auto-balance HA |
+| **Cost Optimization** | Prioritizes types with lowest vCPU price; with Spot, prefers Spot and can supplement with on-demand if enabled | Cost savings for elastic workloads | Can skew AZs, subject to spot reclaim and price changes |
+| **Distribution Balancing** | Distributes ECS nodes relatively evenly across configured AZs | Good for surviving single-AZ failure | Still subject to stock/quotas and requires rebalancing after skew |
 
-Một node pool có **vSwitch ở ba AZ nhưng dùng Priority-based** không bảo đảm ba AZ đều có node. Để tối ưu HA ở mức node, chọn **Distribution Balancing** hoặc thiết kế **pool riêng theo từng AZ** với desired/minimum node có chủ đích. Tuy vậy, **cân bằng node không tự bảo đảm cân bằng Pod**; cần phối hợp Kubernetes scheduling constraints.
+A node pool with **vSwitches in three AZs using Priority-based** does not guarantee all three AZs hold nodes. To optimize node-level HA, pick **Distribution Balancing** or design **separate per-AZ pools** with intentional desired/minimum counts. Even then, **balanced nodes do not guarantee balanced Pods**; pair with Kubernetes scheduling constraints.
 
-### 7.1. Một multi-AZ pool hay một pool cho mỗi zone?
+### 7.1. One Multi-AZ Pool or One Pool Per Zone?
 
-**Một multi-AZ pool:** dễ quản trị, ít template hơn, có thể dùng Distribution Balancing để san node. Phù hợp general-purpose stateless workload và chính sách tương đồng giữa các zone.
+**One multi-AZ pool:** easier management, fewer templates, can use Distribution Balancing to spread nodes. Suits general-purpose stateless workloads with uniform policies across zones.
 
-**Một pool cho mỗi AZ:** kiểm soát rõ số node/instance family, min capacity và quota theo zone; hữu ích khi cần đảm bảo dung lượng tối thiểu riêng từng AZ, khi PVC zonal, cấu hình network khác nhau hoặc autoscaling cần zone-aware. Đổi lại có thêm pool, số lượng cảnh báo và quy trình vận hành.
+**One pool per AZ:** explicit control over node counts/instance families, minimum capacity, and per-zone quotas; useful when guaranteeing per-AZ minimums, using zonal PVCs, differing network configs, or zone-aware autoscaling. Trade-off is more pools, alerts, and operational overhead.
 
-**Nhiều pool theo workload** là một trục khác với theo AZ: có thể có pool system, API on-demand, batch Spot và GPU tách biệt; mỗi pool tự cấu hình multi-AZ hoặc một zone tùy khả năng.
+**Multiple pools by workload** is an orthogonal axis to AZ: you can maintain separate system, on-demand API, Spot batch, and GPU pools, each configured as multi-AZ or single-zone as supported.
 
-### 7.2. Dự phòng nguồn cung ECS
+### 7.2. Hedging ECS Supply
 
-Khi chọn `Instance Type`, ưu tiên nhiều loại có cùng mục tiêu vCPU/RAM và cùng CPU architecture ở các AZ. Nếu một loại hết stock, pool có thể thử loại còn lại theo chính sách. Đánh giá **elasticity strength** và quota hiện tại trong ACK console; không dựa vào điều kiện đã đúng từ nhiều tháng trước.
+When choosing `Instance Type`, list multiple types with matching vCPU/RAM targets and the same CPU architecture across AZs. If one type lacks stock, the pool can try alternatives per policy. Check **elasticity strength** and live quotas in the ACK console rather than relying on availability observed months ago.
 
-### 7.3. Deployment set: bổ sung miền lỗi nhỏ hơn AZ
+### 7.3. Deployment Sets: Adding Sub-AZ Fault Domains
 
-Một AZ có nhiều host vật lý; vài ECS trong cùng zone có thể cùng chịu lỗi host. **ECS deployment set** giúp phân tán instance qua các host khác nhau khi feature được hỗ trợ. Trong ACK, hỗ trợ này có giới hạn loại cluster và điều kiện cấu hình; một số trường hợp chỉ cấu hình được khi **tạo node pool**, không thể bật sau đó cho pool cũ. Deployment set không thay thế HA multi-AZ, mà bổ sung tránh phụ thuộc cùng host trong một zone.
+One AZ spans multiple physical hosts; multiple ECS instances in the same zone could share a host failure. **ECS deployment sets** spread instances across distinct physical hosts when supported. In ACK, support depends on cluster type and configuration rules; in some cases it can only be set at **node pool creation**, not enabled retroactively on an existing pool. Deployment sets do not replace multi-AZ HA, but reduce co-location risk within a zone.
 
-## 8. Phân bố node khác với phân bố Pod
+## 8. Node Distribution Differs from Pod Distribution
 
-ACK scaling policy là quyết định **ECS mới sẽ được tạo ở AZ nào**, còn Kubernetes scheduler quyết định **Pod nào được đặt trên node nào**. Thiết kế thực sự chịu lỗi phải kiểm soát **cả hai lớp**.
+ACK scaling policy decides **which AZ a new ECS instance spawns in**, whereas the Kubernetes scheduler decides **which node a Pod lands on**. Truly fault-tolerant designs control **both layers**.
 
 ```mermaid
 flowchart LR
@@ -296,23 +296,23 @@ flowchart LR
     SCHED --> PC --> NC
 ```
 
-### 8.1. Topology labels được Kubernetes sử dụng
+### 8.1. Topology Labels Used by Kubernetes
 
-ACK worker nodes có các nhãn topology phổ biến:
+ACK worker nodes carry standard topology labels:
 
-| Nhãn | Miền topology | Ứng dụng |
+| Label | Topology domain | Usage |
 |---|---|---|
-`kubernetes.io/hostname` | Một worker node | Tránh dồn replica lên một node |
-`topology.kubernetes.io/zone` | Một Availability Zone | Phân bố replica qua các AZ |
-`topology.kubernetes.io/region` | Region | Xác định vùng; cluster ACK thường hoạt động trong một region |
-`kubernetes.io/arch` | Kiến trúc CPU, ví dụ `amd64`, `arm64` | Chọn image/binary tương thích |
-Custom label như `workload=api` | Node pool hoặc nhóm workload | Hạn chế Pod vào đúng loại node |
+| `kubernetes.io/hostname` | A worker node | Prevent packing replicas onto one node |
+| `topology.kubernetes.io/zone` | An Availability Zone | Spread replicas across AZs |
+| `topology.kubernetes.io/region` | Region | Identify region; an ACK cluster usually runs within one region |
+| `kubernetes.io/arch` | CPU architecture, e.g., `amd64`, `arm64` | Match compatible images/binaries |
+| Custom label like `workload=api` | Node pool or workload group | Restrict Pods to the right node type |
 
-Kiểm tra nhãn **thực tế** bằng `kubectl get nodes --show-labels` hoặc truy vấn từng label. Không giả định một custom label đã được áp từ cấu hình pool cũ nếu chưa đồng bộ tới existing nodes.
+Verify **actual** labels using `kubectl get nodes --show-labels` or querying individual labels. Do not assume a custom label edited into an old pool config has synced to existing nodes.
 
-### 8.2. Deployment với topology spread theo zone và hostname
+### 8.2. Deployment with Zone and Hostname Topology Spread
 
-YAML sau minh họa **Deployment Spring Boot** với ba replica và hai tầng spread. Image chỉ là placeholder, cần thay bằng image được phép từ Artifact Registry/ACR hoặc registry nội bộ:
+The YAML below illustrates a **Spring Boot Deployment** with three replicas and two-tier spread. Image is a placeholder—replace with an approved image from Artifact Registry/ACR or an internal registry:
 
 ```yaml
 apiVersion: apps/v1
@@ -335,18 +335,18 @@ spec:
       labels:
         app: order-api
     spec:
-      # Giả định node pool API đã được gắn custom label này.
+      # Assumes the API node pool carries this custom label.
       nodeSelector:
         workload: api
       topologySpreadConstraints:
-        # Cố gắng giữ số Pod lệch tối đa 1 giữa các AZ đủ điều kiện.
+        # Try to keep Pod skew <= 1 across eligible AZs.
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app: order-api
-        # Ưu tiên trải Pod qua nhiều host, không khóa scale tuyệt đối.
+        # Prefer spreading Pods across hosts without hard-blocking scaling.
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
@@ -379,33 +379,33 @@ spec:
             periodSeconds: 5
 ```
 
-**Giải thích và giới hạn:**
+**Explanation and limitations:**
 
-- `topologySpreadConstraints` xem số replica mang label `app=order-api` ở các domain đủ điều kiện; không tự tạo ECS mới hoặc vSwitch.
-- `DoNotSchedule` giúp tránh mất cân bằng **giữa các AZ được nhìn thấy**, nhưng khi thiếu node ở zone thứ ba, scheduler không tự tạo một zone đủ điều kiện. Muốn bắt buộc số miền tối thiểu, có thể xem `minDomains` nếu Kubernetes/ACK version hỗ trợ; điều đó có thể khiến Pod **Pending** khi một AZ mất.
-- `ScheduleAnyway` là **ưu tiên mềm**, cho scheduler đặt Pod khi không thể trải đều; không bảo đảm phân bố cứng.
-- `nodeSelector: workload=api` đòi hỏi nhãn này đã có trên node. Nếu không, tất cả Pod sẽ Pending dù cluster còn CPU.
-- Readiness endpoint chỉ hợp lệ nếu Spring Boot có Actuator và probes được cấu hình đúng. Kiểm tra đường dẫn và behavior thật trước khi deploy.
-- YAML chưa có Secret, Service, HPA, RBAC hoặc network policy; đây chỉ là **minh họa scheduling**, không phải deployment production hoàn chỉnh.
+- `topologySpreadConstraints` counts replicas matching `app=order-api` across eligible domains; it does not create new ECS instances or vSwitches.
+- `DoNotSchedule` prevents skew **among visible AZs**, yet if the third zone lacks nodes, the scheduler cannot invent an eligible zone. To enforce a minimum domain count, look at `minDomains` if your Kubernetes/ACK version supports it; note that doing so can leave Pods **Pending** when an AZ goes down.
+- `ScheduleAnyway` is a **soft preference**, letting the scheduler place Pods when even spread is impossible; it does not guarantee hard distribution.
+- `nodeSelector: workload=api` requires nodes to actually bear that label. Otherwise, all Pods stay Pending even with idle cluster CPU.
+- The readiness endpoint is valid only if Spring Boot includes Actuator and configured probes. Verify real paths and behavior before deploying.
+- This YAML omits Secret, Service, HPA, RBAC, or network policies; it is a **scheduling illustration**, not a complete production deployment.
 
-### 8.3. Hard constraint hay soft constraint?
+### 8.3. Hard Constraint or Soft Constraint?
 
-| Cách đặt | Ưu điểm | Rủi ro |
+| Placement rule | Advantage | Risk |
 |---|---|---|
-`DoNotSchedule` với spread zone | Giới hạn skew rõ ràng | Có thể giữ Pod Pending khi zone/capacity không đủ |
-`ScheduleAnyway` | Ưu tiên availability, schedule được khi thiếu AZ | Replica có thể dồn về một zone trong sự cố |
-Required node affinity | Chỉ dùng hardware/AZ/pool bắt buộc | Hạn chế scale-out khi thiếu stock |
-Preferred node/pod anti-affinity | Cố gắng phân tán mà không khóa quá chặt | Không bảo đảm topology trong mọi trường hợp |
-Tách pool từng AZ + replica spread | Kiểm soát capacity và placement rõ | Tăng chi phí và công sức quản trị |
+| `DoNotSchedule` with zone spread | Strict skew bound | May keep Pods Pending when zones/capacity run short |
+| `ScheduleAnyway` | Prioritizes availability, schedules even missing an AZ | Replicas may pile into one zone during incidents |
+| Required node affinity | Enforces specific hardware/AZ/pool | Blocks scale-out during stockouts |
+| Preferred node/pod anti-affinity | Encourages spread without hard lock | Does not guarantee topology in every case |
+| Per-AZ pools + replica spread | Clear capacity and placement control | Higher cost and management overhead |
 
-Với dịch vụ quan trọng, nên ghi **trade-off minh bạch**: ưu tiên duy trì hai replica trong hai AZ khi một zone lỗi hay ưu tiên tuyệt đối “mỗi AZ phải có một replica” và chấp nhận không scale đủ khi zone mất? Không có một YAML phù hợp mọi SLO.
+For critical services, document the **explicit trade-off**: prioritize keeping two replicas across two AZs if one zone fails, or strictly enforce "one replica per AZ" and accept failing to scale when a zone is lost? No single YAML fits every SLO.
 
-### 8.4. Pod anti-affinity không thay thế zone spread
+### 8.4. Pod Anti-Affinity Does Not Replace Zone Spread
 
-Ví dụ anti-affinity mềm để tránh đặt hai replica cùng một hostname:
+Example soft anti-affinity to avoid placing two replicas on the same hostname:
 
 ```yaml
-# Fragment nằm dưới spec.template.spec của Deployment.
+# Fragment nested under spec.template.spec of a Deployment.
 affinity:
   podAntiAffinity:
     preferredDuringSchedulingIgnoredDuringExecution:
@@ -417,13 +417,13 @@ affinity:
               app: order-api
 ```
 
-Đây là **fragment bổ sung**, không paste thành root YAML rồi `kubectl apply` trực tiếp. Kết hợp anti-affinity và topology spread nên thử trong cluster có đủ node/AZ, tránh ràng buộc trùng lặp quá chặt khiến Pod không chạy.
+This is an **additive fragment**—do not paste it as a standalone root YAML for `kubectl apply`. Test combining anti-affinity and topology spread in a cluster with enough nodes/AZs to avoid over-constraining Pods into Pending.
 
-## 9. Pod Disruption Budget và readiness khi vận hành node
+## 9. Pod Disruption Budgets and Readiness During Node Operations
 
-**PodDisruptionBudget (PDB)** giới hạn số Pod có thể bị gián đoạn bởi **voluntary disruption** như drain node trong quy trình bảo trì. PDB **không bảo vệ khỏi sự cố AZ/host bất ngờ**, không tự tạo replica và không thay thế readiness probe.
+**PodDisruptionBudget (PDB)** limits how many Pods may be disrupted by **voluntary disruptions** such as node drains during maintenance. PDB **does not protect against sudden AZ/host outages**, does not create replicas, and does not replace readiness probes.
 
-Ví dụ với ba replica, giữ tối thiểu hai replica sẵn sàng khi thực hiện eviction được kiểm soát:
+Example with three replicas, keeping at least two ready during controlled evictions:
 
 ```yaml
 apiVersion: policy/v1
@@ -438,45 +438,45 @@ spec:
       app: order-api
 ```
 
-Khi một AZ bị mất đột ngột, PDB không thể ngăn Pod đã mất; controller sẽ cố tạo Pod thay thế nếu có chỗ. Khi drain một node, PDB có thể **chặn eviction** nếu việc loại Pod khiến số ready còn dưới hai. Một số thao tác quản lý node có timeout và cách xử lý riêng khi drain thất bại; cần kiểm tra ACK feature/operation cụ thể trước bảo trì.
+If an AZ drops abruptly, PDB cannot save lost Pods; the controller attempts to recreate replacements where capacity exists. During a node drain, PDB can **block eviction** if removing a Pod would drop ready count below two. Some ACK node operations have specific timeouts and fallback behavior when drain fails; check the documentation for the exact ACK operation before maintenance.
 
-**Readiness** quyết định Pod có được đưa vào Service endpoints hay không; **liveness** xử lý tiến trình không khỏe; **startup** cho app đủ thời gian khởi động. Ba khái niệm cần cấu hình riêng, đặc biệt với Spring Boot warm-up và connection tới DB.
+**Readiness** controls whether a Pod enters Service endpoints; **liveness** handles hung processes; **startup** gives apps enough boot time. Configure all three distinctly, especially for Spring Boot warm-up and DB connections.
 
-## 10. Node scaling, HPA và autoscaling: ba vòng điều khiển
+## 10. Node Scaling, HPA, and Autoscaling: Three Control Loops
 
-Các cơ chế scaling trả lời những câu hỏi khác nhau:
+Scaling mechanisms answer different questions:
 
-| Cơ chế | Điều chỉnh | Tín hiệu | Điều không tự làm |
+| Mechanism | Adjusts | Signal | What it does not do automatically |
 |---|---|---|---|
-**HPA** | Số replica của Deployment/StatefulSet được hỗ trợ | CPU, RAM hoặc custom/external metrics | Không tự mua ECS nếu node không còn chỗ |
-**Node scaling / instant scaling** | Số ECS worker trong node pool | Pending Pod/capacity và chính sách scaler | Không tự sửa requests/affinity sai |
-**VPA** (nếu cài và phù hợp) | Đề xuất/điều chỉnh Pod resources | Lịch sử tài nguyên | Không mặc định thay thế HPA; cần xem chế độ và tương tác |
-**Manual expected nodes** | Target node count theo người vận hành | Quyết định capacity | Không tự theo tải nếu không bật auto scaling |
+| **HPA** | Replica count of supported Deployment/StatefulSet | CPU, RAM, or custom/external metrics | Does not buy ECS nodes if nodes are full |
+| **Node scaling / instant scaling** | ECS worker count in node pool | Pending Pods/capacity and scaler policies | Does not fix bad requests/affinity |
+| **VPA** (if installed and suitable) | Recommends/adjusts Pod resources | Resource history | Does not replace HPA by default; check modes and interaction |
+| **Manual expected nodes** | Target node count set by operator | Capacity decision | Does not track load if auto scaling is off |
 
 ```mermaid
 flowchart LR
-    TRAF["Traffic tăng"]
-    HPA["HPA: tăng order-api replicas"]
-    PEND["Pods mới cần chỗ"]
+    TRAF["Traffic increases"]
+    HPA["HPA: scales up order-api replicas"]
+    PEND["New Pods need room"]
     SCALER["ACK node scaling"]
-    ECS["Tạo worker ECS theo pool/AZ"]
+    ECS["Provisions ECS workers per pool/AZ"]
     SCH["Kubernetes scheduler"]
-    READY["Pods Ready nhận traffic"]
+    READY["Pods Ready serving traffic"]
     TRAF --> HPA --> PEND --> SCALER --> ECS --> SCH --> READY
 ```
 
-### 10.1. Khi nào scaler có thể không tạo được node?
+### 10.1. When Can the Scaler Fail to Provision a Node?
 
-- Pod có `nodeSelector`/affinity không khớp bất kỳ node pool auto scaling nào.
-- Chỉ chọn một loại ECS và **AZ hết stock**, hoặc vCPU quota đã cạn.
-- vSwitch thiếu IP, Terway thiếu Pod IP/ENI quota hoặc thiếu quota resource pool.
-- Node mới không đủ allocatable memory/CPU, Pod yêu cầu GPU hay architecture ngoài phạm vi pool.
-- Node pool chạm `maxNodes`, auto scaling chưa bật hoặc scaling policy không phù hợp.
-- Pod yêu cầu PV zonal chỉ gắn được AZ khác với node đang được tạo.
+- Pods have `nodeSelector`/affinity matching no autoscaling node pool.
+- Only one ECS type is configured and **the AZ is out of stock**, or vCPU quota is exhausted.
+- vSwitch lacks IPs, Terway lacks Pod IP/ENI quota, or resource pool quota is reached.
+- New nodes lack sufficient allocatable memory/CPU, or Pods request GPUs/architectures outside the pool.
+- Node pool hit `maxNodes`, auto scaling is disabled, or scaling policy does not match.
+- Pods require zonal PVs bound to an AZ other than where nodes are being created.
 
-ACK tài liệu năm 2026 mô tả **node instant scaling** cho nhiều cluster version hiện hành. Cần kiểm tra kiểu scaler/phiên bản cluster và rule selection thực tế; không coi tên “instant” là SLA node được tạo trong vài giây.
+2026 ACK docs describe **node instant scaling** across many current cluster versions. Verify the scaler type/cluster version and actual selection rules; do not assume "instant" is an SLA guaranteeing nodes in seconds.
 
-### 10.2. Ví dụ HPA cho order-api
+### 10.2. HPA Example for order-api
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -500,45 +500,45 @@ spec:
           averageUtilization: 65
 ```
 
-HPA này cần **metrics-server/monitoring được cấu hình** và Pod có CPU requests; nó không bảo đảm nodes sẽ tự tăng nếu chưa bật node scaling. CPU utilization 65% là **ví dụ khởi đầu**, phải thử với latency và QPS thực của Spring Boot.
+This HPA requires a configured **metrics-server/monitoring** and CPU requests on Pods; it does not ensure nodes scale if node scaling is disabled. 65% CPU utilization is a **starting example**—tune against actual Spring Boot latency and QPS.
 
-### 10.3. Manual scale-in và mất dữ liệu node-local
+### 10.3. Manual Scale-In and Node-Local Data Loss
 
-Theo hướng dẫn ACK về điều chỉnh **Expected Nodes**, giảm số node có thể dẫn tới **release ECS** cùng system/data disks liên quan, làm mất dữ liệu local. Một số thao tác scale-in có thể **tiếp tục loại node khi drain không thành công**; với workload yêu cầu strict drain, cần dùng quy trình remove-node được hỗ trợ thay vì coi PDB là hàng rào tuyệt đối.
+Per ACK guidance on adjusting **Expected Nodes**, reducing node count can trigger **releasing ECS instances** along with attached system/data disks, destroying local data. Some scale-in actions may **proceed to remove a node even if drain fails**; for workloads requiring strict draining, use supported remove-node workflows rather than treating PDB as an absolute barrier.
 
-**Không lưu dữ liệu nghiệp vụ quan trọng trong `hostPath` hoặc `emptyDir` trên node sẽ được thu hồi**. Dùng PVC/managed database/OSS/NAS phù hợp và xác minh StorageClass reclaim policy, volume attachment và zone.
+**Never store critical business data in `hostPath` or `emptyDir` on nodes subject to reclamation.** Use PVCs/managed databases/OSS/NAS and verify StorageClass reclaim policies, volume attachments, and zones.
 
-## 11. Chọn node pools theo chính sách chi phí và độ tin cậy
+## 11. Selecting Node Pools by Cost Policy and Reliability
 
-### 11.1. Ví dụ cấu trúc pool
+### 11.1. Example Pool Structure
 
-| Node pool | Loại ECS | Billing | AZ | Scheduling | Mục đích |
+| Node pool | ECS types | Billing | AZ | Scheduling | Purpose |
 |---|---|---|---|---|---|
-`api-stable` | General-purpose nhiều loại tương đương | Pay-as-you-go hoặc subscription phù hợp | A/B/C | `workload=api` | API production cần sẵn sàng |
-`worker-batch` | Compute-optimized | Spot có fallback nếu cần | A/B/C | `workload=batch`, taint | ETL/job retry được |
-`cache-memory` | Memory-optimized | Stable compute | A/B/C theo data requirements | `workload=cache` | Workload RAM lớn |
-`gpu-inference` | GPU tương thích | Theo demand hoặc reserved | AZ có GPU stock | `accelerator=gpu`, taint | AI inference |
-`system-reserved` | Theo cluster type/managed feature | Phù hợp cluster | Nhiều AZ | System taints | Add-ons cần cô lập |
+| `api-stable` | Multiple equivalent general-purpose types | Pay-as-you-go or suitable subscription | A/B/C | `workload=api` | Production API requiring high availability |
+| `worker-batch` | Compute-optimized | Spot with fallback if needed | A/B/C | `workload=batch`, taint | Retryable ETL/jobs |
+| `cache-memory` | Memory-optimized | Stable compute | A/B/C per data requirements | `workload=cache` | High-RAM workloads |
+| `gpu-inference` | Compatible GPUs | On-demand or reserved | AZs with GPU stock | `accelerator=gpu`, taint | AI inference |
+| `system-reserved` | Per cluster type/managed feature | Cluster-matched | Multi-AZ | System taints | Isolated add-ons |
 
-Mỗi pool có thể tách theo **environment** hoặc resource priority, nhưng đừng tạo hàng chục pool chỉ khác tên rồi gây khó giám sát. Tập trung vào khác biệt thực sự: hardware, billing, AZ, OS, labels/taints, policy O&M và bảo mật.
+Pools can be separated by **environment** or resource priority, yet avoid creating dozens of pools differing only in name, which complicates monitoring. Focus on real differences: hardware, billing, AZ, OS, labels/taints, O&M policies, and security.
 
-### 11.2. Spot pool cần có rào chắn
+### 11.2. Spot Pools Need Guardrails
 
-Spot/preemptible ECS có thể bị thu hồi, không thích hợp làm nguồn duy nhất cho API cần uptime cao. Có thể dùng:
+Spot/preemptible ECS instances can be reclaimed and are unsuitable as the sole compute for high-uptime APIs. Consider:
 
-- **On-demand stable baseline** ở ba AZ cho API, autoscale trong khoảng đã định.
-- **Spot pool** cho Job, CronJob, background processing có checkpoint/retry; gắn taint để API quan trọng không chạy nhầm.
-- **Spot + on-demand fallback** nếu tính năng cluster/node pool hỗ trợ, kiểm tra tỷ lệ và quota.
-- **Pod priority/preemption**, PDB, graceful termination và điểm lưu state ngoài node để giảm tác động.
+- **On-demand stable baseline** across three AZs for APIs, autoscaling within defined bounds.
+- **Spot pool** for Jobs, CronJobs, and background processing with checkpoints/retries; add taints so critical APIs are never scheduled there by mistake.
+- **Spot + on-demand fallback** if supported by cluster/node pool features; check ratios and quotas.
+- **Pod priority/preemption**, PDBs, graceful termination, and off-node state storage to minimize disruption.
 
-Đừng chỉ so đơn giá vCPU: khi spot bị thu hồi, throughput batch, retry, cache rebuild, network egress và nguy cơ downtime cũng là chi phí.
+Do not compare vCPU unit price alone: when Spot is reclaimed, batch throughput loss, retries, cache rebuilds, network egress, and downtime risk all carry costs.
 
-### 11.3. Taint và toleration cho batch
+### 11.3. Taints and Tolerations for Batch
 
-Giả sử pool batch có nhãn `workload=batch` và taint `dedicated=batch:NoSchedule`. Pod batch phải có selector/toleration tương ứng:
+Suppose the batch pool carries label `workload=batch` and taint `dedicated=batch:NoSchedule`. Batch Pods must include matching selector and toleration:
 
 ```yaml
-# Fragment spec của Pod/Job, không phải tài nguyên đầy đủ.
+# Pod/Job spec fragment, not a complete resource.
 nodeSelector:
   workload: batch
 tolerations:
@@ -548,28 +548,28 @@ tolerations:
     effect: NoSchedule
 ```
 
-**Toleration không chủ động đưa Pod vào pool**; nó chỉ cho phép đi qua taint. `nodeSelector`/node affinity mới ràng buộc Pod vào pool. Không thêm toleration rộng cho mọi business Pod nếu muốn giữ cô lập.
+**A toleration does not actively steer Pods into a pool**; it merely permits passing the taint. `nodeSelector`/node affinity binds the Pod to the pool. Avoid adding broad tolerations to all business Pods if isolation is desired.
 
-## 12. Dữ liệu, volume và ràng buộc Availability Zone
+## 12. Data, Volumes, and Availability Zone Constraints
 
-Ứng dụng stateless có thể được đặt lại lên node khác dễ hơn stateful workload. **PersistentVolume (PV) dùng cloud disk** thường có ràng buộc zone; một Pod gắn disk ở AZ A có thể không attach thành công vào node ở AZ B. Điều này tác động trực tiếp khi topology spread, scale-out và mất AZ.
+Stateless applications reschedule onto other nodes more easily than stateful workloads. **PersistentVolumes (PVs) backed by cloud disks** typically have zone constraints; a Pod attached to a disk in AZ A usually cannot attach that disk to a node in AZ B. This directly impacts topology spread, scale-out, and AZ outages.
 
-| Dữ liệu | Lựa chọn | Tác động lên AZ/HA |
+| Data | Choice | Impact on AZ/HA |
 |---|---|---|
-`emptyDir` / image cache | Local ephemeral | Mất khi Pod/node bị xóa, không phù hợp lưu bền vững |
-`hostPath` | Thư mục trên node | Gắn chặt vào node, không có HA tự động |
-PVC sử dụng ESSD qua CSI | Block volume theo điều kiện sản phẩm | Thường bị giới hạn AZ và attachment |
-NAS | Shared file service theo phạm vi hỗ trợ | Cần thiết kế network, mount, performance |
-OSS | Object API | Phù hợp static assets, backups, logs; không thay file system POSIX |
-RDS/PolarDB | Managed DB | HA do DB service thiết kế, phải kiểm tra zone topology riêng |
+| `emptyDir` / image cache | Local ephemeral | Lost when Pod/node is deleted; unsuitable for durable storage |
+| `hostPath` | Node directory | Tied to a single node, no automatic HA |
+| PVC using ESSD via CSI | Block volume per product conditions | Typically bound to a single AZ and attachment limits |
+| NAS | Shared file service within supported scope | Requires network, mount, and performance design |
+| OSS | Object API | Fits static assets, backups, logs; not a POSIX filesystem |
+| RDS/PolarDB | Managed DB | HA handled by DB service; check zone topology separately |
 
-### 12.1. `WaitForFirstConsumer` khi dùng PVC
+### 12.1. `WaitForFirstConsumer` When Using PVCs
 
-StorageClass với `volumeBindingMode: WaitForFirstConsumer` (nếu CSI/driver hỗ trợ) giúp trì hoãn việc cấp PV cho tới khi scheduler biết Pod sẽ chạy ở zone nào. Cách này giảm tình huống PVC tạo disk ở AZ A nhưng scheduler muốn đặt Pod ở B.
+A StorageClass with `volumeBindingMode: WaitForFirstConsumer` (if supported by the CSI/driver) delays provisioning the PV until the scheduler determines which zone the Pod will run in. This avoids creating a disk in AZ A when the scheduler wants to place the Pod in AZ B.
 
 ```yaml
-# Mẫu cấu hình để THẢO LUẬN; provisioner/parameters thay theo
-# phiên bản ACK CSI và StorageClass trong cluster thật.
+# Config sample for DISCUSSION; adjust provisioner/parameters
+# for your actual cluster's ACK CSI version and StorageClass.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -582,413 +582,413 @@ parameters:
   type: cloud_essd
 ```
 
-**Không áp mẫu này trực tiếp** khi chưa kiểm tra CSI driver và tham số ở cluster. Volume vẫn chịu giới hạn attach/zone, access modes và reclaim policy; `WaitForFirstConsumer` không biến ESSD thành replicated cross-zone storage.
+**Do not apply this sample directly** without verifying the cluster's CSI driver and parameters. Volumes remain subject to attach/zone limits, access modes, and reclaim policies; `WaitForFirstConsumer` does not turn ESSD into cross-zone replicated storage.
 
-### 12.2. StatefulSet và phân bố AZ
+### 12.2. StatefulSets and AZ Distribution
 
-StatefulSet có thể duy trì tên Pod/PVC ổn định, nhưng cần thiết kế **database replication** và failure handling riêng. Đặt ba database Pods ở ba AZ không có nghĩa dữ liệu được đồng bộ đúng hoặc election an toàn. Sử dụng operator/managed service phù hợp, theo dõi quorum, latency replication và recovery.
+StatefulSets maintain stable Pod/PVC identities, yet still require dedicated **database replication** and failure handling. Placing three database Pods in three AZs does not mean data replicates correctly or leader election is safe. Use appropriate operators/managed services and monitor quorum, replication lag, and recovery.
 
-## 13. Tài nguyên system, bảo mật và cô lập workload
+## 13. System Resources, Security, and Workload Isolation
 
-Node pool là ranh giới vận hành thuận tiện, nhưng **không phải security boundary cứng mặc định**. Các Pod trên cùng ECS cùng chia sẻ kernel và nhiều tài nguyên hệ thống; node labels chỉ hỗ trợ scheduling, không tự chặn lưu lượng hay cấp quyền cloud.
+A node pool is a convenient operational boundary, **not a hard security boundary by default**. Pods on the same ECS share the kernel and many host resources; node labels guide scheduling without blocking traffic or granting cloud permissions.
 
-### 13.1. Những kiểm soát cần phối hợp
+### 13.1. Controls That Must Work Together
 
-| Lớp | Kiểm soát | Điểm cần nhớ |
+| Layer | Control | Key reminder |
 |---|---|---|
-Cluster API | Kubernetes RBAC, admission, audit | Người có quyền deploy không tự có quyền tạo node pool |
-Alibaba Cloud IAM | RAM least privilege cho ACK/ECS/VPC/Auto Scaling | Tách quyền quản trị cluster với vận hành app |
-Workload identity | RRSA hoặc cơ chế được cluster hỗ trợ | Không để Pod không tin cậy dùng rộng quyền instance RAM role |
-Scheduling | Taints, tolerations, nodeSelector/affinity | Cô lập vị trí chạy, không thay network/identity |
-Network | Terway NetworkPolicy/SG/PodNetworking theo mode | Kiểm tra khả năng hỗ trợ NetworkPolicy theo ENI mode |
-Node OS | Patch, ContainerOS, managed upgrades, image hardening | Managed không làm image ứng dụng tự an toàn |
-Secrets | Secret manager, encryption và quyền truy cập | Không gắn AccessKey dài hạn trong YAML |
-Pod security | SecurityContext, non-root, capabilities | Tránh privileged container không cần thiết |
-Supply chain | ACR image signing/scanning, pin digest | Giảm nguy cơ image không đáng tin |
-Monitoring | Logs, metrics, events và audit | Theo dõi drift, taint/label changes, scale anomalies |
+| Cluster API | Kubernetes RBAC, admission, audit | Someone allowed to deploy does not automatically get pool creation rights |
+| Alibaba Cloud IAM | Least-privilege RAM for ACK/ECS/VPC/Auto Scaling | Separate cluster admin from app operations |
+| Workload identity | RRSA or cluster-supported mechanism | Do not let untrusted Pods inherit broad instance RAM role rights |
+| Scheduling | Taints, tolerations, nodeSelector/affinity | Isolates placement; does not replace network or identity |
+| Network | Terway NetworkPolicy/SG/PodNetworking per mode | Check NetworkPolicy support per ENI mode |
+| Node OS | Patches, ContainerOS, managed upgrades, image hardening | Managed nodes do not automatically make app images secure |
+| Secrets | Secret manager, encryption, access controls | Never embed long-lived AccessKeys in YAML |
+| Pod security | SecurityContext, non-root, capabilities | Avoid unnecessary privileged containers |
+| Supply chain | ACR image signing/scanning, digest pinning | Reduce risk of untrusted images |
+| Monitoring | Logs, metrics, events, and audits | Watch for drift, taint/label changes, scaling anomalies |
 
-**Lưu ý với Terway:** một số capability NetworkPolicy hoặc SG per pod phụ thuộc shared/exclusive/trunk ENI mode và add-on version; đừng giả định Pod traffic luôn được chặn bởi security group ECS, đặc biệt với traffic giữa các Pod trên cùng node.
+**Terway note:** certain NetworkPolicy or per-pod SG capabilities depend on shared/exclusive/trunk ENI mode and add-on version; do not assume ECS security groups always block Pod traffic, especially between Pods on the same node.
 
-### 13.2. System workloads cần có chỗ
+### 13.2. System Workloads Need Room
 
-DaemonSet của CNI, CSI, log collector, security agent thường chạy trên nhiều node. Khi size worker, tính **requests của DaemonSet** và overhead từ OS/kubelet, tránh chỉ cộng requests của Deployment nghiệp vụ. Với ACK Auto Mode system node pool, kiểm tra taints/labels do dịch vụ cấp thay vì ghi đè thủ công; thay đổi có thể khiến add-ons không schedule được.
+DaemonSets for CNI, CSI, log collectors, and security agents run across many nodes. When sizing workers, include **DaemonSet requests** plus OS/kubelet overhead rather than summing business Deployment requests alone. On ACK Auto Mode system node pools, respect service-managed taints/labels rather than overwriting them manually, which can prevent add-ons from scheduling.
 
-## 14. Quy trình tạo node pool multi-AZ trên ACK
+## 14. Process for Creating a Multi-AZ Node Pool on ACK
 
-Các bước sau là **trình tự thiết kế và thao tác trong console**, không phải một tập lệnh có thể chạy tự động trên mọi cluster. Giao diện thay đổi theo loại ACK và phiên bản; trước khi thao tác production cần có account/region và quyền phù hợp.
+The steps below describe a **design and console workflow**, not a script that runs identically across all clusters. UI differs by ACK type and version; production changes require the right account/region and permissions.
 
-### Bước 1 — Xác định SLO và domain lỗi
+### Step 1 — Define SLO and Failure Domain
 
-Ví dụ nhóm đặt mục tiêu ứng dụng API duy trì tối thiểu **hai replica sẵn sàng khi mất một AZ**. Từ SLO đó suy ra yêu cầu:
+Suppose the team targets keeping at least **two Ready replicas when one AZ is lost** for an API. From that SLO follow the requirements:
 
-- Có worker node ở ít nhất ba AZ nếu region hỗ trợ và cần chịu mất một zone mà vẫn phân tán trên hai zone.
-- Có **capacity headroom** trên các AZ còn lại để tiếp nhận Pod được tạo lại.
-- Dữ liệu nghiệp vụ không chỉ nằm trên disk/node trong một AZ.
-- Load balancer, readiness, database/OSS, registry và egress tương thích HA.
-- Có cơ chế kiểm tra cảnh báo và diễn tập failover; không chỉ tin số replica trong YAML.
+- Worker nodes in at least three AZs if supported by the region and needed to survive losing one zone while staying spread across two zones.
+- **Capacity headroom** in the surviving AZs to absorb recreated Pods.
+- Business data not residing solely on node-local disks in one AZ.
+- HA-compatible load balancers, readiness probes, databases/OSS, registries, and egress.
+- Alert verification and failover drills rather than trusting YAML replica counts alone.
 
-### Bước 2 — Chuẩn bị mạng
+### Step 2 — Prepare Networking
 
-Chọn VPC của cluster, tạo/kiểm tra vSwitch cho worker ở AZ A/B/C; với Terway, kiểm tra Pod vSwitch tương ứng và **IP còn trống trong từng zone**. Kiểm tra route, security group, NAT/SNAT, DNS và khả năng pull image từ ACR. Nếu vSwitch hết IP, node pool có thể gặp lỗi tạo ECS hoặc Pod sẽ kẹt ở CNI.
+Select the cluster VPC and create/verify worker vSwitches in AZs A/B/C; with Terway, check matching Pod vSwitches and **available IPs per zone**. Verify routes, security groups, NAT/SNAT, DNS, and image pull access to ACR. Exhausted vSwitch IPs will cause ECS provisioning failures or Pods stuck in CNI.
 
-### Bước 3 — Chọn instance types có khả năng thay thế
+### Step 3 — Choose Substitutable Instance Types
 
-Với Spring Boot, có thể khảo sát general-purpose ECS cùng architecture, RAM/vCPU ratio tương đương và giới hạn ENI đủ dùng. Chọn **nhiều type** hợp lệ trong region/AZ, tránh một type duy nhất. Nếu đòi hỏi performance predictability, đo CPU/Memory/network thay vì chỉ so giá.
+For Spring Boot, evaluate general-purpose ECS types sharing architecture, similar RAM/vCPU ratios, and adequate ENI limits. Pick **multiple eligible types** within the region/AZ instead of relying on a single type. If predictable performance is critical, benchmark CPU/Memory/network rather than comparing price alone.
 
-### Bước 4 — Tạo pool
+### Step 4 — Create the Pool
 
-Trong ACK console, chọn cluster → **Nodes → Node Pools → Create Node Pool**. Các mục cần rà soát:
+In the ACK console, go to cluster → **Nodes → Node Pools → Create Node Pool**. Review these settings:
 
-| Nhóm cấu hình | Ví dụ lựa chọn | Rủi ro nếu bỏ sót |
+| Setting group | Example choice | Risk if missed |
 |---|---|---|
-Name/owner/tag | `api-stable`, `env=prod`, team | Không biết ai chịu trách nhiệm hoặc chi phí |
-Managed features | Managed node pool / auto O&M theo hỗ trợ | Nâng cấp hoặc repair ngoài kế hoạch |
-Billing | Pay-as-you-go hoặc subscription phù hợp | Spot bị reclaim, không dự báo được hóa đơn |
-Instance types | 2–4 loại cùng architecture và profile | Hết stock, node thiếu RAM/ENI |
-VPC/vSwitch | VPC cluster, 3 vSwitch ở 3 AZ | Dồn node một AZ, thiếu IP |
-Scaling policy | **Distribution Balancing** nếu cần chia đều | Priority-based dồn về một zone |
-Scaling mode | Manual hoặc Auto; đặt min/max nếu Auto | Pod Pending, scale-in gián đoạn |
-OS/image | Image được ACK hỗ trợ | Node join thất bại |
-Disk | System/data disk đủ image/cache/log | DiskPressure hoặc chi phí disk thừa |
-Labels | `workload=api` | Workload không match node |
-Taints | Chỉ khi cần cô lập | Pod không có toleration sẽ Pending |
-SSH/access | Hạn chế public access, cấp quyền có kiểm soát | Bề mặt tấn công lớn |
-O&M window | Bảo trì, upgrade, auto repair | Drain khi không có replica dự phòng |
+| Name/owner/tag | `api-stable`, `env=prod`, team | Unclear ownership or cost attribution |
+| Managed features | Managed node pool / auto O&M per support | Unplanned upgrades or repairs |
+| Billing | Pay-as-you-go or suitable subscription | Spot reclaimed; unpredictable bill |
+| Instance types | 2–4 types with same arch and profile | Stockout, nodes short on RAM/ENI |
+| VPC/vSwitch | Cluster VPC, 3 vSwitches across 3 AZs | Nodes pile into one AZ, IP exhaustion |
+| Scaling policy | **Distribution Balancing** for even spread | Priority-based concentrates in one zone |
+| Scaling mode | Manual or Auto; set min/max if Auto | Pods Pending, disruptive scale-in |
+| OS/image | ACK-supported image | Node join failure |
+| Disk | System/data disks sized for images/cache/logs | DiskPressure or excess disk fees |
+| Labels | `workload=api` | Workloads fail to match nodes |
+| Taints | Only when isolation is required | Pods without tolerations stay Pending |
+| SSH/access | Restrict public access, controlled auth | Broad attack surface |
+| O&M window | Maintenance, upgrades, auto repair | Drains occurring without spare replicas |
 
-### Bước 5 — Xác minh pool đã thật sự phân bố
+### Step 5 — Verify the Pool Is Actually Distributed
 
-Đừng dừng lại ở trạng thái node pool **Active**. Đối chiếu:
+Do not stop at seeing the node pool status **Active**. Cross-check:
 
-- Số node thực theo **AZ**, bằng ACK console và node labels.
-- Instance types thực tế mà ACK đã cấp; có thể khác thứ tự dự kiến.
-- `Ready`, `Allocatable`, Pod IP, DiskPressure, MemoryPressure và DaemonSets.
-- Mức sẵn sàng của Application Pods, không chỉ node count.
-- Cloud quota và khả năng scale-out ở từng AZ sau khi đã tạo node.
+- Actual node count per **AZ** via ACK console and node labels.
+- Actual instance types provisioned by ACK; they may differ from preferred order.
+- `Ready`, `Allocatable`, Pod IPs, DiskPressure, MemoryPressure, and DaemonSets.
+- Readiness of Application Pods, not just node count.
+- Cloud quotas and scale-out capability in each AZ after initial creation.
 
-### Bước 6 — Deploy ứng dụng có topology rules
+### Step 6 — Deploy Applications with Topology Rules
 
-Triển khai Deployment/Service/Ingress như phù hợp, thêm `topologySpreadConstraints`, requests, probes, PDB và HPA. Test mới đủ kết luận cả cluster lẫn workload đang chịu lỗi theo mục tiêu.
+Deploy Deployment/Service/Ingress as appropriate, adding `topologySpreadConstraints`, requests, probes, PDB, and HPA. Only testing proves both cluster and workload meet fault-tolerance goals.
 
-## 15. Nâng cấp, sửa node và rút node khỏi pool an toàn
+## 15. Safely Upgrading, Repairing, and Removing Nodes from a Pool
 
-Worker node tồn tại lâu có thể cần vá OS CVE, nâng kubelet/containerd, thay ECS family, thay image hoặc bị đánh dấu unhealthy. Managed node pool có các cơ chế upgrade và auto repair, nhưng mức tự động, concurrency, maintenance window và xử lý drain phụ thuộc chế độ/cấu hình.
+Long-lived worker nodes eventually need OS CVE patches, kubelet/containerd upgrades, ECS family changes, OS image updates, or replacement when unhealthy. Managed node pools provide upgrade and auto-repair features, though automation scope, concurrency, maintenance windows, and drain handling vary by mode/config.
 
-### 15.1. Quy trình trước khi đổi node
+### 15.1. Pre-Change Procedure
 
-1. **Chốt phạm vi:** node pool nào, số node, AZ, instance types, daemonsets, PVC và workload được đặt lên.
-2. **Xem capacity:** những AZ/node còn lại có đủ requests, IP, CPU/RAM, GPU và volume attach để tiếp nhận Pod không?
-3. **Xem PDB:** `kubectl get pdb -A`; tránh `minAvailable` bằng tổng replica, vì drain có thể bị chặn.
-4. **Kiểm tra workload stateful/local:** `hostPath`, `emptyDir`, cache, file buffer, StatefulSet, PVC và CSI zone.
-5. **Tạo node dự phòng trước khi rút node cũ**, khi có thể. Đừng mong node pool sửa instance type sẽ tự đổi các node cũ.
-6. **Theo dõi một node canary:** Node Ready, CNI, CSI, GPU drivers, readiness, p95 latency, network, billing.
-7. **Thực hiện rolling node replacement** theo maintenance window, tránh rút nhiều node trong cùng AZ hoặc nhiều AZ cùng lúc.
-8. **Kiểm tra sau:** số Pod ready, bố trí theo AZ, HPA/node scaler, metric hệ thống và kế hoạch rollback.
+1. **Confirm scope:** which node pool, node count, AZs, instance types, daemonsets, PVCs, and scheduled workloads.
+2. **Check capacity:** do remaining AZs/nodes have enough requests, IPs, CPU/RAM, GPUs, and volume attach slots for displaced Pods?
+3. **Check PDBs:** `kubectl get pdb -A`; avoid `minAvailable` equal to total replicas, which blocks drains.
+4. **Check stateful/local workloads:** `hostPath`, `emptyDir`, caches, file buffers, StatefulSets, PVCs, and CSI zones.
+5. **Provision replacement capacity before draining old nodes** when possible. Do not expect changing a node pool's instance type to convert old nodes in-place.
+6. **Monitor a canary node:** Node Ready, CNI, CSI, GPU drivers, readiness, p95 latency, network, billing.
+7. **Execute rolling node replacement** inside maintenance windows, avoiding removing multiple nodes in the same AZ or across AZs simultaneously.
+8. **Post-check:** Ready Pod count, AZ spread, HPA/node scaler, system metrics, and rollback plan.
 
-### 15.2. Cordon và drain là các bước khác nhau
+### 15.2. Cordon and Drain Are Distinct Steps
 
-`kubectl cordon` đánh dấu node không nhận Pod mới; `kubectl drain` yêu cầu evict Pod có thể di chuyển (tôn trọng PDB theo điều kiện Kubernetes), để có thể bảo trì hoặc loại node.
+`kubectl cordon` marks a node unschedulable for new Pods; `kubectl drain` requests evicting movable Pods (respecting PDBs under Kubernetes conditions) for maintenance or node removal.
 
 ```bash
-# CHỈ ĐỌC, kiểm tra trong cluster có quyền phù hợp.
+# READ-ONLY checks on an appropriately authorized cluster.
 kubectl get nodes -o wide
 kubectl get pods -A -o wide
 kubectl get pdb -A
 
-# Chỉ là mẫu thao tác cho một node đã phê duyệt thay thế.
-# KHÔNG chạy với tên node production nếu chưa có change window/rollback.
+# Operational sample ONLY for an approved node replacement.
+# DO NOT run against production nodes without a change window/rollback plan.
 # kubectl cordon <VERIFIED_NODE_NAME>
 # kubectl drain <VERIFIED_NODE_NAME> --ignore-daemonsets --timeout=20m
-# kubectl uncordon <VERIFIED_NODE_NAME>  # Chỉ khi node vẫn thuộc cluster và an toàn.
+# kubectl uncordon <VERIFIED_NODE_NAME>  # Only if node stays in cluster safely.
 ```
 
-Drain có thể không hoàn tất vì PDB, Pod dùng local storage, hoặc workload không có replica; lệnh trên **cố ý không dùng** flag bỏ qua bảo vệ dữ liệu local. Không chạy `--force`, `--delete-emptydir-data` hay xóa trực tiếp ECS production chỉ để làm lệnh nhanh thành công mà chưa kiểm tra tác động. Một số thao tác ACK scale-in/auto repair có **timeout và chính sách xử lý drain thất bại** khác với `kubectl drain` thông thường; xem tài liệu của thao tác thực tế.
+Drains can stall due to PDBs, local storage Pods, or single-replica workloads; the sample intentionally omits flags that bypass local data protection. Do not run `--force`, `--delete-emptydir-data`, or terminate production ECS instances directly just to force completion without assessing impact. Some ACK scale-in/auto-repair actions have **timeouts and failure handling** differing from standard `kubectl drain`; consult docs for that specific operation.
 
-### 15.3. Auto repair không phải HA tuyệt đối
+### 15.3. Auto Repair Is Not Absolute HA
 
-ACK managed node pool có thể tự phát hiện/khôi phục node không khỏe khi bật chức năng. Quá trình có thể restart kubelet hoặc ECS và cố evict Pod. Nếu số replica ít hoặc không có capacity thay thế, ứng dụng vẫn có thể bị gián đoạn. Đừng coi auto repair là lý do để bỏ PDB, multi-AZ, readiness và monitoring.
+ACK managed node pools can automatically detect/recover unhealthy nodes when enabled. Recovery may restart kubelet or ECS and attempt Pod eviction. With too few replicas or no spare capacity, applications can still suffer downtime. Never treat auto repair as an excuse to skip PDBs, multi-AZ, readiness, or monitoring.
 
-### 15.4. Điều chỉnh cấu hình node pool đã tồn tại
+### 15.4. Modifying an Existing Node Pool
 
-Sửa image/instance type/system disk/scaling policy của pool **thường dùng cho node tạo sau đó**. Nếu muốn đồng bộ labels/taints/tags lên node hiện có, sử dụng tính năng đồng bộ được ACK hỗ trợ, nhưng phải xem ảnh hưởng tới Pod:
+Updating image/instance type/system disk/scaling policy on a pool **primarily applies to subsequently created nodes**. To sync labels/taints/tags to existing nodes, use ACK-supported synchronization while checking Pod impact:
 
-- Xóa label mà Deployment yêu cầu có thể khiến Pod mới không được schedule.
-- Gắn `NoSchedule` mới không chủ động evict Pod đang chạy; nếu muốn rút chúng cần quy trình khác.
-- Gắn `NoExecute` hoặc thay toleration có thể gây eviction ngoài dự kiến.
-- Thay image/architecture của node mới trước khi build image multi-arch làm Pod crash.
+- Removing a label required by a Deployment can prevent new Pods from scheduling.
+- Adding a new `NoSchedule` taint does not evict running Pods; draining them requires another step.
+- Adding `NoExecute` or altering tolerations can trigger unexpected evictions.
+- Changing node images/architectures before publishing multi-arch container images causes Pod crashes.
 
-## 16. High availability phải được kiểm tra bằng sự cố thực tế
+## 16. High Availability Must Be Tested with Realistic Failures
 
-### 16.1. Mất một AZ: những gì phải sống sót?
+### 16.1. Losing One AZ: What Must Survive?
 
-Ví dụ ba AZ A/B/C, mỗi AZ có một node API và một Pod order-api. Nếu mất zone A:
+Suppose three AZs A/B/C each host one API node and one order-api Pod. If zone A fails:
 
-1. Pod A mất hoặc bị đánh dấu NotReady; Service không nên chuyển traffic tới Pod không ready.
-2. Pod B/C vẫn tiếp tục phục vụ; database, cache, DNS và load balancer phải đáp ứng cơ chế HA riêng.
-3. Deployment cố khởi tạo Pod thay thế; scheduler tìm node phù hợp trong B/C hoặc chờ node scaler cấp node mới.
-4. Nếu strict topology spread/PDB/PV ràng buộc quá chặt, Pod thay thế có thể Pending; độ sẵn sàng tức thời đến từ **hai Pod còn sống**, không phải Pod đã được tái tạo.
-5. Khi zone A trở lại, có thể cần **rebalance node/POD** để phục hồi khả năng chịu lỗi tiếp theo; Kubernetes không nhất thiết tự chuyển Pod đang chạy chỉ vì topology có thể cân bằng đẹp hơn.
+1. Pod A disappears or becomes NotReady; Service should stop routing traffic to unready Pods.
+2. Pods B/C continue serving; database, cache, DNS, and load balancer must uphold their own HA.
+3. Deployment attempts to recreate the missing Pod; the scheduler looks for eligible nodes in B/C or waits for the node scaler to add nodes.
+4. If strict topology spread/PDB/PV constraints are too tight, the replacement Pod may remain Pending; immediate availability comes from the **two surviving Pods**, not the recreated Pod.
+5. When zone A recovers, **node/Pod rebalancing** may be needed to restore future fault tolerance; Kubernetes does not necessarily migrate running Pods just to make topology even again.
 
-**PDB không ngăn AZ outage**, và autoscaler không tự di chuyển PV zonal sang AZ mới. SLO “mất một zone vẫn còn đủ năng lực” phải được kiểm tra qua throughput, error rate và p95/p99 trong tình huống suy giảm.
+**PDB does not stop an AZ outage**, and the autoscaler cannot move zonal PVs to another AZ. Verify the SLO "surviving one zone loss with sufficient capacity" by measuring throughput, error rate, and p95/p99 under degraded operation.
 
-### 16.2. Bài toán dự trữ N+1 qua AZ
+### 16.2. N+1 Capacity Math Across AZs
 
-Giả sử tổng requests của ứng dụng tiêu thụ **60% capacity khả dụng** và được chia đều qua ba AZ. Khi mất một AZ, nếu capacity còn lại là **2/3**, tổng requests cần được đáp ứng bởi hai zone:
+Suppose total application requests consume **60% of available capacity** evenly across three AZs. Losing one AZ leaves **2/3** of capacity, so total requests fall on two zones:
 
 ```text
-Tỷ lệ tải yêu cầu trên capacity còn lại
-  = tổng workload requests / capacity còn lại
-  = 0,60 / (2/3)
-  = 0,90 = 90%
+Required load ratio on remaining capacity
+  = total workload requests / remaining capacity
+  = 0.60 / (2/3)
+  = 0.90 = 90%
 
-Nếu trước sự cố đã dùng 75% tổng capacity:
-  0,75 / (2/3) = 1,125 = 112,5%
-  -> hai AZ còn lại KHÔNG đủ capacity nếu tải giữ nguyên.
+If pre-incident usage was 75% of total capacity:
+  0.75 / (2/3) = 1.125 = 112.5%
+  -> the remaining two AZs CANNOT handle the load if traffic stays constant.
 ```
 
-Các phép tính là **ví dụ capacity planning**, chưa tính CPU throttling, memory variance, Pod IP, Pod scheduling, startup surge hay non-uniform traffic. Thông thường cần thêm headroom để bù burst, rolling upgrade và failure domain khác. Đặt minNodes vừa đủ chạy bình thường nhưng không đủ qua AZ failure là **cost optimization đánh đổi HA**, không nên ghi là “đã multi-AZ nên an toàn”.
+These are **capacity planning examples**, omitting CPU throttling, memory variance, Pod IPs, scheduling overhead, startup surges, and uneven traffic. Usually extra headroom is needed for bursts, rolling upgrades, and other failure domains. Setting minNodes just enough for steady state without surviving AZ loss is **cost optimization at the expense of HA**—do not claim "it's multi-AZ so it's safe."
 
-### 16.3. Kiểm thử failover không làm mất dữ liệu
+### 16.3. Testing Failover Without Data Loss
 
-Trong lab hoặc change window đã phê duyệt, mô phỏng node/AZ **thông qua giảm capacity có kiểm soát**, không tự ý tắt cả hạ tầng AZ thật. Theo dõi:
+In a lab or approved change window, simulate node/AZ loss **via controlled capacity reduction**, never by shutting down live AZ infrastructure. Track:
 
-- Bao nhiêu Pod còn Ready trong 30 giây đầu và sau khi điều phối?
-- `kubectl get endpointslices`/Service có còn hướng vào Pod không ready?
-- HPA/node scaler có tạo node/Pod ở AZ thay thế được không?
-- Latency/QPS/error rate và số connection reset trong quá trình lỗi?
-- PVC, DB, message queue, network endpoint có sống qua sự cố không?
-- Khi khôi phục node, phân bố có quay về đa AZ không; có cần rebalance an toàn?
+- How many Pods remain Ready in the first 30 seconds and after reconciliation?
+- Do `kubectl get endpointslices`/Services stop pointing to unready Pods?
+- Does HPA/node scaler provision nodes/Pods in surviving AZs?
+- Latency/QPS/error rate and connection resets during the fault?
+- Do PVCs, DB, message queues, and network endpoints survive intact?
+- Once nodes recover, does distribution return to multi-AZ, or is safe rebalancing required?
 
-Ghi lại **RTO thực đo**, lỗi thực và vị trí Pod trước/sau. Không tự nhận “HA đạt” chỉ từ trạng thái cluster Ready.
+Record **measured RTO**, actual errors, and Pod placement before/after. Never declare "HA passed" purely from cluster Ready status.
 
-## 17. Khả năng chịu lỗi khi có Spot, maintenance và burst traffic
+## 17. Fault Tolerance Under Spot, Maintenance, and Traffic Bursts
 
-Khả năng thiếu ECS trong một AZ xảy ra cả khi **không có sự cố vật lý**: spot reclaim, hết stock, quota, deploy tăng đột biến, bảo trì hoặc scaling quá nhanh.
+ECS shortages in an AZ happen even **without physical outages**: spot reclaims, stockouts, quotas, deployment surges, maintenance, or rapid scaling.
 
-| Sự kiện | Ảnh hưởng | Thiết kế bù |
+| Event | Impact | Compensating design |
 |---|---|---|
-Spot reclaim | Node biến mất, Pod cần chạy lại | Workload retry được, on-demand baseline và fallback |
-Hết hàng instance type trong AZ | Pool không scale-out như dự định | Nhiều instance types/AZ, kiểm tra elasticity strength |
-Hết Pod IP vSwitch | Pod `ContainerCreating` hoặc network allocation fail | Dự phòng CIDR, nhiều Pod vSwitch trong AZ, theo dõi IP |
-Quota ECS/ENI/vCPU | Scale request thất bại | Capacity reservation/quota planning nếu cần |
-Pod affinity quá chặt | Pending dù node rảnh | Xem `describe pod`, sửa policy có kiểm soát |
-PDB chặn eviction | Node upgrade/repair kẹt | Dự phòng replica, điều chỉnh PDB theo SLO |
-Volume gắn AZ cụ thể | Pod không chạy ở AZ thay thế | Data HA/replication, PVC topology-aware |
-Image pull lỗi khi node mới | Pod startup chậm, không Ready | ACR endpoint, image caching, registry/network |
-Traffic bùng nổ quá nhanh | HPA tạo Pod trước khi node sẵn sàng | Warm capacity, minNodes, rollout/queue backpressure |
+| Spot reclaim | Node vanishes, Pods must reschedule | Retryable workloads, on-demand baseline and fallback |
+| Instance type out of stock in AZ | Pool fails to scale out as planned | Multiple instance types/AZs, check elasticity strength |
+| Pod vSwitch IP exhaustion | Pods stuck `ContainerCreating` or network alloc fails | Reserve CIDR headroom, multiple Pod vSwitches per AZ, monitor IPs |
+| ECS/ENI/vCPU quota | Scale requests fail | Capacity reservations/quota planning if needed |
+| Overly strict Pod affinity | Pending despite idle nodes | Inspect `describe pod`, adjust policies safely |
+| PDB blocks eviction | Node upgrade/repair stalls | Spare replicas, align PDB with SLO |
+| Zonal volume attachment | Pod cannot run in another AZ | Data HA/replication, topology-aware PVCs |
+| Image pull errors on new nodes | Slow Pod startup, not Ready | ACR endpoints, image caching, registry/network |
+| Rapid traffic burst | HPA spawns Pods before nodes are ready | Warm capacity, minNodes, rollout/queue backpressure |
 
-Không giả định scale-out luôn tức thì. Tạo ECS, gắn ENI, pull image, chạy init container, khởi động JVM và readiness có thể mất thời gian; một ứng dụng cần phục vụ burst trong vài giây có thể phải giữ **warm capacity** và cân nhắc rate limiting/caching/queue.
+Never assume scale-out is instantaneous. Provisioning ECS, attaching ENIs, pulling images, running init containers, booting JVM, and passing readiness take time; services needing sub-second burst response may require **warm capacity** alongside rate limiting/caching/queues.
 
-## 18. Lệnh kiểm tra node, AZ và scheduling trong ACK
+## 18. Commands to Inspect Nodes, AZs, and Scheduling in ACK
 
-Ví dụ lệnh **chỉ đọc** dùng khi đã cấu hình `kubectl` đúng cluster/context. Kiểm tra context trước, tránh vô tình xem hoặc sửa production:
+**Read-only** examples once `kubectl` targets the right cluster/context. Check context first to avoid inspecting or touching production accidentally:
 
 ```bash
-# Xác định cluster/context đang kết nối
+# Confirm active cluster/context
 kubectl config current-context
 
-# Tổng quan node, instance size, readiness
+# Node overview, instance sizes, readiness
 kubectl get nodes -o wide
 kubectl top nodes
 
-# Xem zone/region/architecture/workload labels
+# Inspect zone/region/architecture/workload labels
 kubectl get nodes \
   -L topology.kubernetes.io/zone \
   -L topology.kubernetes.io/region \
   -L kubernetes.io/arch \
   -L workload
 
-# Xem Allocatable và điều kiện node
+# Inspect node Allocatable and conditions
 kubectl describe node <VERIFIED_NODE_NAME>
 
-# Xem Pod và node/AZ hiện tại trong namespace của lab
+# Inspect current Pods and node/AZ placement in lab namespace
 kubectl get pods -n commerce -o wide
 kubectl get deployment -n commerce
 kubectl get pdb -n commerce
 kubectl get hpa -n commerce
 
-# Pod bị Pending: xem FailedScheduling Events
+# Pending Pods: inspect FailedScheduling Events
 kubectl describe pod <VERIFIED_POD_NAME> -n commerce
 
-# Xem sự kiện trong namespace, sắp theo thời gian
+# Inspect namespace events ordered chronologically
 kubectl get events -n commerce --sort-by=.metadata.creationTimestamp
 ```
 
-`kubectl top` yêu cầu metrics backend tương ứng. Các placeholder `<VERIFIED_NODE_NAME>` và `<VERIFIED_POD_NAME>` không được chạy nguyên xi; thay bằng đối tượng lab thật. Kubernetes không hiển thị toàn bộ nguyên nhân lỗi cấp ECS stock/Auto Scaling group, vì vậy khi scale-out thất bại phải xem thêm **ACK node pool events, ECS/VPC quotas và logs của scaler**.
+`kubectl top` requires a working metrics backend. Do not run placeholders `<VERIFIED_NODE_NAME>` and `<VERIFIED_POD_NAME>` literally; substitute real lab objects. Kubernetes does not expose every ECS stockout/Auto Scaling group error, so when scale-out fails, also inspect **ACK node pool events, ECS/VPC quotas, and scaler logs**.
 
-### 18.1. Kiểm tra các node theo từng zone
+### 18.1. Checking Nodes by Zone
 
-Có thể xem chi tiết nhãn zone của một node:
+Query a node's zone label directly:
 
 ```bash
 kubectl get node <VERIFIED_NODE_NAME> \
   -o jsonpath='{.metadata.labels.topology\.kubernetes\.io/zone}'
 
-# In các Pod order-api và node nhận Pod.
+# Print order-api Pods and their assigned nodes.
 kubectl get pods -n commerce \
   -l app=order-api -o wide
 ```
 
-Để lập báo cáo phân bố, đối chiếu tên node của mỗi Pod với zone label của node đó. Không nhầm **số node/node pool** với **số Pod/zone**.
+To report distribution, map each Pod's node name to that node's zone label. Never confuse **nodes per pool** with **Pods per zone**.
 
-## 19. Giám sát capacity, cân bằng AZ và sức khỏe node pool
+## 19. Monitoring Capacity, AZ Balance, and Node Pool Health
 
-Giám sát worker phải kết hợp **control plane desired state**, ACK node pool, Kubernetes scheduling, ECS metrics và network. Chỉ nhìn CPU average toàn cluster sẽ bỏ sót AZ hết IP hoặc một pool GPU không còn capacity.
+Worker monitoring must combine **control plane desired state**, ACK node pools, Kubernetes scheduling, ECS metrics, and networking. Looking only at cluster-wide average CPU misses an AZ out of IPs or an exhausted GPU pool.
 
-| Tín hiệu | Nguồn | Hành động |
+| Signal | Source | Action |
 |---|---|---|
-Node count desired/current/Ready theo pool | ACK console và Kubernetes | Phát hiện thiếu node, scale-out không đạt |
-Node count theo AZ | Node topology labels + ACK | Phát hiện lệch phân bố hoặc AZ mất node |
-Pod Ready/Pending/Unschedulable theo AZ | Kubernetes metrics/events | Phân biệt thiếu tài nguyên và lỗi app |
-CPU/memory requests so với Allocatable | Kube-state-metrics/Prometheus/Grafana hoặc công cụ tương đương | Dự báo sức chứa scheduler |
-CPU/memory thực, throttling, OOM | Container/node metrics | Tuning JVM, requests/limits, sizing ECS |
-`maxPods` và Pod density | Node spec, kubelet/CNI metrics | Phát hiện trần Pod trên node |
-ENI/private IP/vSwitch free IP | ECS/VPC/Terway metrics | Tránh `ContainerCreating` vì thiếu IP |
-ECS quota và instance stock | Quota Center / ACK scaling events | Nhiều type, vùng và hạn mức dự phòng |
-DiskPressure/image disk usage | Node conditions / filesystem metrics | Dọn image/cache/log hoặc nâng disk hợp lý |
-Node NotReady/restarts/reboots | ACK/CloudMonitor/Kubernetes events | Điều tra CNI, kubelet, OS, cloud events |
-Scale-out latency / Pod startup latency | ACK events + application metrics | Chuẩn bị warm capacity cho burst |
-PDB disruptionsAllowed | Kubernetes PDB metrics | Kiểm soát maintenance tránh downtime |
-Application p95/p99, error rate, QPS | ARMS/APM/Ingress/ALB và app logs | Kiểm chứng SLO chứ không chỉ node uptime |
-Cost/usage theo pool/AZ/instance family | ECS/ACK/Billing/Tags | So sánh cost và redundancy |
+| Desired/current/Ready node count per pool | ACK console and Kubernetes | Detect missing nodes, stalled scale-out |
+| Node count per AZ | Node topology labels + ACK | Detect skew or AZ node loss |
+| Ready/Pending/Unschedulable Pods per AZ | Kubernetes metrics/events | Distinguish resource shortage from app bugs |
+| CPU/memory requests vs. Allocatable | Kube-state-metrics/Prometheus/Grafana or equivalent | Forecast scheduler headroom |
+| Actual CPU/memory, throttling, OOM | Container/node metrics | Tune JVM, requests/limits, ECS sizing |
+| `maxPods` and Pod density | Node spec, kubelet/CNI metrics | Detect per-node Pod ceilings |
+| ENI/private IPs/vSwitch free IPs | ECS/VPC/Terway metrics | Prevent `ContainerCreating` IP exhaustion |
+| ECS quotas and instance stock | Quota Center / ACK scaling events | Keep backup types, zones, and quota headroom |
+| DiskPressure/image disk usage | Node conditions / filesystem metrics | Prune images/cache/logs or size disks properly |
+| Node NotReady/restarts/reboots | ACK/CloudMonitor/Kubernetes events | Investigate CNI, kubelet, OS, cloud events |
+| Scale-out latency / Pod startup latency | ACK events + application metrics | Keep warm capacity for bursts |
+| PDB disruptionsAllowed | Kubernetes PDB metrics | Guard maintenance against downtime |
+| Application p95/p99, error rate, QPS | ARMS/APM/Ingress/ALB and app logs | Validate SLOs beyond node uptime |
+| Cost/usage by pool/AZ/instance family | ECS/ACK/Billing/Tags | Weigh cost against redundancy |
 
-### 19.1. Ngưỡng cảnh báo gợi ý
+### 19.1. Suggested Alert Thresholds
 
-Các ngưỡng chỉ là **ví dụ cần chỉnh theo baseline và SLO**:
+Thresholds are **examples to tune against baselines and SLOs**:
 
-- **Pod Pending do Unschedulable > 5 phút:** kiểm tra requests, constraints, autoscaler, stock và IP.
-- **Một AZ không còn Ready node** trong pool API vốn cần ba AZ: cảnh báo ngay dù ứng dụng chưa ngừng.
-- **vSwitch Pod còn ít IP** so với dự báo scale-out trong một giờ: cảnh báo capacity.
-- **Node pool desired > current** quá lâu: kiểm tra ECS quota/instance stock/bootstrap.
-- **DiskPressure/MemoryPressure** kéo dài: cảnh báo trước khi Pod bị evict.
-- **Node pool lệch AZ kéo dài** sau đợt scale: đánh giá Distribution Balancing và rebalance.
-- **PDB disruptionsAllowed = 0** sát giờ maintenance: cần giảm tốc độ hoặc bổ sung Pod capacity.
-- **Chi phí Spot fallback / pay-as-you-go tăng** nhanh: rà soát chính sách thay thế, tránh cú sốc ngân sách.
+- **Pod Pending due to Unschedulable > 5 minutes:** check requests, constraints, autoscaler, stock, and IPs.
+- **Zero Ready nodes in an AZ** for a three-AZ API pool: alert immediately even if the app is still up.
+- **Pod vSwitch low on free IPs** relative to 1-hour scale-out forecast: capacity alert.
+- **Node pool desired > current** too long: check ECS quotas/stock/bootstrap.
+- **Sustained DiskPressure/MemoryPressure:** alert before Pods are evicted.
+- **Sustained node pool AZ skew** after scaling: review Distribution Balancing and rebalance.
+- **PDB disruptionsAllowed = 0** close to maintenance: slow rollout or add Pod capacity.
+- **Spike in Spot fallback / pay-as-you-go spend:** review replacement policy to avoid budget shock.
 
-Tính công bằng phân bố:
+Measuring distribution skew:
 
 ```text
-Giả sử count node API ở 3 AZ: A=4, B=4, C=2
-  max(count) - min(count) = 4 - 2 = 2 nodes lệch
+Suppose API node counts across 3 AZs: A=4, B=4, C=2
+  max(count) - min(count) = 4 - 2 = 2 nodes skew
 
-Giả sử Pods order-api: A=5, B=4, C=3
-  max(pods) - min(pods) = 5 - 3 = 2 Pods lệch
+Suppose order-api Pods: A=5, B=4, C=3
+  max(pods) - min(pods) = 5 - 3 = 2 Pods skew
 
-Đây là hai metric KHÁC NHAU.
-Node balance tốt không bảo đảm Pod spread tốt.
+These are TWO DIFFERENT metrics.
+Good node balance does NOT guarantee good Pod spread.
 ```
 
-Để kết luận node pool mất cân bằng, còn phải xét capacity có chủ đích theo AZ, instance types không đồng nhất và tình trạng shortage. Không “rebalance cho đẹp” bằng cách xóa node đang phục vụ Pod quan trọng ngoài change window.
+Before concluding a pool is imbalanced, consider intentional per-AZ capacities, heterogeneous instance types, and stockouts. Never "rebalance for neatness" by deleting nodes serving live Pods outside a change window.
 
-## 20. Tổng chi phí sở hữu node pool
+## 20. Total Cost of Ownership of Node Pools
 
-ACK node pools tạo ra **tài nguyên ECS thật** với compute/disk/network charges. Ngoài ra còn có chi phí dịch vụ ACK theo cluster type, VPC/NAT, load balancer, image registry/traffic, log, metrics, persistent volumes và phần dự phòng multi-AZ. Không thể chọn pool dựa trên đơn giá vCPU/giờ duy nhất.
+ACK node pools provision **real ECS resources** with compute/disk/network fees, alongside ACK cluster management fees per plan, VPC/NAT, load balancers, image registry/transfer, logs, metrics, persistent volumes, and multi-AZ redundancy. Never choose a pool on hourly vCPU unit price alone.
 
-| Thành phần | Nguyên nhân phát sinh | Tối ưu có kiểm soát |
+| Component | Cost driver | Controlled optimization |
 |---|---|---|
-ECS vCPU/RAM | Instance type và số node/giờ | Rightsize requests/node capacity |
-System/data disk | Disk trên mỗi worker kể cả disk của node tạm | Chọn image/disk hợp lý, lifecycle rõ |
-Reserved HA capacity | Node dự phòng ở các AZ | Gắn headroom với yêu cầu mất AZ |
-Spot/on-demand | Giá và lượng node từng loại | Tách batch Spot với API baseline |
-EIP/NAT/transfer | Pull image, outbound, cross-zone traffic | Chọn endpoint private và mạng phù hợp |
-Pod networking | ENI/private IP, vSwitch, quota, kiến trúc mạng | Tránh overprovision hoặc thiếu IP |
-ALB/NLB/Ingress | Public/private traffic entry | Chọn đúng layer và quan sát |
-OSS/NAS/ESSD PVC | Dữ liệu giữ lại khi thay node | Retention, reclaim policy, backup |
-Logs/metrics/APM | Data ingest/retention và telemetry | Thu thập đúng SLO, bảo mật dữ liệu |
-Cluster/management service | ACK fee theo loại cluster/plan | Đối chiếu giá và vùng |
+| ECS vCPU/RAM | Instance type and node-hours | Rightsize requests/node capacity |
+| System/data disks | Disks on every worker including temporary nodes | Rightsize images/disks, enforce lifecycle |
+| Reserved HA capacity | Spare nodes across AZs | Tie headroom to AZ-loss requirements |
+| Spot/on-demand | Pricing and mix of node types | Separate Spot batch from API baseline |
+| EIP/NAT/transfer | Image pulls, outbound, cross-zone traffic | Use private endpoints and clean networking |
+| Pod networking | ENIs/private IPs, vSwitches, quotas, network model | Avoid overprovisioning or IP exhaustion |
+| ALB/NLB/Ingress | Public/private traffic entry | Pick right layer and monitor |
+| OSS/NAS/ESSD PVCs | Retained data across node replacements | Retention, reclaim policies, backups |
+| Logs/metrics/APM | Data ingestion/retention and telemetry | Collect SLO-aligned data, protect privacy |
+| Cluster/management service | ACK fee per cluster type/plan | Verify pricing and region |
 
-### 20.1. Ví dụ TCO có dự phòng theo AZ
+### 20.1. TCO Example with AZ Redundancy
 
-Giả sử mỗi ECS cùng loại có giá **P USD/giờ (giả định)** và một nhóm API có:
+Suppose each ECS of a given type costs **P USD/hour (hypothetical)** and an API group has:
 
 ```text
-Phương án A:
-  Một AZ, 4 nodes
-  Compute cost ≈ 4 × P × 730 giờ/tháng
-  Mất AZ -> mất toàn bộ worker ở nhóm.
+Option A:
+  Single AZ, 4 nodes
+  Compute cost ≈ 4 × P × 730 hours/month
+  AZ loss -> loses all workers in the group.
 
-Phương án B:
-  Ba AZ, 2 nodes mỗi AZ = 6 nodes
-  Compute cost ≈ 6 × P × 730 giờ/tháng
-  Nếu một AZ mất, còn 4 nodes ở hai AZ khác.
+Option B:
+  Three AZs, 2 nodes per AZ = 6 nodes
+  Compute cost ≈ 6 × P × 730 hours/month
+  If one AZ fails, 4 nodes remain across two other AZs.
 
-Tăng compute baseline: (6 - 4) / 4 = 50%.
-Nhưng hai phương án không tương đương khả năng chịu lỗi.
+Baseline compute increase: (6 - 4) / 4 = 50%.
+Yet the two options do not offer equivalent fault tolerance.
 ```
 
-Đây chỉ là mô hình compute đơn giản, **không phải bảng giá Alibaba Cloud**. Cần cộng disk, LB, networking, DR, discount, subscription và hoạt động thực của autoscaler. Chi phí multi-AZ phải được đánh giá cùng **chi phí downtime**, không chỉ tỷ lệ tăng hóa đơn.
+This is a simplified compute model, **not Alibaba Cloud pricing**. Add disks, LBs, networking, DR, discounts, subscriptions, and actual autoscaler behavior. Evaluate multi-AZ cost alongside **downtime cost**, not just bill percentage increase.
 
-### 20.2. Tránh tối ưu chi phí làm hỏng availability
+### 20.2. Avoid Cost Optimizations That Break Availability
 
-- Giảm minNodes về 0 cho API production có thể làm cold start kéo dài hoặc không còn replica khi thiếu stock.
-- Dùng toàn Spot cho API latency-sensitive làm tăng nguy cơ gián đoạn.
-- Chọn ECS nhỏ nhất chỉ vì giá thấp có thể khiến ENI quota/maxPods thấp, tăng tổng node count và phí vận hành.
-- Dồn mọi worker vào AZ rẻ nhất có thể mất HA đã cam kết.
-- Dùng requests quá thấp để tăng Pod density có thể làm OOM/throttling, p99 xấu hơn.
-- Dọn data disk/node không theo PV reclaim policy có thể làm mất dữ liệu hoặc để tài nguyên mồ côi tính phí.
+- Dropping minNodes to 0 for production APIs risks slow cold starts or zero replicas during stockouts.
+- Running latency-sensitive APIs purely on Spot raises preemption risk.
+- Picking the smallest ECS purely for low hourly price can yield low ENI quotas/maxPods, increasing total node count and operational cost.
+- Packing all workers into the cheapest AZ forfeits promised HA.
+- Setting ultra-low requests to pack Pods causes OOM/throttling and worse p99.
+- Cleaning up data disks/nodes without checking PV reclaim policies risks data loss or orphaned billing disks.
 
-Tối ưu hợp lý là **đo hiệu năng thực**, chọn nhiều instance types tương đương, giữ baseline on-demand ở nhiều AZ, dùng Spot cho phần chịu interrupt, và đặt guardrail để không scale-in dưới mức SLO.
+Sensible optimization **measures real performance**, uses multiple equivalent instance types, preserves multi-AZ on-demand baselines, uses Spot for interruptible work, and sets guardrails against scaling below SLO.
 
-## 21. Runbook xử lý lỗi node pool và Pod Pending
+## 21. Runbook for Node Pool and Pod Pending Failures
 
-| Triệu chứng | Khả năng nguyên nhân | Điều tra ưu tiên |
+| Symptom | Likely causes | Priority investigation |
 |---|---|---|
-Node pool scale-out thất bại | ECS type hết stock, vCPU quota, vSwitch hết IP | ACK scaling events → ECS quota/stock → vSwitch |
-Pool Active nhưng zone C không có node | Priority-based, thiếu stock hoặc node count quá ít | Scaling policy, desired count, zone availability |
-Pod Pending: `Insufficient cpu/memory` | Requests cao hơn Allocatable hoặc node đã đầy | `describe pod`, `describe node`, pool sizing |
-Pod Pending: `node(s) didn't match Pod's node affinity/selector` | Label không tồn tại/khác pool | Node labels, YAML selector, synchronization |
-Pod Pending: `untolerated taint` | Taint pool và toleration không khớp | Taints trên node, tolerations của Pod |
-Pod Pending: `volume node affinity conflict` | PVC/PV zonal và Pod ở AZ khác | PV zone, StorageClass, scheduler topology |
-Pod mắc `ContainerCreating`, lỗi gắn ENI | Terway hết Pod IP/ENI/quota | CNI logs/events, Pod vSwitch free IP |
-Pod `ImagePullBackOff` | Registry, image architecture, auth, NAT/route | Image URL, ACR access, imagePullSecret, node arch |
-`CrashLoopBackOff` | App/probes/startup, secret/DB | `kubectl logs`, describe, config |
-Node `NotReady` | Kubelet/CNI/container runtime, disk/network | Node events, ACK health, CloudMonitor |
-`DiskPressure` dù CPU thấp | Image layers, container logs, `emptyDir` | Node filesystem, ephemeral storage requests |
-Autoscaler không thêm node | Pool max, không match selector, quota/stock, PV | Auto scaling events + scheduler events |
-Drain bị chặn bởi PDB | Không đủ ready replicas | `kubectl get pdb`, thêm capacity/replica trước |
-App chỉ chạy trên zone A | Pod placement không có spread, selector chỉ A | Topology labels, constraints và node coverage |
-Mất một node gây mất dữ liệu | Workload dùng hostPath/emptyDir | Chuyển sang PVC/NAS/OSS/DB phù hợp |
-Scale-in làm hóa đơn vẫn cao | Disk, EIP, volumes hoặc tài nguyên mồ côi | Billing/resource inventory, owner tags |
+| Node pool scale-out fails | ECS type out of stock, vCPU quota, vSwitch IP exhaustion | ACK scaling events → ECS quota/stock → vSwitch |
+| Pool Active but zone C has 0 nodes | Priority-based, stockout, or desired count too low | Scaling policy, desired count, zone availability |
+| Pod Pending: `Insufficient cpu/memory` | Requests exceed Allocatable or nodes full | `describe pod`, `describe node`, pool sizing |
+| Pod Pending: `node(s) didn't match Pod's node affinity/selector` | Label missing/different on pool | Node labels, YAML selector, sync status |
+| Pod Pending: `untolerated taint` | Pool taint and Pod toleration mismatch | Node taints, Pod tolerations |
+| Pod Pending: `volume node affinity conflict` | Zonal PVC/PV vs. Pod in another AZ | PV zone, StorageClass, scheduler topology |
+| Pod stuck `ContainerCreating`, ENI attach error | Terway out of Pod IPs/ENIs/quotas | CNI logs/events, Pod vSwitch free IPs |
+| Pod `ImagePullBackOff` | Registry, image arch, auth, NAT/route | Image URL, ACR access, imagePullSecret, node arch |
+| `CrashLoopBackOff` | App/probes/startup, secrets/DB | `kubectl logs`, describe, config |
+| Node `NotReady` | Kubelet/CNI/container runtime, disk/network | Node events, ACK health, CloudMonitor |
+| `DiskPressure` despite low CPU | Image layers, container logs, `emptyDir` | Node filesystem, ephemeral storage requests |
+| Autoscaler adds no nodes | Pool max reached, unmatched selector, quota/stock, PV | Auto scaling events + scheduler events |
+| Drain blocked by PDB | Not enough ready replicas | `kubectl get pdb`, add capacity/replicas first |
+| App runs only in zone A | Pod placement lacks spread, selector pinned to A | Topology labels, constraints, and node coverage |
+| Losing one node loses data | Workload used hostPath/emptyDir | Move to PVC/NAS/OSS/appropriate DB |
+| Bill stays high after scale-in | Leftover disks, EIPs, volumes, or orphaned resources | Billing/resource inventory, owner tags |
 
-### 21.1. Thứ tự điều tra không bỏ sót lớp lỗi
+### 21.1. Investigation Order Without Skipping Layers
 
 ```mermaid
 flowchart TD
-    START["Pod Pending / ứng dụng giảm năng lực"]
-    EVENT["kubectl describe pod và scheduler events"]
+    START["Pod Pending / degraded app capacity"]
+    EVENT["kubectl describe pod and scheduler events"]
     CONSTRAINT{"Selector/affinity/taint/PVC mismatch?"}
-    NODE{"Node Allocatable còn đủ?"}
+    NODE{"Sufficient node Allocatable left?"}
     SCALE["ACK node pool scaling events"]
-    ECS{"ECS type stock/quota và zone?"}
-    NET{"vSwitch/ENI/Pod IP đủ?"}
-    FIXPOL["Sửa scheduling policy/volume một cách có kiểm soát"]
-    CAP["Tăng node hoặc rightsizing"]
-    FIXNET["Bổ sung capacity hoặc network IP"]
+    ECS{"ECS type stock/quota and zone?"}
+    NET{"Sufficient vSwitch/ENI/Pod IPs?"}
+    FIXPOL["Fix scheduling policy/volume safely"]
+    CAP["Add nodes or rightsize"]
+    FIXNET["Add network capacity or IPs"]
     START --> EVENT --> CONSTRAINT
-    CONSTRAINT -- "Có" --> FIXPOL
-    CONSTRAINT -- "Không" --> NODE
-    NODE -- "Có" --> EVENT
-    NODE -- "Không" --> SCALE --> ECS
-    ECS -- "Thiếu stock/quota" --> CAP
-    ECS -- "Đã đủ" --> NET
-    NET -- "Không" --> FIXNET
-    NET -- "Có" --> CAP
+    CONSTRAINT -- "Yes" --> FIXPOL
+    CONSTRAINT -- "No" --> NODE
+    NODE -- "Yes" --> EVENT
+    NODE -- "No" --> SCALE --> ECS
+    ECS -- "Lack stock/quota" --> CAP
+    ECS -- "Sufficient" --> NET
+    NET -- "No" --> FIXNET
+    NET -- "Yes" --> CAP
 ```
 
-**Không sửa bằng cách xóa ngẫu nhiên Pod** liên tục: controller sẽ tạo lại Pod nhưng scheduler vẫn gặp cùng ràng buộc. Nếu hết Pod IP, mở CPU limit hoặc tăng HPA sẽ không giúp. Nếu Pod có selector sai, thêm ECS bất kỳ có thể làm tăng hóa đơn mà không giải quyết Pending.
+**Never fix issues by randomly deleting Pods repeatedly**: controllers recreate Pods only to hit the exact same constraint. Raising CPU limits or HPA will not help if Pod IPs are exhausted. Adding arbitrary ECS instances when selectors are wrong raises bills without resolving Pending.
 
-## 22. Bài thực hành: thiết kế ACK đa AZ cho order-api
+## 22. Lab Exercise: Multi-AZ ACK Design for order-api
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Đội ứng dụng bán hàng muốn chạy Spring Boot `order-api` có **ba replica tối thiểu**, tự scale đến 12 replica khi CPU tăng. Yêu cầu là sau khi mất một worker hoặc một AZ, API vẫn tiếp tục phục vụ với **ít nhất hai replica Ready** (mục tiêu giả định), trong khi tác vụ xử lý ảnh chạy batch trên Spot và không làm tăng chi phí API ổn định.
+The commerce app team wants to run Spring Boot `order-api` with **three minimum replicas**, autoscaling up to 12 replicas as CPU rises. The requirement is that after losing one worker or one AZ, the API keeps serving with **at least two Ready replicas** (hypothetical goal), while image-processing batch jobs run on Spot without inflating steady API cost.
 
-Giả sử account test có ACK managed cluster, VPC riêng, ba AZ được hỗ trợ, quyền quản trị node pool nhưng không có dữ liệu khách hàng thật. Nếu region test chỉ có hai AZ, cần điều chỉnh SLO/kiến trúc và ghi rõ giới hạn thay vì giả vờ đã có ba AZ.
+Assume a test account with an ACK managed cluster, dedicated VPC, three supported AZs, node pool admin rights, and no real customer data. If the test region only has two AZs, adjust the SLO/architecture and document the limitation rather than pretending three AZs exist.
 
-### 22.2. Thiết kế đề xuất
+### 22.2. Proposed Design
 
 ```mermaid
 flowchart TB
-    IN["Client HTTPS"]
+    IN["HTTPS Client"]
     ALB["ALB / ingress"]
     subgraph A["AZ A"]
       AAPI["API node A / order Pod"]
@@ -1015,94 +1015,94 @@ flowchart TB
     CBATCH --> DATA
 ```
 
-Hình là **mô hình mục tiêu**: số lượng thực tế của batch Spot nodes có thể bằng 0 khi không có job và thay đổi theo autoscaler. DB HA và ALB cần triển khai/kiểm thử riêng; chúng không tự đạt HA chỉ vì worker ở ba zone.
+This diagram is a **target model**: actual batch Spot node count can be 0 when no jobs run and fluctuates with the autoscaler. DB HA and ALB must be deployed/tested separately; they do not automatically achieve HA merely because workers span three zones.
 
-### 22.3. Các bước triển khai
+### 22.3. Implementation Steps
 
-1. **Kiểm tra mạng:** ghi VPC CIDR, node vSwitch ở ba AZ, Pod vSwitch khi dùng Terway, IP free, quota ENI/vCPU/ECS và đường tới registry/OSS.
-2. **Thiết kế pool API:** chọn 2–4 ECS types general-purpose tương đương, cùng architecture, auto scaling min/max theo baseline và headroom; Distribution Balancing qua A/B/C, label `workload=api`.
-3. **Thiết kế pool batch:** chọn compute-optimized Spot ở nhiều AZ có stock, auto scale theo demand, tag owner/cost, taint `dedicated=batch:NoSchedule`.
-4. **Kiểm tra worker:** sau tạo pool, xem Node Ready, instance type thật, zone label, Allocatable, maxPods, DaemonSets, IP vSwitch và billing.
-5. **Deploy order-api:** tạo namespace `commerce`, apply YAML Deployment phần 8 với image có thật, requests/probes/namespace phù hợp, bảo đảm ba replica Ready.
-6. **Tạo PDB:** `minAvailable: 2` cho `app=order-api`; kiểm tra `disruptionsAllowed`.
-7. **Bật HPA:** `minReplicas=3`, `maxReplicas=12` theo CPU, xác nhận metrics và scale-out tạo node nếu thiếu capacity.
-8. **Kiểm chứng topology:** ghi số nodes theo AZ và số order-api Pods theo AZ; đánh giá maxSkew và ràng buộc hard/soft.
-9. **Mô phỏng mất một worker:** trong lab, cordon/drain **một node** theo change window, quan sát Service endpoint, Ready Pods, p95 và autoscaler. Đây **không phải** mô phỏng đầy đủ mất cả AZ.
-10. **Mô phỏng thiếu một AZ bằng capacity policy trong lab:** loại zone khỏi pool test hoặc giới hạn node theo phương án được phê duyệt, không tắt hạ tầng zone thật. Ghi hành vi Pod placement và việc phục hồi.
-11. **Tạo batch Job:** dùng nodeSelector+toleration tương ứng, xác minh Pod không chạy trên API pool; với Spot reclaim, đánh giá retry/checkpoint.
-12. **Tổng hợp TCO:** số node theo AZ/type, disk, LB, network, log, reservation/Spot, so sánh với phương án một AZ.
-13. **Dọn lab và rollback:** kiểm tra PVC/data disk/reclaim, xóa đúng namespace/pool test đã tạo, không chạm production.
+1. **Inspect networking:** record VPC CIDR, node vSwitches across three AZs, Pod vSwitches if using Terway, free IPs, ENI/vCPU/ECS quotas, and paths to registry/OSS.
+2. **Design API pool:** pick 2–4 equivalent general-purpose ECS types with the same architecture, auto scaling min/max covering baseline and headroom; Distribution Balancing across A/B/C, label `workload=api`.
+3. **Design batch pool:** pick compute-optimized Spot across multiple stocked AZs, auto scale on demand, tag owner/cost, taint `dedicated=batch:NoSchedule`.
+4. **Verify workers:** after pool creation, check Node Ready, actual instance types, zone labels, Allocatable, maxPods, DaemonSets, vSwitch IPs, and billing.
+5. **Deploy order-api:** create namespace `commerce`, apply the Section 8 Deployment YAML with a real image, suitable requests/probes/namespace, ensuring three Ready replicas.
+6. **Create PDB:** `minAvailable: 2` for `app=order-api`; inspect `disruptionsAllowed`.
+7. **Enable HPA:** `minReplicas=3`, `maxReplicas=12` on CPU; verify metrics and scale-out provisioning nodes when capacity runs low.
+8. **Verify topology:** record node counts per AZ and order-api Pod counts per AZ; evaluate maxSkew and hard/soft constraints.
+9. **Simulate losing one worker:** in lab, cordon/drain **one node** within a change window, observing Service endpoints, Ready Pods, p95, and autoscaler. This is **not** a full single-AZ outage simulation.
+10. **Simulate losing one AZ via lab capacity policy:** remove a zone from a test pool or cap nodes via approved procedure—never shut down real zone infrastructure. Document Pod placement behavior and recovery.
+11. **Run batch Job:** use matching nodeSelector+toleration, confirm Pods do not land on the API pool; test retry/checkpoint behavior on Spot reclaim.
+12. **Summarize TCO:** node counts by AZ/type, disks, LB, network, logs, reservations/Spot, compared against a single-AZ design.
+13. **Lab cleanup and rollback:** check PVCs/data disks/reclaim policies, delete only created test namespaces/pools, never touch production.
 
-### 22.4. Bảng bằng chứng cần nộp
+### 22.4. Evidence Submission Table
 
-| Phép thử | Kỳ vọng | Bằng chứng |
+| Test | Expected | Evidence |
 |---|---|---|
-Node pool phân bố A/B/C | Có Ready node ở từng AZ mục tiêu | ACK console + zone labels |
-Nhiều instance types | Có fallback plan nếu type hết stock | Pool config / elasticity strength |
-Pod spread | order-api 3 replica phân tán phù hợp | `kubectl get pods -o wide` và zone mapping |
-PDB | Không drain vượt giới hạn voluntary disruption | PDB status + drain test an toàn |
-HPA + node scaling | Tăng replica, thêm ECS khi cần | Events + HPA/pool metrics |
-IP/ENI | Không có Pod bị stuck do hết IP | vSwitch free IP, CNI events |
-Giả lập node failure | API vẫn đạt mục tiêu trong lab | Readiness, errors, p95, RTO |
-Batch Spot isolation | Batch Pod chỉ vào pool cho phép | Node labels/taints, Job events |
-PVC/DB | Không mất dữ liệu do node replacement | Backup/DB test hoặc thiết kế kiểm chứng |
-Chi phí | Có TCO cho baseline + failure headroom | Billing estimate theo region |
+| Node pool spread A/B/C | Ready nodes in each target AZ | ACK console + zone labels |
+| Multiple instance types | Fallback plan if one type lacks stock | Pool config / elasticity strength |
+| Pod spread | 3 order-api replicas distributed appropriately | `kubectl get pods -o wide` and zone mapping |
+| PDB | Drains do not exceed voluntary disruption limit | PDB status + safe drain test |
+| HPA + node scaling | Scales replicas, adds ECS when needed | Events + HPA/pool metrics |
+| IP/ENI | No Pods stuck from IP exhaustion | vSwitch free IPs, CNI events |
+| Simulated node failure | API keeps meeting lab target | Readiness, errors, p95, RTO |
+| Batch Spot isolation | Batch Pods only enter permitted pool | Node labels/taints, Job events |
+| PVC/DB | No data loss on node replacement | Backup/DB test or verification design |
+| Cost | TCO covering baseline + failure headroom | Region-based billing estimate |
 
-### 22.5. Câu hỏi phân tích kết quả
+### 22.5. Result Analysis Questions
 
-Nếu pool có ba AZ nhưng tất cả order-api Pods ở A, **sai lớp nào**: ACK node placement hay Kubernetes Pod scheduling? Nếu Pods Pending ở C dù C có node, xem node selector, taint, Allocatable hay volume topology theo thứ tự nào? Nếu AZ A mất và API vẫn có 2 Ready Pods nhưng không scale bù được, thiết kế có đạt mục tiêu **tiếp tục phục vụ** nhưng chưa đạt **khả năng chịu lỗi kế tiếp** không?
+If a pool spans three AZs yet all order-api Pods run in A, **which layer is misconfigured**: ACK node placement or Kubernetes Pod scheduling? If Pods stay Pending in C despite C having nodes, in what order do you inspect node selectors, taints, Allocatable, or volume topology? If AZ A fails and the API retains 2 Ready Pods yet cannot scale replacements, did the design meet **continued service** while failing **subsequent fault tolerance**?
 
-## 23. Những hiểu nhầm thường gặp
+## 23. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Accurate understanding |
 |---|---|
-“Node pool là một máy ECS lớn.” | Node pool là nhóm node có cùng template quản trị; ECS là từng máy thật. |
-“Có ba replica là đã chạy ở ba AZ.” | Scheduler có thể đặt cả ba cùng node/zone nếu không có placement rules. |
-“Chọn ba vSwitch thì node tự chia đều ba AZ.” | Phụ thuộc scaling policy; Priority-based có thể dồn một AZ. |
-“Cân bằng node tự cân bằng Pod.” | Node distribution và Pod topology scheduling là hai lớp khác nhau. |
-“Auto scaling bật là mọi Pod Pending đều giải quyết.” | Còn selector, taint, PV, IP/ENI, stock, quota và requests. |
-“HPA tự tạo ECS.” | HPA thay số Pod, node scaling mới tạo worker. |
-“vCPU/RAM danh định là toàn bộ tài nguyên cho Pod.” | Kubelet/OS/DaemonSet ăn resource, xét Allocatable và requests. |
-“CPU đủ thì chắc chắn schedule thêm được Pod.” | Còn RAM, maxPods, ENI/IP, taints, topology, volumes. |
-“Taints tự đưa Pod tới đúng node.” | Toleration chỉ vượt taint; selector/affinity mới chọn pool. |
-“Pod IP luôn lấy từ vSwitch của node.” | Với Terway có Pod vSwitch/ENI mode riêng, phải xem cấu hình CNI. |
-“Đổi instance type trong pool là mọi node hiện có thay đổi.” | Cấu hình phần lớn áp cho node tạo mới, cần kế hoạch thay node. |
-“PDB chặn được mất cả AZ.” | PDB giới hạn voluntary eviction, không ngăn lỗi hạ tầng đột ngột. |
-“Drain thành công thì dữ liệu node-local còn nguyên.” | hostPath/emptyDir hoặc disks có thể mất khi node bị release. |
-“ESSD PVC tự gắn sang mọi AZ.” | Zonal PV có node affinity; cần CSI topology/data replication. |
-“Spot rẻ nên dùng cho mọi workload.” | Spot có thể bị reclaim; API critical cần baseline ổn định. |
-“Node ở ba AZ là database đã HA.” | DB replica, quorum, backup và routing phải thiết kế riêng. |
-“Bật managed node pool là không cần test upgrade.” | Managed O&M vẫn có drain, restart, disruption và compatibility risk. |
-“Multi-AZ phải có chi phí thấp nhất.” | HA cần capacity dự phòng, nhưng phải đo TCO và downtime risk. |
+| "A node pool is one big ECS machine." | A node pool is a group of nodes sharing a management template; ECS instances are individual VMs. |
+| "Having three replicas means running in three AZs." | The scheduler can place all three on one node/zone without placement rules. |
+| "Selecting three vSwitches automatically splits nodes evenly across three AZs." | Depends on scaling policy; Priority-based may pile into one AZ. |
+| "Balancing nodes automatically balances Pods." | Node distribution and Pod topology scheduling are two distinct layers. |
+| "Enabling auto scaling solves every Pending Pod." | Still constrained by selectors, taints, PVs, IPs/ENIs, stock, quotas, and requests. |
+| "HPA creates ECS instances automatically." | HPA changes Pod count; node scaling creates workers. |
+| "Nominal vCPU/RAM is all available to Pods." | Kubelet/OS/DaemonSets consume resources; check Allocatable and requests. |
+| "Enough CPU guarantees scheduling more Pods." | Also bounded by RAM, maxPods, ENIs/IPs, taints, topology, and volumes. |
+| "Taints automatically route Pods to the right node." | Tolerations only permit passing taints; selectors/affinity pick the pool. |
+| "Pod IPs always come from the node vSwitch." | Terway can use separate Pod vSwitches/ENI modes; inspect CNI config. |
+| "Changing instance type in a pool updates all existing nodes." | Changes mostly apply to newly created nodes; node replacement must be planned. |
+| "PDB blocks losing an entire AZ." | PDB limits voluntary evictions, not abrupt infrastructure failures. |
+| "A successful drain keeps node-local data intact." | hostPath/emptyDir or disks can be lost when nodes are released. |
+| "ESSD PVCs attach across any AZ automatically." | Zonal PVs carry node affinity; require CSI topology or data replication. |
+| "Spot is cheap so use it for every workload." | Spot can be reclaimed; critical APIs need stable baselines. |
+| "Nodes in three AZs make the database HA." | DB replicas, quorum, backups, and routing must be designed separately. |
+| "Enabling managed node pools removes the need to test upgrades." | Managed O&M still involves drains, restarts, disruptions, and compatibility risks. |
+| "Multi-AZ must minimize cost." | HA requires spare capacity; weigh TCO against downtime risk. |
 
-## 24. Câu hỏi ôn tập
+## 24. Review Questions
 
-1. Node pool khác ECS worker và Kubernetes Deployment ra sao?
-2. Những trường nào của ACK node pool ảnh hưởng đến loại ECS và placement AZ?
-3. Vì sao nhiều instance types có thể tăng khả năng scale-out khi AZ thiếu stock?
-4. Sự khác biệt của compute-optimized, general-purpose, memory-optimized và GPU pool là gì?
-5. Vì sao allocatable CPU/RAM thấp hơn vCPU/RAM danh định? DaemonSet tác động thế nào?
-6. Một Pod có CPU request 500m và memory request 1Gi; cần kiểm tra gì ngoài CPU/RAM trước khi schedule?
-7. Terway shared ENI, exclusive ENI và Flannel khác nhau ở cấp phát Pod IP ra sao?
-8. Khi vSwitch ở zone B cạn IP nhưng zone A còn nhiều, vì sao node/pod ở B vẫn có thể lỗi?
-9. So sánh Priority-based, Cost Optimization và Distribution Balancing.
-10. Vì sao một pool multi-AZ không đủ để bảo đảm Deployment có Pod ở nhiều AZ?
-11. `DoNotSchedule` và `ScheduleAnyway` khác nhau về availability và scheduling strictness thế nào?
-12. Tại sao PDB `minAvailable:2` không ngăn được outage của một AZ?
-13. HPA và node scaling hỗ trợ nhau như thế nào khi QPS tăng?
-14. Điều gì có thể xảy ra khi manual scale-in một ECS đang chứa dữ liệu hostPath?
-15. Taints, tolerations và nodeSelector phối hợp thế nào để cô lập GPU/Spot pool?
-16. `WaitForFirstConsumer` giúp giảm lỗi PV zonal thế nào và giới hạn của nó là gì?
-17. Với ba AZ sử dụng 75% total capacity, mất một AZ có đủ headroom không? Hãy tính.
-18. Cách điều tra Pod Pending khi còn CPU nhưng `FailedScheduling` báo volume node affinity conflict?
-19. Khi nào nên tách node pool theo zone và khi nào một multi-AZ node pool đủ?
-20. Những metric nào chứng minh **Pod placement HA** khác với **node count HA**?
-21. Vì sao Spot claim/reclaim có thể ảnh hưởng đến RTO dù HPA và PDB đúng?
-22. Hãy thiết kế một runbook canary node replacement có kiểm tra readiness, zone spread và rollback.
+1. How does a node pool differ from an ECS worker and a Kubernetes Deployment?
+2. Which ACK node pool fields govern ECS types and AZ placement?
+3. Why can listing multiple instance types improve scale-out success during AZ stockouts?
+4. What distinguish compute-optimized, general-purpose, memory-optimized, and GPU pools?
+5. Why is allocatable CPU/RAM lower than nominal vCPU/RAM? How do DaemonSets affect it?
+6. A Pod requests 500m CPU and 1Gi memory; what else must be checked beyond CPU/RAM before scheduling?
+7. How do Terway shared ENI, exclusive ENI, and Flannel differ in Pod IP allocation?
+8. When the vSwitch in zone B runs out of IPs while zone A has plenty, why can nodes/Pods in B still fail?
+9. Compare Priority-based, Cost Optimization, and Distribution Balancing.
+10. Why is a multi-AZ pool insufficient to ensure a Deployment has Pods in multiple AZs?
+11. How do `DoNotSchedule` and `ScheduleAnyway` trade off availability vs. scheduling strictness?
+12. Why doesn't PDB `minAvailable: 2` prevent an outage of one AZ?
+13. How do HPA and node scaling complement each other as QPS rises?
+14. What can happen when manually scaling in an ECS instance holding `hostPath` data?
+15. How do taints, tolerations, and nodeSelector work together to isolate a GPU/Spot pool?
+16. How does `WaitForFirstConsumer` reduce zonal PV errors and what are its limits?
+17. With three AZs at 75% total capacity, is there enough headroom if one AZ fails? Calculate it.
+18. How do you investigate a Pending Pod when CPU is free yet `FailedScheduling` reports volume node affinity conflict?
+19. When should node pools be split per zone vs. kept as one multi-AZ node pool?
+20. Which metrics distinguish **Pod placement HA** from **node count HA**?
+21. Why can Spot reclaims hurt RTO even when HPA and PDB are configured properly?
+22. Design a canary node replacement runbook checking readiness, zone spread, and rollback.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official Reference Documentation
 
-Các tài liệu Alibaba Cloud sau hỗ trợ đối chiếu cơ chế ACK năm **2026**; lựa chọn cuối phải kiểm tra lại region, loại cluster, phiên bản Kubernetes, Terway, loại ECS và giá/quota:
+The following Alibaba Cloud documents support cross-checking **2026** ACK mechanisms; final choices must re-verify region, cluster type, Kubernetes version, Terway, ECS types, and pricing/quotas:
 
 - [ACK — Overview of node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/node-pool-overview/)
 - [ACK — Create and manage node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-node-pool)
@@ -1125,6 +1125,6 @@ Các tài liệu Alibaba Cloud sau hỗ trợ đối chiếu cơ chế ACK năm 
 - [Kubernetes — Disruptions and Pod Disruption Budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
 - [Kubernetes — StorageClasses / Volume Binding Modes](https://kubernetes.io/docs/concepts/storage/storage-classes/)
 
-**Lưu ý phiên bản:** YAML Deployment, PDB và HPA sử dụng API Kubernetes phổ biến; các tính năng nâng cao như `minDomains`, quản lý Terway theo node pool, IP prefix hoặc mode Auto Scaling phụ thuộc bản Kubernetes/ACK. Các YAML fragment không phải tài nguyên có thể `kubectl apply` độc lập. Thực hiện bài tập trên account test trước khi triển khai production.
+**Version note:** Deployment, PDB, and HPA YAMLs use standard Kubernetes APIs; advanced features such as `minDomains`, per-node-pool Terway management, IP prefix, or Auto Scaling modes depend on Kubernetes/ACK versions. YAML fragments are not standalone resources for `kubectl apply`. Run exercises on a test account before production rollout.
 
-**Kết luận:** Một kiến trúc ACK có khả năng mở rộng và chịu lỗi không bắt đầu bằng việc tăng số replica, mà bằng **thiết kế node pools đủ nguồn lực, chọn instance types phù hợp, trải worker qua nhiều AZ, lập lịch Pod theo topology, giữ headroom và bảo vệ dữ liệu khi node bị thay thế**. Khi kết hợp đúng VPC/vSwitch/Terway, HPA với node scaling, PDB/readiness, giám sát và kiểm thử mất node/AZ, đội vận hành mới có cơ sở chứng minh cả hiệu năng, độ sẵn sàng và tổng chi phí.
+**Conclusion:** A scalable and fault-tolerant ACK architecture does not start by raising replica counts, but by **designing well-resourced node pools, choosing right instance types, spreading workers across AZs, scheduling Pods by topology, keeping headroom, and protecting data during node replacements**. Only by combining proper VPC/vSwitch/Terway networking, HPA with node scaling, PDB/readiness, monitoring, and node/AZ failure drills does an operations team gain solid proof of performance, availability, and total cost.

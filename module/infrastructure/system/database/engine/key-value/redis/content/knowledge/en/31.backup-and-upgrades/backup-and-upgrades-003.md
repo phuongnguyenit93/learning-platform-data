@@ -1,109 +1,109 @@
-# Sao lưu RDB, AOF và cấu hình cần thiết
+# Backing Up RDB, AOF, and Required Configurations
 
-## 1. Vì sao có Redis replication vẫn phải sao lưu?
+## 1. Why Are Backups Still Needed Even With Redis Replication?
 
-Một ứng dụng Java dùng Redis để giữ giỏ hàng, session, cache, bộ đếm, Sorted Set bảng xếp hạng hoặc Redis Streams thường cần khôi phục sau sự cố. Khi primary mất điện, **replica** có thể nhận vai trò mới nhưng không bảo đảm giữ được mọi ghi chưa đồng bộ. Nếu ứng dụng chạy nhầm **FLUSHDB**, đặt TTL sai hoặc xóa key, lệnh lỗi có thể được truyền ngay sang replica. Replication làm tăng **khả năng sẵn sàng**, chứ không giữ được một bản lịch sử độc lập để quay lại trước lỗi logic.
+A Java application using Redis for shopping carts, sessions, caches, counters, Sorted Set leaderboards, or Redis Streams often needs to recover after an incident. When a primary loses power, a **replica** can assume the new role, yet is not guaranteed to hold every unsynchronized write. If the application accidentally runs **FLUSHDB**, sets a bad TTL, or deletes keys, the erroneous command can immediately propagate to replicas. Replication increases **availability**, rather than preserving an independent historical copy to roll back before logic bugs.
 
-Muốn phục hồi, cần một bộ sao lưu gồm **dữ liệu**, **cấu hình có ý nghĩa tái tạo**, **danh tính và bí mật quản trị được lưu an toàn**, cùng **quy trình restore đã kiểm thử**.
+To recover, you need a backup set comprising **data**, **reproducible configurations**, **securely stored administrative identities and secrets**, and a **tested restore procedure**.
 
 ~~~mermaid
 flowchart LR
     A["Java / Lettuce"] --> B["Redis primary"]
-    B -->|"Replication bất đồng bộ"| C["Redis replica"]
-    B -->|"RDB snapshot hoặc bộ AOF nhất quán"| D["Backup staging"]
-    D -->|"Mã hóa, checksum, upload"| E["Offsite/immutable storage"]
-    F["redis.conf + ACL + TLS + module + manifests"] --> E
+    B -->|"Asynchronous replication"| C["Redis replica"]
+    B -->|"RDB snapshot or consistent AOF set"| D["Backup staging"]
+    D -->|"Encrypt, checksum, upload"| E["Offsite/immutable storage"]
+    F["redis.conf + ACL + TLS + modules + manifests"] --> E
     E -->|"Restore drill"| G["Redis isolated recovery"]
-    G -->|"Kiểm tra key, TTL, dữ liệu nghiệp vụ"| H["Go/No-go"]
+    G -->|"Check keys, TTL, business data"| H["Go/No-go"]
 ~~~
 
-Ví dụ, khi một đợt nâng cấp Redis bị rollback vì lỗi client, một file **dump.rdb** được sao lưu có thể giúp khôi phục dữ liệu đến thời điểm snapshot, nhưng nếu thiếu ACL user, TLS certificates, module, topology và cấu hình persistence, ứng dụng vẫn có thể **không kết nối hoặc không đọc được key**. Ngược lại, lưu trữ đầy đủ **redis.conf** mà không lưu RDB/AOF cũng không phục hồi được dữ liệu.
+For example, when a Redis upgrade is rolled back due to client errors, a backed-up **dump.rdb** file can restore data to the snapshot point, yet without ACL users, TLS certificates, modules, topology, and persistence config, the application may still **fail to connect or read keys**. Conversely, backing up **redis.conf** completely without RDB/AOF cannot recover data either.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **RDB, AOF, RDB+AOF, replication và backup offsite** theo RPO/RTO.
-2. Tạo và xác minh một **RDB snapshot** bằng BGSAVE, INFO persistence, LASTSAVE; lưu bản snapshot ổn định ngoài thư mục dữ liệu.
-3. Nhận diện **multi-part AOF từ Redis 7.0** gồm BASE, INCR và manifest; sao lưu nhất quán khi kiểm soát AOF rewrite.
-4. Hiểu quy trình **BACKUP START, STATUS, LIST, SEAL, CLEANUP** được hỗ trợ từ Redis Open Source 8.10.
-5. Xác định file cấu hình, ACL, TLS, module, Sentinel/Cluster metadata và cấu hình hạ tầng cần khôi phục cùng dữ liệu.
-6. Xây dựng lịch sao lưu, checksum, mã hóa, retention/immutability, giám sát và diễn tập khôi phục.
-7. Thực hành RDB và AOF trên **Redis lab độc lập**, không ghi đè Redis đang hoạt động.
-8. Nhận diện rủi ro backup **theo từng shard** của Redis Cluster và giới hạn của khôi phục xuyên Redis/SQL.
+1. Distinguish **RDB, AOF, RDB+AOF, replication, and offsite backups** by RPO/RTO.
+2. Create and verify an **RDB snapshot** using `BGSAVE`, `INFO persistence`, and `LASTSAVE`; store a stable snapshot copy outside the data directory.
+3. Identify **multi-part AOF from Redis 7.0** consisting of BASE, INCR, and manifest; take consistent backups while controlling AOF rewrites.
+4. Understand the **BACKUP START, STATUS, LIST, SEAL, CLEANUP** workflow supported from Redis Open Source 8.10.
+5. Identify config files, ACLs, TLS, modules, Sentinel/Cluster metadata, and infrastructure settings that must be restored alongside data.
+6. Build backup schedules, checksums, encryption, retention/immutability, monitoring, and recovery drills.
+7. Practice RDB and AOF on an **isolated lab Redis**, never overwriting live Redis instances.
+8. Recognize the risks of **per-shard** backups in Redis Cluster and limits of cross-system Redis/SQL recovery.
 
-## 2. RPO, RTO và bản đồ các phương pháp bảo vệ dữ liệu
+## 2. RPO, RTO, and Map of Data Protection Approaches
 
-### 2.1. Hai mục tiêu không được trộn lẫn
+### 2.1. Two Objectives That Must Not Be Conflated
 
-- **RPO (Recovery Point Objective):** khoảng dữ liệu tối đa doanh nghiệp chấp nhận mất tính theo thời điểm. Ví dụ RPO 5 phút nghĩa là cần có đường khôi phục đủ gần sự cố để không mất quá khoảng dữ liệu mục tiêu, **không** bảo đảm thực tế luôn đạt.
-- **RTO (Recovery Time Objective):** khoảng thời gian mục tiêu để dịch vụ trở lại trạng thái có thể dùng sau sự cố.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss interval expressed in time. For instance, a 5-minute RPO means needing a recovery path close enough to an incident to avoid losing more than the target data window—it does **not** guarantee actual achievement in practice.
+- **RTO (Recovery Time Objective):** the target maximum duration for the service to return to a usable state after an incident.
 
-Giả sử:
+Suppose:
 
 ~~~text
-12:00  RDB hoàn tất
-12:04  Ứng dụng SET order:42 paid
-12:07  Redis mất toàn bộ máy và disk
-12:10  Dùng RDB 12:00 phục hồi
+12:00  RDB completes
+12:04  Application SET order:42 paid
+12:07  Redis loses entire host and disk
+12:10  Restore using 12:00 RDB
 ~~~
 
-Bản RDB 12:00 chỉ chứa trạng thái tại thời điểm snapshot; thay đổi 12:04 có thể không có trong bản khôi phục. Nếu có một bộ **AOF đủ và nhất quán** hoặc backup mới hơn, RPO thực tế có thể tốt hơn.
+The 12:00 RDB holds only the state at snapshot time; the 12:04 change may be absent from the restored state. If a **complete, consistent AOF set** or newer backup exists, actual RPO can be better.
 
-**Không thể suy RPO từ câu “Redis dùng appendfsync everysec” một cách đơn giản** nếu chỉ có bản AOF đã chuyển ra offsite mỗi ngày: fsync policy quyết định độ bền **trên đĩa Redis hiện tại**, còn thời điểm backup/offsite quyết định bản sao còn sống khi mất toàn bộ máy/vùng.
+**You cannot simply infer RPO from "Redis uses appendfsync everysec"** if AOF backups are transferred offsite only once a day: the fsync policy governs durability **on the live Redis disk**, whereas backup/offsite transfer timing determines what copy survives total host or region loss.
 
-### 2.2. Bảng so sánh
+### 2.2. Comparison Table
 
-| Biện pháp | Giữ gì? | Giá trị | Không thay thế được |
+| Control | What does it retain? | Value | Cannot replace |
 | --- | --- | --- | --- |
-| **RDB** | Dataset tại một thời điểm snapshot | Gọn, phù hợp sao lưu và phục hồi từ checkpoint | Các ghi sau thời điểm snapshot |
-| **AOF** | Nhật ký ghi để dựng lại dataset; Redis 7+ có nhiều phần | RPO local có thể ngắn hơn tùy fsync/backup | Backup offsite, chữa lỗi logic, giao dịch ngoài Redis |
-| **RDB + AOF** | Hai cơ chế persistence | Tính linh hoạt phục hồi, bản RDB cho backup | Quy trình backup/restore thực sự |
-| **Replica** | Trạng thái được nhân bản bất đồng bộ | Khả dụng/failover, có thể là nguồn để lấy snapshot | Lịch sử độc lập khi DEL/FLUSH lan truyền |
-| **Offsite backup** | Bản tách khỏi primary/failure domain | Phục hồi khi mất node/volume/region | Giảm latency ứng dụng, đảm bảo RPO tự động |
-| **Immutable backup** | Bản backup có bảo vệ chống sửa/xóa theo retention | Giảm rủi ro ransomware/xóa nhầm | Quyền quản trị, mã hóa và restore drill |
-| **Transactional outbox ở SQL** | Ghi và sự kiện thuộc transaction SQL | Đối soát quy trình đa hệ | Sao lưu chính bản Redis không còn tái tạo được |
+| **RDB** | Dataset at a snapshot point in time | Compact, suited for backups and checkpoint recovery | Writes after snapshot time |
+| **AOF** | Write log to reconstruct dataset; Redis 7+ uses multiple parts | Local RPO can be shorter depending on fsync/backup | Offsite backups, logic bug fixes, external transactions |
+| **RDB + AOF** | Both persistence mechanisms | Recovery flexibility, RDB file for backups | Actual backup/restore procedures |
+| **Replica** | Asynchronously replicated state | Availability/failover, can act as snapshot source | Independent history when DEL/FLUSH propagates |
+| **Offsite backup** | Copy isolated from primary/failure domain | Recovery on node/volume/region loss | Lowering app latency, guaranteeing RPO automatically |
+| **Immutable backup** | Backup protected against alteration/deletion per retention | Reduces ransomware/accidental deletion risk | Access governance, encryption, and restore drills |
+| **Transactional outbox in SQL** | Writes and events inside SQL transaction | Cross-system reconciliation | Backing up unrebuildable Redis state itself |
 
-### 2.3. Chiến lược theo tính chất workload
+### 2.3. Strategy by Workload Characteristics
 
-| Workload Redis | Hướng cân nhắc |
+| Redis workload | Considerations |
 | --- | --- |
-| Cache-aside dựng lại từ PostgreSQL | Có thể không cần backup mọi cache key; ưu tiên bảo vệ nguồn SQL và quy trình warmup |
-| Session làm gián đoạn người dùng khi mất | Snapshot/AOF theo RPO, có thể chấp nhận đăng nhập lại ở mức đã định |
-| Counter/leaderboard analytics | Đánh giá có thể tái tổng hợp từ event log không trước khi đầu tư backup liên tục |
-| Redis Streams làm event queue quan trọng | AOF + snapshot/offsite, kiểm tra consumer groups/PEL, idempotency và recovery |
-| Redis giữ dữ liệu nghiệp vụ khó tái tạo | RPO/RTO nghiêm ngặt, backup được kiểm chứng, HA và kế hoạch DR; cân nhắc nguồn giao dịch có durability phù hợp |
+| Cache-aside rebuilt from PostgreSQL | Per-key cache backups may be unnecessary; prioritize protecting SQL source and warmup flows |
+| Sessions whose loss disrupts users | Snapshot/AOF per RPO; controlled re-login may be acceptable within defined bounds |
+| Analytics counters/leaderboards | Evaluate whether recomputable from event logs before investing in continuous backups |
+| Redis Streams as critical event queue | AOF + snapshots/offsite, verify consumer groups/PEL, idempotency, and recovery |
+| Redis holding hard-to-rebuild business data | Strict RPO/RTO, verified backups, HA, and DR plan; consider a transactional source with fitting durability |
 
-**Câu hỏi trước khi viết script backup:** dữ liệu nào có thể dựng lại, dữ liệu nào không, tối đa mất bao lâu và cần đưa dịch vụ trở lại trong bao lâu?
+**Questions before writing backup scripts:** which data can be rebuilt, which cannot, how much time loss is tolerable, and how fast must service return?
 
-### 2.4. Một backup hợp lệ cần nhiều điều kiện
+### 2.4. A Valid Backup Requires Multiple Conditions
 
-Một file có tên **backup.rdb** không đương nhiên là bản sao lưu có thể sử dụng. Tiêu chuẩn tối thiểu:
+A file named **backup.rdb** is not automatically a usable backup. Minimum standards:
 
 ~~~text
-Backup artifact tồn tại
-  AND chứa dữ liệu mong đợi
-  AND toàn bộ thành phần của bộ file nhất quán
-  AND file không bị hỏng / checksum khớp
-  AND có key/chứng chỉ giải mã
-  AND đúng phiên bản Redis/module có thể đọc
-  AND bản ở failure domain độc lập
-  AND đã có restore drill thành công
+Backup artifact exists
+  AND contains expected data
+  AND all files in the set are consistent
+  AND file is uncorrupted / checksum matches
+  AND decryption keys/certs are available
+  AND readable by matching Redis version/modules
+  AND stored in an independent failure domain
+  AND passed a restore drill
 ~~~
 
-Trạng thái backup “đã upload thành công” mà chưa kiểm tra khả năng restore chỉ chứng minh **đã vận chuyển bytes**, không chứng minh hệ thống hồi phục.
+A backup status of "uploaded successfully" without restore testing only proves **bytes were transferred**, not that the system can recover.
 
-## 3. RDB: snapshot, BGSAVE và trạng thái file an toàn để sao chép
+## 3. RDB: Snapshots, BGSAVE, and Safe File State for Copying
 
-### 3.1. RDB là ảnh chụp dữ liệu tại một thời điểm
+### 3.1. RDB Is a Point-in-Time Snapshot
 
-Redis có thể tạo snapshot RDB tự động theo cấu hình **save** hoặc theo lệnh:
+Redis can generate RDB snapshots automatically via **save** rules or via command:
 
 ~~~text
 BGSAVE
 ~~~
 
-Thông thường Redis thực hiện **fork()** một child process để ghi snapshot, trong khi parent vẫn phục vụ client. Child tạo file tạm, hoàn thành rồi Redis chuyển sang tên file RDB đích bằng thao tác atomic rename. Vì vậy, bản **dump.rdb đã hoàn tất** là một file ổn định, có thể copy khi Redis tiếp tục phục vụ request.
+Normally Redis calls **fork()** to spawn a child process that writes the snapshot while the parent continues serving clients. The child writes a temporary file, finishes, and Redis swaps it to the target RDB filename via atomic rename. Therefore, a **completed dump.rdb** is a stable file safe to copy while Redis continues handling requests.
 
 ~~~mermaid
 sequenceDiagram
@@ -114,24 +114,24 @@ sequenceDiagram
     O->>P: BGSAVE
     P-->>O: Background saving started
     P->>C: fork()
-    C->>F: Ghi temp RDB từ snapshot
-    Note over P: Parent tiếp tục xử lý ghi
-    C->>F: Hoàn tất và atomic rename
+    C->>F: Write temp RDB from snapshot
+    Note over P: Parent continues processing writes
+    C->>F: Finish and atomic rename
     O->>P: INFO persistence / LASTSAVE
     P-->>O: BGSAVE complete, status ok
-    O->>F: Sao chép RDB đã hoàn tất ra backup storage
+    O->>F: Copy completed RDB to backup storage
 ~~~
 
-**RDB không chứa “các lệnh ghi xảy ra sau thời điểm snapshot”** chỉ vì parent vẫn chạy. Đây là lựa chọn point-in-time, không phải continuous log.
+**RDB does not include "writes occurring after snapshot time"** merely because the parent stayed running. It is a point-in-time capture, not a continuous log.
 
-### 3.2. Những tham số chính
+### 3.2. Key Configuration Parameters
 
 ~~~conf
-# Minh họa Redis Open Source tự vận hành
+# Illustrative self-hosted Redis Open Source config
 dir /var/lib/redis
 dbfilename dump.rdb
 
-# Mẫu trigger snapshot, chọn theo tải/RPO thực tế
+# Sample snapshot triggers; choose per actual load/RPO
 save 900 1
 save 300 10
 save 60 10000
@@ -141,32 +141,32 @@ rdbchecksum yes
 stop-writes-on-bgsave-error yes
 ~~~
 
-| Cấu hình | Tác dụng |
+| Setting | Effect |
 | --- | --- |
-| **dir** | Thư mục làm việc/data dir của instance |
-| **dbfilename** | Tên RDB file, thường **dump.rdb** |
-| **save seconds changes** | Điều kiện snapshot khi đủ thay đổi trong khoảng thời gian |
-| **rdbcompression** | Cơ chế nén phù hợp khi ghi RDB |
-| **rdbchecksum** | Kiểm tra checksum RDB |
-| **stop-writes-on-bgsave-error** | Có thể ngăn ghi nếu snapshot background thất bại theo policy |
+| **dir** | Working directory / data dir of the instance |
+| **dbfilename** | RDB filename, typically **dump.rdb** |
+| **save seconds changes** | Snapshot condition when enough changes occur within timeframe |
+| **rdbcompression** | Compression applied when writing RDB |
+| **rdbchecksum** | Verifies RDB checksum |
+| **stop-writes-on-bgsave-error** | Can halt writes if background snapshotting fails per policy |
 
-Các dòng **save** trên là ví dụ cấu hình phổ biến, **không phải lịch backup offsite**. Redis ghi snapshot cùng data volume; nếu volume bị xóa/mất, RDB có thể mất theo. Phải **sao chép sang vùng lưu trữ khác**.
+The **save** lines above are common example settings, **not an offsite backup schedule**. Redis writes snapshots onto the same data volume; if the volume is deleted or lost, the RDB can be lost too. You must **copy it to separate storage**.
 
-### 3.3. Kiểm tra vị trí thực trước khi sao chép
+### 3.3. Verify Actual File Location Before Copying
 
 ~~~bash
-# Chỉ chạy trên endpoint có quyền admin, đúng node.
+# Run only on an admin-authorized endpoint for the right node.
 redis-cli -h 127.0.0.1 -p 6379 CONFIG GET dir
 redis-cli -h 127.0.0.1 -p 6379 CONFIG GET dbfilename
 redis-cli -h 127.0.0.1 -p 6379 INFO persistence
 redis-cli -h 127.0.0.1 -p 6379 LASTSAVE
 ~~~
 
-Từ kết quả **dir** và **dbfilename**, lấy chính xác đường dẫn file RDB được Redis sử dụng. Đừng tự đoán **/var/lib/redis/dump.rdb** trên Docker, Kubernetes, Redis Cloud hoặc cấu hình tùy chỉnh.
+From **dir** and **dbfilename**, derive the exact RDB path Redis uses. Never guess **/var/lib/redis/dump.rdb** on Docker, Kubernetes, Redis Cloud, or custom setups.
 
-Nếu dùng Redis Cloud/managed Redis, nhiều lệnh CONFIG/BGSAVE và filesystem có thể không được cấp quyền; cần dùng **snapshot/backup API chính thức của nhà cung cấp**, không tìm cách đọc underlying volume ngoài hợp đồng dịch vụ.
+With Redis Cloud / managed Redis, many `CONFIG`/`BGSAVE` commands and filesystem paths are restricted; use the **provider's official snapshot/backup API**, never attempting to read underlying volumes outside service terms.
 
-### 3.4. BGSAVE không hoàn tất ngay khi trả response
+### 3.4. BGSAVE Does Not Finish When It Replies
 
 ~~~bash
 redis-cli -p 6379 BGSAVE
@@ -174,92 +174,92 @@ redis-cli -p 6379 INFO persistence
 redis-cli -p 6379 LASTSAVE
 ~~~
 
-BGSAVE trả rằng child process đã bắt đầu hoặc việc lưu đã được xếp lịch; **không có nghĩa dump.rdb mới đã hoàn tất**. Xem:
+`BGSAVE` replies that the child process started or saving was scheduled; **it does not mean the new dump.rdb is finished**. Check:
 
-- **rdb_bgsave_in_progress=0** sau khi child kết thúc.
+- **rdb_bgsave_in_progress=0** after the child exits.
 - **rdb_last_bgsave_status=ok**.
-- **rdb_last_save_time** / LASTSAVE thay đổi phù hợp thời điểm job.
-- File RDB tồn tại và đọc được khi copy/check.
+- **rdb_last_save_time** / `LASTSAVE` updates to match the job run.
+- RDB file exists and is readable when copied/checked.
 
-**LASTSAVE tính theo giây**, nên hai snapshot hoàn tất trong cùng một giây có thể không đổi giá trị hiển thị; không dùng duy nhất điều kiện LASTSAVE tăng để chứng minh một snapshot mới hoàn thành. Kết hợp INFO persistence, job logs và xác minh artifact.
+**`LASTSAVE` has one-second resolution**, so two snapshots finishing within the same second may not change the displayed value; do not rely solely on `LASTSAVE` incrementing to prove a new snapshot completed. Combine `INFO persistence`, job logs, and artifact verification.
 
-Nếu AOF rewrite đang chạy, BGSAVE có thể bị từ chối; **BGSAVE SCHEDULE** cho phép lịch chạy khi có thể trong phiên bản hỗ trợ. Không coi response “scheduled” là artifact đã xuất hiện.
+If an AOF rewrite is active, `BGSAVE` may be rejected; **BGSAVE SCHEDULE** queues it to run when possible on supported versions. Do not treat a "scheduled" reply as an existing artifact.
 
-### 3.5. SAVE đồng bộ và BGSAVE khác nhau
+### 3.5. Synchronous SAVE Differs From BGSAVE
 
 ~~~text
-SAVE   -> đồng bộ, chặn server trong quá trình lưu
-BGSAVE -> tạo snapshot background qua fork khi có thể
+SAVE   -> synchronous, blocks server while saving
+BGSAVE -> creates background snapshot via fork where supported
 ~~~
 
-Trên một Redis production bận, **không dùng SAVE đồng bộ để backup theo lịch** vì có thể làm toàn bộ client bị trì hoãn. BGSAVE thích hợp hơn trong đa số trường hợp, nhưng bản thân fork/CoW vẫn có chi phí RAM/latency.
+On a busy production Redis, **never use synchronous SAVE for scheduled backups** because it stalls all clients. `BGSAVE` is preferred in most cases, though fork/CoW still incurs RAM and latency costs.
 
-### 3.6. Vì sao RDB hoàn tất thường có thể copy online?
+### 3.6. Why Can a Completed RDB Usually Be Copied Online?
 
-Redis ghi RDB vào file tạm rồi **atomic rename** đến tên ổn định sau khi hoàn thành. Khi một file dump.rdb cũ đang được copy, snapshot mới có thể được tạo và thay thế tại tên path. Tác vụ backup phải bảo đảm đã **mở/giữ đúng nội dung file được chọn** (hoặc dùng filesystem snapshot/cơ chế backup) và ghi metadata thời điểm tương ứng, tránh xem output của lệnh BGSAVE hiện tại như đảm bảo về file do một job khác đồng thời tạo.
+Redis writes RDB to a temporary file then **atomically renames** it to the stable filename upon completion. While an older `dump.rdb` is being copied, a new snapshot can complete and replace the path entry. The backup job must ensure it **opened/pinned the exact intended file content** (or use filesystem snapshots/backup mechanisms) and record matching timestamps, avoiding treating the current `BGSAVE` output as a guarantee about a file written concurrently by another job.
 
-Trong production, lịch backup nên được **điều phối để chỉ một quy trình chiếm quyền tạo/chụp**; có thể dùng bản sao từ replica để giảm ảnh hưởng lên primary khi topology và độ trễ replication cho phép.
+In production, backup schedules should be **coordinated so only one process owns snapshot creation/capture**; replicas can offload primary impact when topology and replication lag permit.
 
-### 3.7. Sao lưu từ replica có những đánh đổi riêng
+### 3.7. Backing Up From a Replica Carries Its Own Trade-Offs
 
-Lấy RDB từ replica có thể giảm tải trên primary, nhưng:
+Taking RDBs from a replica reduces primary load, yet:
 
-- Replica có thể **chậm hơn primary**, nên RPO snapshot thực tế có thể cũ hơn thời gian gọi.
-- Replica có thể đang full sync, bận snapshot hoặc gặp lỗi disk.
-- Role có thể thay đổi do failover; endpoint “replica” không phải role bất biến.
-- Dù RDB được tạo thành công, application có thể vẫn thiếu bản ghi chưa replicate.
+- The replica may **lag behind the primary**, making actual snapshot RPO older than call time.
+- The replica may be in full sync, busy snapshotting, or hitting disk errors.
+- Roles can change during failover; a "replica" endpoint is not immutable.
+- Even when RDB succeeds, the application may still lack unreplicated records.
 
-Cần ghi nhận **source node ID, role, replication offset, thời điểm snapshot hoàn tất và lag**. Không tuyên bố backup từ replica có dữ liệu mới nhất chỉ vì redis-cli PING trên replica trả PONG.
+Record **source node ID, role, replication offset, snapshot completion time, and lag**. Never claim a replica backup holds the newest data merely because `redis-cli PING` returns `PONG`.
 
-## 4. AOF: tái tạo dữ liệu và cách backup theo phiên bản
+## 4. AOF: Reconstructing Data and Version-Specific Backup Rules
 
-### 4.1. AOF ghi các thay đổi đã được Redis xử lý
+### 4.1. AOF Logs Changes Processed by Redis
 
-Khi bật:
+When enabled:
 
 ~~~conf
 appendonly yes
 appendfsync everysec
 ~~~
 
-Redis ghi các thao tác thay đổi dataset để có thể tái dựng lại sau restart. Chính sách **appendfsync** kiểm soát tần suất đồng bộ dữ liệu AOF xuống thiết bị lưu trữ:
+Redis logs dataset-modifying operations to rebuild state on restart. The **appendfsync** policy governs how often AOF data flushes to storage:
 
-| Chính sách | Ý nghĩa khái quát | Đánh đổi |
+| Policy | General meaning | Trade-off |
 | --- | --- | --- |
-| **always** | Fsync rất thường xuyên theo batch ghi | An toàn local cao hơn, tăng chi phí disk/latency |
-| **everysec** | Fsync theo chu kỳ khoảng mỗi giây | Cân bằng hiệu năng và rủi ro mất dữ liệu gần nhất |
-| **no** | Redis không chủ động fsync thường xuyên, để OS quyết định | Không thích hợp nếu đòi hỏi độ bền local cao |
+| **always** | Very frequent fsync per write batch | Higher local durability, higher disk/latency cost |
+| **everysec** | Periodic fsync roughly every second | Balances performance and recent data-loss risk |
+| **no** | Redis lets OS decide when to flush | Unsuitable when high local durability is required |
 
-Chính sách fsync **không có nghĩa backup offsite được thực hiện từng giây**. AOF cũng có thể chứa lệnh xóa nhầm: nếu backup chỉ có trạng thái sau xóa, việc khôi phục lịch sử yêu cầu backup cũ và quy trình point-in-time được thiết kế riêng.
+The fsync policy **does not mean offsite backups run every second**. AOF can also record accidental deletes: if backups contain only post-delete state, historical recovery requires older backups and a dedicated point-in-time procedure.
 
-### 4.2. Từ Redis 7.0: multi-part AOF
+### 4.2. From Redis 7.0: Multi-Part AOF
 
-Redis 7.0+ chuyển từ mô hình AOF đơn file sang **multi-part AOF (MP-AOF)**. Một bộ thường gồm:
+Redis 7.0+ moved from single-file AOF to **multi-part AOF (MP-AOF)**. A set typically includes:
 
 ~~~text
 /var/lib/redis/
 └── appendonlydir/                    <- appenddirname
-    ├── appendonly.aof.5.base.rdb     <- BASE (cũng có thể .base.aof)
-    ├── appendonly.aof.5.incr.aof     <- INCR (có thể nhiều file)
+    ├── appendonly.aof.5.base.rdb     <- BASE (can also be .base.aof)
+    ├── appendonly.aof.5.incr.aof     <- INCR (may have multiple files)
     ├── appendonly.aof.6.incr.aof
-    └── appendonly.aof.manifest       <- manifest tham chiếu file còn hiệu lực
+    └── appendonly.aof.manifest       <- manifest referencing active files
 ~~~
 
-Các tên và sequence **chỉ là ví dụ**. Bộ thực tế có thể có base AOF thay vì base RDB và nhiều incremental files. Manifest là nguồn thông tin về **bộ file đang có hiệu lực**; không suy chỉ từ số thứ tự nào lớn nhất hoặc đuôi file.
+Names and sequences are **examples only**. Real sets may have a base AOF instead of base RDB and multiple incremental files. The manifest is the source of truth for **which files are currently active**; do not infer solely from highest sequence numbers or extensions.
 
 ~~~mermaid
 flowchart LR
     M["Manifest"] --> B["BASE snapshot"]
     M --> I1["INCR segment 1"]
     M --> I2["INCR segment 2"]
-    B --> R["Replay đúng thứ tự -> Dataset"]
+    B --> R["Replay in order -> Dataset"]
     I1 --> R
     I2 --> R
 ~~~
 
-**Sai lầm nghiêm trọng:** sao lưu duy nhất file có đuôi **.base.rdb** rồi gọi là AOF backup mới nhất. Nó có thể thiếu mọi lệnh ghi trong các INCR segments. Cũng không được chỉ lấy các INCR mà bỏ BASE hoặc manifest.
+**Critical mistake:** backing up only the **`.base.rdb`** file and calling it the latest AOF backup. It can omit every write recorded in INCR segments. Nor can you take only INCR files while dropping BASE or the manifest.
 
-### 4.3. Các tham số AOF nên ghi nhận
+### 4.3. AOF Settings to Record
 
 ~~~conf
 dir /var/lib/redis
@@ -272,208 +272,208 @@ auto-aof-rewrite-min-size 64mb
 aof-use-rdb-preamble yes
 ~~~
 
-Những giá trị trên là **ví dụ minh họa Redis 7.x**; các default và cơ chế có thể khác theo phiên bản/managed provider. AOF rewrite có thể tạo một base file ở định dạng RDB khi **aof-use-rdb-preamble yes**. Điều này **không biến toàn bộ bộ MP-AOF thành một file dump.rdb độc lập**.
+Values above are **Redis 7.x illustrative examples**; defaults and behaviors vary by version/managed provider. AOF rewrite can emit a base file in RDB format when **aof-use-rdb-preamble yes** is set. That **does not turn the MP-AOF set into a standalone `dump.rdb`**.
 
-### 4.4. AOF rewrite không phải một lần sao lưu độc lập
+### 4.4. AOF Rewrite Is Not an Independent Backup
 
-Lệnh:
+The command:
 
 ~~~text
 BGREWRITEAOF
 ~~~
 
-nhằm giảm kích thước log bằng cách tạo một base representation mới của trạng thái, rồi chuyển manifest/segments khi hoàn tất. Nó **không** giữ vô thời hạn lịch sử cũ để có thể quay lại trước một thao tác DEL nhầm, và không tự chuyển các file sang offsite.
+compacts log size by generating a new base representation of current state, then switching the manifest/segments once done. It **does not** retain old history indefinitely to revert past an accidental `DEL`, nor does it transfer files offsite.
 
-Từ Redis 7.0, trong quá trình rewrite, Redis có thể đang tạo **base mới, incremental mới và manifest tạm**. Copy một nửa bộ cũ và một nửa bộ mới có thể dẫn đến **manifest tham chiếu file không tồn tại hoặc dữ liệu không khớp**.
+From Redis 7.0, during a rewrite Redis may be creating **a new base, a new incremental, and a temporary manifest**. Copying half an old set and half a new set can yield a **manifest referencing nonexistent files or mismatched data**.
 
-### 4.5. Không được copy MP-AOF tùy tiện trong lúc rewrite
+### 4.5. Never Arbitrarily Copy MP-AOF During a Rewrite
 
-Quy trình truyền thống được Redis khuyến nghị để sao lưu MP-AOF của một instance **Redis 7.x**:
+The traditional procedure recommended by Redis for backing up MP-AOF on a **Redis 7.x** instance:
 
-1. **Ghi nhớ** giá trị cấu hình **auto-aof-rewrite-percentage** ban đầu.
-2. Trong cửa sổ backup được điều phối, tạm **ngăn tự rewrite** và không khởi động BGREWRITEAOF thủ công.
-3. Xác nhận **aof_rewrite_in_progress=0** qua INFO persistence; theo dõi thêm trạng thái scheduled.
-4. Copy **toàn bộ bộ file trong appenddirname** (manifest, BASE, mọi INCR liên quan) thành bản backup nhất quán.
-5. **Khôi phục giá trị auto-aof-rewrite-percentage cũ** ngay sau backup, kể cả khi job thất bại.
-6. Chuyển bản backup ra ngoài failure domain, kiểm tra manifest/file/checksum và diễn tập restore.
+1. **Save** the initial **auto-aof-rewrite-percentage** setting.
+2. Within a coordinated backup window, temporarily **disable auto-rewrites** and ensure no manual `BGREWRITEAOF` starts.
+3. Confirm **aof_rewrite_in_progress=0** via `INFO persistence`; also check scheduled flags.
+4. Copy **every file in appenddirname** (manifest, BASE, all referenced INCR files) as a consistent backup.
+5. **Restore the original auto-aof-rewrite-percentage value** immediately after backup, even if the job fails.
+6. Transfer the backup outside the failure domain, verify manifest/files/checksums, and run a restore drill.
 
 ~~~text
 CONFIG GET auto-aof-rewrite-percentage
 CONFIG SET auto-aof-rewrite-percentage 0
 INFO persistence
--- Copy toàn bộ appenddirname bằng công cụ OS/backup được phê duyệt --
-CONFIG SET auto-aof-rewrite-percentage <giá trị cũ>
+-- Copy entire appenddirname via approved OS/backup tool --
+CONFIG SET auto-aof-rewrite-percentage <old value>
 ~~~
 
-Đây là **quy trình tham khảo**, không phải tập lệnh chạy nguyên xi với dấu **<...>**. Cần một controller có error handling/finally và quyền quản trị, ghi trạng thái trước/sau. Không để auto rewrite bị tắt vô hạn vì quên dọn sau job hoặc node restart.
+This is a **reference workflow**, not a script to run verbatim with `<...>`. Use a controller with error handling/`finally` and admin privileges, recording before/after states. Never leave auto-rewrite disabled indefinitely due to missed cleanup or node restarts.
 
-Một tùy chọn khác được tài liệu Redis mô tả là tạo **hard links** cho bộ file trong khi rewrite đã được kiểm soát, nhanh chóng cho phép bật lại rewrite rồi copy từ các liên kết ổn định. Cách này yêu cầu hiểu filesystem, disk quota, đời sống của các INCR và tính nhất quán; không hard-link bừa sang filesystem khác (thường không hỗ trợ) hoặc giả định INCR đang được append sẽ trở thành immutable chỉ vì có hard link.
+Another option described in Redis documentation is creating **hard links** for the file set while rewrites are controlled, quickly re-enabling rewrites and copying from stable links. This requires understanding filesystems, disk quotas, INCR lifetimes, and consistency; never blindly hard-link across filesystems (usually unsupported) or assume an actively appended INCR turns immutable just because a hard link exists.
 
-### 4.6. Nếu AOF và RDB cùng bật, Redis load gì?
+### 4.6. If Both AOF and RDB Are Enabled, What Does Redis Load?
 
-Trong mô hình thông thường, khi Redis restart và **appendonly yes**, Redis ưu tiên tái dựng dataset từ **AOF** vì được thiết kế để chứa các thay đổi mới hơn snapshot RDB định kỳ. Do đó:
+Normally, when Redis restarts with **appendonly yes**, it prioritizes reconstructing the dataset from **AOF** because AOF is designed to hold newer writes than periodic RDB snapshots. Consequently:
 
 ~~~text
-RDB backup đã phục hồi ở /data/dump.rdb
-Nhưng /data/appendonlydir vẫn có AOF hiện hữu
-Redis startup với appendonly yes
--> Redis có thể load AOF thay vì dump.rdb bạn muốn restore.
+Restored RDB backup at /data/dump.rdb
+Yet /data/appendonlydir still holds an existing AOF
+Redis starts with appendonly yes
+-> Redis may load AOF instead of the dump.rdb you meant to restore.
 ~~~
 
-Khi diễn tập **RDB-only restore**, dùng **data directory riêng sạch**, **appendonly no** hoặc cơ chế preload được hỗ trợ theo version, không để bộ AOF khác trong thư mục làm việc khiến bạn kiểm tra nhầm state.
+When drilling an **RDB-only restore**, use a **clean separate data directory**, **appendonly no**, or a version-supported preload mechanism—never leave another AOF set in the working directory causing you to verify the wrong state.
 
-### 4.7. Chuyển từ RDB sang AOF trên instance live phải có runbook riêng
+### 4.7. Switching From RDB to AOF on a Live Instance Needs Its Own Runbook
 
-Không chỉ sửa:
+Do not just edit:
 
 ~~~conf
 appendonly yes
 ~~~
 
-trong file cấu hình rồi restart và tin rằng mọi dữ liệu RAM trước đó tự chuyển thành log bền. Tài liệu Redis khuyến cáo **bật AOF ở runtime một cách có kiểm soát**, chờ quá trình ghi nền hoàn tất, xác minh INFO persistence, rồi cập nhật cấu hình bền vững. Nếu bỏ qua bước chuyển đổi hoặc trùng lặp một directory cũ, có nguy cơ tải dữ liệu sai/mất dữ liệu.
+into the config file, restart, and assume prior in-memory data automatically converts into a durable log. Redis documentation recommends **enabling AOF at runtime in a controlled manner**, waiting for the background rewrite to finish, verifying `INFO persistence`, and then persisting the config change. Skipping the conversion step or colliding with an old directory risks loading wrong data or losing data.
 
-Đây là **thay đổi chính sách persistence**, không phải bước nhỏ trong job backup; cần backup trước, preflight, maintenance/rollback plan và test restore.
+This is a **persistence policy change**, not a minor backup script step; require pre-change backups, preflight checks, maintenance/rollback plans, and restore tests.
 
-## 5. Redis 8.10+: nhóm lệnh BACKUP tạo bộ sao lưu online
+## 5. Redis 8.10+: The BACKUP Command Family for Online Backups
 
-### 5.1. Phân biệt tính năng mới với cách copy AOF của Redis 7
+### 5.1. Distinguishing the New Feature From Redis 7 AOF Copying
 
-Từ **Redis Open Source 8.10.0**, Redis hỗ trợ nhóm lệnh **BACKUP** chuyên tạo một bộ sao lưu nhất quán dựa trên định dạng MP-AOF. Chúng hoạt động với instance đang bật **appendonly yes hoặc appendonly no**.
+Starting with **Redis Open Source 8.10.0**, Redis supports the **BACKUP** command family dedicated to producing a consistent backup set built on the MP-AOF format. These work on instances with either **appendonly yes or appendonly no**.
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 | --- | --- |
-| **BACKUP START** | Bắt đầu phiên sao lưu, tạo BASE snapshot và cửa sổ ghi INCR |
-| **BACKUP STATUS** | Xem trạng thái sao lưu của node hiện tại |
-| **BACKUP LIST** | Liệt kê đường dẫn những file backup đã được pin |
-| **BACKUP SEAL** | Đóng băng backup thành bộ BASE + INCR + manifest nhất quán |
-| **BACKUP CLEANUP** | Dọn bản đã seal sau khi sao chép/kiểm tra thành công |
-| **BACKUP ABORT** | Hủy backup chưa được seal khi cần |
-| **BACKUP HELP** | Kiểm tra cú pháp nhóm lệnh của server |
+| **BACKUP START** | Starts backup session, creates BASE snapshot and INCR write window |
+| **BACKUP STATUS** | Inspects backup status of the current node |
+| **BACKUP LIST** | Lists paths of pinned backup files |
+| **BACKUP SEAL** | Freezes backup into a consistent BASE + INCR + manifest set |
+| **BACKUP CLEANUP** | Cleans up sealed set after copying/verification succeeds |
+| **BACKUP ABORT** | Aborts an unsealed backup if needed |
+| **BACKUP HELP** | Checks server command syntax |
 
-**Lưu ý phiên bản:** Redis 7.0–8.8 không có nhóm lệnh này chỉ vì hỗ trợ MP-AOF. Trên Redis cũ, gọi BACKUP START thường trả unknown command. Redis managed/cloud có thể không cho phép dùng các lệnh này dù backend dùng version mới; hãy kiểm tra quyền và khả năng thực của endpoint.
+**Version note:** Redis 7.0–8.8 do not have this command family merely because they support MP-AOF. On older Redis, `BACKUP START` typically returns unknown command. Managed/cloud Redis may disallow these commands even on newer backend versions; verify endpoint capabilities and permissions.
 
-### 5.2. BACKUP START và state machine
+### 5.2. BACKUP START and State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> idle
     idle --> snapshotting: BACKUP START
-    snapshotting --> incrementing: BASE hoàn tất
+    snapshotting --> incrementing: BASE completes
     incrementing --> sealed: BACKUP SEAL
     sealed --> idle: BACKUP CLEANUP
     snapshotting --> idle: BACKUP ABORT
     incrementing --> idle: BACKUP ABORT
 ~~~
 
-Nếu Redis đang có child process khác chạy, backup có thể ở trạng thái **pending** trước khi snapshotting. Trong thực tế cần dựa vào **BACKUP STATUS**, không giả định chỉ cần START trả OK là BASE đã xong. Một node chỉ có thể có một phiên backup do Redis quản lý tại một thời điểm.
+If another child process is running on Redis, the backup may stay in **pending** before snapshotting. In practice, rely on **BACKUP STATUS**—never assume `START` returning `OK` means BASE is done. A node can run only one Redis-managed backup session at a time.
 
-### 5.3. Chu trình chuẩn trên một node
+### 5.3. Standard Lifecycle on One Node
 
 ~~~text
 BACKUP START
 BACKUP STATUS
-# Đợi chuyển sang trạng thái incrementing / BASE sẵn sàng
+# Wait until state reaches incrementing / BASE ready
 BACKUP LIST
-# Lúc này có thể sao chép BASE đã được pin
+# Pinned BASE can now be copied
 BACKUP SEAL
 BACKUP STATUS
 BACKUP LIST
-# Nhận đầy đủ BASE + INCR + manifest
-# Copy bộ file được liệt kê, kiểm tra checksum/size
+# Obtain full BASE + INCR + manifest
+# Copy listed files, verify checksums/sizes
 BACKUP CLEANUP
 ~~~
 
-Khi **SEAL**, Redis fsync INCR và tạo manifest riêng chỉ tham chiếu bộ file backup đó. Bộ đã sealed **bất biến** và có thể chuyển sang lưu trữ lâu dài an toàn hơn. Không gọi CLEANUP trước khi xác minh bản sao offsite đã hoàn thành.
+On **SEAL**, Redis fsyncs INCR and writes a dedicated manifest referencing only that backup set. The sealed set is **immutable** and safer to transfer to long-term storage. Never call `CLEANUP` before confirming offsite copies are complete.
 
-Với **BACKUP LIST**, đường dẫn file được server trả về là **đường dẫn trên máy Redis**, không phải file nằm ở máy redis-cli. Nếu công cụ orchestration chạy từ container/VM khác, cần quyền đọc và một data plane có thể copy từ host/volume thích hợp.
+With **BACKUP LIST**, file paths returned by the server are **paths on the Redis host**, not local to the `redis-cli` machine. If orchestration runs from another container/VM, ensure read access and a data plane capable of copying from the appropriate host/volume.
 
-### 5.4. backupdirname và quyền truy cập
+### 5.4. backupdirname and Access Permissions
 
 ~~~conf
-# Redis >= 8.10, chọn theo thiết kế storage thật
+# Redis >= 8.10, size per real storage design
 dir /var/lib/redis
 backupdirname backupdir
 backup-sealed-ttl 0
 ~~~
 
-**backupdirname** là cấu hình khởi động (startup-only), tạo thư mục backup trong thư mục Redis đang dùng. Tài liệu yêu cầu **thư mục đích trống khi BACKUP START**; đừng sử dụng cùng đường dẫn với nơi chứa dữ liệu Redis hoặc một backup đang cần giữ.
+**backupdirname** is a startup-only setting creating the backup directory inside Redis's working directory. Documentation requires **the target directory to be empty at BACKUP START**; never reuse the same path as live Redis data or a backup you still need to keep.
 
-**backup-sealed-ttl** điều khiển thời gian giữ bản sealed trước khi có thể được Redis dọn tự động; **0** có nghĩa không tự dọn theo TTL. Nếu cơ chế orchestration ngừng sau BACKUP SEAL mà không CLEANUP, các file pinned có thể tiêu tốn disk lâu dài. Giám sát dung lượng và thời gian phiên backup.
+**backup-sealed-ttl** controls how long a sealed set stays before Redis may auto-clean it; **0** disables TTL-based auto-cleanup. If orchestration stops after `BACKUP SEAL` without `CLEANUP`, pinned files can consume disk long-term. Monitor disk usage and backup session duration.
 
-### 5.5. Khôi phục backup 8.10 bằng preload-file
+### 5.5. Restoring Redis 8.10 Backups With preload-file
 
-Từ Redis 8.10, Redis có cấu hình khởi động **preload-file**. Khi restore một bộ BACKUP đã seal:
+From Redis 8.10, Redis provides the startup option **preload-file**. To restore a sealed `BACKUP` set:
 
 ~~~conf
-# Mẫu Redis 8.10+ trong instance khôi phục cô lập.
-# Đường dẫn phải trỏ tới manifest đã copy và có đầy đủ BASE/INCR liên quan.
+# Redis 8.10+ template in an isolated recovery instance.
+# Path must point to copied manifest with all referenced BASE/INCR files.
 preload-file aof:/tmp/restore-backup/appendonly.aof.manifest
 ~~~
 
-Hoặc nạp trực tiếp một snapshot RDB:
+Or load an RDB snapshot directly:
 
 ~~~conf
 preload-file rdb:/tmp/backup-to-recover.rdb
 ~~~
 
-Với preload-file, Redis sẽ đọc **đích được chỉ định** thay vì quy trình tải RDB/AOF mặc định ở data directory. Nếu thiếu file hoặc file lỗi, Redis không khởi động bình thường với một dataset thay thế ngầm; cần điều tra. Sau khi nạp, Redis tiếp tục dùng chính sách persistence đã cấu hình.
+With `preload-file`, Redis reads the **specified target** instead of the default RDB/AOF loading path in the data directory. If files are missing or corrupted, Redis does not silently start with an alternative dataset; investigate. After loading, Redis continues using its configured persistence policy.
 
-**Không dùng preload-file trong Redis 7.x** nếu version đó chưa có tham số. Không đưa dòng preload-file vào cấu hình production lâu dài nếu chưa có runbook xóa/điều chỉnh sau lần restore; startup tiếp theo có thể nạp lại bản sao cũ không mong muốn.
+**Do not use `preload-file` in Redis 7.x** if that version lacks the parameter. Never leave `preload-file` in long-term production configs without a runbook to remove/adjust it post-restore; a subsequent restart could reload the stale copy unexpectedly.
 
-### 5.6. Cluster: BACKUP START/SEAL từng node vẫn không là transaction toàn cụm
+### 5.6. Cluster: Node-by-Node BACKUP START/SEAL Is Still Not a Cluster-Wide Transaction
 
-Các primary của Redis Cluster quản lý những slot khác nhau; một lệnh **BACKUP START** gửi tới node A **không** làm Redis tự tạo snapshot đồng thời trên B/C. Tài liệu khuyến nghị điều phối START lệch nhau để tránh nhiều fork cùng lúc, rồi seal theo kế hoạch.
+Redis Cluster primaries manage different slots; sending **BACKUP START** to node A **does not** cause Redis to snapshot B/C simultaneously. Documentation recommends staggering `START` across nodes to avoid simultaneous forks, then sealing as planned.
 
 ~~~text
-Shard A: START -> BASE A -> SEAL tại T1
-Shard B: START -> BASE B -> SEAL tại T2
-Shard C: START -> BASE C -> SEAL tại T3
+Shard A: START -> BASE A -> SEAL at T1
+Shard B: START -> BASE B -> SEAL at T2
+Shard C: START -> BASE C -> SEAL at T3
 ~~~
 
-Kết quả là **ba bộ backup độc lập**; Redis Cluster không cấp một **global transaction snapshot timestamp** cho toàn bộ key ở mọi shard. Nếu một nghiệp vụ ghi xuyên hai slot hoặc Redis phối hợp với PostgreSQL, phải có **application write barrier, event-log/replay, đối soát hoặc transaction source of truth** riêng để bảo đảm tính nhất quán cần thiết khi khôi phục.
+The result is **three independent backup sets**; Redis Cluster does not provide a **global transaction snapshot timestamp** across all keys in every shard. If a workflow writes across two slots or coordinates Redis with PostgreSQL, you need an **application write barrier, event-log/replay, reconciliation, or separate transactional source of truth** to guarantee needed consistency on recovery.
 
-### 5.7. Các bước tránh mất dữ liệu do cleanup sai
+### 5.7. Steps to Prevent Data Loss From Premature Cleanup
 
-- Sau SEAL, lưu **BACKUP LIST** cùng metadata phiên bản/node ID/timestamp vào manifest orchestration độc lập.
-- Copy hết **BASE, INCR, manifest**, không chỉ BASE.
-- Tính checksum sau khi transfer, xác nhận file size/disk và bản sao có thể đọc.
-- Thử restore một bản trong môi trường cô lập.
-- Chỉ sau đó gọi BACKUP CLEANUP theo retention/cost policy.
-- Với backup thất bại khi chưa seal, gọi BACKUP ABORT khi phù hợp; **không** gọi CLEANUP vô điều kiện rồi mất bằng chứng lỗi.
+- After `SEAL`, save **BACKUP LIST** alongside version/node ID/timestamp metadata in an independent orchestration manifest.
+- Copy all **BASE, INCR, and manifest** files—never BASE alone.
+- Compute checksums after transfer, verify file sizes/disk, and confirm readability.
+- Test-restore one set in an isolated environment.
+- Only then call `BACKUP CLEANUP` per retention/cost policy.
+- For failed backups prior to seal, call `BACKUP ABORT` as appropriate; **never** unconditionally call `CLEANUP` and erase failure evidence.
 
-### 5.8. Phân biệt BACKUP mới với BGSAVE
+### 5.8. Comparing the New BACKUP Family With BGSAVE
 
-| Đặc điểm | **BGSAVE** | **BACKUP START/SEAL (8.10+)** |
+| Feature | **BGSAVE** | **BACKUP START/SEAL (8.10+)** |
 | --- | --- | --- |
-| Dữ liệu đầu ra | Một RDB point-in-time | Bộ MP-AOF BASE + INCR + manifest |
-| Backup được tạo trong khi ghi tiếp? | Có, snapshot phản ánh một thời điểm | Có, INCR ghi các thay đổi đến SEAL |
-| Khôi phục | Nạp dump.rdb theo đường thông thường hoặc preload-file phiên bản hỗ trợ | Redis 8.10+ preload-file trỏ manifest |
-| Quản lý AOF rewrite thủ công | Không cần chỉ để copy RDB đã hoàn tất | BACKUP quản lý nội bộ |
-| Đòi hỏi version | BGSAVE từ các Redis rất cũ | Redis Open Source từ **8.10.0** |
-| Mặc định sao lưu offsite? | Không | Không, vẫn phải copy bộ file đến storage an toàn |
+| Output data | Single point-in-time RDB | MP-AOF set: BASE + INCR + manifest |
+| Backup generated while writes continue? | Yes, snapshot reflects one timestamp | Yes, INCR records writes until SEAL |
+| Restore | Load `dump.rdb` via standard path or `preload-file` on supported versions | Redis 8.10+ `preload-file` pointing to manifest |
+| Manual AOF rewrite management | Not needed just to copy completed RDB | `BACKUP` manages internally |
+| Version requirement | `BGSAVE` since very old Redis | Redis Open Source from **8.10.0** |
+| Automatically offsite? | No | No, must still copy file set to safe storage |
 
-## 6. Những cấu hình phải sao lưu cùng RDB/AOF
+## 6. Configurations That Must Be Backed Up With RDB/AOF
 
-### 6.1. Nhóm cấu hình tối thiểu
+### 6.1. Minimum Configuration Groups
 
-| Nhóm | Ví dụ | Tại sao cần khi restore? |
+| Group | Examples | Why needed on restore? |
 | --- | --- | --- |
-| **Redis config** | redis.conf hoặc config management source | Định nghĩa port, bind, persistence, memory, modules |
-| **Runtime changes** | Những tham số từ CONFIG SET | Không phải thay đổi nào cũng đã được ghi vào file |
-| **ACL** | aclfile, users/password policy hoặc nguồn Secret Manager | Java client/replica/Sentinel có thể không AUTH được |
-| **TLS identity/trust** | CA chain, server/client certificates và quyền truy cập private keys | Kết nối TLS, replication/Cluster bus không hoạt động nếu thiếu |
-| **Persistence layout** | dir, dbfilename, appendonly, appendfilename, appenddirname, fsync policy | Redis phải biết tải đúng RDB/MP-AOF |
-| **Module/extensions** | loadmodule path, module version/config; index/schema tương ứng | Payload Redis có thể yêu cầu module compatible |
-| **Topology HA** | Sentinel config, Cluster deployment topology, node ownership metadata | Tái dựng replica/primary, failover và routing |
-| **Infrastructure** | Container image digest, Helm/K8s manifests, PVC/storage class, network/TLS, OS tuning | Đưa service lên lại đúng version/quyền/network |
-| **Credentials** | Truy cập storage/KMS, secret references và quyền phục hồi | Có thể tải/giải mã backup và cho ứng dụng truy cập |
-| **Job/runbook** | Backup schedule, retention, restore steps, on-call, validations | Phục hồi có thể thực hiện được dưới áp lực sự cố |
+| **Redis config** | `redis.conf` or config management source | Defines ports, bind, persistence, memory, modules |
+| **Runtime changes** | Parameters applied via `CONFIG SET` | Not all runtime changes were written back to disk |
+| **ACL** | `aclfile`, users/password policies, or Secret Manager source | Java clients/replicas/Sentinels may fail AUTH |
+| **TLS identity/trust** | CA chain, server/client certs, private key permissions | TLS connections and replication/Cluster bus fail without them |
+| **Persistence layout** | `dir`, `dbfilename`, `appendonly`, `appendfilename`, `appenddirname`, fsync policy | Redis must know how to load the right RDB/MP-AOF |
+| **Modules/extensions** | `loadmodule` paths, module versions/configs; matching indexes/schemas | Redis payloads may require compatible modules |
+| **HA topology** | Sentinel config, Cluster deployment topology, node ownership metadata | Reconstruct replicas/primaries, failover, and routing |
+| **Infrastructure** | Container image digest, Helm/K8s manifests, PVC/storage class, network/TLS, OS tuning | Brings service back with exact version/permissions/network |
+| **Credentials** | Storage/KMS access, secret references, recovery permissions | Needed to download/decrypt backups and let apps connect |
+| **Jobs/runbooks** | Backup schedule, retention, restore steps, on-call, validations | Makes recovery executable under incident pressure |
 
-**Không nên chép plaintext password/private key** vào cùng thư mục backup dữ liệu rồi mở quyền rộng chỉ để “đủ bộ”. Cần backup/khôi phục **secret thông qua secret store/KMS** với RBAC độc lập và quy trình break-glass được kiểm soát.
+**Do not copy plaintext passwords or private keys** into the same data-backup folder with broad permissions just to "have everything together." Back up and restore **secrets via a secrets store/KMS** with independent RBAC and controlled break-glass procedures.
 
-### 6.2. CONFIG GET khác redis.conf đã được lưu
+### 6.2. CONFIG GET Differs From Saved redis.conf
 
-Redis có lệnh:
+Redis provides commands:
 
 ~~~text
 CONFIG GET save
@@ -487,36 +487,36 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ~~~
 
-Đây là **trạng thái cấu hình runtime của Redis**, có thể khác file khởi động nếu quản trị viên từng **CONFIG SET**. Lưu bản gốc file config + các override từ systemd/container/Helm/ENV, đồng thời thu inventory runtime để kiểm tra drift.
+This is Redis's **runtime config state**, which can differ from startup files if an admin ran **CONFIG SET**. Back up original config files plus overrides from systemd/containers/Helm/ENV, and collect runtime inventories to detect drift.
 
-**CONFIG REWRITE** có thể đồng bộ nhiều thay đổi runtime vào redis.conf khi server được khởi động từ file cấu hình và có quyền ghi. Tuy nhiên:
+**CONFIG REWRITE** can sync many runtime changes back to `redis.conf` when the server started from a writable config file. However:
 
-- Không tự động chạy CONFIG REWRITE trên production chỉ để tạo backup.
-- Lệnh có thể lỗi nếu server không khởi động từ config file.
-- Không thay thế backup của file ACL ngoài hoặc những secret được quản lý riêng.
-- File config có thể chứa password hay token; phải mã hóa/hạn chế truy cập.
+- Never run `CONFIG REWRITE` automatically in production solely as a backup step.
+- The command can fail if the server did not boot from a config file.
+- It does not replace backups of external ACL files or separately managed secrets.
+- Config files can contain passwords or tokens; encrypt and restrict access.
 
-### 6.3. ACL SAVE không đồng nghĩa CONFIG REWRITE
+### 6.3. ACL SAVE Is Not CONFIG REWRITE
 
-Khi Redis dùng một **aclfile** ngoài:
+When Redis uses an external **aclfile**:
 
 ~~~conf
 aclfile /etc/redis/users.acl
 ~~~
 
-Thay đổi ACL qua **ACL SETUSER** trong RAM cần được lưu theo chính sách bằng **ACL SAVE** để cập nhật file ACL. **CONFIG REWRITE không tự gọi ACL SAVE**.
+In-memory ACL edits via **ACL SETUSER** must be persisted per policy with **ACL SAVE** to update the ACL file. **CONFIG REWRITE does not automatically call ACL SAVE.**
 
 ~~~text
 ACL SAVE
 ~~~
 
-Lệnh chỉ phù hợp khi Redis thực sự cấu hình **aclfile** và client có quyền admin; nếu không có aclfile hoặc không ghi được, nó có thể trả lỗi. Không chạy **ACL LIST/GETUSER** rồi đưa password hashes/rules nhạy cảm vào log công khai: quyền quản trị/backup cần phân tách và audit.
+This command applies only when Redis is configured with an **aclfile** and the client holds admin privileges; if no `aclfile` exists or it is unwritable, it returns an error. Never run **ACL LIST/GETUSER** and dump sensitive password hashes/rules into public logs: administrative and backup permissions must be separated and audited.
 
-Managed Redis có cơ chế IAM/ACL riêng; không giả định lệnh ACL SAVE được hỗ trợ trong mọi dịch vụ.
+Managed Redis services use provider-specific IAM/ACL mechanisms; do not assume `ACL SAVE` is supported everywhere.
 
-### 6.4. TLS, ACL, authentication của replica và Sentinel
+### 6.4. TLS, ACL, Replica and Sentinel Authentication
 
-Nếu Redis hiện tại có:
+If current Redis uses:
 
 ~~~conf
 port 0
@@ -528,37 +528,37 @@ tls-key-file /etc/redis/tls/node.key
 tls-ca-cert-file /etc/redis/tls/ca.pem
 ~~~
 
-thì restore chỉ RDB mà không khôi phục TLS trust/certificates phù hợp có thể khiến Java/replica/Cluster không kết nối được. Nhưng khi khôi phục một cluster mới, cần **cấp lại chứng chỉ/định danh tương ứng địa chỉ mới** nếu certificate cũ không có SAN đúng hoặc bị thu hồi, không copy private key cũ vô điều kiện.
+restoring only the RDB without matching TLS trust/certificates can block Java, replicas, and Cluster nodes from connecting. Yet when restoring into a fresh cluster, **re-issue certificates/identities for the new addresses** if old certs lack matching SANs or were revoked, rather than blindly copying old private keys.
 
-Nếu replication dùng **masteruser/masterauth**, Sentinel dùng ACL riêng hoặc Java dùng Secret Manager, phải phục hồi **tham chiếu secret và quyền chính xác**; không đưa plaintext secret vào hướng dẫn/metadata backup.
+If replication uses **masteruser/masterauth**, Sentinel uses dedicated ACLs, or Java uses Secret Manager, restore **exact secret references and permissions**; keep plaintext secrets out of backup docs and metadata.
 
-### 6.5. Redis modules, Redis 8 và tương thích định dạng
+### 6.5. Redis Modules, Redis 8, and Format Compatibility
 
-Redis có thể chứa các object được tạo bởi RedisJSON, Search, Bloom, Vector/TimeSeries hoặc modules tùy môi trường. Một bản RDB chứa dữ liệu module có thể **không tải được nếu Redis restore thiếu module tương ứng hoặc dùng phiên bản không tương thích**. Ngoài ra, index Search có thể cần cơ chế riêng tùy version/module.
+Redis may contain objects created by RedisJSON, Search, Bloom, Vector/TimeSeries, or environment-specific modules. An RDB holding module data may **fail to load if the restore Redis lacks the matching module or runs an incompatible version**. Furthermore, Search indexes may require version/module-specific handling.
 
-Ghi metadata:
+Record metadata:
 
 ~~~text
 Redis version/build/release
-Redis modules đang nạp + version + cấu hình
-Java client codec/serializer và schema version
-Persistence files type (RDB / MP-AOF / BACKUP 8.10)
-Architecture/platform và lưu ý compatibility của bản restore
+Loaded Redis modules + versions + configs
+Java client codec/serializer and schema version
+Persistence file type (RDB / MP-AOF / BACKUP 8.10)
+Architecture/platform and restore compatibility notes
 ~~~
 
-**Không giả định file RDB/AOF từ Redis mới luôn có thể nạp bằng Redis cũ**. Upgrade/restore/rollback phải kiểm tra compatibility matrix; nhiều trường hợp rollback Redis binary không đồng nghĩa có thể load lại persistence format mới.
+**Never assume an RDB/AOF from a newer Redis can always be loaded by an older Redis.** Upgrades, restores, and rollbacks must verify the compatibility matrix; often rolling back the Redis binary does not allow reloading a newer persistence format.
 
-### 6.6. Sentinel và Redis Cluster có metadata runtime riêng
+### 6.6. Sentinel and Redis Cluster Have Dedicated Runtime Metadata
 
-**Sentinel** thường ghi cập nhật trạng thái vào file cấu hình Sentinel, gồm địa chỉ primary hiện hành và metadata failover. Cần backup/khả năng tái dựng topology Sentinel để service discovery hoạt động.
+**Sentinel** typically writes state updates into its own config file, including the current primary address and failover metadata. Back up or automate reconstruction of Sentinel topology so service discovery works.
 
-**Redis Cluster** có file metadata nội bộ thường tên **nodes.conf**, ghi node IDs, slot ownership và epochs theo tiến trình. Đây là **trạng thái quản trị được Redis tự duy trì**, không phải template cấu hình tĩnh để copy nguyên xi sang nhiều node khởi động mới. Copy cùng một nodes.conf cho nhiều instances có thể làm **trùng node ID, nhầm owner hoặc lỗi slot coverage**.
+**Redis Cluster** maintains internal metadata usually named **nodes.conf**, storing node IDs, slot ownership, and epochs. This is **self-managed runtime state**, not a static config template to copy verbatim across multiple fresh nodes. Copying the same `nodes.conf` to multiple instances can cause **duplicate node IDs, wrong ownership, or broken slot coverage**.
 
-Khôi phục Cluster cần một kế hoạch rõ: khi nào giữ identity/topology cũ trên **cùng node/volume**, khi nào dựng **cluster mới** với node IDs và slot assignment mới rồi nạp dữ liệu theo từng shard; kiểm tra bằng CLUSTER SHARDS/NODES/INFO, không tự chép nodes.conf cũ thành bản cấu hình cho mọi node.
+Cluster recovery needs a clear plan: when to keep old identities/topology on **existing nodes/volumes**, and when to stand up a **fresh cluster** with new node IDs and slot assignments before loading shard data; verify via `CLUSTER SHARDS`/`NODES`/`INFO`, never blindly cloning old `nodes.conf` files onto every node.
 
-### 6.7. Manifest backup độc lập do đội vận hành tạo
+### 6.7. Independent Backup Manifest Created by Operations
 
-Ngoài manifest **AOF nội bộ**, đội vận hành nên lưu một metadata file hoặc database record riêng, ví dụ:
+Beyond Redis's internal **AOF manifest**, operations should store a separate metadata file or database record, for example:
 
 ~~~yaml
 backup_id: "redis-prod-2026-11-29T0200Z-shard-a"
@@ -579,22 +579,22 @@ encryption_key_ref: "kms://example-key-alias"
 restore_test_status: "pending"
 ~~~
 
-Các giá trị trên hoàn toàn **minh họa**, không phải kết quả đo. Không đặt mật khẩu hoặc bí mật giải mã trong manifest. Đối với Redis Cluster, cần thêm **shard ID, slot ranges, topology generation và backup-set ID chung** để biết những phần nào thuộc cùng một đợt bảo vệ.
+All values above are **illustrative only**, not measured results. Keep passwords and decryption secrets out of manifests. For Redis Cluster, add **shard ID, slot ranges, topology generation, and a shared backup-set ID** to tie parts belonging to the same protection run together.
 
-## 7. Lab 1: BGSAVE, copy RDB và khôi phục trên Redis mới
+## 7. Lab 1: BGSAVE, Copy RDB, and Restore on a New Redis
 
-### 7.1. Quy tắc an toàn và điều kiện chạy
+### 7.1. Safety Rules and Prerequisites
 
-Lab này chỉ tạo và chỉnh sửa **Redis container độc lập**. Cần:
+This lab creates and modifies only **isolated Redis containers**. Requirements:
 
-- Docker và Bash/Linux/WSL, quyền chạy container trên máy test.
-- Chưa có container tên **lab-redis-rdb-src** hoặc **lab-redis-rdb-restore**.
-- Cổng localhost **6395** và **6396** đang trống.
-- Thư mục test được tạo bởi **mktemp**, không có dữ liệu thật.
+- Docker and Bash/Linux/WSL with container permissions on a test host.
+- No existing containers named **lab-redis-rdb-src** or **lab-redis-rdb-restore**.
+- Localhost ports **6395** and **6396** are free.
+- Test directory created via **mktemp**, containing no real data.
 
-Chỉ dùng **Redis 7.4** trong lab để nội dung có thể lặp lại; không thử sao lưu file Redis production hoặc sửa CONFIG SET trên endpoint dùng chung. Không ghi secret/password trong các command.
+Use **Redis 7.4** strictly in the lab for reproducibility; never try backing up production Redis files or changing `CONFIG SET` on shared endpoints. Never place secrets/passwords in commands.
 
-### 7.2. Tạo thư mục và khởi động Redis nguồn
+### 7.2. Create Directories and Start Source Redis
 
 ~~~bash
 umask 077
@@ -612,9 +612,9 @@ docker run -d --name lab-redis-rdb-src \
   --appendonly no
 ~~~
 
-**save ""** ở đây tắt RDB snapshot tự động, để bài lab chủ động gọi BGSAVE; **appendonly no** giúp restore từ RDB không bị AOF khác ưu tiên. Không áp dụng hai cài đặt này cho production mà không có một chiến lược persistence được phê duyệt.
+Here **save ""** disables automatic RDB snapshots so the lab triggers `BGSAVE` manually; **appendonly no** prevents another AOF from taking priority during RDB restore. Do not apply these two settings to production without an approved persistence strategy.
 
-Kiểm tra Redis lab đã sẵn sàng:
+Verify the lab Redis is ready:
 
 ~~~bash
 docker exec lab-redis-rdb-src redis-cli PING
@@ -623,9 +623,9 @@ docker exec lab-redis-rdb-src redis-cli CONFIG GET dbfilename
 docker exec lab-redis-rdb-src redis-cli CONFIG GET appendonly
 ~~~
 
-Kỳ vọng PONG, **dir=/data**, **dbfilename=dump.rdb**, **appendonly=no**. Nếu output không đúng, dừng bài lab và xác nhận bạn đang dùng đúng container, không ghi dữ liệu trước khi sửa.
+Expect `PONG`, **dir=/data**, **dbfilename=dump.rdb**, **appendonly=no**. If outputs mismatch, stop the lab and verify you are hitting the right container before writing data.
 
-### 7.3. Tạo dữ liệu có thể đối soát
+### 7.3. Create Reconcilable Sample Data
 
 ~~~bash
 docker exec lab-redis-rdb-src redis-cli SET lab:backup:order:42 paid
@@ -639,9 +639,9 @@ docker exec lab-redis-rdb-src redis-cli EXPIRE \
   lab:backup:order:42 3600
 ~~~
 
-Các kiểu String, Hash, Set, Sorted Set và TTL giúp test restore đa dạng hơn một key duy nhất. Với TTL, lúc restore cần so sánh **thời hạn tuyệt đối/TTL còn lại phù hợp thời gian trôi**, không kỳ vọng EXPIRE 3600 sẽ quay lại 3600 sau 10 phút.
+String, Hash, Set, Sorted Set, and TTL types make restore testing richer than a single key. For TTL, at restore time compare **absolute expiration / remaining TTL adjusted for elapsed time**—never expect `EXPIRE 3600` to reset back to 3600 after 10 minutes.
 
-### 7.4. Kích hoạt BGSAVE và xác nhận hoàn tất
+### 7.4. Trigger BGSAVE and Confirm Completion
 
 ~~~bash
 docker exec lab-redis-rdb-src redis-cli LASTSAVE
@@ -650,14 +650,14 @@ docker exec lab-redis-rdb-src redis-cli INFO persistence
 docker exec lab-redis-rdb-src redis-cli LASTSAVE
 ~~~
 
-**Không copy ngay chỉ vì BGSAVE trả lời đã bắt đầu.** Đọc lại INFO persistence cho đến khi **rdb_bgsave_in_progress:0** và **rdb_last_bgsave_status:ok**; kiểm tra **rdb_last_save_time** tương ứng. Nếu đã hoàn tất, file **$LAB/rdb-source/dump.rdb** được ghi lên volume từ Redis.
+**Do not copy immediately just because BGSAVE replied that it started.** Poll `INFO persistence` until **rdb_bgsave_in_progress:0** and **rdb_last_bgsave_status:ok**; verify **rdb_last_save_time** matches. Once complete, **$LAB/rdb-source/dump.rdb** is written to the volume by Redis.
 
-Do yêu cầu job backup thường có deadline, nếu child lâu không xong thì **đánh dấu lỗi và báo động** thay vì đợi vô hạn. Lỗi có thể đến từ fork/OOM, disk full, permission hoặc quy trình AOF rewrite khác.
+Because backup jobs normally have deadlines, if the child takes too long **fail and alert** instead of waiting forever. Failures can stem from fork/OOM, full disk, permissions, or a concurrent AOF rewrite.
 
-### 7.5. Sao chép file snapshot đã hoàn tất
+### 7.5. Copy the Completed Snapshot File
 
 ~~~bash
-# Chỉ chạy SAU khi BGSAVE hoàn tất và xác nhận thành công.
+# Run ONLY AFTER BGSAVE finishes and confirms success.
 test -s "$LAB/rdb-source/dump.rdb"
 cp "$LAB/rdb-source/dump.rdb" \
    "$LAB/archive/rdb-point-in-time.rdb"
@@ -666,13 +666,13 @@ sha256sum "$LAB/archive/rdb-point-in-time.rdb"
 ls -lh "$LAB/archive/rdb-point-in-time.rdb"
 ~~~
 
-Lưu hash/checksum, size và timestamp vào manifest backup; đối với một backup offsite thực, upload qua kênh đã mã hóa tới vùng lưu trữ độc lập rồi xác nhận checksum của **bản đã tải lên**, không chỉ file local.
+Save the hash/checksum, size, and timestamp in the backup manifest; for real offsite backups, upload over an encrypted channel to independent storage and verify the checksum of **the uploaded copy**, not just the local file.
 
-Trong lab chưa cần upload lên dịch vụ đám mây. Không dùng filename trùng một bản đã lưu khác trong một pipeline production; đặt tên theo backup ID/timestamp và dùng atomic publish sau khi copy/verify thành công.
+In the lab, cloud upload is unnecessary. In a production pipeline, never overwrite an existing filename; name by backup ID/timestamp and publish atomically after copy and verification pass.
 
-### 7.6. Kiểm tra tính toàn vẹn RDB
+### 7.6. Verify RDB Integrity
 
-Nếu image cung cấp công cụ redis-check-rdb:
+If the image provides `redis-check-rdb`:
 
 ~~~bash
 docker run --rm \
@@ -680,12 +680,12 @@ docker run --rm \
   redis:7.4 redis-check-rdb /archive/rdb-point-in-time.rdb
 ~~~
 
-**redis-check-rdb** giúp phát hiện một số vấn đề định dạng/checksum, nhưng không chứng minh rằng mọi lệnh nghiệp vụ đã được ghi vào snapshot hoặc cấu hình kết nối đã đủ. Vì vậy phải tiếp tục **restore và đọc dữ liệu**.
+**redis-check-rdb** catches format/checksum issues, yet does not prove all business writes made the snapshot or that connection configs suffice. Therefore, continue to **restore and read back data**.
 
-### 7.7. Khởi động Redis phục hồi cô lập
+### 7.7. Start an Isolated Restore Redis
 
 ~~~bash
-# Khôi phục vào data directory MỚI, không ghi đè server nguồn.
+# Restore into a NEW data directory; never overwrite source server.
 cp "$LAB/archive/rdb-point-in-time.rdb" \
    "$LAB/rdb-restore/dump.rdb"
 
@@ -699,9 +699,9 @@ docker run -d --name lab-redis-rdb-restore \
   --appendonly no
 ~~~
 
-Redis đích dùng port **6396** riêng. Khi Redis khởi động thành công, nó nạp file **dump.rdb** đã chép. Nếu không start được, kiểm tra log container và file format/version; không chuyển Redis production sang đọc file chưa được xác minh.
+Target Redis uses its own port **6396**. When Redis starts cleanly, it loads the copied **dump.rdb** file. If startup fails, check container logs and file format/version; never point production Redis at an unverified file.
 
-### 7.8. Đọc dữ liệu từ Redis phục hồi
+### 7.8. Read Data From Restored Redis
 
 ~~~bash
 docker exec lab-redis-rdb-restore redis-cli PING
@@ -713,23 +713,23 @@ docker exec lab-redis-rdb-restore redis-cli ZRANGE \
 docker exec lab-redis-rdb-restore redis-cli TTL lab:backup:order:42
 ~~~
 
-Kỳ vọng GET trả **paid**, Hash có **name=An/city=Hue**, Set có **reader/editor**, Sorted Set theo score; TTL phải hợp lý với thời gian đã trôi. Nếu key TTL đã hết do bạn để lab quá lâu, điều đó không tự chứng minh backup lỗi — cần đánh giá timestamp và chính sách expiration.
+Expect `GET` to return **paid**, Hash to hold **name=An/city=Hue**, Set to contain **reader/editor**, Sorted Set ordered by score, and TTL consistent with elapsed time. If the TTL key expired because the lab sat idle too long, that does not automatically indicate backup corruption—evaluate timestamps and expiration policy.
 
-Bạn cũng có thể so sánh **DBSIZE** giữa source/restore trong lab, nhưng một con số key count khớp **không đủ** xác minh các field, giá trị, TTL, consumer groups hay nội dung module đã đúng.
+You can also compare **DBSIZE** between source and restore in the lab, though matching key counts are **insufficient** to verify fields, values, TTLs, consumer groups, or module contents.
 
-### 7.9. Dọn lab đúng phạm vi
+### 7.9. Clean Up Within Scope
 
 ~~~bash
 docker rm -f lab-redis-rdb-restore lab-redis-rdb-src
 ~~~
 
-Sau đó, chỉ xóa thư mục **LAB** nếu đã xác minh đó là thư mục mktemp do chính bạn tạo, không chứa bản cần giữ. Đừng chạy câu lệnh xóa recursive vào một biến chưa được kiểm tra hoặc đường dẫn Redis production. Nếu còn lab AOF tiếp theo, **giữ LAB/archive** và chỉ dừng hai container RDB.
+Afterward, remove **$LAB** only after confirming it is the `mktemp` directory you created and holds nothing you still need. Never run recursive deletes on unverified variables or production Redis paths. If continuing to the AOF lab next, **keep `$LAB/archive`** and remove only the two RDB containers.
 
-## 8. Lab 2: sao lưu và khôi phục bộ MP-AOF Redis 7.4
+## 8. Lab 2: Backing Up and Restoring a Redis 7.4 MP-AOF Set
 
-### 8.1. Tạo instance AOF riêng để không ảnh hưởng lab RDB
+### 8.1. Create a Separate AOF Instance to Avoid Affecting the RDB Lab
 
-Lab này dùng **LAB** được tạo ở mục 7. Nếu đang mở terminal mới, gán lại đúng đường dẫn đã in ở mục 7, không gán vào thư mục Redis có dữ liệu thật.
+This lab reuses **$LAB** created in Section 7. If opening a new terminal, set it to the exact path printed in Section 7, never a real Redis data directory.
 
 ~~~bash
 mkdir -p "$LAB/aof-source" "$LAB/aof-restore"
@@ -746,9 +746,9 @@ docker run -d --name lab-redis-aof-src \
   --save ""
 ~~~
 
-Một Redis 7.4 khi bật AOF sẽ tạo bộ file trong **/data/appendonlydir**. Đừng đoán một file **/data/appendonly.aof** đơn lẻ mới là toàn bộ backup; kiểm tra đúng config và manifest.
+Redis 7.4 with AOF enabled creates the file set in **/data/appendonlydir**. Never assume a single **/data/appendonly.aof** file is the whole backup; check exact configs and the manifest.
 
-### 8.2. Tạo dữ liệu có thay đổi theo thời gian
+### 8.2. Generate Data Changing Over Time
 
 ~~~bash
 docker exec lab-redis-aof-src redis-cli PING
@@ -763,9 +763,9 @@ docker exec lab-redis-aof-src redis-cli INFO persistence
 docker exec lab-redis-aof-src redis-cli CONFIG GET appenddirname
 ~~~
 
-Các lệnh tạo một String đã được sửa, một Hash và một Stream. Dù **appendfsync everysec**, không giả định một lệnh vừa trả OK đã được fsync trong thời điểm tức thì.
+These commands create a modified String, a Hash, and a Stream. Even with **appendfsync everysec**, never assume a command that just returned `OK` is already fsynced instantaneously.
 
-### 8.3. Lấy giá trị cấu hình rewrite và kiểm tra trạng thái
+### 8.3. Fetch Rewrite Setting and Check Status
 
 ~~~bash
 docker exec lab-redis-aof-src redis-cli CONFIG GET \
@@ -773,32 +773,32 @@ docker exec lab-redis-aof-src redis-cli CONFIG GET \
 docker exec lab-redis-aof-src redis-cli INFO persistence
 ~~~
 
-Trên instance lab mới, ghi lại giá trị rewrite ban đầu (thường **100** trong cấu hình ví dụ). Với pipeline production, controller phải lưu **giá trị thật** cho từng node và khôi phục nó ngay cả khi thất bại.
+On the fresh lab instance, note the initial rewrite value (typically **100** in example configs). In production pipelines, the controller must store the **actual value** per node and restore it even upon failure.
 
-### 8.4. Tạm ngăn rewrite khi copy
+### 8.4. Temporarily Pause Rewrites While Copying
 
 ~~~bash
-# Chỉ trên container lab-redis-aof-src.
+# Only on container lab-redis-aof-src.
 docker exec lab-redis-aof-src redis-cli CONFIG SET \
   auto-aof-rewrite-percentage 0
 
 docker exec lab-redis-aof-src redis-cli INFO persistence
 ~~~
 
-Trước khi copy, xác minh:
+Before copying, verify:
 
 ~~~text
 aof_rewrite_in_progress:0
-aof_rewrite_scheduled:0  (nếu được Redis version báo)
+aof_rewrite_scheduled:0  (if reported by Redis version)
 aof_last_write_status:ok
 ~~~
 
-Không gọi **BGREWRITEAOF** trong lúc backup. Nếu rewrite vẫn đang tiến hành, đợi hoàn tất hoặc đánh dấu job backup cần thử lại; không “sửa” bằng cách xóa file AOF đang sống.
+Never invoke **BGREWRITEAOF** during backup. If a rewrite is still running, wait for it to finish or mark the backup job for retry; never "fix" it by deleting live AOF files.
 
-### 8.5. Sao chép cả thư mục appendonlydir
+### 8.5. Copy the Entire appendonlydir Directory
 
 ~~~bash
-# Chỉ khi không có AOF rewrite và data volume thuộc lab.
+# Only when no AOF rewrite is active and data volume belongs to lab.
 cp -a "$LAB/aof-source/appendonlydir" \
       "$LAB/archive/appendonlydir"
 
@@ -806,26 +806,26 @@ ls -lh "$LAB/archive/appendonlydir"
 sha256sum "$LAB/archive/appendonlydir/"*
 ~~~
 
-Trong bài lab không có writers khác ngoài các lệnh ở bước 8.2, nên bộ file hầu như tĩnh sau khi dữ liệu đã fsync. Trong hệ thực có nhiều writers, copy INCR đang được append có thể chỉ phản ánh một **prefix** tại thời điểm copy; cần runbook bảo đảm bộ file/manifest nhất quán, yêu cầu RPO phù hợp, kiểm tra sau copy và ưu tiên **BACKUP 8.10+** hoặc snapshot filesystem khi available.
+Because the lab has no other writers beyond Step 8.2, files are effectively quiescent once fsynced. In live systems with active writers, copying an INCR being appended may capture only a **prefix** as of copy time; use a runbook guaranteeing file/manifest consistency, matching RPO, post-copy checks, and prefer **BACKUP 8.10+** or filesystem snapshots when available.
 
-**Không được chỉ copy file .base.rdb**. File **appendonly.aof.manifest** và mọi file mà nó tham chiếu phải nằm trong artifact và được bảo vệ cùng nhau.
+**Never copy only the `.base.rdb` file.** **appendonly.aof.manifest** and every file it references must stay together in the artifact and be protected as a unit.
 
-### 8.6. Khôi phục chính sách rewrite về giá trị cũ
+### 8.6. Restore the Rewrite Policy to Its Previous Value
 
 ~~~bash
-# Dòng 100 chỉ đúng nếu bước 8.3 đã cho biết giá trị ban đầu của LAB là 100.
+# 100 is correct only if Step 8.3 showed LAB started at 100.
 docker exec lab-redis-aof-src redis-cli CONFIG SET \
   auto-aof-rewrite-percentage 100
 docker exec lab-redis-aof-src redis-cli CONFIG GET \
   auto-aof-rewrite-percentage
 ~~~
 
-Không để tự rewrite bị tắt lâu dài chỉ vì pipeline backup lỗi/timeout. Một job thực nên dùng **finally/defer** để restore config, kèm cảnh báo nếu thao tác restore config thất bại.
+Never leave auto-rewrite disabled long-term because a backup pipeline errored or timed out. Production jobs should use **finally/defer** to restore config, plus alerts if restoring config fails.
 
-### 8.7. Dựng một Redis AOF mới từ bộ file sao lưu
+### 8.7. Start a Fresh AOF Redis From the Backed-Up Set
 
 ~~~bash
-# Redis đích là instance khác, volume riêng hoàn toàn trống.
+# Target Redis is a separate instance with a completely empty volume.
 cp -a "$LAB/archive/appendonlydir" \
       "$LAB/aof-restore/appendonlydir"
 
@@ -841,9 +841,9 @@ docker run -d --name lab-redis-aof-restore \
   --save ""
 ~~~
 
-Ở đây Redis phục hồi sẽ đọc **bộ AOF theo manifest**. Không đặt thêm một bộ AOF khác vào data directory restore rồi mong Redis tự chọn đúng. Kiểm tra log startup nếu Redis báo manifest corrupt/missing segments hoặc format không tương thích.
+Here, the restored Redis reads the **AOF set per manifest**. Never place another AOF set into the restore data directory expecting Redis to guess the right one. Inspect startup logs if Redis reports a corrupt manifest, missing segments, or incompatible format.
 
-### 8.8. Đối soát dữ liệu AOF restore
+### 8.8. Reconcile AOF Restored Data
 
 ~~~bash
 docker exec lab-redis-aof-restore redis-cli PING
@@ -854,108 +854,108 @@ docker exec lab-redis-aof-restore redis-cli XRANGE \
 docker exec lab-redis-aof-restore redis-cli INFO persistence
 ~~~
 
-Kỳ vọng order:7 là **paid**, Hash chứa name/state và Stream có event created. Nếu không khớp, điều tra **AOF manifest, file sequences, trạng thái fsync, timeline và hướng dẫn restore**; không chỉ sửa key ở Redis restore cho giống source rồi coi backup PASS.
+Expect `order:7` to be **paid**, Hash to contain `name`/`state`, and Stream to hold the `created` event. On mismatch, investigate the **AOF manifest, file sequences, fsync status, timeline, and restore steps**; never manually edit keys in the restored Redis to match source and mark the backup PASS.
 
-### 8.9. Dọn các container lab AOF
+### 8.9. Clean Up AOF Lab Containers
 
 ~~~bash
 docker rm -f lab-redis-aof-restore lab-redis-aof-src
 ~~~
 
-Chỉ xóa **các container có tên do bài lab tạo**. Thư mục LAB/archive có thể được giữ tạm để kiểm tra checksum/restore thêm lần nữa, hoặc xóa có kiểm soát sau khi hoàn thành. Không xóa Redis source thực hay một volume được nhiều người sử dụng.
+Delete only **containers named by this lab**. `$LAB/archive` may be kept briefly for additional checksum/restore checks, then removed safely upon completion. Never delete real Redis sources or shared volumes.
 
-### 8.10. Lab chứng minh được gì?
+### 8.10. What Did the Lab Prove?
 
-| Kết quả | Có thể khẳng định | Không được suy |
+| Outcome | What can be claimed | What cannot be inferred |
 | --- | --- | --- |
-| BGSAVE đã tạo RDB | Có snapshot point-in-time | Đã backup ra region khác |
-| Redis restore từ RDB | File snapshot có thể tải trên Redis lab cùng version | Mọi module/version production tương thích |
-| Copy MP-AOF và restore | Bộ AOF lab có manifest/segments đủ | Copy AOF bất kỳ trong lúc rewrite luôn an toàn |
-| Redis restore có Stream event | Event tồn tại trong backup | Consumer bên ngoài đã xử lý đúng một lần |
-| Kiểm tra checksum local | File local không bị biến đổi ngoài dự kiến | Bản offsite có cùng checksum nếu chưa kiểm tra |
-| RDB và AOF đều dùng được | Có hai phương án persistence | Không thể mất dữ liệu trong mọi sự cố |
+| `BGSAVE` created RDB | Point-in-time snapshot exists | Backed up to another region |
+| Redis restored from RDB | Snapshot loads on same-version lab Redis | All production modules/versions are compatible |
+| Copied MP-AOF and restored | Lab AOF set had complete manifest/segments | Copying arbitrary AOF during rewrites is always safe |
+| Restored Redis has Stream event | Event existed in backup | External consumers processed it exactly once |
+| Verified local checksums | Local file wasn't altered unexpectedly | Offsite copy shares checksum without verifying it |
+| Both RDB and AOF worked | Two persistence options work | Zero data loss across every failure |
 
-## 9. Restore runbook: khôi phục đúng dữ liệu vào đúng hệ thống
+## 9. Restore Runbook: Restoring the Right Data to the Right System
 
-### 9.1. Nguyên tắc: không phục hồi lên Redis đang nhận ghi nếu chưa có cutover plan
+### 9.1. Rule: Never Restore Over a Live Redis Receiving Writes Without a Cutover Plan
 
-Restore là thao tác **thay đổi toàn bộ trạng thái**, có thể xóa dữ liệu mới hơn hoặc khiến ứng dụng đọc một snapshot cũ. Không copy dump.rdb hay AOF trực tiếp lên volume của Redis đang chạy rồi restart không kiểm soát.
+Restoring is a **full-state-replacing operation** that can wipe newer data or cause applications to read a stale snapshot. Never overwrite `dump.rdb` or AOF directly onto a running Redis volume and restart blindly.
 
-Một restore production nên có các giai đoạn:
+A production restore should follow these phases:
 
 ~~~mermaid
 flowchart TD
-    A["Incident / restore request"] --> B["Xác định RPO/RTO và phạm vi ảnh hưởng"]
-    B --> C["Chọn backup version + verify checksum"]
-    C --> D["Khởi tạo Redis cô lập, đúng version/module"]
-    D --> E["Load RDB hoặc MP-AOF"]
-    E --> F["Kiểm tra key/value/TTL/Streams/ACL/TLS"]
-    F --> G{"Đạt điều kiện nghiệp vụ?"}
-    G -- "Không" --> H["Khoanh vùng lỗi, chọn backup khác/đối soát"]
-    G -- "Có" --> I["Cắt chuyển traffic có kiểm soát"]
-    I --> J["Giám sát và ghi nhận điểm phục hồi"]
+    A["Incident / restore request"] --> B["Define RPO/RTO and blast radius"]
+    B --> C["Select backup version + verify checksum"]
+    C --> D["Provision isolated Redis, matching version/modules"]
+    D --> E["Load RDB or MP-AOF"]
+    E --> F["Verify keys/values/TTLs/Streams/ACL/TLS"]
+    F --> G{"Meets business criteria?"}
+    G -- "No" --> H["Isolate issue, pick another backup/reconcile"]
+    G -- "Yes" --> I["Controlled traffic cutover"]
+    I --> J["Monitor and record recovery point"]
 ~~~
 
-### 9.2. Chọn recovery point phải nhìn vào thời gian thực
+### 9.2. Selecting a Recovery Point Requires Real Timeline Context
 
-Giả sử:
+Suppose:
 
 ~~~text
-02:00  Backup RDB #A
-02:15  Backup RDB #B
-02:24  Ứng dụng DEL nhầm một số key
-02:30  Backup RDB #C ghi nhận trạng thái sau lỗi
-02:35  Sự cố được phát hiện
+02:00  RDB Backup #A
+02:15  RDB Backup #B
+02:24  App accidentally DELs several keys
+02:30  RDB Backup #C captures post-error state
+02:35  Incident detected
 ~~~
 
-Chọn backup mới nhất **#C** có thể vẫn chứa lỗi xóa; đôi khi cần quay về **#B**, rồi replay/đối soát những thay đổi tốt xảy ra từ 02:15 đến trước 02:24.
+Picking the newest backup **#C** still carries the deletion error; sometimes you must revert to **#B**, then replay/reconcile valid changes from 02:15 up to just before 02:24.
 
-Không có thuật toán chọn “file thời gian lớn nhất” nào tự phân biệt good write và bad write. Cần **incident timeline, nguồn sự thật nghiệp vụ, lịch backup và audit logs**.
+No "pick the newest timestamp" algorithm can distinguish good writes from bad writes. You need an **incident timeline, business source of truth, backup schedules, and audit logs**.
 
-### 9.3. Phục hồi từ RDB trên Redis 7.x
+### 9.3. Restoring From RDB on Redis 7.x
 
-Với một bản RDB được xác minh:
+Given a verified RDB:
 
-1. Chọn **Redis binary/module compatible** với định dạng snapshot.
-2. Tạo **data directory sạch** và chỉ đặt bản RDB mong muốn đúng tên **dbfilename**.
-3. Cấu hình **dir**, **dbfilename**, **appendonly no** cho lần nạp RDB trong môi trường cô lập, tránh load AOF khác.
-4. Khởi động Redis, đọc startup logs; kiểm tra không có lỗi RDB checksum/format/module.
-5. Đọc một tập key đại diện, kiểm tra TTL/expiration, kiểu dữ liệu, Streams/consumer groups và giá trị nghiệp vụ.
-6. Đối soát với SQL/event store khi Redis không phải nguồn giao dịch duy nhất.
-7. Chỉ dùng hệ phục hồi làm primary thật sau quy trình cutover/failover được phê duyệt.
+1. Select a **compatible Redis binary/modules** for the snapshot format.
+2. Create a **clean data directory** and place only the target RDB under the configured **dbfilename**.
+3. Set **dir**, **dbfilename**, and **appendonly no** for the isolated RDB load so no stray AOF is loaded.
+4. Start Redis and inspect startup logs; verify zero RDB checksum/format/module errors.
+5. Read representative keys; verify TTLs/expirations, data types, Streams/consumer groups, and business values.
+6. Reconcile against SQL/event stores when Redis is not the sole transactional source.
+7. Promote the restored system to live primary only through an approved cutover/failover workflow.
 
-Nếu muốn bật lại AOF sau khi nạp RDB, dùng **quy trình chuyển đổi persistence phù hợp phiên bản**, không chỉ thay appendonly yes và restart bất kỳ. Không xóa AOF của nguồn production để “ép” nạp RDB.
+To re-enable AOF after loading an RDB, use your **version's proper persistence conversion procedure** rather than simply flipping `appendonly yes` and restarting arbitrarily. Never delete production source AOFs to "force" an RDB load.
 
-### 9.4. Phục hồi từ MP-AOF Redis 7+
+### 9.4. Restoring From Redis 7+ MP-AOF
 
-Với AOF backup:
+Given an AOF backup:
 
-1. Xác nhận backup có **manifest, BASE và mọi INCR** mà manifest tham chiếu.
-2. Đặt **toàn bộ bộ file** trong appenddirname tương ứng dưới data dir sạch.
-3. Cấu hình **appendonly yes**, appendfilename/appenddirname đúng layout và version thích hợp.
-4. Khởi động Redis và kiểm tra log replay AOF; nếu thiếu file, không cố “bổ sung đại” một file INCR từ bộ backup khác.
-5. Kiểm tra dữ liệu, cardinality, Stream events/PEL và TTL.
-6. Ghi nhận thời điểm khôi phục thực tế và chênh lệch RPO với hoạt động nghiệp vụ.
+1. Confirm the backup holds **manifest, BASE, and every INCR** referenced by the manifest.
+2. Place **the entire file set** in the matching `appenddirname` under a clean data dir.
+3. Configure **appendonly yes**, `appendfilename`/`appenddirname` matching the artifact layout and version.
+4. Start Redis and check AOF replay logs; if files are missing, never "plug in" an INCR file from another backup set.
+5. Verify data, cardinalities, Stream events/PEL, and TTLs.
+6. Record actual recovery timestamp and RPO delta against business activity.
 
-Nếu AOF corrupt, hãy **giữ nguyên bản backup gốc**, chỉ thử phân tích/công cụ sửa trên **bản sao**. Công cụ **redis-check-aof** có thể phát hiện/sửa một số lỗi theo version, nhưng **--fix** có thể loại bỏ phần log từ điểm corrupt trở đi và làm mất dữ liệu. Không tự sửa manifest hoặc xóa INCR vì Redis không start mà chưa hiểu nội dung.
+If an AOF is corrupted, **preserve the original backup untouched** and analyze/repair only on a **copy**. `redis-check-aof` can detect/repair certain errors depending on version, yet **`--fix`** may discard everything from the corruption point onward, losing data. Never manually edit manifests or delete INCR files just to make Redis start without understanding what is inside.
 
-### 9.5. TTL trong dữ liệu phục hồi
+### 9.5. TTLs in Restored Data
 
-Redis lưu expiration theo một mốc thời gian tuyệt đối hoặc biểu diễn phù hợp định dạng persistence. Vì vậy:
+Redis stores expiration as an absolute timestamp or format-appropriate representation. Therefore:
 
 ~~~text
 T0: SET session:42 active EX 3600
-T1: RDB được tạo sau vài phút
-T2: Restore sau hai ngày
+T1: RDB created minutes later
+T2: Restored two days later
 ~~~
 
-Key session:42 **có thể đã hết hạn và không còn tồn tại** khi Redis phục hồi; nó không bắt đầu lại một giờ chỉ vì được load từ backup. Đây là tính năng đúng theo hợp đồng TTL, không phải bằng chứng backup lỗi.
+`session:42` **may already be expired and absent** when Redis restores; it does not restart a fresh one-hour countdown just from loading a backup. This honors the TTL contract, not a backup bug.
 
-Ngược lại, những session/counter **không có TTL nhưng đáng lẽ phải hết hạn** có thể xuất hiện trở lại nếu schema trước đó không đặt TTL đúng. Việc restore có thể tái tạo một lỗi dữ liệu lịch sử, vì vậy cần cleanup/validation nghiệp vụ riêng.
+Conversely, sessions/counters **lacking TTLs that should have expired** can reappear if prior schemas missed setting TTLs. Restoring can resurrect historical data defects, so run separate business cleanup/validation.
 
-### 9.6. Kiểm tra Redis Streams và pending messages
+### 9.6. Checking Redis Streams and Pending Messages
 
-Một Redis Streams restore nên kiểm tra:
+A Redis Streams restore should check:
 
 ~~~text
 TYPE events:orders
@@ -965,226 +965,226 @@ XINFO GROUPS events:orders
 XPENDING events:orders order-group
 ~~~
 
-Sau restore, trạng thái consumer group, PEL, last-delivered ID và entry stream có thể quay về thời điểm snapshot; một consumer bên ngoài có thể đã **xử lý thành công một message sau thời điểm backup** nhưng marker XACK trong Redis chưa nằm trong bản khôi phục.
+After restore, consumer group state, PEL, last-delivered ID, and entries revert to snapshot time; an external consumer may have **already processed a message after the backup point** whose `XACK` never reached the backup.
 
-**Kết quả:** có thể xử lý lại event. Consumer phải idempotent theo event/operation ID hoặc dùng một inbox/outbox giao dịch phù hợp, không hứa exactly-once toàn hệ từ RDB/AOF.
+**Result:** events may be reprocessed. Consumers must be idempotent by event/operation ID or use a transactional inbox/outbox—never promise system-wide exactly-once purely from RDB/AOF.
 
-### 9.7. Restore vào môi trường cô lập tránh rò rỉ dữ liệu
+### 9.7. Restoring Into Isolated Environments to Prevent Data Leaks
 
-RDB/AOF có thể chứa token, session, email, địa chỉ và dữ liệu nhạy cảm. Một Redis staging restore không được:
+RDB/AOF files can hold tokens, sessions, emails, addresses, and sensitive records. A staging restore Redis must never:
 
-- Mở cổng Redis ra Internet hoặc cấp user mặc định không có ACL.
-- Kết nối nhầm tới worker/consumer production khiến job chạy lại.
-- Gửi email, thanh toán hoặc callback khi test read path.
-- Đưa data thật vào môi trường dev không có kiểm soát truy cập.
+- Expose Redis ports to the Internet or leave default users without ACLs.
+- Accidentally connect to production workers/consumers and re-trigger jobs.
+- Fire real emails, payments, or callbacks while testing read paths.
+- Copy real data into uncontrolled dev environments.
 
-Sử dụng network isolation, redaction/test data phù hợp, quyền truy cập và thời hạn xóa dữ liệu restore. Chỉ chạy những truy vấn kiểm chứng đã được phê duyệt.
+Enforce network isolation, proper redaction/test fixtures, access controls, and data wipe deadlines. Run only approved verification queries.
 
-### 9.8. Điều kiện một restore drill được coi là PASS
+### 9.8. Criteria for a Restore Drill to PASS
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Pass condition |
 | --- | --- |
-| File integrity | Checksum, size và đầy đủ manifest/segments |
-| Redis startup | Server load dữ liệu thành công, không lỗi format/module |
-| Type correctness | String/Hash/Set/ZSet/Stream đúng |
-| Value correctness | Key/value mẫu khớp nguồn hoặc snapshot metadata |
-| TTL correctness | Expiration phù hợp timestamp, không cố tái tạo TTL ban đầu |
-| Authentication | ACL/TLS/secret refs được cấp đúng trong môi trường phục hồi |
-| App compatibility | Java client codec/schema, API smoke test hoạt động |
-| RPO evidence | Đo khoảng mất dữ liệu giữa recovery point và incident |
-| RTO evidence | Đo thời gian từ bắt đầu sự cố đến lúc dịch vụ hồi phục |
-| Isolation | Không ghi vào hệ sản xuất từ môi trường thử nghiệm |
-| Clean-up | Artifact tạm/secret được dọn theo retention policy |
+| File integrity | Checksums, sizes, and complete manifest/segments |
+| Redis startup | Server loads data cleanly with zero format/module errors |
+| Type correctness | String/Hash/Set/ZSet/Stream types match |
+| Value correctness | Sample keys/values match source or snapshot metadata |
+| TTL correctness | Expirations align with timestamps, without artificially resetting initial TTLs |
+| Authentication | ACLs/TLS/secret refs work properly in restored environment |
+| App compatibility | Java client codecs/schemas and API smoke tests pass |
+| RPO evidence | Data gap measured between recovery point and incident |
+| RTO evidence | Elapsed time measured from incident start to service restoration |
+| Isolation | Zero writes leaked to production from test environment |
+| Clean-up | Temp artifacts/secrets purged per retention policy |
 
-“Redis PING trả PONG” **chưa đủ** để đánh dấu restore PASS. Redis có thể khởi động với dataset rỗng, version sai, thiếu module hoặc đọc một AOF không phải bản đang mong muốn.
+"`Redis PING returned PONG`" is **not enough** to mark a restore PASS. Redis can start with an empty dataset, wrong version, missing modules, or an unintended AOF.
 
-## 10. Redis Cluster và Sentinel: sao lưu không gian dữ liệu phân tán
+## 10. Redis Cluster and Sentinel: Backing Up Distributed Keyspaces
 
-### 10.1. Mỗi primary sở hữu một phần hash slot
+### 10.1. Each Primary Owns a Subset of Hash Slots
 
-Redis Cluster có **16.384 hash slot**, phân cho nhiều primary. Một lần **BGSAVE trên primary A** chỉ lưu tập key mà node đó đang giữ; nó **không** xuất snapshot của tất cả primary còn lại.
+Redis Cluster spans **16,384 hash slots** distributed across primaries. One **`BGSAVE` on primary A** saves only the keys held by that node; it **does not** snapshot all remaining primaries.
 
 ~~~mermaid
 flowchart LR
     subgraph CL["Redis Cluster"]
-        A["Primary A | tập slot A"]
-        B["Primary B | tập slot B"]
-        C["Primary C | tập slot C"]
+        A["Primary A | slot set A"]
+        B["Primary B | slot set B"]
+        C["Primary C | slot set C"]
     end
     A --> BA["Backup A + slot map"]
     B --> BB["Backup B + slot map"]
     C --> BC["Backup C + slot map"]
-    BA --> Z["Backup set toàn cụm"]
+    BA --> Z["Cluster-wide backup set"]
     BB --> Z
     BC --> Z
 ~~~
 
-Cần **bản backup của mọi shard/primary cần thiết**, hoặc backup tương đương lấy từ replica tương ứng có độ trễ được đo. Không cộng backup hai replica của cùng một primary rồi coi đó là backup hai shard khác nhau.
+You need **backups from every required shard/primary**, or equivalent backups from corresponding replicas with measured lag. Never combine backups of two replicas of the same primary and treat them as two different shards.
 
-### 10.2. Ghi nhận slot ranges, primary ID và thời điểm backup
+### 10.2. Record Slot Ranges, Primary IDs, and Backup Timestamps
 
-Cho mỗi bộ backup, lưu:
+For every backup set, store:
 
 ~~~text
 backup_set_id
 cluster_name / environment
 node_id, role, shard_owner, replication offset
-slot ranges thuộc node tại thời điểm backup
+slot ranges owned by node at backup time
 timestamp start / snapshot complete / seal
-Redis version, module version
-RDB/AOF format và SHA256 của từng file
+Redis version, module versions
+RDB/AOF format and SHA-256 of each file
 ~~~
 
-Nếu Cluster đang **reshard**, một số key/slot có thể đang migrating/importing. Backup từng node vào các thời điểm khác nhau có thể thấy dữ liệu chuyển dịch, gây **trùng hoặc thiếu** một phần key nếu ghép snapshot không đúng. Tốt nhất tránh reshard trong cửa sổ backup hoặc có một coordinator đảm bảo trạng thái/cutover rõ.
+If the Cluster is **resharding**, keys/slots may be in `migrating`/`importing` states. Backing up nodes at different times can observe moving data, causing **duplicate or missing** keys if snapshots are combined improperly. Avoid resharding during backup windows or use a coordinator ensuring clear cutover boundaries.
 
-### 10.3. Không có snapshot nguyên tử toàn Redis Cluster
+### 10.3. There Is No Default Atomic Snapshot Across Redis Cluster
 
-Giả sử đơn hàng X được tách:
+Suppose order X is split:
 
 ~~~text
 stock:{sku9}        -> shard A
 order:{order42}     -> shard B
 ~~~
 
-Ở thời điểm T1, shard A đã giảm stock; ở T2, shard B mới ghi order. Nếu backup A trước T1 nhưng B sau T2, restore có thể có order nhưng stock chưa giảm, dù từng file RDB đều hợp lệ.
+At T1, shard A decrements stock; at T2, shard B writes the order. If A is backed up before T1 and B after T2, a restore can contain the order without the stock decrement, even though every RDB file is valid.
 
-Các cách tránh hiểu sai:
+Ways to prevent misconceptions:
 
-- Cố gắng giữ những key cần thao tác nguyên tử cùng **hash slot** khi thiết kế.
-- Nếu thật sự xuyên shard, dùng **transactional source of truth, outbox/inbox, operation ID và đối soát**.
-- Có thể đặt **write barrier/quiesce** cho quy trình snapshot điều phối nếu RPO/RTO và business cho phép.
-- Với Redis 8.10, BACKUP SEAL từng shard vẫn không tự sinh một transaction đồng thời xuyên tất cả shard.
+- Keep keys requiring atomic updates in the same **hash slot** by design where possible.
+- When truly cross-shard, rely on **a transactional source of truth, outbox/inbox, operation IDs, and reconciliation**.
+- Optionally introduce a **write barrier/quiesce** for coordinated snapshots if RPO/RTO and business permit.
+- On Redis 8.10, per-shard `BACKUP SEAL` still does not create a simultaneous cross-shard transaction.
 
-### 10.4. Backup replica hay primary?
+### 10.4. Back Up Replica or Primary?
 
-| Tiêu chí | Lấy từ primary | Lấy từ replica |
+| Criterion | From primary | From replica |
 | --- | --- | --- |
-| Độ mới của ghi | Gần write path nhất | Có thể chậm do replication lag |
-| Chi phí fork/disk | Ảnh hưởng trực tiếp primary | Có thể giảm ảnh hưởng primary |
-| Khả năng thay đổi role | Primary có thể bị failover | Replica có thể thành primary |
-| Đảm bảo consistency | Point-in-time tại node | Point-in-time tại replica, không tự khẳng định dữ liệu mới nhất |
-| Cần theo dõi | CPU, CoW, AOF/RDB, slot changes | Offset/lag, resync, role và persistence health |
+| Write freshness | Closest to write path | Can lag due to replication delay |
+| Fork/disk overhead | Directly impacts primary | Can offload primary impact |
+| Role stability | Primary can fail over | Replica can be promoted to primary |
+| Consistency guarantee | Node point-in-time | Replica point-in-time; does not prove latest writes |
+| What to monitor | CPU, CoW, AOF/RDB, slot changes | Offsets/lag, resyncs, roles, persistence health |
 
-Chọn theo khả năng chịu tải, failure domain và **RPO thực tế**. Với dữ liệu quan trọng, có thể cần cả snapshot từ replica và chính sách backup primary/offset reconciliation, không chọn một phía chỉ vì “ít tải hơn”.
+Choose based on load headroom, failure domains, and **actual RPO**. For critical data, you may combine replica snapshots with primary-offset/reconciliation policies rather than picking one side solely for "lower load."
 
-### 10.5. Sentinel khác Redis Cluster
+### 10.5. Sentinel Differs From Redis Cluster
 
-**Sentinel** giám sát một nhóm primary/replica và giúp client tìm primary hiện tại; nó **không shard keyspace** như Redis Cluster. Thường chỉ cần backup dataset của **nhóm replication tương ứng** cho mỗi service, đồng thời phải giữ được **Sentinel config/discovery, ACL/TLS và quy trình failover**.
+**Sentinel** monitors a primary/replica group and helps clients find the active primary; it **does not shard the keyspace** like Redis Cluster. Usually you back up only **that replication group's** dataset per service, while preserving **Sentinel discovery configs, ACLs/TLS, and failover procedures**.
 
-Sau một failover:
+After a failover:
 
 ~~~text
-Trước: Primary A, Replica B
-Sau:   Primary B, Replica A (khi A hồi phục)
+Before: Primary A, Replica B
+After:  Primary B, Replica A (once A recovers)
 ~~~
 
-Backup job cấu hình cố định “luôn sao lưu A” có thể đang lấy **một replica rất lag hoặc node đã tách khỏi topology**. Job nên tự xác minh role, source identity và replication offset trước khi coi backup mới là hợp lệ.
+A backup job hardcoded to "always back up A" might start pulling from **a heavily lagging replica or an isolated node**. Jobs should verify role, source identity, and replication offset before certifying a new backup.
 
-### 10.6. Khôi phục Cluster mới cần điều phối dữ liệu và slot
+### 10.6. Restoring a Fresh Cluster Requires Data and Slot Coordination
 
-**Không** copy cùng một RDB/AOF vào tất cả primary mới: điều đó làm trùng dataset và có thể vi phạm phân vùng slot. Không copy cùng **nodes.conf** cho mọi node mới.
+**Never** copy the same RDB/AOF onto all new primaries: that duplicates data and breaks slot partitioning. Never copy the same **`nodes.conf`** onto all new nodes either.
 
-Một restore Cluster cần:
+A Cluster restore requires:
 
-1. Khôi phục hoặc dựng Cluster topology tương thích số shard/slot assignment.
-2. Xác định snapshot nào thuộc **shard/slot ranges** nào tại recovery point.
-3. Nạp dữ liệu vào đúng node/slot ownership hoặc dùng công cụ migration được hỗ trợ.
-4. Tái tạo replica, permissions/TLS và các modules như môi trường nguồn.
-5. Kiểm tra CLUSTER INFO/SHARDS/NODES, coverage 16.384 slot, key sample từng shard.
-6. Đối soát business events/SQL và trạng thái client khi cutover.
+1. Restoring or standing up a Cluster topology matching shard counts and slot assignments.
+2. Mapping which snapshots correspond to which **shards/slot ranges** at the recovery point.
+3. Loading data into matching node/slot ownership or using supported migration tools.
+4. Rebuilding replicas, permissions/TLS, and modules matching source.
+5. Verifying `CLUSTER INFO`/`SHARDS`/`NODES`, 16,384 slot coverage, and sample keys per shard.
+6. Reconciling business events/SQL and client state at cutover.
 
-Nếu muốn giảm/thay số shard trong lúc restore, đây là **migration dữ liệu và topology**, không chỉ thao tác copy file. Nên tách lần đầu phục hồi “đúng trạng thái nguồn” khỏi dự án mở rộng/reshard nếu RTO quan trọng.
+If changing shard counts during restore, that is a **data and topology migration**, not a simple file copy. Separate initial "restore to exact source state" from scaling/resharding projects when RTO matters.
 
-### 10.7. Việc restore không đồng nghĩa Redis Cluster tự chọn trạng thái chính xác nhất
+### 10.7. Restoring Does Not Make Redis Cluster Pick the Most Accurate Business State
 
-Khi một snapshot từ A có thời điểm mới hơn snapshot B, Cluster không có cơ chế đọc hai mốc thời gian và tự sửa invariant business. Cần ghi nhận **backup-set timestamp, độ lệch giữa các shard và sự kiện đã commit ở hệ ngoài Redis**, đặc biệt với thanh toán, tồn kho, quota và event queue.
+When shard A's snapshot is newer than shard B's, Cluster has no mechanism to inspect two timestamps and repair business invariants. Record **backup-set timestamps, inter-shard skew, and externally committed events**, especially for payments, inventory, quotas, and event queues.
 
-**Lời nhắc:** Redis backup theo shard bảo vệ dữ liệu từng node. **Application-level consistency** phải được thiết kế vượt ra ngoài filesystem persistence khi nhiều shard/hệ thống tham gia một giao dịch.
+**Reminder:** Per-shard Redis backups protect node data. **Application-level consistency** must be engineered beyond filesystem persistence when multiple shards or systems share a transaction.
 
-## 11. Chính sách lưu trữ backup: offsite, mã hóa, retention và quyền truy cập
+## 11. Backup Storage Policy: Offsite, Encryption, Retention, and Access Control
 
-### 11.1. Không để bản sao duy nhất cùng failure domain
+### 11.1. Never Keep the Only Copy in the Same Failure Domain
 
-Một backup nằm trong **cùng volume/PVC/disk** với Redis source không chống được sự cố mất volume. Một bản ở cùng availability zone có thể không bảo vệ đủ trước sự cố cả zone. Cân nhắc nguyên tắc **3-2-1**:
+A backup on the **same volume/PVC/disk** as source Redis fails to survive volume loss. A copy in the same availability zone may not survive an AZ outage. Consider the **3-2-1 principle**:
 
-- Ít nhất ba bản dữ liệu theo cách tính phù hợp: một bản hoạt động và các bản sao.
-- Hai dạng lưu trữ/hệ thống hoặc failure domain độc lập để tránh single point of failure.
-- Ít nhất một bản **ngoài site/region** theo RPO/RTO và yêu cầu pháp lý.
+- At least three copies of data counted appropriately: one live copy plus backup copies.
+- Two distinct storage media or independent failure domains to eliminate single points of failure.
+- At least one copy **offsite / out-of-region** aligned with RPO/RTO and compliance.
 
-Đây là nguyên tắc thiết kế, không phải lệnh Redis. Một số hệ yêu cầu thêm **immutable/offline copy, nhiều regions, air-gapped workflow hoặc cross-account storage**.
+This is a design principle, not a Redis command. Some systems also require **immutable/offline copies, multi-region storage, air-gapped workflows, or cross-account vaults**.
 
-### 11.2. Backup phải được mã hóa khi truyền và khi lưu
+### 11.2. Encrypt Backups in Transit and at Rest
 
-Redis RDB/AOF có thể chứa phiên đăng nhập, token, dữ liệu cá nhân, financial states và payload Stream. Vì vậy:
+Redis RDB/AOF files can hold sessions, tokens, PII, financial states, and Stream payloads. Therefore:
 
 ~~~text
 Redis data dir
-    -> kiểm tra artifact
-    -> mã hóa qua KMS/envelope encryption hoặc công cụ được phê duyệt
-    -> upload qua TLS tới storage độc lập
-    -> xác minh checksum/metadata
-    -> chính sách retention/immutability
+    -> verify artifact
+    -> encrypt via KMS/envelope encryption or approved tool
+    -> upload over TLS to independent storage
+    -> verify checksums/metadata
+    -> enforce retention/immutability policies
 ~~~
 
-Không lưu **private keys/password giải mã** cùng bucket có quyền truy cập giống bản backup. Nếu mất KMS key/credential hoặc quyền unwrap, backup vẫn tồn tại nhưng **không thể phục hồi**. Cần kiểm tra đường truy cập secret khi DR diễn ra, kể cả cross-account/cross-region.
+Never store **private keys or decryption passwords** in the same bucket with the same permissions as the backups. Losing KMS keys/credentials or unwrap rights leaves backups physically intact yet **unrecoverable**. Test secret access paths during DR, including cross-account/cross-region scenarios.
 
-### 11.3. Checksum, integrity và authenticity
+### 11.3. Checksums, Integrity, and Authenticity
 
 ~~~bash
-# Sau khi có backup artifact trong môi trường lab:
+# After obtaining backup artifacts in a lab environment:
 sha256sum /path/to/backup/dump.rdb
 sha256sum /path/to/backup/appendonlydir/*
 ~~~
 
-SHA-256 giúp phát hiện file bị thay đổi ngoài dự kiến khi so sánh cùng một bản. Nhưng **checksum đặt cùng một thư mục có thể bị attacker chỉnh đồng thời**. Với backup quan trọng, lưu checksum/manifest trong control plane có quyền ghi tách biệt hoặc dùng chữ ký số/metadata bất biến.
+SHA-256 detects unexpected file alterations when comparing against an earlier recording. However, **a checksum file in the same folder can be altered alongside the backup by an attacker**. For critical backups, store checksums/manifests in a control plane with separate write permissions or use digital signatures / immutable metadata.
 
-Kiểm tra ít nhất:
+Verify at minimum:
 
-1. File inventory không thiếu phần tử nào.
-2. Tổng số byte và checksum trước/sau upload khớp.
-3. Metadata source node/backup time/version đúng.
-4. Khả năng tải xuống và giải mã thực tế.
-5. Kiểm thử đọc bằng Redis compatible/version phù hợp.
+1. File inventory has zero missing items.
+2. Total byte counts and pre/post-upload checksums match.
+3. Metadata matches source node, backup time, and version.
+4. Actual download and decryption succeed.
+5. Readability tested on a compatible Redis version.
 
-### 11.4. Retention không chỉ là số ngày
+### 11.4. Retention Is More Than Just Day Counts
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
-| Loại bản sao | Tần suất giả định | Retention minh họa | Mục tiêu |
+| Copy tier | Assumed cadence | Illustrative retention | Goal |
 | --- | --- | --- | --- |
-| RDB snapshots gần | Mỗi giờ | 48 giờ | Khôi phục lỗi vừa xảy ra |
-| RDB daily | Mỗi ngày | 30 ngày | Quay lại trước lỗi logic bị phát hiện chậm |
-| RDB weekly/monthly | Theo chính sách | Vài tháng | Kiểm toán/khôi phục dài hạn |
-| MP-AOF sealed backup | Theo RPO | Phụ thuộc giá trị dữ liệu | Recovery point gần hơn |
-| Restore drills | Hàng tháng/quý | Lưu kết quả/bằng chứng | Chứng minh thời gian và chất lượng phục hồi |
+| Recent RDB snapshots | Hourly | 48 hours | Recover from recent faults |
+| Daily RDB | Daily | 30 days | Revert past delayed logic bugs |
+| Weekly/monthly RDB | Per policy | Months | Audits / long-term recovery |
+| Sealed MP-AOF backup | Per RPO | Based on data value | Closer recovery points |
+| Restore drills | Monthly/quarterly | Retain reports/evidence | Prove recovery duration and quality |
 
-Các khoảng trên **không phải mặc định Redis**. Cần chọn theo dữ liệu, chi phí storage, quy định pháp lý, tốc độ tạo dữ liệu và khả năng phát hiện lỗi. Nếu lỗi logic chỉ được phát hiện sau 40 ngày trong khi chỉ giữ backup 30 ngày, bạn có thể không còn bản trước lỗi.
+These intervals are **not Redis defaults**. Tune by data criticality, storage cost, legal mandates, data churn rate, and bug detection time. If a logic bug surfaces after 40 days while backups expire after 30 days, you may have no clean pre-bug checkpoint left.
 
-### 11.5. Retention và legal hold
+### 11.5. Retention and Legal Holds
 
-Trên object storage, một bucket có versioning/immutability giúp tránh xóa nhầm hoặc ransomware nếu được cấu hình đúng. Tuy nhiên:
+In object storage, bucket versioning/immutability protects against accidental deletion or ransomware when configured properly. Still:
 
-- Retention phải tuân thủ quyền xóa dữ liệu/các quy định dữ liệu cá nhân theo chính sách tổ chức.
-- Các bản backup có thể giữ thông tin mà app production đã xóa; cần một quy trình xử lý data subject requests tương ứng.
-- Xóa key khỏi Redis bằng DEL **không** xóa nó khỏi RDB đã được lưu trong backup object.
-- Khi phục hồi từ bản cũ, ứng dụng có thể cần chạy **deletion journal/tombstone replay** trước khi công khai dịch vụ.
+- Retention must comply with data deletion rights and privacy regulations per company policy.
+- Backups can retain records already deleted in production; maintain workflows to honor data subject deletion requests.
+- Deleting a key in Redis with `DEL` **does not** remove it from archived RDB objects.
+- When restoring an older backup, apps may need to replay a **deletion journal/tombstone log** before reopening public traffic.
 
-### 11.6. Phân quyền backup operator
+### 11.6. Separation of Backup Operator Duties
 
-| Vai trò | Quyền nên có | Quyền không nhất thiết có |
+| Role | Permissions to grant | Permissions to withhold |
 | --- | --- | --- |
-| Backup job | Tạo/đọc artifact, upload bucket cụ thể, gọi lệnh admin được duyệt | FLUSHALL, truy cập mọi database không liên quan |
-| Restore operator | Truy xuất bản được phê duyệt, tạo môi trường restore, giải mã qua KMS | Xóa toàn bộ production backups |
-| Security/KMS admin | Quản trị khóa mã hóa và rotation | Đọc plaintext Redis dataset tùy tiện |
-| Auditor | Xem manifest/status/checksum/restore report | Xem secret hoặc Redis payload |
+| Backup job | Create/read artifacts, upload to target bucket, run approved admin commands | `FLUSHALL`, access to unrelated databases |
+| Restore operator | Retrieve approved copies, provision restore environments, decrypt via KMS | Deleting all production backups |
+| Security/KMS admin | Manage encryption keys and rotation | Arbitrary plaintext reads of Redis datasets |
+| Auditor | View manifests/statuses/checksums/restore reports | Reading secrets or Redis payloads |
 
-Tránh dùng một access key root/account có quyền **đọc dữ liệu + xóa backup + đổi KMS policy** cho tất cả pipeline. Audit mọi hành động xóa/retention override.
+Avoid a single root/account key able to **read data + delete backups + alter KMS policies** across the pipeline. Audit every delete or retention override.
 
-### 11.7. Chi phí và lifecycle
+### 11.7. Cost and Lifecycle
 
-Một bản RDB 50 GiB tạo mỗi giờ có thể phát sinh hàng chục TB lưu trữ trong 30 ngày trước khi tính compression/chuyển storage tier. AOF INCR có thể tăng nhanh khi workload ghi nhiều, kể cả dataset cuối cùng không tăng tương ứng.
+Hourly 50 GiB RDBs can consume tens of TB over 30 days before compression or storage tiering. AOF INCR files grow rapidly under heavy write workloads even if net dataset size stays flat.
 
-Lập budget:
+Budget roughly:
 
 ~~~text
 Storage cost ~ size per backup × retained backup count
@@ -1192,204 +1192,204 @@ Data transfer ~ size per backup × backup frequency
 Restore throughput ~ download + decrypt + Redis load + warm-up
 ~~~
 
-Đây là công thức xấp xỉ, không tính incremental/dedupe/compression và phí request. Không giảm retention một cách tùy ý để chữa chi phí mà bỏ qua RPO, legal requirements hoặc khả năng quay lại trước thao tác xóa nhầm.
+These approximations omit incremental/dedup/compression effects and request fees. Never slash retention blindly to cut costs while ignoring RPO, compliance, or recovery from accidental deletes.
 
-## 12. Giám sát pipeline backup và các lỗi vận hành
+## 12. Monitoring Backup Pipelines and Operational Failures
 
-### 12.1. Backup SLO cần đo cả độ mới lẫn khả năng restore
+### 12.1. Backup SLOs Must Measure Both Freshness and Restorability
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **last_successful_backup_timestamp** | Lần backup thực sự được ghi nhận thành công |
-| **last_verified_restore_timestamp** | Lần gần nhất tải/giải mã/restore kiểm tra thành công |
-| **backup_age_seconds** | Tuổi bản phục hồi gần nhất so với RPO |
-| **backup_duration_seconds** | Thời gian BGSAVE/BACKUP START→SEAL và upload |
-| **backup_artifact_size_bytes** | Kích thước mỗi RDB/BASE/INCR |
-| **backup_checksum_mismatch_total** | Số lần lỗi toàn vẹn file |
-| **backup_copy_upload_failures_total** | Lỗi nguồn, mạng, object storage, KMS |
-| **restore_duration_seconds** | Thời gian khôi phục thực đo theo RTO |
-| **aof_rewrite_disabled_duration** | Phát hiện job để rewrite off quá lâu |
-| **backup_sealed_age_seconds** | Phát hiện BACKUP 8.10 chưa CLEANUP |
-| **backup_storage_free_bytes** | Dung lượng còn lại trên Redis volume/staging/bucket |
-| **cluster_backup_set_completeness** | Có đủ tất cả shard cần thiết trong cùng bộ backup? |
+| **last_successful_backup_timestamp** | Timestamp of the last verified completed backup |
+| **last_verified_restore_timestamp** | Timestamp of the last successful download/decrypt/restore test |
+| **backup_age_seconds** | Age of newest recoverable point vs. RPO |
+| **backup_duration_seconds** | Duration of `BGSAVE` / `BACKUP START→SEAL` and upload |
+| **backup_artifact_size_bytes** | Size of each RDB/BASE/INCR |
+| **backup_checksum_mismatch_total** | Count of file integrity failures |
+| **backup_copy_upload_failures_total** | Source, network, object storage, or KMS errors |
+| **restore_duration_seconds** | Measured recovery duration vs. RTO |
+| **aof_rewrite_disabled_duration** | Catches jobs leaving auto-rewrite disabled too long |
+| **backup_sealed_age_seconds** | Catches Redis 8.10 `BACKUP` sets awaiting `CLEANUP` |
+| **backup_storage_free_bytes** | Free space on Redis volume/staging/bucket |
+| **cluster_backup_set_completeness** | Are all required shards present in the same backup set? |
 
-Mỗi metric cần label hữu hạn như **service, environment, cluster, shard, backup format, region, outcome**. Không dùng full key, token, user ID hoặc UUID của mỗi Redis key làm metric label.
+Metrics should use bounded-cardinality labels such as **service, environment, cluster, shard, backup format, region, outcome**. Never put full keys, tokens, user IDs, or UUIDs into metric labels.
 
-### 12.2. INFO persistence cho RDB và AOF
+### 12.2. INFO persistence for RDB and AOF
 
 ~~~text
 INFO persistence
 ~~~
 
-Các trường đáng chú ý tùy version:
+Key fields depending on version:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **rdb_bgsave_in_progress** | Có child RDB đang chạy hay không |
-| **rdb_last_bgsave_status** | Snapshot gần nhất thành công/lỗi |
-| **rdb_last_save_time** | Thời điểm snapshot thành công cuối |
-| **rdb_last_bgsave_time_sec** | Thời gian thực hiện lần gần nhất |
-| **rdb_last_cow_size** | Copy-on-write memory dùng bởi child RDB |
-| **aof_enabled** | AOF có được bật trong runtime không |
-| **aof_rewrite_in_progress** | Đang rewrite AOF không |
-| **aof_rewrite_scheduled** | Rewrite đang chờ chạy không |
-| **aof_last_bgrewrite_status** | Trạng thái rewrite gần nhất |
-| **aof_last_write_status** | Trạng thái ghi AOF |
-| **aof_delayed_fsync** | Dấu hiệu fsync bị trì hoãn |
+| **rdb_bgsave_in_progress** | Whether an RDB child is running |
+| **rdb_last_bgsave_status** | Success/error status of last snapshot |
+| **rdb_last_save_time** | Timestamp of last successful snapshot |
+| **rdb_last_bgsave_time_sec** | Duration of last snapshot |
+| **rdb_last_cow_size** | Copy-on-write memory consumed by RDB child |
+| **aof_enabled** | Whether AOF is enabled at runtime |
+| **aof_rewrite_in_progress** | Whether AOF rewrite is active |
+| **aof_rewrite_scheduled** | Whether a rewrite is queued |
+| **aof_last_bgrewrite_status** | Status of last AOF rewrite |
+| **aof_last_write_status** | Status of AOF writes |
+| **aof_delayed_fsync** | Indicator of delayed fsyncs |
 
-Các trường có thể khác/không tồn tại trên version/managed service; instrumentation nên xử lý missing metric rõ ràng, không coi không thấy là trạng thái **ok**.
+Fields may vary or be absent across versions and managed services; handle missing metrics explicitly rather than treating absence as **ok**.
 
-### 12.3. RDB fork và copy-on-write (CoW)
+### 12.3. RDB Fork and Copy-on-Write (CoW)
 
-BGSAVE có thể tạo **child** với cùng không gian địa chỉ ảo theo fork. Khi parent tiếp tục ghi, những memory pages bị sửa có thể phát sinh **copy-on-write**, tạo thêm áp lực RAM. Nếu Redis gần giới hạn cgroup/container memory, một BGSAVE có thể thất bại hoặc khiến OOM killer giết process.
+`BGSAVE` can fork a **child** sharing virtual address pages. As the parent continues writing, modified memory pages trigger **copy-on-write**, adding RAM pressure. If Redis sits near cgroup/container memory limits, `BGSAVE` can fail or trigger the OOM killer.
 
-Trong kế hoạch backup:
+In your backup plan:
 
-- Đo **used_memory, RSS, peak, rdb_last_cow_size/aof_last_cow_size**.
-- Đảm bảo headroom theo write rate và child lifetime.
-- Kiểm tra disk free, IOPS và CPU trong lúc snapshot/upload.
-- Với Redis Cluster, tránh fork đồng thời mọi primary khi memory pressure đang cao.
-- Không mở rộng backup frequency mà không benchmark trên peak load.
+- Measure **`used_memory`, RSS, peak, `rdb_last_cow_size`/`aof_last_cow_size`**.
+- Leave headroom for write rates and child lifetimes.
+- Monitor free disk, IOPS, and CPU during snapshots/uploads.
+- In Redis Cluster, avoid forking all primaries simultaneously under high memory pressure.
+- Never increase backup frequency without benchmarking at peak load.
 
-### 12.4. Bảng lỗi và hành động khuyến nghị
+### 12.4. Failure Table and Recommended Actions
 
-| Triệu chứng | Nguyên nhân thường gặp | Xử lý |
+| Symptom | Common cause | Action |
 | --- | --- | --- |
-| **rdb_last_bgsave_status:err** | Disk full, permission, fork failure | Redis logs, disk, memory, quyền dir; retry khi đã sửa |
-| **MISCONF Redis is configured to save RDB snapshots...** | Redis từ chối ghi sau snapshot failure theo policy | Khắc phục root cause, không tắt stop-writes-on-bgsave-error mù |
-| **aof_last_write_status:err** | Lỗi ghi AOF/disk | Khắc phục storage, kiểm tra durability |
-| **aof_rewrite_in_progress:1** khi backup AOF | Rewrite đang tạo base/manifest mới | Đợi finish hoặc retry; không copy lẫn generations |
-| **AOF manifest thiếu INCR** | Copy không đủ bộ, rewrite race | Backup lại nhất quán, không ghép file tùy ý |
-| **BACKUP START unknown command** | Redis <8.10 hoặc provider không hỗ trợ | Dùng RDB/MP-AOF quy trình phù hợp version |
-| **BACKUP START không tiến** | Child busy, backupdirname không trống, disk | BACKUP STATUS, INFO persistence, logs |
-| **Backup sealed chiếm nhiều disk** | Quên BACKUP CLEANUP hoặc retention sai | Xác minh offsite xong, dọn qua lệnh phù hợp |
-| **ACL SAVE error** | Không có aclfile hoặc không ghi được | Kiểm tra ACL policy và external aclfile |
-| **Checksum mismatch** | Transfer/file corrupt/không cùng version artifact | Không promote bản này; tải lại/khôi phục bản khác |
-| **Restore trả dataset rỗng** | Tải nhầm dir, appendonly/filename sai | Startup logs, CONFIG GET, đúng backup ID |
-| **Redis khởi động nhưng Java AUTH fail** | Thiếu ACL/secrets/TLS trust | Restore cấu hình/secret references, test client |
-| **Restore fail unknown RDB encoding** | Redis/module version không compatible | Chọn Redis/module version đã kiểm chứng |
-| **DBSIZE khác source** | TTL trôi, source tiếp tục ghi, snapshot cũ hoặc thiếu shard | Đối chiếu timestamp và dữ liệu nghiệp vụ |
-| **Redis Cluster thiếu key sau restore** | Backup thiếu shard/reshard race/slot mapping sai | Xem backup-set manifest, CLUSTER SHARDS, reconcile |
-| **Backup không giải mã được** | KMS key/role bị mất hoặc revoked | Diễn tập quyền giải mã, chính sách rotation và DR |
+| **rdb_last_bgsave_status:err** | Full disk, permissions, fork failure | Check Redis logs, disk, memory, dir permissions; retry after fixing |
+| **MISCONF Redis is configured to save RDB snapshots...** | Redis rejects writes after snapshot failure per policy | Fix root cause; never blindly disable `stop-writes-on-bgsave-error` |
+| **aof_last_write_status:err** | AOF/disk write error | Fix storage, verify durability |
+| **aof_rewrite_in_progress:1** during AOF backup | Rewrite generating new base/manifest | Wait for finish or retry; never mix generations |
+| **AOF manifest missing INCR** | Incomplete copy, rewrite race | Re-take consistent backup; never patch files manually |
+| **BACKUP START unknown command** | Redis <8.10 or unsupported provider | Use RDB/MP-AOF procedure matching version |
+| **BACKUP START stalled** | Busy child, non-empty `backupdirname`, disk | Check `BACKUP STATUS`, `INFO persistence`, logs |
+| **Sealed backups filling disk** | Forgot `BACKUP CLEANUP` or bad retention | Confirm offsite copy, then clean via proper command |
+| **ACL SAVE error** | No `aclfile` or unwritable | Check ACL policy and external `aclfile` |
+| **Checksum mismatch** | Transfer/file corruption or artifact mismatch | Do not promote; re-download or pick another backup |
+| **Restore produces empty dataset** | Wrong `dir`, `appendonly`, or filename | Check startup logs, `CONFIG GET`, exact backup ID |
+| **Redis starts, yet Java AUTH fails** | Missing ACLs/secrets/TLS trust | Restore configs/secret references, test client |
+| **Restore fails: unknown RDB encoding** | Incompatible Redis/module version | Pick verified compatible Redis/module version |
+| **DBSIZE differs from source** | TTLs elapsed, source kept writing, stale snapshot, missing shard | Reconcile timestamps and business data |
+| **Redis Cluster missing keys post-restore** | Missing shard backup, reshard race, wrong slot map | Check backup-set manifest, `CLUSTER SHARDS`, reconcile |
+| **Cannot decrypt backup** | KMS key/role lost or revoked | Rehearse decryption permissions, rotation, and DR |
 
-### 12.5. Đừng xử lý MISCONF bằng cách phá chính sách bền vững
+### 12.5. Do Not Fix MISCONF by Disabling Durability Policy
 
-Nếu Redis báo:
+If Redis reports:
 
 ~~~text
 MISCONF Redis is configured to save RDB snapshots, but it is currently unable to persist on disk
 ~~~
 
-nguyên nhân có thể nằm ở disk full, permission, fork/CoW hoặc storage fault. Với một instance coi Redis là dữ liệu quan trọng, **CONFIG SET stop-writes-on-bgsave-error no** có thể khiến ghi tiếp dù snapshot vẫn lỗi, làm rủi ro mất dữ liệu khó nhận biết. Chỉ thực hiện sau khi đánh giá tác động và có kế hoạch phục hồi, không coi đây là cách sửa root cause.
+the cause may be full disk, permissions, fork/CoW, or storage faults. Where Redis holds critical data, running **`CONFIG SET stop-writes-on-bgsave-error no`** lets writes continue silently while snapshots keep failing, masking data-loss exposure. Only apply it after assessing impact with a recovery plan—never treat it as the root-cause fix.
 
-### 12.6. Giới hạn quyền quản trị ở production
+### 12.6. Restrict Admin Privileges in Production
 
-BGSAVE, CONFIG SET/REWRITE, ACL SAVE và BACKUP commands là thao tác quản trị hoặc có thể ảnh hưởng tài nguyên. Không cấp quyền này cho mọi Java application account chỉ để ứng dụng tự tạo backup trong request xử lý giao dịch.
+`BGSAVE`, `CONFIG SET/REWRITE`, `ACL SAVE`, and `BACKUP` commands are administrative operations with resource impact. Never grant these to general Java application accounts so apps can trigger backups inline during transactions.
 
-Nên chạy backup qua **control-plane job** có RBAC/ACL riêng, audit log, maintenance windows/quotas, và chỉ gọi những lệnh được policy cho phép.
+Run backups via a **dedicated control-plane job** with scoped RBAC/ACLs, audit logs, maintenance windows/quotas, and explicit command allowlists.
 
-### 12.7. Cảnh báo nên dựa trên RPO thay vì chỉ “job fail”
+### 12.7. Alert on RPO Rather Than Only "Job Failed"
 
-Ví dụ:
+Example:
 
 ~~~text
-RPO target: 15 phút
-Backup schedule: mỗi 5 phút
-Hai lần job liên tiếp lỗi
-Time since last verified backup: 17 phút
-=> Alarm: vượt RPO
+RPO target: 15 minutes
+Backup schedule: every 5 minutes
+Two consecutive jobs fail
+Time since last verified backup: 17 minutes
+=> Alarm: RPO breached
 ~~~
 
-Trường hợp **job thành công nhưng upload/verify checksum thất bại** cũng phải coi là backup không khả dụng cho DR. Tương tự, không thể tuyên bố RTO đạt nếu chưa từng đo thời gian download/decrypt/restore và khởi động ứng dụng.
+A case where **the job exited cleanly yet upload/checksum verification failed** must also treat the backup as unusable for DR. Likewise, never claim RTO is met without measuring download/decrypt/restore and app startup times.
 
-## 13. Sao lưu trước và trong quá trình nâng cấp Redis
+## 13. Backups Before and During Redis Upgrades
 
-### 13.1. Nâng cấp là thay đổi định dạng và topology tiềm năng
+### 13.1. Upgrades Potentially Change Formats and Topology
 
-Khi nâng Redis, Java client hoặc module, bạn có thể thay đổi version và encoding trong RDB/AOF, module metadata/index, config defaults, replication compatibility, TLS/ACL, và cách lưu trữ AOF. **Khả năng Redis mới đọc được RDB cũ không đồng nghĩa Redis cũ chắc chắn đọc được file tạo bằng Redis mới**.
+Upgrading Redis, Java clients, or modules can alter RDB/AOF versions and encodings, module metadata/indexes, config defaults, replication compatibility, TLS/ACLs, and AOF layout. **Newer Redis reading older RDBs does not mean older Redis can read files written by newer Redis.**
 
-Một downgrade phải có **test restore thực tế** và hiểu rõ cách xử lý các ghi mới phát sinh sau khi nâng cấp.
+Any downgrade requires **real restore testing** and a clear plan for handling writes committed after the upgrade.
 
-### 13.2. Gói bảo vệ trước maintenance window
+### 13.2. Pre-Maintenance Protection Package
 
-1. Tạo backup RDB/MP-AOF **đầy đủ, nhất quán và có checksum**, bao gồm mọi shard liên quan.
-2. Đảm bảo bản đã ở ngoài node/volume và kiểm thử load trong Redis version tương thích.
-3. Lưu **redis.conf, aclfile, certificates/secret references, module versions, deployment manifests, topology**.
-4. Ghi Redis binary/container image digest, version modules, Java client codec và schema.
-5. Đo baseline INFO persistence, replication, CLUSTER INFO/SHARDS, memory/disk, p95/p99, error rate.
-6. Kiểm tra BGSAVE/AOF rewrite/backup job đang chạy và đặt một khoảng thay đổi được quản lý.
-7. Định nghĩa RPO/RTO, tiêu chí rollback và người phê duyệt.
+1. Create a **complete, consistent, checksummed** RDB/MP-AOF backup covering all relevant shards.
+2. Confirm the copy is off-node/off-volume and test-load it on a compatible Redis version.
+3. Back up **`redis.conf`, `aclfile`, certificate/secret references, module versions, deployment manifests, and topology**.
+4. Record Redis binary/container image digests, module versions, Java client codecs, and schemas.
+5. Capture baseline `INFO persistence`, replication, `CLUSTER INFO/SHARDS`, memory/disk, p95/p99, and error rates.
+6. Check any active `BGSAVE`/AOF rewrite/backup jobs and establish a controlled change window.
+7. Define RPO/RTO, rollback criteria, and approvers.
 
-**Backup trước nâng cấp** là yêu cầu tối thiểu; bản đó phải thực sự có thể restore theo phương án rollback.
+A **pre-upgrade backup** is the baseline minimum; it must actually restore cleanly under your rollback plan.
 
-### 13.3. Dry-run upgrade nên đi qua dữ liệu thật đã bảo vệ
+### 13.3. Dry-Run Upgrades Should Exercise Protected Realistic Data
 
 ~~~text
-Backup đã verified của dataset đại diện
- -> Redis source-version cô lập, load và baseline
- -> Smoke test key/TTL/Streams/ACL/modules/Java
- -> Upgrade Redis target-version trên staging
- -> Đo startup, latency, disk, replication, compatibility
- -> Tạo backup mới từ version đích
- -> Kiểm tra rollback bằng backup source-version
- -> Report để quyết định go/no-go
+Verified backup of representative dataset
+ -> Isolated source-version Redis, load and baseline
+ -> Smoke test keys/TTL/Streams/ACLs/modules/Java
+ -> Upgrade to target-version Redis in staging
+ -> Measure startup, latency, disk, replication, compatibility
+ -> Take fresh backup from target version
+ -> Test rollback using source-version backup
+ -> Report for go/no-go decision
 ~~~
 
-Chỉ khởi động Redis version mới **với database rỗng** không chứng minh nó tương thích với Stream consumer groups, module RDB, ACL hoặc AOF multi-part của dataset thực.
+Merely booting the new Redis version **with an empty database** does not prove compatibility with real Stream consumer groups, module RDBs, ACLs, or multi-part AOFs.
 
-### 13.4. Rolling upgrade với replication và Sentinel
+### 13.4. Rolling Upgrades With Replication and Sentinel
 
-- Xác minh ma trận tương thích replication giữa các version theo release notes cụ thể.
-- Giữ đủ replica/availability, không restart đồng thời toàn bộ hệ nếu RTO không cho phép.
-- Theo dõi replication link, lag, AOF/RDB statuses, node role và client reconnects sau mỗi bước.
-- Sau failover, đảm bảo backup job đang lấy từ **node theo đúng role/shard**, không phải một endpoint stale.
-- Tránh chạy đợt snapshot nặng cùng thời điểm với full resync khi memory headroom thấp.
+- Verify the replication compatibility matrix in exact release notes.
+- Maintain replica/availability redundancy; never restart the entire fleet simultaneously if RTO forbids downtime.
+- Watch replication links, lag, AOF/RDB statuses, node roles, and client reconnects after every step.
+- After failover, confirm backup jobs target the **right node by role/shard**, not a stale endpoint.
+- Avoid heavy snapshots concurrently with full resyncs when memory headroom is tight.
 
-Thứ tự nâng primary/replica phụ thuộc topology/version; không dùng một kịch bản cứng cho mọi Redis release.
+Primary/replica upgrade ordering depends on topology and version; never apply one rigid script across every Redis release.
 
-### 13.5. Redis Cluster: đừng đồng thời reshard nếu không cần
+### 13.5. Redis Cluster: Avoid Simultaneous Resharding Unless Needed
 
 ~~~text
-slot ownership thay đổi
- + node restart / failover
+Changing slot ownership
+ + node restarts / failovers
  + replication catch-up
- + BGSAVE / AOF rewrite
- + Java MOVED/ASK/reconnect
- = nhiều chiều rủi ro khó khoanh vùng
+ + BGSAVE / AOF rewrites
+ + Java MOVED/ASK/reconnects
+ = multi-dimensional risk hard to isolate
 ~~~
 
-Nếu có thể, thực hiện **backup verified → upgrade theo runbook → kiểm tra cluster coverage → reshard ở đợt khác**. Khi restore phải biết mỗi bản backup được tạo lúc các slot thuộc node nào.
+Where possible, follow **verified backup → runbook upgrade → verify cluster coverage → reshard separately**. When restoring, know which nodes owned which slots when each backup was taken.
 
-### 13.6. Rollback binary khác rollback dataset
+### 13.6. Rolling Back Binaries Differs From Rolling Back Datasets
 
-Giả sử Redis target đã nhận thêm 10 phút ghi rồi gặp sự cố. Khởi động lại binary cũ chỉ an toàn nếu persistence format và module tương thích. Nếu phải quay về backup trước upgrade, có thể mất 10 phút ghi mới. Muốn giữ các ghi hợp lệ đó cần **event replay, outbox hoặc cơ chế đối soát**.
+Suppose target Redis accepted 10 minutes of writes before hitting an incident. Reverting to the old binary is safe only if persistence formats and modules are backward-compatible. Reverting to the pre-upgrade backup can lose those 10 minutes of new writes. Retaining valid writes requires **event replay, an outbox, or reconciliation**.
 
-Không công bố rollback **không mất dữ liệu** chỉ vì còn container image cũ.
+Never announce a **zero-data-loss** rollback simply because the old container image is still around.
 
-### 13.7. Checklist sau upgrade
+### 13.7. Post-Upgrade Checklist
 
-| Nhóm | Kiểm tra |
+| Area | Checks |
 | --- | --- |
-| Persistence | Startup/load, RDB/AOF rewrite/BGSAVE, disk growth |
-| Dữ liệu | Key/TTL/Hash/Set/ZSet/Streams/consumer groups |
-| Topology | INFO replication, CLUSTER SHARDS/NODES, Sentinel failover |
-| Java | Lettuce/Jedis codec, TLS/ACL, transactions, MOVED/ASK |
-| Modules | Load, version, Search/JSON/Vector metadata |
+| Persistence | Startup/load, RDB/AOF rewrites/`BGSAVE`, disk growth |
+| Data | Keys/TTLs/Hashes/Sets/ZSets/Streams/consumer groups |
+| Topology | `INFO replication`, `CLUSTER SHARDS/NODES`, Sentinel failover |
+| Java | Lettuce/Jedis codecs, TLS/ACLs, transactions, `MOVED`/`ASK` |
+| Modules | Load, versions, Search/JSON/Vector metadata |
 | Observability | p99 latency, errors, RSS, QPS, lag |
-| Backup | Job tiếp theo chạy đúng và restore được |
-| Security | Secret/certificate lifecycle, RBAC, network policy |
+| Backups | Subsequent jobs succeed and remain restorable |
+| Security | Secret/certificate lifecycle, RBAC, network policies |
 
-## 14. Tính nhất quán với ứng dụng Java và các hệ thống khác
+## 14. Consistency With Java Applications and External Systems
 
-### 14.1. RDB/AOF không bao gồm tất cả state của ứng dụng
+### 14.1. RDB/AOF Do Not Capture All Application State
 
-Ứng dụng Java thường phối hợp Redis với PostgreSQL/MySQL cho đơn hàng, Kafka cho event, S3 cho tài liệu, và dịch vụ thanh toán/notification. Khôi phục Redis về 12:00 trong khi PostgreSQL ở 12:10 **không phải transaction rollback có phối hợp**.
+Java applications commonly pair Redis with PostgreSQL/MySQL for orders, Kafka for events, S3 for documents, and payment/notification services. Restoring Redis to 12:00 while PostgreSQL sits at 12:10 **is not a coordinated transaction rollback**.
 
-Các Redis keys như idempotency marker, cached stock và trạng thái job có thể mâu thuẫn với nguồn sự thật. Cần định nghĩa **cơ chế đối soát sau restore** trước khi mở traffic lại.
+Redis keys such as idempotency markers, cached stock, and job states can conflict with the source of truth. Define **post-restore reconciliation mechanisms** before reopening traffic.
 
-### 14.2. Ví dụ đặt chỗ với Redis và SQL
+### 14.2. Reservation Example With Redis and SQL
 
 ~~~mermaid
 sequenceDiagram
@@ -1398,49 +1398,49 @@ sequenceDiagram
     participant R as Redis
     participant DB as PostgreSQL
     C->>J: POST reservation requestId=abc
-    J->>DB: Transaction tạo reservation + outbox
+    J->>DB: Transaction creates reservation + outbox
     DB-->>J: COMMIT
     J->>R: SET reservation:abc:status confirmed
     R-->>J: OK
-    Note over R: Sau restore từ RDB cũ, marker có thể thiếu
+    Note over R: After restore from older RDB, marker may be missing
     C->>J: Retry requestId=abc
-    J->>DB: Tra cứu requestId
+    J->>DB: Query requestId
     DB-->>J: Existing reservation
-    J-->>C: Trả kết quả cũ, không xử lý lần hai
+    J-->>C: Return previous result, do not process twice
 ~~~
 
-Mẫu này yêu cầu request ID, uniqueness/transaction phù hợp tại database nguồn và xử lý idempotent. **AOF fsync hoặc RDB backup không thay cho giao dịch SQL**; nó chỉ bảo vệ dữ liệu nằm trong Redis theo giới hạn đã định.
+This pattern relies on request IDs, proper uniqueness/transactions in the source database, and idempotent handling. **AOF fsync or RDB backups do not replace SQL transactions**; they only protect Redis-resident data within defined limits.
 
-### 14.3. Không chạy BGSAVE trong HTTP request path
+### 14.3. Never Run BGSAVE in the HTTP Request Path
 
 Anti-pattern:
 
 ~~~java
-// Mã minh họa, không dùng cho production:
+// Illustrative code; never use in production:
 public Receipt checkout(Order order) {
     redis.set("order:" + order.id(), "paid");
-    redis.bgsave(); // Cần quyền admin, chỉ bắt đầu snapshot, không chờ hoàn tất.
+    redis.bgsave(); // Requires admin rights, only starts snapshot, doesn't wait.
     return new Receipt(order.id());
 }
 ~~~
 
-Cách này gây fork/disk I/O theo số request, cấp quyền backup admin cho tài khoản ứng dụng, chưa đảm bảo snapshot đã xong và **không upload backup offsite**. Thiết kế đúng là **backup controller/scheduler riêng**, với ACL tối thiểu, khả năng phối hợp job, giám sát và restore drill.
+This triggers fork/disk I/O per request, grants backup admin rights to the app account, doesn't confirm snapshot completion, and **uploads nothing offsite**. The right design is a **dedicated backup controller/scheduler** with least-privilege ACLs, job coordination, monitoring, and restore drills.
 
-### 14.4. Java cache-aside cần warmup sau restore
+### 14.4. Java Cache-Aside Needs Post-Restore Warmup
 
-Nếu Redis được khôi phục rỗng hoặc một snapshot rất cũ:
+If Redis restores empty or from a very old snapshot:
 
 ~~~text
 Redis restart / restore
- -> hàng nghìn cache misses cùng lúc
- -> nhiều Java instances truy vấn SQL
- -> database nguồn quá tải
+ -> thousands of simultaneous cache misses
+ -> multiple Java instances query SQL
+ -> primary database overloads
  -> cascading timeouts
 ~~~
 
-Kế hoạch khôi phục cần **warmup có kiểm soát, rate limit, request coalescing, TTL jitter, circuit breaker** và chỉ mở traffic khi hệ đủ capacity. Redis PING trả PONG **không phải chứng nhận hệ đã sẵn sàng phục vụ tải peak**.
+Recovery plans need **controlled warmup, rate limiting, request coalescing, TTL jitter, and circuit breakers**, opening full traffic only once capacity holds. `PING` returning `PONG` **does not certify peak-load readiness**.
 
-### 14.5. Backup Redis không bao trùm giao dịch đa nguồn
+### 14.5. Redis Backups Do Not Span Multi-Source Transactions
 
 ~~~text
 Redis key order:42
@@ -1449,13 +1449,13 @@ Kafka offset partition=3
 S3 object receipt/42.pdf
 ~~~
 
-Một RDB snapshot không chứa SQL/Kafka/S3. Khi cần phục hồi toàn bộ quy trình, phải điều phối **backup timelines, event offsets, consumer idempotency và replay**. Nếu chưa có consistent snapshot xuyên nhiều nguồn, dùng một database source-of-truth và quy trình dựng lại state Redis theo một mốc sự kiện đã xác định.
+An RDB snapshot does not include SQL, Kafka, or S3. Recovering the entire workflow requires coordinating **backup timelines, event offsets, consumer idempotency, and replay**. Without a cross-system consistent snapshot, use a source-of-truth database and rebuild Redis state from a defined event checkpoint.
 
-### 14.6. Java serialization cũng cần version metadata
+### 14.6. Java Serialization Also Needs Version Metadata
 
-Redis lưu bytes. Java service dùng JSON, Protobuf, JDK serialization hoặc codec tự viết có thể thay đổi định dạng qua upgrade. Dù Redis load RDB/AOF thành công, ứng dụng cũ vẫn có thể không deserialize được một value do ứng dụng mới ghi.
+Redis stores bytes. Java services using JSON, Protobuf, JDK serialization, or custom codecs can change formats across upgrades. Even when Redis loads RDB/AOF cleanly, an older app may fail to deserialize values written by a newer app.
 
-Ghi vào manifest:
+Record in the manifest:
 
 ~~~text
 Java service version
@@ -1465,182 +1465,182 @@ Redis module/index version
 Migration status and compatibility range
 ~~~
 
-Khôi phục thử cần chạy **Java smoke test trên phiên bản ứng dụng dự kiến vận hành sau DR**, đọc những key đại diện, kiểm tra TTL, data type, Stream consumer và quyền ACL.
+Test restores should run **Java smoke tests on the exact app version planned for post-DR operation**, reading representative keys and checking TTLs, data types, Stream consumers, and ACL permissions.
 
-### 14.7. Lock, rate limit và consumer group sau restore
+### 14.7. Locks, Rate Limits, and Consumer Groups After Restore
 
-Một Redis lock hoặc rate-limit counter từ snapshot cũ có thể không còn phản ánh thời điểm hiện tại; TTL có thể đã hết hoặc token đã được sử dụng. Đừng khôi phục lock cũ để “tiếp tục” critical section nếu chưa có fencing token/lease logic.
+A Redis lock or rate-limit counter from an old snapshot may no longer match current reality; TTLs may have expired or tokens may have been spent. Never restore old locks to "resume" critical sections without fencing tokens or lease logic.
 
-Một consumer group PEL sau restore cũng có thể chứa thông điệp đã được worker ngoài Redis xử lý sau mốc backup. Dùng **idempotency marker ở nguồn phù hợp, consumer retry policy và đối soát** thay vì giả định XREADGROUP không phát lại.
+A consumer group PEL after restore may also hold messages already processed by external workers after the backup point. Rely on **idempotency markers in the right source, consumer retry policies, and reconciliation** rather than assuming `XREADGROUP` will never redeliver.
 
-### 14.8. Nếu không có quyền đọc filesystem Redis
+### 14.8. Without Direct Filesystem Access on Redis
 
-Một cách lấy snapshot RDB ở máy quản trị là **redis-cli --rdb** trong Redis Open Source có hỗ trợ:
+One way to pull an RDB snapshot from an admin host in supported Redis Open Source is **`redis-cli --rdb`**:
 
 ~~~bash
-# Ví dụ cho lab/admin endpoint; kiểm tra ACL/TLS/địa chỉ trước.
+# Example for lab/admin endpoint; verify ACL/TLS/address first.
 redis-cli -h redis.example.internal -p 6379 \
   --rdb /secure/backups/redis-point-in-time.rdb
 ~~~
 
-Cơ chế này tạo snapshot thông qua luồng đồng bộ/replication thích hợp rồi ghi file **ở phía máy chạy redis-cli**, không phải tự copy file dump.rdb từ Redis data dir. Nó có thể tạo tải lên primary và yêu cầu quyền phù hợp, không thay cấu hình backup policy của managed provider.
+This triggers a snapshot via the replication sync protocol and writes the file **on the machine running `redis-cli`**, rather than copying `dump.rdb` from Redis's data dir. It can add load to the primary, requires proper permissions, and does not replace a managed provider's backup policy.
 
-Nếu Redis yêu cầu TLS/ACL, phải dùng flags/credential mechanism tương ứng mà không lộ secret trên shell history. Sau khi nhận file vẫn cần checksum, mã hóa, offsite storage và restore test. Không xem **--rdb** là snapshot nguyên tử đa shard của Redis Cluster.
+If Redis requires TLS/ACL, supply matching flags/credentials without exposing secrets in shell history. Once received, still run checksums, encryption, offsite storage, and restore tests. Never treat `--rdb` as an atomic multi-shard snapshot of a Redis Cluster.
 
-## 15. Checklist, tự kiểm tra và tài liệu tham khảo
+## 15. Checklists, Self-Check, and References
 
-### 15.1. Checklist backup và phục hồi trước khi triển khai
+### 15.1. Pre-Deployment Backup and Recovery Checklist
 
-| Câu hỏi | Điều kiện cần được xác minh |
+| Question | Condition to verify |
 | --- | --- |
-| Đã định nghĩa RPO/RTO theo dữ liệu? | SLA và nguồn sự thật/giá trị dữ liệu |
-| Redis version, module version chính xác? | INFO server, image digest, MODULE LIST nếu phù hợp |
-| RDB dùng dir/dbfilename nào? | CONFIG GET dir/dbfilename hoặc provider backup API |
-| BGSAVE đã hoàn tất? | rdb_bgsave_in_progress=0, rdb_last_bgsave_status=ok |
-| Có biết snapshot thực sự chứa thời điểm nào? | LASTSAVE/rdb_last_save_time và metadata pipeline |
-| AOF dùng single-file hay MP-AOF? | Redis version, appenddirname/appendfilename, manifest |
-| AOF backup có đủ BASE/INCR/manifest? | File inventory khớp manifest, checksum |
-| Có tránh copy MP-AOF trong rewrite? | Auto rewrite policy, INFO persistence, controller locks |
-| Sau backup có bật lại rewrite? | Config restore/finally và alert |
-| Có dùng BACKUP 8.10+? | BACKUP STATUS/LIST/SEAL/CLEANUP; phiên bản hợp lệ |
-| Redis 8.10 backup có đúng backupdirname? | Dir startup-only, disk headroom, directory trống |
-| Khôi phục backup 8.10 có preload-file đúng? | Manifest/BASE/INCR tại đường dẫn và version hỗ trợ |
-| redis.conf và runtime overrides có đủ? | Config inventory, deployment source of truth |
-| ACL có lưu đúng? | aclfile và ACL SAVE khi áp dụng, policy managed service |
-| TLS/secret/KMS có thể dùng khi DR? | CA/cert refs, keystore, IAM/ACL, key recovery |
-| Module và Java codec có được khôi phục? | Version/schema compatibility test |
-| Redis Cluster đủ toàn bộ shards? | Backup set completeness, slot ranges, topology |
-| Có backup từ replica bị lag không? | Role, replication offset, lag và recovery point |
-| Backup đã được mã hóa/offsite chưa? | Object storage, TLS upload, RBAC/KMS, checksum |
-| Có đủ retention/immutability? | Lifecycle, xóa nhầm/ransomware, legal constraints |
-| Restore test có sử dụng dataset thực? | Startup, read key/TTL/Stream, app smoke |
-| Có đo RPO/RTO thực tế? | Restore report và timestamps |
-| Có giám sát backup tuổi quá ngưỡng? | Last verified backup, age, checksum/restore failures |
-| Có chống double processing sau restore? | Idempotency, outbox, consumer recovery |
-| Có thử nâng cấp/rollback bằng backup? | Version compatibility và runbook go/no-go |
+| Are RPO/RTO defined per data class? | SLAs and source of truth / data criticality |
+| Exact Redis and module versions known? | `INFO server`, image digest, `MODULE LIST` if applicable |
+| Which `dir`/`dbfilename` does RDB use? | `CONFIG GET dir`/`dbfilename` or provider backup API |
+| Did `BGSAVE` finish? | `rdb_bgsave_in_progress=0`, `rdb_last_bgsave_status=ok` |
+| Exact snapshot data timestamp known? | `LASTSAVE`/`rdb_last_save_time` and pipeline metadata |
+| Single-file AOF or MP-AOF? | Redis version, `appenddirname`/`appendfilename`, manifest |
+| Does AOF backup hold all BASE/INCR/manifest? | File inventory matches manifest, checksums |
+| Avoided copying MP-AOF mid-rewrite? | Auto-rewrite policy, `INFO persistence`, controller locks |
+| Re-enabled rewrite after backup? | Config restore/`finally` and alerts |
+| Using `BACKUP` 8.10+? | `BACKUP STATUS/LIST/SEAL/CLEANUP`; valid version |
+| Correct `backupdirname` for Redis 8.10? | Startup-only dir, disk headroom, empty directory |
+| Valid `preload-file` for 8.10 restore? | Manifest/BASE/INCR at path on supported version |
+| `redis.conf` and runtime overrides captured? | Config inventory, deployment source of truth |
+| ACLs backed up properly? | `aclfile` and `ACL SAVE` where applicable, managed policy |
+| TLS/secrets/KMS usable in DR? | CA/cert refs, keystores, IAM/ACL, key recovery |
+| Modules and Java codecs recoverable? | Version/schema compatibility tests |
+| All Redis Cluster shards covered? | Backup set completeness, slot ranges, topology |
+| Any backup taken from lagging replica? | Role, replication offset, lag, and recovery point |
+| Backups encrypted and offsite? | Object storage, TLS upload, RBAC/KMS, checksums |
+| Sufficient retention/immutability? | Lifecycle, accidental delete/ransomware, legal rules |
+| Restore tested with realistic dataset? | Startup, key/TTL/Stream reads, app smoke tests |
+| Actual RPO/RTO measured? | Restore report and timestamps |
+| Monitoring backup age past threshold? | Last verified backup, age, checksum/restore failures |
+| Prevented double processing post-restore? | Idempotency, outbox, consumer recovery |
+| Tested upgrade/rollback with backup? | Version compatibility and go/no-go runbook |
 
-### 15.2. Những nhận định sai thường gặp
+### 15.2. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Có replica nghĩa là đã có backup.” | Replica có thể nhận cả lệnh xóa nhầm, cần bản độc lập. |
-| “BGSAVE trả OK nghĩa là RDB mới đã xong.” | BGSAVE chạy nền; cần kiểm tra trạng thái và file. |
-| “RDB copy vào cùng disk đủ để DR.” | Mất volume/zone có thể mất cả Redis lẫn bản copy. |
-| “LASTSAVE không đổi là backup chắc chắn lỗi.” | LASTSAVE theo giây; kết hợp INFO và xác minh artifact. |
-| “Redis 7 AOF chỉ có một file.” | Redis 7+ thường dùng MP-AOF gồm BASE/INCR/manifest. |
-| “Chỉ cần file .base.rdb để restore AOF.” | Thường cần đầy đủ các INCR được manifest tham chiếu. |
-| “Copy AOF trong rewrite lúc nào cũng an toàn.” | Có thể tạo bộ không nhất quán; phải điều phối rewrite. |
-| “appendfsync everysec nghĩa là backup offsite mỗi giây.” | Fsync local và lịch backup/offsite là hai khái niệm khác. |
-| “BGREWRITEAOF là backup version giữ lịch sử.” | Rewrite tối ưu log và có thể loại lịch sử thao tác cũ. |
-| “RDB và AOF cùng bật thì dump.rdb luôn được load.” | Redis có thể ưu tiên AOF khi khởi động với appendonly yes. |
-| “BACKUP START dùng được từ Redis 7.” | Nhóm BACKUP được giới thiệu ở Redis Open Source 8.10. |
-| “BACKUP SEAL tự upload offsite.” | Vẫn phải copy file, mã hóa, kiểm tra và lưu trữ. |
-| “BACKUP 8.10 tạo snapshot atomic toàn Cluster.” | BACKUP làm việc theo từng node; cần điều phối liên shard. |
-| “CONFIG REWRITE lưu luôn external aclfile.” | Cần ACL SAVE theo policy nếu dùng aclfile. |
-| “Chỉ cần dữ liệu, không cần cấu hình.” | Thiếu ACL/TLS/module/dir có thể không khởi động hoặc không truy cập được. |
-| “Copy nodes.conf cũ cho mọi node giúp dựng Cluster.” | Có thể tạo trùng ID/slot metadata sai; cần topology restore plan. |
-| “Checksum thành công là restore chắc chắn chạy.” | Vẫn cần thử Redis load, ứng dụng, TTL và modules. |
-| “Restore Redis về quá khứ đồng bộ cả SQL.” | Phải dùng đối soát/event replay hoặc transaction source of truth. |
-| “Một lệnh BGSAVE từ seed Cluster lưu toàn bộ Cluster.” | Nó chỉ tạo snapshot dữ liệu của node nhận lệnh. |
-| “DBSIZE khớp nghĩa là toàn bộ dữ liệu đúng.” | Cần kiểm tra giá trị, TTL, Stream/PEL và dữ liệu nghiệp vụ. |
+| "Having a replica means having a backup." | Replicas also receive accidental deletes; independent copies are needed. |
+| "BGSAVE returning OK means new RDB is ready." | `BGSAVE` runs asynchronously; check status and file. |
+| "Copying RDB to the same disk suffices for DR." | Volume/zone loss destroys both Redis and copy. |
+| "Unchanged LASTSAVE means backup failed." | `LASTSAVE` has 1-second resolution; combine `INFO` and artifact checks. |
+| "Redis 7 AOF is a single file." | Redis 7+ typically uses MP-AOF with BASE/INCR/manifest. |
+| "Only .base.rdb is needed to restore AOF." | Usually requires all INCR files referenced by the manifest. |
+| "Copying AOF mid-rewrite is always safe." | Produces inconsistent sets; coordinate rewrites. |
+| "appendfsync everysec means offsite backup every second." | Local fsync and offsite backup cadence are different concepts. |
+| "BGREWRITEAOF creates a historical backup version." | Rewrite compacts logs and can discard older operation history. |
+| "With RDB and AOF both on, dump.rdb always loads." | Redis prioritizes AOF on startup when `appendonly yes`. |
+| "BACKUP START works since Redis 7." | The `BACKUP` family was introduced in Redis Open Source 8.10. |
+| "BACKUP SEAL auto-uploads offsite." | You must still copy, encrypt, verify, and archive files. |
+| "Redis 8.10 BACKUP snapshots the whole Cluster atomically." | `BACKUP` operates per node; cross-shard coordination is needed. |
+| "CONFIG REWRITE saves external aclfile too." | Call `ACL SAVE` per policy when using an `aclfile`. |
+| "Only data matters, not configuration." | Missing ACL/TLS/modules/dirs can block startup or access. |
+| "Copying old nodes.conf to every node rebuilds Cluster." | Creates duplicate IDs / wrong slot metadata; needs a topology restore plan. |
+| "Passing checksum guarantees restore works." | Still must test Redis loading, app, TTLs, and modules. |
+| "Restoring Redis to the past syncs SQL too." | Use reconciliation, event replay, or a transactional source of truth. |
+| "One BGSAVE on a Cluster seed backs up the Cluster." | It snapshots only the node receiving the command. |
+| "Matching DBSIZE means all data is right." | Must check values, TTLs, Streams/PEL, and business records. |
 
-### 15.3. Câu hỏi tự kiểm tra
+### 15.3. Self-Check Questions
 
-1. RPO và RTO khác nhau như thế nào? Một backup mỗi giờ có luôn đạt RPO 5 phút không?
-2. Vì sao replication không thay thế backup cho sự cố FLUSHDB?
-3. BGSAVE và SAVE khác nhau ở cách ảnh hưởng Redis serving?
-4. Redis làm gì để file dump.rdb hoàn tất có thể copy khi server vẫn chạy?
-5. Ba trường INFO persistence quan trọng để xác nhận BGSAVE thành công?
-6. Vì sao chỉ kiểm tra LASTSAVE không đủ trong mọi trường hợp?
-7. Từ Redis 7.0, AOF được tổ chức bằng những thành phần nào?
-8. Manifest của MP-AOF có ý nghĩa gì?
-9. Copy một phần AOF trong khi BGREWRITEAOF đang chạy có rủi ro gì?
-10. Sau khi tắt auto AOF rewrite để backup, cần làm gì?
-11. BACKUP START/SEAL/CLEANUP được giới thiệu từ phiên bản Redis Open Source nào?
-12. BACKUP LIST trả đường dẫn file trên máy Redis hay trên máy chạy redis-cli?
-13. BACKUP SEAL có tự đưa file lên object storage không?
-14. preLoad-file/preload-file dùng cho việc gì trong Redis 8.10?
-15. Vì sao CONFIG REWRITE không đủ để sao lưu ACL khi Redis dùng aclfile ngoài?
-16. File nodes.conf Redis Cluster có thể copy nguyên sang mọi node mới không?
-17. Khôi phục RDB khi Redis có AOF cũ trong data dir có thể bị gì?
-18. TTL của key được phục hồi sau hai ngày có được reset về giá trị ban đầu không?
-19. Vì sao restore Stream có thể khiến consumer xử lý lại event?
-20. Nếu có ba Redis Cluster primary, BGSAVE trên một primary có đủ toàn bộ key không?
-21. Một backup được mã hóa nhưng mất KMS key có hữu ích khi DR không?
-22. Vì sao cần test Java serializer/schema cùng Redis restore?
-23. Khi Redis báo MISCONF sau lỗi snapshot, giải quyết root cause thế nào?
-24. Tại sao rollback binary không đồng nghĩa rollback an toàn dataset?
-25. Những chỉ số nào chứng minh backup có thể sử dụng, ngoài status upload thành công?
+1. How do RPO and RTO differ? Does an hourly backup always meet a 5-minute RPO?
+2. Why does replication not replace backups for a `FLUSHDB` incident?
+3. How do `BGSAVE` and `SAVE` differ in their impact on Redis serving traffic?
+4. What does Redis do so a completed `dump.rdb` can be copied while the server runs?
+5. Which three `INFO persistence` fields are critical to confirm `BGSAVE` succeeded?
+6. Why is checking `LASTSAVE` alone insufficient in every case?
+7. Since Redis 7.0, what components organize AOF?
+8. What is the role of the MP-AOF manifest?
+9. What is the risk of copying an AOF file while `BGREWRITEAOF` is running?
+10. After disabling auto AOF rewrites for a backup, what must you do?
+11. Which Redis Open Source version introduced `BACKUP START/SEAL/CLEANUP`?
+12. Does `BACKUP LIST` return paths on the Redis server or the `redis-cli` machine?
+13. Does `BACKUP SEAL` automatically upload files to object storage?
+14. What is `preload-file` used for in Redis 8.10?
+15. Why is `CONFIG REWRITE` insufficient to back up ACLs when using an external `aclfile`?
+16. Can Redis Cluster's `nodes.conf` be copied verbatim onto every fresh node?
+17. What can happen when restoring RDB while an old AOF sits in the data dir?
+18. Does a key's TTL reset to its initial duration when restored two days later?
+19. Why can restoring a Stream cause consumers to reprocess events?
+20. With three Redis Cluster primaries, does `BGSAVE` on one primary capture all keys?
+21. Is an encrypted backup whose KMS key was lost useful in DR?
+22. Why must Java serializers/schemas be tested alongside Redis restores?
+23. When Redis reports `MISCONF` after a snapshot error, how should you address the root cause?
+24. Why does rolling back a binary not guarantee a safe dataset rollback?
+25. Which signals prove a backup is usable beyond "upload succeeded"?
 
-### 15.4. Gợi ý trả lời ngắn
+### 15.4. Short Answer Hints
 
-1. **RPO:** lượng dữ liệu có thể mất; **RTO:** thời gian phục hồi. Backup mỗi giờ thường không bảo đảm RPO 5 phút.
-2. Lệnh xóa nhầm được replicate; backup độc lập có thể giữ trạng thái trước lỗi.
-3. SAVE đồng bộ có thể chặn server; BGSAVE tạo child background.
-4. Redis ghi file tạm rồi atomic rename thành tên RDB ổn định.
-5. **rdb_bgsave_in_progress**, **rdb_last_bgsave_status**, **rdb_last_save_time**.
-6. LASTSAVE có độ phân giải giây và chỉ ghi nhận lần save thành công cuối.
-7. **BASE, INCR (có thể nhiều), manifest**.
-8. Xác định tập file và thứ tự cần để tái dựng dataset.
-9. Có thể copy lẫn generation file khiến manifest thiếu dữ liệu.
-10. Khôi phục **auto-aof-rewrite-percentage** cũ, kiểm tra trạng thái và giám sát.
+1. **RPO:** acceptable data loss; **RTO:** recovery duration. Hourly backups generally cannot guarantee a 5-minute RPO.
+2. Accidental deletes replicate; independent backups preserve pre-error state.
+3. Synchronous `SAVE` blocks the server; `BGSAVE` forks a background child.
+4. Redis writes a temp file and atomically renames it to the stable RDB name.
+5. **`rdb_bgsave_in_progress`, `rdb_last_bgsave_status`, `rdb_last_save_time`**.
+6. `LASTSAVE` has 1-second resolution and tracks only the last successful save.
+7. **BASE, INCR (potentially multiple), manifest**.
+8. Identifies the exact file set and order required to rebuild the dataset.
+9. Can mix file generations, leaving the manifest missing referenced data.
+10. Restore the prior **`auto-aof-rewrite-percentage`**, verify status, and monitor.
 11. **Redis Open Source 8.10.0**.
-12. Đường dẫn **ở server Redis**.
-13. Không; data plane phải copy/upload và kiểm tra.
-14. Load một RDB hoặc bộ MP-AOF được chỉ định khi server khởi động.
-15. Redis quản lý file ACL riêng; cần ACL SAVE khi phù hợp.
-16. Không; phải xử lý node identity/slot ownership đúng topology.
-17. Với appendonly yes, Redis có thể load AOF thay vì RDB mong muốn.
-18. Không; expiration chịu ảnh hưởng của thời gian tuyệt đối, key có thể đã hết hạn.
-19. Redis PEL/XACK quay về mốc snapshot, worker ngoài Redis có thể đã xử lý rồi.
-20. Không; chỉ backup shard mà node đó giữ.
-21. Không thể giải mã thì không thể restore; phải bảo đảm đường recovery KMS.
-22. File Redis hợp lệ vẫn có thể chứa bytes Java không deserialize được.
-23. Xem disk/permission/fork/CoW/log, sửa persistence thật trước.
-24. Persistence format có thể không backward-compatible và các ghi mới có thể mất.
-25. Checksum, complete files, offsite/secret access, startup, key/value/TTL tests, RPO/RTO đo thực tế.
+12. Paths **on the Redis server**.
+13. No; the data plane must copy/upload and verify.
+14. Loads a specified RDB or MP-AOF set on server startup.
+15. Redis manages ACL files separately; call `ACL SAVE` when applicable.
+16. No; node identities and slot ownership must align with topology.
+17. With `appendonly yes`, Redis may load the AOF instead of the intended RDB.
+18. No; expiration tracks absolute time, so keys may already be expired.
+19. Redis PEL/XACK state reverts to snapshot time while external workers may already have processed items.
+20. No; it backs up only the shard held by that node.
+21. Without decryption, restore is impossible; ensure KMS key recovery paths.
+22. A valid Redis file can hold bytes Java can no longer deserialize.
+23. Check disk/permissions/fork/CoW/logs and fix real persistence first.
+24. Persistence formats may lack backward compatibility and newer writes may be lost.
+25. Checksums, complete files, offsite/secret access, startup, key/value/TTL checks, and measured RPO/RTO.
 
-### 15.5. Bài tập thiết kế: bảo vệ dữ liệu Redis checkout
+### 15.5. Design Exercise: Protecting Checkout Redis Data
 
-Một hệ thống có:
+A system has:
 
 ~~~text
-Java + Lettuce, PostgreSQL và Redis Cluster
-Redis Cluster: 3 primary + 3 replica, AOF everysec
-Redis Streams dùng cho sự kiện xác nhận đơn hàng
-PostgreSQL là nguồn giao dịch chính
-RPO mong muốn cho Redis: 5 phút
-RTO mục tiêu: 30 phút
-Một số key cache có thể rebuild, một số request marker cần đối soát
-Redis version: 7.4, dự kiến nâng lên 8.10+
+Java + Lettuce, PostgreSQL, and Redis Cluster
+Redis Cluster: 3 primaries + 3 replicas, AOF everysec
+Redis Streams used for order confirmation events
+PostgreSQL is the primary transactional source
+Desired Redis RPO: 5 minutes
+Target RTO: 30 minutes
+Some cache keys are rebuildable; some request markers require reconciliation
+Redis version: 7.4, planned upgrade to 8.10+
 ~~~
 
-Hãy thiết kế:
+Design:
 
-1. Lịch BGSAVE/RDB, backup MP-AOF hoặc BACKUP 8.10 khi đã nâng cấp; lý do chọn.
-2. Điều phối backup đủ từng shard, xử lý replica lag và trạng thái reshard.
-3. Sao lưu config, ACL, TLS, Sentinel/Cluster metadata và module/Java schema.
-4. Chính sách encryption/KMS, offsite, retention, immutability và quyền xóa.
-5. Các bước chọn recovery point trước lỗi xóa nhầm.
-6. Runbook tải, verify, restore Redis cô lập và kiểm tra TTL/Streams/PEL.
-7. Cách đồng bộ lại marker Redis với SQL/outbox sau restore.
-8. Thử nghiệm upgrade/rollback khi persistence format của version đích khác.
-9. Dashboard/alerts cho tuổi backup, aof rewrite, disk, checksum, restore duration.
-10. Các điều kiện go/no-go trước khi mở traffic Java sau DR.
+1. A schedule for `BGSAVE`/RDB, MP-AOF backups, or `BACKUP` 8.10 once upgraded, with rationale.
+2. Coordination across all shards, handling replica lag and resharding states.
+3. Backups for configs, ACLs, TLS, Sentinel/Cluster metadata, and module/Java schemas.
+4. Encryption/KMS, offsite, retention, immutability, and deletion permissions policies.
+5. Steps to select a recovery point prior to an accidental delete.
+6. Runbook to download, verify, restore into isolated Redis, and validate TTLs/Streams/PEL.
+7. How to resync Redis markers with SQL/outbox post-restore.
+8. Testing upgrade/rollback when the target version's persistence format differs.
+9. Dashboards/alerts for backup age, AOF rewrite, disk, checksums, and restore duration.
+10. Go/no-go criteria before reopening Java traffic post-DR.
 
-**Tiêu chí đạt:** phải có một bản backup hoàn chỉnh từ mọi shard, có thể tải/giải mã và restore; RPO/RTO được đo, idempotency sau khôi phục được kiểm chứng; không đưa dữ liệu production vào lab thiếu kiểm soát.
+**Acceptance criteria:** a complete backup exists across every shard, can be downloaded/decrypted/restored, RPO/RTO are measured, post-restore idempotency is verified, and no production data leaks into uncontrolled labs.
 
-### 15.6. Tài liệu chính thức để đối chiếu
+### 15.6. Official References
 
-- [Redis persistence — RDB, AOF, MP-AOF, backup và DR](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
-- [BGSAVE — chạy snapshot nền và SCHEDULE](https://redis.io/docs/latest/commands/bgsave/)
-- [LASTSAVE — thời điểm lưu thành công cuối](https://redis.io/docs/latest/commands/lastsave/)
+- [Redis persistence — RDB, AOF, MP-AOF, backup, and DR](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [BGSAVE — background snapshots and SCHEDULE](https://redis.io/docs/latest/commands/bgsave/)
+- [LASTSAVE — timestamp of last successful save](https://redis.io/docs/latest/commands/lastsave/)
 - [INFO — persistence/replication/memory metrics](https://redis.io/docs/latest/commands/info/)
-- [CONFIG REWRITE — ghi runtime config vào redis.conf](https://redis.io/docs/latest/commands/config-rewrite/)
-- [ACL SAVE — lưu ACL khi dùng external aclfile](https://redis.io/docs/latest/commands/acl-save/)
-- [BACKUP START — Redis Open Source từ 8.10](https://redis.io/docs/latest/commands/backup-start/)
-- [BACKUP SEAL — đóng băng BASE, INCR và manifest](https://redis.io/docs/latest/commands/backup-seal/)
-- [BACKUP LIST — xem toàn bộ file được pin](https://redis.io/docs/latest/commands/backup-list/)
-- [Redis Cluster — hash slot, node topology và failover](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/)
+- [CONFIG REWRITE — persist runtime config to redis.conf](https://redis.io/docs/latest/commands/config-rewrite/)
+- [ACL SAVE — save ACLs when using an external aclfile](https://redis.io/docs/latest/commands/acl-save/)
+- [BACKUP START — Redis Open Source from 8.10](https://redis.io/docs/latest/commands/backup-start/)
+- [BACKUP SEAL — freeze BASE, INCR, and manifest](https://redis.io/docs/latest/commands/backup-seal/)
+- [BACKUP LIST — inspect all pinned files](https://redis.io/docs/latest/commands/backup-list/)
+- [Redis Cluster — hash slots, node topology, and failover](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/)
 
-**Kết luận:** Backup Redis là quy trình **tạo artifact nhất quán, lưu ngoài failure domain, bảo vệ bằng checksum/mã hóa và chứng minh khả năng restore**, chứ không chỉ bật appendonly hoặc có replica. **RDB** phù hợp cho snapshot point-in-time; **Redis 7+ MP-AOF** cần đầy đủ BASE/INCR/manifest và kiểm soát rewrite khi copy; **Redis 8.10+ BACKUP** cung cấp quy trình START/SEAL để tạo bộ file online theo từng node. Khi khôi phục cần cả **redis.conf, ACL, TLS, modules, topology, deployment config và secrets** theo quyền phù hợp. Với Redis Cluster và ứng dụng Java/SQL, phải đối soát dữ liệu xuyên shard, kiểm tra Streams/idempotency, đo RPO/RTO thực tế và diễn tập trước khi tuyên bố một hệ thống có khả năng phục hồi.
+**Conclusion:** Redis backup is the process of **creating consistent artifacts, storing them outside the failure domain, protecting them with checksums and encryption, and proving restorability**—not merely enabling `appendonly` or having replicas. **RDB** fits point-in-time snapshots; **Redis 7+ MP-AOF** requires complete BASE/INCR/manifest sets and rewrite control during copying; **Redis 8.10+ BACKUP** provides an online `START`/`SEAL` workflow per node. Recovery also requires **`redis.conf`, ACLs, TLS, modules, topology, deployment configs, and secrets** under proper permissions. Across Redis Cluster and Java/SQL apps, reconcile data across shards, verify Streams/idempotency, measure actual RPO/RTO, and drill before claiming a system is recoverable.

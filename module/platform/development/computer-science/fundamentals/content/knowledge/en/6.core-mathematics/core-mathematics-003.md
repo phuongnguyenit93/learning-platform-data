@@ -1,53 +1,53 @@
-# Quan hệ, tính tương đương và quan hệ thứ tự
+# Relations, Equivalence, and Order Relations
 
-Trong một hệ thống học tập, ta có thể hỏi “hai sinh viên có cùng lớp không?”, “môn A có phải học trước môn B không?” hoặc “quyền của vai trò X có nằm trong quyền của vai trò Y không?”. Đây đều là câu hỏi về **mối liên hệ giữa các đối tượng**. Một số mối liên hệ cho phép gom đối tượng thành nhóm tương đương; một số khác cho phép xếp trước–sau nhưng có thể để lại những cặp **không so sánh được**.
+In a learning system, we might ask "Are two students in the same class?", "Must course A be taken before course B?", or "Are the permissions of role X contained within the permissions of role Y?". These are all questions about **relationships between objects**. Some relationships group objects into equivalent clusters; others establish a before–after ordering while possibly leaving some pairs **incomparable**.
 
-Lý thuyết **quan hệ (relations)** là một phần của toán học rời rạc, cung cấp ngôn ngữ chính xác để mô tả các tình huống này. Nó nối trực tiếp **logic** với **tập hợp**, **đồ thị**, **thuật toán**, **cấu trúc dữ liệu** và các hệ thống thật như cơ sở dữ liệu, bộ lập lịch và mạng máy tính.
+The theory of **relations** is a branch of discrete mathematics that provides a precise language for describing these situations. It connects **logic** directly to **sets**, **graphs**, **algorithms**, **data structures**, and real systems such as databases, schedulers, and computer networks.
 
-Sau bài học, người đọc có thể nhận diện tính chất của quan hệ; chứng minh một quan hệ là tương đương hoặc thứ tự; tính lớp tương đương và phân hoạch; phân biệt thứ tự bộ phận với thứ tự toàn phần; diễn giải biểu đồ Hasse và lựa chọn cấu trúc dữ liệu/thuật toán khi triển khai.
+After this lesson, the reader will be able to identify properties of relations; prove whether a relation is an equivalence or an order; compute equivalence classes and partitions; distinguish partial orders from total orders; interpret Hasse diagrams; and choose appropriate data structures and algorithms for implementation.
 
-## 1. Quan hệ là gì?
+## 1. What Is a Relation?
 
-### 1.1. Tích Descartes và quan hệ hai ngôi
+### 1.1. Cartesian Products and Binary Relations
 
-Cho hai tập hợp \(A\) và \(B\). **Tích Descartes** là tập các cặp có thứ tự:
+Given two sets \(A\) and \(B\), the **Cartesian product** is the set of ordered pairs:
 
 \[
 A\times B=\{(a,b)\mid a\in A,\ b\in B\}.
 \]
 
-Một **quan hệ hai ngôi** từ \(A\) đến \(B\) là một tập con \(R\subseteq A\times B\). Ký hiệu \(aRb\) có nghĩa \((a,b)\in R\). Nếu \(A=B\), ta nói đó là một quan hệ **trên** \(A\).
+A **binary relation** from \(A\) to \(B\) is a subset \(R\subseteq A\times B\). The notation \(aRb\) means \((a,b)\in R\). When \(A=B\), we call it a relation **on** \(A\).
 
-Ví dụ:
+Example:
 
 \[
 A=\{1,2,3\},\quad B=\{x,y\},
 \quad R=\{(1,x),(2,x),(3,y)\}.
 \]
 
-Ở đây, \(1Rx\) đúng, còn \(1Ry\) sai. **Thứ tự phần tử trong cặp có ý nghĩa**: từ \((1,x)\in R\) không được suy ra \((x,1)\in R\). Với quan hệ trên cùng một tập, việc \((a,b)\) và \((b,a)\) có cùng thuộc quan hệ hay không sẽ quyết định tính đối xứng.
+Here \(1Rx\) is true, while \(1Ry\) is false. **The order of elements in a pair matters**: from \((1,x)\in R\) we cannot deduce \((x,1)\in R\). For a relation on a single set, whether \((a,b)\) and \((b,a)\) both belong to the relation determines symmetry.
 
-Các quan hệ có thể mô tả nhiều điều:
+Relations can model many things:
 
-- **Cùng nhóm:** hai tài khoản cùng thuộc một đơn vị.
-- **Lớn hơn hoặc bằng:** \(a\geq b\) giữa hai số.
-- **Chia hết:** \(a\mid b\) khi tồn tại số nguyên \(k\) sao cho \(b=ak\).
-- **Phụ thuộc:** tác vụ A phải hoàn thành trước tác vụ B.
-- **Có liên kết:** trang web A có đường dẫn tới trang B.
+- **Same group:** two accounts belong to the same organizational unit.
+- **Greater than or equal:** \(a\geq b\) between two numbers.
+- **Divisibility:** \(a\mid b\) when there exists an integer \(k\) such that \(b=ak\).
+- **Dependency:** task A must finish before task B.
+- **Linkage:** web page A has a link to page B.
 
-Quan hệ **không nhất thiết là hàm**. Một hàm \(f:A\to B\) phải gán cho mỗi \(a\in A\) đúng một \(b\in B\). Trong quan hệ tổng quát, một \(a\) có thể liên hệ với không, một hoặc nhiều phần tử \(b\). Ví dụ “sinh viên đăng ký môn học” thường là quan hệ nhiều–nhiều.
+A relation **need not be a function**. A function \(f:A\to B\) must assign to each \(a\in A\) exactly one \(b\in B\). In a general relation, an element \(a\) may be related to zero, one, or many elements \(b\). For example, "student enrolled in course" is typically a many-to-many relation.
 
-### 1.2. Ba cách biểu diễn quan hệ hữu hạn
+### 1.2. Three Ways to Represent a Finite Relation
 
-Giả sử \(A=\{1,2,3\}\) và
+Suppose \(A=\{1,2,3\}\) and
 
 \[
 R=\{(1,1),(1,2),(2,2),(3,3)\}.
 \]
 
-**Cách 1 – Liệt kê cặp:** biểu diễn trực tiếp như tập \(R\) ở trên. Cách này dễ kiểm tra các cặp riêng lẻ, nhưng với dữ liệu lớn sẽ khó đọc.
+**Method 1 – Listing pairs:** represent directly as the set \(R\) above. This makes individual pairs easy to check, though it becomes hard to read for large datasets.
 
-**Cách 2 – Ma trận quan hệ:** theo thứ tự hàng/cột \(1,2,3\), ô \((i,j)\) bằng 1 khi \(iRj\), ngược lại bằng 0:
+**Method 2 – Relation matrix:** using row/column order \(1,2,3\), entry \((i,j)\) is 1 if \(iRj\), and 0 otherwise:
 
 \[
 M_R=
@@ -58,105 +58,105 @@ M_R=
 \end{pmatrix}.
 \]
 
-**Cách 3 – Đồ thị có hướng:** mỗi phần tử là một đỉnh; mỗi cặp \((a,b)\) là cung \(a\to b\). Quan hệ trên có ba khuyên tại \(1,2,3\) và một cung \(1\to2\). Đồ thị giúp quan sát đường đi, chu trình và các mối phụ thuộc.
+**Method 3 – Directed graph:** each element is a vertex; each pair \((a,b)\) is a directed edge \(a\to b\). The relation above has three self-loops at \(1,2,3\) and one edge \(1\to2\). Graphs help visualize paths, cycles, and dependencies.
 
 ~~~text
-Đỉnh:         1         2         3
-Cung:         1 -> 1    2 -> 2    3 -> 3
+Vertices:     1         2         3
+Edges:        1 -> 1    2 -> 2    3 -> 3
               1 ------> 2
 ~~~
 
-Nếu có \(n\) phần tử, ma trận dùng \(n^2\) ô ngay cả khi số cặp rất ít. Danh sách các cặp hoặc danh sách kề thường chỉ cần dung lượng bậc \(O(n+m)\) để mô tả đồ thị, với \(m\) là số cặp/cung, tùy cách triển khai. Vì vậy cách biểu diễn ảnh hưởng trực tiếp tới chi phí bộ nhớ và thao tác trên quan hệ.
+With \(n\) elements, a matrix uses \(n^2\) cells even when there are very few pairs. A list of pairs or an adjacency list typically requires \(O(n+m)\) space to describe the graph, where \(m\) is the number of pairs/edges, depending on implementation. Thus representation directly affects memory cost and operations on the relation.
 
-## 2. Các tính chất cơ bản của quan hệ
+## 2. Basic Properties of Relations
 
-Cho \(R\subseteq A\times A\). Các tính chất sau được định nghĩa bằng **lượng từ logic**, nên phải kiểm tra với *mọi* phần tử liên quan trong \(A\), không chỉ vài ví dụ thuận lợi.
+Let \(R\subseteq A\times A\). The following properties are defined using **logical quantifiers**, so they must be checked for *all* relevant elements in \(A\), not just a few convenient examples.
 
-| Tính chất | Định nghĩa | Cách nhận biết trên đồ thị |
+| Property | Definition | How to recognize on a graph |
 | --- | --- | --- |
-| **Phản xạ (reflexive)** | \(\forall a\in A,\ aRa\) | Mỗi đỉnh có khuyên |
-| **Phi phản xạ (irreflexive)** | \(\forall a\in A,\ \neg(aRa)\) | Không đỉnh nào có khuyên |
-| **Đối xứng (symmetric)** | \(aRb\Rightarrow bRa\) | Mỗi cung \(a\to b\) có cung ngược |
-| **Phản đối xứng (antisymmetric)** | \(aRb\land bRa\Rightarrow a=b\) | Không có cặp cung hai chiều giữa hai đỉnh *khác nhau* |
-| **Bất đối xứng (asymmetric)** | \(aRb\Rightarrow\neg(bRa)\) | Không có khuyên hoặc cặp cung ngược |
-| **Bắc cầu (transitive)** | \(aRb\land bRc\Rightarrow aRc\) | Đường đi hai cung bắt buộc có cung nối trực tiếp |
+| **Reflexive** | \(\forall a\in A,\ aRa\) | Every vertex has a self-loop |
+| **Irreflexive** | \(\forall a\in A,\ \neg(aRa)\) | No vertex has a self-loop |
+| **Symmetric** | \(aRb\Rightarrow bRa\) | Every edge \(a\to b\) has a reverse edge |
+| **Antisymmetric** | \(aRb\land bRa\Rightarrow a=b\) | No pair of bidirectional edges between *distinct* vertices |
+| **Asymmetric** | \(aRb\Rightarrow\neg(bRa)\) | No self-loops and no reverse edge pairs |
+| **Transitive** | \(aRb\land bRc\Rightarrow aRc\) | Any two-edge path must have a direct shortcut edge |
 
-### 2.1. Phản xạ khác phi phản xạ
+### 2.1. Reflexive vs. Irreflexive
 
-Quan hệ \(\leq\) trên các số nguyên là phản xạ vì \(a\leq a\) luôn đúng. Quan hệ \(<\) là phi phản xạ vì không số nào nhỏ hơn chính nó.
+The relation \(\leq\) on integers is reflexive because \(a\leq a\) always holds. The relation \(<\) is irreflexive because no number is strictly less than itself.
 
-Một quan hệ có thể **không phản xạ mà cũng không phi phản xạ**. Ví dụ trên \(A=\{1,2\}\), quan hệ \(R=\{(1,1)\}\) có khuyên tại 1 nhưng thiếu khuyên tại 2: nó không thỏa điều kiện “tất cả có khuyên”, cũng không thỏa điều kiện “không có khuyên”.
+A relation can be **neither reflexive nor irreflexive**. For example, on \(A=\{1,2\}\), the relation \(R=\{(1,1)\}\) has a self-loop at 1 but lacks one at 2: it satisfies neither "all have self-loops" nor "none have self-loops".
 
-### 2.2. Đối xứng không phải phản đối xứng
+### 2.2. Symmetric Is Not the Negation of Antisymmetric
 
-Quan hệ “có cùng ngày sinh” là đối xứng: nếu A cùng ngày sinh với B, B cũng cùng ngày sinh với A.
+The relation "has the same birthday as" is symmetric: if A has the same birthday as B, B has the same birthday as A.
 
-Quan hệ \(\leq\) là phản đối xứng: nếu \(a\leq b\) và \(b\leq a\) thì \(a=b\). **Phản đối xứng không nói rằng khi \(aRb\) thì không thể có \(bRa\)**; nó chỉ cấm trường hợp cả hai đúng với hai phần tử khác nhau.
+The relation \(\leq\) is antisymmetric: if \(a\leq b\) and \(b\leq a\), then \(a=b\). **Antisymmetry does not say that when \(aRb\) holds, \(bRa\) cannot hold**; it only forbids both from holding for two *distinct* elements.
 
-Quan hệ bằng nhau \(=\) vừa **đối xứng**, vừa **phản đối xứng**, vì nếu \(a=b\) thì cả hai chiều đúng và luôn có \(a=b\). Đây là ví dụ bác bỏ suy luận sai rằng hai tính chất là phủ định của nhau.
+The equality relation \(=\) is both **symmetric** and **antisymmetric**, because if \(a=b\) then both directions hold and we always have \(a=b\). This counterexample refutes the mistaken inference that the two properties are opposites.
 
-Quan hệ \(<\) có tính **bất đối xứng**: nếu \(a<b\) thì không thể \(b<a\). Mọi quan hệ bất đối xứng đều phi phản xạ và phản đối xứng; chiều ngược lại không luôn đúng.
+The relation \(<\) is **asymmetric**: if \(a<b\) then \(b<a\) cannot hold. Every asymmetric relation is both irreflexive and antisymmetric; the converse does not always hold.
 
-### 2.3. Bắc cầu: suy ra một liên hệ mới
+### 2.3. Transitivity: Inferring a New Link
 
-Quan hệ \(\leq\) bắc cầu vì \(a\leq b\) và \(b\leq c\) thì \(a\leq c\).
+The relation \(\leq\) is transitive because \(a\leq b\) and \(b\leq c\) imply \(a\leq c\).
 
-Xét \(A=\{1,2,3\}\), \(R=\{(1,2),(2,3)\}\). Từ \(1R2\) và \(2R3\) phải suy ra \(1R3\) nếu \(R\) bắc cầu. Nhưng cặp \((1,3)\) không có trong \(R\), nên **R không bắc cầu**. Chỉ cần một phản ví dụ là đủ chứng minh một tính chất dạng “với mọi” bị vi phạm.
+Consider \(A=\{1,2,3\}\) and \(R=\{(1,2),(2,3)\}\). From \(1R2\) and \(2R3\), transitivity would require \(1R3\). However, \((1,3)\notin R\), so **\(R\) is not transitive**. A single counterexample suffices to disprove a universally quantified ("for all") property.
 
-Lưu ý: nếu **không có** cặp \(aRb,bRc\) nào thỏa tiền đề, điều kiện kéo theo bắc cầu vẫn đúng (*đúng một cách hiển nhiên* do tiền đề sai). Không được tự kết luận “thiếu đường đi hai bước thì không bắc cầu”.
+Note: if **no** pairs \(aRb, bRc\) satisfy the premise, the transitivity implication still holds (*vacuously true* because the premise is false). Never conclude "no two-step path means not transitive".
 
-### 2.4. Bảng so sánh nhanh
+### 2.4. Quick Comparison Table
 
-Các ví dụ xét trên tập có ít nhất hai phần tử và dùng ý nghĩa thông thường.
+Examples are considered on sets with at least two elements under their usual meanings.
 
-| Quan hệ | Phản xạ | Đối xứng | Phản đối xứng | Bắc cầu |
+| Relation | Reflexive | Symmetric | Antisymmetric | Transitive |
 | --- | :---: | :---: | :---: | :---: |
-| Bằng nhau \(a=b\) | Có | Có | Có | Có |
-| Nhỏ hơn hoặc bằng \(a\leq b\) trên \(\mathbb Z\) | Có | Không | Có | Có |
-| Nhỏ hơn \(a<b\) trên \(\mathbb Z\) | Không | Không | Có | Có |
-| Cùng phần dư modulo 3 | Có | Có | Không | Có |
-| Khác nhau \(a\ne b\) | Không | Có | Không | Không (nói chung) |
-| Chia hết \(a\mid b\) trên các số nguyên dương | Có | Không | Có | Có |
+| Equality \(a=b\) | Yes | Yes | Yes | Yes |
+| Less than or equal \(a\leq b\) on \(\mathbb Z\) | Yes | No | Yes | Yes |
+| Less than \(a<b\) on \(\mathbb Z\) | No | No | Yes | Yes |
+| Same remainder modulo 3 | Yes | Yes | No | Yes |
+| Inequality \(a\ne b\) | No | Yes | No | No (in general) |
+| Divisibility \(a\mid b\) on positive integers | Yes | No | Yes | Yes |
 
-Tính chất có thể thay đổi nếu **đổi tập nền**: chẳng hạn trên một tập chỉ có một phần tử, nhiều phép kiểm tra khác với trên \(\mathbb Z\). Khi chứng minh, luôn viết rõ quan hệ xét trên tập nào.
+Properties can change if the **underlying set changes**: for instance, on a singleton set, many checks behave differently than on \(\mathbb Z\). When writing a proof, always state which set the relation is defined on.
 
-## 3. Quan hệ tương đương
+## 3. Equivalence Relations
 
-**Quan hệ tương đương (equivalence relation)** là quan hệ trên \(A\) đồng thời thỏa ba tính chất:
+An **equivalence relation** on \(A\) is a relation that simultaneously satisfies three properties:
 
 \[
-\boxed{\text{Phản xạ}+\text{Đối xứng}+\text{Bắc cầu}}.
+\boxed{\text{Reflexive}+\text{Symmetric}+\text{Transitive}}.
 \]
 
-Nó diễn đạt ý tưởng “hai đối tượng được xem là như nhau theo một tiêu chí đã định”, dù bản thân chúng không nhất thiết là cùng một đối tượng. Ví dụ hai sinh viên khác nhau có thể thuộc cùng một lớp; hai số khác nhau có thể có cùng phần dư khi chia cho 4.
+It captures the idea that "two objects are regarded as the same according to a chosen criterion", even though they need not be the exact same object. For example, two different students may belong to the same class; two different numbers may leave the same remainder when divided by 4.
 
-### 3.1. Ví dụ quan trọng: đồng dư modulo
+### 3.1. Important Example: Congruence Modulo \(m\)
 
-Trên \(\mathbb Z\), với số nguyên \(m\geq2\), định nghĩa:
+On \(\mathbb Z\), for an integer \(m\geq2\), define:
 
 \[
 a\sim b\iff m\mid(a-b).
 \]
 
-Ký hiệu quen thuộc là \(a\equiv b\pmod m\). Chứng minh:
+The familiar notation is \(a\equiv b\pmod m\). Proof:
 
-1. **Phản xạ:** \(a-a=0\), và \(m\mid0\), nên \(a\sim a\).
-2. **Đối xứng:** Nếu \(m\mid(a-b)\) thì \(m\mid-(a-b)=b-a\), nên \(b\sim a\).
-3. **Bắc cầu:** Nếu \(m\mid(a-b)\) và \(m\mid(b-c)\) thì \(m\mid[(a-b)+(b-c)]=a-c\), nên \(a\sim c\).
+1. **Reflexive:** \(a-a=0\), and \(m\mid0\), so \(a\sim a\).
+2. **Symmetric:** If \(m\mid(a-b)\), then \(m\mid-(a-b)=b-a\), so \(b\sim a\).
+3. **Transitive:** If \(m\mid(a-b)\) and \(m\mid(b-c)\), then \(m\mid[(a-b)+(b-c)]=a-c\), so \(a\sim c\).
 
-Vì có cả ba tính chất, đồng dư modulo \(m\) là quan hệ tương đương.
+Having all three properties, congruence modulo \(m\) is an equivalence relation.
 
-Lấy \(m=4\): \(2\sim6\), \(6\sim10\), và \(2\sim10\). Nhưng \(2\not\sim7\) vì hiệu \(2-7=-5\) không chia hết cho 4. Phần dư không âm theo 4 là một đặc trưng giúp phân nhóm số nguyên.
+Taking \(m=4\): \(2\sim6\), \(6\sim10\), and \(2\sim10\). However, \(2\not\sim7\) because \(2-7=-5\) is not divisible by 4. The non-negative remainder modulo 4 is an invariant that partitions the integers.
 
-### 3.2. Lớp tương đương
+### 3.2. Equivalence Classes
 
-**Lớp tương đương** của \(a\in A\) là:
+The **equivalence class** of \(a\in A\) is:
 
 \[
 [a]=\{x\in A\mid x\sim a\}.
 \]
 
-Với đồng dư modulo 4:
+For congruence modulo 4:
 
 \[
 \begin{aligned}
@@ -167,61 +167,61 @@ Với đồng dư modulo 4:
 \end{aligned}
 \]
 
-Hai phần tử tương đương luôn có **cùng lớp**. Nếu không tương đương, hai lớp **rời nhau**. Cụ thể:
+Two equivalent elements always have the **same class**. If not equivalent, their classes are **disjoint**. Specifically:
 
 \[
 [a]=[b]\iff a\sim b,\qquad
 [a]\cap[b]\ne\varnothing\Rightarrow[a]=[b].
 \]
 
-Vì mỗi phần tử tương đương với chính nó, mọi phần tử thuộc ít nhất một lớp. Do đó các lớp tương đương tạo thành **phân hoạch** của \(A\).
+Because every element is equivalent to itself, every element belongs to at least one class. Therefore, the equivalence classes form a **partition** of \(A\).
 
-### 3.3. Quan hệ tương đương và phân hoạch là hai cách nhìn của cùng cấu trúc
+### 3.3. Equivalence Relations and Partitions Are Two Views of the Same Structure
 
-Một **phân hoạch** \(P=\{A_1,A_2,\dots\}\) của tập \(A\) gồm các tập con khác rỗng, đôi một rời nhau và có hợp bằng \(A\).
+A **partition** \(P=\{A_1,A_2,\dots\}\) of a set \(A\) consists of nonempty subsets that are pairwise disjoint and whose union equals \(A\).
 
-Nếu đã có quan hệ tương đương, lấy tất cả **các lớp khác nhau** sẽ được một phân hoạch. Ngược lại, nếu có phân hoạch, định nghĩa \(a\sim b\) khi \(a,b\) cùng một khối \(A_i\); quan hệ mới tự động phản xạ, đối xứng và bắc cầu.
+Given an equivalence relation, taking all **distinct equivalence classes** yields a partition. Conversely, given a partition, defining \(a\sim b\) when \(a,b\) lie in the same block \(A_i\) yields a relation that is automatically reflexive, symmetric, and transitive.
 
 ~~~text
-Tập sinh viên A:
-  {An, Bình, Chi, Dũng, Hà, Lan}
+Set of students A:
+  {An, Binh, Chi, Dung, Ha, Lan}
 
-Phân hoạch theo lớp học:
-  Lớp X = {An, Chi, Hà}
-  Lớp Y = {Bình, Dũng, Lan}
+Partition by classroom:
+  Class X = {An, Chi, Ha}
+  Class Y = {Binh, Dung, Lan}
 
-An ~ Chi: đúng
-Bình ~ Lan: đúng
-An ~ Bình: sai
+An ~ Chi: true
+Binh ~ Lan: true
+An ~ Binh: false
 
-Các khối không giao nhau và phủ hết A.
+Blocks do not overlap and cover all of A.
 ~~~
 
-**Tập thương (quotient set)** \(A/{\sim}\) là tập các *lớp tương đương* khác nhau, chứ không phải tập các phần tử đại diện tự chọn. Ví dụ \(\mathbb Z/{\equiv_4}\) có bốn lớp \([0],[1],[2],[3]\).
+The **quotient set** \(A/{\sim}\) is the set of distinct *equivalence classes*, not a set of arbitrarily chosen representative elements. For example, \(\mathbb Z/{\equiv_4}\) has four classes: \([0],[1],[2],[3]\).
 
-### 3.4. Một quan hệ “gần giống” chưa chắc là tương đương
+### 3.4. A "Similar" Relation Is Not Necessarily an Equivalence
 
-Định nghĩa \(a\approx b\) khi \(|a-b|\leq1\) trên số thực. Quan hệ này phản xạ và đối xứng, nhưng **không bắc cầu**:
+Define \(a\approx b\) when \(|a-b|\leq1\) on real numbers. This relation is reflexive and symmetric, but **not transitive**:
 
 \[
-0\approx0{,}8,\qquad 0{,}8\approx1{,}6,\qquad
-0\not\approx1{,}6.
+0\approx0{.}8,\qquad 0{.}8\approx1{.}6,\qquad
+0\not\approx1{.}6.
 \]
 
-Vì vậy không thể tự dùng “khoảng cách đủ gần” làm quan hệ tương đương để phân nhóm mà không xác định thêm một quy tắc gom cụm. Tính bắc cầu là điều kiện khiến việc phân hoạch có ý nghĩa ổn định.
+Therefore, one cannot simply use "close enough distance" as an equivalence relation for grouping without defining an additional clustering rule. Transitivity is what makes partitioning stable and well-defined.
 
-Tương tự, “có quen biết nhau” có thể đối xứng nhưng không bắc cầu; “theo dõi tài khoản” thường không đối xứng. Việc một quan hệ có tên nghe như “giống nhau” chưa đủ để kết luận nó là tương đương.
+Similarly, "knowing each other" may be symmetric without being transitive; "following an account" is generally not symmetric. A relation sounding like "sameness" is not enough to conclude it is an equivalence.
 
-## 4. Nhóm các phần tử tương đương bằng cấu trúc dữ liệu
+## 4. Grouping Equivalent Elements with Data Structures
 
-Trong một bài toán hữu hạn, ta thường không muốn liệt kê toàn bộ \(n^2\) cặp tương đương. Nếu thông tin đầu vào cho biết “A tương đương B” và “B tương đương C”, tính bắc cầu cho phép kết luận A tương đương C. Cấu trúc dữ liệu **Disjoint Set Union (DSU, Union–Find)** quản lý hiệu quả các nhóm tương đương được tạo bởi các phép gộp.
+In a finite problem, we usually do not want to list all \(n^2\) equivalent pairs. If inputs state "A is equivalent to B" and "B is equivalent to C", transitivity lets us deduce A is equivalent to C. The **Disjoint Set Union (DSU, Union–Find)** data structure efficiently manages equivalence groups formed by merge operations.
 
-### 4.1. Hai thao tác chính
+### 4.1. Two Main Operations
 
-- **find(x):** Tìm đại diện của nhóm hiện chứa x.
-- **union(x,y):** Gộp hai nhóm có x và y nếu chúng khác nhau.
+- **find(x):** Find the representative of the group currently containing `x`.
+- **union(x,y):** Merge the two groups containing `x` and `y` if they are distinct.
 
-Một đại diện chỉ là cách định danh nhóm trong chương trình; **không có nghĩa đại diện là phần tử duy nhất có giá trị** hoặc phải nhỏ nhất theo một tiêu chí. Hai phần tử cùng nhóm khi **find(x) = find(y)**.
+A representative is merely a group identifier inside the program; **it does not mean the representative is the only meaningful element** or must be the smallest by some criterion. Two elements belong to the same group when **find(x) = find(y)**.
 
 ~~~python
 class DSU:
@@ -247,86 +247,86 @@ class DSU:
         return True
 
 
-dsu = DSU(5)          # Phần tử 0, 1, 2, 3, 4
+dsu = DSU(5)          # Elements 0, 1, 2, 3, 4
 dsu.union(0, 1)
 dsu.union(1, 2)
 dsu.union(3, 4)
 
 assert dsu.find(0) == dsu.find(2)
 assert dsu.find(0) != dsu.find(3)
-assert dsu.union(0, 2) is False  # Nhóm đã gộp.
+assert dsu.union(0, 2) is False  # Already merged.
 ~~~
 
-Hai kỹ thuật trong ví dụ là **nén đường đi** và **gộp theo kích thước**. Với dãy thao tác liên tiếp, chúng cho thời gian khấu hao gần như hằng số mỗi thao tác: tổng \(O((n+q)\alpha(n))\) khi có \(n\) phần tử và \(q\) thao tác, với \(\alpha\) là hàm Ackermann nghịch đảo tăng cực chậm.
+The two techniques shown are **path compression** and **union by size**. Over a sequence of operations, they yield nearly constant amortized time per operation: \(O((n+q)\alpha(n))\) total for \(n\) elements and \(q\) operations, where \(\alpha\) is the extremely slow-growing inverse Ackermann function.
 
-DSU thích hợp cho nhóm kết nối trong **đồ thị vô hướng**, xử lý các cạnh được thêm dần và một số thuật toán như Kruskal tìm cây khung nhỏ nhất. Tuy nhiên, DSU thông thường **không hỗ trợ tách nhóm hiệu quả khi xóa liên kết**. Nó cũng không đại diện trực tiếp cho quan hệ có hướng như “A đi tới được B”: chiều ngược lại có thể không tồn tại, nên quan hệ đó không nhất thiết đối xứng.
+DSU is well suited for connected groups in **undirected graphs**, incremental edge additions, and algorithms like Kruskal's for minimum spanning trees. However, standard DSU **does not efficiently support splitting groups when edges are deleted**. Nor does it directly represent directed relations like "A can reach B": the reverse direction may not exist, so that relation is not necessarily symmetric.
 
-### 4.2. Kết nối đồ thị vô hướng là quan hệ tương đương
+### 4.2. Undirected Graph Connectivity Is an Equivalence Relation
 
-Xét đồ thị vô hướng \(G=(V,E)\). Định nghĩa \(u\sim v\) nếu tồn tại **đường đi** từ \(u\) đến \(v\), cho phép đường đi độ dài 0 từ đỉnh đến chính nó.
+Consider an undirected graph \(G=(V,E)\). Define \(u\sim v\) if there exists a **path** from \(u\) to \(v\), allowing a length-0 path from a vertex to itself.
 
-- Phản xạ: luôn có đường đi độ dài 0 từ \(u\) tới \(u\).
-- Đối xứng: đảo ngược một đường đi vô hướng từ \(u\) tới \(v\) được đường đi từ \(v\) về \(u\).
-- Bắc cầu: nối đường đi \(u\to v\) với \(v\to w\) được đường đi \(u\to w\).
+- Reflexive: there is always a length-0 path from \(u\) to \(u\).
+- Symmetric: reversing an undirected path from \(u\) to \(v\) gives a path from \(v\) to \(u\).
+- Transitive: concatenating paths \(u\to v\) and \(v\to w\) gives a path \(u\to w\).
 
-Các lớp tương đương chính là **thành phần liên thông**. Với đồ thị có hướng, quan hệ “đi tới được theo cả hai chiều” mới là quan hệ tương đương tạo ra **thành phần liên thông mạnh**; điều kiện “chỉ đi tới được theo một chiều” không đối xứng.
+The equivalence classes are precisely the **connected components**. For directed graphs, "mutually reachable in both directions" is the equivalence relation producing **strongly connected components**; "reachable in one direction only" is not symmetric.
 
-## 5. Quan hệ thứ tự bộ phận và toàn phần
+## 5. Partial Order and Total Order Relations
 
-Một **quan hệ thứ tự bộ phận** (*partial order*) \(\preceq\) trên tập \(P\) có ba tính chất:
+A **partial order** \(\preceq\) on a set \(P\) has three properties:
 
 \[
-\boxed{\text{Phản xạ}+\text{Phản đối xứng}+\text{Bắc cầu}}.
+\boxed{\text{Reflexive}+\text{Antisymmetric}+\text{Transitive}}.
 \]
 
-Cặp \((P,\preceq)\) gọi là **tập được sắp thứ tự bộ phận (poset)**. Từ *bộ phận* không có nghĩa thiếu quy tắc, mà nghĩa là **có thể tồn tại các cặp khác nhau không so sánh được**.
+The pair \((P,\preceq)\) is called a **partially ordered set (poset)**. The word *partial* does not mean lacking rules; it means **distinct pairs may exist that are incomparable**.
 
-Hai phần tử \(a,b\) **so sánh được** nếu \(a\preceq b\) hoặc \(b\preceq a\). Nếu mọi cặp đều so sánh được thì quan hệ là **thứ tự toàn phần** (*total/linear order*).
+Two elements \(a,b\) are **comparable** if \(a\preceq b\) or \(b\preceq a\). If every pair is comparable, the relation is a **total order** (or **linear order**).
 
-### 5.1. Ví dụ thứ tự toàn phần
+### 5.1. Example of a Total Order
 
-Quan hệ \(\leq\) trên các số nguyên là một thứ tự toàn phần:
+The relation \(\leq\) on integers is a total order:
 
-- \(a\leq a\) (phản xạ).
-- \(a\leq b\) và \(b\leq a\) thì \(a=b\) (phản đối xứng).
-- \(a\leq b\) và \(b\leq c\) thì \(a\leq c\) (bắc cầu).
-- Với mọi \(a,b\), ít nhất một trong hai điều \(a\leq b\) hoặc \(b\leq a\) đúng (toàn phần).
+- \(a\leq a\) (reflexive).
+- \(a\leq b\) and \(b\leq a\) imply \(a=b\) (antisymmetric).
+- \(a\leq b\) and \(b\leq c\) imply \(a\leq c\) (transitive).
+- For any \(a,b\), at least one of \(a\leq b\) or \(b\leq a\) holds (total).
 
-Điều này giúp sắp các số trên một đường thẳng theo thứ tự tăng dần. Tuy nhiên, quan hệ “học trước” giữa các môn không nhất thiết cho phép so sánh mọi cặp môn.
+This lets us arrange numbers on a line in ascending order. However, the "prerequisite" relation among courses does not necessarily compare every pair of courses.
 
-### 5.2. Quan hệ tập con là thứ tự bộ phận
+### 5.2. Subset Inclusion Is a Partial Order
 
-Trên một họ tập hợp, định nghĩa \(X\preceq Y\) khi \(X\subseteq Y\). Quan hệ này phản xạ, phản đối xứng và bắc cầu.
+On a family of sets, define \(X\preceq Y\) when \(X\subseteq Y\). This relation is reflexive, antisymmetric, and transitive.
 
-Cho \(U=\{a,b\}\). Tập lũy thừa \(\mathcal P(U)\) gồm:
+Let \(U=\{a,b\}\). The power set \(\mathcal P(U)\) consists of:
 
 \[
 \varnothing,\ \{a\},\ \{b\},\ \{a,b\}.
 \]
 
-Ta có \(\varnothing\subseteq\{a\}\subseteq\{a,b\}\) và \(\varnothing\subseteq\{b\}\subseteq\{a,b\}\), nhưng **\(\{a\}\) và \(\{b\}\) không so sánh được** theo quan hệ tập con. Vì vậy đây không phải thứ tự toàn phần.
+We have \(\varnothing\subseteq\{a\}\subseteq\{a,b\}\) and \(\varnothing\subseteq\{b\}\subseteq\{a,b\}\), yet **\(\{a\}\) and \(\{b\}\) are incomparable** under subset inclusion. Therefore this is not a total order.
 
-Ứng dụng: nếu tập quyền của vai trò A là \(\{read\}\) và của B là \(\{write\}\), không thể nói vai trò nào “bao trùm quyền” vai trò kia; chúng không so sánh được theo quan hệ tập con. Nếu C có \(\{read,write\}\), cả A và B đều là tập con của C.
+Application: if role A's permission set is \(\{read\}\) and role B's is \(\{write\}\), neither role "subsumes" the other; they are incomparable under subset inclusion. If role C has \(\{read,write\}\), both A and B are subsets of C.
 
-### 5.3. Quan hệ chia hết trên số nguyên dương
+### 5.3. Divisibility on Positive Integers
 
-Với \(a,b\in\mathbb Z_{>0}\), định nghĩa \(a\preceq b\) khi \(a\mid b\), tức tồn tại số nguyên dương \(k\) sao cho \(b=ak\).
+For \(a,b\in\mathbb Z_{>0}\), define \(a\preceq b\) when \(a\mid b\), i.e., there exists a positive integer \(k\) such that \(b=ak\).
 
-- Phản xạ: \(a\mid a\), vì \(a=1\cdot a\).
-- Bắc cầu: \(a\mid b\), \(b\mid c\) thì \(b=ak\), \(c=b\ell=a(k\ell)\), nên \(a\mid c\).
-- Phản đối xứng: nếu \(a\mid b\) và \(b\mid a\) với \(a,b>0\), thì từ \(b=ak\), \(a=b\ell\) suy ra \(k\ell=1\). Vậy \(k=\ell=1\), \(a=b\).
+- Reflexive: \(a\mid a\), since \(a=1\cdot a\).
+- Transitive: \(a\mid b\) and \(b\mid c\) imply \(b=ak\) and \(c=b\ell=a(k\ell)\), so \(a\mid c\).
+- Antisymmetric: if \(a\mid b\) and \(b\mid a\) with \(a,b>0\), then \(b=ak\) and \(a=b\ell\) give \(k\ell=1\). Thus \(k=\ell=1\), so \(a=b\).
 
-Trên \(P=\{1,2,3,6\}\), ta có \(1\mid2\), \(1\mid3\), \(2\mid6\), \(3\mid6\). Nhưng **2 không chia hết cho 3 và 3 không chia hết cho 2**, nên đây là thứ tự bộ phận, không phải toàn phần.
+On \(P=\{1,2,3,6\}\), we have \(1\mid2\), \(1\mid3\), \(2\mid6\), \(3\mid6\). However, **2 does not divide 3 and 3 does not divide 2**, so this is a partial order, not a total order.
 
-### 5.4. Biểu đồ Hasse: vẽ thứ tự mà không làm rối đồ thị
+### 5.4. Hasse Diagrams: Drawing an Order Without Cluttering the Graph
 
-**Biểu đồ Hasse** thể hiện một poset hữu hạn bằng các đỉnh và các cạnh ứng với quan hệ **phủ (cover)**. Ta đặt phần tử “lớn hơn” ở cao hơn và bỏ:
+A **Hasse diagram** depicts a finite poset with vertices and edges corresponding to the **covering** relation. We place "larger" elements higher and omit:
 
-- Các khuyên do tính phản xạ.
-- Các cạnh có thể suy ra bằng tính bắc cầu.
-- Mũi tên nếu chiều đi lên đã được quy ước.
+- Self-loops from reflexivity.
+- Edges deducible by transitivity.
+- Arrowheads, since the upward direction is understood by convention.
 
-Với quan hệ chia hết trên \(P=\{1,2,3,6\}\):
+For divisibility on \(P=\{1,2,3,6\}\):
 
 ~~~text
           6
@@ -335,130 +335,130 @@ Với quan hệ chia hết trên \(P=\{1,2,3,6\}\):
          \ /
           1
 
-1 < 2 < 6, 1 < 3 < 6  (ở đây ký hiệu < chỉ thứ tự chia hết chặt)
-2 và 3 không so sánh được.
+1 < 2 < 6, 1 < 3 < 6  (here < denotes the strict divisibility order)
+2 and 3 are incomparable.
 ~~~
 
-Cạnh \(1\to6\) không vẽ vì có thể đi qua \(2\) hoặc \(3\), nhưng quan hệ \(1\mid6\) **vẫn đúng**. Hasse không phải đồ thị quan hệ đầy đủ: phải đọc theo đường đi hướng lên để khôi phục các cặp có thứ tự.
+The edge \(1\to6\) is not drawn because one can go through \(2\) or \(3\), yet \(1\mid6\) **still holds**. A Hasse diagram is not the full relation graph: one must follow upward paths to recover all ordered pairs.
 
-**Phần tử phủ:** \(y\) phủ \(x\) khi \(x\prec y\) và không tồn tại \(z\) thỏa \(x\prec z\prec y\), với \(\prec\) là thứ tự chặt tương ứng.
+**Covering element:** \(y\) covers \(x\) when \(x\prec y\) and there is no \(z\) such that \(x\prec z\prec y\), where \(\prec\) is the corresponding strict order.
 
-### 5.5. Nhỏ nhất, tối tiểu, lớn nhất và tối đại
+### 5.5. Least, Minimal, Greatest, and Maximal Elements
 
-Trong poset \(P\):
+In a poset \(P\):
 
-- **Nhỏ nhất (least):** \(m\preceq x\) với mọi \(x\in P\).
-- **Tối tiểu (minimal):** Không có \(x\ne m\) nào thỏa \(x\preceq m\).
-- **Lớn nhất (greatest):** \(x\preceq M\) với mọi \(x\in P\).
-- **Tối đại (maximal):** Không có \(x\ne M\) nào thỏa \(M\preceq x\).
+- **Least:** \(m\preceq x\) for all \(x\in P\).
+- **Minimal:** No \(x\ne m\) satisfies \(x\preceq m\).
+- **Greatest:** \(x\preceq M\) for all \(x\in P\).
+- **Maximal:** No \(x\ne M\) satisfies \(M\preceq x\).
 
-Nếu có phần tử **nhỏ nhất**, nó duy nhất và cũng tối tiểu. Nhưng có thể có **nhiều phần tử tối tiểu** và không có phần tử nhỏ nhất. Tương tự cho lớn nhất và tối đại.
+If a **least** element exists, it is unique and also minimal. However, there can be **multiple minimal elements** and no least element. The same holds for greatest and maximal elements.
 
-Ví dụ trên họ \(P=\{\{a\},\{b\},\{a,b\}\}\) với thứ tự tập con, cả \(\{a\}\) và \(\{b\}\) là tối tiểu; **không có phần tử nhỏ nhất** vì không tập nào trong \(P\) là tập con của cả hai. Phần tử \(\{a,b\}\) là lớn nhất và cũng là tối đại.
+For example, on \(P=\{\{a\},\{b\},\{a,b\}\}\) ordered by subset inclusion, both \(\{a\}\) and \(\{b\}\) are minimal; **there is no least element** because no set in \(P\) is a subset of both. The element \(\{a,b\}\) is both greatest and maximal.
 
-Ngược lại, trên tập số \(\{1,2,3,6\}\) với quan hệ chia hết, 1 là nhỏ nhất; 6 là lớn nhất.
+Conversely, on \(\{1,2,3,6\}\) under divisibility, 1 is the least element and 6 is the greatest element.
 
-### 5.6. Cận và phép toán trên tập có thứ tự
+### 5.6. Bounds and Operations on Ordered Sets
 
-Với một tập con \(S\subseteq P\), **cận trên** \(u\) thỏa \(s\preceq u\) cho mọi \(s\in S\), còn **cận dưới** \(l\) thỏa \(l\preceq s\) cho mọi \(s\in S\). Nếu tồn tại cận trên **nhỏ nhất**, nó là **supremum** hay **join** của \(S\); nếu tồn tại cận dưới **lớn nhất**, nó là **infimum** hay **meet**.
+For a subset \(S\subseteq P\), an **upper bound** \(u\) satisfies \(s\preceq u\) for all \(s\in S\), and a **lower bound** \(l\) satisfies \(l\preceq s\) for all \(s\in S\). If a **least** upper bound exists, it is the **supremum** or **join** of \(S\); if a **greatest** lower bound exists, it is the **infimum** or **meet**.
 
-Trên \(\mathcal P(U)\) theo quan hệ \(\subseteq\):
+On \(\mathcal P(U)\) ordered by \(\subseteq\):
 
 \[
 \operatorname{join}(X,Y)=X\cup Y,\qquad
 \operatorname{meet}(X,Y)=X\cap Y.
 \]
 
-Trên các số nguyên dương theo quan hệ chia hết, nếu xét toàn bộ tập số nguyên dương, join của hai số là **BCNN** và meet là **ƯCLN**. Với một poset hữu hạn bất kỳ, join/meet **không nhất thiết tồn tại** cho mọi cặp. Poset mà mọi cặp đều có cả hai gọi là **dàn (lattice)**.
+On positive integers ordered by divisibility (considering all positive integers), the join of two numbers is **LCM** and the meet is **GCD**. In an arbitrary finite poset, join and meet **do not necessarily exist** for every pair. A poset in which every pair has both is called a **lattice**.
 
-## 6. Thứ tự chặt, thứ tự không chặt và quan hệ tiền thứ tự
+## 6. Strict Orders, Non-Strict Orders, and Preorders
 
-### 6.1. Từ \(\preceq\) đến \(\prec\)
+### 6.1. From \(\preceq\) to \(\prec\)
 
-Từ một thứ tự bộ phận không chặt \(\preceq\), định nghĩa **thứ tự chặt**:
+From a non-strict partial order \(\preceq\), define the **strict order**:
 
 \[
 a\prec b\iff (a\preceq b)\land(a\ne b).
 \]
 
-Quan hệ \(\prec\) là **phi phản xạ** và **bắc cầu**; do đó cũng **bất đối xứng**. Ví dụ: \(<\) là thứ tự chặt gắn với \(\leq\). Ngược lại, từ một thứ tự chặt phi phản xạ, bắc cầu, định nghĩa \(a\preceq b\) khi \(a\prec b\) hoặc \(a=b\) để thu được thứ tự bộ phận không chặt.
+The relation \(\prec\) is **irreflexive** and **transitive**, and therefore also **asymmetric**. For example, \(<\) is the strict order associated with \(\leq\). Conversely, from an irreflexive, transitive strict order, defining \(a\preceq b\) as \(a\prec b\) or \(a=b\) recovers a non-strict partial order.
 
-**Không gọi \(<\) là thứ tự bộ phận theo định nghĩa phản xạ của mục 5.** Nó là **thứ tự bộ phận chặt (strict partial order)**. Hai quy ước chặt và không chặt liên hệ với nhau nhưng có hệ tiên đề khác nhau.
+**Do not call \(<\) a partial order under the reflexive definition of Section 5.** It is a **strict partial order**. The strict and non-strict conventions correspond to each other, yet they use different axioms.
 
-### 6.2. Quan hệ tiền thứ tự (preorder) và trường hợp hòa
+### 6.2. Preorders and Ties
 
-Một quan hệ **tiền thứ tự (preorder)** chỉ yêu cầu **phản xạ và bắc cầu**, chưa yêu cầu phản đối xứng. Ví dụ, trên tập người học, định nghĩa:
+A **preorder** requires only **reflexivity and transitivity**, without requiring antisymmetry. For example, on a set of learners, define:
 
 \[
 a\precsim b\iff \operatorname{score}(a)\leq\operatorname{score}(b).
 \]
 
-Quan hệ này phản xạ và bắc cầu. Nếu hai người khác nhau có cùng điểm, ta có cả \(a\precsim b\) và \(b\precsim a\), nên không phản đối xứng trên tập **người học**.
+This relation is reflexive and transitive. If two distinct learners have the same score, both \(a\precsim b\) and \(b\precsim a\) hold, so it is not antisymmetric on the set of **learners**.
 
-Từ tiền thứ tự, định nghĩa:
+From a preorder, define:
 
 \[
 a\sim b\iff a\precsim b\ \land\ b\precsim a.
 \]
 
-Đây là một quan hệ tương đương (có thể chứng minh đủ ba tính chất). Trên **tập các lớp tương đương** sau khi gộp những người hòa điểm, tiền thứ tự tạo ra một thứ tự bộ phận. Nếu tiền thứ tự ban đầu còn có tính so sánh mọi cặp, thứ tự trên các lớp là toàn phần.
+This is an equivalence relation (all three axioms can be proved). On the **set of equivalence classes** after grouping tied scores, the preorder induces a partial order. If the initial preorder also compares every pair, the induced order on classes is total.
 
-Phân biệt này quan trọng khi xếp hạng: **sắp thứ tự điểm số** không có nghĩa mọi người có một vị trí duy nhất. Để tạo thứ tự hoàn toàn xác định trên các bản ghi, có thể bổ sung khóa phụ duy nhất như mã học viên.
+This distinction matters in ranking: **ordering by score** does not give every person a unique position. To create a completely deterministic order over records, a unique secondary key such as learner ID can be added.
 
-### 6.3. Thứ tự từ điển
+### 6.3. Lexicographic Order
 
-Cho hai tập đã có thứ tự toàn phần, có thể xếp các cặp theo **thứ tự từ điển (lexicographic order)**:
+Given two sets with total orders, pairs can be ordered by **lexicographic order**:
 
 \[
 (a_1,a_2)<_{\mathrm{lex}}(b_1,b_2)
 \]
 
-khi \(a_1<b_1\), hoặc \(a_1=b_1\) và \(a_2<b_2\). Đây là cách sắp xếp “theo họ, rồi theo tên” hoặc “theo điểm, rồi theo mã” nếu các khóa đều có quy tắc so sánh đã xác định. Nếu nhiều bản ghi có cùng mọi khóa, chúng vẫn hòa; muốn thứ tự duy nhất cần khóa phân biệt hoặc quy tắc tie-break phù hợp.
+when \(a_1<b_1\), or \(a_1=b_1\) and \(a_2<b_2\). This is the "sort by last name, then first name" or "by score, then ID" rule when all keys have defined comparison rules. If multiple records match on all keys, they still tie; a unique order requires distinguishing keys or an appropriate tie-breaking rule.
 
-## 7. Phép toán trên quan hệ và tính bao đóng
+## 7. Operations on Relations and Closures
 
-### 7.1. Quan hệ hợp, giao, đảo và hợp thành
+### 7.1. Union, Intersection, Inverse, and Composition
 
-Nếu \(R,S\subseteq A\times A\), ta có:
+For \(R,S\subseteq A\times A\), we have:
 
-- **Hợp \(R\cup S\):** cặp thuộc ít nhất một trong hai quan hệ.
-- **Giao \(R\cap S\):** cặp thuộc cả hai quan hệ.
-- **Đảo \(R^{-1}\):** \((b,a)\in R^{-1}\) khi \((a,b)\in R\).
-- **Hợp thành \(S\circ R\):** \((a,c)\in S\circ R\) khi tồn tại \(b\) sao cho \(aRb\) và \(bSc\).
+- **Union \(R\cup S\):** pairs belonging to at least one of the two relations.
+- **Intersection \(R\cap S\):** pairs belonging to both relations.
+- **Inverse \(R^{-1}\):** \((b,a)\in R^{-1}\) when \((a,b)\in R\).
+- **Composition \(S\circ R\):** \((a,c)\in S\circ R\) when there exists \(b\) such that \(aRb\) and \(bSc\).
 
-Trên đồ thị, hợp thành hai quan hệ tương ứng với khả năng đi **hai bước theo đúng thứ tự**. Nếu muốn tìm mọi cặp có đường đi, cần xét nhiều bước, không chỉ hai bước.
+On a graph, composing two relations corresponds to taking **two steps in the prescribed order**. To find all pairs connected by paths, one must consider arbitrary numbers of steps, not just two.
 
-### 7.2. Bao đóng phản xạ, đối xứng và bắc cầu
+### 7.2. Reflexive, Symmetric, and Transitive Closures
 
-**Bao đóng** theo một tính chất là quan hệ nhỏ nhất (theo phép bao hàm) chứa quan hệ gốc và thỏa tính chất đó.
+The **closure** with respect to a property is the smallest relation (under set inclusion) containing the original relation and satisfying that property.
 
-- **Bao đóng phản xạ:** thêm \((a,a)\) còn thiếu cho mọi \(a\in A\).
-- **Bao đóng đối xứng:** thêm \((b,a)\) nếu đã có \((a,b)\).
-- **Bao đóng bắc cầu:** thêm mọi \((a,c)\) buộc phải có vì tồn tại đường đi từ \(a\) tới \(c\) qua một hay nhiều cung.
+- **Reflexive closure:** add any missing \((a,a)\) for all \(a\in A\).
+- **Symmetric closure:** add \((b,a)\) whenever \((a,b)\) is present.
+- **Transitive closure:** add every \((a,c)\) required because there is a path from \(a\) to \(c\) of one or more edges.
 
-Ví dụ \(R=\{(1,2),(2,3)\}\): bao đóng bắc cầu bổ sung \((1,3)\). Nếu đồ thị có chu trình, bao đóng bắc cầu có thể chứa các cặp \((a,a)\) do đường đi vòng trở lại. Tùy quy ước, quan hệ **đi tới được bằng không hoặc nhiều bước** là bao đóng **phản xạ–bắc cầu** \(R^*\); bằng một hoặc nhiều bước là bao đóng bắc cầu \(R^+\).
+For example, for \(R=\{(1,2),(2,3)\}\), the transitive closure adds \((1,3)\). If the graph has cycles, the transitive closure can contain pairs \((a,a)\) via cyclic paths returning to the start. By convention, reachability in **zero or more steps** is the **reflexive–transitive closure** \(R^*\); reachability in one or more steps is the transitive closure \(R^+\).
 
-Nếu lấy **bao đóng tương đương** của các cặp liên hệ ban đầu, ta bổ sung tính phản xạ, đối xứng và bắc cầu. Kết quả chính là các nhóm liên thông của đồ thị **vô hướng hóa** các cặp ban đầu. Đây là cách giải thích vì sao DSU có thể tạo các lớp tương đương từ các sự kiện gộp.
+Taking the **equivalence closure** of initial contact pairs adds reflexivity, symmetry, and transitivity. The result is the connected components of the **undirected version** of the initial pairs. This explains why DSU produces equivalence classes from merge events.
 
-### 7.3. Phân tích chi phí tính toán
+### 7.3. Computational Cost Analysis
 
-Với tập \(n\) phần tử và \(m\) cặp ban đầu:
+For a set of \(n\) elements and \(m\) initial pairs:
 
-| Tác vụ | Hướng triển khai | Chi phí tham khảo |
+| Task | Implementation approach | Reference cost |
 | --- | --- | --- |
-| Kiểm tra cặp có thuộc quan hệ? | Ma trận boolean | \(O(1)\) tra cứu, \(O(n^2)\) bộ nhớ |
-| Kiểm tra cặp có thuộc quan hệ? | Hash set lưu cặp | \(O(1)\) trung bình, \(O(m)\) bộ nhớ |
-| Tìm các thành phần liên thông vô hướng | DFS/BFS hoặc DSU | DFS/BFS \(O(n+m)\) |
-| Tìm mọi cặp có đường đi | BFS/DFS từ từng đỉnh | \(O(n(n+m))\) trên danh sách kề |
-| Tính bao đóng bắc cầu trên ma trận | Warshall | \(O(n^3)\) thời gian, \(O(n^2)\) bộ nhớ |
+| Check if pair is in relation? | Boolean matrix | \(O(1)\) lookup, \(O(n^2)\) memory |
+| Check if pair is in relation? | Hash set storing pairs | \(O(1)\) average, \(O(m)\) memory |
+| Find undirected connected components | DFS/BFS or DSU | DFS/BFS \(O(n+m)\) |
+| Find all reachable pairs | BFS/DFS from each vertex | \(O(n(n+m))\) on adjacency list |
+| Compute transitive closure on matrix | Warshall's algorithm | \(O(n^3)\) time, \(O(n^2)\) memory |
 
-Warshall cập nhật ma trận với ý nghĩa: nếu \(i\to k\) và \(k\to j\) có thể đi được, thì \(i\to j\) cũng đi được. Đây là ứng dụng trực tiếp của tính bắc cầu.
+Warshall's algorithm updates the matrix with the rule: if \(i\to k\) and \(k\to j\) are reachable, then \(i\to j\) is reachable. This directly applies transitivity.
 
 ~~~python
 def transitive_closure(relation: list[list[bool]]) -> list[list[bool]]:
     n = len(relation)
     if any(len(row) != n for row in relation):
-        raise ValueError("Ma trận quan hệ phải vuông")
+        raise ValueError("Relation matrix must be square")
     reach = [row.copy() for row in relation]
 
     for k in range(n):
@@ -478,34 +478,34 @@ closure = transitive_closure(matrix)
 assert closure[0][2] is True  # 1 -> 2 -> 3
 ~~~
 
-Hàm trên thực hiện **bao đóng bắc cầu theo đường đi có độ dài ít nhất một**, không tự thêm đường đi độ dài 0 khi không có chu trình. Nếu yêu cầu \(R^*\), hãy đặt các phần tử đường chéo là **True** trước hoặc sau thuật toán. Điều này cũng minh họa vì sao đặc tả toán học phải rõ: “đi tới được” có thể bao gồm hoặc không bao gồm đường đi độ dài 0.
+The function above computes the **transitive closure for paths of length at least one**, without automatically adding length-0 paths when there are no cycles. If \(R^*\) is needed, set the diagonal entries to **True** before or after running the algorithm. This also illustrates why mathematical specifications must be clear: "reachable" may or may not include length-0 paths.
 
-## 8. Thứ tự và đồ thị phụ thuộc: sắp xếp tôpô
+## 8. Order and Dependency Graphs: Topological Sorting
 
-Trong một chương trình đào tạo, môn Logic phải học trước Thuật toán; môn Cấu trúc dữ liệu phải học trước Cơ sở dữ liệu nâng cao. Trong hệ thống build, một thư viện phải được tạo xong trước khi biên dịch thành phần phụ thuộc vào nó. Các ràng buộc này thường được biểu diễn bằng **đồ thị có hướng không chu trình (DAG)**.
+In a curriculum, Logic must be taken before Algorithms; Data Structures must be taken before Advanced Databases. In a build system, a library must be built before compiling a component that depends on it. These constraints are typically modeled as a **directed acyclic graph (DAG)**.
 
-### 8.1. Cạnh trực tiếp và quan hệ “trước” đầy đủ
+### 8.1. Direct Edges vs. Full "Before" Relation
 
-Đặt cung \(A\to B\) khi A là **điều kiện trực tiếp** phải hoàn thành trước B. Bản thân tập cạnh trực tiếp **có thể chưa bắc cầu**. Nếu \(A\to B\) và \(B\to C\), không nhất thiết có cạnh trực tiếp \(A\to C\), dù rõ ràng A cần hoàn thành trước C.
+Place a directed edge \(A\to B\) when A is a **direct prerequisite** that must complete before B. The set of direct edges itself **need not be transitive**. If \(A\to B\) and \(B\to C\), there need not be a direct edge \(A\to C\), though A clearly must finish before C.
 
-Để thu được **quan hệ trước–sau theo phụ thuộc**, ta xét **bao đóng bắc cầu** (có đường đi độ dài từ một trở lên). Nếu đồ thị là DAG, quan hệ đi tới được ấy có tính phi phản xạ và bắc cầu, tức một **thứ tự bộ phận chặt**. Nếu đồ thị có chu trình \(A\to B\to A\), sẽ xuất hiện yêu cầu A trước B và B trước A, mâu thuẫn với giả định rằng các tác vụ cần hoàn thành một lần theo thứ tự.
+To obtain the full **before–after dependency relation**, take the **transitive closure** (paths of length one or more). If the graph is a DAG, that reachability relation is irreflexive and transitive—a **strict partial order**. If the graph has a cycle \(A\to B\to A\), it creates a contradiction requiring A before B and B before A under the assumption that tasks complete once in order.
 
 ~~~text
-   Logic ------> Thuật toán --------+
-      |                            |
-      +-------> Cấu trúc dữ liệu ---+---> Dự án
+   Logic ------> Algorithms --------+
+      |                             |
+      +-------> Data Structures ----+---> Project
       |
-      +-------> Mạng máy tính
+      +-------> Computer Networks
 
-Một số môn không phụ thuộc nhau:
-  Mạng máy tính và Thuật toán có thể được học theo hai thứ tự.
+Some courses have no dependency between them:
+  Computer Networks and Algorithms can be taken in either order.
 ~~~
 
-**Sắp xếp tôpô (topological sorting)** tìm một thứ tự toàn phần của các đỉnh sao cho mọi cạnh \(u\to v\) đều đặt \(u\) trước \(v\). Đây là cách chọn **một thứ tự tuyến tính tương thích** với quan hệ bộ phận. DAG có thể có nhiều thứ tự tôpô hợp lệ, vì một số cặp không so sánh được.
+**Topological sorting** finds a total order of the vertices such that every directed edge \(u\to v\) places \(u\) before \(v\). It selects **one linear order compatible** with the partial order. A DAG may have multiple valid topological orders because some pairs are incomparable.
 
-### 8.2. Thuật toán Kahn
+### 8.2. Kahn's Algorithm
 
-Thuật toán Kahn lưu **bậc vào** của từng đỉnh, đưa các đỉnh có bậc vào 0 vào hàng đợi, rồi lần lượt loại chúng khỏi đồ thị:
+Kahn's algorithm tracks the **in-degree** of each vertex, enqueues vertices with in-degree 0, and removes them from the graph one by one:
 
 ~~~python
 from collections import deque
@@ -513,16 +513,16 @@ from collections import deque
 
 def topological_sort(tasks: list[str],
                      dependencies: list[tuple[str, str]]) -> list[str]:
-    """Mỗi cặp (a, b) nghĩa là phải hoàn thành a trước b."""
+    """Each pair (a, b) means a must be completed before b."""
     if len(set(tasks)) != len(tasks):
-        raise ValueError("Tên tác vụ phải duy nhất")
+        raise ValueError("Task names must be unique")
 
     incoming = {task: 0 for task in tasks}
     outgoing = {task: [] for task in tasks}
 
     for before, after in dependencies:
         if before not in incoming or after not in incoming:
-            raise ValueError("Cạnh tham chiếu tác vụ không tồn tại")
+            raise ValueError("Edge references a nonexistent task")
         outgoing[before].append(after)
         incoming[after] += 1
 
@@ -539,44 +539,44 @@ def topological_sort(tasks: list[str],
                 ready.append(next_task)
 
     if len(order) != len(tasks):
-        raise ValueError("Có chu trình phụ thuộc, không thể sắp xếp tôpô")
+        raise ValueError("Dependency cycle detected; topological sort impossible")
     return order
 
 
-tasks = ["Logic", "Thuật toán", "Dữ liệu", "Dự án"]
+tasks = ["Logic", "Algorithms", "Data", "Project"]
 edges = [
-    ("Logic", "Thuật toán"),
-    ("Logic", "Dữ liệu"),
-    ("Thuật toán", "Dự án"),
-    ("Dữ liệu", "Dự án"),
+    ("Logic", "Algorithms"),
+    ("Logic", "Data"),
+    ("Algorithms", "Project"),
+    ("Data", "Project"),
 ]
 
 order = topological_sort(tasks, edges)
-assert order.index("Logic") < order.index("Thuật toán")
-assert order.index("Logic") < order.index("Dữ liệu")
-assert order.index("Thuật toán") < order.index("Dự án")
-assert order.index("Dữ liệu") < order.index("Dự án")
+assert order.index("Logic") < order.index("Algorithms")
+assert order.index("Logic") < order.index("Data")
+assert order.index("Algorithms") < order.index("Project")
+assert order.index("Data") < order.index("Project")
 ~~~
 
-Với danh sách kề, thuật toán có độ phức tạp thời gian \(O(|V|+|E|)\), bộ nhớ \(O(|V|+|E|)\) nếu tính cả lưu đồ thị và kết quả. Trên đồ thị có chu trình, không thể xóa hết các đỉnh bằng cách chọn bậc vào 0; kiểm tra độ dài kết quả giúp phát hiện. Thêm một cạnh trùng có thể khiến bậc vào tăng rồi giảm hai lần; thuật toán vẫn xử lý được nếu danh sách chứa cả hai bản ghi, nhưng trong mô hình quan hệ là tập hợp thì nên chuẩn hóa cạnh để tránh biểu diễn trùng.
+Using adjacency lists, the algorithm runs in \(O(|V|+|E|)\) time and \(O(|V|+|E|)\) space including graph storage and output. On a graph with a cycle, vertices cannot all be removed via in-degree 0; checking output length detects the cycle. Adding a duplicate edge increases and then decreases in-degree twice; the algorithm still works if the list contains duplicate records, though in a set-based relation model edges should be normalized to avoid duplicate representations.
 
-### 8.3. Tại sao không chỉ dùng hàm sort?
+### 8.3. Why Not Just Use a Standard Sort Function?
 
-Một hàm **sort** thông thường mong có quy tắc so sánh phù hợp để quyết định thứ tự phần tử. Trong quan hệ bộ phận, A và B có thể không so sánh được; việc tùy tiện trả về “A nhỏ hơn B” hoặc “B nhỏ hơn A” có thể tạo quan hệ không nhất quán. Khi bài toán là **ràng buộc tiền nhiệm trên DAG**, nên dùng sắp xếp tôpô để tìm một thứ tự hợp lệ; chỉ khi có tiêu chí phá hòa riêng mới chọn giữa các thứ tự hợp lệ.
+A standard **sort** function expects a suitable comparator to decide element ordering. In a partial order, A and B may be incomparable; arbitrarily returning "A < B" or "B < A" can violate consistency. When the problem is **precedence constraints on a DAG**, use topological sorting to find a valid order; only apply a tie-breaking criterion when choosing among valid topological orders.
 
-Các bộ lập lịch có thể thêm mục tiêu tối ưu như thời gian hoàn thành, độ ưu tiên hoặc số tài nguyên. Một thứ tự tôpô bảo đảm **đúng về phụ thuộc**, nhưng không tự bảo đảm **thời gian thực thi tối ưu**.
+Schedulers may add optimization goals such as makespan, priority, or resource limits. A topological order guarantees **dependency correctness**, not **optimal execution time**.
 
-## 9. Ứng dụng trong chương trình và hệ thống thực tế
+## 9. Applications in Programs and Real Systems
 
-### 9.1. Cơ sở dữ liệu quan hệ
+### 9.1. Relational Databases
 
-Một bảng liên kết giữa sinh viên và lớp học có thể được xem là quan hệ:
+A join table between students and classes can be viewed as a relation:
 
 \[
 R\subseteq \text{Students}\times\text{Classes},
 \]
 
-trong đó \((s,c)\in R\) nghĩa là sinh viên \(s\) đã đăng ký lớp \(c\).
+where \((s,c)\in R\) means student \(s\) is enrolled in class \(c\).
 
 ~~~sql
 CREATE TABLE enrollment (
@@ -586,121 +586,121 @@ CREATE TABLE enrollment (
 );
 ~~~
 
-Khóa chính ghép giúp ngăn **cặp đăng ký trùng**. Đây là ví dụ quan hệ hai tập, chưa phải quan hệ tương đương hoặc thứ tự: không thể hỏi “phản xạ?” nếu không định nghĩa một quan hệ trên **cùng một tập**.
+The composite primary key prevents **duplicate enrollment pairs**. This is an example of a relation between two distinct sets, not an equivalence or order relation: one cannot ask "is it reflexive?" unless a relation is defined on **the same set**.
 
-Khái niệm “cơ sở dữ liệu quan hệ” có nền tảng mô hình tập hợp và logic, nhưng một DBMS thực tế còn có **bag semantics** (kết quả truy vấn có thể chứa dòng trùng), giá trị NULL và logic ba giá trị. Vì thế, các phép so sánh SQL liên quan NULL không được suy diễn đơn giản như quan hệ trên tập toán học với logic hai giá trị. Muốn chứng minh bất biến nghiệp vụ phải nêu rõ schema, điều kiện NOT NULL, khóa và quy tắc so sánh.
+Although "relational databases" are rooted in set-theoretic and logical models, real DBMSs also feature **bag semantics** (query outputs may contain duplicate rows), `NULL` values, and three-valued logic. Hence SQL comparisons involving `NULL` cannot be reasoned about as simple two-valued mathematical set relations. Proving business invariants requires specifying the schema, `NOT NULL` constraints, keys, and comparison rules.
 
-### 9.2. Phân quyền theo tập quyền
+### 9.2. Access Control by Permission Sets
 
-Đặt \(P(r)\) là tập quyền của vai trò \(r\). Quan hệ
+Let \(P(r)\) be the permission set of role \(r\). The relation
 
 \[
 r_1\preceq r_2\iff P(r_1)\subseteq P(r_2)
 \]
 
-luôn **phản xạ** và **bắc cầu**. Tuy nhiên, trên tập các **vai trò khác nhau**, nó có thể không phản đối xứng nếu hai vai trò có **cùng tập quyền**. Lúc đó đây là một **tiền thứ tự**. Nếu gộp các vai trò có cùng quyền thành lớp tương đương, ta thu được thứ tự bộ phận trên các **tập quyền khác nhau**.
+is always **reflexive** and **transitive**. However, on a set of **distinct roles**, it may fail antisymmetry if two roles share the **exact same permission set**. In that case it is a **preorder**. Grouping roles with identical permissions into equivalence classes yields a partial order on **distinct permission sets**.
 
-Điều này cho thấy muốn dùng một thứ tự để so sánh đối tượng, phải xác định **đối tượng là vai trò, tập quyền hay lớp các vai trò cùng quyền**. Thay đổi tập nền có thể thay đổi tính chất quan hệ.
+This shows that to use an order for comparing objects, one must specify whether **the objects are roles, permission sets, or equivalence classes of roles with equal permissions**. Changing the underlying set changes the relation's properties.
 
-### 9.3. Biên dịch, build và lịch trình công việc
+### 9.3. Compilation, Builds, and Job Scheduling
 
-Hệ thống build quản lý các thành phần theo quan hệ phụ thuộc. Nếu thư viện A là đầu vào của B thì A phải sẵn sàng trước B. Đồ thị phụ thuộc hợp lệ giúp xác định thứ tự xây dựng và tìm các phần có thể chạy song song. Các phần không liên hệ bằng đường phụ thuộc có thể thực hiện đồng thời **nếu không tranh chấp tài nguyên hoặc có các ràng buộc khác**.
+Build systems manage components via dependency relations. If library A is an input to B, then A must be ready before B. A valid dependency graph determines build order and identifies independent parts that can run concurrently. Parts with no dependency path between them can execute concurrently **provided they do not contend for shared resources or have other constraints**.
 
-Trong lập lịch công việc, tính bắc cầu cho phép suy ra các phụ thuộc gián tiếp, còn việc phát hiện chu trình giúp báo lỗi cấu hình trước khi chạy.
+In job scheduling, transitivity derives indirect dependencies, while cycle detection catches configuration errors before execution.
 
-### 9.4. Hệ phân tán: thứ tự nhân quả không phải thứ tự thời gian tuyệt đối
+### 9.4. Distributed Systems: Causal Order Is Not Absolute Wall-Clock Order
 
-Trong hệ thống phân tán, quan hệ **happens-before** giữa các sự kiện thường được mô tả từ thứ tự trong mỗi tiến trình, hành động gửi/nhận thông điệp và tính bắc cầu. Theo dạng chặt phổ biến, quan hệ này phi phản xạ, bắc cầu và có thể có **hai sự kiện không so sánh được** (đồng thời về mặt nhân quả).
+In distributed systems, the **happens-before** relation between events is typically defined from per-process order, message send/receive actions, and transitivity. Under the common strict formulation, this relation is irreflexive, transitive, and can leave **two events incomparable** (causally concurrent).
 
-Hai máy có đồng hồ chỉ những mốc khác nhau chưa đủ chứng minh sự kiện nào đã ảnh hưởng nhân quả đến sự kiện nào. Các kỹ thuật như **Lamport clock** hoặc **vector clock** giúp suy luận thứ tự sự kiện theo những mức thông tin khác nhau. Đây là ví dụ quan trọng vì một hệ thống có thể cần xác định **thứ tự bộ phận của nguyên nhân–kết quả**, chứ không phải một danh sách thời gian tổng duy nhất.
+Two machines having clocks showing different timestamps is not enough to prove which event causally influenced the other. Techniques such as **Lamport clocks** or **vector clocks** help infer event ordering at varying levels of fidelity. This is a key example of a system needing to determine a **partial order of cause and effect**, rather than a single global timeline.
 
-### 9.5. Phân nhóm và nhận diện đối tượng
+### 9.5. Grouping and Entity Resolution
 
-Các đối tượng có cùng một khóa chuẩn hóa có thể được xem là tương đương nếu quy tắc chuẩn hóa là một hàm xác định:
+Objects sharing a normalization key can be treated as equivalent if the normalization rule is a deterministic function:
 
 \[
 a\sim b\iff f(a)=f(b).
 \]
 
-Quan hệ này tự động phản xạ, đối xứng và bắc cầu, miễn \(f\) được xác định trên mọi đối tượng trong tập xét. Tuy nhiên, **đúng về mặt toán học chưa đồng nghĩa đúng về nghiệp vụ**. Hai hồ sơ trùng tên hoặc cùng địa chỉ email chưa được xác minh có thể thuộc hai người khác nhau; gộp chúng có thể làm mất dữ liệu. Cần tách quy tắc tương đương dùng cho nhóm kỹ thuật khỏi quy tắc khẳng định danh tính.
+This relation is automatically reflexive, symmetric, and transitive, provided \(f\) is defined for every object under consideration. However, **mathematically valid does not mean business-valid**. Two profiles with the same name or an unverified email address might belong to different people; merging them could corrupt data. Technical grouping equivalence must be kept separate from identity verification rules.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Pitfalls to Avoid
 
-**“Phản đối xứng nghĩa là không đối xứng.”** Sai. Quan hệ bằng nhau vừa đối xứng vừa phản đối xứng. Phản đối xứng chỉ hạn chế hai chiều giữa các phần tử khác nhau.
+**"Antisymmetric means not symmetric."** False. Equality is both symmetric and antisymmetric. Antisymmetry only restricts two-way relations between *distinct* elements.
 
-**“Không phản xạ tức phi phản xạ.”** Sai. Một quan hệ có thể có khuyên tại một số phần tử nhưng không có ở phần tử khác; khi đó không thỏa cả hai.
+**"Not reflexive means irreflexive."** False. A relation may have self-loops at some elements and lack them at others; then it satisfies neither.
 
-**“Quan hệ tương đương là bằng nhau.”** Sai. Tương đương cho phép hai đối tượng khác nhau thuộc cùng một lớp vì một tiêu chí cụ thể. Đồng dư modulo là ví dụ.
+**"Equivalence means equality."** False. Equivalence allows distinct objects to belong to the same class under a chosen criterion. Congruence modulo is an example.
 
-**“Gần nhau là tương đương.”** Không chắc. Quan hệ khoảng cách nhỏ hơn một ngưỡng thường không bắc cầu. Cần kiểm tra cả ba tiên đề.
+**"Nearness is an equivalence."** Not necessarily. Distance below a threshold is usually not transitive. All three axioms must be checked.
 
-**“Thứ tự bộ phận thì mọi cặp đều xếp được trước–sau.”** Sai. Đó là điều kiện của thứ tự **toàn phần**. Hai phần tử không so sánh được không nhất thiết là bằng nhau hoặc bị lỗi.
+**"In a partial order, every pair can be placed before–after."** False. That is the requirement of a **total order**. Two incomparable elements are neither equal nor erroneous.
 
-**“Tối tiểu chính là nhỏ nhất.”** Không luôn đúng. Một poset có thể có nhiều tối tiểu nhưng không có nhỏ nhất; tương tự với tối đại và lớn nhất.
+**"Minimal means least."** Not always. A poset can have multiple minimal elements and no least element; likewise for maximal and greatest.
 
-**“Cạnh phụ thuộc trực tiếp tự động bắc cầu.”** Sai. Muốn quan hệ có mọi phụ thuộc gián tiếp cần bao đóng bắc cầu. Với DAG, đồ thị cạnh trực tiếp chỉ là một cách biểu diễn gọn.
+**"Direct dependency edges are automatically transitive."** False. Obtaining all indirect dependencies requires the transitive closure. In a DAG, the direct-edge graph is just a compact representation.
 
-**“Dùng sort là giải được mọi bài toán thứ tự.”** Sai. Với quan hệ bộ phận, cần thuật toán phù hợp như sắp xếp tôpô; có thể còn nhiều kết quả hợp lệ.
+**"Using sort solves every ordering problem."** False. For partial orders, an appropriate algorithm like topological sorting is required; multiple valid orders may exist.
 
-**“Gộp nhóm bằng DSU rồi xóa liên kết vẫn đúng.”** Không luôn đúng. DSU thông thường chỉ hỗ trợ gộp, không tự tách thành phần sau khi xóa cạnh.
+**"Merging with DSU and then deleting links still works."** Not always. Standard DSU only supports merging and does not automatically split components upon edge removal.
 
-## 11. Cách chứng minh hoặc bác bỏ một tính chất
+## 11. How to Prove or Disprove a Property
 
-Khi được giao một quan hệ \(R\) trên tập \(A\), có thể làm theo quy trình:
+Given a relation \(R\) on set \(A\), follow this procedure:
 
-1. **Viết rõ tập nền và điều kiện \(aRb\).** Ví dụ các số nguyên dương với “\(a\mid b\)”.
-2. **Kiểm tra phản xạ:** Chứng minh \(aRa\) cho mọi \(a\), hoặc tìm một \(a\) làm nó sai.
-3. **Kiểm tra đối xứng/phản đối xứng:** Viết rõ hai chiều \(aRb\), \(bRa\). Với phản đối xứng, kiểm tra liệu cả hai chiều có thể cùng đúng khi \(a\ne b\) hay không.
-4. **Kiểm tra bắc cầu:** Bắt đầu từ giả thiết \(aRb\) và \(bRc\), biến đổi để suy ra \(aRc\); nếu không đúng, nêu bộ ba phản ví dụ.
-5. **Kết luận theo đúng định nghĩa:** Tương đương cần phản xạ, đối xứng, bắc cầu; thứ tự bộ phận không chặt cần phản xạ, phản đối xứng, bắc cầu.
-6. **Nếu hữu hạn:** Dùng ma trận hoặc đồ thị để dò phản ví dụ, nhưng sau đó phải trình bày lập luận đầy đủ khi đề yêu cầu chứng minh tổng quát.
+1. **State the underlying set and condition \(aRb\) clearly.** For example, positive integers with "\(a\mid b\)".
+2. **Check reflexivity:** Prove \(aRa\) for all \(a\), or find a single \(a\) where it fails.
+3. **Check symmetry/antisymmetry:** Write out both directions \(aRb\), \(bRa\). For antisymmetry, check whether both can hold when \(a\ne b\).
+4. **Check transitivity:** Assume \(aRb\) and \(bRc\), and transform to deduce \(aRc\); if false, exhibit a counterexample triple.
+5. **Conclude strictly from the definitions:** Equivalence needs reflexive, symmetric, transitive; non-strict partial order needs reflexive, antisymmetric, transitive.
+6. **If finite:** Use a matrix or graph to search for counterexamples, then write out a complete argument when a general proof is required.
 
-### Bài tập 1 — Quan hệ cùng phần dư
+### Exercise 1 — Same-Remainder Relation
 
-Trên \(\mathbb Z\), đặt \(aRb\iff a-b\) chia hết cho 5. Hãy chứng minh \(R\) là quan hệ tương đương, liệt kê năm lớp khác nhau và xác định \(12\) thuộc lớp nào.
+On \(\mathbb Z\), let \(aRb\iff a-b\) is divisible by 5. Prove that \(R\) is an equivalence relation, list the five distinct classes, and determine which class \(12\) belongs to.
 
-**Gợi ý:** Dùng tính chia hết của 0, phép lấy đối và phép cộng. Năm lớp là \([0],[1],[2],[3],[4]\), và \(12\in[2]\) vì \(12\equiv2\pmod5\).
+**Hint:** Use divisibility of 0, negation, and addition. The five classes are \([0],[1],[2],[3],[4]\), and \(12\in[2]\) because \(12\equiv2\pmod 5\).
 
-### Bài tập 2 — Phản ví dụ bắc cầu
+### Exercise 2 — Transitivity Counterexample
 
-Trên \(\mathbb R\), đặt \(aRb\iff |a-b|<2\). \(R\) có phản xạ và đối xứng không? Có bắc cầu không?
+On \(\mathbb R\), let \(aRb\iff |a-b|<2\). Is \(R\) reflexive and symmetric? Is it transitive?
 
-**Đáp án gợi ý:** Phản xạ vì \(|a-a|=0<2\); đối xứng vì \(|a-b|=|b-a|\). Không bắc cầu: \(0R1{,}5\) và \(1{,}5R3\) nhưng \(0\not R3\).
+**Hint:** Reflexive because \(|a-a|=0<2\); symmetric because \(|a-b|=|b-a|\). Not transitive: \(0R1{.}5\) and \(1{.}5R3\), yet \(0\not R3\).
 
-### Bài tập 3 — Tập con và phần tử tối tiểu
+### Exercise 3 — Subsets and Minimal Elements
 
-Xét \(P=\{\{a\},\{b\},\{a,b\}\}\) với quan hệ \(\subseteq\). Tìm các phần tử tối tiểu, tối đại, nhỏ nhất và lớn nhất.
+Consider \(P=\{\{a\},\{b\},\{a,b\}\}\) with relation \(\subseteq\). Find the minimal, maximal, least, and greatest elements.
 
-**Đáp án:** Hai phần tử tối tiểu là \(\{a\},\{b\}\); phần tử tối đại duy nhất là \(\{a,b\}\), đồng thời là lớn nhất. Không có phần tử nhỏ nhất.
+**Answer:** The two minimal elements are \(\{a\},\{b\}\); the unique maximal element is \(\{a,b\}\), which is also the greatest element. There is no least element.
 
-### Bài tập 4 — Đồ thị phụ thuộc
+### Exercise 4 — Dependency Graph
 
-Cho các tác vụ \(A,B,C,D\) với cạnh \(A\to C\), \(B\to C\), \(C\to D\). Có bao nhiêu thứ tự tôpô? Nếu thêm cạnh \(D\to A\), điều gì xảy ra?
+Given tasks \(A,B,C,D\) with edges \(A\to C\), \(B\to C\), \(C\to D\). How many topological orders exist? If edge \(D\to A\) is added, what happens?
 
-**Đáp án:** Ban đầu có hai thứ tự: \(A,B,C,D\) và \(B,A,C,D\). Sau khi thêm \(D\to A\), có chu trình \(A\to C\to D\to A\), nên không tồn tại thứ tự tôpô.
+**Answer:** Initially there are two orders: \(A,B,C,D\) and \(B,A,C,D\). After adding \(D\to A\), there is a cycle \(A\to C\to D\to A\), so no topological order exists.
 
-### Bài tập 5 — Phân biệt thứ tự trên vai trò và trên quyền
+### Exercise 5 — Distinguishing Orders on Roles vs. Permissions
 
-Có ba vai trò \(r_1,r_2,r_3\) với tập quyền \(P(r_1)=\{read\}\), \(P(r_2)=\{read\}\), \(P(r_3)=\{read,write\}\). Đặt \(r_iRr_j\iff P(r_i)\subseteq P(r_j)\). Quan hệ trên tập ba vai trò có phản đối xứng không? Làm sao sửa mô hình thành poset?
+There are three roles \(r_1,r_2,r_3\) with permission sets \(P(r_1)=\{read\}\), \(P(r_2)=\{read\}\), \(P(r_3)=\{read,write\}\). Define \(r_iRr_j\iff P(r_i)\subseteq P(r_j)\). Is the relation on the three roles antisymmetric? How can the model be fixed into a poset?
 
-**Đáp án:** Không phản đối xứng vì \(r_1Rr_2\), \(r_2Rr_1\) nhưng \(r_1\ne r_2\). Hãy lấy các **lớp vai trò có cùng quyền** làm phần tử của tập nền, rồi áp dụng quan hệ bao hàm giữa các tập quyền phân biệt.
+**Answer:** Not antisymmetric because \(r_1Rr_2\) and \(r_2Rr_1\) while \(r_1\ne r_2\). Take **equivalence classes of roles with identical permissions** as the elements of the underlying set, and apply subset inclusion between the distinct permission sets.
 
-### Bài tập 6 — Tự mô hình hóa một tình huống thực
+### Exercise 6 — Modeling a Real-World Scenario
 
-Hãy chọn một trong hai bài toán:
+Choose one of the two problems:
 
-- **Quản lý chuyên đề học:** Các chuyên đề có tiền điều kiện; lập đồ thị phụ thuộc, phát hiện chu trình, xác định những chuyên đề có thể học song song và tạo một thứ tự tôpô.
-- **Nhóm thiết bị mạng:** Các thiết bị được liên kết bằng kết nối hai chiều; mô hình hóa quan hệ đi tới được, tìm thành phần liên thông và giải thích việc kết nối thêm hai thiết bị ở hai thành phần khác nhau thay đổi phân hoạch ra sao.
+- **Course topic management:** Topics have prerequisites; build the dependency graph, detect cycles, identify topics that can be studied in parallel, and produce a topological order.
+- **Network device groups:** Devices are linked by bidirectional connections; model reachability, find connected components, and explain how adding a link between two devices in different components changes the partition.
 
-Với bài chọn, viết rõ tập nền, định nghĩa quan hệ, ba tính chất cần kiểm tra, dữ liệu đầu vào, kết quả đầu ra và độ phức tạp của thuật toán dự kiến.
+For your chosen problem, write out the underlying set, relation definition, three properties to check, input data, output result, and expected algorithm complexity.
 
-## 12. Tổng kết
+## 12. Summary
 
-**Quan hệ** là một tập các cặp có thứ tự. Sáu tính chất thường gặp — phản xạ, phi phản xạ, đối xứng, phản đối xứng, bất đối xứng và bắc cầu — giúp xác định cấu trúc logic của mối liên hệ.
+A **relation** is a set of ordered pairs. Six common properties—reflexive, irreflexive, symmetric, antisymmetric, asymmetric, and transitive—determine the logical structure of a relationship.
 
-- **Tương đương:** phản xạ + đối xứng + bắc cầu; tạo các **lớp tương đương** và một **phân hoạch**. Trong thuật toán, Union–Find quản lý hiệu quả các nhóm tạo bởi phép gộp.
-- **Thứ tự bộ phận không chặt:** phản xạ + phản đối xứng + bắc cầu; cho phép các phần tử **không so sánh được**. Biểu đồ Hasse và DAG giúp nhìn, lưu trữ, xử lý phụ thuộc.
-- **Thứ tự toàn phần:** là thứ tự bộ phận mà mọi cặp đều so sánh được. Sắp xếp tôpô chọn một thứ tự toàn phần **phù hợp với** các ràng buộc của DAG.
-- **Bao đóng:** bổ sung những cặp bắt buộc để đạt tính chất mong muốn, ví dụ bao đóng bắc cầu biểu diễn mọi phụ thuộc gián tiếp.
+- **Equivalence:** reflexive + symmetric + transitive; yields **equivalence classes** and a **partition**. Algorithmically, Union–Find efficiently manages groups created by merge operations.
+- **Non-strict partial order:** reflexive + antisymmetric + transitive; allows **incomparable** elements. Hasse diagrams and DAGs help visualize, store, and process dependencies.
+- **Total order:** a partial order in which every pair is comparable. Topological sorting chooses a total order **compatible with** DAG constraints.
+- **Closure:** adds required pairs to achieve a desired property, such as the transitive closure representing all indirect dependencies.
 
-Từ toán học cốt lõi đến ứng dụng, việc ghi rõ **tập nền, chiều của quan hệ, loại thứ tự, tính bắc cầu và các bất biến** giúp tránh những lỗi thiết kế khó phát hiện. Những khái niệm này là nền tảng để học logic, đồ thị, cấu trúc dữ liệu, lập lịch trên hệ điều hành, mô hình quan hệ trong cơ sở dữ liệu và thứ tự sự kiện trong hệ phân tán.
+From core mathematics to applications, explicitly stating **the underlying set, relation direction, order type, transitivity, and invariants** prevents subtle design bugs. These concepts form the foundation for studying logic, graphs, data structures, OS scheduling, relational database modeling, and event ordering in distributed systems.

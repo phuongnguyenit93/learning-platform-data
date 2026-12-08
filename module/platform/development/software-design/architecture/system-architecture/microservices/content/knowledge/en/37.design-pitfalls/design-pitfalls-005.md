@@ -1,21 +1,21 @@
-# Dùng chung cơ sở dữ liệu và bỏ qua quyền sở hữu
+# Sharing Databases and Ignoring Ownership
 
-> **Chủ đề:** Software Design · System Architecture · Microservices  
-> **Nhóm kiến thức:** Sai lầm thiết kế  
-> **Mục tiêu:** Nhận diện vì sao nhiều microservices cùng ghi và phụ thuộc trực tiếp vào một cơ sở dữ liệu có thể làm mất ranh giới domain, tăng coupling, tạo rủi ro bảo mật và khiến việc thay đổi dịch vụ trở nên khó khăn; hiểu cách thiết kế quyền sở hữu dữ liệu rõ ràng và chuyển đổi an toàn.
+> **Topic:** Software Design · System Architecture · Microservices  
+> **Knowledge area:** Design Pitfalls  
+> **Objective:** Understand why having multiple microservices write to and directly depend on a shared database erodes domain boundaries, increases coupling, introduces security risks, and makes service changes difficult; learn how to design clear data ownership and transition safely.
 
-## 1. Shared database là gì?
+## 1. What Is a Shared Database?
 
-Trong kiến trúc microservices, một database dùng chung có thể xuất hiện dưới nhiều hình thức:
+In a microservices architecture, a shared database can take several forms:
 
-- Nhiều service cùng truy cập một database và cùng đọc/ghi các bảng.
-- Mỗi service có repository riêng nhưng cùng dùng một schema và không có quy tắc ownership.
-- Service A gọi database trực tiếp để đọc hoặc cập nhật bảng thuộc nghiệp vụ của Service B.
-- Một nhóm thay đổi column, index, constraint hoặc stored procedure làm service khác hỏng.
-- Các service dùng chung một database user có quyền đọc/ghi toàn bộ schema.
-- Một service ghi dữ liệu, các service khác dựa vào trigger hoặc query trực tiếp để nhận biết thay đổi.
+- Multiple services access the same database and read/write the same tables.
+- Each service has its own code repository yet shares a single schema with no ownership rules.
+- Service A queries or updates business tables belonging to Service B directly in the database.
+- One team alters a column, index, constraint, or stored procedure, breaking another service.
+- Services share a single database user with read/write access across the entire schema.
+- One service writes data while others rely on database triggers or direct queries to detect changes.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Service --------+
@@ -27,49 +27,49 @@ Reporting Service ----+        +--> orders
                                +--> customers
 ~~~
 
-Điểm đáng lo không chỉ là các database vật lý nằm cùng một server. Vấn đề xuất hiện khi **nhiều service cùng có quyền quyết định cấu trúc, trạng thái và cách diễn giải dữ liệu của nhau**.
+The concern is not simply that physical databases live on the same server. The problem arises when **multiple services share authority over each other's data structure, state, and interpretation**.
 
-Một cụm PostgreSQL có thể phục vụ nhiều service mà vẫn giữ ownership nếu mỗi domain có schema, role, migration authority và access policy riêng. Ngược lại, mỗi service có một connection string riêng nhưng cùng sửa các bảng của nhau vẫn là shared database ở cấp kiến trúc.
+A single PostgreSQL cluster can serve multiple services while preserving ownership if each domain has its own schema, role, migration authority, and access policy. Conversely, giving every service its own connection string while still mutating each other's tables remains a shared database architecturally.
 
-**Database per service là quy tắc về quyền sở hữu và ranh giới truy cập dữ liệu.** Nó không nhất thiết đòi mỗi service phải có một máy chủ database vật lý riêng.
+**Database-per-service is a rule about data ownership and access boundaries.** It does not necessarily mandate a separate physical database server for every service.
 
-## 2. Vì sao shared database thường xuất hiện?
+## 2. Why Do Shared Databases Appear So Often?
 
-Các lý do ban đầu thường hợp lý:
+Initial reasons are often reasonable:
 
-- Dự án còn nhỏ, một database dễ thiết lập và backup.
-- Team muốn tránh chi phí nhiều database instances.
-- Nhiều service cần join dữ liệu và muốn query trực tiếp.
-- Một ứng dụng cũ được tách thành nhiều service nhưng giữ nguyên schema.
-- Đội ngũ muốn triển khai nhanh, chưa xác định bounded contexts.
-- Reporting cần truy vấn nhiều bảng nghiệp vụ.
-- Một số thao tác cần transaction xuyên qua các phần của ứng dụng.
+- The project is small, and a single database is easy to provision and back up.
+- The team wants to avoid the cost of multiple database instances.
+- Several services need to join data and prefer querying directly.
+- A legacy application was split into services while keeping the original schema intact.
+- The team wants to ship fast before bounded contexts are defined.
+- Reporting needs to query across multiple business tables.
+- Certain operations need transactions spanning multiple parts of the application.
 
-Ở giai đoạn đầu, một database chung có thể giảm công việc vận hành. Nhưng khi số service và team tăng, các quyết định tưởng như tiện lợi tạo ra coupling khó nhìn thấy:
+Early on, a shared database reduces operational work. As services and teams grow, seemingly convenient shortcuts create hidden coupling:
 
-1. Một service không thể thay đổi schema nếu chưa biết mọi consumer.
-2. Một team có thể vô tình phá query của team khác.
-3. Quyền truy cập dữ liệu rộng hơn mức cần thiết.
-4. Database trở thành điểm nghẽn về performance và release.
-5. Các domain bị ràng buộc vào cùng mô hình dữ liệu.
-6. Không rõ ai chịu trách nhiệm khi dữ liệu sai.
-7. Việc tách service sau này trở thành một dự án data migration lớn.
+1. A service cannot alter its schema without identifying every consumer.
+2. One team can accidentally break another team's queries.
+3. Data permissions are broader than necessary.
+4. The database becomes a performance and release bottleneck.
+5. Domains become locked into a single data model.
+6. Accountability is unclear when data is wrong.
+7. Separating services later becomes a major data migration project.
 
-**Shared database thường bắt đầu như một lựa chọn tiết kiệm, sau đó trở thành một ranh giới ownership không rõ ràng.**
+**A shared database often begins as a cost-saving convenience and turns into blurred ownership boundaries.**
 
-## 3. Database per service không có nghĩa mỗi service phải tự quản một database server
+## 3. Database-per-Service Does Not Mean Every Service Runs Its Own Database Server
 
-Cần phân biệt các cấp độ:
+Distinguish the isolation levels:
 
-| Cấp độ | Cách tổ chức | Ý nghĩa ownership |
+| Level | Organization | Ownership implication |
 |---|---|---|
-| **Một cluster, một schema chung** | Nhiều service dùng cùng schema/tables | Ownership dễ bị trộn nếu quyền không giới hạn |
-| **Một cluster, schema riêng** | Mỗi domain có schema và role riêng | Có thể giữ ownership logic nếu access được kiểm soát |
-| **Một cluster, database riêng** | Mỗi service/domain có database riêng trong cùng engine cluster | Ranh giới rõ hơn, vẫn chia sẻ hạ tầng/failure domain |
-| **Cluster riêng** | Mỗi service hoặc domain có cluster riêng | Isolation cao hơn, chi phí và vận hành tăng |
-| **Managed database riêng** | Mỗi domain dùng instance/service managed riêng | Có thể tách scaling, security và lifecycle rõ hơn |
+| **One cluster, one shared schema** | Services share schemas and tables | Ownership easily blurs unless permissions are strictly scoped |
+| **One cluster, separate schemas** | Each domain has its own schema and role | Logical ownership is possible if access is controlled |
+| **One cluster, separate databases** | Each service/domain has its own database in one engine cluster | Clearer boundaries, though infrastructure and failure domain remain shared |
+| **Separate clusters** | Each service or domain runs its own cluster | Stronger isolation; higher cost and operational effort |
+| **Separate managed databases** | Each domain uses an independent managed instance/service | Separates scaling, security, and lifecycle more cleanly |
 
-Một lựa chọn trung gian có thể phù hợp:
+A balanced middle ground:
 
 ~~~text
 PostgreSQL Cluster
@@ -87,70 +87,70 @@ PostgreSQL Cluster
         +-- inventory schema/migrations
 ~~~
 
-Các database vẫn chia sẻ CPU, memory, storage và failure domain của cluster. Nếu một workload làm cạn connection hoặc I/O, những database khác có thể bị ảnh hưởng. Tuy vậy, quyền truy cập và migration ownership đã có thể rõ hơn đáng kể.
+Databases still share CPU, memory, storage, and the cluster's failure domain. If one workload exhausts connections or I/O, others can suffer. Still, access permissions and migration ownership are already far clearer.
 
-**Tách ownership logic trước, tách hạ tầng vật lý theo nhu cầu.** Không cần tạo một cluster mới cho mọi service nếu chi phí và mức cô lập chưa tương xứng.
+**Separate logical ownership first; separate physical infrastructure as needed.** Do not spin up a dedicated cluster for every service before cost and isolation needs justify it.
 
-## 4. Nguyên tắc cốt lõi: Một nguồn sự thật cho mỗi dữ kiện nghiệp vụ
+## 4. Core Principle: One Source of Truth per Business Fact
 
-Một domain service phải có quyền quyết định dữ liệu thuộc nghiệp vụ của mình.
+A domain service must hold authority over the data belonging to its business capability.
 
-Ví dụ:
+Example:
 
-| Dữ kiện | Domain owner | Các service khác nên dùng |
+| Fact | Domain owner | Other services should use |
 |---|---|---|
-| Order lifecycle, order items | Order | API hoặc Order events/read model |
+| Order lifecycle, order items | Order | Order API or events/read model |
 | Payment attempts, captures, refunds | Payment | Payment API/events |
-| Inventory reservation, stock adjustment | Inventory | Inventory API/events |
-| Customer identity/profile | Customer | Customer API hoặc projection |
+| Inventory reservations, stock adjustments | Inventory | Inventory API/events |
+| Customer identity/profile | Customer | Customer API or projection |
 | Shipment lifecycle | Fulfillment | Fulfillment API/events |
-| Search index | Search/derived-data owner | Rebuild từ nguồn được công bố |
+| Search index | Search/derived-data owner | Rebuilt from published sources |
 
-Order có thể lưu payment reference và một projection trạng thái để hiển thị checkout. Nhưng Payment domain vẫn sở hữu ledger, provider transaction IDs và quy tắc refund.
+Order may store a payment reference and a status projection to display during checkout. Still, the Payment domain owns the ledger, provider transaction IDs, and refund rules.
 
-Tương tự, Inventory có thể công bố số lượng khả dụng theo contract; Order không được tự cập nhật bảng reservation để ép một đơn hàng qua trạng thái confirmed.
+Likewise, Inventory publishes available stock per contract; Order must never update the `reservation` table directly to force an order to confirmed.
 
-**Một service có thể lưu bản sao hoặc projection của dữ liệu domain khác, nhưng phải biết bản sao đó được tạo từ đâu, cập nhật theo cách nào và không có thẩm quyền ghi ngược vào nguồn.**
+**A service can store a copy or projection of another domain's data, provided it knows where that copy came from, how it updates, and holds no authority to write back to the source.**
 
-## 5. Những dạng coupling do shared database tạo ra
+## 5. Types of Coupling Created by Shared Databases
 
 ### 5.1. Schema coupling
 
-Service A thêm column, đổi kiểu dữ liệu hoặc rename table khiến Service B lỗi khi chạy query.
+Service A adds a column, changes a data type, or renames a table, breaking Service B's queries.
 
 ### 5.2. Query coupling
 
-Service B phụ thuộc vào join giữa những bảng nội bộ của Service A. Cách tổ chức bảng trở thành một phần API không được công bố.
+Service B relies on joins across Service A's internal tables. Table layout becomes an undocumented API.
 
 ### 5.3. Transaction coupling
 
-Một request cần transaction bao trùm các bảng thuộc nhiều domain. Team không thể thay đổi một phần mà không hiểu toàn bộ transaction.
+A single request needs a transaction spanning tables across multiple domains. Teams cannot change one part without understanding the entire transaction.
 
 ### 5.4. Deployment coupling
 
-Migration của một service phải chạy trước/sau migration của service khác theo thứ tự không rõ. Các release buộc phải phối hợp.
+One service's migrations must run before or after another's in an implicit order, forcing coordinated releases.
 
 ### 5.5. Security coupling
 
-Service cần đọc một vài field nhưng credential lại có quyền đọc toàn bộ database. Lỗ hổng ở một service có thể làm lộ dữ liệu của nhiều domain.
+A service needs a few fields yet holds credentials allowing reads across the whole database. A breach in one service exposes multiple domains.
 
 ### 5.6. Performance coupling
 
-Query analytics hoặc batch job của một service chiếm connection, I/O, locks và CPU làm chậm service giao dịch khác.
+An analytics query or batch job in one service consumes connections, I/O, locks, and CPU, slowing transactional services.
 
 ### 5.7. Operational coupling
 
-Một sự cố database, maintenance window hoặc failover cùng lúc ảnh hưởng tất cả service dù mức criticality khác nhau.
+A database outage, maintenance window, or failover affects all services simultaneously regardless of differing criticality.
 
 ### 5.8. Semantic coupling
 
-Các service cùng dùng một column nhưng hiểu ý nghĩa khác nhau. Ví dụ status PAID có thể bị diễn giải thành authorized, captured hoặc settled.
+Services share a column while interpreting its meaning differently. For example, `PAID` may be read as authorized, captured, or settled.
 
-Những coupling này làm giảm khả năng thay đổi độc lập, một trong các lợi ích quan trọng của microservices.
+These forms of coupling undermine independent change—one of the primary benefits of microservices.
 
-## 6. Vì sao join trực tiếp qua database là một ranh giới nguy hiểm?
+## 6. Why Direct Cross-Database Joins Are a Dangerous Boundary
 
-Giả sử Order Service cần tên khách hàng:
+Suppose Order Service needs the customer's name:
 
 ~~~sql
 SELECT
@@ -163,49 +163,49 @@ JOIN customers c
 WHERE o.order_id = :order_id;
 ~~~
 
-Query có thể chạy tốt hôm nay. Nhưng Order đang phụ thuộc vào:
+The query works today. Yet Order now depends on:
 
-- Tên bảng customers.
-- Tên và kiểu cột customer_id.
-- Quy tắc xóa/ẩn hồ sơ khách hàng.
-- Quyền truy cập PII.
-- Cách Customer domain chuẩn hóa tên.
-- Migration và index của Customer.
-- Semantics của dữ liệu tại thời điểm hiện tại hay thời điểm đặt hàng.
+- The `customers` table name.
+- The `customer_id` column name and type.
+- Customer deletion/soft-hide rules.
+- PII access permissions.
+- How the Customer domain formats names.
+- Customer's migrations and indexes.
+- Whether the semantics require current profile data or point-in-time order data.
 
-Nếu Customer đổi mô hình từ một bảng sang nhiều bảng hoặc chuyển database, Order phải thay đổi theo.
+If Customer splits its single table into multiple tables or moves databases, Order breaks too.
 
-Có thể thay bằng:
+Alternatives:
 
-- Gọi Customer API khi cần dữ liệu mới và phù hợp latency.
-- Lưu snapshot dữ liệu cần thiết tại thời điểm nghiệp vụ, ví dụ tên nhận hóa đơn.
-- Duy trì một read model/projection được cập nhật qua events.
-- Dùng data warehouse cho truy vấn phân tích liên domain.
+- Call Customer API when fresh data is needed and fits latency budgets.
+- Store a snapshot of needed fields at transaction time, such as invoice recipient name.
+- Maintain a read model/projection updated via events.
+- Use a data warehouse for cross-domain analytical queries.
 
-Chọn cách nào phụ thuộc freshness, latency, consistency và quyền dữ liệu. Không phải mọi field đều cần gọi API theo từng request.
+The right choice depends on freshness, latency, consistency, and data permissions. Not every field justifies a per-request API call.
 
-**Truy vấn trực tiếp bảng nội bộ của service khác biến schema database thành một API ngầm, không có versioning và compatibility policy.**
+**Querying another service's internal tables turns the database schema into an implicit API lacking versioning and compatibility policies.**
 
-## 7. Quyền sở hữu dữ liệu phải bao gồm quyền ghi, migration và semantics
+## 7. Data Ownership Must Cover Writes, Migrations, and Semantics
 
-Ownership không chỉ là tên team đặt trong service catalog.
+Ownership is more than a team name in a service catalog.
 
-Một owner cần chịu trách nhiệm về:
+An owner is accountable for:
 
-- Định nghĩa nghiệp vụ của từng field và trạng thái.
-- Quyền tạo, cập nhật, xóa hoặc điều chỉnh dữ liệu.
-- Schema migrations và backward compatibility.
-- Constraints, indexes và data retention.
-- Data quality, audit và source of truth.
-- Contract công bố cho consumers.
-- SLO về availability và freshness.
-- Backup/restore và reconciliation.
-- Thông báo breaking changes và deprecation.
-- Xử lý incident và remediation.
+- Business definitions of every field and status.
+- Authority to create, update, delete, or adjust data.
+- Schema migrations and backward compatibility.
+- Constraints, indexes, and data retention.
+- Data quality, auditing, and source of truth.
+- Contracts published to consumers.
+- Availability and freshness SLOs.
+- Backup/restore and reconciliation.
+- Communicating breaking changes and deprecations.
+- Incident handling and remediation.
 
-Một service khác có thể yêu cầu thay đổi dữ liệu qua API/command hoặc event có contract. Owner quyết định thao tác có hợp lệ theo domain rules hay không.
+Other services can request changes via contracted APIs/commands or events. The owner decides whether the operation satisfies domain rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Service
@@ -221,11 +221,11 @@ Inventory API
     +--> Publish ReservationCreated
 ~~~
 
-Order không cần quyền UPDATE trực tiếp vào inventory tables. Inventory giữ quyền thực thi invariant và audit của chính nó.
+Order does not need direct `UPDATE` access to inventory tables. Inventory retains authority to enforce its invariants and audit trail.
 
-## 8. Database user chung là lỗi bảo mật phổ biến
+## 8. Shared Database Users Are a Common Security Flaw
 
-Một tài khoản database dùng chung cho mọi service thường có quyền quá rộng:
+A single database account shared across services usually carries overly broad permissions:
 
 ~~~text
 order-api       \
@@ -235,21 +235,21 @@ reporting-api    /
 batch-worker    /
 ~~~
 
-Nếu một service bị khai thác, attacker có thể đọc hoặc sửa dữ liệu của các domain khác.
+If any service is compromised, an attacker can read or alter data across other domains.
 
-Cần phân tách:
+Separate identities:
 
-- Runtime role theo service/domain.
-- Migration role riêng, chỉ dùng trong pipeline được kiểm soát.
-- Read-only role cho các tác vụ được duyệt.
-- Backup role với quyền cần thiết và hạn chế xóa.
-- Operator/admin role có kiểm soát, MFA và audit.
-- Credentials riêng theo environment và workload identity khi phù hợp.
+- Runtime role per service/domain.
+- Dedicated migration role, used only inside controlled pipelines.
+- Read-only role for approved tasks.
+- Backup role with minimal needed privileges and restricted deletion.
+- Operator/admin role with controls, MFA, and auditing.
+- Per-environment credentials and workload identities where supported.
 
-Ví dụ quyền ở PostgreSQL:
+PostgreSQL permissions example:
 
 ~~~sql
--- Ví dụ minh họa: role runtime của Order.
+-- Illustrative example: Order runtime role.
 CREATE ROLE order_runtime LOGIN;
 GRANT CONNECT ON DATABASE order_db TO order_runtime;
 GRANT USAGE ON SCHEMA order_data TO order_runtime;
@@ -257,31 +257,31 @@ GRANT SELECT, INSERT, UPDATE
 ON ALL TABLES IN SCHEMA order_data
 TO order_runtime;
 
--- Không cấp quyền vào payment_data hoặc inventory_data.
+-- Do not grant privileges on payment_data or inventory_data.
 ~~~
 
-Đây là ví dụ khái niệm. Cần thiết lập default privileges cho objects mới, sequence permissions, schema ownership, role inheritance và credential lifecycle theo phiên bản/thiết kế thực tế.
+This is conceptual. Real setups must configure default privileges for future objects, sequence permissions, schema ownership, role inheritance, and credential lifecycles according to your engine version and design.
 
-**Không dùng superuser cho application runtime.** Quyền runtime và quyền migration phải được tách để một lỗi trong ứng dụng không thể tự thay schema hoặc truy cập mọi dữ liệu.
+**Never use superuser credentials for application runtimes.** Runtime and migration privileges must stay separate so an application bug cannot alter schemas or access unrelated domains.
 
-## 9. Quyền đọc cũng cần ownership
+## 9. Read Access Also Requires Ownership
 
-Nhiều hệ thống chỉ hạn chế quyền ghi, nhưng đọc dữ liệu nhạy cảm cũng có rủi ro.
+Many teams restrict writes while ignoring the risks of broad read access to sensitive data.
 
-Ví dụ Reporting có thể cần số tiền tổng hợp nhưng không cần card data hoặc địa chỉ cá nhân. Thay vì cấp SELECT toàn bộ Payment tables, có thể:
+For instance, Reporting may need aggregate revenue without needing card metadata or home addresses. Instead of granting `SELECT` on all Payment tables:
 
-- Công bố dataset được phép dùng.
-- Mask/tokenize fields nhạy cảm.
-- Cấp view có column-level access.
-- Dùng aggregate/event contract.
-- Cấp quyền theo tenant và mục đích sử dụng.
-- Audit các truy vấn đặc quyền.
+- Publish approved datasets.
+- Mask or tokenize sensitive fields.
+- Grant views with column-level access.
+- Use aggregate/event contracts.
+- Scope access by tenant and intended purpose.
+- Audit privileged queries.
 
-Một service đọc được database không có nghĩa dữ liệu đó được phép dùng cho mọi mục đích. Data classification, retention và privacy policy vẫn áp dụng cho projections và exports.
+Being able to read a database does not authorize using that data for every purpose. Data classification, retention, and privacy policies still apply to projections and exports.
 
-## 10. Migration coupling: Một thay đổi column có thể phá nhiều team
+## 10. Migration Coupling: One Column Rename Can Break Many Teams
 
-Ví dụ Payment đổi tên cột:
+Suppose Payment renames a column:
 
 ~~~text
 Before:
@@ -291,25 +291,25 @@ After:
   payments.payment_state
 ~~~
 
-Nếu Order, Reporting và Support Dashboard đều query bảng trực tiếp, migration có thể làm nhiều consumer hỏng cùng lúc.
+If Order, Reporting, and Support Dashboard query the table directly, the migration breaks multiple consumers at once.
 
-Một cách chuyển đổi an toàn:
+A safer transition:
 
-1. Thêm field mới trong schema.
-2. Cập nhật owner service để ghi/đọc tương thích trong giai đoạn chuyển.
-3. Cung cấp API/view/event contract mới.
-4. Chuyển consumers từng nhóm.
-5. Đo usage của field cũ.
-6. Xác nhận không còn consumer.
-7. Xóa field cũ theo deprecation policy.
+1. Add the new column to the schema.
+2. Update the owner service to write/read compatibly during transition.
+3. Expose the updated API/view/event contract.
+4. Migrate consumers batch by batch.
+5. Measure usage of the legacy field.
+6. Confirm zero remaining consumers.
+7. Drop the legacy field per deprecation policy.
 
-Đây là mô hình expand–migrate–contract. Nó cần compatibility window đủ dài cho các phiên bản consumer đang chạy.
+This is the expand–migrate–contract pattern. It requires a compatibility window long enough for live consumer versions.
 
-Nếu consumer query trực tiếp bảng, không thể dễ dàng biết ai còn dùng field. Khi chuyển sang contract được quản lý, usage và version có thể được quan sát rõ hơn.
+When consumers query tables directly, tracking who still uses a column is difficult. Moving to managed contracts makes usage and version adoption observable.
 
-## 11. Database migration ownership
+## 11. Database Migration Ownership
 
-Mỗi schema cần một nhóm có thẩm quyền thay đổi. Một mô hình:
+Each schema needs one team authorized to change it. Model:
 
 ~~~text
 Database cluster
@@ -327,24 +327,24 @@ Database cluster
         migrations: inventory repository
 ~~~
 
-Quy tắc:
+Rules:
 
-- Mỗi schema có migration owner.
-- Runtime service không tự chạy DDL.
-- Migration được version trong repository phù hợp.
-- Pipeline kiểm tra thứ tự và khả năng tương thích.
-- Dùng expand–migrate–contract cho rolling deployments.
-- Có backup/restore strategy trước thay đổi phá dữ liệu.
-- Có kiểm soát lock duration và impact trên production.
-- Không cho team khác tự sửa schema owner để giải quyết query tạm thời.
+- Every schema has a migration owner.
+- Runtime services do not run DDL autonomously.
+- Migrations are versioned inside the owning repository.
+- Pipelines verify ordering and backward compatibility.
+- Use expand–migrate–contract for rolling deployments.
+- Keep backup/restore strategies ready before destructive changes.
+- Control lock duration and production impact.
+- Never allow external teams to alter an owner's schema just to fix an ad-hoc query.
 
-Nếu dùng một database cluster chung, platform team có thể quản lý engine upgrades, backups và capacity; domain teams quản lý schema thuộc domain. Phân chia này phải được ghi trong ownership model.
+When sharing a database cluster, the platform team can manage engine upgrades, backups, and capacity while domain teams manage their domain schemas. Document this split in the ownership model.
 
-## 12. Transaction xuyên domain và cám dỗ dùng shared database
+## 12. Cross-Domain Transactions and the Temptation of Shared Databases
 
-Một lý do thường được đưa ra để dùng chung database là cần transaction ACID xuyên nhiều bảng.
+A common argument for a shared database is needing ACID transactions across multiple tables.
 
-Ví dụ:
+Example:
 
 ~~~text
 BEGIN
@@ -354,18 +354,18 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu cả ba bảng cùng nằm trong một database, transaction đơn giản. Nhưng điều đó có thể trộn ba domain với state machines và quyền sở hữu khác nhau.
+Putting all three tables in one database makes the transaction look simple, yet it mixes three domains with distinct state machines and owners.
 
-Cần hỏi:
+Ask:
 
-- Đây có thực sự là một invariant phải commit atomically?
-- Các dữ kiện có cùng bounded context không?
-- Có external side effect không?
-- Có thể chấp nhận trạng thái trung gian không?
-- Có thể dùng reservation, saga hoặc outbox không?
-- Có cần một domain orchestration owner không?
+- Is this truly a single invariant that must commit atomically?
+- Do these facts belong to the same bounded context?
+- Are external side effects involved?
+- Are intermediate states acceptable?
+- Can reservations, sagas, or an outbox handle coordination?
+- Does the workflow need a domain orchestration owner?
 
-Với Order, Inventory và Payment độc lập, một workflow có thể là:
+With independent Order, Inventory, and Payment domains, a workflow can be:
 
 ~~~text
 Create Order (PENDING)
@@ -382,15 +382,15 @@ Confirm Order
       +--> On failure: release reservation / compensate
 ~~~
 
-Đây là một saga hoặc workflow có bước và hành động bù. Nó phức tạp hơn local transaction, nhưng giữ ownership và cho phép từng domain thực thi quy tắc riêng.
+This is a saga or multi-step workflow with compensating actions. It is more complex than a local transaction, yet preserves ownership and lets each domain enforce its own rules.
 
-Không phải mọi transaction phân tán đều cần saga phức tạp; có thể có orchestration hoặc choreography tùy workflow. Quan trọng là trạng thái trung gian, timeout, retry, idempotency và compensation phải được thiết kế rõ.
+Not every distributed transaction demands a heavy saga; orchestration or choreography can fit depending on the workflow. What matters is designing intermediate states, timeouts, retries, idempotency, and compensation explicitly.
 
-## 13. Transactional outbox thay cho đọc bảng của nhau
+## 13. Transactional Outbox Instead of Reading Each Other's Tables
 
-Nếu một service cần thông báo thay đổi, không nên yêu cầu consumer query trực tiếp bảng nguồn để phát hiện.
+When a service needs to announce state changes, consumers should not poll or query source tables directly.
 
-Một pattern phổ biến:
+A common pattern:
 
 ~~~text
 Order DB transaction
@@ -411,21 +411,21 @@ Order DB transaction
           +--> Reporting consumer
 ~~~
 
-Outbox record được commit cùng transaction với thay đổi nghiệp vụ. Relay có thể publish event theo delivery semantics đã chọn. Consumers xử lý idempotent và duy trì projection riêng.
+The outbox record commits in the same transaction as the business mutation. A relay publishes events under the chosen delivery semantics. Consumers process idempotently and maintain their own projections.
 
-Lợi ích:
+Benefits:
 
-- Consumer không cần đọc bảng nội bộ.
-- Producer kiểm soát event semantics.
-- Có thể quan sát delivery lag và retry.
-- Consumers không phải deploy cùng database migration.
-- Data ownership rõ hơn.
+- Consumers never read internal tables.
+- Producers control event semantics.
+- Delivery lag and retries are observable.
+- Consumers do not deploy alongside database migrations.
+- Data ownership becomes clearer.
 
-Outbox không tự bảo đảm exactly-once end-to-end. Publish có thể lặp, consumer phải deduplicate hoặc idempotent; event contract cần event ID, aggregate ID/version và schema evolution policy.
+An outbox alone does not guarantee end-to-end exactly-once processing. Publishes can repeat, so consumers must deduplicate or be idempotent; event contracts need event IDs, aggregate IDs/versions, and schema evolution policies.
 
-## 14. Read models và dữ liệu sao chép có kiểm soát
+## 14. Read Models and Controlled Data Replication
 
-Một consumer cần dữ liệu từ nhiều domain có thể xây read model:
+A consumer needing data across domains can build a read model:
 
 ~~~text
 Order events --------+
@@ -435,25 +435,25 @@ Customer events -----+                         v
                                                Query API
 ~~~
 
-Read model được sở hữu bởi team tiêu thụ hoặc một domain phù hợp, với contract nguồn rõ ràng.
+The read model is owned by the consuming team or an appropriate domain, backed by clear upstream contracts.
 
-Cần quy định:
+Specify:
 
-- Fields được lấy từ nguồn nào.
-- Freshness objective và watermark.
-- Cách xử lý late/duplicate/out-of-order events.
-- Rebuild/backfill và schema version.
-- Reconciliation với source of truth.
-- Quyền truy cập và data minimization.
-- Owner chịu trách nhiệm khi projection sai.
+- Which fields come from which sources.
+- Freshness objectives and watermarks.
+- Handling for late, duplicate, or out-of-order events.
+- Rebuild/backfill and schema versions.
+- Reconciliation with sources of truth.
+- Access permissions and data minimization.
+- Who owns fixing broken projections.
 
-Bản sao có thể stale trong một cửa sổ chấp nhận. Nếu workflow cần quyết định tài chính hoặc reservation, phải truy vấn/ủy quyền qua domain có thẩm quyền theo semantics phù hợp.
+Copies can lag within an acceptable window. When a workflow needs authoritative financial or reservation decisions, query or delegate to the authoritative domain according to contract.
 
-**Read model không phải một nguồn sự thật thứ hai.** Nó là phép chiếu có mục đích, có thể tái tạo và có quy tắc freshness.
+**A read model is not a second source of truth.** It is a purpose-built projection that is rebuildable and governed by freshness rules.
 
-## 15. CQRS: Tách mô hình ghi và đọc mà không phá ownership
+## 15. CQRS: Separating Write and Read Models Without Breaking Ownership
 
-CQRS có thể hữu ích khi write model cần invariants chặt chẽ, còn read model cần dữ liệu tổng hợp từ nhiều nguồn.
+CQRS helps when the write model needs strict invariants while the read model serves queries aggregating multiple sources.
 
 ~~~text
 Commands
@@ -471,36 +471,36 @@ Domain write model
             Queries
 ~~~
 
-Write model sở hữu state và quyết định hợp lệ. Read model phục vụ query theo nhu cầu consumer.
+The write model owns state and validity decisions. The read model serves consumer queries.
 
-CQRS không bắt buộc phải dùng event sourcing hoặc nhiều database server. Có thể dùng một database với read views nếu quy mô nhỏ, miễn là ownership và write paths rõ.
+CQRS does not mandate event sourcing or separate database servers. At small scale, one database with dedicated read views can suffice, provided ownership and write paths stay clear.
 
-Không áp CQRS chỉ để tránh một query join. Cần cân nhắc thêm pipeline, eventual consistency, backfill, monitoring và data lifecycle.
+Do not adopt CQRS merely to avoid a SQL join. Weigh the added pipeline complexity, eventual consistency, backfills, monitoring, and data lifecycle costs.
 
-## 16. Reporting và analytics không nên đọc tùy tiện OLTP tables
+## 16. Reporting and Analytics Should Not Arbitrarily Query OLTP Tables
 
-Reporting query trực tiếp các bảng giao dịch có thể gây:
+Running reporting queries directly on transactional tables can cause:
 
-- Full scans và locks ảnh hưởng API.
-- Query phụ thuộc schema nội bộ.
-- PII được đọc vượt mục đích.
-- Join logic lặp lại trong nhiều dashboard.
-- Kết quả không nhất quán khi các bảng cập nhật khác thời điểm.
-- Không có data freshness hoặc lineage rõ.
+- Full table scans and locks hurting API performance.
+- Queries coupled to internal schemas.
+- PII accessed beyond intended scope.
+- Join logic duplicated across dashboards.
+- Inconsistent results when tables update at different times.
+- Lack of clear freshness or data lineage.
 
-Các lựa chọn:
+Alternatives:
 
-- Read replica chuyên cho reporting nếu phù hợp.
-- CDC pipeline vào warehouse.
-- Domain events và analytical model.
-- Published views với owner và contract.
-- Snapshot/export theo lịch.
+- Dedicated reporting read replicas where suitable.
+- CDC pipelines feeding a data warehouse.
+- Domain events feeding analytical models.
+- Published views with explicit owners and contracts.
+- Scheduled snapshots/exports.
 
-Read replica vẫn là bản sao của database; nếu consumer phụ thuộc trực tiếp vào schema nội bộ, coupling schema chưa được giải quyết. Cần một contract cho dataset, views hoặc warehouse model.
+A read replica is still a copy of the database; if consumers depend directly on internal schemas, schema coupling persists. Define explicit contracts for datasets, views, or warehouse models.
 
-## 17. Shared database và performance coupling
+## 17. Shared Databases and Performance Coupling
 
-Một database chung tạo resource contention:
+A shared database creates resource contention:
 
 ~~~text
 Shared DB
@@ -511,186 +511,186 @@ Shared DB
   +-- Batch jobs: large updates
 ~~~
 
-Một báo cáo chạy lâu có thể chiếm CPU, I/O, memory, locks hoặc connections khiến payment/order latency tăng.
+A long-running report can consume CPU, I/O, memory, locks, or connections, driving up payment and order latency.
 
-Các biện pháp giảm tác động:
+Mitigations:
 
-- Giới hạn connection pools theo service.
-- Tách workload bằng read replicas hoặc warehouse.
-- Query timeout và resource governance.
-- Index/partition phù hợp.
-- Tránh transaction dài.
-- Schedule batch vào thời điểm phù hợp.
-- Theo dõi locks, IOPS, CPU, replication lag và connection saturation.
-- Tách cluster khi yêu cầu isolation đủ lớn.
+- Bound connection pools per service.
+- Offload analytical workloads to read replicas or a warehouse.
+- Enforce query timeouts and resource governance.
+- Apply proper indexing and partitioning.
+- Avoid long-running transactions.
+- Schedule batch jobs during suitable windows.
+- Monitor locks, IOPS, CPU, replication lag, and connection saturation.
+- Split clusters once isolation requirements justify it.
 
-Tuy nhiên, tối ưu tài nguyên không thay thế ownership. Hai service có connection pool riêng nhưng cùng ghi bảng của nhau vẫn bị coupling ở schema và semantics.
+Still, resource tuning does not replace ownership. Two services with separate connection pools that still write to each other's tables remain coupled in schema and semantics.
 
-## 18. Shared database làm tăng blast radius
+## 18. Shared Databases Increase Blast Radius
 
-Một sự cố có thể tác động nhiều domain:
+A single incident can impact multiple domains:
 
-- Migration lỗi làm cả Order và Payment không khởi động.
-- Database failover làm tất cả service mất kết nối.
-- Credential bị lộ cho phép truy cập nhiều domain.
-- Một query sai làm khóa bảng dùng chung.
-- Một batch delete xóa dữ liệu nhiều service.
-- Một schema change phá nhiều consumers.
-- Một database quota hoặc storage full làm toàn bộ hệ thống ngừng ghi.
+- A broken migration prevents both Order and Payment from starting.
+- A database failover disconnects all services at once.
+- Compromised credentials expose multiple domains.
+- A bad query locks shared tables.
+- A batch delete wipes data belonging to multiple services.
+- A schema change breaks multiple consumers.
+- Exhausted quota or full storage halts writes system-wide.
 
-Có thể giảm blast radius bằng:
+Reduce blast radius with:
 
-- Schema/database roles riêng.
-- Quota và connection limits.
+- Separate schemas and database roles.
+- Quotas and connection limits.
 - Workload isolation.
-- Backup và restore ownership.
-- Maintenance/deployment windows có kiểm soát.
-- Database cluster separation theo criticality.
-- Independent failure domains khi cần.
+- Clear backup and restore ownership.
+- Controlled maintenance/deployment windows.
+- Separating database clusters by criticality.
+- Independent failure domains where needed.
 
-Nếu Payment có criticality cao hơn Reporting, dùng cùng một cluster có thể vẫn chấp nhận được nhưng phải có capacity isolation, backup policy, access boundary và recovery priority rõ ràng.
+If Payment has higher criticality than Reporting, sharing a cluster may still be acceptable only with strict capacity isolation, backup policies, access boundaries, and recovery priorities.
 
-## 19. Shared database và testing
+## 19. Shared Databases and Testing
 
-Khi service test dùng chung database hoặc schema với nhiều service:
+When tests across services share a database or schema:
 
-- Test có thể phụ thuộc dữ liệu do test khác tạo.
-- Cleanup có thể xóa dữ liệu của team khác.
-- Migration order khó xác định.
-- Integration tests trở nên chậm và flaky.
-- Khó chạy nhiều test song song.
-- Test fixture bị phụ thuộc vào schema toàn hệ thống.
+- Tests depend on data left by other tests.
+- Cleanup routines delete another team's test data.
+- Migration ordering becomes brittle.
+- Integration tests become slow and flaky.
+- Parallel test execution becomes difficult.
+- Test fixtures couple to the global schema.
 
-Cách cải thiện:
+Improvements:
 
-- Database/schema riêng theo service hoặc test suite.
-- Ephemeral database cho integration tests khi phù hợp.
-- Migration fixtures được version hóa.
-- Contract tests cho API/events.
-- Synthetic test data và tenant isolation.
-- Không dùng production PII trong môi trường test nếu chưa có chính sách bảo vệ.
-- Test migration theo cả upgrade và compatibility window.
+- Dedicated databases/schemas per service or test suite.
+- Ephemeral databases for integration tests where appropriate.
+- Versioned migration fixtures.
+- Contract tests for APIs and events.
+- Synthetic test data and tenant isolation.
+- Never use production PII in test environments without protective policies.
+- Test migrations across both upgrade paths and compatibility windows.
 
-Một service có thể cần integration với database shared infrastructure, nhưng test phải xác định rõ dữ liệu và schema nào thuộc quyền sở hữu của nó.
+A service may run integration tests against shared database engine infrastructure, but tests must clearly isolate the data and schema it owns.
 
-## 20. Những trường hợp dùng chung hạ tầng database vẫn hợp lý
+## 20. Cases Where Sharing Database Infrastructure Still Makes Sense
 
-Không phải mọi chia sẻ vật lý đều là anti-pattern. Các tình huống có thể hợp lý:
+Not all physical sharing is an anti-pattern. Reasonable cases include:
 
-- Nhiều database riêng trên một managed cluster để giảm chi phí.
-- Nhiều schema có ownership rõ và role tách biệt.
-- Một modular monolith có nhiều module cùng bounded context và cùng owner.
-- Một read-only analytics user truy cập published views được duyệt.
-- Shared database platform cung cấp engine, backup, monitoring và patching.
-- Một hệ thống nhỏ đang trong giai đoạn chuyển tiếp, có kế hoạch ownership rõ.
+- Multiple isolated databases on one managed cluster to optimize cost.
+- Separate schemas with strict ownership and distinct roles.
+- A modular monolith where modules share a bounded context and owner.
+- A read-only analytics user querying approved published views.
+- A shared database platform managing engine, backups, monitoring, and patching.
+- A small transitional system with a clear ownership roadmap.
 
-Điều kiện quan trọng:
+Key conditions:
 
-1. Mỗi dataset có owner.
-2. Runtime roles chỉ có quyền cần thiết.
-3. Schema migration có người chịu trách nhiệm.
-4. Service khác không sửa bảng nội bộ tùy ý.
-5. Consumer dùng API, event hoặc published data contract.
-6. Performance và failure isolation được đo.
-7. Có lộ trình tách khi workload/criticality tăng.
+1. Every dataset has an owner.
+2. Runtime roles follow least privilege.
+3. Schema migrations have an accountable owner.
+4. External services never mutate internal tables directly.
+5. Consumers rely on APIs, events, or published data contracts.
+6. Performance and failure isolation are measured.
+7. A split roadmap exists as workload or criticality grows.
 
-**Chia sẻ máy chủ database có thể là quyết định hạ tầng. Chia sẻ quyền quyết định dữ liệu giữa các domain là vấn đề kiến trúc.**
+**Sharing a database server can be an infrastructure decision. Sharing write authority across domains is an architectural flaw.**
 
-## 21. Nhận diện shared database anti-pattern trong thực tế
+## 21. Spotting the Shared Database Anti-Pattern in Practice
 
-Các dấu hiệu cần điều tra:
+Warning signs worth investigating:
 
-- Repository của nhiều service chứa query tới cùng bảng.
-- Migration của service A được đặt trong repository service B.
-- Nhiều database users có quyền owner/superuser.
-- Có stored procedures được nhiều domain gọi và sửa.
-- Một team không thể release vì chờ migration của team khác.
-- Incident database thường ảnh hưởng nhiều domain.
-- Có bảng chứa cột của nhiều bounded contexts.
-- Service gọi database trực tiếp để đọc dữ liệu domain khác.
-- Team dùng database triggers để đồng bộ sang service khác mà không có contract.
-- Không có catalog chỉ rõ table/schema owner.
-- Không thể biết consumer nào đang sử dụng một column.
-- Một report query làm chậm API production.
-- Việc restore một domain đòi hỏi restore toàn bộ database.
-- Không có audit xác định service nào đã sửa record.
+- Repositories of multiple services query the same tables.
+- Service A's migrations live in Service B's repository.
+- Multiple database accounts hold owner/superuser privileges.
+- Shared stored procedures are called and modified by multiple domains.
+- One team cannot release while waiting for another team's migration.
+- Database incidents routinely impact multiple domains.
+- Tables contain columns spanning multiple bounded contexts.
+- Services query the database directly to read another domain's data.
+- Database triggers synchronize changes across services without contracts.
+- No catalog identifies table/schema owners.
+- It is impossible to tell which consumers rely on a column.
+- A reporting query slows production APIs.
+- Restoring one domain requires restoring the entire database.
+- No audit identifies which service modified a record.
 
-Một dấu hiệu đơn lẻ chưa chứng minh phải tách database ngay. Cần xem ownership, criticality, workload và mức độ coupling thực tế.
+A single sign does not prove you must split the database immediately. Evaluate ownership, criticality, workload, and actual coupling.
 
-## 22. Quy trình kiểm kê ownership hiện tại
+## 22. Process for Inventorying Current Ownership
 
-Có thể bắt đầu bằng một inventory:
+Start with an inventory table:
 
 | Dataset/Table | Domain | Writer | Readers | Owner | Classification |
 |---|---|---|---|---|---|
-| orders | Order | Order API | Order, Reporting | Order team | Internal |
-| payment_ledger | Payment | Payment API | Payment, Finance projection | Payment team | Restricted |
-| inventory_reservations | Inventory | Inventory API | Inventory, Order projection | Inventory team | Internal |
-| customer_profiles | Customer | Customer API | Customer, approved consumers | Customer team | Personal data |
-| search_documents | Search | Search indexer | Search API | Search team | Derived |
+| `orders` | Order | Order API | Order, Reporting | Order team | Internal |
+| `payment_ledger` | Payment | Payment API | Payment, Finance projection | Payment team | Restricted |
+| `inventory_reservations` | Inventory | Inventory API | Inventory, Order projection | Inventory team | Internal |
+| `customer_profiles` | Customer | Customer API | Customer, approved consumers | Customer team | Personal data |
+| `search_documents` | Search | Search indexer | Search API | Search team | Derived |
 
-Đây là ví dụ. Khi kiểm kê thực tế, cần xác định:
+This is illustrative. During a real inventory, identify:
 
-- Schema/table/view/procedure nào tồn tại.
-- Service principal nào có quyền đọc/ghi.
-- Query patterns và application dependencies.
-- Migration history và repository owner.
-- Data lineage và event producers/consumers.
-- Retention, backup và restore dependencies.
-- PII/financial classification.
-- Peak query volume và resource consumption.
+- All schemas, tables, views, and procedures.
+- Which service principals hold read/write grants.
+- Query patterns and application dependencies.
+- Migration history and owning repositories.
+- Data lineage and event producers/consumers.
+- Retention, backup, and restore dependencies.
+- PII/financial classifications.
+- Peak query volume and resource usage.
 
-Có thể dùng database catalog, query logs, IAM grants, code search và deployment metadata để thu thập bằng chứng. Không suy luận owner chỉ từ tên bảng.
+Gather evidence from database catalogs, query logs, IAM grants, code search, and deployment metadata. Never infer ownership from table names alone.
 
-## 23. Phân loại quyền truy cập theo ownership
+## 23. Classifying Access Permissions by Ownership
 
-Một ma trận tham khảo:
+Reference permission matrix:
 
-| Vai trò | Quyền thường cần |
+| Role | Typical permissions |
 |---|---|
-| Order runtime | DML trên order schema theo use cases |
-| Payment runtime | DML trên payment schema theo domain rules |
-| Reporting runtime | SELECT trên published datasets/views |
-| Migration pipeline | DDL theo schema owner, chỉ trong release path |
-| Backup agent | Đọc/backup theo policy, không có quyền xóa tùy tiện |
-| Operator | Quyền hỗ trợ có thời hạn và audit |
-| Developer local | Synthetic/test database, không tự động có production access |
+| Order runtime | DML on order schema per use cases |
+| Payment runtime | DML on payment schema per domain rules |
+| Reporting runtime | `SELECT` on published datasets/views |
+| Migration pipeline | DDL as schema owner, restricted to release paths |
+| Backup agent | Read/backup per policy, no arbitrary delete permissions |
+| Operator | Time-bounded, audited support access |
+| Local developer | Synthetic/test databases, no automatic production access |
 
-Cần cân nhắc:
+Considerations:
 
-- Role inheritance có thể vô tình cấp quyền rộng.
-- Default privileges cho objects mới.
-- Sequence privileges và stored procedures.
-- Views có thể chạy với owner privileges tùy cấu hình engine.
-- Row-level security cần test cả owner/bypass roles.
-- Connection pooling phải giữ đúng database identity/tenant context.
-- Secrets rotation và audit.
-- Emergency access phải có expiry.
+- Role inheritance can accidentally grant overly broad permissions.
+- Default privileges on newly created objects.
+- Sequence permissions and stored procedures.
+- Views may execute with owner privileges depending on engine settings.
+- Row-level security must be tested against owner/bypass roles.
+- Connection pooling must preserve proper database identity/tenant context.
+- Secrets rotation and auditing.
+- Break-glass emergency access must expire automatically.
 
-**Một schema riêng nhưng mọi service dùng cùng admin credential không tạo isolation thực chất.**
+**Separate schemas provide no real isolation if every service connects with the same admin credential.**
 
-## 24. Chiến lược chuyển từ shared database sang ownership rõ ràng
+## 24. Strategy for Transitioning from a Shared Database to Clear Ownership
 
-Không cần tách mọi thứ cùng lúc. Một lộ trình:
+You do not need to split everything at once. Roadmap:
 
-1. **Inventory:** xác định tables, writers, readers, dependencies và owners.
-2. **Boundaries:** xác định domain nào sở hữu từng dữ kiện và invariant.
-3. **Stop new coupling:** không cho thêm cross-domain writes; mọi ngoại lệ cần owner.
-4. **Separate permissions:** tạo roles và thu hẹp grants theo domain.
-5. **Publish contracts:** tạo API/events/views cho consumers.
-6. **Move writes:** chuyển write path về domain owner.
-7. **Build projections:** chuyển consumers sang read models hoặc events.
-8. **Migrate schema/data:** backfill và đồng bộ incremental có kiểm chứng.
-9. **Cut over:** chọn một write authority tại thời điểm rõ.
-10. **Remove legacy access:** thu hồi quyền đọc/ghi trực tiếp khi usage bằng zero.
-11. **Separate infrastructure:** nếu cần, chuyển database sang cluster riêng.
-12. **Observe:** kiểm tra SLO, lag, query cost và recurrence.
+1. **Inventory:** identify tables, writers, readers, dependencies, and owners.
+2. **Boundaries:** define which domain owns each fact and invariant.
+3. **Stop new coupling:** ban new cross-domain writes; require owner approval for exceptions.
+4. **Separate permissions:** create dedicated roles and narrow grants per domain.
+5. **Publish contracts:** create APIs, events, or views for consumers.
+6. **Move writes:** route write paths through the domain owner.
+7. **Build projections:** migrate consumers to read models or events.
+8. **Migrate schemas/data:** run verified backfill and incremental synchronization.
+9. **Cut over:** establish a single write authority at a clear moment.
+10. **Remove legacy access:** revoke direct read/write permissions once usage hits zero.
+11. **Separate infrastructure:** move databases to separate clusters if needed.
+12. **Observe:** verify SLOs, lag, query costs, and prevent regression.
 
-Bước 3 rất quan trọng: nếu tiếp tục tạo cross-domain writes trong khi đang tách, migration sẽ luôn phải chạy theo một mục tiêu thay đổi.
+Step 3 is vital: allowing new cross-domain writes while separating turns the migration into a moving target.
 
-## 25. Strangler pattern cho quyền sở hữu dữ liệu
+## 25. Strangler Pattern for Data Ownership
 
-Có thể chuyển từng bảng hoặc capability qua một façade:
+Migrate one table or capability at a time behind a facade:
 
 ~~~text
 Consumers
@@ -703,23 +703,23 @@ Published Data/API Boundary
    +---- new path ------> Domain-owned Database
 ~~~
 
-Ban đầu façade có thể đọc từ shared database. Sau khi domain owner nhận quyền ghi, façade chuyển sang API hoặc projection mới.
+Initially, the facade can read from the shared database. Once the domain owner takes over writes, the facade switches to the new API or projection.
 
-Cần xác định rõ:
+Specify clearly:
 
-- Bảng nào là source of truth trong từng giai đoạn.
-- Ai được ghi trong mỗi giai đoạn.
-- Cách đồng bộ dữ liệu thay đổi.
-- Khi nào chuyển consumer.
-- Cách đối soát trước cutover.
-- Cách rollback nếu target sai.
-- Khi nào thu hồi legacy permissions.
+- Which table is the source of truth in each phase.
+- Who is allowed to write in each phase.
+- How changes synchronize.
+- When consumers migrate.
+- How reconciliation runs before cutover.
+- How to roll back if the target fails.
+- When legacy permissions are revoked.
 
-Không để façade duy trì hai nơi cùng được quyền ghi vô thời hạn. Nó chỉ là công cụ chuyển đổi.
+Never allow the facade to leave both paths writable indefinitely. It is strictly a transition mechanism.
 
-## 26. Data migration: Snapshot, backfill và change capture
+## 26. Data Migration: Snapshots, Backfills, and Change Capture
 
-Một quy trình điển hình:
+Typical workflow:
 
 ~~~text
 Legacy shared table
@@ -744,24 +744,24 @@ Legacy shared table
           Controlled write cutover
 ~~~
 
-Những điều kiện cần:
+Prerequisites:
 
-- Stable primary keys và tenant scope.
-- Mapping rõ cho IDs, enum, nulls và units.
-- Snapshot nhất quán theo database engine.
-- CDC checkpoint và ordering semantics.
-- Idempotent import/upsert.
-- Xử lý deletes/tombstones.
-- Reconciliation count, keyed values và business invariants.
-- Cutover window có write freeze hoặc cơ chế đồng bộ đã chứng minh.
-- Backup và rollback/compensation.
-- Quy trình retire old writers.
+- Stable primary keys and tenant scope.
+- Clear mapping for IDs, enums, nulls, and units.
+- Engine-consistent snapshots.
+- CDC checkpoints and ordering semantics.
+- Idempotent imports/upserts.
+- Handling for deletes and tombstones.
+- Reconciliation of counts, keyed values, and business invariants.
+- A cutover window with a write freeze or proven synchronization mechanism.
+- Backups and rollback/compensation plans.
+- Procedure to retire old writers.
 
-Không dùng row count duy nhất để xác nhận migration. Một bảng có thể đủ số dòng nhưng amount, tenant mapping hoặc status sai.
+Never validate a migration by row count alone. A table can match row counts while amounts, tenant mappings, or statuses are wrong.
 
-## 27. Tránh dual-write khi tách database
+## 27. Avoiding Dual Writes When Splitting Databases
 
-Một cách nguy hiểm:
+A dangerous pattern:
 
 ~~~text
 Order API
@@ -771,48 +771,48 @@ Order API
    +--> write new order database
 ~~~
 
-Nếu write đầu thành công và write thứ hai thất bại, hai nguồn lệch nhau. Nếu retry, có thể duplicate. Nếu thứ tự ngược lại, legacy consumer có thể đọc dữ liệu chưa được đồng bộ.
+If the first write succeeds and the second fails, the two stores diverge. Retries can create duplicates. If ordered inversely, legacy consumers read stale or unsynchronized data.
 
-Các lựa chọn an toàn hơn tùy tình huống:
+Safer options depending on the scenario:
 
-- Transactional outbox ở nguồn có thẩm quyền và consumer cập nhật target.
-- CDC từ database cũ tới database mới.
-- Một write authority duy nhất, các hệ khác là read-only projection.
-- Change log bền vững và replay có checkpoint.
-- Domain command chuyển write path sau cutover.
-- Reconciliation và repair có audit trong giai đoạn chuyển.
+- Transactional outbox at the authoritative source with consumers updating the target.
+- CDC from the legacy database to the new database.
+- A single write authority with other systems acting as read-only projections.
+- Durable change logs with checkpointed replay.
+- Domain commands shifting write paths after cutover.
+- Audited reconciliation and repair during the transition.
 
-Nếu buộc phải dual-write, cần idempotency, failure recovery, reconciliation, monitoring và thời hạn kết thúc. Không coi hai lệnh SQL trong cùng một application method là atomic khi chúng đi tới hai database độc lập.
+If dual writes are unavoidable, enforce idempotency, failure recovery, reconciliation, monitoring, and an explicit end date. Never treat two SQL calls inside one application method as atomic when they target two independent databases.
 
-## 28. Xử lý deletes và dữ liệu lịch sử
+## 28. Handling Deletes and Historical Data
 
-Khi chuyển dữ liệu, cần hiểu:
+When migrating data, understand:
 
-- Hard delete có được phát hiện qua CDC không?
-- Soft delete có semantics nào?
-- Tombstone được giữ bao lâu?
-- Có record bị xóa theo yêu cầu privacy không?
-- Historical snapshot có được phép phục hồi record đã xóa không?
-- Consumer có cần biết một entity đã bị xóa?
-- Có legal hold hoặc retention obligation?
-- Các ID có thể được tái sử dụng không?
+- Does CDC capture hard deletes?
+- What are the semantics of soft deletes?
+- How long are tombstones retained?
+- Were any records deleted under privacy requests?
+- Could historical snapshots resurrect deleted records?
+- Do consumers need to know an entity was deleted?
+- Are there legal holds or retention obligations?
+- Can IDs ever be reused?
 
-Nếu target nhận snapshot cũ nhưng không nhận delete events, nó có thể tái sinh dữ liệu không còn hợp lệ.
+If the target loads an older snapshot without receiving delete events, it can resurrect records that should stay gone.
 
-**Deletion là một phần của data contract.** Không chỉ insert/update mới cần đồng bộ.
+**Deletion is part of the data contract.** Inserts and updates are not the only changes requiring synchronization.
 
-## 29. Transaction boundary sau khi ownership được tách
+## 29. Transaction Boundaries After Separating Ownership
 
-Khi mỗi domain sở hữu database riêng, transaction chỉ bảo đảm atomicity trong boundary mà nó quản lý. Workflow liên domain cần mô hình rõ:
+Once each domain owns its own database, transactions guarantee atomicity only within that boundary. Cross-domain workflows need explicit models:
 
-- **Saga orchestration:** một coordinator điều phối các bước và compensation.
-- **Choreography:** services phản ứng với events theo contract.
-- **Reservation/hold:** domain tạo trạng thái tạm có expiry để bảo vệ tài nguyên.
-- **Idempotent commands:** retry không tạo side effect trùng.
-- **Reconciliation:** phát hiện và sửa trạng thái cuối không khớp.
-- **Outbox/inbox:** giữ tính bền vững giữa database và broker.
+- **Saga orchestration:** a coordinator drives steps and compensations.
+- **Choreography:** services react to events per contract.
+- **Reservation/hold:** a domain creates a temporary state with expiry to protect resources.
+- **Idempotent commands:** retries do not create duplicate side effects.
+- **Reconciliation:** detects and repairs mismatched final states.
+- **Outbox/inbox:** maintains durability between databases and brokers.
 
-Ví dụ inventory reservation:
+Inventory reservation example:
 
 ~~~text
 Order Created (PENDING)
@@ -834,11 +834,11 @@ Inventory Reserve
          Order cancelled or retry policy
 ~~~
 
-Reservation có expiry và state transitions rõ. Order không cập nhật trực tiếp cột reserved trong database Inventory.
+Reservations have clear expiries and state transitions. Order never directly updates a `reserved` column in Inventory's database.
 
-## 30. Reporting cần dữ liệu liên domain nhưng không cần quyền sở hữu nguồn
+## 30. Reporting Needs Cross-Domain Data Without Source Ownership
 
-Một data warehouse có thể nhận dữ liệu từ nhiều domains:
+A data warehouse can ingest data from multiple domains:
 
 ~~~text
 Order events ----+
@@ -847,54 +847,54 @@ Inventory events-+
 Customer events -+
 ~~~
 
-Warehouse team có thể sở hữu transformations và analytical models, nhưng domain owners vẫn sở hữu ý nghĩa nguồn. Cần contract về:
+The warehouse team can own transformations and analytical models, while domain owners retain ownership of source meanings. Establish contracts covering:
 
-- Schema và semantic definitions.
-- Freshness/watermark.
-- Deletion và correction events.
+- Schema and semantic definitions.
+- Freshness/watermarks.
+- Deletion and correction events.
 - Data classification.
-- Lineage và source references.
+- Lineage and source references.
 - Reconciliation.
-- Consumer access và retention.
+- Consumer access and retention.
 
-Không cho BI dashboard sửa nguồn chỉ để số liệu khớp. Sai lệch phải được sửa ở domain owner hoặc transformation owner đúng chỗ.
+Never let a BI dashboard patch source data just to make metrics line up. Discrepancies must be fixed at the proper domain owner or transformation owner.
 
-## 31. Khi nào shared database vẫn có thể chấp nhận?
+## 31. When Is a Shared Database Still Acceptable?
 
-Có thể chấp nhận nếu:
+Acceptable if:
 
-- Các module cùng một bounded context và cùng owner.
-- Ứng dụng thực chất là modular monolith.
-- Chưa có nhu cầu deploy/scale/security isolation độc lập.
-- Schema ownership và migration process rõ.
-- Runtime access được giới hạn.
-- Shared resource impact được đo và chấp nhận.
-- Có lộ trình thay đổi khi quy mô tăng.
+- Modules belong to the same bounded context and owner.
+- The application is effectively a modular monolith.
+- Independent deploy/scale/security isolation is not yet needed.
+- Schema ownership and migration processes are clear.
+- Runtime access is restricted.
+- Shared resource impact is measured and accepted.
+- A roadmap exists to evolve as scale grows.
 
-Ví dụ một modular monolith có Order, Pricing và Tax modules cùng dùng một database transaction. Đây có thể là thiết kế tốt nếu module boundaries rõ và team chịu trách nhiệm thống nhất.
+For example, a modular monolith with Order, Pricing, and Tax modules sharing one database transaction can be a good design if module boundaries are enforced and one team owns the whole.
 
-Shared database trở thành anti-pattern khi nhiều domain độc lập **đọc/ghi bảng nội bộ của nhau và thay đổi không thể tiến hành độc lập**.
+A shared database becomes an anti-pattern when independent domains **read/write each other's internal tables and cannot evolve independently**.
 
-## 32. Decision matrix: Nên tách hay giữ chung?
+## 32. Decision Matrix: Split or Keep Shared?
 
-| Tiêu chí | Có thể giữ chung | Nên tách ownership/database |
+| Criterion | Can keep shared | Should separate ownership/database |
 |---|---|---|
-| Domain | Cùng bounded context | Khác domain |
-| Team | Cùng owner/lifecycle | Nhiều team có trách nhiệm riêng |
-| Writes | Một module sở hữu | Nhiều service cùng ghi |
-| Transactions | Cùng invariant nội bộ | Transaction xuyên domain thường xuyên |
-| Security | Cùng classification/trust | Quyền hoặc dữ liệu nhạy cảm khác |
-| Scaling | Workload tương tự | Một workload ảnh hưởng workload khác |
-| Release | Cùng release unit chấp nhận được | Migration/release liên tục khóa nhau |
-| Failure domain | Chấp nhận chung | Cần isolation/DR riêng |
-| Data access | Module APIs rõ | Query bảng nội bộ lẫn nhau |
-| Cost | Cluster chung tiết kiệm và đủ headroom | Contention/incident cost cao |
+| Domain | Same bounded context | Different domains |
+| Team | Same owner/lifecycle | Multiple teams with distinct responsibilities |
+| Writes | One owning module | Multiple services writing |
+| Transactions | Same internal invariants | Frequent cross-domain transactions |
+| Security | Same classification/trust | Differing privileges or sensitive data |
+| Scaling | Similar workloads | One workload degrades another |
+| Releases | Shared release unit acceptable | Migrations/releases continually block each other |
+| Failure domain | Shared failure acceptable | Needs separate isolation/DR |
+| Data access | Clear module APIs | Cross-querying internal tables |
+| Cost | Shared cluster saves cost with headroom | High contention/incident cost |
 
-Không có điểm số tuyệt đối. Một điều kiện bảo mật hoặc compliance có thể buộc tách dù chi phí cao. Ngược lại, cùng cluster vẫn có thể đáp ứng nếu ownership logic và isolation được kiểm chứng.
+There is no absolute score. A single security or compliance requirement may force separation despite higher cost. Conversely, sharing a cluster may still work well if logical ownership and isolation are verified.
 
-## 33. Ví dụ: Order và Payment
+## 33. Example: Order and Payment
 
-Một shared schema:
+A shared schema:
 
 ~~~text
 shop_db
@@ -906,18 +906,18 @@ shop_db
   customers
 ~~~
 
-Order API có thể UPDATE payments.status; Payment API có thể UPDATE orders.status. Reporting join mọi bảng.
+Order API can `UPDATE payments.status`; Payment API can `UPDATE orders.status`. Reporting joins everything.
 
-Các vấn đề:
+Problems:
 
-- Không rõ ai được quyết định trạng thái cuối.
-- Payment migration có thể phá Order.
-- Order có thể bỏ qua refund/chargeback semantics.
-- Credentials có thể cho phép sửa ledger.
-- Khó audit ai tạo trạng thái PAID.
-- Một transaction SQL có thể che giấu external provider side effect đã xảy ra.
+- Unclear who decides final states.
+- A Payment migration can break Order.
+- Order can bypass refund/chargeback semantics.
+- Credentials allow tampering with the ledger.
+- Hard to audit who set `PAID`.
+- A SQL transaction can mask an external provider side effect that already happened.
 
-Thiết kế rõ hơn:
+Clearer design:
 
 ~~~text
 Order database
@@ -934,29 +934,29 @@ Payment database
   provider_references
 ~~~
 
-Order sở hữu lifecycle đơn hàng. Payment sở hữu giao dịch tiền. Payment công bố events như PaymentCaptured hoặc PaymentRefunded theo contract; Order cập nhật projection/state qua domain handler hợp lệ.
+Order owns order lifecycle. Payment owns monetary transactions. Payment publishes events like `PaymentCaptured` or `PaymentRefunded` per contract; Order updates its projection/state through valid domain handlers.
 
-Nếu Order cần hiển thị payment status, nó có thể lưu projection và thời điểm cập nhật. Khi quyết định refund, phải gọi Payment domain.
+When Order needs to display payment status, it can store a projection and update timestamp. When deciding a refund, it must invoke the Payment domain.
 
-## 34. Ví dụ: Customer data và snapshot nghiệp vụ
+## 34. Example: Customer Data and Business Snapshots
 
-Một order đã được đặt có thể cần giữ tên và địa chỉ tại thời điểm mua để phục vụ hóa đơn/giao hàng. Customer profile hiện tại có thể thay đổi sau đó.
+A placed order must preserve the buyer's name and address at purchase time for invoicing and delivery. The customer's current profile may change later.
 
-Nếu Order luôn join trực tiếp bảng Customer, hóa đơn lịch sử có thể hiển thị địa chỉ mới thay vì địa chỉ tại thời điểm giao dịch.
+If Order always joins directly to the Customer table, historical invoices may display the new address instead of the address at transaction time.
 
-Thiết kế có thể:
+Design approach:
 
-- Customer service sở hữu hồ sơ hiện tại.
-- Order lưu snapshot các field cần thiết tại thời điểm đặt hàng theo contract.
-- Snapshot có source/version/timestamp phù hợp.
-- Các field nhạy cảm được bảo vệ và retention đúng policy.
-- Thay đổi hồ sơ mới không tự sửa chứng từ lịch sử.
+- Customer service owns the live current profile.
+- Order stores a snapshot of required fields at order placement per contract.
+- The snapshot records appropriate source/version/timestamp metadata.
+- Sensitive fields are protected and retained per policy.
+- Subsequent profile updates do not mutate historical documents.
 
-Đây là ví dụ cho thấy **data duplication có chủ đích có thể đúng**, miễn là semantics rõ: snapshot là sự thật tại thời điểm order, không phải bản sao live của customer profile.
+This demonstrates how **deliberate data duplication can be correct** when semantics are clear: the snapshot represents truth at order time, not a live mirror of the customer profile.
 
-## 35. Ví dụ: Tách shared reporting queries
+## 35. Example: Decoupling Shared Reporting Queries
 
-Một báo cáo doanh thu hiện query trực tiếp orders và payments trên OLTP database:
+A revenue report currently queries `orders` and `payments` directly on the OLTP database:
 
 ~~~sql
 SELECT
@@ -969,151 +969,151 @@ WHERE p.status = 'CAPTURED'
 GROUP BY DATE(o.created_at);
 ~~~
 
-Nếu query này chạy liên tục trên database giao dịch, có thể ảnh hưởng latency và gắn Reporting với schema nội bộ của hai domain.
+Running this continuously on the transactional database hurts latency and couples Reporting to two domains' internal schemas.
 
-Một hướng khác:
+Alternative approach:
 
-1. Payment phát settlement/capture events.
-2. Order phát order lifecycle events.
-3. Warehouse ingest dữ liệu theo contract.
-4. Transformation áp dụng business rules và reconciliation.
-5. Dashboard đọc curated dataset.
-6. Domain owners xác nhận semantics, Finance xác nhận quy tắc doanh thu.
+1. Payment emits settlement/capture events.
+2. Order emits order lifecycle events.
+3. The warehouse ingests data per contract.
+4. Transformations apply business rules and reconciliation.
+5. Dashboards read curated datasets.
+6. Domain owners confirm semantics; Finance confirms revenue rules.
 
-Query phân tích vẫn có thể tồn tại, nhưng chạy trên hệ thống được thiết kế cho analytical workloads và có freshness/data quality SLO riêng.
+Analytical queries still run, but on a system designed for analytical workloads with dedicated freshness and data-quality SLOs.
 
-## 36. Testing khi chuyển ownership
+## 36. Testing Ownership Transitions
 
-Bộ kiểm tra cần gồm:
+Verification should cover:
 
-### Schema và quyền
+### Schemas and permissions
 
-- Runtime role của Order không ghi được payment tables.
-- Runtime role của Payment không ghi được order tables.
-- Migration role có quyền đúng phạm vi.
-- Views/roles không vô tình mở quyền rộng.
-- Tenant isolation vẫn hoạt động.
+- Order's runtime role cannot write to payment tables.
+- Payment's runtime role cannot write to order tables.
+- Migration roles hold strictly scoped privileges.
+- Views/roles do not inadvertently widen access.
+- Tenant isolation remains intact.
 
 ### Data migration
 
-- Count và keyed records khớp trong phạm vi.
-- Amount, currency, status và timestamps đúng semantics.
-- Deletes/tombstones được xử lý.
-- CDC không bỏ gap hoặc duplicate không kiểm soát.
-- Backfill restart vẫn idempotent.
-- Cutover có một write authority.
+- Row counts and keyed records match within scope.
+- Amounts, currencies, statuses, and timestamps preserve semantics.
+- Deletes/tombstones are handled.
+- CDC introduces no gaps or uncontrolled duplicates.
+- Backfill restarts remain idempotent.
+- Cutover maintains a single write authority.
 
 ### Application behavior
 
-- APIs/events tương thích.
-- Retry không tạo duplicate side effects.
-- Outbox/inbox và consumer offsets đúng.
-- Workflow liên domain xử lý timeout/compensation.
-- Read models có freshness đúng SLO.
+- APIs/events remain compatible.
+- Retries do not create duplicate side effects.
+- Outbox/inbox and consumer offsets work properly.
+- Cross-domain workflows handle timeouts and compensation.
+- Read models meet freshness SLOs.
 
 ### Performance/resilience
 
-- Query load không làm quá tải source.
-- Connection pools có giới hạn.
-- Database failover và restore được thử.
-- Consumer backlog có thể catch up.
-- Một domain failure không gây outage ngoài phạm vi dự kiến.
+- Query load does not overload sources.
+- Connection pools are bounded.
+- Database failover and restore are tested.
+- Consumer backlogs can catch up.
+- One domain failure does not trigger out-of-scope outages.
 
-## 37. Runbook khi phát hiện service ghi vào database của domain khác
+## 37. Runbook When a Service Writes to Another Domain's Database
 
-1. Xác định principal, query, bảng và operation thực tế.
-2. Xác nhận service nào sở hữu dữ liệu và business invariant liên quan.
-3. Xác định consumers/queries phụ thuộc vào schema hiện tại.
-4. Đánh giá impact bảo mật và dữ liệu đã bị thay đổi.
-5. Tạm dừng hoặc giới hạn write path nếu có nguy cơ đang tiếp diễn, theo incident policy.
-6. Ghi nhận audit evidence và transaction IDs.
-7. Chuyển thao tác về API/command của domain owner.
-8. Nếu cần sửa dữ liệu, dùng correction workflow có phê duyệt.
-9. Thu hẹp grants và credentials sau khi xác nhận không còn dependency hợp lệ.
-10. Thêm tests/policy ngăn tái diễn.
-11. Cập nhật catalog, contract và runbook.
-12. Đối soát dữ liệu liên quan và đóng incident khi có bằng chứng.
+1. Identify the actual principal, query, table, and operation.
+2. Confirm which service owns the data and related business invariants.
+3. Identify consumers/queries relying on the current schema.
+4. Assess security impact and modified data.
+5. Pause or restrict the write path if ongoing harm exists, following incident policy.
+6. Capture audit evidence and transaction IDs.
+7. Move the operation to the domain owner's API/command.
+8. If data repair is needed, use an approved correction workflow.
+9. Narrow grants and credentials after confirming no legitimate dependencies remain.
+10. Add tests/policies to prevent recurrence.
+11. Update the catalog, contracts, and runbooks.
+12. Reconcile affected data and close the incident with evidence.
 
-Không thu hồi quyền production một cách đột ngột nếu chưa hiểu dependency và có kế hoạch xử lý; nhưng quyền rộng bất thường cần được đánh giá theo security incident policy.
+Do not abruptly revoke production permissions before understanding dependencies and having a mitigation plan; however, unusually broad grants must be assessed under security incident policy.
 
-## 38. Các anti-pattern cần tránh
+## 38. Anti-Patterns to Avoid
 
-**1. Một database user admin cho mọi service.** Một credential bị lộ có thể ảnh hưởng toàn bộ domain.
+**1. One admin database user for every service.** One leaked credential compromises every domain.
 
-**2. Nhiều service cùng ghi một bảng.** Không có một owner quyết định invariants và trạng thái cuối.
+**2. Multiple services writing to the same table.** No single owner controls invariants and final state.
 
-**3. Query trực tiếp bảng của service khác.** Schema nội bộ trở thành API ngầm.
+**3. Directly querying another service's tables.** Internal schemas become implicit APIs.
 
-**4. Stored procedure dùng chung chứa business logic của nhiều domain.** Ownership và versioning khó xác định.
+**4. Shared stored procedures containing multi-domain business logic.** Ownership and versioning become murky.
 
-**5. Dùng trigger để đồng bộ domain mà không có contract.** Side effects khó quan sát và kiểm thử.
+**5. Database triggers syncing domains without contracts.** Side effects become hard to observe and test.
 
-**6. Shared schema không có migration owner.** Một thay đổi có thể phá nhiều service.
+**6. Shared schemas without a migration owner.** One change can break multiple services.
 
-**7. Gộp transaction chỉ để tránh saga.** Có thể làm mờ domain boundary và external side effects.
+**7. Merging transactions solely to avoid sagas.** Blurs domain boundaries and external side effects.
 
-**8. Dùng read replica nhưng vẫn phụ thuộc schema nội bộ.** Giảm tải primary nhưng không giải quyết coupling.
+**8. Using a read replica while still relying on internal schemas.** Offloads primary load without fixing coupling.
 
-**9. Reporting full-scan OLTP.** Analytical workload có thể gây contention.
+**9. Running full-scan reporting on OLTP.** Analytical workloads cause contention.
 
-**10. Dual-write không có outbox/reconciliation.** Hai database có thể lệch sau partial failure.
+**10. Dual writes without outbox/reconciliation.** Databases diverge on partial failures.
 
-**11. Chỉ so row counts khi migration.** Không phát hiện sai values, units hoặc tenant mappings.
+**11. Validating migrations with row counts alone.** Misses corrupted values, units, or tenant mappings.
 
-**12. Cấp quyền đọc rộng vì “chỉ đọc thì an toàn”.** PII và financial data vẫn có thể bị lộ.
+**12. Granting broad read access because "reads are safe."** PII and financial data remain exposed.
 
-**13. Một cluster được coi là một ownership boundary.** Hạ tầng chung không đồng nghĩa dữ liệu chung.
+**13. Treating a cluster as an ownership boundary.** Shared infrastructure does not mean shared data.
 
-**14. Mỗi service có connection string riêng nhưng vẫn sửa bảng nhau.** Tên credential không tạo ra ownership.
+**14. Separate connection strings while still editing each other's tables.** Credential names do not create ownership.
 
-**15. Chuyển schema nhưng không chuyển migration history.** Không biết version nào là nguồn chuẩn.
+**15. Moving schemas without moving migration history.** Obscures which version is authoritative.
 
-**16. Giữ legacy writers vô thời hạn.** Không thể kết thúc migration và thu hồi quyền.
+**16. Leaving legacy writers running indefinitely.** Blocks finalizing migrations and revoking permissions.
 
-**17. Tái sinh dữ liệu đã xóa từ snapshot cũ.** Không áp dụng tombstone/privacy deletion policy.
+**17. Resurrecting deleted records from old snapshots.** Violates tombstone and privacy deletion policies.
 
-**18. Không có reconciliation sau cutover.** Sai lệch có thể tồn tại mà không ai phát hiện.
+**18. Skipping post-cutover reconciliation.** Silent discrepancies linger undetected.
 
-## 39. Checklist thiết kế quyền sở hữu dữ liệu
+## 39. Data Ownership Design Checklist
 
-1. Mỗi dataset/table có một domain owner được ghi nhận?
-2. Mỗi field quan trọng có semantics và source of truth?
-3. Service nào được phép ghi và vì sao?
-4. Runtime roles có least privilege?
-5. Migration role có tách khỏi runtime role?
-6. Service khác truy cập dữ liệu qua contract hoặc published projection?
-7. Cross-domain writes có bị ngăn hoặc được phê duyệt rõ?
-8. Read access có data classification và mục đích?
-9. Schema changes có owner, compatibility window và deprecation?
-10. Có transaction boundary đúng với bounded context?
-11. Có outbox/inbox hoặc cơ chế delivery phù hợp?
-12. Consumer có idempotency và xử lý duplicate/late events?
-13. Read models có freshness SLO và lineage?
-14. Reporting workload có tách khỏi OLTP khi cần?
-15. Database resource contention được theo dõi?
-16. Backup/restore có thể thực hiện theo criticality?
-17. Migration có snapshot, CDC, checkpoint và reconciliation?
-18. Có một write authority rõ trong cutover?
-19. Deletes/tombstones và privacy lifecycle được giữ?
-20. Có audit cho privileged reads/writes và correction?
-21. Service catalog có owner, consumers và data dependencies?
-22. Tests có chứng minh service không ghi vào domain khác?
-23. Incident runbook xác định ai quyết định và ai thực hiện sửa?
-24. Có review khi workload/team/security boundary thay đổi?
+1. Does every dataset/table have a documented domain owner?
+2. Does every important field have documented semantics and a source of truth?
+3. Which services are permitted to write, and why?
+4. Do runtime roles follow least privilege?
+5. Are migration roles separated from runtime roles?
+6. Do other services access data via contracts or published projections?
+7. Are cross-domain writes prevented or explicitly approved?
+8. Does read access have data classification and stated purpose?
+9. Do schema changes have an owner, compatibility window, and deprecation policy?
+10. Do transaction boundaries match bounded contexts?
+11. Are outbox/inbox or appropriate delivery mechanisms in place?
+12. Do consumers enforce idempotency and handle duplicate/late events?
+13. Do read models have freshness SLOs and lineage?
+14. Are reporting workloads isolated from OLTP where needed?
+15. Is database resource contention monitored?
+16. Can backup/restore execute according to domain criticality?
+17. Do migrations use snapshots, CDC, checkpoints, and reconciliation?
+18. Is there a single clear write authority during cutover?
+19. Are deletes/tombstones and privacy lifecycles preserved?
+20. Are privileged reads/writes and data corrections audited?
+21. Does the service catalog track owners, consumers, and data dependencies?
+22. Do tests prove services do not write into other domains?
+23. Do incident runbooks define who decides and who executes repairs?
+24. Are boundaries reviewed when workload, team, or security boundaries shift?
 
-## 40. Kết luận
+## 40. Conclusion
 
-**Dùng chung cơ sở dữ liệu trở thành sai lầm thiết kế khi các microservices cùng truy cập và thay đổi dữ liệu thuộc domain của nhau mà không có quyền sở hữu rõ ràng.** Hệ quả là schema, transaction, bảo mật, performance và release bị liên kết chặt, làm mất nhiều lợi ích mà việc tách service hướng tới.
+**Sharing a database becomes a design pitfall when microservices access and mutate each other's domain data without clear ownership.** The result is tight coupling across schemas, transactions, security, performance, and releases, negating many of the benefits sought by splitting services.
 
-Một thiết kế bền vững cần:
+A sustainable design requires:
 
-- **Một owner cho mỗi nguồn sự thật:** owner định nghĩa semantics, write permissions, migration và correction.
-- **Ranh giới truy cập rõ:** service dùng API, commands, events hoặc published read models.
-- **Least privilege:** tách runtime, migration, reporting, backup và operator identities.
-- **Transaction đúng domain:** dùng local ACID khi cùng bounded context; dùng saga/outbox/idempotency khi workflow thực sự xuyên domain.
-- **Migration có kiểm soát:** inventory, snapshot/CDC, backfill, reconciliation, cutover và thu hồi legacy access.
-- **Chia sẻ hạ tầng có chủ đích:** một cluster có thể phục vụ nhiều database nếu ownership và isolation logic được bảo vệ.
+- **One owner per source of truth:** the owner defines semantics, write permissions, migrations, and corrections.
+- **Clear access boundaries:** services communicate through APIs, commands, events, or published read models.
+- **Least privilege:** separate runtime, migration, reporting, backup, and operator identities.
+- **Domain-aligned transactions:** use local ACID within a bounded context; use sagas/outbox/idempotency when workflows genuinely span domains.
+- **Controlled migrations:** inventory, snapshot/CDC, backfill, reconciliation, cutover, and revoking legacy access.
+- **Intentional infrastructure sharing:** one cluster can host multiple databases if logical ownership and isolation are enforced.
 
-**Câu hỏi tự kiểm tra:** *Nếu Order Service có thể UPDATE trực tiếp payment_ledger và Payment Service có thể sửa orders.status, khi một giao dịch sai trạng thái hoặc bị ghi trùng, ai có thẩm quyền quyết định dữ liệu đúng, service nào chịu trách nhiệm sửa, và những consumer nào có thể bị ảnh hưởng bởi migration tiếp theo?*
+**Self-check question:** *If Order Service can directly `UPDATE payment_ledger` and Payment Service can modify `orders.status`, when a transaction enters a bad state or gets written twice, who holds authority to decide the correct data, which service is responsible for fixing it, and which consumers might break on the next migration?*
 
-Khi câu trả lời được thể hiện bằng **data ownership, permissions, contracts, migration history và audit evidence**, hệ thống có thể chia sẻ hạ tầng database mà vẫn giữ được ranh giới domain và quyền kiểm soát dữ liệu.
+When the answers are backed by **data ownership, permissions, contracts, migration history, and audit evidence**, a system can share database infrastructure while preserving domain boundaries and data control.

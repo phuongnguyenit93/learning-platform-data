@@ -1,37 +1,37 @@
-# Chẩn đoán
+# Diagnostics
 
-## Quan sát phần tử bị bỏ và lỗi không thể chuyển tiếp
+## Observing Discarded Elements and Undeliverable Errors
 
-Một pipeline reactive không phải lúc nào cũng chuyển mọi giá trị do nguồn phát xuống subscriber. Một toán tử có thể chủ động loại phần tử theo điều kiện, hủy các phần tử đang nằm trong hàng đợi khi downstream không còn cần chúng, hoặc bỏ dữ liệu khi áp dụng chính sách backpressure. Ngoài ra, nguồn có thể phát một tín hiệu quá muộn sau khi subscription đã bị hủy hoặc chuỗi đã kết thúc. Khi đó, tín hiệu không còn đường hợp lệ để chuyển đến subscriber.
+A reactive pipeline does not always deliver every value emitted by a source down to the subscriber. An operator may actively drop elements based on a condition, discard elements sitting in a queue when downstream no longer needs them, or drop data when applying a backpressure policy. Furthermore, a source may emit a signal too late after the subscription has already been cancelled or the chain has already terminated. When that happens, the signal no longer has a valid path to reach the subscriber.
 
-Trong Project Reactor, cần phân biệt ba tình huống:
+In Project Reactor, three situations should be distinguished:
 
-- **Discard:** một toán tử loại bỏ phần tử theo ngữ nghĩa hoạt động của nó, ví dụ phần tử không qua điều kiện filter hoặc phần tử còn trong hàng đợi khi một nhánh bị hủy.
-- **Drop:** một tín hiệu đến nhưng không thể được tiếp nhận hoặc chuyển tiếp, thường do subscription đã bị hủy/kết thúc hoặc do chính sách bỏ dữ liệu được chọn.
-- **Error không thể chuyển tiếp:** lỗi đến sau khi downstream đã nhận terminal signal hoặc đã hủy, nên không thể gửi thêm một tín hiệu onError hợp lệ.
+- **Discard:** an operator drops an element according to its operational semantics, such as an element failing a filter predicate or elements remaining in a queue when a branch is cancelled.
+- **Drop:** a signal arrives that cannot be accepted or forwarded, usually because the subscription was already cancelled/terminated or because an explicit data-dropping policy was chosen.
+- **Undeliverable error:** an error arrives after downstream has already received a terminal signal or cancelled, so a valid `onError` signal can no longer be delivered.
 
-Các cơ chế quan sát tương ứng gồm **doOnDiscard** cho những toán tử có hỗ trợ discard, callback riêng của các toán tử drop có chủ đích, và các global hook **Hooks.onNextDropped** cùng **Hooks.onErrorDropped** cho tín hiệu bị bỏ ở cấp Reactor. Chọn đúng cơ chế giúp phát hiện mất dữ liệu, giải phóng tài nguyên và ghi nhận lỗi mà không làm rối luồng lỗi chính.
+The corresponding observation mechanisms are **doOnDiscard** for operators with discard support, dedicated callbacks on intentional drop operators, and the global hooks **Hooks.onNextDropped** and **Hooks.onErrorDropped** for signals dropped at the Reactor level. Choosing the right mechanism helps detect data loss, release resources, and record errors without disrupting the main error flow.
 
-### 1. Phân biệt discard, drop và error bình thường
+### 1. Distinguishing Discard, Drop, and Normal Errors
 
-Reactive Streams cho phép một Publisher phát các tín hiệu onNext, onError hoặc onComplete theo hợp đồng. Sau onError hoặc onComplete, không được phát thêm tín hiệu hợp lệ cho subscriber đó. Subscriber cũng có thể gửi cancellation để yêu cầu ngừng tiêu thụ.
+Reactive Streams allows a Publisher to emit `onNext`, `onError`, or `onComplete` signals under contract. After `onError` or `onComplete`, no further valid signals may be emitted to that subscriber. The subscriber can also send cancellation to request stopping consumption.
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Tình huống | Điều xảy ra | Cơ chế quan sát phù hợp |
+| Situation | What happens | Suitable observation mechanism |
 | --- | --- | --- |
-| Filter loại phần tử không thỏa điều kiện | Toán tử chủ động discard phần tử | doOnDiscard nếu toán tử hỗ trợ |
-| Một toán tử hủy nhánh và loại phần tử đang chờ trong queue | Các phần tử không còn được chuyển tiếp | doOnDiscard nếu toán tử hỗ trợ |
-| Nguồn phát onNext sau cancellation hoặc sau khi chuỗi đã kết thúc | Tín hiệu đến quá muộn, không thể chuyển xuống | Hooks.onNextDropped |
-| Nguồn phát onError sau terminal signal hoặc cancellation | Lỗi không thể chuyển xuống subscriber | Hooks.onErrorDropped |
-| Publisher phát lỗi khi chuỗi vẫn còn hoạt động | Lỗi đi theo kênh onError bình thường | onErrorResume, doOnError, retryWhen |
-| Ứng dụng chủ động bỏ phần tử khi downstream thiếu demand | Chính sách backpressure loại phần tử | callback của onBackpressureDrop hoặc hook phù hợp |
+| Filter excludes an element failing the condition | The operator actively discards the element | `doOnDiscard` if the operator supports it |
+| An operator cancels a branch and clears queued elements | Those elements are no longer forwarded | `doOnDiscard` if the operator supports it |
+| Source emits `onNext` after cancellation or chain termination | The signal arrives too late and cannot be forwarded downstream | `Hooks.onNextDropped` |
+| Source emits `onError` after a terminal signal or cancellation | The error cannot be delivered to the subscriber | `Hooks.onErrorDropped` |
+| Publisher emits an error while the chain is still active | The error follows the normal `onError` channel | `onErrorResume`, `doOnError`, `retryWhen` |
+| Application actively drops elements when downstream lacks demand | The backpressure policy drops elements | `onBackpressureDrop` callback or appropriate hook |
 
-Điểm quan trọng là discard thường là một phần của ngữ nghĩa nội bộ toán tử. Drop là tín hiệu không thể tiếp nhận hoặc là quyết định bỏ dữ liệu theo chính sách. Một lỗi bình thường vẫn có thể được phục hồi hoặc quan sát bằng toán tử xử lý lỗi; một dropped error đã không còn khả năng đi theo kênh lỗi chính.
+The key point is that discard is usually part of an operator's internal semantics. Drop is a signal that cannot be accepted or a policy-based decision to shed data. A normal error can still be recovered or observed with error-handling operators; a dropped error can no longer travel along the main error channel.
 
-### 2. Quan sát phần tử bị loại bằng doOnDiscard
+### 2. Observing Discarded Elements with doOnDiscard
 
-**doOnDiscard(Class, Consumer)** đăng ký một callback trong Reactor Context để những toán tử có hỗ trợ discard gọi khi chúng loại phần tử. Ví dụ, filter bỏ các giá trị không thỏa điều kiện:
+**doOnDiscard(Class, Consumer)** registers a callback in the Reactor Context so operators with discard support invoke it when they discard elements. For example, `filter` drops values failing its predicate:
 
 ~~~java
 import java.util.ArrayList;
@@ -56,31 +56,31 @@ StepVerifier.create(accepted)
 assertEquals(List.of(1, 3, 5), discarded);
 ~~~
 
-Subscriber chỉ nhận 2 và 4. Các giá trị 1, 3 và 5 bị filter loại bỏ; callback doOnDiscard ghi nhận chúng. Trong pipeline, đặt doOnDiscard ở phía downstream của toán tử cần quan sát để Context của subscriber truyền ngược đến toán tử upstream.
+The subscriber only receives 2 and 4. Values 1, 3, and 5 are discarded by `filter`; the `doOnDiscard` callback records them. In a pipeline, place `doOnDiscard` downstream of the operators you want to observe so the subscriber's Context propagates back to the upstream operators.
 
-**doOnDiscard** chỉ hoạt động với các toán tử có triển khai discard support. Nó không phải một listener bắt mọi giá trị bị mất ở bất kỳ vị trí nào. Khi dùng toán tử tùy biến hoặc thư viện ngoài, hãy kiểm tra hợp đồng discard của toán tử đó trước khi dựa vào callback.
+**doOnDiscard** only works with operators that implement discard support. It is not a universal listener catching every lost value anywhere. When using custom operators or third-party libraries, check that operator's discard contract before relying on the callback.
 
-### 3. Vì sao vị trí doOnDiscard quan trọng?
+### 3. Why the Position of doOnDiscard Matters
 
-Reactor truyền Context từ subscriber ngược về upstream khi subscription được thiết lập. **doOnDiscard** bổ sung callback vào Context; toán tử upstream có hỗ trợ discard đọc callback này khi cần loại một phần tử.
+Reactor propagates Context from the subscriber upstream when the subscription is established. **doOnDiscard** adds a callback to the Context; upstream operators that support discard read this callback when they need to drop an element.
 
 ~~~text
 Assembly:
 source -> filter -> doOnDiscard -> subscriber
 
-Context khi subscribe:
+Context on subscribe:
 subscriber -> doOnDiscard -> filter -> source
 
-Phần tử:
+Elements:
 source -> filter -> subscriber
              |
-             +-- không đạt điều kiện
+             +-- fails condition
                     |
                     v
               doOnDiscard callback
 ~~~
 
-Vì vậy, đoạn sau đặt callback ở vị trí phù hợp:
+Thus, the following places the callback in the right position:
 
 ~~~java
 Flux<DataRecord> records =
@@ -89,13 +89,13 @@ Flux<DataRecord> records =
         .doOnDiscard(DataRecord.class, this::releaseRecord);
 ~~~
 
-Nếu đặt doOnDiscard trước filter, callback không nằm trong Context mà filter nhận được theo hướng subscribe và có thể không quan sát được phần tử bị filter loại. Khi một pipeline có nhiều toán tử discard, đặt callback ở phía downstream của các toán tử cần theo dõi, hoặc gần điểm tiêu thụ cuối cùng để bao phủ các toán tử upstream hỗ trợ.
+If `doOnDiscard` is placed before `filter`, the callback is not present in the Context that `filter` receives along the subscribe path and may fail to observe elements discarded by `filter`. When a pipeline has multiple discarding operators, place the callback downstream of the operators to monitor, or near the final consumption point to cover supporting upstream operators.
 
-### 4. Giải phóng tài nguyên của phần tử bị discard
+### 4. Releasing Resources of Discarded Elements
 
-Một số phần tử không chỉ là object Java thông thường. Chúng có thể giữ tài nguyên ngoài heap, buffer tham chiếu đếm, handle hoặc tài nguyên cần giải phóng rõ ràng. Nếu toán tử discard chúng mà ứng dụng không cleanup, tài nguyên có thể bị rò rỉ.
+Some elements are not plain Java objects. They may hold off-heap resources, reference-counted buffers, handles, or resources requiring explicit release. If an operator discards them without application cleanup, resources can leak.
 
-Ví dụ khi làm việc với Netty ByteBuf:
+Example when working with Netty `ByteBuf`:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -111,15 +111,15 @@ Flux<ByteBuf> usefulBuffers =
         );
 ~~~
 
-Nếu filter loại một buffer, callback giảm reference count để tài nguyên có thể được thu hồi khi không còn nơi nào sở hữu nó. Cách giải phóng cụ thể phụ thuộc loại tài nguyên; với Spring DataBuffer, có thể dùng tiện ích release tương ứng của Spring.
+If `filter` rejects a buffer, the callback decrements the reference count so the resource can be reclaimed when no owner remains. Specific release mechanics depend on the resource type; for Spring `DataBuffer`, you can use Spring's corresponding release utility.
 
-Chỉ giải phóng tài nguyên khi pipeline thực sự sở hữu trách nhiệm đó. Nếu một thành phần khác vẫn giữ tham chiếu hợp lệ, giải phóng sớm có thể gây lỗi truy cập tài nguyên đã được release. Callback cleanup nên ngắn, an toàn khi chạy trên thread phát tín hiệu và không ném exception.
+Only release resources when the pipeline actually owns that responsibility. If another component still holds a valid reference, releasing early can cause use-after-release errors. Cleanup callbacks should be short, safe to run on the signal-emitting thread, and never throw exceptions.
 
-### 5. Discard khi hủy nhánh hoặc loại phần tử đang chờ
+### 5. Discard on Branch Cancellation or Clearing Queued Elements
 
-Discard không chỉ xuất hiện ở filter. Một số toán tử có thể giữ phần tử trong queue để phối hợp concurrency hoặc prefetch. Khi downstream hủy hoặc một nhánh không còn cần dữ liệu, các phần tử đang chờ có thể bị loại bỏ.
+Discard does not occur only in `filter`. Some operators buffer elements in queues to coordinate concurrency or prefetching. When downstream cancels or a branch no longer needs data, queued elements can be discarded.
 
-Ví dụ một pipeline chỉ cần một kết quả đầu tiên:
+Example of a pipeline that only needs the first result:
 
 ~~~java
 Flux<Result> firstResult =
@@ -131,20 +131,20 @@ Flux<Result> firstResult =
         );
 ~~~
 
-Với nguồn và toán tử có prefetch, có thể đã có phần tử được yêu cầu trước khi take hủy upstream. Các toán tử hỗ trợ discard có thể gọi callback cho phần tử bị loại khỏi hàng đợi. Số phần tử thực tế phụ thuộc nguồn, cách lập lịch và cấu hình prefetch; không nên giả định mọi phần tử sau phần tử đầu tiên đều đã được tạo hoặc đều phải đi qua callback.
+With prefetching sources and operators, additional elements may have been requested before `take` cancels upstream. Operators with discard support may invoke the callback for elements cleared from their queues. The actual number of elements depends on the source, scheduling, and prefetch configuration; do not assume every element after the first was created or passed through the callback.
 
-Đây là lý do nên kiểm thử cleanup với đúng loại nguồn và toán tử dùng trong ứng dụng, thay vì chỉ dựa trên số phần tử cuối cùng subscriber nhận được.
+This is why you should test cleanup using the actual source and operator types used by the application, rather than relying only on the final number of elements received by the subscriber.
 
-### 6. Chính sách drop do backpressure
+### 6. Drop Policies Under Backpressure
 
-Khi nguồn phát nhanh hơn downstream có thể tiêu thụ, ứng dụng phải chọn chính sách điều tiết phù hợp. Một số lựa chọn:
+When a source emits faster than downstream can consume, the application must choose an appropriate throttling policy. Some options:
 
-- **onBackpressureDrop:** bỏ phần tử khi downstream chưa có demand; có thể truyền callback để ghi nhận phần tử bị bỏ.
-- **onBackpressureLatest:** giữ giá trị mới nhất, thay thế giá trị cũ đang chờ.
-- **onBackpressureBuffer:** lưu phần tử trong queue; cần giới hạn dung lượng và xác định hành vi khi đầy.
-- **onBackpressureError:** phát lỗi khi không thể chuyển phần tử do thiếu demand.
+- **onBackpressureDrop:** drops elements when downstream has no demand; accepts a callback to record dropped elements.
+- **onBackpressureLatest:** retains the latest value, replacing older waiting values.
+- **onBackpressureBuffer:** stores elements in a queue; requires bounding capacity and defining overflow behavior.
+- **onBackpressureError:** emits an error when an element cannot be delivered due to lack of demand.
 
-Ví dụ chọn bỏ phần tử và đếm số lần drop:
+Example choosing to drop elements and count drops:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -156,25 +156,25 @@ Flux<MetricSample> samples =
         );
 ~~~
 
-Chính sách này phù hợp khi dữ liệu cũ không còn giá trị, chẳng hạn một dashboard chỉ cần cập nhật trạng thái gần nhất. Không phù hợp với sự kiện nghiệp vụ cần xử lý đầy đủ như lệnh thanh toán hoặc thay đổi tồn kho.
+This policy works well when stale data loses value, such as a dashboard needing only the most recent status update. It is unsuitable for business events requiring complete processing, such as payment commands or inventory changes.
 
-Callback của onBackpressureDrop là nơi trực tiếp quan sát phần tử bị toán tử này loại bỏ. Không nên giả định doOnDiscard thay thế callback của chính sách drop. Hãy dùng hook được tài liệu toán tử quy định cho đúng loại hành vi.
+The `onBackpressureDrop` callback is the direct place to observe elements dropped by this operator. Do not assume `doOnDiscard` replaces the drop policy's callback. Use the hook specified by the operator's documentation for the specific behavior.
 
-### 7. Phân biệt onBackpressureDrop với doOnDiscard
+### 7. Distinguishing onBackpressureDrop from doOnDiscard
 
-Hai cơ chế có mục đích khác nhau:
+These mechanisms serve different purposes:
 
-| Cơ chế | Điều được quan sát | Phạm vi |
+| Mechanism | What is observed | Scope |
 | --- | --- | --- |
-| doOnDiscard | Phần tử bị toán tử có discard support loại bỏ trong quá trình vận hành | Cục bộ theo subscription thông qua Context |
-| onBackpressureDrop(callback) | Phần tử bị chính sách backpressure drop loại bỏ do thiếu demand | Tại toán tử drop cụ thể |
-| Hooks.onNextDropped | Tín hiệu onNext không thể chuyển tiếp trong các tình huống dropped signal | Global trong Reactor runtime |
+| `doOnDiscard` | Elements dropped during execution by operators with discard support | Local per subscription via Context |
+| `onBackpressureDrop(callback)` | Elements dropped by the backpressure drop policy due to lack of demand | At the specific drop operator |
+| `Hooks.onNextDropped` | `onNext` signals that cannot be forwarded in dropped-signal situations | Global in the Reactor runtime |
 
-Không nên gom mọi trường hợp vào một bộ đếm “dropped” duy nhất nếu cần chẩn đoán chính xác. Filter loại phần tử không hợp lệ là hành vi nghiệp vụ; backpressure drop là chính sách tải; late onNext sau cancellation có thể là lỗi vòng đời của nguồn. Ba nguyên nhân cần được ghi nhận riêng.
+Do not lump every case into a single "dropped" counter if you need accurate diagnostics. A filter rejecting invalid elements is business behavior; a backpressure drop is a load-shedding policy; a late `onNext` after cancellation can be a source lifecycle bug. The three causes should be recorded separately.
 
-### 8. Quan sát onNext bị bỏ bằng Hooks.onNextDropped
+### 8. Observing Dropped onNext with Hooks.onNextDropped
 
-Khi một nguồn phát onNext sau khi subscriber đã hủy hoặc chuỗi đã kết thúc, Reactor không thể chuyển phần tử đó xuống downstream. Global hook **Hooks.onNextDropped** cho phép ghi nhận tín hiệu bị bỏ:
+When a source emits `onNext` after the subscriber has cancelled or the chain has terminated, Reactor cannot forward that element downstream. The global hook **Hooks.onNextDropped** lets you record dropped signals:
 
 ~~~java
 import reactor.core.publisher.Hooks;
@@ -184,15 +184,15 @@ Hooks.onNextDropped(value ->
 );
 ~~~
 
-Hook này có phạm vi toàn cục trong Reactor runtime. Hãy đăng ký một lần ở giai đoạn khởi tạo ứng dụng, dùng logger hoặc metrics phù hợp và tránh ghi toàn bộ payload nếu dữ liệu có thể chứa thông tin nhạy cảm.
+This hook has global scope across the Reactor runtime. Register it once during application startup, use an appropriate logger or metric, and avoid logging entire payloads if data may contain sensitive information.
 
-Global hook là công cụ chẩn đoán. Nó không gửi lại phần tử, không khôi phục subscription và không làm downstream sống lại. Nếu cần bảo đảm không mất sự kiện, hãy giải quyết ở nguồn: tuân thủ cancellation, kiểm soát vòng đời callback, hoặc dùng broker/lưu trữ có khả năng replay.
+A global hook is a diagnostic tool. It does not resend the element, restore the subscription, or revive downstream. If you must guarantee no lost events, fix it at the source: honor cancellation, control callback lifecycles, or use a broker/storage capable of replay.
 
-### 9. Quan sát lỗi không thể chuyển tiếp bằng Hooks.onErrorDropped
+### 9. Observing Undeliverable Errors with Hooks.onErrorDropped
 
-Một Publisher chỉ được gửi một terminal signal cho subscription. Nếu nguồn gửi onError sau khi đã gửi onComplete, sau khi đã gửi onError khác hoặc sau cancellation, lỗi đến muộn không thể được gửi xuống subscriber như một lỗi chính thứ hai.
+A Publisher may send only one terminal signal per subscription. If the source sends `onError` after already sending `onComplete`, after already sending another `onError`, or after cancellation, the late error cannot be delivered to the subscriber as a second primary error.
 
-Global hook **Hooks.onErrorDropped** cho phép ghi nhận các lỗi đó:
+The global hook **Hooks.onErrorDropped** lets you record those errors:
 
 ~~~java
 import reactor.core.publisher.Hooks;
@@ -202,44 +202,44 @@ Hooks.onErrorDropped(error ->
 );
 ~~~
 
-Dropped error khác với lỗi bình thường:
+Dropped errors differ from normal errors:
 
 ~~~text
-Lỗi bình thường:
-source -> onError -> operator xử lý lỗi -> subscriber
+Normal error:
+source -> onError -> error-handling operator -> subscriber
 
-Lỗi không thể chuyển tiếp:
+Undeliverable error:
 source -> onError
           |
-          +-- subscription đã kết thúc hoặc bị hủy
+          +-- subscription already terminated or cancelled
                     |
                     v
              Hooks.onErrorDropped
 ~~~
 
-**doOnError** chỉ quan sát lỗi đang đi theo kênh onError của pipeline. **onErrorResume** có thể phục hồi lỗi khi nó còn được chuyển đến toán tử. Nếu lỗi đã bị dropped vì subscription không còn nhận tín hiệu, không thể trông chờ onErrorResume phía downstream xử lý nó.
+**doOnError** only observes errors currently traveling along the pipeline's `onError` channel. **onErrorResume** can recover an error only while it still reaches the operator. If an error was dropped because the subscription no longer accepts signals, you cannot expect a downstream `onErrorResume` to handle it.
 
-### 10. Tìm nguyên nhân của dropped error
+### 10. Finding the Root Cause of Dropped Errors
 
-Một dropped error thường là tín hiệu phụ cho thấy một nguồn hoặc callback đã phát lỗi ngoài vòng đời mà downstream còn chấp nhận. Một số nguyên nhân có thể gặp:
+A dropped error is often a secondary symptom showing that a source or callback emitted an error outside the lifecycle accepted by downstream. Possible causes include:
 
-- Callback bất đồng bộ của thư viện ngoài chạy sau khi request đã timeout hoặc bị hủy.
-- Nguồn tự quản lý thread và tiếp tục báo lỗi sau khi subscriber đã kết thúc.
-- Một adapter phát nhiều terminal signal do quản lý trạng thái không đúng.
-- Cleanup hoặc callback phụ ném lỗi sau khi lỗi chính đã kết thúc pipeline.
-- Một race condition khiến cancellation và callback lỗi xảy ra gần như đồng thời.
+- An asynchronous callback from an external library fires after the request timed out or was cancelled.
+- A source manages its own thread and keeps reporting errors after the subscriber has finished.
+- An adapter emits multiple terminal signals due to improper state management.
+- Cleanup or a secondary callback throws an error after the primary error already terminated the pipeline.
+- A race condition causes cancellation and an error callback to happen almost simultaneously.
 
-Không nên chỉ tắt hook để log biến mất. Hãy truy tìm nguồn phát, kiểm tra vòng đời đăng ký/hủy, bảo đảm callback chỉ phát một terminal signal và xác định lỗi phụ có cần được xử lý ở adapter hay không.
+Do not simply disable the hook to make logs disappear. Trace back to the emitter, check registration/cancellation lifecycles, ensure callbacks emit at most one terminal signal, and decide whether secondary errors should be handled inside the adapter.
 
-### 11. Kết hợp quan sát cục bộ và global hook
+### 11. Combining Local Observation and Global Hooks
 
-Một chiến lược quan sát có thể dùng cả ba lớp:
+An observability strategy can use all three layers:
 
-1. **doOnDiscard** để cleanup và đếm phần tử bị các toán tử hỗ trợ discard loại bỏ trong một pipeline.
-2. Callback của **onBackpressureDrop** để đo số phần tử bị bỏ do chính sách tải đã chọn.
-3. **Hooks.onNextDropped** và **Hooks.onErrorDropped** để phát hiện tín hiệu đến muộn hoặc không thể chuyển tiếp ở phạm vi runtime.
+1. **doOnDiscard** to clean up and count elements discarded by supporting operators within a pipeline.
+2. **onBackpressureDrop** callbacks to measure elements dropped due to a chosen load policy.
+3. **Hooks.onNextDropped** and **Hooks.onErrorDropped** to detect late or undeliverable signals at runtime scope.
 
-Ví dụ kết hợp quan sát discard cục bộ với xử lý lỗi bình thường:
+Example combining local discard observation with normal error handling:
 
 ~~~java
 Flux<DecodedEvent> events =
@@ -258,13 +258,13 @@ Flux<DecodedEvent> events =
         );
 ~~~
 
-Ở đây, phần tử không hỗ trợ được discard và đếm riêng; lỗi đang đi theo kênh onError được log rồi chỉ phục hồi nếu thuộc loại có thể bỏ qua theo nghiệp vụ. Lỗi dropped sau cancellation vẫn thuộc trách nhiệm của global hook.
+Here, unsupported elements are discarded and counted separately; errors flowing along the `onError` channel are logged and recovered only if they belong to a type that business rules allow skipping. Errors dropped after cancellation remain the responsibility of the global hook.
 
-Không dùng onErrorResume để âm thầm bỏ mọi lỗi. Nếu lỗi biểu thị dữ liệu hỏng, vi phạm hợp đồng hoặc sự cố hệ thống, cần giữ thông tin và để lỗi được quan sát ở tầng phù hợp.
+Do not use `onErrorResume` to silently swallow every error. If an error indicates corrupted data, a contract violation, or a system failure, preserve the information and let the error be observed at the appropriate layer.
 
-### 12. Kiểm thử doOnDiscard
+### 12. Testing doOnDiscard
 
-Có thể kiểm tra callback discard với một nguồn xác định và toán tử filter:
+You can test discard callbacks with a deterministic source and `filter` operator:
 
 ~~~java
 import java.util.ArrayList;
@@ -288,11 +288,11 @@ StepVerifier.create(
 assertEquals(List.of(1, 3, 5), discarded);
 ~~~
 
-Kiểm thử này xác minh cả dữ liệu downstream nhận và phần tử bị filter loại. Khi dùng nguồn bất đồng bộ hoặc toán tử có prefetch, hãy thiết kế test riêng cho hành vi hủy và queue cleanup; không suy ra số lượng discard chỉ từ số phần tử không xuất hiện ở downstream.
+This test verifies both the data received downstream and the elements excluded by `filter`. When using asynchronous sources or prefetching operators, design dedicated tests for cancellation and queue cleanup; do not infer discard counts solely from how many elements did not appear downstream.
 
-### 13. Kiểm thử chính sách backpressure drop
+### 13. Testing Backpressure Drop Policies
 
-Với một nguồn push có thể phát độc lập với demand, hãy kiểm tra chính sách drop và callback của chính toán tử. Ví dụ sau minh họa cách lắp ghép; bài kiểm thử thực tế nên điều khiển thời điểm phát bằng nguồn test phù hợp để tránh phụ thuộc race của thread:
+With a push source capable of emitting independently of demand, test the drop policy and the operator's own callback. The following example shows the assembly; real tests should control emission timing with a suitable test source to avoid thread-race flakiness:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -304,13 +304,13 @@ Flux<Reading> readings =
         );
 ~~~
 
-Để kiểm tra xác định, có thể dùng TestPublisher hoặc một nguồn giả có khả năng phát theo bước. Xác minh phần tử nào được phát khi có demand, phần tử nào bị callback ghi nhận khi demand bằng không, và subscriber nhận terminal signal nào khi nguồn hoàn tất.
+For deterministic testing, use `TestPublisher` or a fake source capable of step-by-step emission. Verify which elements are emitted when demand exists, which elements are recorded by the callback when demand is zero, and which terminal signal the subscriber receives when the source completes.
 
-Không dùng một nguồn compliant chỉ phát theo demand để kết luận chính sách drop đã được kích hoạt. Nếu nguồn tự dừng khi không có demand, sẽ không có phần tử dư để toán tử loại bỏ.
+Do not use a compliant source that only emits on demand to conclude that the drop policy was triggered. If the source pauses whenever demand is zero, there will be no excess elements for the operator to drop.
 
-### 14. Kiểm thử global dropped hooks
+### 14. Testing Global Dropped Hooks
 
-Global hook ảnh hưởng đến toàn bộ Reactor runtime trong phạm vi tiến trình. Vì vậy, test cần cô lập việc đăng ký và luôn khôi phục trạng thái hook mà test sở hữu:
+Global hooks affect the entire Reactor runtime within the process. Therefore, tests must isolate hook registration and always restore the hook state they own:
 
 ~~~java
 import java.util.ArrayList;
@@ -325,58 +325,58 @@ try {
     Hooks.onNextDropped(droppedValues::add);
     Hooks.onErrorDropped(droppedErrors::add);
 
-    // Chạy adapter/nguồn test được thiết kế để phát tín hiệu muộn.
-    // Xác minh hook nhận đúng tín hiệu không thể chuyển tiếp.
+    // Run a test adapter/source designed to emit late signals.
+    // Verify the hooks receive the exact undeliverable signals.
 } finally {
     Hooks.resetOnNextDropped();
     Hooks.resetOnErrorDropped();
 }
 ~~~
 
-Đoạn mã là khung kiểm thử hook; để tạo dropped signal một cách xác định, cần một nguồn test mô phỏng đúng hành vi phát tín hiệu sau cancellation hoặc terminal signal. Không tạo race ngẫu nhiên bằng sleep rồi kỳ vọng hook luôn được gọi.
+This snippet is a hook-testing skeleton; to deterministically generate dropped signals, you need a test source that simulates emitting signals after cancellation or a terminal signal. Do not manufacture random races with `sleep` and expect hooks to always fire.
 
-Vì hook là global, tránh chạy song song các test thay đổi cùng hook. Trong ứng dụng có nhiều thư viện đăng ký hook, việc reset toàn cục có thể ảnh hưởng cấu hình của thành phần khác; chỉ reset trong môi trường test cô lập hoặc khôi phục đúng cấu hình mà test đã thiết lập.
+Because hooks are global, avoid running tests that mutate the same hook in parallel. In applications where multiple libraries register hooks, resetting globally can affect another component's configuration; only reset in isolated test environments or restore the exact configuration the test replaced.
 
-### 15. Callback quan sát phải an toàn
+### 15. Observation Callbacks Must Be Safe
 
-Callback discard và dropped hook thường chạy trên thread đang xử lý tín hiệu. Nếu callback thực hiện I/O blocking, ghi log đồng bộ chậm hoặc gọi dịch vụ khác, nó có thể làm chậm pipeline và gây thêm áp lực lên event loop.
+Discard callbacks and dropped hooks typically run on the thread processing signals. If a callback performs blocking I/O, slow synchronous logging, or calls another service, it can slow down the pipeline and add pressure to the event loop.
 
-Hãy giữ callback ngắn:
+Keep callbacks short:
 
-- Tăng counter hoặc ghi một sự kiện quan sát nhẹ.
-- Không block để gửi log hoặc gọi API mạng.
-- Không ném exception từ callback cleanup.
-- Tránh log toàn bộ payload nếu có dữ liệu cá nhân hoặc bí mật.
-- Không giải phóng cùng một tài nguyên ở nhiều callback khác nhau.
+- Increment a counter or record a lightweight observation event.
+- Do not block to send logs or make network API calls.
+- Do not throw exceptions from cleanup callbacks.
+- Avoid logging full payloads if they contain personal data or secrets.
+- Do not release the same resource across multiple different callbacks.
 
-Nếu cần xử lý quan sát nặng, hãy đẩy một bản ghi nhỏ sang hệ thống telemetry phù hợp bằng cơ chế có giới hạn. Đừng tạo một pipeline reactive phụ không được quản lý cho mỗi phần tử bị drop; điều đó có thể biến sự cố quá tải thành một nguồn quá tải mới.
+If heavy observability processing is required, push a small record to an appropriate telemetry system through a bounded mechanism. Do not spawn an unmanaged secondary reactive pipeline for every dropped element; that can turn an overload incident into a new source of overload.
 
-### 16. Chọn cơ chế theo mục đích
+### 16. Choosing a Mechanism by Purpose
 
-| Mục đích | Cơ chế |
+| Purpose | Mechanism |
 | --- | --- |
-| Ghi nhận phần tử bị filter hoặc toán tử hỗ trợ discard loại bỏ | **doOnDiscard** đặt downstream của toán tử |
-| Giải phóng ByteBuf/DataBuffer bị discard | **doOnDiscard** với cleanup tương ứng |
-| Đo phần tử bị bỏ vì downstream thiếu demand | Callback **onBackpressureDrop** |
-| Giữ giá trị mới nhất và bỏ giá trị cũ | **onBackpressureLatest** |
-| Phát hiện onNext đến sau cancellation/terminal signal | **Hooks.onNextDropped** |
-| Phát hiện onError không thể chuyển tiếp | **Hooks.onErrorDropped** |
-| Xử lý lỗi vẫn đang được truyền trong pipeline | **onErrorResume**, **retryWhen**, **doOnError** |
+| Record elements excluded by `filter` or discard-supporting operators | **doOnDiscard** placed downstream of the operator |
+| Release discarded `ByteBuf`/`DataBuffer` instances | **doOnDiscard** with the corresponding cleanup |
+| Measure elements dropped because downstream lacked demand | **onBackpressureDrop** callback |
+| Keep the latest value and discard older ones | **onBackpressureLatest** |
+| Detect `onNext` arriving after cancellation/terminal signals | **Hooks.onNextDropped** |
+| Detect undeliverable `onError` signals | **Hooks.onErrorDropped** |
+| Handle errors still traveling through the pipeline | **onErrorResume**, **retryWhen**, **doOnError** |
 
-Trước khi thêm hook, hãy xác định câu hỏi cần trả lời: phần tử bị loại theo điều kiện nghiệp vụ, bị mất do quá tải, hay đến muộn sau khi vòng đời subscription kết thúc? Cùng một con số “dropped” có thể che giấu các nguyên nhân rất khác nhau.
+Before adding a hook, clarify the question to answer: was the element excluded by business logic, lost due to overload, or late after the subscription lifecycle ended? A single "dropped" number can hide very different root causes.
 
-### 17. Quy trình chẩn đoán
+### 17. Diagnostic Workflow
 
-Khi thấy phần tử hoặc lỗi không đến subscriber như mong đợi, hãy lần lượt kiểm tra:
+When elements or errors do not reach the subscriber as expected, check in order:
 
-1. Nguồn có phát đúng tín hiệu và tuân thủ hợp đồng Reactive Streams không?
-2. Toán tử nào có thể discard phần tử theo điều kiện, prefetch hoặc cancellation?
-3. Có chính sách backpressure drop/latest/buffer nào đang chủ động bỏ dữ liệu không?
-4. Subscription đã bị hủy hoặc đã nhận terminal signal trước khi tín hiệu đến chưa?
-5. Có thể đặt **doOnDiscard** ở downstream của toán tử hỗ trợ discard để xác minh không?
-6. Có cần callback riêng của toán tử drop hoặc global dropped hook không?
-7. Tài nguyên của phần tử bị loại đã được giải phóng đúng một lần chưa?
-8. Callback quan sát có block, ném lỗi hoặc tạo thêm tải không?
-9. Có thể tái hiện bằng StepVerifier/TestPublisher mà không dựa vào timing ngẫu nhiên không?
+1. Does the source emit proper signals and adhere to the Reactive Streams contract?
+2. Which operators might discard elements by condition, prefetch, or cancellation?
+3. Is any backpressure drop/latest/buffer policy actively shedding data?
+4. Was the subscription cancelled or had it already received a terminal signal before the signal arrived?
+5. Can **doOnDiscard** be placed downstream of discard-supporting operators to verify?
+6. Are dedicated drop-operator callbacks or global dropped hooks needed?
+7. Are resources of discarded elements released exactly once?
+8. Do observation callbacks block, throw errors, or generate extra load?
+9. Can the behavior be reproduced with `StepVerifier`/`TestPublisher` without relying on random timing?
 
-Trong module REACTIVE_PROGRAMMING, quan sát discard và dropped signal giúp hiểu những gì xảy ra ngoài luồng dữ liệu bình thường. **doOnDiscard** phục vụ phần tử bị toán tử hỗ trợ loại bỏ; callback backpressure ghi nhận chính sách bỏ dữ liệu có chủ đích; **Hooks.onNextDropped** và **Hooks.onErrorDropped** phát hiện tín hiệu không thể chuyển tiếp. Phân biệt đúng các trường hợp này giúp bảo vệ tài nguyên, phát hiện lỗi vòng đời nguồn và đo lường mất dữ liệu theo nguyên nhân thực tế.
+In the `REACTIVE_PROGRAMMING` module, observing discard and dropped signals illuminates what happens outside the normal data flow. **doOnDiscard** handles elements excluded by supporting operators; backpressure callbacks record intentional shedding policies; **Hooks.onNextDropped** and **Hooks.onErrorDropped** detect signals that cannot be forwarded. Properly distinguishing these cases helps protect resources, uncover source lifecycle bugs, and measure data loss by its actual cause.

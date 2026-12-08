@@ -1,148 +1,148 @@
-# Ảnh chụp thông tin tại thời điểm phát sinh giao dịch
+# Transaction-Time Snapshots of Information
 
-Trong một hệ thống nghiệp vụ, nhiều thông tin thay đổi theo thời gian. Tên và mô tả sản phẩm có thể được chỉnh sửa, giá bán có thể tăng hoặc giảm, địa chỉ khách hàng có thể thay đổi, thuế suất có thể được cập nhật và điều khoản dịch vụ có thể được thay thế. Nhưng một giao dịch đã phát sinh thường phải giữ được ý nghĩa của nó tại thời điểm được xác lập.
+In a business system, many pieces of information change over time. Product names and descriptions can be edited, selling prices can rise or fall, customer addresses can change, tax rates can be updated, and service terms can be replaced. Yet a transaction that has already occurred must usually retain its meaning at the moment it was established.
 
-Nếu một đơn hàng chỉ lưu `ProductId` rồi mỗi lần xem lại đều lấy tên và giá hiện tại từ Catalog, đơn hàng cũ có thể hiển thị một mức giá khác với mức khách đã chấp nhận. Nếu hóa đơn chỉ tham chiếu địa chỉ hiện tại của khách hàng, việc khách đổi địa chỉ có thể làm lịch sử giao hàng trở nên sai. Đây là lý do cần **ảnh chụp thông tin tại thời điểm phát sinh giao dịch (transaction-time snapshot)**: lưu lại những giá trị có ý nghĩa đối với giao dịch, để chúng không bị thay đổi khi dữ liệu nguồn được cập nhật về sau.
+If an order only stores `ProductId` and fetches the current name and price from the Catalog every time it is viewed, an old order may display a different price from the one the customer accepted. If an invoice only references the customer's current address, the customer changing their address can make delivery history inaccurate. This is why **transaction-time snapshots** are needed: storing the values meaningful to the transaction so they do not change when source data is later updated.
 
-Trong Domain-Driven Design (DDD), snapshot thường là một phần của trạng thái Aggregate hoặc một Value Object bất biến. Nó bảo vệ ý nghĩa lịch sử của giao dịch, trong khi ID tham chiếu vẫn giúp truy về đối tượng nguồn khi cần. Bài này trình bày cách quyết định dữ liệu nào cần snapshot, cách thiết kế snapshot cho giá, sản phẩm, địa chỉ và thuế, phân biệt thời gian hiệu lực với thời gian ghi nhận, cùng cách lưu trữ, migration và kiểm thử.
+In Domain-Driven Design (DDD), a snapshot is typically part of an Aggregate's state or an immutable Value Object. It protects the historical meaning of the transaction, while reference IDs still allow tracing back to the source object when needed. This lesson covers deciding which data to snapshot, designing snapshots for prices, products, addresses, and taxes, distinguishing effective time from recorded time, as well as persistence, migration, and testing.
 
-`DOMAIN_DRIVEN_DESIGN` dùng Entity, Value Object, Aggregate, Repository và Domain Event để mô hình hóa vòng đời nghiệp vụ. Snapshot kết nối các khái niệm đó với thời gian: nó ghi lại những sự kiện hoặc điều kiện quan trọng đã đúng tại một thời điểm, giúp hệ thống hiện tại diễn giải đúng giao dịch trong quá khứ.
+`DOMAIN_DRIVEN_DESIGN` uses Entities, Value Objects, Aggregates, Repositories, and Domain Events to model the business lifecycle. Snapshots connect those concepts to time: they capture the important facts or conditions that held true at a specific point in time, enabling the current system to interpret past transactions accurately.
 
-## 1. Vì sao giao dịch cần giữ lại thông tin tại thời điểm phát sinh?
+## 1. Why Does a Transaction Need to Retain Information from Its Time of Occurrence?
 
-### 1.1. Dữ liệu nguồn tiếp tục thay đổi
+### 1.1. Source data continues to change
 
-Giả sử khách hàng đặt một sản phẩm vào ngày 10 tháng 3:
+Suppose a customer orders a product on March 10:
 
-| Thông tin | Tại ngày đặt hàng | Sau khi dữ liệu nguồn thay đổi |
+| Information | At Order Date | After Source Data Changes |
 |---|---|---|
-| Tên sản phẩm | Bình giữ nhiệt 500 ml | Bình giữ nhiệt phiên bản mới |
-| Đơn giá | 125.000 VND | 149.000 VND |
-| Địa chỉ giao hàng | 12 Nguyễn Huệ | 88 Lê Lợi |
-| Thuế suất | 8% | 10% |
-| Điều khoản đổi trả | 30 ngày | 14 ngày |
+| Product name | Insulated Bottle 500 ml | Insulated Bottle New Edition |
+| Unit price | 125,000 VND | 149,000 VND |
+| Delivery address | 12 Nguyen Hue | 88 Le Loi |
+| Tax rate | 8% | 10% |
+| Return policy | 30 days | 14 days |
 
-Nếu Order chỉ giữ các ID tham chiếu, khi xem lại đơn cũ, hệ thống có thể hiển thị tên, giá, địa chỉ hoặc điều khoản mới. Dữ liệu mới có thể hoàn toàn đúng với hiện tại nhưng lại sai khi dùng để diễn giải giao dịch trong quá khứ.
+If `Order` only keeps reference IDs, viewing the old order later may display the new name, price, address, or terms. The new data may be completely accurate for the present, yet wrong when interpreting a past transaction.
 
-### 1.2. Lịch sử phải phản ánh điều các bên đã đồng ý
+### 1.2. History must reflect what the parties agreed upon
 
-Giao dịch thường xác lập một số sự thật tại thời điểm cụ thể:
+A transaction typically establishes certain facts at a specific point in time:
 
-- Khách đã mua sản phẩm nào và với mô tả nào?
-- Giá và loại tiền nào đã được chấp nhận?
-- Thuế, chiết khấu, phí và điều kiện nào đã được áp dụng?
-- Giao hàng đến người nhận và địa chỉ nào?
-- Điều khoản hoặc phiên bản báo giá nào đã được sử dụng?
+- Which product and with what description did the customer buy?
+- Which price and currency were accepted?
+- Which tax, discount, fees, and conditions were applied?
+- To which recipient and address was delivery made?
+- Which terms or quote version were used?
 
-Những dữ kiện này có thể ảnh hưởng đến hóa đơn, hoàn tiền, bảo hành, khiếu nại, đối soát và báo cáo. Chúng không nên bị thay đổi chỉ vì một hồ sơ nguồn được chỉnh sửa.
+These facts can affect invoices, refunds, warranties, disputes, reconciliation, and reporting. They should not change merely because a source record was edited.
 
-### 1.3. Snapshot bảo vệ ý nghĩa, không phải sao chép toàn bộ đối tượng
+### 1.3. Snapshots protect meaning, not duplicate entire objects
 
-Snapshot không có nghĩa là sao chép tất cả field của Product, Customer hoặc một Aggregate khác vào giao dịch. Chỉ lưu những giá trị cần thiết để giữ lại ý nghĩa và kết quả nghiệp vụ.
+Snapshotting does not mean copying every field of `Product`, `Customer`, or another Aggregate into the transaction. Store only the values needed to preserve business meaning and outcomes.
 
-Ví dụ, Order có thể cần snapshot tên sản phẩm, SKU, đơn giá, currency, thuế và điều khoản áp dụng. Nó thường không cần sao chép toàn bộ gallery ảnh, nội dung SEO, lịch sử chỉnh sửa nội bộ hoặc các thuộc tính tìm kiếm của Catalog.
+For instance, `Order` may need to snapshot product name, SKU, unit price, currency, taxes, and applicable terms. It usually does not need to copy the entire image gallery, SEO copy, internal edit history, or Catalog search attributes.
 
-## 2. Snapshot khác với tham chiếu đến dữ liệu hiện tại
+## 2. How Snapshots Differ from References to Current Data
 
-### 2.1. Tham chiếu bằng ID trả lời “đối tượng nào?”
+### 2.1. ID references answer "which object?"
 
-Một `ProductId` cho biết dòng hàng có liên quan đến sản phẩm nào trong Catalog. Nó hữu ích để:
+A `ProductId` indicates which product in the Catalog a line item relates to. It is useful for:
 
-- Truy vết nguồn dữ liệu.
-- Mở trang sản phẩm hiện tại.
-- Đối chiếu với hệ thống Catalog.
-- Phân tích doanh số theo sản phẩm.
-- Liên kết với bảo hành hoặc quy trình hỗ trợ.
+- Tracing the data source.
+- Opening the current product page.
+- Cross-referencing with the Catalog system.
+- Analyzing sales by product.
+- Linking to warranty or support workflows.
 
-Nhưng ID không giữ lại tên, giá hoặc trạng thái của sản phẩm tại thời điểm giao dịch.
+However, an ID does not preserve the product's name, price, or status at the time of the transaction.
 
-### 2.2. Snapshot trả lời “điều gì đã được ghi nhận lúc đó?”
+### 2.2. Snapshots answer "what was recorded at that time?"
 
-Snapshot lưu những giá trị được chốt cho giao dịch:
+A snapshot stores the values locked in for the transaction:
 
 ```text
 OrderLine
-  productId: SKU-42                 -> tham chiếu sản phẩm nguồn
+  productId: SKU-42                 -> reference to source product
   purchasedProductSnapshot:
     sku: SKU-42
-    name: Bình giữ nhiệt 500 ml      -> tên tại thời điểm mua
-    unitPrice: 125000 VND            -> giá đã chốt
-    taxRate: 8%                      -> thuế suất đã áp dụng
+    name: Insulated Bottle 500 ml   -> name at time of purchase
+    unitPrice: 125000 VND           -> locked-in price
+    taxRate: 8%                     -> applied tax rate
     capturedAt: 2026-03-10T09:15Z
 ```
 
-Khi Catalog đổi tên hoặc giá, snapshot trong Order vẫn giữ nguyên. `productId` vẫn giúp truy vết sản phẩm hiện tại.
+When the Catalog changes the name or price, the snapshot inside `Order` remains unchanged. `productId` still helps trace back to the current product.
 
-### 2.3. Dùng cả ID và snapshot khi hai nhu cầu đều tồn tại
+### 2.3. Use both IDs and snapshots when both needs exist
 
-Trong nhiều giao dịch, thiết kế phù hợp là lưu cả hai:
+In many transactions, the right design is to store both:
 
-| Dữ liệu | Dùng để làm gì? | Có thay đổi theo nguồn hiện tại không? |
+| Data | What Is It Used For? | Does It Change With Current Source? |
 |---|---|---|
-| `ProductId` | Liên kết và truy vết sản phẩm | ID ổn định; đối tượng nguồn có thể thay đổi |
-| `ProductSnapshot.name` | Hiển thị tên đã mua | Không |
-| `ProductSnapshot.unitPrice` | Tính toán và giải thích giá đã chốt | Không |
-| `CustomerId` | Liên kết hồ sơ khách hàng | ID ổn định; hồ sơ có thể thay đổi |
-| `DeliveryAddressSnapshot` | Chứng minh địa chỉ dùng cho lần giao này | Không |
+| `ProductId` | Linking and tracing the product | Stable ID; source object may change |
+| `ProductSnapshot.name` | Displaying the purchased name | No |
+| `ProductSnapshot.unitPrice` | Calculating and explaining locked-in price | No |
+| `CustomerId` | Linking the customer profile | Stable ID; profile may change |
+| `DeliveryAddressSnapshot` | Proving the address used for this shipment | No |
 
-Không nên chọn một trong hai theo kiểu tuyệt đối. Tham chiếu hỗ trợ kết nối với hiện tại; snapshot giữ lại sự thật lịch sử.
+Do not make an all-or-nothing choice between the two. References connect to the present; snapshots preserve historical truth.
 
-### 2.4. Snapshot không phải cache
+### 2.4. A snapshot is not a cache
 
-Cache lưu bản sao tạm thời để tăng tốc truy cập và thường có thể hết hạn hoặc được làm mới từ nguồn. Snapshot giao dịch lưu giá trị đã được chốt như một phần của lịch sử nghiệp vụ. Nó không được tự động refresh khi dữ liệu nguồn thay đổi.
+A cache stores a temporary copy to speed up access and can typically expire or be refreshed from the source. A transaction snapshot stores locked-in values as part of business history. It must not be automatically refreshed when source data changes.
 
-Nếu snapshot được cập nhật âm thầm từ Catalog hiện tại, hệ thống đã phá vỡ ý nghĩa lịch sử mà snapshot cần bảo vệ.
+If a snapshot is silently updated from the current Catalog, the system breaks the historical meaning the snapshot is meant to protect.
 
-## 3. Quyết định thông tin nào cần snapshot
+## 3. Deciding Which Information Needs a Snapshot
 
-### 3.1. Bắt đầu từ câu hỏi nghiệp vụ trong tương lai
+### 3.1. Start from future business questions
 
-Hãy hỏi: sau vài tháng hoặc vài năm, khi dữ liệu nguồn đã thay đổi, hệ thống cần biết điều gì để giải thích giao dịch?
+Ask: months or years later, after source data has changed, what will the system need to know to explain the transaction?
 
-Ví dụ:
+Examples:
 
-- Khi hoàn tiền, cần biết số tiền và currency ban đầu.
-- Khi phát hành hóa đơn, cần biết tên hàng, đơn giá, thuế và thông tin người mua theo chứng từ.
-- Khi xử lý tranh chấp giao hàng, cần biết người nhận và địa chỉ đã được xác nhận.
-- Khi xử lý bảo hành, cần biết model, serial hoặc điều kiện bảo hành đã áp dụng.
-- Khi kiểm tra hợp đồng, cần biết phiên bản điều khoản khách đã chấp nhận.
+- When refunding, the original amount and currency are needed.
+- When issuing an invoice, item names, unit prices, taxes, and buyer details per the document are needed.
+- When handling a delivery dispute, the confirmed recipient and address are needed.
+- When handling a warranty claim, the model, serial, or applied warranty conditions are needed.
+- When checking a contract, the version of terms accepted by the customer is needed.
 
-Nếu một field không ảnh hưởng đến tính đúng đắn, audit hoặc cách giải thích giao dịch, có thể chỉ cần tham chiếu nguồn hiện tại hoặc không cần lưu.
+If a field does not affect correctness, auditing, or transaction explainability, a reference to the current source may suffice or it may not need to be stored at all.
 
-### 3.2. Phân loại dữ liệu
+### 3.2. Categorizing data
 
-| Loại thông tin | Cách lưu thường phù hợp | Ví dụ |
+| Information Category | Usually Appropriate Storage | Examples |
 |---|---|---|
-| Identity của đối tượng nguồn | ID tham chiếu | `ProductId`, `CustomerId` |
-| Giá trị đã được chốt | Snapshot bất biến | Đơn giá, currency, chiết khấu |
-| Thông tin liên hệ dùng cho một giao dịch | Snapshot theo giao dịch | Tên người nhận, địa chỉ giao hàng |
-| Trạng thái hiện tại của đối tượng khác | Truy vấn nguồn hoặc read model | Sản phẩm đang được bán hay không |
-| Phiên bản quy tắc đã áp dụng | Version hoặc policy reference kèm snapshot kết quả | Phiên bản thuế, điều khoản |
-| Lịch sử mọi lần thay đổi | Event log hoặc temporal history | Các lần đổi địa chỉ, đổi giá |
+| Source object identity | Reference ID | `ProductId`, `CustomerId` |
+| Locked-in values | Immutable snapshot | Unit price, currency, discount |
+| Contact info used for one transaction | Per-transaction snapshot | Recipient name, delivery address |
+| Current state of another object | Query source or read model | Whether product is currently for sale |
+| Applied rule version | Version or policy reference with result snapshot | Tax version, terms |
+| History of all changes | Event log or temporal history | Address changes, price changes |
 
-### 3.3. Snapshot đúng phạm vi Aggregate
+### 3.3. Snapshot at the right Aggregate boundary
 
-Nếu Order cần giữ tên và giá tại thời điểm đặt, các giá trị đó có thể thuộc `OrderLine` hoặc một Value Object được Order sở hữu. Order không cần nạp toàn bộ Product Aggregate để tính tổng tiền.
+If `Order` needs to keep the name and price at order placement time, those values can belong to `OrderLine` or a Value Object owned by `Order`. `Order` does not need to load the entire `Product` Aggregate to calculate totals.
 
-Nếu Billing Context cần một bản sao dữ liệu hóa đơn theo quy định riêng, Billing có thể có snapshot của chính nó. Một context không nên phụ thuộc vào snapshot nội bộ của context khác như thể đó là mô hình dùng chung; hãy trao đổi qua contract có ý nghĩa.
+If the Billing Context needs a copy of invoice data per its own regulations, Billing can maintain its own snapshot. One context should not depend on another context's internal snapshot as if it were a shared model; exchange data through meaningful contracts instead.
 
-### 3.4. Không snapshot dữ liệu chỉ để tiện lập trình
+### 3.4. Do not snapshot data just for programming convenience
 
-Sao chép quá nhiều dữ liệu dẫn đến:
+Copying too much data leads to:
 
-- Trùng lặp và khó xác định nguồn sự thật.
-- Tăng chi phí lưu trữ và migration.
-- Lưu thông tin cá nhân lâu hơn nhu cầu.
-- Dễ nhầm snapshot với dữ liệu hiện tại.
-- Tạo ra nhiều phiên bản dữ liệu không có quy tắc quản lý.
+- Duplication and difficulty identifying the source of truth.
+- Increased storage and migration costs.
+- Retaining personal data longer than necessary.
+- Confusing snapshots with current data.
+- Creating multiple unmanaged versions of data.
 
-Hãy nêu rõ mục đích, owner và thời hạn lưu cho từng nhóm snapshot quan trọng.
+Clearly specify the purpose, owner, and retention period for each important snapshot group.
 
-## 4. Snapshot trong Entity, Value Object và Aggregate
+## 4. Snapshots in Entities, Value Objects, and Aggregates
 
-### 4.1. Snapshot thường phù hợp với Value Object bất biến
+### 4.1. Snapshots usually fit immutable Value Objects
 
-Snapshot biểu diễn một tập giá trị có ý nghĩa tại một thời điểm và thường không có identity độc lập. Vì vậy, có thể mô hình hóa nó như Value Object bất biến:
+A snapshot represents a set of values meaningful at a point in time and typically has no independent identity. Thus, it can be modeled as an immutable Value Object:
 
 ```java
 public record ProductSnapshot(
@@ -159,11 +159,11 @@ public record ProductSnapshot(
 }
 ```
 
-Record Java giúp các field là final và biểu diễn giá trị theo nội dung. Trong hệ thống thực tế, chỉ đưa `description` vào nếu giao dịch cần giữ mô tả đó; không nên thêm field chỉ vì Catalog có sẵn.
+A Java `record` makes fields final and represents values by content. In a real system, include `description` only if the transaction must retain that description; do not add fields simply because the Catalog happens to have them.
 
-### 4.2. Aggregate sở hữu snapshot
+### 4.2. Aggregates own snapshots
 
-`OrderLine` có thể giữ `ProductId` và `ProductSnapshot`. Root quản lý vòng đời của dòng hàng và bảo vệ quy tắc liên quan đến số lượng, giá và tổng đơn.
+`OrderLine` can hold `ProductId` and `ProductSnapshot`. The Aggregate Root manages the line item's lifecycle and protects rules around quantity, price, and order total.
 
 ```java
 public final class OrderLine {
@@ -189,55 +189,55 @@ public final class OrderLine {
 }
 ```
 
-Ví dụ rút gọn này cho thấy snapshot nằm trong trạng thái dòng hàng. Không nên cung cấp setter để thay tên hoặc giá lịch sử sau khi đơn đã được đặt. Nếu nghiệp vụ có điều chỉnh, hãy ghi nhận adjustment hoặc correction riêng có lý do và thời điểm.
+This abridged example shows the snapshot sitting inside line item state. Do not expose setters to mutate historical names or prices after the order has been placed. If a business adjustment occurs, record a separate adjustment or correction with a reason and timestamp.
 
-### 4.3. Snapshot không làm đối tượng nguồn thành bất biến
+### 4.3. Snapshots do not make the source object immutable
 
-Product trong Catalog vẫn có thể đổi tên, giá hoặc trạng thái. Snapshot trong Order chỉ bất biến đối với giao dịch đó. Hai vòng đời khác nhau:
+`Product` in the Catalog can still change its name, price, or status. The snapshot inside `Order` is only immutable with respect to that transaction. The two have separate lifecycles:
 
 ```text
 Catalog Product
-  name/price/status thay đổi theo thời gian
+  name/price/status change over time
           |
-          | lấy dữ liệu và chốt tại thời điểm đặt
+          | read data and lock in at placement time
           v
 OrderLine Snapshot
-  name/price/tax giữ nguyên theo giao dịch
+  name/price/tax stay fixed for the transaction
 ```
 
-### 4.4. Khi cần điều chỉnh lịch sử, không âm thầm sửa snapshot
+### 4.4. When historical adjustments are needed, do not silently edit snapshots
 
-Có những trường hợp phải sửa chứng từ hoặc giao dịch do sai sót. Thay vì ghi đè snapshot cũ, có thể tạo:
+There are cases where documents or transactions must be fixed due to mistakes. Instead of overwriting the old snapshot, you can create:
 
-- Credit note hoặc debit note.
-- Price adjustment.
-- Correction record.
-- Replacement document có liên kết tới chứng từ trước.
-- Audit entry ghi giá trị cũ, giá trị mới, lý do và người thực hiện.
+- A credit note or debit note.
+- A price adjustment.
+- A correction record.
+- A replacement document linked to the previous document.
+- An audit entry recording old value, new value, reason, and actor.
 
-Quy trình cụ thể phụ thuộc nghiệp vụ và quy định áp dụng. Nguyên tắc là giữ khả năng truy vết điều đã được ghi nhận trước đó và lý do thay đổi.
+The specific workflow depends on business needs and applicable regulations. The principle is to preserve traceability of what was previously recorded and why it changed.
 
-## 5. Snapshot giá và điều kiện thương mại
+## 5. Price and Commercial Term Snapshots
 
-### 5.1. Giá hiện tại khác giá đã chấp nhận
+### 5.1. Current price differs from accepted price
 
-Giá Catalog có thể thay đổi theo thời gian, khách hàng, số lượng, chiến dịch hoặc kênh bán. Khi đơn được xác lập, cần lưu giá đã được chấp nhận cùng currency và các thành phần ảnh hưởng đến số tiền cuối cùng.
+Catalog prices can vary over time, by customer, quantity, campaign, or sales channel. When an order is finalized, store the accepted price along with currency and the components affecting the final amount.
 
-Một snapshot giá có thể gồm:
+A price snapshot may include:
 
-- Đơn giá trước điều chỉnh.
+- Unit price before adjustments.
 - Currency.
-- Chiết khấu và lý do/loại chương trình.
-- Thuế suất hoặc số tiền thuế đã áp dụng.
-- Phí và phụ phí.
-- Số lượng dùng để tính.
-- Tổng tiền dòng hàng.
-- Quote ID hoặc pricing version.
-- Thời điểm báo giá và thời điểm chốt.
+- Discount and reason/campaign type.
+- Applied tax rate or tax amount.
+- Fees and surcharges.
+- Quantity used in calculation.
+- Line item total.
+- Quote ID or pricing version.
+- Quote timestamp and lock-in timestamp.
 
-Không phải mọi hệ thống cần lưu tất cả thành phần này. Hãy xác định dữ liệu nào cần để tính lại, giải thích và đối soát số tiền đã chốt.
+Not every system needs all these components. Identify what data is needed to recalculate, explain, and reconcile the locked-in amount.
 
-### 5.2. Ví dụ Price Snapshot
+### 5.2. Price Snapshot example
 
 ```java
 public record PriceSnapshot(
@@ -260,35 +260,35 @@ public record PriceSnapshot(
 }
 ```
 
-Đây là một mô hình minh họa. Nếu quote có thời hạn, cần lưu `validUntil` hoặc `expiresAt` và xác minh quote còn hiệu lực khi Order chấp nhận. `pricingVersion` giúp truy lại quy tắc đã tính giá, nhưng bản thân version không thay thế snapshot số tiền nếu kết quả phải giữ nguyên.
+This is an illustrative model. If a quote has a validity window, store `validUntil` or `expiresAt` and verify the quote is still valid when the Order accepts it. `pricingVersion` helps trace the rule that computed the price, but the version itself does not replace the amount snapshot if the outcome must remain fixed.
 
-### 5.3. Không tính lại đơn hàng cũ bằng giá hiện tại
+### 5.3. Do not recalculate old orders using current prices
 
-Giả sử khách mua 2 sản phẩm với đơn giá 125.000 VND. Một tuần sau giá tăng lên 149.000 VND. Tổng tiền của Order cũ phải dựa trên snapshot 125.000 VND, trừ khi có một hành động điều chỉnh riêng theo quy tắc nghiệp vụ.
+Suppose a customer buys 2 items at a unit price of 125,000 VND. A week later the price increases to 149,000 VND. The old Order's total must rely on the 125,000 VND snapshot, unless there is a separate adjustment action per business rules.
 
 ```java
 Money lineTotal = priceSnapshot.unitPrice().multiply(quantity.value());
 ```
 
-Phép tính thực tế cần xử lý precision, rounding, discount, tax và chính sách tiền tệ. Không nên lấy `currentProduct.price()` để tính lại tổng của một giao dịch đã chốt.
+Real calculations must handle precision, rounding, discounts, taxes, and currency policies. Do not pull `currentProduct.price()` to recalculate the total of a finalized transaction.
 
-### 5.4. Quote và snapshot có vai trò khác nhau
+### 5.4. Quotes and snapshots have different roles
 
-Quote có thể là một đối tượng có vòng đời và thời hạn riêng, cho phép khách xem giá trước khi đặt. Snapshot trong Order ghi lại kết quả quote đã được chấp nhận.
+A Quote can be an object with its own lifecycle and expiration, allowing customers to preview prices before ordering. The snapshot in an Order records the accepted quote result.
 
-Nếu quote bị hết hạn hoặc giá thay đổi trước khi khách xác nhận, hệ thống có thể yêu cầu báo giá lại. Khi Order được tạo, nó cần lưu quote/version và giá trị đã chốt theo chính sách.
+If the quote expires or prices change before customer confirmation, the system may require re-quoting. When the Order is created, it must store the quote/version and locked-in values per policy.
 
-### 5.5. Tránh đọc giá và thuế từ hai thời điểm khác nhau
+### 5.5. Avoid reading prices and taxes from two different points in time
 
-Một lỗi thường gặp là gọi Catalog lấy giá, rồi gọi Tax Service sau đó lấy thuế suất hiện tại. Nếu quy tắc thay đổi giữa hai lần gọi, snapshot có thể kết hợp dữ liệu không thuộc cùng một lần tính.
+A common mistake is calling the Catalog for price, then calling the Tax Service later for the current tax rate. If rules change between the two calls, the snapshot may mix data that did not come from the same calculation.
 
-Có thể dùng một quote hoặc pricing result có version, chứa đủ các thành phần cần thiết và được xác nhận trong một luồng nhất quán. Nếu nhiều service tham gia, contract cần xác định thời điểm hiệu lực, version và thời hạn của kết quả.
+You can use a versioned quote or pricing result containing all required components and confirmed in one consistent flow. If multiple services participate, the contract must specify effective time, version, and validity window of the result.
 
-## 6. Snapshot địa chỉ và thông tin người nhận
+## 6. Address and Recipient Snapshots
 
-### 6.1. Địa chỉ trong hồ sơ khác địa chỉ của giao dịch
+### 6.1. Profile addresses differ from transaction addresses
 
-Customer có thể lưu địa chỉ mặc định để dùng cho các đơn tiếp theo. Nhưng Order cần lưu địa chỉ giao hàng đã được khách xác nhận cho chính đơn đó.
+A Customer may save a default address for future orders. However, an Order needs to store the delivery address confirmed by the customer for that specific order.
 
 ```java
 public record DeliveryAddressSnapshot(
@@ -303,68 +303,68 @@ public record DeliveryAddressSnapshot(
 ) {}
 ```
 
-Nếu Customer đổi địa chỉ mặc định, `DeliveryAddressSnapshot` của đơn cũ vẫn giữ nguyên. Một lần đổi địa chỉ giao hàng sau khi đặt cần là một hành động nghiệp vụ riêng, có thể ghi lịch sử thay đổi và kiểm tra trạng thái giao hàng.
+If the Customer changes their default address, the old order's `DeliveryAddressSnapshot` stays intact. Changing a delivery address after placing an order must be a separate business action, which may log change history and check shipment status.
 
-### 6.2. Snapshot không phải bản sao hồ sơ khách hàng
+### 6.2. A snapshot is not a copy of the customer profile
 
-Chỉ lưu dữ liệu cần cho giao hàng, hóa đơn hoặc nghĩa vụ cụ thể. Không sao chép toàn bộ hồ sơ cá nhân, sở thích, lịch sử đăng nhập hoặc dữ liệu không liên quan vào mọi Order.
+Store only the data needed for delivery, invoicing, or specific obligations. Do not copy the entire personal profile, preferences, login history, or unrelated data into every Order.
 
-Địa chỉ và số điện thoại là dữ liệu cá nhân. Cần xác định mục đích, quyền truy cập, retention, masking và quy trình xử lý yêu cầu bảo vệ dữ liệu theo chính sách và quy định áp dụng.
+Addresses and phone numbers are personal data. Define purpose, access permissions, retention, masking, and workflows for data protection requests according to applicable policies and regulations.
 
-### 6.3. Địa chỉ chuẩn hóa và địa chỉ hiển thị
+### 6.3. Normalized addresses and display addresses
 
-Có thể lưu các thành phần địa chỉ đã chuẩn hóa để tích hợp hãng vận chuyển và một chuỗi hiển thị để tái hiện chứng từ. Nếu hệ thống địa giới hoặc tên địa danh thay đổi, snapshot cần giữ dữ liệu đã xác nhận tại thời điểm giao dịch theo mục đích của nó.
+You can store normalized address components for carrier integration alongside a formatted display string for reproducing documents. If administrative boundaries or place names change, the snapshot must preserve the confirmed data from the time of the transaction according to its purpose.
 
-Không nên tái dựng địa chỉ cũ bằng cách join với danh mục hành chính hiện tại nếu các mã hoặc tên đã thay đổi và điều đó làm sai lịch sử.
+Do not reconstruct old addresses by joining with current administrative directories if codes or names have changed in ways that distort history.
 
-## 7. Snapshot thuế, điều khoản và quy tắc đã áp dụng
+## 7. Snapshots of Applied Taxes, Terms, and Rules
 
-### 7.1. Lưu kết quả và dấu vết quy tắc
+### 7.1. Store results and rule traces
 
-Khi một giao dịch áp dụng thuế hoặc chiết khấu, cần xác định dữ liệu nào phải giữ:
+When a transaction applies taxes or discounts, identify which data must be retained:
 
 - Taxable base.
 - Tax rate.
 - Tax amount.
-- Loại thuế hoặc mã chính sách.
-- Jurisdiction hoặc phạm vi áp dụng nếu cần.
-- Phiên bản rule hoặc thời điểm hiệu lực.
-- Cách làm tròn đã dùng.
+- Tax type or policy code.
+- Jurisdiction or applicable scope if needed.
+- Rule version or effective time.
+- Rounding method used.
 
-Chỉ lưu `taxRate` có thể chưa đủ để tái hiện số tiền nếu cách tính, cơ sở tính hoặc rounding rule thay đổi. Với nghiệp vụ tài chính, thường cần lưu cả kết quả đã tính và metadata đủ để giải thích kết quả.
+Storing only `taxRate` may not suffice to reproduce the amount if the formula, calculation base, or rounding rule changes. For financial operations, both the calculated result and sufficient metadata to explain it are typically needed.
 
-### 7.2. Điều khoản đã chấp nhận
+### 7.2. Accepted terms
 
-Một Subscription có thể tham chiếu `TermsAndConditionsVersion`, đồng thời lưu version/hash và thời điểm người dùng chấp nhận. Nếu nội dung điều khoản phải được chứng minh, cần lưu bản nội dung hoặc một kho phiên bản bất biến có thể truy xuất lâu dài; chỉ lưu số version không đủ nếu nội dung tương ứng có thể bị ghi đè.
+A Subscription can reference `TermsAndConditionsVersion` while also storing the version/hash and the timestamp the user accepted. If the text of the terms must be provable, store the content copy or an immutable version store retrievable long-term; storing only a version number is insufficient if the corresponding content could be overwritten.
 
-### 7.3. Snapshot kết quả không thay thế lịch sử quy tắc
+### 7.3. Result snapshots do not replace rule history
 
-Snapshot giữ kết quả áp dụng cho một giao dịch. Nếu doanh nghiệp cần biết toàn bộ quy tắc từng có hiệu lực trong quá khứ, cần mô hình lịch sử quy tắc hoặc temporal data riêng. Không nên suy ra mọi giao dịch lịch sử chỉ từ phiên bản policy hiện tại.
+A snapshot retains the result applied to a single transaction. If the business needs to know all rules that were ever effective in the past, a separate rule-history or temporal-data model is required. Do not deduce all historical transactions solely from the current policy version.
 
-## 8. Thời gian hiệu lực và thời gian ghi nhận
+## 8. Effective Time and Recorded Time
 
-### 8.1. Hai loại thời gian có ý nghĩa khác nhau
+### 8.1. Two types of time with different meanings
 
-Trong hệ thống lịch sử, cần phân biệt:
+In historical systems, distinguish:
 
-- **Valid time (thời gian hiệu lực):** khoảng thời gian sự thật được xem là đúng trong nghiệp vụ.
-- **Transaction/recorded time (thời gian ghi nhận):** thời điểm hệ thống lưu hoặc biết đến sự thật đó.
+- **Valid time:** the period during which a fact is considered true in the business.
+- **Transaction/recorded time:** when the system stored or became aware of that fact.
 
-Ví dụ, một mức giá có hiệu lực từ 1 tháng 4 nhưng được nhập vào hệ thống ngày 3 tháng 4. Valid time bắt đầu ngày 1 tháng 4; recorded time là ngày 3 tháng 4.
+For example, a price takes effect on April 1 but is entered into the system on April 3. Valid time starts April 1; recorded time is April 3.
 
-Hai thời điểm này giúp trả lời hai câu hỏi khác nhau: “Giá nào có hiệu lực vào ngày 2 tháng 4?” và “Ngày 2 tháng 4 hệ thống đã biết giá nào?”.
+These two times help answer two different questions: "Which price was effective on April 2?" and "On April 2, which price did the system know?".
 
 ### 8.2. Bitemporal data
 
-Một số nghiệp vụ cần lưu cả valid time và recorded time. Mô hình bitemporal cho phép truy vấn theo hai trục thời gian:
+Some domains need to store both valid time and recorded time. A bitemporal model enables querying along two time axes:
 
-| Câu hỏi | Trục thời gian |
+| Question | Time Axis |
 |---|---|
-| Mức giá có hiệu lực vào ngày khách đặt hàng? | Valid time |
-| Hệ thống ghi nhận mức giá đó từ khi nào? | Recorded time |
-| Sau khi phát hiện nhập sai, hệ thống đã biết gì tại ngày báo cáo? | Recorded time kết hợp valid time |
+| Price effective on the date the customer placed the order? | Valid time |
+| From when did the system record that price? | Recorded time |
+| After discovering a data entry error, what did the system know on the report date? | Recorded time combined with valid time |
 
-Ví dụ bảng lịch sử:
+Example history table:
 
 ```sql
 CREATE TABLE product_prices (
@@ -378,82 +378,82 @@ CREATE TABLE product_prices (
 );
 ```
 
-Schema trên chỉ minh họa. Cần định nghĩa rõ khoảng thời gian đóng/mở, timezone, cách xử lý các khoảng chồng lấn và ràng buộc một mức giá có hiệu lực tại cùng thời điểm.
+The schema above is illustrative only. Open/closed intervals, timezones, handling of overlapping intervals, and constraints ensuring a single effective price at any moment must be explicitly defined.
 
-### 8.3. Snapshot và bitemporal history không thay thế nhau
+### 8.3. Snapshots and bitemporal history do not replace each other
 
-Snapshot trả lời giao dịch đã chốt giá trị nào. Bitemporal history trả lời dữ liệu nguồn có hiệu lực và được ghi nhận ra sao qua thời gian. Một hệ thống có thể cần cả hai:
+A snapshot answers which value a transaction locked in. Bitemporal history answers how source data was effective and recorded over time. A system may need both:
 
-- Product Price History quản lý các mức giá theo hiệu lực và thời điểm ghi nhận.
-- Order Line lưu giá thực tế đã chấp nhận.
+- Product Price History manages prices by validity and recording time.
+- Order Line stores the actual accepted price.
 
-Nếu lịch sử giá được sửa do nhập sai, Order cũ vẫn giữ số tiền đã được chốt, trong khi lịch sử giá có thể ghi nhận một correction với thời gian hiệu lực và thời gian biết đến.
+If price history is corrected due to an entry error, the old Order keeps its locked-in amount, while price history records a correction with effective time and known-at time.
 
-### 8.4. OccurredAt, RecordedAt và CapturedAt
+### 8.4. OccurredAt, RecordedAt, and CapturedAt
 
-Các timestamp nên có tên thể hiện ý nghĩa:
+Timestamps should have names expressing their meaning:
 
-- `occurredAt`: thời điểm sự kiện nghiệp vụ xảy ra theo định nghĩa miền.
-- `recordedAt`: thời điểm hệ thống ghi nhận sự kiện.
-- `capturedAt`: thời điểm snapshot được lấy/chốt.
-- `validFrom`/`validTo`: khoảng hiệu lực của một sự thật.
+- `occurredAt`: when the business event occurred per domain definition.
+- `recordedAt`: when the system recorded the event.
+- `capturedAt`: when the snapshot was taken/locked in.
+- `validFrom`/`validTo`: effective period of a fact.
 
-Không dùng một field `timestamp` chung cho mọi mục đích. Điều đó dễ làm báo cáo và xử lý lịch sử nhầm lẫn.
+Do not use one generic `timestamp` field for every purpose. That easily causes confusion in reporting and historical processing.
 
-### 8.5. Clock, timezone và độ chính xác
+### 8.5. Clock, timezone, and precision
 
-Trong ứng dụng phân tán, clock giữa các máy có thể lệch. Hãy xác định nguồn thời gian và độ chính xác phù hợp. Với thời điểm tuyệt đối, thường lưu Instant/UTC; với lịch làm việc hoặc ngày hóa đơn theo múi giờ địa phương, cần lưu timezone hoặc business date tương ứng.
+In distributed applications, clocks between machines can drift. Define an appropriate time source and precision. For absolute points in time, usually store `Instant`/UTC; for work schedules or invoice dates in local timezones, store the corresponding timezone or business date.
 
-Inject `Clock` vào domain/application service giúp kiểm thử xác định. Không gọi `Instant.now()` tùy tiện ở nhiều nơi trong cùng một hành động nếu các timestamp phải cùng biểu diễn một thời điểm nghiệp vụ.
+Injecting `Clock` into domain/application services makes testing deterministic. Do not arbitrarily call `Instant.now()` in multiple places within the same action if timestamps must represent the same business instant.
 
-## 9. Snapshot, Event History và Event Sourcing
+## 9. Snapshots, Event History, and Event Sourcing
 
-### 9.1. Snapshot không đồng nghĩa Event Sourcing
+### 9.1. Snapshots are not synonymous with Event Sourcing
 
-Snapshot giao dịch lưu một tập giá trị đã chốt trong Aggregate. Event history lưu những sự kiện hoặc thay đổi đã xảy ra. Event Sourcing dùng event stream làm nguồn dữ liệu chính để tái tạo trạng thái hiện tại.
+A transaction snapshot stores a set of locked-in values inside an Aggregate. Event history stores events or changes that happened. Event Sourcing uses an event stream as the primary data source to reconstruct current state.
 
-Ba khái niệm có thể phối hợp nhưng không đồng nghĩa:
+These three concepts can work together but are not synonymous:
 
-| Cách lưu | Trả lời câu hỏi | Ví dụ |
+| Storage Approach | Question Answered | Example |
 |---|---|---|
-| Transaction snapshot | Giao dịch đã dùng dữ liệu nào? | Giá và địa chỉ của Order |
-| Audit/history log | Ai thay đổi điều gì, khi nào? | Đổi địa chỉ giao hàng |
-| Event Sourcing | Trạng thái Aggregate được hình thành từ chuỗi event nào? | `OrderPlaced`, `LineAdded`, `OrderCancelled` |
+| Transaction snapshot | What data did the transaction use? | Order price and address |
+| Audit/history log | Who changed what, and when? | Delivery address change |
+| Event Sourcing | From which sequence of events was Aggregate state formed? | `OrderPlaced`, `LineAdded`, `OrderCancelled` |
 
-Một hệ thống CRUD với database quan hệ vẫn có thể cần snapshot mà không dùng Event Sourcing.
+A CRUD system with a relational database can still need snapshots without using Event Sourcing.
 
-### 9.2. Domain Event có thể mang snapshot cần thiết
+### 9.2. Domain Events can carry necessary snapshots
 
-Một `OrderPlaced` Integration Event có thể chứa tên hàng và giá đã chốt nếu consumer cần thông tin đó. Event payload cần giữ semantics ổn định và chỉ công bố dữ liệu cần thiết.
+An `OrderPlaced` Integration Event can include item names and locked-in prices if consumers need that information. Event payloads should maintain stable semantics and publish only necessary data.
 
-Không nên phát event chỉ chứa `productId` rồi yêu cầu consumer đọc Catalog hiện tại để tái dựng giá lịch sử. Nếu consumer cần giá đã chốt, event nên chứa giá trị đó hoặc một reference tới nguồn lịch sử bất biến có thể truy cập.
+Do not emit an event containing only `productId` and expect consumers to read the current Catalog to reconstruct historical prices. If consumers need the locked-in price, the event should contain that value or a reference to an accessible immutable historical source.
 
-### 9.3. Event không nhất thiết là bản sao toàn bộ Aggregate
+### 9.3. Events do not have to be copies of the entire Aggregate
 
-Event mô tả điều đã xảy ra và dữ liệu cần cho consumer. Nó không cần serialize mọi field nội bộ. Snapshot trong Aggregate và payload của Integration Event có thể khác nhau vì phục vụ các mục đích khác nhau.
+An event describes what happened and the data consumers need. It does not need to serialize every internal field. Snapshots inside an Aggregate and Integration Event payloads can differ because they serve different purposes.
 
-### 9.4. Correction cần event hoặc record riêng
+### 9.4. Corrections need separate events or records
 
-Nếu một giao dịch cần điều chỉnh, hãy ghi nhận hành động điều chỉnh với reference tới giao dịch gốc, giá trị chênh lệch, lý do và thời điểm. Không sửa payload lịch sử đã phát hoặc âm thầm thay snapshot gốc, trừ khi có quy trình correction được kiểm soát và audit đầy đủ.
+If a transaction requires adjustment, record the adjustment action referencing the original transaction, the delta value, reason, and timestamp. Do not edit previously published historical payloads or silently replace the original snapshot, unless following a controlled, fully audited correction workflow.
 
-## 10. Thiết kế quy trình tạo snapshot nhất quán
+## 10. Designing a Consistent Snapshot Creation Flow
 
-### 10.1. Chốt dữ liệu từ một nguồn có phiên bản
+### 10.1. Locking in data from a versioned source
 
-Nếu Order lấy tên từ Catalog, giá từ Pricing và thuế từ Tax Service, các dữ liệu có thể thay đổi giữa các lần gọi. Nên có một quote/pricing result hoặc tập kết quả được gắn version và thời điểm rõ ràng.
+If `Order` gets names from Catalog, prices from Pricing, and taxes from Tax Service, data could change between calls. Have a versioned and timestamped quote/pricing result or result bundle.
 
-Application service có thể điều phối:
+An application service can orchestrate:
 
-1. Nhận yêu cầu đặt hàng.
-2. Lấy quote còn hiệu lực với sản phẩm, giá, currency và điều kiện áp dụng.
-3. Lấy hoặc xác nhận kết quả thuế/chiết khấu theo hợp đồng đã định nghĩa.
-4. Kiểm tra quote còn hiệu lực và đúng customer/quantity/context.
-5. Tạo Order cùng snapshot đã chốt.
-6. Lưu Aggregate và ghi nhận event theo transaction.
+1. Receive the order placement request.
+2. Fetch a valid quote with products, prices, currency, and applicable conditions.
+3. Obtain or confirm tax/discount results according to the defined contract.
+4. Verify the quote is still valid and matches customer/quantity/context.
+5. Create the `Order` with the locked-in snapshot.
+6. Persist the Aggregate and record events transactionally.
 
-Không nên tự ghép các giá trị từ nhiều lần đọc không có version hoặc thời điểm liên hệ nếu chúng phải tạo thành một quyết định thương mại thống nhất.
+Do not piece together values from multiple unversioned or temporally unrelated reads if they must form a unified commercial decision.
 
-### 10.2. Ví dụ application service
+### 10.2. Application service example
 
 ```java
 public OrderId placeOrder(PlaceOrderCommand command) {
@@ -494,26 +494,26 @@ public OrderId placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-Đây là ví dụ rút gọn. Việc xác nhận quote, tạo Order và lưu cần nằm trong một quy trình có kiểm soát lỗi và concurrency. Nếu Pricing thuộc service khác, không thể giả định transaction database của Order bao trùm cả Pricing; quote cần có semantics về thời hạn, version và khả năng chấp nhận độc lập.
+This is an abridged example. Quote verification, Order creation, and saving must sit within a workflow with proper error and concurrency control. If Pricing belongs to another service, Order's database transaction cannot span Pricing; the quote must have semantics for expiration, versioning, and independent acceptance.
 
-### 10.3. Snapshot phải được tạo tại business boundary rõ ràng
+### 10.3. Snapshots must be created at a clear business boundary
 
-“Thời điểm phát sinh giao dịch” có thể là lúc khách bấm xác nhận, lúc hệ thống chấp nhận đơn, lúc payment được capture hoặc lúc hợp đồng có hiệu lực. Các mốc này không nhất thiết trùng nhau.
+"Time of transaction occurrence" could mean when the customer clicks confirm, when the system accepts the order, when payment is captured, or when a contract takes effect. These milestones do not necessarily coincide.
 
-Hãy xác định sự kiện nào làm snapshot trở thành chính thức. Ví dụ:
+Define which event makes a snapshot official. Examples:
 
-- Giá được chốt khi quote được chấp nhận.
-- Địa chỉ được chốt khi Order được đặt, nhưng có thể thay đổi bằng use case sửa địa chỉ trước khi bàn giao.
-- Điều khoản được chốt khi khách xác nhận đồng ý.
-- Thuế được xác định theo thời điểm cung cấp hàng/dịch vụ nếu quy tắc nghiệp vụ/pháp lý yêu cầu.
+- Price is locked in when the quote is accepted.
+- Address is locked in when the Order is placed, though changeable via an address-update use case prior to dispatch.
+- Terms are locked in when the customer confirms agreement.
+- Tax is determined at the time goods/services are supplied if business/legal rules require it.
 
-Không dùng `createdAt` của database làm đại diện cho mọi mốc nghiệp vụ nếu chúng có ý nghĩa khác nhau.
+Do not use the database's `createdAt` to represent every business milestone when they carry different meanings.
 
-## 11. Lưu snapshot trong database và ORM
+## 11. Storing Snapshots in Databases and ORMs
 
-### 11.1. Lưu thành các cột rõ ràng
+### 11.1. Storing as explicit columns
 
-Với các field cần query, filter, index hoặc constraint, lưu thành cột riêng thường thuận tiện:
+For fields needing queries, filters, indexes, or constraints, storing them as dedicated columns is usually convenient:
 
 ```sql
 CREATE TABLE order_lines (
@@ -529,11 +529,11 @@ CREATE TABLE order_lines (
 );
 ```
 
-Tên cột có hậu tố `_snapshot` giúp phân biệt dữ liệu lịch sử với field tham chiếu hoặc dữ liệu hiện tại. Đây là quy ước hữu ích, không phải yêu cầu bắt buộc.
+Column names with a `_snapshot` suffix help distinguish historical data from reference fields or current data. This is a helpful convention, not a mandatory rule.
 
-### 11.2. Embedded Value Object
+### 11.2. Embedded Value Objects
 
-JPA có thể ánh xạ snapshot thành `@Embeddable` hoặc dùng converter/mapper:
+JPA can map snapshots as `@Embeddable` or via converters/mappers:
 
 ```java
 @Embeddable
@@ -560,73 +560,73 @@ public class ProductSnapshotEmbeddable {
 }
 ```
 
-Ví dụ này chỉ minh họa mapping. Nếu snapshot không lưu mô tả, hãy dùng một kiểu persistence/domain phù hợp thay vì truyền `null` vào field được xem là bắt buộc. Nếu ORM cần constructor mặc định, hãy giới hạn phạm vi truy cập và không mở setter công khai làm mất tính bất biến của domain object.
+This example illustrates mapping only. If the snapshot does not store a description, use an appropriate persistence/domain type instead of passing `null` into a field treated as required. If the ORM requires a default constructor, restrict its visibility and do not open public setters that break domain object immutability.
 
-### 11.3. JSON column khi snapshot có cấu trúc thay đổi
+### 11.3. JSON columns when snapshot structures evolve
 
-JSON column có thể phù hợp khi snapshot là payload ít được query theo từng field và cấu trúc cần lưu theo phiên bản. Tuy nhiên:
+A JSON column can work when a snapshot is a payload rarely queried field-by-field and its structure must be stored by version. However:
 
-- Cần schema/version cho payload.
-- Cần migration hoặc upcaster khi đọc version cũ.
-- Khó tạo constraint và index trên mọi field hơn so với cột riêng.
-- Cần kiểm tra dữ liệu JSON có đủ field bắt buộc.
-- Không nên dùng JSON để né thiết kế khi field có ý nghĩa truy vấn quan trọng.
+- Payloads need schemas/versions.
+- Migrations or upcasters are needed when reading old versions.
+- Creating constraints and indexes per field is harder than with separate columns.
+- JSON data must be validated for required fields.
+- Do not use JSON to dodge design when fields have important query semantics.
 
-### 11.4. Không dùng quan hệ ORM tới đối tượng nguồn để hiển thị snapshot
+### 11.4. Do not use ORM associations to source objects to display snapshots
 
-Nếu `OrderLine` có `@ManyToOne Product`, việc render đơn hàng cũ bằng `product.getName()` sẽ lấy tên hiện tại. Nếu muốn giữ lịch sử, hãy đọc `productNameSnapshot` trong OrderLine. Quan hệ tới Product chỉ phục vụ truy vết hoặc hành động cần dữ liệu hiện tại.
+If `OrderLine` has `@ManyToOne Product`, rendering an old order via `product.getName()` pulls the current name. To preserve history, read `productNameSnapshot` on `OrderLine`. Associations to `Product` are only for tracing or actions needing current data.
 
-### 11.5. Cascade và quyền sở hữu
+### 11.5. Cascades and ownership
 
-Snapshot là trạng thái thuộc giao dịch và thường được lưu/xóa cùng Aggregate sở hữu nó theo vòng đời miền. ORM cascade có thể hỗ trợ persistence, nhưng không phải định nghĩa của Aggregate. Không cascade xóa Product hoặc Customer chỉ vì Order có snapshot và ID tham chiếu tới họ.
+A snapshot is transaction-owned state and is usually saved/deleted together with its owning Aggregate per the domain lifecycle. ORM cascades can assist persistence, but they do not define Aggregate boundaries. Do not cascade-delete `Product` or `Customer` merely because `Order` holds a snapshot and reference ID to them.
 
-## 12. Thay đổi snapshot và quản lý correction
+## 12. Snapshot Changes and Managing Corrections
 
-### 12.1. Snapshot thường bất biến sau mốc chốt
+### 12.1. Snapshots are generally immutable after lock-in
 
-Sau khi Order được đặt, tên sản phẩm và đơn giá đã chốt không nên bị sửa bởi một tác vụ đồng bộ Catalog. Nếu địa chỉ được thay đổi theo quy trình cho phép, hãy ghi nhận một hành động nghiệp vụ `ChangeDeliveryAddress` và quyết định giữ cả địa chỉ ban đầu lẫn địa chỉ mới hay chỉ giữ phiên bản hiện hành kèm audit.
+Once an Order is placed, the locked-in product name and unit price should not be altered by a Catalog sync task. If an address is changed under an allowed workflow, record a `ChangeDeliveryAddress` business action and decide whether to retain both the original and new addresses or keep only the current version with auditing.
 
-### 12.2. Phân biệt lỗi nhập liệu và thay đổi có hiệu lực
+### 12.2. Distinguishing data entry errors from effective changes
 
-Nếu tên sản phẩm bị typo tại thời điểm mua, có thể cần correction. Nếu tên sản phẩm được đổi vì tái định vị thương hiệu sau đó, đó là thay đổi hiện tại và không nhất thiết phải sửa đơn cũ.
+If a product name had a typo at purchase time, a correction may be needed. If the product name changed later due to rebranding, that is a current change and does not necessarily mean editing old orders.
 
-Quyết định correction cần xác định:
+Correction decisions must identify:
 
-- Giá trị gốc đã được xác nhận.
-- Giá trị sửa và lý do.
-- Người hoặc hệ thống yêu cầu.
-- Thời điểm correction và thời điểm có hiệu lực.
-- Chứng từ/sự kiện phát sinh từ correction.
-- Có cần thông báo cho consumer hoặc đối tác không.
+- The original confirmed value.
+- The corrected value and reason.
+- The requesting person or system.
+- The correction timestamp and effective timestamp.
+- Documents/events resulting from the correction.
+- Whether consumers or partners must be notified.
 
-### 12.3. Không cập nhật hàng loạt snapshot khi master data đổi
+### 12.3. Do not bulk-update snapshots when master data changes
 
-Một job đồng bộ tên/giá từ Catalog sang mọi Order cũ sẽ làm lịch sử thay đổi theo hiện tại. Nếu mục tiêu là hiển thị thông tin mới nhất, hãy truy vấn Catalog hoặc tạo read model hiện tại riêng; đừng ghi đè snapshot giao dịch.
+A job syncing names/prices from Catalog to all old Orders causes history to mutate to match the present. If the goal is showing the latest info, query Catalog or build a separate current read model; do not overwrite transaction snapshots.
 
-## 13. Dữ liệu cũ khi hệ thống bắt đầu lưu snapshot
+## 13. Legacy Data When Starting to Store Snapshots
 
-### 13.1. Không thể suy ra lịch sử từ dữ liệu hiện tại một cách chắc chắn
+### 13.1. History cannot be reliably inferred from current data
 
-Giả sử Order cũ chỉ có `productId` và không có tên hoặc giá snapshot. Catalog hiện tại cho biết giá 149.000 VND, nhưng không chứng minh đơn hàng đã được đặt với giá đó. Có thể lúc đặt giá là 125.000 VND hoặc có chiết khấu riêng.
+Suppose old Orders only have `productId` without a snapshotted name or price. The current Catalog shows a price of 149,000 VND, which does not prove the order was placed at that price. At purchase time it may have been 125,000 VND or carried a custom discount.
 
-Không nên backfill snapshot lịch sử bằng giá hiện tại rồi coi đó là sự thật đã xảy ra. Điều đó tạo dữ liệu trông đầy đủ nhưng sai nguồn gốc.
+Do not backfill historical snapshots with current prices and treat them as facts that actually happened. That creates data that looks complete yet has a false origin.
 
-### 13.2. Tìm nguồn lịch sử đáng tin cậy
+### 13.2. Finding reliable historical sources
 
-Có thể khôi phục snapshot từ:
+Snapshots may be recovered from:
 
-- Bảng giá có version và valid time.
-- Quote hoặc checkout record đã lưu.
-- Invoice/receipt đã phát hành.
-- Event hoặc audit log bất biến.
-- Bản sao dữ liệu được lưu tại thời điểm giao dịch.
-- Hệ thống kế toán hoặc nguồn lưu trữ chính thức khác.
+- Versioned price tables with valid time.
+- Stored quotes or checkout records.
+- Issued invoices/receipts.
+- Immutable event or audit logs.
+- Data copies stored at the time of the transaction.
+- Accounting systems or other official archives.
 
-Mỗi nguồn cần được đánh giá về tính đầy đủ, tính nhất quán và khả năng chứng minh. Không mặc định một bản log kỹ thuật là nguồn sự thật nghiệp vụ.
+Each source must be evaluated for completeness, consistency, and provability. Do not assume a technical log is an authoritative business source of truth.
 
-### 13.3. Đánh dấu mức độ tin cậy và nguồn gốc
+### 13.3. Marking confidence levels and provenance
 
-Nếu phải chuyển dữ liệu lịch sử, có thể lưu provenance:
+If historical data must be migrated, provenance can be stored:
 
 ```text
 snapshotSource = INVOICE_ARCHIVE
@@ -635,139 +635,139 @@ reconstructedAt = 2026-11-18T08:00:00Z
 confidence = VERIFIED
 ```
 
-Với bản ghi không thể khôi phục, dùng trạng thái rõ như `LEGACY_UNAVAILABLE` ở persistence/read model hoặc một kiểu kết quả riêng. Không tạo `Money(0, VND)` để biểu diễn giá chưa biết.
+For unrecoverable records, use an explicit state such as `LEGACY_UNAVAILABLE` in persistence/read models or a distinct result type. Do not fabricate `Money(0, VND)` to represent an unknown price.
 
-### 13.4. Migration không được giả mạo lịch sử
+### 13.4. Migrations must not fabricate history
 
-Backfill có thể chuyển đổi format nếu giá trị cũ đã có đủ dữ liệu. Nhưng nếu snapshot chưa từng được ghi, migration không thể biến dữ liệu hiện tại thành bằng chứng lịch sử. Cần giữ sự khác biệt giữa:
+Backfills can convert formats when old values already contain sufficient data. But if a snapshot was never recorded, migration cannot turn current data into historical evidence. Maintain the distinction between:
 
-- Snapshot được ghi tại thời điểm giao dịch.
-- Snapshot được khôi phục từ nguồn lịch sử đáng tin cậy.
-- Dữ liệu lịch sử không thể khôi phục.
+- Snapshots captured at transaction time.
+- Snapshots reconstructed from reliable historical sources.
+- Unrecoverable historical data.
 
-## 14. Snapshot, privacy và retention
+## 14. Snapshots, Privacy, and Retention
 
-### 14.1. Lưu đủ cho mục đích, không lưu vô hạn theo mặc định
+### 14.1. Store enough for the purpose, not indefinitely by default
 
-Snapshot địa chỉ, số điện thoại, tên người nhận hoặc thông tin định danh có thể là dữ liệu cá nhân. Việc cần giữ lịch sử giao dịch không đồng nghĩa mọi field phải được giữ mãi mãi.
+Snapshots of addresses, phone numbers, recipient names, or identifiers can constitute personal data. Needing to retain transaction history does not mean every field must be kept forever.
 
-Hãy xác định:
+Define:
 
-- Mục đích nghiệp vụ hoặc nghĩa vụ lưu trữ.
-- Field tối thiểu cần giữ.
-- Ai có quyền xem snapshot.
-- Thời hạn retention theo loại giao dịch.
-- Quy tắc masking hoặc hạn chế hiển thị.
-- Cách xử lý yêu cầu xóa/ẩn danh khi được phép.
-- Ảnh hưởng của việc xóa tới hóa đơn, audit và nghĩa vụ pháp lý.
+- Business purpose or retention obligation.
+- Minimal fields required.
+- Who has permission to view snapshots.
+- Retention period by transaction type.
+- Masking or display restriction rules.
+- How deletion/anonymization requests are handled when permitted.
+- Impact of deletion on invoices, audits, and legal obligations.
 
-### 14.2. Tách dữ liệu nhạy cảm khỏi snapshot ít nhạy cảm khi cần
+### 14.2. Separating sensitive data from less sensitive snapshots when needed
 
-Nếu địa chỉ và số điện thoại có chính sách retention khác với giá, SKU hoặc currency, có thể lưu chúng ở cấu trúc có quyền truy cập và lifecycle riêng. Không để một quyền đọc Order summary tự động cho phép xem mọi dữ liệu cá nhân.
+If addresses and phone numbers have different retention policies from prices, SKUs, or currencies, store them in structures with separate access controls and lifecycles. Do not let permission to read an Order summary automatically grant access to all personal data.
 
-### 14.3. Masking không được phá hủy dữ liệu cần cho xử lý hợp lệ
+### 14.3. Masking must not destroy data needed for legitimate processing
 
-Màn hình hỗ trợ có thể hiển thị số điện thoại đã che bớt; hệ thống giao hàng hoặc xử lý khiếu nại có thể cần truy cập đầy đủ theo quyền. Hãy tách representation hiển thị và quyền truy cập dữ liệu gốc.
+Support screens may show partially masked phone numbers; delivery or dispute-resolution systems may require full access based on authorization. Separate display representations from raw data access permissions.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Chỉ lưu ID và luôn join dữ liệu hiện tại.** Lịch sử giao dịch sẽ thay đổi theo master data. Lưu snapshot cho các giá trị đã chốt.
+**Storing only IDs and always joining current data.** Transaction history mutates with master data. Store snapshots for locked-in values.
 
-**Sao chép toàn bộ Aggregate nguồn.** Snapshot phình to, tạo coupling và lưu dữ liệu không cần thiết. Chỉ giữ field cần để giải thích giao dịch.
+**Copying the entire source Aggregate.** Snapshots bloat, create coupling, and retain unnecessary data. Keep only fields needed to explain the transaction.
 
-**Dùng snapshot như cache.** Snapshot giao dịch không được refresh tự động khi nguồn thay đổi.
+**Treating snapshots like a cache.** Transaction snapshots must not auto-refresh when sources change.
 
-**Tính lại giao dịch cũ bằng giá hoặc thuế hiện tại.** Kết quả có thể khác điều đã chấp nhận. Dùng giá trị đã chốt và correction riêng khi cần.
+**Recalculating old transactions with current prices or taxes.** Results may differ from what was accepted. Use locked-in values and separate corrections when needed.
 
-**Lấy dữ liệu từ nhiều nguồn ở những thời điểm không liên hệ.** Có thể tạo snapshot pha trộn nhiều phiên bản giá/thuế. Dùng quote/version hoặc quy trình chốt có semantics rõ.
+**Reading data from multiple sources at unrelated times.** Can create snapshots mixing multiple price/tax versions. Use versioned quotes or a locking flow with clear semantics.
 
-**Dùng một timestamp cho mọi thời điểm.** `occurredAt`, `recordedAt`, `capturedAt` và `validFrom` có ý nghĩa khác nhau.
+**Using one timestamp for every point in time.** `occurredAt`, `recordedAt`, `capturedAt`, and `validFrom` carry different meanings.
 
-**Dùng thời gian local không có timezone.** Báo cáo và đối soát có thể sai khi đổi múi giờ hoặc qua vùng thời gian khác. Lưu Instant/UTC và timezone/business date khi cần.
+**Using local time without a timezone.** Reporting and reconciliation can break across timezone changes or regions. Store `Instant`/UTC and timezone/business date when needed.
 
-**Sửa snapshot lịch sử khi master data đổi.** Điều đó phá vỡ khả năng giải thích giao dịch cũ. Ghi correction hoặc adjustment riêng.
+**Editing historical snapshots when master data changes.** This breaks explainability of old transactions. Record separate corrections or adjustments.
 
-**Backfill snapshot cũ bằng dữ liệu hiện tại.** Giá trị được tạo ra không có bằng chứng lịch sử. Tìm nguồn đáng tin cậy hoặc đánh dấu không thể khôi phục.
+**Backfilling old snapshots with current data.** Generated values lack historical evidence. Find reliable sources or mark them unrecoverable.
 
-**Snapshot mọi dữ liệu cá nhân không có retention.** Tăng rủi ro riêng tư và chi phí lưu trữ. Áp dụng data minimization, access control và retention.
+**Snapshotting all personal data without retention.** Increases privacy risk and storage cost. Apply data minimization, access control, and retention.
 
-**Nhầm snapshot với Event Sourcing.** Snapshot là dữ liệu đã chốt; event history và event sourcing là các cơ chế lịch sử khác nhau.
+**Confusing snapshots with Event Sourcing.** Snapshots are locked-in data; event history and event sourcing are different historical mechanisms.
 
-## 16. Quy trình thiết kế Snapshot cho giao dịch
+## 16. Process for Designing Transaction Snapshots
 
 ```mermaid
 flowchart TD
-    A[Xác định giao dịch và mốc chốt] --> B[Liệt kê câu hỏi lịch sử cần trả lời]
-    B --> C[Phân loại: ID tham chiếu, snapshot, temporal history]
-    C --> D[Chọn field tối thiểu và nguồn đáng tin cậy]
-    D --> E[Định nghĩa Value Object snapshot bất biến]
-    E --> F[Chốt version, thời gian và provenance]
-    F --> G[Lưu snapshot cùng Aggregate]
-    G --> H[Quản lý correction và retention]
-    H --> I[Kiểm thử sau khi master data thay đổi]
+    A[Identify transaction and lock-in milestone] --> B[List historical questions to answer]
+    B --> C[Classify: reference ID, snapshot, temporal history]
+    C --> D[Choose minimal fields and reliable source]
+    D --> E[Define immutable snapshot Value Object]
+    E --> F[Lock in version, timestamps, and provenance]
+    F --> G[Persist snapshot with Aggregate]
+    G --> H[Manage corrections and retention]
+    H --> I[Test after master data changes]
 ```
 
-Các bước thực hiện:
+Implementation steps:
 
-1. Xác định hành động nghiệp vụ làm giao dịch được chốt.
-2. Liệt kê những câu hỏi mà hệ thống cần trả lời khi xem lại giao dịch.
-3. Phân biệt dữ liệu cần tham chiếu hiện tại với dữ liệu cần giữ nguyên lịch sử.
-4. Chọn field tối thiểu, nguồn dữ liệu và version đáng tin cậy.
-5. Định nghĩa snapshot thành Value Object hoặc cấu trúc bất biến thuộc Aggregate.
-6. Ghi rõ `capturedAt`, `occurredAt`, `recordedAt` hoặc valid time theo đúng ý nghĩa.
-7. Lưu snapshot trong cùng transaction với Aggregate đã chốt.
-8. Định nghĩa correction, audit, provenance và retention.
-9. Xử lý dữ liệu cũ theo nguồn lịch sử; không suy đoán từ dữ liệu hiện tại.
-10. Kiểm thử lịch sử sau khi dữ liệu nguồn thay đổi.
+1. Identify the business action that locks in the transaction.
+2. List the questions the system needs to answer when reviewing the transaction later.
+3. Distinguish data needing current references from data needing historical preservation.
+4. Select minimal fields, reliable data sources, and versions.
+5. Define the snapshot as a Value Object or immutable structure owned by the Aggregate.
+6. Record `capturedAt`, `occurredAt`, `recordedAt`, or valid time accurately according to meaning.
+7. Persist the snapshot in the same transaction as the finalized Aggregate.
+8. Define correction, audit, provenance, and retention policies.
+9. Handle legacy data using historical sources; do not guess from current data.
+10. Test history after source data changes.
 
 ## 17. Checklist
 
-Trước khi hoàn thiện snapshot cho một giao dịch, hãy kiểm tra:
+Before finalizing snapshots for a transaction, verify:
 
-- [ ] Đã xác định mốc nghiệp vụ mà thông tin được chốt.
-- [ ] Đã xác định câu hỏi lịch sử cần trả lời.
-- [ ] Có ID tham chiếu để truy vết đối tượng nguồn khi cần.
-- [ ] Giá trị cần giữ nguyên được lưu trong snapshot riêng.
-- [ ] Snapshot chỉ chứa dữ liệu cần thiết cho giao dịch.
-- [ ] Snapshot được biểu diễn bằng Value Object bất biến hoặc cấu trúc tương đương.
-- [ ] Giá có currency, precision, discount/tax và rounding cần thiết.
-- [ ] Quote/version và thời điểm hiệu lực được lưu khi cần.
-- [ ] Địa chỉ/người nhận phản ánh dữ liệu đã xác nhận cho giao dịch.
-- [ ] Thời gian hiệu lực được phân biệt với thời gian ghi nhận/chụp.
-- [ ] Nguồn và provenance của dữ liệu có thể truy vết.
-- [ ] Snapshot được lưu nguyên tử cùng giao dịch theo transaction boundary.
-- [ ] Thay đổi master data không ghi đè snapshot lịch sử.
-- [ ] Correction có lý do, actor, thời điểm và liên kết tới bản gốc.
-- [ ] Legacy data không được backfill bằng giá trị hiện tại nếu thiếu bằng chứng.
-- [ ] Dữ liệu cá nhân có quyền truy cập, retention và masking phù hợp.
-- [ ] Có kiểm thử sau khi Product, Customer, Price hoặc Tax thay đổi.
+- [ ] Is the business milestone at which information is locked in identified?
+- [ ] Are the historical questions to be answered identified?
+- [ ] Are reference IDs present to trace source objects when needed?
+- [ ] Are values that must remain fixed stored in a dedicated snapshot?
+- [ ] Does the snapshot contain only data necessary for the transaction?
+- [ ] Is the snapshot represented as an immutable Value Object or equivalent structure?
+- [ ] Do prices include currency, precision, discounts/taxes, and rounding as needed?
+- [ ] Are quotes/versions and effective times stored where needed?
+- [ ] Do addresses/recipients reflect data confirmed for the transaction?
+- [ ] Is effective time distinguished from recorded/captured time?
+- [ ] Are data source and provenance traceable?
+- [ ] Is the snapshot saved atomically with the transaction within the transaction boundary?
+- [ ] Do master data changes leave historical snapshots untouched?
+- [ ] Do corrections carry reason, actor, timestamp, and link to the original record?
+- [ ] Is legacy data prevented from being backfilled with current values without evidence?
+- [ ] Does personal data have appropriate access control, retention, and masking?
+- [ ] Are tests in place covering changes to Product, Customer, Price, or Tax?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao Order chỉ lưu `ProductId` có thể không đủ để tái hiện giao dịch cũ?
-2. Snapshot khác cache ở điểm nào?
-3. Khi nào nên lưu cả ID tham chiếu và snapshot?
-4. Vì sao `OrderLine` có thể sở hữu `ProductSnapshot` như một Value Object?
-5. Khi giá và thuế lấy từ hai service, rủi ro gì xảy ra nếu chúng được đọc ở các thời điểm khác nhau?
-6. Valid time khác recorded time như thế nào?
-7. Snapshot có đồng nghĩa với Event Sourcing không?
-8. Khi cần sửa thông tin lịch sử, vì sao không nên âm thầm ghi đè snapshot?
-9. Có thể backfill giá của đơn cũ bằng giá Catalog hiện tại không?
-10. Vì sao snapshot địa chỉ cần chính sách privacy và retention riêng?
+1. Why might storing only `ProductId` on `Order` be insufficient to reproduce old transactions?
+2. How does a snapshot differ from a cache?
+3. When should both a reference ID and a snapshot be stored?
+4. Why can `OrderLine` own `ProductSnapshot` as a Value Object?
+5. When price and tax come from two services, what risk arises if they are read at different times?
+6. How does valid time differ from recorded time?
+7. Is a snapshot synonymous with Event Sourcing?
+8. When historical info must be fixed, why should a snapshot not be silently overwritten?
+9. Can old order prices be backfilled using current Catalog prices?
+10. Why do address snapshots require dedicated privacy and retention policies?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-- Câu 1: ID chỉ nhận diện sản phẩm; tên, giá, currency, thuế và trạng thái có thể đã thay đổi. Đơn cũ cần giữ các giá trị đã được chốt.
-- Câu 2: Cache là bản sao tạm thời có thể refresh; snapshot giao dịch là dữ liệu lịch sử bất biến theo mốc chốt và không tự cập nhật từ nguồn.
-- Câu 3: Khi cần vừa truy vết đối tượng hiện tại vừa tái hiện giá trị đã dùng cho giao dịch.
-- Câu 4: Snapshot là tập giá trị không có identity riêng, thuộc vòng đời dòng hàng và cần giữ nguyên sau khi Order được đặt.
-- Câu 5: Snapshot có thể pha trộn giá của một phiên bản và thuế của phiên bản khác, tạo kết quả thương mại không nhất quán. Dùng quote/version hoặc một quy trình chốt có thời điểm rõ.
-- Câu 6: Valid time là lúc sự thật có hiệu lực trong nghiệp vụ; recorded time là lúc hệ thống ghi nhận/biết đến sự thật đó.
-- Câu 7: Không. Snapshot lưu giá trị đã chốt; Event Sourcing dùng chuỗi event làm nguồn để tái tạo trạng thái.
-- Câu 8: Ghi đè làm mất khả năng biết trước đó hệ thống đã ghi nhận điều gì. Correction riêng giữ lại giá trị gốc, lý do và dấu vết thay đổi.
-- Câu 9: Không, trừ khi có bằng chứng giá hiện tại chính là giá lịch sử. Cần nguồn quote, invoice, event hoặc lịch sử giá đáng tin cậy; nếu không có thì đánh dấu không thể khôi phục.
-- Câu 10: Địa chỉ và số điện thoại là dữ liệu cá nhân; cần giới hạn mục đích, quyền xem, thời hạn lưu và cách ẩn danh/xóa theo quy định áp dụng.
+- Question 1: An ID only identifies the product; name, price, currency, tax, and status may have changed. Old orders must retain the locked-in values.
+- Question 2: A cache is a temporary copy that can refresh; a transaction snapshot is immutable historical data locked at a milestone and never auto-updated from the source.
+- Question 3: When you need both to trace back to the current object and reproduce the values used for the transaction.
+- Question 4: A snapshot is a set of values without independent identity, belonging to the line item's lifecycle and needing to remain unchanged after the Order is placed.
+- Question 5: The snapshot may mix a price from one version and tax from another, creating an inconsistent commercial outcome. Use a versioned quote or a clearly timed lock-in workflow.
+- Question 6: Valid time is when a fact is effective in the business; recorded time is when the system recorded/learned about that fact.
+- Question 7: No. Snapshots store locked-in values; Event Sourcing uses an event stream as the source to reconstruct state.
+- Question 8: Overwriting erases knowledge of what the system previously recorded. A separate correction keeps the original value, reason, and change trail.
+- Question 9: No, unless there is evidence that the current price was indeed the historical price. A quote, invoice, event, or reliable price history is needed; otherwise mark it unrecoverable.
+- Question 10: Addresses and phone numbers are personal data; purpose limitation, viewing permissions, retention periods, and anonymization/deletion workflows are required under applicable regulations.
 
-## Kết luận
+## Conclusion
 
-Snapshot giúp giao dịch giữ lại những giá trị có ý nghĩa tại thời điểm được xác lập, ngay cả khi dữ liệu nguồn tiếp tục thay đổi. Thiết kế tốt thường kết hợp ID tham chiếu để truy vết và Value Object snapshot bất biến để bảo toàn giá, sản phẩm, địa chỉ, thuế hoặc điều khoản đã áp dụng. Cần xác định rõ mốc chốt, nguồn và version dữ liệu, phân biệt valid time với recorded time, quản lý correction có audit và không tái tạo lịch sử bằng dữ liệu hiện tại khi thiếu bằng chứng. Snapshot được đặt đúng trong Aggregate sẽ giúp hóa đơn, hoàn tiền, bảo hành và đối soát diễn giải đúng giao dịch theo thời gian.
+Snapshots help transactions preserve meaningful values from the time they were established, even as source data continues to evolve. A sound design typically pairs reference IDs for traceability with immutable snapshot Value Objects to safeguard applied prices, products, addresses, taxes, or terms. You must define the lock-in milestone, data source and version, distinguish valid time from recorded time, manage audited corrections, and avoid fabricating history from current data without evidence. Properly placed within Aggregates, snapshots allow invoices, refunds, warranties, and reconciliations to interpret transactions accurately over time.

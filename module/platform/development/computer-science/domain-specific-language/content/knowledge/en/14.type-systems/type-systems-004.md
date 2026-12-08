@@ -1,24 +1,24 @@
-﻿# Kiểu con và đa hình trong hệ kiểu DSL
+﻿# Subtyping and Polymorphism in DSL Type Systems
 
-Một DSL thường mô hình hóa khái niệm của miền bằng kiểu dữ liệu. Khi miền có nhiều loại đối tượng liên quan, hệ kiểu cần diễn đạt quan hệ giữa chúng và cho phép một thao tác làm việc với nhiều loại giá trị phù hợp. Hai khái niệm quan trọng là **kiểu con** (*subtyping*) và **đa hình** (*polymorphism*).
+A DSL often models domain concepts using data types. When a domain has multiple related kinds of objects, the type system needs to express relationships between them and allow an operation to work with multiple suitable kinds of values. Two important concepts are **subtyping** and **polymorphism**.
 
-Kiểu con cho biết một giá trị thuộc kiểu cụ thể có thể được dùng ở nơi yêu cầu kiểu tổng quát hơn hay không. Đa hình cho phép cùng một giao diện hoặc đoạn chương trình làm việc với nhiều dạng giá trị. Trong DSL, hai cơ chế này giúp một quy tắc vận chuyển nhận nhiều loại phương tiện, một workflow xử lý nhiều loại sự kiện, hoặc một biểu thức làm việc với nhiều kiểu đối tượng cùng tuân theo một hợp đồng.
+Subtyping specifies whether a value of a specific type can be used where a more general type is required. Polymorphism allows the same interface or piece of code to work with multiple forms of values. In a DSL, these two mechanisms allow a shipping rule to accept multiple vehicle types, a workflow to handle multiple event types, or an expression to work with different object types that share a common contract.
 
-Ví dụ, miền vận chuyển có kiểu `Vehicle` và các kiểu chuyên biệt `Car`, `Truck`, `Motorbike`. Một hàm tính phí nhận `Vehicle` có thể nhận một `Car` nếu `Car` là kiểu con hợp lệ của `Vehicle`.
+For example, a logistics domain has the type `Vehicle` and specialized types `Car`, `Truck`, and `Motorbike`. A fee-calculation function taking `Vehicle` can accept a `Car` if `Car` is a valid subtype of `Vehicle`.
 
-## 1. Kiểu con là gì?
+## 1. What Is Subtyping?
 
-**Subtyping** là quan hệ giữa hai kiểu, cho biết giá trị thuộc kiểu này có thể được dùng an toàn ở vị trí yêu cầu kiểu kia hay không.
+**Subtyping** is a relationship between two types indicating whether a value of one type can be safely used at a position requiring the other type.
 
-Ký hiệu:
+Notation:
 
 ```text
 S <: T
 ```
 
-đọc là “S là kiểu con của T”. Nếu `S <: T`, giá trị kiểu S có thể được chấp nhận ở nơi yêu cầu T, theo quy tắc của hệ kiểu.
+read as "S is a subtype of T." If `S <: T`, a value of type S can be accepted where T is expected, according to the rules of the type system.
 
-Ví dụ:
+Examples:
 
 ```text
 Car <: Vehicle
@@ -26,21 +26,21 @@ Truck <: Vehicle
 Motorbike <: Vehicle
 ```
 
-- **Supertype:** kiểu tổng quát được dùng làm hợp đồng chung.
-- **Subtype:** kiểu chuyên biệt thỏa hợp đồng của supertype và có thể bổ sung thuộc tính hoặc hành vi.
-- **Subtype relation:** quan hệ xác định kiểu nào có thể thay thế kiểu nào.
+- **Supertype:** the general type used as a shared contract.
+- **Subtype:** a specialized type that satisfies the supertype's contract and may add properties or behaviors.
+- **Subtype relation:** the relationship determining which type can substitute for which.
 
-Không phải mọi quan hệ liên quan trong nghiệp vụ đều là quan hệ kiểu con. `Engine` là một thành phần của `Car`, nhưng không vì thế mà `Engine <: Car`. Quan hệ thành phần (*has-a*) khác quan hệ kiểu con (*is-a*).
+Not every business relationship is a subtype relationship. `Engine` is a component of `Car`, but that does not make `Engine <: Car`. Composition (*has-a*) is different from subtyping (*is-a*).
 
-### Các tính chất thường gặp
+### Common Properties
 
-**Reflexivity:** mọi kiểu là kiểu con của chính nó.
+**Reflexivity:** every type is a subtype of itself.
 
 ```text
 T <: T
 ```
 
-**Transitivity:** nếu S là kiểu con của T và T là kiểu con của U thì S cũng là kiểu con của U.
+**Transitivity:** if S is a subtype of T and T is a subtype of U, then S is also a subtype of U.
 
 ```text
 S <: T
@@ -49,28 +49,28 @@ T <: U
 S <: U
 ```
 
-Ví dụ `ElectricCar <: Car` và `Car <: Vehicle` suy ra `ElectricCar <: Vehicle`.
+For example, `ElectricCar <: Car` and `Car <: Vehicle` imply `ElectricCar <: Vehicle`.
 
-Trong một hệ kiểu được chuẩn hóa, nếu hai kiểu là kiểu con của nhau thì chúng thường được xem là tương đương về mặt quan hệ thứ tự. Bí danh và kiểu tương đương có thể khiến danh tính kiểu phức tạp hơn, nhưng hệ thống cần tránh các chu trình quan hệ gây mơ hồ.
+In a normalized type system, if two types are subtypes of each other, they are usually considered equivalent with respect to the ordering relation. Type aliases and equivalent types can complicate type identity, yet the system must avoid relationship cycles that cause ambiguity.
 
-## 2. Kiểu con khác kế thừa lớp như thế nào?
+## 2. How Does Subtyping Differ from Class Inheritance?
 
-**Class inheritance** là cơ chế trong đó lớp con kế thừa trường hoặc phương thức từ lớp cha. **Subtyping** là quan hệ của hệ kiểu: giá trị kiểu con có thể được dùng tại vị trí yêu cầu kiểu cha.
+**Class inheritance** is a mechanism in which a subclass inherits fields or methods from a superclass. **Subtyping** is a type-system relationship: a subtype value can be used where a supertype is required.
 
-Hai khái niệm thường đi cùng nhau nhưng không đồng nhất:
+The two concepts often appear together, but they are not identical:
 
-- Một lớp con thường tạo quan hệ kiểu con với lớp cha.
-- Interface hoặc protocol có thể tạo quan hệ kiểu con mà không cần kế thừa trạng thái hay mã cài đặt.
-- Hệ structural có thể xác định kiểu con từ các thành viên được hỗ trợ, không cần khai báo kế thừa.
-- Kế thừa mã cài đặt không tự bảo đảm hành vi của kiểu con đáp ứng hợp đồng của kiểu cha.
+- A subclass typically creates a subtype relationship with its superclass.
+- Interfaces or protocols can establish subtype relationships without inheriting state or implementation code.
+- Structural systems can determine subtyping from supported members without needing an inheritance declaration.
+- Inheriting implementation code does not automatically guarantee the subtype's behavior satisfies the supertype's contract.
 
-Ví dụ, `JsonRecord` và `DatabaseRow` có thể cùng cung cấp `getField(name)`. Một DSL structural có thể xem cả hai là kiểu con của `FieldReadable` dù chúng không kế thừa từ cùng một lớp.
+For example, `JsonRecord` and `DatabaseRow` can both provide `getField(name)`. A structural DSL can treat both as subtypes of `FieldReadable` even if they do not inherit from the same class.
 
-## 3. Nominal và structural subtyping
+## 3. Nominal and Structural Subtyping
 
-### Nominal subtyping – kiểu con theo khai báo
+### Nominal Subtyping – Subtyping by Declaration
 
-Trong **nominal subtyping**, quan hệ kiểu con được xác lập bằng khai báo tường minh như `extends` hoặc `implements`.
+In **nominal subtyping**, the subtype relationship is established by explicit declarations such as `extends` or `implements`.
 
 ```text
 type Vehicle {
@@ -83,13 +83,13 @@ type Car extends Vehicle {
 }
 ```
 
-`Car` là kiểu con của `Vehicle` vì khai báo `extends Vehicle` nói rõ quan hệ đó.
+`Car` is a subtype of `Vehicle` because the `extends Vehicle` declaration explicitly states that relationship.
 
-Ưu điểm là quan hệ kiểu dễ tra cứu, dễ giải thích và tránh việc hai kiểu tình cờ có cùng trường bị xem là thay thế cho nhau. Đổi lại, kiểu phải khai báo quan hệ tương thích; một kiểu có đủ thành viên vẫn không tự động trở thành subtype.
+The advantage is that type relationships are easy to look up and explain, and two types that coincidentally share fields are prevented from being treated as interchangeable. In return, types must declare compatibility; a type that happens to have all required members does not automatically become a subtype.
 
-### Structural subtyping – kiểu con theo cấu trúc
+### Structural Subtyping – Subtyping by Structure
 
-Trong **structural subtyping**, một kiểu là subtype nếu cấu trúc của nó đáp ứng yêu cầu của kiểu tổng quát.
+In **structural subtyping**, a type is a subtype if its structure satisfies the requirements of the general type.
 
 ```text
 type Movable {
@@ -97,25 +97,25 @@ type Movable {
 }
 ```
 
-Một kiểu có phương thức `move(): Unit` có thể thỏa `Movable` mà không cần khai báo implements.
+A type with a `move(): Unit` method can satisfy `Movable` without needing an implements declaration.
 
-Cách này thuận tiện khi tích hợp record, schema và dữ liệu từ nhiều nguồn. Tuy nhiên, quan hệ có thể phát sinh ngoài dự kiến khi các kiểu tình cờ có cùng cấu trúc; thay đổi thành viên cũng có thể làm thay đổi quan hệ kiểu con.
+This approach is convenient when integrating records, schemas, and data from multiple sources. However, relationships can arise unexpectedly when types happen to have the same structure; changing members can also alter subtype relationships.
 
-| Tiêu chí | Nominal | Structural |
+| Criterion | Nominal | Structural |
 |---|---|---|
-| Cơ sở | Tên và khai báo quan hệ | Thành viên và kiểu của chúng |
-| Tính tường minh | Cao | Có thể ngầm định |
-| Tái sử dụng | Cần khai báo tương thích | Có thể dùng kiểu không liên quan về tên |
-| Rủi ro | Khai báo quan hệ nhưng hành vi không phù hợp | Quan hệ phát sinh ngoài dự kiến |
-| Phù hợp | Phân cấp miền rõ ràng | Record, schema, protocol và tích hợp dữ liệu |
+| Basis | Names and relationship declarations | Members and their types |
+| Explicitness | High | Can be implicit |
+| Reusability | Requires declaring compatibility | Can use types unrelated by name |
+| Risk | Declaring a relationship with incompatible behavior | Unexpected relationships arising |
+| Suitability | Clear domain hierarchies | Records, schemas, protocols, and data integration |
 
-Một DSL có thể kết hợp cả hai: nominal subtyping cho entity nghiệp vụ, structural typing cho record hoặc object literal.
+A DSL can combine both: nominal subtyping for business entities, structural typing for records or object literals.
 
-## 4. Substitutability và Liskov Substitution Principle
+## 4. Substitutability and the Liskov Substitution Principle
 
-Mục tiêu quan trọng của kiểu con là **substitutability**: giá trị kiểu con có thể thay thế giá trị kiểu cha mà không phá vỡ tính đúng đắn theo hợp đồng của kiểu cha.
+An important goal of subtyping is **substitutability**: a subtype value can replace a supertype value without breaking correctness under the supertype's contract.
 
-Nếu `Car <: Vehicle`, hàm nhận `Vehicle` phải xử lý được `Car` theo những cam kết mà Vehicle công bố.
+If `Car <: Vehicle`, a function taking `Vehicle` must be able to handle `Car` according to the guarantees published by Vehicle.
 
 ```text
 function dispatch(vehicle: Vehicle): Route {
@@ -123,28 +123,28 @@ function dispatch(vehicle: Vehicle): Route {
 }
 ```
 
-**Liskov Substitution Principle (LSP)** yêu cầu đối tượng của kiểu con có thể thay thế đối tượng kiểu cha mà không làm sai tính đúng đắn của chương trình.
+The **Liskov Substitution Principle (LSP)** requires that objects of a subtype be able to replace objects of a supertype without breaking the correctness of the program.
 
-Một số hệ quả thực tế:
+Practical consequences:
 
-- Kiểu con không nên yêu cầu điều kiện đầu vào mạnh hơn hợp đồng của kiểu cha.
-- Kiểu con không nên làm suy yếu cam kết đầu ra của kiểu cha.
-- Kiểu con phải duy trì invariant mà kiểu cha yêu cầu.
-- Kiểu con không nên tạo ngoại lệ hoặc hành vi trái với hợp đồng đã công bố.
+- A subtype should not require stronger input conditions than the supertype's contract.
+- A subtype should not weaken the supertype's output guarantees.
+- A subtype must preserve invariants required by the supertype.
+- A subtype should not throw exceptions or introduce behaviors contradicting the published contract.
 
-Các khái niệm liên quan:
+Related concepts:
 
-- **Precondition:** điều kiện người gọi phải đáp ứng trước khi gọi thao tác.
-- **Postcondition:** điều mà thao tác cam kết sau khi hoàn thành.
-- **Invariant:** điều kiện phải luôn đúng đối với trạng thái hợp lệ.
+- **Precondition:** a condition the caller must satisfy before invoking an operation.
+- **Postcondition:** what the operation guarantees after completion.
+- **Invariant:** a condition that must always hold for valid states.
 
-Khi override, kiểu con không nên làm precondition chặt hơn. Nó có thể chấp nhận ít nhất mọi đầu vào mà kiểu cha chấp nhận; postcondition cần giữ hoặc tăng cường cam kết của kiểu cha.
+When overriding, a subtype should not tighten preconditions. It should accept at least every input the supertype accepts; postconditions should preserve or strengthen the supertype's guarantees.
 
-Ví dụ, nếu `Vehicle.move()` được cam kết gọi được trên mọi phương tiện, một kiểu con không nên luôn ném lỗi “không thể di chuyển”. Nếu một đối tượng không có hành vi di chuyển theo nghĩa của miền, nên mô hình hóa hợp đồng khác thay vì ép nó vào Vehicle.
+For example, if `Vehicle.move()` is guaranteed to be callable on every vehicle, a subtype should not always throw an "unable to move" error. If an object has no movement behavior in the domain sense, model a different contract instead of forcing it into Vehicle.
 
-## 5. Polymorphism – đa hình
+## 5. Polymorphism
 
-**Polymorphism** là khả năng dùng cùng một giao diện, biểu thức hoặc đoạn chương trình với nhiều dạng giá trị. Trong **subtype polymorphism**, biến hoặc tham số có kiểu tổng quát có thể tham chiếu đến các giá trị thuộc nhiều kiểu con.
+**Polymorphism** is the ability to use the same interface, expression, or piece of code with multiple forms of values. In **subtype polymorphism**, a variable or parameter with a general type can reference values belonging to multiple subtypes.
 
 ```text
 function describe(vehicle: Vehicle): String {
@@ -156,13 +156,13 @@ describe(Truck(...))
 describe(Motorbike(...))
 ```
 
-Hàm describe khai báo một lần với kiểu Vehicle và có thể nhận nhiều subtype. Đa hình giúp tái sử dụng logic, mở rộng miền bằng kiểu con mới và tách hợp đồng chung khỏi cách triển khai cụ thể.
+The describe function is declared once with type Vehicle and can accept multiple subtypes. Polymorphism enables logic reuse, extending the domain with new subtypes, and decoupling shared contracts from concrete implementations.
 
-### Các dạng đa hình
+### Forms of Polymorphism
 
-**Subtype polymorphism:** giá trị kiểu con được dùng ở nơi yêu cầu kiểu cha; lời gọi phương thức có thể được dispatch theo kiểu thực tế.
+**Subtype polymorphism:** a subtype value is used where a supertype is expected; method calls can be dispatched based on the actual runtime type.
 
-**Parametric polymorphism:** hàm hoặc kiểu được tham số hóa theo kiểu khác.
+**Parametric polymorphism:** a function or type is parameterized over other types.
 
 ```text
 type Box<T> {
@@ -174,9 +174,9 @@ function identity<T>(value: T): T {
 }
 ```
 
-`Box<T>` có thể chứa nhiều kiểu giá trị; identity làm việc với T mà không cần biết T cụ thể. Cơ chế này thường được triển khai bằng generics.
+`Box<T>` can hold many kinds of values; identity works with T without knowing the concrete T. This mechanism is typically implemented using generics.
 
-**Ad hoc polymorphism:** cùng tên thao tác có nhiều triển khai tùy kiểu đối số, thường qua overloading hoặc type class.
+**Ad hoc polymorphism:** the same operation name has multiple implementations depending on argument types, typically via overloading or type classes.
 
 ```text
 format(Integer) -> "42"
@@ -184,29 +184,29 @@ format(Date)    -> "2026-11-15"
 format(Money)   -> "$42.00"
 ```
 
-**Coercion:** hệ thống tự chuyển một giá trị từ kiểu này sang kiểu khác theo quy tắc. Coercion không đồng nghĩa với subtyping: một giá trị có thể được chấp nhận nhờ chuyển đổi mà không phải subtype của kiểu đích.
+**Coercion:** the system automatically converts a value from one type to another according to rules. Coercion is not synonymous with subtyping: a value may be accepted via conversion without being a subtype of the target type.
 
-| Dạng | Cơ chế | Ví dụ |
+| Form | Mechanism | Example |
 |---|---|---|
-| Subtype | Dùng giá trị kiểu con ở vị trí kiểu cha | Car truyền vào Vehicle |
-| Parametric | Tham số hóa theo kiểu | Box<T> |
-| Ad hoc | Chọn triển khai theo kiểu đối số | Overload format |
-| Coercion | Chuyển đổi giá trị | Integer sang Decimal |
+| Subtype | Using a subtype value where a supertype is expected | Car passed to Vehicle |
+| Parametric | Parameterized over types | Box<T> |
+| Ad hoc | Selecting implementation by argument types | Overload format |
+| Coercion | Value conversion | Integer to Decimal |
 
-## 6. Static type, dynamic type và dispatch
+## 6. Static Type, Dynamic Type, and Dispatch
 
-- **Static type:** kiểu được xác định từ khai báo và phân tích trước khi chạy.
-- **Dynamic type:** kiểu cụ thể của object tại thời điểm chạy.
+- **Static type:** the type determined from declarations and pre-execution analysis.
+- **Dynamic type:** the concrete type of an object at runtime.
 
 ```text
 let vehicle: Vehicle = Car(...)
 ```
 
-Trong ví dụ, static type của vehicle là Vehicle; dynamic type của object là Car. Type checker chỉ cho phép truy cập các thành viên của Vehicle, trừ khi có narrowing hợp lệ.
+In this example, the static type of vehicle is Vehicle; the dynamic type of the object is Car. The type checker only permits accessing members of Vehicle unless valid narrowing is applied.
 
-**Dynamic dispatch** chọn implementation dựa trên kiểu thực tế của object lúc chạy. **Static dispatch** chọn implementation dựa trên kiểu tĩnh và chữ ký đã biết.
+**Dynamic dispatch** selects the implementation based on the object's actual runtime type. **Static dispatch** selects the implementation based on the static type and known signature.
 
-**Method overriding** là khi kiểu con cung cấp implementation thay thế cho phương thức của kiểu cha. **Overloading** là khi có nhiều hàm cùng tên nhưng khác chữ ký và thường được phân giải dựa trên kiểu tĩnh.
+**Method overriding** occurs when a subtype provides a replacement implementation for a supertype's method. **Overloading** occurs when multiple functions share the same name with different signatures and is usually resolved based on static types.
 
 ```text
 type Vehicle {
@@ -230,11 +230,11 @@ function calculate(vehicle: Vehicle, distance: Decimal): Money {
 }
 ```
 
-Lời gọi `vehicle.fare` có thể chạy implementation của Car hoặc Truck tùy dynamic type. Không phải mọi hàm đều cần dynamic dispatch; DSL có thể dùng static dispatch cho hàm thuần hoặc overload và dynamic dispatch cho phương thức virtual/interface.
+The call `vehicle.fare` can execute Car's or Truck's implementation depending on the dynamic type. Not every function requires dynamic dispatch; a DSL can use static dispatch for pure functions or overloads and dynamic dispatch for virtual/interface methods.
 
-## 7. Interface, abstract type và protocol
+## 7. Interfaces, Abstract Types, and Protocols
 
-Một DSL có thể mô hình hóa hợp đồng chung bằng interface, abstract type hoặc protocol.
+A DSL can model shared contracts using interfaces, abstract types, or protocols.
 
 ```text
 interface Payable {
@@ -243,19 +243,19 @@ interface Payable {
 }
 ```
 
-Các kiểu Invoice, Subscription và Order có thể thỏa Payable nếu cung cấp các thao tác cần thiết.
+Types Invoice, Subscription, and Order can satisfy Payable if they provide the required operations.
 
-- **Interface:** mô tả chữ ký hoặc tập hành vi mà kiểu triển khai phải cung cấp.
-- **Abstract type/class:** kiểu tổng quát không nhất thiết tạo instance trực tiếp; có thể cung cấp một phần triển khai.
-- **Protocol:** mô tả tập hành vi mà một kiểu phải đáp ứng. Trong structural typing, kiểu có thể thỏa protocol mà không cần khai báo kế thừa.
+- **Interface:** describes signatures or a set of behaviors that an implementing type must provide.
+- **Abstract type/class:** a general type not necessarily instantiated directly; may provide partial implementation.
+- **Protocol:** describes a set of behaviors a type must satisfy. Under structural typing, a type can satisfy a protocol without an explicit inheritance declaration.
 
-Interface và protocol hữu ích khi một kiểu có nhiều khả năng độc lập, chẳng hạn Payable, Auditable và Cancellable, thay vì ép mọi khả năng vào một cây kế thừa sâu.
+Interfaces and protocols are useful when a type has multiple independent capabilities, such as Payable, Auditable, and Cancellable, rather than forcing every capability into a deep inheritance hierarchy.
 
-## 8. Type checking cho quan hệ kiểu con
+## 8. Type Checking for Subtyping
 
-Type checker xác định giá trị có thể được dùng ở vị trí yêu cầu kiểu khác hay không.
+The type checker determines whether a value can be used in a position expecting another type.
 
-Quy tắc gán cơ bản:
+Basic assignment rule:
 
 ```text
 Γ ⊢ value : S
@@ -264,49 +264,49 @@ S <: T
 Γ ⊢ value : T
 ```
 
-`Γ` là môi trường kiểu; `Γ ⊢ value : S` nghĩa là value có kiểu S trong môi trường đó. Nếu S là subtype của T, value có thể được xem là T.
+`Γ` is the typing environment; `Γ ⊢ value : S` means value has type S in that environment. If S is a subtype of T, value can be treated as T.
 
-Ví dụ:
+Example:
 
 ```text
 let car: Car = Car(...)
 let vehicle: Vehicle = car
 ```
 
-Phép gán hợp lệ khi `Car <: Vehicle`.
+The assignment is valid when `Car <: Vehicle`.
 
-Với hàm:
+With a function:
 
 ```text
 function dispatch(vehicle: Vehicle): Unit
 ```
 
-lời gọi `dispatch(Car(...))` hợp lệ nếu Car là subtype của Vehicle. Nếu Engine không phải subtype, type checker cần từ chối trừ khi có conversion được định nghĩa.
+the call `dispatch(Car(...))` is valid if Car is a subtype of Vehicle. If Engine is not a subtype, the type checker must reject it unless a conversion is defined.
 
-Một hàm khai báo trả về Vehicle có thể trả về Car vì kiểu trả về thực tế là subtype của kiểu công bố.
+A function declared to return Vehicle can return Car because the actual return type is a subtype of the declared type.
 
-Khi kiểm tra override, type checker cần kiểm tra chữ ký, số lượng tham số, kiểu trả về, khả năng override của phương thức cha, visibility và quy tắc variance của ngôn ngữ. Kiểm tra kiểu không tự chứng minh mọi hành vi nghiệp vụ; LSP còn cần hợp đồng và kiểm thử hành vi.
+When checking overrides, the type checker must verify signatures, parameter counts, return types, whether the parent method can be overridden, visibility, and the language's variance rules. Type checking alone does not prove all business behaviors; LSP also requires contracts and behavioral tests.
 
-## 9. Variance – tính biến thiên của kiểu tham số
+## 9. Variance – Variability of Type Parameters
 
-Khi generic type chứa tham số kiểu T, cần xác định quan hệ kiểu con có được truyền qua tham số hóa hay không. Đó là **variance**.
+When a generic type contains a type parameter T, it must be determined whether subtype relationships propagate through parameterization. That is **variance**.
 
-Giả sử:
+Suppose:
 
 ```text
 Cat <: Animal
 ```
 
-### Covariance – đồng biến
+### Covariance
 
-Generic type covariant nếu quan hệ subtype được giữ cùng chiều:
+A generic type is covariant if the subtype direction is preserved:
 
 ```text
 Cat <: Animal
 Source<Cat> <: Source<Animal>
 ```
 
-Điều này phù hợp với cấu trúc chỉ cung cấp T để đọc. Kotlin dùng `out`:
+This suits structures that only provide T for reading. Kotlin uses `out`:
 
 ```kotlin
 interface Source<out T> {
@@ -314,18 +314,18 @@ interface Source<out T> {
 }
 ```
 
-Source<Cat> có thể được dùng như Source<Animal> vì nó chỉ trả ra T.
+Source<Cat> can be used as Source<Animal> because it only returns T.
 
-### Contravariance – nghịch biến
+### Contravariance
 
-Generic type contravariant nếu quan hệ subtype bị đảo chiều:
+A generic type is contravariant if the subtype direction is reversed:
 
 ```text
 Cat <: Animal
 Consumer<Animal> <: Consumer<Cat>
 ```
 
-Một consumer nhận được mọi Animal thì có thể nhận Cat. Kotlin dùng `in`:
+A consumer that accepts any Animal can accept a Cat. Kotlin uses `in`:
 
 ```kotlin
 interface Consumer<in T> {
@@ -333,9 +333,9 @@ interface Consumer<in T> {
 }
 ```
 
-### Invariance – bất biến theo tham số
+### Invariance
 
-Generic type invariant nếu không suy ra quan hệ subtype giữa các phiên bản tham số hóa:
+A generic type is invariant if no subtype relationship is inferred between parameterized variants:
 
 ```text
 Cat <: Animal
@@ -343,9 +343,9 @@ MutableBox<Cat> </: MutableBox<Animal>
 MutableBox<Animal> </: MutableBox<Cat>
 ```
 
-Container vừa đọc vừa ghi thường cần invariant. Nếu MutableBox<Cat> được dùng như MutableBox<Animal>, người gọi có thể ghi Dog vào nơi chỉ được chứa Cat.
+Containers that both read and write usually need invariance. If MutableBox<Cat> were used as MutableBox<Animal>, a caller could write a Dog into a container meant only for Cats.
 
-Java generics mặc định invariant. Wildcard hỗ trợ variance tại vị trí sử dụng:
+Java generics are invariant by default. Wildcards support variance at use sites:
 
 ```java
 void copy(
@@ -358,50 +358,50 @@ void copy(
 }
 ```
 
-Nguyên tắc PECS: Producer Extends khi đọc giá trị từ collection; Consumer Super khi ghi giá trị vào collection. Đây là use-site variance của Java, khác declaration-site variance `out` và `in` của Kotlin.
+The PECS principle: Producer Extends when reading values from a collection; Consumer Super when writing values into a collection. This is Java's use-site variance, differing from Kotlin's declaration-site variance `out` and `in`.
 
-| Variance | Quan hệ | Dùng khi |
+| Variance | Relationship | Use When |
 |---|---|---|
-| Covariant | Cùng chiều | Producer chỉ trả T |
-| Contravariant | Đảo chiều | Consumer chỉ nhận T |
-| Invariant | Không suy ra quan hệ | Container đọc và ghi T |
+| Covariant | Same direction | Producer only returns T |
+| Contravariant | Reversed direction | Consumer only accepts T |
+| Invariant | No relationship inferred | Container reads and writes T |
 
-## 10. Variance của function type
+## 10. Variance of Function Types
 
-Một function type `(A) -> R` nhận A và trả về R. Tham số hàm thường contravariant, kết quả thường covariant:
+A function type `(A) -> R` accepts A and returns R. Function parameters are typically contravariant, and return types are typically covariant:
 
 ```text
 If A2 <: A1 and R1 <: R2
 then (A1 -> R1) <: (A2 -> R2)
 ```
 
-Hàm nhận A1 có thể nhận A2 nếu A2 là subtype của A1. Hàm trả về R1 có thể dùng ở nơi mong đợi R2 nếu R1 là subtype của R2.
+A function accepting A1 can accept A2 if A2 is a subtype of A1. A function returning R1 can be used where R2 is expected if R1 is a subtype of R2.
 
-Ví dụ:
+Example:
 
 ```text
 (Animal -> Cat) <: (Cat -> Animal)
 ```
 
-Hàm bên trái nhận được Cat vì Cat là Animal và trả về Cat, vốn cũng là Animal. Quy tắc này hữu ích khi DSL hỗ trợ callback, handler, rule function hoặc function value.
+The left function can accept a Cat because Cat is an Animal, and returns a Cat, which is also an Animal. This rule is useful when a DSL supports callbacks, handlers, rule functions, or function values.
 
-## 11. Multiple inheritance và xung đột interface
+## 11. Multiple Inheritance and Interface Conflicts
 
-Một kiểu có thể đáp ứng nhiều hợp đồng:
+A type can satisfy multiple contracts:
 
 ```text
 type SmartDevice implements Connectable, Measurable, Auditable
 ```
 
-Điều này linh hoạt nhưng có thể tạo xung đột nếu nhiều interface cung cấp phương thức mặc định cùng tên. DSL cần quy định:
+This is flexible, but can create conflicts if multiple interfaces provide default methods with the same name. The DSL must specify:
 
-- Có cho phép nhiều supertype không?
-- Nếu nhiều supertype khai báo cùng phương thức, implementation nào được chọn?
-- Có bắt buộc kiểu con override để giải quyết xung đột không?
-- Có method resolution order không?
-- Một kiểu có thể thỏa nhiều protocol structural cùng lúc không?
+- Whether multiple supertypes are allowed.
+- If multiple supertypes declare the same method, which implementation is chosen.
+- Whether the subtype must override to resolve the conflict.
+- Whether there is a method resolution order.
+- Whether a type can satisfy multiple structural protocols simultaneously.
 
-**Diamond problem** xuất hiện khi một kiểu kế thừa qua nhiều nhánh cùng dẫn tới một ancestor:
+The **diamond problem** arises when a type inherits along multiple paths leading to the same ancestor:
 
 ```text
         Entity
@@ -411,38 +411,38 @@ type SmartDevice implements Connectable, Measurable, Auditable
      Document
 ```
 
-Nếu các nhánh cung cấp implementation mặc định khác nhau, Document có thể gặp xung đột. Ngôn ngữ cần quy tắc chọn implementation hoặc yêu cầu override tường minh.
+If the branches provide different default implementations, Document can encounter a conflict. The language needs rules for selecting an implementation or requiring an explicit override.
 
-## 12. Union type, intersection type và type narrowing
+## 12. Union Types, Intersection Types, and Type Narrowing
 
-### Union type – kiểu hợp
+### Union Type
 
-Union `A | B` biểu diễn giá trị thuộc A hoặc B:
+A union `A | B` represents a value belonging to A or B:
 
 ```text
 type PaymentResult = Success | Declined | Pending
 ```
 
-Khi xử lý, DSL có thể yêu cầu pattern matching để phân biệt trường hợp.
+When handling it, the DSL can require pattern matching to distinguish cases.
 
-### Intersection type – kiểu giao
+### Intersection Type
 
-Intersection `A & B` biểu diễn giá trị đồng thời thỏa cả hai kiểu:
+An intersection `A & B` represents a value simultaneously satisfying both types:
 
 ```text
 type ManagedResource = Resource & Auditable
 ```
 
-Một giá trị ManagedResource phải đáp ứng cả hợp đồng Resource và Auditable.
+A ManagedResource value must satisfy both the Resource and Auditable contracts.
 
-### Top và bottom type
+### Top and Bottom Types
 
-- **Top type:** kiểu tổng quát nhất, mọi giá trị có thể được xem là thuộc kiểu này; ví dụ Any hoặc Object trong một số ngôn ngữ với semantics riêng.
-- **Bottom type:** kiểu không có giá trị bình thường hoặc subtype của mọi kiểu khác; ví dụ Nothing hoặc Never.
+- **Top type:** the most general type; every value can be viewed as belonging to this type, such as Any or Object in some languages with their own semantics.
+- **Bottom type:** a type with no normal values or a subtype of every other type, such as Nothing or Never.
 
-Không nên giả định Any, Object, Null và Never đồng nghĩa giữa các DSL.
+Do not assume Any, Object, Null, and Never are synonymous across DSLs.
 
-**Type narrowing** thu hẹp kiểu có thể có dựa trên một điều kiện:
+**Type narrowing** narrows the possible type based on a condition:
 
 ```text
 function estimate(vehicle: Vehicle): Decimal {
@@ -453,11 +453,11 @@ function estimate(vehicle: Vehicle): Decimal {
 }
 ```
 
-Trong nhánh kiểm tra, type checker có thể xem vehicle là Truck và cho phép truy cập loadCapacity. Với union type đóng, pattern matching có thể được kiểm tra tính đầy đủ; nếu thêm trường hợp mới mà chưa xử lý, compiler có thể cảnh báo.
+Inside the checked branch, the type checker can treat vehicle as Truck and allow accessing loadCapacity. With closed union types, pattern matching can be checked for exhaustiveness; if a new case is added without being handled, the compiler can warn.
 
-## 13. Mô hình hóa kiểu con và đa hình trong DSL
+## 13. Modeling Subtyping and Polymorphism in a DSL
 
-Một DSL có thể định nghĩa kiểu và hợp đồng bằng cú pháp riêng:
+A DSL can define types and contracts with its own syntax:
 
 ```text
 interface DeliveryVehicle {
@@ -490,88 +490,88 @@ function deliveryEstimate(
 }
 ```
 
-Hàm deliveryEstimate không cần biết object là Bicycle, Van hay Truck. Nó dựa trên hợp đồng DeliveryVehicle và runtime dispatch tới implementation tương ứng.
+The deliveryEstimate function does not need to know whether the object is a Bicycle, Van, or Truck. It relies on the DeliveryVehicle contract and the runtime dispatches to the corresponding implementation.
 
-Khi thêm ElectricVan, chỉ cần triển khai hợp đồng nếu semantics phù hợp. Hàm dùng chung vẫn hoạt động mà không cần thêm nhánh kiểm tra từng kiểu.
+When adding ElectricVan, it only needs to implement the contract if the semantics fit. The shared function continues working without adding type-checking branches for each type.
 
-Người thiết kế DSL cần xác định rõ:
+The DSL designer should clearly determine:
 
-- interface tạo kiểu trừu tượng hay hợp đồng.
-- implements xác lập quan hệ nominal hay structural.
-- override có bắt buộc không.
-- Kiểu tham số và kết quả của override phải tương thích thế nào.
-- Lời gọi phương thức dùng static hay dynamic dispatch.
-- Cách tạo instance và lưu dynamic type.
-- Cách giải quyết xung đột khi có nhiều supertype.
+- Whether interfaces create abstract types or contracts.
+- Whether implements establishes a nominal or structural relationship.
+- Whether override is mandatory.
+- How parameter and return types of overrides must be compatible.
+- Whether method calls use static or dynamic dispatch.
+- How instances are created and dynamic types are stored.
+- How conflicts are resolved when there are multiple supertypes.
 
-Nếu DSL không có object-oriented runtime, đa hình vẫn có thể được mô hình hóa bằng tagged union, record variant hoặc dispatch table. Điều quan trọng là semantics của việc chọn hành vi phải xác định.
+If the DSL lacks an object-oriented runtime, polymorphism can still be modeled using tagged unions, record variants, or dispatch tables. What matters is that the semantics of behavior selection are deterministic.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-**Nhầm kế thừa với kiểu con hợp lệ.** Chia sẻ mã không tự bảo đảm substitutability.
+**Confusing inheritance with valid subtyping.** Code sharing does not automatically guarantee substitutability.
 
-**Dùng quan hệ has-a như is-a.** Engine là thành phần của Car, không vì vậy mà là subtype của Car.
+**Treating has-a as is-a.** Engine is a component of Car, not a subtype of Car because of that.
 
-**Tạo phân cấp quá sâu.** Nhiều tầng kế thừa làm semantics và method resolution khó hiểu; interface hoặc composition có thể phù hợp hơn.
+**Creating overly deep hierarchies.** Many inheritance layers make semantics and method resolution hard to understand; interfaces or composition may be more suitable.
 
-**Vi phạm LSP.** Kiểu con yêu cầu đầu vào chặt hơn, làm suy yếu kết quả hoặc ném lỗi trái hợp đồng.
+**Violating LSP.** A subtype requires stronger inputs, weakens outputs, or throws errors contrary to the contract.
 
-**Nhầm overriding với overloading.** Overriding thay implementation trong phân cấp; overloading chọn hàm theo chữ ký.
+**Confusing overriding with overloading.** Overriding replaces implementation within a hierarchy; overloading selects a function by signature.
 
-**Cho phép covariance trên container mutable.** Có thể ghi giá trị sai kiểu vào cấu trúc; container đọc/ghi thường invariant.
+**Allowing covariance on mutable containers.** Wrong-typed values can be written into the structure; read/write containers are usually invariant.
 
-**Không quy định dispatch.** Cùng một biểu thức có thể có hành vi khó dự đoán nếu không rõ static hay dynamic dispatch.
+**Not specifying dispatch.** The same expression can behave unpredictably if static vs. dynamic dispatch is unclear.
 
-**Bỏ qua xung đột nhiều interface.** Cần quy tắc ưu tiên hoặc yêu cầu override.
+**Ignoring multi-interface conflicts.** Priority rules or mandatory overrides are needed.
 
-**Dùng type check thủ công ở mọi nơi.** Nhiều nhánh kiểm tra có thể cho thấy hợp đồng chung chưa được mô hình hóa. Pattern matching vẫn hữu ích khi xử lý các trường hợp đóng.
+**Using manual type checks everywhere.** Many checking branches may indicate an unmodeled shared contract. Pattern matching remains useful when handling closed sets of cases.
 
-**Cho rằng coercion là subtype.** Chuyển đổi kiểu là cơ chế riêng, không nên trộn với quan hệ kiểu con.
+**Assuming coercion is subtyping.** Type conversion is a separate mechanism and should not be conflated with subtyping.
 
-## 15. Nguyên tắc thiết kế hệ kiểu con cho DSL
+## 15. Design Principles for Subtyping in a DSL
 
-- Xác định hợp đồng và hành vi chung trước khi tạo phân cấp.
-- Tạo supertype khi có hợp đồng thực sự chung, không chỉ vì các kiểu có vài trường giống nhau.
-- Giữ kiểu con có thể thay thế kiểu cha theo LSP.
-- Dùng interface hoặc protocol cho các khả năng độc lập.
-- Chọn nominal hay structural subtyping có chủ đích.
-- Công bố quy tắc variance; container mutable thường cần invariant.
-- Quy định dispatch, overload resolution và xung đột nhiều interface.
-- Hỗ trợ diagnostics nêu kiểu mong đợi, kiểu nhận được và quan hệ kiểu con còn thiếu.
-- Cân nhắc sealed hierarchy hoặc union type nếu tập trường hợp đóng; hierarchy mở phù hợp hơn khi cần plugin mở rộng.
+- Identify shared contracts and behaviors before building hierarchies.
+- Create supertypes when there is a genuinely shared contract, not just because types share a few fields.
+- Keep subtypes substitutable for supertypes according to LSP.
+- Use interfaces or protocols for independent capabilities.
+- Choose nominal or structural subtyping deliberately.
+- Publish variance rules; mutable containers usually need invariance.
+- Specify dispatch, overload resolution, and multi-interface conflicts.
+- Support diagnostics stating the expected type, received type, and missing subtype relationship.
+- Consider sealed hierarchies or union types when the set of cases is closed; open hierarchies are better suited when plugins need extensibility.
 
-## 16. Quy trình phân tích kiểu con và đa hình
+## 16. Process for Analyzing Subtyping and Polymorphism
 
-1. Liệt kê các kiểu miền và hành vi chung.
-2. Xác định quan hệ is-a thực sự giữa các kiểu.
-3. Tạo supertype hoặc protocol cho hợp đồng chung.
-4. Chọn nominal hay structural subtyping.
-5. Kiểm tra substitutability theo LSP.
-6. Xác định thao tác nào cần subtype polymorphism.
-7. Quy định static type, dynamic type và dispatch.
-8. Phân biệt overriding, overloading, parametric polymorphism và coercion.
-9. Xác định variance cho generic type và function type.
-10. Kiểm tra an toàn của collection mutable và trạng thái.
-11. Quy định multiple inheritance, interface conflict và type narrowing.
-12. Viết ví dụ hợp lệ, ví dụ vi phạm LSP và ví dụ lỗi type checking.
-13. Tài liệu hóa quan hệ kiểu và thông báo lỗi.
+1. List domain types and shared behaviors.
+2. Identify genuine is-a relationships between types.
+3. Create supertypes or protocols for shared contracts.
+4. Choose nominal or structural subtyping.
+5. Verify substitutability under LSP.
+6. Identify which operations require subtype polymorphism.
+7. Specify static types, dynamic types, and dispatch.
+8. Distinguish overriding, overloading, parametric polymorphism, and coercion.
+9. Determine variance for generic types and function types.
+10. Check safety of mutable collections and state.
+11. Specify multiple inheritance, interface conflicts, and type narrowing.
+12. Write valid examples, LSP-violation examples, and type-checking error examples.
+13. Document type relationships and error messages.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Subtyping là gì? Ký hiệu `S <: T` có ý nghĩa gì?
-2. Phân biệt supertype, subtype và class inheritance.
-3. Nominal subtyping khác structural subtyping như thế nào?
-4. Substitutability và Liskov Substitution Principle có vai trò gì?
-5. Vì sao kiểu con không nên yêu cầu precondition mạnh hơn kiểu cha?
-6. Subtype polymorphism khác parametric polymorphism và ad hoc polymorphism ra sao?
-7. Static type khác dynamic type như thế nào?
-8. Dynamic dispatch khác static dispatch và method overloading ra sao?
-9. Covariance, contravariance và invariance khác nhau thế nào?
-10. Vì sao mutable collection thường invariant?
-11. Function type có variance như thế nào ở tham số và kiểu trả về?
-12. Union type và intersection type biểu diễn những tập giá trị nào?
-13. Type narrowing giúp ích gì khi xử lý union hoặc supertype?
-14. DSL cần quy định những gì khi một kiểu triển khai nhiều interface?
-15. Hãy thiết kế hệ kiểu phương tiện gồm Vehicle, Car và Truck, sau đó viết hàm nhận Vehicle và giải thích cách dispatch.
+1. What is subtyping? What does the notation `S <: T` mean?
+2. Distinguish supertype, subtype, and class inheritance.
+3. How does nominal subtyping differ from structural subtyping?
+4. What role do substitutability and the Liskov Substitution Principle play?
+5. Why should a subtype not require a stronger precondition than its supertype?
+6. How does subtype polymorphism differ from parametric polymorphism and ad hoc polymorphism?
+7. How does a static type differ from a dynamic type?
+8. How does dynamic dispatch differ from static dispatch and method overloading?
+9. How do covariance, contravariance, and invariance differ?
+10. Why are mutable collections usually invariant?
+11. What variance do function types have in parameters and return types?
+12. What sets of values do union types and intersection types represent?
+13. How does type narrowing help when working with unions or supertypes?
+14. What must a DSL specify when a type implements multiple interfaces?
+15. Design a vehicle type hierarchy consisting of Vehicle, Car, and Truck, then write a function taking Vehicle and explain how dispatch works.
 
-Khi nắm được kiểu con và đa hình, người học có thể thiết kế hệ kiểu biểu đạt quan hệ giữa các khái niệm miền, tái sử dụng logic qua hợp đồng chung và kiểm soát cách các kiểu cụ thể thay thế hoặc mở rộng kiểu tổng quát trong DSL.
+Once you understand subtyping and polymorphism, you can design type systems that express relationships between domain concepts, reuse logic through shared contracts, and control how specific types substitute for or extend general types in a DSL.

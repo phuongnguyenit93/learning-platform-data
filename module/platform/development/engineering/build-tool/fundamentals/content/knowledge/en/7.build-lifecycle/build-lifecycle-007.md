@@ -1,77 +1,77 @@
-# Gắn tác vụ tùy chỉnh vào đúng giai đoạn
+# Attaching Custom Tasks to the Right Stage
 
-Một dự án Java thường cần nhiều công việc ngoài những tác vụ mặc định của build tool. Ví dụ, dự án có thể cần sinh mã từ schema, kiểm tra quy tắc nội bộ, xác thực cấu hình, tạo tài liệu, chuẩn bị artifact hoặc thu thập báo cáo sau khi kiểm thử.
+A Java project often requires work beyond the build tool's default tasks. For example, a project may need to generate code from schemas, check internal rules, validate configuration, build documentation, prepare artifacts, or collect reports after testing.
 
-Khi thêm một tác vụ tùy chỉnh, điều quan trọng là xác định **khi nào tác vụ đó cần chạy và tác vụ nào cần sử dụng kết quả của nó**. Nếu sinh mã, tác vụ phải hoàn thành trước khi compiler đọc mã được sinh. Nếu kiểm tra chất lượng, tác vụ nên tham gia luồng `check`. Nếu tạo thêm artifact để phân phối, nó thường thuộc luồng `assemble`. Nếu tạo báo cáo sau kiểm thử, có thể gắn nó với task kiểm thử bằng cơ chế finalizer.
+When adding a custom task, what matters is determining **when that task needs to run and which tasks need to consume its results**. If generating code, the task must finish before the compiler reads the generated code. If checking quality, the task should join the `check` flow. If creating an extra distributable artifact, it typically belongs to the `assemble` flow. If generating reports after tests, it can be attached to the test task via a finalizer mechanism.
 
-Trong Gradle, không có một tập hợp phase cố định tương đương hoàn toàn với Maven. Gradle tổ chức build bằng các giai đoạn xử lý build và một task graph. Vì vậy, gắn tác vụ tùy chỉnh đúng chỗ chủ yếu là khai báo quan hệ giữa task và chọn đúng task lifecycle làm điểm tích hợp.
+In Gradle, there is no fixed set of phases directly equivalent to Maven. Gradle organizes builds using build processing stages and a task graph. Thus, attaching a custom task in the right place is primarily about declaring inter-task relationships and choosing the right lifecycle task as the integration point.
 
-## 1. Phân biệt giai đoạn của Gradle với task lifecycle
+## 1. Distinguishing Gradle Phases from Lifecycle Tasks
 
-Gradle có ba giai đoạn lớn trong vòng đời của một build invocation:
+Gradle has three major phases in the lifecycle of a build invocation:
 
-1. **Initialization:** xác định build, đọc settings và xác định các project tham gia.
-2. **Configuration:** đánh giá build script, đăng ký/cấu hình task, tạo mô hình project và xác định task graph cần thực thi.
-3. **Execution:** thực thi các task action theo task graph đã được xác định.
+1. **Initialization:** identifies the build, reads settings, and determines participating projects.
+2. **Configuration:** evaluates build scripts, registers/configures tasks, builds the project model, and determines the task graph to execute.
+3. **Execution:** executes task actions according to the resolved task graph.
 
-Luồng khái quát:
+General flow:
 
 ```text
 ./gradlew build
        |
        v
 Initialization
-  - đọc settings.gradle
-  - xác định các project
+  - reads settings.gradle
+  - identifies projects
        |
        v
 Configuration
-  - đọc build.gradle
-  - đăng ký và cấu hình task
-  - tạo task graph
+  - reads build.gradle
+  - registers and configures tasks
+  - builds the task graph
        |
        v
 Execution
-  - chạy task dependency
-  - thực thi task action
-  - tạo output
+  - runs dependency tasks
+  - executes task actions
+  - produces outputs
 ```
 
-Ba giai đoạn này mô tả cách Gradle xử lý một lần build. Chúng không phải là những phase mà người viết build script có thể tùy ý gắn task vào bằng cách đặt tên như `compile-phase` hoặc `package-phase`.
+These three phases describe how Gradle processes a build run. They are not phases that build script authors can arbitrarily hook tasks into by naming something like `compile-phase` or `package-phase`.
 
-Ngoài ra, Java plugin cung cấp các task lifecycle như `classes`, `test`, `check`, `assemble` và `build`. Đây là các task có ý nghĩa tổng hợp trong task graph. Chúng là điểm tích hợp thuận tiện để nối tác vụ tùy chỉnh vào quy trình phát triển.
+In addition, the Java plugin provides lifecycle tasks such as `classes`, `test`, `check`, `assemble`, and `build`. These are aggregate tasks within the task graph. They serve as convenient integration points for hooking custom tasks into the development workflow.
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Build lifecycle phase | Giai đoạn Gradle xử lý build invocation | Initialization, Configuration, Execution |
-| Task | Một đơn vị công việc | `compileJava`, `generateSources`, `check` |
-| Lifecycle task | Task tổng hợp đại diện cho một nhóm công việc | `check`, `assemble`, `build` |
-| Task action | Phần logic thực thi của task | `@TaskAction`, `doLast` |
-| Task dependency | Quan hệ để một task được thực hiện trước task khác | `compileJava.dependsOn(generateSources)` |
+| Build lifecycle phase | Phase in which Gradle processes a build invocation | Initialization, Configuration, Execution |
+| Task | A unit of work | `compileJava`, `generateSources`, `check` |
+| Lifecycle task | Aggregate task representing a group of work | `check`, `assemble`, `build` |
+| Task action | Executable logic of a task | `@TaskAction`, `doLast` |
+| Task dependency | Relationship ensuring one task runs before another | `compileJava.dependsOn(generateSources)` |
 
-Không nên nhầm `group` của task như `verification` hoặc `build` với một giai đoạn thực thi. `group` và `description` chủ yếu giúp phân loại và hiển thị task trong danh sách task; chúng không tự tạo thứ tự hoặc dependency.
+Do not confuse a task's `group`, such as `verification` or `build`, with an execution phase. `group` and `description` mainly categorize and display tasks in task listings; they do not establish ordering or dependencies by themselves.
 
-## 2. Xác định điểm tích hợp theo mục đích công việc
+## 2. Identifying the Integration Point by Task Purpose
 
-Trước khi đăng ký task, hãy xác định tác vụ tùy chỉnh thuộc loại công việc nào.
+Before registering a task, identify what category of work the custom task performs.
 
-| Mục đích | Điểm tích hợp thường phù hợp | Lý do |
+| Purpose | Typically suitable integration point | Reason |
 |---|---|---|
-| Sinh Java source cần dùng khi biên dịch | `compileJava` hoặc source set/task compile tương ứng | Compiler phải nhìn thấy source đã được sinh |
-| Sinh resource cho ứng dụng | `processResources` hoặc input của task xử lý resource | Resource phải được xử lý trước khi đóng gói |
-| Kiểm tra source, cấu hình hoặc quy tắc dự án | `check` | Đây là luồng verification tổng hợp của Java plugin |
-| Tạo artifact bổ sung để phân phối | `assemble` | Đây là luồng tổng hợp các artifact của dự án |
-| Chạy kiểm thử đặc biệt | `check` hoặc task kiểm thử phù hợp | Đưa kiểm thử vào luồng xác minh tiêu chuẩn |
-| Tạo báo cáo sau một task cụ thể | `finalizedBy` task tương ứng | Báo cáo được lên lịch sau task được finalize |
-| Phát hành hoặc triển khai ra hệ thống ngoài | Task phát hành riêng, thường được gọi rõ ràng | Tránh tạo tác dụng phụ ngoài ý muốn trong build thông thường |
+| Generating Java sources needed for compilation | `compileJava` or corresponding source set/compile task | The compiler must see the generated sources |
+| Generating resources for the application | `processResources` or input of the resource processing task | Resources must be processed before packaging |
+| Checking sources, configuration, or project rules | `check` | This is the Java plugin's aggregate verification flow |
+| Creating extra artifacts for distribution | `assemble` | This is the aggregate flow for project artifacts |
+| Running specialized tests | `check` or an appropriate test task | Brings tests into the standard verification flow |
+| Producing reports after a specific task | `finalizedBy` on that task | The report is scheduled after the finalized task |
+| Publishing or deploying to external systems | A dedicated release task, typically invoked explicitly | Avoids unintended side effects during ordinary builds |
 
-Đây là hướng dẫn chọn điểm tích hợp, không phải quy tắc cứng cho mọi plugin. Cần dựa trên dữ liệu đầu vào/đầu ra và hợp đồng của tác vụ thực tế.
+This is a guide for picking integration points, not a rigid rule for every plugin. Base decisions on actual inputs/outputs and the task's contract.
 
-## 3. Dùng `tasks.register` để đăng ký task tùy chỉnh
+## 3. Using `tasks.register` to Register Custom Tasks
 
-Gradle khuyến nghị đăng ký task theo cơ chế lazy bằng `tasks.register(...)`. Cách này trả về `TaskProvider`, giúp Gradle trì hoãn việc tạo và cấu hình task cho đến khi task thực sự cần thiết.
+Gradle recommends registering tasks lazily with `tasks.register(...)`. This returns a `TaskProvider`, allowing Gradle to defer creating and configuring the task until it is actually needed.
 
-Ví dụ task kiểm tra một quy tắc nội bộ:
+Example task checking an internal rule:
 
 ```groovy
 tasks.register('verifyModuleMetadata') {
@@ -80,31 +80,31 @@ tasks.register('verifyModuleMetadata') {
 
     doLast {
         println 'Validating module metadata'
-        // Thực hiện kiểm tra thực tế ở đây.
+        // Perform actual checks here.
     }
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `verifyModuleMetadata` là tên task mà người dùng có thể gọi.
-- `group` giúp task xuất hiện trong nhóm phù hợp khi liệt kê task.
-- `description` mô tả mục đích của task.
-- `doLast` thêm task action chạy trong execution phase.
+- `verifyModuleMetadata` is the task name users can invoke.
+- `group` makes the task appear under the appropriate category when listing tasks.
+- `description` describes the task's purpose.
+- `doLast` adds a task action that runs during the execution phase.
 
-Task được đăng ký chưa có nghĩa là nó sẽ tự chạy trong mọi build. Nó chỉ chạy khi được yêu cầu trực tiếp hoặc được kéo vào task graph qua dependency/finalizer hay quan hệ phù hợp khác.
+Registering a task does not mean it automatically runs in every build. It runs only when requested directly or pulled into the task graph via a dependency, finalizer, or another appropriate relationship.
 
-Có thể gọi trực tiếp:
+It can be invoked directly:
 
 ```bash
 ./gradlew verifyModuleMetadata
 ```
 
-Hoặc nối task này vào một task lifecycle để người dùng không phải nhớ gọi riêng.
+Or wired into a lifecycle task so users do not have to remember to invoke it separately.
 
-## 4. Gắn tác vụ kiểm tra vào `check`
+## 4. Attaching Verification Tasks to `check`
 
-Java plugin cung cấp task `check` làm điểm tổng hợp cho các tác vụ xác minh như kiểm thử và các kiểm tra chất lượng khác. Nếu task tùy chỉnh xác minh source, metadata, cấu hình hoặc quy tắc của dự án, thường nên gắn nó vào `check`.
+The Java plugin provides the `check` task as the aggregation point for verification work such as tests and other quality checks. If a custom task verifies project sources, metadata, configuration, or rules, it should usually be attached to `check`.
 
 ```groovy
 plugins {
@@ -125,19 +125,19 @@ tasks.named('check') {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew check
 ```
 
-Gradle sẽ đưa `verifyModuleMetadata` vào task graph và chạy nó như một phần của luồng verification. Nếu task kiểm tra thất bại, `check` cũng không thể hoàn thành thành công.
+Gradle places `verifyModuleMetadata` into the task graph and runs it as part of the verification flow. If the verification task fails, `check` cannot succeed either.
 
-Điểm tích hợp này phù hợp khi kết quả kiểm tra có ý nghĩa như một điều kiện chất lượng của dự án. Không nên đưa tác vụ có tác dụng phụ lớn hoặc cần thông tin bí mật vào `check` nếu mọi build/CI thông thường đều không nên thực hiện tác vụ đó.
+This integration point fits when the check result serves as a quality criterion for the project. Do not attach tasks with heavy side effects or secret requirements to `check` if ordinary builds and CI runs should not execute them.
 
-## 5. Gắn tác vụ tạo artifact vào `assemble`
+## 5. Attaching Artifact-Creation Tasks to `assemble`
 
-Task `assemble` là điểm tổng hợp các tác vụ tạo artifact của dự án. Nếu plugin hoặc dự án tạo thêm một gói phân phối, archive hoặc artifact cần được tạo cùng các sản phẩm build thông thường, có thể gắn task vào `assemble`.
+The `assemble` task aggregates tasks that create project artifacts. If a plugin or project builds an additional distribution bundle, archive, or artifact that must be created alongside standard build outputs, the task can be wired into `assemble`.
 
 ```groovy
 def packageAdditionalDocs = tasks.register('packageAdditionalDocs') {
@@ -154,21 +154,21 @@ tasks.named('assemble') {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew assemble
 ```
 
-task bổ sung được kéo vào graph. Nếu tác vụ tạo artifact thật, nên khai báo rõ output file hoặc output directory để Gradle quản lý tính up-to-date và build cache.
+the additional task is pulled into the graph. If the task produces a real artifact, declare explicit output files or output directories so Gradle can manage up-to-date state and the build cache.
 
-`assemble` không phải là nơi thích hợp cho mọi thao tác sau biên dịch. Nếu một task cần class file cụ thể, hãy nối nó với task tạo class file tương ứng hoặc truyền output provider. Chỉ gắn vào `assemble` nếu mục tiêu của nó thực sự là tạo một artifact thuộc luồng assembly.
+`assemble` is not the right place for every post-compile operation. If a task needs specific class files, wire it to the corresponding class-producing task or pass an output provider. Attach to `assemble` only if its goal is genuinely to produce an artifact belonging to the assembly flow.
 
-## 6. Gắn tác vụ vào `build`
+## 6. Attaching Tasks to `build`
 
-Trong Java plugin, `build` là task tổng hợp cấp cao, thường bao gồm luồng verification (`check`) và tạo artifact (`assemble`). Nếu một tác vụ chỉ có ý nghĩa khi toàn bộ quy trình build hoàn tất, có thể gắn vào `build`, nhưng cần cân nhắc mục đích của task.
+In the Java plugin, `build` is a high-level aggregate task, typically encompassing both verification (`check`) and artifact creation (`assemble`). If a task only makes sense once the whole build pipeline finishes, it can be wired to `build`, though the task's purpose should be weighed carefully.
 
-Ví dụ:
+For example:
 
 ```groovy
 def validateDistribution = tasks.register('validateDistribution') {
@@ -185,7 +185,7 @@ tasks.named('build') {
 }
 ```
 
-Nếu `validateDistribution` cần artifact do `assemble` tạo, nên khai báo rõ dependency hoặc input/output tương ứng:
+If `validateDistribution` needs an artifact created by `assemble`, declare the dependency or corresponding inputs/outputs explicitly:
 
 ```groovy
 tasks.named('validateDistribution') {
@@ -193,13 +193,13 @@ tasks.named('validateDistribution') {
 }
 ```
 
-Trong thực tế, task có thể được nối qua provider của artifact thay vì chỉ `dependsOn`. Cách nối dữ liệu giúp Gradle biết chính xác file nào được tạo và file nào được tiêu thụ.
+In practice, tasks can be wired via artifact providers rather than `dependsOn` alone. Data-driven wiring lets Gradle know exactly which files are produced and consumed.
 
-Không nên gắn mọi task tùy chỉnh vào `build` chỉ vì muốn chúng tự chạy. `build` là entry point phổ biến trong CI và có thể được gọi thường xuyên bởi lập trình viên. Một tác vụ tải dữ liệu, publish artifact, deploy hoặc gửi thông báo ra ngoài thường nên là task riêng để được gọi chủ động.
+Do not attach every custom task to `build` just so it runs automatically. `build` is a common CI entry point and may be invoked frequently by developers. Tasks that download external data, publish artifacts, deploy, or send external notifications should usually remain standalone tasks invoked deliberately.
 
-## 7. Gắn tác vụ sinh mã trước khi biên dịch
+## 7. Attaching Code-Generation Tasks Before Compilation
 
-Nếu task tạo Java source mà `compileJava` cần đọc, task generate phải chạy trước compile. Có thể khai báo dependency trực tiếp:
+If a task generates Java sources that `compileJava` needs to read, the generation task must run before compilation. A direct dependency can be declared:
 
 ```groovy
 plugins {
@@ -244,7 +244,7 @@ tasks.named('compileJava') {
 }
 ```
 
-Luồng thực hiện:
+Execution flow:
 
 ```text
 generateCustomSources
@@ -259,22 +259,22 @@ generateCustomSources
           jar
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- Output được đặt bên dưới `build/`, nơi có thể tái tạo.
-- `outputs.dir(...)` khai báo output của generator.
-- Generated source directory được thêm vào Java source set.
-- `compileJava` phụ thuộc vào generator, nên compiler không chạy trước khi source được tạo.
+- Outputs are placed beneath `build/`, where they can be regenerated.
+- `outputs.dir(...)` declares the generator's output.
+- The generated source directory is added to the Java source set.
+- `compileJava` depends on the generator, so the compiler never runs before sources are generated.
 
-Trong task thực tế, cần khai báo đầy đủ input của generator như schema, template hoặc cấu hình. Nếu task dùng custom task type, nên khai báo các property bằng `@Input`, `@InputFile`, `@InputDirectory`, `@OutputDirectory` và các kiểu phù hợp.
+In a real task, declare all generator inputs such as schemas, templates, or configuration. If using a custom task type, declare properties with `@Input`, `@InputFile`, `@InputDirectory`, `@OutputDirectory`, and appropriate types.
 
-Với nhiều source set, ví dụ `main` và `test`, cần nối generator vào đúng compile task tương ứng. Không nên chỉ nối `generateTestSources` vào `compileJava` nếu output của nó dành cho `compileTestJava`.
+With multiple source sets, such as `main` and `test`, connect each generator to its matching compile task. Do not connect `generateTestSources` to `compileJava` if its output is meant for `compileTestJava`.
 
-## 8. Gắn tác vụ xử lý resource vào đúng chỗ
+## 8. Attaching Resource-Processing Tasks in the Right Place
 
-Nếu task tạo resource mà ứng dụng cần đóng gói, cần bảo đảm resource được tạo trước khi `processResources` đọc chúng.
+If a task generates resources that the application must package, ensure those resources are generated before `processResources` reads them.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ```groovy
 def generatedResourcesDir = layout.buildDirectory.dir(
@@ -305,7 +305,7 @@ tasks.named('processResources') {
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 generateBuildProperties
@@ -320,11 +320,11 @@ generateBuildProperties
           jar
 ```
 
-Nếu output của task được truyền trực tiếp cho input của một task khác bằng provider, Gradle có thể suy ra dependency từ quan hệ dữ liệu. Dù dùng cách nào, phải bảo đảm generated resource được đăng ký vào source set hoặc input của task xử lý.
+If a task's output is passed directly as an input to another task via a provider, Gradle can infer the dependency from the data relationship. Either way, ensure generated resources are registered in the source set or as an input to the processing task.
 
-## 9. Gắn tác vụ báo cáo sau kiểm thử
+## 9. Attaching Reporting Tasks After Testing
 
-Một số công việc cần chạy sau một task cụ thể, chẳng hạn tạo báo cáo bổ sung sau test hoặc thu thập thông tin kết quả. Khi đó có thể dùng `finalizedBy`.
+Some work must run after a specific task, such as generating an extra report after tests or collecting result data. In that case, `finalizedBy` can be used:
 
 ```groovy
 def writeAdditionalTestReport = tasks.register('writeAdditionalTestReport') {
@@ -341,15 +341,15 @@ tasks.named('test') {
 }
 ```
 
-Khi task `test` được chọn, finalizer được đưa vào graph và lên lịch sau `test`. Đây là cách phù hợp cho báo cáo hoặc dọn dẹp liên quan trực tiếp tới task kiểm thử.
+When `test` is selected, the finalizer is pulled into the graph and scheduled after `test`. This works well for reporting or cleanup directly tied to the test task.
 
-Nếu báo cáo là một điều kiện bắt buộc để `check` thành công, hãy cân nhắc mô hình task verification riêng và gắn vào `check`. `finalizedBy` có mục đích finalization; nó không thay thế một prerequisite cần hoàn thành trước task chính.
+If the report is a mandatory requirement for `check` to succeed, consider modeling a separate verification task and attaching it to `check`. `finalizedBy` is intended for finalization; it does not replace a prerequisite that must finish before a main task.
 
-## 10. Dùng plugin callback khi task phụ thuộc vào plugin khác
+## 10. Using Plugin Callbacks When a Task Depends on Another Plugin
 
-Một plugin tùy chỉnh có thể được áp dụng trong project trước hoặc sau plugin Java. Nếu plugin cần cấu hình task `check`, `compileJava` hoặc `jar`, không nên giả định task đó đã tồn tại tại thời điểm build script được đọc.
+A custom plugin might be applied to a project before or after the Java plugin. If a plugin needs to configure `check`, `compileJava`, or `jar`, do not assume those tasks already exist at the moment the build script is read.
 
-Có thể chờ plugin tương ứng được áp dụng bằng `pluginManager.withPlugin(...)`:
+You can wait for the target plugin to be applied using `pluginManager.withPlugin(...)`:
 
 ```groovy
 pluginManager.withPlugin('java') {
@@ -366,9 +366,9 @@ pluginManager.withPlugin('java') {
 }
 ```
 
-Callback chạy khi plugin `java` được áp dụng. Bên trong callback, có thể đăng ký task và cấu hình task lifecycle do Java plugin cung cấp.
+The callback executes when the `java` plugin is applied. Inside the callback, you can register tasks and configure lifecycle tasks provided by the Java plugin.
 
-Nếu đang viết build script với:
+When writing a build script with:
 
 ```groovy
 plugins {
@@ -376,11 +376,11 @@ plugins {
 }
 ```
 
-thì plugin Java được áp dụng trong build script đó. Nhưng với convention plugin hoặc plugin dùng lại trong nhiều project, callback `withPlugin` giúp thể hiện rõ sự phụ thuộc vào plugin và tránh giả định thứ tự áp dụng.
+the Java plugin is applied within that build script. However, in convention plugins or plugins reused across many projects, the `withPlugin` callback makes the plugin dependency explicit and avoids assumptions about application order.
 
-### 10.1. Cấu hình task theo kiểu bằng `withType` và `configureEach`
+### 10.1. Configuring Tasks by Type with `withType` and `configureEach`
 
-Khi cần cấu hình nhiều task cùng loại, có thể dùng `withType(...).configureEach(...)`:
+When configuring multiple tasks of the same type, use `withType(...).configureEach(...)`:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -388,13 +388,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Đoạn này cấu hình các task biên dịch Java, kể cả task được plugin đăng ký sau đó. `configureEach` hỗ trợ cấu hình lazy, tránh buộc Gradle tạo ngay mọi task chỉ để áp dụng cấu hình.
+This configures Java compilation tasks, including tasks registered later by plugins. `configureEach` supports lazy configuration, avoiding forcing Gradle to eagerly create every task just to apply configuration.
 
-Không nên dùng `withType` để gắn một generator dành riêng cho `main` vào mọi task compile nếu điều đó làm task test hoặc source set khác chạy generator không cần thiết. Hãy xác định phạm vi source set và task cụ thể.
+Do not use `withType` to attach a generator meant strictly for `main` onto every compile task if doing so causes test or other source sets to run the generator unnecessarily. Scope to the exact source set and task.
 
-## 11. Không dùng `afterEvaluate` để thay thế task dependency
+## 11. Do Not Use `afterEvaluate` to Substitute for Task Dependencies
 
-Một cách cũ thường gặp là chờ đến cuối configuration phase rồi tìm task và thêm dependency:
+An older common pattern was waiting until the end of the configuration phase, looking up tasks, and adding dependencies:
 
 ```groovy
 afterEvaluate {
@@ -402,9 +402,9 @@ afterEvaluate {
 }
 ```
 
-Cách này thường không cần thiết. Nó phụ thuộc vào thời điểm đánh giá project, có thể làm build khó dự đoán và gây vấn đề với cấu hình lazy hoặc configuration cache.
+This approach is usually unnecessary. It depends on project evaluation timing, can make builds unpredictable, and causes issues with lazy configuration or the configuration cache.
 
-Ưu tiên cấu hình trực tiếp bằng provider:
+Prefer direct configuration using providers:
 
 ```groovy
 def generateSources = tasks.register('generateSources') {
@@ -418,28 +418,28 @@ tasks.named('compileJava') {
 }
 ```
 
-Nếu task thuộc plugin được áp dụng có điều kiện, dùng `pluginManager.withPlugin(...)`. Nếu task có thể được đăng ký muộn bởi plugin khác, dùng API provider và callback phù hợp thay vì buộc toàn bộ project phải được evaluate trước.
+If a task belongs to a conditionally applied plugin, use `pluginManager.withPlugin(...)`. If a task may be registered later by another plugin, use provider APIs and appropriate callbacks rather than forcing the entire project to evaluate first.
 
-## 12. Tránh gắn công việc vào sai thời điểm thực thi
+## 12. Avoid Attaching Work at the Wrong Execution Time
 
-Một số API có thể tạo cảm giác thuận tiện nhưng không phù hợp để khai báo dependency:
+Some APIs may feel convenient yet are unsuitable for declaring dependencies:
 
 ```groovy
 gradle.taskGraph.whenReady {
-    // Không nên thêm task dependency ở đây.
+    // Do not add task dependencies here.
 }
 ```
 
-`taskGraph.whenReady` được gọi khi task graph đã được xác định. Đây không phải nơi thích hợp để bổ sung task mới hoặc thay đổi dependency, vì graph cần được hoàn tất trước execution phase.
+`taskGraph.whenReady` is invoked after the task graph has already been determined. This is not the right place to add new tasks or modify dependencies, because the graph must be finalized before the execution phase.
 
-Tương tự, không nên thực hiện công việc tạo file ngay trong thân build script:
+Similarly, do not perform file-generation work directly in the body of the build script:
 
 ```groovy
-// Không nên tạo output trực tiếp trong configuration phase.
+// Do not create outputs directly during the configuration phase.
 file('build/generated/value.txt').text = 'generated'
 ```
 
-Thay vào đó, đặt hành động tạo file trong task action và khai báo output:
+Instead, place file-creation logic inside a task action and declare outputs:
 
 ```groovy
 tasks.register('generateValue') {
@@ -454,13 +454,13 @@ tasks.register('generateValue') {
 }
 ```
 
-Nhờ đó, file chỉ được tạo khi task được thực thi. Gradle cũng có thể quản lý output theo input/output đã khai báo.
+That way, the file is created only when the task executes. Gradle can also manage outputs according to declared inputs/outputs.
 
-## 13. Chọn lifecycle task hay nối trực tiếp với task cụ thể?
+## 13. Choosing a Lifecycle Task or Wiring Directly to a Specific Task?
 
-Hai cách tích hợp phục vụ hai mục đích khác nhau.
+The two integration approaches serve two distinct purposes.
 
-**Nối với task cụ thể** khi tác vụ cần một đầu vào được tạo ở bước đó. Ví dụ:
+**Wire to a specific task** when the task needs an input produced at that step. For example:
 
 ```groovy
 tasks.named('compileJava') {
@@ -468,9 +468,9 @@ tasks.named('compileJava') {
 }
 ```
 
-Đây là cách thể hiện rằng compiler cần source được sinh.
+This expresses that the compiler needs generated sources.
 
-**Nối với lifecycle task** khi tác vụ là một phần của mục tiêu tổng hợp. Ví dụ:
+**Wire to a lifecycle task** when the task is part of an aggregate target. For example:
 
 ```groovy
 tasks.named('check') {
@@ -478,31 +478,31 @@ tasks.named('check') {
 }
 ```
 
-Đây là cách thể hiện rằng kiểm tra metadata thuộc luồng verification.
+This expresses that metadata checking belongs to the verification flow.
 
-Không nên nối mọi task vào `build` để giải quyết các dependency cụ thể. Nếu compiler cần generated source, nối trực tiếp với compile task hoặc input/output của compiler. Nếu một kiểm tra cần chạy khi gọi `check`, nối vào `check`. Cấu trúc này giúp task graph phản ánh đúng quan hệ công việc.
+Do not wire every task to `build` to resolve concrete dependencies. If the compiler needs generated sources, wire directly to the compile task or the compiler's inputs/outputs. If a check needs to run when `check` is invoked, wire it to `check`. This structure ensures the task graph accurately reflects actual work relationships.
 
-## 14. Maven: gắn goal vào lifecycle phase
+## 14. Maven: Binding Goals to Lifecycle Phases
 
-Maven dùng mô hình lifecycle và phase rõ ràng hơn. Plugin cung cấp các goal; goal có thể được gắn vào một phase trong `pom.xml`.
+Maven uses a more explicit lifecycle-and-phase model. Plugins provide goals; goals can be bound to a phase in `pom.xml`.
 
-Một số phase phổ biến của default lifecycle:
+Common phases of the default lifecycle:
 
-| Phase | Mục đích khái quát |
+| Phase | General purpose |
 |---|---|
-| `validate` | Kiểm tra dự án và thông tin cần thiết |
-| `generate-sources` | Sinh mã nguồn chính |
-| `process-sources` | Xử lý mã nguồn trước compile |
-| `generate-resources` | Sinh resource |
-| `process-resources` | Xử lý và sao chép resource |
-| `compile` | Biên dịch mã nguồn chính |
-| `test` | Chạy kiểm thử |
-| `package` | Đóng gói artifact |
-| `verify` | Kiểm tra artifact và các điều kiện xác minh |
-| `install` | Cài artifact vào local repository |
-| `deploy` | Đưa artifact lên repository đích |
+| `validate` | Validate the project and required information |
+| `generate-sources` | Generate main source code |
+| `process-sources` | Process source code before compile |
+| `generate-resources` | Generate resources |
+| `process-resources` | Process and copy resources |
+| `compile` | Compile main source code |
+| `test` | Run tests |
+| `package` | Package artifact |
+| `verify` | Verify artifact and verification rules |
+| `install` | Install artifact into the local repository |
+| `deploy` | Deploy artifact to the target repository |
 
-Ví dụ cấu hình một plugin goal chạy ở phase `generate-sources`:
+Example configuring a plugin goal to run in the `generate-sources` phase:
 
 ```xml
 <build>
@@ -525,40 +525,40 @@ Ví dụ cấu hình một plugin goal chạy ở phase `generate-sources`:
 </build>
 ```
 
-Tên group, artifact, version và goal trên chỉ minh họa cấu trúc cấu hình; phải thay bằng plugin thực tế có goal tương ứng. Khi chạy:
+The group, artifact, version, and goal names above merely illustrate configuration structure; replace them with an actual plugin providing the corresponding goal. When running:
 
 ```bash
 mvn compile
 ```
 
-Maven đi qua các phase trước `compile`, vì vậy goal được gắn ở `generate-sources` sẽ chạy trước compile.
+Maven traverses phases preceding `compile`, so the goal bound to `generate-sources` runs before compilation.
 
-Trong Gradle, không nên tìm một tên phase tương ứng rồi gắn task vào đó. Hãy mô hình hóa cùng yêu cầu bằng task graph, ví dụ `compileJava.dependsOn(generateSources)` và đăng ký output vào source set.
+In Gradle, do not search for an equivalent phase name and attach tasks to it. Model the same requirement with a task graph—for instance `compileJava.dependsOn(generateSources)`—and register outputs in the source set.
 
-## 15. So sánh cách tích hợp task trong Gradle và Maven
+## 15. Comparing Task Integration in Gradle and Maven
 
-| Nhu cầu | Gradle | Maven |
+| Need | Gradle | Maven |
 |---|---|---|
-| Sinh mã trước compile | Dependency của `compileJava` hoặc task compile tương ứng | Gắn goal vào `generate-sources` |
-| Sinh resource trước khi đóng gói | Nối generator với `processResources` và source set | Gắn goal vào `generate-resources` hoặc `process-resources` theo mục đích |
-| Kiểm tra chất lượng | Gắn task vào `check` | Gắn goal vào phase phù hợp như `verify` |
-| Tạo artifact bổ sung | Gắn task vào `assemble` hoặc mô hình artifact phù hợp | Gắn goal vào `package` hoặc phase phù hợp |
-| Tạo báo cáo sau task | Có thể dùng `finalizedBy` hoặc task verification riêng | Plugin thường gắn goal vào phase sau task cần báo cáo |
-| Chọn thứ tự giữa các công việc | Dependency và ordering trong task graph | Thứ tự phase và thứ tự plugin execution |
+| Generate code before compile | Dependency of `compileJava` or matching compile task | Bind goal to `generate-sources` |
+| Generate resources before packaging | Wire generator to `processResources` and source set | Bind goal to `generate-resources` or `process-resources` depending on purpose |
+| Quality checks | Wire task to `check` | Bind goal to appropriate phase such as `verify` |
+| Produce extra artifacts | Wire task to `assemble` or appropriate artifact model | Bind goal to `package` or appropriate phase |
+| Generate report after task | Can use `finalizedBy` or separate verification task | Plugins typically bind goal to a phase after the task needing reporting |
+| Ordering between tasks | Dependencies and ordering in task graph | Phase order and plugin execution order |
 
-Hai build tool có cùng mục tiêu điều phối công việc, nhưng mô hình cấu hình khác nhau. Không nên chuyển nguyên cách nghĩ về Maven phase sang Gradle mà không xác định lại dependency và output.
+Both build tools share the goal of orchestrating work, yet their configuration models differ. Do not carry over Maven phase thinking unchanged into Gradle without redefining dependencies and outputs.
 
-## 16. Quan sát tác vụ được gắn vào đâu
+## 16. Observing Where a Task Is Attached
 
-### 16.1. Liệt kê task
+### 16.1. Listing Tasks
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Lệnh này giúp xác định task có được đăng ký hay không và xem nhóm task. `group` chỉ ảnh hưởng cách hiển thị; để biết task có chạy cùng `build`, `check` hay `assemble`, cần xem dependency hoặc task graph.
+This command helps confirm whether a task is registered and view its task group. `group` affects only display; to know whether the task runs alongside `build`, `check`, or `assemble`, inspect dependencies or the task graph.
 
-### 16.2. Xem task graph bằng `--dry-run`
+### 16.2. Inspecting the Task Graph with `--dry-run`
 
 ```bash
 ./gradlew check --dry-run
@@ -566,19 +566,19 @@ Lệnh này giúp xác định task có được đăng ký hay không và xem n
 ./gradlew build --dry-run
 ```
 
-Có thể so sánh ba graph để xem task tùy chỉnh xuất hiện ở luồng nào. `--dry-run` hiển thị task dự kiến mà không chạy task action.
+You can compare the three graphs to see which flow includes the custom task. `--dry-run` prints scheduled tasks without executing task actions.
 
-### 16.3. Xem log thực thi
+### 16.3. Inspecting Execution Logs
 
 ```bash
 ./gradlew build --info
 ```
 
-Log giúp nhận biết task được thực thi, bỏ qua hoặc đánh dấu `UP-TO-DATE`. Nếu task xuất hiện trong graph nhưng không thực hiện action vì output còn hợp lệ, đó có thể là hành vi bình thường của incremental build.
+Logs reveal whether a task executed, was skipped, or was marked `UP-TO-DATE`. If a task appears in the graph yet does not run its action because outputs remain valid, that may be normal incremental build behavior.
 
-### 16.4. Tìm nơi khai báo dependency
+### 16.4. Locating Where Dependencies Are Declared
 
-Khi task không chạy như mong đợi, tìm các cấu hình:
+When a task does not run as expected, search for configurations such as:
 
 ```groovy
 dependsOn(...)
@@ -587,37 +587,37 @@ shouldRunAfter(...)
 finalizedBy(...)
 ```
 
-Đồng thời kiểm tra các kết nối input/output provider, plugin callback và task registration. Một plugin có thể tự nối task mà không có dòng `dependsOn` trong build script của project.
+Also check input/output provider connections, plugin callbacks, and task registrations. A plugin can wire tasks itself without an explicit `dependsOn` line in the project's build script.
 
-## 17. Những lỗi thường gặp khi tích hợp task
+## 17. Common Mistakes When Integrating Tasks
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| Task tùy chỉnh không chạy khi gọi `build` | Task chỉ được đăng ký nhưng chưa nối vào graph | Nối vào `check`, `assemble`, `build` hoặc task cụ thể phù hợp |
-| Generator chạy sau compiler | Thiếu dependency hoặc output/input connection | Nối generator vào compile task hoặc truyền output provider |
-| Task chạy trong mọi build dù không cần | Đã gắn vào lifecycle task quá rộng hoặc thực hiện việc ngay trong configuration phase | Chọn điểm tích hợp hẹp hơn và chuyển logic vào task action |
-| Task không tìm thấy `check` hoặc `compileJava` | Plugin Java chưa được áp dụng hoặc task path sai | Dùng `pluginManager.withPlugin('java')` và `tasks.named(...)` |
-| Task tạo output nhưng Gradle không nhận ra thay đổi | Thiếu khai báo input/output | Dùng property và annotation phù hợp |
-| Dùng `afterEvaluate` để thêm dependency gây khó đoán | Cấu hình quá muộn và phụ thuộc thứ tự evaluate | Dùng provider, `tasks.named`, `configureEach` hoặc plugin callback |
-| `taskGraph.whenReady` không phù hợp để nối task | Graph đã được xác định | Khai báo dependency trong configuration phase |
-| Publish/deploy chạy khi chỉ muốn build | Task side effect bị nối vào `build` | Để task phát hành riêng, yêu cầu gọi rõ ràng |
-| Task chạy hai lần hoặc tạo output trùng | Nhiều task cùng chịu trách nhiệm một output hoặc dependency không được mô hình hóa đúng | Tách output và xác định một chủ sở hữu cho mỗi công việc |
+| Custom task does not run when calling `build` | Task was registered yet never wired into the graph | Wire into `check`, `assemble`, `build`, or an appropriate specific task |
+| Generator runs after compiler | Missing dependency or output/input connection | Wire generator to compile task or pass output provider |
+| Task runs on every build unnecessarily | Wired into too broad a lifecycle task or work performed directly during configuration phase | Choose a narrower integration point and move logic into a task action |
+| Task cannot find `check` or `compileJava` | Java plugin not yet applied or wrong task path | Use `pluginManager.withPlugin('java')` and `tasks.named(...)` |
+| Task creates outputs yet Gradle misses changes | Missing input/output declarations | Use appropriate properties and annotations |
+| Using `afterEvaluate` to add dependencies causes unpredictability | Too-late configuration depending on evaluation order | Use providers, `tasks.named`, `configureEach`, or plugin callbacks |
+| `taskGraph.whenReady` unsuitable for wiring tasks | Graph is already finalized | Declare dependencies during the configuration phase |
+| Publish/deploy runs when only building | Side-effect task wired into `build` | Keep release tasks separate and require explicit invocation |
+| Task runs twice or creates duplicate outputs | Multiple tasks responsible for one output or mis-modeled dependencies | Separate outputs and establish a single owner per piece of work |
 
-## 18. Quy trình chọn đúng giai đoạn tích hợp
+## 18. Workflow for Choosing the Right Integration Stage
 
-Khi viết một task tùy chỉnh, có thể lần theo các câu hỏi sau:
+When writing a custom task, walk through these questions:
 
-1. **Task tạo ra gì hoặc tiêu thụ gì?** Xác định file, directory, artifact, dữ liệu hoặc điều kiện mà task sử dụng.
-2. **Task cần chạy trước công việc nào?** Nếu compiler cần source, nối với compile task; nếu resource processor cần file, nối với `processResources`.
-3. **Task thuộc luồng tổng hợp nào?** Kiểm tra, tạo artifact hay build tổng thể tương ứng với `check`, `assemble` hoặc `build`.
-4. **Task cần chạy sau một task cụ thể?** Nếu là báo cáo hoặc cleanup, cân nhắc `finalizedBy`; nếu chỉ cần thứ tự khi cả hai đã được chọn, dùng ordering constraint.
-5. **Plugin cung cấp task lifecycle đã được áp dụng chưa?** Dùng `pluginManager.withPlugin` nếu plugin có thể được áp dụng có điều kiện hoặc thứ tự không cố định.
-6. **Input/output đã khai báo chưa?** Đây là cơ sở cho thứ tự suy ra, up-to-date check và cache.
-7. **Task có side effect bên ngoài không?** Publish, deploy hoặc gửi thông báo nên được gọi có chủ đích, không nên tự động chạy trong mọi `build`.
-8. **Task graph có đúng không?** Dùng `--dry-run` và log để xác nhận task xuất hiện tại điểm mong muốn.
+1. **What does the task produce or consume?** Identify files, directories, artifacts, data, or conditions used by the task.
+2. **Which work must the task precede?** If the compiler needs sources, wire to the compile task; if the resource processor needs files, wire to `processResources`.
+3. **Which aggregate flow does the task belong to?** Verification, artifact creation, or overall build correspond to `check`, `assemble`, or `build`.
+4. **Must the task run after a specific task?** For reporting or cleanup, consider `finalizedBy`; if only needing order when both are selected, use an ordering constraint.
+5. **Has the plugin providing the lifecycle task been applied?** Use `pluginManager.withPlugin` if the plugin can be applied conditionally or in arbitrary order.
+6. **Are inputs/outputs declared?** This forms the basis for inferred ordering, up-to-date checks, and caching.
+7. **Does the task have external side effects?** Publishing, deploying, or sending notifications should be invoked intentionally, not run automatically on every `build`.
+8. **Is the task graph right?** Use `--dry-run` and logs to verify the task appears at the intended point.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Trong Gradle, gắn task tùy chỉnh đúng giai đoạn nghĩa là đặt nó vào đúng phần của task graph. Hãy nối tác vụ sinh mã với compile task cần mã đó, tác vụ xử lý resource với `processResources`, tác vụ kiểm tra với `check`, và tác vụ tạo artifact với `assemble` khi phù hợp. Dùng `finalizedBy` cho công việc cần chạy sau một task cụ thể và giữ các thao tác phát hành/triển khai thành task được gọi chủ động.
+In Gradle, attaching a custom task to the right stage means placing it in the right part of the task graph. Wire code-generation tasks to the compile task needing that code, resource-processing tasks to `processResources`, verification tasks to `check`, and artifact-creation tasks to `assemble` as appropriate. Use `finalizedBy` for work that must run after a specific task, and keep publishing/deployment operations as deliberately invoked tasks.
 
-Gradle có các giai đoạn Initialization, Configuration và Execution, nhưng không dùng phase binding theo cách Maven làm. Hãy đăng ký task lazy, khai báo input/output và dependency rõ ràng, dùng plugin callback khi cần, rồi kiểm tra task graph. Một điểm tích hợp đúng giúp build thực hiện công việc đúng lúc, tránh chạy thừa và giữ khả năng incremental, cache cũng như chạy song song.
+Gradle has Initialization, Configuration, and Execution phases, yet does not use phase binding the way Maven does. Register tasks lazily, declare inputs/outputs and dependencies explicitly, use plugin callbacks when needed, and verify the task graph. A proper integration point ensures the build performs work at the right time, avoids redundant runs, and preserves incremental builds, caching, and parallel execution.

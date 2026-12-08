@@ -1,38 +1,38 @@
-# Filter, Filters, Global và Missing aggregation
+# Filter, Filters, Global, and Missing Aggregations
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Khi xây trang tìm kiếm hoặc dashboard, ứng dụng thường cần thống kê số document theo điều kiện: bao nhiêu sản phẩm còn hàng, bao nhiêu sản phẩm hết hàng, có bao nhiêu mặt hàng thuộc từng nhóm trạng thái, hoặc bao nhiêu document chưa có thương hiệu. Đôi khi người dùng đang tìm một cụm từ cụ thể nhưng dashboard vẫn cần một con số tổng quan trên toàn bộ index, không bị giới hạn bởi cụm từ đó.
+When building a search page or dashboard, an application often needs document counts by condition: how many products are in stock, how many are out of stock, how many items belong to each status group, or how many documents lack a brand. Sometimes a user searches for a specific phrase while the dashboard still needs an overview metric across the entire index, unrestricted by that phrase.
 
-Elasticsearch cung cấp bốn bucket aggregation hữu ích cho các trường hợp này:
+Elasticsearch provides four bucket aggregations well suited to these scenarios:
 
-- **Filter aggregation:** tạo một bucket chứa các document thỏa một query/filter duy nhất; có thể đặt metric hoặc bucket aggregation con bên trong.
-- **Filters aggregation:** tạo nhiều bucket theo nhiều điều kiện độc lập, có thể đặt tên cho từng bucket và gom document không khớp điều kiện nào vào bucket **other**.
-- **Global aggregation:** tạo bucket ở phạm vi toàn bộ document trong search context của index, bỏ qua query ở cấp search request.
-- **Missing aggregation:** tạo bucket chứa document không có giá trị được index cho một field cụ thể.
+- **Filter aggregation:** creates a single bucket containing documents matching a single query/filter; metric or child bucket aggregations can be nested inside.
+- **Filters aggregation:** creates multiple buckets based on multiple independent conditions, allowing named buckets and collecting documents matching no condition into an **other** bucket.
+- **Global aggregation:** creates a bucket scoped to all documents in the index search context, ignoring the search request's top-level query.
+- **Missing aggregation:** creates a bucket containing documents without an indexed value for a specific field.
 
-Các aggregation này đều thuộc nhóm **bucket aggregation**. Chúng phân nhóm document và trả về `doc_count`; nếu cần tính trung bình, tổng, min/max hoặc phân phối giá trị, có thể đặt metric aggregation làm aggregation con.
+All of these belong to the **bucket aggregation** family. They group documents and return `doc_count`; if you need averages, sums, min/max, or value distributions, place metric aggregations as child aggregations.
 
-Bài thuộc chương **Aggregation cơ bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Basic Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module guides indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—along with shard management, query optimization, security, backup, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng `filter` để thống kê một tập con của kết quả query.
-2. Dùng `filters` để tạo nhiều bucket có tên theo các điều kiện khác nhau.
-3. Hiểu document có thể xuất hiện trong nhiều bucket khi các filter chồng lấn.
-4. Dùng `other_bucket` để gom document không khớp filter nào.
-5. Dùng `global` để thống kê trên phạm vi bỏ qua top-level query, rồi lọc lại trong aggregation con khi cần.
-6. Dùng `missing` để kiểm tra document không có giá trị được index cho một field.
-7. Phân biệt field bị thiếu, `null`, empty array và empty string theo mapping/analyzer.
-8. Kết hợp bucket aggregation với metric aggregation và kiểm thử response qua REST API.
+1. Use `filter` to aggregate a subset of query results.
+2. Use `filters` to create multiple named buckets under different conditions.
+3. Understand that documents can appear in multiple buckets when filters overlap.
+4. Use `other_bucket` to collect documents matching none of the filters.
+5. Use `global` to aggregate across a scope ignoring the top-level query, then re-filter in child aggregations when needed.
+6. Use `missing` to inspect documents lacking an indexed value for a field.
+7. Distinguish missing fields, `null`, empty arrays, and empty strings under mappings and analyzers.
+8. Combine bucket aggregations with metric aggregations and verify responses via the REST API.
 
-> **Phạm vi:** Ví dụ dùng Elasticsearch Query DSL và Kibana Dev Tools Console. Các tên index và document trong lab là dữ liệu giả lập. `doc_count` đếm document trong bucket, không phải số lần xuất hiện của một term trong nội dung.
+> **Scope:** Examples use Elasticsearch Query DSL and the Kibana Dev Tools Console. Index names and documents in the lab are synthetic data. `doc_count` counts documents in the bucket, not the number of occurrences of a term inside content.
 
-## 2. Nền tảng: bucket aggregation và query scope
+## 2. Foundations: Bucket Aggregations and Query Scope
 
-### 2.1. Aggregation không thay đổi tập hit trả về
+### 2.1. Aggregations Do Not Alter Returned Hits
 
-Một search request có thể trả cả hits và aggregations:
+A search request can return both hits and aggregations:
 
 ~~~http
 GET /products/_search
@@ -53,12 +53,12 @@ GET /products/_search
 }
 ~~~
 
-- `query` chọn document phù hợp cho hits.
-- `size` điều khiển số hit trả về, không điều khiển số document được aggregation xét.
-- `aggs` tính thống kê trên tập document mà query chọn.
-- `doc_count` của bucket cho biết có bao nhiêu document rơi vào bucket đó.
+- `query` selects matching documents for hits.
+- `size` controls how many hits are returned, not how many documents aggregations evaluate.
+- `aggs` computes statistics over the document set selected by the query.
+- Each bucket's `doc_count` reports how many documents fall into that bucket.
 
-Nếu mục tiêu chỉ là dashboard thống kê, có thể đặt `"size": 0` để không trả hits, giảm payload:
+If the goal is solely a statistics dashboard, set `"size": 0` to omit hits and reduce payload size:
 
 ~~~http
 GET /products/_search
@@ -74,13 +74,13 @@ GET /products/_search
 }
 ~~~
 
-`size: 0` không có nghĩa aggregation chỉ xét 0 document. Nó chỉ tắt phần hits trong response; aggregation vẫn chạy trên tập document được xác định bởi query.
+`size: 0` does not mean aggregations evaluate 0 documents. It only suppresses the hits section in the response; aggregations still run over the document set determined by the query.
 
-### 2.2. Top-level query xác định phạm vi mặc định của aggregation
+### 2.2. Top-Level Query Defines the Default Aggregation Scope
 
-Với các aggregation thông thường như `filter`, `filters`, `missing`, `terms` hoặc `avg`, Elasticsearch chạy aggregation trên tập document đã qua top-level query.
+For regular aggregations such as `filter`, `filters`, `missing`, `terms`, or `avg`, Elasticsearch runs aggregations over the documents that passed the top-level query.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /products/_search
@@ -101,13 +101,13 @@ GET /products/_search
 }
 ~~~
 
-`missing_brand.doc_count` chỉ đếm sản phẩm đang hoạt động mà không có giá trị được index trong field `brand`. Sản phẩm không hoạt động đã bị top-level query loại khỏi phạm vi aggregation.
+`missing_brand.doc_count` counts only active products that have no indexed value in the `brand` field. Inactive products were already excluded from the aggregation scope by the top-level query.
 
-Đây là quy tắc quan trọng để đọc dashboard: aggregation thông thường không tự chạy trên toàn index nếu search request có query giới hạn tập document.
+This is a key rule for reading dashboards: regular aggregations do not automatically run over the entire index if the search request has a query narrowing the document set.
 
-### 2.3. Bucket aggregation và metric aggregation
+### 2.3. Bucket Aggregations and Metric Aggregations
 
-Bucket aggregation phân document vào các nhóm. Metric aggregation tính toán trên document thuộc bucket:
+Bucket aggregations place documents into groups. Metric aggregations compute over documents belonging to a bucket:
 
 ~~~http
 GET /products/_search
@@ -132,15 +132,15 @@ GET /products/_search
 }
 ~~~
 
-`active_products.doc_count` là số sản phẩm hoạt động; `active_products.average_price.value` là giá trung bình của những document trong bucket đó có giá trị số hợp lệ ở field `price_vnd`.
+`active_products.doc_count` is the number of active products; `active_products.average_price.value` is the average price across documents in that bucket that have a valid numeric value in `price_vnd`.
 
-Metric con không tạo thêm bucket. Nó tổng hợp các document mà bucket cha đã chọn. Có thể lồng nhiều cấp aggregation khi cần phân tích theo nhóm rồi tính chỉ số trong từng nhóm.
+Child metrics do not create additional buckets. They summarize the documents selected by their parent bucket. Multiple aggregation levels can be nested when you need to split into groups and compute metrics inside each group.
 
-## 3. `filter` aggregation: một bucket theo một điều kiện
+## 3. `filter` Aggregation: One Bucket for One Condition
 
-### 3.1. Cú pháp cơ bản
+### 3.1. Basic Syntax
 
-`filter` aggregation tạo một bucket đơn, chỉ chứa document thỏa query được khai báo:
+The `filter` aggregation creates a single bucket containing only documents matching the declared query:
 
 ~~~http
 GET /products/_search
@@ -158,7 +158,7 @@ GET /products/_search
 }
 ~~~
 
-Response rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -170,11 +170,11 @@ Response rút gọn:
 }
 ~~~
 
-Bucket `in_stock` có `doc_count` bằng 42, nghĩa là có 42 document thuộc phạm vi aggregation ban đầu và thỏa điều kiện `in_stock=true`.
+The `in_stock` bucket has `doc_count` equal to 42, meaning 42 documents in the initial aggregation scope satisfy `in_stock=true`.
 
-### 3.2. Filter aggregation kết hợp với top-level query
+### 3.2. Filter Aggregation Combined with a Top-Level Query
 
-Giả sử top-level query giới hạn sản phẩm theo từ khóa `coffee grinder`, còn aggregation chỉ đếm sản phẩm còn hàng:
+Suppose the top-level query filters products by the keywords `coffee grinder`, while the aggregation counts only in-stock products:
 
 ~~~http
 GET /products/_search
@@ -197,19 +197,19 @@ GET /products/_search
 }
 ~~~
 
-Phạm vi của bucket là giao giữa hai điều kiện:
+The bucket scope is the intersection of both conditions:
 
 \[
 \text{bucket} = \text{top-level query} \cap \text{filter aggregation}
 \]
 
-Nói cách khác, document phải vừa khớp `coffee grinder`, vừa có `in_stock=true`.
+In other words, a document must both match `coffee grinder` and have `in_stock=true`.
 
-Nếu muốn lấy sản phẩm còn hàng trong toàn bộ index bất kể title, không thể chỉ bỏ điều kiện trong filter con mà vẫn giữ query top-level; cần cân nhắc `global` aggregation ở phần sau.
+If you want in-stock products across the entire index regardless of `title`, simply omitting a condition from the child filter while keeping the top-level query will not work; consider the `global` aggregation covered later.
 
-### 3.3. Đặt metric aggregation bên trong filter bucket
+### 3.3. Nesting Metric Aggregations Inside a Filter Bucket
 
-Ví dụ tính số sản phẩm còn hàng và giá trung bình:
+Example computing the count of in-stock products and their average price:
 
 ~~~http
 GET /products/_search
@@ -239,7 +239,7 @@ GET /products/_search
 }
 ~~~
 
-Response có cấu trúc:
+Response structure:
 
 ~~~json
 {
@@ -261,24 +261,24 @@ Response có cấu trúc:
 }
 ~~~
 
-Các con số response chỉ minh họa. Trong dữ liệu thật, `avg` và `stats` chỉ tính các document có giá trị phù hợp với field số; document thiếu `price_vnd` vẫn có thể nằm trong `doc_count` của bucket nhưng không đóng góp vào metric `avg`.
+The response numbers are illustrative. In real data, `avg` and `stats` only compute over documents with valid numeric field values; documents missing `price_vnd` can still count toward the bucket's `doc_count` while not contributing to `avg`.
 
-### 3.4. Khi nào dùng `filter`?
+### 3.4. When to Use `filter`?
 
-Dùng `filter` khi cần một nhóm con duy nhất, chẳng hạn:
+Use `filter` when you need a single subset, such as:
 
-- Đếm sản phẩm còn hàng trong kết quả tìm kiếm.
-- Tính doanh thu trung bình trên đơn hàng đã thanh toán.
-- Đếm tài liệu đang hoạt động trong một danh mục.
-- Tính metric trên nhóm thỏa điều kiện nghiệp vụ bổ sung.
+- Counting in-stock items within search results.
+- Computing average revenue on paid orders.
+- Counting active documents in a category.
+- Computing metrics on a group meeting an extra business condition.
 
-Nếu cần nhiều nhóm điều kiện song song, `filters` aggregation thường gọn hơn việc tạo nhiều `filter` aggregation riêng.
+When multiple parallel condition groups are needed, `filters` aggregation is usually cleaner than creating multiple separate `filter` aggregations.
 
-## 4. `filters` aggregation: nhiều bucket theo nhiều điều kiện
+## 4. `filters` Aggregation: Multiple Buckets for Multiple Conditions
 
-### 4.1. Named filters
+### 4.1. Named Filters
 
-`filters` aggregation nhận một tập query/filter và tạo một bucket cho mỗi điều kiện. Có thể dùng object có tên để response dễ đọc:
+The `filters` aggregation accepts a set of queries/filters and creates one bucket per condition. You can use a named object so the response is easy to read:
 
 ~~~http
 GET /products/_search
@@ -310,7 +310,7 @@ GET /products/_search
 }
 ~~~
 
-Response rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -332,23 +332,23 @@ Response rút gọn:
 }
 ~~~
 
-Tên bucket là key do bạn đặt trong request. Chúng xuất hiện trong response để client có thể ánh xạ vào label như “Còn hàng”, “Hết hàng” hoặc “Cao cấp”.
+Bucket names are the keys you specify in the request. They appear in the response so clients can map them to labels such as "In Stock", "Out of Stock", or "Premium".
 
-### 4.2. Các bucket có thể chồng lấn
+### 4.2. Buckets Can Overlap
 
-Mỗi filter được đánh giá độc lập trên tập document đầu vào. Một document có thể thỏa nhiều filter và xuất hiện trong nhiều bucket.
+Each filter is evaluated independently against the input document set. A document can satisfy multiple filters and appear in multiple buckets.
 
-Ví dụ, một sản phẩm premium đang còn hàng sẽ được đếm trong cả `in_stock` và `premium`. Vì vậy:
+For instance, an in-stock premium product is counted in both `in_stock` and `premium`. Therefore:
 
-- Không giả định tổng `doc_count` các bucket bằng số document đầu vào.
-- Không cộng các bucket để tính tổng unique document nếu filter có thể chồng lấn.
-- Nếu cần nhóm loại trừ lẫn nhau, hãy thiết kế điều kiện rõ ràng, ví dụ `premium` và `standard` phải là hai giá trị khác nhau của cùng field.
+- Do not assume the sum of bucket `doc_count` values equals the input document count.
+- Do not sum buckets to compute unique documents if filters can overlap.
+- If mutually exclusive groups are needed, design explicit conditions—for example, `premium` and `standard` must be two distinct values of the same field.
 
-Đây là khác biệt quan trọng giữa `filters` aggregation và một phép chia nhóm loại trừ lẫn nhau.
+This is an important distinction between the `filters` aggregation and a mutually exclusive partitioning.
 
-### 4.3. `other_bucket` gom document không khớp filter nào
+### 4.3. `other_bucket` Collects Documents Matching No Filter
 
-Có thể bật `other_bucket` để tạo bucket bổ sung cho document không thỏa bất kỳ filter đã khai báo:
+You can enable `other_bucket` to create an additional bucket for documents matching none of the declared filters:
 
 ~~~http
 GET /products/_search
@@ -377,13 +377,13 @@ GET /products/_search
 }
 ~~~
 
-`unclassified` sẽ chứa document không match `in_stock=true` cũng không match `in_stock=false`, ví dụ document thiếu field `in_stock` hoặc có giá trị khác. Nó không phải bucket “không có category” trừ khi các filter được thiết kế xoay quanh category.
+`unclassified` will contain documents matching neither `in_stock=true` nor `in_stock=false`—for example, documents missing `in_stock` or holding another value. It is not a "no category" bucket unless the filters are designed around category.
 
-`other_bucket` mặc định tắt. `other_bucket_key` cho phép đặt tên bucket bổ sung; nếu không đặt, Elasticsearch dùng tên mặc định là `other`.
+`other_bucket` is disabled by default. `other_bucket_key` lets you name the extra bucket; if omitted, Elasticsearch uses the default name `other`.
 
-### 4.4. Dạng mảng filter không đặt tên
+### 4.4. Unnamed Filter Array Form
 
-`filters` aggregation cũng có thể nhận mảng filter:
+The `filters` aggregation can also accept an array of filters:
 
 ~~~http
 GET /products/_search
@@ -422,11 +422,11 @@ GET /products/_search
 }
 ~~~
 
-Với dạng mảng, response dùng tên bucket dạng vị trí như `0`, `1`, `2` thay vì nhãn nghiệp vụ. Nếu API cần trả nhãn dễ hiểu, named filters thường thuận tiện hơn.
+With the array form, the response uses positional bucket keys like `0`, `1`, `2` instead of business labels. If an API needs human-readable keys, named filters are generally more convenient.
 
-### 4.5. `filters` có thể chứa sub-aggregations
+### 4.5. `filters` Can Contain Sub-Aggregations
 
-Mỗi bucket có thể tính metric riêng. Ví dụ:
+Each bucket can compute its own metrics. Example:
 
 ~~~http
 GET /products/_search
@@ -460,20 +460,20 @@ GET /products/_search
 }
 ~~~
 
-Trong response, mỗi bucket có `doc_count` và `average_price`. Ví dụ này hữu ích khi dashboard cần so sánh giá trung bình giữa nhóm còn hàng và hết hàng.
+In the response, each bucket has `doc_count` and `average_price`. This is helpful when a dashboard needs to compare average prices between in-stock and out-of-stock groups.
 
 
-## 5. `global` aggregation: bỏ qua top-level query
+## 5. `global` Aggregation: Bypassing the Top-Level Query
 
-### 5.1. Phạm vi của global bucket
+### 5.1. Scope of the Global Bucket
 
-`global` aggregation tạo một bucket chứa tất cả document trong phạm vi index được search request nhắm tới, không áp dụng top-level query của request đó. Vì vậy, hits và global aggregation có thể đếm hai tập document khác nhau:
+The `global` aggregation creates a bucket containing all documents within the search request's target index scope, without applying the request's top-level query. Thus, hits and a `global` aggregation can count two different document sets:
 
-- `hits` vẫn tuân theo query.
-- Bucket `global` bỏ qua query đó và bắt đầu từ phạm vi document của index/search context.
-- Các aggregation con bên trong global bucket có thể lọc lại tập document theo điều kiện cần thống kê.
+- `hits` still obeys the query.
+- The `global` bucket ignores that query and starts from the full index/search context document scope.
+- Child aggregations inside the `global` bucket can re-filter the document set according to what needs to be aggregated.
 
-Ví dụ, người dùng đang tìm “coffee grinder”, nhưng dashboard muốn so sánh số sản phẩm đang hoạt động trên toàn bộ index:
+For example, a user searches for "coffee grinder", while the dashboard wants to compare active product counts across the entire index:
 
 ~~~http
 GET /products/_search
@@ -501,17 +501,17 @@ GET /products/_search
 }
 ~~~
 
-Trong response:
+In the response:
 
-- `hits.total` đếm document khớp “coffee grinder”.
-- `aggregations.all_products.doc_count` đếm toàn bộ document trong phạm vi global.
-- `aggregations.all_products.active_products.doc_count` đếm toàn bộ sản phẩm hoạt động, kể cả sản phẩm không khớp từ khóa “coffee grinder”.
+- `hits.total` counts documents matching "coffee grinder".
+- `aggregations.all_products.doc_count` counts all documents in the global scope.
+- `aggregations.all_products.active_products.doc_count` counts all active products, including products that do not match "coffee grinder".
 
-Đây là cách dùng hữu ích khi cùng một trang vừa hiển thị kết quả search, vừa có widget thống kê tổng quan rộng hơn.
+This is useful when a single page displays search results alongside a broader catalog overview widget.
 
-### 5.2. Global không tự giữ lại filter của query
+### 5.2. Global Does Not Automatically Preserve Query Filters
 
-Giả sử top-level query có cả từ khóa và điều kiện tenant:
+Suppose the top-level query includes both keywords and a tenant condition:
 
 ~~~json
 {
@@ -533,7 +533,7 @@ Giả sử top-level query có cả từ khóa và điều kiện tenant:
 }
 ~~~
 
-Một global aggregation bỏ qua toàn bộ top-level query, bao gồm các filter trong bool query. Nếu cần thống kê trong tenant hiện tại hoặc chỉ tính sản phẩm đang hoạt động, phải đặt lại các điều kiện này trong aggregation con:
+A `global` aggregation ignores the entire top-level query, including filters inside a `bool` query. If you need statistics for the current tenant or only active products, you must reapply those conditions in child aggregations:
 
 ~~~http
 GET /products/_search
@@ -570,13 +570,13 @@ GET /products/_search
 }
 ~~~
 
-Nếu dùng multi-tenant, không được dựa vào top-level tenant filter để bảo vệ global aggregation: global bỏ qua filter đó. Backend phải tái áp dụng tenant/ACL scope trong aggregation con, hoặc không cung cấp global aggregation cho request đó. Đây là yêu cầu bảo mật quan trọng.
+In multi-tenant setups, never rely on a top-level tenant filter to protect a `global` aggregation: `global` ignores that filter. The backend must reapply tenant/ACL scope inside child aggregations, or avoid exposing `global` aggregations on that request. This is a critical security requirement.
 
-### 5.3. Global chỉ dùng ở cấp aggregation gốc
+### 5.3. Global Can Only Be Used at the Root Aggregation Level
 
-`global` aggregation là bucket cấp cao nhất và chỉ có thể được khai báo ở cấp root của `aggs`. Không đặt `global` bên trong một bucket như `filter`, `filters` hoặc `terms`.
+`global` is a top-level bucket and can only be declared at the root of `aggs`. Do not place `global` inside a bucket such as `filter`, `filters`, or `terms`.
 
-Cấu trúc hợp lệ:
+Valid structure:
 
 ~~~json
 {
@@ -597,22 +597,22 @@ Cấu trúc hợp lệ:
 }
 ~~~
 
-Nếu đã có một bucket cha và muốn tính trên tập document khác, hãy xem lại cấu trúc aggregation hoặc tách thành một aggregation root độc lập; `global` không phải cách thoát khỏi bucket cha ở mọi cấp.
+If you are already inside a parent bucket and want to compute over a different document set, revisit your aggregation tree structure or split it into an independent root aggregation; `global` is not a mechanism to escape a parent bucket at arbitrary depths.
 
-### 5.4. Khi nào dùng global?
+### 5.4. When to Use Global?
 
-- Hiển thị số lượng toàn bộ catalog cạnh kết quả search bị giới hạn bởi query.
-- So sánh số hit của query hiện tại với tổng document toàn index.
-- Tính baseline toàn bộ index rồi đặt các bucket filter bên trong để so sánh.
-- Dashboard cần chỉ số toàn cục nhưng vẫn trả hits theo từ khóa.
+- Displaying full catalog counts alongside query-filtered search results.
+- Comparing current query hit counts with total index documents.
+- Computing an index-wide baseline and placing child `filter` buckets inside for comparison.
+- Dashboards needing global metrics while still returning keyword-matched hits.
 
-Không dùng global một cách tùy tiện. Vì nó bỏ qua top-level query, aggregation có thể đọc nhiều document hơn và có thể bỏ qua các filter nghiệp vụ nếu không được áp dụng lại. Đặc biệt, phải xem xét tenant/ACL trước khi trả số liệu.
+Do not use `global` casually. Because it bypasses the top-level query, the aggregation can scan far more documents and bypass business filters if they are not reapplied. Always evaluate tenant/ACL boundaries before returning figures.
 
-## 6. `missing` aggregation: đếm document không có giá trị field
+## 6. `missing` Aggregation: Counting Documents Without Field Values
 
-### 6.1. Cú pháp cơ bản
+### 6.1. Basic Syntax
 
-`missing` aggregation tạo một bucket đơn cho các document không có giá trị được index trong field đã chọn:
+The `missing` aggregation creates a single bucket for documents lacking an indexed value in the chosen field:
 
 ~~~http
 GET /products/_search
@@ -628,7 +628,7 @@ GET /products/_search
 }
 ~~~
 
-Response rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -640,27 +640,27 @@ Response rút gọn:
 }
 ~~~
 
-`doc_count` là số document trong phạm vi aggregation không có giá trị được index cho `brand`. Nếu top-level query đang giới hạn document, missing bucket cũng chỉ xét các document trong tập đó, trừ khi aggregation nằm bên trong global bucket.
+`doc_count` is the number of documents in the aggregation scope with no indexed value for `brand`. If the top-level query narrows the document set, the `missing` bucket also evaluates only those documents unless placed inside a `global` bucket.
 
-### 6.2. Missing field, null và empty array
+### 6.2. Missing Fields, Null, and Empty Arrays
 
-Aggregation dựa trên giá trị được index, không đơn thuần kiểm tra JSON `_source` có key hay không. Các trường hợp thường gặp:
+Aggregations operate on indexed values rather than simply checking whether JSON `_source` contains a key. Common cases:
 
-| Dữ liệu trong `_source` | Hành vi thường gặp với `keyword` |
+| Data in `_source` | Typical behavior with `keyword` |
 |---|---|
-| Không có thuộc tính `brand` | Không có indexed value; được tính vào missing bucket |
-| `"brand": null` | Mặc định không index giá trị; được tính vào missing bucket |
-| `"brand": []` | Không có phần tử để index; được tính vào missing bucket |
-| `"brand": ""` | Empty string là một term keyword hợp lệ; không được tính là missing |
-| `"brand": ["Acme", "RoastCo"]` | Có giá trị; document không thuộc missing bucket |
+| `brand` property absent | No indexed value; counted in `missing` bucket |
+| `"brand": null` | By default no value indexed; counted in `missing` bucket |
+| `"brand": []` | No elements to index; counted in `missing` bucket |
+| `"brand": ""` | Empty string is a valid `keyword` term; NOT counted as missing |
+| `"brand": ["Acme", "RoastCo"]` | Has values; document does not belong to `missing` bucket |
 
-Điểm dễ nhầm là empty string không giống null. Với `keyword`, chuỗi rỗng có thể được index như một term; nếu cần xem nó là “chưa nhập”, hãy xử lý ở ingestion hoặc dùng filter riêng cho empty string.
+A common pitfall is that an empty string is not `null`. With `keyword`, an empty string can be indexed as a term; if you want to treat it as "not entered", handle it during ingestion or filter separately for empty strings.
 
-Với field `text`, analyzer có thể không tạo token từ chuỗi rỗng hoặc chuỗi chỉ có khoảng trắng. Vì vậy, hãy kiểm tra analyzer và mapping thực tế; bảng trên mô tả hành vi điển hình của `keyword`.
+With `text` fields, an analyzer may produce no tokens from empty or whitespace-only strings. Check your actual analyzer and mapping; the table above describes typical `keyword` behavior.
 
-### 6.3. `null_value` thay đổi cách xử lý explicit null
+### 6.3. `null_value` Changes Explicit Null Handling
 
-Có thể khai báo `null_value` trong mapping để thay giá trị null tường minh bằng một term thay thế:
+You can declare `null_value` in the mapping to replace explicit `null` values with a substitute term:
 
 ~~~http
 PUT /products_null_demo
@@ -676,7 +676,7 @@ PUT /products_null_demo
 }
 ~~~
 
-Index document:
+Index documents:
 
 ~~~http
 POST /products_null_demo/_bulk?refresh=wait_for
@@ -688,13 +688,13 @@ POST /products_null_demo/_bulk?refresh=wait_for
 {}
 ~~~
 
-Kết quả theo semantics:
+Semantic outcome:
 
-- Document 1 có term `Acme`.
-- Document 2 có term `UNKNOWN` do mapping thay explicit null.
-- Document 3 không có field `brand`, vẫn là missing.
+- Document 1 has term `Acme`.
+- Document 2 has term `UNKNOWN` because the mapping substituted explicit `null`.
+- Document 3 lacks the `brand` field and remains missing.
 
-Truy vấn đếm missing:
+Query counting missing values:
 
 ~~~http
 GET /products_null_demo/_search
@@ -717,11 +717,11 @@ GET /products_null_demo/_search
 }
 ~~~
 
-Ở ví dụ này, missing bucket đếm document 3; bucket `explicit_null_replaced` đếm document 2. `null_value` chỉ thay explicit null, không tự điền giá trị cho document không có thuộc tính.
+In this example, the `missing` bucket counts document 3; `explicit_null_replaced` counts document 2. `null_value` replaces explicit `null`, not absent properties.
 
-### 6.4. Missing aggregation và exists query
+### 6.4. Missing Aggregation vs. Exists Query
 
-Có thể dùng `exists` query trong `must_not` để chọn document không có indexed value:
+You can use an `exists` query inside `must_not` to select documents lacking an indexed value:
 
 ~~~http
 GET /products/_search
@@ -741,28 +741,28 @@ GET /products/_search
 }
 ~~~
 
-Hai cách phục vụ mục tiêu khác nhau:
+The two approaches serve different goals:
 
-- `missing` aggregation trả một bucket `doc_count` và có thể có sub-aggregation.
-- `must_not exists` query lọc chính tập hits và phạm vi của các aggregation thông thường.
+- `missing` aggregation returns a bucket `doc_count` and can hold sub-aggregations.
+- `must_not exists` query filters the hits set itself and the scope of regular aggregations.
 
-Nếu cần thống kê số document thiếu field mà vẫn giữ hits theo query ban đầu, dùng `missing` aggregation. Nếu cần chỉ trả các document thiếu field, dùng `exists` trong query.
+If you need to count documents missing a field while keeping hits for the original query, use `missing` aggregation. If you want hits to return only documents missing the field, use `exists` in the query.
 
-### 6.5. Khi nào dùng missing?
+### 6.5. When to Use Missing?
 
-- Theo dõi tỷ lệ sản phẩm chưa có thương hiệu hoặc mô tả.
-- Phát hiện document thiếu timestamp, mã phân loại hoặc thuộc tính bắt buộc.
-- Tạo dashboard chất lượng dữ liệu theo nguồn ingest.
-- Đặt metric con để phân tích document thiếu field theo danh mục hoặc trạng thái.
+- Monitoring the proportion of products lacking a brand or description.
+- Detecting documents missing timestamps, classification codes, or required attributes.
+- Building data-quality dashboards by ingest source.
+- Placing child metrics to analyze documents missing a field by category or status.
 
-Missing aggregation không tự phát hiện “giá trị không hợp lệ” theo nghĩa nghiệp vụ. Ví dụ `UNKNOWN`, `N/A` hoặc chuỗi rỗng vẫn có thể là giá trị đã index. Nếu muốn xem chúng là thiếu dữ liệu, phải định nghĩa filter/normalization rõ ràng.
+The `missing` aggregation does not automatically detect "invalid business values." For example, `UNKNOWN`, `N/A`, or empty strings may still be indexed values. To treat them as missing data, define explicit filters or normalization.
 
 
-## 7. Lab REST API: filter, filters, global và missing
+## 7. REST API Lab: Filter, Filters, Global, and Missing
 
-Lab tạo index `basic_aggregations_scope_demo` với sáu sản phẩm để quan sát query scope, bucket overlap, `other_bucket`, global scope và các trường hợp thiếu dữ liệu. Dùng Kibana Dev Tools Console trên cluster thực hành. Nếu index đã tồn tại, hãy chọn tên mới và thay nhất quán trong các request; không xóa index có dữ liệu thật.
+This lab creates an index `basic_aggregations_scope_demo` with six products to observe query scope, bucket overlap, `other_bucket`, global scope, and missing-data cases. Use Kibana Dev Tools Console on a practice cluster. If the index already exists, pick a new name and replace it consistently across requests; do not delete indices holding real data.
 
-### 7.1. Bước 1 — Tạo mapping
+### 7.1. Step 1 — Create the Mapping
 
 ~~~http
 PUT /basic_aggregations_scope_demo
@@ -784,9 +784,9 @@ PUT /basic_aggregations_scope_demo
 }
 ~~~
 
-`brand` là keyword và thay explicit null bằng `UNKNOWN`. `in_stock` là boolean để có thể phân nhóm true/false; document không có field này sẽ được đưa vào bucket other nếu bật `other_bucket`.
+`brand` is `keyword` and replaces explicit `null` with `UNKNOWN`. `in_stock` is `boolean` for true/false grouping; documents lacking this field will go into the other bucket when `other_bucket` is enabled.
 
-### 7.2. Bước 2 — Nạp document mẫu
+### 7.2. Step 2 — Index Sample Documents
 
 ~~~http
 POST /basic_aggregations_scope_demo/_bulk?refresh=wait_for
@@ -804,16 +804,16 @@ POST /basic_aggregations_scope_demo/_bulk?refresh=wait_for
 { "product_id": "P-106", "title": "Coffee grinder artisan", "category": "coffee-grinder", "brand": [], "is_active": true, "in_stock": true, "price_vnd": 1100000 }
 ~~~
 
-Dữ liệu có chủ đích:
+Intentional data characteristics:
 
-- P-102 gửi `brand: null`, mapping index thành `UNKNOWN`.
-- P-104 không có `brand`.
-- P-105 có empty string cho `brand`; với keyword, đây là term rỗng đã index.
-- P-106 có `brand: []`, không tạo indexed value cho field.
-- P-105 không có `in_stock`, để kiểm tra `other_bucket`.
-- P-103 là coffee beans, không khớp cụm “coffee grinder” nhưng vẫn đang hoạt động.
+- `P-102` sends `brand: null`, which the mapping indexes as `UNKNOWN`.
+- `P-104` omits `brand`.
+- `P-105` has an empty string for `brand`; with `keyword`, this is an indexed empty term.
+- `P-106` has `brand: []`, producing no indexed value for the field.
+- `P-105` omits `in_stock`, to test `other_bucket`.
+- `P-103` is coffee beans, so it does not match the phrase "coffee grinder" while still being active.
 
-### 7.3. Bước 3 — Đếm một bucket bằng filter aggregation
+### 7.3. Step 3 — Count One Bucket with filter Aggregation
 
 ~~~http
 GET /basic_aggregations_scope_demo/_search
@@ -852,9 +852,9 @@ GET /basic_aggregations_scope_demo/_search
 }
 ~~~
 
-Top-level query chọn P-101, P-102, P-105 và P-106. Filter aggregation chỉ đếm P-101 và P-106 vì hai document này có `in_stock=true`. P-103 không được tính vì không khớp title; P-104 không được tính vì inactive.
+The top-level query selects `P-101`, `P-102`, `P-105`, and `P-106`. The `filter` aggregation counts only `P-101` and `P-106` because those two documents have `in_stock=true`. `P-103` is excluded for not matching `title`; `P-104` is excluded for being inactive.
 
-### 7.4. Bước 4 — Tạo nhiều bucket bằng filters aggregation
+### 7.4. Step 4 — Create Multiple Buckets with filters Aggregation
 
 ~~~http
 GET /basic_aggregations_scope_demo/_search
@@ -897,15 +897,15 @@ GET /basic_aggregations_scope_demo/_search
 }
 ~~~
 
-Với dữ liệu mẫu, kỳ vọng:
+With the sample data, expected counts are:
 
-- `in_stock`: P-101 và P-106, `doc_count` bằng 2.
-- `out_of_stock`: P-102, `doc_count` bằng 1.
-- `unknown_stock`: P-105 thiếu field `in_stock`, `doc_count` bằng 1.
+- `in_stock`: `P-101` and `P-106`, `doc_count` equals 2.
+- `out_of_stock`: `P-102`, `doc_count` equals 1.
+- `unknown_stock`: `P-105` missing `in_stock`, `doc_count` equals 1.
 
-Ba bucket trong ví dụ này loại trừ nhau vì hai filter boolean true/false và bucket other nhận document không khớp cả hai. Nếu thêm filter `premium` vào cùng filters aggregation, bucket đó có thể chồng lấn với `in_stock` hoặc `out_of_stock`.
+The three buckets in this example are mutually exclusive because of the true/false boolean filters and the `other` bucket catching documents matching neither. Adding a `premium` filter to the same `filters` aggregation could overlap with `in_stock` or `out_of_stock`.
 
-### 7.5. Bước 5 — Dùng global để thống kê vượt query
+### 7.5. Step 5 — Use global to Aggregate Beyond the Query
 
 ~~~http
 GET /basic_aggregations_scope_demo/_search
@@ -962,11 +962,11 @@ GET /basic_aggregations_scope_demo/_search
 }
 ~~~
 
-`hits` chỉ có các sản phẩm active khớp “coffee grinder” (P-101, P-102, P-105, P-106). Bucket `all_products` có cả sáu document vì global bỏ qua query. Bucket con `active_products` đếm năm document đang hoạt động, trong đó có P-103 (coffee beans) vốn không khớp title search. Đây là điểm cốt lõi cần quan sát trong response.
+`hits` contains only active products matching "coffee grinder" (`P-101`, `P-102`, `P-105`, `P-106`). The `all_products` bucket contains all six documents because `global` ignores the query. The child bucket `active_products` counts five active documents, including `P-103` (coffee beans) which did not match the title search. That is the core behavior to observe in the response.
 
-Trong bucket availability nằm dưới active_products, kỳ vọng in_stock có ba document (P-101, P-103, P-106), out_of_stock có một document (P-102) và unknown_stock có một document (P-105).
+Inside the `availability` bucket under `active_products`, expect `in_stock` to have three documents (`P-101`, `P-103`, `P-106`), `out_of_stock` to have one document (`P-102`), and `unknown_stock` to have one document (`P-105`).
 
-### 7.6. Bước 6 — Đếm document thiếu brand
+### 7.6. Step 6 — Count Documents Missing brand
 
 ~~~http
 GET /basic_aggregations_scope_demo/_search
@@ -1001,19 +1001,19 @@ GET /basic_aggregations_scope_demo/_search
 }
 ~~~
 
-Trong tập document khớp title:
+Within the documents matching `title`:
 
-- `missing_brand` đếm P-104 và P-106.
-- `explicit_null_replaced` đếm P-102 vì explicit null được mapping thay bằng `UNKNOWN`.
-- `empty_brand` đếm P-105 vì empty string là một keyword term.
+- `missing_brand` counts `P-104` and `P-106`.
+- `explicit_null_replaced` counts `P-102` because explicit `null` was mapped to `UNKNOWN`.
+- `empty_brand` counts `P-105` because an empty string is a `keyword` term.
 
-Do đó missing_brand.doc_count bằng 2 trong request này.
+Thus `missing_brand.doc_count` equals 2 in this request.
 
-P-104 không có thuộc tính brand; P-106 có mảng rỗng; cả hai không có indexed value.
+`P-104` lacks the `brand` property; `P-106` has an empty array; neither has an indexed value.
 
-### 7.7. Bước 7 — Đặt metric con trong missing bucket
+### 7.7. Step 7 — Nest Child Metrics Inside a Missing Bucket
 
-Có thể phân tích document thiếu brand theo category:
+You can break down documents missing `brand` by category:
 
 ~~~http
 GET /basic_aggregations_scope_demo/_search
@@ -1036,9 +1036,9 @@ GET /basic_aggregations_scope_demo/_search
 }
 ~~~
 
-Bucket `missing_brand` chứa P-104 và P-106; aggregation con `by_category` chia hai document đó theo category. Cấu trúc này hữu ích cho dashboard chất lượng dữ liệu.
+The `missing_brand` bucket holds `P-104` and `P-106`; the child `by_category` aggregation splits those two documents by category. This structure is helpful for data quality dashboards.
 
-### 7.8. Bước 8 — Đối chiếu bằng exists query
+### 7.8. Step 8 — Cross-Check with an exists Query
 
 ~~~http
 GET /basic_aggregations_scope_demo/_search
@@ -1058,30 +1058,30 @@ GET /basic_aggregations_scope_demo/_search
 }
 ~~~
 
-Query trả về các document không có indexed value cho brand. So sánh tập hits với `missing_brand.doc_count` trong request trước; nhớ rằng nếu top-level query khác nhau, phạm vi đếm cũng khác nhau.
+The query returns documents with no indexed value for `brand`. Compare the hits against `missing_brand.doc_count` from the previous request; remember that if the top-level query differs, the counting scope also differs.
 
 
-## 8. Chọn aggregation và tổ chức query scope
+## 8. Choosing Aggregations and Organizing Query Scope
 
-### 8.1. So sánh bốn aggregation
+### 8.1. Comparing the Four Aggregations
 
-| Aggregation | Số bucket | Phạm vi document | Dùng khi |
+| Aggregation | Bucket count | Document scope | When to use |
 |---|---:|---|---|
-| **filter** | Một | Top-level query ∩ filter con | Cần thống kê một nhóm bổ sung |
-| **filters** | Một bucket cho mỗi filter, có thể thêm other | Top-level query ∩ từng filter | Cần so sánh nhiều điều kiện song song |
-| **global** | Một bucket gốc | Bỏ qua top-level query trong search request | Cần baseline rộng hơn tập hits |
-| **missing** | Một | Top-level query ∩ document thiếu indexed value | Kiểm tra độ đầy đủ của field |
+| **filter** | One | Top-level query ∩ child filter | Need metrics for a single subset |
+| **filters** | One per filter, plus optional `other` | Top-level query ∩ each filter | Need to compare multiple conditions in parallel |
+| **global** | One root bucket | Ignores search request's top-level query | Need a baseline broader than the hits set |
+| **missing** | One | Top-level query ∩ documents missing indexed value | Auditing field completeness |
 
-Câu hỏi chọn nhanh:
+Quick selection guide:
 
-- Có đúng một điều kiện bổ sung? Dùng filter.
-- Có nhiều điều kiện cần thống kê cùng lúc? Dùng filters.
-- Cần bỏ qua query hiện tại để thống kê phạm vi rộng hơn? Dùng global, sau đó áp dụng lại filter cần thiết.
-- Cần đếm document không có giá trị ở một field? Dùng missing.
+- Exactly one extra condition? Use `filter`.
+- Multiple conditions to aggregate simultaneously? Use `filters`.
+- Need to bypass the current query to aggregate a broader scope? Use `global`, then reapply required filters.
+- Need to count documents lacking a field value? Use `missing`.
 
-### 8.2. Dùng top-level query khi mọi aggregation cùng chung điều kiện
+### 8.2. Use a Top-Level Query When All Aggregations Share a Condition
 
-Nếu tất cả aggregation đều chỉ cần document đang hoạt động, đặt điều kiện is_active=true ở top-level query thường rõ ràng và hiệu quả hơn:
+If all aggregations require only active documents, placing `is_active=true` in the top-level query is cleaner and more efficient:
 
 ~~~http
 GET /products/_search
@@ -1118,164 +1118,164 @@ GET /products/_search
 }
 ~~~
 
-Cả missing_brand và availability đều tự động chỉ xét document đang hoạt động. Nếu mỗi aggregation cần một điều kiện khác nhau, giữ query chung ở top-level rồi thêm filter/filters con cho từng mục tiêu.
+Both `missing_brand` and `availability` automatically evaluate only active documents. If each aggregation needs a different condition, keep the shared query at the top level and add child `filter`/`filters` per target.
 
-### 8.3. Tránh lặp lại cùng một filter không cần thiết
+### 8.3. Avoid Unnecessarily Repeating the Same Filter
 
-Nếu top-level query đã giới hạn is_active=true, không cần lặp lại filter này trong mọi aggregation con trừ khi bạn cố ý tạo một phạm vi khác. Lặp lại không nhất thiết làm kết quả sai, nhưng khiến DSL dài và dễ tạo khác biệt ngoài ý muốn khi một nơi được cập nhật mà nơi khác không đổi.
+If the top-level query already enforces `is_active=true`, do not repeat this filter in every child aggregation unless you intentionally create a different scope. Repeating it does not necessarily break results, but it bloats the DSL and risks accidental divergence when one place is updated and another is not.
 
-Ngược lại, trong global aggregation, top-level query bị bỏ qua; các điều kiện cần giữ như tenant, ACL trong query, trạng thái hoặc danh mục phải được đặt lại bên trong global bucket.
+Conversely, inside a `global` aggregation, the top-level query is ignored; any condition that must hold—such as tenant, query-level ACLs, status, or category—must be reapplied inside the `global` bucket.
 
-### 8.4. Filter query và filter aggregation không phải cùng một vị trí
+### 8.4. Query Filter and Filter Aggregation Live in Different Places
 
-Cùng một loại query filter có thể xuất hiện ở hai nơi:
+The same query filter type can appear in two places:
 
-- bool.filter nằm trong query: loại document khỏi hits và khỏi phạm vi các aggregation thông thường.
-- filter aggregation nằm trong aggs: tạo một bucket con trong khi vẫn giữ phạm vi search rộng hơn cho hits hoặc aggregation khác.
+- `bool.filter` inside `query`: excludes documents from hits and from regular aggregations.
+- `filter` aggregation inside `aggs`: creates a child bucket while preserving a broader search scope for hits or sibling aggregations.
 
-Ví dụ, nếu hits cần tất cả sản phẩm khớp title nhưng dashboard cần thêm số lượng còn hàng, hãy dùng filter aggregation. Nếu cả hits và mọi aggregation chỉ cần sản phẩm còn hàng, đưa điều kiện vào top-level bool.filter.
+For example, if hits should include all products matching the title while the dashboard also needs the in-stock count, use a `filter` aggregation. If both hits and all aggregations should show only in-stock products, place the condition in top-level `bool.filter`.
 
-### 8.5. Kiểm soát chi phí aggregation
+### 8.5. Controlling Aggregation Cost
 
-- Dùng size: 0 nếu chỉ cần aggregation, tránh serialize hits không cần thiết.
-- Thu hẹp phạm vi bằng top-level query khi tất cả aggregation dùng chung điều kiện.
-- Không tạo quá nhiều named filters có logic phức tạp nếu dashboard chỉ cần vài nhóm.
-- Hạn chế lồng bucket sâu và số lượng bucket sinh ra; số bucket lớn làm tăng bộ nhớ và thời gian xử lý.
-- Chỉ dùng global khi thực sự cần vượt qua top-level query.
-- Dùng missing trên field có mapping và semantics rõ; không dùng nó thay kiểm tra chất lượng toàn bộ document.
-- Theo dõi search latency, aggregation time, heap và kích thước response trên dữ liệu gần production.
+- Use `size: 0` when only aggregations are needed, avoiding unnecessary hit serialization.
+- Narrow the scope via a top-level query when all aggregations share conditions.
+- Do not create excessive named filters with complex logic when the dashboard only needs a few groups.
+- Limit deep bucket nesting and generated bucket counts; large bucket counts increase memory and processing time.
+- Use `global` only when bypassing the top-level query is genuinely required.
+- Use `missing` on fields with clear mappings and semantics; do not treat it as a full document quality audit.
+- Monitor search latency, aggregation time, heap, and response size on production-like data.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Issues and Diagnostics
 
-### 9.1. doc_count thấp hơn tổng hits
+### 9.1. `doc_count` Lower Than Total Hits
 
-**Nguyên nhân:** filter aggregation có điều kiện bổ sung, hoặc aggregation đang nằm trong một phạm vi đã bị top-level query giới hạn.
+**Cause:** The `filter` aggregation has an additional condition, or the aggregation runs inside a scope already constrained by the top-level query.
 
-**Cách kiểm tra:** so sánh query, filter con và doc_count; xác nhận document có thực sự thỏa điều kiện của bucket không.
+**How to check:** Compare the query, child filter, and `doc_count`; confirm whether documents actually satisfy the bucket's condition.
 
-### 9.2. Tổng các bucket lớn hơn tổng document
+### 9.2. Sum of Buckets Exceeds Total Documents
 
-**Nguyên nhân:** các filter trong filters aggregation chồng lấn; một document có thể được đếm ở nhiều bucket.
+**Cause:** Filters inside `filters` aggregation overlap; a document can be counted in multiple buckets.
 
-**Cách xử lý:** kiểm tra các filter có loại trừ nhau hay không. Nếu cần tổng unique, thiết kế nhóm loại trừ lẫn nhau hoặc thống kê unique theo logic phù hợp.
+**Resolution:** Check whether filters are mutually exclusive. If a unique total is required, design mutually exclusive groups or count unique documents with appropriate logic.
 
-### 9.3. other_bucket bằng 0 dù có document thiếu field
+### 9.3. `other_bucket` Is 0 Despite Documents Missing the Field
 
-**Nguyên nhân có thể:** top-level query đã loại các document đó; một filter khác vẫn match; hoặc field có giá trị được index theo mapping/normalizer.
+**Possible causes:** The top-level query already excluded those documents; another filter still matched; or the field has an indexed value produced by the mapping/normalizer.
 
-**Cách kiểm tra:** chạy request trên toàn bộ tập cần xét, kiểm tra exists và mapping, rồi so sánh với các filter trong filters aggregation.
+**How to check:** Run the request over the full target set, check `exists` and the mapping, and compare against each filter in the `filters` aggregation.
 
-### 9.4. Global aggregation cho số lớn hơn dự kiến
+### 9.4. Global Aggregation Returns Larger Numbers Than Expected
 
-**Nguyên nhân:** global bỏ qua top-level query, kể cả query filter được dùng để giới hạn tenant hoặc trạng thái.
+**Cause:** `global` ignores the top-level query, including query filters used to constrain tenant or status.
 
-**Cách xử lý:** thêm các điều kiện cần thiết vào aggregation con bên trong global bucket. Với dữ liệu multi-tenant, kiểm tra ACL và tenant scope trước khi trả thống kê.
+**Resolution:** Add the required conditions inside child aggregations under the `global` bucket. For multi-tenant data, verify ACL and tenant scope before returning statistics.
 
-### 9.5. Missing aggregation không đếm explicit null như mong đợi
+### 9.5. Missing Aggregation Does Not Count Explicit Null as Expected
 
-**Nguyên nhân:** mapping có null_value, khiến explicit null được index dưới giá trị thay thế; hoặc field thực tế có giá trị từ pipeline ingest.
+**Cause:** The mapping defines `null_value`, causing explicit `null` to be indexed under the substitute value; or an ingest pipeline populated the field.
 
-**Cách xử lý:** kiểm tra mapping và document _source, truy vấn term thay thế, rồi phân biệt field absent với explicit null. null_value không tự áp dụng cho document không có thuộc tính.
+**Resolution:** Inspect the mapping and document `_source`, query the substitute term, and distinguish absent fields from explicit `null`. `null_value` does not apply to documents lacking the property.
 
-### 9.6. Empty string không xuất hiện trong missing bucket
+### 9.6. Empty Strings Do Not Appear in the Missing Bucket
 
-**Nguyên nhân:** với keyword, empty string có thể là một term đã index nên document không được xem là missing.
+**Cause:** With `keyword`, an empty string can be an indexed term, so the document is not considered missing.
 
-**Cách xử lý:** dùng filter riêng cho giá trị rỗng hoặc chuẩn hóa chuỗi rỗng thành null/missing trong pipeline nếu đó là quy tắc dữ liệu mong muốn. Với text, kiểm tra analyzer vì chuỗi rỗng có thể không tạo token.
+**Resolution:** Use a separate filter for empty values, or normalize empty strings to `null`/missing in an ingest pipeline if that is the desired data rule. For `text`, check the analyzer since empty strings may produce no tokens.
 
-### 9.7. Metric con không có giá trị
+### 9.7. Child Metric Has No Value
 
-**Nguyên nhân:** document thuộc bucket nhưng thiếu field metric, field không có kiểu phù hợp hoặc không có giá trị được index.
+**Cause:** Documents belong to the bucket but lack the metric field, the field has an incompatible type, or it has no indexed values.
 
-**Cách xử lý:** so sánh doc_count của bucket với count của metric như avg/stats; kiểm tra mapping và dữ liệu số. Bucket có document không có nghĩa mọi metric con đều có mẫu số.
+**Resolution:** Compare the bucket's `doc_count` with the metric's `count` (e.g., in `avg`/`stats`); inspect mappings and numeric data. A non-empty bucket does not guarantee every child metric has a non-zero denominator.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-### Bài 1 — Chọn filter hay filters?
+### Exercise 1 — Choose `filter` or `filters`?
 
-Dashboard cần đếm số sản phẩm còn hàng và hết hàng trong kết quả tìm kiếm.
+A dashboard needs to count in-stock and out-of-stock products within search results.
 
-**Đáp án:** Dùng filters aggregation với hai named filters in_stock và out_of_stock. Nếu chỉ cần đếm một nhóm con như còn hàng, dùng filter aggregation.
+**Answer:** Use `filters` aggregation with two named filters `in_stock` and `out_of_stock`. If you only need to count one subset such as in-stock items, use `filter` aggregation.
 
-### Bài 2 — Vì sao bucket count khác hits total?
+### Exercise 2 — Why Does Bucket Count Differ from Hits Total?
 
-Top-level query tìm “coffee grinder”; filter aggregation chỉ đếm document in_stock=true.
+Top-level query searches for "coffee grinder"; `filter` aggregation counts only `in_stock=true` documents.
 
-**Đáp án:** Bucket chỉ đếm giao giữa tập query và điều kiện filter. Những document khớp title nhưng hết hàng hoặc thiếu in_stock không nằm trong bucket.
+**Answer:** The bucket counts only the intersection of the query set and the filter condition. Documents matching the title that are out of stock or missing `in_stock` are excluded from the bucket.
 
-### Bài 3 — Các bucket filters có cộng thành tổng không?
+### Exercise 3 — Do `filters` Buckets Add Up to the Total?
 
-Một sản phẩm premium cũng đang còn hàng. Hai named filters premium và in_stock cùng match document đó.
+A premium product is also in stock. Two named filters `premium` and `in_stock` both match that document.
 
-**Đáp án:** Document được đếm ở cả hai bucket. Tổng doc_count có thể lớn hơn số document unique.
+**Answer:** The document is counted in both buckets. Total `doc_count` can exceed the number of unique documents.
 
-### Bài 4 — other_bucket chứa gì?
+### Exercise 4 — What Does `other_bucket` Contain?
 
-Hai filter lần lượt là in_stock=true và in_stock=false.
+Two filters are `in_stock=true` and `in_stock=false`.
 
-**Đáp án:** other_bucket chứa document không match cả hai filter, chẳng hạn document thiếu in_stock hoặc có giá trị khác boolean nếu mapping cho phép.
+**Answer:** `other_bucket` contains documents matching neither filter, such as documents missing `in_stock` or holding a non-boolean value if permitted by mapping.
 
-### Bài 5 — Global có bỏ qua query filter không?
+### Exercise 5 — Does `global` Ignore Query Filters?
 
-Top-level query lọc tenant_id=tenant-a, nhưng aggregation dùng global.
+The top-level query filters `tenant_id=tenant-a`, but an aggregation uses `global`.
 
-**Đáp án:** Global bỏ qua top-level query, bao gồm tenant filter trong request. Phải tái áp dụng tenant scope bên trong global aggregation hoặc không dùng global cho request đó.
+**Answer:** `global` ignores the top-level query, including the request's tenant filter. You must reapply tenant scope inside the `global` aggregation or avoid using `global` for that request.
 
-### Bài 6 — null_value ảnh hưởng missing thế nào?
+### Exercise 6 — How Does `null_value` Affect `missing`?
 
-Mapping keyword có null_value: "UNKNOWN". Document A có brand: null; document B không có field brand.
+A `keyword` mapping has `null_value: "UNKNOWN"`. Document A has `brand: null`; document B omits the `brand` field.
 
-**Đáp án:** A được index với term UNKNOWN nên không thuộc missing bucket; B không có indexed value nên thuộc missing bucket.
+**Answer:** A is indexed with term `UNKNOWN`, so it does not belong to the `missing` bucket; B has no indexed value, so it belongs to the `missing` bucket.
 
-### Bài 7 — Empty string có phải missing?
+### Exercise 7 — Is an Empty String Missing?
 
-Document có brand: "" với mapping keyword.
+A document has `brand: ""` with a `keyword` mapping.
 
-**Đáp án:** Không. Empty string là keyword term hợp lệ; cần filter riêng nếu muốn đếm giá trị rỗng như dữ liệu chưa nhập.
+**Answer:** No. An empty string is a valid `keyword` term; a separate filter is needed to count empty values as unpopulated data.
 
-### Bài 8 — Missing aggregation hay exists query?
+### Exercise 8 — `missing` Aggregation or `exists` Query?
 
-Bạn muốn giữ hits theo từ khóa tìm kiếm, nhưng bổ sung một con số đếm document thiếu brand.
+You want to keep keyword search hits while adding a count of documents missing `brand`.
 
-**Đáp án:** Giữ top-level query tìm kiếm và thêm missing aggregation. Nếu muốn hits chỉ chứa document thiếu brand, dùng must_not với exists.
+**Answer:** Keep the top-level search query and add a `missing` aggregation. If you want hits to contain only documents missing `brand`, use `must_not` with `exists`.
 
-### Bài 9 — Metric count khác bucket doc_count?
+### Exercise 9 — Metric Count Differs from Bucket `doc_count`?
 
-Bucket có 20 document nhưng metric avg(price_vnd) có count bằng 17.
+A bucket has 20 documents, yet `avg(price_vnd)` has a `count` of 17.
 
-**Đáp án:** Có 3 document thuộc bucket nhưng không có giá trị số được index trong price_vnd; bucket count và metric count có phạm vi đếm khác nhau.
+**Answer:** Three documents in the bucket lack an indexed numeric value in `price_vnd`; bucket count and metric count measure different scopes.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Đã xác định aggregation cần một bucket, nhiều bucket, global scope hay missing field.
-- [ ] Đã hiểu top-level query giới hạn phạm vi các aggregation thông thường.
-- [ ] filter aggregation chỉ chứa điều kiện bổ sung cần thiết.
-- [ ] filters aggregation có tên bucket rõ ràng và filter được kiểm tra độc lập.
-- [ ] Đã xác nhận các filters có chồng lấn hay loại trừ nhau.
-- [ ] Chỉ bật other_bucket khi cần gom document không khớp filter nào.
-- [ ] Global aggregation nằm ở root của aggs.
-- [ ] Global aggregation được kiểm tra lại tenant/ACL và filter nghiệp vụ cần thiết.
-- [ ] missing được diễn giải theo indexed value, mapping và analyzer.
-- [ ] Đã kiểm tra null_value, empty array, empty string và field absent.
-- [ ] Đã so sánh bucket doc_count với metric count khi có field thiếu.
-- [ ] Dùng size: 0 khi chỉ cần aggregation.
-- [ ] Đã kiểm tra response JSON và số liệu kỳ vọng bằng REST API lab.
-- [ ] Đã đo chi phí aggregation với dữ liệu và concurrency gần production.
+- [ ] Determined whether the aggregation needs one bucket, multiple buckets, global scope, or missing fields.
+- [ ] Understood that the top-level query restricts the scope of regular aggregations.
+- [ ] `filter` aggregation contains only the necessary extra condition.
+- [ ] `filters` aggregation has clear bucket names and each filter is tested independently.
+- [ ] Confirmed whether `filters` overlap or are mutually exclusive.
+- [ ] Enabled `other_bucket` only when documents matching no filter need to be grouped.
+- [ ] `global` aggregation is placed at the root of `aggs`.
+- [ ] `global` aggregation re-verifies tenant/ACL and required business filters.
+- [ ] `missing` is interpreted based on indexed values, mapping, and analyzer.
+- [ ] Checked `null_value`, empty arrays, empty strings, and absent fields.
+- [ ] Compared bucket `doc_count` with metric `count` when fields may be missing.
+- [ ] Used `size: 0` when only aggregations are needed.
+- [ ] Verified JSON responses and expected numbers with the REST API lab.
+- [ ] Measured aggregation cost with production-like data and concurrency.
 
-## 12. Ghi nhớ trọng tâm
+## 12. Key Takeaways
 
-filter tạo một bucket cho document thỏa một điều kiện bổ sung trong phạm vi top-level query. filters tạo nhiều bucket song song; các bucket có thể chồng lấn, còn other_bucket gom document không match filter nào.
+`filter` creates one bucket for documents matching an extra condition within the top-level query scope. `filters` creates multiple parallel buckets; buckets can overlap, and `other_bucket` collects documents matching none of the filters.
 
-global tạo bucket ở cấp root và bỏ qua top-level query, vì vậy mọi tenant/ACL hoặc điều kiện nghiệp vụ cần giữ phải được áp dụng lại bên trong aggregation con. missing đếm document không có indexed value ở field; explicit null, empty array và empty string có thể có hành vi khác nhau tùy mapping và analyzer. null_value thay explicit null nhưng không điền field bị thiếu.
+`global` creates a root-level bucket that ignores the top-level query, so any tenant/ACL or business conditions that must remain enforced have to be reapplied in child aggregations. `missing` counts documents lacking an indexed value for a field; explicit `null`, empty arrays, and empty strings can behave differently depending on mapping and analyzer. `null_value` replaces explicit `null` but does not populate absent fields.
 
-Chọn aggregation theo phạm vi dữ liệu cần thống kê, đọc doc_count trong đúng query scope, kiểm tra mapping và xác nhận bằng REST API trước khi dùng số liệu cho dashboard hoặc quyết định nghiệp vụ.
+Choose the aggregation matching the data scope you need to summarize, read `doc_count` within the proper query scope, verify mappings, and validate with the REST API before using figures for dashboards or business decisions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Elasticsearch — Filter aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filter-aggregation): tạo một bucket theo filter và sub-aggregations.
-- [Elasticsearch — Filters aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filters-aggregation): named filters, array filters và other bucket.
-- [Elasticsearch — Global aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-global-aggregation): aggregation bỏ qua top-level query và giới hạn ở cấp root.
-- [Elasticsearch — Missing aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-missing-aggregation): bucket document thiếu indexed value.
-- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): query, hits, aggregations và response.
-- [Elasticsearch — Exists query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-exists-query): xác định field có indexed value hay không.
-- [Elasticsearch — Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword): keyword values, normalizer và null_value.
+- [Elasticsearch — Filter aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filter-aggregation): creating a single bucket by filter and sub-aggregations.
+- [Elasticsearch — Filters aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filters-aggregation): named filters, array filters, and `other_bucket`.
+- [Elasticsearch — Global aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-global-aggregation): aggregations bypassing the top-level query and restricted to root level.
+- [Elasticsearch — Missing aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-missing-aggregation): buckets of documents lacking indexed values.
+- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): queries, hits, aggregations, and responses.
+- [Elasticsearch — Exists query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-exists-query): determining whether a field has indexed values.
+- [Elasticsearch — Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword): `keyword` values, normalizers, and `null_value`.

@@ -1,115 +1,115 @@
-# Tìm đối tượng gần nhất bằng chỉ mục địa lý
+# Finding Nearest Objects with Geospatial Indexes
 
-## Mục tiêu bài tập
+## Exercise Objective
 
-Trong chương **Bài tập tổng hợp**, bạn sẽ xây một chức năng tìm điểm nhận hàng gần vị trí người dùng bằng Redis GEO. Dữ liệu lab là các điểm giả đặt quanh một tọa độ tại Thành phố Hồ Chí Minh; chúng không đại diện cửa hàng thật.
+In the **Hands-On Exercises** chapter, you will build a feature to find pickup points near a user's location using Redis GEO. The lab data consists of dummy points placed around a coordinate in Ho Chi Minh City; they do not represent real stores.
 
-Sau bài tập, bạn cần làm được:
+After this exercise, you must be able to:
 
-- Lưu và cập nhật vị trí của một đối tượng bằng ID ổn định.
-- Tìm tối đa k đối tượng gần nhất trong bán kính đã chọn.
-- Trả khoảng cách và tọa độ với đơn vị rõ ràng.
-- Phân biệt “gần nhất” với “tìm đủ một số đối tượng”.
-- Kết hợp metadata/trạng thái mà không vô tình bỏ sót ứng viên hợp lệ.
-- Tích hợp truy vấn từ Java, có giới hạn đầu vào và xử lý lỗi.
+- Store and update an object's location using a stable ID.
+- Find at most k nearest objects within a chosen radius.
+- Return distances and coordinates with explicit units.
+- Distinguish "nearest" from "finding a fixed number of objects".
+- Combine metadata/status without accidentally dropping valid candidates.
+- Integrate queries from Java with input bounds and error handling.
 
-Ví dụ dùng Redis Open Source 7.2 làm mốc. GEOSEARCH và GEOSEARCHSTORE có từ Redis 6.2. Phần Java tham chiếu Spring Data Redis 3.5 và Java 17, giả định dự án đã cấu hình StringRedisTemplate cho Redis lab.
+Examples use Redis Open Source 7.2 as the baseline. GEOSEARCH and GEOSEARCHSTORE have been available since Redis 6.2. The Java section references Spring Data Redis 3.5 and Java 17, assuming the project already has StringRedisTemplate configured for the lab Redis.
 
-Mọi command ghi trong bài chạy trên instance hoặc namespace thử nghiệm riêng. Không cần lưu vị trí người dùng thành member chỉ để thực hiện một lần tìm kiếm; FROMLONLAT cho phép gửi tâm truy vấn trực tiếp.
+All write commands in the exercise run on a dedicated test instance or namespace. There is no need to store the user's location as a member just to perform a search; FROMLONLAT allows passing the query center directly.
 
-## 1. Chốt nghĩa của “gần nhất”
+## 1. Defining the Meaning of "Nearest"
 
-Đề bài cơ bản:
+Basic problem statement:
 
 ```text
-Đầu vào:
-    longitude, latitude của tâm tìm kiếm
+Input:
+    longitude, latitude of the search center
     radiusKm > 0
-    limit từ 1 tới giới hạn dịch vụ
+    limit from 1 to service cap
 
-Đầu ra:
-    tối đa limit đối tượng trong bán kính radiusKm
-    sắp xếp khoảng cách tăng dần
-    mỗi đối tượng có ID, distanceKm, longitude, latitude
+Output:
+    at most limit objects within radiusKm
+    sorted by ascending distance
+    each object has ID, distanceKm, longitude, latitude
 ```
 
-“Gần nhất trong 2 km” không đồng nghĩa “tìm ba điểm ở bất cứ đâu trên thế giới”. Nếu trong phạm vi chỉ có hai điểm, trả hai điểm cùng phạm vi đã tìm; không tự thay đổi điều kiện mà không công bố.
+"Nearest within 2 km" does not mean "find three points anywhere in the world". If there are only two points within range, return those two points along with the searched range; do not silently change the criteria without stating so.
 
-Khoảng cách GEO là khoảng cách địa lý theo mô hình Redis, không phải quãng đường lái xe, thời gian giao hàng hay khả năng đi qua một cây cầu. Một điểm bên kia sông có thể gần theo tọa độ nhưng xa theo đường đi.
+GEO distance is geographic distance under Redis's model, not driving distance, delivery time, or whether a bridge can be crossed. A point across a river can be close by coordinates yet far by road.
 
-### 1.1. Các lớp điều kiện
+### 1.1. Layers of Conditions
 
 ```mermaid
 flowchart LR
-    A[Tâm, bán kính và số lượng] --> B[GEOSEARCH: ứng viên địa lý]
-    B --> C[Đọc metadata theo ID]
-    C --> D[Lọc trạng thái, loại và độ mới]
-    D --> E[Chọn kết quả theo hợp đồng]
-    E --> F[Kiểm tra lại điều kiện khi thực hiện nghiệp vụ]
+    A[Center, radius, and count] --> B[GEOSEARCH: geographic candidates]
+    B --> C[Read metadata by ID]
+    C --> D[Filter status, type, and freshness]
+    D --> E[Select results per contract]
+    E --> F[Recheck conditions when executing business action]
 ```
 
-Bài cơ bản tìm trên index tĩnh, không lọc thêm. Phần mở rộng thêm active/freshness để làm rõ vì sao top-k địa lý chưa luôn là top-k hợp lệ về nghiệp vụ.
+The basic exercise searches a static index without additional filtering. The extension adds active/freshness to clarify why geographic top-k is not always business-valid top-k.
 
-## 2. Mô hình dữ liệu và tọa độ
+## 2. Data Model and Coordinates
 
-### 2.1. Key và member
+### 2.1. Keys and Members
 
 ```text
 lab:nearby:{hcm}:geo
 lab:nearby:{hcm}:meta
 ```
 
-Key geo chứa vị trí; member là ID ổn định như point-a. Key meta là Hash, mỗi field là một ID, value chứa metadata JSON nhỏ.
+The geo key stores locations; members are stable IDs like point-a. The meta key is a Hash where each field is an ID and the value holds small JSON metadata.
 
-Tag {hcm} giúp hai key cùng slot nếu mở rộng thao tác nhiều key trên Redis Cluster. Nó cũng dồn dữ liệu của vùng này vào cùng slot; không phải cơ chế tự chia tải toàn thành phố.
+The `{hcm}` tag keeps both keys in the same slot if extending to multi-key operations on Redis Cluster. It also concentrates this region's data into the same slot; it is not an automatic city-wide load-distribution mechanism.
 
-Không dùng tên hiển thị làm member nếu tên có thể đổi hoặc trùng. Đổi member giống như tạo một ID khác; vị trí cũ có thể bị bỏ lại nếu không xóa.
+Do not use display names as members if names can change or collide. Changing a member is like creating another ID; the old location may be left behind if not deleted.
 
-### 2.2. Thứ tự luôn là longitude rồi latitude
+### 2.2. Order Is Always Longitude Then Latitude
 
-Redis GEO nhận:
+Redis GEO accepts:
 
 ```text
 longitude latitude member
 ```
 
-Phạm vi hỗ trợ:
+Supported ranges:
 
-| Giá trị | Miền hợp lệ |
+| Value | Valid Range |
 |---|---|
-| Longitude | Từ -180 tới 180 độ |
-| Latitude | Từ -85.05112878 tới 85.05112878 độ |
-| Đơn vị tọa độ | Độ, không phải mét/kilômét |
+| Longitude | From -180 to 180 degrees |
+| Latitude | From -85.05112878 to 85.05112878 degrees |
+| Coordinate unit | Degrees, not meters/kilometers |
 
-Ở ví dụ này, longitude khoảng 106.7 và latitude khoảng 10.77. Đảo hai số làm latitude vượt miền hợp lệ. Ở một số khu vực khác, đảo vẫn có thể lọt kiểm tra range nhưng đặt điểm sang nơi sai.
+In this example, longitude is around 106.7 and latitude is around 10.77. Swapping the two numbers puts latitude out of the valid range. In some other regions, swapping might still pass range checks yet place points in the wrong location.
 
-Không truyền NaN, Infinity hoặc chuỗi số theo locale dùng dấu phẩy thập phân. Không dùng latitude 90 chỉ vì nó nằm trong phạm vi địa lý quen thuộc. Xem [GEOADD](https://redis.io/docs/latest/commands/geoadd/).
+Do not pass NaN, Infinity, or locale-formatted number strings using a decimal comma. Do not use latitude 90 merely because it lies within familiar geographic bounds. See [GEOADD](https://redis.io/docs/latest/commands/geoadd/).
 
-### 2.3. GEO thực chất nằm trong Sorted Set
+### 2.3. GEO Actually Lives in a Sorted Set
 
-TYPE của key GEO là zset. Score được Redis dùng để mã hóa vị trí, không phải khoảng cách tới người dùng.
+The TYPE of a GEO key is zset. Scores are used by Redis to encode positions, not distances to the user.
 
-Do đó:
+Therefore:
 
-- ZRANGE theo score không phải truy vấn các điểm gần nhất.
-- Không dùng ZADD/ZINCRBY với score nghiệp vụ lên cùng key GEO.
-- Không coi WITHHASH là khoảng cách hoặc ID vùng do ứng dụng tự tính.
-- Muốn xóa member dùng ZREM; không cần một command GEO delete riêng.
+- ZRANGE by score is not a query for nearest points.
+- Do not use ZADD/ZINCRBY with business scores on the same GEO key.
+- Do not treat WITHHASH as a distance or an application-computed region ID.
+- To remove a member, use ZREM; no separate GEO delete command is needed.
 
-Đây là một index vị trí. Metadata, trạng thái phục vụ và lịch sử di chuyển cần mô hình bổ sung.
+This is a location index. Metadata, service status, and movement history require additional modeling.
 
-## 3. Chuẩn bị bộ dữ liệu tái hiện
+## 3. Preparing a Reproducible Dataset
 
-Tâm truy vấn giả:
+Dummy query center:
 
 ```text
 longitude = 106.7009
 latitude = 10.7769
 ```
 
-Các điểm được đặt cùng longitude để thứ tự khoảng cách dễ kiểm tra:
+Points share the same longitude so distance ordering is easy to verify:
 
-| ID | Longitude | Latitude | Khoảng cách xấp xỉ tới tâm |
+| ID | Longitude | Latitude | Approximate Distance to Center |
 |---|---:|---:|---:|
 | point-a | 106.7009 | 10.7779 | 0.11 km |
 | point-b | 106.7009 | 10.7809 | 0.44 km |
@@ -117,13 +117,13 @@ Các điểm được đặt cùng longitude để thứ tự khoảng cách d�
 | point-d | 106.7009 | 10.8069 | 3.34 km |
 | point-e | 106.7009 | 10.8369 | 6.67 km |
 
-Các khoảng trên chỉ để kiểm tra cỡ lớn/thứ tự; không phải output byte chính xác cần assert.
+The distances above are only for verifying scale/ordering; they are not exact byte outputs to assert.
 
-Trước khi seed, kiểm tra namespace lab chưa chứa dữ liệu ngoài fixture. Nếu cần reset, chỉ xóa đúng các key lab đã xác minh thuộc bài tập; không dùng FLUSHDB/FLUSHALL.
+Before seeding, verify the lab namespace contains no external data outside fixtures. If resetting is needed, delete only the exact lab keys verified to belong to the exercise; do not use FLUSHDB/FLUSHALL.
 
-### 3.1. Nạp vị trí
+### 3.1. Loading Locations
 
-Trong redis-cli:
+In redis-cli:
 
 ```text
 GEOADD lab:nearby:{hcm}:geo 106.7009 10.7779 point-a 106.7009 10.7809 point-b 106.7009 10.7869 point-c 106.7009 10.8069 point-d 106.7009 10.8369 point-e
@@ -131,21 +131,21 @@ TYPE lab:nearby:{hcm}:geo
 ZCARD lab:nearby:{hcm}:geo
 ```
 
-Với key trống, GEOADD thêm năm member; TYPE trả zset và ZCARD trả 5.
+On an empty key, GEOADD adds five members; TYPE returns zset and ZCARD returns 5.
 
-GEOADD cùng member sẽ cập nhật vị trí, không tạo thêm một bản ghi trùng ID. Giá trị trả mặc định đếm member mới thêm; cập nhật có thể trả 0 mà vẫn thành công. Option CH thay cách đếm sang thay đổi. NX/XX dùng cho các điều kiện tạo/cập nhật tương ứng.
+GEOADD with an existing member updates its location rather than creating a duplicate ID entry. The default return value counts newly added members; an update can return 0 and still have succeeded. The CH option changes counting to modified elements. NX/XX apply create/update conditions respectively.
 
-### 3.2. Nạp metadata nhỏ
+### 3.2. Loading Small Metadata
 
 ```text
 HSET lab:nearby:{hcm}:meta point-a '{"name":"Point A","active":true,"category":"pickup"}' point-b '{"name":"Point B","active":true,"category":"pickup"}' point-c '{"name":"Point C","active":true,"category":"pickup"}' point-d '{"name":"Point D","active":true,"category":"pickup"}' point-e '{"name":"Point E","active":true,"category":"pickup"}'
 ```
 
-JSON là hợp đồng value của field Hash trong lab, không phải Redis tự hiểu active/category để lọc trong GEOSEARCH.
+JSON is the Hash field value contract in the lab; Redis does not automatically parse active/category to filter inside GEOSEARCH.
 
-Hai lần seed trên phù hợp với fixture tĩnh khi chưa có reader/writer cạnh tranh. Ở hệ thống đang phục vụ, cập nhật vị trí và metadata cần giao thức nhất quán; không tự coi hai command độc lập là một transaction.
+The two seed steps above suit static fixtures when no concurrent readers/writers exist. In a live system, updating location and metadata needs a consistency protocol; do not treat two independent commands as a transaction.
 
-## 4. Kiểm tra vị trí và khoảng cách nền
+## 4. Checking Baseline Positions and Distances
 
 ### 4.1. GEOPOS
 
@@ -153,9 +153,9 @@ Hai lần seed trên phù hợp với fixture tĩnh khi chưa có reader/writer 
 GEOPOS lab:nearby:{hcm}:geo point-a point-b missing-point
 ```
 
-Kỳ vọng có tọa độ cho hai ID đầu và nil cho ID thiếu. Redis mã hóa vị trí với độ phân giải hữu hạn, nên tọa độ đọc lại có thể khác một lượng nhỏ ở phần thập phân so với đầu vào.
+Expect coordinates for the first two IDs and nil for the missing ID. Redis encodes positions with finite precision, so read-back coordinates may differ slightly in decimal places from the input.
 
-Không assert chuỗi tọa độ phải giống nguyên văn input. Dùng dung sai phù hợp mục tiêu bài và kiểm tra không bị đảo longitude/latitude. Xem [GEOPOS](https://redis.io/docs/latest/commands/geopos/).
+Do not assert that coordinate strings match the input verbatim. Use a tolerance appropriate to the exercise's purpose and check that longitude/latitude are not swapped. See [GEOPOS](https://redis.io/docs/latest/commands/geopos/).
 
 ### 4.2. GEODIST
 
@@ -165,71 +165,71 @@ GEODIST lab:nearby:{hcm}:geo point-a point-b m
 GEODIST lab:nearby:{hcm}:geo point-a missing-point km
 ```
 
-Khoảng cách a-b khoảng 0.33 km hoặc khoảng 330 m; đây không phải khoảng cách a tới tâm truy vấn.
+The distance a-b is about 0.33 km or about 330 m; this is not the distance from a to the query center.
 
-Nếu một trong hai member thiếu, GEODIST trả nil, không phải 0. Luôn ghi rõ đơn vị trong response của ứng dụng.
+If either member is missing, GEODIST returns nil, not 0. Always state the unit explicitly in application responses.
 
-Redis tính trên mô hình Trái Đất hình cầu; tài liệu nêu sai số có thể tới khoảng 0.5% ở các trường hợp biên. Không dùng kết quả như đo đạc chính xác tuyệt đối. Xem [GEODIST](https://redis.io/docs/latest/commands/geodist/).
+Redis calculates on a spherical Earth model; the documentation notes error can reach about 0.5% in edge cases. Do not treat results as exact physical surveying measurements. See [GEODIST](https://redis.io/docs/latest/commands/geodist/).
 
-## 5. Truy vấn gần nhất trong bán kính
+## 5. Querying Nearest Points Within a Radius
 
-### 5.1. Ba điểm gần nhất trong 2 km
+### 5.1. Three Nearest Points Within 2 km
 
 ```text
 GEOSEARCH lab:nearby:{hcm}:geo FROMLONLAT 106.7009 10.7769 BYRADIUS 2 km ASC COUNT 3 WITHDIST WITHCOORD
 ```
 
-Kỳ vọng theo thứ tự:
+Expected in order:
 
 ```text
-point-a: khoảng 0.11 km
-point-b: khoảng 0.44 km
-point-c: khoảng 1.11 km
+point-a: about 0.11 km
+point-b: about 0.44 km
+point-c: about 1.11 km
 ```
 
-Mỗi phần tử có member, distance và coordinate theo các option yêu cầu. Distance dùng cùng đơn vị với bán kính. Không parse array như danh sách ID phẳng sau khi đã thêm WITHDIST/WITHCOORD.
+Each item includes member, distance, and coordinate per the requested options. Distance uses the same unit as the radius. Do not parse the array as a flat ID list after adding WITHDIST/WITHCOORD.
 
-Các điều kiện của lời hứa “gần nhất” ở đây là:
+The conditions for the "nearest" promise here are:
 
-1. Tâm và index đúng.
-2. Vùng tìm là vòng tròn 2 km.
-3. Có ASC để sắp theo khoảng cách tăng.
-4. Có COUNT 3 để giới hạn kết quả.
-5. Không dùng ANY để dừng sớm sau một số ứng viên bất kỳ.
+1. Correct center and index.
+2. Search area is a 2 km circle.
+3. ASC is specified to sort by ascending distance.
+4. COUNT 3 is specified to cap results.
+5. ANY is not used to stop early after arbitrary candidates.
 
-Tham chiếu cú pháp và semantics tại [GEOSEARCH](https://redis.io/docs/latest/commands/geosearch/).
+Reference syntax and semantics at [GEOSEARCH](https://redis.io/docs/latest/commands/geosearch/).
 
-### 5.2. Không đủ số lượng không phải lỗi Redis
+### 5.2. Fewer Than Requested Count Is Not a Redis Error
 
 ```text
 GEOSEARCH lab:nearby:{hcm}:geo FROMLONLAT 106.7009 10.7769 BYRADIUS 0.2 km ASC COUNT 3 WITHDIST
 ```
 
-Chỉ point-a nằm trong khoảng 200 m của fixture. Trả một điểm là đúng; COUNT không yêu cầu Redis tìm đủ ba bằng cách mở rộng bán kính.
+Only point-a lies within 200 m in the fixture. Returning one point is correct; COUNT does not tell Redis to find three by expanding the radius.
 
-Nếu sản phẩm muốn tăng phạm vi khi thiếu, cần policy rõ: bán kính ban đầu, cách tăng, bán kính tối đa, timeout và thông báo phạm vi cuối. Không trả kết quả 10 km nhưng vẫn ghi “trong 2 km”.
+If the product wants to widen the range when short, an explicit policy is required: initial radius, expansion step, maximum radius, timeout, and reporting the final range. Do not return results from 10 km while still labeling them "within 2 km".
 
-### 5.3. COUNT ANY thay đổi điều gì?
+### 5.3. What Does COUNT ANY Change?
 
-So sánh trong lab:
+Compare in the lab:
 
 ```text
 GEOSEARCH lab:nearby:{hcm}:geo FROMLONLAT 106.7009 10.7769 BYRADIUS 10 km ASC COUNT 3 ANY WITHDIST
 ```
 
-ANY cho phép dừng khi tìm đủ số lượng, nên tập kết quả không được dùng để cam kết là ba điểm gần nhất trong toàn vùng. Việc có ASC không biến một tập ứng viên được chọn sớm thành top-3 đầy đủ của cả vùng.
+ANY allows stopping once the count is met, so the result set must not be used to promise the three nearest points in the entire region. Including ASC does not turn an early-selected candidate set into the complete top-3 of the whole area.
 
-Có thể một fixture nhỏ vẫn trả giống truy vấn chính xác. Điều đó không chứng minh hai semantics tương đương. Test phải kiểm tra hợp đồng, không dựa vào may mắn của một lần chạy.
+A small fixture might still return the same result as the exact query. That does not prove the two semantics are equivalent. Tests must verify the contract rather than relying on luck in a single run.
 
-COUNT nhỏ cũng không bảo đảm truy vấn chính xác rẻ: không có ANY, server vẫn có thể phải xét nhiều điểm trong vùng trước khi chọn top-k.
+A small COUNT also does not guarantee an exact query is cheap: without ANY, the server may still have to inspect many points in the area before picking the top-k.
 
-### 5.4. Khoảng cách bằng nhau và tie
+### 5.4. Equal Distances and Ties
 
-Hai ID có thể cùng tọa độ hoặc cùng khoảng cách. Không dựa vào thứ tự ID trong các tie nếu API chưa định nghĩa.
+Two IDs can have the same coordinate or equal distance. Do not rely on ID ordering in ties unless the API defines it.
 
-Nếu sản phẩm cần tie-break theo ID, có thể sắp ở ứng dụng trên một tập ứng viên đủ bao phủ. Chỉ sắp lại ba phần tử sau COUNT 3 không bảo đảm tie ở ranh giới bị loại đã được xét. Cần công bố policy tie hoặc thu đủ các ứng viên liên quan.
+If the product requires tie-breaking by ID, the application can sort over a candidate set with sufficient coverage. Merely re-sorting three elements after COUNT 3 does not ensure boundary ties that were dropped were considered. You must publish a tie policy or collect enough relevant candidates.
 
-## 6. Tâm là member có sẵn và vùng hình chữ nhật
+## 6. Using an Existing Member as Center and Rectangular Areas
 
 ### 6.1. FROMMEMBER
 
@@ -237,11 +237,11 @@ Nếu sản phẩm cần tie-break theo ID, có thể sắp ở ứng dụng tr�
 GEOSEARCH lab:nearby:{hcm}:geo FROMMEMBER point-b BYRADIUS 1 km ASC COUNT 3 WITHDIST
 ```
 
-Dùng vị trí point-b làm tâm, không dùng tọa độ người dùng ở phần trước. Kết quả có thể chứa chính point-b với khoảng cách 0.
+Uses point-b's location as the center instead of the user coordinate from earlier. Results may include point-b itself with distance 0.
 
-Nếu tìm “ba đối tượng khác gần point-b”, cần loại chính nó và bảo đảm thu đủ ứng viên. Lấy COUNT 3 rồi bỏ self có thể chỉ còn hai. Với dữ liệu và hợp đồng phù hợp, lấy thêm ứng viên rồi lọc; vẫn phải xét điều kiện khác nếu có.
+If finding "three other objects near point-b", you must exclude self and ensure enough candidates are collected. Fetching COUNT 3 and dropping self may leave only two. With appropriate data and contract, fetch extra candidates and filter; other conditions still apply if present.
 
-Member tâm thiếu phải được xử lý như đầu vào/tham chiếu không hợp lệ theo kết quả command, không tự biến thành tọa độ 0,0.
+A missing center member must be handled as an invalid input/reference per the command outcome, not silently turned into coordinate 0,0.
 
 ### 6.2. BYBOX
 
@@ -249,69 +249,69 @@ Member tâm thiếu phải được xử lý như đầu vào/tham chiếu khôn
 GEOSEARCH lab:nearby:{hcm}:geo FROMLONLAT 106.7009 10.7769 BYBOX 2 2 km ASC WITHDIST
 ```
 
-BYBOX nhận chiều rộng và chiều cao của hộp theo đơn vị chỉ định; không nhận cặp min/max longitude/latitude. Hộp 2 km x 2 km không giống vòng tròn bán kính 2 km.
+BYBOX takes width and height of the box in the specified unit; it does not take min/max longitude/latitude pairs. A 2 km x 2 km box is not the same as a 2 km radius circle.
 
-Với fixture cùng longitude, point-c cách tâm khoảng 1.11 km về phía bắc nên có thể nằm ngoài hộp cao 2 km dù nó ở trong vòng tròn 2 km.
+With the shared-longitude fixture, point-c is about 1.11 km north of the center, so it can fall outside a 2 km tall box even though it is inside a 2 km circle.
 
-Chọn hình tìm theo yêu cầu. Không dùng box để thay circle rồi coi tập kết quả luôn giống nhau.
+Choose the search shape based on requirements. Do not substitute a box for a circle and assume the result set is always the same.
 
-## 7. Lấy metadata và tìm đối tượng hợp lệ gần nhất
+## 7. Fetching Metadata and Finding the Nearest Valid Object
 
-### 7.1. Đọc theo danh sách ID trả về
+### 7.1. Reading by Returned ID List
 
-Với kết quả a, b, c:
+With results a, b, c:
 
 ```text
 HMGET lab:nearby:{hcm}:meta point-a point-b point-c
 ```
 
-Ghép metadata theo thứ tự ID yêu cầu. Nếu field thiếu hoặc JSON sai, phân loại dữ liệu index không nhất quán; không trả một object rỗng như điểm hợp lệ.
+Match metadata in the requested ID order. If a field is missing or JSON is invalid, classify it as index data inconsistency; do not return an empty object as a valid point.
 
-Một query GEO và HMGET kế tiếp không phải snapshot nguyên tử chung. Metadata có thể đổi giữa hai lệnh. Với điểm nhận hàng tĩnh, ứng dụng có thể chấp nhận mức nhất quán đó; với phân công tài xế/đặt chỗ, phải kiểm tra lại điều kiện ở bước thực hiện nghiệp vụ.
+A GEO query followed by HMGET is not a shared atomic snapshot. Metadata can change between the two commands. For static pickup points, the application may accept that consistency level; for driver dispatch/booking, conditions must be rechecked during the business execution step.
 
-### 7.2. Bẫy lọc sau COUNT
+### 7.2. The Post-COUNT Filtering Trap
 
-Đánh dấu a không hoạt động:
+Mark a as inactive:
 
 ```text
 HSET lab:nearby:{hcm}:meta point-a '{"name":"Point A","active":false,"category":"pickup"}'
 ```
 
-Yêu cầu mới: “ba điểm active gần nhất trong 5 km”.
+New requirement: "three nearest active points within 5 km".
 
-Nếu GEOSEARCH ASC COUNT 3 trả a, b, c rồi ứng dụng bỏ a, chỉ còn b, c. Nhưng d cách khoảng 3.34 km vẫn là ứng viên active hợp lệ trong 5 km.
+If GEOSEARCH ASC COUNT 3 returns a, b, c and the application drops a, only b and c remain. Yet d at about 3.34 km is still a valid active candidate within 5 km.
 
-Bản tham khảo dễ kiểm tra trên fixture nhỏ:
+A reference query easy to verify on the small fixture:
 
 ```text
 GEOSEARCH lab:nearby:{hcm}:geo FROMLONLAT 106.7009 10.7769 BYRADIUS 5 km ASC WITHDIST
 HMGET lab:nearby:{hcm}:meta point-a point-b point-c point-d
 ```
 
-Lọc active rồi lấy ba đầu sẽ cho b, c, d. Không lấy toàn bộ vùng lớn theo cách này trong production mà thiếu giới hạn tài nguyên.
+Filtering active and taking the first three yields b, c, d. Do not fetch an entire huge region this way in production without resource bounds.
 
-### 7.3. Cách xử lý khi dataset lớn hơn
+### 7.3. Handling Larger Datasets
 
-Có thể chọn một trong các thiết kế:
+You can choose one of these designs:
 
-| Thiết kế | Đánh đổi |
+| Design | Trade-off |
 |---|---|
-| GEO riêng cho tập eligible | Query đơn giản; phải đồng bộ membership khi trạng thái đổi |
-| Lấy ứng viên tăng dần có giới hạn | Ít thay mô hình; phải xử lý thiếu/truncated và nhiều lượt đọc |
-| Query/read/filter có kiểm soát trong script | Nhất quán tại server; phải giới hạn số ứng viên và thời gian |
-| Dùng hệ truy vấn có thuộc tính không gian kết hợp | Phù hợp filter phức tạp; có thêm hệ thống/chỉ mục cần vận hành |
+| Dedicated GEO for eligible set | Simple queries; must sync membership when status changes |
+| Bounded progressive candidate fetching | Minimal model change; must handle shortages/truncation and multiple read round trips |
+| Controlled query/read/filter in script | Server-side consistency; must bound candidate count and execution time |
+| Spatial query engine supporting combined attributes | Suits complex filters; adds another system/index to operate |
 
-Với cách tăng ứng viên, bắt đầu một COUNT lớn hơn k, lọc, rồi tăng nếu thiếu; không dùng ANY nếu vẫn cam kết gần nhất. Có ngân sách tối đa và cờ mô tả “đã hết vùng” hay “dừng vì ngân sách”.
+With progressive candidate fetching, start with a COUNT larger than k, filter, and increase if short; do not use ANY if still promising nearest. Have a maximum budget and flags distinguishing "exhausted region" vs "stopped due to budget".
 
-Một tập vừa đủ ứng viên không chứng minh mọi metadata đã nhất quán tại cùng thời điểm. Cần công bố semantics đọc và kiểm tra lại trước hành động có cạnh tranh.
+Having just enough candidates does not prove all metadata was consistent at the exact same instant. Publish read semantics and recheck before contending actions.
 
-Không đổi yêu cầu thành “có tối đa ba điểm bất kỳ” mà vẫn đặt nhãn “ba điểm active gần nhất”.
+Do not silently change the requirement to "at most three arbitrary points" while still labeling it "three nearest active points".
 
-## 8. Cập nhật và xóa đối tượng
+## 8. Updating and Deleting Objects
 
-### 8.1. Di chuyển một member
+### 8.1. Moving a Member
 
-Trên fixture lab:
+On the lab fixture:
 
 ```text
 GEOADD lab:nearby:{hcm}:geo CH 106.7009 10.77695 point-d
@@ -319,11 +319,11 @@ ZCARD lab:nearby:{hcm}:geo
 GEOSEARCH lab:nearby:{hcm}:geo FROMLONLAT 106.7009 10.7769 BYRADIUS 2 km ASC COUNT 3 WITHDIST
 ```
 
-Point-d chuyển tới rất gần tâm, nên thứ tự thay đổi. ZCARD vẫn là 5 nếu không có thao tác khác.
+Point-d moves very close to the center, so ordering changes. ZCARD remains 5 if no other operations occurred.
 
-Nếu tiếp tục các bài dựa trên vị trí ban đầu, đưa d về 10.8069 bằng GEOADD trước. Ghi rõ fixture trước mỗi ca để không nhầm lỗi query với dữ liệu lab đã đổi.
+If continuing exercises based on the original positions, restore d to 10.8069 with GEOADD first. Document the fixture before each test case so changed lab data is not mistaken for query bugs.
 
-### 8.2. Xóa bằng ZREM
+### 8.2. Deleting with ZREM
 
 ```text
 ZREM lab:nearby:{hcm}:geo point-e
@@ -331,53 +331,53 @@ HDEL lab:nearby:{hcm}:meta point-e
 GEOPOS lab:nearby:{hcm}:geo point-e
 ```
 
-GEOPOS sau đó trả nil cho e. ZREM loại member khỏi index; HDEL xử lý metadata riêng. Xem [ZREM](https://redis.io/docs/latest/commands/zrem/).
+GEOPOS then returns nil for e. ZREM removes the member from the index; HDEL handles metadata separately. See [ZREM](https://redis.io/docs/latest/commands/zrem/).
 
-Hai lệnh xóa riêng có thể để trạng thái lệch nếu bị ngắt. Trong hệ thống thật, cần giao thức cập nhật/xóa trên các key liên quan, kiểm tra lỗi và cơ chế đối soát.
+Two separate delete commands can leave skewed state if interrupted. In a real system, you need an update/delete protocol across related keys, error handling, and reconciliation.
 
-### 8.3. Giao thức nhất quán cho writer
+### 8.3. Consistency Protocol for Writers
 
-Một writer có thể cần cập nhật GEO, metadata và last_seen. Pipeline chỉ giảm số lượt mạng, không làm nhóm lệnh thành nguyên tử.
+A writer may need to update GEO, metadata, and last_seen. Pipelining only reduces network round trips; it does not make a group of commands atomic.
 
-MULTI/EXEC hoặc script có thể bảo vệ sự xen kẽ khi thiết kế đúng. Tuy vậy, lỗi runtime không có rollback chung cho mọi thao tác đã chạy. Kiểm tra input, type và các điều kiện dễ lỗi trước đường ghi, đồng thời có xử lý lỗi/repair.
+MULTI/EXEC or a script can guard against interleaving when designed properly. Even so, runtime errors have no general rollback for operations already executed. Validate inputs, types, and error-prone conditions before writing, and include error handling/repair.
 
-Trong Cluster, các key của thao tác nguyên tử phải phù hợp ràng buộc slot, và script phải khai báo các key truy cập. Không dựng key tùy ý từ ID vừa tìm trong script rồi coi khai báo một key GEO là đủ.
+In Cluster, keys in an atomic operation must satisfy slot constraints, and scripts must declare accessed keys. Do not construct arbitrary keys from found IDs inside a script and pretend declaring only one GEO key is enough.
 
-## 9. Đối tượng di động: vị trí gần nhưng đã cũ
+## 9. Moving Objects: Close Location but Stale
 
-Phần cơ bản dùng điểm tĩnh. Nếu chuyển sang tài xế hoặc thiết bị, tọa độ phải đi cùng độ mới.
+The basic section uses static points. When moving to drivers or devices, coordinates must be paired with freshness.
 
-Ví dụ thêm:
+Additional example:
 
 ```text
 lab:nearby:{hcm}:last-seen
 ```
 
-Đây là Sorted Set riêng: member là ID, score là timestamp nhận hợp lệ theo policy. Nó không dùng chung score với key GEO.
+This is a separate Sorted Set: member is the ID, score is the accepted receipt timestamp per policy. It does not share scores with the GEO key.
 
-### 9.1. Không EXPIRE cả index để hết hạn một người
+### 9.1. Do Not EXPIRE the Whole Index to Expire One Person
 
-Ở mốc Redis 7.2, TTL của key GEO áp lên toàn bộ Sorted Set. EXPIRE key geo 30 sẽ làm cả index hết hạn, không chỉ member vừa cập nhật.
+At the Redis 7.2 baseline, a GEO key's TTL applies to the entire Sorted Set. `EXPIRE key 30` on the geo key will expire the entire index, not just the newly updated member.
 
-Metadata key của một đối tượng hết hạn cũng không tự xóa member trong GEO. Cần lọc freshness và cleanup được thiết kế riêng. Xem [EXPIRE](https://redis.io/docs/latest/commands/expire/).
+An individual object's metadata key expiring also does not automatically remove the member from GEO. Freshness filtering and cleanup must be designed separately. See [EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-### 9.2. Lọc và dọn phải tính cạnh tranh
+### 9.2. Filtering and Cleanup Must Account for Concurrency
 
-Giả sử chính sách chỉ nhận vị trí cập nhật trong 30 giây. Một ứng viên địa lý rất gần nhưng last_seen quá cũ phải bị loại.
+Suppose policy accepts only locations updated within 30 seconds. A geographically very close candidate whose last_seen is too old must be excluded.
 
-Bẫy COUNT vẫn xuất hiện: top-3 địa lý đều stale có thể che những đối tượng fresh ở xa hơn nhưng vẫn trong bán kính. Thiết kế eligible index hoặc cơ chế lấy ứng viên phải xét điều đó.
+The COUNT trap still appears: the geographic top-3 could all be stale, hiding fresh objects farther away yet still within radius. An eligible index or candidate-fetching mechanism must account for that.
 
-Cleanup đọc “đã cũ”, nhưng trước lúc ZREM có thể có update mới. Vì vậy, thao tác xóa cần kiểm tra lại timestamp/version phù hợp trước khi loại cả GEO/metadata/freshness. Không xóa mù từ danh sách stale đã thu từ lâu.
+Cleanup reads "stale", yet before ZREM a fresh update could arrive. Therefore, delete operations must recheck the appropriate timestamp/version before removing from GEO/metadata/freshness. Do not blindly delete from a stale list collected long ago.
 
-### 9.3. Thứ tự bản tin vị trí
+### 9.3. Location Message Ordering
 
-Một telemetry cũ tới muộn có thể ghi đè vị trí mới. Chỉ dùng “request tới sau thắng” chưa chắc đúng.
+Old telemetry arriving late can overwrite a newer location. Simply using "last request wins" is not necessarily right.
 
-Cần sequence/generation hoặc timestamp nguồn theo hợp đồng tin cậy và kiểm tra cập nhật nguyên tử. Đồng hồ thiết bị, reboot thiết bị và duplicate request đều phải được xem xét. Vị trí gần nhất chỉ có ý nghĩa nếu index phản ánh trạng thái đủ mới theo policy.
+You need a sequence/generation or trusted source timestamp under contract and atomic update checks. Device clocks, device reboots, and duplicate requests must all be considered. Nearest locations only make sense if the index reflects state fresh enough per policy.
 
-## 10. Tích hợp Java cho truy vấn cơ bản
+## 10. Java Integration for the Basic Query
 
-Lớp sau truy vấn top-k địa lý trên một index, không áp dụng filter metadata. Các giới hạn radius 20 km và limit 50 là policy mẫu của dịch vụ lab.
+The following class queries geographic top-k on a single index without applying metadata filters. Limits of 20 km radius and 50 limit are sample lab service policies.
 
 ```java
 import java.util.ArrayList;
@@ -461,27 +461,27 @@ public final class NearbyPointService {
 }
 ```
 
-Point.x là longitude, Point.y là latitude theo hợp đồng ví dụ. Distance dùng KILOMETERS; kết quả WITHDIST đi cùng đơn vị đó.
+`Point.x` is longitude and `Point.y` is latitude under this example's contract. Distance uses KILOMETERS; WITHDIST results come in that same unit.
 
-`limit(limit, false)` giữ ANY tắt. Không đổi sang true chỉ để giảm latency mà không đổi lời hứa kết quả.
+`limit(limit, false)` keeps ANY disabled. Do not switch it to true merely to reduce latency without changing the result promise.
 
-Các API được mô tả tại [GeoOperations 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/GeoOperations.html), [GeoReference 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/domain/geo/GeoReference.html) và [GeoSearchCommandArgs 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/RedisGeoCommands.GeoSearchCommandArgs.html).
+These APIs are documented at [GeoOperations 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/GeoOperations.html), [GeoReference 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/domain/geo/GeoReference.html), and [GeoSearchCommandArgs 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/connection/RedisGeoCommands.GeoSearchCommandArgs.html).
 
-Ví dụ dùng luồng đồng bộ bình thường. Null placeholder trong pipeline/transaction không được hiểu như “không có điểm gần”. Empty result hợp lệ khác exception hoặc result không có theo hợp đồng API.
+The example uses normal synchronous execution. Null placeholders inside a pipeline/transaction must not be interpreted as "no nearby points". A valid empty result differs from an exception or missing result per the API contract.
 
-### 10.1. Trách nhiệm chưa nằm trong lớp Java này
+### 10.1. Responsibilities Not Yet in This Java Class
 
-- Chọn index theo phạm vi/tenant đã được phép truy cập.
-- Đọc và kiểm tra metadata.
-- Lọc active, category hoặc freshness.
-- Mô tả truncated/exhausted nếu dùng ngân sách ứng viên.
-- Xử lý lỗi kết nối, WRONGTYPE và timeout.
-- Kiểm tra lại điều kiện trước đặt chỗ/phân công.
-- Kiểm soát lưu log vị trí và retention theo nhu cầu sản phẩm.
+- Selecting the index for an authorized scope/tenant.
+- Reading and validating metadata.
+- Filtering active, category, or freshness.
+- Indicating truncated/exhausted if using a candidate budget.
+- Handling connection errors, WRONGTYPE, and timeouts.
+- Rechecking conditions before booking/dispatch.
+- Controlling location log retention per product requirements.
 
-Không bắt mọi exception rồi trả List.of(); cách đó làm outage hoặc dữ liệu sai trông như khu vực không có đối tượng.
+Do not catch all exceptions and return `List.of()`; doing so makes outages or bad data look like an area with no objects.
 
-### 10.2. Gợi ý response của ứng dụng
+### 10.2. Suggested Application Response
 
 ```json
 {
@@ -499,13 +499,13 @@ Không bắt mọi exception rồi trả List.of(); cách đó làm outage hoặ
 }
 ```
 
-Đây là shape minh họa, không phải response đầy đủ của fixture ba điểm. Giá trị hiển thị có thể được làm tròn; thứ tự/chọn ứng viên nên dùng giá trị nội bộ trước làm tròn.
+This is an illustrative shape, not the full response of the three-point fixture. Display values can be rounded; ordering/candidate selection should use internal pre-rounding values.
 
-Nếu thuật toán dừng vì ngân sách, cần trường mô tả điều đó. Đừng dùng cùng một response để ám chỉ “không có thêm điểm” khi thực tế chưa xét hết phạm vi.
+If the algorithm stops due to budget, a field describing that is needed. Do not use the same response to imply "no more points exist" when the entire range was not actually inspected.
 
-## 11. Lưu kết quả truy vấn khi cần
+## 11. Storing Query Results When Needed
 
-GEOSEARCHSTORE có thể lưu một tập kết quả vào key đích. Ví dụ lab:
+GEOSEARCHSTORE can save a result set into a destination key. Lab example:
 
 ```text
 GEOSEARCHSTORE lab:nearby:{hcm}:query:q-001 lab:nearby:{hcm}:geo FROMLONLAT 106.7009 10.7769 BYRADIUS 5 km ASC COUNT 3 STOREDIST
@@ -513,133 +513,133 @@ ZRANGE lab:nearby:{hcm}:query:q-001 0 -1 WITHSCORES
 EXPIRE lab:nearby:{hcm}:query:q-001 30
 ```
 
-Với STOREDIST, score của key đích là khoảng cách theo đơn vị truy vấn. Nó là Sorted Set xếp hạng theo khoảng cách, không còn là index GEO theo score mã hóa tọa độ.
+With STOREDIST, the destination key's score is the distance in the query unit. It is a Sorted Set ranked by distance, no longer a GEO index with coordinate-encoded scores.
 
-Nếu không có STOREDIST, command lưu thông tin vị trí địa lý của kết quả. Không trộn hai kiểu key rồi dùng GEOSEARCH lên một Sorted Set có score là distance. Xem [GEOSEARCHSTORE](https://redis.io/docs/latest/commands/geosearchstore/).
+Without STOREDIST, the command stores geographic position information of the results. Do not mix the two key types and run GEOSEARCH on a Sorted Set whose scores are distances. See [GEOSEARCHSTORE](https://redis.io/docs/latest/commands/geosearchstore/).
 
-### 11.1. Key kết quả có vòng đời riêng
+### 11.1. Result Keys Have Their Own Lifecycle
 
-Key q-001 phải riêng cho request/phiên phù hợp, không dùng một tên cố định cho mọi người dùng. Tập lưu không tự cập nhật khi nguồn di chuyển.
+The key q-001 must be unique to the appropriate request/session; do not use a fixed name for all users. Stored sets do not automatically update when sources move.
 
-Ghi kết quả rồi EXPIRE là hai bước trong ví dụ lab. Nếu ứng dụng ngắt giữa hai bước, key tạm có thể không được dọn. Triển khai thật cần giao thức tạo cùng TTL phù hợp và retention/giới hạn số key.
+Writing results and then calling EXPIRE are two separate steps in the lab example. If the application is interrupted between them, the temporary key may never be cleaned up. Real implementations need a creation protocol with an appropriate TTL and retention/key-count bounds.
 
-Key nguồn và đích cần đáp ứng ràng buộc multi-key của topology. Hash tag trong ví dụ giúp minh họa cùng slot, nhưng không thay thiết kế phân vùng.
+Source and destination keys must satisfy the topology's multi-key constraints. Hash tags in the example illustrate same-slot placement, but do not replace partitioning design.
 
-Không lưu mọi kết quả nếu chỉ cần trả một response nhỏ; nó tạo thêm ghi, bộ nhớ và trách nhiệm cleanup.
+Do not store every query result if you only need to return a small response; that adds writes, memory usage, and cleanup responsibility.
 
-## 12. Hiệu năng và mở rộng phạm vi
+## 12. Performance and Scaling Range
 
-### 12.1. COUNT không phải giới hạn công việc tuyệt đối
+### 12.1. COUNT Is Not an Absolute Work Limit
 
-Query một bán kính lớn ở vùng dày đặc có thể tốn đáng kể dù COUNT chỉ là 3. Server cần tìm/xếp ứng viên theo semantics đã chọn.
+Querying a large radius in a dense region can still cost significantly even if COUNT is only 3. The server must find/sort candidates according to the chosen semantics.
 
-Đặt giới hạn bán kính và số lượng theo sản phẩm, đo latency trên phân bố dữ liệu thật và quan sát số ứng viên. Không chỉ benchmark năm điểm lab rồi suy ra chi phí cho hàng triệu đối tượng.
+Set product caps on radius and count, measure latency on realistic data distributions, and observe candidate counts. Do not benchmark five lab points and extrapolate cost to millions of objects.
 
-Metadata fetch cũng là một phần của chi phí. Dùng batch đọc theo ID cần thiết thay vì N lượt mạng tuần tự; pipeline/batch giảm overhead nhưng không tạo snapshot chung.
+Metadata fetching is also part of the cost. Use batched reads for the needed IDs instead of N sequential network round trips; pipelining/batching reduces overhead but does not create a shared snapshot.
 
-### 12.2. Tìm khi không đủ k
+### 12.2. Searching When Fewer Than k Are Found
 
-Một chiến lược tăng bán kính cần:
+A radius-expansion strategy needs:
 
 ```text
-r0: bán kính ban đầu
-rMax: bán kính tối đa
-quy tắc tăng r
-deadline của request
-ngân sách ứng viên và lượt truy vấn
-policy khi vẫn thiếu kết quả
+r0: initial radius
+rMax: maximum radius
+rule for increasing r
+request deadline
+candidate and query-round budget
+policy when results are still insufficient
 ```
 
-Dùng cùng tâm, đơn vị và filter khi tăng. Dữ liệu di động có thể đổi giữa các lượt; không mô tả nhiều lần query như một snapshot duy nhất.
+Use the same center, unit, and filters when expanding. Moving data can change between rounds; do not describe multiple queries as a single snapshot.
 
-Nếu đã có đủ k ứng viên hợp lệ trong phạm vi đã xét một cách đầy đủ, các điểm ngoài bán kính đó xa hơn về hình học. Nhưng điều này chỉ đúng theo tập index/filter và thời điểm đang được xét; không tự bao trùm partition bị bỏ quên.
+If k valid candidates have already been found within a fully examined range, points outside that radius are geometrically farther. However, this only holds for the index/filters and point in time being examined; it does not cover forgotten partitions.
 
-### 12.3. Chia nhiều index
+### 12.3. Splitting Across Multiple Indexes
 
-Một key GEO chỉ thuộc một shard. Khi chia theo thành phố/vùng/tenant, cần truy vấn mọi partition có thể giao với vùng tìm.
+A GEO key belongs to a single shard. When partitioning by city/region/tenant, you must query every partition that can intersect the search area.
 
-Tìm ở một vùng chứa tâm nhưng bỏ vùng sát biên có thể bỏ lỡ đối tượng gần nhất nằm ngay bên kia ranh giới. Cần chiến lược bao phủ, gộp ID trùng nếu có và sắp lại bằng khoảng cách cùng tâm/đơn vị.
+Searching only the partition containing the center while skipping adjacent boundary partitions can miss the nearest object lying just across the border. You need a coverage strategy, ID deduplication if any, and re-sorting by distance using the same center/unit.
 
-Di chuyển đối tượng qua partition có thể tạo khoảng thiếu hoặc bản sao. Phải có protocol chuyển và đối soát. Không dùng score geohash của các index làm thước đo để merge top-k.
+Moving an object across partitions can create gaps or duplicates. There must be a transfer and reconciliation protocol. Do not use geohash scores across indexes as a metric to merge top-k.
 
-### 12.4. Khi nào cần công cụ không gian khác?
+### 12.4. When Are Other Spatial Tools Needed?
 
-Redis GEO phù hợp với truy vấn điểm trong circle/box và cập nhật vị trí nhanh theo mô hình này.
+Redis GEO fits point queries within circles/boxes and fast location updates under this model.
 
-Nếu bài toán cần polygon phức tạp, hệ tọa độ khác, tuyến đường, giao thông hoặc truy vấn thuộc tính không gian phong phú, cần đánh giá một hệ hỗ trợ đúng mô hình. Đừng bù bằng cách lấy cả dataset rồi tính mọi thứ ở một script Redis dài.
+If the problem needs complex polygons, other coordinate reference systems, road routing, traffic, or rich spatial-attribute queries, you must evaluate a system built for that model. Do not compensate by pulling the entire dataset and computing everything in a long Redis script.
 
-## 13. Các lỗi phải chủ động tái hiện
+## 13. Errors You Must Actively Reproduce
 
-| Lỗi | Triệu chứng cần nhận ra |
+| Error | Symptom to Recognize |
 |---|---|
-| Đảo latitude/longitude | Bị từ chối hoặc điểm nằm sai khu vực |
-| Nhầm m và km | Kết quả quá ít hoặc phạm vi quá rộng |
-| Không ASC | Không có hợp đồng thứ tự gần trước |
-| Dùng ANY cho top-k chính xác | Tập có thể bỏ điểm gần hơn |
-| ZRANGE trên GEO để tìm gần | Thứ tự score không phải distance |
-| ID theo tên hiển thị | Rename tạo member mới, điểm cũ còn lại |
-| GEOADD trả 0 bị coi là thất bại | Cập nhật member cũ bị báo lỗi giả |
-| Key metadata thiếu | Index trả ID không dựng được object hợp lệ |
-| Filter active sau COUNT k | Thiếu các đối tượng hợp lệ ở phía sau |
-| EXPIRE key GEO cho một member | Cả index có thể hết hạn |
-| Cleanup stale không kiểm tra lại | Xóa đối tượng vừa có vị trí mới |
-| GEOSEARCHSTORE STOREDIST dùng lại làm GEO | Score không còn mang tọa độ |
-| Bắt lỗi Redis thành kết quả rỗng | Outage bị hiểu là không có điểm |
-| Chỉ tìm một partition sát biên | Bỏ sót điểm gần thuộc vùng bên cạnh |
+| Swapped latitude/longitude | Rejected or points land in the wrong region |
+| Confused m and km | Too few results or excessively wide range |
+| Missing ASC | No nearest-first ordering contract |
+| Using ANY for exact top-k | Result set can omit closer points |
+| ZRANGE on GEO to find nearest | Score order is not distance |
+| Display name as ID | Rename creates new member, old point remains |
+| GEOADD returning 0 treated as failure | Updating existing member falsely reported as error |
+| Missing metadata key | Index returns IDs that cannot build valid objects |
+| Filter active after COUNT k | Valid objects farther out are missing |
+| EXPIRE GEO key for one member | Entire index can expire |
+| Stale cleanup without recheck | Deletes an object that just reported a new location |
+| GEOSEARCHSTORE STOREDIST reused as GEO | Scores no longer encode coordinates |
+| Catching Redis error as empty result | Outage looks like no objects nearby |
+| Searching only one boundary partition | Misses close points in neighboring region |
 
-Mỗi ca cần ghi input, command/API, trạng thái fixture, kết quả và giải thích. Không chỉ ghi “test fail” mà thiếu điều kiện tái hiện.
+Each case must record input, command/API, fixture state, result, and explanation. Do not just write "test failed" without reproduction conditions.
 
-## 14. Tiêu chí nghiệm thu và bài nộp
+## 14. Acceptance Criteria and Deliverables
 
-### 14.1. Kiểm tra chức năng cơ bản
+### 14.1. Basic Functional Checks
 
-Trên fixture ban đầu:
+On the initial fixture:
 
-1. GEO index có năm ID, metadata có đủ các ID tương ứng.
-2. GEOPOS giữ đúng cỡ/chiều tọa độ trong dung sai.
-3. Truy vấn 2 km, ASC COUNT 3 không ANY trả a, b, c theo khoảng cách.
-4. Truy vấn 0.2 km chỉ trả a.
-5. GEODIST và WITHDIST được giải thích đúng tâm và đơn vị.
-6. Cập nhật d làm thay đổi thứ tự mà không tăng cardinality.
-7. ZREM loại đúng member, không xóa cả index.
-8. Java query trả cùng tập ID với CLI trên cùng fixture.
+1. GEO index has five IDs, metadata has all corresponding IDs.
+2. GEOPOS preserves coordinate scale/order within tolerance.
+3. Query 2 km, ASC COUNT 3 without ANY returns a, b, c by distance.
+4. Query 0.2 km returns only a.
+5. GEODIST and WITHDIST are explained accurately by center and unit.
+6. Updating d changes ordering without increasing cardinality.
+7. ZREM removes the right member without deleting the whole index.
+8. Java query returns the same ID set as CLI on the same fixture.
 
-Không assert số thập phân output phải giống tuyệt đối. Dùng dung sai có ý nghĩa, chọn điểm cách ranh giới đủ xa và kiểm tra thứ tự rõ ràng. Với tie, kiểm tra tập/policy đã định nghĩa thay vì thứ tự ngẫu nhiên.
+Do not assert exact decimal string equality on output. Use meaningful tolerance, pick points far enough from boundaries, and verify clear ordering. For ties, check the defined set/policy rather than incidental ordering.
 
-### 14.2. Kiểm tra điều kiện mở rộng
+### 14.2. Extended Condition Checks
 
-- a inactive trong phạm vi 5 km phải cho b, c, d khi yêu cầu ba điểm active.
-- Một ứng viên stale phải bị loại theo cutoff đã chốt.
-- Metadata thiếu/sai format được phân loại, không thành object hợp lệ.
-- Budget hết phải được báo khác với vùng thực sự không còn ứng viên.
-- Invalid coordinate, NaN/Infinity, radius hoặc limit ngoài policy bị từ chối.
-- Query trên key sai Redis type không biến thành response rỗng.
-- Dữ liệu cạnh tranh được kiểm tra lại ở bước đặt chỗ/phân công.
+- With a inactive within 5 km, requesting three active points must yield b, c, d.
+- A stale candidate must be excluded per the chosen cutoff.
+- Missing/malformed metadata is classified rather than becoming a valid object.
+- Exhausted budget must be reported differently from a region truly having no more candidates.
+- Invalid coordinates, NaN/Infinity, or out-of-policy radius/limit are rejected.
+- Querying a key of the wrong Redis type does not turn into an empty response.
+- Contending data is rechecked at the booking/dispatch step.
 
-Không cần triển khai tất cả phương án mở rộng cùng lúc. Chọn một thuật toán filter/freshness, nêu rõ đảm bảo và giới hạn rồi kiểm tra đúng các điều đó.
+You do not need to implement all extension options at once. Pick one filter/freshness algorithm, state its guarantees and limits clearly, and test those exact properties.
 
-### 14.3. Phần giải thích bắt buộc
+### 14.3. Required Explanations
 
-Người học nộp:
+Learners submit:
 
-- Key schema và hợp đồng member/metadata/đơn vị.
-- Transcript CLI cùng kết quả top-k.
-- Java query và cách kiểm soát input.
-- Một ca ANY và giải thích vì sao không dùng để hứa top-k đầy đủ.
-- Một ca filter sau COUNT gây thiếu kết quả cùng cách sửa.
-- Thiết kế cập nhật/xóa/freshness và xử lý cạnh tranh.
-- Kế hoạch giới hạn radius, candidate budget và partition.
-- Quy tắc cleanup chỉ các key lab đã tạo.
+- Key schema and member/metadata/unit contract.
+- CLI transcript with top-k results.
+- Java query and input validation approach.
+- An ANY case and explanation of why it cannot promise complete top-k.
+- A post-COUNT filtering case causing missing results and its fix.
+- Update/delete/freshness design and concurrency handling.
+- Plan for bounding radius, candidate budget, and partitioning.
+- Cleanup rule covering only the created lab keys.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao GEO là zset nhưng không thể dùng ZRANGE để tìm điểm gần nhất?
-2. ASC COUNT 3 ANY có đủ để hứa ba điểm gần nhất không?
-3. Vì sao metadata active cần tham gia trước khi chốt top-k hợp lệ?
-4. Nếu không có điểm trong 2 km, điều gì vẫn chưa được kết luận?
-5. Vì sao TTL của key GEO không phải TTL từng đối tượng?
-6. Cần làm gì khi một đối tượng vừa stale vừa có bản tin mới tới?
-7. Khoảng cách địa lý khác thời gian giao hàng như thế nào?
-8. Khi chia index theo vùng, truy vấn sát biên cần bao phủ gì?
+1. Why is GEO a zset yet ZRANGE cannot be used to find the nearest points?
+2. Is ASC COUNT 3 ANY enough to promise the three nearest points?
+3. Why must active metadata participate before finalizing valid top-k?
+4. If there are no points within 2 km, what still cannot be concluded?
+5. Why is a GEO key's TTL not a per-object TTL?
+6. What must be done when an object is simultaneously stale and receiving a fresh update?
+7. How does geographic distance differ from delivery time?
+8. When partitioning indexes by region, what must boundary queries cover?
 
-Bài đạt yêu cầu phải nối được tọa độ, phạm vi, thứ tự, tính hợp lệ và độ mới thành một hợp đồng kết quả rõ ràng. Command trả được vài ID mới chỉ là bước đầu.
+A satisfactory submission must connect coordinates, range, ordering, eligibility, and freshness into a single clear result contract. A command returning a few IDs is only the first step.

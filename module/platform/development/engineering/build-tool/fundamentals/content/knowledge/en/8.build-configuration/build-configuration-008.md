@@ -1,65 +1,65 @@
-# Tách bí mật khỏi cấu hình được lưu trong kho mã
+# Separating Secrets from Configuration Stored in the Code Repository
 
-Một dự án Java cần nhiều loại cấu hình để biên dịch, kiểm thử, đóng gói và chạy: địa chỉ repository, tên profile, cổng dịch vụ, tên cơ sở dữ liệu, API key, mật khẩu và thông tin đăng nhập. Một số giá trị có thể chia sẻ công khai trong repository; một số giá trị chỉ được phép dùng bởi một cá nhân, môi trường hoặc hệ thống triển khai.
+A Java project requires many types of configuration to compile, test, package, and run: repository URLs, profile names, service ports, database names, API keys, passwords, and login credentials. Some values can be shared openly in the repository; others may only be used by a specific individual, environment, or deployment system.
 
-Nếu commit mật khẩu, token hoặc private key vào Git, thông tin đó có thể bị sao chép tới mọi máy đã clone repository, hệ thống CI, bản sao lưu và lịch sử commit. Xóa giá trị khỏi tệp ở commit sau không làm nó biến mất khỏi lịch sử trước đó. Vì vậy, cần thiết kế cấu hình sao cho mã nguồn và tệp cấu hình dùng chung chỉ chứa thông tin không nhạy cảm, còn bí mật được cung cấp từ môi trường an toàn tại thời điểm build hoặc chạy.
+If a password, token, or private key is committed to Git, that information can be copied to every machine that has cloned the repository, CI systems, backups, and commit history. Removing the value from a file in a later commit does not erase it from earlier history. Therefore, design configuration so that source code and shared config files hold only non-sensitive information, while secrets are supplied from a secure environment at build or runtime.
 
-## 1. Phân biệt cấu hình thông thường và bí mật
+## 1. Distinguishing Regular Configuration from Secrets
 
-Cấu hình mô tả cách ứng dụng hoặc công cụ build hoạt động. Không phải mọi giá trị cấu hình đều là bí mật.
+Configuration describes how an application or build tool operates. Not every configuration value is a secret.
 
-| Loại giá trị | Ví dụ | Cách quản lý thường phù hợp |
+| Value Type | Examples | Usually Appropriate Management |
 | --- | --- | --- |
-| Cấu hình dùng chung, không nhạy cảm | Tên profile, cổng mặc định, đường dẫn tương đối, tên task | Có thể lưu trong repository |
-| Cấu hình môi trường | Host dịch vụ, tên database, URL API | Có thể lưu dưới dạng mẫu hoặc cung cấp theo môi trường |
-| Thông tin xác thực | Mật khẩu, API key, access token, client secret | Lưu trong secret manager hoặc kho bí mật của CI |
-| Khóa mật mã | Private key, signing key, khóa mã hóa | Lưu trong hệ thống quản lý khóa hoặc secret có kiểm soát truy cập |
-| Dữ liệu định danh cá nhân | Tài khoản dịch vụ, thông tin đăng nhập | Chỉ lưu ở nơi được cấp quyền và có chính sách bảo vệ phù hợp |
+| Shared, non-sensitive configuration | Profile names, default ports, relative paths, task names | Can be stored in the repository |
+| Environment configuration | Service hosts, database names, API URLs | Can be stored as templates or supplied per environment |
+| Authentication credentials | Passwords, API keys, access tokens, client secrets | Store in a secret manager or CI secret vault |
+| Cryptographic keys | Private keys, signing keys, encryption keys | Store in a key management system or access-controlled secret vault |
+| Identity credentials | Service accounts, login credentials | Store only where authorized and protected by appropriate policies |
 
-Một URL repository nội bộ có thể không nhạy cảm, nhưng token dùng để truy cập repository thì có. Tên database có thể được chia sẻ trong cấu hình mẫu, nhưng mật khẩu database không được đưa vào mã nguồn.
+An internal repository URL may be non-sensitive, whereas a token used to access that repository is sensitive. A database name can be shared in sample config, whereas the database password must never enter source code.
 
-Hãy phân loại theo khả năng gây hại nếu giá trị bị lộ. Một chuỗi không có tên password vẫn có thể là bí mật, chẳng hạn chuỗi kết nối có chứa credentials, URL có token trong query string hoặc tệp chứng thư kèm private key.
+Classify values by the potential harm if exposed. A string not labeled `password` can still be a secret—for example, a connection string containing embedded credentials, a URL with a token in its query string, or a certificate file bundled with a private key.
 
-## 2. Vì sao không lưu bí mật trong repository?
+## 2. Why Must Secrets Not Be Stored in the Repository?
 
-Git được thiết kế để lưu lịch sử thay đổi. Khi một bí mật được commit, nó có thể xuất hiện trong:
+Git is designed to preserve change history. Once a secret is committed, it can appear in:
 
-- Commit hiện tại và các commit cũ.
-- Nhánh khác, tag và pull request.
-- Bản clone trên máy của thành viên.
-- Cache, log hoặc bản sao lưu của hệ thống CI.
-- Fork hoặc bản sao do người khác tạo.
+- The current commit and historical commits.
+- Other branches, tags, and pull requests.
+- Clones on team members' machines.
+- CI caches, logs, or backups.
+- Forks or copies created by others.
 
-Ngay cả repository private cũng có nhiều bản sao và nhiều người hoặc dịch vụ có quyền truy cập. Quyền private không biến repository thành nơi lưu mật khẩu an toàn.
+Even a private repository has multiple copies and multiple people or services with access. Private visibility does not turn a repository into a safe password vault.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
     public class DatabaseConfig {
         private static final String USER = "app_user";
         private static final String PASSWORD = "real-password-here";
     }
 
-Không nên đặt bí mật trực tiếp trong:
+Do not place secrets directly inside:
 
-- Mã Java, tệp properties hoặc YAML.
-- build.gradle, build.gradle.kts, pom.xml.
-- Script build, script deploy hoặc Dockerfile.
-- Tệp test được commit.
-- README, ví dụ lệnh hoặc tài liệu hướng dẫn.
-- Tệp cấu hình CI có giá trị bí mật viết cứng.
+- Java code, properties files, or YAML files.
+- `build.gradle`, `build.gradle.kts`, `pom.xml`.
+- Build scripts, deploy scripts, or Dockerfiles.
+- Committed test files.
+- READMEs, command examples, or documentation guides.
+- CI config files with hard-coded secret values.
 
-Mã nguồn nên đọc bí mật từ một nguồn được cung cấp bên ngoài. Repository chỉ lưu cách đặt tên biến, cấu trúc cấu hình và hướng dẫn thiết lập.
+Source code should read secrets from an externally supplied source. The repository only stores variable names, configuration structure, and setup instructions.
 
-## 3. Dùng tệp cấu hình mẫu không chứa bí mật
+## 3. Using Secret-Free Template Configuration Files
 
-Một cách phổ biến là commit tệp mẫu với các tên thuộc tính cần thiết và giá trị minh họa. Mỗi người hoặc môi trường tạo tệp cấu hình thực tế từ mẫu đó.
+A common pattern is committing a template file with the required property names and illustrative placeholder values. Each developer or environment creates an actual config file from that template.
 
-Ví dụ, repository có thể chứa:
+For example, the repository might include:
 
     .env.example
     application.example.properties
 
-Nội dung .env.example:
+Contents of `.env.example`:
 
     APP_ENV=development
     DB_HOST=localhost
@@ -69,9 +69,9 @@ Nội dung .env.example:
     DB_PASSWORD=
     SERVICE_API_KEY=
 
-Tệp mẫu chỉ nêu tên biến và giá trị không nhạy cảm. Không sao chép mật khẩu production vào ví dụ, kể cả khi đã thay đổi một vài ký tự. Giá trị mẫu nên chỉ rõ người dùng phải tự cung cấp thông tin của họ.
+The template file states only variable names and non-sensitive values. Never copy a production password into an example, even after changing a few characters. Placeholder values should make it clear that users must supply their own credentials.
 
-Tệp cấu hình local được tạo từ mẫu có thể có tên .env hoặc application-local.properties. Nếu tệp đó chứa bí mật, hãy bỏ qua bằng Git:
+Local config files created from templates may be named `.env` or `application-local.properties`. If those files contain secrets, ignore them with Git:
 
     # Local secrets and environment overrides
     .env
@@ -79,25 +79,25 @@ Tệp cấu hình local được tạo từ mẫu có thể có tên .env hoặc
     !.env.example
     application-local.properties
 
-Quy tắc này cho phép theo dõi .env.example trong khi bỏ qua các tệp môi trường thực tế theo mẫu đã chọn. Cần điều chỉnh các mẫu theo cấu trúc dự án; tránh dùng quy tắc quá rộng khiến tệp cấu hình dùng chung cũng bị bỏ qua.
+These rules allow tracking `.env.example` while ignoring real environment files matching the chosen patterns. Adjust patterns to fit your project layout; avoid overly broad rules that accidentally ignore shared config files.
 
-### Hướng dẫn thiết lập
+### Setup Instructions
 
-README nên hướng dẫn:
+The README should instruct:
 
-1. Sao chép tệp mẫu sang tên tệp local mà ứng dụng đọc.
-2. Điền giá trị do quản trị viên hoặc secret manager cấp.
-3. Không commit tệp local sau khi điền bí mật.
-4. Chọn đúng profile và nguồn cấu hình cho môi trường đang chạy.
-5. Thu hồi và cấp lại credentials nếu phát hiện chúng bị lộ.
+1. Copy the template file to the local filename the application reads.
+2. Fill in values issued by an administrator or secret manager.
+3. Never commit the local file after populating secrets.
+4. Choose the right profile and config source for the active environment.
+5. Revoke and reissue credentials if exposure is detected.
 
-Tệp mẫu giúp người mới biết ứng dụng cần những giá trị nào mà không phải chia sẻ giá trị thật.
+Template files show newcomers which values the application needs without sharing real values.
 
-## 4. Đọc bí mật từ biến môi trường trong Java
+## 4. Reading Secrets from Environment Variables in Java
 
-Biến môi trường là một cách phổ biến để truyền cấu hình nhạy cảm vào tiến trình tại thời điểm chạy. Mã nguồn đọc tên biến, còn giá trị được cung cấp bởi terminal, hệ thống CI hoặc nền tảng triển khai.
+Environment variables are a common way to pass sensitive configuration into a process at runtime. Source code reads the variable name, while the value is supplied by the terminal, CI system, or deployment platform.
 
-Ví dụ:
+Example:
 
     public final class DatabaseConfig {
         private DatabaseConfig() {
@@ -114,58 +114,58 @@ Ví dụ:
         }
     }
 
-Một lớp khác có thể lấy thông tin:
+Another class can retrieve the credentials:
 
     String dbUser = DatabaseConfig.requiredEnv("DB_USER");
     String dbPassword = DatabaseConfig.requiredEnv("DB_PASSWORD");
 
-Tên biến được lưu trong mã nguồn, còn giá trị thực tế không cần xuất hiện trong repository.
+The variable names are stored in source code, while actual values never need to appear in the repository.
 
-### Thiết lập biến môi trường
+### Setting Environment Variables
 
-Trên PowerShell, có thể thiết lập biến trong phiên terminal hiện tại:
+In PowerShell, you can set variables in the current terminal session:
 
     $env:DB_USER = "app_user"
     $env:DB_PASSWORD = "value-provided-locally"
     ./gradlew run
 
-Trên shell kiểu Bash:
+In Bash-style shells:
 
     export DB_USER="app_user"
     export DB_PASSWORD="value-provided-locally"
     ./gradlew run
 
-Các ví dụ chỉ minh họa cách truyền giá trị. Không dùng mật khẩu thật trong script được commit, lệnh chia sẻ công khai hoặc ảnh chụp terminal. Biến môi trường thường được truyền xuống tiến trình con và có thể bị lộ qua công cụ chẩn đoán, dump môi trường hoặc log nếu ứng dụng in toàn bộ môi trường. Vì vậy, chỉ cấp những biến cần thiết cho đúng tiến trình và không ghi chúng ra log.
+These examples merely illustrate how values are passed. Never use real passwords in committed scripts, publicly shared commands, or terminal screenshots. Environment variables are often inherited by child processes and can leak through diagnostic tools, environment dumps, or logs if an application prints its full environment. Therefore, provide only the variables needed by that specific process and never log them.
 
-### Kiểm tra cấu hình mà không in giá trị
+### Checking Configuration Without Printing Values
 
-Khi chẩn đoán thiếu cấu hình, chỉ nên báo tên biến hoặc trạng thái có/không:
+When diagnosing missing configuration, report only the variable name or present/missing status:
 
     if (System.getenv("SERVICE_API_KEY") == null) {
         System.err.println("SERVICE_API_KEY is not configured");
     }
 
-Không nên viết:
+Do not write:
 
     System.out.println(System.getenv("SERVICE_API_KEY"));
 
-Việc in giá trị ra log có thể khiến bí mật bị lưu trong CI, log tập trung hoặc hệ thống theo dõi lỗi.
+Printing values to logs can cause secrets to be persisted in CI, centralized logging, or error-tracking systems.
 
-## 5. Tách cấu hình chạy ứng dụng khỏi cấu hình build
+## 5. Separating Application Runtime Config from Build Config
 
-Ứng dụng cần credentials để kết nối database hoặc dịch vụ bên ngoài. Công cụ build cũng có thể cần credentials để tải dependency từ repository riêng hoặc publish artifact. Hai mục đích này nên được cấu hình riêng.
+An application needs credentials to connect to databases or external services. Build tools may also need credentials to download dependencies from private repositories or publish artifacts. These two purposes should be configured separately.
 
-Ví dụ:
+Examples:
 
-- Ứng dụng đọc DB_PASSWORD khi chạy.
-- Gradle hoặc Maven đọc REPOSITORY_TOKEN khi tải hoặc publish artifact.
-- CI cung cấp các biến tương ứng cho đúng job cần sử dụng.
+- The application reads `DB_PASSWORD` at runtime.
+- Gradle or Maven reads `REPOSITORY_TOKEN` when downloading or publishing artifacts.
+- CI provides the corresponding variables only to the jobs that use them.
 
-Không nên cấp một token có quyền quản trị cho cả ứng dụng, task kiểm thử và task publish nếu từng thành phần chỉ cần quyền hạn nhỏ hơn. Tách credentials theo mục đích giúp giới hạn thiệt hại khi một tiến trình hoặc log bị lộ.
+Do not grant an administrative token to the application, test tasks, and publish tasks alike when each component only needs narrower permissions. Separating credentials by purpose limits blast radius if a single process or log is compromised.
 
-### Gradle: lấy giá trị từ provider
+### Gradle: Retrieving Values from Providers
 
-Trong build.gradle.kts, có thể lấy credentials từ biến môi trường:
+In `build.gradle.kts`, credentials can be read from environment variables:
 
     repositories {
         maven {
@@ -177,19 +177,19 @@ Trong build.gradle.kts, có thể lấy credentials từ biến môi trường:
         }
     }
 
-Đây là ví dụ cấu hình repository; URL dùng tên miền minh họa. Credentials được cung cấp bên ngoài build script. Không viết username hoặc password thật trực tiếp trong tệp build.gradle.kts.
+This is an example repository configuration; the URL uses an illustrative domain. Credentials are supplied outside the build script. Never write real usernames or passwords directly inside `build.gradle.kts`.
 
-Nếu dự án dùng Gradle property, có thể đọc qua provider:
+If the project uses a Gradle property, read it via a provider:
 
     val signingKey = providers.gradleProperty("signingKey")
 
-Không lưu giá trị bí mật trong gradle.properties ở gốc repository. Có thể cung cấp Gradle property từ tệp gradle.properties trong thư mục người dùng Gradle hoặc từ nguồn được CI quản lý. Tệp trong thư mục người dùng thường nằm ngoài repository, nhưng vẫn cần bảo vệ quyền truy cập trên máy.
+Do not store secret values in `gradle.properties` at the repository root. You can supply Gradle properties from the `gradle.properties` file in the Gradle user home directory or from a CI-managed source. Files in the user home directory sit outside the repository, though filesystem permissions on the machine still need protection.
 
-### Maven: đặt credentials trong settings.xml
+### Maven: Placing Credentials in `settings.xml`
 
-Maven tách cấu hình dự án trong pom.xml khỏi cấu hình cá nhân hoặc môi trường trong settings.xml. Thông tin xác thực cho server thường được đặt trong phần servers của settings.xml và liên kết với repository bằng cùng giá trị id.
+Maven separates project configuration in `pom.xml` from personal or environment configuration in `settings.xml`. Server authentication credentials are typically placed in the `servers` section of `settings.xml` and linked to a repository by matching the `id` value.
 
-Ví dụ tệp settings.xml cục bộ:
+Example local `settings.xml` file:
 
     <settings>
       <servers>
@@ -201,23 +201,23 @@ Ví dụ tệp settings.xml cục bộ:
       </servers>
     </settings>
 
-Đặt tệp người dùng tại vị trí Maven settings của tài khoản, thường là ~/.m2/settings.xml. Không commit tệp chứa credentials này. Trong pom.xml, cấu hình repository dùng id tương ứng nhưng không chứa password.
+Place the user file at the account's Maven settings location, usually `~/.m2/settings.xml`. Do not commit this file containing credentials. In `pom.xml`, the repository configuration references the matching `id` without containing any password.
 
-Maven hỗ trợ cơ chế mã hóa password trong settings. Cơ chế đó có thể giúp tránh để password dạng rõ trong tệp settings, nhưng không nên xem nó như một secret manager hoặc biện pháp bảo vệ tuyệt đối: người có quyền truy cập đủ vào máy và các tệp liên quan có thể có khả năng giải mã. Với CI và môi trường dùng chung, ưu tiên lấy credentials từ kho bí mật được kiểm soát và tạo cấu hình tạm an toàn khi cần.
+Maven supports password encryption in `settings`. That mechanism helps avoid storing plaintext passwords in the settings file, but it should not be treated as a secret manager or absolute protection: anyone with sufficient access to the machine and related files may be able to decrypt it. For CI and shared environments, prefer fetching credentials from a controlled secret vault and generating temporary secure configuration when needed.
 
-## 6. Lưu bí mật trong hệ thống CI/CD
+## 6. Storing Secrets in CI/CD Systems
 
-CI/CD thường cần credentials để tải dependency private, ký artifact, đẩy image hoặc triển khai. Không nên đưa giá trị đó vào workflow YAML hoặc build script dưới dạng chuỗi cố định.
+CI/CD frequently requires credentials to fetch private dependencies, sign artifacts, push images, or deploy. Never place those values into workflow YAML or build scripts as hard-coded strings.
 
-Quy trình thường dùng:
+Typical workflow:
 
-1. Tạo secret trong phần quản lý secrets của hệ thống CI.
-2. Giới hạn quyền đọc secret cho repository, environment, branch hoặc workflow cần dùng.
-3. Chỉ truyền secret vào job và bước cần thiết.
-4. Không in giá trị, không bật debug có thể tiết lộ nội dung nhạy cảm.
-5. Thu hồi hoặc xoay vòng secret theo lịch và khi có sự cố.
+1. Create secrets in the CI system's secrets management store.
+2. Restrict read permissions to the specific repository, environment, branch, or workflow that needs them.
+3. Pass secrets only to the jobs and steps that require them.
+4. Never print values or enable debug modes that could expose sensitive contents.
+5. Revoke or rotate secrets on a schedule and whenever an incident occurs.
 
-Ví dụ workflow có thể tham chiếu một secret đã được cấu hình trong hệ thống CI:
+An example workflow can reference a secret configured in the CI system:
 
     steps:
       - name: Publish package
@@ -226,49 +226,49 @@ Ví dụ workflow có thể tham chiếu một secret đã được cấu hình 
           REPO_PASSWORD: ${{ secrets.REPO_PASSWORD }}
         run: ./gradlew publish
 
-Đoạn trên là cú pháp minh họa theo GitHub Actions. Tên secret chỉ là tham chiếu; giá trị phải được tạo trong kho secrets của repository hoặc environment. Không lưu giá trị thật vào tệp workflow.
+The snippet above uses GitHub Actions syntax for illustration. Secret names are references only; values must be created in the repository or environment secrets store. Never store real values in workflow files.
 
-Masking log của CI là lớp bảo vệ bổ sung, không phải lý do để in secret. Giá trị đã biến đổi, mã hóa, chia nhỏ hoặc ghép nối có thể không được bộ lọc nhận diện. Hãy thiết kế script để không xuất secret ngay từ đầu.
+CI log masking is an extra safety layer, not a license to print secrets. Transformed, encoded, split, or concatenated values might evade log filters. Design scripts so they never emit secrets in the first place.
 
-### Phạm vi quyền truy cập
+### Scope of Access Permissions
 
-Không phải job nào cũng cần tất cả secrets. Ví dụ:
+Not every job needs all secrets. Examples:
 
-- Job kiểm thử unit có thể không cần credentials production.
-- Job tải dependency private chỉ cần quyền đọc.
-- Job publish cần quyền ghi vào registry.
-- Job deploy chỉ nên có quyền triển khai đúng môi trường được chỉ định.
+- Unit test jobs generally do not need production credentials.
+- Jobs fetching private dependencies only need read permissions.
+- Publish jobs need write permissions to the registry.
+- Deploy jobs should only have permission to deploy to their designated environment.
 
-Tách quyền theo công việc, dùng token ngắn hạn nếu nền tảng hỗ trợ và tránh chia sẻ một token dùng chung cho nhiều pipeline.
+Separate permissions by job, use short-lived tokens where supported by the platform, and avoid sharing a single token across many pipelines.
 
-## 7. Tránh truyền secret qua command line và log
+## 7. Avoid Passing Secrets via Command Line and Logs
 
-Một cách có vẻ tiện là truyền password trực tiếp trong đối số:
+A seemingly convenient approach is passing a password directly in an argument:
 
     ./gradlew publish -PrepoPassword=real-secret
 
-Hoặc:
+Or:
 
     mvn deploy -DrepoPassword=real-secret
 
-Không nên làm như vậy. Đối số dòng lệnh có thể xuất hiện trong lịch sử shell, danh sách tiến trình, log CI hoặc thông tin chẩn đoán. Nó cũng có thể bị lưu trong script hoặc tài liệu nếu người dùng sao chép nguyên lệnh.
+Do not do this. Command-line arguments can appear in shell history, process listings, CI logs, or diagnostic dumps. They can also end up saved in scripts or docs if someone copies the command verbatim.
 
-Ưu tiên biến môi trường được CI hoặc hệ điều hành cung cấp, secret manager, hoặc tệp cấu hình riêng có quyền truy cập hạn chế. Dù dùng nguồn nào, vẫn phải tránh:
+Prefer environment variables supplied by CI or the OS, a secret manager, or a private config file with restricted permissions. Regardless of the source, avoid:
 
-- In toàn bộ biến môi trường.
-- Bật log HTTP hoặc debug có chứa Authorization header.
-- In chuỗi kết nối đầy đủ.
-- Đưa secret vào exception message.
-- Ghi credentials vào báo cáo kiểm thử.
-- Lưu secret trong cache build hoặc artifact được chia sẻ.
+- Printing all environment variables.
+- Enabling HTTP or debug logging that includes `Authorization` headers.
+- Printing full connection strings.
+- Including secrets in exception messages.
+- Writing credentials into test reports.
+- Storing secrets inside build caches or shared artifacts.
 
-Nếu cần chẩn đoán request, hãy ghi endpoint đã loại bỏ thông tin nhạy cảm, mã trạng thái và mã correlation thay vì header hoặc token.
+If you need to diagnose a request, log the sanitized endpoint, status code, and correlation ID rather than headers or tokens.
 
-## 8. Dùng .gitignore đúng cách
+## 8. Using `.gitignore` Properly
 
-Tệp .gitignore có thể ngăn những tệp cấu hình local chưa được theo dõi bị thêm vào repository.
+A `.gitignore` file can prevent untracked local configuration files from being added to the repository.
 
-Ví dụ:
+Example:
 
     # Local environment files
     .env
@@ -282,105 +282,105 @@ Ví dụ:
     # Local build credentials
     gradle.properties
 
-Quy tắc cuối chỉ phù hợp nếu dự án không cần commit một gradle.properties dùng chung. Nếu repository cần tệp này cho cấu hình không nhạy cảm, hãy ignore tệp local theo cách cụ thể hơn hoặc đặt secret ở thư mục người dùng Gradle.
+The last rule is only appropriate if the project does not need to commit a shared `gradle.properties`. If the repository needs that file for non-sensitive settings, ignore a more specific local file or place secrets in the Gradle user home directory.
 
-Một số tệp cấu hình có thể vừa chứa cấu hình chung vừa chứa secret. Trong trường hợp đó, tách chúng thành:
+Some config files may hold both shared settings and secrets. In that case, split them into:
 
-- Tệp mẫu hoặc cấu hình mặc định có thể commit.
-- Tệp local chứa giá trị riêng, được bỏ qua.
-- Secret được cấp từ CI hoặc secret manager khi cần.
+- A template or default config file that can be committed.
+- A local file holding private values, which is ignored.
+- Secrets supplied from CI or a secret manager when needed.
 
-### Kiểm tra tệp có bị ignore không
+### Checking Whether a File Is Ignored
 
-Có thể kiểm tra quy tắc đã khớp:
+Verify that a rule matches:
 
     git check-ignore -v .env
 
-Xem trạng thái cả tệp bị bỏ qua:
+Inspect status including ignored files:
 
     git status --short --ignored
 
-Lưu ý rằng .gitignore không ngừng theo dõi một tệp đã được commit. Nếu tệp đã nằm trong Git index, thêm quy tắc ignore không loại nó khỏi lịch sử theo dõi.
+Note that `.gitignore` does not stop tracking a file that has already been committed. If a file is already in the Git index, adding an ignore rule does not remove it from tracking history.
 
-Để ngừng theo dõi một tệp nhưng giữ bản local:
+To stop tracking a file while keeping the local copy:
 
     git rm --cached application-local.properties
 
-Sau đó kiểm tra git status và commit thay đổi. Tệp sẽ bị loại khỏi phiên bản repository tiếp theo, nhưng vẫn còn trong lịch sử commit cũ. Nếu tệp chứa secret thật, cần xử lý như sự cố lộ secret, không chỉ dựa vào .gitignore.
+Then check `git status` and commit the change. The file is removed from subsequent repository versions, though it remains in older commit history. If the file contained a real secret, handle it as a secret exposure incident rather than relying solely on `.gitignore`.
 
-## 9. Nếu secret đã bị commit hoặc đẩy lên remote
+## 9. If a Secret Has Already Been Committed or Pushed to Remote
 
-Hãy coi bí mật đã commit là bị lộ, kể cả khi repository private hoặc commit chỉ tồn tại trong thời gian ngắn.
+Treat a committed secret as compromised, even if the repository is private or the commit only existed briefly.
 
-Các bước xử lý nên bắt đầu bằng việc vô hiệu hóa giá trị cũ:
+Remediation steps should begin by invalidating the old value:
 
-1. Thu hồi token, đổi mật khẩu hoặc xoay vòng khóa bị lộ.
-2. Cấp credentials mới với quyền tối thiểu cần thiết.
-3. Cập nhật secret manager, CI và môi trường chạy để dùng giá trị mới.
-4. Xác định nơi bí mật đã xuất hiện: commit, branch, tag, pull request, log, artifact, cache, fork và bản clone.
-5. Xóa giá trị khỏi tệp hiện tại và thêm quy tắc ignore hoặc chuyển sang cấu hình bên ngoài.
-6. Nếu chính sách yêu cầu, phối hợp viết lại lịch sử Git để loại bỏ dữ liệu nhạy cảm, sau đó thông báo cho những người có bản clone cần đồng bộ lại.
-7. Chạy secret scanning và rà soát lại các nguồn có thể chứa bản sao.
+1. Revoke the token, change the password, or rotate the exposed key.
+2. Issue new credentials with the minimum required permissions.
+3. Update secret managers, CI, and runtime environments to use the new value.
+4. Identify everywhere the secret appeared: commits, branches, tags, pull requests, logs, artifacts, caches, forks, and clones.
+5. Remove the value from current files and add ignore rules or move to external configuration.
+6. If policy requires, coordinate rewriting Git history to purge sensitive data, then notify anyone with clones to re-synchronize.
+7. Run secret scanning and re-audit sources that might hold copies.
 
-Xóa secret khỏi commit mới không làm nó biến mất khỏi các commit cũ. Viết lại lịch sử có thể giảm khả năng truy cập từ repository chính, nhưng không xóa được các bản sao độc lập đã được người khác lấy về. Vì vậy, thu hồi hoặc xoay vòng credentials là bước ưu tiên; làm sạch lịch sử là bước xử lý bổ sung.
+Removing a secret in a new commit does not remove it from older commits. Rewriting history can reduce exposure from the main repository, but it cannot delete independent clones already pulled by others. Therefore, revoking or rotating credentials is the top priority; cleaning history is a supplementary step.
 
-Không nên tiếp tục sử dụng token cũ trong lúc chờ dọn lịch sử. Nếu secret có quyền truy cập rộng, cần đánh giá hoạt động bất thường trong khoảng thời gian nó có thể bị lộ.
+Do not continue using the old token while waiting to clean history. If the secret had broad access, audit for unusual activity during the window in which it may have been exposed.
 
-## 10. Mã hóa tệp cấu hình có giải quyết được vấn đề không?
+## 10. Does Encrypting Config Files Solve the Problem?
 
-Mã hóa có thể hữu ích khi cần lưu trữ hoặc chia sẻ một số cấu hình nhạy cảm, nhưng cần xác định ai giữ khóa giải mã và ở đâu.
+Encryption can be useful when storing or sharing certain sensitive configuration, but you must consider who holds the decryption key and where.
 
-Nếu repository chứa tệp đã mã hóa nhưng khóa giải mã được commit cùng repository, người lấy được repository có cả hai thành phần và có thể giải mã. Khi đó, mã hóa không cung cấp ranh giới bảo mật hữu ích.
+If the repository holds an encrypted file while the decryption key is committed to the same repository, anyone with repository access has both pieces and can decrypt it. In that case, encryption provides no meaningful security boundary.
 
-Một thiết kế phù hợp hơn là:
+A more sound design is:
 
-- Lưu tệp cấu hình mã hóa trong nơi được phép chia sẻ nếu có nhu cầu.
-- Giữ khóa giải mã trong secret manager hoặc hệ thống quản lý khóa độc lập.
-- Chỉ cấp quyền giải mã cho người hoặc job thực sự cần.
-- Ghi nhận cách xoay vòng khóa và xử lý khi thành viên rời nhóm.
+- Store encrypted config files where sharing is permitted if needed.
+- Keep the decryption key in an independent secret manager or key management system.
+- Grant decryption permission only to people or jobs that truly need it.
+- Document how to rotate keys and handle team member departures.
 
-Đối với nhiều dự án, không cần commit tệp secret mã hóa. Sử dụng secret manager của nền tảng CI hoặc môi trường triển khai thường đơn giản và dễ kiểm soát hơn.
+For many projects, committing encrypted secret files is unnecessary. Using the CI platform's or deployment environment's secret manager is simpler and easier to govern.
 
-## 11. Quy tắc bảo vệ bí mật trong build và runtime
+## 11. Rules for Protecting Secrets in Build and Runtime
 
-### Không để secret xuất hiện trong đầu ra build
+### Never Let Secrets Appear in Build Outputs
 
-Task build có thể tạo JAR, báo cáo, manifest, metadata hoặc file cấu hình được đóng gói. Hãy kiểm tra để chắc chắn credentials không bị chép vào artifact. Không đặt password trong resource mặc định hoặc thuộc tính build được ghi lại trong manifest.
+Build tasks can create JARs, reports, manifests, metadata, or packaged config files. Verify that credentials are not copied into artifacts. Do not place passwords in default resources or build properties recorded in manifests.
 
-Nếu task cần secret để ký artifact, chỉ dùng nó trong bước ký và không ghi giá trị vào đầu ra. Kiểm tra log để bảo đảm lệnh ký không in khóa hoặc password.
+If a task needs a secret to sign artifacts, use it only during the signing step and do not write the value into outputs. Check logs to ensure the signing command does not print keys or passwords.
 
-### Không dùng secret production trong unit test
+### Do Not Use Production Secrets in Unit Tests
 
-Unit test nên dùng dữ liệu giả và dependency thay thế. Integration test có thể cần dịch vụ thật trong môi trường kiểm thử, nhưng credentials nên được cấp riêng cho môi trường đó với quyền và dữ liệu giới hạn. Không dùng tài khoản production chỉ để chạy test.
+Unit tests should use mock data and test doubles. Integration tests may require real services in a test environment, but credentials should be provisioned specifically for that environment with restricted permissions and data. Never use production accounts merely to run tests.
 
-### Giữ cấu hình an toàn theo môi trường
+### Keep Configuration Safe Per Environment
 
-Local, CI, staging và production thường có host, database và credentials khác nhau. Tên biến có thể nhất quán, nhưng giá trị được cấp từ từng môi trường.
+Local, CI, staging, and production normally have different hosts, databases, and credentials. Variable names can stay consistent while values are supplied by each environment.
 
-Ví dụ:
+Example:
 
     DB_HOST
     DB_NAME
     DB_USER
     DB_PASSWORD
 
-Ứng dụng đọc cùng một bộ tên biến, còn nền tảng triển khai cung cấp giá trị phù hợp cho môi trường đang chạy. Cách này giúp tránh thay đổi mã nguồn chỉ vì chuyển từ local sang staging hoặc production.
+The application reads the same set of variable names, while the deployment platform supplies the appropriate values for the running environment. This avoids editing source code just to move from local to staging or production.
 
-### Giới hạn quyền và thời hạn
+### Limit Permissions and Lifetimes
 
-Mỗi secret nên có:
+Every secret should have:
 
-- Chủ sở hữu hoặc nhóm chịu trách nhiệm.
-- Mục đích sử dụng rõ ràng.
-- Phạm vi quyền tối thiểu.
-- Thời hạn hoặc lịch xoay vòng.
-- Quy trình thu hồi khi bị lộ hoặc không còn cần thiết.
+- An owner or responsible team.
+- A clear purpose.
+- Least-privilege scope.
+- An expiration or rotation schedule.
+- A revocation procedure when exposed or no longer needed.
 
-Token đọc package không nên có quyền xóa repository. Credentials dùng cho kiểm thử không nên có quyền ghi dữ liệu production. Giới hạn quyền làm giảm tác động khi secret bị lộ.
+A package-read token should not have permission to delete repositories. Test credentials should not have permission to write production data. Limiting permissions reduces impact if a secret leaks.
 
-## 12. Ví dụ cấu trúc repository an toàn
+## 12. Example of a Secure Repository Structure
 
-Một dự án Java có thể tổ chức như sau:
+A Java project can be organized as follows:
 
     product-app/
       .gitignore
@@ -399,88 +399,88 @@ Một dự án Java có thể tổ chức như sau:
       local/
         application-local.properties
 
-Trong ví dụ này:
+In this example:
 
-- README.md hướng dẫn cách thiết lập và chạy ứng dụng.
-- application.example.properties chứa tên thuộc tính và giá trị minh họa, không chứa secret.
-- application-local.properties chứa giá trị riêng của máy và được .gitignore bỏ qua.
-- application.properties chứa cấu hình mặc định không nhạy cảm hoặc tham chiếu đến biến môi trường.
-- CI cấp secret vào đúng bước cần thiết.
+- `README.md` explains how to set up and run the application.
+- `application.example.properties` contains property names and illustrative values, with no secrets.
+- `application-local.properties` holds machine-specific values and is ignored by `.gitignore`.
+- `application.properties` contains non-sensitive default config or references to environment variables.
+- CI injects secrets into the exact steps that need them.
 
-Nếu không cần thư mục local trong repository, người dùng có thể tạo tệp local bên ngoài cây mã nguồn. Điều quan trọng là ứng dụng có quy tắc rõ ràng để nạp cấu hình và không vô tình đóng gói tệp local vào artifact.
+If a `local` directory inside the repository is unnecessary, users can create local files outside the source tree. What matters is that the application has clear rules for loading configuration and never accidentally packages local files into artifacts.
 
-## 13. Kiểm tra secret trước khi commit
+## 13. Checking for Secrets Before Committing
 
-Trước khi commit, cần xem nội dung thay đổi thay vì chỉ dựa vào trạng thái tên tệp:
+Before committing, review the actual diffs rather than relying solely on file name status:
 
     git status --short
     git diff --cached
 
-Kiểm tra các tệp được stage, đặc biệt là:
+Inspect staged files, especially:
 
-- Tệp properties, YAML, JSON và XML.
-- Script shell, PowerShell và build script.
-- Workflow CI.
-- Tệp cấu hình IDE.
-- Tài liệu và ví dụ lệnh.
-- Tệp chứng thư, khóa và cấu hình deploy.
+- Properties, YAML, JSON, and XML files.
+- Shell scripts, PowerShell scripts, and build scripts.
+- CI workflows.
+- IDE configuration files.
+- Documentation and command examples.
+- Certificates, keys, and deployment configs.
 
-Có thể tích hợp secret scanning vào pre-commit, CI hoặc nền tảng quản lý repository. Scanner giúp phát hiện chuỗi có hình dạng giống token, private key hoặc credential đã biết. Nó không thay thế việc thiết kế nguồn cấu hình đúng và không bảo đảm phát hiện mọi bí mật.
+You can integrate secret scanning into pre-commit hooks, CI, or repository hosting platforms. Scanners help detect strings matching known token, private key, or credential patterns. They do not replace proper configuration design and do not guarantee catching every secret.
 
-Nếu scanner phát hiện giá trị nghi ngờ, xác minh xem đó có phải secret thật hay không bằng quy trình an toàn. Không sao chép giá trị nghi ngờ vào issue hoặc chat công khai để hỏi.
+If a scanner flags a suspicious value, verify whether it is a real secret through a secure process. Never paste suspicious values into public issues or team chats to ask about them.
 
-## 14. Quy trình thiết lập cho thành viên mới
+## 14. Onboarding Workflow for New Team Members
 
-Một thành viên mới nên có thể clone repository và thiết lập môi trường mà không cần nhận một tệp cấu hình chứa mọi mật khẩu từ người khác.
+A new team member should be able to clone the repository and set up their environment without receiving a config file containing everyone's passwords from a teammate.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Clone repository và đọc README.
-2. Xác định các biến môi trường hoặc thuộc tính cấu hình được liệt kê trong tệp mẫu.
-3. Xin quyền truy cập qua quy trình quản lý danh tính của nhóm.
-4. Tạo cấu hình local hoặc đăng nhập vào secret manager theo hướng dẫn.
-5. Cấp giá trị chỉ cho tiến trình hoặc môi trường cần dùng.
-6. Chạy build và kiểm thử với credentials có quyền tối thiểu.
-7. Kiểm tra git status để chắc chắn tệp local và secret không bị stage.
+1. Clone the repository and read `README`.
+2. Identify the environment variables or configuration properties listed in template files.
+3. Request access through the team's identity management process.
+4. Create local configuration or log into the secret manager per instructions.
+5. Supply values only to the process or environment that needs them.
+6. Run the build and tests using least-privilege credentials.
+7. Check `git status` to ensure local files and secrets are not staged.
 
-Không gửi mật khẩu qua commit, chat nhóm hoặc tài liệu chia sẻ rộng. Dùng kênh cấp quyền và chia sẻ bí mật đã được tổ chức phê duyệt.
+Never send passwords via commits, group chats, or widely shared documents. Use your organization's approved provisioning and secret-sharing channels.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-### Đổi tên secret thành một thuộc tính cấu hình nhưng vẫn commit giá trị
+### Renaming a Secret to a Config Property While Still Committing the Value
 
-Chuyển password từ mã Java sang application.properties không giải quyết vấn đề nếu tệp properties vẫn được commit với password thật. Cần tách giá trị ra khỏi tệp được quản lý.
+Moving a password from Java code into `application.properties` does not solve the problem if the properties file is still committed with the real password. Separate the value from managed files.
 
-### Chỉ xóa secret khỏi phiên bản mới nhất
+### Removing a Secret Only from the Latest Version
 
-Commit xóa một dòng không làm mất các phiên bản cũ. Hãy thu hồi secret và xử lý lịch sử, log, artifact hoặc bản sao theo quy trình sự cố.
+A commit deleting a line does not erase older versions. Revoke the secret and address history, logs, artifacts, or copies according to incident response procedures.
 
-### Nghĩ rằng repository private là nơi lưu bí mật
+### Thinking a Private Repository Is a Safe Place for Secrets
 
-Repository private vẫn có nhiều người, dịch vụ và bản clone truy cập. Hãy dùng hệ thống quản lý secret chuyên dụng.
+Private repositories are still accessed by many people, services, and clones. Use a dedicated secret management system.
 
-### In secret để kiểm tra cấu hình
+### Printing Secrets to Verify Configuration
 
-Không cần in password để xác nhận nó đã được nạp. Chỉ ghi trạng thái có hoặc thiếu, và che dữ liệu nhạy cảm trong log.
+You do not need to print a password to confirm it was loaded. Log only present or missing status, and mask sensitive data in logs.
 
-### Dùng một token quyền cao cho mọi môi trường
+### Using One High-Privilege Token Across All Environments
 
-Token dùng chung cho local, CI và production làm tăng phạm vi thiệt hại. Hãy tách theo môi trường và mục đích, giới hạn quyền và thời hạn.
+A token shared across local, CI, and production widens the blast radius. Separate by environment and purpose, and limit permissions and lifetimes.
 
-### Coi .gitignore là biện pháp xóa dữ liệu đã commit
+### Treating `.gitignore` as a Way to Delete Committed Data
 
-.gitignore chỉ giúp bỏ qua tệp chưa được theo dõi. Tệp đã commit vẫn nằm trong lịch sử cho tới khi được xử lý riêng; secret đã lộ cần được thu hồi.
+`.gitignore` only ignores untracked files. Already-committed files remain in history until handled separately; exposed secrets must be revoked.
 
-## 16. Nguyên tắc tổ chức cấu hình an toàn
+## 16. Principles for Secure Configuration Organization
 
-Một cấu hình dễ bảo trì và an toàn thường tuân theo các nguyên tắc:
+Maintainable and secure configuration typically follows these principles:
 
-- Commit cấu trúc cấu hình, tên biến, giá trị mặc định không nhạy cảm và tệp mẫu.
-- Cấp secret từ secret manager, biến môi trường hoặc tệp local có quyền truy cập hạn chế.
-- Tách cấu hình build khỏi cấu hình runtime và tách credentials theo mục đích.
-- Không đưa secret vào mã nguồn, build script, đối số dòng lệnh, log hoặc artifact.
-- Giới hạn quyền, phạm vi và thời hạn của từng credential.
-- Dùng secret scanning và xem lại diff trước khi commit.
-- Xoay vòng ngay khi có dấu hiệu lộ; làm sạch lịch sử là biện pháp bổ sung.
+- Commit configuration structure, variable names, non-sensitive defaults, and template files.
+- Supply secrets from a secret manager, environment variables, or access-restricted local files.
+- Separate build configuration from runtime configuration and separate credentials by purpose.
+- Never put secrets in source code, build scripts, command-line arguments, logs, or artifacts.
+- Limit permissions, scope, and lifetime of each credential.
+- Use secret scanning and inspect diffs before committing.
+- Rotate immediately upon signs of exposure; cleaning history is supplementary.
 
-Mục tiêu là để repository có đủ thông tin giúp mọi người hiểu và tái tạo quy trình build, trong khi chỉ những người hoặc tiến trình được cấp quyền mới có thể lấy giá trị bí mật. Khi cấu hình được tách đúng, cùng một mã nguồn có thể chạy ở local, CI, staging và production bằng những credentials riêng mà không phải sửa hoặc commit lại mã nguồn.
+The goal is for the repository to hold enough information for anyone to understand and reproduce the build workflow, while only authorized people or processes can obtain secret values. When configuration is properly separated, the exact same source code can run in local, CI, staging, and production using distinct credentials without editing or recommitting code.

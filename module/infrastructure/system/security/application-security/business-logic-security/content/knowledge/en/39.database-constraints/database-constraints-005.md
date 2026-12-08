@@ -1,69 +1,69 @@
 # Constraint error translation
 
-## 1. Vì sao lỗi constraint cần được dịch sang ngôn ngữ nghiệp vụ?
+## 1. Why must constraint errors be translated into business language?
 
-Database constraint là lớp bảo vệ cuối cho nhiều bất biến nghiệp vụ: không tạo trùng một ý định hoàn tiền, không tham chiếu đơn hàng của tenant khác, không lưu số tiền âm hoặc không vượt giới hạn dữ liệu đã định nghĩa.
+Database constraints are the final line of defense for many business invariants: preventing duplicate refund intents, preventing references to another tenant's order, rejecting negative monetary amounts, or preventing exceeding defined data limits.
 
-Khi constraint chặn một thao tác, ứng dụng nhận lỗi kỹ thuật từ driver hoặc framework. Nếu trả nguyên lỗi đó cho client, hệ thống có thể làm lộ tên bảng, tên cột, câu SQL, giá trị khóa hoặc sự tồn tại của dữ liệu mà người gọi không có quyền biết. Nếu gom mọi lỗi thành một thông báo chung không có phân loại, client lại không biết cần sửa request, đọc kết quả cũ hay chờ và thử lại.
+When a constraint blocks an operation, the application receives a technical error from the driver or framework. Returning that raw error to the client can leak table names, column names, SQL statements, key values, or the existence of data the caller is not permitted to know. Collapsing every error into a generic uncategorized message leaves the client unable to tell whether to fix the request, read an existing result, or wait and retry.
 
-**Constraint error translation** là việc diễn giải một lỗi ràng buộc đã nhận diện trong ngữ cảnh thao tác, rồi chuyển nó thành kết quả nghiệp vụ hoặc lỗi hệ thống phù hợp. Việc dịch lỗi không làm constraint biến mất và không thay thế yêu cầu rollback.
+**Constraint error translation** is interpreting an identified constraint failure within the operation's context and turning it into an appropriate business result or safe system error. Translating errors does not make the constraint disappear and does not replace rollback requirements.
 
-Trong bảo mật logic nghiệp vụ, lớp dịch lỗi cần giữ các mục tiêu:
+In business logic security, the translation layer must uphold these goals:
 
-- Không biến một yêu cầu bị database từ chối thành thành công giả.
-- Không để retry vượt ràng buộc hoặc tạo thêm tác dụng.
-- Không tiết lộ dữ liệu chéo tenant hay ngoài quyền theo đối tượng.
-- Không che lỗi lập trình bằng cách đổ mọi lỗi toàn vẹn cho người dùng.
-- Giữ mã lỗi công khai ổn định khi cấu trúc database thay đổi.
+- Never turn a database-rejected request into a fake success.
+- Never let retries bypass constraints or create duplicate side effects.
+- Never leak cross-tenant data or information outside object-level authorization.
+- Never mask programming bugs by blaming every integrity failure on the user.
+- Keep public error codes stable as database structures evolve.
 
-## 2. Phân biệt ba loại kết quả
+## 2. Distinguish three outcome categories
 
-Một lỗi database không tự xác định được người dùng có sai hay không. Cần phân biệt:
+A database error does not by itself tell you whether the user was at fault. Distinguish:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Example | Handling direction |
 |---|---|---|
-| Từ chối nghiệp vụ đã dự kiến | Hai request đồng thời xác nhận cùng một ý định chỉ được thực hiện một lần | Trả xung đột hoặc xử lý idempotency theo bằng chứng |
-| Lỗi toàn vẹn ngoài dự kiến | Server quên gán `tenant_id`, hoặc ghi trạng thái nội bộ không hợp lệ | Hủy thao tác, báo lỗi hệ thống an toàn và điều tra |
-| Lỗi không thuộc constraint | Deadlock, mất kết nối, timeout hoặc chưa rõ kết quả commit | Áp dụng chính sách transaction và phục hồi tương ứng |
+| Expected business rejection | Two concurrent requests confirm the same single-use intent | Return conflict or handle idempotency based on evidence |
+| Unexpected integrity failure | Server forgot to assign `tenant_id`, or wrote an invalid internal state | Abort operation, return safe system error, and investigate |
+| Non-constraint error | Deadlock, connection loss, timeout, or uncertain commit outcome | Apply corresponding transaction and recovery policy |
 
-Ví dụ một lỗi `NOT NULL` trên trường `amount_minor` có thể do client thiếu dữ liệu nếu hợp đồng đầu vào cho phép đi đến đó, nhưng cũng có thể do lỗi mapping của server. Một lỗi cùng loại trên `created_by_actor_id` do server phải tự gán thường là lỗi nội bộ.
+For instance, a `NOT NULL` error on `amount_minor` may be missing client input if the input contract allows reaching that point, or it could be a server mapping bug. The same error on `created_by_actor_id`, which the server must assign itself, is usually an internal bug.
 
-Không ánh xạ toàn bộ nhóm “integrity violation” thành HTTP 400. Phân loại sai có thể làm hệ thống bỏ qua cảnh báo về dữ liệu hỏng hoặc khiến client liên tục gửi lại một lệnh không thể thành công.
+Do not map the entire "integrity violation" category to HTTP 400. Misclassification can cause the system to miss alerts about corrupt data or cause clients to keep retrying a command that can never succeed.
 
-## 3. Nguồn thông tin để nhận diện lỗi
+## 3. Sources of information for error identification
 
-Ưu tiên metadata có cấu trúc từ driver hoặc framework:
+Prefer structured metadata from the driver or framework:
 
 ```text
-database/dialect đã cấu hình
-SQLSTATE hoặc mã lỗi của hệ quản trị
-tên constraint được driver cung cấp
-tên bảng/cột nếu có và phù hợp để dùng nội bộ
-ngữ cảnh thao tác do server xác định
-giai đoạn lỗi: statement, flush hoặc commit
+configured database/dialect
+SQLSTATE or DBMS error code
+constraint name supplied by driver
+table/column name if available and safe for internal use
+server-determined operation context
+failure phase: statement, flush, or commit
 ```
 
-Không nhận tên thao tác, tên constraint hoặc loại database từ request client để quyết định cách dịch. Các giá trị này phải đến từ đường thực thi và cấu hình đáng tin cậy.
+Never take the operation name, constraint name, or database type from the client request to decide how to translate. These values must come from trusted execution paths and configuration.
 
-### 3.1. Ví dụ SQLSTATE trong PostgreSQL
+### 3.1. SQLSTATE examples in PostgreSQL
 
-| SQLSTATE | Ý nghĩa | Có đủ để suy ra lỗi nghiệp vụ không? |
+| SQLSTATE | Meaning | Enough to infer the business error? |
 |---|---|---|
-| `23505` | Vi phạm tính duy nhất | Chưa; cần biết định danh nào trùng và ở thao tác nào |
-| `23503` | Vi phạm khóa ngoại | Chưa; có thể là tham chiếu không hợp lệ, cuộc đua hoặc lỗi nội bộ |
-| `23502` | Vi phạm `NOT NULL` | Chưa; cần xác định trường nào và ai chịu trách nhiệm cấp giá trị |
-| `23514` | Vi phạm `CHECK` | Chưa; cần biết bất biến cụ thể và ngữ cảnh thay đổi |
-| `23P01` | Vi phạm exclusion constraint | Chưa; có thể là xung đột khoảng thời gian hoặc một quy tắc khác |
-| `40001` | Serialization failure | Không phải lỗi constraint; xem chính sách retry transaction |
-| `40P01` | Deadlock detected | Không phải lỗi constraint; cần xử lý transaction bị hủy và đồng thời |
+| `23505` | Unique violation | No; need to know which identifier collided and in which operation |
+| `23503` | Foreign key violation | No; could be invalid reference, race condition, or internal bug |
+| `23502` | `NOT NULL` violation | No; need to identify which field and who was responsible for supplying it |
+| `23514` | `CHECK` violation | No; need to know the specific invariant and change context |
+| `23P01` | Exclusion constraint violation | No; could be a time-interval conflict or another rule |
+| `40001` | Serialization failure | Not a constraint error; see transaction retry policy |
+| `40P01` | Deadlock detected | Not a constraint error; handle aborted transaction and concurrency |
 
-Các mã trên là ví dụ cho PostgreSQL. Hệ quản trị khác có thể dùng mã vendor, cấu trúc exception hoặc chi tiết khác. Không áp dụng bảng này cho mọi driver mà không có adapter phù hợp.
+These codes are PostgreSQL examples. Other DBMSs may use vendor codes, different exception structures, or different details. Do not apply this table across all drivers without an appropriate adapter.
 
-Nhóm SQLSTATE giúp phân loại rộng nhưng không thay thế danh mục constraint cụ thể. Một vi phạm unique trên khóa idempotency và một vi phạm unique trên định danh người dùng có hành vi công khai khác nhau.
+SQLSTATE categories enable broad classification but do not replace a specific constraint catalog. A unique violation on an idempotency key and a unique violation on a user identifier have different public behaviors.
 
-### 3.2. Không phân tích chuỗi thông báo như hợp đồng chính
+### 3.2. Do not parse message strings as the primary contract
 
-Mẫu dễ hỏng:
+Fragile pattern:
 
 ```java
 if (exception.getMessage().contains("duplicate key")) {
@@ -71,15 +71,15 @@ if (exception.getMessage().contains("duplicate key")) {
 }
 ```
 
-Thông báo có thể thay đổi theo phiên bản, ngôn ngữ, lớp bọc hoặc chứa giá trị dữ liệu. Việc tìm chuỗi cũng có thể nhầm lỗi ở một bước khác với lỗi mà handler dự kiến.
+Messages can vary by version, locale, wrapper layer, or embedded data values. Substring matching can also confuse an error at a different step with the error the handler anticipated.
 
-Nếu không lấy được metadata đáng tin cậy, dùng nhánh lỗi hệ thống an toàn và ghi nhận để điều tra, thay vì đoán kết quả nghiệp vụ từ một đoạn message.
+If reliable metadata cannot be extracted, fall back to a safe system error branch and record it for investigation rather than guessing a business outcome from a message fragment.
 
-## 4. Đặt tên constraint theo hợp đồng nội bộ rõ ràng
+## 4. Name constraints under a clear internal contract
 
-Tên constraint có chủ đích giúp ứng dụng nhận diện bất biến ổn định hơn so với tên tự sinh không được quản lý.
+Intentional constraint names help the application identify invariants much more reliably than unmanaged auto-generated names.
 
-Ví dụ schema PostgreSQL rút gọn:
+Abbreviated PostgreSQL schema example:
 
 ```sql
 CREATE TABLE orders (
@@ -120,39 +120,39 @@ CREATE TABLE refunds (
 );
 ```
 
-Đây là ví dụ phục vụ nhận diện lỗi, chưa phải mô hình hoàn tiền đầy đủ. Bảng còn cần những dữ liệu và quy tắc phù hợp như loại tiền, phê duyệt, trạng thái ý định, liên kết giao dịch và kiểm soát tổng tiền hoàn.
+This is an example for error identification, not a complete refund model. The tables also need appropriate data and rules such as currency, approvals, intent state, transaction linkage, and total refund controls.
 
-Khóa ngoại tổng hợp ràng buộc đơn hàng thuộc đúng tenant ghi trên bản ghi refund. Nó không tự chứng minh người gọi có quyền trên đơn đó; `tenant_id` vẫn phải đến từ ngữ cảnh đáng tin cậy và quyền theo đối tượng phải được kiểm tra.
+The composite foreign key constrains the order to belong to the same tenant recorded on the refund. It does not prove the caller has permission on that order; `tenant_id` must still come from trusted context and object-level authorization must be enforced.
 
-Ràng buộc trên `refunded_minor` kiểm soát giá trị của dòng orders, không tự chứng minh nó bằng tổng các refund ở bảng khác. Muốn bảo vệ quan hệ tổng đó cần thiết kế transaction, cập nhật và đối soát tương ứng.
+The constraint on `refunded_minor` guards the value on the orders row, without proving by itself that it equals the sum of refunds in the other table. Protecting that aggregate invariant requires corresponding transaction design, updates, and reconciliation.
 
-`CHECK` trong SQL thường không từ chối một biểu thức chỉ cho kết quả unknown do `NULL`. Vì vậy, các trường bắt buộc trong ví dụ có `NOT NULL` riêng, không dựa vào điều kiện `> 0` để thay thế.
+SQL `CHECK` typically does not reject an expression evaluating to unknown due to `NULL`. Therefore, required fields in the example declare `NOT NULL` separately rather than relying on `> 0` conditions to substitute.
 
-## 5. Ánh xạ theo constraint và ngữ cảnh thao tác
+## 5. Map by constraint and operation context
 
-Một danh mục dịch lỗi nên kết hợp ít nhất tên constraint, loại lỗi và thao tác server đang thực hiện.
+A translation catalog should combine at least constraint name, error type, and the operation the server is executing.
 
-| Constraint hoặc nhóm | Ngữ cảnh đã xác nhận | Ý nghĩa có thể công khai |
+| Constraint or group | Confirmed context | Meaning safe to expose |
 |---|---|---|
-| `uq_refunds_tenant_intent` | Tạo refund cho một ý định mà người gọi được phép thao tác | Ý định đã có kết quả hoặc đang xung đột; cần kiểm tra luồng idempotency |
-| `fk_refunds_tenant_order` | Đơn hàng không còn khả dụng trong phạm vi thao tác hợp lệ | Đối tượng không khả dụng hoặc trạng thái đã thay đổi, theo chính sách tiết lộ |
-| `ck_orders_refunded_within_paid` | Một phép tăng tổng tiền đã được xác định là nhánh kiểm tra giới hạn | Xung đột giới hạn hoàn tiền, nếu nguyên nhân đúng với quy tắc dự kiến |
-| `ck_refunds_amount_positive` | Server đã chuẩn hóa số tiền nhưng vẫn ghi số không hợp lệ | Có thể là lỗi triển khai cần điều tra, không mặc định lỗi client |
-| Constraint không có trong danh mục | Bất kỳ | Lỗi hệ thống an toàn; không đoán và không lộ cấu trúc database |
+| `uq_refunds_tenant_intent` | Creating a refund for an intent the caller is authorized to act on | Intent already has an outcome or is conflicting; inspect idempotency flow |
+| `fk_refunds_tenant_order` | Order no longer available within valid operation scope | Object unavailable or state changed, per disclosure policy |
+| `ck_orders_refunded_within_paid` | A total-increase path known to be the limit-check branch | Refund limit conflict, if cause matches expected rule |
+| `ck_refunds_amount_positive` | Server already normalized amount yet still wrote invalid value | Likely implementation bug requiring investigation; do not blame client by default |
+| Constraint not in catalog | Any | Safe system error; do not guess and do not expose database structure |
 
-Tên constraint không tự cung cấp đầy đủ nguyên nhân. Ví dụ `ck_orders_refunded_within_paid` có thể bị vi phạm vì tăng quá giới hạn, nhưng cũng có thể vì một đường code ghi số âm hoặc giảm `paid_minor` sai. Chỉ dịch thành lỗi giới hạn khi ngữ cảnh đủ để chứng minh đó là nhánh hợp lệ đã dự kiến.
+A constraint name alone does not supply the full root cause. For example, `ck_orders_refunded_within_paid` can be violated by exceeding the limit, or by a code path writing a negative number or improperly reducing `paid_minor`. Translate it into a limit error only when context proves it came from the expected valid branch.
 
-Không suy ra quyền xem một đối tượng từ việc lỗi khóa ngoại nhắc đến nó. Handler chỉ được dùng thông tin trong phạm vi mà người gọi đã được phép nhận.
+Never infer permission to view an object because a foreign key error mentions it. The handler may only use information within the scope the caller is authorized to receive.
 
-### 5.1. Kiểm tra trước không loại bỏ lỗi đồng thời
+### 5.1. Pre-checks do not eliminate concurrent failures
 
-Ứng dụng có thể kiểm tra “chưa có refund cho ý định này”, nhưng request khác có thể ghi trước khi transaction hiện tại insert. Constraint vẫn cần thiết để quyết định cuối.
+The application may check "no refund exists for this intent yet", yet another request can write before the current transaction inserts. The constraint remains necessary to make the final decision.
 
-Kiểm tra đầu vào sớm giúp trả lỗi rõ và giảm chi phí. Dịch lỗi constraint xử lý lớp bảo vệ còn lại, đặc biệt là cuộc đua và các đường ghi khác. Hai lớp bổ trợ nhau, không thay thế nhau.
+Early input validation yields clear errors and lowers cost. Constraint error translation handles the remaining line of defense, especially races and alternate write paths. The two layers complement rather than replace each other.
 
-## 6. Hợp đồng lỗi công khai ổn định
+## 6. Stable public error contracts
 
-Một lỗi nghiệp vụ có thể có mã ổn định và thông điệp an toàn:
+A business error can have a stable code and a safe message:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -160,71 +160,71 @@ Content-Type: application/json
 
 {
   "code": "REFUND_INTENT_CONFLICT",
-  "message": "Không thể thực hiện yêu cầu ở trạng thái hiện tại.",
+  "message": "The request cannot be completed in its current state.",
   "request_id": "request-73"
 }
 ```
 
-Response không chứa SQLSTATE, tên bảng, tên constraint, câu SQL, giá trị khóa gây trùng hoặc stack trace. `request_id` hỗ trợ đối chiếu nội bộ nhưng không được trở thành khóa cho phép người ngoài đọc log.
+The response contains no SQLSTATE, table name, constraint name, SQL statement, colliding key value, or stack trace. `request_id` supports internal correlation without becoming a handle that lets outsiders read logs.
 
-Mã lỗi công khai nên thể hiện ý nghĩa nghiệp vụ, ví dụ `REFUND_LIMIT_EXCEEDED` hoặc `RESOURCE_NOT_AVAILABLE`, không gắn trực tiếp với tên `ck_...` hoặc tên lớp exception.
+Public error codes should express business meaning, such as `REFUND_LIMIT_EXCEEDED` or `RESOURCE_NOT_AVAILABLE`, rather than coupling directly to `ck_...` names or exception class names.
 
-### 6.1. Chọn HTTP status theo nghĩa nghiệp vụ
+### 6.1. Choose HTTP status by business meaning
 
-| Kết quả đã phân loại | Hướng ánh xạ có thể dùng |
+| Classified outcome | Possible mapping direction |
 |---|---|
-| Request sai định dạng | `400 Bad Request` |
-| Nội dung không đáp ứng quy tắc đầu vào/nghiệp vụ theo hợp đồng API | `422 Unprocessable Content` hoặc mã đã thống nhất |
-| Xung đột với trạng thái hiện tại hoặc định danh đã được dùng | `409 Conflict` |
-| Đối tượng không khả dụng theo chính sách không tiết lộ | `404 Not Found` hoặc cách biểu diễn đã thống nhất |
-| Lỗi toàn vẹn ngoài dự kiến | `500 Internal Server Error` với nội dung an toàn |
-| Hạ tầng tạm thời không khả dụng | Mã tạm thời phù hợp, chẳng hạn `503`, cùng chính sách retry riêng |
+| Malformed request | `400 Bad Request` |
+| Content fails input/business rules per API contract | `422 Unprocessable Content` or agreed code |
+| Conflict with current state or already-used identifier | `409 Conflict` |
+| Object unavailable under non-disclosure policy | `404 Not Found` or agreed representation |
+| Unexpected integrity failure | `500 Internal Server Error` with safe content |
+| Infrastructure temporarily unavailable | Appropriate transient code, such as `503`, with dedicated retry policy |
 
-Đây là lựa chọn thiết kế, không phải phép ánh xạ một-một từ SQLSTATE sang HTTP. Một vi phạm unique ở luồng đăng ký công khai có thể cần phản hồi tránh xác nhận tài khoản đã tồn tại, thay vì trả thông báo chi tiết như màn hình quản trị có quyền.
+These are design choices, not a one-to-one mapping from SQLSTATE to HTTP. A unique violation on a public sign-up flow may require a response avoiding confirming whether an account exists, rather than returning a detailed message like an authorized admin screen.
 
-Chỉ khai báo khả năng retry khi biết client nên thử lại hành động nào. Với xung đột do ý định đã thực hiện, gửi key mới để “thử lại” có thể tạo rủi ro nghiệp vụ chứ không phải cách phục hồi.
+Declare retryability only when you know which action the client should retry. On a conflict from an already-executed intent, sending a new key to "retry" can create business risk rather than recovery.
 
-## 7. Ranh giới transaction phải kết thúc đúng trước khi phục hồi
+## 7. Transaction boundaries must close cleanly before recovery
 
-Một lỗi constraint có thể xảy ra ở câu SQL, khi ORM flush hoặc khi commit đối với ràng buộc được kiểm tra muộn. Không chỉ bao try/catch quanh `repository.save()` rồi cho rằng đã bắt mọi lỗi.
+A constraint failure can occur at the SQL statement, during ORM flush, or at commit for deferred constraints. Do not merely wrap `repository.save()` in try/catch and assume all errors are caught.
 
-Trong PostgreSQL, sau nhiều loại lỗi statement, transaction chuyển sang trạng thái lỗi. Cần rollback toàn bộ hoặc rollback về savepoint hợp lệ đã tạo trước lỗi để tiếp tục theo ngữ nghĩa được hỗ trợ.
+In PostgreSQL, after many statement errors, the transaction enters an aborted state. Roll back the entire transaction or roll back to a valid savepoint created before the error to proceed under supported semantics.
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```text
 BEGIN
   INSERT refund → unique violation
-  bắt exception
-  SELECT refund cũ trong chính transaction đang lỗi
-  trả thành công
+  catch exception
+  SELECT existing refund inside the same aborted transaction
+  return success
 ```
 
-Việc đọc tiếp có thể thất bại; ngay cả khi một lớp khác cho phép quan sát dữ liệu, transaction chung có thể đã rollback-only. Không coi bắt exception là khôi phục được transaction.
+Continuing to read can fail; even if another layer lets data be observed, the overarching transaction may already be rollback-only. Never treat catching an exception as recovering the transaction.
 
-Thiết kế an toàn thường là:
+A safe design is typically:
 
-1. Để transaction manager hoặc mã JDBC kết thúc transaction thất bại đúng cách.
-2. Phân loại lỗi bằng metadata và ngữ cảnh được giữ lại.
-3. Nếu cần phục hồi bằng cách đọc kết quả cũ, dùng transaction/ngữ cảnh mới phù hợp.
-4. Kiểm tra quyền và so khớp đầy đủ trước khi trả kết quả.
+1. Let the transaction manager or JDBC code properly terminate the failed transaction.
+2. Classify the error using preserved metadata and context.
+3. If recovery requires reading the existing outcome, use a suitable new transaction/context.
+4. Check authorization and match full intent before returning a result.
 
-Khi database xác nhận lỗi constraint khiến transaction không commit được, đó là bằng chứng khác với mất kết nối lúc commit. Không gộp một lỗi mạng chưa rõ kết quả vào nhánh “constraint đã từ chối”.
+When the database confirms a constraint error prevented commit, that is different evidence from losing connection at commit. Never lump an uncertain network error into the "constraint rejected" branch.
 
-## 8. Kiến trúc lớp dịch lỗi trong Java
+## 8. Architecture of a translation layer in Java
 
-Một cách tổ chức là tách ba trách nhiệm:
+One way to organize this separates three responsibilities:
 
 ```text
 Driver/framework exception
-    → adapter trích xuất metadata kỹ thuật
-    → classifier theo thao tác và danh mục bất biến
-    → handler trả lỗi nghiệp vụ, phục hồi có điều kiện hoặc lỗi hệ thống
+    → adapter extracts technical metadata
+    → classifier by operation and invariant catalog
+    → handler returns business error, conditional recovery, or system error
 ```
 
-Adapter phụ thuộc driver/framework. Classifier dùng mã nghiệp vụ và ngữ cảnh tin cậy. Tầng HTTP chỉ nhận kết quả đã được phân loại, không tự tìm chữ “duplicate” trong message.
+The adapter depends on the driver/framework. The classifier uses business codes and trusted context. The HTTP layer receives only classified results and never searches messages for "duplicate".
 
-Mã giả Java:
+Java pseudocode:
 
 ```java
 record DbFailure(
@@ -257,138 +257,138 @@ Translation classify(DbFailure failure, TrustedWriteContext context) {
 }
 ```
 
-Đây là mã giả cho adapter PostgreSQL và hai nhánh đã biết. `isKnownPositiveRefundIncrement` phải phản ánh đường ghi được kiểm soát thật, không phải cờ client gửi hoặc một phép đoán từ exception.
+This is pseudocode for a PostgreSQL adapter and two known branches. `isKnownPositiveRefundIncrement` must reflect a genuinely controlled write path, not a client-sent flag or a guess derived from the exception.
 
-`requireExistingIntentResolution` chưa phải thành công và cũng chưa trả tài nguyên cũ. Nó yêu cầu một bước phục hồi có quyền, sau khi transaction lỗi đã kết thúc.
+`requireExistingIntentResolution` is neither a success nor an immediate return of an old resource. It requires an authorized recovery step after the failed transaction has terminated.
 
-### 8.1. Exception có thể bị bọc nhiều lớp
+### 8.1. Exceptions may be wrapped in multiple layers
 
-JDBC, ORM và Spring có thể bọc lỗi gốc trong những exception khác nhau. Một exception tổng quát về tính toàn vẹn không đủ để phân biệt unique, foreign key hoặc check.
+JDBC, ORMs, and Spring can wrap the root error in different exceptions. A generic integrity exception is insufficient to distinguish unique, foreign key, or check violations.
 
-Adapter cần xử lý chuỗi cause và các thông tin bổ sung mà driver hỗ trợ, có giới hạn và tránh vòng lặp. Với batch, cũng cần biết lỗi có thể liên quan đến statement nào; không gán lỗi của một dòng cho tất cả các dòng còn lại khi chưa có bằng chứng.
+The adapter must walk the cause chain and driver-provided metadata, with bounds to avoid cycles. For batches, it should also know which statement an error may belong to; never attribute one row's error to all remaining rows without evidence.
 
-Metadata không phải lúc nào cũng có tên constraint. Ví dụ lỗi bắt buộc không null có thể được nhận diện bằng bảng/cột thay vì một tên ràng buộc riêng. Chỉ dùng những trường đó qua danh mục nội bộ cho phép; không trả tên cột kỹ thuật ra API một cách tự động.
+Metadata does not always include a constraint name. For example, a not-null error may be identified by table/column instead of a named constraint. Use those fields only through an approved internal catalog; never reflect technical column names directly to the API.
 
-Nếu adapter không nhận diện được lỗi, quay về nhánh an toàn và quan sát được. Không lặng lẽ mặc định một vi phạm không biết tên thành một lỗi nghiệp vụ thường gặp.
+If the adapter cannot identify the failure, fall back to the safe, observable branch. Never silently default an unnamed violation to a common business error.
 
-## 9. Unique violation không tự đồng nghĩa với idempotency thành công
+## 9. Unique violations do not automatically equal successful idempotency
 
-Giả sử hai request tạo refund cho cùng `refund_intent_id`. Một request thành công, request còn lại gặp `uq_refunds_tenant_intent`.
+Suppose two requests create a refund for the same `refund_intent_id`. One succeeds; the other hits `uq_refunds_tenant_intent`.
 
-Để trả kết quả cũ như một lần phát lại hợp lệ, cần kiểm tra:
+To return the old result as a valid replay, verify:
 
-- Cùng tenant và đúng phạm vi ý định.
-- Người gọi hiện tại được quyền nhận kết quả.
-- Nội dung có ý nghĩa khớp: đối tượng, số tiền, loại tiền, phiên bản và những điều kiện được hợp đồng quy định.
-- Bản ghi đã có thực sự đại diện cho kết quả phù hợp, không phải một trạng thái chưa xác định hoặc từ chối khác.
-- Không có việc bỏ qua phê duyệt bằng cách mượn kết quả của một request khác.
+- Same tenant and exact intent scope.
+- Current caller is authorized to receive the outcome.
+- Meaningful content matches: target object, amount, currency, version, and contract-defined conditions.
+- The existing record truly represents a matching outcome, not an indeterminate state or a different rejection.
+- No approval step is bypassed by borrowing another request's result.
 
-Cùng một idempotency key nhưng khác fingerprint phải bị từ chối theo hợp đồng. Không dùng lỗi unique làm lý do trả thành công cho payload mới.
+Same idempotency key with a different fingerprint must be rejected per contract. Never use a unique error as an excuse to return success for a new payload.
 
-Với mô hình nhận quyền idempotency, `INSERT ... ON CONFLICT DO NOTHING` có thể giúp tránh ném lỗi ở nhánh xung đột dự kiến. Nhưng vẫn cần đọc đúng bản ghi, so fingerprint và xử lý trạng thái. Không đọc thấy một dòng sau xung đột cũng không tự cấp quyền thực thi.
+With idempotency claim models, `INSERT ... ON CONFLICT DO NOTHING` avoids throwing an error on the expected contention branch. You still must read the exact record, compare fingerprints, and handle state. Failing to read a row after conflict also grants no authority to proceed.
 
-Các khóa unique chỉ đúng trong phạm vi đã thiết kế. Nếu key chỉ unique trong một tenant, truy vấn phục hồi thiếu tenant có thể đọc nhầm dữ liệu. Nếu hai người dùng dùng hai key khác nhau cho cùng một ý định, ràng buộc nghiệp vụ vẫn phải ngăn tác dụng lặp khi cần.
+Unique keys hold only within their designed scope. If a key is unique only within a tenant, a recovery lookup omitting tenant can read the wrong data. If two users use two different keys for the same intent, business constraints must still prevent duplicate side effects when required.
 
-## 10. Foreign key violation: không biến database thành công cụ dò dữ liệu
+## 10. Foreign key violations: do not turn the database into a data-probing oracle
 
-Một lỗi khóa ngoại có thể xảy ra vì đối tượng không tồn tại, đã bị xóa đồng thời, thuộc tenant khác hoặc do server truyền sai định danh. Những trường hợp này không có cùng nguyên nhân và không nên lộ toàn bộ khác biệt cho mọi người gọi.
+A foreign key error can happen because the object does not exist, was concurrently deleted, belongs to another tenant, or the server passed the wrong identifier. These cases have different causes and should not expose all distinctions to every caller.
 
-Ví dụ `fk_refunds_tenant_order` từ chối bộ `(tenant_id, order_id)` không khớp. Handler không được tiếp tục tra cứu đơn hàng trên mọi tenant rồi trả “đơn này thuộc tenant B”. Phản hồi phải theo chính sách không tiết lộ và phạm vi người gọi được phép biết.
+For example, `fk_refunds_tenant_order` rejects a mismatched `(tenant_id, order_id)`. The handler must not look up the order across all tenants and return "this order belongs to tenant B". Responses must follow the non-disclosure policy and the scope the caller is permitted to know.
 
-Nếu người gọi có quyền hợp lệ và đối tượng vừa bị xóa trong một cuộc đua, API có thể trả đối tượng không khả dụng hoặc xung đột theo hợp đồng. Nếu tham chiếu phải luôn được server tạo đúng mà vẫn lỗi, cần xem đây là lỗi nội bộ thay vì yêu cầu client sửa một định danh họ không kiểm soát.
+If the caller had valid permission and the object was deleted in a race, the API can return unavailable or conflict per contract. If a reference should always be server-generated validly yet fails, treat it as an internal error instead of asking the client to fix an identifier they do not control.
 
-### 10.1. Quan hệ phụ thuộc bất đồng bộ
+### 10.1. Asynchronous dependencies
 
-Consumer có thể nhận một sự kiện phụ thuộc trước khi bản ghi liên quan xuất hiện ở nguồn nội bộ. Khi đó một lỗi khóa ngoại có thể cần cơ chế chờ hoặc xử lý lại có giới hạn.
+A consumer might receive a dependent event before the related record appears in the local store. In that case, a foreign key failure may need a bounded wait or retry mechanism.
 
-Chính sách này phải xác định loại quan hệ và nguồn sự kiện được phép. Không retry vô hạn mọi lỗi khóa ngoại: một tham chiếu sai tenant hoặc không bao giờ được tạo sẽ làm hàng đợi bị nghẽn và không trở nên hợp lệ sau nhiều lần thử.
+That policy must specify the allowed relationship types and event sources. Never infinitely retry every foreign key error: a cross-tenant reference or a parent that will never be created will stall queues and never become valid across retries.
 
-Không tắt constraint hoặc tạo bản ghi cha giả để “cho chạy qua”. Việc đó có thể phá quyền sở hữu, state machine và khả năng đối soát.
+Never disable constraints or insert fake parent records to "let it pass". Doing so breaks ownership, state machines, and reconciliation.
 
-## 11. CHECK và NOT NULL: bảo vệ dữ liệu, không đổ lỗi tùy tiện
+## 11. CHECK and NOT NULL: guard data without arbitrary blame
 
-Validation đầu vào nên từ chối sớm dữ liệu sai như số tiền không dương hoặc loại tiền không được hỗ trợ. Constraint bảo vệ database trước cuộc đua, lỗi code và những đường ghi khác.
+Input validation should reject invalid inputs early, such as non-positive amounts or unsupported currencies. Constraints protect the database against races, code bugs, and alternate write paths.
 
-Khi constraint vẫn báo lỗi, cần biết nguồn giá trị:
+When a constraint still reports an error, identify the value's source:
 
-| Trường hợp | Cách diễn giải |
+| Case | Interpretation |
 |---|---|
-| Client gửi giá trị sai đã được xác định rõ bởi hợp đồng | Có thể trả lỗi validation phù hợp, không lộ tên cột kỹ thuật |
-| Server tự tính một giá trị trái bất biến | Lỗi hệ thống hoặc lỗi đồng thời cần phân tích, không mặc định lỗi client |
-| Cập nhật tổng bị từ chối do giới hạn đã thay đổi | Có thể trả xung đột nếu đó là nhánh nghiệp vụ được dự kiến |
-| Trường server bắt buộc gán bị null | Thường là lỗi mapping/ngữ cảnh nội bộ cần điều tra |
+| Client sent an invalid value clearly governed by contract | Return an appropriate validation error without exposing technical column names |
+| Server computed a value violating an invariant | System or concurrency bug needing analysis; do not blame client by default |
+| Total update rejected because limit changed | May return conflict if that is an expected business branch |
+| Server-assigned required field was null | Usually an internal mapping/context bug needing investigation |
 
-Không đọc phần chi tiết “failing row contains ...” rồi trả lại cho client. Nó có thể chứa nhiều trường hơn dữ liệu client đã gửi, bao gồm thông tin nội bộ hoặc dữ liệu từ đối tượng khác.
+Never parse "failing row contains ..." details and return them to the client. They can include more fields than the client sent, including internal data or values from other objects.
 
-### 11.1. Bảo vệ cả đơn vị nghiệp vụ khi có lỗi
+### 11.1. Protect the whole business unit on failure
 
-Nếu một transaction đã cập nhật tổng tiền rồi insert refund vi phạm check, cần hủy những thay đổi phải nguyên tử cùng refund đó. Dịch lỗi thành một object lỗi không tự làm transaction rollback.
+If a transaction updated a total and then a refund insert violated a check, cancel any changes that must be atomic with that refund. Translating an error into an error object does not roll back the transaction automatically.
 
-Chỉ dùng savepoint và partial success khi hợp đồng nghiệp vụ cho phép. Ví dụ một import có thể chấp nhận từng dòng độc lập theo thiết kế, nhưng không được bỏ một bước ghi sổ bắt buộc rồi commit phần tăng tổng tiền hoàn.
+Use savepoints and partial success only when the business contract allows. For instance, an import might accept independent rows by design, yet must never skip a mandatory ledger entry and commit the refund-total increment.
 
-Với batch, phản hồi từng dòng phải dựa trên kết quả thực tế của transaction hoặc savepoint tương ứng. Không đánh dấu các dòng trước là thành công nếu toàn bộ batch cuối cùng đã rollback.
+In batches, per-row responses must reflect the actual outcome of the corresponding transaction or savepoint. Never mark earlier rows as succeeded if the entire batch ultimately rolled back.
 
-## 12. Bắt lỗi ở flush và commit trong ứng dụng Java
+## 12. Catching errors at flush and commit in Java applications
 
-ORM có thể trì hoãn SQL đến lúc flush hoặc commit. Method gọi `save()` thành công không chứng minh database đã chấp nhận dữ liệu.
+ORMs can defer SQL until flush or commit. A `save()` call returning normally does not prove the database accepted the data.
 
 ```text
-Controller gọi service transactional
-  → service thay đổi entity
-  → service trả giá trị
-  → interceptor flush/commit
-  → constraint violation xuất hiện
+Controller calls transactional service
+  → service mutates entity
+  → service returns value
+  → interceptor flushes/commits
+  → constraint violation occurs
 ```
 
-Nếu try/catch chỉ ở bên trong service và lỗi phát sinh sau khi method trả về, nhánh bắt lỗi đó không bao phủ được thời điểm commit. Ranh giới xử lý cần bao quanh lời gọi transaction thực tế hoặc dùng cơ chế xử lý exception phù hợp của framework sau khi transaction manager đã kết thúc.
+If try/catch sits only inside the service and the error arises after the method returns, that catch block does not cover commit time. Error handling boundaries must wrap the actual transaction invocation or use appropriate framework exception handling after the transaction manager finishes.
 
-Flush tường minh có thể giúp phát hiện một số lỗi sớm, nhưng không thay thế commit và không bảo đảm mọi constraint được kiểm tra ở đó. Constraint kiểm tra muộn có thể chỉ thất bại khi kết thúc transaction.
+Explicit flushing can surface some errors earlier, but does not replace commit and does not guarantee every constraint is checked there. Deferred constraints can still fail only at transaction end.
 
-### 12.1. Quy tắc exception của framework vẫn quan trọng
+### 12.1. Framework exception rules still matter
 
-Nếu bắt lỗi persistence rồi đổi thành checked exception, phải bảo đảm quy tắc rollback vẫn đúng với transaction manager và cấu hình đang dùng. Không giả định mọi exception mới đều hủy transaction.
+If catching a persistence error and converting it into a checked exception, ensure rollback rules still align with the transaction manager and active configuration. Do not assume every new exception rolls back the transaction.
 
-Nếu transaction đã rollback-only, bắt exception rồi trả response thành công không xóa được trạng thái đó. Lỗi có thể xuất hiện khi outer kết thúc, chẳng hạn một thông báo rollback ngoài dự kiến theo cơ chế framework.
+If the transaction is already marked rollback-only, catching an exception and returning a success response does not clear that state. Errors may surface when the outer boundary closes, such as an unexpected rollback failure from the framework.
 
-Một thiết kế rõ ràng là để lớp thực thi transaction trả kết quả chỉ sau commit, còn tầng dịch lỗi xử lý failure đã được gắn ngữ cảnh. Các hành động phục hồi có đọc database được thực hiện sau khi transaction cũ đã kết thúc đúng cách.
+A clean design lets the transaction executor return results only after commit, while the translation layer handles contextualized failures. Recovery actions that read the database execute after the old transaction has properly closed.
 
-### 12.2. Không tạo tác dụng bên ngoài trước khi biết kết quả
+### 12.2. Do not trigger external side effects before knowing the outcome
 
-Gửi email thành công, phát event trực tiếp hoặc gọi API thanh toán trước commit có thể tạo tác dụng dù constraint sau đó làm database rollback.
+Sending success emails, publishing events directly, or calling payment APIs before commit can create side effects even if a constraint later forces a database rollback.
 
-Khi cần phát sự kiện bền vững sau thay đổi, có thể ghi outbox trong cùng transaction. Worker gửi lại theo cơ chế chống lặp của đường phát. Dịch lỗi constraint không hoàn tác một email hoặc giao dịch ngoài database đã xảy ra.
+When durable events must be emitted after changes, write to an outbox in the same transaction. Workers deliver with delivery-path deduplication. Translating a constraint error does not undo an email or external transaction that already happened.
 
-## 13. Chính sách retry theo loại lỗi
+## 13. Retry policies by error category
 
-| Loại lỗi đã xác định | Retry tự động có phù hợp không? | Điều kiện cần giữ |
+| Identified failure type | Automatic retry appropriate? | Conditions to maintain |
 |---|---|---|
-| Unique của cùng ý định/idempotency | Thường cần tra cứu kết quả hoặc trả xung đột, không chạy mới mù quáng | Cùng scope, fingerprint và quyền hiện tại |
-| Check đầu vào không hợp lệ | Không thử lại nguyên request với cùng dữ liệu để mong kết quả khác | Sửa nội dung theo hợp đồng, vẫn giữ quy tắc ý định |
-| Foreign key sai hoặc ngoài phạm vi | Không retry tùy tiện | Phân loại nguyên nhân và quyền trước |
-| Phụ thuộc bất đồng bộ được phép đến trễ | Có thể chờ và xử lý lại có giới hạn | Chỉ cho quan hệ/nguồn đã được định nghĩa |
-| Deadlock hoặc serialization failure xác nhận transaction bị hủy | Có thể thử lại toàn bộ transaction | Không có tác dụng ngoài phạm vi chưa được chống lặp; kiểm tra lại dữ liệu |
-| Mất kết nối hoặc chưa rõ commit | Không kết luận chưa có tác dụng | Tra cứu operation, đối soát và giữ định danh ổn định |
-| Constraint lạ hoặc lỗi mapping nội bộ | Không tự mở rộng điều kiện để cho request qua | Hủy an toàn và điều tra |
+| Unique on same intent/idempotency | Usually look up outcome or return conflict; do not blindly re-run as new | Same scope, fingerprint, and current permissions |
+| Invalid input check | Do not retry the exact request expecting a different result | Fix content per contract while preserving intent rules |
+| Invalid or out-of-scope foreign key | Do not retry arbitrarily | Classify root cause and authorization first |
+| Allowed late-arriving async dependency | May wait and reprocess with bounds | Only for defined relationships/sources |
+| Confirmed aborted deadlock or serialization failure | May retry entire transaction | No non-deduplicated external side effects; re-read data |
+| Connection loss or uncertain commit | Do not conclude no effect occurred | Look up operation, reconcile, and keep stable identifier |
+| Unknown constraint or internal mapping bug | Do not relax conditions to let request pass | Abort safely and investigate |
 
-Không nhét mọi exception database vào một annotation retry chung. Mỗi lần thử có thể lại đi qua gọi dịch vụ ngoài hoặc tiêu thụ tài nguyên, và một lỗi dữ liệu không trở thành lỗi tạm thời chỉ vì được thử nhiều lần.
+Do not lump every database exception into a blanket retry annotation. Each attempt could re-trigger external calls or consume resources, and a data error never turns into a transient error simply by retrying.
 
-Nếu retry transaction được phép, bắt đầu transaction mới từ ranh giới đúng, đọc lại dữ liệu và kiểm tra quyền/phê duyệt theo chính sách. Giới hạn số lần thử, thời gian tổng và dùng backoff phù hợp; không ngủ trong một transaction đang giữ khóa.
+When transaction retries are allowed, start a fresh transaction from the proper boundary, re-read data, and re-verify authorization/approvals per policy. Cap attempts and total time, using suitable backoff; never sleep inside a transaction holding locks.
 
-Client mất kết nối không chứng minh server đã hủy. Key mới không phải cách sửa chung cho một response lỗi. Các hướng dẫn công khai phải giúp client giữ đúng danh tính ý định khi tra cứu hoặc retry.
+A client losing connection does not prove the server aborted. A new key is not a general fix for an error response. Public guidance must help clients keep the exact intent identity when querying or retrying.
 
-## 14. Bảo mật thông tin trong response và telemetry
+## 14. Information security in responses and telemetry
 
-### 14.1. Tránh oracle về sự tồn tại của dữ liệu
+### 14.1. Avoid existence oracles
 
-Các phản hồi như “email đã tồn tại”, “mã đơn này thuộc khách hàng khác” hoặc “tên tài khoản quản trị đã được dùng” có thể hỗ trợ dò dữ liệu nếu công khai không đúng ngữ cảnh.
+Responses like "email already exists", "this order belongs to another customer", or "admin username is taken" can aid data enumeration if exposed in the wrong context.
 
-Kiểm tra quyền trước khi thực hiện thay đổi và áp dụng chính sách phản hồi nhất quán. Lớp dịch lỗi là lớp phòng vệ bổ sung, không phải chỗ dùng thông tin lỗi database để xác định quyền mà lẽ ra phải kiểm tra trước.
+Enforce authorization before making changes and apply consistent response policies. The translation layer is a supplementary defense, not a place to use database error details to determine permissions that should have been checked upfront.
 
-Trong một giao diện quản trị được cấp quyền, thông tin chi tiết hơn có thể phù hợp. Cần phân biệt quyền đó bằng ngữ cảnh server, không bằng một cờ `debug=true` hoặc `isAdmin` do client gửi.
+In an authorized admin UI, richer diagnostics may be appropriate. Distinguish that authority via server-side context, never via a client-supplied `debug=true` or `isAdmin` flag.
 
-### 14.2. Nội bộ cũng cần tối thiểu hóa dữ liệu
+### 14.2. Minimize data internally too
 
-Log có cấu trúc có thể ghi:
+Structured logs can record:
 
 ```json
 {
@@ -401,96 +401,96 @@ Log có cấu trúc có thể ghi:
 }
 ```
 
-Không thêm nguyên SQL, bind parameters, failing row, token hoặc payload thanh toán vào log theo mặc định. Ghi cả stack trace của exception database cũng có thể kéo theo message chứa dữ liệu; cần chính sách lọc và quyền đọc log phù hợp.
+Do not include raw SQL, bind parameters, failing rows, tokens, or payment payloads in logs by default. Logging full database exception stack traces can also pull in data-bearing messages; apply redaction policies and appropriate log access controls.
 
-Nếu ghi `transaction_outcome`, chỉ dùng giá trị đã có bằng chứng. Phát hiện lỗi statement không tự chứng minh mọi tác dụng ngoài transaction đã được hoàn tác.
+If logging `transaction_outcome`, use only evidenced values. Detecting a statement error does not prove all effects outside the transaction were undone.
 
-Metric nên dùng các nhóm hữu hạn như thao tác, loại lỗi và mã phân loại đã biết. Không dùng message, key, user ID hoặc tên constraint tùy ý chưa chuẩn hóa làm nhãn có số lượng giá trị không giới hạn.
+Metrics should use bounded dimensions such as operation, error type, and known classification code. Never use raw messages, keys, user IDs, or unnormalized arbitrary constraint names as unbounded labels.
 
-## 15. Quản lý danh mục dịch lỗi qua migration
+## 15. Managing the translation catalog across migrations
 
-Constraint là hợp đồng nội bộ giữa database và ứng dụng. Đổi tên, tách bảng hoặc thay cơ chế ràng buộc có thể làm lớp dịch lỗi mất khả năng nhận diện nếu triển khai không đồng bộ.
+Constraints are an internal contract between the database and the application. Renaming, splitting tables, or changing constraint mechanisms can blind the translation layer if deployed out of sync.
 
-Một danh mục có thể ghi:
+A catalog entry can record:
 
 ```text
-dialect và phạm vi schema/bảng
-tên constraint hoặc metadata thay thế được cho phép
-nhóm thao tác/đường ghi
-mã nghiệp vụ ổn định
-điều kiện để phân loại là lỗi dự kiến
-chính sách phục hồi hoặc retry
-chủ sở hữu bất biến
+dialect and schema/table scope
+allowed constraint name or fallback metadata
+operation/write-path group
+stable business code
+conditions for classifying as expected failure
+recovery or retry policy
+invariant owner
 ```
 
-Tên constraint có thể trùng ở những bảng hoặc schema khác nhau theo quy tắc của hệ quản trị. Vì vậy không mặc định tên đơn lẻ là định danh toàn cục. Kết hợp metadata relation và đường ghi tin cậy khi cần, như guard trong ví dụ Java.
+Constraint names can collide across different tables or schemas under DBMS rules. Therefore, never assume a single name is globally unique. Combine relation metadata and trusted write paths when needed, as in the guard in the Java example.
 
-Khi đổi tên constraint trong triển khai nhiều phiên bản, có thể cần hỗ trợ cả tên cũ và mới trong một giai đoạn chuyển tiếp, rồi loại bỏ ánh xạ cũ sau khi chắc chắn không còn node hoặc schema cũ liên quan.
+When renaming a constraint across multi-version deployments, you may need to support both old and new names during a transition window, then remove the old mapping once no old nodes or schemas remain.
 
-Mã lỗi công khai không cần đổi chỉ vì tên constraint đổi. Nếu ý nghĩa bất biến thay đổi, phải đánh giá lại hành vi nghiệp vụ thay vì giữ mapping cũ một cách máy móc.
+Public error codes need not change merely because a constraint was renamed. If the invariant's meaning changes, re-evaluate business behavior rather than keeping the old mapping mechanically.
 
-Không dùng wildcard quá rộng như “mọi constraint bắt đầu bằng `uq_` đều là `ALREADY_EXISTS`”. Một unique mới có thể bảo vệ một quy tắc hoàn toàn khác, và việc biến nó thành lỗi thường gặp sẽ che lỗi triển khai.
+Do not use overly broad wildcards like "every constraint starting with `uq_` is `ALREADY_EXISTS`". A new unique constraint may guard an entirely different rule, and turning it into a generic error hides implementation bugs.
 
-## 16. Kiểm thử lớp dịch lỗi
+## 16. Testing the error translation layer
 
-### 16.1. Kiểm thử nhận diện trên hệ quản trị thực tế
+### 16.1. Test recognition against the real DBMS
 
-Mock một exception có chuỗi “duplicate” chỉ kiểm tra mẫu chuỗi đã giả định. Với những nhánh quan trọng, cần xác minh metadata và lớp bọc thực tế mà driver/framework cung cấp khi vi phạm constraint.
+Mocking an exception containing the string "duplicate" tests only an assumed string pattern. For critical branches, verify the actual metadata and wrapper hierarchy supplied by the driver/framework upon constraint violation.
 
-Kiểm tra unique, foreign key, check, not-null và những loại constraint thật sự được sử dụng. Nếu lỗi không có tên constraint, xác nhận adapter không tự đoán một mapping không có căn cứ.
+Test unique, foreign key, check, not-null, and whichever constraint types are actually used. When an error lacks a constraint name, verify the adapter does not guess an ungrounded mapping.
 
-Các test nên tập trung vào ràng buộc có ảnh hưởng nghiệp vụ và ranh giới dịch lỗi, không lặp lại mọi câu SQL chỉ để chứng minh database có tính năng constraint.
+Tests should focus on business-impacting constraints and translation boundaries rather than repeating every SQL statement just to prove the database has constraint features.
 
-### 16.2. Kiểm thử rollback và thời điểm lỗi
+### 16.2. Test rollback and failure timing
 
-Gây lỗi sau khi một thay đổi bắt buộc khác đã được thực hiện, rồi đọc database bằng connection/ngữ cảnh độc lập sau khi transaction kết thúc. Xác nhận không còn dữ liệu một phần trái bất biến.
+Trigger a failure after another required mutation has run, then read the database on an independent connection/context after the transaction ends. Confirm no partial data violating invariants remains.
 
-Thử lỗi tại statement, flush và commit khi mô hình có ràng buộc kiểm tra muộn. Kiểm tra cả trường hợp exception bị bọc hoặc được chuyển loại và quy tắc rollback của framework.
+Test failures at statement, flush, and commit when the model includes deferred constraints. Test cases where exceptions are wrapped or translated, along with framework rollback rules.
 
-Không chỉ dùng một test luôn tự rollback ở cuối rồi kết luận production có cùng hành vi. Cần biết test nào thật sự quan sát commit và exception ở ranh giới transaction thực tế.
+Do not rely solely on tests that auto-roll back at the end and conclude production behaves the same. Know which tests actually observe commits and exceptions at real transaction boundaries.
 
-### 16.3. Kiểm thử đồng thời và idempotency
+### 16.3. Test concurrency and idempotency
 
-Gửi hai request cùng ý định qua connection độc lập. Xác nhận chỉ có số tác dụng nghiệp vụ cho phép, request còn lại nhận kết quả hoặc xung đột đúng hợp đồng.
+Send two requests with the same intent over independent connections. Confirm only the permitted number of business effects occur and the remaining request gets the contract-defined outcome or conflict.
 
-Sau đó giữ key nhưng đổi amount/currency, đổi tenant, đổi chủ thể hoặc đối tượng. Không được trả kết quả cũ ngoài quyền hoặc đánh dấu thành công cho payload khác.
+Then keep the key while changing amount/currency, tenant, principal, or target object. Never return an old outcome outside permissions or mark a different payload as succeeded.
 
-Với unique violation cần đọc lại, xác nhận việc tra cứu diễn ra sau khi transaction lỗi đã kết thúc và dùng đúng phạm vi. Không chỉ kiểm tra mã HTTP.
+For unique violations requiring lookup, verify the lookup runs after the failed transaction has closed and uses the proper scope. Do not assert only HTTP status codes.
 
-### 16.4. Kiểm thử nội dung lỗi công khai
+### 16.4. Test public error content
 
-Response không được chứa tên bảng/cột/constraint, SQL, giá trị khóa, stack trace hoặc thông tin xác nhận dữ liệu ngoài quyền.
+Responses must not contain table/column/constraint names, SQL, key values, stack traces, or unauthorized data existence confirmations.
 
-Thử constraint không biết tên, metadata thiếu, lỗi ở bảng khác có tên constraint giống nhau và tên đã đổi trong migration. Kỳ vọng là phân loại đúng hoặc fallback an toàn, không biến lỗi lạ thành thành công.
+Test unknown constraints, missing metadata, failures in other tables sharing the same constraint name, and names changed during migrations. Expect accurate classification or safe fallback, never turning an unfamiliar error into success.
 
-Kiểm tra cả log/trace của đường lỗi: response sạch không có nghĩa dữ liệu nhạy cảm không bị đẩy vào telemetry.
+Inspect logs/traces on the error path too: a clean response does not guarantee sensitive data was not pushed into telemetry.
 
-## 17. Quan sát và xử lý lỗi ngoài dự kiến
+## 17. Monitoring and handling unexpected failures
 
-Theo dõi tỷ lệ lỗi theo nhóm constraint đã biết, thao tác, kết quả phục hồi và số lỗi không nhận diện được. Một đợt tăng unique violation có thể do client dùng lại ý định sai, tải đồng thời hoặc thay đổi triển khai; cần ngữ cảnh để phân biệt.
+Track error rates by known constraint group, operation, recovery outcome, and unrecognized failure counts. A surge in unique violations can come from clients misusing intents, concurrent traffic, or deployment changes; context is needed to distinguish them.
 
-Lỗi check/not-null ngoài dự kiến tăng sau khi triển khai có thể chỉ ra lỗi mapping hoặc một đường ghi không tuân thủ bất biến. Không sửa bằng cách bỏ constraint hoặc nới classifier để trả lỗi client cho dễ vận hành.
+Unexpected check/not-null spikes after deployment may point to mapping bugs or a write path violating invariants. Do not fix them by dropping constraints or loosening the classifier to return client errors for operational convenience.
 
-Quy trình điều tra nên xác định:
+An investigation runbook should establish:
 
-1. Thao tác và transaction nào đã thất bại, có tác dụng ngoài database không.
-2. SQLSTATE và metadata nào đã được nhận diện, có đúng relation/constraint không.
-3. Phần dữ liệu nào do client gửi và phần nào do server tự tạo.
-4. Constraint đang chặn một cuộc đua hợp lệ hay bộc lộ lỗi triển khai.
-5. Có cần đọc kết quả cũ, đối soát hoặc sửa code/dữ liệu theo quy trình hay không.
-6. Mã lỗi công khai và log có tiết lộ dữ liệu không cần thiết không.
+1. Which operation and transaction failed, and whether any non-database side effects occurred.
+2. Which SQLSTATE and metadata were identified, and whether the relation/constraint matched.
+3. Which data came from the client and which was server-generated.
+4. Whether the constraint blocked a legitimate race or exposed an implementation bug.
+5. Whether reading an old result, reconciling, or fixing code/data per process is required.
+6. Whether public error codes or logs leaked unnecessary data.
 
-Nếu có lỗi dịch, điều chỉnh danh mục cùng kiểm tra hồi quy cho tình huống cụ thể. Giữ constraint bảo vệ bất biến trong khi xử lý nguyên nhân; thay đổi chính sách nghiệp vụ phải là một quyết định có chủ đích.
+If a translation bug is found, update the catalog alongside regression tests for the exact scenario. Keep the constraint guarding the invariant while addressing root causes; changing business policy must be a deliberate decision.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Một lỗi constraint được nhận diện bằng metadata nào, có phụ thuộc message không?
-2. Cùng SQLSTATE có thể mang những ý nghĩa nghiệp vụ khác nhau ở đâu?
-3. Constraint, schema/bảng và đường ghi đã được ghép đúng chưa?
-4. Exception có thể xuất hiện ở statement, flush hay commit, và ai kết thúc transaction lỗi?
-5. Unique violation cần trả xung đột hay đọc kết quả cũ, dựa trên bằng chứng nào?
-6. Response hoặc log có thể lộ giá trị khóa, dữ liệu chéo tenant hoặc sự tồn tại của tài khoản không?
-7. Lỗi nào được retry, lỗi nào cần sửa request và lỗi nào phải điều tra nội bộ?
-8. Khi migration đổi tên constraint, mã lỗi công khai và khả năng bảo vệ bất biến có còn ổn định không?
+1. Which metadata identifies a constraint failure, and does it depend on message strings?
+2. Where can the same SQLSTATE carry different business meanings?
+3. Are constraint, schema/table, and write path matched accurately?
+4. Can exceptions arise at statement, flush, or commit, and who terminates the aborted transaction?
+5. When should a unique violation return a conflict versus read an old result, and based on what evidence?
+6. Could responses or logs leak key values, cross-tenant data, or account existence?
+7. Which errors are retryable, which require fixing the request, and which demand internal investigation?
+8. When a migration renames a constraint, do public error codes and invariant protection remain stable?
 
-Constraint error translation cần giữ nguyên quyết định bảo vệ của database, diễn giải đúng trong ngữ cảnh nghiệp vụ và kết thúc transaction theo đúng ngữ nghĩa. Một lớp dịch lỗi tốt giúp client nhận hướng xử lý ổn định, đồng thời không biến vi phạm bất biến, lỗi quyền hoặc kết quả chưa xác định thành thành công hay thông tin bị tiết lộ ngoài ý muốn.
+Constraint error translation must preserve the database's protective decision, interpret it accurately in business context, and terminate transactions according to proper semantics. A solid translation layer gives clients stable guidance while never turning invariant violations, authorization errors, or indeterminate outcomes into fake successes or unintended disclosures.

@@ -1,71 +1,71 @@
-# Thay thế toàn bộ giá trị thay vì thay đổi từng thuộc tính bên trong
+# Replacing the Whole Value Instead of Mutating Individual Attributes
 
-Trong Domain-Driven Design (DDD), **Value Object** biểu diễn một khái niệm nghiệp vụ được xác định bởi các giá trị thuộc tính của nó, không phải bởi một danh tính riêng. Một địa chỉ, khoảng thời gian, số tiền hoặc tọa độ thường được nhận diện bằng nội dung của nó. Khi một trong các giá trị thành phần thay đổi, ta tạo một Value Object mới đại diện cho giá trị hoàn chỉnh rồi thay thế giá trị cũ tại nơi sở hữu nó.
+In Domain-Driven Design (DDD), a **Value Object** represents a business concept defined by the values of its attributes, not by a separate identity. An address, time period, monetary amount, or coordinate is typically recognized by its contents. When one of the constituent values changes, we create a new Value Object representing the complete value and replace the old value wherever it is held.
 
-Cách làm này thường đi cùng tính bất biến (*immutability*): sau khi được tạo, một Value Object không bị sửa các thuộc tính bên trong. Thay đổi được biểu diễn bằng một đối tượng mới đã được kiểm tra đầy đủ. Nhờ vậy, mô hình miền tránh được trạng thái trung gian không hợp lệ, các quy tắc liên quan được kiểm tra cùng lúc và việc so sánh giá trị trở nên dễ hiểu.
+This approach usually goes hand in hand with *immutability*: once created, a Value Object does not have its internal attributes modified. Changes are represented by a new object that has been fully validated. Consequently, the domain model avoids invalid intermediate states, related rules are validated together, and value comparisons become straightforward to understand.
 
-Ví dụ, khi khách hàng đổi địa chỉ giao hàng, hệ thống tạo một `Address` mới từ đầy đủ thông tin cần thiết rồi gán nó cho đơn hàng. Đơn hàng vẫn là cùng một entity với cùng danh tính; chỉ giá trị địa chỉ mà nó đang tham chiếu được thay thế. Bài học này giải thích nguyên tắc đó, cách áp dụng trong Java và những điểm cần chú ý khi cập nhật, lưu trữ và kiểm thử Value Object.
+For example, when a customer changes their shipping address, the system creates a new `Address` from all required details and assigns it to the order. The order remains the same entity with the same identity; only the address value it references is replaced. This lesson explains that principle, how to apply it in Java, and what to watch out for when updating, persisting, and testing Value Objects.
 
-## 1. Value Object được xác định bởi giá trị
+## 1. A Value Object Is Defined by Value
 
-Một Value Object mô tả một thuộc tính hoặc khái niệm miền thông qua dữ liệu và ý nghĩa của dữ liệu đó. Hai Value Object cùng loại có cùng giá trị thành phần thường được xem là bằng nhau, dù chúng được tạo ở hai thời điểm hoặc hai vị trí bộ nhớ khác nhau.
+A Value Object describes a domain attribute or concept through data and the meaning of that data. Two Value Objects of the same type with identical component values are normally considered equal, even if created at different times or in different memory locations.
 
-Ví dụ:
+Examples:
 
-- `Money(150000, VND)` biểu diễn một số tiền.
-- `DateRange(2026-11-01, 2026-11-30)` biểu diễn một khoảng thời gian.
-- `Address(...)` biểu diễn một địa chỉ giao hàng.
-- `GeoPoint(10.78, 106.69)` biểu diễn một vị trí địa lý.
-- `EmailAddress("a@example.com")` biểu diễn một địa chỉ email hợp lệ theo quy tắc của miền.
+- `Money(150000, VND)` represents a monetary amount.
+- `DateRange(2026-11-01, 2026-11-30)` represents a time period.
+- `Address(...)` represents a shipping address.
+- `GeoPoint(10.78, 106.69)` represents a geographic location.
+- `EmailAddress("a@example.com")` represents a valid email address according to domain rules.
 
-Value Object không có identity nghiệp vụ riêng. Nếu một địa chỉ thay đổi số nhà, ta không cần theo dõi “địa chỉ cũ đã biến đổi thành địa chỉ mới” như một entity có vòng đời riêng. Ta chỉ cần giá trị địa chỉ mới, trừ khi nghiệp vụ có nhu cầu lưu lịch sử địa chỉ như một khái niệm độc lập.
+A Value Object has no separate business identity. If an address changes its street number, we do not need to track "the old address transformed into the new address" as an entity with its own lifecycle. We simply need the new address value, unless the business requires storing address history as an independent concept.
 
-Điều này khác với Entity. Một `Order` vẫn là cùng một đơn hàng dù địa chỉ giao hàng, trạng thái hoặc ghi chú thay đổi. Entity có identity ổn định; Value Object mô tả giá trị mà entity đang sử dụng.
+This differs from an Entity. An `Order` remains the same order even if its shipping address, status, or notes change. An Entity has a stable identity; a Value Object describes a value that the entity uses.
 
-## 2. Vì sao thay thế toàn bộ Value Object?
+## 2. Why Replace the Whole Value Object?
 
-Giả sử một địa chỉ gồm số nhà, đường, phường, thành phố và mã bưu chính. Nếu đối tượng cho phép sửa từng thuộc tính độc lập, hệ thống có thể quan sát thấy trạng thái mới chỉ được cập nhật một phần:
+Suppose an address consists of street number, street, ward, city, and postal code. If the object allows mutating each attribute independently, the system can observe a partially updated state:
 
-1. Số nhà đã đổi nhưng đường vẫn cũ.
-2. Phường đã đổi nhưng thành phố chưa đổi.
-3. Mã bưu chính không còn phù hợp với khu vực mới.
-4. Một quy tắc liên thuộc tính bị vi phạm trong khoảng thời gian giữa các lần cập nhật.
+1. The street number has changed, but the street is still the old one.
+2. The ward has changed, but the city has not yet changed.
+3. The postal code no longer matches the new area.
+4. A cross-attribute rule is violated during the interval between updates.
 
-Nếu `Address` bất biến, việc thay đổi diễn ra theo một trình tự rõ ràng:
+If `Address` is immutable, changes occur in a clear sequence:
 
-1. Thu thập đầy đủ các thành phần của địa chỉ mới.
-2. Tạo một `Address` mới.
-3. Kiểm tra các quy tắc trên toàn bộ giá trị.
-4. Chỉ khi đối tượng mới hợp lệ, thay tham chiếu cũ bằng tham chiếu mới.
+1. Gather all components of the new address.
+2. Create a new `Address`.
+3. Validate rules across the entire value.
+4. Only when the new object is valid, replace the old reference with the new reference.
 
 ```mermaid
 flowchart TD
-    A[Address hiện tại] --> B[Nhận thông tin địa chỉ mới]
-    B --> C[Tạo Address mới]
-    C --> D{Giá trị hợp lệ?}
-    D -->|Không| E[Từ chối thay đổi]
-    D -->|Có| F[Thay tham chiếu trong Entity]
-    F --> G[Entity giữ Address mới]
+    A[Current Address] --> B[Receive new address details]
+    B --> C[Create new Address]
+    C --> D{Valid value?}
+    D -->|No| E[Reject change]
+    D -->|Yes| F[Replace reference in Entity]
+    F --> G[Entity holds new Address]
 ```
 
-Việc tạo giá trị mới giúp hệ thống không phải sửa một đối tượng đang được nhiều nơi tham chiếu. Mọi nơi vẫn giữ tham chiếu đến giá trị cũ cho đến khi chúng được cập nhật theo quy trình của mình. Giá trị cũ không bị thay đổi âm thầm.
+Creating a new value prevents the system from mutating an object currently referenced in multiple places. Every place continues to hold a reference to the old value until updated through its own workflow. The old value is never silently altered.
 
-## 3. Tính bất biến và phép thay thế là hai ý liên quan
+## 3. Immutability and Replacement Are Complementary
 
-**Immutability** là đặc tính của Value Object: trạng thái bên trong không đổi sau khi tạo. **Replacement** là cách mô hình biểu diễn một thay đổi: tạo giá trị mới và thay giá trị cũ tại nơi sở hữu.
+**Immutability** is a property of a Value Object: internal state does not change after creation. **Replacement** is how the model expresses a change: create a new value and swap out the old value at the owning site.
 
-Hai ý này bổ trợ cho nhau:
+These two ideas reinforce each other:
 
-- Value Object không có setter để sửa thuộc tính sau khi tạo.
-- Các phương thức biến đổi, nếu có, trả về Value Object mới.
-- Entity hoặc Aggregate sở hữu thuộc tính sẽ thay thế tham chiếu sau khi kiểm tra quy tắc.
-- Đối tượng cũ vẫn giữ nguyên giá trị và có thể được dùng để so sánh hoặc lưu lịch sử nếu cần.
+- Value Objects have no setters to mutate attributes after creation.
+- Transforming methods, if any, return a new Value Object.
+- The owning Entity or Aggregate replaces the reference after validating rules.
+- The old object retains its value and can be used for comparison or history if needed.
 
-Không phải mọi đối tượng trong hệ thống đều phải bất biến. Entity thường có trạng thái thay đổi theo vòng đời. Tuy nhiên, Value Object thường nên bất biến vì danh tính của nó chính là tập giá trị đang biểu diễn.
+Not every object in the system must be immutable. Entities typically have state that changes over their lifecycle. However, Value Objects should generally be immutable because their identity *is* the set of values they represent.
 
-## 4. Ví dụ không tốt: sửa từng thuộc tính của Value Object
+## 4. Bad Example: Mutating Individual Attributes of a Value Object
 
-Một lớp địa chỉ có setter cho từng field có thể được viết như sau:
+An address class with setters for each field might be written like this:
 
 ```java
 public class Address {
@@ -92,15 +92,15 @@ public class Address {
 }
 ```
 
-Đoạn code này cho phép tạo một `Address` rỗng hoặc sửa nó thành trạng thái không nhất quán. Một nơi gọi có thể chỉ cập nhật `street` mà quên cập nhật `ward` hoặc `postalCode`. Các quy tắc bị phân tán giữa nhiều setter và khó bảo đảm tất cả được áp dụng.
+This code allows creating an empty `Address` or mutating it into an inconsistent state. A caller could update `street` and forget to update `ward` or `postalCode`. Rules become scattered across multiple setters and hard to enforce together.
 
-Vấn đề không chỉ là code có nhiều setter. Vấn đề là một khái niệm nghiệp vụ được cập nhật theo từng phần mà không có một điểm kiểm tra toàn bộ giá trị.
+The problem is not just having many setters. The problem is updating a business concept piecemeal without a single validation point for the entire value.
 
-## 5. Tạo Value Object bất biến trong Java
+## 5. Creating Immutable Value Objects in Java
 
-Java `record` phù hợp với nhiều Value Object vì nó cung cấp constructor, accessor và `equals`/`hashCode` dựa trên thành phần. Record không tự động bảo đảm mọi dữ liệu đều hợp lệ hoặc mọi thành phần đều bất biến, vì vậy vẫn cần kiểm tra và phòng vệ dữ liệu mutable.
+Java `record` suits many Value Objects because it provides a constructor, accessors, and component-based `equals`/`hashCode`. Records do not automatically guarantee valid data or deep immutability, so validation and guarding mutable components are still necessary.
 
-### 5.1. Ví dụ Address dùng record
+### 5.1. Address Example Using record
 
 ```java
 package com.example.sales.domain;
@@ -144,13 +144,13 @@ public record Address(
 }
 ```
 
-Sau khi tạo, `Address` không có setter. Phương thức `withPostalCode` không sửa đối tượng hiện tại; nó tạo một đối tượng mới với mã bưu chính mới và các thành phần còn lại được giữ nguyên. Constructor chạy lại toàn bộ kiểm tra.
+Once created, `Address` has no setters. The `withPostalCode` method does not modify the current object; it creates a new object with the new postal code while keeping the remaining components unchanged. The constructor re-runs all validation.
 
-`withPostalCode` là một cách viết tiện lợi khi nghiệp vụ thực sự cho phép thay riêng giá trị đó. Nếu thay đổi một thành phần kéo theo các thành phần khác, nên nhận thông tin đầy đủ và tạo lại toàn bộ `Address` thay vì giữ một phương thức cập nhật đơn lẻ.
+`withPostalCode` is a convenient helper when the business genuinely allows changing that single value on its own. If changing one component entails changing others, accept the full details and reconstruct the entire `Address` rather than keeping a single-field update method.
 
-### 5.2. Tạo giá trị mới bằng constructor
+### 5.2. Creating a New Value via Constructor
 
-Không nhất thiết mọi Value Object đều cần các phương thức `with...`. Một cách rõ ràng là tạo đối tượng mới trực tiếp:
+Not every Value Object needs `with...` methods. A clear approach is creating a new object directly:
 
 ```java
 Address newAddress = new Address(
@@ -162,11 +162,11 @@ Address newAddress = new Address(
 );
 ```
 
-Ưu điểm là người gọi phải cung cấp đầy đủ thành phần cần thiết. Nhược điểm là nếu Value Object có nhiều field, việc truyền lại các giá trị cũ có thể dài. Có thể dùng factory hoặc phương thức tạo bản sao để cải thiện khả năng đọc, nhưng đối tượng kết quả vẫn phải là một giá trị hoàn chỉnh, hợp lệ.
+The advantage is that callers must supply all required components. The drawback is that if a Value Object has many fields, repeating unchanged values can be verbose. You can use factories or copy methods to improve readability, as long as the resulting object is still a complete, valid value.
 
-## 6. Thay thế Value Object bên trong Entity
+## 6. Replacing Value Objects Inside an Entity
 
-Entity có thể thay đổi trạng thái của chính nó. Điều quan trọng là Entity không sửa thuộc tính bên trong Value Object; nó thay thế toàn bộ tham chiếu sau khi kiểm tra quy tắc nghiệp vụ.
+An Entity can change its own state. What matters is that the Entity does not mutate attributes inside the Value Object; it replaces the entire reference after validating business rules.
 
 ```java
 package com.example.sales.domain;
@@ -202,21 +202,21 @@ public class Order {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Order` là Entity vì có `OrderId` và vòng đời riêng.
-- `Address` là Value Object vì được xác định bằng các thành phần địa chỉ.
-- `Order.changeShippingAddress` là hành vi nghiệp vụ quyết định khi nào được thay địa chỉ.
-- Khi hợp lệ, entity thay tham chiếu `shippingAddress` bằng một `Address` mới.
-- Địa chỉ cũ không bị sửa và các tham chiếu khác đến nó vẫn nhìn thấy giá trị cũ.
+- `Order` is an Entity because it has an `OrderId` and its own lifecycle.
+- `Address` is a Value Object because it is defined by its address components.
+- `Order.changeShippingAddress` is the business behavior deciding when the address may be changed.
+- When valid, the entity replaces the `shippingAddress` reference with a new `Address`.
+- The old address is not mutated, and other references to it continue to see the old value.
 
-Nếu cần phát domain event, entity hoặc aggregate có thể ghi nhận `ShippingAddressChanged` sau khi thay đổi thành công. Event nên mô tả thay đổi đã được chấp nhận, không phát ra trước khi quy tắc nghiệp vụ được kiểm tra.
+If domain events need to be emitted, the entity or aggregate can record `ShippingAddressChanged` after the change succeeds. Events should describe changes that have been accepted, not be raised before business rules are checked.
 
-## 7. Thay thế toàn bộ giá trị giúp bảo vệ invariant
+## 7. Replacing the Whole Value Protects Invariants
 
-Invariant là điều kiện phải luôn đúng đối với mô hình trong phạm vi được bảo vệ. Một Value Object có thể có invariant liên quan đến nhiều thuộc tính.
+An invariant is a condition that must always hold for the model within its protected boundary. A Value Object can have invariants spanning multiple attributes.
 
-Ví dụ, `DateRange` có hai thời điểm bắt đầu và kết thúc. Quy tắc có thể yêu cầu ngày bắt đầu không sau ngày kết thúc. Nếu sửa từng field, một trạng thái trung gian có thể vi phạm quy tắc.
+For example, `DateRange` has a start point and an end point. A rule may require the start date not to be after the end date. If fields were mutated individually, an intermediate state could violate the rule.
 
 ```java
 import java.time.LocalDate;
@@ -239,26 +239,26 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Phương thức `moveTo` tạo một khoảng thời gian mới và constructor xác minh cả hai đầu mút. Không có thời điểm nào mà đối tượng cũ chỉ được cập nhật một nửa.
+The `moveTo` method creates a new date range and the constructor verifies both endpoints. There is never a moment where the old object is only half-updated.
 
-### 7.1. Thay đổi có quan hệ giữa nhiều thuộc tính
+### 7.1. Changes Involving Relationships Across Multiple Attributes
 
-Giả sử một Value Object `Measurement` gồm giá trị và đơn vị. Nếu đổi từ mét sang centimet, chỉ đổi số mà không đổi đơn vị sẽ làm sai ý nghĩa. Hãy tạo một `Measurement` mới với cả giá trị và đơn vị phù hợp.
+Suppose a `Measurement` Value Object consists of a value and a unit. Changing from meters to centimeters by altering only the number without updating the unit corrupts the meaning. Create a new `Measurement` with both the appropriate value and unit.
 
-Tương tự:
+Similarly:
 
-- Thay đổi số tài khoản có thể yêu cầu thay ngân hàng hoặc chi nhánh.
-- Thay đổi mã quốc gia có thể làm thay đổi quy tắc kiểm tra mã bưu chính.
-- Thay đổi loại tiền có thể cần quy tắc quy đổi và làm tròn.
-- Thay đổi múi giờ có thể ảnh hưởng cách diễn giải thời điểm địa phương.
+- Changing an account number may require changing the bank or branch.
+- Changing a country code may change postal code validation rules.
+- Changing a currency may require conversion and rounding rules.
+- Changing a time zone may affect how a local timestamp is interpreted.
 
-Khi các thuộc tính có quan hệ nghiệp vụ, tạo lại toàn bộ giá trị giúp kiểm tra chúng trong cùng một ngữ cảnh.
+When attributes have business relationships, recreating the whole value allows validating them together in the same context.
 
-## 8. Value Object có thể cung cấp phép toán trả về giá trị mới
+## 8. Value Objects Can Provide Operations Returning New Values
 
-Immutability không có nghĩa Value Object chỉ có getter. Nó có thể cung cấp các hành vi nghiệp vụ, miễn là không thay đổi trạng thái bên trong.
+Immutability does not mean a Value Object only has getters. It can provide business behaviors as long as they do not mutate internal state.
 
-### 8.1. Ví dụ Money
+### 8.1. Money Example
 
 ```java
 import java.math.BigDecimal;
@@ -291,11 +291,11 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-`add` và `subtract` trả về `Money` mới. Chúng không cộng hoặc trừ trực tiếp vào `amount` của đối tượng hiện tại. Constructor chuẩn hóa biểu diễn số để hạn chế khác biệt scale không cần thiết trong ví dụ này.
+`add` and `subtract` return a new `Money`. They do not add to or subtract from the current object's `amount` directly. The constructor normalizes numeric representation to avoid unnecessary scale differences in this example.
 
-Trong hệ thống tài chính thực tế, cần xác định thêm độ chính xác, quy tắc làm tròn, số chữ số thập phân theo tiền tệ và cách xử lý tỷ giá. Không nên chọn quy tắc làm tròn tùy tiện trong Value Object nếu chính sách thuộc nghiệp vụ hoặc sản phẩm.
+In a real financial system, precision, rounding rules, decimal places per currency, and exchange rate handling must also be specified. Do not choose arbitrary rounding rules inside a Value Object when the policy belongs to the business or product.
 
-### 8.2. Ví dụ sử dụng phép toán
+### 8.2. Operation Usage Example
 
 ```java
 Money price = new Money(new BigDecimal("125.00"), Currency.getInstance("USD"));
@@ -304,11 +304,11 @@ Money tax = new Money(new BigDecimal("10.00"), Currency.getInstance("USD"));
 Money total = price.add(tax);
 ```
 
-`price` và `tax` vẫn giữ nguyên. `total` là một Value Object mới biểu diễn kết quả. Cách này giúp các phép tính có thể được kết hợp, kiểm thử và ghi nhận mà không làm thay đổi dữ liệu đầu vào.
+`price` and `tax` remain unchanged. `total` is a new Value Object representing the result. This lets calculations be composed, tested, and recorded without mutating input data.
 
-## 9. Value Object chứa collection cũng cần bất biến
+## 9. Collection-Containing Value Objects Must Also Be Immutable
 
-Một Value Object có thể chứa danh sách hoặc tập hợp. Dùng `final` cho tham chiếu chưa đủ nếu collection bên trong vẫn mutable. Cần sao chép phòng vệ khi nhận dữ liệu và không để lộ collection có thể sửa.
+A Value Object can contain a list or set. Marking the reference `final` is not enough if the underlying collection remains mutable. Defensive copying on input is required, and modifiable collections must not be exposed.
 
 ```java
 import java.util.Set;
@@ -326,15 +326,15 @@ public record ProductTags(Set<String> values) {
 }
 ```
 
-`Set.copyOf` tạo một tập hợp không thể sửa qua tham chiếu được trả về. `withAdded` tạo tập hợp mới, thêm giá trị rồi tạo `ProductTags` mới. Đối tượng ban đầu vẫn giữ nguyên.
+`Set.copyOf` creates a set that cannot be modified via the returned reference. `withAdded` creates a new set, adds the value, and constructs a new `ProductTags`. The original object remains unchanged.
 
-Nếu thứ tự phần tử có ý nghĩa nghiệp vụ, hãy dùng một collection có thứ tự và bảo vệ tính bất biến tương ứng. Nếu phần tử có thể thay đổi trạng thái, việc sao chép collection nông không làm các phần tử đó trở thành bất biến; cần dùng các Value Object bất biến hoặc sao chép sâu theo yêu cầu.
+If element order carries business meaning, use an ordered collection and protect its immutability accordingly. If elements themselves can change state, shallow collection copying does not make those elements immutable; use immutable Value Objects or deep copying as needed.
 
-## 10. Thay thế giá trị trong Aggregate
+## 10. Replacing Values Inside an Aggregate
 
-Aggregate là ranh giới nhất quán của mô hình miền. Aggregate Root bảo vệ các invariant và điều phối thay đổi trạng thái. Value Object nằm bên trong aggregate thường được thay thế thông qua hành vi của root, để mọi điều kiện nghiệp vụ được kiểm tra tại một điểm.
+An Aggregate is the consistency boundary of the domain model. The Aggregate Root protects invariants and coordinates state transitions. Value Objects inside an aggregate are typically replaced through methods on the root so all business conditions are checked in one place.
 
-Ví dụ, `Order` là Aggregate Root và `Address` là một giá trị thuộc đơn hàng. Application layer không nên lấy địa chỉ rồi tự sửa các field. Nó gửi một yêu cầu thay đổi đến aggregate:
+For example, `Order` is the Aggregate Root and `Address` is a value belonging to the order. The application layer should not fetch the address and mutate its fields directly. It sends a change request to the aggregate:
 
 ```java
 public void updateShippingAddress(ChangeShippingAddress command) {
@@ -350,24 +350,24 @@ public void updateShippingAddress(ChangeShippingAddress command) {
 }
 ```
 
-Trong ví dụ này, application layer chuyển dữ liệu đầu vào thành Value Object hợp lệ, còn aggregate quyết định việc thay đổi có được phép theo trạng thái đơn hàng hay không. Tùy thiết kế, việc tạo Value Object cũng có thể được thực hiện bên trong factory hoặc hành vi của aggregate.
+In this example, the application layer converts input data into a valid Value Object, while the aggregate decides whether the change is permitted given the order's status. Depending on the design, constructing the Value Object may also happen inside a factory or an aggregate method.
 
-Không nên để consumer sửa một thuộc tính của Value Object nằm trong aggregate thông qua setter công khai. Làm như vậy sẽ bỏ qua quyền bảo vệ invariant của Aggregate Root.
+Consumers should never be allowed to modify an attribute of a Value Object inside an aggregate via public setters. Doing so bypasses the Aggregate Root's invariant protection.
 
-## 11. Cập nhật một phần từ API nhưng vẫn thay Value Object hoàn chỉnh
+## 11. Partial Updates from an API While Still Replacing the Complete Value Object
 
-Giao diện người dùng hoặc API có thể gửi yêu cầu cập nhật một phần, chẳng hạn chỉ thay mã bưu chính. Đây là định dạng trao đổi ở application/presentation layer; nó không bắt buộc domain model phải có setter để sửa Value Object.
+A UI or API may send a partial update request, such as changing only the postal code. This is an exchange format at the application/presentation layer; it does not force the domain model to expose setters for mutating the Value Object.
 
-Có thể xử lý theo cách:
+This can be handled as follows:
 
-1. Nạp entity hoặc aggregate hiện tại.
-2. Đọc giá trị Value Object hiện tại.
-3. Kết hợp dữ liệu mới với các thành phần được giữ lại theo đúng ngữ nghĩa API.
-4. Tạo Value Object mới và kiểm tra toàn bộ invariant.
-5. Gọi hành vi của aggregate để thay thế giá trị.
-6. Lưu aggregate trong ranh giới giao dịch phù hợp.
+1. Load the current entity or aggregate.
+2. Read the current Value Object.
+3. Combine the new data with retained components according to API semantics.
+4. Create a new Value Object and validate all invariants.
+5. Invoke the aggregate's behavior to replace the value.
+6. Persist the aggregate within an appropriate transaction boundary.
 
-Ví dụ DTO cho yêu cầu cập nhật một phần:
+Example DTO for a partial update request:
 
 ```java
 public record ChangePostalCodeRequest(String postalCode) {}
@@ -379,24 +379,24 @@ public void handle(ChangePostalCodeRequest request, Order order) {
 }
 ```
 
-Đối với một thay đổi chỉ ảnh hưởng mã bưu chính, `withPostalCode` tạo một địa chỉ đầy đủ mới. Nếu mã quốc gia hoặc khu vực thay đổi khiến các field khác cần cập nhật, API nên nhận đủ thông tin hoặc application layer phải thực hiện quy tắc hợp nhất đã được nghiệp vụ xác định.
+For a change affecting only the postal code, `withPostalCode` produces a complete new address. If changing a country or region code causes other fields to require updates, the API should accept sufficient information or the application layer must apply business-defined merge rules.
 
-### 11.1. Phân biệt field bị bỏ qua, null và giá trị rỗng
+### 11.1. Distinguishing Omitted Fields, Nulls, and Empty Values
 
-API cập nhật một phần cần quy định rõ:
+A partial update API must clearly specify:
 
-- Field không xuất hiện: giữ giá trị hiện tại hay dùng mặc định?
-- Field xuất hiện với `null`: xóa giá trị, biểu thị chưa biết hay không hợp lệ?
-- Field là chuỗi rỗng: có được xem là xóa hoặc là dữ liệu không hợp lệ?
-- Field xuất hiện với giá trị mới: có cần kiểm tra liên thuộc tính không?
+- Omitted field: keep the current value or apply a default?
+- Field present with `null`: clear the value, indicate unknown, or reject as invalid?
+- Empty string field: treated as clearing the value or as invalid data?
+- Field present with a new value: are cross-attribute checks needed?
 
-Không nên dùng một DTO mơ hồ rồi để domain tự suy đoán. Hãy chuyển đổi patch request thành một lệnh nghiệp vụ rõ ràng trước khi tạo Value Object mới.
+Do not use an ambiguous DTO and leave the domain to guess. Translate patch requests into explicit business commands before creating a new Value Object.
 
-## 12. Thay thế Value Object và lưu trữ dữ liệu
+## 12. Value Object Replacement and Data Persistence
 
-Trong mô hình miền, Value Object được thay thế như một giá trị hoàn chỉnh. Cách lưu trữ vật lý có thể khác tùy ORM và database.
+In the domain model, a Value Object is replaced as a complete value. Physical storage may differ depending on the ORM and database.
 
-Ví dụ, `Address` có thể được lưu thành nhiều cột trong cùng bản ghi `orders`:
+For example, `Address` can be stored as multiple columns in the `orders` record:
 
 ```text
 orders
@@ -409,74 +409,74 @@ shipping_postal_code
 shipping_country_code
 ```
 
-Việc có nhiều cột không có nghĩa domain phải cho phép cập nhật từng field độc lập. Persistence mapper có thể đọc các cột thành một `Address` và ghi toàn bộ các thành phần khi giá trị được thay thế.
+Having multiple columns does not mean the domain must allow updating individual fields independently. The persistence mapper can read the columns into an `Address` and write all components when the value is replaced.
 
-### 12.1. Embedded Value Object
+### 12.1. Embedded Value Objects
 
-Với ORM hỗ trợ embedded mapping, các thuộc tính của Value Object có thể được ánh xạ vào bảng của entity hoặc aggregate root. Cần cấu hình để tránh tạo một identity hoặc lifecycle độc lập không cần thiết.
+With ORMs supporting embedded mapping, Value Object attributes can be mapped directly into the owning entity or aggregate root's table. Configure mappings to avoid introducing an unnecessary independent identity or lifecycle.
 
-### 12.2. Lưu Value Object thành JSON hoặc cấu trúc riêng
+### 12.2. Storing Value Objects as JSON or Separate Structures
 
-Một số Value Object có cấu trúc thay đổi hoặc được lưu như JSON/document. Cần cân nhắc khả năng truy vấn, index, migration và kiểm tra dữ liệu. Dù lưu bằng cách nào, domain vẫn nên khôi phục thành một giá trị đầy đủ và hợp lệ.
+Some Value Objects have variable structure or are stored as JSON/documents. Consider querying, indexing, migrations, and data validation needs. Regardless of storage format, the domain should reconstitute a complete, valid value.
 
-### 12.3. Lịch sử giá trị
+### 12.3. Value History
 
-Nếu nghiệp vụ cần biết địa chỉ cũ, mức giá cũ hoặc điều khoản cũ, đừng giữ tham chiếu mutable rồi sửa nó. Có thể lưu snapshot, lịch sử thay đổi hoặc một entity lịch sử riêng tùy yêu cầu. Value Object bất biến giúp giữ lại giá trị trước đó một cách tự nhiên, nhưng hệ thống vẫn cần cơ chế lưu lịch sử nếu muốn truy xuất sau khi tiến trình kết thúc.
+If the business needs to know previous addresses, previous prices, or previous terms, do not keep a mutable reference and modify it. You can store snapshots, a change log, or a separate history entity depending on requirements. Immutable Value Objects naturally preserve prior values, though the system still needs a persistence mechanism to query history after the process ends.
 
-## 13. So sánh Value Object với Entity
+## 13. Comparing Value Object and Entity
 
-| Tiêu chí | Value Object | Entity |
+| Criterion | Value Object | Entity |
 |---|---|---|
-| Cách nhận diện | Tập giá trị thuộc tính | Identity ổn định |
-| Equality | So sánh theo giá trị | Thường so sánh theo identity |
-| Thay đổi | Tạo giá trị mới và thay thế | Cùng entity thay đổi trạng thái theo hành vi |
-| Vòng đời riêng | Thường không có | Có vòng đời nghiệp vụ |
-| Ví dụ | Money, Address, DateRange | Order, CustomerAccount, Shipment |
-| Quy tắc | Bảo vệ tính hợp lệ của toàn bộ giá trị | Bảo vệ hành vi và invariant của entity/aggregate |
+| Identification | Set of attribute values | Stable identity |
+| Equality | Compared by value | Usually compared by identity |
+| Mutation | Create a new value and replace | Same entity changes state via behavior |
+| Own lifecycle | Usually none | Has a business lifecycle |
+| Examples | Money, Address, DateRange | Order, CustomerAccount, Shipment |
+| Rules | Protects validity of the whole value | Protects behavior and invariants of entity/aggregate |
 
-Một địa chỉ thường là Value Object trong đơn hàng. Nhưng nếu nghiệp vụ quản lý “địa điểm giao nhận” với mã định danh, lịch sử, trạng thái xác minh và các đơn hàng cùng tham chiếu, khái niệm đó có thể cần được mô hình hóa thành Entity. Quyết định phụ thuộc vào ý nghĩa và vòng đời nghiệp vụ, không phụ thuộc vào tên gọi.
+An address is typically a Value Object on an order. Yet if the business manages "delivery locations" with an identifier, history, verification status, and multiple orders referencing them, that concept may need to be modeled as an Entity. The decision depends on business meaning and lifecycle, not on the name.
 
-## 14. Lợi ích của cách thay thế toàn bộ giá trị
+## 14. Benefits of Whole-Value Replacement
 
-### 14.1. Tránh trạng thái không hợp lệ
+### 14.1. Avoiding Invalid States
 
-Constructor hoặc factory kiểm tra toàn bộ thành phần trước khi tạo đối tượng. Người gọi không thể tạo một Value Object hợp lệ rồi sửa dần nó thành trạng thái sai qua các setter.
+Constructors or factories validate all components before creating the object. Callers cannot construct a valid Value Object and then gradually mutate it into an invalid state through setters.
 
-### 14.2. Thay đổi có tính nguyên tử ở mức mô hình
+### 14.2. Model-Level Atomicity of Changes
 
-Entity thay một tham chiếu sau khi Value Object mới được tạo thành công. Các thành phần của giá trị không bị quan sát trong trạng thái cập nhật dở dang. Đây là tính nguyên tử về mặt mô hình; nó không tự thay thế transaction database hoặc bảo đảm thread safety cho toàn bộ aggregate.
+The Entity swaps a single reference after the new Value Object is successfully constructed. Value components are never observed in a half-updated state. This is atomicity at the model level; it does not replace database transactions or guarantee thread safety for the entire aggregate on its own.
 
-### 14.3. Dễ chia sẻ và tái sử dụng
+### 14.3. Easy Sharing and Reuse
 
-Nhiều đối tượng có thể tham chiếu cùng một Value Object bất biến mà không lo một nơi sửa nó khiến nơi khác thay đổi ngoài ý muốn. Không cần sao chép chỉ để phòng tránh mutation nếu giá trị thực sự bất biến.
+Multiple objects can reference the same immutable Value Object without worrying that one place mutating it will unexpectedly affect others. No defensive copying is needed solely to guard against mutation if the value is truly immutable.
 
-### 14.4. Dễ kiểm thử
+### 14.4. Easy Testing
 
-Có thể kiểm tra constructor, factory và các phép toán bằng đầu vào/đầu ra. Không cần kiểm tra chuỗi thao tác setter hoặc trạng thái trung gian.
+Constructors, factories, and operations can be tested via input/output. There is no need to test sequences of setter calls or intermediate states.
 
-### 14.5. Dễ so sánh và lưu dấu thay đổi
+### 14.5. Easy Comparison and Change Tracking
 
-Vì Value Object không đổi, việc so sánh giá trị cũ và mới cho biết nội dung có thực sự thay đổi hay không. Điều này hữu ích khi phát domain event, ghi audit hoặc tránh cập nhật không cần thiết.
+Because Value Objects do not change, comparing the old and new values reveals whether contents actually changed. This is useful when emitting domain events, writing audit logs, or avoiding redundant updates.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Dùng setter cho mọi field của Value Object | Có thể tạo trạng thái trung gian hoặc không hợp lệ | Tạo đối tượng mới qua constructor/factory |
-| Chỉ đánh dấu field `final` nhưng chứa collection mutable | Bên ngoài vẫn có thể thay đổi nội dung | Defensive copy và collection bất biến |
-| Để application sửa trực tiếp thuộc tính bên trong | Bỏ qua hành vi và invariant của aggregate | Gọi hành vi của Aggregate Root để thay thế giá trị |
-| Chỉ thay một field dù các field liên quan | Các thuộc tính không còn nhất quán | Tạo giá trị mới từ đầy đủ thông tin liên quan |
-| Nhầm update API một phần với domain mutation từng phần | DTO và domain model bị trộn trách nhiệm | Merge patch ở application rồi tạo Value Object hoàn chỉnh |
-| Cho rằng mọi đối tượng đều phải bất biến | Entity mất khả năng thể hiện vòng đời | Phân biệt Entity và Value Object |
-| Tạo Value Object quá nhỏ cho mọi field | Mô hình nhiều lớp nhưng không tăng ý nghĩa | Chỉ tạo VO khi có khái niệm, quy tắc hoặc lợi ích rõ |
-| Cho rằng immutable tự bảo đảm thread safety | Bỏ qua đồng bộ, transaction và publication | Kiểm soát đồng thời ở aggregate, repository và hạ tầng |
-| Dùng Value Object cho dữ liệu cần identity/lịch sử riêng | Mất khả năng quản lý vòng đời | Xem xét mô hình Entity khi nghiệp vụ cần identity |
+| Using setters for every Value Object field | Can create intermediate or invalid states | Create new objects via constructor/factory |
+| Marking a field `final` while holding a mutable collection | External callers can still modify contents | Defensive copy and immutable collections |
+| Letting application code mutate internal attributes directly | Bypasses aggregate behavior and invariants | Call Aggregate Root behavior to replace the value |
+| Replacing only one field despite related fields | Attributes become inconsistent | Create a new value from all related information |
+| Confusing partial API updates with partial domain mutation | DTO and domain model responsibilities get mixed | Merge patches in application layer, then build a complete Value Object |
+| Assuming every object must be immutable | Entities lose the ability to express lifecycle | Distinguish Entities from Value Objects |
+| Creating tiny Value Objects for every field | Extra classes without adding meaning | Only create VOs when there is a clear concept, rule, or benefit |
+| Assuming immutability guarantees thread safety | Ignores concurrency, transactions, and safe publication | Control concurrency at aggregate, repository, and infrastructure levels |
+| Using Value Objects for data needing separate identity/history | Loses lifecycle management | Consider Entity modeling when the business needs identity |
 
-## 16. Kiểm thử Value Object và hành vi thay thế
+## 16. Testing Value Objects and Replacement Behavior
 
-Nên kiểm tra cả tính bất biến của Value Object và quy tắc thay thế ở Entity/Aggregate.
+Test both the immutability of the Value Object and the replacement rules on the Entity/Aggregate.
 
-### 16.1. Kiểm thử tính bất biến
+### 16.1. Testing Immutability
 
 ```java
 @Test
@@ -493,7 +493,7 @@ void withPostalCodeReturnsNewAddressAndKeepsOriginalUnchanged() {
 }
 ```
 
-### 16.2. Kiểm thử invariant
+### 16.2. Testing Invariants
 
 ```java
 @Test
@@ -507,7 +507,7 @@ void dateRangeRejectsStartAfterEnd() {
 }
 ```
 
-### 16.3. Kiểm thử quy tắc của Aggregate Root
+### 16.3. Testing Aggregate Root Rules
 
 ```java
 @Test
@@ -522,37 +522,37 @@ void cannotChangeShippingAddressAfterShipment() {
 }
 ```
 
-Các hàm trợ giúp trong ví dụ test là fixture do dự án định nghĩa. Ngoài trường hợp thành công, nên kiểm tra null, dữ liệu rỗng, giá trị biên, collection đầu vào bị sửa sau khi tạo và equality/hash code.
+The helper methods in these test examples are project-defined fixtures. Beyond happy paths, test null inputs, blank data, boundary values, mutating input collections after creation, and equality/hash code.
 
-## 17. Khi nào không nên dùng cách thay thế Value Object?
+## 17. When Should You Not Use Value Object Replacement?
 
-Nếu một khái niệm cần danh tính và vòng đời riêng, nó có thể không phải Value Object. Ví dụ, một tài khoản ngân hàng có số tài khoản, trạng thái xác minh, lịch sử thay đổi và quyền sở hữu. Nếu chỉ biểu diễn số tài khoản và ngân hàng như một giá trị trong hồ sơ, `BankAccountDetails` có thể là Value Object. Nếu nghiệp vụ quản lý tài khoản như một thực thể riêng, nó có thể là Entity.
+If a concept needs its own identity and lifecycle, it may not be a Value Object. For example, a bank account has an account number, verification status, change history, and ownership. If you only represent the account number and bank as a value on a profile, `BankAccountDetails` can be a Value Object. If the business manages the account as a distinct entity, it may be an Entity.
 
-Ngoài ra, một số dữ liệu kỹ thuật có thể được cập nhật theo luồng mutable vì yêu cầu hiệu năng hoặc thư viện. Không cần áp dụng Value Object cho mọi cấu trúc dữ liệu. Hãy chọn bất biến ở nơi nó làm rõ ngữ nghĩa và bảo vệ quy tắc, thay vì áp đặt nó như một mục tiêu hình thức.
+Additionally, some technical data may be updated in a mutable pipeline for performance or library requirements. You do not need to apply Value Objects to every data structure. Choose immutability where it clarifies semantics and protects rules, rather than imposing it as a formalistic rule.
 
-Nếu Value Object chứa dữ liệu lớn hoặc phép tạo mới quá tốn kém, hãy đo đạc trước khi tối ưu. Có thể dùng cấu trúc persistent data hoặc chia nhỏ khái niệm theo miền. Tránh quay lại mutation không kiểm soát chỉ vì lo ngại hiệu năng chưa được đo.
+If a Value Object holds large data or recreation is expensive, measure before optimizing. Persistent data structures or splitting the concept along domain boundaries may help. Avoid reverting to uncontrolled mutation purely out of unmeasured performance concerns.
 
-## 18. Checklist thiết kế Value Object theo hướng thay thế
+## 18. Checklist for Replacement-Oriented Value Object Design
 
-Trước khi hoàn tất một Value Object, hãy kiểm tra:
+Before finalizing a Value Object, check:
 
-- [ ] Khái niệm được xác định bằng giá trị thay vì identity.
-- [ ] Constructor hoặc factory tạo ra một giá trị hoàn chỉnh và hợp lệ.
-- [ ] Không có setter làm thay đổi thuộc tính sau khi tạo.
-- [ ] Các phép biến đổi trả về đối tượng mới.
-- [ ] Các thuộc tính có quan hệ được kiểm tra cùng nhau.
-- [ ] Collection hoặc object con mutable được sao chép phòng vệ khi cần.
-- [ ] Equality và hash code phản ánh ý nghĩa giá trị.
-- [ ] Entity/Aggregate thay thế Value Object qua hành vi có kiểm tra quy tắc.
-- [ ] API patch được chuyển đổi thành giá trị domain hoàn chỉnh ở application boundary.
-- [ ] Persistence mapping khôi phục và lưu giá trị theo đúng ngữ nghĩa.
-- [ ] Các trường hợp hợp lệ, không hợp lệ và giá trị biên đã được kiểm thử.
-- [ ] Đã xem xét liệu khái niệm có thực sự cần identity hoặc lịch sử riêng không.
+- [ ] The concept is identified by value rather than identity.
+- [ ] Constructors or factories create a complete and valid value.
+- [ ] No setters mutate attributes after creation.
+- [ ] Transforming operations return new objects.
+- [ ] Related attributes are validated together.
+- [ ] Mutable collections or child objects are defensively copied when needed.
+- [ ] Equality and hash code reflect value meaning.
+- [ ] Entities/Aggregates replace Value Objects through rule-enforcing behaviors.
+- [ ] API patches are converted into complete domain values at the application boundary.
+- [ ] Persistence mapping reconstitutes and stores values according to their semantics.
+- [ ] Valid, invalid, and boundary cases are tested.
+- [ ] You have evaluated whether the concept genuinely needs its own identity or history.
 
-## 19. Kết nối với các khái niệm DDD khác
+## 19. Connecting to Other DDD Concepts
 
-Value Object thường được chứa trong Entity hoặc Aggregate. Tính bất biến giúp Aggregate Root thay thế một giá trị sau khi kiểm tra invariant, đồng thời giảm nguy cơ một phần của mô hình bị thay đổi ngoài quyền kiểm soát. Repository lưu và khôi phục Aggregate với các Value Object đầy đủ; Domain Event có thể mô tả việc một giá trị nghiệp vụ đã thay đổi khi thay đổi đó có ý nghĩa với các bên khác.
+Value Objects are typically contained inside Entities or Aggregates. Immutability enables the Aggregate Root to swap in a value after checking invariants while reducing the risk of part of the model changing outside its control. Repositories persist and reconstitute Aggregates with complete Value Objects; Domain Events can describe that a business value changed when that change matters to other parties.
 
-Trong Ubiquitous Language, tên Value Object nên diễn đạt khái niệm mà chuyên gia nghiệp vụ nhận ra, chẳng hạn `Money`, `DeliveryAddress`, `BillingPeriod` hoặc `CreditLimit`. Khi các khái niệm này được mô hình hóa đúng, mã nguồn thể hiện quy tắc miền rõ hơn và người đọc không phải suy ra ý nghĩa từ một nhóm field rời rạc.
+In the Ubiquitous Language, Value Object names should express concepts recognized by domain experts, such as `Money`, `DeliveryAddress`, `BillingPeriod`, or `CreditLimit`. When these concepts are modeled properly, source code expresses domain rules more clearly and readers do not have to infer meaning from scattered groups of fields.
 
-Thay thế toàn bộ Value Object là một cách giữ giá trị luôn hoàn chỉnh và hợp lệ. Entity vẫn có thể thay đổi theo vòng đời, nhưng mỗi Value Object mà nó sử dụng là một giá trị nhất quán tại thời điểm được gán. Đây là nền tảng giúp mô hình miền dễ hiểu, dễ kiểm thử và an toàn hơn khi tiến hóa.
+Replacing the whole Value Object keeps values complete and valid at all times. Entities can still evolve over their lifecycle, while every Value Object they hold is a consistent value at the moment it was assigned. This is a foundation that makes the domain model easier to understand, easier to test, and safer to evolve.

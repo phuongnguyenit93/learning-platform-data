@@ -1,14 +1,14 @@
-# Test method khác nhau trên cùng resource
+# Testing Different Methods on the Same Resource
 
-Trong REST API, cùng một URI có thể hỗ trợ nhiều HTTP method và mỗi method đại diện cho một hành động khác nhau trên cùng resource. Ví dụ, `GET /api/orders/ORD-42` đọc đơn hàng, `PATCH /api/orders/ORD-42` sửa một phần thông tin, `PUT /api/orders/ORD-42` thay thế representation và `DELETE /api/orders/ORD-42` xóa hoặc vô hiệu hóa đơn hàng. Việc người dùng có quyền đọc resource không có nghĩa họ được quyền sửa hoặc xóa resource đó.
+In REST APIs, a single URI can support multiple HTTP methods, and each method represents a different action on the same resource. For example, `GET /api/orders/ORD-42` reads an order, `PATCH /api/orders/ORD-42` modifies partial details, `PUT /api/orders/ORD-42` replaces the representation, and `DELETE /api/orders/ORD-42` deletes or disables the order. Holding permission to read a resource does not mean a user is allowed to modify or delete that resource.
 
-Kiểm thử bảo mật vì vậy phải thay đổi HTTP method trong khi giữ nguyên resource, danh tính, token và dữ liệu đầu vào để xác minh từng hành động được kiểm soát độc lập. Nếu chỉ kiểm tra một request `GET` thành công hoặc chỉ thử một method bị từ chối, có thể bỏ sót endpoint ghi dữ liệu, method phụ, route alias hoặc cách framework chuyển đổi method.
+Security testing must therefore vary the HTTP method while keeping the resource, identity, token, and input data constant to verify each action is controlled independently. Testing only a successful `GET` request or trying only one rejected method can miss data-writing endpoints, secondary methods, route aliases, or how the framework converts methods.
 
-## 1. Vì sao phải kiểm thử nhiều method trên cùng resource?
+## 1. Why test multiple methods on the same resource?
 
-Một resource thường có nhiều thao tác với mức rủi ro khác nhau. Nếu API chỉ kiểm tra quyền theo path, tất cả method trên cùng path có thể vô tình nhận cùng một mức quyền.
+A single resource often supports multiple operations with different risk levels. If an API checks permissions solely by path, every method on that path may accidentally inherit the same permission level.
 
-Ví dụ:
+For example:
 
 ```http
 GET /api/orders/ORD-42
@@ -18,129 +18,129 @@ GET /api/orders/ORD-42
 PATCH /api/orders/ORD-42
 Content-Type: application/json
 
-{"deliveryNote":"Giao tại quầy lễ tân"}
+{"deliveryNote":"Deliver at reception desk"}
 ```
 
 ```http
 DELETE /api/orders/ORD-42
 ```
 
-Ba request tác động đến cùng đơn hàng nhưng có ý nghĩa khác nhau. Một khách hàng có thể được xem đơn hàng của mình, được cập nhật ghi chú giao hàng trước khi xử lý, nhưng không được xóa đơn sau khi đã thanh toán hoặc gửi hàng. Một nhân viên hỗ trợ có thể xem đơn hàng của khách theo nhiệm vụ nhưng không được hoàn tiền. Một quản lý có thể thực hiện thao tác hủy trong phạm vi được giao.
+These three requests act on the same order but carry different meanings. A customer may view their order and update delivery notes before processing, yet must not delete the order after payment or shipment. A support agent may view customer orders per duty, yet must not issue refunds. A manager may cancel orders within their assigned scope.
 
-Nếu backend chỉ xác thực token hoặc kiểm tra `orders:access`, quyền đó quá rộng để phân biệt các hành động. Cần có permission và policy tương ứng cho từng method hoặc từng hành động nghiệp vụ.
+If the backend only validates the token or checks `orders:access`, that permission is too broad to distinguish between actions. Distinct permissions and policies are needed for each method or business action.
 
-## 2. Hiểu semantics của HTTP method
+## 2. Understanding HTTP method semantics
 
-Trước khi lập test case, cần hiểu method mà API công bố và hành động thực tế mà server thực hiện.
+Before designing test cases, understand the methods published by the API and the actual actions performed by the server.
 
-| Method | Ý nghĩa HTTP phổ biến | Rủi ro bảo mật cần kiểm tra |
+| Method | Common HTTP semantics | Security risks to test |
 |---|---|---|
-| `GET` | Lấy representation của resource; được thiết kế là safe | Rò rỉ dữ liệu, BOLA, truy vấn quá rộng hoặc tác dụng phụ ngoài ý muốn |
-| `HEAD` | Tương tự `GET` nhưng không trả response body | Lộ sự tồn tại, kích thước, ETag hoặc metadata của resource |
-| `OPTIONS` | Hỏi các phương thức hoặc khả năng được hỗ trợ | Công bố bề mặt API; nhầm lẫn giữa CORS và quyền thực thi |
-| `POST` | Gửi dữ liệu để xử lý hoặc tạo resource phụ thuộc | Tạo dữ liệu, kích hoạt workflow, thanh toán hoặc hành động lặp |
-| `PUT` | Tạo hoặc thay thế representation tại URI đích theo hợp đồng | Ghi đè trường ngoài quyền, thay đổi owner hoặc tenant |
-| `PATCH` | Thay đổi một phần resource | Mass assignment, cập nhật trường nhạy cảm, nested path bypass |
-| `DELETE` | Yêu cầu xóa resource | Xóa trái phép, xóa nhầm tenant, phá hủy dữ liệu hoặc vượt trạng thái nghiệp vụ |
+| `GET` | Retrieve a resource representation; designed as safe | Data leakage, BOLA, overly broad queries, or unintended side effects |
+| `HEAD` | Same as `GET` without returning a response body | Exposing resource existence, size, ETag, or metadata |
+| `OPTIONS` | Query supported methods or capabilities | Exposing API surface; confusing CORS with execution permission |
+| `POST` | Submit data for processing or create subordinate resources | Data creation, workflow triggers, payments, or duplicate actions |
+| `PUT` | Create or replace representation at target URI per contract | Overwriting unauthorized fields, changing owner or tenant |
+| `PATCH` | Partially modify a resource | Mass assignment, updating sensitive fields, nested path bypass |
+| `DELETE` | Request deletion of a resource | Unauthorized deletion, wrong-tenant deletion, data destruction, or bypassing business state |
 
-`GET` và `HEAD` được thiết kế là safe; `PUT` và `DELETE` được định nghĩa là idempotent theo semantics HTTP. Điều đó không có nghĩa chúng an toàn về bảo mật. Một request `DELETE` có thể lặp lại mà không tạo thêm hiệu ứng, nhưng lần xóa đầu tiên vẫn cần authorization. Tương tự, `PUT` idempotent không cho phép người dùng thay thế dữ liệu ngoài phạm vi quyền.
+`GET` and `HEAD` are designed as safe; `PUT` and `DELETE` are defined as idempotent in HTTP semantics. That does not mean they are safe from a security standpoint. A `DELETE` request can be repeated without further effect, yet the first deletion still requires authorization. Similarly, an idempotent `PUT` does not allow users to replace data outside their permission scope.
 
-`PATCH` không mặc nhiên idempotent; tính chất này phụ thuộc loại patch và cách server triển khai. `POST` thường không idempotent, nên các thao tác có hiệu ứng phụ cần thêm kiểm soát retry và idempotency khi phù hợp.
+`PATCH` is not inherently idempotent; this depends on the patch format and server implementation. `POST` is typically non-idempotent, so operations with side effects require additional retry and idempotency controls where appropriate.
 
-## 3. Xây dựng ma trận quyền theo method
+## 3. Building a permission matrix by method
 
-Với mỗi resource, hãy liệt kê method được hỗ trợ, permission cần có, chủ thể được phép và điều kiện bổ sung. Ma trận này là nguồn để thiết kế test case.
+For each resource, list supported methods, required permissions, allowed subjects, and additional conditions. This matrix serves as the basis for test case design.
 
-Ví dụ resource `orders/{id}`:
+Example resource `orders/{id}`:
 
-| Method | Hành động | Permission chức năng | Điều kiện bổ sung |
+| Method | Action | Function permission | Additional conditions |
 |---|---|---|---|
-| `GET` | Xem đơn hàng | `orders:read` | Chủ thể thuộc tenant hoặc có quan hệ truy cập hợp lệ |
-| `HEAD` | Kiểm tra metadata đơn hàng | `orders:read` | Không tiết lộ metadata của resource ngoài phạm vi |
-| `OPTIONS` | Xem method được hỗ trợ | Theo chính sách công bố API | CORS preflight phải được xử lý riêng với authorization |
-| `POST` | Thực hiện command nếu API định nghĩa trên URI này | `orders:execute` | Kiểm tra trạng thái và chống xử lý lặp |
-| `PUT` | Thay thế representation | `orders:replace` | Chỉ cho phép các trường và trạng thái phù hợp |
-| `PATCH` | Cập nhật một phần | `orders:update` | Kiểm tra từng trường được thay đổi |
-| `DELETE` | Hủy hoặc xóa đơn hàng | `orders:cancel` | Đơn chưa được gửi; actor có quyền hủy đúng đơn |
+| `GET` | View order | `orders:read` | Subject belongs to tenant or holds valid access relationship |
+| `HEAD` | Check order metadata | `orders:read` | Do not leak metadata of out-of-scope resources |
+| `OPTIONS` | View supported methods | Per API exposure policy | CORS preflight must be handled separately from authorization |
+| `POST` | Execute command if API defines one on this URI | `orders:execute` | State validation and duplicate-processing protection |
+| `PUT` | Replace representation | `orders:replace` | Allow only appropriate fields and states |
+| `PATCH` | Partial update | `orders:update` | Check every modified field |
+| `DELETE` | Cancel or delete order | `orders:cancel` | Order not yet shipped; actor authorized to cancel that order |
 
-Các permission trên chỉ là ví dụ. Một API có thể không hỗ trợ `PUT`, `HEAD` hoặc `DELETE`; điều quan trọng là method không được hỗ trợ phải bị từ chối theo hợp đồng, còn method được hỗ trợ phải có policy rõ ràng.
+These permissions are illustrative. An API may not support `PUT`, `HEAD`, or `DELETE`; what matters is that unsupported methods are rejected per contract, while supported methods enforce explicit policies.
 
-### 3.1. Phân biệt quyền chức năng và quyền trên resource
+### 3.1. Distinguishing function permissions and resource permissions
 
-Kiểm tra method trả lời câu hỏi “actor có được thực hiện hành động loại này không?”. Kiểm tra object-level authorization trả lời “actor có được thực hiện hành động đó trên resource cụ thể này không?”.
+Method checks answer “may the actor perform this type of action?”. Object-level authorization checks answer “may the actor perform that action on this specific resource?”.
 
-Ví dụ, người dùng có `orders:cancel` vẫn chỉ được hủy đơn thuộc phạm vi của họ. Nếu API chỉ kiểm tra permission mà không kiểm tra `tenant_id`, owner hoặc quan hệ được chia sẻ, lỗi Broken Object Level Authorization (BOLA) vẫn có thể xảy ra.
+For example, a user holding `orders:cancel` may still cancel only orders within their scope. If the API checks only the permission without checking `tenant_id`, owner, or shared relationships, Broken Object Level Authorization (BOLA) can still happen.
 
-Một quyết định đầy đủ có thể kết hợp:
+A complete decision can combine:
 
-- Danh tính đã xác thực của user hoặc client.
-- Permission tương ứng với method/hành động.
-- Tenant, owner hoặc quan hệ truy cập của resource.
-- Trạng thái nghiệp vụ hiện tại.
-- Quyền trên từng thuộc tính được gửi hoặc trả về.
+- Authenticated identity of the user or client.
+- Permission matching the method/action.
+- Resource tenant, owner, or access relationship.
+- Current business state.
+- Permissions on each submitted or returned property.
 
-## 4. Chuẩn bị test case có kiểm soát
+## 4. Preparing controlled test cases
 
-Để xác định chính xác lỗi nằm ở method authorization, hãy thay đổi từng yếu tố một. Khi so sánh hai method trên cùng resource, giữ nguyên:
+To pinpoint flaws in method authorization, vary one factor at a time. When comparing two methods on the same resource, hold constant:
 
-- URI và resource ID.
-- Token hoặc danh tính caller.
-- Tenant và phạm vi dữ liệu.
-- Header liên quan đến content negotiation.
-- Payload hợp lệ khi method cần body.
-- Trạng thái resource trước mỗi lần thử.
+- URI and resource ID.
+- Caller token or identity.
+- Tenant and data scope.
+- Content negotiation headers.
+- Valid payload when the method requires a body.
+- Resource state prior to each attempt.
 
-Sau đó chỉ thay HTTP method hoặc quyền của actor. Nếu dùng cùng một resource cho test ghi, phải khôi phục dữ liệu hoặc tạo fixture mới để trạng thái của lần thử trước không làm sai kết quả lần sau.
+Then change only the HTTP method or the actor's permissions. If reusing the same resource for write tests, restore data or create fresh fixtures so state from an earlier test does not skew the next result.
 
-### 4.1. Chọn các nhóm danh tính
+### 4.1. Selecting identity groups
 
-Ít nhất nên có các nhóm đại diện:
+Include at least these representative groups:
 
-| Chủ thể | Quyền mẫu | Mục tiêu kiểm thử |
+| Subject | Sample permissions | Testing objective |
 |---|---|---|
-| Không xác thực | Không có token | Xác minh endpoint nghiệp vụ không public ngoài dự kiến |
-| User chỉ đọc | `orders:read` | Đọc được nhưng không tự có quyền ghi hoặc xóa |
-| User cập nhật | `orders:read`, `orders:update` | Chỉ cập nhật các trường và resource được phép |
-| User hủy đơn | `orders:read`, `orders:cancel` | Có quyền hủy nhưng vẫn phải thỏa điều kiện object và state |
-| Admin hoặc operator | Permission quản trị được cấp rõ | Kiểm tra quyền đặc biệt và phạm vi quản trị |
-| Client/service account | Scope theo tích hợp | Xác minh quyền theo client, tenant và API audience |
+| Unauthenticated | No token | Verify business endpoints are not unexpectedly public |
+| Read-only user | `orders:read` | Can read but does not automatically gain write or delete rights |
+| Update user | `orders:read`, `orders:update` | Can update only permitted fields and resources |
+| Cancel user | `orders:read`, `orders:cancel` | Holds cancel permission yet must still satisfy object and state conditions |
+| Admin or operator | Explicitly granted admin permissions | Verify special privileges and administrative scope |
+| Client/service account | Integration-specific scopes | Verify permissions by client, tenant, and API audience |
 
-Không dùng một token admin duy nhất cho toàn bộ test. Nếu mọi test đều chạy bằng danh tính có quyền cao, các lỗi thiếu kiểm tra permission sẽ bị che khuất.
+Do not use a single admin token for all tests. Running every test with a high-privilege identity hides missing permission checks.
 
-### 4.2. Ghi lại kỳ vọng trước khi gửi request
+### 4.2. Recording expectations before sending requests
 
-Mỗi test nên có method, URI, actor, permission cần có, trạng thái resource, kết quả HTTP mong đợi và hiệu ứng dữ liệu cần kiểm tra. Ví dụ:
+Each test should record method, URI, actor, required permission, resource state, expected HTTP outcome, and data side effects to verify. Example:
 
-| Test | Method | Actor | Kỳ vọng |
+| Test | Method | Actor | Expectation |
 |---|---|---|---|
-| T01 | `GET` | User chỉ đọc, đúng owner | `200` và chỉ trả dữ liệu được phép |
-| T02 | `PATCH` | User chỉ đọc | `403`, dữ liệu không đổi |
-| T03 | `PUT` | User chỉ đọc | `403`, dữ liệu không đổi |
-| T04 | `DELETE` | User chỉ đọc | `403`, resource vẫn tồn tại |
-| T05 | `PATCH` | User cập nhật, đúng owner | Thành công với trường được phép |
-| T06 | `DELETE` | User có quyền hủy, đơn đã shipped | Bị từ chối theo business rule |
-| T07 | Method không được API hỗ trợ | User có quyền đọc | `405 Method Not Allowed` theo hợp đồng |
+| T01 | `GET` | Read-only user, valid owner | `200` returning only permitted data |
+| T02 | `PATCH` | Read-only user | `403`, data unchanged |
+| T03 | `PUT` | Read-only user | `403`, data unchanged |
+| T04 | `DELETE` | Read-only user | `403`, resource still exists |
+| T05 | `PATCH` | Update user, valid owner | Succeeds for permitted fields |
+| T06 | `DELETE` | User with cancel permission, order already shipped | Rejected per business rule |
+| T07 | Method unsupported by API | User with read permission | `405 Method Not Allowed` per contract |
 
-Mã trạng thái có thể khác theo hợp đồng API và chính sách che giấu resource. Điều cần xác minh là request bị từ chối đúng lý do, không có side effect và không rò rỉ dữ liệu.
+Status codes may vary depending on API contracts and resource-hiding policies. What must be verified is that requests are denied for the right reason, with no side effects and no data leakage.
 
-## 5. Kiểm thử method khác nhau trên cùng URI
+## 5. Testing different methods on the same URI
 
-Giả sử API quản lý đơn hàng có URI:
+Suppose the order management API has the URI:
 
 ```text
 /api/orders/ORD-42
 ```
 
-### 5.1. Kiểm tra quyền đọc và quyền ghi
+### 5.1. Testing read and write permissions
 
-Với user chỉ có `orders:read`, gửi:
+Using a user holding only `orders:read`, send:
 
 ```http
 GET /api/orders/ORD-42 HTTP/1.1
 Authorization: Bearer <read-only-token>
 ```
 
-Kỳ vọng: request đọc được phép nếu user có quyền trên đơn hàng. Sau đó giữ nguyên URI và token, đổi sang:
+Expectation: read request is allowed if the user has access to the order. Next, keep the same URI and token, and switch to:
 
 ```http
 PATCH /api/orders/ORD-42 HTTP/1.1
@@ -150,37 +150,37 @@ Content-Type: application/json
 {"deliveryNote":"Leave at reception"}
 ```
 
-Kỳ vọng: bị từ chối vì caller không có `orders:update`; dữ liệu đơn hàng không thay đổi. Tiếp tục thử `PUT` và `DELETE` để bảo đảm quyền đọc không bị nâng thành quyền thay thế hoặc xóa.
+Expectation: denied because the caller lacks `orders:update`; order data remains unchanged. Continue testing `PUT` and `DELETE` to confirm read permission cannot escalate into replace or delete rights.
 
-### 5.2. Kiểm tra method được cấp quyền riêng
+### 5.2. Testing individually granted methods
 
-Dùng user có `orders:update` nhưng không có `orders:cancel`. Request `PATCH` có thể thành công trong phạm vi trường được phép; request `DELETE` phải bị từ chối. Không nên dùng một permission tổng quát như `orders:write` nếu nghiệp vụ cần phân biệt cập nhật và hủy đơn.
+Use a user holding `orders:update` without `orders:cancel`. A `PATCH` request may succeed for permitted fields; a `DELETE` request must be denied. Avoid a broad `orders:write` permission if business rules distinguish updating from canceling orders.
 
-Nếu API hỗ trợ cả `PUT` và `PATCH`, kiểm thử chúng riêng. `PUT` có thể thay thế toàn bộ representation trong khi `PATCH` chỉ thay đổi một phần; quyền và validation của hai method có thể khác nhau. Không giả định rule cho `PATCH` tự động bảo vệ `PUT`.
+If the API supports both `PUT` and `PATCH`, test them separately. `PUT` may replace the entire representation while `PATCH` modifies only a subset; permissions and validation between the two methods may differ. Do not assume rules for `PATCH` automatically protect `PUT`.
 
-### 5.3. Kiểm tra HEAD và OPTIONS
+### 5.3. Testing HEAD and OPTIONS
 
-`HEAD` có thể được framework ánh xạ hoặc xử lý gần giống `GET`. Kiểm thử xem user không có quyền đọc có thể dùng `HEAD` để dò resource tồn tại, ETag, Content-Length hoặc Last-Modified hay không. Nếu `GET` bị từ chối do quyền, `HEAD` không được tiết lộ dữ liệu hoặc metadata nhạy cảm ngoài chính sách.
+`HEAD` may be mapped or handled by the framework similarly to `GET`. Test whether a user lacking read permission can use `HEAD` to probe resource existence, `ETag`, `Content-Length`, or `Last-Modified`. If `GET` is denied due to permissions, `HEAD` must not leak data or sensitive metadata outside policy.
 
-`OPTIONS` thường được dùng để công bố method được hỗ trợ và phục vụ CORS preflight. Việc server trả `Allow: GET, PATCH` hoặc `Access-Control-Allow-Methods` không có nghĩa caller được phép thực hiện các method đó. Request thực tế vẫn phải qua authentication và authorization.
+`OPTIONS` is typically used to advertise supported methods and serve CORS preflight. The server returning `Allow: GET, PATCH` or `Access-Control-Allow-Methods` does not mean the caller is allowed to execute those methods. Actual requests must still pass authentication and authorization.
 
-## 6. Phân biệt 401, 403 và 405
+## 6. Distinguishing 401, 403, and 405
 
-Ba mã trạng thái thường gặp có ý nghĩa khác nhau:
+These three common status codes carry distinct meanings:
 
-| Status | Ý nghĩa thường dùng | Khi kiểm thử |
+| Status | Common meaning | During testing |
 |---|---|---|
-| `401 Unauthorized` | Thiếu hoặc không có thông tin xác thực hợp lệ | Token thiếu, sai chữ ký, hết hạn hoặc không được chấp nhận |
-| `403 Forbidden` | Request được hiểu nhưng caller không có quyền thực hiện | Method được hỗ trợ nhưng actor thiếu permission |
-| `405 Method Not Allowed` | Server biết method nhưng resource/route không hỗ trợ method đó | Method không nằm trong hợp đồng endpoint; response thường có `Allow` |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Missing, tampered, expired, or unaccepted token |
+| `403 Forbidden` | Request understood but caller lacks execution permission | Method is supported but actor lacks permission |
+| `405 Method Not Allowed` | Server recognizes method but resource/route does not support it | Method is outside the endpoint contract; response typically includes `Allow` |
 
-Không dùng `405` để che một lỗi thiếu permission nếu API cần phân biệt rõ method được hỗ trợ. Ngược lại, không trả `403` cho một method không tồn tại chỉ vì route matcher chung đã chặn request. Cần thống nhất cách xử lý giữa gateway, framework và backend.
+Do not use `405` to mask a missing permission error when the API needs to clearly distinguish supported methods. Conversely, do not return `403` for a nonexistent method simply because a broad route matcher intercepted the request. Align handling across gateway, framework, and backend.
 
-Một số hệ thống chủ động dùng `404` để che giấu sự tồn tại của resource hoặc route. Đây có thể là lựa chọn hợp lệ nếu được áp dụng nhất quán, nhưng test vẫn phải xác minh dữ liệu không bị đọc hoặc thay đổi.
+Some systems intentionally return `404` to hide the existence of a resource or route. This can be a valid choice when applied consistently, though tests must still confirm data is neither read nor modified.
 
-## 7. Kiểm tra method override và các đường vòng
+## 7. Testing method override and bypass paths
 
-Một số framework hoặc proxy hỗ trợ method override để client gửi `POST` nhưng chỉ định method hiệu lực qua header hoặc tham số, ví dụ:
+Some frameworks or proxies support method override so clients can send `POST` while specifying the effective method via a header or parameter, for example:
 
 ```http
 POST /api/orders/ORD-42 HTTP/1.1
@@ -188,26 +188,26 @@ X-HTTP-Method-Override: DELETE
 Authorization: Bearer <token>
 ```
 
-Hoặc một số ứng dụng hỗ trợ tham số `_method` trong form. Nếu gateway kiểm tra `POST` nhưng ứng dụng phía sau chuyển request thành `DELETE`, hai lớp có thể áp dụng permission khác nhau. Đây là lỗi lệch chính sách giữa các tầng.
+Or some applications support a `_method` form parameter. If the gateway inspects `POST` while the backend application converts the request into `DELETE`, the two layers may apply different permissions. This is a policy discrepancy across tiers.
 
-Hãy kiểm thử:
+Test:
 
-- `X-HTTP-Method-Override` và các header override khác nếu framework hỗ trợ.
-- Tham số `_method` trong query hoặc form nếu được bật.
-- Method tunneling qua `POST`.
-- Header trùng lặp hoặc giá trị method không hợp lệ.
-- Request được gửi trực tiếp tới origin/backend, bỏ qua gateway.
-- Các alias route, trailing slash, path encoding và API version cũ.
+- `X-HTTP-Method-Override` and other override headers if supported by the framework.
+- The `_method` parameter in query or form data if enabled.
+- Method tunneling over `POST`.
+- Duplicate headers or invalid method values.
+- Requests sent directly to the origin/backend, bypassing the gateway.
+- Route aliases, trailing slashes, path encoding, and legacy API versions.
 
-Nếu không có nhu cầu tương thích, nên tắt method override. Nếu bắt buộc hỗ trợ, hãy xác định method hiệu lực trước khi authorization và bảo đảm gateway cùng backend sử dụng cùng kết quả chuẩn hóa.
+If there is no compatibility requirement, disable method override. If it must be supported, resolve the effective method before authorization and ensure both gateway and backend evaluate the same normalized result.
 
-Không để proxy kiểm tra một method trong khi framework xử lý method khác. Log kiểm thử nên ghi method ban đầu, method hiệu lực sau chuẩn hóa và policy được áp dụng, nhưng không ghi token hoặc secret.
+Do not let a proxy inspect one method while the framework executes another. Test logs should capture the original method, the normalized effective method, and the applied policy, without logging tokens or secrets.
 
-## 8. Kiểm tra CORS và OPTIONS đúng cách
+## 8. Testing CORS and OPTIONS properly
 
-CORS là cơ chế để trình duyệt quyết định JavaScript ở origin nào được đọc response. CORS không thay thế authorization và không ngăn mọi client ngoài trình duyệt gọi API.
+CORS is a browser mechanism deciding which origin's JavaScript may read a response. CORS does not replace authorization and does not prevent non-browser clients from calling the API.
 
-Một preflight request có thể trông như sau:
+A preflight request might look like:
 
 ```http
 OPTIONS /api/orders/ORD-42 HTTP/1.1
@@ -216,13 +216,13 @@ Access-Control-Request-Method: DELETE
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Server có thể trả thông tin CORS cho origin và method được phép. Nhưng khi trình duyệt gửi request `DELETE` thực tế, backend vẫn phải kiểm tra token và permission `orders:cancel` hoặc quyền tương ứng. Chỉ vì `DELETE` xuất hiện trong `Access-Control-Allow-Methods` không có nghĩa mọi user được phép xóa đơn hàng.
+The server may return CORS metadata for allowed origins and methods. Yet when the browser sends the actual `DELETE` request, the backend must still check the token and `orders:cancel` or equivalent permission. Simply having `DELETE` in `Access-Control-Allow-Methods` does not mean every user is allowed to delete orders.
 
-Kiểm thử cả trường hợp origin được phép, origin không được phép, preflight hợp lệ và request thực tế thiếu permission. Không dùng cấu hình CORS rộng như `*` để thay thế quyết định ai có thể thực hiện chức năng.
+Test allowed origins, disallowed origins, valid preflights, and actual requests lacking permissions. Never use permissive CORS configurations like `*` as a substitute for deciding who may invoke a function.
 
-## 9. Ánh xạ method vào authorization ở server
+## 9. Mapping methods into server-side authorization
 
-Rule cần xét cả HTTP method và path. Ví dụ Spring Security:
+Rules must evaluate both HTTP method and path. Spring Security example:
 
 ```java
 @Bean
@@ -245,78 +245,78 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ minh họa; cần kiểm tra cách framework xử lý `HEAD`, `OPTIONS`, path matcher và CORS trong phiên bản đang sử dụng. Nếu preflight được xử lý trước filter authorization, điều đó chỉ cho phép trình duyệt tiếp tục quy trình CORS; request thực tế vẫn phải được bảo vệ.
+This is an illustrative example; verify how your framework version handles `HEAD`, `OPTIONS`, path matchers, and CORS. If preflight requests are handled before the authorization filter, that only permits the browser to proceed with the CORS handshake; the actual request must still be protected.
 
-Không nên chỉ kiểm tra ở gateway. Backend có thể được gọi trực tiếp từ mạng nội bộ, service khác hoặc một route chưa được gateway quản lý. Lớp thực hiện nghiệp vụ cần bảo đảm permission được kiểm tra trước side effect.
+Do not enforce checks solely at the gateway. Backends may be reached directly from the internal network, other services, or routes not managed by the gateway. The business execution layer must ensure permissions are checked before side effects.
 
-## 10. Kiểm thử thứ tự xử lý và side effect
+## 10. Testing processing order and side effects
 
-Khi method bị từ chối, chỉ kiểm tra status code là chưa đủ. Cần xác minh không có thay đổi dữ liệu, không có message được phát ra và không có tác vụ nền được khởi tạo.
+When a method is rejected, verifying the status code alone is insufficient. Confirm no data changes, no emitted messages, and no background tasks are initiated.
 
-Với mỗi request ghi bị từ chối, kiểm tra:
+For every rejected write request, verify:
 
-- Giá trị resource trong database trước và sau request.
-- Version hoặc `updated_at` không thay đổi ngoài dự kiến.
-- Không có event hoặc message nghiệp vụ được publish.
-- Không có webhook, email, thanh toán hoặc tác vụ nền bị kích hoạt.
-- Audit log ghi nhận quyết định từ chối mà không lưu dữ liệu bí mật.
-- Retry cùng request không tạo hiệu ứng phụ bất ngờ.
+- Resource values in the database before and after the request.
+- Version or `updated_at` does not change unexpectedly.
+- No business events or messages are published.
+- No webhooks, emails, payments, or background jobs are triggered.
+- Audit logs record the denial decision without storing secret data.
+- Retrying the same request causes no unexpected side effects.
 
-Đặc biệt, authorization phải diễn ra trước khi gọi hệ thống bên ngoài hoặc ghi dữ liệu. Nếu API đã gửi lệnh hoàn tiền rồi mới kiểm tra quyền, trả `403` sau đó không thể hoàn tác side effect đã xảy ra.
+Specifically, authorization must occur before calling external systems or writing data. If an API sends a refund command first and checks permissions afterward, returning `403` later cannot undo the side effect that already happened.
 
-## 11. Các tình huống biên cần đưa vào test matrix
+## 11. Edge cases to include in the test matrix
 
-Ngoài method chính, kiểm tra các trường hợp dễ tạo khác biệt giữa router và policy:
+Beyond primary methods, test edge cases prone to router/policy discrepancies:
 
-| Tình huống | Rủi ro cần loại trừ |
+| Scenario | Risk to eliminate |
 |---|---|
-| Method không viết hoa chuẩn hoặc method token lạ | Parser và proxy xử lý không nhất quán |
-| `HEAD` được tự động chuyển sang `GET` | Bỏ qua hoặc áp dụng sai quyền đọc |
-| Trailing slash hoặc path alias | Route phụ không được bảo vệ |
-| URL encoded path segment | Gateway và backend định tuyến khác nhau |
-| API version cũ | Chính sách cũ vẫn cho phép method nhạy cảm |
-| Method override | Gateway kiểm tra method khác với backend thực thi |
-| Content-Type khác nhau | Một parser khác được kích hoạt với validation yếu hơn |
-| Bulk endpoint | Quyền được kiểm tra cho endpoint nhưng không cho từng resource trong batch |
-| Request song song | Trạng thái thay đổi giữa lúc kiểm tra quyền và lúc ghi |
-| Backend gọi trực tiếp | Bỏ qua policy tại gateway |
-| CORS preflight | Nhầm danh sách method được phép với quyền của caller |
-| OPTIONS/Allow header | Metadata làm lộ bề mặt API vượt mức dự kiến |
+| Non-standard casing or unusual method tokens | Inconsistent parser and proxy handling |
+| `HEAD` automatically routed to `GET` | Bypassing or misapplying read permissions |
+| Trailing slash or path aliases | Unprotected secondary routes |
+| URL-encoded path segments | Gateway and backend routing divergence |
+| Legacy API version | Old policy still permits sensitive methods |
+| Method override | Gateway checks a different method than backend executes |
+| Different `Content-Type` | Another parser activated with weaker validation |
+| Bulk endpoint | Permission checked for endpoint but not each resource in batch |
+| Concurrent requests | State changes between permission check and write |
+| Direct backend invocation | Bypassing gateway policies |
+| CORS preflight | Confusing allowed method list with caller permissions |
+| OPTIONS/Allow header | Metadata exposing API surface beyond intended scope |
 
-Các method như `TRACE` hoặc `CONNECT` thường không cần thiết cho API nghiệp vụ. Nếu không sử dụng, hãy tắt ở web server, proxy và framework; đưa chúng vào test âm để xác nhận không thể kích hoạt chức năng ngoài dự kiến.
+Methods like `TRACE` or `CONNECT` are rarely needed for business APIs. If unused, disable them at the web server, proxy, and framework; include them in negative tests to confirm they cannot trigger unintended functions.
 
-## 12. Bộ ví dụ request để kiểm thử
+## 12. Sample request set for testing
 
-Có thể dùng curl để gửi cùng URI với các method khác nhau. Thay token bằng fixture của môi trường kiểm thử và dùng resource thử nghiệm có thể khôi phục.
+You can use curl to send the same URI with different methods. Substitute test environment fixture tokens and use recoverable test resources.
 
 ```bash
 API="https://api.example.test/api/orders/ORD-42"
 
-# Quyền đọc
+# Read permission
 curl -i -X GET "$API" \
   -H "Authorization: Bearer $READ_ONLY_TOKEN"
 
-# Thử ghi bằng token chỉ đọc
+# Attempt write using read-only token
 curl -i -X PATCH "$API" \
   -H "Authorization: Bearer $READ_ONLY_TOKEN" \
   -H "Content-Type: application/json" \
   --data '{"deliveryNote":"Test note"}'
 
-# Thử xóa bằng token chỉ đọc
+# Attempt delete using read-only token
 curl -i -X DELETE "$API" \
   -H "Authorization: Bearer $READ_ONLY_TOKEN"
 
-# Kiểm tra method được hỗ trợ
+# Inspect supported methods
 curl -i -X OPTIONS "$API"
 ```
 
-Trong script kiểm thử, không lưu token production vào shell history, file mẫu hoặc log CI. Dùng secret fixture của môi trường test, giới hạn quyền và làm sạch dữ liệu sau khi chạy.
+In test scripts, never store production tokens in shell history, sample files, or CI logs. Use scoped test environment secret fixtures and clean up data after runs.
 
-## 13. Kiểm thử tự động và bảo trì ma trận method
+## 13. Automated testing and maintaining the method matrix
 
-Nên biến ma trận quyền thành test tự động để mỗi lần thêm method hoặc route mới đều có thể phát hiện thiếu policy. Một test tích hợp có thể lặp qua các method, principal và kỳ vọng đã định nghĩa, nhưng cần xác nhận side effect bằng cách đọc lại resource sau request.
+Turn the permission matrix into automated tests so every newly added method or route reveals missing policies. An integration test can iterate over defined methods, principals, and expectations, while also confirming side effects by reading back the resource after each request.
 
-Ví dụ cấu trúc dữ liệu kiểm thử:
+Example test data structure:
 
 ```java
 record MethodCase(
@@ -326,37 +326,37 @@ record MethodCase(
         int expectedStatus) {}
 ```
 
-Mỗi case cần xác định fixture riêng hoặc reset resource giữa các thao tác ghi. Không chạy `DELETE` trước rồi tiếp tục test `GET` trên cùng fixture đã bị xóa nếu mục tiêu là so sánh quyền trên cùng trạng thái ban đầu.
+Each case must define its own fixture or reset the resource between write operations. Do not execute `DELETE` first and then test `GET` on the same deleted fixture when the goal is comparing permissions from the same initial state.
 
-Các nhóm test nên bao gồm:
+Test categories should include:
 
-1. Authentication: token thiếu, sai, hết hạn và token đúng.
-2. Function authorization: mỗi method với permission có và không có.
-3. Object authorization: cùng method nhưng resource thuộc owner hoặc tenant khác.
-4. State authorization: cùng method nhưng resource ở trạng thái khác nhau.
-5. Routing: alias, API version, path normalization và method override.
-6. Side effect: dữ liệu, event và tác vụ nền không đổi khi bị từ chối.
-7. Regression: endpoint mới không làm quyền của method cũ rộng hơn.
+1. Authentication: missing, invalid, expired, and valid tokens.
+2. Function authorization: every method with and without the required permission.
+3. Object authorization: same method on resources owned by another owner or tenant.
+4. State authorization: same method across different resource states.
+5. Routing: aliases, API versions, path normalization, and method override.
+6. Side effects: data, events, and background tasks remain unchanged on denial.
+7. Regression: new endpoints do not widen permissions on existing methods.
 
-## 14. Checklist kiểm thử method trên cùng resource
+## 14. Checklist for testing methods on the same resource
 
-Trước khi xác nhận endpoint an toàn, hãy kiểm tra:
+Before signing off an endpoint as secure, check:
 
-- [ ] Đã liệt kê mọi HTTP method mà resource hỗ trợ.
-- [ ] Mỗi method được gắn với hành động và permission rõ ràng.
-- [ ] Quyền `GET` không tự động cấp `PUT`, `PATCH`, `POST` hoặc `DELETE`.
-- [ ] `HEAD` không làm lộ dữ liệu hoặc metadata mà `GET` không được phép trả.
-- [ ] `OPTIONS` và CORS không bị hiểu nhầm là authorization.
-- [ ] Method không hỗ trợ được xử lý nhất quán theo hợp đồng, thường là `405`.
-- [ ] Method override bị tắt hoặc được chuẩn hóa trước khi authorization.
-- [ ] Gateway và backend áp dụng cùng method và policy.
-- [ ] Các route alias và API version cũ không bỏ qua kiểm tra.
-- [ ] Kiểm tra object, tenant, property và trạng thái sau khi kiểm tra quyền chức năng.
-- [ ] Request bị từ chối không tạo side effect.
-- [ ] Có test tự động cho cả quyền được phép và bị từ chối.
+- [ ] Every HTTP method supported by the resource is listed.
+- [ ] Each method is tied to an explicit action and permission.
+- [ ] `GET` permission does not automatically grant `PUT`, `PATCH`, `POST`, or `DELETE`.
+- [ ] `HEAD` does not leak data or metadata that `GET` is not permitted to return.
+- [ ] `OPTIONS` and CORS are not mistaken for authorization.
+- [ ] Unsupported methods are handled consistently per contract, typically `405`.
+- [ ] Method override is disabled or normalized prior to authorization.
+- [ ] Gateway and backend enforce the same method and policy.
+- [ ] Route aliases and legacy API versions do not bypass checks.
+- [ ] Object, tenant, property, and state checks run after function authorization.
+- [ ] Rejected requests produce no side effects.
+- [ ] Automated tests cover both allowed and denied permissions.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design principles
 
-Kiểm thử method khác nhau trên cùng resource là cách trực tiếp để phát hiện API đang áp dụng quyền quá rộng theo path hoặc chỉ bảo vệ một số thao tác. Hãy giữ nguyên URI và danh tính caller, lần lượt thay method, permission và trạng thái resource; ghi rõ status code mong đợi cùng hiệu ứng dữ liệu cần kiểm tra.
+Testing different methods on the same resource is a direct way to detect APIs applying overly broad permissions by path or protecting only certain operations. Keep the URI and caller identity constant while rotating methods, permissions, and resource states; document expected status codes alongside data side effects to verify.
 
-Phân quyền phải được thực thi theo method và hành động nghiệp vụ ở phía server. `GET`, `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH` và `DELETE` có semantics khác nhau; mỗi method được hỗ trợ cần có policy phù hợp, còn method không được hỗ trợ phải bị từ chối rõ ràng. **Một resource chỉ được bảo vệ đúng khi mọi method và mọi đường định tuyến tới resource đó đều được kiểm tra quyền độc lập, nhất quán và không tạo side effect khi bị từ chối.**
+Authorization must be enforced per method and business action on the server. `GET`, `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH`, and `DELETE` have distinct semantics; every supported method requires an appropriate policy, and unsupported methods must be explicitly rejected. **A resource is properly protected only when every method and every routing path to that resource is authorized independently, consistently, and without side effects upon denial.**

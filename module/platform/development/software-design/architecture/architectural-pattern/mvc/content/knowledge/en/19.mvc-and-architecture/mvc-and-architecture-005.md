@@ -1,56 +1,56 @@
-# Quan hệ giữa MVC và Clean Architecture
+# Relationship Between MVC and Clean Architecture
 
-MVC và Clean Architecture thường xuất hiện cùng nhau trong ứng dụng web, nhưng chúng giải quyết những vấn đề khác nhau. MVC tổ chức cách ứng dụng tiếp nhận tương tác, điều phối request và trình bày kết quả. Clean Architecture tổ chức các ranh giới của hệ thống, đặt quy tắc phụ thuộc hướng vào chính sách nghiệp vụ và giữ các quy tắc cốt lõi độc lập với framework, cơ sở dữ liệu hoặc giao diện.
+MVC and Clean Architecture often appear together in web applications, yet they address different concerns. MVC organizes how an application receives interactions, orchestrates requests, and presents results. Clean Architecture organizes system boundaries, directs dependencies inward toward business policies, and keeps core rules independent of frameworks, databases, or UIs.
 
-Vì vậy, MVC không phải là kiến trúc cạnh tranh với Clean Architecture. Một ứng dụng có thể dùng Spring MVC làm cơ chế giao tiếp HTTP ở vòng ngoài, đồng thời tổ chức use case, domain model và các cổng truy cập dữ liệu theo Clean Architecture. Controller, View và các lớp ánh xạ dữ liệu trở thành adapter giao tiếp với thế giới bên ngoài; chúng không quyết định cấu trúc của toàn bộ hệ thống.
+Therefore, MVC is not a competing architecture to Clean Architecture. An application can use Spring MVC as its HTTP communication mechanism on the outer ring while organizing use cases, domain models, and data-access ports according to Clean Architecture. Controllers, Views, and data mappers become adapters communicating with the outside world; they do not dictate the structure of the entire system.
 
-Điểm dễ nhầm là từ “Model” trong MVC có thể được dùng cho nhiều thứ: domain model, dữ liệu đưa vào template, DTO hoặc đối tượng Model của Spring MVC. Những đối tượng này không nhất thiết là một. Hiểu rõ vai trò của từng loại giúp tránh việc entity JPA, form object hoặc Spring Model trở thành nơi chứa toàn bộ nghiệp vụ.
+A common point of confusion is that the word "Model" in MVC can refer to many things: the domain model, data passed into templates, DTOs, or Spring MVC's `Model` object. These objects do not have to be the same. Understanding each type's role prevents JPA entities, form objects, or Spring's `Model` from becoming dumping grounds for all business logic.
 
-## 1. Hai cách nhìn, hai câu hỏi khác nhau
+## 1. Two perspectives, two different questions
 
-MVC trả lời câu hỏi: một tương tác của người dùng đi qua những thành phần nào để tạo ra kết quả?
+MVC answers the question: which components does a user interaction pass through to produce a result?
 
-- Controller nhận đầu vào và điều phối xử lý.
-- Model đại diện dữ liệu và hành vi liên quan đến ứng dụng.
-- View trình bày kết quả cho người dùng.
+- The Controller receives input and orchestrates processing.
+- The Model represents application-related data and behavior.
+- The View presents results to the user.
 
-Clean Architecture trả lời câu hỏi: các chính sách và quy tắc của hệ thống được đặt ở đâu, và thành phần nào được phép phụ thuộc vào thành phần nào?
+Clean Architecture answers the question: where are system policies and rules placed, and which components are allowed to depend on which?
 
-- Domain entities giữ các quy tắc nghiệp vụ cốt lõi.
-- Use case điều phối một mục tiêu nghiệp vụ cụ thể.
-- Interface adapters chuyển đổi dữ liệu giữa use case và các cơ chế bên ngoài.
-- Frameworks và drivers cung cấp HTTP, database, message broker, file system hoặc giao diện cụ thể.
+- Domain entities hold core business rules.
+- Use cases orchestrate a specific business goal.
+- Interface adapters convert data between use cases and external mechanisms.
+- Frameworks and drivers provide HTTP, databases, message brokers, file systems, or concrete UIs.
 
-| Khía cạnh | MVC | Clean Architecture |
+| Aspect | MVC | Clean Architecture |
 |---|---|---|
-| Trọng tâm | Luồng tương tác và trình bày | Ranh giới, chính sách và hướng phụ thuộc |
-| Thành phần tiêu biểu | Model, View, Controller | Entity, Use case, Port, Adapter |
-| Câu hỏi chính | Request được xử lý và hiển thị thế nào? | Quy tắc cốt lõi phụ thuộc vào điều gì? |
-| Phạm vi | Thường tập trung vào giao diện hoặc delivery flow | Có thể bao quát toàn bộ ứng dụng |
-| Quan hệ với framework | Framework MVC thường cung cấp Controller, binding, View resolver | Framework nằm ở vòng ngoài và không được chi phối quy tắc bên trong |
+| Focus | Interaction and presentation flow | Boundaries, policies, and dependency direction |
+| Typical components | Model, View, Controller | Entity, Use case, Port, Adapter |
+| Key question | How are requests handled and displayed? | What do core rules depend on? |
+| Scope | Usually focused on UI or delivery flow | Can span the entire application |
+| Relationship with frameworks | MVC frameworks usually provide Controllers, binding, View resolvers | Frameworks sit on the outer ring and must not dictate inner rules |
 
-Một ứng dụng có thể sử dụng MVC mà không áp dụng đầy đủ Clean Architecture. Ví dụ, Controller gọi trực tiếp repository, thao tác entity và trả entity ra JSON. Cách đó vẫn có thể là MVC ở mức tổ chức request/response, nhưng ranh giới nghiệp vụ và hướng phụ thuộc chưa được tách rõ.
+An application can use MVC without fully applying Clean Architecture. For instance, a Controller calls a repository directly, mutates an entity, and returns the entity as JSON. That can still be MVC in terms of request/response organization, yet business boundaries and dependency directions are not clearly separated.
 
-Ngược lại, một ứng dụng theo Clean Architecture có thể có nhiều adapter đầu vào: MVC cho HTML, REST API, command line hoặc message consumer. Không phải mọi adapter đều phải dùng MVC.
+Conversely, a Clean Architecture application can have multiple inbound adapters: MVC for HTML, REST APIs, command line, or message consumers. Not every adapter has to use MVC.
 
-## 2. MVC nằm ở đâu trong Clean Architecture?
+## 2. Where does MVC sit in Clean Architecture?
 
-Trong mô hình vòng tròn của Clean Architecture, các quy tắc càng quan trọng càng nằm gần trung tâm. Những thành phần bên ngoài có thể phụ thuộc vào thành phần bên trong; thành phần bên trong không được phụ thuộc ngược vào framework hoặc chi tiết bên ngoài.
+In Clean Architecture's concentric circles, the more important the rules, the closer they sit to the center. Outer components may depend on inner components; inner components must not depend back on frameworks or external details.
 
-Một cách đặt các thành phần MVC vào kiến trúc này:
+One way to place MVC components in this architecture:
 
-| Thành phần MVC hoặc web | Vai trò trong Clean Architecture | Vị trí thường gặp |
+| MVC or web component | Role in Clean Architecture | Typical location |
 |---|---|---|
 | Spring Controller | Input adapter | Interface adapters |
-| Request DTO / Form object | Dữ liệu đầu vào của adapter | Interface adapters |
-| Presenter / Response mapper | Output adapter hoặc presentation adapter | Interface adapters |
-| ViewModel | Dữ liệu dành cho View | Interface adapters |
-| Thymeleaf/JSP template | Cơ chế hiển thị | Frameworks and drivers |
-| Application service / Use case | Điều phối mục tiêu nghiệp vụ | Application business rules |
-| Domain entity / Value object | Quy tắc và trạng thái cốt lõi | Enterprise business rules |
-| Repository interface / Gateway port | Hợp đồng truy cập dữ liệu | Thường được định nghĩa ở lớp trong |
-| JPA repository adapter | Hiện thực truy cập database | Interface adapters / infrastructure |
-| Spring, Hibernate, Servlet container | Framework và cơ chế chạy | Frameworks and drivers |
+| Request DTO / Form object | Adapter input data | Interface adapters |
+| Presenter / Response mapper | Output adapter or presentation adapter | Interface adapters |
+| ViewModel | Data tailored for the View | Interface adapters |
+| Thymeleaf/JSP template | Display mechanism | Frameworks and drivers |
+| Application service / Use case | Orchestrating a business goal | Application business rules |
+| Domain entity / Value object | Core rules and state | Enterprise business rules |
+| Repository interface / Gateway port | Data access contract | Usually defined in inner layers |
+| JPA repository adapter | Database access implementation | Interface adapters / infrastructure |
+| Spring, Hibernate, Servlet container | Frameworks and runtime mechanisms | Frameworks and drivers |
 
 ~~~mermaid
 flowchart TB
@@ -85,71 +85,71 @@ flowchart TB
     VM --> TEMPLATE
 ~~~
 
-Sơ đồ thể hiện vị trí khái quát. Mũi tên nét liền mô tả luồng dữ liệu hoặc lời gọi trong ví dụ; quan hệ phụ thuộc mã nguồn phải tuân theo quy tắc hướng vào trong. Cụ thể, use case định nghĩa interface của repository port; adapter JPA phụ thuộc vào interface đó để hiện thực nó. Database không được gọi ngược vào use case.
+The diagram shows high-level positions. Solid arrows depict data flow or calls in the example; source-code dependencies must obey the inward-pointing rule. Specifically, the use case defines the repository port interface; the JPA adapter depends on that interface to implement it. The database must never call back into the use case.
 
-Controller và View vẫn có thể thuộc một ứng dụng MVC. Điểm thay đổi là Controller không phải nơi chứa nghiệp vụ, View không truy vấn database, và domain không import annotation của Spring MVC hoặc JPA chỉ để hoạt động.
+Controller and View still belong to an MVC application. What changes is that the Controller is not where business logic lives, the View does not query the database, and the domain does not import Spring MVC or JPA annotations just to function.
 
-## 3. Quy tắc phụ thuộc hướng vào trong
+## 3. The Dependency Rule points inward
 
-Quy tắc quan trọng nhất của Clean Architecture là mã nguồn ở vòng ngoài có thể biết và gọi vòng trong, nhưng vòng trong không biết chi tiết của vòng ngoài.
+Clean Architecture's most important rule is that source code in outer rings may know and call inner rings, but inner rings do not know details of outer rings.
 
-Ví dụ hướng phụ thuộc phù hợp:
+Examples of proper dependency directions:
 
-- Spring Controller phụ thuộc vào interface của use case.
-- Use case phụ thuộc vào domain entity và các port do lớp trong định nghĩa.
-- JPA adapter hiện thực repository port.
-- Presenter chuyển kết quả use case thành ViewModel hoặc response DTO.
-- Template nhận ViewModel và render HTML.
+- Spring Controller depends on the use case interface.
+- Use case depends on domain entities and ports defined in inner layers.
+- JPA adapter implements the repository port.
+- Presenter converts use case results into a ViewModel or response DTO.
+- Template receives the ViewModel and renders HTML.
 
-Ví dụ hướng phụ thuộc không phù hợp:
+Examples of improper dependency directions:
 
-- Domain entity import HttpServletRequest để đọc user hiện tại.
-- Use case trả về ModelAndView hoặc Model của Spring MVC.
-- Quy tắc nghiệp vụ phụ thuộc trực tiếp vào JpaRepository.
-- Domain gọi MessageSource để lấy nhãn trạng thái tiếng Việt.
-- Controller tự tạo câu SQL hoặc tính quy tắc giá, tồn kho và quyền.
+- Domain entity imports `HttpServletRequest` to read the current user.
+- Use case returns `ModelAndView` or Spring MVC's `Model`.
+- Business rules depend directly on `JpaRepository`.
+- Domain calls `MessageSource` to fetch localized status labels.
+- Controller constructs SQL statements itself or computes pricing, inventory, and authorization rules.
 
-Một cách kiểm tra đơn giản là hỏi: nếu đổi Spring MVC thành một framework HTTP khác, hoặc thay JPA bằng một database adapter khác, những quy tắc nghiệp vụ có cần sửa theo không? Nếu có, ranh giới phụ thuộc có thể đang bị đảo chiều.
+A simple litmus test is to ask: if Spring MVC is replaced with another HTTP framework, or JPA is replaced with another database adapter, do business rules need to change? If yes, dependency boundaries may be inverted wrongly.
 
-Không phải mọi lớp đều phải có interface. Interface có giá trị khi nó xác định một ranh giới ổn định, cho phép thay adapter hoặc cô lập một chính sách. Tạo interface cho từng class nhỏ không tự động làm kiến trúc sạch hơn.
+Not every class requires an interface. Interfaces are valuable when they define a stable boundary, allowing adapters to be swapped or isolating a policy. Creating an interface for every small class does not automatically make an architecture cleaner.
 
-## 4. Đừng đồng nhất MVC Model với Domain Model
+## 4. Do not equate the MVC Model with the Domain Model
 
-Từ “Model” có nhiều cách dùng trong các framework:
+The word "Model" has multiple usages across frameworks:
 
-1. **Domain Model:** entity, value object và domain service biểu diễn quy tắc nghiệp vụ.
-2. **Application model/result:** dữ liệu đầu vào hoặc đầu ra của một use case.
-3. **Spring MVC Model:** vùng dữ liệu Controller đưa vào template để View render.
-4. **ViewModel:** cấu trúc dữ liệu được thiết kế riêng cho một màn hình.
-5. **Persistence entity:** đối tượng được ORM ánh xạ với bảng hoặc tài liệu lưu trữ.
+1. **Domain Model:** entities, value objects, and domain services representing business rules.
+2. **Application model/result:** input or output data of a use case.
+3. **Spring MVC Model:** the data bag the Controller passes to a template for the View to render.
+4. **ViewModel:** a data structure designed specifically for a screen.
+5. **Persistence entity:** an object mapped by an ORM to a storage table or document.
 
-Trong một ứng dụng nhỏ, một class có thể kiêm nhiều vai trò mà vẫn dễ quản lý. Nhưng khi các trách nhiệm khác nhau về vòng đời hoặc mục đích, nên tách chúng.
+In a small application, one class can serve multiple roles while staying manageable. However, when responsibilities differ in lifecycle or purpose, they should be separated.
 
-| Dữ liệu | Trường có thể chứa | Không nên chịu trách nhiệm |
+| Data | Fields it may contain | Should not be responsible for |
 |---|---|---|
-| Order domain entity | Trạng thái, dòng hàng, hành vi hủy đơn, tính tổng | Tạo HTML hoặc đọc HTTP header |
-| PlaceOrderCommand | Sản phẩm, số lượng, người đặt | Định dạng tiền theo locale |
-| PlaceOrderResult | ID đơn, mã trạng thái, tổng tiền | Biết template nào sẽ render |
-| OrderViewModel | Nhãn trạng thái, mã hiển thị, số tiền để trình bày | Quyết định có được hủy đơn |
-| Spring Model | Các thuộc tính truyền cho template | Lưu trạng thái nghiệp vụ lâu dài |
-| JPA OrderEntity | Trường lưu trữ và quan hệ ORM | Là hợp đồng JSON công khai mặc định |
+| Order domain entity | Status, line items, cancel behavior, total calculation | Generating HTML or reading HTTP headers |
+| `PlaceOrderCommand` | Product, quantity, customer | Formatting currency by locale |
+| `PlaceOrderResult` | Order ID, status code, total amount | Knowing which template will render |
+| `OrderViewModel` | Status label, display code, formatted amount for display | Deciding whether an order can be cancelled |
+| Spring `Model` | Attributes passed to the template | Holding long-lived business state |
+| JPA `OrderEntity` | Storage fields and ORM relationships | Serving as the default public JSON contract |
 
-Không nên truyền Spring Model vào application service chỉ vì Controller đã có sẵn đối tượng đó. Application service không cần biết dữ liệu sẽ được render bằng Thymeleaf, JSP hay trả qua REST.
+Do not pass Spring's `Model` into an application service merely because the Controller already has that object. The application service does not need to know whether data will be rendered with Thymeleaf, JSP, or returned via REST.
 
-## 5. Luồng request từ MVC qua Clean Architecture
+## 5. Request flow from MVC through Clean Architecture
 
-Xét yêu cầu tạo đơn hàng từ một biểu mẫu HTML. Luồng có thể diễn ra như sau:
+Consider placing an order from an HTML form. The flow can proceed as follows:
 
-1. Trình duyệt gửi POST request.
-2. Spring MVC Controller nhận form object, kiểm tra cấu trúc đầu vào và thông tin xác thực.
-3. Controller chuyển form thành command của use case.
-4. Use case kiểm tra quy tắc nghiệp vụ và gọi các port cần thiết.
-5. Domain model bảo vệ bất biến, ví dụ số lượng phải dương và đơn phải có dòng hàng hợp lệ.
-6. Repository port được gọi; adapter JPA thực hiện lưu trữ.
-7. Use case trả application result.
-8. Presenter chuyển result thành ViewModel.
-9. Controller đưa ViewModel vào Spring Model và chọn template.
-10. View render HTML rồi trả về trình duyệt.
+1. The browser sends a POST request.
+2. The Spring MVC Controller receives the form object, validates input structure and authentication info.
+3. The Controller converts the form into a use case command.
+4. The use case checks business rules and invokes required ports.
+5. The domain model protects invariants, such as positive quantity and valid order lines.
+6. The repository port is called; the JPA adapter performs persistence.
+7. The use case returns an application result.
+8. The Presenter converts the result into a ViewModel.
+9. The Controller puts the ViewModel into Spring's `Model` and selects a template.
+10. The View renders HTML and returns it to the browser.
 
 ~~~mermaid
 sequenceDiagram
@@ -162,24 +162,24 @@ sequenceDiagram
     participant V as Presenter
     participant H as HTML View
     B->>C: POST /orders
-    C->>C: Bind form và kiểm tra đầu vào
+    C->>C: Bind form and validate input
     C->>U: PlaceOrderCommand
-    U->>D: Tạo và kiểm tra Order
-    U->>P: Lưu Order
-    P->>A: Port được adapter hiện thực
-    A-->>U: Order đã lưu
+    U->>D: Create and validate Order
+    U->>P: Save Order
+    P->>A: Port implemented by adapter
+    A-->>U: Saved Order
     U-->>C: PlaceOrderResult
-    C->>V: Chuyển result thành ViewModel
+    C->>V: Convert result to ViewModel
     V-->>C: OrderCreatedViewModel
-    C->>H: Model + tên template
+    C->>H: Model + template name
     H-->>B: HTML Response
 ~~~
 
-Trong thực tế, Controller có thể gọi một input port, use case có thể phát sự kiện hoặc gọi nhiều output port, và transaction có thể được đặt ở application service. Sơ đồ là luồng khái niệm để nhận diện ranh giới, không bắt buộc mọi ứng dụng phải có đúng từng class riêng.
+In practice, the Controller may call an input port, the use case may emit events or call multiple output ports, and transactions may be placed at the application service. The diagram represents a conceptual flow for identifying boundaries, without mandating that every application have each class separately.
 
-## 6. Ví dụ Spring MVC: Controller gọi use case
+## 6. Spring MVC example: Controller invokes a use case
 
-Giả sử một cửa hàng cho phép khách hàng đặt sản phẩm. Controller chỉ xử lý HTTP và chuyển dữ liệu đầu vào sang command.
+Suppose a store lets customers order products. The Controller only handles HTTP and passes input data to a command.
 
 Request form:
 
@@ -191,7 +191,7 @@ public record PlaceOrderForm(
 }
 ~~~
 
-Command thuộc application layer:
+Command in the application layer:
 
 ~~~java
 public record PlaceOrderCommand(
@@ -202,7 +202,7 @@ public record PlaceOrderCommand(
 }
 ~~~
 
-Input port của use case:
+Input port of the use case:
 
 ~~~java
 public interface PlaceOrderUseCase {
@@ -210,7 +210,7 @@ public interface PlaceOrderUseCase {
 }
 ~~~
 
-Controller phụ thuộc vào input port:
+Controller depends on the input port:
 
 ~~~java
 @Controller
@@ -252,15 +252,15 @@ public class OrderController {
 }
 ~~~
 
-Controller không gọi trực tiếp JpaRepository và không tạo domain entity. Nó chuyển thông tin từ giao thức HTTP thành command có ý nghĩa với use case. CurrentUser được lấy từ ngữ cảnh xác thực phía máy chủ; không lấy customerId có thẩm quyền từ form do client gửi.
+The Controller does not call `JpaRepository` directly and does not instantiate domain entities. It translates information from the HTTP protocol into a command meaningful to the use case. `CurrentUser` comes from the server-side authentication context; do not take an authoritative `customerId` from a client-submitted form.
 
-Trong một ứng dụng dùng PRG, handler có thể lưu thông báo hoặc kết quả vào flash attribute rồi redirect đến GET trang chi tiết. Lựa chọn trả trực tiếp template hay redirect là quyết định của adapter web, không phải quy tắc của domain.
+In a PRG application, the handler can store notices or results in flash attributes and redirect to a GET detail page. Choosing to render a template directly or redirect is a web adapter decision, not a domain rule.
 
-## 7. Use case và domain model không phụ thuộc MVC
+## 7. Use cases and domain models do not depend on MVC
 
-Use case điều phối một mục tiêu nghiệp vụ. Nó không nên nhận Model, HttpServletRequest, ModelAndView hoặc đối tượng form của Spring MVC.
+A use case orchestrates a business goal. It should not accept Spring MVC's `Model`, `HttpServletRequest`, `ModelAndView`, or form objects.
 
-Kết quả use case:
+Use case result:
 
 ~~~java
 public record PlaceOrderResult(
@@ -273,7 +273,7 @@ public record PlaceOrderResult(
 }
 ~~~
 
-Port truy cập dữ liệu được định nghĩa ở lớp trong:
+Data-access ports defined in inner layers:
 
 ~~~java
 public interface OrderRepository {
@@ -285,7 +285,7 @@ public interface ProductCatalog {
 }
 ~~~
 
-Use case triển khai:
+Use case implementation:
 
 ~~~java
 @Service
@@ -325,13 +325,13 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Đoạn mã giả định Order.place kiểm tra các bất biến nghiệp vụ và ProductCatalog chỉ trả sản phẩm có thể đặt. Trong ứng dụng thực tế, cần xác định rõ transaction boundary, kiểm tra tồn kho đồng thời và xử lý xung đột. Annotation @Service và @Transactional là chi tiết tích hợp Spring; nếu muốn domain/application hoàn toàn độc lập framework, có thể đặt annotation transaction ở cấu hình adapter hoặc dùng decorator/proxy ở vòng ngoài.
+The snippet assumes `Order.place` checks business invariants and `ProductCatalog` returns only orderable products. In a real application, define transaction boundaries clearly, check concurrent inventory, and handle conflicts. The `@Service` and `@Transactional` annotations are Spring integration details; if you want domain/application completely framework-independent, transaction annotations can sit in adapter configuration or via outer decorators/proxies.
 
-Một số đội chấp nhận annotation Spring ở application service để giảm cấu hình. Đây là lựa chọn thực dụng, nhưng cần hiểu rằng nó tạo phụ thuộc framework ở lớp đó. Mức độ độc lập mong muốn phụ thuộc quy mô và yêu cầu thay thế framework của dự án.
+Some teams accept Spring annotations on application services to reduce configuration. This is a pragmatic choice, provided you understand it introduces framework coupling in that layer. The desired degree of independence depends on project scale and framework-replacement requirements.
 
-## 8. Repository port và JPA adapter
+## 8. Repository port and JPA adapter
 
-Use case phụ thuộc vào interface OrderRepository. Adapter bên ngoài hiện thực interface này bằng Spring Data JPA:
+The use case depends on the `OrderRepository` interface. An outer adapter implements this interface with Spring Data JPA:
 
 ~~~java
 @Repository
@@ -356,13 +356,13 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ~~~
 
-Spring Data repository và entity JPA nằm ở adapter/persistence. Domain và use case không cần biết bảng tên gì, khóa ngoại ra sao hoặc Hibernate dùng proxy thế nào.
+The Spring Data repository and JPA entity reside in `adapter/persistence`. The domain and use cases do not need to know table names, foreign keys, or how Hibernate uses proxies.
 
-Với ứng dụng đơn giản, domain object và JPA entity có thể dùng chung một class để giảm mapping. Khi làm vậy, cần đánh giá mức phụ thuộc vào ORM, lazy loading, annotation và vòng đời persistence. Nếu các chi tiết ORM làm domain khó kiểm thử hoặc khó thay đổi, tách persistence model sẽ có lợi.
+For simple applications, the domain object and JPA entity can share a single class to reduce mapping. When doing so, evaluate ORM coupling, lazy loading, annotations, and persistence lifecycle effects. If ORM details make the domain hard to test or hard to evolve, separating the persistence model pays off.
 
-## 9. Presenter và ViewModel là adapter đầu ra
+## 9. Presenter and ViewModel are output adapters
 
-Use case trả kết quả nghiệp vụ hoặc application result. Presenter chuyển kết quả đó thành cấu trúc phù hợp với giao diện.
+The use case returns a business or application result. The Presenter transforms that result into a structure suited for the UI.
 
 ViewModel:
 
@@ -375,7 +375,7 @@ public record OrderCreatedViewModel(
 }
 ~~~
 
-Presenter cho HTML:
+Presenter for HTML:
 
 ~~~java
 @Component
@@ -414,9 +414,9 @@ public class OrderPresenter {
 }
 ~~~
 
-Đây là presenter thiên về HTML, vì nó tạo chuỗi tiền và nhãn theo locale. Với JSON API, nên có response DTO riêng giữ giá trị số, mã tiền tệ và mã trạng thái ổn định. Không dùng chuỗi đã định dạng cho người dùng làm giá trị để client tính toán.
+This presenter is HTML-oriented because it produces localized currency strings and labels. For a JSON API, have a separate response DTO keeping numeric values, currency codes, and stable status codes. Do not use human-formatted strings as values for clients to compute with.
 
-Ví dụ API response:
+API response example:
 
 ~~~java
 public record PlaceOrderResponse(
@@ -428,13 +428,13 @@ public record PlaceOrderResponse(
 }
 ~~~
 
-Một presenter khác có thể ánh xạ PlaceOrderResult sang PlaceOrderResponse. Hai adapter có thể dùng chung application result nhưng tạo hợp đồng đầu ra khác nhau.
+Another presenter can map `PlaceOrderResult` to `PlaceOrderResponse`. Two adapters can share the same application result while producing different output contracts.
 
-## 10. Output port và các cách tổ chức presenter
+## 10. Output ports and ways to organize presenters
 
-Trong cách trình bày Clean Architecture cổ điển, use case có thể định nghĩa output boundary (output port), còn presenter bên ngoài hiện thực boundary đó. Interactor gọi output port để gửi kết quả đã xử lý.
+In classic Clean Architecture presentations, a use case can define an output boundary (output port), and an outer presenter implements that boundary. The interactor calls the output port to deliver processed results.
 
-Ví dụ interface:
+Interface example:
 
 ~~~java
 public interface PlaceOrderOutputPort {
@@ -442,19 +442,19 @@ public interface PlaceOrderOutputPort {
 }
 ~~~
 
-Có nhiều cách nối output port với request:
+There are several ways to wire an output port to a request:
 
-- Use case trả về application result bất biến; Controller gọi presenter để tạo ViewModel.
-- Use case nhận output port theo lần thực thi; Controller tạo presenter cho request đó rồi truyền vào.
-- Một presenter được tạo theo request scope hoặc qua factory để tránh giữ kết quả của request trước.
+- The use case returns an immutable application result; the Controller calls a presenter to build the ViewModel.
+- The use case accepts an output port per execution; the Controller creates a presenter for that request and passes it in.
+- A presenter is created in request scope or via a factory to avoid retaining results from a previous request.
 
-Điều cần bảo đảm là output port được định nghĩa ở lớp trong, còn presenter cụ thể thuộc adapter ngoài. Nếu presenter lưu kết quả vào field và bean là singleton, dữ liệu của các request có thể bị trộn. Hãy dùng đối tượng bất biến theo lần gọi hoặc vòng đời request được kiểm soát.
+What must be ensured is that the output port is defined in inner layers, while the concrete presenter belongs to an outer adapter. If a presenter stores results in a field and the bean is a singleton, data from concurrent requests can get mixed up. Use immutable per-call objects or controlled request lifecycles.
 
-Với ứng dụng Spring MVC thông thường, cách use case trả result bất biến và Controller gọi mapper/presenter thuần dữ liệu thường đơn giản, dễ hiểu. Không cần triển khai output boundary riêng nếu nó chỉ tạo thêm ceremony mà không đem lại lợi ích rõ.
+For typical Spring MVC applications, having the use case return an immutable result and the Controller call a pure data mapper/presenter is usually simpler and clearer. Do not implement a separate output boundary if it only adds ceremony without clear benefit.
 
-## 11. REST API cũng là một adapter của cùng use case
+## 11. REST API is also an adapter of the same use case
 
-Một use case có thể được gọi từ HTML Controller, REST Controller hoặc message consumer. Mỗi adapter chuyển dữ liệu đầu vào theo giao thức riêng rồi gọi cùng input port.
+A use case can be invoked from an HTML Controller, a REST Controller, or a message consumer. Each adapter converts input data according to its own protocol and calls the same input port.
 
 ~~~java
 @RestController
@@ -491,47 +491,47 @@ public class OrderApiController {
 }
 ~~~
 
-HTML adapter có thể trả template; REST adapter trả JSON. Cả hai dùng cùng use case nên quy tắc đặt hàng không bị nhân đôi trong hai Controller.
+The HTML adapter can return a template; the REST adapter returns JSON. Both use the same use case so ordering rules are not duplicated across two Controllers.
 
-Không có nghĩa là mọi giao diện phải chia sẻ một DTO. Request form, request JSON, application command, ViewModel HTML và response DTO có thể khác nhau vì chúng thuộc các hợp đồng khác nhau.
+This does not mean every UI must share one DTO. Form requests, JSON requests, application commands, HTML ViewModels, and response DTOs can differ because they belong to different contracts.
 
-## 12. Xử lý validation và lỗi ở đúng lớp
+## 12. Handling validation and errors in the right layer
 
-Validation có nhiều loại và nên được đặt theo ý nghĩa:
+Validation takes several forms and should be placed according to meaning:
 
-| Loại kiểm tra | Ví dụ | Vị trí phù hợp |
+| Check type | Example | Appropriate location |
 |---|---|---|
-| Cú pháp giao thức | JSON parse được, query parameter là số | HTTP adapter/framework |
-| Cấu trúc đầu vào | Trường bắt buộc, chuỗi không rỗng, số lượng tối thiểu | Request DTO và Bean Validation |
-| Quy tắc use case | Người dùng có thể đặt sản phẩm này không? | Application service/policy |
-| Bất biến miền | Số lượng phải dương, tổng tiền hợp lệ | Domain entity/value object |
-| Quy tắc lưu trữ | Unique constraint, khóa ngoại | Database adapter và database |
+| Protocol syntax | Valid JSON, numeric query parameter | HTTP adapter/framework |
+| Input structure | Required fields, non-blank strings, minimum quantity | Request DTO and Bean Validation |
+| Use case rules | Can the user order this product? | Application service/policy |
+| Domain invariants | Positive quantity, valid total amount | Domain entity/value object |
+| Storage rules | Unique constraints, foreign keys | Database adapter and database |
 
-Controller có thể dùng @Valid để phát hiện form sai cấu trúc trước khi gọi use case. Tuy nhiên, use case vẫn cần bảo vệ quy tắc nghiệp vụ vì nó có thể được gọi từ REST, message consumer hoặc tác vụ nền.
+The Controller can use `@Valid` to catch malformed forms before invoking the use case. However, the use case must still enforce business rules because it can be invoked from REST, message consumers, or background jobs.
 
-Domain không nên trả lỗi dưới dạng HTTP status. Nó có thể ném domain exception hoặc trả kết quả thất bại có kiểu. Adapter chuyển lỗi đó thành HTTP 400, 403, 404, 409 hoặc trang lỗi phù hợp với hợp đồng.
+The domain should not return errors as HTTP status codes. It can throw domain exceptions or return typed failure outcomes. Adapters translate those errors into HTTP `400`, `403`, `404`, `409`, or error pages matching the contract.
 
-Với Spring MVC, @ControllerAdvice và @ExceptionHandler là một cách đặt bộ chuyển lỗi ở adapter web. Không để application service trả ModelAndView hoặc ResponseEntity chỉ để thuận tiện cho Controller.
+In Spring MVC, `@ControllerAdvice` and `@ExceptionHandler` provide a place for error translation in the web adapter. Do not let application services return `ModelAndView` or `ResponseEntity` merely for Controller convenience.
 
-## 13. Transaction và ranh giới use case
+## 13. Transactions and use case boundaries
 
-Clean Architecture thường đặt ranh giới transaction quanh một use case hoặc một đơn vị công việc nghiệp vụ. MVC Controller không nên tự quản lý transaction bằng cách mở/đóng session database.
+Clean Architecture typically places transaction boundaries around a use case or a business unit of work. An MVC Controller should not manage transactions directly by opening and closing database sessions.
 
-Một luồng tạo đơn có thể gồm:
+An order creation flow might include:
 
-1. Đọc sản phẩm và giá có thẩm quyền.
-2. Kiểm tra quy tắc đặt hàng.
-3. Giữ chỗ tồn kho.
-4. Lưu đơn.
-5. Ghi outbox event nếu cần phát sự kiện sau commit.
+1. Reading authoritative product and price data.
+2. Checking ordering rules.
+3. Reserving inventory.
+4. Saving the order.
+5. Writing an outbox event if events must be published after commit.
 
-Nếu các bước cần nguyên tử trong cùng database, application service có thể xác định transaction boundary. Nếu tồn kho hoặc thanh toán nằm ở dịch vụ khác, một transaction database không thể tự bao trùm toàn bộ hệ thống; cần thiết kế saga, reservation, idempotency hoặc cơ chế bù trừ phù hợp.
+If steps must be atomic in the same database, the application service can define the transaction boundary. If inventory or payment lives in another service, one database transaction cannot cover the whole system; design sagas, reservations, idempotency, or appropriate compensating mechanisms.
 
-Không giữ transaction mở trong khi chờ người dùng nhập form hoặc chờ một request HTTP khác. Mỗi request thường bắt đầu và kết thúc transaction trong thời gian xử lý của use case.
+Do not keep a transaction open while waiting for a user to fill out a form or waiting for another HTTP request. Each request normally begins and ends its transaction within the execution of the use case.
 
-## 14. Cấu trúc package gợi ý
+## 14. Suggested package structure
 
-Một cấu trúc package theo hướng Clean Architecture có thể đặt adapter MVC và persistence ở vòng ngoài:
+A package structure following Clean Architecture can place MVC and persistence adapters in the outer ring:
 
 ~~~text
 com.example.shop
@@ -576,26 +576,26 @@ com.example.shop
       PersistenceConfig.java
 ~~~
 
-Tên package không quyết định kiến trúc. Một dự án có thể dùng package theo feature như order, bên trong mỗi feature chia domain, application, adapter. Điều quan trọng là import và dependency thực tế tuân thủ hướng vào trong.
+Package names do not dictate architecture. A project can package by feature such as `order` and divide into `domain`, `application`, `adapter` inside each feature. What matters is that actual imports and dependencies point inward.
 
-Không nên tạo một package common hoặc shared quá lớn chứa mọi kiểu DTO và helper. Những kiểu dữ liệu dùng chung cần có chủ sở hữu rõ; nếu không, các tầng sẽ phụ thuộc chéo vào một vùng mã không có ranh giới.
+Avoid creating an oversized `common` or `shared` package containing every DTO and helper. Shared data types need clear ownership; otherwise layers cross-depend on an unbounded code area.
 
-## 15. Kiểm thử khi kết hợp MVC và Clean Architecture
+## 15. Testing when combining MVC and Clean Architecture
 
-Tách ranh giới giúp mỗi loại test tập trung vào một trách nhiệm:
+Separating boundaries lets each test type focus on one responsibility:
 
-| Lớp | Loại test | Nội dung cần xác nhận |
+| Layer | Test type | What to verify |
 |---|---|---|
-| Domain | Unit test | Bất biến, phép tính, chuyển trạng thái |
-| Application use case | Unit test | Điều phối, gọi port, kết quả và lỗi |
-| Input adapter MVC | MVC slice test | Binding, validation, authentication, HTTP contract |
-| Presenter | Unit test | Ánh xạ result sang ViewModel/response |
-| Persistence adapter | Integration test | Mapping ORM, truy vấn, transaction, constraint |
-| Toàn luồng | Component/E2E test | Một hành trình người dùng qua các adapter thật |
+| Domain | Unit test | Invariants, calculations, state transitions |
+| Application use case | Unit test | Orchestration, port calls, results, and errors |
+| MVC input adapter | MVC slice test | Binding, validation, authentication, HTTP contract |
+| Presenter | Unit test | Mapping results to ViewModels/responses |
+| Persistence adapter | Integration test | ORM mapping, queries, transactions, constraints |
+| End-to-end flow | Component/E2E test | A user journey through real adapters |
 
-Domain test không cần khởi tạo Spring. Use case test có thể dùng fake repository hoặc mock port. MVC test dùng MockMvc để kiểm tra status, response và View. Persistence test dùng database phù hợp để kiểm tra hành vi ORM thật.
+Domain tests do not need to boot Spring. Use case tests can use fake repositories or mock ports. MVC tests use `MockMvc` to verify statuses, responses, and Views. Persistence tests use an appropriate database to verify real ORM behavior.
 
-Ví dụ kiểm thử use case qua port:
+Example testing a use case through its port:
 
 ~~~java
 @Test
@@ -618,9 +618,9 @@ void createsOrderAndReturnsApplicationResult() {
 }
 ~~~
 
-Test không cần biết service được gọi từ Spring Controller hay REST adapter. Nó kiểm tra mục tiêu nghiệp vụ qua input port.
+The test does not need to know whether the service is called from a Spring Controller or a REST adapter. It checks the business goal through the input port.
 
-Ví dụ MVC slice test tập trung vào HTTP:
+Example MVC slice test focused on HTTP:
 
 ~~~java
 @WebMvcTest(OrderApiController.class)
@@ -650,79 +650,79 @@ class OrderApiControllerTest {
 }
 ~~~
 
-Đây là ví dụ khái niệm; cấu hình bảo mật và kiểu principal cần khớp ứng dụng cụ thể. Test xác nhận adapter từ chối đầu vào không hợp lệ trước khi gọi use case. Quy tắc nghiệp vụ vẫn phải được test riêng ở domain/application.
+This is a conceptual example; security configuration and principal types must match the concrete application. The test verifies that the adapter rejects invalid input before invoking the use case. Business rules must still be tested separately in domain/application.
 
-Hàm authenticationFor là fixture tạo Authentication có principal kiểu CurrentUser mà Controller yêu cầu. Với ứng dụng không dùng Spring Security, bỏ phần authentication và cấu hình MockMvc tương ứng.
+`authenticationFor` is a fixture helper creating an `Authentication` with the `CurrentUser` principal expected by the Controller. For applications not using Spring Security, omit authentication setup and configure `MockMvc` accordingly.
 
-## 16. Khi nào nên áp dụng Clean Architecture quanh MVC?
+## 16. When should you apply Clean Architecture around MVC?
 
-Không phải ứng dụng nào cũng cần đầy đủ vòng port/adapter. Quy mô, vòng đời và độ phức tạp của nghiệp vụ quyết định mức tách phù hợp.
+Not every application needs full port/adapter rings. Scale, lifespan, and business complexity determine the right level of separation.
 
-Clean Architecture hữu ích khi:
+Clean Architecture is helpful when:
 
-- Nghiệp vụ có nhiều quy tắc, trạng thái và luồng xử lý.
-- Cùng use case được gọi từ HTML, REST, message hoặc batch.
-- Có nhiều tích hợp bên ngoài hoặc khả năng thay đổi persistence.
-- Cần kiểm thử nghiệp vụ nhanh mà không khởi động framework.
-- Nhiều nhóm phát triển song song và cần ranh giới phụ thuộc rõ.
-- Hệ thống có vòng đời dài, yêu cầu thay đổi adapter nhưng giữ quy tắc cốt lõi.
+- Business logic has many rules, states, and workflows.
+- The same use case is invoked from HTML, REST, messaging, or batch jobs.
+- There are many external integrations or potential persistence changes.
+- Fast business testing is needed without booting frameworks.
+- Multiple teams develop in parallel and need clear dependency boundaries.
+- The system has a long lifespan requiring adapter changes while keeping core rules intact.
 
-Một cấu trúc MVC đơn giản có thể phù hợp khi:
+A simpler MVC structure can fit when:
 
-- Ứng dụng CRUD nội bộ nhỏ, ít quy tắc.
-- Dữ liệu và màn hình gần như một-một.
-- Chỉ có một giao thức và một nguồn dữ liệu ổn định.
-- Chi phí tạo thêm interface, mapper và package vượt lợi ích.
+- It is a small internal CRUD application with few rules.
+- Data and screens are nearly one-to-one.
+- There is only one protocol and one stable data source.
+- The overhead of extra interfaces, mappers, and packages exceeds benefits.
 
-Ngay cả ứng dụng nhỏ vẫn nên giữ một số nguyên tắc cơ bản: Controller mỏng, validation rõ, không đưa dữ liệu nhạy cảm ra View, không để View truy vấn dữ liệu và không nhân đôi quy tắc nghiệp vụ. Có thể bắt đầu đơn giản rồi tách port/use case khi có lý do cụ thể.
+Even small applications should preserve basic principles: thin Controllers, clear validation, no sensitive data leaked to Views, no database queries in Views, and no duplicated business rules. You can start simple and extract ports/use cases when concrete needs arise.
 
-## 17. Những hiểu lầm thường gặp
+## 17. Common misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| MVC và Clean Architecture là hai lựa chọn loại trừ nhau | MVC có thể là adapter giao diện bên ngoài của Clean Architecture |
-| MVC Model luôn là domain entity | Model trong framework MVC có thể chỉ là dữ liệu cho View |
-| Controller phải chứa toàn bộ luồng nghiệp vụ | Controller nên chuyển request thành input của use case |
-| Clean Architecture bắt buộc mọi class phải có interface | Interface hữu ích ở ranh giới cần đảo chiều phụ thuộc |
-| Repository luôn thuộc domain | Port thường được định nghĩa ở application/domain; adapter JPA ở vòng ngoài |
-| ViewModel là domain model | ViewModel phục vụ trình bày và có thể thay đổi độc lập |
-| Dùng Spring annotation nghĩa là không thể áp dụng Clean Architecture | Có thể giữ phần lớn quy tắc độc lập; mức framework coupling là lựa chọn có chủ đích |
-| Cần tách entity JPA khỏi domain trong mọi dự án | Tách khi lợi ích về độc lập, vòng đời hoặc mapping lớn hơn chi phí |
-| Một use case phải trả ModelAndView | Use case trả kết quả ứng dụng; adapter quyết định HTTP hoặc View |
-| Nhiều lớp hơn đồng nghĩa kiến trúc tốt hơn | Chất lượng đến từ ranh giới rõ và dependency đúng, không phải số lượng class |
+| MVC and Clean Architecture are mutually exclusive choices | MVC can act as the outer UI adapter of Clean Architecture |
+| MVC Model is always a domain entity | Model in MVC frameworks can simply be data for the View |
+| Controller must hold the entire business flow | Controller should convert requests into use case inputs |
+| Clean Architecture requires an interface for every class | Interfaces are useful at boundaries needing dependency inversion |
+| Repositories always belong to the domain | Ports are typically defined in application/domain; JPA adapters sit in outer rings |
+| ViewModel is the domain model | ViewModel serves presentation and can change independently |
+| Using Spring annotations means Clean Architecture cannot be applied | Most rules can stay independent; framework coupling is a deliberate trade-off |
+| JPA entities must be separated from domain in every project | Separate when benefits of independence, lifecycle, or mapping outweigh cost |
+| A use case must return `ModelAndView` | Use cases return application results; adapters decide HTTP or View |
+| More layers always equal better architecture | Quality comes from clear boundaries and proper dependencies, not class count |
 
-## 18. Lộ trình chuyển một ứng dụng MVC hiện có
+## 18. Roadmap for migrating an existing MVC application
 
-Không cần viết lại toàn bộ ứng dụng để cải thiện ranh giới. Có thể tiến hành từng bước theo use case:
+You do not need to rewrite the whole application to improve boundaries. You can proceed incrementally by use case:
 
-1. Chọn một luồng có nghiệp vụ rõ, ví dụ tạo đơn hoặc hoàn tiền.
-2. Ghi lại request, kết quả và các quy tắc hiện đang nằm trong Controller.
-3. Tách command và result khỏi form object hoặc Spring Model.
-4. Di chuyển quy tắc nghiệp vụ vào domain object hoặc application service.
-5. Định nghĩa input port cho use case nếu cần tách adapter.
-6. Đưa truy cập database sau một repository port do lớp trong sở hữu.
-7. Tạo adapter JPA hiện thực port và kiểm thử tích hợp.
-8. Giữ Controller làm nhiệm vụ bind request, gọi use case và chọn response.
-9. Tạo presenter/mapper nếu ViewModel khác application result.
-10. Chuyển các luồng khác khi có nhu cầu, không nhân bản cấu trúc máy móc.
+1. Pick a flow with clear business logic, such as placing an order or issuing a refund.
+2. Document requests, results, and rules currently inside the Controller.
+3. Separate commands and results from form objects or Spring's `Model`.
+4. Move business rules into domain objects or application services.
+5. Define an input port for the use case if adapters need decoupling.
+6. Put database access behind a repository port owned by inner layers.
+7. Create a JPA adapter implementing the port and add integration tests.
+8. Keep the Controller focused on binding requests, calling the use case, and choosing responses.
+9. Create a presenter/mapper if the ViewModel differs from the application result.
+10. Migrate other flows as needed without mechanically cloning structures.
 
-Sau mỗi bước, kiểm tra hợp đồng HTTP và quy tắc nghiệp vụ. Refactor nên giữ hành vi hiện tại trừ khi có yêu cầu thay đổi riêng.
+After each step, verify HTTP contracts and business rules. Refactoring should preserve existing behavior unless a behavior change is explicitly requested.
 
-## 19. Checklist đánh giá ranh giới MVC và Clean Architecture
+## 19. Checklist for evaluating MVC and Clean Architecture boundaries
 
-Khi review một module web, hãy kiểm tra:
+When reviewing a web module, check:
 
-- Controller có phụ thuộc vào use case/input port thay vì chi tiết persistence không?
-- Request DTO có được chuyển thành command phù hợp trước khi vào application layer không?
-- Use case có tránh phụ thuộc HttpServletRequest, ModelAndView và template không?
-- Domain entity có giữ quy tắc cốt lõi mà không cần Spring MVC không?
-- Repository port được định nghĩa ở lớp trong và adapter JPA hiện thực port đó không?
-- Presenter có chuyển application result thành ViewModel/response DTO theo hợp đồng không?
-- View có chỉ render dữ liệu, không gọi repository hoặc quyết định quy tắc nghiệp vụ không?
-- Lỗi domain/application có được adapter ánh xạ thành HTTP response phù hợp không?
-- Transaction boundary có đặt quanh use case và không kéo dài qua thời gian người dùng tương tác không?
-- Các test có thể kiểm tra domain/use case mà không khởi động toàn bộ web stack không?
-- Có interface hoặc mapper nào được tạo chỉ vì hình thức mà không bảo vệ ranh giới thực tế không?
-- Việc thay framework web hoặc database có buộc sửa quy tắc cốt lõi không?
+- Does the Controller depend on a use case / input port rather than persistence details?
+- Are Request DTOs converted into appropriate commands before entering the application layer?
+- Do use cases avoid depending on `HttpServletRequest`, `ModelAndView`, and templates?
+- Do domain entities hold core rules without needing Spring MVC?
+- Are repository ports defined in inner layers and implemented by JPA adapters?
+- Do presenters convert application results into ViewModels / response DTOs per contract?
+- Do Views only render data without calling repositories or deciding business rules?
+- Are domain/application errors mapped by adapters into appropriate HTTP responses?
+- Are transaction boundaries placed around use cases without spanning user interaction time?
+- Can tests verify domain/use cases without booting the entire web stack?
+- Are any interfaces or mappers created purely ceremonially without protecting a real boundary?
+- Would changing the web framework or database force modifying core rules?
 
-MVC và Clean Architecture bổ sung cho nhau khi mỗi mô hình được dùng đúng mục đích. MVC giúp tổ chức tương tác và trình bày; Clean Architecture giữ quy tắc nghiệp vụ ở trung tâm và hướng phụ thuộc về phía trong. Khi kết hợp, Controller trở thành input adapter, presenter và ViewModel trở thành output adapter, còn use case và domain model giữ vai trò quyết định hành vi. Mức độ tách lớp có thể tăng dần theo độ phức tạp, miễn là ranh giới quan trọng luôn rõ và có lý do.
+MVC and Clean Architecture complement each other when each model is used for its intended purpose. MVC organizes interaction and presentation; Clean Architecture keeps business rules at the center and points dependencies inward. When combined, Controllers become input adapters, presenters and ViewModels become output adapters, while use cases and domain models decide behavior. Layer separation can increase gradually with complexity, provided key boundaries remain clear and justified.

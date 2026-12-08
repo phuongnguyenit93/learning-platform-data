@@ -1,27 +1,27 @@
-# Tìm kiếm gợi ý với debounce, loại trùng và switchMap
+# Autocomplete Search with Debounce, Deduplication, and switchMap
 
-Một ô tìm kiếm gợi ý thường nhận rất nhiều sự kiện khi người dùng gõ. Với từ khóa `reactor`, trình duyệt có thể phát các giá trị `r`, `re`, `rea`, `reac`... Nếu gửi request cho từng ký tự, hệ thống tạo nhiều request không cần thiết; kết quả của request cũ cũng có thể về sau kết quả mới và ghi đè giao diện.
+An autocomplete search box typically receives many events as the user types. For the keyword `reactor`, the browser may emit `r`, `re`, `rea`, `reac`, and so on. Sending a request for every keystroke generates unnecessary requests; responses from older requests can also arrive after newer ones and overwrite the UI.
 
-Trong bài thực hành này, ta xây dựng pipeline Reactor nhận một luồng từ khóa, chờ người dùng ngừng gõ trong một khoảng thời gian (*debounce*), loại các từ khóa liên tiếp trùng nhau bằng `distinctUntilChanged()` và dùng `switchMap` để chỉ giữ request của từ khóa mới nhất. Bài tập cũng kiểm tra cancellation, lỗi, timeout và hành vi của pipeline bằng `StepVerifier` cùng `TestPublisher`.
+In this exercise, we build a Reactor pipeline that accepts a stream of keywords, waits until the user pauses typing for a period of time (*debounce*), drops consecutive duplicate keywords using `distinctUntilChanged()`, and uses `switchMap` to keep only the latest keyword's request. The exercise also tests cancellation, errors, timeouts, and pipeline behavior using `StepVerifier` and `TestPublisher`.
 
-## 1. Mục tiêu và hợp đồng của bài thực hành
+## 1. Exercise Goal and Contract
 
-Đầu vào là `Flux<String>` mô phỏng các thay đổi của ô tìm kiếm. Đầu ra là `Flux<SuggestionState>` để giao diện nhận danh sách gợi ý hoặc trạng thái lỗi tương ứng với từ khóa.
+The input is a `Flux<String>` simulating changes in the search box. The output is a `Flux<SuggestionState>` so the UI receives either the suggestion list or the error state corresponding to the keyword.
 
-Pipeline phải đáp ứng các yêu cầu:
+The pipeline must satisfy the following requirements:
 
-1. Chuẩn hóa từ khóa bằng cách bỏ khoảng trắng đầu/cuối và chuyển về chữ thường.
-2. Chỉ phát từ khóa sau khi không có giá trị mới trong 300 ms.
-3. Bỏ qua từ khóa đã phát liên tiếp giống từ khóa trước đó.
-4. Khi từ khóa mới được chấp nhận, hủy publisher tìm kiếm cũ nếu nó còn chạy.
-5. Từ khóa rỗng phải hủy tìm kiếm đang chạy và trả danh sách gợi ý rỗng.
-6. Timeout hoặc lỗi của một request được biểu diễn thành trạng thái lỗi của từ khóa đó, không làm chết luồng nhận từ khóa tiếp theo.
+1. Normalize keywords by trimming leading/trailing whitespace and converting to lowercase.
+2. Emit a keyword only after no new value has arrived for 300 ms.
+3. Skip a keyword if it is identical to the previously emitted keyword.
+4. When a new keyword is accepted, cancel the old search publisher if it is still running.
+5. A blank keyword must cancel any active search and return an empty suggestion list.
+6. A timeout or error of a single request is represented as an error state for that keyword without terminating the stream receiving subsequent keywords.
 
-Ở đây `Flux<String>` đại diện cho một luồng sự kiện liên tục, chẳng hạn sự kiện từ WebSocket hoặc một adapter nhận input từ giao diện. Nếu trình duyệt gửi một HTTP request độc lập cho mỗi ký tự, debounce thường được thực hiện ngay trên client trước khi gửi request; server khi đó chỉ nhận các từ khóa đã được điều tiết.
+Here `Flux<String>` represents a continuous event stream, such as events from a WebSocket or an adapter receiving UI input. If the browser sends an independent HTTP request for each character, debouncing is usually performed on the client before sending requests; the server then receives only throttled keywords.
 
-## 2. Chuẩn bị kiểu dữ liệu và service
+## 2. Preparing Data Types and Service
 
-Tạo kiểu dữ liệu cho gợi ý và trạng thái trả về:
+Create data types for suggestions and returned states:
 
 ```java
 public record Suggestion(String id, String label) {}
@@ -46,9 +46,9 @@ public record SuggestionState(
 }
 ```
 
-`SuggestionState` phân biệt kết quả thành công, danh sách rỗng và lỗi. Không dùng `Flux.empty()` để biểu diễn lỗi tìm kiếm vì giao diện sẽ không nhận được trạng thái nào để cập nhật. Việc sao chép danh sách bằng `List.copyOf` cũng tránh để subscriber nhìn thấy collection bị thay đổi sau khi phát.
+`SuggestionState` distinguishes success results, empty lists, and errors. Do not use `Flux.empty()` to represent a search error, because the UI would receive no state to update. Copying the list with `List.copyOf` also prevents subscribers from seeing a collection mutated after emission.
 
-Giả sử service tìm kiếm có hợp đồng:
+Assume the search service has the contract:
 
 ```java
 public interface SuggestionService {
@@ -56,21 +56,21 @@ public interface SuggestionService {
 }
 ```
 
-Service có thể gọi repository, WebClient hoặc một nguồn dữ liệu khác. Trong bài tập, ta truyền service vào pipeline để có thể thay bằng publisher giả lập trong test.
+The service may call a repository, `WebClient`, or another data source. In this exercise, we pass the service into the pipeline so it can be replaced with a simulated publisher in tests.
 
-## 3. Hiểu vai trò của ba operator
+## 3. Understanding the Role of the Three Operators
 
-Ba operator giải quyết ba vấn đề khác nhau:
+The three operators solve three different problems:
 
-| Operator | Vai trò | Hiệu quả |
+| Operator | Role | Effect |
 | --- | --- | --- |
-| `sampleTimeout` | Giữ phần tử mới nhất và chỉ phát nếu khoảng chờ của nó kết thúc trước khi phần tử mới tới | Debounce: tránh tìm kiếm khi người dùng vẫn đang gõ |
-| `distinctUntilChanged` | Bỏ phần tử nếu bằng phần tử được phát gần nhất | Không gọi lại service cho cùng từ khóa liên tiếp |
-| `switchMap` | Chuyển mỗi từ khóa thành publisher tìm kiếm và hủy inner publisher cũ khi có từ khóa mới | Chỉ giữ kết quả của lần tìm kiếm mới nhất |
+| `sampleTimeout` | Holds the latest element and emits it only if its waiting window finishes before a new element arrives | Debounce: avoids searching while the user is still typing |
+| `distinctUntilChanged` | Drops an element if it equals the most recently emitted element | Avoids calling the service again for consecutive identical keywords |
+| `switchMap` | Maps each keyword to a search publisher and cancels the previous inner publisher when a new keyword arrives | Keeps only the result of the latest search |
 
-Trong Reactor, có thể biểu diễn debounce theo thời gian bằng `sampleTimeout(query -> Mono.delay(duration))`. Mỗi từ khóa tạo một publisher timer. Khi từ khóa tiếp theo tới, timer trước bị hủy; chỉ từ khóa có timer chạy hết mới được phát xuống downstream.
+In Reactor, time-based debouncing can be expressed with `sampleTimeout(query -> Mono.delay(duration))`. Each keyword creates a timer publisher. When the next keyword arrives, the previous timer is cancelled; only a keyword whose timer completes is emitted downstream.
 
-Thứ tự các bước trong bài này là:
+The step order in this exercise is:
 
 ```mermaid
 flowchart LR
@@ -82,11 +82,11 @@ flowchart LR
     F --> G[SuggestionState]
 ```
 
-Đặt `distinctUntilChanged` sau debounce giúp loại các từ khóa đã được phát liên tiếp sau khi người dùng ngừng gõ. Nếu đặt trước debounce, một sự kiện trùng lặp có thể bị loại trước khi làm mới bộ đếm thời gian chờ; hai cách có thể cho thời điểm phát khác nhau.
+Placing `distinctUntilChanged` after debounce drops keywords emitted consecutively after the user pauses typing. If placed before debounce, a duplicate event could be dropped before refreshing the wait timer; the two placements can produce different emission times.
 
-## 4. Xây dựng pipeline tìm kiếm
+## 4. Building the Search Pipeline
 
-Tạo một lớp điều phối nhận luồng input và service tìm kiếm:
+Create an orchestrator class that accepts the input stream and the search service:
 
 ```java
 public final class SuggestionPipeline {
@@ -123,35 +123,35 @@ public final class SuggestionPipeline {
 }
 ```
 
-`sampleTimeout` là bước debounce. Nếu người dùng gõ `r`, `re`, `rea` trong vòng 300 ms, timer của `r` và `re` bị hủy; chỉ `rea` được phát sau khi không có ký tự mới trong 300 ms.
+`sampleTimeout` is the debounce step. If the user types `r`, `re`, `rea` within 300 ms, the timers for `r` and `re` are cancelled; only `rea` is emitted after 300 ms with no new character.
 
-`distinctUntilChanged()` so sánh từ khóa đã chuẩn hóa với từ khóa được phát trước đó. Ví dụ ` Reactor ` và `reactor` trở thành cùng một chuỗi sau trim/lowercase nên lần thứ hai không tạo request mới. Operator này chỉ loại các giá trị trùng liên tiếp; nếu chuỗi là `reactor`, `java`, `reactor`, giá trị `reactor` cuối vẫn được phát.
+`distinctUntilChanged()` compares the normalized keyword against the previously emitted keyword. For instance, `" Reactor "` and `"reactor"` become the same string after trim/lowercase, so the second one does not trigger a new request. This operator only drops consecutive duplicates; if the sequence is `reactor`, `java`, `reactor`, the final `reactor` is still emitted.
 
-`switchMap` biến từ khóa thành một `Mono<SuggestionState>`. Khi từ khóa mới đi qua debounce và distinct, `switchMap` hủy inner publisher cũ rồi subscribe publisher tìm kiếm mới. Nếu từ khóa là chuỗi rỗng, nhánh `Mono.just(emptyState)` vẫn đi qua `switchMap`, nhờ đó request cũ bị hủy và giao diện được xóa gợi ý.
+`switchMap` turns a keyword into a `Mono<SuggestionState>`. When a new keyword passes debounce and distinct, `switchMap` cancels the old inner publisher and subscribes to the new search publisher. If the keyword is blank, the `Mono.just(emptyState)` branch still flows through `switchMap`, cancelling the old request and clearing suggestions in the UI.
 
-Timeout được đặt bên trong từng request. `onErrorResume` cũng nằm bên trong inner publisher, vì vậy lỗi của một lần tìm kiếm được chuyển thành `SuggestionState.failure`; luồng query bên ngoài vẫn tiếp tục nhận các từ khóa tiếp theo.
+Timeout is placed inside each request. `onErrorResume` also resides inside the inner publisher, so an error in a single search is converted into `SuggestionState.failure`; the outer query stream continues receiving subsequent keywords.
 
-## 5. Theo dõi luồng bằng một ví dụ thời gian
+## 5. Tracing the Flow with a Timeline Example
 
-Giả sử debounce là 300 ms và người dùng gõ nhanh:
+Suppose debounce is 300 ms and the user types rapidly:
 
-| Thời điểm | Sự kiện | Điều xảy ra |
+| Time | Event | What happens |
 | ---: | --- | --- |
-| 0 ms | `r` | Bắt đầu timer cho `r` |
-| 100 ms | `re` | Hủy timer `r`, bắt đầu timer `re` |
-| 180 ms | `rea` | Hủy timer `re`, bắt đầu timer `rea` |
-| 480 ms | Không có ký tự mới | `rea` được phát qua debounce |
-| 480 ms | `switchMap` | Bắt đầu request tìm kiếm `rea` |
-| 600 ms | `reac` | Bắt đầu timer mới; request `rea` vẫn chạy trong lúc debounce |
-| 900 ms | Không có ký tự mới | `reac` được phát; `switchMap` hủy request `rea` và bắt đầu request `reac` |
+| 0 ms | `r` | Start timer for `r` |
+| 100 ms | `re` | Cancel `r` timer, start `re` timer |
+| 180 ms | `rea` | Cancel `re` timer, start `rea` timer |
+| 480 ms | No new character | `rea` is emitted past debounce |
+| 480 ms | `switchMap` | Start search request for `rea` |
+| 600 ms | `reac` | Start new timer; `rea` request continues running during debounce |
+| 900 ms | No new character | `reac` is emitted; `switchMap` cancels `rea` request and starts `reac` request |
 
-Điểm quan trọng: `switchMap` hủy request trước khi nhận inner mới, tức là sau khi từ khóa mới vượt qua debounce và distinct. Trong khoảng debounce 300 ms, request hiện tại vẫn có thể tiếp tục. Đây là hành vi mong muốn để không hủy request chỉ vì một phím vừa được nhấn nhưng người dùng có thể tiếp tục gõ.
+Key point: `switchMap` cancels the previous request when it receives a new inner publisher—that is, after the new keyword passes debounce and distinct. During the 300 ms debounce window, the current request can still continue. This is desirable behavior so a running request is not cancelled just because a key was pressed while the user may still be typing.
 
-Cancellation truyền xuống HTTP client hoặc repository theo khả năng của publisher nguồn. Với WebClient reactive, cancellation thường được truyền tới transport để ngừng tiêu thụ response và có thể hủy request đang chạy. Tuy nhiên, server đích có thể đã nhận và tiếp tục xử lý request; cancellation không phải cam kết rằng công việc ở hệ thống ngoài bị dừng tức thời.
+Cancellation propagates down to the HTTP client or repository to the extent supported by the source publisher. With reactive `WebClient`, cancellation is typically propagated to the transport to stop consuming the response and can cancel an in-flight request. However, the target server may have already received and continued processing the request; cancellation is not a guarantee that work on the external system stops instantaneously.
 
-## 6. Kiểm thử debounce bằng virtual time
+## 6. Testing Debounce with Virtual Time
 
-Không dùng `Thread.sleep(300)` trong test để chờ debounce. `StepVerifier.withVirtualTime` cho phép tiến thời gian ảo mà không phải chờ thật:
+Do not use `Thread.sleep(300)` in tests to wait out debounce. `StepVerifier.withVirtualTime` lets you advance virtual time without real-time waiting:
 
 ```java
 @Test
@@ -177,13 +177,13 @@ void emitsOnlyTheLastQueryAfterDebounceWindow() {
 }
 ```
 
-Test phát `r`, `re`, `rea` với khoảng cách ngắn hơn debounce. Trong 299 ms sau `rea`, chưa có kết quả. Khi đủ 300 ms, chỉ `rea` được tìm kiếm và phát. `TestPublisher` giữ nguồn mở cho tới khi test chủ động complete, tránh phụ thuộc vào cách xử lý phần tử cuối khi nguồn hoàn tất ngay.
+The test emits `r`, `re`, `rea` at intervals shorter than the debounce window. During the 299 ms after `rea`, no result is emitted. Once 300 ms elapse, only `rea` is searched and emitted. `TestPublisher` keeps the source open until the test explicitly completes it, avoiding dependence on how the last element is handled when a source completes immediately.
 
-Các publisher timer phải được tạo trong supplier của `withVirtualTime`, như trong ví dụ, để Reactor cài virtual scheduler trước khi pipeline được lắp ráp. Nếu tự truyền scheduler khác vào `sampleTimeout` hoặc `Mono.delay`, test cần điều khiển scheduler đó riêng.
+Timer publishers must be created inside the `withVirtualTime` supplier, as in the example, so Reactor installs the virtual scheduler before the pipeline is assembled. If you pass a separate scheduler into `sampleTimeout` or `Mono.delay`, the test must control that scheduler separately.
 
-## 7. Kiểm thử loại từ khóa trùng
+## 7. Testing Duplicate Keyword Filtering
 
-Ta cần xác minh hai sự kiện sau chuẩn hóa thành cùng từ khóa chỉ tạo một lần gọi service:
+We need to verify that two events normalizing to the same keyword trigger only one service call:
 
 ```java
 @Test
@@ -212,11 +212,11 @@ void ignoresConsecutiveDuplicateQueries() {
 }
 ```
 
-Hai giá trị sau chuẩn hóa đều là `reactor`. Giá trị thứ hai đi qua debounce nhưng bị `distinctUntilChanged` loại trước `switchMap`, nên service chỉ được gọi một lần. Nếu muốn loại trùng trên toàn bộ lịch sử thay vì chỉ liên tiếp, `distinctUntilChanged` không đáp ứng yêu cầu đó; cần một chính sách lưu lịch sử riêng và phải giới hạn bộ nhớ của nó.
+Both values normalize to `reactor`. The second value passes debounce but is dropped by `distinctUntilChanged` before `switchMap`, so the service is called only once. If you need deduplication across the entire history rather than only consecutive values, `distinctUntilChanged` does not satisfy that requirement; you need a dedicated history-tracking policy and must bound its memory usage.
 
-## 8. Kiểm thử switchMap hủy request cũ
+## 8. Testing switchMap Cancellation of Old Requests
 
-Để chứng minh request cũ bị hủy, dùng một `TestPublisher` làm inner publisher đầu tiên. Sau khi từ khóa mới vượt qua debounce, `switchMap` phải cancel inner cũ:
+To prove the old request is cancelled, use a `TestPublisher` as the first inner publisher. After a new keyword passes debounce, `switchMap` must cancel the old inner publisher:
 
 ```java
 @Test
@@ -251,11 +251,11 @@ void cancelsPreviousSearchWhenNewQueryIsAccepted() {
 }
 ```
 
-Request `ca` được subscribe sau debounce đầu tiên nhưng không phát kết quả. Khi `cat` được chấp nhận, `switchMap` hủy publisher `oldRequest` rồi subscribe publisher mới. Test xác minh request cũ đã được subscribe và sau đó nhận cancellation; service chỉ được gọi cho `ca` và `cat`.
+The `ca` request is subscribed after the first debounce but emits no result. When `cat` is accepted, `switchMap` cancels `oldRequest` and subscribes to the new publisher. The test verifies that the old request was subscribed and subsequently received cancellation; the service was called only for `ca` and `cat`.
 
-## 9. Kiểm thử từ khóa rỗng hủy request và xóa gợi ý
+## 9. Testing Blank Queries Cancelling Requests and Clearing Suggestions
 
-Không lọc chuỗi rỗng trước `switchMap`. Nếu làm vậy, sự kiện xóa ô tìm kiếm sẽ không tới `switchMap`, request cũ có thể tiếp tục và kết quả cũ vẫn xuất hiện. Pipeline hiện tại giữ chuỗi rỗng qua debounce và distinct, sau đó `searchLatest` trả danh sách rỗng:
+Do not filter out blank strings before `switchMap`. Doing so prevents the search-box clear event from reaching `switchMap`, allowing an old request to continue and stale results to still appear. The current pipeline passes blank strings through debounce and distinct, after which `searchLatest` returns an empty list:
 
 ```java
 @Test
@@ -282,11 +282,11 @@ void blankQueryCancelsActiveSearchAndClearsSuggestions() {
 }
 ```
 
-Khi chuỗi rỗng được chuẩn hóa thành `""`, nó đi qua debounce. `switchMap` hủy request `reactor` đang chờ rồi phát state rỗng. Giao diện có thể dùng state này để xóa danh sách gợi ý và ẩn menu kết quả.
+When the blank string is normalized to `""`, it passes through debounce. `switchMap` cancels the pending `reactor` request and emits an empty state. The UI can use this state to clear the suggestion list and hide the results menu.
 
-## 10. Kiểm thử timeout và lỗi mà không làm chết luồng query
+## 10. Testing Timeouts and Errors Without Killing the Query Stream
 
-Lỗi cần được xử lý bên trong publisher do `switchMap` tạo ra. Nếu đặt `onErrorResume` bên ngoài toàn bộ pipeline và biến lỗi thành một `Flux` hoàn tất, luồng nhận sự kiện tìm kiếm có thể kết thúc; các từ khóa tiếp theo sẽ không còn được xử lý.
+Errors must be handled inside the publisher created by `switchMap`. If you place `onErrorResume` outside the entire pipeline and turn an error into a completing `Flux`, the search event stream can terminate; subsequent keywords will no longer be processed.
 
 ```java
 private Mono<SuggestionState> searchLatest(String query) {
@@ -303,7 +303,7 @@ private Mono<SuggestionState> searchLatest(String query) {
 }
 ```
 
-Kiểm thử timeout bằng virtual time:
+Testing timeout with virtual time:
 
 ```java
 @Test
@@ -328,11 +328,11 @@ void convertsSearchTimeoutToFailureState() {
 }
 ```
 
-Test xác minh timeout của request đầu trở thành một state lỗi, sau đó luồng query vẫn xử lý được từ khóa `java`. Trong dự án thực tế, nên phân biệt timeout, lỗi mạng và lỗi nghiệp vụ để giao diện có thể hiển thị thông điệp phù hợp; không nhất thiết đưa thông điệp exception thô cho người dùng cuối.
+The test verifies that the first request's timeout becomes a failure state, and the query stream still processes the keyword `java` afterward. In a production project, distinguish timeouts, network errors, and business errors so the UI can display appropriate messages; raw exception messages should not necessarily be exposed to end users.
 
-## 11. Kết nối pipeline với nguồn sự kiện thực tế
+## 11. Connecting the Pipeline to a Real Event Source
 
-Một WebSocket handler có thể chuyển message văn bản thành luồng từ khóa và gửi state tìm kiếm trở lại client. Phần mã sau minh họa ranh giới reactive; việc serialize state thành JSON có thể dùng codec hoặc mapper của ứng dụng:
+A WebSocket handler can map text messages to a stream of keywords and send search states back to the client. The snippet below illustrates the reactive boundary; serializing the state to JSON can use the application's codec or mapper:
 
 ```java
 Mono<Void> handle(WebSocketSession session) {
@@ -349,44 +349,44 @@ Mono<Void> handle(WebSocketSession session) {
 }
 ```
 
-Handler trả `Mono<Void>` cho framework quản lý subscription. Khi WebSocket đóng, subscription của receive/send kết thúc hoặc bị hủy; pipeline tìm kiếm cũng được hủy theo chuỗi compose. Không gọi `subscribe()` bên trong handler vì sẽ tách vòng đời tìm kiếm khỏi vòng đời kết nối.
+The handler returns `Mono<Void>` so the framework manages the subscription. When the WebSocket closes, the receive/send subscriptions terminate or are cancelled; the search pipeline is also cancelled through composition. Do not call `subscribe()` inside the handler, as doing so decouples the search lifecycle from the connection lifecycle.
 
-Nếu triển khai qua HTTP request độc lập, frontend thường debounce và loại trùng trước khi gửi request; mỗi request mới có thể abort request cũ bằng cơ chế của HTTP client. Phần backend vẫn cần xử lý timeout, lỗi và cancellation vì client có thể ngắt kết nối bất cứ lúc nào.
+When implemented over independent HTTP requests, the frontend typically debounces and deduplicates before sending requests; each new request can abort the old one using the HTTP client's mechanism. The backend still needs to handle timeouts, errors, and cancellation because the client can disconnect at any time.
 
-## 12. Những lỗi thường gặp khi triển khai
+## 12. Common Implementation Pitfalls
 
-- **Đặt filter loại chuỗi rỗng trước switchMap:** sự kiện clear không hủy request cũ. Hãy để chuỗi rỗng đi tới `switchMap` và trả state rỗng.
-- **Đặt `distinctUntilChanged` trước chuẩn hóa:** `"reactor"` và `" reactor "` có thể bị xem là khác nhau. Chuẩn hóa trước khi so sánh.
-- **Dùng `flatMap` thay cho `switchMap`:** request cũ vẫn có thể phát kết quả sau request mới. Chọn `switchMap` khi chỉ kết quả mới nhất còn hợp lệ.
-- **Đặt xử lý lỗi ngoài toàn bộ luồng:** một lỗi inner có thể kết thúc luồng sự kiện. Phục hồi bên trong `searchLatest` nếu muốn tiếp tục nhận query.
-- **Không đặt timeout:** request treo có thể giữ inner publisher và trạng thái loading mãi.
-- **Dùng `Thread.sleep` trong test:** test chậm và phụ thuộc lịch chạy. Dùng virtual time.
-- **Giả định cancellation luôn dừng xử lý ở server đích:** cancellation được truyền theo khả năng của client/transport, nhưng server ngoài có thể đã bắt đầu công việc.
-- **Gọi `subscribe()` bên trong handler:** tách subscription khỏi lifecycle của WebSocket hoặc HTTP request.
+- **Filtering out blank strings before `switchMap`:** clear events fail to cancel the old request. Let blank strings reach `switchMap` and return an empty state.
+- **Placing `distinctUntilChanged` before normalization:** `"reactor"` and `" reactor "` may be treated as different. Normalize before comparing.
+- **Using `flatMap` instead of `switchMap`:** old requests can still emit results after newer requests. Choose `switchMap` when only the latest result remains valid.
+- **Placing error handling outside the entire stream:** an inner error can terminate the event stream. Recover inside `searchLatest` if you want to keep receiving queries.
+- **Omitting a timeout:** a hanging request can keep the inner publisher and loading state alive indefinitely.
+- **Using `Thread.sleep` in tests:** tests become slow and scheduling-dependent. Use virtual time.
+- **Assuming cancellation always stops processing on the target server:** cancellation propagates according to client/transport capabilities, but the external server may already have started work.
+- **Calling `subscribe()` inside a handler:** detaches the subscription from the lifecycle of the WebSocket or HTTP request.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-Sau khi hoàn thành pipeline cơ bản, thử các thay đổi sau:
+After completing the basic pipeline, try the following changes:
 
-1. Cho phép cấu hình debounce theo loại thiết bị: 150 ms trên desktop và 350 ms trên kết nối chậm.
-2. Giới hạn kết quả gợi ý ở 10 phần tử và kiểm tra thứ tự xếp hạng từ service.
-3. Thêm trạng thái `loading` khi request mới bắt đầu và trạng thái `success`/`failure` khi kết thúc.
-4. Dùng cache cho từ khóa phổ biến nhưng vẫn bảo đảm query mới hủy subscription cũ.
-5. Thêm correlation ID để theo dõi query từ WebSocket handler tới service tìm kiếm.
-6. Viết test chứng minh `"reactor"`, `"java"`, `"reactor"` tạo ba lần tìm kiếm vì `distinctUntilChanged` chỉ loại trùng liên tiếp.
+1. Make the debounce duration configurable by device type: 150 ms on desktop and 350 ms on slow connections.
+2. Limit suggestion results to 10 items and verify the ranking order from the service.
+3. Add a `loading` state when a new request starts and `success`/`failure` states when it finishes.
+4. Cache popular keywords while still ensuring a new query cancels the old subscription.
+5. Add a correlation ID to trace a query from the WebSocket handler to the search service.
+6. Write a test proving `"reactor"`, `"java"`, `"reactor"` triggers three searches because `distinctUntilChanged` only drops consecutive duplicates.
 
-Khi thêm trạng thái loading, có thể dùng `Flux.concat` hoặc `startWith` bên trong inner publisher để phát loading trước rồi mới phát kết quả. Cần giữ toàn bộ chuỗi trong `switchMap` để loading và kết quả cũ cùng bị hủy khi query mới được chấp nhận.
+When adding a loading state, you can use `Flux.concat` or `startWith` inside the inner publisher to emit loading before emitting the result. Keep the entire sequence inside `switchMap` so both loading and the old result are cancelled together when a new query is accepted.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-Bài thực hành hoàn tất khi bạn có thể chứng minh bằng test rằng:
+The exercise is complete when you can prove with tests that:
 
-- Nhiều ký tự đến trong cửa sổ 300 ms chỉ tạo một request cho từ khóa cuối.
-- Từ khóa được trim và chuẩn hóa trước khi so sánh trùng.
-- Hai từ khóa giống nhau liên tiếp chỉ gọi service một lần.
-- Từ khóa mới được chấp nhận sẽ hủy inner request cũ.
-- Chuỗi rỗng hủy request đang chạy và xóa gợi ý.
-- Timeout/lỗi của một request tạo state lỗi nhưng luồng query vẫn hoạt động.
-- Subscription được quản lý bởi caller hoặc framework và được hủy khi nguồn sự kiện đóng.
+- Multiple characters arriving within the 300 ms window trigger only one request for the last keyword.
+- Keywords are trimmed and normalized before duplicate comparison.
+- Two consecutive identical keywords call the service only once.
+- A newly accepted keyword cancels the old inner request.
+- A blank string cancels any running request and clears suggestions.
+- A request timeout/error produces an error state while keeping the query stream active.
+- The subscription is managed by the caller or framework and is cancelled when the event source closes.
 
-Ba operator kết hợp theo đúng trách nhiệm: debounce giảm số lần tìm kiếm khi người dùng đang gõ; `distinctUntilChanged` bỏ lần tìm kiếm lặp liên tiếp; `switchMap` giữ request mới nhất và hủy request cũ. Khi đặt đúng thứ tự và kiểm thử cả tín hiệu lẫn cancellation, pipeline gợi ý tìm kiếm trở nên tiết kiệm tài nguyên và không để kết quả cũ ghi đè kết quả mới.
+The three operators combine according to clear responsibilities: debounce reduces search frequency while the user is typing; `distinctUntilChanged` drops consecutive repeated searches; `switchMap` keeps the latest request and cancels the old one. When ordered properly and tested for both signals and cancellation, the autocomplete pipeline conserves resources and prevents stale results from overwriting newer ones.

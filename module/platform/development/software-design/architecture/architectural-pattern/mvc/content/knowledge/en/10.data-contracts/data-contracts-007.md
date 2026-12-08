@@ -1,29 +1,29 @@
-# Xử lý trường thiếu, giá trị rỗng và giá trị mặc định
+# Handling Missing Fields, Empty Values, and Default Values
 
-Trong ứng dụng MVC, dữ liệu đi qua nhiều ranh giới: trình duyệt gửi request, Controller binding dữ liệu vào đối tượng đầu vào, dịch vụ ứng dụng thực hiện nghiệp vụ, Model bảo vệ quy tắc và View hiển thị kết quả. Một hợp đồng dữ liệu cần mô tả rõ ý nghĩa của từng trường khi trường đó có mặt, bị bỏ qua, mang giá trị null hoặc chứa chuỗi rỗng.
+In an MVC application, data crosses multiple boundaries: the browser sends a request, the Controller binds data into an input object, the application service executes business logic, the Model enforces rules, and the View displays the result. A data contract must clearly describe the meaning of each field when it is present, omitted, carries a null value, or contains an empty string.
 
-Những trường hợp này không đồng nghĩa với nhau. Ví dụ, khi cập nhật tên hiển thị, người dùng có thể không gửi trường đó vì không muốn thay đổi; gửi null để xóa tên tùy chọn; gửi chuỗi rỗng để chủ động xóa nội dung; hoặc bỏ qua trường và để máy chủ áp dụng giá trị mặc định. Nếu Controller hoặc Model gộp các trường hợp này thành một giá trị duy nhất, ứng dụng có thể vô tình xóa dữ liệu, ghi đè giá trị người dùng hoặc áp dụng mặc định sai.
+These cases are not synonymous. For instance, when updating a display name, a user might omit the field because they do not want to change it; send null to clear an optional name; send an empty string to intentionally erase content; or omit the field and let the server apply a default value. If the Controller or Model collapses these cases into a single value, the application may accidentally delete data, overwrite user values, or apply wrong defaults.
 
-Bài học thuộc module **MODEL_VIEW_CONTROLLER**, tập trung vào hợp đồng dữ liệu trong ứng dụng web MVC: cách Controller tiếp nhận dữ liệu, cách Model hiểu ý định cập nhật, cách View biểu diễn trạng thái và cách kiểm thử các trường hợp biên.
+This lesson belongs to the **MODEL_VIEW_CONTROLLER** module and focuses on data contracts in MVC web applications: how the Controller receives data, how the Model interprets update intent, how the View represents state, and how to test edge cases.
 
-## 1. Bốn trạng thái cần phân biệt
+## 1. Four States to Distinguish
 
-Một trường dữ liệu thường có ít nhất bốn trạng thái cần được xem xét:
+A data field typically has at least four states to consider:
 
-| Trạng thái | Ý nghĩa thường gặp | Ví dụ JSON |
+| State | Common Meaning | JSON Example |
 |---|---|---|
-| **Thiếu (absent / omitted)** | Trường không xuất hiện trong payload | `{}` |
-| **Null** | Trường có xuất hiện nhưng giá trị được khai báo là không có | `{"nickname": null}` |
-| **Rỗng (empty)** | Có giá trị nhưng không chứa phần tử hoặc ký tự | `{"nickname": ""}`, `{"tags": []}` |
-| **Mặc định (default)** | Giá trị được hệ thống áp dụng khi hợp đồng quy định không nhận được giá trị khác | Có thể là `"status": "DRAFT"` hoặc được máy chủ tự gán |
+| **Absent / Omitted** | The field does not appear in the payload | `{}` |
+| **Null** | The field is present, but its value is explicitly declared as absent | `{"nickname": null}` |
+| **Empty** | A value is present, but contains no elements or characters | `{"nickname": ""}`, `{"tags": []}` |
+| **Default** | A value applied by the system when the contract specifies no other value was received | Could be `"status": "DRAFT"` or assigned by the server |
 
-Chuỗi chỉ chứa khoảng trắng, ví dụ chuỗi gồm ba dấu cách, là một trường hợp khác với chuỗi rỗng. Trong nhiều nghiệp vụ, chuỗi khoảng trắng được coi là không hợp lệ hoặc cần chuẩn hóa bằng trim. Tuy nhiên, không nên tự động trim mọi trường vì khoảng trắng có thể có ý nghĩa trong một số dữ liệu.
+A whitespace-only string, such as a string of three spaces, is distinct from an empty string. In many domains, whitespace-only strings are treated as invalid or normalized via trimming. However, do not automatically trim every field because whitespace can be meaningful in certain data.
 
-Cần hiểu rằng “giá trị mặc định” không phải một biểu diễn JSON đặc biệt. Nó là quy tắc của hợp đồng hoặc ứng dụng. Giá trị mặc định có thể được áp dụng ở client, Controller, DTO, dịch vụ ứng dụng, Model hoặc database. Nơi áp dụng phải được xác định rõ để tránh các tầng đưa ra mặc định khác nhau.
+Understand that a "default value" is not a special JSON representation. It is a rule of the contract or application. Default values can be applied in the client, Controller, DTO, application service, Model, or database. Where defaults are applied must be clearly defined so layers do not apply conflicting defaults.
 
-### 1.1. Trường thiếu không giống null
+### 1.1. Missing Is Not the Same as Null
 
-Xét hai payload:
+Consider two payloads:
 
 ~~~json
 {}
@@ -35,11 +35,11 @@ Xét hai payload:
 }
 ~~~
 
-Payload đầu không nói gì về nickname. Trong một lệnh cập nhật từng phần, điều này thường có nghĩa là giữ nguyên giá trị hiện tại. Payload thứ hai thể hiện rõ trường nickname có mặt và mang giá trị null; hợp đồng có thể định nghĩa đó là yêu cầu xóa giá trị nếu trường cho phép null.
+The first payload says nothing about nickname. In a partial update command, this typically means keep the current value unchanged. The second payload explicitly shows nickname is present with a null value; the contract can define that as a request to clear the value if the field allows null.
 
-Nếu DTO Java chỉ có một thuộc tính String và deserializer đặt cả trường thiếu lẫn trường null thành null, Controller có thể không phân biệt được hai ý định này. Muốn phân biệt, cần dùng một kiểu biểu diễn hoặc cơ chế binding giữ được thông tin trường có xuất hiện hay không.
+If a Java DTO has only a String property and the deserializer sets both missing and null fields to null, the Controller cannot distinguish these two intents. To distinguish them, use a representation or binding mechanism that preserves field presence information.
 
-### 1.2. Null không giống chuỗi rỗng
+### 1.2. Null Is Not the Same as an Empty String
 
 ~~~json
 {
@@ -53,101 +53,101 @@ Nếu DTO Java chỉ có một thuộc tính String và deserializer đặt cả
 }
 ~~~
 
-Null thường biểu thị không có giá trị. Chuỗi rỗng là một giá trị chuỗi có độ dài bằng 0. Hợp đồng có thể quy định cả hai đều có nghĩa xóa nickname, nhưng cũng có thể coi null là xóa còn chuỗi rỗng là không hợp lệ. Quyết định phải xuất phát từ ngữ nghĩa nghiệp vụ.
+Null usually indicates no value. An empty string is a string value of length zero. A contract can specify that both mean clearing nickname, or treat null as clearing and an empty string as invalid. The decision must come from business semantics.
 
-### 1.3. Giá trị mặc định không nhất thiết là null hoặc rỗng
+### 1.3. Default Values Are Not Necessarily Null or Empty
 
-Ví dụ, khi tạo một công việc, nếu người dùng không chọn trạng thái, hệ thống có thể tạo công việc ở trạng thái DRAFT. DRAFT là giá trị mặc định có ý nghĩa nghiệp vụ. Không nên để mỗi tầng tự chọn một giá trị khác nhau, chẳng hạn View mặc định OPEN còn Model mặc định DRAFT.
+For example, when creating a task, if the user does not pick a status, the system may create the task in the DRAFT status. DRAFT is a default value with business meaning. Do not let each layer pick a different value—such as the View defaulting to OPEN while the Model defaults to DRAFT.
 
-Giá trị mặc định nên được công bố trong hợp đồng và được áp dụng tại nơi có thẩm quyền. Với quy tắc nghiệp vụ, Model hoặc dịch vụ ứng dụng thường là nơi phù hợp; giá trị mặc định thuần giao diện có thể được khởi tạo trong View.
+Default values should be published in the contract and applied at the authoritative location. For business rules, the Model or application service is usually the right place; purely UI defaults can be initialized in the View.
 
-## 2. Vì sao sự phân biệt này quan trọng trong MVC?
+## 2. Why Does This Distinction Matter in MVC?
 
-Một request đi qua các tầng và mỗi tầng có thể diễn giải dữ liệu theo cách khác nhau:
+A request passes through layers, and each layer may interpret data differently:
 
 ~~~mermaid
 flowchart TD
-    A["View: biểu mẫu hoặc client gửi dữ liệu"] --> B["HTTP request"]
-    B --> C["Controller: binding và nhận diện trường"]
+    A["View: form or client sends data"] --> B["HTTP request"]
+    B --> C["Controller: bind and identify fields"]
     C --> D["Request DTO / Command"]
     D --> E["Application Service"]
-    E --> F["Model: áp dụng quy tắc và mặc định nghiệp vụ"]
+    E --> F["Model: apply business rules and defaults"]
     F --> G["Persistence"]
-    G --> H["Kết quả"]
+    G --> H["Result"]
     H --> I["ViewModel / Response DTO"]
-    I --> J["View: hiển thị kết quả"]
+    I --> J["View: display result"]
 ~~~
 
-Nếu Controller tự gán chuỗi rỗng thành null mà không có quy tắc, Model sẽ không biết người dùng thực sự muốn xóa hay bỏ qua. Nếu DTO dùng kiểu số nguyên nguyên thủy, trường thiếu có thể bị gán thành 0 và khiến Model hiểu rằng người dùng đã gửi số 0. Nếu database có default nhưng ứng dụng gửi null tường minh, database có thể không áp dụng default như người thiết kế mong muốn.
+If the Controller converts empty strings to null without an explicit rule, the Model will not know whether the user meant to clear or skip. If the DTO uses a primitive integer, a missing field may become 0 and mislead the Model into thinking the user sent 0. If the database defines a default yet the application sends an explicit null, the database may not apply the default as intended.
 
-Phân biệt đúng giúp:
+Properly distinguishing these states helps:
 
-- Giữ nguyên dữ liệu khi client không yêu cầu thay đổi.
-- Cho phép xóa một giá trị tùy chọn có chủ đích.
-- Không biến dữ liệu rỗng thành một giá trị nghiệp vụ hợp lệ ngoài ý muốn.
-- Áp dụng mặc định nhất quán khi tạo mới.
-- Trả lỗi validation rõ ràng cho trường bắt buộc.
-- Giữ tương thích khi thêm trường mới vào API.
-- Tránh ghi đè dữ liệu khi nhiều client dùng các phiên bản hợp đồng khác nhau.
+- Preserve existing data when the client does not request a change.
+- Allow intentionally clearing an optional value.
+- Avoid turning empty data into an unintended valid business value.
+- Apply consistent defaults upon creation.
+- Return clear validation errors for required fields.
+- Maintain compatibility when adding new fields to an API.
+- Prevent overwriting data when multiple clients use different contract versions.
 
-## 3. Trường thiếu trong JSON và hợp đồng API
+## 3. Missing Fields in JSON and API Contracts
 
-JSON cho phép một thuộc tính bị bỏ qua hoàn toàn hoặc xuất hiện với giá trị null. Ý nghĩa của hai dạng này do API quy định.
+JSON allows a property to be omitted completely or appear with a null value. The meaning of both forms is defined by the API.
 
-Ví dụ API tạo công việc:
+Task creation API example:
 
 ~~~json
 {
-  "title": "Chuẩn bị báo cáo"
+  "title": "Prepare report"
 }
 ~~~
 
-Hợp đồng có thể quy định:
+The contract may specify:
 
-- title là bắt buộc.
-- description có thể bị bỏ qua; khi bị bỏ qua, hệ thống lưu null hoặc chuỗi rỗng theo mô hình dữ liệu đã chọn.
-- priority nếu bị bỏ qua sẽ mặc định NORMAL.
-- dueDate nếu bị bỏ qua sẽ không đặt thời hạn.
-- status do hệ thống khởi tạo DRAFT; client không được tự gửi status khi tạo.
+- title is required.
+- description can be omitted; when omitted, the system stores null or an empty string depending on the chosen data model.
+- priority defaults to NORMAL if omitted.
+- dueDate leaves no deadline if omitted.
+- status is initialized to DRAFT by the system; clients may not send status on creation.
 
-Hợp đồng nên mô tả riêng cho từng trường:
+The contract should describe each field individually:
 
-| Thuộc tính | Bắt buộc? | Cho phép null? | Cho phép rỗng? | Khi bị bỏ qua |
+| Property | Required? | Nullable? | Empty Allowed? | When Omitted |
 |---|---|---|---|---|
-| title | Có | Không | Không | Trả lỗi |
-| description | Không | Có | Có hoặc chuẩn hóa theo quy ước | Không có mô tả |
-| priority | Không | Không | Không áp dụng | Mặc định NORMAL |
-| dueDate | Không | Có | Không áp dụng | Không đặt thời hạn |
-| status | Client không được gửi | Không | Không áp dụng | Server đặt DRAFT |
+| title | Yes | No | No | Return error |
+| description | No | Yes | Yes or normalized per convention | No description |
+| priority | No | No | Not applicable | Default NORMAL |
+| dueDate | No | Yes | Not applicable | No deadline set |
+| status | Client forbidden | No | Not applicable | Server sets DRAFT |
 
-Bảng này là ví dụ thiết kế, không phải quy tắc chung cho mọi ứng dụng. Một API có thể chọn cách khác, miễn là hành vi được mô tả rõ và nhất quán.
+This table is a design example, not a universal rule for every application. An API may choose differently, provided the behavior is clearly documented and consistent.
 
-### 3.1. Quy tắc cho request tạo mới
+### 3.1. Rules for Creation Requests
 
-Trong thao tác tạo mới, trường bị bỏ qua thường được xử lý theo một trong các cách:
+In creation operations, an omitted field is usually handled in one of these ways:
 
-- Áp dụng giá trị mặc định đã công bố.
-- Lưu trạng thái không có giá trị nếu trường là tùy chọn.
-- Trả lỗi nếu trường bắt buộc.
-- Tự tạo giá trị từ hệ thống, chẳng hạn ID, thời điểm tạo hoặc trạng thái ban đầu.
+- Apply a published default value.
+- Store a no-value state if the field is optional.
+- Return an error if the field is required.
+- Auto-generate the value from the system, such as ID, creation time, or initial status.
 
-Không nên nhận các trường do server quản lý như ownerId, createdAt, role hoặc trạng thái phê duyệt từ payload công khai nếu client không có quyền thay đổi chúng. Việc trường bị thiếu hay null không được dùng để quyết định quyền.
+Do not accept server-managed fields like ownerId, createdAt, role, or approval state from public payloads if clients lack permission to change them. Whether a field is missing or null must never be used to bypass permission checks.
 
-### 3.2. Quy tắc cho request cập nhật
+### 3.2. Rules for Update Requests
 
-Trong cập nhật toàn bộ tài nguyên, chẳng hạn PUT, hợp đồng thường yêu cầu client gửi một biểu diễn đầy đủ của tài nguyên theo quy ước endpoint. Trường bị bỏ qua có thể được xem là thiếu dữ liệu hoặc được xử lý theo schema của API.
+In full resource updates such as PUT, the contract normally requires the client to send a complete representation of the resource per the endpoint convention. An omitted field may be treated as missing data or handled according to the API schema.
 
-Trong cập nhật một phần, chẳng hạn PATCH, trường bị bỏ qua thường có nghĩa là không thay đổi trường đó. Tuy nhiên, ý nghĩa của null và chuỗi rỗng phải được định nghĩa theo định dạng patch được chọn.
+In partial updates such as PATCH, an omitted field typically means leave that field unchanged. However, the meanings of null and empty strings must be defined according to the chosen patch format.
 
-Không nên dùng cùng một DTO mơ hồ cho cả tạo mới, thay thế toàn bộ và cập nhật từng phần. Ba thao tác có ngữ nghĩa khác nhau và thường cần hợp đồng đầu vào khác nhau.
+Do not use one ambiguous DTO for creation, full replacement, and partial update. The three operations have distinct semantics and usually require separate input contracts.
 
-## 4. PUT, PATCH và ý nghĩa của null
+## 4. PUT, PATCH, and the Meaning of Null
 
-HTTP định nghĩa PUT và PATCH có mục đích khác nhau. PUT thường thay thế biểu diễn của tài nguyên tại URI; PATCH áp dụng một tập thay đổi lên tài nguyên. Ý nghĩa chính xác vẫn phụ thuộc hợp đồng endpoint và định dạng payload.
+HTTP defines PUT and PATCH with different intents. PUT typically replaces the resource representation at the URI; PATCH applies a set of changes to a resource. Exact semantics still depend on the endpoint contract and payload format.
 
-### 4.1. PUT: biểu diễn đầy đủ theo hợp đồng
+### 4.1. PUT: Full Representation per Contract
 
-Giả sử endpoint PUT yêu cầu toàn bộ dữ liệu có thể chỉnh sửa:
+Suppose a PUT endpoint requires all editable data:
 
 ~~~http
 PUT /api/tasks/42
@@ -156,19 +156,19 @@ Content-Type: application/json
 
 ~~~json
 {
-  "title": "Chuẩn bị báo cáo quý",
-  "description": "Tổng hợp số liệu",
+  "title": "Prepare quarterly report",
+  "description": "Compile figures",
   "priority": "HIGH"
 }
 ~~~
 
-Nếu description bị bỏ qua, API có thể trả lỗi vì biểu diễn không đầy đủ, hoặc coi đó là không có mô tả theo schema. Không nên để hành vi này ngẫu nhiên phụ thuộc vào cách DTO được khởi tạo.
+If description is omitted, the API can return an error for an incomplete representation, or treat it as having no description per the schema. Do not let this behavior depend randomly on how the DTO happens to be initialized.
 
-PUT được định nghĩa là idempotent theo ngữ nghĩa HTTP: gửi cùng một yêu cầu nhiều lần có hiệu quả trạng thái tương đương. Điều đó không bắt buộc response phải giống hệt nhau.
+PUT is defined as idempotent under HTTP semantics: sending the same request multiple times has an equivalent state effect. That does not require responses to be byte-for-byte identical.
 
-### 4.2. PATCH: chỉ gửi trường cần thay đổi
+### 4.2. PATCH: Send Only Fields to Change
 
-Ví dụ người dùng chỉ muốn đổi priority:
+Suppose a user only wants to change priority:
 
 ~~~http
 PATCH /api/tasks/42
@@ -181,9 +181,9 @@ Content-Type: application/merge-patch+json
 }
 ~~~
 
-Theo JSON Merge Patch (RFC 7396), thuộc tính không xuất hiện được giữ nguyên; thuộc tính xuất hiện với null được dùng để loại bỏ thuộc tính tương ứng khỏi biểu diễn mục tiêu. Với trường có thể lưu null, API cần định nghĩa cách biểu diễn xóa và có thể cần một định dạng patch khác nếu muốn phân biệt rõ hơn.
+Under JSON Merge Patch (RFC 7396), absent properties are preserved; properties present with null remove the corresponding property from the target representation. For fields that can store null, the API needs to define how deletion is represented and may need another patch format if a sharper distinction is needed.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -191,11 +191,11 @@ Ví dụ:
 }
 ~~~
 
-Trong JSON Merge Patch, đây là yêu cầu xóa thuộc tính description khỏi biểu diễn đích. Nếu API dùng một JSON PATCH tùy biến thay vì Merge Patch, ý nghĩa null có thể khác. Không nên mặc định mọi endpoint PATCH đều tuân theo RFC 7396.
+In JSON Merge Patch, this requests removing the description property from the target representation. If an API uses a custom JSON PATCH instead of Merge Patch, null may mean something else. Do not assume every PATCH endpoint follows RFC 7396.
 
-### 4.3. JSON Patch dùng thao tác tường minh
+### 4.3. JSON Patch Uses Explicit Operations
 
-JSON Patch (RFC 6902) biểu diễn thay đổi dưới dạng danh sách thao tác. Ví dụ xóa trường description:
+JSON Patch (RFC 6902) expresses changes as a list of operations. Example removing the description field:
 
 ~~~json
 [
@@ -206,27 +206,27 @@ JSON Patch (RFC 6902) biểu diễn thay đổi dưới dạng danh sách thao t
 ]
 ~~~
 
-Thay vì suy diễn ý nghĩa từ null, client chỉ rõ thao tác remove. Định dạng này hữu ích khi cần các thao tác add, remove, replace, move, copy hoặc test. Server vẫn phải kiểm tra đường dẫn, quyền thay đổi và tính hợp lệ của kết quả sau patch.
+Instead of inferring intent from null, the client explicitly specifies the remove operation. This format is useful when operations such as add, remove, replace, move, copy, or test are needed. The server must still validate paths, modification permissions, and post-patch validity.
 
-### 4.4. Chọn một ngữ nghĩa và công bố rõ
+### 4.4. Choose One Semantics and Publish Clearly
 
-Không nên trộn các quy ước PATCH mà không nói rõ. Một hợp đồng nên công bố:
+Do not mix PATCH conventions without stating them clearly. A contract should publish:
 
-- Content-Type được hỗ trợ.
-- Trường bị bỏ qua có nghĩa gì.
-- Null có được phép không và có nghĩa là gì.
-- Chuỗi rỗng được chấp nhận, chuẩn hóa hay từ chối.
-- Mảng rỗng có nghĩa xóa toàn bộ phần tử hay là giá trị hợp lệ.
-- Trường không được phép sửa sẽ bị bỏ qua hay trả lỗi.
-- Cách xử lý khi phiên bản tài nguyên đã thay đổi.
+- Supported Content-Types.
+- What an omitted field means.
+- Whether null is allowed and what it means.
+- Whether empty strings are accepted, normalized, or rejected.
+- Whether an empty array clears all items or is a valid value.
+- Whether non-editable fields are ignored or rejected with an error.
+- How stale resource versions are handled.
 
-## 5. Binding dữ liệu trong Java và Spring MVC
+## 5. Data Binding in Java and Spring MVC
 
-Khi Spring MVC nhận JSON, Jackson thường chuyển payload thành DTO. Cách khai báo kiểu Java ảnh hưởng đến khả năng phân biệt giá trị thiếu và null.
+When Spring MVC receives JSON, Jackson normally converts the payload into a DTO. How Java types are declared affects the ability to distinguish missing values from null.
 
-### 5.1. Kiểu nguyên thủy và kiểu wrapper
+### 5.1. Primitive Types and Wrapper Types
 
-Xét DTO:
+Consider the DTO:
 
 ~~~java
 public class UpdateSettingsRequest {
@@ -243,24 +243,24 @@ public class UpdateSettingsRequest {
 }
 ~~~
 
-Nếu notificationsEnabled bị bỏ qua hoặc null trong JSON, kiểu boolean nguyên thủy không thể giữ trạng thái null; giá trị mặc định của Java là false. Điều này có thể khiến Controller hiểu rằng client chủ động tắt thông báo.
+If notificationsEnabled is omitted or null in JSON, the primitive boolean type cannot hold null; Java's default is false. This could mislead the Controller into thinking the client explicitly turned off notifications.
 
-Boolean wrapper có thể giữ null, nhưng chỉ như vậy vẫn chưa phân biệt được trường bị bỏ qua với trường có mặt và null. Nếu hợp đồng PATCH cần phân biệt cả hai, phải dùng kiểu biểu diễn có thêm thông tin về sự hiện diện của trường.
+The Boolean wrapper can hold null, but by itself still cannot distinguish an omitted field from a field present as null. If a PATCH contract needs to distinguish both, use a representation that tracks field presence.
 
-Quy tắc tương tự áp dụng cho số:
+The same rule applies to numbers:
 
-| Kiểu Java | Giá trị mặc định khi khởi tạo field | Rủi ro khi binding |
+| Java Type | Default Value on Field Initialization | Binding Risk |
 |---|---:|---|
-| int | 0 | Trường thiếu có thể bị hiểu là số 0 |
-| Integer | null | Có thể phân biệt null với số, nhưng chưa phân biệt absent với null |
-| boolean | false | Trường thiếu có thể bị hiểu là false |
-| Boolean | null | Có thể giữ null nhưng cần thêm presence để phân biệt absent |
+| int | 0 | Missing field may be interpreted as 0 |
+| Integer | null | Distinguishes null from numbers, but not absent from null |
+| boolean | false | Missing field may be interpreted as false |
+| Boolean | null | Holds null, but needs presence info to distinguish absent |
 
-Với trường bắt buộc, không nên dựa vào giá trị mặc định của kiểu nguyên thủy để xác định người dùng đã gửi trường. Hãy dùng wrapper hoặc DTO validation có chủ đích.
+For required fields, do not rely on primitive defaults to detect whether the user submitted a field. Use wrappers or intentional DTO validation.
 
-### 5.2. DTO riêng cho thao tác tạo và cập nhật
+### 5.2. Separate DTOs for Creation and Update
 
-Một DTO tạo mới có thể khai báo rõ trường bắt buộc và mặc định:
+A creation DTO can clearly declare required fields and defaults:
 
 ~~~java
 public record CreateTaskRequest(
@@ -275,7 +275,7 @@ public record CreateTaskRequest(
 ) {}
 ~~~
 
-Application service có thể áp dụng mặc định khi priority bị bỏ qua:
+The application service can apply a default when priority is omitted:
 
 ~~~java
 public Task create(CreateTaskRequest request) {
@@ -293,11 +293,11 @@ public Task create(CreateTaskRequest request) {
 }
 ~~~
 
-Đây là một lựa chọn thiết kế: null hoặc thiếu priority đều được xem là chưa chỉ định và dùng NORMAL. Nếu API cần phân biệt null với absent, DTO phải được mở rộng để giữ presence. Cũng cần quyết định description chuỗi rỗng có được giữ nguyên hay chuẩn hóa thành null.
+This is a design choice: null or omitted priority are both treated as unspecified and default to NORMAL. If the API needs to distinguish null from absent, the DTO must be extended to preserve presence. You must also decide whether an empty description string stays as-is or normalizes to null.
 
-### 5.3. Dùng wrapper để giữ null chưa đủ cho PATCH
+### 5.3. Using Wrappers to Hold Null Is Not Enough for PATCH
 
-Một DTO như sau vẫn có giới hạn:
+A DTO like the following still has a limitation:
 
 ~~~java
 public record UpdateTaskRequest(
@@ -307,9 +307,9 @@ public record UpdateTaskRequest(
 ) {}
 ~~~
 
-Nếu JSON bỏ qua description và nếu JSON gửi description null đều được binding thành null, Controller không thể biết nên giữ mô tả cũ hay xóa nó.
+If JSON omits description and if JSON sends description as null, both bind to null, leaving the Controller unable to tell whether to keep the old description or clear it.
 
-Có thể dùng một kiểu wrapper biểu diễn sự hiện diện:
+A presence-representing wrapper can be used:
 
 ~~~java
 public final class PatchField<T> {
@@ -339,82 +339,82 @@ public final class PatchField<T> {
 }
 ~~~
 
-Trong đó:
-- absent() biểu diễn trường không xuất hiện.
-- of(null) biểu diễn trường có xuất hiện và mang null.
-- of(value) biểu diễn trường có giá trị.
+Here:
+- absent() represents an omitted field.
+- of(null) represents a field present with null.
+- of(value) represents a field with a value.
 
-Cần viết deserializer hoặc binder phù hợp để khi trường vắng mặt, DTO nhận PatchField.absent(), còn khi trường xuất hiện, kể cả null, DTO nhận PatchField.of(value). Chỉ tạo lớp wrapper mà không cấu hình binding thì framework không tự biết phải phân biệt presence theo ý muốn.
+You must write a suitable deserializer or binder so that when a field is absent, the DTO receives PatchField.absent(), and when present (including null), the DTO receives PatchField.of(value). Simply creating the wrapper class without configuring binding will not make the framework track presence automatically.
 
-Một cách khác là nhận payload dạng JsonNode hoặc Map đã được kiểm soát, rồi kiểm tra has("description") và giá trị node. Cách này linh hoạt nhưng cần validate kiểu dữ liệu và đường dẫn rõ ràng.
+Another option is accepting a controlled JsonNode or Map payload, then checking has("description") and the node value. This approach is flexible but requires explicit validation of data types and paths.
 
-### 5.4. Không dùng Optional một cách máy móc cho DTO
+### 5.4. Do Not Mechanically Use Optional for DTOs
 
-Optional trong Java hữu ích để biểu diễn kết quả có thể không có ở API nội bộ. Tuy nhiên, dùng Optional làm field của mọi request DTO không tự giải quyết đầy đủ sự khác nhau giữa absent và explicit null. Hành vi deserialize còn phụ thuộc thư viện và cấu hình. Với PATCH, hãy chọn một kiểu presence-aware có hợp đồng rõ ràng thay vì kỳ vọng Optional tự giữ mọi thông tin.
+Java's Optional is useful for representing potentially absent results in internal APIs. However, using Optional as a field in every request DTO does not fully solve the difference between absent and explicit null. Deserialization behavior also depends on libraries and configuration. For PATCH, pick a presence-aware type with an explicit contract rather than expecting Optional to retain all information on its own.
 
-## 6. Trường thiếu và rỗng trong HTML form
+## 6. Missing and Empty Fields in HTML Forms
 
-HTML form có một số quy tắc gửi dữ liệu riêng:
+HTML forms follow specific submission rules:
 
-- Input text thường gửi tên trường với chuỗi rỗng nếu người dùng để trống.
-- Checkbox không được chọn thường không xuất hiện trong dữ liệu form gửi đi.
-- Radio group không có lựa chọn thường không gửi trường tương ứng.
-- Select có thể gửi giá trị option đang chọn; một option value rỗng là chuỗi rỗng, không phải absent.
-- Một trường disabled thường không được đưa vào form submission.
-- Trường readonly vẫn được gửi, nhưng client có thể sửa request ngoài trình duyệt.
+- Text inputs usually submit the field name with an empty string if left blank.
+- Unchecked checkboxes usually do not appear in submitted form data.
+- Radio groups with no selection usually do not submit the corresponding field.
+- Select elements submit the selected option's value; an empty option value is an empty string, not absent.
+- Disabled fields are generally excluded from form submission.
+- Readonly fields are still submitted, though clients can modify requests outside the browser.
 
-Ví dụ:
+Example:
 
 ~~~html
 <form method="post" action="/settings">
-    <label for="display-name">Tên hiển thị</label>
+    <label for="display-name">Display name</label>
     <input id="display-name" name="displayName" value="An">
 
     <label>
         <input type="checkbox" name="emailAlerts" value="true">
-        Nhận thông báo email
+        Receive email alerts
     </label>
 
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ~~~
 
-Nếu checkbox không được chọn, request thường không có tham số emailAlerts. Nếu Controller binding thẳng vào boolean, giá trị có thể trở thành false. Đây thường là hành vi mong muốn cho một form cập nhật toàn bộ cài đặt, nhưng không phù hợp nếu form chỉ cập nhật một vài trường và checkbox vắng mặt phải có nghĩa “không thay đổi”.
+If the checkbox is unchecked, the request normally lacks the emailAlerts parameter. If the Controller binds straight to a boolean, the value becomes false. This is usually the desired behavior for a full settings update form, yet unsuitable if the form only updates a few fields and an absent checkbox should mean "unchanged".
 
-### 6.1. Phân biệt form tạo mới và form cập nhật từng phần
+### 6.1. Distinguishing Creation Forms and Partial Update Forms
 
-Với form tạo mới, trường không có dữ liệu thường được xử lý bằng validation hoặc mặc định. Với form cập nhật toàn bộ cài đặt, checkbox không xuất hiện có thể được hiểu là false vì trình duyệt không gửi checkbox chưa chọn.
+For creation forms, missing data is typically handled via validation or defaults. For full settings update forms, an omitted checkbox can be interpreted as false because browsers omit unchecked checkboxes.
 
-Với form cập nhật từng phần, nếu trường không được hiển thị hoặc không thuộc phạm vi thao tác, không nên tự động ghi false. Có thể dùng một form object phản ánh đúng thao tác hoặc gửi một payload JSON có ngữ nghĩa PATCH rõ ràng.
+For partial update forms, if a field is not rendered or outside the operation's scope, do not automatically write false. Use a form object reflecting that exact operation or send a JSON payload with explicit PATCH semantics.
 
-### 6.2. Chuỗi rỗng và khoảng trắng
+### 6.2. Empty Strings and Whitespace
 
-Input text có thể gửi:
-- Chuỗi rỗng: chuỗi không có ký tự.
-- Chuỗi chỉ có khoảng trắng.
-- Chuỗi có nội dung và khoảng trắng đầu/cuối.
+Text inputs can submit:
+- An empty string: a string with zero characters.
+- A whitespace-only string.
+- A string with content plus leading/trailing whitespace.
 
-Ứng dụng cần quyết định có trim hay không, và việc trim xảy ra ở đâu. Với tên hiển thị, trim đầu/cuối thường hợp lý. Với mật khẩu hoặc nội dung văn bản có ý nghĩa định dạng, tự động trim có thể làm thay đổi dữ liệu người dùng.
+The application must decide whether to trim and where trimming occurs. For display names, trimming leading/trailing spaces usually makes sense. For passwords or formatted text content, automatic trimming can alter user data.
 
-Trong Spring MVC, có thể dùng validation như @NotBlank cho trường không chấp nhận chuỗi rỗng hoặc toàn khoảng trắng. @NotEmpty chỉ yêu cầu giá trị không null và độ dài/kích thước lớn hơn 0; một chuỗi toàn dấu cách vẫn có thể vượt qua @NotEmpty. Hãy chọn constraint theo đúng ngữ nghĩa.
+In Spring MVC, @NotBlank can be used for fields that reject empty or whitespace-only strings. @NotEmpty only requires non-null and length/size greater than 0; a string of spaces can still pass @NotEmpty. Choose constraints matching exact semantics.
 
-## 7. Giá trị mặc định nên được áp dụng ở đâu?
+## 7. Where Should Default Values Be Applied?
 
-Giá trị mặc định có thể được áp dụng ở nhiều tầng, nhưng mỗi loại mặc định nên có một nơi sở hữu rõ ràng.
+Defaults can be applied across multiple layers, yet each kind of default should have one clear owner.
 
-| Loại mặc định | Ví dụ | Nơi thường phù hợp |
+| Default Type | Example | Typically Appropriate Place |
 |---|---|---|
-| Mặc định giao diện | Bộ lọc ban đầu là “Tất cả” | View hoặc client state |
-| Mặc định request | page=0, size=20 nếu query parameter vắng mặt | Controller hoặc request binding |
-| Mặc định nghiệp vụ | Công việc mới ở trạng thái DRAFT | Application service hoặc Model |
-| Mặc định lưu trữ | created_at lấy thời điểm từ database | Database, nếu là quy tắc lưu trữ có chủ đích |
-| Mặc định cấu hình | Timeout dịch vụ phụ thuộc | Configuration/application setup |
+| UI default | Initial filter set to "All" | View or client state |
+| Request default | page=0, size=20 if query parameter omitted | Controller or request binding |
+| Business default | New task starts in DRAFT status | Application service or Model |
+| Storage default | created_at takes timestamp from database | Database, if an intentional storage rule |
+| Configuration default | Dependent service timeout | Configuration/application setup |
 
-Không nên áp dụng một mặc định ở nhiều nơi mà không thống nhất. Nếu View hiển thị NORMAL nhưng server mặc định HIGH, người dùng sẽ thấy kết quả khác với lựa chọn của mình.
+Do not apply the same default in multiple places without alignment. If the View displays NORMAL while the server defaults to HIGH, users will see results different from their selection.
 
-### 7.1. Mặc định ở Controller
+### 7.1. Defaults in the Controller
 
-Một tham số truy vấn có thể có giá trị mặc định:
+A query parameter can have a default value:
 
 ~~~java
 @GetMapping("/tasks")
@@ -429,13 +429,13 @@ String list(
 }
 ~~~
 
-Trong Spring MVC, defaultValue được dùng khi request parameter bị thiếu hoặc giá trị rỗng theo quy tắc binding của annotation. Nếu cần phân biệt absent với empty, không nên dựa vào defaultValue; hãy nhận kiểu nullable hoặc kiểm tra request parameter một cách tường minh.
+In Spring MVC, defaultValue applies when the request parameter is missing or empty per the annotation's binding rules. If you need to distinguish absent from empty, do not rely on defaultValue; accept a nullable type or inspect the request parameter explicitly.
 
-Controller phù hợp với mặc định thuộc giao thức hoặc trải nghiệm truy vấn, như trang đầu tiên và kích thước trang. Quy tắc nghiệp vụ như trạng thái ban đầu của công việc nên được bảo vệ ở phía ứng dụng.
+The Controller fits protocol or query-UX defaults, such as initial page and page size. Business rules such as initial task status should be protected on the application side.
 
-### 7.2. Mặc định trong Model hoặc application service
+### 7.2. Defaults in the Model or Application Service
 
-Giá trị mặc định nghiệp vụ nên được áp dụng ở nơi tạo đối tượng hoặc thực hiện use case, để mọi nguồn gọi đều nhận cùng một hành vi:
+Business defaults should be applied where objects are created or use cases execute, so all callers receive identical behavior:
 
 ~~~java
 public static Task create(String title, Priority requestedPriority) {
@@ -447,31 +447,31 @@ public static Task create(String title, Priority requestedPriority) {
 }
 ~~~
 
-Nếu công việc được tạo từ web, API hoặc tác vụ nền, quy tắc mặc định vẫn giống nhau. Controller không cần tự nhớ trạng thái mặc định.
+Whether a task is created from web, API, or a background job, the default rule remains identical. The Controller does not need to remember the default status.
 
-### 7.3. Mặc định ở database
+### 7.3. Defaults in the Database
 
-Database có thể khai báo DEFAULT cho cột. Default thường được áp dụng khi câu lệnh INSERT bỏ qua cột hoặc dùng từ khóa DEFAULT. Nếu ứng dụng gửi NULL tường minh, cột có thể nhận NULL thay vì giá trị default, trừ khi schema hoặc trigger có quy tắc khác.
+Databases can declare DEFAULT on columns. Defaults usually apply when an INSERT omits the column or uses the DEFAULT keyword. If the application explicitly sends NULL, the column may receive NULL instead of the default value, unless a schema rule or trigger specifies otherwise.
 
-Vì vậy, cần phân biệt:
-- Không đưa cột vào INSERT.
-- Đưa cột vào INSERT với NULL.
-- Đưa cột vào INSERT với một giá trị cụ thể.
+Therefore, distinguish:
+- Omitting the column from INSERT.
+- Including the column in INSERT with NULL.
+- Including the column in INSERT with a specific value.
 
-Không nên chỉ dựa vào default của database nếu ứng dụng cần hiển thị giá trị đã được áp dụng trước khi đọc lại bản ghi. Cần xác định nguồn có thẩm quyền và đồng bộ mapping giữa entity, database và response.
+Do not rely solely on database defaults if the application needs to display the applied value before re-reading the record. Establish an authoritative source and synchronize mapping across entity, database, and response.
 
-## 8. Validation cho trường thiếu và giá trị rỗng
+## 8. Validation for Missing Fields and Empty Values
 
-Validation cần xác định cả sự hiện diện lẫn giá trị. Các câu hỏi quan trọng:
+Validation must define both presence and value rules. Key questions:
 
-- Trường có bắt buộc phải xuất hiện không?
-- Nếu xuất hiện, có được phép null không?
-- Nếu là chuỗi, có chấp nhận chuỗi rỗng hoặc toàn khoảng trắng không?
-- Nếu là số, số 0 có hợp lệ không?
-- Nếu là danh sách, danh sách rỗng có ý nghĩa gì?
-- Nếu trường bị bỏ qua, có mặc định hoặc giữ nguyên giá trị cũ không?
+- Must the field be present?
+- If present, is null allowed?
+- If a string, are empty or whitespace-only strings accepted?
+- If a number, is 0 valid?
+- If a list, what does an empty list mean?
+- If omitted, does it stay unchanged or use a default?
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CreateProfileRequest(
@@ -487,75 +487,75 @@ public record CreateProfileRequest(
 ) {}
 ~~~
 
-Ở ví dụ này, displayName bắt buộc có nội dung không chỉ gồm khoảng trắng. email có thể null nếu hợp đồng cho phép không cung cấp; nếu có giá trị thì phải đúng định dạng. bio có thể vắng mặt hoặc rỗng theo chính sách của API. Các constraint cần được chọn theo schema và cấu hình deserialization thực tế.
+In this example, displayName must contain non-whitespace characters. email can be null if the contract allows omitting it; if a value is supplied, it must match email format. bio can be absent or empty per API policy. Constraints must be chosen according to the actual schema and deserialization settings.
 
-Không nên cho rằng annotation validation tự phân biệt trường bị bỏ qua với trường null. Ví dụ @NotNull có thể từ chối null sau binding, nhưng không cho biết null xuất phát từ trường thiếu hay trường gửi explicit null. Nếu hợp đồng cần phân biệt hai trường hợp, phải kiểm tra presence trước hoặc dùng kiểu dữ liệu giữ được presence.
+Do not assume validation annotations automatically distinguish omitted fields from null fields. For instance, @NotNull rejects null after binding, yet does not reveal whether null came from an omitted field or an explicit null. If the contract needs to distinguish those two cases, check presence first or use a data type that preserves presence.
 
-### 8.1. Validation theo ngữ cảnh tạo và cập nhật
+### 8.1. Validation by Creation vs. Update Context
 
-Cùng một trường có thể có quy tắc khác nhau:
-- Khi tạo mới, title bắt buộc.
-- Khi cập nhật title, nếu trường xuất hiện thì không được rỗng.
-- Khi PATCH không gửi title, giữ nguyên.
-- Khi PATCH gửi title null, từ chối vì title không thể null.
-- Khi PATCH gửi title chuỗi rỗng, từ chối vì title phải có nội dung.
+The same field can have different rules:
+- On creation, title is required.
+- On updating title, if present, it must not be blank.
+- On PATCH omitting title, keep unchanged.
+- On PATCH sending null title, reject because title cannot be null.
+- On PATCH sending empty string title, reject because title must have content.
 
-Đây là lý do nên có CreateRequest, ReplaceRequest và PatchRequest riêng khi ngữ nghĩa khác nhau. Dùng một DTO chung rồi thêm nhiều điều kiện theo endpoint thường khó hiểu và dễ bỏ sót.
+This is why separate CreateRequest, ReplaceRequest, and PatchRequest types make sense when semantics differ. Using one shared DTO with multiple endpoint-specific conditionals is hard to follow and error-prone.
 
-## 9. Tương thích khi thêm trường mới
+## 9. Compatibility When Adding New Fields
 
-Hợp đồng dữ liệu có thể thay đổi theo thời gian. Khi thêm một trường mới vào response, client cũ có thể bỏ qua trường chưa biết. Đây thường là thay đổi tương thích nếu client tuân thủ nguyên tắc bỏ qua thuộc tính không nhận diện.
+Data contracts evolve over time. Adding a new field to a response lets older clients ignore the unknown field. This is usually a compatible change if clients follow the rule of ignoring unrecognized properties.
 
-Khi thêm trường mới vào request:
-- Nếu trường tùy chọn và server có mặc định an toàn, client cũ có thể tiếp tục gửi payload cũ.
-- Nếu trường mới bắt buộc ngay lập tức, client cũ có thể bị lỗi.
-- Nếu server hiểu trường thiếu là null và ghi đè dữ liệu, client cũ có thể vô tình xóa giá trị.
-- Nếu default thay đổi theo thời gian, cùng một payload cũ có thể tạo kết quả khác trước.
+When adding a new field to a request:
+- If the field is optional and the server has a safe default, older clients can continue sending old payloads.
+- If the new field is immediately required, older clients will break.
+- If the server treats a missing field as null and overwrites data, older clients may unintentionally erase values.
+- If defaults change over time, the same old payload can yield different results than before.
 
-Khi thay đổi ý nghĩa của null hoặc chuỗi rỗng, đó có thể là thay đổi phá vỡ tương thích dù schema không đổi. Hãy xem ngữ nghĩa dữ liệu là một phần của API contract, không chỉ là tên và kiểu trường.
+Changing the meaning of null or empty strings can be a breaking change even if the schema itself did not change. Treat data semantics as part of the API contract, not just field names and types.
 
-Một số nguyên tắc:
-1. Thêm trường response theo hướng client có thể bỏ qua.
-2. Thêm trường request với quy tắc optional/default rõ ràng nếu cần tương thích.
-3. Không đổi ngầm ý nghĩa absent/null/empty giữa các phiên bản.
-4. Version hóa API hoặc cung cấp giai đoạn chuyển đổi khi thay đổi không tương thích.
-5. Kiểm thử payload cũ và payload mới.
-6. Ghi rõ default được áp dụng ở server và giá trị thực tế trả về.
+Guidelines:
+1. Add response fields so clients can safely ignore them.
+2. Add request fields with clear optional/default rules if backward compatibility is needed.
+3. Never silently change absent/null/empty semantics across versions.
+4. Version the API or provide a transition window for breaking changes.
+5. Test both old and new payloads.
+6. Document server-applied defaults and the actual values returned.
 
-## 10. Bảo mật và quyền sở hữu dữ liệu
+## 10. Security and Data Ownership
 
-Trường thiếu, null hoặc mặc định không nên được dùng để bỏ qua kiểm tra bảo mật.
+Missing, null, or default fields must never be used to bypass security checks.
 
-Ví dụ:
-- ownerId bị bỏ qua không có nghĩa người dùng được tự do chọn chủ sở hữu.
-- role null không có nghĩa bỏ kiểm tra phân quyền.
-- status rỗng không có nghĩa server được phép chuyển đối tượng sang trạng thái bất kỳ.
-- price bị bỏ qua không có nghĩa lấy giá do client cung cấp từ hidden input.
-- trường password rỗng trong form cập nhật hồ sơ thường có nghĩa không đổi mật khẩu, nhưng phải được định nghĩa rõ và xử lý qua luồng bảo mật riêng.
+Examples:
+- Omitted ownerId does not mean users can pick any owner.
+- Null role does not mean skipping authorization checks.
+- Empty status does not mean the server can transition an object to any state.
+- Omitted price does not mean reading a client-supplied price from a hidden input.
+- An empty password field in a profile update form typically means do not change the password, yet must be clearly defined and handled via a dedicated security flow.
 
-Với các trường nhạy cảm, nên tách request DTO theo quyền được phép sửa. Không binding hàng loạt payload vào entity. Controller và dịch vụ ứng dụng phải xác minh danh tính và quyền trên tài nguyên; Model bảo vệ bất biến nghiệp vụ.
+For sensitive fields, split request DTOs by editable permissions. Do not mass-bind payloads into entities. The Controller and application service must verify identity and resource permissions; the Model enforces business invariants.
 
-Khi trả dữ liệu, ViewModel hoặc Response DTO chỉ nên chứa trường cần thiết. Không đưa giá trị nội bộ hoặc thông tin nhạy cảm ra response chỉ vì trường đó tồn tại trong entity.
+When returning data, ViewModels or Response DTOs should contain only necessary fields. Never expose internal values or sensitive information simply because those fields exist on the entity.
 
-## 11. Ví dụ: cập nhật hồ sơ người dùng
+## 11. Example: Updating a User Profile
 
-Giả sử hồ sơ có các trường displayName, bio và avatarUrl. Người dùng có thể muốn:
-- Không đổi avatar: bỏ qua avatarUrl.
-- Xóa avatar: gửi null theo hợp đồng PATCH.
-- Đổi avatar: gửi URL mới.
-- Để bio trống: gửi chuỗi rỗng nếu hợp đồng coi đó là nội dung rỗng hợp lệ.
+Suppose a profile has displayName, bio, and avatarUrl. Users may want to:
+- Keep avatar unchanged: omit avatarUrl.
+- Remove avatar: send null under a PATCH contract.
+- Change avatar: send a new URL.
+- Leave bio blank: send an empty string if the contract treats it as a valid empty content.
 
-Một hợp đồng PATCH có thể quy định:
+A PATCH contract can specify:
 
-| Payload | Ý nghĩa |
+| Payload | Meaning |
 |---|---|
-| `{}` | Không thay đổi trường nào |
-| `{"avatarUrl": null}` | Xóa avatar |
-| `{"avatarUrl": "https://cdn.example/avatar.png"}` | Thay avatar |
-| `{"bio": ""}` | Xóa nội dung bio hoặc lưu chuỗi rỗng theo quy ước |
-| `{"displayName": null}` | Từ chối vì tên hiển thị không thể null |
+| `{}` | Do not change any field |
+| `{"avatarUrl": null}` | Remove avatar |
+| `{"avatarUrl": "https://cdn.example/avatar.png"}` | Replace avatar |
+| `{"bio": ""}` | Clear bio content or store empty string per convention |
+| `{"displayName": null}` | Reject because display name cannot be null |
 
-Controller không nên tự cập nhật từng field theo cách mơ hồ. Nó cần chuyển payload thành một command giữ được presence:
+The Controller should not update individual fields ambiguously. It must convert the payload into a command preserving presence:
 
 ~~~java
 public record UpdateProfileCommand(
@@ -565,7 +565,7 @@ public record UpdateProfileCommand(
 ) {}
 ~~~
 
-Application service đọc giá trị hiện tại và áp dụng từng trường theo hợp đồng:
+The application service loads the current state and applies each field per the contract:
 
 ~~~java
 public void updateProfile(UUID userId, UpdateProfileCommand command) {
@@ -577,7 +577,7 @@ public void updateProfile(UUID userId, UpdateProfileCommand command) {
 
         if (value == null || value.isBlank()) {
             throw new InvalidProfileException(
-                "Tên hiển thị không được để trống"
+                "Display name must not be blank"
             );
         }
 
@@ -598,72 +598,72 @@ public void updateProfile(UUID userId, UpdateProfileCommand command) {
 }
 ~~~
 
-Ví dụ giả định PatchField đã được binding đúng như mô tả ở phần trước. Nếu trường avatarUrl có mặt với null, Model có thể xóa avatar; nếu trường không có mặt, Model giữ nguyên avatar. Với bio, ứng dụng chọn lưu chuỗi rỗng như giá trị hợp lệ, còn displayName từ chối null và blank.
+This example assumes PatchField was bound properly as described earlier. If avatarUrl is present with null, the Model can clear the avatar; if absent, the Model keeps the existing avatar. For bio, the application chooses to store an empty string as valid, while displayName rejects null and blank.
 
-Trong thực tế, URL avatar cần được kiểm tra scheme, host hoặc tham chiếu file theo chính sách ứng dụng. Không nên cho phép người dùng cập nhật ownerId, email đã xác minh hoặc quyền truy cập qua cùng command nếu những trường đó có quy trình riêng.
+In practice, avatar URLs must validate schemes, hosts, or file references per application policy. Do not let users update ownerId, verified email, or access permissions through the same command if those fields have dedicated workflows.
 
-## 12. Kiểm thử hợp đồng trường
+## 12. Testing Field Contracts
 
-Một ma trận kiểm thử giúp tránh bỏ sót khác biệt giữa absent, null, empty và default:
+A test matrix prevents overlooking differences among absent, null, empty, and default:
 
-| Trường hợp | Đầu vào | Kết quả cần xác minh |
+| Case | Input | Expected Outcome to Verify |
 |---|---|---|
-| Thiếu trường bắt buộc | Không có title | Validation thất bại |
-| Null trường bắt buộc | title = null | Validation thất bại |
-| Chuỗi rỗng | title = chuỗi không có ký tự | Validation thất bại nếu yêu cầu nội dung |
-| Chuỗi khoảng trắng | title chỉ có khoảng trắng | Validation thất bại hoặc chuẩn hóa theo hợp đồng |
-| Giá trị hợp lệ | title có nội dung | Tạo/cập nhật thành công |
-| Thiếu trường tùy chọn | Không có bio | Áp dụng quy tắc mặc định hoặc giữ nguyên |
-| Null trường tùy chọn | bio = null | Xóa hoặc lưu null theo hợp đồng |
-| Mảng rỗng | tags = [] | Xóa toàn bộ tags hoặc lưu danh sách rỗng theo hợp đồng |
-| Trường không được phép sửa | ownerId có mặt | Từ chối hoặc bỏ qua theo chính sách rõ ràng |
-| Trường mới bị client cũ bỏ qua | Payload phiên bản cũ | Hành vi tương thích như đã công bố |
+| Missing required field | No title | Validation fails |
+| Null required field | title = null | Validation fails |
+| Empty string | title = zero-character string | Validation fails if content required |
+| Whitespace string | title has only spaces | Validation fails or normalized per contract |
+| Valid value | title has content | Created/updated successfully |
+| Missing optional field | No bio | Default rule applied or preserved unchanged |
+| Null optional field | bio = null | Cleared or stored as null per contract |
+| Empty array | tags = [] | All tags cleared or empty list stored per contract |
+| Unmodifiable field | ownerId present | Rejected or ignored per explicit policy |
+| New field ignored by old client | Old-version payload | Compatible behavior as published |
 
-Nên kiểm thử ở nhiều tầng:
+Test across multiple layers:
 
-- **Controller test:** JSON/form binding, trường thiếu, null, chuỗi rỗng và mã lỗi.
-- **DTO validation test:** các constraint đúng với kiểu và ngữ nghĩa trường.
-- **Application service test:** mặc định và quy tắc cập nhật absent/null.
-- **Domain test:** bất biến, ví dụ title không thể rỗng.
-- **Persistence integration test:** phân biệt INSERT bỏ qua cột với INSERT gửi NULL; kiểm tra database default.
-- **API compatibility test:** payload cũ và payload mới có hành vi đã công bố.
+- **Controller test:** JSON/form binding, omitted fields, null, empty strings, and error codes.
+- **DTO validation test:** constraints match field types and semantics.
+- **Application service test:** defaults and absent/null update rules.
+- **Domain test:** invariants, e.g. title cannot be blank.
+- **Persistence integration test:** distinguish INSERT omitting column vs. INSERT sending NULL; verify database defaults.
+- **API compatibility test:** old and new payloads behave as published.
 
-Với PATCH, cần kiểm thử riêng cả trường bị bỏ qua và trường explicit null. Một test chỉ gửi giá trị hợp lệ sẽ không phát hiện lỗi binding khiến hai trạng thái này bị gộp làm một.
+For PATCH, write dedicated tests for both omitted fields and explicit null. A test sending only valid non-null values will not catch binding bugs that collapse those two states into one.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng null cho cả absent và explicit null | Không biết giữ nguyên hay xóa dữ liệu | Dùng kiểu presence-aware hoặc định dạng patch rõ |
-| Dùng kiểu nguyên thủy cho trường PATCH | Trường thiếu bị biến thành false hoặc 0 | Dùng wrapper và presence khi cần |
-| Coi chuỗi rỗng giống chuỗi null ở mọi nơi | Mất ý nghĩa dữ liệu hoặc validation không nhất quán | Quy định riêng cho empty và null |
-| Để nhiều tầng tự áp dụng default | View hiển thị một giá trị nhưng server lưu giá trị khác | Chỉ định nơi có thẩm quyền áp dụng default |
-| Dùng chung DTO cho POST, PUT và PATCH | Ngữ nghĩa trường bị trộn lẫn | Thiết kế DTO theo use case và phương thức |
-| Binding request thẳng vào entity | Client có thể thay đổi trường không được phép | Dùng Request DTO và command |
-| Dựa vào database default nhưng gửi NULL tường minh | Default không được áp dụng như mong muốn | Xác định rõ cột được bỏ qua hay nhận NULL |
-| Chỉ kiểm thử giá trị hợp lệ | Bỏ sót trường hợp thiếu, null và rỗng | Dùng ma trận kiểm thử hợp đồng |
+| Using null for both absent and explicit null | Cannot tell whether to preserve or delete data | Use presence-aware types or explicit patch formats |
+| Using primitives for PATCH fields | Missing fields become false or 0 | Use wrappers and presence when needed |
+| Treating empty strings identically to null everywhere | Data meaning lost or inconsistent validation | Define separate rules for empty and null |
+| Letting multiple layers apply defaults independently | View shows one value while server stores another | Designate one authoritative place for defaults |
+| Sharing one DTO across POST, PUT, and PATCH | Field semantics get mixed up | Design DTOs per use case and method |
+| Binding requests straight into entities | Clients can alter unauthorized fields | Use Request DTOs and commands |
+| Relying on database defaults while sending explicit NULL | Defaults fail to apply as intended | Specify whether columns are omitted or receive NULL |
+| Testing only valid values | Misses missing, null, and empty edge cases | Use a contract test matrix |
 
-## 14. Quy trình thiết kế hợp đồng cho từng trường
+## 14. Process for Designing Field Contracts
 
-Khi thêm một trường vào request hoặc response, hãy xác định:
+When adding a field to a request or response, determine:
 
-1. Trường có bắt buộc xuất hiện không?
-2. Nếu xuất hiện, có cho phép null không?
-3. Chuỗi rỗng, khoảng trắng hoặc mảng rỗng có ý nghĩa gì?
-4. Nếu trường bị bỏ qua, ứng dụng giữ nguyên, áp dụng default hay trả lỗi?
-5. Quy tắc có khác nhau giữa create, replace và partial update không?
-6. Giá trị mặc định thuộc giao diện, Controller, application service, Model hay database?
-7. Client có được phép thay đổi trường này không?
-8. Response cần trả giá trị đã chuẩn hóa hoặc mặc định thực tế nào?
-9. Thay đổi này có tương thích với client phiên bản cũ không?
-10. Có test riêng cho absent, null, empty, blank và default chưa?
+1. Must the field be present?
+2. If present, is null permitted?
+3. What do empty strings, whitespace, or empty arrays mean?
+4. If omitted, does the application preserve existing state, apply a default, or return an error?
+5. Do rules differ across create, replace, and partial update?
+6. Do default values belong to UI, Controller, application service, Model, or database?
+7. Is the client permitted to modify this field?
+8. What normalized or applied default value should the response return?
+9. Is this change compatible with older client versions?
+10. Are there dedicated tests for absent, null, empty, blank, and default?
 
-Một hợp đồng tốt không cần làm mọi trường đều phức tạp. Với trường bắt buộc đơn giản, có thể quy định “phải có, không null, không rỗng” và dùng validation tiêu chuẩn. Chỉ khi nghiệp vụ cần phân biệt nhiều ý định cập nhật mới cần kiểu dữ liệu presence-aware hoặc định dạng patch chi tiết.
+A good contract does not need to make every field complex. For simple required fields, you can specify "required, non-null, non-blank" and use standard validation. Only when business logic needs to distinguish multiple update intents do you need presence-aware types or detailed patch formats.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Trường thiếu, null, rỗng và giá trị mặc định là các trạng thái khác nhau. Trường thiếu thường biểu thị client không đưa ra chỉ định; null biểu thị không có giá trị; chuỗi rỗng hoặc mảng rỗng là giá trị cụ thể; default là quy tắc mà hợp đồng hoặc ứng dụng áp dụng.
+Missing, null, empty, and default are distinct states. Missing usually indicates the client gave no instruction; null indicates no value; an empty string or empty array is a specific value; default is a rule applied by the contract or application.
 
-Trong MVC, Controller phải binding dữ liệu mà không làm mất ngữ nghĩa cần thiết. Application service và Model áp dụng quy tắc cập nhật, mặc định nghiệp vụ và bất biến. View hiển thị giá trị thực tế sau khi server xử lý. Với PUT và PATCH, cần công bố rõ ý nghĩa của trường bị bỏ qua và null; không giả định mọi endpoint PATCH dùng cùng một định dạng.
+In MVC, the Controller must bind data without losing necessary semantics. The application service and Model apply update rules, business defaults, and invariants. The View displays actual values after server processing. For PUT and PATCH, explicitly publish the meanings of omitted fields and null; never assume every PATCH endpoint uses the same format.
 
-Hãy thiết kế DTO theo mục đích tạo mới, thay thế hoặc cập nhật từng phần; chọn kiểu Java giữ được trạng thái cần phân biệt; áp dụng default ở một nơi có thẩm quyền; và kiểm thử ma trận absent/null/empty/blank/default. Khi hợp đồng dữ liệu rõ ràng, các tầng MVC có thể phối hợp mà không vô tình xóa, ghi đè hoặc tự tạo giá trị sai.
+Design DTOs around creation, replacement, or partial update intents; choose Java types that preserve required distinctions; apply defaults in one authoritative place; and test the absent/null/empty/blank/default matrix. When data contracts are explicit, MVC layers collaborate without unintentionally deleting, overwriting, or fabricating incorrect values.

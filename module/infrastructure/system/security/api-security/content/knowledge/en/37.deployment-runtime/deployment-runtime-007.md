@@ -1,212 +1,212 @@
-# Canary, rollback và policy migration
+# Canary, Rollback, and Policy Migration
 
-Thay đổi API security thường có tác động rộng hơn một lần deploy ứng dụng. Một policy mới có thể cho phép hoặc từ chối quyền truy cập khác trước; một thay đổi JWT claim có thể làm service cũ không xác minh được token; một cấu hình gateway có thể chặn nhầm traffic hợp lệ hoặc vô tình mở route nhạy cảm. Nếu triển khai đồng loạt, lỗi có thể ảnh hưởng mọi tenant và mọi client cùng lúc.
+API security changes often carry a broader blast radius than typical application deployments. A new policy may allow or deny access differently than before; a JWT claim change may prevent older services from validating tokens; a gateway config change may accidentally block legitimate traffic or expose a sensitive route. If rolled out everywhere at once, a mistake can impact every tenant and every client simultaneously.
 
-Canary deployment giúp đưa thay đổi tới một phần nhỏ traffic hoặc một nhóm tenant trước khi mở rộng. Rollback đưa hệ thống về trạng thái vận hành an toàn khi có sự cố. Policy migration chuyển dần từ mô hình quyền/cấu hình cũ sang mô hình mới mà vẫn giữ tính nhất quán giữa gateway, service, worker và dữ liệu. Ba kỹ thuật cần được thiết kế cùng nhau: triển khai theo từng bước, đo đúng tín hiệu bảo mật và có đường quay lui không làm sống lại quyền đã bị thu hồi.
+Canary deployment rolls changes out to a small slice of traffic or subset of tenants before expanding. Rollback returns the system to a safe operating state when an incident occurs. Policy migration transitions gradually from an old permission/config model to a new one while preserving consistency across gateways, services, workers, and data. All three techniques must be designed together: incremental rollout, measuring the right security signals, and providing a fallback path that does not resurrect revoked permissions.
 
-Trong API Security, mục tiêu không chỉ là giữ uptime. Rollout phải bảo đảm authentication, function authorization, object authorization, tenant isolation, token revocation và audit tiếp tục có hiệu lực ở mọi phiên bản đang chạy.
+In API Security, the objective is not merely uptime. Rollouts must ensure authentication, function authorization, object authorization, tenant isolation, token revocation, and auditing remain effective across every running version.
 
-## 1. Canary deployment là gì?
+## 1. What Is Canary Deployment?
 
-Canary là cách triển khai phiên bản hoặc policy mới tới một phạm vi nhỏ trước, quan sát kết quả rồi mở rộng theo từng bước. Phạm vi canary có thể được xác định theo:
+Canarying rolls out a new version or policy to a narrow scope first, observes the outcome, and expands progressively in stages. A canary scope can be defined by:
 
-- Tỷ lệ request, ví dụ 1%, 5%, 10% rồi tăng dần.
-- Một nhóm tenant thử nghiệm đã được đồng ý.
-- Một nhóm client/API key hoặc service identity.
-- Một vùng/cluster/availability zone.
-- Một nhóm endpoint hoặc operation ít rủi ro hơn.
-- Một loại policy cụ thể, ví dụ chỉ thay đổi quyền đọc trước khi thay đổi quyền ghi.
+- Traffic percentage, such as 1%, 5%, 10%, then increasing gradually.
+- An agreed-upon group of pilot tenants.
+- A specific group of clients/API keys or service identities.
+- A single region/cluster/availability zone.
+- A lower-risk group of endpoints or operations.
+- A specific policy slice, such as changing read permissions before write permissions.
 
-Canary khác với deploy đồng loạt ở chỗ phạm vi tác động ban đầu được giới hạn và có tiêu chí rõ để tiếp tục, tạm dừng hoặc rollback. Tuy nhiên, canary không tự bảo đảm an toàn: nếu nhóm canary chứa tenant lớn nhất hoặc endpoint nhạy cảm nhất, rủi ro vẫn có thể cao. Phải chọn cohort phù hợp với mục tiêu kiểm chứng và có khả năng cô lập.
+Canarying differs from all-at-once deployment in that initial blast radius is bounded and explicit criteria govern whether to advance, pause, or roll back. Still, canarying does not automatically guarantee safety: if the canary cohort includes the largest tenant or the most sensitive endpoint, risk remains high. Select a cohort matched to verification goals and capable of isolation.
 
-## 2. Vì sao API security cần rollout theo giai đoạn?
+## 2. Why Do API Security Changes Need Phased Rollouts?
 
-Một thay đổi bảo mật có thể gây ra nhiều loại lỗi:
+A security change can introduce several classes of failure:
 
-| Thay đổi | Rủi ro khi rollout |
+| Change | Rollout risk |
 |---|---|
-| Thêm scope bắt buộc cho endpoint | Client cũ nhận `403` dù nghiệp vụ trước đó hợp lệ |
-| Thay đổi claim `tenant_id` hoặc audience | Token đang phát hành không còn được service mới chấp nhận |
-| Chuyển từ role sang permission/ABAC | Mapping sai làm cấp thừa quyền hoặc từ chối nhầm |
-| Thêm object-level authorization | Query thiếu quan hệ grant có thể chặn nhầm user được chia sẻ hợp lệ |
-| Thay đổi gateway route/auth policy | Gateway và backend có thể không đồng bộ |
-| Thu hồi API key hoặc OAuth grant | Integration đang hoạt động có thể ngừng đột ngột |
-| Thay đổi cache key hoặc policy cache | Quyền cũ có thể tồn tại trong cache hoặc cache miss gây tải tăng |
-| Thay đổi webhook signature/key version | Event hợp lệ bị từ chối hoặc key cũ tiếp tục được chấp nhận quá lâu |
-| Thay đổi rate limit/cost budget | Một tenant hoặc operation có thể bị throttle ngoài dự kiến |
+| Adding a required scope to an endpoint | Older clients receive `403` even though prior workflows were valid |
+| Changing `tenant_id` or audience claim | Already-issued tokens are rejected by new services |
+| Migrating from roles to permissions/ABAC | Mapping errors over-grant permissions or falsely deny access |
+| Adding object-level authorization | Queries missing grant relationships falsely block legitimately shared users |
+| Updating gateway routes/auth policies | Gateway and backend fall out of sync |
+| Revoking API keys or OAuth grants | Active integrations break abruptly |
+| Changing cache keys or policy caches | Stale permissions linger in cache or cache misses spike load |
+| Changing webhook signatures/key versions | Valid events are rejected or old keys remain accepted too long |
+| Adjusting rate limits/cost budgets | Tenants or operations are throttled unexpectedly |
 
-Với hệ thống multi-tenant, lỗi authorization có thể làm lộ dữ liệu chéo tenant hoặc làm gián đoạn một nhóm khách hàng. Rollout có kiểm soát giúp phát hiện sớm khác biệt giữa policy dự kiến và quyết định thực tế.
+In multi-tenant systems, authorization bugs can leak cross-tenant data or disrupt customer subsets. Controlled rollouts surface discrepancies between intended policies and actual decisions early.
 
-## 3. Phân biệt rollout ứng dụng và rollout policy
+## 3. Distinguishing Application Rollouts from Policy Rollouts
 
-Hai loại thay đổi có liên quan nhưng cần quan sát riêng:
+These two change types interact but require separate observation:
 
-- **Application rollout:** thay binary/container, route, schema, query hoặc business logic.
-- **Policy rollout:** thay rule, role/permission mapping, tenant condition, token claim requirement, gateway policy hoặc authorization data.
+- **Application rollout:** changing binaries/containers, routes, schemas, queries, or business logic.
+- **Policy rollout:** changing rules, role/permission mappings, tenant conditions, token claim requirements, gateway policies, or authorization data.
 
-Một release có thể thay cả hai, nhưng nếu có thể hãy tách chúng thành các bước tương thích để xác định nguyên nhân khi có lỗi. Ví dụ, deploy service có khả năng đọc cả claim cũ và claim mới trước; sau đó chuyển issuer sang claim mới; cuối cùng mới bỏ hỗ trợ claim cũ.
+One release may modify both, but separate them into compatible steps whenever possible so failure causes stay clear. For example, deploy services capable of reading both old and new claims first; next switch the issuer to emit the new claims; finally drop support for old claims.
 
-Không để policy mới chỉ tồn tại ở gateway trong khi service vẫn dùng policy cũ, hoặc ngược lại. Xác định nguồn quyết định authoritative cho từng loại kiểm soát và cách các lớp đồng bộ version.
+Never leave a new policy active only at the gateway while services still enforce the old policy, or vice versa. Define the authoritative decision point for each control and how layers synchronize versions.
 
-## 4. Chuẩn bị trước khi canary
+## 4. Preparing Before a Canary
 
-Trước khi triển khai, tạo một release record có thể review:
+Before deploying, produce a reviewable release record:
 
-| Hạng mục | Nội dung cần xác định |
+| Item | Details to define |
 |---|---|
-| Change ID/version | Mã release, phiên bản ứng dụng và policy bundle |
-| Security intent | Quyền nào được thêm, bỏ hoặc thay đổi; endpoint/object nào bị ảnh hưởng |
-| Affected callers | Browser, mobile, partner, service account, worker hoặc webhook |
-| Tenant cohort | Tenant nội bộ/test/early adopter và lý do chọn |
-| Expected decisions | Một số trường hợp allow/deny đại diện trước và sau thay đổi |
-| Compatibility | Token, client, database schema, cache và message version có tương thích không |
-| Metrics | Authentication failure, authorization allow/deny, latency, error, tenant impact |
-| Stop conditions | Ngưỡng tự động dừng hoặc rollback |
-| Rollback plan | Phiên bản code/config quay về và các giới hạn an toàn |
-| Owner/approver | Người chịu trách nhiệm kỹ thuật, security và vận hành |
+| Change ID/version | Release ID, application version, and policy bundle version |
+| Security intent | Which permissions are added, removed, or changed; which endpoints/objects are affected |
+| Affected callers | Browsers, mobile apps, partners, service accounts, workers, or webhooks |
+| Tenant cohort | Internal/test/early-adopter tenants and selection rationale |
+| Expected decisions | Representative allow/deny cases before and after the change |
+| Compatibility | Whether tokens, clients, database schemas, caches, and message versions are compatible |
+| Metrics | Authentication failures, authorization allow/deny counts, latency, errors, tenant impact |
+| Stop conditions | Thresholds triggering automatic halt or rollback |
+| Rollback plan | Target fallback code/config version and safety constraints |
+| Owner/approver | Accountable technical, security, and operational owners |
 
-Ghi rõ những quyền nào là nhạy cảm: admin, export, refund, role management, tenant configuration, secret access và dữ liệu cá nhân. Những thay đổi này cần cohort nhỏ hơn, kiểm tra thủ công và approval phù hợp.
+Explicitly flag sensitive permissions: admin, export, refund, role management, tenant configuration, secret access, and personal data. Changes touching these require smaller cohorts, manual verification, and appropriate approvals.
 
-## 5. Chọn canary cohort có kiểm soát
+## 5. Selecting a Controlled Canary Cohort
 
-Không nên chọn cohort chỉ bằng cách lấy ngẫu nhiên một phần request nếu request thuộc nhiều tenant và mức độ rủi ro khác nhau. Cần cân nhắc:
+Do not select a cohort merely by taking a random traffic percentage when requests belong to diverse tenants with different risk profiles. Consider:
 
-- Tenant thử nghiệm có dữ liệu giả lập hoặc đã đồng ý tham gia.
-- Quy mô và kiểu traffic đại diện cho các trường hợp thật.
-- Không đưa tenant nhạy cảm hoặc tenant có yêu cầu compliance cao vào canary đầu tiên nếu chưa có phê duyệt.
-- Có thể xác định request thuộc cohort bằng identity/tenant context đã xác minh, không dùng header do client tự gửi.
-- Một tenant không thể tự bật canary cho tenant khác bằng cách gửi `X-Canary: true`.
-- Có thể loại trừ endpoint thao tác không thể đảo ngược trong giai đoạn đầu.
+- Pilot tenants using synthetic data or consenting to participate.
+- Traffic volume and patterns representative of production use cases.
+- Excluding high-sensitivity or strict-compliance tenants from early canaries unless approved.
+- Determining cohort membership via verified identity/tenant context, never client-supplied headers.
+- Preventing one tenant from opting into or forcing another tenant's canary via `X-Canary: true`.
+- Excluding irreversible operations during initial stages where appropriate.
 
-Canary theo tenant phù hợp để kiểm tra policy và data migration vì quyền thường gắn với tenant. Canary theo tỷ lệ traffic phù hợp để kiểm tra hiệu năng hoặc độ ổn định của binary. Có thể kết hợp cả hai, nhưng cần tránh cùng một request được đánh giá bởi hai policy khác nhau trong một transaction.
+Tenant-based canaries fit policy and data migrations well because permissions typically bind to tenants. Traffic-percentage canaries fit performance or binary stability checks. Both can be combined, provided a single request is never evaluated under two conflicting policies within one transaction.
 
-## 6. Progressive delivery theo từng bước
+## 6. Phased Progressive Delivery
 
-Một lịch rollout minh họa:
+Illustrative rollout schedule:
 
-| Giai đoạn | Phạm vi minh họa | Điều kiện chuyển bước |
+| Stage | Illustrative scope | Advancement criteria |
 |---|---:|---|
-| Internal validation | Test tenant và synthetic traffic | Security regression, contract và smoke test pass |
-| Canary 1 | 1% hoặc một nhóm tenant nhỏ | Không có critical security regression; metric trong ngưỡng |
-| Canary 2 | 5% | Không có cross-tenant access; deny/allow delta được giải thích |
-| Canary 3 | 10–25% | Latency, error, quota và audit ổn định |
-| Expansion | 50% | Các cohort và client chính đã được kiểm tra |
-| General availability | 100% | Owner xác nhận; cảnh báo và rollback vẫn hoạt động |
+| Internal validation | Test tenants and synthetic traffic | Security regression, contract, and smoke tests pass |
+| Canary 1 | 1% or a small tenant group | Zero critical security regressions; metrics within thresholds |
+| Canary 2 | 5% | Zero cross-tenant access; allow/deny deltas explained |
+| Canary 3 | 10–25% | Latency, errors, quotas, and auditing remain stable |
+| Expansion | 50% | Major cohorts and client types verified |
+| General availability | 100% | Owner sign-off; alerts and rollback path verified active |
 
-Các tỷ lệ chỉ là ví dụ. Một thay đổi permission nhạy cảm có thể cần rollout theo tenant allowlist thay vì phần trăm traffic. Một thay đổi parser không liên quan quyền có thể dùng tỷ lệ request. Không mở rộng chỉ vì đã hết thời gian chờ; phải đánh giá tín hiệu và kiểm tra dữ liệu thực tế.
+Percentages are illustrative only. Sensitive permission changes may need rollout via a tenant allowlist instead of traffic percentages. Non-permission parser changes may use request percentages. Never advance solely because a timer elapsed; evaluate actual signals and inspect live data.
 
-Giữ mỗi bước đủ lâu để quan sát traffic đại diện. Nếu API chỉ được gọi theo lịch hàng ngày hoặc cuối tháng, một canary kéo dài vài phút không chứng minh tương thích.
+Hold each stage long enough to observe representative traffic. If an API is called only on a daily batch or month-end schedule, a few minutes of canarying proves nothing about compatibility.
 
-## 7. Đo cả availability lẫn security correctness
+## 7. Measuring Both Availability and Security Correctness
 
-Canary API security cần theo dõi hai nhóm tín hiệu.
+API security canaries must track two signal categories.
 
-### Reliability và performance
+### Reliability and performance
 
-- Request rate, success/error rate và status code.
-- Latency p50/p95/p99.
-- Timeout, retry, circuit breaker và queue depth.
-- CPU, memory, thread/connection pool và database query latency.
-- Gateway/backend 5xx và dependency failure.
+- Request rates, success/error rates, and status codes.
+- p50/p95/p99 latency.
+- Timeouts, retries, circuit breakers, and queue depth.
+- CPU, memory, thread/connection pools, and database query latency.
+- Gateway/backend `5xx` responses and dependency failures.
 
-### Security decision và data boundary
+### Security decisions and data boundaries
 
-- Authentication success/failure theo issuer/client type.
-- Authorization allow/deny theo policy version, action và endpoint.
-- Chênh lệch quyết định giữa policy cũ và policy mới.
-- Cross-tenant/object authorization denial và test canary.
-- Token revocation propagation time.
-- Request tới route không còn được công bố.
-- Số lần dùng credential cũ hoặc claim version cũ.
-- Rate-limit rejection và cost theo tenant/operation.
-- Audit event bị thiếu, trễ hoặc không ghi được.
+- Authentication successes/failures by issuer/client type.
+- Authorization allows/denies by policy version, action, and endpoint.
+- Decision deltas between old and new policies.
+- Cross-tenant/object authorization denials and canary probes.
+- Token revocation propagation lag.
+- Requests hitting deprecated or unpublished routes.
+- Usage counts of legacy credentials or old claim versions.
+- Rate-limit rejections and costs by tenant/operation.
+- Missing, delayed, or failed audit events.
 
-Không đưa bearer token, email, raw object ID hoặc dữ liệu cá nhân vào metric label. Dùng route template, policy version, action class và tenant reference đã được kiểm soát. Với điều tra chi tiết, dùng audit log có quyền truy cập và retention phù hợp.
+Never include bearer tokens, emails, raw object IDs, or personal data in metric labels. Use route templates, policy versions, action classes, and controlled tenant references. For detailed investigation, rely on access-controlled audit logs with appropriate retention.
 
-## 8. Shadow evaluation trước khi thay policy
+## 8. Shadow Evaluation Before Switching Policies
 
-Khi thay đổi authorization policy, có thể chạy policy mới ở chế độ *shadow* trước khi dùng nó để quyết định thật:
+When altering authorization policies, run the new policy in *shadow* mode before using it for live enforcement:
 
-1. Policy cũ vẫn là nguồn quyết định cho request.
-2. Service tính thêm kết quả của policy mới trên cùng context đáng tin cậy.
-3. Ghi nhận kết quả cũ/mới và lý do khác biệt ở dạng an toàn.
-4. Không để kết quả shadow tạo side effect hoặc thay đổi response.
-5. Phân loại chênh lệch: quyền cần thu hồi, quyền mới hợp lệ, mapping thiếu, dữ liệu ACL chưa migrate hoặc lỗi policy.
-6. Sửa policy/data và chạy lại test trước khi chuyển sang enforcement.
+1. The old policy remains authoritative for the request.
+2. The service additionally evaluates the new policy against the same trusted context.
+3. Log old/new outcomes and divergence reasons safely.
+4. Never allow shadow results to trigger side effects or alter responses.
+5. Triage differences: permissions intentionally revoked, valid new permissions, missing mappings, unmigrated ACL data, or policy bugs.
+6. Fix policies/data and retest before switching to enforcement.
 
-Ví dụ:
+Example:
 
-| Caller/action/object | Policy cũ | Policy mới | Việc cần làm |
+| Caller/action/object | Old policy | New policy | Action required |
 |---|---|---|---|
-| Alice đọc invoice của mình | Allow | Allow | Không có chênh lệch |
-| Alice đọc invoice được chia sẻ | Allow | Deny | Kiểm tra migration grant/relationship |
-| Bob đọc invoice tenant khác | Allow | Deny | Có thể là lỗ hổng cũ; không giữ allow chỉ để giảm lỗi |
-| Finance user export report | Allow | Allow | Kiểm tra scope và quota mới |
-| User thường refund payment | Deny | Allow | Dừng rollout, kiểm tra mapping quyền |
+| Alice reads her own invoice | Allow | Allow | No divergence |
+| Alice reads shared invoice | Allow | Deny | Check grant/relationship migration |
+| Bob reads another tenant's invoice | Allow | Deny | Likely an existing vulnerability; do not keep Allow just to reduce errors |
+| Finance user exports report | Allow | Allow | Verify new scopes and quotas |
+| Regular user refunds payment | Deny | Allow | Halt rollout, fix permission mapping |
 
-Shadow mode không được ghi payload hoặc credential vào log. Chỉ ghi policy ID/version, action, decision, reason code và reference phù hợp.
+Shadow mode must never log payloads or credentials. Log only policy ID/version, action, decision, reason code, and safe references.
 
-Không sử dụng shadow result để “học” tự động rồi mở quyền. Các chênh lệch cần được owner/security review và xác định rõ quyết định mong muốn.
+Never use shadow results to "auto-learn" and grant permissions automatically. Divergences must undergo owner/security review to establish intended behavior.
 
-## 9. Policy migration: chuyển từ role sang permission hoặc ABAC
+## 9. Policy Migration: From Roles to Permissions or ABAC
 
-Một migration phổ biến là chuyển từ role coarse-grained sang permission chi tiết hoặc policy dựa trên attribute/relationship. Ví dụ trước đây:
-
-```text
-ROLE_FINANCE -> được đọc, export và refund mọi invoice
-```
-
-Sau migration:
+A common migration transitions from coarse-grained roles to fine-grained permissions or attribute/relationship-based policies. Previously:
 
 ```text
-invoices:read    -> đọc invoice trong tenant được phép
-invoices:export  -> export tập invoice được phép
-payments:refund  -> refund khi object và business state cho phép
+ROLE_FINANCE -> read, export, and refund any invoice
 ```
 
-Không nên thay role cũ bằng permission mới trong một lần deploy nếu dữ liệu membership, client token và service policy chưa sẵn sàng. Chuyển đổi cần có mapping được review:
+Post-migration:
 
-| Role cũ | Permission mới | Điều kiện bổ sung |
+```text
+invoices:read    -> read invoices within permitted tenants
+invoices:export  -> export permitted invoice sets
+payments:refund  -> refund when object and business state permit
+```
+
+Never swap old roles for new permissions in a single deploy if membership data, client tokens, and service policies are not yet ready. Transitions require a reviewed mapping:
+
+| Old role | New permissions | Additional conditions |
 |---|---|---|
-| `FINANCE_VIEWER` | `invoices:read` | Tenant membership và object grant |
-| `FINANCE_ANALYST` | `invoices:read`, `reports:read` | Chỉ dữ liệu thuộc tenant được phép |
-| `FINANCE_EXPORTER` | `invoices:read`, `invoices:export` | Export quota và field masking |
-| `PAYMENT_OPERATOR` | `payments:read`, `payments:refund` | Approval, amount limit và payment state |
-| `TENANT_ADMIN` | `tenant:manage`, `members:manage` | Chỉ tenant hiện hành; không tự cấp quyền platform admin |
+| `FINANCE_VIEWER` | `invoices:read` | Tenant membership and object grants |
+| `FINANCE_ANALYST` | `invoices:read`, `reports:read` | Data within permitted tenant only |
+| `FINANCE_EXPORTER` | `invoices:read`, `invoices:export` | Export quotas and field masking |
+| `PAYMENT_OPERATOR` | `payments:read`, `payments:refund` | Approvals, amount limits, and payment state |
+| `TENANT_ADMIN` | `tenant:manage`, `members:manage` | Current tenant only; never auto-grant platform admin |
 
-Bảng trên chỉ minh họa. Một role có thể không map một-một sang permission vì policy mới có thể thêm object/tenant/business condition. Không chuyển role thành một danh sách quyền rộng mà bỏ qua các điều kiện này.
+This table is illustrative. Roles rarely map one-to-one onto permissions because new policies often introduce object/tenant/business conditions. Never translate a role into a broad permission list while dropping those conditions.
 
-## 10. Expand–migrate–contract
+## 10. Expand–Migrate–Contract
 
-Mô hình expand–migrate–contract giúp code và dữ liệu tương thích trong thời gian chuyển đổi.
+The expand–migrate–contract pattern maintains code and data compatibility during transitions.
 
-**Expand:** triển khai code có thể đọc cả cấu trúc cũ và mới; thêm schema/column/permission registry mới nhưng chưa xóa dữ liệu cũ. Kiểm tra mọi service và worker có thể xử lý cả hai dạng.
+**Expand:** deploy code capable of reading both old and new structures; add new schemas/columns/permission registries without deleting old data. Verify all services and workers handle both formats.
 
-**Migrate:** backfill dữ liệu quyền, membership, relationship hoặc claim mapping theo batch có thể retry. So sánh số lượng, checksum/aggregate và policy decision. Xử lý record lỗi trong quarantine thay vì tự cấp quyền mặc định.
+**Migrate:** backfill permissions, memberships, relationships, or claim mappings in retryable batches. Compare record counts, checksums/aggregates, and policy decisions. Quarantine failed records instead of defaulting to granting access.
 
-**Enforce:** chuyển một cohort sang policy mới; theo dõi allow/deny delta và security metric. Mở rộng sau khi owner xác nhận.
+**Enforce:** switch a cohort to the new policy; monitor allow/deny deltas and security metrics. Expand once owners confirm behavior.
 
-**Contract:** khi không còn client/service dùng cấu trúc cũ, ngừng phát claim/role cũ, xóa code compatibility và dọn schema/permission cũ theo retention.
+**Contract:** once no clients/services consume the legacy structure, stop issuing old claims/roles, remove compatibility code, and clean up old schemas/permissions per retention rules.
 
-Không xóa cột hoặc role cũ ngay khi code mới được deploy. Có thể còn instance cũ, worker cũ, message trong queue hoặc token chưa hết hạn.
+Never drop legacy columns or roles immediately after deploying new code. Old instances, old workers, queued messages, or unexpired tokens may still exist.
 
-## 11. Dual-read và dual-write cần có quy tắc nhất quán
+## 11. Dual-Read and Dual-Write Require Consistent Rules
 
-Trong giai đoạn migration, ứng dụng có thể đọc cả role cũ và permission mới. Tuy nhiên, cách kết hợp kết quả phải được định nghĩa rõ.
+During migration, applications may read both old roles and new permissions. How results are combined must be explicitly defined.
 
-Với authorization, quy tắc an toàn thường là:
+For authorization, safe rules generally require:
 
-- Policy mới có thể thu hẹp quyền ngay khi đã được xác nhận là yêu cầu bảo mật.
-- Không dùng phép OR giữa policy cũ và mới nếu policy cũ có thể cấp quyền mà policy mới đã thu hồi.
-- Nếu cần compatibility tạm thời, chỉ giữ quyền cũ cho cohort và action được phê duyệt, có deadline và audit.
-- Không để một lỗi đọc policy mới tự động chuyển sang allow theo policy cũ.
-- Khi policy source không khả dụng hoặc dữ liệu chưa xác định, thao tác nhạy cảm phải fail closed.
+- The new policy may narrow permissions immediately once confirmed as a security requirement.
+- Never `OR` old and new policies if the old policy could grant access revoked by the new policy.
+- If temporary compatibility is needed, retain legacy permissions only for approved cohorts and actions with deadlines and audits.
+- Never fall back to allowing via the old policy when reading the new policy errors out.
+- When policy sources are unavailable or data is indeterminate, sensitive operations must fail closed.
 
-Dual-write có thể giúp đồng bộ dữ liệu role và permission trong thời gian migration, nhưng cần transaction/outbox, idempotency và reconciliation. Nếu hai store không thể commit nguyên tử, xác định nguồn authoritative và cách phát hiện divergence. Không để hai nguồn cùng được xem là quyền quyết định cuối cùng mà không có precedence rõ.
+Dual-write helps keep roles and permissions synchronized during migration, but requires transactions/outbox patterns, idempotency, and reconciliation. If two stores cannot commit atomically, define the authoritative source and divergence detection. Never treat two stores simultaneously as final authority without explicit precedence.
 
-## 12. JWT claim và token compatibility
+## 12. JWT Claims and Token Compatibility
 
-Thay đổi claim là một phần dễ bị bỏ sót trong policy migration. Ví dụ issuer đổi từ:
+Claim changes are easily overlooked in policy migrations. Suppose an issuer changes from:
 
 ```json
 {
@@ -216,7 +216,7 @@ Thay đổi claim là một phần dễ bị bỏ sót trong policy migration. V
 }
 ```
 
-sang:
+to:
 
 ```json
 {
@@ -227,155 +227,155 @@ sang:
 }
 ```
 
-Service mới có thể không hiểu token cũ; service cũ có thể bỏ qua claim mới. Cần:
+New services may not understand old tokens; old services may ignore new claims. You must:
 
-- Xác định issuer, audience và resource server nào tiêu thụ claim.
-- Deploy consumer hỗ trợ claim mới trước khi issuer phát claim mới.
-- Trong thời gian chuyển tiếp, xác định rõ cách xử lý token cũ và cohort nào còn được chấp nhận.
-- Không tự động suy ra permission rộng nếu claim thiếu.
-- Đặt thời hạn kết thúc compatibility ngắn và có metric theo token version.
-- Thu hồi token/refresh token khi thay đổi là do compromise hoặc quyền cần bị thu hồi ngay.
-- Không coi claim trong JWT là dữ liệu authorization luôn mới; membership/ACL có thể thay đổi trước khi token hết hạn.
+- Identify which issuers, audiences, and resource servers consume the claims.
+- Deploy consumers supporting the new claims before the issuer begins emitting them.
+- During transition, define exactly how legacy tokens are handled and which cohorts may still use them.
+- Never infer broad permissions when a claim is missing.
+- Set a short sunset deadline for compatibility and track metrics by token version.
+- Revoke access/refresh tokens when the change stems from a compromise or requires immediate permission removal.
+- Never treat JWT claims as always-fresh authorization state; memberships/ACLs can change before a token expires.
 
-Nếu cần thu hồi quyền nhanh, dùng introspection/revocation state, token ngắn hạn hoặc kiểm tra entitlement hiện tại tại service tùy mức rủi ro. JWT stateless có thể còn hiệu lực đến `exp` nếu không có cơ chế revoke/denylist phù hợp.
+If rapid permission revocation is required, use introspection/revocation state, short-lived tokens, or current entitlement lookups at the service depending on risk. Stateless JWTs remain valid until `exp` unless proper revocation/denylist controls exist.
 
-## 13. Đồng bộ policy giữa gateway, service và worker
+## 13. Synchronizing Policies Across Gateway, Services, and Workers
 
-Một policy có thể được thực thi ở nhiều lớp. Cần xác định version và nguồn authoritative:
+A policy may be enforced across multiple layers. Define versions and authoritative sources:
 
-| Thành phần | Trách nhiệm trong migration |
+| Component | Responsibility during migration |
 |---|---|
-| Identity provider | Phát claim/scope đúng version; quản lý signing key và token lifetime |
-| API Gateway | Route/scope coarse-grained, rate limit và identity propagation |
-| Domain service | Function/object/tenant authorization cuối cùng |
-| Policy store/engine | Phân phối policy version, cache và invalidation |
-| Database | Lưu entitlement/relationship có schema tương thích và constraint phù hợp |
-| Queue/worker | Đọc job/event version, xác minh workload identity và tenant/object scope |
-| Admin portal | Quản lý grant/role theo cùng policy contract và audit |
-| Observability | Ghi decision version và phát hiện policy drift |
+| Identity provider | Emit versioned claims/scopes; manage signing keys and token lifetimes |
+| API Gateway | Coarse route/scope checks, rate limits, and identity propagation |
+| Domain service | Final function/object/tenant authorization |
+| Policy store/engine | Distribute policy versions, caching, and invalidation |
+| Database | Store entitlements/relationships with compatible schemas and constraints |
+| Queue/worker | Parse versioned jobs/events, verify workload identity and tenant/object scope |
+| Admin portal | Manage grants/roles under the same policy contract with auditing |
+| Observability | Record decision versions and detect policy drift |
 
-Không triển khai gateway policy mới trước khi backend có khả năng xử lý request tương ứng. Cũng không để gateway là lớp duy nhất enforce quyền object. Với async job, request đã qua gateway không cấp quyền vĩnh viễn; worker cần xác minh lại theo policy tại thời điểm thực thi hoặc theo snapshot/ủy quyền đã được định nghĩa.
+Never deploy new gateway policies before backends can process the corresponding requests. Never make the gateway the sole enforcer of object permissions. For async jobs, passing the gateway does not confer permanent authorization; workers must re-verify against current execution-time policies or defined authorization snapshots.
 
-## 14. Rollback không được khôi phục quyền đã bị thu hồi
+## 14. Rollback Must Never Restore Revoked Permissions
 
-Rollback code hoặc cấu hình có thể vô tình đưa hệ thống về một policy cũ rộng hơn. Đây là điểm đặc biệt quan trọng trong API Security.
+Rolling back code or configuration can accidentally revert the system to an older, overly permissive policy. This is critical in API Security.
 
-Ví dụ policy mới phát hiện user không còn quyền `payments:refund` và đã thu hồi grant. Nếu rollback toàn bộ database/policy snapshot về trạng thái trước đó, quyền refund có thể sống lại.
+For example, a new policy discovers a user should no longer hold `payments:refund` and revokes the grant. If rolling back restores an earlier database/policy snapshot wholesale, the refund permission could come back to life.
 
-Thiết kế rollback theo nguyên tắc:
+Design rollbacks around these principles:
 
-- Rollback binary không đồng nghĩa rollback mọi security data.
-- Không khôi phục grant/revocation đã bị thu hồi chỉ để tương thích code cũ.
-- Revocation/tombstone phải có semantics bền vững và được ưu tiên hơn grant cũ.
-- Nếu code cũ không hiểu policy mới, dùng adapter/compatibility layer an toàn hoặc roll forward; không mở quyền để giữ uptime.
-- Giữ schema tương thích với phiên bản trước trong thời gian rollback window.
-- Kiểm tra token/key đã revoke không được chấp nhận lại sau rollback.
-- Nếu cần rollback policy bundle, chỉ dùng version đã được review và chứng minh không làm sống lại quyền bị cấm.
+- Rolling back a binary does not mean rolling back all security data.
+- Never restore revoked grants/revocations merely for compatibility with old code.
+- Revocations/tombstones must have durable semantics and take precedence over legacy grants.
+- If old code cannot parse the new policy, use a safe compatibility adapter or roll forward; never widen access just to preserve uptime.
+- Keep schemas backward-compatible with the previous version throughout the rollback window.
+- Verify that revoked tokens/keys remain rejected after rollback.
+- If a policy bundle must be rolled back, use only a reviewed version proven not to resurrect prohibited permissions.
 
-Một quy tắc có thể biểu diễn:
+One precedence rule can be expressed as:
 
 ```text
-DENY nếu có revocation/tombstone hợp lệ
-ELSE đánh giá grant và policy hiện hành
-Nếu policy/identity không xác định -> DENY với thao tác nhạy cảm
+DENY if a valid revocation/tombstone exists
+ELSE evaluate active grants and policies
+If policy/identity is indeterminate -> DENY sensitive operations
 ```
 
-Quy tắc precedence thực tế phụ thuộc mô hình policy, nhưng revocation không được bị ghi đè bởi dữ liệu grant cũ hoặc cache stale.
+Actual precedence rules depend on the policy model, but revocations must never be overridden by stale grants or caches.
 
-## 15. Rollback ứng dụng và policy theo từng loại lỗi
+## 15. Application and Policy Rollbacks by Incident Type
 
-| Sự cố | Hành động phù hợp |
+| Incident | Appropriate action |
 |---|---|
-| Latency/5xx tăng do binary mới | Dừng rollout; rollback binary nếu schema và policy vẫn tương thích |
-| Authorization deny tăng bất thường | Dừng mở rộng; phân tích policy/data mismatch; chỉ rollback policy nếu phiên bản cũ không cấp lại quyền nguy hiểm |
-| Có dấu hiệu cross-tenant allow | Dừng rollout/disable route hoặc action; ưu tiên containment và sửa policy; không chờ canary tiếp theo |
-| Token claim mới không tương thích | Dừng issuer migration; giữ consumer compatibility; rotate/reissue token theo kế hoạch |
-| Revocation propagation chậm | Dừng rollout; kiểm tra cache, introspection và worker; không bật lại grant cũ |
-| Gateway/service policy version lệch | Dừng mở rộng; đồng bộ version hoặc chặn route có rủi ro |
-| Audit event bị mất | Dừng thay đổi nhạy cảm nếu không thể truy vết; khôi phục durable audit pipeline |
-| Database migration lỗi một phần | Dừng batch; dùng checkpoint/reconciliation; không rollback dữ liệu revocation đã commit |
-| Client cũ bị `403` | Xác minh đó là quyền bị thu hồi hay mapping thiếu; không tự cấp quyền rộng để giảm lỗi |
+| Latency/`5xx` spike from new binary | Halt rollout; roll back binary if schema and policies remain compatible |
+| Unexpected spike in authorization denials | Pause expansion; analyze policy/data mismatch; roll back policy only if old version grants no dangerous permissions |
+| Signs of cross-tenant allow | Halt rollout/disable route or action; prioritize containment and policy fix; do not wait for next canary |
+| Incompatible new token claims | Pause issuer migration; maintain consumer compatibility; rotate/reissue tokens per plan |
+| Slow revocation propagation | Halt rollout; inspect caches, introspection, and workers; never re-enable old grants |
+| Gateway/service policy version skew | Pause expansion; synchronize versions or block exposed routes |
+| Lost audit events | Halt sensitive changes if traceability is lost; restore durable audit pipeline |
+| Partial database migration failure | Pause batches; use checkpoints/reconciliation; never roll back committed revocation data |
+| Legacy clients getting `403` | Confirm whether permission was revoked or mapping is missing; never widen permissions blindly to silence errors |
 
-Với sự cố bảo mật nghiêm trọng, ưu tiên containment và bảo toàn bằng chứng. Rollback không phải lúc nào cũng là hành động đầu tiên; đôi khi cần tắt một operation, revoke credential hoặc chặn tenant/object cụ thể trong khi giữ các chức năng an toàn khác.
+In severe security incidents, prioritize containment and evidence preservation. Rollback is not always the first move; sometimes you must disable an operation, revoke credentials, or block a specific tenant/object while keeping safe functionality online.
 
-## 16. Feature flag và kill switch cho policy
+## 16. Feature Flags and Kill Switches for Policies
 
-Feature flag có thể điều khiển rollout nhưng cũng là một phần của security control plane. Hãy thiết kế:
+Feature flags control rollouts, yet they also belong to the security control plane. Design them so that:
 
-- Flag được lưu ở hệ thống quản trị tin cậy, có authentication và audit.
-- Chỉ role vận hành/security phù hợp được thay đổi.
-- Flag gắn với tenant/operation/cohort cụ thể và có expiry/owner.
-- Giá trị mặc định khi không đọc được flag phải an toàn.
-- Không cho client truyền header/query để bật policy hoặc bypass authorization.
-- Thay đổi flag có version, actor, timestamp và reason.
-- Có cảnh báo khi flag nhạy cảm bị thay đổi hoặc tồn tại quá hạn.
+- Flags reside in a trusted admin system with authentication and auditing.
+- Only authorized ops/security roles can modify them.
+- Flags bind to specific tenants/operations/cohorts with expirations and owners.
+- Default values when flags cannot be read are safe.
+- Clients can never pass headers/query parameters to toggle policies or bypass authorization.
+- Flag changes record version, actor, timestamp, and reason.
+- Alerts fire when sensitive flags change or exceed their expiration.
 
-Kill switch nên vô hiệu hóa chức năng rủi ro cụ thể, ví dụ export hoặc refund, và giữ lại thao tác đọc/health cần thiết nếu an toàn. Không dùng kill switch kiểu “tắt toàn bộ authorization” để phục hồi dịch vụ. Nếu policy engine lỗi, quyết định mặc định cho thao tác nhạy cảm phải fail closed.
+Kill switches should disable specific risky functions—such as export or refund—while preserving safe reads/health checks if appropriate. Never create a kill switch that "disables all authorization" to recover a service. If the policy engine fails, default decisions for sensitive operations must fail closed.
 
-## 17. Cache, propagation và consistency
+## 17. Caching, Propagation, and Consistency
 
-Policy có thể được cache trong gateway, service, authorization engine hoặc worker. Khi thay đổi quyền, cache stale có thể tiếp tục cho phép request sau khi grant đã bị revoke.
+Policies may be cached in gateways, services, authorization engines, or workers. When permissions change, stale caches can keep allowing requests after grants have been revoked.
 
-Hãy xác định:
+Define:
 
-- Cache key gồm principal, tenant, action, object và policy version nào.
-- TTL tối đa cho dữ liệu quyền và thời gian propagation mục tiêu.
-- Cách invalidate khi role, membership, grant hoặc tenant state thay đổi.
-- Cách xử lý event invalidation bị mất hoặc đến sai thứ tự.
-- Worker có cache quyền lâu hơn request hay không.
-- Token claim có thể cũ đến khi nào và khi nào phải introspect/recheck.
+- Cache keys including principal, tenant, action, object, and policy version.
+- Maximum TTL for permission data and target propagation SLA.
+- Invalidation triggers when roles, memberships, grants, or tenant state change.
+- Handling for dropped or out-of-order invalidation events.
+- Whether workers cache permissions longer than synchronous requests.
+- How stale token claims may be and when introspection/re-checks are mandatory.
 
-Với thao tác rủi ro cao, không chỉ dựa vào cache quyền dài hạn. Có thể yêu cầu kiểm tra entitlement hiện tại hoặc revocation state trước side effect. Khi cache/invalidation service không khả dụng, đánh giá theo risk: dữ liệu công khai có thể có fallback phù hợp; refund, admin, export dữ liệu nhạy cảm và thay đổi tenant phải fail closed.
+For high-risk operations, do not rely solely on long-lived permission caches. Require live entitlement or revocation checks prior to side effects. When cache/invalidation services are unavailable, decide by risk: public data may have a safe fallback; refunds, admin actions, sensitive data exports, and tenant changes must fail closed.
 
-## 18. Database migration cho authorization data
+## 18. Database Migrations for Authorization Data
 
-Thay đổi schema entitlement cần tránh làm mất hoặc mở rộng quyền ngoài ý muốn:
+Entitlement schema changes must avoid dropping or inadvertently widening permissions:
 
-1. Thêm bảng/cột mới mà code cũ vẫn chạy được.
-2. Backfill theo batch nhỏ, có checkpoint và idempotency.
-3. Ghi số record nguồn, record đích, lỗi và mapping không rõ.
-4. Đối chiếu grant/revocation theo tenant và subject.
-5. Không tự map record thiếu dữ liệu sang role admin hoặc permission rộng.
-6. Chạy shadow policy trên dữ liệu đã migrate.
-7. Canary enforcement và theo dõi decision delta.
-8. Chuyển nguồn authoritative sau khi xác nhận.
-9. Chỉ contract schema cũ sau rollback window và khi không còn consumer cũ.
+1. Add new tables/columns while keeping old code operational.
+2. Backfill in small, checkpointed, idempotent batches.
+3. Track source record counts, target record counts, errors, and ambiguous mappings.
+4. Reconcile grants/revocations by tenant and subject.
+5. Never auto-map incomplete records to admin roles or broad permissions.
+6. Run shadow policies against migrated data.
+7. Canary enforcement and monitor decision deltas.
+8. Switch authoritative source once confirmed.
+9. Contract legacy schema only after the rollback window closes and no legacy consumers remain.
 
-Nếu migration có thể chạy lại, thao tác cần idempotent. Nếu một batch thất bại, có thể tiếp tục từ checkpoint mà không tạo duplicate grant. Với revocation, giữ tombstone hoặc audit record đủ lâu để bản ghi grant cũ không được khôi phục do reimport/restore.
+If migrations can be re-run, operations must be idempotent. If a batch fails, resume from the checkpoint without creating duplicate grants. For revocations, retain tombstones or audit records long enough that legacy grants cannot be resurrected by re-imports/restores.
 
-## 19. Canary và policy migration cho API version
+## 19. Canary and Policy Migration Across API Versions
 
-Khi chuyển từ API v1 sang v2, hai version có thể tồn tại đồng thời. Không mặc định v2 an toàn hơn hoặc v1 không còn được dùng.
+When migrating from API v1 to v2, both versions may coexist. Never assume v2 is automatically safer or that v1 is no longer called.
 
-- Mỗi version có owner, support window và policy contract.
-- Authentication/audience phải giới hạn đúng resource và version khi cần.
-- Function/object authorization phải tương đương hoặc được thay đổi có chủ đích.
-- Không để v1 có quyền rộng hơn v2 chỉ vì client cũ không gửi claim mới.
-- Route v1 cần metric traffic, client identity và deprecation date.
-- Canary v2 theo client/tenant đã chọn; so sánh kết quả nghiệp vụ và policy.
-- Khi sunset v1, kiểm tra cả gateway, direct backend, alias và async integration.
+- Each version has an owner, support window, and policy contract.
+- Authentication/audiences must scope to exact resources and versions when needed.
+- Function/object authorization must be equivalent or intentionally updated.
+- Never allow v1 broader permissions than v2 merely because legacy clients omit new claims.
+- v1 routes need traffic metrics, client identities, and deprecation dates.
+- Canary v2 with selected clients/tenants; compare business and policy outcomes.
+- When sunsetting v1, check gateways, direct backends, aliases, and async integrations.
 
-Nếu v1 có lỗ hổng nghiêm trọng, có thể phải chặn ngay thay vì duy trì compatibility. Quyết định cần cân nhắc mức độ phơi lộ và có phương án migration khẩn cấp cho client.
+If v1 has a critical vulnerability, it may need immediate blocking rather than maintaining compatibility. Decisions must weigh exposure against emergency client migration plans.
 
-## 20. Automated stop và manual approval
+## 20. Automated Stops and Manual Approvals
 
-Có thể tự động dừng canary khi metric vượt ngưỡng, nhưng không nên tự động rollback mọi policy change mà không xem xét hậu quả bảo mật.
+Canaries can auto-halt when metrics breach thresholds, yet policy changes should not auto-roll back blindly without evaluating security consequences.
 
-Ví dụ điều kiện stop:
+Example stop conditions:
 
-- Có một confirmed cross-tenant authorization allow ngoài policy.
-- Security regression test bắt đầu fail.
-- Tỷ lệ 5xx/timeout vượt SLO trong thời gian đủ mẫu.
-- Authorization deny tăng đột biến ngoài cohort dự kiến.
-- Revocation propagation vượt SLA.
-- Policy version giữa gateway/service không đồng nhất.
-- Audit pipeline mất event hoặc không ghi được decision quan trọng.
+- A single confirmed out-of-policy cross-tenant authorization allow.
+- Security regression tests begin failing.
+- `5xx`/timeout rates breach SLO over an adequate sample window.
+- Authorization denials spike unexpectedly outside the target cohort.
+- Revocation propagation exceeds SLA.
+- Policy versions diverge between gateway and service.
+- Audit pipeline drops events or fails to record critical decisions.
 
-Đối với security critical event, tự động chặn rollout hoặc disable operation có thể phù hợp. Rollback policy cần được review để chắc chắn không cấp lại quyền đã bị thu hồi. Đặt manual approval trước khi mở rộng các quyền admin, refund, secret access hoặc cross-tenant capability.
+For security-critical events, automatically halting rollout or disabling the operation may be appropriate. Policy rollbacks require review to confirm no revoked permissions are re-granted. Require manual approval before expanding admin, refund, secret access, or cross-tenant capabilities.
 
-## 21. Ví dụ release manifest
+## 21. Example Release Manifest
 
-Một manifest minh họa có thể ghi rõ cohort, policy version và tiêu chí dừng:
+An illustrative manifest specifying cohort, policy version, and stop criteria:
 
 ```yaml
 release:
@@ -406,46 +406,46 @@ release:
     preserveRevocations: true
 ```
 
-Đây là cấu trúc minh họa, không phải schema chuẩn của Kubernetes hay một công cụ delivery cụ thể. Các trường cần được validate và thực thi bởi pipeline/control plane. Danh sách tenant phải đến từ cấu hình được phê duyệt, không lấy trực tiếp từ request client. Không để manifest chứa token, secret hoặc dữ liệu cá nhân.
+This is an illustrative structure, not a standard Kubernetes or specific delivery tool schema. Fields must be validated and enforced by the pipeline/control plane. Tenant lists must come from approved config, never directly from client requests. Never store tokens, secrets, or personal data in manifests.
 
-## 22. Kiểm thử trước và trong rollout
+## 22. Testing Before and During Rollout
 
-Một release API security cần nhiều lớp kiểm tra:
+An API security release requires multi-layered verification:
 
-| Giai đoạn | Test cần chạy |
+| Stage | Required tests |
 |---|---|
-| Unit/policy test | Allow/deny matrix, role-to-permission mapping, tenant/object conditions |
-| Contract test | JWT claim, audience, scope, API version và error contract |
-| Integration test | Gateway + service + database + policy engine |
-| Cross-tenant test | Principal A không đọc/ghi object tenant B |
-| Revocation test | Grant/token/API key đã revoke không được chấp nhận qua cache hoặc worker |
-| Compatibility test | Instance cũ/mới và message/token version cùng hoạt động trong giai đoạn expand |
-| Shadow comparison | Policy old/new decision delta được giải thích |
-| Canary test | Metric, stop condition, audit và rollback path thực sự hoạt động |
-| Recovery test | Rollback binary không làm sống lại grant/revocation cũ |
-| Post-deploy verification | Gateway, service, worker và policy version đồng nhất |
+| Unit/policy tests | Allow/deny matrix, role-to-permission mappings, tenant/object conditions |
+| Contract tests | JWT claims, audiences, scopes, API versions, and error contracts |
+| Integration tests | Gateway + service + database + policy engine |
+| Cross-tenant tests | Principal A cannot read/write tenant B objects |
+| Revocation tests | Revoked grants/tokens/API keys are rejected across caches and workers |
+| Compatibility tests | Old/new instances and message/token versions coexist during expand phase |
+| Shadow comparison | Old/new policy decision deltas explained |
+| Canary tests | Metrics, stop conditions, audits, and rollback paths actually function |
+| Recovery tests | Binary rollback does not resurrect legacy grants/revocations |
+| Post-deploy verification | Gateway, service, worker, and policy versions synchronized |
 
-Test cả allow và deny. Một policy migration chỉ có test “user hợp lệ vẫn truy cập được” sẽ bỏ sót lỗi cấp quyền thừa. Cần negative test cho user cùng tenant khác owner, tenant khác, role cũ đã bị thu hồi, token cũ, service account sai audience và job được thực thi sau khi quyền thay đổi.
+Test both allows and denies. A policy migration tested only with "valid users still have access" will miss over-privilege bugs. Include negative tests for same-tenant different-owner users, cross-tenant users, revoked legacy roles, stale tokens, wrong-audience service accounts, and jobs executing after permissions change.
 
-## 23. Checklist vận hành
+## 23. Operational Checklist
 
-- [ ] Release có change ID, owner, policy version, security intent và affected endpoints.
-- [ ] Canary cohort được chọn từ identity/tenant đáng tin cậy và có phạm vi giới hạn.
-- [ ] Có baseline, success criteria, stop conditions và thời gian quan sát phù hợp traffic.
-- [ ] Theo dõi availability/performance cùng authorization decision và tenant isolation.
-- [ ] Có shadow evaluation trước policy migration khi phù hợp; shadow không tạo side effect.
-- [ ] Role/permission mapping được review; không map thiếu dữ liệu thành quyền rộng.
-- [ ] Expand–migrate–contract giữ code/schema/token tương thích trong rollback window.
-- [ ] Dual-read/write có nguồn authoritative, precedence và reconciliation rõ.
-- [ ] JWT claim migration triển khai consumer trước issuer; có hạn kết thúc compatibility.
-- [ ] Gateway, service, worker và policy store dùng policy version được xác định.
-- [ ] Revocation/tombstone không bị ghi đè bởi grant cũ, cache hoặc rollback snapshot.
-- [ ] Feature flag/kill switch có access control, audit, expiry và default an toàn.
-- [ ] Cache policy có TTL/invalidation và kiểm tra quyền hiện tại cho thao tác nhạy cảm.
-- [ ] Rollback binary tách biệt với rollback security data; không mở lại quyền đã thu hồi.
-- [ ] Có test cross-tenant, negative authorization, token/key revocation và rollback.
-- [ ] Post-deploy verification xác nhận route, claim, policy, audit và telemetry đồng bộ.
+- [ ] Release has a change ID, owner, policy version, security intent, and affected endpoints.
+- [ ] Canary cohort is chosen from trusted identities/tenants with bounded scope.
+- [ ] Baseline, success criteria, stop conditions, and observation windows match traffic patterns.
+- [ ] Availability/performance is monitored alongside authorization decisions and tenant isolation.
+- [ ] Shadow evaluation precedes policy migration where suitable; shadow causes no side effects.
+- [ ] Role/permission mappings are reviewed; missing data never maps to broad permissions.
+- [ ] Expand–migrate–contract maintains code/schema/token compatibility across the rollback window.
+- [ ] Dual-read/write has clear authoritative sources, precedence, and reconciliation.
+- [ ] JWT claim migrations deploy consumers before issuers with explicit compatibility sunset dates.
+- [ ] Gateways, services, workers, and policy stores use defined policy versions.
+- [ ] Revocations/tombstones cannot be overwritten by legacy grants, caches, or rollback snapshots.
+- [ ] Feature flags/kill switches enforce access control, auditing, expirations, and safe defaults.
+- [ ] Policy caches enforce TTLs/invalidation and re-check current permissions for sensitive actions.
+- [ ] Binary rollbacks are decoupled from security data rollbacks; revoked access never re-opens.
+- [ ] Tests cover cross-tenant access, negative authorization, token/key revocation, and rollbacks.
+- [ ] Post-deploy verification confirms routes, claims, policies, audits, and telemetry are synchronized.
 
-## Kết luận
+## Conclusion
 
-Canary giới hạn phạm vi tác động khi triển khai code hoặc policy mới; shadow evaluation giúp nhìn thấy khác biệt authorization trước khi enforce; expand–migrate–contract giữ tương thích trong quá trình chuyển dữ liệu và claim; rollback khôi phục khả năng vận hành mà không làm sống lại quyền đã bị thu hồi. Với API security, cần theo dõi cả performance lẫn quyết định allow/deny, tenant isolation, revocation và audit. Mỗi bước mở rộng phải dựa trên bằng chứng và tiêu chí đã định. Khi policy version, identity context, cache và worker được quản lý nhất quán, hệ thống có thể thay đổi bảo mật từng phần mà vẫn giữ được ranh giới quyền truy cập.
+Canarying limits blast radius when deploying new code or policies; shadow evaluation exposes authorization differences before enforcement; expand–migrate–contract preserves compatibility across data and claim transitions; rollback restores operations without resurrecting revoked permissions. For API security, monitor both performance and allow/deny decisions, tenant isolation, revocation, and auditing. Every expansion step must rest on concrete evidence and predefined criteria. When policy versions, identity contexts, caches, and workers are managed consistently, systems can evolve security controls incrementally while preserving access boundaries.

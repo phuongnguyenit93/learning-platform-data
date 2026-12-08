@@ -1,13 +1,13 @@
-# Thay Service Locator bằng các phụ thuộc có kiểu rõ ràng
+# Replacing Service Locator with Explicitly Typed Dependencies
 
-## 1. Vì sao cần refactor từ Service Locator sang Dependency Injection?
+## 1. Why refactor from Service Locator to Dependency Injection?
 
-Trong **Dependency Injection (DI)**, một lớp **nhận** những đối tượng cộng tác từ bên ngoài thay vì chủ động tìm kiếm hoặc tự tạo chúng. Với **constructor injection**, các dependency bắt buộc xuất hiện trong chữ ký constructor; **composition root** chịu trách nhiệm chọn implementation, lắp ghép object graph và quản lý scope/vòng đời. Sự đảo chiều trách nhiệm tạo và sử dụng là một biểu hiện của **Inversion of Control (IoC)**.
+In **Dependency Injection (DI)**, a class **receives** its collaborators from the outside rather than actively looking them up or instantiating them itself. With **constructor injection**, required dependencies appear in the constructor signature; the **composition root** is responsible for choosing implementations, wiring the object graph, and managing scopes/lifecycles. This inversion of creation and usage responsibilities is an expression of **Inversion of Control (IoC)**.
 
-Một ứng dụng Java cũ đôi khi sử dụng **Service Locator**: đối tượng nghiệp vụ gọi một registry, container hoặc singleton toàn cục để tìm những dịch vụ cần dùng.
+A legacy Java application sometimes uses a **Service Locator**: a business object calls a global registry, container, or singleton to look up the services it needs.
 
 ```java
-// Ví dụ minh họa cấu trúc cần refactor, chưa phải file chạy độc lập.
+// Illustrative example of structure to refactor, not a standalone runnable file.
 final class LegacyOrderService {
     void confirm(String orderId, long amountVnd) {
         OrderRepository repo =
@@ -22,12 +22,12 @@ final class LegacyOrderService {
 }
 ```
 
-Nhìn vào chữ ký `new LegacyOrderService()`, người dùng lớp **không biết** đối tượng cần repository và sender. Tới lúc chạy `confirm`, hệ thống mới cố tìm hai dependency bằng cơ chế nằm ngoài hợp đồng constructor. Một registry chưa đăng ký hoặc đăng ký sai instance có thể làm chương trình thất bại muộn; test thường phải sửa trạng thái toàn cục trước khi chạy.
+Looking at the `new LegacyOrderService()` signature, callers **cannot tell** that the object needs a repository and a sender. Only at runtime when `confirm` executes does the system attempt to locate both dependencies via a mechanism outside the constructor contract. An unregistered or misregistered registry entry can cause the program to fail late; tests often have to mutate global state before running.
 
-Đề bài **“Thay Service Locator bằng các phụ thuộc có kiểu rõ ràng”** không chỉ có nghĩa bỏ phương thức `get()`. Mục tiêu là thay **phụ thuộc ẩn** bằng **hợp đồng có tên và có kiểu nằm ngay tại ranh giới tạo đối tượng**:
+The goal **"Replacing Service Locator with Explicitly Typed Dependencies"** does not just mean deleting `get()` calls. The goal is replacing **hidden dependencies** with **named, typed contracts right at the object creation boundary**:
 
 ```java
-// Hướng thiết kế mong muốn.
+// Desired design direction.
 final class OrderService {
     private final OrderRepository repository;
     private final ReceiptSender sender;
@@ -41,62 +41,62 @@ final class OrderService {
 }
 ```
 
-Nhờ đó, composition root phải quyết định truyền gì vào lớp, test có thể truyền fake trực tiếp và việc thay adapter không còn đòi hỏi sửa logic nghiệp vụ.
+As a result, the composition root must decide what to pass to the class, tests can pass fakes directly, and swapping adapters no longer requires editing business logic.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Nhận diện Service Locator, kể cả khi được bọc dưới các tên như `Context`, `Registry`, `Container` hoặc một generic provider.
-2. Giải thích sự khác biệt giữa “lookup có trả về kiểu Java” và “dependency được khai báo tường minh”.
-3. Refactor tuần tự sang constructor injection mà vẫn giữ hành vi và kiểm soát thay đổi.
-4. Lắp graph thủ công ở composition root, kiểm thử bằng Java thuần và fake.
-5. Xử lý trường hợp chọn implementation lúc chạy bằng factory/resolver **theo vai trò nghiệp vụ**, không trở về một locator tổng quát.
-6. Kiểm tra scope, ownership, circular dependencies và lỗi khởi động trước khi cân nhắc DI container.
+1. Recognize Service Locators, even when disguised under names like `Context`, `Registry`, `Container`, or a generic provider.
+2. Explain the difference between "a lookup returning a Java type" and "an explicitly declared dependency."
+3. Refactor sequentially to constructor injection while preserving behavior and controlling change.
+4. Manually wire the graph at the composition root and test with plain Java and fakes.
+5. Handle runtime implementation selection via **domain-role-specific** factories/resolvers without reverting to a general locator.
+6. Verify scopes, ownership, circular dependencies, and startup errors before considering a DI container.
 
-## 2. Service Locator khác DI ở đâu?
+## 2. How does Service Locator differ from DI?
 
-Đặt hai thiết kế cạnh nhau:
+Put the two designs side by side:
 
 ```text
-TRƯỚC: Service Locator
+BEFORE: Service Locator
 
 OrderService ------> GlobalServices / Container
      |                    |
-     | gọi get(...)       +----> OrderRepository
+     | calls get(...)     +----> OrderRepository
      |                    +----> ReceiptSender
      |
-  Các phụ thuộc thực tế ẩn khỏi constructor
+  Actual dependencies are hidden from the constructor
 
 
-SAU: Constructor Injection
+AFTER: Constructor Injection
 
 Composition Root
-     | tạo, cấu hình
+     | creates, configures
      +----> OrderRepository implementation ----+
      +----> ReceiptSender implementation ------+----> OrderService
                                                         |
-                                                 sử dụng qua interface
+                                                 uses via interface
 ```
 
-| Tiêu chí | Service Locator trong lớp nghiệp vụ | Constructor injection |
+| Criterion | Service Locator inside business class | Constructor injection |
 | --- | --- | --- |
-| Nơi khai báo dependency | Rải trong các lời gọi `get`, thường ở bên trong method. | Thể hiện ở chữ ký constructor và các trường có kiểu cụ thể. |
-| Ai tìm/chọn implementation? | Chính lớp sử dụng phụ thuộc gọi locator. | Composition root chọn và truyền instance. |
-| Khả năng đọc và review | Chỉ xem constructor chưa biết cần gì; phải tìm các điểm lookup. | Người đọc thấy các dependency cần thiết khi tạo đối tượng. |
-| Lỗi thiếu dependency | Có thể tới lúc gọi method lần đầu mới phát hiện. | Có thể fail-fast tại composition root/constructor khi tạo. |
-| Unit test | Thường phải khởi tạo/reset registry hoặc container. | Tạo trực tiếp service với fake và stub. |
-| Coupling | Phụ thuộc vào API locator, cách đăng ký và thời điểm registry sẵn sàng. | Phụ thuộc vào interface cộng tác viên có ý nghĩa với use case. |
-| Quản lý scope | Lookup có thể lấy nhầm instance theo vòng đời ngầm. | Caller chọn instance đúng scope; vẫn phải thiết kế lifecycle. |
+| Where dependencies are declared | Scattered across `get` calls, often inside methods. | Shown in the constructor signature and concretely typed fields. |
+| Who finds/picks implementations? | The dependency-using class itself calls the locator. | The composition root chooses and passes instances. |
+| Readability and reviewability | Reading the constructor alone does not show what is needed; must hunt for lookup points. | Readers immediately see required dependencies at object creation. |
+| Missing dependency errors | May only surface when a method is first invoked. | Can fail fast at the composition root/constructor on creation. |
+| Unit testing | Typically requires initializing/resetting a registry or container. | Instantiate the service directly with fakes and stubs. |
+| Coupling | Coupled to the locator API, registration rules, and registry readiness timing. | Coupled to collaborator interfaces meaningful to the use case. |
+| Scope management | Lookups may grab an instance with an unintended implicit lifecycle. | Callers choose properly scoped instances; lifecycle still requires design. |
 
-**Quan trọng:** `GlobalServices.get(OrderRepository.class)` vẫn có thể là API **trả về kiểu `OrderRepository` ở phía gọi**. Kiểu trả về có vẻ an toàn, nhưng **dependency vẫn ẩn**: constructor của `OrderService` không thông báo rằng repository bắt buộc, và implementation thực tế chỉ được quyết định trong registry khi chạy. “Có kiểu rõ ràng” trong bài này nhấn mạnh **hợp đồng được công bố tại ranh giới tạo và kiểm soát đối tượng**, không chỉ generic `get(Class<T>)`.
+**Important:** `GlobalServices.get(OrderRepository.class)` can still be an API **returning `OrderRepository` at the call site**. The return type looks safe, yet **the dependency remains hidden**: `OrderService`'s constructor does not advertise that a repository is required, and the actual implementation is only resolved inside the registry at runtime. "Explicitly typed" in this lesson emphasizes **contracts published at the object creation and control boundary**, not merely a generic `get(Class<T>)`.
 
-### 2.1. DI container không đồng nghĩa Service Locator
+### 2.1. A DI container is not synonymous with Service Locator
 
-Một DI container có thể có API `getBean`, `resolve` hay `getInstance`. **Bản thân API này không tự khiến cả ứng dụng là Service Locator**. Nếu composition root dùng container **ở ranh giới khởi động** để lấy entry point đã được lắp ghép, rồi truyền các dependency tường minh cho service, thì cách sử dụng vẫn nhất quán với DI.
+A DI container may expose `getBean`, `resolve`, or `getInstance` APIs. **That API alone does not turn the whole application into a Service Locator.** If the composition root uses the container **at the startup boundary** to resolve wired entry points and passes explicit dependencies to services, usage remains consistent with DI.
 
-Vấn đề xuất hiện khi lớp nghiệp vụ tự gọi container để tìm các dependency tùy lúc:
+The problem arises when business classes themselves call the container to look up dependencies ad hoc:
 
 ```java
-// Anti-pattern: che phụ thuộc bằng container được truyền vào.
+// Anti-pattern: hiding dependencies behind an injected container.
 final class CheckoutService {
     private final AppContainer container;
 
@@ -112,40 +112,40 @@ final class CheckoutService {
 }
 ```
 
-Đoạn này chỉ **inject chính locator**. Dependency thực sự (`PaymentGateway`) vẫn ẩn; test phải chuẩn bị một container hoặc fake container, rồi đảm bảo khóa dịch vụ được đăng ký. Đổi `GlobalServices` thành `AppContainer` không đủ để hoàn tất refactor.
+This merely **injects the locator itself**. The real dependency (`PaymentGateway`) stays hidden; tests must prepare a container or fake container and ensure the service key is registered. Renaming `GlobalServices` to `AppContainer` does not complete the refactoring.
 
-### 2.2. Phân biệt registry cho nghiệp vụ với locator tổng quát
+### 2.2. Distinguishing a business strategy registry from a general locator
 
-Một `Map<PaymentMethod, PaymentProcessor>` được inject để **chọn processor theo phương thức thanh toán** là một dependency có vai trò rõ. Service chỉ được chọn trong một tập chiến lược cùng interface, với khóa nghiệp vụ hợp lệ.
+An injected `Map<PaymentMethod, PaymentProcessor>` used to **pick a processor by payment method** is a dependency with a clear role. The service chooses only among a family of strategies sharing an interface, keyed by a valid business domain key.
 
-Ngược lại, `Map<Class<?>, Object>`, `Context.get(String)` hoặc `resolve(Class<T>)` cho phép lấy **mọi loại service trong hệ thống**. Dùng cấu trúc này từ nghiệp vụ thường chỉ là đổi tên Service Locator.
+Conversely, `Map<Class<?>, Object>`, `Context.get(String)`, or `resolve(Class<T>)` allows retrieving **any service type in the system**. Calling that structure from business logic is usually just renaming Service Locator.
 
-Không phải mọi lookup đều sai: tra sản phẩm theo ID, lấy record từ repository hay chọn strategy theo loại giao dịch là **thao tác nghiệp vụ**. Service Locator bị phê bình vì **lookup dependency của chương trình**, không phải vì có bất kỳ thao tác tra cứu nào.
+Not every lookup is wrong: looking up a product by ID, fetching a record from a repository, or selecting a strategy by transaction type are **business operations**. Service Locator is criticized for **looking up program dependencies**, not because lookup itself is forbidden.
 
-## 3. Nhận diện các dạng Service Locator trong mã cũ
+## 3. Recognizing Service Locator variants in legacy code
 
-Service Locator có nhiều hình dạng:
+Service Locator appears in many guises:
 
-### 3.1. Singleton hoặc biến toàn cục
+### 3.1. Singleton or global variable
 
 ```java
-// Ví dụ cấu trúc phụ thuộc ẩn:
+// Example of hidden dependency structure:
 EmailSender sender = Services.instance().get(EmailSender.class);
 ```
 
-Các vấn đề thường gặp: test ảnh hưởng lẫn nhau do registry dùng chung, khó khởi tạo nhiều graph độc lập, khó dọn tài nguyên sau một test, và thứ tự đăng ký có thể quan trọng hơn hợp đồng constructor.
+Common problems: tests interfere with each other through a shared registry, hard to construct multiple isolated graphs, hard to clean up resources after a test, and registration order can silently matter more than constructor contracts.
 
-### 3.2. Framework container được truy cập sâu trong nghiệp vụ
+### 3.2. Framework container accessed deep in business logic
 
 ```java
-// Anti-pattern có thể gặp khi lớp nghiệp vụ biết API framework:
+// Anti-pattern seen when business classes know framework APIs:
 PaymentGateway gateway = applicationContext.getBean(
         PaymentGateway.class);
 ```
 
-Khi đó, code nghiệp vụ phụ thuộc framework và chỉ hoạt động khi context đã tồn tại. Test đơn vị phải tải context hoặc tạo lớp giả cho một API quá rộng, dù logic chỉ cần một `PaymentGateway`.
+Here business code depends on the framework and works only when the context exists. Unit tests must boot a context or fake an overly broad API, even though the logic only needs one `PaymentGateway`.
 
-### 3.3. Generic provider/registry trá hình
+### 3.3. Disguised generic provider/registry
 
 ```java
 interface Dependencies {
@@ -166,50 +166,50 @@ final class ReportService {
 }
 ```
 
-Đây là ví dụ minh họa, các kiểu `ReportStore` chưa khai báo trong đoạn. `Dependencies` không có vai trò nghiệp vụ riêng; nó chỉ chuyển dependency ẩn từ biến toàn cục sang field. Một object graph vẫn không có kiểm tra tĩnh rằng `ReportService` cần `ReportStore`.
+This is an illustrative snippet; `ReportStore` is not declared in this excerpt. `Dependencies` has no business role of its own; it merely moves hidden dependencies from a global variable into a field. The object graph still lacks static verification that `ReportService` requires `ReportStore`.
 
-### 3.4. Constructor tự tìm service thay vì nhận instance
+### 3.4. Constructor looking up services instead of receiving instances
 
 ```java
-// Ví dụ anti-pattern khi khởi tạo:
+// Anti-pattern during construction:
 OrderService() {
     this.repository = Services.get(OrderRepository.class);
     this.sender = Services.get(ReceiptSender.class);
 }
 ```
 
-Lỗi không cần chờ tới `confirm`, nhưng lớp vẫn tự tìm dependency; test vẫn cần một registry. **Eager lookup không biến Service Locator thành constructor injection.**
+Failures no longer wait until `confirm`, yet the class still locates its own dependencies; tests still need a registry. **Eager lookup does not turn Service Locator into constructor injection.**
 
-### 3.5. Lookup xuất hiện trong lambda hoặc async callback
+### 3.5. Lookups inside lambdas or async callbacks
 
-Một `Runnable`, event handler hoặc background job có thể gọi locator khi chạy vài phút sau khi request kết thúc. Khi đó không chỉ có dependency ẩn mà còn có nguy cơ lấy nhầm request-scoped instance, chạy sau khi container đóng hoặc dùng context của người dùng khác.
+A `Runnable`, event handler, or background job might call the locator minutes after a request completes. Beyond hiding dependencies, this risks fetching the wrong request-scoped instance, running after container shutdown, or picking up another user's context.
 
-Trong lúc kiểm tra mã cũ, đừng chỉ tìm constructor: cần xem những đường chạy bất đồng bộ và nơi resolver bị truyền đi qua các lớp.
+When auditing legacy code, do not inspect only constructors: check asynchronous execution paths and places where a resolver gets passed across layers.
 
-## 4. Quy trình refactor từng bước, không thay toàn hệ thống một lần
+## 4. Step-by-step refactoring workflow without rewriting the whole system at once
 
-Thay Service Locator là một thay đổi **kiến trúc và wiring**, không phải chỉ thay cú pháp. Một lộ trình an toàn gồm các bước sau.
+Replacing a Service Locator is an **architectural and wiring change**, not just a syntax tweak. A safe roadmap consists of the following steps.
 
-### Bước 1: Liệt kê lookup và phân loại nhu cầu
+### Step 1: Inventory lookups and classify needs
 
-Đối với mỗi `locator.get(...)`, ghi lại:
+For every `locator.get(...)`, record:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Detail | Question to answer |
 | --- | --- |
-| Hợp đồng hiện được lấy | Lớp thực sự cần năng lực gì? Có đang dùng một API quá rộng không? |
-| Thời điểm gọi | Tại constructor, mỗi request, khi chạy job hay chỉ trong nhánh hiếm? |
-| Scope | Dependency là application-scoped, request-scoped hay task-scoped? |
-| Ownership | Ai tạo, ai đóng kết nối, stream, client, executor? |
-| Hành vi lỗi | Nếu lookup thiếu hoặc implementation lỗi, ứng dụng hiện phản ứng thế nào? |
-| Các test hiện có | Test đang dựa vào singleton registry hoặc có thể dựng dependency độc lập? |
+| Contract currently fetched | What capability does the class actually need? Is it pulling an overly broad API? |
+| Call timing | In the constructor, per request, per job execution, or only in a rare branch? |
+| Scope | Is the dependency application-scoped, request-scoped, or task-scoped? |
+| Ownership | Who creates and closes connections, streams, clients, or executors? |
+| Failure behavior | If the lookup is missing or the implementation fails, how does the app currently react? |
+| Existing tests | Do tests rely on a singleton registry, or can they construct dependencies independently? |
 
-Đừng refactor tất cả `get` một cách máy móc. Có lời gọi dùng để **chọn chiến lược động** và cần chuyển thành factory theo vai trò; có lời gọi chỉ là hạ tầng được tạo một lần ở bootstrap và có thể chuyển thẳng thành constructor argument.
+Do not refactor every `get` mechanically. Some calls perform **dynamic strategy selection** and should become role-specific factories; others are bootstrap-created infrastructure that can become direct constructor arguments.
 
-### Bước 2: Chọn hợp đồng nhỏ, đúng nhu cầu sử dụng
+### Step 2: Choose small contracts tailored to usage
 
-Thay vì inject `DatabaseConnection` rồi để service tự thực hiện SQL trong từng use case, có thể định nghĩa `OrderRepository` phản ánh nhu cầu lưu đơn hàng.
+Rather than injecting `DatabaseConnection` and letting the service write SQL in every use case, define an `OrderRepository` reflecting order-persistence needs.
 
-Ví dụ:
+For example:
 
 ```java
 interface OrderRepository {
@@ -221,9 +221,9 @@ interface ReceiptSender {
 }
 ```
 
-Hợp đồng nên đủ nhỏ để fake được, nhưng **không cần tạo một interface cho mọi lớp dữ liệu**. Nếu một value object không có tác dụng phụ và không có collaborator cần thay thế, nó có thể được tạo trực tiếp.
+Contracts should be small enough to fake, yet **you do not need an interface for every data class**. If a value object has no side effects and no replaceable collaborators, it can be instantiated directly.
 
-### Bước 3: Đưa dependency vào constructor và kiểm tra thiếu cấu hình
+### Step 3: Move dependencies to the constructor and validate missing config
 
 ```java
 OrderService(OrderRepository repository, ReceiptSender sender) {
@@ -233,34 +233,34 @@ OrderService(OrderRepository repository, ReceiptSender sender) {
 }
 ```
 
-Điều này làm lộ hai dependency bắt buộc. Java kiểm tra **kiểu tham số** tại thời điểm biên dịch; `requireNonNull` phát hiện giá trị `null` ở thời điểm khởi tạo. Chúng **không tự đảm bảo** adapter thật đã kết nối được hoặc mọi lỗi I/O sẽ biến mất.
+This exposes both required dependencies. Java checks **parameter types** at compile time; `requireNonNull` catches `null` values at construction time. They **do not automatically guarantee** real adapters connect properly or that I/O errors disappear.
 
-### Bước 4: Chuyển lựa chọn implementation về composition root
+### Step 4: Move implementation selection to the composition root
 
-Tạo adapter trước, sau đó truyền qua constructor của service. Các quyết định về môi trường, cấu hình, retry, logging, scope và quản lý tài nguyên được điều phối ở nơi khởi động, thay vì rải trong `OrderService`.
+Instantiate adapters first, then pass them into the service constructor. Decisions about environment, configuration, retries, logging, scope, and resource management are coordinated at startup rather than scattered inside `OrderService`.
 
-### Bước 5: Chuyển caller sang sử dụng đối tượng đã lắp ghép
+### Step 5: Migrate callers to use the wired object
 
-Thay những đường:
+Replace call sites like:
 
 ```java
 OrderService service = locator.get(OrderService.class);
 service.confirm(...);
 ```
 
-bằng một caller đã được inject `OrderService`, hoặc một entry point được root khởi tạo và truyền `OrderService` từ constructor. Caller không cần biết `OrderRepository` và `ReceiptSender` được tạo thế nào.
+with a caller that receives `OrderService` via injection, or an entry point initialized by the root and passed `OrderService` through its constructor. Callers do not need to know how `OrderRepository` and `ReceiptSender` are built.
 
-### Bước 6: Xóa lookup cũ, kiểm tra hành vi và dọn trạng thái toàn cục
+### Step 6: Remove legacy lookups, verify behavior, and clean up global state
 
-Khi mọi đường sử dụng đã chuyển sang dependency tường minh, loại bỏ lời gọi locator và entry registry không còn cần. Việc gỡ dần giúp tránh một thay đổi lớn khó rollback. **Không giữ locator “phòng hờ” sâu trong nghiệp vụ**: nếu vẫn tồn tại, các dependency mới sẽ lại được tạo ngầm theo cách cũ.
+Once all call paths use explicit dependencies, delete unused locator calls and registry entries. Gradual removal avoids massive hard-to-rollback changes. **Do not keep a locator "just in case" deep in business logic**: if it stays around, new dependencies will quietly revert to the old lookup pattern.
 
-## 5. Ví dụ Java thuần hoàn chỉnh: sau khi thay Service Locator
+## 5. Complete plain Java example: after replacing Service Locator
 
-Bây giờ ta viết một phiên bản `OrderService` nhận đúng hai collaborator, không dùng static registry, framework hoặc DI container.
+Now we write an `OrderService` accepting its exact two collaborators without static registries, frameworks, or DI containers.
 
-**Hành vi minh họa:** xác nhận đơn hàng có ID và số tiền hợp lệ, lưu đơn trước rồi gửi thông báo. Nếu lưu lỗi, không gửi thông báo. Ví dụ dùng bộ nhớ và console để tập trung vào refactor, **không có database hoặc email thật**.
+**Demonstrated behavior:** validate an order with a valid ID and amount, save the order first, and then send a notification. If saving fails, do not send the notification. The example uses memory and console to keep focus on refactoring, **with no real database or email**.
 
-Lưu toàn bộ đoạn sau vào `ServiceLocatorRefactorDemo.java`:
+Save the complete code below as `ServiceLocatorRefactorDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -277,7 +277,7 @@ final class OrderEntry {
     }
 }
 
-// Hai hợp đồng có ý nghĩa trực tiếp với use case.
+// Two contracts directly meaningful to the use case.
 interface OrderRepository {
     void save(OrderEntry order);
 }
@@ -286,7 +286,7 @@ interface ReceiptSender {
     void send(OrderEntry order);
 }
 
-// Lớp nghiệp vụ không biết Registry, container, database hay SDK.
+// Business class knows nothing about Registry, container, database, or SDKs.
 final class OrderService {
     private final OrderRepository repository;
     private final ReceiptSender sender;
@@ -312,7 +312,7 @@ final class OrderService {
     }
 }
 
-// Adapter demo: dùng bộ nhớ, không lưu bền vững.
+// Demo adapter: uses memory, not durable persistence.
 final class InMemoryOrderRepository implements OrderRepository {
     private final List<OrderEntry> orders = new ArrayList<>();
 
@@ -326,7 +326,7 @@ final class InMemoryOrderRepository implements OrderRepository {
     }
 }
 
-// Adapter demo: chỉ in console, không gửi thư thật.
+// Demo adapter: prints to console only, sends no real mail.
 final class ConsoleReceiptSender implements ReceiptSender {
     @Override
     public void send(OrderEntry order) {
@@ -334,7 +334,7 @@ final class ConsoleReceiptSender implements ReceiptSender {
     }
 }
 
-// Entry point cũng nhận dependency tường minh.
+// Entry point also receives explicit dependencies.
 final class OrderCommand {
     private final OrderService orders;
 
@@ -350,13 +350,13 @@ final class OrderCommand {
 
 public class ServiceLocatorRefactorDemo {
     public static void main(String[] args) {
-        // Composition root: biết và chọn các implementation cụ thể.
+        // Composition root: knows and selects concrete implementations.
         InMemoryOrderRepository repository =
                 new InMemoryOrderRepository();
         ReceiptSender sender = new ConsoleReceiptSender();
         OrderService orders = new OrderService(repository, sender);
 
-        // Entry point chỉ nhận service đã lắp ghép.
+        // Entry point only receives the wired service.
         OrderCommand command = new OrderCommand(orders);
         command.execute("ORD-100", 250_000L);
 
@@ -365,14 +365,14 @@ public class ServiceLocatorRefactorDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ServiceLocatorRefactorDemo.java
 java ServiceLocatorRefactorDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Receipt sent: ORD-100
@@ -380,19 +380,19 @@ Confirmed: ORD-100
 Saved orders: 1
 ```
 
-### 5.1. So sánh trước và sau refactor
+### 5.1. Comparing before and after refactoring
 
-**Trước:**
+**Before:**
 
 ```text
 new LegacyOrderService()
    -> confirm(...)
        -> GlobalServices.get(OrderRepository.class)
        -> GlobalServices.get(ReceiptSender.class)
-       -> dùng hai implementation tìm được khi chạy
+       -> uses two implementations looked up at runtime
 ```
 
-**Sau:**
+**After:**
 
 ```text
 main (composition root)
@@ -403,21 +403,21 @@ main (composition root)
   -> command.execute(...)
 ```
 
-Điểm thay đổi quan trọng:
+Key changes:
 
-- **Phụ thuộc của `OrderService` xuất hiện trong chữ ký constructor**, thay vì bị giấu bên trong `confirm`.
-- **Không có registry toàn cục** hoặc lookup về mặt kỹ thuật trong logic nghiệp vụ.
-- **Caller nhận `OrderService`**, không phải container hoặc API tìm dịch vụ.
-- **Root quyết định implementation**; thay adapter bộ nhớ bằng adapter SQL khi phù hợp không yêu cầu sửa logic xác nhận đơn.
-- **Đối tượng thiếu dependency thất bại lúc tạo** qua `Objects.requireNonNull`, thay vì một lần gọi lookup bất kỳ sau này.
+- **`OrderService`'s dependencies appear in its constructor signature**, rather than hidden inside `confirm`.
+- **No global registry** or technical lookup in business logic.
+- **Callers receive `OrderService`**, not a container or lookup API.
+- **The root chooses implementations**; replacing the memory adapter with an SQL adapter later requires no edits to order confirmation logic.
+- **Objects missing dependencies fail at construction time** via `Objects.requireNonNull`, rather than at an arbitrary later lookup call.
 
-**Giới hạn quan trọng:** demo gọi `repository.save` rồi `sender.send`. Nếu gửi thông báo thất bại, đơn có thể đã được lưu. Refactor sang DI không tự tạo giao dịch phân tán; hệ thống thật có thể cần outbox, idempotency hoặc cơ chế retry tùy nghiệp vụ. Không nên dùng `ConsoleReceiptSender` như một giả định rằng email thật đã gửi thành công.
+**Important limitation:** the demo calls `repository.save` then `sender.send`. If notification fails, the order may already be saved. Refactoring to DI does not automatically create distributed transactions; real systems may need an outbox, idempotency, or retries depending on business rules. Never treat `ConsoleReceiptSender` as proof a real email succeeded.
 
-## 6. Kiểm thử sau refactor: fake và lỗi được tạo có chủ đích
+## 6. Testing after refactoring: fakes and intentional failures
 
-Ưu điểm dễ thấy của dependency tường minh là unit test **không cần reset global registry**. Ta chỉ cần dựng object graph phù hợp cho từng tình huống.
+A clear advantage of explicit dependencies is that unit tests **do not need to reset a global registry**. You simply build the object graph tailored to each scenario.
 
-Lưu `ServiceLocatorRefactorTest.java` cùng thư mục với file demo:
+Save `ServiceLocatorRefactorTest.java` in the same directory as the demo file:
 
 ```java
 final class RecordingRepository implements OrderRepository {
@@ -465,34 +465,34 @@ public class ServiceLocatorRefactorTest {
         OrderEntry confirmed = service.confirm("TEST-1", 70_000L);
         check(confirmed == fakeRepository.saved
                         && confirmed == fakeSender.sent,
-                "Service không truyền cùng đơn sang hai cộng tác viên");
+                "Service did not pass the same order to both collaborators");
         check(fakeRepository.calls == 1 && fakeSender.calls == 1,
-                "Số lần tương tác không đúng");
+                "Incorrect interaction counts");
         check("TEST-1".equals(confirmed.id)
                         && confirmed.amountVnd == 70_000L,
-                "Dữ liệu xác nhận không đúng");
+                "Incorrect confirmation data");
 
-        // Sai dữ liệu phải bị chặn trước khi phát sinh side effect.
+        // Invalid input must be rejected before causing side effects.
         boolean invalidRejected = false;
         try {
             service.confirm(" ", 10_000L);
         } catch (IllegalArgumentException expected) {
             invalidRejected = true;
         }
-        check(invalidRejected, "Không từ chối mã đơn rỗng");
+        check(invalidRejected, "Did not reject blank order ID");
         check(fakeRepository.calls == 1 && fakeSender.calls == 1,
-                "Có side effect khi dữ liệu không hợp lệ");
+                "Side effects occurred on invalid input");
 
-        // Dependency bắt buộc thiếu phải báo lỗi khi lắp ghép.
+        // Missing required dependency must fail during wiring.
         boolean nullRejected = false;
         try {
             new OrderService(null, fakeSender);
         } catch (NullPointerException expected) {
             nullRejected = true;
         }
-        check(nullRejected, "Thiếu dependency nhưng vẫn tạo service");
+        check(nullRejected, "Service created despite missing dependency");
 
-        // Tạo object graph thứ hai độc lập, không thay registry toàn cục.
+        // Create a second independent graph without mutating global registry.
         RecordingSender senderOnFailure = new RecordingSender();
         OrderService failingService =
                 new OrderService(new FailingRepository(),
@@ -503,51 +503,51 @@ public class ServiceLocatorRefactorTest {
         } catch (IllegalStateException expected) {
             storeFailed = true;
         }
-        check(storeFailed, "Không truyền lỗi lưu trữ");
+        check(storeFailed, "Did not propagate storage error");
         check(senderOnFailure.calls == 0,
-                "Đã gửi thông báo dù lưu đơn thất bại");
+                "Sent notification even though saving failed");
 
         System.out.println("PASS");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ServiceLocatorRefactorDemo.java ServiceLocatorRefactorTest.java
 java ServiceLocatorRefactorTest
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Bài test xác nhận:
+The test verifies:
 
-1. `OrderService` sử dụng **chính xác** các dependency được truyền vào.
-2. Dữ liệu không hợp lệ bị từ chối trước khi lưu hoặc gửi.
-3. Thiếu dependency bắt buộc báo lỗi ở constructor.
-4. Các test có thể tạo graph khác nhau mà **không phụ thuộc vào state toàn cục**.
-5. Nếu lưu thất bại, sender không bị gọi theo thứ tự nghiệp vụ của ví dụ.
+1. `OrderService` uses the **exact** dependencies passed to it.
+2. Invalid data is rejected before saving or sending.
+3. Missing required dependencies fail in the constructor.
+4. Tests can construct distinct graphs **free of global state**.
+5. If saving fails, the sender is not invoked per the example's business sequence.
 
-Bài test bằng fake không chứng minh SQL adapter thật, giao thức email hoặc cấu hình production hoạt động đúng. Sau refactor vẫn cần kiểm thử tích hợp các adapter, smoke test composition root và những luồng lifecycle phù hợp.
+Tests with fakes do not prove real SQL adapters, email protocols, or production configuration work. After refactoring, still run adapter integration tests, composition root smoke tests, and appropriate lifecycle tests.
 
-## 7. Khi implementation phải được chọn động: dùng factory/resolver có vai trò rõ
+## 7. When implementations must be chosen dynamically: use role-specific factories/resolvers
 
-Không phải mọi dependency đều được chọn cố định một lần ở startup. Một checkout có thể cần sender theo `ReceiptChannel`, hoặc một job cần `UnitOfWork` mới mỗi lần chạy. Nếu thay mọi lookup động bằng một registry tổng quát, ta rất dễ tạo lại Service Locator.
+Not every dependency is picked once at startup. A checkout might need a sender per `ReceiptChannel`, or a job might need a fresh `UnitOfWork` on every run. Replacing every dynamic lookup with a generic registry easily recreates a Service Locator.
 
-**Hướng phù hợp:** inject **một factory hoặc resolver có hợp đồng nghiệp vụ hẹp**, chỉ giải quyết đúng loại đối tượng cần tạo/chọn.
+**Better direction:** inject **a factory or resolver with a narrow business contract**, resolving only the specific object type needed.
 
-### 7.1. Tra cứu chiến lược theo khóa nghiệp vụ
+### 7.1. Strategy lookup by business key
 
-Giả sử `ReceiptSender` có hai implementation và request chọn kênh. Thay vì:
+Suppose `ReceiptSender` has two implementations and the request picks the channel. Instead of:
 
 ```java
-// Anti-pattern: service tra bất kỳ bean nào bằng tên động.
+// Anti-pattern: service fetches arbitrary beans by dynamic name.
 ReceiptSender sender =
         container.get("sender." + requestedChannel);
 ```
 
-hãy định nghĩa một hợp đồng chỉ dành cho receipt:
+define a contract dedicated strictly to receipts:
 
 ```java
 import java.util.EnumMap;
@@ -558,7 +558,7 @@ enum ReceiptChannel {
     CONSOLE, EMAIL
 }
 
-// Factory/resolver chỉ có trách nhiệm chọn ReceiptSender.
+// Factory/resolver responsible solely for selecting ReceiptSender.
 interface ReceiptSenderSelector {
     ReceiptSender select(ReceiptChannel channel);
 }
@@ -592,16 +592,16 @@ final class MapReceiptSenderSelector implements ReceiptSenderSelector {
 }
 ```
 
-Đoạn này có thể đặt cùng package với `ReceiptSender` ở ví dụ trước; nó dùng `enum` và `Map` để loại bỏ lookup tùy ý theo tên service. Composition root xây `Map<ReceiptChannel, ReceiptSender>`, rồi truyền `ReceiptSenderSelector` cho use case **thực sự cần chọn kênh động**. Dù selector là một hình thức lookup, nó khác Service Locator tổng quát vì **giới hạn vào một vai trò nghiệp vụ rõ ràng**.
+This snippet fits in the same package as `ReceiptSender` from the earlier example; it uses `enum` and `Map` to eliminate arbitrary lookups by service name. The composition root builds the `Map<ReceiptChannel, ReceiptSender>` and passes `ReceiptSenderSelector` to use cases **that truly need dynamic channel selection**. Although a selector performs a lookup, it differs from a general Service Locator because it is **scoped to one explicit business role**.
 
-**Lưu ý:** ví dụ code `OrderService` ở mục 5 **không cần selector**, vì chỉ dùng một sender cố định. Đừng thêm factory chỉ để “đúng mô hình DI”; chỉ tạo khi tình huống runtime đòi hỏi.
+**Note:** `OrderService` in section 5 **does not need a selector**, because it uses a single fixed sender. Never add factories merely to "satisfy DI style"; introduce them only when runtime requirements demand it.
 
-### 7.2. Factory cho đối tượng theo tác vụ
+### 7.2. Factory for per-task objects
 
-Khi mỗi tác vụ cần mở transaction riêng, inject một factory có phương thức `open()` phù hợp hơn inject một transaction dùng chung:
+When each task must open its own transaction, injecting a factory with an `open()` method fits better than injecting a shared transaction:
 
 ```java
-// Các interface dưới đây là hợp đồng minh họa riêng.
+// The interfaces below are standalone illustrative contracts.
 interface UnitOfWork extends AutoCloseable {
     void commit();
 
@@ -623,18 +623,18 @@ final class ImportService {
 
     void importOne() {
         try (UnitOfWork work = workFactory.open()) {
-            // Thực thi các thao tác ghi theo use case.
+            // Execute write operations for the use case.
             work.commit();
         }
     }
 }
 ```
 
-Factory được inject có **kiểu và ý nghĩa rõ ràng**; `ImportService` chỉ biết “mở unit of work”, không biết `AppContainer.get(...)`. `try-with-resources` đảm bảo gọi `close()` khi thoát scope, nhưng hành vi commit/rollback vẫn phải được quy định bởi implementation thật.
+The injected factory has an **explicit type and meaning**; `ImportService` only knows how to "open a unit of work," not `AppContainer.get(...)`. `try-with-resources` guarantees `close()` on scope exit, while commit/rollback semantics must still be defined by the real implementation.
 
-### 7.3. Dấu hiệu một factory đã biến thành locator
+### 7.3. Signs a factory has turned into a locator
 
-Hãy cảnh giác khi API tiến hóa thành:
+Watch out when an API evolves into:
 
 ```java
 interface EverythingFactory {
@@ -642,26 +642,26 @@ interface EverythingFactory {
 }
 ```
 
-Nếu lớp nghiệp vụ có thể yêu cầu mọi service tùy thích, chữ ký constructor lại không nói rõ nó thật sự cần gì. Khi đó nên chia factory theo vai trò (`ReceiptSenderSelector`, `UnitOfWorkFactory`, `ReportExporterFactory`) hoặc chuyển đối tượng bắt buộc thành constructor argument trực tiếp.
+If a business class can request any arbitrary service, its constructor signature once again stops stating what it truly needs. Split factories by role (`ReceiptSenderSelector`, `UnitOfWorkFactory`, `ReportExporterFactory`) or turn required objects into direct constructor arguments.
 
-## 8. Refactor từng phần trong ứng dụng đang chạy
+## 8. Incremental refactoring in a live application
 
-Một hệ thống cũ có thể có hàng trăm caller dùng locator, không thể đổi tất cả một lúc. Có thể tiến hành theo **nhánh trách nhiệm**:
+A legacy system may have hundreds of callers using a locator, making a single-step rewrite impossible. Proceed along **responsibility branches**:
 
-1. **Viết characterization test:** ghi nhận hành vi hiện tại, thứ tự side effect và đường lỗi trước khi thay wiring. Đừng mặc định mã cũ luôn đúng; xác định những hành vi cần giữ và những lỗi cần sửa riêng.
-2. **Chọn một lớp có ranh giới rõ:** ví dụ `OrderService`, chưa cần đổi toàn bộ controller và background worker trong cùng commit.
-3. **Định nghĩa interface/port nếu thật sự cần:** tách chi tiết SDK hoặc database khỏi use case.
-4. **Thêm constructor nhận dependency:** nếu cần tương thích tạm với API cũ, có thể có một factory/adapter chuyển tiếp ở bootstrap, nhưng hạn chế để service chứa constructor không tham số tự gọi locator.
-5. **Dịch chuyển nơi lookup:** chỉ vùng composition root/legacy bootstrap còn tra registry; các lớp nghiệp vụ mới nhận các instance tường minh.
-6. **Chuyển từng caller:** controller, command, scheduler, consumer được root truyền service mới, không tự tìm nó.
-7. **Chạy lại test unit và integration:** kiểm tra lựa chọn adapter, scope/lifecycle và hành vi lỗi.
-8. **Xóa đường cũ:** khi không còn caller, bỏ API locator không còn cần, static state và cleanup đặc thù của registry.
+1. **Write characterization tests:** capture current behavior, side-effect order, and failure paths before changing wiring. Do not assume legacy code is always right; distinguish behaviors to keep from bugs to fix separately.
+2. **Pick one class with clear boundaries:** e.g., `OrderService`, without touching every controller and background worker in the same commit.
+3. **Define interfaces/ports where truly needed:** separate SDK or database details from the use case.
+4. **Add a dependency-accepting constructor:** if temporary compatibility with old APIs is required, put a forwarding factory/adapter at bootstrap rather than letting the service keep a no-arg constructor calling the locator.
+5. **Shift lookup location:** only the composition root/legacy bootstrap touches the registry; new business classes receive explicit instances.
+6. **Migrate callers incrementally:** controllers, commands, schedulers, and consumers receive the new service from the root rather than looking it up themselves.
+7. **Re-run unit and integration tests:** verify adapter selection, scope/lifecycle, and failure behavior.
+8. **Remove legacy paths:** once no callers remain, drop obsolete locator APIs, static state, and registry-specific cleanup.
 
-Một ranh giới chuyển tiếp minh bạch có thể trông như:
+A transparent transition boundary can look like:
 
 ```java
-// Pseudocode: lớp adapter CHỈ đặt tại legacy bootstrap.
-// Mục tiêu cuối cùng là bỏ lookup này khi callers chuyển xong.
+// Pseudocode: adapter layer placed ONLY at legacy bootstrap.
+// Ultimate goal is deleting this lookup once callers migrate.
 static OrderService createLegacyCompatibleOrderService(
         LegacyRegistry legacy) {
 
@@ -674,22 +674,22 @@ static OrderService createLegacyCompatibleOrderService(
 }
 ```
 
-Mã này vẫn lookup nhưng **chỉ ở nơi lắp ghép**, không còn trong `OrderService`. Đây là bước trung gian hợp lý khi chưa thể thay cấu hình toàn bộ hệ thống. Mục tiêu cuối cùng là root trực tiếp chọn các adapter hoặc sử dụng DI container được giới hạn ở ranh giới bootstrap.
+This code still performs lookups, but **only at the wiring site**, no longer inside `OrderService`. It is a sensible intermediate step when the entire system's configuration cannot be replaced at once. The final goal is for the root to pick adapters directly or use a DI container confined to the bootstrap boundary.
 
-### 8.1. Tránh đổi API và hành vi cùng lúc không kiểm soát
+### 8.1. Avoid changing API and behavior simultaneously without control
 
-Nếu trước kia locator cho phép chọn `ReceiptSender` theo request, đổi sang một sender singleton có thể thay đổi chức năng. Cần phân loại **dependency bắt buộc cố định** với **strategy chọn động** trước khi refactor.
+If the locator previously let `ReceiptSender` vary per request, switching to a singleton sender changes functionality. Separate **fixed required dependencies** from **dynamically selected strategies** before refactoring.
 
-Tương tự, nếu locator cũ luôn tạo repository theo request còn composition root mới tạo một singleton, ta có thể vô tình thay **scope** dù code vẫn biên dịch. Hãy lập bảng “trước/sau” về số lượng instance, thời điểm tạo, độ thread-safe và quyền đóng tài nguyên.
+Similarly, if the old locator instantiated a per-request repository while the new composition root creates a singleton, you may silently alter **scope** even though the code compiles. Build a "before/after" table covering instance counts, creation timing, thread safety, and resource closing authority.
 
-## 9. Scope và vòng đời: hai rủi ro thường bị bỏ sót
+## 9. Scope and lifecycle: two commonly overlooked risks
 
-### 9.1. Không giữ instance request-scoped trong singleton
+### 9.1. Do not hold request-scoped instances inside singletons
 
-Giả sử trước đây `GlobalServices.get(CurrentRequest.class)` trả đúng request context trong mỗi lần xử lý. Nếu refactor một cách cơ học thành:
+Suppose `GlobalServices.get(CurrentRequest.class)` previously returned the active request context per execution. Mechanically refactoring it into:
 
 ```java
-// Sai nếu service này được dùng chung cho cả ứng dụng.
+// Wrong if this service is shared application-wide.
 final class SharedOrderService {
     private final RequestContext firstRequest;
 
@@ -699,46 +699,46 @@ final class SharedOrderService {
 }
 ```
 
-Ta đã **capture một request cụ thể** vào service sống lâu. Request sau có thể đọc nhầm dữ liệu request đầu; service còn giữ reference sau khi request kết thúc.
+**captures one specific request** inside a long-lived service. Subsequent requests may read the first request's data, and the service retains a reference after the request ends.
 
-Các hướng sửa, tùy use case:
+Fixes, depending on the use case:
 
-- Truyền `RequestContext` hoặc dữ liệu request cần thiết **qua tham số method**, không lưu trong singleton.
-- Tạo `OrderService` theo request nếu service thực sự có state theo request.
-- Inject một factory/provider có contract về request scope để lấy instance trong scope hiện hành, khi framework yêu cầu.
+- Pass `RequestContext` or required request data **via method parameters**, not singleton fields.
+- Instantiate `OrderService` per request if the service genuinely holds per-request state.
+- Inject a factory/provider with a request-scope contract to resolve the active-scope instance when framework integration demands it.
 
-`RequestContext` trong đoạn trên là kiểu minh họa. Điểm cần hiểu là **constructor injection không tự giải quyết scope**; nó làm quan hệ tường minh để người thiết kế có thể kiểm tra.
+`RequestContext` above is an illustrative type. The point is that **constructor injection does not automatically solve scoping**; it makes relationships explicit so designers can audit them.
 
-### 9.2. Quyền sở hữu tài nguyên cần chuyển cùng wiring
+### 9.2. Resource ownership must move with wiring
 
-Trước đây locator/container có thể sở hữu `DataSource`, HTTP client hoặc connection pool. Khi composition root bắt đầu tự tạo các tài nguyên đó, **phải xác định lại ai sẽ đóng chúng**.
+Previously the locator/container might have owned `DataSource`, HTTP clients, or connection pools. Once the composition root creates those resources directly, **re-establish who closes them**.
 
 ```text
 Composition root:
-  tạo client/pool  ---> tạo adapter ---> inject vào service
-       |                                      |
-       +-------- sở hữu quyền close            +-- chỉ sử dụng
+  creates client/pool ---> creates adapter ---> injects into service
+       |                                             |
+       +-------- owns close() right                  +-- only uses it
 ```
 
-Nếu nhiều service cùng dùng một repository adapter hoặc HTTP client, từng service **không nên tự gọi `close()`**. Root hoặc lifecycle manager phải ngừng nhận việc, xử lý tác vụ còn lại rồi đóng các tài nguyên mà nó sở hữu, theo contract của từng thư viện.
+If multiple services share a repository adapter or HTTP client, individual services **should never call `close()` themselves**. The root or lifecycle manager must stop intake, finish remaining tasks, and close the resources it owns per each library's contract.
 
-Việc truyền dependency qua constructor **không tự bảo đảm** client được đóng, không khiến singleton thread-safe và không sửa được resource leak vốn có trong adapter.
+Passing dependencies via constructor **does not automatically ensure** clients get closed, make singletons thread-safe, or fix resource leaks already inside an adapter.
 
-### 9.3. Thời điểm lỗi có thể thay đổi
+### 9.3. Error timing can shift
 
-- Với Service Locator, thiếu binding có thể chỉ gây lỗi khi method ít dùng được gọi.
-- Với constructor injection và eager wiring, thiếu dependency bắt buộc có thể được phát hiện tại startup.
-- Nếu root inject một provider lazy, lỗi tạo dependency vẫn có thể xuất hiện ở first use.
+- With Service Locator, a missing binding might only fail when a rarely executed method runs.
+- With constructor injection and eager wiring, missing required dependencies can be caught at startup.
+- If the root injects a lazy provider, dependency-creation errors may still surface on first use.
 
-Đây là lựa chọn về **readiness và failure policy**. Với dependency thiết yếu, thường muốn biết lỗi sớm trước khi nhận request; với tính năng tùy chọn, lazy có thể hợp lý nếu first-use failure được xử lý rõ.
+This is a **readiness and failure policy** choice. For essential dependencies, failing early before serving traffic is usually preferred; for optional features, lazy initialization can be reasonable if first-use failure is handled explicitly.
 
-## 10. Các anti-pattern khi “đã chuyển sang DI”
+## 10. Anti-patterns when "already migrated to DI"
 
-### 10.1. Inject nguyên container
+### 10.1. Injecting the whole container
 
-`CheckoutService(Container container)` rồi `container.get(PaymentGateway.class)` vẫn ẩn `PaymentGateway`. Sửa thành `CheckoutService(PaymentGateway gateway)` khi dependency cố định.
+`CheckoutService(Container container)` followed by `container.get(PaymentGateway.class)` still hides `PaymentGateway`. Fix it to `CheckoutService(PaymentGateway gateway)` when the dependency is fixed.
 
-### 10.2. Gom mọi thứ vào một bag phụ thuộc
+### 10.2. Stuffing everything into a dependency bag
 
 ```java
 final class AllDependencies {
@@ -750,65 +750,65 @@ final class AllDependencies {
 }
 ```
 
-Nếu mọi service đều nhận `AllDependencies`, constructor có vẻ ngắn nhưng hợp đồng dependency mất độ chính xác. Chỉ dùng một **nhóm cấu hình/dependency** khi nó là một khái niệm ổn định và thực sự thuộc trách nhiệm của lớp; không biến nhóm đó thành một locator có field.
+If every service receives `AllDependencies`, constructors look short while dependency contracts lose precision. Only group **configuration/dependencies** when they form a cohesive concept genuinely belonging to the class's role; never turn that group into a field-backed locator.
 
-### 10.3. Chuyển `new` từ method sang constructor nhưng vẫn tạo implementation cụ thể
+### 10.3. Moving `new` from methods to constructors while still instantiating concrete implementations
 
 ```java
-// Vẫn tự chọn implementation:
+// Still self-selecting implementations:
 OrderService() {
     this.repository = new SqlOrderRepository();
 }
 ```
 
-Đoạn minh họa này không chuyển trách nhiệm lựa chọn ra ngoài. Nếu adapter cần thay theo môi trường hoặc test, hãy đưa vào composition root.
+This illustrative snippet does not move selection responsibility outward. If adapters must swap by environment or test, move creation to the composition root.
 
-### 10.4. Tạo interface cho mọi thứ
+### 10.4. Creating interfaces for everything
 
-DI không yêu cầu mỗi value object, thuật toán cục bộ hoặc collection đều có interface. Dùng abstraction khi nó biểu diễn một năng lực/cộng tác viên có ranh giới rõ, cần thay thế, hoặc hỗ trợ test/lifecycle.
+DI does not require every value object, local algorithm, or collection to have an interface. Use abstractions when they represent a clear-bounded capability/collaborator needing substitution or supporting testing/lifecycle.
 
-### 10.5. Constructor chứa quá nhiều tham số
+### 10.5. Constructors with too many parameters
 
-Nếu sau khi refactor, một service nhận 18 dependency, vấn đề có thể là **trách nhiệm quá rộng**. Đừng giấu tất cả trong `Dependencies` để constructor ngắn hơn. Hãy xem service có đang làm quá nhiều use case, có thể chia thành các thành phần chuyên trách hay không.
+If after refactoring a service accepts 18 dependencies, the issue may be **excessive responsibilities**. Do not hide everything in `Dependencies` just to shorten the constructor. Check whether the service handles too many use cases and should split into cohesive specialized components.
 
-### 10.6. Xóa registry nhưng bỏ qua composition root
+### 10.6. Deleting the registry while skipping the composition root
 
-Nếu mỗi controller lại `new SqlOrderRepository()` và `new SmtpReceiptSender()`, lựa chọn implementation vẫn bị phân tán. DI đạt mục tiêu tốt nhất khi **tạo và lắp ghép tập trung ở bootstrap**, còn controller/service chỉ sử dụng dependency được cấp.
+If every controller starts calling `new SqlOrderRepository()` and `new SmtpReceiptSender()`, implementation selection remains scattered. DI works best when **creation and wiring are centralized at bootstrap**, while controllers and services simply use provided dependencies.
 
-### 10.7. Phá vòng phụ thuộc bằng cách thêm locator
+### 10.7. Breaking dependency cycles by adding a locator
 
-Nếu `A` cần `B` và `B` cần `A`, constructor injection làm vòng phụ thuộc lộ rõ. Không nên giấu nó sau `get(A.class)` trong một method. Cần xem lại trách nhiệm, tách vai trò chung, hướng sự kiện hoặc kiến trúc callback; factory/provider chỉ nên được chọn khi vòng đời hoặc nhu cầu tạo động thực sự đòi hỏi.
+If `A` needs `B` and `B` needs `A`, constructor injection exposes the cycle clearly. Do not hide it behind `get(A.class)` inside a method. Re-examine responsibilities, extract a shared role, or use events/callbacks; choose a factory/provider only when lifecycle or dynamic creation genuinely demands it.
 
-## 11. Bảng kiểm chứng trước và sau refactor
+## 11. Before-and-after verification table
 
-| Câu hỏi | Trước với Service Locator | Sau với DI tường minh |
+| Question | Before with Service Locator | After with explicit DI |
 | --- | --- | --- |
-| Có biết service cần dependency nào từ constructor? | Thường không; phải tìm lời gọi `get`. | Có; các contract được khai báo ở constructor. |
-| Có thể tạo service độc lập mà không dựng registry toàn cục? | Khó nếu lookup sâu trong method. | Có, truyền fake/stub trong unit test. |
-| Thiếu dependency bắt buộc có được phát hiện sớm? | Có thể lỗi muộn ở nhánh ít chạy. | Có thể fail-fast khi khởi tạo nếu được kiểm tra. |
-| Ai quyết định implementation? | Registry được cấu hình ở nơi có thể không rõ. | Composition root và các factory có vai trò rõ. |
-| Có vô tình thay scope khi chuyển wiring? | Cần khảo sát cơ chế cũ. | Cần xác minh instance và thời điểm tạo mới. |
-| Ai đóng tài nguyên? | Locator/container hoặc code riêng. | Root/lifecycle manager theo ownership đã định. |
-| Caller có biết framework container không? | Có thể biết hoặc lấy service từ global. | Caller nhận service/port rõ qua constructor. |
-| Có test không phụ thuộc thứ tự chạy? | Dễ bị state registry ảnh hưởng. | Object graph test có thể tạo mới từng trường hợp. |
+| Can you see which dependencies a service needs from its constructor? | Usually not; must search for `get` calls. | Yes; contracts are declared in the constructor. |
+| Can you construct the service standalone without booting a global registry? | Hard when lookups sit deep inside methods. | Yes; pass fakes/stubs in unit tests. |
+| Are missing required dependencies detected early? | May fail late on rarely run branches. | Can fail fast on instantiation if validated. |
+| Who chooses implementations? | A registry configured somewhere potentially unclear. | The composition root and role-specific factories. |
+| Did wiring changes accidentally alter scope? | Requires auditing the legacy mechanism. | Requires verifying instances and creation timing. |
+| Who closes resources? | Locator/container or ad-hoc code. | Root/lifecycle manager per defined ownership. |
+| Do callers know about a framework container? | May know it or pull services from globals. | Callers receive explicit services/ports via constructors. |
+| Are tests independent of execution order? | Easily polluted by registry state. | Test object graphs can be constructed fresh per case. |
 
-### 11.1. Những phép kiểm thử nên giữ và bổ sung
+### 11.1. Tests to keep and add
 
-- **Characterization test:** xác nhận hành vi quan trọng trước khi thay wiring.
-- **Unit test:** fake repository/sender, kiểm tra validation, thứ tự side effect và đường lỗi.
-- **Composition smoke test:** khởi tạo graph như cấu hình thật, kiểm tra thiếu binding, `null`, chu trình khởi tạo và readiness cơ bản.
-- **Integration test:** adapter SQL, email, queue hoặc HTTP được kiểm tra với môi trường thử an toàn.
-- **Scope/lifecycle test:** hai request không giữ state của nhau; tài nguyên mở/đóng đúng số lần, kể cả khi startup hoặc request thất bại.
-- **Regression test:** các caller đã chuyển sang API mới không còn truy cập locator và không làm thay đổi hành vi được yêu cầu.
+- **Characterization tests:** confirm critical behavior before altering wiring.
+- **Unit tests:** fake repository/sender verifying validation, side-effect order, and error paths.
+- **Composition smoke tests:** instantiate the graph under real configurations, checking missing bindings, `null`s, startup cycles, and basic readiness.
+- **Integration tests:** SQL, email, queue, or HTTP adapters tested in safe test environments.
+- **Scope/lifecycle tests:** two requests do not share each other's state; resources open/close the expected number of times, even on startup or request failure.
+- **Regression tests:** callers migrated to the new API no longer access the locator and preserve required behavior.
 
-Không thể chỉ dựa vào việc test unit PASS rồi kết luận toàn bộ cấu hình DI production đã đúng. Composition root cần được kiểm tra như một phần riêng của ứng dụng.
+You cannot see unit tests PASS and conclude the entire production DI configuration is valid. The composition root must be tested as its own component of the application.
 
-## 12. Bài tập thực hành: thay locator trong hệ thống thông báo
+## 12. Practice exercise: replacing the locator in a notification system
 
-**Bối cảnh:** hệ thống có `NotificationService` gửi thông báo sau khi lưu đơn hàng. Hiện tại, nó sử dụng:
+**Context:** a system has `NotificationService` sending notifications after saving orders. Currently it uses:
 
 ```java
-// Mã ví dụ trước refactor.
+// Example code before refactoring.
 final class LegacyNotificationService {
     void notifyOrder(String orderId) {
         MessageRepository repository =
@@ -821,18 +821,18 @@ final class LegacyNotificationService {
 }
 ```
 
-Hãy thực hiện:
+Carry out the following:
 
-1. **Chỉ ra dependency ẩn:** lập danh sách các collaborator, thời điểm lookup và những lỗi có thể xuất hiện khi registry chưa có binding.
-2. **Thiết kế interface phù hợp:** cho biết `MessageRepository` và `MessageSender` đã đủ hẹp hay cần chỉnh để phản ánh đúng use case.
-3. **Refactor constructor:** viết `NotificationService(MessageRepository repository, MessageSender sender)`, kiểm tra `null`, loại bỏ mọi lời gọi `Services.get`.
-4. **Tạo composition root:** lắp một `InMemoryMessageRepository` và `ConsoleMessageSender` cho demo; chỉ rõ cách thay bằng adapter thật mà không sửa service.
-5. **Viết unit test:** truyền fake repository và spy sender; kiểm tra lưu thành công thì gửi một lần, lưu thất bại không gửi, thiếu dependency fail-fast.
-6. **Xử lý chọn kênh động:** nếu thông báo có kênh `EMAIL`, `SMS`, `PUSH`, hãy thiết kế `MessageSenderSelector` dựa trên enum và map. Vì sao không inject `Container` để chọn sender?
-7. **Phân tích scope:** nếu một sender giữ token người dùng theo request, có được đưa instance đó vào singleton notification service không? Đề xuất cách cấp đúng scope.
-8. **Lập kế hoạch chuyển đổi:** nếu 40 caller còn gọi `Services.get(NotificationService.class)`, hãy nêu cách chuyển dần qua entry point/factory ở bootstrap trước khi xóa registry.
-9. **Kiểm tra vận hành:** ai sở hữu và đóng SMTP/HTTP client? Nếu sender hoặc repository được khởi tạo lazy, thời điểm lỗi có thay đổi không?
+1. **Identify hidden dependencies:** list collaborators, lookup timing, and failures possible when the registry lacks a binding.
+2. **Design appropriate interfaces:** state whether `MessageRepository` and `MessageSender` are already narrow enough or need adjustment to fit the use case.
+3. **Refactor the constructor:** write `NotificationService(MessageRepository repository, MessageSender sender)`, validate `null`, and remove all `Services.get` calls.
+4. **Build the composition root:** wire an `InMemoryMessageRepository` and `ConsoleMessageSender` for the demo; show how to swap in real adapters without editing the service.
+5. **Write unit tests:** supply a fake repository and spy sender; verify successful save triggers one send, failed save triggers no send, and missing dependencies fail fast.
+6. **Handle dynamic channel selection:** if notifications support `EMAIL`, `SMS`, and `PUSH` channels, design a `MessageSenderSelector` using an enum and map. Why shouldn't you inject `Container` to pick the sender?
+7. **Analyze scope:** if a sender holds a per-request user token, may that instance be injected into a singleton notification service? Propose how to supply the proper scope.
+8. **Plan the migration:** if 40 callers still call `Services.get(NotificationService.class)`, outline how to migrate incrementally via bootstrap entry points/factories before deleting the registry.
+9. **Verify operations:** who owns and closes the SMTP/HTTP client? If the sender or repository initializes lazily, does failure timing change?
 
-**Gợi ý tự đối chiếu:** lớp nghiệp vụ chỉ nên nhận những hợp đồng nó thực sự cần; root lựa chọn implementation và quản lý lifecycle. Một resolver riêng cho kênh thông báo có hợp đồng hẹp hơn Service Locator tổng quát. Fake/test spy giúp kiểm chứng logic sử dụng mà không gửi thông báo thật, còn integration test kiểm tra adapter thực. Việc thay toàn cục `Services.get` bằng `new` rải rác trong controller **không** phải kết quả mong muốn của refactor DI.
+**Self-check hints:** business classes should accept only the contracts they genuinely need; the root selects implementations and manages lifecycles. A dedicated notification-channel resolver has a narrower contract than a general Service Locator. Fakes/test spies verify usage logic without sending real messages, while integration tests check real adapters. Globally replacing `Services.get` with scattered `new` calls inside controllers is **not** the desired outcome of DI refactoring.
 
-**Điểm cần nhớ:** Refactor Service Locator sang DI là chuyển **quyền tìm và chọn dependency** từ lớp nghiệp vụ về **composition root**. Đích đến là những constructor và factory có **hợp đồng rõ ràng theo vai trò**, có thể lắp ghép và kiểm thử bằng Java thuần. Hãy làm từng bước, giữ hành vi, kiểm soát scope/lifecycle và chỉ sau đó dùng DI container để giảm wiring lặp, thay vì đưa container trở lại giữa logic nghiệp vụ.
+**Key takeaway:** refactoring Service Locator to DI means transferring **the authority to locate and select dependencies** from business classes to the **composition root**. The destination is constructors and factories with **explicit role-based contracts** that can be wired and tested in plain Java. Move step by step, preserve behavior, control scope/lifecycle, and only afterward use a DI container to reduce repetitive wiring—never bring the container back into business logic.

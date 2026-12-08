@@ -1,58 +1,58 @@
-# Deploy, undeploy, reload và redeploy khác nhau như thế nào?
+# How Do Deploy, Undeploy, Reload, and Redeploy Differ?
 
-Trong Apache Tomcat, deploy, undeploy, reload và redeploy là các thao tác quản lý vòng đời web application, nhưng chúng không làm cùng một việc. **Deploy** đưa một ứng dụng vào Tomcat để tạo và khởi chạy Context; **undeploy** gỡ ứng dụng khỏi instance; **reload** dừng rồi khởi tạo lại cùng ứng dụng đã triển khai; còn **redeploy** thường chỉ việc thay phiên bản artifact hoặc cấu hình triển khai, về bản chất là gỡ phiên bản cũ rồi triển khai phiên bản mới.
+In Apache Tomcat, deploy, undeploy, reload, and redeploy are web application lifecycle management operations, yet they do not perform the same task. **Deploy** introduces an application into Tomcat to create and start a Context; **undeploy** removes an application from the instance; **reload** stops and reinitializes the same already-deployed application; while **redeploy** typically refers to replacing an artifact version or deployment configuration, essentially removing the old version and deploying the new one.
 
-Ngoài ra, Tomcat Manager còn có thao tác `start` và `stop`: chúng thay đổi trạng thái chạy của Context đã được triển khai mà không nhất thiết xóa định nghĩa hoặc artifact. Hiểu đúng các thao tác này giúp chọn cách phát hành phù hợp, hạn chế downtime, xử lý session và classloader đúng cách, đồng thời tránh nhầm việc restart ứng dụng với thay thế phiên bản.
+Additionally, Tomcat Manager provides `start` and `stop` operations: they change the running state of an already-deployed Context without necessarily deleting its definition or artifact. Understanding these operations helps select the right release strategy, minimize downtime, manage sessions and classloaders properly, and avoid confusing restarting an application with replacing a version.
 
-## 1. Phân biệt nhanh các thao tác
+## 1. Quick comparison of operations
 
-| Thao tác | Điều gì xảy ra? | Artifact và cấu hình triển khai | Khi nào dùng? |
+| Operation | What happens? | Artifact and deployment configuration | When to use? |
 |---|---|---|---|
-| Deploy | Tomcat đăng ký Context, nạp cấu hình, khởi tạo thành phần và đưa ứng dụng vào trạng thái chạy nếu deploy thành công | Sử dụng WAR, thư mục ứng dụng hoặc Context descriptor được chỉ định | Cài đặt ứng dụng lần đầu hoặc thêm Context mới |
-| Start | Khởi chạy một Context đã được triển khai nhưng đang dừng | Giữ nguyên artifact và cấu hình đã deploy | Bật lại ứng dụng sau khi stop |
-| Stop | Dừng Context đang chạy và giải phóng tài nguyên theo vòng đời ứng dụng | Giữ định nghĩa triển khai và artifact để có thể start lại | Tạm ngừng phục vụ mà chưa gỡ ứng dụng |
-| Reload | Dừng rồi khởi tạo lại cùng Context từ cấu hình/artifact hiện có | Thông thường không thay WAR hoặc deployment descriptor | Làm mới ứng dụng sau thay đổi cần nạp lại class/config hoặc xử lý trạng thái runtime |
-| Undeploy | Dừng và loại Context khỏi Host/instance | Có thể xóa artifact thuộc appBase tùy cơ chế và nguồn deploy; cần xác minh trước khi thao tác | Gỡ ứng dụng khỏi Tomcat |
-| Redeploy | Thay phiên bản ứng dụng đang triển khai, thường bằng quy trình undeploy phiên bản cũ rồi deploy phiên bản mới | Thay WAR/thư mục hoặc deployment descriptor | Phát hành phiên bản mới |
+| Deploy | Tomcat registers the Context, loads configuration, initializes components, and puts the app into running state if deploy succeeds | Uses the specified WAR, application directory, or Context descriptor | First-time installation or adding a new Context |
+| Start | Starts a Context that is already deployed but currently stopped | Keeps the existing deployed artifact and configuration | Re-enabling an application after a stop |
+| Stop | Stops a running Context and releases resources per the app lifecycle | Preserves the deployment definition and artifact so it can be started again | Temporarily pausing service without removing the application |
+| Reload | Stops and reinitializes the same Context from existing config/artifact | Typically does not replace the WAR or deployment descriptor | Refreshing the app after changes needing class/config reload or resetting runtime state |
+| Undeploy | Stops and removes the Context from the Host/instance | May delete artifacts under `appBase` depending on mechanism and deploy source; verify before running | Removing an application from Tomcat |
+| Redeploy | Replaces the deployed application version, typically by undeploying the old version and deploying the new one | Replaces the WAR/directory or deployment descriptor | Releasing a new version |
 
-`Redeploy` là cách gọi cho một quy trình phát hành, không phải lúc nào cũng là một lệnh độc lập có semantics giống nhau ở mọi công cụ. Tomcat Manager hỗ trợ triển khai cập nhật bằng tham số `update=true` trong một số lệnh deploy; pipeline cũng có thể thay WAR rồi để Host tự phát hiện. Cần biết công cụ đang dùng thực hiện chính xác những bước nào.
+`Redeploy` is a term for a release workflow rather than always being a standalone command with identical semantics across all tools. Tomcat Manager supports update deployments via the `update=true` parameter in certain deploy commands; pipelines may also replace a WAR and let the Host auto-detect it. Know the exact steps your chosen tool performs.
 
-## 2. Context là đơn vị quản lý ứng dụng trong Tomcat
+## 2. Context is the unit of application management in Tomcat
 
-Tomcat quản lý mỗi web application thông qua một `Context`. Context đại diện cho ứng dụng dưới một Host và có context path riêng. Ví dụ:
+Tomcat manages each web application through a `Context`. A Context represents the application under a Host and has its own context path. Example:
 
 ```text
 https://example.com/orders/       -> Context path /orders
 https://example.com/catalog/      -> Context path /catalog
-https://example.com/              -> Context path rỗng (ứng dụng ROOT)
+https://example.com/              -> Empty context path (ROOT application)
 ```
 
-Một Context được tạo từ WAR, thư mục ứng dụng đã giải nén hoặc Context descriptor theo cơ chế triển khai của Tomcat. Trong suốt vòng đời, Context quản lý Servlet, Filter, Listener, classloader, session manager và các tài nguyên gắn với ứng dụng.
+A Context is created from a WAR, an unpacked application directory, or a Context descriptor according to Tomcat's deployment mechanism. Throughout its lifecycle, the Context manages Servlets, Filters, Listeners, classloaders, the session manager, and application-bound resources.
 
 ```mermaid
 flowchart TD
     HOST[Tomcat Host] --> CONTEXT[Context /orders]
-    CONTEXT --> CONFIG[Context descriptor và web.xml]
+    CONTEXT --> CONFIG[Context descriptor and web.xml]
     CONTEXT --> CLASSLOADER[Web application classloader]
-    CONTEXT --> COMPONENTS[Servlet, Filter, Listener]
-    CONTEXT --> RESOURCES[JNDI resource, session và tài nguyên ứng dụng]
+    CONTEXT --> COMPONENTS[Servlets, Filters, Listeners]
+    CONTEXT --> RESOURCES[JNDI resources, sessions, and app resources]
     CONTEXT --> STATE[Started / Stopped]
 ```
 
-Các thao tác deploy, start, stop, reload và undeploy tác động trực tiếp đến Context. Restart toàn bộ Tomcat tác động rộng hơn: tất cả Service, Host và Context trong instance đều chịu ảnh hưởng.
+Deploy, start, stop, reload, and undeploy operations act directly on a Context. Restarting all of Tomcat has a broader impact: every Service, Host, and Context in the instance is affected.
 
-## 3. Deploy: đưa ứng dụng vào Tomcat
+## 3. Deploy: introducing an application into Tomcat
 
-Deploy là quá trình Tomcat nhận định nghĩa ứng dụng và tạo Context tương ứng. Tùy cách triển khai, đầu vào có thể là:
+Deploy is the process where Tomcat receives an application definition and creates the corresponding Context. Depending on the deployment method, the input can be:
 
-- WAR file, ví dụ `orders.war`.
-- Thư mục ứng dụng đã giải nén, ví dụ `webapps/orders/`.
-- Context descriptor riêng, ví dụ `conf/Catalina/localhost/orders.xml`, tham chiếu tới `docBase`.
-- Artifact được đưa vào bằng Tomcat Manager hoặc deployment automation.
+- A WAR file, such as `orders.war`.
+- An unpacked application directory, such as `webapps/orders/`.
+- A standalone Context descriptor, such as `conf/Catalina/localhost/orders.xml`, referencing a `docBase`.
+- An artifact pushed via Tomcat Manager or deployment automation.
 
-Khi deploy, Tomcat đọc deployment descriptor, tạo Context, xây dựng classloader, khởi tạo tài nguyên, đăng ký Servlet/Filter/Listener và thực hiện các bước startup. Nếu có lỗi cấu hình, thiếu class, thiếu quyền file hoặc lỗi `ServletContextListener`, Context có thể không khởi động thành công.
+During deployment, Tomcat reads the deployment descriptor, creates the Context, builds the classloader, initializes resources, registers Servlets/Filters/Listeners, and runs startup steps. If there is a configuration error, missing class, missing file permission, or `ServletContextListener` failure, the Context may fail to start.
 
-Ví dụ cấu trúc `appBase`:
+Example `appBase` structure:
 
 ```text
 $CATALINA_BASE/webapps/
@@ -61,110 +61,110 @@ $CATALINA_BASE/webapps/
 └── ROOT.war
 ```
 
-Theo quy tắc triển khai mặc định, `orders.war` thường tạo Context `/orders`, `catalog.war` tạo `/catalog`, còn `ROOT.war` tạo ứng dụng ở context path rỗng. Tên và cách ánh xạ có thể được điều khiển bằng Context descriptor hoặc cơ chế deploy cụ thể.
+Under default deployment rules, `orders.war` typically creates Context `/orders`, `catalog.war` creates `/catalog`, and `ROOT.war` creates an application at the empty context path. Naming and mapping can be controlled via Context descriptors or specific deployment mechanisms.
 
-Deploy thành công cần được xác minh bằng trạng thái Context, log và health endpoint. Việc WAR xuất hiện trong `webapps` chưa chứng minh ứng dụng đã chạy thành công.
+A successful deployment must be verified via Context status, logs, and health endpoints. Simply seeing a WAR appear in `webapps` does not prove the application started successfully.
 
-## 4. Start và stop: thay đổi trạng thái chạy, không gỡ artifact
+## 4. Start and stop: changing running state without removing the artifact
 
-`stop` yêu cầu Tomcat dừng một Context đang chạy. Các thành phần ứng dụng đi qua vòng đời dừng: Servlet có thể nhận `destroy()`, listener nhận sự kiện context destruction, tài nguyên được giải phóng theo implementation và cấu hình. Context vẫn còn trong cấu hình triển khai nên có thể được `start` lại.
+`stop` instructs Tomcat to stop a running Context. Application components go through the stop lifecycle: Servlets may receive `destroy()`, listeners receive context destruction events, and resources are released per implementation and configuration. The Context remains in the deployment configuration so it can be `start`ed again.
 
-`start` khởi chạy lại Context đã được deploy và đang ở trạng thái stopped. Tomcat nạp lại thành phần ứng dụng theo vòng đời Context. Tùy trạng thái và implementation, classloader/tài nguyên ứng dụng được tạo lại khi Context start.
+`start` restarts a deployed Context that is currently in the stopped state. Tomcat reloads application components according to the Context lifecycle. Depending on state and implementation, the application's classloader/resources are recreated when the Context starts.
 
-Hai thao tác này hữu ích khi cần tạm ngừng ứng dụng hoặc bật lại sau bảo trì. Chúng không có nghĩa là thay WAR bằng phiên bản mới. Nếu WAR trên đĩa bị thay đổi trong khi Context đã deploy, thao tác start đơn thuần không phải cách đảm bảo Tomcat nạp artifact mới; hãy dùng quy trình reload/redeploy phù hợp và xác minh nguồn artifact đang được sử dụng.
+These two operations are useful for temporarily pausing an application or bringing it back after maintenance. They do not mean replacing a WAR with a new version. If the WAR on disk has changed while the Context is already deployed, a simple `start` is not a guaranteed way for Tomcat to load the new artifact; use an appropriate reload/redeploy workflow and verify which artifact source is being used.
 
-## 5. Reload: khởi tạo lại cùng ứng dụng đã deploy
+## 5. Reload: reinitializing the same deployed application
 
-Reload là quá trình dừng rồi khởi tạo lại một Context hiện có, thường dùng cùng deployment definition và artifact. Tomcat đóng các thành phần runtime của ứng dụng rồi khởi động Context trở lại. Việc này có thể tạo lại Servlet instance, Filter, Listener, application classloader, connection pool và các tài nguyên do ứng dụng khởi tạo.
+Reload is the process of stopping and reinitializing an existing Context, typically using the same deployment definition and artifact. Tomcat shuts down the application's runtime components and starts the Context again. This can recreate Servlet instances, Filters, Listeners, the application classloader, connection pools, and application-initialized resources.
 
-Reload thường phù hợp khi:
+Reload is typically suitable when:
 
-- Ứng dụng cần nạp lại trạng thái hoặc cấu hình mà nó chỉ đọc khi khởi động.
-- Cần giải phóng tài nguyên runtime hoặc tái tạo application classloader.
-- Muốn khởi động lại một Context mà không restart toàn bộ Tomcat.
-- Có thay đổi nội dung mà quy trình triển khai yêu cầu Context phải được nạp lại.
+- The application needs to reload state or configuration read only at startup.
+- Runtime resources need to be freed or the application classloader recreated.
+- You want to restart a single Context without restarting all of Tomcat.
+- Content changes require the Context to be reloaded according to the deployment workflow.
 
-Reload không đồng nghĩa với cập nhật phiên bản WAR. Nếu artifact trên đĩa không đổi, reload thường khởi chạy lại cùng phiên bản. Nếu WAR đã bị thay thế, kết quả phụ thuộc cơ chế deploy, file descriptor, autoDeploy và cách Tomcat đang quản lý docBase; trong trường hợp cần phát hành phiên bản mới, nên thực hiện quy trình redeploy rõ ràng thay vì dựa vào reload.
+Reload is not synonymous with updating to a new WAR version. If the artifact on disk has not changed, reload usually restarts the same version. If the WAR has been replaced, the outcome depends on the deployment mechanism, file descriptors, `autoDeploy`, and how Tomcat manages `docBase`; when releasing a new version, execute an explicit redeploy workflow rather than relying on reload.
 
-### 5.1. Reload không giống restart toàn bộ Tomcat
+### 5.1. Reload is not the same as restarting all of Tomcat
 
-Reload một Context giới hạn phạm vi tới ứng dụng đó và tài nguyên trực thuộc. Restart Tomcat dừng rồi khởi động lại toàn bộ instance, tác động tới tất cả ứng dụng trên các Host của instance.
+Reloading a Context limits the scope to that application and its direct resources. Restarting Tomcat stops and starts the entire instance, affecting all applications across all Hosts of that instance.
 
-| Tiêu chí | Reload một Context | Restart Tomcat instance |
+| Criterion | Reloading a Context | Restarting a Tomcat instance |
 |---|---|---|
-| Phạm vi | Một web application | Tất cả Context trong instance |
-| Connector | Thông thường vẫn hoạt động | Dừng và khởi động lại theo vòng đời instance |
-| Ứng dụng khác | Thường tiếp tục phục vụ | Bị gián đoạn trong quá trình restart |
-| Cấu hình server cấp instance | Không phải mục tiêu của reload Context | Được nạp lại khi Tomcat khởi động |
-| Tác động vận hành | Nhỏ hơn nếu ứng dụng độc lập | Rộng hơn, cần kế hoạch cho toàn instance |
+| Scope | One web application | All Contexts in the instance |
+| Connectors | Normally continue operating | Stop and restart per instance lifecycle |
+| Other applications | Typically continue serving | Disrupted during the restart |
+| Instance-level server configuration | Not the target of a Context reload | Reloaded when Tomcat starts |
+| Operational impact | Smaller if applications are independent | Broader; requires instance-wide planning |
 
-Nếu thay đổi `server.xml`, Connector, Service hoặc cấu trúc Engine/Host, reload một Context không thay thế cho việc áp dụng cấu hình cấp instance. Cần xác định cấu hình nào yêu cầu restart Tomcat.
+If `server.xml`, Connectors, Services, or Engine/Host structures change, reloading a Context is no substitute for applying instance-level configuration. Identify which configuration changes require a Tomcat restart.
 
-## 6. Undeploy: gỡ ứng dụng khỏi Tomcat
+## 6. Undeploy: removing an application from Tomcat
 
-Undeploy dừng và loại Context khỏi Host. Sau thao tác này, Tomcat không còn phục vụ ứng dụng ở context path đó. Các tài nguyên runtime của ứng dụng được giải phóng theo vòng đời dừng.
+Undeploy stops and removes the Context from the Host. After this operation, Tomcat no longer serves the application at that context path. Runtime resources of the application are released according to the stop lifecycle.
 
-Undeploy không đồng nghĩa với xóa mọi dữ liệu nghiệp vụ của ứng dụng. Cần phân biệt:
+Undeploy does not mean deleting all business data of the application. Distinguish:
 
-- **Artifact triển khai:** WAR, thư mục ứng dụng hoặc Context descriptor.
-- **Runtime state:** Servlet instance, classloader, thread, connection pool, session trong bộ nhớ.
-- **Dữ liệu bền vững:** database, object storage, file upload và dữ liệu nghiệp vụ bên ngoài artifact.
+- **Deployment artifact:** WAR, application directory, or Context descriptor.
+- **Runtime state:** Servlet instances, classloader, threads, connection pools, in-memory sessions.
+- **Persistent data:** databases, object storage, uploaded files, and business data outside the artifact.
 
-Với Tomcat Manager, hành vi xóa WAR hoặc thư mục phụ thuộc cách ứng dụng được deploy và vị trí `docBase`. Với artifact nằm trong `appBase`, Manager có thể loại bỏ artifact liên quan theo cơ chế undeploy; với `docBase` bên ngoài hoặc cấu hình đặc biệt, không nên giả định dữ liệu nguồn sẽ bị xóa. Hãy kiểm tra đúng phiên bản và deployment method trước khi thực hiện.
+With Tomcat Manager, whether the WAR or directory is deleted depends on how the application was deployed and the `docBase` location. For artifacts inside `appBase`, Manager may delete related artifacts as part of undeploy; for external `docBase`s or special configurations, do not assume source files will be removed. Check the exact Tomcat version and deployment method before running it.
 
-Trước khi undeploy, xác minh ứng dụng không còn nhận traffic, request đang xử lý đã drain, dữ liệu cần giữ đã nằm ngoài thư mục artifact và có bản sao/khả năng khôi phục nếu cần. Không dùng undeploy để dọn một thư mục dữ liệu nghiệp vụ nếu chưa xác định chính xác đường dẫn bị tác động.
+Before undeploying, verify the application is no longer receiving traffic, in-flight requests have drained, data to retain lies outside the artifact directory, and a backup/recovery option exists if needed. Never use undeploy to clean up a business data directory without verifying the exact paths affected.
 
-## 7. Redeploy: thay phiên bản ứng dụng
+## 7. Redeploy: replacing an application version
 
-Redeploy thường gồm các bước:
+Redeploy typically consists of these steps:
 
-1. Chuẩn bị WAR hoặc thư mục phiên bản mới.
-2. Kiểm tra artifact, checksum, cấu hình và tương thích Java/Servlet API.
-3. Đưa phiên bản cũ ra khỏi trạng thái phục vụ hoặc thực hiện cập nhật theo cơ chế hỗ trợ.
-4. Thay artifact hoặc Context descriptor.
-5. Deploy phiên bản mới và khởi động Context.
-6. Kiểm tra log, health endpoint và luồng nghiệp vụ quan trọng.
-7. Chuyển traffic trở lại ứng dụng mới.
-8. Giữ artifact cũ để rollback theo chính sách phát hành.
+1. Prepare the new-version WAR or directory.
+2. Verify the artifact, checksum, configuration, and Java/Servlet API compatibility.
+3. Take the old version out of service or perform an update using a supported mechanism.
+4. Replace the artifact or Context descriptor.
+5. Deploy the new version and start the Context.
+6. Check logs, health endpoints, and critical business flows.
+7. Route traffic back to the new application.
+8. Retain the old artifact for rollback per release policy.
 
-Redeploy có thể gây gián đoạn nếu chỉ có một instance và traffic được gửi trực tiếp vào Context đang thay thế. Với production, nên kết hợp rolling deployment, blue-green deployment hoặc nhiều Tomcat instance sau load balancer để giảm downtime.
+Redeploy can cause downtime if there is only one instance and traffic hits the Context being replaced. For production, combine rolling deployments, blue-green deployments, or multiple Tomcat instances behind a load balancer to minimize downtime.
 
-### 7.1. Redeploy không phải chỉ là copy đè WAR
+### 7.1. Redeploy is not just overwriting a WAR
 
-Nếu copy đè trực tiếp WAR đang được Tomcat sử dụng, có thể xảy ra race condition: Tomcat hoặc watcher đọc file khi nội dung đang được ghi, hệ điều hành giữ file lock, hoặc artifact ở trạng thái không hoàn chỉnh. Một số filesystem và Windows còn có hành vi khóa file khác nhau.
+Overwriting a WAR currently in use by Tomcat can cause race conditions: Tomcat or a watcher may read the file mid-write, the OS may hold file locks, or the artifact may be incomplete. Different filesystems and Windows also exhibit distinct file-locking behaviors.
 
-Nên upload vào staging, kiểm tra checksum rồi đưa artifact hoàn chỉnh vào vị trí deploy bằng thao tác rename phù hợp trên cùng filesystem nếu cơ chế hỗ trợ. Với pipeline phức tạp, hãy dùng thư mục/version riêng hoặc cơ chế deploy của nền tảng để đảm bảo Tomcat chỉ nhìn thấy artifact đã hoàn chỉnh.
+Upload to a staging directory, verify the checksum, and move the complete artifact into the deploy location using an appropriate rename on the same filesystem if supported. For complex pipelines, use versioned directories/names or platform deployment mechanisms so Tomcat only sees complete artifacts.
 
-## 8. Tomcat Manager: các lệnh quản lý Context
+## 8. Tomcat Manager: Context management commands
 
-Tomcat Manager cung cấp giao diện HTML và text API. Text API phù hợp với script hoặc CI/CD; tài khoản gọi API thường cần role `manager-script`. Không nên cấp role quản trị rộng hơn mức tác vụ yêu cầu và cần giới hạn Manager trong mạng quản trị.
+Tomcat Manager provides an HTML interface and a text API. The text API suits scripts or CI/CD; the account calling the API typically needs the `manager-script` role. Never grant broader administrative roles than the task requires, and restrict Manager to administrative networks.
 
-Các lệnh text thường gặp:
+Common text commands:
 
-| Lệnh | Mục đích | Tham số chính |
+| Command | Purpose | Key parameters |
 |---|---|---|
-| `/manager/text/list` | Liệt kê Context và trạng thái | Không cần `path` |
-| `/manager/text/deploy` | Deploy Context mới hoặc cập nhật theo tham số | `path`, `war` hoặc upload body; có thể có `update=true` |
-| `/manager/text/undeploy` | Gỡ Context | `path` |
-| `/manager/text/reload` | Reload Context đã triển khai | `path` |
-| `/manager/text/start` | Start Context đang dừng | `path` |
-| `/manager/text/stop` | Stop Context đang chạy | `path` |
+| `/manager/text/list` | Lists Contexts and statuses | No `path` needed |
+| `/manager/text/deploy` | Deploys a new Context or updates per parameters | `path`, `war`, or upload body; optionally `update=true` |
+| `/manager/text/undeploy` | Removes a Context | `path` |
+| `/manager/text/reload` | Reloads a deployed Context | `path` |
+| `/manager/text/start` | Starts a stopped Context | `path` |
+| `/manager/text/stop` | Stops a running Context | `path` |
 
-Ví dụ kiểm tra danh sách Context:
+Example listing Contexts:
 
 ```bash
 curl --fail --user "$TOMCAT_USER:$TOMCAT_PASSWORD" \
   "https://tomcat-admin.example.internal/manager/text/list"
 ```
 
-Ví dụ reload ứng dụng `/orders`:
+Example reloading the `/orders` application:
 
 ```bash
 curl --fail --user "$TOMCAT_USER:$TOMCAT_PASSWORD" \
   "https://tomcat-admin.example.internal/manager/text/reload?path=/orders"
 ```
 
-Ví dụ stop và start Context:
+Example stopping and starting a Context:
 
 ```bash
 curl --fail --user "$TOMCAT_USER:$TOMCAT_PASSWORD" \
@@ -174,14 +174,14 @@ curl --fail --user "$TOMCAT_USER:$TOMCAT_PASSWORD" \
   "https://tomcat-admin.example.internal/manager/text/start?path=/orders"
 ```
 
-Ví dụ deploy WAR đã nằm trên filesystem của máy Tomcat:
+Example deploying a WAR already on the Tomcat machine's filesystem:
 
 ```bash
 curl --fail --user "$TOMCAT_USER:$TOMCAT_PASSWORD" \
   "https://tomcat-admin.example.internal/manager/text/deploy?path=/orders&war=file:/srv/releases/orders.war"
 ```
 
-Trong trường hợp upload WAR từ máy chạy pipeline, Tomcat Manager text API hỗ trợ PUT request với nội dung WAR:
+When uploading a WAR from the pipeline machine, the Tomcat Manager text API supports a PUT request with the WAR payload:
 
 ```bash
 curl --fail --user "$TOMCAT_USER:$TOMCAT_PASSWORD" \
@@ -189,17 +189,17 @@ curl --fail --user "$TOMCAT_USER:$TOMCAT_PASSWORD" \
   "https://tomcat-admin.example.internal/manager/text/deploy?path=/orders&update=true"
 ```
 
-Các lệnh là ví dụ cho Manager text API; cần kiểm tra cú pháp và hành vi đúng phiên bản Tomcat. Biến môi trường `TOMCAT_USER` và `TOMCAT_PASSWORD` phải được cấp an toàn bởi CI/CD secret store, không hard-code mật khẩu trong script hoặc log. Không bật Manager ra Internet; dùng HTTPS và giới hạn IP/network quản trị.
+These commands are examples for the Manager text API; verify syntax and behavior for your exact Tomcat version. Environment variables `TOMCAT_USER` and `TOMCAT_PASSWORD` must be supplied securely by a CI/CD secret store—never hardcode passwords in scripts or logs. Do not expose Manager to the Internet; use HTTPS and restrict administrative IPs/networks.
 
-## 9. `deployOnStartup` và `autoDeploy`
+## 9. `deployOnStartup` and `autoDeploy`
 
-Tomcat Host có các thuộc tính quyết định thời điểm phát hiện và triển khai ứng dụng:
+A Tomcat Host has attributes determining when applications are discovered and deployed:
 
-- `deployOnStartup`: Host triển khai các ứng dụng tìm thấy trong `appBase` khi khởi động.
-- `autoDeploy`: Host theo dõi thay đổi và triển khai ứng dụng trong khi Tomcat đang chạy theo cơ chế deployment của Host.
-- `unpackWARs`: quyết định WAR có được giải nén thành thư mục ứng dụng hay không.
+- `deployOnStartup`: the Host deploys applications found in `appBase` on startup.
+- `autoDeploy`: the Host monitors changes and deploys applications while Tomcat is running per Host deployment rules.
+- `unpackWARs`: determines whether WARs are unpacked into application directories.
 
-Ví dụ:
+Example:
 
 ```xml
 <Host name="localhost"
@@ -209,75 +209,75 @@ Ví dụ:
       unpackWARs="true" />
 ```
 
-Khi `autoDeploy` được bật, việc thêm, thay đổi hoặc xóa artifact trong `appBase` có thể kích hoạt hành động deploy, reload hoặc undeploy tùy thay đổi và trạng thái hiện tại. Vì vậy, không nên copy WAR từng phần vào thư mục được watcher theo dõi. Đưa artifact hoàn chỉnh vào staging rồi chuyển vào appBase theo cách an toàn.
+When `autoDeploy` is enabled, adding, modifying, or deleting an artifact in `appBase` can trigger deploy, reload, or undeploy depending on the change and current state. Therefore, never copy a partial WAR directly into a directory watched by the scanner. Stage the complete artifact and move it into `appBase` safely.
 
-`deployOnStartup` và `autoDeploy` không phải cùng một thứ: một thuộc tính điều khiển triển khai khi Host khởi động, thuộc tính kia điều khiển theo dõi thay đổi khi Tomcat đang chạy. Trong production, lựa chọn bật/tắt cần khớp quy trình phát hành để tránh tự động triển khai ngoài kế hoạch.
+`deployOnStartup` and `autoDeploy` are not the same thing: one governs deployment when the Host starts, while the other governs change monitoring while Tomcat is running. In production, enabling or disabling them must match the release workflow to avoid unplanned automatic deployments.
 
-## 10. `reloadable` và reload khi thay đổi class
+## 10. `reloadable` and reloading on class changes
 
-Context có thuộc tính `reloadable` để Tomcat theo dõi thay đổi trong `WEB-INF/classes` và `WEB-INF/lib`, rồi reload ứng dụng khi phát hiện thay đổi theo cơ chế hỗ trợ. Tính năng này hữu ích trong phát triển, nhưng thường không nên bật trong production vì việc theo dõi filesystem có thể tạo overhead và reload ngoài thời điểm triển khai dự kiến.
+A Context has a `reloadable` attribute allowing Tomcat to watch for changes in `WEB-INF/classes` and `WEB-INF/lib`, then reload the application when changes are detected under supported mechanisms. This feature is useful in development, but should generally be disabled in production because filesystem monitoring adds overhead and can trigger reloads outside planned deployment windows.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```xml
 <Context reloadable="false" />
 ```
 
-`reloadable="false"` là lựa chọn phổ biến cho production khi pipeline đã kiểm soát việc phát hành. Tuy nhiên, tắt `reloadable` không ngăn mọi cơ chế deploy/redeploy khác như Manager, `autoDeploy` hoặc restart. `reloadable` cũng không phải điều kiện bắt buộc để gọi lệnh reload qua Manager; đó là hai cơ chế khác nhau.
+`reloadable="false"` is a common choice in production when the pipeline controls releases. However, disabling `reloadable` does not prevent other deploy/redeploy mechanisms such as Manager, `autoDeploy`, or restarts. Nor is `reloadable` required to invoke a reload command via Manager; they are separate mechanisms.
 
-## 11. Điều gì xảy ra với classloader và tài nguyên?
+## 11. What happens to the classloader and resources?
 
-Khi Context được deploy hoặc reload, Tomcat tạo và quản lý web application classloader để nạp class trong `WEB-INF/classes` và thư viện `WEB-INF/lib`. Khi Context dừng, các thành phần ứng dụng được gọi qua vòng đời tương ứng; Tomcat cố gắng giải phóng classloader và tài nguyên của ứng dụng.
+When a Context is deployed or reloaded, Tomcat creates and manages a web application classloader to load classes in `WEB-INF/classes` and libraries in `WEB-INF/lib`. When the Context stops, application components are invoked through their lifecycle callbacks; Tomcat attempts to release the application's classloader and resources.
 
-Nếu ứng dụng tạo thread riêng, đăng ký JDBC driver, giữ Timer, executor, ThreadLocal hoặc callback trong một thành phần sống lâu hơn Context, các tham chiếu đó có thể giữ classloader cũ sau reload/undeploy. Hậu quả là memory leak, thread leak hoặc lỗi khi deploy lại cùng ứng dụng nhiều lần.
+If the application spawns its own threads, registers JDBC drivers, keeps Timers, executors, `ThreadLocal`s, or callbacks in a component outliving the Context, those references can pin the old classloader after reload/undeploy. The result is memory leaks, thread leaks, or errors after repeated redeployments of the same application.
 
-Ứng dụng cần:
+Applications must:
 
-- Dừng executor, scheduler và thread do ứng dụng tạo trong lifecycle callback.
-- Đóng datasource/client/resource do ứng dụng sở hữu; không đóng tài nguyên do container quản lý nếu không đúng contract.
-- Gỡ listener, hook hoặc callback đã đăng ký toàn cục.
-- Xóa ThreadLocal/MDC trong `finally` và không để worker thread container giữ object của classloader cũ.
-- Tránh giữ static reference tới class hoặc object của ứng dụng trong thư viện cấp server.
+- Shut down application-created executors, schedulers, and threads in lifecycle callbacks.
+- Close application-owned datasources/clients/resources; do not close container-managed resources unless conforming to contract.
+- Unregister globally registered listeners, hooks, or callbacks.
+- Clear `ThreadLocal`/MDC in `finally` blocks and never let container worker threads retain objects from the old classloader.
+- Avoid holding static references to application classes or objects in server-level libraries.
 
-Một lần reload thành công ở mức Context không chứng minh không có classloader leak. Cần theo dõi log Tomcat, số thread, heap và số lần redeploy trong môi trường chạy dài hạn.
+One successful Context-level reload does not prove there are no classloader leaks. Monitor Tomcat logs, thread counts, heap usage, and repeated redeploys in long-running environments.
 
-## 12. Session và trạng thái người dùng khi reload/redeploy
+## 12. Sessions and user state during reload/redeploy
 
-`HttpSession` có thể được lưu trong bộ nhớ của Context, được persist hoặc được chia sẻ qua cơ chế clustering/external store tùy cấu hình. Reload hoặc redeploy có thể làm mất session nếu session không được lưu và khôi phục theo cơ chế đang dùng.
+`HttpSession` can be stored in Context memory, persisted, or shared via clustering/external stores depending on configuration. Reload or redeploy can lose sessions if they are not saved and restored by the active mechanism.
 
-Không nên cam kết session luôn được giữ lại sau reload. Hành vi phụ thuộc:
+Do not promise sessions are always preserved across reloads. Behavior depends on:
 
-- Session Manager đang dùng.
-- Cấu hình persistence và khả năng serialize session attribute.
-- Session replication hoặc external session store.
-- Context path, tên ứng dụng và cách chuyển phiên bản.
-- Phiên bản Tomcat và quy trình deploy cụ thể.
+- The active Session Manager.
+- Persistence configuration and serializability of session attributes.
+- Session replication or external session store.
+- Context path, application name, and version transition method.
+- Tomcat version and exact deployment workflow.
 
-Các object lưu trong session cần tương thích với serialization nếu hệ thống dùng cơ chế persist/replicate yêu cầu serialization. Không lưu trực tiếp các object gắn với classloader hoặc resource runtime nếu chúng không thể khôi phục an toàn.
+Objects stored in sessions must be compatible with serialization if the system uses a persistence/replication mechanism requiring it. Never store objects tied to classloaders or runtime resources directly in sessions if they cannot be safely restored.
 
-Để giảm ảnh hưởng tới người dùng:
+To reduce user impact:
 
-- Lưu trạng thái nghiệp vụ quan trọng trong database hoặc storage bền vững, không chỉ trong session.
-- Dùng external session store hoặc replication khi yêu cầu continuity qua nhiều instance.
-- Dùng sticky session chỉ khi phù hợp và hiểu rằng nó không thay thế persistence/replication.
-- Thiết kế client có thể đăng nhập lại hoặc khôi phục thao tác sau khi session hết hạn.
-- Kiểm thử reload/redeploy trên đúng Manager/Session Manager đang chạy.
+- Store critical business state in a database or persistent storage, not solely in the session.
+- Use an external session store or replication when continuity across multiple instances is required.
+- Use sticky sessions only where appropriate and understand they do not replace persistence/replication.
+- Design clients to re-authenticate or recover actions after session expiration.
+- Test reload/redeploy against the exact Manager/Session Manager running in production.
 
-## 13. Context path, docBase và tên artifact
+## 13. Context path, docBase, and artifact names
 
-Context path là đường dẫn URL dùng để định tuyến request tới ứng dụng. `docBase` chỉ vị trí WAR hoặc thư mục ứng dụng. Hai khái niệm có liên quan nhưng không giống nhau.
+The Context path is the URL path used to route requests to an application. `docBase` specifies the location of the WAR or application directory. The two concepts are related but distinct.
 
-Ví dụ Context descriptor:
+Example Context descriptor:
 
 ```xml
 <Context docBase="/srv/releases/orders" />
 ```
 
-Nếu Context descriptor nằm trong thư mục cấu hình Host theo quy tắc đặt tên của Tomcat, tên file thường quyết định context path. Ví dụ `orders.xml` tương ứng Context `/orders`; `ROOT.xml` tương ứng context path rỗng. Không nên tùy tiện đặt `path` trong descriptor khi cơ chế triển khai đã suy ra path từ vị trí/tên file, vì hành vi có thể khác với mong muốn.
+If the Context descriptor resides in the Host configuration directory following Tomcat naming rules, the filename usually determines the context path. For example, `orders.xml` corresponds to Context `/orders`; `ROOT.xml` corresponds to the empty context path. Do not arbitrarily set `path` inside the descriptor when the deployment mechanism already derives the path from file location/name, as behavior may differ from expectations.
 
-Với WAR nằm trong `appBase`, tên WAR thường xác định context path. Khi đổi tên WAR, có thể vô tình tạo Context mới thay vì cập nhật Context cũ. Pipeline cần giữ tên/context path ổn định hoặc chủ động cập nhật Context descriptor.
+For WARs in `appBase`, the WAR filename usually determines the context path. Renaming a WAR can accidentally create a new Context instead of updating the old one. Pipelines must keep names/context paths stable or explicitly update Context descriptors.
 
-Tomcat còn hỗ trợ parallel deployment bằng WAR có version suffix, ví dụ:
+Tomcat also supports parallel deployment using WARs with a version suffix, such as:
 
 ```text
 webapps/
@@ -285,115 +285,115 @@ webapps/
 └── orders##002.war
 ```
 
-Parallel deployment cho phép nhiều phiên bản cùng tồn tại dưới một context path để hỗ trợ chuyển tiếp request/session theo cơ chế của Tomcat. Đây là tính năng riêng của Tomcat và cần thiết kế quy trình retire phiên bản cũ, kiểm tra session và cleanup. Không nên dùng version suffix mà không hiểu cách Host chọn phiên bản ứng dụng cho request mới.
+Parallel deployment allows multiple versions to coexist under one context path to transition requests/sessions according to Tomcat's mechanism. This is a Tomcat-specific feature requiring designed procedures to retire old versions, verify sessions, and perform cleanup. Do not use version suffixes without understanding how the Host selects application versions for new requests.
 
-## 14. Chọn thao tác phù hợp theo tình huống
+## 14. Choosing the right operation for the situation
 
-| Tình huống | Thao tác phù hợp | Lý do |
+| Situation | Appropriate operation | Reason |
 |---|---|---|
-| Cài ứng dụng lần đầu | Deploy | Chưa có Context trong Host |
-| Context đã deploy nhưng đang stopped | Start | Chỉ cần khởi chạy lại Context |
-| Muốn tạm ngừng một ứng dụng nhưng giữ cấu hình | Stop | Không cần gỡ artifact |
-| Cần khởi tạo lại cùng artifact | Reload | Dừng và start lại cùng Context |
-| Phát hành WAR phiên bản mới | Redeploy hoặc deploy update theo công cụ | Cần thay artifact và nạp phiên bản mới |
-| Gỡ ứng dụng khỏi instance | Undeploy | Loại Context khỏi Host |
-| Thay đổi Connector hoặc `server.xml` | Restart Tomcat theo yêu cầu cấu hình | Đây là cấu hình cấp instance, không phải Context |
-| Thay đổi file static được phục vụ trực tiếp | Theo dõi cơ chế deploy/cache; có thể không cần reload nếu tài nguyên được đọc trực tiếp | Xác minh cache và cơ chế resource trước khi reload |
-| Sửa class trong `WEB-INF/classes` khi production | Redeploy có kiểm soát | Artifact nên được coi là bất biến sau phát hành |
+| Installing an application for the first time | Deploy | No Context exists in the Host yet |
+| Context is deployed but stopped | Start | Only needs to start the Context again |
+| Want to pause an application while keeping config | Stop | No need to remove the artifact |
+| Need to reinitialize the same artifact | Reload | Stops and starts the same Context |
+| Releasing a new WAR version | Redeploy or deploy update per tooling | Need to replace the artifact and load the new version |
+| Removing an application from the instance | Undeploy | Removes the Context from the Host |
+| Changing a Connector or `server.xml` | Restart Tomcat as required by config | Instance-level config, not Context-level |
+| Changing static files served directly | Check deploy/cache mechanism; reload may be unnecessary if read directly | Verify caching and resource handling before reloading |
+| Modifying classes in `WEB-INF/classes` in production | Controlled redeploy | Artifacts should be treated as immutable after release |
 
-Không dùng reload như cách chữa mọi lỗi. Nếu lỗi do cấu hình cấp Connector, database unavailable, permission hoặc dependency bên ngoài, reload có thể không giải quyết nguyên nhân và còn gây gián đoạn thêm.
+Do not treat reload as a cure-all. If errors stem from Connector-level configuration, an unavailable database, permissions, or external dependencies, reloading may not fix the root cause and adds unnecessary disruption.
 
-## 15. Quy trình redeploy có kiểm soát
+## 15. Controlled redeploy workflow
 
-Một quy trình production cơ bản cho ứng dụng WAR:
+A baseline production workflow for a WAR application:
 
-1. **Build:** tạo WAR từ commit/version xác định và ghi lại build ID.
-2. **Validate:** chạy test, kiểm tra dependency và xác nhận tương thích Java/Servlet/Tomcat.
-3. **Stage:** đưa WAR vào thư mục staging, kiểm tra checksum và quyền truy cập.
-4. **Drain:** loại instance khỏi load balancer hoặc đánh dấu readiness false; chờ request đang xử lý theo chính sách.
-5. **Deploy:** thay artifact bằng cơ chế được chọn, chẳng hạn Manager update hoặc rollout instance mới.
-6. **Start:** bảo đảm Context mới ở trạng thái running.
-7. **Verify:** đọc log, kiểm tra trạng thái Context, health endpoint, database/JNDI và luồng nghiệp vụ.
-8. **Route:** đưa instance mới trở lại pool traffic khi đạt readiness.
-9. **Observe:** theo dõi error rate, latency, JVM, session và dependency sau phát hành.
-10. **Rollback:** nếu lỗi vượt ngưỡng, triển khai lại artifact trước hoặc chuyển traffic về instance cũ.
+1. **Build:** create the WAR from an identified commit/version and record the build ID.
+2. **Validate:** run tests, verify dependencies, and confirm Java/Servlet/Tomcat compatibility.
+3. **Stage:** transfer the WAR to a staging directory, verify checksum and permissions.
+4. **Drain:** remove the instance from the load balancer or mark readiness false; wait for in-flight requests per policy.
+5. **Deploy:** replace the artifact via the chosen mechanism, such as Manager update or rolling out a new instance.
+6. **Start:** ensure the new Context reaches the running state.
+7. **Verify:** inspect logs, verify Context status, health endpoints, database/JNDI, and critical business flows.
+8. **Route:** return the new instance to the traffic pool once readiness passes.
+9. **Observe:** monitor error rates, latency, JVM, sessions, and dependencies post-release.
+10. **Rollback:** if errors exceed thresholds, redeploy the prior artifact or shift traffic back to the old instance.
 
-Với nhiều instance, nên cập nhật từng nhóm nhỏ để giữ capacity phục vụ. Với blue-green, triển khai phiên bản mới trên pool riêng, kiểm tra rồi chuyển traffic; nếu có vấn đề, chuyển traffic về pool cũ. Với rolling deployment, mỗi lần chỉ drain và thay một số instance để tránh giảm capacity quá mức.
+With multiple instances, update in small batches to preserve serving capacity. With blue-green, deploy the new version on a separate pool, verify, then switch traffic; if issues arise, shift traffic back to the old pool. With rolling deployment, drain and replace only a subset of instances at a time to avoid dropping capacity too low.
 
-## 16. Rollback và tính tương thích dữ liệu
+## 16. Rollback and data compatibility
 
-Rollback artifact không tự động rollback dữ liệu database. Nếu phiên bản mới đã chạy migration làm thay đổi schema hoặc ghi dữ liệu theo định dạng mới, phiên bản cũ có thể không đọc được dữ liệu đó.
+Rolling back an artifact does not automatically roll back database data. If the new version ran a migration altering the schema or writing data in a new format, the old version may fail to read that data.
 
-Để rollback an toàn:
+For safe rollbacks:
 
-- Giữ artifact phiên bản trước và cấu hình tương ứng.
-- Dùng migration tương thích ngược khi có thể, ví dụ expand-and-contract.
-- Không xóa dữ liệu người dùng khi undeploy ứng dụng.
-- Lưu session/queue/job state ở nơi có chính sách phục hồi rõ ràng.
-- Xác định trước tiêu chí rollback: error rate, latency, health check, lỗi nghiệp vụ hoặc migration thất bại.
-- Kiểm thử cả deploy mới và rollback trên staging.
+- Retain the previous-version artifact and matching configuration.
+- Use backward-compatible migrations whenever possible, such as expand-and-contract.
+- Never delete user data when undeploying an application.
+- Store session/queue/job state where recovery policies are explicit.
+- Define rollback criteria upfront: error rate, latency, health checks, business errors, or migration failures.
+- Test both new deployments and rollbacks in staging.
 
-Nếu migration phá vỡ tương thích, rollback code có thể làm hệ thống tệ hơn. Khi đó cần migration phục hồi hoặc forward fix theo kế hoạch dữ liệu; không chỉ copy WAR cũ trở lại.
+If a migration breaks compatibility, rolling back code may make the system worse. In that case, execute a recovery migration or forward fix according to the data plan rather than merely copying the old WAR back.
 
-## 17. Lỗi thường gặp và cách điều tra
+## 17. Common errors and investigation steps
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Deploy báo Context không khởi động | Lỗi `web.xml`, thiếu class, dependency xung đột hoặc listener init thất bại | Đọc log Catalina/Host/Context và stack trace đầu tiên |
-| WAR có trong `webapps` nhưng ứng dụng không chạy | `deployOnStartup`/`autoDeploy` tắt, sai `appBase`, quyền file hoặc deploy lỗi | Kiểm tra Host config, file permission và Manager list |
-| Reload xong vẫn chạy code cũ | Artifact không được thay, Context dùng `docBase` khác hoặc cache/resource cũ | Xác nhận docBase, checksum WAR, classloader và log deploy |
-| Redeploy tạo Context path khác | Tên WAR hoặc Context descriptor thay đổi | Kiểm tra tên artifact, context path và Host deployment rules |
-| Undeploy xong file vẫn còn | Artifact nằm ngoài appBase hoặc do deployment method không quản lý file nguồn | Kiểm tra docBase, Context descriptor và chính sách artifact cleanup |
-| Không thể xóa/thay WAR trên Windows | File handle hoặc process còn giữ archive | Kiểm tra Context đã dừng, tiến trình, antivirus và file lock |
-| Session mất sau reload | Session Manager không persist/replicate hoặc attribute không serialize được | Kiểm tra Manager, session persistence và log serialize |
-| Tomcat tăng heap sau nhiều lần reload | Thread/resource/classloader leak | Kiểm tra thread, ThreadLocal, executor, JDBC driver và heap dump |
-| `autoDeploy` triển khai file chưa hoàn chỉnh | Pipeline copy WAR trực tiếp vào appBase | Dùng staging và chuyển artifact hoàn chỉnh theo thao tác an toàn |
-| Ứng dụng mới chạy nhưng lỗi database | JNDI/env/secret chưa đúng hoặc schema không tương thích | Kiểm tra resource binding, credentials, migration và health check |
+| Deploy reports Context failed to start | `web.xml` error, missing class, dependency conflict, or listener init failure | Read Catalina/Host/Context logs and the first stack trace |
+| WAR is in `webapps` but app is not running | `deployOnStartup`/`autoDeploy` disabled, wrong `appBase`, file permissions, or deploy error | Check Host config, file permissions, and Manager list |
+| Old code still runs after reload | Artifact not replaced, Context uses different `docBase`, or stale cache/resource | Verify `docBase`, WAR checksum, classloader, and deploy logs |
+| Redeploy created a different Context path | WAR filename or Context descriptor changed | Check artifact name, context path, and Host deployment rules |
+| Files remain after undeploy | Artifact resides outside `appBase` or deployment method does not manage source files | Check `docBase`, Context descriptor, and artifact cleanup policy |
+| Cannot delete/replace WAR on Windows | File handle or process still locking the archive | Verify Context is stopped, processes, antivirus, and file locks |
+| Sessions lost after reload | Session Manager lacks persistence/replication or attributes are not serializable | Check Manager, session persistence, and serialization logs |
+| Tomcat heap grows across repeated reloads | Thread/resource/classloader leaks | Check threads, `ThreadLocal`s, executors, JDBC drivers, and heap dumps |
+| `autoDeploy` deployed an incomplete file | Pipeline copied WAR directly into `appBase` | Use staging and promote complete artifact safely |
+| New app runs but database errors occur | Wrong JNDI/env/secrets or incompatible schema | Check resource bindings, credentials, migrations, and health checks |
 
-Khi điều tra, ghi lại thời điểm thao tác, context path, artifact checksum, trạng thái Context trước/sau, log triển khai và request ID. Đừng chỉ dựa vào thông báo `OK` từ Manager; cần xác minh ứng dụng thực sự phục vụ đúng phiên bản.
+When investigating, record operation timestamps, context path, artifact checksum, Context state before/after, deployment logs, and request IDs. Do not rely solely on an `OK` message from Manager; verify the application actually serves the right version.
 
-## 18. Checklist trước và sau mỗi thao tác
+## 18. Pre- and post-operation checklist
 
-### Trước khi deploy hoặc redeploy
+### Before deploy or redeploy
 
-- Đúng `CATALINA_BASE`, Host và context path.
-- Artifact đúng phiên bản, checksum và nguồn build.
-- Java, Servlet API và Tomcat tương thích.
-- Quyền đọc WAR, quyền unpack vào appBase và quyền ghi work/temp/logs đã đúng.
-- Cấu hình JNDI, secret, environment và TLS đã sẵn sàng.
-- Có health check và rollback artifact.
-- Đã drain traffic nếu thao tác có thể gây gián đoạn.
+- Correct `CATALINA_BASE`, Host, and context path.
+- Artifact has verified version, checksum, and build source.
+- Java, Servlet API, and Tomcat compatibility confirmed.
+- Read permission on WAR, unpack permission into `appBase`, and write permissions on `work`/`temp`/`logs` are correct.
+- JNDI, secrets, environment, and TLS configurations are ready.
+- Health checks and rollback artifact are prepared.
+- Traffic drained if the operation may cause disruption.
 
-### Trước khi reload hoặc undeploy
+### Before reload or undeploy
 
-- Đã xác định chính xác Context cần tác động.
-- Request đang xử lý đã drain hoặc có timeout phù hợp.
-- Dữ liệu nghiệp vụ không phụ thuộc duy nhất vào bộ nhớ Context.
-- Đã đánh giá session, async task, background worker và connection pool.
-- Artifact và Context descriptor cần giữ/xóa đã được xác định rõ.
+- Identified the exact Context to act upon.
+- In-flight requests drained or covered by appropriate timeouts.
+- Business data does not depend solely on Context memory.
+- Evaluated sessions, async tasks, background workers, and connection pools.
+- Explicitly identified which artifacts and Context descriptors to keep or delete.
 
-### Sau thao tác
+### After the operation
 
-- Manager list cho thấy Context ở trạng thái mong muốn.
-- Log không có lỗi deploy/startup hoặc resource binding.
-- Health endpoint và luồng nghiệp vụ quan trọng hoạt động.
-- Phiên bản trả về từ ứng dụng đúng build ID.
-- Latency, error rate, JVM và dependency ổn định.
-- Artifact cũ chỉ được dọn sau khi rollback window kết thúc.
+- Manager list shows the Context in the expected state.
+- Logs show no deploy/startup errors or resource binding failures.
+- Health endpoints and critical business flows work.
+- Application version endpoint matches the expected build ID.
+- Latency, error rate, JVM, and dependencies are stable.
+- Old artifacts are cleaned up only after the rollback window closes.
 
-## 19. Tự kiểm tra kiến thức
+## 19. Knowledge self-check
 
-1. Deploy khác start ở điểm nào?
-2. Stop có xóa WAR hoặc Context descriptor không?
-3. Vì sao reload không đồng nghĩa với redeploy phiên bản mới?
-4. Undeploy có luôn xóa mọi file dữ liệu mà ứng dụng từng sử dụng không?
-5. `autoDeploy` và `deployOnStartup` khác nhau như thế nào?
-6. Vì sao không nên copy WAR từng phần trực tiếp vào `appBase` khi `autoDeploy=true`?
-7. Reload/redeploy có bảo đảm giữ nguyên `HttpSession` không? Những yếu tố nào quyết định?
-8. Vì sao cần cleanup thread, ThreadLocal và executor khi Context reload hoặc undeploy?
-9. Khi nào cần restart toàn bộ Tomcat thay vì reload một Context?
-10. Thiết kế quy trình redeploy và rollback cho hai Tomcat instance sau load balancer.
+1. How does `deploy` differ from `start`?
+2. Does `stop` delete the WAR or Context descriptor?
+3. Why is `reload` not synonymous with redeploying a new version?
+4. Does `undeploy` always delete every data file the application ever used?
+5. How do `autoDeploy` and `deployOnStartup` differ?
+6. Why should you not copy a WAR piecemeal directly into `appBase` when `autoDeploy=true`?
+7. Does reload/redeploy guarantee preserving `HttpSession`? What factors determine this?
+8. Why must threads, `ThreadLocal`s, and executors be cleaned up when a Context reloads or undeploys?
+9. When do you need to restart all of Tomcat instead of reloading a Context?
+10. Design a redeploy and rollback workflow for two Tomcat instances behind a load balancer.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Deploy tạo Context từ WAR, thư mục hoặc Context descriptor; start và stop thay đổi trạng thái chạy của Context; reload khởi tạo lại cùng ứng dụng đã deploy; undeploy gỡ Context khỏi Tomcat; còn redeploy thay phiên bản artifact hoặc cấu hình triển khai. Lựa chọn đúng thao tác giúp giới hạn phạm vi gián đoạn và tránh mất dữ liệu ngoài dự kiến. Trong production, hãy coi artifact là bất biến, dùng staging và quy trình drain/verify, theo dõi session cùng classloader, giữ khả năng rollback và luôn xác minh build đang thực sự được phục vụ sau mỗi lần phát hành.
+Deploy creates a Context from a WAR, directory, or Context descriptor; start and stop alter a Context's running state; reload reinitializes the same already-deployed application; undeploy removes a Context from Tomcat; and redeploy replaces the artifact version or deployment configuration. Choosing the right operation limits disruption scope and prevents unexpected data loss. In production, treat artifacts as immutable, use staging and drain/verify workflows, monitor sessions and classloaders, maintain rollback capability, and always verify which build is actually being served after every release.

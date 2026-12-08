@@ -1,34 +1,34 @@
-# Triển khai dệt khi nạp trong môi trường có nhiều bộ nạp lớp
+# Deploying Load-Time Weaving in Multi-ClassLoader Environments
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong **Aspect-Oriented Programming (AOP)**, *weaving* (dệt) là quá trình đưa logic của aspect vào các vị trí **join point** phù hợp trong chương trình. Với **load-time weaving (LTW)**, weaver biến đổi bytecode **trong quá trình class loader nạp và định nghĩa lớp cho JVM**, thay vì bắt buộc tạo sẵn mọi lớp đã dệt lúc build.
+In **Aspect-Oriented Programming (AOP)**, *weaving* is the process of inserting aspect logic into matching **join points** in a program. With **load-time weaving (LTW)**, the weaver transforms bytecode **as a class loader loads and defines classes for the JVM**, instead of requiring all woven classes to be pre-generated at build time.
 
-Khi hệ thống chỉ có một class loader ứng dụng, việc thiết lập LTW có thể trông đơn giản: cung cấp aspect, cấu hình pointcut và bật weaver từ đầu. Nhưng hệ thống plugin, ứng dụng cách ly theo tenant, máy chủ có nhiều module, test sandbox, chương trình có loader tự viết hoặc nền tảng nạp mã động thường có **nhiều class loader**. Khi đó, câu hỏi thực sự là:
+When a system has only one application class loader, setting up LTW can look straightforward: provide aspects, configure pointcuts, and enable the weaver from startup. However, plugin architectures, multi-tenant isolated apps, multi-module servers, test sandboxes, applications with custom loaders, or dynamic code-loading platforms often involve **multiple class loaders**. In those settings, the real questions are:
 
-- Loader nào **định nghĩa** lớp đích? Loader nào chỉ **ủy quyền** yêu cầu nạp cho loader khác?
-- Aspect, thư viện runtime và cấu hình weaving có **hiển thị** với loader sẽ định nghĩa lớp đích hay không?
-- Agent/weaver đã hoạt động **trước thời điểm lớp đích được định nghĩa** chưa?
-- Hai lớp có cùng tên nhị phân nhưng do hai loader khác nhau định nghĩa có được dệt, khởi tạo và quản lý trạng thái như hai thực thể riêng không?
-- Khi triển khai hoặc gỡ plugin, những tham chiếu nào khiến loader cũ không thể được thu gom rác?
+- Which loader **defines** the target class? Which loaders merely **delegate** load requests to another loader?
+- Are the aspects, runtime libraries, and weaving configuration **visible** to the loader that will define the target class?
+- Was the agent/weaver already active **before the target class was defined**?
+- Are two classes with the same binary name defined by two different loaders woven, initialized, and state-managed as two distinct entities?
+- When unloading or redeploying a plugin, which references prevent the old loader from being garbage collected?
 
-Bài dùng **AspectJ** làm ví dụ thực tế cho LTW và cú pháp pointcut; các nguyên tắc về danh tính lớp, ủy quyền class loader và thời điểm định nghĩa lớp áp dụng rộng trong Java. Các công cụ AOP khác có thể có tập join point và cách tích hợp riêng. Mục tiêu là hiểu cơ chế, triển khai có giới hạn, kiểm chứng được từng loader và chẩn đoán lỗi chính xác.
+This lesson uses **AspectJ** as a practical example for LTW and pointcut syntax; the principles of class identity, class loader delegation, and class definition timing apply broadly across Java. Other AOP tools may have their own join point sets and integration hooks. The goal is to understand the mechanics, deploy within clear boundaries, verify per loader, and diagnose issues accurately.
 
-## 2. Ba kiểu weaving và giới hạn của LTW
+## 2. Three Weaving Modes and LTW Boundaries
 
-| Kiểu | Thời điểm | Đầu vào điển hình | Tính chất |
+| Mode | Timing | Typical inputs | Properties |
 | --- | --- | --- | --- |
-| Compile-time weaving (CTW) | Khi biên dịch nguồn | Java/AspectJ source | Compiler tạo ra bytecode đã dệt. |
-| Post-compile/binary weaving | Sau khi có `.class`/JAR, trước khi nạp | Bytecode có sẵn | Tạo artifact mới đã dệt. |
-| Load-time weaving (LTW) | Khi một loader chuẩn bị định nghĩa class | Bytecode đi qua class loading/transformer | Biến đổi tại thời điểm nạp, phụ thuộc loader và cấu hình nhìn thấy lúc đó. |
+| Compile-time weaving (CTW) | When compiling sources | Java/AspectJ sources | Compiler emits woven bytecode. |
+| Post-compile/binary weaving | After `.class`/JAR exists, before loading | Existing bytecode | Produces a new woven artifact. |
+| Load-time weaving (LTW) | When a loader prepares to define a class | Bytecode passing through class loading/transformer | Transformed at load time, depending on the loader and configuration visible then. |
 
-LTW không đồng nghĩa với “đợi phương thức chạy rồi mới chèn advice”. **Khi một lớp đã được JVM định nghĩa**, chỉ bật agent hoặc thêm aspect sau đó **không tự động** dệt lại lớp ấy. Java Instrumentation có những API liên quan đến retransformation/redefinition, nhưng đó là cơ chế khác, chịu giới hạn riêng; không coi AspectJ LTW thông thường là giải pháp tự động dệt lại mọi lớp đã nạp.
+LTW does not mean "wait until a method runs and then inject advice." **Once a class has been defined by the JVM**, enabling an agent or adding an aspect afterward **does not automatically** reweave that class. Java Instrumentation provides APIs for retransformation/redefinition, but that is a separate mechanism with its own constraints; never treat standard AspectJ LTW as a solution that automatically reweaves already-loaded classes.
 
-Trong mô hình AspectJ, dệt tại thời điểm nạp có thể được kích hoạt bởi một class loader tích hợp khả năng weaving, hoặc bởi một Java instrumentation agent như `-javaagent:/path/to/aspectjweaver.jar`. Hai cách khởi tạo khác nhau nhưng đều phải tôn trọng quan hệ class loader và thời điểm định nghĩa lớp.
+In the AspectJ model, load-time weaving can be triggered either by a weaving-capable class loader or by a Java instrumentation agent such as `-javaagent:/path/to/aspectjweaver.jar`. Both initialization styles differ in setup, yet both must respect class loader relationships and class definition timing.
 
-## 3. Danh tính lớp Java trong hệ thống nhiều loader
+## 3. Java Class Identity in Multi-Loader Systems
 
-Trong JVM, danh tính runtime của một class về thực chất được xác định bởi **tên nhị phân cùng defining class loader**. Tên `com.example.Plugin` giống hệt nhau không có nghĩa là cùng `Class<?>`.
+In the JVM, the runtime identity of a class is essentially determined by **its binary name paired with its defining class loader**. An identical `com.example.Plugin` name does not mean the same `Class<?>`.
 
 ```text
 Bootstrap / Platform
@@ -40,53 +40,53 @@ Application loader ──────── common API + shared aspect
           └── PluginLoader-B ─── com.acme.plugin.Worker
 ```
 
-Nếu cả hai plugin loader tự định nghĩa bytecode `com.acme.plugin.Worker`, ta có hai class runtime khác nhau:
+If both plugin loaders define `com.acme.plugin.Worker` bytecode themselves, you get two distinct runtime classes:
 
 - `workerA.getName().equals(workerB.getName())` → `true`.
 - `workerA == workerB` → `false`.
-- Method, static field, static initializer và class-level state của Worker thuộc từng bản định nghĩa riêng.
-- Ép kiểu đối tượng Worker-A sang Worker-B có thể gây `ClassCastException` hoặc `Class<?>` mismatch dù tên lớp giống nhau.
-- Mỗi loader có tập lớp/resource tìm thấy và cơ chế ủy quyền riêng; do đó cùng một tên pointcut không đảm bảo mọi loader đều được weaving giống nhau.
+- Methods, static fields, static initializers, and class-level state of Worker belong to each separate definition.
+- Casting an instance of Worker-A to Worker-B can throw `ClassCastException` or cause a `Class<?>` mismatch despite identical names.
+- Each loader has its own visible classes/resources and delegation rules; hence the same pointcut name does not guarantee identical weaving across all loaders.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-**Initiating loader:** loader nhận yêu cầu nạp lớp; có thể nhờ loader cha thực hiện.
+**Initiating loader:** the loader that receives a class-load request; it may delegate to a parent loader.
 
-**Defining loader:** loader thực sự gọi cơ chế định nghĩa class trong JVM. Đây mới là loader quyết định danh tính class và ranh giới LTW của lớp đó.
+**Defining loader:** the loader that actually invokes the JVM class-definition mechanism. This loader defines the class identity and the LTW boundary for that class.
 
-**Thread context class loader (TCCL):** loader do thread giữ trong `Thread.currentThread().getContextClassLoader()`. Một số thư viện dùng nó để tra cứu service/resource, nhưng nó **không tự biến thành defining loader** của class, cũng không tự quyết định class nào được LTW dệt. Phải quan sát trực tiếp `SomeClass.class.getClassLoader()`.
+**Thread context class loader (TCCL):** the loader held by a thread in `Thread.currentThread().getContextClassLoader()`. Some libraries use it to look up services/resources, but it **does not automatically become the defining loader** of a class, nor does it decide which classes LTW weaves. Inspect `SomeClass.class.getClassLoader()` directly.
 
-### Ủy quyền parent-first và loader tự tùy biến
+### Parent-First Delegation and Custom Loaders
 
-Nhiều loader Java hoạt động theo kiểu **parent-first**: hỏi parent trước, sau đó mới tìm trong nội bộ. Nếu parent đã có `com.acme.plugin.Worker`, hai child loader có thể chỉ nhận đúng class parent đã định nghĩa. Khi đó chúng **không** tạo hai bản class độc lập dù đều có cùng file `Worker.class` trong URL riêng.
+Many Java loaders follow **parent-first** delegation: ask the parent first, and only search locally if the parent cannot find it. If the parent already has `com.acme.plugin.Worker`, two child loaders may both receive the exact same class defined by the parent. In that case they **do not** create two independent class definitions even if both hold `Worker.class` in their own URLs.
 
-Một số hệ thống plugin cố ý dùng child-first cho namespace plugin. Điều đó thay đổi nơi class được định nghĩa, khả năng nhìn thấy resource, khả năng dùng aspect và rủi ro xung đột kiểu. Không nên thay delegation strategy chỉ để “ép aspect chạy” mà chưa xét compatibility, isolation và an toàn.
+Some plugin frameworks intentionally use child-first delegation for plugin namespaces. That alters where classes are defined, resource visibility, aspect availability, and type-conflict risks. Never alter delegation strategies just to "force an aspect to run" without evaluating compatibility, isolation, and safety.
 
-## 4. Ba quy tắc cốt lõi khi LTW gặp nhiều class loader
+## 4. Three Core Rules When LTW Meets Multiple Class Loaders
 
-Tài liệu AspectJ quy định rõ ba nguyên tắc:
+AspectJ documentation explicitly defines three principles:
 
-1. **Aspect phải được khai báo cho weaver trước khi các lớp đích được nạp.** Nếu class đã được định nghĩa rồi mới thêm aspect/cấu hình, các join point trên class đó có thể bị bỏ lỡ.
-2. **Weaver dùng được các aspect nhìn thấy từ loader đang dệt hoặc các loader cha của nó.** Aspect nằm riêng trong loader con A không mặc định hiển thị cho loader con B.
-3. **Một class loader chỉ có thể dệt những class do chính nó định nghĩa.** Loader con không thể quay lại dệt class đã được parent hoặc loader ủy quyền khác định nghĩa.
+1. **Aspects must be known to the weaver before target classes are loaded.** If a class is defined before the aspect/configuration is added, join points on that class can be missed.
+2. **A weaver can see aspects visible from the weaving loader or its parent loaders.** An aspect residing solely inside child loader A is not visible by default to child loader B.
+3. **A class loader can only weave classes that it defines itself.** A child loader cannot reach up to weave classes already defined by its parent or another delegated loader.
 
-Diễn giải bằng ví dụ:
+Illustrated by example:
 
-| Class đích | Defining loader | Aspect được đặt ở | Kết luận cần kiểm tra |
+| Target class | Defining loader | Aspect located in | Conclusion to verify |
 | --- | --- | --- | --- |
-| `PluginA.Worker` | PluginLoader-A | Application loader (parent của A) | Aspect có thể nhìn thấy từ A; A cần cấu hình/agent đúng để dệt. |
-| `PluginB.Worker` | PluginLoader-B | PluginLoader-A | B không thấy aspect của A theo sibling isolation thông thường. |
-| `SharedApi` | Application loader | PluginLoader-A | A không được dệt lại `SharedApi` do parent đã định nghĩa. |
-| `Worker` cùng tên ở A và B | Mỗi plugin loader riêng | Shared parent | Có thể dệt hai class độc lập; phải kiểm tra cả hai. |
-| `Worker` đã được định nghĩa trước khi bật LTW | Bất kỳ loader | Aspect khai báo muộn | Không tự kỳ vọng weaving hồi tố. |
+| `PluginA.Worker` | PluginLoader-A | Application loader (parent of A) | Aspect is visible from A; A needs proper config/agent to weave. |
+| `PluginB.Worker` | PluginLoader-B | PluginLoader-A | B does not see A's aspect under standard sibling isolation. |
+| `SharedApi` | Application loader | PluginLoader-A | A cannot reweave `SharedApi` already defined by parent. |
+| Same-named `Worker` in A and B | Each separate plugin loader | Shared parent | Two independent classes can be woven; verify both. |
+| `Worker` defined before LTW enabled | Any loader | Late-declared aspect | Do not expect retroactive weaving. |
 
-“Có thể nhìn thấy” là **điều kiện cần**, chưa đủ. Còn phải có cấu hình `META-INF/aop.xml` thích hợp, class nằm trong vùng `include/exclude`, các pointcut thực sự khớp join point, aspect/runtime tương thích và agent được bật đúng thời điểm.
+"Visible" is a **necessary condition**, not sufficient on its own. You still need an appropriate `META-INF/aop.xml`, the class inside the `include/exclude` scope, pointcuts that actually match join points, compatible aspect/runtime versions, and the agent enabled at the right time.
 
-**Lỗi thường gặp:** đặt `aspectjweaver.jar` trên classpath ứng dụng chính, thấy agent khởi động, rồi kết luận mọi class của mọi plugin đã được dệt. Điều này không đúng nếu plugin loader không nhìn thấy aspect/cấu hình, không đi qua transformer phù hợp, class đã được nạp trước hoặc pattern loại class đích.
+**Common mistake:** placing `aspectjweaver.jar` on the main application classpath, seeing the agent start, and concluding all classes in every plugin were woven. That fails if plugin loaders cannot see the aspect/config, bypass the transformer, loaded classes early, or are excluded by patterns.
 
-## 5. Kiến trúc triển khai được khuyến nghị
+## 5. Recommended Deployment Architecture
 
-Một sơ đồ khả thi cho nhiều plugin có chung quy tắc tracing:
+A viable layout when multiple plugins share a tracing policy:
 
 ```text
 JVM startup
@@ -98,36 +98,36 @@ JVM startup
               ├── HostMain
               │
               ├── PluginLoader-A
-              │     └── demo.Plugin (được A định nghĩa)
+              │     └── demo.Plugin (defined by A)
               │
               └── PluginLoader-B
-                    └── demo.Plugin (được B định nghĩa)
+                    └── demo.Plugin (defined by B)
 ```
 
-Luồng triển khai:
+Deployment flow:
 
-1. Khởi chạy JVM với agent đúng phiên bản.
-2. Đưa aspect dùng chung và `META-INF/aop.xml` vào vị trí có thể được các loader cần dệt nhìn thấy. Với parent-first, shared parent thường là lựa chọn dễ kiểm soát.
-3. Để class plugin chỉ được định nghĩa trong plugin loader tương ứng, tránh đặt trùng bản plugin trong classpath cha.
-4. Trong XML, **chỉ định rõ aspect** và thu hẹp những class cần weave bằng type pattern.
-5. Tải từng plugin, ghi nhận defining loader của từng class và kiểm tra số lần advice chạy.
-6. Khi unload/reload plugin, loại mọi tham chiếu lâu dài đến class/instance/loader cũ, sau đó mới đánh giá khả năng GC.
+1. Start the JVM with the matching agent version.
+2. Place shared aspects and `META-INF/aop.xml` where all target loaders can see them. With parent-first delegation, the shared parent is typically easiest to control.
+3. Ensure plugin classes are defined only inside their respective plugin loaders, avoiding duplicate plugin copies on the parent classpath.
+4. In XML, **explicitly declare aspects** and narrow target classes using type patterns.
+5. Load each plugin, verify the defining loader of each class, and check advice execution counts.
+6. On plugin unload/reload, clear all long-lived references to old classes/instances/loaders before evaluating GC eligibility.
 
-Cấu trúc không nhất thiết luôn như vậy. Có hệ thống chọn aspect **riêng cho mỗi plugin** để tránh chia sẻ state, hoặc dùng class loader có hỗ trợ weaving đặc biệt. Nhưng mỗi lựa chọn phải công khai ranh giới aspect visibility, runtime dependency, configuration discovery, class identity và lifecycle.
+This structure is not the only valid one. Some systems keep aspects **per plugin** to avoid shared state, or use weaving-aware custom class loaders. Every choice, however, must explicitly document aspect visibility, runtime dependencies, configuration discovery, class identity, and lifecycle boundaries.
 
-### Khi nên đặt aspect ở parent?
+### When Should Aspects Live in the Parent?
 
-Đặt aspect ở shared parent phù hợp khi muốn cùng một chính sách chạy trên nhiều plugin và chấp nhận rằng **bản class của aspect có thể được chia sẻ**. Điều này không có nghĩa advice/state tự cô lập theo tenant. Nếu aspect singleton chứa một `static Map` theo đối tượng plugin hoặc có instance field mutable, các plugin có thể cùng tác động lên state ấy. Nếu thiết kế cần isolation, phải định nghĩa state key và lifecycle rõ ràng, hoặc bố trí aspect ở loader riêng theo yêu cầu.
+Placing aspects in a shared parent fits when one policy applies across plugins and you accept that **the aspect class itself may be shared**. That does not mean advice/state is automatically isolated per tenant. If a singleton aspect holds a `static Map` keyed by plugin objects or mutable instance fields, plugins can affect each other's state. If isolation is required, define explicit state keys and lifecycles, or place aspects in isolated child loaders as appropriate.
 
-### Khi nào aspect nên ở child?
+### When Should Aspects Live in the Child?
 
-Khi từng plugin có chính sách riêng hoặc mã aspect không được chia sẻ với các plugin khác. Cần đảm bảo plugin loader thấy chính aspect đó và runtime mà nó dùng; aspect của plugin A không đương nhiên khả dụng với plugin B. Nếu cùng một tên aspect được định nghĩa ở hai child loader, đó là **hai class runtime khác nhau**, mang state/lifecycle riêng.
+When each plugin owns a distinct policy or aspect code must not be shared across plugins. Ensure the plugin loader can see both that aspect and the runtime it depends on; plugin A's aspect is not automatically available to plugin B. If the same aspect name is defined in two child loaders, those are **two separate runtime classes** with independent state and lifecycles.
 
-## 6. Cấu hình `META-INF/aop.xml` và phạm vi loader
+## 6. `META-INF/aop.xml` Configuration and Loader Scope
 
-Với AspectJ LTW, các tệp `META-INF/aop.xml` **nằm trên đường tìm kiếm tài nguyên của class loader** được dùng để cấu hình weaver. Một loader có thể nhìn thấy nhiều `aop.xml`, ví dụ một file trong shared parent và một file riêng trong plugin.
+In AspectJ LTW, `META-INF/aop.xml` files **discoverable on a class loader's resource search path** configure the weaver. One loader may see multiple `aop.xml` files—for instance, one in the shared parent and another inside a plugin.
 
-Cấu hình mẫu:
+Sample configuration:
 
 ```xml
 <aspectj>
@@ -140,28 +140,28 @@ Cấu hình mẫu:
 </aspectj>
 ```
 
-Giải thích:
+Explanation:
 
-- `<aspect name="demo.TraceAspect"/>` **khai báo aspect** cho weaver; chỉ `include` không tự “tìm” aspect chưa được khai báo.
-- `<include within="demo.Plugin"/>` giới hạn class đích theo type pattern. Dùng chính xác namespace triển khai; không mở rộng thành `*..*` khi không cần.
-- `options="-showWeaveInfo"` bật thông tin dệt có ích khi kiểm chứng; ở production nên cân nhắc mức log để tránh chi phí và nhiễu.
-- Cấu hình được đọc theo **loader/resource visibility**; cùng một file đặt trong resource path của parent có thể được nhiều child nhìn thấy theo delegation, nhưng việc dệt từng child vẫn phải được kiểm tra riêng.
+- `<aspect name="demo.TraceAspect"/>` **declares the aspect** to the weaver; `include` alone does not auto-discover undeclared aspects.
+- `<include within="demo.Plugin"/>` restricts target classes via type patterns. Use exact deployment namespaces; avoid expanding to `*..*` unnecessarily.
+- `options="-showWeaveInfo"` enables helpful weave diagnostics during verification; in production, weigh logging verbosity to avoid overhead and noise.
+- Configurations are read per **loader/resource visibility**; a file on the parent's resource path can be seen by children via delegation, though weaving in each child must still be verified individually.
 
-Một số chi tiết cần biết:
+Important details:
 
-1. Khi có **nhiều file `aop.xml` hiển thị**, các khai báo, tùy chọn và filter có thể được kết hợp theo quy tắc của weaver. Không mặc định mỗi file là một “sandbox” độc lập.
-2. Các mục `<aspects><include .../></aspects>` và `<aspects><exclude .../></aspects>` lọc **tập aspect đã khai báo**; các mục `<weaver><include .../></weaver>` và `<weaver><exclude .../></weaver>` lọc **tập type sẽ dệt**. Nhầm hai vị trí này dễ khiến aspect mất hiệu lực hoặc weave sai class.
-3. Nếu không có `weaver include`, phạm vi có thể rất rộng (các type không bị loại), tăng thời gian nạp và rủi ro chạm code của thư viện.
-4. Nếu môi trường expose nhiều bản khác nhau của cùng aspect hoặc nhiều file XML định nghĩa trùng một *concrete-aspect* cùng tên, có thể phát sinh lỗi/xung đột. Hãy kiểm tra resource enumeration và ownership.
-5. Khi include/exclude không chọn class nào, **agent vẫn có thể báo khởi động bình thường** mà advice không xuất hiện.
+1. When **multiple `aop.xml` files are visible**, declarations, options, and filters can merge according to weaver rules. Never assume each file acts as an isolated "sandbox."
+2. `<aspects><include .../></aspects>` and `<aspects><exclude .../></aspects>` filter **declared aspects**; `<weaver><include .../></weaver>` and `<weaver><exclude .../></weaver>` filter **types to weave**. Mixing up these two sections easily disables aspects or weaves wrong classes.
+3. Omitting `weaver include` can widen scope dramatically (all non-excluded types), increasing load time and risking touching third-party library code.
+4. Exposing multiple versions of the same aspect or defining conflicting same-named *concrete-aspects* across XML files can cause errors/conflicts. Audit resource enumeration and ownership.
+5. When include/exclude matches zero classes, **the agent can still start normally** while advice never executes.
 
-Các mẫu type trong `within` là **pattern**, không phải đường dẫn filesystem hay tên module. Ví dụ `com.acme.plugin..*` đại diện các kiểu trong package và package con theo cú pháp AspectJ; không bao gồm namespace ngoài vùng đó.
+Type patterns in `within` are **patterns**, not filesystem paths or module names. For instance, `com.acme.plugin..*` matches types in that package and subpackages per AspectJ syntax, excluding namespaces outside that tree.
 
-## 7. Ví dụ chạy: cùng một class được hai URLClassLoader định nghĩa và dệt riêng
+## 7. Runnable Example: Same Class Defined and Woven Independently by Two URLClassLoaders
 
-Ví dụ chứng minh ba việc: parent thấy aspect/cấu hình, hai child loader tự định nghĩa cùng tên binary class, và advice chạy khi hai bản class được tải dưới LTW. Đây là **chương trình đầy đủ** với JDK 17+ và AspectJ compiler/weaver tương thích; không cần máy chủ ứng dụng.
+This example proves three facts: the parent sees the aspect/config, two child loaders independently define the same binary class name, and advice runs when both class definitions load under LTW. It is a **complete program** for JDK 17+ and a compatible AspectJ compiler/weaver, requiring no application server.
 
-### 7.1. Cấu trúc tệp
+### 7.1. File Layout
 
 ```text
 project/
@@ -176,7 +176,7 @@ project/
         └── aop.xml
 ```
 
-**Tệp `plugin-src/demo/Plugin.java`:**
+**File `plugin-src/demo/Plugin.java`:**
 
 ```java
 package demo;
@@ -188,7 +188,7 @@ public class Plugin {
 }
 ```
 
-**Tệp `src-host/demo/TraceAspect.aj`:**
+**File `src-host/demo/TraceAspect.aj`:**
 
 ```java
 package demo;
@@ -200,7 +200,7 @@ public aspect TraceAspect {
 }
 ```
 
-**Tệp `src-host/META-INF/aop.xml`:**
+**File `src-host/META-INF/aop.xml`:**
 
 ```xml
 <aspectj>
@@ -213,7 +213,7 @@ public aspect TraceAspect {
 </aspectj>
 ```
 
-**Tệp `src-host/HostMain.java`:**
+**File `src-host/HostMain.java`:**
 
 ```java
 import java.net.URL;
@@ -249,17 +249,17 @@ public class HostMain {
 }
 ```
 
-**Điểm cố ý trong mã:**
+**Intentional choices in the code:**
 
-- Parent là application loader của `HostMain`, nơi lưu aspect và `aop.xml`.
-- Parent **không** có `demo.Plugin` trên classpath; bản bytecode này chỉ nằm trong `plugin-classes` để mỗi child tự định nghĩa.
-- Mỗi `URLClassLoader` có tên và URL giống nguồn bytecode nhưng là đối tượng loader khác nhau.
-- `getClassLoader()` dùng để kiểm tra defining loader; không dùng TCCL để suy ra class identity.
-- Reflection gọi đúng một lần `work()` trên mỗi bản class, đủ để đếm advice mà không cần framework.
+- The parent is `HostMain`'s application loader, holding the aspect and `aop.xml`.
+- The parent does **not** have `demo.Plugin` on its classpath; that bytecode exists only in `plugin-classes` so each child defines its own copy.
+- Both `URLClassLoader` instances have distinct names and identical bytecode source URLs, yet are separate loader objects.
+- `getClassLoader()` checks the defining loader; TCCL is never used to infer class identity.
+- Reflection invokes `work()` once on each class instance, enough to count advice executions without a framework.
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compiling and Running
 
-Giả sử biến `ASPECTJ_HOME` trỏ đến bản AspectJ tương thích với JDK 17 và lệnh `ajc` đã có trong `PATH`. Từ thư mục `project/`, ví dụ trên shell Linux/macOS:
+Assume `ASPECTJ_HOME` points to an AspectJ release compatible with JDK 17 and `ajc` is on `PATH`. From `project/`, on Linux/macOS shells:
 
 ```bash
 mkdir -p host-classes/META-INF plugin-classes
@@ -276,9 +276,9 @@ java \
   HostMain
 ```
 
-Nếu cài AspectJ theo cấu trúc khác, điều chỉnh đường dẫn JAR theo môi trường. Tệp `aspectjweaver.jar` được cung cấp cho JVM agent; compiler `ajc` cần runtime JAR trên classpath biên dịch. Trên Windows, dấu phân cách classpath là `;`; việc copy và biến môi trường cũng phải thay theo PowerShell/cmd.
+If AspectJ is installed with a different layout, adjust JAR paths accordingly. `aspectjweaver.jar` is passed to the JVM agent; `ajc` needs the runtime JAR on the compile classpath. On Windows, the classpath separator is `;`; adapt copying and environment variables for PowerShell/cmd.
 
-**Stdout nghiệp vụ dự kiến** (khi weaving thành công và bỏ qua các diagnostic riêng nếu môi trường bật verbose):
+**Expected business stdout** (when weaving succeeds, ignoring separate diagnostics if verbose logging is enabled):
 
 ```text
 [advice] work
@@ -291,29 +291,29 @@ loader-A-owns=true
 loader-B-owns=true
 ```
 
-Giải thích:
+Explanation:
 
-- Hai dòng `[advice] work` chứng minh advice chạy trên hai lần execution do **hai class runtime độc lập**.
-- `same-name=true` nhưng `same-class=false` phản ánh Java class identity.
-- Hai kiểm tra `loader-...-owns=true` xác nhận mỗi child là defining loader, do đó agent có thể áp dụng weaving tại ranh giới loader tương ứng.
-- Nếu bốn dòng nhận dạng cuối vẫn đúng nhưng không có dòng `[advice]`, việc định nghĩa class đã thành công mà **LTW hoặc pointcut/aspect visibility** chưa được xác minh; xem mục chẩn đoán.
+- Two `[advice] work` lines prove advice executed across two invocations belonging to **two independent runtime classes**.
+- `same-name=true` yet `same-class=false` reflects Java class identity.
+- Both `loader-...-owns=true` checks confirm each child was the defining loader, enabling the agent to weave at each loader's boundary.
+- If the last four identity lines remain true while `[advice]` lines are absent, class definition succeeded but **LTW or pointcut/aspect visibility** is unverified; check the diagnostic section.
 
-**Điểm kiểm thử quan trọng:** không cho `plugin-classes` vào `-cp` của lệnh chạy `HostMain`. Nếu vô tình đặt nó vào parent classpath, parent-first delegation có thể khiến cả A và B nhận *cùng class do parent định nghĩa*; bài kiểm thử nhiều loader sẽ không còn đúng.
+**Crucial test rule:** do not put `plugin-classes` onto `-cp` when launching `HostMain`. Accidentally adding it to the parent classpath causes parent-first delegation to give both A and B *the same class defined by the parent*; the multi-loader experiment becomes invalid.
 
-### 7.3. Thử nghiệm phản chứng
+### 7.3. Counter-Experiments
 
-1. **Tắt `-javaagent`:** cả hai child vẫn định nghĩa được `demo.Plugin` và in business, nhưng advice không chạy. Đây là dấu hiệu để tách lỗi cấu hình weaving khỏi lỗi classloading.
-2. **Đưa `plugin-classes` vào classpath parent:** tùy thứ tự nạp, cả hai yêu cầu có thể được parent đáp ứng; `same-class` có thể thành `true` và kiểm tra ownership thành `false`. Không còn phép thử “mỗi child định nghĩa class”.
-3. **Đặt aspect chỉ bên loader A:** B không đương nhiên nhìn thấy aspect A. Cần xét lại visibility, XML và đường đóng gói; không kết luận chỉ cần thêm một file XML ở B.
-4. **Nạp class trước khi cấu hình aspect:** không kỳ vọng LTW chuẩn dệt hồi tố; tạo loader mới/nạp class mới với cấu hình đúng sẽ là phép thử rõ ràng hơn.
+1. **Remove `-javaagent`:** both children still define `demo.Plugin` and print business output, while advice never runs. This separates weaving configuration failures from class-loading failures.
+2. **Add `plugin-classes` to the parent classpath:** depending on load order, the parent satisfies both requests; `same-class` becomes `true` and ownership checks become `false`. You are no longer testing "each child defines the class."
+3. **Place the aspect only inside loader A:** B will not automatically see A's aspect. Revisit visibility, XML placement, and packaging rather than assuming adding an XML file in B alone fixes it.
+4. **Load classes before configuring aspects:** do not expect standard LTW to weave retroactively; creating a fresh loader or loading classes after proper configuration is the valid test.
 
-Ví dụ này minh họa kiến trúc, không có nghĩa mọi hệ thống plugin có khả năng đặt aspect ở parent. Thực tế phải tuân theo delegation policy, module descriptors, security constraints, classloader custom implementation và thứ tự transformer.
+This example illustrates the architecture, not that every plugin system allows putting aspects in the parent. Real environments must obey delegation policies, module descriptors, security constraints, custom classloader implementations, and transformer ordering.
 
-## 8. Thiết kế classpath và đóng gói nhiều plugin
+## 8. Designing Classpaths and Packaging for Multiple Plugins
 
-### 8.1. Tách API chung khỏi implementation
+### 8.1. Separating Shared APIs from Implementations
 
-Kiến trúc thường dùng:
+Common architecture:
 
 ```text
 Shared parent loader
@@ -325,63 +325,63 @@ Shared parent loader
         └── plugin-B loader → com.acme.pluginB.Worker
 ```
 
-API contract nằm ở shared parent giúp `PluginApi` chỉ có một danh tính class dùng chung. Các implementation nằm ở child để hỗ trợ thay thế, nạp lại và cách ly. Aspect có thể đặt tại parent nếu cần quan sát cả hai, với include pattern như `com.acme.pluginA..*` và `com.acme.pluginB..*` hoặc một namespace chung phù hợp.
+Keeping the API contract in the shared parent gives `PluginApi` a single shared class identity. Implementations sit in child loaders to support replacement, reloading, and isolation. Aspects can live in the parent to observe both, using include patterns such as `com.acme.pluginA..*` and `com.acme.pluginB..*` or a shared parent namespace.
 
-Để plugin implement interface được chia sẻ, đừng đóng gói lại bản class `PluginApi` vào child theo cách child-first tự định nghĩa bản trùng. Nếu không, cùng một interface trên source có thể trở thành hai runtime types không assign được.
+For plugins to implement the shared interface, never package a duplicate `PluginApi` class inside a child using child-first loading. Otherwise, the same source-level interface becomes two incompatible runtime types.
 
-### 8.2. Tránh tạo hai bản runtime AspectJ không tương thích
+### 8.2. Avoiding Two Incompatible AspectJ Runtime Copies
 
-Khi plugin đem theo `aspectjrt.jar` hoặc `aspectjweaver.jar` riêng, các loader có thể nhìn thấy bản khác nhau của các kiểu `org.aspectj.*`. Điều này tạo rủi ro version mismatch, linkage error và việc aspect tham chiếu runtime API khác với cái host đang dùng. Hãy xác định **ai sở hữu phiên bản weaver/runtime**, lớp nào thấy thư viện đó và có cần cô lập bản runtime riêng không.
+When plugins bundle their own `aspectjrt.jar` or `aspectjweaver.jar`, loaders may resolve different versions of `org.aspectj.*` types. This introduces version mismatch, linkage errors, and aspects referencing runtime APIs differing from the host's. Clearly establish **who owns the weaver/runtime version**, which classes see that library, and whether runtime isolation is needed.
 
-Một giải pháp “thêm mọi JAR vào mọi classpath” có thể tạm chữa `ClassNotFoundException` nhưng phá isolation. Cần quản lý dependency visibility có chủ đích, đặc biệt khi plugin thay đổi độc lập.
+"Put every JAR on every classpath" may temporarily silence `ClassNotFoundException` while destroying isolation. Manage dependency visibility intentionally, especially when plugins evolve independently.
 
-### 8.3. Chú ý classpath so với JPMS module path
+### 8.3. Classpath vs. JPMS Module Path
 
-Java 9+ có thêm Java Platform Module System (JPMS). *Class loader visibility* và *module readability/exports/opens* là các ranh giới khác nhau. Có thể loader nhìn thấy class nhưng liên kết/truy cập phản chiếu bị chặn bởi module boundary. Với named module, cần kiểm tra module graph và yêu cầu export/open cụ thể của phần mềm, không mặc định LTW luôn vượt qua module encapsulation.
+Java 9+ adds the Java Platform Module System (JPMS). *Class loader visibility* and *module readability/exports/opens* are distinct boundaries. A loader may see a class while linking or reflective access is blocked by module boundaries. With named modules, inspect the module graph and explicit export/open requirements rather than assuming LTW bypasses module encapsulation.
 
-Trong một môi trường dùng module layer riêng cho từng plugin, cần xác định **layer**, **class loader**, **module readability** và **thời điểm instrumentation**. Đừng coi module layer là class loader hoặc cho rằng thêm `--add-opens` tùy tiện sẽ sửa mọi lỗi weaving.
+In environments using separate module layers per plugin, track the **layer**, **class loader**, **module readability**, and **instrumentation timing**. Never equate a module layer with a class loader or assume tossing in `--add-opens` solves every weaving failure.
 
-## 9. Thứ tự khởi động và vòng đời class loader
+## 9. Startup Sequence and Class Loader Lifecycle
 
-Trình tự triển khai nên được thiết kế trước:
+Plan the initialization sequence ahead of time:
 
 ```text
-(1) JVM khởi động + đăng ký Java agent
+(1) JVM startup + register Java agent
       ↓
-(2) Shared aspect/runtime/config hiển thị
+(2) Shared aspect/runtime/config become visible
       ↓
-(3) Khởi tạo child loader hoặc plugin container
+(3) Initialize child loader or plugin container
       ↓
-(4) Child loader đọc/ủy quyền cấu hình, chuẩn bị class
+(4) Child loader reads/delegates config, prepares classes
       ↓
-(5) Bytecode class đích qua transformer/weaver
+(5) Target class bytecode passes through transformer/weaver
       ↓
-(6) JVM defineClass → Class<?> trở thành class đã định nghĩa
+(6) JVM defineClass → Class<?> becomes a defined class
       ↓
-(7) Gọi phương thức, kiểm tra advice
+(7) Invoke methods, verify advice
       ↓
-(8) Đóng loader, loại tham chiếu khi unload/redeploy
+(8) Close loader, clear references on unload/redeploy
 ```
 
-**Trạng thái “agent đã cài” không cho biết mọi bước sau đều đã xảy ra.** Một class có thể bị nạp do static initializer, reflection, dependency injection, service discovery, bytecode inspection hoặc cache của framework trước khi plugin init hoàn tất.
+**"Agent installed" does not guarantee subsequent steps occurred in order.** Classes can be loaded prematurely by static initializers, reflection, dependency injection, service discovery, bytecode scanning, or framework caches before plugin initialization finishes.
 
-Với reload plugin:
+When reloading plugins:
 
-- Loader mới định nghĩa class mới, dù tên và bytecode không đổi.
-- Class và instance từ loader cũ không thể tự biến thành class/instance từ loader mới.
-- Aspect đặt ở parent có thể giữ các tham chiếu đến class/instance/loader cũ trong static map, listener, thread, timer hoặc executor, làm loader cũ không unload được.
-- `URLClassLoader.close()` giải phóng tài nguyên mở của loader (ví dụ JAR handle), **không đảm bảo class unloading** nếu vẫn còn reachable objects/threads/references.
-- Không giữ `Class<?>` hoặc `Method` của child trong cache global vô hạn; sử dụng cache có lifecycle rõ ràng, weak references đúng chỗ và teardown các callback.
+- A new loader defines new classes, even if names and bytecode are unchanged.
+- Classes and instances from the old loader cannot convert into classes/instances from the new loader.
+- Aspects in the parent may hold references to old classes/instances/loaders inside static maps, listeners, threads, timers, or executors, preventing the old loader from unloading.
+- `URLClassLoader.close()` releases open loader resources (such as JAR file handles), **not guaranteeing class unloading** if reachable objects/threads/references remain.
+- Never store child `Class<?>` or `Method` objects in unbounded global caches; use lifecycle-scoped caches, appropriate weak references, and callback teardown.
 
-Việc class được dệt không cho phép đoán mức memory leak; phải quan sát heap dump, classloader instances còn sống, ThreadLocal và reference chains.
+Woven classes alone reveal nothing about memory leaks; inspect heap dumps, live classloader instances, ThreadLocals, and GC reference chains.
 
-## 10. Quan sát, logging và xác minh theo từng loader
+## 10. Observability, Logging, and Per-Loader Verification
 
-Để không đoán mò, kết hợp chứng cứ **từ JVM** và **từ weaver**.
+To avoid guessing, combine evidence **from the JVM** and **from the weaver**.
 
-### 10.1. Nhận diện loader của class và tài nguyên
+### 10.1. Identifying the Loader of Classes and Resources
 
-Java 17 có thể dùng:
+In Java 17, you can inspect:
 
 ```java
 Class<?> type = object.getClass();
@@ -391,9 +391,9 @@ System.out.println(defining);
 System.out.println(type.getModule());
 ```
 
-Đoạn này chỉ có thể chạy trong ngữ cảnh đã có biến `object`. Nếu `getClassLoader() == null`, class thuộc bootstrap loader; không phải lỗi tự thân. Giá trị `toString()` của loader (đôi khi kèm hash) phù hợp log chẩn đoán, không nên dùng để khẳng định danh tính duy nhất thay cho so sánh tham chiếu hoặc mapping theo lifecycle.
+This snippet can run only where an `object` reference already exists. If `getClassLoader() == null`, the class belongs to the bootstrap loader—not an error in itself. Loader `toString()` output (often including a hash) is useful in diagnostic logs, but should not replace reference equality or lifecycle mapping for establishing unique identity.
 
-Khi nghi ngờ `aop.xml`, kiểm tra việc enumeration tài nguyên với loader cụ thể:
+When suspecting `aop.xml` issues, inspect resource enumeration on the specific loader:
 
 ```java
 import java.net.URL;
@@ -409,11 +409,11 @@ public class ResourceProbe {
 }
 ```
 
-Đây là lớp utility, chưa phải chương trình độc lập có `main()`. Kết quả là các resource URL **nhìn thấy qua loader**; nó không chứng minh tất cả đều đã được weaver sử dụng theo ý muốn. Cần đối chiếu log của agent. Với loader tùy biến, thứ tự enumeration và parent delegation có thể khác nhau.
+This is a utility class, not a standalone program with `main()`. The output shows resource URLs **visible through that loader**; it does not prove all of them were used by the weaver as intended. Cross-check with agent logs. Under custom loaders, enumeration order and parent delegation may vary.
 
-### 10.2. Bật chẩn đoán AspectJ có mục tiêu
+### 10.2. Enabling Targeted AspectJ Diagnostics
 
-Ví dụ cấu hình tạm thời trong `META-INF/aop.xml`:
+Temporary diagnostic configuration in `META-INF/aop.xml`:
 
 ```xml
 <aspectj>
@@ -426,141 +426,141 @@ Ví dụ cấu hình tạm thời trong `META-INF/aop.xml`:
 </aspectj>
 ```
 
-Các tùy chọn phục vụ mục đích khác nhau:
+Each flag serves a distinct purpose:
 
-- `-verbose`: thông tin cấu hình/bootstrap của weaver.
-- `-debug`: thêm thông tin xử lý class, kể cả weaving/exclusion/ignore theo phiên bản.
-- `-showWeaveInfo`: thông tin khi class/advice được dệt.
-- JVM `-Daj.weaving.verbose=true` có thể hữu ích để đưa một số thông báo bootstrap ra sớm, trước khi phân tích cấu hình.
+- `-verbose`: weaver bootstrap and configuration information.
+- `-debug`: extra class-processing details, including weaving/exclusion/ignore notices depending on version.
+- `-showWeaveInfo`: messages when classes/advice are woven.
+- JVM `-Daj.weaving.verbose=true` can help surface early bootstrap messages before configuration parsing.
 
-Lưu ý hai tầng log: **weaver reports** cho thấy class nào được transform và aspect/advice nào được đăng ký; **application events** xác nhận đúng behavior trong thực thi. Một log báo weaver initialized chưa chứng minh mọi Plugin được weave; một dòng advice chưa chứng minh cả loader A/B đã được phủ.
+Watch two log tiers: **weaver reports** show which classes were transformed and which aspects/advice registered; **application events** verify actual runtime execution. A log saying the weaver initialized does not prove every Plugin was woven; one advice log line does not prove both loader A and loader B are covered.
 
-### 10.3. Bảng kiểm chứng khi có hai child loader
+### 10.3. Verification Matrix for Two Child Loaders
 
-| Kiểm tra | Loader A | Loader B | Cách xác minh |
+| Check | Loader A | Loader B | How to verify |
 | --- | --- | --- | --- |
 | Class binary name | `demo.Plugin` | `demo.Plugin` | `Class.getName()` |
-| Defining loader | A | B | So tham chiếu `getClassLoader()` với loader kỳ vọng |
-| Có `aop.xml` nhìn thấy | Có/không | Có/không | `getResources("META-INF/aop.xml")` |
-| Aspect nhìn thấy | Có/không | Có/không | Class/resource visibility và weaver registration |
-| Class match include/exclude | Có/không | Có/không | Cấu hình + diagnostics |
-| Advice được weave và thực thi | Có/không | Có/không | Weave info + test chạy phương thức |
-| Class bị load sớm | Có/không | Có/không | Log classloading/agent startup |
-| Loader unload được sau đóng | Đo riêng | Đo riêng | Heap analysis / lifecycle test |
+| Defining loader | A | B | Reference-compare `getClassLoader()` with expected loader |
+| `aop.xml` visible | Yes/no | Yes/no | `getResources("META-INF/aop.xml")` |
+| Aspect visible | Yes/no | Yes/no | Class/resource visibility and weaver registration |
+| Class matches include/exclude | Yes/no | Yes/no | Configuration + diagnostics |
+| Advice woven and executed | Yes/no | Yes/no | Weave info + method invocation test |
+| Class loaded early | Yes/no | Yes/no | Classloading/agent startup logs |
+| Loader unloads after close | Measure separately | Measure separately | Heap analysis / lifecycle test |
 
-Đừng chỉ báo “LTW đang chạy” ở mức JVM. Trong môi trường nhiều loader, kết luận có giá trị hơn là: *aspect X, configuration Y được nhìn thấy bởi loader A/B; class Z do loader đó định nghĩa, đã dệt; advice P chạy N lần trong workload cố định*.
+Never report only "LTW is running" at the JVM level. In multi-loader systems, a meaningful statement is: *aspect X and configuration Y are visible to loaders A/B; class Z defined by that loader was woven; advice P ran N times under a fixed workload*.
 
-## 11. Ma trận lỗi thường gặp và cách gỡ
+## 11. Common Failure Matrix and Debugging Steps
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm chứng |
+| Symptom | Likely cause | Verification path |
 | --- | --- | --- |
-| Có log agent khởi động nhưng không có advice | `aop.xml` không hiển thị, aspect chưa khai báo, include không match, class đã load trước | Xác minh resource, aspect list, weave info và timing. |
-| Advice chạy ở plugin A nhưng không ở B | Aspect/config nằm riêng trong A; B có class loader sibling | So loader graph, `getResources` và registered aspects ở B. |
-| Hai child nhưng chỉ một bản class được thấy | Parent đã định nghĩa target do parent-first delegation | Kiểm tra `a == b` và defining loader; bỏ target khỏi parent path khi muốn child ownership. |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Thiếu aspect/runtime/API trong loader visibility hoặc phụ thuộc của class | Kiểm tra binary name, dependency graph, classpath và loader links. |
-| `ClassCastException` giữa hai bản class cùng tên | Different defining loaders | Chia sẻ interface/API ở parent hoặc dùng boundary serialization/adaptation. |
-| `LinkageError` / verifier error | Bytecode transform conflict, trùng type khác loader, runtime version mismatch | Chốt exact exception, dump class, kiểm tra version/transformer order. |
-| Aspect không áp dụng cho class core | Class được định nghĩa bởi loader parent/bootstrap, hoặc bị loại bởi weaver rules | Xác định defining loader, kiểm tra supported scope/exclusions. |
-| Weaving chỉ hiệu lực sau restart | Class đã được định nghĩa từ trước khi cấu hình mới có hiệu lực | Đảm bảo agent/config sớm; thử loader mới và restart có kiểm soát. |
-| Redeploy plugin làm tăng heap | Static cache/aspect parent giữ class/instance/loader cũ | Heap dump, threads, listeners, ThreadLocal, teardown. |
-| Chậm khởi động/plugin loading | Too-broad `include`, debug logging, transform nhiều class | Giới hạn type pattern, đo class count và thời gian load. |
+| Agent startup logged, no advice runs | `aop.xml` invisible, undeclared aspect, include mismatch, class pre-loaded | Check resources, aspect list, weave info, and timing. |
+| Advice runs in plugin A, not in B | Aspect/config confined to A; B is a sibling loader | Check loader graph, `getResources`, and registered aspects in B. |
+| Two children, only one class copy seen | Parent defined target via parent-first delegation | Check `a == b` and defining loader; remove target from parent path for child ownership. |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Missing aspect/runtime/API in loader visibility or class dependencies | Inspect binary name, dependency graph, classpath, and loader links. |
+| `ClassCastException` between same-named classes | Different defining loaders | Share interfaces/APIs in parent or serialize/adapt across boundaries. |
+| `LinkageError` / verifier error | Bytecode transform conflict, duplicate cross-loader types, runtime version mismatch | Capture exact exception, dump class, inspect version/transformer order. |
+| Aspect skips core classes | Defined by parent/bootstrap loader, or excluded by weaver rules | Identify defining loader, verify supported scope/exclusions. |
+| Weaving takes effect only after restart | Class was already defined before new config took effect | Ensure early agent/config; test fresh loader and controlled restart. |
+| Plugin redeploy grows heap | Parent static caches/aspects retain old classes/instances/loaders | Heap dump, threads, listeners, ThreadLocals, teardown. |
+| Slow startup/plugin loading | Overly broad `include`, debug logging, transforming too many classes | Narrow type patterns, measure class counts and load times. |
 
-### Quy trình gỡ lỗi theo thứ tự
+### Ordered Debugging Procedure
 
-1. **Xác định đối tượng:** ghi class binary name, class loader thực tế, module và đường JAR của class đích.
-2. **Xem graph loader:** ai là parent, có child-first không, class đã được parent định nghĩa chưa?
-3. **Kiểm tra tài nguyên:** `META-INF/aop.xml` nào thực sự được loader thấy; có nhiều bản trùng không?
-4. **Kiểm tra aspect:** aspect class có trong loader hoặc parent, runtime API tương thích và được khai báo trong XML chưa?
-5. **Kiểm tra thời điểm:** Java agent có được kích hoạt từ JVM startup, trước khi class đích được định nghĩa?
-6. **Kiểm tra chọn class:** include/exclude có thực sự chứa target class, có namespace viết đúng không?
-7. **Kiểm tra join point:** advice pointcut loại `execution/call` có phù hợp thân phương thức hoặc call site được dệt không?
-8. **Bật weave info tạm thời:** đối chiếu từng loader/class, thay vì dựa vào stdout nghiệp vụ duy nhất.
-9. **Chạy case tối giản:** một phương thức ở A, một ở B; xác định số advice mong đợi rồi so sánh.
-10. **Đánh giá lifecycle:** khi plugin reload, class cũ có còn bị giữ bởi aspect/static cache/thread không?
+1. **Identify the target:** record binary class name, actual class loader, module, and JAR path of the target class.
+2. **Inspect the loader graph:** who is the parent, is child-first active, has the parent already defined the class?
+3. **Check resources:** which `META-INF/aop.xml` files are actually visible to the loader; are there duplicate copies?
+4. **Check aspects:** is the aspect class in the loader or parent, is the runtime API compatible, and is it declared in XML?
+5. **Check timing:** was the Java agent active from JVM startup before the target class was defined?
+6. **Check class selection:** do include/exclude patterns actually cover the target class with exact namespaces?
+7. **Check join points:** does the `execution/call` pointcut match the woven method body or call site?
+8. **Temporarily enable weave info:** cross-check per loader/class rather than relying solely on business stdout.
+9. **Run a minimal case:** one method in A, one in B; establish expected advice counts and compare.
+10. **Evaluate lifecycle:** on plugin reload, do aspect/static caches/threads still retain old classes?
 
-Nếu đã có nhiều agent chuyển đổi bytecode, ghi rõ **thứ tự transformer**, phạm vi class, phiên bản và biến đổi nào được thực hiện. Bytecode từ transformer trước có thể là đầu vào cho transformer sau; thứ tự có thể quan trọng và gây ra lỗi không xuất hiện ở môi trường chỉ có một agent.
+If multiple bytecode-transforming agents exist, document **transformer ordering**, class scopes, versions, and what transformations each performs. Bytecode emitted by an earlier transformer becomes input to the next; ordering can matter and trigger bugs absent in single-agent environments.
 
-## 12. Những giới hạn kỹ thuật phải tôn trọng
+## 12. Technical Limitations to Respect
 
-### 12.1. Không phải mọi class đều có thể weave bằng một cấu hình
+### 12.1. Not Every Class Can Be Woven with One Configuration
 
-Theo tài liệu LTW AspectJ, một số namespace hạ tầng như `org.aspectj.*` và các class nền tảng `java.*`, `javax.*` thuộc nhóm không được expose cho LTW của chính AspectJ, bất kể include. Cũng cần phân biệt: có thể weave một **call join point** nằm trong class ứng dụng được dệt khi nó gọi API nền tảng, nhưng điều đó không đồng nghĩa bytecode của class nền tảng đã bị dệt.
+Per AspectJ LTW documentation, certain infrastructure namespaces such as `org.aspectj.*` and core platform classes like `java.*`, `javax.*` are not exposed to AspectJ's own LTW regardless of includes. Also distinguish: you can weave a **call join point** inside a woven application class when it calls a platform API, without modifying the bytecode of the platform class itself.
 
-### 12.2. Loader tự viết có thể có hành vi đặc biệt
+### 12.2. Custom Loaders Can Have Non-Standard Behavior
 
-Các loader custom có thể kiểm soát `findClass`, parent delegation, URL/resource visibility, package sealing, bytecode generation và cách nạp JAR. Không mặc định `URLClassLoader` trong ví dụ bao phủ mọi plugin framework. Nếu loader tạo lớp động hoặc không cung cấp resource thông thường, cần kiểm tra agent/weaver thực sự nhận bytecode nào.
+Custom loaders can customize `findClass`, parent delegation, URL/resource visibility, package sealing, dynamic bytecode generation, and JAR loading. Never assume `URLClassLoader` in the example covers every plugin framework. If a loader synthesizes classes or omits standard resource lookups, verify what bytecode the agent/weaver actually sees.
 
-### 12.3. Class initialization khác với class definition
+### 12.3. Class Initialization Differs from Class Definition
 
-`Class.forName(name, true, loader)` yêu cầu nạp/khởi tạo class theo ngữ nghĩa API, nhưng quan trọng hơn cho LTW là **lớp được định nghĩa lúc nào**. Class có thể được define trước khi static initializer chạy hoặc trước lần gọi phương thức đầu tiên. Do đó “chưa gọi method lần nào” không chứng minh class còn cơ hội được LTW dệt.
+`Class.forName(name, true, loader)` requests loading/initializing per the API, yet what matters for LTW is **when the class is defined**. A class can be defined before its static initializer runs or before its first method call. Therefore, "never called a method yet" does not prove the class can still be woven by LTW.
 
-### 12.4. Nạp lại và dệt lại là hai vấn đề khác nhau
+### 12.4. Reloading and Reweaving Are Two Distinct Problems
 
-Class loader mới có thể định nghĩa lại class cùng tên như một **runtime identity mới**, khiến LTW có cơ hội xử lý bytecode khi nạp. Đó không phải là weave lại **Class<?> đã tồn tại**. AspectJ cũng có khái niệm reweavable bytecode trong một số pipeline; không coi đó là quyền sửa mọi class đã định nghĩa trong JVM theo thời gian thực.
+A new class loader can define a class with the same name as a **new runtime identity**, giving LTW a fresh chance to transform bytecode on load. That is not reweaving an **existing `Class<?>`**. AspectJ also has reweavable bytecode concepts in certain pipelines; do not treat that as arbitrary real-time editing of already-defined JVM classes.
 
-### 12.5. Resource lookup và security
+### 12.5. Resource Lookup and Security
 
-Tệp XML hiển thị cho một loader không có nghĩa aspect class, package access và quyền thao tác đều hợp lệ. Khi có giới hạn module/security hoặc classpath không đồng nhất, có thể xuất hiện failure khi resolve aspect hoặc verify class. Không “chữa” bằng cách đưa tất cả lớp của mọi plugin lên shared parent, vì cách đó có thể làm mất isolation của plugin.
+An XML file visible to a loader does not guarantee aspect classes, package access, and transformation permissions are valid. Under module/security restrictions or mismatched classpaths, failures can occur during aspect resolution or class verification. Never "fix" this by pushing every plugin's classes onto the shared parent, as doing so destroys plugin isolation.
 
-## 13. Hiệu năng, cô lập và vận hành lâu dài
+## 13. Performance, Isolation, and Long-Term Operations
 
-LTW ảnh hưởng không chỉ latency của advice mà cả **thời gian tải class** và tài nguyên:
+LTW impacts not only advice latency but also **class-loading time** and resources:
 
-- Mỗi class được dệt có chi phí phân tích/biến đổi bytecode lúc nạp; khởi động nhiều plugin có thể đẩy chi phí về giai đoạn loading.
-- Weaver cần tìm/đọc cấu hình và resolve aspect cho các loader liên quan; nhiều aop.xml visible hoặc classpath rộng làm chẩn đoán phức tạp hơn.
-- Include/exclude rộng có thể đưa class thư viện không cần thiết vào phạm vi xử lý; nên dùng pattern giới hạn theo package/type đã xác nhận.
-- Advice chạy trên đường nóng có thể phát sinh overhead CPU, allocation và logging; vấn đề này độc lập với thời điểm weaving.
-- Khi có nhiều loader định nghĩa cùng các tên class, số bản class và metadata runtime tăng; thêm cache/static reference có thể khiến loader không unload.
-- Một aspect chung chứa mutable state phải đảm bảo thread safety và isolation; per-loader class identity **không tự cô lập** một aspect singleton nằm ở parent.
-- Khi cần zero-downtime redeploy, chạy kiểm thử tạo/đóng loader nhiều lần và quan sát class count, live loader count, heap, threads và callbacks.
+- Each woven class incurs bytecode parsing/transformation cost at load time; starting many plugins shifts cost into loading phases.
+- The weaver must discover/read configs and resolve aspects for relevant loaders; many visible `aop.xml` files or broad classpaths complicate diagnostics.
+- Broad includes/excludes pull unnecessary library classes into processing; restrict patterns to verified packages/types.
+- Advice on hot paths incurs CPU, allocation, and logging overhead; this issue is independent of when weaving occurred.
+- When multiple loaders define duplicate class names, class counts and runtime metadata grow; caches/static references can block loader unloading.
+- A shared aspect holding mutable state must guarantee thread safety and isolation; per-loader class identity **does not automatically isolate** a singleton aspect living in the parent.
+- For zero-downtime redeploys, run repeated loader create/close tests while monitoring class counts, live loader counts, heap, threads, and callbacks.
 
-### Tiêu chí chấp nhận khi đưa vào môi trường thật
+### Production Readiness Acceptance Criteria
 
-- [ ] Agent/weaver và version chạy đúng từ startup.
-- [ ] Danh tính class loader cho từng module/plugin được ghi nhận.
-- [ ] Aspect class/runtime/aop.xml nhìn thấy ở đúng loader scope.
-- [ ] Include/exclude chỉ chọn những class mong muốn; không vô tình chạm core dependency.
-- [ ] Test cho mỗi child loader chứng minh advice khớp và không khớp theo dự kiến.
-- [ ] Thời điểm class definition được xác minh; không phụ thuộc cấu hình bổ sung quá muộn.
-- [ ] Đã thử nested calls, exception, concurrency và classloader reload khi có liên quan.
-- [ ] Metrics về startup time, class loading, heap và advice latency ở mức phù hợp.
-- [ ] Lifecycle của plugin không bị aspect/global cache/thread giữ tài nguyên cũ.
-- [ ] Có kế hoạch tắt/bật LTW và tái hiện vấn đề bằng cấu hình cố định để rollback.
+- [ ] Agent/weaver and exact version run properly from startup.
+- [ ] Class loader identities for each module/plugin are documented.
+- [ ] Aspect classes/runtime/`aop.xml` are visible at the intended loader scope.
+- [ ] Include/exclude selects only intended classes; does not touch core dependencies unintentionally.
+- [ ] Tests for every child loader prove advice matches and skips as expected.
+- [ ] Class definition timing is verified; does not rely on late-added configuration.
+- [ ] Tested nested calls, exceptions, concurrency, and classloader reloads where applicable.
+- [ ] Startup time, class loading, heap, and advice latency metrics remain within targets.
+- [ ] Plugin lifecycles do not retain stale resources via aspects/global caches/threads.
+- [ ] Rollback plan exists to disable/enable LTW and reproduce issues using pinned configurations.
 
-## 14. Bài tập và câu hỏi tự kiểm tra
+## 14. Exercises and Self-Check Questions
 
-**Bài 1 — class identity.** Loader A và B có cùng URL chứa `demo.Plugin.class`, nhưng parent không chứa class này. Cả hai dùng parent-first và gọi `Class.forName(..., true, loader)` riêng. Hai `Class<?>` chắc chắn là cùng đối tượng không?
+**Exercise 1 — class identity.** Loaders A and B share a URL containing `demo.Plugin.class`, while the parent does not contain this class. Both use parent-first delegation and call `Class.forName(..., true, loader)` separately. Are the two `Class<?>` objects guaranteed to be identical?
 
-**Đáp án:** không. Nếu mỗi child tự định nghĩa lớp, hai đối tượng `Class<?>` khác nhau dù cùng tên và bytecode. Phải kiểm tra defining loader thực tế.
+**Answer:** no. When each child defines the class itself, the two `Class<?>` objects are distinct despite identical names and bytecode. Always verify the actual defining loader.
 
-**Bài 2 — parent class.** Plugin A muốn advice tác động lên `com.acme.SharedApi` đã được Application loader định nghĩa. Chỉ thêm `SharedApi` vào include của aop.xml nằm trong plugin A có đủ không?
+**Exercise 2 — parent class.** Plugin A wants advice on `com.acme.SharedApi`, already defined by the Application loader. Is adding `SharedApi` to an `aop.xml` include inside plugin A enough?
 
-**Đáp án:** không. Loader A không thể weave class mà parent đã định nghĩa. Cần thiết kế việc weave đúng loader và đúng thời điểm class được định nghĩa; không tạo bản trùng API chỉ để lách hạn chế này.
+**Answer:** no. Loader A cannot weave classes already defined by its parent. Design weaving at the right loader and before class definition; never duplicate the API class to bypass this constraint.
 
-**Bài 3 — sibling visibility.** Aspect được định nghĩa chỉ trong PluginLoader-A, còn target nằm ở PluginLoader-B. Theo mô hình loader sibling độc lập, B có tự nhìn thấy aspect không?
+**Exercise 3 — sibling visibility.** An aspect is defined only in PluginLoader-A, while the target lives in PluginLoader-B. Under standard sibling loader isolation, does B automatically see A's aspect?
 
-**Đáp án:** không. B thông thường chỉ thấy class do nó định nghĩa hoặc do parent/delegate phù hợp, chứ không tự nhìn thấy sibling A. Muốn chia sẻ aspect, tổ chức classloader graph/đóng gói có chủ đích.
+**Answer:** no. B typically sees only classes it defines or receives from its parent/delegates, not sibling A. To share aspects, structure your classloader graph and packaging intentionally.
 
-**Bài 4 — cấu hình thấy nhưng advice không chạy.** `getResources("META-INF/aop.xml")` trả về URL đúng, nhưng gọi `work()` không thấy advice. Hãy kể ít nhất ba nguyên nhân.
+**Exercise 4 — config visible yet advice absent.** `getResources("META-INF/aop.xml")` returns the expected URL, yet calling `work()` runs no advice. Name at least three causes.
 
-**Đáp án:** aspect chưa được khai báo/resolve; class bị exclude hoặc không match pointcut; class đã load trước khi weaving; hoặc agent không transform class được loader định nghĩa. Chứng cứ cần thêm là log weave info, class identity và thứ tự load.
+**Answer:** aspect undeclared/unresolved; class excluded or pointcut does not match; class loaded before weaving; or agent did not transform the class defined by that loader. Additional evidence needed: weave info logs, class identity, and load ordering.
 
-**Bài 5 — reload.** Đã gọi `close()` trên URLClassLoader nhưng heap vẫn giữ nhiều class của plugin cũ. Có thể kết luận `close()` thất bại không?
+**Exercise 5 — reload.** `close()` was called on URLClassLoader, yet the heap still holds many classes from the old plugin. Can you conclude `close()` failed?
 
-**Đáp án:** không. `close()` không bắt buộc unload class ngay; phải kiểm tra các tham chiếu còn tồn tại, chẳng hạn static cache ở parent aspect, live threads, ThreadLocal, listener hoặc objects/plugin instances.
+**Answer:** no. `close()` does not force immediate class unloading; inspect remaining references such as static caches in parent aspects, live threads, ThreadLocals, listeners, or plugin instances.
 
-**Bài 6 — aop.xml.** Trong XML có `<weaver><include within="com.acme..*"/></weaver>` nhưng không có `<aspects><aspect name="..."/></aspects>`. Có thể coi `include` tự khám phá và kích hoạt mọi aspect trên classpath không?
+**Exercise 6 — aop.xml.** XML contains `<weaver><include within="com.acme..*"/></weaver>` without `<aspects><aspect name="..."/></aspects>`. Does `include` automatically discover and activate all aspects on the classpath?
 
-**Đáp án:** không. `include` ở phần `weaver` giới hạn type để dệt; aspect cần được khai báo theo cơ chế cấu hình tương ứng.
+**Answer:** no. `include` inside `weaver` constrains types to weave; aspects must be explicitly declared per the configuration mechanism.
 
-## 15. Kết luận và tài liệu tham khảo
+## 15. Conclusion and References
 
-Triển khai LTW trong nhiều class loader không chỉ là việc thêm `-javaagent`. Kết quả phụ thuộc vào **loader thực sự định nghĩa class**, **aspect/config có hiển thị đúng ranh giới hay không**, và **weaver đã sẵn sàng trước class definition chưa**. Kết hợp ba điều kiện đó với pointcut đủ chính xác, kiểm chứng độc lập trên từng loader và quản lý lifecycle sẽ giúp triển khai AOP linh hoạt mà vẫn duy trì isolation.
+Deploying LTW across multiple class loaders is more than adding `-javaagent`. Success depends on **which loader actually defines each class**, **whether aspects/configs are visible across the right boundaries**, and **whether the weaver is ready before class definition**. Combining these three conditions with precise pointcuts, independent per-loader verification, and disciplined lifecycle management allows flexible AOP deployment while preserving isolation.
 
-Tài liệu đọc thêm:
+Further reading:
 
-- [AspectJ Development Guide — Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): khái niệm, ba quy tắc class loader, cấu hình, agent và giới hạn LTW.
-- [AspectJ — Load-Time Weaving Requirements](https://eclipse.dev/aspectj/doc/released/devguide/ltw-rules.html): aspect visibility và ranh giới class loader.
-- [AspectJ — Dumping classes during LTW](https://eclipse.dev/aspectj/doc/released/pdguide/ltwdump.html): lấy bytecode trước/sau weaving để phân tích lỗi khó.
-- [JDK 17 API — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): delegation, defining loader và class-loading contract.
-- [JDK 17 API — URLClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLClassLoader.html): API loader dùng trong ví dụ và lifecycle `close()`.
+- [AspectJ Development Guide — Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): concepts, three class loader rules, configuration, agent, and LTW limitations.
+- [AspectJ — Load-Time Weaving Requirements](https://eclipse.dev/aspectj/doc/released/devguide/ltw-rules.html): aspect visibility and class loader boundaries.
+- [AspectJ — Dumping classes during LTW](https://eclipse.dev/aspectj/doc/released/pdguide/ltwdump.html): capturing pre/post-weaving bytecode to diagnose tricky failures.
+- [JDK 17 API — ClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ClassLoader.html): delegation, defining loader, and class-loading contract.
+- [JDK 17 API — URLClassLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLClassLoader.html): loader API used in the example and `close()` lifecycle.

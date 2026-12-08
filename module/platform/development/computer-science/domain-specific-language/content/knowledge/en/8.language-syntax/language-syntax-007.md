@@ -1,10 +1,10 @@
-# Dấu phân cách và khối
+# Delimiters and Blocks
 
-## 1. Vai trò của dấu phân cách và khối trong cú pháp DSL
+## 1. Role of Delimiters and Blocks in DSL Syntax
 
-Ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) cần một cách biểu diễn rõ ràng để người viết và công cụ cùng nhận biết đâu là tên, giá trị, biểu thức, câu lệnh và nhóm câu lệnh. Từ khóa và tên định danh cho biết các thành phần có ý nghĩa gì; **dấu phân cách (delimiter)** cho biết ranh giới giữa chúng; **khối (block)** gom các thành phần có quan hệ với nhau thành một đơn vị cú pháp.
+A Domain-Specific Language (DSL) needs an unambiguous representation so writers and tools alike can identify names, values, expressions, statements, and groups of statements. Keywords and identifiers indicate what elements mean; **delimiters** mark boundaries between them; **blocks** group related elements into a single syntactic unit.
 
-Ví dụ, trong một DSL giả định dùng để mô tả pipeline:
+For example, in a hypothetical DSL used to describe pipelines:
 
 ~~~text
 pipeline "daily-revenue" {
@@ -16,51 +16,51 @@ pipeline "daily-revenue" {
 }
 ~~~
 
-Dấu ngoặc nhọn `{` và `}` đánh dấu phần nội dung thuộc pipeline. Dấu ngoặc kép xác định ranh giới chuỗi. Dấu ngoặc tròn trong `sum(amount)` xác định danh sách đối số của lời gọi hàm. Xuống dòng phân tách các khai báo theo quy ước của ví dụ này.
+Curly braces `{` and `}` mark the body belonging to the pipeline. Double quotes establish string boundaries. Parentheses in `sum(amount)` delimit the argument list of the function call. Newlines separate declarations under the convention of this example.
 
-Những dấu hiệu đó giúp parser xác định cấu trúc mà không phải đoán ý định từ văn bản tự do. Nếu thiếu dấu đóng, đặt dấu phân cách sai vị trí hoặc lồng khối không hợp lệ, công cụ có thể phát hiện lỗi và chỉ ra vị trí cần sửa.
+These cues let the parser determine structure without guessing intent from freeform text. If a closing delimiter is missing, a delimiter is misplaced, or blocks are nested invalidly, tools can catch the error and point to the location to fix.
 
-Trong thiết kế DSL, dấu phân cách và khối ảnh hưởng đến:
+In DSL design, delimiters and blocks affect:
 
-- Khả năng đọc và nhận biết cấu trúc của người dùng.
-- Cách viết ngữ pháp và độ phức tạp của parser.
-- Quy tắc lồng nhau, phạm vi tên và quan hệ giữa các câu lệnh.
-- Khả năng định dạng tự động, tô màu cú pháp và hỗ trợ IDE.
-- Cách phát hiện, phục hồi và báo lỗi khi cấu trúc không hoàn chỉnh.
-- Khả năng mở rộng cú pháp mà không làm thay đổi cách hiểu các tệp cũ.
+- Readability and structural recognition for users.
+- How the grammar is written and parser complexity.
+- Nesting rules, name scoping, and relationships between statements.
+- Auto-formatting, syntax highlighting, and IDE support.
+- How incomplete structures are detected, recovered from, and reported.
+- Extensibility of syntax without altering how legacy files are parsed.
 
-Một thiết kế tốt chọn dấu phân cách nhất quán, có vai trò rõ ràng và phù hợp với người dùng của miền. Việc thêm nhiều loại dấu hoặc nhiều kiểu khối không tự làm ngôn ngữ mạnh hơn; mỗi cấu trúc nên giải quyết một nhu cầu biểu đạt cụ thể.
+A good design picks consistent delimiters with clear roles suited to domain users. Adding more symbol types or block styles does not inherently make a language stronger; each construct should address a concrete expressive need.
 
-## 2. Dấu phân cách là gì?
+## 2. What Is a Delimiter?
 
-Dấu phân cách là ký hiệu hoặc chuỗi ký hiệu được ngôn ngữ dùng để đánh dấu ranh giới, tách thành phần hoặc bao quanh một cấu trúc. Dấu phân cách có thể gồm một ký tự như dấu phẩy, dấu chấm phẩy, dấu hai chấm, hoặc một cặp ký hiệu như ngoặc tròn, ngoặc vuông và ngoặc nhọn.
+A delimiter is a symbol or sequence of symbols used by a language to mark boundaries, separate items, or enclose a construct. A delimiter can be a single character such as a comma, semicolon, or colon, or a paired symbol such as parentheses, square brackets, or curly braces.
 
-Không phải mọi ký hiệu đặc biệt đều là dấu phân cách. Chẳng hạn, toán tử cộng thường là `+`, toán tử so sánh bằng là `==`, còn `{` và `}` có thể là dấu mở và đóng khối. Vai trò cụ thể phụ thuộc vào ngữ pháp của DSL.
+Not every special symbol is a delimiter. For instance, `+` is typically an addition operator, `==` is an equality comparison operator, while `{` and `}` may open and close blocks. The exact role depends on the DSL grammar.
 
-### 2.1. Các nhóm dấu phân cách thường gặp
+### 2.1. Common Categories of Delimiters
 
-| Dấu hoặc cặp dấu | Vai trò thường gặp | Ví dụ |
+| Symbol or Pair | Common Role | Example |
 |---|---|---|
-| `{` và `}` | Mở và đóng khối | `pipeline { ... }` |
-| `(` và `)` | Gom nhóm biểu thức hoặc đối số | `sum(amount)` |
-| `[` và `]` | Danh sách, chỉ mục hoặc phần tử tùy chọn | `fields[0]`, `[a, b, c]` |
-| `,` | Tách phần tử trong danh sách | `group_by region, customer_id` |
-| `;` | Kết thúc câu lệnh hoặc phân tách mục | `set x = 1;` |
-| `:` | Tách khóa và giá trị hoặc mở khối theo thụt lề | `timeout: 30` |
-| `.` | Truy cập thành viên hoặc phân cấp tên | `order.customer.id` |
-| `->` | Chỉ quan hệ hoặc chuyển tiếp | `Draft -> Approved` |
-| `"` hoặc `'` | Bao quanh chuỗi ký tự | `"orders.csv"` |
+| `{` and `}` | Open and close a block | `pipeline { ... }` |
+| `(` and `)` | Group expressions or arguments | `sum(amount)` |
+| `[` and `]` | Lists, indexing, or optional items | `fields[0]`, `[a, b, c]` |
+| `,` | Separate items in a list | `group_by region, customer_id` |
+| `;` | Terminate statements or separate entries | `set x = 1;` |
+| `:` | Separate key and value or open an indented block | `timeout: 30` |
+| `.` | Member access or hierarchical naming | `order.customer.id` |
+| `->` | Indicate relationship or transition | `Draft -> Approved` |
+| `"` or `'` | Enclose character strings | `"orders.csv"` |
 
-Bảng trên mô tả các quy ước phổ biến, không phải quy định bắt buộc cho mọi DSL. Cùng một dấu có thể có vai trò khác nhau trong các ngôn ngữ khác nhau. Ví dụ, dấu hai chấm có thể mở một khối theo thụt lề, tách khóa và giá trị, hoặc giới thiệu kiểu dữ liệu.
+The table above describes common conventions, not mandatory rules for every DSL. The same symbol can play different roles across different languages. For example, a colon may open an indented block, separate a key from a value, or introduce a data type.
 
-### 2.2. Dấu mở và dấu đóng
+### 2.2. Opening and Closing Delimiters
 
-Một số dấu phân cách xuất hiện theo cặp:
+Some delimiters appear in pairs:
 
-- Dấu mở bắt đầu một vùng cấu trúc.
-- Dấu đóng kết thúc vùng cấu trúc tương ứng.
+- An opening delimiter begins a structural region.
+- A closing delimiter ends the corresponding region.
 
-Ví dụ:
+For example:
 
 ~~~text
 pipeline {
@@ -68,36 +68,36 @@ pipeline {
 }
 ~~~
 
-Ở đây, ngoặc nhọn bao quanh khối pipeline, còn ngoặc tròn bao quanh biểu thức điều kiện. Mỗi dấu đóng phải tương ứng với đúng dấu mở theo quy tắc ngữ pháp.
+Here, curly braces enclose the pipeline block, while parentheses enclose the condition expression. Every closing delimiter must match the right opening delimiter according to grammar rules.
 
-Parser thường dùng một ngăn xếp (stack) để theo dõi các dấu mở chưa được đóng. Khi gặp dấu mở, parser ghi nhận loại dấu và vị trí của nó. Khi gặp dấu đóng, parser kiểm tra xem nó có khớp với dấu mở gần nhất chưa được đóng hay không.
+Parsers commonly use a stack to track unclosed opening delimiters. Upon encountering an opening delimiter, the parser records its kind and position. Upon encountering a closing delimiter, it checks whether it matches the most recent unclosed opening delimiter.
 
-Ví dụ:
+For example:
 
 ~~~text
 call([1, 2, 3)
 ~~~
 
-Biểu thức trên có dấu `(` và dấu `[` nhưng thứ tự đóng không khớp. Dấu `)` không thể đóng dấu `[` còn đang mở. Một thông báo lỗi hữu ích nên chỉ ra vị trí dấu `)` và có thể nhắc vị trí dấu `[` cần được đóng trước.
+This expression has `(` and `[`, yet their closing order mismatches. `)` cannot close the still-open `[`. A helpful error message should pinpoint the `)` and optionally mention the `[` that needed to be closed first.
 
-### 2.3. Dấu phân cách không phải nội dung dữ liệu
+### 2.3. Delimiters Are Not Data Content
 
-Trong nhiều cú pháp, dấu phân cách có vai trò cấu trúc và không trở thành giá trị dữ liệu. Ví dụ, dấu phẩy giữa các phần tử trong `[10, 20, 30]` dùng để tách phần tử; nó không phải một phần của số `10` hay `20`.
+In many syntaxes, delimiters serve a structural role and do not become data values. For instance, commas between items in `[10, 20, 30]` separate elements; they are not part of the numbers `10` or `20`.
 
-Ngược lại, ký tự giống dấu phân cách có thể xuất hiện bên trong chuỗi hoặc chú thích mà không mang vai trò cấu trúc:
+Conversely, delimiter-like characters can appear inside strings or comments without playing a structural role:
 
 ~~~text
 message = "Use { and } in the template"
-# Ví dụ về dấu phẩy: a, b, c
+# Example of commas: a, b, c
 ~~~
 
-Lexer cần nhận biết ngữ cảnh chuỗi và chú thích để không hiểu nhầm dấu ngoặc hoặc dấu phẩy bên trong chúng là dấu cấu trúc. Đây là lý do parser không nên chỉ đếm ký tự ngoặc trên văn bản thô.
+The lexer must recognize string and comment contexts so braces or commas inside them are not mistaken for structural delimiters. This is why a parser should never merely count bracket characters in raw text.
 
-## 3. Khối là gì?
+## 3. What Is a Block?
 
-**Khối (block)** là một nhóm khai báo, câu lệnh hoặc biểu thức được xem như một đơn vị cú pháp. Khối thường có một cấu trúc mở đầu, phần nội dung và một ranh giới kết thúc. Tùy DSL, ranh giới có thể được đánh dấu bằng cặp dấu ngoặc, thụt lề, từ khóa kết thúc hoặc quy tắc kết thúc câu lệnh.
+A **block** is a group of declarations, statements, or expressions treated as a syntactic unit. A block typically has an opening construct, a body, and an ending boundary. Depending on the DSL, boundaries can be marked by braces, indentation, closing keywords, or statement termination rules.
 
-Ví dụ một khối có dấu ngoặc nhọn:
+Example of a brace-delimited block:
 
 ~~~text
 service "billing" {
@@ -110,13 +110,13 @@ service "billing" {
 }
 ~~~
 
-Khối `service` chứa các thuộc tính `replicas`, `image` và một khối con `health_check`. Khối con chứa các khai báo riêng. Cấu trúc lồng nhau thể hiện quan hệ bao chứa giữa dịch vụ và cấu hình kiểm tra sức khỏe.
+The `service` block contains properties `replicas`, `image`, and a child block `health_check`. The child block holds its own declarations. Nesting expresses containment between the service and its health-check configuration.
 
-### 3.1. Khối cú pháp và phạm vi ngữ nghĩa
+### 3.1. Syntactic Blocks vs. Semantic Scope
 
-Khối cú pháp xác định phần văn bản thuộc về một cấu trúc. Phạm vi ngữ nghĩa (scope) xác định tên, biến hoặc khai báo nào có thể được tham chiếu tại một vị trí. Hai khái niệm thường liên quan nhưng không đồng nhất.
+A syntactic block defines which span of text belongs to a construct. Semantic **scope** defines which names, variables, or declarations can be referenced at a given location. The two concepts are related yet distinct.
 
-Ví dụ:
+For example:
 
 ~~~text
 pipeline "report" {
@@ -128,28 +128,28 @@ pipeline "report" {
 }
 ~~~
 
-Nếu DSL quy định khai báo `region` có phạm vi trong toàn bộ pipeline, khối `step` có thể tham chiếu đến nó. Nếu DSL quy định mỗi khối là một phạm vi riêng và không kế thừa tên từ khối cha, lời gọi `use region` có thể không hợp lệ. Cặp ngoặc nhọn chỉ xác định cấu trúc; quy tắc phân giải tên phải được đặc tả riêng.
+If the DSL specifies that `region` is scoped to the entire pipeline, the `step` block can reference it. If the DSL specifies each block has an isolated scope without inheriting names from parent blocks, `use region` may be invalid. Curly braces define structure alone; name-resolution rules must be specified separately.
 
-Không nên mặc định mọi dấu ngoặc tạo ra một scope mới. Trong nhiều ngôn ngữ, ngoặc tròn chỉ nhóm biểu thức và không tạo phạm vi tên. Một danh sách trong ngoặc vuông cũng thường không tạo scope.
+Do not assume every pair of brackets creates a new scope. In many languages, parentheses merely group expressions and create no name scope. A list in square brackets also typically creates no scope.
 
-### 3.2. Các kiểu khối thường gặp
+### 3.2. Common Block Types
 
-| Kiểu khối | Mục đích | Ví dụ miền |
+| Block Type | Purpose | Domain Example |
 |---|---|---|
-| Khối khai báo | Gom cấu hình thuộc một đối tượng | Khối `service` chứa image và replicas |
-| Khối điều kiện | Gom các thao tác chỉ chạy khi điều kiện đúng | `if`, `when`, `otherwise` |
-| Khối lặp | Gom thao tác lặp lại | `for each customer { ... }` |
-| Khối quy trình | Gom các bước thuộc một pipeline hoặc workflow | `pipeline { ... }` |
-| Khối định nghĩa | Gom thành phần được đặt tên và tái sử dụng | `rule`, `template`, `module` |
-| Khối giao dịch | Gom các thao tác có quy tắc commit hoặc rollback | `transaction { ... }` |
+| Declaration block | Group settings belonging to an entity | `service` block containing image and replicas |
+| Conditional block | Group operations executed only when a condition holds | `if`, `when`, `otherwise` |
+| Loop block | Group repeated operations | `for each customer { ... }` |
+| Flow block | Group steps in a pipeline or workflow | `pipeline { ... }` |
+| Definition block | Group named, reusable components | `rule`, `template`, `module` |
+| Transaction block | Group operations with commit or rollback rules | `transaction { ... }` |
 
-Một DSL cấu hình có thể chỉ cần khối khai báo. DSL mô tả workflow có thể cần khối điều kiện, lặp và quy trình. Chỉ nên hỗ trợ các kiểu khối có ý nghĩa trong miền.
+A configuration DSL may need only declaration blocks. A workflow DSL may need conditional, loop, and flow blocks. Support only block kinds that carry meaning in the domain.
 
-## 4. Những cách biểu diễn ranh giới khối
+## 4. Ways to Represent Block Boundaries
 
-Có nhiều chiến lược đánh dấu phần đầu và cuối của một khối. Mỗi cách có lợi ích và chi phí riêng.
+There are multiple strategies for marking the start and end of a block, each with distinct benefits and trade-offs.
 
-### 4.1. Dùng ngoặc nhọn
+### 4.1. Using Curly Braces
 
 ~~~text
 pipeline "daily" {
@@ -158,22 +158,22 @@ pipeline "daily" {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Ranh giới mở và đóng thể hiện rõ.
-- Có thể lồng nhiều khối.
-- Parser dễ xác định điểm kết thúc của khối khi dấu ngoặc cân bằng.
-- Việc định dạng và di chuyển đoạn mã ít phụ thuộc vào khoảng trắng.
+- Opening and closing boundaries are explicit.
+- Blocks can nest to arbitrary levels.
+- Parsers can easily determine block ends when braces are balanced.
+- Formatting and moving code snippets depend less on whitespace.
 
-Hạn chế:
+Limitations:
 
-- Người dùng phải viết đủ dấu đóng.
-- Nhiều cấp lồng nhau có thể làm mã có nhiều dấu ngoặc.
-- Thiếu hoặc đặt sai dấu ngoặc có thể gây lỗi cú pháp và làm parser khó phục hồi.
+- Users must write matching closing braces.
+- Deep nesting can clutter code with braces.
+- Missing or misplaced braces can trigger syntax errors and complicate parser recovery.
 
-### 4.2. Dùng từ khóa mở và kết thúc
+### 4.2. Using Opening and Closing Keywords
 
-Một DSL có thể dùng từ khóa để đánh dấu khối:
+A DSL can use keywords to mark blocks:
 
 ~~~text
 PIPELINE daily
@@ -182,7 +182,7 @@ PIPELINE daily
 END PIPELINE
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 begin pipeline "daily"
@@ -191,11 +191,11 @@ begin pipeline "daily"
 end pipeline
 ~~~
 
-Từ khóa kết thúc có thể giúp khối dễ nhận biết trong tài liệu dài. Tuy nhiên, người viết phải ghi từ khóa kết thúc tương ứng; việc lồng nhiều khối có thể tạo ra nhiều cặp `begin/end`. Parser cũng cần kiểm tra loại khối ở phần kết thúc có khớp với phần mở đầu không.
+Closing keywords help blocks stand out in long documents. However, authors must type the matching closing keyword; deep nesting creates stacked `begin/end` pairs. The parser also must verify that the block type at the end matches the opening header.
 
-### 4.3. Dùng thụt lề
+### 4.3. Using Indentation
 
-Một số DSL hoặc ngôn ngữ cấu hình dùng mức thụt lề để biểu diễn cấu trúc:
+Some DSLs or configuration formats use indentation depth to represent structure:
 
 ~~~yaml
 pipeline:
@@ -207,24 +207,24 @@ pipeline:
     equals: PAID
 ~~~
 
-Ở đây, mức thụt lề cho biết phần tử nào thuộc về khóa hoặc cấu trúc cha. Cú pháp YAML là một ví dụ về định dạng dữ liệu có cấu trúc; khi dùng YAML làm bề mặt cho DSL, ngữ nghĩa pipeline vẫn do ứng dụng định nghĩa.
+Here, indentation depth indicates which elements belong to a parent key or structure. YAML syntax is an example of a structured data format; when using YAML as a DSL surface, pipeline semantics are still defined by the application.
 
-Ưu điểm:
+Advantages:
 
-- Cấu trúc lồng nhau có thể dễ nhìn.
-- Không cần lặp lại dấu ngoặc đóng.
-- Phù hợp với tệp cấu hình có nhiều thuộc tính.
+- Nested structures can be visually clean.
+- No repetitive closing braces are needed.
+- Well-suited for property-heavy configuration files.
 
-Hạn chế:
+Limitations:
 
-- Khoảng trắng đầu dòng trở thành một phần quan trọng của cú pháp.
-- Tab và dấu cách có thể gây khác biệt nếu quy tắc không rõ.
-- Sao chép hoặc di chuyển khối có thể vô tình làm thay đổi cấu trúc.
-- Parser cần xác định quy tắc thụt lề và báo lỗi cho mức thụt không hợp lệ.
+- Leading whitespace becomes a critical part of syntax.
+- Tabs vs. spaces can cause mismatches if rules are unclear.
+- Copy-pasting or moving blocks can accidentally alter structure.
+- The parser must enforce indentation rules and report invalid indentation levels.
 
-### 4.4. Dùng dấu phân cách kết thúc câu lệnh
+### 4.4. Using Statement-Ending Delimiters
 
-Một DSL có thể yêu cầu dấu chấm phẩy để kết thúc từng câu lệnh:
+A DSL can require semicolons to terminate each statement:
 
 ~~~text
 pipeline "daily" {
@@ -234,11 +234,11 @@ pipeline "daily" {
 }
 ~~~
 
-Dấu chấm phẩy giúp phân biệt ranh giới câu lệnh ngay cả khi chúng nằm trên cùng một dòng. Nếu DSL cho phép bỏ dấu chấm phẩy ở cuối dòng, phải định nghĩa rõ khi nào xuống dòng được xem là kết thúc câu lệnh.
+Semicolons separate statement boundaries even when multiple statements sit on a single line. If the DSL allows omitting trailing semicolons at line ends, clearly specify when a newline terminates a statement.
 
-### 4.5. Kết hợp nhiều chiến lược
+### 4.5. Combining Multiple Strategies
 
-Một DSL có thể dùng ngoặc nhọn để xác định khối, ngoặc tròn để nhóm biểu thức, ngoặc vuông để tạo danh sách và dấu chấm phẩy để kết thúc câu lệnh:
+A DSL can use curly braces for blocks, parentheses for expression grouping, square brackets for lists, and semicolons to terminate statements:
 
 ~~~text
 workflow "monthly-report" {
@@ -253,13 +253,13 @@ workflow "monthly-report" {
 }
 ~~~
 
-Việc kết hợp là bình thường nếu mỗi dấu có vai trò riêng, nhất quán và có quy tắc lồng nhau rõ ràng.
+Combining strategies works smoothly when each delimiter has a distinct, consistent role and clear nesting rules.
 
-## 5. Dấu ngoặc và chức năng của chúng
+## 5. Brackets and Their Functions
 
-### 5.1. Ngoặc nhọn: `{ }`
+### 5.1. Curly Braces: `{ }`
 
-Ngoặc nhọn thường bao quanh khối khai báo hoặc khối điều khiển:
+Curly braces typically enclose declaration or control blocks:
 
 ~~~text
 rule "eligible-customer" {
@@ -268,70 +268,70 @@ rule "eligible-customer" {
 }
 ~~~
 
-Các câu lệnh giữa `{` và `}` thuộc khối `rule`. Khi cho phép lồng nhau, parser cần ghép đúng cặp ngoặc và xác định loại câu lệnh nào được phép xuất hiện trong từng loại khối.
+Statements between `{` and `}` belong to the `rule` block. When nesting is permitted, the parser must match pairs properly and enforce which statement types are allowed inside each block kind.
 
-Một khối có thể rỗng nếu ngữ pháp cho phép:
+A block may be empty if the grammar allows it:
 
 ~~~text
 on_success {}
 ~~~
 
-Nếu khối rỗng không có ý nghĩa trong miền, grammar có thể yêu cầu ít nhất một câu lệnh. Quyết định này cần nhất quán và có thông báo lỗi rõ.
+If empty blocks have no meaning in the domain, the grammar can require at least one statement. Keep this decision consistent with clear error messages.
 
-### 5.2. Ngoặc tròn: `( )`
+### 5.2. Parentheses: `( )`
 
-Ngoặc tròn thường dùng để:
+Parentheses are commonly used to:
 
-- Gom nhóm biểu thức.
-- Bao quanh đối số hàm.
-- Xác định điều kiện.
-- Thể hiện thứ tự ưu tiên.
+- Group expressions.
+- Enclose function arguments.
+- Delimit conditions.
+- Make precedence explicit.
 
-Ví dụ:
+For example:
 
 ~~~text
 filter (amount > 100 and status == "PAID")
 aggregate total = sum(amount)
 ~~~
 
-Ngoặc tròn không nhất thiết biểu thị một block. Trong hai ví dụ trên, chúng nhóm biểu thức hoặc đối số. Ngữ nghĩa của biểu thức vẫn phụ thuộc vào toán tử và hàm bên trong.
+Parentheses do not necessarily denote a block. In the two examples above, they group an expression or argument list. Expression semantics still depend on the operators and functions inside.
 
-### 5.3. Ngoặc vuông: `[ ]`
+### 5.3. Square Brackets: `[ ]`
 
-Ngoặc vuông thường bao quanh danh sách hoặc truy cập phần tử:
+Square brackets typically enclose lists or element indexing:
 
 ~~~text
 columns = ["order_id", "customer_id", "amount"]
 first_column = columns[0]
 ~~~
 
-DSL cần quy định danh sách có cho phép rỗng không, phần tử có cùng kiểu không, dấu phẩy cuối danh sách có hợp lệ không và chỉ mục bắt đầu từ 0 hay 1 nếu có truy cập theo vị trí.
+The DSL must specify whether empty lists are allowed, whether elements share one type, whether trailing commas are valid, and whether indexing is 0-based or 1-based if positional access exists.
 
-### 5.4. Dấu nhọn góc: `< >`
+### 5.4. Angle Brackets: `< >`
 
-Dấu `<` và `>` thường được dùng làm toán tử so sánh. Một số ngôn ngữ cũng dùng chúng cho kiểu generic hoặc tham số kiểu:
+Symbols `<` and `>` are commonly used as comparison operators. Some languages also use them for generics or type parameters:
 
 ~~~text
 filter amount < 100
 list<Customer>
 ~~~
 
-Việc dùng cùng ký hiệu cho so sánh và kiểu có thể tạo ra sự mơ hồ nếu ngữ pháp không đủ rõ. Ví dụ, parser phải phân biệt `a < b` là biểu thức so sánh hay `Map<String, Integer>` là kiểu tham số hóa. DSL nhỏ có thể tránh dùng dấu nhọn cho generic nếu không cần tính năng đó.
+Using the same symbols for comparisons and types can introduce ambiguity unless the grammar clearly separates them. For instance, the parser must distinguish `a < b` as a comparison expression from `Map<String, Integer>` as a parameterized type. Small DSLs can avoid angle brackets for generics if that feature is unneeded.
 
-## 6. Dấu phân cách giữa các thành phần
+## 6. Separators Between Elements
 
-### 6.1. Dấu phẩy
+### 6.1. Commas
 
-Dấu phẩy thường phân tách phần tử danh sách, tham số hoặc thuộc tính:
+Commas commonly separate list items, parameters, or attributes:
 
 ~~~text
 group_by region, customer_id, month
 call("report", "csv", true)
 ~~~
 
-Ngữ pháp phải xác định dấu phẩy có bắt buộc hay không, có cho phép dấu phẩy cuối (trailing comma) không và có thể bỏ qua phần tử hay không.
+The grammar must specify whether commas are mandatory, whether trailing commas are allowed, and whether empty slots can be skipped.
 
-Ví dụ danh sách có trailing comma:
+Example list with a trailing comma:
 
 ~~~text
 columns = [
@@ -341,11 +341,11 @@ columns = [
 ]
 ~~~
 
-Cho phép dấu phẩy cuối có thể giúp thêm hoặc xóa phần tử thuận tiện trong code review. Tuy nhiên, lexer/parser và formatter phải cùng tuân theo một quy tắc.
+Allowing trailing commas makes adding or removing items cleaner in code reviews. Still, the lexer/parser and formatter must adhere to the same rule.
 
-### 6.2. Dấu chấm phẩy
+### 6.2. Semicolons
 
-Dấu chấm phẩy có thể kết thúc câu lệnh:
+Semicolons can terminate statements:
 
 ~~~text
 let limit = 100;
@@ -353,11 +353,11 @@ let status = "PAID";
 filter amount >= limit;
 ~~~
 
-Một DSL có thể yêu cầu dấu chấm phẩy ở mọi câu lệnh, chỉ yêu cầu khi nhiều câu lệnh nằm trên một dòng, hoặc không dùng dấu chấm phẩy. Không nên để hành vi thay đổi tùy tiện giữa các loại câu lệnh.
+A DSL may require semicolons on every statement, require them only when multiple statements share a line, or omit semicolons altogether. Never vary behavior arbitrarily across statement types.
 
-### 6.3. Dấu hai chấm
+### 6.3. Colons
 
-Dấu hai chấm thường tách khóa và giá trị trong cấu hình:
+Colons commonly separate keys and values in configuration:
 
 ~~~text
 service:
@@ -365,26 +365,26 @@ service:
   replicas: 3
 ~~~
 
-Nó cũng có thể phân tách nhãn với nội dung hoặc mở một khối theo thụt lề. Nếu dùng dấu hai chấm cho nhiều mục đích, ngữ pháp phải cho phép xác định vai trò dựa trên vị trí và ngữ cảnh.
+They can also separate labels from content or open an indented block. When colons serve multiple purposes, the grammar must disambiguate roles by position and context.
 
-### 6.4. Dấu chấm
+### 6.4. Dots
 
-Dấu chấm có thể dùng để truy cập thuộc tính hoặc biểu diễn tên phân cấp:
+Dots can denote property access or hierarchical naming:
 
 ~~~text
 customer.address.city
 module.submodule.operation
 ~~~
 
-Cần xác định cách xử lý khi một tên chứa dấu chấm, cách phân biệt dấu chấm truy cập thuộc tính với dấu chấm trong số thập phân, và có cho phép chuỗi truy cập lồng nhau hay không.
+Define how names containing dots are handled, how property-access dots are distinguished from decimal points in numbers, and whether chained access is allowed.
 
-## 7. Quy tắc khoảng trắng và xuống dòng
+## 7. Whitespace and Newline Rules
 
-Khoảng trắng có thể chỉ phục vụ trình bày hoặc có thể mang ý nghĩa cú pháp. Đây là một quyết định quan trọng của thiết kế DSL.
+Whitespace can be purely cosmetic or syntactically meaningful. This is a foundational DSL design choice.
 
-### 7.1. Khoảng trắng không có ý nghĩa cấu trúc
+### 7.1. Structurally Insignificant Whitespace
 
-Trong một ngôn ngữ bỏ qua khoảng trắng giữa token, các cách viết sau có thể tương đương:
+In a language that ignores whitespace between tokens, these forms are equivalent:
 
 ~~~text
 filter status=="PAID"
@@ -393,11 +393,11 @@ filter
     status == "PAID"
 ~~~
 
-Điều này giúp formatter có thể thay đổi cách xuống dòng và căn lề mà không thay đổi cấu trúc. Tuy nhiên, khoảng trắng vẫn có thể cần thiết để phân tách token. Ví dụ `filterstatus` có thể là một định danh duy nhất chứ không phải hai token `filter` và `status`.
+This lets formatters adjust line wrapping and alignment without altering structure. However, whitespace can still be necessary to separate adjacent tokens. For example, `filterstatus` is a single identifier rather than the two tokens `filter` and `status`.
 
-### 7.2. Xuống dòng có ý nghĩa kết thúc câu lệnh
+### 7.2. Newlines as Statement Terminators
 
-Một DSL có thể xem mỗi dòng là một câu lệnh:
+A DSL may treat each line as a statement:
 
 ~~~text
 source "orders.csv"
@@ -405,7 +405,7 @@ filter status == "PAID"
 output "paid.csv"
 ~~~
 
-Nếu chọn quy tắc này, cần định nghĩa cách viết biểu thức nhiều dòng:
+When choosing this rule, define how multi-line expressions are written:
 
 ~~~text
 filter
@@ -413,11 +413,11 @@ filter
     and status == "PAID"
 ~~~
 
-Parser phải biết biểu thức vẫn tiếp tục qua dòng tiếp theo hay dòng mới đã kết thúc câu lệnh. Có thể dùng dấu mở ngoặc chưa được đóng, toán tử ở cuối dòng hoặc quy tắc continuation để nhận biết.
+The parser must know whether an expression continues across the next line or whether a newline has ended the statement. Unclosed brackets, trailing operators at line end, or explicit continuation rules can disambiguate this.
 
-### 7.3. Thụt lề có ý nghĩa cấu trúc
+### 7.3. Structurally Significant Indentation
 
-Trong DSL layout-sensitive, thay đổi mức thụt lề có thể mở hoặc đóng một khối:
+In layout-sensitive DSLs, changing indentation opens or closes blocks:
 
 ~~~text
 pipeline daily:
@@ -426,27 +426,27 @@ pipeline daily:
     output paid.csv
 ~~~
 
-Parser có thể tạo các token ảo như `INDENT` và `DEDENT` khi mức thụt lề tăng hoặc giảm. Nhờ đó, parser xử lý cấu trúc khối tương tự như khi có dấu ngoặc tường minh.
+The parser can generate virtual tokens such as `INDENT` and `DEDENT` when indentation increases or decreases. This lets the parser handle block structure just as it would with explicit braces.
 
-Nếu dùng cách này, đặc tả cần nêu:
+If using this approach, the specification must state:
 
-- Tab có được phép không, hay chỉ dùng dấu cách.
-- Mức thụt lề phải là bội số bao nhiêu.
-- Có cho phép dòng trống giữa các câu lệnh không.
-- Chú thích có ảnh hưởng đến mức thụt lề không.
-- Điều gì xảy ra khi mức thụt lề giảm về một cột không từng xuất hiện.
+- Whether tabs are permitted, or spaces only.
+- What multiple indentation levels must follow.
+- Whether blank lines are permitted between statements.
+- Whether comments affect indentation tracking.
+- What happens if indentation dedents to a column not previously opened.
 
-### 7.4. Không trộn quy tắc tùy tiện
+### 7.4. Avoid Arbitrary Mixing of Rules
 
-Một DSL có thể bỏ qua khoảng trắng ở phần lớn biểu thức nhưng dùng thụt lề để xác định khối. Cách đó vẫn hợp lý nếu được mô tả rõ. Vấn đề xuất hiện khi cùng một vị trí có lúc phụ thuộc dấu ngoặc, lúc phụ thuộc dòng mới, lúc phụ thuộc thụt lề mà không có quy tắc ưu tiên.
+A DSL might ignore whitespace in most expressions while using indentation for blocks. That remains reasonable if specified clearly. Problems arise when the same position sometimes depends on brackets, sometimes on newlines, and sometimes on indentation with no clear precedence.
 
-Người dùng cần có thể dự đoán việc thêm một dòng trống hoặc thay đổi căn lề có làm thay đổi ý nghĩa chương trình hay không.
+Users must be able to predict whether adding a blank line or re-aligning code alters program meaning.
 
-## 8. Khối lồng nhau
+## 8. Nested Blocks
 
-Khối lồng nhau xuất hiện khi một khối chứa một hoặc nhiều khối con. Đây là cách phổ biến để biểu diễn cấu hình phân cấp, điều kiện, vòng lặp và quy trình nhiều bước.
+Nested blocks arise when a block contains one or more child blocks. This is a common pattern for hierarchical configs, conditionals, loops, and multi-step workflows.
 
-Ví dụ:
+For example:
 
 ~~~text
 workflow "monthly-close" {
@@ -465,30 +465,30 @@ workflow "monthly-close" {
 }
 ~~~
 
-Có ba cấp khối trong ví dụ: `workflow`, `if`, và `validate` hoặc `for each`. Khi phân tích, parser cần nhận biết khối nào đang mở và câu lệnh tiếp theo thuộc cấp nào.
+There are three block levels in this example: `workflow`, `if`, and `validate` or `for each`. During parsing, the parser must track which block is currently open and which level the next statement belongs to.
 
-### 8.1. Quy tắc lồng nhau
+### 8.1. Nesting Rules
 
-Ngữ pháp cần xác định:
+The grammar must define:
 
-- Loại khối nào có thể chứa loại khối nào.
-- Có cho phép khối rỗng không.
-- Có giới hạn độ sâu lồng nhau không.
-- Một khối có thể chứa nhiều câu lệnh cùng loại không.
-- Câu lệnh nào chỉ hợp lệ ở cấp cao nhất.
-- Khối có bắt buộc kết thúc trước khi khai báo tiếp theo bắt đầu không.
+- Which block kinds can contain which child block kinds.
+- Whether empty blocks are permitted.
+- Whether a maximum nesting depth exists.
+- Whether a block can contain multiple statements of the same kind.
+- Which statements are valid only at top level.
+- Whether a block must close before the next declaration begins.
 
-Ví dụ, `output` có thể chỉ hợp lệ ở cấp pipeline, không hợp lệ bên trong khối `filter`. Nếu DSL không kiểm tra ràng buộc này, một cấu trúc có thể parse được nhưng không có ý nghĩa trong miền.
+For example, `output` may be valid only at the `pipeline` level, not inside a `filter` block. If the DSL fails to enforce this constraint, a construct might parse yet hold no domain meaning.
 
-### 8.2. Giới hạn độ sâu
+### 8.2. Depth Limits
 
-Lồng quá sâu làm mã khó đọc và có thể làm tăng độ phức tạp xử lý. Với DSL cho phép người dùng cung cấp tệp không tin cậy, nên cân nhắc giới hạn độ sâu parser chấp nhận để tránh tiêu thụ tài nguyên quá mức.
+Deep nesting hurts readability and can increase processing cost. For DSLs accepting untrusted user files, consider capping accepted parser depth to prevent excessive resource consumption.
 
-Giới hạn cần phản ánh nhu cầu thực tế. Không nên chọn một con số tùy tiện nếu miền có các cấu trúc phân cấp sâu hợp lệ.
+Limits should reflect real needs. Avoid picking an arbitrary limit if the domain legitimately uses deep hierarchies.
 
-## 9. Thiết kế ngữ pháp cho dấu phân cách và khối
+## 9. Designing Grammar for Delimiters and Blocks
 
-Ngữ pháp xác định vị trí dấu mở, dấu đóng, dấu phân tách và nội dung được phép xuất hiện giữa chúng. Có thể dùng EBNF để diễn đạt một phần ngữ pháp:
+The grammar defines where opening delimiters, closing delimiters, separators, and enclosed content may appear. Part of a grammar can be written in EBNF:
 
 ~~~ebnf
 program       = { declaration } ;
@@ -509,49 +509,49 @@ output        = "output", string, terminator ;
 terminator    = ";" | newline ;
 ~~~
 
-Ngữ pháp trên chỉ minh họa một số quyết định. Nếu DSL không yêu cầu dấu kết thúc câu lệnh, `terminator` có thể được bỏ khỏi quy tắc. Nếu DSL dùng thụt lề, `block` sẽ được định nghĩa dựa trên token `INDENT` và `DEDENT` thay vì `{` và `}`.
+The grammar above illustrates a few design choices. If the DSL does not require statement terminators, `terminator` can be omitted from the rules. If the DSL uses indentation, `block` is defined using `INDENT` and `DEDENT` tokens instead of `{` and `}`.
 
-### 9.1. Danh sách và phần tử lồng nhau
+### 9.1. Lists and Nested Elements
 
-Một ngữ pháp danh sách có thể được viết:
+A list grammar can be written as:
 
 ~~~ebnf
 list          = "[", [ expression, { ",", expression } ], "]" ;
 ~~~
 
-Quy tắc này cho phép danh sách rỗng hoặc một hay nhiều biểu thức. Nếu muốn cho phép dấu phẩy cuối, có thể điều chỉnh grammar để chấp nhận dấu phẩy tùy chọn trước dấu đóng. Mọi lựa chọn nên được kiểm thử bằng ví dụ.
+This rule allows an empty list or one or more expressions. To allow a trailing comma, adjust the grammar to accept an optional comma before the closing bracket. Test every choice with concrete examples.
 
-### 9.2. Phân biệt dấu phân cách với toán tử
+### 9.2. Distinguishing Delimiters from Operators
 
-Một ký hiệu có thể có nhiều vai trò nếu ngữ cảnh cho phép. Dấu `<` có thể là toán tử so sánh hoặc một phần của cú pháp kiểu generic. Dấu `:` có thể tách khóa-giá trị hoặc biểu thị kiểu. Ngữ pháp cần tránh sự mơ hồ hoặc định nghĩa cách phân giải rõ ràng.
+One symbol can take multiple roles if context permits. `<` can be a comparison operator or part of generic type syntax. `:` can separate key-value pairs or denote types. The grammar must eliminate ambiguity or define an unambiguous resolution rule.
 
-Một số chiến lược:
+Several strategies include:
 
-- Chọn ký hiệu khác nhau cho hai vai trò nếu có thể.
-- Dùng từ khóa hoặc ngữ cảnh để phân biệt.
-- Định nghĩa ưu tiên và tính kết hợp cho toán tử.
-- Dùng dấu ngoặc để người viết thể hiện rõ ý định.
-- Thiết kế grammar sao cho parser có thể phân biệt mà không phải đoán.
+- Pick distinct symbols for distinct roles when possible.
+- Use keywords or syntactic context to disambiguate.
+- Define precedence and associativity for operators.
+- Use parentheses so writers can state intent clearly.
+- Design the grammar so the parser can distinguish without guessing.
 
-### 9.3. Ngữ pháp không thay thế kiểm tra ngữ nghĩa
+### 9.3. Grammar Does Not Replace Semantic Checking
 
-Grammar có thể cho phép một khối chứa các câu lệnh `source`, `filter` và `output`, nhưng điều đó chưa xác định nguồn phải được khai báo trước filter hay một pipeline có thể có bao nhiêu output. Các ràng buộc này có thể được kiểm tra ở tầng ngữ nghĩa.
+A grammar can permit a block containing `source`, `filter`, and `output` statements, yet that alone does not enforce that `source` must precede `filter` or limit how many `output` statements a pipeline may have. Such constraints can be checked at the semantic layer.
 
-Tách cú pháp khỏi ngữ nghĩa giúp grammar tập trung mô tả hình dạng cấu trúc, còn semantic analyzer tập trung vào quy tắc của miền.
+Separating syntax from semantics keeps the grammar focused on structural shape while letting the semantic analyzer enforce domain rules.
 
-## 10. Xử lý dấu phân cách trong lexer và parser
+## 10. Handling Delimiters in the Lexer and Parser
 
-### 10.1. Lexer nhận diện token dấu phân cách
+### 10.1. Lexer Recognizes Delimiter Tokens
 
-Lexer thường nhận diện các ký hiệu như `{`, `}`, `(`, `)`, `[`, `]`, `,`, `:`, `;` thành các loại token riêng. Parser sử dụng loại token để kiểm tra cấu trúc.
+The lexer typically tokenizes symbols such as `{`, `}`, `(`, `)`, `[`, `]`, `,`, `:`, `;` into dedicated token types. The parser uses token types to validate structure.
 
-Ví dụ:
+For example:
 
 ~~~text
 filter (amount >= 100)
 ~~~
 
-Có thể tạo token:
+Produces tokens:
 
 ~~~text
 FILTER
@@ -562,93 +562,93 @@ NUMBER(100)
 RPAREN
 ~~~
 
-Việc phân loại token rõ ràng giúp parser không phải xử lý từng ký tự tùy tiện ở mọi quy tắc.
+Clean token classification keeps the parser from handling raw characters ad-hoc across every rule.
 
-### 10.2. Theo dõi dấu mở và dấu đóng
+### 10.2. Tracking Opening and Closing Delimiters
 
-Với dấu phân cách dạng cặp, parser có thể duy trì stack. Mỗi dấu mở được đẩy vào stack; khi gặp dấu đóng, parser so sánh với dấu mở trên đỉnh stack.
+For paired delimiters, a parser can maintain a stack. Each opening delimiter is pushed onto the stack; on encountering a closing delimiter, the parser compares it against the top of the stack.
 
 ~~~text
-Đọc token:
-    gặp dấu mở -> push loại dấu và vị trí
-    gặp dấu đóng:
-        nếu stack rỗng -> báo dấu đóng không có dấu mở
-        nếu loại dấu không khớp -> báo sai cặp dấu
-        nếu khớp -> pop
-Kết thúc đầu vào:
-    nếu stack còn phần tử -> báo thiếu dấu đóng tương ứng
+Read token:
+    opening delimiter -> push delimiter kind and position
+    closing delimiter:
+        if stack is empty -> report closing delimiter without opener
+        if delimiter kind mismatches -> report mismatched pair
+        if matches -> pop
+End of input:
+    if stack is non-empty -> report missing matching closer
 ~~~
 
-Đây là mô tả khái quát. Parser thực tế có thể xử lý dấu ngoặc trực tiếp trong các quy tắc grammar thay vì dùng một bước kiểm tra riêng. Dù dùng cách nào, công cụ vẫn cần giữ thông tin vị trí nguồn để chẩn đoán.
+This is a conceptual description. Real parsers often handle brackets directly inside grammar rules rather than in a separate pass. Either way, tools must retain source position info for diagnostics.
 
-### 10.3. Chuỗi và chú thích
+### 10.3. Strings and Comments
 
-Lexer phải xử lý trạng thái chuỗi và chú thích. Ví dụ:
+The lexer must track string and comment states. For example:
 
 ~~~text
 template = "A brace } is just text"
-# Dấu ngoặc } trong chú thích không đóng khối
+# A brace } in a comment does not close the block
 pipeline "demo" {
     output template
 }
 ~~~
 
-Dấu `}` trong chuỗi và chú thích không được xem là dấu đóng khối. Tương tự, dấu ngoặc kép đã được escape bên trong chuỗi không kết thúc chuỗi.
+A `}` inside strings or comments must never count as closing a block. Similarly, an escaped double quote inside a string does not terminate the string.
 
-Nếu DSL hỗ trợ chuỗi nhiều dòng, cần định nghĩa cách nhận diện dấu kết thúc và cách xử lý ký tự xuống dòng. Nếu hỗ trợ raw string hoặc template string, lexer cần phân biệt từng chế độ.
+If the DSL supports multi-line strings, define how closing delimiters and newline characters are handled. If raw strings or template strings are supported, the lexer must distinguish each mode.
 
-## 11. Thông báo lỗi và phục hồi cú pháp
+## 11. Error Messages and Syntax Recovery
 
-Lỗi dấu phân cách và khối là nhóm lỗi phổ biến khi người dùng viết DSL. Thông báo lỗi cần chỉ ra vấn đề cụ thể thay vì chỉ báo “syntax error”.
+Delimiter and block errors are among the most common mistakes users make when writing DSLs. Error messages must pinpoint the exact problem instead of merely reporting "syntax error."
 
-### 11.1. Các dạng lỗi thường gặp
+### 11.1. Common Error Cases
 
-| Lỗi | Ví dụ | Thông báo có ích |
+| Error | Example | Helpful Message |
 |---|---|---|
-| Thiếu dấu đóng | `pipeline { source "a.csv"` | Thiếu `}` để đóng khối `pipeline` đã mở tại dòng 1 |
-| Dấu đóng thừa | `filter status == "PAID" }` | Gặp `}` nhưng không có khối tương ứng đang mở |
-| Sai cặp dấu | `call([1, 2)` | Cần `]` trước `)` để đóng danh sách |
-| Thiếu dấu phân tách | `call(a b)` | Thiếu dấu phẩy giữa các đối số |
-| Khối lồng sai | `if ready { output "a" } }` | Dấu `}` cuối không đóng khối nào |
-| Thụt lề không hợp lệ | Mức thụt lề giảm về vị trí chưa từng mở | Mức thụt lề không khớp với cấu trúc khối |
+| Missing closer | `pipeline { source "a.csv"` | Missing `}` to close `pipeline` block opened on line 1 |
+| Extra closer | `filter status == "PAID" }` | Found `}` with no corresponding open block |
+| Mismatched pair | `call([1, 2)` | Expected `]` before `)` to close list |
+| Missing separator | `call(a b)` | Missing comma between arguments |
+| Bad block nesting | `if ready { output "a" } }` | Final `}` does not close any open block |
+| Invalid indentation | Indentation returns to an unopened column | Indentation level does not match block structure |
 
-### 11.2. Báo lỗi bằng vị trí nguồn
+### 11.2. Reporting Errors with Source Positions
 
-Chẩn đoán nên bao gồm:
+Diagnostics should include:
 
-- Tên tệp hoặc nguồn đầu vào.
-- Số dòng và cột.
-- Token hoặc dấu phân cách gây lỗi.
-- Cấu trúc parser đang mong đợi.
-- Vị trí dấu mở tương ứng nếu có thể.
-- Gợi ý sửa ngắn gọn, không suy đoán quá mức.
+- File name or input source.
+- Line and column numbers.
+- The offending token or delimiter.
+- The construct the parser expected.
+- Position of the matching opener if available.
+- A brief fix hint without over-guessing.
 
-Ví dụ:
+For example:
 
 ~~~text
 daily.pipe:8:1: error: expected '}' to close block 'pipeline'
 Block opened at daily.pipe:1:24
 ~~~
 
-### 11.3. Phục hồi để báo nhiều lỗi
+### 11.3. Recovering to Report Multiple Errors
 
-Nếu parser dừng ngay ở lỗi đầu tiên, người dùng có thể phải sửa và chạy lại nhiều lần. Parser có thể cố gắng phục hồi bằng cách bỏ qua token đến điểm đồng bộ như dấu chấm phẩy, dấu đóng khối hoặc từ khóa bắt đầu câu lệnh.
+If the parser halts on the very first error, users may have to fix and re-run repeatedly. The parser can attempt recovery by skipping tokens until a synchronization point such as a semicolon, block closer, or keyword starting a new statement.
 
-Ví dụ, nếu một câu lệnh trong khối bị lỗi, parser có thể bỏ qua đến dấu `;` tiếp theo rồi tiếp tục phân tích câu lệnh kế tiếp. Tuy nhiên, phục hồi cần thận trọng: nếu bỏ qua sai ranh giới, các lỗi sau có thể chỉ là lỗi dây chuyền do cấu trúc đã mất đồng bộ.
+For example, if one statement inside a block fails, the parser can skip to the next `;` and resume parsing the following statement. Still, recovery needs care: skipping past the wrong boundary can cause subsequent errors that are merely cascade noise from losing sync.
 
-Không nên báo quá nhiều lỗi suy diễn từ cùng một dấu ngoặc bị thiếu. Chẩn đoán nên ưu tiên nguyên nhân gốc và tránh làm người dùng khó xác định lỗi cần sửa đầu tiên.
+Avoid emitting speculative error floods from a single missing bracket. Diagnostics should prioritize root causes so users know which error to fix first.
 
-## 12. Định dạng và quy ước trình bày khối
+## 12. Formatting and Block Layout Conventions
 
-Formatter tự động có thể chuẩn hóa cách viết dấu phân cách, thụt lề và xuống dòng mà không thay đổi ý nghĩa DSL. Để formatter hoạt động nhất quán, ngôn ngữ cần có quy tắc trình bày rõ.
+An automated formatter can standardize delimiters, indentation, and line breaks without changing DSL meaning. For consistent formatter behavior, the language needs explicit layout rules.
 
-Ví dụ trước định dạng:
+Example before formatting:
 
 ~~~text
 pipeline "daily"{source "orders.csv";filter status=="PAID";group_by customer_id;output "paid.csv";}
 ~~~
 
-Sau định dạng:
+After formatting:
 
 ~~~text
 pipeline "daily" {
@@ -659,86 +659,86 @@ pipeline "daily" {
 }
 ~~~
 
-Một quy ước formatter có thể xác định:
+Formatter conventions can define:
 
-- Dấu mở khối nằm cùng dòng với khai báo hay ở dòng tiếp theo.
-- Dấu đóng khối thẳng hàng với từ khóa mở khối.
-- Mỗi cấp lồng nhau tăng bao nhiêu dấu cách.
-- Có đặt khoảng trắng quanh toán tử hay không.
-- Có khoảng trắng sau dấu phẩy hay không.
-- Danh sách dài có được xuống dòng từng phần tử không.
-- Dấu chấm phẩy có được giữ lại hay tự thêm/bỏ không.
-- Dòng trống được dùng để phân nhóm nội dung ra sao.
+- Whether opening braces sit on the declaration line or the next line.
+- Alignment of closing braces with the opening keyword.
+- Number of spaces per nesting level.
+- Whether spaces surround operators.
+- Whether a space follows commas.
+- Whether long lists wrap one item per line.
+- Whether semicolons are preserved, inserted, or stripped.
+- How blank lines separate logical groups.
 
-Formatter chỉ nên thay đổi cách trình bày. Nếu một thao tác format làm thay đổi cấu trúc hoặc ý nghĩa, cần xem lại thiết kế grammar hoặc logic formatter.
+A formatter must alter presentation only. If formatting changes structure or meaning, revisit the grammar design or formatter logic.
 
-## 13. Những nguyên tắc thiết kế dấu phân cách và khối
+## 13. Design Principles for Delimiters and Blocks
 
-Khi thiết kế cú pháp tổng thể, có thể áp dụng các nguyên tắc sau:
+When designing overall syntax, apply these principles:
 
-1. **Mỗi dấu có vai trò dễ giải thích.** Tránh dùng cùng một ký hiệu cho quá nhiều mục đích nếu gây mơ hồ.
-2. **Cặp dấu phải cân bằng và nhất quán.** Dấu mở và đóng cần được xác định rõ, kể cả khi có lồng nhau.
-3. **Khối thể hiện quan hệ miền.** Cách lồng khối nên phản ánh quan hệ bao chứa thực tế, không chỉ phục vụ hình thức.
-4. **Không đồng nhất block với scope.** Nếu khối tạo phạm vi tên, hãy đặc tả rõ; nếu không, đừng để người dùng phải đoán.
-5. **Quy tắc khoảng trắng phải dự đoán được.** Nêu rõ khoảng trắng, xuống dòng và thụt lề có ảnh hưởng đến cú pháp không.
-6. **Có quy tắc kết thúc câu lệnh nhất quán.** Nếu dùng dấu chấm phẩy hoặc newline, hãy định nghĩa các trường hợp ngoại lệ.
-7. **Hạn chế độ lồng không cần thiết.** Cấu trúc sâu làm giảm khả năng đọc và có thể tăng chi phí phân tích.
-8. **Chú ý ký tự trong chuỗi và chú thích.** Lexer phải phân biệt nội dung văn bản với dấu cấu trúc.
-9. **Thiết kế chẩn đoán ngay từ đầu.** Lưu vị trí dấu mở, dấu đóng và token để báo lỗi hữu ích.
-10. **Kiểm chứng bằng ví dụ thật.** Thử các trường hợp hợp lệ, không hợp lệ, lồng nhau và nhiều dòng trước khi chốt cú pháp.
+1. **Every delimiter should have an easily explained role.** Avoid overloading one symbol with too many purposes if it causes ambiguity.
+2. **Pairs must balance consistently.** Opening and closing markers must be unambiguous, including when nested.
+3. **Blocks should mirror domain relationships.** Block nesting should reflect real containment, not mere visual convenience.
+4. **Do not equate blocks with scopes.** If a block creates a name scope, specify it explicitly; if not, do not leave users guessing.
+5. **Whitespace rules must be predictable.** State clearly whether spaces, newlines, and indentation affect syntax.
+6. **Maintain consistent statement termination.** If using semicolons or newlines, define any exceptions clearly.
+7. **Limit unnecessary nesting.** Deep structure hurts readability and can raise parsing cost.
+8. **Mind delimiters inside strings and comments.** The lexer must separate text content from structural symbols.
+9. **Design diagnostics from the start.** Store opener positions, closer positions, and tokens for helpful errors.
+10. **Validate against real examples.** Test valid, invalid, nested, and multi-line cases before freezing syntax.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### 14.1. Dùng dấu phân cách không nhất quán
+### 14.1. Inconsistent Delimiters
 
-Nếu danh sách lúc dùng dấu phẩy, lúc dùng dấu chấm phẩy mà không có lý do, người dùng phải ghi nhớ quá nhiều ngoại lệ. Hãy chọn một quy ước cho mỗi loại cấu trúc và áp dụng nhất quán.
+If lists sometimes use commas and sometimes semicolons without reason, users must memorize too many exceptions. Pick one convention per construct category and apply it consistently.
 
-### 14.2. Dùng một loại ngoặc cho nhiều cấu trúc khác nhau
+### 14.2. Reusing One Bracket Type Across Unrelated Constructs
 
-Nếu `{}` vừa mở khối, vừa bao quanh literal, vừa biểu diễn tập hợp mà không có quy tắc phân biệt rõ, parser và người đọc dễ nhầm. Có thể dùng các dấu khác nhau hoặc định nghĩa ngữ cảnh chặt chẽ.
+If `{}` simultaneously opens blocks, encloses map literals, and denotes sets without sharp disambiguation rules, both parsers and readers get confused. Use distinct delimiters or strict syntactic context.
 
-### 14.3. Không định nghĩa rõ ý nghĩa xuống dòng
+### 14.3. Unclear Newline Semantics
 
-Nếu newline đôi khi kết thúc câu lệnh, đôi khi chỉ là khoảng trắng, người dùng khó dự đoán cấu trúc. Cần quy định khi nào biểu thức được phép tiếp tục qua dòng.
+If newlines sometimes terminate statements and sometimes act as whitespace, structure becomes unpredictable. Specify precisely when expressions may continue across lines.
 
-### 14.4. Cho phép lồng khối tùy ý
+### 14.4. Allowing Arbitrary Block Nesting
 
-Không phải mọi khối đều nên chứa mọi loại câu lệnh hoặc khối con. Grammar và semantic analyzer cần giới hạn cấu trúc theo mô hình miền.
+Not every block should permit every kind of statement or sub-block. The grammar and semantic analyzer should constrain nesting according to the domain model.
 
-### 14.5. Chỉ báo lỗi tại vị trí dấu đóng
+### 14.5. Reporting Errors Only at the Closing Position
 
-Khi thiếu dấu đóng, vị trí lỗi thực tế có thể là cuối tệp, nhưng người dùng cần biết khối nào đã mở từ trước. Hãy lưu vị trí mở để chỉ ra nguồn gốc.
+When a closer is missing, the actual failure point may be end-of-file, yet users need to know which earlier block was left open. Retain opening locations to point back to the origin.
 
-### 14.6. Coi định dạng là ngữ nghĩa
+### 14.6. Treating Formatting as Semantics
 
-Thụt lề có thể chỉ phục vụ trình bày hoặc có thể mang ý nghĩa cấu trúc. Đặc tả phải nói rõ. Nếu DSL dùng dấu ngoặc tường minh và bỏ qua thụt lề, formatter không được tự thay đổi cấu trúc khi căn chỉnh.
+Indentation can be purely cosmetic or structurally significant. The spec must state which applies. If the DSL uses explicit braces and ignores indentation, the formatter must never alter structure when re-indenting.
 
-## 15. Quy trình thiết kế và kiểm chứng
+## 15. Design and Verification Workflow
 
-Một quy trình thực tế để thiết kế dấu phân cách và khối:
+A practical workflow for designing delimiters and blocks:
 
-1. **Liệt kê cấu trúc miền.** Xác định những đối tượng, quy trình, điều kiện và danh sách cần được biểu đạt.
-2. **Chọn loại khối cần có.** Ví dụ khối khai báo, khối điều kiện, khối lặp hoặc khối quy trình.
-3. **Chọn chiến lược ranh giới.** Dùng ngoặc, từ khóa kết thúc hay thụt lề dựa trên người dùng và công cụ dự kiến.
-4. **Định nghĩa dấu phân cách.** Nêu vai trò của từng dấu, cách ghép cặp và các ngữ cảnh hợp lệ.
-5. **Định nghĩa khoảng trắng và newline.** Xác định cách phân tách câu lệnh và biểu thức nhiều dòng.
-6. **Viết grammar.** Mô tả khối, danh sách, đối số, biểu thức và câu lệnh bằng EBNF hoặc định dạng tương đương.
-7. **Xác định quy tắc ngữ nghĩa.** Làm rõ loại câu lệnh được phép trong từng khối, phạm vi tên và thứ tự thao tác.
-8. **Tạo ví dụ hợp lệ và không hợp lệ.** Bao gồm khối rỗng, khối lồng nhau, dấu đóng thừa, dấu đóng thiếu và dấu trong chuỗi.
-9. **Kiểm thử parser và thông báo lỗi.** Xác nhận cấu trúc AST, vị trí lỗi và khả năng phục hồi.
-10. **Thử formatter và người dùng.** Kiểm tra mã sau định dạng có giữ nguyên ý nghĩa và người dùng có dễ đọc không.
+1. **List domain constructs.** Identify entities, workflows, conditions, and lists that need representation.
+2. **Choose required block kinds.** E.g., declaration, conditional, loop, or workflow blocks.
+3. **Choose a boundary strategy.** Braces, closing keywords, or indentation based on target users and tooling.
+4. **Define delimiters.** Specify each delimiter's role, pairing rules, and valid contexts.
+5. **Define whitespace and newline rules.** Specify how statements and multi-line expressions are separated.
+6. **Write the grammar.** Express blocks, lists, arguments, expressions, and statements in EBNF or equivalent notation.
+7. **Specify semantic rules.** Clarify which statements belong in each block, name scoping, and operation ordering.
+8. **Create valid and invalid examples.** Include empty blocks, nested blocks, extra closers, missing closers, and delimiters inside strings.
+9. **Test the parser and error messages.** Verify AST structure, error locations, and recovery behavior.
+10. **Test the formatter and user comprehension.** Ensure formatted code preserves meaning and users read it easily.
 
-Các bước có thể lặp lại khi xuất hiện tình huống mới. Nếu một dấu phân cách liên tục tạo ra mơ hồ hoặc một kiểu khối khó hiểu, hãy xem lại lựa chọn cú pháp thay vì chỉ thêm ngoại lệ vào parser.
+Iterate as new scenarios emerge. If a delimiter continually introduces ambiguity or a block kind feels awkward, revisit the syntax choice instead of piling exceptions into the parser.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Dấu phân cách và khối có vai trò gì trong cú pháp của DSL? Nêu một ví dụ có cả hai.
-2. Phân biệt dấu phân cách cấu trúc với ký tự giống dấu phân cách nằm bên trong chuỗi hoặc chú thích.
-3. So sánh cách xác định khối bằng ngoặc nhọn, từ khóa kết thúc và thụt lề.
-4. Vì sao không nên mặc định mỗi khối cú pháp đều tạo một phạm vi tên mới?
-5. Trình bày vai trò của ngoặc nhọn, ngoặc tròn và ngoặc vuông bằng ví dụ.
-6. Khi DSL cho phép biểu thức nhiều dòng, cần định nghĩa những quy tắc nào về newline và khoảng trắng?
-7. Parser có thể phát hiện cặp dấu ngoặc không khớp như thế nào? Vì sao cần lưu vị trí dấu mở?
-8. Một khối có thể đúng cú pháp nhưng sai ngữ nghĩa ra sao? Hãy đưa ra ví dụ về câu lệnh đặt sai loại khối.
-9. Hãy viết một đoạn DSL có ít nhất hai cấp khối lồng nhau, sau đó nêu các quy tắc về dấu phân cách và phạm vi áp dụng.
-10. Đề xuất thông báo lỗi hữu ích cho trường hợp thiếu dấu đóng khối ở cuối tệp.
+1. What roles do delimiters and blocks play in DSL syntax? Give an example containing both.
+2. Distinguish structural delimiters from delimiter-like characters inside strings or comments.
+3. Compare defining blocks via curly braces, closing keywords, and indentation.
+4. Why should you not assume every syntactic block creates a new name scope?
+5. Explain the roles of curly braces, parentheses, and square brackets with examples.
+6. When a DSL permits multi-line expressions, what newline and whitespace rules must be defined?
+7. How can a parser detect mismatched bracket pairs? Why is retaining opener positions important?
+8. How can a block be syntactically valid yet semantically invalid? Give an example of a statement placed in the wrong block type.
+9. Write a DSL snippet with at least two nested block levels, then list the delimiter and scoping rules that apply.
+10. Propose a helpful error message for a missing block closer at the end of a file.

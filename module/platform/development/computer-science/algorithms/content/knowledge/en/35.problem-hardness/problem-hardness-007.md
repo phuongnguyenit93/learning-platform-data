@@ -1,292 +1,290 @@
-# Nhận diện các mô hình như SAT, Clique và tập phủ
+# Recognizing Patterns Such as SAT, Clique, and Set Cover
 
-## 1. Vì sao phải nhận diện mô hình độ khó?
+## 1. Why recognize hardness patterns?
 
-Trong bài toán thực tế, đề bài hiếm khi nói thẳng: “Đây là SAT”, “hãy giải Clique”, hoặc “hãy giải Set Cover”. Nó thường kể một tình huống: lựa chọn các phương án có ràng buộc logic, tìm nhiều đối tượng đôi một tương thích, loại bỏ những đối tượng gây xung đột, hay chọn ít tài nguyên nhất để đáp ứng tất cả yêu cầu. **Nhận diện mô hình** nghĩa là xác định đối tượng, ràng buộc, mục tiêu và sau đó ánh xạ chúng vào một bài toán chuẩn có lý thuyết/thuật toán tương ứng.
+In real-world problems, a prompt rarely states directly: “This is SAT,” “solve Clique,” or “solve Set Cover.” Instead, it tells a story: choosing options with logical constraints, finding many mutually compatible items, removing conflicting items, or picking the fewest resources to satisfy all requirements. **Pattern recognition** means identifying objects, constraints, and objectives, and then mapping them onto a standard problem with corresponding theory and algorithms.
 
-Ba nhóm quan trọng trong lý thuyết độ khó:
+Three major groups in hardness theory:
 
-- **SAT / 3SAT:** Có tồn tại phép gán TRUE/FALSE cho các biến sao cho tất cả ràng buộc logic đều đúng?
-- **CLIQUE:** Có tồn tại ít nhất k đỉnh trong đồ thị mà **mọi cặp** giữa chúng đều nối cạnh?
-- **SET COVER (tập phủ):** Có thể chọn không quá k tập con để **mọi phần tử** trong vũ trụ được bao phủ?
+- **SAT / 3SAT:** Does there exist a TRUE/FALSE assignment to variables such that all logical constraints hold?
+- **CLIQUE:** Does there exist a set of at least k vertices in a graph where **every pair** among them is connected by an edge?
+- **SET COVER:** Can at most k subsets be chosen so that **every element** in the universe is covered?
 
-Hai mô hình đồ thị liên hệ chặt chẽ là **INDEPENDENT SET (tập độc lập)** — không có cạnh giữa bất cứ hai đỉnh được chọn — và **VERTEX COVER (phủ đỉnh)** — mỗi cạnh có ít nhất một đầu mút được chọn. Tên “tập phủ” trong nhiều bài tiếng Việt thường chỉ **Set Cover**, không nên âm thầm đồng nhất với **Vertex Cover**.
+Two closely related graph models are **INDEPENDENT SET** — no edge between any two chosen vertices — and **VERTEX COVER** — every edge has at least one endpoint chosen. The term “tập phủ” in many Vietnamese texts usually refers to **Set Cover** and should not be silently equated with **Vertex Cover**.
 
-**Điều cần xác định trước khi lập mô hình:** bài hỏi **có/không** (decision), tìm một cấu hình thỏa mãn (search), đếm số cấu hình (counting) hay tìm cấu hình tốt nhất (optimization)? Dạng quyết định là dạng chuẩn khi phân loại NP-complete; dạng tối ưu thường được gọi là NP-hard.
+**What to determine before modeling:** does the problem ask **yes/no** (decision), finding one satisfying configuration (search), counting configurations (counting), or finding the best configuration (optimization)? The decision form is standard for NP-completeness classification; the optimization form is usually called NP-hard.
 
-## 2. Phân biệt P, NP, NP-hard và NP-complete
+## 2. Distinguishing P, NP, NP-hard, and NP-complete
 
-**P** là lớp các bài toán quyết định có thuật toán giải thời gian đa thức theo kích thước đầu vào. **NP** là lớp các bài toán quyết định có thể kiểm tra một *chứng chỉ* (certificate/witness) hợp lệ trong thời gian đa thức; NP không có nghĩa “non-polynomial”.
+**P** is the class of decision problems having polynomial-time solving algorithms in input size. **NP** is the class of decision problems where a valid *certificate/witness* can be verified in polynomial time; NP does not mean “non-polynomial.”
 
-Một bài toán **NP-hard** nếu mọi bài toán trong NP có thể quy giảm đa thức tới nó. Một bài toán quyết định **NP-complete** khi (i) thuộc NP và (ii) NP-hard. Các bài toán quyết định SAT, 3SAT, CLIQUE, VERTEX COVER, SET COVER đều NP-complete.
+A problem is **NP-hard** if every problem in NP can be polynomial-time reduced to it. A decision problem is **NP-complete** when it is (i) in NP and (ii) NP-hard. The decision problems SAT, 3SAT, CLIQUE, VERTEX COVER, and SET COVER are all NP-complete.
 
-Các dạng tối ưu **maximum clique**, **minimum vertex cover**, **minimum set cover** là NP-hard. Không gọi một bài toán tối ưu là “NP-complete” mà không xác định phiên bản quyết định hoặc một định nghĩa lớp phức tạp phù hợp.
+The optimization forms **maximum clique**, **minimum vertex cover**, and **minimum set cover** are NP-hard. Do not call an optimization problem “NP-complete” without specifying a decision version or an appropriate complexity-class definition.
 
-Bài toán kiểm tra một phép gán SAT, một clique, một phủ đỉnh hay một bộ tập con được chọn đều có thuật toán đa thức. **Kiểm chứng một cấu hình dễ** không có nghĩa **tìm một cấu hình** cũng dễ.
+Verifying a SAT assignment, a clique, a vertex cover, or a chosen family of sets all have polynomial-time algorithms. **Verifying a configuration easily** does not mean **finding a configuration** is also easy.
 
-### 2.1. Chứng chỉ có thể kiểm tra
+### 2.1. Verifiable certificates
 
-| Bài toán quyết định | Chứng chỉ | Kiểm tra thời gian đa thức |
+| Decision problem | Certificate | Polynomial-time check |
 |---|---|---|
-| SAT: công thức có thỏa? | Giá trị của mỗi biến | Tính giá trị công thức |
-| 3SAT: tất cả clause có đúng? | Gán TRUE/FALSE | Mỗi clause có ≥1 literal đúng |
-| CLIQUE(G,k) | Danh sách k đỉnh | Kiểm tra mọi cặp có cạnh |
-| INDEPENDENT SET(G,k) | Danh sách k đỉnh | Kiểm tra mọi cặp không có cạnh |
-| VERTEX COVER(G,k) | Tập ≤k đỉnh | Mỗi cạnh có đầu mút trong tập |
-| SET COVER(U,S,k) | Chỉ số ≤k tập được chọn | Hợp các tập chứa U |
+| SAT: is formula satisfiable? | Value of each variable | Evaluate the formula |
+| 3SAT: all clauses true? | TRUE/FALSE assignment | Each clause has ≥1 true literal |
+| CLIQUE(G,k) | List of k vertices | Check every pair has an edge |
+| INDEPENDENT SET(G,k) | List of k vertices | Check every pair has no edge |
+| VERTEX COVER(G,k) | Set of ≤k vertices | Every edge has an endpoint in the set |
+| SET COVER(U,S,k) | Indices of ≤k chosen sets | Union of sets contains U |
 
-Khi viết chứng chỉ, phải tính cả kích thước biểu diễn. Chẳng hạn nếu số tập được liệt kê tường minh, một danh sách chỉ số tập có độ dài không quá số tập đầu vào là chứng chỉ đa thức.
+When specifying a certificate, account for representation size. For example, if sets are listed explicitly, a list of set indices no longer than the number of input sets is a polynomial certificate.
 
-### 2.2. Quy giảm đúng chiều
+### 2.2. Reduction in the right direction
 
-Viết `A ≤p B` khi có phép biến đổi từ một instance x của A thành instance f(x) của B trong thời gian đa thức và:
+Write `A ≤p B` when there exists a polynomial-time computable transformation from instance x of A to instance f(x) of B such that:
 
-**x là YES của A khi và chỉ khi f(x) là YES của B.**
+**x is YES for A if and only if f(x) is YES for B.**
 
-Do đó, nếu A đã NP-hard và A ≤p B thì B ít nhất khó như A. Không đảo chiều kết luận. Một thuật toán đa thức cho B sẽ kéo theo một thuật toán đa thức cho A bằng cách biến đổi rồi giải B.
+Hence, if A is already NP-hard and A ≤p B, then B is at least as hard as A. Do not reverse the conclusion. A polynomial-time algorithm for B would imply a polynomial-time algorithm for A by transforming and then solving B.
 
-Muốn chứng minh B NP-complete, thông thường phải chứng minh **B thuộc NP** và quy giảm **từ** một bài toán NP-complete đã biết **sang B**. Việc giảm B sang A đã khó không đủ chứng minh B cũng khó.
+To prove B is NP-complete, one must normally prove **B belongs to NP** and reduce **from** a known NP-complete problem **to B**. Reducing B to an already hard A is insufficient to prove B is also hard.
 
-## 3. SAT và 3SAT: nhận ra ràng buộc logic
+## 3. SAT and 3SAT: spotting logical constraints
 
-Một biến Boolean x nhận TRUE/FALSE. Literal là x hoặc phủ định ¬x. Một clause là phép OR các literal; một công thức CNF là phép AND các clause.
+A Boolean variable x takes TRUE/FALSE. A literal is x or negation ¬x. A clause is an OR of literals; a CNF formula is an AND of clauses.
 
-Ví dụ:
+Example:
 
 **F=(x₁∨x₂∨x₃) ∧ (¬x₁∨x₂∨¬x₃) ∧ (x₁∨¬x₂∨x₃).**
 
-Đây là instance 3SAT vì mỗi clause có đúng ba vị trí literal. Gán x₁=TRUE, x₂=FALSE, x₃=FALSE làm tất cả clause đúng nên đây là YES.
+This is a 3SAT instance because every clause has three literal positions. Assigning x₁=TRUE, x₂=FALSE, x₃=FALSE makes every clause true, so this is YES.
 
-Instance khác:
+Another instance:
 
 **(x₁∨x₁∨x₁) ∧ (¬x₁∨¬x₁∨¬x₁)**
 
-là NO, vì clause đầu yêu cầu x₁=TRUE còn clause sau yêu cầu x₁=FALSE. Việc lặp literal trong một clause là một quy ước thường được cho phép khi chuyển sang dạng đúng ba vị trí; nếu đề yêu cầu **ba literal khác nhau**, phải dùng một phép biến đổi thích hợp khác.
+is NO, because the first clause requires x₁=TRUE while the second requires x₁=FALSE. Repeating literals within a clause is a common convention permitted when converting to exact three-position form; if a problem requires **three distinct literals**, a different appropriate transformation must be used.
 
-### 3.1. Dấu hiệu nhận diện SAT trong đề thực tế
+### 3.1. Signs of SAT in real-world problem statements
 
-- “Mỗi tính năng được bật hoặc tắt”.
-- “Nếu chọn A thì phải chọn B” → A⇒B, tương đương (¬A∨B).
-- “Không chọn đồng thời A và B” → (¬A∨¬B).
-- “Ít nhất một trong A,B,C phải được chọn” → (A∨B∨C).
-- “Đúng một trong các phương án” → một clause “ít nhất một” cộng các clause “không cùng chọn”.
-- “Tất cả quy tắc phải được thỏa mãn” → AND các ràng buộc.
+- “Each feature is turned on or off.”
+- “If A is chosen then B must be chosen” → A⇒B, equivalent to (¬A∨B).
+- “Cannot choose both A and B together” → (¬A∨¬B).
+- “At least one of A, B, C must be chosen” → (A∨B∨C).
+- “Exactly one of the options” → an “at least one” clause plus “not both chosen” clauses.
+- “All rules must be satisfied” → AND of the constraints.
 
-Không phải mọi bài toán dùng Boolean đều tự động là SAT khó. **2SAT**, khi mỗi clause có nhiều nhất hai literal, giải được thời gian đa thức (chẳng hạn đồ thị suy diễn và thành phần liên thông mạnh). **3SAT** tổng quát NP-complete. Số literal trên mỗi clause và cấu trúc ràng buộc thay đổi bản chất độ khó.
+Not every problem involving Booleans is automatically hard SAT. **2SAT**, where every clause has at most two literals, is solvable in polynomial time (e.g., via implication graph and strongly connected components). General **3SAT** is NP-complete. Clause literal count and constraint structure change the nature of hardness.
 
-### 3.2. Điều gì là biến, clause, nghiệm?
+### 3.2. What are variables, clauses, and solutions?
 
-Cần chỉ rõ: một quyết định Boolean ứng với một biến; mỗi quy tắc được chuyển chính xác thành clause hoặc nhóm clause; phép gán thỏa tất cả clause là nghiệm. Một mô hình sai có thể quá chặt (cấm nghiệm hợp lệ) hoặc quá lỏng (cho nghiệm vi phạm yêu cầu). Luôn kiểm tra hai chiều: cấu hình hợp lệ ⇒ gán thỏa, và gán thỏa ⇒ cấu hình hợp lệ.
+Specify clearly: one Boolean decision corresponds to one variable; each rule translates faithfully into a clause or group of clauses; an assignment satisfying all clauses is a solution. A flawed model can be too strict (forbidding valid solutions) or too loose (allowing rule-violating solutions). Always verify both directions: valid configuration ⇒ satisfying assignment, and satisfying assignment ⇒ valid configuration.
 
-## 4. CLIQUE: mọi cặp cùng tương thích
+## 4. CLIQUE: all pairs mutually compatible
 
-Cho đồ thị vô hướng đơn G=(V,E). Một tập C⊆V là **clique** khi với mọi hai đỉnh phân biệt u,v trong C, cạnh {u,v} thuộc E. Dạng quyết định CLIQUE(G,k) hỏi có clique kích thước **ít nhất k** không.
+Given a simple undirected graph G=(V,E). A set C⊆V is a **clique** if for every two distinct vertices u, v in C, edge {u,v} belongs to E. Decision CLIQUE(G,k) asks whether a clique of size **at least k** exists.
 
-Ví dụ, G có V={0,1,2,3} và E={(0,1),(1,2),(2,3),(3,0),(0,2)}. Các đỉnh {0,1,2} tạo clique kích thước 3 vì cả ba cạnh (0,1), (0,2), (1,2) đều tồn tại. Không có clique 4 vì cặp (1,3) không nối cạnh.
+For example, G has V={0,1,2,3} and E={(0,1),(1,2),(2,3),(3,0),(0,2)}. Vertices {0,1,2} form a clique of size 3 since all three edges (0,1), (0,2), (1,2) exist. There is no 4-clique because pair (1,3) lacks an edge.
 
-Độ khó của CLIQUE không đến từ kiểm một nhóm đã cho: kiểm k đỉnh bằng O(k²) cặp rất dễ. Khó ở chỗ phải chọn nhóm nào trong số các tập con ứng viên.
+The hardness of CLIQUE does not come from checking a given group: checking k vertices via O(k²) pairs is easy. The difficulty lies in choosing which group among candidate subsets.
 
-### 4.1. Khi nào dùng Clique?
+### 4.1. When to use Clique?
 
-Nếu cạnh biểu diễn **hai đối tượng tương thích và có thể cùng chọn**, yêu cầu chọn một nhóm mà mọi cặp cùng tương thích → clique. Ví dụ tìm k nhà nghiên cứu mà mọi cặp đã từng cộng tác, hoặc chọn k cấu hình sao cho mọi cặp không xung đột.
+If an edge represents **two objects that are compatible and can be selected together**, requiring a group where every pair is compatible → clique. E.g., finding k researchers where every pair has collaborated, or picking k configurations with no pairwise conflicts.
 
-Nếu cạnh biểu diễn **xung đột**, chọn k đối tượng không có xung đột lại là **Independent Set**, không phải Clique trên cùng đồ thị. Có thể đổi sang **đồ thị bù** rồi tìm Clique.
+If an edge represents a **conflict**, picking k conflict-free objects is **Independent Set**, not Clique on the same graph. One can switch to the **complement graph** and then look for a Clique.
 
-### 4.2. Đồ thị bù
+### 4.2. Complement graph
 
-Đồ thị bù `Ḡ` có cùng V; với u≠v, cạnh {u,v} thuộc Ḡ **khi và chỉ khi** không thuộc G. Không thêm self-loop.
+The complement graph `Ḡ` has the same V; for u≠v, edge {u,v} belongs to Ḡ **if and only if** it does not belong to G. No self-loops are added.
 
-- C là clique trong G ⇔ C là independent set trong Ḡ.
-- C là independent set trong G ⇔ C là clique trong Ḡ.
+- C is a clique in G ⇔ C is an independent set in Ḡ.
+- C is an independent set in G ⇔ C is a clique in Ḡ.
 
-Đồ thị bù không phải đảo hướng cạnh; ta đang dùng đồ thị vô hướng và **bổ sung mọi cạnh còn thiếu** giữa các đỉnh phân biệt.
+The complement graph is not reversing edge directions; we are working on undirected graphs and **adding all missing edges** between distinct vertices.
 
-## 5. INDEPENDENT SET và VERTEX COVER
+## 5. INDEPENDENT SET and VERTEX COVER
 
-**Independent Set**: một tập S mà không có cạnh nào nối hai đỉnh trong S. **Vertex Cover**: một tập T mà mọi cạnh đều có ít nhất một đầu mút ở T.
+**Independent Set**: a set S with no edge connecting any two vertices in S. **Vertex Cover**: a set T such that every edge has at least one endpoint in T.
 
-Điều kiện quan trọng:
+Key equivalence:
 
-**T là vertex cover của G ⇔ V\\T là independent set của G.**
+**T is a vertex cover of G ⇔ V\\T is an independent set of G.**
 
-Chứng minh: nếu V\\T có cạnh uv thì cả u,v đều không ở T, nên cạnh uv chưa được phủ. Ngược lại, nếu tồn tại cạnh uv chưa có đầu mút trong T thì u,v cùng thuộc V\\T, khiến nó không độc lập.
+Proof: if V\\T contains an edge uv, neither u nor v is in T, so edge uv is uncovered. Conversely, if an edge uv has neither endpoint in T, then u, v both lie in V\\T, making it non-independent.
 
-Vì vậy:
+Hence:
 
 - `INDEPENDENT SET(G,k) ⇔ VERTEX COVER(G, |V|-k)`.
-- Nếu α(G) là kích thước independent set lớn nhất và τ(G) là kích thước vertex cover nhỏ nhất, **α(G)+τ(G)=|V|**.
+- If α(G) is the largest independent set size and τ(G) is the smallest vertex cover size, **α(G)+τ(G)=|V|**.
 
-Từ CLIQUE kết hợp đồ thị bù:
+Combining CLIQUE with the complement graph:
 
 **CLIQUE(G,k) ⇔ VERTEX COVER(Ḡ, |V|-k).**
 
-Đây là quy giảm rất ngắn và đúng chiều từ Clique sang Vertex Cover: dựng đồ thị bù, đổi ngưỡng k thành n-k. **Không** suy luận sai rằng clique trong G tương đương vertex cover n-k trên chính G.
+This is a very short, right-direction reduction from Clique to Vertex Cover: build the complement graph and change threshold k to n-k. **Never** falsely infer that a clique in G corresponds to a vertex cover of size n-k on G itself.
 
-### 5.1. Mô hình cần bỏ ít đối tượng nhất
+### 5.1. Models requiring removing the fewest items
 
-Nếu mỗi cạnh là một cặp đối tượng **không thể cùng giữ**, muốn xóa ít đối tượng nhất để không còn cặp xung đột: chọn vertex cover tối thiểu của đồ thị xung đột. Những đỉnh còn lại tạo independent set cực đại về số lượng.
+If each edge is a pair of items that **cannot both be kept**, wanting to remove as few items as possible so no conflicting pair remains: pick a minimum vertex cover of the conflict graph. Remaining vertices form a maximum independent set.
 
-Nếu cạnh là cặp “cần ít nhất một nhân viên giám sát”, chọn ít nhân viên nhất sao cho mỗi cạnh có một người ở đầu mút cũng là Vertex Cover.
+If an edge is a pair “needing at least one supervisor,” choosing the fewest supervisors so every edge has a person at an endpoint is also Vertex Cover.
 
-### 5.2. Vì sao maximal không phải maximum?
+### 5.2. Why maximal is not maximum?
 
-Một independent set **maximal** là tập không thể thêm đỉnh mới nào mà vẫn độc lập. Một independent set **maximum** có kích thước lớn nhất trong mọi independent set. Tương tự, một clique maximal không nhất thiết là clique maximum. Thuật toán tham lam dừng khi không thêm được nữa thường chỉ cho maximal, **không** bảo đảm optimal.
+A **maximal** independent set cannot have any new vertex added while staying independent. A **maximum** independent set has the largest size among all independent sets. Likewise, a maximal clique need not be a maximum clique. Greedy algorithms that stop when no more additions are possible usually give only maximal, **not** guaranteed optimal.
 
-## 6. SET COVER: phủ mọi yêu cầu bằng ít tập nhất
+## 6. SET COVER: covering all requirements with the fewest sets
 
-Cho vũ trụ U gồm các phần tử cần được bao phủ và họ tập con S₁,S₂,...,S_m của U. Bài toán quyết định SET COVER(U,S,k) hỏi có thể chọn **không quá k tập** sao cho hợp của chúng bằng U không?
+Given a universe U of elements to cover and a family of subsets S₁, S₂, ..., S_m of U. Decision SET COVER(U,S,k) asks whether **at most k sets** can be chosen so that their union equals U.
 
-Ví dụ thực tế: các kỹ năng {Java, SQL, Docker, Testing, Security} cần có trong một đội. Mỗi ứng viên có một nhóm kỹ năng. Chọn ít ứng viên nhất để cả năm kỹ năng đều được bao phủ: **Set Cover**. Không cần mọi ứng viên được chọn phải tương thích từng cặp trừ khi đề còn có ràng buộc khác.
+Real-world example: skills {Java, SQL, Docker, Testing, Security} are needed on a team. Each candidate has a set of skills. Picking the fewest candidates to cover all five skills: **Set Cover**. Chosen candidates do not need to be pairwise compatible unless the prompt adds another constraint.
 
-### 6.1. Ví dụ Greedy không tối ưu
+### 6.1. Example where Greedy is suboptimal
 
-Chọn U={1,2,3,4,5,6} và ba tập:
+Let U={1,2,3,4,5,6} and three sets:
 
 - A={1,2,3,4}
 - B={1,2,5}
 - C={3,4,6}
 
-Hợp B∪C=U, nên chỉ cần **2 tập**. Nhưng greedy chọn tập phủ nhiều phần tử chưa phủ nhất sẽ lấy A trước (4 phần tử), sau đó cần B để phủ 5 và C để phủ 6, tổng **3 tập**. Đây là ví dụ cụ thể cho việc “chọn tập lớn nhất trước” không phải thuật toán exact.
+The union B∪C=U, so only **2 sets** are needed. Yet greedy picking the set covering the most uncovered elements chooses A first (4 elements), then needs B for 5 and C for 6, totaling **3 sets**. This is a concrete example showing “pick largest set first” is not an exact algorithm.
 
-### 6.2. Greedy và hệ số xấp xỉ
+### 6.2. Greedy and approximation ratio
 
-Tham lam Set Cover chọn ở mỗi bước tập phủ được nhiều phần tử **chưa** phủ nhất, cập nhật tập còn thiếu, đến khi phủ hết hoặc không thể tiến triển. Với bài toán Set Cover không trọng số, thuật toán có bảo đảm hệ số xấp xỉ **H_|U| ≤ 1+ln |U|** trong mô hình chuẩn (khi tồn tại lời giải). Đây là bảo đảm tỷ lệ giữa số tập greedy và optimum, không phải bảo đảm luôn bằng optimum.
+Greedy Set Cover picks at each step the set covering the most **currently uncovered** elements, updates remaining uncovered items, until full coverage or no progress is possible. For unweighted Set Cover, this algorithm has an approximation ratio guarantee of **H_|U| ≤ 1+ln |U|** in the standard model (when a solution exists). This guarantees the ratio between greedy's set count and the optimum, not that it always equals the optimum.
 
-Nếu mỗi tập có chi phí khác nhau, biến thể weighted set cover thường chọn theo tỷ lệ chi phí / số phần tử mới được phủ; không lấy ngay tập có nhiều phần tử nếu bỏ qua chi phí.
+If sets have different costs, weighted set cover typically selects by minimum cost / newly covered elements ratio; do not blindly take the largest set ignoring cost.
 
-### 6.3. Set Cover khác Vertex Cover
+### 6.3. Set Cover differs from Vertex Cover
 
-- **Set Cover:** phần tử của U là **yêu cầu**, mỗi lựa chọn là một tập các yêu cầu được đáp ứng.
-- **Vertex Cover:** phần tử cần phủ là **cạnh**, mỗi lựa chọn là **đỉnh** và “phủ” những cạnh kề nó.
+- **Set Cover:** elements of U are **requirements**, and each choice is a set of satisfied requirements.
+- **Vertex Cover:** elements to cover are **edges**, and each choice is a **vertex** “covering” its incident edges.
 
-Vertex Cover là một trường hợp đặc biệt có thể biểu diễn thành Set Cover: lấy U=E, và mỗi đỉnh v tương ứng tập những cạnh kề v. Vì vậy **VERTEX COVER ≤p SET COVER**. Nhưng tùy bài, biểu diễn trực tiếp dạng graph có thể cho thuật toán chuyên biệt hiệu quả hơn, chẳng hạn xấp xỉ hệ số 2 bằng maximal matching.
+Vertex Cover is a special case expressible as Set Cover: set U=E, and each vertex v corresponds to the set of edges incident to v. Thus **VERTEX COVER ≤p SET COVER**. However, depending on the problem, the direct graph representation can allow stronger specialized algorithms, such as a 2-approximation via maximal matching.
 
 ### 6.4. Set Cover, Exact Cover, Hitting Set
 
-**Set Cover** cho phép các tập được chọn chồng lấn; chỉ yêu cầu mọi phần tử được phủ **ít nhất một lần**. **Exact Cover** yêu cầu mỗi phần tử được phủ **đúng một lần**. **Hitting Set** chọn một nhóm phần tử chạm vào mỗi tập trong họ; nó là dạng đối ngẫu bằng chuyển ma trận incidence, nhưng đừng hoán đổi vai trò phần tử và tập khi không làm phép biến đổi.
+**Set Cover** allows chosen sets to overlap; it only requires every element to be covered **at least once**. **Exact Cover** requires each element to be covered **exactly once**. **Hitting Set** selects a group of elements intersecting every set in the family; it is the dual via transposing the incidence matrix, yet do not swap elements and sets without performing the transformation.
 
-## 7. Quy giảm 3SAT → Clique: cấu trúc xây dựng
+## 7. 3SAT → Clique reduction: construction structure
 
-Đây là một phép quy giảm kinh điển để chứng minh CLIQUE NP-hard.
+This is a classic reduction proving CLIQUE is NP-hard.
 
-Đầu vào là công thức 3CNF với m clause C₀,...,C_(m-1), **mỗi clause có đúng ba vị trí literal** (có thể trùng). Dựng đồ thị:
+Input is a 3CNF formula with m clauses C₀, ..., C_(m-1), **each clause having exactly three literal positions** (duplicates allowed). Build the graph:
 
-1. Với mỗi vị trí literal trong mỗi clause, tạo một đỉnh. Tổng cộng **3m đỉnh**.
-2. **Không nối cạnh** giữa các đỉnh thuộc cùng clause.
-3. Giữa hai đỉnh thuộc **hai clause khác nhau**, nối cạnh khi và chỉ khi hai literal **không mâu thuẫn** nhau (không có cặp x và ¬x).
-4. Hỏi đồ thị có clique kích thước **m** hay không.
+1. For each literal position in each clause, create a vertex. Total **3m vertices**.
+2. **Do not connect** vertices belonging to the same clause.
+3. Between two vertices from **two different clauses**, connect an edge if and only if the two literals **do not contradict** each other (no x and ¬x pair).
+4. Ask whether the graph has a clique of size **m**.
 
-Chúng ta gọi một cặp literal **tương thích** khi không đối nhau. Cặp literal cùng dấu hoặc thuộc biến khác nhau thì tương thích; ví dụ x₁ và x₁ là tương thích, x₁ và ¬x₁ là không.
+We call a pair of literals **compatible** when they are not negations of each other. Same-sign literals or literals of different variables are compatible; e.g., x₁ and x₁ are compatible, whereas x₁ and ¬x₁ are not.
 
-### 7.1. Chứng minh chiều “SAT ⇒ Clique”
+### 7.1. Proof of “SAT ⇒ Clique”
 
-Nếu công thức thỏa, ở mỗi clause có ít nhất một literal TRUE. Chọn **một đỉnh** tương ứng với một literal TRUE ở từng clause. Hai literal TRUE dưới cùng một phép gán không thể đối nhau, nên mọi cặp đỉnh đã chọn được nối cạnh. Do đó chúng tạo thành clique m đỉnh.
+If the formula is satisfiable, each clause has at least one TRUE literal. Pick **one vertex** corresponding to a TRUE literal in each clause. Two TRUE literals under the same assignment cannot negate each other, so every pair of picked vertices is connected by an edge. Hence they form an m-clique.
 
-### 7.2. Chứng minh chiều “Clique ⇒ SAT”
+### 7.2. Proof of “Clique ⇒ SAT”
 
-Do **không có cạnh nội bộ một clause**, một clique chứa nhiều nhất một đỉnh mỗi clause. Clique kích thước m trong đồ thị có m clause buộc phải chọn **đúng một literal từ mỗi clause**. Tất cả literal được chọn đôi một không đối nhau; gán chúng TRUE nhất quán, rồi gán tùy ý cho các biến còn lại. Mỗi clause có một literal TRUE nên công thức thỏa.
+Because **there are no edges within a clause**, a clique contains at most one vertex per clause. A clique of size m in a graph with m clauses forces selecting **exactly one literal from each clause**. All selected literals are pairwise non-conflicting; assign them TRUE consistently, and assign remaining variables arbitrarily. Every clause has a TRUE literal, so the formula is satisfied.
 
-Vì xây 3m đỉnh và kiểm các cặp thuộc các clause khác nhau, thời gian và kích thước đồ thị là đa thức theo kích thước đầu vào. Mệnh đề **có/không** được bảo toàn chính xác.
+Because 3m vertices are created and pairs across different clauses are checked, runtime and graph size are polynomial in input size. The **yes/no** statement is preserved identically.
 
-### 7.3. Vì sao không nối đỉnh trong cùng clause?
+### 7.3. Why not connect vertices within the same clause?
 
-Nếu nối các literal cùng clause với nhau, một clique cỡ m có thể chọn nhiều literal từ một clause và bỏ hẳn clause khác; khi đó clique không còn đại diện cho phép chọn **một literal thỏa từ mỗi clause**. Đó là lỗi phổ biến khi tự dựng reduction.
+If literals in the same clause were connected, an m-clique could pick multiple literals from one clause and skip another clause entirely; then the clique would no longer represent choosing **one satisfied literal from every clause**. That is a common mistake when constructing the reduction from memory.
 
-### 7.4. Ví dụ công thức không thỏa
+### 7.4. Unsatisfiable formula example
 
 F=(x₁∨x₁∨x₁) ∧ (¬x₁∨¬x₁∨¬x₁).
 
-Có m=2 và 6 đỉnh, ba đỉnh cho mỗi clause. Không có cạnh giữa các clause vì mọi cặp literal đều là x₁ đối với ¬x₁; trong cùng clause cũng không có cạnh. Clique lớn nhất chỉ có kích thước 1, vì thế câu hỏi CLIQUE(G,2) là NO, khớp với SAT là NO.
+Here m=2 and 6 vertices, three per clause. There are no edges between clauses because every cross-clause pair is x₁ versus ¬x₁; within each clause there are also no edges. The largest clique has size only 1, so CLIQUE(G,2) is NO, matching SAT being NO.
 
-### 7.5. Trường hợp không có clause
+### 7.5. Zero-clause case
 
-Công thức là AND của tập clause rỗng thì đúng theo quy ước logic (TRUE). Đồ thị reduction có 0 đỉnh và ta hỏi clique kích thước 0; tập rỗng là clique kích thước 0. Nếu một API không cho k=0, cần xử lý riêng ở bước tiền xử lý để giữ nguyên kết quả YES.
+A formula that is the AND of an empty set of clauses is true by logical convention (TRUE). The reduction graph has 0 vertices and asks for a 0-clique; the empty set is a clique of size 0. If an API forbids k=0, handle it separately in preprocessing to preserve YES.
 
-## 8. Ghép phép quy giảm: 3SAT → Clique → Vertex Cover → Set Cover
+## 8. Chaining reductions: 3SAT → Clique → Vertex Cover → Set Cover
 
-Sơ đồ logic của các phép biến đổi:
+Logical diagram of the transformations:
 
 ```text
-3SAT (m clause, mỗi clause 3 literal)
-    | tạo 3m đỉnh literal và cạnh tương thích
+3SAT (m clauses, 3 literals each)
+    | create 3m literal vertices and compatibility edges
     v
 CLIQUE(G, m)
-    | lấy đồ thị bù G' và đổi ngưỡng n-m
+    | take complement graph G' and threshold n-m
     v
 VERTEX COVER(G', n-m)
-    | U = E(G'); mỗi đỉnh ứng với tập cạnh kề
+    | U = E(G'); each vertex maps to set of incident edges
     v
 SET COVER(U, {Inc(v)}, n-m)
 ```
 
-Mỗi mũi tên là phép biến đổi **đa thức** bảo toàn YES/NO. Vì 3SAT NP-complete, dãy reduction này cho thấy các bài toán phía sau NP-hard; kết hợp việc thuộc NP của phiên bản quyết định để có NP-complete.
+Each arrow is a **polynomial-time** transformation preserving YES/NO. Because 3SAT is NP-complete, this reduction chain shows the downstream problems are NP-hard; combining with NP membership of the decision versions yields NP-completeness.
 
-**Lưu ý ngưỡng:** trong phép biến đổi CLIQUE(G,k) sang VERTEX COVER(Ḡ,n-k), n là số **đỉnh của G**, không phải số clause, trừ khi tình cờ cùng giá trị. Với 3SAT reduction trên 3m đỉnh, ngưỡng phủ đỉnh của **đồ thị bù** là 3m−m=2m.
+**Threshold note:** in transforming CLIQUE(G,k) to VERTEX COVER(Ḡ,n-k), n is the number of **vertices of G**, not the number of clauses, unless they happen to be equal. For the 3SAT reduction on 3m vertices, the vertex cover threshold of the **complement graph** is 3m−m=2m.
 
-## 9. Nhận diện bằng câu hỏi “Tôi đang chọn gì?”
+## 9. Recognizing by asking “What am I choosing?”
 
-| Dấu hiệu trong đề | Mô hình đáng thử | Cần xác minh |
+| Cue in the prompt | Model worth testing | What to verify |
 |---|---|---|
-| Biến bật/tắt, quy tắc nếu-thì, OR/AND | SAT/3SAT | Có thể biểu diễn clause tương đương? |
-| Chọn k người mà **mọi cặp hợp nhau** | Clique | Cạnh thật sự mang nghĩa tương thích? |
-| Chọn k người mà **không cặp nào xung đột** | Independent Set | Cạnh mang nghĩa xung đột? |
-| Loại ít đỉnh nhất để không còn cạnh xung đột | Vertex Cover | Mỗi cạnh có ít nhất một đầu bị loại? |
-| Chọn ít tài nguyên nhất bao phủ mọi yêu cầu | Set Cover | Mỗi yêu cầu xuất hiện trong ít nhất một tập? |
-| Chọn các tập không giao nhau, phủ đúng mỗi mục một lần | Exact Cover | Có điều kiện “đúng một lần”? |
-| Chọn phần tử để chạm vào mọi nhóm ràng buộc | Hitting Set | Chọn phần tử hay chọn cả tập? |
+| On/off variables, if-then rules, OR/AND | SAT/3SAT | Can constraints be written as equivalent clauses? |
+| Pick k items where **every pair gets along** | Clique | Do edges truly mean compatibility? |
+| Pick k items where **no pair conflicts** | Independent Set | Do edges mean conflict? |
+| Remove fewest vertices to eliminate all conflict edges | Vertex Cover | Does every edge have at least one endpoint removed? |
+| Pick fewest resources to cover all requirements | Set Cover | Does every requirement appear in at least one set? |
+| Pick disjoint sets covering each item exactly once | Exact Cover | Is there an “exactly once” condition? |
+| Pick elements hitting every constraint group | Hitting Set | Picking elements or picking whole sets? |
 
-### 9.1. Quy trình mô hình hóa từ ngôn ngữ tự nhiên
+### 9.1. Modeling workflow from natural language
 
-1. Gạch chân những **đối tượng có thể chọn**, những **ràng buộc phải đúng**, và **mục tiêu** (ít nhất k, nhiều nhất k, tối thiểu, tối đa).
-2. Đặt biến/đỉnh/phần tử/tập và quy định ý nghĩa của chúng.
-3. Chuyển ràng buộc sang công thức Boolean hoặc quan hệ cạnh/quan hệ phủ.
-4. Chứng minh hai chiều: một lời giải gốc hợp lệ sinh lời giải mô hình, và lời giải mô hình khôi phục được lời giải gốc hợp lệ.
-5. Kiểm ví dụ nhỏ, ca rỗng, khóa trùng và dấu bất đẳng thức của ngưỡng.
-6. Sau khi nhận diện, chọn thuật toán tùy kích thước và nhu cầu exact hay gần đúng; **không** luôn chạy brute force chỉ vì bài toán NP-complete.
+1. Underline the **selectable objects**, the **mandatory constraints**, and the **objective** (at least k, at most k, minimize, maximize).
+2. Define variables/vertices/elements/sets and state their exact meanings.
+3. Translate constraints into Boolean clauses or edge/covering relations.
+4. Prove both directions: a valid original solution yields a valid model solution, and a model solution recovers a valid original solution.
+5. Check small examples, empty cases, duplicate keys, and inequality directions on thresholds.
+6. After pattern recognition, choose an algorithm based on sizes and exactness vs approximation needs; **do not** always run brute force merely because a problem is NP-complete.
 
-### 9.2. Một đề có thể mang nhiều ràng buộc
+### 9.2. A prompt may carry multiple constraints
 
-Ví dụ: chọn ít nhà cung cấp để bao phủ đủ mặt hàng **nhưng** hai nhà cung cấp cạnh tranh không được chọn cùng nhau. Đây không chỉ là Set Cover thuần túy; cần thêm ràng buộc xung đột. Có thể dùng SAT/Integer Programming hoặc biến thể Set Cover có xung đột. Nhận diện một phần cấu trúc không có nghĩa được bỏ phần còn lại của đề.
+For example: pick the fewest suppliers to cover all products **but** two competing suppliers cannot both be selected. This is not pure Set Cover; an additional conflict constraint is present. SAT/Integer Programming or a Set Cover with conflicts variant may be used. Recognizing part of the structure does not permit ignoring the rest of the prompt.
 
-## 10. Từ nhận diện đến thuật toán phù hợp
+## 10. From pattern recognition to an appropriate algorithm
 
-Với instance nhỏ, có thể dùng brute force để xác nhận hoặc xây một oracle: SAT duyệt 2^n phép gán; Clique duyệt 2^|V| tập đỉnh; Vertex Cover duyệt 2^|V| tập đỉnh; Set Cover duyệt 2^m tập con các tập.
+For small instances, brute force can verify or serve as an oracle: SAT checks 2^n assignments; Clique checks 2^|V| vertex sets; Vertex Cover checks 2^|V| vertex sets; Set Cover checks 2^m subfamilies of sets.
 
-Với input lớn hơn:
+For larger inputs:
 
-- **SAT:** DPLL/CDCL, propagation, học clause, SAT solver chuyên dụng. 2SAT có thể giải bằng SCC theo thời gian tuyến tính theo kích thước công thức.
-- **CLIQUE:** branch-and-bound, pruning bằng tô màu/cận trên, thuật toán maximum clique chuyên dụng; xấu nhất vẫn mũ.
-- **VERTEX COVER:** với k nhỏ, có thuật toán tham số hóa, ví dụ rẽ nhánh theo một cạnh (u,v): một phủ đỉnh phải chứa u **hoặc** v; sâu tối đa k, sinh O(2^k) nhánh, cộng xử lý đa thức.
-- **SET COVER:** greedy xấp xỉ, branch-and-bound, quy hoạch nguyên, rẽ nhánh theo phần tử chưa phủ, và các solver chuyên dụng.
-- **Khi cần nghiệm gần đúng:** Vertex Cover có thuật toán xấp xỉ hệ số 2 từ một maximal matching; Set Cover greedy có hệ số O(log |U|). Với Clique tổng quát, không tự gán cho một heuristic đơn giản hệ số xấp xỉ mạnh.
+- **SAT:** DPLL/CDCL, propagation, clause learning, specialized SAT solvers. 2SAT solves via SCC in linear time in formula size.
+- **CLIQUE:** branch-and-bound, pruning via coloring/upper bounds, dedicated maximum clique algorithms; worst case remains exponential.
+- **VERTEX COVER:** for small k, parameterized algorithms exist, e.g., branching on an edge (u,v): a vertex cover must contain u **or** v; depth at most k, yielding O(2^k) branches plus polynomial work.
+- **SET COVER:** greedy approximation, branch-and-bound, integer programming, branching on uncovered elements, and specialized solvers.
+- **When near-optimal suffices:** Vertex Cover has a 2-approximation from a maximal matching; greedy Set Cover has O(log |U|) ratio. For general Clique, do not assume a simple heuristic has a strong approximation ratio.
 
-### 10.1. Trường hợp nhỏ và cấu trúc đặc biệt
+### 10.1. Small cases and special structure
 
-Việc một bài tổng quát NP-complete **không có nghĩa mọi instance đều khó**, cũng không có nghĩa P≠NP đã được chứng minh. Ta có thể tận dụng đồ thị cây, độ rộng cây nhỏ, ràng buộc dạng Horn, số biến ít, k nhỏ, hoặc một oracle thời gian mũ trên n nhỏ. Cần phân biệt **worst-case của cả họ bài toán** với **độ khó của một instance cụ thể**.
+A general problem being NP-complete **does not mean every instance is hard**, nor does it mean P≠NP is proven. One can exploit tree graphs, small treewidth, Horn clauses, few variables, small k, or an exponential-time oracle on small n. Distinguish **worst-case of the problem family** from **hardness of a concrete instance**.
 
-### 10.2. Tối ưu khác quyết định
+### 10.2. Optimization differs from decision
 
-Ví dụ CLIQUE(G,k) hỏi YES/NO, còn maximum clique yêu cầu tìm kích thước lớn nhất. Với một thuật toán quyết định, có thể tìm optimum bằng gọi nhiều ngưỡng k (và truy vết lời giải nếu solver cung cấp witness) với overhead đa thức. Nhưng thuật toán tối ưu chưa vì thế thuộc NP dưới định nghĩa chuẩn của các lớp quyết định.
+For example, CLIQUE(G,k) asks YES/NO, whereas maximum clique asks for the largest size. Given a decision algorithm, one can find the optimum by testing multiple thresholds k (and tracing solutions if the solver provides witnesses) with polynomial overhead. Yet an optimization algorithm does not thereby belong to NP under the standard decision-class definition.
 
-## 11. Kiểu dữ liệu và quy mô của demo Java
+## 11. Data types and scale of the Java demo
 
-Mã Java 17 trong bài dùng `int` bitmask để minh họa các oracle **chính xác** cho dữ liệu nhỏ:
+The Java 17 code in this lesson uses `int` bitmasks to demonstrate **exact** oracles for small data:
 
-- SAT có tối đa 18 biến; literal mã hóa bằng số nguyên có dấu: `+i` cho x_i, `-i` cho ¬x_i (i bắt đầu từ 1).
-- Mỗi clause của 3SAT có **đúng 3 vị trí literal**, trùng lặp có thể có; có tối đa 6 clause để đồ thị reduction không quá 18 đỉnh.
-- Đồ thị vô hướng đơn có tối đa 18 đỉnh, được kiểm qua ma trận kề.
-- Set Cover có tối đa 18 phần tử và 18 tập; bit j của int biểu diễn phần tử j (0-based). Tập rỗng hợp lệ nhưng không giúp phủ.
-- Chương trình trả -1 cho Set Cover **không thể phủ**; quyết định k≤... phải diễn giải -1 là NO, không so -1<=k một cách mù quáng.
+- SAT has at most 18 variables; literals are encoded as signed integers: `+i` for x_i, `-i` for ¬x_i (1-based i).
+- Each 3SAT clause has **exactly 3 literal positions**, duplicates allowed; at most 6 clauses so the reduction graph has at most 18 vertices.
+- Simple undirected graphs have at most 18 vertices, stored via adjacency matrix.
+- Set Cover has at most 18 elements and 18 sets; bit j of an `int` represents element j (0-based). Empty sets are valid though they contribute no coverage.
+- The program returns -1 for **uncoverable** Set Cover; decision k≤... must interpret -1 as NO, not blindly compare -1<=k.
 
-Những giới hạn nhỏ này nhằm bảo đảm brute-force oracle chạy nhanh, **không** phải giới hạn của mô hình lý thuyết. Khi bài toán có n lớn hơn, cần solver/thuật toán chuyên biệt.
+These small caps keep brute-force oracles fast and are **not** limits of the theoretical models. For larger n, specialized solvers/algorithms are required.
 
+## 12. Complete Java 17: checking SAT, Clique, Vertex Cover, Set Cover
 
+The following program includes four **exact solvers for small instances**: enumerating SAT assignments, Clique vertex sets, Vertex Cover vertex sets, and Set Cover subfamilies. In addition, it constructs the 3SAT → Clique reduction graph and complement graphs to verify two NP-hard equivalences. For Set Cover, the code uses **an independent dynamic-programming oracle over the bitmask of covered elements**, rather than comparing two identical subset-enumeration loops.
 
-## 12. Java 17 hoàn chỉnh: kiểm tra SAT, Clique, Vertex Cover, Set Cover
-
-Chương trình sau có bốn bộ giải **exact cho instance nhỏ**: duyệt phép gán SAT, duyệt tập đỉnh Clique, duyệt tập đỉnh Vertex Cover và duyệt họ tập Set Cover. Ngoài ra, nó dựng đồ thị phép quy giảm 3SAT → Clique và dựng đồ thị bù để kiểm định hai tương đương NP-hard. Với Set Cover, mã dùng **một oracle độc lập bằng quy hoạch động trên mặt nạ phần tử đã phủ**, thay vì chỉ so hai bản duyệt tập giống nhau.
-
-Lưu vào tệp `SatCliqueCoverDemo.java`. Chạy Java 17 trở lên; không cần thư viện ngoài JDK.
+Save to `SatCliqueCoverDemo.java`. Runs on Java 17 or later; no libraries outside the JDK required.
 
 ```java
 import java.util.Arrays;
@@ -681,14 +679,14 @@ public final class SatCliqueCoverDemo {
 }
 ```
 
-### 12.1. Biên dịch và chạy
+### 12.1. Compiling and running
 
 ```bash
 javac -encoding UTF-8 SatCliqueCoverDemo.java
 java SatCliqueCoverDemo
 ```
 
-**Đầu ra chuẩn:**
+**Expected output:**
 
 ```text
 3SAT satisfiable: true
@@ -705,156 +703,156 @@ Clique/complement-VC tests: 800 PASS
 SetCover exact-vs-DP tests: 650 PASS
 ```
 
-### 12.2. Bảng đọc mã
+### 12.2. Code reading table
 
-| Thành phần | Chức năng | Điều kiện/giới hạn |
+| Component | Function | Conditions/limits |
 |---|---|---|
-| `findSatAssignment` | Tìm một phép gán SAT, -1 nếu không có | Tối đa 18 biến; O(2^n × số literal) |
-| `from3Sat` | Dựng 3m đỉnh từ m clause, nối literal tương thích của **hai clause khác nhau** | Đúng ba vị trí literal mỗi clause, tối đa 6 clause |
-| `maxCliqueSize` | Duyệt mọi tập đỉnh để tìm clique lớn nhất | Tối đa 18 đỉnh |
-| `minVertexCoverSize` | Duyệt mọi tập đỉnh phủ tất cả cạnh | Tối đa 18 đỉnh |
-| `Graph.complement` | Bổ sung các cạnh không có giữa hai đỉnh khác nhau | Không sinh self-loop |
-| `minSetCoverSize` | Duyệt mọi lựa chọn tập, trả số tập tối thiểu hoặc -1 | U và số tập ≤18 |
-| `minSetCoverDp` | Oracle quy hoạch động theo phần tử đã được phủ | Đếm mỗi tập tối đa một lần |
-| `greedySetCoverSize` | Chọn tập có gain mới lớn nhất cho đến khi đủ U | Không bảo đảm optimum |
+| `findSatAssignment` | Finds a satisfying SAT assignment, -1 if none | Max 18 variables; O(2^n × literal count) |
+| `from3Sat` | Builds 3m vertices from m clauses, connects compatible literals from **two different clauses** | Exactly three literal positions per clause, max 6 clauses |
+| `maxCliqueSize` | Enumerates all vertex subsets to find largest clique | Max 18 vertices |
+| `minVertexCoverSize` | Enumerates all vertex subsets covering all edges | Max 18 vertices |
+| `Graph.complement` | Adds missing edges between distinct vertices | Generates no self-loops |
+| `minSetCoverSize` | Enumerates all set selections, returns minimum count or -1 | U and set count ≤18 |
+| `minSetCoverDp` | DP oracle over covered element mask | Uses each set at most once |
+| `greedySetCoverSize` | Picks set with largest new coverage gain until U is covered | Does not guarantee optimum |
 
-### 12.3. Ý nghĩa các bộ kiểm thử
+### 12.3. Meaning of the test suites
 
-Mã thử **650** công thức 3CNF ngẫu nhiên với 0..4 clause, 1..5 biến; mỗi clause có ba vị trí literal có thể lặp. Nó so **kết quả SAT trực tiếp** với **CLIQUE(G,m)** trên đồ thị được dựng từ công thức. Trường hợp m=0 cũng được kiểm chứng theo quy ước clause rỗng trong phép AND.
+The code tests **650** random 3CNF formulas with 0..4 clauses, 1..5 variables; each clause has three literal positions allowing duplicates. It compares **direct SAT result** with **CLIQUE(G,m)** on the constructed graph. The m=0 case is also checked per the empty-AND clause convention.
 
-Tiếp theo, **800** đồ thị ngẫu nhiên có 0..8 đỉnh được kiểm bằng hai đẳng thức:
+Next, **800** random graphs with 0..8 vertices are checked against two identities:
 
 - `maxClique(G)+minVertexCover(Ḡ)=n`.
 - `minVertexCover(G)+maxClique(Ḡ)=n`.
 
-Cuối cùng, **650** instance Set Cover có vũ trụ 0..8 phần tử và 0..9 tập con được so **brute force chọn tập** với **DP mask các phần tử đã phủ**. Nếu phủ được, greedy không được trả lời nhỏ hơn optimum; nếu không thể phủ, cả hai phải phát hiện không có nghiệm.
+Finally, **650** Set Cover instances with universes of 0..8 elements and 0..9 subsets compare **brute-force set selection** against **DP over covered element masks**. When coverable, greedy must never return less than optimum; when uncoverable, both must detect no solution exists.
 
-Các test này nhằm phát hiện lỗi xây cạnh, lấy đồ thị bù, dấu ngưỡng và mặt nạ bit. Kết quả ngẫu nhiên **không phải bằng chứng NP-complete**; chứng minh reduction ở mục 7–8 mới đảm nhiệm việc đó.
+These tests aim to catch edge-building, complement-graph, threshold-sign, and bitmask bugs. Random tests **are not an NP-completeness proof**; the reduction proof in sections 7–8 handles that.
 
-### 12.4. Mặt nạ bit và một số bẫy Java
+### 12.4. Bitmasks and Java pitfalls
 
-Trong thuật toán SAT, bit số i−1 của `assignment` ứng với biến x_i. Một literal −i có giá trị TRUE khi bit ấy **bằng 0**. Khi varCount=0 và không có clause, phép gán rỗng là nghiệm nên trả 0, không phải -1.
+In the SAT algorithm, bit i−1 of `assignment` corresponds to variable x_i. A literal −i evaluates to TRUE when that bit **equals 0**. When varCount=0 and there are no clauses, the empty assignment is a solution, so it returns 0, not -1.
 
-Trong đồ thị, bit i của `mask` cho biết đỉnh i có được chọn; khi kiểm Clique phải kiểm **mọi cặp đỉnh khác nhau**, còn Vertex Cover phải kiểm **mọi cạnh có đầu mút được chọn**. Đây là hai điều kiện khác nhau và không thể tráo.
+In graphs, bit i of `mask` indicates whether vertex i is selected; Clique checks **all distinct vertex pairs**, whereas Vertex Cover checks **every edge has a selected endpoint**. These are different conditions and cannot be swapped.
 
-Trong Set Cover, bit j là phần tử j của U; OR các bitmask tập được chọn tạo mặt nạ `covered`. Chỉ khi `covered==full` mới bao phủ đầy đủ. Chương trình cho phép U=∅; khi đó chọn **0 tập** là tối ưu. Khi không thể phủ, trả -1 và **không** hiểu -1 là một kích thước nhỏ hơn ngưỡng k.
+In Set Cover, bit j is element j of U; ORing chosen set bitmasks produces `covered`. Only when `covered==full` is coverage complete. The program allows U=∅, where choosing **0 sets** is optimal. When uncoverable, it returns -1 and **must not** interpret -1 as a size smaller than threshold k.
 
-Để tránh tràn `1<<n`, chương trình giới hạn n≤18; mọi phép dịch bit trong khoảng an toàn cho int. Với bài lớn hơn, có thể dùng `BitSet`, nhưng chỉ đổi biểu diễn không làm bài toán NP-hard thành dễ.
+To avoid overflowing `1<<n`, the program caps n≤18; all bit shifts stay safely within `int`. For larger problems, `BitSet` can be used, though changing representation does not make an NP-hard problem easy.
 
-## 13. Các chứng minh ngắn và lỗi quy giảm thường gặp
+## 13. Short proofs and common reduction mistakes
 
-**Sai chiều quy giảm:** nếu tìm được A ≤p B và A đã NP-complete, điều này giúp chứng minh B NP-hard. Không kết luận A NP-hard chỉ vì B khó, cũng không kết luận B∈NP khi chưa đưa ra chứng chỉ có thể xác minh đa thức.
+**Wrong reduction direction:** finding A ≤p B where A is already NP-complete helps prove B is NP-hard. Never conclude A is NP-hard merely because B is hard, nor conclude B∈NP without providing a polynomial-time verifiable certificate.
 
-**Sai điều kiện trong Clique:** một đỉnh nối với nhiều đỉnh khác không đồng nghĩa cả nhóm là clique. Clique yêu cầu **mọi cặp**; bài tìm một đỉnh phủ nhiều đối tượng có thể là bài khác.
+**Wrong condition in Clique:** one vertex connected to many others does not make the group a clique. Clique requires **every pair**; finding one vertex covering many targets is a different problem.
 
-**Nhầm cạnh xung đột với tương thích:** nếu cạnh trong G là quan hệ xung đột, chọn một nhóm không xung đột là Independent Set, tương đương Clique trong Ḡ, chứ không phải Clique trong G.
+**Confusing conflict edges with compatibility edges:** if edges in G represent conflict, picking a conflict-free group is Independent Set, equivalent to Clique in Ḡ, not Clique in G.
 
-**Sai ngưỡng complement:** Clique(G,k) tương đương Vertex Cover(Ḡ,n−k). Không được sử dụng n+k, k hay n−k trên G khi chưa chứng minh.
+**Wrong complement threshold:** Clique(G,k) is equivalent to Vertex Cover(Ḡ,n−k). Do not use n+k, k, or n−k on G without proof.
 
-**Sai định nghĩa phủ:** Vertex Cover phủ **các cạnh bằng đỉnh**; Set Cover phủ **các phần tử của vũ trụ bằng tập con**. Trong phép giảm VC → SC, mỗi cạnh là phần tử vũ trụ và mỗi đỉnh tạo một tập gồm cạnh kề.
+**Wrong cover definition:** Vertex Cover covers **edges with vertices**; Set Cover covers **universe elements with subsets**. In the VC → SC reduction, each edge is a universe element and each vertex forms a set of its incident edges.
 
-**Nhầm “at most k” với “exactly k”:** Clique thường hỏi ≥k; Vertex Cover/Set Cover thường hỏi ≤k. Với một clique lớn hơn k, có thể lấy bất kỳ k đỉnh để tạo clique k. Với phủ ≤k, không cần chọn thêm cho đủ k; phép biến đổi dùng đúng quan hệ ngưỡng, không ép nghiệm có đúng k phần tử nếu bài không yêu cầu.
+**Confusing “at most k” with “exactly k”:** Clique usually asks ≥k; Vertex Cover/Set Cover usually ask ≤k. From a clique larger than k, one can take any k vertices to make a k-clique. For a cover ≤k, there is no need to add extra elements up to k; reductions use the exact threshold relationship without forcing exact size k when not required.
 
-**Greedy bị xem là exact:** Set Cover greedy có thể mất ba tập khi optimum chỉ hai tập. Nếu đề cần lời giải tối ưu đúng, phải dùng phương pháp exact hoặc chứng minh tính đúng riêng cho cấu trúc đặc biệt.
+**Treating Greedy as exact:** greedy Set Cover can take three sets when the optimum is only two sets. When exact optimal solutions are needed, use an exact method or prove correctness specifically for a special structure.
 
-**Quá tin vào brute force:** một chương trình duyệt 2^n đúng với n nhỏ nhưng không thích hợp n=100. Phân tích độ phức tạp và chọn thuật toán theo giới hạn đầu vào.
+**Over-relying on brute force:** a 2^n enumeration program works for small n yet is unsuitable for n=100. Analyze complexity and choose algorithms according to input limits.
 
-## 14. Một số đề luyện nhận diện nhanh
+## 14. Quick pattern-recognition practice prompts
 
-1. Có 30 tính năng bật/tắt và các quy tắc “nếu A thì B”, “không chọn A cùng C”. **Gợi ý:** SAT; nếu mọi clause có tối đa hai literal, xem xét 2SAT.
-2. Có đồ thị bạn bè, chọn ít nhất 10 người mà mọi cặp quen nhau. **Gợi ý:** Clique(G,10).
-3. Có đồ thị xung đột lịch, giữ nhiều công việc nhất sao cho không cạnh xung đột nào nối hai việc được giữ. **Gợi ý:** Maximum Independent Set.
-4. Vẫn đồ thị xung đột, hủy ít công việc nhất để không còn cặp xung đột. **Gợi ý:** Minimum Vertex Cover; số giữ tối đa = n−số hủy tối thiểu.
-5. Có 12 yêu cầu, mỗi phần mềm giải quyết một tập yêu cầu, muốn dùng tối đa ba phần mềm phủ hết. **Gợi ý:** Set Cover(U,S,3).
-6. Chọn mỗi nhiệm vụ đúng một người và mỗi người làm tối đa một nhiệm vụ. **Gợi ý:** matching/assignment; không tự chuyển ngay sang NP-complete nếu cấu trúc là ghép cặp hai phía.
-7. Một công thức CNF chỉ có clause kích thước 2. **Gợi ý:** 2SAT, có thuật toán đa thức; không đánh đồng với 3SAT tổng quát.
-8. Chọn nhóm nhân viên mà mỗi cặp **không** mâu thuẫn, cạnh là “không mâu thuẫn”. **Gợi ý:** Clique trên đồ thị tương thích.
-9. Muốn mỗi ràng buộc được thỏa **đúng một lần**, không chấp nhận chồng lấn. **Gợi ý:** Exact Cover, khác Set Cover.
-10. Hai mô hình cùng là NP-complete nhưng kích thước instance khác nhau. **Gợi ý:** chọn mô hình biểu diễn gọn và ràng buộc dễ lan truyền hơn; NP-completeness không so trực tiếp hằng số thực thi giữa solver.
+1. There are 30 on/off features and rules “if A then B,” “do not pick A with C.” **Hint:** SAT; if every clause has at most two literals, check 2SAT.
+2. Given a friendship graph, pick at least 10 people where every pair knows each other. **Hint:** Clique(G,10).
+3. Given a schedule-conflict graph, keep as many jobs as possible so no conflict edge connects two kept jobs. **Hint:** Maximum Independent Set.
+4. Same conflict graph, cancel the fewest jobs so no conflict pair remains. **Hint:** Minimum Vertex Cover; max kept = n−min canceled.
+5. Given 12 requirements, each software package solves a set of requirements; use at most three packages to cover all. **Hint:** Set Cover(U,S,3).
+6. Assign each task to exactly one person and each person to at most one task. **Hint:** matching/assignment; do not jump straight to NP-complete if the structure is bipartite matching.
+7. A CNF formula has only size-2 clauses. **Hint:** 2SAT, polynomial-time solvable; do not equate with general 3SAT.
+8. Pick a group of employees where every pair has **no** conflict, edges mean “no conflict.” **Hint:** Clique on the compatibility graph.
+9. Require every constraint to be satisfied **exactly once**, allowing no overlap. **Hint:** Exact Cover, distinct from Set Cover.
+10. Two models are both NP-complete yet have different instance sizes. **Hint:** pick the representation that is more compact and propagates constraints better; NP-completeness does not directly compare constant factors across solvers.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with answers
 
-**Bài 1.** SAT hỏi gì? *Đáp án:* có một phép gán Boolean làm công thức đúng hay không.
+**Ex 1.** What does SAT ask? *Answer:* whether there is a Boolean assignment making the formula true.
 
-**Bài 2.** Clique hỏi gì? *Đáp án:* có tập ít nhất k đỉnh mà mọi cặp đều có cạnh.
+**Ex 2.** What does Clique ask? *Answer:* whether there is a set of at least k vertices with every pair adjacent.
 
-**Bài 3.** Set Cover quyết định hỏi gì? *Đáp án:* có thể chọn không quá k tập để phủ hết U.
+**Ex 3.** What does decision Set Cover ask? *Answer:* whether at most k sets can be chosen to cover all of U.
 
-**Bài 4.** Vertex Cover có phủ đỉnh hay phủ cạnh? *Đáp án:* chọn đỉnh để mỗi **cạnh** có đầu mút được chọn.
+**Ex 4.** Does Vertex Cover cover vertices or edges? *Answer:* pick vertices so that every **edge** has a chosen endpoint.
 
-**Bài 5.** Tại sao Clique thuộc NP? *Đáp án:* chứng chỉ k đỉnh, kiểm mọi cặp trong O(k²).
+**Ex 5.** Why is Clique in NP? *Answer:* certificate is k vertices, checking all pairs in O(k²).
 
-**Bài 6.** NP có nghĩa là “không thể giải đa thức” không? *Đáp án:* không; nghĩa là có chứng chỉ kiểm đa thức.
+**Ex 6.** Does NP mean “cannot be solved in polynomial time”? *Answer:* no; it means having a polynomial-time verifiable certificate.
 
-**Bài 7.** Để chứng minh B NP-hard từ A NP-hard, cần chiều nào? *Đáp án:* A ≤p B.
+**Ex 7.** To prove B is NP-hard from NP-hard A, which direction is needed? *Answer:* A ≤p B.
 
-**Bài 8.** 3SAT với m clause tạo bao nhiêu đỉnh ở reduction cổ điển? *Đáp án:* 3m.
+**Ex 8.** In the classic reduction, how many vertices does 3SAT with m clauses create? *Answer:* 3m.
 
-**Bài 9.** Có cạnh giữa hai literal thuộc cùng clause trong reduction đó không? *Đáp án:* không.
+**Ex 9.** Are there edges between two literals in the same clause in that reduction? *Answer:* no.
 
-**Bài 10.** Hai literal x và ¬x ở hai clause có cạnh không? *Đáp án:* không, vì mâu thuẫn.
+**Ex 10.** Do two literals x and ¬x in different clauses have an edge? *Answer:* no, because they conflict.
 
-**Bài 11.** Clique kích thước m trong đồ thị reduction nói gì? *Đáp án:* chọn được đúng một literal nhất quán từ mỗi clause, do đó công thức SAT.
+**Ex 11.** What does a clique of size m in the reduction graph say? *Answer:* one consistent literal can be picked from every clause, so the formula is SAT.
 
-**Bài 12.** Công thức (x∨x∨x)∧(¬x∨¬x∨¬x) thỏa không? *Đáp án:* không.
+**Ex 12.** Is (x∨x∨x)∧(¬x∨¬x∨¬x) satisfiable? *Answer:* no.
 
-**Bài 13.** Đồ thị G có clique k thì đồ thị bù có vertex cover kích thước nào? *Đáp án:* n−k.
+**Ex 13.** If G has a k-clique, what size vertex cover does the complement graph have? *Answer:* n−k.
 
-**Bài 14.** Independent Set kích thước k trong G tương đương phủ đỉnh bao nhiêu? *Đáp án:* có vertex cover kích thước n−k.
+**Ex 14.** An Independent Set of size k in G corresponds to a vertex cover of what size? *Answer:* a vertex cover of size n−k.
 
-**Bài 15.** Nếu α(G)=7 và n=10, τ(G) bằng mấy? *Đáp án:* 3.
+**Ex 15.** If α(G)=7 and n=10, what is τ(G)? *Answer:* 3.
 
-**Bài 16.** Clique maximal có nhất thiết maximum không? *Đáp án:* không.
+**Ex 16.** Is a maximal clique necessarily maximum? *Answer:* no.
 
-**Bài 17.** Trong Set Cover ví dụ U={1..6}, B∪C phủ được U với mấy tập? *Đáp án:* hai tập.
+**Ex 17.** In the Set Cover example U={1..6}, how many sets does B∪C cover U with? *Answer:* two sets.
 
-**Bài 18.** Greedy ở ví dụ đó chọn A trước rồi cần bao nhiêu tập? *Đáp án:* ba tập.
+**Ex 18.** Greedy in that example picks A first; then how many sets does it need? *Answer:* three sets.
 
-**Bài 19.** Đổi Vertex Cover sang Set Cover, U gồm gì? *Đáp án:* các cạnh của đồ thị.
+**Ex 19.** Converting Vertex Cover to Set Cover, what does U consist of? *Answer:* the edges of the graph.
 
-**Bài 20.** Một tập ứng với đỉnh v chứa gì? *Đáp án:* những cạnh kề v.
+**Ex 20.** What does the set corresponding to vertex v contain? *Answer:* the edges incident to v.
 
-**Bài 21.** Một universe rỗng có min Set Cover bằng bao nhiêu? *Đáp án:* 0.
+**Ex 21.** What is the minimum Set Cover of an empty universe? *Answer:* 0.
 
-**Bài 22.** Khi tất cả tập hợp lại vẫn không phủ đủ U, trả lời quyết định Set Cover(U,S,k) là gì? *Đáp án:* NO với mọi k hợp lệ.
+**Ex 22.** When all sets combined still fail to cover U, what is the decision answer for Set Cover(U,S,k)? *Answer:* NO for all valid k.
 
-**Bài 23.** 2SAT và 3SAT tổng quát khác nhau ở độ khó nào? *Đáp án:* 2SAT thuộc P, 3SAT NP-complete.
+**Ex 23.** How do 2SAT and general 3SAT differ in hardness? *Answer:* 2SAT is in P, 3SAT is NP-complete.
 
-**Bài 24.** Maximum Clique là dạng tối ưu hay quyết định? *Đáp án:* tối ưu; CLIQUE(G,k) là quyết định.
+**Ex 24.** Is Maximum Clique optimization or decision? *Answer:* optimization; CLIQUE(G,k) is decision.
 
-**Bài 25.** Thuật toán tham lam Set Cover có bảo đảm optimum không? *Đáp án:* không; có xấp xỉ logarithmic tổng quát.
+**Ex 25.** Does greedy Set Cover guarantee the optimum? *Answer:* no; it has a general logarithmic approximation.
 
-**Bài 26.** Nếu cạnh biểu thị xung đột, chọn nhóm không xung đột là gì? *Đáp án:* Independent Set trên đồ thị đó.
+**Ex 26.** If edges represent conflicts, what is picking a conflict-free group? *Answer:* Independent Set on that graph.
 
-**Bài 27.** Tại sao không ghép các đỉnh trong cùng clause khi giảm 3SAT sang Clique? *Đáp án:* để clique m đỉnh phải lấy một đỉnh từ mỗi clause.
+**Ex 27.** Why not connect vertices within the same clause when reducing 3SAT to Clique? *Answer:* so that an m-clique must pick one vertex from each clause.
 
-**Bài 28.** Có thể suy ra SAT vô nghiệm chỉ vì chương trình greedy không tìm được Set Cover? *Đáp án:* không; cần reduction đúng và thuật toán giải đúng điều kiện quyết định.
+**Ex 28.** Can we deduce SAT is unsatisfiable merely because greedy failed to find a Set Cover? *Answer:* no; a valid reduction and an exact decision solver are required.
 
-## 16. Checklist nhận diện và kiểm chứng
+## 16. Recognition and verification checklist
 
-1. Đề hỏi **quyết định**, tìm một nghiệm, đếm hay tối ưu?
-2. Đối tượng chọn là biến Boolean, đỉnh, cạnh hay tập con?
-3. Quan hệ cạnh nghĩa là tương thích hay xung đột?
-4. Yêu cầu là “mọi cặp”, “không cặp nào”, “mọi cạnh”, hay “mọi phần tử”?
-5. Bất đẳng thức ngưỡng là ≥k hay ≤k?
-6. Đã phân biệt Clique, Independent Set, Vertex Cover và Set Cover?
-7. CNF có clause dài tối đa 2 hay chứa clause dài 3?
-8. Nếu quy giảm 3SAT→Clique, có đúng 3m đỉnh và chỉ nối literal **khác clause, không đối nhau**?
-9. Nếu quy giảm Clique→VC, đã dùng **đồ thị bù** và ngưỡng n−k?
-10. Nếu quy giảm VC→SC, vũ trụ là **tập cạnh** và mỗi tập là cạnh kề một đỉnh?
-11. Đã chứng minh cả hai chiều YES⇔YES, không chỉ một chiều?
-12. Đã kiểm tra chứng chỉ đa thức khi khẳng định một bài thuộc NP?
-13. Dạng tối ưu đã được gọi NP-hard thay vì gán nhãn NP-complete sai ngữ cảnh?
-14. Có xử lý vũ trụ rỗng, clause rỗng, nhiều giá trị lặp và cấu hình bất khả thi?
-15. Có phân biệt greedy/heuristic với thuật toán exact?
-16. Có xét giới hạn n,k, cấu trúc đặc biệt và tài nguyên trước khi chọn solver?
-17. Nếu dùng brute bitmask Java, đã giới hạn kích thước bit và diễn giải -1 đúng?
-18. Đã đối chiếu một oracle độc lập trên input nhỏ và kiểm các ví dụ phản chứng?
+1. Does the prompt ask for **decision**, finding one solution, counting, or optimization?
+2. Are the items chosen Boolean variables, vertices, edges, or subsets?
+3. Do edges mean compatibility or conflict?
+4. Is the condition “every pair,” “no pair,” “every edge,” or “every element”?
+5. Is the threshold inequality ≥k or ≤k?
+6. Distinguished Clique, Independent Set, Vertex Cover, and Set Cover?
+7. Does CNF have clauses of length at most 2 or length 3?
+8. If reducing 3SAT→Clique, are there 3m vertices connecting only **different-clause, non-complementary** literals?
+9. If reducing Clique→VC, used the **complement graph** and threshold n−k?
+10. If reducing VC→SC, is the universe the **edge set** and each set the edges incident to a vertex?
+11. Proven both directions YES⇔YES, not just one?
+12. Verified polynomial certificate size and checking when claiming NP membership?
+13. Labeled optimization forms NP-hard instead of mislabeling them NP-complete?
+14. Handled empty universe, empty clauses, duplicate values, and infeasible configurations?
+15. Distinguished greedy/heuristics from exact algorithms?
+16. Considered n, k bounds, special structure, and resources before choosing a solver?
+17. If using Java brute-force bitmasks, capped bit width and interpreted -1 correctly?
+18. Cross-checked against an independent oracle on small inputs and tested counterexamples?
 
-## Kết luận
+## Conclusion
 
-**SAT** biểu diễn ràng buộc logic Boolean; **Clique** biểu diễn nhóm mà **mọi cặp** tương thích; **Independent Set** biểu diễn nhóm không có cạnh xung đột; **Vertex Cover** chọn ít đỉnh để chạm mọi cạnh; **Set Cover** chọn ít tập để phủ mọi yêu cầu.
+**SAT** models Boolean logical constraints; **Clique** models groups where **every pair** is compatible; **Independent Set** models groups with no conflict edges; **Vertex Cover** picks the fewest vertices touching every edge; **Set Cover** picks the fewest sets covering every requirement.
 
-Dãy quy giảm **3SAT → Clique → Vertex Cover trên đồ thị bù → Set Cover** là minh họa chuẩn cho cách chứng minh NP-hard. Quy giảm phải được xây đa thức và bảo toàn **cả hai chiều** tính thỏa mãn; việc nhận diện đúng mô hình không thay thế kiểm tính đúng của ánh xạ.
+The reduction chain **3SAT → Clique → Vertex Cover on the complement graph → Set Cover** is a standard illustration of proving NP-hardness. Reductions must be constructed in polynomial time and preserve satisfiability in **both directions**; recognizing the right pattern does not replace verifying the mapping's correctness.
 
-Đối với instance nhỏ, các bộ giải brute force và DP là oracle tốt. Đối với instance thực tế, dùng SAT solver, branch-and-bound, thuật toán tham số hóa hoặc xấp xỉ tùy mục tiêu. Mục đích của nhận diện mô hình là **chọn được ngôn ngữ toán học và công cụ giải phù hợp**, không phải kết luận mọi instance của bài toán NP-complete đều không thể xử lý.
+For small instances, brute-force and DP solvers make strong oracles. For real-world instances, use SAT solvers, branch-and-bound, parameterized algorithms, or approximations depending on the goal. The purpose of pattern recognition is to **select the right mathematical language and solving tools**, not to conclude that every instance of an NP-complete problem is intractable.

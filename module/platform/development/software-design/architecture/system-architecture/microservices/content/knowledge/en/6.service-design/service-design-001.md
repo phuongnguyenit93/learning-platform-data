@@ -1,31 +1,31 @@
-# Phân chia giao thức, ca sử dụng, miền và tích hợp bên ngoài
+# Separating Protocols, Use Cases, Domain, and External Integrations
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong thiết kế Microservices, một dịch vụ tốt cần làm rõ đâu là phần tiếp nhận yêu cầu qua HTTP, gRPC hoặc message; đâu là phần điều phối một ca sử dụng; đâu là quy tắc nghiệp vụ cốt lõi; và đâu là mã giao tiếp với database, hệ thống thanh toán, email hoặc dịch vụ khác.
+In Microservices design, a well-structured service must clarify which part receives requests over HTTP, gRPC, or messaging; which part orchestrates a use case; where the core business rules live; and which code communicates with the database, payment systems, email, or other services.
 
-Nếu tất cả trộn vào controller, handler hoặc một lớp Service quá lớn, mỗi lần thay giao thức, nhà cung cấp, cấu trúc lưu trữ hay quy tắc nghiệp vụ đều dễ kéo theo sửa nhiều phần không liên quan. Điều đó làm code khó kiểm thử và gây phụ thuộc vào hạ tầng. Ngược lại, chia nhiều lớp nhưng để domain phụ thuộc trực tiếp vào HTTP, ORM hoặc SDK bên thứ ba cũng không giải quyết được vấn đề.
+If everything is mixed into a controller, handler, or an oversized Service class, every change to a protocol, provider, storage structure, or business rule easily triggers edits across unrelated parts. That makes the code hard to test and couples it tightly to infrastructure. Conversely, splitting into many layers while still letting the domain depend directly on HTTP, ORM, or third-party SDKs does not solve the problem either.
 
-Bài này tập trung vào bốn nhóm trách nhiệm:
+This lesson focuses on four groups of responsibilities:
 
-1. **Giao thức (protocol / inbound adapter):** giao tiếp với bên ngoài và chuyển dữ liệu giữa giao thức với lệnh truy cập ứng dụng.
-2. **Ca sử dụng (application / use case):** điều phối quy trình để thực hiện một mục tiêu của người dùng hoặc hệ thống.
-3. **Miền nghiệp vụ (domain):** biểu diễn khái niệm, hành vi và các bất biến phải luôn đúng.
-4. **Tích hợp bên ngoài (outbound adapter / infrastructure):** hiện thực truy cập database, broker, dịch vụ khác, nhà cung cấp bên thứ ba và hạ tầng.
+1. **Protocol (inbound adapter):** communicates with the outside world and translates data between the transport protocol and application commands.
+2. **Use case (application):** orchestrates the workflow to fulfill a user or system goal.
+3. **Business domain (domain):** represents concepts, behaviors, and invariants that must always hold true.
+4. **External integration (outbound adapter / infrastructure):** implements access to databases, brokers, other services, third-party providers, and infrastructure.
 
-Sau bài này, bạn có thể:
-- Phân biệt trách nhiệm từng lớp trong một service Spring Boot.
-- Thiết kế luồng phụ thuộc một chiều qua port và adapter.
-- Nhận diện chỗ nên đặt validation, authorization, transaction, idempotency, retry, mapping DTO và xử lý lỗi.
-- Thiết kế use case dùng được từ REST, message consumer hoặc scheduler mà không nhân đôi nghiệp vụ.
-- Giải thích ranh giới của một Microservice khác với ranh giới lớp bên trong Microservice.
-- Vận dụng ví dụ đặt hàng và tích hợp thanh toán để tổ chức mã có thể kiểm thử và thay đổi.
+After this lesson, you will be able to:
+- Distinguish the responsibilities of each layer in a Spring Boot service.
+- Design a unidirectional dependency flow through ports and adapters.
+- Identify where to place validation, authorization, transactions, idempotency, retries, DTO mapping, and error handling.
+- Design use cases that can be invoked from REST, a message consumer, or a scheduler without duplicating business logic.
+- Explain how the boundary of a Microservice differs from the layer boundaries inside a Microservice.
+- Apply an ordering and payment integration example to organize code so it is testable and adaptable to change.
 
-## 1. Câu hỏi gốc: mỗi phần chịu trách nhiệm gì?
+## 1. The Core Question: What Is Each Part Responsible For?
 
-Hãy xét thao tác “khách hàng tạo đơn mua hàng”.
+Consider the operation “customer places a purchase order.”
 
-Một request HTTP gửi đến API:
+An HTTP request is sent to the API:
 
 ~~~http
 POST /orders
@@ -40,25 +40,25 @@ Idempotency-Key: request-123
 }
 ~~~
 
-Hệ thống cần kiểm tra cấu trúc request, xác định người dùng có quyền tạo đơn, đánh giá điều kiện đặt hàng, chốt giá và tồn theo chính sách, lưu trạng thái và khởi tạo tác vụ tiếp theo. Một số việc có thể xảy ra đồng bộ, một số cần giao tiếp với dịch vụ ngoài hoặc xử lý bất đồng bộ.
+The system needs to validate the request structure, determine whether the user is authorized to create an order, evaluate ordering conditions, lock in prices and stock according to policy, persist state, and initiate follow-up tasks. Some work may happen synchronously, while some requires communicating with external services or asynchronous processing.
 
-Không nên biến controller thành nơi chứa toàn bộ quy tắc. Cũng không nên đưa tất cả vào một lớp OrderService vừa đọc JSON, gọi SDK, lưu JPA entity, vừa trả ResponseEntity. Một cách phân chia rõ ràng:
+Do not turn the controller into a dumping ground for all rules. Nor should you put everything into a single `OrderService` class that parses JSON, calls an SDK, saves a JPA entity, and returns a `ResponseEntity`. A clean separation looks like this:
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Component | Question It Answers | Examples |
 | --- | --- | --- |
-| Giao thức đầu vào | Yêu cầu đến bằng cách nào và trả kết quả theo giao thức nào? | REST controller, Kafka listener, gRPC handler |
-| Ca sử dụng | Để hoàn thành thao tác, các bước nghiệp vụ và phụ thuộc cần được điều phối ra sao? | PlaceOrderUseCase, CancelOrderUseCase |
-| Miền nghiệp vụ | Quy tắc nào phải đúng bất kể ai gọi và dữ liệu lưu ở đâu? | Order, OrderLine, chuyển trạng thái hợp lệ |
-| Tích hợp đầu ra | Tương tác với thế giới bên ngoài được thực thi bằng công nghệ nào? | Postgres repository, Payment HTTP client, Kafka producer |
+| Inbound protocol | How does the request arrive and in what protocol is the result returned? | REST controller, Kafka listener, gRPC handler |
+| Use case | To complete the operation, how must the business steps and dependencies be orchestrated? | `PlaceOrderUseCase`, `CancelOrderUseCase` |
+| Business domain | Which rules must hold regardless of who calls and where data is stored? | `Order`, `OrderLine`, valid state transitions |
+| Outbound integration | Which technology executes the interaction with the outside world? | Postgres repository, Payment HTTP client, Kafka producer |
 
-Sự phân chia này nói về **trách nhiệm bên trong một dịch vụ logic**. Nó không bắt buộc mỗi lớp chạy trong một process hoặc thành một Microservice riêng.
+This separation is about **responsibilities inside a logical service**. It does not require each layer to run in its own process or become a separate Microservice.
 
-## 2. Sơ đồ luồng xử lý và hướng phụ thuộc
+## 2. Processing Flow Diagram and Dependency Direction
 
-Mô hình Port and Adapter / Hexagonal có thể được diễn đạt như sau:
+The Port and Adapter / Hexagonal model can be expressed as follows:
 
 ~~~text
-           TÁC NHÂN / GIAO THỨC ĐẦU VÀO
+           ACTORS / INBOUND PROTOCOLS
        +-----------+-----------+-----------+
        | REST API  | gRPC      | Message   |
        | Controller| Handler   | Listener  |
@@ -71,14 +71,14 @@ Mô hình Port and Adapter / Hexagonal có thể được diễn đạt như sau
        | Input command / Output result     |
        +--------------+--------------------+
                       |
-               gọi domain
+               calls domain
                       v
        +-----------------------------------+
        |             Domain                |
        | Order, invariants, domain rules   |
        +-----------------------------------+
 
-       Application cần năng lực bên ngoài qua PORT
+       Application needs external capabilities via PORT
               /             |             \
              v              v              v
       OrderRepository  PaymentPort     EventPublisher
@@ -88,16 +88,16 @@ Mô hình Port and Adapter / Hexagonal có thể được diễn đạt như sau
       | Postgres    |  | PSP/HTTP     |  | Outbox/Kafka  |
       | adapter     |  | adapter      |  | adapter       |
       +-------------+  +--------------+  +---------------+
-                 TÍCH HỢP ĐẦU RA
+                 OUTBOUND INTEGRATIONS
 ~~~
 
-**Luồng chạy lúc runtime** có thể đi từ controller tới use case, tiếp tục đến domain và adapter database. Nhưng **hướng phụ thuộc mã nguồn** cần được quản lý khác: domain không phải import Spring MVC hay database driver; use case phụ thuộc hợp đồng trừu tượng của năng lực bên ngoài; adapter hạ tầng phụ thuộc port để hiện thực giao tiếp.
+The **runtime call flow** may go from the controller to the use case, then to the domain and the database adapter. However, **source code dependency direction** must be managed differently: the domain should not import Spring MVC or database drivers; the use case depends on abstract contracts for external capabilities; infrastructure adapters depend on ports to implement communication.
 
-Thực tế có nhiều biến thể package và vị trí đặt interface. Điều quan trọng là các phụ thuộc được chọn có chủ đích, giữ quy tắc nghiệp vụ đủ độc lập với transport và công nghệ.
+In practice, there are many variations of package layout and interface placement. What matters is that dependencies are chosen deliberately, keeping business rules sufficiently independent of transport and technology.
 
-### 2.1. Phân biệt call flow với source dependency
+### 2.1. Distinguishing Call Flow from Source Dependency
 
-Ví dụ:
+For example:
 
 ~~~text
 Runtime call:
@@ -107,121 +107,121 @@ Compile-time dependency:
 OrderController → Application API
 PlaceOrderUseCase → OrderRepository port
 OrderRepositoryAdapter → OrderRepository port + JPA
-Domain → chỉ các dependency thuần cần thiết
+Domain → only pure, necessary dependencies
 ~~~
 
-Use case gọi phương thức save() của port. Adapter thực thi truy vấn SQL, nhưng ứng dụng không cần import EntityManager hay JdbcTemplate để thể hiện mục tiêu nghiệp vụ.
+The use case calls the port's `save()` method. The adapter executes the SQL query, but the application does not need to import `EntityManager` or `JdbcTemplate` to express its business intent.
 
-## 3. Lớp giao thức đầu vào: chuyển yêu cầu thành ý định ứng dụng
+## 3. Inbound Protocol Layer: Translating Requests into Application Intent
 
-Giao thức là nơi hệ thống gặp những quy tắc của HTTP, gRPC, message broker, WebSocket hoặc scheduler. Nó cần hiểu **cơ chế truyền nhận** nhưng không nên sở hữu toàn bộ hành vi nghiệp vụ.
+The protocol layer is where the system meets the rules of HTTP, gRPC, message brokers, WebSockets, or schedulers. It must understand **the transport mechanism**, but it should not own the entire business behavior.
 
-### 3.1. Những trách nhiệm phù hợp
+### 3.1. Appropriate Responsibilities
 
-- Khai báo HTTP route, method, status code, content type và response headers.
-- Deserialization, schema validation và kiểm tra định dạng ở biên.
-- Đọc identity, correlation ID, trace context, idempotency key và metadata kỹ thuật của request.
-- Chuyển request DTO thành command/query cho application.
-- Gọi use case phù hợp.
-- Chuyển kết quả ứng dụng và lỗi thành response theo chuẩn giao thức.
-- Với message consumer: decode event, xử lý envelope/header, acknowledgement hoặc negative acknowledgement theo chính sách transport.
-- Với gRPC: ánh xạ request, response, metadata và status.
-- Với scheduler: phát lệnh ứng dụng theo lịch, không nhân bản luật nghiệp vụ.
+- Declaring HTTP routes, methods, status codes, content types, and response headers.
+- Deserialization, schema validation, and format checks at the boundary.
+- Reading identity, correlation ID, trace context, idempotency key, and technical request metadata.
+- Mapping the request DTO to a command/query for the application.
+- Invoking the appropriate use case.
+- Translating application results and errors into protocol-compliant responses.
+- For message consumers: decoding events, handling envelopes/headers, and acknowledging or negatively acknowledging according to transport policy.
+- For gRPC: mapping requests, responses, metadata, and status codes.
+- For schedulers: dispatching application commands on schedule without duplicating business rules.
 
-### 3.2. Việc không nên chứa trong controller/listener
+### 3.2. What Should Not Live in a Controller or Listener
 
-- Tính toán giá, chiết khấu và quy tắc giữ tồn kho.
-- Tự quyết định trạng thái đơn hàng có được chuyển từ PAID sang CANCELLED hay không.
-- Thực hiện trực tiếp query JPA cho một chuỗi quy trình phức tạp nếu query đó là chi tiết persistence.
-- Gọi Payment SDK và cài retry nghiệp vụ tùy tiện ngay trong endpoint.
-- Để tên lỗi từ REST quyết định bản chất của domain exception.
-- Copy/paste cùng quy tắc vào REST controller và Kafka listener.
+- Calculating prices, discounts, and inventory reservation rules.
+- Deciding on its own whether an order may transition from `PAID` to `CANCELLED`.
+- Executing JPA queries directly for a complex workflow sequence when those queries are persistence details.
+- Calling a Payment SDK and embedding arbitrary business retries directly inside an endpoint.
+- Letting REST error names dictate the nature of a domain exception.
+- Copy-pasting the same rules into both a REST controller and a Kafka listener.
 
-Một dấu hiệu tốt: bạn có thể thêm một gRPC handler mà gần như chỉ viết mapping và gọi lại cùng use case; nghiệp vụ không cần viết lại.
+A good sign: you can add a gRPC handler by writing little more than mapping code and calling the same use case; the business logic does not need to be rewritten.
 
-### 3.3. Hai loại validation khác nhau
+### 3.3. Two Different Kinds of Validation
 
-Ví dụ quantity gửi từ client:
+Consider `quantity` sent from a client:
 
-- **Validation giao thức:** trường quantity có mặt không; JSON có đúng kiểu số nguyên không; payload có vượt giới hạn kích thước không?
-- **Validation nghiệp vụ:** quantity có được phép lớn hơn 0; có vượt giới hạn mua theo chính sách; trạng thái khách hàng có được đặt hàng không?
+- **Protocol validation:** Is the `quantity` field present? Is the JSON field a valid integer? Does the payload exceed the size limit?
+- **Business validation:** Is `quantity` allowed to be greater than 0? Does it exceed the purchase limit under policy? Is the customer's status eligible to place an order?
 
-Quy tắc nghiệp vụ quan trọng phải được **bảo vệ ở domain hoặc application theo ownership**, không chỉ dựa vào Bean Validation ở REST DTO. Lý do: cùng use case có thể được gọi qua message, CLI, test hoặc một adapter khác.
+Important business rules must be **protected in the domain or application according to ownership**, rather than relying solely on Bean Validation on a REST DTO. The reason is that the same use case may be invoked via messaging, CLI, tests, or another adapter.
 
-Bean Validation vẫn hữu ích để chặn request sai định dạng sớm. Có thể lặp lại ràng buộc cơ bản ở value object để bảo vệ bất biến tại điểm tạo domain model.
+Bean Validation remains useful for rejecting malformed requests early. Basic constraints can also be reinforced in value objects to protect invariants at the point of domain model creation.
 
-### 3.4. Authentication và authorization
+### 3.4. Authentication and Authorization
 
-- **Authentication:** xác định người gọi là ai; thường được thực hiện ở security filter/gateway hoặc protocol adapter.
-- **Authorization ở lớp ứng dụng:** xác định người gọi có quyền thực hiện use case hay không; có thể dựa vào chính sách role, tenant, ownership hoặc trạng thái nghiệp vụ.
-- **Domain rule:** quy tắc như “chỉ đơn ở trạng thái DRAFT được xác nhận” không nên biến thành rule riêng của HTTP.
+- **Authentication:** determines who the caller is; typically performed in a security filter/gateway or protocol adapter.
+- **Authorization at the application layer:** determines whether the caller has permission to execute the use case; this may rely on role, tenant, ownership, or business state policies.
+- **Domain rule:** rules such as “only orders in `DRAFT` status may be confirmed” should not be turned into an HTTP-specific rule.
 
-Thông tin nhận dạng được chuyển vào use case dưới một abstraction phù hợp, chẳng hạn ActorContext hoặc PrincipalId. Tránh để domain import HttpServletRequest hoặc SecurityContextHolder nếu không thực sự cần.
+Identity information is passed into the use case behind a suitable abstraction, such as `ActorContext` or `PrincipalId`. Avoid having the domain import `HttpServletRequest` or `SecurityContextHolder` unless truly necessary.
 
-## 4. Lớp application: ca sử dụng điều phối công việc
+## 4. Application Layer: Use Cases That Orchestrate Work
 
-Use case trả lời “hệ thống sẽ làm gì để đạt mục tiêu này?”. Ví dụ:
+A use case answers “what will the system do to achieve this goal?” For example:
 
-- PlaceOrder: tiếp nhận lệnh tạo đơn.
-- ConfirmPayment: áp dụng một kết quả thanh toán đã được xác thực.
-- CancelOrder: đánh giá quyền hủy và ra lệnh chuyển trạng thái.
-- ReserveStock: yêu cầu giữ lượng hàng theo hợp đồng nghiệp vụ.
-- GetOrderDetails: kết hợp dữ liệu thành view cho người dùng.
+- `PlaceOrder`: accepts an order-creation command.
+- `ConfirmPayment`: applies a verified payment outcome.
+- `CancelOrder`: evaluates cancellation eligibility and commands a state transition.
+- `ReserveStock`: requests reserving inventory according to the business contract.
+- `GetOrderDetails`: combines data into a view for the user.
 
-### 4.1. Một use case thường có cấu trúc
+### 4.1. Typical Structure of a Use Case
 
 ~~~text
 Input command / Query
           |
           v
-Kiểm tra identity và điều kiện cấp ca sử dụng
+Check identity and use-case-level preconditions
           |
           v
-Load dữ liệu qua port hoặc repository
+Load data via port or repository
           |
           v
-Gọi domain model để đánh giá luật và chuyển trạng thái
+Invoke domain model to evaluate rules and transition state
           |
           v
-Persist và tạo integration intent/event
+Persist and record integration intent/event
           |
           v
-Trả application result hoặc lỗi nghiệp vụ đã phân loại
+Return application result or categorized business error
 ~~~
 
-Use case nên đủ cụ thể, có đầu vào/đầu ra rõ ràng. Việc đặt tên theo mục tiêu giúp tránh “God Service” chứa hàng trăm phương thức không liên quan.
+Use cases should be specific enough, with clear inputs and outputs. Goal-oriented naming helps avoid a “God Service” containing hundreds of unrelated methods.
 
-### 4.2. Use case sở hữu điều phối, domain sở hữu bất biến
+### 4.2. Use Cases Own Orchestration; the Domain Owns Invariants
 
-Ví dụ:
-- Use case chọn phải load đơn hàng hiện tại, kiểm tra quyền, gọi Order.cancel() và save.
-- Domain Order.cancel() kiểm tra trạng thái nào được chuyển sang CANCELLED, ghi lý do hủy, bảo vệ bất biến.
+For example:
+- The use case loads the current order, checks authorization, calls `Order.cancel()`, and saves.
+- The domain method `Order.cancel()` checks which statuses can transition to `CANCELLED`, records the cancellation reason, and protects invariants.
 
-Nếu cùng một quy tắc chuyển trạng thái xuất hiện ở ba use case, hãy xem xét đưa nó vào domain entity/policy phù hợp. Nếu logic chỉ liên quan tới thứ tự gọi các cổng, transaction hoặc quyền của tác nhân trong luồng, nó thường thuộc application.
+If the same state-transition rule appears across three use cases, consider moving it into the appropriate domain entity or policy. If logic only concerns the order of calling ports, transactions, or the actor's permissions within the flow, it usually belongs in the application layer.
 
-### 4.3. Có cần một use case cho mỗi endpoint?
+### 4.3. Do You Need One Use Case per Endpoint?
 
-Không nhất thiết. Một use case là **hành động có ý nghĩa nghiệp vụ**, không phải chỉ một URL hoặc một message topic. Hai endpoint khác giao thức có thể gọi chung một use case; một endpoint lớn có thể cần điều phối nhiều bước bằng một use case. Nhưng đừng tạo một use case tổng quát kiểu executeEverything() làm mất ý nghĩa hành động.
+Not necessarily. A use case is a **business-meaningful action**, not merely a URL or a message topic. Two endpoints over different protocols can invoke the same use case; a large endpoint may need to orchestrate multiple steps through one use case. However, do not create a generic `executeEverything()` use case that strips away the meaning of the action.
 
-### 4.4. Application service có phụ thuộc Spring không?
+### 4.4. Should Application Services Depend on Spring?
 
-Một số dự án dùng @Service, @Transactional và DI trực tiếp ở application để tối ưu tính thực dụng. Một số dự án giữ application thuần Java và đặt transaction ở decorator/adapter. Cả hai có thể phù hợp nếu dependency rules được định nghĩa rõ.
+Some projects use `@Service`, `@Transactional`, and DI directly in the application layer for pragmatism. Other projects keep the application layer in pure Java and place transactions in a decorator or adapter. Both approaches can work if dependency rules are clearly defined.
 
-Điều cần tránh là application bị buộc biết HTTP response, cách bind JPA entity hoặc tên class từ SDK thanh toán bên ngoài. Annotation framework không tự động là vấn đề; **coupling khiến việc thay đổi khó khăn** mới cần kiểm soát.
+What must be avoided is forcing the application layer to know about HTTP responses, JPA entity binding, or class names from an external payment SDK. Framework annotations are not automatically a problem; **coupling that makes change difficult** is what must be controlled.
 
-## 5. Lớp domain: diễn đạt mô hình và bảo vệ bất biến
+## 5. Domain Layer: Expressing the Model and Protecting Invariants
 
-Domain chứa khái niệm và quy tắc đặc thù của nghiệp vụ:
+The domain contains business-specific concepts and rules:
 
-- Entity có identity và hành vi.
-- Value object bất biến biểu diễn giá trị như Money, Address, Quantity.
-- Aggregate và aggregate root bảo vệ các invariant trong transaction boundary phù hợp.
-- Domain service/policy cho quy tắc nghiệp vụ không thuộc tự nhiên vào một entity.
-- Domain event mô tả sự kiện đã xảy ra về mặt nghiệp vụ.
+- Entities with identity and behavior.
+- Immutable value objects representing values such as `Money`, `Address`, `Quantity`.
+- Aggregates and aggregate roots protecting invariants within an appropriate transaction boundary.
+- Domain services/policies for business rules that do not naturally belong to a single entity.
+- Domain events describing something that has happened in business terms.
 
-Ví dụ một đơn hàng đang ở trạng thái PAID không được chuyển ngược về DRAFT. Đây là quy tắc của miền Ordering và cần được áp dụng cho mọi đường truy cập, không phụ thuộc request đến từ REST hay Kafka.
+For example, an order in `PAID` status must not transition backward to `DRAFT`. That is a rule of the Ordering domain and must apply across every entry path, regardless of whether the request comes from REST or Kafka.
 
-### 5.1. Ví dụ entity tập trung vào hành vi
+### 5.1. Example of a Behavior-Focused Entity
 
 ~~~java
 public enum OrderStatus {
@@ -250,7 +250,7 @@ public final class Order {
 
     public void cancel() {
         if (status == OrderStatus.CANCELLED) {
-            return; // idempotent theo quy tắc minh họa
+            return; // idempotent per illustrative rule
         }
         if (status == OrderStatus.CONFIRMED) {
             throw new IllegalStateException(
@@ -264,63 +264,63 @@ public final class Order {
 }
 ~~~
 
-Ví dụ chỉ minh họa bất biến trạng thái. Trong hệ thống thật, lựa chọn transition, versioning và rollback phải đến từ domain expert; việc gọi cancel() nhiều lần có nên idempotent hay báo lỗi cũng là quyết định nghiệp vụ.
+This example only illustrates state invariants. In a real system, transition choices, versioning, and rollback must come from domain experts; whether calling `cancel()` multiple times should be idempotent or raise an error is also a business decision.
 
-### 5.2. Domain không nên biết công nghệ truyền nhận
+### 5.2. The Domain Should Not Know About Transport Technology
 
-Những biểu hiện coupling cần hạn chế:
-- Order.confirm(HttpServletRequest request).
-- PricingPolicy.apply(StripePaymentIntent paymentIntent).
-- Order.onEvent(KafkaConsumerRecord record).
-- Inventory.reserve(JpaRepository entityRepository).
-- Domain entity ném ResponseStatusException để tự gán HTTP 409.
+Forms of coupling to avoid:
+- `Order.confirm(HttpServletRequest request)`.
+- `PricingPolicy.apply(StripePaymentIntent paymentIntent)`.
+- `Order.onEvent(KafkaConsumerRecord record)`.
+- `Inventory.reserve(JpaRepository entityRepository)`.
+- A domain entity throwing `ResponseStatusException` to assign HTTP 409 itself.
 
-Thay vì vậy, use case/adapter chuyển dữ liệu transport và SDK sang value object, command hoặc domain type. Domain có thể ném exception/return result mang ý nghĩa nghiệp vụ; adapter giao thức quyết định ánh xạ sang HTTP/gRPC status.
+Instead, the use case or adapter translates transport and SDK data into value objects, commands, or domain types. The domain can throw exceptions or return results with business meaning; the protocol adapter decides how to map them to HTTP/gRPC statuses.
 
-### 5.3. Domain event khác integration event
+### 5.3. Domain Events Differ from Integration Events
 
-Một domain event như OrderConfirmed có thể được phát sinh từ mô hình để mô tả kết quả nghiệp vụ. Integration event như order.confirmed.v1 là **hợp đồng công khai giữa các dịch vụ**, cần version, schema, khả năng tương thích và dữ liệu tối thiểu.
+A domain event such as `OrderConfirmed` can be emitted from the model to describe a business outcome. An integration event such as `order.confirmed.v1` is a **public contract between services**, requiring versioning, schema, compatibility guarantees, and minimal data.
 
-Không nên mặc định serialize nguyên domain event/entity ra Kafka. Một mapper/publisher trong application hoặc adapter sẽ chuyển mô hình nội bộ sang external contract có chủ đích.
+Do not serialize raw domain events or entities directly onto Kafka by default. A mapper/publisher in the application or adapter should deliberately translate the internal model into the external contract.
 
-## 6. Lớp tích hợp bên ngoài: thực thi các hợp đồng kỹ thuật
+## 6. External Integration Layer: Implementing Technical Contracts
 
-Bất cứ khi nào use case cần gọi thứ gì nằm ngoài logic cốt lõi, hãy cân nhắc mô tả năng lực đó bằng port:
+Whenever a use case needs to call anything outside the core logic, consider describing that capability with a port:
 
-- OrderStore / OrderRepository: tải và lưu aggregate.
-- InventoryReservationPort: giữ hoặc giải phóng tồn.
-- PaymentProviderPort: yêu cầu tạo giao dịch thanh toán.
-- NotificationPort: gửi email hoặc push notification.
-- EventPublisher / OutboxPort: ghi hoặc phát sự kiện.
-- Clock, IdGenerator, FraudCheckPort khi thời gian, ID hoặc dịch vụ kiểm tra rủi ro cần kiểm soát.
+- `OrderStore` / `OrderRepository`: loads and saves aggregates.
+- `InventoryReservationPort`: reserves or releases stock.
+- `PaymentProviderPort`: requests creating a payment transaction.
+- `NotificationPort`: sends emails or push notifications.
+- `EventPublisher` / `OutboxPort`: records or publishes events.
+- `Clock`, `IdGenerator`, `FraudCheckPort` when time, IDs, or fraud-checking services need to be controlled.
 
-**Outbound adapter** hiện thực port bằng công nghệ cụ thể:
-- JpaOrderRepositoryAdapter, JdbcOrderRepositoryAdapter.
-- PaymentHttpAdapter.
-- KafkaEventPublisher hoặc OutboxRepository.
-- S3ObjectStorageAdapter.
-- SmtpNotificationAdapter.
+**Outbound adapters** implement ports using concrete technology:
+- `JpaOrderRepositoryAdapter`, `JdbcOrderRepositoryAdapter`.
+- `PaymentHttpAdapter`.
+- `KafkaEventPublisher` or `OutboxRepository`.
+- `S3ObjectStorageAdapter`.
+- `SmtpNotificationAdapter`.
 
-### 6.1. Vì sao interface thuộc phía cần năng lực?
+### 6.1. Why Does the Interface Belong to the Side Needing the Capability?
 
-Application có thể nói “tôi cần lưu Order” mà không cần biết PostgreSQL, MongoDB hay API nội bộ thực hiện việc đó. Vì vậy interface OrderRepository thường được đặt trong domain/application module thích hợp, rồi adapter hạ tầng hiện thực nó.
+The application should be able to say “I need to save an `Order`” without knowing whether PostgreSQL, MongoDB, or an internal API executes it. Therefore, the `OrderRepository` interface is typically placed in the appropriate domain/application module, and the infrastructure adapter implements it.
 
-Không nên ép interface mô phỏng CRUD/SDK của vendor nếu use case chỉ cần một thao tác có nghĩa nghiệp vụ như reserveInventory(). Một port tốt phản ánh **nhu cầu bên trong**, không rò rỉ thiết kế của công cụ ngoài.
+Do not force an interface to mirror a vendor's CRUD or SDK shape if the use case only needs a business-meaningful operation like `reserveInventory()`. A good port reflects **internal needs**, without leaking the design of an external tool.
 
-### 6.2. Anti-Corruption Layer cho tích hợp bên ngoài
+### 6.2. Anti-Corruption Layer for External Integrations
 
-Giả sử đối tác thanh toán trả trạng thái:
-- Succeeded
-- RequiresAction
-- Processing
-- Failed
+Suppose a payment provider returns statuses:
+- `Succeeded`
+- `RequiresAction`
+- `Processing`
+- `Failed`
 
-Domain Payments của hệ thống có thể dùng các trạng thái:
-- PAYMENT_PENDING
-- PAYMENT_AUTHORIZED
-- PAYMENT_REJECTED
+Your system's Payments domain might use statuses:
+- `PAYMENT_PENDING`
+- `PAYMENT_AUTHORIZED`
+- `PAYMENT_REJECTED`
 
-Không nên để entity nội bộ lưu thẳng vendor enum nếu những trạng thái đó không khớp ngữ nghĩa. Adapter có nhiệm vụ dịch:
+Internal entities should not store raw vendor enums directly when their semantics do not align. The adapter is responsible for translating:
 
 ~~~text
 Payment provider response
@@ -338,20 +338,20 @@ PaymentAuthorizationResult (internal contract)
 Application use case / Domain
 ~~~
 
-Nếu chuyển từ nhà cung cấp A sang B, nhiều khác biệt có thể được cách ly trong adapter. Nhưng adapter không thể che giấu mọi khác biệt: nếu B có mô hình giữ tiền và quyết toán khác căn bản, có thể cần thay đổi contract và quy trình nghiệp vụ một cách tường minh.
+If you switch from provider A to B, many differences can be isolated inside the adapter. However, an adapter cannot hide every difference: if B has a fundamentally different hold-and-settlement model, you may need to explicitly update the contract and business workflow.
 
-### 6.3. Chính sách timeout, retry và circuit breaker đặt ở đâu?
+### 6.3. Where Do Timeouts, Retries, and Circuit Breakers Live?
 
-- Adapter biết lỗi kỹ thuật như connection timeout, HTTP 503, gRPC unavailable và cách tương tác với API đối tác.
-- Application quyết định thao tác có thể thử lại theo nghiệp vụ không, trạng thái trung gian và cách phục hồi.
-- Domain quyết định invariant phải giữ dù retry hoặc nhận thông điệp trùng.
-- Hạ tầng hỗ trợ deadline, retry có giới hạn, jitter, circuit breaker, rate limit và observability.
+- The adapter understands technical errors such as connection timeouts, HTTP 503, gRPC unavailable, and how to interact with the partner's API.
+- The application decides whether an operation can be retried in business terms, intermediate states, and recovery steps.
+- The domain enforces invariants that must hold even across retries or duplicate messages.
+- Infrastructure provides deadlines, bounded retries, jitter, circuit breakers, rate limits, and observability.
 
-Ví dụ retry một GET idempotent thường an toàn hơn retry một POST thanh toán không có idempotency key. Adapter không nên âm thầm retry thao tác tạo giao dịch nếu không rõ đối tác có thể thực hiện hai lần.
+For example, retrying an idempotent `GET` is usually safer than retrying a payment `POST` without an idempotency key. An adapter must not silently retry a transaction-creation operation if it is unclear whether the partner might execute it twice.
 
-## 7. Gói mã nguồn một Spring Boot Microservice theo trách nhiệm
+## 7. Packaging a Spring Boot Microservice by Responsibility
 
-Một cách tổ chức package:
+One way to organize packages:
 
 ~~~text
 order-service/
@@ -401,27 +401,27 @@ order-service/
       SecurityConfiguration.java
 ~~~
 
-Đây là ví dụ một **dịch vụ Ordering**; tên package hay phân nhóm có thể khác. Có thể tổ chức theo feature trước, sau đó tách domain/application/adapter bên trong feature. Vấn đề không nằm ở một template thư mục duy nhất mà ở ranh giới phụ thuộc được bảo vệ.
+This is an example of an **Ordering service**; package names or grouping may differ. You can organize by feature first, then separate domain/application/adapter inside each feature. What matters is not a single folder template, but keeping dependency boundaries protected.
 
-### 7.1. Khi nào dùng multi-module build?
+### 7.1. When to Use a Multi-Module Build
 
-Với hệ thống lớn hoặc muốn giới hạn import ở compile-time, có thể dùng nhiều Gradle module:
-- orders-domain: không phụ thuộc Spring Web/driver/SDK.
-- orders-application: phụ thuộc domain và các port.
-- orders-adapters: phụ thuộc application/domain và công nghệ tương ứng.
-- orders-bootstrap: khởi tạo cấu hình, wiring và executable.
+For large systems or when you want to enforce import restrictions at compile time, you can use multiple Gradle modules:
+- `orders-domain`: no dependency on Spring Web, drivers, or SDKs.
+- `orders-application`: depends on domain and ports.
+- `orders-adapters`: depends on application/domain and the corresponding technologies.
+- `orders-bootstrap`: initializes configuration, wiring, and executable entry point.
 
-Nhưng không cần tách thành nhiều Gradle module chỉ để đạt “sạch” trên sơ đồ. Với service nhỏ, package boundaries và architecture tests có thể đủ. Quan trọng là người phát triển không thể vô tình dùng lớp hạ tầng từ domain hoặc rò rỉ transport vào ca sử dụng.
+However, do not split into many Gradle modules just to look “clean” on a diagram. For small services, package boundaries and architecture tests may suffice. What matters is preventing developers from accidentally using infrastructure classes in the domain or leaking transport details into use cases.
 
-### 7.2. Service boundary bên ngoài vẫn là một câu chuyện khác
+### 7.2. External Service Boundaries Are Still a Separate Question
 
-Order-service có thể chứa cả bốn tầng bên trong một JAR. Không phải REST controller là một Microservice, OrderUseCase là Microservice thứ hai, và database adapter là Microservice thứ ba. Việc tách ứng dụng thành nhiều process cần căn cứ nghiệp vụ, ownership, dữ liệu và triển khai riêng.
+`order-service` can contain all four layers inside a single JAR. It is not the case that the REST controller is one Microservice, `OrderUseCase` is a second Microservice, and the database adapter is a third Microservice. Splitting an application into multiple processes must be based on business capabilities, ownership, data, and independent deployment needs.
 
-## 8. Ví dụ Java: từ REST tới application và domain
+## 8. Java Example: From REST to Application and Domain
 
-Xây dựng ví dụ nhỏ về việc tạo Order ở trạng thái DRAFT, lưu lại và trả ID.
+Let us build a small example of creating an `Order` in `DRAFT` status, saving it, and returning its ID.
 
-### 8.1. Command và result của ca sử dụng
+### 8.1. Use Case Command and Result
 
 ~~~java
 package com.example.orders.application;
@@ -440,9 +440,9 @@ public interface PlaceOrderUseCase {
 }
 ~~~
 
-Command mô tả đầu vào của mục tiêu nghiệp vụ; không chứa HttpServletRequest, ResponseEntity hoặc annotation của transport. Domain sẽ thực thi bất biến quantity và trạng thái ở điểm phù hợp.
+The command describes the input for a business goal; it contains no `HttpServletRequest`, `ResponseEntity`, or transport annotations. The domain enforces quantity and status invariants at the appropriate point.
 
-### 8.2. Port lưu trữ và sinh ID
+### 8.2. Storage and ID Generation Ports
 
 ~~~java
 package com.example.orders.application.port;
@@ -460,9 +460,9 @@ public interface IdGenerator {
 }
 ~~~
 
-Ứng dụng không nói sẽ ghi MySQL, PostgreSQL hay document store; adapter thực thi chi tiết đó.
+The application does not specify whether it writes to MySQL, PostgreSQL, or a document store; the adapter implements that detail.
 
-### 8.3. Use case điều phối
+### 8.3. Orchestrating Use Case
 
 ~~~java
 package com.example.orders.application;
@@ -500,9 +500,9 @@ public final class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Trong ví dụ này, Order.draft(...) là **factory thuộc domain** cần hiện thực validate quantity, product và bất biến của một đơn nháp. Ví dụ tập trung vào đường phụ thuộc; không phải toàn bộ code của một ứng dụng production.
+In this example, `Order.draft(...)` is a **domain factory** that must validate quantity, product, and the invariants of a draft order. The example focuses on dependency paths, not full production application code.
 
-### 8.4. REST controller chỉ ánh xạ transport
+### 8.4. REST Controller Mapping Only Transport
 
 ~~~java
 package com.example.orders.adapter.in.rest;
@@ -539,9 +539,9 @@ public final class OrderController {
 }
 ~~~
 
-Controller biết REST route, validation đầu vào và response status. Controller không biết bảng orders, loại database hoặc logic chuyển trạng thái. Trong hệ thống thực, nên có response DTO của protocol riêng với application result khi hợp đồng bên ngoài cần versioning độc lập.
+The controller knows the REST route, input validation, and response status. It does not know about the `orders` table, the database type, or state transition logic. In a real system, it is advisable to keep protocol response DTOs separate from application results when external contracts need independent versioning.
 
-### 8.5. Persistence adapter ánh xạ giữa model và database
+### 8.5. Persistence Adapter Mapping Between Model and Database
 
 ~~~java
 package com.example.orders.adapter.out.persistence;
@@ -570,9 +570,9 @@ public final class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ~~~
 
-OrderJpaEntity là lớp ánh xạ lưu trữ, không bắt buộc chính là domain entity. Adapter chịu trách nhiệm mapping và chi tiết ORM. Nếu chọn domain entity kiêm JPA entity, cần hiểu coupling được chấp nhận và ảnh hưởng đến mô hình/kiểm thử.
+`OrderJpaEntity` is the storage-mapping class, not necessarily the domain entity itself. The adapter is responsible for mapping and ORM details. If you choose to make the domain entity double as the JPA entity, you need to understand the accepted coupling and its impact on modeling and testing.
 
-### 8.6. Wiring các thành phần
+### 8.6. Wiring the Components
 
 ~~~java
 @Configuration
@@ -586,16 +586,16 @@ public class OrderApplicationConfiguration {
 }
 ~~~
 
-Adapter dùng Spring DI để cấu hình đối tượng. Điều kiện là mỗi port có implementation phù hợp, cấu hình persistence được bật và transaction boundaries được định nghĩa. Annotation @Configuration chỉ là ví dụ về nơi lắp ráp, không phải yêu cầu duy nhất của kiến trúc.
+The adapter uses Spring DI to wire objects together. The requirement is that each port has a suitable implementation, persistence configuration is enabled, and transaction boundaries are defined. The `@Configuration` annotation is only an example of an assembly point, not a rigid architectural requirement.
 
-## 9. Một use case được gọi từ nhiều giao thức
+## 9. A Single Use Case Invoked from Multiple Protocols
 
-Giả sử cùng hành vi tạo đơn có thể bắt nguồn từ:
-- REST request của ứng dụng web.
-- Message từ kênh đặt hàng offline.
-- Scheduler xử lý đơn nhập trước.
+Suppose the same order-creation behavior can originate from:
+- A REST request from the web application.
+- A message from an offline ordering channel.
+- A scheduler processing pre-imported orders.
 
-Cả ba adapter đầu vào có thể gọi PlaceOrderUseCase, sau khi xác định identity, quyền và chuyển dữ liệu về command chung.
+All three inbound adapters can call `PlaceOrderUseCase` after resolving identity, authorization, and mapping the data into a common command.
 
 ~~~text
 POST /orders -----------------------+
@@ -609,14 +609,14 @@ Scheduled import job ---------------+           v
                                           OrderRepository
 ~~~
 
-Những adapter này **không nên** copy logic tạo Order riêng. Tuy nhiên, chúng có ngữ nghĩa delivery khác nhau:
-- REST có timeout và trả response đồng bộ.
-- Kafka có thể gửi lặp (at-least-once), gửi muộn hoặc thứ tự nhận khác kỳ vọng.
-- Scheduler có thể được chạy lại sau khi lỗi.
+These adapters **should not** copy-paste separate `Order` creation logic. However, they have different delivery semantics:
+- REST has timeouts and returns a synchronous response.
+- Kafka may deliver duplicates (at-least-once), deliver late, or deliver out of expected order.
+- A scheduler may be re-run after a failure.
 
-Vì vậy use case hoặc tầng nghiệp vụ cần có **idempotency contract** phù hợp, thay vì tin rằng mọi adapter chỉ gọi đúng một lần. Transport adapter xử lý cơ chế nhận/ACK; application và persistence bảo vệ hiệu ứng nghiệp vụ khỏi trùng lặp.
+Therefore, the use case or business layer needs an appropriate **idempotency contract**, rather than assuming every adapter invokes it strictly once. Transport adapters handle receiving and ACKing; application and persistence protect business effects against duplication.
 
-### 9.1. Ví dụ message listener
+### 9.1. Message Listener Example
 
 ~~~java
 @Component
@@ -637,37 +637,37 @@ public final class OrderRequestListener {
 }
 ~~~
 
-Ví dụ chỉ diễn tả mapping. Ứng dụng thật cần:
-- Dựa trên eventId/commandId hoặc business key để chống xử lý lặp.
-- Xác định schema/version của OrderRequestedEvent.
-- Phân biệt lỗi có thể retry và lỗi không thể retry.
-- Chỉ xác nhận message sau khi hiệu ứng xử lý đạt cam kết tương ứng.
-- Định nghĩa dead-letter, backoff và thứ tự event nếu business cần.
+This example only illustrates mapping. A real application must:
+- Use `eventId`/`commandId` or a business key to prevent duplicate processing.
+- Determine the schema/version of `OrderRequestedEvent`.
+- Distinguish retryable errors from non-retryable errors.
+- Acknowledge the message only after processing effects have reached the required commitment.
+- Define dead-letter queues, backoff, and event ordering if the business requires them.
 
-Thiết kế application contract để xử lý duplicate command phải tính cả thao tác lưu database; thêm một Map lưu eventId trong bộ nhớ không đủ cho nhiều instance hoặc sau restart.
+Designing the application contract to handle duplicate commands must account for database persistence; adding an in-memory `Map` of `eventId`s is insufficient across multiple instances or after restarts.
 
-## 10. Phân định transaction, side effect và tích hợp phân tán
+## 10. Separating Transactions, Side Effects, and Distributed Integration
 
-Trong một Microservice, database transaction cục bộ bảo vệ các thay đổi dữ liệu trong phạm vi mà DB hỗ trợ. Nhưng transaction này không tự bao gồm request HTTP tới Inventory, một PSP thanh toán hoặc publish Kafka.
+Inside a Microservice, a local database transaction protects data changes within the scope supported by that DB. However, that transaction does not automatically encompass an HTTP request to Inventory, a payment PSP, or a Kafka publish.
 
-### 10.1. Tránh nhầm một transaction với quy trình nghiệp vụ xuyên dịch vụ
+### 10.1. Avoiding Confusing One Transaction with a Cross-Service Business Process
 
-Ví dụ flow đặt hàng gồm:
-1. Tạo Order ở trạng thái PENDING.
-2. Yêu cầu Inventory giữ hàng.
-3. Yêu cầu Payments khởi tạo thanh toán.
-4. Chuyển trạng thái sau khi nhận kết quả.
+Consider an ordering flow consisting of:
+1. Creating an `Order` in `PENDING` status.
+2. Asking Inventory to reserve stock.
+3. Asking Payments to initiate payment.
+4. Transitioning state after receiving the results.
 
-Nếu thực hiện tất cả trong một HTTP controller với @Transactional bao trùm việc chờ hai dịch vụ ngoài, DB transaction có thể mở lâu, giữ lock và vẫn không rollback được tác dụng đã xảy ra ở PSP. Annotation transaction nội bộ không biến mạng thành giao dịch ACID phân tán.
+If you execute all of this inside an HTTP controller with `@Transactional` wrapping the wait for two external services, the DB transaction may stay open for a long time, hold locks, and still fail to roll back effects that already happened at the PSP. An internal transaction annotation does not turn a network call into a distributed ACID transaction.
 
-Tùy nghiệp vụ, một thiết kế có thể dùng:
-- State machine hoặc saga điều phối các trạng thái và hành động bù trừ.
-- Transactional outbox để gắn thay đổi state và ghi ý định phát event trong cùng giao dịch cục bộ.
-- Idempotency key cho lệnh có thể nhận lại.
-- Correlation ID để nối sự kiện nhiều hệ thống.
-- Timeout, retry có giới hạn và trạng thái UNKNOWN/PENDING khi chưa biết kết quả của phụ thuộc ngoài.
+Depending on business needs, a design may use:
+- A state machine or saga orchestrating states and compensating actions.
+- A transactional outbox to tie state changes and the intent to publish an event into the same local transaction.
+- An idempotency key for commands that may be re-delivered.
+- A correlation ID to link events across multiple systems.
+- Timeouts, bounded retries, and `UNKNOWN`/`PENDING` states when an external dependency's outcome is not yet known.
 
-### 10.2. Ví dụ outbox
+### 10.2. Outbox Example
 
 ~~~text
 POST /orders
@@ -675,131 +675,131 @@ POST /orders
      v
 PlaceOrderUseCase
      |
-     +-- trong cùng local DB transaction:
+     +-- within the same local DB transaction:
      |      save Order(PENDING)
      |      save OutboxEvent(OrderPlaced)
      |
      v
-HTTP 202 / 201 theo hợp đồng tạo đơn
+HTTP 202 / 201 per order-creation contract
      |
      v
 Outbox relay → Broker → Inventory/Payments consumers
                                 |
                                 v
-                         phát kết quả
+                         emit outcomes
                                 |
                                 v
                         Order workflow update
 ~~~
 
-Outbox tăng cơ hội phát event bền vững sau khi transaction commit, nhưng relay có thể gửi lặp; consumer phải idempotent. Việc báo 201 hay 202 tùy ý nghĩa resource đã tạo và thời điểm hệ thống xác nhận hành vi; không nên gọi “đã thanh toán” khi mới ghi PENDING.
+An outbox increases the likelihood of durable event publishing after the transaction commits, though the relay may still send duplicates; consumers must be idempotent. Whether to return `201` or `202` depends on the meaning of the created resource and when the system confirms the action; do not claim “paid” when only `PENDING` has been persisted.
 
-### 10.3. Chỗ đặt transaction boundary
+### 10.3. Where to Place the Transaction Boundary
 
-- Application use case hoặc decorator quanh use case có thể xác định transaction cho lưu Order + OutboxEvent.
-- Domain thực thi luật và đổi trạng thái bên trong transaction đó, nhưng không cần tự bắt đầu một database transaction.
-- Repository adapter thực thi lệnh lưu.
-- Message publisher/relay tương tác broker sau transaction.
-- Inbound adapter diễn đạt kết quả qua giao thức.
+- The application use case or a decorator around the use case can define the transaction for saving `Order` + `OutboxEvent`.
+- The domain enforces rules and mutates state within that transaction, without needing to start a database transaction itself.
+- The repository adapter executes the persistence commands.
+- The message publisher/relay interacts with the broker after the transaction.
+- The inbound adapter expresses the outcome over the protocol.
 
-Có thể sử dụng @Transactional ở application service trong ứng dụng Spring Boot. Quy tắc thuộc về **biên giao dịch nghiệp vụ**, không nhất thiết phải tách kỹ thuật vào một lớp cho mọi dự án.
+You can place `@Transactional` on an application service in a Spring Boot application. The rule belongs to the **business transaction boundary**, and does not necessarily require splitting the technical annotation into a separate class for every project.
 
-## 11. Ánh xạ lỗi giữa bốn tầng
+## 11. Mapping Errors Across the Four Layers
 
-Mỗi tầng cần sử dụng **ngôn ngữ lỗi phù hợp với trách nhiệm của nó**.
+Each layer should use an **error language aligned with its responsibility**.
 
-Ví dụ khi hủy đơn đã giao:
+For example, when cancelling an already shipped order:
 
 ~~~text
 Domain:
   OrderAlreadyShipped / CancellationNotAllowed
 
 Application:
-  Trả use-case failure có nghĩa "không thể hủy vì trạng thái"
+  Returns use-case failure meaning "cannot cancel due to state"
 
 REST adapter:
-  Ánh xạ theo API contract → 409 Conflict hoặc status phù hợp
+  Maps per API contract → 409 Conflict or appropriate status
 
 gRPC adapter:
-  Ánh xạ → FAILED_PRECONDITION chẳng hạn
+  Maps → FAILED_PRECONDITION for example
 
 Message adapter:
-  Ghi nhận business rejection, đưa vào luồng xử lý thích hợp
+  Records business rejection, routes to appropriate handling flow
 ~~~
 
-Cùng một business error không nên bị ràng buộc với ResponseStatusException từ domain. Mỗi adapter đầu vào diễn đạt lỗi theo contract của mình.
+The same business error should not be tied to `ResponseStatusException` from the domain. Each inbound adapter expresses the error according to its own contract.
 
-Với lỗi tích hợp:
+For integration errors:
 
 ~~~text
 HTTP client adapter:
   Connection timeout / vendor 503
 
 Outbound port:
-  ExternalServiceUnavailable hoặc kết quả "chưa xác định"
+  ExternalServiceUnavailable or "unknown" outcome
 
 Application:
-  Quyết định retry có an toàn không, ghi trạng thái PENDING,
-  hoặc trả kết quả chưa hoàn tất
+  Decides whether retry is safe, records PENDING status,
+  or returns an incomplete outcome
 
 Inbound adapter:
-  Trả HTTP/gRPC/message outcome tương ứng
+  Returns corresponding HTTP/gRPC/message outcome
 ~~~
 
-Cần phân biệt **lỗi nghiệp vụ có tính quyết định** (không đủ tồn, đơn không thể hủy) và **lỗi kỹ thuật có thể tạm thời** (timeout, broker chưa phản hồi). Một timeout thanh toán không tự động có nghĩa giao dịch bị từ chối; có thể PSP đã thực hiện thành công nhưng phản hồi bị mất.
+Distinguish **deterministic business errors** (insufficient stock, non-cancellable order) from **potentially transient technical errors** (timeout, unresponsive broker). A payment timeout does not automatically mean the transaction was declined; the PSP may have succeeded while the response was lost.
 
-### Bảng gợi ý ownership của lỗi
+### Suggested Error Ownership Table
 
-| Tình huống | Nơi phát hiện chính | Quyết định xử lý |
+| Situation | Primary Detection Point | Handling Decision |
 | --- | --- | --- |
-| JSON không hợp lệ | Inbound adapter | Trả lỗi định dạng theo protocol |
-| Người gọi thiếu quyền | Security/application | Từ chối use case theo chính sách |
-| Quantity <= 0 | Domain value object / rule | Bảo vệ invariant |
-| Order đã shipped | Domain | Không cho transition sai |
-| Database connection timeout | Persistence adapter | Đưa lỗi kỹ thuật có phân loại ra application |
-| PSP trả mã từ chối | Payment adapter dịch trạng thái | Application/domain áp dụng trạng thái thanh toán |
-| Message gửi lặp | Inbox/idempotency mechanism | Bảo vệ hiệu ứng nghiệp vụ theo delivery contract |
-| Lỗi mapping DTO | Inbound/outbound adapter | Xác định dữ liệu/hợp đồng không hợp lệ |
+| Invalid JSON | Inbound adapter | Return format error per protocol |
+| Caller lacks permission | Security/application | Reject use case per policy |
+| `Quantity <= 0` | Domain value object / rule | Protect invariant |
+| Order already shipped | Domain | Disallow invalid transition |
+| Database connection timeout | Persistence adapter | Surface categorized technical error to application |
+| PSP returns decline code | Payment adapter translates status | Application/domain applies payment status |
+| Duplicate message | Inbox/idempotency mechanism | Protect business effect per delivery contract |
+| DTO mapping error | Inbound/outbound adapter | Identify invalid data/contract |
 
-## 12. Contract bên ngoài khác model nội bộ
+## 12. External Contracts Differ from Internal Models
 
-Trong Microservices, contract giữa các dịch vụ là ranh giới thay đổi quan trọng. Tránh phơi domain entity/JPA entity nguyên dạng ra API hoặc event.
+In Microservices, the contract between services is a critical boundary of change. Avoid exposing raw domain entities or JPA entities directly in APIs or events.
 
-### 12.1. Phân loại rõ các model
+### 12.1. Clearly Categorizing Models
 
-| Loại | Ai dùng? | Ví dụ |
+| Kind | Who Uses It? | Example |
 | --- | --- | --- |
-| Transport request DTO | REST/gRPC/message adapter | PlaceOrderRequest |
-| Application command/query | Use case | PlaceOrderCommand |
-| Domain model | Luật và trạng thái nghiệp vụ | Order, OrderLine |
-| Persistence model | Database adapter | OrderJpaEntity |
-| External API DTO | Adapter gọi dịch vụ khác | InventoryReserveRequest |
-| Integration event | Consumer của hệ thống khác | order.placed.v1 |
+| Transport request DTO | REST/gRPC/message adapter | `PlaceOrderRequest` |
+| Application command/query | Use case | `PlaceOrderCommand` |
+| Domain model | Business rules and state | `Order`, `OrderLine` |
+| Persistence model | Database adapter | `OrderJpaEntity` |
+| External API DTO | Adapter calling another service | `InventoryReserveRequest` |
+| Integration event | Consumers in other systems | `order.placed.v1` |
 
-Một số model có thể trùng cấu trúc và được gộp có chủ đích ở hệ thống nhỏ. Nhưng về ngữ nghĩa chúng có lý do thay đổi khác nhau: đổi trường database không nhất thiết làm thay đổi public API; đổi phiên bản API không được âm thầm sửa invariant của Order.
+Some models may share the same shape and be intentionally combined in small systems. Semantically, however, they have different reasons to change: changing a database column does not have to alter the public API; changing an API version must not silently alter `Order` invariants.
 
-### 12.2. Versioning hợp đồng
+### 12.2. Contract Versioning
 
-Nếu REST API, gRPC schema hoặc event có nhiều consumer, cần áp dụng nguyên tắc tương thích:
-- Bổ sung trường optional có default/semantics rõ.
-- Tránh đổi ý nghĩa trường hiện có mà giữ nguyên tên.
-- Hỗ trợ consumers cũ trong giai đoạn triển khai lệch phiên bản.
-- Định nghĩa cách xử lý unknown enum và missing field.
-- Có contract tests cho tương tác quan trọng.
-- Khi phá tương thích, dùng version mới và kế hoạch di chuyển.
+If a REST API, gRPC schema, or event has multiple consumers, apply compatibility principles:
+- Add optional fields with clear defaults and semantics.
+- Avoid changing the meaning of an existing field while keeping the same name.
+- Support older consumers during staggered-version deployments.
+- Define handling for unknown enums and missing fields.
+- Maintain contract tests for important interactions.
+- When breaking compatibility, introduce a new version and a migration plan.
 
-Đây là trách nhiệm của ranh giới tích hợp và quản trị hợp đồng, không nên bắt domain chứa các annotation chỉ để phục vụ serializer của một transport cụ thể.
+This is the responsibility of the integration boundary and contract governance; do not force the domain to carry annotations solely to serve a specific transport's serializer.
 
-## 13. Tích hợp giữa Microservices và ranh giới domain
+## 13. Integration Between Microservices and Domain Boundaries
 
-Bốn tầng trong một dịch vụ **không giải quyết thay** vấn đề tìm bounded context, ownership dữ liệu và ranh giới triển khai.
+The four layers inside a service **do not replace** solving bounded contexts, data ownership, and deployment boundaries.
 
-Ví dụ:
-- Ordering có domain Order và use cases đặt/hủy đơn.
-- Inventory có domain StockItem và use cases giữ/giải phóng hàng.
-- Payments có domain PaymentAttempt và use cases xác nhận thanh toán.
+For example:
+- Ordering has the `Order` domain and place/cancel order use cases.
+- Inventory has the `StockItem` domain and reserve/release stock use cases.
+- Payments has the `PaymentAttempt` domain and confirm-payment use cases.
 
-Nếu Ordering cần giữ hàng, nó gọi outbound port InventoryReservationPort; adapter hiện thực port bằng contract công khai của Inventory service.
+If Ordering needs to reserve stock, it calls the outbound port `InventoryReservationPort`; the adapter implements the port using the Inventory service's public contract.
 
 ~~~text
 Ordering service
@@ -826,77 +826,77 @@ Inventory service
 +-----------------------------------------------+
 ~~~
 
-Mỗi service tự có giao thức, ca sử dụng, domain và adapter. **Outbound adapter của Ordering không được đọc thẳng database riêng của Inventory** nếu mục tiêu là tự chủ sở hữu dữ liệu và triển khai độc lập.
+Each service has its own protocol, use cases, domain, and adapters. **Ordering's outbound adapter must not read directly from Inventory's private database** if the goal is autonomous data ownership and independent deployment.
 
-Khi cả hai context còn chung modular monolith, adapter có thể là lời gọi module interface nội bộ. Khi tách deploy, adapter chuyển sang HTTP/gRPC hoặc messaging mà use case không cần học cú pháp transport. Tuy vậy, semantics lỗi và consistency thay đổi do xuất hiện network boundary; application phải cập nhật hợp đồng xử lý phù hợp, không chỉ thay URL.
+When both contexts still reside in a modular monolith, the adapter can be an internal module interface call. When split into separate deployments, the adapter switches to HTTP/gRPC or messaging without the use case needing to learn transport syntax. Nevertheless, error semantics and consistency change due to the network boundary; the application must update its handling contract accordingly, not merely swap a URL.
 
-## 14. Phân chia sync và async cho đúng nghiệp vụ
+## 14. Splitting Sync and Async to Match Business Needs
 
-### 14.1. Đồng bộ khi cần câu trả lời ngay
+### 14.1. Synchronous When an Immediate Answer Is Needed
 
-HTTP/gRPC phù hợp với truy vấn hoặc command cần phản hồi ngay trong một latency budget có giới hạn.
+HTTP/gRPC suits queries or commands that need an immediate response within a bounded latency budget.
 
-Ví dụ:
-- Người dùng xem chi tiết đơn.
-- Hệ thống hỏi chính sách báo giá cần để chốt checkout.
-- Người dùng yêu cầu hủy và cần biết có chấp nhận ngay hay không.
+Examples:
+- A user viewing order details.
+- The system querying a pricing quote policy needed to finalize checkout.
+- A user requesting cancellation and needing to know immediately whether it was accepted.
 
-Cần xác định timeout, retry safety, fallback và cách xử lý khi downstream không chắc chắn đã thực hiện thao tác.
+Define timeouts, retry safety, fallbacks, and how to handle uncertainty about whether downstream executed the operation.
 
-### 14.2. Bất đồng bộ khi có thể hoàn thành sau
+### 14.2. Asynchronous When Completion Can Happen Later
 
-Message broker hoặc queue phù hợp cho:
-- Gửi email khi đơn được xác nhận.
-- Tạo tài liệu hoặc báo cáo.
-- Đồng bộ projection tìm kiếm.
-- Điều phối nhiều bước xử lý lâu hoặc có lỗi tạm thời.
+A message broker or queue suits:
+- Sending an email when an order is confirmed.
+- Generating documents or reports.
+- Synchronizing search projections.
+- Orchestrating long-running multi-step workflows or ones prone to transient errors.
 
-Nhưng async có thể đưa vào eventual consistency và trạng thái trung gian. Cần event contract, consumer idempotency, DLQ, observability và cách truy vấn tiến độ.
+However, async introduces eventual consistency and intermediate states. You need event contracts, consumer idempotency, DLQs, observability, and a way to query progress.
 
-### 14.3. Protocol choice không thay domain model
+### 14.3. Protocol Choice Does Not Change the Domain Model
 
-Cùng một use case ConfirmPayment có thể được gọi khi một webhook hợp lệ đến qua HTTP hoặc khi một event đã được xác thực tới broker. Adapter chuyển transport payload thành một application command thống nhất. Domain vẫn quyết định chuyển trạng thái thanh toán nào là hợp lệ.
+The same `ConfirmPayment` use case can be invoked when a valid webhook arrives over HTTP or when a verified event arrives on the broker. Adapters translate the transport payload into a unified application command. The domain still decides which payment state transitions are valid.
 
-Chú ý: webhook có thể giả mạo; xác minh chữ ký và replay window thuộc lớp giao tiếp/bảo mật. Xác minh event đến hợp lệ chưa thay thế được idempotency nghiệp vụ của thao tác xác nhận.
+Note: webhooks can be forged; signature verification and replay windows belong to the transport/security layer. Verifying that an incoming event is authentic does not replace business idempotency for the confirmation operation.
 
-## 15. Đặt những concern xuyên suốt vào đúng chỗ
+## 15. Placing Cross-Cutting Concerns in the Right Spot
 
-Có những chức năng xuất hiện nhiều tầng nhưng không nên rải code tùy tiện.
+Some capabilities span multiple layers, but their code should not be scattered arbitrarily.
 
-| Concern | Trách nhiệm thường phù hợp | Điều cần tránh |
+| Concern | Typical Appropriate Responsibility | What to Avoid |
 | --- | --- | --- |
-| Authentication | Gateway/security filter/inbound adapter | Domain tự parse JWT |
-| Authorization use case | Application/domain policy khi cần | Chỉ kiểm ở REST và bỏ qua consumer |
-| Logging, tracing | Middleware/interceptor/adapter và use case theo ngữ cảnh | Đưa trace SDK vào entity nghiệp vụ |
-| Metrics | Protocol/service/infra instrumentation | Gắn logic quyết định nghiệp vụ vào tên metric |
-| Transaction | Application boundary hoặc decorator | Giữ DB transaction mở qua network dài |
-| Retry / timeout | Outbound adapter + app policy | Retry command không idempotent không giới hạn |
-| Cache | Query adapter hoặc application policy | Cache làm sai invariant nghiệp vụ |
-| Serialization | Inbound/outbound adapters | Domain bị buộc phụ thuộc JSON/Avro vendor |
-| Config, secrets | Runtime/bootstrap/infra | Hardcode token trong domain hoặc controller |
-| Feature flags | Application decision / configuration | Rải condition ngẫu nhiên khắp entity và adapter |
-| Audit | Use case/domain event + persistence adapter | Chỉ log HTTP rồi coi là audit đáng tin |
+| Authentication | Gateway/security filter/inbound adapter | Domain parsing JWTs directly |
+| Use case authorization | Application/domain policy as needed | Checking only in REST and skipping consumers |
+| Logging, tracing | Middleware/interceptor/adapter and use case with context | Putting trace SDK calls into business entities |
+| Metrics | Protocol/service/infra instrumentation | Tying business decision logic to metric names |
+| Transaction | Application boundary or decorator | Keeping DB transactions open across long network calls |
+| Retry / timeout | Outbound adapter + app policy | Unbounded retries on non-idempotent commands |
+| Cache | Query adapter or application policy | Caches violating business invariants |
+| Serialization | Inbound/outbound adapters | Forcing the domain to depend on vendor JSON/Avro types |
+| Config, secrets | Runtime/bootstrap/infra | Hardcoding tokens in domain or controllers |
+| Feature flags | Application decision / configuration | Scattering random conditionals across entities and adapters |
+| Audit | Use case/domain event + persistence adapter | Relying solely on HTTP logs as reliable audit trails |
 
-Không có “một chỗ” duy nhất cho mọi concern. Ví dụ xác thực danh tính ở giao thức, nhưng quyền truy cập tài nguyên phải được bảo vệ khi application được gọi bởi các entry point khác nhau.
+There is no single “one place” for every concern. For example, identity is authenticated at the protocol layer, yet resource access rights must still be enforced when the application is invoked from different entry points.
 
-## 16. Chiến lược kiểm thử theo ranh giới
+## 16. Testing Strategy Along the Boundaries
 
-Cách chia trách nhiệm tốt làm kiểm thử sát hành vi hơn.
+A clear division of responsibilities makes tests align closer to behavior.
 
-### 16.1. Domain tests: kiểm tra quy tắc
+### 16.1. Domain Tests: Verifying Rules
 
-Không cần dựng HTTP server hay database nếu chỉ xác minh Order.confirm() từ DRAFT chuyển sang CONFIRMED, còn từ CANCELLED thì bị từ chối. Đây là kiểm thử nhanh cho bất biến.
+You do not need an HTTP server or database just to verify that `Order.confirm()` transitions from `DRAFT` to `CONFIRMED` while `CANCELLED` is rejected. These are fast tests for invariants.
 
-### 16.2. Application use-case tests: giả lập port
+### 16.2. Application Use-Case Tests: Faking Ports
 
-Dùng fake/in-memory OrderRepository và fake IdGenerator để kiểm chứng:
-- Use case gọi đúng quy tắc.
-- Không lưu khi điều kiện nghiệp vụ không đạt.
-- Ghi kết quả và trạng thái phù hợp.
-- Xử lý lỗi đã phân loại theo chính sách.
+Use a fake/in-memory `OrderRepository` and a fake `IdGenerator` to verify:
+- The use case invokes the right rules.
+- It does not persist when business preconditions fail.
+- It writes the expected result and state.
+- It handles categorized errors according to policy.
 
 ~~~java
-// Minh họa kiểm thử use case (pseudo-fixture).
+// Illustrative use-case test (pseudo-fixture).
 OrderRepository fakeOrders = new InMemoryOrderRepository();
 IdGenerator fixedIds = () -> "ord-test-1";
 
@@ -910,194 +910,196 @@ assertEquals("ord-test-1", result.orderId());
 assertTrue(fakeOrders.findById(result.orderId()).isPresent());
 ~~~
 
-Nếu các thao tác dữ liệu cần concurrency hoặc transaction semantics, fake không thể thay thế integration test với database thật.
+If data operations require concurrency or transaction semantics, fakes cannot replace integration tests against a real database.
 
-### 16.3. Protocol adapter tests: kiểm tra hợp đồng đầu vào/ra
+### 16.3. Protocol Adapter Tests: Verifying Input/Output Contracts
 
-Với REST:
-- Route, validation, status code, headers, mapping lỗi.
-- Security và quyền theo actor.
-- Serialization, tên trường và lỗi payload.
-- Version compatibility nếu có.
+For REST:
+- Routes, validation, status codes, headers, error mapping.
+- Security and actor-based authorization.
+- Serialization, field names, and malformed payloads.
+- Version compatibility if applicable.
 
-Các test MVC/WebTestClient có thể thay use case bằng stub để tập trung vào giao thức, rồi thêm integration test cho các tuyến quan trọng.
+MVC/`WebTestClient` tests can stub out the use case to focus on the protocol, supplemented by integration tests for critical routes.
 
-### 16.4. Outbound adapter tests: kiểm tra tích hợp thật
+### 16.4. Outbound Adapter Tests: Verifying Real Integrations
 
-- Persistence adapter: mapping và transaction với database thích hợp.
-- HTTP client: timeout, status, schema và cách dịch lỗi.
-- Kafka producer/consumer: format event, headers, ACK, duplicate behavior.
-- Outbox relay: có retry, ordering và cơ chế at-least-once như contract.
+- Persistence adapters: mappings and transactions with an appropriate database.
+- HTTP clients: timeouts, status handling, schemas, and error translation.
+- Kafka producers/consumers: event format, headers, ACK, duplicate behavior.
+- Outbox relays: retries, ordering, and at-least-once guarantees per contract.
 
-Một fake payment gateway cho unit test không chứng minh PSP thật xử lý timeout đúng. Nên có integration/contract tests ở ranh giới thực; phạm vi môi trường staging/sandbox phụ thuộc nhà cung cấp.
+A fake payment gateway in unit tests does not prove a real PSP handles timeouts properly. Integration/contract tests at real boundaries are needed; the scope of staging/sandbox testing depends on the provider.
 
-### 16.5. End-to-end tests có chọn lọc
+### 16.5. Selective End-to-End Tests
 
-Kiểm thử những hành trình quan trọng như đặt hàng và xác nhận thanh toán, đặc biệt các trạng thái bất đồng bộ và lỗi liên dịch vụ. Tránh đặt toàn bộ logic nghiệp vụ vào E2E test chậm và khó cô lập; domain/application tests nên bao phủ quy tắc chi tiết.
+Test critical journeys such as placing an order and confirming payment, especially asynchronous states and cross-service failures. Avoid putting all business logic into slow, hard-to-isolate E2E tests; domain/application tests should cover detailed rules.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-### 17.1. Fat controller
+### 17.1. Fat Controller
 
-Controller đọc database, tính tiền, gọi PSP, publish event và trực tiếp trả domain entity.
+The controller reads the database, calculates prices, calls the PSP, publishes events, and directly returns domain entities.
 
-**Hệ quả:** đổi REST sang gRPC phải viết lại nghiệp vụ; kiểm thử cần cả network và database; lỗi khó phân biệt.
+**Consequence:** switching from REST to gRPC forces rewriting business logic; tests require both network and database; errors are hard to distinguish.
 
-**Hướng xử lý:** controller chỉ map transport → command; use case điều phối; domain bảo vệ rule; adapter giao tiếp ngoài.
+**Fix:** controllers only map transport → command; use cases orchestrate; the domain protects rules; adapters handle external communication.
 
-### 17.2. Anemic domain cực đoan
+### 17.2. Extreme Anemic Domain
 
-Mọi quy tắc nằm trong ApplicationService; domain chỉ có getter/setter.
+All rules reside in `ApplicationService`; the domain consists solely of getters and setters.
 
-**Hệ quả:** một invariant phải lặp ở nhiều use case; không có điểm bảo vệ trạng thái tập trung.
+**Consequence:** an invariant must be duplicated across multiple use cases; there is no centralized point protecting state.
 
-**Hướng xử lý:** đưa quy tắc trạng thái và invariant vào aggregate/value object hoặc domain policy, nơi chúng có ý nghĩa rõ.
+**Fix:** move state rules and invariants into aggregates, value objects, or domain policies where they have clear meaning.
 
-Không phải mọi ứng dụng CRUD đơn giản đều cần mô hình domain phức tạp. Chỉ nên tăng cấu trúc theo độ phức tạp nghiệp vụ.
+Not every simple CRUD application needs a complex domain model. Increase structure only in proportion to business complexity.
 
-### 17.3. Domain phụ thuộc hạ tầng
+### 17.3. Domain Depending on Infrastructure
 
-Domain tự khởi tạo KafkaTemplate, lấy EntityManager hoặc import PSP SDK.
+The domain instantiates `KafkaTemplate`, accesses `EntityManager`, or imports a PSP SDK.
 
-**Hệ quả:** thay vendor và chạy unit test kéo theo cấu hình kỹ thuật không liên quan.
+**Consequence:** changing vendors or running unit tests pulls in unrelated technical configuration.
 
-**Hướng xử lý:** đẩy chi tiết kết nối vào outbound adapter, domain mô tả dữ liệu và quy tắc dưới dạng thuần.
+**Fix:** push connection details into outbound adapters; let the domain describe data and rules in pure types.
 
-### 17.4. Use case trả ResponseEntity
+### 17.4. Use Case Returning `ResponseEntity`
 
-Application bị khóa với HTTP status và header, khó tái sử dụng từ message consumer.
+The application layer becomes locked to HTTP statuses and headers, making reuse from a message consumer difficult.
 
-**Hướng xử lý:** trả result hoặc lỗi application mang ngữ nghĩa nghiệp vụ; REST adapter ánh xạ sang ResponseEntity phù hợp.
+**Consequence:** business logic leaks HTTP semantics.
 
-### 17.5. Mỗi endpoint tự viết nghiệp vụ
+**Fix:** return application results or errors carrying business meaning; the REST adapter maps them to an appropriate `ResponseEntity`.
 
-REST, Kafka và scheduler đều cài lại quy tắc xác nhận đơn.
+### 17.5. Every Endpoint Implementing Its Own Business Logic
 
-**Hệ quả:** cùng hành động có kết quả khác nhau theo đường truy cập.
+REST, Kafka, and a scheduler each re-implement order confirmation rules.
 
-**Hướng xử lý:** cùng use case và domain; adapter xử lý khác biệt delivery.
+**Consequence:** the same action produces different outcomes depending on the entry channel.
 
-### 17.6. Port mô phỏng nguyên vendor API
+**Fix:** share the use case and domain; let adapters handle delivery differences.
 
-PaymentPort chứa hàng loạt method với vendor-specific DTO, khiến application phụ thuộc cấu trúc PSP.
+### 17.6. Ports Mirroring Raw Vendor APIs
 
-**Hướng xử lý:** thiết kế port theo mục tiêu như authorizePayment() hoặc capturePayment(); adapter dịch SDK sang domain/application result.
+`PaymentPort` exposes a batch of methods with vendor-specific DTOs, coupling the application to the PSP's structure.
 
-### 17.7. Tách quá nhiều lớp vô nghĩa
+**Fix:** design ports around goals like `authorizePayment()` or `capturePayment()`; let the adapter translate SDK types into domain/application results.
 
-Một CRUD cực nhỏ có Controller → Facade → Manager → Service → Handler → Repository nhưng mỗi lớp chỉ forward lời gọi.
+### 17.7. Splitting Into Too Many Pointless Layers
 
-**Hệ quả:** tăng điều hướng mà không tạo ranh giới trách nhiệm.
+A tiny CRUD flow goes `Controller → Facade → Manager → Service → Handler → Repository`, where every layer merely forwards the call.
 
-**Hướng xử lý:** chỉ tạo abstraction bảo vệ quy tắc thay đổi có thật. Không cần một interface cho mọi class nếu không có hợp đồng hoặc lý do kiểm thử/architecture rõ.
+**Consequence:** increases navigation overhead without creating real responsibility boundaries.
 
-### 17.8. Gọi network trong transaction quá dài
+**Fix:** create abstractions only to protect real axes of change. You do not need an interface for every class when there is no distinct contract or clear testing/architectural reason.
 
-Đang giữ database lock thì chờ PSP hoặc Inventory; timeout gây backlog và trạng thái không thể rollback toàn cục.
+### 17.8. Network Calls Inside Overly Long Transactions
 
-**Hướng xử lý:** xác định ranh giới giao dịch cục bộ, trạng thái nghiệp vụ, idempotency và outbox/saga khi phù hợp.
+Holding database locks while waiting for the PSP or Inventory; timeouts cause backlogs and state cannot be rolled back globally.
 
-### 17.9. Cho mọi service dùng chung database entity
+**Fix:** define local transaction boundaries, business states, idempotency, and outbox/sagas where appropriate.
 
-Nhiều dịch vụ chia một thư viện JPA entity và cùng ghi một bảng.
+### 17.9. Sharing Database Entities Across Services
 
-**Hệ quả:** đổi schema đòi deploy nhiều nơi; ownership dữ liệu không rõ.
+Multiple services share a JPA entity library and write to the same table.
 
-**Hướng xử lý:** tách domain model, contract và quyền sở hữu dữ liệu; tích hợp thông qua API/event có ý nghĩa.
+**Consequence:** schema changes require coordinated multi-service deployments; data ownership becomes unclear.
 
-### 17.10. Mặc định lỗi HTTP 500 là lỗi nghiệp vụ
+**Fix:** separate domain models, contracts, and data ownership; integrate through meaningful APIs/events.
 
-Khi Inventory trả timeout, application lập tức đánh dấu “không đủ hàng”.
+### 17.10. Treating HTTP 500 Errors as Business Failures
 
-**Hệ quả:** trạng thái nghiệp vụ sai, retry không an toàn.
+When Inventory times out, the application immediately marks “insufficient stock.”
 
-**Hướng xử lý:** phân biệt unavailable/unknown với rejected; giữ state machine và cách hòa giải có chủ đích.
+**Consequence:** corrupted business state and unsafe retries.
 
-## 18. Quy trình refactor một service đang bị trộn trách nhiệm
+**Fix:** distinguish `unavailable`/`unknown` from `rejected`; maintain deliberate state machines and reconciliation paths.
 
-Giả sử hiện trạng có OrderController 600 dòng: parse request, gọi JPA repository, kiểm tra trạng thái, gọi REST Inventory, xử lý thanh toán, publish Kafka.
+## 18. Process for Refactoring a Service with Mixed Responsibilities
 
-Có thể cải thiện theo thứ tự sau:
+Suppose you currently have a 600-line `OrderController`: parsing requests, calling JPA repositories, checking statuses, calling Inventory REST, processing payments, and publishing to Kafka.
 
-1. **Lập bản đồ hành vi:** xác định các use case cụ thể, quy tắc cần bảo vệ, bên ngoài được gọi, dữ liệu nào có thẩm quyền.
-2. **Tạo input command/result:** chuyển dữ liệu giao thức thành contract nội bộ; xác định response/error mapping rõ.
-3. **Rút quy tắc về domain:** tạo aggregate/value object/domain policy tại những nơi có invariant thật.
-4. **Tạo application use case:** đưa thứ tự bước và quyết định workflow vào đó.
-5. **Tạo outbound ports:** mô tả năng lực cần thiết, rồi bọc DAO/SDK/HTTP client vào adapters.
-6. **Chuyển logic controller:** giữ route, validation giao thức và mapping kết quả; kiểm chứng các hành vi đã có.
-7. **Xác định transaction và side effects:** không đưa việc gọi network dài vào DB transaction; dùng trạng thái và outbox nếu phù hợp.
-8. **Kiểm thử ranh giới:** domain tests, use-case tests, contract/integration tests, rồi E2E cho tuyến trọng yếu.
-9. **Đo trước/sau:** thay đổi có giữ latency, tỷ lệ lỗi và hiệu ứng nghiệp vụ không; việc sửa transport hoặc vendor có dễ hơn không.
+You can improve it in this sequence:
 
-Có thể thực hiện từng use case; không bắt buộc viết lại service toàn bộ. Bảo toàn API contract và dữ liệu hiện có trong lúc chuyển đổi là điều kiện quan trọng.
+1. **Map behaviors:** identify concrete use cases, invariants to protect, external systems called, and which data is authoritative.
+2. **Create input commands/results:** convert protocol data into internal contracts; define clear response and error mappings.
+3. **Extract rules into the domain:** create aggregates, value objects, and domain policies wherever true invariants exist.
+4. **Create application use cases:** move step sequencing and workflow decisions into them.
+5. **Define outbound ports:** describe required capabilities, then wrap DAOs, SDKs, and HTTP clients inside adapters.
+6. **Slim down the controller:** keep routing, protocol validation, and result mapping; verify existing behavior.
+7. **Define transactions and side effects:** keep long network calls out of DB transactions; use explicit states and an outbox where appropriate.
+8. **Test boundaries:** domain tests, use-case tests, contract/integration tests, then E2E for critical paths.
+9. **Measure before/after:** verify that latency, error rates, and business effects are preserved, and that changing transport or vendor becomes easier.
 
-## 19. Checklist thiết kế một Microservice
+This can be done one use case at a time; rewriting the entire service at once is not required. Preserving existing API contracts and data during the transition is essential.
 
-Dùng các câu hỏi sau khi viết mới hoặc review cấu trúc:
+## 19. Microservice Design Checklist
 
-- [ ] Mỗi endpoint/message có thể ánh xạ tới một use case rõ ràng không?
-- [ ] Controller/listener có tập trung vào transport, mapping và response/ACK không?
-- [ ] Application use case có điều phối việc thực hiện mục tiêu nhưng không phụ thuộc transport hay vendor SDK không?
-- [ ] Domain có bảo vệ các invariant quan trọng ở đúng vị trí không?
-- [ ] DTO giao thức, application command, domain model và persistence model có được phân biệt về ngữ nghĩa không?
-- [ ] Phụ thuộc bên ngoài được biểu diễn bằng port phù hợp với nhu cầu ứng dụng không?
-- [ ] Outbound adapter có trách nhiệm mapping, timeout, retry và chuyển lỗi kỹ thuật không?
-- [ ] Lỗi nghiệp vụ có thể được trình bày qua REST, gRPC và message mà không nhân bản quy tắc không?
-- [ ] Transaction boundary có tránh bao trùm lời gọi mạng không cần thiết không?
-- [ ] Idempotency, duplicate events, outbox và trạng thái bất đồng bộ đã được xét cho luồng phân tán chưa?
-- [ ] Database và contract liên dịch vụ có ownership cụ thể không?
-- [ ] Có thể test domain/use case mà không cần bật HTTP server hoặc PSP thật không?
-- [ ] Sơ đồ module/lớp có bị hiểu nhầm thành sơ đồ số lượng Microservices không?
+Use these questions when writing new code or reviewing structure:
 
-## 20. Bài tập tình huống
+- [ ] Can every endpoint/message be mapped to a clear use case?
+- [ ] Does the controller/listener focus on transport, mapping, and response/ACK handling?
+- [ ] Does the application use case orchestrate achieving the goal without depending on transport or vendor SDKs?
+- [ ] Does the domain protect critical invariants in the right place?
+- [ ] Are protocol DTOs, application commands, domain models, and persistence models semantically separated?
+- [ ] Are external dependencies represented by ports tailored to application needs?
+- [ ] Do outbound adapters handle mapping, timeouts, retries, and technical error translation?
+- [ ] Can business errors be presented across REST, gRPC, and messaging without duplicating rules?
+- [ ] Do transaction boundaries avoid wrapping unnecessary network calls?
+- [ ] Have idempotency, duplicate events, outbox, and asynchronous states been addressed for distributed flows?
+- [ ] Do databases and cross-service contracts have concrete ownership?
+- [ ] Can the domain and use cases be tested without starting an HTTP server or a real PSP?
+- [ ] Are module/layer diagrams being mistaken for a diagram of how many Microservices to deploy?
 
-### Bài 1 — Chia trách nhiệm
+## 20. Scenario Exercises
 
-Một endpoint POST /orders đang:
-1. Kiểm tra JSON có thiếu quantity.
-2. Kiểm tra Order có đang bị khóa theo chính sách nghiệp vụ.
-3. Lưu đơn vào PostgreSQL.
-4. Gọi PSP HTTP với một idempotency key.
-5. Trả 201 Created cùng orderId.
+### Exercise 1 — Separating Responsibilities
 
-Hãy xác định mỗi bước chủ yếu thuộc lớp nào.
+A `POST /orders` endpoint currently:
+1. Checks whether the JSON is missing `quantity`.
+2. Checks whether the `Order` is locked under business policy.
+3. Saves the order to PostgreSQL.
+4. Calls the PSP over HTTP with an idempotency key.
+5. Returns `201 Created` with the `orderId`.
 
-**Gợi ý:** bước 1 là inbound protocol; bước 2 là domain/application tùy vị trí quy tắc; bước 3 qua repository port và persistence adapter; bước 4 qua payment port và HTTP adapter với workflow do application kiểm soát; bước 5 là inbound protocol mapping. Cần tiếp tục thiết kế transaction và trạng thái thanh toán, vì ví dụ tuyến tính chưa xử lý mọi lỗi phân tán.
+Identify which layer each step primarily belongs to.
 
-### Bài 2 — Thêm Kafka consumer
+**Hint:** Step 1 is inbound protocol; step 2 is domain/application depending on where the rule sits; step 3 goes through a repository port and persistence adapter; step 4 goes through a payment port and HTTP adapter with workflow controlled by the application; step 5 is inbound protocol mapping. You also need to design transactions and payment states further, since a purely linear example does not handle all distributed failures.
 
-Trước đây tạo đơn chỉ qua REST, giờ cần nhận order.requested.v1 từ Kafka. Đội phát triển định sao chép toàn bộ logic của OrderController vào listener.
+### Exercise 2 — Adding a Kafka Consumer
 
-**Câu hỏi:** Vì sao không nên? Cấu trúc nào cho phép dùng lại đúng nghiệp vụ?
+Previously orders were only created via REST; now `order.requested.v1` must be consumed from Kafka. The team plans to copy all logic from `OrderController` into the listener.
 
-**Gợi ý:** listener map schema/event → command chung → PlaceOrderUseCase; domain bảo vệ rule. Thêm inbox/idempotency theo message delivery thay vì nhân bản nghiệp vụ.
+**Question:** Why is that undesirable? What structure allows reusing the business logic properly?
 
-### Bài 3 — Thay nhà cung cấp thanh toán
+**Hint:** The listener maps schema/event → common command → `PlaceOrderUseCase`; the domain protects the rules. Add inbox/idempotency per message delivery semantics instead of duplicating business logic.
 
-Hệ thống chuyển từ PSP A sang PSP B. PSP A trả SUCCESS/ERROR, PSP B trả AUTHORIZED/CAPTURED/REJECTED/PENDING.
+### Exercise 3 — Changing Payment Providers
 
-**Câu hỏi:** Phần nào nên thay và phần nào có thể cần đổi có chủ đích?
+The system switches from PSP A to PSP B. PSP A returns `SUCCESS`/`ERROR`, whereas PSP B returns `AUTHORIZED`/`CAPTURED`/`REJECTED`/`PENDING`.
 
-**Gợi ý:** adapter và ACL dịch hợp đồng PSP; application/domain có thể cần đổi nếu vòng đời thanh toán thực sự khác. Không cố ép các trạng thái khác nghĩa thành một boolean success.
+**Question:** Which parts should change, and which parts might need deliberate updates?
 
-### Bài 4 — Transaction xuyên dịch vụ
+**Hint:** The adapter and ACL translate the PSP contract; the application/domain may need updates if the payment lifecycle genuinely differs. Do not force semantically different states into a single boolean `success`.
 
-PlaceOrderService mở @Transactional, giữ DB lock rồi gọi Inventory và Payment HTTP; Payment timeout nhưng sau đó gửi webhook báo thành công.
+### Exercise 4 — Cross-Service Transaction
 
-**Câu hỏi:** Vì sao một local transaction không thể rollback PSP? Bạn sẽ dùng trạng thái nào và cách xác minh nào để tránh ghi nhận sai?
+`PlaceOrderService` opens `@Transactional`, holds a DB lock, and calls Inventory and Payment over HTTP; Payment times out, yet later sends a webhook reporting success.
 
-**Gợi ý:** local ACID chỉ bảo vệ dữ liệu trong cùng tài nguyên transactional. Có thể dùng PENDING/UNKNOWN, idempotency key, webhook xác thực, đối soát, outbox và orchestration/saga phù hợp.
+**Question:** Why can a local transaction not roll back the PSP? Which states and verification mechanisms would you use to prevent incorrect recording?
 
-### Bài 5 — Phân biệt lớp và dịch vụ
+**Hint:** Local ACID only protects data within the same transactional resource. Use `PENDING`/`UNKNOWN`, idempotency keys, verified webhooks, reconciliation, an outbox, and appropriate orchestration/saga patterns.
 
-Một Spring Boot JAR chứa REST controller, PlaceOrderUseCase, Order domain và adapter Postgres. Đội ngũ muốn tách bốn phần thành bốn container để “đúng Microservices”.
+### Exercise 5 — Distinguishing Layers from Services
 
-**Câu hỏi:** Những rủi ro và thông tin nào còn thiếu trước khi quyết định?
+A Spring Boot JAR contains a REST controller, `PlaceOrderUseCase`, the `Order` domain, and a Postgres adapter. The team wants to split the four parts into four containers to be “true Microservices.”
 
-**Gợi ý:** phân rã lớp nội bộ không tương đương phân rã bounded context và đơn vị deploy. Cần xem nghiệp vụ, dữ liệu, transaction, ownership, release cadence, workload, fault isolation và chi phí mạng/vận hành. Có thể giữ cả bốn trách nhiệm trong một service với code boundaries rõ.
+**Question:** What risks exist and what information is missing before deciding?
 
-## 21. Kết luận
+**Hint:** Internal layer decomposition is not equivalent to bounded context decomposition and deployment units. Examine business capabilities, data, transactions, ownership, release cadence, workload, fault isolation, and network/operational costs. All four responsibilities can remain in a single service with clear code boundaries.
 
-Bên trong một Microservice, **giao thức** chịu trách nhiệm nói chuyện với tác nhân bên ngoài; **ca sử dụng** điều phối việc hoàn thành mục tiêu; **miền nghiệp vụ** nắm mô hình và bất biến; **tích hợp bên ngoài** thực thi truy cập database, broker và hệ thống khác. Port và adapter giúp những trách nhiệm này tương tác mà không khóa logic cốt lõi vào HTTP, JPA hoặc SDK của một nhà cung cấp.
+## 21. Conclusion
 
-Sự phân chia này giúp một hành vi nghiệp vụ được tái sử dụng từ nhiều kênh, dễ kiểm thử, dễ thay transport/storage, và làm rõ vị trí xử lý timeout, idempotency, transaction và lỗi phân tán. Độ phức tạp nên tương xứng nhu cầu thực tế: một dịch vụ nhỏ không cần nhiều lớp chỉ để đẹp sơ đồ, nhưng các ranh giới quan trọng vẫn phải được bảo vệ. **Một Microservice có thể chứa đầy đủ cả bốn nhóm trách nhiệm trong cùng một đơn vị triển khai.**
+Inside a Microservice, **protocols** handle talking to external actors; **use cases** orchestrate achieving goals; the **domain** holds the model and invariants; and **external integrations** execute access to databases, brokers, and other systems. Ports and adapters allow these responsibilities to interact without locking core logic into HTTP, JPA, or a specific vendor SDK.
+
+This separation enables a business behavior to be reused across multiple channels, simplifies testing, eases swapping transport or storage, and clarifies where to handle timeouts, idempotency, transactions, and distributed failures. Complexity should match real needs: a small service does not need many layers just to look good on a diagram, yet key boundaries must still be protected. **A single Microservice can contain all four responsibility groups within one deployment unit.**

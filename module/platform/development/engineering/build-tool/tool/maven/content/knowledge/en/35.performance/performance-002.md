@@ -1,74 +1,74 @@
-# Phân biệt chi phí khởi động, phân giải phụ thuộc và chạy plugin trong Maven
+# Distinguishing Startup, Dependency Resolution, and Plugin Execution Costs in Maven
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một câu nói thường gặp khi build Java là: “Maven chậm”. Nhưng cùng một con số tổng thời gian có thể đến từ những nguyên nhân hoàn toàn khác nhau:
+A common complaint in Java builds is: "Maven is slow." Yet the exact same total duration can stem from completely different causes:
 
-1. **Chi phí khởi động**: Maven Wrapper (nếu dùng) chuẩn bị Maven distribution, JVM được tạo, Maven Core và extensions khởi tạo, settings/POM/reactor model được đọc.
-2. **Chi phí phân giải phụ thuộc (resolution)**: Maven kiểm tra repository, metadata, tải parent POM/BOM/project dependencies, plugins và dependencies của plugins, rồi dựng dependency/plugin classpaths.
-3. **Chi phí chạy plugin (execution)**: các goals như `resources:resources`, `compiler:compile`, `surefire:test`, `jar:jar` và code generator thực sự làm công việc của chúng.
+1. **Startup cost:** Maven Wrapper (if used) prepares the Maven distribution, the JVM is created, Maven Core and extensions initialize, and settings/POM/reactor models are read.
+2. **Dependency resolution cost:** Maven checks repositories and metadata, downloads parent POMs/BOMs/project dependencies, plugins, and plugin dependencies, and builds dependency/plugin classpaths.
+3. **Plugin execution cost:** goals such as `resources:resources`, `compiler:compile`, `surefire:test`, `jar:jar`, and code generators perform their actual work.
 
-Ba nhóm này có biểu hiện, dữ liệu chẩn đoán và cách tối ưu rất khác. Nếu chậm vì tải artifacts qua mạng, chuyển `javac` sang JDK mới chưa chắc giúp. Nếu chậm vì chạy hàng nghìn integration tests, “xóa cache Maven” chỉ khiến việc build chậm hơn.
+These three categories have very different symptoms, diagnostic data, and optimizations. If a build is slow because it downloads artifacts over the network, upgrading `javac` to a newer JDK probably will not help. If it is slow because thousands of integration tests run, "clearing the Maven cache" will only make the build slower.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Phân biệt **launcher/JVM startup**, **project model preparation**, **artifact resolution** và **plugin execution**.
-- Hiểu sự khác biệt giữa dependency JAR của ứng dụng, plugin JAR và plugin dependencies.
-- Đọc Maven log để nhận diện download/metadata, goal bắt đầu và test fork.
-- Dùng `mvn -version`, `validate`, `clean verify`, `-o`, `-ntp` và local repository riêng **đúng ngữ cảnh**.
-- Thiết kế phép đo cold/warm build và thu thập wall-clock time trên Unix/Linux/macOS và Windows PowerShell.
-- Chạy một project Java 17 hoàn chỉnh để thấy cách Compiler, Surefire, Resources và JAR Plugins tạo ra work thật.
-- So sánh đầy đủ giữa build sạch, build tăng dần, cache đã nóng, cache trống và test được bỏ qua có chủ đích.
-- Tránh các “tối ưu” sai như luôn skip tests, không kiểm tra plugin versions hoặc nhầm `-T` là công cụ tăng tốc mọi project.
-- Lập báo cáo bottleneck có thể kiểm chứng thay vì nêu số giây không có phép đo.
+- Distinguish **launcher/JVM startup**, **project model preparation**, **artifact resolution**, and **plugin execution**.
+- Understand the difference between application dependency JARs, plugin JARs, and plugin dependencies.
+- Read Maven logs to recognize downloads/metadata checks, goal starts, and test forks.
+- Use `mvn -version`, `validate`, `clean verify`, `-o`, `-ntp`, and an isolated local repository **in the right context**.
+- Design cold/warm build measurements and collect wall-clock time on Unix/Linux/macOS and Windows PowerShell.
+- Run a complete Java 17 project to observe how the Compiler, Surefire, Resources, and JAR Plugins generate real work.
+- Properly compare clean builds, incremental builds, warm caches, empty caches, and intentionally skipped tests.
+- Avoid false "optimizations" such as always skipping tests, leaving plugin versions unpinned, or assuming `-T` speeds up every project.
+- Produce a verifiable bottleneck report instead of quoting unmeasured seconds.
 
-Các ví dụ dùng **JDK 17+**, Maven 3.9.x, Maven Dependency Plugin 3.8.1, Maven Compiler Plugin 3.13.0 và Surefire Plugin 3.2.5. Đây là phiên bản đã chọn để ví dụ tái lập được, **không phải** khẳng định bản mới nhất của từng công cụ.
+The examples use **JDK 17+**, Maven 3.9.x, Maven Dependency Plugin 3.8.1, Maven Compiler Plugin 3.13.0, and Surefire Plugin 3.2.5. These versions are chosen so examples are reproducible, **not** as a claim that each is the latest release.
 
-## 2. Một công thức tư duy, không phải định luật cộng đơn giản
+## 2. A Mental Model, Not a Simple Additive Law
 
-Có thể dùng mô hình gần đúng:
+You can use an approximate model:
 
 \[
 T_{\text{wall}} \approx T_{\text{wrapper/JVM}} + T_{\text{model}} + T_{\text{resolution}} + T_{\text{mojo execution}} + T_{\text{finalization}}
 \]
 
-Giải thích:
+Explanation:
 
-- `T_wall` là thời gian thực từ lúc người dùng chạy lệnh đến lúc process kết thúc, đo bằng đồng hồ ngoài process.
-- `T_wrapper/JVM` gồm launcher chuẩn bị distribution (khi cần) và khởi động Java process chạy Maven.
-- `T_model` gồm đọc POM, parent POM, activation profiles, model interpolation, reactor projects và lifecycle plan.
-- `T_resolution` gồm tìm/tải/cached dependencies, plugins, parent/BOM metadata và tạo classpaths.
-- `T_mojo execution` là thời gian plugin goals làm việc, có thể bao gồm khởi động JVM tests hoặc các thao tác I/O riêng.
-- `T_finalization` là ghi logs, báo cáo, đóng streams và những công việc kết thúc.
+- `T_wall` is the real elapsed time from when the user runs the command until the process exits, measured by an external clock.
+- `T_wrapper/JVM` covers the launcher preparing the distribution (when needed) and starting the Java process that runs Maven.
+- `T_model` covers reading POMs, parent POMs, activating profiles, model interpolation, reactor projects, and lifecycle planning.
+- `T_resolution` covers locating/downloading/reading cached dependencies, plugins, parent/BOM metadata, and constructing classpaths.
+- `T_mojo execution` is the time spent executing plugin goals, which may include starting test JVMs or performing their own I/O.
+- `T_finalization` covers writing logs, reports, closing streams, and teardown tasks.
 
-**Đây là một mô hình giải thích, không phải phép tách chính xác bằng log mặc định.** Resolution có thể diễn ra khi Maven đang dựng model, chuẩn bị plugin hoặc **bên trong một plugin goal**; trong reactor parallel có các tác vụ chồng thời gian. Vì vậy không thể lấy ba dòng số bất kỳ rồi cộng cho bằng wall-clock.
+**This is an explanatory model, not an exact decomposition available from default logs.** Resolution can occur while Maven builds the model, prepares plugins, or **inside a plugin goal**; in parallel reactors, tasks overlap in time. Therefore, you cannot simply pick three arbitrary numbers and add them up to match wall-clock time.
 
-Cần phân biệt **exclusive time** (thời gian chỉ thuộc bước đó) với **inclusive time** (bao gồm lời gọi con). Nếu một plugin resolve một dependency rồi thực thi, “plugin duration” có thể đã bao gồm chi phí resolution. Đếm tiếp duration resolution sẽ **double-count**.
+Distinguish **exclusive time** (time belonging solely to that step) from **inclusive time** (which includes child calls). If a plugin resolves a dependency and then executes, "plugin duration" may already include resolution cost. Counting resolution duration separately again will **double-count**.
 
-## 3. Sơ đồ luồng một lệnh Maven
+## 3. Flow Diagram of a Maven Command
 
 ~~~text
-Người dùng gõ ./mvnw -B -ntp clean verify
+User runs ./mvnw -B -ntp clean verify
                  |
                  v
-Wrapper script / Maven distribution có sẵn?
+Wrapper script / Maven distribution available?
                  |
-          [Nếu chưa có: download]
-                 |
-                 v
-Tạo JVM chạy Maven, load Maven Core/extensions
+          [If missing: download]
                  |
                  v
-Đọc settings, POM, parent POM/BOM, profiles
+Start JVM for Maven, load Maven Core/extensions
                  |
                  v
-Tạo reactor/lifecycle execution plan
+Read settings, POM, parent POM/BOM, profiles
                  |
                  v
-Resolve artifacts & plugin dependencies khi cần
+Build reactor/lifecycle execution plan
                  |
                  v
-Thực thi từng plugin goal theo phase
+Resolve artifacts & plugin dependencies as needed
+                 |
+                 v
+Execute each plugin goal by phase
     clean -> resources -> compiler -> testCompile
            -> surefire -> jar -> verify checks
                  |
@@ -76,81 +76,81 @@ Thực thi từng plugin goal theo phase
 BUILD SUCCESS / BUILD FAILURE
 ~~~
 
-Đây là **sơ đồ tuyến tính để học**. Trên thực tế, parent resolution có thể xảy ra ngay khi tạo model, plugin resolution có thể xảy ra gần lúc chạy goal, và goals có thể tải thêm artifacts riêng. Trong multi-module parallel build, nhiều module có thể chạy cùng lúc.
+This is a **linear diagram for learning**. In practice, parent resolution can happen right during model construction, plugin resolution can occur right before executing a goal, and goals can download additional artifacts of their own. In a multi-module parallel build, multiple modules can run concurrently.
 
-**Điểm cốt lõi:** “Downloading…” là dấu hiệu work ở network/repository, còn “--- compiler:...:compile ---” là một plugin execution đang được Maven bắt đầu. Không được coi hai loại dòng log là cùng một bottleneck.
+**Key takeaway:** "Downloading..." indicates network/repository work, whereas "--- compiler:...:compile ---" indicates Maven is starting a plugin execution. Never treat these two log lines as the same bottleneck.
 
-## 4. Chi phí số 1: khởi động Maven/Wrapper/JVM
+## 4. Cost #1: Maven/Wrapper/JVM Startup
 
-Khi chạy:
+When you run:
 
 ~~~bash
 ./mvnw -version
 ~~~
 
-trên Unix-like hoặc:
+on Unix-like systems, or:
 
 ~~~powershell
 .\mvnw.cmd -version
 ~~~
 
-trên Windows, có thể có:
+on Windows, the following may happen:
 
-1. Khởi động shell wrapper.
-2. Kiểm tra Maven distribution theo `.mvn/wrapper/maven-wrapper.properties`.
-3. Nếu chưa có bản Maven này trong wrapper cache, tải distribution qua mạng.
-4. Chạy Java process để in Maven/JDK information.
+1. Start the wrapper shell script.
+2. Check the Maven distribution configured in `.mvn/wrapper/maven-wrapper.properties`.
+3. If that Maven version is not in the wrapper cache yet, download the distribution over the network.
+4. Run a Java process to print Maven/JDK information.
 
-**Một lần download Maven distribution không phải chi phí khởi động ổn định**. Nếu đo lần đầu cài Wrapper và lấy giá trị đó làm baseline cho mọi build, bạn đã trộn network transfer với launcher startup.
+**A one-time Maven distribution download is not a steady-state startup cost.** If you measure the first-ever Wrapper setup and treat it as a baseline for every build, you have mixed network transfer into launcher startup.
 
-Còn khi gọi trực tiếp:
+When invoking directly:
 
 ~~~bash
 mvn -version
 ~~~
 
-không qua Wrapper, launcher sử dụng bản Maven đã cài trên PATH.
+without the Wrapper, the launcher uses the Maven installation already on PATH.
 
-### Những thành phần có thể ảnh hưởng startup
+### Factors That Can Affect Startup
 
-- Thời gian tạo JVM của JDK/version/OS hiện hành.
-- `JAVA_HOME` và JVM options (ví dụ heap, agents, extensions).
-- Máy ảo/CI runner/container có cold filesystem cache hay không.
-- Core extensions khai báo ở `.mvn/extensions.xml`.
-- Filesystem I/O, antivirus/security scanner, network-mounted home directory.
-- Maven Wrapper bootstrap khi distribution chưa cached.
+- JVM creation time for the current JDK/version/OS.
+- `JAVA_HOME` and JVM options (such as heap, agents, extensions).
+- Whether the VM/CI runner/container has a cold filesystem cache.
+- Core extensions declared in `.mvn/extensions.xml`.
+- Filesystem I/O, antivirus/security scanners, or a network-mounted home directory.
+- Maven Wrapper bootstrap when the distribution is not yet cached.
 
-**Không phải mọi thứ kể trên được `mvn -version` thực thi đầy đủ**. Lệnh `-version` chủ yếu cho thông tin Maven/JDK; nó không build project model, không tự chạy Compiler/Surefire của POM. Vì vậy đây chỉ là một **ước lượng launcher baseline**, không phải “thời gian khởi động toàn Maven project”.
+**Not everything listed above is fully exercised by `mvn -version`.** The `-version` command mainly prints Maven/JDK details; it does not build a project model or run the POM's Compiler or Surefire plugins. Thus it is only an **estimate of launcher baseline**, not "startup time for the whole Maven project."
 
-## 5. Model-building là chi phí trước plugin execution
+## 5. Model-Building Is a Cost Before Plugin Execution
 
-Trong một lệnh thực tế như:
+In an actual command such as:
 
 ~~~bash
 ./mvnw -B -ntp -N validate
 ~~~
 
-Maven có thể đọc POM hiện tại, parent, profiles, settings và dựng project model. Nhưng:
+Maven reads the current POM, parent, profiles, and settings, and builds the project model. However:
 
-- `-N` là non-recursive: không đi sâu vào các child modules của aggregator.
-- `validate` là phase sớm của default lifecycle; nó **không** compile/test/package.
-- Nếu POM bind Enforcer hoặc plugin khác vào `validate`, lệnh này vẫn chạy goals tương ứng.
-- Nếu parent/BOM hoặc extension chưa cached, nó có thể cần resolution/network.
-- Với project POM phức tạp, riêng model building cũng có thể đáng kể.
+- `-N` means non-recursive: it does not descend into child modules of an aggregator.
+- `validate` is an early phase of the default lifecycle; it does **not** compile, test, or package.
+- If the POM binds Enforcer or another plugin to `validate`, this command still runs those goals.
+- If a parent/BOM or extension is not cached yet, it may trigger resolution/network traffic.
+- For projects with complex POMs, model building alone can be significant.
 
-Do đó `mvn -N validate` là **baseline Maven project preparation tương đối nhẹ**, **không phải phép đo thuần chỉ JVM startup**.
+Therefore, `mvn -N validate` is a **relatively lightweight Maven project preparation baseline**, **not a pure JVM startup measurement**.
 
-### Vì sao parent POM và BOM xuất hiện ngay ở đây?
+### Why Do Parent POMs and BOMs Appear Here?
 
-Khi dựng effective model, Maven cần các thông tin inherited/managed để xác định project. Parent POM có thể phải được resolve trước khi Maven chạy một goal bất kỳ. Một BOM được import trong `dependencyManagement` cũng có thể cần resolution lúc model construction.
+When building the effective model, Maven needs inherited and managed information to define the project. A parent POM may need to be resolved before Maven runs any goal. A BOM imported in `dependencyManagement` may also require resolution during model construction.
 
-Nếu `validate` chậm vì Maven đang tải parent POM/BOM, không được quy hết vào Maven Core startup. Đây là **resolution trong model preparation**.
+If `validate` is slow because Maven is downloading a parent POM or BOM, do not blame Maven Core startup. That is **resolution during model preparation**.
 
-## 6. Chi phí số 2: phân giải phụ thuộc
+## 6. Cost #2: Dependency Resolution
 
-Maven sử dụng tọa độ artifacts và repository metadata để xác định các files cần có.
+Maven uses artifact coordinates and repository metadata to determine which files are needed.
 
-Một dependency bình thường:
+A typical dependency:
 
 ~~~xml
 <dependency>
@@ -160,36 +160,36 @@ Một dependency bình thường:
 </dependency>
 ~~~
 
-Một lần resolution có thể gồm:
+A resolution pass can involve:
 
-1. Xác định GAV/type/classifier.
-2. Kiểm tra `dependencyManagement`, exclusions, scopes và transitive graph.
-3. Kiểm tra local Maven repository (thường là `~/.m2/repository`).
-4. Nếu thiếu artifact/metadata hoặc update policy yêu cầu, liên hệ remote repository/mirror.
-5. Tải POM, JAR và các artifacts liên quan.
-6. Xác thực checksum/metadata theo Maven/repository policy.
-7. Chuẩn bị classpaths cho compile/test/runtime hoặc plugin goals.
+1. Determining GAV/type/classifier.
+2. Checking `dependencyManagement`, exclusions, scopes, and the transitive graph.
+3. Checking the local Maven repository (commonly `~/.m2/repository`).
+4. If artifacts/metadata are missing or update policies require it, contacting remote repositories/mirrors.
+5. Downloading POMs, JARs, and related artifacts.
+6. Verifying checksums/metadata per Maven/repository policy.
+7. Assembling classpaths for compile/test/runtime or plugin goals.
 
-**Một dependency đã cached không nhất thiết làm resolution bằng không.** Resolver vẫn phải tính graph và xác định artifact files; chỉ có chi phí download/network thường giảm đáng kể trong warm cache.
+**A cached dependency does not necessarily reduce resolution cost to zero.** The resolver still must compute the graph and locate artifact files; only download/network cost typically drops significantly in a warm cache.
 
-## 7. Parent, BOM, project dependency và Maven plugin khác nhau
+## 7. Parents, BOMs, Project Dependencies, and Maven Plugins Differ
 
-| Loại artifact | Dùng để làm gì? | Có thể xuất hiện lúc nào? |
+| Artifact Type | Purpose | When It Can Appear |
 | --- | --- | --- |
-| Parent POM | Inheritance của project model | Rất sớm khi dựng model |
-| BOM POM | Quản lý dependency versions | Khi import dependencyManagement |
-| Project dependency JAR | Classpath compile/test/runtime | Khi goal cần resolved dependencies |
-| Maven plugin JAR | Chứa goal/Mojo implementation | Khi plugin được chuẩn bị/thực thi |
-| Plugin transitive dependencies | Classpath của plugin | Khi tạo plugin realm |
-| Test engine/provider JAR | Chạy tests, có thể qua Surefire provider | Khi Surefire chuẩn bị/chạy tests |
-| Code generator tool artifacts | Tạo source/resources | Tùy custom plugin goal |
-| Native/external file | Tool bên ngoài Maven repositories | Tùy plugin/script |
+| Parent POM | Project model inheritance | Very early during model building |
+| BOM POM | Managing dependency versions | When importing `dependencyManagement` |
+| Project dependency JAR | Compile/test/runtime classpath | When goals need resolved dependencies |
+| Maven plugin JAR | Contains goal/Mojo implementation | When a plugin is prepared/executed |
+| Plugin transitive dependencies | Plugin classpath | When creating the plugin realm |
+| Test engine/provider JAR | Runs tests, e.g., via Surefire provider | When Surefire prepares/runs tests |
+| Code generator tool artifacts | Generates sources/resources | Depends on custom plugin goal |
+| Native/external file | Tool outside Maven repositories | Depends on plugin/script |
 
-**Không nhầm** `commons-lang3` của ứng dụng với `maven-compiler-plugin` hay JUnit test provider. Ngay cả project có **không dependency trực tiếp** vẫn có thể phải tải Maven Compiler/Surefire/Resources/JAR Plugins.
+**Do not confuse** the application's `commons-lang3` with `maven-compiler-plugin` or a JUnit test provider. Even a project with **no direct dependencies** may still need to download Maven Compiler, Surefire, Resources, and JAR Plugins.
 
-## 8. Maven plugin resolution cũng tiêu tốn mạng và disk
+## 8. Maven Plugin Resolution Also Consumes Network and Disk
 
-Ví dụ trong POM:
+For example, in a POM:
 
 ~~~xml
 <plugin>
@@ -199,95 +199,95 @@ Ví dụ trong POM:
 </plugin>
 ~~~
 
-Version ghim giúp Maven biết plugin artifact nào được yêu cầu. Tuy nhiên ở máy mới:
+Pinning the version tells Maven which plugin artifact is required. On a fresh machine, however:
 
-- Compiler plugin JAR có thể chưa cached.
-- Những plugin dependencies có thể phải được tải.
-- Plugin descriptor cần được đọc.
-- Plugin class realm cần được dựng.
-- Plugin parameters cần được inject từ Maven model.
+- The Compiler plugin JAR may not be cached yet.
+- Plugin dependencies may need to be downloaded.
+- The plugin descriptor must be read.
+- The plugin class realm must be built.
+- Plugin parameters must be injected from the Maven model.
 
-Các bước này xảy ra **trước hoặc trong giai đoạn chuẩn bị plugin execution**, nhưng không phải `javac` thực sự biên dịch source.
+These steps occur **before or while preparing plugin execution**, and are not `javac` actually compiling source code.
 
-### Tại sao gọi goal theo prefix có thể chậm thêm?
+### Why Can Invoking a Goal by Prefix Add Overhead?
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Maven có thể phải resolve plugin prefix/version nếu nó không được xác định đầy đủ trong effective POM/configuration.
+Maven may have to resolve the plugin prefix/version if it is not fully specified in the effective POM or configuration.
 
-Để kiểm soát thí nghiệm, dùng fully-qualified goal có version:
+To keep experiments controlled, use the fully qualified goal with a version:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Cách này giảm sự mơ hồ của plugin version resolution, **không loại bỏ** chi phí tải plugin JAR/metadata khi local cache trống.
+This removes ambiguity in plugin version resolution, though it **does not eliminate** the cost of downloading plugin JARs and metadata when the local cache is empty.
 
-## 9. Project dependencies và plugin dependencies có cache riêng về logic
+## 9. Project Dependencies and Plugin Dependencies Are Logically Separate
 
-Maven local repository cùng chứa nhiều loại artifacts, nhưng chúng tham gia hai classpaths khác nhau:
+The Maven local repository stores many types of artifacts together, but they participate in two different classpaths:
 
-- **Project dependency graph** quyết định classpath của code được compile/test/runtime.
-- **Plugin classpath/realm** quyết định cách plugin goals chạy.
+- **Project dependency graph** determines the classpath for compiled, tested, and runtime code.
+- **Plugin classpath/realm** determines how plugin goals execute.
 
-Nếu thiếu Commons Lang, Compiler Plugin có thể khởi động thành công nhưng compilation fail vì thiếu project dependency.
+If Commons Lang is missing, the Compiler Plugin may start successfully yet compilation fails due to a missing project dependency.
 
-Nếu thiếu Compiler Plugin, Maven có thể fail **trước khi** chạy compiler goal, dù Commons Lang đã nằm trong local repo.
+If the Compiler Plugin is missing, Maven may fail **before** running the compiler goal, even though Commons Lang is already in the local repo.
 
-Khi debug `Could not resolve plugin`, đừng mất thời gian sửa Java source. Khi debug `Could not resolve dependencies for project`, cần xem project GAV/repositories/mirrors thay vì đổi version Compiler Plugin một cách mù quáng.
+When debugging `Could not resolve plugin`, do not waste time editing Java source files. When debugging `Could not resolve dependencies for project`, inspect project GAVs, repositories, and mirrors instead of blindly changing the Compiler Plugin version.
 
-## 10. Local repository, remote repository và mirror
+## 10. Local Repository, Remote Repository, and Mirrors
 
-Maven local repository thường:
+The Maven local repository is typically:
 
 ~~~text
 ~/.m2/repository
 ~~~
 
-Trên Windows thường dưới user profile:
+On Windows it is usually under the user profile:
 
 ~~~text
 C:\Users\<user>\.m2\repository
 ~~~
 
-Đây là default thông dụng, có thể thay bởi Maven settings hoặc CLI. Remote repository có thể là Maven Central hoặc Nexus/Artifactory proxy thuộc tổ chức.
+This is the common default and can be changed via Maven settings or the CLI. A remote repository can be Maven Central or an organizational Nexus/Artifactory proxy.
 
-**Một build cold cache chậm** nếu phải tải nhiều POMs/JARs và metadata qua mạng. Một build warm cache thường nhanh hơn, nhưng còn phụ thuộc:
+**A cold-cache build is slow** if it must fetch many POMs, JARs, and metadata files over the network. A warm-cache build is usually faster, though it still depends on:
 
-- Repository update policy đối với SNAPSHOT/dynamic versions.
-- Disk/SSD và antivirus.
-- Remote mirror latency hoặc rate limit.
-- Plugin artifacts chưa từng được tải.
-- Các profiles/modules thực sự được chọn.
-- Network/proxy/TLS handshake.
+- Repository update policies for SNAPSHOT/dynamic versions.
+- Disk/SSD speed and antivirus scanning.
+- Remote mirror latency or rate limits.
+- Plugin artifacts that have never been downloaded before.
+- Which profiles/modules are actually selected.
+- Network/proxy/TLS handshakes.
 
-**Không nên xóa toàn bộ local repository của người dùng chỉ để benchmark**. Dùng một đường dẫn riêng có chủ đích cho thí nghiệm, và để caches khác nguyên vẹn.
+**Do not delete the user's entire local repository just to benchmark.** Use a dedicated isolated path for experiments, and leave other caches intact.
 
-## 11. Cold build không chỉ có một nghĩa
+## 11. Cold Build Does Not Have Only One Meaning
 
-Cần phân biệt bốn loại “lạnh”:
+Distinguish four kinds of "cold":
 
-1. **Cold Maven distribution**: Wrapper phải tải Maven distribution vì chưa cached.
-2. **Cold Maven artifact repository**: `maven.repo.local` trống, phải tải dependencies/plugins/POMs.
-3. **Cold build outputs**: thư mục `target/` trống do `clean`; Compiler/Surefire phải làm lại công việc cần thiết.
-4. **Cold filesystem/JVM/CI runner**: OS page cache chưa nóng, container/runner mới, JIT không được tái sử dụng giữa processes.
+1. **Cold Maven distribution:** the Wrapper must download the Maven distribution because it is not cached yet.
+2. **Cold Maven artifact repository:** `maven.repo.local` is empty, so dependencies/plugins/POMs must be downloaded.
+3. **Cold build outputs:** `target/` is empty due to `clean`; Compiler/Surefire must redo the required work.
+4. **Cold filesystem/JVM/CI runner:** OS page cache is cold, container/runner is fresh, and JIT code is not reused across processes.
 
-Nếu báo cáo chỉ ghi “cold=72s”, người đọc **không biết cold nào**. Phải ghi rõ cold dimension đã kiểm soát.
+If a report simply says "cold=72s", the reader **does not know which dimension was cold**. Always document which cold dimensions were controlled.
 
-### So sánh hợp lệ
+### Valid Comparisons
 
-- Lần đầu chạy với **repo riêng trống** + `clean verify` → network/artifact resolution có thể lớn.
-- Lần hai cùng repo ấy + `clean verify` → downloads giảm, nhưng source/test/package vẫn chạy.
-- Lần hai cùng repo ấy + `verify` (không clean) → tăng dần/incremental build có thể bỏ qua một số work.
-- Cùng repo warmed + `-o clean verify` → kiểm thử khả năng hoạt động không cần remote resolution.
+- First run with an **empty isolated repo** + `clean verify` -> network/artifact resolution may be large.
+- Second run with the **same repo** + `clean verify` -> downloads drop, while source/test/package still run.
+- Second run with the **same repo** + `verify` (no clean) -> incremental builds may skip some work.
+- Same warmed repo + `-o clean verify` -> tests building without remote resolution.
 
-Đừng dùng các kết quả này hoán đổi cho nhau vì chúng thay đổi **nhiều điều kiện**.
+Do not swap these results interchangeably because they change **multiple conditions**.
 
-## 12. Chi phí số 3: chạy plugin goals thật
+## 12. Cost #3: Executing Real Plugin Goals
 
-Với Java project packaging JAR, goals thường gặp:
+For a Java project with JAR packaging, common goals include:
 
 ~~~text
 clean:clean
@@ -299,21 +299,21 @@ surefire:test
 jar:jar
 ~~~
 
-Một goal có thể:
+A goal may:
 
-- Đọc/ghi nhiều file (Resources).
-- Gọi Java compiler/annotation processors (Compiler).
-- Khởi tạo JVM khác và chạy tests (Surefire).
-- Nén JAR/ZIP (JAR Plugin).
-- Tạo/generated source (Protobuf/ANTLR/OpenAPI plugin).
-- Phân tích bytecode, kiểm tra styles/lint, SBOM hoặc static analysis.
-- Chạy I/O/network riêng theo logic plugin.
+- Read/write many files (Resources).
+- Invoke the Java compiler and annotation processors (Compiler).
+- Spawn another JVM and run tests (Surefire).
+- Compress JAR/ZIP files (JAR Plugin).
+- Generate sources (Protobuf/ANTLR/OpenAPI plugins).
+- Analyze bytecode, run style/lint checks, SBOM generation, or static analysis.
+- Perform its own I/O or network calls depending on plugin logic.
 
-**Thời gian goal không chỉ phụ thuộc số source files.** Ví dụ một test chờ HTTP timeout có thể làm Surefire mất nhiều thời gian hơn cả compile. Một code generator đọc schema qua network có thể khiến phase `generate-sources` chậm dù dependencies đã cached.
+**Goal duration does not depend solely on the number of source files.** For instance, a test waiting on an HTTP timeout can make Surefire take longer than compilation. A code generator fetching schemas over the network can make the `generate-sources` phase slow even when all dependencies are cached.
 
-## 13. Plugin prefix trong log là điểm nhận diện, không phải phép đo
+## 13. Plugin Prefixes in Logs Are Markers, Not Measurements
 
-Đoạn log rút gọn minh họa:
+Illustrative abbreviated log:
 
 ~~~text
 [INFO] --- resources:3.3.1:resources (default-resources) @ maven-cost-lab ---
@@ -325,44 +325,44 @@ Một goal có thể:
 [INFO] BUILD SUCCESS
 ~~~
 
-Đây là **dạng log minh họa**, không phải transcript của một lần benchmark thực tế. Mỗi dòng goal cho biết **Maven đã bắt đầu** goal tương ứng. Nếu không có timestamp/duration instrumentation, **không thể** kết luận Compiler mất 5s chỉ từ hai dòng goal liền nhau.
+This is an **illustrative log format**, not a transcript of an actual benchmark run. Each goal line indicates **Maven started** that goal. Without timestamps or duration instrumentation, **you cannot** conclude Compiler took 5s solely from two adjacent goal lines.
 
-Maven thường in tổng thời gian cuối build. Con số này hữu ích để so cùng CLI conditions, nhưng với phân tích sâu phải đo wall-clock ngoài process và dùng profiling phù hợp.
+Maven normally prints total build time at the end. That figure is useful for comparing identical CLI conditions, but deeper analysis requires measuring wall-clock time outside the process and using proper profiling.
 
-## 14. Surefire có thể tạo thêm JVM
+## 14. Surefire Can Spawn Additional JVMs
 
-Maven Surefire Plugin có thể fork một hoặc nhiều JVM cho unit tests, phụ thuộc cấu hình `forkCount` và `reuseForks`. Chi phí của test phase có thể gồm:
+The Maven Surefire Plugin can fork one or more JVMs for unit tests, depending on `forkCount` and `reuseForks`. The cost of the test phase can include:
 
-1. Resolve Surefire Plugin và provider/test classpath.
-2. Chuẩn bị forked JVM và command line.
-3. JVM mới khởi động/load classes.
-4. Initialize JUnit/TestNG provider.
-5. Chạy test setup/mocks/application context.
-6. Chạy assertions/integration interactions.
-7. Ghi reports và chờ shutdown.
+1. Resolving the Surefire Plugin, provider, and test classpath.
+2. Preparing the forked JVM and command line.
+3. New JVM startup and classloading.
+4. Initializing the JUnit/TestNG provider.
+5. Running test setup, mocks, and application contexts.
+6. Executing assertions and integration interactions.
+7. Writing reports and waiting for shutdown.
 
-Do đó một build “chậm ở `surefire:test`” chưa chắc do Maven startup hoặc download. Có thể do Spring test context, database container, test order, blocking I/O hoặc chính startup của **test JVM**.
+Thus, a build "slow at `surefire:test`" is not necessarily caused by Maven startup or downloads. It may be due to a Spring test context, database container, test order, blocking I/O, or the startup of the **test JVM** itself.
 
-**Phân biệt Maven JVM startup với Surefire forked JVM startup.** Hai JVM khác nhau, xảy ra ở hai giai đoạn khác nhau.
+**Distinguish Maven JVM startup from Surefire forked JVM startup.** They are two separate JVMs occurring at different stages.
 
-## 15. Lệnh nào đo được cái gì?
+## 15. Which Command Measures What?
 
-| Lệnh | Công việc chủ yếu | Có đo thuần startup không? |
+| Command | Primary Work | Does It Measure Pure Startup? |
 | --- | --- | --- |
-| `./mvnw -version` | Wrapper/launcher/JVM + in version | Không hoàn toàn; không dựng project |
-| `./mvnw -N validate` | Maven project model + goals ở validate nếu có | Không; model/resolution có thể tham gia |
-| `./mvnw clean verify` | Clean + lifecycle compile/test/package/verify | Không; là tổng toàn bộ build |
-| `./mvnw -o clean verify` | Build với Maven offline resolution | Không; plugin execution vẫn chạy |
-| `./mvnw dependency:go-offline` | Prefetch artifacts theo goal | Không; đây là một plugin goal có execution riêng |
-| `./mvnw -DskipTests clean package` | Compile/test-compile, bỏ thực thi Surefire tests | Không; một phép so để ước lượng tác động tests |
-| `./mvnw -Dmaven.test.skip=true clean package` | Bỏ compile và chạy tests theo plugin policy | Không; thay đổi nhiều công việc |
-| `./mvnw -T 1C clean verify` | Reactor parallel execution khi có thể | Không phải tối ưu cho mọi single module |
+| `./mvnw -version` | Wrapper/launcher/JVM + print version | Not completely; does not build the project |
+| `./mvnw -N validate` | Maven project model + validate goals if bound | No; model/resolution may participate |
+| `./mvnw clean verify` | Clean + lifecycle compile/test/package/verify | No; measures the entire build |
+| `./mvnw -o clean verify` | Build with Maven offline resolution | No; plugin executions still run |
+| `./mvnw dependency:go-offline` | Prefetch artifacts per goal | No; it is a plugin goal with its own execution |
+| `./mvnw -DskipTests clean package` | Compile/test-compile, skip executing Surefire tests | No; a comparison to estimate test impact |
+| `./mvnw -Dmaven.test.skip=true clean package` | Skip compiling and running tests per plugin policy | No; changes substantial work |
+| `./mvnw -T 1C clean verify` | Parallel reactor execution where possible | Not an optimization for every single module |
 
-**Ghi nhớ:** Không có một lệnh Maven phổ thông nào trả trực tiếp một báo cáo chính xác gồm ba cột “startup”, “resolution” và “execution” cho mọi goal mặc định. Phải **thiết kế thí nghiệm + instrument** nếu cần số liệu đáng tin.
+**Remember:** No single standard Maven command directly outputs a clean three-column report of "startup", "resolution", and "execution" for every default goal. You must **design experiments and instrument** if you need trustworthy numbers.
 
-## 16. Tạo một project Java 17 để thực hành
+## 16. Creating a Java 17 Project to Practice
 
-Chúng ta dùng một Maven project độc lập:
+We use a standalone Maven project:
 
 ~~~text
 maven-cost-lab/
@@ -373,19 +373,19 @@ maven-cost-lab/
 │   │   └── resources/app.properties
 │   └── test/
 │       └── java/dev/learning/perf/AppTest.java
-└── target/        (được tạo khi build)
+└── target/        (created during build)
 ~~~
 
-Lab có hai nhóm project dependencies:
+The lab has two project dependencies:
 
-- `org.apache.commons:commons-lang3:3.14.0` cho compile/runtime.
-- `org.junit.jupiter:junit-jupiter:5.11.4` cho test.
+- `org.apache.commons:commons-lang3:3.14.0` for compile/runtime.
+- `org.junit.jupiter:junit-jupiter:5.11.4` for test.
 
-Các plugins bắt buộc cho lifecycle được ghim version. Điều này cho phép người học biết khi nào Maven tải dependency/plugin lần đầu và khi nào nó thật sự thực thi goals.
+Required lifecycle plugins have pinned versions. This lets learners observe when Maven downloads dependencies/plugins the first time and when it actually executes goals.
 
-**Không cố ý đưa Sleep hoặc network call vào unit test.** Như vậy benchmark phản ánh pipeline bình thường hơn, và không có một timeout giả khiến Surefire chậm không cần thiết.
+**Do not intentionally insert `Thread.sleep` or network calls into the unit test.** That keeps the benchmark representative of a normal pipeline without an artificial timeout slowing Surefire unnecessarily.
 
-## 17. POM hoàn chỉnh cho lab
+## 17. Complete POM for the Lab
 
 File `pom.xml`:
 
@@ -457,18 +457,18 @@ File `pom.xml`:
 </project>
 ~~~
 
-**Điểm quan trọng của cấu hình:**
+**Important configuration points:**
 
-- `release=17` đặt Java language/platform API/classfile target.
-- Commons Lang ở scope compile, JUnit Jupiter ở test scope.
-- Clean, Resources, Compiler, Surefire, JAR Plugin versions cụ thể.
-- Dependency Plugin được ghim để chạy `tree` và `go-offline` không phụ thuộc version resolution tự do.
-- `outputTimestamp` ổn định timestamp khi tạo archive JAR, **không phải tối ưu tốc độ**.
-- Đây là **plain JAR**, không nhúng Commons Lang vào JAR chính; để chạy main qua Maven classpath sẽ dùng Exec Plugin ở phần sau.
+- `release=17` sets the Java language, platform API, and classfile target.
+- Commons Lang is in compile scope; JUnit Jupiter is in test scope.
+- Clean, Resources, Compiler, Surefire, and JAR Plugin versions are pinned.
+- The Dependency Plugin is pinned so running `tree` and `go-offline` does not depend on unpinned version resolution.
+- `outputTimestamp` stabilizes archive timestamps in JARs; **it is not a speed optimization**.
+- This is a **plain JAR** and does not embed Commons Lang into the main JAR; running `main` via Maven classpath uses the Exec Plugin in a later section.
 
-Cấu hình plugin khác nhau có thể làm thời gian build khác nhau, nên chỉ so những lần chạy với cùng POM, Maven/JDK version, profile và goals.
+Different plugin configurations can produce different build times, so only compare runs with the exact same POM, Maven/JDK versions, profiles, and goals.
 
-## 18. Source Java 17
+## 18. Java 17 Source
 
 File `src/main/java/dev/learning/perf/App.java`:
 
@@ -493,17 +493,17 @@ public final class App {
 }
 ~~~
 
-Mã dùng Commons Lang thật. `Locale.ROOT` giúp uppercase không phụ thuộc default locale.
+The code actually uses Commons Lang. `Locale.ROOT` keeps uppercasing independent of the default locale.
 
-**Dòng stdout chính xác do Java main in:**
+**Exact stdout line printed by Java `main`:**
 
 ~~~text
 maven-cost:READY
 ~~~
 
-Nếu thư viện Commons Lang chưa có trong classpath, Java main có thể báo `NoClassDefFoundError` khi chạy. Đây là vấn đề runtime dependency/classpath, **không** nên ghi nhầm thành chi phí Maven startup.
+If Commons Lang is missing from the classpath, Java `main` may throw `NoClassDefFoundError` at runtime. That is a runtime dependency/classpath issue and should **not** be misclassified as Maven startup cost.
 
-## 19. Unit test JUnit Jupiter
+## 19. JUnit Jupiter Unit Test
 
 File `src/test/java/dev/learning/perf/AppTest.java`:
 
@@ -522,11 +522,11 @@ class AppTest {
 }
 ~~~
 
-Surefire Plugin sẽ phát hiện `AppTest` theo pattern thông thường và chạy JUnit Jupiter nếu môi trường/plugin dependencies resolve đúng.
+The Surefire Plugin discovers `AppTest` by standard naming patterns and runs JUnit Jupiter if the environment and plugin dependencies resolve properly.
 
-Mục đích lab: một test rất nhỏ giúp thấy rằng một lần Surefire phase vẫn có overhead chuẩn bị test infrastructure/JVM, ngay cả khi assertion chạy tức thì. **Không suy ra** số milliseconds của Surefire chỉ từ số lượng test bằng 1.
+Lab purpose: a tiny test demonstrates that the Surefire phase still incurs test infrastructure/JVM setup overhead even when the assertion runs instantaneously. **Do not extrapolate** Surefire milliseconds purely from the test count equaling 1.
 
-## 20. Resource file và Resources Plugin
+## 20. Resource File and Resources Plugin
 
 File `src/main/resources/app.properties`:
 
@@ -535,19 +535,19 @@ app.name=maven-cost-lab
 app.mode=teaching
 ~~~
 
-Resources Plugin sẽ xử lý resource files trong lifecycle và copy đến build output như `target/classes/app.properties`. Dù file chỉ có hai dòng, Maven vẫn phải chạy logic plugin theo lifecycle nếu goal được bind.
+The Resources Plugin processes resource files during the lifecycle and copies them to build outputs such as `target/classes/app.properties`. Even though the file is only two lines, Maven still executes the plugin logic per the lifecycle when the goal is bound.
 
-Điều này giúp thấy:
+This illustrates:
 
-- **Resource work** không phải compilation.
-- Với nhiều resources/filtering lớn, copy/I/O có thể đáng kể.
-- Với resource rất nhỏ, overhead gọi/chuẩn bị goal có thể lớn hơn byte-copy thực tế.
+- **Resource work** is distinct from compilation.
+- With many resources or heavy filtering, copying/I/O can be significant.
+- With very small resources, goal invocation/preparation overhead can exceed the actual byte copy.
 
-Không đánh giá performance của Resources Plugin chỉ từ kích thước file trong lab; production project có thể có hàng nghìn assets hoặc filtering phức tạp.
+Do not judge Resources Plugin performance solely by the file size in this lab; production projects may contain thousands of assets or complex filtering.
 
-## 21. Kiểm tra project chạy đúng trước khi benchmark
+## 21. Verify the Project Runs Correctly Before Benchmarking
 
-Từ root project:
+From the project root:
 
 ~~~bash
 mvn -version
@@ -555,54 +555,54 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Kết quả theo cấu hình khi các plugin/dependencies resolve thành công:
+Expected behavior when plugins/dependencies resolve successfully:
 
-- Compiler biên dịch `App.java`.
-- Resources copy `app.properties`.
-- Surefire chạy 1 JUnit test thành công.
-- JAR Plugin tạo `target/maven-cost-lab-1.0.0.jar`.
-- Maven kết thúc `BUILD SUCCESS`.
+- Compiler compiles `App.java`.
+- Resources copies `app.properties`.
+- Surefire runs 1 JUnit test successfully.
+- JAR Plugin creates `target/maven-cost-lab-1.0.0.jar`.
+- Maven finishes with `BUILD SUCCESS`.
 
-**Không đưa ra output thời gian cụ thể** vì thời gian phụ thuộc máy, network/cache và JDK thực.
+**No specific timing output is given** because timings depend on the machine, network/cache, and actual JDK.
 
-Để chạy Java main qua Maven project dependency classpath:
+To run Java `main` via the Maven project dependency classpath:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=dev.learning.perf.App
 ~~~
 
-Dòng stdout của app:
+Application stdout:
 
 ~~~text
 maven-cost:READY
 ~~~
 
-Goal `exec:java` có thể cần **download Exec Plugin lần đầu**; đó là một nguồn resolution work ngoài lifecycle verify. Đừng dùng lần đầu gọi goal này làm phép đo “chỉ tốc độ chạy App.java”.
+The `exec:java` goal may need to **download the Exec Plugin on its first run**; that is resolution work outside the `verify` lifecycle. Do not use the first invocation of this goal as a measure of "App.java execution speed alone."
 
-## 22. Vì sao không dùng java -jar để làm benchmark Maven?
+## 22. Why Not Use `java -jar` to Benchmark Maven?
 
-JAR của lab được đóng là plain JAR, chưa đặt `Main-Class` trong manifest và không nhúng Commons Lang. Do vậy:
+The lab's JAR is packaged as a plain JAR without a `Main-Class` in the manifest and without embedding Commons Lang. Thus:
 
 ~~~bash
 java -jar target/maven-cost-lab-1.0.0.jar
 ~~~
 
-không phải cách chạy runnable theo thiết kế này.
+is not a runnable command under this design.
 
-Có thể chạy bằng classpath thích hợp hoặc dùng Exec Plugin như phần 21. Việc đo `java` launcher và chương trình riêng **khác** với đo Maven build.
+You can run it with the proper classpath or use the Exec Plugin as shown in section 21. Measuring the `java` launcher and standalone program is **different** from measuring a Maven build.
 
-Nếu một bài kiểm tra performance muốn tách **javac workload** khỏi Maven, có thể dùng JDK tools trực tiếp sau khi Commons Lang JAR đã có ở local repo. Tuy nhiên đó là một **thí nghiệm khác**: phải so các compiler options, classpaths, annotation processors và incremental behavior mới có giá trị tương đương.
+If a performance test wants to isolate the **javac workload** from Maven, JDK tools can be invoked directly after the Commons Lang JAR is in the local repo. However, that is a **separate experiment**: you must align compiler options, classpaths, annotation processors, and incremental behavior for it to be comparable.
 
-## 23. Đo wall-clock time trên Linux/macOS
+## 23. Measuring Wall-Clock Time on Linux/macOS
 
-Nếu hệ điều hành có tiện ích `/usr/bin/time`:
+If the operating system provides `/usr/bin/time`:
 
 ~~~bash
 /usr/bin/time -p ./mvnw -B -ntp -N validate
 /usr/bin/time -p ./mvnw -B -ntp clean verify
 ~~~
 
-Ví dụ format của công cụ:
+Example output format of the tool:
 
 ~~~text
 real  ...
@@ -610,30 +610,30 @@ user  ...
 sys   ...
 ~~~
 
-Dấu `...` ở trên là **ký hiệu** cho số đo mà máy của bạn tạo ra; không phải expected benchmark cố định.
+The `...` above is a **placeholder** for the measurement your machine produces, not a fixed expected benchmark.
 
-Giải thích:
+Explanation:
 
-- `real`: elapsed wall-clock duration, gồm chờ I/O và network.
-- `user`: CPU time ở user mode.
-- `sys`: CPU time ở kernel mode.
-- Có thể `user+sys` lớn hơn `real` nếu nhiều threads/processes CPU chạy song song, tùy công cụ và phạm vi accounting.
+- `real`: elapsed wall-clock duration, including I/O and network waits.
+- `user`: CPU time in user mode.
+- `sys`: CPU time in kernel mode.
+- `user+sys` can exceed `real` if multiple CPU threads/processes run concurrently, depending on the tool and accounting scope.
 
-Không lấy `real` của một single run làm kết luận chắc chắn. Nên chạy nhiều lần sau warm-up và báo median/range, đồng thời ghi environment.
+Do not draw firm conclusions from `real` in a single run. Run multiple iterations after warm-up and report median/range along with the environment.
 
-### Nếu chưa có Maven Wrapper
+### If Maven Wrapper Is Not Present Yet
 
-Có thể thay `./mvnw` bằng `mvn`, nhưng phải ghi Maven version được dùng. Thực hành tạo Wrapper nếu muốn khóa version:
+You can replace `./mvnw` with `mvn`, but record the Maven version used. Practice generating the Wrapper if you want to lock the version:
 
 ~~~bash
 mvn -N org.apache.maven.plugins:maven-wrapper-plugin:3.3.4:wrapper -Dmaven=3.9.9 -Dtype=only-script
 ~~~
 
-Wrapper thêm bước launcher/distribution cache riêng; do đó khi so sánh, cả hai case phải cùng kiểu command (Wrapper hoặc direct Maven), không trộn tùy tiện.
+The Wrapper adds its own launcher and distribution cache steps; when comparing, both cases must use the same invocation style (Wrapper or direct Maven) rather than mixing them arbitrarily.
 
-## 24. Đo wall-clock time trên Windows PowerShell
+## 24. Measuring Wall-Clock Time on Windows PowerShell
 
-Dùng Stopwatch để vừa lưu exit code vừa đo elapsed time.
+Use `Stopwatch` to capture both the exit code and elapsed time.
 
 ~~~powershell
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -650,55 +650,55 @@ if ($code -ne 0) {
 }
 ~~~
 
-Script chạy Maven đúng một lần; `-B` là batch mode và `-ntp` bỏ transfer progress. Stopwatch tính cả thời gian launcher, Maven Core, resolution, plugin executions và kết thúc.
+The script invokes Maven once; `-B` enables batch mode and `-ntp` suppresses transfer progress. `Stopwatch` includes launcher, Maven Core, resolution, plugin executions, and finalization.
 
-Để đo validation baseline, thay:
+To measure the validation baseline, replace:
 
 ~~~powershell
 & .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-bằng:
+with:
 
 ~~~powershell
 & .\mvnw.cmd -B -ntp -N validate
 ~~~
 
-**Đừng so trực tiếp 1 run `validate` với 1 run `verify` rồi kết luận phần chênh lệch 100% là plugin execution**, vì chúng có graph resolution khác nhau và có thể resolve thêm plugins khi dùng lifecycle sâu hơn.
+**Do not directly compare 1 run of `validate` with 1 run of `verify` and conclude 100% of the difference is plugin execution**, because they have different resolution graphs and deeper lifecycles may resolve additional plugins.
 
-## 25. Benchmark lạnh và ấm với repository riêng
+## 25. Cold and Warm Benchmarks with an Isolated Repository
 
-Trên Linux/macOS, chọn một directory mới của thí nghiệm (chưa chứa Maven artifacts):
+On Linux/macOS, choose a fresh directory for the experiment (containing no Maven artifacts yet):
 
 ~~~bash
 mkdir -p /tmp/maven-perf-repo-a
 ~~~
 
-Lần đầu:
+First run:
 
 ~~~bash
 /usr/bin/time -p ./mvnw -B -ntp -Dmaven.repo.local=/tmp/maven-perf-repo-a clean verify
 ~~~
 
-Lần hai **cùng repository**, **cùng lệnh**:
+Second run with the **same repository** and **same command**:
 
 ~~~bash
 /usr/bin/time -p ./mvnw -B -ntp -Dmaven.repo.local=/tmp/maven-perf-repo-a clean verify
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Lần đầu có thể tải parent POM, plugins, plugin dependencies, Commons Lang, JUnit và metadata từ remote.
-- Lần hai nhiều artifact đã cached, ít network downloads hơn.
-- **Cả hai lần đều có `clean`**, nên Compiler/Surefire/JAR vẫn phải làm công việc build khi source/tests hiện diện.
-- Chênh lệch là dấu hiệu của **cold vs warm repository** nhưng cũng chịu ảnh hưởng JVM/OS page cache, remote update policy và nhiễu môi trường.
-- Một số plugin có thể cache riêng ngoài Maven repository. Phải ghi nhận nếu có.
+- The first run may download the parent POM, plugins, plugin dependencies, Commons Lang, JUnit, and metadata from remote repositories.
+- The second run finds many artifacts already cached, resulting in fewer network downloads.
+- **Both runs include `clean`**, so Compiler/Surefire/JAR still perform build work on the present sources and tests.
+- The difference reflects **cold vs. warm repository**, though it is also affected by JVM/OS page cache, remote update policies, and environmental noise.
+- Some plugins maintain separate caches outside the Maven repository. Document them if applicable.
 
-**Không xóa `~/.m2/repository`** để làm thí nghiệm. Dùng repo riêng và chỉ dọn đúng đường dẫn bạn tạo, khi không còn cần dữ liệu.
+**Do not delete `~/.m2/repository`** to run an experiment. Use an isolated repo and clean up only the path you created once the data is no longer needed.
 
-## 26. Benchmark trên Windows với repository riêng
+## 26. Windows Benchmark with an Isolated Repository
 
-Chọn directory tách biệt, ví dụ:
+Choose a separate directory, for example:
 
 ~~~powershell
 $repo = Join-Path $env:TEMP "maven-perf-repo-a"
@@ -712,58 +712,58 @@ $watch.Stop()
 Write-Host ("Exit={0}; seconds={1:N3}" -f $exit, $watch.Elapsed.TotalSeconds)
 ~~~
 
-Lặp lại **cùng command** với cùng `$repo` để tạo warm-cache case; không đổi JDK, network, profile hoặc working directory giữa hai runs.
+Repeat the **exact same command** with the same `$repo` for the warm-cache case; do not alter JDK, network, profiles, or working directory between the two runs.
 
-Đừng tự giả định mọi trường hợp có lần hai nhanh hơn: remote snapshot policy, SSD cache, antivirus hoặc các goals không deterministic có thể làm kết quả dao động.
+Do not assume the second run is always faster: remote snapshot policies, SSD caching, antivirus scanning, or non-deterministic goals can cause results to fluctuate.
 
-## 27. Có cần “tắt mạng” để tách resolution không?
+## 27. Should You "Turn Off the Network" to Isolate Resolution?
 
-Maven có option:
+Maven has the option:
 
 ~~~bash
 ./mvnw -B -ntp -o clean verify
 ~~~
 
-`-o` là offline mode: Maven không dùng remote repositories để resolve các artifacts còn thiếu. Nó **không**:
+`-o` enables offline mode: Maven will not contact remote repositories to resolve missing artifacts. It does **not**:
 
-- Bỏ qua phase compile/test.
-- Biến Maven thành process không cần classpath.
-- Tắt mọi network call do plugin tùy biến, test code hoặc external tooling tự thực hiện.
-- Tự tạo những artifacts chưa có trong cache.
-- Đảm bảo build sẽ thành công nếu local repository trống.
+- Skip the compile or test phases.
+- Turn Maven into a process that needs no classpath.
+- Disable network calls initiated by custom plugins, test code, or external tooling.
+- Create missing artifacts in the cache.
+- Guarantee the build succeeds if the local repository is empty.
 
-Dùng `-o` sau khi đã populate cùng repository và cùng profiles/goals để so behavior khi không cần remote artifact resolution. Nếu offline build **fail vì artifact/plugin thiếu**, đó là **kết quả chẩn đoán hữu ích**, không nên che bằng việc skip toàn bộ build.
+Use `-o` after populating the same repository with the same profiles/goals to verify behavior when remote artifact resolution is unnecessary. If an offline build **fails due to a missing artifact or plugin**, that is a **useful diagnostic finding**—do not mask it by skipping parts of the build.
 
-## 28. Prefetch artifacts bằng dependency:go-offline
+## 28. Prefetching Artifacts with `dependency:go-offline`
 
-Maven Dependency Plugin có goal:
+The Maven Dependency Plugin provides the goal:
 
 ~~~bash
 ./mvnw -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:go-offline
 ~~~
 
-Theo tài liệu, goal này cố gắng resolve **project dependencies, plugins, report plugins và dependencies của chúng** theo project model.
+According to its documentation, this goal attempts to resolve **project dependencies, plugins, report plugins, and their dependencies** based on the project model.
 
-Sau prefetch:
+After prefetching:
 
 ~~~bash
 ./mvnw -B -ntp -o clean verify
 ~~~
 
-có thể thành công nếu **mọi artifact cần thiết** đã có trong local repository và các plugins/scripts không cần remote resources khác.
+may succeed if **every required artifact** is now in the local repository and plugins/scripts require no other remote resources.
 
-**Những giới hạn quan trọng:**
+**Important limitations:**
 
-- Go-offline là một plugin goal, nên chính nó cũng có **startup, resolution và execution overhead**.
-- Goals/profiles chưa được chạy trong prefetch có thể yêu cầu artifacts khác.
-- Một số plugin tạo hoặc tải dependencies động trong lúc thực thi; go-offline không bảo đảm cover mọi trường hợp đó.
-- Classifier, OS-specific dependencies, tools và build extensions có thể khác theo môi trường.
-- Nếu có SNAPSHOT, update policy/metadata và cache state vẫn quan trọng.
-- Vì vậy `go-offline BUILD SUCCESS` **không phải chứng chỉ tuyệt đối** rằng mọi project CI pipeline sẽ chạy offline.
+- `go-offline` is a plugin goal, so it has **startup, resolution, and execution overhead** of its own.
+- Goals or profiles not active during prefetch may require different artifacts.
+- Some plugins resolve or download dependencies dynamically during execution; `go-offline` is not guaranteed to cover all such cases.
+- Classifiers, OS-specific dependencies, tools, and build extensions can vary by environment.
+- With SNAPSHOTs, update policies, metadata, and cache state still matter.
+- Therefore, `go-offline BUILD SUCCESS` is **not an absolute guarantee** that every project CI pipeline will run offline.
 
-Trong CI cần prefetch và kiểm tra offline bằng **chính active profiles/goals/module selection dự kiến**, hoặc sử dụng trusted artifact repository proxy/caching rõ ràng.
+In CI, prefetch and test offline execution using the **actual active profiles, goals, and module selection** planned, or use a trusted artifact repository proxy/caching setup explicitly.
 
-## 29. -ntp và -q chỉ thay cách hiển thị log
+## 29. `-ntp` and `-q` Only Change Log Output
 
 Maven CLI:
 
@@ -772,281 +772,281 @@ Maven CLI:
 ~~~
 
 - `-B`: batch/non-interactive mode.
-- `-ntp`: không hiển thị progress bars khi download/upload.
+- `-ntp`: suppresses download/upload progress bars.
 
-Hai cờ này hữu ích để logs CI sạch và dễ so sánh, nhưng **không loại bỏ network resolution**.
+These flags are helpful for clean, comparable CI logs, but **they do not eliminate network resolution**.
 
-Nếu thêm:
+If you add:
 
 ~~~bash
 ./mvnw -q clean verify
 ~~~
 
-`-q` làm log ít hơn, có thể khiến khó nhận ra goals nào chạy hoặc downloads xảy ra. Chỉ vì log không in “Downloading” **không có nghĩa Maven không dùng network**.
+`-q` reduces log output further, which can hide which goals ran or whether downloads occurred. Just because logs do not print "Downloading" **does not mean Maven used no network**.
 
-Để điều tra performance, giữ log mức INFO có chủ đích hoặc ghi file log, rồi so các executions đúng ngữ cảnh.
+When investigating performance, intentionally keep INFO-level logs or write them to a log file, then compare executions in context.
 
-## 30. -X và -e để chẩn đoán, không dùng làm benchmark mặc định
+## 30. `-X` and `-e` Are for Diagnostics, Not Default Benchmarking
 
-Khi resolution có vấn đề:
+When resolution has issues:
 
 ~~~bash
 ./mvnw -B -ntp -X clean verify
 ~~~
 
-`-X` bật debug logging, có thể lộ chi tiết repository selection, plugin classpath, configuration và file paths.
+`-X` enables debug logging, which can expose repository selection, plugin classpaths, configurations, and file paths.
 
-Khi build fail:
+When a build fails:
 
 ~~~bash
 ./mvnw -B -ntp -e clean verify
 ~~~
 
-`-e` hiển thị error stack traces theo CLI options.
+`-e` displays error stack traces per CLI options.
 
-**Tại sao không dùng `-X` để benchmark chính thức?**
+**Why not use `-X` for formal benchmarks?**
 
-- Debug logging tạo thêm I/O và CPU overhead.
-- Logs có thể chứa repository URLs, local paths, names hoặc thông tin nội bộ; cần review trước khi chia sẻ.
-- Debug output có thể ảnh hưởng thời gian của chính thí nghiệm.
-- Nó không tự động cộng duration của mọi loại work thành một profile chính xác.
+- Debug logging adds substantial I/O and CPU overhead.
+- Logs can contain internal repository URLs, local paths, names, or internal details; review before sharing.
+- Debug output can skew the timing of the experiment itself.
+- It does not automatically sum durations across all work types into an accurate profile.
 
-Dùng một **diagnostic run riêng** có `-X`, sau đó quay lại commands/logging level bình thường để đo wall-clock.
+Run a **separate diagnostic run** with `-X`, then return to normal commands and logging levels when measuring wall-clock time.
 
-## 31. -U có thể làm resolution tăng lên
+## 31. `-U` Can Increase Resolution Work
 
-Maven CLI có:
+Maven CLI offers:
 
 ~~~bash
 ./mvnw -B -ntp -U clean verify
 ~~~
 
-`-U` buộc kiểm tra missing releases và updated snapshots trên remote repositories theo Maven CLI behavior. Nó **không** là công tắc tăng tốc chung.
+`-U` forces checking for missing releases and updated snapshots on remote repositories per Maven CLI behavior. It is **not** a general speedup switch.
 
-Với dự án dùng SNAPSHOT hoặc dependencies chưa cached, `-U` có thể khiến Maven liên hệ remote repository nhiều hơn. Vì vậy **không thêm `-U` vào một benchmark warm-cache nếu không định đo chính sách update đó**.
+For projects using SNAPSHOTs or uncached dependencies, `-U` can cause Maven to contact remote repositories more often. Therefore, **do not include `-U` in a warm-cache benchmark unless you specifically intend to measure that update policy**.
 
-Ghi nhận mỗi run có dùng `-U` hay không. Cùng project/version nhưng khác flags update policies sẽ không cùng điều kiện so sánh.
+Record whether `-U` was used for each run. The same project/version with different update-policy flags will not be an apples-to-apples comparison.
 
-## 32. Sự khác biệt giữa clean build và incremental build
+## 32. Difference Between a Clean Build and an Incremental Build
 
-Lệnh:
+The command:
 
 ~~~bash
 ./mvnw -B -ntp clean verify
 ~~~
 
-thường làm sạch `target/` trước khi chạy lifecycle nên Compiler phải viết lại outputs.
+normally wipes `target/` before running the lifecycle, so Compiler must rewrite outputs.
 
-Lệnh:
+The command:
 
 ~~~bash
 ./mvnw -B -ntp verify
 ~~~
 
-trên source/build output đã warm có thể tận dụng incremental behavior (ví dụ Compiler Plugin thấy không cần compile lại), nhưng nhiều plugin vẫn được gọi và một số goals vẫn làm work.
+on warm sources and build outputs can leverage incremental behavior (e.g., Compiler Plugin seeing nothing needs recompiling), though many plugins are still invoked and some goals still do work.
 
-**Không lấy chênh lệch giữa `clean verify` và `verify` làm “resolution time”.** Chênh lệch lớn có thể nằm ở compiler resources, JAR packaging hoặc test goals.
+**Do not treat the difference between `clean verify` and `verify` as "resolution time."** A large difference may sit in compiler, resources, JAR packaging, or test goals.
 
-Muốn đo incremental build, báo rõ:
+When measuring incremental builds, clearly report:
 
-- Source files có thay đổi hay không.
-- `target/` có tồn tại trước lệnh không.
-- Các plugins có thực hiện incremental checks hay luôn chạy lại không.
-- Tests có vẫn chạy không.
-- Annotation processors/code generators có tạo outputs mới không.
+- Whether any source files changed.
+- Whether `target/` existed before the command.
+- Whether plugins performed incremental checks or always re-ran.
+- Whether tests still ran.
+- Whether annotation processors/code generators produced new outputs.
 
-## 33. skipTests khác maven.test.skip
+## 33. `skipTests` vs. `maven.test.skip`
 
-Để ước lượng tác động thực thi tests trong project, có thể chạy:
+To estimate the impact of test execution in a project, you can run:
 
 ~~~bash
 ./mvnw -B -ntp clean package -DskipTests
 ~~~
 
-Với Surefire Plugin được cấu hình theo ví dụ, `skipTests` bỏ **chạy unit tests**, nhưng thường vẫn **compile test sources**.
+With Surefire configured as in the example, `skipTests` skips **running unit tests**, while typically still **compiling test sources**.
 
-Khác với:
+Contrast with:
 
 ~~~bash
 ./mvnw -B -ntp clean package -Dmaven.test.skip=true
 ~~~
 
-Theo tài liệu Maven Compiler/Surefire, `maven.test.skip=true` bỏ **cả test compilation và test execution** theo những plugins hỗ trợ.
+According to Maven Compiler/Surefire documentation, `maven.test.skip=true` skips **both test compilation and test execution** for plugins that support it.
 
-**Đừng dùng lệnh skip tests làm kết quả QA release.** Đây là phép thí nghiệm chẩn đoán chi phí, không phải cách thay thế cổng chất lượng.
+**Do not use test-skipping commands as release QA results.** These are diagnostic cost-isolation experiments, not substitutes for quality gates.
 
-### Cẩn thận với Failsafe
+### Watch Out for Failsafe
 
-Trong các phiên bản Surefire/Failsafe mới, `-DskipTests` có thể **chỉ** điều khiển Surefire unit tests, còn Failsafe integration tests cần property riêng như `skipITs`. Behavior phụ thuộc versions và configuration. Kiểm tra goals thực chạy, đừng suy rằng một cờ sẽ bỏ mọi test trong toàn reactor.
+In newer Surefire/Failsafe versions, `-DskipTests` may control **only** Surefire unit tests (or both depending on configuration/property), whereas Failsafe integration tests have a dedicated property such as `skipITs`. Behavior depends on versions and configuration. Check which goals actually ran rather than assuming one flag skips every test across the entire reactor.
 
-## 34. Một bảng thí nghiệm công bằng
+## 34. A Fair Experiment Matrix
 
-| Case | Command/điều kiện | Điều cần quan sát |
+| Case | Command / Condition | What to Observe |
 | --- | --- | --- |
-| A | Wrapper `-version` khi distribution đã cached | Launcher/JVM baseline tương đối |
-| B | `-N validate` ở POM không bind goals validate | Model preparation gần mức tối thiểu |
-| C | `clean verify` với local repo thí nghiệm **trống** | Cold artifact downloads + plugin work |
-| D | `clean verify` lặp lại trên **cùng repo đã warm** | Cùng build work, ít downloads hơn |
-| E | `verify`, giữ `target/` và source không đổi | Incremental behavior |
-| F | `-o clean verify` với repo đã đủ artifacts | Offline artifact resolution, vẫn chạy plugins |
-| G | `clean package -DskipTests` | Tránh chạy Surefire unit tests |
-| H | `clean package -Dmaven.test.skip=true` | Tránh compile/chạy tests theo hỗ trợ plugin |
-| I | `dependency:go-offline` riêng | Work của prefetch goal, không coi là miễn phí |
-| J | `-T 1C clean verify` trên multi-module reactor | Lợi ích/chi phí của parallel module scheduling |
+| A | Wrapper `-version` when distribution is cached | Relative launcher/JVM baseline |
+| B | `-N validate` on a POM with no validate-bound goals | Near-minimal model preparation |
+| C | `clean verify` with an **empty** isolated local repo | Cold artifact downloads + plugin work |
+| D | Repeated `clean verify` on the **same warmed repo** | Same build work, fewer downloads |
+| E | `verify`, keeping `target/` and unchanged sources | Incremental behavior |
+| F | `-o clean verify` with a repo holding all needed artifacts | Offline artifact resolution, plugins still run |
+| G | `clean package -DskipTests` | Avoids running Surefire unit tests |
+| H | `clean package -Dmaven.test.skip=true` | Avoids compiling/running tests per plugin support |
+| I | Standalone `dependency:go-offline` | Prefetch goal work, not free |
+| J | `-T 1C clean verify` on a multi-module reactor | Benefit/cost of parallel module scheduling |
 
-Không bắt buộc chạy mọi case. Chọn cases tương ứng bottleneck, chạy từng case nhiều lần và **giữ những biến còn lại nhất quán**.
+You do not have to run every case. Pick the cases matching your bottleneck, run each multiple times, and **hold all other variables constant**.
 
-## 35. Ghi kết quả benchmark mà không bịa số
+## 35. Recording Benchmark Results Without Fabricating Numbers
 
-Bảng kết quả nên có:
+A results table should capture:
 
-| Trường | Giá trị ghi thật |
+| Field | Actual Recorded Value |
 | --- | --- |
-| Project/revision | Git commit hoặc source fingerprint |
-| Maven CLI command | Full command và cờ |
-| Maven version | Output của `./mvnw -version` |
-| JDK version/vendor | Version, vendor, path nếu được phép ghi |
+| Project/revision | Git commit or source fingerprint |
+| Maven CLI command | Full command and flags |
+| Maven version | Output of `./mvnw -version` |
+| JDK version/vendor | Version, vendor, path if allowed |
 | OS/architecture | Runner type, CPU count, filesystem |
-| Repository cache | Cold/warm, đường dẫn isolated repo |
-| Maven Wrapper cache | Cached hay download lần đầu |
-| Network/repository | Mirror/proxy/remote policies, không lộ secrets |
+| Repository cache | Cold/warm, isolated repo path |
+| Maven Wrapper cache | Cached or first-time download |
+| Network/repository | Mirror/proxy/remote policies, no secrets |
 | POM/profiles/reactor | Active profiles, modules, goals |
-| Build output | `target/` mới clean hay đã warm |
-| Exit code | Bắt buộc bằng 0 mới tính success benchmark |
-| Wall time | Số giây từ stopwatch/time của từng run |
-| Runs | Số lần lặp, median, min/max hoặc spread |
-| Download log evidence | URL/artifact count/size theo thông tin được phép |
-| Bottleneck hypothesis | Startup/resolution/plugin execution và bằng chứng |
+| Build output | Freshly cleaned `target/` or warm |
+| Exit code | Must be 0 to count as a successful benchmark |
+| Wall time | Seconds from stopwatch/time per run |
+| Runs | Repetition count, median, min/max or spread |
+| Download log evidence | URL/artifact count/size as permitted |
+| Bottleneck hypothesis | Startup/resolution/plugin execution and evidence |
 
-**Không cần điền số giả 1.2s, 8.3s hoặc “tăng 40%”** nếu chưa có lần chạy thật. Một bảng hoàn chỉnh về mặt phương pháp nhưng chưa đo chỉ nên để trống giá trị benchmark, không giả làm số liệu production.
+**Never fill in placeholder numbers like 1.2s, 8.3s, or "40% faster"** when no real run has been measured. A methodologically complete table prior to measurement should leave benchmark values blank rather than inventing production-like figures.
 
-## 36. Vì sao nên dùng median nhiều runs?
+## 36. Why Use the Median of Multiple Runs?
 
-Wall-clock có nhiễu:
+Wall-clock timing is noisy:
 
-- CI runner chia sẻ CPU với job khác.
-- Máy đang antivirus scan hoặc index files.
-- Network jitter và remote repository latency.
-- JIT, OS page cache, filesystem cache.
-- Repository server rate limit.
-- Plugin test order/race conditions.
+- CI runners share CPUs with other jobs.
+- Machines run antivirus scans or file indexing.
+- Network jitter and remote repository latency.
+- JIT, OS page cache, and filesystem cache effects.
+- Repository server rate limits.
+- Plugin test ordering or race conditions.
 
-Một run bất thường không nên quyết định optimization. Dùng ví dụ **5 runs cùng điều kiện** sau khi warm-up khi cần:
+An anomalous run should not drive an optimization decision. Run, for example, **5 runs under identical conditions** after warm-up when needed:
 
-1. Giữ JDK/Maven/POM/flags cố định.
-2. Không thay files/source giữa runs.
-3. Chọn một cache condition rõ.
-4. Ghi cả exit code và wall time từng lần.
-5. Báo **median** (thời gian giữa sau khi sắp xếp), cùng min/max.
-6. Nếu có nhiều outliers, kiểm tra môi trường trước khi kết luận.
+1. Keep JDK, Maven, POM, and flags fixed.
+2. Do not modify files or sources between runs.
+3. Choose a clear cache condition.
+4. Record both exit code and wall time for every run.
+5. Report the **median** (middle value after sorting) along with min/max.
+6. If many outliers appear, investigate the environment before concluding.
 
-Cũng không nên loại bỏ run chậm một cách tùy ý chỉ để số đẹp hơn; phải ghi rõ outlier rule trước khi phân tích.
+Also do not arbitrarily drop slow runs just to make numbers look prettier; define any outlier rule before analyzing data.
 
-## 37. Project một module với -T: thường không được lợi
+## 37. Single-Module Projects with `-T`: Usually No Gain
 
-Maven hỗ trợ:
+Maven supports:
 
 ~~~bash
 ./mvnw -B -ntp -T 1C clean verify
 ~~~
 
-Trong CLI Maven, `1C` biểu thị mức thread song song tương ứng số CPU cores theo cú pháp option. Tùy version, cách scheduler và các plugin execution có thể khác.
+In Maven's CLI, `1C` expresses a parallel thread count scaled by the number of CPU cores per the option syntax. Depending on version, scheduler and plugin execution details may vary.
 
-**Ý quan trọng:** `-T` chủ yếu tạo cơ hội chạy **các reactor modules độc lập song song**. Nếu project chỉ có **một module**, không có nhiều module sẵn sàng chạy thì không có điều kỳ diệu nào khiến một `compiler:compile` goal tự chạy nhanh gấp nhiều lần.
+**Key point:** `-T` primarily enables building **independent reactor modules in parallel**. If a project has only **one module**, there are not multiple ready modules to run concurrently, so no magic will make a single `compiler:compile` goal run several times faster.
 
-Trong multi-module:
+In multi-module builds:
 
-- Build graph giới hạn mức song song.
-- Plugin cần thread-safe nếu dự án muốn hỗ trợ parallel builds an toàn.
-- Parallel builds làm log interleaving khó đọc hơn.
-- RAM, disk I/O và Maven repository contention có thể trở thành bottleneck mới.
-- Tổng CPU time của modules có thể cao hơn wall-clock time vì có concurrency.
+- The build graph limits concurrency.
+- Plugins must be thread-safe for parallel builds to run safely.
+- Parallel builds cause interleaved logs that are harder to read.
+- RAM, disk I/O, and Maven repository contention can become new bottlenecks.
+- Total CPU time across modules can exceed wall-clock time due to concurrency.
 
-Dùng `-T` sau khi đo bottleneck và kiểm tra build/test thread safety, không phải công tắc mặc định cho mọi repository.
+Use `-T` after measuring the bottleneck and verifying build/test thread safety—not as a default switch on every repository.
 
-## 38. Maven Daemon (mvnd) và startup overhead
+## 38. Maven Daemon (`mvnd`) and Startup Overhead
 
-Apache Maven Daemon (`mvnd`) là công cụ riêng có thể giữ một tiến trình dài sống để giảm overhead khởi tạo và tận dụng caches trong các lần build tương tác.
+Apache Maven Daemon (`mvnd`) is a separate tool that keeps a long-lived process running to reduce startup overhead and reuse caches across interactive builds.
 
-Nhưng cần phân biệt:
+Keep these distinctions clear:
 
-- Nó không đồng nghĩa một option của Maven CLI tiêu chuẩn.
-- Nó không tự sửa plugin goal chậm vì test/integration work.
-- Nó có thể khác Maven standard invocation ở environment, logging, resource lifecycle và bản Maven Core đi kèm.
-- Khi so benchmark, phải ghi rõ `mvnd` vs `mvn/./mvnw` và daemon hot/cold.
-- Kết quả build cần xác minh tính tương thích và đúng Java/Plugin versions.
+- It is not just a flag on the standard Maven CLI.
+- It does not automatically fix a plugin goal that is slow due to test or integration work.
+- It can differ from standard Maven invocations in environment handling, logging, resource lifecycle, and the bundled Maven Core version.
+- When benchmarking, explicitly state `mvnd` vs. `mvn`/`./mvnw` and hot vs. cold daemon state.
+- Build results must be verified for compatibility and exact Java/plugin versions.
 
-Đừng tuyên bố `mvnd` luôn nhanh hơn cho CI một-shot hoặc khi bottleneck chính là remote downloads; hiệu quả phụ thuộc workflow.
+Do not claim `mvnd` is always faster for one-shot CI jobs or when the main bottleneck is remote downloads; effectiveness depends on the workflow.
 
-## 39. Resolution thất bại và plugin execution thất bại
+## 39. Resolution Failures vs. Plugin Execution Failures
 
-| Log/error | Nhóm gợi ý | Điều cần kiểm tra |
+| Log / Error | Likely Category | What to Check |
 | --- | --- | --- |
-| `Could not resolve dependencies for project` | Project dependency resolution | GAV, repository, network, credentials, checksum |
-| `Plugin ... or one of its dependencies could not be resolved` | Plugin resolution | Plugin version, pluginRepositories, mirror/cache |
-| `Non-resolvable parent POM` | Model/parent resolution | parent coordinates, relativePath, repository |
+| `Could not resolve dependencies for project` | Project dependency resolution | GAV, repository, network, credentials, checksums |
+| `Plugin ... or one of its dependencies could not be resolved` | Plugin resolution | Plugin version, `pluginRepositories`, mirror/cache |
+| `Non-resolvable parent POM` | Model/parent resolution | Parent coordinates, `relativePath`, repository |
 | `Failed to read artifact descriptor` | POM/metadata resolution | Remote POM, corruption, repo policy |
-| `No compiler is provided in this environment` | Plugin execution/toolchain | JDK vs JRE, JAVA_HOME |
+| `No compiler is provided in this environment` | Plugin execution/toolchain | JDK vs. JRE, `JAVA_HOME` |
 | `Compilation failure` | Compiler goal execution | Source/API/compiler options |
-| `There are test failures` | Surefire/Test execution | Tests, reports, environment |
-| `NoClassDefFoundError` trong test | Test classpath/runtime | Missing test/runtime dependency |
-| `BUILD SUCCESS` nhưng quá chậm | Cần đo riêng | Caches, plugins, code generation, external I/O |
+| `There are test failures` | Surefire/test execution | Tests, reports, environment |
+| `NoClassDefFoundError` in tests | Test classpath/runtime | Missing test/runtime dependency |
+| `BUILD SUCCESS` but too slow | Needs dedicated measurement | Caches, plugins, code generation, external I/O |
 
-Lỗi ở giai đoạn resolution có thể xảy ra trước khi goal chạy. Lỗi Compile goal xảy ra sau khi compiler plugin và classpath đã đủ để bắt đầu.
+Errors in the resolution stage can occur before any goal runs. Compile goal errors occur after the compiler plugin and classpath are ready to start.
 
-**Không chỉ nhìn dòng cuối cùng `BUILD FAILURE`.** Tìm đoạn lỗi đầu tiên có nguyên nhân cụ thể và mục tiêu đang chạy.
+**Do not look only at the final `BUILD FAILURE` line.** Locate the first failure segment showing the concrete cause and active goal.
 
-## 40. Quy trình chẩn đoán nhanh theo triệu chứng
+## 40. Quick Symptom-Based Diagnostic Workflows
 
-### Tình huống A — máy mới chậm, máy cũ nhanh
+### Scenario A — Slow on a New Machine, Fast on an Old Machine
 
-1. Ghi Maven Wrapper distribution cache state.
-2. Ghi Maven local artifact repository cold/warm.
-3. Xem log `Downloading from ...` và `Downloaded from ...`.
-4. Kiểm tra mirror/proxy, disk/antivirus.
-5. Dùng cùng JDK/Maven version và commands.
-6. So lần thứ nhất và thứ hai **cùng `clean verify`**.
+1. Record Maven Wrapper distribution cache state.
+2. Record cold/warm state of the Maven local artifact repository.
+3. Inspect `Downloading from ...` and `Downloaded from ...` logs.
+4. Check mirrors/proxies, disk speed, and antivirus.
+5. Use identical JDK/Maven versions and commands.
+6. Compare the first and second runs using the **same `clean verify`**.
 
-Khả năng cao có yếu tố resolution/download, nhưng vẫn cần dữ liệu, không kết luận chỉ vì máy mới.
+Resolution/download is very likely a factor, though you still need data rather than concluding solely from the machine being new.
 
-### Tình huống B — lần nào cũng chậm ở Surefire
+### Scenario B — Consistently Slow in Surefire
 
-1. Xem test report XMLs trong `target/surefire-reports`.
-2. Kiểm tra số tests, test initialization và thời gian từng testcase.
-3. Xem forkCount/reuseForks, test JVM flags.
-4. Kiểm tra testcontainers/DB/network dependencies.
-5. Thử skipTests như thí nghiệm, sau đó **khôi phục tests** cho build chuẩn.
-6. Nếu nhiều suites có shared setup, tối ưu test design/test lifecycle, không xóa cache Maven.
+1. Inspect XML test reports in `target/surefire-reports`.
+2. Check test counts, test initialization, and per-testcase durations.
+3. Check `forkCount`, `reuseForks`, and test JVM flags.
+4. Check Testcontainers, DB, and network dependencies.
+5. Try `skipTests` as an experiment, then **restore tests** for standard builds.
+6. If many suites share setup, optimize test design/lifecycle instead of deleting the Maven cache.
 
-### Tình huống C — build tới compile chậm nhưng không download
+### Scenario C — Compilation Is Slow Without Downloads
 
-1. Xem `compiler:compile` goal và logs.
-2. Kiểm tra số source files, annotation processors.
-3. Kiểm tra incremental vs clean.
-4. Kiểm tra JDK/compiler flags, memory/GC.
-5. Dùng compiler-specific profiling khi cần.
-6. Không nhầm “không có downloads” với “không có resolver work”.
+1. Inspect the `compiler:compile` goal and logs.
+2. Check source file counts and annotation processors.
+3. Check incremental vs. clean behavior.
+4. Check JDK/compiler flags, memory, and GC.
+5. Use compiler-specific profiling when needed.
+6. Do not equate "no downloads" with "no resolver work."
 
-### Tình huống D — multi-module nhiều thời gian
+### Scenario D — Multi-Module Build Takes a Long Time
 
-1. Vẽ reactor dependency graph.
-2. Xem module nào nằm trên critical path.
-3. Kiểm tra custom goals và thread safety.
-4. Thử `-T` có kiểm soát nếu CI/resources cho phép.
-5. Đọc log interleaving cẩn thận; dùng profiler/instrumentation nếu cần.
-6. Đừng so sum CPU time các modules với elapsed wall time rồi kết luận số liệu mâu thuẫn.
+1. Draw the reactor dependency graph.
+2. Identify which modules lie on the critical path.
+3. Check custom goals and thread safety.
+4. Test `-T` in a controlled manner if CI/resources allow.
+5. Read interleaved logs carefully; use a profiler/timeline if needed.
+6. Do not compare the sum of module CPU times against elapsed wall time and claim the numbers contradict.
 
-## 41. Một case đặc biệt: plugin tự tải external tools
+## 41. Special Case: Plugins That Download External Tools
 
-Ví dụ code generator có thể:
+For example, a code generator might:
 
-- Resolve Maven plugin JAR.
-- Tải JDK toolchain/protoc binary riêng.
-- Tải remote schemas.
+- Resolve the Maven plugin JAR.
+- Download a separate JDK toolchain or `protoc` binary.
+- Fetch remote schemas.
 - Generate source files.
-- Chạy compiler.
+- Run the compiler.
 
-Nếu mất 30 giây, đó có thể là:
+If that takes 30 seconds, the breakdown may be:
 
 ~~~text
 Maven plugin resolve       (repository)
@@ -1055,313 +1055,313 @@ Generator execution         (CPU/I/O)
 Compiler execution          (CPU)
 ~~~
 
-Đây là lý do phân loại ba tầng chỉ là **khung sơ bộ**. Cần thêm tầng external I/O trong plugin, thay vì tuyên bố mọi network activity đều là Maven dependency resolution.
+This is why the three-tier classification is only an **initial framework**. You need to account for external I/O inside plugins rather than declaring every network call to be Maven dependency resolution.
 
-Nếu plugin tải dữ liệu từ nơi khác, Maven `-o` có thể không ngăn được network call của nó; phải xem tài liệu plugin/launcher riêng.
+If a plugin downloads resources from elsewhere, Maven `-o` may not block its network calls; consult that plugin or launcher's documentation.
 
-## 42. Ghi log ra file để phân tích mà không che stdout
+## 42. Logging to a File for Analysis Without Suppressing Stdout
 
-Maven hỗ trợ option `-l`:
+Maven supports the `-l` option:
 
 ~~~bash
 ./mvnw -B -ntp -l target/build-info.log clean verify
 ~~~
 
-Nếu log path nằm trong `target/` **và** lệnh chạy `clean`, có nguy cơ Maven Clean Plugin xóa directory chứa file log trong quá trình build. Vì vậy khi benchmark và cần log bền, ưu tiên đặt file **ngoài `target/`**, ví dụ:
+If the log path is inside `target/` **and** the command runs `clean`, the Maven Clean Plugin may delete the directory containing the log file mid-build. Therefore, when benchmarking and needing persistent logs, place the file **outside `target/`**, for example:
 
 ~~~bash
 ./mvnw -B -ntp -l build-measurement.log clean verify
 ~~~
 
-Sau khi đo, có thể grep những dòng goal và transfer:
+After measuring, you can grep goal and transfer lines:
 
 ~~~bash
 grep -E 'Downloading from|Downloaded from|--- .*:.*:.* @|BUILD SUCCESS|Total time' build-measurement.log
 ~~~
 
-Đây là công cụ **sàng lọc thông tin**, không phải profiler duration chính xác. Maven log formats thay đổi theo version, và bạn phải che secrets/nội dung nhạy cảm trước khi chia sẻ.
+This is an **information-filtering aid**, not an accurate goal-duration profiler. Maven log formats vary by version, and you must redact secrets or sensitive details before sharing.
 
-**Đừng chạy `-l build-measurement.log` nhiều lần song song ghi cùng file.** Mỗi run nên có log path riêng.
+**Do not run multiple parallel `-l build-measurement.log` builds writing to the same file.** Give each run its own log path.
 
-## 43. Khi cần profiling chính xác hơn
+## 43. When More Accurate Profiling Is Needed
 
-Một phép đo wall time và Maven INFO log đủ để phát hiện “lần đầu tải rất nhiều artifacts” nhưng **không đủ** để tách exclusive CPU/I/O của các methods/plugin goals.
+Wall-time measurements and Maven INFO logs suffice to spot "first run downloaded lots of artifacts," but **cannot** isolate exclusive CPU or I/O for individual methods or plugin goals.
 
-Lựa chọn sâu hơn tùy nhu cầu:
+Deeper options depending on need:
 
-- **JDK Flight Recorder (JFR)** hoặc profiler được hỗ trợ cho JVM Maven, để xem CPU, allocations, GC, thread blocking.
-- Instrumentation riêng trong plugin hoặc build extension đo boundaries/goals.
-- Maven/CI build scan profiler phù hợp, nếu được tổ chức chấp thuận.
-- So output/report của Surefire để tìm test bottlenecks.
-- Phân tích network proxy/repository server metrics khi remote downloads là nghi vấn.
-- OS disk/process telemetry nếu antivirus/filesystem là nguyên nhân.
+- **JDK Flight Recorder (JFR)** or a supported profiler attached to the Maven JVM to inspect CPU, allocations, GC, and thread blocking.
+- Custom instrumentation inside plugins or build extensions measuring goal boundaries.
+- An approved Maven/CI build scan profiler, if sanctioned by your organization.
+- Comparing Surefire outputs/reports to locate test bottlenecks.
+- Analyzing network proxy or repository server metrics when remote downloads are suspect.
+- OS disk/process telemetry if antivirus or filesystem overhead is the culprit.
 
-Khi dùng JFR, nhớ: Surefire có thể **fork JVM riêng**, nên profile Maven JVM **không tự** đo CPU của forked test JVM. Cần instrument đúng process. Tương tự external generator executable không nằm trong Maven JVM.
+When using JFR, remember: Surefire can **fork a separate JVM**, so profiling the Maven JVM **does not automatically** measure the CPU of the forked test JVM. Instrument the right process. Likewise, an external generator executable does not run inside the Maven JVM.
 
-**Không coi debug log `-X` là JFR**. Nó chủ yếu là text logging.
+**Do not treat `-X` debug logging as JFR.** It is primarily text logging.
 
-## 44. Những tối ưu nên thử sau khi biết bottleneck
+## 44. Optimizations Worth Trying After Identifying the Bottleneck
 
-| Nếu chủ yếu chậm vì… | Biện pháp có cơ sở | Cảnh báo |
+| If Slow Primarily Because Of... | Evidence-Based Remedy | Caveat |
 | --- | --- | --- |
-| Wrapper tải Maven mỗi lần | Pin distribution, cache wrapper downloads trong CI | Verify checksums; đừng share cache không tin cậy |
-| Parent/plugin/dependency downloads | Trusted repository mirror/proxy, cache artifacts | Không vô hiệu hóa checksum/policy |
-| SNAPSHOT metadata checks | Pin releases, review update policy | Không dùng stale SNAPSHOT cho release |
-| Disk cache I/O | SSD, local repo gần filesystem, exclude path hợp lý theo security policy | Không vô hiệu hóa bảo vệ máy tùy tiện |
-| Compiler goal | Incremental build, Java source/processor optimization | Vẫn cần clean build trong release gate |
-| Resources goal | Tránh filtering thừa, giảm số file rất lớn | Đừng bỏ resources cần runtime |
-| Surefire/test startup | Tối ưu test fixtures, reuse forks có kiểm soát, test grouping | Không được làm tests phụ thuộc trạng thái chung |
-| Integration tests | Isolate external services, quản lý test environment | Không thay bằng skip trong release |
-| Multi-module critical path | `-T` có kiểm soát, giảm module coupling | Thread-safe plugins và RAM |
-| Code generation | Pin/cache tool binaries, incremental generators | Tránh generated output stale |
-| Log output | `-ntp` và hợp lý verbosity | Ẩn log không làm resolver biến mất |
+| Wrapper downloading Maven each time | Pin distribution, cache wrapper downloads in CI | Verify checksums; do not share untrusted caches |
+| Parent/plugin/dependency downloads | Trusted repository mirror/proxy, artifact caching | Do not disable checksum/policy verification |
+| SNAPSHOT metadata checks | Pin releases, review update policies | Do not use stale SNAPSHOTs for releases |
+| Disk cache I/O | SSD, fast local filesystem for repo, vetted exclusions per security policy | Do not disable machine protections indiscriminately |
+| Compiler goal | Incremental builds, Java source/processor tuning | Clean builds are still needed in release gates |
+| Resources goal | Avoid unnecessary filtering, reduce huge file counts | Do not omit resources needed at runtime |
+| Surefire/test startup | Optimize test fixtures, controlled fork reuse, test grouping | Must not introduce shared-state test coupling |
+| Integration tests | Isolate external services, manage test environments | Do not replace with skipping in releases |
+| Multi-module critical path | Controlled `-T`, reduce module coupling | Verify thread-safe plugins and RAM |
+| Code generation | Pin/cache tool binaries, incremental generators | Avoid stale generated outputs |
+| Log output | `-ntp` and sensible verbosity | Hiding logs does not remove resolver work |
 
-Tối ưu có giá trị phải được chứng minh bằng **trước/sau có cùng điều kiện**, không chỉ bằng cảm nhận.
+Any valuable optimization must be proven with **before/after runs under identical conditions**, not by intuition.
 
-## 45. Các anti-pattern về performance
+## 45. Performance Anti-Patterns
 
-### Xóa toàn bộ Maven repository
+### Deleting the Entire Maven Repository
 
-Không nên xóa `~/.m2/repository` thường xuyên; điều đó làm cold downloads tăng lên và có thể ảnh hưởng nhiều dự án cùng máy.
+Do not routinely wipe `~/.m2/repository`; it forces repeated cold downloads and can disrupt other projects on the same machine.
 
-### Luôn thêm -U
+### Always Adding `-U`
 
-`-U` có ích khi cần cập nhật metadata/SNAPSHOT thật, nhưng có thể tăng remote checks. Không coi đó là “tăng tốc”.
+`-U` is useful when you genuinely need fresh metadata or SNAPSHOT updates, but it can increase remote checks. Do not treat it as a "speedup."
 
-### Luôn dùng -o cho CI
+### Always Running CI with `-o`
 
-Offline có thể làm build fail nếu artifact chưa được cached. Đối với release build, phải hiểu chính sách repository và verify inputs trước.
+Offline mode can fail builds whenever an artifact is not cached yet. For release builds, understand repository policies and verify inputs first.
 
-### Luôn bỏ tests
+### Always Skipping Tests
 
-`-DskipTests` có thể làm thí nghiệm ngắn hơn, nhưng không chứng minh build chất lượng tương đương. Release phải có test policy rõ.
+`-DskipTests` can shorten an experiment, but does not verify equivalent build quality. Releases require clear test policies.
 
-### Tăng -T càng nhiều càng tốt
+### Increasing `-T` as High as Possible
 
-Một project đơn module không tự tăng tốc đáng kể; trong multi-module, quá nhiều threads có thể tranh RAM/disk/network.
+A single-module project will not speed up noticeably; in multi-module builds, too many threads can cause RAM, disk, and network contention.
 
-### Đo khi đang chạy -X
+### Benchmarking While Running `-X`
 
-Debug logging thay đổi workload; phù hợp diagnostic hơn benchmark.
+Debug logging alters the workload; it belongs in diagnostics rather than formal benchmarks.
 
-### So cold và warm không ghi điều kiện
+### Comparing Cold and Warm Without Recording Conditions
 
-Kết luận “Maven nhanh gấp đôi” khi một case tải 100 dependencies còn case kia cached không giải thích plugin performance.
+Concluding "Maven is twice as fast" when one run downloaded 100 dependencies and the other was cached explains nothing about plugin performance.
 
-## 46. Khi nào cần sửa POM, khi nào sửa CI?
+## 46. When to Fix the POM vs. When to Fix CI
 
-| Bằng chứng | Nơi ưu tiên xem |
+| Evidence | Where to Look First |
 | --- | --- |
-| Parent/BOM không resolve | POM coordinates + settings/mirror |
-| Plugin version floating | POM pluginManagement/build/plugins |
-| Thousands of small resources | Resources plugin configuration và source layout |
-| Compiler chạy lại dù source không đổi | Compiler plugin incremental strategy |
-| Surefire fork liên tục/chậm | Surefire configuration, test design |
-| CI mỗi job có repo rỗng | CI cache/proxy and isolation policies |
-| Runtime JDK khác nhau | Maven Wrapper/JDK toolchain/CI image |
-| Network tới Maven Central chậm | Repository mirror, proxy, organization network |
-| Module build chạy nối tiếp không cần thiết | Reactor graph và -T |
-| CPU/GC cao | JDK memory flags, GC/profiler |
+| Parent/BOM fails to resolve | POM coordinates + settings/mirrors |
+| Floating plugin versions | POM `pluginManagement`/`build/plugins` |
+| Thousands of small resources | Resources plugin configuration and source layout |
+| Compiler recompiles despite unchanged sources | Compiler plugin incremental strategy |
+| Surefire forks repeatedly or slowly | Surefire configuration, test design |
+| Every CI job starts with an empty repo | CI cache/proxy and isolation policies |
+| Runtime JDK differs | Maven Wrapper / JDK toolchains / CI image |
+| Slow network to Maven Central | Repository mirror, proxy, organizational network |
+| Modules build serially unnecessarily | Reactor graph and `-T` |
+| High CPU/GC | JDK memory flags, GC/profiler |
 
-Không thêm plugin “tối ưu” ngẫu nhiên chỉ vì thấy một bài blog. Mỗi thay đổi phải gắn với bottleneck đã được đo và chạy regression tests.
+Do not randomly add "optimization" plugins just because a blog post recommended them. Every change must tie to a measured bottleneck and pass regression tests.
 
-## 47. Một báo cáo root-cause mẫu không bịa số
+## 47. Example Root-Cause Report Without Fabricated Numbers
 
-**Hiện tượng:** “Trên CI runner mới, build Maven lần đầu chậm hơn lần thứ hai.”
+**Symptom:** "On a fresh CI runner, the first Maven build is slower than the second run."
 
-**Giả thuyết ban đầu:** artifact cache lạnh gây remote downloads.
+**Initial hypothesis:** cold artifact cache causes remote downloads.
 
-**Bằng chứng cần thu thập:** Maven/JDK versions; POM/revision; local Maven repo path; log Downloading/Downloaded; wall time của 5 runs cold vs warm; cùng `clean verify`, giữ network/profile ổn định.
+**Evidence to gather:** Maven/JDK versions; POM/revision; Maven local repo path; `Downloading`/`Downloaded` logs; wall time across 5 cold vs. warm runs; identical `clean verify`, holding network and profiles constant.
 
-**Phép thử:** chạy cùng Maven project qua repository riêng lúc trống, rồi lần hai sử dụng cùng repository. So downloaded artifact count, build success và wall-clock distribution.
+**Experiment:** run the same Maven project against an isolated empty repository, then run a second time using that same repository. Compare downloaded artifact count, build success, and wall-clock distribution.
 
-**Điều có thể kết luận nếu bằng chứng phù hợp:** cold artifact resolution là một yếu tố đóng góp. Không tuyên bố biết chính xác nó chiếm bao nhiêu phần trăm nếu chưa có instrumentation.
+**What can be concluded if evidence aligns:** cold artifact resolution is a contributing factor. Do not claim an exact percentage share without instrumentation.
 
-**Biện pháp:** cấu hình trusted repository proxy và warm cache theo CI policy; có cách rebuild sạch để phát hiện hidden dependencies.
+**Action:** configure a trusted repository proxy and warm caches per CI policy; keep a clean rebuild lane to catch hidden dependencies.
 
-**Xác minh sau thay đổi:** run lại build trên môi trường có kiểm soát; lưu raw measurements, không dựa vào câu “cảm thấy nhanh hơn”.
+**Post-change verification:** re-run builds in a controlled environment; archive raw measurements rather than relying on "it feels faster."
 
-## 48. Hướng dẫn chọn phép thử đầu tiên
+## 48. Guide to Picking the First Experiment
 
-Có thể dùng quy tắc:
+You can follow these rules:
 
-1. **Lâu trước khi thấy goal đầu tiên?** Xem Wrapper, Maven/JVM startup, POM/parent/BOM, plugin resolution.
-2. **Nhiều Downloading từ repository?** Xem cache, mirror, network, repo policy.
-3. **Goal Compiler/Surefire chạy rất lâu dù không download?** Xem source, annotation processor, tests và test forks.
-4. **Có `BUILD SUCCESS` nhưng lặp lại vẫn lâu?** Đo clean vs incremental và test behavior.
-5. **Nhiều modules?** Xem reactor critical path và parallel execution.
-6. **Chỉ chậm trên CI?** So JDK/CPU/disk/cache/settings/profiles giữa CI và máy dev.
-7. **Offline build fail?** Thu thập artifact/plugin thiếu; không tự kết luận Maven bị lỗi.
-8. **Một command có nhiều goals?** Tách thành thí nghiệm có cùng prerequisites để xác định vùng chậm.
-9. **Muốn số chính xác từng stage?** Thêm instrumentation, kiểm soát overlap và JVM forks.
+1. **Long delay before seeing the first goal?** Check Wrapper, Maven/JVM startup, POM/parent/BOM, and plugin resolution.
+2. **Lots of `Downloading` from repositories?** Check cache, mirror, network, and repo policies.
+3. **Compiler/Surefire goals run long with no downloads?** Check sources, annotation processors, tests, and test forks.
+4. **`BUILD SUCCESS`, yet repeated builds remain slow?** Measure clean vs. incremental and test behavior.
+5. **Many modules?** Inspect the reactor critical path and parallel execution.
+6. **Slow only in CI?** Compare JDK/CPU/disk/cache/settings/profiles between CI and developer machines.
+7. **Offline build fails?** Collect the missing artifact/plugin; do not assume Maven itself is broken.
+8. **One command runs many goals?** Split into experiments with shared prerequisites to isolate the slow region.
+9. **Need exact per-stage numbers?** Add instrumentation, accounting for overlap and JVM forks.
 
-Mục tiêu không phải “tạo nhiều benchmark”, mà là **một thí nghiệm đủ mạnh để bác bỏ hoặc xác nhận giả thuyết cụ thể**.
+The goal is not "creating many benchmarks," but **designing one decisive experiment capable of refuting or confirming a specific hypothesis**.
 
-## 49. Checklist đo Maven công bằng
+## 49. Fair Maven Measurement Checklist
 
-- [ ] Ghi project revision và POM/parent version.
-- [ ] Ghi Maven/JDK/Wrapper versions.
-- [ ] Ghi OS/CPU/architecture và CI runner context.
-- [ ] Ghi active profiles, modules và full command.
-- [ ] Phân biệt `mvn` với `./mvnw` và wrapper cache state.
-- [ ] Phân biệt local artifact repo trống/ấm và `target` trống/ấm.
-- [ ] Không xóa Maven cache người dùng.
-- [ ] Dùng `-B -ntp` nhất quán nếu cần logs CI sạch.
-- [ ] Không dùng `-X` trong benchmark chính.
-- [ ] Ghi exit code; không lấy failed build duration làm successful build throughput.
-- [ ] Ghi wall-clock của từng run, không tự tạo số giả.
-- [ ] Chạy nhiều lần, báo median và mức phân tán.
-- [ ] So cùng JDK, network/repository settings và resource limits.
-- [ ] Nếu có `-o`, bảo đảm local cache đã có artifacts cần thiết.
-- [ ] Nếu dùng `-U`, ghi rõ snapshot/metadata policy.
-- [ ] Nếu dùng `-DskipTests`, không gọi output là quality-gated release build.
-- [ ] Không trộn clean và incremental trong cùng nhóm benchmark.
-- [ ] Không trộn single-module và multi-module reactor throughput.
-- [ ] Phân biệt plugin downloads với plugin execution.
-- [ ] Phân biệt Maven JVM và Surefire forked JVM.
-- [ ] Xác minh compiler/test/package goals thực sự chạy.
-- [ ] Nhận diện plugins có external network I/O.
-- [ ] Nếu dùng -T, đánh giá log interleaving/parallel critical path.
-- [ ] Nếu so mvnd, ghi trạng thái daemon và không so lẫn với Maven CLI.
-- [ ] Không cộng inclusive durations thành một con số “breakdown” giả.
-- [ ] Giữ logs có thể audit; redact secrets/internal endpoints.
-- [ ] Khi tối ưu, đo lại cùng workflow và chạy tests.
-- [ ] Không giảm dependency verification/security để đổi lấy tốc độ.
-- [ ] Phân biệt performance optimization với correctness trade-off.
-- [ ] Báo cáo bất kỳ blocker/caveat của phép đo.
+- [ ] Record project revision and POM/parent version.
+- [ ] Record Maven/JDK/Wrapper versions.
+- [ ] Record OS/CPU/architecture and CI runner context.
+- [ ] Record active profiles, modules, and full command.
+- [ ] Distinguish `mvn` vs. `./mvnw` and wrapper cache state.
+- [ ] Distinguish empty/warm local artifact repo and empty/warm `target`.
+- [ ] Do not delete the user's Maven cache.
+- [ ] Use `-B -ntp` consistently if clean CI logs are needed.
+- [ ] Do not use `-X` in primary benchmarks.
+- [ ] Record exit codes; never count a failed build duration as successful throughput.
+- [ ] Record wall-clock time for each run; never invent numbers.
+- [ ] Run multiple iterations and report median and spread.
+- [ ] Compare using identical JDK, network/repository settings, and resource limits.
+- [ ] If using `-o`, verify the local cache already has all required artifacts.
+- [ ] If using `-U`, explicitly note snapshot/metadata policy.
+- [ ] If using `-DskipTests`, do not label the output a quality-gated release build.
+- [ ] Do not mix clean and incremental runs in the same benchmark group.
+- [ ] Do not mix single-module and multi-module reactor throughput.
+- [ ] Distinguish plugin downloads from plugin execution.
+- [ ] Distinguish the Maven JVM from Surefire forked JVMs.
+- [ ] Verify compiler/test/package goals actually executed.
+- [ ] Identify plugins with external network I/O.
+- [ ] If using `-T`, account for log interleaving and parallel critical paths.
+- [ ] If comparing `mvnd`, record daemon state and do not mix with Maven CLI runs.
+- [ ] Do not sum inclusive durations into a fake "breakdown."
+- [ ] Keep auditable logs; redact secrets and internal endpoints.
+- [ ] After optimizing, re-measure the same workflow and run tests.
+- [ ] Never weaken dependency verification or security for speed.
+- [ ] Distinguish performance optimization from correctness trade-offs.
+- [ ] Report any blockers or caveats of the measurement.
 
-## 50. Bài tập tự kiểm tra có đáp án
+## 50. Self-Check Exercises with Answers
 
-1. **Maven chậm có đồng nghĩa Compiler Plugin chậm?**  
-   Không. Có thể do launcher, model, resolution, tests hoặc plugin khác.
+1. **Does "Maven is slow" always mean the Compiler Plugin is slow?**  
+   No. It could be the launcher, model building, resolution, tests, or another plugin.
 
-2. **Wrapper lần đầu tải Maven thuộc loại chi phí nào?**  
-   Bootstrap/distribution download; không phải Compiler execution.
+2. **Which cost category does the Wrapper's first-time Maven download belong to?**  
+   Bootstrap/distribution download; not Compiler execution.
 
-3. **`mvn -version` có load và compile project không?**  
-   Không; chủ yếu hiển thị Maven/JDK information.
+3. **Does `mvn -version` load and compile the project?**  
+   No; it primarily displays Maven/JDK information.
 
-4. **`mvn -N validate` có phải thuần JVM startup không?**  
-   Không; có model/parent resolution và goals bind ở validate nếu có.
+4. **Is `mvn -N validate` pure JVM startup?**  
+   No; it includes model/parent resolution and any goals bound to `validate`.
 
-5. **Parent POM được resolve ở giai đoạn nào?**  
-   Trong model construction, có thể trước plugin execution.
+5. **At what stage is a parent POM resolved?**  
+   During model construction, potentially before any plugin execution.
 
-6. **BOM import có thể làm build mạng chậm trước compile không?**  
-   Có, khi POM/metadata chưa cached.
+6. **Can a BOM import slow a build over the network before compilation?**  
+   Yes, when its POM/metadata is not cached yet.
 
-7. **Một project không dependencies vẫn có thể download plugin?**  
-   Có, Maven lifecycle plugins cần artifacts của chúng.
+7. **Can a project with zero dependencies still download plugins?**  
+   Yes, Maven lifecycle plugins require their artifacts.
 
-8. **Plugin dependencies có cùng graph với project dependencies không?**  
-   Không, plugin realm/classpath khác.
+8. **Do plugin dependencies share the same graph as project dependencies?**  
+   No, plugin realms/classpaths are separate.
 
-9. **Warm cache có nghĩa resolution CPU time bằng 0?**  
-   Không, Maven vẫn tính graph/tra cứu local artifacts.
+9. **Does a warm cache mean resolution CPU time is zero?**  
+   No, Maven still computes the graph and looks up local artifacts.
 
-10. **`-ntp` có tắt download không?**  
-    Không, chỉ ẩn progress.
+10. **Does `-ntp` turn off downloads?**  
+    No, it only hides progress output.
 
-11. **`-o` làm Compiler/Surefire không chạy?**  
-    Không, nó thay Maven remote repository resolution mode.
+11. **Does `-o` prevent Compiler or Surefire from running?**  
+    No, it changes Maven's remote repository resolution mode.
 
-12. **`-o` có đảm bảo mọi plugin tự ngừng external network calls?**  
-    Không.
+12. **Does `-o` guarantee every plugin stops making external network calls?**  
+    No.
 
-13. **Go-offline có chắc mọi build tùy biến chạy offline?**  
-    Không.
+13. **Does `go-offline` guarantee every custom build runs offline?**  
+    No.
 
-14. **`-U` có là cờ tăng tốc Maven không?**  
-    Không, nó yêu cầu kiểm tra snapshot/missing-release updates.
+14. **Is `-U` a Maven speedup flag?**  
+    No, it forces checking for snapshot and missing-release updates.
 
-15. **Maven `-X` dùng tốt cho benchmark thường xuyên không?**  
-    Không, debug logs tạo overhead; dùng để chẩn đoán riêng.
+15. **Is Maven `-X` good for routine benchmarks?**  
+    No, debug logging adds overhead; use it for separate diagnostics.
 
-16. **`clean verify` khác `verify` thế nào?**  
-    Clean xóa outputs trước build; verify không tự xóa outputs.
+16. **How does `clean verify` differ from `verify`?**  
+    `clean` deletes outputs before the build; `verify` does not automatically delete outputs.
 
-17. **`-DskipTests` bỏ test compilation không?**  
-    Với Surefire/Compiler behavior điển hình, không; nó bỏ chạy unit tests.
+17. **Does `-DskipTests` skip test compilation?**  
+    With typical Surefire/Compiler behavior, no; it skips running unit tests.
 
-18. **`-Dmaven.test.skip=true` ảnh hưởng điều gì?**  
-    Bỏ compile và chạy tests theo Compiler/Surefire/Failsafe support.
+18. **What does `-Dmaven.test.skip=true` affect?**  
+    It skips compiling and running tests per Compiler/Surefire/Failsafe support.
 
-19. **Tại sao không dùng skip tests thay QA release?**  
-    Vì test coverage bị mất.
+19. **Why not use test skipping in place of release QA?**  
+    Because test coverage is lost.
 
-20. **Surefire có thể fork JVM riêng?**  
-    Có, tùy configuration.
+20. **Can Surefire fork a separate JVM?**  
+    Yes, depending on configuration.
 
-21. **JFR chỉ gắn Maven JVM có đo được forked Surefire JVM không?**  
-    Không trực tiếp; cần instrument đúng process.
+21. **Does JFR attached only to the Maven JVM measure a forked Surefire JVM?**  
+    Not directly; you must instrument the right process.
 
-22. **Một Maven goal log có cung cấp duration chính xác tự động?**  
-    Không; thường chỉ biết goal bắt đầu.
+22. **Does a Maven goal log line automatically give exact duration?**  
+    No; it normally only shows when the goal started.
 
-23. **Số nào là wall-clock từ bên ngoài process?**  
-    Thời gian `real` hoặc Stopwatch elapsed.
+23. **Which number is wall-clock time measured from outside the process?**  
+    `real` time or `Stopwatch` elapsed time.
 
-24. **Vì sao tổng CPU time có thể lớn hơn wall-clock?**  
-    Parallel tasks/threads có thể dùng nhiều CPU cùng lúc.
+24. **Why can total CPU time exceed wall-clock time?**  
+    Parallel tasks/threads can use multiple CPUs simultaneously.
 
-25. **`-T 1C` có tự làm single-module compile song song?**  
-    Không; reactor parallelism cần modules độc lập.
+25. **Does `-T 1C` automatically parallelize single-module compilation?**  
+    No; reactor parallelism requires independent modules.
 
-26. **Maven Daemon giúp nhóm chi phí nào nhiều nhất về lý thuyết?**  
-    Launcher/JVM/Maven startup overhead cho các lần chạy lặp.
+26. **Which cost group does Maven Daemon theoretically help most?**  
+    Launcher/JVM/Maven startup overhead across repeated runs.
 
-27. **Nếu log tải nhiều JAR, nhóm nào cần điều tra trước?**  
-    Artifact/plugin resolution và repository cache/network.
+27. **If logs show many JAR downloads, what should be investigated first?**  
+    Artifact/plugin resolution and repository cache/network.
 
-28. **Nếu no downloads nhưng Surefire chậm?**  
-    Xem tests, forks và test environment.
+28. **What if there are no downloads, yet Surefire is slow?**  
+    Inspect tests, forks, and the test environment.
 
-29. **Nếu Maven chạy trên máy mới chậm chỉ một lần?**  
-    Kiểm tra distribution/cache/OS warming trước khi sửa POM.
+29. **What if Maven runs slowly on a new machine only the first time?**  
+    Check distribution, caches, and OS warming before editing the POM.
 
-30. **Lab Java main in dòng gì?**  
+30. **What line does the lab's Java `main` print?**  
     `maven-cost:READY`.
 
-31. **Library runtime của lab?**  
+31. **What is the lab's runtime library?**  
     `org.apache.commons:commons-lang3:3.14.0`.
 
-32. **Thư viện test của lab?**  
+32. **What is the lab's test library?**  
     `org.junit.jupiter:junit-jupiter:5.11.4`.
 
-33. **Lệnh đo startup/project preparation sơ bộ?**  
-    `./mvnw -B -ntp -N validate`, nhưng không gọi là “startup thuần”.
+33. **What is a preliminary command to measure startup/project preparation?**  
+    `./mvnw -B -ntp -N validate`, though do not call it "pure startup."
 
-34. **Một run chậm có chứng minh regression?**  
-    Không; cần repeated measurements và kiểm soát biến.
+34. **Does one slow run prove a regression?**  
+    No; repeated measurements and controlled variables are required.
 
-35. **Có thể lấy thời gian hai stages inclusive cộng thành T_total?**  
-    Không, có thể double-count hoặc overlap.
+35. **Can you add two inclusive stage durations to equal `T_total`?**  
+    No, there can be double-counting or overlap.
 
-36. **Cách an toàn thử cold Maven artifact cache?**  
-    Dùng một `-Dmaven.repo.local` riêng, không xóa repo chung.
+36. **What is the safe way to test a cold Maven artifact cache?**  
+    Use an isolated `-Dmaven.repo.local` without deleting shared repositories.
 
-37. **Nếu offline fail vì plugin thiếu, điều gì được chứng minh?**  
-    Cache chưa đủ cho workflow đó, không phải Compiler chậm.
+37. **If an offline run fails because a plugin is missing, what is proven?**  
+    The cache lacks coverage for that workflow, not that Compiler is slow.
 
-38. **Thông điệp quan trọng nhất của bài?**  
-    Chẩn đoán startup, resolution và plugin execution **bằng chứng cứ riêng**, rồi mới tối ưu đúng bottleneck.
+38. **What is the most important takeaway of this lesson?**  
+    Diagnose startup, resolution, and plugin execution **with separate evidence** before optimizing the true bottleneck.
 
-## 51. Tài liệu chính thức
+## 51. Official Documentation
 
 - [Apache Maven — Maven CLI Options Reference 3.9.9](https://maven.apache.org/ref/3.9.9/maven-embedder/cli.html): `-B`, `-ntp`, `-o`, `-X`, `-U`, `-N`, `-T`, `-l`.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, goals và execution order.
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive deps, scopes, mediation.
-- [Apache Maven — Guide to Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor order và module dependencies.
-- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): Maven distribution bootstrap và wrapper scripts.
-- [Apache Maven — Maven Settings Reference](https://maven.apache.org/settings.html): localRepository, mirrors, proxies, profiles, servers.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases, goals, and execution order.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, scopes, mediation.
+- [Apache Maven — Guide to Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor order and module dependencies.
+- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): Maven distribution bootstrap and wrapper scripts.
+- [Apache Maven — Maven Settings Reference](https://maven.apache.org/settings.html): `localRepository`, mirrors, proxies, profiles, servers.
 - [Apache Maven Dependency Plugin — go-offline](https://maven.apache.org/plugins/maven-dependency-plugin/go-offline-mojo.html): prefetch project/plugin/report dependencies.
 - [Apache Maven Dependency Plugin — tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): inspect resolved graph.
-- [Apache Maven Compiler Plugin — compile](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): compile goal và compiler parameters.
+- [Apache Maven Compiler Plugin — compile](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): compile goal and compiler parameters.
 - [Apache Maven Resources Plugin — resources](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html): resource copying/filtering.
 - [Apache Maven Surefire Plugin — surefire:test](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html): unit-test goal.
-- [Apache Maven Surefire Plugin — Skipping Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skipping-tests.html): `skipTests` vs `maven.test.skip`.
-- [Apache Maven Surefire Plugin — Fork Options](https://maven.apache.org/surefire/maven-surefire-plugin/examples/fork-options-and-parallel-execution.html): forkCount/reuseForks.
+- [Apache Maven Surefire Plugin — Skipping Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skipping-tests.html): `skipTests` vs. `maven.test.skip`.
+- [Apache Maven Surefire Plugin — Fork Options](https://maven.apache.org/surefire/maven-surefire-plugin/examples/fork-options-and-parallel-execution.html): `forkCount`/`reuseForks`.
 - [Apache Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): artifact packaging.
 - [Apache Maven Daemon](https://maven.apache.org/tools/mvnd/): daemon-style Maven workflow.
 
-**Kết luận:** Khi đo Maven, hãy tách **bootstrap/model preparation**, **artifact/plugin resolution** và **plugin goal execution** thành những giả thuyết chẩn đoán riêng. `-version`, `validate`, `clean verify`, `-o`, `go-offline` và test skipping mỗi loại thay đổi một phần workload khác nhau; không có cờ nào tự trả một “biểu đồ phần trăm” chính xác cho mọi project. Chỉ tối ưu sau khi có wall-clock measurements lặp lại, log có bằng chứng và một phép so công bằng.
+**Conclusion:** When measuring Maven, isolate **bootstrap/model preparation**, **artifact/plugin resolution**, and **plugin goal execution** as distinct diagnostic hypotheses. `-version`, `validate`, `clean verify`, `-o`, `go-offline`, and test skipping each change a different slice of the workload; no flag automatically produces an exact percentage pie chart for every project. Only optimize after obtaining repeated wall-clock measurements, evidence-backed logs, and a fair comparison.

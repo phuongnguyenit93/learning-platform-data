@@ -1,69 +1,69 @@
-# Kiểm tra cấu hình template bằng API mô phỏng
+# Verifying Template Configuration with the Simulation API
 
-## 1. Vì sao phải mô phỏng index template trước khi tạo index?
+## 1. Why Simulate an Index Template Before Creating an Index?
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, người học sử dụng Elasticsearch để lập chỉ mục document, thực hiện tìm kiếm toàn văn bằng mapping và analyzer, xây dựng Query DSL, đánh giá relevance scoring, chạy aggregation và vector search, sau đó kết nối Java hoặc Spring Data Elasticsearch. Các thao tác này đều phụ thuộc vào cấu hình index: số primary shard và replica, kiểu dữ liệu field, analyzer, lifecycle và alias.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, learners use Elasticsearch to index documents, perform full-text search using mappings and analyzers, build Query DSL, evaluate relevance scoring, run aggregations and vector search, and connect from Java or Spring Data Elasticsearch. All of these operations depend on index configuration: primary shard and replica counts, field data types, analyzers, lifecycle, and aliases.
 
-Một lỗi cấu hình template có thể chỉ lộ ra khi ứng dụng bắt đầu tạo index mới. Ví dụ, field `amount` bị mapping thành `text` thay vì `scaled_float`, index có nhiều shard hơn dự kiến, hoặc alias đọc không được tạo. Sau khi dữ liệu đã được ghi, nhiều thay đổi mapping không thể sửa trực tiếp mà phải tạo index mới rồi reindex.
+A template configuration mistake may only surface when the application starts creating a new index. For instance, an `amount` field gets mapped as `text` instead of `scaled_float`, an index gets more shards than intended, or a read alias is never created. Once data has been written, many mapping changes cannot be fixed in place and require creating a new index and reindexing.
 
-**API mô phỏng index template** giúp xem trước cấu hình Elasticsearch sẽ kết hợp từ các component template và index template **mà chưa cần tạo index thật**. Đây là một bước kiểm tra hữu ích trước rollout, trước rollover và khi thay đổi template dùng trong môi trường nhiều nhóm phát triển.
+The **Index Template Simulation API** lets you preview the configuration Elasticsearch will assemble from component templates and index templates **without creating a real index**. It is a valuable validation step before rollouts, before rollovers, and whenever modifying templates shared across multiple development teams.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **component template**, **composable index template**, **index alias** và index vật lý.
-2. Giải thích thứ tự ưu tiên khi các component và index template cùng khai báo setting hoặc mapping.
-3. Dùng `POST /_index_template/_simulate` để thử định nghĩa dự thảo và `POST /_index_template/_simulate/{name}` để kiểm tra template đã lưu.
-4. Dùng `POST /_index_template/_simulate_index/{name}` để xác định cấu hình áp dụng cho một **tên index cụ thể**.
-5. Phát hiện va chạm `index_patterns`/`priority` và kiểm tra giá trị cuối cùng của `settings`, `mappings`, `aliases`.
-6. Đối chiếu kết quả mô phỏng với index tạo thật, rồi dọn đúng tài nguyên lab.
+1. Distinguish **component templates**, **composable index templates**, **index aliases**, and physical indices.
+2. Explain precedence rules when components and index templates declare overlapping settings or mappings.
+3. Use `POST /_index_template/_simulate` to test a draft definition and `POST /_index_template/_simulate/{name}` to inspect a saved template.
+4. Use `POST /_index_template/_simulate_index/{name}` to determine the effective configuration applied to a **specific index name**.
+5. Detect `index_patterns`/`priority` collisions and inspect final `settings`, `mappings`, and `aliases` values.
+6. Compare simulation output against a real created index, then clean up lab resources properly.
 
-> Phạm vi bài học: **composable index template** của Elasticsearch hiện đại. Cú pháp request sử dụng Kibana Dev Tools Console. Các ví dụ tạo tài nguyên chỉ dùng namespace `lab-simtpl-007-*`; không áp dụng trực tiếp lên `logs-*`, `metrics-*` hoặc template của ứng dụng production.
+> Lesson scope: modern Elasticsearch **composable index templates**. Request syntax uses Kibana Dev Tools Console. Examples create resources exclusively under namespace `lab-simtpl-007-*`; never apply directly to `logs-*`, `metrics-*`, or production application templates.
 
-## 2. Các khái niệm và quy tắc hợp nhất
+## 2. Concepts and Merging Rules
 
-### 2.1. Template được áp dụng khi tạo index mới
+### 2.1. Templates Are Applied When Creating a New Index
 
-Một **component template** là khối cấu hình có thể tái sử dụng, chứa `settings`, `mappings` và `aliases`. Bản thân component template **không tự áp dụng** vào index. **Composable index template** tham chiếu các component bằng `composed_of`, có `index_patterns` để chọn tên index, `priority` để giải quyết trường hợp nhiều index template trùng mẫu, và có thể có cấu hình `template` riêng.
+A **component template** is a reusable configuration block holding `settings`, `mappings`, and `aliases`. By itself, a component template **does not automatically apply** to any index. A **composable index template** references components via `composed_of`, uses `index_patterns` to match index names, uses `priority` to resolve cases where multiple index templates match, and can define its own `template` block.
 
 ```mermaid
 flowchart TD
     C1["Component template: lab_simtpl_007_base"] --> M["Composable index template: lab_simtpl_007"]
     C2["Component template: lab_simtpl_007_fields"] --> M
-    M --> P{"Index name khớp index_patterns?"}
-    P -->|"Có; template thắng theo priority"| I["Index mới: lab-simtpl-007-000001"]
-    P -->|"Không"| X["Index dùng template khác hoặc cấu hình mặc định"]
-    M --> S["API _simulate / _simulate_index<br/>xem trước kết quả"]
+    M --> P{"Index name matches index_patterns?"}
+    P -->|"Yes; template wins by priority"| I["New index: lab-simtpl-007-000001"]
+    P -->|"No"| X["Index uses another template or default config"]
+    M --> S["API _simulate / _simulate_index<br/>preview result"]
     I --> A["Alias lab-simtpl-007-read"]
 ```
 
-Một index đã tồn tại **không tự thay đổi mapping/settings/alias chỉ vì template được sửa**. Template thường ảnh hưởng đến các index hoặc backing index được tạo **sau** khi thay đổi. Những thay đổi trên index đang có cần API phù hợp và phải tuân theo giới hạn của từng loại setting/mapping.
+An existing index **does not automatically change its mappings/settings/aliases just because a template is edited**. Templates generally affect indices or backing indices created **after** the change. Changes to existing indices require the appropriate APIs and must obey the limits of each setting/mapping type.
 
-### 2.2. Thứ tự thắng khi có khai báo trùng nhau
+### 2.2. Precedence Order on Overlapping Declarations
 
-| Trường hợp | Quy tắc |
+| Case | Rule |
 | --- | --- |
-| Nhiều **index template** có `index_patterns` khớp cùng tên index | Chọn **một** composable index template có `priority` cao nhất; không gộp tất cả index template trùng mẫu. |
-| Hai index template có mẫu chồng lấp và `priority` bằng nhau | Elasticsearch từ chối cấu hình gây va chạm khi tạo/cập nhật template; cần đổi pattern hoặc priority. |
-| Nhiều component trong `composed_of` | Hợp nhất theo **thứ tự khai báo**; component phía sau có thể ghi đè cấu hình trùng của component trước. |
-| Index template khai báo thêm `template.settings`, `template.mappings`, `template.aliases` | Cấu hình ngay trên index template được hợp nhất **sau** các component, có quyền ưu tiên cao hơn ở vị trí trùng. |
-| Request `PUT /{index}` khai báo settings/mappings/aliases riêng | Những cấu hình hợp lệ khai báo rõ khi tạo index được hợp nhất ở bước cuối, có thể ghi đè giá trị từ template. |
-| Composable và legacy index template cùng khớp | Composable index template được ưu tiên; legacy template chỉ được xét khi không có composable template phù hợp. |
+| Multiple **index templates** have `index_patterns` matching the same index name | Picks **one** composable index template with the highest `priority`; does not merge all matching index templates. |
+| Two index templates have overlapping patterns and equal `priority` | Elasticsearch rejects the conflicting configuration when creating/updating the template; change the pattern or priority. |
+| Multiple components in `composed_of` | Merged in **listed order**; later components can override colliding settings from earlier ones. |
+| Index template also declares `template.settings`, `template.mappings`, `template.aliases` | Configuration directly on the index template is merged **after** components, taking higher precedence on collisions. |
+| `PUT /{index}` request declares its own settings/mappings/aliases | Valid settings explicitly specified at index creation are merged last, overriding template values. |
+| Both composable and legacy index templates match | Composable index templates take precedence; legacy templates are considered only when no composable template matches. |
 
-Việc hợp nhất mapping theo các quy tắc của Elasticsearch, không phải phép thay thế nguyên cả cây JSON trong mọi trường hợp. Ví dụ hai component khai báo hai field khác nhau trong `properties` có thể cùng xuất hiện; nếu cùng định nghĩa **một field**, định nghĩa ở lớp ưu tiên cao hơn có thể ghi đè định nghĩa trước ở giai đoạn hợp nhất. Những kết hợp field không tương thích còn có thể gây lỗi khi template hoặc index được kiểm tra/tạo.
+Mapping merges follow Elasticsearch's rules rather than blindly replacing an entire JSON tree in all cases. For example, two components declaring different fields under `properties` both appear; if both define **the same field**, the higher-precedence layer can override the earlier definition during template composition. Incompatible field combinations can still trigger errors when the template or index is validated/created.
 
-**Ví dụ dễ nhầm:** một index khớp template `lab-general-*` có priority 10 và `lab-general-prod-*` có priority 20. Khi tạo `lab-general-prod-001`, template priority 20 thắng. Các field chỉ có trong template priority 10 **không mặc nhiên** được kế thừa; nếu muốn tái sử dụng, cần đưa chúng vào component template được tham chiếu.
+**Easy-to-miss trap:** an index matches template `lab-general-*` (priority 10) and `lab-general-prod-*` (priority 20). When creating `lab-general-prod-001`, the priority 20 template wins. Fields defined only in the priority 10 template are **not automatically inherited**; to reuse them, place them in a referenced component template.
 
-## 3. Hai API mô phỏng và cách chọn
+## 3. Simulation APIs and How to Choose
 
-| API | Câu hỏi trả lời | Có thể truyền body dự thảo? |
+| API | Question Answered | Accepts a Draft Body? |
 | --- | --- | --- |
-| `POST /_index_template/_simulate/{template_name}` | Nếu hợp nhất cấu hình của **index template theo tên** này thì settings, mappings, aliases ra sao? | Có thể dùng theo đặc tả của phiên bản, nhưng thực hành cơ bản chỉ cần template đã lưu. |
-| `POST /_index_template/_simulate` | Nếu thử một **định nghĩa index template mới/đang sửa** thì kết quả ra sao? | **Có.** Body gồm `index_patterns`, `composed_of`, `priority`, `template`... |
-| `POST /_index_template/_simulate_index/{index_name}` | Với **tên index cụ thể**, template nào thắng và cấu hình cuối từ template là gì? | Hỗ trợ body tùy phiên bản để dry-run một template dự thảo, nhưng ví dụ cốt lõi dùng template hiện có. |
+| `POST /_index_template/_simulate/{template_name}` | When composing **this named index template**, what are the resulting settings, mappings, and aliases? | Supported depending on version specs, though basic usage uses an already-saved template. |
+| `POST /_index_template/_simulate` | If testing a **new/edited draft index template definition**, what is the result? | **Yes.** Body includes `index_patterns`, `composed_of`, `priority`, `template`, etc. |
+| `POST /_index_template/_simulate_index/{index_name}` | For a **specific index name**, which template wins and what is the final template output? | Accepts an optional draft template body depending on version for dry-run, though the core usage checks existing templates. |
 
-Các API mô phỏng cần quyền cluster `manage_index_templates`. Tài khoản chỉ có quyền ghi document vào một index thường **không** có quyền này. Mô phỏng không tạo index và không tự lưu index template được gửi trong body. Tuy nhiên **API `PUT /_component_template` và `PUT /_index_template` trong bài thực hành có ghi cấu hình lên cluster**; chúng được dùng để dựng môi trường lab.
+Simulation APIs require the `manage_index_templates` cluster privilege. An account with only document-write privileges on an index typically **does not** have this permission. Simulation creates no indices and does not save any index template sent in the body. However, **`PUT /_component_template` and `PUT /_index_template` in the hands-on steps do persist configuration to the cluster**; they are used to set up the lab environment.
 
-Phản hồi thường có:
+A typical response contains:
 
 ```json
 {
@@ -76,33 +76,33 @@ Phản hồi thường có:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `template.settings`: các index setting được tính sau khi hợp nhất template; có thể xuất hiện thêm setting mặc định hoặc cách biểu diễn dạng lồng nhau.
-- `template.mappings`: field mapping, analyzer và các định nghĩa mapping được kế thừa.
-- `template.aliases`: alias dự kiến được gắn khi index được tạo.
-- `overlapping`: thông tin template có pattern trùng nhưng bị lấn át trong kịch bản mô phỏng; dùng để phát hiện va chạm, **không** phải danh sách mọi template đã được gộp.
+- `template.settings`: computed index settings after template composition; extra default settings or nested representations may appear.
+- `template.mappings`: inherited field mappings, analyzers, and mapping definitions.
+- `template.aliases`: aliases expected to be attached when the index is created.
+- `overlapping`: information on templates with matching patterns that were overridden in the simulation scenario; used to spot collisions, **not** a list of merged templates.
 
-Không giả định mọi phản hồi đều có đúng cấu trúc mẫu tối giản trên; đọc JSON trả về bởi **phiên bản Elasticsearch đang sử dụng**, nhất là các tùy chọn `include_defaults` và template liên quan data stream.
+Do not assume every response matches the minimal sample structure above; inspect the actual JSON returned by **your Elasticsearch version**, especially with `include_defaults` options and data stream templates.
 
-## 4. Chuẩn bị namespace lab
+## 4. Preparing the Lab Namespace
 
-Bài thực hành dùng một Elasticsearch node có REST API khả dụng, Kibana Dev Tools hoặc REST client tương đương, và tài khoản có quyền quản lý template/index cho **môi trường thử nghiệm**.
+This lab requires an Elasticsearch node with REST API access, Kibana Dev Tools or an equivalent REST client, and an account with template/index management privileges in a **test environment**.
 
-Các tên cố định của bài:
+Fixed names for this lesson:
 
-| Loại | Tên | Vai trò |
+| Type | Name | Role |
 | --- | --- | --- |
-| Component 1 | `lab_simtpl_007_base` | Shard, replica và mapping dùng chung |
-| Component 2 | `lab_simtpl_007_fields` | Mapping bổ sung và một setting ghi đè để minh họa |
-| Index template | `lab_simtpl_007` | Ghép hai component, tự khai báo một số setting, mapping và alias |
-| Pattern | `lab-simtpl-007-*` | Chỉ khớp index thử nghiệm của bài |
-| Index thử nghiệm | `lab-simtpl-007-000001` | Dùng để kiểm chứng kết quả mô phỏng |
-| Read alias | `lab-simtpl-007-read` | Tên logic để truy vấn index |
+| Component 1 | `lab_simtpl_007_base` | Shared shards, replicas, and base mappings |
+| Component 2 | `lab_simtpl_007_fields` | Additional mappings and an overriding setting for illustration |
+| Index template | `lab_simtpl_007` | Composes both components and adds its own settings, mapping, and alias |
+| Pattern | `lab-simtpl-007-*` | Matches only this lesson's test indices |
+| Test index | `lab-simtpl-007-000001` | Used to verify simulation results |
+| Read alias | `lab-simtpl-007-read` | Logical name to query the index |
 
-Chọn tiền tố riêng giúp tránh va chạm với built-in template/Fleet thường liên quan `logs-*`, `metrics-*` và các pattern hệ thống. Không dùng những mẫu rộng như `*`, `logs-*` hoặc priority rất cao trên template đang phục vụ dữ liệu thật.
+Using a dedicated prefix prevents collisions with built-in/Fleet templates typically tied to `logs-*`, `metrics-*`, and system patterns. Never use overly broad patterns like `*`, `logs-*`, or very high priorities on templates serving real data.
 
-Trước khi bắt đầu, người học có thể kiểm tra tài nguyên đã tồn tại hay chưa:
+Before starting, check whether these resources already exist:
 
 ```http
 GET /_component_template/lab_simtpl_007_base
@@ -111,13 +111,13 @@ GET /_index_template/lab_simtpl_007
 HEAD /lab-simtpl-007-000001
 ```
 
-`404 Not Found` ở đây là bình thường nếu lab chưa từng được tạo. **Nếu các tên đó đã có và chứa dữ liệu/cấu hình của người khác, không ghi đè; chọn namespace lab riêng và thay nhất quán toàn bộ ví dụ.**
+`404 Not Found` here is normal if the lab has not been created before. **If these names already exist and hold someone else's data/configuration, do not overwrite them; choose your own lab namespace and update all examples consistently.**
 
-## 5. Tạo hai component template mẫu
+## 5. Creating Two Sample Component Templates
 
-### 5.1. Component cơ sở
+### 5.1. Base Component
 
-Trong Dev Tools Console:
+In Dev Tools Console:
 
 ```http
 PUT /_component_template/lab_simtpl_007_base
@@ -142,9 +142,9 @@ PUT /_component_template/lab_simtpl_007_base
 }
 ```
 
-Ở đây số replica bằng 1 để lát nữa quan sát sự thay đổi thứ tự ưu tiên. `message` dùng kiểu `text` phù hợp tìm kiếm toàn văn; `@timestamp` dùng kiểu `date` để lọc thời gian.
+Here replicas are set to 1 so we can observe precedence changes shortly. `message` uses `text` for full-text search; `@timestamp` uses `date` for time filtering.
 
-### 5.2. Component bổ sung
+### 5.2. Extension Component
 
 ```http
 PUT /_component_template/lab_simtpl_007_fields
@@ -168,18 +168,18 @@ PUT /_component_template/lab_simtpl_007_fields
 }
 ```
 
-Hai component không được áp dụng độc lập cho một index chỉ vì chúng tồn tại trong cluster. Chúng phải được một **index template** tham chiếu. Component thứ hai ghi đè `number_of_replicas` thành 2 khi được ghép **sau** component cơ sở.
+Neither component applies independently to an index merely by existing in the cluster. They must be referenced by an **index template**. The second component overrides `number_of_replicas` to 2 when composed **after** the base component.
 
-Có thể xem cấu hình từng component đã lưu:
+You can inspect each saved component:
 
 ```http
 GET /_component_template/lab_simtpl_007_base
 GET /_component_template/lab_simtpl_007_fields
 ```
 
-## 6. Mô phỏng một index template chưa lưu
+## 6. Simulating an Unsaved Index Template
 
-Đây là bước quan trọng nhất của bài. Gửi trực tiếp định nghĩa dự kiến vào `_simulate`; request này **không tạo hoặc sửa** index template `lab_simtpl_007`.
+This is the centerpiece step of the lesson. Send the proposed definition directly to `_simulate`; this request **neither creates nor modifies** index template `lab_simtpl_007`.
 
 ```http
 POST /_index_template/_simulate
@@ -212,15 +212,15 @@ POST /_index_template/_simulate
 }
 ```
 
-**Dự kiến sau hợp nhất:**
+**Expected result after merging:**
 
-- `number_of_shards = 1` từ `lab_simtpl_007_base`.
-- `number_of_replicas = 0` từ `template.settings` trực tiếp của index template: nó ghi đè giá trị 2 ở component thứ hai, vốn đã ghi đè giá trị 1 ở component đầu.
-- `refresh_interval = 5s` từ index template.
-- Mapping có **năm field**: `@timestamp` (date), `message` (text), `service` (keyword), `latency_ms` (long), `event_id` (keyword).
-- Alias `lab-simtpl-007-read` có mặt trong `template.aliases`.
+- `number_of_shards = 1` from `lab_simtpl_007_base`.
+- `number_of_replicas = 0` from the index template's own `template.settings`: it overrides the value 2 from the second component, which had overridden 1 from the first component.
+- `refresh_interval = 5s` from the index template.
+- Mapping contains **five fields**: `@timestamp` (date), `message` (text), `service` (keyword), `latency_ms` (long), `event_id` (keyword).
+- Alias `lab-simtpl-007-read` is present in `template.aliases`.
 
-Phản hồi thực tế có thể hiển thị setting dưới dạng lồng nhau:
+Actual responses may return settings in nested form:
 
 ```json
 {
@@ -249,19 +249,19 @@ Phản hồi thực tế có thể hiển thị setting dưới dạng lồng nh
 }
 ```
 
-Đây là **ví dụ rút gọn** nhằm nêu các giá trị cần kiểm tra. Phản hồi có thể chứa thêm setting mặc định/metadata; thứ tự field trong JSON không có ý nghĩa. Nếu cluster có template khác trùng pattern, `overlapping` có thể không rỗng và giá trị dự kiến có thể khác.
+This is a **condensed example** highlighting the values to verify. Responses may include additional default settings or metadata; field order in JSON is insignificant. If the cluster has another template with an overlapping pattern, `overlapping` may be non-empty and expected values may differ.
 
-### Vì sao mô phỏng có thể trả kết quả khác dự kiến?
+### Why Might Simulation Return Unexpected Results?
 
-Nếu một template hiện có có priority cao hơn mẫu dự thảo (220) và pattern trùng nhau, template đó có thể thắng theo luật lựa chọn template. Lúc này phải kiểm tra `overlapping` và các template đang tồn tại, thay vì chỉ nhìn số replica và kết luận hai component được gộp sai.
+If an existing template has higher priority than your draft (220) and an overlapping pattern, that template can win under template selection rules. In that case, inspect `overlapping` and existing templates rather than blaming component merging solely from the replica count.
 
-Nếu một component chưa được tạo, tên trong `composed_of` bị sai hoặc mapping chứa cấu hình không hợp lệ, request có thể trả lỗi. Việc mô phỏng giúp phát hiện vấn đề trước khi sinh index chứa dữ liệu; nó **không** thay thế kiểm thử tải và xác minh analyzer thực tế.
+If a component has not been created yet, a name in `composed_of` is misspelled, or mappings contain invalid configuration, the request can return an error. Simulation catches issues before creating indices filled with data; it **does not** replace load testing and actual analyzer verification.
 
-## 7. Lưu index template và mô phỏng theo tên index
+## 7. Saving the Index Template and Simulating by Index Name
 
-### 7.1. Lưu cấu hình đã kiểm tra
+### 7.1. Save the Verified Configuration
 
-Sau khi kiểm tra mô phỏng đạt kỳ vọng, tạo index template:
+Once the simulation matches expectations, create the index template:
 
 ```http
 PUT /_index_template/lab_simtpl_007
@@ -294,9 +294,9 @@ PUT /_index_template/lab_simtpl_007
 }
 ```
 
-Response thành công thường xác nhận `acknowledged: true`. Đây là **thao tác ghi cấu hình cluster**, khác với mô phỏng.
+A successful response typically confirms `acknowledged: true`. This **persists cluster configuration**, unlike simulation.
 
-### 7.2. Kiểm tra template đã lưu
+### 7.2. Verify the Saved Template
 
 ```http
 GET /_index_template/lab_simtpl_007
@@ -306,18 +306,18 @@ POST /_index_template/_simulate/lab_simtpl_007
 POST /_index_template/_simulate_index/lab-simtpl-007-000001
 ```
 
-Hai API mô phỏng sau giúp trả lời hai câu hỏi khác nhau:
+The last two simulation APIs answer two distinct questions:
 
-1. `_simulate/lab_simtpl_007`: cấu hình tổng hợp của **template được chỉ định** là gì?
-2. `_simulate_index/lab-simtpl-007-000001`: với **tên index sẽ tạo**, template nào thực sự có hiệu lực và kết quả từ template ra sao?
+1. `_simulate/lab_simtpl_007`: what is the composed configuration of **this specific template**?
+2. `_simulate_index/lab-simtpl-007-000001`: for **the index name to be created**, which template actually takes effect and what is its output?
 
-Nếu chỉ cần biết index tương lai `lab-simtpl-007-000001` nhận mapping/alias gì, **`_simulate_index` là kiểm tra trực tiếp nhất**. Nó xét template theo tên index nên giúp nhận biết xung đột priority.
+If you simply want to know what mappings/aliases a future `lab-simtpl-007-000001` index will get, **`_simulate_index` is the most direct check**. It evaluates templates by index name, exposing priority conflicts.
 
-Đọc `template.settings`, `template.mappings.properties`, `template.aliases` và `overlapping`. Không chỉ dựa vào `acknowledged` của lệnh PUT: lệnh PUT xác nhận template đã được lưu, chưa chứng minh tên index mục tiêu sẽ chọn template đó.
+Inspect `template.settings`, `template.mappings.properties`, `template.aliases`, and `overlapping`. Do not rely only on `acknowledged` from PUT: PUT confirms the template was stored, not that the target index name will select it.
 
-### 7.3. Khẳng định máy đọc được bằng curl và jq
+### 7.3. Machine-Readable Assertions with curl and jq
 
-Với lab cục bộ dùng HTTP và basic auth, có thể chạy lệnh sau trong Bash; `curl -u elastic` sẽ hỏi mật khẩu thay vì ghi mật khẩu vào dòng lệnh:
+For a local lab using HTTP and basic auth, you can run the following in Bash; `curl -u elastic` prompts for the password rather than exposing it on the command line:
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -336,19 +336,19 @@ curl --silent --show-error --fail-with-body \
   '
 ```
 
-`jq -e` trả exit code 0 nếu toàn bộ điều kiện đúng và khác 0 nếu điều kiện sai. Với `set -o pipefail` trong một script kiểm thử, lỗi của `curl` cũng làm pipeline thất bại. Nếu node bật TLS (thường gặp trong cấu hình Elasticsearch mặc định), sử dụng `https://`, CA phù hợp và phương thức xác thực đã cấu hình; không dùng `-k` để bỏ qua kiểm tra chứng chỉ trong môi trường dùng chung.
+`jq -e` exits with code 0 when all conditions hold and non-zero if any fails. With `set -o pipefail` in a test script, `curl` failures also fail the pipeline. If the node uses TLS (common in default Elasticsearch setups), use `https://`, an appropriate CA, and configured authentication; never pass `-k` to skip certificate verification in shared environments.
 
-Để kiểm tra thêm việc có template khác cạnh tranh:
+To check further for competing templates:
 
 ```http
 GET /_index_template
 ```
 
-Đọc `index_patterns` và `priority` của các template liên quan. Trên cluster lớn, nên lọc và phân tích các template liên quan thay vì diễn giải toàn bộ phản hồi như một tập template sẽ được hợp nhất.
+Inspect `index_patterns` and `priority` of relevant templates. On large clusters, filter and examine relevant templates rather than treating the entire response as a set of templates that will be merged.
 
-## 8. Mô phỏng thay đổi ưu tiên mà không sửa template thật
+## 8. Simulating Priority Changes Without Modifying Real Templates
 
-Giả sử nhóm dự định thay replica từ 0 thành 1 cho các index mới. Trước khi cập nhật template, thử một **bản dự thảo có priority 230** trên cùng pattern:
+Suppose the team plans to change replicas from 0 to 1 for new indices. Before editing the saved template, test a **draft with priority 230** on the same pattern:
 
 ```http
 POST /_index_template/_simulate
@@ -376,21 +376,21 @@ POST /_index_template/_simulate
 }
 ```
 
-Vì `230 > 220` và cùng pattern, ở **kịch bản giả lập** template dự thảo sẽ được ưu tiên. Kỳ vọng `template.settings.index.number_of_replicas` là `1` và `overlapping` có thể nêu template `lab_simtpl_007` đã bị bản dự thảo lấn át.
+Since `230 > 220` on the same pattern, in this **simulated scenario** the draft template takes precedence. Expect `template.settings.index.number_of_replicas` to be `1`, and `overlapping` may list `lab_simtpl_007` as overridden by the draft.
 
-**Kiểm tra tính không lưu thay đổi:**
+**Verify non-persistence:**
 
 ```http
 POST /_index_template/_simulate_index/lab-simtpl-007-000002
 ```
 
-Request mô phỏng **theo index** này không mang body dự thảo; nó chỉ dựa trên cấu hình đã lưu trong cluster. Giá trị replica phải vẫn là `0`, bởi lệnh `_simulate` ở trên **không cập nhật** `lab_simtpl_007`. Nếu giá trị khác, hãy kiểm tra template khác, thay đổi đồng thời hoặc quyền/cluster đích trước khi kết luận.
+This **by-index** simulation request carries no draft body; it evaluates only configurations saved in the cluster. The replica value must still be `0`, because the `_simulate` call above **did not update** `lab_simtpl_007`. If the value differs, check other templates, concurrent changes, or target cluster/permissions before drawing conclusions.
 
-Lưu ý: không nên tạo **hai template thật** có cùng pattern và priority bằng nhau để kiểm tra xung đột; Elasticsearch từ chối tình huống chồng lấp cùng mức ưu tiên. Việc thay priority phải là quyết định có chủ đích, đặc biệt với template liên quan Fleet hoặc data stream.
+Note: do not create **two real templates** with identical patterns and equal priorities just to test conflicts; Elasticsearch rejects overlapping templates at the same priority level. Changing priorities must be deliberate, especially around Fleet or data stream templates.
 
-## 9. Đối chiếu với index được tạo thật
+## 9. Comparing Against an Actually Created Index
 
-Mô phỏng kiểm tra **cấu hình dự kiến từ các template**. Để nghiệm thu cuối cùng, trong cluster lab có thể tạo một index rỗng theo đúng tên đã mô phỏng:
+Simulation tests **projected configuration from templates**. For final acceptance, in the lab cluster you can create an empty index matching the simulated name:
 
 ```http
 PUT /lab-simtpl-007-000001
@@ -402,9 +402,9 @@ GET /lab-simtpl-007-000001/_mapping
 GET /lab-simtpl-007-000001/_alias/lab-simtpl-007-read
 ```
 
-Kỳ vọng index có một primary shard, không có replica, refresh interval `5s`, mapping chứa năm field và alias `lab-simtpl-007-read` trỏ về index đó. Trong phản hồi `_settings?flat_settings=true`, nhiều setting hiển thị dạng `index.number_of_shards`/`index.number_of_replicas` và giá trị chuỗi.
+Expect the index to have one primary shard, zero replicas, a `5s` refresh interval, mappings containing five fields, and alias `lab-simtpl-007-read` pointing to that index. In `_settings?flat_settings=true`, many settings appear as `index.number_of_shards`/`index.number_of_replicas` with string values.
 
-**Không đặt thêm settings/mappings vào body tạo index ở lần đối chiếu này.** Nếu viết:
+**Do not put extra settings/mappings inside the create-index body during this verification.** If you write:
 
 ```http
 PUT /lab-simtpl-007-000003
@@ -415,43 +415,43 @@ PUT /lab-simtpl-007-000003
 }
 ```
 
-thì replica `1` được khai báo tường minh trong request tạo index, có thể **ghi đè** replica `0` của template. Kết quả lúc đó không còn là kiểm thử thuần túy cho template. Index `000003` chỉ là ví dụ bổ sung; nếu thực hiện, phải nhớ dọn riêng index đó.
+then `1` replica declared explicitly in the create request can **override** the template's `0` replicas. The outcome is then no longer a pure template test. Index `000003` is only a supplementary example; if you create it, remember to clean it up separately.
 
-Một index đã tạo trước khi thay template không tự động nhận mapping/setting mới chỉ vì lần mô phỏng sau khác đi. Cần kiểm tra index mới, đồng thời dùng API cập nhật mapping/settings/alias hoặc kế hoạch reindex khi có thay đổi cần thiết cho dữ liệu đang tồn tại.
+An index created before a template change does not automatically adopt new mappings/settings just because a later simulation looks different. Inspect new indices, and use mapping/settings/alias update APIs or a reindex plan when changes are needed for existing data.
 
-## 10. Những bẫy thường gặp khi kiểm tra template
+## 10. Common Pitfalls When Testing Templates
 
-| Hiện tượng | Giải thích/cách xử lý |
+| Symptom | Explanation / Resolution |
 | --- | --- |
-| `_simulate_index` trả field hoặc setting khác ý định | Có thể template khác với `priority` cao hơn thắng; rà soát `index_patterns`, `priority` và `overlapping`. |
-| Mô phỏng theo template đúng, mô phỏng theo index lại khác | Hai API kiểm tra hai ngữ cảnh: template được chỉ định so với template có hiệu lực trên một tên index cụ thể. |
-| Tạo component template thành công nhưng index không nhận mapping | Component không được tham chiếu trong `composed_of` của index template đang thắng. |
-| Số replica cuối bằng 0 thay vì 2 | Cấu hình trong `template.settings` của index template ghi đè component phía sau. |
-| `404` khi mô phỏng template có tên | Tên template chưa tồn tại, sai cluster hoặc sai endpoint; dùng `_simulate` kèm body nếu chỉ muốn thử bản dự thảo. |
-| `400` khi tạo index template | Có thể sai JSON, thiếu component không được bỏ qua, mapping/setting không hợp lệ hoặc template khác trùng pattern và priority. Đọc `error.reason` và `root_cause`. |
-| `403` ở API mô phỏng | Tài khoản thiếu quyền cluster `manage_index_templates`; không tự cấp quyền quản trị rộng cho tài khoản ứng dụng. |
-| Tạo index thật nhưng alias không tồn tại | Có thể index không khớp pattern, template khác thắng hoặc alias không được khai báo ở template áp dụng. |
-| Template thay đổi nhưng index cũ không đổi | Template áp dụng tại **thời điểm tạo index/backing index mới**, không phải một phép cập nhật hàng loạt các index hiện hữu. |
-| Mô phỏng thành công nhưng tạo index hoặc ingest vẫn lỗi | Mô phỏng không kiểm chứng mọi hành vi runtime: ingest pipeline, analyzer, quyền ghi, chính sách lifecycle, điều kiện tài nguyên hay dữ liệu không tương thích có thể làm thao tác sau thất bại. |
+| `_simulate_index` returns unexpected fields or settings | Another template with higher `priority` may be winning; inspect `index_patterns`, `priority`, and `overlapping`. |
+| Simulating by template looks right, simulating by index differs | The two APIs test different scopes: a named template vs. whichever template takes effect for a concrete index name. |
+| Component template created successfully, yet index lacks its mappings | The component is not listed in `composed_of` on the winning index template. |
+| Final replica count is 0 instead of 2 | `template.settings` on the index template overrode the trailing component. |
+| `404` when simulating a named template | Template name does not exist yet, wrong cluster, or wrong endpoint; use `_simulate` with a body to test a draft. |
+| `400` when creating an index template | Invalid JSON, missing required component, invalid mapping/setting, or another template overlaps pattern and priority. Read `error.reason` and `root_cause`. |
+| `403` on simulation APIs | Account lacks cluster privilege `manage_index_templates`; do not grant broad admin rights to application accounts. |
+| Real index created, yet alias is missing | Index may not match the pattern, another template won, or the alias was absent from the winning template. |
+| Template updated, yet old indices remain unchanged | Templates apply at **creation time of new indices/backing indices**, not as a bulk update to existing indices. |
+| Simulation succeeds, yet index creation or ingest fails | Simulation does not validate runtime behavior: ingest pipelines, analyzers, write permissions, lifecycle policies, resource constraints, or incompatible data can still fail subsequent steps. |
 
-### Tình huống data stream và built-in template
+### Data Stream and Built-In Template Scenarios
 
-Nếu template có `data_stream`, index pattern có thể áp dụng khi tạo **data stream/backing index**; alias trong template có thể là **data stream alias**, với quy tắc khác index alias. Đừng lấy ví dụ alias index thông thường trong bài này để suy ra cách rollover hoặc routing của data stream. Với Fleet/Elastic Agent, template built-in và template do integration quản lý có các pattern/priority riêng. Dùng namespace lab tránh đè lẫn sẽ an toàn hơn cố nâng priority lên mức cực cao.
+If a template includes `data_stream`, its index pattern can apply when creating a **data stream/backing index**; aliases inside the template may behave as **data stream aliases**, with different rules from index aliases. Do not apply regular index alias examples from this lesson directly to data stream rollover or routing. With Fleet/Elastic Agent, built-in and integration-managed templates have their own patterns and priorities. Using an isolated lab namespace to avoid overlaps is safer than pushing priorities to extremes.
 
-## 11. Thu dọn các tài nguyên được tạo trong lab
+## 11. Cleaning Up Lab Resources
 
-Lệnh `_simulate` thuần túy **không tạo index và không thêm template**, nên một lần chỉ mô phỏng bản dự thảo không cần cleanup. Tuy nhiên các lệnh `PUT` trong bài đã tạo **component templates**, **index template** và có thể tạo **index thử nghiệm**.
+Pure `_simulate` requests **create no indices and add no templates**, so simulating a draft requires no cleanup. However, the `PUT` requests in this lesson created **component templates**, an **index template**, and potentially **test indices**.
 
-Chỉ chạy những request xóa sau khi xác nhận đây là các tài nguyên **do chính bài lab tạo** và không đang được ứng dụng khác sử dụng. Thực hiện **theo thứ tự**:
+Run these delete requests only after confirming they are resources **created by this lab** and not used by any other application. Execute **in order**:
 
 ```http
-# Chỉ khi đã tạo index 000001 ở bước 9:
+# Only if index 000001 was created in step 9:
 DELETE /lab-simtpl-007-000001
 
-# Chỉ khi đã tạo index ví dụ 000003:
+# Only if example index 000003 was created:
 DELETE /lab-simtpl-007-000003
 
-# Bỏ tham chiếu đến component trước khi xóa các component:
+# Remove template references before deleting components:
 DELETE /_index_template/lab_simtpl_007
 
 DELETE /_component_template/lab_simtpl_007_fields
@@ -459,11 +459,11 @@ DELETE /_component_template/lab_simtpl_007_fields
 DELETE /_component_template/lab_simtpl_007_base
 ```
 
-Trong **Kibana Dev Tools Console**, các dòng bắt đầu bằng `#` là comment. Nếu không tạo index `000003`, bỏ qua lệnh xóa index này; 404 ở một tài nguyên chưa được tạo không có nghĩa các tài nguyên khác đã mất.
+In **Kibana Dev Tools Console**, lines starting with `#` are comments. If you did not create `000003`, skip deleting it; a 404 on an uncreated resource does not mean other resources were lost.
 
-Thứ tự trên tránh việc xóa component template đang được index template tham chiếu. Alias `lab-simtpl-007-read` gắn với index sẽ biến mất khi index duy nhất mang alias đó được xóa. Không xóa alias hoặc template có cùng tên nếu đó là tài nguyên chung của người khác.
+This order avoids deleting component templates while still referenced by an index template. Alias `lab-simtpl-007-read` attached to the index disappears when the sole index carrying it is deleted. Never delete an alias or template sharing a name with someone else's shared resource.
 
-Xác nhận dọn dẹp:
+Confirm cleanup:
 
 ```http
 GET /_index_template/lab_simtpl_007
@@ -472,20 +472,20 @@ GET /_component_template/lab_simtpl_007_base
 HEAD /lab-simtpl-007-000001
 ```
 
-Các request trên dự kiến trả `404` cho các tài nguyên đã được xóa, nếu không có tác vụ khác tạo lại chúng. Việc xóa index là **thao tác có khả năng mất dữ liệu**; không dùng wildcard rộng hoặc gọi `DELETE` trên cluster production để "kiểm tra kết quả mô phỏng".
+These requests are expected to return `404` for deleted resources unless another job recreates them. Deleting indices is a **potentially data-destroying operation**; never use wide wildcards or run `DELETE` on a production cluster to "verify simulation results."
 
-## 12. Bài tập củng cố
+## 12. Reinforcement Exercises
 
-1. **Xác định thứ tự hợp nhất:** thay `number_of_replicas` trong component thứ hai từ 2 thành 3, gọi lại `_simulate/lab_simtpl_007`. Vì sao giá trị cuối cùng vẫn là 0?
-2. **Đảo thứ tự component:** trong một **bản nháp** gửi tới `_simulate`, đảo hai tên trong `composed_of`, đồng thời bỏ setting `number_of_replicas` ở index template. Dự đoán replica là 1 hay 2 và đối chiếu phản hồi.
-3. **Kiểm chứng mapping:** bổ sung field `host.ip` kiểu `ip` vào bản nháp. Dùng mô phỏng để kiểm tra đường dẫn `template.mappings.properties`, giải thích vì sao không nên để dynamic mapping suy đoán địa chỉ IP là text.
-4. **Kiểm tra tên index:** mô phỏng `lab-simtpl-007-000002` và `other-simtpl-007-000001`. Giải thích sự khác nhau khi index thứ hai không khớp `index_patterns` của bài.
-5. **Tình huống rollout:** một ứng dụng cần đổi mapping field trên index đã có dữ liệu. Phác thảo cách mô phỏng template mới, tạo index mới, reindex và chuyển read/write alias phù hợp mà không phá dữ liệu đang chạy.
-6. **Kiểm thử tự động:** dùng `curl`/`jq` tạo một assertion thất bại có chủ đích (ví dụ kỳ vọng 2 replicas) rồi sửa assertion đúng; xác định exit code mà CI nên dùng để dừng rollout.
+1. **Trace composition order:** change `number_of_replicas` in the second component from 2 to 3 and re-run `_simulate/lab_simtpl_007`. Why is the final value still 0?
+2. **Swap component order:** in a **draft** sent to `_simulate`, reverse the two names in `composed_of` while removing `number_of_replicas` from the index template. Predict whether replicas will be 1 or 2 and compare with the response.
+3. **Verify mapping:** add field `host.ip` of type `ip` to the draft. Use simulation to inspect `template.mappings.properties` and explain why dynamic mapping should not infer IP addresses as text.
+4. **Test index names:** simulate `lab-simtpl-007-000002` and `other-simtpl-007-000001`. Explain the difference when the second index misses this lesson's `index_patterns`.
+5. **Rollout scenario:** an application needs to change a field mapping on an index that already holds data. Outline how to simulate the new template, create a new index, reindex, and switch read/write aliases cleanly without corrupting live data.
+6. **Automated testing:** using `curl`/`jq`, write an intentionally failing assertion (e.g., expecting 2 replicas) and then fix it; identify which exit code CI should use to halt rollout.
 
-**Tiêu chí đạt:** người học phân biệt được kết quả mô phỏng template và mô phỏng theo tên index, xác định chính xác số shard/replica và mapping sau hợp nhất, đọc được `overlapping`, chứng minh việc gửi body tới `_simulate` không lưu template, và dọn sạch các tài nguyên lab do mình tạo.
+**Completion criteria:** learners can distinguish template simulation from index-name simulation, accurately determine post-merge shard/replica counts and mappings, interpret `overlapping`, verify that sending a draft body to `_simulate` does not persist a template, and cleanly remove all lab resources they created.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
 - [Elastic — Index templates](https://www.elastic.co/docs/manage-data/data-store/templates)
 - [Elastic — Simulate multi-component templates](https://www.elastic.co/docs/manage-data/data-store/templates/simulate-multi-component-templates)
@@ -494,4 +494,4 @@ Các request trên dự kiến trả `404` cho các tài nguyên đã được x
 - [Elasticsearch API — Create or update an index template](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-put-index-template)
 - [Elasticsearch API — Create or update a component template](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-put-component-template)
 
-Khi áp dụng trong hệ thống thật, đối chiếu thêm tài liệu API của **phiên bản Elasticsearch đang chạy** và kiểm tra template của cluster trước khi thay đổi `priority` hoặc `index_patterns`.
+When applying in real systems, cross-check the API documentation for **your running Elasticsearch version** and inspect existing cluster templates before altering `priority` or `index_patterns`.

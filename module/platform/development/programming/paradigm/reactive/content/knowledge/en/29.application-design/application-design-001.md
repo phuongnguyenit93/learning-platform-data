@@ -1,39 +1,39 @@
-# Biểu diễn trường hợp sử dụng bằng chuỗi xử lý có ranh giới rõ
+# Representing Use Cases with Clearly Bounded Processing Pipelines
 
-Trong module REACTIVE_PROGRAMMING, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi thiết kế một ứng dụng reactive, thách thức quan trọng là chuyển yêu cầu nghiệp vụ thành một chuỗi xử lý có thể đọc, kiểm thử và vận hành. Chuỗi đó cần có ranh giới rõ giữa nhận request, kiểm tra đầu vào, điều phối nghiệp vụ, quy tắc miền, truy cập dữ liệu, side effect và tạo response.
+In the REACTIVE_PROGRAMMING module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. When designing a reactive application, a key challenge is translating business requirements into a processing pipeline that is readable, testable, and operable. That pipeline needs clear boundaries between receiving requests, validating inputs, orchestrating business logic, domain rules, data access, side effects, and building responses.
 
-Một use case không nên trở thành một đoạn callback lồng nhau hoặc một chuỗi toán tử dài mà không rõ trách nhiệm. Mỗi đoạn cần có một mục đích, kiểu dữ liệu đầu vào/đầu ra và chính sách lỗi riêng. Reactor cung cấp Mono và Flux để mô tả luồng dữ liệu; kiến trúc ứng dụng xác định đoạn nào được phép truy cập database, đoạn nào chứa quy tắc miền và đoạn nào chịu trách nhiệm giao tiếp HTTP.
+A use case should not become a block of nested callbacks or a long operator chain with unclear responsibilities. Each segment needs its own purpose, input/output data types, and error policy. Reactor provides `Mono` and `Flux` to describe data flows; application architecture determines which segment is allowed to access the database, which segment holds domain rules, and which segment is responsible for HTTP communication.
 
-Bài này dùng use case đăng ký đơn hàng làm ví dụ. Request được xác thực và kiểm tra, dữ liệu khách hàng và sản phẩm được đọc độc lập, quy tắc miền tạo đơn hàng, sau đó thay đổi đơn hàng và outbox event được lưu trong cùng transaction database. Một worker khác có thể chuyển outbox event đến hệ thống tồn kho hoặc thông báo. Cách tổ chức này giúp phân biệt transaction cục bộ với side effect bên ngoài.
+This lesson uses an order registration use case as an example. The request is authenticated and validated, customer and product data are read independently, domain rules create the order, and then the order change and outbox event are saved within the same database transaction. Another worker can relay the outbox event to the inventory or notification system. This organization helps separate local transactions from external side effects.
 
-## 1. Bắt đầu từ use case và kết quả nghiệp vụ
+## 1. Start from the use case and business outcome
 
-Trước khi viết pipeline, hãy mô tả use case bằng ngôn ngữ nghiệp vụ. Ví dụ:
+Before writing a pipeline, describe the use case in business language. For example:
 
-> Khi khách hàng đăng ký đơn hàng, hệ thống xác nhận khách hàng và sản phẩm có thể bán, tính tổng tiền từ giá do server quản lý, tạo đơn hàng ở trạng thái chờ xử lý, lưu đơn hàng cùng sự kiện OrderRegistered, rồi trả mã đơn hàng cho client.
+> When a customer registers an order, the system confirms that the customer and product are sellable, calculates the total amount from server-managed pricing, creates an order in a pending state, saves the order together with an `OrderRegistered` event, and returns the order ID to the client.
 
-Mô tả này xác định các điều kiện và kết quả:
+This description identifies the conditions and outcomes:
 
-- Đầu vào: mã khách hàng, SKU và số lượng.
-- Dữ liệu cần đọc: khách hàng đang hoạt động và sản phẩm đang được bán.
-- Quy tắc miền: số lượng phải dương, giá lấy từ catalog, tổng tiền được tính ở server.
-- Thay đổi cục bộ: lưu đơn hàng và outbox event trong một transaction.
-- Kết quả: mã đơn hàng và trạng thái ban đầu.
-- Xử lý tiếp theo: worker đọc outbox và phát sự kiện đến các hệ thống liên quan.
+- Inputs: customer ID, SKU, and quantity.
+- Data to read: an active customer and a sellable product.
+- Domain rules: quantity must be positive, price comes from the catalog, and the total amount is calculated on the server.
+- Local state changes: save the order and outbox event in a single transaction.
+- Outcome: order ID and initial status.
+- Follow-up processing: a worker reads the outbox and publishes the event to related systems.
 
-Use case có một điểm bắt đầu và một kết quả rõ. Nó không cần biết HTTP status code, JSON serialization, tên bảng database hoặc cách gửi message qua broker. Những chi tiết đó thuộc adapter ở các ranh giới bên ngoài.
+A use case has a clear starting point and a clear outcome. It does not need to know HTTP status codes, JSON serialization, database table names, or how to send messages over a broker. Those details belong to adapters at the outer boundaries.
 
-## 2. Chia pipeline thành các ranh giới có trách nhiệm
+## 2. Divide the pipeline into boundaries with clear responsibilities
 
-Một thiết kế có thể chia thành năm vùng:
+A design can be divided into five regions:
 
-| Ranh giới | Trách nhiệm | Thành phần thường gặp |
+| Boundary | Responsibility | Common Components |
 |---|---|---|
-| Inbound adapter | Nhận giao thức, parse request, xác thực cơ bản và gọi use case | WebFlux controller, router, message listener |
-| Application/use case | Điều phối các bước nghiệp vụ và xác định thứ tự thực hiện | RegisterOrderHandler |
-| Domain | Bảo vệ invariant và tính toán nghiệp vụ thuần | Order, Money, domain policy |
-| Outbound ports | Khai báo nhu cầu với hệ thống bên ngoài | CustomerQuery, ProductQuery, OrderStore, Outbox |
-| Outbound adapters | Thực hiện port bằng công nghệ cụ thể | R2DBC repository, WebClient, broker client |
+| Inbound adapter | Handle protocol, parse requests, perform basic validation, and invoke the use case | WebFlux controller, router, message listener |
+| Application/use case | Orchestrate business steps and determine execution order | RegisterOrderHandler |
+| Domain | Protect invariants and perform pure business calculations | Order, Money, domain policy |
+| Outbound ports | Declare requirements toward external systems | CustomerQuery, ProductQuery, OrderStore, Outbox |
+| Outbound adapters | Implement ports using concrete technology | R2DBC repository, WebClient, broker client |
 
 ~~~mermaid
 flowchart TD
@@ -49,11 +49,11 @@ flowchart TD
     J --> K[Inventory / Notification services]
 ~~~
 
-Inbound adapter chuyển giao thức thành command. Use case điều phối luồng. Domain quyết định trạng thái hợp lệ. Outbound port mô tả điều mà use case cần; adapter triển khai bằng database hoặc client cụ thể. Khi một dependency thay đổi từ HTTP sang message broker hoặc từ một database sang R2DBC, use case không cần biết chi tiết triển khai nếu port giữ nguyên hợp đồng.
+The inbound adapter translates the protocol into a command. The use case orchestrates the flow. The domain decides valid states. Outbound ports describe what the use case needs; adapters implement them using a specific database or client. When a dependency changes from HTTP to a message broker or from one database to R2DBC, the use case does not need to know implementation details as long as the port keeps the same contract.
 
-## 3. Xác định kiểu dữ liệu ở ranh giới use case
+## 3. Define data types at the use case boundary
 
-Dùng command để mô tả ý định của caller, không dùng trực tiếp DTO HTTP hoặc entity database trong toàn bộ pipeline:
+Use a command to describe the caller's intent instead of passing HTTP DTOs or database entities throughout the entire pipeline:
 
 ~~~java
 record RegisterOrderCommand(
@@ -73,9 +73,9 @@ record Customer(String id, boolean active) {}
 record Product(String sku, BigDecimal unitPrice, boolean sellable) {}
 ~~~
 
-Command biểu diễn dữ liệu cần thiết để thực hiện use case. Kết quả biểu diễn điều caller được phép biết. DTO HTTP có thể có field khác để đáp ứng API; entity persistence có thể có field kỹ thuật như version hoặc audit columns. Giữ các kiểu này tách biệt giúp thay đổi schema hoặc API không lan vào quy tắc miền.
+The command represents the data needed to execute the use case. The result represents what the caller is allowed to know. HTTP DTOs may have different fields to satisfy the API; persistence entities may have technical fields such as version or audit columns. Keeping these types separate prevents schema or API changes from leaking into domain rules.
 
-Port là interface thuộc về nhu cầu của ứng dụng:
+Ports are interfaces that belong to the application's needs:
 
 ~~~java
 interface CustomerQuery {
@@ -95,11 +95,11 @@ interface OutboxStore {
 }
 ~~~
 
-Các port trả về Publisher để use case có thể ghép chúng vào pipeline. Port không nên tự gọi subscribe hoặc block. Adapter chịu trách nhiệm chuyển lời gọi sang R2DBC, WebClient hoặc broker client và trả về Publisher lạnh/đúng hợp đồng mà use case có thể tiêu thụ.
+Ports return a `Publisher` so the use case can compose them into the pipeline. Ports should not call `subscribe` or `block` on their own. Adapters are responsible for delegating calls to R2DBC, `WebClient`, or a broker client and returning a cold, contract-compliant `Publisher` that the use case can consume.
 
-## 4. Giữ quy tắc miền thuần và dễ kiểm thử
+## 4. Keep domain rules pure and easy to test
 
-Quy tắc miền không cần biết Reactor nếu bản thân phép tính là đồng bộ và thuần. Ví dụ:
+Domain rules do not need to know about Reactor if the calculation itself is synchronous and pure. For example:
 
 ~~~java
 enum OrderStatus {
@@ -150,13 +150,13 @@ record Order(
 }
 ~~~
 
-Phương thức register nhận dữ liệu đã được lấy từ các port và tạo một Order hợp lệ. Giá sản phẩm đến từ catalog, không lấy từ request client. Hàm không ghi database, không gửi message và không đọc đồng hồ hệ thống trực tiếp. ID và thời điểm được truyền vào để test có thể kiểm soát.
+The `register` method receives data already fetched from the ports and creates a valid `Order`. The product price comes from the catalog, not from the client request. The function does not write to the database, send messages, or read the system clock directly. The ID and timestamp are passed in so tests can control them.
 
-Trong ứng dụng thực tế, có thể dùng kiểu Money thay cho BigDecimal trực tiếp, áp dụng quy tắc làm tròn và currency rõ ràng. Ví dụ trên tập trung vào ranh giới giữa dữ liệu đầu vào và quyết định miền.
+In a real application, a `Money` type can be used instead of raw `BigDecimal`, applying explicit rounding and currency rules. The example above focuses on the boundary between input data and domain decisions.
 
-## 5. Điều phối use case bằng Mono
+## 5. Orchestrate the use case with Mono
 
-Use case có thể được triển khai như một application service. Hai truy vấn khách hàng và sản phẩm độc lập nên có thể thực hiện bằng Mono.zip. Sau khi có đủ dữ liệu, domain tạo Order. Cuối cùng, transaction chỉ bao quanh các thay đổi cục bộ cần commit cùng nhau:
+The use case can be implemented as an application service. The two queries for customer and product are independent, so they can be combined using `Mono.zip`. Once all required data is available, the domain creates the `Order`. Finally, the transaction wraps only the local changes that must commit together:
 
 ~~~java
 @Service
@@ -227,40 +227,40 @@ class RegisterOrderHandler {
 }
 ~~~
 
-Ranh giới trong đoạn code:
+Boundaries in the code snippet:
 
-1. Mono.defer trì hoãn validation và việc tạo Publisher con đến lúc subscription.
-2. Validation số lượng chạy trước khi gọi port, nên input sai không tạo truy vấn không cần thiết.
-3. Mono.zip kết hợp hai truy vấn độc lập. Nếu một truy vấn lỗi hoặc hoàn tất rỗng sau khi đã được ánh xạ thành lỗi miền, pipeline không tạo Order.
-4. Order.register thực hiện quyết định miền đồng bộ và thuần.
-5. TransactionalOperator bao quanh việc lưu Order và outbox event. Hai thao tác phải dùng cùng reactive transaction manager và cùng tài nguyên database.
-6. Kết quả chỉ được chuyển thành RegisterOrderResult sau khi Publisher transaction hoàn tất thành công.
+1. `Mono.defer` postpones validation and child `Publisher` creation until subscription time.
+2. Quantity validation runs before calling ports, so invalid input does not trigger unnecessary queries.
+3. `Mono.zip` combines two independent queries. If one query errors or completes empty after being mapped to a domain error, the pipeline does not create an `Order`.
+4. `Order.register` performs the synchronous, pure domain decision.
+5. `TransactionalOperator` wraps saving the `Order` and the outbox event. Both operations must use the same reactive transaction manager and the same database resource.
+6. The result is converted into `RegisterOrderResult` only after the transactional `Publisher` completes successfully.
 
-Đây là ví dụ minh họa các kiểu và exception cần được định nghĩa trong ứng dụng. Điều quan trọng là luồng phụ thuộc được thể hiện rõ và transaction không bao trùm các lời gọi mạng không thuộc database cục bộ.
+This is an illustrative example showing the types and exceptions that need to be defined in an application. What matters is that the dependency flow is explicit and the transaction does not span network calls outside the local database.
 
-## 6. Chọn toán tử theo quan hệ phụ thuộc
+## 6. Choose operators based on dependency relationships
 
-Toán tử nên phản ánh quan hệ giữa các bước nghiệp vụ:
+Operators should reflect the relationships between business steps:
 
-| Toán tử | Khi dùng | Ví dụ |
+| Operator | When to use | Example |
 |---|---|---|
-| map | Biến đổi đồng bộ, thuần từ một giá trị sang giá trị khác | Command thành domain value |
-| flatMap | Bước tiếp theo phụ thuộc vào kết quả bất đồng bộ trước đó | Tìm Order rồi tải chi tiết |
-| zip | Nhiều nguồn độc lập cần đủ kết quả để tính bước tiếp theo | Đọc Customer và Product |
-| concatMap | Xử lý các phần tử tuần tự, giữ thứ tự | Ghi các bản ghi theo thứ tự |
-| flatMap với concurrency | Xử lý độc lập nhiều nhánh đồng thời có giới hạn | Gọi API cho nhiều SKU |
-| switchIfEmpty | Nguồn hoàn tất rỗng và cần một nhánh thay thế | Cache miss sang repository |
-| onErrorMap | Chuyển lỗi kỹ thuật thành lỗi có ý nghĩa ở ranh giới | R2DBC exception thành PersistenceFailure |
+| `map` | Synchronous, pure transformation from one value to another | Command to domain value |
+| `flatMap` | Next step depends on the previous asynchronous result | Find `Order` then load details |
+| `zip` | Multiple independent sources whose results are all needed for the next step | Read `Customer` and `Product` |
+| `concatMap` | Process elements sequentially, preserving order | Write records in order |
+| `flatMap` with concurrency | Process multiple independent branches concurrently with a bound | Call an API for multiple SKUs |
+| `switchIfEmpty` | Source completes empty and needs an alternative branch | Cache miss to repository |
+| `onErrorMap` | Translate a technical error into a meaningful error at a boundary | R2DBC exception to `PersistenceFailure` |
 
-Không dùng flatMap cho mọi bước theo thói quen. Nếu bước sau cần kết quả bước trước, flatMap làm quan hệ phụ thuộc rõ. Nếu hai truy vấn độc lập, zip thể hiện tính độc lập. Nếu ghi theo thứ tự, concatMap dễ suy luận hơn flatMap đồng thời.
+Do not use `flatMap` for every step out of habit. If the next step needs the result of the previous step, `flatMap` makes that dependency explicit. If two queries are independent, `zip` expresses their independence. If writing sequentially, `concatMap` is easier to reason about than concurrent `flatMap`.
 
-Với một Flux nhiều phần tử, hãy đặt concurrency có giới hạn khi dùng flatMap. Không để một request tạo hàng nghìn lời gọi đồng thời đến database hoặc dịch vụ ngoài chỉ vì nguồn phát nhanh.
+For a `Flux` with many elements, set a bounded concurrency when using `flatMap`. Do not let one request trigger thousands of concurrent calls to a database or external service just because the upstream emits quickly.
 
-## 7. Đặt transaction đúng ranh giới
+## 7. Place transactions at the right boundary
 
-Transaction database nên bao quanh các thao tác database cần nguyên tử. Không nên mở transaction rồi chờ một HTTP call dài nếu side effect đó không được cùng transaction manager quản lý.
+A database transaction should wrap only the database operations that need atomicity. Do not open a transaction and wait for a long HTTP call if that side effect is not managed by the same transaction manager.
 
-Trong ví dụ, Order và Outbox event được ghi trong cùng transaction:
+In the example, the `Order` and Outbox event are written in the same transaction:
 
 ~~~java
 transaction.transactional(
@@ -269,44 +269,44 @@ transaction.transactional(
 );
 ~~~
 
-Nếu ghi Order thành công nhưng ghi Outbox thất bại, transaction rollback cả hai. Nếu commit thành công, worker có thể đọc outbox và phát event sau đó.
+If saving the `Order` succeeds but writing the Outbox fails, the transaction rolls back both. If the commit succeeds, a worker can read the outbox and publish the event afterward.
 
-Gửi message trực tiếp trong transaction database không làm message broker và database trở thành một transaction nguyên tử. Nếu message đã được broker nhận nhưng transaction database rollback, hai hệ thống có thể lệch trạng thái. Outbox giảm rủi ro bằng cách lưu ý định phát event cùng thay đổi nghiệp vụ; relay có thể giao ít nhất một lần và consumer cần idempotency để xử lý trùng.
+Sending a message directly inside a database transaction does not make the message broker and the database a single atomic transaction. If the broker has already received the message while the database transaction rolls back, the two systems can drift out of sync. The outbox pattern reduces this risk by persisting the intent to publish an event alongside the business state change; the relay can deliver at least once, and consumers need idempotency to handle duplicates.
 
-Không bọc toàn bộ request trong transaction nếu trước đó còn các truy vấn mạng chậm hoặc bước tính toán không cần giữ connection. Hãy xác định chính xác phần dữ liệu cần commit cùng nhau.
+Do not wrap an entire request in a transaction if slow network queries or computations precede it and do not need to hold a connection. Identify precisely which data changes must commit together.
 
-## 8. Side effect bên ngoài và quy trình nhiều bước
+## 8. External side effects and multi-step workflows
 
-Use case thực tế có thể cần giữ chỗ tồn kho, gọi thanh toán hoặc gửi thông báo. Những thao tác này nằm ngoài transaction database cục bộ. Có ba cách thường gặp:
+Real-world use cases may need to reserve inventory, process payments, or send notifications. These operations live outside the local database transaction. Three common approaches are:
 
-- Ghi outbox event và để worker xử lý bất đồng bộ sau commit.
-- Dùng saga/process manager khi nhiều service cần phối hợp và có bước bù trừ.
-- Gọi dịch vụ ngoài trước khi commit chỉ khi hợp đồng và khả năng rollback/compensation đã được thiết kế rõ.
+- Write an outbox event and let a worker process it asynchronously after commit.
+- Use a saga or process manager when multiple services must coordinate and compensation steps exist.
+- Call an external service before commit only when the contract and rollback/compensation capabilities are explicitly designed.
 
-Với đăng ký đơn hàng, hệ thống có thể lưu Order ở trạng thái PENDING_FULFILLMENT cùng event OrderRegistered. Worker đọc outbox, gửi yêu cầu giữ hàng. Khi có kết quả, một use case khác cập nhật trạng thái đơn hàng. Nếu event được gửi lại, consumer nhận diện event ID để tránh thực hiện side effect trùng.
+For order registration, the system can save the `Order` in `PENDING_FULFILLMENT` status together with an `OrderRegistered` event. A worker reads the outbox and sends a reservation request. When a result arrives, another use case updates the order status. If the event is redelivered, the consumer recognizes the event ID to avoid executing duplicate side effects.
 
-Không nên gọi payment hoặc inventory bên trong transaction R2DBC rồi giả định rollback database sẽ thu hồi thao tác ở service ngoài. Nếu cần bảo đảm nghiệp vụ xuyên nhiều hệ thống, phải mô hình hóa trạng thái trung gian, timeout, retry, idempotency và compensation.
+Do not call payment or inventory inside an R2DBC transaction and assume a database rollback will undo operations on external services. If business guarantees must span multiple systems, model intermediate states, timeouts, retries, idempotency, and compensation explicitly.
 
-## 9. Đưa lỗi về đúng ranh giới
+## 9. Bring errors to the right boundary
 
-Các lỗi nên được phân loại theo nơi có thể xử lý:
+Errors should be classified according to where they can be handled:
 
-| Loại lỗi | Ví dụ | Xử lý phù hợp |
+| Error Type | Example | Appropriate Handling |
 |---|---|---|
-| Validation | Số lượng âm, SKU rỗng | Trả lỗi đầu vào trước side effect |
-| Domain | Khách hàng không hoạt động, sản phẩm không bán | Trả lỗi nghiệp vụ có mã rõ |
-| Not found | Không có khách hàng hoặc sản phẩm | Ánh xạ thành kết quả 404 hoặc lỗi miền |
-| Transient infrastructure | Timeout, connection reset | Retry có giới hạn nếu thao tác an toàn |
-| Persistence | Constraint violation, database unavailable | Ánh xạ thành lỗi lưu trữ và để transaction rollback |
-| Unexpected | Lỗi lập trình hoặc invariant bị phá vỡ | Ghi nhận, trả lỗi 5xx và điều tra |
+| Validation | Negative quantity, blank SKU | Return input error before side effects |
+| Domain | Inactive customer, non-sellable product | Return business error with a clear code |
+| Not found | Customer or product does not exist | Map to 404 result or domain error |
+| Transient infrastructure | Timeout, connection reset | Bounded retry if the operation is safe |
+| Persistence | Constraint violation, database unavailable | Map to storage error and let transaction roll back |
+| Unexpected | Programming bug or broken invariant | Log, return 5xx error, and investigate |
 
-Không nên đặt một onErrorResume rộng ở giữa use case để biến mọi lỗi thành kết quả mặc định. Điều đó có thể làm mất tín hiệu rollback hoặc che giấu lỗi nghiệp vụ. Chuyển đổi lỗi kỹ thuật thành lỗi ứng dụng tại adapter hoặc ranh giới use case; ánh xạ lỗi ứng dụng thành HTTP status ở inbound adapter.
+Do not place a broad `onErrorResume` in the middle of a use case to turn every error into a default result. That can swallow rollback signals or hide business errors. Translate technical errors into application errors at the adapter or use case boundary; map application errors to HTTP statuses in the inbound adapter.
 
-Ví dụ, nếu repository phát lỗi kỹ thuật, adapter có thể dùng onErrorMap để tạo PersistenceFailure. Controller advice ánh xạ CustomerNotFound thành 404, InvalidOrderQuantity thành 400 và lỗi ngoài dự kiến thành 500. Không để controller biết chi tiết exception của R2DBC.
+For example, if a repository emits a technical error, the adapter can use `onErrorMap` to produce a `PersistenceFailure`. Controller advice maps `CustomerNotFound` to 404, `InvalidOrderQuantity` to 400, and unexpected errors to 500. Do not expose R2DBC exception details to the controller.
 
-## 10. Inbound adapter chỉ chuyển đổi giao thức
+## 10. Keep inbound adapters limited to protocol translation
 
-WebFlux controller nhận request, chuyển DTO thành command và gọi use case. Nó không nên tự truy vấn repository hoặc thực hiện quy tắc miền:
+A WebFlux controller receives a request, converts the DTO into a command, and calls the use case. It should not query repositories directly or implement domain rules:
 
 ~~~java
 @RestController
@@ -331,13 +331,13 @@ class RegisterOrderController {
 }
 ~~~
 
-Controller không gọi subscribe hoặc block. WebFlux quản lý subscription và chuyển kết quả thành HTTP response. Validation ở DTO có thể kiểm tra cấu trúc request; use case và domain vẫn phải bảo vệ invariant nghiệp vụ vì chúng có thể được gọi từ message listener hoặc adapter khác, không chỉ HTTP.
+The controller does not call `subscribe` or `block`. WebFlux manages the subscription and converts the result into an HTTP response. DTO validation can verify request structure; the use case and domain must still guard business invariants because they may be invoked from message listeners or other adapters, not just HTTP.
 
-HTTP status phụ thuộc hợp đồng API. Ví dụ trên trả 202 Accepted vì đơn hàng mới ở trạng thái chờ xử lý bất đồng bộ. Nếu use case tạo tài nguyên đã hoàn tất đồng bộ và tài nguyên có URI, 201 Created có thể phù hợp hơn.
+The HTTP status depends on the API contract. The example above returns `202 Accepted` because the new order is pending asynchronous fulfillment. If the use case creates a resource synchronously and the resource has a URI, `201 Created` may be more appropriate.
 
-## 11. Context và metadata xuyên suốt use case
+## 11. Context and metadata across the use case
 
-Thông tin như trace ID, tenant ID, locale hoặc deadline có thể được truyền qua Reactor Context nếu nó thuộc toàn subscription. Dữ liệu nghiệp vụ như SKU, quantity và order ID vẫn nên nằm trong command hoặc payload.
+Information such as trace ID, tenant ID, locale, or deadline can be passed via Reactor Context when it applies to the entire subscription. Business data such as SKU, quantity, and order ID should still live in the command or payload.
 
 ~~~java
 Mono<RegisterOrderResult> handle(RegisterOrderCommand command) {
@@ -349,30 +349,30 @@ Mono<RegisterOrderResult> handle(RegisterOrderCommand command) {
 }
 ~~~
 
-Đây là minh họa cách đọc metadata. Nếu tenant ảnh hưởng đến truy vấn hoặc quyền truy cập, use case phải đưa tenant vào port/query hoặc kiểm tra quyền rõ ràng; chỉ có mặt trong Context không tự bảo đảm an toàn. Không lưu secret vào Context rồi log toàn bộ context.
+This illustrates how to read metadata. If tenant affects queries or authorization, the use case must pass tenant explicitly to ports/queries or perform explicit permission checks; merely being present in the Context does not guarantee safety. Do not store secrets in Context and log the entire context.
 
-Khi pipeline chuyển scheduler bằng publishOn hoặc subscribeOn, Reactor Context vẫn đi theo subscription. ThreadLocal không có cùng bảo đảm vì nó gắn với thread; thư viện legacy cần cơ chế context propagation riêng nếu không thể đọc Reactor Context trực tiếp.
+When the pipeline switches schedulers using `publishOn` or `subscribeOn`, Reactor Context travels along with the subscription. `ThreadLocal` does not have the same guarantee because it is tied to a thread; legacy libraries need dedicated context propagation mechanisms if they cannot read Reactor Context directly.
 
-## 12. Cancellation và deadline là một phần của hợp đồng use case
+## 12. Cancellation and deadlines as part of the use case contract
 
-Trong WebFlux, client có thể ngắt kết nối trước khi use case hoàn tất. Cancellation truyền ngược qua subscription và các Publisher có thể dừng công việc nếu API bên dưới hỗ trợ. Tuy nhiên, cancellation không phải rollback phổ quát: một lệnh blocking đang chạy hoặc side effect đã commit có thể tiếp tục.
+In WebFlux, a client may disconnect before the use case finishes. Cancellation propagates upstream through the subscription, and Publishers can stop work if the underlying API supports it. However, cancellation is not a universal rollback: an in-flight blocking call or an already committed side effect may continue.
 
-Use case có thể áp dụng timeout cho dependency và deadline tổng. Timeout cần được tính trong cùng ngân sách request, không khởi tạo lại toàn bộ thời gian cho từng hop. Với thao tác ghi, dùng idempotency key nếu caller có thể retry sau khi không nhận được response.
+A use case can apply timeouts to dependencies and an overall deadline. Timeouts should be computed within the same request budget rather than resetting the full duration at each hop. For write operations, use an idempotency key if the caller might retry after failing to receive a response.
 
-Không nên bắt đầu một side effect không thể đảo ngược chỉ vì controller vẫn còn subscription. Hãy xác định điểm commit, điểm phát event và trạng thái nghiệp vụ khi caller hủy hoặc timeout.
+Do not initiate an irreversible side effect just because the controller still holds an active subscription. Define the commit point, the event emission point, and the business state when the caller cancels or times out.
 
-## 13. Kiểm thử theo từng ranh giới
+## 13. Test according to each boundary
 
-Một thiết kế có ranh giới rõ cho phép kiểm thử từng phần:
+A design with clear boundaries allows testing each layer independently:
 
-1. Domain test kiểm tra Order.register với dữ liệu hợp lệ và không hợp lệ.
-2. Use case unit test dùng fake/mock cho các port, kiểm tra thứ tự và kết quả điều phối.
-3. Transaction integration test dùng R2DBC database để xác nhận Order và Outbox cùng commit hoặc rollback.
-4. Adapter test kiểm tra mapping giữa HTTP/SQL/message và kiểu ứng dụng.
-5. WebTestClient test kiểm tra status, body, validation và ánh xạ lỗi.
-6. StepVerifier test kiểm tra tín hiệu, empty/error, demand và cancellation.
+1. Domain tests verify `Order.register` with valid and invalid data.
+2. Use case unit tests use fakes/mocks for ports to verify orchestration order and results.
+3. Transaction integration tests use an R2DBC database to confirm `Order` and Outbox commit or roll back together.
+4. Adapter tests verify mapping between HTTP/SQL/messages and application types.
+5. `WebTestClient` tests verify status codes, bodies, validation, and error mapping.
+6. `StepVerifier` tests verify signals, empty/error cases, demand, and cancellation.
 
-Ví dụ kiểm thử use case bằng StepVerifier:
+Example use case test using `StepVerifier`:
 
 ~~~java
 @Test
@@ -404,9 +404,9 @@ void registersOrderAndWritesOutbox() {
 }
 ~~~
 
-Ví dụ giả định test fixture đã cung cấp handler, transaction operator, clock, ID generator và các mock cần thiết. Unit test có thể dùng transaction operator phù hợp hoặc thay bằng cấu hình test; tính rollback thật phải được kiểm tra bằng integration test với database, không thể suy ra chỉ từ mock.
+This example assumes the test fixture already provides the handler, transaction operator, clock, ID generator, and required mocks. Unit tests can use a suitable transaction operator or swap in a test configuration; real rollback behavior must be verified with database integration tests rather than inferred solely from mocks.
 
-Một test validation nên xác nhận các port không được gọi:
+A validation test should verify that ports are never called:
 
 ~~~java
 StepVerifier.create(handler.handle(
@@ -418,35 +418,35 @@ StepVerifier.create(handler.handle(
 verifyNoInteractions(customerQuery, productQuery, orderStore, outboxStore);
 ~~~
 
-Test này xác nhận input sai bị chặn trước khi phát sinh I/O hoặc side effect. Nên bổ sung test khi khách hàng không tồn tại, sản phẩm không bán, một port lỗi, ghi outbox thất bại và transaction rollback.
+This test confirms that invalid input is rejected before causing I/O or side effects. Additional tests should cover missing customers, non-sellable products, port failures, outbox write failures, and transaction rollbacks.
 
-## 14. Những dấu hiệu của một use case reactive khó bảo trì
+## 14. Signs of a hard-to-maintain reactive use case
 
-| Dấu hiệu | Vấn đề | Hướng điều chỉnh |
+| Sign | Problem | Direction to Improve |
 |---|---|---|
-| Controller truy cập trực tiếp nhiều repository | HTTP adapter gánh cả orchestration và domain | Chuyển điều phối vào application use case |
-| Một method chứa toàn bộ map/flatMap lồng nhau | Không rõ bước nào thuộc trách nhiệm nào | Tách hàm theo ý nghĩa nghiệp vụ và port |
-| Gọi subscribe trong service | Tách pipeline khỏi caller, khó quản lý lỗi/cancel | Trả Publisher cho caller |
-| Gọi block để lấy kết quả | Chặn thread và phá composition | Ghép Publisher bằng flatMap/zip |
-| Domain phụ thuộc WebClient hoặc R2DBC | Quy tắc nghiệp vụ gắn với công nghệ | Dùng kiểu miền thuần và outbound ports |
-| Transaction bao quanh HTTP call dài | Giữ connection/lock và không rollback được side effect ngoài | Transaction cục bộ ngắn, outbox/saga |
-| onErrorResume biến mọi lỗi thành empty | Che giấu lỗi và có thể làm transaction commit | Phân loại lỗi và phục hồi tại ranh giới đúng |
-| flatMap không giới hạn với nguồn lớn | Tạo quá nhiều request đồng thời | Giới hạn concurrency và backpressure |
-| Dùng DTO hoặc entity database xuyên mọi tầng | Thay đổi schema/API lan rộng | Dùng command, result và domain model |
+| Controller accesses multiple repositories directly | HTTP adapter bears both orchestration and domain logic | Move orchestration into an application use case |
+| One method contains all nested `map`/`flatMap` calls | Unclear which step owns which responsibility | Extract functions aligned with business meaning and ports |
+| Calling `subscribe` inside a service | Detaches pipeline from caller, hard to manage errors/cancellation | Return a `Publisher` to the caller |
+| Calling `block` to obtain a result | Blocks thread and breaks composition | Compose Publishers using `flatMap`/`zip` |
+| Domain depends on `WebClient` or R2DBC | Business rules coupled to technology | Use pure domain types and outbound ports |
+| Transaction wraps a long HTTP call | Holds connections/locks and cannot roll back external side effects | Keep local transactions short; use outbox/saga |
+| `onErrorResume` turns all errors into empty | Hides errors and can cause unintended transaction commits | Classify errors and recover at the proper boundary |
+| Unbounded `flatMap` over a large source | Generates too many concurrent requests | Bound concurrency and apply backpressure |
+| Using DTOs or database entities across all layers | Schema/API changes ripple everywhere | Use commands, results, and domain models |
 
-## 15. Quy trình thiết kế một use case bằng pipeline
+## 15. Workflow for designing a use case as a pipeline
 
-Khi chuyển một yêu cầu nghiệp vụ thành pipeline reactive, hãy làm theo thứ tự:
+When turning a business requirement into a reactive pipeline, follow this order:
 
-1. **Viết rõ đầu vào và kết quả:** xác định command, dữ liệu cần đọc và trạng thái trả về.
-2. **Xác định invariant miền:** đặt quy tắc trong domain model hoặc domain service thuần.
-3. **Liệt kê các port:** chỉ khai báo những khả năng mà use case cần từ hệ thống ngoài.
-4. **Vẽ quan hệ phụ thuộc:** dùng zip cho các truy vấn độc lập, flatMap cho bước phụ thuộc và concatMap cho xử lý tuần tự.
-5. **Đặt ranh giới transaction:** chỉ bao quanh các thay đổi cục bộ cần nguyên tử.
-6. **Tách side effect phân tán:** dùng outbox, idempotency hoặc saga khi có nhiều hệ thống.
-7. **Định nghĩa lỗi và cancellation:** quyết định lỗi nào được phục hồi, lỗi nào phải rollback và timeout nào áp dụng.
-8. **Giữ adapter mỏng:** chuyển đổi giao thức, gọi use case và ánh xạ kết quả.
-9. **Kiểm thử từng lớp:** domain, use case, transaction, adapter và HTTP.
-10. **Quan sát pipeline:** đặt metric/tracing ở ranh giới có ý nghĩa, giới hạn concurrency và queue theo capacity.
+1. **Write down inputs and outcomes clearly:** define the command, data to read, and returned state.
+2. **Identify domain invariants:** place rules in pure domain models or domain services.
+3. **List the ports:** declare only the capabilities the use case needs from external systems.
+4. **Map dependency relationships:** use `zip` for independent queries, `flatMap` for dependent steps, and `concatMap` for sequential processing.
+5. **Set transaction boundaries:** wrap only the local changes that must be atomic.
+6. **Separate distributed side effects:** use outbox, idempotency, or sagas when multiple systems are involved.
+7. **Define errors and cancellation:** decide which errors are recoverable, which must trigger rollback, and which timeouts apply.
+8. **Keep adapters thin:** translate protocols, invoke the use case, and map the result.
+9. **Test each layer:** domain, use case, transaction, adapter, and HTTP.
+10. **Observe the pipeline:** place metrics/tracing at meaningful boundaries, and bound concurrency and queues according to capacity.
 
-Một use case reactive tốt biểu diễn rõ điều kiện đầu vào, thứ tự phụ thuộc, quy tắc miền, ranh giới lưu trữ và kết quả. Mono/Flux giúp ghép các thao tác bất đồng bộ; kiến trúc ứng dụng quyết định trách nhiệm của từng đoạn. Khi adapter chỉ xử lý giao thức, domain giữ invariant, application service điều phối và transaction/outbox được đặt đúng ranh giới, pipeline sẽ dễ đọc, kiểm thử và thay đổi mà không làm lẫn lộn side effect giữa các hệ thống.
+A well-designed reactive use case clearly expresses input preconditions, dependency ordering, domain rules, persistence boundaries, and outcomes. `Mono`/`Flux` help compose asynchronous operations; application architecture defines the responsibility of each segment. When adapters only handle protocols, the domain enforces invariants, the application service orchestrates, and transactions/outbox are placed at the right boundaries, the pipeline becomes easy to read, test, and evolve without entangling side effects across systems.

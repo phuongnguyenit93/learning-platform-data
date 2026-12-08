@@ -1,30 +1,30 @@
-# Thực hiện tuần tự, lựa chọn và lặp
+# Sequential Execution, Selection, and Iteration
 
-Một chương trình tính tiền mua hàng có thể phải đọc đơn giá, kiểm tra số lượng, tính thành tiền, xét điều kiện miễn phí vận chuyển và thực hiện cùng quy trình cho nhiều đơn hàng. Nhìn bề ngoài đây là một công việc duy nhất, nhưng cách chương trình vận hành phụ thuộc vào ba cấu trúc điều khiển nền tảng:
+A purchase-checkout program may have to read unit prices, check quantities, compute totals, evaluate free-shipping conditions, and perform the same workflow across many orders. On the surface this looks like a single job, yet how the program operates depends on three foundational control structures:
 
-- **Thực hiện tuần tự (sequence):** làm các bước theo một thứ tự xác định.
-- **Lựa chọn (selection):** quyết định nhánh thực hiện theo một điều kiện.
-- **Lặp (iteration):** thực hiện một khối thao tác nhiều lần trong khi hoặc cho đến khi điều kiện xác định được thỏa.
+- **Sequence:** executing steps in a defined order.
+- **Selection:** deciding which branch to execute based on a condition.
+- **Iteration:** executing a block of operations multiple times while or until a specified condition is satisfied.
 
-Ba cấu trúc này là nền tảng để mô tả và triển khai phần lớn thuật toán có cấu trúc. Chúng kết nối tư duy tính toán với logic mệnh đề, thao tác trên dữ liệu, bất biến, độ phức tạp và việc chương trình xử lý yêu cầu từ hệ điều hành, mạng hoặc cơ sở dữ liệu. Điều quan trọng không chỉ là nhớ cú pháp `if` và `for`, mà còn biết **trạng thái thay đổi ra sao, vì sao nhánh được chọn, điều gì khiến vòng lặp dừng và kết quả nào được bảo đảm**.
+These three structures form the foundation for describing and implementing most structured algorithms. They connect computational thinking with propositional logic, operations on data, invariants, complexity, and how programs handle requests from operating systems, networks, or databases. What matters is not merely remembering `if` and `for` syntax, but knowing **how state changes, why a branch is chosen, what makes a loop stop, and what result is guaranteed**.
 
-## 1. Từ đặc tả bài toán đến luồng điều khiển
+## 1. From Problem Specification to Control Flow
 
-Một **thuật toán** là tập hữu hạn các quy tắc, bước tính toán được xác định đủ rõ để giải một lớp bài toán. Khi viết chương trình, ta cần làm rõ:
+An **algorithm** is a finite set of rules and computational steps defined clearly enough to solve a class of problems. When writing a program, we must clarify:
 
-1. **Đầu vào:** giá trị hoặc trạng thái ban đầu nào được cung cấp?
-2. **Đầu ra:** kết quả có ý nghĩa gì, thuộc miền giá trị nào?
-3. **Tiền điều kiện:** điều gì phải đúng về dữ liệu trước khi chạy?
-4. **Hậu điều kiện:** nếu kết thúc thành công, điều gì phải đúng về kết quả và trạng thái?
-5. **Luồng điều khiển:** bước nào chạy trước, điều kiện nào chọn nhánh và thao tác nào lặp lại?
+1. **Input:** what initial values or states are provided?
+2. **Output:** what does the result mean, and to what value domain does it belong?
+3. **Precondition:** what must be true of the data before execution?
+4. **Postcondition:** if execution succeeds, what must be true of the result and state?
+5. **Control flow:** which step runs first, which condition selects a branch, and which operation repeats?
 
-Ví dụ, đặc tả hàm tính tổng của `n` số nguyên không chỉ nói “cộng các số”. Ta cần biết `n` có thể bằng 0 hay không, số nguyên có thể âm không, tổng có được phép tràn kiểu dữ liệu không, và danh sách đầu vào có bị sửa không. Sau đó mới chọn luồng điều khiển phù hợp.
+For example, specifying a function that sums `n` integers does not merely say "add the numbers." We need to know whether `n` can be 0, whether integers can be negative, whether the sum is allowed to overflow data types, and whether the input list is mutated. Only then do we choose an appropriate control flow.
 
-### Trạng thái của chương trình
+### Program State
 
-**Trạng thái (state)** gồm các giá trị hiện tại có ảnh hưởng đến những bước tiếp theo: biến, phần tử mảng, vị trí đọc tệp, bản ghi dữ liệu hoặc thông tin về lỗi. Lệnh gán `x = x + 1` trong Python có nghĩa **tính giá trị mới từ giá trị cũ rồi gán lại cho `x`**, không phải phương trình đại số `x=x+1`.
+**State** consists of the current values that affect subsequent steps: variables, array elements, file read positions, database records, or error flags. An assignment statement `x = x + 1` in Python means **compute a new value from the old value and assign it back to `x`**, not the algebraic equation `x=x+1`.
 
-Ví dụ:
+Example:
 
 ```python
 x = 2
@@ -33,21 +33,21 @@ x = x * 2
 print(x)  # 10
 ```
 
-Ta có thể mô phỏng từng bước:
+We can trace step by step:
 
-| Bước | Thao tác | `x` sau bước |
+| Step | Operation | `x` after step |
 | --- | --- | ---: |
-| Khởi tạo | `x = 2` | 2 |
-| Cập nhật | `x = x + 3` | 5 |
-| Cập nhật | `x = x * 2` | 10 |
+| Initialize | `x = 2` | 2 |
+| Update | `x = x + 3` | 5 |
+| Update | `x = x * 2` | 10 |
 
-Đảo thứ tự hai phép cập nhật cho kết quả khác: từ `x=2`, nếu nhân 2 trước rồi cộng 3 thì được 7. Đó là lý do **thứ tự thực hiện** phải là một phần của lời giải.
+Reversing the order of the two updates yields a different result: starting from `x=2`, multiplying by 2 first and then adding 3 produces 7. That is why **execution order** must be part of the solution.
 
-## 2. Thực hiện tuần tự: khi các bước phụ thuộc lẫn nhau
+## 2. Sequential Execution: When Steps Depend on Each Other
 
-**Thực hiện tuần tự** là cơ chế chạy các lệnh theo thứ tự được quy định, mỗi bước sử dụng trạng thái do các bước trước tạo ra. Trong mã dạng thủ tục đơn giản, lệnh kế tiếp chạy khi lệnh trước hoàn tất bình thường, trừ khi có cơ chế chuyển hướng như `return`, ngoại lệ hoặc lời gọi không kết thúc.
+**Sequential execution** is the mechanism of running statements in a prescribed order, with each step using the state produced by preceding steps. In simple procedural code, the next statement runs when the previous one completes normally, unless a control transfer occurs such as `return`, an exception, or a non-terminating call.
 
-Ví dụ tính thành tiền bằng **đơn vị đồng nguyên**:
+Example computing total amount in **integer VND units**:
 
 ```python
 unit_price = 25_000
@@ -60,46 +60,46 @@ total = subtotal - discount
 print(total)  # 70000
 ```
 
-Trình tự ở đây là:
+The sequence here is:
 
 ```text
-Nhận đơn giá và số lượng
+Receive unit price and quantity
           |
           v
-Tính subtotal = unit_price * quantity
+Compute subtotal = unit_price * quantity
           |
           v
-Xác định discount
+Determine discount
           |
           v
-Tính total = subtotal - discount
+Compute total = subtotal - discount
           |
           v
-Trả kết quả
+Return result
 ```
 
-Không thể tính đúng `total` trước khi biết `subtotal` và `discount`, trừ khi biểu thức được viết lại theo cách tương đương. **Phụ thuộc dữ liệu** giúp xác định thứ tự cần thiết, còn những thao tác độc lập có thể được sắp xếp lại nếu không thay đổi hành vi quan sát được.
+`total` cannot be computed properly before `subtotal` and `discount` are known, unless the expression is rewritten in an equivalent way. **Data dependencies** determine necessary ordering, whereas independent operations can be reordered if observable behavior does not change.
 
-### Phân biệt biểu thức và tác dụng phụ
+### Distinguishing Expressions from Side Effects
 
-Các phép tính thuần túy như `a+b` chỉ tạo ra giá trị. Nhưng thao tác như ghi tệp, gửi yêu cầu HTTP hoặc cập nhật cơ sở dữ liệu có **tác dụng phụ**: nó làm thay đổi một trạng thái bên ngoài hàm.
+Pure computations like `a+b` only produce a value. By contrast, operations like writing a file, sending an HTTP request, or updating a database have **side effects**: they alter state outside the function.
 
-Ví dụ:
+Example:
 
 ```text
-1. Ghi kết quả vào cơ sở dữ liệu
-2. Gửi thông báo "Đã lưu thành công"
+1. Write result to database
+2. Send notification "Saved successfully"
 ```
 
-Nếu đảo thứ tự, người dùng có thể nhận thông báo trước khi dữ liệu thực sự được lưu. Nếu ghi dữ liệu thất bại, việc gửi thông báo sai còn tạo ra mâu thuẫn. Vì vậy, tính tuần tự có ý nghĩa cả trong thuật toán lẫn quy trình làm việc với hệ thống.
+If the order is reversed, the user might receive a notification before the data is actually saved. If saving fails, sending a false notification creates an inconsistency. Thus, sequencing matters both inside algorithms and in system workflows.
 
-Tuy nhiên, **thứ tự lệnh trong một tiến trình không tự bảo đảm giao dịch nguyên tử**. Đối với nhiều thao tác ghi liên quan nhau, còn cần cơ chế transaction, xử lý lỗi và quy định thời điểm xác nhận thành công.
+However, **statement order within a single process does not by itself guarantee atomic transactions**. For multiple related writes, transaction mechanisms, error handling, and rules defining when success is confirmed are also required.
 
-## 3. Lựa chọn: rẽ nhánh dựa trên điều kiện logic
+## 3. Selection: Branching Based on Logical Conditions
 
-**Lựa chọn** cho chương trình thực hiện những bước khác nhau tùy một biểu thức điều kiện. Trong logic hai giá trị, điều kiện có kết quả **đúng** hoặc **sai**.
+**Selection** lets a program execute different steps depending on a conditional expression. In two-valued logic, a condition evaluates to **true** or **false**.
 
-Ví dụ, một cửa hàng quy định miễn phí vận chuyển nếu tổng tiền hàng **từ 200.000 đồng trở lên**:
+For example, a store offers free shipping if the order subtotal is **200,000 VND or more**:
 
 ```python
 subtotal = 230_000
@@ -113,54 +113,54 @@ payable = subtotal + shipping_fee
 print(payable)  # 230000
 ```
 
-Điều kiện `subtotal >= 200_000` xác định nhánh. Nếu `subtotal=200_000`, điều kiện vẫn **đúng**. Việc chọn `>=` thay vì `>` quyết định chính xác hành vi ở giá trị biên.
+The condition `subtotal >= 200_000` determines the branch. If `subtotal=200_000`, the condition is still **true**. Choosing `>=` instead of `>` determines the exact behavior at the boundary value.
 
-### Sơ đồ điều khiển của một phép lựa chọn
+### Control Diagram of a Selection
 
 ```mermaid
 flowchart TD
-    A["Có subtotal hợp lệ"] --> B{"subtotal >= 200000?"}
-    B -- "Đúng" --> C["shipping_fee = 0"]
-    B -- "Sai" --> D["shipping_fee = 30000"]
+    A["Have valid subtotal"] --> B{"subtotal >= 200000?"}
+    B -- "True" --> C["shipping_fee = 0"]
+    B -- "False" --> D["shipping_fee = 30000"]
     C --> E["payable = subtotal + shipping_fee"]
     D --> E
-    E --> F["Trả payable"]
+    E --> F["Return payable"]
 ```
 
-Hình thoi biểu thị **điểm quyết định**; sau hai nhánh, luồng điều khiển được nối lại. Với cấu trúc `if/else` này, đúng một trong hai khối được thực hiện.
+The diamond denotes a **decision point**; after the two branches, control flow rejoins. With this `if/else` structure, exactly one of the two blocks executes.
 
-### `if`, `elif` và `else`
+### `if`, `elif`, and `else`
 
-Khi có nhiều mức phân loại, có thể dùng chuỗi nhánh có thứ tự:
+When there are multiple classification tiers, an ordered branch chain can be used:
 
 ```python
 def classify_score(score: int) -> str:
     if not 0 <= score <= 100:
-        raise ValueError("Điểm phải trong [0, 100]")
+        raise ValueError("Score must be in [0, 100]")
     if score >= 85:
-        return "Giỏi"
+        return "Excellent"
     elif score >= 70:
-        return "Khá"
+        return "Good"
     elif score >= 50:
-        return "Đạt"
+        return "Pass"
     else:
-        return "Chưa đạt"
+        return "Fail"
 ```
 
-Các điều kiện được kiểm tra từ trên xuống. Ngay khi một nhánh phù hợp được chọn, những nhánh còn lại trong chuỗi đó bị bỏ qua. Điều kiện `score >= 85` phải được xét **trước** `score >= 70`; nếu đảo thứ tự, điểm 90 sẽ bị xếp vào nhánh “Khá”.
+Conditions are checked top to bottom. As soon as a matching branch is selected, remaining branches in that chain are skipped. `score >= 85` must be checked **before** `score >= 70`; if reversed, a score of 90 would fall into the "Good" branch.
 
-| Điểm | Nhánh đầu tiên đúng | Kết quả |
+| Score | First True Branch | Result |
 | ---: | --- | --- |
-| 49 | Không có ngưỡng nào ở trên | Chưa đạt |
-| 50 | `score >= 50` | Đạt |
-| 70 | `score >= 70` | Khá |
-| 85 | `score >= 85` | Giỏi |
-| 100 | `score >= 85` | Giỏi |
-| 101 | Không thuộc miền hợp lệ | Lỗi dữ liệu |
+| 49 | None of the thresholds above | Fail |
+| 50 | `score >= 50` | Pass |
+| 70 | `score >= 70` | Good |
+| 85 | `score >= 85` | Excellent |
+| 100 | `score >= 85` | Excellent |
+| 101 | Outside valid domain | Data error |
 
-### Nhiều `if` độc lập khác với chuỗi `if/elif`
+### Multiple Independent `if`s vs. an `if/elif` Chain
 
-Các lệnh `if` độc lập có thể **cùng thực hiện**, trong khi `if/elif/else` chỉ chọn một nhánh của chuỗi.
+Independent `if` statements can **all execute**, whereas `if/elif/else` selects only one branch in the chain.
 
 ```python
 flags = []
@@ -168,31 +168,31 @@ temperature = 39
 humidity = 90
 
 if temperature >= 38:
-    flags.append("Nhiệt độ cao")
+    flags.append("High temperature")
 if humidity >= 85:
-    flags.append("Độ ẩm cao")
+    flags.append("High humidity")
 
-print(flags)  # Cả hai cảnh báo
+print(flags)  # Both alerts
 ```
 
-Nếu thay bằng `if ... elif ...`, chương trình sẽ chỉ giữ một cảnh báo, dù cả hai điều kiện đều đúng. Cần quyết định **các trường hợp có loại trừ nhau không** trước khi chọn cú pháp.
+If replaced with `if ... elif ...`, the program would keep only one alert even when both conditions are true. One must decide **whether cases are mutually exclusive** before choosing the syntax.
 
-## 4. Điều kiện Boolean và quy tắc ưu tiên
+## 4. Boolean Conditions and Precedence Rules
 
-Một điều kiện có thể được ghép từ các phép so sánh bằng các toán tử logic:
+A condition can combine comparisons using logical operators:
 
-- `and`: đúng khi **cả hai** vế đúng.
-- `or`: đúng khi **ít nhất một** vế đúng.
-- `not`: đảo giá trị đúng/sai.
+- `and`: true when **both** sides are true.
+- `or`: true when **at least one** side is true.
+- `not`: inverts true/false.
 
 | `A` | `B` | `A and B` | `A or B` | `not A` |
 | --- | --- | --- | --- | --- |
-| Sai | Sai | Sai | Sai | Đúng |
-| Sai | Đúng | Sai | Đúng | Đúng |
-| Đúng | Sai | Sai | Đúng | Sai |
-| Đúng | Đúng | Đúng | Đúng | Sai |
+| False | False | False | False | True |
+| False | True | False | True | True |
+| True | False | False | True | False |
+| True | True | True | True | False |
 
-**Ví dụ:** chỉ cho phép người học mở bài kiểm tra khi đã đăng nhập **và** có quyền truy cập khóa:
+**Example:** allow a learner to open a quiz only when logged in **and** having course access:
 
 ```python
 if is_logged_in and has_course_access:
@@ -201,51 +201,51 @@ else:
     show_access_message()
 ```
 
-Nếu dùng `or` ở đây, chỉ cần thỏa một điều kiện là đủ, có thể dẫn tới sai quy tắc phân quyền.
+Using `or` here would require satisfying only one condition, potentially violating authorization rules.
 
-### Ưu tiên toán tử và dấu ngoặc
+### Operator Precedence and Parentheses
 
-Trong Python, `not` có mức ưu tiên cao hơn `and`, và `and` cao hơn `or`. Dù vậy, với điều kiện dài, nên đặt ngoặc để diễn tả ý định:
+In Python, `not` has higher precedence than `and`, and `and` has higher precedence than `or`. Even so, with long conditions, parentheses should be added to express intent clearly:
 
 ```python
 eligible = (age >= 18 and has_valid_id) or has_special_approval
 ```
 
-Quy tắc này khác với:
+This rule differs from:
 
 ```python
 eligible = age >= 18 and (has_valid_id or has_special_approval)
 ```
 
-Ví dụ người có `age=16`, `has_valid_id=False` và `has_special_approval=True`: biểu thức đầu đúng, biểu thức thứ hai sai. Chỉ thêm hoặc chuyển dấu ngoặc đã thay đổi **quy tắc nghiệp vụ**.
+For someone with `age=16`, `has_valid_id=False`, and `has_special_approval=True`: the first expression is true while the second is false. Merely adding or moving parentheses changes the **business rule**.
 
-### Đánh giá ngắn mạch (short-circuit)
+### Short-Circuit Evaluation
 
-Trong Python, toán tử `and` và `or` có thể bỏ qua vế phải khi kết quả đã được xác định. Đây là cơ chế **đánh giá ngắn mạch**.
+In Python, `and` and `or` may skip evaluating the right-hand side once the result is already determined. This is **short-circuit evaluation**.
 
 ```python
 items = []
 if items and items[0] == "admin":
-    print("Có phần tử đầu là admin")
+    print("First element is admin")
 ```
 
-Vì `items` rỗng, Python không đánh giá `items[0]`, nên tránh lỗi truy cập chỉ số. Một ví dụ dùng điều kiện rõ hơn:
+Because `items` is empty, Python does not evaluate `items[0]`, avoiding an index error. A clearer explicit condition:
 
 ```python
 if len(items) > 0 and items[0] == "admin":
-    print("Có phần tử đầu là admin")
+    print("First element is admin")
 ```
 
-Không nên gắn các tác dụng phụ quan trọng vào vế phải rồi mặc định nó **luôn được chạy**, vì ngắn mạch có thể bỏ qua vế đó.
+One should not attach important side effects to the right-hand side and assume it **always runs**, because short-circuiting can skip it.
 
-## 5. Lặp: xử lý một tập phần tử hoặc thực hiện tới khi đạt mục tiêu
+## 5. Iteration: Processing a Collection or Repeating Until a Goal
 
-**Vòng lặp (loop)** là cấu trúc lặp lại một khối thao tác. Vòng lặp có thể được điều khiển bởi:
+A **loop** is a structure that repeats a block of operations. A loop can be controlled by:
 
-- **Số lần hoặc tập phần tử xác định:** ví dụ xử lý từng dòng trong danh sách; thường dùng `for`.
-- **Một điều kiện trạng thái:** ví dụ tiếp tục tìm đến khi hết khoảng tìm kiếm; thường dùng `while`.
+- **A fixed count or collection of elements:** e.g., processing each line in a list; commonly uses `for`.
+- **A state condition:** e.g., continuing to search until the search interval is empty; commonly uses `while`.
 
-### Duyệt tập dữ liệu bằng `for`
+### Iterating Over a Dataset with `for`
 
 ```python
 scores = [7, 9, 6, 8]
@@ -257,18 +257,18 @@ for score in scores:
 print(total)  # 30
 ```
 
-Vòng lặp có bốn lượt, mỗi lượt lấy một phần tử và cập nhật `total`. Theo cách hiểu đơn giản, `total` là **biến tích lũy (accumulator)**.
+The loop runs four iterations, each taking one element and updating `total`. Simply put, `total` is an **accumulator** variable.
 
-| Lượt | `score` | `total` trước lượt | `total` sau lượt |
+| Iteration | `score` | `total` before pass | `total` after pass |
 | ---: | ---: | ---: | ---: |
 | 1 | 7 | 0 | 7 |
 | 2 | 9 | 7 | 16 |
 | 3 | 6 | 16 | 22 |
 | 4 | 8 | 22 | 30 |
 
-**Trường hợp rỗng:** nếu `scores=[]`, thân vòng lặp không chạy lần nào và `total` vẫn là 0. Điều này hợp lý với tổng của tập rỗng theo quy ước thông thường, nhưng **trung bình cộng** của tập rỗng không thể tính bằng cách chia cho số phần tử 0.
+**Empty case:** if `scores=[]`, the loop body does not run at all and `total` stays 0. This makes sense for the sum of an empty set by standard convention, whereas the **arithmetic mean** of an empty set cannot be computed by dividing by 0 elements.
 
-### Lặp theo điều kiện với `while`
+### Condition-Controlled Iteration with `while`
 
 ```python
 balance = 23
@@ -280,43 +280,43 @@ while balance >= step:
 print(balance)  # 3
 ```
 
-Mỗi lượt giảm `balance` đi 5. Vòng lặp dừng khi `balance < 5`. Nếu `step=0` mà không kiểm tra đầu vào, điều kiện vẫn đúng nhưng `balance` không đổi, khiến vòng lặp có nguy cơ chạy mãi.
+Each iteration reduces `balance` by 5. The loop stops when `balance < 5`. If `step=0` without input validation, the condition remains true while `balance` does not change, putting the loop at risk of running forever.
 
-Với bài toán lấy phần dư, dùng trực tiếp `balance % step` là gọn hơn khi `step>0`; ví dụ `23 % 5 == 3`. Vòng lặp trên vẫn hữu ích để hiểu **cơ chế lặp và điều kiện dừng**.
+For finding a remainder, using `balance % step` directly is cleaner when `step>0`; e.g., `23 % 5 == 3`. The loop above remains useful for understanding **loop mechanics and termination conditions**.
 
-### So sánh `for` và `while`
+### Comparing `for` and `while`
 
-| Tình huống | Cấu trúc dễ hiểu | Lý do |
+| Situation | Clearer Structure | Reason |
 | --- | --- | --- |
-| Duyệt từng phần tử trong danh sách | `for item in items` | Số lượt gắn với số phần tử có sẵn. |
-| Chạy đúng `n` lượt | `for i in range(n)` | Biết số lượt; xử lý cả `n=0`. |
-| Lặp đến khi hội tụ hoặc đến điều kiện dừng | `while condition` | Không biết trước chính xác số lượt. |
-| Nhận dữ liệu đến tín hiệu kết thúc | `while` hoặc `for` trên nguồn dữ liệu | Cần xác định khi nào nguồn kết thúc. |
+| Iterate over each item in a list | `for item in items` | Iteration count ties directly to available items. |
+| Run exactly `n` times | `for i in range(n)` | Count is known; handles `n=0` too. |
+| Repeat until convergence or stopping condition | `while condition` | Exact iteration count not known in advance. |
+| Consume data until end-of-stream signal | `while` or `for` over data source | Must define when the source ends. |
 
-`while` cũng có thể diễn đạt hành vi của `for`, và ngược lại có trường hợp chuyển đổi được. Hãy ưu tiên cấu trúc giúp **điều kiện dừng và dữ liệu thay đổi** dễ kiểm tra nhất.
+`while` can express the behavior of `for`, and vice versa in convertible cases. Prefer the structure that makes **the stopping condition and changing data** easiest to inspect.
 
-## 6. Trạng thái, bất biến và điều kiện kết thúc vòng lặp
+## 6. State, Invariants, and Loop Termination Conditions
 
-Vòng lặp chỉ đáng tin khi ta hiểu điều gì đúng **trước mỗi lượt**, cách nó được duy trì và vì sao vòng lặp sẽ kết thúc. Hai khái niệm hỗ trợ là:
+A loop is trustworthy only when we understand what holds **before each iteration**, how it is maintained, and why the loop will terminate. Two supporting concepts are:
 
-**Bất biến vòng lặp (loop invariant):** tính chất phải đúng ở điểm kiểm tra điều kiện của mỗi lượt, kể cả lúc ban đầu và khi vòng lặp kết thúc.
+**Loop invariant:** a property that must hold at the condition-check point of every iteration, including at the start and when the loop exits.
 
-**Đại lượng tiến triển (variant/ranking function):** đại lượng có cận dưới và giảm nghiêm ngặt qua những lượt không kết thúc, giúp lập luận không có vòng lặp vô hạn trong các giả định đã nêu.
+**Progress measure (variant / ranking function):** a quantity with a lower bound that strictly decreases across non-terminating iterations, enabling an argument that there is no infinite loop under the stated assumptions.
 
-### Ví dụ: tính tổng từ 1 đến `n`
+### Example: Summing from 1 to `n`
 
-Giả sử `n` là số nguyên không âm. Ta muốn tính:
+Assume `n` is a non-negative integer. We want to compute:
 
 \[
 S(n)=1+2+\cdots+n=\frac{n(n+1)}{2}.
 \]
 
-Một thuật toán dùng vòng lặp:
+A loop-based algorithm:
 
 ```python
 def sum_first_n(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     total = 0
     i = 1
@@ -326,38 +326,38 @@ def sum_first_n(n: int) -> int:
     return total
 ```
 
-Ở đầu mỗi lượt, có thể dùng bất biến:
+At the start of each iteration, we can use the invariant:
 
 \[
 1\le i\le n+1,\qquad
 total=\sum_{k=1}^{i-1}k=\frac{(i-1)i}{2}.
 \]
 
-**Khởi tạo:** `i=1`, `total=0`, đúng bằng tổng của không phần tử.
+**Initialization:** `i=1`, `total=0`, which equals the sum of zero elements.
 
-**Duy trì:** nếu `i\le n`, cộng `i` vào `total` rồi tăng `i` lên 1. Khi đó `total` bằng tổng từ 1 đến `i-1` của lượt kế tiếp.
+**Maintenance:** if `i\le n`, add `i` to `total` then increment `i` by 1. Then `total` equals the sum from 1 to `i-1` for the next iteration.
 
-**Kết thúc:** vòng lặp dừng khi `i>n`. Kết hợp bất biến `i\le n+1`, ta có `i=n+1` và `total=n(n+1)/2`.
+**Termination:** the loop stops when `i>n`. Combined with the invariant `i\le n+1`, we have `i=n+1` and `total=n(n+1)/2`.
 
-**Tiến triển:** với mỗi lượt còn chạy, đại lượng nguyên không âm `n-i+1` giảm 1; vì vậy vòng lặp dừng sau hữu hạn lượt.
+**Progress:** on each continuing iteration, the non-negative integer `n-i+1` decreases by 1; hence the loop stops in finitely many iterations.
 
-Nếu `n=0`, vòng lặp không chạy và trả 0, phù hợp công thức. Trong Python, số nguyên có độ chính xác tùy ý, nhưng nếu triển khai trên kiểu số cố định trong ngôn ngữ khác, phải xét **tràn số** khi `n` lớn.
+If `n=0`, the loop does not run and returns 0, matching the formula. In Python, integers have arbitrary precision, yet if implemented with fixed-width numeric types in another language, **overflow** must be examined for large `n`.
 
-Mục đích của việc viết bất biến không phải trang trí phần giải thích. Nó là phương tiện kiểm tra xem một thuật toán có xử lý đúng mọi lượt, kể cả **lượt đầu, lượt cuối và trường hợp không có lượt nào**.
+The purpose of writing an invariant is not to decorate the explanation. It is a tool to verify that an algorithm handles every iteration properly, including **the first pass, the last pass, and the zero-pass case**.
 
-## 7. Kết hợp ba cấu trúc trong một bài toán thực tế
+## 7. Combining All Three Structures in a Practical Problem
 
-Một chương trình xử lý log dịch vụ nhận danh sách bản ghi yêu cầu. Mỗi bản ghi có:
+A service log-processing program receives a list of request records. Each record has:
 
-- `status` bằng `"ok"` hoặc `"error"`;
-- nếu `status == "ok"`, có thêm `duration_ms` là số nguyên không âm biểu thị thời gian xử lý;
-- nếu `status == "error"`, trường `duration_ms` không cần có.
+- `status` equal to `"ok"` or `"error"`;
+- if `status == "ok"`, also `duration_ms`, a non-negative integer representing processing time;
+- if `status == "error"`, the `duration_ms` field need not be present.
 
-Yêu cầu: đếm tổng số yêu cầu, số thành công, số lỗi, số yêu cầu thành công **chậm hơn ngưỡng** và thời gian trung bình của các yêu cầu thành công. Nếu không có yêu cầu thành công, trung bình được trả là `None`.
+Requirement: count total requests, successes, errors, successful requests **slower than a threshold**, and the average duration of successful requests. If there are no successful requests, average is returned as `None`.
 
-### 7.1. Đặc tả trước khi viết mã
+### 7.1. Specification Before Writing Code
 
-Cho danh sách `R` gồm `n` bản ghi. Đặt:
+Given list `R` of `n` records. Define:
 
 \[
 \begin{aligned}
@@ -367,28 +367,28 @@ L &= \#\{r\in R:r.status="ok"\land r.duration\_ms>T\}.
 \end{aligned}
 \]
 
-`T` là ngưỡng được cung cấp, đo bằng mili giây. Các bản ghi có thời gian **bằng đúng `T`** không được tính là chậm, vì đặc tả dùng `>`.
+`T` is the given threshold, measured in milliseconds. Records whose duration **equals exactly `T`** are not counted as slow, because the specification uses `>`.
 
-Với dữ liệu hợp lệ, các hậu điều kiện:
+For valid data, the postconditions are:
 
 \[
 S+E=n,\qquad 0\le L\le S.
 \]
 
-Nếu `S>0`:
+If `S>0`:
 
 \[
 \text{average}=\frac{\sum_{r.status="ok"}r.duration\_ms}{S}.
 \]
 
-Nếu `S=0`, không chia cho 0; kết quả trung bình là `None`. Hàm không sửa danh sách và các bản ghi đầu vào.
+If `S=0`, do not divide by 0; the average result is `None`. The function does not mutate the input list or records.
 
-### 7.2. Cài đặt Python
+### 7.2. Python Implementation
 
 ```python
 def summarize_requests(records: list[dict], slow_threshold_ms: int = 200) -> dict:
     if type(slow_threshold_ms) is not int or slow_threshold_ms < 0:
-        raise ValueError("Ngưỡng phải là số nguyên không âm")
+        raise ValueError("Threshold must be a non-negative integer")
 
     success = 0
     errors = 0
@@ -403,7 +403,7 @@ def summarize_requests(records: list[dict], slow_threshold_ms: int = 200) -> dic
         elif status == "ok":
             duration = record["duration_ms"]
             if type(duration) is not int or duration < 0:
-                raise ValueError("Thời gian phải là số nguyên không âm")
+                raise ValueError("Duration must be a non-negative integer")
 
             success += 1
             sum_duration += duration
@@ -411,7 +411,7 @@ def summarize_requests(records: list[dict], slow_threshold_ms: int = 200) -> dic
             if duration > slow_threshold_ms:
                 slow_success += 1
         else:
-            raise ValueError("Trạng thái không hợp lệ")
+            raise ValueError("Invalid status")
 
     average = sum_duration / success if success > 0 else None
 
@@ -437,38 +437,38 @@ print(summarize_requests(sample))
 #  'slow_success': 1, 'average_success_ms': 180.0}
 ```
 
-Đây là ví dụ minh họa với giả định `records` là danh sách các từ điển có trường phù hợp. Nếu bản ghi thiếu khóa, Python có thể phát sinh `KeyError`. Một API tiếp nhận dữ liệu bên ngoài thường cần xác thực cấu trúc bản ghi và xác định kiểu lỗi trả về trước khi gọi hàm xử lý chính.
+This is an illustrative example assuming `records` is a list of dictionaries with suitable fields. If a record is missing a key, Python may raise `KeyError`. An API accepting external data typically needs to validate record structure and specify error response types before calling the core processing function.
 
-### 7.3. Nhận diện ba cấu trúc trong hàm
+### 7.3. Identifying the Three Structures in the Function
 
-| Cấu trúc | Vị trí | Vai trò |
+| Structure | Location | Role |
 | --- | --- | --- |
-| Tuần tự | Khởi tạo bộ đếm, duyệt, tính trung bình, trả kết quả | Các bước có thứ tự và dùng kết quả trước đó. |
-| Lựa chọn | `if status == "error"` / `elif status == "ok"` | Chọn quy tắc xử lý tùy loại bản ghi. |
-| Lựa chọn lồng nhau | `if duration > slow_threshold_ms` | Chỉ kiểm tra chậm với bản ghi thành công. |
-| Lặp | `for record in records` | Xử lý đúng một lần cho từng bản ghi. |
+| Sequence | Initialize counters, iterate, compute average, return result | Steps are ordered and use prior results. |
+| Selection | `if status == "error"` / `elif status == "ok"` | Choose processing rules depending on record type. |
+| Nested selection | `if duration > slow_threshold_ms` | Check slowness only for successful records. |
+| Iteration | `for record in records` | Process each record exactly once. |
 
-Với năm bản ghi trong mẫu, kết quả là `S=3`, `E=2`, `L=1`, tổng thời gian thành công `120+240+180=540` và trung bình `540/3=180` ms.
+With the five sample records, the results are `S=3`, `E=2`, `L=1`, total success duration `120+240+180=540`, and average `540/3=180` ms.
 
-### 7.4. Bất biến của vòng lặp xử lý log
+### 7.4. Invariant of the Log-Processing Loop
 
-Sau khi đã xử lý `k` bản ghi đầu tiên:
+After processing the first `k` records:
 
-1. `success` bằng số bản ghi `"ok"` trong tiền tố độ dài `k`.
-2. `errors` bằng số bản ghi `"error"` trong cùng tiền tố.
+1. `success` equals the number of `"ok"` records in the prefix of length `k`.
+2. `errors` equals the number of `"error"` records in that same prefix.
 3. `success + errors = k`.
-4. `sum_duration` bằng tổng thời gian của những bản ghi thành công đã xử lý.
-5. `slow_success` bằng số bản ghi thành công có thời gian `>T` trong tiền tố ấy.
+4. `sum_duration` equals the sum of durations of processed successful records.
+5. `slow_success` equals the number of successful records with duration `>T` in that prefix.
 
-Ban đầu `k=0` và mọi bộ đếm bằng 0, nên bất biến đúng. Mỗi lượt duyệt tăng chính xác một trong hai bộ đếm `success` hoặc `errors` cho bản ghi hợp lệ, đồng thời cập nhật các tổng liên quan. Vì thế bất biến được duy trì. Khi duyệt hết `n` bản ghi, thay `k=n` cho các hậu điều kiện mong muốn.
+Initially `k=0` and all counters are 0, so the invariant holds. Each iteration increments exactly one of `success` or `errors` for a valid record while updating related totals. Thus the invariant is maintained. After scanning all `n` records, substituting `k=n` yields the desired postconditions.
 
-Đây là **bài toán đếm và tích lũy**: nhiều thống kê được tính trong **một lượt duyệt**, không cần tạo một danh sách trung gian riêng cho từng tiêu chí.
+This is a **counting and accumulation problem**: multiple statistics are computed in **a single pass**, without creating a separate intermediate list for each criterion.
 
-## 8. Thao tác chuyển luồng: `break`, `continue` và `return`
+## 8. Control-Transfer Operations: `break`, `continue`, and `return`
 
-Các cấu trúc cơ bản có thể được mở rộng bằng những lệnh thay đổi thời điểm tiếp tục.
+Basic structures can be extended with statements that alter when continuation occurs.
 
-**`break`** thoát khỏi vòng lặp gần nhất. Nó phù hợp khi đã có kết quả và không cần xét thêm phần tử:
+**`break`** exits the nearest enclosing loop. It is suitable when a result is already obtained and no further elements need checking:
 
 ```python
 values = [2, 4, 7, 10]
@@ -482,7 +482,7 @@ for value in values:
 print(found)  # True
 ```
 
-**`continue`** bỏ qua phần còn lại của lượt hiện tại rồi chuyển sang lượt tiếp:
+**`continue`** skips the remainder of the current iteration and moves to the next:
 
 ```python
 values = [3, -1, 5, -2]
@@ -496,7 +496,7 @@ for value in values:
 print(total_nonnegative)  # 8
 ```
 
-**`return`** kết thúc lời gọi hàm và trả kết quả. Trong một hàm tìm kiếm, có thể trả về ngay khi tìm được phần tử:
+**`return`** ends the function call and returns a result. In a search function, one can return immediately upon finding the element:
 
 ```python
 def first_index(values: list[int], target: int) -> int:
@@ -510,24 +510,24 @@ print(first_index([4, 7, 4], 4))  # 0
 print(first_index([], 4))        # -1
 ```
 
-Khác với `break`, `return` rời khỏi **toàn bộ hàm**. Cả hai có thể khiến thuật toán kết thúc sớm, nhưng **hậu điều kiện** vẫn phải đúng trên mọi đường ra.
+Unlike `break`, `return` exits the **entire function**. Both can cause the algorithm to stop early, yet **postconditions** must still hold on every exit path.
 
-Trong vòng lặp `while`, sử dụng `continue` trước bước cập nhật biến điều khiển có thể gây lặp vô hạn:
+In a `while` loop, using `continue` before the control-variable update step can cause an infinite loop:
 
 ```python
-# Ví dụ lỗi: không chạy đoạn mã này trong thực tế nếu chưa sửa.
+# Buggy example: do not run this snippet in practice without fixing.
 i = 0
 while i < 3:
     if i == 1:
-        continue  # i không tăng nữa -> lặp mãi tại i = 1
+        continue  # i never increments -> loops forever at i = 1
     i += 1
 ```
 
-Cách an toàn là bảo đảm **mọi đường thực thi** trong thân vòng lặp đều tạo tiến triển hoặc kết thúc. Cũng có thể biểu đạt lại điều kiện để tránh `continue` không cần thiết.
+The safe approach is to ensure **every execution path** inside the loop body makes progress or terminates. One can also rewrite the condition to avoid unnecessary `continue` statements.
 
-## 9. Vòng lặp lồng nhau và chi phí tính toán
+## 9. Nested Loops and Computational Cost
 
-Một vòng lặp có thể chứa vòng lặp khác. Ví dụ, duyệt tất cả cặp vị trí `(i,j)` với `i<j`:
+One loop can contain another. For instance, iterating over all pairs of indices `(i,j)` with `i<j`:
 
 ```python
 def count_equal_pairs(values: list[int]) -> int:
@@ -543,15 +543,15 @@ def count_equal_pairs(values: list[int]) -> int:
 print(count_equal_pairs([1, 2, 1, 1]))  # 3
 ```
 
-Với `n` phần tử, số cặp được kiểm tra là:
+With `n` elements, the number of pairs checked is:
 
 \[
 (n-1)+(n-2)+\cdots+1=\frac{n(n-1)}{2},
 \]
 
-nên thời gian là `O(n^2)` nếu mỗi phép so sánh có chi phí hằng số. Bộ nhớ phụ của cách đếm trên là `O(1)`.
+so time is `O(n^2)` if each comparison has constant cost. Auxiliary space of the counting method above is `O(1)`.
 
-Một giải pháp khác dùng từ điển đếm số lần đã gặp:
+An alternative solution uses a dictionary counting occurrences seen so far:
 
 ```python
 def count_equal_pairs_fast(values: list[int]) -> int:
@@ -563,100 +563,100 @@ def count_equal_pairs_fast(values: list[int]) -> int:
     return count
 ```
 
-Khi gặp một phần tử có giá trị `v`, số cặp mới với phần tử trước đó đúng bằng số lần `v` đã xuất hiện. Với hàm băm và thao tác từ điển chi phí kỳ vọng hằng số, cách này cần **`O(n)` thời gian kỳ vọng** và **`O(u)` bộ nhớ**, trong đó `u` là số giá trị phân biệt. Trường hợp xấu của bảng băm có thể khác.
+Upon encountering an element with value `v`, the number of new pairs with earlier elements equals the number of times `v` has already appeared. Assuming a hash function and dictionary operations with constant expected cost, this method takes **`O(n)` expected time** and **`O(u)` space**, where `u` is the number of distinct values. Hash table worst-case behavior can differ.
 
-**Bài học:** cùng một vấn đề có thể được giải bằng các tổ hợp tuần tự, lựa chọn và lặp khác nhau. Cấu trúc điều khiển cho ta cách **diễn đạt thao tác**; lựa chọn **thuật toán và cấu trúc dữ liệu** mới quyết định những chi phí lớn.
+**Lesson:** the same problem can be solved using different combinations of sequence, selection, and iteration. Control structures give us the means to **express operations**; choosing the **algorithm and data structure** is what determines major costs.
 
-### Tại sao không thể đếm số vòng lặp chỉ từ số từ khóa?
+### Why You Cannot Count Loops Just from Keywords
 
-Đoạn mã có hai vòng lặp nhưng mỗi vòng chạy `n` lần **nối tiếp**, tổng cộng khoảng `2n` thao tác nên là `O(n)`. Trong khi hai vòng lặp **lồng nhau** mỗi vòng chạy `n` lần có thể tạo `n^2` lượt. Tuy nhiên, vòng lặp lồng nhau không tự động luôn là `O(n^2)`: giới hạn, điều kiện dừng và công việc trong từng lượt mới quyết định chi phí.
+Code containing two loops each running `n` times **sequentially** takes around `2n` operations in total, which is `O(n)`. Meanwhile, two **nested** loops each running `n` times can produce `n^2` iterations. However, nested loops are not automatically always `O(n^2)`: bounds, stopping conditions, and per-iteration work determine the cost.
 
-`break` có thể làm một số trường hợp chạy nhanh, nhưng nếu tồn tại đầu vào khiến vòng lặp duyệt hết, độ phức tạp **trường hợp xấu** vẫn phải xét lượt duyệt đầy đủ.
+`break` may make some cases fast, yet if an input exists that forces a full scan, **worst-case** complexity must still account for full traversal.
 
-## 10. Sai lệch chỉ số và trường hợp biên
+## 10. Index Offsets and Edge Cases
 
-Nhiều lỗi thuật toán không xuất phát từ ý tưởng lớn mà từ **ranh giới lặp** và **thứ tự kiểm tra**.
+Many algorithmic bugs stem not from the big idea, but from **loop boundaries** and **check ordering**.
 
-### Lỗi lệch một đơn vị (off-by-one)
+### Off-by-One Errors
 
-Trong Python, `range(n)` sinh các chỉ số `0` tới `n-1`. Vì thế:
+In Python, `range(n)` generates indices `0` through `n-1`. Thus:
 
 ```python
 values = [10, 20, 30]
 
 for i in range(len(values)):
-    print(values[i])  # Đúng: i = 0, 1, 2
+    print(values[i])  # Correct: i = 0, 1, 2
 ```
 
-Đoạn sau truy cập ngoài phạm vi:
+The following accesses out of bounds:
 
 ```python
-# Ví dụ lỗi; sẽ phát sinh IndexError tại i == len(values).
+# Buggy example; raises IndexError at i == len(values).
 for i in range(len(values) + 1):
     print(values[i])
 ```
 
-Nếu chỉ cần các phần tử, `for value in values` thường rõ ràng hơn và tránh quản lý chỉ số thủ công.
+If only elements are needed, `for value in values` is usually clearer and avoids manual index management.
 
-### Trường hợp dữ liệu rỗng
+### Empty Data Cases
 
-Một hàm tính trung bình bằng `total / len(values)` sẽ chia cho 0 nếu danh sách rỗng. Đặc tả cần nói rõ nên trả lỗi, `None`, hay một quy ước riêng. Không có một đáp án đúng cho mọi nghiệp vụ.
+A function computing an average via `total / len(values)` will divide by 0 if the list is empty. The specification must clarify whether to raise an error, return `None`, or follow a specific convention. There is no single universal answer for every domain.
 
-### Kiểm tra thứ tự điều kiện
+### Condition Check Ordering
 
-Giả sử cần xét phần tử thứ `i` trong một mảng. Điều kiện an toàn:
+Suppose element `i` of an array needs to be examined. Safe condition:
 
 ```python
 if 0 <= i < len(values) and values[i] > 0:
-    print("Giá trị dương")
+    print("Positive value")
 ```
 
-Trong một ngôn ngữ đánh giá `and` ngắn mạch, phép truy cập chỉ diễn ra khi chỉ số hợp lệ. Đảo hai vế có thể gây lỗi trước khi kiểm tra chỉ số.
+In a language with short-circuit `and`, element access happens only when the index is valid. Reversing the two sides can cause an error before the index check runs.
 
-### Thay đổi danh sách khi đang duyệt
+### Mutating a List While Iterating
 
-Xóa phần tử khỏi chính danh sách đang duyệt theo chỉ số hoặc bộ lặp có thể làm mất phần tử cần xét, thay đổi thứ tự hoặc gây lỗi tùy ngôn ngữ. Thường nên tạo kết quả mới bằng phép lọc, hoặc dùng cấu trúc duyệt có hợp đồng rõ về sửa đổi dữ liệu.
+Deleting elements from the very list being traversed by index or iterator can skip elements that needed checking, alter order, or cause errors depending on the language. Usually one should construct a new result via filtering, or use an iteration structure with clear modification contracts.
 
-### Tràn số và giá trị số thực
+### Integer Overflow and Floating-Point Values
 
-Một bộ đếm tăng liên tục trên kiểu số nguyên cố định có thể tràn, khiến điều kiện `i < n` không còn tiến triển như dự kiến. Tương tự, dùng điều kiện `while x != target` với `x` là số thực cộng dần một bước nhỏ có thể không kết thúc do sai số làm tròn. Nên chọn tiêu chí dừng theo **giới hạn số lượt hoặc dung sai** khi thích hợp.
+A continuously incrementing counter on a fixed-width integer type can overflow, causing `i < n` not to progress as expected. Similarly, using `while x != target` where `x` is a floating-point number incremented by a small step may fail to terminate due to rounding error. One should choose stopping criteria based on **iteration limits or tolerances** when appropriate.
 
-## 11. Phân biệt tính đúng, tính kết thúc và hiệu quả
+## 11. Distinguishing Correctness, Termination, and Efficiency
 
-Một thuật toán có thể cho kết quả đúng khi kết thúc, nhưng không phải lúc nào cũng kết thúc. Có thể có thuật toán luôn kết thúc và đúng nhưng quá chậm với khối lượng dữ liệu lớn. Đó là ba câu hỏi khác nhau:
+An algorithm may yield the right answer when it finishes, yet not always finish. An algorithm may always finish and be correct, yet be too slow on large data volumes. Those are three distinct questions:
 
-| Khía cạnh | Câu hỏi | Công cụ suy luận |
+| Aspect | Question | Reasoning Tool |
 | --- | --- | --- |
-| **Tính đúng một phần** | Nếu kết thúc, kết quả có đúng không? | Tiền/hậu điều kiện, bất biến, phản ví dụ |
-| **Tính kết thúc** | Có bảo đảm thoát vòng lặp trên đầu vào hợp lệ không? | Đại lượng tiến triển, cận trên số lượt |
-| **Độ phức tạp** | Tốn bao nhiêu thời gian/bộ nhớ theo kích thước đầu vào? | Đếm phép toán, ký hiệu `O`, `\Theta`, `\Omega` khi phù hợp |
+| **Partial correctness** | If it terminates, is the result right? | Pre/postconditions, invariants, counterexamples |
+| **Termination** | Is it guaranteed to exit loops on valid inputs? | Progress measure, iteration upper bound |
+| **Complexity** | How much time/space does it take in terms of input size? | Operation counting, `O`, `\Theta`, `\Omega` notation when appropriate |
 
-Một cách viết logic quen thuộc là **bộ ba Hoare**:
+A familiar logical notation is the **Hoare triple**:
 
 \[
 \{P\}\;C\;\{Q\},
 \]
 
-với `P` là tiền điều kiện, `C` là chương trình và `Q` là hậu điều kiện. Phát biểu này có thể diễn đạt tính đúng một phần: khi `P` đúng và `C` kết thúc bình thường thì `Q` đúng. Để có tính đúng hoàn toàn, phải lập luận thêm rằng `C` kết thúc với đầu vào thỏa `P`.
+with `P` as precondition, `C` as program, and `Q` as postcondition. This statement can express partial correctness: when `P` holds and `C` terminates normally, `Q` holds. To obtain total correctness, one must additionally argue that `C` terminates on inputs satisfying `P`.
 
-Trong bài toán tính tổng `1+\cdots+n`, bất biến giúp chứng minh kết quả, còn `n-i+1` giúp chứng minh vòng lặp tiến tới kết thúc. Phân tích số lượt cho biết thuật toán lặp `n` lần, tức `O(n)` phép cộng, trong khi công thức trực tiếp `n(n+1)/2` chỉ cần số phép toán hằng số nếu xem phép toán trên số nguyên kích thước phù hợp có chi phí hằng số.
+In the problem of summing `1+\cdots+n`, the invariant helps prove the result, while `n-i+1` helps prove the loop progresses toward termination. Iteration-count analysis shows the loop algorithm runs `n` times—`O(n)` additions—whereas the direct formula `n(n+1)/2` needs only a constant number of operations if arithmetic on suitably sized integers is treated as constant cost.
 
-Không nên suy ra hiệu năng thực tế chỉ từ số dòng code. Một lệnh gọi cơ sở dữ liệu trong thân vòng lặp có thể tốn nhiều hơn hàng nghìn phép cộng trong bộ nhớ. Khi dữ liệu đủ lớn hoặc cần thời gian phản hồi nghiêm ngặt, phải tính chi phí tại những thành phần thực sự được sử dụng.
+One should not infer real-world performance solely from line count. A single database call inside a loop body can cost more than thousands of in-memory additions. When data is sufficiently large or strict response times are required, costs must be evaluated at the components actually used.
 
-## 12. Ba cấu trúc trong hệ thống chạy thực tế
+## 12. The Three Structures in Real Running Systems
 
-Những cấu trúc `sequence`, `selection` và `iteration` mô tả **luồng điều khiển logic**. Khi chương trình tương tác với các thành phần bên ngoài, các yếu tố như thời điểm chạy, lỗi, tính đồng thời hoặc độ trễ có thể làm xuất hiện nhiều đường thực thi hơn.
+`Sequence`, `selection`, and `iteration` describe **logical control flow**. When a program interacts with external components, factors such as timing, failures, concurrency, or latency introduce more possible execution paths.
 
-### 12.1. Hệ điều hành và xử lý tệp
+### 12.1. Operating Systems and File Processing
 
-Để xử lý một tệp văn bản, chương trình có thể:
+To process a text file, a program may:
 
-1. **Tuần tự:** mở tệp rồi chuẩn bị biến đếm.
-2. **Lặp:** đọc và xử lý từng dòng.
-3. **Lựa chọn:** bỏ qua dòng trống, báo lỗi hoặc ghi nhận dòng hợp lệ.
-4. **Tuần tự:** đóng tệp và trả kết quả.
+1. **Sequence:** open the file and prepare a counter variable.
+2. **Iteration:** read and process each line.
+3. **Selection:** skip blank lines, report errors, or record valid lines.
+4. **Sequence:** close the file and return the result.
 
-Ví dụ:
+Example:
 
 ```python
 def count_nonempty_lines(path: str) -> int:
@@ -668,28 +668,28 @@ def count_nonempty_lines(path: str) -> int:
     return count
 ```
 
-`with` giúp giải phóng tài nguyên tệp khi rời khối, kể cả khi có ngoại lệ trong phạm vi quản lý của context manager. Tuy nhiên, mở tệp vẫn có thể thất bại vì tệp không tồn tại, thiếu quyền hoặc lỗi I/O. Đặc tả cần quyết định có để ngoại lệ lan truyền hay chuyển thành kết quả lỗi.
+`with` ensures the file resource is released upon leaving the block, even if an exception occurs within the context manager's scope. However, opening the file can still fail due to missing file, insufficient permissions, or I/O errors. The specification must decide whether exceptions propagate or are converted into error results.
 
-Vòng lặp xử lý theo dòng tránh phải đọc tất cả nội dung vào một chuỗi lớn, nhưng tốc độ còn phụ thuộc ổ đĩa, bộ đệm hệ điều hành và cách mã hóa ký tự.
+Line-by-line iteration avoids reading all content into one huge string, though speed still depends on disk, OS buffering, and character encoding.
 
-### 12.2. Truy vấn cơ sở dữ liệu và lỗi N+1
+### 12.2. Database Queries and the N+1 Problem
 
-Giả sử cần hiển thị tên tác giả của 1.000 bài viết. Một chương trình có thể duyệt 1.000 bài và **gọi một truy vấn riêng cho từng bài**. Về mặt cấu trúc, đó chỉ là một vòng `for`, nhưng trên thực tế có thể phát sinh **1.001 truy vấn** nếu tính cả truy vấn lấy danh sách bài viết ban đầu.
+Suppose we need to display author names for 1,000 articles. A program might loop over the 1,000 articles and **run a separate query for each article**. Structurally, that is just one `for` loop, yet in practice it can issue **1,001 queries** when counting the initial query fetching the article list.
 
 ```text
-Lấy danh sách 1.000 bài viết      -> 1 truy vấn
-for mỗi bài:
-    lấy tác giả của bài          -> 1 truy vấn mỗi bài
-Tổng cộng                        -> 1.001 truy vấn
+Fetch list of 1,000 articles     -> 1 query
+for each article:
+    fetch article's author       -> 1 query per article
+Total                            -> 1,001 queries
 ```
 
-Một truy vấn `JOIN` hoặc truy vấn lấy tác giả theo nhóm có thể giảm số lượt trao đổi với cơ sở dữ liệu. Việc thay đổi cách lấy dữ liệu không nhất thiết thay đổi kết quả nghiệp vụ, nhưng có thể làm giảm đáng kể độ trễ do mạng và truy vấn.
+A `JOIN` query or a batched author-lookup query can reduce round trips to the database. Changing how data is fetched does not necessarily alter the business result, yet can dramatically reduce network and query latency.
 
-Trong môi trường nhiều người dùng, việc cập nhật cùng bản ghi trong các vòng lặp khác nhau còn cần **transaction, khóa hoặc quy tắc kiểm soát đồng thời** nếu phải giữ bất biến. Thứ tự hai lệnh trong một chương trình **không tự bảo đảm** thứ tự và tính nguyên tử của những thao tác từ tiến trình khác.
+In multi-user environments, updating the same records across different loops also requires **transactions, locks, or concurrency control rules** if invariants must hold. Statement ordering within one program **does not automatically guarantee** ordering and atomicity of operations from other processes.
 
-### 12.3. Mạng, retry và vòng lặp có giới hạn
+### 12.3. Networking, Retries, and Bounded Loops
 
-Một yêu cầu HTTP có thể lỗi tạm thời, trả trạng thái máy chủ bận hoặc hết thời gian chờ. Chương trình có thể chọn **thử lại**, nhưng không được thiết kế vòng lặp không có điều kiện dừng.
+An HTTP request may fail transiently, return server-busy status, or time out. A program may choose to **retry**, yet must never design a loop without a stopping condition.
 
 ```text
 max_attempts = 3
@@ -707,53 +707,53 @@ while attempt < max_attempts:
 return retry_exhausted
 ```
 
-Đây là **giả mã** thể hiện luồng điều khiển, chưa phải chương trình mạng hoàn chỉnh. Hệ thống thực có thể thêm thời gian chờ, backoff, jitter, nhận diện mã lỗi được phép retry và công cụ hủy thao tác. Vòng lặp chỉ bảo đảm có **tối đa ba lần gọi** theo giả định mỗi lời gọi cuối cùng trả về hoặc timeout; nếu `send_request()` tự treo vô hạn thì cần thêm timeout ở mức gọi.
+This is **pseudocode** illustrating control flow, not a complete network program. Real systems may add timeouts, backoff, jitter, recognition of retryable status codes, and cancellation hooks. The loop only guarantees **at most three calls** assuming each call eventually returns or times out; if `send_request()` itself hangs forever, a call-level timeout must be added.
 
-**Chú ý tác dụng phụ:** retry một thao tác như “tạo đơn hàng” có thể khiến tạo trùng nếu máy chủ đã xử lý xong nhưng phản hồi bị mất. Vì vậy, việc thêm vòng lặp retry phải đi kèm hợp đồng **idempotency** hoặc cơ chế tra cứu trạng thái khi thao tác không được phép lặp hiệu ứng.
+**Watch out for side effects:** retrying an operation like "create order" can create duplicates if the server already processed it yet the response was lost. Therefore, adding a retry loop must be paired with an **idempotency** contract or status-lookup mechanism when effects must not be duplicated.
 
-### 12.4. Tuần tự trong mã và tính đồng thời ngoài hệ thống
+### 12.4. Code Sequence vs. External Concurrency
 
-Một luồng xử lý có thể thực hiện lệnh A trước lệnh B, nhưng những tác vụ chạy bất đồng bộ, luồng khác hoặc dịch vụ khác có thể hoàn thành theo thứ tự khác. Trong một chương trình `async`, việc tạo tác vụ không có nghĩa chờ tác vụ hoàn thành ngay tại dòng đó.
+An execution thread may issue statement A before statement B, yet asynchronous tasks, other threads, or remote services may finish in a different order. In an `async` program, spawning a task does not mean waiting for it to finish right on that line.
 
-Ví dụ, nếu một ứng dụng khởi chạy hai yêu cầu mạng song song, thứ tự các dòng **khởi chạy** không nhất thiết là thứ tự **phản hồi**. Khi thuật toán cần một quan hệ thứ tự cụ thể, nó phải chờ kết quả, đồng bộ trạng thái hoặc thiết kế lại để thứ tự không ảnh hưởng tính đúng.
+For example, if an application launches two network requests in parallel, the order of **launch** lines is not necessarily the order of **responses**. When an algorithm requires a specific ordering relation, it must await results, synchronize state, or redesign so order does not affect correctness.
 
-**Điều quan trọng:** ba cấu trúc điều khiển là nền tảng diễn tả thuật toán, nhưng việc hệ thống thực thi một cách an toàn còn phụ thuộc vào hợp đồng tài nguyên, lỗi và tính đồng thời.
+**Crucial point:** the three control structures are the foundation for expressing algorithms, yet safe system execution also depends on resource contracts, fault handling, and concurrency.
 
-## 13. Kiểm thử và truy vết luồng điều khiển
+## 13. Testing and Tracing Control Flow
 
-Một cách học hiệu quả là **vẽ bảng trạng thái theo từng bước**, rồi tạo test bao phủ các nhánh và trường hợp biên.
+An effective learning technique is to **draw a step-by-step state table**, then create tests covering branches and edge cases.
 
-### 13.1. Kiểm thử ranh giới của lựa chọn
+### 13.1. Boundary Testing for Selection
 
-Với hàm `classify_score` ở trên, ít nhất nên kiểm tra:
+For `classify_score` above, at a minimum test:
 
-| Giá trị | Kỳ vọng | Lý do |
+| Value | Expected | Reason |
 | ---: | --- | --- |
-| −1 | Lỗi đầu vào | Dưới giới hạn 0 |
-| 0 | Chưa đạt | Biên hợp lệ dưới |
-| 49 | Chưa đạt | Ngay dưới mức Đạt |
-| 50 | Đạt | Ngay tại ngưỡng |
-| 69 | Đạt | Ngay dưới mức Khá |
-| 70 | Khá | Ngay tại ngưỡng |
-| 84 | Khá | Ngay dưới mức Giỏi |
-| 85 | Giỏi | Ngay tại ngưỡng |
-| 100 | Giỏi | Biên hợp lệ trên |
-| 101 | Lỗi đầu vào | Vượt giới hạn |
+| −1 | Input error | Below 0 limit |
+| 0 | Fail | Valid lower bound |
+| 49 | Fail | Just below Pass |
+| 50 | Pass | Exactly at threshold |
+| 69 | Pass | Just below Good |
+| 70 | Good | Exactly at threshold |
+| 84 | Good | Just below Excellent |
+| 85 | Excellent | Exactly at threshold |
+| 100 | Excellent | Valid upper bound |
+| 101 | Input error | Exceeds bound |
 
-Các ca này giúp phát hiện lỗi khi dùng `>` thay `>=` và khi sắp xếp thứ tự nhánh sai.
+These cases catch errors from using `>` instead of `>=` and misordering branches.
 
-### 13.2. Kiểm thử lặp
+### 13.2. Loop Testing
 
-Với hàm tính tổng hoặc hàm xử lý danh sách, cần xét:
+For summation or list-processing functions, test:
 
-- **0 phần tử:** vòng lặp không chạy; kết quả khởi tạo có hợp lý không?
-- **1 phần tử:** có bỏ sót lượt đầu hoặc lượt cuối không?
-- **Nhiều phần tử:** trạng thái tích lũy có cập nhật đúng sau mỗi lượt không?
-- **Dữ liệu trùng:** có vô tình loại phần tử hoặc đếm hai lần trái đặc tả không?
-- **Dữ liệu sát giới hạn:** có vượt chỉ số hoặc tràn kiểu số không?
-- **Đầu vào lỗi:** xử lý rõ ràng hay treo trong vòng lặp?
+- **0 elements:** loop does not run; is the initialized result sensible?
+- **1 element:** is the first or last iteration missed?
+- **Multiple elements:** does the accumulator update properly after every pass?
+- **Duplicate data:** are elements accidentally dropped or double-counted against specification?
+- **Boundary-adjacent data:** is there an index out-of-bounds or numeric overflow?
+- **Invalid input:** handled cleanly or stuck in a loop?
 
-Một số thuộc tính kiểm tra được với tổng số nguyên:
+Some testable properties for integer summation:
 
 \[
 \operatorname{sum}([])=0,
@@ -763,11 +763,11 @@ Một số thuộc tính kiểm tra được với tổng số nguyên:
 \operatorname{sum}(A+[x])=\operatorname{sum}(A)+x.
 \]
 
-Thuộc tính thứ hai cho thấy việc thêm một phần tử cuối danh sách phải làm tổng tăng đúng bằng giá trị đó. Ta có thể kiểm thử trên nhiều danh sách khác nhau mà không cần tính trước từng kết quả bằng tay.
+The second property shows that appending an element to the end of a list must increase the sum by exactly that value. We can test across many different lists without manually precomputing every individual sum.
 
-### 13.3. Một ví dụ truy vết vòng `while`
+### 13.3. A `while` Loop Trace Example
 
-Xét giả mã:
+Consider the pseudocode:
 
 ```text
 i = 0
@@ -777,32 +777,32 @@ while i < 4:
     i = i + 1
 ```
 
-Bảng trạng thái:
+State table:
 
-| Trước lượt | `i` | `sum` trước | `sum` sau | `i` sau |
+| Before pass | `i` | `sum` before | `sum` after | `i` after |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 0 | 0 | 0 | 1 |
 | 2 | 1 | 0 | 1 | 2 |
 | 3 | 2 | 1 | 3 | 3 |
 | 4 | 3 | 3 | 6 | 4 |
 
-Khi `i=4`, điều kiện `i<4` sai nên kết thúc, `sum=6`. Vòng lặp này tính `0+1+2+3`; nếu lầm tưởng đang cộng tới số 4 thì đó là lỗi **phát biểu phạm vi** hoặc **điều kiện biên**.
+When `i=4`, `i<4` is false so it stops, leaving `sum=6`. This loop computes `0+1+2+3`; mistakenly thinking it sums up to 4 is a **range-statement** or **boundary-condition** error.
 
-### 13.4. Bao phủ nhánh không đồng nghĩa chứng minh đúng
+### 13.4. Branch Coverage Does Not Equal Correctness Proof
 
-Kiểm thử khiến cả nhánh `if` và `else` được chạy giúp phát hiện lỗi ở những đường thực thi khác nhau. Tuy nhiên, việc **bao phủ 100% nhánh** không đảm bảo mọi kết hợp giá trị hoặc mọi thứ tự sự kiện đã được kiểm chứng. Phải đối chiếu với đặc tả, bất biến, trường hợp biên và giả định môi trường.
+Tests that exercise both `if` and `else` branches help catch bugs across different execution paths. However, **100% branch coverage** does not guarantee all value combinations or event orderings have been verified. One must check against specifications, invariants, edge cases, and environmental assumptions.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Hãy tự giải trước khi xem phần gợi ý. Mỗi bài cần nêu đầu vào hợp lệ, kết quả mong muốn, cấu trúc điều khiển được chọn và ít nhất một trường hợp biên.
+Try solving on your own before viewing the hints. Each exercise should state valid inputs, expected output, chosen control structure, and at least one edge case.
 
-**Bài 1 — Tuần tự.** Bắt đầu `x=4`, thực hiện lần lượt `x=x+3` và `x=x*2`. Kết quả là bao nhiêu? Nếu đảo thứ tự, kết quả thay đổi thế nào?
+**Exercise 1 — Sequence.** Starting with `x=4`, execute `x=x+3` and `x=x*2` in order. What is the result? If reversed, how does the result change?
 
-**Bài 2 — Ngưỡng.** Viết hàm `shipping_fee(subtotal)`: phí là 0 nếu `subtotal>=200000`, ngược lại là 30000. Đầu vào là số nguyên không âm; đầu vào âm phải báo lỗi. Kiểm tra ở 199999, 200000 và 200001.
+**Exercise 2 — Threshold.** Write `shipping_fee(subtotal)`: fee is 0 if `subtotal>=200000`, otherwise 30000. Input is a non-negative integer; negative input must raise an error. Test at 199999, 200000, and 200001.
 
-**Bài 3 — Điều kiện ghép.** Một học viên được dự kiểm tra khi đã đăng nhập **và** có quyền truy cập khóa. Viết biểu thức Boolean, giải thích vì sao `or` là không đúng.
+**Exercise 3 — Compound Condition.** A learner can take an exam when logged in **and** having course access. Write the Boolean expression, and explain why `or` is wrong.
 
-**Bài 4 — Tích lũy.** Mô phỏng từng bước:
+**Exercise 4 — Accumulation.** Step through:
 
 ```python
 values = [2, 4, 1]
@@ -811,68 +811,68 @@ for x in values:
     total += x * 2
 ```
 
-Hỏi `total` cuối cùng là bao nhiêu? Nếu `values=[]` thì sao?
+What is the final `total`? What if `values=[]`?
 
-**Bài 5 — Vòng `while`.** Một vòng lặp bắt đầu `i=1` và mỗi lượt nhân `i` với 2 cho tới khi `i>=20`. Liệt kê các giá trị `i` sau mỗi lượt; chứng minh nó kết thúc.
+**Exercise 5 — `while` Loop.** A loop starts at `i=1` and multiplies `i` by 2 on each pass until `i>=20`. List the values of `i` after each pass; prove it terminates.
 
-**Bài 6 — Sửa lỗi chỉ số.** Chương trình duyệt mảng `[5, 10, 15]` bằng `for i in range(len(a)+1)` rồi truy cập `a[i]`. Chỉ rõ lỗi và nêu hai cách sửa phù hợp.
+**Exercise 6 — Fixing an Index Bug.** A program traverses `[5, 10, 15]` via `for i in range(len(a)+1)` and accesses `a[i]`. Identify the bug and give two appropriate fixes.
 
-**Bài 7 — Bất biến.** Viết bất biến cho thuật toán tính tổng từ 1 đến `n` ở mục 6. Giải thích điều gì đúng khi vòng lặp kết thúc.
+**Exercise 7 — Invariant.** Write the invariant for the algorithm summing 1 to `n` in Section 6. Explain what holds when the loop terminates.
 
-**Bài 8 — Phân loại.** Một hệ thống có hai cảnh báo độc lập: nhiệt độ `>=38` và độ ẩm `>=85`. Tại sao dùng `if ... elif ...` là sai khi cả hai cùng cao?
+**Exercise 8 — Classification.** A system has two independent alerts: temperature `>=38` and humidity `>=85`. Why is using `if ... elif ...` wrong when both are high?
 
-**Bài 9 — Đếm yêu cầu.** Với dữ liệu mẫu trong mục 7, tính `total`, `success`, `errors`, `slow_success` và `average_success_ms`. Nếu danh sách rỗng, hàm trả gì?
+**Exercise 9 — Counting Requests.** Using the sample data in Section 7, compute `total`, `success`, `errors`, `slow_success`, and `average_success_ms`. If the list is empty, what does the function return?
 
-**Bài 10 — Độ phức tạp.** So sánh số phép so sánh cặp trong cách duyệt hai vòng ở mục 9 với `n=5`. Khi `n` tăng gấp đôi và lớn, số phép so sánh tăng xấp xỉ theo tỷ lệ nào?
+**Exercise 10 — Complexity.** Count pair comparisons in the two-loop approach of Section 9 for `n=5`. When `n` doubles and is large, by approximately what factor do comparisons grow?
 
-**Bài 11 — Retry.** Viết giả mã gọi lại một yêu cầu tối đa ba lần khi lỗi tạm thời. Trình bày điều kiện dừng và một rủi ro nếu yêu cầu tạo dữ liệu có thể được máy chủ thực thi nhiều lần.
+**Exercise 11 — Retry.** Write pseudocode retrying a request at most three times on transient failures. State the termination condition and one risk if a data-creation request could be executed multiple times by the server.
 
-### Gợi ý và đáp án
+### Hints and Solutions
 
-**Bài 1.** Thứ tự ban đầu: `(4+3)*2=14`. Đảo thứ tự: `4*2+3=11`. Việc cập nhật biến có tính thứ tự.
+**Exercise 1.** Original order: `(4+3)*2=14`. Reversed order: `4*2+3=11`. Variable updates are order-dependent.
 
-**Bài 2.**
+**Exercise 2.**
 
 ```python
 def shipping_fee(subtotal: int) -> int:
     if subtotal < 0:
-        raise ValueError("Tổng tiền không được âm")
+        raise ValueError("Subtotal cannot be negative")
     return 0 if subtotal >= 200_000 else 30_000
 ```
 
-Kết quả ở 199999, 200000, 200001 lần lượt là **30000, 0, 0**.
+Results at 199999, 200000, 200001 are **30000, 0, 0**, respectively.
 
-**Bài 3.** `is_logged_in and has_course_access`. Dùng `or` cho phép người không đăng nhập nhưng có quyền, hoặc đã đăng nhập nhưng không có quyền, đi qua cổng điều kiện.
+**Exercise 3.** `is_logged_in and has_course_access`. Using `or` allows someone who is not logged in yet has access, or is logged in without access, through the condition gate.
 
-**Bài 4.** Các giá trị `total` sau từng lượt là `4,12,14`, nên cuối cùng **14**. Với mảng rỗng, không có lượt nào; kết quả là **0**.
+**Exercise 4.** Values of `total` after each pass are `4,12,14`, so final is **14**. With an empty array, zero passes run; result is **0**.
 
-**Bài 5.** Từ 1, các giá trị sau lượt lần lượt là `2,4,8,16,32`. Vì mỗi lượt nhân 2 với `i>0`, sau hữu hạn lượt sẽ đạt `i>=20`; với phạm vi này, vòng dừng ở 32. Có thể dùng đại lượng đếm số mốc nhân đôi còn lại hoặc suy luận bằng `i=2^k`.
+**Exercise 5.** Starting from 1, values after passes are `2,4,8,16,32`. Since each pass multiplies by 2 with `i>0`, after finitely many passes `i>=20` is reached; for this bound, the loop stops at 32. One can use a quantity counting remaining doublings or reason via `i=2^k`.
 
-**Bài 6.** `range(len(a)+1)` sinh chỉ số `len(a)=3`, ngoài phạm vi `0,1,2`. Sửa bằng `range(len(a))` hoặc duyệt trực tiếp `for value in a`.
+**Exercise 6.** `range(len(a)+1)` produces index `len(a)=3`, outside `0,1,2`. Fix with `range(len(a))` or iterate directly via `for value in a`.
 
-**Bài 7.** Trước mỗi lượt, `total` bằng tổng các số từ 1 đến `i-1` và `1<=i<=n+1`. Khi dừng, `i=n+1` nên `total=n(n+1)/2`.
+**Exercise 7.** Before each pass, `total` equals the sum of numbers from 1 to `i-1` and `1<=i<=n+1`. Upon stopping, `i=n+1` so `total=n(n+1)/2`.
 
-**Bài 8.** Chuỗi `if/elif` chỉ chọn một nhánh; hai cảnh báo có thể cùng đúng. Dùng **hai `if` độc lập**.
+**Exercise 8.** An `if/elif` chain selects at most one branch; both alerts can be true simultaneously. Use **two independent `if` statements**.
 
-**Bài 9.** Kết quả **total = 5**, **success = 3**, **errors = 2**, **slow_success = 1**, **average_success_ms = 180.0**. Với danh sách rỗng, mọi bộ đếm bằng 0 và trung bình là `None`.
+**Exercise 9.** Result: **total = 5**, **success = 3**, **errors = 2**, **slow_success = 1**, **average_success_ms = 180.0**. With an empty list, all counters are 0 and average is `None`.
 
-**Bài 10.** Với `n=5`, số cặp là `5*4/2=10`. Khi tăng `n` lên khoảng gấp đôi, với `n` lớn, chi phí `n(n-1)/2` tăng xấp xỉ **bốn lần**.
+**Exercise 10.** For `n=5`, pair count is `5*4/2=10`. When `n` roughly doubles for large `n`, the cost `n(n-1)/2` grows by roughly **fourfold**.
 
-**Bài 11.** Khởi tạo `attempt=0`, lặp khi `attempt<3`; mỗi lượt tăng `attempt`, gọi dịch vụ và thoát nếu thành công hoặc lỗi vĩnh viễn. Nếu đã đủ ba lần mà chưa thành công thì trả lỗi retry. Một lệnh tạo đơn có thể đã thành công nhưng mất phản hồi, nên retry cần cơ chế idempotency để tránh tạo trùng.
+**Exercise 11.** Initialize `attempt=0`, loop while `attempt<3`; each pass increments `attempt`, calls service, and exits on success or permanent error. If three attempts finish without success, return a retry error. An order-creation request may have succeeded on the server with a lost response, so retries need an idempotency mechanism to avoid duplicate creation.
 
-## 15. Danh sách tự kiểm khi thiết kế luồng thuật toán
+## 15. Self-Check List When Designing Algorithm Flow
 
-1. **Bài toán yêu cầu đầu vào và đầu ra gì?** Tôi đã nêu phạm vi hợp lệ, đơn vị và trường hợp lỗi chưa?
-2. **Thứ tự bước có cần thiết không?** Có phép tính hoặc tác dụng phụ nào phụ thuộc kết quả trước đó không?
-3. **Điều kiện được viết chính xác chưa?** Tôi đã kiểm tra `<` với `<=`, `>` với `>=` tại giá trị biên chưa?
-4. **Các điều kiện loại trừ nhau hay độc lập?** Nên dùng `if/elif` hay nhiều `if`?
-5. **Biểu thức Boolean có đúng ý nghĩa không?** Dấu ngoặc, `and`/`or` và đánh giá ngắn mạch đã được xét chưa?
-6. **Vòng lặp chạy trên miền nào?** Có trường hợp 0 lượt, 1 lượt hoặc dữ liệu rỗng không?
-7. **Điều gì bảo đảm vòng lặp tiến triển?** Mọi đường lặp đều cập nhật trạng thái cần thiết chứ?
-8. **Có bất biến dễ phát biểu không?** Sau `k` lượt, những đại lượng nào phải đúng?
-9. **Tất cả đường ra có thỏa hậu điều kiện không?** Kể cả `break`, `continue`, `return` và ngoại lệ?
-10. **Chi phí có chấp nhận được không?** Đã xét vòng lặp lồng nhau, cấu trúc dữ liệu, truy vấn và lời gọi mạng chưa?
-11. **Môi trường có thể gây lỗi gì?** I/O, timeout, bộ đệm đầy, truy cập đồng thời, retry và tràn số?
-12. **Đã thử trường hợp biên và phản ví dụ chưa?** Có bảng trạng thái hoặc test thể hiện cả những nhánh ít gặp không?
+1. **What inputs and outputs does the problem require?** Have I stated valid ranges, units, and error cases?
+2. **Is step ordering necessary?** Do any calculations or side effects depend on earlier results?
+3. **Are conditions written accurately?** Have I checked `<` vs. `<=`, `>` vs. `>=` at boundary values?
+4. **Are conditions mutually exclusive or independent?** Should I use `if/elif` or multiple `if`s?
+5. **Do Boolean expressions mean the right thing?** Have parentheses, `and`/`or`, and short-circuiting been checked?
+6. **Over what domain does the loop run?** Are there 0-iteration, 1-iteration, or empty-data cases?
+7. **What ensures the loop progresses?** Do all loop paths update the required state?
+8. **Is there an easily stated invariant?** After `k` iterations, what quantities must hold?
+9. **Do all exit paths satisfy the postcondition?** Including `break`, `continue`, `return`, and exceptions?
+10. **Is the cost acceptable?** Have nested loops, data structures, queries, and network calls been considered?
+11. **What errors can the environment cause?** I/O, timeouts, full buffers, concurrent access, retries, and numeric overflow?
+12. **Have edge cases and counterexamples been tested?** Are there state tables or tests covering rare branches too?
 
-**Thực hiện tuần tự** xác định cách trạng thái biến đổi qua từng bước; **lựa chọn** biểu diễn những quyết định dựa trên điều kiện; **lặp** xử lý nhiều phần tử hoặc duy trì công việc đến khi đạt điều kiện dừng. Ba cấu trúc này đủ để diễn tả rất nhiều thuật toán cơ bản, nhưng một lời giải đáng tin còn cần **đặc tả rõ, bất biến phù hợp, lập luận kết thúc và đánh giá chi phí trong môi trường chạy thật**. Khi kết hợp những kỹ năng đó, ta có thể viết chương trình dễ hiểu, kiểm thử được và vận hành có dự đoán hơn.
+**Sequential execution** determines how state transforms step by step; **selection** expresses condition-based decisions; **iteration** processes multiple elements or sustains work until a stopping condition is met. These three structures suffice to express many foundational algorithms, yet a reliable solution also needs **clear specifications, appropriate invariants, termination reasoning, and cost evaluation in the real runtime environment**. Combining those skills lets us write programs that are understandable, testable, and more predictable in operation.

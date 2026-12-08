@@ -1,67 +1,67 @@
-# Xử lý sự kiện bàn phím, chuột và lựa chọn
+# Handling Keyboard, Mouse, and Selection Events
 
-Trong MVC tương tác, View không chỉ hiển thị dữ liệu mà còn tiếp nhận hành động của người dùng. Người dùng nhấn phím, nhấp chuột, chọn một mục, thay đổi ô nhập hoặc gửi biểu mẫu. Mỗi hành động có thể phát sinh một sự kiện (event) mà Controller tiếp nhận, diễn giải thành thao tác của ứng dụng và chuyển đến Model. Sau khi trạng thái thay đổi, View hiển thị kết quả mới.
+In interactive MVC, the View not only displays data but also receives user actions. Users press keys, click the mouse, select an item, change an input field, or submit a form. Each action can emit an event that the Controller receives, interprets as an application operation, and forwards to the Model. After state changes, the View displays the updated result.
 
-Luồng xử lý này tạo ra ranh giới rõ ràng giữa tương tác và nghiệp vụ: View phát sinh sự kiện, Controller điều phối, Model quản lý trạng thái và quy tắc. Trong ứng dụng web, trình duyệt cung cấp hệ thống sự kiện DOM cho bàn phím, chuột, con trỏ, biểu mẫu và lựa chọn. Nếu dùng đúng các sự kiện và điều khiển HTML có ngữ nghĩa, ứng dụng sẽ dễ dùng bằng chuột, bàn phím, thiết bị cảm ứng và công nghệ hỗ trợ.
+This processing flow creates a clean boundary between interaction and business logic: the View emits events, the Controller coordinates, and the Model manages state and rules. In web applications, the browser provides the DOM event system for keyboard, mouse, pointer, form, and selection interactions. Using the right events and semantic HTML controls makes the application easy to use with a mouse, keyboard, touch devices, and assistive technologies.
 
-Bài học thuộc module **MODEL_VIEW_CONTROLLER**, nơi người học theo dõi luồng request, thiết kế hợp đồng dữ liệu, xử lý biểu mẫu, lỗi, bảo mật và kiểm thử MVC trong ứng dụng web. Nội dung tập trung vào cách sự kiện từ giao diện trở thành hành động của Controller và cập nhật trạng thái hiển thị.
+This lesson belongs to the **MODEL_VIEW_CONTROLLER** module, where learners trace request flows, design data contracts, handle forms, errors, security, and test MVC in web applications. The content focuses on how UI events become Controller actions and update display state.
 
-## 1. Sự kiện đi qua MVC như thế nào?
+## 1. How Events Flow Through MVC
 
-Sự kiện là thông báo rằng một điều gì đó đã xảy ra: người dùng nhấn nút, thay đổi giá trị, nhấn phím, chọn một tùy chọn hoặc gửi biểu mẫu. Trong trình duyệt, đối tượng Event chứa thông tin về sự kiện và phần tử phát sinh sự kiện.
+An event is a notification that something occurred: the user clicked a button, changed a value, pressed a key, selected an option, or submitted a form. In the browser, the `Event` object contains information about the event and the element that originated it.
 
-Một luồng MVC tương tác thường gồm các bước:
+An interactive MVC flow typically includes these steps:
 
-1. Người dùng thực hiện hành động trên View.
-2. Trình duyệt phát sinh sự kiện DOM.
-3. Listener trong Controller nhận sự kiện.
-4. Controller đọc dữ liệu cần thiết, kiểm tra ngữ cảnh giao diện và chuyển thành lệnh hoặc thao tác.
-5. Model thay đổi trạng thái hoặc thực hiện quy tắc ứng dụng.
-6. View đọc trạng thái mới và cập nhật phần hiển thị.
+1. The user performs an action on the View.
+2. The browser emits a DOM event.
+3. A listener in the Controller receives the event.
+4. The Controller reads the necessary data, checks UI context, and translates it into a command or operation.
+5. The Model updates state or executes application rules.
+6. The View reads the new state and updates the rendered output.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng nhấn phím, nhấp chuột hoặc chọn mục"] --> V["View / DOM phát sinh event"]
-    V --> C["Controller nhận và diễn giải event"]
-    C --> M["Model xử lý command và quy tắc"]
-    M --> S["Trạng thái ứng dụng thay đổi"]
-    S --> R["View render lại dữ liệu"]
-    R --> U2["Người dùng nhìn thấy kết quả"]
+    U["User presses key, clicks mouse, or selects item"] --> V["View / DOM emits event"]
+    V --> C["Controller receives and interprets event"]
+    C --> M["Model processes command and rules"]
+    M --> S["Application state changes"]
+    S --> R["View re-renders data"]
+    R --> U2["User sees the result"]
 ~~~
 
-Ví dụ, người dùng đánh dấu một công việc là hoàn thành. Checkbox trong View phát sinh sự kiện change. Controller đọc mã công việc và trạng thái checkbox, sau đó yêu cầu Model cập nhật trạng thái. View hiển thị công việc đã hoàn thành.
+For example, the user marks a task as completed. The checkbox in the View emits a `change` event. The Controller reads the task ID and checkbox state, then asks the Model to update the status. The View displays the completed task.
 
-Trong MVC phía máy chủ, thao tác có thể tiếp tục tạo HTTP request gửi đến Controller trên server. Controller phía server gọi dịch vụ ứng dụng và Model, sau đó trả HTML hoặc JSON. Vì vậy, một ứng dụng web có thể có hai ranh giới tương tác: Controller phía trình duyệt xử lý phản hồi tức thời của giao diện, và Controller phía server xử lý request HTTP. Không nên nhầm sự kiện DOM với sự kiện nghiệp vụ được lưu hoặc phát tán trong hệ thống.
+In server-side MVC, an action may further produce an HTTP request sent to a Controller on the server. The server-side Controller invokes an application service and the Model, then returns HTML or JSON. Thus, a web application can have two interaction boundaries: a browser-side Controller handling immediate UI feedback, and a server-side Controller handling HTTP requests. Do not confuse DOM events with business events persisted or broadcast in the system.
 
-### 1.1. Event, handler và listener
+### 1.1. Event, handler, and listener
 
-- **Event** là đối tượng mô tả sự kiện vừa xảy ra.
-- **Event listener** là hàm được đăng ký để nhận một loại sự kiện trên một phần tử.
-- **Event handler** là phần mã xử lý sự kiện; trong thực tế hai thuật ngữ listener và handler đôi khi được dùng thay thế nhau.
-- **Event target** là phần tử nơi sự kiện bắt đầu.
-- **Current target** là phần tử mà listener đang được đăng ký và hiện được gọi.
+- **Event** is the object describing what just occurred.
+- **Event listener** is a function registered to receive a type of event on an element.
+- **Event handler** is the code handling the event; in practice, the terms listener and handler are sometimes used interchangeably.
+- **Event target** is the element where the event originated.
+- **Current target** is the element on which the listener is registered and currently being invoked.
 
-Có thể đăng ký listener bằng addEventListener:
+Listeners can be registered with `addEventListener`:
 
 ~~~javascript
 const saveButton = document.querySelector("#save-button");
 
 saveButton.addEventListener("click", (event) => {
-    console.log("Người dùng đã kích hoạt nút lưu");
+    console.log("User activated the save button");
 });
 ~~~
 
-Cách này tách phần xử lý khỏi cấu trúc HTML và cho phép đăng ký nhiều listener. Khi không cần listener nữa, có thể gỡ bằng removeEventListener với cùng tham chiếu hàm và cùng tùy chọn tương ứng.
+This approach separates handling code from HTML structure and allows registering multiple listeners. When a listener is no longer needed, it can be removed with `removeEventListener` using the same function reference and matching options.
 
-Nên đăng ký listener sau khi phần tử DOM đã tồn tại, chẳng hạn dùng script có thuộc tính defer hoặc đợi DOMContentLoaded. Nếu querySelector trả về null mà gọi addEventListener ngay, ứng dụng sẽ phát sinh lỗi.
+Register listeners after DOM elements exist, such as using a script with the `defer` attribute or waiting for `DOMContentLoaded`. Calling `addEventListener` immediately if `querySelector` returns `null` will throw an error.
 
-## 2. Vòng đời và lan truyền sự kiện DOM
+## 2. DOM Event Lifecycle and Propagation
 
-Sự kiện DOM có thể đi qua ba giai đoạn:
+A DOM event can pass through three phases:
 
-1. **Capturing:** sự kiện đi từ document xuống các phần tử con trên đường đến phần tử đích.
-2. **Target:** sự kiện đến phần tử phát sinh.
-3. **Bubbling:** sự kiện lan ngược từ phần tử đích lên các phần tử cha, nếu loại sự kiện hỗ trợ bubbling.
+1. **Capturing:** the event travels down from `document` through child elements toward the target element.
+2. **Target:** the event reaches the originating element.
+3. **Bubbling:** the event propagates back up from the target element through parent elements, if the event type supports bubbling.
 
 ~~~mermaid
 flowchart TD
@@ -73,26 +73,26 @@ flowchart TD
     B2 --> A2["document: bubbling"]
 ~~~
 
-Mặc định, addEventListener đăng ký listener ở giai đoạn bubbling. Có thể truyền tùy chọn capture để nhận sự kiện ở giai đoạn capturing:
+By default, `addEventListener` registers listeners in the bubbling phase. Pass the `capture` option to receive events during the capturing phase:
 
 ~~~javascript
 document.addEventListener("click", handleClick, { capture: true });
 ~~~
 
-### 2.1. Phân biệt preventDefault và stopPropagation
+### 2.1. Distinguishing preventDefault and stopPropagation
 
-Hai phương thức thường bị nhầm:
+Two methods are frequently confused:
 
-- **preventDefault()** ngăn hành vi mặc định của trình duyệt, nếu sự kiện có hành vi mặc định và không bị passive listener giới hạn.
-- **stopPropagation()** ngăn sự kiện tiếp tục lan truyền qua các phần tử khác.
+- **preventDefault()** prevents the browser's default action, if the event is cancelable and not restricted by a passive listener.
+- **stopPropagation()** stops the event from continuing to propagate to other elements.
 
-Ví dụ, khi xử lý submit bằng JavaScript và không muốn trình duyệt tải lại trang, có thể gọi preventDefault(). Điều này không tự ngăn listener khác nhận sự kiện.
+For example, when handling form submission with JavaScript without wanting the browser to reload the page, call `preventDefault()`. Doing so does not stop other listeners from receiving the event.
 
-Không nên gọi stopPropagation() theo thói quen. Việc chặn bubbling có thể làm mất hành vi của thành phần cha, event delegation hoặc thư viện giao diện. Chỉ dừng lan truyền khi hợp đồng tương tác thực sự yêu cầu điều đó.
+Do not call `stopPropagation()` out of habit. Blocking bubbling can break parent component behavior, event delegation, or UI libraries. Stop propagation only when the interaction contract genuinely requires it.
 
 ### 2.2. Event delegation
 
-Thay vì đăng ký listener cho từng phần tử con, có thể đăng ký một listener trên phần tử cha và dựa vào bubbling để xác định phần tử được tương tác. Cách này gọi là event delegation.
+Instead of registering a listener on every child element, register one listener on a parent element and rely on bubbling to identify the interacted element. This approach is called event delegation.
 
 ~~~javascript
 const taskList = document.querySelector("#task-list");
@@ -110,32 +110,32 @@ taskList.addEventListener("click", (event) => {
 });
 ~~~
 
-Event delegation hữu ích khi danh sách được render động hoặc có nhiều nút tương tự. Khi một phần tử mới được thêm vào danh sách, listener ở phần tử cha vẫn nhận được sự kiện mà không cần đăng ký lại.
+Event delegation is useful when a list is rendered dynamically or contains many similar buttons. When a new element is added to the list, the parent listener still receives its events without re-registration.
 
-Không phải sự kiện nào cũng bubbling. Với những sự kiện không bubbling, cần chọn listener phù hợp, dùng capture khi cần hoặc xử lý trực tiếp trên phần tử đích. Cần kiểm tra đặc tính của loại event thay vì giả định tất cả đều lan truyền giống click.
+Not all events bubble. For non-bubbling events, choose an appropriate listener, use capture when needed, or handle directly on the target element. Check the characteristics of each event type rather than assuming all events propagate like `click`.
 
-## 3. Xử lý sự kiện bàn phím
+## 3. Handling Keyboard Events
 
-Sự kiện bàn phím giúp người dùng nhập dữ liệu, kích hoạt điều khiển, di chuyển giữa các vùng và sử dụng phím tắt. Một số sự kiện thường gặp:
+Keyboard events let users enter text, activate controls, move between regions, and use shortcuts. Common events include:
 
-| Sự kiện | Ý nghĩa | Tình huống sử dụng |
+| Event | Meaning | Use Case |
 |---|---|---|
-| keydown | Phím bắt đầu được nhấn | Phím tắt, điều khiển trò chơi, điều hướng tùy chỉnh |
-| keyup | Phím được thả ra | Kết thúc thao tác giữ phím |
-| input | Giá trị của ô nhập thay đổi | Tìm kiếm trực tiếp, kiểm tra dữ liệu khi nhập |
-| beforeinput | Trình duyệt sắp thay đổi nội dung nhập | Ứng dụng soạn thảo cần kiểm soát thao tác chỉnh sửa |
-| compositionstart / compositionend | Bắt đầu/kết thúc nhập liệu qua bộ gõ IME | Xử lý tiếng Việt, tiếng Nhật, tiếng Trung |
+| `keydown` | Key begins being pressed | Keyboard shortcuts, game controls, custom navigation |
+| `keyup` | Key is released | Ending a key-hold interaction |
+| `input` | Input element value changed | Live search, validation while typing |
+| `beforeinput` | Browser is about to change input content | Editors needing fine control over edit operations |
+| `compositionstart` / `compositionend` | Start/end of IME text composition | Handling Vietnamese, Japanese, or Chinese input |
 
-Sự kiện keypress đã lỗi thời (deprecated); ứng dụng mới nên dùng keydown, keyup và các sự kiện input phù hợp.
+The `keypress` event is deprecated; new applications should use `keydown`, `keyup`, and appropriate input events.
 
-### 3.1. key và code khác nhau
+### 3.1. key and code are different
 
-Đối tượng KeyboardEvent cung cấp hai thuộc tính quan trọng:
+The `KeyboardEvent` object provides two important properties:
 
-- **key** mô tả ký tự hoặc ý nghĩa của phím theo bố cục bàn phím và trạng thái modifier. Ví dụ: Enter, Escape, ArrowDown hoặc một ký tự.
-- **code** mô tả vị trí phím vật lý trên bàn phím, ví dụ KeyW hoặc Space.
+- **key** describes the character or key meaning according to keyboard layout and modifier state. Examples: `Enter`, `Escape`, `ArrowDown`, or a character.
+- **code** describes the physical key position on the keyboard, such as `KeyW` or `Space`.
 
-Đối với phím tắt theo ký tự người dùng nhìn thấy, thường dùng key. Đối với điều khiển phụ thuộc vị trí vật lý như trò chơi, code có thể phù hợp hơn.
+For shortcuts based on the character the user sees, usually use `key`. For controls tied to physical layout like games, `code` can be more appropriate.
 
 ~~~javascript
 document.addEventListener("keydown", (event) => {
@@ -149,11 +149,11 @@ document.addEventListener("keydown", (event) => {
 });
 ~~~
 
-Khi xử lý phím tắt, cần xét các modifier như ctrlKey, shiftKey, altKey và metaKey. Trên macOS, metaKey thường tương ứng với phím Command; trên nhiều hệ điều hành khác, ctrlKey được dùng phổ biến.
+When handling shortcuts, consider modifiers such as `ctrlKey`, `shiftKey`, `altKey`, and `metaKey`. On macOS, `metaKey` usually corresponds to the Command key; on many other operating systems, `ctrlKey` is commonly used.
 
-### 3.2. Không chặn các phím nhập liệu thông thường
+### 3.2. Do not hijack normal typing keys
 
-Một listener toàn cục có thể vô tình chiếm phím mà người dùng đang cần nhập vào input, textarea hoặc vùng contenteditable. Trước khi xử lý phím tắt, hãy kiểm tra phần tử đang có focus và loại trừ trường hợp nhập liệu.
+A global listener can accidentally intercept keys the user needs to type into an `input`, `textarea`, or `contenteditable` region. Before handling a shortcut, check the currently focused element and exclude editing contexts.
 
 ~~~javascript
 document.addEventListener("keydown", (event) => {
@@ -180,42 +180,42 @@ document.addEventListener("keydown", (event) => {
 });
 ~~~
 
-Đây là ví dụ về phím tắt mở ô tìm kiếm. Chỉ triển khai phím tắt khi nó có ích và không xung đột với thao tác quen thuộc của trình duyệt hoặc công nghệ hỗ trợ.
+This is an example of a shortcut opening the search box. Only implement shortcuts when they add value and do not conflict with familiar browser or assistive technology commands.
 
-### 3.3. Tôn trọng nhập liệu bằng IME
+### 3.3. Respect IME input
 
-Người dùng gõ tiếng Việt có thể sử dụng bộ gõ xử lý nhiều phím trung gian trước khi tạo thành ký tự cuối cùng. Trong thời gian composition, các sự kiện keydown và input có thể xuất hiện theo chuỗi mà không đại diện cho một ký tự đã hoàn tất.
+Users typing Vietnamese may use an input method editor (IME) that processes multiple intermediate keystrokes before producing the final character. During composition, sequences of `keydown` and `input` events may fire without representing a finalized character.
 
-Khi xử lý phím tắt, nên kiểm tra event.isComposing để không hiểu nhầm thao tác của bộ gõ là lệnh ứng dụng. Với ô tìm kiếm, sự kiện input thường phù hợp để cập nhật kết quả sau mỗi thay đổi; nếu cần đợi người dùng hoàn tất một cụm ký tự, có thể phối hợp compositionend.
+When handling keyboard shortcuts, check `event.isComposing` so IME keystrokes are not misinterpreted as application commands. For search fields, the `input` event is usually suitable for updating results on each change; if waiting until the user finishes composing a character sequence is needed, coordinate with `compositionend`.
 
-### 3.4. Ưu tiên hành vi bàn phím có sẵn của HTML
+### 3.4. Prefer built-in HTML keyboard behavior
 
-Các phần tử button, input, select, textarea và liên kết đã có hành vi bàn phím theo chuẩn trình duyệt. Người dùng có thể Tab để di chuyển focus, Enter để kích hoạt liên kết hoặc nút, Space để kích hoạt button và thay đổi checkbox, dùng phím mũi tên để di chuyển trong một số điều khiển lựa chọn.
+Elements such as `button`, `input`, `select`, `textarea`, and links already have standard browser keyboard behavior. Users can press `Tab` to move focus, `Enter` to activate links or buttons, `Space` to activate buttons and toggle checkboxes, and arrow keys to navigate inside certain selection controls.
 
-Nếu tạo một phần tử div rồi gắn click listener để giả lập nút, ứng dụng phải tự bổ sung tabindex, role, focus style và xử lý phím Enter/Space. Dùng button thật thường đơn giản và dễ tiếp cận hơn.
+If you create a `div` and attach a click listener to simulate a button, the application must manually add `tabindex`, `role`, focus styles, and `Enter`/`Space` key handling. Using a real `button` is usually simpler and more accessible.
 
-Không nên tự bắt các phím Tab, Enter hoặc Space trên toàn trang nếu không có lý do rõ ràng. Việc ghi đè hành vi mặc định có thể phá vỡ điều hướng bằng bàn phím.
+Do not globally intercept `Tab`, `Enter`, or `Space` across the page without a clear reason. Overriding default behaviors can break keyboard navigation.
 
-## 4. Xử lý sự kiện chuột và con trỏ
+## 4. Handling Mouse and Pointer Events
 
-Chuột thường tạo ra các sự kiện click, dblclick, mousedown, mouseup, mousemove, mouseenter, mouseleave và contextmenu. Những sự kiện này phục vụ tương tác trỏ và kéo thả.
+The mouse commonly generates `click`, `dblclick`, `mousedown`, `mouseup`, `mousemove`, `mouseenter`, `mouseleave`, and `contextmenu`. These events serve pointing and drag-and-drop interactions.
 
-| Sự kiện | Ý nghĩa | Ví dụ |
+| Event | Meaning | Example |
 |---|---|---|
-| click | Người dùng kích hoạt một phần tử | Mở chi tiết, gửi lệnh |
-| dblclick | Kích hoạt hai lần liên tiếp | Mở chế độ chỉnh sửa đặc biệt |
-| mousedown / mouseup | Nút chuột được nhấn hoặc thả | Bắt đầu/kết thúc thao tác kéo |
-| mousemove | Con trỏ di chuyển | Theo dõi vùng vẽ hoặc kéo |
-| mouseenter / mouseleave | Con trỏ đi vào/rời phần tử | Hiển thị gợi ý phụ |
-| contextmenu | Người dùng mở menu ngữ cảnh | Menu thao tác riêng của ứng dụng |
+| `click` | User activates an element | Open details, submit command |
+| `dblclick` | Activated twice consecutively | Enter special edit mode |
+| `mousedown` / `mouseup` | Mouse button pressed or released | Start/end drag operation |
+| `mousemove` | Cursor moves | Track drawing or dragging area |
+| `mouseenter` / `mouseleave` | Cursor enters/leaves element | Show secondary hints |
+| `contextmenu` | User opens context menu | Custom application action menu |
 
-### 4.1. Dùng click cho thao tác kích hoạt
+### 4.1. Use click for activation actions
 
-Với nút hành động, nên dùng sự kiện click trên button. Trình duyệt sẽ kích hoạt nút bằng chuột, bàn phím và nhiều phương thức nhập khác. Không nên chỉ dùng mousedown vì người dùng có thể nhấn xuống rồi kéo ra ngoài trước khi thả; hành vi đó khác với một lần click hoàn chỉnh.
+For action buttons, use the `click` event on a `button`. The browser activates buttons via mouse, keyboard, and many other input methods. Do not rely solely on `mousedown`, because a user may press down and drag outside before releasing; that behavior differs from a complete click.
 
 ~~~html
 <button type="button" id="refresh-button">
-    Làm mới danh sách
+    Refresh list
 </button>
 ~~~
 
@@ -226,11 +226,11 @@ document.querySelector("#refresh-button")
     });
 ~~~
 
-### 4.2. Pointer Events cho chuột, bút và cảm ứng
+### 4.2. Pointer Events for mouse, pen, and touch
 
-Pointer Events cung cấp một mô hình thống nhất cho chuột, bút cảm ứng và thiết bị cảm ứng. Những sự kiện thường dùng gồm pointerdown, pointerup, pointermove, pointercancel, pointerenter và pointerleave.
+Pointer Events provide a unified model for mice, styluses, and touchscreens. Commonly used events include `pointerdown`, `pointerup`, `pointermove`, `pointercancel`, `pointerenter`, and `pointerleave`.
 
-Nếu xây dựng thao tác kéo thả hoặc vẽ, Pointer Events thường phù hợp hơn việc viết riêng các nhánh mouse và touch. Thuộc tính pointerType cho biết nguồn tương tác là mouse, pen hay touch.
+When building drag-and-drop or drawing interactions, Pointer Events are usually preferable to writing separate mouse and touch branches. The `pointerType` property indicates whether the interaction source is `mouse`, `pen`, or `touch`.
 
 ~~~javascript
 const drawingArea = document.querySelector("#drawing-area");
@@ -258,31 +258,31 @@ drawingArea.addEventListener("pointercancel", () => {
 });
 ~~~
 
-Ví dụ chỉ minh họa vòng đời tương tác. Ứng dụng vẽ thực tế cần quản lý trạng thái đang kéo, pointerId, nhiều điểm chạm, hủy thao tác và giới hạn vùng vẽ. Pointer capture giúp phần tử tiếp tục nhận sự kiện con trỏ ngay cả khi con trỏ đi ra ngoài biên của nó.
+The example only illustrates the interaction lifecycle. A real drawing application must manage dragging state, `pointerId`, multi-touch points, cancellation, and drawing bounds. Pointer capture allows an element to keep receiving pointer events even when the pointer moves outside its boundaries.
 
-### 4.3. Không phụ thuộc vào hover
+### 4.3. Do not rely on hover
 
-Hover thường không tồn tại hoặc không thuận tiện trên màn hình cảm ứng. Không nên giấu chức năng quan trọng sau mouseenter hoặc yêu cầu người dùng rê chuột để xem hướng dẫn thiết yếu. Hãy cung cấp một cách kích hoạt thay thế bằng click, bàn phím hoặc điều khiển rõ ràng.
+Hover often does not exist or is inconvenient on touchscreens. Do not hide critical functionality behind `mouseenter` or require hovering to read essential instructions. Provide an alternative activation method via click, keyboard, or explicit controls.
 
-Nếu dùng hover để hiển thị tooltip, tooltip nên có thể truy cập bằng focus bàn phím và không che khuất nội dung cần đọc. Đối với thao tác kéo thả, nên cân nhắc thêm nút di chuyển lên/xuống hoặc cách sắp xếp bằng bàn phím.
+If using hover to show a tooltip, the tooltip should also be accessible via keyboard focus and must not obscure content that needs to be read. For drag-and-drop operations, consider adding move-up/down buttons or keyboard reordering.
 
-## 5. Xử lý lựa chọn và thay đổi biểu mẫu
+## 5. Handling Selection and Form Changes
 
-Lựa chọn là tương tác phổ biến trong ứng dụng web: chọn một tùy chọn, đánh dấu checkbox, chọn radio, chọn nhiều mục hoặc bôi đen văn bản. Những điều khiển HTML phù hợp giúp trình duyệt cung cấp hành vi chuẩn và thông tin ngữ nghĩa.
+Selection is a common web interaction: choosing an option, checking a checkbox, picking a radio button, selecting multiple items, or highlighting text. Proper HTML controls let the browser provide standard behavior and semantic information.
 
-### 5.1. Phân biệt input và change
+### 5.1. Distinguishing input and change
 
-- Sự kiện **input** thường phát sinh mỗi khi giá trị của điều khiển nhập thay đổi, phù hợp với tìm kiếm trực tiếp hoặc xem trước.
-- Sự kiện **change** phát sinh khi thay đổi được xác nhận theo quy tắc của loại điều khiển. Với select và checkbox, nó thường xảy ra ngay sau khi lựa chọn thay đổi; với text input, thường xảy ra khi giá trị được commit, chẳng hạn khi rời focus.
+- The **input** event typically fires whenever an input control's value changes, suitable for live search or live preview.
+- The **change** event fires when a change is committed according to the control type's rules. For `select` and `checkbox`, it usually fires right after selection changes; for text inputs, it usually fires when the value is committed, such as on blur.
 
-Ví dụ cập nhật bộ lọc khi người dùng chọn trạng thái:
+Example updating a filter when the user selects a status:
 
 ~~~html
-<label for="task-filter">Trạng thái</label>
+<label for="task-filter">Status</label>
 <select id="task-filter" name="status">
-    <option value="all">Tất cả</option>
-    <option value="open">Chưa hoàn thành</option>
-    <option value="done">Đã hoàn thành</option>
+    <option value="all">All</option>
+    <option value="open">Incomplete</option>
+    <option value="done">Completed</option>
 </select>
 ~~~
 
@@ -294,7 +294,7 @@ filter.addEventListener("change", (event) => {
 });
 ~~~
 
-Với ô tìm kiếm, có thể dùng input để cập nhật kết quả theo từng thay đổi:
+For a search field, `input` can be used to update results on every change:
 
 ~~~javascript
 const searchInput = document.querySelector("#search-input");
@@ -304,15 +304,15 @@ searchInput.addEventListener("input", (event) => {
 });
 ~~~
 
-Khi tìm kiếm trên dữ liệu lớn hoặc gọi API, nên debounce thao tác để tránh gửi request sau mỗi ký tự. Dù có debounce, server vẫn cần kiểm tra và giới hạn truy vấn.
+When searching large datasets or calling APIs, debounce the operation to avoid sending a request on every keystroke. Even with debounce, the server must still validate and limit queries.
 
-### 5.2. Checkbox và radio có ngữ nghĩa khác nhau
+### 5.2. Checkboxes and radio buttons have different semantics
 
-Checkbox biểu diễn một lựa chọn độc lập có thể bật hoặc tắt. Nhiều checkbox có thể cùng được chọn. Radio biểu diễn lựa chọn loại trừ lẫn nhau trong cùng một nhóm.
+A checkbox represents an independent toggleable option. Multiple checkboxes can be checked at once. A radio button represents mutually exclusive selection within the same group.
 
 ~~~html
 <fieldset>
-    <legend>Các loại thông báo</legend>
+    <legend>Notification types</legend>
 
     <label>
         <input type="checkbox" name="notifications" value="email">
@@ -321,26 +321,26 @@ Checkbox biểu diễn một lựa chọn độc lập có thể bật hoặc t�
 
     <label>
         <input type="checkbox" name="notifications" value="push">
-        Thông báo đẩy
+        Push notifications
     </label>
 </fieldset>
 
 <fieldset>
-    <legend>Mức ưu tiên</legend>
+    <legend>Priority</legend>
 
     <label>
         <input type="radio" name="priority" value="normal" checked>
-        Bình thường
+        Normal
     </label>
 
     <label>
         <input type="radio" name="priority" value="high">
-        Cao
+        High
     </label>
 </fieldset>
 ~~~
 
-Khi đọc trạng thái, dùng thuộc tính checked của checkbox hoặc radio. Không dựa vào thuộc tính value để suy ra trạng thái bật/tắt; value là giá trị được gửi khi điều khiển được chọn.
+When reading state, use the `checked` property of the checkbox or radio button. Do not rely on the `value` attribute to infer on/off state; `value` is the value submitted when the control is selected.
 
 ~~~javascript
 const notificationInputs =
@@ -357,11 +357,11 @@ notificationInputs.forEach((input) => {
 });
 ~~~
 
-Với radio, có thể đọc phần tử đang checked trong nhóm. Không cần tự viết lại hành vi chọn một mục duy nhất mà trình duyệt đã cung cấp.
+For radio buttons, read the currently `checked` element in the group. There is no need to re-implement single-selection behavior that the browser already provides.
 
-### 5.3. Select một lựa chọn và nhiều lựa chọn
+### 5.3. Single-select and multi-select
 
-Với select một lựa chọn, có thể đọc select.value. Với select multiple, đọc selectedOptions để lấy tất cả tùy chọn đang được chọn:
+For single-select `<select>`, read `select.value`. For `<select multiple>`, read `selectedOptions` to get all currently selected options:
 
 ~~~javascript
 const categorySelect = document.querySelector("#categories");
@@ -374,11 +374,11 @@ categorySelect.addEventListener("change", () => {
 });
 ~~~
 
-Không nên giả định selectedIndex luôn là một giá trị hợp lệ. Người dùng có thể bỏ lựa chọn hoặc điều khiển có trạng thái rỗng tùy cấu hình. Cần xác định rõ giá trị mặc định, trường hợp không chọn và quy tắc nhiều lựa chọn trong hợp đồng dữ liệu.
+Do not assume `selectedIndex` is always a valid value. Users may clear selection or the control may start empty depending on configuration. Define default values, empty selection handling, and multi-select rules clearly in the data contract.
 
-### 5.4. Lựa chọn văn bản
+### 5.4. Text selection
 
-Đối với một số tính năng như đánh dấu đoạn văn, trích dẫn hoặc tìm kiếm trong nội dung, có thể cần biết vùng văn bản được chọn. Sự kiện select áp dụng cho một số ô nhập văn bản; sự kiện selectionchange trên document theo dõi thay đổi vùng chọn của tài liệu.
+For features such as highlighting passages, quoting, or searching within content, it may be necessary to know which text is selected. The `select` event applies to certain text input controls; the `selectionchange` event on `document` tracks changes to the document's selection range.
 
 ~~~javascript
 document.addEventListener("selectionchange", () => {
@@ -391,50 +391,50 @@ document.addEventListener("selectionchange", () => {
 });
 ~~~
 
-Không nên gửi nội dung được chọn lên server hoặc ghi log chỉ vì người dùng bôi đen văn bản. Chỉ xử lý khi tính năng thực sự cần và phải tôn trọng quyền riêng tư cũng như ngữ cảnh nội dung.
+Do not send selected content to the server or log it merely because the user highlighted text. Process it only when the feature genuinely requires it, respecting user privacy and content context.
 
-## 6. Đưa sự kiện vào Controller, không để View tự quyết định nghiệp vụ
+## 6. Routing Events to the Controller Instead of Letting the View Decide Business Logic
 
-Listener nên chuyển dữ liệu sự kiện thành thao tác có ý nghĩa. Ví dụ, listener có thể lấy taskId và checked từ checkbox, rồi gọi taskController.setCompleted(taskId, checked). Model mới là nơi quyết định trạng thái có thể thay đổi hay không.
+Listeners should translate event data into meaningful operations. For example, a listener can extract `taskId` and `checked` from a checkbox and call `taskController.setCompleted(taskId, checked)`. Only the Model decides whether state can change.
 
-Không nên đưa toàn bộ đối tượng DOM Event vào Model. Event chứa chi tiết giao diện như target, key, button và vị trí con trỏ; Model không cần biết những chi tiết đó. Controller nên trích xuất dữ liệu cần thiết và chuyển thành command hoặc tham số đơn giản.
+Do not pass the entire DOM `Event` object into the Model. `Event` carries UI details such as `target`, `key`, `button`, and pointer coordinates; the Model has no need to know those details. The Controller should extract the needed data and translate it into a command or simple parameters.
 
-Một cách phân chia dễ đọc:
+A readable separation:
 
-- View: HTML và hàm render trạng thái.
-- Controller: listener, diễn giải thao tác, điều phối và thông báo kết quả.
-- Model: dữ liệu, quy tắc và thao tác thay đổi trạng thái.
+- View: HTML and functions that render state.
+- Controller: listeners, interpreting user actions, coordination, and announcing results.
+- Model: data, rules, and state-mutating operations.
 
-Nếu dùng framework frontend, tên gọi và cách triển khai có thể khác nhau, nhưng ranh giới trách nhiệm vẫn hữu ích. Không nên tạo một lớp Controller lớn chứa mọi listener và mọi hành vi của toàn ứng dụng; có thể nhóm controller theo màn hình hoặc use case có liên quan.
+When using a frontend framework, names and implementations may differ, yet responsibility boundaries remain useful. Do not create one giant Controller class containing every listener and every behavior in the entire app; group controllers by screen or related use cases.
 
-## 7. Ví dụ hoàn chỉnh: danh sách công việc tương tác
+## 7. Complete Example: Interactive Task List
 
-Ví dụ dưới đây tạo danh sách công việc đơn giản. Người dùng có thể thêm công việc bằng biểu mẫu, đánh dấu hoàn thành bằng checkbox và lọc danh sách bằng select. HTML dùng điều khiển có ngữ nghĩa; Controller nhận sự kiện; Model giữ trạng thái; View render dữ liệu.
+The example below builds a simple task list. Users can add a task via a form, mark completion with a checkbox, and filter the list with a select box. HTML uses semantic controls; the Controller receives events; the Model holds state; the View renders data.
 
-### 7.1. View bằng HTML
+### 7.1. View in HTML
 
 ~~~html
 <form id="task-form">
-    <label for="task-title">Tên công việc</label>
+    <label for="task-title">Task title</label>
     <input id="task-title" name="title"
            required maxlength="120">
-    <button type="submit">Thêm công việc</button>
+    <button type="submit">Add task</button>
 </form>
 
-<label for="task-filter">Lọc công việc</label>
+<label for="task-filter">Filter tasks</label>
 <select id="task-filter">
-    <option value="all">Tất cả</option>
-    <option value="open">Chưa hoàn thành</option>
-    <option value="done">Đã hoàn thành</option>
+    <option value="all">All</option>
+    <option value="open">Incomplete</option>
+    <option value="done">Completed</option>
 </select>
 
-<ul id="task-list" aria-label="Danh sách công việc"></ul>
+<ul id="task-list" aria-label="Task list"></ul>
 <p id="task-status" role="status" aria-live="polite"></p>
 ~~~
 
-Label liên kết với input bằng for và id. Nút submit có thể được kích hoạt bằng bàn phím. Checkbox tạo ra trong danh sách cũng có thể được thao tác bằng Space. Vùng role=status thông báo kết quả cập nhật cho công nghệ hỗ trợ.
+Labels are associated with inputs via `for` and `id`. The submit button can be activated via keyboard. Checkboxes created in the list can also be toggled with `Space`. The `role=status` region announces update results to assistive technologies.
 
-### 7.2. Model giữ trạng thái và quy tắc
+### 7.2. Model holding state and rules
 
 ~~~javascript
 const taskModel = {
@@ -488,9 +488,9 @@ const taskModel = {
 };
 ~~~
 
-Model không biết DOM, listener hay loại thiết bị nhập. Nó nhận dữ liệu đơn giản và thay đổi trạng thái theo thao tác được yêu cầu. Trong ứng dụng thực tế, quy tắc có thể phức tạp hơn và dữ liệu cần được lưu qua API hoặc cơ sở dữ liệu.
+The Model knows nothing about the DOM, listeners, or input devices. It accepts simple data and mutates state according to requested operations. In real applications, rules may be more complex and data must be persisted via APIs or databases.
 
-### 7.3. View render trạng thái
+### 7.3. View rendering state
 
 ~~~javascript
 const taskList = document.querySelector("#task-list");
@@ -520,7 +520,7 @@ const taskView = {
             taskList.append(item);
         });
 
-        this.announce("Đang hiển thị " + tasks.length + " công việc.");
+        this.announce("Showing " + tasks.length + " tasks.");
     },
 
     updateTask(task) {
@@ -539,9 +539,9 @@ const taskView = {
 };
 ~~~
 
-Dùng textContent để đưa tiêu đề người dùng nhập vào DOM dưới dạng văn bản. Không nối trực tiếp dữ liệu không tin cậy vào innerHTML vì nội dung có thể bị trình duyệt diễn giải thành HTML hoặc script.
+Use `textContent` to insert user-entered titles into the DOM as plain text. Do not concatenate untrusted data directly into `innerHTML`, as the browser may interpret it as HTML or scripts.
 
-### 7.4. Controller tiếp nhận sự kiện
+### 7.4. Controller receiving events
 
 ~~~javascript
 const taskController = {
@@ -549,13 +549,13 @@ const taskController = {
         const title = rawTitle.trim();
 
         if (!title) {
-            taskView.announce("Vui lòng nhập tên công việc.");
+            taskView.announce("Please enter a task title.");
             return false;
         }
 
         taskModel.add(title);
         taskView.render();
-        taskView.announce("Đã thêm công việc.");
+        taskView.announce("Task added.");
         return true;
     },
 
@@ -563,13 +563,13 @@ const taskController = {
         const task = taskModel.setCompleted(id, completed);
 
         if (!task) {
-            taskView.announce("Không tìm thấy công việc.");
+            taskView.announce("Task not found.");
             return;
         }
 
         taskView.updateTask(task);
         taskView.announce(
-            completed ? "Đã hoàn thành công việc." : "Đã mở lại công việc."
+            completed ? "Task completed." : "Task reopened."
         );
     },
 
@@ -616,33 +616,33 @@ filterSelect.addEventListener("change", (event) => {
 taskView.render();
 ~~~
 
-Ví dụ dùng event delegation trên taskList để nhận change của các checkbox được tạo động. Khi checkbox thay đổi, Controller trích xuất taskId và checked rồi gọi Model. Khi lọc, Controller cập nhật filter trong Model và yêu cầu View render lại.
+The example uses event delegation on `taskList` to receive `change` events from dynamically created checkboxes. When a checkbox changes, the Controller extracts `taskId` and `checked` and calls the Model. When filtering, the Controller updates the filter in the Model and asks the View to re-render.
 
-Khi đánh dấu hoàn thành, View chỉ cập nhật class của dòng tương ứng thay vì render lại toàn danh sách. Cách này giữ focus trên checkbox mà người dùng vừa thao tác. Khi render lại toàn bộ danh sách, cần chú ý bảo toàn focus và vị trí bàn phím để người dùng không bị mất điểm tương tác.
+When marking completed, the View only toggles the class on the corresponding row rather than re-rendering the entire list. This preserves focus on the checkbox the user just interacted with. When re-rendering an entire list, pay attention to preserving focus and keyboard position so users do not lose their interaction point.
 
-Ví dụ chỉ lưu trạng thái trong bộ nhớ trình duyệt. Nếu cần dữ liệu tồn tại sau khi tải lại trang hoặc được chia sẻ giữa nhiều người dùng, Controller phía trình duyệt phải gửi request đến server. Server cần xác thực, kiểm tra quyền, xác thực dữ liệu và thực hiện quy tắc nghiệp vụ; trạng thái phía trình duyệt không phải nguồn dữ liệu đáng tin cậy.
+This example stores state only in browser memory. If data needs to survive page reloads or be shared across users, the browser-side Controller must send requests to the server. The server must authenticate, authorize, validate data, and enforce business rules; browser-side state is not a trusted data source.
 
-## 8. Từ sự kiện giao diện đến request trên server
+## 8. From UI Events to Server Requests
 
-Với ứng dụng web có lưu dữ liệu, một hành động có thể phát sinh request bất đồng bộ. Ví dụ, người dùng đánh dấu công việc hoàn thành; Controller phía trình duyệt gửi lệnh đến endpoint; Controller phía server gọi use case và trả kết quả.
+In web applications that persist data, an action may trigger an asynchronous request. For instance, the user marks a task completed; the browser Controller sends a command to an endpoint; the server Controller invokes a use case and returns the result.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant View as View / Browser
     participant Client as Client Controller
     participant Server as Server Controller
     participant Model as Model / Use Case
-    User->>View: Chọn checkbox
+    User->>View: Check checkbox
     View->>Client: change event
     Client->>Server: PATCH /tasks/{id}
     Server->>Model: setCompleted(id, true)
-    Model-->>Server: Kết quả nghiệp vụ
+    Model-->>Server: Business result
     Server-->>Client: HTTP response
-    Client->>View: Cập nhật trạng thái hiển thị
+    Client->>View: Update display state
 ~~~
 
-Ví dụ gửi request:
+Example of sending a request:
 
 ~~~javascript
 async function updateTaskOnServer(taskId, completed) {
@@ -658,133 +658,133 @@ async function updateTaskOnServer(taskId, completed) {
     );
 
     if (!response.ok) {
-        throw new Error("Không thể cập nhật công việc.");
+        throw new Error("Unable to update task.");
     }
 
     return response.json();
 }
 ~~~
 
-Đoạn mã minh họa request JSON; ứng dụng thực tế cần bổ sung cơ chế xác thực và CSRF phù hợp với cấu hình triển khai. Không tin dữ liệu client chỉ vì nó đến từ giao diện đã render. Server phải kiểm tra ID, quyền sở hữu, trạng thái hiện tại và kiểu dữ liệu.
+The snippet illustrates a JSON request; real applications need authentication and CSRF mechanisms appropriate to their deployment configuration. Never trust client data merely because it came from a rendered UI. The server must verify IDs, ownership, current state, and data types.
 
-Với request bất đồng bộ, cần quyết định cách giao diện phản ứng khi request thất bại. Có thể giữ trạng thái cũ đến khi server xác nhận, hoặc cập nhật lạc quan rồi rollback nếu server từ chối. Nếu nhiều request cùng sửa một tài nguyên, cần xử lý phản hồi đến sai thứ tự và xung đột phiên bản.
+With asynchronous requests, decide how the UI reacts when a request fails. You can keep the old state until the server confirms, or update optimistically and roll back if the server rejects. If multiple requests edit the same resource concurrently, handle out-of-order responses and version conflicts.
 
-Không nên gửi request cho mọi sự kiện pointermove hoặc keydown nếu thao tác không yêu cầu. Hãy gom thay đổi, debounce hoặc throttle khi phù hợp, và gửi command có ý nghĩa thay vì truyền toàn bộ chuỗi sự kiện thô lên server.
+Do not send requests on every `pointermove` or `keydown` event unless the operation requires it. Batch changes, debounce, or throttle where appropriate, and send meaningful commands instead of streaming raw event sequences to the server.
 
-## 9. Khả năng truy cập: mọi thao tác cần dùng được bằng bàn phím
+## 9. Accessibility: Every Action Must Work by Keyboard
 
-Ứng dụng tương tác phải hoạt động với nhiều phương thức nhập. Một chức năng chỉ có thể thực hiện bằng chuột sẽ gây khó khăn cho người dùng bàn phím, người dùng thiết bị hỗ trợ và một số thiết bị cảm ứng.
+Interactive applications must work across multiple input modalities. A feature usable only with a mouse creates barriers for keyboard users, assistive technology users, and some touch device users.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Dùng button cho hành động, a cho điều hướng, input cho nhập liệu, select cho lựa chọn.
-- Gắn label với điều khiển bằng for/id hoặc lồng điều khiển bên trong label.
-- Đảm bảo thứ tự Tab hợp lý và focus luôn nhìn thấy được.
-- Không dùng màu sắc làm tín hiệu duy nhất cho trạng thái.
-- Cung cấp thông báo trạng thái phù hợp, chẳng hạn role=status hoặc aria-live.
-- Không tự ý bắt và chặn phím Tab, Enter, Space hay Escape nếu không có hành vi thay thế tương đương.
-- Nếu tạo widget tùy chỉnh như menu, combobox hoặc listbox, cần thực hiện đầy đủ quy tắc bàn phím và ARIA phù hợp.
-- Với thao tác kéo thả, cung cấp phương thức thay thế bằng bàn phím hoặc nút điều khiển.
+- Use `button` for actions, `a` for navigation, `input` for text entry, and `select` for choices.
+- Associate `label` with controls via `for`/`id` or wrap the control inside `label`.
+- Ensure logical `Tab` order and always-visible focus indicators.
+- Do not use color as the sole indicator of state.
+- Provide appropriate status announcements, such as `role=status` or `aria-live`.
+- Do not arbitrarily intercept and block `Tab`, `Enter`, `Space`, or `Escape` without an equivalent alternative behavior.
+- When creating custom widgets such as menus, comboboxes, or listboxes, implement complete keyboard rules and proper ARIA attributes.
+- For drag-and-drop actions, provide a keyboard or button-based alternative.
 
-Ví dụ, một nút tùy chỉnh được tạo từ div phải tự xử lý role, tabindex và phím kích hoạt. Dùng button thật giúp trình duyệt cung cấp sẵn phần lớn hành vi đó:
+For example, a custom button built from a `div` must manually handle `role`, `tabindex`, and activation keys. Using a real `button` lets the browser supply most of that behavior automatically:
 
 ~~~html
 <button type="button" id="delete-task">
-    Xóa công việc
+    Delete task
 </button>
 ~~~
 
-Nếu cần hộp thoại, khi mở cần chuyển focus vào vùng phù hợp; khi đóng cần đưa focus về phần tử đã mở nó. Với menu và combobox, không nên tự tạo phím mũi tên điều hướng nếu chưa xác định rõ mô hình tương tác và trạng thái focus.
+When opening a dialog, move focus into an appropriate area inside it; when closing it, return focus to the element that opened it. For menus and comboboxes, do not invent custom arrow-key navigation without defining a clear interaction model and focus state.
 
-## 10. Quản lý focus và trạng thái sau tương tác
+## 10. Managing Focus and Post-Interaction State
 
-Focus cho biết phần tử nào đang nhận bàn phím. Sau một thao tác, vị trí focus có thể ảnh hưởng trực tiếp đến khả năng tiếp tục sử dụng ứng dụng.
+Focus indicates which element currently receives keyboard input. After an action, focus placement directly affects whether the user can continue using the application.
 
-Một số quy tắc hữu ích:
+Useful rules:
 
-- Sau khi gửi biểu mẫu và render lại, giữ focus ở trường phù hợp hoặc chuyển đến thông báo kết quả nếu luồng yêu cầu.
-- Khi xóa một phần tử đang được focus, chuyển focus đến phần tử hợp lý tiếp theo.
-- Khi mở dialog, chuyển focus vào dialog và giữ điều hướng trong dialog theo đúng hành vi modal.
-- Khi đóng dialog, trả focus về điều khiển đã mở dialog.
-- Khi render danh sách, tránh thay toàn bộ DOM nếu điều đó làm mất focus, vị trí đọc hoặc trạng thái nhập.
-- Khi cập nhật nội dung bất đồng bộ, thông báo kết quả mà không tự ý chuyển focus nếu không cần thiết.
+- After submitting a form and re-rendering, keep focus on the appropriate field or move it to the result announcement if the flow requires it.
+- When deleting a focused item, move focus to the next logical element.
+- When opening a dialog, move focus into the dialog and trap navigation within the dialog according to modal behavior.
+- When closing a dialog, return focus to the control that opened it.
+- When rendering a list, avoid replacing the entire DOM if doing so loses focus, reading position, or input state.
+- When updating content asynchronously, announce results without abruptly moving focus unless necessary.
 
-Có thể kiểm tra phần tử đang focus qua document.activeElement. Tuy nhiên, không nên dùng focus như một cách thay thế cho thông báo trạng thái. Người dùng công nghệ hỗ trợ cần được thông báo có ý nghĩa khi kết quả thay đổi.
+You can inspect the focused element via `document.activeElement`. However, do not use focus as a substitute for status announcements. Assistive technology users need meaningful announcements when results change.
 
-## 11. An toàn khi xử lý sự kiện và dữ liệu đầu vào
+## 11. Security When Handling Events and Input Data
 
-Sự kiện đến từ trình duyệt không bảo đảm dữ liệu là hợp lệ hoặc đáng tin cậy. Người dùng có thể thay đổi DOM, sửa request, gọi endpoint trực tiếp hoặc gửi một giá trị không xuất hiện trong danh sách lựa chọn.
+Events coming from the browser do not guarantee valid or trustworthy data. Users can modify the DOM, tamper with requests, call endpoints directly, or submit values absent from selection lists.
 
-Một số nguyên tắc:
+Principles:
 
-1. **Kiểm tra lại ở server.** Validation phía trình duyệt giúp trải nghiệm tốt hơn, nhưng không thay thế validation và quy tắc nghiệp vụ ở server.
-2. **Không tin thuộc tính data-* hoặc hidden input.** Chúng chỉ là dữ liệu client có thể sửa. ID, quyền, giá và trạng thái phải được kiểm tra ở server.
-3. **Dùng textContent cho văn bản.** Tránh đưa chuỗi không tin cậy vào innerHTML hoặc API thực thi HTML nếu không sanitize đúng cách.
-4. **Mã hóa URL và dữ liệu request.** Dùng URL encoding phù hợp và JSON serialization thay vì tự nối chuỗi dữ liệu vào request.
-5. **Bảo vệ request thay đổi trạng thái.** Dùng xác thực, phân quyền và CSRF protection phù hợp với cơ chế cookie/session.
-6. **Giới hạn tần suất và kích thước.** Sự kiện lặp nhanh hoặc request liên tục có thể gây tải lớn; server cần giới hạn phù hợp.
-7. **Không ghi log dữ liệu nhạy cảm không cần thiết.** Nội dung được chọn, dữ liệu nhập và thông tin định danh cần được xử lý theo mục đích rõ ràng.
+1. **Re-validate on the server.** Browser-side validation improves UX, but does not replace server-side validation and business rules.
+2. **Do not trust `data-*` attributes or hidden inputs.** They are merely client data that can be altered. IDs, permissions, prices, and states must be verified on the server.
+3. **Use `textContent` for text.** Avoid passing untrusted strings into `innerHTML` or HTML-executing APIs without proper sanitization.
+4. **Encode URLs and request payloads.** Use proper URL encoding and JSON serialization rather than string-concatenating data into requests.
+5. **Protect state-changing requests.** Use authentication, authorization, and CSRF protection suited to your cookie/session mechanism.
+6. **Rate-limit and size-limit.** Rapid repeated events or continuous requests can create heavy load; the server needs appropriate limits.
+7. **Do not log unnecessary sensitive data.** Selected text, input values, and identifiers must be handled only for clear purposes.
 
-## 12. Kiểm thử tương tác
+## 12. Testing Interactions
 
-Kiểm thử sự kiện cần xác minh cả phản ứng của View lẫn hành vi của Model và Controller. Một listener được gọi chưa đủ chứng minh tính năng hoạt động đúng.
+Event testing must verify both View reactions and Model/Controller behaviors. Confirming a listener was called is not enough to prove the feature works properly.
 
-Có thể chia kiểm thử theo các phạm vi:
+Testing can be divided by scope:
 
-| Phạm vi | Điều cần xác minh |
+| Scope | What to Verify |
 |---|---|
-| View | Phần tử có ngữ nghĩa, label, trạng thái hiển thị, thông báo và focus |
-| Controller | Event được diễn giải đúng, dữ liệu được trích xuất đúng, hành động phù hợp được gọi |
-| Model | Quy tắc thay đổi trạng thái, lựa chọn hợp lệ và dữ liệu không hợp lệ |
-| Tích hợp | Request, response, xác thực, phân quyền và cập nhật giao diện sau khi server trả kết quả |
-| Khả năng truy cập | Điều hướng bằng Tab, kích hoạt bằng Enter/Space, thông báo cho công nghệ hỗ trợ |
+| View | Semantic elements, labels, visual state, announcements, and focus |
+| Controller | Events are interpreted accurately, data extracted properly, and appropriate actions invoked |
+| Model | State-transition rules, valid choices, and invalid input handling |
+| Integration | Requests, responses, authentication, authorization, and UI updates after server results |
+| Accessibility | `Tab` navigation, `Enter`/`Space` activation, announcements for assistive technologies |
 
-Các kịch bản nên kiểm thử:
+Scenarios to test:
 
-- Nhấn Enter trong biểu mẫu gửi đúng thao tác một lần.
-- Checkbox thay đổi bằng chuột và bằng Space đều cập nhật cùng trạng thái.
-- Select thay đổi bằng chuột hoặc phím mũi tên đều áp dụng đúng bộ lọc.
-- Phím tắt không can thiệp khi người dùng đang nhập bằng IME.
-- Click vào phần tử con bên trong nút vẫn được xử lý đúng qua event delegation.
-- Request thất bại thì giao diện hiển thị lỗi và trạng thái không bị sai lệch.
-- Người dùng không có quyền không thể thực hiện thao tác bằng cách gọi endpoint trực tiếp.
-- Khi danh sách được render lại, focus không bị mất một cách bất ngờ.
+- Pressing `Enter` in a form submits the operation exactly once.
+- Toggling a checkbox via mouse or `Space` updates the same state.
+- Changing a `select` via mouse or arrow keys applies the right filter.
+- Keyboard shortcuts do not interfere while the user is typing via an IME.
+- Clicking a child element inside a button is still handled properly via event delegation.
+- When a request fails, the UI displays an error and state does not drift.
+- Unauthorized users cannot execute operations by calling endpoints directly.
+- When the list re-renders, focus is not unexpectedly lost.
 
-Nên kết hợp unit test cho Model và Controller với kiểm thử component hoặc browser test cho tương tác thực tế. Một số hành vi focus, pointer và bàn phím chỉ được xác minh đầy đủ khi chạy trong trình duyệt.
+Combine unit tests for the Model and Controller with component or browser tests for real interactions. Certain focus, pointer, and keyboard behaviors can only be fully verified when running inside a browser.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Gắn mọi listener ở document | Controller khó quản lý và nhiều sự kiện không liên quan bị xử lý | Đăng ký ở phần tử hoặc vùng giao diện phù hợp |
-| Dùng div giả làm button | Thiếu hành vi bàn phím và ngữ nghĩa | Dùng button hoặc điều khiển HTML chuẩn |
-| Chỉ hỗ trợ mouseover | Người dùng cảm ứng và bàn phím không tiếp cận được chức năng | Cung cấp click/focus hoặc điều khiển thay thế |
-| Gọi stopPropagation không cần thiết | Listener ở thành phần cha không nhận được event | Chỉ chặn bubbling khi có yêu cầu rõ |
-| Đưa Event DOM vào Model | Model phụ thuộc trình duyệt và giao diện | Controller trích xuất dữ liệu và tạo command |
-| Coi dữ liệu client là đáng tin | Có thể sửa quyền, ID hoặc trạng thái bằng request giả | Xác minh dữ liệu và quyền ở server |
-| Render lại toàn bộ DOM sau mọi thao tác | Mất focus, trạng thái nhập và hiệu năng | Cập nhật phần cần thiết hoặc khôi phục focus |
-| Gửi request cho mọi sự kiện chuyển động | Tạo tải lớn và phản hồi không ổn định | Debounce, throttle hoặc gom thao tác |
+| Attaching every listener to `document` | Controller is hard to manage and unrelated events are processed | Register on the appropriate element or UI region |
+| Using a `div` to fake a button | Lacks keyboard behavior and semantics | Use `button` or standard HTML controls |
+| Supporting only `mouseover` | Touch and keyboard users cannot access the feature | Provide click/focus or alternative controls |
+| Calling `stopPropagation` unnecessarily | Parent component listeners miss events | Block bubbling only when explicitly required |
+| Passing DOM `Event` into the Model | Model depends on browser and UI details | Controller extracts data and builds a command |
+| Treating client data as trustworthy | Permissions, IDs, or states can be forged via raw requests | Verify data and permissions on the server |
+| Re-rendering the entire DOM after every action | Lost focus, input state, and performance | Update only needed parts or restore focus |
+| Sending requests on every motion event | Heavy load and unstable responses | Debounce, throttle, or batch actions |
 
-## 14. Quy trình thiết kế một tương tác MVC
+## 14. Process for Designing an MVC Interaction
 
-Khi thêm một tương tác mới, có thể đi theo các bước:
+When adding a new interaction, follow these steps:
 
-1. Xác định hành động người dùng và kết quả mong muốn.
-2. Chọn điều khiển HTML có ngữ nghĩa phù hợp với hành động.
-3. Chọn loại event phù hợp: click, keydown, input, change, submit hoặc pointer event.
-4. Xác định listener thuộc phạm vi View nào và có thể dùng event delegation không.
-5. Trích xuất dữ liệu cần thiết từ event trong Controller.
-6. Chuyển thành lệnh rõ ràng và yêu cầu Model thực hiện quy tắc.
-7. Cập nhật View từ trạng thái mới; quản lý focus và thông báo.
-8. Nếu cần lưu trên server, gửi request và xử lý lỗi, trạng thái chờ, kết quả bất đồng bộ.
-9. Kiểm thử chuột, bàn phím, lựa chọn, khả năng truy cập và trường hợp request thất bại.
+1. Identify the user action and expected outcome.
+2. Choose a semantic HTML control suited to the action.
+3. Choose the right event type: `click`, `keydown`, `input`, `change`, `submit`, or pointer event.
+4. Determine which View owns the listener and whether event delegation can be used.
+5. Extract required data from the event in the Controller.
+6. Translate it into an explicit command and ask the Model to execute rules.
+7. Update the View from the new state; manage focus and announcements.
+8. If persistence on the server is needed, send the request and handle errors, pending states, and async results.
+9. Test mouse, keyboard, selection, accessibility, and request failure cases.
 
-Không phải tương tác nào cũng cần một listener riêng. Dùng HTML chuẩn và hành vi mặc định của trình duyệt khi có thể. Chỉ viết xử lý tùy chỉnh khi ứng dụng cần một hành vi riêng mà điều khiển tiêu chuẩn không đáp ứng.
+Not every interaction needs a custom listener. Use standard HTML and default browser behavior whenever possible. Only write custom handling when the application needs specialized behavior that standard controls do not provide.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Sự kiện bàn phím, chuột và lựa chọn là đầu vào của View trong MVC tương tác. Controller tiếp nhận event, trích xuất thông tin cần thiết và chuyển thành hành động có ý nghĩa. Model quản lý trạng thái và quy tắc; View hiển thị kết quả mới.
+Keyboard, mouse, and selection events are View inputs in interactive MVC. The Controller receives events, extracts needed information, and translates them into meaningful actions. The Model manages state and rules; the View displays the new result.
 
-Hãy chọn đúng loại event, hiểu vòng đời và bubbling, ưu tiên điều khiển HTML có ngữ nghĩa, hỗ trợ bàn phím và công nghệ hỗ trợ, giữ dữ liệu DOM tách khỏi Model và xác minh mọi dữ liệu quan trọng ở server. Với tương tác bất đồng bộ, cần quản lý lỗi, focus và trạng thái khi request thất bại.
+Choose the right event types, understand event lifecycle and bubbling, prefer semantic HTML controls, support keyboards and assistive technologies, keep DOM details separate from the Model, and verify all critical data on the server. For asynchronous interactions, manage errors, focus, and state when requests fail.
 
-Một luồng tương tác tốt giúp người dùng thực hiện cùng một hành động bằng phương thức nhập phù hợp, giúp Controller dễ theo dõi và giữ quy tắc nghiệp vụ nhất quán dù thao tác đến từ giao diện nào.
+A well-designed interaction flow lets users perform the same action through their preferred input method, keeps the Controller easy to follow, and preserves consistent business rules regardless of which UI surface initiates the action.

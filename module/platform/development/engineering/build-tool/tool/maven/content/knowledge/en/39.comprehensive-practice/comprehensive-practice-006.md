@@ -1,24 +1,24 @@
-# Đóng gói ứng dụng chạy độc lập và kiểm tra ngoài IDE bằng Maven
+# Packaging a Standalone Runnable Application and Verifying It Outside the IDE with Maven
 
-> **Build Tool Maven · Thực hành tổng hợp**  
-> Bài thực hành đầu-cuối với **Maven 3.9.x, JDK 17**: thiết kế ứng dụng Java có **thư viện runtime** và **classpath resource**, viết kiểm thử JUnit 5, dùng Maven Shade Plugin 3.6.2 tạo **executable/uber-JAR**, tạo tùy chọn **ZIP distribution** bằng Maven Assembly Plugin 3.8.0, kiểm tra `META-INF/MANIFEST.MF`, kiểm entries thực trong archive, chạy từ **thư mục ngoài project** bằng Java 17 mà **không dùng IDE hoặc Maven để khởi động**, so SHA-256, thực hiện smoke test trên artifact bàn giao và điều tra lỗi. Các lệnh, tên tệp và stdout trong bài khớp với project mẫu; output Maven log và giá trị SHA-256 phụ thuộc môi trường thật.
+> **Build Tool Maven · Comprehensive Practice**  
+> An end-to-end exercise with **Maven 3.9.x, JDK 17**: design a Java application with a **runtime library** and a **classpath resource**, write JUnit 5 tests, use Maven Shade Plugin 3.6.2 to build an **executable/uber-JAR**, optionally build a **ZIP distribution** with Maven Assembly Plugin 3.8.0, inspect `META-INF/MANIFEST.MF`, verify real entries in the archive, run from **a directory outside the project** on Java 17 **without an IDE or Maven to launch it**, compare SHA-256 checksums, perform smoke tests on the delivered artifact, and troubleshoot failures. Commands, filenames, and stdout in this lesson match the sample project; Maven log output and SHA-256 values depend on the real environment.
 
-## 1. Định nghĩa “chạy độc lập” trước khi bắt đầu
+## 1. Defining "Running Standalone" Before Starting
 
-Một ứng dụng **chạy độc lập ngoài IDE** trong phạm vi bài này có nghĩa:
+Running an application **standalone outside the IDE** within the scope of this lesson means:
 
-- Đã compile và đóng gói thành một **JAR thực thi** (`.jar`).
-- JAR có **entry point** hợp lệ (`Main-Class`).
-- Các class của ứng dụng, thư viện cần cho runtime và bundled resources **đã hiện diện theo đúng packaging contract**.
-- Một máy khác chỉ cần **Java runtime đủ phiên bản** và đúng file artifact, không cần source project, IDE, Maven local repository hoặc Maven để khởi chạy.
-- Tài liệu chạy nêu rõ command, JDK tối thiểu, input arguments, cấu hình external nếu có và cách nhận biết thành công/thất bại.
+- Compiled and packaged into an **executable JAR** (`.jar`).
+- The JAR has a valid **entry point** (`Main-Class`).
+- Application classes, required runtime libraries, and bundled resources **are present per the packaging contract**.
+- Another machine only needs a **compatible Java runtime** and the artifact file, without needing project sources, an IDE, a local Maven repository, or Maven to launch.
+- Run documentation specifies the exact command, minimum JDK, input arguments, external configuration if any, and how to recognize success/failure.
 
-**Không đồng nghĩa “không cần cài Java”.** JAR tự chạy không phải native `.exe`; `java -jar` vẫn yêu cầu Java runtime phù hợp. Muốn phân phối cùng runtime hoặc tạo native installer, cần xem `jlink`, `jpackage` hoặc cơ chế đóng gói khác, không tự kết luận một shaded JAR mang theo JVM.
+**It does NOT mean "Java does not need to be installed."** A self-running JAR is not a native `.exe`; `java -jar` still requires an appropriate Java runtime. To distribute a bundled runtime or create a native installer, explore `jlink`, `jpackage`, or another packaging mechanism; do not assume a shaded JAR bundles a JVM.
 
-### 1.1. Kịch bản người học cần hoàn thành
+### 1.1. Scenario the Learner Needs to Complete
 
 ```text
-Source Java + resource + Maven POM
+Java source + resource + Maven POM
              |
        mvn clean verify
              |
@@ -34,128 +34,128 @@ Source Java + resource + Maven POM
              |
        SHA-256 + CI evidence
              |
-             +--> Copy JAR sang thư mục tạm -> java -jar -> PASS
+             +--> Copy JAR to temp directory -> java -jar -> PASS
              |
-             +--> ZIP distribution (profile dist)
+             +--> ZIP distribution (dist profile)
                         |
-                  Giải nén ở thư mục khác
+                  Extract in another directory
                         |
-                  bin/run.sh hoặc bin/run.cmd -> PASS
+                  bin/run.sh or bin/run.cmd -> PASS
 ```
 
-**Tiêu chí hoàn thành quan trọng nhất:** không chỉ `BUILD SUCCESS`, mà là **chính file được bàn giao** chạy đúng khi không còn IDE classpath và không phụ thuộc `target/classes` của workspace build.
+**Most important completion criterion:** not merely `BUILD SUCCESS`, but **the delivered file itself** running properly without an IDE classpath and independent of the build workspace's `target/classes`.
 
-## 2. Đừng nhầm bốn loại kết quả
+## 2. Do Not Confuse Four Types of Build Outputs
 
-| Loại | Ví dụ | Chứa gì | Hợp đồng chạy |
+| Type | Example | Contains | Execution contract |
 | --- | --- | --- | --- |
-| Classes output | `target/classes/` | `.class` và resources đã copy | Chỉ là output tạm; không phải JAR |
-| Thin JAR | `target/standalone-cli-1.0.0.jar` trước Shade | App classes, resources, manifest; thường không có thư viện bên ngoài | Cần runtime classpath bổ sung nếu app dùng libs |
-| Uber/fat/shaded JAR | `target/standalone-cli-1.0.0.jar` sau Shade của lab | App classes + Commons Lang + resources + executable manifest | `java -jar` đủ nếu chỉ phụ thuộc Java runtime |
-| Distribution ZIP | `target/standalone-cli-1.0.0-dist.zip` | Final shaded JAR và scripts theo thư mục | Giải nén và chạy launcher cho OS tương ứng |
+| Classes output | `target/classes/` | `.class` files and copied resources | Temporary output only; not a JAR |
+| Thin JAR | `target/standalone-cli-1.0.0.jar` before Shade | App classes, resources, manifest; usually lacks external libs | Needs additional runtime classpath if app uses libs |
+| Uber/fat/shaded JAR | `target/standalone-cli-1.0.0.jar` after Shade in this lab | App classes + Commons Lang + resources + executable manifest | `java -jar` suffices if only Java runtime is needed |
+| Distribution ZIP | `target/standalone-cli-1.0.0-dist.zip` | Final shaded JAR and OS launcher scripts in folders | Extract and run the launcher for the target OS |
 
-Tên `standalone-cli-1.0.0.jar` **không tự chứng minh** là shaded; người dùng phải biết mục tiêu build/profile và kiểm tra **archive bytes thật**.
+The filename `standalone-cli-1.0.0.jar` **does not prove by itself** that it is shaded; you must know the build goals/profiles and inspect **the actual archive bytes**.
 
-Một Spring Boot executable JAR, WAR chạy trong servlet container hay JAR module JPMS có cấu trúc/command khác. Lab chọn **Java classpath application đóng gói bằng Shade** để người học thấy các bước rõ ràng.
+A Spring Boot executable JAR, a WAR running inside a servlet container, or a JPMS modular JAR has different structure/commands. The lab picks a **Java classpath application packaged with Shade** so learners see every step clearly.
 
-## 3. Kiến thức nền đủ dùng
+## 3. Sufficient Background Knowledge
 
-### 3.1. Maven lifecycle
+### 3.1. Maven Lifecycle
 
-Các phase liên quan:
+Relevant phases:
 
 ```text
 validate
     |
-compile          -> biên dịch Java source chính
+compile          -> compile main Java sources
     |
-test-compile     -> biên dịch test source
+test-compile     -> compile test sources
     |
-test             -> Surefire chạy JUnit
+test             -> Surefire runs JUnit
     |
-package          -> JAR Plugin tạo archive, Shade Plugin xử lý artifact
+package          -> JAR Plugin builds archive, Shade Plugin processes artifact
     |
-verify           -> các kiểm tra/goal gắn ở verify; tùy profile tạo ZIP
+verify           -> checks/goals bound at verify; optionally builds ZIP per profile
     |
-install          -> đưa GAV vào local Maven repository
+install          -> writes GAV into local Maven repository
     |
-deploy           -> phát hành GAV vào remote Maven repository
+deploy           -> publishes GAV to remote Maven repository
 ```
 
-`mvn clean verify` chạy **clean lifecycle trước**, rồi default lifecycle tới `verify`. Nó **không tự upload** artifact lên registry. `mvn install` khác `deploy`; cả hai **không cần** chỉ để kiểm thử JAR ở máy tạm.
+`mvn clean verify` runs the **clean lifecycle first**, then the default lifecycle through `verify`. It **does not upload** artifacts to a registry. `mvn install` differs from `deploy`; neither is **required** just to smoke-test the JAR in a temporary directory.
 
-### 3.2. Những đường dẫn cần phân biệt
+### 3.2. Paths to Distinguish
 
 ```text
-src/main/java             Java source chạy production
-src/main/resources        bundled resources của ứng dụng
-src/test/java             unit tests
-src/test/resources        test-only resources
+src/main/java             Production Java sources
+src/main/resources        Bundled application resources
+src/test/java             Unit tests
+src/test/resources        Test-only resources
 
-target/classes            main classes và main resources
-target/test-classes       test classes và test resources
+target/classes            Main classes and main resources
+target/test-classes       Test classes and test resources
 target/surefire-reports   JUnit XML/text evidence
-target/*.jar              packaged JAR(s)
+target/*.jar              Packaged JAR(s)
 ~/.m2/repository          Maven local dependency/plugin repository cache
 ```
 
-**`src/test/resources` không tự đi vào main JAR.** IDE và JUnit test classpath có thể thấy file test resources, còn packaged app không có. Đây là một trong những lý do lớn nhất khiến “test xanh, deploy lỗi”.
+**`src/test/resources` does not automatically go into the main JAR.** The IDE and JUnit test classpath see test resources, whereas the packaged app does not. This is one of the top reasons behind "tests green, deploy broken."
 
-### 3.3. `java -jar` khác `java -cp`
+### 3.3. `java -jar` vs. `java -cp`
 
 ```bash
 java -jar app.jar
 ```
 
-đọc `Main-Class` từ manifest của JAR và dùng runtime classpath theo JAR/manifest layout. Theo Java launcher, **các classpath setting bên ngoài theo `-cp` không được dùng bổ sung theo cách thông thường khi chọn `-jar`**.
+reads `Main-Class` from the JAR's manifest and uses the runtime classpath per the JAR/manifest layout. Per the Java launcher specification, **external classpath settings passed via `-cp` are ignored in normal usage when `-jar` is chosen**.
 
 ```bash
 java -cp "app.jar:lib/*" org.example.standalone.App
 ```
 
-chỉ định **main class trên command line** và cung cấp runtime libraries từ `lib/`; dùng dấu phân cách `;` trên Windows.
+specifies the **main class on the command line** and supplies runtime libraries from `lib/`; use `;` as the separator on Windows.
 
-Một thin JAR có `Main-Class` đúng **vẫn có thể thiếu thư viện khi `java -jar`**. Shade Plugin giúp tạo JAR chứa các runtime classes cần thiết để triển khai thành một file.
+A thin JAR with a valid `Main-Class` **can still lack libraries under `java -jar`**. Shade Plugin creates a JAR holding the required runtime classes for single-file deployment.
 
-### 3.4. JAR không phải nơi chứa secret
+### 3.4. A JAR Is Not a Place for Secrets
 
-Một file trong `src/main/resources` thường được copy vào archive, dễ được xem bằng `jar tf`/ZIP tool. **Không** đóng password, token, private key hoặc production secrets vào JAR. Những bí mật cần cung cấp qua cơ chế cấu hình ngoài/secret manager được bảo vệ.
+Files in `src/main/resources` are typically copied straight into the archive and easily inspected with `jar tf` or ZIP tools. **Never** bundle passwords, tokens, private keys, or production secrets into a JAR. Secrets belong in protected external configuration or a secret manager.
 
-## 4. Đề bài thực hành: một ứng dụng chào người dùng
+## 4. Practice Task: A Greeting Application
 
-Ứng dụng có **ba đặc điểm bắt buộc**:
+The application has **three mandatory traits**:
 
-1. **Java entry point** ở `org.example.standalone.App`.
-2. Một **runtime dependency** có thật: `org.apache.commons:commons-lang3:3.14.0`, dùng `StringUtils.upperCase`.
-3. Một **resource** được đóng vào classpath: `messages/banner.properties`.
+1. A **Java entry point** at `org.example.standalone.App`.
+2. A real **runtime dependency**: `org.apache.commons:commons-lang3:3.14.0`, calling `StringUtils.upperCase`.
+3. A **resource** packaged onto the classpath: `messages/banner.properties`.
 
-Với arguments:
+With an argument:
 
 ```bash
 java -jar standalone-cli-1.0.0.jar Maven
 ```
 
-**Stdout chính xác của ứng dụng**:
+**Exact application stdout:**
 
 ```text
 Standalone Demo | HELLO OUTSIDE IDE | Maven
 ```
 
-Khi không có argument:
+With no arguments:
 
 ```bash
 java -jar standalone-cli-1.0.0.jar
 ```
 
-**Stdout chính xác**:
+**Exact stdout:**
 
 ```text
 Standalone Demo | HELLO OUTSIDE IDE | world
 ```
 
-Những outputs này được xây từ `App.java` và `banner.properties` bên dưới, không phải text suy đoán từ Maven logger.
+These outputs are produced by `App.java` and `banner.properties` below, not text guessed from a Maven logger.
 
-### 4.1. Cấu trúc toàn bộ project
+### 4.1. Complete Project Layout
 
 ```text
 standalone-cli/
@@ -175,16 +175,16 @@ standalone-cli/
 │   │       └── messages/banner.properties
 │   └── test/
 │       └── java/org/example/standalone/AppTest.java
-└── target/                   (Maven sinh sau build)
+└── target/                   (generated by Maven after build)
 ```
 
-**Không đặt `audit/JarAudit.java` trong `src/main/java`.** Nó chỉ là tiện ích kiểm final JAR, không phải một phần ứng dụng được giao.
+**Do not place `audit/JarAudit.java` inside `src/main/java`.** It is just an audit utility for checking the final JAR, not part of the shipped application.
 
-**Không đặt `scripts/run.sh` trong `src/main/resources`.** Nó thuộc ZIP distribution, không phải Java classpath resource.
+**Do not place `scripts/run.sh` inside `src/main/resources`.** It belongs to the ZIP distribution, not the Java classpath resources.
 
-## 5. POM đầy đủ: Java 17, JUnit, Shade và profile ZIP
+## 5. Complete POM: Java 17, JUnit, Shade, and ZIP Profile
 
-File `pom.xml` dưới đây có thể dùng nguyên văn cho cây project trên. Không cần private repository, publisher token hoặc GPG key để build. Mạng phải cho Maven resolve dependencies/plugins từ Maven Central hoặc approved mirror.
+The `pom.xml` below can be used verbatim for the project tree above. No private repository, publisher token, or GPG key is needed to build. Network access must allow Maven to resolve dependencies/plugins from Maven Central or an approved mirror.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -312,73 +312,73 @@ File `pom.xml` dưới đây có thể dùng nguyên văn cho cây project trên
 </project>
 ```
 
-### 5.1. Vì sao ghim versions?
+### 5.1. Why Pin Versions?
 
-Maven plugins cũng là build inputs. Nếu mọi lần build tự resolve plugin version khác, khả năng tái hiện có thể suy giảm. POM pin các versions cần thiết trong lab; ở project thực, phải xem **support matrix và security updates** trước khi chọn/nâng version.
+Maven plugins are also build inputs. If every build resolves different plugin versions, reproducibility suffers. The POM pins the versions needed in the lab; in real projects, consult **support matrices and security updates** before picking or upgrading versions.
 
-Mốc Java 17 được cấu hình bằng:
+The Java 17 target is set with:
 
 ```xml
 <maven.compiler.release>17</maven.compiler.release>
 ```
 
-Điều này chọn API/classfile target theo Compiler Plugin; **không cài Java 17** cho máy người dùng. Dùng `java -version` để xác nhận runtime thật.
+This selects the Compiler Plugin's API/classfile target; **it does not install Java 17** on the user's machine. Use `java -version` to confirm the actual runtime.
 
-### 5.2. Shade chạy khi nào?
+### 5.2. When Does Shade Run?
 
-`maven-jar-plugin` được bind vào `package` theo packaging `jar`, tạo main JAR từ `target/classes`. Sau đó execution của `maven-shade-plugin` ở `package` xử lý project artifact và resolved runtime dependencies.
+`maven-jar-plugin` binds to `package` under `jar` packaging, building the main JAR from `target/classes`. Afterward, `maven-shade-plugin`'s execution at `package` processes the project artifact and resolved runtime dependencies.
 
-Trong POM lab:
+In the lab POM:
 
 ```xml
 <shadedArtifactAttached>false</shadedArtifactAttached>
 ```
 
-đồng nghĩa shaded JAR **thay main artifact**. Vì vậy file cần chạy/bàn giao là:
+means the shaded JAR **replaces the main artifact**. Therefore the file to run and deliver is:
 
 ```text
 target/standalone-cli-1.0.0.jar
 ```
 
-Các project khác có thể cấu hình `shadedArtifactAttached=true`, `shadedClassifierName`, `finalName`, `outputFile` và sinh tên khác. **Không áp filename bài lab cho mọi POM.**
+Other projects may set `shadedArtifactAttached=true`, `shadedClassifierName`, `finalName`, or `outputFile` and produce different names. **Do not assume the lab filename applies to every POM.**
 
-### 5.3. `ManifestResourceTransformer` và `ServicesResourceTransformer`
+### 5.3. `ManifestResourceTransformer` and `ServicesResourceTransformer`
 
-`ManifestResourceTransformer` đặt:
+`ManifestResourceTransformer` puts:
 
 ```text
 Main-Class: org.example.standalone.App
 ```
 
-trong executable shaded JAR. `ServicesResourceTransformer` hỗ trợ gộp `META-INF/services` khi các JAR có service provider descriptors. Lab không phụ thuộc ServiceLoader trực tiếp, nhưng cấu hình minh họa cách tránh một lỗi thường gặp khi shading nhiều libraries.
+into the executable shaded JAR. `ServicesResourceTransformer` merges `META-INF/services` when JARs provide service provider descriptors. Although this lab does not use `ServiceLoader` directly, this configuration demonstrates avoiding a common pitfall when shading multiple libraries.
 
-**Không nghĩ Shade tự sửa mọi metadata đặc thù** (Spring, Plexus, signed JARs, module descriptor...). Ứng dụng có framework hoặc reflection phức tạp cần kiểm transformer/minimization/relocation riêng.
+**Do not assume Shade automatically fixes every framework-specific metadata file** (Spring, Plexus, signed JARs, module descriptors...). Applications with frameworks or heavy reflection require reviewing transformers, minimization, and relocation specifically.
 
-### 5.4. Vì sao `createDependencyReducedPom=false`?
+### 5.4. Why `createDependencyReducedPom=false`?
 
-Lab phát hành **một ứng dụng tự chạy**, không xây một thư viện cho Maven consumers. Việc không sinh dependency-reduced POM giảm file phát sinh cạnh source. Nhưng nếu một project **publish shaded library**, cần thiết kế published POM và transitive dependency semantics đúng; không copy cấu hình này mù quáng.
+The lab ships **a standalone runnable application**, not a library for Maven consumers. Suppressing the dependency-reduced POM avoids generating an extra file next to sources. However, if a project **publishes a shaded library**, you must design the published POM and transitive dependency semantics carefully; do not copy this setting blindly.
 
-### 5.5. Vì sao Assembly nằm trong profile `dist` và phase `verify`?
+### 5.5. Why Does Assembly Live in Profile `dist` and Phase `verify`?
 
-Mục tiêu cơ bản:
+The basic goal:
 
 ```bash
 mvn clean verify
 ```
 
-chỉ tạo executable shaded JAR và chạy tests. Khi cần một bundle cho người dùng:
+builds only the executable shaded JAR and runs tests. When a user-facing bundle is desired:
 
 ```bash
 mvn -Pdist clean verify
 ```
 
-profile `dist` nạp Assembly Plugin; execution được bind vào `verify`, tức **sau phase `package` đã có JAR cuối**. Descriptor được cung cấp trong `src/assembly/distribution.xml`.
+the `dist` profile activates Assembly Plugin; the execution binds to `verify`, i.e., **after `package` has produced the final JAR**. The descriptor is supplied in `src/assembly/distribution.xml`.
 
-Trong Java reactor có nhiều modules, thứ tự và cách gom artifacts có thể phức tạp hơn. Ví dụ ở đây là **single-module** nên đường dẫn/tên output cụ thể và rõ ràng.
+In multi-module Java reactors, ordering and artifact gathering can be more complex. Because this example is **single-module**, output paths and names are explicit and straightforward.
 
-## 6. Resource được đưa vào JAR: `banner.properties`
+## 6. Resource Bundled into the JAR: `banner.properties`
 
-Tạo:
+Create:
 
 `src/main/resources/messages/banner.properties`
 
@@ -387,41 +387,41 @@ app.name=Standalone Demo
 app.greeting=hello outside ide
 ```
 
-Maven Resources Plugin copy resource chính vào:
+Maven Resources Plugin copies main resources into:
 
 ```text
 target/classes/messages/banner.properties
 ```
 
-JAR Plugin sau đó lấy từ main output directory, và Shade giữ resource này trong final JAR ở ZIP path:
+JAR Plugin then packages from the main output directory, and Shade preserves this resource inside the final JAR at ZIP path:
 
 ```text
 messages/banner.properties
 ```
 
-**Không dùng** đường dẫn `src/main/resources/messages/banner.properties` khi ứng dụng đã chạy ở thư mục ngoài project, vì source directory không được phân phối. Code phải đọc resource **từ classpath**.
+**Do not use** the path `src/main/resources/messages/banner.properties` once the app runs outside the project directory, because the source tree is not distributed. Code must read resources **from the classpath**.
 
-### 6.1. Đường dẫn classpath khác filesystem
+### 6.1. Classpath Paths vs. Filesystem Paths
 
 ```java
 App.class.getResourceAsStream("/messages/banner.properties");
 ```
 
-dấu `/` ban đầu nghĩa là tìm từ classpath root.
+the leading `/` searches from the classpath root.
 
-Trong khi:
+By contrast:
 
 ```java
 App.class.getResourceAsStream("messages/banner.properties");
 ```
 
-tìm relative với package `org.example.standalone` của `App`, dẫn tới tên tài nguyên khác. Cần đọc đúng API vì một ký tự `/` có thể giải thích lỗi “resource ở trong JAR nhưng app báo missing”.
+searches relative to `App`'s package `org.example.standalone`, yielding a different resource path. Read the API carefully, as a single `/` character explains "the resource is inside the JAR yet the app reports missing."
 
-### 6.2. Không nhầm `src/main/resources` và `src/test/resources`
+### 6.2. Do Not Confuse `src/main/resources` and `src/test/resources`
 
-Nếu file nằm trong `src/test/resources`, JUnit test classpath có thể nhìn thấy nó, khiến tests PASS, nhưng final production JAR thường **không** chứa test resources. Trong phần chẩn đoán của bài, ta sẽ chủ động tái hiện và sửa lỗi này.
+If a file sits in `src/test/resources`, the JUnit test classpath sees it and tests PASS, yet the final production JAR normally **excludes** test resources. In the diagnostic section of this lesson, we will deliberately reproduce and fix this bug.
 
-## 7. `App.java`: một chương trình độc lập hoàn chỉnh
+## 7. `App.java`: Complete Standalone Program
 
 File:
 
@@ -495,18 +495,18 @@ public final class App {
 }
 ```
 
-### 7.1. Những chi tiết có chủ đích
+### 7.1. Intentional Details
 
-- `public static void main(String[] args)` là Java entry point thông thường.
-- `StringUtils.upperCase(...)` dùng **commons-lang3** làm runtime dependency thật, để tránh một demo thuần JDK không thể chứng minh Shade đã gom thư viện.
-- `Locale.ROOT` tránh uppercasing phụ thuộc locale của người chạy.
-- `Properties.load(Reader)` với `InputStreamReader(..., UTF_8)` chỉ rõ encoding của resource.
-- `getResourceAsStream` đọc trực tiếp từ JAR được classloader nạp, không từ project source directory.
-- `String.isBlank()` và `String.strip()` phù hợp Java 17.
-- Nếu resource thiếu hoặc thiếu property, chương trình **fail rõ ràng**.
-- Nếu có hơn một argument, main in usage ra **stderr**, exit code `2`, không tạo stdout thành công giả.
+- `public static void main(String[] args)` is the standard Java entry point.
+- `StringUtils.upperCase(...)` uses **`commons-lang3`** as a real runtime dependency, avoiding a pure-JDK demo that wouldn't prove Shade bundled the library.
+- `Locale.ROOT` avoids locale-dependent uppercasing on the user's machine.
+- `Properties.load(Reader)` with `InputStreamReader(..., UTF_8)` specifies the resource encoding explicitly.
+- `getResourceAsStream` reads directly from the JAR loaded by the classloader, not the project source directory.
+- `String.isBlank()` and `String.strip()` target Java 17.
+- Missing resources or missing properties **fail explicitly**.
+- More than one argument prints usage to **stderr** and exits with code `2`, avoiding fake-success stdout.
 
-### 7.2. Output chính xác
+### 7.2. Exact Outputs
 
 ```bash
 java -jar target/standalone-cli-1.0.0.jar Maven
@@ -528,37 +528,37 @@ Stdout:
 Standalone Demo | HELLO OUTSIDE IDE | world
 ```
 
-Nếu truyền một argument có khoảng trắng, đặt trong dấu nháy:
+If passing an argument containing spaces, quote it:
 
 ```bash
 java -jar target/standalone-cli-1.0.0.jar "  Maven  "
 ```
 
-Output vẫn là:
+Output remains:
 
 ```text
 Standalone Demo | HELLO OUTSIDE IDE | Maven
 ```
 
-Lý do: `strip()` loại leading/trailing Unicode whitespace theo Java, nhưng không loại/ghép các khoảng trắng ở giữa chuỗi.
+Reason: `strip()` removes leading/trailing Unicode whitespace per Java spec, without collapsing/removing internal spaces.
 
-### 7.3. Lệnh với quá nhiều arguments
+### 7.3. Running with Too Many Arguments
 
 ```bash
 java -jar target/standalone-cli-1.0.0.jar A B
 ```
 
-App báo usage ra stderr:
+The app prints usage to stderr:
 
 ```text
 Usage: java -jar standalone-cli-1.0.0.jar [name]
 ```
 
-và process exit code `2`. Chi tiết cách shell/CI hiển thị stderr thay đổi, nhưng chính Java code in đúng dòng trên.
+and exits with code `2`. How shells/CI display stderr varies, while the Java code itself prints that exact line.
 
-**Không biến mọi non-zero exit thành “Maven build lỗi”.** Lỗi xảy ra trong ứng dụng đã package, cần xem arguments/runtime.
+**Do not mislabel every non-zero exit as "Maven build broken."** The error occurred inside the packaged application; check arguments/runtime.
 
-## 8. JUnit 5 kiểm logic trước đóng gói
+## 8. JUnit 5 Verifying Logic Before Packaging
 
 File:
 
@@ -606,29 +606,29 @@ class AppTest {
 }
 ```
 
-JUnit Jupiter **5.11.4** có test scope. Maven Surefire Plugin **3.6.1** nhận diện test class theo convention `*Test`.
+JUnit Jupiter **5.11.4** has `test` scope. Maven Surefire Plugin **3.6.1** discovers test classes matching `*Test`.
 
-### 8.1. Chạy tests
+### 8.1. Running Tests
 
 ```bash
 mvn -B -ntp clean test
 ```
 
-Dòng tóm tắt dự kiến:
+Expected summary line:
 
 ```text
 Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là **kết quả kỳ vọng** từ bốn test methods, không phải log đã chạy thật trên máy. Để chứng minh, xem exit code và:
+This is the **expected result** from four test methods, not a log already executed on the machine. To prove it ran, check exit code and:
 
 ```text
 target/surefire-reports/TEST-org.example.standalone.AppTest.xml
 ```
 
-### 8.2. Unit tests chưa đủ cho executable JAR
+### 8.2. Unit Tests Are Not Enough for an Executable JAR
 
-JUnit chạy với classpath do Surefire/Maven cung cấp, thường gồm:
+JUnit runs with a classpath supplied by Surefire/Maven, typically containing:
 
 ```text
 target/classes
@@ -636,13 +636,13 @@ target/test-classes
 compile/test dependency JARs
 ```
 
-Trong khi `java -jar` chạy **packaged archive** và không được Maven tự thêm mọi local dependency JAR. Vì vậy unit tests PASS **chưa chứng minh executable shaded JAR đã đủ runtime classes**.
+Meanwhile, `java -jar` executes the **packaged archive** without Maven automatically adding local dependency JARs. Thus unit tests PASSING **does not prove the executable shaded JAR contains enough runtime classes**.
 
-Bước bắt buộc tiếp theo là **smoke-test trên chính file JAR**.
+The mandatory next step is **smoke-testing the JAR file itself**.
 
-## 9. Build executable JAR
+## 9. Building the Executable JAR
 
-Từ root project:
+From project root:
 
 ```bash
 java -version
@@ -651,9 +651,9 @@ mvn -version
 mvn -B -ntp clean verify
 ```
 
-Yêu cầu: JDK 17+, Maven 3.9.x, approved repositories/mirror có đủ plugins/dependencies. `-B` bật batch mode, `-ntp` tắt transfer progress; chúng không đổi chất lượng artifact.
+Requirements: JDK 17+, Maven 3.9.x, approved repositories/mirrors having required plugins/dependencies. `-B` enables batch mode and `-ntp` suppresses transfer progress; neither changes artifact contents.
 
-### 9.1. Output kỳ vọng
+### 9.1. Expected Outputs
 
 ```text
 target/
@@ -667,19 +667,19 @@ target/
 └── standalone-cli-1.0.0.jar
 ```
 
-Còn có thể có Maven metadata, generated files và **original/unshaded JAR backup** tùy Shade Plugin. Không khẳng định đây là danh sách đầy đủ mọi file trong `target`.
+Maven metadata, generated files, and **an original/unshaded backup JAR** may also exist depending on Shade Plugin. Do not claim this is an exhaustive list of every file in `target`.
 
-### 9.2. Kiểm không phải JAR rỗng
+### 9.2. Checking That the JAR Is Non-Empty
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 test -s target/standalone-cli-1.0.0.jar
 ```
 
-Đây là điều kiện file tồn tại và có kích thước lớn hơn 0. Chỉ thế chưa đủ; một file `.jar` sai định dạng vẫn có thể non-empty.
+This checks the file exists and has size > 0. That alone is insufficient; a malformed `.jar` file can still be non-empty.
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $jar = Get-Item -LiteralPath .\target\standalone-cli-1.0.0.jar
@@ -688,17 +688,17 @@ if ($jar.Length -le 0) {
 }
 ```
 
-### 9.3. Kiểm archive ZIP hợp lệ
+### 9.3. Checking Valid ZIP Archive Structure
 
 ```bash
 jar tf target/standalone-cli-1.0.0.jar
 ```
 
-JAR dùng ZIP layout; `jar tf` liệt kê entry names. Nó có thể báo lỗi khi archive hỏng/truncated. Tuy nhiên **liệt kê được entries không tự chứng minh ứng dụng chạy đúng**.
+JARs use ZIP layout; `jar tf` lists entry names. It reports errors if the archive is corrupt/truncated. Still, **listing entries does not prove the app runs properly**.
 
-## 10. Kiểm manifest, app class, resource và runtime library
+## 10. Inspecting Manifest, App Class, Resource, and Runtime Library
 
-Một shaded JAR hợp lệ của lab cần có ít nhất:
+A valid shaded JAR for this lab must contain at least:
 
 ```text
 META-INF/MANIFEST.MF
@@ -707,7 +707,7 @@ messages/banner.properties
 org/apache/commons/lang3/StringUtils.class
 ```
 
-### 10.1. `jar tf` trên Linux/macOS
+### 10.1. `jar tf` on Linux/macOS
 
 ```bash
 jar tf target/standalone-cli-1.0.0.jar \
@@ -720,48 +720,48 @@ jar tf target/standalone-cli-1.0.0.jar \
     | grep -Fx "org/apache/commons/lang3/StringUtils.class"
 ```
 
-Mỗi lệnh nên tìm đúng một entry path. `grep -Fx` so full line, tránh nhầm `StringUtils$...class`.
+Each command should match exactly one entry path. `grep -Fx` matches full lines, avoiding accidental matches like `StringUtils$...class`.
 
 ### 10.2. `Main-Class`
 
-Manifest mong đợi có:
+The manifest should contain:
 
 ```text
 Main-Class: org.example.standalone.App
 ```
 
-Dùng `unzip -p` trên môi trường có `unzip`:
+Use `unzip -p` on systems with `unzip`:
 
 ```bash
 unzip -p target/standalone-cli-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Trên môi trường chỉ có JDK, dùng **Java JarFile audit tool** ở mục 11 để đọc manifest bằng API chuẩn thay vì phụ thuộc `unzip`.
+On JDK-only systems, use the **Java `JarFile` audit tool** in Section 11 to read the manifest via standard API instead of relying on `unzip`.
 
-**Không viết:**
+**Do not write:**
 
 ```text
 Main-Class: org/example/standalone/App.class
 ```
 
-Đó là **ZIP entry path**, không phải tên class đầy đủ.
+That is a **ZIP entry path**, not a fully qualified class name.
 
-### 10.3. Có `StringUtils.class` không có nghĩa mọi dependencies đều đúng
+### 10.3. Having `StringUtils.class` Does Not Guarantee All Dependencies Are Right
 
-Trong lab chỉ gọi `StringUtils.upperCase`, và Commons Lang class xuất hiện trong archive giúp chứng minh Shade đã gom runtime dependency này. Với framework thực, còn phải kiểm:
+The lab only calls `StringUtils.upperCase`, and seeing the Commons Lang class inside the archive proves Shade bundled this runtime dependency. For real frameworks, also check:
 
-- Reflectively loaded classes và service providers.
+- Reflectively loaded classes and service providers.
 - `META-INF/services`/framework descriptors.
-- Native libraries và OS-specific dependencies.
+- Native libraries and OS-specific dependencies.
 - Conflicting dependency versions.
 - Licenses/NOTICE.
-- Vulnerability scanning và artifact provenance.
+- Vulnerability scanning and artifact provenance.
 
-Nói cách khác, bài kiểm tra entry là **cần thiết nhưng không đủ**.
+In other words, entry inspection is **necessary but not sufficient**.
 
-## 11. `audit/JarAudit.java`: công cụ kiểm final JAR độc lập với Maven
+## 11. `audit/JarAudit.java`: Inspecting the Final JAR Independently of Maven
 
-File `audit/JarAudit.java` không nằm trong Java application classpath. Nó dùng Java 17 **single-file source launcher**, chỉ cần JDK, không cần Maven hay Commons Lang ở bước audit.
+File `audit/JarAudit.java` does not sit on the Java application classpath. It uses Java 17's **single-file source launcher**, needing only the JDK—neither Maven nor Commons Lang—during the audit step.
 
 ```java
 import java.nio.file.Path;
@@ -814,13 +814,13 @@ public final class JarAudit {
 }
 ```
 
-### 11.1. Chạy audit
+### 11.1. Running the Audit
 
 ```bash
 java audit/JarAudit.java target/standalone-cli-1.0.0.jar
 ```
 
-**Stdout chính xác khi file đúng POM/profile của lab:**
+**Exact stdout when the file matches the lab POM/profile:**
 
 ```text
 main-class=org.example.standalone.App
@@ -832,24 +832,24 @@ audit=PASS
 
 Exit code `0`.
 
-Nếu `Main-Class` sai, resource/class vắng hoặc Shade chưa gom Commons Lang, tool in `audit=FAIL` và exit code `3`. Điều này tạo **gate kiểm cấu trúc JAR** trong CI.
+If `Main-Class` is wrong, resource/class is absent, or Shade failed to bundle Commons Lang, the tool prints `audit=FAIL` and exits with code `3`. This creates a **JAR structure gate** in CI.
 
-### 11.2. Giới hạn của utility
+### 11.2. Limitations of the Utility
 
 `JarAudit`:
 
-- Kiểm JAR hợp lệ để có thể mở bằng `JarFile`.
-- Kiểm manifest và **bốn điều kiện về entries**.
-- Không chạy app.
-- Không xác minh chữ ký GPG/JAR signing.
-- Không đánh giá source code có vulnerability.
-- Không chứng minh mọi dependency classes cần cho reflection đều hiện diện.
-- Không kiểm bộ config external hoặc OS permission của launcher.
-- Không nhận `Main-Class` khác từ project thật; muốn dùng với project khác phải sửa expected contract.
+- Checks the JAR is valid enough to open with `JarFile`.
+- Checks the manifest and **four entry conditions**.
+- Does not execute the app.
+- Does not verify GPG/JAR signatures.
+- Does not evaluate source code for vulnerabilities.
+- Does not prove every class needed via reflection is present.
+- Does not check external config or OS launcher permissions.
+- Does not accept a different `Main-Class` from real projects; adapt the expected contract to use it elsewhere.
 
-Vì vậy phải kết hợp **smoke test thực sự**.
+Therefore it must be combined with a **real smoke test**.
 
-## 12. Smoke test `java -jar` ngay sau build
+## 12. `java -jar` Smoke Test Right After Build
 
 ```bash
 java -jar target/standalone-cli-1.0.0.jar Maven
@@ -861,7 +861,7 @@ Stdout:
 Standalone Demo | HELLO OUTSIDE IDE | Maven
 ```
 
-Nếu chạy không arguments:
+When run with no arguments:
 
 ```bash
 java -jar target/standalone-cli-1.0.0.jar
@@ -873,9 +873,9 @@ Stdout:
 Standalone Demo | HELLO OUTSIDE IDE | world
 ```
 
-### 12.1. Một Bash script xác nhận tự động
+### 12.1. An Automated Bash Verification Script
 
-Từ project root trên Linux/GitHub ubuntu runner:
+From project root on Linux/GitHub Ubuntu runners:
 
 ```bash
 set -euo pipefail
@@ -891,17 +891,17 @@ test "$ACTUAL" = "Standalone Demo | HELLO OUTSIDE IDE | Maven"
 echo "executable JAR smoke test: PASS"
 ```
 
-Khi mọi kiểm tra đạt, dòng cuối script in:
+When all checks pass, the last line printed is:
 
 ```text
 executable JAR smoke test: PASS
 ```
 
-Trước dòng này utility `JarAudit` cũng đã in năm dòng status. Không coi toàn bộ script chỉ có một dòng stdout.
+Before that line, `JarAudit` also printed five status lines. Do not treat the whole script as producing only a single line of stdout.
 
-`set -e` khiến script dừng khi utility/JAR trả non-zero, còn `test` so chuỗi chính xác. Nếu một `java` command fail trong command substitution, behavior của shell cần kiểm kỹ; trong script này `test` trên output không khớp cũng fail, nhưng production CI nên kiểm **exit code** trực tiếp hoặc dùng cấu trúc `if ! ...` để tránh phụ thuộc shell.
+`set -e` stops the script if the utility/JAR returns non-zero, while `test` compares strings exactly. If a `java` command fails inside command substitution, check shell behavior carefully; in this script `test` on mismatched output also fails, though production CI should check **exit code** directly or use `if ! ...` to avoid shell quirks.
 
-### 12.2. PowerShell kiểm cả exit code lẫn stdout
+### 12.2. PowerShell Checking Both Exit Code and Stdout
 
 ```powershell
 $jar = ".\target\standalone-cli-1.0.0.jar"
@@ -928,15 +928,15 @@ if ($output.Count -ne 1 -or
 Write-Output "executable JAR smoke test: PASS"
 ```
 
-Cách này phù hợp **PowerShell 5.1/7** với JDK 17+ trong `PATH`. `JarAudit` yêu cầu JDK compiler cho Java source-file mode; runtime standalone JAR về sau chỉ cần Java runtime 17+.
+This works on **PowerShell 5.1/7** with JDK 17+ in `PATH`. `JarAudit` needs a JDK compiler for Java source-file mode; standalone JAR runtime afterward only needs Java 17+.
 
-## 13. Bài kiểm tra quan trọng nhất: chạy ở ngoài IDE và ngoài project
+## 13. Most Important Test: Running Outside the IDE and Outside the Project
 
-Nếu chỉ chạy từ project root, app có thể vô tình đọc file nguồn, config, relative paths hoặc local libraries. Vì vậy cần tạo **thư mục tạm không nằm trong checkout** rồi copy **chính executable JAR** vào đó.
+If you only run from the project root, the app might accidentally read source files, configs, relative paths, or local libraries. Therefore create **a temporary directory outside the checkout** and copy **the executable JAR itself** there.
 
-### 13.1. Linux/macOS: temporary directory
+### 13.1. Linux/macOS: Temporary Directory
 
-Từ root project, dùng Bash/sh có `mktemp`:
+From project root, using Bash/sh with `mktemp`:
 
 ```bash
 JAR_SOURCE="$PWD/target/standalone-cli-1.0.0.jar"
@@ -950,15 +950,15 @@ cp "$JAR_SOURCE" "$OUTSIDE_DIR/"
 )
 ```
 
-**Stdout chính xác** từ app:
+**Exact stdout** from the app:
 
 ```text
 Standalone Demo | HELLO OUTSIDE IDE | Maven
 ```
 
-Không có `pom.xml`, `src/`, `target/classes` hay `.m2` được copy tới thư mục tạm. `java -jar` **không gọi Maven**, nên việc app chạy ở đây chứng minh Maven local dependency cache **không cần ở runtime cho ví dụ này**.
+Neither `pom.xml`, `src/`, `target/classes`, nor `.m2` is copied to the temp directory. `java -jar` **does not invoke Maven**, so the app running here proves the local Maven dependency cache **is unnecessary at runtime for this example**.
 
-### 13.2. Windows PowerShell: temporary directory
+### 13.2. Windows PowerShell: Temporary Directory
 
 ```powershell
 $source = (Resolve-Path -LiteralPath `
@@ -983,34 +983,34 @@ try {
 }
 ```
 
-Stdout ứng dụng giống ví dụ Unix. Lệnh giữ thư mục tạm để bạn có thể điều tra file đã bàn giao; khi dọn, **xác minh đúng path vừa tạo** trước khi xóa để không ảnh hưởng dữ liệu khác.
+Application stdout matches the Unix example. The commands keep the temp directory so you can inspect the delivered file; when cleaning up, **verify the exact path you created** before deleting so other data isn't affected.
 
-### 13.3. Điều bài kiểm tra này chứng minh và không chứng minh
+### 13.3. What This Test Proves and Does Not Prove
 
-Nó chứng minh trong điều kiện thử:
+Under the test conditions, it proves:
 
-- Main class được launcher nạp.
-- Java 17 runtime có thể chạy app.
-- Dependency class `StringUtils` được cung cấp bởi final JAR.
-- Resource `messages/banner.properties` được tìm qua classpath.
-- App không cần current working directory là project source.
-- JAR không cần Maven khi khởi động.
+- The main class is loaded by the launcher.
+- Java 17 runtime can execute the app.
+- Dependency class `StringUtils` is supplied by the final JAR.
+- Resource `messages/banner.properties` is found on the classpath.
+- The app does not require the current working directory to be project source.
+- The JAR does not need Maven when starting up.
 
-Nó **không** chứng minh chạy trên mọi OS/JDK version/CPU architecture, không phát hiện mọi lỗi production runtime, không chứng minh container/installer config đúng, cũng không thay security scanning.
+It **does not** prove it runs on every OS/JDK version/CPU architecture, catch all production runtime bugs, prove container/installer configs are right, or replace security scanning.
 
-Một Java app thuần bytecode có tính portable cao, nhưng native JNI, font, timezone, locale, filesystem behavior, `ProcessBuilder` và external services vẫn có thể gây khác biệt.
+Pure Java bytecode is highly portable, yet native JNI, fonts, timezones, locales, filesystem behavior, `ProcessBuilder`, and external services can still introduce differences.
 
-## 14. Thực hành tùy chọn: đóng gói ZIP distribution
+## 14. Optional Practice: Packaging a ZIP Distribution
 
-Một JAR duy nhất có thể đủ cho CI hoặc máy đã có Java runtime. Nhưng khi bàn giao cho người dùng cuối, một gói ZIP có cấu trúc rõ và launcher có thể thuận tiện hơn.
+A single JAR may suffice for CI or machines that already have a Java runtime. When handing off to end users, however, a well-structured ZIP with launcher scripts can be more convenient.
 
-Trong POM mục 5 đã có profile:
+The POM in Section 5 already defines the profile:
 
 ```bash
 mvn -B -ntp -Pdist clean verify
 ```
 
-Để profile tạo ZIP đúng, thêm ba file:
+For the profile to build the ZIP properly, add three files:
 
 ```text
 src/assembly/distribution.xml
@@ -1018,7 +1018,7 @@ scripts/run.sh
 scripts/run.cmd
 ```
 
-### 14.1. Assembly descriptor đầy đủ
+### 14.1. Complete Assembly Descriptor
 
 `src/assembly/distribution.xml`:
 
@@ -1061,19 +1061,19 @@ scripts/run.cmd
 </assembly>
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `<id>dist</id>` trở thành assembly ID/classifier; output file dự kiến `target/standalone-cli-1.0.0-dist.zip`.
-- `<formats><format>zip</format></formats>` sinh ZIP.
-- `<includeBaseDirectory>false</includeBaseDirectory>` để ZIP root có `app/`, `bin/`.
-- File JAR được lấy từ `${project.build.directory}` **sau khi Shade chạy ở `package`**.
-- `<include>${project.build.finalName}.jar</include>` chọn main artifact có tên cố định từ POM hiện tại, không copy mọi `*.jar` (tránh nhầm `original-*`).
-- `fileMode 0755` thể hiện quyền Unix executable cho launcher shell nếu công cụ giải nén/platform giữ mode; vẫn có thể dùng `sh run.sh` nếu execute bit không được bảo toàn.
-- Không có secrets, `~/.m2/repository`, test classes hoặc source Java trong ZIP.
+- `<id>dist</id>` becomes the assembly ID/classifier; expected output file is `target/standalone-cli-1.0.0-dist.zip`.
+- `<formats><format>zip</format></formats>` produces a ZIP.
+- `<includeBaseDirectory>false</includeBaseDirectory>` places `app/` and `bin/` at the ZIP root.
+- The JAR is pulled from `${project.build.directory}` **after Shade runs in `package`**.
+- `<include>${project.build.finalName}.jar</include>` picks the fixed-name main artifact from the current POM, avoiding copying all `*.jar` (and accidentally picking up `original-*`).
+- `fileMode 0755` sets Unix executable permission on the shell launcher when extraction tools/platforms preserve modes; `sh run.sh` still works if the execute bit is lost.
+- No secrets, `~/.m2/repository`, test classes, or Java sources enter the ZIP.
 
-**Ranh giới quan trọng:** descriptor là một file XML riêng, **không nhúng nội dung này vào `<pom.xml>`**.
+**Important boundary:** the descriptor is a separate XML file; **do not embed this content inside `<pom.xml>`**.
 
-### 14.2. Linux/macOS launcher — `scripts/run.sh`
+### 14.2. Linux/macOS Launcher — `scripts/run.sh`
 
 ```sh
 #!/usr/bin/env sh
@@ -1084,17 +1084,17 @@ SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 exec java -jar "$SCRIPT_DIR/../app/standalone-cli-1.0.0.jar" "$@"
 ```
 
-Giải thích:
+Explanation:
 
-- `SCRIPT_DIR` tính theo **thư mục script**, không theo current working directory của user.
-- Đường dẫn JAR được quote để hỗ trợ các thư mục có khoảng trắng.
-- `"$@"` giữ đúng ranh giới arguments của shell.
-- `exec` thay shell bằng Java process, hữu ích để forward exit code và Unix signals.
-- Cần Java 17+ trong `PATH`. Script không cài Java.
+- `SCRIPT_DIR` is computed from the **script's directory**, not the user's current working directory.
+- The JAR path is quoted to support directories with spaces.
+- `"$@"` preserves shell argument boundaries.
+- `exec` replaces the shell with the Java process, properly forwarding exit codes and Unix signals.
+- Requires Java 17+ in `PATH`. The script does not install Java.
 
-**Không** dùng `java -jar app.jar` tương đối với `PWD` vì user có thể chạy script từ một thư mục hoàn toàn khác.
+**Do not** use `java -jar app.jar` relative to `PWD` because users may run the script from an entirely different directory.
 
-### 14.3. Windows launcher — `scripts/run.cmd`
+### 14.3. Windows Launcher — `scripts/run.cmd`
 
 ```bat
 @echo off
@@ -1103,17 +1103,17 @@ java -jar "%SCRIPT_DIR%..\app\standalone-cli-1.0.0.jar" %*
 exit /b %ERRORLEVEL%
 ```
 
-`%~dp0` là đường dẫn thư mục chứa `.cmd`, giúp tìm JAR đúng ngay cả khi chạy từ working directory khác. `%*` forward các command-line arguments theo ngữ nghĩa `cmd.exe`; với tên có khoảng trắng, người dùng nên quote argument lúc gọi script.
+`%~dp0` is the directory containing the `.cmd` script, locating the JAR accurately even when launched from another working directory. `%*` forwards command-line arguments per `cmd.exe` semantics; for arguments with spaces, users should quote arguments when calling the script.
 
-Đây là **Windows CMD script**, không phải PowerShell script. Script yêu cầu `java` có trong `PATH`; nếu không, lỗi hệ điều hành sẽ nói Java command không tìm được.
+This is a **Windows CMD script**, not a PowerShell script. It requires `java` in `PATH`; otherwise the OS reports that the Java command cannot be found.
 
-### 14.4. Build ZIP
+### 14.4. Building the ZIP
 
 ```bash
 mvn -B -ntp -Pdist clean verify
 ```
 
-Khi profile và descriptor hợp lệ, các outputs mong đợi:
+When profile and descriptor are valid, expected outputs:
 
 ```text
 target/standalone-cli-1.0.0.jar
@@ -1121,7 +1121,7 @@ target/standalone-cli-1.0.0-dist.zip
 target/surefire-reports/TEST-org.example.standalone.AppTest.xml
 ```
 
-Với descriptor trên, bên trong ZIP sẽ có các entries tương tự:
+With the descriptor above, the ZIP contains entries like:
 
 ```text
 app/standalone-cli-1.0.0.jar
@@ -1129,19 +1129,19 @@ bin/run.sh
 bin/run.cmd
 ```
 
-Archive có thể chứa directory entries `app/`, `bin/` riêng. Không cần xem những entries directory này là lỗi.
+The archive may also contain separate `app/` and `bin/` directory entries. Do not treat directory entries as errors.
 
-### 14.5. Tại sao không dùng Assembly `jar-with-dependencies` trong lab?
+### 14.5. Why Not Use Assembly `jar-with-dependencies` in This Lab?
 
-Maven Assembly Plugin có descriptor `jar-with-dependencies` có thể tạo uber-JAR cơ bản. Nhưng bài dùng **Shade Plugin cho executable JAR** vì có `ManifestResourceTransformer`, service resource mergers, relocation/filter controls, và có thể chọn main shaded artifact rõ.
+Maven Assembly Plugin has a `jar-with-dependencies` descriptor capable of producing a basic uber-JAR. However, this lesson uses **Shade Plugin for the executable JAR** because it provides `ManifestResourceTransformer`, service resource mergers, relocation/filtering controls, and clean replacement of the main shaded artifact.
 
-Assembly Plugin được sử dụng **đúng nhiệm vụ của nó** ở đây: làm ZIP distribution từ binary final và launch scripts. Không cần hai plugins cùng tạo hai uber-JAR khác nhau rồi nhầm file triển khai.
+Assembly Plugin is used **for its proper role** here: building a ZIP distribution from the final binary and launch scripts. You do not want two plugins generating two different uber-JARs and risking deploying the wrong file.
 
-## 15. Chạy ZIP distribution sau khi giải nén ở thư mục khác
+## 15. Running the ZIP Distribution After Extracting in Another Directory
 
-### 15.1. Linux có `unzip`
+### 15.1. Linux with `unzip`
 
-Từ project root:
+From project root:
 
 ```bash
 DIST_ZIP="$PWD/target/standalone-cli-1.0.0-dist.zip"
@@ -1151,25 +1151,25 @@ unzip -q "$DIST_ZIP" -d "$DIST_DIR"
 sh "$DIST_DIR/bin/run.sh" Maven
 ```
 
-**Stdout từ ứng dụng**:
+**Stdout from the application**:
 
 ```text
 Standalone Demo | HELLO OUTSIDE IDE | Maven
 ```
 
-Bạn có thể `cd /tmp` hoặc một thư mục bất kỳ rồi gọi script bằng absolute path như trên. Vì script dùng vị trí của chính nó, hoạt động không phụ thuộc project root.
+You can `cd /tmp` or any arbitrary directory and invoke the script by absolute path as above. Because the script resolves paths relative to its own location, it works regardless of project root.
 
 ### 15.2. macOS
 
-`unzip` thường có sẵn trong nhiều môi trường; nếu hệ thống thiếu, dùng công cụ ZIP khác. `mktemp -d` hỗ trợ trên các Unix-like platforms nhưng cú pháp/behavior có thể khác theo OS, cần thử trên host thực.
+`unzip` is typically available in many environments; if missing, use another ZIP tool. `mktemp -d` is supported on Unix-like platforms, though syntax/behavior can vary by OS; test on the real host.
 
-Nếu bạn không có quyền chạy trực tiếp `run.sh` do execute bit bị mất, vẫn có thể dùng:
+If you cannot run `run.sh` directly because the execute bit was stripped, you can still run:
 
 ```bash
 sh /path/to/extracted/bin/run.sh Maven
 ```
 
-Thay `/path/to/extracted` bằng path thực. Không cần sửa project POM để giải quyết Unix permission đơn thuần do công cụ giải nén.
+Replace `/path/to/extracted` with the actual path. Do not modify the project POM just to work around Unix permissions lost by an extraction tool.
 
 ### 15.3. Windows PowerShell
 
@@ -1193,22 +1193,22 @@ try {
 }
 ```
 
-Lưu ý `run.cmd` nhận argument `Maven`. Lệnh deliberately đổi `PWD` sang `%TEMP%` để chứng minh launcher không phụ thuộc directory chứa POM hoặc location hiện tại. Nếu java runtime không có trong `PATH`, launcher fail rõ thay vì tìm Maven cache.
+Notice `run.cmd` receives `Maven`. The script deliberately switches `PWD` to `%TEMP%` to prove the launcher does not depend on the directory containing the POM or the current location. If a Java runtime is missing from `PATH`, the launcher fails clearly rather than hunting in a Maven cache.
 
-### 15.4. Đối chiếu JAR bên trong ZIP với JAR đã QA
+### 15.4. Verifying the JAR Inside the ZIP Matches the QA'd JAR
 
-Không chỉ kiểm script chạy. Nếu pipeline đóng ZIP **sau** thời điểm QA rồi chèn nhầm JAR, có thể chuyển một binary khác.
+Do not check only that the script runs. If a pipeline packages the ZIP **after** QA and inserts the wrong JAR, a different binary could be shipped.
 
-Sau khi giải nén trên Linux:
+After extracting on Linux:
 
 ```bash
 sha256sum target/standalone-cli-1.0.0.jar
 sha256sum "$DIST_DIR/app/standalone-cli-1.0.0.jar"
 ```
 
-Hai dòng có thể có **đường dẫn khác nhau**; so **64 ký tự hex digest**, không so toàn bộ text output chứa filename.
+The two lines will show **different paths**; compare the **64-character hex digest**, not the whole text line containing filenames.
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $a = (Get-FileHash -Algorithm SHA256 `
@@ -1222,21 +1222,21 @@ if ($a -ne $b) {
 }
 ```
 
-**Không điền một checksum “mẫu” vào tài liệu rồi xem là hash thật.** Hash của final bytes phải được tính trên artifact của chính CI run.
+**Never put a "sample" checksum in documentation and treat it as a real hash.** The hash of final bytes must be computed on the artifact from that specific CI run.
 
-## 16. Kiểm tra Maven dependencies và packaging scopes
+## 16. Checking Maven Dependencies and Packaging Scopes
 
-Maven dependency có scope khác nhau:
+Maven dependencies have different scopes:
 
-| Scope | Compile classpath | Runtime classpath | Phù hợp |
+| Scope | Compile classpath | Runtime classpath | Suitable for |
 | --- | --- | --- | --- |
-| `compile` | Có | Có | Commons Lang do app gọi trực tiếp |
-| `runtime` | Không dùng để compile source trực tiếp | Có | JDBC driver được load động |
-| `provided` | Có | Không trong Maven runtime scope chuẩn | API do container/JDK cung cấp |
-| `test` | Test compile/runtime | Không cho main runtime | JUnit Jupiter |
-| `system` | Phụ thuộc local file path | Không portable | Nên tránh cho CI/deploy |
+| `compile` | Yes | Yes | Commons Lang called directly by the app |
+| `runtime` | Not for direct source compile | Yes | Dynamically loaded JDBC drivers |
+| `provided` | Yes | Not in standard Maven runtime scope | APIs supplied by container/JDK |
+| `test` | Test compile/runtime | Not for main runtime | JUnit Jupiter |
+| `system` | Depends on local file path | Not portable | Avoid for CI/deploy |
 
-POM mẫu dùng:
+The sample POM uses:
 
 ```xml
 <dependency>
@@ -1246,134 +1246,134 @@ POM mẫu dùng:
 </dependency>
 ```
 
-Không khai báo `scope`, nên mặc định là `compile` và được Shade Plugin xem là runtime dependency hợp lệ. JUnit có `test` scope; không cần copy JUnit engine vào application JAR.
+Because `scope` is omitted, it defaults to `compile` and Shade Plugin treats it as a valid runtime dependency. JUnit has `test` scope; no JUnit engine needs to be copied into the application JAR.
 
-### 16.1. Xem resolved dependency tree
+### 16.1. Viewing the Resolved Dependency Tree
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Kiểm tra Commons Lang 3.14.0 và JUnit test dependencies được Maven resolve từ approved repositories. Cây hiển thị **Maven model dependencies**; để chắc chắn JAR final có class thật, vẫn phải chạy `JarAudit`.
+Confirm Commons Lang 3.14.0 and JUnit test dependencies resolve from approved repositories. The tree shows **Maven model dependencies**; to confirm the final JAR has the actual classes, still run `JarAudit`.
 
-### 16.2. Vì sao `mvn install` không cần cho lab?
+### 16.2. Why Is `mvn install` Unnecessary for This Lab?
 
-`mvn install` đưa artifact vào **local Maven repository** của máy build. Bài test outside IDE chỉ dùng:
+`mvn install` puts the artifact into the build machine's **local Maven repository**. Testing outside the IDE only runs:
 
 ```bash
 java -jar standalone-cli-1.0.0.jar
 ```
 
-trên JAR đã copy, nên không dựa vào local repo. Nếu JAR chỉ chạy được khi bạn đã `mvn install` một thư viện nội bộ, phải điều tra vì distribution chưa đủ runtime dependencies hoặc classpath đang phụ thuộc môi trường phát triển.
+on the copied JAR, so it does not rely on the local repo. If a JAR only runs after you have `mvn install`ed an internal library, investigate why the distribution lacks runtime dependencies or why the classpath depends on the development environment.
 
-### 16.3. `provided` là lỗi phổ biến khi đóng ứng dụng standalone
+### 16.3. `provided` Is a Common Mistake When Packaging Standalone Apps
 
-Nếu biến Commons Lang thành:
+If you change Commons Lang to:
 
 ```xml
 <scope>provided</scope>
 ```
 
-thì app vẫn compile được trong Maven nhưng runtime packaging không xem đó là dependency được cung cấp trong standalone context. Lúc chạy `java -jar`, `StringUtils` có thể vắng mặt và gây `NoClassDefFoundError`.
+the app still compiles in Maven, yet runtime packaging assumes it will be provided in the standalone context. When running `java -jar`, `StringUtils` will be missing and throw `NoClassDefFoundError`.
 
-**Không sử dụng `provided` với thư viện cần ngay lúc khởi động một Java JAR chạy độc lập**, trừ khi runtime environment thực sự cung cấp thư viện theo contract.
+**Do not use `provided` for libraries needed immediately when starting a standalone Java JAR**, unless the runtime environment actually supplies the library per contract.
 
-## 17. Phân biệt ba lỗi chạy ngoài IDE thường gặp
+## 17. Distinguishing Three Common Errors When Running Outside the IDE
 
 ### 17.1. `no main manifest attribute`
 
-Triệu chứng:
+Symptom:
 
 ```text
 no main manifest attribute, in standalone-cli-1.0.0.jar
 ```
 
-Khả năng: JAR thiếu `Main-Class`; Maven JAR Plugin/Shade Manifest transformer chưa chạy hoặc đang chọn nhầm original JAR.
+Likely causes: the JAR lacks `Main-Class`; Maven JAR Plugin / Shade Manifest transformer did not run or you picked the wrong (original) JAR.
 
-Cách kiểm:
+Check:
 
 ```bash
 java audit/JarAudit.java target/standalone-cli-1.0.0.jar
 ```
 
-Nếu `main-class=null` hoặc `(missing)`, xem `maven-shade-plugin` execution ở `package`, transformer và archive thực sự được bàn giao.
+If `main-class=null` or `(missing)`, check `maven-shade-plugin` execution in `package`, transformers, and which archive was actually delivered.
 
-Trong code của `JarAudit`, nếu JAR có manifest nhưng **không có `Main-Class`**, Java `Manifest.getMainAttributes().getValue(...)` trả `null` và chương trình in `main-class=null` (string nối `null` theo Java). Nếu manifest không có, in `(missing)`.
+In `JarAudit`'s code, if the JAR has a manifest **without `Main-Class`**, Java's `Manifest.getMainAttributes().getValue(...)` returns `null` and the program prints `main-class=null` (Java string concatenation with `null`). If no manifest exists, it prints `(missing)`.
 
 ### 17.2. `Could not find or load main class`
 
-Có `Main-Class` nhưng class entry tương ứng không nằm trong archive hoặc runtime classpath không tải được. Kiểm:
+`Main-Class` is present, yet the matching class entry is missing from the archive or cannot be loaded from the runtime classpath. Check:
 
 ```text
 Main-Class: org.example.standalone.App
 JAR entry:  org/example/standalone/App.class
 ```
 
-**Không** viết manifest theo ZIP path `org/example/standalone/App.class`. Java cần fully qualified class name với dấu chấm.
+**Never** write the manifest entry using ZIP path `org/example/standalone/App.class`. Java needs the dot-separated fully qualified class name.
 
-Nếu class có trong `target/classes` nhưng không vào JAR, kiểm `maven-jar-plugin` includes/excludes, target artifact và phase. Nếu source ở sai root, Compiler Plugin có thể không tạo class.
+If the class exists in `target/classes` yet is missing from the JAR, check `maven-jar-plugin` includes/excludes, target artifact, and phase. If source is under the wrong root, Compiler Plugin may not generate the class.
 
 ### 17.3. `NoClassDefFoundError: StringUtils`
 
-Ví dụ:
+Example:
 
 ```text
 java.lang.NoClassDefFoundError:
     org/apache/commons/lang3/StringUtils
 ```
 
-Điều này thường chỉ ra runtime classpath/packaging thiếu Commons Lang. Kiểm:
+This typically indicates the runtime classpath/packaging lacks Commons Lang. Check for:
 
 ```text
 org/apache/commons/lang3/StringUtils.class
 ```
 
-trong JAR. Nếu không có nhưng đang dùng thin JAR, cần thêm runtime library bằng `-cp`/manifest `Class-Path` hoặc tạo executable shaded JAR đúng. Nếu Shade được cấu hình nhưng vẫn thiếu, kiểm artifact selection, exclusions, scope và plugin execution.
+inside the JAR. If absent because you are running a thin JAR, supply the runtime library via `-cp`/manifest `Class-Path` or build a proper shaded executable JAR. If Shade is configured yet still missing it, check artifact selection, exclusions, scope, and plugin execution.
 
-### 17.4. Resource missing
+### 17.4. Missing Resource
 
-App cố đọc:
+The app tries to read:
 
 ```text
 /messages/banner.properties
 ```
 
-từ classpath, nếu không có sẽ báo:
+from the classpath, and if absent throws:
 
 ```text
 java.lang.IllegalStateException:
     Missing classpath resource: messages/banner.properties
 ```
 
-Trong full stack trace, các line numbers/frames khác nhau; đoạn trên chỉ minh họa exception class/message.
+In a full stack trace, line numbers/frames will differ; the snippet above illustrates only the exception class and message.
 
-Kiểm source:
+Inspect source:
 
 ```text
 src/main/resources/messages/banner.properties
 ```
 
-rồi output:
+then output:
 
 ```text
 target/classes/messages/banner.properties
 ```
 
-và archive:
+and archive:
 
 ```text
 messages/banner.properties
 ```
 
-**Không đổi code thành `new FileInputStream("src/main/resources/...")` để chữa**, vì file source thường không có ở máy chạy độc lập.
+**Do not change code to `new FileInputStream("src/main/resources/...")` as a workaround**, since source files normally do not exist on standalone target machines.
 
-## 18. Một thí nghiệm lỗi thực tế: unit test PASS, JAR resource FAIL
+## 18. A Real Failure Experiment: Unit Tests PASS, JAR Resource FAILS
 
-Để hiểu test/runtime classpath khác nhau, làm trên **bản copy lab**:
+To understand how test and runtime classpaths differ, perform this on a **copy of the lab**:
 
-### 18.1. Chuyển resource sang test source root
+### 18.1. Move the Resource to the Test Source Root
 
-Trên Unix:
+On Unix:
 
 ```bash
 mkdir -p src/test/resources/messages
@@ -1384,24 +1384,24 @@ mv src/main/resources/messages/banner.properties \
 mvn -B -ntp clean verify
 ```
 
-Với Surefire test classpath, JUnit có thể tìm resource `messages/banner.properties` dưới `target/test-classes` nên **bốn tests vẫn PASS**. Nhưng executable JAR được đóng từ `target/classes` và runtime dependencies, không tự lấy test resources.
+On Surefire's test classpath, JUnit can find `messages/banner.properties` under `target/test-classes`, so **all four tests still PASS**. However, the executable JAR is built from `target/classes` and runtime dependencies, and does not pick up test resources.
 
-Chạy:
+Run:
 
 ```bash
 java audit/JarAudit.java target/standalone-cli-1.0.0.jar
 ```
 
-Dòng tương ứng:
+Relevant output:
 
 ```text
 resource=false
 audit=FAIL
 ```
 
-`JarAudit` exit code `3`. Chạy app sẽ báo thiếu classpath resource. Đây là tình huống chứng minh **unit tests xanh chưa chứng minh archive đầy đủ**.
+`JarAudit` exits with code `3`. Running the app reports a missing classpath resource. This demonstrates that **green unit tests do not guarantee a complete archive**.
 
-### 18.2. Khôi phục
+### 18.2. Restore
 
 ```bash
 mv src/test/resources/messages/banner.properties \
@@ -1411,11 +1411,11 @@ mvn -B -ntp clean verify
 java audit/JarAudit.java target/standalone-cli-1.0.0.jar
 ```
 
-Kết quả quay lại `resource=true`, `audit=PASS`.
+Output returns to `resource=true`, `audit=PASS`.
 
-**Vì sao dùng `clean`?** Nếu giữ `target/classes/messages/banner.properties` từ build trước rồi chỉ chạy `package`, resource cũ **có thể còn lại**, che lỗi. Clean tạo output từ source hiện tại, giúp test đáng tin hơn.
+**Why use `clean`?** Keeping `target/classes/messages/banner.properties` from an earlier build and running only `package` can leave **the old resource behind**, hiding the bug. `clean` builds outputs strictly from current sources, keeping the test trustworthy.
 
-### 18.3. Windows PowerShell tương đương
+### 18.3. Windows PowerShell Equivalent
 
 ```powershell
 New-Item -ItemType Directory -Force `
@@ -1428,7 +1428,7 @@ Move-Item -LiteralPath `
 mvn -B -ntp clean verify
 ```
 
-Để khôi phục:
+To restore:
 
 ```powershell
 Move-Item -LiteralPath `
@@ -1438,11 +1438,11 @@ Move-Item -LiteralPath `
 mvn -B -ntp clean verify
 ```
 
-Các thao tác trên làm thay đổi source tree; chỉ dùng trong lab/bản sao có kiểm soát, không chạy bừa trên repo production.
+These commands alter the source tree; only run them in a controlled lab/copy, never carelessly on a production repo.
 
-## 19. Thí nghiệm lỗi khác: cố chạy thin JAR thay shaded JAR
+## 19. Another Failure Experiment: Running a Thin JAR Instead of a Shaded JAR
 
-Một POM không có Shade Plugin có thể tạo thin JAR vẫn có:
+A POM without Shade Plugin produces a thin JAR that still has:
 
 ```text
 Main-Class: org.example.standalone.App
@@ -1450,19 +1450,19 @@ org/example/standalone/App.class
 messages/banner.properties
 ```
 
-nhưng **không** có:
+but **lacks**:
 
 ```text
 org/apache/commons/lang3/StringUtils.class
 ```
 
-Vì application gọi Commons Lang, chạy `java -jar thin.jar` có thể báo `NoClassDefFoundError`.
+Because the application calls Commons Lang, running `java -jar thin.jar` throws `NoClassDefFoundError`.
 
-**Không chạy nhầm bản `original-*` được Shade giữ để debug.** Tên backup khác nhau theo Shade config; hãy inspect JAR chính bằng `JarAudit` thay vì chọn theo wildcard.
+**Do not accidentally run the `original-*` backup JAR kept by Shade for debugging.** Backup names vary by Shade config; inspect the main JAR with `JarAudit` instead of picking by wildcard.
 
-### 19.1. Nếu muốn phân phối thin JAR hợp lệ
+### 19.1. How to Properly Distribute a Thin JAR
 
-Đây là **phương án thay thế**, không phải cách chạy của lab Shade:
+This is an **alternative approach**, not the Shade lab's run method:
 
 ```text
 dist/
@@ -1483,44 +1483,44 @@ Windows:
 java -cp "dist\app.jar;dist\lib\*" org.example.standalone.App Maven
 ```
 
-Có thể dùng Maven Dependency Plugin `copy-dependencies` ở runtime scope để tạo `lib/`; cần đảm bảo không có nhiều versions, và mọi transitive dependencies được copy theo graph thực.
+You can use Maven Dependency Plugin `copy-dependencies` in runtime scope to populate `lib/`; ensure there are no duplicate versions and all transitive dependencies are copied per the real graph.
 
-Đây là standalone **distribution gồm nhiều files**, chứ không phải một executable JAR tự chứa dependencies. Nếu dùng `java -jar` thay cho `java -cp`, cần manifest `Class-Path` đúng relative runtime layout; không đặt absolute path tới `~/.m2`.
+This is a **multi-file** standalone distribution, rather than a self-contained single executable JAR. If using `java -jar` instead of `java -cp`, configure manifest `Class-Path` with proper relative runtime layout; never embed absolute paths into `~/.m2`.
 
-### 19.2. Vì sao không copy toàn bộ `.m2`?
+### 19.2. Why Not Copy All of `.m2`?
 
-`~/.m2/repository` chứa plugin JARs, test libraries, nhiều versions, metadata và artifacts không liên quan. Copy toàn bộ vào distribution làm tăng rủi ro dependency conflict và lộ private metadata.
+`~/.m2/repository` holds plugin JARs, test libraries, multiple versions, metadata, and unrelated artifacts. Copying all of it into a distribution raises dependency conflict risks and leaks private metadata.
 
-**Chỉ bàn giao resolved runtime dependencies được duyệt**, hoặc tạo một shaded executable JAR như lab.
+**Deliver only approved resolved runtime dependencies**, or build a shaded executable JAR as in this lab.
 
-## 20. Kiểm tra artifact byte-for-byte khi bàn giao
+## 20. Byte-for-Byte Artifact Verification at Handoff
 
-### 20.1. Tính SHA-256 sau package
+### 20.1. Computing SHA-256 After `package`
 
-Trên Linux:
+On Linux:
 
 ```bash
 sha256sum target/standalone-cli-1.0.0.jar
 ```
 
-Trên macOS:
+On macOS:
 
 ```bash
 shasum -a 256 target/standalone-cli-1.0.0.jar
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 `
     .\target\standalone-cli-1.0.0.jar
 ```
 
-**Không có một digest cố định đúng cho mọi máy**: JDK, plugin versions, entries, timestamp, metadata và environment có thể ảnh hưởng bytes.
+**There is no fixed digest valid across every machine**: JDK, plugin versions, entries, timestamps, metadata, and environment can affect exact bytes.
 
-### 20.2. Tạo checksum record đi cùng file
+### 20.2. Generating a Checksum Record Alongside the File
 
-Với GNU coreutils trong Bash:
+With GNU coreutils in Bash:
 
 ```bash
 (
@@ -1530,48 +1530,48 @@ Với GNU coreutils trong Bash:
 )
 ```
 
-Để verify sau khi copy file lẫn checksum sang một thư mục khác:
+To verify after copying both file and checksum to another directory:
 
 ```bash
 cd /path/to/downloaded/files
 sha256sum -c standalone-cli-1.0.0.jar.sha256
 ```
 
-Output thường:
+Typical output:
 
 ```text
 standalone-cli-1.0.0.jar: OK
 ```
 
-`sha256sum -c` trả non-zero nếu bytes không khớp. Đảm bảo file `.sha256` thật sự gắn với **đúng JAR đã QA của cùng build run**, không dùng hash ở máy dev hoặc run cũ.
+`sha256sum -c` exits non-zero if bytes mismatch. Ensure the `.sha256` file truly belongs to **the exact QA'd JAR from the same build run**, not a hash from a dev laptop or an older run.
 
-### 20.3. Checksum không thay chữ ký/provenance
+### 20.3. Checksums Do Not Replace Signatures or Provenance
 
-Một attacker sửa được cả JAR và `.sha256` có thể tạo cặp tương thích. Với release quan trọng, cần expected digest lấy từ trusted CI evidence/signature/attestation, source commit, approved build environment và quản lý quyền publish.
+An attacker who can alter both the JAR and `.sha256` can forge a matching pair. For critical releases, obtain the expected digest from trusted CI evidence/signatures/attestations, source commits, approved build environments, and controlled publish permissions.
 
-Chữ ký cho shaded/JAR/ZIP phải tạo **sau mọi bước thay đổi artifact**, không ký JAR rồi repack nó sau đó và giả định signature vẫn hợp lệ.
+Signatures for shaded JARs or ZIPs must be generated **after every step that modifies the artifact**; never sign a JAR, repack it afterward, and assume the signature remains valid.
 
-### 20.4. ZIP có digest riêng
+### 20.4. ZIP Has Its Own Distinct Digest
 
-Nếu publish cả:
+If publishing both:
 
 ```text
 standalone-cli-1.0.0.jar
 standalone-cli-1.0.0-dist.zip
 ```
 
-thì **hai files có SHA-256 khác nhau**. Giữ digest riêng cho ZIP và JAR. Hash của ZIP phản ánh toàn bộ bundle/metadata; hash của JAR phản ánh application binary bên trong.
+**the two files have different SHA-256 digests**. Keep separate digests for the ZIP and JAR. The ZIP hash covers the whole bundle and metadata; the JAR hash covers the application binary inside.
 
-CI consumer cần biết phải verify **artifact nào** theo contract: packaged ZIP, final JAR, hoặc cả hai.
+CI consumers must know **which artifact** to verify per contract: the packaged ZIP, the final JAR, or both.
 
-## 21. CI workflow đề xuất: hai gates thay vì một dòng `mvn verify`
+## 21. Recommended CI Workflow: Two Gates Instead of One `mvn verify` Line
 
-Tối thiểu có hai lớp:
+At minimum, use two layers:
 
-1. **Build gate:** Maven compilation + JUnit tests + shade/assembly đã hoàn tất.
-2. **Package gate:** kiểm **final artifact** sau build, chạy ngoài IDE/project, verify bytes, rồi mới upload/bàn giao.
+1. **Build gate:** Maven compilation + JUnit tests + shade/assembly complete.
+2. **Package gate:** inspect the **final artifact** post-build, run outside the IDE/project, verify bytes, and only then upload/deliver.
 
-### 21.1. Bash workflow logic độc lập CI provider
+### 21.1. Provider-Agnostic Bash Workflow Logic
 
 ```bash
 set -euo pipefail
@@ -1591,16 +1591,16 @@ sha256sum "$JAR"
 echo "package gate: PASS"
 ```
 
-Dòng `package gate: PASS` chỉ được in sau khi các checks trả success. CI thật còn cần capture test report và artifact location/ID.
+`package gate: PASS` prints only after all checks succeed. Real CI should also capture test reports and the artifact location/ID.
 
-### 21.2. Handoff giữa hai CI jobs
+### 21.2. Handoff Between Two CI Jobs
 
-Mô hình:
+Pattern:
 
 ```text
 JOB A (trusted build)
   checkout exact commit
-  setup JDK 17 + Maven3.9
+  setup JDK 17 + Maven 3.9
   resolve approved dependencies
   mvn clean verify / optional -Pdist
   JUnit tests
@@ -1608,19 +1608,19 @@ JOB A (trusted build)
   final JAR/ZIP digest + provenance
   upload artifact
 
-JOB B (consumer, workspace khác)
-  download artifact từ chính run A
-  so SHA-256 với trusted expected value
-  kiểm archive contents nếu cần
-  java -jar JAR hoặc giải nén ZIP rồi chạy launcher
+JOB B (consumer, separate workspace)
+  download artifact from same run A
+  compare SHA-256 against trusted expected value
+  inspect archive contents if needed
+  java -jar JAR or extract ZIP and run launcher
   deploy/promote exact approved bytes
 ```
 
-**Không** để job B chạy `mvn package` lại để tạo JAR khác rồi nói đã triển khai JAR từ job A. Phải promote **chính file đã QA**, hoặc chứng minh digest equality khi rebuild bắt buộc.
+**Never** let job B run `mvn package` again to produce a different JAR and claim it deployed the JAR from job A. Promote **the exact QA'd file**, or prove digest equality when a rebuild is mandatory.
 
-### 21.3. GitHub Actions ví dụ hai jobs
+### 21.3. Two-Job GitHub Actions Example
 
-Một ví dụ phù hợp với repository chứa đầy đủ files ở bài:
+An example matching a repository containing all files from this lesson:
 
 `.github/workflows/standalone-java.yml`
 
@@ -1700,21 +1700,21 @@ jobs:
           test "$ACTUAL" = "Standalone Demo | HELLO OUTSIDE IDE | Maven"
 ```
 
-Giải thích:
+Explanation:
 
-- `cache: maven` chỉ cache **dependencies/plugins**, không thay artifact output.
-- `upload-artifact` lưu đúng JAR, ZIP và JUnit XML của run hiện tại.
-- `download-artifact` lấy từ cùng workflow run theo ID.
-- `if-no-files-found: error` làm fail khi đường dẫn upload sai.
-- Job `inspect` **không checkout source và không chạy Maven**; chỉ cần Java 17 để execute final JAR.
-- `retention-days: 14` là số ngày **minh họa**, phụ thuộc repository/org retention limit và không phải kho release vĩnh viễn.
-- Với production, pin GitHub Actions theo verified commit SHA, bảo vệ branches/environments và lưu trusted digest/provenance riêng khi cần chống tamper.
+- `cache: maven` caches **dependencies/plugins** only, not artifact outputs.
+- `upload-artifact` saves the exact JAR, ZIP, and JUnit XML from the current run.
+- `download-artifact` retrieves them from the same workflow run by ID.
+- `if-no-files-found: error` fails if the upload path is wrong.
+- Job `inspect` **does not check out source or run Maven**; it needs only Java 17 to execute the final JAR.
+- `retention-days: 14` is an **illustrative** duration subject to repository/org retention limits and is not permanent release storage.
+- In production, pin GitHub Actions by verified commit SHA, protect branches/environments, and store trusted digests/provenance separately when tamper resistance is required.
 
-### 21.4. Lỗ hổng QA cần tránh trong ví dụ CI
+### 21.4. QA Gap to Avoid in the CI Example
 
-Step `Prepare artifact bundle` mới chỉ tạo checksum cho JAR, **chưa tạo checksum riêng cho ZIP**. Nếu ZIP là chính artifact triển khai, bổ sung kiểm ZIP digest và kiểm rằng JAR bên trong ZIP khớp binary đã QA. Một artifact bundle ZIP có thể chứa JAR sai nếu packaging descriptor lỗi.
+The `Prepare artifact bundle` step only creates a checksum for the JAR, **not yet a separate checksum for the ZIP**. If the ZIP is the primary deployed artifact, also compute the ZIP digest and verify the JAR inside the ZIP matches the QA'd binary. A ZIP artifact bundle could hold the wrong JAR if the packaging descriptor is misconfigured.
 
-Một cải tiến:
+An improvement:
 
 ```bash
 (
@@ -1724,113 +1724,113 @@ Một cải tiến:
 )
 ```
 
-Và ở consumer:
+And on the consumer side:
 
 ```bash
 sha256sum -c standalone-cli-1.0.0-dist.zip.sha256
 ```
 
-Đồng thời giải nén ZIP và chạy `bin/run.sh`/`run.cmd` trong môi trường ngoài checkout như các mục 15.1–15.3.
+Also extract the ZIP and execute `bin/run.sh`/`run.cmd` outside the checkout as shown in Sections 15.1–15.3.
 
-## 22. Những thứ không được “vô tình” quyết định khi chạy ngoài IDE
+## 22. Things That Must Never Be Decided "Accidentally" Outside the IDE
 
-### 22.1. Current working directory
+### 22.1. Current Working Directory
 
-App đúng trong lab đọc resource bằng classpath nên không phụ thuộc `PWD`. Nhưng project thực có thể đọc:
+The lab's proper app reads its resource via the classpath, so it does not depend on `PWD`. Real projects, however, may read:
 
 ```java
 Path.of("config/app.properties");
 ```
 
-đó là **filesystem path relative với working directory**, không phải resource trong JAR. Nếu cần external config, phải thiết kế command line `--config` hoặc env var, quy định default và kiểm lỗi rõ ràng.
+which is a **filesystem path relative to the working directory**, not a resource inside the JAR. If external config is needed, design a CLI `--config` option or environment variable, define defaults, and validate errors explicitly.
 
-Đừng âm thầm dựa vào IDE “Working directory = project root”.
+Never silently rely on the IDE's "Working directory = project root."
 
-### 22.2. Runtime Java version
+### 22.2. Runtime Java Version
 
-Project compile `release 17` nên máy chạy phải có **Java runtime tương thích với classfile Java 17**. Nếu dùng Java 11:
+The project compiles with `release 17`, so target machines need a **Java runtime compatible with Java 17 classfiles**. On Java 11:
 
 ```text
 UnsupportedClassVersionError
 ```
 
-có thể xuất hiện. Kiểm:
+can occur. Check:
 
 ```bash
 java -version
 ```
 
-và nếu cần xem classfile:
+and if you need to inspect the classfile:
 
 ```bash
 javap -verbose -classpath standalone-cli-1.0.0.jar \
     org.example.standalone.App
 ```
 
-Trên JDK17, classfile major version tương ứng **61**. Nhưng vì app còn có Commons Lang classes, phải kiểm cả dependency compatibility khi chọn JVM cũ hoặc dùng API đặc thù.
+On JDK 17, the classfile major version is **61**. Because the app also includes Commons Lang classes, verify dependency compatibility as well when targeting older JVMs or using specific APIs.
 
-### 22.3. Console encoding/locale/timezone
+### 22.3. Console Encoding/Locale/Timezone
 
-Lab dùng ASCII cho output nên dễ kiểm. Với tiếng Việt, cần UTF-8 ở source/resources/terminal, kiểm `file.encoding`, logging encoding, locale và CI shell output. `project.build.sourceEncoding` điều khiển source/resources khi plugin hỗ trợ, **không thể cưỡng chế mọi terminal hiển thị Unicode đúng**.
+The lab uses ASCII for output so checking is simple. For Vietnamese text, ensure UTF-8 across sources/resources/terminal, and verify `file.encoding`, logging encoding, locale, and CI shell output. `project.build.sourceEncoding` governs source/resources where plugins support it, **without forcing every terminal to display Unicode correctly**.
 
-### 22.4. `JAVA_HOME` và `PATH`
+### 22.4. `JAVA_HOME` and `PATH`
 
-Maven có thể chạy bằng JDK A trong IDE, trong khi `java` ở terminal dùng JDK B. Kiểm:
+Maven may run on JDK A inside an IDE while terminal `java` resolves to JDK B. Check:
 
 ```bash
 mvn -version
 java -version
 ```
 
-Nếu deployment chỉ cài JRE/runtime image không có Maven, `java -jar` vẫn đúng, nhưng tool `JarAudit.java` (source file launcher) yêu cầu JDK để compile trực tiếp. Không đưa audit tool như một runtime dependency bắt buộc cho người dùng cuối.
+If a deployment machine only installs a JRE/runtime image without Maven, `java -jar` still works, whereas `JarAudit.java` (source-file launcher) requires a JDK to compile on the fly. Do not ship the audit tool as a required runtime dependency for end users.
 
-### 22.5. JVM flags đứng ở đâu?
+### 22.5. Where Do JVM Flags Go?
 
-Đúng:
+Correct:
 
 ```bash
 java -Xmx256m -jar standalone-cli-1.0.0.jar Maven
 ```
 
-Với cú pháp `java -jar file.jar args`, các tokens **sau JAR filename** được truyền vào `String[] args` của app; nếu đặt `-Xmx256m` sau filename:
+In `java -jar file.jar args`, tokens **after the JAR filename** are passed into the app's `String[] args`; putting `-Xmx256m` after the filename:
 
 ```bash
 java -jar standalone-cli-1.0.0.jar -Xmx256m
 ```
 
-nó là **argument cho chương trình**, không còn là heap flag JVM. Với app mẫu có một optional argument, chương trình sẽ in tên người nhận `-Xmx256m` thay vì đặt heap limit. Vì vậy scripts phải đặt JVM flags trước `-jar`.
+turns it into a **program argument**, no longer a JVM heap flag. For our sample app accepting one optional argument, it prints recipient `-Xmx256m` instead of setting a heap limit. Scripts must therefore place JVM flags before `-jar`.
 
-### 22.6. Đường dẫn có khoảng trắng
+### 22.6. Paths with Spaces
 
-Script dùng:
+Scripts use:
 
 ```sh
 java -jar "$SCRIPT_DIR/../app/standalone-cli-1.0.0.jar" "$@"
 ```
 
-thay vì:
+instead of:
 
 ```sh
 java -jar $SCRIPT_DIR/../app/standalone-cli-1.0.0.jar $@
 ```
 
-Đường dẫn không quote có thể bị shell tách thành nhiều arguments khi ZIP được giải nén dưới thư mục chứa spaces.
+Unquoted paths are split into multiple arguments by the shell when the ZIP is extracted under a directory containing spaces.
 
-### 22.7. External services, filesystem permissions và credentials
+### 22.7. External Services, Filesystem Permissions, and Credentials
 
-Một ứng dụng cần database, API server, external config hoặc certificate store sẽ không trở nên độc lập về **môi trường** chỉ vì là fat JAR. Lab purposely không có dịch vụ bên ngoài để kiểm tra đúng trọng tâm packaging, rồi người học có thể mở rộng smoke test cho deployment dependencies thực tế.
+An application needing a database, API server, external config, or certificate store does not become **environment-independent** just by being a fat JAR. The lab intentionally omits external services to focus cleanly on packaging, after which learners can extend smoke tests to cover real deployment dependencies.
 
-## 23. Reproducibility, release và bảo mật
+## 23. Reproducibility, Release, and Security
 
-### 23.1. Pin dependencies/plugins và build clean
+### 23.1. Pin Dependencies/Plugins and Build Clean
 
-POM ghim Commons Lang, JUnit, Compiler, Shade, Jar và Assembly versions; nên build từ source commit đã review với Maven/JDK version kiểm soát. `mvn clean verify` tránh mang theo stale `target/classes` hoặc JAR từ run trước.
+The POM pins Commons Lang, JUnit, Compiler, Shade, Jar, and Assembly versions; build from a reviewed source commit with controlled Maven/JDK versions. `mvn clean verify` prevents carrying over stale `target/classes` or JARs from a prior run.
 
-`project.build.outputTimestamp` hỗ trợ reproducible ZIP/JAR entry timestamps khi plugins/archivers tôn trọng property; **không đủ để đảm bảo byte-identical builds** nếu code generation, input snapshots, OS paths, ZIP ordering hoặc toolchains khác.
+`project.build.outputTimestamp` helps produce reproducible ZIP/JAR entry timestamps when plugins/archivers respect it; **it is not sufficient to guarantee byte-identical builds** if code generation, input snapshots, OS paths, ZIP ordering, or toolchains differ.
 
-### 23.2. SHA-256 là integrity check, không phải malware scan
+### 23.2. SHA-256 Is an Integrity Check, Not a Malware Scan
 
-SHA-256 xác nhận bytes so với expected digest. Nó không chứng minh artifact được xây từ approved source hoặc không có lỗ hổng. Kết hợp:
+SHA-256 verifies bytes against an expected digest. It does not prove the artifact was built from approved source or is vulnerability-free. Combine:
 
 ```text
 Git source commit
@@ -1841,246 +1841,245 @@ Git source commit
     -> approved artifact store
 ```
 
-### 23.3. Scan dependency và giấy phép
+### 23.3. Dependency and License Scanning
 
-Một fat JAR có code từ third-party dependencies. Trước phát hành cần tuân license, NOTICE/attribution và vulnerability policy. Shade có thể gộp/đổi archive entries; kiểm lại `META-INF/LICENSE`, `NOTICE`, service descriptors và POM provenance.
+A fat JAR embeds code from third-party dependencies. Before release, comply with licensing, NOTICE/attribution, and vulnerability policies. Shade can merge or alter archive entries; inspect `META-INF/LICENSE`, `NOTICE`, service descriptors, and POM provenance.
 
-### 23.4. Ký sau khi shading/assembly
+### 23.4. Sign After Shading/Assembly
 
-Ký input JAR rồi shade có thể làm signature metadata không còn khớp final bytes. Nếu tổ chức ký artifact, **ký final artifact** theo quy trình phù hợp; với ZIP và JAR lưu đúng digests/signatures cho từng file.
+Signing input JARs before shading can leave signature metadata mismatched with final bytes. If your organization signs artifacts, **sign the final artifact** per workflow; store distinct digests/signatures for ZIP and JAR.
 
-### 23.5. Không đóng production credentials vào JAR/ZIP
+### 23.5. Never Bundle Production Credentials into a JAR/ZIP
 
-Không đưa:
+Never put:
 
 ```text
-settings.xml chứa server token
-private signing key
-.env thực của production
-application-prod.properties có password
-CI secret dump
+settings.xml containing server tokens
+private signing keys
+real production .env files
+application-prod.properties with passwords
+CI secret dumps
 ```
 
-vào resources hoặc ZIP fileSet. Chỉ bundle **public defaults và code**; external secrets được cung cấp bởi deployment platform.
+into resources or ZIP fileSets. Bundle only **public defaults and code**; external secrets are supplied by the deployment platform.
 
-### 23.6. Tránh upload quá rộng
+### 23.6. Avoid Overbroad Uploads
 
-Một wildcard như:
+A wildcard like:
 
 ```text
 target/*.jar
 ```
 
-có thể lấy cả original/shaded/classifier JAR. Trong lab, chọn:
+can pick up original, shaded, and classifier JARs. In the lab, explicitly select:
 
 ```text
 target/standalone-cli-1.0.0.jar
 ```
 
-và nếu dùng ZIP:
+and if using ZIP:
 
 ```text
 target/standalone-cli-1.0.0-dist.zip
 ```
 
-Kiểm file tồn tại, size, entries và digest. Không upload toàn bộ Maven local repository hoặc `target/` vô điều kiện.
+Verify file existence, size, entries, and digest. Never unconditionally upload the whole local Maven repository or `target/`.
 
-## 24. Troubleshooting theo triệu chứng
+## 24. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| IDE chạy được, `java -jar` lỗi | IDE classpath có dependencies, JAR không | Shade/manifest/runtime libs |
-| `no main manifest attribute` | Thiếu `Main-Class` | ManifestResourceTransformer/Jar Plugin config |
-| `Could not find or load main class` | FQCN sai hoặc App.class không có | `jar tf`, `JarAudit`, package/source root |
-| `NoClassDefFoundError: StringUtils` | Commons Lang không nằm trong runtime JAR/lib | Xem Shade execution/scope/artifact selection |
-| `ClassNotFoundException` từ reflection | Dependency loaded dynamically không thấy | Runtime graph/classloader/config |
-| `NoSuchMethodError` | Runtime version conflict | So Maven tree với JAR thực |
-| `UnsupportedClassVersionError` | Runtime Java thấp hơn classfile | Java 17+ và JDK toolchain |
-| Resource not found | Path hoặc source root sai | `src/main/resources`, `jar tf` |
-| JUnit PASS, `JarAudit` FAIL | Tests có different classpath | Smoke test final JAR, clean build |
-| JAR có resource nhưng app không thấy | Sai leading `/` hoặc case | `getResourceAsStream` path chính xác |
-| JAR chạy ở root nhưng lỗi ở temp | Đọc path relative source/workspace | Classpath resource hoặc external config contract |
-| `java -jar` nhận sai JVM flag | `-Xmx` sau filename | Chuyển JVM option trước `-jar` |
-| Đường dẫn ZIP có spaces gây lỗi | Launcher không quote path | Quote `$SCRIPT_DIR`, `%~dp0` |
-| Windows báo `'java' is not recognized` | Java runtime không trong PATH | Cài/cấu hình Java 17+ |
-| ZIP thiếu `bin/run.sh` | Descriptor include paths sai | Check `src/assembly`, `jar tf` ZIP |
-| ZIP có thin/original JAR | Assembly chạy sai thứ tự hoặc glob rộng | Bind verify sau Shade package, chọn exact file |
-| `sh run.sh` lỗi file not found | Relative path script sai | Dựa vào script directory, không phải PWD |
-| Không chạy được `./run.sh` | Execute bit không giữ khi unzip | `sh run.sh`, permission config |
-| Shell script chạy nhưng exit code sai | Không forward Java exit code | `exec` Unix, `exit /b %ERRORLEVEL%` Windows |
-| JAR thiếu framework services | Shade descriptors không merge | ServicesResourceTransformer |
-| Shaded JAR lỗi signed entry digest | Signature metadata input bị invalid | Review transformers/sign final artifact |
-| Shaded artifact khác GAV library POM | Dependency-reduced POM/classifier semantics | Review publishing contract |
-| Một JAR rất lớn | Runtime deps/natives/resources nhiều | Audit dependency tree, scope, duplicate |
-| Build không tạo JAR | Lệnh tới phase `test` chưa `package` | `mvn clean verify` |
-| Tests bị skip nhưng report XML còn | Stale workspace hoặc flags | Fresh clean + enforce tests |
-| Hash JAR trong ZIP khác bản QA | Repackaged/rebuilt/nhầm file | Stop release, verify exact bytes |
-| `-Pdist` báo không tìm descriptor | File `src/assembly/distribution.xml` thiếu/sai path | Tạo descriptor đúng, case chính xác |
-| CI job sau thiếu artifact | Chưa upload/download đúng run | CI artifact handoff, name/run ID |
-| Maven cache có Commons Lang nhưng JAR thiếu | `.m2` là build input, không tự vào package | Shade/copied runtime libraries |
-| Output khác khi đổi Maven/JDK | Build inputs/toolchain khác | Pin/check versions, inspect archives |
-| App cần external API khi offline | Runtime service dependency chưa chuẩn bị | Network/config mocks hoặc integration env |
-| Scan tool báo false PASS | Chỉ so text/output không chạy artifact thật | Smoke test exact file, exit status |
+| Runs in IDE, fails under `java -jar` | IDE classpath includes dependencies, JAR doesn't | Shade/manifest/runtime libs |
+| `no main manifest attribute` | Missing `Main-Class` | `ManifestResourceTransformer`/Jar Plugin config |
+| `Could not find or load main class` | Wrong FQCN or missing `App.class` | `jar tf`, `JarAudit`, package/source root |
+| `NoClassDefFoundError: StringUtils` | Commons Lang absent from runtime JAR/lib | Check Shade execution/scope/artifact selection |
+| `ClassNotFoundException` via reflection | Dynamically loaded dependency missing | Runtime graph/classloader/config |
+| `NoSuchMethodError` | Runtime version conflict | Compare Maven tree against actual JAR |
+| `UnsupportedClassVersionError` | Runtime Java older than classfile | Java 17+ and JDK toolchain |
+| Resource not found | Wrong path or source root | `src/main/resources`, `jar tf` |
+| JAR has resource yet app cannot find it | Wrong leading `/` or case | Exact `getResourceAsStream` path |
+| JAR runs at root, fails in temp dir | Reading relative source/workspace path | Classpath resource or external config contract |
+| `java -jar` misreads JVM flag | `-Xmx` placed after filename | Move JVM option before `-jar` |
+| ZIP path with spaces fails | Launcher did not quote path | Quote `$SCRIPT_DIR`, `%~dp0` |
+| Windows reports `'java' is not recognized` | Java runtime not in `PATH` | Install/configure Java 17+ |
+| ZIP missing `bin/run.sh` | Wrong descriptor include paths | Check `src/assembly`, `jar tf` on ZIP |
+| ZIP contains thin/original JAR | Assembly ran out of order or glob too broad | Bind `verify` after Shade `package`, pick exact file |
+| `sh run.sh` fails file not found | Wrong relative path in script | Anchor to script directory, not `PWD` |
+| Cannot run `./run.sh` | Execute bit lost on unzip | `sh run.sh`, permission config |
+| Shell script runs yet returns wrong exit code | Did not forward Java exit code | `exec` on Unix, `exit /b %ERRORLEVEL%` on Windows |
+| JAR missing framework services | Shade descriptors not merged | `ServicesResourceTransformer` |
+| Shaded JAR fails signed entry digest | Input signature metadata invalidated | Review transformers / sign final artifact |
+| Shaded artifact differs from library POM GAV | Dependency-reduced POM / classifier semantics | Review publishing contract |
+| Very large JAR | Many runtime deps/natives/resources | Audit dependency tree, scopes, duplicates |
+| Build creates no JAR | Command stopped at `test`, never `package` | `mvn clean verify` |
+| Tests skipped yet XML report exists | Stale workspace or flags | Fresh clean + enforce tests |
+| Hash of JAR in ZIP differs from QA'd JAR | Repackaged/rebuilt/wrong file | Stop release, verify exact bytes |
+| `-Pdist` cannot find descriptor | `src/assembly/distribution.xml` missing/wrong path | Create exact descriptor, match case |
+| Downstream CI job missing artifact | Not uploaded/downloaded from same run | CI artifact handoff, name/run ID |
+| Maven cache has Commons Lang yet JAR lacks it | `.m2` is build input, not auto-packaged | Shade / copy runtime libraries |
+| Output changes across Maven/JDK | Different build inputs/toolchain | Pin/check versions, inspect archives |
+| App needs external API offline | Runtime service dependency unprepared | Network/config mocks or integration env |
+| Scan tool reports false PASS | Checked text/output only without running real artifact | Smoke-test exact file and exit status |
 
-### 24.1. Runbook 10 bước
+### 24.1. 10-Step Runbook
 
-1. **Chọn exact artifact** mà deployment đang dùng và tính SHA-256.
-2. Kiểm Java runtime (`java -version`) và command thực.
-3. `jar tf` để biết JAR/ZIP có hợp lệ.
-4. Đọc `Main-Class` bằng JarFile/manifest tool.
-5. So app class entry và resource entry.
-6. So runtime dependency classes với Maven graph và SHA.
-7. Chạy `java -jar` từ một **directory ngoài project**.
-8. Với ZIP, giải nén và chạy launcher từ working directory khác.
-9. So final SHA-256 và tests/CI run evidence.
-10. Nếu lỗi, sửa root cause trong POM/source/descriptor, `mvn clean verify`, rồi QA artifact mới.
+1. **Select the exact artifact** used by deployment and compute its SHA-256.
+2. Check Java runtime (`java -version`) and the actual command.
+3. Run `jar tf` to confirm the JAR/ZIP is valid.
+4. Read `Main-Class` via `JarFile`/manifest tool.
+5. Check the app class entry and resource entry.
+6. Compare runtime dependency classes with the Maven graph and SHAs.
+7. Run `java -jar` from a **directory outside the project**.
+8. For ZIPs, extract and run the launcher from another working directory.
+9. Compare final SHA-256 and test/CI run evidence.
+10. On error, fix the root cause in POM/source/descriptor, run `mvn clean verify`, and QA the new artifact.
 
-Không sửa bằng cách copy cả `~/.m2`, tắt tests, chèn password vào resources hoặc chọn một JAR theo tên “nghe có vẻ đúng”.
+Never "fix" by copying all of `~/.m2`, disabling tests, putting passwords into resources, or choosing a JAR by a "sounds-right" filename.
 
-## 25. Checklist bài thực hành
+## 25. Practice Checklist
 
-- [ ] Có JDK 17+ và Maven 3.9.x (hoặc môi trường tương thích đã kiểm).
-- [ ] Tạo đúng package/path `org.example.standalone.App`.
-- [ ] Main class có đúng `public static void main(String[] args)`.
-- [ ] `banner.properties` nằm trong `src/main/resources/messages`.
-- [ ] Commons Lang là compile/runtime dependency, không bị đặt `provided`.
-- [ ] JUnit Jupiter có `test` scope, đủ bốn test methods.
-- [ ] Compiler Plugin dùng Java `release=17`.
-- [ ] Jar Plugin và Shade Plugin có `Main-Class` đúng.
-- [ ] Shade Plugin chạy phase `package` và main artifact là shaded JAR.
-- [ ] `mvn clean verify` PASS mà không skip tests.
-- [ ] Surefire report từ **chính lần build** có bốn tests PASS.
-- [ ] `jar tf` tìm được App.class, resource và StringUtils.class.
-- [ ] `JarAudit.java` in `audit=PASS` và exit `0`.
-- [ ] `java -jar target/standalone-cli-1.0.0.jar Maven` in stdout chính xác.
-- [ ] Copy JAR sang thư mục tạm ngoài project, chạy được bằng Java 17+.
-- [ ] Không cần IDE, Maven hoặc source directory ở runtime smoke test.
-- [ ] Nếu dùng ZIP, thêm descriptor và hai launcher đúng paths.
-- [ ] `mvn -Pdist clean verify` tạo final JAR và `*-dist.zip`.
-- [ ] ZIP có `app/standalone-cli-1.0.0.jar`, `bin/run.sh`, `bin/run.cmd`.
-- [ ] ZIP giải nén bên ngoài checkout chạy được trên OS tương ứng.
-- [ ] Launcher làm việc với path có spaces và arguments.
-- [ ] Hash JAR trong ZIP khớp JAR đã QA.
-- [ ] SHA-256 record/CI run ID/source commit được lưu khi bàn giao.
-- [ ] Không upload original JAR, test-only libs, caches hoặc secrets.
-- [ ] Quyền download/retention của CI artifact được xác định.
-- [ ] Release quan trọng có SBOM/license/provenance/signature policy.
-- [ ] Khi nâng Java/plugin/dependency, chạy lại tests và smoke test.
-- [ ] Khi build FAIL, không lấy JAR cũ từ `target` để deploy.
+- [ ] JDK 17+ and Maven 3.9.x (or tested compatible environment) ready.
+- [ ] Created exact package/path `org.example.standalone.App`.
+- [ ] Main class has exact `public static void main(String[] args)`.
+- [ ] `banner.properties` resides in `src/main/resources/messages`.
+- [ ] Commons Lang is a compile/runtime dependency, not marked `provided`.
+- [ ] JUnit Jupiter is in `test` scope with all four test methods.
+- [ ] Compiler Plugin uses Java `release=17`.
+- [ ] Jar Plugin and Shade Plugin specify `Main-Class` accurately.
+- [ ] Shade Plugin runs in `package` and replaces the main artifact with the shaded JAR.
+- [ ] `mvn clean verify` PASSES without skipping tests.
+- [ ] Surefire report from **the exact build** shows four tests PASSING.
+- [ ] `jar tf` finds `App.class`, resource, and `StringUtils.class`.
+- [ ] `JarAudit.java` prints `audit=PASS` and exits `0`.
+- [ ] `java -jar target/standalone-cli-1.0.0.jar Maven` prints exact stdout.
+- [ ] Copied JAR to a temp directory outside the project; runs on Java 17+.
+- [ ] No IDE, Maven, or source directory needed during runtime smoke test.
+- [ ] If using ZIP, added descriptor and both launchers at exact paths.
+- [ ] `mvn -Pdist clean verify` builds final JAR and `*-dist.zip`.
+- [ ] ZIP contains `app/standalone-cli-1.0.0.jar`, `bin/run.sh`, `bin/run.cmd`.
+- [ ] ZIP extracted outside checkout runs on target OS.
+- [ ] Launcher handles paths with spaces and arguments.
+- [ ] Hash of JAR in ZIP matches QA'd JAR.
+- [ ] SHA-256 record/CI run ID/source commit saved at handoff.
+- [ ] Did not upload original JAR, test-only libs, caches, or secrets.
+- [ ] CI artifact download permissions and retention defined.
+- [ ] Important releases follow SBOM/license/provenance/signature policies.
+- [ ] When upgrading Java/plugins/dependencies, re-ran tests and smoke tests.
+- [ ] When build FAILS, never deploy an old JAR left in `target`.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**1.** Vì sao `mvn test` PASS chưa chứng minh executable JAR chạy?  
-**Đáp án:** Test classpath khác runtime JAR; phase `package` chưa chắc chạy.
+**1.** Why does `mvn test` PASSING not prove an executable JAR runs?  
+**Answer:** Test classpath differs from the runtime JAR; `package` may not even have run.
 
-**2.** “Chạy độc lập” trong lab có nghĩa không cần Java runtime không?  
-**Đáp án:** Không. Cần Java 17+ nhưng không cần Maven/IDE để chạy packaged JAR.
+**2.** Does "running standalone" in this lab mean no Java runtime is needed?  
+**Answer:** No. Java 17+ is required, while Maven/IDE are not needed to run the packaged JAR.
 
-**3.** Main class ở đâu?  
-**Đáp án:** `org.example.standalone.App`.
+**3.** Where is the main class?  
+**Answer:** `org.example.standalone.App`.
 
-**4.** Resource đặt ở đâu?  
-**Đáp án:** `src/main/resources/messages/banner.properties`.
+**4.** Where does the resource go?  
+**Answer:** `src/main/resources/messages/banner.properties`.
 
-**5.** Vì sao JUnit vẫn PASS khi resource bị đặt nhầm `src/test/resources`?  
-**Đáp án:** Test classpath có test resources, main JAR không tự có.
+**5.** Why does JUnit still PASS when the resource is misplaced in `src/test/resources`?  
+**Answer:** The test classpath includes test resources; the main JAR does not.
 
-**6.** Runtime dependency nào chứng minh Shade được dùng?  
-**Đáp án:** `org.apache.commons:commons-lang3:3.14.0` và class `StringUtils`.
+**6.** Which runtime dependency proves Shade was used?  
+**Answer:** `org.apache.commons:commons-lang3:3.14.0` and class `StringUtils`.
 
-**7.** Tại sao manifest `Main-Class` quan trọng?  
-**Đáp án:** `java -jar` cần entry point từ manifest.
+**7.** Why is manifest `Main-Class` important?  
+**Answer:** `java -jar` reads the entry point from the manifest.
 
-**8.** Manifest dùng tên class có `.class` suffix không?  
-**Đáp án:** Không; dùng fully qualified Java name.
+**8.** Does the manifest use a `.class` suffix on the class name?  
+**Answer:** No; use the fully qualified Java class name.
 
-**9.** Shade Plugin tạo final uber-JAR ở phase nào?  
-**Đáp án:** `package` theo execution trong POM.
+**9.** In which phase does Shade Plugin build the final uber-JAR?  
+**Answer:** `package` per the POM execution.
 
-**10.** Assembly Plugin làm gì trong lab?  
-**Đáp án:** Tạo ZIP distribution từ shaded JAR + launcher scripts.
+**10.** What does Assembly Plugin do in this lab?  
+**Answer:** Builds the ZIP distribution from the shaded JAR + launcher scripts.
 
-**11.** Vì sao Assembly bind `verify` trong profile `dist`?  
-**Đáp án:** Chạy sau Shade ở `package`, nhận final JAR thay vì thin JAR.
+**11.** Why does Assembly bind to `verify` inside profile `dist`?  
+**Answer:** Runs after Shade in `package`, picking up the final JAR instead of the thin JAR.
 
-**12.** Nếu không `-Pdist`, có ZIP không?  
-**Đáp án:** Không; profile không active mặc định.
+**12.** Without `-Pdist`, is a ZIP created?  
+**Answer:** No; the profile is not active by default.
 
-**13.** Lệnh chạy JAR ngoài IDE là gì?  
-**Đáp án:** `java -jar standalone-cli-1.0.0.jar Maven`.
+**13.** What command runs the JAR outside the IDE?  
+**Answer:** `java -jar standalone-cli-1.0.0.jar Maven`.
 
-**14.** Stdout ứng dụng với `Maven` là gì?  
-**Đáp án:** `Standalone Demo | HELLO OUTSIDE IDE | Maven`.
+**14.** What is the app's stdout with `Maven`?  
+**Answer:** `Standalone Demo | HELLO OUTSIDE IDE | Maven`.
 
-**15.** Không có argument thì thế nào?  
-**Đáp án:** In `Standalone Demo | HELLO OUTSIDE IDE | world`.
+**15.** What happens with no arguments?  
+**Answer:** Prints `Standalone Demo | HELLO OUTSIDE IDE | world`.
 
-**16.** Với hai arguments, exit code bao nhiêu?  
-**Đáp án:** `2`, main in usage trên stderr.
+**16.** With two arguments, what is the exit code?  
+**Answer:** `2`, with `main` printing usage to stderr.
 
-**17.** `jar tf` dùng để làm gì?  
-**Đáp án:** Liệt kê entries của final archive.
+**17.** What is `jar tf` used for?  
+**Answer:** Listing entries in the final archive.
 
-**18.** `JarAudit` kiểm những gì?  
-**Đáp án:** `Main-Class`, App.class, resource, Commons Lang class.
+**18.** What does `JarAudit` check?  
+**Answer:** `Main-Class`, `App.class`, resource, and Commons Lang class.
 
-**19.** `JarAudit` có chứng minh code không có vulnerability không?  
-**Đáp án:** Không.
+**19.** Does `JarAudit` prove the code has no vulnerabilities?  
+**Answer:** No.
 
-**20.** Vì sao phải chạy ở thư mục tạm ngoài project?  
-**Đáp án:** Loại tình huống vô tình dùng source/working directory/IDE outputs.
+**20.** Why run from a temp directory outside the project?  
+**Answer:** Eliminates accidentally reading source files, working directory files, or IDE outputs.
 
-**21.** Cần copy `.m2` sang máy chạy JAR không?  
-**Đáp án:** Không cho shaded JAR đã đóng đủ runtime deps.
+**21.** Need to copy `.m2` to the target machine running the JAR?  
+**Answer:** No, for a shaded JAR that already bundles all runtime dependencies.
 
-**22.** Thin JAR có thể chạy độc lập như một distribution không?  
-**Đáp án:** Có nếu đi kèm runtime libs và launch classpath đúng.
+**22.** Can a thin JAR run standalone as a distribution?  
+**Answer:** Yes, if accompanied by runtime libs and a proper launch classpath.
 
-**23.** `java -cp` khác `java -jar`?  
-**Đáp án:** `-cp` cho classpath explicit và tên main class CLI; `-jar` dùng executable manifest.
+**23.** How does `java -cp` differ from `java -jar`?  
+**Answer:** `-cp` takes an explicit classpath and CLI main class name; `-jar` uses the executable manifest.
 
-**24.** Vì sao không ký JAR trước khi Shade?  
-**Đáp án:** Shade thay bytes và có thể làm signature metadata không còn hợp lệ.
+**24.** Why not sign the JAR before Shading?  
+**Answer:** Shade alters bytes and invalidates signature metadata.
 
-**25.** Vì sao SHA-256 của ZIP khác JAR?  
-**Đáp án:** ZIP chứa cả bundle và metadata, không chỉ JAR.
+**25.** Why does the ZIP's SHA-256 differ from the JAR's?  
+**Answer:** The ZIP contains the full bundle and metadata, not just the JAR.
 
-**26.** Nếu hash JAR trong ZIP khác hash JAR đã QA, phải làm gì?  
-**Đáp án:** Dừng bàn giao/triển khai, tìm nguyên nhân mismatch.
+**26.** If the JAR hash inside the ZIP differs from the QA'd JAR hash, what must you do?  
+**Answer:** Halt handoff/deployment and find the cause of the mismatch.
 
-**27.** `project.build.outputTimestamp` tự làm build reproducible tuyệt đối không?  
-**Đáp án:** Không; còn dependency/toolchain/plugins và archive contents.
+**27.** Does `project.build.outputTimestamp` alone make builds strictly reproducible?  
+**Answer:** No; dependencies, toolchains, plugins, and archive contents also matter.
 
-**28.** Khi nào phải dùng `java -version` ở máy triển khai?  
-**Đáp án:** Luôn khi xác minh runtime tương thích classfile Java 17.
+**28.** When should you run `java -version` on the deployment machine?  
+**Answer:** Whenever verifying the runtime supports Java 17 classfiles.
 
-**29.** Nếu đã có `commons-lang3` trong Maven local repository, sao JAR vẫn có thể thiếu?  
-**Đáp án:** Local repo chỉ là build input cache, không tự đóng dependency vào thin JAR.
+**29.** If `commons-lang3` is already in the local Maven repository, why can the JAR still lack it?  
+**Answer:** The local repo is a build input cache; it does not automatically bundle dependencies into a thin JAR.
 
-**30.** Vì sao smoke-test packaged artifact quan trọng hơn chỉ xem `BUILD SUCCESS`?  
-**Đáp án:** Nó kiểm chính file cùng cách runtime sẽ dùng ngoài IDE.
+**30.** Why is smoke-testing the packaged artifact more important than just checking `BUILD SUCCESS`?  
+**Answer:** It tests the exact file in the exact way runtime will execute it outside the IDE.
 
-## 27. Tài liệu tham khảo chính thức
+## 27. Official Reference Documentation
 
 1. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — `test`, `package`, `verify`, `install`, `deploy`.
-2. [Apache Maven POM Reference](https://maven.apache.org/pom.html) — dependency scopes, packaging và build plugins.
+2. [Apache Maven POM Reference](https://maven.apache.org/pom.html) — dependency scopes, packaging, and build plugins.
 3. [Maven Compiler Plugin — Setting the `--release` option](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — Java 17 target.
 4. [Maven Surefire Plugin — Overview](https://maven.apache.org/surefire/maven-surefire-plugin/) — JUnit tests, XML reports.
 5. [Maven Resources Plugin — Resource Directories](https://maven.apache.org/plugins/maven-resources-plugin/examples/resource-directory.html) — main/test resource roots.
-6. [Maven JAR Plugin — Executable JAR](https://maven.apache.org/plugins/maven-jar-plugin/examples/executable-jar.html) — `Main-Class` và thin JAR.
+6. [Maven JAR Plugin — Executable JAR](https://maven.apache.org/plugins/maven-jar-plugin/examples/executable-jar.html) — `Main-Class` and thin JARs.
 7. [Maven Shade Plugin 3.6.2 — Executable JAR](https://maven.apache.org/plugins/maven-shade-plugin/examples/executable-jar.html) — `ManifestResourceTransformer`.
 8. [Maven Shade Plugin — Resource Transformers](https://maven.apache.org/plugins/maven-shade-plugin/examples/resource-transformers.html) — service descriptors, metadata merging.
 9. [Maven Shade Plugin — shade:shade](https://maven.apache.org/plugins/maven-shade-plugin/shade-mojo.html) — main artifact replacement, classifiers, minimization.
 10. [Maven Assembly Plugin — Usage](https://maven.apache.org/plugins/maven-assembly-plugin/usage.html) — custom descriptors, `assembly:single`.
 11. [Maven Assembly Plugin — Descriptor Format](https://maven.apache.org/plugins/maven-assembly-plugin/assembly.html) — `fileSets`, ZIP, file modes.
-12. [Maven Assembly Plugin — assembly:single](https://maven.apache.org/plugins/maven-assembly-plugin/single-mojo.html) — lifecycle binding và output naming.
+12. [Maven Assembly Plugin — assembly:single](https://maven.apache.org/plugins/maven-assembly-plugin/single-mojo.html) — lifecycle binding and output naming.
 13. [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — inspect resolved graph.
 14. [Java SE 17 — The `java` Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html) — `-jar`, `-cp`, source-file mode, JVM args.
-15. [Java SE 17 — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html) — `MANIFEST.MF`, classpath và archive semantics.
+15. [Java SE 17 — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html) — `MANIFEST.MF`, classpath, and archive semantics.
 16. [Java SE 17 — `JarFile`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html) — manifest/ZIP entry inspection.
 17. [Java SE 17 — `Class`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html) — `getResourceAsStream`.
 18. [Java SE 17 — `Properties`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Properties.html) — resource decoding.
-19. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — timestamp và build inputs.
-20. [GitHub Actions — Workflow artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts) — lưu và chuyển build outputs giữa jobs.
+19. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — timestamps and build inputs.
+20. [GitHub Actions — Workflow artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts) — saving and transferring build outputs between jobs.
 
-**Kết luận:** Muốn bàn giao một ứng dụng **thực sự chạy độc lập ngoài IDE**, không dừng ở `mvn package` hay `BUILD SUCCESS`. Hãy **xây executable JAR chứa đúng app classes, runtime dependencies và resources; kiểm manifest/entries; chạy file đó từ một thư mục không có source/Maven; thử ZIP launcher nếu phân phối cho người dùng; và lưu đúng SHA-256, JUnit evidence cùng CI run**. Chỉ những bytes đã được kiểm thử/duyệt mới được chuyển tới bước triển khai.
+**Conclusion:** To deliver an application that **truly runs standalone outside the IDE**, do not stop at `mvn package` or `BUILD SUCCESS`. **Build an executable JAR containing the proper app classes, runtime dependencies, and resources; verify manifest/entries; run that file from a directory without sources or Maven; test the ZIP launcher if distributing to users; and record exact SHA-256 checksums, JUnit evidence, and CI runs.** Only bytes that have been tested and approved should advance to deployment.

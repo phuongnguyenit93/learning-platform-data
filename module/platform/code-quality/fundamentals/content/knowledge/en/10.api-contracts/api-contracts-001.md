@@ -1,25 +1,25 @@
-# API như ranh giới giao tiếp giữa các phần mã
+# API as a Communication Boundary Between Code Parts
 
-> **Chương:** Hợp đồng API  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** API Contracts  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Khi xây dựng ứng dụng, các phần mã phải cộng tác: màn hình gọi nghiệp vụ, nghiệp vụ cần tính giá, thành phần lưu trữ cung cấp dữ liệu, và đôi khi cả một dịch vụ khác xử lý thanh toán. Nếu mọi phần đều trực tiếp biết cấu trúc nội bộ của nhau, một thay đổi nhỏ có thể kéo theo hàng loạt chỉnh sửa ngoài dự kiến.
+When building an application, parts of the code must collaborate: the UI calls business logic, business logic needs pricing calculations, the storage component provides data, and sometimes another service handles payment. If every part directly knows each other's internal structure, a small change can trigger a cascade of unexpected edits.
 
-**API** (*Application Programming Interface*) là **ranh giới giao tiếp được công bố** giữa bên cung cấp khả năng và bên sử dụng khả năng đó. API xác định cách gọi, dữ liệu đi qua ranh giới, kết quả nhận được và những hành vi mà bên sử dụng được quyền dựa vào. Phần cài đặt phía sau API có thể thay đổi, miễn là những cam kết liên quan vẫn được giữ.
+An **API** (*Application Programming Interface*) is a **published communication boundary** between the provider of a capability and the consumer of that capability. An API defines how it is called, the data crossing the boundary, the results received, and the behaviors the consumer is entitled to rely on. The implementation behind the API can change, as long as the relevant commitments are preserved.
 
-Trong bài này, API không chỉ là REST hay HTTP. Một phương thức `public` trong Java, một `interface` giữa các module, một thư viện, hoặc một endpoint giữa các dịch vụ đều có thể tạo thành API. Tính chất chung là **có người gọi và có một hợp đồng giao tiếp**.
+In this lesson, an API is not only REST or HTTP. A `public` method in Java, an `interface` between modules, a library, or an endpoint between services can all form an API. The common property is that **there is a caller and a communication contract**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định API nằm ở đâu trong một hệ thống Java và phân biệt giao diện công khai với chi tiết cài đặt.
-- Mô tả hợp đồng API qua **đầu vào, đầu ra, ngoại lệ, tác dụng phụ và giới hạn sử dụng**.
-- Tổ chức phụ thuộc để bên dùng API không cần biết cấu trúc nội bộ của bên cung cấp.
-- Phân biệt thay đổi cài đặt với thay đổi có thể phá vỡ hợp đồng.
-- Thiết kế kiểm thử xác nhận hành vi tại ranh giới, kể cả khi có lỗi.
+- Identify where APIs lie in a Java system and distinguish public interfaces from implementation details.
+- Describe an API contract through **inputs, outputs, exceptions, side effects, and usage constraints**.
+- Organize dependencies so that API consumers do not need to know the provider's internal structure.
+- Distinguish implementation changes from changes that can break the contract.
+- Design tests that verify behavior at the boundary, including error cases.
 
-## 1. API là một ranh giới, không chỉ là một URL
+## 1. An API Is a Boundary, Not Just a URL
 
-Xét lời gọi Java:
+Consider the Java call:
 
 ```java
 long shippingFeeVnd = shippingFeeCalculator.calculateFeeVnd(
@@ -27,30 +27,30 @@ long shippingFeeVnd = shippingFeeCalculator.calculateFeeVnd(
         DeliveryMode.STANDARD);
 ```
 
-Bên gọi chỉ cần biết:
+The caller only needs to know:
 
-1. Có một thao tác `calculateFeeVnd(...)` để tính phí giao hàng.
-2. Đầu vào gồm tổng tiền sau giảm giá, tính bằng VND, và loại giao hàng.
-3. Kết quả trả về là phí tính bằng VND.
-4. Những đầu vào nào hợp lệ, khi nào có ngoại lệ, và phép tính có tác dụng phụ hay không.
+1. There is a `calculateFeeVnd(...)` operation to calculate the shipping fee.
+2. The inputs consist of the subtotal after discount, in VND, and the delivery mode.
+3. The returned result is the fee in VND.
+4. Which inputs are valid, when exceptions occur, and whether the calculation has side effects.
 
-Bên gọi **không cần biết** bên cung cấp tính bằng `if`, `switch`, bảng chính sách hay một đối tượng khác. Nếu thay cách tính nhưng giữ đúng hợp đồng, bên gọi có thể tiếp tục hoạt động mà không cần sửa.
+The caller **does not need to know** whether the provider computes this using `if`, `switch`, a policy table, or another object. If the calculation method changes while preserving the contract, the caller can continue working without modification.
 
-Các kiểu ranh giới thường gặp:
+Common types of boundaries:
 
-| Dạng API | Bên cung cấp | Bên sử dụng | Hình thức giao tiếp |
+| API Form | Provider | Consumer | Communication Form |
 | --- | --- | --- | --- |
-| **API trong lớp** | Đối tượng Java | Phương thức khác | Phương thức, tham số, kiểu trả về, ngoại lệ |
-| **API của module/thư viện** | Module Java hoặc thư viện | Module/thư viện khác | Các kiểu, lớp, phương thức được công bố |
-| **API giữa các tầng** | Thành phần nghiệp vụ hoặc lưu trữ | Thành phần ở tầng khác | Interface, lớp dịch vụ, DTO, hợp đồng hành vi |
-| **API qua mạng** | Dịch vụ HTTP/gRPC hoặc hệ thống bên ngoài | Client từ tiến trình khác | Đường dẫn/thao tác, dữ liệu truyền, mã lỗi, phiên bản |
-| **API sự kiện** | Bên phát sự kiện | Bên tiêu thụ | Tên sự kiện, schema, ngữ nghĩa thời điểm và giao nhận |
+| **In-class API** | Java object | Another method | Methods, parameters, return types, exceptions |
+| **Module/library API** | Java module or library | Another module/library | Published types, classes, and methods |
+| **Cross-layer API** | Business or persistence component | Component in another layer | Interfaces, service classes, DTOs, behavioral contracts |
+| **Network API** | HTTP/gRPC service or external system | Client from another process | Paths/operations, payload data, error codes, versions |
+| **Event API** | Event producer | Event consumer | Event names, schemas, timing and delivery semantics |
 
-Những dạng này khác về công nghệ, nhưng đều cần **ranh giới có nghĩa ổn định**. Chẳng hạn, phương thức Java gọi đồng bộ không đối mặt với timeout mạng như HTTP; API qua mạng còn cần mô tả khả năng thử lại và trạng thái chưa xác định khi kết nối lỗi.
+These forms differ in technology, yet all require **a boundary with stable semantics**. For instance, a synchronous Java method call does not face network timeouts like HTTP; a network API also needs to describe retryability and indeterminate states when connections fail.
 
-### API và chi tiết cài đặt
+### API and Implementation Details
 
-Ví dụ:
+Example:
 
 ```java
 public interface CustomerLookup {
@@ -58,63 +58,63 @@ public interface CustomerLookup {
 }
 ```
 
-Hợp đồng được công bố qua tên, kiểu dữ liệu, tài liệu và hành vi của `findById`. Bên trong có thể dùng SQL, cache hay một dịch vụ khác. Cấu trúc bảng, câu truy vấn và thuật toán cache là **chi tiết cài đặt** nếu chúng không được đưa vào cam kết cho bên gọi.
+The contract is published through the name, data types, documentation, and behavior of `findById`. Internally, it might use SQL, a cache, or another service. Table schemas, query statements, and caching algorithms are **implementation details** if they are not part of the commitments made to the caller.
 
-Điều đó không có nghĩa cứ viết một `interface` là đã có ranh giới tốt. Nếu `CustomerView` chứa những đối tượng của ORM, hoặc phương thức buộc người gọi hiểu trạng thái transaction nội bộ, API vẫn rò rỉ chi tiết cài đặt.
+That does not mean simply writing an `interface` gives you a good boundary. If `CustomerView` contains ORM entities, or the method forces the caller to understand internal transaction state, the API still leaks implementation details.
 
-## 2. Hợp đồng API gồm những gì?
+## 2. What Does an API Contract Include?
 
-Chữ ký phương thức (*signature*) cho biết một phần **hình dạng** giao tiếp. Tính đúng đắn của người dùng API còn phụ thuộc vào **ngữ nghĩa** mà chữ ký không diễn đạt hết.
+A method signature conveys part of the **shape** of communication. The correctness of API consumers also depends on **semantics** that the signature cannot fully express.
 
-| Phần hợp đồng | Câu hỏi cần trả lời | Ví dụ |
+| Contract Part | Question to Answer | Example |
 | --- | --- | --- |
-| **Mục đích** | Khả năng này dùng để làm gì? | Tính phí giao hàng của báo giá hiện tại |
-| **Đầu vào** | Kiểu, đơn vị, miền hợp lệ và cách hiểu? | `subtotalAfterDiscountVnd >= 0`; `mode` không `null` |
-| **Kết quả** | Giá trị có ý nghĩa gì, tính bằng đơn vị nào? | Phí vận chuyển không âm, tính bằng VND |
-| **Trường hợp không có dữ liệu** | `null`, danh sách rỗng, `Optional.empty()` biểu thị gì? | Không tìm thấy khách là kết quả hợp lệ hay lỗi? |
-| **Ngoại lệ/thất bại** | Báo lỗi nào và khi nào? | Đầu vào âm bị từ chối; phụ thuộc bên ngoài không khả dụng |
-| **Tác dụng phụ** | Ghi dữ liệu, gửi sự kiện hoặc thay đổi trạng thái nào? | Truy vấn không thay đổi dữ liệu; đặt hàng có thể tạo bản ghi |
-| **Thứ tự, tính lặp lại** | Gọi hai lần hoặc gọi đồng thời có tác động gì? | Tạo thanh toán cần chính sách chống xử lý trùng |
-| **Ràng buộc sử dụng** | Quyền truy cập, thời gian tồn tại, phiên bản, giới hạn gọi? | Chỉ người có quyền mới xem được đơn hàng |
+| **Purpose** | What is this capability for? | Calculate the shipping fee for the current quote |
+| **Inputs** | Types, units, valid ranges, and interpretation? | `subtotalAfterDiscountVnd >= 0`; `mode` non-`null` |
+| **Outputs** | What does the value mean, and in what unit? | Non-negative shipping fee, in VND |
+| **Missing data cases** | What do `null`, an empty list, or `Optional.empty()` represent? | Is customer not found a valid result or an error? |
+| **Exceptions/failures** | Which errors are reported and when? | Negative input is rejected; external dependency unavailable |
+| **Side effects** | What data writes, events, or state changes occur? | Queries do not mutate data; placing an order may create records |
+| **Ordering, repeatability** | What is the impact of calling twice or concurrently? | Creating a payment requires a duplicate-prevention policy |
+| **Usage constraints** | Access permissions, lifetime, versions, call limits? | Only authorized users can view the order |
 
-Lời hứa về **hành vi quan sát được** quan trọng không kém kiểu dữ liệu. Ví dụ, đổi phương thức từ trả danh sách rỗng khi không tìm thấy sang ném ngoại lệ có thể làm hỏng người gọi, dù tên và tham số không thay đổi.
+Promises about **observable behavior** are just as important as data types. For example, changing a method from returning an empty list when nothing is found to throwing an exception can break callers, even though the name and parameters remain unchanged.
 
-### Tiền điều kiện và hậu điều kiện
+### Preconditions and Postconditions
 
-Với hàm tính phí:
+For the fee calculation function:
 
 ```text
-Tiền điều kiện:
+Preconditions:
     subtotalAfterDiscountVnd >= 0
-    mode thuộc các kiểu giao hàng được hỗ trợ và khác null
+    mode belongs to supported delivery modes and is not null
 
-Khi trả về bình thường:
+On normal return:
     feeVnd >= 0
-    feeVnd đúng với chính sách dành cho mode và số tiền đầu vào
+    feeVnd matches the policy for mode and input amount
 
-Khi đầu vào không hợp lệ:
-    API báo lỗi theo hợp đồng
+On invalid input:
+    API reports an error according to the contract
 
-Tác dụng phụ:
-    không thay đổi trạng thái và không gọi dịch vụ bên ngoài
+Side effects:
+    does not mutate state and does not call external services
 ```
 
-Một hợp đồng đầy đủ phải trả lời câu hỏi **“người gọi có thể tin điều gì sau lời gọi?”**. Nếu không biết câu trả lời, người gọi thường phải đọc mã nội bộ để đoán; khi đó ranh giới chưa bảo vệ được sự độc lập.
+A complete contract must answer the question **"what can the caller trust after the call?"**. Without knowing the answer, callers often have to read internal code to guess; at that point, the boundary fails to protect independence.
 
-## 3. Ví dụ Java: một ranh giới tính phí giao hàng
+## 3. Java Example: A Shipping Fee Calculation Boundary
 
-Giả sử hệ thống báo giá và hệ thống xem trước đơn hàng đều cần phí vận chuyển theo **cùng một chính sách minh họa**:
+Suppose both the quotation system and the order preview system need shipping fees under **the same illustrative policy**:
 
-- Tổng tiền hàng sau giảm giá `subtotalAfterDiscountVnd` là số nguyên VND không âm.
-- Giao hàng tiêu chuẩn tốn **30.000 VND**, nhưng miễn phí nếu tổng tiền đạt **500.000 VND**.
-- Giao hàng nhanh tốn **50.000 VND**, không áp dụng ngưỡng miễn phí tiêu chuẩn.
-- Hàm tính phí không ghi dữ liệu hay thực hiện I/O.
+- The subtotal after discount `subtotalAfterDiscountVnd` is a non-negative integer in VND.
+- Standard delivery costs **30,000 VND**, but is free if the subtotal reaches **500,000 VND**.
+- Express delivery costs **50,000 VND**, with no standard free-shipping threshold.
+- The fee calculation function does not write data or perform I/O.
 
-Đây chỉ là quy tắc giả định để giải thích thiết kế API; một sản phẩm thật có thể còn nhiều điều kiện vùng, thuế và phí khác.
+These are purely hypothetical rules to explain API design; a real product may involve regional conditions, taxes, and other fees.
 
-### 3.1. Công bố kiểu dữ liệu và hợp đồng
+### 3.1. Publishing Data Types and Contract
 
-Ví dụ đặt hai khai báo dưới đây trong hai tệp Java tương ứng:
+For example, place the two declarations below in their respective Java files:
 
 ```java
 // DeliveryMode.java
@@ -128,15 +128,15 @@ public enum DeliveryMode {
 // ShippingFeeCalculator.java
 public interface ShippingFeeCalculator {
     /**
-     * Trả phí giao hàng tính bằng VND theo chính sách hiện tại.
+     * Returns the shipping fee in VND according to the current policy.
      *
-     * @param subtotalAfterDiscountVnd tổng tiền hàng sau giảm giá, không âm
-     * @param mode chế độ giao hàng, không được null
-     * @return phí giao hàng không âm, tính bằng VND
-     * @throws IllegalArgumentException nếu tổng tiền âm hoặc mode không hỗ trợ
-     * @throws NullPointerException nếu mode là null
+     * @param subtotalAfterDiscountVnd subtotal after discount, non-negative
+     * @param mode delivery mode, must not be null
+     * @return non-negative shipping fee, in VND
+     * @throws IllegalArgumentException if subtotal is negative or mode is unsupported
+     * @throws NullPointerException if mode is null
      *
-     * Không ghi trạng thái hoặc thực hiện I/O.
+     * Does not persist state or perform I/O.
      */
     long calculateFeeVnd(
             long subtotalAfterDiscountVnd,
@@ -144,9 +144,9 @@ public interface ShippingFeeCalculator {
 }
 ```
 
-Hai tên `subtotalAfterDiscountVnd` và `calculateFeeVnd` làm rõ **ngữ nghĩa của số tiền**, không chỉ kiểu `long`. Tài liệu xác định đầu vào không hợp lệ và tác dụng phụ. Bên gọi không cần quan tâm cách chọn phí.
+The two names `subtotalAfterDiscountVnd` and `calculateFeeVnd` clarify the **semantics of the monetary amount**, not just the `long` type. The documentation specifies invalid inputs and side effects. The caller does not need to care how the fee is selected.
 
-### 3.2. Ẩn thuật toán sau hợp đồng
+### 3.2. Hiding the Algorithm Behind the Contract
 
 ```java
 // DefaultShippingFeeCalculator.java
@@ -183,11 +183,11 @@ public final class DefaultShippingFeeCalculator
 }
 ```
 
-`DefaultShippingFeeCalculator` giữ các hằng số và quyết định tính phí. Nếu sau này cần thay thuật toán tính phí, có thể làm trong lớp này hoặc thay bằng một triển khai khác **mà vẫn giữ hợp đồng đầu vào, kết quả và lỗi đã công bố**.
+`DefaultShippingFeeCalculator` holds the constants and fee calculation decisions. If the calculation algorithm needs to change later, it can be done inside this class or replaced with another implementation **while keeping the published input, output, and error contract**.
 
-Đừng nhầm “ẩn chi tiết” với “giấu quy tắc quan trọng”. Điều kiện nghiệp vụ phải có nơi sở hữu rõ ràng, được kiểm thử và có tài liệu tương ứng. API chỉ giúp người gọi không phải tự cài đặt lại quy tắc.
+Do not confuse "hiding details" with "concealing important rules." Business conditions must have clear ownership, be tested, and have corresponding documentation. The API simply saves callers from having to re-implement the rules themselves.
 
-### 3.3. Bên dùng API không cần biết chi tiết phía sau
+### 3.3. The API Consumer Does Not Need to Know Underlying Details
 
 ```java
 // CheckoutTotalsService.java
@@ -224,101 +224,101 @@ public final class CheckoutTotalsService {
 }
 ```
 
-Trong phiên bản này, `CheckoutTotalsService` biết **hợp đồng tính phí** và các dữ liệu nó cần truyền. Nó không import hằng số phí, không tự kiểm tra ngưỡng miễn phí, và không cần biết chính sách được cài đặt bằng `switch`.
+In this version, `CheckoutTotalsService` knows the **fee calculation contract** and the data it needs to pass. It does not import fee constants, does not check the free-shipping threshold itself, and does not need to know the policy is implemented with a `switch`.
 
-Từng thành phần giữ trách nhiệm riêng:
+Each component retains its own responsibility:
 
-| Thành phần | Điều nó biết và quyết định | Điều không cần biết |
+| Component | What It Knows and Decides | What It Does Not Need to Know |
 | --- | --- | --- |
-| `CheckoutTotalsService` | Kiểm tra tổng tiền, tính sau giảm giá, cộng phí vào tổng | Cách chọn mức phí từng loại giao hàng |
-| `ShippingFeeCalculator` | Hợp đồng tính phí cho bên sử dụng | Checkout sẽ hiển thị kết quả ra sao |
-| `DefaultShippingFeeCalculator` | Cách thực hiện chính sách phí hiện tại | Dữ liệu đơn hàng được lưu ở bảng nào |
+| `CheckoutTotalsService` | Validate subtotal, compute after-discount amount, add fee to total | How the fee for each delivery mode is chosen |
+| `ShippingFeeCalculator` | Fee calculation contract for consumers | How checkout will display the result |
+| `DefaultShippingFeeCalculator` | How the current fee policy is executed | Which database table stores order data |
 
-`Math.addExact(...)` được dùng để phát hiện tràn số nguyên thay vì âm thầm trả về giá trị sai. Đây là phần hợp đồng về tổng tiền mà bên gọi dịch vụ checkout cần biết nếu muốn xử lý các trường hợp vượt giới hạn.
+`Math.addExact(...)` is used to detect integer overflow instead of silently returning an incorrect value. This is part of the total-amount contract that callers of the checkout service need to know if they want to handle out-of-range cases.
 
-### 3.4. Nhìn hướng phụ thuộc
+### 3.4. Looking at Dependency Direction
 
 ```mermaid
 flowchart LR
-    A["CheckoutTotalsService"] --> C["ShippingFeeCalculator: hợp đồng"]
+    A["CheckoutTotalsService"] --> C["ShippingFeeCalculator: contract"]
     B["DefaultShippingFeeCalculator"] -. "implements" .-> C
     D["BackofficePreviewService"] --> C
 ```
 
-Hai nơi sử dụng có thể phụ thuộc vào **một hợp đồng chung**. Thành phần cung cấp triển khai hợp đồng đó. Điều này giảm nhu cầu cho hai nơi tự biết các quy tắc hoặc chi tiết kỹ thuật.
+Two consumers can depend on **a shared contract**. The provider component implements that contract. This reduces the need for both places to know the rules or technical details themselves.
 
-Tuy nhiên, việc thêm một `interface` **không tự động cải thiện cấu trúc**. Nếu chỉ có một triển khai nhỏ, dùng trong một chỗ và không có ranh giới cần ổn định, gọi trực tiếp một lớp có API rõ ràng có thể đơn giản hơn. Hãy đưa interface vào khi nó thể hiện **ranh giới và quan hệ phụ thuộc có ý nghĩa**, thay vì chỉ để tăng số tệp.
+However, adding an `interface` **does not automatically improve structure**. If there is only one small implementation, used in one place, and there is no boundary that needs stabilizing, calling a concrete class with a clear API directly can be simpler. Introduce an interface when it represents a **meaningful boundary and dependency relationship**, rather than just to increase the file count.
 
-## 4. Ranh giới tốt kiểm soát sự lan truyền thay đổi
+## 4. Good Boundaries Control Change Propagation
 
-Giả sử chính sách phí tiêu chuẩn đổi ngưỡng từ **500.000** lên **600.000 VND**. Nếu checkout tự tính phí, màn hình xem trước cũng tự tính và báo cáo cũng có logic riêng, thay đổi đòi hỏi tìm và sửa từng bản sao. Khi chính sách tập trung sau một API phù hợp, bên sử dụng tiếp tục gọi cùng phương thức, còn logic phí do thành phần sở hữu chính sách cập nhật.
+Suppose the standard fee policy changes the threshold from **500,000** to **600,000 VND**. If checkout calculates the fee itself, the preview screen calculates it too, and reports have their own logic, changing it requires finding and editing every copy. When the policy is centralized behind an appropriate API, consumers continue calling the same method, while the fee logic is updated by the component owning the policy.
 
-Nhưng **không phải mọi thay đổi đều không ảnh hưởng tới người gọi**. Cần phân biệt:
+However, **not every change leaves callers unaffected**. We must distinguish:
 
-| Thay đổi | Có thể chỉ thuộc phía triển khai? | Điều cần kiểm tra |
+| Change | Implementation-Only? | What Needs Checking |
 | --- | --- | --- |
-| Đổi từ `if` sang `switch` nhưng giữ kết quả | Có | Trường hợp biên, ngoại lệ và tác dụng phụ vẫn giống |
-| Tối ưu thuật toán tính phí, giữ ngữ nghĩa | Có | Kết quả cho cùng đầu vào và giới hạn được bảo toàn |
-| Đổi ngưỡng tính phí theo yêu cầu nghiệp vụ | Chữ ký giữ nguyên, **ngữ nghĩa thay đổi** | Bên sử dụng có cần biết chính sách mới, dữ liệu lịch sử phải giữ thế nào? |
-| Thêm loại `SAME_DAY` vào `DeliveryMode` | Có thể tác động nhiều bên | Mọi triển khai, `switch`, client và kiểm thử xử lý giá trị mới ra sao? |
-| Đổi đơn vị từ VND sang đơn vị nhỏ hơn khác | Thường là thay đổi hợp đồng | Tên, dữ liệu, giao tiếp và nơi tính tiền cần được cập nhật |
-| Đổi `null` từ “không tìm thấy” sang ném ngoại lệ | Là thay đổi hợp đồng hành vi | Các caller đang xử lý `null` và ngoại lệ thế nào? |
-| Thêm lời gọi ghi dữ liệu vào hàm vốn thuần | Là thay đổi tác dụng phụ | Caller có còn an toàn khi gọi nhiều lần hoặc retry không? |
+| Switching from `if` to `switch` while keeping the result | Yes | Edge cases, exceptions, and side effects remain identical |
+| Optimizing the fee algorithm, preserving semantics | Yes | Results for the same inputs and bounds are preserved |
+| Changing the fee threshold per business requirements | Signature unchanged, **semantics changed** | Do consumers need to know the new policy, and how should historical data be kept? |
+| Adding `SAME_DAY` to `DeliveryMode` | Can affect multiple parties | How do all implementations, `switch` statements, clients, and tests handle the new value? |
+| Changing unit from VND to another minor unit | Usually a contract change | Names, data, communication, and money-handling sites need updating |
+| Changing `null` from "not found" to throwing an exception | Behavioral contract change | How are callers currently handling `null` and exceptions? |
+| Adding a data-write call to a previously pure function | Side-effect change | Is it still safe for callers to invoke multiple times or retry? |
 
-Điểm mấu chốt: **giữ nguyên chữ ký không đồng nghĩa giữ nguyên hợp đồng**. Một API có thể tương thích về cú pháp nhưng thay đổi ngữ nghĩa. Độ ổn định cần được đánh giá từ các điều mà người sử dụng thực sự dựa vào.
+Key takeaway: **keeping the signature does not mean keeping the contract**. An API can be syntactically compatible while changing semantics. Stability must be evaluated based on what consumers actually rely on.
 
-### Tránh để API “rò rỉ” nội bộ
+### Avoiding APIs That "Leak" Internals
 
-Một thiết kế dễ gây phụ thuộc:
+A design prone to creating tight coupling:
 
 ```java
-// Ví dụ không nên công bố cho mọi nơi sử dụng:
+// Example not to publish to all consumers:
 public HibernateEntity findCustomerEntityById(long id);
 ```
 
-Nếu phía sử dụng dựa vào proxy ORM, session hoặc cấu trúc bảng, việc đổi cách lưu trữ có thể phá vỡ nhiều nơi. Tùy hệ thống, một đối tượng kết quả chỉ chứa dữ liệu cần thiết có thể phù hợp hơn:
+If consumers rely on ORM proxies, sessions, or table structures, changing the storage approach can break many places. Depending on the system, a result object containing only the needed data may be more suitable:
 
 ```java
 public CustomerView findCustomerById(long customerId);
 ```
 
-`CustomerView` nên công bố các trường và bất biến cần dùng, cùng hợp đồng về khả năng thay đổi, trạng thái “không tìm thấy” và lỗi truy vấn. Đây là ví dụ khái niệm; việc chọn DTO không có nghĩa phải sao chép tất cả trường của entity nội bộ.
+`CustomerView` should expose the required fields and invariants, along with contracts on mutability, "not found" state, and query errors. This is a conceptual example; choosing a DTO does not mean copying every field from the internal entity.
 
-## 5. Hợp đồng thất bại cũng là một phần của API
+## 5. Failure Contracts Are Also Part of an API
 
-Một API có thể trả đúng kết quả ở đường thành công nhưng khiến hệ thống khó tin cậy vì báo lỗi mơ hồ. Ví dụ:
+An API can return the right result on the success path while making the system unreliable due to ambiguous error reporting. Example:
 
 ```java
 List<OrderView> listOrders(String customerId);
 ```
 
-Cần phân biệt ít nhất:
+At minimum, distinguish:
 
-- Truy vấn thành công và **không có đơn hàng**: có thể trả danh sách rỗng.
-- Truy vấn thất bại do nguồn dữ liệu không khả dụng: báo lỗi, không âm thầm trả `List.of()`.
-- `customerId` không hợp lệ: xử lý theo tiền điều kiện đã công bố.
+- Query succeeded and **there are no orders**: can return an empty list.
+- Query failed because the data source is unavailable: report an error, do not silently return `List.of()`.
+- `customerId` is invalid: handle according to the published preconditions.
 
-Nếu dịch vụ nuốt lỗi kết nối rồi trả danh sách rỗng, người gọi sẽ hiểu nhầm “không có đơn” với “không thể lấy đơn”. Đó là **vi phạm hợp đồng kết quả**, ngay cả khi phương thức vẫn trả đúng kiểu `List<OrderView>`.
+If the service swallows a connection error and returns an empty list, the caller will mistake "cannot retrieve orders" for "has no orders." That is a **violation of the output contract**, even when the method still returns the right `List<OrderView>` type.
 
-### API có tác dụng phụ cần hợp đồng mạnh hơn
+### APIs With Side Effects Need Stronger Contracts
 
-Đối với API như `reserveInventory(orderId)`, `chargePayment(request)` hoặc `publishEvent(...)`, cần nói rõ:
+For APIs like `reserveInventory(orderId)`, `chargePayment(request)`, or `publishEvent(...)`, clarify:
 
-1. Khi nào thao tác được xem là thành công?
-2. Khi thất bại, trạng thái có thay đổi một phần không?
-3. Có thể gọi lại cùng yêu cầu an toàn không? Có cần khóa idempotency?
-4. Khi timeout hoặc mất kết nối, bên gọi biết chắc kết quả chưa, hay phải tra cứu/đối soát?
-5. Cách người gọi xác định lỗi nào có thể thử lại và lỗi nào phải dừng?
+1. When is the operation considered successful?
+2. On failure, is state partially mutated?
+3. Is it safe to resend the same request? Is an idempotency key required?
+4. On timeout or connection loss, does the caller know the outcome for sure, or must it query/reconcile?
+5. How does the caller determine which errors are retryable and which must stop?
 
-Không nhận được phản hồi thanh toán **không chứng minh tiền chưa bị thu**. Nếu API chỉ trả `true/false` mà không thể biểu diễn trạng thái chưa xác định, người gọi có thể xử lý sai và phát sinh giao dịch trùng. Hợp đồng của thao tác từ xa cần phù hợp với khả năng giao nhận và cơ chế xác nhận thực tế.
+Not receiving a payment response **does not prove money was not charged**. If an API only returns `true/false` without being able to represent an indeterminate state, the caller may misbehave and create duplicate transactions. The contract of a remote operation must match real delivery capabilities and confirmation mechanisms.
 
-Sự nhất quán về kiểu ngoại lệ, mã lỗi hoặc trạng thái kết quả giúp người gọi chọn phản ứng an toàn. Tuy nhiên, **quy tắc lỗi cần phản ánh sự thật**, không chỉ khiến phản hồi đẹp hoặc dễ xử lý bằng một nhánh mặc định.
+Consistency in exception types, error codes, or result statuses helps callers choose safe reactions. However, **error rules must reflect reality**, not merely make responses look neat or easy to handle with a default branch.
 
-## 6. Từ API Java sang HTTP API: ranh giới vẫn cần ngữ nghĩa
+## 6. From Java APIs to HTTP APIs: Boundaries Still Need Semantics
 
-Khi hai phần mã nằm ở hai tiến trình khác nhau, ranh giới API thường gồm giao thức, dữ liệu truyền, bảo mật, giới hạn thời gian và cách báo lỗi.
+When two pieces of code live in different processes, the API boundary typically includes protocol, payload data, security, timeouts, and error reporting.
 
-Giả sử chức năng báo giá được mở qua HTTP:
+Suppose the quotation capability is exposed over HTTP:
 
 ```http
 POST /v1/shipping/quote HTTP/1.1
@@ -330,7 +330,7 @@ Content-Type: application/json
 }
 ```
 
-Một phản hồi thành công giả định:
+A hypothetical successful response:
 
 ```http
 HTTP/1.1 200 OK
@@ -342,51 +342,51 @@ Content-Type: application/json
 }
 ```
 
-Nếu đầu vào không hợp lệ, có thể trả `400 Bad Request` với mã lỗi nghiệp vụ nhất quán. Nếu phụ thuộc bắt buộc tạm thời không khả dụng, có thể trả `503 Service Unavailable` tùy hợp đồng của dịch vụ. Không nên trả `200 OK` kèm phí bằng 0 chỉ vì hệ thống không tính được phí.
+If input is invalid, `400 Bad Request` can be returned with a consistent business error code. If a required dependency is temporarily unavailable, `503 Service Unavailable` can be returned depending on the service's contract. Do not return `200 OK` with a fee of 0 just because the system could not calculate the fee.
 
-Đây là **ví dụ hợp đồng HTTP**, không phải yêu cầu cụ thể của một ứng dụng thực tế. Cần xác định thêm quyền truy cập, giới hạn payload, thời hạn yêu cầu, dữ liệu nhạy cảm, khả năng retry và phiên bản giao thức. Dù JSON có cùng trường với tham số Java, khi đi qua mạng sẽ có các rủi ro mới như timeout, phiên bản client khác nhau và lỗi tuần tự hóa.
+This is an **HTTP contract example**, not a concrete requirement of any real application. Access permissions, payload limits, request deadlines, sensitive data, retryability, and protocol versioning also need to be specified. Even if JSON has the same fields as Java parameters, crossing the network introduces new risks such as timeouts, mismatched client versions, and serialization errors.
 
-### API boundary và trust boundary có liên quan nhưng khác nhau
+### API Boundary and Trust Boundary Are Related but Different
 
-Một `interface` Java giúp tách cấu trúc phụ thuộc; nó **không tự bảo vệ** dữ liệu từ bên ngoài. Ở HTTP boundary, hệ thống phải xác thực và kiểm tra quyền, kiểm tra dữ liệu đầu vào, áp dụng giới hạn phù hợp và không tin vào các trường do client tự khai báo khi chúng có thể bị giả mạo.
+A Java `interface` helps decouple dependency structure; it **does not automatically protect** against external data. At the HTTP boundary, the system must authenticate and authorize, validate input data, apply appropriate limits, and not trust self-declared client fields when they can be forged.
 
-Ví dụ, một request mang `customerId` không tự chứng minh người gửi có quyền xem đơn của khách đó. Quyền truy cập cần được xác minh ở nơi có trách nhiệm, dựa trên thông tin danh tính đáng tin cậy và quy tắc hệ thống.
+For example, a request carrying `customerId` does not prove by itself that the sender has permission to view that customer's orders. Access permissions must be verified at the responsible boundary, based on trusted identity information and system rules.
 
-## 7. Thiết kế API: công bố đủ, tránh ràng buộc thừa
+## 7. API Design: Expose Enough, Avoid Unnecessary Constraints
 
-Một API hữu ích cần **đủ thông tin cho người sử dụng**, nhưng không nên cam kết những chi tiết mà người sử dụng không cần.
+A useful API needs to give **enough information to consumers**, without committing to details consumers do not need.
 
-| Quyết định thiết kế | API dễ sử dụng hơn khi... | Dấu hiệu nên xem lại |
+| Design Decision | API Is Easier to Use When... | Signs to Revisit |
 | --- | --- | --- |
-| **Tên** | Phản ánh ý định và đơn vị: `calculateFeeVnd` | `process()`, `handle()`, `getData()` không rõ nghĩa |
-| **Tham số** | Biểu diễn đúng miền giá trị, ràng buộc rõ | Nhiều cờ `boolean` mơ hồ, tham số cùng kiểu dễ truyền nhầm |
-| **Kiểu kết quả** | Phân biệt các kết quả có ý nghĩa | `null`, `false`, `0` dùng cho cả hợp lệ và lỗi |
-| **Tác dụng phụ** | Nêu rõ phần trạng thái bị thay đổi | Tên hàm gợi ý chỉ đọc nhưng lại ghi dữ liệu |
-| **Ngoại lệ** | Có quy tắc rõ và giữ nguyên nguyên nhân cần thiết | Bắt toàn bộ lỗi rồi trả kết quả mặc định |
-| **Khả năng thay đổi** | Chỉ công bố điều caller thật sự cần dựa vào | Rò rỉ entity ORM, transaction hoặc cấu trúc nội bộ |
-| **Kích thước API** | Cung cấp các thao tác gắn với trách nhiệm của thành phần | “God interface” có hàng chục phương thức không liên quan |
+| **Names** | Reflect intent and units: `calculateFeeVnd` | Vague `process()`, `handle()`, `getData()` |
+| **Parameters** | Represent the value domain accurately, clear constraints | Many ambiguous `boolean` flags, same-typed parameters easy to swap |
+| **Return type** | Distinguishes meaningful outcomes | `null`, `false`, `0` used for both valid results and errors |
+| **Side effects** | Explicitly state what state is mutated | Function name suggests read-only yet writes data |
+| **Exceptions** | Clear rules and preserve necessary root causes | Catching all errors and returning a default result |
+| **Mutability** | Expose only what callers truly need to rely on | Leaking ORM entities, transactions, or internal structures |
+| **API size** | Provides operations aligned with component responsibility | "God interface" with dozens of unrelated methods |
 
-### Đừng tạo “interface cho tất cả”
+### Do Not Create an "Interface for Everything"
 
-Ví dụ, một phương thức nội bộ một dòng chỉ được một nơi gọi có thể đơn giản hơn khi là một phương thức của lớp cụ thể. Thêm interface, factory và nhiều lớp bao mà không tạo ranh giới hợp đồng có ý nghĩa sẽ làm tăng số chỗ người đọc phải tìm.
+For example, a one-line internal method called from only one place can be simpler as a method on a concrete class. Adding interfaces, factories, and multiple wrapper layers without creating a meaningful contract boundary only increases the number of places readers must inspect.
 
-Tương tự, một API quá chung:
+Similarly, an overly generic API:
 
 ```java
 Object execute(String operation, Object[] args);
 ```
 
-khó cho người gọi biết kiểu dữ liệu, lỗi và kết quả được phép. Nó đánh mất nhiều lợi ích của hệ thống kiểu Java. Một API chuyên biệt với tên và kiểu có nghĩa thường dễ đọc, dễ kiểm thử và dễ thay đổi hơn.
+makes it hard for callers to know the allowed data types, errors, and results. It forfeits many benefits of Java's type system. A specialized API with meaningful names and types is usually easier to read, test, and change.
 
-### Ranh giới theo trách nhiệm
+### Boundaries by Responsibility
 
-Không nên đưa mọi thao tác của giỏ hàng, khách hàng, thanh toán và kho vào một interface chỉ vì cùng được dùng bởi `CheckoutService`. Các thao tác đó có chủ sở hữu, hợp đồng thất bại và nhịp thay đổi khác nhau. Ranh giới rõ giúp người sửa biết thành phần nào có quyền quyết định quy tắc.
+Do not put every cart, customer, payment, and inventory operation into one interface just because they are all used by `CheckoutService`. Those operations have different owners, failure contracts, and rates of change. Clear boundaries help maintainers know which component has the authority to decide rules.
 
-## 8. Kiểm thử hợp đồng ở phía cung cấp và phía sử dụng
+## 8. Testing the Contract on Both Provider and Consumer Sides
 
-Một API có giao diện rõ vẫn cần **bằng chứng** rằng triển khai thật và nơi gọi sử dụng đúng hợp đồng.
+An API with a clear interface still needs **evidence** that the real implementation and call sites honor the contract.
 
-### 8.1. Kiểm thử triển khai tính phí
+### 8.1. Testing the Fee Calculation Implementation
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -425,11 +425,11 @@ class DefaultShippingFeeCalculatorTest {
 }
 ```
 
-Các giá trị mong đợi đến từ **quy tắc nghiệp vụ đã nêu**, không được đọc lại từ chính hằng số của lớp triển khai. Nếu kiểm thử lấy `STANDARD_FEE_VND` từ mã đang được kiểm tra làm kết quả mong đợi, cùng một lỗi có thể tồn tại ở cả hai phía mà kiểm thử không phát hiện.
+Expected values come from the **stated business rules**, not read back from the implementation class's own constants. If a test pulls `STANDARD_FEE_VND` from the code under test as its expected value, the same bug can exist on both sides without the test detecting it.
 
-### 8.2. Kiểm thử nơi sử dụng API
+### 8.2. Testing the API Consumer
 
-Hàm tính phí đúng vẫn không cứu được một caller truyền nhầm **tổng tiền trước giảm giá**. Ta cần kiểm tra lời gọi tại ranh giới:
+A correct fee calculator still cannot save a caller that mistakenly passes the **subtotal before discount**. We need to test the call at the boundary:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -466,107 +466,107 @@ class CheckoutTotalsServiceTest {
 }
 ```
 
-Ở test thứ nhất, `30_000L` là kết quả do **test double** chủ động trả để xác minh cách caller cộng phí. Nó không phải kết quả mà chính sách thật phải trả tại 500.000 VND; kiểm thử chính sách thực tế ở phần trước khẳng định phí phải là 0. Hai phép thử kiểm tra **hai hợp đồng khác nhau**: một bên triển khai đúng chính sách, bên còn lại truyền và sử dụng đúng giá trị từ API.
+In the first test, `30_000L` is a value deliberately returned by the **test double** to verify how the caller adds the fee. It is not the result the real policy would return at 500,000 VND; the real policy test in the previous section asserts the fee must be 0. The two tests verify **two different contracts**: one checks that the policy is implemented correctly, and the other checks that the caller passes and uses values from the API correctly.
 
-Khi tích hợp toàn hệ thống, vẫn nên kiểm tra đường đi thực tế để bảo đảm caller nối đúng triển khai mặc định và không nhầm phiên bản chính sách.
+When integrating the whole system, it is still necessary to test the real path to ensure the caller wires the default implementation properly and does not mix up policy versions.
 
-### 8.3. Contract test giữa các dịch vụ
+### 8.3. Contract Tests Between Services
 
-Với HTTP API, kiểm thử hợp đồng có thể xác minh cùng một bộ tình huống trên phía cung cấp và các client liên quan: cấu trúc request/response, mã trạng thái, lỗi, trường tùy chọn và quy tắc tương thích phiên bản.
+For HTTP APIs, contract tests can verify the same set of scenarios across the provider and relevant clients: request/response structure, status codes, errors, optional fields, and version compatibility rules.
 
-Ví dụ, provider công bố `shippingFeeVnd` là số nguyên không âm, nhưng client mới lại gửi chuỗi `"500000"` thay cho số `500000` ở tham số đầu vào. Nếu không có quy ước chuyển đổi, hai bên đã không tuân cùng schema dù từng bên có thể chạy unit test riêng.
+For example, the provider publishes `shippingFeeVnd` as a non-negative integer, but a new client sends the string `"500000"` instead of the number `500000` in an input parameter. Without a conversion convention, the two sides are no longer following the same schema even though each side can pass its own unit tests.
 
-Kiểm thử hợp đồng bổ sung cho kiểm thử đơn vị, nhưng không thay thế các kiểm thử tích hợp đối với hành vi phụ thuộc hạ tầng, quyền truy cập hoặc tác dụng phụ liên dịch vụ.
+Contract tests complement unit tests, but do not replace integration tests for infrastructure-dependent behavior, access permissions, or cross-service side effects.
 
-## 9. Tương thích và phiên bản API khi hệ thống phát triển
+## 9. API Compatibility and Versioning as Systems Evolve
 
-Một API có thể được dùng bởi nhiều phiên bản ứng dụng, nhiều module và cả những client không triển khai cùng lúc. Khi sửa, cần phân biệt:
+An API can be used by multiple application versions, multiple modules, and clients that are not deployed simultaneously. When making changes, distinguish:
 
-- **Tương thích ở mức nguồn:** mã của bên dùng có còn biên dịch nếu dựng lại?
-- **Tương thích nhị phân:** mã đã biên dịch có thể tiếp tục liên kết với phiên bản thư viện mới không?
-- **Tương thích dữ liệu/giao thức:** thông điệp và schema cũ có còn được chấp nhận không?
-- **Tương thích hành vi:** đầu vào hợp lệ cũ có còn ý nghĩa và kết quả như cam kết không?
+- **Source compatibility:** does consumer code still compile if rebuilt?
+- **Binary compatibility:** can already-compiled code continue linking with the new library version?
+- **Data/protocol compatibility:** are old messages and schemas still accepted?
+- **Behavioral compatibility:** do old valid inputs still carry the committed meaning and results?
 
-Trong Java, đổi tên hoặc bỏ một phương thức `public`, đổi kiểu tham số hoặc kiểu trả về có thể làm hỏng nơi gọi. Một thay đổi tưởng chừng bổ sung nhỏ vào `interface` cũng có thể buộc các lớp triển khai hiện có cập nhật; dùng `default method` có thể giảm một số tác động nhưng không tự bảo đảm thiết kế hay hành vi đúng.
+In Java, renaming or removing a `public` method, or changing parameter types or return types, can break call sites. Even a seemingly minor additive change to an `interface` can force existing implementing classes to update; using a `default method` can reduce some impact but does not by itself guarantee sound design or behavior.
 
-Trong HTTP API, thêm trường tùy chọn có thể ít rủi ro hơn đổi tên trường bắt buộc, nhưng vẫn phải xét client có từ chối trường lạ, có phụ thuộc thứ tự dữ liệu hay cách xác thực chữ ký hay không. Không được mặc định mọi thay đổi “thêm mới” đều an toàn.
+In HTTP APIs, adding an optional field may be less risky than renaming a required field, but you must still check whether clients reject unknown fields, depend on data ordering, or rely on signature verification. Do not assume every "additive" change is safe.
 
-### Chính sách cũ và dữ liệu lịch sử
+### Old Policies and Historical Data
 
-Giả sử ngưỡng miễn phí giao hàng đổi theo ngày. API tính phí **cho báo giá mới** có thể dùng chính sách hiện hành, trong khi hóa đơn đã chốt phải giữ **phí thực tế đã thu**. Nếu báo cáo lịch sử gọi lại API chính sách mới để tính phí cũ, kết quả có thể sai dù API vẫn thực hiện đúng việc “tính theo chính sách hiện tại”.
+Suppose the free-shipping threshold changes by date. The fee calculation API **for new quotes** can use the current policy, while finalized invoices must preserve the **actual fee charged**. If historical reporting calls the new policy API to recalculate old fees, the results can be wrong even though the API is faithfully executing "calculate according to the current policy."
 
-Hợp đồng nên phân biệt rõ thời điểm và mục đích:
+The contract should clearly separate timing and intent:
 
 ```text
-calculateFeeForNewQuote(...)  -> sử dụng chính sách hiện hành
-loadChargedShippingFee(...)   -> đọc phí đã ghi nhận trong giao dịch
+calculateFeeForNewQuote(...)  -> uses the current policy
+loadChargedShippingFee(...)   -> reads the fee recorded in the transaction
 ```
 
-Tên ở đây chỉ minh họa ý định. Trong hệ thống thực tế, điều kiện về ngày hiệu lực, phiên bản chính sách và dữ liệu giao dịch phải được xác định cụ thể.
+The names here only illustrate intent. In a real system, effective dates, policy versions, and transaction data must be specified concretely.
 
-## 10. Quy trình thiết kế một API nội bộ dễ sử dụng
+## 10. A Process for Designing Easy-to-Use Internal APIs
 
-Có thể dùng một quy trình ngắn trước khi công bố phương thức cho module khác:
+You can use a short checklist process before exposing a method to another module:
 
-1. **Xác định người sử dụng:** ai gọi, họ cần giải quyết việc gì, và họ thực sự cần biết dữ liệu nào?
-2. **Nêu trách nhiệm:** viết một câu diễn đạt khả năng mà API sở hữu; tránh gom nhiều nghiệp vụ không liên quan.
-3. **Mô tả hợp đồng:** đầu vào hợp lệ, đơn vị, hậu điều kiện, kết quả rỗng, ngoại lệ, tác dụng phụ và yêu cầu gọi lặp.
-4. **Chọn kiểu dữ liệu:** dùng tên và kiểu thể hiện ý nghĩa; tránh để caller phải đoán `long` là tiền gì hoặc `boolean` biểu thị trường hợp nào.
-5. **Ẩn chi tiết cài đặt:** không công bố cấu trúc lưu trữ, session hoặc những đối tượng chỉ có nghĩa trong một tầng nội bộ nếu caller không cần.
-6. **Xác định hướng phụ thuộc:** đặt hợp đồng ở nơi phù hợp để phần dùng không phụ thuộc vào chi tiết triển khai.
-7. **Kiểm thử cả hai phía:** phía cung cấp giữ đúng quy tắc; phía sử dụng truyền dữ liệu và xử lý kết quả/lỗi đúng cách.
-8. **Dự tính thay đổi:** biết ai quản lý phiên bản, cách thêm khả năng mới và cách giữ dữ liệu hoặc client cũ hoạt động khi cần.
+1. **Identify consumers:** who calls it, what are they trying to accomplish, and what data do they truly need to know?
+2. **State the responsibility:** write one sentence expressing the capability the API owns; avoid bundling unrelated business logic.
+3. **Describe the contract:** valid inputs, units, postconditions, empty results, exceptions, side effects, and repeatability requirements.
+4. **Choose data types:** use names and types that convey meaning; avoid making callers guess what currency a `long` represents or what case a `boolean` indicates.
+5. **Hide implementation details:** do not expose storage structures, sessions, or objects meaningful only within an internal layer if callers do not need them.
+6. **Determine dependency direction:** place the contract where appropriate so consumers do not depend on implementation details.
+7. **Test both sides:** the provider upholds the rules; the consumer passes data and handles results/errors properly.
+8. **Plan for change:** know who manages versions, how new capabilities are added, and how to keep old data or clients working when needed.
 
-Trong một dự án nhỏ, nhiều bước này có thể chỉ là vài dòng Javadoc và một bộ kiểm thử. Với API mạng hoặc API được nhiều đội sử dụng, chúng cần được ghi thành hợp đồng có thể truy vết và được kiểm tra giữa các bên.
+In a small project, many of these steps may just be a few lines of Javadoc and a test suite. For network APIs or APIs used across multiple teams, they need to be recorded as traceable contracts and verified across parties.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-### “API chỉ là endpoint HTTP”
+### "An API Is Only an HTTP Endpoint"
 
-Một interface Java, lớp dịch vụ dùng chung hoặc thư viện có phương thức công khai cũng có người cung cấp, người sử dụng và hợp đồng. HTTP chỉ thêm những vấn đề đặc thù của mạng và giao thức.
+A Java interface, shared service class, or library with public methods also has a provider, consumers, and a contract. HTTP only adds network- and protocol-specific concerns.
 
-### “Có interface là đã giảm coupling”
+### "Having an Interface Automatically Reduces Coupling"
 
-Nếu interface phơi bày entity lưu trữ, các kiểu của framework hoặc quá nhiều thao tác không liên quan, caller vẫn biết quá nhiều về phía triển khai. Tách bằng tên interface là chưa đủ; **nội dung hợp đồng và hướng phụ thuộc** mới quyết định chất lượng ranh giới.
+If an interface exposes persistence entities, framework types, or too many unrelated operations, callers still know too much about the implementation side. Separating behind an interface name is not enough; **the contract's contents and dependency direction** determine boundary quality.
 
-### “Giữ chữ ký là giữ tương thích”
+### "Keeping the Signature Preserves Compatibility"
 
-Đổi giá trị trả về, ngoại lệ, đơn vị tiền, thứ tự tác dụng phụ hoặc cách xử lý `null` có thể phá người gọi dù chữ ký không đổi. Cần đánh giá tương thích hành vi.
+Changing return values, exceptions, currency units, side-effect ordering, or `null` handling can break callers even when the signature is unchanged. Behavioral compatibility must be evaluated.
 
-### “API càng chung càng có thể tái sử dụng”
+### "The More Generic the API, the More Reusable It Is"
 
-Một API chỉ có `execute(Object)` hoặc nhiều cờ điều khiển có thể dễ dùng lại về mặt cú pháp nhưng khiến người gọi mất thông tin kiểu và hợp đồng. Tái sử dụng tốt bắt đầu từ **khái niệm chung thực sự**.
+An API with only `execute(Object)` or many control flags may look syntactically reusable, but it strips callers of type information and clear contracts. Good reuse starts from **a genuinely shared concept**.
 
-### “Mọi API đều cần nhiều lớp interface và adapter”
+### "Every API Needs Many Interface and Adapter Layers"
 
-Số lớp không đo chất lượng thiết kế. Một phương thức `public` có tên và hợp đồng rõ ràng trong lớp nhỏ có thể đủ tốt. Chỉ thêm tầng gián tiếp khi nó giải quyết nhu cầu thay đổi, kiểm thử hoặc phân định trách nhiệm cụ thể.
+Class count does not measure design quality. A `public` method with a clear name and contract in a small class can be plenty good enough. Add indirection layers only when they address a concrete need for change, testing, or separation of responsibility.
 
-### “Trả giá trị mặc định sẽ giúp client ít phải xử lý lỗi”
+### "Returning Default Values Saves Clients From Error Handling"
 
-Nếu giá trị mặc định cũng là kết quả hợp lệ, nó có thể che thất bại. Chẳng hạn, trả `0` khi không thể tính phí sẽ khiến checkout tưởng khách được miễn phí. Hợp đồng lỗi rõ ràng giúp client đưa ra quyết định an toàn hơn.
+If the default value is also a valid result, it can mask failures. For example, returning `0` when the fee cannot be calculated makes checkout think the customer gets free shipping. An explicit error contract helps clients make safer decisions.
 
-### “Kiểm thử API chung là đủ, không cần test caller”
+### "Testing the Shared API Is Enough; No Need to Test the Caller"
 
-Caller có thể đưa nhầm tham số, hiểu sai đơn vị hoặc bỏ qua lỗi. Phải xác minh cả việc **cung cấp đúng hành vi** và **sử dụng đúng hành vi** ở những ranh giới có rủi ro đáng kể.
+Callers can pass the wrong arguments, misinterpret units, or ignore errors. Both **providing the right behavior** and **using the behavior rightly** must be verified at boundaries with significant risk.
 
-## 12. Checklist khi review API giữa các phần mã
+## 12. Checklist When Reviewing APIs Between Code Parts
 
-| Câu hỏi | Dấu hiệu cần điều tra |
+| Question | Signs to Investigate |
 | --- | --- |
-| Có thể nói API cung cấp khả năng gì trong một câu không? | Tên mơ hồ, nhiều trách nhiệm |
-| Người gọi có biết chính xác ý nghĩa và đơn vị của đầu vào không? | Tham số `long`, `String`, `boolean` dễ nhầm |
-| Kết quả có phân biệt thành công, không có dữ liệu và thất bại không? | `null` hoặc `0` mang nhiều nghĩa |
-| Ngoại lệ và bảo đảm sau lỗi có rõ không? | Caller phải đoán có cần retry/rollback |
-| API có tác dụng phụ gì và gọi lại có an toàn không? | Ghi dữ liệu hoặc gọi dịch vụ ẩn |
-| Kiểu dữ liệu công bố có phụ thuộc ORM/framework nội bộ không? | Caller buộc biết cách lưu trữ |
-| Hướng phụ thuộc có phù hợp không? | Interface dùng chung import ngược thành phần UI |
-| Có thay đổi nào chỉ giữ tương thích cú pháp nhưng đổi hành vi? | Ngưỡng, đơn vị, ý nghĩa `null` hoặc loại ngoại lệ đổi |
-| Có kiểm thử bên cung cấp và nơi sử dụng không? | Chỉ kiểm tra một lớp mà bỏ tích hợp |
-| Ai sở hữu hợp đồng và quản lý phiên bản? | Nhiều nơi tự sửa chính sách hoặc schema |
+| Can you state what capability the API provides in one sentence? | Vague names, multiple responsibilities |
+| Do callers know the exact meaning and units of inputs? | Ambiguous `long`, `String`, `boolean` parameters |
+| Do results distinguish success, missing data, and failure? | `null` or `0` carrying multiple meanings |
+| Are exceptions and post-failure guarantees clear? | Callers must guess whether to retry/rollback |
+| What side effects does the API have, and is retrying safe? | Hidden data writes or external service calls |
+| Do published data types depend on internal ORM/frameworks? | Callers forced to know storage mechanics |
+| Is the dependency direction appropriate? | Shared interface importing UI components upstream |
+| Are there changes preserving syntactic compatibility but altering behavior? | Thresholds, units, `null` semantics, or exception types changed |
+| Are there tests for both provider and consumer? | Testing only one class while skipping integration |
+| Who owns the contract and manages versions? | Multiple places modifying policies or schemas independently |
 
-## 13. Bài tập áp dụng
+## 13. Practice Exercise
 
-Một ứng dụng bán hàng có đoạn mã sau trong phần tạo đơn:
+A sales application has the following snippet in order creation:
 
 ```java
 void checkout(Order order) {
@@ -580,21 +580,21 @@ void checkout(Order order) {
 }
 ```
 
-Giả sử `shippingRepository.lookupFee(...)` trả phí không âm khi tra cứu thành công, nhưng một triển khai cũ dùng `-1` để biểu diễn việc không kết nối được hệ thống tính phí. Mã trên đang **biến thất bại thành miễn phí giao hàng**. Ngoài ra, tên `getSubtotalVnd()` chưa nói rõ tổng tiền trước hay sau giảm giá.
+Suppose `shippingRepository.lookupFee(...)` returns a non-negative fee on a successful lookup, but a legacy implementation uses `-1` to represent failure to connect to the pricing system. The code above is **turning failure into free shipping**. Furthermore, the name `getSubtotalVnd()` does not specify whether the subtotal is before or after discount.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định **hai ranh giới API** trong ví dụ: bên tạo đơn với thành phần tính phí, và bên tạo đơn với thành phần lưu đơn. Mỗi ranh giới cần cam kết điều gì?
-2. Thiết kế chữ ký cho một `ShippingFeeCalculator` hoặc `ShippingQuoteGateway` có tên tham số diễn đạt rõ **tổng tiền sau giảm giá** và loại giao hàng.
-3. Quy định cách phân biệt **phí thực sự bằng 0**, **khu vực không hỗ trợ**, **lỗi tạm thời** và **trạng thái chưa xác định** nếu có lời gọi qua mạng.
-4. Viết lại luồng checkout để **không lưu đơn với phí bằng 0 khi chưa lấy được kết quả hợp lệ**. Nêu trạng thái nào có thể đã thay đổi nếu bước lưu đơn thất bại.
-5. Viết ba kiểm thử: phí hợp lệ bằng 0, phí hợp lệ lớn hơn 0 và hệ thống tính phí gặp lỗi. Với nhánh lỗi, xác nhận thao tác lưu **không được gọi** nếu đó là hợp đồng bạn chọn.
-6. Giả sử vài tháng sau chính sách đổi cách tính phí, hãy phân biệt thay đổi nào thuộc phần cài đặt, thay đổi nào thuộc hợp đồng và dữ liệu nào cần giữ để hóa đơn cũ không bị tính lại.
+1. Identify the **two API boundaries** in the example: order creation with the fee calculation component, and order creation with the order persistence component. What must each boundary guarantee?
+2. Design a signature for a `ShippingFeeCalculator` or `ShippingQuoteGateway` whose parameter names clearly express **subtotal after discount** and delivery mode.
+3. Specify how to distinguish **an actual fee of 0**, **unsupported region**, **transient error**, and **indeterminate state** if a network call is involved.
+4. Rewrite the checkout flow so it **does not save the order with a fee of 0 when a valid result has not been obtained**. State what state might have changed if saving the order fails.
+5. Write three tests: a valid fee of 0, a valid fee greater than 0, and a pricing system failure. For the error branch, verify that save **is not called** if that is the contract you choose.
+6. Suppose a few months later the fee calculation policy changes; distinguish which changes belong to implementation, which belong to the contract, and what data must be preserved so old invoices are not recalculated.
 
-**Câu hỏi mở rộng:** Nếu dịch vụ tính phí được tách thành HTTP service, hãy bổ sung hợp đồng request/response, mã lỗi phù hợp, timeout và quy tắc retry. Giải thích vì sao client vẫn phải kiểm tra dữ liệu nhận được và vì sao thông báo “không có phí” không thể suy ra từ lỗi kết nối.
+**Extension question:** If the fee service is extracted into an HTTP service, add the request/response contract, appropriate error codes, timeouts, and retry rules. Explain why the client must still validate received data and why "no fee" cannot be inferred from a connection error.
 
-Một lời giải tốt giúp người gọi biết **cần cung cấp gì, có thể tin điều gì và phải xử lý thế nào khi thất bại**, đồng thời cho phép thành phần tính phí thay đổi cài đặt mà không làm rò rỉ chi tiết sang checkout.
+A good solution lets callers know **what to provide, what they can trust, and how to handle failures**, while allowing the fee component to change its implementation without leaking details into checkout.
 
-## Ghi nhớ
+## Key Takeaways
 
-API là **ranh giới giao tiếp và hợp đồng hành vi** giữa các phần mã, không chỉ là URL hay chữ ký phương thức. API có chất lượng giúp người gọi hiểu đầu vào, kết quả, ngoại lệ và tác dụng phụ mà không phụ thuộc vào cách cài đặt phía sau. Hãy thiết kế ranh giới theo trách nhiệm, giữ hướng phụ thuộc rõ ràng, công bố đúng ngữ nghĩa và kiểm thử cả bên cung cấp lẫn bên sử dụng. Khi ranh giới ổn định và trung thực, các phần của hệ thống có thể được sửa đổi và kiểm chứng với ít ảnh hưởng dây chuyền hơn.
+An API is a **communication boundary and behavioral contract** between code parts, not just a URL or method signature. A quality API helps callers understand inputs, outputs, exceptions, and side effects without depending on the underlying implementation. Design boundaries by responsibility, keep dependency directions clear, publish accurate semantics, and test both provider and consumer. When boundaries are stable and honest, parts of the system can be modified and verified with less ripple effect.

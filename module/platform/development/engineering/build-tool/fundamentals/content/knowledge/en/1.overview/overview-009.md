@@ -1,235 +1,235 @@
-# Lộ trình học và ranh giới giữa kiến thức nền tảng với từng công cụ
+# Learning Roadmap and the Boundary Between Foundational Concepts and Individual Tools
 
-Build tool là một phần quan trọng trong quy trình phát triển ứng dụng Java. Khi dự án còn nhỏ, ta có thể tự gọi trình biên dịch, tự quản lý classpath và tự đóng gói JAR. Khi dự án có nhiều thư viện, nhiều module, nhiều loại kiểm thử và cần chạy giống nhau trên máy lập trình viên lẫn máy CI, việc thực hiện thủ công trở nên dễ sai và khó lặp lại. Build tool giải quyết bài toán đó bằng cách mô tả các đầu vào, các bước xử lý và đầu ra của quá trình build, sau đó thực thi chúng theo một quy tắc nhất quán.
+Build tools are an important part of the Java application development workflow. When a project is small, we can invoke the compiler manually, manage the classpath ourselves, and package a JAR by hand. When a project has many libraries, multiple modules, multiple types of tests, and must run identically on developer machines as well as CI machines, manual execution becomes error-prone and hard to repeat. Build tools solve that problem by describing inputs, processing steps, and build outputs, then executing them under consistent rules.
 
-Để học chủ đề này hiệu quả, cần tách hai lớp kiến thức. Lớp thứ nhất là **nền tảng chung**: hiểu một bản build cần làm gì, dependency được tìm và sử dụng ra sao, các bước build liên hệ với nhau thế nào, và vì sao cần build có thể tái lập. Lớp thứ hai là **cách từng công cụ biểu diễn và thực hiện các khái niệm đó**: Maven dùng project model, lifecycle, phase và plugin goal; Gradle dùng project, task, task graph, configuration và plugin; Ant dùng target và task. Nắm lớp nền tảng trước giúp ta học cú pháp của từng công cụ nhanh hơn và tránh nhầm rằng tên gọi giống nhau thì cơ chế cũng giống nhau.
+To learn this subject effectively, separate two layers of knowledge. The first layer is the **shared foundation**: understanding what a build needs to do, how dependencies are located and used, how build steps relate to each other, and why reproducible builds matter. The second layer is **how each tool represents and implements those concepts**: Maven uses project models, lifecycles, phases, and plugin goals; Gradle uses projects, tasks, task graphs, configurations, and plugins; Ant uses targets and tasks. Grasping the foundational layer first helps you learn each tool's syntax faster and avoid assuming that identical names mean identical mechanisms.
 
-## 1. Build tool giải quyết vấn đề gì?
+## 1. What Problems Do Build Tools Solve?
 
-Một ứng dụng Java thường đi qua nhiều bước trước khi có thể chạy hoặc phát hành:
+A Java application typically goes through several steps before it can run or be released:
 
-1. Thu thập mã nguồn và tài nguyên.
-2. Tải các thư viện mà dự án phụ thuộc.
-3. Biên dịch mã nguồn Java thành bytecode.
-4. Xử lý hoặc sao chép tài nguyên cần thiết.
-5. Biên dịch và chạy kiểm thử.
-6. Đóng gói kết quả thành JAR, WAR hoặc một loại artifact khác.
-7. Thực hiện các bước kiểm tra bổ sung và, khi được yêu cầu, đưa artifact đến nơi lưu trữ hoặc môi trường triển khai.
+1. Gathering source code and resources.
+2. Downloading libraries the project depends on.
+3. Compiling Java source code into bytecode.
+4. Processing or copying required resources.
+5. Compiling and running tests.
+6. Packaging results into a JAR, WAR, or another artifact type.
+7. Performing additional verification steps and, when requested, delivering the artifact to storage or a deployment environment.
 
-Các bước cụ thể phụ thuộc loại dự án. Một thư viện Java có thể tạo JAR; một ứng dụng web có thể tạo WAR; một ứng dụng Spring Boot có thể tạo JAR có thể chạy độc lập. Không phải dự án nào cũng cần mọi bước, nhưng các bước vẫn cần được tổ chức có trật tự.
+Exact steps depend on the project type. A Java library might produce a JAR; a web application might produce a WAR; a Spring Boot application might produce a standalone runnable JAR. Not every project needs every step, yet the steps still need orderly organization.
 
-Nếu tự thực hiện, lập trình viên phải nhớ lệnh biên dịch, đường dẫn thư viện, thứ tự chạy kiểm thử và cách đóng gói. Khi một thư viện thay đổi, nhiều lệnh có thể phải đổi theo. Khi một thành viên mới tham gia, họ phải tự tìm hiểu quy trình. Khi CI chạy trên một máy khác, khác biệt về JDK, thư viện hoặc lệnh gọi có thể khiến kết quả không giống máy cá nhân.
+If done manually, developers must remember compilation commands, library paths, test execution order, and packaging rules. When a library changes, multiple commands might need updating. When a new member joins, they must discover the workflow on their own. When CI runs on a different machine, differences in JDK, libraries, or command invocations can make results diverge from local machines.
 
-Build tool đưa quy trình đó vào cấu hình có thể chia sẻ và tự động hóa. Công cụ có thể:
+A build tool puts that workflow into shareable, automatable configuration. The tool can:
 
-- giải quyết dependency trực tiếp và dependency bắc cầu;
-- gọi compiler và các công cụ kiểm thử;
-- sắp xếp công việc theo quan hệ phụ thuộc;
-- chỉ chạy những phần cần thiết khi có thể xác định đầu vào và đầu ra;
-- tạo artifact theo một quy trình thống nhất;
-- cung cấp lệnh chuẩn để lập trình viên và CI cùng sử dụng.
+- resolve direct and transitive dependencies;
+- invoke the compiler and testing tools;
+- schedule work according to dependency relationships;
+- run only necessary parts when inputs and outputs can be determined;
+- produce artifacts under a unified workflow;
+- provide standard commands for developers and CI to share.
 
-Build tool không thay thế Java compiler, JVM, trình quản lý mã nguồn hay CI server. Nó điều phối những thành phần đó và kết nối chúng thành một quy trình build.
+A build tool does not replace the Java compiler, JVM, source control system, or CI server. It orchestrates those components and connects them into a build workflow.
 
-## 2. Mô hình chung cần hiểu trước khi học cú pháp
+## 2. Shared Conceptual Model to Understand Before Learning Syntax
 
-Các công cụ có cách tổ chức khác nhau, nhưng người học nên nhận diện được những khái niệm chung dưới đây.
+Tools organize things differently, yet learners should recognize the shared concepts below.
 
-| Khái niệm nền tảng | Ý nghĩa | Câu hỏi cần trả lời |
+| Foundational Concept | Meaning | Questions to Answer |
 |---|---|---|
-| Project | Một đơn vị mã nguồn và cấu hình được build | Đâu là thư mục gốc và đâu là các module? |
-| Source set / source directory | Vị trí mã nguồn theo mục đích, chẳng hạn mã ứng dụng và mã kiểm thử | Công cụ lấy file Java từ đâu? |
-| Dependency | Thư viện hoặc module cần để biên dịch, kiểm thử hay chạy ứng dụng | Dự án cần thư viện nào, phiên bản nào và ở giai đoạn nào? |
-| Repository | Nơi lưu artifact để công cụ tìm và tải dependency | Artifact được lấy từ kho cục bộ hay kho từ xa nào? |
-| Compiler và toolchain | Các công cụ và phiên bản dùng để biên dịch | Dự án yêu cầu JDK nào và tạo bytecode cho Java phiên bản nào? |
-| Build step | Một công việc trong quy trình, như compile hoặc test | Bước này làm gì và cần đầu vào nào? |
-| Lifecycle / task graph / target dependencies | Cách các bước được tổ chức và liên kết | Khi gọi một lệnh, những bước nào sẽ chạy và theo thứ tự nào? |
-| Plugin | Phần mở rộng bổ sung khả năng cho build tool | Khả năng compile, test, đóng gói hoặc publish đến từ đâu? |
-| Artifact | Đầu ra có thể sử dụng hoặc phân phối, như JAR hay WAR | Kết quả nằm ở đâu và có tên, phiên bản gì? |
-| Build configuration | Quy tắc mô tả cách dự án được build | Cấu hình nào quyết định dependency, compiler và đầu ra? |
+| Project | A unit of source code and configuration being built | Where is the root directory and where are the modules? |
+| Source set / source directory | Locations of source code by purpose, such as application code and test code | Where does the tool pick up Java files from? |
+| Dependency | Library or module needed to compile, test, or run the application | Which libraries, versions, and stages does the project need? |
+| Repository | Storage location for artifacts where tools search and download dependencies | Are artifacts fetched from a local or which remote repository? |
+| Compiler and toolchain | Tools and versions used to compile | Which JDK does the project require and which Java version bytecode does it produce? |
+| Build step | A unit of work in the workflow, such as compile or test | What does this step do and which inputs does it require? |
+| Lifecycle / task graph / target dependencies | How steps are organized and linked | When invoking a command, which steps run and in what order? |
+| Plugin | Extension adding capabilities to a build tool | Where do compile, test, packaging, or publish capabilities come from? |
+| Artifact | Usable or distributable output, such as JAR or WAR | Where is the output located and what are its name and version? |
+| Build configuration | Rules describing how the project is built | Which configuration determines dependencies, compiler, and outputs? |
 
-Một quy trình build Java điển hình có thể hình dung như sau:
+A typical Java build workflow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Source code và resources] --> B[Resolve dependencies]
+    A[Source code and resources] --> B[Resolve dependencies]
     B --> C[Compile main sources]
     C --> D[Process resources]
     D --> E[Compile test sources]
     E --> F[Run tests]
     F --> G[Package artifact]
-    G --> H[Verify hoặc publish]
+    G --> H[Verify or publish]
 ```
 
-Sơ đồ mô tả luồng khái niệm, không phải thứ tự bắt buộc cho mọi công cụ hoặc mọi dự án. Chẳng hạn, một số bước xử lý tài nguyên có thể chạy song song với bước khác nếu không có phụ thuộc dữ liệu; một lệnh chỉ compile có thể dừng trước kiểm thử và đóng gói.
+The diagram describes a conceptual flow, not a mandatory sequence for every tool or every project. For instance, some resource processing steps may run in parallel with others if there is no data dependency; a compile-only command may stop before testing and packaging.
 
-### 2.1. Hiểu đầu vào, công việc và đầu ra
+### 2.1. Understanding Inputs, Work, and Outputs
 
-Mỗi bước build nên được hiểu qua ba câu hỏi:
+Each build step should be understood through three questions:
 
-- **Đầu vào:** bước này đọc mã nguồn, tài nguyên, dependency hay cấu hình nào?
-- **Công việc:** bước này biên dịch, kiểm thử, kiểm tra hay đóng gói điều gì?
-- **Đầu ra:** bước này tạo file nào, hoặc tạo ra thông tin nào cho bước sau?
+- **Inputs:** which source code, resources, dependencies, or configuration does this step read?
+- **Work:** what does this step compile, test, check, or package?
+- **Outputs:** which files does this step generate, or what information does it produce for subsequent steps?
 
-Ví dụ, bước compile mã ứng dụng đọc file `.java`, classpath hoặc module path và cấu hình compiler; nó tạo file `.class`. Bước test đọc bytecode đã biên dịch cùng mã kiểm thử và thư viện kiểm thử; nó tạo kết quả kiểm thử hoặc báo lỗi nếu có test thất bại. Bước package gom bytecode và tài nguyên theo cấu trúc phù hợp để tạo JAR hoặc WAR.
+For example, the main source compile step reads `.java` files, the classpath or module path, and compiler configuration; it produces `.class` files. The test step reads compiled bytecode along with test code and test libraries; it produces test results or reports an error if tests fail. The package step gathers bytecode and resources in the right layout to create a JAR or WAR.
 
-Khi hiểu quan hệ đầu vào và đầu ra, ta dễ đọc log hơn. Nếu compile thất bại, nguyên nhân thường nằm ở mã nguồn, JDK, compiler options hoặc dependency cần cho compile. Nếu test thất bại, cần phân biệt lỗi biên dịch test với lỗi assertion hoặc lỗi môi trường khi chạy test. Nếu package thiếu tài nguyên, cần xem cấu hình resource và bước đóng gói.
+Understanding input-output relationships makes reading logs easier. If compilation fails, the cause usually lies in source code, JDK, compiler options, or compile-time dependencies. If tests fail, distinguish test compilation errors from assertion failures or runtime environment issues during test execution. If a package is missing resources, check resource configuration and packaging steps.
 
-### 2.2. Phân biệt dependency với repository
+### 2.2. Distinguishing Dependencies from Repositories
 
-Dependency là thứ dự án cần dùng. Repository là nơi công cụ tìm artifact tương ứng. Hai khái niệm liên quan nhưng không đồng nghĩa.
+A dependency is something the project needs to use. A repository is where the tool finds the corresponding artifact. The two concepts are related, not synonymous.
 
-Ví dụ, dự án có thể khai báo cần thư viện `org.example:sample-library:1.2.0`. Tọa độ này mô tả nhóm, tên và phiên bản artifact. Công cụ tìm artifact trong repository được cấu hình, có thể là kho cục bộ trên máy hoặc kho Maven tương thích ở mạng nội bộ hay Internet.
+For example, a project might declare needing `org.example:sample-library:1.2.0`. These coordinates describe the artifact's group, name, and version. The tool looks for the artifact in configured repositories, which may be a local repository on the machine or a Maven-compatible repository on an internal network or the Internet.
 
-Dependency bắc cầu xuất hiện khi một thư viện mà dự án khai báo lại phụ thuộc vào thư viện khác. Vì vậy, danh sách dependency thực tế có thể dài hơn danh sách khai báo trực tiếp. Người học cần biết cách xem cây dependency và cách xử lý xung đột phiên bản khi nhiều nhánh yêu cầu các phiên bản khác nhau.
+Transitive dependencies appear when a library declared by the project itself depends on another library. Thus, the actual dependency list can be longer than the directly declared list. Learners need to know how to inspect the dependency tree and resolve version conflicts when multiple branches request different versions.
 
-### 2.3. Phân biệt build với run
+### 2.3. Distinguishing Build from Run
 
-Build thường tạo và kiểm tra artifact. Run khởi chạy ứng dụng bằng JVM hoặc môi trường tương ứng. Một build tool có thể cung cấp tác vụ hoặc plugin để chạy ứng dụng, nhưng khả năng đó là phần được bổ sung. Việc một dự án build thành công không tự động chứng minh ứng dụng chạy đúng trong môi trường triển khai.
+A build typically produces and verifies an artifact. Run launches the application via the JVM or corresponding environment. A build tool may offer a task or plugin to run the application, yet that capability is an add-on. A project building successfully does not automatically prove the application runs properly in a deployment environment.
 
-## 3. Lộ trình học theo từng lớp
+## 3. Layered Learning Roadmap
 
-Nên đi từ quy trình Java cơ bản đến mô hình build chung, sau đó học sâu một công cụ. Khi đã hiểu một công cụ, việc học công cụ thứ hai sẽ dễ hơn vì ta chỉ cần học cách biểu diễn những khái niệm đã biết.
+Move from basic Java workflows to the general build model, then study one tool deeply. Once you understand one tool, learning a second becomes easier because you only need to learn how to express concepts you already know.
 
-### Giai đoạn 1 — Ôn kiến thức Java và dòng lệnh cần thiết
+### Stage 1 — Review Essential Java and Command-Line Knowledge
 
-Trước khi học Maven hoặc Gradle, hãy chắc rằng bạn hiểu:
+Before learning Maven or Gradle, make sure you understand:
 
-- JDK gồm những công cụ phát triển nào và JVM làm nhiệm vụ gì;
-- sự khác nhau giữa mã nguồn `.java`, bytecode `.class` và file JAR;
-- cách `javac` biên dịch mã nguồn và cách `java` chạy lớp có hàm `main`;
-- classpath dùng để tìm lớp và thư viện ở thời điểm biên dịch hoặc chạy;
-- cấu trúc thư mục cơ bản của một dự án Java;
-- cách dùng terminal để chuyển thư mục, truyền tham số và đọc exit code.
+- which development tools the JDK includes and what role the JVM plays;
+- the difference between `.java` source code, `.class` bytecode, and JAR files;
+- how `javac` compiles source code and how `java` runs a class with a `main` method;
+- how the classpath locates classes and libraries at compile time or runtime;
+- the basic directory structure of a Java project;
+- how to use the terminal to change directories, pass arguments, and read exit codes.
 
-Một ví dụ nhỏ giúp thấy những việc build tool sẽ tự động hóa:
+A small example shows the work a build tool will automate:
 
 ```bash
-# Biên dịch một lớp Java đơn giản
+# Compile a simple Java class
 javac -d out src/main/java/com/example/App.java
 
-# Chạy lớp đã biên dịch
+# Run the compiled class
 java -cp out com.example.App
 
-# Tạo JAR từ các lớp đã biên dịch
+# Create a JAR from compiled classes
 jar --create --file app.jar -C out .
 ```
 
-Đây chỉ là minh họa cho một lớp đơn giản, chưa xử lý dependency, resource, test, phiên bản compiler hay cấu hình đóng gói phức tạp. Mục tiêu là hiểu các đầu ra cơ bản trước khi giao việc điều phối cho build tool.
+This illustrates only a simple class, without handling dependencies, resources, tests, compiler versions, or complex packaging configuration. The goal is to understand basic outputs before delegating orchestration to a build tool.
 
-**Kết quả cần đạt:** có thể giải thích compiler tạo bytecode, JVM chạy bytecode và JAR gom các file cần thiết như thế nào.
+**Expected outcome:** ability to explain how the compiler produces bytecode, how the JVM runs bytecode, and how a JAR bundles required files.
 
-### Giai đoạn 2 — Học mô hình build chung
+### Stage 2 — Learn the Shared Build Model
 
-Tiếp theo, hãy học các khái niệm độc lập với cú pháp của một công cụ cụ thể:
+Next, learn concepts independent of any specific tool's syntax:
 
-1. Project và module: một dự án có thể chỉ có một module hoặc có nhiều module phối hợp.
-2. Source và resource: mã ứng dụng, mã kiểm thử và tài nguyên được tổ chức theo mục đích.
-3. Dependency và repository: dự án khai báo thư viện, công cụ giải quyết phiên bản và tải artifact.
-4. Build steps: compile, test, package và các bước kiểm tra khác.
-5. Quan hệ phụ thuộc: bước sau cần kết quả của bước trước; một số công việc có thể được thực thi song song nếu độc lập.
-6. Plugin: build tool mở rộng khả năng bằng các plugin tích hợp compiler, test framework, đóng gói hoặc publish.
-7. Artifact: kết quả build có thể được lưu, kiểm thử, chia sẻ hoặc triển khai.
+1. Projects and modules: a project may have a single module or multiple collaborating modules.
+2. Sources and resources: application code, test code, and resources organized by purpose.
+3. Dependencies and repositories: projects declare libraries; tools resolve versions and download artifacts.
+4. Build steps: compile, test, package, and other verification steps.
+5. Dependency relationships: downstream steps require upstream outputs; independent work can execute in parallel.
+6. Plugins: build tools extend capabilities via plugins integrating compilers, test frameworks, packaging, or publishing.
+7. Artifacts: build results that can be stored, tested, shared, or deployed.
 
-Ở giai đoạn này, hãy mô tả một quy trình bằng ngôn ngữ thông thường hoặc sơ đồ. Chưa cần nhớ toàn bộ tên lệnh hay cú pháp XML/Kotlin/Groovy.
+At this stage, describe a workflow in plain language or diagrams. There is no need yet to memorize every command name or XML/Kotlin/Groovy syntax.
 
-**Kết quả cần đạt:** khi nhìn một cấu hình build, có thể xác định dependency, bước compile, bước test, đầu ra và phần mở rộng đang được sử dụng.
+**Expected outcome:** when looking at a build configuration, ability to identify dependencies, compile steps, test steps, outputs, and extensions in use.
 
-### Giai đoạn 3 — Chọn một công cụ làm công cụ chính
+### Stage 3 — Choose One Primary Tool
 
-Với dự án Java, Maven và Gradle là hai lựa chọn phổ biến. Người mới nên chọn một công cụ để học xuyên suốt một dự án nhỏ, thay vì học song song hai bộ cú pháp ngay từ đầu.
+For Java projects, Maven and Gradle are the two popular choices. Beginners should pick one tool to learn end-to-end on a small project rather than learning two syntaxes in parallel from the start.
 
-- Chọn **Maven** nếu bạn muốn bắt đầu từ một mô hình dự án có quy ước rõ, cấu hình thường tập trung trong `pom.xml`, và quy trình được tổ chức theo các lifecycle phase.
-- Chọn **Gradle** nếu bạn muốn làm quen với mô hình task linh hoạt, cấu hình bằng Groovy DSL hoặc Kotlin DSL, và khả năng tùy chỉnh build sâu hơn.
+- Choose **Maven** if you want to start from a project model with strict conventions, configuration typically centralized in `pom.xml`, and workflows organized around lifecycle phases.
+- Choose **Gradle** if you want to work with a flexible task model, configuration in Groovy DSL or Kotlin DSL, and deeper build customization capabilities.
 
-Trong giai đoạn này, hãy hoàn thành các việc sau với công cụ đã chọn:
+In this stage, complete the following with your chosen tool:
 
-1. Đọc cấu trúc thư mục và file cấu hình của dự án.
-2. Chạy lệnh build bằng wrapper của dự án.
-3. Chạy riêng bước kiểm thử và xem kết quả.
-4. Thêm một dependency cần thiết và xác nhận nó được giải quyết.
-5. Tạo artifact và xác định chính xác file đầu ra.
-6. Thay đổi một cấu hình nhỏ, chạy lại build và quan sát bước nào được thực thi.
-7. Đọc log khi cố ý tạo một lỗi có thể khôi phục, chẳng hạn tên lớp sai hoặc dependency không tồn tại.
+1. Read the project's directory structure and configuration file.
+2. Run build commands using the project's wrapper.
+3. Run the test step separately and inspect results.
+4. Add a needed dependency and confirm it resolves.
+5. Create an artifact and locate the exact output file.
+6. Make a small configuration change, re-run the build, and observe which steps execute.
+7. Read logs when intentionally introducing a recoverable error, such as a wrong class name or nonexistent dependency.
 
-**Kết quả cần đạt:** có thể clone một dự án mẫu, dùng wrapper để build và test, giải thích cấu hình quan trọng, đồng thời tìm được artifact được tạo ra.
+**Expected outcome:** ability to clone a sample project, use the wrapper to build and test, explain key configuration, and locate the generated artifact.
 
-### Giai đoạn 4 — Học cách kiểm soát build
+### Stage 4 — Learn How to Control the Build
 
-Khi đã build được dự án, hãy tìm hiểu các khả năng giúp quy trình ổn định hơn:
+Once you can build a project, explore capabilities that keep the workflow stable:
 
-- **Java toolchain và compiler options:** chọn JDK dùng để biên dịch và phiên bản bytecode mục tiêu một cách tường minh.
-- **Dependency scopes/configurations:** giới hạn thư viện vào đúng giai đoạn compile, test hoặc runtime.
-- **Multi-module build:** chia dự án thành các phần có ranh giới và dependency rõ ràng.
-- **Profiles hoặc build variants:** điều chỉnh cấu hình theo môi trường hoặc mục đích build, đồng thời tránh làm cấu hình khó đoán.
-- **Incremental build và cache:** tránh lặp lại công việc khi đầu vào chưa thay đổi và khi điều kiện cache phù hợp.
-- **Reproducibility:** kiểm soát phiên bản công cụ, dependency và môi trường để kết quả có thể tái tạo.
-- **Publishing:** đưa artifact đến repository hoặc registry theo quy trình có kiểm soát.
+- **Java toolchain and compiler options:** explicitly choose the JDK used to compile and the target bytecode version.
+- **Dependency scopes/configurations:** restrict libraries to the right compile, test, or runtime stage.
+- **Multi-module builds:** split a project into parts with clear boundaries and dependencies.
+- **Profiles or build variants:** adjust configuration by environment or build purpose while avoiding unpredictable configuration.
+- **Incremental builds and caching:** avoid repeating work when inputs have not changed and caching conditions hold.
+- **Reproducibility:** control tool versions, dependencies, and environment so results can be recreated.
+- **Publishing:** deliver artifacts to repositories or registries through controlled workflows.
 
-Không cần học mọi tính năng nâng cao cùng lúc. Hãy bắt đầu từ vấn đề thực tế của dự án. Ví dụ, nếu máy cá nhân và CI dùng JDK khác nhau, ưu tiên học toolchain và cấu hình Java version. Nếu build tải nhiều thư viện, ưu tiên dependency graph và repository. Nếu dự án có nhiều module, học cấu trúc multi-module trước khi tối ưu cache.
+Do not try to learn every advanced feature at once. Start from real problems in the project. For example, if local machines and CI use different JDKs, prioritize learning toolchains and Java version configuration. If the build downloads many libraries, prioritize dependency graphs and repositories. If the project has multiple modules, learn multi-module structure before optimizing caching.
 
-### Giai đoạn 5 — Kết nối build tool với CI
+### Stage 5 — Connect the Build Tool to CI
 
-CI server không thay thế build tool. CI thường checkout mã nguồn, thiết lập JDK, gọi lệnh wrapper, lưu kết quả kiểm thử và lưu hoặc publish artifact theo cấu hình pipeline.
+A CI server does not replace a build tool. CI typically checks out source code, sets up the JDK, runs wrapper commands, stores test results, and saves or publishes artifacts per pipeline configuration.
 
-Người học nên biết cách:
+Learners should know how to:
 
-- gọi cùng một lệnh build mà nhóm dùng ở máy cá nhân;
-- cố định phiên bản JDK và build tool;
-- truyền cấu hình môi trường mà không đưa secret vào repository;
-- đọc log và xác định build thất bại ở bước nào;
-- lưu test report và artifact để các bước sau sử dụng;
-- phân biệt lỗi do mã nguồn, dependency, cấu hình build và môi trường CI.
+- invoke the same build command the team uses locally;
+- pin JDK and build tool versions;
+- pass environment configuration without committing secrets into the repository;
+- read logs and pinpoint which step caused a build failure;
+- store test reports and artifacts for downstream steps;
+- distinguish errors caused by source code, dependencies, build configuration, and the CI environment.
 
-**Kết quả cần đạt:** có thể giải thích vì sao một lệnh build chạy được ở máy cá nhân nhưng thất bại trên CI, và biết cách thu hẹp nguyên nhân bằng log cùng thông tin môi trường.
+**Expected outcome:** ability to explain why a build command succeeds locally yet fails on CI, and narrow down the cause using logs and environment information.
 
-## 4. Ranh giới giữa nền tảng chung và kiến thức riêng của công cụ
+## 4. Boundary Between Foundational Concepts and Tool-Specific Knowledge
 
-Một cách học dễ gây nhầm lẫn là học thuộc cú pháp trước khi hiểu khái niệm. Ví dụ, `test` trong Gradle là tên một task thường gặp; `test` trong Maven là một lifecycle phase. Cả hai có thể dẫn đến việc chạy kiểm thử, nhưng cơ chế tổ chức và cách mở rộng không giống nhau.
+A learning pitfall is memorizing syntax before understanding concepts. For example, `test` in Gradle is a common task name; `test` in Maven is a lifecycle phase. Both can lead to running tests, yet their organization and extension mechanisms differ.
 
-Bảng dưới đây chỉ ra đâu là điều cần hiểu ở mức nền tảng và đâu là phần cần học theo công cụ.
+The table below highlights what must be understood at the foundational level versus what must be learned per tool.
 
-| Chủ đề | Kiến thức nền tảng cần nắm | Maven | Gradle | Ant |
+| Topic | Foundational Knowledge to Grasp | Maven | Gradle | Ant |
 |---|---|---|---|---|
-| Đơn vị build | Một dự án có thể gồm một hoặc nhiều phần | Project và module được mô tả bằng POM | Root project và subproject được cấu hình trong settings/build files | Build file mô tả các target |
-| Tổ chức công việc | Các bước build có thứ tự và quan hệ phụ thuộc | Lifecycle, phase và plugin goal | Task và task graph | Target và task; target có thể khai báo phụ thuộc target khác |
-| Cấu hình | Quy tắc xác định cách build dự án | XML trong `pom.xml`, kết hợp POM kế thừa và plugin configuration | Groovy DSL hoặc Kotlin DSL trong file build | XML trong build file, thường là `build.xml` |
-| Dependency | Khai báo thư viện, phiên bản, phạm vi sử dụng và nguồn tải | Dependency và scope; dependency management | Dependency configurations như `implementation`, `runtimeOnly`, `testImplementation` | Ant lõi tập trung vào điều phối task; quản lý dependency thường cần công cụ hoặc tích hợp bổ sung |
-| Mở rộng | Tính năng build có thể được cung cấp bởi thành phần mở rộng | Maven plugins và goals | Gradle plugins, tasks và extensions | Ant tasks và task libraries |
-| Đầu ra | Artifact có định dạng, tên và phiên bản | Thường dùng Maven packaging và plugin tương ứng | Thường dùng plugin như `java` hoặc `application` | Do các target/task được cấu hình tạo ra |
-| Thực thi | Lệnh chọn công việc cần chạy | Gọi phase hoặc plugin goal | Gọi task; Gradle xây dựng task graph cần thực thi | Gọi target |
+| Build unit | A project can consist of one or more parts | Projects and modules described via POM | Root project and subprojects configured in settings/build files | Build file describes targets |
+| Work organization | Build steps have ordering and dependency relationships | Lifecycle, phases, and plugin goals | Tasks and task graph | Targets and tasks; targets can declare dependencies on other targets |
+| Configuration | Rules defining how to build the project | XML in `pom.xml`, combined with POM inheritance and plugin config | Groovy DSL or Kotlin DSL in build files | XML in a build file, usually `build.xml` |
+| Dependencies | Declaring libraries, versions, usage scopes, and download sources | Dependencies and scopes; dependency management | Dependency configurations like `implementation`, `runtimeOnly`, `testImplementation` | Core Ant focuses on task orchestration; dependency management usually needs extra tools or integrations |
+| Extensibility | Build features can be supplied by extensions | Maven plugins and goals | Gradle plugins, tasks, and extensions | Ant tasks and task libraries |
+| Outputs | Artifacts have format, name, and version | Usually uses Maven packaging and corresponding plugins | Usually uses plugins like `java` or `application` | Produced by configured targets/tasks |
+| Execution | Commands select work to run | Invoke phases or plugin goals | Invoke tasks; Gradle builds the task graph to execute | Invoke targets |
 
-### 4.1. Lifecycle, task graph và target không phải cùng một thứ
+### 4.1. Lifecycles, Task Graphs, and Targets Are Not the Same Thing
 
-Đây là ranh giới quan trọng nhất khi so sánh công cụ.
+This is the most important boundary when comparing tools.
 
-**Maven:** lifecycle là chuỗi các phase có thứ tự. Khi gọi một phase, Maven thực hiện các phase đứng trước nó trong lifecycle tương ứng và chạy các plugin goal đã được gắn vào những phase đó. Một plugin goal là công việc cụ thể do plugin cung cấp. Vì vậy, phase và goal là hai khái niệm khác nhau.
+**Maven:** a lifecycle is an ordered sequence of phases. When invoking a phase, Maven executes preceding phases in that lifecycle and runs plugin goals bound to those phases. A plugin goal is a concrete job provided by a plugin. Thus, phases and goals are two distinct concepts.
 
-**Gradle:** task là một đơn vị công việc. Các task khai báo quan hệ phụ thuộc với nhau; Gradle xác định task graph cần thực thi từ task người dùng yêu cầu. Task graph có thể chứa các task phụ thuộc cần thiết và chỉ chạy những task phù hợp với yêu cầu cùng trạng thái đầu vào/đầu ra.
+**Gradle:** a task is a unit of work. Tasks declare dependency relationships with one another; Gradle determines the task graph to execute from the task requested by the user. The task graph can include required dependent tasks and only runs tasks matching the request and input/output state.
 
-**Ant:** target là một nhóm công việc được đặt tên. Target có thể phụ thuộc target khác, còn task là hành động cụ thể bên trong target, chẳng hạn compile hoặc copy file.
+**Ant:** a target is a named group of work. Targets can depend on other targets, while tasks are specific actions inside a target, such as compiling or copying files.
 
-Ví dụ, có thể thấy lệnh Maven `mvn test` và lệnh Gradle `gradle test` đều liên quan đến kiểm thử. Nhưng khi đọc cấu hình, cần nhớ Maven đang gọi một phase trong lifecycle còn Gradle đang yêu cầu một task. Không nên suy ra rằng mọi phase Maven đều có task Gradle tương đương một-một.
+For example, both Maven's `mvn test` and Gradle's `gradle test` relate to testing. Yet when reading configuration, remember that Maven is invoking a lifecycle phase while Gradle is requesting a task. Do not assume every Maven phase has a one-to-one Gradle task equivalent.
 
-### 4.2. Dependency scope và configuration
+### 4.2. Dependency Scopes and Configurations
 
-Khái niệm chung là một thư viện có thể cần ở thời điểm biên dịch, chỉ khi chạy ứng dụng, hoặc chỉ khi chạy kiểm thử. Mỗi công cụ có mô hình biểu diễn riêng.
+The shared concept is that a library may be needed at compile time, only at runtime, or only during tests. Each tool has its own representation model.
 
-Trong Maven, dependency thường khai báo trong `pom.xml` với scope như `compile`, `runtime`, `test` hoặc `provided`. Scope ảnh hưởng đến classpath ở các giai đoạn khác nhau và cách dependency được truyền tiếp.
+In Maven, dependencies are typically declared in `pom.xml` with scopes such as `compile`, `runtime`, `test`, or `provided`. Scopes affect classpaths at different stages and how dependencies propagate.
 
-Trong Gradle, dependency được khai báo vào configuration như `implementation`, `api`, `compileOnly`, `runtimeOnly` hoặc `testImplementation`. Configuration xác định cách dependency tham gia vào các classpath và có được công khai cho module phụ thuộc hay không.
+In Gradle, dependencies are declared into configurations such as `implementation`, `api`, `compileOnly`, `runtimeOnly`, or `testImplementation`. Configurations determine how dependencies participate in classpaths and whether they are exposed to dependent modules.
 
-Tên scope và configuration không nên được dịch máy móc. Khi chuyển dự án giữa công cụ, cần xem mục đích thực tế của thư viện, classpath cần thiết và hành vi truyền dependency, sau đó chọn cấu hình tương ứng.
+Scope and configuration names should not be translated mechanically. When migrating projects between tools, inspect the library's actual purpose, required classpaths, and propagation behavior, then choose the corresponding configuration.
 
-### 4.3. Cú pháp cấu hình là kiến thức riêng của công cụ
+### 4.3. Configuration Syntax Is Tool-Specific Knowledge
 
-Maven dùng XML trong POM. Gradle dùng DSL dựa trên Groovy hoặc Kotlin. Ant cũng dùng XML nhưng mô hình build và mục tiêu của nó khác Maven. Việc hai công cụ cùng dùng XML không có nghĩa cấu trúc hay ngữ nghĩa cấu hình giống nhau.
+Maven uses XML in POMs. Gradle uses DSLs based on Groovy or Kotlin. Ant also uses XML, yet its build model and goals differ from Maven. Two tools both using XML does not mean their configuration structures or semantics are the same.
 
-Hãy học cú pháp sau khi đã trả lời được câu hỏi cấu hình đó nhằm mục đích gì. Chẳng hạn, trước khi ghi nhớ vị trí khai báo dependency trong `pom.xml` hoặc `build.gradle.kts`, hãy hiểu dependency cần thiết cho compile, test hay runtime.
+Learn syntax after answering what that configuration is meant to achieve. For instance, before memorizing where to declare a dependency in `pom.xml` or `build.gradle.kts`, understand whether the dependency is needed for compile, test, or runtime.
 
-## 5. Nhận diện cấu trúc dự án Maven và Gradle
+## 5. Recognizing Maven and Gradle Project Structures
 
-Một dự án Java dùng Maven thường có cấu trúc như sau:
+A Java project using Maven typically has the following structure:
 
 ```text
 my-app/
@@ -246,9 +246,9 @@ my-app/
         └── resources/
 ```
 
-`pom.xml` mô tả project, dependency, phiên bản và plugin. `mvnw` cùng `mvnw.cmd` là Maven Wrapper cho phép dự án chỉ định phiên bản Maven mà nhóm muốn sử dụng. Thư mục `src/main` thường chứa mã và tài nguyên của ứng dụng; `src/test` chứa mã và tài nguyên kiểm thử. Kết quả build mặc định thường nằm trong `target/`.
+`pom.xml` describes the project, dependencies, versions, and plugins. `mvnw` and `mvnw.cmd` are the Maven Wrapper allowing the project to specify the Maven version the team wants to use. `src/main` usually holds application code and resources; `src/test` holds test code and test resources. Default build results usually reside in `target/`.
 
-Một dự án Java dùng Gradle có thể có cấu trúc như sau:
+A Java project using Gradle may have the following structure:
 
 ```text
 my-app/
@@ -267,13 +267,13 @@ my-app/
         └── resources/
 ```
 
-`settings.gradle.kts` xác định cấu trúc build và các project tham gia; `build.gradle.kts` chứa cấu hình cho project. Dự án dùng Groovy DSL có thể đặt tên tương ứng là `settings.gradle` và `build.gradle`. Wrapper gồm script `gradlew`/`gradlew.bat` và cấu hình trong `gradle/wrapper/`. Kết quả build mặc định thường nằm trong `build/`.
+`settings.gradle.kts` defines the build structure and participating projects; `build.gradle.kts` holds configuration for the project. Projects using Groovy DSL may name them `settings.gradle` and `build.gradle` respectively. The Wrapper includes `gradlew`/`gradlew.bat` scripts and configuration under `gradle/wrapper/`. Default build results usually reside in `build/`.
 
-Các cấu trúc trên là quy ước phổ biến, không phải giới hạn cứng. Dự án có thể tùy chỉnh source directory, thư mục output, cách chia module hoặc cách đặt file cấu hình. Khi tham gia một codebase, hãy đọc cấu hình thực tế trước khi giả định vị trí.
+The structures above are common conventions, not rigid limits. Projects can customize source directories, output directories, module splits, or config file placement. When joining a codebase, read the actual configuration before assuming locations.
 
-## 6. Nhìn cùng một nhu cầu qua Maven và Gradle
+## 6. Viewing the Same Requirement Through Maven and Gradle
 
-Ví dụ dưới đây minh họa cách hai công cụ biểu diễn một phần cấu hình Java. Đây là ví dụ tối giản để nhận ra khác biệt về cách viết; dự án thực tế có thể cần thêm phiên bản plugin, repository, test engine, compiler options và quy tắc đóng gói.
+The examples below illustrate how both tools represent part of a Java configuration. These are minimal examples to highlight syntax differences; real-world projects may need additional plugin versions, repositories, test engines, compiler options, and packaging rules.
 
 **Maven — `pom.xml`:**
 
@@ -333,163 +333,163 @@ tasks.test {
 }
 ```
 
-Hai ví dụ đều mô tả một dự án Java, một phiên bản thư viện kiểm thử và mục tiêu dùng Java 17. Tuy nhiên, chúng không phải hai bản sao cú pháp. Maven dùng POM cùng các quy ước và plugin của Maven; Gradle áp dụng plugin Java, khai báo dependency vào configuration và cấu hình task `test`.
+Both examples describe a Java project, a test library version, and targeting Java 17. However, they are not syntactic copies of each other. Maven uses POM with Maven conventions and plugins; Gradle applies the Java plugin, declares dependencies into configurations, and configures the `test` task.
 
-Các lệnh thường dùng để bắt đầu:
+Common commands to get started:
 
-| Mục đích | Maven Wrapper | Gradle Wrapper |
+| Purpose | Maven Wrapper | Gradle Wrapper |
 |---|---|---|
-| Xóa đầu ra cũ và build | `./mvnw clean verify` | `./gradlew clean build` |
-| Chạy kiểm thử | `./mvnw test` | `./gradlew test` |
-| Hiển thị trợ giúp hoặc danh sách công việc | `./mvnw help` và các goal trợ giúp phù hợp | `./gradlew tasks` |
-| Dùng trên Windows | `mvnw.cmd ...` | `gradlew.bat ...` |
+| Delete old outputs and build | `./mvnw clean verify` | `./gradlew clean build` |
+| Run tests | `./mvnw test` | `./gradlew test` |
+| Show help or list tasks | `./mvnw help` and appropriate help goals | `./gradlew tasks` |
+| Use on Windows | `mvnw.cmd ...` | `gradlew.bat ...` |
 
-Trên Windows, có thể gọi trực tiếp file `.cmd` hoặc `.bat`; trên macOS/Linux thường dùng script có tên không có phần mở rộng. Trong cả hai trường hợp, ưu tiên wrapper được commit cùng dự án để sử dụng phiên bản build tool đã được nhóm chọn.
+On Windows, `.cmd` or `.bat` files can be invoked directly; on macOS/Linux, extensionless scripts are normally used. In both cases, prefer the wrapper committed with the project to use the build tool version chosen by the team.
 
-## 7. Chọn thứ tự học Maven, Gradle và Ant
+## 7. Choosing a Learning Order for Maven, Gradle, and Ant
 
-Không cần học cả ba công cụ với độ sâu như nhau ngay từ đầu.
+There is no need to learn all three tools in equal depth right away.
 
 ### Maven
 
-Nếu bắt đầu với Maven, nên học theo thứ tự:
+If starting with Maven, learn in this order:
 
-1. Cấu trúc project và các phần chính của `pom.xml`.
-2. Maven coordinates (`groupId`, `artifactId`, `version`) và cách dependency được khai báo.
-3. Lifecycle, phase và sự khác nhau giữa phase với plugin goal.
-4. Dependency scopes, transitive dependencies và dependency management.
-5. Plugin configuration, compiler và test plugin.
-6. Multi-module project, parent POM và kế thừa cấu hình.
-7. Profiles, properties, settings và Maven Wrapper.
-8. Đóng gói, kiểm tra và publish artifact.
+1. Project structure and main sections of `pom.xml`.
+2. Maven coordinates (`groupId`, `artifactId`, `version`) and how dependencies are declared.
+3. Lifecycles, phases, and the difference between phases and plugin goals.
+4. Dependency scopes, transitive dependencies, and dependency management.
+5. Plugin configuration, compiler, and test plugins.
+6. Multi-module projects, parent POMs, and configuration inheritance.
+7. Profiles, properties, settings, and the Maven Wrapper.
+8. Packaging, verification, and publishing artifacts.
 
-Khi gặp một lệnh Maven, hãy xác định nó gọi phase hay plugin goal. Khi gặp một dependency, hãy xác định scope và xem dependency graph nếu hành vi chưa rõ.
+When encountering a Maven command, identify whether it invokes a phase or a plugin goal. When encountering a dependency, check its scope and view the dependency graph if behavior is unclear.
 
 ### Gradle
 
-Nếu bắt đầu với Gradle, nên học theo thứ tự:
+If starting with Gradle, learn in this order:
 
-1. Project, settings file và build file.
-2. Plugin, task và cách Gradle tạo task graph.
-3. Các task cơ bản của plugin Java: compile, test, jar và build.
-4. Dependency configurations và repository.
-5. Java toolchain và compiler options.
-6. Multi-project build và cách các project phụ thuộc nhau.
-7. Task inputs/outputs, incremental build và build cache.
-8. Wrapper, version catalogs và các tính năng quản lý build nâng cao.
+1. Projects, settings files, and build files.
+2. Plugins, tasks, and how Gradle builds the task graph.
+3. Basic tasks of the Java plugin: compile, test, jar, and build.
+4. Dependency configurations and repositories.
+5. Java toolchains and compiler options.
+6. Multi-project builds and how projects depend on one another.
+7. Task inputs/outputs, incremental builds, and build caching.
+8. Wrapper, version catalogs, and advanced build management features.
 
-Khi đọc một lệnh Gradle, hãy xác định task được yêu cầu và các task phụ thuộc cần chạy. Khi đọc một task tùy chỉnh, hãy xem đầu vào và đầu ra đã được khai báo ra sao, vì thông tin này ảnh hưởng đến khả năng incremental và cache.
+When reading a Gradle command, identify the requested task and dependent tasks that must run. When reading a custom task, check how inputs and outputs are declared, as this affects incremental behavior and caching.
 
 ### Ant
 
-Ant hữu ích để hiểu cách tự mô tả một quy trình bằng target và task, đặc biệt khi gặp dự án cũ hoặc build script tùy chỉnh. Nên học cách đọc target, thuộc tính, đường dẫn và quan hệ phụ thuộc giữa target. Ant lõi không áp đặt cùng một mô hình dependency quản lý theo tọa độ như Maven; dự án có thể kết hợp công cụ khác hoặc cơ chế riêng để quản lý thư viện.
+Ant is useful for understanding how to explicitly describe a workflow via targets and tasks, especially when encountering legacy projects or custom build scripts. Learn how to read targets, properties, paths, and target dependency relationships. Core Ant does not enforce the same coordinate-managed dependency model as Maven; projects may combine other tools or custom mechanisms to manage libraries.
 
-Nếu công việc chính là phát triển ứng dụng Java mới, thường nên ưu tiên Maven hoặc Gradle trước. Học Ant khi dự án đang sử dụng nó hoặc khi cần hiểu quy trình build được viết theo mô hình target/task.
+If your primary work is developing new Java applications, prioritizing Maven or Gradle first is usually better. Learn Ant when a project already uses it or when you need to understand build workflows written in the target/task model.
 
-## 8. Những điều không nên nhầm lẫn khi học
+## 8. Things Not to Confuse While Learning
 
-**Build tool và IDE:** IDE có thể gọi Maven hoặc Gradle, hiển thị dependency và chạy test. Tuy nhiên, cấu hình build của dự án mới là nơi cần được chia sẻ để command line và CI có thể thực hiện cùng quy trình. Không nên phụ thuộc vào một thiết lập chỉ tồn tại trên máy cá nhân trong IDE.
+**Build tools and IDEs:** IDEs can invoke Maven or Gradle, display dependencies, and run tests. However, the project's build configuration is what must be shared so command lines and CI can execute the same workflow. Do not rely on settings that exist only inside one developer's IDE.
 
-**JDK cài trên máy và Java version của dự án:** máy có thể cài nhiều JDK. Dự án cần xác định phiên bản dùng để biên dịch và phiên bản runtime dự kiến. Chỉ nhìn `java -version` trong terminal chưa chắc đã cho biết compiler toolchain mà build đang sử dụng.
+**Machine-installed JDK and project Java version:** a machine can have multiple JDKs installed. A project must specify the version used for compilation and expected runtime version. Merely checking `java -version` in the terminal does not necessarily reveal which compiler toolchain the build is using.
 
-**Wrapper và build tool:** wrapper là cơ chế khởi chạy phiên bản build tool được dự án cấu hình. Wrapper không thay thế cấu hình dependency hay logic build. Dùng wrapper giúp thành viên trong nhóm và CI giảm khác biệt về phiên bản Maven/Gradle.
+**Wrapper and build tool:** the wrapper is a launcher for the project-configured build tool version. The wrapper does not replace dependency configuration or build logic. Using the wrapper helps team members and CI reduce Maven/Gradle version differences.
 
-**Dependency khai báo trực tiếp và dependency thực tế:** thư viện có thể kéo theo dependency bắc cầu. Khi một lớp có thể compile trên máy này nhưng không compile trên máy khác, hoặc khi xuất hiện xung đột phiên bản, hãy xem dependency graph và classpath thực tế.
+**Directly declared dependencies and actual dependencies:** libraries can pull in transitive dependencies. When a class compiles on one machine but fails on another, or when a version conflict arises, inspect the dependency graph and actual classpath.
 
-**Build thành công và ứng dụng hoạt động đúng:** build thành công cho biết những bước được yêu cầu đã hoàn thành. Nó không chứng minh mọi luồng nghiệp vụ, cấu hình production, kết nối bên ngoài hay hành vi khi triển khai đều đúng. Cần test phù hợp và xác minh ở môi trường mục tiêu.
+**Successful build and properly working application:** a successful build shows that the requested steps completed. It does not prove every business flow, production configuration, external connection, or deployment behavior is correct. Appropriate tests and verification in target environments are required.
 
-**Incremental build và cache:** build nhanh hơn không đồng nghĩa mọi bước đều bị bỏ qua một cách an toàn. Khả năng bỏ qua hoặc tái sử dụng kết quả phụ thuộc vào việc công cụ biết đúng đầu vào, đầu ra và trạng thái của công việc. Một task hoặc plugin khai báo sai có thể làm kết quả cache không đáng tin cậy.
+**Incremental builds and caching:** faster builds do not mean every step is safely skipped. The ability to skip or reuse outputs depends on the tool accurately knowing inputs, outputs, and work state. A misconfigured task or plugin can make cached results unreliable.
 
-**Cú pháp giống nhau và ngữ nghĩa giống nhau:** Maven và Ant đều dùng XML nhưng có mô hình khác nhau. Maven và Gradle đều có thể chạy test nhưng biểu diễn luồng thực thi khác nhau. Hãy so sánh theo mục đích và hành vi, không chỉ theo tên lệnh.
+**Similar syntax and identical semantics:** Maven and Ant both use XML yet have different models. Maven and Gradle both run tests yet represent execution flow differently. Compare by purpose and behavior, not just command names.
 
-## 9. Cách đọc log và xử lý lỗi theo mô hình nền tảng
+## 9. How to Read Logs and Troubleshoot Using the Foundational Model
 
-Khi build thất bại, trước hết xác định bước thất bại và loại đầu vào mà bước đó sử dụng. Sau đó mới đi sâu vào cú pháp hoặc cơ chế riêng của công cụ.
+When a build fails, first identify the failing step and the type of inputs that step uses. Only then dive into tool-specific syntax or mechanisms.
 
-| Dấu hiệu | Nhóm nguyên nhân nên kiểm tra | Hướng tìm hiểu |
+| Symptom | Root Cause Category to Check | Where to Investigate |
 |---|---|---|
-| Không tìm thấy dependency | Tọa độ hoặc phiên bản sai, repository không truy cập được, xác thực hoặc proxy | Dependency declaration, repository và log phân giải dependency |
-| Không tìm thấy package/class khi compile | Dependency không nằm trong compile classpath, sai source set, sai module hoặc cấu hình compiler | Dependency scope/configuration, source directories và compiler options |
-| `Unsupported class file major version` hoặc lỗi phiên bản bytecode | JDK/compiler/runtime không tương thích với bytecode hoặc plugin đang dùng | Java toolchain, Java version và tương thích phiên bản công cụ |
-| Test không được phát hiện | Test framework, engine, naming convention hoặc cấu hình test task/plugin | Test dependency, test runner và cấu hình test |
-| Test chạy nhưng thất bại | Assertion, dữ liệu, môi trường hoặc thứ tự phụ thuộc giữa test | Test report, stack trace và điều kiện chạy test |
-| JAR thiếu class hoặc resource | Quy tắc package, resource directory hoặc plugin đóng gói | Nội dung artifact và cấu hình packaging |
-| Máy cá nhân chạy được nhưng CI thất bại | Khác biệt JDK, biến môi trường, quyền truy cập repository, hệ điều hành hoặc secret | Log CI, wrapper, toolchain và cấu hình môi trường |
+| Dependency not found | Wrong coordinates or version, unreachable repository, authentication, or proxy | Dependency declaration, repositories, and dependency resolution logs |
+| Package/class not found at compile time | Dependency missing from compile classpath, wrong source set, wrong module, or compiler config | Dependency scope/configuration, source directories, and compiler options |
+| `Unsupported class file major version` or bytecode version error | JDK/compiler/runtime incompatible with bytecode or active plugins | Java toolchain, Java version, and tool version compatibility |
+| Tests not discovered | Test framework, engine, naming convention, or test task/plugin config | Test dependencies, test runner, and test configuration |
+| Tests run but fail | Assertions, data, environment, or ordering dependencies between tests | Test reports, stack traces, and test execution conditions |
+| JAR missing classes or resources | Packaging rules, resource directories, or packaging plugins | Artifact contents and packaging configuration |
+| Works locally but fails on CI | Differences in JDK, environment variables, repository permissions, OS, or secrets | CI logs, wrapper, toolchain, and environment configuration |
 
-Một quy trình xử lý lỗi có thể áp dụng với mọi build tool:
+A troubleshooting workflow applicable to any build tool:
 
-1. Đọc phần đầu và phần cuối log để tìm lệnh được gọi, bước thất bại và thông báo nguyên nhân gần nhất.
-2. Phân loại lỗi: cấu hình, dependency, compiler, test, packaging hay môi trường.
-3. Kiểm tra đúng đầu vào của bước đó: file nguồn, classpath, repository, JDK, biến môi trường hoặc output từ bước trước.
-4. Dùng lệnh chẩn đoán của công cụ để lấy thêm thông tin khi cần.
-5. Sửa nguyên nhân nhỏ nhất có thể, chạy lại bước liên quan rồi chạy lại quy trình cần thiết.
+1. Read the beginning and end of the log to find the invoked command, failing step, and nearest cause message.
+2. Categorize the error: configuration, dependency, compiler, test, packaging, or environment.
+3. Check the exact inputs of that step: source files, classpath, repository, JDK, environment variables, or outputs from previous steps.
+4. Use the tool's diagnostic commands to gather more info when needed.
+5. Fix the smallest possible cause, re-run the relevant step, and then re-run the required workflow.
 
-Một số lệnh hỗ trợ chẩn đoán thường gặp:
+Common diagnostic helper commands:
 
 ```bash
-# Maven: hiển thị cây dependency
+# Maven: display dependency tree
 ./mvnw dependency:tree
 
-# Maven: hiển thị POM hiệu lực sau kế thừa và áp dụng cấu hình
+# Maven: display effective POM after inheritance and applied configuration
 ./mvnw help:effective-pom
 
-# Gradle: liệt kê task
+# Gradle: list tasks
 ./gradlew tasks
 
-# Gradle: xem dependency của configuration runtimeClasspath
+# Gradle: inspect dependencies of runtimeClasspath configuration
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Gradle: xem vì sao một dependency được chọn
+# Gradle: inspect why a dependency was selected
 ./gradlew dependencyInsight --dependency junit --configuration testRuntimeClasspath
 ```
 
-Tên configuration hoặc plugin có thể khác theo loại dự án. Nếu một lệnh chẩn đoán không có sẵn, hãy kiểm tra plugin và phiên bản mà dự án đang dùng.
+Configuration or plugin names may vary by project type. If a diagnostic command is unavailable, check which plugins and versions the project uses.
 
-## 10. Thói quen giúp build ổn định và dễ chia sẻ
+## 10. Habits That Keep Builds Stable and Shareable
 
-- Dùng wrapper đi cùng repository thay vì dựa vào phiên bản build tool cài toàn cục.
-- Khai báo rõ Java version hoặc toolchain mà dự án yêu cầu.
-- Kiểm soát phiên bản dependency; tránh để build tự chọn phiên bản không xác định.
-- Giữ secret và thông tin xác thực ngoài file cấu hình được commit.
-- Dùng cùng lệnh build ở máy cá nhân và CI khi có thể.
-- Đọc dependency graph khi có xung đột hoặc khi thư viện xuất hiện ngoài dự kiến.
-- Đảm bảo build không phụ thuộc vào file sinh ra thủ công trên máy của một thành viên.
-- Xem artifact và test report sau khi build để xác nhận đúng đầu ra cần thiết.
-- Chỉ tối ưu incremental build hoặc cache sau khi đã hiểu đầu vào, đầu ra và tính đúng đắn của từng bước.
+- Use the wrapper included with the repository instead of relying on a globally installed build tool version.
+- Explicitly declare the Java version or toolchain required by the project.
+- Control dependency versions; avoid letting builds pick undetermined versions automatically.
+- Keep secrets and credentials out of committed configuration files.
+- Use the same build commands locally and in CI whenever possible.
+- Read the dependency graph when conflicts occur or unexpected libraries appear.
+- Ensure builds do not depend on files manually generated on one team member's machine.
+- Inspect artifacts and test reports after building to confirm the required outputs.
+- Optimize incremental builds or caching only after understanding each step's inputs, outputs, and correctness.
 
-Build tái lập không chỉ là việc hai lần chạy cho cùng một thông báo thành công. Mục tiêu là kiểm soát các yếu tố có thể làm thay đổi kết quả: mã nguồn, dependency, phiên bản build tool, JDK, cấu hình và môi trường. Mức độ tái lập tuyệt đối còn phụ thuộc plugin, timestamp, hệ điều hành và các công cụ bên ngoài, vì vậy cần xác định yêu cầu của dự án thay vì giả định rằng mọi build đều tự động hoàn toàn giống nhau.
+Repeatable builds are not merely about two runs printing the same success message. The goal is controlling factors that can change results: source code, dependencies, build tool version, JDK, configuration, and environment. Absolute reproducibility also depends on plugins, timestamps, operating systems, and external tools, so define the project's requirements rather than assuming every build is automatically completely identical.
 
-## 11. Tự kiểm tra mức độ sẵn sàng
+## 11. Readiness Self-Check
 
-Trước khi chuyển sang học sâu một công cụ, hãy thử giải thích bằng lời của mình các câu hỏi sau:
+Before moving on to study a single tool in depth, try explaining these questions in your own words:
 
-1. Build tool nhận những đầu vào nào và tạo ra những đầu ra nào trong một dự án Java?
-2. Compiler, JVM và build tool giữ những vai trò khác nhau ra sao?
-3. Dependency khác repository ở điểm nào? Dependency bắc cầu là gì?
-4. Vì sao compile, test và package cần được tổ chức theo quan hệ phụ thuộc?
-5. Plugin bổ sung khả năng gì cho build tool?
-6. Artifact là gì và làm thế nào xác định file artifact của dự án?
-7. Maven phase khác plugin goal như thế nào?
-8. Gradle task và task graph có vai trò gì?
-9. Ant target khác task như thế nào?
-10. Vì sao không nên coi Maven scope và Gradle configuration là các tên gọi có thể thay thế trực tiếp cho nhau?
-11. Wrapper giúp nhóm kiểm soát điều gì?
-12. Khi build thất bại trên CI nhưng thành công ở máy cá nhân, cần so sánh những yếu tố nào?
+1. Which inputs does a build tool take and which outputs does it produce in a Java project?
+2. What different roles do the compiler, JVM, and build tool play?
+3. How does a dependency differ from a repository? What is a transitive dependency?
+4. Why do compile, test, and package need to be organized by dependency relationships?
+5. What capabilities do plugins add to a build tool?
+6. What is an artifact and how do you locate a project's artifact file?
+7. How does a Maven phase differ from a plugin goal?
+8. What roles do Gradle tasks and the task graph play?
+9. How does an Ant target differ from a task?
+10. Why should Maven scopes and Gradle configurations not be treated as directly interchangeable names?
+11. What does the Wrapper help teams control?
+12. When a build fails on CI yet succeeds locally, which factors should be compared?
 
-Nếu có thể trả lời các câu hỏi nền tảng mà không cần nhớ cú pháp cụ thể, bạn đã có cơ sở để học Maven hoặc Gradle. Khi chuyển sang công cụ khác, hãy giữ nguyên mô hình tư duy về dependency, đầu vào/đầu ra, quy trình và artifact; sau đó học cách công cụ mới đặt tên, cấu hình và thực thi từng phần.
+If you can answer the foundational questions without having to recall specific syntax, you have a solid basis to learn Maven or Gradle. When switching to another tool, keep the mental model of dependencies, inputs/outputs, workflows, and artifacts; then learn how the new tool names, configures, and executes each part.
 
-## 12. Thứ tự ưu tiên khi tiếp tục học
+## 12. Priority Order for Continuing Learning
 
-Một lộ trình thực hành ngắn gọn có thể triển khai như sau:
+A concise practical roadmap can be carried out as follows:
 
-| Thứ tự | Nội dung | Sản phẩm thực hành |
+| Order | Topic | Practical Deliverable |
 |---|---|---|
-| 1 | JDK, `javac`, `java`, JAR và classpath | Biên dịch và chạy được một ứng dụng Java nhỏ bằng terminal |
-| 2 | Project, source/resource, dependency và artifact | Vẽ được luồng build và chỉ ra đầu vào/đầu ra của từng bước |
-| 3 | Một công cụ chính: Maven hoặc Gradle | Build, test và package một dự án bằng wrapper |
-| 4 | Dependency graph, plugin, compiler và test | Thêm thư viện, xem dependency và xử lý một lỗi cấu hình đơn giản |
-| 5 | Multi-module, toolchain và cấu hình môi trường | Tạo hoặc đọc được dự án có nhiều module và Java version rõ ràng |
-| 6 | CI, cache và publishing | Chạy build trên CI và lưu artifact/test report |
-| 7 | Công cụ thứ hai hoặc Ant khi cần | Ánh xạ khái niệm đã biết sang mô hình và cú pháp mới |
+| 1 | JDK, `javac`, `java`, JAR, and classpath | Compile and run a small Java application via the terminal |
+| 2 | Project, source/resources, dependencies, and artifacts | Draw the build flow and identify each step's inputs/outputs |
+| 3 | One primary tool: Maven or Gradle | Build, test, and package a project using the wrapper |
+| 4 | Dependency graph, plugins, compiler, and tests | Add a library, inspect dependencies, and fix a simple configuration error |
+| 5 | Multi-module, toolchain, and environment configuration | Create or read a multi-module project with an explicit Java version |
+| 6 | CI, caching, and publishing | Run builds on CI and archive artifacts/test reports |
+| 7 | Second tool or Ant when needed | Map known concepts onto the new model and syntax |
 
-Hãy ưu tiên hiểu nguyên nhân của mỗi cấu hình thay vì ghi nhớ danh sách lệnh dài. Khi một công cụ thay đổi cú pháp hoặc dự án sử dụng plugin mới, kiến thức nền tảng vẫn giúp bạn đặt đúng câu hỏi: bước nào đang chạy, cần đầu vào gì, dependency nào được dùng, và kết quả nào được tạo ra. Đó là nền tảng để đọc, xây dựng và bảo trì quy trình build Java trong nhiều dự án khác nhau.
+Prioritize understanding the reason behind each configuration rather than memorizing long lists of commands. When a tool changes syntax or a project uses a new plugin, foundational knowledge still helps you ask the right questions: which step is running, which inputs are needed, which dependencies are used, and which outputs are produced. That is the foundation for reading, building, and maintaining Java build workflows across diverse projects.

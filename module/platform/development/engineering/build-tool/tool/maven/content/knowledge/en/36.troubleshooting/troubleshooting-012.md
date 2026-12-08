@@ -1,35 +1,35 @@
-# Khác biệt giữa máy cá nhân, IDE và CI do Maven settings hoặc profile
+# Differences Between Workstation, IDE, and CI Caused by Maven Settings or Profiles
 
-## 1. Cùng một Git commit nhưng ba kết quả build khác nhau
+## 1. Same Git Commit, Three Different Build Results
 
-Trong nhóm **Chẩn đoán lỗi**, một hiện tượng khó chịu là:
+In **Troubleshooting**, a frustrating phenomenon is:
 
-- Ở terminal máy cá nhân, chạy `mvn clean verify` được **BUILD SUCCESS**.
-- Trong IntelliJ IDEA/Eclipse, Maven import hoặc test báo lỗi dù source code không đổi.
-- Trên CI, chạy cùng lệnh nhìn bề ngoài nhưng bị `401 Unauthorized`, `Could not resolve artifact`, không tìm thấy plugin, không dùng đúng Java version hoặc chỉ một profile bị kích hoạt khiến test thất bại.
+- On a personal terminal, `mvn clean verify` gives **BUILD SUCCESS**.
+- In IntelliJ IDEA/Eclipse, Maven import or tests report errors even though source code is unchanged.
+- On CI, running what looks like the same command hits `401 Unauthorized`, `Could not resolve artifact`, missing plugins, wrong Java version, or a single profile activates and causes tests to fail.
 
-**Nguyên nhân thường không nằm ở một dòng Java duy nhất.** Maven tạo **effective build** từ nhiều nguồn: POM parent/child, global/user settings, profiles active, command-line user properties, Maven/JDK versions, environment variables, dependency repositories và cache. IDE còn có lựa chọn Maven distribution, settings file, importer JDK và test runner riêng. CI có thể dùng settings được tạo động và không có secrets như máy developer.
+**The cause usually does not sit in a single line of Java.** Maven builds the **effective build** from multiple inputs: parent/child POMs, global/user settings, active profiles, command-line user properties, Maven/JDK versions, environment variables, dependency repositories, and caches. IDEs also maintain their own Maven distribution choice, settings file, importer JDK, and test runners. CI may inject dynamically generated settings and omit developer secrets.
 
-Cần phân biệt:
+We must distinguish:
 
-> **Cùng source code + cùng câu lệnh hiển thị** chưa chắc là **cùng effective settings, active profiles, effective POM, JDK, dependency cache và goal execution**.
+> **Same source code + same visible command** does not necessarily mean **same effective settings, active profiles, effective POM, JDK, dependency cache, and goal execution**.
 
-Mục tiêu bài này là dùng **bằng chứng so sánh được** thay vì đoán hoặc xóa toàn bộ cache.
+The goal of this lesson is using **comparable evidence** instead of guessing or wiping entire caches.
 
-### Sau bài học bạn có thể
+### After this lesson you will be able to
 
-1. Giải thích khác biệt giữa `pom.xml`, global `settings.xml`, user `settings.xml` và profiles.
-2. Xác định profile nào được kích hoạt từ POM, settings, CLI, JDK, OS hoặc property.
-3. Phân biệt `-s`, `-gs`, `-P`, `-D`, `-f`, local repository và mirror.
-4. Dùng Maven Help Plugin để xem **active profiles, effective settings, effective POM** một cách an toàn.
-5. So sánh terminal, IDE và CI về Maven distribution/JDK/settings/runner.
-6. Chạy dự án Java 17 có hai chế độ `dev` và `ci` thông qua filtered resource và JUnit 5.
-7. Xử lý các lỗi điển hình: 401/403, cache SNAPSHOT stale, thiếu plugins, profile vô tình active, offline mode, sai JDK.
-8. Thiết kế CI dùng **profile tường minh** và có báo cáo chẩn đoán không làm lộ credentials.
+1. Explain differences among `pom.xml`, global `settings.xml`, user `settings.xml`, and profiles.
+2. Identify which profiles are activated from POM, settings, CLI, JDK, OS, or properties.
+3. Distinguish `-s`, `-gs`, `-P`, `-D`, `-f`, local repositories, and mirrors.
+4. Use Maven Help Plugin to safely inspect **active profiles, effective settings, and effective POM**.
+5. Compare terminal, IDE, and CI across Maven distribution/JDK/settings/runner.
+6. Run a Java 17 project with `dev` and `ci` modes via filtered resources and JUnit 5.
+7. Handle typical failures: 401/403, stale SNAPSHOT caches, missing plugins, accidentally active profiles, offline mode, wrong JDK.
+8. Design CI with **explicit profiles** and diagnostic reporting that never exposes credentials.
 
-Bài dùng **Maven 3.9.x**, **Java 17**, JUnit Jupiter **5.11.4** và Maven Help Plugin **3.5.2** để minh họa. Những phiên bản được ghim nhằm minh bạch, không khẳng định đây là bộ version mới nhất trong mọi hệ thống.
+This guide uses **Maven 3.9.x**, **Java 17**, JUnit Jupiter **5.11.4**, and Maven Help Plugin **3.5.2** for illustration. Pinned versions ensure transparency, not a claim that they are the latest across all systems.
 
-## 2. Bản đồ cấu hình Maven: dữ liệu đến từ đâu?
+## 2. Maven Configuration Map: Where Does Data Come From?
 
 ```text
                       project source
@@ -58,90 +58,90 @@ Bài dùng **Maven 3.9.x**, **Java 17**, JUnit Jupiter **5.11.4** và Maven Help
                artifact / reports / exit code
 ```
 
-Đây là **sơ đồ khái niệm**, không phải thứ tự precedence tuyệt đối cho mọi field. Ví dụ mirror selection, plugin resolution, POM properties và JVM system properties có những quy tắc khác nhau; cần kiểm chứng bằng các công cụ Help Plugin và Maven logs.
+This is a **conceptual diagram**, not an absolute precedence order for every field. For example, mirror selection, plugin resolution, POM properties, and JVM system properties follow distinct rules; verify with Help Plugin tools and Maven logs.
 
-### 2.1. pom.xml giữ những gì?
+### 2.1. What does `pom.xml` hold?
 
-`pom.xml` là **project model**, thường chứa:
+`pom.xml` is the **project model**, typically containing:
 
 - `groupId/artifactId/version/packaging`.
-- `dependencies` và `dependencyManagement`.
-- `build/plugins` và `pluginManagement`.
-- Profiles liên quan đến **cách build project** (compiler, resources, tests, packaging).
-- `repositories` và `pluginRepositories` khi có lý do được phép.
-- `distributionManagement` dành cho đích upload/publish.
+- `dependencies` and `dependencyManagement`.
+- `build/plugins` and `pluginManagement`.
+- Profiles governing **how the project builds** (compiler, resources, tests, packaging).
+- `repositories` and `pluginRepositories` when justified and permitted.
+- `distributionManagement` for upload/publish targets.
 
-POM thông thường được commit vào Git. Không đặt token thật, mật khẩu, user-specific absolute paths hoặc cấu hình máy cá nhân vào đây.
+The POM is normally committed to Git. Never place real tokens, passwords, user-specific absolute paths, or personal machine configs here.
 
-### 2.2. global settings.xml
+### 2.2. Global `settings.xml`
 
-Với Maven 3.x, vị trí thông thường:
+In Maven 3.x, the standard location is:
 
 ```text
 ${maven.home}/conf/settings.xml
 ```
 
-Đây là settings đi kèm **bản cài đặt Maven**. Nếu IDE dùng một Maven bundled khác hoặc CI cài Maven ở đường dẫn khác, global settings có thể khác.
+These settings ship with the **Maven installation**. If an IDE uses a different bundled Maven or CI installs Maven elsewhere, global settings may differ.
 
-### 2.3. user settings.xml
+### 2.3. User `settings.xml`
 
-Vị trí thông thường:
+Standard location:
 
 ```text
 ${user.home}/.m2/settings.xml
 ```
 
-Đây là settings theo **tài khoản OS chạy Maven**, có thể chứa proxies, mirror, localRepository, repositories/profiles và server credentials.
+These settings belong to the **OS account running Maven**, and can contain proxies, mirrors, `localRepository`, repositories/profiles, and server credentials.
 
-Khi có cả global và user settings, Maven **merge** chúng; cấu hình **user-specific có ưu thế** trước global ở những phần trùng phù hợp. Một CI runner dùng home directory khác sẽ không tự có file settings của developer.
+When both global and user settings exist, Maven **merges** them; **user-specific** settings generally take precedence on overlapping sections. A CI runner using a different home directory will not automatically have a developer's settings file.
 
-### 2.4. IDE không phải một lớp settings chuẩn mới của Maven core
+### 2.4. An IDE is not a new standard settings layer in Maven core
 
-IDE có thể cấu hình:
-- Maven distribution: bundled, external hoặc Maven Wrapper.
-- User settings file được chọn và local repository path.
-- Maven importer JDK và runner JDK.
-- Profiles được bật trong Maven tool window.
-- Runner là **IDE-native JUnit** hay Maven Surefire/Failsafe.
-- Workspace environment variables và JDK/OS.
+An IDE can configure:
+- Maven distribution: bundled, external, or Maven Wrapper.
+- Selected user settings file and local repository path.
+- Maven importer JDK and runner JDK.
+- Checked profiles in the Maven tool window.
+- Runner choice: **IDE-native JUnit** vs. Maven Surefire/Failsafe.
+- Workspace environment variables and JDK/OS.
 
-Những lựa chọn này **thay đổi cách Maven được gọi và môi trường của Maven**, chứ không thêm một định dạng POM riêng do Maven core định nghĩa.
+These choices **change how Maven is invoked and its environment**, rather than adding a new POM format defined by Maven core.
 
-### 2.5. CI settings là gì?
+### 2.5. What are CI settings?
 
-CI thường:
-1. Checkout cùng source từ Git.
-2. Setup JDK/Maven ở runner.
-3. Tạo/cấp **user settings.xml riêng** (có mirrors, servers, credentials, repositories).
-4. Chạy một tập profiles, `-D` properties và goals.
-5. Dùng local cache tạm hoặc cache phục hồi.
-6. Upload logs/reports.
+CI typically:
+1. Checks out the same source from Git.
+2. Provisions JDK/Maven on the runner.
+3. Generates/supplies an **isolated user `settings.xml`** (with mirrors, servers, credentials, repositories).
+4. Passes a specific set of profiles, `-D` properties, and goals.
+5. Uses an ephemeral or restored local cache.
+6. Uploads logs/reports.
 
-Vì vậy CI **không tự giống máy developer**, kể cả khi YAML chỉ có dòng `mvn clean verify`.
+Hence CI **is not automatically identical to a developer machine**, even when the YAML says only `mvn clean verify`.
 
-## 3. Những loại cấu hình thường gây chênh lệch
+## 3. Configurations That Frequently Diverge
 
-| Hạng mục | Máy cá nhân | IDE | CI | Triệu chứng |
+| Item | Workstation | IDE | CI | Symptom |
 | --- | --- | --- | --- | --- |
-| Maven version | Maven đã cài global | Bundled/external/wrapper | Setup action/container | Plugin behavior khác |
-| JDK chạy Maven | `JAVA_HOME` shell | Importer/runner JDK | Setup-java/container | `release version 17 not supported` |
-| Global settings | Maven installation A | Maven installation B | Maven installation C | Mirror/proxy khác |
-| User settings | `~/.m2/settings.xml` | IDE custom path | CI-generated settings | 401 hoặc repo không tìm thấy |
-| Active profiles | Auto hoặc `-Pdev` | Tick trong tool window | `-Pci`/settings | Resource/test behavior khác |
-| CLI properties | `-D...` thủ công | Run configuration | YAML/env flags | Tham số test khác |
-| Local repository | Cache lâu ngày | Cache IDE khai báo | Cache rỗng/tạm | Missing/stale SNAPSHOT |
-| Repositories/mirrors | VPN/private repo | Mirror khác | Proxy/firewall/allowlist | 403, 404, timeout |
-| Offline mode | `-o` hoặc settings | Offline checkbox | Runner không có Internet | Không resolve plugin |
-| Goals | `test` | IDE native JUnit | `verify` | Failsafe/quality gate khác |
-| Locale/timezone | Máy dev | IDE JVM | Runner UTC | Tests phụ thuộc clock |
-| File path/case | Windows/macOS | IDE workspace | Linux runner | Resource not found |
-| Environment variables | Shell profile | IDE launch env | CI secrets | Activation khác |
+| Maven version | Globally installed Maven | Bundled/external/wrapper | Setup action/container | Different plugin behavior |
+| JDK running Maven | Shell `JAVA_HOME` | Importer/runner JDK | Setup-java/container | `release version 17 not supported` |
+| Global settings | Maven install A | Maven install B | Maven install C | Different mirror/proxy |
+| User settings | `~/.m2/settings.xml` | IDE custom path | CI-generated settings | 401 or repo not found |
+| Active profiles | Auto or `-Pdev` | Tool window checkboxes | `-Pci`/settings | Different resource/test behavior |
+| CLI properties | Manual `-D...` | Run configuration | YAML/env flags | Different test parameters |
+| Local repository | Long-lived cache | IDE-configured cache | Empty/ephemeral cache | Missing/stale SNAPSHOT |
+| Repositories/mirrors | VPN/private repo | Different mirror | Proxy/firewall/allowlist | 403, 404, timeout |
+| Offline mode | `-o` or settings | Offline checkbox | Runner lacks Internet | Cannot resolve plugin |
+| Goals | `test` | IDE native JUnit | `verify` | Different Failsafe/quality gates |
+| Locale/timezone | Dev machine | IDE JVM | UTC runner | Clock-dependent tests |
+| File path/casing | Windows/macOS | IDE workspace | Linux runner | Resource not found |
+| Environment variables | Shell profile | IDE launch env | CI secrets | Different activation |
 
-**Nên kiểm tra theo thứ tự:** Maven/JDK và settings → active profiles/effective POM → repositories/cache → goals/tests → plugin cụ thể. Đừng bắt đầu bằng việc xóa cache hoặc nâng tất cả plugins khi chưa có bằng chứng.
+**Check in order:** Maven/JDK and settings → active profiles/effective POM → repositories/cache → goals/tests → specific plugins. Do not start by wiping caches or bumping all plugins without evidence.
 
-## 4. settings.xml: những phần có ảnh hưởng lớn nhất
+## 4. `settings.xml`: The Sections with Highest Impact
 
-Trong Maven 3.x, settings thường có:
+In Maven 3.x, settings typically look like:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -155,29 +155,29 @@ Trong Maven 3.x, settings thường có:
 </settings>
 ```
 
-Đây chỉ là **cấu trúc minh họa**, không phải một file có thể dùng nguyên văn vì dấu `...` không phải giá trị thật.
+This is an **illustrative skeleton only**, not a file usable verbatim since `...` are placeholders.
 
-### 4.1. localRepository
+### 4.1. `localRepository`
 
-Giá trị mặc định thường là:
+Default value is typically:
 
 ```text
 ${user.home}/.m2/repository
 ```
 
-Một máy đã có dependency SNAPSHOT/parent/plugin cached có thể build thành công, trong khi CI cache sạch phải tải từ remote và gặp 401 hoặc lỗi artifact missing.
+A workstation with a cached SNAPSHOT/parent/plugin passes, while clean-cache CI must fetch from remote and hits 401 or missing artifact errors.
 
-Thay local repository chỉ đổi **nơi Maven lưu và lấy cache**, không sửa lỗi repository URL/server ID hoặc artifact version sai. Có thể chỉ định tạm bằng:
+Changing `localRepository` only moves **where Maven reads and writes cache**; it does not fix wrong repository URLs, server IDs, or artifact versions. You can override temporarily via:
 
 ```bash
 mvn -B -ntp -Dmaven.repo.local=/path/to/isolated-repo clean verify
 ```
 
-Thay `/path/to/isolated-repo` bằng thư mục hợp lệ cho OS. Lệnh này tạo/populate cache mới, có thể tải nhiều dependencies và mất thời gian; chỉ dùng khi cần cô lập nguyên nhân, không xóa cache chính.
+Replace `/path/to/isolated-repo` with a valid directory for your OS. This creates/populates a fresh cache, triggering downloads that take time; use only to isolate causes without deleting the main cache.
 
-### 4.2. mirrors
+### 4.2. `mirrors`
 
-Ví dụ cấu hình **khái niệm**:
+Conceptual configuration example:
 
 ```xml
 <mirrors>
@@ -189,22 +189,22 @@ Ví dụ cấu hình **khái niệm**:
 </mirrors>
 ```
 
-- Mirror có thể **thay đổi nơi Maven lấy dependencies và plugins**.
-- `mirrorOf=central` áp dụng cho Maven Central theo ID, không phải tất cả endpoints.
-- `mirrorOf=*` có thể điều hướng nhiều remote repositories qua cùng một manager.
-- Repository `id` để tìm download endpoint và effective mirror ID có thể khác nhau.
-- Một mirror hỏng, thiếu quyền hoặc chỉ cache một phần artifacts có thể gây lỗi ở CI/IDE.
+- Mirrors can **change where Maven fetches dependencies and plugins**.
+- `mirrorOf=central` applies to Maven Central by ID, not all endpoints.
+- `mirrorOf=*` redirects many remote repositories through a single manager.
+- The download endpoint's repository `id` and effective mirror ID can differ.
+- A broken, unauthorized, or partially caching mirror breaks CI/IDE builds.
 
-**Không dùng domain trong ví dụ để tải artifact:** `example.invalid` là domain vô hiệu được chọn cố ý. POM lab runnable ở phần sau **không yêu cầu mirror này**.
+**Do not use the domain in this example to download artifacts:** `example.invalid` is intentionally invalid. The runnable lab POM later **does not require this mirror**.
 
-Mirror của Maven Resolver **không mặc nhiên thay thế** đích `distributionManagement` mà Maven Deploy Plugin dùng để publish.
+Maven Resolver mirrors **do not automatically replace** the `distributionManagement` target used by Maven Deploy Plugin to publish.
 
-### 4.3. servers và credentials
+### 4.3. `servers` and credentials
 
-`servers/server/id` cần khớp repository/mirror ID mà Maven resolver hoặc deploy plugin sử dụng. Dùng credentials ngoài Git:
+`servers/server/id` must match the repository/mirror ID used by Maven Resolver or Deploy Plugin. Keep credentials outside Git:
 
 ```xml
-<!-- ĐOẠN MINH HỌA: đặt trong user/CI settings, không commit -->
+<!-- ILLUSTRATIVE SNIPPET: put in user/CI settings, never commit -->
 <servers>
     <server>
         <id>company-mirror</id>
@@ -214,55 +214,55 @@ Mirror của Maven Resolver **không mặc nhiên thay thế** đích `distribut
 </servers>
 ```
 
-Khi developer có token nhưng CI không được cấp:
-- Local build PASS nhờ auth.
-- CI báo **401** hoặc **403**.
-- Sửa bằng đúng credential injection, scope, expiry, server ID.
-- **Không nhúng token vào `pom.xml` hoặc `-Dpassword=...` để workaround**.
+When a developer has a token yet CI is not granted one:
+- Local build PASSES via auth.
+- CI reports **401** or **403**.
+- Fix via proper credential injection, scopes, expiry, and server IDs.
+- **Never embed tokens in `pom.xml` or `-Dpassword=...` as a workaround**.
 
-### 4.4. proxies, offline và plugin repositories
+### 4.4. `proxies`, offline, and plugin repositories
 
-- `<proxies>` ảnh hưởng kết nối Maven tới remote servers trong môi trường đi qua proxy.
-- `<offline>true</offline>` hoặc Maven `-o` cấm truy cập network; artifacts chưa cached sẽ không resolve.
-- `repositories` cho dependencies và `pluginRepositories` cho Maven plugins có vai trò khác nhau; khai báo dependency repo đúng chưa chắc đủ cho một plugin từ private plugin repo.
-- IDE có thể bật **Work offline** dù terminal không có `-o`.
-- CI corporate network có thể yêu cầu custom CA truststore/TLS settings; không “sửa” lỗi chứng chỉ bằng cách tắt xác minh TLS.
+- `<proxies>` affects Maven connections to remote servers behind a proxy.
+- `<offline>true</offline>` or `-o` forbids network access; uncached artifacts fail to resolve.
+- `repositories` (project dependencies) and `pluginRepositories` (Maven plugins) serve separate roles; declaring a dependency repo alone does not cover a plugin from a private plugin repo.
+- IDEs can have **Work offline** enabled even when the terminal runs without `-o`.
+- Corporate CI networks may require custom CA truststore/TLS setup; never “fix” certificate errors by disabling TLS verification.
 
-### 4.5. settings profile không giống POM profile
+### 4.5. Settings profile differs from POM profile
 
-Một profile trong `settings.xml` chỉ có những phần thích hợp ở phạm vi môi trường:
+A profile inside `settings.xml` accepts only environment-scoped sections:
 - `activation`
 - `properties`
 - `repositories`
 - `pluginRepositories`
 
-Không đặt tùy tiện `<build><plugins>` hoặc `<dependencies>` vào settings profile như ở POM; chúng không thuộc mô hình settings profile.
+Do not randomly put `<build><plugins>` or `<dependencies>` inside a settings profile like in a POM; they do not belong to the settings profile schema.
 
-**Chốt:** Đặt **build logic portable** vào POM; đặt **network/auth/local machine policy** vào settings. Một settings profile vẫn có thể cung cấp properties được POM sử dụng, vì thế nó **có thể làm kết quả build khác nhau**.
+**Bottom line:** put **portable build logic** in the POM; put **network/auth/local machine policy** in settings. A settings profile can still supply properties consumed by the POM, so it **can alter build outputs**.
 
-## 5. Maven profiles: activation là nguồn lệch lớn nhất
+## 5. Maven Profiles: Activation Is the Biggest Source of Drift
 
-Profile là một bộ thay đổi có điều kiện lên effective build. Profiles có thể khai báo:
-- Trong `pom.xml` của project (per project).
-- Trong global/user `settings.xml`.
-- Một số phiên bản Maven cũ từng có cơ chế ngoài POM; không xem đó là hướng dẫn chuẩn mới.
+A profile is a conditional set of overrides applied to the effective build. Profiles can be declared:
+- In the project's `pom.xml` (per project).
+- In global/user `settings.xml`.
+- Legacy Maven versions had external profile mechanisms; do not rely on them as modern practice.
 
-### 5.1. Active bằng -P
+### 5.1. Activating with `-P`
 
 ```bash
 mvn -B -ntp -Pci clean verify
 mvn -B -ntp -Pdev clean verify
 ```
 
-`-P` bật profile theo ID. Nhiều profile có thể được chỉ định bằng dấu phẩy:
+`-P` enables profiles by ID. Multiple profiles are comma-separated:
 
 ```bash
 mvn -B -ntp -Pci,quality clean verify
 ```
 
-Nếu `quality` không có trên project/settings, tính nghiêm ngặt khác giữa Maven versions. Maven 4 có cách đánh dấu optional profile bằng prefix `?`; không dùng một profile ID không tồn tại rồi mặc định Maven sẽ chạy đủ quality gates.
+If `quality` does not exist in project/settings, strictness varies across Maven versions. Maven 4 adds optional-profile syntax with prefix `?`; never pass a non-existent profile ID assuming Maven ran all quality gates.
 
-### 5.2. Active-by-default
+### 5.2. `activeByDefault`
 
 ```xml
 <profile>
@@ -276,14 +276,14 @@ Nếu `quality` không có trên project/settings, tính nghiêm ngặt khác gi
 </profile>
 ```
 
-Ở POM này, `dev` có thể active mặc định. **Khi một profile khác trong cùng POM được kích hoạt**, ví dụ `ci`, các active-by-default profiles trong POM đó được **tắt tự động**.
+In this POM, `dev` is active by default. **Whenever another profile in the same POM is activated**, e.g. `ci`, `activeByDefault` profiles in that POM are **automatically deactivated**.
 
-Đây là nguyên nhân:
-- Terminal không truyền `-P` → `dev` active.
-- CI truyền `-Pci` → `dev` inactive, `ci` active.
-- Resource filtering/test behavior khác dù cùng source.
+This explains:
+- Terminal without `-P` → `dev` active.
+- CI passing `-Pci` → `dev` inactive, `ci` active.
+- Filtered resources/tests behave differently despite identical source.
 
-### 5.3. Active bằng settings.xml
+### 5.3. Activating via `settings.xml`
 
 ```xml
 <activeProfiles>
@@ -291,22 +291,22 @@ Nếu `quality` không có trên project/settings, tính nghiêm ngặt khác gi
 </activeProfiles>
 ```
 
-Trong user settings, danh sách này bật profile theo ID cho Maven session. Một profile `ci` có thể được định nghĩa trong POM; khi settings kích hoạt nó, ngay cả lệnh terminal **không có `-Pci`** vẫn có thể dùng `ci`.
+In user settings, this list activates profiles by ID for the Maven session. A `ci` profile may be defined in the POM; when settings activates it, even a terminal command **without `-Pci`** runs in `ci` mode.
 
-Vì thế **chỉ nhìn dòng command là chưa đủ**; phải xem effective settings và active-profiles.
+Hence **reading the command line alone is not enough**; inspect effective settings and `active-profiles`.
 
-Nếu settings có profile cùng ID với POM và cùng hoạt động, profile settings có thể ưu tiên ở các trường thích hợp. **Tránh đặt cùng ID cho hai nội dung cấu hình khác ngữ nghĩa** và xác nhận effective model thay vì dựa vào trực giác.
+If settings defines a profile with the same ID as a POM profile and both are active, settings profile properties can take precedence in applicable fields. **Avoid reusing the same ID for two semantically different configurations** and inspect the effective model instead of relying on intuition.
 
 ### 5.4. Implicit activation
 
-Maven có thể tự bật profile dựa vào:
-- JDK version chạy Maven.
+Maven can auto-activate profiles based on:
+- JDK version running Maven.
 - OS family/name/arch/version.
-- JVM/system/CLI property, ví dụ `-Denv=ci`.
-- Sự tồn tại hoặc không tồn tại của file.
-- Các điều kiện được Maven version hỗ trợ khác.
+- JVM/system/CLI property, e.g. `-Denv=ci`.
+- File existence or non-existence.
+- Other conditions supported by the Maven version.
 
-Ví dụ POM profile dựa vào property:
+Example POM profile based on a property:
 
 ```xml
 <profile>
@@ -323,17 +323,17 @@ Ví dụ POM profile dựa vào property:
 </profile>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 mvn -Dbuild.environment=ci verify
 ```
 
-profile có thể active. Nếu CI quên user property hoặc IDE không truyền nó, profile không active. Vì thế, với môi trường phát hành, **explicit `-Pci` thường dễ audit hơn activation quá phụ thuộc máy**.
+the profile activates. If CI forgets the user property or the IDE omits it, the profile stays inactive. Thus, for release environments, **explicit `-Pci` is easier to audit than machine-dependent activations**.
 
-### 5.5. JDK, OS và file activation: thận trọng khi chuyển máy
+### 5.5. JDK, OS, and file activation: caution across machines
 
-Một profile có:
+A profile with:
 
 ```xml
 <activation>
@@ -341,34 +341,34 @@ Một profile có:
 </activation>
 ```
 
-có thể active khi Maven chạy trên JDK 17 nhưng không active với JDK 21, dù `maven.compiler.release=17`.
+activates when Maven runs on JDK 17 yet stays inactive on JDK 21, even when `maven.compiler.release=17`.
 
-Một profile theo OS Windows có thể active ở máy developer nhưng không active trong Linux CI. Một profile theo `<file><exists>...` có thể active do file local còn sót nhưng CI checkout mới không có.
+A Windows OS profile activates on a developer laptop yet stays inactive on Linux CI. A `<file><exists>...` profile can activate due to a leftover local file absent on a clean CI checkout.
 
-**Không hardcode absolute user paths vào profile activation trong POM** nếu mục tiêu là build portable. Nếu phải có file theo môi trường, log giá trị không nhạy cảm/activation evidence và lập test cho cả hai trường hợp.
+**Never hardcode absolute user paths in POM profile activations** if portable builds are the goal. When environment-specific files are necessary, log non-sensitive activation evidence and test both branches.
 
-### 5.6. Profile effects và inheritance
+### 5.6. Profile effects and inheritance
 
-Một POM profile không phải một object profile được kế thừa nguyên vẹn ở child như một block cấu hình. **Các tác động của profile đã active** (plugins, properties...) có thể được kế thừa khi Maven xây effective model. Trong multi-module, profile có thể active khác nhau tùy POM scope và activation context.
+A POM profile is not inherited verbatim by children as an unexpanded profile block. **The effects of activated profiles** (plugins, properties...) are merged into the effective model. In multi-module builds, profiles may activate differently depending on POM scope and activation context.
 
-Đừng suy đoán rằng `-Pci` chắc chắn kích hoạt cùng một profile block ở mọi module khi chỉ một vài POM khai báo ID đó. Hãy dùng `help:active-profiles` và `help:effective-pom` cho modules cần thiết.
+Do not assume `-Pci` activates the exact same block in every module if only some POMs declare that ID. Run `help:active-profiles` and `help:effective-pom` on the relevant modules.
 
-## 6. Thứ tự ưu tiên: cần biết nhưng không thần thánh hóa
+## 6. Precedence Order: Know It Without Mystifying It
 
-Những nguyên tắc đáng tin:
-- User settings được merge với global settings, user-specific values thường có ưu thế.
-- POM parent/child, active profiles và plugin configurations được model builder kết hợp thành effective POM.
-- CLI `-P` bật profile tường minh; `-D` truyền user properties có ảnh hưởng đến activation và interpolation.
-- Các profiles active có thể ghi đè cùng property. Nếu nhiều profiles trùng key, quy tắc merge/order phụ thuộc vị trí profile; **xem effective output** thay vì đoán.
-- CLI `-s` thay user settings đang dùng; `-gs` thay global settings.
-- CLI `-Dmaven.repo.local=...` có thể chọn local cache path khác.
-- Environment variables chỉ có ý nghĩa khi được Maven, settings/POM hoặc plugin đọc; chúng không tự biến mọi profile thành active.
+Reliable rules:
+- User settings merge with global settings; user-specific values generally take precedence.
+- Parent/child POMs, active profiles, and plugin configs are combined by the model builder into the effective POM.
+- CLI `-P` activates profiles explicitly; `-D` passes user properties affecting activation and interpolation.
+- Active profiles can override the same property. When multiple active profiles collide on a key, merge/precedence rules depend on profile location; **inspect effective output** instead of guessing.
+- CLI `-s` overrides user settings; `-gs` overrides global settings.
+- CLI `-Dmaven.repo.local=...` picks a different local cache path.
+- Environment variables matter only when read by Maven, settings/POM, or plugins; they do not magically activate arbitrary profiles.
 
-**Không đưa ra một bảng precedence duy nhất và áp dụng cho tất cả settings, POM, repositories, profiles, properties và toolchains.** Chúng có model merge/activation riêng. Dùng công cụ introspection.
+**Do not assume a single rigid precedence table applies universally across all settings, POMs, repositories, profiles, properties, and toolchains.** Each subsystem has its own merge/activation rules. Use introspection tools.
 
-## 7. Bộ lệnh chẩn đoán đầu tiên — không cần sửa source
+## 7. First Diagnostic Command Set — Without Editing Source
 
-Từ đúng project root, ở **mỗi môi trường**:
+From the exact project root, in **each environment**:
 
 ```bash
 mvn -version
@@ -378,26 +378,26 @@ mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-**Ý nghĩa:**
-1. `mvn -version`: Maven distribution, Java version dùng để chạy Maven, Maven home, OS.
-2. `java -version`: Java mà shell tìm thấy; có thể khác Java mà Maven thực sự dùng. Nếu khác, kiểm tra `JAVA_HOME` và PATH.
-3. `help:active-profiles`: chính xác profile nào đang active cho build/session.
-4. `help:effective-settings`: settings đã merge từ global/user, repositories/servers/mirrors/proxy/profile info.
-5. `help:effective-pom`: effective project model sau parent inheritance và active profiles.
+**Meaning:**
+1. `mvn -version`: Maven distribution, Java version running Maven, Maven home, OS.
+2. `java -version`: Java found by the shell; may differ from what Maven actually runs. If different, check `JAVA_HOME` and PATH.
+3. `help:active-profiles`: exactly which profiles are active for this build/session.
+4. `help:effective-settings`: merged global/user settings, repositories/servers/mirrors/proxies/profile info.
+5. `help:effective-pom`: effective project model after parent inheritance and active profiles.
 
-Trong thực tế, giúp giảm noise bằng Help Plugin `-Doutput=...` hoặc filter an toàn; **không tự động gửi nguyên effective settings/POM lên chat, issue hoặc CI artifact**.
+In practice, reduce noise with `-Doutput=...` or safe filters; **never blindly upload raw effective settings/POMs to chat, issues, or CI artifacts**.
 
-### 7.1. Quan sát một property cụ thể
+### 7.1. Inspecting a specific property
 
 ```bash
 mvn -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=lab.mode -DforceStdout
 ```
 
-Nếu project lab của bài được cấu hình đúng, ở mặc định nó có giá trị `dev`, khi thêm `-Pci` sẽ là `ci`. Lệnh có thể có format/log khác nhau theo plugin invocation; kiểm tra output thực tế.
+In our lab project configured as below, this prints `dev` by default, and `ci` when adding `-Pci`. Formatting/logging can vary by plugin invocation; check actual output.
 
-### 7.2. So sánh với CI bằng dữ liệu không nhạy cảm
+### 7.2. Comparing with CI using non-sensitive data
 
-Một mẫu báo cáo có thể chứa:
+A clean comparison record looks like:
 
 ```text
 Commit: <Git SHA>
@@ -414,25 +414,25 @@ Surefire tests: N executed, F failures
 Build result: FAILURE or SUCCESS
 ```
 
-Giá trị `<Git SHA>` và số N/F là **trường thay thế trong format báo cáo**, không phải log literal. **Không ghi token, password hoặc headers** vào báo cáo để “đủ chi tiết”.
+`<Git SHA>` and counts N/F are **report template placeholders**, not literal output. **Never record tokens, passwords, or headers** in reports just to be “thorough”.
 
-### 7.3. Help Plugin cũng có rủi ro chia sẻ
+### 7.3. Help Plugin also carries sharing risks
 
-`help:effective-settings` ẩn passwords theo mặc định (Maven Help Plugin bản đang xét), nhưng có option `showPasswords=true`. **Không bật tùy chọn đó khi chuẩn bị chia sẻ log**.
+`help:effective-settings` masks passwords by default (in the Help Plugin version used here), yet has an option `showPasswords=true`. **Never enable that option when preparing logs to share**.
 
-Effective POM có thể chứa properties, URL hoặc cấu hình nhạy cảm nếu project đã đưa secret sai chỗ. Maven `-X` debug có thể in thêm config/system properties. Đọc trong runner/terminal tin cậy; **redact từ nguồn**, không dựa hoàn toàn vào CI mask.
+Effective POM can expose sensitive properties, URLs, or configs if secrets were misplaced in the project. Maven `-X` debug can print extra configs/system properties. Read outputs in a trusted runner/terminal; **redact at the source**, rather than relying entirely on CI masking.
 
-## 8. Bài thực hành: Maven Java 17 với profile dev và ci
+## 8. Hands-on Lab: Java 17 Maven with `dev` and `ci` Profiles
 
-Lab này không cần truy cập private repository, không chứa token thật và cho thấy **cùng source nhưng profile khác sẽ tạo resource khác**. Sau đó dùng settings để kích hoạt profile và xem kết quả.
+This lab requires no private repository access, contains no real tokens, and demonstrates **identical source producing different resources under different profiles**. Then it uses settings to activate a profile and inspects the outcome.
 
-### 8.1. Cây thư mục
+### 8.1. Directory tree
 
 ```text
 profile-diagnostics-lab/
 ├── pom.xml
-├── lab-settings.xml             (tệp settings KHÔNG chứa secret)
-├── ci-settings.xml              (tệp settings KHÔNG chứa secret)
+├── lab-settings.xml             (settings file containing NO secrets)
+├── ci-settings.xml              (settings file containing NO secrets)
 └── src/
     ├── main/
     │   ├── java/dev/course/
@@ -443,11 +443,11 @@ profile-diagnostics-lab/
         └── EnvironmentReportTest.java
 ```
 
-Yêu cầu: Maven 3.9.x, JDK 17+, terminal và network để tải Maven plugins/JUnit lần đầu nếu local repository chưa cached.
+Requirements: Maven 3.9.x, JDK 17+, terminal, and network access to download Maven plugins/JUnit on first run if uncached.
 
-### 8.2. pom.xml hoàn chỉnh
+### 8.2. Complete `pom.xml`
 
-Tạo `profile-diagnostics-lab/pom.xml`:
+Create `profile-diagnostics-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -543,32 +543,32 @@ Tạo `profile-diagnostics-lab/pom.xml`:
 </project>
 ```
 
-**Giải thích POM:**
-- Giá trị base `lab.mode=base` là fallback nếu không có profile nào active.
-- Profile `dev` có `activeByDefault=true` nên mặc định dùng `lab.mode=dev`.
-- Profile `ci` chỉ active khi được chọn qua `-Pci` hoặc cơ chế activation phù hợp.
-- Khi `ci` active trong cùng POM, `dev` active-by-default tắt; `lab.mode=ci`.
-- Resources Plugin thay `${lab.mode}` trong một file resources. Không bật filtering cho tất cả binary resources vì có thể làm hỏng nội dung.
-- Surefire truyền `expected.mode` tới test JVM với giá trị Maven đã resolve; test so property này với filtered resource thật.
-- Cùng một test suite chạy ở hai profiles. Bài không đặt logic đặc biệt vào Java để “đoán CI” qua environment variable.
-- Project không deploy artifact và không cần credentials.
+**POM explanation:**
+- Base `lab.mode=base` is a fallback if no profile is active.
+- Profile `dev` has `activeByDefault=true`, so `lab.mode=dev` is used by default.
+- Profile `ci` activates only when selected via `-Pci` or another activation trigger.
+- When `ci` activates in the same POM, `activeByDefault` on `dev` turns off; `lab.mode=ci`.
+- Resources Plugin substitutes `${lab.mode}` in that single resource file. Never enable filtering across binary resources as it can corrupt contents.
+- Surefire passes Maven-resolved `expected.mode` to the test JVM; the test compares that property against the actual filtered resource.
+- The identical test suite runs under both profiles. This lesson avoids special Java logic “guessing CI” from environment variables.
+- The project deploys no artifacts and requires no credentials.
 
-### 8.3. build-info.properties
+### 8.3. `build-info.properties`
 
-Tạo `src/main/resources/build-info.properties`:
+Create `src/main/resources/build-info.properties`:
 
 ```properties
 lab.mode=${lab.mode}
 lab.label=${lab.label}
 ```
 
-Hai placeholder được Resources Plugin thay trong phase `process-resources`. File nằm trong `target/classes/build-info.properties` và sau `package` sẽ được đưa vào JAR.
+Both placeholders are substituted by Resources Plugin during `process-resources`. The output sits in `target/classes/build-info.properties` and enters the JAR after `package`.
 
-**Không dùng token/password trong resource filtering.** Nếu thay một property bằng secret môi trường, nội dung đó có thể bị đóng vào artifact và lộ qua JAR.
+**Never use tokens/passwords in resource filtering.** Interpolating an environment secret embeds it inside the packaged artifact and exposes it via the JAR.
 
-### 8.4. EnvironmentReport.java
+### 8.4. `EnvironmentReport.java`
 
-Tạo `src/main/java/dev/course/EnvironmentReport.java`:
+Create `src/main/java/dev/course/EnvironmentReport.java`:
 
 ```java
 package dev.course;
@@ -614,11 +614,11 @@ public final class EnvironmentReport {
 }
 ```
 
-Method đọc **resource được Maven filter trong quá trình build**; Java application không tự đọc `pom.xml`, `settings.xml` hoặc CLI profile. Nếu profile làm build resource khác, output Java cũng khác.
+This reads the **resource filtered by Maven during the build**; the Java app never reads `pom.xml`, `settings.xml`, or CLI profiles directly. When a profile changes the built resource, Java output changes too.
 
-### 8.5. App.java
+### 8.5. `App.java`
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -633,21 +633,21 @@ public final class App {
 }
 ```
 
-Ở profile mặc định `dev`, stdout dự kiến chính xác:
+Under default profile `dev`, exact expected stdout:
 
 ```text
 MODE=dev; LABEL=Maven profile lab
 ```
 
-Ở `-Pci`, stdout dự kiến chính xác:
+Under `-Pci`, exact expected stdout:
 
 ```text
 MODE=ci; LABEL=Maven profile lab
 ```
 
-### 8.6. EnvironmentReportTest.java — 3 JUnit 5 tests
+### 8.6. `EnvironmentReportTest.java` — 3 JUnit 5 tests
 
-Tạo `src/test/java/dev/course/EnvironmentReportTest.java`:
+Create `src/test/java/dev/course/EnvironmentReportTest.java`:
 
 ```java
 package dev.course;
@@ -680,16 +680,16 @@ class EnvironmentReportTest {
 }
 ```
 
-**Có 3 tests**:
-1. Property Maven active profile và filtered resource phải cùng một giá trị.
-2. Label không đổi giữa hai profile.
-3. Resource không còn placeholder chưa được Maven interpolate.
+**Three tests**:
+1. Maven active profile property and filtered resource must match.
+2. Label stays constant across both profiles.
+3. Resource has no unresolved `${` placeholders left behind.
 
-**Giới hạn quan trọng:** test so hai representations trong cùng build; nó **không chứng minh profile mà người vận hành định chọn là profile đã được chọn**. Nếu IDE/CI cùng vô tình dùng `dev` và test expected value cũng thành `dev`, test vẫn PASS! Cần kiểm tra active profiles/effective model và policy chọn profile tường minh.
+**Important limitation:** the test compares two representations within the same build; it **does not prove the profile the operator intended was the one actually selected**. If IDE/CI accidentally pick `dev`, `expected.mode` becomes `dev` too and the test still PASSES! Verify `active-profiles`/effective model and enforce explicit profile selection policies.
 
-### 8.7. lab-settings.xml: settings profile không đụng bí mật
+### 8.7. `lab-settings.xml`: settings profile touching no secrets
 
-Tạo `profile-diagnostics-lab/lab-settings.xml`:
+Create `profile-diagnostics-lab/lab-settings.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -708,13 +708,13 @@ Tạo `profile-diagnostics-lab/lab-settings.xml`:
 </settings>
 ```
 
-File này **không chứa password, token, URL mirror hoặc private repository** nên phù hợp cho bài học. Nó được dùng để chứng minh một profile từ user settings có thể active mà không cần `-P`. Profile này chỉ đặt marker và **không sửa `lab.mode`** để không gây nhập nhằng với ví dụ dev/ci.
+This file **contains no passwords, tokens, mirror URLs, or private repositories**, making it safe for learning. It proves a profile in user settings activates without `-P`. It only sets a marker and **does not alter `lab.mode`** so the dev/ci comparison stays clear.
 
-Đây là **alternative user settings**; dùng `-s` có thể thay thế user settings thường dùng. Global settings vẫn có thể được merge, tùy Maven invocation và configuration.
+This acts as **alternative user settings**; `-s` overrides your usual user settings. Global settings may still merge depending on the Maven invocation and configuration.
 
-### 8.8. ci-settings.xml: tự kích hoạt POM profile từ settings
+### 8.8. `ci-settings.xml`: auto-activating a POM profile from settings
 
-Tạo `profile-diagnostics-lab/ci-settings.xml`:
+Create `profile-diagnostics-lab/ci-settings.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -725,50 +725,50 @@ Tạo `profile-diagnostics-lab/ci-settings.xml`:
 </settings>
 ```
 
-Không cần khai báo profile `ci` lần thứ hai trong settings; **POM đã có profile tên `ci`**. Theo cơ chế activeProfiles, settings có thể bật profile cùng ID trong project, làm lệnh không có `-Pci` vẫn dùng mode CI.
+You do not need to redeclare profile `ci` inside settings; **the POM already defines `ci`**. Via `<activeProfiles>`, settings can enable a project profile of the same ID, making a command without `-Pci` still run in CI mode.
 
-Đây là demo về **rủi ro cấu hình ẩn**: người đọc command `mvn clean verify` có thể tưởng chỉ chạy profile mặc định, nhưng settings đã chọn `ci`.
+This demonstrates a **hidden configuration hazard**: someone reading `mvn clean verify` assumes the default profile ran, yet settings silently selected `ci`.
 
-**Không tự động commit một CI settings chứa credentials** vào Git. Hai file trong lab đều hoàn toàn không nhạy cảm; sản phẩm thật nên tạo user/CI settings từ secret store khi có authentication.
+**Never commit CI settings containing credentials** into Git. Both lab files are completely non-sensitive; in real products, generate user/CI settings from a secret store when authentication is required.
 
-## 9. Chạy các tình huống để quan sát khác biệt
+## 9. Run Scenarios to Observe Differences
 
-Tất cả command dưới đây chạy từ root `profile-diagnostics-lab`. Mỗi lần thay profile cần dùng `clean verify` để tránh resource còn lại từ lần trước.
+Run all commands below from the `profile-diagnostics-lab` root. Always use `clean verify` when switching profiles so stale resources from an earlier run do not persist.
 
-### 9.1. Không chỉ rõ profile
+### 9.1. No explicit profile
 
 ```bash
 mvn -B -ntp clean verify
 java -cp target/classes dev.course.App
 ```
 
-Trong môi trường **không có user/global settings nào tự kích hoạt `ci` hoặc ghi đè `lab.mode`**, dự kiến:
-- Profile `dev` active-by-default.
-- Surefire chạy 3 tests, 0 failures.
+In an environment **with no user/global settings auto-activating `ci` or overriding `lab.mode`**, expect:
+- Profile `dev` active by default.
+- Surefire runs 3 tests, 0 failures.
 - Java stdout:
 
 ```text
 MODE=dev; LABEL=Maven profile lab
 ```
 
-**Điều kiện cần ghi rõ:** nếu user settings hiện tại đã bật profile `ci`, kết quả có thể khác. Để chạy một baseline thật sự được kiểm soát, có thể dùng `-s lab-settings.xml` với settings file của bài và kiểm tra global settings; lab-settings không tác động `lab.mode`.
+**Required caveat:** if your current user settings already activate `ci`, output will differ. To run a truly controlled baseline, pass `-s lab-settings.xml` with this lesson's file and check global settings; `lab-settings` does not touch `lab.mode`.
 
-### 9.2. Chọn CI profile tường minh
+### 9.2. Explicitly select the CI profile
 
 ```bash
 mvn -B -ntp -Pci clean verify
 java -cp target/classes dev.course.App
 ```
 
-Dự kiến 3 tests PASS và stdout:
+Expect 3 tests PASSING and stdout:
 
 ```text
 MODE=ci; LABEL=Maven profile lab
 ```
 
-Cùng code Java và POM nhưng resource `target/classes/build-info.properties` đã được filter với giá trị khác; có thể xem file đó và so với source template.
+Identical Java code and POM, yet `target/classes/build-info.properties` was filtered with a different value; inspect that file and compare against the source template.
 
-### 9.3. Dùng alternative settings profile
+### 9.3. Use alternative settings profile
 
 ```bash
 mvn -B -ntp -s lab-settings.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
@@ -776,11 +776,11 @@ mvn -B -ntp -s lab-settings.xml clean verify
 java -cp target/classes dev.course.App
 ```
 
-Profile settings `lab-settings` active, nhưng nó không thay `lab.mode`. Khi không có global/settings khác can thiệp, POM dev vẫn mặc định → stdout dev.
+Settings profile `lab-settings` is active, yet it does not change `lab.mode`. With no global/other settings interfering, POM `dev` stays default → dev stdout.
 
-**Bài học:** một profile active không nhất thiết đổi app behavior. Cần xem **profile đóng góp field nào**; đừng đổ mọi khác biệt cho tên profile mà không kiểm tra effective values.
+**Lesson:** an active profile does not automatically alter app behavior. Inspect **which fields the profile contributes**; do not blame a profile name without checking effective values.
 
-### 9.4. Settings tự bật POM CI profile
+### 9.4. Settings activating the POM's CI profile
 
 ```bash
 mvn -B -ntp -s ci-settings.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
@@ -788,21 +788,21 @@ mvn -B -ntp -s ci-settings.xml clean verify
 java -cp target/classes dev.course.App
 ```
 
-Với POM lab và settings file đã tạo, dự kiến:
+With the lab POM and settings file, expect:
 
 ```text
 MODE=ci; LABEL=Maven profile lab
 ```
 
-Maven command build **không có -Pci**, nhưng settings cung cấp `<activeProfile>ci</activeProfile>`. Đây là minh họa vì sao chỉ so dòng `mvn ...` của terminal với CI chưa đủ.
+The build command **has no `-Pci`**, yet settings supplied `<activeProfile>ci</activeProfile>`. This shows why comparing bare `mvn ...` command lines between terminal and CI is insufficient.
 
-### 9.5. Cô lập user settings khi máy có cấu hình riêng
+### 9.5. Isolate user settings when your machine has custom config
 
-Trường hợp máy developer có `~/.m2/settings.xml` dùng private mirror hoặc activeProfile không mong muốn, chỉ định `-s lab-settings.xml` để thay user settings trong phép thử.
+If a developer machine's `~/.m2/settings.xml` sets a private mirror or unwanted activeProfile, pass `-s lab-settings.xml` to swap user settings during the test.
 
-**Không kết luận đó là môi trường hoàn toàn sạch**: Maven vẫn có global settings đi kèm distribution, `.mvn/maven.config` trong project và environment variables. Muốn baseline đáng tin phải kiểm tra các inputs đó nữa.
+**Do not conclude the environment is 100% clean**: Maven still reads distribution global settings, `.mvn/maven.config` in the project, and environment variables. A reliable baseline must account for those inputs too.
 
-### 9.6. Lệnh kiểm tra profile và property
+### 9.6. Commands to verify profiles and properties
 
 ```bash
 mvn -B -ntp -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
@@ -810,70 +810,70 @@ mvn -q -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpressi
 mvn -B -ntp -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Tìm `lab.mode`, resources filtering và Surefire `expected.mode` trong effective POM. **Không lấy một test PASS làm bằng chứng chọn đúng profile** nếu không có kiểm tra active-profiles.
+Inspect `lab.mode`, resource filtering, and Surefire `expected.mode` in the effective POM. **Do not treat a PASSING test as proof the right profile ran** without checking `active-profiles`.
 
-## 10. So sánh terminal và IDE từng bước
+## 10. Step-by-Step Comparison Between Terminal and IDE
 
-IDE có thể dùng Maven khác hẳn terminal. Khi chẩn đoán:
+An IDE may invoke a completely different Maven than the terminal. When diagnosing:
 
-### 10.1. Kiểm tra Maven distribution
+### 10.1. Check Maven distribution
 
 - Terminal: `mvn -version`.
-- IDE Maven settings: xem **Bundled Maven**, **External Maven** hoặc **Maven Wrapper** đang được dùng.
-- CI: xem setup Maven/package image/Maven Wrapper version.
+- IDE Maven settings: check whether **Bundled Maven**, **External Maven**, or **Maven Wrapper** is selected.
+- CI: check Maven setup/container image/Maven Wrapper version.
 
-Maven Wrapper (khi dự án đã có `mvnw`/`mvnw.cmd` và wrapper config) giúp chuẩn hóa **Maven distribution**. Nó **không tự bảo đảm** JDK, settings, profiles và credentials giống nhau.
+Maven Wrapper (when the project includes `mvnw`/`mvnw.cmd` and wrapper config) standardizes the **Maven distribution**. It **does not guarantee** identical JDK, settings, profiles, or credentials.
 
-Nếu `./mvnw -version` và `mvn -version` khác, đừng bỏ qua sự khác biệt trước khi so build failures.
+If `./mvnw -version` differs from `mvn -version`, do not ignore that gap before comparing build failures.
 
-### 10.2. Kiểm tra JDK
+### 10.2. Check JDK
 
-- Terminal: `mvn -version` cho biết JDK Maven thực sự đang chạy.
-- IDE: importer JDK và runner JDK có thể khác; IDE-native JUnit có thể dùng thêm test JRE riêng.
-- CI: setup-java/container JDK và toolchains.
+- Terminal: `mvn -version` reveals the JDK Maven is actually running on.
+- IDE: importer JDK and runner JDK can differ; IDE-native JUnit can pick yet another test JRE.
+- CI: setup-java/container JDK and toolchains.
 
-Ví dụ POM đặt:
+For example, a POM setting:
 
 ```xml
 <maven.compiler.release>17</maven.compiler.release>
 ```
 
-Nó quy định Java language/API target cho compiler tương thích, nhưng **không tự cài JDK 17** và không bảo đảm JDK vendor/update giống nhau. Maven chạy trên JDK quá cũ có thể báo lỗi compiler `release version 17 not supported`.
+specifies the Java language/API target for a compatible compiler, yet **does not install JDK 17** or ensure identical JDK vendors/updates. Maven running on too old a JDK reports `release version 17 not supported`.
 
-Nếu cần JDK riêng cho build, có thể dùng **Maven Toolchains** (maven-toolchains-plugin + machine-local `toolchains.xml`), tách JDK Maven chạy với JDK mà toolchain-aware plugins sử dụng. Phải cấu hình và kiểm chứng, không chỉ thấy `toolchains.xml` tồn tại.
+To use a separate build JDK, configure **Maven Toolchains** (`maven-toolchains-plugin` + machine-local `toolchains.xml`), decoupling Maven's JVM from the JDK used by toolchain-aware plugins. Configure and verify it rather than merely assuming a `toolchains.xml` file took effect.
 
-### 10.3. Kiểm tra profiles trong IDE
+### 10.3. Check profiles inside the IDE
 
-Trong Maven tool window:
-- Xem ticked/active Maven profiles.
-- Kiểm tra Run Configuration có `-P...` hoặc `-D...` không.
-- Xem settings file path và local repository path.
-- Chạy **Maven goal `clean verify`** từ IDE (không phải nút IDE-native JUnit) để đối chiếu.
-- Nếu IDE cho phép, hiển thị output của `help:active-profiles` và `help:effective-pom` trong cùng run context.
+In the Maven tool window:
+- Inspect ticked/active Maven profiles.
+- Check Run Configurations for `-P...` or `-D...` flags.
+- Inspect the configured settings file path and local repository path.
+- Run **Maven goal `clean verify`** from the IDE (not the IDE-native JUnit button) to compare cleanly.
+- If the IDE supports it, capture `help:active-profiles` and `help:effective-pom` inside the exact same run context.
 
-**Một IDE test runner PASS có thể chưa thực hiện Maven Failsafe/Checkstyle/JaCoCo goals** như CI. Hãy phân biệt kết quả IDE-native tests với Maven lifecycle.
+**A passing IDE test runner may have skipped Maven Failsafe/Checkstyle/JaCoCo goals** enforced by CI. Separate IDE-native test runs from the Maven lifecycle.
 
-### 10.4. IDE reimport project chưa cập nhật
+### 10.4. Stale IDE project reimport
 
-Sau khi sửa POM, IDE có thể giữ project model cũ tới khi Maven reimport/reload. Nếu code ở terminal build PASS nhưng IDE báo import error:
-1. Kiểm tra distribution/JDK/settings/profiles.
-2. Reload/reimport Maven project.
-3. Đọc error thuộc dependency resolution, project model hay Java compile.
-4. Nếu cần, chạy same goal từ IDE terminal để tách IDE importer issue khỏi Maven CLI issue.
+After editing a POM, the IDE may retain an old project model until Maven reimport/reload. If terminal passes while the IDE reports import errors:
+1. Check distribution/JDK/settings/profiles.
+2. Reload/reimport the Maven project.
+3. Classify whether the error is dependency resolution, project model, or Java compile.
+4. If needed, run the exact same goal from the IDE's built-in terminal to separate IDE importer bugs from Maven CLI issues.
 
-Không bắt đầu bằng **Invalidate All Caches** khi chưa xác định nguyên nhân; thao tác đó có thể mất thời gian mà không sửa profile/settings sai.
+Do not start with **Invalidate All Caches** before identifying the cause; that wastes time without fixing wrong profiles or settings.
 
-## 11. CI khác local bằng cách nào và nên cấu hình ra sao?
+## 11. How CI Differs from Local and How to Configure It Cleanly
 
-Một pipeline có thể dùng CI-created settings với server tokens:
-- Settings file từ `actions/setup-java` hoặc container entrypoint.
-- Secrets môi trường CI cho download/deploy, không có trên pull request fork.
-- Private Maven mirror chỉ truy cập qua VPN/network nội bộ.
-- Profiles active từ CLI hoặc settings.
-- JDK cố định qua setup-java.
-- Cache Maven được phục hồi từ các lần chạy khác.
+A CI pipeline may use CI-generated settings with server tokens:
+- Settings files generated by `actions/setup-java` or container entrypoints.
+- CI environment secrets for downloading/deploying, unavailable to forked pull requests.
+- Private Maven mirrors reachable only over VPN/internal networks.
+- Profiles activated via CLI or settings.
+- JDK pinned via `setup-java`.
+- Maven cache restored from prior runs.
 
-### 11.1. Ví dụ GitHub Actions cho lab không có secrets
+### 11.1. GitHub Actions example for a secret-free lab
 
 File `.github/workflows/maven-profiles.yml`:
 
@@ -923,93 +923,93 @@ jobs:
           retention-days: 7
 ```
 
-Với POM lab, CI step App dự kiến in:
+With the lab POM, the CI App step is expected to print:
 
 ```text
 MODE=ci; LABEL=Maven profile lab
 ```
 
-**Quan trọng:** workflow này là ví dụ học thuật, không deploy, không có secret. Trên production hãy pin Actions versions/commit SHAs, áp rules cho protected branches, và không upload raw effective settings nếu chúng chứa thông tin nội bộ. Report upload là để điều tra khi build fail, không biến Maven failure thành PASS.
+**Important:** this workflow is an instructional example—no deploys, no secrets. In production, pin Actions versions/commit SHAs, enforce protected branch rules, and never upload raw effective settings if they contain internal details. Uploading reports aids debugging on failure; it does not turn a Maven failure into a PASS.
 
-### 11.2. Khi CI dùng private repository
+### 11.2. When CI uses a private repository
 
-Trong môi trường thật, có thể dùng CI secret manager cấp credentials cho Maven settings; đảm bảo `server/id` khớp repository/mirror ID và không in password trong log.
+In real environments, inject credentials into Maven settings via a CI secret manager; verify `server/id` matches the repository/mirror ID and never echo passwords into logs.
 
-**Không đẩy `settings.xml` có token vào Git.** Một public build không có access vào private repo sẽ không thể resolve dependencies, dù cùng source. Điều này không được giải quyết bằng cách ghi token vào URL POM.
+**Never push `settings.xml` containing tokens to Git.** A public build without access to a private repo cannot resolve private dependencies even from identical source. Never solve that by embedding tokens in POM URLs.
 
-### 11.3. Khi cùng -Pci nhưng CI vẫn khác local
+### 11.3. When both use `-Pci` yet CI still differs from local
 
-Kiểm tra:
-- Global/user settings, mirror/proxy/servers.
+Check:
+- Global/user settings, mirrors/proxies/servers.
 - Maven/JDK versions.
 - Base image, OS, locale/timezone.
-- `.mvn/maven.config`, env properties và system properties.
+- `.mvn/maven.config`, env properties, and system properties.
 - Repository contents, SNAPSHOT retention, local cache.
-- Maven profiles có activation JDK/OS/file.
-- Plugin version management và CI-specific environment settings.
+- Maven profiles using JDK/OS/file activation.
+- Plugin version management and CI-specific environment settings.
 
-**Explicit -Pci kiểm soát một phần cấu hình, không khóa toàn bộ môi trường.**
+**Explicit `-Pci` controls part of the configuration, not the entire environment.**
 
-## 12. Lỗi 401/403/404 và dependency resolution: phân loại trước khi sửa
+## 12. 401/403/404 and Dependency Resolution: Classify Before Fixing
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng chẩn đoán ít rủi ro |
+| Symptom | Typical cause | Low-risk diagnostic step |
 | --- | --- | --- |
-| Local PASS, CI 401 | CI không có token hoặc server ID sai | Kiểm tra ID, secret injection, scopes mà không in token |
-| CI 403 | Quyền repo không đủ, policy chặn | Kiểm tra role, repository allowlist, IP/network policy |
-| Plugin resolution fail riêng ở CI | `pluginRepositories` hoặc mirror thiếu plugin | So effective settings, plugin repo URL/ID |
-| Dependency 404 | Sai GAV/version hoặc endpoint | So exact GAV, repository policy, URL |
-| Parent POM không resolve | Parent remote/private, relativePath sai | So reactor/root, settings/repo và GAV |
-| CI offline error | `-o`/settings offline hoặc runner không network | Kiểm tra offline flag, cached artifacts |
-| TLS handshake/cert fail | Truststore/CA khác | Dùng CA/truststore đúng, không tắt TLS verification |
-| Download timeout | Proxy/firewall/DNS/VPN khác | Kiểm tra network path và proxy |
-| Local dùng stale SNAPSHOT | Cache có version cũ | Dùng controlled update/isolated repo; không xóa mù |
-| Version range khác artifact | Repo metadata khác theo mirror/cache | Pin released version và verify dependency tree |
+| Local PASS, CI 401 | CI lacks token or wrong server ID | Check IDs, secret injection, scopes without printing tokens |
+| CI 403 | Insufficient repo permissions, policy block | Check role, repository allowlist, IP/network policy |
+| Plugin resolution fails only on CI | `pluginRepositories` or mirror lacks plugin | Compare effective settings, plugin repo URL/ID |
+| Dependency 404 | Wrong GAV/version or endpoint | Compare exact GAV, repo policy, URL |
+| Unresolvable parent POM | Remote/private parent, wrong `relativePath` | Compare reactor/root, settings/repo, and GAV |
+| CI offline error | `-o`/offline settings or airgapped runner | Check offline flags, cached artifacts |
+| TLS handshake/cert fail | Different truststore/CA | Configure valid CA/truststore; never disable TLS checks |
+| Download timeout | Different proxy/firewall/DNS/VPN | Inspect network route and proxy |
+| Local uses stale SNAPSHOT | Cache holds older snapshot | Controlled update/isolated repo; avoid blind deletion |
+| Version range resolves differently | Repo metadata differs by mirror/cache | Pin released versions and verify dependency tree |
 
-**Đọc HTTP status code và endpoint ID, nhưng không đưa Authorization headers, signed URLs hoặc raw `-X` logs lên ticket công khai.**
+**Read HTTP status codes and endpoint IDs, yet never post Authorization headers, signed URLs, or raw `-X` logs onto public tickets.**
 
-### 12.1. -U có giải quyết tất cả cache issues?
+### 12.1. Does `-U` solve all cache issues?
 
-`mvn -U` yêu cầu Maven force-check updated SNAPSHOT releases và missing releases theo chính sách Maven version. Nó **không sửa** token sai, profile chưa active, JDK sai hoặc repository URL nhầm.
+`mvn -U` forces Maven to recheck updated SNAPSHOTs and missing releases per Maven policy. It **does not fix** wrong tokens, inactive profiles, wrong JDKs, or wrong repository URLs.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -B -ntp -U clean verify
 ```
 
-Chỉ dùng sau khi đã biết chuyện liên quan remote metadata/cache và muốn cập nhật. Không nhầm `-U` với xóa local repo hoặc refresh mọi immutable release JAR.
+Use only after confirming the issue relates to remote metadata/cache and needs refreshing. Never confuse `-U` with wiping the local repo or re-downloading every immutable release JAR.
 
-### 12.2. Đặt isolated local repository khi cần
+### 12.2. Using an isolated local repository when needed
 
 ```bash
 mvn -B -ntp -Dmaven.repo.local=/tmp/maven-lab-cache clean verify
 ```
 
-Đây là **lệnh POSIX**, trên Windows chọn đường dẫn kiểu Windows. Nó giúp xem local cache lâu ngày có che missing dependency không. Khi dùng cache riêng, Maven có thể phải tải plugins/dependencies mới; đừng coi lỗi do network của cache sạch là lỗi source code.
+This is a **POSIX command**; on Windows pick a Windows-style path. It checks whether a long-lived local cache masked a missing dependency. With a clean cache, Maven must download fresh plugins/dependencies; do not mistake network issues on a clean cache for source code bugs.
 
-## 13. Một số cấu hình ít thấy nhưng ảnh hưởng rất lớn
+## 13. Rarely Noticed Configurations with Major Impact
 
-### 13.1. .mvn/maven.config
+### 13.1. `.mvn/maven.config`
 
-Một dự án có thể commit file `.mvn/maven.config` chứa CLI arguments mặc định cho Maven. Ví dụ `-Pci` hoặc `-DskipTests` trong đó ảnh hưởng ngay cả khi người chạy gõ `mvn clean verify`.
+A project can commit `.mvn/maven.config` specifying default CLI arguments for Maven. For instance, `-Pci` or `-DskipTests` inside it affects builds even when someone types `mvn clean verify`.
 
-**Cần đọc file đó trong phạm vi repo thật khi điều tra**, nhưng trong lab chúng ta không thêm file này để tránh phụ thuộc cấu hình ẩn.
+**Always inspect this file inside real repositories when investigating**; in our lab we omit it to avoid hidden configuration dependencies.
 
-Khi máy local/IDE/CI dùng Maven versions khác nhau, cách parser xử lý arguments từ maven.config cũng có thể khác; không copy blindly một file option phức tạp từ IDE sang CI.
+When local/IDE/CI run different Maven versions, argument parsing for `maven.config` can also differ; never blindly copy complex option files from an IDE to CI.
 
-### 13.2. MAVEN_OPTS, JAVA_TOOL_OPTIONS và shell environment
+### 13.2. `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS`, and shell environment
 
-- `MAVEN_OPTS` cấp JVM options cho Maven process.
-- `JAVA_TOOL_OPTIONS` có thể tác động đến Java processes, kể cả test forks.
-- Một số Maven versions còn hỗ trợ environment-argument injection (ví dụ `MAVEN_ARGS` theo version); kiểm tra exact Maven distribution.
-- Environment variables như `CI` có thể được một profile hoặc plugin dùng cho activation/behavior nếu cấu hình.
-- Locale/timezone và OS file separator ảnh hưởng tests có date/path assumptions.
+- `MAVEN_OPTS` passes JVM options to the Maven process.
+- `JAVA_TOOL_OPTIONS` affects all Java processes, including forked test JVMs.
+- Certain Maven versions also support environment-argument injection (such as `MAVEN_ARGS` per version); verify your exact Maven distribution.
+- Environment variables like `CI` can trigger profile activations or plugin behavior if configured.
+- Locale/timezone and OS file separators affect date- or path-sensitive tests.
 
-**Không in toàn bộ environment** để debug khi runner có secrets. Chỉ ghi names/known-safe metadata.
+**Never dump the entire environment** to debug when runners hold secrets. Record only specific variable names and known-safe metadata.
 
 ### 13.3. Maven Toolchains
 
-Một project có thể khai báo:
+A project may declare:
 
 ```xml
 <plugin>
@@ -1033,193 +1033,193 @@ Một project có thể khai báo:
 </plugin>
 ```
 
-**Snippet này không thuộc POM lab hoàn chỉnh**, chỉ minh họa nếu project dùng toolchains. Build host phải có `~/.m2/toolchains.xml` khai báo JDK tương ứng hoặc cơ chế discovery/select được cấu hình.
+**This snippet is not part of the complete lab POM**, illustrating only how projects configure toolchains. The build host needs `~/.m2/toolchains.xml` declaring the matching JDK or configured discovery/selection.
 
-Compiler và test plugins **có thể** dùng toolchain JDK khác JDK Maven process; kiểm tra log toolchain selection. Trường `maven.compiler.release=17` chỉ đặt target language/API, không tự thiết lập toolchain.
+Compiler and test plugins **can** use a toolchain JDK different from Maven's process JDK; inspect toolchain selection logs. `maven.compiler.release=17` sets only the language/API target, not the toolchain itself.
 
-### 13.4. Maven 4 project settings khác Maven 3
+### 13.4. Maven 4 project settings differ from Maven 3
 
-Maven 4 có hỗ trợ `.mvn/settings.xml` ở project level nhưng **không sử dụng các phần user-specific nhạy cảm** trong project settings như server credentials/localRepository. Không giả định Maven 3.9.x hiểu file đó giống Maven 4.
+Maven 4 supports project-level `.mvn/settings.xml`, yet **ignores sensitive user-specific sections** like server credentials or `localRepository` inside project settings. Do not assume Maven 3.9.x reads that file the way Maven 4 does.
 
-Trên Maven 3.9.x trong bài, tập trung vào global/user settings và `-s`. Khi chuyển Maven major version, đọc settings reference của version tương ứng rồi kiểm tra effective settings.
+On Maven 3.9.x in this guide, focus on global/user settings and `-s`. When upgrading major Maven versions, read that version's settings reference and verify `effective-settings`.
 
-## 14. Chẩn đoán một ca thật theo trình tự
+## 14. Diagnosing a Real Case in Order
 
-**Tình huống:** developer chạy `mvn verify` PASS, IDE hiện resource `MODE=dev`, CI lại in `MODE=ci` và một test cấu hình sản xuất FAIL.
+**Scenario:** a developer runs `mvn verify` and it PASSES, IDE shows `MODE=dev`, CI prints `MODE=ci` and a production-config test FAILS.
 
-### Bước 1: xác nhận chính xác môi trường
+### Step 1: verify exact environments
 
-Trong terminal và CI:
+In terminal and CI:
 ```bash
 mvn -version
 java -version
 ```
 
-Trong IDE xem Maven home, importer/runner JDK. Không dựa vào tên IDE project để suy ra Maven version.
+In the IDE, inspect Maven home and importer/runner JDKs. Never infer Maven version from the IDE project name.
 
-### Bước 2: xác nhận settings input
+### Step 2: verify settings inputs
 
-- Maven user settings path có giống không?
-- Có `-s custom-settings.xml` không?
-- Có global settings của Maven distribution khác không?
-- CI setup action có tạo `~/.m2/settings.xml` mới không?
-- IDE có chọn offline mode/mirror/local repository khác không?
+- Do Maven user settings paths match?
+- Is `-s custom-settings.xml` passed?
+- Are global settings from different Maven distributions involved?
+- Does a CI setup action generate a fresh `~/.m2/settings.xml`?
+- Does the IDE enable offline mode, a different mirror, or another local repository?
 
-Không cần in credentials; chỉ so **paths, IDs, flags và những URL đã được redacted**.
+No need to print credentials; compare only **paths, IDs, flags, and redacted URLs**.
 
-### Bước 3: xác nhận active profiles
+### Step 3: verify active profiles
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ```
 
-Nếu local active `dev` còn CI active `ci` thì đây là khác biệt **được cấu hình có chủ đích hoặc vô ý**. Hãy quyết định profile nào đáng lẽ phải active theo policy.
+If local activates `dev` while CI activates `ci`, that difference is **intentional or unintentional configuration**. Decide which profile is supposed to be active per policy.
 
-### Bước 4: xác nhận effective project model
+### Step 4: verify effective project model
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-Kiểm tra `lab.mode`, plugin executions, resource filtering, dependency versions, profiles and properties. Với nhiều modules, kiểm tra đúng module bị lỗi.
+Check `lab.mode`, plugin executions, resource filtering, dependency versions, profiles, and properties. For multi-module builds, inspect the failing module specifically.
 
-### Bước 5: xác nhận outputs thực
+### Step 5: verify actual outputs
 
-Tìm `target/classes/build-info.properties` của lần build hiện tại. Chạy:
+Inspect `target/classes/build-info.properties` from the current build. Run:
 
 ```bash
 java -cp target/classes dev.course.App
 ```
 
-Nếu `MODE=ci` khác `MODE=dev`, điều này cho thấy filtered content thực tế khác. Dùng `clean` để loại stale target trước phép thử nếu an toàn.
+Seeing `MODE=ci` vs. `MODE=dev` proves the filtered content actually changed. Use `clean` to eliminate stale target outputs before testing when safe.
 
-### Bước 6: so tests/goals/exit code
+### Step 6: compare tests/goals/exit codes
 
-- IDE-native JUnit có thể chạy tests mà không gọi Maven Resources Plugin như CI.
-- Maven `test` không tương đương `verify` khi project bind Failsafe/Checkstyle/JaCoCo ở phases sau.
-- Một profile có thể thay `skipTests`, test includes hoặc plugin configuration.
-- So `target/surefire-reports/` / `target/failsafe-reports/`, modules và số tests thực sự chạy.
+- IDE-native JUnit can run tests without invoking Maven Resources Plugin the way CI does.
+- Maven `test` does not equal `verify` when Failsafe/Checkstyle/JaCoCo bind to later phases.
+- A profile can alter `skipTests`, test includes, or plugin configs.
+- Compare `target/surefire-reports/` / `target/failsafe-reports/`, modules, and executed test counts.
 
-### Bước 7: sửa đúng nguồn lệch
+### Step 7: fix the actual source of divergence
 
-- Nếu profile CI cần active: thêm `-Pci` tường minh vào CI và local verification command.
-- Nếu IDE Maven distribution sai: chọn Maven Wrapper/external version thống nhất.
-- Nếu settings mirror/auth sai: sửa settings/secret injection, không đưa token vào POM.
-- Nếu JDK sai: chỉnh Maven runner JDK/toolchains.
-- Nếu cache stale: thử isolated repo hoặc `-U` có kiểm soát.
-- Nếu profile theo OS/file không portable: refactor thành explicit property/profile hoặc thêm coverage tests.
+- If CI profile should be active: pass `-Pci` explicitly in CI and local verification commands.
+- If IDE Maven distribution is wrong: standardize on Maven Wrapper or matching external version.
+- If settings mirror/auth is wrong: fix settings/secret injection; never embed tokens in POM.
+- If JDK is wrong: align Maven runner JDK/toolchains.
+- If cache is stale: test an isolated repo or controlled `-U`.
+- If an OS/file profile is non-portable: refactor to explicit properties/profiles or add coverage tests.
 
-**Không kết luận đã sửa xong chỉ vì một máy chạy PASS**. Rerun ở môi trường từng FAIL và so exact effective configuration/outputs.
+**Do not conclude it is fixed just because one machine PASSES**. Rerun in the environment that failed and compare exact effective configs/outputs.
 
-## 15. Ma trận quyết định theo triệu chứng
+## 15. Symptom Decision Matrix
 
-| Khác biệt | Lệnh/chỗ xem đầu tiên | Phát hiện chính |
+| Divergence | First command/place to inspect | Key finding |
 | --- | --- | --- |
-| IDE compile fail, CLI pass | IDE Maven home/JDK, `mvn -version` | Khác JDK/Maven |
-| CI 401, local pass | user settings server IDs, secret injection | Thiếu credential/quyền |
-| CI không tải được plugin | pluginRepositories/mirror/offline | Plugin source khác |
-| CI resource khác | `help:active-profiles` + filtered resource | Profile/property khác |
-| Local tests pass, CI integration tests fail | `test` vs `verify`, Failsafe reports | Goal coverage khác |
-| Same -Pci, output khác | effective POM/settings, -D/env | Property/activation khác |
-| Local có dependency, CI thiếu | isolated repo + dependency GAV | Cache cũ/remote missing |
-| IDE chỉ thiếu nguồn generated | Maven reimport, plugin executions | IDE model stale |
-| Profile active trên Windows, không ở Linux | OS activation | Build profile gắn OS |
-| Profile active trên JDK17, không ở JDK21 | JDK activation | Maven runtime JDK khác |
-| Build khác giữa CI runners | Java/Maven image, env, cache | Non-hermetic inputs |
-| Full reactor khác selected module | -pl/-am, parent POM inheritance | Modules/goals chưa chạy |
+| IDE compile fails, CLI passes | IDE Maven home/JDK, `mvn -version` | JDK/Maven mismatch |
+| CI 401, local passes | User settings server IDs, secret injection | Missing credential/permission |
+| CI fails to download plugin | `pluginRepositories`/mirror/offline | Different plugin source |
+| CI produces different resource | `help:active-profiles` + filtered resource | Different profile/property |
+| Local tests pass, CI ITs fail | `test` vs. `verify`, Failsafe reports | Different goal coverage |
+| Same `-Pci`, different output | Effective POM/settings, `-D`/env | Different property/activation |
+| Local has dependency, CI misses it | Isolated repo + dependency GAV | Stale cache/remote missing |
+| IDE alone misses generated sources | Maven reimport, plugin executions | Stale IDE model |
+| Profile active on Windows, not Linux | OS activation | OS-coupled build profile |
+| Profile active on JDK 17, not JDK 21 | JDK activation | Different Maven runtime JDK |
+| Build varies across CI runners | Java/Maven image, env, cache | Non-hermetic inputs |
+| Full reactor differs from single module | `-pl/-am`, parent POM inheritance | Unbuilt modules/goals |
 
-### 15.1. Có nên dùng mvn -X không?
+### 15.1. Should you run `mvn -X`?
 
-`mvn -X` có thể giúp ở ca sâu (resolver transport, plugin config), nhưng là **biện pháp sau cùng**:
-- Dùng trên private ephemeral runner khi có quyền.
-- Không echo password/token.
-- Không upload raw debug logs nếu CI dùng credentials.
-- Cắt/redact những fields nhạy cảm trước khi gửi hỗ trợ.
-- Không nhầm `-q` hoặc CI masking với sự bảo vệ tuyệt đối.
+`mvn -X` helps on deep issues (resolver transport, plugin config), yet is a **last resort**:
+- Run only on private ephemeral runners when authorized.
+- Never echo passwords/tokens.
+- Never upload raw debug logs when CI uses credentials.
+- Strip/redact sensitive fields before sharing for support.
+- Never confuse `-q` or CI masking with foolproof protection.
 
-Trước khi bật `-X`, phần lớn vấn đề có thể chẩn đoán nhờ `-version`, Help Plugin, logs thông thường, repository IDs/HTTP status và Maven test reports.
+Before turning on `-X`, most divergences can be diagnosed using `-version`, Help Plugin, standard logs, repository IDs/HTTP statuses, and Maven test reports.
 
-## 16. Checklist để local, IDE và CI nhất quán hơn
+## 16. Checklist to Keep Local, IDE, and CI Consistent
 
-- [ ] Dùng cùng source commit/tag và module selection.
-- [ ] Ghim Maven distribution, ưu tiên Maven Wrapper nếu phù hợp.
-- [ ] Ghim JDK 17/toolchain theo policy, kiểm tra `mvn -version`.
-- [ ] POM ghim plugin/dependency versions, tránh SNAPSHOT/range tùy tiện.
-- [ ] Profiles cho CI/production được bật **tường minh** khi cần.
-- [ ] Không dựa vào một activeByDefault profile để ngầm chọn môi trường phát hành.
-- [ ] Global/user/CI settings, -s/-gs và local repo được ghi nhận theo đường dẫn/ID, không lộ secret.
-- [ ] Mirrors/proxies/repositories/pluginRepositories hợp lệ và được quản trị tập trung.
-- [ ] Server IDs khớp effective repository/mirror IDs; credentials ở secret store.
-- [ ] CI không cấp secrets cho untrusted pull request.
-- [ ] Không dùng `-o`/offline hoặc `-DskipTests` ngoài policy.
-- [ ] `.mvn/maven.config` và env flags được xét khi so effective invocation.
-- [ ] IDE importer/runner Maven, JDK và profiles khớp intended Maven CLI build.
-- [ ] IDE-native JUnit được phân biệt với Maven Surefire/Failsafe lifecycle.
-- [ ] Có `help:active-profiles` và `help:effective-pom` evidence ở môi trường lỗi.
-- [ ] Build từ `clean` nếu muốn loại outputs stale.
-- [ ] Khi nghi cache, dùng localRepository cô lập thay vì xóa mù.
-- [ ] Không upload raw effective-settings/effective-pom/debug logs có thông tin nội bộ.
-- [ ] Đã xác nhận số tests, modules, goals và CI exit code.
-- [ ] Fix được kiểm chứng lại trên môi trường từng thất bại.
+- [ ] Use the exact same source commit/tag and module selection.
+- [ ] Pin Maven distribution, preferring Maven Wrapper when appropriate.
+- [ ] Pin JDK 17/toolchain per policy; verify with `mvn -version`.
+- [ ] Pin plugin/dependency versions in the POM; avoid arbitrary SNAPSHOTs/ranges.
+- [ ] Enable CI/production profiles **explicitly** when needed.
+- [ ] Never rely on an `activeByDefault` profile to implicitly choose a release environment.
+- [ ] Track global/user/CI settings, `-s/-gs`, and local repo by path/ID without exposing secrets.
+- [ ] Manage mirrors/proxies/repositories/pluginRepositories centrally and validly.
+- [ ] Ensure Server IDs match effective repository/mirror IDs; store credentials in a secret store.
+- [ ] Never expose CI secrets to untrusted pull requests.
+- [ ] Avoid `-o`/offline or `-DskipTests` outside approved policy.
+- [ ] Account for `.mvn/maven.config` and env flags when comparing effective invocations.
+- [ ] Align IDE importer/runner Maven, JDK, and profiles with the intended Maven CLI build.
+- [ ] Distinguish IDE-native JUnit from the Maven Surefire/Failsafe lifecycle.
+- [ ] Capture `help:active-profiles` and `help:effective-pom` evidence in the failing environment.
+- [ ] Build from `clean` to eliminate stale outputs.
+- [ ] When suspecting cache, test an isolated `localRepository` instead of wiping blindly.
+- [ ] Never upload raw `effective-settings`/`effective-pom`/debug logs containing internal data.
+- [ ] Verify test counts, modules, goals, and CI exit codes.
+- [ ] Re-verify the fix in the exact environment that originally failed.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Nêu đường dẫn global và user settings của Maven 3.x.
-2. Giải thích user settings merge với global settings như thế nào.
-3. POM profile khác settings profile về các trường cấu hình được phép ra sao?
-4. Vì sao local cache có thể che thiếu dependency trên CI?
-5. `mirrorOf=central` khác `mirrorOf=*` thế nào?
-6. Vì sao pluginRepositories cần xem riêng khi không resolve Maven plugin?
-7. Phân biệt `-s` với `-gs`.
-8. `-Pci` khác `-Dbuild.environment=ci` theo cơ chế nào?
-9. Active-by-default của profile dev thay đổi ra sao khi ci profile cùng POM active?
-10. Vì sao một POM profile active theo JDK có thể khác giữa IDE và CI?
-11. Profile active qua settings.xml có thể làm command không có -P vẫn chạy ci mode không?
-12. Tạo POM/Java/resources/tests lab; chạy `mvn clean verify` và đếm 3 unit tests.
-13. Xác nhận stdout `MODE=dev; LABEL=Maven profile lab` khi profile dev active.
-14. Chạy `-Pci clean verify`, xác nhận stdout `MODE=ci; LABEL=Maven profile lab`.
-15. Kiểm tra nội dung `target/classes/build-info.properties` ở hai lần build.
-16. Dùng `lab-settings.xml` để active settings profile, xem `help:active-profiles`.
-17. Dùng `ci-settings.xml` để bật POM ci profile mà không truyền `-Pci`.
-18. Vì sao test `filteredModeMatchesEffectiveModel` có thể PASS dù chọn sai profile mong muốn?
-19. Lệnh `help:effective-pom` giúp xem những giá trị nào?
-20. `help:effective-settings` có nên copy nguyên lên public issue không?
-21. Vì sao `-X` có thể làm log lộ thêm dữ liệu nhạy cảm?
-22. `maven.compiler.release=17` có tự cài JDK17 cho CI không?
-23. Maven Toolchains giúp tách JDK Maven process và compiler JDK thế nào?
-24. Một IDE-native JUnit run có tương đương Maven `verify` không?
-25. Khi CI 401 còn máy developer PASS, các bước nào không đòi in token?
-26. Khi local SNAPSHOT cũ che lỗi, `-U` khác isolated repository thế nào?
-27. Nếu Maven 4 có project settings, có thể commit credentials vào .mvn/settings.xml không?
-28. Một profile theo OS/file có rủi ro gì với CI runner/container?
-29. Đề xuất những metadata không nhạy cảm để ghi trong bug report Maven.
-30. Thiết kế một CI gate kiểm tra active profile đúng thay vì chỉ thấy unit tests PASS.
+1. State the global and user settings paths in Maven 3.x.
+2. Explain how user settings merge with global settings.
+3. How does a POM profile differ from a settings profile in allowed configuration elements?
+4. Why can a local cache mask a missing dependency on CI?
+5. How does `mirrorOf=central` differ from `mirrorOf=*`?
+6. Why must `pluginRepositories` be checked separately when Maven plugins fail to resolve?
+7. Distinguish `-s` from `-gs`.
+8. Mechanically, how does `-Pci` differ from `-Dbuild.environment=ci`?
+9. What happens to `activeByDefault` on profile `dev` when profile `ci` in the same POM is activated?
+10. Why might a JDK-activated POM profile behave differently between IDE and CI?
+11. Can an active profile in `settings.xml` make a command without `-P` run in `ci` mode?
+12. Create the lab POM/Java/resources/tests; run `mvn clean verify` and count 3 unit tests.
+13. Confirm stdout `MODE=dev; LABEL=Maven profile lab` when profile `dev` is active.
+14. Run `-Pci clean verify` and confirm stdout `MODE=ci; LABEL=Maven profile lab`.
+15. Inspect `target/classes/build-info.properties` across both builds.
+16. Use `lab-settings.xml` to activate the settings profile and inspect `help:active-profiles`.
+17. Use `ci-settings.xml` to activate the POM's `ci` profile without passing `-Pci`.
+18. Why can `filteredModeMatchesEffectiveModel` PASS even if the wrong intended profile ran?
+19. Which values does `help:effective-pom` reveal?
+20. Should `help:effective-settings` be pasted verbatim into public issues?
+21. Why can `-X` expose additional sensitive data in logs?
+22. Does `maven.compiler.release=17` automatically install JDK 17 for CI?
+23. How does Maven Toolchains decouple Maven's process JDK from the compiler JDK?
+24. Is an IDE-native JUnit run equivalent to Maven `verify`?
+25. When CI gets 401 while a developer machine PASSES, what checks avoid printing tokens?
+26. When a stale local SNAPSHOT masks a bug, how does `-U` differ from an isolated repository?
+27. If Maven 4 supports project settings, should credentials be committed into `.mvn/settings.xml`?
+28. What risks do OS/file-activated profiles pose for CI runners/containers?
+29. Propose safe non-sensitive metadata to include in a Maven bug report.
+30. Design a CI gate verifying the right profile was active rather than merely checking passing unit tests.
 
-## 18. Tổng kết
+## 18. Summary
 
-Khi máy cá nhân, IDE và CI cho kết quả khác nhau, **đừng mặc định code sai hoặc Maven lỗi**. Xác định **effective inputs**:
+When workstation, IDE, and CI yield different outcomes, **do not assume the code is broken or Maven is buggy**. Inspect the **effective inputs**:
 
-- **Settings**: global/user/CI-specific, mirrors, proxies, repositories, credentials và local cache.
-- **Profiles**: POM/settings, activeByDefault, `-P`, property/JDK/OS/file activation.
-- **Tools**: Maven/JDK versions, IDE importer/runner, wrapper và toolchains.
+- **Settings**: global/user/CI-specific, mirrors, proxies, repositories, credentials, and local cache.
+- **Profiles**: POM/settings, `activeByDefault`, `-P`, property/JDK/OS/file activation.
+- **Tools**: Maven/JDK versions, IDE importer/runner, wrapper, and toolchains.
 - **Invocation**: goals, modules, `-D` properties, env flags, skip settings.
-- **Outputs**: effective POM, active profiles, filtered resources, reports và exit codes.
+- **Outputs**: effective POM, active profiles, filtered resources, reports, and exit codes.
 
-Trong lab Java 17, 3 JUnit tests kiểm tra filtered resource. Cùng source tạo stdout khác khi active profile khác:
+In the Java 17 lab, 3 JUnit tests verify the filtered resource. Identical source emits different stdout under different active profiles:
 
 ```text
 MODE=dev; LABEL=Maven profile lab
 ```
 
-so với:
+versus:
 
 ```text
 MODE=ci; LABEL=Maven profile lab
 ```
 
-Điều quan trọng là **biết sự khác biệt này có chủ đích hay là lỗi cấu hình**, và chứng minh bằng `help:active-profiles`, `help:effective-settings`, `help:effective-pom` thay vì suy đoán.
+The critical skill is **knowing whether this difference is intentional or a configuration bug**, and proving it with `help:active-profiles`, `help:effective-settings`, and `help:effective-pom` instead of guessing.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official Documentation
 
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html)
 - [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)

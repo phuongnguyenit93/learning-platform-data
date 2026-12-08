@@ -1,904 +1,904 @@
-# Đánh giá năng lực nhóm và kế hoạch phát triển kỹ năng
+# Team Capability Assessment and Skill Development Planning
 
-Chiến lược kiểm thử chỉ có thể được thực hiện tốt khi nhóm có đủ năng lực để hiểu sản phẩm, nhận diện rủi ro, thiết kế kiểm thử, sử dụng công cụ, phân tích bằng chứng và phối hợp với các bên liên quan. Một kế hoạch có phạm vi hợp lý vẫn có thể thất bại nếu nhóm thiếu kỹ năng kiểm thử API, chưa hiểu quy tắc nghiệp vụ, không biết chuẩn bị dữ liệu hoặc không thể điều tra kết quả không ổn định.
+A testing strategy can only be executed effectively when the team has enough capability to understand the product, identify risks, design tests, use tools, analyze evidence, and collaborate with stakeholders. A well-scoped plan can still fail if the team lacks API testing skills, does not understand business rules, does not know how to prepare data, or cannot investigate unstable results.
 
-Đánh giá năng lực nhóm giúp tổ chức hiểu nhóm hiện làm tốt điều gì, năng lực nào còn thiếu, kỹ năng nào tập trung ở một vài cá nhân và năng lực nào cần phát triển để đáp ứng mục tiêu sản phẩm. Kế hoạch phát triển kỹ năng chuyển kết quả đánh giá thành hoạt động học tập có mục tiêu, thời gian, người hỗ trợ và bằng chứng tiến bộ.
+Team capability assessment helps an organization understand what the team currently does well, which capabilities are missing, which skills are concentrated in a few individuals, and which capabilities need development to meet product goals. A skill development plan turns assessment findings into learning activities with goals, timelines, mentors, and evidence of progress.
 
-Mục tiêu không phải xếp hạng con người hoặc tạo một bảng điểm để so sánh cá nhân. Mục tiêu là xây dựng năng lực tập thể, giảm phụ thuộc vào một người, tăng khả năng thích ứng khi sản phẩm thay đổi và bảo đảm nhóm có thể thực hiện công việc chất lượng một cách bền vững.
+The goal is not to rank people or build a scorecard comparing individuals. The goal is to build collective capability, reduce single-person dependencies, increase adaptability as the product evolves, and ensure the team can deliver quality work sustainably.
 
-Một cách tiếp cận hiệu quả kết hợp mô hình năng lực rõ ràng, bằng chứng từ công việc thực tế, phân tích khoảng cách theo mục tiêu, kế hoạch học tập phù hợp với từng vai trò và đánh giá lại sau một khoảng thời gian. Kết quả cần được dùng để hỗ trợ phát triển, bố trí công việc và lập kế hoạch năng lực, không dùng một chỉ số đơn lẻ để kết luận giá trị của một cá nhân.
+An effective approach combines a clear capability model, evidence from real work, goal-driven gap analysis, role-appropriate learning plans, and periodic re-evaluation. Results must support growth, task allocation, and capacity planning rather than using a single score to judge an individual's worth.
 
-## 1. Vì sao cần đánh giá năng lực nhóm?
+## 1. Why Assess Team Capability?
 
-Năng lực nhóm là tổng hợp kiến thức, kỹ năng, kinh nghiệm, hành vi phối hợp và khả năng sử dụng công cụ để hoàn thành mục tiêu. Nó không chỉ là tổng số chứng chỉ hoặc số năm kinh nghiệm của các thành viên.
+Team capability is the combination of knowledge, skills, experience, collaborative behaviors, and tool proficiency needed to achieve objectives. It is not merely the sum of certifications or years of experience among members.
 
-Đánh giá năng lực giúp trả lời các câu hỏi:
+Capability assessment helps answer:
 
-- Nhóm có thể tự xác định rủi ro và xây dựng chiến lược kiểm thử cho một thay đổi mới không?
-- Nhóm có hiểu nghiệp vụ và các luồng quan trọng của sản phẩm không?
-- Nhóm có thể thiết kế kiểm thử ở các tầng phù hợp không?
-- Nhóm có đủ khả năng tự động hóa, duy trì test và điều tra lỗi không?
-- Nhóm có thể kiểm thử dữ liệu, API, tích hợp và thuộc tính phi chức năng không?
-- Nhóm có biết sử dụng môi trường, log, metric và công cụ quan sát không?
-- Nhóm có thể trao đổi hiệu quả với phát triển, nghiệp vụ và vận hành không?
-- Năng lực quan trọng có đang tập trung vào một người duy nhất không?
-- Kỹ năng nào cần có trong chu kỳ tiếp theo để đáp ứng kiến trúc hoặc lộ trình sản phẩm?
+- Can the team independently identify risks and build a testing strategy for a new change?
+- Does the team understand the business domain and critical product flows?
+- Can the team design tests at appropriate levels?
+- Does the team have sufficient ability to automate, maintain tests, and investigate failures?
+- Can the team test data, APIs, integrations, and non-functional attributes?
+- Does the team know how to use environments, logs, metrics, and observability tools?
+- Can the team communicate effectively with development, business, and operations?
+- Is critical capability concentrated in a single individual?
+- Which skills are needed in the next cycle to meet product architecture or roadmap?
 
-### Lợi ích đối với nhóm và tổ chức
+### Benefits for the Team and Organization
 
-- Nhận diện khoảng trống kỹ năng trước khi chúng trở thành điểm nghẽn.
-- Lập kế hoạch đào tạo dựa trên nhu cầu công việc.
-- Phân công nhiệm vụ phù hợp với năng lực và mức độ hỗ trợ cần thiết.
-- Tạo cơ hội để thành viên học kỹ năng mới thông qua công việc thực tế.
-- Giảm phụ thuộc vào cá nhân nắm giữ kiến thức độc quyền.
-- Xây dựng lộ trình phát triển nghề nghiệp minh bạch hơn.
-- Dự báo nhu cầu tuyển dụng, thuê chuyên gia hoặc hỗ trợ từ nhóm khác.
-- Đánh giá liệu chiến lược kiểm thử có khả thi với nguồn lực hiện tại không.
+- Spot skill gaps before they become bottlenecks.
+- Plan training grounded in actual work needs.
+- Assign tasks matching capability and required support levels.
+- Create opportunities for members to learn new skills through real work.
+- Reduce reliance on individuals holding exclusive knowledge.
+- Build clearer career development paths.
+- Forecast hiring, specialist contracting, or cross-team support needs.
+- Assess whether the testing strategy is feasible with current resources.
 
-Đánh giá năng lực cũng giúp phát hiện khi mục tiêu của tổ chức vượt quá khả năng hiện tại của nhóm. Khi đó, cần điều chỉnh phạm vi, thời hạn, nguồn lực hoặc kế hoạch phát triển thay vì mặc định nhóm có thể tự đáp ứng mọi yêu cầu.
+Capability assessment also reveals when organizational goals exceed the team's current capacity. In that case, adjust scope, deadlines, resources, or development plans rather than assuming the team can automatically meet every demand.
 
-## 2. Phân biệt năng lực cá nhân và năng lực tập thể
+## 2. Distinguishing Individual Capability and Collective Capability
 
-Năng lực cá nhân phản ánh những gì một thành viên có thể thực hiện trong một bối cảnh nhất định. Năng lực tập thể phản ánh khả năng của cả nhóm khi phối hợp để hoàn thành công việc.
+Individual capability reflects what one member can perform in a given context. Collective capability reflects the whole team's ability to collaborate to finish work.
 
-Hai khái niệm này liên quan nhưng không thể thay thế cho nhau.
+These two concepts are related yet cannot substitute for one another.
 
-Một nhóm có thể có nhiều cá nhân giỏi tự động hóa nhưng vẫn thiếu năng lực tập thể nếu không ai hiểu nghiệp vụ, không có quy ước review hoặc không thể vận hành pipeline chung. Ngược lại, một nhóm có kỹ năng cá nhân ở mức vừa phải vẫn có thể làm việc hiệu quả nếu có quy trình chia sẻ kiến thức, hỗ trợ lẫn nhau và phân công hợp lý.
+A team may have several individuals strong in automation yet still lack collective capability if no one understands the business domain, no review conventions exist, or no one can operate the shared pipeline. Conversely, a team with moderate individual skills can still perform effectively if it has knowledge-sharing processes, mutual support, and sensible task assignment.
 
-### Những yếu tố tạo nên năng lực tập thể
+### Factors Forming Collective Capability
 
-- **Độ bao phủ kỹ năng:** các kỹ năng cần thiết có người thực hiện được hay không.
-- **Độ sâu chuyên môn:** nhóm có đủ chuyên gia cho những lĩnh vực rủi ro cao không.
-- **Khả năng thay thế:** có người thứ hai có thể tiếp nhận nhiệm vụ quan trọng không.
-- **Khả năng phối hợp:** thành viên có thể cùng giải quyết vấn đề liên chức năng không.
-- **Khả năng học hỏi:** nhóm có thể tiếp thu công nghệ, quy trình và kiến thức mới không.
-- **Khả năng duy trì:** nhóm có thể giữ năng lực khi thành viên chuyển vai trò hoặc rời nhóm không.
-- **Khả năng thích ứng:** nhóm có thể điều chỉnh chiến lược khi sản phẩm và rủi ro thay đổi không.
+- **Skill coverage:** Whether required skills have people able to perform them.
+- **Depth of expertise:** Whether the team has enough specialists for high-risk areas.
+- **Substitutability:** Whether a second person can step into critical tasks.
+- **Collaboration capability:** Whether members can jointly solve cross-functional problems.
+- **Learning capability:** Whether the team can absorb new technologies, workflows, and knowledge.
+- **Retention capability:** Whether the team keeps capability when members change roles or depart.
+- **Adaptability:** Whether the team can adjust strategy as products and risks evolve.
 
-### Tránh dùng điểm trung bình để che giấu khoảng trống
+### Avoiding Using Averages to Hide Gaps
 
-Giả sử năm thành viên có mức kỹ năng tự động hóa lần lượt là 4, 4, 3, 1 và 1 trên thang năm mức. Điểm trung bình có thể trông khá tốt, nhưng chỉ hai người có thể tự thiết kế và duy trì framework ở mức cao. Nếu cả hai cùng vắng mặt, nhóm có thể không xử lý được sự cố quan trọng.
+Suppose five members have automation skill levels of 4, 4, 3, 1, and 1 on a five-level scale. The average may look decent, yet only two people can independently design and maintain the framework at a high level. If both are absent simultaneously, the team may fail to handle a critical incident.
 
-Vì vậy, cần xem phân bố năng lực, số người có thể thực hiện độc lập, số người có thể hỗ trợ và những kỹ năng chỉ có một người nắm giữ.
+Therefore, inspect capability distribution, headcount able to perform independently, headcount able to assist, and skills held by only one person.
 
-## 3. Xác định mục tiêu trước khi đánh giá
+## 3. Defining Objectives Before Assessing
 
-Không nên đánh giá mọi kỹ năng có thể có. Trước tiên, cần xác định mục tiêu sản phẩm, chiến lược kiểm thử và công việc dự kiến trong giai đoạn đánh giá.
+Do not assess every conceivable skill. First identify product goals, testing strategy, and expected work during the assessment period.
 
-Ví dụ, nhóm sắp chuyển từ kiến trúc nguyên khối sang nhiều dịch vụ có thể cần tăng năng lực kiểm thử hợp đồng, dữ liệu phân tán, observability và xử lý lỗi bất đồng bộ. Nhóm chuẩn bị mở rộng ứng dụng di động có thể cần kỹ năng kiểm thử thiết bị, khả năng tương thích nền tảng và kiểm thử trải nghiệm.
+For example, a team transitioning from a monolith to multiple services may need greater capability in contract testing, distributed data, observability, and async error handling. A team preparing to expand mobile apps may need device testing, platform compatibility, and experience testing skills.
 
-### Các câu hỏi định hướng
+### Guiding Questions
 
-- Lộ trình sản phẩm trong 6–12 tháng tới có thay đổi kỹ thuật nào?
-- Những luồng nghiệp vụ nào có rủi ro cao nhất?
-- Chiến lược kiểm thử hiện tại cần năng lực nào?
-- Những công việc nào thường bị chậm do thiếu kỹ năng?
-- Những lỗi hoặc sự cố gần đây cho thấy khoảng trống nào?
-- Công cụ, framework hoặc nền tảng nào sắp được đưa vào sử dụng?
-- Nhóm cần tự chủ đến mức nào và lĩnh vực nào cần chuyên gia hỗ trợ?
-- Năng lực nào phải có ít nhất hai người để giảm rủi ro phụ thuộc?
+- What technical changes are on the product roadmap over the next 6–12 months?
+- Which business flows carry the highest risk?
+- Which capabilities does the current testing strategy require?
+- Which tasks are frequently delayed due to missing skills?
+- What gaps do recent bugs or incidents reveal?
+- Which tools, frameworks, or platforms will soon be introduced?
+- How autonomous must the team be, and which areas need specialist support?
+- Which capabilities must have at least two people to reduce dependency risk?
 
-Mục tiêu nên mô tả kết quả có thể quan sát. Ví dụ, “nâng cao tự động hóa” còn mơ hồ. Có thể cụ thể hóa thành “ít nhất hai thành viên có thể thiết kế, review và điều tra kiểm thử API trong pipeline mà không cần hỗ trợ thường xuyên”.
+Goals should describe observable outcomes. For example, "improve automation" is vague. Make it concrete: "within two months, at least two members can design, review, and investigate API tests in the pipeline without routine support."
 
-## 4. Xây dựng mô hình năng lực phù hợp với chiến lược kiểm thử
+## 4. Building a Capability Model Aligned with Testing Strategy
 
-Mô hình năng lực mô tả những lĩnh vực kiến thức và kỹ năng nhóm cần có. Mô hình cần đủ rộng để phản ánh công việc thực tế, nhưng không nên quá chi tiết đến mức khó đánh giá và duy trì.
+A capability model describes the knowledge and skill domains the team needs. It should be broad enough to reflect real work without becoming so granular that it is hard to assess and maintain.
 
-Một mô hình tham khảo cho nhóm kiểm thử có thể gồm các nhóm sau.
+A reference model for a testing team may include the following domains.
 
-### Kiến thức sản phẩm và nghiệp vụ
+### Product and Business Knowledge
 
-- Hiểu người dùng, mục tiêu và hành trình cốt lõi.
-- Hiểu quy tắc nghiệp vụ, trạng thái và ngoại lệ.
-- Hiểu dữ liệu, quan hệ và ý nghĩa của các trường.
-- Nhận diện tác động khi quy tắc thay đổi.
-- Trao đổi với chủ sản phẩm và chuyên gia nghiệp vụ.
-- Chuyển yêu cầu thành tiêu chí chấp nhận có thể xác minh.
+- Understanding users, goals, and core journeys.
+- Understanding business rules, states, and exceptions.
+- Understanding data, relationships, and field meanings.
+- Recognizing impact when rules change.
+- Collaborating with product owners and business experts.
+- Translating requirements into verifiable acceptance criteria.
 
-### Phân tích rủi ro và thiết kế kiểm thử
+### Risk Analysis and Test Design
 
-- Phân tích yêu cầu và kiến trúc.
-- Nhận diện rủi ro theo tác động, khả năng xảy ra và khả năng phát hiện.
-- Thiết kế phân vùng tương đương, giá trị biên và bảng quyết định.
-- Mô hình hóa trạng thái và chuyển tiếp.
-- Thiết kế luồng, kiểm thử âm tính và tình huống bất thường.
-- Xác định tiêu chí bao phủ và bằng chứng cần thu thập.
-- Chọn tầng kiểm thử phù hợp.
+- Analyzing requirements and architecture.
+- Identifying risks by impact, likelihood, and detectability.
+- Designing equivalence partitioning, boundary values, and decision tables.
+- Modeling states and transitions.
+- Designing flows, negative tests, and abnormal scenarios.
+- Defining coverage criteria and required evidence.
+- Selecting appropriate test levels.
 
-### Kiểm thử thủ công và thăm dò
+### Manual and Exploratory Testing
 
-- Thiết kế charter và timebox.
-- Khám phá hành vi chưa được mô tả đầy đủ.
-- Quan sát và ghi nhận bằng chứng.
-- Tái hiện lỗi và mở rộng giả thuyết.
-- Đánh giá khả năng sử dụng và khả năng tiếp cận.
-- Điều chỉnh hướng khám phá theo rủi ro mới.
+- Designing charters and timeboxes.
+- Exploring under-specified behaviors.
+- Observing and recording evidence.
+- Reproducing bugs and expanding hypotheses.
+- Assessing usability and accessibility.
+- Pivoting exploration based on emerging risks.
 
-### Kỹ năng kỹ thuật và tự động hóa
+### Technical and Automation Skills
 
-- Đọc mã và hiểu cấu trúc ứng dụng.
-- Viết kiểm thử đơn vị, thành phần, API, tích hợp hoặc E2E.
-- Sử dụng ngôn ngữ lập trình và framework kiểm thử.
-- Thiết kế fixture, factory, builder và test double.
-- Quản lý dữ liệu và trạng thái kiểm thử.
-- Tích hợp test vào CI/CD.
-- Phân tích lỗi, flaky test và thời gian chạy.
-- Review mã kiểm thử và duy trì framework.
+- Reading code and understanding application structure.
+- Writing unit, component, API, integration, or E2E tests.
+- Using programming languages and test frameworks.
+- Designing fixtures, factories, builders, and test doubles.
+- Managing test data and state.
+- Integrating tests into CI/CD.
+- Analyzing failures, flaky tests, and runtime.
+- Reviewing test code and maintaining frameworks.
 
-### API, dữ liệu và tích hợp
+### APIs, Data, and Integration
 
-- Hiểu HTTP, REST, RPC hoặc giao thức liên quan.
-- Kiểm tra xác thực, phân quyền, schema và mã lỗi.
-- Truy vấn và đối soát dữ liệu.
-- Hiểu transaction, tính nhất quán và đồng thời.
-- Kiểm thử message broker, webhook và xử lý bất đồng bộ.
-- Kiểm thử hợp đồng giữa producer và consumer.
-- Xử lý dữ liệu lịch sử và migration.
+- Understanding HTTP, REST, RPC, or relevant protocols.
+- Testing authentication, authorization, schemas, and error codes.
+- Querying and reconciling data.
+- Understanding transactions, consistency, and concurrency.
+- Testing message brokers, webhooks, and async processing.
+- Contract testing between producers and consumers.
+- Handling historical data and migrations.
 
-### Thuộc tính phi chức năng
+### Non-Functional Attributes
 
-- Kiểm thử hiệu năng và tải.
-- Kiểm thử bảo mật ở phạm vi phù hợp.
-- Kiểm thử độ tin cậy và khả năng phục hồi.
-- Kiểm thử khả năng sử dụng và tiếp cận.
-- Kiểm thử tương thích nền tảng và trình duyệt.
-- Kiểm tra quan sát hệ thống và cảnh báo.
+- Performance and load testing.
+- Security testing within appropriate scope.
+- Reliability and recoverability testing.
+- Usability and accessibility testing.
+- Platform and browser compatibility testing.
+- Checking observability and alerts.
 
-### Môi trường và vận hành kiểm thử
+### Environments and Test Operations
 
-- Chuẩn bị môi trường, cấu hình và secret.
-- Tạo, reset và khôi phục dữ liệu.
-- Sử dụng container, runner và công cụ CI.
-- Đọc log, metric, trace và dashboard.
-- Điều tra lỗi phụ thuộc hoặc hạ tầng.
-- Hiểu rollout, rollback và runbook.
-- Quản lý giới hạn của sandbox và dịch vụ ngoài.
+- Preparing environments, configs, and secrets.
+- Generating, resetting, and restoring data.
+- Using containers, runners, and CI tools.
+- Reading logs, metrics, traces, and dashboards.
+- Investigating dependency or infrastructure failures.
+- Understanding rollout, rollback, and runbooks.
+- Managing sandbox and external service limitations.
 
-### Giao tiếp và cộng tác
+### Communication and Collaboration
 
-- Viết báo cáo lỗi rõ ràng.
-- Trình bày bằng chứng và giới hạn kết luận.
-- Tham gia refinement, review và triage.
-- Phản hồi mang tính xây dựng.
-- Chia sẻ kiến thức và hướng dẫn đồng đội.
-- Điều phối hoạt động kiểm thử liên nhóm.
-- Trao đổi rủi ro với người có thẩm quyền.
+- Writing clear defect reports.
+- Presenting evidence and conclusion limits.
+- Participating in refinement, reviews, and triage.
+- Giving constructive feedback.
+- Sharing knowledge and mentoring teammates.
+- Coordinating cross-team testing activities.
+- Communicating risks to authorized decision makers.
 
-### Lãnh đạo và cải tiến
+### Leadership and Improvement
 
-- Lập chiến lược và kế hoạch kiểm thử.
-- Ưu tiên theo rủi ro.
-- Phân bổ nguồn lực và ngân sách.
-- Theo dõi chất lượng và chỉ số.
-- Hướng dẫn thành viên.
-- Cải tiến quy trình và công cụ.
-- Quản lý thay đổi và điều phối sự cố.
+- Formulating testing strategies and plans.
+- Risk-based prioritization.
+- Allocating resources and budgets.
+- Tracking quality and metrics.
+- Mentoring team members.
+- Improving processes and tooling.
+- Managing change and coordinating incidents.
 
-Không phải mọi thành viên cần đạt mức chuyên gia ở tất cả lĩnh vực. Mô hình cần xác định năng lực nền tảng mà mọi người cần biết, kỹ năng chuyên sâu theo vai trò và những năng lực cần có ở cấp nhóm.
+Not every member needs to reach expert level in all areas. The model should specify foundational capabilities everyone needs, deep skills by role, and capabilities required at the team level.
 
-## 5. Xác định mức độ thành thạo
+## 5. Defining Proficiency Levels
 
-Một thang mức độ giúp các thành viên và người quản lý dùng cùng ngôn ngữ khi đánh giá. Có thể dùng năm mức:
+A proficiency scale helps members and managers share a common language during evaluation. Five levels can be used:
 
-| Mức | Tên | Mô tả hành vi |
+| Level | Name | Behavioral description |
 |---|---|---|
-| 1 | Nhận biết | Hiểu khái niệm, nhận diện khi nào cần kỹ năng và biết tìm hướng dẫn |
-| 2 | Có hướng dẫn | Thực hiện nhiệm vụ đơn giản với checklist, ví dụ hoặc hỗ trợ thường xuyên |
-| 3 | Độc lập | Tự thực hiện nhiệm vụ thông thường, giải thích lựa chọn và xử lý vấn đề phổ biến |
-| 4 | Thành thạo | Xử lý tình huống phức tạp, review công việc của người khác và cải thiện cách làm |
-| 5 | Dẫn dắt | Định hướng thực hành, giải quyết vấn đề khó, huấn luyện và xây dựng tiêu chuẩn cho nhóm |
+| 1 | Aware | Understands concepts, recognizes when the skill is needed, and knows where to find guides |
+| 2 | Guided | Performs simple tasks using checklists, examples, or regular support |
+| 3 | Independent | Executes routine tasks solo, explains choices, and resolves common issues |
+| 4 | Proficient | Handles complex scenarios, reviews others' work, and improves practices |
+| 5 | Leading | Sets practice direction, solves hard problems, coaches, and establishes team standards |
 
-### Mô tả theo hành vi thay vì cảm nhận
+### Behavioral Descriptions Instead of Impressions
 
-Ví dụ với kỹ năng thiết kế kiểm thử API:
+Example for API test design:
 
-- Mức 1: hiểu request, response, status code và biết xem một test API có sẵn.
-- Mức 2: có thể sửa hoặc bổ sung test đơn giản theo mẫu với hỗ trợ.
-- Mức 3: tự thiết kế test cho endpoint, xác minh schema, dữ liệu, quyền và lỗi phổ biến.
-- Mức 4: thiết kế chiến lược cho API phức tạp, hợp đồng, retry, đồng thời và dữ liệu bất thường; review test của người khác.
-- Mức 5: định hướng tiêu chuẩn kiểm thử API, huấn luyện nhóm và xử lý vấn đề tích hợp khó.
+- Level 1: Understands requests, responses, status codes, and how to read an existing API test.
+- Level 2: Can modify or add simple tests following patterns with assistance.
+- Level 3: Independently designs endpoint tests verifying schemas, data, permissions, and common errors.
+- Level 4: Designs strategies for complex APIs, contracts, retries, concurrency, and anomalous data; reviews others' tests.
+- Level 5: Defines API testing standards, coaches the team, and solves hard integration issues.
 
-Mô tả cần gắn với công việc thật của nhóm. Không nên dùng cùng một mô tả chung cho mọi kỹ năng vì mức thành thạo trong phân tích rủi ro khác với mức thành thạo trong vận hành pipeline.
+Descriptions must tie to the team's real work. Do not use one generic description across every skill, as proficiency in risk analysis differs from proficiency in pipeline operations.
 
-### Thêm mức “chưa có bằng chứng”
+### Adding a "No Evidence Yet" Level
 
-Không nên buộc mọi kỹ năng phải có điểm. Nếu thành viên chưa có cơ hội thực hiện, ghi “chưa có bằng chứng” thay vì tự động đánh giá mức 1. Điều này tránh nhầm lẫn giữa thiếu năng lực và chưa được giao nhiệm vụ.
+Do not force a score for every skill. If a member has not had a chance to practice, record "no evidence yet" instead of defaulting to level 1. This prevents confusing lack of capability with never having been assigned the task.
 
-## 6. Thu thập bằng chứng từ công việc thực tế
+## 6. Gathering Evidence from Real Work
 
-Đánh giá năng lực đáng tin cậy cần dựa trên hành vi và kết quả có thể quan sát. Tự đánh giá có ích để hiểu nhu cầu học tập, nhưng không nên là nguồn duy nhất.
+Reliable capability assessment relies on observable behavior and outcomes. Self-assessment helps reveal learning needs, yet should not be the sole source.
 
-Các nguồn bằng chứng có thể gồm:
+Evidence sources may include:
 
-- Sản phẩm công việc: test plan, test case, charter, code, review và báo cáo.
-- Kết quả xử lý lỗi hoặc sự cố.
-- Khả năng thực hiện nhiệm vụ độc lập.
-- Chất lượng giải thích quyết định kỹ thuật.
-- Phản hồi từ đồng đội và bên liên quan.
-- Hoạt động hướng dẫn hoặc chia sẻ kiến thức.
-- Kết quả thực hành hoặc bài tập mô phỏng.
-- Quan sát trong buổi pair work hoặc workshop.
-- Kết quả cải tiến đã được áp dụng.
+- Work artifacts: test plans, test cases, charters, code, reviews, and reports.
+- Outcomes of handling defects or incidents.
+- Ability to execute tasks independently.
+- Quality of explaining technical decisions.
+- Feedback from teammates and stakeholders.
+- Mentoring or knowledge-sharing activities.
+- Results from hands-on exercises or simulations.
+- Observations during pair work or workshops.
+- Outcomes of implemented improvements.
 
-### Dùng nhiều phương pháp đánh giá
+### Using Multiple Evaluation Methods
 
-| Phương pháp | Thông tin thu được | Giới hạn |
+| Method | Information gained | Limitations |
 |---|---|---|
-| Tự đánh giá | Mức tự tin, sở thích và nhu cầu học | Có thể quá cao hoặc quá thấp |
-| Trao đổi 1:1 | Kinh nghiệm, mục tiêu và trở ngại | Phụ thuộc chất lượng trao đổi |
-| Review sản phẩm công việc | Chất lượng đầu ra và cách tư duy | Chỉ phản ánh phạm vi đã làm |
-| Bài tập thực hành | Khả năng áp dụng kỹ năng | Có thể không phản ánh áp lực công việc thật |
-| Pairing hoặc shadowing | Cách giải quyết vấn đề trong thực tế | Tốn thời gian và có thể bị ảnh hưởng bởi người quan sát |
-| Phản hồi 360 độ | Góc nhìn từ nhiều bên | Cần tránh biến thành bình chọn mức độ yêu thích |
-| Kết quả dự án | Tác động của kỹ năng đến công việc | Có nhiều yếu tố ngoài năng lực cá nhân |
+| Self-assessment | Confidence, interests, and learning needs | Can overestimate or underestimate |
+| 1:1 conversations | Experience, goals, and obstacles | Depends on conversation quality |
+| Work artifact review | Output quality and thinking process | Reflects only scope already worked on |
+| Hands-on exercises | Ability to apply skills | May not reflect real work pressure |
+| Pairing or shadowing | Problem-solving in practice | Time-consuming and affected by observer presence |
+| 360-degree feedback | Perspectives from multiple parties | Must avoid turning into popularity contests |
+| Project outcomes | Impact of skills on work | Influenced by many factors outside individual skill |
 
-### Đánh giá trong bối cảnh công bằng
+### Assessing in a Fair Context
 
-Cần xem xét mức độ phức tạp của nhiệm vụ, thời gian được giao, quyền truy cập, công cụ và cơ hội thực hành. Một thành viên chưa từng làm kiểm thử hiệu năng không thể được đánh giá thấp chỉ vì chưa có dự án cho phép họ thực hiện.
+Consider task complexity, allocated time, access permissions, tools, and practice opportunities. A member who has never performed load testing cannot be scored low merely because no project gave them the opportunity.
 
-Người đánh giá nên ghi lại ví dụ cụ thể: nhiệm vụ, điều kiện, hành động và kết quả. Nhận xét “thiếu chủ động” không đủ rõ nếu không có hành vi quan sát được và bối cảnh liên quan.
+Evaluators should document concrete examples: task, context, action, and result. A comment like "lacks initiative" is too vague without observed behaviors and relevant context.
 
-## 7. Lập ma trận năng lực của nhóm
+## 7. Building the Team Capability Matrix
 
-Ma trận năng lực giúp nhìn thấy kỹ năng nào có người sở hữu, mức độ thành thạo và rủi ro phụ thuộc vào một cá nhân.
+A capability matrix makes visible which skills have owners, proficiency levels, and single-person dependency risks.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Kỹ năng | An | Bình | Chi | Dũng | Mục tiêu nhóm |
+| Skill | An | Binh | Chi | Dung | Team target |
 |---|---:|---:|---:|---:|---:|
-| Phân tích rủi ro | 4 | 3 | 3 | 2 | 3 |
-| Kiểm thử API | 4 | 2 | 3 | 2 | 3 |
-| Tự động hóa E2E | 3 | 4 | 1 | 2 | 3 |
-| SQL và dữ liệu | 2 | 3 | 4 | 2 | 3 |
-| Hiệu năng | 1 | 2 | 2 | 4 | 2 |
-| Kiểm thử thăm dò | 3 | 3 | 4 | 2 | 3 |
-| Điều tra log và trace | 2 | 3 | 3 | 4 | 3 |
+| Risk analysis | 4 | 3 | 3 | 2 | 3 |
+| API testing | 4 | 2 | 3 | 2 | 3 |
+| E2E automation | 3 | 4 | 1 | 2 | 3 |
+| SQL and data | 2 | 3 | 4 | 2 | 3 |
+| Performance | 1 | 2 | 2 | 4 | 2 |
+| Exploratory testing | 3 | 3 | 4 | 2 | 3 |
+| Log and trace investigation | 2 | 3 | 3 | 4 | 3 |
 
-Các con số chỉ minh họa cho thang năm mức. Mục tiêu nhóm cần dựa trên công việc và rủi ro thực tế, không nhất thiết mọi kỹ năng đều cần mức 3.
+Numbers only illustrate a five-level scale. Team targets should reflect actual work and risks; not every skill needs level 3.
 
-### Cách đọc ma trận
+### How to Read the Matrix
 
-- **Khoảng trống:** không có ai đạt mức tối thiểu cần thiết.
-- **Rủi ro tập trung:** chỉ một người có thể xử lý độc lập kỹ năng quan trọng.
-- **Năng lực dự phòng:** có ít nhất hai người có thể thay thế hoặc hỗ trợ.
-- **Năng lực chuyên sâu:** có người đủ khả năng giải quyết vấn đề phức tạp và hướng dẫn.
-- **Năng lực chưa được sử dụng:** nhóm có kỹ năng nhưng chưa có cơ hội áp dụng.
+- **Gap:** No one reaches the required minimum level.
+- **Concentration risk:** Only one person can independently handle a critical skill.
+- **Backup capability:** At least two people can substitute or support.
+- **Deep capability:** Someone can solve complex issues and mentor.
+- **Unused capability:** The team has skills not yet applied.
 
-Không nên chỉ xem tổng điểm. Một kỹ năng mức 4 ở một người có thể rất có giá trị, nhưng nếu người đó là điểm phụ thuộc duy nhất thì nhóm vẫn có rủi ro.
+Do not inspect only total scores. A level-4 skill in one person can be highly valuable, yet if that person is the sole dependency point, the team still faces risk.
 
-### Thêm mức quan trọng của kỹ năng
+### Adding Skill Criticality
 
-Có thể đánh dấu từng kỹ năng là:
+Each skill can be tagged as:
 
-- Bắt buộc cho mọi thành viên.
-- Bắt buộc cho một vai trò.
-- Cần ít nhất hai người trong nhóm.
-- Cần một chuyên gia hoặc đầu mối hỗ trợ.
-- Có thể thuê ngoài hoặc nhận hỗ trợ theo nhu cầu.
+- Mandatory for every member.
+- Mandatory for one role.
+- Needed by at least two people on the team.
+- Needs one specialist or support contact.
+- Can be outsourced or supported externally on demand.
 
-Cách này giúp ma trận phản ánh mô hình vận hành thay vì cố gắng biến mọi người thành chuyên gia đa năng.
+This helps the matrix reflect the operating model instead of trying to turn everyone into a generalist expert.
 
-## 8. Phân tích khoảng cách năng lực
+## 8. Capability Gap Analysis
 
-Khoảng cách năng lực là chênh lệch giữa mức hiện tại và mức cần thiết cho mục tiêu công việc.
+A capability gap is the difference between current level and the level required for work goals.
 
-Không phải mọi khoảng cách đều cần đào tạo ngay. Cần ưu tiên theo mức độ ảnh hưởng, thời điểm cần kỹ năng và khả năng phát triển trong nguồn lực hiện có.
+Not every gap requires immediate training. Prioritize by impact, when the skill is needed, and feasibility within current resources.
 
-### Các loại khoảng cách
+### Types of Gaps
 
-**Khoảng cách kiến thức:** thành viên chưa hiểu khái niệm, nghiệp vụ hoặc công nghệ cần thiết.
+**Knowledge gap:** Members do not yet understand required concepts, business rules, or technologies.
 
-**Khoảng cách kỹ năng thực hành:** biết lý thuyết nhưng chưa tự thực hiện được nhiệm vụ.
+**Hands-on skill gap:** Know the theory yet cannot execute the task independently.
 
-**Khoảng cách kinh nghiệm:** có kỹ năng cơ bản nhưng chưa xử lý tình huống phức tạp hoặc quy mô lớn.
+**Experience gap:** Have basic skills yet have not handled complex scenarios or large scale.
 
-**Khoảng cách phối hợp:** thiếu khả năng truyền đạt, review, điều phối hoặc chuyển giao.
+**Collaboration gap:** Lack ability to communicate, review, coordinate, or hand off.
 
-**Khoảng cách năng lực tập thể:** kỹ năng có ở một cá nhân nhưng chưa được chia sẻ hoặc chưa có người thay thế.
+**Collective capability gap:** Skill exists in one individual yet has not been shared or backed up.
 
-**Khoảng cách công cụ và môi trường:** nhóm thiếu quyền, tài nguyên hoặc công cụ để áp dụng kỹ năng.
+**Tooling and environment gap:** Team lacks permissions, resources, or tools to apply the skill.
 
-### Ưu tiên khoảng cách
+### Prioritizing Gaps
 
-Có thể đánh giá theo bốn yếu tố:
+Assess along four factors:
 
-- Tác động nếu thiếu kỹ năng.
-- Mức độ cần thiết trong lộ trình sắp tới.
-- Số công việc hoặc nhóm bị ảnh hưởng.
-- Thời gian và chi phí để đạt mức cần thiết.
+- Impact if the skill is missing.
+- Urgency in the upcoming roadmap.
+- Number of tasks or teams affected.
+- Time and cost to reach the required level.
 
-Ví dụ, thiếu kỹ năng kiểm thử hợp đồng có thể là ưu tiên cao nếu sản phẩm đang tách thành nhiều dịch vụ. Thiếu kỹ năng kiểm thử một nền tảng cũ ít người dùng có thể là ưu tiên thấp hơn nếu chưa có thay đổi liên quan.
+For example, lacking contract testing skills may be high priority if the product is splitting into microservices. Lacking testing skills for an old low-usage platform may be lower priority if no related changes are planned.
 
-### Phân biệt khoảng cách kỹ năng và khoảng cách hệ thống
+### Distinguishing Skill Gaps from Systemic Gaps
 
-Một thành viên không thể chạy kiểm thử tích hợp vì không có quyền truy cập database không nhất thiết thiếu kỹ năng. Một nhóm không thể phân tích hiệu năng vì không có môi trường tải phù hợp có thể đang thiếu hạ tầng.
+A member unable to run integration tests because they lack database access is not necessarily lacking skill. A team unable to analyze performance because no suitable load environment exists may be lacking infrastructure.
 
-Trước khi lập kế hoạch đào tạo, cần xác định vấn đề nằm ở kiến thức, thực hành, quy trình, công cụ, quyền hoặc nguồn lực. Đào tạo không giải quyết được mọi loại khoảng cách.
+Before designing a training plan, determine whether the bottleneck is knowledge, practice, process, tools, access, or resources. Training does not fix every kind of gap.
 
-## 9. Xác định năng lực mục tiêu theo vai trò
+## 9. Defining Target Capabilities by Role
 
-Mỗi vai trò cần một tập kỹ năng khác nhau. Mô hình năng lực nên cho biết kỹ năng nào cần ở mức nền tảng, mức độc lập và mức chuyên sâu.
+Each role requires a distinct skillset. The capability model should show which skills belong at foundational, independent, and specialist levels.
 
-### Kỹ sư kiểm thử
+### Test Engineer
 
-Có thể cần:
+May require:
 
-- Phân tích yêu cầu và rủi ro.
-- Thiết kế test case và kiểm thử thăm dò.
-- Kiểm thử API, giao diện và dữ liệu.
-- Ghi nhận lỗi và bằng chứng.
-- Sử dụng công cụ kiểm thử.
-- Đọc log và truy vấn dữ liệu.
-- Phối hợp với developer và nghiệp vụ.
+- Analyzing requirements and risks.
+- Designing test cases and exploratory testing.
+- Testing APIs, UIs, and data.
+- Recording defects and evidence.
+- Using testing tools.
+- Reading logs and querying data.
+- Collaborating with developers and business.
 
-### Kỹ sư tự động hóa
+### Automation Engineer
 
-Có thể cần:
+May require:
 
-- Lập trình và thiết kế mã kiểm thử.
-- Framework và kiến trúc test.
-- API, browser automation hoặc công cụ tương ứng.
-- Fixture, dữ liệu và test double.
-- CI/CD và quản lý pipeline.
-- Điều tra flaky test và hiệu năng.
-- Review, refactor và bảo trì.
+- Programming and test code design.
+- Frameworks and test architecture.
+- API, browser automation, or corresponding tools.
+- Fixtures, data, and test doubles.
+- CI/CD and pipeline management.
+- Investigating flaky tests and performance.
+- Reviewing, refactoring, and maintenance.
 
-### Test lead hoặc QA lead
+### Test Lead or QA Lead
 
-Có thể cần:
+May require:
 
-- Xây dựng chiến lược và kế hoạch.
-- Phân tích rủi ro và ưu tiên.
-- Quản lý phạm vi, nguồn lực và tiến độ.
-- Điều phối triage và quyết định chất lượng.
-- Hướng dẫn và phát triển thành viên.
-- Báo cáo bằng chứng và rủi ro.
-- Cải tiến quy trình và phối hợp liên nhóm.
+- Building strategies and plans.
+- Risk analysis and prioritization.
+- Managing scope, resources, and schedule.
+- Coordinating triage and quality decisions.
+- Mentoring and developing members.
+- Reporting evidence and risks.
+- Process improvement and cross-team coordination.
 
 ### Developer
 
-Có thể cần:
+May require:
 
-- Viết test đơn vị và thành phần.
-- Thiết kế mã có khả năng kiểm thử.
-- Review test và assertion.
-- Phân tích lỗi và điều tra nguyên nhân.
-- Kiểm thử hợp đồng và tích hợp phù hợp.
-- Cung cấp log, metric và dữ liệu tái hiện.
+- Writing unit and component tests.
+- Designing testable code.
+- Reviewing tests and assertions.
+- Analyzing failures and investigating root cause.
+- Appropriate contract and integration testing.
+- Providing logs, metrics, and reproduction data.
 
-### SRE hoặc kỹ sư vận hành
+### SRE or Operations Engineer
 
-Có thể cần:
+May require:
 
-- Quản lý môi trường và CI.
-- Observability và phân tích sự cố.
-- Kiểm thử khả năng phục hồi.
-- Quản lý cấu hình, secret và quyền.
-- Rollout, rollback và phục hồi dữ liệu.
-- Đánh giá tải và năng lực.
-- Tự động hóa vận hành.
+- Managing environments and CI.
+- Observability and incident analysis.
+- Recoverability testing.
+- Managing configs, secrets, and permissions.
+- Rollout, rollback, and data recovery.
+- Load and capacity assessment.
+- Operational automation.
 
-### Đại diện nghiệp vụ
+### Business Representative
 
-Có thể cần:
+May require:
 
-- Hiểu quy trình và quy tắc nghiệp vụ.
-- Viết hoặc rà soát tiêu chí chấp nhận.
-- Xác định trường hợp ngoại lệ.
-- Đánh giá tác động người dùng.
-- Tham gia UAT và xác nhận kết quả.
-- Truyền đạt thay đổi chính sách hoặc ưu tiên.
+- Understanding business workflows and rules.
+- Writing or reviewing acceptance criteria.
+- Identifying exception cases.
+- Assessing user impact.
+- Participating in UAT and confirming results.
+- Communicating policy or priority changes.
 
-Mô hình cần được điều chỉnh theo cách tổ chức thực sự phân công. Không nên mặc định mọi nhóm có cùng chức danh hoặc cùng phạm vi.
+The model must be adapted to how the organization actually assigns work. Do not assume every team shares identical job titles or scopes.
 
-## 10. Thiết kế kế hoạch phát triển kỹ năng
+## 10. Designing a Skill Development Plan
 
-Kế hoạch phát triển kỹ năng cần chuyển khoảng cách thành mục tiêu học tập có thể quan sát. Một kế hoạch hữu ích trả lời:
+A skill development plan must convert gaps into observable learning goals. A useful plan answers:
 
-- Kỹ năng nào cần phát triển?
-- Vì sao kỹ năng đó quan trọng?
-- Mức hiện tại và mức mục tiêu là gì?
-- Người học sẽ thực hiện hoạt động nào?
-- Ai hướng dẫn hoặc hỗ trợ?
-- Cần thời gian và tài nguyên gì?
-- Bằng chứng nào cho thấy đã tiến bộ?
-- Khi nào đánh giá lại?
+- Which skill needs development?
+- Why is that skill important?
+- What are the current level and target level?
+- Which activities will the learner undertake?
+- Who mentors or supports?
+- What time and resources are needed?
+- What evidence demonstrates progress?
+- When will re-evaluation happen?
 
-### Đặt mục tiêu học tập cụ thể
+### Setting Specific Learning Goals
 
-Mục tiêu “học automation” quá rộng. Có thể viết:
+"Learn automation" is too broad. Write instead:
 
-“Trong hai tháng, thành viên có thể tự thiết kế và đưa vào CI một nhóm kiểm thử API cho luồng tạo đơn, bao gồm xác minh schema, quyền, dữ liệu, mã lỗi và báo cáo kết quả; một đồng nghiệp review và xác nhận có thể duy trì.”
+"Within two months, the member can independently design and integrate into CI an API test suite for the order-creation flow, verifying schemas, permissions, data, error codes, and reporting; a peer reviews and confirms maintainability."
 
-Mục tiêu nên mô tả hành vi và đầu ra. Có thể dùng cấu trúc:
+Goals should describe behaviors and deliverables. Structure can include:
 
-- Kỹ năng cần phát triển.
-- Nhiệm vụ sẽ thực hiện.
-- Mức độ độc lập mong muốn.
-- Bối cảnh áp dụng.
-- Bằng chứng hoàn thành.
-- Thời hạn và người hỗ trợ.
+- Skill to develop.
+- Task to perform.
+- Desired independence level.
+- Application context.
+- Completion evidence.
+- Deadline and mentor/supporter.
 
-### Phân biệt học xong và làm được
+### Distinguishing Course Completion from Execution Capability
 
-Hoàn thành khóa học hoặc đọc tài liệu chỉ chứng minh đã tham gia hoạt động học. Nó chưa chứng minh người học có thể áp dụng kỹ năng vào công việc.
+Finishing a course or reading docs only proves participation in learning activities. It does not prove the learner can apply the skill on the job.
 
-Bằng chứng tốt hơn có thể là một test được thiết kế, một lỗi được điều tra, một phiên khám phá được điều phối hoặc một pipeline được cải tiến và review.
+Better evidence is a designed test, an investigated defect, a facilitated exploratory session, or an improved and reviewed pipeline.
 
-## 11. Chọn phương pháp phát triển kỹ năng phù hợp
+## 11. Selecting Appropriate Skill Development Methods
 
-Không phải kỹ năng nào cũng phát triển tốt qua lớp học. Nên kết hợp nhiều phương pháp tùy mục tiêu và mức độ thành thạo.
+Not every skill develops well in a classroom. Combine methods based on goals and proficiency level.
 
-### Học qua công việc thực tế
+### Learning on Real Work
 
-Giao nhiệm vụ có phạm vi vừa sức và tăng dần độ khó. Người học áp dụng kỹ năng vào sản phẩm thật với mức hỗ trợ phù hợp.
+Assign tasks of manageable scope with increasing difficulty. Learners apply skills on real products with appropriate support.
 
-Ví dụ, thành viên mới có thể bắt đầu bằng việc bổ sung test API cho một endpoint ổn định, sau đó tự thiết kế kiểm thử cho luồng có nhiều trạng thái.
+For example, a new member might start by adding API tests for a stable endpoint, then independently design tests for multi-state flows.
 
-### Pairing và mentoring
+### Pairing and Mentoring
 
-Pairing giúp người học quan sát cách người có kinh nghiệm phân tích vấn đề và nhận phản hồi ngay. Mentoring hỗ trợ mục tiêu dài hạn, lựa chọn kỹ năng và định hướng nghề nghiệp.
+Pairing lets learners observe how experienced engineers analyze issues and receive instant feedback. Mentoring supports long-term goals, skill selection, and career direction.
 
-Nên luân phiên vai trò driver và navigator để người học trực tiếp thực hành, không chỉ quan sát.
+Rotate driver and navigator roles so learners practice directly rather than merely watching.
 
-### Shadowing và reverse shadowing
+### Shadowing and Reverse Shadowing
 
-- **Shadowing:** quan sát người có kinh nghiệm thực hiện công việc và đặt câu hỏi.
-- **Reverse shadowing:** người học thực hiện, người hướng dẫn quan sát và phản hồi.
+- **Shadowing:** Observing an experienced person perform work and asking questions.
+- **Reverse shadowing:** The learner executes while the mentor observes and gives feedback.
 
-Reverse shadowing thường cung cấp bằng chứng rõ hơn về khả năng thực hiện độc lập.
+Reverse shadowing usually provides clearer evidence of independent capability.
 
-### Workshop và thực hành có hướng dẫn
+### Workshops and Guided Practice
 
-Phù hợp với kiến thức mới, công cụ mới hoặc kỹ năng cần nhiều người cùng hiểu. Workshop nên có bài tập, dữ liệu và kết quả cụ thể, không chỉ là buổi trình bày.
+Suitable for new knowledge, new tools, or skills needed by many members simultaneously. Workshops should include exercises, data, and concrete outputs, not merely presentations.
 
-### Tự học có định hướng
+### Directed Self-Study
 
-Tài liệu, khóa học, sách và lab giúp xây nền tảng. Cần gắn việc tự học với một nhiệm vụ áp dụng để kiểm tra mức độ hiểu.
+Documentation, courses, books, and labs build foundations. Pair self-study with an applied task to test understanding.
 
-### Chia sẻ nội bộ và cộng đồng thực hành
+### Internal Sharing and Communities of Practice
 
-Các buổi demo, brown bag, guild hoặc cộng đồng thực hành giúp kiến thức lan tỏa và tạo cơ hội review chéo. Cần lưu lại tài liệu hoặc ví dụ để kiến thức không biến mất sau buổi chia sẻ.
+Demos, brown bags, guilds, or communities of practice spread knowledge and enable cross-review. Record docs or examples so knowledge does not vanish after the session.
 
-### Luân phiên nhiệm vụ
+### Task Rotation
 
-Cho thành viên thử vai trò hoặc khu vực khác trong phạm vi có hỗ trợ. Luân phiên giúp tăng hiểu biết liên chức năng và giảm phụ thuộc vào một cá nhân.
+Let members try other roles or areas with support. Rotation builds cross-functional understanding and reduces single-person dependencies.
 
-## 12. Xây dựng lộ trình theo từng mức độ thành thạo
+## 12. Building Progression Paths by Proficiency Level
 
-Kế hoạch nên tăng dần độ khó và quyền tự chủ. Không nên giao ngay một nhiệm vụ có rủi ro cao cho người chưa có nền tảng.
+Plans should increase difficulty and autonomy gradually. Do not assign high-risk tasks immediately to someone lacking foundations.
 
-Ví dụ với kỹ năng điều tra lỗi kiểm thử:
+Example for test failure investigation skills:
 
-| Mức | Hoạt động phát triển | Bằng chứng |
+| Level | Development activity | Evidence |
 |---|---|---|
-| 1 – Nhận biết | Học cách đọc báo cáo và log cơ bản | Giải thích được các phần của báo cáo |
-| 2 – Có hướng dẫn | Điều tra một test thất bại theo checklist | Xác định được bước lỗi và thu thập bằng chứng |
-| 3 – Độc lập | Tự phân loại lỗi test, sản phẩm hoặc môi trường | Báo cáo có giả thuyết và kết luận có căn cứ |
-| 4 – Thành thạo | Điều tra flaky test phức tạp và đề xuất sửa nguyên nhân | Bản sửa hoặc kế hoạch xử lý được review |
-| 5 – Dẫn dắt | Thiết lập quy trình triage và hướng dẫn thành viên khác | Nhóm giảm thời gian điều tra và xử lý nhất quán |
+| 1 – Aware | Learn to read basic reports and logs | Can explain sections of a report |
+| 2 – Guided | Investigate a failing test using a checklist | Identifies failing step and gathers evidence |
+| 3 – Independent | Independently classify test, product, or environment failures | Report states hypothesis and grounded conclusion |
+| 4 – Proficient | Investigate complex flaky tests and propose root-cause fixes | Fix or handling plan passes review |
+| 5 – Leading | Establish triage process and coach other members | Team reduces investigation time and handles consistently |
 
-Lộ trình cần cho phép người học tiến bộ theo bằng chứng. Không nên buộc mọi người phải đạt mức 5; mức cần thiết phụ thuộc vai trò và mục tiêu nhóm.
+Paths should let learners advance by evidence. Do not force everyone to reach level 5; required levels depend on role and team objectives.
 
-## 13. Lập kế hoạch phát triển theo nhóm và cá nhân
+## 13. Planning Development at Team and Individual Levels
 
-Kế hoạch nhóm tập trung vào năng lực cần thiết để hoàn thành mục tiêu sản phẩm. Kế hoạch cá nhân tập trung vào kỹ năng và định hướng của từng thành viên.
+Team plans focus on capabilities needed to achieve product goals. Individual plans focus on each member's skills and growth path.
 
-Hai kế hoạch cần liên kết nhưng không nên biến mục tiêu cá nhân thành danh sách nhiệm vụ chỉ phục vụ thiếu hụt của tổ chức. Cần xem xét sở thích, định hướng nghề nghiệp và cơ hội phát triển công bằng.
+The two plans must align, yet individual goals must not become a task list serving only organizational shortages. Consider personal interests, career direction, and fair growth opportunities.
 
-### Kế hoạch ở cấp nhóm
+### Team-Level Plan
 
-Bao gồm:
+Includes:
 
-- Năng lực tối thiểu cần có.
-- Kỹ năng cần ít nhất hai người nắm giữ.
-- Chuyên môn cần một đầu mối.
-- Khoảng trống ảnh hưởng đến lộ trình sản phẩm.
-- Hoạt động học tập chung.
-- Thời gian dành cho mentoring và thực hành.
-- Nhu cầu tuyển dụng hoặc hỗ trợ bên ngoài.
-- Thời điểm đánh giá lại.
+- Minimum required capabilities.
+- Skills needing at least two holders.
+- Deep expertise needing one contact.
+- Gaps affecting the product roadmap.
+- Shared learning activities.
+- Time allocated for mentoring and practice.
+- Hiring or external support needs.
+- Re-evaluation timing.
 
-### Kế hoạch ở cấp cá nhân
+### Individual-Level Plan
 
-Bao gồm:
+Includes:
 
-- Điểm mạnh và kỹ năng muốn phát triển.
-- Mức hiện tại dựa trên bằng chứng.
-- Mục tiêu trong giai đoạn.
-- Nhiệm vụ thực hành.
-- Người hướng dẫn hoặc người review.
-- Tài nguyên và thời gian.
-- Bằng chứng hoàn thành.
-- Phản hồi và bước tiếp theo.
+- Strengths and skills to develop.
+- Current level grounded in evidence.
+- Period objectives.
+- Practice tasks.
+- Mentor or reviewer.
+- Resources and time.
+- Completion evidence.
+- Feedback and next steps.
 
-### Ví dụ kế hoạch cá nhân
+### Individual Plan Example
 
 ~~~text
-THÀNH VIÊN:
-VAI TRÒ HIỆN TẠI:
-MỤC TIÊU NGHỀ NGHIỆP:
+MEMBER:
+CURRENT ROLE:
+CAREER GOAL:
 
-KỸ NĂNG:
-MỨC HIỆN TẠI:
-MỨC MỤC TIÊU:
-LÝ DO ƯU TIÊN:
+SKILL:
+CURRENT LEVEL:
+TARGET LEVEL:
+PRIORITY RATIONALE:
 
-HOẠT ĐỘNG:
-1. Tài liệu / khóa học:
-2. Bài thực hành:
-3. Nhiệm vụ trong sản phẩm:
+ACTIVITIES:
+1. Documentation / courses:
+2. Practice exercises:
+3. Product tasks:
 4. Pairing / mentoring:
-5. Review / phản hồi:
+5. Review / feedback:
 
-NGƯỜI HỖ TRỢ:
-THỜI GIAN:
-BẰNG CHỨNG:
-THỜI ĐIỂM ĐÁNH GIÁ:
-KẾT QUẢ:
-BƯỚC TIẾP THEO:
+SUPPORTER:
+TIMEFRAME:
+EVIDENCE:
+EVALUATION DATE:
+OUTCOME:
+NEXT STEPS:
 ~~~
 
-## 14. Ưu tiên phát triển kỹ năng khi nguồn lực có hạn
+## 14. Prioritizing Skill Development Under Constrained Resources
 
-Nhóm thường có nhiều khoảng trống hơn thời gian có thể dành cho đào tạo. Cần chọn kỹ năng có tác động lớn nhất đến mục tiêu và rủi ro.
+Teams typically have more gaps than available training time. Choose skills with the greatest impact on objectives and risks.
 
-Có thể ưu tiên theo:
+Prioritize by:
 
-- Mức độ ảnh hưởng đến luồng nghiệp vụ quan trọng.
-- Tần suất kỹ năng được sử dụng.
-- Mức thiếu hụt hiện tại.
-- Số người có thể thực hiện độc lập.
-- Mức phụ thuộc vào một cá nhân.
-- Thời điểm kỹ năng cần thiết.
-- Chi phí và thời gian học.
-- Khả năng áp dụng vào công việc thật.
+- Impact on critical business flows.
+- Frequency of skill usage.
+- Current severity of shortage.
+- Headcount able to execute independently.
+- Single-person dependency level.
+- When the skill is needed.
+- Cost and learning duration.
+- Feasibility of applying to real work.
 
-### Ma trận ưu tiên tham khảo
+### Reference Prioritization Matrix
 
-| Khoảng trống | Tác động | Mức khẩn cấp | Hướng xử lý |
+| Gap | Impact | Urgency | Handling approach |
 |---|---|---|---|
-| Không ai có thể điều tra pipeline CI | Cao | Cao | Đào tạo thực hành và chỉ định người dự phòng |
-| Chỉ một người hiểu kiểm thử hiệu năng | Cao | Trung bình | Pairing, shadowing và phát triển người thứ hai |
-| Thiếu kỹ năng công cụ ít dùng ở sản phẩm hiện tại | Thấp | Thấp | Tự học theo nhu cầu hoặc hoãn |
-| Chưa hiểu quy tắc nghiệp vụ mới sắp triển khai | Cao | Cao | Workshop với nghiệp vụ và thực hành trên ví dụ |
-| Kỹ năng viết báo cáo chưa nhất quán | Trung bình | Trung bình | Mẫu chung, review chéo và phản hồi |
+| No one can investigate CI pipelines | High | High | Hands-on training and designate backup |
+| Only one person understands performance testing | High | Medium | Pairing, shadowing, and developing a second person |
+| Missing skills for a tool rarely used in current product | Low | Low | Self-study as needed or defer |
+| Unfamiliar with new business rules launching soon | High | High | Workshop with business and practice on examples |
+| Inconsistent defect/report writing | Medium | Medium | Shared templates, cross-review, and feedback |
 
-Không nên ưu tiên chỉ theo độ dễ đào tạo. Kỹ năng khó nhưng quan trọng có thể cần kế hoạch dài hạn, hỗ trợ chuyên gia hoặc tuyển dụng.
+Do not prioritize solely by ease of training. Hard yet critical skills may require long-term plans, specialist help, or hiring.
 
-## 15. Phân bổ thời gian và ngân sách học tập
+## 15. Allocating Learning Time and Budget
 
-Phát triển kỹ năng cần thời gian được bảo vệ. Nếu mọi hoạt động học đều diễn ra ngoài giờ hoặc bị dời mỗi khi công việc bận, kế hoạch khó đạt kết quả.
+Skill development needs protected time. If all learning happens after hours or gets postponed whenever work gets busy, plans rarely succeed.
 
-Ngân sách phát triển có thể gồm:
+Development budgets may cover:
 
-- Thời gian học và thực hành.
-- Thời gian mentoring, pairing và review.
-- Khóa học, chứng chỉ, sách và tài liệu.
-- Môi trường lab, license và công cụ.
-- Thời gian tham gia cộng đồng hoặc hội thảo.
-- Chi phí thuê chuyên gia hoặc đào tạo nội bộ.
-- Thời gian giảm năng suất tạm thời khi học kỹ năng mới.
+- Learning and practice time.
+- Mentoring, pairing, and review time.
+- Courses, certifications, books, and materials.
+- Lab environments, licenses, and tools.
+- Time for community participation or conferences.
+- Costs of hiring specialists or internal training.
+- Temporary productivity dip while learning new skills.
 
-### Tách thời gian học khỏi thời gian sản xuất
+### Separating Learning Time from Delivery Time
 
-Có thể dành một phần năng lực theo chu kỳ cho học tập, nhưng tỷ lệ cần dựa trên khối lượng công việc và mục tiêu. Ví dụ, nhóm có thể dành một buổi ngắn mỗi tuần cho pairing hoặc lab; một giai đoạn trước khi áp dụng công nghệ mới có thể cần workshop tập trung.
+Dedicate a portion of cyclical capacity to learning, scaled to workload and goals. For instance, a team might reserve a short weekly slot for pairing or labs; a period before adopting new tech might require focused workshops.
 
-Không nên dùng một tỷ lệ cố định cho mọi thành viên. Người mới có thể cần nhiều thời gian hướng dẫn; chuyên gia có thể cần thời gian xây tiêu chuẩn và coaching.
+Do not force one fixed ratio onto every member. Newcomers may need more guided time; specialists may need time to build standards and coach.
 
-### Tính chi phí cơ hội
+### Accounting for Opportunity Cost
 
-Khi giao nhiệm vụ học tập, cần giảm hoặc điều chỉnh công việc khác để người học có thể hoàn thành. Không nên cộng thêm toàn bộ nhiệm vụ phát triển kỹ năng vào backlog hiện tại mà không thay đổi kỳ vọng.
+When assigning learning tasks, reduce or adjust other work so learners can finish. Do not pile full skill development duties onto an unchanged delivery backlog without resetting expectations.
 
-Nếu kỹ năng là điều kiện bắt buộc cho dự án sắp tới nhưng nhóm không có thời gian phát triển, cần cân nhắc hỗ trợ từ nhóm khác, thuê chuyên gia hoặc điều chỉnh kế hoạch.
+If a skill is mandatory for an upcoming project yet the team lacks time to develop it, consider support from another team, hiring specialists, or adjusting the plan.
 
-## 16. Tổ chức mentoring và chia sẻ kiến thức
+## 16. Organizing Mentoring and Knowledge Sharing
 
-Mentoring hiệu quả cần mục tiêu và nhịp phản hồi rõ ràng. Người hướng dẫn không chỉ làm thay mà giúp người học hiểu cách suy nghĩ, lựa chọn và đánh giá kết quả.
+Effective mentoring needs clear objectives and feedback cadence. Mentors do not merely do the work for learners; they help learners understand how to think, choose, and evaluate outcomes.
 
-### Nguyên tắc mentoring
+### Mentoring Principles
 
-- Thống nhất mục tiêu và kỳ vọng.
-- Chọn nhiệm vụ vừa sức nhưng có thử thách.
-- Để người học tự thực hiện phần quan trọng.
-- Đặt câu hỏi và giải thích lý do quyết định.
-- Phản hồi cụ thể dựa trên công việc.
-- Theo dõi tiến bộ bằng bằng chứng.
-- Điều chỉnh mức hỗ trợ theo khả năng tự chủ.
-- Kết thúc hoặc thay đổi hình thức khi mục tiêu đã đạt.
+- Align on objectives and expectations.
+- Choose tasks that are manageable yet challenging.
+- Let learners execute key parts themselves.
+- Ask questions and explain decision rationales.
+- Give specific feedback grounded in work.
+- Track progress using evidence.
+- Adjust support level as autonomy grows.
+- Conclude or shift format once objectives are met.
 
-### Tránh tạo điểm phụ thuộc mới
+### Avoiding New Dependency Points
 
-Nếu chỉ một chuyên gia có thể hướng dẫn mọi người, người đó có thể trở thành nút thắt. Có thể phát triển mô hình người hướng dẫn kế tiếp: người đã đạt mức thành thạo bắt đầu hướng dẫn một kỹ năng cụ thể cho thành viên khác.
+If only one expert mentors everyone, that expert becomes a bottleneck. Develop a cascading mentor model: members reaching proficiency start mentoring specific skills to other members.
 
-### Chia sẻ kiến thức có thể tái sử dụng
+### Reusable Knowledge Sharing
 
-Sau một hoạt động học, nên lưu lại:
+After a learning activity, save:
 
-- Ví dụ mã hoặc test.
-- Checklist và hướng dẫn.
-- Quyết định kỹ thuật và lý do.
-- Lỗi thường gặp.
-- Cách điều tra.
-- Bài học và câu hỏi còn mở.
+- Code or test examples.
+- Checklists and guides.
+- Technical decisions and rationales.
+- Common pitfalls.
+- Investigation guides.
+- Lessons and open questions.
 
-Tài liệu cần được đặt ở nơi nhóm có thể tìm thấy và cập nhật. Một buổi chia sẻ không có ghi nhận có thể tạo hứng thú nhưng khó duy trì giá trị lâu dài.
+Place docs where the team can find and update them. A sharing session without recorded takeaways sparks interest yet struggles to retain long-term value.
 
-## 17. Phát triển kỹ năng thông qua nhiệm vụ thực tế
+## 17. Developing Skills Through Real Tasks
 
-Học tập có hiệu quả khi được gắn với công việc có đầu ra thật. Tuy nhiên, cần quản lý rủi ro khi giao nhiệm vụ cho người đang học.
+Learning works best when tied to real deliverables. However, manage risk when assigning tasks to learners.
 
-Có thể tăng dần trách nhiệm:
+Increase responsibility gradually:
 
-1. Quan sát một nhiệm vụ cùng người có kinh nghiệm.
-2. Thực hiện một phần có phạm vi rõ với hướng dẫn.
-3. Tự thực hiện nhiệm vụ thông thường và được review.
-4. Tự chịu trách nhiệm cho một khu vực trong phạm vi đã thống nhất.
-5. Hướng dẫn người khác và cải thiện cách làm chung.
+1. Observe a task alongside an experienced person.
+2. Perform a clearly scoped portion with guidance.
+3. Execute routine tasks solo with review.
+4. Own an area within agreed scope.
+5. Coach others and improve shared practices.
 
-Ví dụ, một thành viên đang học kiểm thử API có thể bắt đầu bằng việc bổ sung assertion cho endpoint ổn định, sau đó tự thiết kế kiểm thử cho quyền và dữ liệu, rồi chịu trách nhiệm một nhóm contract test.
+For example, a member learning API testing might start by adding assertions to a stable endpoint, then independently design permission and data tests, and later own a group of contract tests.
 
-Không nên dùng nhiệm vụ học tập để giao trách nhiệm vượt quá mức hỗ trợ có sẵn. Với thay đổi có rủi ro cao, cần người có kinh nghiệm review và phê duyệt.
+Do not use learning tasks to assign responsibility exceeding available support. For high-risk changes, require experienced review and approval.
 
-## 18. Đánh giá hiệu quả của kế hoạch phát triển
+## 18. Measuring Development Plan Effectiveness
 
-Đánh giá không nên dừng ở số khóa học hoặc giờ đào tạo. Cần xem kỹ năng đã được áp dụng và tạo ra thay đổi nào trong công việc.
+Evaluation should not stop at course counts or training hours. Check whether skills are applied and what changes they create in work.
 
-### Chỉ số hoạt động
+### Activity Metrics
 
-- Số hoạt động học đã hoàn thành.
-- Thời gian dành cho học và thực hành.
-- Số buổi mentoring hoặc pairing.
-- Tỷ lệ mục tiêu có bằng chứng đánh giá.
+- Number of learning activities completed.
+- Time spent learning and practicing.
+- Number of mentoring or pairing sessions.
+- Percentage of goals with evaluation evidence.
 
-Các chỉ số này cho biết hoạt động đã diễn ra, nhưng chưa chứng minh năng lực tăng lên.
+These metrics show activities occurred, yet do not prove capability increased.
 
-### Chỉ số năng lực
+### Capability Metrics
 
-- Mức độ độc lập khi thực hiện nhiệm vụ.
-- Chất lượng sản phẩm công việc.
-- Khả năng giải thích lựa chọn và rủi ro.
-- Số người có thể thực hiện kỹ năng quan trọng.
-- Khả năng review hoặc hướng dẫn người khác.
-- Mức độ bao phủ kỹ năng trong nhóm.
+- Autonomy level when performing tasks.
+- Output artifact quality.
+- Ability to explain choices and risks.
+- Headcount able to perform critical skills.
+- Ability to review or coach others.
+- Team-wide skill coverage.
 
-### Chỉ số tác động đến công việc
+### Work Impact Metrics
 
-- Giảm thời gian chờ chuyên gia.
-- Giảm lỗi do thiếu kỹ năng hoặc hiểu sai nghiệp vụ.
-- Giảm thời gian triage và khắc phục.
-- Tăng tỷ lệ test được duy trì bởi nhiều người.
-- Tăng khả năng tự chủ của nhóm với công cụ hoặc môi trường.
-- Cải thiện độ ổn định và thời gian chạy của bộ kiểm thử.
-- Giảm công việc phải chuyển ra ngoài nhóm.
+- Reduced wait times for specialists.
+- Fewer bugs caused by missing skills or business misunderstanding.
+- Reduced triage and remediation times.
+- Higher percentage of tests maintained by multiple people.
+- Greater team autonomy with tools or environments.
+- Improved test suite stability and runtime.
+- Less work needing handoff outside the team.
 
-Không nên quy mọi cải thiện của sản phẩm cho một khóa học hoặc một cá nhân. Kết quả còn phụ thuộc vào kiến trúc, quy trình, công cụ, thời gian và sự phối hợp.
+Do not attribute every product improvement to a single course or individual. Outcomes also depend on architecture, processes, tools, time, and collaboration.
 
-## 19. Chu kỳ đánh giá và cập nhật năng lực
+## 19. Capability Assessment and Update Cycle
 
-Năng lực thay đổi khi thành viên học thêm, sản phẩm thay đổi hoặc kỹ năng trở nên lỗi thời. Vì vậy, ma trận và kế hoạch cần được xem lại định kỳ.
+Capabilities evolve as members learn, products shift, or skills go obsolete. Thus, matrices and plans need periodic review.
 
-Một chu kỳ tham khảo:
+Reference cycle:
 
-### Đầu chu kỳ
+### Start of Cycle
 
-- Xem lại mục tiêu sản phẩm và lộ trình kỹ thuật.
-- Xác định năng lực cần có.
-- Cập nhật tự đánh giá và bằng chứng gần nhất.
-- Thảo luận khoảng trống và mục tiêu cá nhân.
-- Chọn kỹ năng ưu tiên và hoạt động phát triển.
+- Review product goals and technical roadmap.
+- Identify needed capabilities.
+- Update self-assessments and latest evidence.
+- Discuss gaps and personal goals.
+- Pick priority skills and development activities.
 
-### Trong chu kỳ
+### Mid-Cycle
 
-- Thực hiện học tập, pairing và nhiệm vụ thực tế.
-- Ghi nhận bằng chứng.
-- Điều chỉnh mục tiêu nếu công việc thay đổi.
-- Gỡ bỏ trở ngại về công cụ, quyền hoặc thời gian.
-- Phản hồi định kỳ.
+- Execute learning, pairing, and real tasks.
+- Record evidence.
+- Adjust goals if work changes.
+- Remove blockers around tools, access, or time.
+- Conduct periodic feedback.
 
-### Cuối chu kỳ
+### End of Cycle
 
-- Đánh giá lại mức độ thành thạo.
-- Xác minh đầu ra và khả năng áp dụng.
-- Xem xét độ bao phủ và rủi ro phụ thuộc.
-- Ghi nhận kỹ năng mới và khoảng trống còn lại.
-- Cập nhật kế hoạch cho chu kỳ tiếp theo.
+- Reassess proficiency levels.
+- Verify deliverables and applicability.
+- Review coverage and dependency risks.
+- Record new skills and remaining gaps.
+- Update plans for the next cycle.
 
-Có thể đánh giá theo quý hoặc sau mỗi vài sprint, tùy nhịp thay đổi. Không nên cập nhật điểm quá thường xuyên nếu chưa có bằng chứng mới.
+Assess quarterly or every few sprints depending on pace of change. Do not update scores too frequently without new evidence.
 
-## 20. Bảo đảm đánh giá công bằng và hỗ trợ phát triển
+## 20. Ensuring Fair Assessment and Growth Support
 
-Đánh giá năng lực có thể ảnh hưởng đến cơ hội nghề nghiệp và cảm nhận an toàn của thành viên. Vì vậy, cần thiết kế quy trình minh bạch, có đối thoại và tránh thiên kiến.
+Capability assessment can influence career opportunities and psychological safety. Therefore, design transparent, conversational, bias-aware processes.
 
-### Nguyên tắc công bằng
+### Fairness Principles
 
-- Dùng tiêu chí và mô tả hành vi được công bố trước.
-- Đánh giá dựa trên bằng chứng, không dựa vào ấn tượng chung.
-- Xem xét cơ hội thực hành và điều kiện làm việc.
-- Cho thành viên quyền bổ sung bằng chứng hoặc giải thích bối cảnh.
-- Phân biệt thiếu kỹ năng với thiếu quyền, thời gian hoặc công cụ.
-- Không dùng một lỗi đơn lẻ để kết luận năng lực tổng thể.
-- Xem xét kết quả theo thời gian và mức độ phức tạp nhiệm vụ.
-- Bảo vệ thông tin cá nhân trong trao đổi phát triển.
+- Use pre-published criteria and behavioral descriptions.
+- Assess based on evidence, not general impressions.
+- Account for practice opportunities and working conditions.
+- Give members the right to add evidence or explain context.
+- Distinguish skill gaps from lack of permissions, time, or tools.
+- Never judge overall capability from a single mistake.
+- Examine results over time and across task complexity.
+- Protect personal information in development conversations.
 
-### Tránh biến ma trận thành bảng xếp hạng
+### Avoiding Turning the Matrix into a Ranking Scorecard
 
-Ma trận nên phục vụ kế hoạch phát triển và quản lý rủi ro tập thể. Không nên công khai bảng điểm cá nhân để tạo cạnh tranh hoặc dùng điểm trung bình làm cơ sở duy nhất cho quyết định nhân sự.
+The matrix should serve development planning and collective risk management. Do not publish individual scoreboards to spark competition or use average scores as the sole basis for HR decisions.
 
-Nếu dữ liệu được dùng trong đánh giá hiệu suất hoặc quyết định nghề nghiệp, cần có quy trình riêng, tiêu chí minh bạch và người đánh giá phù hợp. Không nên âm thầm thay đổi mục đích sử dụng dữ liệu từ phát triển kỹ năng sang xếp hạng.
+If data is used in performance reviews or career decisions, establish a separate process, transparent criteria, and appropriate evaluators. Never silently repurpose skill-development data into ranking systems.
 
-### Tạo môi trường an toàn để thừa nhận khoảng trống
+### Creating Safety to Admit Gaps
 
-Thành viên cần có thể nói “tôi chưa biết” hoặc “tôi cần hỗ trợ” mà không bị xem là thất bại. Nếu việc thừa nhận khoảng trống bị trừng phạt, ma trận sẽ trở thành dữ liệu không đáng tin cậy.
+Members must be able to say "I do not know yet" or "I need help" without being treated as failing. If admitting gaps is penalized, the matrix becomes unreliable data.
 
-## 21. Xử lý kỹ năng mới và thay đổi công nghệ
+## 21. Handling New Skills and Technology Shifts
 
-Khi sản phẩm thay đổi, nhóm có thể cần kỹ năng chưa tồn tại trong mô hình hiện tại. Ví dụ:
+As products evolve, teams may need skills absent from current models. Examples:
 
-- Chuyển từ monolith sang microservices làm tăng nhu cầu kiểm thử hợp đồng và phân tán.
-- Đưa event-driven architecture vào sử dụng làm tăng nhu cầu hiểu message broker, ordering và idempotency.
-- Mở rộng cloud làm tăng nhu cầu về hạ tầng, cấu hình và observability.
-- Tích hợp AI hoặc hệ thống dựa trên mô hình làm tăng nhu cầu kiểm thử chất lượng đầu ra, dữ liệu và đánh giá theo xác suất.
-- Tăng yêu cầu bảo mật làm tăng nhu cầu kiểm thử phân quyền, threat modeling và phối hợp chuyên gia.
+- Moving from monolith to microservices raises demand for contract and distributed testing.
+- Adopting event-driven architecture raises demand for understanding message brokers, ordering, and idempotency.
+- Expanding cloud usage raises demand for infrastructure, configuration, and observability.
+- Integrating AI or model-based systems raises demand for output quality testing, data testing, and probabilistic evaluation.
+- Increasing security demands raises need for authorization testing, threat modeling, and specialist coordination.
 
-### Quy trình bổ sung kỹ năng mới
+### Process for Adding New Skills
 
-1. Xác định thay đổi sản phẩm hoặc công nghệ.
-2. Xác định công việc mới mà nhóm cần thực hiện.
-3. Mô tả kỹ năng và mức thành thạo cần thiết.
-4. Đánh giá năng lực hiện tại và nguồn hỗ trợ.
-5. Chọn phương án học, tuyển dụng hoặc thuê chuyên gia.
-6. Tạo cơ hội thực hành trên phạm vi có kiểm soát.
-7. Thu thập bằng chứng và cập nhật mô hình.
+1. Identify product or technology changes.
+2. Identify new work the team must execute.
+3. Describe required skills and proficiency levels.
+4. Assess current capability and support sources.
+5. Select learning, hiring, or specialist contracting options.
+6. Create practice opportunities within controlled scope.
+7. Gather evidence and update the model.
 
-Không nên thêm mọi công nghệ mới vào ma trận chỉ vì chúng đang phổ biến. Chỉ đưa vào khi có liên hệ rõ với mục tiêu, rủi ro hoặc định hướng sản phẩm.
+Do not add every trendy technology to the matrix merely because it is popular. Add only when clearly tied to objectives, risks, or product direction.
 
-## 22. Ví dụ tổng hợp: phát triển năng lực cho nhóm kiểm thử sản phẩm nhiều dịch vụ
+## 22. Comprehensive Example: Developing Capability for a Multi-Service Testing Team
 
-Giả sử nhóm có sáu thành viên, sản phẩm đang tách thành nhiều dịch vụ và bắt đầu dùng sự kiện bất đồng bộ. Nhóm hiện làm tốt kiểm thử giao diện và chức năng nhưng phụ thuộc vào hai thành viên khi điều tra API, message broker và pipeline.
+Suppose a six-member team sees the product splitting into multiple services and adopting asynchronous events. The team currently excels at UI and functional testing yet depends on two members when investigating APIs, message brokers, and pipelines.
 
-### Bước 1: Xác định năng lực mục tiêu
+### Step 1: Identify Target Capabilities
 
-Trong hai quý tới, nhóm cần:
+Over the next two quarters, the team needs:
 
-- Ít nhất ba thành viên có thể thiết kế kiểm thử API độc lập.
-- Ít nhất hai thành viên hiểu contract testing và schema sự kiện.
-- Ít nhất hai người có thể điều tra lỗi pipeline và môi trường.
-- Mọi thành viên hiểu các luồng nghiệp vụ và trạng thái cốt lõi.
-- Có một người dẫn dắt kiểm thử hiệu năng và một người dự phòng.
+- At least three members able to design API tests independently.
+- At least two members understanding contract testing and event schemas.
+- At least two people able to investigate pipeline and environment failures.
+- Every member understanding core business flows and states.
+- One performance testing lead and one backup.
 
-### Bước 2: Đánh giá hiện trạng
+### Step 2: Assess Current State
 
-Nhóm dùng ma trận năng lực, review test hiện có, bài tập thực hành và phỏng vấn ngắn. Kết quả cho thấy chỉ một người có thể xử lý schema sự kiện độc lập; hai người khác đã hiểu cơ bản nhưng chưa từng triển khai contract test.
+The team uses the capability matrix, reviews existing tests, runs hands-on exercises, and holds short interviews. Results show only one person can handle event schemas independently; two others know basics yet have never implemented contract tests.
 
-### Bước 3: Ưu tiên khoảng trống
+### Step 3: Prioritize Gaps
 
-Ưu tiên cao là API, hợp đồng sự kiện và điều tra pipeline vì chúng ảnh hưởng trực tiếp đến việc tách dịch vụ và độ tin cậy của CI. Kiểm thử hiệu năng được phát triển song song nhưng có thể dùng chuyên gia hỗ trợ trong giai đoạn đầu.
+High priorities are APIs, event contracts, and pipeline investigation because they directly impact service decomposition and CI reliability. Performance testing develops in parallel and can leverage specialist support initially.
 
-### Bước 4: Lập hoạt động phát triển
+### Step 4: Plan Development Activities
 
-| Hoạt động | Người học | Cách thực hiện | Bằng chứng |
+| Activity | Learners | Approach | Evidence |
 |---|---|---|---|
-| Kiểm thử API | Ba thành viên | Pairing và nhiệm vụ endpoint | Bộ test API được review |
-| Contract testing | Hai thành viên | Workshop, lab và áp dụng vào một sự kiện | Contract test chạy trong CI |
-| Điều tra pipeline | Hai thành viên | Shadowing rồi reverse shadowing | Tự phân loại và xử lý một sự cố |
-| Nghiệp vụ và trạng thái | Toàn nhóm | Workshop với chủ sản phẩm | Ma trận trạng thái và test charter |
-| Hiệu năng | Một người chính, một người dự phòng | Coaching và bài thực hành tải | Báo cáo kiểm thử được review |
+| API testing | Three members | Pairing and endpoint tasks | Reviewed API test suite |
+| Contract testing | Two members | Workshop, lab, and applying to one event | Contract tests running in CI |
+| Pipeline investigation | Two members | Shadowing then reverse shadowing | Independently triage and resolve one failure |
+| Business domain and states | Whole team | Workshop with product owner | State matrix and test charters |
+| Performance | One primary, one backup | Coaching and load exercises | Reviewed test report |
 
-### Bước 5: Đánh giá lại
+### Step 5: Reassess
 
-Sau hai tháng, nhóm xem số người có thể thực hiện độc lập, chất lượng test, thời gian điều tra và khả năng thay thế. Nếu vẫn chỉ một người xử lý được lỗi broker, cần điều chỉnh hoạt động thực hành hoặc tăng hỗ trợ chuyên môn.
+After two months, the team checks headcount able to execute independently, test quality, investigation times, and substitutability. If only one person still handles broker failures, adjust practice tasks or increase specialist coaching.
 
-Ví dụ này cho thấy kế hoạch phát triển cần liên kết trực tiếp với thay đổi kiến trúc và công việc của nhóm, không chỉ với danh sách khóa học.
+This example shows development plans must connect directly to architectural shifts and team work, not just course lists.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-- **Đánh giá bằng cảm nhận:** điểm số không có ví dụ hoặc bằng chứng.
-- **Chỉ dùng tự đánh giá:** mức tự tin không luôn phản ánh khả năng thực hiện.
-- **Đánh giá mọi kỹ năng như nhau:** không liên kết với mục tiêu sản phẩm.
-- **Dùng điểm trung bình của nhóm:** che giấu kỹ năng chỉ có một người nắm giữ.
-- **Coi chưa có cơ hội là thiếu năng lực:** tạo đánh giá không công bằng.
-- **Đào tạo mà không có nhiệm vụ áp dụng:** kiến thức khó chuyển thành kỹ năng.
-- **Đếm chứng chỉ thay cho năng lực:** hoàn thành khóa học không chứng minh làm được việc.
-- **Lập kế hoạch quá nhiều mục tiêu:** thành viên không có thời gian tập trung.
-- **Không bảo vệ thời gian học:** hoạt động liên tục bị dời.
-- **Chỉ giao người giỏi hướng dẫn:** tạo thêm điểm phụ thuộc và quá tải.
-- **Không đo bằng chứng tiến bộ:** không biết kế hoạch có hiệu quả hay không.
-- **Dùng ma trận để xếp hạng cá nhân:** làm giảm sự tin cậy và chia sẻ kiến thức.
-- **Không cập nhật khi sản phẩm thay đổi:** mô hình nhanh chóng lỗi thời.
-- **Bỏ qua trở ngại hệ thống:** đào tạo không giải quyết được thiếu quyền, công cụ hoặc môi trường.
+- **Assessing by gut feel:** Scores lacking examples or evidence.
+- **Relying solely on self-assessment:** Confidence does not always reflect execution ability.
+- **Scoring all skills equally:** Unconnected to product goals.
+- **Using team averages:** Hides single-holder skills.
+- **Treating lack of opportunity as lack of capability:** Produces unfair assessments.
+- **Training without applied tasks:** Knowledge struggles to turn into skill.
+- **Counting certificates instead of capability:** Finishing courses does not prove job execution.
+- **Planning too many goals:** Members lack time to focus.
+- **Failing to protect learning time:** Activities keep getting rescheduled.
+- **Making only experts mentor:** Creates new bottlenecks and overload.
+- **Failing to measure progress evidence:** Unclear whether plans work.
+- **Using matrices to rank individuals:** Erodes trust and knowledge sharing.
+- **Failing to update when products change:** Models go stale rapidly.
+- **Ignoring systemic blockers:** Training cannot solve missing permissions, tools, or environments.
 
-## 24. Mẫu ma trận năng lực nhóm
+## 24. Team Capability Matrix Template
 
 ~~~text
-NHÓM:
-MỤC TIÊU SẢN PHẨM:
-GIAI ĐOẠN ĐÁNH GIÁ:
-NGƯỜI ĐÁNH GIÁ:
+TEAM:
+PRODUCT GOALS:
+ASSESSMENT PERIOD:
+EVALUATOR:
 
-KỸ NĂNG:
-- Mức tối thiểu cần có:
-- Mức mục tiêu:
-- Mức độ quan trọng:
-- Số người cần đạt độc lập:
-- Số người hiện đạt:
-- Người có thể hướng dẫn:
+SKILL:
+- Required minimum level:
+- Target level:
+- Criticality:
+- Headcount needed at independent level:
+- Current headcount meeting level:
+- Available mentors:
 
-BẰNG CHỨNG:
-- Sản phẩm công việc:
-- Nhiệm vụ đã thực hiện:
-- Phản hồi:
-- Bài thực hành:
-- Giới hạn đánh giá:
+EVIDENCE:
+- Work artifacts:
+- Executed tasks:
+- Feedback:
+- Practice exercises:
+- Assessment limitations:
 
-KHOẢNG TRỐNG:
-- Kiến thức:
-- Thực hành:
-- Kinh nghiệm:
-- Phối hợp:
-- Công cụ / môi trường:
-- Rủi ro phụ thuộc cá nhân:
+GAPS:
+- Knowledge:
+- Hands-on practice:
+- Experience:
+- Collaboration:
+- Tooling / environment:
+- Single-person dependency risk:
 
-HÀNH ĐỘNG:
-- Học tập:
+ACTIONS:
+- Study:
 - Pairing / mentoring:
-- Nhiệm vụ áp dụng:
-- Hỗ trợ bên ngoài:
-- Thời hạn:
-- Người sở hữu:
+- Applied tasks:
+- External support:
+- Deadline:
+- Owner:
 ~~~
 
-## 25. Mẫu kế hoạch phát triển kỹ năng theo chu kỳ
+## 25. Cyclical Skill Development Plan Template
 
 ~~~text
-CHU KỲ:
-NHÓM / SẢN PHẨM:
-MỤC TIÊU NĂNG LỰC:
+CYCLE:
+TEAM / PRODUCT:
+CAPABILITY OBJECTIVE:
 
-ƯU TIÊN 1:
-Kỹ năng:
-Mức hiện tại:
-Mức mục tiêu:
-Lý do:
-Người học:
-Hoạt động:
-Người hướng dẫn:
-Thời gian:
-Bằng chứng hoàn thành:
-Ngày đánh giá:
+PRIORITY 1:
+Skill:
+Current level:
+Target level:
+Rationale:
+Learners:
+Activities:
+Mentor:
+Timeframe:
+Completion evidence:
+Evaluation date:
 
-ƯU TIÊN 2:
-Kỹ năng:
-Mức hiện tại:
-Mức mục tiêu:
-Lý do:
-Người học:
-Hoạt động:
-Người hướng dẫn:
-Thời gian:
-Bằng chứng hoàn thành:
-Ngày đánh giá:
+PRIORITY 2:
+Skill:
+Current level:
+Target level:
+Rationale:
+Learners:
+Activities:
+Mentor:
+Timeframe:
+Completion evidence:
+Evaluation date:
 
-NGÂN SÁCH:
-- Giờ học và thực hành:
-- Giờ mentoring:
-- Công cụ / lab:
-- Khóa học / chuyên gia:
-- Công việc cần điều chỉnh:
+BUDGET:
+- Study and practice hours:
+- Mentoring hours:
+- Tools / labs:
+- Courses / specialists:
+- Work to adjust:
 
-CHỈ SỐ THEO DÕI:
-- Mức độ độc lập:
-- Số người có thể thay thế:
-- Chất lượng đầu ra:
-- Tác động đến công việc:
+TRACKED METRICS:
+- Independence level:
+- Number of substitutes:
+- Output quality:
+- Impact on work:
 
-KẾT QUẢ CUỐI CHU KỲ:
-KHOẢNG TRỐNG CÒN LẠI:
-ĐIỀU CHỈNH CHU KỲ SAU:
+END-OF-CYCLE OUTCOME:
+REMAINING GAPS:
+NEXT-CYCLE ADJUSTMENTS:
 ~~~
 
-## Kết luận
+## Conclusion
 
-Đánh giá năng lực nhóm cần dựa trên mục tiêu sản phẩm, mô hình năng lực phù hợp và bằng chứng từ công việc thực tế. Nhóm cần nhìn cả mức độ thành thạo của từng người lẫn độ bao phủ, khả năng thay thế và rủi ro tập trung kỹ năng ở cấp tập thể.
+Team capability assessment must be grounded in product goals, an appropriate capability model, and evidence from real work. Teams need to examine both individual proficiency and collective coverage, substitutability, and skill concentration risks.
 
-Kế hoạch phát triển kỹ năng cần chuyển khoảng trống ưu tiên thành mục tiêu cụ thể, hoạt động thực hành, người hỗ trợ, thời gian và bằng chứng hoàn thành. Khi kết hợp học tập với nhiệm vụ thật, mentoring, chia sẻ kiến thức và đánh giá định kỳ, nhóm có thể tăng khả năng tự chủ, giảm điểm phụ thuộc và đáp ứng tốt hơn những thay đổi của sản phẩm.
+Skill development plans must turn prioritized gaps into concrete goals, hands-on activities, mentors, timelines, and completion evidence. By combining learning with real tasks, mentoring, knowledge sharing, and periodic reviews, teams increase autonomy, reduce dependency points, and respond better to product changes.

@@ -1,34 +1,34 @@
-# Vòng đời, trạng thái và hành vi hợp lệ của thực thể
+# Entity Lifecycle, State, and Valid Behavior
 
-Trong Domain-Driven Design (DDD), **Entity (thực thể)** là đối tượng nghiệp vụ có danh tính riêng và được theo dõi liên tục qua thời gian. Thuộc tính của entity có thể thay đổi, nhưng identity của nó vẫn giữ nguyên. Một đơn hàng có thể chuyển từ bản nháp sang đã xác nhận, rồi được giao hoặc hủy; đó vẫn là cùng một đơn hàng.
+In Domain-Driven Design (DDD), an **Entity** is a business object with its own identity that is continuously tracked over time. An entity's attributes may change, yet its identity remains the same. An order can transition from draft to confirmed, then to shipped or cancelled; it is still the same order.
 
-Entity vì thế không chỉ là một cấu trúc dữ liệu có mã định danh và các getter/setter. Nó có vòng đời, trạng thái và những hành vi được phép trong từng hoàn cảnh. Mô hình miền cần thể hiện rõ đối tượng được tạo ra khi nào, có thể chuyển trạng thái ra sao, điều kiện nào phải đúng trước khi hành động xảy ra và khi nào vòng đời kết thúc.
+Therefore, an entity is not merely a data structure with an identifier and getters/setters. It has a lifecycle, state, and behaviors permitted in each circumstance. The domain model needs to express clearly when the object is created, how it can transition states, which conditions must hold before an action occurs, and when its lifecycle ends.
 
-Quản lý tốt vòng đời entity giúp bảo vệ quy tắc nghiệp vụ ở đúng nơi, ngăn trạng thái không hợp lệ và làm cho domain model diễn đạt được ngôn ngữ mà chuyên gia nghiệp vụ sử dụng. Đây là một phần quan trọng của tactical design, kết nối Entity với Value Object, Aggregate, Repository và Domain Event.
+Managing the entity lifecycle well helps protect business rules in the right place, prevent invalid states, and make the domain model speak the language domain experts use. This is an important part of tactical design, connecting Entity with Value Object, Aggregate, Repository, and Domain Event.
 
-## 1. Entity là gì và vì sao cần identity?
+## 1. What Is an Entity and Why Does It Need Identity?
 
-Entity được nhận diện bằng identity chứ không phải chỉ bằng tập giá trị hiện tại. Hai entity có thể có cùng tên, địa chỉ hoặc trạng thái nhưng vẫn là hai đối tượng khác nhau. Ngược lại, một entity có thể thay đổi nhiều thuộc tính mà vẫn là chính nó.
+An entity is recognized by identity rather than merely by its current set of values. Two entities can have the same name, address, or status and still be two different objects. Conversely, one entity can change many attributes and still remain itself.
 
-Ví dụ, hai khách hàng có thể cùng tên “Nguyễn An” và cùng địa chỉ, nhưng là hai hồ sơ khách hàng khác nhau. Nếu một khách hàng đổi địa chỉ hoặc số điện thoại, hệ thống vẫn cần nhận ra đó là hồ sơ khách hàng trước đây.
+For example, two customers may share the name "Nguyễn An" and the same address, yet be two separate customer profiles. If a customer changes their address or phone number, the system still needs to recognize them as the same prior customer profile.
 
-### Identity và thuộc tính
+### Identity and Attributes
 
-| Khía cạnh | Entity | Value Object |
+| Aspect | Entity | Value Object |
 |---|---|---|
-| Cách nhận diện | Identity ổn định trong phạm vi mô hình | Giá trị được xác định bởi các thuộc tính |
-| So sánh bằng nhau | Thường dựa trên identity | Dựa trên toàn bộ giá trị liên quan |
-| Thay đổi | Có thể thay đổi thuộc tính trong vòng đời | Thường bất biến; thay đổi được biểu diễn bằng giá trị mới |
-| Vòng đời | Có thể được tạo, chuyển trạng thái và kết thúc | Thường không có vòng đời độc lập |
-| Ví dụ | `Customer`, `Order`, `Shipment` | `Money`, `Address`, `DateRange` |
+| Means of identification | Stable identity within the model scope | Value determined by its attributes |
+| Equality comparison | Usually based on identity | Based on all relevant values |
+| Mutability | Attributes may change over the lifecycle | Usually immutable; changes are represented by a new value |
+| Lifecycle | Can be created, transition states, and end | Usually has no independent lifecycle |
+| Examples | `Customer`, `Order`, `Shipment` | `Money`, `Address`, `DateRange` |
 
-Không nên biến mọi đối tượng thành entity chỉ vì có thể gán cho nó một ID. Một địa chỉ giao hàng thường có thể là Value Object nếu ý nghĩa của nó nằm ở các thành phần địa chỉ. Một đơn hàng là entity vì doanh nghiệp cần theo dõi chính đơn hàng đó qua nhiều sự kiện và thay đổi.
+Do not turn every object into an entity just because you can assign it an ID. A shipping address can usually be a Value Object if its meaning lies in the address components. An order is an entity because the business needs to track that exact order across many events and changes.
 
-### Identity có phạm vi
+### Identity Has Scope
 
-Identity cần được hiểu trong phạm vi bounded context. Cùng một khách hàng có thể có mã trong Customer Management, mã tài khoản trong Billing và mã người nhận trong Shipping. Những mã này có thể được ánh xạ với nhau, nhưng không nên mặc định rằng mọi context phải dùng chung một kiểu ID hoặc cùng một mô hình khách hàng.
+Identity needs to be understood within the scope of a bounded context. The same customer might have a code in Customer Management, an account code in Billing, and a recipient code in Shipping. These codes can be mapped to one another, yet you should not assume every context must share one ID type or the same customer model.
 
-Trong một context, identity thường được biểu diễn bằng kiểu riêng như `OrderId` hoặc `CustomerId` thay vì dùng `String` hoặc `Long` ở mọi nơi. Kiểu riêng giúp tránh truyền nhầm ID và làm rõ ngôn ngữ miền.
+Within a context, identity is usually represented by a dedicated type such as `OrderId` or `CustomerId` instead of using `String` or `Long` everywhere. Dedicated types help prevent passing the wrong ID and clarify the domain language.
 
 ```java
 public record OrderId(UUID value) {
@@ -38,37 +38,37 @@ public record OrderId(UUID value) {
 }
 ```
 
-ID có thể được tạo ở phía ứng dụng, trong factory của domain hoặc bởi cơ sở dữ liệu tùy yêu cầu. Điều quan trọng là identity phải ổn định và không phụ thuộc vào các thuộc tính có thể thay đổi như tên, email hay trạng thái.
+IDs can be generated on the application side, in a domain factory, or by the database depending on requirements. What matters is that identity must be stable and not depend on mutable attributes such as name, email, or status.
 
-## 2. Vòng đời của entity
+## 2. The Entity Lifecycle
 
-Vòng đời mô tả những giai đoạn mà một entity trải qua từ lúc được tạo đến khi không còn hoạt động trong nghiệp vụ. Mỗi loại entity có vòng đời riêng. Không nên áp đặt cùng một chuỗi trạng thái cho mọi entity chỉ để thống nhất kỹ thuật.
+A lifecycle describes the stages an entity goes through from creation until it is no longer active in the business. Each entity type has its own lifecycle. Avoid imposing the same state sequence on every entity solely for technical uniformity.
 
-Một vòng đời thường có các mốc:
+A lifecycle typically includes these milestones:
 
-1. **Khởi tạo:** entity được tạo khi nghiệp vụ phát sinh một đối tượng mới.
-2. **Hoạt động:** entity tồn tại và có thể thực hiện các hành vi phù hợp với trạng thái hiện tại.
-3. **Chuyển trạng thái:** một hành động hoặc sự kiện làm thay đổi trạng thái và có thể cập nhật dữ liệu liên quan.
-4. **Kết thúc nghiệp vụ:** entity đạt trạng thái không còn hoạt động, chẳng hạn đơn hàng đã đóng hoặc hợp đồng đã chấm dứt.
-5. **Lưu trữ lịch sử:** thông tin có thể tiếp tục được giữ để kiểm toán, tra cứu hoặc đáp ứng nghĩa vụ pháp lý.
+1. **Creation:** the entity is instantiated when a new business object arises.
+2. **Active:** the entity exists and can perform behaviors suitable for its current state.
+3. **State transitions:** an action or event changes the state and may update related data.
+4. **Business termination:** the entity reaches an inactive state, such as a closed order or terminated contract.
+5. **Historical retention:** information may continue to be kept for auditing, lookup, or legal obligations.
 
-Kết thúc vòng đời nghiệp vụ không nhất thiết có nghĩa xóa bản ghi khỏi cơ sở dữ liệu. Một đơn hàng đã giao xong vẫn có thể cần được tra cứu, hoàn tiền hoặc kiểm toán. Vòng đời nghiệp vụ và vòng đời lưu trữ là hai khái niệm liên quan nhưng khác nhau.
+Ending the business lifecycle does not necessarily mean deleting the record from the database. A delivered order may still need to be looked up, refunded, or audited. The business lifecycle and the storage lifecycle are two related but distinct concepts.
 
-### Ví dụ vòng đời đơn hàng
+### Order Lifecycle Example
 
-Một đơn hàng trực tuyến có thể trải qua các trạng thái sau:
+An online order might go through the following states:
 
-| Trạng thái | Ý nghĩa | Hành vi có thể hợp lệ |
+| Status | Meaning | Potentially Valid Behaviors |
 |---|---|---|
-| `DRAFT` | Đơn đang được tạo và chỉnh sửa | Thêm, bỏ hoặc thay đổi dòng hàng; gửi xác nhận |
-| `PENDING_CONFIRMATION` | Đã gửi yêu cầu xác nhận và đang chờ điều kiện cần thiết | Tiếp tục xử lý xác nhận; hủy theo chính sách |
-| `CONFIRMED` | Đơn đã được doanh nghiệp chấp nhận | Bắt đầu thực hiện; yêu cầu hủy nếu chính sách cho phép |
-| `FULFILLING` | Đơn đang được chuẩn bị hoặc thực hiện | Cập nhật tiến độ; xử lý ngoại lệ |
-| `PARTIALLY_FULFILLED` | Một phần hàng đã được thực hiện | Tiếp tục phần còn lại; đóng phần không thể thực hiện theo chính sách |
-| `FULFILLED` | Nghĩa vụ thực hiện đơn đã hoàn tất | Tra cứu; xử lý hậu mãi hoặc hoàn tiền theo quy tắc riêng |
-| `CANCELLED` | Đơn đã bị hủy | Tra cứu; xử lý hoàn tiền hoặc giải phóng tài nguyên nếu còn cần |
+| `DRAFT` | Order is being created and edited | Add, remove, or modify line items; submit for confirmation |
+| `PENDING_CONFIRMATION` | Confirmation requested and awaiting required conditions | Continue confirmation processing; cancel per policy |
+| `CONFIRMED` | Order has been accepted by the business | Begin fulfillment; request cancellation if policy permits |
+| `FULFILLING` | Order is being prepared or fulfilled | Update progress; handle exceptions |
+| `PARTIALLY_FULFILLED` | Part of the items have been fulfilled | Continue remaining part; close unfulfillable portion per policy |
+| `FULFILLED` | Order fulfillment obligation is complete | Look up; handle post-sales or refunds under separate rules |
+| `CANCELLED` | Order has been cancelled | Look up; process refund or release resources if still needed |
 
-Đây là mô hình minh họa. Một doanh nghiệp có thể có trạng thái khác, hoặc tách trạng thái thanh toán, giao hàng và đơn hàng thành các vòng đời riêng. Điều cần làm rõ là trạng thái nào thuộc về entity nào và ai có quyền thay đổi nó.
+This is an illustrative model. A business may have different states, or separate payment, delivery, and order statuses into distinct lifecycles. What must be clarified is which state belongs to which entity and who has the right to change it.
 
 ```mermaid
 stateDiagram-v2
@@ -86,121 +86,121 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Sơ đồ chỉ biểu diễn một số chuyển trạng thái chính. Những hành động như hoàn tiền, trả hàng hoặc khiếu nại có thể thuộc các entity hoặc bounded context khác, thay vì mở rộng vô hạn trạng thái của `Order`.
+The diagram only shows a subset of key state transitions. Actions such as refunds, returns, or complaints may belong to other entities or bounded contexts, rather than endlessly expanding `Order` statuses.
 
-## 3. Trạng thái phải phản ánh sự thật nghiệp vụ
+## 3. State Must Reflect Business Reality
 
-Trạng thái là cách tóm tắt tình hình hiện tại của entity. Một trạng thái hữu ích cần có ý nghĩa rõ với nghiệp vụ và giúp xác định những hành vi nào được phép.
+State is a way to summarize the entity's current situation. A useful state needs clear meaning to the business and helps determine which behaviors are allowed.
 
-Không nên tạo trạng thái chỉ vì một bước kỹ thuật đã chạy. Ví dụ, `PAYMENT_API_CALLED` có thể là trạng thái vận hành của một tiến trình tích hợp, nhưng không nhất thiết là trạng thái nghiệp vụ của đơn hàng. Nếu khách hàng quan tâm đến việc thanh toán đã được chấp thuận hay chưa, mô hình nên biểu diễn ý nghĩa đó, chẳng hạn `PAYMENT_AUTHORIZED`, trong context sở hữu thanh toán.
+Do not create a state merely because a technical step ran. For example, `PAYMENT_API_CALLED` may be an operational state of an integration process, yet it is not necessarily a business state of the order. If customers care about whether payment has been approved, the model should express that meaning, such as `PAYMENT_AUTHORIZED`, within the context that owns payments.
 
-### Trạng thái đơn và trạng thái của các khía cạnh liên quan
+### Order State vs. Related Aspect States
 
-Một đơn hàng có thể đồng thời có:
+An order may simultaneously have:
 
-- Trạng thái đơn hàng: đã xác nhận, đang thực hiện, đã hoàn tất.
-- Trạng thái thanh toán: chưa thanh toán, đã ủy quyền, đã thu tiền, đã hoàn tiền.
-- Trạng thái giao hàng: chưa bàn giao, đang vận chuyển, đã giao, giao thất bại.
+- Order status: confirmed, fulfilling, completed.
+- Payment status: unpaid, authorized, captured, refunded.
+- Shipping status: not handed over, in transit, delivered, delivery failed.
 
-Nếu gộp tất cả vào một enum duy nhất, số tổ hợp trạng thái sẽ tăng nhanh và khó kiểm soát. Ví dụ, `CONFIRMED_AND_PAID_AND_SHIPPED`, `CONFIRMED_AND_PAID_AND_NOT_SHIPPED` hoặc `CONFIRMED_AND_UNPAID_AND_NOT_SHIPPED` không phải cách mô hình dễ mở rộng.
+Combining all of them into a single enum causes the number of state combinations to grow rapidly and become hard to control. For example, `CONFIRMED_AND_PAID_AND_SHIPPED`, `CONFIRMED_AND_PAID_AND_NOT_SHIPPED`, or `CONFIRMED_AND_UNPAID_AND_NOT_SHIPPED` is not a scalable modeling approach.
 
-Hãy xác định mỗi trạng thái thuộc về entity hoặc context nào. `Order` có thể tham chiếu kết quả thanh toán hoặc nhận domain event từ Payment context để cập nhật phần thông tin cần thiết. Nó không nên tự quản lý toàn bộ vòng đời thanh toán nếu đó là trách nhiệm của một bounded context khác.
+Determine which entity or context owns each state. `Order` can reference payment results or handle domain events from the Payment context to update necessary information. It should not manage the entire payment lifecycle itself if that is the responsibility of another bounded context.
 
-### Trạng thái hiện tại và lịch sử chuyển trạng thái
+### Current State and State Transition History
 
-Một field `status` cho biết tình trạng hiện tại nhưng không giải thích entity đã đi đến đó bằng cách nào. Với nghiệp vụ cần kiểm toán hoặc điều tra, có thể lưu lịch sử chuyển trạng thái gồm:
+A `status` field tells us the current situation, yet does not explain how the entity got there. For businesses needing auditing or investigation, state transition history can be recorded, including:
 
-- Trạng thái trước và sau.
-- Hành động hoặc sự kiện gây chuyển đổi.
-- Thời điểm xảy ra.
-- Tác nhân hoặc nguồn yêu cầu.
-- Lý do hoặc dữ liệu nghiệp vụ liên quan.
-- Mã tương quan để truy vết qua các hệ thống.
+- Previous and next state.
+- Action or event that caused the transition.
+- Timestamp of occurrence.
+- Actor or request source.
+- Reason or relevant business data.
+- Correlation ID for tracing across systems.
 
-Không phải entity nào cũng cần lưu toàn bộ lịch sử ở cùng một bảng. Có thể dùng audit log, domain event store hoặc bảng lịch sử riêng tùy yêu cầu. Dù lưu ở đâu, lịch sử phải có ý nghĩa và nguồn gốc rõ ràng.
+Not every entity needs to store its full history in the same table. You can use an audit log, a domain event store, or a dedicated history table depending on requirements. Wherever it is stored, history must have clear meaning and provenance.
 
-## 4. Hành vi hợp lệ và bất biến của entity
+## 4. Valid Behavior and Entity Invariants
 
-Entity nên cung cấp hành vi thể hiện điều nghiệp vụ cho phép. Thay vì cho phép mã bên ngoài thay đổi tùy ý mọi field, hãy định nghĩa các phương thức có ý nghĩa như `confirm()`, `cancel()` hoặc `changeDeliveryAddress()`.
+An entity should provide behaviors expressing what the business allows. Instead of letting external code arbitrarily mutate every field, define meaningful methods such as `confirm()`, `cancel()`, or `changeDeliveryAddress()`.
 
-### Hành vi phải có điều kiện
+### Behavior Must Be Conditional
 
-Một hành vi hợp lệ phụ thuộc vào trạng thái hiện tại và các điều kiện nghiệp vụ khác. Ví dụ:
+Whether a behavior is valid depends on the current state and other business conditions. Examples:
 
-| Hành vi | Điều kiện ví dụ | Kết quả |
+| Behavior | Example Conditions | Outcome |
 |---|---|---|
-| `addLine()` | Đơn đang ở trạng thái `DRAFT`; số lượng dương | Thêm dòng hàng |
-| `submit()` | Đơn có ít nhất một dòng hợp lệ | Chuyển sang chờ xác nhận |
-| `confirm()` | Đơn đang chờ xác nhận; các điều kiện xác nhận đã đạt | Chuyển sang `CONFIRMED` |
-| `cancel()` | Đơn chưa đạt trạng thái không thể hủy; chính sách cho phép | Chuyển sang `CANCELLED` và phát sinh xử lý liên quan |
-| `markFulfilled()` | Số lượng thực hiện đáp ứng nghĩa vụ còn lại | Chuyển sang `FULFILLED` |
+| `addLine()` | Order is in `DRAFT` state; quantity is positive | Add line item |
+| `submit()` | Order has at least one valid line | Transition to pending confirmation |
+| `confirm()` | Order is pending confirmation; confirmation conditions are met | Transition to `CONFIRMED` |
+| `cancel()` | Order has not reached a non-cancellable state; policy allows it | Transition to `CANCELLED` and trigger related handling |
+| `markFulfilled()` | Fulfilled quantity satisfies remaining obligation | Transition to `FULFILLED` |
 
-Điều kiện trong bảng chỉ là ví dụ. Chuyên gia nghiệp vụ cần xác nhận chính sách thực tế, chẳng hạn thời điểm cuối cùng khách hàng được hủy hoặc cách xử lý đơn giao một phần.
+The conditions in the table are examples only. Domain experts need to confirm actual policies, such as the cutoff time for customer cancellation or how partially shipped orders are handled.
 
-### Bảo vệ bất biến
+### Protecting Invariants
 
-Bất biến (invariant) là điều kiện phải luôn đúng trong phạm vi mô hình hoặc aggregate. Ví dụ:
+An **invariant** is a condition that must always hold true within the model or aggregate boundary. Examples:
 
-- Đơn hàng phải có ít nhất một dòng hợp lệ trước khi xác nhận.
-- Số lượng của một dòng hàng phải lớn hơn không.
-- Đơn đã hủy không thể tiếp tục chuyển sang đang thực hiện.
-- Tổng số lượng đã giao không vượt quá số lượng được phép giao.
-- Một hợp đồng đã chấm dứt không thể được gia hạn bằng hành vi chỉ dành cho hợp đồng đang hoạt động.
+- An order must have at least one valid line before confirmation.
+- The quantity of a line item must be greater than zero.
+- A cancelled order cannot continue transitioning to fulfilling.
+- The total shipped quantity does not exceed the authorized shippable quantity.
+- A terminated contract cannot be renewed via an action meant only for active contracts.
 
-Bất biến cần được kiểm tra ở nơi có thể bảo vệ nó cho mọi đường gọi. Nếu quy tắc chỉ nằm trong giao diện web, một message consumer hoặc batch job có thể bỏ qua. Nếu quy tắc thuộc phạm vi một aggregate, aggregate root là nơi thích hợp để bảo vệ.
+Invariants need to be checked where they can be enforced for all call paths. If a rule lives only in the web UI, a message consumer or batch job can bypass it. If a rule belongs to an aggregate's scope, the aggregate root is the proper place to enforce it.
 
-### Thiết kế phương thức theo ý nghĩa nghiệp vụ
+### Designing Methods Around Business Intent
 
-Phương thức nên mô tả ý định nghiệp vụ, không chỉ phơi bày thao tác thay đổi field. So sánh:
+Methods should describe business intent, not merely expose field mutation operations. Compare:
 
 ```java
-// Cách dễ làm lộ trạng thái nội bộ
+// Approach that easily exposes internal state
 order.setStatus(OrderStatus.CONFIRMED);
 ```
 
-với:
+with:
 
 ```java
-// Cách thể hiện ý định nghiệp vụ
+// Approach that expresses business intent
 order.confirm(confirmationPolicy);
 ```
 
-Phương thức `confirm()` có thể kiểm tra trạng thái hiện tại, điều kiện nghiệp vụ, cập nhật thời điểm xác nhận và ghi nhận domain event. Mã gọi không cần tự biết thứ tự thay đổi các field bên trong.
+The `confirm()` method can check the current state, business conditions, update the confirmation timestamp, and record a domain event. Calling code does not need to know the internal order of field updates.
 
-## 5. Mô hình hóa chuyển trạng thái
+## 5. Modeling State Transitions
 
-Chuyển trạng thái là một hành động làm thay đổi trạng thái entity từ giá trị hiện tại sang giá trị mới. Cần xác định rõ trạng thái nguồn, hành động, điều kiện và trạng thái đích.
+A state transition is an action that changes an entity's state from its current value to a new value. Source state, action, conditions, and target state must be clearly defined.
 
-### Bảng chuyển trạng thái
+### State Transition Table
 
-Một state transition table giúp phát hiện trường hợp bị bỏ sót:
+A state transition table helps spot missed cases:
 
-| Trạng thái hiện tại | Hành động | Điều kiện | Trạng thái tiếp theo |
+| Current State | Action | Condition | Next State |
 |---|---|---|---|
-| `DRAFT` | `submit` | Có dòng hàng hợp lệ | `PENDING_CONFIRMATION` |
-| `DRAFT` | `cancel` | Đơn chưa được gửi đi | `CANCELLED` |
-| `PENDING_CONFIRMATION` | `confirm` | Đủ điều kiện nghiệp vụ | `CONFIRMED` |
-| `PENDING_CONFIRMATION` | `reject` | Có lý do từ chối hợp lệ | `CANCELLED` hoặc trạng thái từ chối riêng |
-| `CONFIRMED` | `startFulfillment` | Có thể thực hiện đơn | `FULFILLING` |
-| `CONFIRMED` | `cancel` | Chính sách cho phép và chưa bắt đầu thực hiện | `CANCELLED` |
-| `FULFILLING` | `complete` | Đã thực hiện đủ số lượng | `FULFILLED` |
-| `FULFILLING` | `partialComplete` | Một phần đã được thực hiện | `PARTIALLY_FULFILLED` |
+| `DRAFT` | `submit` | Has valid line items | `PENDING_CONFIRMATION` |
+| `DRAFT` | `cancel` | Order has not been submitted | `CANCELLED` |
+| `PENDING_CONFIRMATION` | `confirm` | Meets business conditions | `CONFIRMED` |
+| `PENDING_CONFIRMATION` | `reject` | Has valid rejection reason | `CANCELLED` or separate rejected state |
+| `CONFIRMED` | `startFulfillment` | Order can be fulfilled | `FULFILLING` |
+| `CONFIRMED` | `cancel` | Policy permits and fulfillment has not started | `CANCELLED` |
+| `FULFILLING` | `complete` | Full quantity has been fulfilled | `FULFILLED` |
+| `FULFILLING` | `partialComplete` | Partial quantity has been fulfilled | `PARTIALLY_FULFILLED` |
 
-Không có dòng chuyển trạng thái nghĩa là hành động không được phép trong trạng thái đó, trừ khi nghiệp vụ quy định một hành vi khác. Tránh tự động cho phép mọi trạng thái chuyển sang mọi trạng thái vì sẽ tạo ra nhiều đường đi không có ý nghĩa.
+No transition row means the action is not allowed in that state, unless the business specifies another behavior. Avoid automatically allowing every state to transition to every other state, as that creates many meaningless paths.
 
-### Từ chối chuyển trạng thái không hợp lệ
+### Rejecting Invalid State Transitions
 
-Khi một hành động không hợp lệ, domain model nên từ chối rõ ràng. Tùy cách thiết kế, có thể trả về domain error, kết quả thất bại có kiểu hoặc ném exception nghiệp vụ. Lựa chọn cần nhất quán và giúp application layer chuyển kết quả thành phản hồi phù hợp.
+When an action is invalid, the domain model should reject it explicitly. Depending on the design, it can return a domain error, a typed failure result, or throw a business exception. The choice needs to be consistent and help the application layer translate the result into an appropriate response.
 
-Không nên âm thầm bỏ qua hành động nếu người gọi cần biết yêu cầu không được thực hiện. Ví dụ, gọi `cancel()` với đơn đã giao xong cần một kết quả rõ ràng để ứng dụng không hiển thị rằng đơn đã được hủy.
+Do not silently ignore an action if the caller needs to know the request was not carried out. For example, calling `cancel()` on an already delivered order needs a clear outcome so the application does not display that the order was cancelled.
 
-### Một hành vi có thể tạo nhiều thay đổi
+### One Behavior Can Produce Multiple Changes
 
-Hành vi nghiệp vụ có thể thay đổi nhiều thuộc tính nhưng vẫn là một chuyển đổi có ý nghĩa duy nhất. Ví dụ, `confirm()` có thể đặt trạng thái, ghi `confirmedAt`, lưu người xác nhận và tạo `OrderConfirmed`. Những thay đổi này cần được thực hiện nhất quán để entity không rơi vào trạng thái nửa hoàn tất.
+A business behavior may modify multiple attributes while still constituting a single meaningful transition. For example, `confirm()` might set the status, record `confirmedAt`, store the confirmer, and create `OrderConfirmed`. These changes must be applied consistently so the entity never ends up in a half-completed state.
 
-## 6. Ví dụ Java: entity tự bảo vệ vòng đời
+## 6. Java Example: An Entity Protecting Its Own Lifecycle
 
-Ví dụ sau minh họa một `Order` có identity, trạng thái và các hành vi được kiểm soát. Đây là mã rút gọn để giải thích thiết kế; dự án thực tế cần bổ sung kiểu miền, chính sách và xử lý lỗi phù hợp.
+The following example illustrates an `Order` with identity, state, and controlled behaviors. This is condensed code to explain design; a real project needs appropriate domain types, policies, and error handling.
 
 ```java
 public final class Order {
@@ -260,11 +260,11 @@ public final class Order {
 }
 ```
 
-Ở đây, constructor được giới hạn để entity chỉ được tạo qua factory `draft()`. Các phương thức `submit()`, `confirm()` và `cancel()` tự kiểm tra điều kiện chuyển trạng thái. Danh sách dòng hàng được trả về dưới dạng bản sao không thể sửa trực tiếp, tránh để mã bên ngoài thay đổi bất biến.
+Here, the constructor is restricted so the entity is only created via the `draft()` factory. The `submit()`, `confirm()`, and `cancel()` methods verify state transition conditions themselves. The line item list is returned as an unmodifiable copy, preventing external code from breaking invariants.
 
-`confirm()` trả về domain event trong ví dụ để minh họa sự kiện được tạo tại thời điểm hành động nghiệp vụ xảy ra. Một thiết kế khác có thể lưu event trong danh sách domain events của aggregate rồi application layer thu thập sau khi xử lý.
+`confirm()` returns a domain event in the example to illustrate the event being created at the moment the business action occurs. Another design might store events in the aggregate's domain events list for the application layer to collect after processing.
 
-### Tách trạng thái thành kiểu rõ ràng
+### Separating State into an Explicit Type
 
 ```java
 public enum OrderStatus {
@@ -278,25 +278,25 @@ public enum OrderStatus {
 }
 ```
 
-Enum phù hợp khi tập trạng thái tương đối ổn định và hữu hạn. Với quy trình có nhiều bước cấu hình hoặc trạng thái do nghiệp vụ mở rộng, có thể cần mô hình state object hoặc policy riêng. Không nên dùng state pattern chỉ vì entity có vài giá trị enum; hãy chọn cấu trúc đơn giản nhất vẫn bảo vệ được quy tắc.
+An enum works well when the set of states is relatively stable and finite. For workflows with many configurable steps or business-extensible states, a state object model or separate policy may be needed. Do not apply the State pattern merely because an entity has a few enum values; choose the simplest structure that still protects the rules.
 
-## 7. Factory, khôi phục entity và thay đổi dữ liệu
+## 7. Factories, Entity Reconstitution, and Data Changes
 
-### Tạo entity mới
+### Creating a New Entity
 
-Entity mới nên được tạo trong một trạng thái khởi đầu hợp lệ. Factory hoặc constructor có thể kiểm tra dữ liệu bắt buộc, tạo identity và khởi tạo các thuộc tính mặc định.
+A new entity should be created in a valid initial state. A factory or constructor can validate required data, generate identity, and initialize default attributes.
 
-Ví dụ, `Order.draft()` tạo đơn nháp. Không nên cho phép tạo một đơn hàng mới trực tiếp ở trạng thái `FULFILLED` nếu nghiệp vụ không có tình huống tương ứng.
+For example, `Order.draft()` creates a draft order. You should not allow creating a new order directly in the `FULFILLED` state if no corresponding business scenario exists.
 
-### Khôi phục entity từ persistence
+### Reconstituting an Entity from Persistence
 
-Khôi phục (reconstitution) là quá trình dựng lại entity từ dữ liệu đã lưu. Đây không giống tạo mới: entity được khôi phục cần giữ nguyên identity, trạng thái và các thuộc tính lịch sử hợp lệ.
+Reconstitution is the process of reconstructing an entity from persisted data. This is not the same as creating a new one: a reconstituted entity needs to preserve its identity, state, and valid historical attributes.
 
-Repository hoặc mapper có thể sử dụng constructor/factory chuyên biệt để khôi phục. Cơ chế này cần tránh chạy lại những tác dụng phụ chỉ dành cho việc tạo mới, chẳng hạn phát `OrderCreated` lần nữa hoặc gửi thông báo cho khách hàng mỗi khi tải entity từ database.
+A repository or mapper can use a specialized constructor/factory for reconstitution. This mechanism must avoid re-running side effects meant only for creation, such as raising `OrderCreated` again or sending notifications to the customer every time the entity is loaded from the database.
 
-### Không cho phép setter tùy ý
+### Disallow Arbitrary Setters
 
-Một entity có setter công khai cho mọi thuộc tính dễ trở thành mô hình dữ liệu thiếu hành vi (anemic model). Mã ứng dụng có thể thực hiện những tổ hợp thay đổi không hợp lệ:
+An entity with public setters for every attribute easily turns into an anemic data model. Application code can execute invalid combinations of changes:
 
 ```java
 order.setStatus(OrderStatus.FULFILLED);
@@ -304,13 +304,13 @@ order.setConfirmedAt(null);
 order.setTotal(Money.zero());
 ```
 
-Các lệnh này có thể làm trạng thái không nhất quán. Thay vào đó, cung cấp hành vi nghiệp vụ có điều kiện và chỉ cho phép thay đổi những thuộc tính mà entity sở hữu.
+These calls can make the state inconsistent. Instead, provide conditional business behaviors and only allow changing attributes that the entity owns.
 
-## 8. Entity, Aggregate và ranh giới nhất quán
+## 8. Entities, Aggregates, and Consistency Boundaries
 
-Một entity có thể nằm bên trong một aggregate và không được truy cập trực tiếp từ bên ngoài. Aggregate root là entity gốc chịu trách nhiệm bảo vệ các bất biến trong ranh giới aggregate.
+An entity can reside inside an aggregate and not be accessed directly from outside. The aggregate root is the root entity responsible for protecting invariants within the aggregate boundary.
 
-Ví dụ, `Order` là aggregate root và `OrderLine` là entity con hoặc đối tượng nội bộ. Nếu mọi thay đổi dòng hàng phải tuân thủ quy tắc của đơn, bên ngoài nên gọi `order.addLine()` hoặc `order.removeLine()` thay vì tải và sửa `OrderLine` độc lập.
+For example, `Order` is the aggregate root and `OrderLine` is a child entity or internal object. If every line item change must follow order rules, external callers should invoke `order.addLine()` or `order.removeLine()` instead of loading and editing `OrderLine` independently.
 
 ```text
 Order (Aggregate Root)
@@ -322,39 +322,39 @@ Order (Aggregate Root)
   - OrderLine 3
 ```
 
-Aggregate root quyết định hành vi nào được phép và khi nào có thể thay đổi trạng thái. Điều này giúp bảo đảm các bất biến cần nhất quán đồng thời được kiểm tra tại một ranh giới rõ ràng.
+The aggregate root decides which behaviors are allowed and when state can change. This ensures invariants requiring simultaneous consistency are checked at a clear boundary.
 
-Không nên đưa mọi entity có liên quan vào cùng một aggregate. Ví dụ, `Order` và `Payment` có thể có vòng đời riêng và được quản lý bởi hai bounded context. Khi thanh toán thành công, Payment context phát sự kiện; Order context xử lý sự kiện để cập nhật trạng thái phù hợp. Sự nhất quán giữa hai context có thể là eventual consistency thay vì một transaction chung.
+Avoid putting every related entity into the same aggregate. For example, `Order` and `Payment` may have separate lifecycles and be managed by two bounded contexts. When payment succeeds, the Payment context publishes an event; the Order context processes the event to update the appropriate state. Consistency between the two contexts can be eventual consistency rather than a shared transaction.
 
-## 9. Domain Event và lịch sử vòng đời
+## 9. Domain Events and Lifecycle History
 
-Khi một hành vi làm thay đổi trạng thái theo ý nghĩa nghiệp vụ, entity hoặc aggregate có thể phát sinh Domain Event. Event mô tả điều đã xảy ra, thường dùng thì quá khứ, ví dụ `OrderSubmitted`, `OrderConfirmed` hoặc `OrderCancelled`.
+When a behavior changes state in a business-meaningful way, the entity or aggregate can produce a Domain Event. Events describe what happened, usually using the past tense, such as `OrderSubmitted`, `OrderConfirmed`, or `OrderCancelled`.
 
-Domain Event hữu ích để:
+Domain Events are useful for:
 
-- Thông báo cho các thành phần khác rằng một sự việc nghiệp vụ đã xảy ra.
-- Kích hoạt quy trình tiếp theo mà không để entity trực tiếp gọi dịch vụ bên ngoài.
-- Ghi lại các mốc quan trọng trong vòng đời.
-- Đồng bộ thông tin giữa các bounded context theo cơ chế bất đồng bộ.
-- Hỗ trợ audit và truy vết khi được lưu với metadata phù hợp.
+- Notifying other components that a business fact has occurred.
+- Triggering subsequent workflows without having the entity directly call external services.
+- Recording important milestones in the lifecycle.
+- Asynchronously synchronizing information across bounded contexts.
+- Supporting auditing and traceability when stored with appropriate metadata.
 
-Không phải mọi thay đổi field đều cần Domain Event. Event nên biểu diễn một sự việc có ý nghĩa với nghiệp vụ, không phải một thông báo kỹ thuật kiểu `OrderStatusColumnUpdated`.
+Not every field change needs a Domain Event. An event should represent a fact meaningful to the business, not a technical notification like `OrderStatusColumnUpdated`.
 
-### Event và trạng thái hiện tại không thay thế nhau
+### Events and Current State Do Not Replace Each Other
 
-Trạng thái hiện tại cho biết entity đang ở đâu; event cho biết một điều gì đã xảy ra. `Order.status = CONFIRMED` không cho biết ai xác nhận, xác nhận lúc nào hoặc điều kiện nào đã được đáp ứng. `OrderConfirmed` có thể mang thời điểm, mã đơn và thông tin nghiệp vụ cần thiết.
+Current state tells us where the entity is; an event tells us what happened. `Order.status = CONFIRMED` does not tell us who confirmed it, when it was confirmed, or which conditions were satisfied. `OrderConfirmed` can carry the timestamp, order ID, and necessary business details.
 
-Nếu hệ thống cần lịch sử đầy đủ để tái dựng trạng thái, có thể cân nhắc Event Sourcing. Tuy nhiên, dùng Domain Event không đồng nghĩa với việc phải dùng Event Sourcing. Phần lớn hệ thống có thể lưu trạng thái hiện tại trong database và lưu event/outbox phục vụ tích hợp hoặc audit.
+If the system needs full history to rebuild state, Event Sourcing can be considered. However, using Domain Events does not mean you must use Event Sourcing. Most systems can persist current state in a database and store events/outbox for integration or auditing.
 
-## 10. Kiểm soát đồng thời và thay đổi trạng thái
+## 10. Concurrency Control and State Changes
 
-Hai yêu cầu có thể cùng lúc tác động đến một entity. Nếu không có cơ chế kiểm soát, cả hai có thể đọc cùng trạng thái cũ rồi ghi đè lẫn nhau.
+Two requests may affect an entity at the same time. Without a control mechanism, both may read the same stale state and overwrite each other.
 
-Ví dụ, một yêu cầu hủy đơn và một yêu cầu bắt đầu thực hiện đơn đến gần như đồng thời. Cả hai đều đọc trạng thái `CONFIRMED`. Nếu không kiểm soát cạnh tranh, hệ thống có thể vừa đánh dấu đơn đã hủy vừa tạo yêu cầu thực hiện.
+For example, a cancel request and a start-fulfillment request arrive almost simultaneously. Both read the `CONFIRMED` state. Without concurrency control, the system might both mark the order as cancelled and create a fulfillment request.
 
-### Optimistic locking
+### Optimistic Locking
 
-Optimistic locking dùng version hoặc timestamp để phát hiện dữ liệu đã bị thay đổi kể từ lúc đọc. Khi lưu, repository chỉ cập nhật nếu version vẫn là phiên bản mà transaction đã đọc. Nếu version khác, thao tác phải được thử lại hoặc trả về xung đột để application xử lý.
+Optimistic locking uses a version or timestamp to detect that data has changed since it was read. On save, the repository only updates if the version still matches the one read by the transaction. If the version differs, the operation must be retried or return a conflict for the application to handle.
 
 ```java
 @Entity
@@ -369,56 +369,56 @@ public class OrderRecord {
 }
 ```
 
-Annotation `@Version` là chi tiết persistence thuộc Infrastructure. Domain model không cần phụ thuộc vào annotation đó; repository adapter ánh xạ version và chuyển xung đột lưu trữ thành lỗi phù hợp ở application layer.
+The `@Version` annotation is a persistence detail belonging to Infrastructure. The domain model does not need to depend on that annotation; the repository adapter maps the version and translates storage conflicts into appropriate errors at the application layer.
 
-### Pessimistic locking
+### Pessimistic Locking
 
-Pessimistic locking khóa bản ghi hoặc tài nguyên trong một khoảng thời gian để ngăn transaction khác sửa đồng thời. Cách này có thể phù hợp với một số nghiệp vụ có xung đột cao, nhưng làm tăng nguy cơ chờ khóa và deadlock. Chỉ nên dùng khi đã hiểu đặc điểm tải và yêu cầu nhất quán.
+Pessimistic locking locks a record or resource for a period to prevent other transactions from modifying it concurrently. This can fit high-contention business scenarios, yet increases lock-wait and deadlock risks. Only use it after understanding load characteristics and consistency requirements.
 
-### Kiểm tra lại quy tắc ở thời điểm commit
+### Re-Verifying Rules at Commit Time
 
-Kiểm tra trạng thái trong bộ nhớ chưa đủ nếu dữ liệu có thể thay đổi đồng thời. Cần kết hợp bảo vệ bất biến trong domain model với cơ chế transaction/locking ở persistence. Hai phần giải quyết hai vấn đề khác nhau: domain model định nghĩa chuyển đổi hợp lệ, còn hạ tầng bảo đảm dữ liệu không bị ghi đè bởi các thao tác cạnh tranh.
+Checking state in memory is not enough if data can change concurrently. Combine invariant protection in the domain model with transaction/locking mechanisms in persistence. The two parts solve two different problems: the domain model defines valid transitions, while infrastructure ensures data is not overwritten by competing operations.
 
-## 11. Xóa, ngừng hoạt động và lưu trữ lịch sử
+## 11. Deletion, Deactivation, and Historical Retention
 
-Không phải entity nào cũng kết thúc bằng thao tác xóa vật lý. Trong nhiều nghiệp vụ, cần phân biệt:
+Not every entity ends with a physical deletion. In many businesses, it is necessary to distinguish:
 
-- **Xóa vật lý (hard delete):** bản ghi bị loại bỏ khỏi kho dữ liệu.
-- **Xóa mềm (soft delete):** entity được đánh dấu không còn hoạt động nhưng dữ liệu vẫn được giữ.
-- **Ngừng hiệu lực (deactivate/retire):** entity không còn được dùng cho giao dịch mới nhưng lịch sử vẫn có ý nghĩa.
-- **Đóng nghiệp vụ (close/terminate):** vòng đời nghiệp vụ kết thúc theo quy tắc, nhưng entity vẫn có thể được truy vấn.
+- **Hard delete:** the record is removed from the data store.
+- **Soft delete:** the entity is marked inactive, yet the data is retained.
+- **Deactivate/retire:** the entity is no longer used for new transactions, yet its history remains meaningful.
+- **Close/terminate:** the business lifecycle ends according to rules, yet the entity can still be queried.
 
-Ví dụ, tài khoản khách hàng bị vô hiệu hóa có thể không được phép đăng nhập hoặc tạo đơn mới, nhưng đơn hàng cũ vẫn phải tham chiếu được khách hàng đó. Nếu xóa vật lý khách hàng, hệ thống có thể mất thông tin cần cho hóa đơn, bảo hành hoặc kiểm toán.
+For example, a deactivated customer account may not be allowed to log in or place new orders, yet past orders must still be able to reference that customer. If the customer were hard-deleted, the system could lose information needed for invoices, warranties, or audits.
 
-Quyết định lưu hoặc xóa dữ liệu cần tuân thủ chính sách nghiệp vụ, pháp lý và bảo mật. Không nên dùng một field `deleted = true` thay cho mọi ý nghĩa như hủy hợp đồng, khóa tài khoản hay ngừng cung cấp sản phẩm.
+Decisions to retain or delete data must comply with business, legal, and security policies. Do not use a single `deleted = true` field to represent every meaning such as cancelling a contract, locking an account, or discontinuing a product.
 
-## 12. Kiểm thử vòng đời và hành vi entity
+## 12. Testing Entity Lifecycle and Behavior
 
-Kiểm thử entity nên tập trung vào các hành vi và chuyển trạng thái có ý nghĩa. Không cần kiểm tra getter/setter đơn giản nếu chúng không chứa logic.
+Entity tests should focus on meaningful behaviors and state transitions. There is no need to test trivial getters/setters if they contain no logic.
 
-Với mỗi hành vi, hãy kiểm thử:
+For each behavior, test:
 
-1. Trạng thái ban đầu hợp lệ.
-2. Hành vi được phép trong trạng thái đó.
-3. Trạng thái và dữ liệu sau khi hành vi thành công.
-4. Domain Event được tạo nếu có.
-5. Hành vi không được phép bị từ chối.
-6. Các bất biến vẫn đúng sau nhiều hành động liên tiếp.
+1. Valid initial state.
+2. Behavior permitted in that state.
+3. State and data after the behavior succeeds.
+4. Domain Event produced, if any.
+5. Disallowed behavior being rejected.
+6. Invariants still holding across multiple consecutive actions.
 
-Ví dụ bảng test cho `Order`:
+Example test table for `Order`:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Tạo đơn mới | Trạng thái là `DRAFT`, identity được gán |
-| Gửi đơn không có dòng hàng | Bị từ chối, trạng thái vẫn là `DRAFT` |
-| Gửi đơn có dòng hàng hợp lệ | Chuyển sang `PENDING_CONFIRMATION` |
-| Xác nhận đơn đang chờ | Chuyển sang `CONFIRMED`, ghi thời điểm và tạo event |
-| Xác nhận đơn đã xác nhận | Bị từ chối hoặc trả kết quả idempotent theo chính sách đã chọn |
-| Thêm dòng hàng sau xác nhận | Bị từ chối |
-| Hủy đơn đã giao xong | Bị từ chối nếu chính sách không cho phép |
-| Khôi phục entity từ database | Giữ nguyên identity, trạng thái và lịch sử; không phát lại event tạo mới |
+| Create new order | Status is `DRAFT`, identity is assigned |
+| Submit order with no line items | Rejected, status remains `DRAFT` |
+| Submit order with valid line items | Transitions to `PENDING_CONFIRMATION` |
+| Confirm pending order | Transitions to `CONFIRMED`, records timestamp and creates event |
+| Confirm already confirmed order | Rejected or returns idempotent result per chosen policy |
+| Add line item after confirmation | Rejected |
+| Cancel fulfilled order | Rejected if policy disallows |
+| Reconstitute entity from database | Preserves identity, state, and history; does not re-emit creation event |
 
-Một ví dụ unit test:
+A unit test example:
 
 ```java
 class OrderTest {
@@ -448,37 +448,37 @@ class OrderTest {
 }
 ```
 
-Tên exception và phương thức trong ví dụ cần đồng nhất với implementation thực tế. Bộ test nên bao phủ cả đường đi hợp lệ lẫn các chuyển đổi bị cấm, đặc biệt với trạng thái cuối hoặc hành động có tác động tài chính.
+Exception and method names in the example must align with the actual implementation. The test suite should cover both valid paths and forbidden transitions, especially around terminal states or actions with financial impact.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Dùng thuộc tính thay đổi làm identity:** tên, email hoặc số điện thoại có thể thay đổi và không bảo đảm duy nhất. Hãy dùng identity ổn định.
-- **Coi entity chỉ là data holder:** entity chỉ có getter/setter khiến quy tắc nằm rải rác trong service hoặc controller. Hãy biểu diễn hành vi nghiệp vụ tại entity hoặc aggregate phù hợp.
-- **Cho phép setter trạng thái công khai:** bất kỳ đoạn mã nào cũng có thể đưa entity sang trạng thái không hợp lệ. Hãy cung cấp phương thức chuyển trạng thái có điều kiện.
-- **Cho phép mọi trạng thái chuyển sang mọi trạng thái:** tạo ra đường đi vô nghĩa và khó kiểm thử. Hãy lập bảng chuyển trạng thái theo nghiệp vụ.
-- **Gộp mọi trạng thái liên quan vào một enum:** làm bùng nổ số tổ hợp và trộn quyền sở hữu giữa các context. Hãy tách vòng đời thuộc các entity hoặc context khác nhau.
-- **Nhầm trạng thái kỹ thuật với trạng thái nghiệp vụ:** trạng thái API hoặc job chạy không nhất thiết là khái niệm miền. Hãy dùng thuật ngữ phản ánh điều chuyên gia nghiệp vụ quan tâm.
-- **Phát event khi chỉ tải entity:** reconstitution có thể vô tình kích hoạt tác dụng phụ. Chỉ phát event khi sự việc nghiệp vụ thực sự xảy ra.
-- **Không kiểm soát cập nhật đồng thời:** hai yêu cầu cạnh tranh có thể ghi đè nhau và phá vỡ bất biến. Hãy kết hợp transaction với optimistic hoặc pessimistic locking phù hợp.
-- **Xóa vật lý entity quá sớm:** có thể phá liên kết lịch sử hoặc nghĩa vụ kiểm toán. Hãy phân biệt xóa, vô hiệu hóa và kết thúc vòng đời nghiệp vụ.
-- **Đưa mọi hành vi vào domain service:** entity mất khả năng tự bảo vệ trạng thái. Hãy đặt hành vi ở nơi sở hữu dữ liệu và quy tắc tự nhiên.
+- **Using mutable attributes as identity:** name, email, or phone number can change and do not guarantee uniqueness. Use a stable identity.
+- **Treating entities merely as data holders:** entities with only getters/setters scatter rules across services or controllers. Express business behavior on the appropriate entity or aggregate.
+- **Exposing public state setters:** any code can push the entity into an invalid state. Provide conditional state transition methods.
+- **Allowing every state to transition to every other state:** creates nonsensical paths and hard-to-test logic. Build a state transition table according to business rules.
+- **Combining all related states into a single enum:** causes a combinatorial explosion and mixes ownership across contexts. Separate lifecycles belonging to different entities or contexts.
+- **Confusing technical state with business state:** API call status or background job status is not necessarily a domain concept. Use terms reflecting what domain experts care about.
+- **Emitting events merely when loading an entity:** reconstitution can accidentally trigger side effects. Only raise events when a business fact actually occurs.
+- **Not controlling concurrent updates:** two competing requests can overwrite each other and break invariants. Combine transactions with appropriate optimistic or pessimistic locking.
+- **Hard-deleting entities too early:** can break historical links or audit obligations. Distinguish deletion, deactivation, and ending a business lifecycle.
+- **Putting all behavior into domain services:** entities lose the ability to protect their own state. Place behavior where the data and rules naturally belong.
 
-## 14. Checklist thiết kế vòng đời entity
+## 14. Entity Lifecycle Design Checklist
 
-Khi mô hình hóa một entity, hãy xác nhận:
+When modeling an entity, confirm:
 
-- Entity có identity ổn định và phạm vi rõ trong bounded context không?
-- Lý do đối tượng cần identity đã rõ, hay nó thực chất là Value Object?
-- Các trạng thái phản ánh ý nghĩa nghiệp vụ và có định nghĩa rõ không?
-- Trạng thái khởi đầu và điều kiện kết thúc vòng đời đã được xác định chưa?
-- Các hành vi hợp lệ trong từng trạng thái đã được mô tả chưa?
-- Bất biến nào phải được bảo vệ tại entity hoặc aggregate root đã rõ chưa?
-- Hành vi có từ chối chuyển trạng thái không hợp lệ một cách tường minh không?
-- Các trạng thái thuộc context khác có bị gộp vào entity này không?
-- Domain Event có phản ánh sự việc nghiệp vụ đã xảy ra không?
-- Factory và repository có phân biệt tạo mới với khôi phục entity không?
-- Cơ chế lưu trữ có xử lý cập nhật đồng thời không?
-- Chính sách xóa, vô hiệu hóa và lưu lịch sử có phù hợp không?
-- Unit test đã bao phủ hành vi hợp lệ, không hợp lệ và các bất biến quan trọng chưa?
+- Does the entity have a stable identity and clear scope within the bounded context?
+- Is the reason the object needs identity clear, or is it actually a Value Object?
+- Do states reflect business meaning and have clear definitions?
+- Are the initial state and lifecycle termination conditions defined?
+- Are valid behaviors in each state described?
+- Is it clear which invariants must be protected at the entity or aggregate root?
+- Do behaviors explicitly reject invalid state transitions?
+- Are states belonging to other contexts merged into this entity?
+- Do Domain Events reflect business facts that have occurred?
+- Do factories and repositories distinguish new creation from entity reconstitution?
+- Does the persistence mechanism handle concurrent updates?
+- Are deletion, deactivation, and historical retention policies appropriate?
+- Do unit tests cover valid behaviors, invalid behaviors, and key invariants?
 
-Entity có ý nghĩa khi nó giữ được identity qua thời gian và kiểm soát được những thay đổi thuộc về nó. Khi vòng đời, trạng thái, hành vi và bất biến được mô hình hóa rõ, domain model trở thành nơi đáng tin cậy để diễn đạt quy tắc nghiệp vụ. Điều đó giúp các ca sử dụng và các thành phần kỹ thuật phối hợp với entity mà không phải tự ý thay đổi trạng thái nội bộ hoặc lặp lại cùng một logic ở nhiều nơi.
+An entity is meaningful when it maintains identity over time and controls the changes that belong to it. When lifecycle, state, behavior, and invariants are clearly modeled, the domain model becomes a reliable place to express business rules. That allows use cases and technical components to collaborate with the entity without arbitrarily mutating internal state or duplicating the same logic in many places.

@@ -1,82 +1,82 @@
-# HTTP/2, ALPN và lựa chọn nâng cấp giao thức
+# HTTP/2, ALPN, and Protocol Upgrade Choices
 
-HTTP/2 là phiên bản HTTP cải tiến cách truyền dữ liệu giữa client và server. Giao thức này dùng framing nhị phân, multiplex nhiều request/response trên cùng một kết nối và nén header bằng HPACK. Với HTTPS, client và server thường thương lượng HTTP/2 ngay trong TLS handshake thông qua ALPN (Application-Layer Protocol Negotiation). Khi dùng Apache Tomcat, HTTP/2 được cấu hình trên HTTP Connector bằng một UpgradeProtocol; ứng dụng Servlet tiếp tục nhận request qua API quen thuộc mà không phải tự xử lý HTTP/2 frame.
+HTTP/2 is a version of HTTP that improves how data is transferred between client and server. The protocol uses binary framing, multiplexes multiple requests/responses over a single connection, and compresses headers with HPACK. With HTTPS, client and server usually negotiate HTTP/2 during the TLS handshake via ALPN (Application-Layer Protocol Negotiation). In Apache Tomcat, HTTP/2 is configured on an HTTP Connector using an `UpgradeProtocol`; Servlet applications continue receiving requests through the familiar API without handling HTTP/2 frames directly.
 
-Nâng cấp giao thức cần được đánh giá ở cả hai đầu kết nối. Một trình duyệt có thể nói chuyện HTTP/2 với reverse proxy, trong khi proxy vẫn chuyển tiếp HTTP/1.1 đến Tomcat. Nếu TLS kết thúc tại Tomcat, cấu hình ALPN và HTTP/2 phải hoạt động trên Connector của Tomcat. Hiểu rõ hai trường hợp này giúp kiểm chứng đúng nơi, tránh nhầm rằng chỉ bật HTTP/2 ở một tầng là toàn bộ đường đi đã dùng HTTP/2.
+Protocol upgrades must be evaluated at both ends of a connection. A browser may speak HTTP/2 to a reverse proxy while the proxy still forwards HTTP/1.1 to Tomcat. If TLS terminates at Tomcat, ALPN and HTTP/2 configuration must work on Tomcat's Connector. Understanding these two cases helps verify the right hop, avoiding the mistake of assuming enabling HTTP/2 at one layer means the entire path uses HTTP/2.
 
-Bài viết thuộc chương Connector của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Nội dung kết nối cấu hình Connector với TLS, proxy, hiệu năng, logging và xử lý sự cố production.
+This article belongs to the Connector chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. It connects Connector configuration with TLS, proxies, performance, logging, and production troubleshooting.
 
-## 1. HTTP/1.1 và vấn đề HTTP/2 giải quyết
+## 1. HTTP/1.1 and the problems HTTP/2 solves
 
-HTTP/1.1 là giao thức dạng văn bản. Một kết nối có thể được tái sử dụng qua keep-alive, nhưng mô hình truyền request/response truyền thống và cách trình duyệt quản lý kết nối thường khiến client mở nhiều kết nối song song tới cùng origin. Khi có nhiều tài nguyên nhỏ, việc thiết lập và quản lý nhiều kết nối tạo thêm chi phí TCP, TLS và header lặp lại.
+HTTP/1.1 is a text-based protocol. A connection can be reused via keep-alive, yet traditional request/response serialization and browser connection management often cause clients to open multiple parallel connections to the same origin. With many small assets, establishing and managing multiple connections adds TCP, TLS, and repeated header overhead.
 
-HTTP/2 thay đổi cách biểu diễn và ghép các thông điệp:
+HTTP/2 changes how messages are framed and multiplexed:
 
-- **Binary framing:** dữ liệu được chia thành frame có cấu trúc nhị phân thay vì chỉ là dòng văn bản HTTP/1.1.
-- **Multiplexing:** nhiều stream độc lập có thể cùng truyền trên một kết nối TCP.
-- **HPACK:** header được nén và tham chiếu bảng trạng thái để giảm dữ liệu header lặp lại.
-- **Flow control:** giới hạn lượng dữ liệu đang truyền để bên nhận có thể điều tiết tốc độ.
-- **Stream lifecycle:** mỗi request/response được biểu diễn bằng stream với các frame tương ứng.
+- **Binary framing:** data is split into structured binary frames rather than plain HTTP/1.1 text lines.
+- **Multiplexing:** multiple independent streams can share a single TCP connection simultaneously.
+- **HPACK:** headers are compressed and reference a dynamic/static table to reduce repeated header data.
+- **Flow control:** caps in-flight data so the receiver can pace transfer rates.
+- **Stream lifecycle:** each request/response is represented as a stream with corresponding frames.
 
-HTTP/2 không thay đổi ý nghĩa của HTTP method, status code, URI hay header nghiệp vụ. Servlet application vẫn xử lý request/response theo mô hình Servlet. Tomcat chịu trách nhiệm chuyển frame của HTTP/2 thành đối tượng request/response nội bộ.
+HTTP/2 does not alter the meaning of HTTP methods, status codes, URIs, or business headers. Servlet applications still process requests/responses under the Servlet model. Tomcat handles converting HTTP/2 frames into internal request/response objects.
 
-### 1.1. Multiplexing không có nghĩa là vô hạn request song song
+### 1.1. Multiplexing does not mean unlimited parallel requests
 
-HTTP/2 cho phép nhiều stream cùng tồn tại trên một kết nối. Điều đó loại bỏ giới hạn kiểu một request đang chờ có thể giữ các request HTTP khác phía sau trên cùng kết nối ở tầng giao thức HTTP/1.1. Tuy nhiên, ứng dụng vẫn bị giới hạn bởi:
+HTTP/2 allows multiple streams to coexist over one connection. That removes HTTP/1.1 protocol-level blocking where one waiting request stalls subsequent HTTP requests behind it on the same connection. However, the application remains constrained by:
 
-- Số stream đồng thời được cho phép.
-- Thread hoặc executor dùng để xử lý request.
-- CPU, heap, direct memory và băng thông.
-- Kết nối đến database, cache và dịch vụ bên ngoài.
-- Giới hạn của reverse proxy, load balancer và client.
+- Permitted concurrent streams.
+- Threads or executor used to process requests.
+- CPU, heap, direct memory, and bandwidth.
+- Connections to databases, caches, and external services.
+- Limits at reverse proxies, load balancers, and clients.
 
-Multiplexing cũng không loại bỏ hoàn toàn head-of-line blocking ở tầng truyền tải: HTTP/2 vẫn chạy trên TCP, nên mất một TCP segment có thể làm chậm dữ liệu của nhiều stream trên cùng kết nối cho đến khi segment được truyền lại. HTTP/2 vì vậy không bảo đảm mọi workload sẽ nhanh hơn; cần đo trên đường đi thực tế.
+Multiplexing also does not eliminate transport-layer head-of-line blocking: HTTP/2 still runs over TCP, so losing one TCP segment can stall data for multiple streams on the same connection until the segment is retransmitted. HTTP/2 therefore does not guarantee every workload will run faster; measure on the actual path.
 
-### 1.2. HTTP/2 không bắt buộc thay đổi code Servlet
+### 1.2. HTTP/2 does not require changing Servlet code
 
-Một request HTTP/2 vẫn được ánh xạ thành request mà Servlet container xử lý. Servlet, Filter, Listener, authentication, session và mapping URL vẫn hoạt động theo mô hình web application. Ứng dụng không tự đọc HEADERS frame, DATA frame hay HPACK.
+An HTTP/2 request still maps to a request processed by the Servlet container. Servlets, Filters, Listeners, authentication, sessions, and URL mappings continue working under the web application model. Applications do not read `HEADERS` frames, `DATA` frames, or HPACK directly.
 
-Điểm khác biệt mà ứng dụng có thể quan sát là giao thức request, số lượng request đồng thời và đặc điểm kết nối. Không nên giả định một HTTP/2 connection tương ứng với một thread ứng dụng hoặc một request duy nhất.
+Differences observable to the application include the request protocol, concurrent request volume, and connection characteristics. Do not assume one HTTP/2 connection maps to one application thread or a single request.
 
-## 2. ALPN là gì và nó hoạt động ở đâu?
+## 2. What is ALPN and where does it operate?
 
-ALPN là phần mở rộng của TLS cho phép client thông báo các giao thức ứng dụng mà nó hỗ trợ trong quá trình handshake. Server chọn một giao thức chung, sau đó hai bên dùng giao thức đã thương lượng trên kết nối TLS đó.
+ALPN is a TLS extension allowing the client to advertise the application protocols it supports during the handshake. The server selects a shared protocol, and both sides use that negotiated protocol over the TLS connection.
 
-Ví dụ, trình duyệt có thể quảng bá:
+For example, a browser may advertise:
 
 ~~~text
 h2
 http/1.1
 ~~~
 
-Nếu server chọn h2, dữ liệu ứng dụng sau TLS sẽ dùng HTTP/2. Nếu server chọn http/1.1, client tiếp tục HTTP/1.1. ALPN diễn ra trước khi trao đổi HTTP request thông thường; nó không phải một HTTP request header và cũng không phải nội dung của HTTP Upgrade.
+If the server picks `h2`, application data after TLS uses HTTP/2. If the server picks `http/1.1`, the client continues with HTTP/1.1. ALPN happens before ordinary HTTP requests are exchanged; it is neither an HTTP request header nor an HTTP Upgrade header payload.
 
-### 2.1. Phân biệt ALPN và HTTP Upgrade
+### 2.1. Distinguishing ALPN from HTTP Upgrade
 
-Hai cơ chế này thường bị gọi lẫn vì Tomcat cấu hình HTTP/2 thông qua thành phần có tên UpgradeProtocol.
+These two mechanisms are often confused because Tomcat configures HTTP/2 using an element named `UpgradeProtocol`.
 
-| Cơ chế | Thời điểm | Mục đích |
+| Mechanism | Timing | Purpose |
 |---|---|---|
-| ALPN | Trong TLS handshake | Thương lượng giao thức ứng dụng, ví dụ h2 hoặc http/1.1 |
-| HTTP/1.1 Upgrade | Sau khi đã có kết nối HTTP/1.1 | Đề nghị chuyển kết nối đang dùng HTTP/1.1 sang giao thức khác, ví dụ h2c hoặc WebSocket |
+| ALPN | During TLS handshake | Negotiate application protocol, e.g., `h2` or `http/1.1` |
+| HTTP/1.1 Upgrade | After an HTTP/1.1 connection exists | Request switching an active HTTP/1.1 connection to another protocol, e.g., `h2c` or WebSocket |
 
-Với HTTPS, trình duyệt hiện đại thường dùng ALPN để thương lượng h2. Với HTTP không mã hóa, HTTP/2 có thể dùng cơ chế h2c (HTTP/2 cleartext) và thủ tục upgrade/prior knowledge tùy client và server. Không nên dùng h2c làm giả định cho traffic trình duyệt public; HTTP/2 của trình duyệt thông thường được triển khai trên TLS.
+For HTTPS, modern browsers typically use ALPN to negotiate `h2`. For unencrypted HTTP, HTTP/2 can use `h2c` (HTTP/2 cleartext) via upgrade or prior knowledge depending on client and server. Do not assume `h2c` for public browser traffic; browser HTTP/2 is normally deployed over TLS.
 
-### 2.2. ALPN được thương lượng theo từng kết nối TLS
+### 2.2. ALPN is negotiated per TLS connection
 
-Nếu trình duyệt kết nối HTTPS đến reverse proxy, ALPN được thương lượng giữa trình duyệt và proxy. Nếu proxy mở một kết nối TLS riêng đến Tomcat, kết nối thứ hai có một lần thương lượng ALPN khác. Hai kết nối không tự động dùng cùng giao thức.
+If a browser connects over HTTPS to a reverse proxy, ALPN is negotiated between the browser and the proxy. If the proxy opens a separate TLS connection to Tomcat, that second connection performs a separate ALPN negotiation. The two connections do not automatically use the same protocol.
 
-Do đó, khi kiểm tra HTTP/2, phải xác định rõ đang kiểm tra:
+Therefore, when verifying HTTP/2, be explicit about whether you are checking:
 
-1. Client đến reverse proxy/load balancer.
-2. Reverse proxy/load balancer đến Tomcat.
-3. Client kết nối trực tiếp đến Tomcat.
+1. Client to reverse proxy/load balancer.
+2. Reverse proxy/load balancer to Tomcat.
+3. Client connecting directly to Tomcat.
 
-## 3. HTTP/2 trên Apache Tomcat
+## 3. HTTP/2 on Apache Tomcat
 
-Tomcat hỗ trợ HTTP/2 thông qua protocol handler HTTP/1.1 cùng thành phần Http2Protocol. Cấu hình này gắn với một Connector cụ thể; thêm HTTP/2 vào một Connector không tự bật giao thức cho mọi Connector khác trong cùng Server.
+Tomcat supports HTTP/2 via an HTTP/1.1 protocol handler paired with an `Http2Protocol` element. This configuration applies to a specific Connector; adding HTTP/2 to one Connector does not automatically enable it for other Connectors in the same Server.
 
-Với Tomcat 10.1, một Connector HTTPS dùng NIO có thể được cấu hình như sau:
+With Tomcat 10.1, an HTTPS Connector using NIO can be configured as follows:
 
 ~~~xml
 <Connector
@@ -98,36 +98,36 @@ Với Tomcat 10.1, một Connector HTTPS dùng NIO có thể được cấu hìn
 </Connector>
 ~~~
 
-Đây là ví dụ cấu trúc để minh họa vị trí của UpgradeProtocol. Hãy dùng đường dẫn chứng thư, kiểu certificate, mật khẩu và thuộc tính phù hợp với môi trường. Không commit password thật vào server.xml hoặc repository. Cơ chế cấp secret phải được thống nhất với service manager, container secret hoặc property source mà hệ thống sử dụng.
+This is a structural example illustrating where `UpgradeProtocol` sits. Use certificate paths, certificate types, passwords, and attributes appropriate for your environment. Never commit real passwords into `server.xml` or repositories. Secret provisioning must align with the service manager, container secret store, or property source your system uses.
 
-Các điểm quan trọng:
+Key points:
 
-- Connector vẫn dùng protocol handler HTTP/1.1 như Http11NioProtocol.
-- Thuộc tính SSLEnabled bật TLS trên Connector.
-- UpgradeProtocol đăng ký hỗ trợ HTTP/2 cho Connector đó.
-- SSLHostConfig chứa cấu hình chứng thư và giao thức TLS.
-- ALPN được dùng để chọn h2 khi client và TLS implementation hỗ trợ.
-- maxConcurrentStreams giới hạn số stream đồng thời mà server chấp nhận trên một kết nối HTTP/2; giá trị cần được cân chỉnh theo tải.
+- The Connector still uses an HTTP/1.1 protocol handler such as `Http11NioProtocol`.
+- `SSLEnabled` enables TLS on the Connector.
+- `UpgradeProtocol` registers HTTP/2 support for that Connector.
+- `SSLHostConfig` holds certificate and TLS protocol settings.
+- ALPN is used to select `h2` when supported by client and TLS implementation.
+- `maxConcurrentStreams` caps concurrent streams the server accepts on a single HTTP/2 connection; tune this value to match load.
 
-Có thể dùng NIO2 protocol handler nếu môi trường đã chọn NIO2 và đã kiểm tra tương thích. Việc chuyển từ NIO sang NIO2 không tự tạo ra lợi ích hiệu năng; cần đo trước khi đổi.
+You can use the NIO2 protocol handler if your environment already uses NIO2 and compatibility has been tested. Switching from NIO to NIO2 does not inherently yield performance gains; measure before changing.
 
-### 3.1. Cấu hình TLS là điều kiện quan trọng
+### 3.1. TLS configuration is a prerequisite
 
-HTTP/2 qua TLS cần TLS stack hỗ trợ ALPN. Với các nhánh Tomcat mới, phiên bản JDK tối thiểu được hỗ trợ có sẵn API ALPN qua JSSE. Các nhánh cũ hơn có thể có yêu cầu khác tùy JDK và Tomcat Native/OpenSSL. Luôn kiểm tra hướng dẫn HTTP/2 và TLS của đúng nhánh Tomcat đang chạy.
+HTTP/2 over TLS requires a TLS stack that supports ALPN. In newer Tomcat branches, the minimum supported JDK already includes ALPN APIs via JSSE. Older branches may have different requirements depending on JDK and Tomcat Native/OpenSSL. Always check the HTTP/2 and TLS guides for your exact Tomcat branch.
 
-Trong môi trường production:
+In production environments:
 
-- Dùng TLS 1.2 hoặc TLS 1.3 theo chính sách và khả năng client.
-- Cài certificate chain hợp lệ, tên miền khớp và thời hạn còn hiệu lực.
-- Chỉ cho phép cipher suite phù hợp với HTTP/2 và client mục tiêu.
-- Cập nhật JDK, Tomcat và TLS provider để nhận bản vá bảo mật.
-- Kiểm tra SNI nếu một Connector phục vụ nhiều hostname.
+- Use TLS 1.2 or TLS 1.3 per policy and client requirements.
+- Install a valid certificate chain with matching hostnames and valid expiration dates.
+- Allow only cipher suites compatible with HTTP/2 and target clients.
+- Keep JDK, Tomcat, and TLS providers patched for security updates.
+- Verify SNI if one Connector serves multiple hostnames.
 
-Không coi việc mở được cổng 8443 là bằng chứng ALPN đã chọn h2. TLS handshake có thể thành công nhưng giao thức được chọn vẫn là http/1.1.
+Do not treat an open port 8443 as proof ALPN selected `h2`. A TLS handshake can succeed while negotiating `http/1.1`.
 
-### 3.2. Cấu hình HTTP/2 cleartext (h2c)
+### 3.2. Configuring HTTP/2 cleartext (h2c)
 
-Một HTTP Connector không TLS cũng có thể được cấu hình hỗ trợ HTTP/2 cleartext nếu client và phiên bản Tomcat hỗ trợ cách kết nối tương ứng:
+A non-TLS HTTP Connector can also be configured for HTTP/2 cleartext if clients and the Tomcat version support the corresponding connection method:
 
 ~~~xml
 <Connector
@@ -138,13 +138,13 @@ Một HTTP Connector không TLS cũng có thể được cấu hình hỗ trợ 
 </Connector>
 ~~~
 
-Với h2c, client có thể sử dụng HTTP/1.1 Upgrade hoặc cơ chế prior knowledge tùy công cụ và cấu hình. Cần kiểm thử đúng phương thức mà client/proxy sử dụng. Không bật h2c trên mạng công khai nếu không có yêu cầu rõ ràng; backend nội bộ vẫn cần giới hạn mạng và xác thực phù hợp.
+With `h2c`, clients may use HTTP/1.1 Upgrade or prior knowledge depending on tooling and configuration. Test the exact mechanism used by your client/proxy. Do not enable `h2c` on public networks without an explicit requirement; internal backends still require network restrictions and proper authentication.
 
-## 4. Chọn nơi kết thúc TLS và HTTP/2
+## 4. Choosing where to terminate TLS and HTTP/2
 
-Một quyết định kiến trúc quan trọng là TLS kết thúc tại Tomcat hay tại reverse proxy/load balancer.
+A major architectural decision is whether TLS terminates at Tomcat or at the reverse proxy/load balancer.
 
-### 4.1. Client kết nối HTTPS trực tiếp đến Tomcat
+### 4.1. Clients connect HTTPS directly to Tomcat
 
 ~~~text
 Browser
@@ -157,9 +157,9 @@ Tomcat HTTPS Connector
 Http2Protocol -> Engine -> Host -> Context -> Servlet
 ~~~
 
-Trong mô hình này, Tomcat trực tiếp trình certificate và thương lượng ALPN với client. HTTP/2 được xử lý trên Connector HTTPS đã cấu hình UpgradeProtocol. Đây là mô hình dễ xác định nơi kiểm tra protocol, nhưng Tomcat phải trực tiếp đảm nhiệm chứng thư, TLS policy, kết nối Internet, giới hạn traffic và bảo vệ endpoint.
+In this model, Tomcat presents the certificate and negotiates ALPN directly with clients. HTTP/2 is handled on the HTTPS Connector configured with `UpgradeProtocol`. This model makes protocol verification straightforward, though Tomcat directly assumes responsibility for certificates, TLS policy, Internet exposure, traffic limits, and endpoint protection.
 
-### 4.2. TLS kết thúc tại reverse proxy
+### 4.2. TLS terminates at the reverse proxy
 
 ~~~text
 Browser
@@ -168,7 +168,7 @@ Browser
    v
 Reverse proxy / Load balancer
    |
-   | HTTP/1.1 hoặc TLS riêng đến backend
+   | HTTP/1.1 or separate TLS to backend
    v
 Tomcat Connector
    |
@@ -176,96 +176,96 @@ Tomcat Connector
 Engine -> Host -> Context -> Servlet
 ~~~
 
-Trong mô hình này, trình duyệt có thể sử dụng HTTP/2 đến proxy, nhưng proxy chuyển tiếp HTTP/1.1 đến Tomcat. Đây là kiến trúc phổ biến và hoàn toàn hợp lệ. Không cần bật HTTP/2 ở backend nếu proxy đã xử lý giao thức phía client và backend HTTP/1.1 đáp ứng yêu cầu.
+In this model, browsers can speak HTTP/2 to the proxy while the proxy forwards HTTP/1.1 to Tomcat. This is a common and completely valid architecture. You do not need to enable HTTP/2 on the backend if the proxy handles client-side protocol negotiation and HTTP/1.1 backend connections meet requirements.
 
-Nếu muốn proxy dùng HTTP/2 đến Tomcat, phải xác nhận proxy hỗ trợ giao thức upstream đó, thiết lập TLS/h2 hoặc h2c phù hợp, và cấu hình Connector Tomcat tương ứng. ALPN trên kết nối client-proxy không chứng minh kết nối proxy-Tomcat cũng là HTTP/2.
+If you want the proxy to speak HTTP/2 to Tomcat, confirm the proxy supports HTTP/2 upstream, configure TLS/`h2` or `h2c` appropriately, and configure Tomcat's Connector accordingly. ALPN on the client-to-proxy connection does not prove the proxy-to-Tomcat connection is also HTTP/2.
 
-Khi TLS kết thúc ở proxy, cần cấu hình đúng forwarded headers và chỉ tin header từ proxy đáng tin cậy. Ứng dụng phải hiểu scheme gốc, host và địa chỉ client theo topology thực tế. Không để client Internet tự gửi header giả mạo rồi Tomcat coi đó là thông tin proxy đáng tin.
+When TLS terminates at a proxy, configure forwarded headers accurately and trust headers only from trusted proxies. The application must see the real original scheme, host, and client IP per topology. Do not allow Internet clients to spoof forwarded headers that Tomcat mistakes for trusted proxy metadata.
 
-## 5. Lợi ích và giới hạn khi nâng cấp HTTP/2
+## 5. Benefits and limits when upgrading to HTTP/2
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 |
+| Aspect | HTTP/1.1 | HTTP/2 |
 |---|---|---|
-| Framing | Dạng văn bản | Binary frames |
-| Multiplexing | Không multiplex nhiều stream độc lập theo mô hình HTTP/2 | Nhiều stream trên một kết nối |
-| Header | Lặp lại nhiều dữ liệu header | HPACK nén header |
-| Kết nối | Client thường mở nhiều kết nối song song | Có thể tái sử dụng ít kết nối hơn |
-| Flow control | Không có flow control theo stream của HTTP/2 | Có flow control ở stream và connection |
-| Servlet application | Request/response Servlet | Vẫn là request/response Servlet |
+| Framing | Text-based | Binary frames |
+| Multiplexing | Does not multiplex independent streams per HTTP/2 model | Multiple streams on one connection |
+| Headers | Repeats substantial header data | HPACK header compression |
+| Connections | Clients often open multiple parallel connections | Can reuse fewer connections |
+| Flow control | No HTTP/2 stream-level flow control | Stream- and connection-level flow control |
+| Servlet application | Servlet request/response | Still Servlet request/response |
 
-Lợi ích thường thấy:
+Common benefits:
 
-- Giảm số lượng TCP/TLS connection khi tải nhiều tài nguyên.
-- Giảm overhead của header lặp lại.
-- Cho phép nhiều request cùng tiến triển trên một kết nối.
-- Có thể giảm độ trễ khi tải nhiều tài nguyên nhỏ.
+- Fewer TCP/TLS connections when fetching many assets.
+- Reduced repeated header overhead.
+- Allows multiple requests to progress concurrently on one connection.
+- Can reduce latency when loading many small resources.
 
-Giới hạn cần hiểu:
+Limitations to understand:
 
-- HTTP/2 không làm database nhanh hơn hoặc tự tăng số thread xử lý.
-- Một connection HTTP/2 có thể mang nhiều stream, nên một client tạo tải đồng thời đáng kể.
-- Flow control và giới hạn stream cần được cấu hình phù hợp.
-- TCP packet loss vẫn có thể ảnh hưởng nhiều stream trên cùng connection.
-- Reverse proxy, WAF, CDN hoặc load balancer có thể chuyển giao thức giữa các chặng.
-- Workload ít request hoặc bị giới hạn ở backend có thể không cải thiện rõ rệt.
+- HTTP/2 does not make databases faster or add processing threads.
+- One HTTP/2 connection can carry many streams, allowing a single client to generate substantial concurrent load.
+- Flow control and stream limits must be configured properly.
+- TCP packet loss can still affect multiple streams on the same connection.
+- Reverse proxies, WAFs, CDNs, or load balancers may translate protocols between hops.
+- Workloads with few requests or backend bottlenecks may show little improvement.
 
-Không nên tuyên bố hiệu năng tăng một tỷ lệ cố định chỉ từ việc bật HTTP/2. Hãy đo latency percentile, throughput, CPU, memory, số connection, số stream, lỗi reset và tải database trước/sau thay đổi.
+Do not claim a fixed percentage speedup merely from enabling HTTP/2. Measure latency percentiles, throughput, CPU, memory, connections, streams, reset errors, and database load before and after the change.
 
-## 6. Các giới hạn và tham số cần cân nhắc
+## 6. Limits and parameters to consider
 
-HTTP/2 thay đổi số lượng request có thể cùng tồn tại trên một kết nối. Vì vậy, các giới hạn của Connector và Http2Protocol cần được xem xét cùng với thread pool và connection pool.
+HTTP/2 changes how many requests can coexist on a single connection. Therefore, Connector and `Http2Protocol` limits must be evaluated alongside thread pools and connection pools.
 
-| Tham số/nhóm giới hạn | Vai trò | Điều cần đánh giá |
+| Parameter / limit group | Role | What to evaluate |
 |---|---|---|
-| maxConcurrentStreams | Giới hạn stream đồng thời trên một connection | Client có thể gửi nhiều request; đặt giới hạn phù hợp tài nguyên |
-| maxConnections | Giới hạn connection của Connector | Một connection có thể chứa nhiều stream; không so trực tiếp với số request |
-| maxThreads / Executor | Luồng thực thi request | Multiplexing không làm thread pool vô hạn |
-| Header size/count | Giới hạn header đầu vào | Tránh header quá lớn hoặc quá nhiều |
-| Connection/stream timeout | Giới hạn thời gian đọc/ghi và giữ kết nối | Tránh giữ tài nguyên vô hạn khi client chậm |
-| Flow-control window | Điều tiết lượng dữ liệu đang truyền | Cân bằng throughput, memory và client chậm |
-| TLS settings | Bảo vệ kết nối và cho phép ALPN | Protocol/cipher/certificate tương thích client |
+| `maxConcurrentStreams` | Limits concurrent streams on a connection | Clients can send many requests; cap according to resources |
+| `maxConnections` | Connector connection limit | One connection can hold many streams; do not equate directly with request count |
+| `maxThreads` / Executor | Request execution threads | Multiplexing does not make the thread pool infinite |
+| Header size/count | Input header limits | Guard against oversized or excessive headers |
+| Connection/stream timeouts | Limits read/write and hold times | Prevent slow clients from holding resources indefinitely |
+| Flow-control window | Paces in-flight data | Balance throughput, memory, and slow clients |
+| TLS settings | Secures connections and enables ALPN | Protocol/cipher/certificate compatibility with clients |
 
-Các thuộc tính cụ thể và giá trị mặc định phụ thuộc phiên bản Tomcat. Đừng sao chép một giá trị maxConcurrentStreams hoặc timeout từ blog mà không đọc tài liệu của nhánh đang triển khai.
+Specific attributes and defaults depend on the Tomcat version. Do not copy a `maxConcurrentStreams` or timeout value from a blog without reading the documentation for your deployed branch.
 
-### 6.1. maxConcurrentStreams không phải maxThreads
+### 6.1. maxConcurrentStreams is not maxThreads
 
-maxConcurrentStreams giới hạn số stream mà peer có thể duy trì đồng thời trên một HTTP/2 connection. maxThreads giới hạn luồng xử lý của Connector/executor. Hai giới hạn này tác động lên hai tầng khác nhau.
+`maxConcurrentStreams` limits how many streams a peer may maintain concurrently on one HTTP/2 connection. `maxThreads` limits processing threads in the Connector/executor. These two limits act on different layers.
 
-Ví dụ, một client có thể mở một connection với nhiều stream. Nếu ứng dụng cần database cho mọi request nhưng pool chỉ có 20 connection, tăng maxConcurrentStreams lên vài trăm không làm database phục vụ nhanh hơn. Request có thể chờ pool lâu hơn, làm tăng latency và timeout.
+For example, a client can open one connection with many streams. If the application requires the database for every request while the DB pool has only 20 connections, raising `maxConcurrentStreams` to several hundred will not make the database respond faster. Requests may wait longer on the pool, increasing latency and timeouts.
 
-Khi tuning, xem đồng thời:
+When tuning, inspect simultaneously:
 
-- Số client và connection HTTP/2.
-- Stream đồng thời trung bình và peak.
-- Thread đang bận, request queue và executor.
-- Connection pool database và thời gian chờ.
-- Heap, direct memory, CPU và network.
+- Clients and HTTP/2 connections.
+- Average and peak concurrent streams.
+- Busy threads, request queues, and executor state.
+- Database connection pool usage and wait times.
+- Heap, direct memory, CPU, and network.
 
-### 6.2. Giới hạn header và request
+### 6.2. Header and request limits
 
-HTTP/2 dùng HPACK để nén header nhưng server vẫn phải giải nén và kiểm tra dữ liệu. Giới hạn header count/size vẫn cần được đặt để bảo vệ tài nguyên. Không nới giới hạn chỉ để một request bất thường vượt qua; hãy xác định ứng dụng có gửi header hợp lý hay không.
+HTTP/2 uses HPACK to compress headers, yet the server must still decompress and validate the data. Header count/size limits must still be enforced to protect resources. Do not loosen limits just to let a single abnormal request pass; determine whether the application is sending reasonable headers.
 
-Request body lớn, upload chậm và stream mở lâu cũng cần timeout và giới hạn ở proxy/Connector. Bảo vệ nhiều tầng giúp tránh việc một client tiêu thụ tài nguyên quá lâu.
+Large request bodies, slow uploads, and long-lived streams also require timeouts and limits at the proxy/Connector. Multi-layer protection prevents any single client from consuming resources too long.
 
-## 7. Kiểm chứng HTTP/2 đã được thương lượng
+## 7. Verifying HTTP/2 negotiation
 
-Kiểm tra phải đi qua đúng đường kết nối mà người dùng thực sự sử dụng. Nếu có reverse proxy, kiểm tra hostname public để biết giao thức giữa browser và proxy; muốn kiểm tra backend thì gọi trực tiếp backend trong môi trường quản trị.
+Testing must follow the actual connection path users traverse. If there is a reverse proxy, test the public hostname to check the protocol between browser and proxy; to test the backend, call the backend directly from an administrative network.
 
-### 7.1. Kiểm tra curl có hỗ trợ HTTP/2
+### 7.1. Checking whether curl supports HTTP/2
 
 ~~~bash
 curl --version
 ~~~
 
-Trong phần Features hoặc Protocols, xác nhận bản curl được build có hỗ trợ HTTP/2. Nếu không có, dùng một client khác có hỗ trợ hoặc cài bản curl phù hợp.
+Under `Features` or `Protocols`, confirm your `curl` build supports HTTP/2. If not, use another client with HTTP/2 support or install a suitable `curl` build.
 
-### 7.2. Thử HTTPS với HTTP/2
+### 7.2. Testing HTTPS with HTTP/2
 
 ~~~bash
 curl -v --http2 https://app.example.test/health
 ~~~
 
-Trong verbose output, tìm thông tin ALPN client đề xuất và server chấp nhận. Khi thương lượng thành công, curl thường hiển thị thông tin tương tự:
+In verbose output, look for ALPN proposals from the client and acceptance by the server. When negotiation succeeds, `curl` typically displays output similar to:
 
 ~~~text
 ALPN: server accepted h2
@@ -273,123 +273,123 @@ using HTTP/2
 < HTTP/2 200
 ~~~
 
-Thông báo chính xác có thể khác theo phiên bản curl. Nếu curl fallback sang HTTP/1.1, kiểm tra ALPN và cấu hình server/proxy. Dùng --http1.1 để xác nhận đường tương thích HTTP/1.1 vẫn hoạt động:
+Exact messages vary by `curl` version. If `curl` falls back to HTTP/1.1, inspect ALPN and server/proxy config. Use `--http1.1` to confirm the HTTP/1.1 compatibility path still works:
 
 ~~~bash
 curl -v --http1.1 https://app.example.test/health
 ~~~
 
-### 7.3. Kiểm tra ALPN bằng OpenSSL
+### 7.3. Checking ALPN with OpenSSL
 
 ~~~bash
 openssl s_client -connect app.example.test:8443 -servername app.example.test -alpn h2 -tls1_2
 ~~~
 
-Trong kết quả, tìm dòng ALPN protocol: h2. Nếu không có giao thức được chọn, cần kiểm tra TLS endpoint, cấu hình UpgradeProtocol và khả năng ALPN của TLS provider. Dùng hostname thật với SNI để server chọn đúng SSLHostConfig/certificate.
+In the output, look for `ALPN protocol: h2`. If no protocol is selected, check the TLS endpoint, `UpgradeProtocol` configuration, and the TLS provider's ALPN capability. Pass the real hostname via SNI so the server picks the right `SSLHostConfig`/certificate.
 
-### 7.4. Kiểm tra trong browser và access log
+### 7.4. Checking in browser and access logs
 
-Trong Developer Tools của trình duyệt, mở Network và bật cột Protocol nếu trình duyệt hỗ trợ. Request dùng HTTP/2 thường hiển thị h2. Nếu request đi qua CDN/proxy, kết quả này phản ánh giao thức phía browser đến edge.
+In browser Developer Tools, open Network and enable the Protocol column if supported. Requests over HTTP/2 typically show `h2`. If requests go through a CDN/proxy, this reflects the browser-to-edge protocol.
 
-Tomcat AccessLogValve có thể ghi protocol của request bằng pattern token phù hợp, thường là %H. Khi thêm trường này vào log, có thể phân biệt request HTTP/1.1 và HTTP/2 đến Tomcat. Kiểm tra format của AccessLogValve trong tài liệu đúng phiên bản.
+Tomcat's `AccessLogValve` can log the request protocol using the appropriate pattern token, typically `%H`. Adding this field to logs helps distinguish HTTP/1.1 and HTTP/2 requests arriving at Tomcat. Check `AccessLogValve` formatting in the documentation for your exact version.
 
-## 8. Các lỗi thường gặp khi bật HTTP/2
+## 8. Common errors when enabling HTTP/2
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| HTTPS hoạt động nhưng curl dùng HTTP/1.1 | ALPN không chọn h2 hoặc Connector chưa đăng ký HTTP/2 | Kiểm tra UpgradeProtocol, ALPN output và TLS provider |
-| Không có dòng ALPN protocol | Client không gửi ALPN, server không hỗ trợ hoặc TLS kết thúc ở tầng khác | Kiểm tra curl/OpenSSL, proxy topology và JDK/native TLS |
-| TLS handshake thất bại | Certificate, SNI, protocol hoặc cipher không phù hợp | Kiểm tra SSLHostConfig và TLS handshake độc lập với HTTP/2 |
-| Tomcat không khởi tạo Connector | Sai cấu hình UpgradeProtocol hoặc cấu hình TLS | Đọc Catalina log ở thời điểm startup |
-| Browser dùng h2 nhưng backend access log ghi HTTP/1.1 | Reverse proxy kết thúc HTTP/2 và dùng HTTP/1.1 upstream | Kiểm tra giao thức từng chặng; đây có thể là thiết kế bình thường |
-| Request HTTP/2 bị reset hoặc GOAWAY | Connection đóng, stream limit, timeout, proxy hoặc lỗi giao thức | Đối chiếu client, proxy và Tomcat log; kiểm tra giới hạn |
-| HTTP/2 có latency cao hơn dự kiến | Backend/thread/database bị giới hạn hoặc tuning không phù hợp | Đo stream, executor, pool, CPU, memory và network |
-| Chỉ một hostname không thương lượng h2 | SNI/SSLHostConfig hoặc proxy virtual host khác nhau | Kiểm tra hostname, certificate và cấu hình TLS theo host |
+| HTTPS works but curl uses HTTP/1.1 | ALPN did not select `h2` or Connector lacks HTTP/2 registration | Check `UpgradeProtocol`, ALPN output, and TLS provider |
+| No ALPN protocol line shown | Client did not send ALPN, server lacks support, or TLS terminates elsewhere | Check curl/OpenSSL, proxy topology, and JDK/native TLS |
+| TLS handshake fails | Incompatible certificate, SNI, protocol, or cipher | Check `SSLHostConfig` and test TLS handshake independently of HTTP/2 |
+| Tomcat fails to initialize Connector | Misconfigured `UpgradeProtocol` or TLS config | Read Catalina startup logs |
+| Browser uses `h2` while backend access log shows HTTP/1.1 | Reverse proxy terminates HTTP/2 and uses HTTP/1.1 upstream | Check per-hop protocols; this may be intentional design |
+| HTTP/2 requests reset or GOAWAY | Closed connection, stream limit, timeout, proxy, or protocol error | Compare client, proxy, and Tomcat logs; inspect limits |
+| HTTP/2 has higher latency than expected | Backend/thread/database bottleneck or unsuitable tuning | Measure streams, executor, pools, CPU, memory, and network |
+| Only one hostname fails to negotiate `h2` | Different SNI/`SSLHostConfig` or proxy virtual host | Check hostname, certificate, and per-host TLS settings |
 
-### 8.1. Cấu hình UpgradeProtocol nhưng không thấy h2
+### 8.1. Configured UpgradeProtocol but do not see h2
 
-Kiểm tra các điểm sau:
+Check the following:
 
-1. UpgradeProtocol được đặt bên trong đúng Connector.
-2. Connector có bật SSLEnabled nếu muốn HTTP/2 qua HTTPS.
-3. Connector đang bind đúng cổng mà client gọi.
-4. TLS provider và JDK hỗ trợ ALPN.
-5. Reverse proxy có thể đang kết thúc TLS trước Tomcat.
-6. Client thực sự hỗ trợ HTTP/2 và gửi ALPN.
+1. `UpgradeProtocol` is placed inside the right `Connector`.
+2. The `Connector` has `SSLEnabled` enabled if HTTP/2 over HTTPS is desired.
+3. The `Connector` is bound to the exact port clients call.
+4. The TLS provider and JDK support ALPN.
+5. A reverse proxy may be terminating TLS before Tomcat.
+6. The client actually supports HTTP/2 and sends ALPN.
 
-Nếu proxy kết thúc TLS, việc kiểm tra trực tiếp Tomcat bằng URL public không cho biết giao thức backend. Dùng proxy log hoặc kiểm tra backend từ mạng quản trị.
+If a proxy terminates TLS, testing Tomcat via the public URL does not reveal the backend protocol. Use proxy logs or test the backend from a management network.
 
-### 8.2. HTTP/2 hoạt động nhưng ứng dụng trả 500
+### 8.2. HTTP/2 works but the application returns 500
 
-Khi ALPN chọn h2 thành công, điều đó chỉ chứng minh thương lượng giao thức và kết nối đã đi vào HTTP/2. Lỗi 500 vẫn có thể do servlet, filter, framework, database hoặc logic nghiệp vụ. Đọc application log và access log như với HTTP/1.1; không quy mọi lỗi sau khi bật HTTP/2 cho bản thân giao thức.
+Successful ALPN negotiation of `h2` only proves protocol negotiation and connection setup entered HTTP/2. A 500 error can still stem from servlets, filters, frameworks, databases, or business logic. Read application logs and access logs just as with HTTP/1.1; do not blame the protocol itself for every error after enabling HTTP/2.
 
-## 9. Lộ trình nâng cấp giao thức trong production
+## 9. Protocol upgrade rollout plan in production
 
-Không nên bật HTTP/2 đồng thời với nhiều thay đổi khác như nâng JDK, thay TLS certificate, chuyển NIO sang NIO2 và nâng cấp framework. Tách thay đổi giúp xác định nguyên nhân nếu phát sinh lỗi.
+Do not enable HTTP/2 simultaneously with multiple other changes such as upgrading the JDK, swapping TLS certificates, switching NIO to NIO2, and upgrading frameworks. Isolating changes makes root-cause identification straightforward if issues arise.
 
-Một lộ trình triển khai có kiểm soát:
+A controlled rollout plan:
 
-1. **Xác định topology:** ghi rõ TLS kết thúc ở CDN, load balancer, reverse proxy hay Tomcat; xác định giao thức từng chặng.
-2. **Kiểm tra tương thích:** đối chiếu phiên bản Tomcat, JDK, TLS provider, proxy, WAF, client và chính sách TLS.
-3. **Chuẩn bị Connector:** thêm UpgradeProtocol vào đúng Connector, cấu hình certificate/TLS và giới hạn HTTP/2 cần thiết.
-4. **Kiểm tra staging:** dùng curl/OpenSSL/browser xác nhận ALPN, h2, fallback HTTP/1.1 và endpoint nghiệp vụ.
-5. **Đo tải:** so sánh latency percentile, throughput, connection, stream, thread, database pool, CPU và memory.
-6. **Triển khai canary:** bật trên một nhóm instance hoặc một hostname thử nghiệm nếu kiến trúc hỗ trợ.
-7. **Theo dõi:** quan sát lỗi TLS, reset stream, GOAWAY, timeout, 4xx/5xx và log proxy.
-8. **Mở rộng hoặc rollback:** chỉ tăng phạm vi khi kết quả đạt; giữ cấu hình HTTP/1.1 có thể dùng làm đường fallback theo kiến trúc.
+1. **Map topology:** document whether TLS terminates at CDN, load balancer, reverse proxy, or Tomcat; identify the protocol on every hop.
+2. **Verify compatibility:** cross-check Tomcat version, JDK, TLS provider, proxy, WAF, clients, and TLS policy.
+3. **Prepare Connector:** add `UpgradeProtocol` to the intended Connector, configure certificates/TLS, and set necessary HTTP/2 limits.
+4. **Test in staging:** use curl/OpenSSL/browsers to confirm ALPN, `h2`, HTTP/1.1 fallback, and business endpoints.
+5. **Load test:** compare latency percentiles, throughput, connections, streams, threads, database pool, CPU, and memory.
+6. **Canary deploy:** enable on a subset of instances or a test hostname if supported by architecture.
+7. **Monitor:** watch TLS errors, stream resets, GOAWAY, timeouts, 4xx/5xx, and proxy logs.
+8. **Expand or roll back:** widen rollout only when metrics pass; keep HTTP/1.1 configuration ready as a fallback path per architecture.
 
-Khi rollback, cần biết thay đổi nằm ở proxy hay Tomcat. Nếu chỉ tắt HTTP/2 trên proxy, Tomcat có thể vẫn hỗ trợ h2 cho client nội bộ. Nếu gỡ UpgradeProtocol khỏi Connector, tất cả client đến Connector đó sẽ không còn thương lượng HTTP/2.
+When rolling back, know whether the change resides on the proxy or Tomcat. If you only disable HTTP/2 on the proxy, Tomcat may still serve `h2` to internal clients. If you remove `UpgradeProtocol` from the Connector, all clients hitting that Connector stop negotiating HTTP/2.
 
-## 10. Bảo mật và vận hành
+## 10. Security and operations
 
-HTTP/2 có thể cho phép một client gửi nhiều stream đồng thời trên một connection. Vì vậy, cấu hình bảo mật cần xem xét cả connection lẫn stream:
+HTTP/2 can allow a single client to send many concurrent streams over one connection. Therefore, security configuration must consider both connections and streams:
 
-- Giữ Tomcat, JDK, TLS provider, reverse proxy và WAF ở phiên bản đã nhận bản vá bảo mật.
-- Giới hạn số stream đồng thời, connection, header size/count và request body theo nhu cầu.
-- Đặt timeout đọc/ghi và timeout upstream để tránh kết nối chậm giữ tài nguyên vô hạn.
-- Dùng TLS hiện đại, certificate hợp lệ và ALPN được kiểm chứng.
-- Giới hạn cổng backend ở mạng tin cậy; không phơi cổng quản trị hoặc Connector nội bộ.
-- Theo dõi tỷ lệ reset, GOAWAY, timeout, lỗi TLS và mức sử dụng thread/memory.
-- Bảo vệ log khỏi secret, cookie, authorization header và dữ liệu cá nhân.
+- Keep Tomcat, JDK, TLS providers, reverse proxies, and WAFs patched with security updates.
+- Limit concurrent streams, connections, header size/count, and request bodies according to requirements.
+- Set read/write timeouts and upstream timeouts to prevent slow connections from holding resources indefinitely.
+- Use modern TLS, valid certificates, and verified ALPN.
+- Restrict backend ports to trusted networks; never expose management ports or internal Connectors.
+- Monitor stream reset rates, GOAWAY frames, timeouts, TLS errors, and thread/memory usage.
+- Keep secrets, cookies, authorization headers, and personal data out of logs.
 
-HTTP/2 không thay thế xác thực, phân quyền, CSRF protection hay kiểm tra đầu vào của ứng dụng. Giao thức mới cũng không làm cho một endpoint nhạy cảm an toàn hơn nếu endpoint đó vốn thiếu kiểm soát truy cập.
+HTTP/2 does not replace authentication, authorization, CSRF protection, or application input validation. Nor does a newer protocol make a sensitive endpoint safer if that endpoint lacks access controls.
 
-## 11. Chọn cấu hình theo tình huống
+## 11. Choosing configurations by scenario
 
-| Tình huống | Lựa chọn phù hợp để đánh giá |
+| Scenario | Suitable option to evaluate |
 |---|---|
-| Tomcat trực tiếp phục vụ HTTPS cho client | Bật Http2Protocol trên HTTPS Connector, xác minh ALPN tại Tomcat |
-| CDN hoặc reverse proxy kết thúc TLS | Kiểm tra HTTP/2 ở edge; backend HTTP/1.1 thường đã đủ |
-| Proxy cần dùng HTTP/2 đến Tomcat | Xác nhận upstream h2/h2c được hỗ trợ và cấu hình cả hai đầu |
-| Backend nội bộ cần h2c | Chỉ bật trên mạng nội bộ, xác minh client upgrade/prior knowledge |
-| Ứng dụng bị giới hạn bởi database | Đo pool và latency trước; HTTP/2 không giải quyết bottleneck database |
-| Một số client cũ chỉ hỗ trợ HTTP/1.1 | Duy trì fallback phù hợp và kiểm thử tương thích |
+| Tomcat serves HTTPS directly to clients | Enable `Http2Protocol` on the HTTPS Connector and verify ALPN on Tomcat |
+| CDN or reverse proxy terminates TLS | Check HTTP/2 at the edge; HTTP/1.1 backend is often sufficient |
+| Proxy needs HTTP/2 to Tomcat | Confirm upstream `h2`/`h2c` support and configure both ends |
+| Internal backend needs `h2c` | Enable only on internal networks, verify client upgrade/prior knowledge |
+| Application is database-bound | Measure pool and latency first; HTTP/2 does not fix database bottlenecks |
+| Some legacy clients only support HTTP/1.1 | Maintain proper fallback and test compatibility |
 
-Không phải mọi hệ thống đều cần HTTP/2 end-to-end. Mục tiêu là cải thiện trải nghiệm và hiệu quả ở chặng có lợi ích đo được, đồng thời giữ khả năng tương thích với các client và hạ tầng hiện hữu.
+Not every system needs HTTP/2 end-to-end. The goal is improving experience and efficiency on hops with measurable benefit while preserving compatibility with existing clients and infrastructure.
 
-## 12. Checklist trước khi bật HTTP/2
+## 12. Checklist before enabling HTTP/2
 
-- [ ] Đã xác định TLS kết thúc tại Tomcat hay proxy/load balancer.
-- [ ] Đã xác định giao thức trên từng chặng client-edge và edge-backend.
-- [ ] Nhánh Tomcat, JDK và TLS provider hỗ trợ ALPN theo tài liệu phiên bản.
-- [ ] Đã cấu hình Http2Protocol bên trong đúng Connector.
-- [ ] Certificate, SNI, TLS protocol và cipher suite đã được kiểm chứng.
-- [ ] Đã xác nhận client thương lượng ALPN h2 bằng curl hoặc OpenSSL.
-- [ ] Đã kiểm tra fallback HTTP/1.1.
-- [ ] Đã kiểm tra đúng context path và endpoint nghiệp vụ.
-- [ ] maxConcurrentStreams, connection, thread/executor, timeout và header limits phù hợp tải.
-- [ ] Đã kiểm thử qua reverse proxy/WAF/CDN thực tế.
-- [ ] Có dashboard/log để theo dõi protocol, latency, reset, GOAWAY và lỗi.
-- [ ] Có phương án canary và rollback rõ ràng.
+- [ ] Identified whether TLS terminates at Tomcat or a proxy/load balancer.
+- [ ] Identified protocols on each hop: client-to-edge and edge-to-backend.
+- [ ] Tomcat branch, JDK, and TLS provider support ALPN per version documentation.
+- [ ] Configured `Http2Protocol` inside the correct `Connector`.
+- [ ] Verified certificates, SNI, TLS protocols, and cipher suites.
+- [ ] Confirmed clients negotiate ALPN `h2` via `curl` or OpenSSL.
+- [ ] Tested HTTP/1.1 fallback.
+- [ ] Tested target context paths and business endpoints.
+- [ ] Tuned `maxConcurrentStreams`, connections, threads/executor, timeouts, and header limits for load.
+- [ ] Tested through the actual reverse proxy/WAF/CDN.
+- [ ] Dashboards/logs exist to track protocol, latency, resets, GOAWAY, and errors.
+- [ ] Clear canary and rollback plan is ready.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official references
 
-- [Apache Tomcat 10.1 - HTTP/2 How-To](https://tomcat.apache.org/tomcat-10.1-doc/http2.html): cách cấu hình HTTP/2, ALPN và h2c trong Tomcat.
-- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): cấu hình Connector và protocol handler.
-- [Apache Tomcat 10.1 - SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): cấu hình TLS, certificate và connector bảo mật.
-- [RFC 7301 - TLS Application-Layer Protocol Negotiation Extension](https://www.rfc-editor.org/rfc/rfc7301): đặc tả ALPN trong TLS.
-- [RFC 9113 - HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): framing, stream, multiplexing và các yêu cầu HTTP/2 hiện hành.
+- [Apache Tomcat 10.1 - HTTP/2 How-To](https://tomcat.apache.org/tomcat-10.1-doc/http2.html): configuring HTTP/2, ALPN, and h2c in Tomcat.
+- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): Connector and protocol handler configuration.
+- [Apache Tomcat 10.1 - SSL/TLS Configuration How-To](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): configuring TLS, certificates, and secure connectors.
+- [RFC 7301 - TLS Application-Layer Protocol Negotiation Extension](https://www.rfc-editor.org/rfc/rfc7301): ALPN specification in TLS.
+- [RFC 9113 - HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): framing, streams, multiplexing, and current HTTP/2 requirements.
 
-Các ví dụ cấu hình dùng Tomcat 10.1 làm mốc. Thuộc tính, giá trị mặc định và yêu cầu TLS có thể khác giữa các nhánh Tomcat và JDK; đối chiếu tài liệu đúng phiên bản trước khi triển khai.
+Configuration examples use Tomcat 10.1 as a baseline. Attributes, defaults, and TLS requirements can vary across Tomcat branches and JDKs; consult the documentation for your exact version before deploying.
 
-HTTP/2 là nâng cấp ở tầng giao thức truyền tải HTTP, còn ứng dụng Servlet tiếp tục xử lý request/response như trước. Trong Tomcat, cần đăng ký Http2Protocol trên đúng Connector và bảo đảm TLS stack thương lượng ALPN khi dùng HTTPS. Trước khi triển khai, hãy xác định giao thức ở từng chặng, đo giới hạn stream/thread/dependency và xác minh bằng công cụ client. Cách tiếp cận này giúp chọn đúng nơi bật HTTP/2, giữ fallback tương thích và vận hành giao thức mới một cách có kiểm soát.
+HTTP/2 is an upgrade at the HTTP transport protocol layer, while Servlet applications continue handling requests/responses as before. In Tomcat, register `Http2Protocol` on the right Connector and ensure the TLS stack negotiates ALPN when using HTTPS. Before deploying, map the protocol on every hop, measure stream/thread/dependency limits, and verify with client tooling. This approach helps enable HTTP/2 in the right place, maintain compatible fallback, and operate the new protocol safely.

@@ -1,1028 +1,1028 @@
-# Sử dụng biểu đồ công việc còn lại và công việc đã hoàn thành
+# Using Remaining-Work and Completed-Work Charts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích hai dạng biểu đồ phổ biến trong đo lường Agile: **Burndown chart** (công việc còn lại) và **Burnup chart** (công việc đã hoàn thành so với tổng phạm vi).
-- Đọc đúng **trục thời gian, đơn vị công việc, đường thực tế, đường tham chiếu và thay đổi phạm vi**; phân biệt chuyển động của đường biểu đồ với giá trị người dùng thật sự nhận được.
-- Xây dựng dữ liệu biểu đồ từ những hạng mục **đã đạt Definition of Done (DoD)**, tránh tính những phần đang làm dở thành đã hoàn thành.
-- Tính và giải thích burndown/burnup cho một **Sprint mười ngày**, kể cả khi đội bổ sung hoặc bỏ bớt hạng mục trong phạm vi đang theo dõi.
-- Sử dụng biểu đồ để **đặt câu hỏi, tìm điểm nghẽn, điều chỉnh kế hoạch và trao đổi rủi ro**, không dùng biểu đồ làm công cụ gây áp lực cho từng cá nhân.
-- So sánh biểu đồ cấp **Sprint, phát hành/release và Product Goal**, nêu tác động của thay đổi scope, đơn vị story points, số lượng hạng mục và giờ công còn lại.
-- Phân biệt Burndown/Burnup với **velocity, throughput, cycle time, work item age và Cumulative Flow Diagram (CFD)**; biết khi nào cần bổ sung một góc nhìn khác.
-- Thực hành trên ví dụ nền tảng học trực tuyến, tự lập bảng tính, diễn giải số liệu và đề xuất hành động dựa trên bằng chứng.
+- Explain two common chart types in Agile measurement: **Burndown chart** (remaining work) and **Burnup chart** (completed work relative to total scope).
+- Accurately read **time axis, work units, actual line, reference line, and scope changes**; distinguish chart line movement from actual value received by users.
+- Build chart data from items **meeting the Definition of Done (DoD)**, avoiding counting unfinished work as complete.
+- Compute and explain burndown/burnup for a **ten-day Sprint**, including when the team adds or removes items within the tracked scope.
+- Use charts to **ask questions, locate bottlenecks, adapt plans, and communicate risks**, without turning charts into pressure tools on individuals.
+- Compare charts at the **Sprint, release, and Product Goal** levels, noting impacts of scope shifts, story-point units, item counts, and remaining effort hours.
+- Distinguish Burndown/Burnup from **velocity, throughput, cycle time, work item age, and Cumulative Flow Diagrams (CFD)**; know when another lens is needed.
+- Practice on an online learning platform example, construct calculation tables, interpret figures, and propose evidence-based actions.
 
-## 1. Biểu đồ không phải mục tiêu của Agile
+## 1. Charts Are Not the Goal of Agile
 
-Một nhóm đang xây nền tảng học Java có Sprint Goal:
+A team building a Java learning platform has a Sprint Goal:
 
-> “Học viên đã ghi danh có thể mở đúng bài học đầu tiên với quyền truy cập hợp lệ.”
+> "Enrolled learners can open the exact first lesson with valid access permissions."
 
-Mỗi ngày nhóm cập nhật bảng công việc. Product Owner muốn biết mục tiêu còn rủi ro gì; Developers cần biết hạng mục nào đang kẹt; các bên liên quan muốn hiểu liệu những lát sản phẩm hữu dụng đã thật sự được hoàn tất.
+Each day the team updates its work board. The Product Owner wants to know what risks threaten the goal; Developers need to know which items are stuck; stakeholders want to know whether useful product slices have genuinely finished.
 
-Hai biểu đồ có thể hỗ trợ việc thảo luận:
+Two charts can support that discussion:
 
-- **Burndown chart:** đến thời điểm này, **còn bao nhiêu công việc** trong phạm vi theo dõi?
-- **Burnup chart:** đến thời điểm này, **đã hoàn thành bao nhiêu công việc**, và **tổng công việc đang được coi là phạm vi** là bao nhiêu?
+- **Burndown chart:** up to this moment, **how much work remains** in the tracked scope?
+- **Burnup chart:** up to this moment, **how much work is finished**, and what is the **total work currently treated as scope**?
 
-Nhưng một biểu đồ đẹp không tự bảo đảm:
+Yet a pretty chart does not automatically guarantee:
 
-- Học viên mở đúng bài hoặc không bị lộ nội dung riêng.
-- Các hạng mục đạt DoD và tích hợp được.
-- Sprint Goal hoặc Product Goal có ý nghĩa và đạt được.
-- Hạng mục tiếp theo có thể giao vào một ngày chắc chắn.
-- Đội đang làm việc bền vững và học được điều gì từ phản hồi.
+- Learners open the right lesson or private content stays protected.
+- Items meet DoD and integrate cleanly.
+- The Sprint Goal or Product Goal is meaningful and achieved.
+- The next item can ship on a guaranteed date.
+- The team works sustainably and learns from feedback.
 
-**Mục đích của đo lường Agile là cải thiện quyết định**, không phải điều khiển đội để đường biểu đồ luôn có hình dáng “đúng mẫu”.
+**The purpose of Agile measurement is improving decisions**, not driving the team to force chart lines into a "textbook shape."
 
-### 1.1. Bốn câu hỏi cần có trước mọi biểu đồ
+### 1.1. Four Questions Needed Before Any Chart
 
-1. **Đang đo phạm vi nào?** Sprint Backlog, một lát phát hành, một mục tiêu sản phẩm hay một tập yêu cầu dịch vụ?
-2. **Đơn vị đo là gì?** Số PBI, story points, giờ công *còn lại*, hoặc một đơn vị khác có định nghĩa rõ?
-3. **Thế nào là hoàn thành?** Chuyển sang “Code review”, “Ready for QA” hay thực sự **Done theo DoD**?
-4. **Ai sẽ dùng biểu đồ để quyết định việc gì?** Điều chỉnh Sprint Backlog, nhận diện tắc nghẽn, cập nhật dự báo hay trao đổi về thay đổi phạm vi?
+1. **What scope is measured?** Sprint Backlog, a release slice, a product goal, or a service request set?
+2. **What is the unit of measure?** PBI count, story points, *remaining* effort hours, or another explicitly defined unit?
+3. **What counts as complete?** Moving to "Code review," "Ready for QA," or genuinely **Done per DoD**?
+4. **Who will use the chart to decide what?** Adjusting the Sprint Backlog, spotting bottlenecks, updating forecasts, or discussing scope changes?
 
-Nếu bốn câu hỏi chưa thống nhất, cùng một biểu đồ có thể được đọc thành nhiều kết luận mâu thuẫn.
+Until these four questions align, the same chart can be read into contradictory conclusions.
 
-## 2. Burndown chart: nhìn công việc còn lại
+## 2. Burndown Chart: Viewing Remaining Work
 
-**Burndown chart** thường có:
+A **Burndown chart** typically features:
 
-- **Trục ngang (X):** thời gian, ví dụ ngày trong Sprint hoặc tuần trước một release.
-- **Trục dọc (Y):** công việc còn lại, theo một đơn vị đã định nghĩa.
-- **Đường thực tế (actual remaining):** lượng công việc còn lại được ghi tại mỗi mốc.
-- **Đường tham chiếu (ideal/guideline), nếu dùng:** cách giảm đều theo một giả định ban đầu để dễ thấy khác biệt; **không phải lời hứa** hoặc thước đo giá trị.
+- **Horizontal axis (X):** time, such as Sprint days or weeks before a release.
+- **Vertical axis (Y):** remaining work in a defined unit.
+- **Actual remaining line:** remaining work logged at each milestone.
+- **Reference line (ideal/guideline), if used:** steady linear burn based on initial assumptions to highlight variance; **not a promise** or value measure.
 
-Ví dụ, ban đầu có **40 điểm ước lượng** thuộc phạm vi Sprint. Nếu tất cả các PBI được hoàn tất theo DoD mà **phạm vi không đổi**, lượng còn lại giảm từ 40 về 0.
+For example, initial Sprint scope is **40 estimated points**. If every PBI reaches DoD while **scope stays constant**, remaining work drops from 40 to 0.
 
-### 2.1. Công thức khi đơn vị là điểm của các PBI
+### 2.1. Formula When the Unit Is PBI Points
 
-Với cùng một tập phạm vi tại mốc `t`:
+For the same scope set at time `t`:
 
 ```text
 Remaining(t) = Total scope(t) - Done(t)
 
-Total scope(t): tổng điểm ước lượng của các PBI thuộc phạm vi tại t
-Done(t):        tổng điểm của các PBI thuộc phạm vi đã đạt DoD tới t
-Remaining(t):   tổng điểm của các PBI thuộc phạm vi chưa đạt DoD
+Total scope(t): sum of estimated points of PBIs in scope at t
+Done(t):        sum of points of in-scope PBIs that met DoD by t
+Remaining(t):   sum of points of in-scope PBIs not yet at DoD
 ```
 
-Điều kiện cần giữ:
+Conditions to preserve:
 
-- **Cùng một đơn vị** cho scope, Done và remaining.
-- Mỗi PBI chỉ được tính **một lần** khi Done; không nhân đôi công việc do một PBI có nhiều task.
-- Không tự cho điểm Done theo tỷ lệ “đã code 70%” nếu PBI chưa đáp ứng DoD.
-- Nếu scope thay đổi, phải ghi lại **ngày và lý do thay đổi**, không âm thầm xóa lịch sử.
-- Nếu một PBI đã Done rồi phải mở lại vì chưa thật sự đạt DoD, dữ liệu cần phản ánh **trạng thái và chính sách đếm nhất quán**, tránh che giấu lỗi.
+- **Same unit** across scope, Done, and remaining.
+- Each PBI counts **only once** at Done; never multiply work because one PBI has multiple tasks.
+- Never award partial Done points for "70% coded" if the PBI has not met DoD.
+- If scope changes, log **date and reason**, never silently erasing history.
+- If a Done PBI must reopen because it did not truly meet DoD, data must reflect **consistent status and counting policy**, avoiding hiding defects.
 
-Đối với **giờ công còn lại**, phép tính có thể xuất phát từ ước lượng còn lại được cập nhật cho từng task, không bắt buộc bằng tổng kế hoạch ban đầu trừ giờ đã làm. Phần này sẽ được tách riêng ở mục sau.
+For **remaining effort hours**, calculation can sum updated remaining estimates per task rather than subtracting logged hours from initial plans. That distinction appears later.
 
-### 2.2. Đường tham chiếu lý tưởng là gì?
+### 2.2. What Is the Ideal Reference Line?
 
-Nếu ban đầu có 40 điểm và có 10 ngày làm việc theo dõi, một đường tham chiếu giảm đều có thể là:
+With 40 initial points over 10 tracked working days, a uniform guideline might be:
 
 ```text
 Ideal remaining(day) = 40 × (1 - day / 10)
 
-Ngày:             0   1   2   3   4   5   6   7   8   9  10
+Day:              0   1   2   3   4   5   6   7   8   9  10
 Ideal remaining: 40  36  32  28  24  20  16  12   8   4   0
 ```
 
-Đây chỉ là **đường định hướng trực quan** nếu giả định scope cố định và công việc được hoàn thành đều đặn. PBI thường chỉ được tính Done khi toàn bộ điều kiện hoàn thành đạt, nên đường thực tế có thể **đứng ngang nhiều ngày rồi giảm theo bậc**.
+This is merely a **visual guide** assuming fixed scope and steady completion. Because PBIs usually count as Done only once all completion criteria pass, the actual line often **runs flat for days and drops in steps**.
 
-**Không được kết luận chỉ từ việc đường thực tế nằm trên ideal rằng Developers “làm chậm”.** Có thể PBI lớn sắp Done, bị chặn ở một phụ thuộc hoặc scope đã thay đổi. Cần kiểm tra hạng mục và mục tiêu thực.
+**Never conclude from the actual line sitting above ideal that Developers are "working slowly."** Big PBIs may be nearly Done, blocked on a dependency, or scope may have shifted. Inspect actual items and goals.
 
-## 3. Burnup chart: nhìn công việc đã hoàn thành và tổng phạm vi
+## 3. Burnup Chart: Viewing Completed Work and Total Scope
 
-**Burnup chart** thường có:
+A **Burnup chart** typically features:
 
-- **Trục X:** thời gian.
-- **Trục Y:** một đơn vị công việc nhất quán.
-- **Đường Done:** tổng lượng công việc **đã hoàn thành lũy kế** tại mỗi mốc.
-- **Đường Total Scope:** tổng lượng công việc **thuộc phạm vi theo dõi** tại mốc đó.
+- **X-axis:** time.
+- **Y-axis:** one consistent work unit.
+- **Done line:** cumulative work **completed** at each milestone.
+- **Total Scope line:** total work **in tracked scope** at that milestone.
 
-Khác với burndown, biểu đồ burnup cho thấy **hai biến riêng**: việc nhóm hoàn thành và việc phạm vi được bổ sung hoặc loại bỏ.
+Unlike burndown, burnup reveals **two separate variables**: work the team completes and scope added or removed.
 
-### 3.1. Vì sao đường tổng phạm vi quan trọng?
+### 3.1. Why Does the Total Scope Line Matter?
 
-Giả sử tổng scope ban đầu là 40 điểm. Nhóm hoàn thành thêm 4 điểm trong ngày, nhưng Product Owner và Developers làm rõ một yêu cầu mới, thêm 8 điểm vào phạm vi trong điều kiện phù hợp.
+Suppose initial scope is 40 points. The team finishes 4 more points today, while the Product Owner and Developers clarify a new requirement adding 8 points to scope appropriately.
 
-- **Done tăng 4 điểm.**
-- **Total Scope tăng 8 điểm.**
-- **Remaining tăng 4 điểm** so với hôm trước.
+- **Done rises 4 points.**
+- **Total Scope rises 8 points.**
+- **Remaining rises 4 points** compared to yesterday.
 
-Trên burndown, ta chỉ nhìn thấy đường **đi lên**, dễ bị hiểu nhầm là công việc đang lùi lại. Trên burnup, ta thấy **cả hai sự kiện**: đội đã hoàn thành thêm việc *và* scope đã tăng.
+On a burndown, you see only a line **going up**, easily misread as moving backward. On a burnup, you see **both events**: the team finished more work *and* scope grew.
 
-### 3.2. Công thức burnup
+### 3.2. Burnup Formulas
 
 ```text
-Done(t)       = tổng lượng công việc đã đạt DoD tại t
-Scope(t)      = tổng lượng công việc trong phạm vi theo dõi tại t
+Done(t)       = total work meeting DoD by t
+Scope(t)      = total work in tracked scope at t
 Remaining(t)  = Scope(t) - Done(t)
 ```
 
-Khi **Done bằng Scope**, tất cả công việc thuộc phạm vi đang tính đã hoàn thành. Nhưng nếu scope được cắt xuống, việc hai đường gặp nhau **không có nghĩa** toàn bộ mục tiêu sản phẩm ban đầu đã đạt. Đội phải nêu rõ **công việc đã loại bỏ và tác động đến kết quả người dùng**.
+When **Done equals Scope**, all work currently in tracked scope is complete. However, if scope was cut down, the two lines meeting **does not mean** the full original product goal was achieved. Teams must state **what work was removed and its effect on user outcomes**.
 
-### 3.3. Burnup không giống biểu đồ throughput
+### 3.3. Burnup Differs From a Throughput Chart
 
-- **Burnup:** tổng Done **lũy kế**, từ lúc bắt đầu một phạm vi.
-- **Throughput:** số lượng hạng mục **hoàn thành trong một đơn vị thời gian**, ví dụ 4 PBI/tuần.
+- **Burnup:** **cumulative** Done since the start of a scope.
+- **Throughput:** count of items **finished per time unit**, e.g., 4 PBIs/week.
 
-Nếu tuần 1 hoàn thành 3 PBI, tuần 2 hoàn thành 5 PBI:
+If week 1 finishes 3 PBIs and week 2 finishes 5 PBIs:
 
 ```text
-Throughput:  tuần 1 = 3; tuần 2 = 5
-Burnup Done: hết tuần 1 = 3; hết tuần 2 = 8
+Throughput:  week 1 = 3; week 2 = 5
+Burnup Done: end of week 1 = 3; end of week 2 = 8
 ```
 
-Không được lấy độ dốc burnup trong một khoảng ngắn làm một cam kết rằng tốc độ tương lai chắc chắn giữ nguyên.
+Never treat a short-term burnup slope as a commitment that future speed will stay identical.
 
-## 4. So sánh Burndown và Burnup
+## 4. Comparing Burndown and Burnup
 
-| Khía cạnh | **Burndown** — công việc còn lại | **Burnup** — công việc hoàn thành |
+| Aspect | **Burndown** — remaining work | **Burnup** — completed work |
 | --- | --- | --- |
-| **Câu hỏi trực tiếp** | Còn bao nhiêu việc trong scope? | Đã Done bao nhiêu và tổng scope hiện tại là bao nhiêu? |
-| **Đường thường vẽ** | Remaining; có thể thêm ideal. | Done lũy kế và Total Scope. |
-| **Đường thuận chiều** | Thường hướng xuống khi việc Done. | Done thường hướng lên khi việc Done. |
-| **Tác động khi thêm scope** | Remaining có thể tăng, dù đội vẫn hoàn thành việc. | Đường Total Scope đi lên; đường Done thể hiện đóng góp riêng. |
-| **Tác động khi bỏ scope chưa Done** | Remaining có thể giảm **không vì hoàn thành**. | Đường Total Scope đi xuống; Done không nhất thiết tăng. |
-| **Ưu điểm** | Đọc nhanh mức việc còn lại, đặc biệt trong Sprint scope tương đối ổn định. | Minh bạch sự khác biệt giữa tiến độ và thay đổi phạm vi. |
-| **Giới hạn** | Dễ hiểu sai nguyên nhân đường tăng/giảm nếu không có nhật ký scope. | Hai đường có thể gây cảm giác đã đạt mục tiêu khi scope được cắt hoặc điểm được định nghĩa lại. |
-| **Khi hữu ích** | Điều chỉnh kế hoạch, hỏi vì sao việc chưa Done. | Trao đổi với stakeholders về Done, scope và mức độ thay đổi kế hoạch. |
+| **Direct question** | How much in-scope work remains? | How much is Done and what is current total scope? |
+| **Lines drawn** | Remaining; optionally ideal. | Cumulative Done and Total Scope. |
+| **Normal direction** | Generally trends downward as work reaches Done. | Done generally trends upward as work reaches Done. |
+| **Effect of adding scope** | Remaining can rise even though the team finished work. | Total Scope line rises; Done line shows separate progress. |
+| **Effect of cutting unfinished scope** | Remaining drops **without completing work**. | Total Scope line drops; Done does not automatically rise. |
+| **Strength** | Quick read of remaining work, especially in steady-scope Sprints. | Makes progress distinct from scope changes transparent. |
+| **Limitation** | Easy to misread why lines move up/down without a scope log. | Meeting lines can create an illusion of goal attainment after scope cuts or point redefinitions. |
+| **When helpful** | Adapting plans, asking why items are not Done. | Discussing Done, scope, and plan changes with stakeholders. |
 
-**Không có biểu đồ nào tốt hơn trong mọi tình huống.** Một đội có thể dùng cả hai trên cùng nguồn dữ liệu, hoặc chỉ dùng dạng phục vụ quyết định thực tế. Điều quan trọng là **không làm mất dữ liệu scope và định nghĩa Done**.
+**Neither chart is universally superior.** Teams can plot both from one dataset or pick whichever serves actual decisions. What matters is **never losing scope history or the Definition of Done**.
 
-## 5. Ví dụ xuyên suốt: Sprint 10 ngày của nền tảng học Java
+## 5. End-to-End Example: A 10-Day Sprint on the Java Learning Platform
 
-Giả sử Sprint Goal của Scrum Team là:
+Suppose the Scrum Team's Sprint Goal is:
 
-> **“Học viên đã ghi danh có thể mở bài học đầu tiên với quyền truy cập chính xác.”**
+> **"Enrolled learners can open the first lesson with accurate access permissions."**
 
-Sprint Backlog ban đầu có các PBI và điểm ước lượng riêng của đội, tổng **40 điểm**. Đơn vị này chỉ dùng để minh họa theo **quy ước ước lượng nội bộ**, không quy đổi phổ quát sang giờ công.
+The initial Sprint Backlog holds PBIs estimated in the team's internal points, totaling **40 points**. This unit is purely illustrative under **internal estimation conventions**, not universally convertible to hours.
 
-### 5.1. Các sự kiện trong Sprint
+### 5.1. Events During the Sprint
 
-- **Ngày 0:** chốt kế hoạch ban đầu cho phép theo dõi, tổng scope 40, chưa PBI nào đạt DoD.
-- **Ngày 4:** qua việc làm rõ cùng Product Owner, đội bổ sung **8 điểm** công việc có liên quan, tổng scope thành 48; việc thay đổi được ghi nhận và được xem xét để **không làm nguy hại Sprint Goal**.
-- **Ngày 7:** đội và Product Owner loại **5 điểm** hạng mục chưa Done khỏi phạm vi Sprint để tập trung vào mục tiêu; tổng scope còn 43. Hạng mục bị loại không biến thành Done và vẫn cần quản lý phù hợp ở Product Backlog.
-- **Ngày 10:** Sprint kết thúc; **41 điểm** thuộc phạm vi cuối cùng đã đạt DoD, **2 điểm** vẫn chưa hoàn thành.
+- **Day 0:** initial tracked plan locked, total scope 40, zero PBIs at DoD.
+- **Day 4:** through clarification with the Product Owner, the team adds **8 points** of related work, bringing total scope to 48; the change is logged and checked to **avoid endangering the Sprint Goal**.
+- **Day 7:** the team and Product Owner remove **5 points** of unfinished items from Sprint scope to focus on the goal; total scope becomes 43. Removed items do not become Done and still belong in Product Backlog management.
+- **Day 10:** Sprint ends; **41 points** of final scope met DoD, **2 points** remain unfinished.
 
-Đây là ví dụ mô phỏng. Các giá trị cố ý cho thấy **scope thay đổi** để người học phân biệt công việc hoàn thành và việc được chuyển khỏi kế hoạch.
+This is a simulated example. Values deliberately feature **scope changes** so learners distinguish completed work from items removed from the plan.
 
-### 5.2. Bộ dữ liệu gốc
+### 5.2. Source Dataset
 
-| Ngày | Scope trong Sprint | Done lũy kế | Remaining = Scope − Done | Sự kiện đáng chú ý |
+| Day | Scope in Sprint | Cumulative Done | Remaining = Scope − Done | Notable event |
 | ---: | ---: | ---: | ---: | --- |
-| 0 | 40 | 0 | 40 | Kế hoạch ban đầu. |
-| 1 | 40 | 0 | 40 | Các PBI đang làm, chưa PBI nào đạt DoD. |
-| 2 | 40 | 4 | 36 | Một PBI hoàn thành. |
-| 3 | 40 | 8 | 32 | Hoàn thành thêm 4 điểm. |
-| 4 | 48 | 12 | 36 | Hoàn thành thêm 4; **scope tăng 8**. |
-| 5 | 48 | 18 | 30 | Hoàn thành thêm 6. |
-| 6 | 48 | 22 | 26 | Hoàn thành thêm 4. |
-| 7 | 43 | 25 | 18 | Hoàn thành thêm 3; **loại 5 điểm chưa Done khỏi Sprint**. |
-| 8 | 43 | 31 | 12 | Hoàn thành thêm 6. |
-| 9 | 43 | 37 | 6 | Hoàn thành thêm 6. |
-| 10 | 43 | 41 | 2 | Sprint kết thúc; còn một phần chưa đạt DoD. |
+| 0 | 40 | 0 | 40 | Initial plan. |
+| 1 | 40 | 0 | 40 | PBIs in progress, none at DoD yet. |
+| 2 | 40 | 4 | 36 | One PBI completed. |
+| 3 | 40 | 8 | 32 | Completed 4 more points. |
+| 4 | 48 | 12 | 36 | Completed 4 more; **scope increased by 8**. |
+| 5 | 48 | 18 | 30 | Completed 6 more. |
+| 6 | 48 | 22 | 26 | Completed 4 more. |
+| 7 | 43 | 25 | 18 | Completed 3 more; **removed 5 unfinished points from Sprint**. |
+| 8 | 43 | 31 | 12 | Completed 6 more. |
+| 9 | 43 | 37 | 6 | Completed 6 more. |
+| 10 | 43 | 41 | 2 | Sprint ended; a portion still not at DoD. |
 
-Có thể tự kiểm tra từng dòng bằng **Scope − Done = Remaining**. Đường Done chỉ tăng tại thời điểm PBI đạt DoD; **không cộng một phần điểm cho code đã viết nhưng chưa hoàn thành kiểm thử hoặc tích hợp bắt buộc**.
+Verify each row via **Scope − Done = Remaining**. Done rises only when a PBI meets DoD; **never credit partial points for written code lacking mandatory tests or integration**.
 
-### 5.3. Biểu đồ Burndown từ bộ dữ liệu
+### 5.3. Burndown Chart From the Dataset
 
 ```mermaid
 xychart-beta
-    title "Burndown - cong viec con lai theo ngay"
+    title "Burndown - remaining work by day"
     x-axis [0,1,2,3,4,5,6,7,8,9,10]
-    y-axis "Diem" 0 --> 50
+    y-axis "Points" 0 --> 50
     line [40,40,36,32,36,30,26,18,12,6,2]
 ```
 
-**Cách đọc:** trục X là ngày 0–10; trục Y là **điểm PBI còn lại**. Đường lên ở ngày 4 không chứng minh đội làm kém: trong ngày nhóm đã Done thêm 4 điểm nhưng scope tăng 8 điểm.
+**How to read:** X-axis is days 0–10; Y-axis is **remaining PBI points**. The upward step on day 4 does not prove poor performance: the team finished 4 points that day while scope rose by 8 points.
 
-Nếu môi trường Markdown không hỗ trợ `xychart-beta`, **bảng dữ liệu ở mục 5.2 vẫn là nguồn chính xác** để dựng chart bằng spreadsheet hoặc công cụ backlog.
+If a Markdown viewer does not render `xychart-beta`, **Section 5.2's table remains the authoritative source** to build charts in spreadsheets or backlog tools.
 
-### 5.4. Biểu đồ Burnup trên cùng dữ liệu
+### 5.4. Burnup Chart on the Same Dataset
 
 ```mermaid
 xychart-beta
-    title "Burnup - da hoan thanh va tong pham vi"
+    title "Burnup - completed work and total scope"
     x-axis [0,1,2,3,4,5,6,7,8,9,10]
-    y-axis "Diem" 0 --> 50
+    y-axis "Points" 0 --> 50
     line [0,0,4,8,12,18,22,25,31,37,41]
     line [40,40,40,40,48,48,48,43,43,43,43]
 ```
 
-Trong biểu đồ trên, **đường thứ nhất** là Done lũy kế `0 → 41`; **đường thứ hai** là Total Scope `40 → 48 → 43`. Hai đường **không gặp nhau** ở cuối Sprint: vẫn còn 2 điểm chưa Done theo định nghĩa đang dùng.
+In the chart above, the **first line** is cumulative Done `0 → 41`; the **second line** is Total Scope `40 → 48 → 43`. The two lines **do not meet** at Sprint end: 2 points remain unfinished per the active definition.
 
-Không cần dựa vào màu mặc định của trình hiển thị để hiểu đồ thị; hãy dùng **thứ tự đường cùng bảng dữ liệu** để xác định ý nghĩa.
+Do not rely on default renderer colors to read the graph; use **line order plus the data table** to determine meaning.
 
-### 5.5. Hai biến cố quan trọng được giải thích bằng số học
+### 5.5. Two Key Events Explained With Arithmetic
 
-**Ngày 3 → ngày 4:**
+**Day 3 → Day 4:**
 
 ```text
 Scope:       40 → 48  (+8)
 Done:         8 → 12  (+4)
 Remaining:   32 → 36  (+4)
 
-Thay đổi Remaining = +8 scope − 4 Done = +4
+Remaining change = +8 scope − 4 Done = +4
 ```
 
-Mặc dù đội đã hoàn thành thêm 4 điểm, burndown **tăng 4 điểm** vì phạm vi tăng mạnh hơn. Burnup tách riêng hai dòng này.
+Even though the team finished 4 more points, burndown **rose 4 points** because scope expanded more strongly. Burnup separates those two movements.
 
-**Ngày 6 → ngày 7:**
+**Day 6 → Day 7:**
 
 ```text
 Scope:       48 → 43  (−5)
 Done:        22 → 25  (+3)
 Remaining:   26 → 18  (−8)
 
-Thay đổi Remaining = −5 scope − 3 Done = −8
+Remaining change = −5 scope − 3 Done = −8
 ```
 
-Burndown giảm 8 điểm **không đồng nghĩa hoàn thành 8 điểm**. Trong ngày chỉ có **3 điểm Done**; phần giảm thêm đến từ **bỏ 5 điểm chưa Done khỏi phạm vi**.
+Burndown dropping 8 points **does not mean 8 points were completed**. Only **3 points reached Done** that day; the extra drop came from **removing 5 unfinished points from scope**.
 
-**Bài học:** với scope thay đổi, không đọc độ dốc burndown như một thước đo duy nhất của throughput hoặc năng lực.
+**Lesson:** when scope shifts, never read burndown slope as a lone measure of throughput or capability.
 
-### 5.6. Kết luận cuối Sprint có trách nhiệm
+### 5.6. Responsible End-of-Sprint Conclusion
 
-Có thể nói:
+We can state:
 
-- Scope Sprint ban đầu: **40 điểm**.
-- Tổng điều chỉnh phạm vi: **+8 − 5 = +3 điểm**, nên scope cuối: **43 điểm**.
-- PBI đạt DoD trong scope cuối: **41 điểm**.
-- Chưa Done: **2 điểm**; không được ghi nhận là Increment hoàn thành.
-- Tỷ lệ `41/43 ≈ 95,3%` chỉ mô tả **tỷ lệ điểm của phạm vi cuối cùng**, không có nghĩa đã hoàn thành 95,3% Product Goal, và cũng không tự chứng minh Sprint Goal đạt.
+- Initial Sprint scope: **40 points**.
+- Net scope adjustment: **+8 − 5 = +3 points**, making final scope **43 points**.
+- PBIs meeting DoD within final scope: **41 points**.
+- Unfinished: **2 points**; not counted as a completed Increment.
+- The ratio `41/43 ≈ 95.3%` describes only **the share of final scope points**, not 95.3% completion of the Product Goal, nor automatic proof the Sprint Goal succeeded.
 
-Đánh giá **Sprint Goal** phải dựa trên **Increment hoạt động được và hành vi người học**, không phải từ một tỷ lệ điểm. Nếu hai điểm còn lại thuộc chức năng cốt lõi bảo vệ quyền truy cập, kết quả khác hẳn trường hợp chúng thuộc cải tiến phụ đã được làm rõ.
+Evaluating the **Sprint Goal** must rest on a **working Increment and learner behavior**, not a point ratio. If the 2 remaining points belong to core access-control protection, the outcome differs starkly from them being minor clarified polish.
 
-## 6. Một sơ đồ về cách các đại lượng liên hệ
+## 6. How the Quantities Connect
 
 ```mermaid
 flowchart LR
-    A["PBI thuộc phạm vi theo dõi"] --> B["Scope tại mốc t"]
-    A --> C["Kiểm chứng DoD"]
-    C -->|Đạt| D["Done lũy kế tại t"]
-    C -->|Chưa đạt| E["Chưa được tính Done"]
+    A["In-scope PBIs"] --> B["Scope at time t"]
+    A --> C["Verify DoD"]
+    C -->|Passed| D["Cumulative Done at t"]
+    C -->|Not yet| E["Not counted Done"]
     B --> F["Remaining = Scope - Done"]
     D --> F
-    B --> G["Burnup: đường Scope"]
-    D --> H["Burnup: đường Done"]
-    F --> I["Burndown: đường Remaining"]
-    E --> J["Theo dõi WIP, blockers, work item age"]
+    B --> G["Burnup: Scope line"]
+    D --> H["Burnup: Done line"]
+    F --> I["Burndown: Remaining line"]
+    E --> J["Track WIP, blockers, work item age"]
 ```
 
-Sơ đồ cho thấy **Burndown và Burnup có thể tạo ra từ cùng dữ liệu**; khi phát sinh thay đổi scope, cần cập nhật cả hai góc nhìn. Tuy nhiên, một PBI nằm trong WIP chưa Done **vẫn phải được quan sát** qua bảng công việc và tín hiệu flow để quyết định hành động đúng lúc.
+The diagram shows **Burndown and Burnup can come from the same dataset**; when scope shifts, update both views. Meanwhile, an unfinished PBI sitting in WIP **still requires inspection** via the task board and flow signals to take timely action.
 
-## 7. Khi nào dùng số hạng mục, story points hay giờ công còn lại?
+## 7. When to Use Item Count, Story Points, or Remaining Effort Hours?
 
-Đơn vị đo có ảnh hưởng rất lớn đến cách đọc biểu đồ.
+The measurement unit strongly shapes how charts are read.
 
-### 7.1. Số lượng PBI (count)
+### 7.1. PBI Count
 
-Ví dụ: Sprint có 10 PBI, 6 PBI Done, còn 4 PBI.
+Example: Sprint has 10 PBIs, 6 Done, 4 remaining.
 
-**Ưu điểm:** dễ hiểu, ít thao tác, gắn trực tiếp với trạng thái Done.
+**Pros:** easy to understand, low overhead, tied directly to Done status.
 
-**Hạn chế:** một PBI sửa nhãn nhỏ và một PBI tích hợp đa hệ thống đều được đếm là **một**, có thể làm biểu đồ che độ lớn và độ bất định. Nếu PBI không tương đối đồng đều, số lượng đơn thuần khó dùng cho dự báo.
+**Limitations:** a tiny label fix and a multi-system integration PBI both count as **one**, potentially hiding size and uncertainty. When PBIs vary widely in size, raw counts struggle as forecasts.
 
-Phù hợp khi đội **chia hạng mục tương đối nhỏ và đồng nhất**, hoặc muốn nhìn **số đơn vị công việc** chứ không suy ra công sức.
+Works well when the team **slices items relatively small and uniform**, or wants to track **work unit count** without inferring effort.
 
-### 7.2. Story points
+### 7.2. Story Points
 
-Story points là thang **ước lượng tương đối theo quy ước nội bộ đội**, thường phản ánh đánh giá về quy mô/độ phức tạp và bất định của công việc tùy phương pháp đội thống nhất.
+Story points are a **relative estimation scale per internal team convention**, commonly reflecting size/complexity and uncertainty per team agreement.
 
-**Ưu điểm:** có thể giúp cân nhắc hạng mục khác nhau về quy mô và quan sát mức phạm vi tương đối được hoàn thành.
+**Pros:** helps weigh items of differing scale and observe relative completed scope.
 
-**Hạn chế:**
+**Limitations:**
 
-- Không phải giờ công và **không có tỷ lệ quy đổi chung** từ points sang ngày/người.
-- Điểm giữa hai đội **không mặc nhiên so sánh được**.
-- Nếu liên tục định nghĩa lại thang hoặc chia nhỏ PBI để tăng điểm Done, biểu đồ mất ý nghĩa.
-- Điểm hoàn thành trong một Sprint **không đo giá trị người dùng trực tiếp**.
-- Scrum Guide **không bắt buộc story points, Planning Poker hoặc velocity**.
+- Not work hours, and **no universal conversion factor** turns points into days or staff.
+- Points across two teams **are not inherently comparable**.
+- Redefining scales repeatedly or splitting PBIs to inflate Done points destroys chart meaning.
+- Points completed in a Sprint **do not directly measure user value**.
+- The Scrum Guide **does not mandate story points, Planning Poker, or velocity**.
 
-Nếu đang dùng points, phải giữ **quy tắc ước lượng và theo dõi ổn định đủ để so sánh theo thời gian**, đồng thời công khai thay đổi phạm vi hoặc cách tính.
+If using points, keep **estimation and tracking rules steady enough for over-time comparison**, while disclosing scope or rule changes.
 
-### 7.3. Giờ công còn lại (remaining effort)
+### 7.3. Remaining Effort Hours
 
-Một số đội theo dõi **ước lượng thời gian làm việc còn lại** của các task:
+Some teams track **updated estimated remaining work time** for tasks:
 
 ```text
-Remaining effort cuối ngày =
-  tổng ước lượng giờ công còn cần để hoàn tất các task còn mở
+End-of-day remaining effort =
+  sum of updated hours still estimated to finish open tasks
 ```
 
-Ví dụ một task ban đầu được ước lượng 20 giờ. Sau khi làm thực tế 8 giờ, đội phát hiện tích hợp ngoài phức tạp hơn, đánh giá **còn cần 25 giờ**.
+For example, a task was initially estimated at 20 hours. After 8 hours of real work, the team discovers external integration is trickier and assesses **25 hours still remain**.
 
-**Remaining effort là 25 giờ**, không phải `20 − 8 = 12 giờ`. Ước lượng **được cập nhật theo hiểu biết mới**; nó có thể tăng dù người làm đã bỏ công sức.
+**Remaining effort is 25 hours**, not `20 − 8 = 12 hours`. Estimates **update with new knowledge**; remaining work can rise even after effort was spent.
 
-| Loại con số | Ý nghĩa | Có dùng thay nhau được không? |
+| Number type | Meaning | Interchangeable? |
 | --- | --- | --- |
-| **Original estimate: 20 giờ** | Dự kiến khi chưa bắt đầu. | Không đồng nghĩa giờ thực tế. |
-| **Spent effort: 8 giờ** | Giờ công đã dùng. | Không chứng minh còn 12 giờ. |
-| **Updated remaining: 25 giờ** | Ước lượng mới cho công sức còn cần. | Có thể tăng vì phát hiện rủi ro. |
-| **Elapsed time: 3 ngày lịch** | Thời gian đã trôi qua trên lịch. | Không đồng nghĩa giờ công hoặc phần Done. |
+| **Original estimate: 20 hours** | Forecast before starting. | Does not equal actual hours. |
+| **Spent effort: 8 hours** | Hours already expended. | Does not prove 12 hours remain. |
+| **Updated remaining: 25 hours** | Fresh estimate of work still needed. | Can rise as risks emerge. |
+| **Elapsed time: 3 calendar days** | Time passed on the calendar. | Does not equal work hours or Done share. |
 
-Nếu burndown dùng **giờ còn lại**, đường có thể tăng do *re-estimation* mà không phải scope tăng. Do đó cần **ghi nhận riêng thay đổi ước lượng, thay đổi phạm vi và việc thực sự Done**.
+If burndown uses **remaining hours**, the line can climb from *re-estimation* without scope growth. Therefore **log estimate revisions, scope changes, and genuine Done completions separately**.
 
-### 7.4. Giữ đơn vị phù hợp với câu hỏi
+### 7.4. Match Units to the Question
 
-| Câu hỏi | Đơn vị có thể hữu ích | Cảnh báo |
+| Question | Potentially useful unit | Warning |
 | --- | --- | --- |
-| Có bao nhiêu hạng mục Done? | Số PBI, throughput. | Chỉ phù hợp nếu đơn vị công việc có ý nghĩa và quy tắc đếm rõ. |
-| Trong scope đã ước lượng, còn bao nhiêu? | Story points nếu đội đã có thực hành phù hợp. | Không dùng points để so sánh cá nhân hoặc giữa các đội. |
-| Task nào còn bao nhiêu công sức kỹ thuật? | Giờ/ngày công còn lại được cập nhật. | Không đồng nhất với thời gian theo lịch hay độ chắc chắn của ngày giao. |
-| Phát hành đã có bao nhiêu giá trị người dùng? | Tính năng/lát giá trị đã usable, outcome/goal metric. | Một PBI Done không tự chứng minh người học đạt mục tiêu. |
+| How many items reached Done? | PBI count, throughput. | Meaningful only if work units and counting rules are clear. |
+| Within estimated scope, how much remains? | Story points if team uses consistent practice. | Never use points to compare individuals or teams. |
+| How much technical effort remains on tasks? | Updated remaining hours/days. | Not identical to calendar duration or delivery certainty. |
+| How much user value shipped? | Usable features/value slices, outcome/goal metrics. | Done PBIs alone do not prove learners met goals. |
 
-**Không trộn story points và giờ công trên cùng một trục**, cũng không cộng các loại PBI đã được định nghĩa khác nhau mà thiếu quy tắc quy đổi rõ.
+**Never mix story points and effort hours on one axis**, nor sum differently defined PBI categories without explicit conversion rules.
 
-## 8. Khi nào một hạng mục được tính là “đã hoàn thành”?
+## 8. When Does an Item Count as "Completed"?
 
-Điểm dễ làm méo cả hai biểu đồ là **định nghĩa Done không nhất quán**.
+The easiest way to distort both charts is an **inconsistent Done definition**.
 
-### 8.1. Definition of Done bảo vệ ý nghĩa của đường Done
+### 8.1. Definition of Done Protects the Meaning of the Done Line
 
-Trong Scrum, **Definition of Done** là cam kết gắn với Increment, mô tả trạng thái chất lượng bắt buộc của phần tăng trưởng. PBI chưa đáp ứng DoD **không được coi là một phần của Increment hoàn thành**, dù đã viết xong mã hoặc demo chạy trong môi trường riêng.
+In Scrum, the **Definition of Done** is the commitment tied to the Increment, describing mandatory quality criteria for completed product slices. A PBI failing DoD **does not count as part of a completed Increment**, even if coded or demoed locally.
 
-Ví dụ PBI “Học viên ghi danh khóa miễn phí” có các điều kiện nghiệp vụ:
+Example PBI "Learner enrolls in free course" business criteria:
 
-- Học viên hợp lệ ghi danh thành công.
-- Yêu cầu gửi lại không tạo ghi danh trùng.
-- Người chưa xác thực không ghi danh trái phép.
-- Quy tắc sức chứa và quyền được xác minh.
+- Eligible learner enrolls successfully.
+- Retried requests do not create duplicate enrollments.
+- Unauthenticated users cannot enroll illegitimately.
+- Capacity and permission rules are verified.
 
-Và DoD của sản phẩm có thể yêu cầu:
+Product DoD might further require:
 
-- Mã đã tích hợp, các kiểm thử liên quan đạt.
-- Không có vấn đề quyền/dữ liệu bắt buộc chưa giải quyết.
-- Hành trình hoạt động với các phần trước của sản phẩm.
-- Các yêu cầu chất lượng, vận hành hoặc tài liệu áp dụng được hoàn tất.
+- Code integrated, relevant tests passing.
+- No unresolved mandatory permission/data issues.
+- Journey works alongside existing product parts.
+- Applicable quality, operational, or documentation criteria completed.
 
-Chỉ khi các điều kiện tương ứng được thỏa mãn thì **điểm của PBI mới được cộng vào Done**, theo cách thống nhất.
+Only once applicable conditions pass are **the PBI's points added to Done**, under one consistent rule.
 
-### 8.2. Task Done không đồng nghĩa PBI Done
+### 8.2. Task Done Is Not PBI Done
 
-Một PBI có task “viết API”, “tạo DB migration”, “làm UI”, “test quyền”, “tích hợp”. Nếu bốn trong năm task đã xong, PBI vẫn có thể **chưa Done**.
+A PBI has tasks "build API," "create DB migration," "build UI," "test permissions," "integrate." Even if four of five tasks finish, the PBI may still be **not Done**.
 
-Có thể dùng biểu đồ **remaining task effort** để xem khả năng hoàn thành công việc kỹ thuật, nhưng không được biến nó thành **burnup điểm PBI Done** rồi thông báo sản phẩm đã hoàn tất 80%.
+Teams may use a **remaining task effort** chart to inspect technical completion, yet never turn it into a **Done PBI points burnup** claiming the product is 80% complete.
 
-### 8.3. Nếu phát hiện lỗi sau khi hạng mục đã Done
+### 8.3. When Defects Are Found After an Item Was Marked Done
 
-Cần phân biệt:
+Distinguish two cases:
 
-- **Hạng mục chưa thật sự đạt DoD tại thời điểm đóng:** cần sửa trạng thái và dữ liệu đo theo quy tắc minh bạch, không che giấu điều kiện chưa đạt.
-- **Một lỗi mới xuất hiện sau khi sản phẩm đã đạt điều kiện được xác nhận:** tạo công việc sửa lỗi phù hợp, phân tích chất lượng và hậu quả. Không tự động viết lại toàn bộ lịch sử như thể không có phần mềm nào từng hoàn thành.
+- **Item never actually met DoD when closed:** update status and metrics transparently per policy rather than hiding unmet criteria.
+- **A new defect surfaced after verified completion:** create appropriate bug-fix work and analyze quality/impact. Do not automatically rewrite all past history as though no working software ever finished.
 
-**Giữ lịch sử sự kiện và chính sách đo nhất quán**, ghi những sửa đổi dữ liệu rõ ràng để biểu đồ không trở thành công cụ tái tạo quá khứ theo mục tiêu báo cáo.
+**Keep event history and measurement policies consistent**, documenting any data corrections openly so charts do not become tools for rewriting the past to suit reports.
 
-## 9. Phạm vi thay đổi: đọc đường biểu đồ cùng nhật ký quyết định
+## 9. Scope Changes: Read Chart Lines Alongside a Decision Log
 
-Trong môi trường Agile, backlog có thể thay đổi khi có phản hồi mới. Nhưng **thay đổi không được che giấu**; đặc biệt trong Sprint cần bảo vệ Sprint Goal.
+In Agile environments, backlogs evolve as feedback arrives. Yet **changes must never be hidden**; inside a Sprint, protect the Sprint Goal.
 
-### 9.1. Sprint Backlog khác Product Backlog
+### 9.1. Sprint Backlog Differs From Product Backlog
 
-- **Product Backlog** là danh sách công việc cần thiết nhằm cải thiện sản phẩm, được Product Owner quản lý hiệu quả và sắp xếp thứ tự.
-- **Sprint Backlog** bao gồm Sprint Goal, các PBI được chọn cho Sprint và kế hoạch tạo Increment do Developers lập, điều chỉnh khi học thêm trong Sprint.
-- **Trong Sprint**, phạm vi có thể được làm rõ và thương lượng với Product Owner khi có thêm hiểu biết, **không được làm nguy hại Sprint Goal** và không được hạ chất lượng.
-- Sprint Goal là cam kết cần giữ; **không được xem mọi thay đổi điểm trên biểu đồ là một sự cho phép thay đổi mục tiêu tùy ý**.
+- **Product Backlog** is the ordered list of work needed to improve the product, managed effectively by the Product Owner.
+- **Sprint Backlog** comprises the Sprint Goal, selected PBIs, and Developers' plan to build the Increment, adapted as new learning emerges during the Sprint.
+- **During a Sprint**, scope may be clarified and renegotiated with the Product Owner as more is learned, **without endangering the Sprint Goal** or lowering quality.
+- The Sprint Goal is a commitment to uphold; **never treat every point shift on a chart as license to change goals arbitrarily**.
 
-Các quy tắc trên giải thích vì sao đường scope có thể chuyển động, nhưng **mỗi thay đổi cần lý do và tác động tới mục tiêu**.
+These rules explain why the scope line can move, while **each shift needs rationale and goal-impact review**.
 
-### 9.2. Ghi lại thay đổi với nguyên nhân
+### 9.2. Logging Changes With Reasons
 
-Một bảng nhật ký tối thiểu:
+A minimal log table:
 
-| Thời điểm | Hạng mục | Loại thay đổi | Độ lớn | Lý do và tác động |
+| Time | Item | Change type | Magnitude | Rationale and impact |
 | --- | --- | --- | ---: | --- |
-| Ngày 4 | Kiểm chứng quyền mở bài ở điều kiện mới | Bổ sung scope | +8 điểm | Phát hiện trường hợp cần bảo vệ Sprint Goal, đã thống nhất cách xử lý. |
-| Ngày 7 | Cải tiến giao diện phụ chưa thiết yếu | Loại khỏi scope Sprint | −5 điểm | Tập trung vào khả năng mở bài an toàn; công việc chưa Done vẫn được xem xét trong Product Backlog. |
+| Day 4 | Verify lesson-open access under new condition | Scope added | +8 points | Edge case found needing Sprint Goal protection; handling agreed. |
+| Day 7 | Non-essential secondary UI polish | Removed from Sprint scope | −5 points | Focus on safe lesson-opening capability; unfinished work returns to Product Backlog. |
 
-Nếu chỉ nhìn burndown, ngày 7 dường như **hoàn thành rất nhanh**. Nhật ký cho thấy 5 điểm được rút khỏi Sprint, không phải đã giao thêm giá trị.
+Looking solely at burndown, day 7 seems like **rapid completion**. The log reveals 5 points left the Sprint rather than extra value shipping.
 
-### 9.3. Không được thay đổi baseline âm thầm
+### 9.3. Never Silently Alter the Baseline
 
-Một anti-pattern là cuối Sprint **đặt lại đường ideal** dựa trên scope cuối để mọi thứ nhìn như đúng kế hoạch ban đầu. Điều đó làm biến mất quá trình học hỏi và đánh đổi phạm vi.
+An anti-pattern is **resetting the ideal line** at Sprint end to match final scope so everything looks on-plan. That erases learning and scope trade-offs.
 
-Có thể tạo một **đường kế hoạch đã điều chỉnh** để hỗ trợ dự báo từ thời điểm hiện tại, nhưng cần ghi rõ:
+You may overlay a **revised plan line** to aid forecasting from today onward, provided you state:
 
-- Đây là **kế hoạch cập nhật**, không phải baseline ban đầu.
-- Khi nào và vì sao được cập nhật.
-- Công việc thêm/bớt hoặc ước lượng thay đổi thế nào.
-- Điều gì còn bất định, nhất là các PBI chưa Done.
+- This is an **updated plan**, not the original baseline.
+- When and why it was updated.
+- Which work was added/cut or re-estimated.
+- What remains uncertain, especially unfinished PBIs.
 
-Mục đích là **minh bạch**, không phải bảo vệ đường biểu đồ khỏi có góc gấp.
+The goal is **transparency**, not shielding charts from bends.
 
-## 10. Một đường Burndown có thể kể nhiều câu chuyện
+## 10. A Burndown Line Can Tell Many Stories
 
-### 10.1. Đường gần như nằm ngang nhiều ngày
+### 10.1. Line Nearly Flat for Days
 
-**Có thể do:**
+**Possible causes:**
 
-- Nhiều PBI đang làm dở, chưa hạng mục nào đạt DoD.
-- Nhóm mở quá nhiều việc cùng lúc, WIP cao.
-- Công việc bị chặn ở tích hợp/kiểm thử/phê duyệt.
-- PBI quá lớn hoặc không chia theo lát giá trị.
-- Dữ liệu bảng không được cập nhật đúng thời điểm.
+- Several PBIs in progress, none yet meeting DoD.
+- Too much concurrent work started, high WIP.
+- Blocked in integration/testing/approval.
+- PBIs too large or not sliced by value.
+- Board status not updated promptly.
 
-**Câu hỏi nên hỏi:**
+**Questions to ask:**
 
-- Hạng mục nào đã bắt đầu lâu nhất?
-- Điều gì ngăn nó đạt DoD?
-- Có thể hỗ trợ hoàn thành một lát trước khi mở thêm việc không?
-- Có rủi ro nào với Sprint Goal?
+- Which item has been open longest?
+- What blocks it from meeting DoD?
+- Can we help finish one slice before pulling more work?
+- Are there risks to the Sprint Goal?
 
-Không kết luận ngay “cả đội không làm gì”.
+Never jump to "nobody is doing anything."
 
-### 10.2. Đường giảm rất mạnh vào cuối Sprint
+### 10.2. Steep Drop at Sprint End
 
-**Có thể do:**
+**Possible causes:**
 
-- Nhiều hạng mục nhỏ cùng hoàn thành sau kiểm thử tích hợp.
-- Phần lớn kiểm thử bị dồn tới cuối Sprint.
-- Trạng thái Done được cập nhật muộn.
-- Scope đã bị cắt giảm.
-- Một hoạt động tích hợp/phê duyệt tập trung chỉ xử lý vào cuối kỳ.
+- Multiple small items passing integration tests together.
+- Most testing deferred until Sprint end.
+- Done status updated late.
+- Scope was cut.
+- Batched approval/integration processed only at period close.
 
-**Hành động:** phân biệt **Done thực sự** và **biến động scope**; xem thử kiểm thử/CI có thể bắt đầu sớm hơn không. Một đường giảm nhanh **không nhất thiết xấu**, nhưng nếu luôn dồn kiểm chứng vào ngày cuối thì rủi ro giao phần mềm hữu dụng tăng.
+**Action:** distinguish **genuine Done** from **scope cuts**; see whether testing/CI can start earlier. A steep drop **is not inherently bad**, yet chronically deferring verification to the last day raises delivery risk.
 
-### 10.3. Đường đột ngột tăng
+### 10.3. Sudden Spike Upward
 
-**Có thể do:**
+**Possible causes:**
 
-- Thêm scope.
-- Ước lượng công sức còn lại tăng sau khi phát hiện rủi ro.
-- Một PBI phải mở lại vì chưa đáp ứng DoD.
-- Sửa lỗi dữ liệu theo dõi.
+- Scope added.
+- Remaining effort re-estimated upward after spotting risk.
+- A PBI reopened for failing DoD.
+- Tracking data error fixed.
 
-**Hành động:** xem loại dữ liệu và nhật ký thay đổi, không quy nguyên nhân trực tiếp cho tốc độ làm việc.
+**Action:** check data unit and change log rather than blaming work pace directly.
 
-### 10.4. Đường “đi rất đẹp” nhưng không có phản hồi người dùng
+### 10.4. A "Textbook Smooth" Line With No User Feedback
 
-Nếu đội hoàn tất đều một số điểm mỗi ngày nhưng **không có hành trình học viên hữu dụng**, khả năng cao biểu đồ đang đo **đầu ra cục bộ** thay vì giá trị. Cần xem PBI đã được chia đúng lát dọc, đáp ứng DoD, có thể tích hợp và trình bày cho stakeholders hay chưa.
+If the team burns steady points daily yet **delivers no usable learner journey**, the chart is likely tracking **local output** instead of value. Check whether PBIs are proper vertical slices meeting DoD, integrated, and shown to stakeholders.
 
-### 10.5. Đường đã về 0
+### 10.5. Line Reaches Zero
 
-Cần xác minh:
+Verify:
 
-1. Tất cả hạng mục thuộc scope hiện tại **đã đạt DoD**?
-2. Có mục nào **bị loại khỏi scope** làm số 0 dễ đạt hơn?
-3. Sprint Goal được đánh giá bằng **kết quả** gì?
-4. Hành vi hệ thống có đáp ứng yêu cầu chất lượng, bảo mật và dữ liệu không?
-5. Bằng chứng mới có gợi điều chỉnh Product Backlog tiếp theo không?
+1. Did all items in current scope **meet DoD**?
+2. Were items **cut from scope** making zero easier to reach?
+3. By what **outcomes** is the Sprint Goal evaluated?
+4. Does system behavior satisfy quality, security, and data requirements?
+5. Does new evidence suggest adjusting the Product Backlog next?
 
-**Remaining bằng 0 là một dữ kiện**, không tự bằng thành công sản phẩm.
+**Remaining at zero is a data point**, not automatic product success.
 
-## 11. Một đường Burnup có thể kể nhiều câu chuyện
+## 11. A Burnup Line Can Tell Many Stories
 
-### 11.1. Done tăng, scope ổn định
+### 11.1. Done Rising, Scope Stable
 
-Đội đang hoàn thành hạng mục trong tập phạm vi tương đối ổn định. Khoảng cách hai đường thu hẹp.
+The team is finishing items in a relatively steady scope. The gap between lines narrows.
 
-Vẫn cần hỏi: có đảm bảo DoD, giá trị và hạng mục ưu tiên cao nhất chưa? Việc Done tăng đều **không làm biến mất rủi ro** ở các PBI cuối.
+Still ask: are DoD, value, and top-priority items satisfied? Steady Done growth **does not eliminate risk** in the final PBIs.
 
-### 11.2. Done tăng, scope tăng nhanh hơn
+### 11.2. Done Rising, Scope Rising Faster
 
-Đội có thể giao thêm phần mềm, nhưng khoảng cách đến mục tiêu theo phạm vi hiện tại **không thu hẹp** hoặc còn mở rộng.
+The team ships software, yet the gap to the current scope target **does not shrink** or even widens.
 
-Các câu hỏi:
+Questions:
 
-- Scope tăng vì **bằng chứng mới hợp lý** hay do thay đổi ưu tiên thiếu kỷ luật?
-- Các bên đã nhận thông tin về tác động tới dự báo?
-- Có thể chia một lát giá trị nhỏ hơn, đàm phán phạm vi hoặc thay cách thử giả thuyết không?
-- Cần tách **Product Goal/outcome** khỏi danh sách yêu cầu đang phình to không?
+- Is scope growing due to **valid new evidence** or undisciplined priority churn?
+- Are stakeholders aware of forecast impacts?
+- Can we slice smaller value, negotiate scope, or test hypotheses differently?
+- Should **Product Goal/outcomes** be decoupled from a ballooning wishlist?
 
-### 11.3. Scope giảm, Done không đổi
+### 11.3. Scope Falling, Done Flat
 
-Khoảng cách giữa hai đường nhỏ lại, nhưng **không có công việc mới được hoàn thành**. Có thể scope đã được hợp lý hóa, điều này không nhất thiết sai, nhưng cần minh bạch:
+The gap narrows while **no new work finishes**. Scope may have been trimmed sensibly, which is not inherently wrong, yet demands transparency:
 
-- Phần nào đã bỏ?
-- Tại sao không còn cần?
-- Ảnh hưởng tới người dùng và cam kết như thế nào?
-- Có phải chỉ đang “làm cho biểu đồ kết thúc đúng hạn” hay không?
+- What was removed?
+- Why is it no longer needed?
+- What is the impact on users and commitments?
+- Is this merely "making the chart finish on time"?
 
-### 11.4. Done tăng nhưng bị mất chất lượng
+### 11.4. Done Rising While Quality Drops
 
-Một đội có thể tăng Done bằng cách nới tiêu chuẩn, đóng hạng mục khi chưa test và chỉ sửa lỗi sau. Đây là **số liệu tiến độ không đáng tin** nếu DoD bị thay đổi tùy tiện.
+A team can lift Done by relaxing bars, closing untested items, and fixing bugs later. That creates **untrustworthy progress data** when DoD shifts arbitrarily.
 
-Cần giữ **chính sách Done và tiêu chí chất lượng ổn định**, theo dõi lỗi lọt ra và công việc làm lại. Burnup chỉ hữu ích khi điểm Done thực sự có ý nghĩa.
+Keep **Done policy and quality criteria steady**, watching escaped defects and rework. Burnup helps only when Done points carry real meaning.
 
-## 12. Biểu đồ cấp Sprint và cấp phát hành khác nhau ở đâu?
+## 12. How Sprint-Level and Release-Level Charts Differ
 
-### 12.1. Burndown/Burnup của Sprint
+### 12.1. Sprint Burndown/Burnup
 
-- **Mốc X:** thường là các ngày làm việc trong Sprint.
-- **Phạm vi:** công việc Sprint được chọn và điều chỉnh theo Sprint Goal.
-- **Người dùng chính:** Developers và Scrum Team để thanh tra tiến độ, điều chỉnh kế hoạch.
-- **Câu hỏi:** còn hạng mục nào cần hoàn thành để đạt Sprint Goal trong timebox hiện tại?
-- **Cảnh báo:** Sprint không được đo thành công chỉ bằng tỷ lệ points; **Sprint Goal và Increment** mới là trọng tâm.
+- **X-axis:** typically working days inside the Sprint.
+- **Scope:** Sprint work selected and adapted toward the Sprint Goal.
+- **Primary users:** Developers and Scrum Team inspecting progress and adapting plans.
+- **Question:** which items remain to meet the Sprint Goal within the current timebox?
+- **Warning:** Sprint success is never measured solely by point percentage; **Sprint Goal and Increment** remain central.
 
-Trong Scrum, **Daily Scrum** để Developers kiểm tra tiến độ tới Sprint Goal và điều chỉnh Sprint Backlog. Burndown/Burnup **có thể hỗ trợ** nhưng **không bắt buộc** trong Scrum Guide.
+In Scrum, the **Daily Scrum** lets Developers inspect progress toward the Sprint Goal and adapt the Sprint Backlog. Burndown/Burnup **can help**, though **not mandated** by the Scrum Guide.
 
-### 12.2. Burnup của một phát hành hoặc lát sản phẩm lớn
+### 12.2. Burnup for a Release or Large Product Slice
 
-Một release có thể trải qua nhiều Sprint. Burnup thường trực quan vì scope có thể tăng/giảm trong nhiều tuần.
+A release may span multiple Sprints. Burnup is often clear because scope can expand or shrink across weeks.
 
-Ví dụ một kế hoạch release có tổng 80 điểm ở thời điểm bắt đầu. Sau đó bổ sung thêm khả năng xác minh quyền và tiếp tục học, tổng scope thay đổi:
+Suppose a release plan begins at 80 points. Later, permission verification and study-resumption capabilities are clarified, shifting scope:
 
-| Mốc | Scope của release | Done lũy kế | Remaining | Giải thích |
+| Milestone | Release scope | Cumulative Done | Remaining | Explanation |
 | --- | ---: | ---: | ---: | --- |
-| Khởi đầu | 80 | 0 | 80 | Phạm vi ban đầu. |
-| Sau Sprint 1 | 80 | 16 | 64 | Giao lát xem khóa và ghi danh đầu. |
-| Sau Sprint 2 | 90 | 35 | 55 | Scope tăng 10 vì yêu cầu mới được làm rõ. |
-| Sau Sprint 3 | 90 | 60 | 30 | Tiếp tục các lát tích hợp/tiến độ. |
-| Sau Sprint 4 | 100 | 82 | 18 | Scope tăng thêm 10 vì ưu tiên mới. |
-| Sau Sprint 5 | 100 | 95 | 5 | Vẫn còn PBI chưa Done. |
+| Start | 80 | 0 | 80 | Initial scope. |
+| After Sprint 1 | 80 | 16 | 64 | Shipped course-view and initial enrollment slices. |
+| After Sprint 2 | 90 | 35 | 55 | Scope +10 as new requirements clarified. |
+| After Sprint 3 | 90 | 60 | 30 | Continued integration/progress slices. |
+| After Sprint 4 | 100 | 82 | 18 | Scope +10 due to new priority. |
+| After Sprint 5 | 100 | 95 | 5 | Unfinished PBIs remain. |
 
-Nếu chỉ nhìn **Done: 0 → 95**, ta biết nhóm đã hoàn thành nhiều việc. Nếu nhìn cả **Scope: 80 → 100**, ta thấy kế hoạch release cũng mở rộng 20 điểm. Không được lấy “đã Done 95 điểm” làm bằng chứng hoàn thành 95% **giá trị** mà người học mong muốn.
+Seeing only **Done: 0 → 95** tells you lots finished. Seeing **Scope: 80 → 100** reveals the plan also grew 20 points. Never take "95 points Done" as proof 95% of **user-desired value** was achieved.
 
-### 12.3. Product Goal không phải một đường scope duy nhất
+### 12.3. Product Goal Is Not One Fixed Scope Line
 
-**Product Goal** mô tả trạng thái tương lai mong muốn của sản phẩm. Một Product Backlog có thể thay đổi nhiều lần trong lúc đội tiến tới mục tiêu đó. Chia Product Goal thành nhiều PBI giúp tổ chức công việc, nhưng tổng điểm PBI **không phải một thước đo trực tiếp của việc đạt mục tiêu**.
+**Product Goal** describes a desired future state of the product. A Product Backlog can evolve repeatedly on the way there. Breaking a Product Goal into PBIs organizes work, yet total PBI points **are not a direct measure of achieving the goal**.
 
-Ví dụ Product Goal: “Học viên có thể tự ghi danh và bắt đầu học an toàn.”
+Example Product Goal: "Learners can safely self-enroll and start studying."
 
-- Burnup có thể cho thấy nhiều PBI đã Done.
-- **Outcome** cần quan sát: tỷ lệ ghi danh thành công, số người cần hỗ trợ, sự cố quyền truy cập, khả năng mở bài thực tế.
+- Burnup may show many Done PBIs.
+- **Outcomes** to watch: valid enrollment success rate, support contacts, permission incidents, actual lesson-opening success.
 
-Vì thế, trong báo cáo cấp sản phẩm nên đặt biểu đồ công việc **cạnh dữ liệu giá trị và chất lượng**, không thay thế chúng.
+Thus product-level reports should place work charts **next to value and quality data**, never replacing them.
 
-## 13. Burndown/Burnup và dự báo: sử dụng có điều kiện
+## 13. Burndown/Burnup and Forecasting: Conditional Use
 
-Biểu đồ là **dữ liệu về quá khứ và hiện tại**; dự báo tương lai cần thêm giả định.
+Charts show **past and present data**; predicting the future requires explicit assumptions.
 
-### 13.1. Vì sao không lấy đường thẳng để hứa ngày hoàn thành?
+### 13.1. Why Not Project a Straight Line to Promise a Date?
 
-Nếu nhóm đã hoàn thành 30 điểm trong 6 ngày, việc chia `30/6 = 5 điểm/ngày` rồi tuyên bố 10 điểm cuối **chắc chắn xong trong 2 ngày** là suy luận quá mạnh.
+If the team finished 30 points in 6 days, dividing `30/6 = 5 points/day` and declaring the last 10 points **will definitely finish in 2 days** overreaches.
 
-Có thể:
+Consider:
 
-- Các hạng mục còn lại có phụ thuộc hoặc rủi ro lớn hơn.
-- Việc mới có thể được thêm hoặc scope được làm rõ lại.
-- Kiểm thử và tích hợp chưa xong dù phần mã gần hoàn tất.
-- Tốc độ trước đó phụ thuộc PBI nhỏ; điểm nội bộ **không chuyển tuyến tính thành thời gian**.
-- Ngày nghỉ, sự cố vận hành hoặc năng lực người tham gia khác đi.
+- Remaining items may carry higher dependencies or risk.
+- New work may enter or scope may re-clarify.
+- Testing and integration may remain even if code looks close.
+- Earlier speed relied on small PBIs; internal points **do not convert linearly to time**.
+- Holidays, incidents, or staffing availability may shift.
 
-Một đường chiếu thẳng có thể giúp **đặt câu hỏi**, không phải cam kết xác suất hay ngày chắc chắn.
+A straight projection helps **prompt questions**, not guarantee probabilities or dates.
 
-### 13.2. Lịch sử throughput và dữ liệu flow
+### 13.2. Historical Throughput and Flow Data
 
-Khi có dữ liệu lịch sử phù hợp, đội có thể nghiên cứu:
+With suitable historical data, teams can examine:
 
-- **Throughput:** số hạng mục hoàn thành trong từng tuần/Sprint.
-- **Cycle time:** thời gian từ Started đến Done cho hạng mục đã hoàn thành.
-- **Work item age:** thời gian đã trôi qua của hạng mục đang làm.
-- **WIP:** số hạng mục đã bắt đầu nhưng chưa hoàn tất.
-- **Scope change:** mức thay đổi công việc dự kiến.
+- **Throughput:** items finished per week/Sprint.
+- **Cycle time:** Started-to-Done duration for completed items.
+- **Work item age:** elapsed time of in-progress items.
+- **WIP:** started unfinished items.
+- **Scope change:** expected work churn.
 
-Những dữ liệu này hỗ trợ dự báo có điều kiện, ví dụ dự báo theo phân bố throughput hoặc mô phỏng **Monte Carlo** khi đủ dữ liệu và giả định. Nhưng **biểu đồ burndown một Sprint không tự tạo ra xác suất tin cậy**.
+These inform conditional forecasts, such as throughput distributions or **Monte Carlo** simulation when data and assumptions suffice. Yet **one Sprint's burndown does not generate reliable probabilities**.
 
-### 13.3. SLE khác ngày cam kết release
+### 13.3. SLE Differs From a Release Commitment Date
 
-Trong Kanban, **Service Level Expectation (SLE)** là kỳ vọng về thời gian một hạng mục đi qua workflow, thường được mô tả bằng thời gian và xác suất dựa trên dữ liệu phù hợp.
+In Kanban, **Service Level Expectation (SLE)** expects how long one item traverses the workflow, expressed via duration and probability from suitable data.
 
-SLE của **một hạng mục** không đồng nghĩa ngày chắc chắn hoàn thành **cả release** gồm nhiều hạng mục, phụ thuộc và thay đổi scope. Muốn dự báo release, cần mô hình số lượng công việc còn lại, lịch sử giao việc và bất định.
+An SLE for **one item** does not equal a guaranteed date for an **entire release** spanning many items, dependencies, and scope shifts. Release forecasting models remaining work count, historical delivery, and uncertainty.
 
-### 13.4. Cách nói có trách nhiệm với stakeholders
+### 13.4. Communicating Responsibly With Stakeholders
 
-Thay vì:
+Instead of:
 
-> “Burndown còn 12 điểm, chắc chắn hai ngày nữa xong.”
+> "Burndown has 12 points left; definitely done in two days."
 
-Nên nói:
+Say:
 
-> “Ở ngày 8, scope hiện tại 43 điểm và đã Done 31 điểm; còn 12 điểm chưa đạt DoD. Scope đã tăng 8 và giảm 5 điểm trong Sprint. Chúng tôi đang xem các hạng mục bị chặn, mức rủi ro và ảnh hưởng tới Sprint Goal; chưa đủ cơ sở để bảo đảm một ngày hoàn thành chỉ từ đường biểu đồ.”
+> "On day 8, current scope is 43 points with 31 Done; 12 points have not yet met DoD. Scope grew 8 and dropped 5 points this Sprint. We are reviewing blocked items, risks, and Sprint Goal impact; chart lines alone do not warrant guaranteeing a finish date."
 
-Điều này **minh bạch và hữu ích hơn** một con số có vẻ chính xác nhưng thiếu căn cứ.
+This is far **more transparent and useful** than an unsupported precision number.
 
-## 14. Phân biệt với Velocity, CFD và thước đo flow
+## 14. Distinguishing From Velocity, CFD, and Flow Measures
 
 ### 14.1. Velocity
 
-**Velocity** thường được đội dùng như số lượng story points của PBI Done trong một Sprint theo thang nội bộ, dùng để xem khả năng nhận việc trong bối cảnh tương tự.
+**Velocity** is commonly used internally as story points of Done PBIs in one Sprint to gauge intake capability in comparable contexts.
 
-Không nên dùng velocity để:
+Do not use velocity to:
 
-- So sánh hiệu suất giữa hai đội có thang điểm khác nhau.
-- Đặt KPI bắt buộc velocity phải tăng mỗi Sprint.
-- Ép tăng ước lượng để tạo số đẹp.
-- Thay thế việc kiểm tra chất lượng và outcome.
+- Compare performance between two teams with different scales.
+- Impose KPI quotas requiring velocity to climb every Sprint.
+- Inflate estimates to make numbers pretty.
+- Replace checking quality and outcomes.
 
-**Scrum Guide không quy định phải dùng velocity.**
+**The Scrum Guide does not mandate velocity.**
 
 ### 14.2. Cumulative Flow Diagram (CFD)
 
-**CFD** thường dùng các vùng/band chồng nhau để biểu diễn số lượng công việc ở các **trạng thái workflow** theo thời gian. Nó hữu ích khi muốn thấy WIP và hàng đợi:
+A **CFD** uses stacked areas/bands to plot work counts across **workflow states** over time, revealing WIP and queues:
 
-- “Đang phát triển” ngày càng dày lên?
-- “Chờ kiểm thử” tăng nhanh?
-- Thời gian từ bắt đầu đến Done có dấu hiệu kéo dài?
+- Is "In Development" thickening?
+- Is "Awaiting Testing" surging?
+- Does time from start to Done appear to stretch?
 
-Burndown có thể **nằm ngang** trong nhiều ngày, nhưng không cho biết liệu hạng mục đang chờ kiểm thử, chờ môi trường hay chờ phân tích. CFD, bảng workflow và work item age cung cấp **ngữ cảnh vận hành**.
+A burndown can sit **flat** for days without showing whether items await testing, an environment, or analysis. CFDs, workflow boards, and work item age supply **operational context**.
 
-### 14.3. Bảng chọn công cụ theo câu hỏi
+### 14.3. Tool Selection Table by Question
 
-| Câu hỏi | Biểu đồ/thước đo nên xem | Điều không được suy ra |
+| Question | Chart/measure to view | What must not be inferred |
 | --- | --- | --- |
-| Còn bao nhiêu việc trong Sprint? | **Burndown**. | Đường nằm ngang = nhân viên không làm gì. |
-| Đã Done bao nhiêu so với scope đang đổi? | **Burnup**. | Hai đường gặp nhau = mục tiêu người dùng đã đạt. |
-| Công việc kẹt ở trạng thái nào? | **CFD, bảng workflow, WIP/age**. | Nhìn burndown là biết nơi bị chặn. |
-| Mỗi tuần Done bao nhiêu đơn vị công việc? | **Throughput**. | Số PBI Done = giá trị khách hàng. |
-| Một PBI đã Done mất bao lâu từ Start? | **Cycle time**. | Trung bình cycle time = cam kết mọi PBI tới. |
-| Có bao nhiêu điểm Done trong Sprint? | **Velocity nội bộ nếu dùng points**. | Đội có velocity cao hơn luôn tốt hơn. |
-| Người học có nhận lợi ích không? | **Outcome, lỗi, chất lượng và feedback**. | Đã Done nhiều = sản phẩm thành công. |
+| How much work remains in Sprint? | **Burndown**. | Flat line = people are idle. |
+| How much is Done relative to shifting scope? | **Burnup**. | Lines meeting = user goal achieved. |
+| Which state is work stuck in? | **CFD, workflow board, WIP/age**. | Reading burndown tells where things block. |
+| How many units finish per week? | **Throughput**. | Done PBI count = customer value. |
+| How long did one Done PBI take from Start? | **Cycle time**. | Mean cycle time = guarantee for all future PBIs. |
+| How many points finished in Sprint? | **Internal velocity if using points**. | Higher-velocity team is always better. |
+| Are learners actually benefiting? | **Outcomes, defects, quality, feedback**. | High Done count = product success. |
 
-Có thể kết hợp vài góc nhìn, nhưng không cần tạo **một dashboard quá nhiều số**. Chọn những tín hiệu giúp đội quyết định tốt hơn.
+Multiple lenses combine cleanly, without building **an overloaded dashboard**. Keep signals that sharpen decisions.
 
-## 15. Cách lập và cập nhật biểu đồ trên thực tế
+## 15. Practical Steps to Build and Update Charts
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Define Scope
 
-Nêu rõ:
+Specify:
 
-- Sprint nào, release nào hoặc tập PBI nào?
-- Mốc bắt đầu và kết thúc?
-- PBI được thêm/bớt theo chính sách nào?
-- Những hạng mục bị rút khỏi Sprint có được **giữ lịch sử** và quản lý trong Product Backlog không?
+- Which Sprint, release, or PBI set?
+- Start and end timestamps?
+- Under what policy are PBIs added/removed?
+- Are items removed from a Sprint **preserved in history** and managed in the Product Backlog?
 
-### Bước 2 — Chọn đơn vị đo
+### Step 2 — Choose a Unit
 
-Chọn **một đơn vị nhất quán**, ví dụ số PBI hoặc points nội bộ. Nếu dùng remaining task effort, phải thống nhất cách cập nhật ước lượng còn lại.
+Pick **one consistent unit**, such as PBI count or internal points. If using remaining task effort, align on updating remaining estimates.
 
-Không lấy tổng points ban đầu, trừ số giờ đã làm, rồi gọi đó là Remaining.
+Never take initial total points, subtract worked hours, and call that Remaining.
 
-### Bước 3 — Định nghĩa Done
+### Step 3 — Define Done
 
-Dùng DoD và quy tắc tính điểm một lần. Đội cần thống nhất:
+Apply DoD and count points once. Agree on:
 
-- Khi nào một PBI được xem là Done?
-- Ai xác minh theo quy tắc chất lượng hiện hành?
-- Nếu đã Done rồi phát hiện thiếu DoD, cần sửa lịch sử/trạng thái thế nào?
-- Công việc đang ở review/testing được ghi nhận ra sao để không mất tầm nhìn?
+- When is a PBI considered Done?
+- Who verifies against current quality rules?
+- If a Done item later fails DoD, how are status and history corrected?
+- How is work in review/testing tracked so visibility isn't lost?
 
-### Bước 4 — Lưu các sự kiện thay đổi
+### Step 4 — Log Change Events
 
-Một tập dữ liệu tối thiểu ở cấp PBI có thể gồm:
+A minimal PBI-level dataset might include:
 
-| Trường thông tin | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `item_id` | Mã hạng mục ổn định, tránh đếm trùng. |
-| `scope_id` | Sprint hoặc release mà hạng mục thuộc phạm vi. |
-| `estimate_unit` | `item`, `point`, `hour_remaining`... theo chính sách. |
-| `estimate_value` | Quy mô hạng mục theo đơn vị đã định. |
-| `scope_added_at` / `scope_removed_at` | Thời điểm thay đổi phạm vi, nếu có. |
-| `done_at` | Thời điểm hạng mục đạt DoD theo quy tắc. |
-| `status` | Trạng thái công việc hiện tại. |
-| `scope_change_reason` | Lý do điều chỉnh để giải thích đường biểu đồ. |
+| `item_id` | Stable item ID, preventing double counting. |
+| `scope_id` | Sprint or release the item belongs to. |
+| `estimate_unit` | `item`, `point`, `hour_remaining`... per policy. |
+| `estimate_value` | Item scale in the defined unit. |
+| `scope_added_at` / `scope_removed_at` | Timestamps of scope changes, if any. |
+| `done_at` | Timestamp meeting DoD per rule. |
+| `status` | Current workflow state. |
+| `scope_change_reason` | Rationale explaining line movements. |
 
-Đừng biến biểu đồ thành lý do lưu trữ dữ liệu cá nhân không cần thiết về thành viên đội. Đo **dòng công việc và giá trị**, không theo dõi vi mô từng nhân viên.
+Do not turn charts into excuses to store unnecessary personal employee data. Measure **workflow and value**, not micromanaging individuals.
 
-### Bước 5 — Tạo bảng snapshot theo từng ngày/mốc
+### Step 5 — Generate Snapshot Table by Day/Milestone
 
-Tại mỗi thời điểm:
+At each milestone:
 
-1. Cộng **Scope** của các PBI còn thuộc phạm vi.
-2. Cộng **Done** của các PBI thuộc phạm vi và đã đạt DoD.
-3. Tính **Remaining = Scope − Done**.
-4. Ghi chú scope change hoặc sửa dữ liệu.
-5. Kiểm tra sự nhất quán trước khi vẽ.
+1. Sum **Scope** of PBIs currently in scope.
+2. Sum **Done** of in-scope PBIs meeting DoD.
+3. Compute **Remaining = Scope − Done**.
+4. Annotate scope changes or data fixes.
+5. Check consistency before plotting.
 
-Với hệ thống có giờ công còn lại, snapshot có thể lấy **ước lượng còn lại hiện thời** thay vì `Scope − Done` theo points; **không gộp hai mô hình tính** vào cùng biểu đồ.
+For remaining-effort systems, snapshots can sum **current remaining estimates** instead of point-based `Scope − Done`; **never mix both models** on one chart.
 
-### Bước 6 — Vẽ và đặt tên rõ
+### Step 6 — Plot and Label Clearly
 
-**Burndown:** trục X thời gian, trục Y Remaining; đường ideal nếu cần và nếu có ý nghĩa.
+**Burndown:** X-axis time, Y-axis Remaining; ideal guideline only if useful and meaningful.
 
-**Burnup:** trục X thời gian, trục Y Done lũy kế và Total Scope; chú thích các mốc scope thay đổi.
+**Burnup:** X-axis time, Y-axis cumulative Done and Total Scope; annotate scope-change points.
 
-Đặt tên chart có **phạm vi + đơn vị + thời gian**:
+Title charts with **scope + unit + timeframe**:
 
-> “Sprint 12 — PBI points còn lại — ngày 0–10”.
+> "Sprint 12 — Remaining PBI points — days 0–10".
 
-Không đặt tên mơ hồ “Hiệu suất đội Scrum”.
+Avoid vague titles like "Scrum Team Performance."
 
-### Bước 7 — Sử dụng trong cuộc trao đổi phù hợp
+### Step 7 — Use in Appropriate Conversations
 
-Trong Daily Scrum, Developers có thể dùng chart để:
+In Daily Scrum, Developers can use charts to:
 
-- Nhận diện hạng mục chưa Done ảnh hưởng Sprint Goal.
-- Xem WIP đang nhiều hay ít; hỗ trợ công việc gần hoàn thành.
-- Điều chỉnh Sprint Backlog và phối hợp với Product Owner về phạm vi nếu cần.
-- Kiểm tra bất định tăng do công việc hoặc phụ thuộc mới.
+- Spot unfinished items threatening the Sprint Goal.
+- Check WIP levels; help items close to finishing.
+- Adapt the Sprint Backlog and coordinate scope with the Product Owner if needed.
+- Inspect rising uncertainty from new work or dependencies.
 
-**Daily Scrum không phải buổi báo cáo đường burndown cho cấp trên**, và Scrum Guide không bắt buộc biểu đồ này.
+**Daily Scrum is not a burndown status report to management**, and the Scrum Guide does not mandate this chart.
 
-### Bước 8 — Xem lại dữ liệu và cải tiến
+### Step 8 — Review Data and Improve
 
-Trong Sprint Review và các buổi trao đổi sản phẩm, nhìn cả Increment và phản hồi. Trong Sprint Retrospective, nhóm có thể xem:
+In Sprint Review and product syncs, inspect both the Increment and feedback. In Sprint Retrospective, teams can examine:
 
-- Vì sao công việc thường chỉ Done vào cuối Sprint?
-- Vì sao scope tăng liên tục?
-- Hạng mục có được chia đủ nhỏ không?
-- Các bước kiểm thử và tích hợp có gây chờ?
-- Dữ liệu báo cáo có đáng tin không?
-- Biện pháp nào cần thử ở Sprint sau?
+- Why does work frequently finish only at Sprint end?
+- Why does scope keep rising?
+- Are items sliced small enough?
+- Are testing and integration causing queues?
+- Is reporting data trustworthy?
+- What change should be tested next Sprint?
 
-**Giữ vòng học hỏi**, không thưởng/phạt từ hình dáng đường biểu đồ.
+**Preserve the learning loop**, never tying rewards/penalties to chart shapes.
 
-## 16. Chất lượng, thay đổi hành vi và những giới hạn của biểu đồ
+## 16. Quality, Behavior Shifts, and Chart Limits
 
-### 16.1. Không có chuyện “Done 80%” nếu DoD chưa đạt
+### 16.1. No Such Thing as "80% Done" Before DoD
 
-Trong Scrum, hạng mục chưa đạt DoD không được tính là Increment hoàn thành. Tránh các cách:
+In Scrum, items failing DoD do not belong in a completed Increment. Avoid:
 
-- Tính một nửa story points khi code đã viết xong.
-- Đánh dấu Done khi còn kiểm thử quyền hoặc dữ liệu bắt buộc.
-- Đưa PBI ra khỏi Sprint chỉ để burndown chạm 0, rồi nói mục tiêu đạt.
-- Đổi cách tính điểm vào giữa kỳ nhưng không công bố.
+- Crediting half story points once code is written.
+- Marking Done while mandatory permission or data tests remain.
+- Dropping PBIs just so burndown hits 0 and claiming the goal succeeded.
+- Changing point rules mid-period without disclosure.
 
-Một đội có thể theo dõi **tiến độ task nội bộ** để hỗ trợ kế hoạch, nhưng không đồng nhất nó với **giá trị đã giao**.
+Teams can track **internal task progress** to support planning without equating it to **delivered value**.
 
-### 16.2. Bảng đẹp không bảo vệ người học khỏi lỗi
+### 16.2. Pretty Charts Do Not Shield Learners From Bugs
 
-Với nền tảng học trực tuyến, các outcome và rủi ro cần theo dõi cạnh biểu đồ:
+For an online learning platform, watch these outcomes and risks alongside charts:
 
-| Loại | Chỉ số/quan sát ví dụ | Vì sao cần? |
+| Category | Example metric/observation | Why needed? |
 | --- | --- | --- |
-| **Outcome** | Học viên ghi danh và mở được bài đầu. | Xác minh giá trị thực, không chỉ điểm Done. |
-| **Chất lượng** | Truy cập trái phép bị từ chối đúng; dữ liệu tiến độ không mất. | Bảo vệ người học và niềm tin. |
-| **Phản hồi** | Phản ánh về lỗi tiếp tục học, thời gian tìm bài. | Phát hiện nhu cầu và vấn đề mới. |
-| **Flow** | Work item age, cycle time, WIP tại bước kiểm thử. | Tìm điểm nghẽn mà burndown chưa chỉ ra. |
-| **Vận hành** | Lỗi sau phát hành, khả năng khôi phục nếu cập nhật tiến độ sai. | Đánh giá chất lượng khi sản phẩm chạy thực. |
+| **Outcome** | Enrolled learners open the first lesson. | Verifies real value, not just Done points. |
+| **Quality** | Unauthorized access denied properly; progress data never lost. | Protects learners and trust. |
+| **Feedback** | Reports of resume-study failures, time to locate lessons. | Surfaces emerging needs and bugs. |
+| **Flow** | Work item age, cycle time, WIP in testing. | Pinpoints bottlenecks burndown hides. |
+| **Operations** | Post-release bugs, recovery capability if progress updates fail. | Evaluates quality in live production. |
 
-Một Sprint có burndown về 0 nhưng đưa tính năng sai quyền truy cập tới học viên **không phải ví dụ thành công về Agile**.
+A Sprint whose burndown hits 0 while shipping broken access permissions **is not Agile success**.
 
-### 16.3. Biểu đồ là công cụ mô tả, không phải chứng cứ nguyên nhân
+### 16.3. Charts Are Descriptive Tools, Not Causal Proof
 
-Nếu sau khi giảm WIP, burndown giảm đều hơn, **có thể** nhóm hoàn thành việc trôi chảy hơn. Nhưng cũng có thể PBI nhỏ hơn, scope khác đi, số người tham gia thay đổi hoặc dữ liệu được cập nhật kịp thời hơn.
+If burndown drops more smoothly after capping WIP, the team **may** be finishing work more steadily. Or PBIs got smaller, scope differed, staffing changed, or data updates became timelier.
 
-Để đánh giá một cải tiến, nhóm cần so sánh các yếu tố liên quan và hiểu **thay đổi nào thật sự gây ra tác động**, thay vì nhìn đồ thị có hình dáng khác rồi tuyên bố kết luận chắc chắn.
+Evaluating an improvement requires comparing relevant factors and understanding **which change actually caused impact**, rather than pointing at a prettier line and declaring certainty.
 
-## 17. Ngộ nhận và anti-pattern thường gặp
+## 17. Common Misconceptions and Anti-Patterns
 
-### 17.1. “Burndown bắt buộc nếu làm Scrum”
+### 17.1. "Burndown Is Mandatory in Scrum"
 
-**Sai.** Scrum Guide 2020 không bắt buộc Burndown, Burnup, story points, velocity hay công cụ theo dõi cụ thể. Chúng là kỹ thuật tùy chọn để hỗ trợ **thanh tra và thích nghi**.
+**False.** Scrum Guide 2020 does not mandate Burndown, Burnup, story points, velocity, or specific tracking tools. They are optional techniques aiding **inspection and adaptation**.
 
-**Hành động:** chọn biểu đồ khi nó trả lời một câu hỏi thật của Scrum Team.
+**Action:** pick a chart when it answers a real Scrum Team question.
 
-### 17.2. “Đường phải giảm đều hằng ngày”
+### 17.2. "The Line Must Drop Evenly Every Day"
 
-**Sai.** PBI thường được tính Done khi đủ chất lượng, không phải khi đã tiêu tốn một tỷ lệ thời gian. Một số ngày đường nằm ngang là bình thường.
+**False.** PBIs count Done when quality is satisfied, not per elapsed time. Several flat days can be normal.
 
-**Hành động:** xem PBI già, blockers, WIP và DoD thay vì ép đội điều chỉnh số liệu cho đẹp.
+**Action:** inspect aging PBIs, blockers, WIP, and DoD instead of pressuring teams to massage numbers.
 
-### 17.3. “Burndown đi lên nghĩa là tốc độ làm việc giảm”
+### 17.3. "Burndown Going Up Means Pace Slowed Down"
 
-**Không đủ bằng chứng.** Có thể scope tăng hoặc ước lượng remaining tăng sau khi phát hiện rủi ro.
+**Insufficient evidence.** Scope may have expanded or remaining estimates risen after uncovering risk.
 
-**Hành động:** đối chiếu Scope, Done và nhật ký thay đổi; dùng Burnup nếu cần tách hai biến.
+**Action:** check Scope, Done, and change log; use Burnup to separate the two variables.
 
-### 17.4. “Burndown giảm mạnh nghĩa là hoàn thành rất nhiều”
+### 17.4. "A Steep Burndown Drop Means Lots Completed"
 
-**Không luôn đúng.** Nếu loại một PBI chưa Done khỏi scope, Remaining giảm nhưng Done không tăng.
+**Not always true.** Removing an unfinished PBI from scope drops Remaining while Done stays flat.
 
-**Hành động:** kiểm tra lượng thực sự đạt DoD và phần bị bỏ khỏi kế hoạch.
+**Action:** inspect genuine DoD completions versus dropped scope.
 
-### 17.5. “Story points là ngày công nên có thể so sánh các đội”
+### 17.5. "Story Points Are Work-Days, So Teams Can Be Compared"
 
-**Sai.** Points là thang tương đối theo quy ước đội và bối cảnh, không có hệ số quy đổi phổ quát.
+**False.** Points are relative scales shaped by team convention and context, with no universal conversion factor.
 
-**Hành động:** không dùng điểm làm KPI cá nhân hoặc bảng xếp hạng giữa đội.
+**Action:** never use points as individual KPIs or cross-team rankings.
 
-### 17.6. “Còn 2 điểm nghĩa là mất đúng một giờ”
+### 17.6. "2 Points Left Means Exactly One Hour Left"
 
-**Sai.** Hai điểm không đồng nghĩa một số giờ hay ngày cố định. PBI nhỏ vẫn có thể vướng tích hợp, quyền hoặc chờ kiểm thử.
+**False.** Two points do not equal fixed hours or days. Small PBIs can still snag on integration, permissions, or test queues.
 
-**Hành động:** đọc mô tả hạng mục, rủi ro và phụ thuộc; đừng suy dự báo tuyệt đối từ điểm.
+**Action:** inspect item descriptions, risks, and dependencies; never forecast absolute dates from points alone.
 
-### 17.7. “Mã đã xong 90% nên cho PBI Done 90% điểm”
+### 17.7. "Code Is 90% Complete, So Award 90% of Done Points"
 
-**Sai nếu dùng PBI Done theo DoD.** “Đã làm nhiều” khác với “đạt điều kiện Done”.
+**Wrong when counting PBIs by DoD.** "Lots of effort spent" differs from "meeting Done criteria."
 
-**Hành động:** giữ metric ở cấp PBI theo DoD, dùng tiến độ task để hỗ trợ nội bộ khi cần.
+**Action:** keep metrics at the DoD PBI level; use task progress internally if helpful.
 
-### 17.8. “Đội có burnup cao hơn là đội tốt hơn”
+### 17.8. "Team With Higher Burnup Is Better"
 
-**Không hợp lệ** khi points, scope, kích thước hạng mục, chất lượng và mục tiêu khác nhau.
+**Invalid** when points, scope, item sizes, quality, and goals differ.
 
-**Hành động:** đánh giá đội theo khả năng tạo giá trị, chất lượng và cải tiến trong bối cảnh của họ.
+**Action:** evaluate teams by value creation, quality, and improvement within their context.
 
-### 17.9. “Về 0 là đã đạt Sprint Goal”
+### 17.9. "Hitting Zero Means Sprint Goal Achieved"
 
-**Không chắc.** Scope có thể bị cắt hoặc những hạng mục đã hoàn thành không tạo ra hành vi mục tiêu cần có.
+**Not guaranteed.** Scope may have been cut or finished items may fail to deliver needed target behavior.
 
-**Hành động:** kiểm tra Increment và Sprint Goal bằng bằng chứng người dùng.
+**Action:** inspect Increment and Sprint Goal using user evidence.
 
-### 17.10. “Cứ tăng velocity là năng suất tăng”
+### 17.10. "Rising Velocity Automatically Means Rising Productivity"
 
-**Không nhất thiết.** Thang ước lượng hoặc cách chia PBI có thể thay đổi, đội có thể ưu tiên task dễ để nâng số.
+**Not necessarily.** Estimation scales or slicing habits may shift, or teams may cherry-pick easy tasks.
 
-**Hành động:** xem outcome, lỗi, flow và khả năng giao giá trị xuyên suốt.
+**Action:** examine outcomes, defects, flow, and end-to-end value delivery.
 
-### 17.11. “Càng nhiều biểu đồ càng tốt”
+### 17.11. "More Charts Are Always Better"
 
-**Không chắc.** Dashboard đầy số liệu có thể khiến mọi người chú ý tới hình thức và mất thời gian cập nhật.
+**Unlikely.** Cluttered dashboards draw focus to aesthetics and waste update time.
 
-**Hành động:** xác định một số quyết định quan trọng và chỉ giữ tín hiệu phục vụ chúng.
+**Action:** identify key decisions and keep only signals serving them.
 
-### 17.12. “Đổi scope không cần ghi vì Agile luôn đón nhận thay đổi”
+### 17.12. "No Need to Log Scope Changes Since Agile Welcomes Change"
 
-**Sai.** Thích nghi cần **minh bạch về mục tiêu, đánh đổi và tác động**. Trong Sprint không nên thay đổi làm nguy hại Sprint Goal.
+**False.** Adaptation requires **transparency on goals, trade-offs, and impact**. Inside a Sprint, avoid edits endangering the Sprint Goal.
 
-**Hành động:** ghi thay đổi scope, nêu ai tham gia quyết định và ảnh hưởng tới dự báo.
+**Action:** log scope changes, decision-makers, and forecast effects.
 
-### 17.13. “Đường đi đúng ideal nghĩa là không có rủi ro”
+### 17.13. "Tracking Right on the Ideal Line Means Zero Risk"
 
-**Sai.** Hạng mục quyền hoặc dữ liệu quan trọng có thể vẫn còn, dù số điểm còn lại rất nhỏ.
+**False.** Critical permission or data items may still remain despite tiny remaining points.
 
-**Hành động:** kết hợp biểu đồ với danh sách rủi ro và độ quan trọng của PBI.
+**Action:** pair charts with risk lists and PBI criticality.
 
-### 17.14. “Đường burnup luôn phải tăng hoặc đứng yên”
+### 17.14. "Burnup Done Line Must Only Rise or Stay Flat"
 
-Nếu chỉ tính Done của một **phạm vi cố định**, đường Done lũy kế thường không giảm. Nhưng khi **thay đổi tập phạm vi được đo, mở lại hạng mục chưa thật sự Done hoặc sửa dữ liệu**, biểu đồ có thể cần điều chỉnh.
+Counting Done for a **fixed scope** rarely drops. Yet when **tracked scope changes, non-DoD items reopen, or data errors are corrected**, charts may adjust.
 
-**Hành động:** công bố rõ **quy tắc đo, định nghĩa phạm vi và lịch sử thay đổi**, không chỉnh số kín đáo để duy trì hình dáng mong muốn.
+**Action:** publish **measurement rules, scope definitions, and change history**, never secretly tweaking numbers to preserve a shape.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài tập A — Tính Burndown từ dữ liệu
+### Exercise A — Computing Burndown From Data
 
-Một Sprint có scope cố định **30 điểm**, với Done lũy kế qua 6 mốc:
+A Sprint has fixed scope **30 points**, with cumulative Done across 6 checkpoints:
 
 ```text
-Mốc:              0   1   2   3   4   5
-Done lũy kế:      0   3   9  12  21  26
+Checkpoint:       0   1   2   3   4   5
+Cumulative Done:  0   3   9  12  21  26
 Scope:           30  30  30  30  30  30
 ```
 
-Hãy:
+Tasks:
 
-1. Tính Remaining tại từng mốc.
-2. Vẽ burndown bằng bảng hoặc một công cụ tùy chọn.
-3. Xác định ở mốc 5 còn bao nhiêu điểm chưa đạt DoD.
-4. Giải thích vì sao Done 26/30 **không tự chứng minh Sprint Goal đã đạt 86,7%**.
-5. Nêu hai câu hỏi đội cần hỏi trước khi dự báo có thể hoàn tất vào ngày tiếp theo.
+1. Compute Remaining at each checkpoint.
+2. Plot burndown in a table or tool of choice.
+3. Determine how many points still lack DoD at checkpoint 5.
+4. Explain why Done 26/30 **does not prove the Sprint Goal is 86.7% achieved**.
+5. State two questions the team must ask before forecasting completion the next day.
 
-**Đáp án định hướng:** Remaining là **30, 27, 21, 18, 9, 4** điểm. Tỷ lệ 26/30 mô tả points Done trên scope, không đo trực tiếp kết quả mục tiêu.
+**Guidance:** Remaining is **30, 27, 21, 18, 9, 4** points. The 26/30 ratio describes Done points over scope, not direct goal outcomes.
 
-### Bài tập B — Vì sao Burndown tăng dù đội làm được việc?
+### Exercise B — Why Did Burndown Rise Despite Completed Work?
 
-Dữ liệu giả định:
+Hypothetical data:
 
-- Ngày 3: Scope = 24, Done = 10.
-- Ngày 4: Scope = 33, Done = 15.
+- Day 3: Scope = 24, Done = 10.
+- Day 4: Scope = 33, Done = 15.
 
-Trả lời:
+Answer:
 
-1. Remaining ngày 3 và ngày 4 là bao nhiêu?
-2. Trong ngày 4 Done tăng bao nhiêu, Scope tăng bao nhiêu?
-3. Vì sao burndown có thể đi lên?
-4. Burnup sẽ cho thấy hai đường thay đổi thế nào?
-5. Người có trách nhiệm nên ghi thông tin scope change nào?
+1. What is Remaining on day 3 and day 4?
+2. On day 4, how much did Done rise and how much did Scope rise?
+3. Why can burndown move upward?
+4. How would Burnup show both lines changing?
+5. What scope-change details should the accountable person log?
 
-**Đáp án định hướng:** Remaining ngày 3 = **14**, ngày 4 = **18**; Done tăng **5**, Scope tăng **9**, Remaining tăng **4**. Không thể kết luận đội kém năng suất chỉ từ đoạn đường đi lên.
+**Guidance:** Remaining day 3 = **14**, day 4 = **18**; Done +**5**, Scope +**9**, Remaining +**4**. Never infer poor productivity solely from an upward segment.
 
-### Bài tập C — Tách việc hoàn thành và cắt phạm vi
+### Exercise C — Separating Completed Work From Scope Cuts
 
-Ngày 6: Scope = **50**, Done = **28**. Ngày 7: nhóm Done thêm **4** điểm và bỏ **6** điểm chưa Done khỏi Sprint.
+Day 6: Scope = **50**, Done = **28**. Day 7: team finishes **4** more points and removes **6** unfinished points from Sprint.
 
-Hãy tính:
+Compute:
 
-- Scope mới.
-- Done mới.
-- Remaining ở hai mốc.
-- Mức giảm của burndown.
-- Phần nào của mức giảm do **Done** và phần nào do **bỏ scope**.
-- Những điều cần thông báo nếu PBI bị bỏ ảnh hưởng Sprint Goal.
+- New Scope.
+- New Done.
+- Remaining at both points.
+- Drop in burndown.
+- Share of drop from **Done** vs. **removed scope**.
+- What must be communicated if removed PBIs affect the Sprint Goal.
 
-**Đáp án định hướng:** Scope mới **44**, Done **32**, Remaining từ **22** xuống **12**, giảm **10**; trong đó **4** từ Done và **6** do loại scope. Nếu Sprint Goal bị ảnh hưởng, không thể coi đây chỉ là thao tác làm đẹp biểu đồ.
+**Guidance:** New Scope **44**, Done **32**, Remaining drops from **22** to **12**, a **10**-point drop; **4** from Done and **6** from removed scope. If the Sprint Goal is affected, this cannot be treated as mere chart tidying.
 
-### Bài tập D — Chọn đơn vị đúng
+### Exercise D — Choosing the Right Unit
 
-Một nhóm theo dõi:
+A team tracks:
 
-- PBI A: 3 story points, đã code xong nhưng chưa qua kiểm thử tích hợp.
-- PBI B: 5 story points, đã đạt DoD.
-- PBI C: task dự kiến ban đầu 16 giờ, đã dùng 8 giờ, phát hiện còn cần 14 giờ.
-- PBI D: 2 story points, chưa bắt đầu.
+- PBI A: 3 story points, coding complete yet lacks integration testing.
+- PBI B: 5 story points, met DoD.
+- PBI C: task initially estimated 16 hours, 8 hours spent, 14 hours found still needed.
+- PBI D: 2 story points, not started.
 
-Hãy giải thích:
+Explain:
 
-1. Nếu tính **points Done**, A có được cộng 3 điểm không? Vì sao?
-2. B đóng góp bao nhiêu điểm Done?
-3. Công việc còn lại của C theo **remaining effort** là bao nhiêu giờ?
-4. Có được trừ 8 giờ đã làm khỏi 16 giờ rồi tuyên bố C chỉ còn 8 giờ không?
-5. Có được cộng 3 + 5 + 14 + 2 vào một “total scope” duy nhất không?
-6. Hãy đề xuất **hai biểu đồ khác nhau** nếu nhóm muốn xem points theo PBI và giờ còn lại theo task.
+1. Under **Done points**, does A earn 3 points? Why?
+2. How many Done points does B contribute?
+3. What is C's remaining work in **remaining effort** hours?
+4. Can you subtract 8 spent from 16 and claim C has only 8 hours left?
+5. Can you sum 3 + 5 + 14 + 2 into one "total scope"?
+6. Propose **two separate charts** if the team wants to view PBI points and task remaining hours.
 
-**Định hướng:** A chưa Done theo DoD; B Done **5 điểm**; C còn **14 giờ** theo ước lượng mới; không trộn đơn vị points và giờ.
+**Guidance:** A is not Done per DoD; B contributes **5 points** Done; C has **14 hours** left per fresh estimate; never mix points and hours.
 
-### Bài tập E — Đọc một Sprint có đồ thị “đẹp”
+### Exercise E — Reading a Sprint With a "Pretty" Chart
 
-Cuối Sprint, burndown về 0 nhưng:
+At Sprint end, burndown hits 0, yet:
 
-- Product Owner cho biết chức năng mở bài với quyền hợp lệ **chưa thể sử dụng**.
-- Một PBI liên quan phân quyền đã bị bỏ khỏi Sprint vào ngày áp cuối.
-- Một số PBI “Done” thực tế chưa qua kiểm thử tích hợp.
-- Thời gian chờ QA tăng nhiều ngày liên tục.
+- The Product Owner reports valid-permission lesson opening is **still unusable**.
+- An authorization PBI was cut from the Sprint on the second-to-last day.
+- Several "Done" PBIs actually skipped integration testing.
+- QA wait times grew for days straight.
 
-Hãy:
+Tasks:
 
-1. Chỉ ra **những chỗ cần xác minh trạng thái Done và DoD**.
-2. Vì sao biểu đồ về 0 không chứng minh Sprint Goal đạt?
-3. Burnup kèm scope có thể giúp nhìn thấy điều gì?
-4. Cần xem thêm **WIP, work item age, CFD hoặc lỗi tích hợp** như thế nào?
-5. Đề xuất hai thay đổi cho Sprint tiếp theo để hoàn tất lát giá trị sớm hơn.
+1. Point out **where Done status and DoD need verification**.
+2. Explain why hitting 0 does not prove Sprint Goal achievement.
+3. How could Burnup with scope have revealed what happened?
+4. How should **WIP, work item age, CFD, or integration defects** also be checked?
+5. Propose two changes for next Sprint to finish value slices sooner.
 
-### Bài tập F — Tạo báo cáo Release Burnup
+### Exercise F — Creating a Release Burnup Report
 
-Một release có dữ liệu:
+A release has data:
 
 ```text
-Tuần               0    1    2    3    4
-Tổng scope        100  100  115  115  120
-Done lũy kế         0   25   45   72   90
+Week                0    1    2    3    4
+Total scope       100  100  115  115  120
+Cumulative Done     0   25   45   72   90
 ```
 
-Hãy:
+Tasks:
 
-1. Tính Remaining từng tuần.
-2. Nêu tuần nào scope tăng và tổng tăng bao nhiêu.
-3. Giải thích vì sao “90 điểm Done” **không tương đương hoàn thành 90% phạm vi hiện tại**.
-4. Đề xuất cách vẽ Burnup có **hai đường rõ chú thích**.
-5. Giả sử các PBI cuối có phụ thuộc chưa giải quyết; có thể cam kết ngày hoàn thành chỉ từ đường Done không?
+1. Compute Remaining each week.
+2. Identify which weeks scope rose and total increase.
+3. Explain why "90 points Done" **does not equal 90% completion of current scope**.
+4. Propose how to draw Burnup with **two clearly annotated lines**.
+5. Suppose final PBIs have unresolved dependencies; can a finish date be guaranteed solely from the Done line?
 
-**Đáp án định hướng:** Remaining = **100, 75, 70, 43, 30**; scope tăng tổng **20** điểm; tỷ lệ Done cuối là **90/120 = 75% phạm vi hiện tại**, chưa đo outcome và không tạo ra lịch hoàn thành chắc chắn.
+**Guidance:** Remaining = **100, 75, 70, 43, 30**; total scope increase **20** points; final Done ratio is **90/120 = 75% of current scope**, still measuring neither outcomes nor guaranteeing a schedule.
 
-### Bài tập G — Chọn metric để giải quyết tắc nghẽn
+### Exercise G — Picking Metrics to Solve a Bottleneck
 
-Một Scrum Team có burndown đứng ngang bốn ngày. Trên bảng workflow thấy:
+A Scrum Team's burndown sits flat for four days. The workflow board shows:
 
-- 6 PBI đang phát triển.
-- 4 PBI đang chờ kiểm thử.
-- 1 PBI đã bị chặn bởi môi trường trong 9 ngày.
-- Không có PBI nào đạt DoD trong bốn ngày.
+- 6 PBIs in development.
+- 4 PBIs awaiting testing.
+- 1 PBI blocked on environment for 9 days.
+- Zero PBIs meeting DoD in four days.
 
-Hãy đề xuất:
+Propose:
 
-1. Ba câu hỏi Developers cần thảo luận trong Daily Scrum.
-2. Chính sách WIP/pull nào có thể thử để ưu tiên hoàn thành việc?
-3. Chỉ số work item age và cycle time sẽ bổ sung điều gì?
-4. Những thay đổi kỹ thuật XP nào giúp giảm chờ kiểm thử nếu nguyên nhân phù hợp?
-5. Cách đánh giá một Sprint cải tiến mà **không ép burndown phải giảm đều**.
+1. Three questions Developers should discuss in Daily Scrum.
+2. Which WIP/pull policy could be trialed to prioritize finishing work?
+3. What work item age and cycle time would add.
+4. Which XP technical changes could cut test waiting if causes match.
+5. How to evaluate an improvement Sprint without **forcing burndown to drop smoothly**.
 
-### Bài tập H — Viết thông điệp tiến độ trung thực
+### Exercise H — Writing an Honest Progress Update
 
-Dựa trên bộ dữ liệu ở mục 5, hãy viết cho stakeholders **một đoạn 5–7 câu**, trong đó:
+Using Section 5's dataset, write **5–7 sentences** for stakeholders that:
 
-- Nêu scope ban đầu và scope cuối.
-- Nêu lượng Done, Remaining và điều kiện Done.
-- Giải thích hai lần scope thay đổi.
-- Nói rõ Sprint Goal cần được kiểm chứng bằng Increment.
-- Nêu một rủi ro hiện còn, nếu chưa đủ dữ liệu thì **không được bịa**.
-- Đề xuất bước kiểm tra hoặc quyết định tiếp theo.
+- States initial and final scope.
+- States Done, Remaining, and Done criteria.
+- Explains both scope changes.
+- Clarifies the Sprint Goal needs verification via the Increment.
+- Notes one remaining risk, **never inventing missing data**.
+- Proposes the next verification or decision step.
 
-**Mẫu định hướng:**
+**Sample guidance:**
 
-> “Sprint bắt đầu với 40 điểm và kết thúc với scope 43 điểm sau khi bổ sung 8 và loại 5 điểm theo quyết định đã ghi nhận. Có 41 điểm thuộc scope cuối đạt DoD, còn 2 điểm chưa hoàn tất. Burndown đã tăng vào ngày 4 vì scope tăng nhiều hơn phần Done, và giảm mạnh vào ngày 7 một phần do bỏ công việc chưa Done. Các con số cho biết tiến độ hạng mục, chưa đủ để kết luận Sprint Goal đã đạt. Nhóm sẽ kiểm tra Increment thực tế, điều kiện quyền truy cập và các PBI còn mở trước khi đánh giá kết quả Sprint và sắp xếp công việc tiếp theo.”
+> "The Sprint began at 40 points and ended at 43 points scope after adding 8 and removing 5 points under documented decisions. 41 points of final scope met DoD, leaving 2 points unfinished. Burndown rose on day 4 because scope grew faster than Done, and dropped sharply on day 7 partly from removing unfinished work. These figures track item progress and do not yet prove the Sprint Goal succeeded. The team will inspect the actual Increment, access-permission conditions, and open PBIs before assessing Sprint outcomes and ordering next work."
 
-### Checklist tự đánh giá
+### Self-Assessment Checklist
 
-| Câu hỏi | Biểu hiện hiểu đúng |
+| Question | Sign of proper understanding |
 | --- | --- |
-| Burndown đo gì? | Công việc còn lại của một scope với đơn vị rõ. |
-| Burnup đo gì? | Done lũy kế và tổng scope trên cùng trục đơn vị. |
-| Scope thay đổi có ảnh hưởng ra sao? | Burndown có thể tăng/giảm không do Done; burnup cho thấy riêng scope. |
-| Done lấy từ đâu? | PBI đạt DoD, không lấy “% code xong” làm Done. |
-| Có biết chọn đơn vị? | Phân biệt count, story points và giờ công còn lại, không cộng trộn. |
-| Có thể đánh giá Sprint Goal từ điểm không? | Không; cần Increment hữu dụng và kết quả mục tiêu. |
-| Có đọc được đường đứng ngang hoặc giảm mạnh? | Đặt giả thuyết, xem WIP/blockers/scope trước khi kết luận. |
-| Có biết chọn CFD/flow metrics khi cần? | Dùng WIP, age, cycle time để thấy trạng thái và điểm chờ. |
-| Có dùng biểu đồ để dự báo có trách nhiệm? | Nêu giả định, bất định và giới hạn; tránh hứa ngày chắc chắn. |
+| What does Burndown measure? | Remaining work in a scope with clear units. |
+| What does Burnup measure? | Cumulative Done and total scope on the same unit axis. |
+| How do scope changes affect them? | Burndown can rise/drop without Done; burnup isolates scope. |
+| Where does Done come from? | PBIs meeting DoD, never "% coded" as Done. |
+| Can you pick units well? | Separates counts, story points, and remaining effort without mixing. |
+| Can points evaluate Sprint Goal? | No; needs usable Increment and goal outcomes. |
+| Can you read flat lines or sharp drops? | Forms hypotheses and inspects WIP/blockers/scope before concluding. |
+| Know when to use CFD/flow metrics? | Uses WIP, age, cycle time to expose states and waiting. |
+| Use charts to forecast responsibly? | States assumptions, uncertainty, and limits; avoids hard date promises. |
 
-## 19. Ghi nhớ cốt lõi
+## 19. Core Takeaways
 
-1. **Burndown chart** cho biết **công việc còn lại** theo thời gian; **Burnup chart** thể hiện **công việc Done lũy kế** cùng **tổng phạm vi**.
-2. Hai loại biểu đồ có thể tạo từ **cùng một bộ dữ liệu**, khi đơn vị nhất quán: `Remaining = Scope − Done`.
-3. **Scope tăng** có thể làm burndown đi lên dù đội vẫn Done thêm việc; **scope giảm** có thể làm burndown đi xuống mà **không có phần việc mới hoàn thành**.
-4. Với Scrum, chỉ tính PBI **đạt Definition of Done** là hoàn thành; không gộp code complete, task complete và Increment Done thành cùng trạng thái.
-5. **Story points** là ước lượng tương đối nội bộ, không phải giờ công; **remaining effort** cần được cập nhật theo hiểu biết mới, không đơn giản bằng ước lượng ban đầu trừ công sức đã dùng.
-6. **Đường ideal là tham chiếu**, không phải hợp đồng tốc độ. Burndown nằm ngang, nhảy bậc hoặc tăng không tự xác định nguyên nhân, năng suất hay chất lượng.
-7. **Scrum Guide không bắt buộc burndown, burnup, velocity hoặc points.** Scrum Team dùng công cụ nào giúp thanh tra tiến độ tới mục tiêu và thích nghi tốt hơn.
-8. Biểu đồ công việc **không thay Sprint Goal, Product Goal, Increment, DoD hoặc phản hồi người dùng**; phải xem cùng dữ liệu giá trị và chất lượng.
-9. **CFD, throughput, cycle time, work item age và WIP** giúp lý giải điểm nghẽn và khả năng dự báo mà Burndown/Burnup chưa thể hiện.
-10. **Đo lường Agile tốt làm rõ thực tế, thúc đẩy học hỏi và điều chỉnh kế hoạch**, chứ không tạo KPI hình thức hay che giấu thay đổi phạm vi.
+1. **Burndown charts** show **remaining work** over time; **Burnup charts** show **cumulative Done work** alongside **total scope**.
+2. Both charts can derive from **the same dataset** when units stay consistent: `Remaining = Scope − Done`.
+3. **Scope increases** can push burndown upward even while work finishes; **scope cuts** can push burndown downward **without completing new work**.
+4. In Scrum, count only PBIs **meeting the Definition of Done** as complete; never merge code complete, task complete, and Increment Done.
+5. **Story points** are internal relative estimates, not work hours; **remaining effort** updates with fresh knowledge rather than subtracting spent hours from initial estimates.
+6. **The ideal line is a reference**, not a pace contract. Flat, stepped, or rising burndowns do not independently diagnose causes, productivity, or quality.
+7. **The Scrum Guide does not require burndown, burnup, velocity, or points.** Scrum Teams choose tools that help inspect goal progress and adapt better.
+8. Work charts **never replace Sprint Goal, Product Goal, Increment, DoD, or user feedback**; inspect them alongside value and quality data.
+9. **CFD, throughput, cycle time, work item age, and WIP** explain bottlenecks and predictability that Burndown/Burnup hide.
+10. **Good Agile measurement clarifies reality, fuels learning, and informs plan adaptation**, rather than breeding vanity KPIs or hiding scope shifts.
 
-Khi nhìn một đường biểu đồ, hãy hỏi:
+When looking at a chart line, ask:
 
-> **“Con số này đã thay đổi do hạng mục thực sự đạt Done, do phạm vi được điều chỉnh, do ước lượng thay đổi hay do cách đo — và điều đó ảnh hưởng thế nào tới giá trị chúng ta đang cố giao cho người dùng?”**
+> **"Did this number move because items genuinely reached Done, because scope shifted, because estimates updated, or because measurement changed—and how does that affect the value we are trying to deliver to users?"**
 
-## Nguồn tham khảo
+## References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Scrum Team, Sprint Goal, Product Backlog, Sprint Backlog, Increment và Definition of Done; Scrum không quy định bắt buộc burndown/points.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao phần mềm hữu dụng, cộng tác, đón nhận thay đổi và cải tiến liên tục.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — workflow, WIP, throughput, work item age, cycle time và Service Level Expectation.
-- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management-guide) — tư duy đo lường giá trị và cải tiến bằng bằng chứng, thay vì chỉ đếm đầu ra.
-- [Agile Alliance — Glossary](https://agilealliance.org/agile101/agile-glossary/) — các thuật ngữ Agile, gồm các kỹ thuật theo dõi và dự báo thường dùng; không thay các định nghĩa chính thức trong Scrum Guide.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Scrum Team, Sprint Goal, Product Backlog, Sprint Backlog, Increment, and Definition of Done; Scrum does not mandate burndown/points.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — delivering working software, collaboration, welcoming change, and continuous improvement.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — workflow, WIP, throughput, work item age, cycle time, and Service Level Expectation.
+- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management-guide) — evidence-driven value measurement and improvement beyond output counting.
+- [Agile Alliance — Glossary](https://agilealliance.org/agile101/agile-glossary/) — Agile terminology including common tracking and forecasting techniques; does not replace official Scrum Guide definitions.

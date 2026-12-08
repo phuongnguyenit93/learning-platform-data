@@ -1,94 +1,94 @@
-# Phân biệt phương thức nhận đối tượng được tạo sẵn với phương thức tự lấy phụ thuộc
+# Distinguishing Methods That Receive Pre-Created Objects from Methods That Fetch Dependencies
 
-Trong chương **Các cách truyền phụ thuộc** của học phần **Dependency Injection (DI)**, cần trả lời một câu hỏi khi đọc bất kỳ phương thức Java nào: **đối tượng mà phương thức cần để làm việc được cung cấp từ bên ngoài, hay chính phương thức tự tìm cách lấy nó?** Hai cách viết có thể cùng cho ra một kết quả, nhưng khác nhau về khả năng thay thế implementation, kiểm thử và quản lý vòng đời.
+In the **Injection Methods** chapter of the **Dependency Injection (DI)** module, there is one question to answer when reading any Java method: **is the object the method needs supplied from outside, or does the method itself find a way to obtain it?** Both styles can produce the same output, yet they differ in implementation substitutability, testability, and lifecycle management.
 
-Ví dụ, một phương thức thanh toán cần `PaymentGateway`:
+For example, a payment method needs `PaymentGateway`:
 
 ```java
-// Cách A: nhận dependency đã được tạo và chọn ở nơi khác.
+// Approach A: receives a dependency created and chosen elsewhere.
 String pay(String orderId, long amountVnd, PaymentGateway gateway) {
     return gateway.charge(orderId, amountVnd);
 }
 
-// Cách B: tự chọn và tạo dependency tại nơi sử dụng.
+// Approach B: chooses and creates the dependency at the usage site.
 String pay(String orderId, long amountVnd) {
     PaymentGateway gateway = new DemoPaymentGateway();
     return gateway.charge(orderId, amountVnd);
 }
 ```
 
-Ở cách A, tham số `gateway` là **đường đưa dependency vào phương thức**. Ở cách B, phương thức vừa thực hiện nghiệp vụ vừa quyết định cách tạo dependency. Đây là một điểm phân biệt của **method injection** (truyền phụ thuộc qua tham số phương thức) với việc **tự lấy phụ thuộc** bên trong phương thức.
+In approach A, the `gateway` parameter is the **path bringing the dependency into the method**. In approach B, the method both executes business logic and decides how to create the dependency. This is a distinguishing mark between **method injection** (passing a dependency via a method parameter) and **fetching dependencies internally** inside a method.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Nhìn vào chữ ký và thân phương thức để xác định quan hệ phụ thuộc có tường minh không.
-- Phân biệt truyền một đối tượng đã có với tạo/tra cứu đối tượng mới.
-- Hiểu vì sao DI và **Inversion of Control (IoC)** giúp tách *sử dụng* khỏi *tạo và lắp ghép*.
-- Chọn giữa method injection, constructor injection và factory dựa trên phạm vi sử dụng; kiểm thử bằng Java thuần trước khi dùng DI container.
+- Look at a method's signature and body to determine whether dependency relationships are explicit.
+- Distinguish passing an existing object from creating or looking up a new object.
+- Understand why DI and **Inversion of Control (IoC)** separate *usage* from *creation and wiring*.
+- Choose among method injection, constructor injection, and factories based on usage scope; test in plain Java before using a DI container.
 
-## 1. Hai câu hỏi khác nhau: “cần gì?” và “lấy ở đâu?”
+## 1. Two different questions: "what is needed?" and "where to get it?"
 
-Một phương thức thực hiện nghiệp vụ thường cần hai loại thông tin:
+A method performing business logic typically needs two kinds of information:
 
-1. **Dữ liệu của thao tác**: mã đơn hàng, số tiền, danh sách mặt hàng...
-2. **Cộng tác viên (dependency)**: cổng thanh toán, kho lưu trữ, dịch vụ gửi thông báo, đồng hồ hệ thống...
+1. **Operation data**: order ID, amount, list of items, etc.
+2. **Collaborators (dependencies)**: payment gateway, repository, notification service, system clock, etc.
 
-Giá trị dữ liệu mô tả *việc cần làm*; dependency cung cấp *năng lực để làm việc đó*. Ví dụ `orderId` là dữ liệu, còn `PaymentGateway` là đối tượng có hành vi `charge(...)`. Không phải mọi tham số đối tượng đều là dependency theo nghĩa thiết kế: một `Order` cũng là đối tượng nhưng có thể chỉ là dữ liệu đầu vào.
+Data values describe *what needs to be done*; dependencies provide *the capability to do it*. For example, `orderId` is data, whereas `PaymentGateway` is an object with `charge(...)` behavior. Not every object parameter is a dependency in the design sense: an `Order` is also an object, yet it may simply be input data.
 
-Xét hai thiết kế:
+Consider two designs:
 
 ```java
-// Biết rõ cần cộng tác viên nào, nhưng không quyết định ai tạo nó.
+// Clearly states which collaborator is needed, without deciding who creates it.
 void issue(Invoice invoice, InvoiceSender sender) {
     sender.send(invoice);
 }
 
-// Không nêu cộng tác viên trong chữ ký và tự khởi tạo cụ thể.
+// Does not mention the collaborator in the signature and instantiates a concrete one.
 void issue(Invoice invoice) {
     InvoiceSender sender = new SmtpInvoiceSender();
     sender.send(invoice);
 }
 ```
 
-*Đoạn trên là minh họa chữ ký; các kiểu `Invoice` và `InvoiceSender` sẽ được định nghĩa trong ứng dụng thực tế.*
+*The snippet above illustrates signatures; types `Invoice` and `InvoiceSender` would be defined in an actual application.*
 
-Ở thiết kế thứ nhất, bên gọi phải cung cấp `sender` hợp lệ. Bên gọi hoặc một thành phần lắp ghép ở phía trên quyết định dùng `SmtpInvoiceSender`, một sender ghi log hay một test double. Ở thiết kế thứ hai, thay đổi cơ chế gửi thường buộc sửa mã của phương thức; một bài test khó tránh việc phụ thuộc vào lựa chọn bên trong.
+In the first design, the caller must provide a valid `sender`. The caller or an assembler higher up decides whether to use `SmtpInvoiceSender`, a logging sender, or a test double. In the second design, changing the sending mechanism usually forces modifying the method's code; a test can hardly avoid depending on the internal choice.
 
-**“Đối tượng được tạo sẵn” không nhất thiết được tạo ngay khi ứng dụng khởi động.** Nó chỉ cần tồn tại **trước lúc gọi phương thức** và được bên gọi truyền vào. Đối tượng đó có thể được tạo ở đầu chương trình, đầu request hoặc ngay trước một thao tác.
+**"Pre-created object" does not necessarily mean created when the application starts.** It only needs to exist **before the method is called** and be passed in by the caller. That object could be created at program startup, at the start of a request, or right before a single operation.
 
-## 2. Ba cách một phương thức nhận hoặc tìm dependency
+## 2. Three ways a method receives or obtains a dependency
 
-| Cách viết | Dependency xuất hiện ở đâu? | Ai chọn implementation? | Hệ quả chính |
+| Style | Where does the dependency appear? | Who picks the implementation? | Main consequence |
 | --- | --- | --- | --- |
-| **Method injection**: `run(input, gateway)` | Tham số phương thức, thường mang kiểu interface | Bên gọi hoặc composition root | Dễ nhìn thấy, thay thế theo mỗi lần gọi |
-| **Tự khởi tạo**: `new DemoPaymentGateway()` trong `run` | Thân phương thức, tham chiếu trực tiếp lớp cụ thể | Chính phương thức | Gắn logic nghiệp vụ với quyết định tạo đối tượng |
-| **Tự tra cứu**: `GatewayRegistry.get()` trong `run` | Thân phương thức qua registry/service locator/global | Registry và cấu hình toàn cục; phương thức quyết định tra cứu | Dependency bị che trong chữ ký; test phụ thuộc trạng thái bên ngoài |
+| **Method injection**: `run(input, gateway)` | Method parameter, typically typed as an interface | The caller or composition root | Clearly visible, swappable per call |
+| **Self-instantiation**: `new DemoPaymentGateway()` inside `run` | Method body, referencing a concrete class directly | The method itself | Couples business logic to object creation decisions |
+| **Self-lookup**: `GatewayRegistry.get()` inside `run` | Method body via registry/service locator/global | Registry and global configuration; the method decides to look it up | Dependency is hidden from the signature; tests depend on external state |
 
-Sơ đồ về **quyền quyết định lắp ghép**:
+Diagram of **wiring authority**:
 
 ```mermaid
 flowchart TD
-    Root["Composition root / bên gọi"]
-    Impl["PaymentGateway đã được chọn và tạo"]
+    Root["Composition root / caller"]
+    Impl["PaymentGateway already chosen and created"]
     Inject["checkout(..., gateway)"]
-    New["checkout(...) tự new"]
-    Locator["checkout(...) tự tra registry"]
+    New["checkout(...) calls new itself"]
+    Locator["checkout(...) queries registry itself"]
     Registry["Service locator / registry"]
-    Concrete["Lớp gateway cụ thể"]
+    Concrete["Concrete gateway class"]
 
-    Root -->|"tạo, chọn"| Impl
-    Root -->|"truyền tham số"| Inject
-    Impl -->|"được sử dụng"| Inject
-    New -->|"quyết định tạo"| Concrete
-    Locator -->|"tìm ngầm"| Registry
-    Registry -->|"trả về instance"| Locator
+    Root -->|"creates, selects"| Impl
+    Root -->|"passes parameter"| Inject
+    Impl -->|"is used by"| Inject
+    New -->|"decides to create"| Concrete
+    Locator -->|"implicitly looks up"| Registry
+    Registry -->|"returns instance"| Locator
 ```
 
-Điểm quyết định không phải sự có mặt của từ khóa `new` ở bất cứ đâu trong chương trình. **Một nơi nào đó vẫn phải tạo đối tượng.** Vấn đề là quyết định tạo và chọn implementation có được đặt trong chính phần mã nghiệp vụ sử dụng dependency hay được chuyển ra **composition root** hoặc thành phần cấp dependency có trách nhiệm rõ ràng.
+The deciding factor is not the presence of the `new` keyword anywhere in the program. **Somewhere still has to create objects.** The question is whether the decision to create and choose implementations sits inside the business code using the dependency, or is moved out to the **composition root** or a dependency-providing component with clear responsibility.
 
-## 3. Ví dụ Java thuần: so sánh ba phương thức thực thi cùng nghiệp vụ
+## 3. Plain Java example: comparing three methods executing the same logic
 
-Đặt mã sau trong file `MethodInjectionDemo.java`. Ví dụ chạy độc lập, không cần framework hoặc DI container.
+Put the following code in `MethodInjectionDemo.java`. The example runs standalone without any framework or DI container.
 
 ```java
 import java.util.Objects;
@@ -111,7 +111,7 @@ public class MethodInjectionDemo {
         }
     }
 
-    // Cách A: dependency là tham số được truyền từ bên ngoài.
+    // Approach A: dependency is a parameter passed from outside.
     static final class InjectedCheckoutService {
         String checkout(String orderId, long amountVnd,
                         PaymentGateway gateway) {
@@ -120,7 +120,7 @@ public class MethodInjectionDemo {
         }
     }
 
-    // Cách B: phương thức tự tạo gateway cụ thể mỗi lần gọi.
+    // Approach B: method creates a concrete gateway itself on each call.
     static final class SelfCreatingCheckoutService {
         String checkout(String orderId, long amountVnd) {
             PaymentGateway gateway = new DemoPaymentGateway();
@@ -128,7 +128,7 @@ public class MethodInjectionDemo {
         }
     }
 
-    // Ví dụ service locator đơn giản để thấy dependency bị ẩn.
+    // Simple service locator example to show how the dependency is hidden.
     static final class GatewayRegistry {
         private static PaymentGateway current;
 
@@ -142,7 +142,7 @@ public class MethodInjectionDemo {
         }
     }
 
-    // Cách C: phương thức tự tra cứu gateway đã đăng ký ở nơi khác.
+    // Approach C: method looks up a gateway registered elsewhere.
     static final class LocatingCheckoutService {
         String checkout(String orderId, long amountVnd) {
             return GatewayRegistry.get().charge(orderId, amountVnd);
@@ -150,7 +150,7 @@ public class MethodInjectionDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root cho cách A: chọn, tạo và truyền dependency.
+        // Composition root for approach A: select, create, and pass dependency.
         PaymentGateway sharedGateway = new DemoPaymentGateway();
         InjectedCheckoutService injected = new InjectedCheckoutService();
 
@@ -162,7 +162,7 @@ public class MethodInjectionDemo {
         System.out.println(selfCreating.checkout("O-103", 120_000));
         System.out.println(selfCreating.checkout("O-104", 150_000));
 
-        // Chỉ để minh họa service locator, không phải cách khuyến nghị.
+        // Only to illustrate service locator; not a recommended pattern.
         GatewayRegistry.set(new DemoPaymentGateway());
         LocatingCheckoutService locating = new LocatingCheckoutService();
         System.out.println(locating.checkout("O-105", 120_000));
@@ -170,14 +170,14 @@ public class MethodInjectionDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac MethodInjectionDemo.java
 java MethodInjectionDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 PAY-O-101-1
@@ -187,15 +187,15 @@ PAY-O-104-1
 PAY-O-105-1
 ```
 
-### 3.1. Vì sao kết quả khác nhau?
+### 3.1. Why do the results differ?
 
-- Hai lần gọi `InjectedCheckoutService.checkout` nhận **cùng một instance** `sharedGateway` nên bộ đếm của gateway tăng từ 1 lên 2. Sử dụng chung là quyết định của **bên gọi**.
-- Hai lần gọi `SelfCreatingCheckoutService.checkout` mỗi lần `new DemoPaymentGateway()` nên mỗi gateway riêng bắt đầu với bộ đếm 0. Phương thức đã quyết định cả **kiểu cụ thể** lẫn **cách tạo mới theo lần gọi**.
-- `LocatingCheckoutService.checkout` không có tham số gateway nhưng vẫn phụ thuộc vào nó. Nếu chưa cấu hình `GatewayRegistry`, phương thức ném lỗi ở lúc chạy; chữ ký không báo cho bên gọi biết yêu cầu này.
+- Both calls to `InjectedCheckoutService.checkout` receive **the same instance** `sharedGateway`, so the gateway's counter increases from 1 to 2. Sharing is a decision made by the **caller**.
+- Both calls to `SelfCreatingCheckoutService.checkout` run `new DemoPaymentGateway()` each time, so each separate gateway starts with a counter of 0. The method decided both the **concrete type** and **per-call instantiation**.
+- `LocatingCheckoutService.checkout` has no gateway parameter yet still depends on it. If `GatewayRegistry` has not been configured, the method throws an error at runtime; the signature does not warn callers of this requirement.
 
-Ví dụ dùng bộ đếm để làm rõ **danh tính và phạm vi dùng chung của đối tượng**; không có nghĩa rằng cổng thanh toán thật nên tạo mã giao dịch bằng bộ đếm trong bộ nhớ.
+The example uses a counter to highlight **object identity and sharing scope**; it does not imply a real payment gateway should generate transaction IDs using an in-memory counter.
 
-### 3.2. Quan hệ phụ thuộc giữa các kiểu
+### 3.2. Dependency relationships between types
 
 ```mermaid
 flowchart LR
@@ -207,20 +207,20 @@ flowchart LR
     Registry["GatewayRegistry"]
     Root["main / composition root"]
 
-    Injected -->|"tham số + gọi API"| Gateway
+    Injected -->|"parameter + calls API"| Gateway
     SelfCreating -->|"new"| Demo
     Demo -.->|"implements"| Gateway
-    Locating -->|"gọi get()"| Registry
-    Registry -->|"lưu, trả về"| Gateway
-    Root -->|"new + truyền"| Demo
-    Root -->|"new + gọi"| Injected
+    Locating -->|"calls get()"| Registry
+    Registry -->|"stores, returns"| Gateway
+    Root -->|"new + passes"| Demo
+    Root -->|"new + calls"| Injected
 ```
 
-Dù interface `PaymentGateway` xuất hiện trong cả hệ thống, **phương thức tự tạo** vẫn tham chiếu trực tiếp đến implementation `DemoPaymentGateway`. **Phương thức tra cứu** chỉ đưa quan hệ phụ thuộc qua một lớp trung gian: thông tin bắt buộc về gateway không còn nằm trong chữ ký `checkout`.
+Even though the `PaymentGateway` interface exists in the system, the **self-creating method** still references the `DemoPaymentGateway` implementation directly. The **lookup method** merely routes the dependency through an intermediary layer: the required gateway information no longer appears in the `checkout` signature.
 
-## 4. Method injection không phải “tạo dependency bằng phương thức”
+## 4. Method injection is not "creating dependencies via a method"
 
-Trong thực hành DI, “method injection” thường chỉ việc **cung cấp dependency cho một phương thức qua tham số**. Một số framework cũng dùng tên gọi liên quan đến phương thức setter hoặc cơ chế gọi phương thức cấu hình do container thực hiện; cần đọc định nghĩa cụ thể của framework. Trong bài học Java thuần này, ta xét chủ yếu **dependency được truyền qua tham số mỗi lần gọi**.
+In DI practice, "method injection" usually refers to **supplying a dependency to a method via a parameter**. Some frameworks also use related names for setters or container-invoked configuration methods; always check the specific framework's definition. In this plain Java lesson, we primarily examine **dependencies passed via parameters on each call**.
 
 ```java
 void exportReport(Report report, ReportWriter writer) {
@@ -228,16 +228,16 @@ void exportReport(Report report, ReportWriter writer) {
 }
 ```
 
-Ở đây:
+Here:
 
-- `report` chủ yếu là dữ liệu của thao tác.
-- `writer` là cộng tác viên cung cấp hành vi ghi báo cáo.
-- Phương thức **sử dụng** `writer`, còn trách nhiệm lựa chọn và tạo nó thuộc về bên gọi.
-- Nếu `writer` có tài nguyên cần đóng, việc truyền tham số **không tự chuyển quyền sở hữu**. Phải có hợp đồng ai quản lý vòng đời.
+- `report` is primarily the data for the operation.
+- `writer` is the collaborator providing report-writing behavior.
+- The method **uses** `writer`, while the responsibility for selecting and creating it belongs to the caller.
+- If `writer` holds resources that must be closed, passing the parameter **does not automatically transfer ownership**. There must be a contract specifying who manages its lifecycle.
 
-Ngay cả khi bên gọi tự viết `service.exportReport(report, new FileReportWriter(...))`, dependency vẫn được truyền qua tham số của phương thức nhận. Tuy nhiên, nơi gọi lúc này đã gắn với implementation cụ thể; quyết định khởi tạo nên đặt ở ranh giới lắp ghép thích hợp nếu cần thay thế hoặc quản lý tài nguyên.
+Even if a caller writes `service.exportReport(report, new FileReportWriter(...))`, the dependency is still passed via a parameter to the receiving method. However, the call site itself is now tied to a concrete implementation; instantiation decisions should be placed at an appropriate wiring boundary if substitution or resource management is needed.
 
-### Cách truyền vào không quyết định phạm vi sống
+### Passing a parameter does not determine lifetime scope
 
 ```java
 PaymentGateway first = new DemoPaymentGateway();
@@ -248,22 +248,22 @@ service.checkout("O-202", 200_000, second);
 service.checkout("O-203", 300_000, first);
 ```
 
-Cùng một phương thức nhận tham số có thể dùng instance khác nhau theo từng lần gọi hoặc dùng lại một instance. **Method injection không mặc nhiên có scope “transient”**; nơi tạo và truyền dependency quyết định việc đó.
+The same parameterized method can use different instances per call or reuse a single instance. **Method injection does not inherently imply a "transient" scope**; the place that creates and passes the dependency decides that.
 
-## 5. Constructor injection hay method injection?
+## 5. Constructor injection or method injection?
 
-Cả hai đều có thể tách việc dùng dependency khỏi việc tạo nó. Sự khác biệt chính nằm ở **thời gian và phạm vi mà đối tượng nhận giữ dependency**.
+Both can separate using a dependency from creating it. The main difference lies in **how long and over what scope the receiving object retains the dependency**.
 
-| Tiêu chí | Constructor injection | Method injection |
+| Criterion | Constructor injection | Method injection |
 | --- | --- | --- |
-| Cách cung cấp | `new Service(gateway)` | `service.run(input, gateway)` |
-| Thời điểm cung cấp | Khi tạo service | Mỗi lần gọi phương thức |
-| Phù hợp | Dependency bắt buộc và ổn định cho hầu hết vòng đời service | Dependency thay đổi theo thao tác, hoặc chỉ một phương thức cần |
-| Chữ ký bộc lộ | Yêu cầu để tạo instance hợp lệ | Yêu cầu để thực hiện từng thao tác |
-| Cách sử dụng | Service thường lưu ở field | Phương thức có thể chỉ dùng trong lần gọi |
-| Rủi ro thiết kế | Giữ phụ thuộc có vòng đời ngắn trong service sống dài | Danh sách tham số dài; bên gọi phải cung cấp đầy đủ |
+| Provision style | `new Service(gateway)` | `service.run(input, gateway)` |
+| Provision timing | When creating the service | On each method invocation |
+| Suitable for | Required dependencies stable for most of the service's lifecycle | Dependencies varying by operation, or needed by only one method |
+| Signature reveals | Requirements to create a valid instance | Requirements to perform each operation |
+| Usage pattern | Service typically stores it in a field | Method may use it only during the call |
+| Design risk | Retaining short-lived dependencies inside a long-lived service | Long parameter lists; callers must supply everything |
 
-Ví dụ chuyển từ method injection sang constructor injection khi gateway là cộng tác viên ổn định:
+Example switching from method injection to constructor injection when the gateway is a stable collaborator:
 
 ```java
 final class CheckoutService {
@@ -279,15 +279,15 @@ final class CheckoutService {
 }
 ```
 
-Trong đoạn trên, `PaymentGateway` thuộc bộ phụ thuộc bắt buộc của **instance `CheckoutService`**. Ngược lại, nếu mỗi giao dịch chủ động chọn gateway khác nhau theo đầu vào được phép, method injection có thể diễn đạt sự thay đổi đó dễ hơn.
+In the snippet above, `PaymentGateway` belongs to the required dependency set of the **`CheckoutService` instance**. Conversely, if each transaction actively chooses a different gateway based on allowed input, method injection can express that variation more easily.
 
-**Không nên dùng method injection chỉ để né việc khai báo dependency bắt buộc trong constructor.** Nếu service luôn cần cùng một dependency ở mọi lần gọi, việc phải truyền nó lặp lại có thể làm API rườm rà. Tương tự, không nên đẩy một dependency sống theo request vào constructor của singleton sống suốt ứng dụng.
+**Do not use method injection merely to avoid declaring required dependencies in the constructor.** If a service always needs the exact same dependency on every call, forcing repeated parameter passing makes the API cumbersome. Similarly, do not push a request-scoped dependency into the constructor of an application-lived singleton.
 
-## 6. Kiểm thử: hành vi tường minh dễ cô lập hơn
+## 6. Testing: explicit behavior is easier to isolate
 
-Với method injection, bài test có thể tự tạo test double và đưa nó vào một lời gọi. Không cần thay đổi biến toàn cục hay dựng registry.
+With method injection, a test can create a test double itself and pass it into a single call. There is no need to modify global variables or set up a registry.
 
-Tạo file `MethodInjectionTest.java` trong cùng thư mục với `MethodInjectionDemo.java`:
+Create `MethodInjectionTest.java` in the same directory as `MethodInjectionDemo.java`:
 
 ```java
 public class MethodInjectionTest {
@@ -325,37 +325,37 @@ public class MethodInjectionTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac MethodInjectionDemo.java MethodInjectionTest.java
 java MethodInjectionTest
 ```
 
-Kết quả: `PASS`.
+Output: `PASS`.
 
-Bài test này chứng minh đúng một điều: `InjectedCheckoutService` dùng **đối tượng gateway được truyền vào** để xử lý giao dịch. Vì fake là đối tượng do bài test kiểm soát, nó có thể ghi lại tham số và số lần gọi mà không kết nối cổng thanh toán thật.
+This test proves one exact thing: `InjectedCheckoutService` uses the **passed-in gateway object** to process the transaction. Because the fake is an object controlled by the test, it can record arguments and call counts without connecting to a real payment gateway.
 
-Với `SelfCreatingCheckoutService`, muốn làm việc tương tự phải thay đổi thiết kế, can thiệp quá trình tạo đối tượng hoặc dùng kỹ thuật kiểm thử phức tạp hơn. Với `LocatingCheckoutService`, bài test có thể gọi `GatewayRegistry.set(fake)` nhưng sẽ sửa **trạng thái dùng chung**: test khác có thể chịu ảnh hưởng nếu không khôi phục trạng thái. Khi chạy song song, một registry mutable toàn cục còn tạo nguy cơ đua dữ liệu.
+With `SelfCreatingCheckoutService`, doing the same thing requires changing the design, intercepting object creation, or using more complex testing techniques. With `LocatingCheckoutService`, the test can call `GatewayRegistry.set(fake)` but will mutate **shared state**: other tests can be affected if state is not restored. Under parallel execution, a mutable global registry also introduces data race hazards.
 
-## 7. Phương thức “tự lấy” qua factory được inject: trường hợp khác cần hiểu đúng
+## 7. Methods "fetching" via an injected factory: a distinct case to understand properly
 
-Không phải mọi lời gọi tạo đối tượng **bên trong** một phương thức đều vi phạm DI. Có sự khác biệt lớn giữa:
+Not every call creating an object **inside** a method violates DI. There is a major difference between:
 
 ```java
-// Phụ thuộc ẩn và bị gắn với nơi sử dụng:
+// Hidden dependency coupled to the usage site:
 InputStream input = GlobalStorage.open("orders.csv");
 ```
 
-và:
+and:
 
 ```java
-// Factory là dependency tường minh đã được inject:
-// input được tạo theo nhu cầu của thao tác.
+// Factory is an explicit injected dependency:
+// input is created according to the operation's needs.
 InputStream input = sourceFactory.open("orders.csv");
 ```
 
-Ví dụ Java thuần sau làm rõ sự khác biệt:
+The following plain Java example clarifies the difference:
 
 ```java
 import java.io.IOException;
@@ -374,7 +374,7 @@ final class ImportService {
     }
 
     long countBytes(String name) throws IOException {
-        // Mở một resource cho thao tác này, rồi đóng đúng phạm vi.
+        // Open a resource for this operation, then close it within the proper scope.
         try (InputStream input = sourceFactory.open(name)) {
             long count = 0;
             while (input.read() != -1) {
@@ -386,21 +386,21 @@ final class ImportService {
 }
 ```
 
-Ở đây `ImportService` **có yêu cầu phụ thuộc rõ ràng** là `SourceFactory`, được cung cấp qua constructor. Phương thức `countBytes` chủ động yêu cầu factory tạo một `InputStream` mới khi cần; nhưng nó **không quyết định implementation của factory**. Nó cũng sở hữu stream vừa nhận **theo hợp đồng giả định của `SourceFactory.open`** và đóng bằng `try-with-resources`.
+Here `ImportService` **has an explicit dependency requirement** on `SourceFactory`, supplied via its constructor. The `countBytes` method actively asks the factory to create a new `InputStream` when needed; yet it **does not decide the factory's implementation**. It also owns the stream it receives **under the assumed contract of `SourceFactory.open`** and closes it via `try-with-resources`.
 
-Để thiết kế này đúng, tài liệu hợp đồng của `SourceFactory.open` phải quy định rằng stream được trả về thuộc quyền quản lý của bên gọi và phải được đóng. Nếu factory trả về một tài nguyên dùng chung không được phép đóng, quy ước trên sẽ không còn hợp lệ.
+For this design to be sound, the contract documentation of `SourceFactory.open` must specify that the returned stream becomes the caller's responsibility and must be closed. If the factory returns a shared resource that must not be closed, that convention would no longer hold.
 
-Cách này đặc biệt hữu ích với tài nguyên cần tạo riêng theo thao tác như stream, transaction, session hoặc đối tượng gắn với request. **DI container không bắt buộc**: composition root có thể truyền một implementation của `SourceFactory` bằng Java thuần.
+This approach is especially useful for resources that must be created per operation, such as streams, transactions, sessions, or request-bound objects. **A DI container is not required**: the composition root can pass a `SourceFactory` implementation in plain Java.
 
-### Khi nào `new` trong phương thức vẫn hợp lý?
+### When is `new` inside a method still reasonable?
 
-`new` không phải tín hiệu lỗi tự động. Tạo đối tượng dữ liệu cục bộ như `new StringBuilder()` hoặc `new ArrayList<>()` thường là chi tiết triển khai bình thường. Điểm cần xem xét là **đối tượng được tạo có phải một cộng tác viên bên ngoài/điểm tích hợp cần thay thế, kiểm soát hoặc quản lý vòng đời hay không**. Ví dụ, một adapter kết nối database cần chính sách cấu hình khác với một bộ đệm tạm chỉ sống trong một lần gọi.
+`new` is not an automatic error signal. Creating local data objects such as `new StringBuilder()` or `new ArrayList<>()` is usually a normal implementation detail. What to examine is **whether the created object is an external collaborator/integration point that needs to be substituted, controlled, or lifecycle-managed**. For instance, a database connection adapter requires a different configuration policy than a temporary buffer living only within one call.
 
-## 8. Vòng đời, sử dụng chung và tính an toàn khi truyền phụ thuộc
+## 8. Lifecycle, sharing, and safety when passing dependencies
 
-Truyền dependency qua phương thức là truyền **giá trị tham chiếu**. Nó không tạo bản sao của đối tượng, không tự đóng tài nguyên và cũng không chuyển quyền sở hữu theo quy tắc ngôn ngữ Java.
+Passing a dependency to a method passes a **reference value**. It does not copy the object, does not automatically close resources, and does not transfer ownership under Java language rules.
 
-Giả sử hai lời gọi dùng cùng gateway:
+Suppose two calls use the same gateway:
 
 ```java
 PaymentGateway gateway = new DemoPaymentGateway();
@@ -408,21 +408,21 @@ service.checkout("O-301", 100_000, gateway);
 service.checkout("O-302", 200_000, gateway);
 ```
 
-Cả hai cùng quan sát trạng thái của một instance. Nếu gateway có trạng thái thay đổi, cần xem xét an toàn luồng khi gọi đồng thời. Nếu gateway có `close()` hoặc nắm giữ kết nối, phải chỉ rõ **ai tạo, ai sử dụng và ai đóng**. Phương thức chỉ nhận tham chiếu thường được hiểu là *mượn* dependency theo hợp đồng; nó không nên tự đóng dependency dùng chung do bên gọi quản lý.
+Both observe the state of a single instance. If the gateway has mutable state, thread safety under concurrent calls must be considered. If the gateway has `close()` or holds connections, you must specify **who creates, who uses, and who closes**. A method that only receives a reference is normally understood to *borrow* the dependency per contract; it should not close a shared dependency managed by the caller.
 
-| Trường hợp | Gợi ý thiết kế | Điều phải bảo đảm |
+| Case | Design suggestion | What must be guaranteed |
 | --- | --- | --- |
-| Cùng một gateway dùng cho nhiều thao tác | Constructor injection hoặc truyền một instance vào nhiều lần gọi | Gateway phù hợp với chia sẻ trạng thái và concurrency |
-| Mỗi thao tác cần gateway khác nhau | Method injection | Bên gọi chọn đúng implementation và quản lý vòng đời |
-| Mỗi thao tác cần một stream mới | Inject factory, tạo stream trong phạm vi thao tác | Hợp đồng factory xác định bên đóng stream |
-| Service sống lâu nhưng tài nguyên chỉ sống theo request | Truyền theo lời gọi hoặc dùng factory/provider theo scope | Không lưu giữ tham chiếu sau khi request kết thúc |
-| Dependency có cấu hình nhạy cảm hoặc tài nguyên đắt tiền | Tạo/lắp ghép ở ranh giới có trách nhiệm | Không tự ý khởi tạo lặp trong mỗi lời gọi |
+| Same gateway used for multiple operations | Constructor injection or pass one instance across multiple calls | Gateway is suitable for shared state and concurrency |
+| Each operation needs a different gateway | Method injection | Caller picks the right implementation and manages lifecycle |
+| Each operation needs a fresh stream | Inject a factory, create stream within operation scope | Factory contract specifies who closes the stream |
+| Long-lived service, yet resource only lives per request | Pass per call or use scoped factory/provider | Do not retain references after the request ends |
+| Dependency with sensitive configuration or expensive resources | Create/wire at a responsible boundary | Do not arbitrarily instantiate repeatedly on every call |
 
-Một **composition root** là nơi khởi tạo các cộng tác viên chính, quyết định cách chia sẻ và đưa chúng vào consumer. Khi mở rộng sang DI container, container có thể giúp tạo instance và quản lý scope, nhưng trách nhiệm xác định ranh giới vẫn thuộc về thiết kế ứng dụng.
+A **composition root** is where core collaborators are instantiated, sharing is decided, and they are handed to consumers. When scaling up to a DI container, the container can help instantiate objects and manage scopes, yet responsibility for defining boundaries remains with the application design.
 
-## 9. Cách đọc và cải tiến mã đang “tự lấy” dependency
+## 9. How to read and improve code that "fetches" dependencies itself
 
-Nếu bắt gặp một phương thức như sau:
+If you encounter a method like this:
 
 ```java
 public void sendReceipt(String orderId) {
@@ -431,16 +431,16 @@ public void sendReceipt(String orderId) {
 }
 ```
 
-Hãy phân tích tuần tự:
+Analyze it step by step:
 
-1. **Xác định cộng tác viên**: `EmailSender` là service dùng để gửi biên nhận.
-2. **Tìm quyết định lấy dependency**: lời gọi `getInstance()` nằm ngay trong phương thức; đây là quan hệ ẩn với singleton/service locator.
-3. **Xác định scope thật**: sender được dùng chung hay giữ tài nguyên? Ai đóng? Mã hiện tại không cho câu trả lời rõ ràng.
-4. **Chọn điểm truyền dependency**: nếu sender ổn định suốt đời đối tượng xử lý, dùng constructor injection; nếu thay đổi theo mỗi thao tác, cân nhắc tham số phương thức.
-5. **Đưa quyết định chọn implementation ra ngoài**: composition root hoặc bên gọi cấp sender.
-6. **Viết test bằng fake**: xác minh đúng phương thức, dữ liệu và số lần gọi mà không dùng singleton toàn cục.
+1. **Identify the collaborator**: `EmailSender` is the service used to send receipts.
+2. **Find the dependency-acquisition decision**: the `getInstance()` call sits right inside the method; this is a hidden relationship with a singleton/service locator.
+3. **Determine the true scope**: is the sender shared or holding resources? Who closes it? The current code gives no clear answer.
+4. **Choose the dependency injection point**: if the sender is stable throughout the handler object's lifetime, use constructor injection; if it changes per operation, consider a method parameter.
+5. **Move implementation selection outside**: the composition root or caller supplies the sender.
+6. **Write tests using a fake**: verify the right method, data, and call count without using a global singleton.
 
-Chuyển thành method injection khi cần lựa chọn sender theo từng lần gọi:
+Refactor to method injection when sender selection needs to vary per call:
 
 ```java
 public void sendReceipt(String orderId, EmailSender sender) {
@@ -449,22 +449,22 @@ public void sendReceipt(String orderId, EmailSender sender) {
 }
 ```
 
-*Các đoạn `EmailSender` và `EmailSenderSingleton` ở mục này minh họa kỹ thuật refactor; chúng không thuộc chương trình chạy độc lập ở mục 3.*
+*The `EmailSender` and `EmailSenderSingleton` snippets in this section illustrate the refactoring technique; they do not belong to the standalone runnable program in section 3.*
 
-Việc thay đổi chữ ký có thể buộc cập nhật các bên gọi. Chính chi phí đó thường cho thấy dependency trước đây đã bị **che giấu**: nay yêu cầu cung cấp sender được thể hiện trực tiếp tại nơi sử dụng.
+Changing the signature may require updating callers. That very cost often reveals that the dependency was previously **hidden**: now the requirement to supply a sender is expressed directly at the usage site.
 
-### Những nhầm lẫn thường gặp
+### Common misconceptions
 
-- **“Có interface là đã có DI.”** Không đủ: nếu phương thức vẫn tự `new` hoặc tra một implementation cụ thể, quyền chọn phụ thuộc vẫn nằm tại nơi sử dụng.
-- **“Truyền tham số luôn là method injection.”** Tham số dữ liệu không nhất thiết là dependency. Method injection có ý nghĩa khi đối tượng được truyền cung cấp năng lực mà consumer cần dùng và được lắp ghép từ bên ngoài.
-- **“Phương thức tự lấy qua registry thì không còn phụ thuộc.”** Phụ thuộc vẫn tồn tại, chỉ không hiện trên API.
-- **“Nếu dùng factory thì phải tự tạo mọi thứ trong service.”** Service có thể nhận factory qua DI và yêu cầu tạo tài nguyên ở thời điểm cần. Cần hiểu rõ quyền sở hữu của tài nguyên được trả về.
-- **“Truyền dependency là tự động chuyển ownership.”** Java chỉ truyền giá trị tham chiếu; trách nhiệm đóng phụ thuộc vào hợp đồng và vòng đời.
-- **“Method injection thay thế constructor injection trong mọi trường hợp.”** Hai cách giải quyết nhu cầu khác nhau: theo từng lời gọi và theo đời service.
+- **"Having an interface means you already have DI."** Not enough: if the method still calls `new` or looks up a concrete implementation itself, dependency selection still resides at the usage site.
+- **"Passing parameters is always method injection."** Data parameters are not necessarily dependencies. Method injection applies when the passed object provides a capability the consumer needs and is wired from outside.
+- **"A method looking it up via a registry has no dependency."** The dependency still exists; it just does not appear on the API.
+- **"If you use a factory, you have to create everything yourself inside the service."** A service can receive a factory via DI and request resource creation when needed. You must clearly understand ownership of the returned resource.
+- **"Passing a dependency automatically transfers ownership."** Java only passes reference values; closing responsibility depends on contracts and lifecycle.
+- **"Method injection replaces constructor injection in all cases."** The two solve different needs: per-call versus per-service-lifetime.
 
-## 10. Bài tập thực hành và tự đánh giá
+## 10. Practice exercises and self-assessment
 
-**Bài 1 — Phân loại.** Xác định dependency tường minh hay bị ẩn và ai chọn implementation:
+**Exercise 1 — Classification.** Determine whether the dependency is explicit or hidden, and who chooses the implementation:
 
 ```java
 // A
@@ -485,16 +485,16 @@ void print(Receipt receipt) {
 }
 ```
 
-**Gợi ý:** A nhận dependency từ bên gọi; B tự tra cứu; C tự tạo lớp cụ thể. `Receipt` là dữ liệu. B và C có dependency đối với printer dù chữ ký không cho thấy.
+**Hint:** A receives the dependency from the caller; B looks it up itself; C creates a concrete class itself. `Receipt` is data. B and C both have a dependency on the printer even though their signatures do not show it.
 
-**Bài 2 — Thay implementation.** Từ `MethodInjectionDemo`, tạo một implementation `PaymentGateway` trả về `"FAKE-OK"`. Truyền nó vào `InjectedCheckoutService.checkout`; xác minh không cần sửa `InjectedCheckoutService`. Thử làm điều tương tự với `SelfCreatingCheckoutService` và ghi lại vì sao không thực hiện được bằng cách thay tham số.
+**Exercise 2 — Swapping implementations.** Starting from `MethodInjectionDemo`, create a `PaymentGateway` implementation that returns `"FAKE-OK"`. Pass it into `InjectedCheckoutService.checkout`; verify that `InjectedCheckoutService` needs no changes. Try doing the same with `SelfCreatingCheckoutService` and note why it cannot be done by swapping a parameter.
 
-**Bài 3 — Phân tích scope.** Một phương thức `generateReport(report, writer)` nhận writer từ bên gọi. Bên gọi truyền cùng writer cho năm báo cáo và đóng writer sau báo cáo cuối. Phương thức có nên tự đóng writer sau mỗi báo cáo không? **Gợi ý:** không, nếu hợp đồng là mượn writer; bên gọi đang sở hữu và cần sử dụng nó cho các báo cáo tiếp theo.
+**Exercise 3 — Scope analysis.** A method `generateReport(report, writer)` receives a writer from the caller. The caller passes the same writer for five reports and closes the writer after the last report. Should the method close the writer after each report? **Hint:** no, if the contract is borrowing the writer; the caller owns it and needs to reuse it for subsequent reports.
 
-**Bài 4 — Chọn cách truyền.** Một `AuditService` luôn ghi sự kiện qua cùng một `AuditLog` trong toàn bộ vòng đời. Một `ExportService` lại nhận `OutputStream` khác nhau theo từng file. **Gợi ý:** `AuditLog` thường phù hợp với constructor injection; `OutputStream` có thể được truyền theo mỗi lần gọi hoặc tạo từ factory đã inject, kèm hợp đồng đóng rõ ràng.
+**Exercise 4 — Choosing the injection method.** An `AuditService` always records events through the same `AuditLog` across its entire lifecycle. An `ExportService` receives a different `OutputStream` for each file. **Hint:** `AuditLog` usually fits constructor injection; `OutputStream` can be passed per call or created from an injected factory, accompanied by a clear closing contract.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Để phân biệt **phương thức nhận đối tượng được tạo sẵn** với **phương thức tự lấy phụ thuộc**, đừng chỉ xem phương thức có gọi được API hay không. Hãy tìm **ai quyết định implementation, ai tạo instance, ai truyền tham chiếu và ai quản lý vòng đời**.
+To distinguish **a method receiving a pre-created object** from **a method fetching dependencies itself**, do not merely check whether the method calls an API. Look for **who decides the implementation, who creates the instance, who passes the reference, and who manages the lifecycle**.
 
-Khi dependency được truyền qua tham số, phương thức nêu rõ cộng tác viên cần dùng và có thể được kiểm thử bằng Java thuần với fake. Khi phương thức tự `new` hoặc tra cứu qua registry, một phần quyết định lắp ghép nằm ẩn bên trong logic sử dụng. Constructor injection, method injection và factory đã inject giúp đặt trách nhiệm đó tại ranh giới thích hợp, thực hiện tinh thần **Dependency Injection và Inversion of Control** trước khi mở rộng sang DI container.
+When a dependency is passed via a parameter, the method clearly states the collaborator it needs and can be tested in plain Java with a fake. When a method calls `new` or looks up via a registry itself, part of the wiring decision stays hidden inside the usage logic. Constructor injection, method injection, and injected factories help place that responsibility at the right boundary, embodying **Dependency Injection and Inversion of Control** before scaling up to a DI container.

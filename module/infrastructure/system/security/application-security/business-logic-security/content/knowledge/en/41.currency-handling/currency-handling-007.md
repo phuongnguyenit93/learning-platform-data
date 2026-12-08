@@ -1,140 +1,140 @@
-# Currency conversion audit — Kiểm toán chuyển đổi tiền tệ
+# Currency conversion audit
 
-## 1. Mục tiêu của kiểm toán chuyển đổi
+## 1. Objectives of conversion auditing
 
-Trong chương **Currency Handling**, kiểm toán chuyển đổi tiền tệ là khả năng giải thích và kiểm chứng một giao dịch đổi tiền từ ý định ban đầu đến hiệu ứng đã ghi nhận. Chỉ lưu hai số “đã trừ” và “đã cộng” không đủ để biết hệ thống có dùng đúng báo giá, đúng phí, đúng người hưởng và đúng quy tắc làm tròn hay không.
+In the **Currency Handling** chapter, currency conversion auditing is the ability to explain and verify a conversion transaction from initial intent through recorded effects. Storing only the two numbers "debited" and "credited" is not enough to prove whether the system used the right quote, fees, beneficiary, and rounding rules.
 
-Một hồ sơ chuyển đổi cần trả lời được:
+A conversion record must be able to answer:
 
-- Ai được phép sử dụng tài khoản nguồn và ghi có tài khoản đích?
-- Người dùng đã chấp nhận báo giá và điều kiện nào?
-- Tỷ giá có chiều gì, áp dụng cho số tiền trước hay sau phí?
-- Quy tắc tính toán nào tạo ra số tiền cuối cùng?
-- Giao dịch đã được thực thi một lần, đang chờ hay chưa rõ kết quả?
-- Sổ cái, nhà cung cấp và dữ liệu báo cáo có đang mô tả cùng một hiệu ứng?
+- Who was authorized to debit the source account and credit the destination account?
+- Which quote and terms did the user accept?
+- What was the exchange rate direction, and did it apply before or after fees?
+- Which calculation rules produced the final amount?
+- Was the transaction executed once, pending, or of unknown outcome?
+- Do the ledger, provider, and reporting data describe the exact same effect?
 
-Đây là một cơ chế bảo vệ logic nghiệp vụ. Nó giúp phát hiện sửa tỷ giá, đổi mã tiền, dùng lại báo giá, bỏ qua bước chấp thuận hoặc tạo nhiều hiệu ứng từ một yêu cầu. Hồ sơ kiểm toán không thay thế các kiểm tra đó; nó phải được tạo từ chính luồng đã thực thi chúng.
+This is a business logic security control. It helps detect rate tampering, currency code swapping, quote reuse, skipped approvals, or multiple effects from a single request. Audit records do not replace those checks; they must be produced by the exact flow that enforces them.
 
-## 2. Phân biệt các loại tiền và tỷ giá
+## 2. Distinguishing currency types and rates
 
-### 2.1. Không dùng một trường `currency` cho mọi ý nghĩa
+### 2.1. Do not use one `currency` field for every meaning
 
-Một giao dịch có thể đồng thời liên quan:
+A single transaction may concurrently involve:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Tiền nguồn | Loại tiền bị ghi giảm ở tài khoản nguồn |
-| Tiền đích | Loại tiền được ghi tăng ở tài khoản nhận |
-| Tiền thu phí | Loại tiền dùng để thu từng khoản phí |
-| Tiền thanh toán với nhà cung cấp | Loại tiền thực sự được quyết toán trên kênh bên ngoài |
-| Tiền báo cáo | Loại tiền dùng để tổng hợp hoặc định giá báo cáo |
+| Source currency | Currency debited from the source account |
+| Target currency | Currency credited to the receiving account |
+| Fee currency | Currency used to collect each fee |
+| Provider settlement currency | Currency actually settled on the external rail |
+| Reporting currency | Currency used for aggregation or reporting valuation |
 
-Không được dùng tỷ giá báo cáo để thay thế tỷ giá đã cam kết với khách hàng. Tương tự, số tiền quyết toán thực tế ở nhà cung cấp không nhất thiết bằng một ước tính nội bộ trước khi giao dịch hoàn tất.
+Never substitute a reporting rate for the rate committed to the customer. Likewise, the provider's actual settlement amount is not necessarily equal to an internal pre-completion estimate.
 
-Trong một tích hợp thực tế, Stripe phân biệt tiền presentment và settlement, đồng thời có quy ước biểu diễn số tiền và ngoại lệ theo loại thao tác. Điều đó cho thấy mã tiền đơn lẻ chưa mô tả đầy đủ hợp đồng adapter. Xem [Stripe: Supported currencies](https://docs.stripe.com/currencies).
+In real integrations, Stripe distinguishes presentment and settlement currencies and has amount representation rules and exceptions per operation type. That demonstrates a single currency code does not fully describe an adapter contract. See [Stripe: Supported currencies](https://docs.stripe.com/currencies).
 
-### 2.2. Ghi rõ chiều của tỷ giá
+### 2.2. Specify exchange rate direction
 
-Thay vì chỉ lưu `rate = 0.923456`, cần định nghĩa:
+Instead of storing only `rate = 0.923456`, define:
 
 ```text
 base_currency = USD
 quote_currency = EUR
-rate = 0.923456 EUR cho 1 USD
-đổi USD sang EUR: target_exact = source_basis × rate
+rate = 0.923456 EUR per 1 USD
+converting USD to EUR: target_exact = source_basis × rate
 ```
 
-Nếu báo giá có chiều ngược, công thức có thể là phép chia. Không suy ra chiều từ thứ tự ký tự trong tên field, và không tự lấy nghịch đảo một tỷ giá đã làm tròn rồi coi đó là báo giá tương đương.
+If the quote runs in the reverse direction, the formula may be division. Never infer direction from field-name character order, and never take the reciprocal of a rounded rate and treat it as an equivalent quote.
 
-Cũng cần phân biệt tỷ giá tham chiếu thị trường, tỷ giá khách hàng được chấp nhận và tỷ giá nhà cung cấp thực thi. Chênh lệch giữa chúng có thể chứa spread hoặc phản ánh các thời điểm khác nhau. Khi có nhiều tỷ giá, mỗi giá trị phải mang mục đích và nguồn gốc riêng.
+Distinguish market reference rates, customer-accepted rates, and provider execution rates. Differences among them may contain spread or reflect different timestamps. When multiple rates exist, each value must carry its own purpose and provenance.
 
-## 3. Một ví dụ có thể tái dựng đầy đủ
+## 3. A fully reconstructible example
 
-Toàn bộ số liệu sau là dữ liệu minh họa, không phải tỷ giá hiện hành:
+All figures below are illustrative data, not current market rates:
 
 ```text
-Tiền nguồn:                   USD
-Tiền đích:                    EUR
-Nguồn ghi giảm toàn bộ:        100.00 USD
-Phí cố định trừ ở nguồn:         1.25 USD
-Cơ sở được đổi:                 98.75 USD
-Tỷ giá khách hàng:               0.923456 EUR / USD
-Kết quả chính xác:              91.19128 EUR
-Quy tắc ghi nhận:               scale 2, HALF_EVEN
-Tiền đích ghi tăng:             91.19 EUR
+Source currency:                  USD
+Target currency:                  EUR
+Total source debit:               100.00 USD
+Fixed fee deducted at source:       1.25 USD
+Conversion basis:                  98.75 USD
+Customer rate:                     0.923456 EUR / USD
+Exact result:                      91.19128 EUR
+Booking rule:                      scale 2, HALF_EVEN
+Target credit:                     91.19 EUR
 rounding_delta = booked - exact = -0.00128 EUR
 ```
 
-Ở đây, phí được trừ **trước** chuyển đổi và bằng USD. Nếu phí được thu thêm ngoài 100.00 USD hoặc trừ ở phía EUR, công thức và nguồn tiền cần kiểm tra sẽ khác. Hồ sơ phải lưu chính sách đó thay vì chỉ lưu `fee = 1.25` không có đơn vị.
+Here, the fee is deducted **before** conversion and in USD. If the fee is charged on top of 100.00 USD or deducted on the EUR side, the formula and funds to check will differ. The record must store that policy rather than merely storing a unitless `fee = 1.25`.
 
-Đại lượng `rounding_delta` có thể có độ chính xác cao hơn đơn vị ghi sổ. Nó là bằng chứng tính toán; không được tự tạo thêm một bút toán ở độ chính xác mà tài khoản không hỗ trợ. Nếu hệ thống theo dõi phần lẻ ở một sổ phụ, cần mô hình và quy tắc phân bổ riêng.
+The `rounding_delta` quantity may have higher precision than the ledger booking unit. It is calculation evidence; never create an extra ledger entry at a precision the account does not support. If the system tracks sub-unit remainders in a sub-ledger, a separate model and allocation rule are needed.
 
-### 3.1. Số tiền trước và sau phí phải đối chiếu được
+### 3.1. Pre-fee and post-fee amounts must reconcile
 
-Với mô hình minh họa:
+Under the illustrative model:
 
 ```text
 source_gross = source_fee + source_basis
 100.00 USD   = 1.25 USD   + 98.75 USD
 
-target_exact  = source_basis × customer_rate
-target_booked = round(target_exact, target_policy)
+target_exact   = source_basis × customer_rate
+target_booked  = round(target_exact, target_policy)
 rounding_delta = target_booked - target_exact
 ```
 
-Spread đã nằm trong tỷ giá khách hàng không được tự cộng thêm thành một khoản phí lần thứ hai. Nếu cần tách doanh thu spread để báo cáo, phải định nghĩa cách phân tích riêng và không làm thay đổi nghĩa vụ đã chấp nhận.
+Spread already baked into the customer rate must not be added again as a second fee. If spread revenue must be broken out for reporting, define a separate analytical rule without altering the accepted obligation.
 
-### 3.2. Cân bằng theo từng loại tiền
+### 3.2. Balance separately per currency
 
-Một cách minh họa biến động nội bộ:
+One way to illustrate internal movements:
 
-| Phạm vi | Tài khoản | Biến động |
+| Scope | Account | Movement |
 | --- | --- | --- |
-| USD | Ví nguồn khách hàng | -100.00 USD |
-| USD | Tài khoản thanh khoản USD | +98.75 USD |
-| USD | Tài khoản phí USD | +1.25 USD |
-| EUR | Tài khoản thanh khoản EUR | -91.19 EUR |
-| EUR | Ví đích khách hàng | +91.19 EUR |
+| USD | Customer source wallet | -100.00 USD |
+| USD | USD liquidity account | +98.75 USD |
+| USD | USD fee account | +1.25 USD |
+| EUR | EUR liquidity account | -91.19 EUR |
+| EUR | Customer destination wallet | +91.19 EUR |
 
-Các dấu cộng/trừ mô tả biến động của ví dụ, không định nghĩa quy tắc Nợ/Có cho mọi loại tài khoản. Các dòng USD cân bằng riêng và các dòng EUR cân bằng riêng. Không cộng số học `100 USD` với `91.19 EUR` để kết luận journal thiếu 8.81.
+Plus/minus signs illustrate the example's movements and do not define Debit/Credit rules for all account types. USD lines balance separately and EUR lines balance separately. Never sum `100 USD` and `91.19 EUR` arithmetically and conclude the journal is short by 8.81.
 
-TigerBeetle đưa ra một mô hình tương tự về mặt cấu trúc: đổi tiền được biểu diễn bằng các transfer liên kết nguyên tử giữa các cặp tài khoản cùng ledger tiền tệ. Xem [TigerBeetle: Currency Exchange](https://docs.tigerbeetle.com/coding/recipes/currency-exchange/).
+TigerBeetle presents a structurally similar pattern: currency exchange is modeled as atomically linked transfers between pairs of accounts in the same currency ledger. See [TigerBeetle: Currency Exchange](https://docs.tigerbeetle.com/coding/recipes/currency-exchange/).
 
-## 4. Dữ liệu tối thiểu của hồ sơ kiểm toán
+## 4. Minimum audit record data
 
-### 4.1. Định danh và ngữ cảnh quyền
+### 4.1. Identifiers and authorization context
 
-Lưu `conversion_id`, `execution_id`, tenant, người khởi tạo, dịch vụ thực thi, tài khoản nguồn/đích và tham chiếu đối tượng nghiệp vụ như đơn hàng. Nếu có ủy quyền, ghi nhận chủ thể và phạm vi đã cho phép thao tác.
+Record `conversion_id`, `execution_id`, tenant, initiator, executing service, source/destination accounts, and business-object references such as orders. If delegated authority applies, record the principal and the scope authorizing the operation.
 
-Định danh trong hồ sơ phải lấy từ dữ liệu đã xác thực ở máy chủ. Một field `userId` do client gửi không phải bằng chứng người đó thực sự tạo hoặc được phép thực hiện giao dịch.
+Identifiers in the record must come from server-authenticated data. A client-sent `userId` field is not proof that the user actually initiated or was authorized to execute the transaction.
 
-### 4.2. Snapshot báo giá và quy tắc
+### 4.2. Quote and rule snapshots
 
-| Nhóm | Dữ liệu cần giữ |
+| Group | Data to retain |
 | --- | --- |
-| Báo giá | Quote ID, revision, nguồn cung cấp, thời điểm tạo, hạn hiệu lực, điều kiện dùng |
-| Tiền và đơn vị | Mã tiền nguồn/đích, scale, quy ước đơn vị adapter, phiên bản cấu hình tiền |
-| Tỷ giá | Giá trị thập phân chính xác được chấp nhận, base/quote, chiều, mục đích |
-| Phí | Loại phí, giá trị, mã tiền, bên chịu, thu trước/sau đổi hoặc thu thêm |
-| Tính toán | Cơ sở đổi, kết quả chưa lượng tử hóa, số tiền ghi nhận, chênh lệch làm tròn |
-| Chính sách | Phiên bản công thức, rounding mode, quantum, thời điểm làm tròn và phạm vi tổng hợp |
-| Chấp thuận | Nội dung hoặc snapshot được chấp nhận, revision, thời điểm và cơ chế xác nhận |
+| Quote | Quote ID, revision, rate provider, creation time, expiry, usage conditions |
+| Currencies and units | Source/target currency codes, scales, adapter unit conventions, currency config version |
+| Exchange rate | Accepted exact decimal value, base/quote, direction, purpose |
+| Fees | Fee type, value, currency code, bearer, pre-/post-conversion or additive |
+| Calculation | Conversion basis, unquantized result, booked amount, rounding delta |
+| Policy | Formula version, rounding mode, quantum, rounding point, and aggregation scope |
+| Acceptance | Accepted contents or snapshot, revision, timestamp, and confirmation mechanism |
 
-“Giá trị thập phân chính xác” ở đây là giá trị được chọn làm đầu vào của hợp đồng, không phải khẳng định tỷ giá thị trường có độ chính xác vô hạn. Nếu đầu vào đã được nhà cung cấp lượng tử hóa, lưu đúng giá trị và độ chính xác đó.
+"Exact decimal value" here means the value chosen as the contract input, not a claim that market rates possess infinite precision. If the input was already quantized by a provider, store that exact value and precision.
 
-Khi phép chia tạo kết quả thập phân vô hạn, cần lưu thêm chính sách precision trung gian và phiên bản thuật toán. Không gọi một kết quả đã cắt ở một precision tùy ý là kết quả toán học chính xác.
+When division yields a non-terminating decimal, also store intermediate precision policy and algorithm version. Never label a result truncated at an arbitrary precision as an exact mathematical result.
 
-### 4.3. Hiệu ứng và trạng thái
+### 4.3. Effects and states
 
-Giữ liên kết đến journal, các bút toán, số tiền ghi giảm/ghi tăng, kết quả kiểm tra nguồn tiền, idempotency scope, sự kiện outbox và tham chiếu nhà cung cấp. Tách thời điểm xảy ra nghiệp vụ, thời điểm hệ thống ghi nhận và thời điểm nhận xác nhận bên ngoài.
+Keep links to the journal, entries, debit/credit amounts, funds-check results, idempotency scope, outbox events, and provider references. Separate business occurrence time, system booking time, and external confirmation time.
 
-Các trạng thái như `QUOTE_ACCEPTED`, `RESERVED`, `SUBMITTED`, `CONFIRMED`, `FAILED_FINAL` và `UNKNOWN` có ý nghĩa khác nhau. Tên cụ thể do ứng dụng chọn, nhưng không được gộp tất cả thành `success = true` ngay khi gửi được một lời gọi mạng.
+States such as `QUOTE_ACCEPTED`, `RESERVED`, `SUBMITTED`, `CONFIRMED`, `FAILED_FINAL`, and `UNKNOWN` carry distinct meanings. Exact names depend on the application, yet never collapse all of them into `success = true` the moment a network call is sent.
 
-## 5. Gắn hồ sơ với báo giá có thẩm quyền
+## 5. Binding audit records to authoritative quotes
 
-### 5.1. Client gửi ý định, không quyết định tỷ giá
+### 5.1. Clients submit intent, not rate decisions
 
-Một API có thể nhận:
+An API may receive:
 
 ```json
 {
@@ -145,32 +145,32 @@ Một API có thể nhận:
 }
 ```
 
-Máy chủ tra cứu báo giá và xác minh quyền trên cả đối tượng liên quan. Không cho client âm thầm ghi đè `rate`, `fee`, `sourceScale`, `roundingMode` hoặc `targetAmount` khi thực thi một báo giá đã chấp nhận.
+The server looks up the quote and verifies permissions on all involved objects. Never let the client silently override `rate`, `fee`, `sourceScale`, `roundingMode`, or `targetAmount` when executing an accepted quote.
 
-Nếu thiết kế dùng báo giá tự chứa có chữ ký, máy chủ vẫn phải kiểm tra chữ ký, đối tượng được ràng buộc, loại thao tác, expiry, audience và quy tắc dùng lại. Chữ ký hợp lệ không chứng minh tài khoản đích thuộc quyền người gọi hoặc báo giá chưa bị dùng quá số lần được phép.
+If the design uses self-contained signed quotes, the server must still verify the signature, bound objects, operation type, expiry, audience, and reuse rules. A valid signature does not prove the destination account belongs to the caller or that the quote has not exceeded its allowed use count.
 
-### 5.2. Bảo vệ thời hạn và số lần sử dụng
+### 5.2. Protecting expiry and usage count
 
-Bài học giả định một báo giá được dùng cho một lần chuyển đổi. Cần kiểm tra tính hợp lệ và giành quyền dùng báo giá trong cùng ranh giới quyết định, bằng khóa hoặc cập nhật trạng thái có điều kiện và ràng buộc duy nhất phù hợp.
+This lesson assumes one quote is used for one conversion. Check validity and claim quote usage within the same decision boundary using locks or conditional status updates paired with appropriate unique constraints.
 
 ```text
-ISSUED -> CONSUMED: chấp nhận thực thi đúng một lần
-ISSUED -> EXPIRED: quá hạn trước khi được chấp nhận
+ISSUED -> CONSUMED: accepted for execution exactly once
+ISSUED -> EXPIRED: overdue before acceptance
 ```
 
-Replay của giao dịch đã được chấp nhận phải tìm lại execution đã có. Không từ chối máy móc vì quote hiện đã hết hạn rồi tạo execution mới bằng một báo giá khác. Ngược lại, một yêu cầu mới không được dùng quote quá hạn chỉ vì đã từng được xem trên giao diện.
+Replaying an already-accepted transaction must look up the existing execution. Never mechanically reject because the quote has since expired and then create a new execution under another quote. Conversely, a new request must not use an expired quote simply because it was previously viewed in the UI.
 
-Một dịch vụ có thể cho nhiều lần sử dụng báo giá, nhưng số lần, hạn mức và đối tượng phải được quy định rõ. Không suy ra khả năng dùng lại từ việc bảng quote chưa bị xóa.
+A service may permit multiple uses of a quote, yet usage count, limits, and subjects must be explicitly defined. Never infer reusability from the fact that the quote row has not been deleted.
 
-### 5.3. Phiên bản chính sách là một phần của bằng chứng
+### 5.3. Policy version is part of the evidence
 
-Hồ sơ cần chỉ ra đúng phiên bản tỷ giá, công thức phí, metadata tiền và thuật toán đã áp dụng. Tái dựng lịch sử không được đọc “cấu hình hiện tại” rồi coi đó là cấu hình của giao dịch cũ.
+The record must identify the exact rate version, fee formula, currency metadata, and algorithm applied. Historical reconstruction must never read "current configuration" and treat it as an old transaction's configuration.
 
-Nếu chính sách thay đổi trước khi thực thi, hệ thống phải xác định báo giá cũ còn được cam kết hay cần xác nhận lại. Không âm thầm đổi mức phí hoặc số tiền đích mà vẫn lưu rằng người dùng chấp nhận bản cũ.
+If policy changes before execution, the system must decide whether the old quote remains honored or requires re-confirmation. Never silently alter fees or target amounts while recording that the user accepted the old version.
 
-## 6. Tính toán có thể tái lập trong Java
+## 6. Reproducible calculation in Java
 
-Ví dụ dưới đây tái dựng dữ liệu ở phần 3 từ snapshot đáng tin. Nó chưa bao gồm phân quyền, kiểm tra quote hoặc transaction:
+The example below reconstructs the data from Section 3 using a trusted snapshot. It omits authorization, quote validation, and transaction management:
 
 ```java
 long grossMinor = 10_000L;
@@ -191,13 +191,13 @@ long targetMinor = booked.movePointRight(targetScale).longValueExact();
 BigDecimal roundingDelta = booked.subtract(exact);
 ```
 
-Các API thập phân, điều khiển scale và chuyển số nguyên có kiểm tra được mô tả trong [Java SE 21: BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html). Đoạn mã sử dụng chuỗi thập phân cho tỷ giá và không đi qua `double`.
+Decimal APIs, scale control, and checked integer conversions are documented in [Java SE 21: BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html). The snippet uses a decimal string for the rate and never goes through `double`.
 
-Trong triển khai, phải giới hạn miền số tiền, độ dài tỷ giá, precision/scale và kết quả. Không để đầu vào có exponent hoặc độ dài tùy ý tạo chi phí tính toán ngoài giới hạn. Nếu số tiền sau làm tròn bằng 0 hoặc vượt miền adapter, xử lý theo chính sách chứ không tự ghi nhận một chuyển đổi vô nghĩa.
+In production, bound amount ranges, rate string length, precision/scale, and outputs. Do not let arbitrary exponents or lengths trigger unbounded compute costs. If the rounded amount becomes 0 or falls outside adapter bounds, handle per policy rather than recording a meaningless conversion.
 
-Khi truyền dữ liệu qua các client dùng số dấu phẩy động, có thể biểu diễn minor unit lớn và số thập phân bằng chuỗi chuẩn hóa. Quan trọng là hợp đồng nói rõ kiểu, đơn vị và cách phân tích, không chuyển một giá trị nguyên lớn qua kiểu số làm mất chữ số.
+When exchanging data with clients that use floating-point numbers, large minor units and decimals can be represented as canonical strings. What matters is specifying types, units, and parsing rules in the contract rather than passing large integers through numeric types that drop digits.
 
-### Snapshot tính toán minh họa
+### Illustrative calculation snapshot
 
 ```json
 {
@@ -226,13 +226,13 @@ Khi truyền dữ liệu qua các client dùng số dấu phẩy động, có th
 }
 ```
 
-Đây chỉ là phần snapshot số học. Hồ sơ đầy đủ còn cần danh tính, chấp thuận, thời điểm, quyền, trạng thái và các liên kết thực thi đã nêu. Một JSON có đủ field không tự chứng minh các field đến từ nguồn đúng.
+This is only the arithmetic snapshot. A complete audit record still needs identities, acceptance, timestamps, permissions, states, and the execution links noted earlier. Having all fields in JSON does not by itself prove those fields came from the right source.
 
-## 7. Ghi hiệu ứng tiền và bằng chứng cùng ranh giới nhất quán
+## 7. Writing monetary effects and evidence in the same consistency boundary
 
-### 7.1. Chuyển đổi hoàn toàn nội bộ
+### 7.1. Fully internal conversions
 
-Luồng minh họa sau giả định các ví và tài khoản thanh khoản nằm trong cùng cơ sở dữ liệu:
+The illustrative flow below assumes wallets and liquidity accounts reside in the same database:
 
 ```text
 authenticate actor
@@ -259,154 +259,154 @@ COMMIT
 return committed result
 ```
 
-Chỉ đặt `@Transactional` không tự bảo vệ việc hai yêu cầu cùng dùng quote hoặc cùng chi một số dư. Cần khóa, cập nhật có điều kiện hoặc cơ chế đồng thời tương ứng với từng bất biến, cùng các ràng buộc duy nhất cho execution.
+Merely annotating `@Transactional` does not prevent two requests from consuming the same quote or spending the same balance. You need locks, conditional updates, or concurrency controls tailored to each invariant, plus unique constraints on execution.
 
-Các sự kiện chuyển tiếp ra kho kiểm toán có thể đến muộn hoặc được gửi nhiều lần. Outbox bảo vệ ý định chuyển tiếp sau commit; nơi nhận vẫn cần chống trùng bằng event ID ổn định. Bản ghi bắt buộc để giải thích hiệu ứng tiền phải tồn tại bền vững cùng commit, không phụ thuộc vào một lệnh `logger.info()` có thể bị tắt hoặc bị mất.
+Events forwarded to an audit warehouse may arrive late or be delivered multiple times. Outboxes protect forwarding intent after commit; consumers must still deduplicate by stable event ID. Mandatory records explaining monetary effects must persist atomically with the commit rather than relying on a `logger.info()` call that can be disabled or dropped.
 
-Nếu không ghi được snapshot bắt buộc trong transaction, không commit riêng phần chuyển tiền rồi hy vọng dựng lại bằng tỷ giá hiện tại. Ngược lại, lỗi một thông số telemetry tùy chọn không nên được đánh đồng với thiếu bằng chứng tài chính bắt buộc. Cần xác định rõ hai nhóm dữ liệu này trong thiết kế.
+If mandatory snapshots fail to persist inside the transaction, never commit the money transfer alone hoping to reconstruct it later from current rates. Conversely, failure of an optional telemetry metric should not be conflated with missing mandatory financial evidence. Separate these two data classes clearly in design.
 
-### 7.2. Chuyển đổi có nhà cung cấp bên ngoài
+### 7.2. Conversions involving external providers
 
-Một transaction cục bộ không rollback được tiền đã đổi ở bên ngoài. Cần lưu một execution và provider operation key ổn định trước khi gửi, sau đó ghi nhận từng quan sát kết quả:
+A local transaction cannot roll back money already converted externally. Persist an execution and a stable provider operation key before dispatching, then record each observed outcome:
 
 ```mermaid
 flowchart LR
-    Q[Snapshot báo giá được chấp nhận] --> E[Execution và khoản giữ nguồn tiền]
-    E --> O[Outbox gửi lệnh]
-    O --> P[Nhà cung cấp xử lý]
-    P --> I[Callback hoặc tra cứu có xác thực]
-    I --> J[Chốt hiệu ứng và journal theo kết quả]
-    J --> R[Đối soát và báo cáo]
-    P --> U[Kết quả chưa rõ]
+    Q[Accepted quote snapshot] --> E[Execution and source fund hold]
+    E --> O[Outbox dispatches command]
+    O --> P[Provider processes]
+    P --> I[Authenticated callback or lookup]
+    I --> J[Finalize effects and journal per outcome]
+    J --> R[Reconciliation and reporting]
+    P --> U[Unknown outcome]
     U --> I
 ```
 
-Hồ sơ phải phân biệt yêu cầu đã gửi, phản hồi đã nhận, dữ liệu được xác nhận và kết quả chưa rõ. Timeout không chứng minh nhà cung cấp chưa thực hiện đổi tiền. Không tạo một operation mới hoặc giải phóng khoản giữ chỉ vì hết thời gian chờ của HTTP client.
+Records must distinguish sent requests, received responses, confirmed data, and unknown outcomes. A timeout does not prove the provider failed to convert funds. Never create a new operation or release holds solely because an HTTP client timed out.
 
-Nếu quote bên ngoài hết hạn trong lúc chờ worker, xử lý theo hợp đồng của quote đó. Không tự gửi lại với tỷ giá mới rồi ghi đè lên snapshot đã được chấp nhận. Cần lưu phản hồi hết hạn, trạng thái thực thi và quyết định hủy hoặc xin xác nhận báo giá mới.
+If an external quote expires while waiting on a worker, handle per that quote's contract. Never automatically resubmit at a new rate and overwrite the accepted snapshot. Record the expiry response, execution state, and decision to cancel or request confirmation of a new quote.
 
-## 8. Ba lớp đối soát cần tách biệt
+## 8. Three reconciliation layers to keep separate
 
-### 8.1. Tái dựng quyết định tính toán
+### 8.1. Reconstructing calculation decisions
 
-Sử dụng snapshot lịch sử để tính lại:
+Use historical snapshots to recompute:
 
-1. Số tiền nguồn và các thành phần phí theo đúng mã tiền.
-2. Cơ sở nhân/chia tỷ giá theo đúng chiều.
-3. Precision trung gian và các điểm lượng tử hóa đã định nghĩa.
-4. Số tiền đích cuối cùng, chênh lệch làm tròn và giới hạn liên quan.
-5. Sự khớp nhau giữa kết quả tính lại và số tiền thực sự đã ghi nhận.
+1. Source amount and fee components in exact currency codes.
+2. Multiplication/division basis in the exact rate direction.
+3. Intermediate precision and defined quantization points.
+4. Final target amount, rounding delta, and related bounds.
+5. Exact match between recomputed results and actually booked amounts.
 
-Không gọi API tỷ giá mới khi replay. Có thể dùng công cụ kiểm chứng độc lập hoặc bộ dữ liệu chuẩn để giảm nguy cơ lặp lại cùng lỗi của engine gốc. Tuy nhiên, tính lại đúng số học không xác minh được rằng báo giá ban đầu là có thẩm quyền; cần kiểm tra cả nguồn báo giá và chấp thuận.
+Never call live rate APIs during replay. Independent verification tools or reference datasets can reduce the risk of repeating bugs in the original engine. However, arithmetic reproducibility alone does not prove the initial quote was authoritative; check quote provenance and acceptance too.
 
-### 8.2. Đối chiếu sổ cái và số dư
+### 8.2. Reconciling ledger and balances
 
-Theo từng loại tiền, đối chiếu tổng ghi giảm, ghi tăng, phí, khoản giữ và tài khoản thanh khoản. Mỗi execution đã chốt phải gắn với đúng hiệu ứng, không có journal thiếu, journal trùng hoặc projection đã cập nhật mà không có bút toán.
+Per currency, reconcile total debits, credits, fees, holds, and liquidity accounts. Every finalized execution must match exact effects—no missing journals, duplicate journals, or updated projections lacking postings.
 
-Ví dụ ở phần 3 cần giải thích được nguồn USD giảm 100.00, phí USD là 1.25 và phần dùng đổi là 98.75. Phía EUR cần giải thích được 91.19 ghi tăng đã lấy từ nguồn thanh khoản nào. Một số `convertedAmount = 91.19` trên bảng nghiệp vụ không thay thế các bằng chứng đó.
+In Section 3's example, you must be able to explain the 100.00 USD source debit, the 1.25 USD fee, and the 98.75 USD conversion basis. On the EUR side, explain which liquidity source supplied the 91.19 credit. A single `convertedAmount = 91.19` column on a business table does not replace that evidence.
 
-### 8.3. Đối chiếu thực thi và quyết toán bên ngoài
+### 8.3. Reconciling external execution and settlement
 
-Đối chiếu execution nội bộ với ID thao tác, báo cáo hoặc sao kê của nhà cung cấp: trạng thái, tiền nguồn/đích, phí, thời điểm và loại tỷ giá. Tỷ giá ước tính ban đầu, tỷ giá khách hàng và chi phí thực tế của doanh nghiệp có thể khác nhau theo mô hình sản phẩm; lưu từng giá trị, mục đích và chênh lệch thay vì sửa lịch sử cho bằng nhau.
+Match internal executions against provider operation IDs, reports, or statements: status, source/target amounts, fees, timestamps, and rate types. Initial estimated rates, customer rates, and actual business costs may differ per product model; store each value, purpose, and variance instead of rewriting history to make them match.
 
-Không áp dụng một ngưỡng “sai lệch dưới 1% thì bỏ qua” cho mọi đối tượng. Ngưỡng cần có đơn vị, loại chênh lệch, lý do, người chịu và cách xử lý. Với tính lại một phép nhân thập phân chính xác trong cùng chính sách, thường có thể yêu cầu khớp đúng kết quả đã lượng tử hóa; khác biệt do đối tác phải được phân loại riêng.
+Never apply a blanket "ignore discrepancies under 1%" rule across all entities. Tolerances need units, discrepancy types, reasons, responsible parties, and handling procedures. When recomputing exact decimal multiplication under the same policy, exact matching to the quantized result can usually be required; partner-side differences must be categorized separately.
 
-Một chênh lệch nhỏ nhưng luôn cùng chiều có thể chỉ ra sai quy tắc làm tròn hoặc lạm dụng ở quy mô lớn. Theo dõi cả số lượng, tổng giá trị và phân bố chiều sai lệch, không chỉ giá trị lớn nhất từng giao dịch.
+Small discrepancies biased consistently in one direction can indicate wrong rounding rules or large-scale abuse. Track counts, aggregate values, and directional distribution, not only the single largest per-transaction variance.
 
-## 9. Bảo vệ tính toàn vẹn và quyền truy cập hồ sơ
+## 9. Protecting record integrity and access
 
-### 9.1. Tách dữ kiện tài chính với log vận hành
+### 9.1. Separate financial facts from operational logs
 
-Hồ sơ tài chính lưu dữ kiện cần tái dựng giao dịch. Log vận hành phục vụ chẩn đoán lỗi, độ trễ và quan sát hệ thống. Log bảo mật ghi nhận sửa tham số, lỗi quyền, thử bỏ qua trạng thái và hành vi bất thường. Ba loại có thể liên kết bằng correlation ID nhưng không nên dựa vào nhau như nguồn dữ liệu thay thế hoàn toàn.
+Financial records store facts needed to reconstruct transactions. Operational logs serve error diagnostics, latency tracking, and system observability. Security logs record parameter tampering, permission failures, state-bypass attempts, and anomalous behavior. All three can link via correlation IDs, yet should not rely on each other as complete substitutes.
 
-OWASP hướng dẫn ghi đủ ngữ cảnh về thời gian, nơi xảy ra, chủ thể và hành động; đồng thời hạn chế ghi bí mật và dữ liệu nhạy cảm trực tiếp. Áp dụng vào chuyển đổi tiền tệ cần chọn field theo mục đích, không ghi toàn bộ request/response một cách mặc định. Xem [OWASP: Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP advises logging sufficient context on time, location, subject, and action while restricting direct logging of secrets and sensitive data. Applied to currency conversion, select fields intentionally rather than dumping full requests/responses by default. See [OWASP: Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-### 9.2. Không cho sửa bằng chứng sau thực thi
+### 9.2. Disallow post-execution tampering with evidence
 
-Các dữ kiện đã chốt như quote snapshot, số tiền đã ghi nhận và liên kết journal nên được bảo vệ khỏi cập nhật/xóa tùy tiện. Trạng thái quan sát mới có thể được ghi thành sự kiện bổ sung, với projection hiện tại được cập nhật có kiểm soát.
+Locked facts such as quote snapshots, booked amounts, and journal links must be protected against arbitrary updates or deletes. Newly observed states can be appended as supplemental events, with current projections updated in a controlled manner.
 
-Giới hạn quyền ghi của ứng dụng và công cụ quản trị; theo dõi thay đổi cấu hình tỷ giá, quyền đọc/xuất hồ sơ và hoạt động điều chỉnh. Có thể dùng lưu trữ chỉ thêm, cơ chế chống can thiệp hoặc dấu kiểm chứng theo kiến trúc thích hợp.
+Restrict write privileges of applications and admin tools; monitor rate-configuration changes, record read/export access, and adjustment activity. Append-only storage, tamper-evident mechanisms, or integrity digests can be used where architecturally appropriate.
 
-Hash nội dung giúp phát hiện khác biệt chỉ khi giá trị đối chiếu hoặc điểm tin cậy được bảo vệ. Nếu người sửa được cả hồ sơ lẫn hash cùng chỗ, hash đó không tự chứng minh hồ sơ nguyên vẹn. Chữ ký cũng cần quản lý khóa, ngữ cảnh ký và quy tắc xác minh phù hợp.
+Content hashes detect tampering only when reference digests or trust anchors are protected. If an attacker can alter both the record and the hash in the same place, that hash does not prove record integrity. Signatures also require key management, signing context, and proper verification rules.
 
-Nếu chuẩn hóa để băm/ký, phải xác định thứ tự field, biểu diễn số thập phân, đơn vị, timezone và phiên bản schema. Chẳng hạn `1.0` và `1.00` bằng nhau về số học nhưng khác chuỗi; không để mỗi dịch vụ tự tạo một fingerprint khác nhau cho cùng ý định.
+If canonicalizing for hashing or signing, define field ordering, decimal representation, units, timezone, and schema version. For instance, `1.0` and `1.00` are numerically equal yet differ as strings; never let services produce different fingerprints for the same intent.
 
-### 9.3. Bảo mật dữ liệu và log injection
+### 9.3. Data confidentiality and log injection
 
-Quyền xem giao dịch không luôn bao gồm quyền xem toàn bộ báo giá thương mại, bằng chứng hoặc báo cáo đối soát. Áp dụng quyền theo tenant, đối tượng và mục đích sử dụng. Kết quả tra cứu replay cũng phải kiểm tra quyền hiện tại trước khi trả dữ liệu.
+Permission to view a transaction does not always include permission to view full commercial quotes, evidence, or reconciliation reports. Enforce permissions by tenant, object, and usage purpose. Replay lookups must also check current permissions before returning data.
 
-Không ghi access token, bí mật chữ ký hoặc thông tin phương thức thanh toán đầy đủ vào log. Với tên người hưởng, mã lỗi hoặc ghi chú có nguồn từ bên ngoài, giới hạn độ dài và dùng log có cấu trúc để tránh ký tự xuống dòng tạo sự kiện giả. Thời hạn lưu và việc xuất hồ sơ phải được định nghĩa theo nhu cầu sản phẩm và nghĩa vụ áp dụng, không mặc định một con số chung cho mọi hệ thống.
+Never log access tokens, signing secrets, or full payment method details. For external beneficiary names, error codes, or notes, bound length and use structured logging so newline characters cannot forge fake log entries. Retention periods and exports must follow product needs and applicable obligations rather than defaulting to one number for every system.
 
-## 10. Điều chỉnh và hoàn tiền không được viết lại lịch sử tỷ giá
+## 10. Adjustments and refunds must not rewrite rate history
 
-Nếu một chuyển đổi đã chốt sai, tạo nghiệp vụ điều chỉnh có định danh mới, liên kết với execution và journal gốc. Lưu lý do, người phê duyệt, chính sách, hiệu ứng bổ sung và kết quả thực thi. Không sửa `rate` của giao dịch cũ để báo cáo trông hợp lý hơn.
+If a locked conversion was wrong, create an adjustment operation with a new identifier linked to the original execution and journal. Record the reason, approver, policy, supplemental postings, and execution outcome. Never edit the old transaction's `rate` to make reports look cleaner.
 
-Cần phân biệt:
+Distinguish among:
 
-- Đảo hiệu ứng gốc theo số lượng tiền thực tế đã ghi nhận, nếu chính sách cho phép.
-- Thực hiện một giao dịch đổi ngược mới với báo giá mới.
-- Trả lại tiền theo hợp đồng hoàn tiền của đơn hàng, có thể gồm hoặc không gồm phí và chênh lệch tỷ giá.
+- Reversing the original effects in the exact booked amounts, if policy allows.
+- Executing a new reverse conversion under a new quote.
+- Refunding under the order's refund contract, which may or may not include fees and FX differences.
 
-Ba cách này có thể tạo kết quả khác nhau. Không lấy số tiền đích cũ nhân tỷ giá mới rồi gọi đó là “khôi phục nguyên trạng” mà không có quyết định nghiệp vụ rõ ràng.
+These three approaches can produce different results. Never take the old target amount multiplied by a new rate and call it "restoring original state" without an explicit business decision.
 
-Chuỗi điều chỉnh phải tiếp tục giữ liên kết với gốc để kiểm soát tổng đã hoàn, số tiền đang chờ và quyền thao tác. Tách bản ghi bồi hoàn thiện chí hoặc chênh lệch tỷ giá theo loại nghiệp vụ tương ứng, không giấu chúng trong rounding delta.
+Adjustment chains must stay linked to the original to track total refunded amounts, pending amounts, and operation authority. Record goodwill credits or FX variances under their corresponding operation types rather than hiding them inside rounding deltas.
 
-## 11. Kiểm thử tình huống lạm dụng logic
+## 11. Testing logic abuse scenarios
 
-### 11.1. Đầu vào, báo giá và quyền
+### 11.1. Inputs, quotes, and permissions
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Client đổi mã tiền đích nhưng giữ quote ID | Bị chặn do không khớp ràng buộc báo giá |
-| Thay tỷ giá, phí, mode hoặc scale trong payload | Không ghi đè snapshot máy chủ; xử lý tham số không hợp lệ theo hợp đồng |
-| Dùng quote của người khác/tenant khác | Từ chối và không tiết lộ dữ liệu không có quyền |
-| Chọn tài khoản đích ngoài phạm vi được phép | Từ chối dù quote và số tiền hợp lệ |
-| Quote quá hạn trước lần chấp nhận mới | Không tạo execution mới bằng quote đó |
-| Đảo chiều tỷ giá hoặc nhầm gross/net | Tái tính và kiểm tra kết quả phát hiện sai lệch |
-| Nhập số tiền hoặc tỷ giá vượt miền hỗ trợ | Từ chối trước hiệu ứng tiền và không gây chi phí xử lý vô hạn |
+| Client changes target currency code while keeping quote ID | Blocked for violating quote binding |
+| Altering rate, fee, mode, or scale in payload | Does not overwrite server snapshot; handles invalid parameters per contract |
+| Using another person's or tenant's quote | Rejected without leaking unauthorized data |
+| Selecting an out-of-scope destination account | Rejected despite valid quote and amount |
+| Quote expired before new acceptance | No new execution created with that quote |
+| Reversed rate direction or gross/net confusion | Re-computation and verification catch discrepancy |
+| Submitting amount or rate outside supported bounds | Rejected prior to monetary effect without unbounded compute cost |
 
-### 11.2. Phiên bản và số học
+### 11.2. Versioning and arithmetic
 
-Dùng bộ dữ liệu cố định bao gồm phí ở nguồn, phí ở đích, phí thu thêm và loại tiền có đơn vị khác nhau. Chỉ chạy những mô hình mà sản phẩm thực sự hỗ trợ; không tự kết hợp chính sách ngoài hợp đồng.
+Use fixed datasets covering source fees, target fees, additive fees, and currencies with different units. Run only models the product actually supports; never invent combinations outside the contract.
 
-Giữ một giao dịch đã chốt, thay cấu hình hiện tại rồi replay. Kết quả lịch sử phải giữ nguyên và chỉ ra đúng phiên bản cũ. Kiểm thử các giá trị sát điểm làm tròn, tỷ giá nhiều chữ số và phép chia không có biểu diễn thập phân hữu hạn. Với ví dụ ở bài học, phải khôi phục đúng `91.19 EUR` và delta `-0.00128 EUR` từ snapshot.
+Keep a locked transaction, change current configuration, and replay. Historical outputs must remain unchanged and cite the old version accurately. Test values near rounding midpoints, multi-digit rates, and divisions with non-terminating decimals. For this lesson's example, replay must recover exactly `91.19 EUR` and a `-0.00128 EUR` delta from the snapshot.
 
-### 11.3. Đồng thời, gửi trùng và lỗi giữa chừng
+### 11.3. Concurrency, duplicates, and mid-flight failures
 
-- Gửi đồng thời hai lệnh dùng cùng quote một lần: chỉ một execution được nhận theo chính sách đã chọn.
-- Cùng key và cùng ý định: tìm lại execution, không ghi nợ/ghi có lần nữa.
-- Cùng key nhưng khác tài khoản hoặc revision: xung đột, không chuyển key sang ý định khác.
-- Đổi key nhưng dùng lại quote đã tiêu thụ: không tạo hiệu ứng thứ hai.
-- Gây lỗi khi ghi snapshot bắt buộc sau ghi bút toán trong transaction: toàn bộ hiệu ứng nội bộ rollback.
-- Mất phản hồi sau commit: replay tìm lại kết quả đã có.
-- Outbox hoặc callback gửi trùng: không tạo journal hay hồ sơ hoàn tất lặp.
-- Nhà cung cấp đã xử lý nhưng client timeout: giữ trạng thái chưa rõ và tra cứu bằng cùng định danh.
-- Callback sai chữ ký, sai mã tiền hoặc số tiền: không chốt thành công chỉ vì nhận được sự kiện.
+- Two concurrent commands using the same single-use quote: at most one execution is accepted per policy.
+- Same key and same intent: locates existing execution; does not debit/credit again.
+- Same key with different account or revision: conflict; does not rebind key to a different intent.
+- New key reusing an already-consumed quote: produces no second effect.
+- Inject failure when persisting mandatory snapshot after posting entries in transaction: all local effects roll back.
+- Lost response after commit: replay retrieves the existing result.
+- Duplicate outbox or callback delivery: creates no duplicate journal or completion record.
+- Provider processed yet client timed out: stays in unknown state and queries with the same identifier.
+- Callback with invalid signature, wrong currency code, or wrong amount: does not finalize success merely because an event arrived.
 
-Các kiểm thử tranh chấp cần dùng kết nối và transaction độc lập trên cơ sở dữ liệu mục tiêu. Kiểm tra trạng thái sau commit ở cả ví, journal, execution, quote và hồ sơ kiểm toán, không chỉ mã HTTP.
+Contention tests must use independent connections and transactions against the target database. Inspect post-commit state across wallets, journals, executions, quotes, and audit records—not merely HTTP status codes.
 
-### 11.4. Bất biến có thể kiểm tra tự động
+### 11.4. Automatically verifiable invariants
 
 ```text
-Mỗi execution đã chốt có snapshot đủ để tái dựng quyết định.
-Số tiền ghi nhận khớp kết quả từ snapshot và chính sách lịch sử.
-Bút toán cân bằng theo từng loại tiền.
-Một ý định/quote một lần không tạo hai hiệu ứng đã chốt.
-Không có giao dịch tiền đã commit mà thiếu dữ kiện kiểm toán bắt buộc.
-Mọi điều chỉnh giữ được đường truy nguyên về giao dịch gốc.
-Kết quả chưa rõ không bị tự đổi thành thất bại chắc chắn.
+Every finalized execution has a snapshot sufficient to reconstruct the decision.
+Booked amounts match results computed from the snapshot and historical policy.
+Ledger entries balance per currency.
+One single-use intent/quote never produces two finalized effects.
+No committed monetary transaction lacks mandatory audit facts.
+Every adjustment preserves a traceability link to the original transaction.
+Unknown outcomes never automatically flip to definite failure.
 ```
 
-## 12. Một quy trình đọc hồ sơ khi điều tra
+## 12. An audit-reading workflow during investigation
 
-Khi khách hàng hỏi vì sao 100.00 USD chỉ tạo 91.19 EUR, có thể đi theo thứ tự:
+When a customer asks why 100.00 USD yielded only 91.19 EUR, follow this sequence:
 
-1. Xác định conversion, chủ thể có quyền và báo giá đã chấp nhận.
-2. Kiểm tra 100.00 là số tiền tổng ghi giảm hay cơ sở đổi.
-3. Xác minh phí 1.25 USD được trừ trước đổi, còn 98.75 USD.
-4. Đọc tỷ giá `0.923456 EUR/USD` và phiên bản quy tắc đã dùng.
-5. Tái tính 91.19128 rồi lượng tử hóa thành 91.19 theo snapshot.
-6. Đối chiếu dòng USD, dòng EUR và trạng thái nhà cung cấp.
-7. Nếu có sai lệch, phân loại là phí, spread, làm tròn, lỗi thực thi hay thiếu dữ liệu; mở điều chỉnh có căn cứ nếu cần.
+1. Identify the conversion, authorized principal, and accepted quote.
+2. Check whether 100.00 was the gross debit or the conversion basis.
+3. Verify the 1.25 USD fee was deducted prior to conversion, leaving 98.75 USD.
+4. Read the rate `0.923456 EUR/USD` and the rule version applied.
+5. Recompute `91.19128` and quantize to `91.19` per the snapshot.
+6. Reconcile the USD leg, EUR leg, and provider status.
+7. If a discrepancy exists, classify it as fee, spread, rounding, execution error, or missing data; initiate a justified adjustment if needed.
 
-Khả năng trả lời chuỗi câu hỏi này bằng dữ kiện đã lưu, thay vì phỏng đoán từ cấu hình hôm nay, là dấu hiệu hồ sơ kiểm toán đang phục vụ đúng mục tiêu bảo vệ logic nghiệp vụ.
+Being able to answer this chain of questions from persisted facts—rather than guessing from today's configuration—is the hallmark of an audit trail fulfilling its business logic security purpose.

@@ -1,116 +1,116 @@
-# Replication giữa bucket và giữa region trên Alibaba Cloud OSS
+# Cross-Bucket and Cross-Region Replication on Alibaba Cloud OSS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **data replication** của **Object Storage Service (OSS)**, phân biệt **Same-Region Replication (SRR)** và **Cross-Region Replication (CRR)** với cơ chế dư thừa nội bộ của một bucket.
-2. Chọn mô hình bucket nguồn, bucket đích, account, Region, object prefix và chính sách nhân bản cho bài toán chia sẻ dữ liệu, tuân thủ và disaster recovery (DR).
-3. Hiểu tính **bất đồng bộ**, eventual consistency giữa hai bucket, replication lag, RPO/RTO và vì sao replication không tự bảo đảm active-active hay zero-data-loss.
-4. Cấu hình lịch sử object, phiên bản (versioning), delete marker, permanent delete và lifecycle theo yêu cầu **đồng bộ chính xác** hoặc **bảo vệ khỏi xóa nhầm**.
-5. Xác định đối tượng/metadata được sao chép và những cấu hình **không** được sao chép, đặc biệt bucket policy, CORS, website hosting, storage class và replication chain.
-6. Thiết kế RAM role, cross-account bucket policy, SSE-KMS, quyền tối thiểu, logging, khả năng khôi phục và ngân sách replication.
-7. Thực hiện lab SRR/CRR, xác minh dữ liệu ở hai Region, đo lag, mô phỏng failover ở mức thiết kế và viết runbook failback an toàn.
+1. Explain **Object Storage Service (OSS) data replication**, distinguishing **Same-Region Replication (SRR)** and **Cross-Region Replication (CRR)** from single-bucket internal redundancy.
+2. Select source/destination buckets, accounts, Regions, object prefixes, and replication policies for data sharing, compliance, and disaster recovery (DR).
+3. Understand **asynchronous** behavior, eventual consistency between two buckets, replication lag, RPO/RTO, and why replication alone does not guarantee active-active or zero-data-loss.
+4. Configure historical object backfill, versioning, delete markers, permanent deletions, and lifecycle rules for either **exact mirroring** or **protection against accidental deletion**.
+5. Identify which object attributes replicate and which bucket settings **do not**—notably bucket policies, CORS, static website hosting, storage class transitions, and chained replication.
+6. Design RAM roles, cross-account bucket policies, SSE-KMS, least privilege, logging, recovery, and replication budgets.
+7. Run SRR/CRR labs, verify data across two Regions, measure lag, design-test failover, and write safe failback runbooks.
 
-## 1. Vì sao cần replication khi OSS vốn có độ bền cao?
+## 1. Why Replicate When OSS Already Has High Durability?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, một ứng dụng Spring Boot chạy trên ECS/ACK có thể nhận ảnh, tài liệu hoặc hóa đơn, ghi object vào OSS; frontend lấy file qua CDN; dữ liệu nghiệp vụ nằm trong ApsaraDB RDS. OSS cung cấp hạ tầng lưu trữ object được thiết kế để có độ bền cao, nhưng yêu cầu nghiệp vụ còn có thể gồm **dữ liệu phải tồn tại ở Region thứ hai**, nhiều môi trường cần bản sao tách biệt, hoặc ứng dụng phải phục vụ được khi Region chính không khả dụng.
+In the **CLOUD_PROVIDERS_ALIBABA** module, a Spring Boot app on ECS/ACK receives images, documents, or invoices and writes objects to OSS; frontends fetch files via CDN; business data lives in ApsaraDB RDS. While OSS provides object infrastructure engineered for high durability, business requirements often demand **copies in a second Region**, isolated copies across environments, or continuity if the primary Region becomes unavailable.
 
-**Replication của OSS** tự động sao chép các thay đổi object từ **source bucket** sang **destination bucket** theo quy tắc đã cấu hình. Hai khái niệm quan trọng:
+**OSS Replication** automatically copies object changes from a **source bucket** to a **destination bucket** according to configured rules. Two core modes:
 
-- **Same-Region Replication (SRR):** hai bucket nằm **cùng Alibaba Cloud Region**, có thể cùng hoặc khác Alibaba Cloud account.
-- **Cross-Region Replication (CRR):** hai bucket nằm ở **hai Region khác nhau**, cũng có thể cùng hoặc khác account.
+- **Same-Region Replication (SRR):** two buckets in the **same Alibaba Cloud Region**, either same account or cross-account.
+- **Cross-Region Replication (CRR):** two buckets in **different Regions**, also same account or cross-account.
 
-Theo tài liệu OSS cập nhật năm 2026, replication là **asynchronous, near real-time**: không phải transaction ghi đồng thời có sự xác nhận ở cả hai bucket. Khi PUT vào nguồn thành công, object có thể **chưa hiện diện ngay** tại bucket đích. Thời gian sao chép tùy số lượng object, kích thước, network, cấu hình và tải, có thể từ phút đến giờ khi backlog lớn.
+Per OSS documentation updated in 2026, replication is **asynchronous and near real-time**: it is not a synchronous two-phase write across both buckets. When a PUT to the source succeeds, the object may **not immediately exist** in the destination bucket. Replication time depends on object count, size, network, settings, and load—ranging from minutes to hours during heavy backlogs.
 
 ~~~mermaid
 flowchart TB
-    USER["Client / Spring Boot API"] --> PUT["PUT object vào OSS bucket nguồn"]
+    USER["Client / Spring Boot API"] --> PUT["PUT object into source OSS bucket"]
     PUT --> SRC["oss-shop-primary: Region A"]
-    SRC --> QUEUE["OSS replication async"]
+    SRC --> QUEUE["OSS async replication"]
     QUEUE --> SRR["oss-shop-archive: Region A (SRR)"]
     QUEUE --> CRR["oss-shop-dr: Region B (CRR)"]
-    CRR --> APP2["Ứng dụng DR tại Region B"]
-    DB["RDS backup / data replication riêng"] -. "Không tự được sao chép bởi OSS" .-> APP2
+    CRR --> APP2["DR app in Region B"]
+    DB["Separate RDS backup / data replication"] -. "Not replicated by OSS" .-> APP2
 ~~~
 
-Sơ đồ thể hiện hai **replication rules độc lập từ bucket nguồn** (A→B, A→C), không phải chuỗi B→C. Việc sao chép một object lên OSS thứ hai **không tự tạo bản sao database**, mạng, ALB, API hay DNS. Đây là **một thành phần** của chiến lược DR, không phải toàn bộ chiến lược.
+This shows two **independent replication rules originating at the source bucket** (A→B, A→C), never a B→C chain. Replicating objects to a second OSS bucket **does not replicate databases**, networks, ALBs, APIs, or DNS. It is **one piece** of a DR strategy, never the whole strategy.
 
-### 1.1. Ba tầng bảo vệ khác nhau
+### 1.1. Three Distinct Protection Layers
 
-| Cơ chế | Mục tiêu | Không bảo đảm |
+| Mechanism | Purpose | What It Does NOT Guarantee |
 | --- | --- | --- |
-| **Dư thừa trong OSS bucket** | Chống một số lỗi hạ tầng lưu trữ theo loại redundancy của bucket | Bản sao địa lý ở Region khác; khôi phục mọi thao tác xóa nhầm |
-| **SRR** | Nhân bản object sang bucket khác trong cùng Region | Chịu được sự cố mất cả Region |
-| **CRR** | Nhân bản object sang bucket ở Region khác | Zero RPO, tự chuyển traffic hoặc khôi phục toàn bộ ứng dụng |
-| **Versioning** | Giữ các phiên bản trước, tạo delete marker khi xóa không chỉ rõ version | Không bảo vệ bản cũ nếu có quyền permanent delete và không có retention |
-| **Backup độc lập / WORM** | Giữ điểm phục hồi trước lỗi logic hoặc xóa ác ý | Tự cập nhật tức thì như replication |
+| **Intra-bucket OSS redundancy** | Survives infrastructure faults per bucket redundancy type | Cross-Region copies; recovery from accidental deletions |
+| **SRR** | Replicates objects to another bucket in the same Region | Surviving a whole-Region outage |
+| **CRR** | Replicates objects to a bucket in another Region | Zero RPO, automatic traffic failover, or full-stack recovery |
+| **Versioning** | Retains prior revisions; inserts delete markers on unversioned deletes | Protection if someone holds permanent-delete rights without retention |
+| **Independent backups / WORM** | Preserves recovery points against logic bugs or malicious deletion | Instant real-time sync like replication |
 
-Một bucket OSS có chế độ **multi-AZ redundancy** theo loại storage/Region khác với việc tạo **SRR sang một bucket thứ hai**. Không gộp khái niệm đa AZ của bucket với SRR hoặc CRR.
+Multi-AZ redundancy on a single bucket (depending on storage class/Region) differs from **SRR to a second bucket**. Never conflate intra-bucket multi-AZ durability with SRR or CRR.
 
-### 1.2. Các yêu cầu cần hỏi trước khi bật
+### 1.2. Questions to Ask Before Enabling
 
-1. **Tại sao nhân bản?** Dữ liệu đồng nhất ở hai môi trường, compliance nội vùng, DR liên vùng hay phân tích gần người dùng?
-2. **Chấp nhận mất bao nhiêu dữ liệu khi sự cố?** RPO tính bằng giây/phút/giờ?
-3. **Cần phục vụ lại nhanh cỡ nào?** RTO tính cả ứng dụng, danh tính, database, DNS và cache?
-4. **Có cần bảo vệ khỏi xóa nhầm/ransomware?** Nếu có, có replicate delete không, có versioning/retention/backup độc lập không?
-5. **Dữ liệu nào thực sự cần nhân bản?** Tất cả bucket hay chỉ prefix như invoices/, documents/?
-6. **Region đích có được phép lưu dữ liệu đó không?** Ràng buộc residency, pháp lý, KMS và quyền truy cập.
-7. **Chi phí tối đa?** Storage hai Region, PUT requests, CRR transfer, KMS, RTC, transfer acceleration, log và test DR.
+1. **Why replicate?** Uniform datasets across environments, intra-region compliance, cross-region DR, or analytics closer to users?
+2. **How much data loss is tolerable in an outage?** RPO in seconds, minutes, or hours?
+3. **How fast must the service recover?** RTO covering compute, identity, database, DNS, and caches?
+4. **Do we need protection from accidental deletion or ransomware?** If so, should deletes replicate, and do we have versioning/retention/independent backups?
+5. **Which data actually needs replication?** Whole bucket or targeted prefixes like `invoices/`, `documents/`?
+6. **Is the target Region legally permitted to hold this data?** Residency, compliance, KMS, and access boundaries.
+7. **Maximum budget?** Two-Region storage, PUT requests, CRR transfer, KMS, RTC, transfer acceleration, logs, and DR drills.
 
-## 2. SRR và CRR: so sánh đầy đủ
+## 2. SRR vs. CRR: Complete Comparison
 
-| Tiêu chí | **SRR** | **CRR** |
+| Criterion | **SRR** | **CRR** |
 | --- | --- | --- |
-| Vị trí bucket | Hai bucket **cùng Region** | Hai bucket **khác Region** |
-| Cùng/khác account | Đều có thể | Đều có thể |
-| Độ nhất quán giữa bucket | Eventual, bất đồng bộ | Eventual, bất đồng bộ |
-| Historical data | Có tùy chọn replicate object có trước rule | Có tùy chọn tương tự |
-| Object filter | All/prefix; tag filter theo điều kiện | All/prefix; tag filter theo điều kiện |
-| Versioning | Hai bucket phải cùng trạng thái | Hai bucket phải cùng trạng thái |
-| Delete synchronization | Chọn theo mode/versioning | Chọn theo mode/versioning |
-| Bảo vệ trước lỗi mất Region | **Không** vì cùng Region | **Có bản sao ở Region thứ hai** nếu đã replicate thành công |
-| Traffic replication | **Không thu phí SRR traffic** theo tài liệu | **Có phí CRR traffic** |
-| Request đích | PUT requests được tính phí theo quy định | Replication requests được tính phí |
-| RTC cam kết replication time | Không dùng RTC của CRR | Có trên **các cặp Region được hỗ trợ** |
-| Chọn khi | Compliance nội vùng, phân tách account/env, phục vụ cùng vùng | DR, geo-replica, dữ liệu đa Region |
+| Bucket placement | Two buckets in **same Region** | Two buckets in **different Regions** |
+| Same/cross-account | Both supported | Both supported |
+| Cross-bucket consistency | Eventual, asynchronous | Eventual, asynchronous |
+| Historical data | Optional backfill of pre-rule objects | Optional backfill as well |
+| Object filters | All/prefix; tag filters under conditions | All/prefix; tag filters under conditions |
+| Versioning | Both buckets must share identical state | Both buckets must share identical state |
+| Delete sync | Configurable per mode/versioning | Configurable per mode/versioning |
+| Protects against Region outage | **No** (same Region) | **Yes, copy exists in second Region** once replicated |
+| Replication traffic fee | **No SRR traffic charge** per docs | **CRR traffic billed** |
+| Destination requests | PUT requests billed per rules | Replication requests billed |
+| RTC time target | Does not use CRR RTC | Available on **supported Region pairs** |
+| Choose when | Intra-region compliance, account/env isolation, same-Region serving | DR, geo-replicas, multi-Region workloads |
 
-**SRR không phải DR liên vùng.** Nếu ứng dụng bắt buộc tiếp tục chạy khi cả Region A bị gián đoạn, cần CRR hoặc thiết kế lưu trữ liên vùng phù hợp.
+**SRR is not cross-region DR.** If applications must survive an entire Region A outage, you need CRR or a fitting multi-region storage design.
 
-### 2.1. Một số kiến trúc điển hình
+### 2.1. Typical Architectures
 
-**Mô hình 1 – Sao chép phục vụ báo cáo trong cùng Region:**
+**Pattern 1 – Same-Region copy for reporting:**
 
 ~~~text
-Region Singapore
+Singapore Region
   production-bucket /reports/*
        └── SRR ──> reporting-bucket /reports/*
-                 (phân quyền nhóm analyst riêng)
+                 (isolated permissions for analyst team)
 ~~~
 
-**Mô hình 2 – DR liên vùng, một writer chính:**
+**Pattern 2 – Cross-Region DR with single primary writer:**
 
 ~~~text
-Region A: API chính → oss-orders-primary
-                         │
-                         └── CRR async → oss-orders-dr ← API DR Region B
+Region A: Primary API → oss-orders-primary
+                          │
+                          └── CRR async → oss-orders-dr ← Region B DR API
 
-Khi bình thường, API DR chỉ đọc hoặc standby.
-Khi sự cố: đánh giá lag → quyết định cutover → chuyển ứng dụng/dữ liệu
+Normally, DR API is read-only or standby.
+In an outage: assess lag → approve cutover → shift app & data traffic
 ~~~
 
-**Mô hình 3 – Tách tài khoản để giảm rủi ro thao tác:**
+**Pattern 3 – Account separation to reduce operational blast radius:**
 
 ~~~text
-Account PROD: bucket nguồn  →  CRR hoặc SRR  → Account DR: bucket đích
-RAM role nguồn                                      Bucket Policy đích
+Account PROD: source bucket  →  CRR or SRR  → Account DR: destination bucket
+Source RAM role                                  Destination Bucket Policy
 ~~~
 
-Sao chép khác account tạo một ranh giới IAM hữu ích, nhưng chỉ hiệu quả nếu credential, administrator, retention và quyền delete của đích thật sự được tách. Nếu source admin có quyền xóa bucket đích, không thể coi đây là bản sao độc lập chống phá hoại.
+Cross-account replication builds a strong IAM boundary, yet only holds if credentials, admins, retention, and delete rights on the target are truly isolated. If a source admin can also delete the target bucket, it is not an independent safeguard against sabotage.
 
-## 3. Cơ chế hoạt động và phạm vi đối tượng được sao chép
+## 3. How Replication Works and What Gets Copied
 
-### 3.1. Luồng đồng bộ
+### 3.1. Synchronization Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -119,29 +119,29 @@ sequenceDiagram
     participant Rep as OSS replication worker
     participant B as Destination bucket B
     App->>A: PUT /media/p01.jpg
-    A-->>App: Thành công tại A
-    Note over App,B: Chưa bảo đảm B đã có object
-    Rep->>A: Nhận thay đổi hợp lệ theo rule
+    A-->>App: Succeeds at A
+    Note over App,B: No guarantee B has the object yet
+    Rep->>A: Pick up eligible change per rule
     Rep->>B: Replicate object + metadata
-    B-->>Rep: Đã nhận replica
+    B-->>Rep: Replica acknowledged
     App->>B: HEAD /media/p01.jpg
-    B-->>App: Object khi replication hoàn tất
+    B-->>App: Object present once replication completes
 ~~~
 
-Một PUT thành công ở nguồn **không chờ** đích xác nhận. Ứng dụng cần biết đây là tính nhất quán **giữa hai bucket**; đừng áp dụng giả định một HEAD ở đích ngay sau PUT sẽ luôn trả 200.
+A successful PUT at source **does not wait** for destination acknowledgment. Applications must respect **cross-bucket eventual consistency**; never assume a HEAD on destination immediately after source PUT always returns 200.
 
-### 3.2. Dữ liệu được sao chép
+### 3.2. Data That Replicates
 
-Tài liệu OSS 2026 mô tả replication có thể sao chép:
+2026 OSS documentation notes replication copies:
 
-- **Object content** khi tạo hoặc overwrite; **object name/key** được giữ nguyên.
-- Metadata của object như user-defined metadata, thông tin liên quan và **object ACL**.
-- **Object tags**, khi thỏa điều kiện replication rule và tính năng.
-- Các phiên bản object trong môi trường **versioning enabled** tương ứng.
-- Object được tạo bằng **multipart upload**, theo cách OSS xử lý parts và hoàn tất object.
-- Object **SSE-OSS** và **SSE-KMS** khi cấu hình mã hóa/KMS, quyền khóa và loại encryption phù hợp.
+- **Object content** on creation or overwrite; **object name/key** is preserved.
+- Object metadata including user-defined metadata, system attributes, and **object ACL**.
+- **Object tags**, when matching replication rule conditions and features.
+- Object versions under matching **versioning-enabled** setups.
+- Objects created via **multipart upload**, as OSS assembles and finalizes them.
+- **SSE-OSS** and **SSE-KMS** objects when encryption/KMS settings, key permissions, and encryption types align.
 
-Ví dụ:
+Example:
 
 ~~~text
 SOURCE:
@@ -150,127 +150,127 @@ SOURCE:
 DESTINATION:
   oss://oss-shop-dr/documents/2026/invoice-0007.pdf
 
-Object key giữ nguyên: documents/2026/invoice-0007.pdf
+Object key preserved verbatim: documents/2026/invoice-0007.pdf
 ~~~
 
-**Không thể đặt tùy ý một prefix mới ở đích bằng replication rule**, ví dụ tự biến documents/ thành backup/documents/. Nếu yêu cầu đổi path, cần thiết kế pipeline/migration riêng sau sao chép.
+**Replication rules cannot rewrite keys into a new prefix at destination**—for instance, turning `documents/` into `backup/documents/`. Path changes require a separate post-copy pipeline or migration job.
 
-### 3.3. Những thứ không được sao chép
+### 3.3. What Does NOT Replicate
 
-| Không được replicate tự động | Tác động và xử lý |
+| Not Automatically Replicated | Impact and Handling |
 | --- | --- |
-| **Bucket Policy / RAM permissions** | Phải tạo chính sách bảo mật riêng tại bucket đích |
-| **CORS** | Phải cấu hình ở đích nếu frontend truy cập trực tiếp |
-| **Static website hosting** | Endpoint/website hosting cần cấu hình riêng |
-| **Hotlink protection / Referer settings** | Đích không tự nhận rule chống hotlink |
-| **Lifecycle rule** | Tạo lifecycle rule riêng tại đích theo mục tiêu giữ dữ liệu |
-| **Bucket-level encryption/website settings** | Kiểm tra/cấu hình riêng; object encryption theo quy tắc riêng |
-| **Storage class transitions** | Thay đổi storage class của nguồn không tự được đồng bộ |
-| **x-oss-last-access-time** | Thuộc tính last-access không replicate |
-| **Replica đã nhận từ rule khác** | Không được nhân tiếp qua chain replication |
-| **RDS, ECS, ALB, DNS, VPC** | Phải có DR plan hoặc cơ chế backup/replication của từng dịch vụ |
+| **Bucket Policy / RAM permissions** | Author dedicated security policies on the destination bucket |
+| **CORS** | Configure separately on destination if frontends call it directly |
+| **Static website hosting** | Configure hosting/endpoints independently |
+| **Hotlink protection / Referer rules** | Destination does not inherit anti-hotlink rules |
+| **Lifecycle rules** | Create dedicated lifecycle rules at destination per retention goals |
+| **Bucket-level encryption/website settings** | Verify/configure independently; object encryption follows its own rules |
+| **Storage class transitions** | Source tier changes do not sync automatically |
+| **`x-oss-last-access-time`** | Last-access attributes do not replicate |
+| **Replicas received from another rule** | No chained replication |
+| **RDS, ECS, ALB, DNS, VPC** | Must have service-specific DR plans and backup/replication |
 
-Ví dụ **A→B** và **B→C** không làm object vốn nhân bản từ A đến B tiếp tục tự đến C. Nếu muốn có C, hãy cấu hình trực tiếp **A→C**.
+Rules **A→B** and **B→C** will not propagate objects replicated from A to B onward to C. To reach C, configure **A→C** directly.
 
-### 3.4. Không ghi trực tiếp vào destination bucket khi replica đang đến
+### 3.4. Never Write Directly to Destination While Replicating
 
-Nếu ứng dụng hoặc admin **PUT cùng object key trực tiếp vào đích** trong lúc replication từ nguồn, replica có thể ghi đè nội dung đích hoặc tạo version bổ sung. Điều này làm sai giả định **destination read replica**.
+If an app or admin **PUTs the same object key straight into destination** during source replication, replicas can overwrite destination data or insert extra versions—breaking the **destination read-replica** assumption.
 
-Khuyến nghị:
+Recommendations:
 
-- **Một nguồn ghi chủ động (single writer)** cho tập key đang replicate.
-- Quyền của ứng dụng thường ngày ở destination là **read-only**, trừ replication role.
-- Khi DR thật sự được kích hoạt, thay đổi policy/role rõ ràng trước khi cho phép ghi ở Region B.
-- Nếu cần nhiều writer độc lập, thiết kế phân vùng key, event ordering, conflict resolution hoặc cơ chế dữ liệu khác; OSS replication **không tự xử lý xung đột active-active**.
+- **Single active writer** for any replicated key set.
+- Normal runtime apps at destination hold **read-only** permissions (aside from the replication role).
+- During a true DR failover, explicitly flip policies/roles before allowing writes in Region B.
+- If multiple independent writers are required, design key partitioning, event ordering, or conflict resolution—OSS replication **does not resolve active-active conflicts**.
 
-## 4. Điều kiện tiên quyết và các giới hạn cần kiểm tra
+## 4. Prerequisites and Limits to Verify
 
-### 4.1. Bucket và versioning phải tương thích
+### 4.1. Bucket and Versioning Compatibility
 
-- Source và destination là **hai bucket khác nhau**; không tự replicate bucket vào chính nó.
-- **SRR:** hai bucket cùng Region; **CRR:** hai bucket khác Region.
-- Account có thể giống hoặc khác, nhưng cross-account cần RAM role + destination bucket policy phù hợp.
-- Cả hai bucket phải có **cùng trạng thái versioning**: **đều disabled/unversioned** hoặc **đều enabled**.
-- **Versioning-suspended bucket không được hỗ trợ** khi tạo rule; không chuyển versioning state trong khi replication còn cấu hình.
-- Không mặc định mọi storage class, Region pair, key type, appendable object hoặc đặc tính mới đều tương thích.
+- Source and destination must be **two distinct buckets**; a bucket cannot replicate to itself.
+- **SRR:** same Region; **CRR:** different Regions.
+- Accounts may match or differ; cross-account requires matching source RAM role + destination bucket policy.
+- Both buckets must share the **same versioning state**: **both disabled/unversioned** or **both enabled**.
+- **Versioning-suspended buckets are unsupported** when creating rules; do not change versioning states while replication is active.
+- Never assume every storage class, Region pair, object type, appendable object, or new feature is compatible.
 
-Với production, **chọn versioning trước khi cấu hình rule**. Khi một rule đang hoạt động, Alibaba Cloud có giới hạn không thể thay versioning của source/destination. Đặt sai phiên bản từ đầu có thể cần thay kế hoạch và tạo lại rule.
+For production, **finalize versioning before creating rules**. While a rule is active, Alibaba Cloud restricts altering versioning on source or destination. Choosing wrong upfront can force redesigning and recreating rules.
 
-### 4.2. Rule, prefix và tag filter
+### 4.2. Rules, Prefixes, and Tag Filters
 
-Rule có thể replicate **toàn bộ bucket** hoặc chỉ key có **prefix** phù hợp, chẳng hạn:
+Rules can replicate the **entire bucket** or keys matching a **prefix**, e.g.:
 
 ~~~text
 Prefix filter: invoices/
-Replicate:
+Replicates:
   invoices/2026/11/a.pdf
   invoices/2026/11/b.pdf
 
-Không replicate:
+Does NOT replicate:
   avatars/u001.png
   invoice-2026.txt
 ~~~
 
-Prefix **không phải biểu thức glob**: không thêm dấu sao như invoices/* khi sản phẩm yêu cầu prefix invoices/. Trong một số console có thể chọn **object tags** với điều kiện match-all/match-any, nhưng các tùy chọn **replicate delete markers / permanent version deletions** có thể không dùng đồng thời tag filter. Điều này cần được quyết định trước khi tạo rule.
+Prefixes are **not glob expressions**: do not write `invoices/*` when the service expects `invoices/`. Some consoles support **object tags** (match-all/match-any), yet **replicate delete markers / permanent version deletions** may not combine with tag filters. Resolve this before creating rules.
 
-Một source bucket có thể replicate đến **nhiều destination buckets** và tài liệu hiện hành nêu tối đa **100 rule** mặc định mỗi bucket (có thể xin hỗ trợ tăng). Không nên dùng nhiều rule chồng nhau vô chủ đích vì tăng chi phí và khó phân tích consistency.
+A source bucket can replicate to **multiple destination buckets**, with current docs citing a default limit of **100 rules** per bucket (increasable via support). Avoid creating overlapping rules carelessly, which inflates costs and complicates consistency checks.
 
-### 4.3. Rule là thay đổi quan trọng cần review
+### 4.3. Rules Are Major Changes Requiring Review
 
-Tài liệu console OSS 2026 lưu ý **rule đã tạo không được tùy ý edit/delete** trong quy trình quản lý hiện hành; có thể **Disable Replication** để dừng đồng bộ về sau. Các API/tool có quyền riêng để quản lý rule, nhưng không nên giả định có thể chỉnh mọi thuộc tính trực tiếp sau triển khai. Hãy xác minh chính xác rule, destination, historical data, delete behavior, KMS và chi phí **trước khi bấm Enable**.
+2026 OSS Console docs note that **created rules cannot be arbitrarily edited/deleted** in standard management flows; you can **Disable Replication** to stop ongoing sync. Specific APIs/tools govern rule management, so never assume every attribute can be tweaked post-creation. Verify rule settings, destination, historical backfill, delete behavior, KMS, and cost **before clicking Enable**.
 
-### 4.4. Các hạn chế object type và Region
+### 4.4. Object Type and Region Restrictions
 
-Không replicate object **Cold Archive** hoặc **Deep Cold Archive**, kể cả đã restore, theo giới hạn OSS. Một số **appendable objects** không được replicate vào bucket với storage class Cold/Deep Cold Archive. Với CRR liên quan Region trong và ngoài Chinese mainland, tài liệu nêu cần **Transfer Acceleration**, và tính năng phát sinh phí.
+**Cold Archive** and **Deep Cold Archive** objects do not replicate—even after restore—per OSS limits. Certain **appendable objects** cannot replicate into Cold/Deep Cold Archive target buckets. For CRR spanning Mainland China and outside-Mainland Regions, docs note **Transfer Acceleration** is required and incurs extra charges.
 
-Đừng chọn Region đích chỉ vì gần địa lý: kiểm tra luật lưu trữ dữ liệu, hỗ trợ replication, KMS, transfer acceleration và mức giá theo cặp Region.
+Never pick a target Region purely by geographic proximity: verify data residency laws, replication availability, KMS support, Transfer Acceleration, and pair pricing.
 
-## 5. Versioning, delete marker và lựa chọn có nhân bản thao tác xóa không
+## 5. Versioning, Delete Markers, and Whether to Replicate Deletions
 
-Đây là phần cần quyết định rõ nhất khi thiết kế **DR**. Replication giúp đưa dữ liệu đến bucket khác; nếu đồng bộ **mọi thao tác xóa**, việc xóa nhầm hoặc script lỗi ở nguồn cũng có thể tác động tới bản sao.
+This is the single most consequential **DR** design decision. Replication copies data to another bucket; if it blindly mirrors **every deletion**, accidental deletes or buggy scripts at source propagate straight to the replica.
 
-### 5.1. Khi versioning chưa bật
+### 5.1. When Versioning Is Disabled
 
-Với bucket **unversioned**, một object key thường biểu diễn một giá trị hiện tại; PUT cùng key có thể overwrite, DELETE loại bỏ object hiện có.
+In **unversioned** buckets, each key holds one current object; PUT overwrites, DELETE removes.
 
-| Policy của rule | PUT mới | PUT ghi đè | DELETE ở nguồn |
+| Rule Policy | New PUT | Overwrite PUT | Source DELETE |
 | --- | --- | --- | --- |
-| **Replicate additions and modifications** | Copy tới đích | Copy phiên bản mới | **Không** xóa ở đích |
-| **Replicate additions, modifications and deletions** | Copy tới đích | Copy phiên bản mới | **Xóa** object tương ứng ở đích |
+| **Replicate additions and modifications** | Copied to destination | New revision copied | **Not** deleted at destination |
+| **Replicate additions, modifications and deletions** | Copied to destination | New revision copied | **Deletes** matching object at destination |
 
-**Mục tiêu tạo dataset đồng nhất:** có thể chọn replicate delete, nhưng chấp nhận rủi ro xóa dây chuyền. **Mục tiêu DR chống xóa nhầm:** thường chọn **không replicate delete**, đồng thời có lifecycle/backup ở đích; khi đó hai bucket **cố ý không còn giống hệt nhau** sau khi nguồn xóa.
+**Mirroring goal:** replicate deletes, accepting the risk of cascading accidental deletions. **Anti-deletion DR goal:** normally **do not replicate deletes**, pairing destination with independent lifecycle/backups; the two buckets **intentionally diverge** after source deletes.
 
-### 5.2. Khi bật versioning
+### 5.2. When Versioning Is Enabled
 
-Versioning tạo **nhiều phiên bản** cho một key. Ví dụ:
+Versioning retains **multiple versions** per key:
 
 ~~~text
 oss://shop-primary/invoices/a.pdf
-  version v1 -> bản ban đầu
-  version v2 -> bản được chỉnh sửa (current)
+  version v1 -> initial version
+  version v2 -> edited version (current)
 
-DELETE invoices/a.pdf không chỉ rõ versionId:
-  tạo Delete Marker (trở thành current)
-  các version trước vẫn còn, trừ khi bị xóa vĩnh viễn
+DELETE invoices/a.pdf without versionId:
+  inserts Delete Marker (becomes current)
+  prior versions stay unless permanently deleted
 
 DELETE invoices/a.pdf?versionId=v1:
-  xóa vĩnh viễn version v1 tại bucket nguồn
+  permanently deletes version v1 in source bucket
 ~~~
 
-Lưu ý cách hiển thị version ID ở bucket đích và khả năng tương quan giữa các version phụ thuộc cơ chế replication; hãy đối chiếu bằng **ListObjectVersions** hoặc console thay vì tự suy ra version ID ở hai bucket luôn bằng nhau.
+Note that destination version ID display and ID correlation depend on replication mechanics; inspect via **`ListObjectVersions`** or Console rather than assuming identical version IDs across both buckets.
 
-Trong cấu hình versioning-enabled, console có thể cho hai lựa chọn độc lập:
+With versioning enabled, the Console can offer two independent checkboxes:
 
-1. **Replicate delete markers:** khi DELETE không chỉ rõ version ID tạo delete marker ở nguồn, có tạo delete marker tương ứng ở đích không?
-2. **Replicate permanent deletions of specific versions:** khi xóa vĩnh viễn một version cụ thể, có xóa version tương ứng ở đích không?
+1. **Replicate delete markers:** when an unversioned DELETE inserts a delete marker at source, create a matching delete marker at destination?
+2. **Replicate permanent deletions of specific versions:** when a specific version is permanently deleted at source, delete its counterpart at destination?
 
-| Tình huống | Nếu replicate marker/version delete | Nếu tắt lựa chọn đó |
+| Scenario | With Marker/Version Delete Replicated | With That Option Disabled |
 | --- | --- | --- |
-| DELETE không có version ID | Destination nhận delete marker, GET key thông thường có thể trả 404 | Destination có thể tiếp tục trả object của mình |
-| DELETE version ID cụ thể | Destination xóa vĩnh viễn version tương ứng | Version ở destination được giữ lại |
-| PUT phiên bản mới | Replica của version mới được tạo | Vẫn được replicate nếu rule bao gồm PUT |
+| Unversioned DELETE | Destination gets delete marker; normal GET returns 404 | Destination keeps serving its current object |
+| Specific `versionId` DELETE | Destination permanently deletes counterpart version | Destination retains its version |
+| New PUT version | Replica of new version created | Still replicated if rule includes PUTs |
 
-**Cẩn trọng với hành vi mặc định:** Tài liệu OSS về replication với versioning mô tả **delete marker có thể được replicate kể cả khi rule chỉ sao chép additions/modifications**; hướng dẫn console hiện hành cũng có lựa chọn **không replicate delete marker**. Vì vậy không suy từ tên policy tổng quát; hãy kiểm tra **hai checkbox delete marker và version-specific deletion** trên chính rule đang cấu hình và thử nghiệm với một key lab.
+**Beware default behaviors:** OSS docs on versioned replication note **delete markers may replicate even when a rule appears scoped to additions/modifications**; current Console UIs also provide explicit **do not replicate delete markers** toggles. Never guess from high-level policy names—check **both delete-marker and version-specific deletion checkboxes** on the actual rule and test on a lab key.
 
 ~~~mermaid
 sequenceDiagram
@@ -280,120 +280,120 @@ sequenceDiagram
     A-->>B: Replicate v1
     A->>A: PUT report.pdf v2
     A-->>B: Replicate v2
-    A->>A: DELETE report.pdf (không versionId)
-    alt Replicate delete marker
-      A-->>B: Tạo delete marker tương ứng
-      Note over B: GET report.pdf hiện có thể là 404
-    else Không replicate marker
-      Note over B: B giữ current data độc lập
+    A->>A: DELETE report.pdf (no versionId)
+    alt Replicate delete markers
+      A-->>B: Create matching delete marker
+      Note over B: GET report.pdf may now return 404
+    else Do not replicate markers
+      Note over B: B keeps current data independently
     end
 ~~~
 
-### 5.3. Delete marker không có nghĩa các version cũ mất ngay
+### 5.3. Delete Markers Do Not Erase Old Versions Immediately
 
-Ở versioned bucket, GET không chỉ rõ version ID có thể trả 404 nếu version hiện hành là **delete marker**, nhưng các bản cũ vẫn có thể tồn tại. Để phục hồi:
+In a versioned bucket, an unversioned GET returns 404 when current is a **delete marker**, yet older versions survive. To recover:
 
-- Liệt kê versions và delete markers.
-- Xác định bản đúng về nội dung và thời điểm.
-- Xóa marker hoặc tạo một current version mới theo quy trình được cho phép.
-- Kiểm tra liệu thao tác phục hồi có tiếp tục replicate đến bucket còn lại không.
+- List versions and delete markers.
+- Identify the clean content and timestamp.
+- Remove the marker or promote a clean version to current via approved procedures.
+- Check whether recovery writes replicate back to the other bucket.
 
-Đừng thực hiện permanent delete khi chưa hiểu retention. **Versioning không bảo vệ khỏi xóa phiên bản vĩnh viễn nếu principal có quyền đó**. Với dữ liệu quan trọng, tách người có quyền read/replicate với người có quyền xóa version; cân nhắc bucket đích khác account, retention/WORM và backup độc lập.
+Never execute permanent deletions without checking retention. **Versioning does not stop permanent deletion if a principal holds that permission**. For critical assets, separate read/replicate roles from version-delete roles, and consider cross-account targets, retention/WORM, and independent backups.
 
-### 5.4. Lifecycle và replication là hai cơ chế khác nhau
+### 5.4. Lifecycle and Replication Are Separate Mechanisms
 
-**Lifecycle rules không được copy** từ bucket nguồn sang bucket đích. Tuy nhiên **kết quả xóa object do lifecycle tại nguồn** có thể được replicate theo delete policy. Ví dụ:
+**Lifecycle rules do not copy** from source to destination. However, **object deletions triggered by source lifecycle** can replicate if delete sync is enabled:
 
 ~~~text
-Source lifecycle: xóa file sau 30 ngày
-Replication: đồng bộ DELETE = Có
-Destination: có thể mất file tương ứng sau khi nguồn xóa
+Source lifecycle: expire files after 30 days
+Replication: sync DELETE = Yes
+Destination: matching files vanish once source expires them
 ~~~
 
-Nếu mục tiêu là giữ dữ liệu dự phòng 90 ngày, không nên blindly copy lifecycle 30 ngày hoặc replicate xóa. Nếu dùng versioning và destination tự động xóa **noncurrent versions** quá nhanh, việc replica nhận delete marker có thể khiến bản cũ bị loại trước khi phát hiện lỗi nghiệp vụ.
+If DR needs 90-day retention, never blindly replicate 30-day source expirations. Under versioning, if destination expires **noncurrent versions** too aggressively, incoming delete markers can cause old revisions to vanish before bugs are caught.
 
-**Bài toán ra quyết định:**
+**Decision table:**
 
-| Mục tiêu | Cấu hình tham khảo | Điều đánh đổi |
+| Goal | Reference Config | Trade-Off |
 | --- | --- | --- |
-| Giữ hai dataset gần giống nhau | Replicate PUT và delete theo policy | Xóa nhầm/logic lỗi có thể lan sang đích |
-| DR chống xóa nhầm | Versioning và hạn chế replicate delete | Destination có thể còn object đã xóa có chủ ý ở nguồn |
-| Audit/retention | Versioning + WORM/backup độc lập | Chi phí và hạn chế quyền sửa/xóa |
-| Dữ liệu phải hết hạn đúng thời điểm | Lifecycle được thiết kế riêng từng bucket | Cần kiểm tra pháp lý, DR và consistency |
+| Keep two datasets closely aligned | Replicate PUTs and deletes per policy | Mistakes/bad deletes propagate to target |
+| DR against accidental deletion | Versioning + restrict delete replication | Target keeps files intentionally deleted at source |
+| Audit/retention | Versioning + WORM/independent backups | Higher cost and strict edit/delete restrictions |
+| Timely data expiration | Dedicated per-bucket lifecycle rules | Must reconcile compliance, DR, and consistency |
 
-Không có một cấu hình delete policy “tốt nhất” cho mọi tình huống. Cần xác định yêu cầu **consistency** hay **recovery** ưu tiên hơn.
+No single delete policy fits all workloads—decide upfront whether **mirror consistency** or **deletion recovery** takes priority.
 
-## 6. Sao chép dữ liệu lịch sử và tránh overwrite bucket đích
+## 6. Historical Backfill and Avoiding Destination Overwrites
 
-### 6.1. Historical replication
+### 6.1. Historical Replication
 
-Khi tạo rule, OSS cho phép chọn:
+When creating a rule, OSS lets you choose:
 
-- **Replicate Historical Data = Yes:** Sao chép các object đã tồn tại trước khi rule có hiệu lực, bên cạnh object mới/cập nhật sau đó.
-- **Replicate Historical Data = No:** Chủ yếu sao chép object mới hoặc được thay đổi sau khi rule hiệu lực; object cũ không tự được backfill.
+- **Replicate Historical Data = Yes:** backfills pre-existing objects alongside new/updated objects.
+- **Replicate Historical Data = No:** replicates only new or modified objects after activation; older objects stay uncopied.
 
-Không nên giả định lựa chọn mặc định giống nhau ở console, SDK hay phiên bản. Hãy xem giá trị **được lưu trong rule** trước khi enable.
+Never assume Console, SDK, and versions share the same default. Inspect the exact setting **saved in the rule** before enabling.
 
-Nếu source chứa **10 triệu object / 30 TB** và destination trống, historical scan/replication có thể mất nhiều giờ hoặc lâu hơn. Tài liệu FAQ lưu ý tiến độ historical đôi khi **đứng 0%** trong thời gian OSS còn quét rất nhiều object; cần kiểm tra lưu lượng/usage và permission thay vì kết luận ngay task thất bại.
+If source holds **10 million objects / 30 TB** and destination is empty, historical scanning and backfill can take hours or longer. FAQ docs note historical progress can **sit at 0%** while OSS scans huge object lists; inspect throughput/usage and permissions before assuming failure.
 
-### 6.2. Nguy cơ trùng key ở destination
+### 6.2. Destination Key-Collision Risk
 
-Ví dụ:
+Example:
 
 ~~~text
-Source:      reports/2026/summary.csv = "Bản production"
-Destination: reports/2026/summary.csv = "Bản QA cần giữ"
+Source:      reports/2026/summary.csv = "Production copy"
+Destination: reports/2026/summary.csv = "QA copy we needed to keep"
 ~~~
 
-Replication có thể **overwrite** object ở destination với cùng key; nếu đích không bật versioning, dữ liệu ban đầu có thể không phục hồi được. Cách an toàn:
+Replication can **overwrite** colliding keys at destination; without destination versioning, original data is lost. Safe setup:
 
-1. Tạo **destination bucket mới, rỗng** cho replication nếu có thể.
-2. Bật versioning **cả hai bucket trước** khi tạo rule nếu workflow cần phục hồi version.
-3. Sao lưu và kiểm kê key trên destination nếu bucket không rỗng.
-4. Chọn prefix riêng cho dữ liệu cần replicate, tránh trùng path mà ứng dụng đích đang ghi.
-5. Thử bằng prefix **lab-replication/** trước khi triển khai dữ liệu lớn.
+1. Use a **fresh, empty destination bucket** whenever possible.
+2. Enable versioning on **both buckets first** if version recovery is needed.
+3. Back up and inventory any non-empty destination bucket beforehand.
+4. Scope replication prefixes cleanly away from paths written by destination apps.
+5. Pilot with a **`lab-replication/`** prefix before turning on large datasets.
 
-### 6.3. Historical và incremental không phải hai transaction
+### 6.3. Historical and Incremental Are Not Two Isolated Transactions
 
-Trong lúc sao chép object cũ, ứng dụng vẫn có thể PUT mới vào nguồn. OSS điều phối history scan và incremental replication, nhưng **thời gian hoàn tất tổng thể** vẫn chịu độ trễ và backlog. Để công bố “replication đã bắt kịp”, cần xem:
+While historical backfill runs, applications keep PUTting new objects to source. OSS coordinates history scans and incremental replication, yet **overall catch-up time** depends on lag and backlogs. Before declaring "replication caught up," inspect:
 
-- Historical replication status/progress trong OSS console.
-- **Latest replication time / replicated timestamp** và độ lệch so với thời điểm hiện tại.
-- Kiểm tra một tập **representative objects** bằng HEAD/Get/ListVersions trên cả hai bucket.
-- Tổng số key/byte/phiên bản, metadata, tag và checksum khi so sánh có ý nghĩa.
-- Lỗi KMS/permission hoặc object type không được hỗ trợ.
+- Historical replication status/progress in the OSS Console.
+- **Latest replication time / replicated timestamp** and its lag behind wall-clock time.
+- Spot-check **representative objects** via HEAD/Get/ListVersions on both buckets.
+- Compare key counts, bytes, versions, metadata, tags, and valid checksums.
+- Check KMS/permission errors or unsupported object types.
 
-Không chỉ dựa vào trạng thái Enabled để kết luận toàn bộ dữ liệu cũ đã có ở Region đích.
+Never equate `Status = Enabled` with "all old data is safely in the DR Region."
 
-## 7. Replication mã hóa: SSE-OSS, SSE-KMS và quyền truy cập
+## 7. Encrypted Replication: SSE-OSS, SSE-KMS, and Permissions
 
-### 7.1. Replication không bỏ qua chính sách bảo mật
+### 7.1. Replication Does Not Bypass Security Controls
 
-Object lưu trong OSS có thể **unencrypted**, **SSE-OSS** hoặc **SSE-KMS**. Replica cần mã hóa theo cấu hình object, destination bucket và replication rule. Đặc biệt với SSE-KMS, bucket nguồn có thể dùng key **ở Region A**, còn bucket đích cần **key ở Region B** và quyền để OSS role sử dụng key theo chính sách.
+OSS objects may be **unencrypted**, **SSE-OSS**, or **SSE-KMS**. Replicas follow object, destination-bucket, and replication-rule encryption settings. With SSE-KMS specifically, source uses a key in **Region A** while destination needs a **key in Region B** plus KMS permissions for the OSS replication role.
 
-| Tình huống | Điểm cần cấu hình |
+| Scenario | Configuration Needed |
 | --- | --- |
-| Object không mã hóa, bucket đích có encryption policy | Replica theo encryption configuration được hỗ trợ |
-| SSE-OSS | Kiểm tra rule và encryption ở destination |
-| SSE-KMS với CMK riêng | Chọn replicate KMS-encrypted objects, tạo/chọn key đích phù hợp |
-| Cross-account SSE-KMS | RAM role nguồn, bucket policy đích và destination KMS key policy phải tương thích |
-| Không bật replicate KMS objects | Object mã hóa KMS có thể **không** được replicate |
+| Unencrypted object, destination enforces encryption | Replica encrypted per destination config |
+| SSE-OSS | Verify rule and destination encryption |
+| SSE-KMS with custom CMK | Enable replicating KMS-encrypted objects; assign target key |
+| Cross-account SSE-KMS | Source RAM role, destination bucket policy, and destination KMS key policy must align |
+| KMS replication option left off | KMS-encrypted objects may **fail to replicate** |
 
-Không sao chép raw KMS key qua các Region thủ công. Sử dụng KMS key/ARN và permissions được OSS hỗ trợ; đối chiếu key state/rotation, decryption rights và khả năng khôi phục trong DR. Dữ liệu có mặt ở destination **vẫn không đọc được** nếu ứng dụng DR không có quyền dùng KMS key.
+Never manually export raw KMS key material across Regions. Use OSS-supported KMS keys/ARNs and policies; verify key state/rotation, decrypt rights, and DR readiness. Objects sitting in destination **remain unreadable** if the DR app lacks permission to use the destination KMS key.
 
-### 7.2. Same-account và cross-account role
+### 7.2. Same-Account and Cross-Account Roles
 
-Khi tạo replication rule, OSS **assume RAM role** được phép đọc từ nguồn và ghi sang đích. Hai trường hợp:
+During rule creation, OSS **assumes a RAM role** authorized to read source and write destination.
 
 **Same account:**
 
 ~~~text
 Account A:
   Source Bucket A -- RAM replication role --> Destination Bucket B
-  Role policy: đúng source read + destination write
+  Role policy: exact source read + destination write
 ~~~
 
-**Cross account:**
+**Cross-account:**
 
 ~~~text
 Account A (source)
@@ -401,217 +401,217 @@ Account A (source)
        │ source read
        ▼
   OSS replication service
-       │ destination write (Bucket Policy cho phép role)
+       │ destination write (Bucket Policy permits role)
        ▼
 Account B (destination)
-  Bucket Policy + KMS Key Policy nếu có SSE-KMS
+  Bucket Policy + KMS Key Policy if SSE-KMS used
 ~~~
 
-Theo tài liệu OSS về **cross-account CRR/SRR**, cần ba bước: (1) tài khoản nguồn tạo RAM role và cấp quyền đọc cần thiết; (2) tài khoản đích cấu hình Bucket Policy cho role đó được ghi; (3) quay lại nguồn tạo replication rule. Với KMS cần thêm destination key và chính sách khóa.
+Per **cross-account CRR/SRR** docs, follow three steps: (1) source account creates the OSS replication RAM role with source read rights; (2) destination account adds a **Bucket Policy** allowing that role to write replicas; (3) return to source to create the rule. With SSE-KMS, also configure the destination key and key policy.
 
-### 7.3. Quyền tối thiểu và tách biệt DR
+### 7.3. Least Privilege and DR Separation
 
-- Người quản trị tạo rule cần quyền OSS như **oss:PutBucketReplication**, xem cấu hình/progress theo action tương ứng và quyền liệt kê RAM role khi cần.
-- **Replication role** có quyền trên các bucket/object cụ thể, không cho quyền quản trị tài khoản không liên quan.
-- **Application role ở Region B** ban đầu chỉ đọc replica; mở quyền ghi khi có quyết định failover.
-- **Bucket policy và KMS key policy của đích** không tự replicate từ nguồn; phải cấu hình và kiểm thử riêng.
-- Bật **ActionTrail** và log truy cập OSS theo yêu cầu để biết ai đổi rule/bucket policy và ai xóa dữ liệu.
-- Tách quyền **disable replication / permanent delete / change lifecycle / KMS admin**, tránh một credential bị lộ kiểm soát cả hai bản sao.
-- Không hardcode AccessKey trong ví dụ/lab; dùng RAM role, STS hoặc credential provider được hỗ trợ.
+- Admins creating rules need permissions like **`oss:PutBucketReplication`**, rule/progress read rights, and RAM role listing rights where needed.
+- **Replication role** gets scoped to the exact buckets/objects—no unrelated account admin rights.
+- **Region B application role** stays read-only on replicas during peacetime; grant write rights only upon an explicit failover decision.
+- **Destination bucket policies and KMS key policies** never auto-replicate from source; configure and test them independently.
+- Enable **ActionTrail** and OSS access logs per policy to track rule/policy edits and deletions.
+- Separate permissions for **disabling replication, permanent version deletes, editing lifecycle, and KMS administration** so one leaked credential cannot destroy both copies.
+- Never hardcode AccessKeys in labs/configs; use RAM roles, STS, or supported credential providers.
 
-### 7.4. Retention và WORM có thể chặn thao tác replicate
+### 7.4. Retention and WORM Can Block Replicated Writes
 
-**WORM (Write Once, Read Many)** bảo vệ object không bị overwrite/delete trong thời gian retention. Nếu destination đặt WORM, một số thay đổi (overwrite, deletion) từ nguồn có thể **không áp dụng được**, dù rule đang Enabled. Đây là hành vi bảo vệ dữ liệu, nhưng có thể khiến hai bucket không đồng nhất.
+**WORM (Write Once, Read Many)** prevents overwrites/deletes during retention. If destination enforces WORM, source overwrites or deletes may **fail to apply**, even with the rule Enabled. That protects data yet creates divergence between buckets.
 
-Thiết kế cần quyết định:
+Decide in design:
 
-1. Bản sao đích muốn là **mirror cập nhật liên tục** hay **immutable recovery copy**?
-2. Có áp WORM ở destination hay cần **backup độc lập** theo chu kỳ?
-3. Retention có phù hợp với pháp lý và quyền xoá dữ liệu của người dùng không?
-4. Khi replica bị chặn, vận hành phát hiện sự khác biệt và xử lý thế nào?
+1. Should destination be a **continuously updated mirror** or an **immutable recovery vault**?
+2. Apply WORM on destination or rely on periodic **independent backups**?
+3. Does retention align with legal holds and user data-deletion laws?
+4. When WORM blocks a replica update, how does ops detect and reconcile divergence?
 
-Không coi WORM là thay thế cho versioning hoặc sao lưu; đây là một lớp bảo vệ với điều kiện riêng. Trước khi bật locked retention policy, đánh giá khả năng **không thể rút ngắn thời hạn**.
+Never treat WORM as a substitute for versioning or backups—it is a specialized guardrail. Before locking retention policies, remember **locked periods generally cannot be shortened**.
 
-## 8. Độ trễ replication, RPO/RTO và Replication Time Control (RTC)
+## 8. Replication Lag, RPO/RTO, and Replication Time Control (RTC)
 
-### 8.1. Replication lag là gì?
+### 8.1. What Is Replication Lag?
 
 ~~~text
-t0  = App PUT object thành công vào bucket nguồn
-t1  = OSS bắt đầu/tiếp tục replica object
-t2  = Object có thể đọc từ bucket đích
+t0  = App PUT succeeds in source bucket
+t1  = OSS starts/processes object replication
+t2  = Object becomes readable in destination bucket
 
-Lag quan sát = t2 - t0  (đo tại workload/lab)
+Observed lag = t2 - t0  (measured on workload/lab)
 ~~~
 
-Các nguồn độ trễ: scan backlog, số object nhỏ, object lớn, request rate, bandwidth limit, network latency, Region pair và KMS/permission errors. **Near real-time không đồng nghĩa luôn dưới một phút**; tài liệu OSS cho phép replication mất **vài phút đến vài giờ** trong một số tình huống.
+Sources of lag: scan backlogs, millions of tiny objects, giant objects, request bursts, bandwidth caps, network latency, Region distance, and KMS/permission errors. **Near real-time does not guarantee sub-minute delivery**; OSS docs allow replication to take **minutes to hours** in some conditions.
 
-### 8.2. RPO khác RTO
+### 8.2. RPO vs. RTO
 
-| Chỉ số | Câu hỏi | Ví dụ minh họa |
+| Metric | Question | Illustrative Example |
 | --- | --- | --- |
-| **RPO (Recovery Point Objective)** | Mức mất mát dữ liệu tối đa có thể chấp nhận? | 10 phút |
-| **RTO (Recovery Time Objective)** | Thời gian tối đa để ứng dụng phục vụ lại? | 60 phút |
-| **Measured replication lag** | Độ trễ sao chép quan sát thực tế? | 45 giây ở thời điểm đo |
-| **Actual recovered point** | Sau DR, đã có dữ liệu đến mốc nào? | Snapshot/replica tại 14:20 UTC |
+| **RPO (Recovery Point Objective)** | Maximum acceptable data-loss window? | 10 minutes |
+| **RTO (Recovery Time Objective)** | Maximum acceptable downtime to restore service? | 60 minutes |
+| **Measured replication lag** | Observed replication delay? | 45 seconds at sample time |
+| **Actual recovered point** | What point in time did DR actually reach? | Snapshot/replica at 14:20 UTC |
 
-Ví dụ: Region A mất lúc **14:30 UTC**, replica mới nhất được xác nhận ở Region B là **14:24 UTC**. Có khoảng **6 phút thay đổi** có nguy cơ chưa có ở B; phải điều tra thực tế từng key quan trọng. **Lag đo được trước thảm họa không phải cam kết RPO tuyệt đối trong mọi tình huống.**
+Example: Region A goes dark at **14:30 UTC**, while confirmed replicas in Region B reach **14:24 UTC**. Roughly **6 minutes of writes** may be missing in B; audit critical keys individually. **Pre-outage measured lag is not a hard RPO guarantee under crisis conditions.**
 
-Nếu RPO yêu cầu **zero** cho một record tài chính quan trọng, async OSS replication **không đủ**. Cần thay đổi cách ghi giao dịch, mô hình đồng bộ/ack, database transaction hoặc dùng giải pháp khác có cam kết phù hợp.
+If a critical financial record demands **zero RPO**, async OSS replication **is insufficient**. Redesign transaction persistence, synchronous acknowledgments, DB transactions, or choose synchronous architectures.
 
-### 8.3. RTC: giới hạn thời gian replication trên cặp Region được hỗ trợ
+### 8.3. RTC: Bounded Replication Time on Supported Region Pairs
 
-**Replication Time Control (RTC)** là tùy chọn của **CRR**, có phí và phạm vi Region pair hữu hạn. Theo tài liệu OSS cập nhật **10/10/2026**:
+**Replication Time Control (RTC)** is an optional, billed **CRR** feature covering a limited set of Region pairs. Per OSS docs updated **October 10, 2026**:
 
-- Sau khi RTC có hiệu lực, **99,99% object được ghi mới** đạt thời gian replication **trong 10 phút** theo điều kiện và giới hạn dịch vụ.
-- Với tác vụ không cần replicate historical data, RTC có hiệu lực trong khoảng **15 phút** sau bật.
-- Với tác vụ có historical data, RTC có hiệu lực khoảng **1 giờ sau khi historical replication hoàn tất**.
-- RTC có giới hạn **bandwidth/QPS**; không mặc định bảo đảm khi vượt quota.
-- Tại thời điểm tài liệu, hỗ trợ giữa một số Region ở **Chinese mainland**, và giữa **US (Silicon Valley)** với **US (Virginia)**. **Không giả định Region Singapore, Frankfurt hoặc mọi cặp Region đều có RTC**.
+- Once RTC is active, **99.99% of newly written objects** replicate **within 10 minutes** subject to service conditions and limits.
+- Without historical backfill, RTC activates in about **15 minutes** after enabling.
+- With historical backfill, RTC activates about **1 hour after historical replication completes**.
+- RTC enforces **bandwidth/QPS** caps; guarantees do not apply past quota.
+- At documentation time, RTC covers selected pairs within **Mainland China** and **US (Silicon Valley) ↔ US (Virginia)**. **Never assume Singapore, Frankfurt, or arbitrary pairs support RTC.**
 
-Các số trên không phải SLA của **toàn bộ ứng dụng DR** và không thay RTO. Cần kiểm tra danh sách Region và giới hạn cập nhật trước khi cam kết RPO hoặc mua RTC.
+These figures do not represent full-app DR SLAs or replace RTO. Check current supported Region pairs and limits before promising RPOs or purchasing RTC.
 
-### 8.4. Transfer Acceleration và replication performance
+### 8.4. Transfer Acceleration and Replication Throughput
 
-Transfer Acceleration có thể tăng tốc CRR giữa một số cặp Region, đặc biệt đi qua ranh giới Chinese mainland/outside mainland. Nó **tăng chi phí**, không tự biến replication thành synchronous. Nếu backlog kéo dài:
+Transfer Acceleration can speed CRR between certain Region pairs, notably crossing Mainland China boundaries. It **adds cost** without turning replication synchronous. When backlogs grow:
 
-1. Xem replication progress, lịch sử lỗi, số object và kích thước.
-2. Kiểm tra giới hạn bandwidth/QPS.
-3. Kiểm tra có hàng triệu small objects với prefix tuần tự hoặc không.
-4. Xem KMS, quyền role và object storage class.
-5. Cân nhắc Transfer Acceleration, RTC nếu hỗ trợ, hoặc yêu cầu tăng hạn mức với Alibaba Cloud Support.
+1. Inspect replication progress, error history, object counts, and sizes.
+2. Check bandwidth/QPS limits.
+3. Check for millions of tiny objects under sequential prefixes.
+4. Inspect KMS, role permissions, and object storage classes.
+5. Evaluate Transfer Acceleration, supported RTC, or quota-increase tickets with Alibaba Cloud Support.
 
-Không tăng tốc một cách mù quáng trước khi xác định nguyên nhân task bị chặn.
+Never throw acceleration fees at a backlog before ruling out blocked permissions or filters.
 
-## 9. Thiết lập replication qua OSS console
+## 9. Setting Up Replication in the OSS Console
 
-Các tên menu dưới đây mô tả giao diện OSS hiện hành và có thể thay đổi. Nhiệm vụ trong bài dùng **bucket lab**; không tạo/cập nhật/xóa replication của production nếu chưa có phê duyệt change và ngân sách.
+Menu labels reflect current OSS UI and may evolve. Practice on **lab buckets**; never add, edit, or delete production replication rules without change approval and budget sign-off.
 
-### 9.1. Bước 1 – Tạo hai bucket đúng mục tiêu
+### 9.1. Step 1 – Create Two Purpose-Built Buckets
 
-Ví dụ minh họa:
+Illustrative setup:
 
-| Trường | Source | Destination |
+| Field | Source | Destination |
 | --- | --- | --- |
-| Bucket | oss-shop-primary-lab | oss-shop-dr-lab |
+| Bucket | `oss-shop-primary-lab` | `oss-shop-dr-lab` |
 | Region | Singapore | Japan (Tokyo) |
-| OSS endpoint | Lấy endpoint của Singapore từ console | Lấy endpoint của Tokyo từ console |
+| OSS endpoint | Fetch Singapore endpoint from Console | Fetch Tokyo endpoint from Console |
 | Versioning | Enabled | Enabled |
 | Public access | Private | Private |
-| Encryption | SSE-KMS hoặc SSE-OSS theo policy | Encryption tương thích, KMS key tại Region đích nếu cần |
-| Lifecycle | Theo nguồn dữ liệu | Khác nguồn, được duyệt cho DR |
-| App writer | Chỉ được ghi source | Không ghi khi chưa failover |
+| Encryption | SSE-KMS or SSE-OSS per policy | Compatible encryption; target-Region KMS key if needed |
+| Lifecycle | Per source data needs | Tailored independently for DR |
+| App writer | Writes to source only | No writes until failover |
 
-Tên bucket trên chỉ **minh họa** và phải là tên chưa bị dùng toàn cục khi tạo thật. Chọn cặp Region theo yêu cầu compliance và availability; **Singapore→Tokyo** là ví dụ CRR thông thường, không mặc định có **RTC**.
+Bucket names are **illustrative** and must be globally unique at creation. Pick Region pairs per compliance and availability—**Singapore→Tokyo** is standard CRR and does not automatically imply **RTC**.
 
-Với SRR, dùng **hai bucket ở cùng Region**. Nếu có dữ liệu lịch sử ở nguồn, quyết định ngay có muốn backfill và có thể overwrite destination không.
+For SRR, place **both buckets in the same Region**. If source already holds data, decide upfront whether to backfill and risk overwriting destination.
 
-### 9.2. Bước 2 – Chuẩn bị danh tính và quyền
+### 9.2. Step 2 – Prepare Identities and Permissions
 
 **Same-account replication:**
 
-1. Trong RAM, chuẩn bị một **service role** mà OSS được phép assume.
-2. Gắn policy chỉ gồm quyền source read và destination write/replication actions cần thiết.
-3. Nếu source object SSE-KMS, kiểm tra KMS policy và destination encryption.
-4. Người thao tác console cần quyền tạo và xem replication rule.
+1. In RAM, create a **service role** assumable by OSS.
+2. Attach a policy granting only required source read and destination write/replication actions.
+3. For SSE-KMS objects, check KMS policies and destination encryption.
+4. Ensure Console operator holds rights to create and view rules.
 
 **Cross-account replication:**
 
-1. Account nguồn tạo role cho OSS và quyền đọc bucket nguồn.
-2. Account đích tạo **Bucket Policy** cho role nguồn được ghi replica.
-3. Nếu dùng SSE-KMS, account đích tạo/chọn KMS key và cấp quyền cho role replication.
-4. Account nguồn tạo replication rule với bucket/Region của account đích.
+1. Source account creates the OSS replication role with source-bucket read rights.
+2. Destination account attaches a **Bucket Policy** permitting that source role to write replicas.
+3. For SSE-KMS, destination account creates/selects a KMS key and grants usage to the replication role.
+4. Source account creates the rule targeting the destination account's bucket/Region.
 
-Không dùng **AliyunOSSFullAccess** cho mọi vai trò nếu một custom least-privilege policy đáp ứng được. Console có thể giới thiệu system role quyền rộng cho thao tác nhanh, nhưng production nên thu hẹp quyền.
+Avoid `AliyunOSSFullAccess` when custom least-privilege policies work. While Console wizards may offer broad system roles for convenience, tighten permissions for production.
 
-### 9.3. Bước 3 – Tạo rule SRR hoặc CRR
+### 9.3. Step 3 – Create an SRR or CRR Rule
 
-Trong **OSS console → Buckets → source bucket → Data Management**:
+In **OSS Console → Buckets → source bucket → Data Management**:
 
-- Chọn **SRR** khi hai bucket cùng Region, hoặc **CRR** khi khác Region.
-- Chọn bucket đích, account và Region chính xác.
-- Chọn replicate **all objects** hoặc **specified prefix** (ví dụ media/ và invoices/).
-- Nếu cần, chọn **Object Tagging** filters; đọc kỹ giới hạn với delete markers.
-- Chọn **Replicate Historical Data** hay chỉ incremental updates.
-- Chọn policy DELETE phù hợp với **unversioned** hoặc **versioned** buckets.
-- Với KMS, bật replicate KMS-encrypted objects và gán key/role tương ứng.
-- Với CRR, chỉ bật **Transfer Acceleration/RTC** nếu đủ điều kiện và có chi phí được duyệt.
-- Review summary, quy tắc và cảnh báo overwrite; sau đó xác nhận **Enable**.
+- Pick **SRR** for same-Region buckets, **CRR** for cross-Region buckets.
+- Select exact destination bucket, account, and Region.
+- Replicate **all objects** or **specified prefixes** (e.g., `media/` and `invoices/`).
+- Optionally add **Object Tagging** filters, noting limits around delete markers.
+- Choose **Replicate Historical Data** or incremental-only.
+- Select the DELETE policy matching **unversioned** or **versioned** buckets.
+- For KMS, enable replicating KMS-encrypted objects and bind target key/role.
+- For CRR, enable **Transfer Acceleration/RTC** only if eligible and budget-approved.
+- Review summary, rules, and overwrite warnings, then click **Enable**.
 
-**Điểm kiểm soát:** Rule có thể bắt đầu trong khoảng **3–5 phút** theo tài liệu, nhưng thời gian dữ liệu đến đích không có nghĩa luôn 3–5 phút. Xem **replication progress** và trạng thái object cụ thể.
+**Checkpoint:** Docs note rules initialize in roughly **3–5 minutes**, yet that doesn't mean bytes finish arriving in 3–5 minutes. Monitor **replication progress** and inspect real objects.
 
-### 9.4. Bước 4 – Không quên cấu hình bucket đích
+### 9.4. Step 4 – Don't Forget Destination Bucket Settings
 
-Replication copy **object**, không clone một bucket hoàn chỉnh. Cần thiết lập riêng tại đích:
+Replication copies **objects**, not bucket configurations. Configure independently at destination:
 
-| Tài nguyên/cấu hình | Cần làm ở destination |
+| Resource / Setting | Action at Destination |
 | --- | --- |
-| Bucket Policy, RAM grants | Giữ private; chỉ ứng dụng DR và replication role được phép |
-| Encryption & KMS | Tạo/chọn key phù hợp và kiểm tra đọc object |
-| Lifecycle | Chọn retention phục vụ DR, tránh xóa version cũ quá sớm |
-| Logging/alert | Theo dõi lỗi GET, replication và thay đổi bảo mật |
-| CORS/hotlink/static website | Tạo riêng nếu ứng dụng DR cần tính năng đó |
-| DNS/CDN/origin | Cấu hình endpoint ứng dụng khi failover, không dựa vào source |
-| Tags / costcenter | Gắn metadata chi phí và owner độc lập |
-| WORM/backup | Xem xét lớp bảo vệ khỏi xóa nhầm và ransomware |
+| Bucket Policy, RAM grants | Keep private; allow only DR apps and replication role |
+| Encryption & KMS | Create/assign keys and test object reads |
+| Lifecycle | Set DR-aligned retention; avoid expiring old versions too early |
+| Logging/alerts | Track GETs, replication errors, and security edits |
+| CORS/hotlink/static website | Reconfigure if DR apps depend on them |
+| DNS/CDN/origin | Prepare DR endpoints independently of source |
+| Tags / cost center | Tag ownership and costs separately |
+| WORM/backups | Add protections against accidental delete and ransomware |
 
-### 9.5. Bước 5 – Xác minh dữ liệu thật
+### 9.5. Step 5 – Verify Real Data
 
-Sau khi Enable rule:
+After enabling:
 
-1. Tạo một file **replication-test/run-001.txt** với nội dung/ID duy nhất trên source.
-2. Xác nhận PUT thành công ở source.
-3. Theo dõi progress của rule và thử **HEAD** trên destination theo interval hợp lý.
-4. Khi destination trả 200, đối chiếu key, size, metadata, checksum/CRC khi có và nội dung.
-5. Thử key nằm **ngoài prefix**, mong đợi không xuất hiện ở destination.
-6. Thử overwrite source, xác nhận destination nhận phiên bản mới khi replication hoàn tất.
-7. Nếu bật versioning, thử **delete marker** trên **key lab riêng**, xem đúng policy đã chọn.
-8. Nếu có KMS, dùng đúng role của ứng dụng DR để xác minh giải mã/GET.
-9. Lưu evidence: rule ID, Region, object key, version ID, timestamps, lag và trạng thái.
+1. Upload **`replication-test/run-001.txt`** with unique content/ID to source.
+2. Confirm PUT succeeds at source.
+3. Watch rule progress and poll **`HEAD`** on destination with sensible intervals.
+4. Once destination returns 200, compare key, size, metadata, checksum/CRC if present, and bytes.
+5. Upload a key **outside the prefix** and confirm it does not appear at destination.
+6. Overwrite source and verify destination receives the new revision once replicated.
+7. If versioning is on, test a **delete marker** on an **isolated lab key** to verify your delete policy.
+8. If using KMS, test decryption/GET using the actual DR application role.
+9. Record evidence: rule ID, Regions, object key, version ID, timestamps, lag, and status.
 
-Không test xóa bằng object production hoặc bucket chứa dữ liệu thật; WORM/retention có thể ngăn khôi phục các thay đổi như dự định.
+Never run deletion tests on production objects or live buckets; WORM/retention can lock unintended changes.
 
-## 10. Quan sát bằng ossutil, SDK và event notification
+## 10. Observing via `ossutil`, SDK, and Event Notifications
 
-### 10.1. Các lệnh ossutil **chỉ đọc**
+### 10.1. Read-Only `ossutil` Commands
 
-Alibaba Cloud OSS có **ossutil** để xem replication rules và progress. Ví dụ dưới đây theo cú pháp ossutil tài liệu **20/03/2026**; cần dùng phiên bản ossutil tương thích và credential có quyền đọc phù hợp.
+Alibaba Cloud **`ossutil`** inspects replication rules and progress. Examples follow **March 20, 2026** syntax; use a matching `ossutil` version and read-authorized credentials:
 
 ~~~bash
-# Xem các replication rule của source bucket:
+# List replication rules on source bucket:
 ossutil replication --method get oss://oss-shop-primary-lab
 
-# Xem replication progress của tất cả rule:
+# View replication progress across all rules:
 ossutil replication --method get --item progress oss://oss-shop-primary-lab
 
-# Xem những Region có thể làm destination:
+# Check eligible destination Regions:
 ossutil replication --method get --item location oss://oss-shop-primary-lab
 
-# Nếu có rule ID, tra progress của một rule:
+# Check progress of a specific rule ID:
 ossutil replication --method get --item progress oss://oss-shop-primary-lab RULE_ID
 ~~~
 
-**Không dùng các lệnh replication --method put/delete trong bài lab chỉ để “xem” trạng thái**; chúng thay đổi hoặc xóa cấu hình rule. Tài liệu có các quyền tương ứng:
+**Never run `replication --method put/delete` in a lab just to "inspect" status**—those mutate or remove rules. Relevant RAM permissions:
 
-| Thao tác | Quyền RAM liên quan |
+| Operation | RAM Permission |
 | --- | --- |
-| Tạo replication rule | oss:PutBucketReplication |
-| Xem rule | oss:GetBucketReplication |
-| Xem progress | oss:GetBucketReplicationProgress |
-| Xem Region có thể replicate | oss:GetBucketReplicationLocation |
-| Xóa rule bằng API/CLI nếu hỗ trợ | oss:DeleteBucketReplication |
+| Create replication rule | `oss:PutBucketReplication` |
+| View rules | `oss:GetBucketReplication` |
+| View progress | `oss:GetBucketReplicationProgress` |
+| View eligible Regions | `oss:GetBucketReplicationLocation` |
+| Delete rule via API/CLI if supported | `oss:DeleteBucketReplication` |
 
-Trong output của **progress**:
+In **progress** output:
 
-- **HistoricalObject = 1.00** nghĩa là đã báo cáo 100% historical data theo tiêu chí task.
-- **NewObject** là timestamp mốc incremental đã replicate, **không phải** chỉ số “destination luôn đang cập nhật tức thời”.
-- **Status** của rule có thể cho biết đang chạy/tạm dừng, nhưng cần kiểm tra object và quyền thật.
+- **`HistoricalObject = 1.00`** means 100% of historical backfill completed per task criteria.
+- **`NewObject`** shows the incremental replication watermark timestamp—**not** a promise that destination is instantaneously up to date.
+- Rule **`Status`** indicates running/paused state, yet verify actual objects and permissions too.
 
-Không cung cấp AccessKey qua tùy chọn lệnh sẽ xuất hiện trong terminal history. Sử dụng cơ chế credential provider, RAM role hoặc cấu hình CLI bảo mật theo chính sách.
+Never pass AccessKeys on command lines that land in shell history. Use credential providers, RAM roles, or secure CLI profiles per policy.
 
-### 10.2. So sánh bằng SDK: ý tưởng thuật toán xác minh
+### 10.2. SDK Verification Algorithm Idea
 
-Một job kiểm toán có thể:
+An audit job can run:
 
 ~~~text
 for each objectKey in sampleKeys:
@@ -629,13 +629,13 @@ for each objectKey in sampleKeys:
         compare expected versions and delete marker behavior
 ~~~
 
-**Không nên chỉ so sánh ETag rồi khẳng định file giống nhau**, vì multipart upload và encryption có thể khiến ETag không đại diện MD5 nội dung theo mọi trường hợp. OSS FAQ cung cấp ví dụ ưu tiên **server CRC** hoặc Content-MD5 khi khả dụng, sau đó kiểm tra ETag; với dữ liệu quan trọng có thể tính hash nội dung bằng stream trên hai bucket.
+**Never compare ETag alone to declare files identical**, since multipart uploads and encryption change ETag semantics. OSS FAQs prioritize **server CRC** or `Content-MD5` when available, then ETag; for critical data, stream-hash contents from both buckets.
 
-Trong quá trình asynchronous replication, một vài key tạm thời chưa có ở destination là **expected lag**, không nhất thiết là lỗi. Job kiểm tra phải có **retry có backoff**, deadline và trạng thái kết quả phân biệt missing do filter, permission, KMS và backlog.
+During asynchronous replication, a few keys temporarily missing at destination represent **expected lag**, not necessarily failure. Verification jobs should use **bounded backoff retries**, deadlines, and distinct classifications for filter exclusions, permission errors, KMS issues, and lag.
 
-### 10.3. Event notifications về replica
+### 10.3. Replication Event Notifications
 
-OSS có thể phát event tới **Simple Message Queue (SMQ)** hoặc hệ thống tiêu thụ sự kiện được hỗ trợ cho những thay đổi:
+OSS can emit events to **Simple Message Queue (SMQ)** or supported consumers for replication changes:
 
 ~~~text
 ObjectReplication:ObjectCreated
@@ -643,256 +643,256 @@ ObjectReplication:ObjectRemoved
 ObjectReplication:ObjectModified
 ~~~
 
-Sử dụng các event để:
+Use these events to:
 
-- Bật xử lý ảnh/video tại destination **sau** khi replica được tạo.
-- Ghi nhận thay đổi và đo thời gian từ nguồn tới đích.
-- Cảnh báo hệ thống xử lý chỉ còn nhận source events nhưng destination không có events theo kỳ vọng.
-- Tạo bảng theo dõi đối tượng chưa có ở Region DR.
+- Trigger downstream image/video processing at destination **after** replicas arrive.
+- Log changes and measure source-to-destination propagation time.
+- Alert when source sees ongoing events while destination stops receiving expected replica events.
+- Maintain a tracking table of objects lagging behind in the DR Region.
 
-Event không nhất thiết tạo **exactly-once business processing**; consumer nên **idempotent**, kiểm tra HEAD trước khi xử lý và có retry/DLQ phù hợp. Event replication là tín hiệu về object, không thay thế việc xác minh nội dung, checksum hoặc RPO.
+Events do not guarantee **exactly-once business execution**; make consumers **idempotent**, verify via HEAD before processing, and configure retries/DLQs. Replication events signal object arrivals—they do not substitute for content, checksum, or RPO verification.
 
-### 10.4. Monitoring và cảnh báo có ý nghĩa
+### 10.4. Meaningful Monitoring and Alerts
 
-| Chỉ số | Cách đọc | Cảnh báo gợi ý |
+| Signal | How to Read | Suggested Alert |
 | --- | --- | --- |
-| **Rule Enabled/Disabled** | Replication có được phép chạy? | Bất kỳ thay đổi trái kế hoạch |
-| **Historical progress** | Backfill đã hoàn tất chưa? | Không tiến triển ngoài kỳ vọng sau khi xác minh scan |
-| **Latest replicated timestamp** | Mốc incremental đã sao chép | Lag vượt ngưỡng nghiệp vụ |
-| **Replication events/errors** | Có replica thành công hay không | Event dừng hoặc lỗi tăng |
-| **Source/dest object counts & bytes** | Dung lượng/key được sao chép | Chênh lệch sau khi backlog dự kiến hết |
-| **SSE-KMS errors** | Replication role/CMK không hoạt động | AccessDenied/KeyDisabled |
-| **Destination GET success** | API DR thực sự đọc được data? | Object có nhưng quyền/KMS lỗi |
-| **CRR traffic/PUT requests** | Chi phí incremental | Spike bất thường |
-| **Delete markers/versions** | Xóa từ nguồn có đang ảnh hưởng DR? | Xóa vượt mức, lifecycle sai |
+| **Rule Enabled/Disabled** | Is replication permitted to run? | Any unplanned state change |
+| **Historical progress** | Has backfill finished? | Stalled beyond expected scan window |
+| **Latest replicated timestamp** | Incremental sync watermark | Lag exceeds business RPO |
+| **Replication events/errors** | Are replicas succeeding? | Events stop or error count spikes |
+| **Source/dest object counts & bytes** | Volume/keys synced | Unexplained gap after backlog drains |
+| **SSE-KMS errors** | Replication role/CMK broken | `AccessDenied`/`KeyDisabled` |
+| **Destination GET success** | Can DR API actually read data? | Object present yet permissions/KMS fail |
+| **CRR traffic/PUT requests** | Incremental cost | Abnormal spikes |
+| **Delete markers/versions** | Are source deletes hitting DR? | Excessive deletes or bad lifecycle |
 
-Đặt ngưỡng dựa trên **RPO có thể chấp nhận**, không nhất thiết theo mặc định console. Luôn giữ **ActionTrail / OSS access logs** theo chính sách bảo mật; log có chi phí và thời hạn lưu trữ riêng.
+Set thresholds based on **acceptable RPO**, not arbitrary Console defaults. Retain **ActionTrail / OSS access logs** per security policy, budgeting for log storage and retention.
 
-## 11. Kế hoạch DR: failover và failback không tự xảy ra
+## 11. DR Planning: Failover and Failback Are Not Automatic
 
-### 11.1. Replication chỉ là tầng dữ liệu
+### 11.1. Replication Is Only the Data Layer
 
-Ví dụ ứng dụng upload hóa đơn:
+Example invoice-upload application:
 
 ~~~mermaid
 flowchart LR
-    CLIENT["Client"] --> DNS["Domain ứng dụng"]
-    DNS --> ALBA["ALB + API tại Region A"]
-    ALBA --> OSSA["OSS primary tại A"]
-    ALBA --> RDSA["RDS primary tại A"]
-    OSSA -. "CRR asynchronous" .-> OSSB["OSS replica tại B"]
-    RDSA -. "Backup/DR riêng" .-> RDSB["RDS DR tại B"]
-    DNS -. "Failover có điều kiện" .-> ALBB["ALB + API standby Region B"]
+    CLIENT["Client"] --> DNS["App domain"]
+    DNS --> ALBA["ALB + API in Region A"]
+    ALBA --> OSSA["Primary OSS in A"]
+    ALBA --> RDSA["Primary RDS in A"]
+    OSSA -. "CRR async" .-> OSSB["Replica OSS in B"]
+    RDSA -. "Separate backup/DR" .-> RDSB["DR RDS in B"]
+    DNS -. "Conditional failover" .-> ALBB["Standby ALB + API in Region B"]
     ALBB --> OSSB
     ALBB --> RDSB
 ~~~
 
-Nếu chỉ có CRR nhưng Region B **không có ứng dụng, database, IAM và kết nối**, vẫn phải mất thời gian dựng chúng. **RTO không bằng replication lag**. Đừng báo “DR đã xong” chỉ sau khi file có mặt trong OSS đích.
+If CRR exists while Region B lacks **compute, database, IAM, and networking**, spinning them up costs precious time. **RTO does not equal replication lag.** Never declare "DR is ready" merely because files appear in the target OSS bucket.
 
-### 11.2. Runbook failover từng bước
+### 11.2. Step-by-Step Failover Runbook
 
-**Trước sự cố:**
+**Before an incident:**
 
-1. Tạo bucket/role/KMS và cấu hình DR Region B, giữ nguyên security posture.
-2. Bật CRR và xác minh các object quan trọng được replicate.
-3. Chuẩn bị API/ALB/VPC/RDS DR theo riêng từng dịch vụ.
-4. Ghi rõ RPO/RTO, mức độ ưu tiên khách hàng, người có quyền kích hoạt DR.
-5. Test API Region B **đọc object bằng đúng application role**.
-6. Định nghĩa DNS TTL và cơ chế chuyển traffic; có lưu ý cache resolver/CDN.
+1. Pre-create Region B buckets, roles, KMS keys, and DR config preserving full security posture.
+2. Enable CRR and verify critical objects replicate.
+3. Prepare DR API/ALB/VPC/RDS per service plans.
+4. Document RPO/RTO, customer priority tiers, and DR activation authority.
+5. Test the Region B API **reading objects with its actual application role**.
+6. Define DNS TTLs and traffic-switch steps, accounting for resolver/CDN caching.
 
-**Khi nghi có sự cố Region A:**
+**When a Region A outage is suspected:**
 
-1. Xác nhận sự cố thật, quyết định kích hoạt DR theo quy trình incident.
-2. Ngừng/đóng băng writer tại Region A nếu còn có thể, tránh **split-brain** và dữ liệu mới xuất hiện không được nhân tới đích.
-3. Đọc replication progress và **last replicated timestamp**; ước lượng mất dữ liệu, ưu tiên object giao dịch quan trọng.
-4. Kiểm tra RDS/transaction state, OSS keys, KMS và các dịch vụ phụ thuộc ở B.
-5. Nếu chấp nhận được tình trạng dữ liệu, mở quyền ghi cho ứng dụng B theo kế hoạch, chỉ định B là **single writer**.
-6. Chuyển DNS/ALB/CDN hoặc config ứng dụng sang endpoint Region B, kiểm tra TLS, status code, download và upload.
-7. Theo dõi lỗi, mức tải, tình trạng các object thiếu, log và thông báo người dùng theo runbook.
+1. Confirm a real outage and formally invoke DR per incident procedure.
+2. Halt/freeze writers in Region A if reachable to prevent **split-brain** and un-replicated new writes.
+3. Inspect replication progress and **last replicated timestamp**; estimate data gap and audit critical transactions.
+4. Verify RDS/transaction state, OSS keys, KMS, and downstream dependencies in B.
+5. Once data state is acceptable, enable writes for app B per plan, establishing B as the **single writer**.
+6. Switch DNS/ALB/CDN or app config to Region B endpoints; verify TLS, status codes, downloads, and uploads.
+7. Monitor errors, load, missing-object reports, logs, and user communications per runbook.
 
-**Không cho A và B cùng ghi một key set** chỉ vì đặt hai rule A→B và B→A. OSS replication không có conflict resolution cho business transactions active-active; một object có thể bị overwrite hoặc hiện tại/phiên bản không theo thứ tự mà ứng dụng mong muốn.
+**Never let A and B write concurrently to the same key set** by configuring A→B and B→A rules. OSS replication has no active-active business conflict resolution; objects can overwrite out of order or produce unexpected current versions.
 
-### 11.3. Failback về Region A
+### 11.3. Failing Back to Region A
 
-Khi A phục hồi:
+When Region A recovers:
 
-1. Không lập tức chuyển traffic về A vì **A có thể cũ hơn B** sau giai đoạn DR.
-2. Kiểm kê toàn bộ object/versions được ghi tại B sau failover.
-3. Lập kế hoạch **reverse synchronization hoặc migration** từ B về A, theo rules được hỗ trợ; không trông chờ A→B rule cũ tự đảo chiều.
-4. Kiểm tra checksum, các object đã xóa hợp lệ, DB transaction và ACL/KMS ở A.
-5. Tạm dừng writer B tại cutover point, chờ đồng bộ và xác minh dữ liệu đã nhất quán theo yêu cầu.
-6. Chỉ sau khi test application ở A đạt mới chuyển DNS/traffic về A.
-7. Khôi phục mô hình replication chính, xác nhận role/quyền và chi phí, cập nhật postmortem.
+1. Never immediately swing traffic back to A because **A is now behind B** after running in DR.
+2. Inventory every object/version written to B during failover.
+3. Plan **reverse synchronization or migration** from B back to A via supported rules/tools—never expect the old A→B rule to run in reverse.
+4. Verify checksums, legitimate deletions, DB transactions, and ACL/KMS configs in A.
+5. Pause B's writer at a cutover window, wait for sync completion, and verify consistency.
+6. Cut DNS/traffic back to A only after application tests pass in A.
+7. Restore primary replication rules, confirm roles/permissions and costs, and publish a postmortem.
 
-**Không bật hai chiều tùy tiện trên cùng key set rồi coi đó là giải pháp failback.** Replicas tạo bởi replication rule không được nhân tiếp như objects mới, còn các object ghi **trực tiếp** vào B sau failover cần quy trình xử lý riêng.
+**Never casually enable bidirectional replication over the same keys and call it failback.** Replicas written by a replication rule do not trigger chained re-replication, while objects written **directly** to B post-failover need deliberate reconciliation.
 
-### 11.4. Các tình huống không cần chuyển toàn bộ Region
+### 11.4. Scenarios Not Requiring Full-Region Failover
 
-- Một prefix duy nhất bị xóa nhầm: lấy version/backup từ bucket đích theo quyền hợp lệ, **không cần failover cả ứng dụng**.
-- Một object ở source bị lỗi: dùng phiên bản được xác minh ở đích để phục hồi về nguồn.
-- Người dùng cần đọc ảnh ở nhiều Region: có thể phục vụ read-only replica từ destination phù hợp với CDN/endpoint, nhưng cần quản lý **lag** và phân quyền.
-- Dữ liệu được sao chép để phân tích: workload analytics nên có timestamp high-water mark; tránh cho rằng dataset đã bắt kịp khi historical progress còn chạy.
+- A single prefix accidentally deleted: pull versions/backups from the destination bucket under proper permissions—**no need to fail over the entire app**.
+- One corrupted object at source: restore from the verified destination version back to source.
+- Multi-region read access: serve read-only replicas from destination via suitable CDN/endpoints while managing **lag** and permissions.
+- Analytics consumers: anchor analytics jobs to a high-water mark timestamp rather than assuming catch-up while historical backfill runs.
 
-## 12. Chi phí SRR/CRR và cách kiểm soát ngân sách
+## 12. SRR/CRR Costs and Budget Control
 
-### 12.1. Các hạng mục tính phí
+### 12.1. Cost Components
 
-| Thành phần | SRR | CRR |
+| Component | SRR | CRR |
 | --- | --- | --- |
-| **Replica storage** | Có phí ở bucket đích | Có phí ở Region đích |
-| **Replication data traffic** | **Miễn phí SRR traffic** theo tài liệu | **Có phí CRR traffic**, thường phía source chịu |
-| **PUT/API requests ở destination** | Có thể bị tính request theo biểu phí OSS | Có phí request replication theo OSS |
-| **SSE-KMS API/key** | Có thể phát sinh | Có thể phát sinh, nhất là cross-region/cross-account |
-| **Transfer Acceleration** | Không phải tính năng cần thiết của SRR | Phí bổ sung nếu bật |
-| **RTC** | Không áp dụng theo RTC CRR | Phí bổ sung nếu bật và được hỗ trợ |
-| **Lưu nhiều versions** | Tăng storage | Tăng storage trên cả hai Region |
-| **Log/audit/backup** | Chi phí tùy cấu hình | Chi phí tùy cấu hình |
+| **Replica storage** | Billed in destination bucket | Billed in destination Region |
+| **Replication data traffic** | **Free SRR traffic** per docs | **CRR traffic billed**, typically to source owner |
+| **Destination PUT/API requests** | Requests billed per OSS rates | Replication requests billed per OSS |
+| **SSE-KMS API/keys** | Can apply | Can apply, notably cross-region/cross-account |
+| **Transfer Acceleration** | Not needed for SRR | Extra charge if enabled |
+| **RTC** | Does not apply (CRR feature) | Extra charge if enabled & supported |
+| **Multiple versions** | Multiplies storage | Multiplies storage across both Regions |
+| **Logs/audits/backups** | Billed per configuration | Billed per configuration |
 
-Theo OSS 2026, replication **SRR** không thu riêng traffic giữa hai bucket nhưng **PUT requests ở đích** vẫn được tính. Với **CRR cross-account**, replication traffic được tính cho **chủ source bucket**; Transfer Acceleration và các dịch vụ bổ sung có quy tắc tính phí riêng. Không suy rằng “replication free” chỉ vì file đã ở trên cloud.
+Per 2026 OSS docs, **SRR** waives inter-bucket traffic charges while **destination PUT requests** still apply. In **cross-account CRR**, replication traffic bills to the **source bucket owner**; Transfer Acceleration and add-ons have separate pricing. Never assume "replication is free" just because files live inside the cloud.
 
-### 12.2. Bài toán ước lượng
+### 12.2. Estimation Exercise
 
-Giả sử:
+Suppose:
 
-- Dữ liệu ban đầu cần sao chép: **5 TB**.
-- Mỗi tháng có **500 GB** dữ liệu mới/changed (bao gồm overwrite).
-- Object trung bình **5 MiB**; không tính các trường hợp rất nhiều file nhỏ.
-- Giữ ít nhất một bản replica, chưa tính versioning noncurrent.
+- Initial dataset to replicate: **5 TB**.
+- Monthly new/modified data (including overwrites): **500 GB**.
+- Average object size: **5 MiB** (excluding tiny-object edge cases).
+- Retaining at least one replica, excluding noncurrent version growth.
 
-Trong tháng đầu nếu replicate historical:
+In month 1 with historical backfill:
 
 \[
 \text{Transferred data (approx.)} \approx 5\,\text{TB} + 500\,\text{GB}
 \]
 
-Số object được PUT qua replication (ước lượng nếu dữ liệu mới có kích thước trung bình 5 MiB):
+Approximate monthly replica PUT count (assuming 5 MiB average on new writes):
 
 \[
 \text{Monthly replica PUT count} \approx
 \frac{500\times 1024\,\text{MiB}}{5\,\text{MiB}} = 102{,}400
 \]
 
-Các công thức này là **mô hình ước lượng**, không phải đơn giá. Để tính tiền thực, nhân từng hạng mục với **giá OSS cập nhật theo Region pair, storage class, request tier, RTC và transfer acceleration**; đồng thời xét object bị overwrite nhiều lần, versioning, retry, retention, replication of deletes, KMS và lifecycle.
+These are **estimation models**, not unit prices. Multiply each line by **live OSS rates for the exact Region pair, storage class, request tier, RTC, and Transfer Acceleration**, factoring in repeated overwrites, versioning, retries, retention, delete sync, KMS, and lifecycle.
 
-**Lưu ý:** Với một file lớn bị ghi lại toàn bộ mỗi giờ, tổng số **byte replicated** có thể lớn hơn nhiều dung lượng hiện tại của bucket. Vì vậy cần đo **thay đổi phát sinh**, không chỉ dung lượng lưu trữ.
+**Note:** A large file rewritten hourly accumulates far more **replicated bytes** per month than the bucket's steady-state size. Measure **write churn**, not just stored GB.
 
-### 12.3. Tối ưu chi phí mà không làm hỏng DR
+### 12.3. Optimizing Cost Without Breaking DR
 
-1. Filter **prefix/tag** để chỉ replicate dữ liệu cần thiết, bảo đảm không loại bỏ nhầm object quan trọng.
-2. Lựa chọn SRR hay CRR theo yêu cầu **Region loss** chứ không theo giá thấp nhất.
-3. Không lưu vĩnh viễn tất cả historical versions nếu policy không cần; dùng lifecycle cẩn trọng.
-4. Không bật RTC/Transfer Acceleration nếu RPO không cần và Region pair không hỗ trợ.
-5. Với tệp tải xuống rất nhiều, dùng **CDN** ở tầng phục vụ chứ không tạo nhiều full replicas chỉ để giải bài toán cache.
-6. Tag bucket theo **environment, owner, project, costcenter**, đặt budget/cảnh báo usage spikes và kiểm tra hóa đơn.
-7. Với dữ liệu cá nhân, xem xét retention/lawful deletion trước khi đề xuất giữ mọi file ở nhiều Region mãi mãi.
+1. Filter by **prefix/tag** to replicate only essential data, ensuring no critical objects get skipped.
+2. Pick SRR vs. CRR based on **Region-loss tolerance**, not lowest sticker price.
+3. Avoid retaining every historical version forever unless required; tune lifecycle carefully.
+4. Skip RTC/Transfer Acceleration when RPO doesn't require it or the Region pair lacks support.
+5. For hot global downloads, front with **CDN** rather than building extra full-bucket replicas as makeshift caches.
+6. Tag buckets by **environment, owner, project, cost center**; set budgets, spike alerts, and audit bills.
+7. For personal data, enforce legal retention and deletion rules before mirroring files indefinitely across Regions.
 
-## 13. Chẩn đoán lỗi replication và kiểm tra tính nhất quán
+## 13. Diagnosing Replication Errors and Verifying Consistency
 
-### 13.1. Bảng triệu chứng thường gặp
+### 13.1. Common Symptoms Table
 
-| Triệu chứng | Nguyên nhân phổ biến | Hướng xác minh |
+| Symptom | Common Cause | How to Verify |
 | --- | --- | --- |
-| Không tạo được replication rule | Thiếu RAM action, source/dest versioning khác nhau | oss:PutBucketReplication, bucket versioning, role trust |
-| RAM user không thấy custom role | Thiếu quyền liệt kê RAM roles | ram:ListRoles và scope account |
-| Rule Enabled nhưng destination trống | Prefix không khớp hoặc không chọn historical | Xem effective rule/filter, thử object mới đúng prefix |
-| Source object được tạo bởi rule khác, không đi tiếp | Replication chain không được hỗ trợ | Kiểm tra provenance, tạo trực tiếp A→C |
-| Lịch sử progress mãi 0% | OSS còn scan nhiều object hoặc role sai | Kiểm tra usage, log và quyền replication |
-| Replication chỉ thất bại với file SSE-KMS | Thiếu replicate KMS flag/key permission | Source encryption, destination KMS key ARN/policy |
-| PUT thành công ở A, HEAD ở B trả 404 ngay | Async replication lag | Retry/backoff, xem progress và RPO |
-| File cũ không xuất hiện ở destination | Replicate Historical Data = No | Kiểm tra trạng thái rule và backfill plan |
-| Object cùng key bị thay ở destination | Historical/incremental overwrite | Destination versioning và audit người ghi |
-| Object DELETE ở A nhưng B không bị xóa | Policy không replicate delete | Kiểm tra unversioned/versioned policy |
-| Object đã xóa nhưng vẫn có old versions | Versioning tạo delete marker | List versions/delete markers |
-| Source xóa phiên bản nhưng destination giữ | Tắt replicate permanent delete | Đây có thể là hành vi DR mong muốn |
-| Destination không xóa dù policy replicate | Retention/WORM đang bảo vệ | Kiểm tra WORM và thời gian retention |
-| Bucket đích thiếu CORS hoặc bucket policy | Bucket-level settings không replicate | Cấu hình destination riêng |
-| Storage class/lifecycle không giống nguồn | Không replicate storage class transition/lifecycle rule | Tạo lifecycle đích theo retention mục tiêu |
-| CRR chậm bất thường | Bandwidth/QPS, object count, Region pair | Progress, backlog, metrics, support quota |
-| 403 khi ứng dụng DR GET object | Destination policy, KMS hoặc endpoint sai | Application RAM role, KMS policy, encryption state |
-| Không dùng được RTC | Cặp Region ngoài danh sách hoặc quota | Kiểm tra trang RTC và Region support |
-| Chi phí tăng sau khi bật CRR | Replication traffic, destination storage/PUT, KMS/RTC | OSS bills, thay đổi object, transfer pricing |
+| Cannot create replication rule | Missing RAM action, source/dest versioning mismatch | `oss:PutBucketReplication`, bucket versioning, role trust |
+| RAM user cannot see custom role | Missing RAM role list permission | `ram:ListRoles` and account scope |
+| Rule Enabled yet destination stays empty | Prefix mismatch or historical backfill disabled | Inspect effective rule/filter; test new matching object |
+| Source object replicated from another rule won't propagate | Chained replication unsupported | Check provenance; configure A→C directly |
+| Historical progress stuck at 0% | Scanning huge object count or bad role | Check usage, logs, and replication permissions |
+| Fails only on SSE-KMS files | Missing KMS replicate flag or key permissions | Source encryption, destination KMS key ARN/policy |
+| PUT succeeds at A, immediate HEAD at B gets 404 | Normal async replication lag | Retry/backoff; check progress and RPO |
+| Old files missing at destination | `Replicate Historical Data = No` | Check rule config and backfill plan |
+| Existing key overwritten at destination | Historical/incremental collision | Destination versioning and write audit |
+| DELETE at A doesn't delete at B | Delete replication disabled | Check unversioned/versioned delete policy |
+| Deleted object still leaves old versions | Versioning inserted delete marker | List versions/delete markers |
+| Source deletes version yet destination keeps it | Permanent delete replication off | Often the intended DR behavior |
+| Destination refuses delete despite delete sync | Retention/WORM lock protecting it | Inspect WORM settings and retention period |
+| Destination lacks CORS or Bucket Policy | Bucket-level settings don't replicate | Configure destination bucket separately |
+| Storage class/lifecycle differs from source | Class transitions/lifecycle don't replicate | Configure destination lifecycle per retention |
+| CRR abnormally slow | Bandwidth/QPS, tiny object count, Region distance | Progress, backlog, metrics, support quotas |
+| DR app gets 403 reading object | Wrong destination policy, KMS, or endpoint | App RAM role, KMS policy, encryption state |
+| RTC unavailable | Unsupported Region pair or quota | Check RTC docs and regional support |
+| Bill spikes after enabling CRR | Replication traffic, destination storage/PUTs, KMS/RTC | OSS bills, object churn, transfer pricing |
 
-### 13.2. Phân biệt “chưa đến”, “bị lọc” và “lỗi”
+### 13.2. Distinguishing "In Flight," "Filtered," and "Failed"
 
-Khi object **reports/2026/nov.csv** chưa thấy ở destination, thực hiện theo thứ tự:
+When **`reports/2026/nov.csv`** hasn't appeared at destination, check in order:
 
-1. Xác nhận object **thật sự tồn tại ở source**, có đúng key, version và trạng thái encryption không.
-2. Xem rule đang **Enabled** và target bucket/Region đã chọn đúng chưa.
-3. So sánh key với **prefix/tag filters**, chú ý prefix không phải wildcard pattern.
-4. Kiểm tra object đã tồn tại **trước hay sau thời điểm tạo rule** và historical replication có bật không.
-5. Kiểm tra đây có phải **replica từ rule khác** không (không hỗ trợ chain).
-6. Xem tiến độ historical và incremental, tránh kết luận quá sớm khi task đang chạy.
-7. Kiểm tra RAM role permission, destination bucket policy và KMS key/permission.
-8. Kiểm tra storage class được hỗ trợ, WORM/lifecycle và quota.
-9. Chỉ sau khi đã có bằng chứng mới gửi ticket Alibaba Cloud Support với rule ID, bucket, Region, key và timestamps (không gửi secret).
+1. Confirm the object **actually exists at source** with exact key, version, and encryption state.
+2. Confirm the rule is **Enabled** with the right target bucket/Region.
+3. Check the key against **prefix/tag filters** (remember prefixes are not wildcards).
+4. Check whether the object existed **before rule creation** and whether historical backfill was enabled.
+5. Check whether the object itself arrived as a **replica from another rule** (chaining unsupported).
+6. Inspect historical and incremental progress before declaring failure prematurely.
+7. Check RAM role permissions, destination bucket policy, and KMS key/permissions.
+8. Verify supported storage classes, WORM/lifecycle interactions, and quotas.
+9. With evidence gathered, open an Alibaba Cloud Support ticket citing rule ID, buckets, Regions, key, and timestamps (never secrets).
 
-Đối với lỗi **AccessDenied**, phải phân biệt **lỗi của replication role** khi ghi replica với **lỗi của application role** khi đọc replica. Chúng có permissions và policy khác nhau; thêm quyền cho sai identity sẽ không giải quyết vấn đề.
+For **`AccessDenied`**, distinguish **replication role failures** writing replicas from **application role failures** reading replicas. They use separate identities and policies—adding permissions to the wrong one fixes nothing.
 
-### 13.3. Không kiểm tra consistency bằng cách chỉ so tổng dung lượng
+### 13.3. Never Verify Consistency by Total Byte Size Alone
 
-Hai bucket có cùng tổng byte vẫn có thể chứa **key khác nhau**. Một versioned bucket có dung lượng cao hơn vì noncurrent versions nhưng current content vẫn trùng. Một đích cố ý không replicate delete có thể chứa nhiều object hơn nguồn.
+Two buckets with identical total bytes can hold **different keys**. A versioned bucket can weigh more due to noncurrent versions while current contents match. A DR bucket intentionally blocking delete replication will hold more objects than source.
 
-Nên có:
+Maintain:
 
-- **Key manifest:** danh sách key quan trọng kèm expected version, size và hash nếu có.
-- **Cutoff timestamp:** chỉ so tập object mà replication progress cho thấy đã qua.
-- **Checksum/CRC:** kiểm tra nội dung, không chỉ ETag.
-- **Version/deletion policy:** giải thích vì sao số versions và delete markers khác.
-- **Exception list:** key bị filter, unsupported class, permission issue, intentional DR retention.
-- **Report và owner:** có người chịu trách nhiệm xử lý mismatch.
+- **Key manifest:** critical keys with expected versions, sizes, and hashes where available.
+- **Cutoff timestamp:** compare only objects older than the confirmed replication watermark.
+- **Checksum/CRC:** verify contents, not ETag alone.
+- **Version/deletion policy:** explain expected deltas in version and delete-marker counts.
+- **Exception list:** filtered keys, unsupported classes, permission blocks, intentional DR retention.
+- **Reporting and ownership:** clear owner to investigate mismatches.
 
-### 13.4. Checklist khi rule bị vô hiệu hóa
+### 13.4. Checklist When Disabling a Rule
 
-Theo OSS FAQ, **Disable Replication** sẽ dừng sao chép dữ liệu mới; **replica hiện hữu ở đích vẫn còn**. Khi kích hoạt lại hoặc thay đổi chiến lược phải xem tác động đến các object phát sinh trong khoảng pause, historical backfill và policy. Không tự suy rằng re-enable sẽ xử lý toàn bộ backlog theo mong muốn khi chưa đối chiếu tài liệu và test.
+Per OSS FAQ, **Disable Replication** stops copying new changes while **leaving existing destination replicas intact**. Before re-enabling or changing strategies, assess objects written during the pause, historical backfill needs, and policy changes—never assume re-enabling catches up everything automatically without verifying docs and testing.
 
-## 14. Bài thực hành: tạo SRR và CRR cho ảnh/hóa đơn
+## 14. Lab: Setting Up SRR and CRR for Product Images and Invoices
 
-**Bối cảnh:** Nền tảng bán hàng lưu ảnh sản phẩm ở **media/** và hóa đơn PDF ở **invoices/** trong OSS. Ứng dụng Spring Boot ở Region chính ghi object; doanh nghiệp muốn có bản sao phục vụ báo cáo trong cùng Region và DR ở Region khác. Hóa đơn phải được giữ private, có versioning, và không bị xóa nhầm ở Region DR.
+**Scenario:** An e-commerce platform stores product images in **`media/`** and PDF invoices in **`invoices/`** on OSS. The Spring Boot app in the primary Region writes objects; the business wants a same-Region reporting copy plus cross-Region DR. Invoices must stay private, versioned, and protected against accidental deletion in the DR Region.
 
-### 14.1. Yêu cầu kiến trúc
+### 14.1. Architecture Requirements
 
-Thiết kế ba bucket:
+Design three buckets:
 
-| Bucket | Region/account | Vai trò | Quyền của ứng dụng |
+| Bucket | Region / Account | Role | App Permissions |
 | --- | --- | --- | --- |
-| oss-commerce-primary-lab | Region A / Account PROD | Source, writer chính | Read + Write cho API |
-| oss-commerce-reporting-lab | Region A / Account REPORT | SRR destination | Read theo vai trò analyst |
-| oss-commerce-dr-lab | Region B / Account DR | CRR destination | Read-only trước failover |
+| `oss-commerce-primary-lab` | Region A / PROD Account | Source, primary writer | Read + Write for API |
+| `oss-commerce-reporting-lab` | Region A / REPORT Account | SRR destination | Read for analyst roles |
+| `oss-commerce-dr-lab` | Region B / DR Account | CRR destination | Read-only before failover |
 
-Yêu cầu:
+Requirements:
 
-1. **SRR** chỉ replicate **media/** và một tập báo cáo được phê duyệt; nếu khác account, cấu hình source RAM role và destination bucket policy.
-2. **CRR** replicate **invoices/** và **media/** theo yêu cầu DR.
-3. Cả source/dest cho một rule phải có cùng trạng thái **Versioning Enabled**.
-4. Đích DR không tự đồng bộ **permanent delete hoặc delete marker** nếu yêu cầu bảo vệ khỏi xóa nhầm và console/rule cho phép chọn.
-5. SSE-KMS nếu được dùng phải có destination KMS key và quyền phù hợp.
-6. Không được tạo chain **primary→reporting→DR**.
+1. **SRR** replicates only **`media/`** and approved report paths; if cross-account, configure source RAM role and destination bucket policy.
+2. **CRR** replicates **`invoices/`** and **`media/`** per DR needs.
+3. Source and destination for each rule must share **Versioning Enabled**.
+4. DR target must not automatically sync **permanent deletions or delete markers** when protecting against accidental deletion and supported by rule options.
+5. If SSE-KMS is used, provision a destination KMS key and permissions.
+6. Never chain **primary→reporting→DR**.
 
-### 14.2. Nhiệm vụ A – Điền bảng cấu hình trước khi bấm Enable
+### 14.2. Task A – Complete Configuration Matrix Before Clicking Enable
 
-| Trường | SRR | CRR |
+| Field | SRR | CRR |
 | --- | --- | --- |
-| Source bucket | commerce-primary-lab | commerce-primary-lab |
-| Destination | commerce-reporting-lab | commerce-dr-lab |
-| Region | Cùng Region A | Region B khác A |
-| Account | Có thể khác account | Có thể khác account |
-| Object filter | media/ | media/ và invoices/ |
-| Historical data | Đánh giá nhu cầu báo cáo | Yes nếu DR cần cả object cũ |
-| Versioning | Enabled hai phía | Enabled hai phía |
-| Delete marker | Theo mục tiêu mirror | Không replicate cho DR nếu phù hợp |
-| Permanent delete | Theo mục tiêu mirror | Không replicate cho DR |
-| Encryption | Theo policy report | KMS key của Region đích nếu SSE-KMS |
-| Observability | Progress + reporting use case | Progress + RPO/DR alert |
+| Source bucket | `commerce-primary-lab` | `commerce-primary-lab` |
+| Destination | `commerce-reporting-lab` | `commerce-dr-lab` |
+| Region | Same Region A | Region B (different from A) |
+| Account | Can be cross-account | Can be cross-account |
+| Object filter | `media/` | `media/` and `invoices/` |
+| Historical data | Assess reporting needs | Yes if DR needs existing objects |
+| Versioning | Enabled on both | Enabled on both |
+| Delete markers | Per mirroring goal | Do not replicate for DR if appropriate |
+| Permanent deletes | Per mirroring goal | Do not replicate for DR |
+| Encryption | Per reporting policy | Target-Region KMS key if SSE-KMS |
+| Observability | Progress + reporting checks | Progress + RPO/DR alerts |
 
-**Lưu ý:** Đây là bảng **thiết kế**, không phải lời khuyên bật replicate/delete cụ thể khi chưa có yêu cầu retention. Với dữ liệu hóa đơn có quy định pháp lý, người học phải kiểm tra quyền xóa và lưu trữ xuyên Region trước.
+**Note:** This is a **design matrix**, not an instruction to replicate/delete blindly without checking retention mandates. For regulated invoices, verify deletion rights and cross-Region residency first.
 
-### 14.3. Nhiệm vụ B – Triển khai rule trong lab
+### 14.3. Task B – Deploy Rules in Lab
 
-Nếu có tài khoản và ngân sách lab đã được cho phép:
+With an authorized lab account and budget:
 
-1. Tạo bucket nguồn và hai bucket đích với tên thực chưa tồn tại.
-2. Chọn versioning **Enabled** cho cả ba.
-3. Tạo ít nhất ba object ở nguồn **trước khi tạo rule**:
+1. Create source and both destination buckets using globally unique names.
+2. Set Versioning **Enabled** on all three.
+3. Upload at least three objects to source **before creating rules**:
 
 ~~~text
 media/product-a.jpg
@@ -900,212 +900,212 @@ invoices/invoice-lab-001.pdf
 temporary/do-not-replicate.txt
 ~~~
 
-4. Tạo role/policy replication theo same-account hoặc cross-account.
-5. Bật SRR/CRR với prefix phù hợp và bật historical replication nếu cần.
-6. Chờ progress; kiểm tra media/ ở bucket reporting và media/ + invoices/ ở DR.
-7. Xác nhận temporary/ **không** xuất hiện ở destination.
-8. Tạo object mới sau khi rule chạy rồi đo thời gian từ PUT nguồn đến HEAD thành công ở đích.
-9. Ghi rule IDs và các lựa chọn delete/KMS ngay sau khi tạo.
+4. Create replication roles/policies for same-account or cross-account.
+5. Enable SRR/CRR with exact prefixes and historical backfill if desired.
+6. Wait for progress; verify `media/` in reporting and `media/` + `invoices/` in DR.
+7. Confirm `temporary/` does **not** appear at destination.
+8. Upload a new object post-activation and time PUT-to-HEAD availability at destination.
+9. Record rule IDs and delete/KMS options immediately after creation.
 
-Nếu không có lab thật, hãy trình bày **đường đi, policy và ma trận kết quả kỳ vọng**; không cần phát sinh phí hoặc tạo thay đổi ngoài môi trường được giao.
+Without live lab access, document the **paths, policies, and expected test matrix** without incurring costs or touching unauthorized environments.
 
-### 14.4. Nhiệm vụ C – Thử versioning và DELETE an toàn
+### 14.4. Task C – Safely Test Versioning and DELETE
 
-Chỉ dùng key thuộc prefix **replication-test/** đã tách riêng:
+Use only an isolated **`replication-test/`** prefix:
 
-1. PUT **replication-test/item.txt** với nội dung **v1**.
-2. PUT lại cùng key với nội dung **v2**, kiểm tra versions.
-3. DELETE không chỉ rõ version ID, xem source tạo delete marker.
-4. Quan sát destination có marker tương ứng không theo rule.
-5. Kiểm tra **ListObjectVersions** để biết v1/v2 còn hay đã xóa vĩnh viễn.
-6. Không thử permanent delete với dữ liệu thực. Nếu cần trong lab, chỉ thao tác trên object giả đã có backup.
+1. PUT **`replication-test/item.txt`** with content **v1**.
+2. PUT again to the same key with content **v2**; inspect versions.
+3. DELETE without specifying `versionId`; observe source creates a delete marker.
+4. Observe whether destination receives a matching marker per rule settings.
+5. Run **`ListObjectVersions`** to confirm whether v1/v2 remain or were permanently deleted.
+6. Never test permanent deletes on real data; only test on synthetic lab objects.
 
-Ghi một bảng:
+Record a table:
 
-| Hành động | Source | Destination mirror | Destination DR bảo vệ delete |
+| Action | Source | Mirror Destination | Delete-Protected DR Destination |
 | --- | --- | --- | --- |
-| PUT v1 | Có version v1 | Sau lag có v1 | Sau lag có v1 |
-| PUT v2 | v2 current | Sau lag v2 current | Sau lag v2 current |
-| DELETE không version ID | Current là marker | Marker nếu rule chọn replicate | Không có marker nếu policy tắt |
-| DELETE version v1 | Version v1 bị xóa nếu được phép | Có thể xóa nếu chọn permanent delete replication | Giữ v1 nếu không replicate |
+| PUT v1 | Has v1 | Gets v1 after lag | Gets v1 after lag |
+| PUT v2 | v2 current | Gets v2 current after lag | Gets v2 current after lag |
+| DELETE without `versionId` | Current is marker | Gets marker if replicated | No marker if disabled |
+| DELETE version v1 | v1 deleted if permitted | Deleted if permanent delete synced | Keeps v1 if unsynced |
 
-Nếu kết quả thực khác dự kiến, **không thay đổi rule ngay**; thu thập screenshot/cấu hình và đối chiếu tài liệu/đặc tính rule.
+If live results diverge from expectations, **don't immediately edit/delete rules**; capture screenshots/configs and verify rule mechanics in documentation.
 
-### 14.5. Nhiệm vụ D – Đo replication lag và kiểm tra RPO
+### 14.5. Task D – Measure Replication Lag and Check RPO
 
-Tạo 10 object nhỏ có timestamp/ID riêng rồi theo dõi thời gian destination nhận được. Ví dụ bộ số liệu giả định:
+Upload 10 small timestamped objects and track destination arrival times. Example hypothetical dataset:
 
-| Object | Thời điểm PUT nguồn | Thời điểm thấy ở đích | Lag |
+| Object | Source PUT Time | Seen at Destination | Lag |
 | --- | --- | --- | --- |
-| img-001 | 10:00:00 UTC | 10:00:32 UTC | 32 giây |
-| img-002 | 10:01:00 UTC | 10:01:48 UTC | 48 giây |
-| img-003 | 10:02:00 UTC | 10:03:25 UTC | 85 giây |
-| img-004 | 10:03:00 UTC | 10:03:41 UTC | 41 giây |
+| `img-001` | 10:00:00 UTC | 10:00:32 UTC | 32 sec |
+| `img-002` | 10:01:00 UTC | 10:01:48 UTC | 48 sec |
+| `img-003` | 10:02:00 UTC | 10:03:25 UTC | 85 sec |
+| `img-004` | 10:03:00 UTC | 10:03:41 UTC | 41 sec |
 
-Đây là **số giả định minh họa**, không phải benchmark Alibaba Cloud. Vẽ đồ thị hoặc tính min/max/p95 lag khi đủ mẫu. Giải thích:
+These are **synthetic illustrative figures**, not Alibaba Cloud benchmarks. Chart or compute min/max/p95 lag on larger samples. Note:
 
-- Lag thay đổi theo tải; p95 từ 10 object **không** đủ để cam kết SLA production.
-- Historical replication có thể chậm hơn incremental.
-- Chỉ trên cặp Region được hỗ trợ và sau khi RTC hiệu lực mới có cam kết RTC tương ứng.
-- Ngưỡng cảnh báo nên nhỏ hơn RPO mục tiêu để đội vận hành còn thời gian phản ứng.
+- Lag fluctuates with load; p95 across 10 objects **cannot** validate production SLAs.
+- Historical backfill often runs slower than incremental sync.
+- Bounded 10-minute targets apply only to supported Region pairs with active RTC.
+- Set alert thresholds below target RPO so ops has lead time to react.
 
-### 14.6. Nhiệm vụ E – Mô phỏng failover ở mức runbook
+### 14.6. Task E – Runbook-Level Failover Drill
 
-Giả định Region A mất kết nối lúc **14:30 UTC**, replica confirmed đến **14:24 UTC**, RPO chấp nhận **10 phút**, RTO mục tiêu **60 phút**.
+Assume Region A loses connectivity at **14:30 UTC**, confirmed replicas reach **14:24 UTC**, target RPO is **10 minutes**, and target RTO is **60 minutes**.
 
-Trả lời:
+Answer:
 
-1. Replica có chắc tất cả object đến 14:24 không? Cần kiểm chứng những object nào?
-2. Dữ liệu ghi 14:25–14:30 có nguy cơ thế nào?
-3. Cần chuẩn bị API, ALB, RDS, RAM/KMS, DNS và CDN ra sao tại Region B?
-4. Khi nào cho B trở thành single writer?
-5. Làm cách nào ngăn A và B cùng ghi sau khi A phục hồi?
-6. Cần làm gì để failback mà không ghi đè những object mới ở B?
+1. Are all objects up to 14:24 guaranteed present? Which objects must be verified?
+2. What risk applies to writes between 14:25 and 14:30?
+3. How must API, ALB, RDS, RAM/KMS, DNS, and CDN be prepared in Region B?
+4. When is B promoted to single writer?
+5. How do you prevent A and B from both writing once A recovers?
+6. How do you fail back without overwriting new objects written in B?
 
-**Kỳ vọng:** Xác nhận mốc dữ liệu và phụ thuộc, phê duyệt failover, chuyển ứng dụng sang Region B, theo dõi dữ liệu thiếu, sau đó có kế hoạch đối soát/failback trước khi quay lại A.
+**Expectations:** verify data watermark and dependencies, authorize failover, cut apps over to Region B, track missing objects, and execute controlled reconciliation/failback before returning to A.
 
-### 14.7. Nhiệm vụ F – Ước tính chi phí và bảo mật
+### 14.7. Task F – Cost and Security Estimate
 
-Tính các thành phần chi phí:
+Calculate cost components:
 
-- Storage của bản sao ở Region A/B.
-- PUT request và replication traffic tương ứng.
-- KMS, RTC, Transfer Acceleration nếu bật.
-- Log/monitoring/backup, versioning và object lifecycle.
+- Replica storage across Regions A/B.
+- PUT requests and replication traffic.
+- KMS, RTC, Transfer Acceleration if enabled.
+- Logging/monitoring/backups, versioning, and object lifecycles.
 
-Kiểm tra quyền:
+Security checks:
 
-- Application PROD chỉ ghi bucket nguồn.
-- Destination DR private và ứng dụng standby chỉ đọc.
-- Source role không có quyền quản trị các bucket không liên quan.
-- Cross-account destination Bucket Policy chỉ cấp principal phù hợp.
-- Audit log ghi nhận thay đổi replication rule, xóa object và thay quyền.
+- PROD app writes only to source bucket.
+- DR destination stays private; standby app is read-only.
+- Source role holds zero admin rights on unrelated buckets.
+- Cross-account destination Bucket Policy permits only the exact principal.
+- Audit logs record rule changes, object deletes, and permission edits.
 
-### Tiêu chí hoàn thành bài thực hành
+### Lab Completion Criteria
 
-Người học cần nộp sơ đồ ba bucket, lý do chọn SRR/CRR, ma trận rule và delete policy, bằng chứng/giải thích các key được và không được replicate, kết quả version/delete-marker test, báo cáo lag, runbook failover/failback, phân tích RPO/RTO và bảng chi phí/bảo mật. Mọi thao tác phải nằm trong **lab được phép**.
+Submit the three-bucket diagram, SRR/CRR rationale, rule and delete-policy matrix, explanation/evidence of replicated vs. excluded keys, version/delete-marker results, lag report, failover/failback runbook, RPO/RTO analysis, and cost/security table. All actions must stay within **authorized lab boundaries**.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi SRR là bản sao ngoài Region | Region mất thì cả hai bucket cùng bị ảnh hưởng | Dùng CRR nếu cần DR mất Region |
-| Coi CRR là synchronous | Ứng dụng đọc ở B ngay sau PUT A thấy 404 | Thiết kế eventual consistency và lag |
-| Coi replication là backup không thể xóa | Delete/lifecycle lan sang đích | Chọn delete policy, versioning, WORM/backup |
-| Không bật historical nhưng kỳ vọng file cũ có ở B | Thiếu dataset lịch sử | Chọn backfill phù hợp |
-| Replicate historical vào bucket đích đã có dữ liệu | Object trùng key bị overwrite | Dùng bucket rỗng hoặc versioning/backup |
-| Dùng prefix như glob với dấu * | Rule lọc sai | Dùng prefix chuẩn, ví dụ invoices/ |
-| Không đồng bộ versioning state | Rule không thể tạo | Cấu hình cả hai bucket giống nhau trước |
-| Để hai app cùng PUT cùng key A/B | Conflicts và phiên bản không thể đoán | Chỉ một writer, failover có điều kiện |
-| Tạo chain A→B→C | Replica từ A không tự đi tiếp C | Cấu hình trực tiếp A→C |
-| Tưởng Bucket Policy/CORS tự được copy | DR 403 hoặc frontend lỗi | Cấu hình ở destination |
-| Không cấp key/role KMS ở Region B | Có object nhưng không decrypt/replicate | Cấu hình role, key và key policy |
-| Coi Latest replication time là RPO bảo đảm | Báo cáo recovery sai | Đo lag, xác minh object và kiểm tra SLA |
-| Mặc định RTC hỗ trợ mọi Region | Không bật được hoặc tính sai chi phí | Kiểm tra Region pair/giới hạn RTC |
-| Gọi replication free | Chi phí traffic, PUT, KMS, storage tăng | Tính theo billing SRR/CRR |
-| Đặt lifecycle ngắn tại DR bucket | Old versions bị xóa trước khi phát hiện sự cố | Thiết kế retention theo recovery objective |
-| Chỉ kiểm tra status Enabled | Role sai hoặc progress 0 vẫn bị bỏ sót | Kiểm tra source/dest object và events |
-| Failback ngay khi Region A có mạng | Ghi đè dữ liệu mới được tạo ở Region B | Đối soát và reverse sync có kiểm soát |
+| Treating SRR as off-Region backup | Regional outage hits both buckets | Use CRR for Region-loss DR |
+| Assuming CRR is synchronous | Immediate reads in B after PUT in A return 404 | Design for eventual consistency and lag |
+| Treating replication as undeletable backup | Deletes/lifecycle propagate to target | Tune delete policy, versioning, WORM/backups |
+| Omitting historical backfill yet expecting old files in B | Missing historical dataset | Enable backfill appropriately |
+| Backfilling into a populated destination bucket | Colliding keys get overwritten | Use empty buckets or versioning/backups |
+| Using glob `*` in prefixes | Rule filters incorrectly | Use clean prefix like `invoices/` |
+| Mismatched bucket versioning states | Rule creation fails | Align versioning on both buckets first |
+| Letting apps PUT same keys in both A and B | Conflicts and unpredictable versions | Single writer + controlled failover |
+| Chaining A→B→C | Replicas from A stop at B | Configure direct A→C |
+| Assuming Bucket Policy/CORS auto-copy | DR 403s or broken frontends | Configure destination bucket independently |
+| Omitting KMS keys/roles in Region B | Objects replicate yet cannot decrypt/read | Configure roles, keys, and key policies |
+| Treating Latest replication time as guaranteed RPO | Inaccurate recovery claims | Measure lag, verify objects, check SLAs |
+| Assuming RTC covers every Region | Unavailable or miscalculated cost | Check supported pairs/RTC limits |
+| Calling replication free | Rising traffic, PUT, KMS, and storage bills | Budget per SRR/CRR pricing |
+| Short lifecycle in DR bucket | Old versions purged before incidents are noticed | Match retention to recovery goals |
+| Checking only `Status = Enabled` | Bad roles or 0% progress go unnoticed | Check source/dest objects and events |
+| Failing back the instant Region A recovers | Overwrites fresh objects created in Region B | Reconcile and reverse-sync safely |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. SRR và CRR khác nhau thế nào?**
+**1. How do SRR and CRR differ?**
 
-SRR nhân bản giữa bucket **cùng Region**, CRR giữa bucket **khác Region**; cả hai bất đồng bộ và có thể triển khai cùng/khác account.
+SRR replicates between buckets in the **same Region**, CRR between buckets in **different Regions**; both are asynchronous and work same-account or cross-account.
 
-**2. CRR có bảo đảm đối tượng đã tồn tại ở Region B khi PUT Region A trả thành công không?**
+**2. Does CRR guarantee an object exists in Region B as soon as PUT succeeds in Region A?**
 
-Không. CRR asynchronous; phải chờ replication hoặc xác nhận bằng HEAD/Get ở đích.
+No. CRR is asynchronous; wait for replication or confirm via HEAD/GET at destination.
 
-**3. Tại sao cần versioning ở cả source và destination?**
+**3. Why enable versioning on both source and destination?**
 
-Để giữ nhiều phiên bản, có thể phục hồi bản cũ và theo dõi delete markers. Replication yêu cầu hai bucket có cùng trạng thái versioning và không hỗ trợ trạng thái suspended khi tạo rule.
+To preserve versions, enable recovering prior revisions, and handle delete markers. Replication requires identical versioning states on both buckets and forbids suspended state when creating rules.
 
-**4. Nếu source bucket unversioned và policy chỉ replicate PUT, xóa ở source có xóa đích không?**
+**4. In unversioned buckets with PUT-only replication, does a source delete remove the destination object?**
 
-Không, nếu rule đúng là chỉ replicate additions/updates, delete nguồn không được chuyển sang đích.
+No—if the rule strictly replicates additions/updates, source deletes do not propagate.
 
-**5. Khi versioning bật, DELETE không có versionId khác gì DELETE có versionId?**
+**5. With versioning on, how does DELETE without `versionId` differ from DELETE with `versionId`?**
 
-Không chỉ rõ ID tạo delete marker; có ID sẽ xóa vĩnh viễn version tương ứng nếu được phép.
+Unversioned DELETE inserts a delete marker; versioned DELETE permanently erases that exact version if permitted.
 
-**6. Vì sao không thể nói “Replicate additions only thì chắc chắn không có delete marker” với mọi rule?**
+**6. Why can't you assume "Replicate additions only guarantees no delete markers" across every rule?**
 
-Hành vi marker và permanent deletion có cấu hình riêng theo console/protocol; phải kiểm tra checkbox, rule thực và thử trên key lab.
+Marker and permanent-deletion sync carry dedicated Console/protocol controls; verify checkboxes, live rule config, and test on a lab key.
 
-**7. Vì sao không nên chọn replicate permanent deletion nếu đích phục vụ DR chống xóa nhầm?**
+**7. Why avoid replicating permanent deletions when destination serves as anti-accident DR?**
 
-Xóa version ở nguồn có thể xóa luôn phiên bản cần khôi phục ở đích.
+Deleting a version at source could wipe out the recovery copy at destination.
 
-**8. Tạo A→B và B→C có tự nhân object của A đến C không?**
+**8. Do rules A→B and B→C propagate A's objects to C?**
 
-Không. OSS không nhân tiếp object vốn là replica từ rule khác; cần A→C.
+No. OSS does not re-replicate incoming replicas; configure A→C directly.
 
-**9. Replication có copy Bucket Policy, CORS, lifecycle và website settings không?**
+**9. Does replication copy Bucket Policy, CORS, lifecycle, and static website settings?**
 
-Không. Phải cấu hình riêng tại destination.
+No. Configure those independently at destination.
 
-**10. Nếu object SSE-KMS không xuất hiện ở đích thì cần kiểm tra gì?**
+**10. If SSE-KMS objects fail to appear at destination, what should you check?**
 
-Rule có cho replicate KMS-encrypted objects không, source/destination role, KMS key ở Region đích và key policy.
+Verify KMS replication is enabled on the rule, source/destination roles, destination KMS key, and key policies.
 
-**11. RTC có bảo đảm mọi object trong mọi Region đều replicate dưới 10 phút?**
+**11. Does RTC guarantee every object in every Region replicates under 10 minutes?**
 
-Không. RTC chỉ áp dụng với Region pairs được hỗ trợ, sau khi có hiệu lực và trong giới hạn; theo tài liệu bảo đảm **99,99% newly written objects** trong 10 phút, không phải 100%/mọi Region.
+No. RTC covers only supported Region pairs once active and within limits, targeting **99.99% of newly written objects** within 10 minutes—not 100% globally.
 
-**12. RPO và RTO khác nhau thế nào?**
+**12. How do RPO and RTO differ?**
 
-RPO là lượng dữ liệu có thể mất tính theo thời gian; RTO là thời gian để phục vụ lại ứng dụng. Replication lag không thay toàn bộ RTO.
+RPO measures tolerable time-window data loss; RTO measures total service recovery time. Replication lag is only one part of RTO.
 
-**13. Khi historical replication báo 0% quá lâu, có chắc task hỏng không?**
+**13. If historical progress stays at 0% for a long time, is the job definitely broken?**
 
-Không. Progress có thể chưa cập nhật khi OSS quét khối lượng lớn; cũng có thể role sai. Kiểm tra usage, logs, permissions và thời gian.
+Not necessarily. Progress can pause while OSS scans massive object counts, or a role may be misconfigured. Check usage, logs, permissions, and elapsed time.
 
-**14. Vì sao việc failback phải đối soát dữ liệu?**
+**14. Why must failback reconcile data?**
 
-Region B có thể đã nhận nhiều object mới trong thời gian hoạt động DR, trong khi A cũ hơn; chuyển traffic về A ngay có nguy cơ mất hoặc ghi đè dữ liệu.
+Region B likely received new writes during DR while A holds stale state; switching straight back to A risks losing or overwriting data.
 
-**15. Replication có thay thế bản backup độc lập không?**
+**15. Does replication replace independent backups?**
 
-Không. Các thay đổi xóa/sửa nhầm có thể được replicate; versioning, WORM, backup độc lập và test restore vẫn quan trọng.
+No. Accidental edits/deletes can propagate; versioning, WORM, independent backups, and restore drills remain essential.
 
-## 17. Thuật ngữ
+## 17. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **OSS** | Object Storage Service của Alibaba Cloud |
-| **Object key** | Đường dẫn/tên logic duy nhất của object trong bucket |
-| **Bucket** | Không gian chứa object thuộc một Region |
-| **SRR** | Same-Region Replication, nhân bản giữa bucket cùng Region |
-| **CRR** | Cross-Region Replication, nhân bản sang Region khác |
-| **Source/Destination** | Bucket nguồn / bucket nhận replica |
-| **Replication rule** | Quy tắc lọc, đích, policy, encryption và thao tác cần nhân |
-| **Historical replication** | Sao chép object có từ trước khi tạo rule |
-| **Incremental replication** | Nhân bản các thay đổi phát sinh mới |
-| **Async/Eventual consistency** | Sao chép không đồng bộ, đích bắt kịp sau một độ trễ |
-| **Replication lag** | Khoảng thời gian từ khi ghi nguồn đến khi có replica |
-| **RPO** | Recovery Point Objective, mức mất dữ liệu chấp nhận |
-| **RTO** | Recovery Time Objective, thời gian phục hồi dịch vụ |
-| **Versioning** | Lưu nhiều phiên bản của một object key |
-| **Delete marker** | Phiên bản đánh dấu object đã xóa ở bucket bật versioning |
-| **Permanent deletion** | Xóa vĩnh viễn một version cụ thể |
-| **Lifecycle** | Quy tắc chuyển storage class/xóa object hoặc version theo thời gian |
-| **RTC** | Replication Time Control cho các CRR region pairs được hỗ trợ |
-| **Transfer Acceleration** | Tính năng tăng tốc truyền dữ liệu theo điều kiện, có phí |
-| **RAM role** | Danh tính cấp quyền mà OSS replication service có thể assume |
-| **Bucket Policy** | Chính sách cho phép/từ chối truy cập bucket/object |
-| **SSE-OSS/SSE-KMS** | Mã hóa phía server dùng khóa OSS/KMS |
-| **WORM** | Write Once, Read Many, bảo vệ object khỏi sửa/xóa trong retention |
-| **Cutover/Failover** | Chuyển workload sang môi trường DR |
-| **Failback** | Chuyển từ DR về nguồn sau khi phục hồi |
-| **Single writer / split-brain** | Một nơi ghi chính / nhiều nguồn ghi xung đột |
-| **SMQ/Event notification** | Cơ chế nhận event thay đổi/replication object |
+| **OSS** | Alibaba Cloud Object Storage Service |
+| **Object key** | Unique logical path/name of an object inside a bucket |
+| **Bucket** | Object container residing in a Region |
+| **SRR** | Same-Region Replication across buckets in one Region |
+| **CRR** | Cross-Region Replication across buckets in different Regions |
+| **Source/Destination** | Origin bucket / target replica bucket |
+| **Replication rule** | Configuration defining filters, target, policies, encryption, and synced actions |
+| **Historical replication** | Backfilling objects created prior to enabling the rule |
+| **Incremental replication** | Syncing ongoing new writes and updates |
+| **Async / Eventual consistency** | Non-blocking replication where destination catches up after lag |
+| **Replication lag** | Elapsed time from source write to destination readability |
+| **RPO** | Recovery Point Objective, acceptable data-loss window |
+| **RTO** | Recovery Time Objective, target service recovery duration |
+| **Versioning** | Retaining multiple revisions of an object key |
+| **Delete marker** | Marker recording logical deletion in a versioned bucket |
+| **Permanent deletion** | Irreversibly removing a specific object version |
+| **Lifecycle** | Rules transitioning classes or expiring objects/versions over time |
+| **RTC** | Replication Time Control for supported CRR Region pairs |
+| **Transfer Acceleration** | Conditional, billed feature accelerating long-haul transfers |
+| **RAM role** | Identity assumed by OSS replication service |
+| **Bucket Policy** | Resource policy allowing/denying bucket/object access |
+| **SSE-OSS/SSE-KMS** | Server-side encryption using OSS or KMS keys |
+| **WORM** | Write Once, Read Many immutability during retention |
+| **Cutover/Failover** | Switching workloads to the DR environment |
+| **Failback** | Returning from DR to primary after recovery |
+| **Single writer / split-brain** | One authoritative writer vs. conflicting concurrent writers |
+| **SMQ/Event notification** | Mechanism delivering object change and replication events |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các nguồn sau thuộc **Alibaba Cloud Documentation Center**, được đối chiếu theo nội dung cập nhật năm **2026**. Quyền, tính năng, Region pair, giá và quota có thể thay đổi: khi áp dụng phải kiểm tra tài liệu và console ở đúng tài khoản/Region.
+The sources below come from **Alibaba Cloud Documentation Center**, referenced against **2026** updates. Permissions, features, Region pairs, pricing, and quotas change over time; verify against Console and docs for your exact account/Region.
 
-1. [OSS – Data replication overview: SRR và CRR](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-2/).
+1. [OSS – Data replication overview: SRR and CRR](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-2/).
 2. [OSS – Cross-region replication overview](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-overview/).
 3. [OSS – Same-region replication overview](https://www.alibabacloud.com/help/en/oss/user-guide/srr/).
 4. [OSS – CRR within the same account](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-with-the-same-account).
@@ -1122,4 +1122,4 @@ Các nguồn sau thuộc **Alibaba Cloud Documentation Center**, được đối
 15. [OSS – Data protection: versioning, backup and WORM](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview).
 16. [OSS – Overview, durability and availability](https://www.alibabacloud.com/help/en/oss/user-guide/oss-overview).
 
-**Ghi nhớ:** **SRR/CRR giải quyết việc có bản sao object ở bucket khác**, không tự tạo một ứng dụng DR hoàn chỉnh. Hãy quyết định rõ **bucket/Region/account, prefix, versioning, historical objects, delete markers, KMS, RPO và chi phí** trước khi tạo rule. Giữ **single writer**, kiểm tra replication progress và object thực, bảo vệ bản sao trước xóa nhầm bằng chính sách thích hợp, rồi **diễn tập failover/failback** thay vì chỉ tin vào trạng thái Enabled.
+**Key takeaway:** **SRR/CRR copies objects to another bucket**—it does not build a full DR application on its own. Explicitly decide **buckets/Regions/accounts, prefixes, versioning, historical backfill, delete markers, KMS, RPO, and costs** before creating rules. Enforce a **single writer**, monitor progress and real objects, protect replicas against accidental deletions, and **drill failover/failback** instead of trusting `Status = Enabled` alone.

@@ -1,57 +1,57 @@
-# Kiểm tra phiên bản, trạng thái cluster và dữ liệu mẫu
+# Verifying Version, Cluster Health, and Sample Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Môi trường** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, trước khi học mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard hay kết nối Java/Spring Data Elasticsearch, cần có một môi trường có thể kiểm tra bằng bằng chứng cụ thể.
+In the **Environment** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, before studying mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, or Java/Spring Data Elasticsearch integration, you need an environment verified with concrete evidence.
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Kết nối đúng Elasticsearch cluster và đọc phiên bản Elasticsearch, Lucene, thông tin node bằng REST API.
-2. Giải thích trạng thái `green`, `yellow`, `red`; đọc các chỉ số shard và nhận biết vì sao cluster có thể `yellow` trong môi trường một node.
-3. Kiểm tra một index có tồn tại, mapping/settings của nó và số document đã lập chỉ mục.
-4. Tạo một index thực hành và nạp bộ document có kết quả kiểm tra dự đoán được.
-5. Xác minh dữ liệu bằng `_count`, `_search`, `_mapping`, `_cat/shards` và một aggregation đơn giản.
-6. Khoanh vùng các lỗi kết nối, phân quyền, refresh, shard và dữ liệu mẫu thường gặp.
+1. Connect to the right Elasticsearch cluster and read the Elasticsearch version, Lucene version, and node info via REST APIs.
+2. Explain `green`, `yellow`, and `red` health statuses, read shard metrics, and recognize why a single-node environment can report `yellow`.
+3. Check whether an index exists, inspect its mappings/settings, and verify indexed document counts.
+4. Create a practice index and ingest a dataset with predictable verification results.
+5. Validate data using `_count`, `_search`, `_mapping`, `_cat/shards`, and a simple aggregation.
+6. Isolate common errors involving connectivity, permissions, refresh timing, shards, and sample data.
 
-**Phạm vi:** các thao tác trong bài hướng đến một cluster thực hành mà bạn được phép truy cập và tạo index. Tên index dùng xuyên suốt là `es-lab-products-v1`; có thể thay bằng một tên riêng nếu cluster đã có index đó. Những lệnh `GET` là thao tác quan sát. Lệnh `PUT`/`POST` sẽ thay đổi dữ liệu trong index thực hành.
+**Scope:** operations target a practice cluster where you have permission to connect and create indices. The index name used throughout is `es-lab-products-v1`; choose a distinct name if that index already exists on your cluster. `GET` requests are read-only observations. `PUT`/`POST` commands modify data in the practice index.
 
-## 1. Xác định địa chỉ truy cập và công cụ thực hành
+## 1. Identify the Endpoint and Practice Tooling
 
-Elasticsearch cung cấp API HTTP(S), thường ở cổng `9200`. Địa chỉ, cơ chế xác thực và chứng chỉ phụ thuộc cách cài đặt: local, Docker, máy ảo hay dịch vụ được quản lý. Ví dụ:
+Elasticsearch exposes HTTP(S) APIs, typically on port `9200`. The address, authentication mechanism, and certificates depend on how it is deployed: local, Docker, VM, or managed service. Examples:
 
-| Môi trường | Địa chỉ minh họa | Điều cần kiểm tra |
+| Environment | Illustrative Address | What to Check |
 |---|---|---|
-| Elasticsearch chạy cục bộ có TLS | `https://localhost:9200` | HTTP CA certificate, tài khoản hoặc API key |
-| Elasticsearch cục bộ chủ động tắt TLS | `http://localhost:9200` | Chỉ dùng cấu hình này khi môi trường thực tế cho phép |
-| Container có publish cổng tới máy host | `https://localhost:9200` hoặc địa chỉ đã ánh xạ | Port mapping và cấu hình HTTP/TLS của container |
-| Cluster trên máy khác | `https://es.example.internal:9200` | DNS, mạng, tường lửa, TLS và quyền truy cập |
-| Dịch vụ Elasticsearch được quản lý | Endpoint HTTPS do nhà cung cấp cấp | CA/trust, token/API key và quyền tương ứng |
+| Local Elasticsearch with TLS | `https://localhost:9200` | HTTP CA certificate, user account, or API key |
+| Local Elasticsearch with TLS explicitly disabled | `http://localhost:9200` | Use only when the actual lab environment permits it |
+| Container publishing port to host | `https://localhost:9200` or mapped address | Port mapping and container HTTP/TLS settings |
+| Cluster on another host | `https://es.example.internal:9200` | DNS, network, firewall, TLS, and access permissions |
+| Managed Elasticsearch service | Provider-issued HTTPS endpoint | CA/trust, token/API key, and corresponding privileges |
 
-Bài dùng cú pháp của **Kibana Dev Tools → Console** để các lệnh có thể chạy tuần tự, ví dụ:
+This lesson uses **Kibana Dev Tools → Console** syntax so commands can be run sequentially, for example:
 
 ```http
 GET /
 ```
 
-Trong Console, URL cơ sở và xác thực thường được xử lý bởi môi trường Kibana đã kết nối với Elasticsearch. Nếu sử dụng HTTP client khác, phải ghép đường dẫn vào endpoint đầy đủ và cung cấp xác thực theo cấu hình.
+In Console, the base URL and authentication are normally handled by the Kibana session connected to Elasticsearch. If using another HTTP client, prepend the full endpoint and configure authentication per your setup.
 
-Ví dụ với `curl` khi cluster local dùng HTTPS và basic authentication:
+Example with `curl` when a local cluster uses HTTPS and Basic authentication:
 
 ```bash
 curl --cacert /path/to/http_ca.crt --user elastic https://localhost:9200/
 ```
 
-`curl` sẽ yêu cầu nhập mật khẩu nếu không được truyền sẵn. Hãy thay đường dẫn CA certificate, username và endpoint theo cluster thực tế. Tài khoản `elastic` chỉ là ví dụ của môi trường có user này; trong ứng dụng nên dùng danh tính có quyền phù hợp. Không đưa mật khẩu hoặc API key vào tài liệu mẫu, lịch sử lệnh hay repository.
+`curl` prompts for the password if not supplied inline. Substitute the CA certificate path, username, and endpoint for your actual cluster. The `elastic` account is merely an example for environments that provision it; real applications should use scoped identities. Never record passwords or API keys in sample docs, shell history, or repositories.
 
-Trên Windows PowerShell 5.1, lệnh `curl` có thể là alias của `Invoke-WebRequest`; khi muốn chạy chương trình cURL thật, dùng `curl.exe`. Cú pháp `GET /...` trong Dev Tools không phụ thuộc hệ điều hành và được ưu tiên trong phần còn lại.
+On Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; invoke `curl.exe` when you want the real cURL program. Console `GET /...` syntax is OS-independent and is used throughout the remainder of the lesson.
 
-### Kiểm tra kết nối đầu tiên
+### Initial Connectivity Check
 
 ```http
 GET /
 ```
 
-Phản hồi thành công thường chứa các thông tin dạng:
+A successful response normally contains fields like:
 
 ```json
 {
@@ -59,153 +59,153 @@ Phản hồi thành công thường chứa các thông tin dạng:
   "cluster_name": "learning-cluster",
   "cluster_uuid": "...",
   "version": {
-    "number": "<phiên bản đang chạy>",
-    "lucene_version": "<phiên bản Lucene tương ứng>"
+    "number": "<running version>",
+    "lucene_version": "<corresponding Lucene version>"
   },
   "tagline": "You Know, for Search"
 }
 ```
 
-Đây là **mẫu minh họa các trường cần đọc**, không phải JSON được dùng làm dữ liệu đầu vào. Giá trị `name`, `cluster_name`, `cluster_uuid` và thông tin phiên bản thực tế phải lấy từ chính phản hồi của cluster; cấu trúc chi tiết có thể khác giữa các bản phát hành.
+This is an **illustration of the fields to inspect**, not JSON meant as input data. Real values for `name`, `cluster_name`, `cluster_uuid`, and version fields come directly from your cluster's response; exact structure may vary across releases.
 
-Nếu nhận được mã HTTP `401`, vấn đề trước tiên là xác thực; mã `403` thường nghĩa là danh tính đã được xác thực nhưng chưa có quyền cho API hoặc tài nguyên cụ thể. Nếu kết nối bị từ chối hoặc lỗi TLS, hãy kiểm tra endpoint, trạng thái tiến trình và cấu hình chứng chỉ trước khi kiểm tra truy vấn dữ liệu.
+If you receive HTTP `401`, check authentication first; `403` usually means the identity authenticated successfully but lacks permission for the specific API or resource. If the connection is refused or fails TLS, check the endpoint, process status, and certificate setup before testing data queries.
 
-## 2. Kiểm tra phiên bản Elasticsearch và Lucene
+## 2. Check Elasticsearch and Lucene Versions
 
-### 2.1. Đọc phiên bản cluster thông qua root endpoint
+### 2.1. Read Cluster Version via the Root Endpoint
 
 ```http
 GET /
 ```
 
-Các trường đáng quan tâm:
+Key fields to inspect:
 
-- `version.number`: phiên bản Elasticsearch mà endpoint công bố. Ghi lại để đối chiếu tài liệu, API và client tương ứng.
-- `version.lucene_version`: phiên bản Apache Lucene mà Elasticsearch đang sử dụng, nếu phiên bản hiện tại có công bố trường này.
-- `cluster_name` và `cluster_uuid`: nhận diện cluster để tránh thực hành nhầm môi trường.
-- `name`: tên node đã trả lời yêu cầu, không phải danh sách mọi node trong cluster.
+- `version.number`: the Elasticsearch version advertised by the endpoint. Record this to match documentation, APIs, and compatible clients.
+- `version.lucene_version`: the Apache Lucene version used by Elasticsearch, if exposed by the current version.
+- `cluster_name` and `cluster_uuid`: identify the cluster to avoid running labs against the wrong environment.
+- `name`: the name of the specific node that answered the request, not a list of all nodes in the cluster.
 
-Không suy luận phiên bản từ giao diện Kibana, tag Docker hoặc phiên bản thư viện Java đang cài. Những giá trị đó có thể khác với phiên bản dịch vụ Elasticsearch thực sự đang chạy.
+Do not infer the Elasticsearch server version from Kibana's UI version, Docker tags, or installed Java library versions. Those values can differ from the actual running Elasticsearch service.
 
-### 2.2. Xem phiên bản và vai trò của các node
+### 2.2. Inspect Node Versions and Roles
 
 ```http
 GET /_nodes?filter_path=cluster_name,nodes.*.name,nodes.*.version,nodes.*.roles
 ```
 
-API `_nodes` cung cấp thông tin cho từng node. `filter_path` chỉ thu hẹp trường được hiển thị để dễ quan sát. Trên cluster nhiều node, so sánh `version` của từng node; sự khác nhau đôi khi có thể xảy ra trong một quy trình rolling upgrade có kiểm soát. Nếu thấy version hỗn hợp ngoài thời điểm bảo trì, cần xác minh kế hoạch nâng cấp và tính tương thích theo tài liệu của đúng phiên bản.
+The `_nodes` API returns per-node details. `filter_path` simply narrows displayed fields for readability. On a multi-node cluster, compare `version` across nodes; temporary differences can occur during a controlled rolling upgrade. If mixed versions appear outside a maintenance window, verify the upgrade plan and compatibility against version-specific docs.
 
-Có thể xem tóm tắt dạng bảng:
+For a tabular summary:
 
 ```http
 GET /_cat/nodes?v=true
 ```
 
-Trong bảng `_cat/nodes`, các cột như `name`, `ip`, `roles`, `heap.percent`, `ram.percent` và `cpu` giúp quan sát nhanh các node và tài nguyên. Tên/cột có thể thay đổi theo phiên bản và tham số `h`; `_cat` thiết kế cho người đọc, còn chương trình tích hợp nên ưu tiên JSON API có cấu trúc ổn định hơn.
+In `_cat/nodes`, columns such as `name`, `ip`, `roles`, `heap.percent`, `ram.percent`, and `cpu` provide a quick view of nodes and resource usage. Column names can vary by version and the `h` parameter; `_cat` is designed for human inspection, whereas programmatic integrations should prefer structured JSON APIs.
 
-**Cách ghi nhận:** ghi version từ `GET /`, danh sách node/version từ `GET /_nodes`, và cluster name/UUID. Đây là bộ thông tin tối thiểu khi đối chiếu hướng dẫn cài đặt, plugin, Java client hoặc Spring Data Elasticsearch về sau.
+**What to record:** capture `version` from `GET /`, the node/version list from `GET /_nodes`, and `cluster_name`/`cluster_uuid`. This is the minimum baseline needed later when checking install guides, plugins, Java clients, or Spring Data Elasticsearch.
 
-## 3. Kiểm tra trạng thái sức khỏe cluster
+## 3. Check Cluster Health
 
-### 3.1. Đọc `_cluster/health`
+### 3.1. Reading `_cluster/health`
 
 ```http
 GET /_cluster/health
 ```
 
-Những trường thường thấy:
+Commonly returned fields:
 
-| Trường | Ý nghĩa cần hiểu |
+| Field | Meaning to Understand |
 |---|---|
-| `cluster_name` | Tên cluster đang truy cập |
-| `status` | Tình trạng phân bổ primary/replica shard: `green`, `yellow`, `red` |
-| `number_of_nodes` | Số node thuộc cluster |
-| `number_of_data_nodes` | Số node có vai trò chứa dữ liệu |
-| `active_primary_shards` | Số primary shard đang hoạt động |
-| `active_shards` | Tổng số shard copy đang hoạt động, gồm primary và replica |
-| `unassigned_shards` | Số shard copy chưa được phân bổ |
-| `initializing_shards` | Shard đang ở giai đoạn khởi tạo |
-| `relocating_shards` | Shard đang được di chuyển |
-| `timed_out` | API health có bị timeout khi chờ điều kiện được yêu cầu hay không |
+| `cluster_name` | Name of the cluster being queried |
+| `status` | Primary/replica shard allocation status: `green`, `yellow`, `red` |
+| `number_of_nodes` | Total nodes in the cluster |
+| `number_of_data_nodes` | Nodes holding data roles |
+| `active_primary_shards` | Number of active primary shards |
+| `active_shards` | Total active shard copies, including primaries and replicas |
+| `unassigned_shards` | Number of unassigned shard copies |
+| `initializing_shards` | Shards currently initializing |
+| `relocating_shards` | Shards currently moving between nodes |
+| `timed_out` | Whether the health API timed out waiting for a requested condition |
 
-### 3.2. Diễn giải ba mức trạng thái
+### 3.2. Interpreting the Three Health Statuses
 
-| Trạng thái | Ý nghĩa | Hướng xử lý |
+| Status | Meaning | Next Step |
 |---|---|---|
-| **`green`** | Tất cả primary và replica shard cần thiết đều được phân bổ | Cluster có đủ điều kiện phân bổ shard; vẫn cần kiểm thử truy vấn và tài nguyên |
-| **`yellow`** | Mọi primary shard hoạt động nhưng có ít nhất một replica shard chưa được phân bổ | Xem shard nào chưa được phân bổ, số node, cấu hình replica và điều kiện cấp phát |
-| **`red`** | Có ít nhất một primary shard chưa hoạt động | Có thể không truy cập được một phần dữ liệu; cần kiểm tra allocation và tình trạng node |
+| **`green`** | All required primary and replica shards are allocated | Shard allocation is healthy; still verify queries and resources |
+| **`yellow`** | All primary shards are active, but at least one replica shard is unassigned | Inspect which shards are unassigned, node count, replica settings, and allocation conditions |
+| **`red`** | At least one primary shard is not active | Part of the data may be inaccessible; check allocation and node status |
 
-`green` phản ánh shard allocation, **không tự động đảm bảo** truy vấn nhanh, dữ liệu đúng, quyền truy cập đầy đủ hay dung lượng đĩa an toàn. `yellow` cũng không có nghĩa tất cả tìm kiếm đều thất bại: primary shard vẫn hoạt động, nhưng khả năng dự phòng của một số phân vùng chưa đầy đủ.
+`green` reflects shard allocation—it **does not automatically guarantee** fast queries, accurate data, proper permissions, or safe disk headroom. `yellow` likewise does not mean all searches fail: primary shards still serve requests, though redundancy for some partitions is incomplete.
 
-#### Tình huống hay gặp: cluster chỉ có một node
+#### Common Case: Single-Node Cluster
 
-Nếu một index có **1 primary shard + 1 replica**, Elasticsearch không thể đặt primary và replica copy của cùng shard trên đúng một node. Vì thế, môi trường một node thường có replica unassigned và `yellow`, dù primary vẫn phục vụ truy vấn.
+If an index has **1 primary shard + 1 replica**, Elasticsearch cannot place both the primary and replica copy of the same shard onto the single node. As a result, a single-node environment often has unassigned replicas and reports `yellow`, while primaries continue serving queries.
 
-Với một **index thực hành độc lập** trên cluster một node, có thể chủ động cấu hình `number_of_replicas: 0` để index đó có khả năng đạt `green`. Đây là lựa chọn cho phòng lab; khi triển khai production cần thiết kế replica theo yêu cầu chịu lỗi và số node. Cần phân biệt health **toàn cluster** và health **riêng index**: một index mẫu `green` không làm toàn cluster `green` nếu index khác vẫn có shard chưa phân bổ.
+For an **isolated practice index** on a single-node cluster, you may intentionally set `number_of_replicas: 0` so that index can reach `green`. This is strictly for lab setups; production clusters must configure replicas according to fault-tolerance requirements and node count. Always distinguish **cluster-wide** health from **index-level** health: a `green` sample index will not make the whole cluster `green` if other indices still have unassigned shards.
 
-### 3.3. Quan sát shard và health của index
+### 3.3. Inspecting Index Shards and Health
 
 ```http
 GET /_cat/indices?v=true
 GET /_cat/shards?v=true
 ```
 
-Để xem một index cụ thể sau khi tạo ở phần tiếp theo:
+To inspect a specific index after creating it in the next section:
 
 ```http
 GET /_cluster/health/es-lab-products-v1
 GET /_cat/shards/es-lab-products-v1?v=true
 ```
 
-Các cột như `prirep` (`p` là primary, `r` là replica), `state`, `docs` và `node` giúp biết copy nào đang nằm trên node nào. Nếu cluster đang di chuyển hoặc khởi tạo shard, con số có thể thay đổi trong thời gian quan sát.
+Columns such as `prirep` (`p` for primary, `r` for replica), `state`, `docs`, and `node` show where each copy resides. If the cluster is relocating or initializing shards, counts may change during observation.
 
-Khi cần xác định nguyên nhân một shard không phân bổ, API `_cluster/allocation/explain` có thể cung cấp thông tin giải thích. Đây là bước chẩn đoán sâu hơn, chỉ sử dụng sau khi đã xác định shard bị unassigned từ health/cat APIs.
+When investigating why a shard remains unassigned, `_cluster/allocation/explain` provides diagnostic reasons. Use this deeper diagnostic step after confirming unassigned shards from health/cat APIs.
 
-## 4. Kiểm tra môi trường trước khi tạo dữ liệu mẫu
+## 4. Pre-Flight Check Before Creating Sample Data
 
-Trước khi ghi thử, xác nhận những điểm sau:
+Before writing test data, verify the following:
 
-1. `GET /` phản hồi với cluster name và phiên bản đúng dự kiến.
-2. `GET /_cluster/health` cho thấy không có vấn đề primary shard ngoài phạm vi bạn đang xử lý; nếu status `red`, cần hiểu nguyên nhân trước khi thực hành.
-3. Danh tính đang dùng có quyền tạo index, ghi document, đọc mapping và search trong namespace thực hành.
-4. Kiểm tra tên `es-lab-products-v1` chưa trùng dữ liệu đang được sử dụng; nếu đã tồn tại, chọn tên lab riêng và thay nhất quán ở các ví dụ sau.
+1. `GET /` returns the expected cluster name and version.
+2. `GET /_cluster/health` shows no primary shard issues outside your scope; if `red`, understand why before proceeding.
+3. Your identity has permission to create indices, write documents, read mappings, and search in the practice namespace.
+4. Confirm `es-lab-products-v1` does not conflict with existing active data; if it already exists, pick a dedicated lab name and use it consistently across all examples.
 
-Kiểm tra index đã có hay chưa:
+Check whether the index already exists:
 
 ```http
 HEAD /es-lab-products-v1
 ```
 
-Thông thường, phản hồi HTTP `200` có nghĩa index tồn tại và `404` nghĩa là không tìm thấy index. Nếu danh tính bị giới hạn quyền hoặc hạ tầng có lớp proxy, mã trả về có thể phản ánh cả chính sách truy cập; đừng tự suy luận sự tồn tại từ lỗi phân quyền.
+Normally, HTTP `200` means the index exists and `404` means it was not found. If your identity has restricted permissions or sits behind a proxy, status codes may reflect access policy; do not infer non-existence from authorization failures.
 
-Có thể liệt kê index đang nhìn thấy với quyền hiện tại:
+List indices visible to your current permissions:
 
 ```http
 GET /_cat/indices?v=true
 ```
 
-Những ví dụ bên dưới giả định **chưa có** index `es-lab-products-v1` hoặc bạn đã đổi sang tên khác hoàn toàn mới.
+The examples below assume `es-lab-products-v1` **does not yet exist** or you have substituted a completely new name.
 
-## 5. Tạo index và mapping cho bộ dữ liệu mẫu
+## 5. Create Index and Mapping for the Sample Dataset
 
-Ta dùng bộ document mô phỏng một cửa hàng sách kỹ thuật. Dữ liệu cố định giúp kiểm tra mapping, phân tích text, lọc, aggregation và sau này tích hợp Java/Spring Data Elasticsearch.
+We use a set of documents modeling a technical bookstore. A fixed dataset makes it straightforward to validate mappings, text analysis, filtering, aggregations, and later Java/Spring Data Elasticsearch integration.
 
-### 5.1. Thiết kế các trường
+### 5.1. Field Design
 
-| Trường | Kiểu | Mục đích |
+| Field | Type | Purpose |
 |---|---|---|
-| `sku` | `keyword` | Mã sản phẩm: khớp chính xác, lọc |
-| `title` | `text` + `title.keyword` | Tìm toàn văn theo tên và dùng giá trị đầy đủ khi cần |
-| `description` | `text` | Tìm nội dung mô tả |
-| `category` | `keyword` | Lọc và aggregation theo nhóm |
-| `price_vnd` | `long` | Giá bằng VND, truy vấn khoảng hoặc sắp xếp |
-| `in_stock` | `boolean` | Tình trạng còn hàng |
-| `created_at` | `date` | Thử lọc/sắp xếp theo ngày |
+| `sku` | `keyword` | Product code: exact matching, filtering |
+| `title` | `text` + `title.keyword` | Full-text search by title and exact full-value access when needed |
+| `description` | `text` | Full-text search on descriptions |
+| `category` | `keyword` | Filtering and bucket aggregations |
+| `price_vnd` | `long` | Price in VND for range queries or sorting |
+| `in_stock` | `boolean` | Availability status |
+| `created_at` | `date` | Date filtering and sorting |
 
-Với `price_vnd`, dùng số nguyên để tránh hiểu nhầm làm tròn số thập phân của tiền. `title`/`description` dùng analyzer mặc định cho `text` nếu bạn không cấu hình thêm; việc tách từ tiếng Việt cần được kiểm chứng bằng `_analyze` trong các bài về analyzer.
+For `price_vnd`, integer values avoid floating-point rounding confusion for currency. `title`/`description` use the default analyzer for `text` when none is specified; Vietnamese tokenization quality should be verified with `_analyze` in the analyzer lessons.
 
-### 5.2. Tạo index với một primary và không có replica cho lab một node
+### 5.2. Create an Index with One Primary and Zero Replicas for a Single-Node Lab
 
 ```http
 PUT /es-lab-products-v1
@@ -247,36 +247,36 @@ PUT /es-lab-products-v1
 }
 ```
 
-Phản hồi tạo thành công thường có `acknowledged: true` và thông tin index/shards. Nếu nhận `resource_already_exists_exception`, index cùng tên đã tồn tại; tránh xóa index không rõ chủ sở hữu. Hãy dùng tên index khác để tiếp tục bài thực hành.
+A successful response usually contains `acknowledged: true` and index/shards confirmation. If `resource_already_exists_exception` is returned, an index with that name already exists; avoid deleting indices with unknown ownership. Pick a different index name to continue.
 
-Trong môi trường nhiều node hoặc production, không áp dụng máy móc cấu hình `number_of_replicas: 0` của ví dụ. Số primary và replica cần lựa chọn theo quy mô dữ liệu, tải và khả năng chịu lỗi.
+In multi-node or production environments, never blindly copy `number_of_replicas: 0` from this example. Primary and replica counts must be chosen based on data volume, query load, and fault tolerance.
 
-### 5.3. Kiểm tra mapping và settings đã áp dụng
+### 5.3. Verify Applied Mapping and Settings
 
 ```http
 GET /es-lab-products-v1/_mapping
 GET /es-lab-products-v1/_settings
 ```
 
-Xác nhận `sku` và `category` là `keyword`; `title` và `description` là `text`; `price_vnd` là `long`; có `title.keyword`; và phần `settings.index` có giá trị `number_of_shards`, `number_of_replicas` như đã tạo. API settings có thể trả thêm nhiều thông tin mặc định hoặc tự sinh; không cần khớp chính xác từng dòng JSON với request tạo index.
+Confirm `sku` and `category` are `keyword`; `title` and `description` are `text`; `price_vnd` is `long`; `title.keyword` exists; and `settings.index` shows the configured `number_of_shards` and `number_of_replicas`. The settings API may return additional default or auto-generated entries; it does not need to match the creation JSON line for line.
 
-## 6. Nạp năm document mẫu bằng Bulk API
+## 6. Ingest Five Sample Documents Using the Bulk API
 
-### 6.1. Dữ liệu thực hành
+### 6.1. Practice Dataset
 
-| ID | SKU | Tiêu đề | Category | Giá (VND) | Còn hàng |
+| ID | SKU | Title | Category | Price (VND) | In Stock |
 |---|---|---|---|---:|---|
-| `p01` | `ES-001` | Elasticsearch căn bản | search | 250.000 | Có |
-| `p02` | `LC-002` | Lucene thực hành | search | 320.000 | Có |
-| `p03` | `DB-003` | SQL thực chiến | database | 290.000 | Không |
-| `p04` | `ES-004` | Elasticsearch nâng cao | search | 420.000 | Có |
-| `p05` | `JV-005` | Java và Spring Data | application | 350.000 | Có |
+| `p01` | `ES-001` | Elasticsearch căn bản | search | 250.000 | Yes |
+| `p02` | `LC-002` | Lucene thực hành | search | 320.000 | Yes |
+| `p03` | `DB-003` | SQL thực chiến | database | 290.000 | No |
+| `p04` | `ES-004` | Elasticsearch nâng cao | search | 420.000 | Yes |
+| `p05` | `JV-005` | Java và Spring Data | application | 350.000 | Yes |
 
-Các mô tả/ngày tạo được điền trong lệnh Bulk bên dưới.
+Descriptions and creation dates are populated in the Bulk request below.
 
-### 6.2. Gửi Bulk request
+### 6.2. Send the Bulk Request
 
-`_bulk` sử dụng định dạng **NDJSON**: một dòng action và một dòng document cho mỗi thao tác `index`. Không format lại mỗi document thành JSON nhiều dòng. Payload cần có ký tự xuống dòng kết thúc dòng cuối; Dev Tools hỗ trợ nhập nội dung Bulk như minh họa.
+`_bulk` uses **NDJSON** format: one action metadata line and one document source line per `index` operation. Do not pretty-print each document across multiple lines. The payload must end with a trailing newline; Dev Tools supports entering Bulk payloads as illustrated.
 
 ```http
 POST /es-lab-products-v1/_bulk
@@ -293,27 +293,27 @@ POST /es-lab-products-v1/_bulk
 
 ```
 
-**Cần kiểm tra `errors` và từng `items[]` trong phản hồi Bulk.** HTTP `200` ở cấp request không đảm bảo mọi thao tác bên trong đều thành công; `errors: true` nghĩa là có item thất bại, cần đọc `items[].index.error`. Nếu chạy lại cùng 5 `_id` bằng thao tác `index`, các document có ID đó được ghi đè cập nhật, nên số document logic vẫn là 5 nếu index chỉ chứa bộ mẫu này và các item thành công.
+**Always inspect `errors` and individual `items[]` in the Bulk response.** HTTP `200` at the request level does not guarantee every individual operation succeeded; `errors: true` means at least one item failed, requiring inspection of `items[].index.error`. Re-running the same 5 `_id` values with `index` overwrites those documents, keeping the logical document count at 5 if the index holds only this sample set and all items succeed.
 
-### 6.3. Refresh để thấy dữ liệu trong search
+### 6.3. Refresh to Make Data Searchable
 
 ```http
 POST /es-lab-products-v1/_refresh
 ```
 
-Elasticsearch tìm kiếm gần thời gian thực (**near real-time**). Ghi thành công không đồng nghĩa document mới luôn xuất hiện lập tức qua `_search`; refresh cho phép search thấy dữ liệu mới. Dùng refresh thủ công ở đây để dễ tái hiện bài lab, không nên mặc định làm sau từng document ở ứng dụng ghi tải cao.
+Elasticsearch is **near real-time** search. A successful write does not guarantee newly written documents appear immediately in `_search`; refreshing makes new segments searchable. Manual refresh is used here for reproducible lab steps, not as a default after every write in high-throughput production pipelines.
 
-Phân biệt một điểm quan trọng: `GET /es-lab-products-v1/_doc/p01` có thể thấy thay đổi mới thông qua cơ chế real-time GET ngay cả khi `_search` chưa thấy do refresh. Vì vậy, kiểm tra document theo ID và kiểm tra kết quả search trả lời hai câu hỏi khác nhau.
+Note an important distinction: `GET /es-lab-products-v1/_doc/p01` can reflect recent changes via real-time GET even before `_search` sees them after a refresh. Thus, fetching a document by ID and querying via search answer two different questions.
 
-## 7. Xác minh số lượng, mapping và khả năng tìm kiếm
+## 7. Verify Counts, Mappings, and Searchability
 
-### 7.1. Đếm document
+### 7.1. Count Documents
 
 ```http
 GET /es-lab-products-v1/_count
 ```
 
-Nếu tạo index mới và cả năm item thành công, kết quả mong đợi:
+If a fresh index was created and all five items succeeded, expected output is:
 
 ```json
 {
@@ -327,17 +327,17 @@ Nếu tạo index mới và cả năm item thành công, kết quả mong đợi
 }
 ```
 
-Phần `_shards` là **mẫu minh họa** cho index có một primary shard đang phục vụ request; các chi tiết có thể thay đổi theo cluster. Giá trị cần kiểm tra là `count: 5` và `failed: 0`.
+The `_shards` block is an **illustration** for an index with one primary shard serving the request; exact counts can vary by cluster. Focus on verifying `count: 5` and `failed: 0`.
 
-Đọc một document theo ID:
+Fetch one document by ID:
 
 ```http
 GET /es-lab-products-v1/_doc/p01
 ```
 
-Kiểm tra `found: true`, `_id: "p01"` và `_source.sku: "ES-001"`.
+Confirm `found: true`, `_id: "p01"`, and `_source.sku: "ES-001"`.
 
-### 7.2. Search toàn văn
+### 7.2. Full-Text Search
 
 ```http
 GET /es-lab-products-v1/_search
@@ -352,9 +352,9 @@ GET /es-lab-products-v1/_search
 }
 ```
 
-Với mapping và dữ liệu đã tạo, kết quả dự kiến có **2 document: `p01` và `p04`**. `match` phân tích chuỗi tìm kiếm dựa trên analyzer tương ứng; `_score` và thứ tự có thể khác theo dữ liệu, phiên bản và cấu hình similarity, nên chủ yếu kiểm tra tập ID.
+With the mapping and dataset created above, expected results are **2 documents: `p01` and `p04`**. `match` analyzes the query string using the field's analyzer; `_score` and ordering can vary across datasets, versions, and similarity settings, so verify the matched ID set primarily.
 
-### 7.3. Filter chính xác theo category và tồn kho
+### 7.3. Exact Filter by Category and Stock Status
 
 ```http
 GET /es-lab-products-v1/_search
@@ -371,9 +371,9 @@ GET /es-lab-products-v1/_search
 }
 ```
 
-Kết quả dự kiến là `p01`, `p02` và `p04`: cả ba sản phẩm category `search` đều có `in_stock: true`. Filter dùng để kiểm tra điều kiện đúng/sai, không dựa vào chấm điểm full-text.
+Expected results are `p01`, `p02`, and `p04`: all three products in category `search` have `in_stock: true`. Filters test exact boolean inclusion without computing full-text relevance scores.
 
-### 7.4. Kiểm tra range query theo giá
+### 7.4. Range Query by Price
 
 ```http
 GET /es-lab-products-v1/_search
@@ -392,9 +392,9 @@ GET /es-lab-products-v1/_search
 }
 ```
 
-Kết quả dự kiến có **`p01` (250.000 VND)** và **`p03` (290.000 VND)** theo thứ tự tăng dần. Đây là ví dụ cho truy vấn số, không phải minh họa trực tiếp của analyzer văn bản.
+Expected results are **`p01` (250,000 VND)** and **`p03` (290,000 VND)** in ascending order. This illustrates numeric range queries rather than text analysis.
 
-### 7.5. Kiểm tra aggregation theo category
+### 7.5. Terms Aggregation by Category
 
 ```http
 GET /es-lab-products-v1/_search
@@ -411,7 +411,7 @@ GET /es-lab-products-v1/_search
 }
 ```
 
-Với năm document, các bucket dự kiến là:
+Across the five documents, expected buckets are:
 
 | `key` | `doc_count` |
 |---|---:|
@@ -419,9 +419,9 @@ Với năm document, các bucket dự kiến là:
 | `application` | 1 |
 | `database` | 1 |
 
-Với các bucket có cùng `doc_count`, Elasticsearch có quy tắc sắp xếp phụ; thứ tự hiển thị có thể không phải thứ tự của bảng. Hãy đối chiếu theo cặp `key`/`doc_count`. `category` dùng `keyword`, phù hợp cho aggregation theo giá trị nguyên vẹn.
+For buckets tied on `doc_count`, Elasticsearch applies tie-breaking sort rules, so display order may differ from the table. Match on `key`/`doc_count` pairs. `category` uses `keyword`, making it suitable for exact-value aggregations.
 
-## 8. Kiểm tra shard và index sau khi có dữ liệu
+## 8. Check Shards and Index After Ingest
 
 ```http
 GET /_cluster/health/es-lab-products-v1
@@ -429,85 +429,85 @@ GET /_cat/indices/es-lab-products-v1?v=true
 GET /_cat/shards/es-lab-products-v1?v=true
 ```
 
-Với index mẫu đã tạo trên một cluster có đủ tài nguyên và primary shard được phân bổ:
+For the sample index on a cluster with sufficient resources and an allocated primary shard:
 
-- `GET /_cluster/health/es-lab-products-v1` có thể báo `green` vì index mẫu có 1 primary shard và 0 replica.
-- `_cat/shards` sẽ có một hàng primary shard `p` của index mẫu đang ở `STARTED` khi phân bổ xong.
-- `_cat/indices` có thể cho thấy tên index, health, trạng thái open, `docs.count` và dung lượng lưu trữ. Giá trị dung lượng không có “đáp án đúng” cố định, do Lucene segment, metadata, refresh và hoạt động merge ảnh hưởng.
-- `GET /_cluster/health` cho toàn cluster vẫn có thể `yellow`/`red` nếu **các index khác** có vấn đề. Không suy ra sức khỏe toàn hệ thống từ một index mẫu.
+- `GET /_cluster/health/es-lab-products-v1` can report `green` because the sample index has 1 primary shard and 0 replicas.
+- `_cat/shards` shows one primary shard row `p` for the sample index in state `STARTED` once allocated.
+- `_cat/indices` displays index name, health, open status, `docs.count`, and store size. Store size has no fixed "correct answer" because Lucene segments, metadata, refreshes, and merges affect it.
+- Cluster-wide `GET /_cluster/health` may still report `yellow`/`red` if **other indices** have issues. Never infer whole-system health solely from one sample index.
 
-Đừng dùng `docs.count` trong `_cat/indices` làm phép xác minh nghiệp vụ duy nhất. Nó là thông tin ở tầng Lucene; với mapping có nested documents hoặc đang có thao tác ghi/xóa, con số có thể khác số document logic mong đợi. Trong lab phẳng này, `_count` và kiểm tra `_search` giúp xác minh kết quả rõ hơn.
+Do not treat `docs.count` in `_cat/indices` as the sole business-level verification metric. It reflects Lucene-level documents; with nested mappings or ongoing writes/deletes, that number can differ from logical document counts. In this flat lab, `_count` and `_search` checks verify counts more clearly.
 
-### Dấu hiệu cần ghi nhận trước bài học kế tiếp
+### Verification Evidence to Record Before the Next Lesson
 
-Bảng kết quả kiểm tra nên có thông tin thực tế sau, không cần lưu thông tin đăng nhập:
+Your verification record should capture the observed facts below without saving credentials:
 
-| Hạng mục | API | Tiêu chí |
+| Item | API | Criterion |
 |---|---|---|
-| Cluster | `GET /` | Đúng `cluster_name`/`cluster_uuid` dự kiến; ghi phiên bản |
-| Node | `GET /_nodes` | Đọc được danh sách node, phiên bản và vai trò |
-| Health | `GET /_cluster/health` | Hiểu `status`, `active_primary_shards` và `unassigned_shards` |
-| Index lab | `GET /es-lab-products-v1/_mapping` | Mapping đúng các field đã thiết kế |
-| Shard lab | `GET /_cat/shards/es-lab-products-v1?v=true` | Primary shard được phân bổ |
-| Dữ liệu | `GET /es-lab-products-v1/_count` | `count = 5` |
-| Search | `match` trên `title` | Tìm thấy `p01`, `p04` |
-| Filter | `term` trên `category` và `in_stock` | Tìm thấy `p01`, `p02`, `p04` |
-| Aggregation | `terms` trên `category` | Các bucket có số lượng `3/1/1` |
+| Cluster | `GET /` | Expected `cluster_name`/`cluster_uuid`; recorded version |
+| Nodes | `GET /_nodes` | Node list, versions, and roles observed |
+| Health | `GET /_cluster/health` | Understood `status`, `active_primary_shards`, and `unassigned_shards` |
+| Lab index | `GET /es-lab-products-v1/_mapping` | Mapping matches designed fields |
+| Lab shard | `GET /_cat/shards/es-lab-products-v1?v=true` | Primary shard allocated |
+| Data | `GET /es-lab-products-v1/_count` | `count = 5` |
+| Search | `match` on `title` | Matches `p01`, `p04` |
+| Filter | `term` on `category` and `in_stock` | Matches `p01`, `p02`, `p04` |
+| Aggregation | `terms` on `category` | Buckets return counts `3/1/1` |
 
-## 9. Xử lý lỗi thường gặp theo triệu chứng
+## 9. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra tiếp |
+| Symptom | Common Cause | Next Check |
 |---|---|---|
-| `Connection refused` / timeout | Elasticsearch không chạy, sai hostname/port, cổng chưa publish, mạng bị chặn | Xác minh endpoint, tiến trình/container, port và kết nối mạng |
-| TLS handshake hoặc certificate error | Dùng `http` nhầm `https`, certificate chain/CA không phù hợp hoặc hostname không khớp | Kiểm tra scheme, CA được tin cậy, chứng chỉ và tên host; không tắt xác minh TLS để “chữa” lỗi |
-| HTTP `401` | Thiếu/sai xác thực | Kiểm tra cách cung cấp user/API key và phạm vi xác thực |
-| HTTP `403` | Thiếu quyền gọi API hoặc truy cập index | Kiểm tra privileges của danh tính thực hành |
-| `HEAD /index` trả `404` | Index chưa có hoặc tên sai | Kiểm tra namespace, tên, quyền và bước tạo index |
-| `resource_already_exists_exception` | Tên index mẫu đã được sử dụng | Chọn tên index mới nhất quán trong mọi lệnh |
-| Bulk HTTP `200` nhưng thiếu document | Một hoặc nhiều item trong Bulk thất bại | Xem `errors` và `items[].index.status/error`; sửa riêng các item lỗi |
-| `_count` nhỏ hơn 5 ngay sau Bulk | Document lỗi, chưa refresh hoặc đang kiểm tra sai index | Kiểm tra Bulk item errors, refresh, index và ID |
-| `_search` không thấy nhưng `GET _doc/id` thấy | Search chưa có refresh phù hợp | Chạy `POST /index/_refresh` trong lab rồi thử lại |
-| `yellow` trên cluster một node | Có replica chưa phân bổ vì chỉ có một node | Đọc `_cat/shards`, xác nhận số replica và phân biệt index lab/toàn cluster |
-| `red` hoặc `unassigned_shards` bất thường | Primary shard không được phân bổ, node/storage/allocation có vấn đề | Xem health, shards, node, logs; dùng allocation explain khi cần |
-| Kết quả `match` khác dự kiến | Sai mapping, analyzer, field, nội dung hoặc phiên bản dữ liệu | Kiểm tra `_mapping`, `_analyze`, `_source` và query thực tế |
-| Aggregation không ra bucket | Sai tên field/kiểu field hoặc dữ liệu không như nghĩ | Kiểm tra `category` là `keyword`, mapping và `_count` |
+| `Connection refused` / timeout | Elasticsearch not running, wrong hostname/port, port unpublished, network blocked | Verify endpoint, process/container, port, and network reachability |
+| TLS handshake or certificate error | Using `http` instead of `https`, wrong CA/chain, or hostname mismatch | Check scheme, trusted CA, certificate, and hostname; never disable TLS checks as a "fix" |
+| HTTP `401` | Missing or invalid authentication | Verify username/API key and authentication setup |
+| HTTP `403` | Insufficient privileges for API or index | Inspect role privileges of the active identity |
+| `HEAD /index` returns `404` | Index does not exist or typo in name | Check namespace, name, permissions, and index creation step |
+| `resource_already_exists_exception` | Sample index name already taken | Choose a fresh index name consistently across all commands |
+| Bulk HTTP `200` but missing documents | One or more Bulk items failed | Check `errors` and `items[].index.status/error`; fix failed items |
+| `_count` below 5 right after Bulk | Document error, missing refresh, or checking wrong index | Check Bulk item errors, refresh, index name, and IDs |
+| `_search` misses doc while `GET _doc/id` finds it | Search has not refreshed yet | Run `POST /index/_refresh` in lab and retry |
+| `yellow` on a single-node cluster | Unassigned replicas due to single node | Check `_cat/shards`, verify replica count, distinguish lab index vs. cluster |
+| `red` or unexpected `unassigned_shards` | Primary shard unallocated, node/storage/allocation issue | Check health, shards, nodes, logs; use allocation explain if needed |
+| `match` results differ from expected | Wrong mapping, analyzer, field, content, or stale data | Check `_mapping`, `_analyze`, `_source`, and actual query |
+| Aggregation returns empty buckets | Wrong field name/type or data differs from expectation | Verify `category` is `keyword`, mapping, and `_count` |
 
-Nếu test trong cluster dùng chung, **không thay cấu hình replica hoặc xóa index khác** chỉ để làm cluster chuyển sang `green`. Với bài lab, xác minh tình trạng index được giao, sau đó báo trạng thái toàn cluster như một quan sát riêng.
+If testing on a shared cluster, **never alter replica settings or delete other indices** just to turn the cluster `green`. For this lab, verify your assigned index's health, then report cluster-wide status as a separate observation.
 
-### Trình tự chẩn đoán tối thiểu
+### Minimum Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["GET / thành công?"] -->|Không| B["Kiểm tra URL, TLS, mạng, xác thực"]
-    A -->|Có| C["GET /_cluster/health"]
-    C --> D{"Primary shard của index lab sẵn sàng?"}
-    D -->|Không| E["Kiểm tra shard allocation và node"]
-    D -->|Có| F["Kiểm tra Bulk errors"]
-    F --> G{"Có item lỗi?"}
-    G -->|Có| H["Sửa item bị lỗi và nạp lại"]
-    G -->|Không| I["Refresh và GET /_count"]
+    A["GET / succeeds?"] -->|No| B["Check URL, TLS, network, auth"]
+    A -->|Yes| C["GET /_cluster/health"]
+    C --> D{"Lab index primary shard ready?"}
+    D -->|No| E["Check shard allocation and nodes"]
+    D -->|Yes| F["Inspect Bulk errors"]
+    F --> G{"Any item errors?"}
+    G -->|Yes| H["Fix failed items and re-ingest"]
+    G -->|No| I["Refresh and GET /_count"]
     I --> J{"count = 5?"}
-    J -->|Không| K["Kiểm tra index, ID, mapping và dữ liệu nguồn"]
-    J -->|Có| L["Chạy match, filter, aggregation"]
+    J -->|No| K["Check index, IDs, mapping, and source data"]
+    J -->|Yes| L["Run match, filter, aggregation"]
 ```
 
-Sơ đồ giả định bạn đã tạo index lab. Khi `_cluster/health` báo `yellow` do replica của **index khác**, vẫn có thể tiếp tục thử query trên index lab nếu primary của nó sẵn sàng.
+This diagram assumes you have already created the lab index. When `_cluster/health` reports `yellow` due to replicas on **other indices**, you can still test queries on the lab index as long as its primary shard is ready.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Tại sao cần đọc `version.number` từ `GET /` dù bạn đã biết phiên bản Kibana hoặc Docker image?
-2. Cluster một node có một index `yellow` do replica chưa phân bổ. Tìm kiếm trên primary shard có nhất thiết thất bại không?
-3. Giữa `GET /_cluster/health` và `GET /_cluster/health/es-lab-products-v1`, kết quả nào phản ánh toàn hệ thống, kết quả nào phản ánh phạm vi index?
-4. Vì sao Bulk HTTP `200` vẫn phải kiểm tra `errors` và `items[]`?
-5. Vì sao `_search` đôi khi chưa thấy document trong khi `GET /_doc/p01` có thể đã thấy?
-6. Với dữ liệu bài lab, lọc `category = "search"` và `in_stock = true` trả bao nhiêu document? Vì sao?
-7. Aggregation `terms` theo `category` trả những cặp `key`/`doc_count` nào?
-8. Khi `_count = 5` nhưng query `match` không có kết quả mong đợi, các yếu tố nào cần đối chiếu trước?
+1. Why should you read `version.number` from `GET /` even if you already know the Kibana or Docker image version?
+2. A single-node cluster has an index showing `yellow` because its replica is unassigned. Must searches against the primary shard fail?
+3. Between `GET /_cluster/health` and `GET /_cluster/health/es-lab-products-v1`, which reflects the whole system and which reflects a single index?
+4. Why must you still inspect `errors` and `items[]` after a Bulk HTTP `200` response?
+5. Why can `_search` occasionally miss a document while `GET /_doc/p01` already returns it?
+6. With the lab dataset, how many documents match `category = "search"` and `in_stock = true`? Why?
+7. What `key`/`doc_count` pairs does the `terms` aggregation on `category` return?
+8. When `_count = 5` yet a `match` query fails to return expected hits, what should you inspect first?
 
-**Đáp án định hướng:** (1) version server là bằng chứng của cluster thực tế; (2) không, primary sẵn sàng vẫn có thể phục vụ tìm kiếm; (3) toàn cluster và riêng index; (4) từng item Bulk có kết quả riêng; (5) search phụ thuộc refresh, real-time GET có thể đọc dữ liệu mới; (6) 3 document: `p01`, `p02`, `p04`; (7) `search: 3`, `application: 1`, `database: 1`; (8) mapping, analyzer, field query, giá trị thực tế trong `_source`, refresh và ID/index đang truy cập.
+**Answer guide:** (1) the server version is direct evidence of the running cluster; (2) no, an active primary still serves searches; (3) cluster-wide vs. index-scoped; (4) each Bulk item reports its own outcome; (5) search depends on refresh whereas real-time GET reads recent writes; (6) 3 documents: `p01`, `p02`, `p04`; (7) `search: 3`, `application: 1`, `database: 1`; (8) mapping, analyzer, queried field, actual values in `_source`, refresh, and target index/ID.
 
-## 11. Kết quả cần đạt trước khi chuyển chủ đề
+## 11. Readiness Criteria Before Moving On
 
-Một môi trường Elasticsearch dùng để học có thể coi là **sẵn sàng cho các bài tập tiếp theo** khi bạn xác định đúng endpoint và phiên bản cluster, hiểu rõ health/shard đang quan sát, tạo được index mẫu, Bulk ghi thành công cả năm document, `_count` trả 5 và các truy vấn/aggregation cho ra kết quả đã đối chiếu.
+A learning Elasticsearch environment can be considered **ready for upcoming lessons** once you have verified the right endpoint and cluster version, understood observed health/shards, created the sample index, Bulk-indexed all five documents successfully, confirmed `_count` returns 5, and verified query/aggregation outputs.
 
-Từ nền tảng này, các bài **mapping và analyzer** sẽ giải thích vì sao từ khóa được phân tích thành term; **Query DSL, relevance scoring và aggregation** sẽ dùng chung dữ liệu mẫu để đánh giá tính đúng của truy vấn; **vector search** cần bổ sung mapping/vector phù hợp; các phần **quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch** sẽ dựa trên việc đã kiểm tra được phiên bản, cluster và dữ liệu bằng REST API.
+From this foundation, the **mappings and analyzers** lessons will explain how text is tokenized into terms; **Query DSL, relevance scoring, and aggregations** will reuse the shared dataset to verify query correctness; **vector search** will build upon appropriate vector mappings; and **shard management, query tuning, security, backups, and Java/Spring Data Elasticsearch integration** will rely on your verified ability to inspect version, cluster state, and data via REST APIs.

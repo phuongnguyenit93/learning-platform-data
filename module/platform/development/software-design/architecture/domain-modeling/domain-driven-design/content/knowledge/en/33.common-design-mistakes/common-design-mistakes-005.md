@@ -1,36 +1,36 @@
-# Cho phép sửa Entity bên trong bằng Repository riêng
+# Allowing Internal Entities to Be Modified via Separate Repositories
 
-Trong Domain-Driven Design (DDD), một Aggregate là ranh giới nhất quán nghiệp vụ. Aggregate Root là điểm vào duy nhất để bên ngoài yêu cầu thay đổi trạng thái của Aggregate. Một lỗi thiết kế thường gặp là tạo Repository riêng cho từng Entity nằm bên trong Aggregate, sau đó cho application service hoặc controller nạp và sửa các Entity con trực tiếp.
+In Domain-Driven Design (DDD), an Aggregate is a business consistency boundary. The Aggregate Root is the sole entry point for outsiders to request state changes within the Aggregate. A common design mistake is creating a separate Repository for each Entity inside an Aggregate, then letting application services or controllers load and edit child Entities directly.
 
-Ví dụ, Order là Aggregate Root và OrderLine là Entity bên trong. Nếu ứng dụng có OrderRepository để lưu đơn hàng nhưng đồng thời có OrderLineRepository cho phép cập nhật số lượng từng dòng hàng độc lập, bất kỳ caller nào cũng có thể thay đổi một phần của đơn mà không đi qua quy tắc của Order. Khi đó Aggregate Boundary chỉ còn là cách nhóm class; nó không còn bảo vệ được các bất biến mà nhóm đã đặt vào Aggregate.
+For example, Order is the Aggregate Root and OrderLine is an internal Entity. If the application has an OrderRepository to save orders while also having an OrderLineRepository that allows updating individual line quantities independently, any caller can mutate part of the order without passing through Order's rules. The Aggregate Boundary then becomes merely a way of grouping classes; it no longer protects the invariants the team placed in the Aggregate.
 
-Nguyên tắc cần nhớ: **bên ngoài Aggregate chỉ yêu cầu thay đổi thông qua Aggregate Root; Repository của domain thường được định nghĩa cho Aggregate Root, không phải cho mọi Entity con**. Entity con vẫn có identity và hành vi riêng, nhưng quyền thay đổi nó được kiểm soát bởi root.
+Principle to remember: **external callers only request changes to an Aggregate through its Aggregate Root; domain Repositories are typically defined for Aggregate Roots, not for every child Entity**. Child Entities still have their own identity and behavior, yet permission to change them is controlled by the root.
 
-## 1. Aggregate Root bảo vệ điều gì?
+## 1. What Does the Aggregate Root Protect?
 
-Aggregate là một cụm đối tượng miền được xem như một đơn vị nhất quán. Aggregate Root:
+An Aggregate is a cluster of domain objects treated as a consistent unit. The Aggregate Root:
 
-- Là điểm truy cập từ bên ngoài đến Aggregate.
-- Bảo vệ các invariant phải đúng sau mỗi transaction được chấp nhận.
-- Điều phối thay đổi đối với Entity và Value Object bên trong.
-- Kiểm soát việc thêm, xóa hoặc thay đổi đối tượng con.
-- Là đối tượng được nạp và lưu thông qua Repository của Aggregate.
+- Is the external access point to the Aggregate.
+- Protects invariants that must hold after every accepted transaction.
+- Coordinates changes to internal Entities and Value Objects.
+- Controls adding, removing, or modifying child objects.
+- Is the object loaded and saved through the Aggregate's Repository.
 
-Entity bên trong Aggregate có thể có ID, trạng thái và hành vi riêng. Tuy nhiên, việc có identity không tự động khiến nó trở thành Aggregate Root. Câu hỏi quyết định là: **những quy tắc nào phải được bảo vệ cùng nhau, và đối tượng nào có quyền chấp nhận thay đổi?**
+An Entity inside an Aggregate can have its own ID, state, and behavior. However, having an identity does not automatically make it an Aggregate Root. The decisive question is: **which rules must be protected together, and which object has authority to accept changes?**
 
-Ví dụ, một đơn hàng có thể có các quy tắc:
+For example, an order may have these rules:
 
-1. Chỉ đơn ở trạng thái DRAFT mới được sửa dòng hàng.
-2. Số lượng của một dòng hàng phải lớn hơn 0.
-3. Một đơn phải có ít nhất một dòng hàng khi xác nhận.
-4. Tổng tiền đơn hàng phải được tính từ các dòng hàng hợp lệ.
-5. Khi đơn đã CONFIRMED, không thể âm thầm sửa số lượng.
+1. Only orders in DRAFT status may have lines modified.
+2. A line item's quantity must be greater than 0.
+3. An order must have at least one line item upon confirmation.
+4. The order total must be computed from valid line items.
+5. Once an order is CONFIRMED, quantities cannot be silently changed.
 
-Nếu OrderLine được sửa độc lập, các quy tắc liên quan đến toàn bộ Order có thể bị bỏ qua.
+If OrderLine is modified independently, rules spanning the entire Order can be bypassed.
 
-## 2. Ví dụ: Order và OrderLine
+## 2. Example: Order and OrderLine
 
-Giả sử mô hình có cấu trúc:
+Suppose the model has this structure:
 
 ~~~text
 Order (Aggregate Root)
@@ -41,7 +41,7 @@ status
 version
 lines
 
-OrderLine (Entity bên trong)
+OrderLine (Internal Entity)
 --------------------------------
 lineId
 productId
@@ -49,9 +49,9 @@ quantity
 unitPrice
 ~~~
 
-OrderLine là Entity vì mỗi dòng có identity trong phạm vi đơn hàng và có thể được thay đổi trong vòng đời của đơn. Nhưng Order chịu trách nhiệm quyết định một dòng có được thêm, sửa hoặc xóa hay không.
+OrderLine is an Entity because each line has identity within the order's scope and can be modified during the order's lifecycle. Yet Order bears responsibility for deciding whether a line can be added, edited, or removed.
 
-Một thiết kế hợp lý thường chỉ công bố:
+A sound design typically exposes only:
 
 ~~~java
 public interface OrderRepository {
@@ -60,11 +60,11 @@ public interface OrderRepository {
 }
 ~~~
 
-Application service nạp Order, yêu cầu root thực hiện hành vi, rồi lưu Aggregate. Không cần một domain repository công khai cho OrderLine.
+The application service loads Order, asks the root to perform behavior, and then saves the Aggregate. There is no need for a public domain repository for OrderLine.
 
-## 3. Anti-pattern: Repository riêng cho Entity con
+## 3. Anti-Pattern: Separate Repository for a Child Entity
 
-Một thiết kế dễ gặp:
+A commonly encountered design:
 
 ~~~java
 public interface OrderLineRepository {
@@ -73,7 +73,7 @@ public interface OrderLineRepository {
 }
 ~~~
 
-Application service có thể sử dụng nó như sau:
+An application service might use it as follows:
 
 ~~~java
 @Transactional
@@ -89,41 +89,41 @@ public void changeLineQuantity(
 }
 ~~~
 
-Đoạn code này cho phép thay đổi dòng hàng mà không nạp Order. Nó không kiểm tra trạng thái đơn, không yêu cầu root chấp thuận và không có cơ hội thực thi invariant cấp Aggregate.
+This code allows modifying a line item without loading Order. It does not check order status, does not ask the root for approval, and has no opportunity to enforce Aggregate-level invariants.
 
-Ví dụ, đơn đã xác nhận nhưng OrderLineRepository vẫn cho phép đổi số lượng. Dòng hàng có thể trở nên không khớp với tổng tiền, tồn kho đã giữ, hóa đơn hoặc các sự kiện đã phát ra cho đơn hàng.
+For example, the order is already confirmed, yet OrderLineRepository still lets the quantity change. The line item can become out of sync with the order total, reserved stock, invoice, or events already emitted for the order.
 
-Vấn đề không nằm ở tên interface. Dù gọi là DAO, service hay gateway, nếu tầng application có thể nạp và ghi Entity con độc lập để thay đổi trạng thái nghiệp vụ, Aggregate Root đã bị vượt qua.
+The issue is not the interface name. Whether called a DAO, service, or gateway, if the application layer can load and persist a child Entity independently to mutate business state, the Aggregate Root has been bypassed.
 
-## 4. Vì sao sửa Entity con trực tiếp làm suy yếu Aggregate?
+## 4. Why Modifying Child Entities Directly Weakens the Aggregate
 
-**Bỏ qua invariant của root**
+**Bypasses root invariants**
 
-Root có thể chứa quy tắc liên quan đến toàn bộ Aggregate. Sửa child trực tiếp chỉ kiểm tra được quy tắc cục bộ của child, nếu có.
+The root may contain rules spanning the entire Aggregate. Editing a child directly checks at most the child's local rules, if any.
 
-**Tạo nhiều điểm ghi**
+**Creates multiple write entry points**
 
-Mọi caller có thể tự tìm repository con và thay đổi dữ liệu. Quy tắc nghiệp vụ bị phân tán giữa controller, application service, domain service và persistence adapter.
+Any caller can locate the child repository and change data. Business rules become scattered across controllers, application services, domain services, and persistence adapters.
 
-**Làm sai transaction boundary**
+**Breaks transaction boundaries**
 
-Một thao tác tưởng như chỉ sửa một dòng hàng có thể cần cập nhật tổng tiền, trạng thái đơn hoặc reservation liên quan. Nếu chỉ lưu child, các thay đổi cần thiết khác có thể không xảy ra.
+An operation that appears to edit just one line item may need to update totals, order status, or related reservations. Saving only the child can omit other necessary updates.
 
-**Làm khó concurrency control**
+**Complicates concurrency control**
 
-Optimistic locking hoặc version thường được đặt tại Aggregate Root để tuần tự hóa các thay đổi có thể ảnh hưởng invariant. Cập nhật child độc lập có thể không kiểm tra version của root, khiến hai transaction cùng phá vỡ quy tắc.
+Optimistic locking or versioning is usually placed on the Aggregate Root to serialize changes that could affect invariants. Updating a child independently may fail to check the root's version, allowing two transactions together to break rules.
 
-**Làm sai ý nghĩa của domain event**
+**Distorts domain event semantics**
 
-Sự kiện như OrderLineQuantityChanged có thể cần được phát cùng quyết định nghiệp vụ của Order. Nếu child bị sửa ngoài root, event có thể thiếu hoặc không phản ánh đúng trạng thái tổng thể.
+An event like OrderLineQuantityChanged may need to be emitted alongside Order's business decision. If the child is modified outside the root, the event may be missing or fail to reflect overall state.
 
-**Tạo coupling vào cấu trúc persistence**
+**Creates coupling to persistence structure**
 
-Consumer bắt đầu phụ thuộc vào bảng hoặc ORM mapping của child. Khi Aggregate thay đổi cấu trúc, các caller đó phải sửa theo.
+Consumers start depending on the child's table or ORM mapping. When the Aggregate changes structure, those callers must change too.
 
-## 5. Thiết kế đúng: yêu cầu Aggregate Root thực hiện hành vi
+## 5. Correct Design: Ask the Aggregate Root to Perform Behavior
 
-Thay vì cho caller cập nhật OrderLine, hãy cung cấp một hành vi trên Order:
+Instead of letting callers update OrderLine, provide a behavior on Order:
 
 ~~~java
 public final class Order {
@@ -153,12 +153,12 @@ public final class Order {
     }
 
     private void recalculateTotals() {
-        // Tính lại tổng tiền theo chính sách của Order.
+        // Recalculate totals according to Order's policy.
     }
 }
 ~~~
 
-OrderLine vẫn có hành vi thay đổi số lượng, nhưng hành vi đó không được công khai cho application layer:
+OrderLine still has behavior to change quantity, yet that behavior is not public to the application layer:
 
 ~~~java
 public final class OrderLine {
@@ -180,13 +180,13 @@ public final class OrderLine {
 }
 ~~~
 
-Trong ví dụ, changeQuantity() có package visibility để chỉ các class trong package domain có thể gọi. Tùy cách chia module, có thể dùng encapsulation khác để bảo đảm application không nhận được tham chiếu mutable đến child.
+In the example, `changeQuantity()` has package visibility so only classes in the domain package can invoke it. Depending on module layout, other encapsulation mechanisms can ensure the application layer never receives a mutable reference to the child.
 
-Root kiểm tra trạng thái đơn, tìm đúng dòng hàng, yêu cầu child thay đổi và cập nhật những dữ liệu tổng hợp cần thiết. Các quy tắc cục bộ vẫn nằm trong OrderLine; quy tắc liên quan toàn Aggregate nằm ở Order.
+The root checks order status, locates the right line, instructs the child to update, and updates aggregate-wide derived data. Local rules stay in OrderLine; Aggregate-wide rules live in Order.
 
-## 6. Application Service chỉ làm việc với Repository của Root
+## 6. Application Service Works Only with the Root's Repository
 
-Use case trở nên rõ ràng:
+The use case becomes clear:
 
 ~~~java
 @Service
@@ -212,15 +212,15 @@ public class ChangeOrderLineQuantityHandler {
 }
 ~~~
 
-Application service chịu trách nhiệm điều phối use case và transaction. Nó không tự tìm OrderLine, không tự sửa field và không tự tính lại invariant của đơn. Nó yêu cầu Aggregate Root thực hiện hành vi.
+The application service orchestrates the use case and transaction. It does not look up OrderLine itself, mutate fields itself, or recompute order invariants itself. It asks the Aggregate Root to execute behavior.
 
-Điều này cũng giúp application layer diễn đạt ngôn ngữ nghiệp vụ: “đổi số lượng dòng hàng của đơn” thay vì “load row rồi update cột quantity”.
+This also helps the application layer speak the business language: "change the order's line quantity" instead of "load row and update quantity column".
 
-## 7. Không công khai collection mutable của Entity con
+## 7. Do Not Expose Mutable Collections of Child Entities
 
-Ngay cả khi chỉ có OrderRepository, Aggregate vẫn có thể bị vượt qua nếu root trả ra collection mutable hoặc tham chiếu child cho caller sửa trực tiếp.
+Even when only OrderRepository exists, the Aggregate can still be bypassed if the root returns a mutable collection or child references that callers can mutate directly.
 
-Không nên:
+Avoid:
 
 ~~~java
 public List<OrderLine> lines() {
@@ -228,13 +228,13 @@ public List<OrderLine> lines() {
 }
 ~~~
 
-Caller có thể xóa hoặc thêm phần tử trực tiếp:
+Callers can delete or add elements directly:
 
 ~~~java
 order.lines().clear();
 ~~~
 
-Hãy trả về view không thể sửa:
+Return an unmodifiable view instead:
 
 ~~~java
 public List<OrderLineView> lineItems() {
@@ -249,13 +249,13 @@ public List<OrderLineView> lineItems() {
 }
 ~~~
 
-Nếu chỉ trả List.copyOf(lines), caller không thể thêm/xóa phần tử trong list, nhưng vẫn có thể gọi phương thức mutable trên từng child nếu phương thức đó public. Vì vậy, cần bảo vệ cả collection lẫn API thay đổi của child.
+Returning `List.copyOf(lines)` prevents callers from adding/removing elements in the list, yet they could still invoke mutable methods on each child if those methods are public. Therefore, protect both the collection and the child's mutating API.
 
-Đối với truy vấn, có thể trả DTO hoặc projection bất biến. Đối với command, hãy yêu cầu root thực hiện hành vi.
+For queries, return immutable DTOs or projections. For commands, ask the root to perform behavior.
 
-## 8. Repository của Aggregate Root lưu cả Aggregate như một đơn vị
+## 8. The Aggregate Root's Repository Saves the Whole Aggregate as a Unit
 
-Repository của Order chịu trách nhiệm nạp và lưu trạng thái cần thiết của toàn Aggregate:
+Order's repository is responsible for loading and saving the necessary state of the entire Aggregate:
 
 ~~~java
 public interface OrderRepository {
@@ -264,7 +264,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Với ORM như JPA, implementation có thể dùng cascade để lưu Entity con khi lưu root:
+With an ORM like JPA, the implementation can use cascading to persist child Entities when saving the root:
 
 ~~~java
 @Entity
@@ -284,24 +284,24 @@ class OrderRecord {
 }
 ~~~
 
-OrderLineRecord có thể là entity persistence riêng để ORM ánh xạ bảng. Điều đó không đồng nghĩa nó cần một domain Repository riêng. OrderRepository adapter quản lý việc chuyển đổi và lưu toàn bộ Aggregate theo mapping.
+`OrderLineRecord` can be a separate persistence entity for ORM table mapping. That does not mean it needs a separate domain Repository. The OrderRepository adapter manages translating and saving the entire Aggregate according to the mapping.
 
-Cascade là cơ chế persistence; nó không tự bảo vệ invariant. Root vẫn phải kiểm soát thay đổi trong domain model, và transaction vẫn cần bảo đảm các cập nhật được commit nhất quán.
+Cascade is a persistence mechanism; it does not protect invariants by itself. The root must still control changes in the domain model, and the transaction must ensure updates commit consistently.
 
-## 9. Phân biệt Repository với DAO hoặc truy vấn đọc
+## 9. Distinguishing Repositories from DAOs or Read Queries
 
-Không phải mọi truy vấn tới bảng order_lines đều vi phạm Aggregate Boundary.
+Not every query against the `order_lines` table violates the Aggregate Boundary.
 
-Có thể có:
+You may have:
 
-- Repository của Order dùng để nạp và lưu Aggregate.
-- Query service đọc OrderLineView cho màn hình hoặc báo cáo.
-- Read model/projection tối ưu cho tìm kiếm.
-- Persistence DAO nội bộ được OrderRepository adapter sử dụng.
+- Order's Repository used to load and save the Aggregate.
+- A query service reading OrderLineView for screens or reports.
+- Read models/projections optimized for search.
+- Internal persistence DAOs used by the OrderRepository adapter.
 
-Điểm phân biệt là quyền thay đổi nghiệp vụ. Query có thể đọc dữ liệu child mà không nạp toàn bộ Aggregate nếu use case chỉ cần hiển thị hoặc phân tích. Nhưng một đường ghi nghiệp vụ không nên cập nhật child độc lập rồi bỏ qua root.
+The distinction is business write authority. Queries may read child data without loading the entire Aggregate if the use case only needs display or analytics. However, a business write path should not update a child independently and bypass the root.
 
-Ví dụ query:
+Query example:
 
 ~~~java
 public interface OrderLineQueries {
@@ -309,32 +309,32 @@ public interface OrderLineQueries {
 }
 ~~~
 
-Interface này chỉ trả dữ liệu đọc. Nó không cung cấp save(OrderLine) hoặc changeQuantity() để sửa trạng thái nghiệp vụ.
+This interface returns read data only. It does not offer `save(OrderLine)` or `changeQuantity()` to mutate business state.
 
-CQRS cho phép read model có cấu trúc khác Aggregate. Read model có thể được cập nhật bằng projection hoặc event handler, nhưng nguồn ghi chính vẫn phải đi qua Aggregate Root.
+CQRS allows read models to have a different structure from the Aggregate. Read models can be updated via projections or event handlers, yet the primary write source must still pass through the Aggregate Root.
 
-## 10. Transaction và tính nhất quán
+## 10. Transactions and Consistency
 
-Giả sử thay đổi số lượng dòng hàng cần:
+Suppose changing a line quantity requires:
 
-1. Kiểm tra đơn còn ở trạng thái DRAFT.
-2. Kiểm tra số lượng hợp lệ.
-3. Cập nhật dòng hàng.
-4. Tính lại tổng tiền.
-5. Cập nhật version của đơn.
-6. Phát domain event nếu nghiệp vụ yêu cầu.
+1. Checking that the order is still in DRAFT status.
+2. Checking that the quantity is valid.
+3. Updating the line item.
+4. Recalculating totals.
+5. Updating the order's version.
+6. Emitting a domain event if the business requires it.
 
-Các bước thuộc cùng một Aggregate cần được xử lý trong một transaction phù hợp. Repository riêng cho child có thể chỉ commit bước 3, để lại trạng thái tổng thể không hợp lệ.
+Steps belonging to the same Aggregate must be handled within an appropriate transaction. A separate child repository could commit step 3 alone, leaving overall state invalid.
 
-Một transaction database bao quanh cả hai repository không tự làm thiết kế đúng. Nếu application service gọi OrderLineRepository.save() rồi tự cập nhật các trường của Order, invariant vẫn nằm ngoài Aggregate Root và mọi caller khác có thể lặp lại sai sót.
+Wrapping both repositories in a database transaction does not automatically make the design right. If the application service calls `OrderLineRepository.save()` and then updates Order fields itself, invariants remain outside the Aggregate Root and other callers can repeat the mistake.
 
-Transaction boundary cần bao quanh use case, còn quyền quyết định thay đổi vẫn thuộc Aggregate Root.
+The transaction boundary should enclose the use case, while authority to decide changes stays with the Aggregate Root.
 
-## 11. Concurrency: version của Root bảo vệ thay đổi
+## 11. Concurrency: Root Version Protects Changes
 
-Giả sử hai request cùng sửa hai dòng khác nhau của một đơn hàng. Nếu quy tắc của đơn liên quan đến tổng tiền, số dòng hoặc trạng thái chung, hai thao tác vẫn có thể xung đột dù chúng sửa hai child khác nhau.
+Suppose two requests concurrently edit two different lines of an order. If order rules involve total amount, line count, or shared status, the two operations can still conflict even though they edit different children.
 
-Optimistic locking trên Aggregate Root giúp phát hiện một transaction đã thay đổi Aggregate kể từ lúc transaction khác đọc nó:
+Optimistic locking on the Aggregate Root detects when one transaction modified the Aggregate since another transaction read it:
 
 ~~~java
 @Entity
@@ -347,17 +347,17 @@ class OrderRecord {
 }
 ~~~
 
-Nếu transaction thứ hai ghi với version cũ, persistence layer báo conflict. Application có thể nạp lại Aggregate, đánh giá lại command và trả kết quả phù hợp.
+If the second transaction writes with a stale version, the persistence layer reports a conflict. The application can reload the Aggregate, re-evaluate the command, and return an appropriate result.
 
-Lưu ý với ORM: không nên mặc định mọi thay đổi field của child Entity đều tự động tăng version của root. Với JPA, thay đổi một thuộc tính của OrderLineRecord có thể chỉ update row của dòng hàng; version ở OrderRecord không nhất thiết tăng nếu root không được dirty hoặc collection mapping không phát sinh thay đổi. Cần cấu hình và kiểm thử rõ cơ chế version ở cấp Aggregate, chẳng hạn force increment lock trên root, cập nhật version root một cách có chủ đích hoặc dùng cơ chế locking phù hợp. Annotation @Version trên root, đứng một mình, chưa đủ chứng minh mọi child update đều được bảo vệ.
+Note with ORMs: do not assume every field change on a child Entity automatically increments the root's version. With JPA, modifying an attribute on `OrderLineRecord` may update only the line row; the version on `OrderRecord` does not necessarily increment if the root is not dirty or collection mapping shows no change. Explicitly configure and test Aggregate-level versioning, such as force-incrementing a lock on the root, intentionally bumping the root version, or using appropriate locking. A `@Version` annotation on the root alone does not guarantee every child update is protected.
 
-Nếu child được cập nhật qua repository riêng mà không kiểm tra version của root, hai transaction có thể cùng ghi thành công trong khi invariant cấp đơn hàng đã bị phá vỡ. Cơ chế version cần đặt tại ranh giới bảo vệ quy tắc, không chỉ tại từng bảng.
+If a child is updated through a separate repository without checking the root's version, two transactions can both commit successfully while an order-level invariant is broken. Versioning must sit at the boundary protecting the rules, not merely per table.
 
-Không phải mọi Aggregate đều bắt buộc dùng optimistic locking; lựa chọn phụ thuộc persistence và concurrency model. Nhưng nếu nhiều thay đổi có thể ảnh hưởng cùng invariant, cần một cơ chế đồng bộ hóa tại đúng ranh giới.
+Not every Aggregate mandates optimistic locking; choice depends on persistence and concurrency models. Yet if multiple changes can affect the same invariant, a synchronization mechanism is needed at the right boundary.
 
-## 12. Domain Event nên phát từ quyết định của Root
+## 12. Domain Events Should Be Emitted from the Root's Decision
 
-Khi số lượng dòng hàng thay đổi, có thể cần phát OrderLineQuantityChanged. Root là nơi biết thay đổi có hợp lệ trong trạng thái đơn hiện tại hay không và có cập nhật các dữ liệu liên quan không.
+When a line quantity changes, emitting `OrderLineQuantityChanged` may be required. The root is where validity under current order status is known and related data is updated.
 
 ~~~java
 public void changeLineQuantity(
@@ -378,102 +378,102 @@ public void changeLineQuantity(
 }
 ~~~
 
-Domain Event phản ánh sự thật đã được Aggregate chấp nhận. Application/infrastructure layer chịu trách nhiệm lưu hoặc publish event theo cơ chế phù hợp, ví dụ transactional outbox. Child không nên tự phát thông báo ra message broker để bỏ qua quyết định của root.
+A Domain Event reflects a fact accepted by the Aggregate. The application/infrastructure layer is responsible for saving or publishing events via an appropriate mechanism, such as transactional outbox. A child should not publish messages directly to a message broker bypassing the root's decision.
 
-Nếu thay đổi child có ý nghĩa nghiệp vụ độc lập, không cần ảnh hưởng invariant của root và có thể tồn tại độc lập, đó có thể là dấu hiệu child thực ra nên là Aggregate Root riêng. Cần quyết định từ mô hình, không chỉ từ mong muốn phát event.
+If a child change has independent business meaning, needs no impact on the root's invariants, and can exist independently, that may be a sign the child should actually be its own Aggregate Root. Decide from the model, not merely from a desire to emit events.
 
-## 13. Khi nào Entity con thực sự nên trở thành Aggregate Root?
+## 13. When Should a Child Entity Actually Become an Aggregate Root?
 
-Không phải mọi đối tượng từng được gọi là child đều phải nằm trong Aggregate lớn mãi mãi. Có thể tách nó thành Aggregate Root riêng nếu:
+Not every object once called a child must stay inside a large Aggregate forever. It can be extracted into its own Aggregate Root if:
 
-- Nó có vòng đời độc lập với Aggregate hiện tại.
-- Nó cần được truy cập và thay đổi độc lập trong nhiều use case.
-- Các invariant của nó có thể được bảo vệ riêng.
-- Thay đổi của nó không cần transaction nguyên tử với root cũ.
-- Nhiều Aggregate khác tham chiếu nó bằng ID thay vì giữ object mutable.
-- Ranh giới mới giúp giảm kích thước, contention hoặc coupling.
+- It has an independent lifecycle from the current Aggregate.
+- It needs to be accessed and modified independently across many use cases.
+- Its invariants can be protected separately.
+- Its changes do not require an atomic transaction with the old root.
+- Multiple other Aggregates reference it by ID rather than holding a mutable object.
+- The new boundary reduces size, contention, or coupling.
 
-Ví dụ, Product thường không nên là Entity con của mọi Order. Sản phẩm có vòng đời, giá và quy tắc tồn tại độc lập; Order chỉ lưu ProductId và snapshot tên/giá tại thời điểm đặt.
+For example, Product usually should not be a child Entity of every Order. Products have independent lifecycles, prices, and existence rules; Order stores only `ProductId` and snapshots of name/price at placement time.
 
-Nếu OrderLine cần vòng đời độc lập, được nhiều quy trình quản lý riêng và không còn cần invariant nguyên tử với Order, nhóm có thể xem xét mô hình hóa nó thành Aggregate Root mới. Nhưng khi đó cần làm rõ cách đồng bộ giữa Order và đối tượng mới; không thể chỉ thêm một repository rồi giữ nguyên giả định cũ.
+If OrderLine needs an independent lifecycle, is managed separately by many workflows, and no longer needs atomic invariants with Order, the team can consider modeling it as a new Aggregate Root. Even then, clarify synchronization between Order and the new object; you cannot just add a repository while keeping old assumptions.
 
-## 14. Tách Aggregate có thể tạo consistency eventual
+## 14. Splitting Aggregates Can Introduce Eventual Consistency
 
-Khi tách một Entity con thành Aggregate Root, một số quy tắc trước đây được bảo vệ trong cùng transaction có thể chuyển thành quy trình nhiều bước.
+When extracting a child Entity into an Aggregate Root, some rules previously protected in one transaction may turn into multi-step workflows.
 
-Ví dụ:
+For example:
 
-- Order phát OrderLineChangeRequested.
-- OrderLine hoặc một context khác xử lý yêu cầu.
-- Kết quả được phản hồi bằng event.
-- Order cập nhật trạng thái theo kết quả.
+- Order emits `OrderLineChangeRequested`.
+- OrderLine or another context processes the request.
+- The result comes back via an event.
+- Order updates state based on the result.
 
-Hoặc root mới có thể nhận command trực tiếp và phát event để các consumer cập nhật projection.
+Or the new root can receive commands directly and emit events so consumers update projections.
 
-Những cách này đòi hỏi:
+These approaches require:
 
-- Trạng thái trung gian được mô hình hóa rõ.
-- Message idempotency và xử lý trùng.
-- Retry, timeout và dead-letter handling.
-- Compensation nếu quy trình không thể hoàn tất.
-- Người dùng hiểu được eventual consistency khi cần.
+- Explicitly modeled intermediate states.
+- Message idempotency and duplicate handling.
+- Retry, timeout, and dead-letter handling.
+- Compensation if the workflow cannot complete.
+- User understanding of eventual consistency when needed.
 
-Đừng tách Aggregate chỉ để giảm số lượng object được load nếu nghiệp vụ vẫn yêu cầu invariant được bảo vệ nguyên tử trên toàn bộ dữ liệu.
+Do not split an Aggregate merely to reduce loaded objects if the business still requires invariants protected atomically across the whole data set.
 
-## 15. Dấu hiệu Aggregate Boundary đang quá lớn
+## 15. Signs the Aggregate Boundary Is Too Large
 
-Nếu Order chứa hàng chục nghìn dòng và mỗi thay đổi đều phải load toàn bộ dữ liệu, có thể Aggregate đang quá lớn hoặc ranh giới nhất quán chưa đúng.
+If an Order contains tens of thousands of lines and every edit must load all data, the Aggregate may be too large or the consistency boundary may be misplaced.
 
-Hãy xem xét:
+Consider:
 
-- Các Entity con có thực sự cần thay đổi nguyên tử cùng root không?
-- Một số đối tượng có vòng đời và invariant độc lập không?
-- Có thể tham chiếu Aggregate khác bằng ID thay vì nhúng toàn bộ object không?
-- Có hành vi nào chỉ là truy vấn và có thể dùng read model không?
-- Có thể chia nhỏ quy trình thành nhiều bước với eventual consistency không?
+- Do child Entities truly need to change atomically with the root?
+- Do some objects have independent lifecycles and invariants?
+- Can other Aggregates be referenced by ID instead of embedding full objects?
+- Are some behaviors pure queries that can use a read model?
+- Can workflows be broken into steps with eventual consistency?
 
-Giải pháp không phải tạo Repository cho từng child trong khi vẫn tuyên bố chúng thuộc cùng Aggregate. Hãy thiết kế lại Aggregate Boundary nếu các child cần quyền thay đổi độc lập.
+The solution is not creating a Repository for each child while still claiming they belong to the same Aggregate. Redesign the Aggregate Boundary if children need independent mutation rights.
 
-## 16. Những lỗi thường gặp khi thiết kế Repository cho Aggregate
+## 16. Common Mistakes When Designing Repositories for Aggregates
 
-**Tạo Repository cho mọi Entity.** Điều này biến Aggregate thành nhóm class không có điểm kiểm soát. Hãy định nghĩa Repository theo Aggregate Root.
+**Creating a Repository for every Entity.** This turns an Aggregate into a group of classes with no control point. Define Repositories by Aggregate Root.
 
-**Cho application service sửa child trực tiếp.** Invariant cấp root bị bỏ qua. Hãy đưa hành vi thay đổi qua root.
+**Letting application services edit children directly.** Root-level invariants get bypassed. Route mutation behaviors through the root.
 
-**Trả collection mutable.** Caller có thể thêm/xóa child mà không qua quy tắc. Trả view bất biến và giữ API thay đổi bên trong.
+**Returning mutable collections.** Callers can add/remove children without passing rules. Return immutable views and keep mutating APIs internal.
 
-**Cho rằng cascade đồng nghĩa với bảo vệ Aggregate.** Cascade chỉ quyết định ORM lưu/xóa quan hệ; nó không kiểm tra quy tắc nghiệp vụ.
+**Assuming cascade means Aggregate protection.** Cascade only controls how the ORM saves/deletes associations; it does not check business rules.
 
-**Dùng transaction chung để hợp thức hóa repository con.** Transaction có thể atomic ở database nhưng domain vẫn có nhiều điểm ghi bỏ qua root.
+**Using a shared transaction to justify a child repository.** The transaction may be atomic at the database level yet the domain still has multiple write paths bypassing the root.
 
-**Đọc child bằng query rồi dùng object đó để ghi.** Query model có thể cũ hoặc thiếu trạng thái Aggregate. Command nên nạp root hoặc gọi owner.
+**Reading a child via a query and using that object to write.** Query models may be stale or missing Aggregate state. Commands should load the root or call the owner.
 
-**Tách child thành root chỉ để tránh load dữ liệu.** Nếu invariant vẫn cần transaction nguyên tử, tách như vậy làm yếu consistency.
+**Splitting a child into a root solely to avoid loading data.** If invariants still need atomic transactions, splitting weakens consistency.
 
-**Không kiểm soát concurrency ở root.** Hai thao tác trên child khác nhau vẫn có thể xung đột qua invariant chung. Dùng version/locking phù hợp tại ranh giới.
+**Failing to control concurrency at the root.** Two operations on different children can still collide through shared invariants. Use appropriate versioning/locking at the boundary.
 
-**Để child tự publish integration event.** Event có thể được phát trước khi Aggregate chấp nhận hoặc commit. Root ghi nhận sự kiện; adapter phát sau commit hoặc qua outbox.
+**Letting a child publish integration events itself.** Events could fire before the Aggregate accepts or commits. The root records events; adapters publish after commit or via outbox.
 
-## 17. Quy trình rà soát một Repository con hiện có
+## 17. Review Process for an Existing Child Repository
 
-Nếu codebase đang có OrderLineRepository, hãy đánh giá theo các bước:
+If the codebase currently has `OrderLineRepository`, evaluate it in these steps:
 
-1. **Tìm tất cả caller:** controller, application service, batch job và message handler có đang dùng nó không?
-2. **Xác định loại thao tác:** repository chỉ đọc projection hay có thể thay đổi trạng thái nghiệp vụ?
-3. **Liệt kê invariant:** những quy tắc nào liên quan cả Order và OrderLine?
-4. **Kiểm tra quyền sở hữu:** ai có quyền chấp nhận thay đổi quantity, price hoặc lifecycle?
-5. **Kiểm tra transaction:** các thay đổi liên quan có được commit cùng nhau không?
-6. **Kiểm tra concurrency:** version của Aggregate Root có được kiểm tra không?
-7. **Chuyển write path:** đưa thao tác sửa vào hành vi của Order và chỉ lưu qua OrderRepository.
-8. **Giữ read path nếu cần:** thay repository ghi bằng query projection chỉ đọc.
-9. **Xóa đường ghi cũ:** sau khi mọi caller đã chuyển, loại bỏ save(OrderLine) khỏi API công khai.
-10. **Bổ sung test:** kiểm tra không thể sửa child khi root ở trạng thái không cho phép và invariant luôn đúng.
+1. **Find all callers:** are controllers, application services, batch jobs, and message handlers using it?
+2. **Identify operation types:** does the repository only read projections or can it mutate business state?
+3. **List invariants:** which rules involve both Order and OrderLine?
+4. **Check ownership:** who has authority to accept changes to quantity, price, or lifecycle?
+5. **Check transactions:** do related changes commit together?
+6. **Check concurrency:** is the Aggregate Root's version checked?
+7. **Migrate write paths:** move modification operations into Order behaviors and persist only through OrderRepository.
+8. **Keep read paths if needed:** replace write repositories with read-only query projections.
+9. **Remove legacy write paths:** once all callers have migrated, remove `save(OrderLine)` from the public API.
+10. **Add tests:** verify children cannot be mutated when the root is in a disallowed state and invariants always hold.
 
-Không nên xóa một repository trước khi xác định caller và vai trò thực tế của nó. Nếu nó chỉ là DAO nội bộ trong implementation của OrderRepository, có thể giữ lại ở infrastructure nhưng không công khai như domain Repository cho application layer.
+Do not delete a repository before identifying its callers and actual role. If it is only an internal DAO inside `OrderRepository`'s implementation, it can stay in infrastructure without being exposed as a domain Repository to the application layer.
 
-## 18. Ví dụ test bảo vệ Aggregate Boundary
+## 18. Example Tests Protecting the Aggregate Boundary
 
-Test nên xác minh hành vi nghiệp vụ thông qua root:
+Tests should verify business behavior through the root:
 
 ~~~java
 class OrderTest {
@@ -502,28 +502,28 @@ class OrderTest {
 }
 ~~~
 
-Tên factory và helper trong ví dụ (anOrderWithOneLine, firstLineId) là helper test minh họa. Test thực tế cần khởi tạo Aggregate qua API hợp lệ và kiểm tra trạng thái sau hành vi.
+Factory and helper names in the example (`anOrderWithOneLine`, `firstLineId`) are illustrative test helpers. Real tests should instantiate the Aggregate through valid APIs and assert state after behavior.
 
-Có thể thêm integration test để xác minh repository nạp đủ child, lưu thay đổi cùng root và optimistic locking phát hiện xung đột. Unit test domain vẫn nên chạy độc lập với Spring và database.
+Integration tests can be added to verify that the repository loads all children, saves changes alongside the root, and optimistic locking detects conflicts. Domain unit tests should still run independently of Spring and databases.
 
-## 19. Checklist thiết kế
+## 19. Design Checklist
 
-- Repository công khai có được định nghĩa cho Aggregate Root không?
-- Application service có nạp root trước khi thay đổi Entity con không?
-- Mọi command thay đổi child có đi qua hành vi của root không?
-- Root có kiểm tra invariant liên quan toàn Aggregate không?
-- Entity con có tránh để lộ API mutable cho caller bên ngoài không?
-- Collection child có được bảo vệ khỏi sửa trực tiếp không?
-- Repository adapter có lưu toàn bộ Aggregate theo mapping phù hợp không?
-- Có phân biệt domain Repository với DAO nội bộ và query projection không?
-- Transaction boundary có bao quanh use case không?
-- Concurrency control có bảo vệ đúng invariant cấp Aggregate không?
-- Domain Event có phản ánh thay đổi được root chấp nhận không?
-- Nếu child cần thay đổi độc lập, đã xem xét lại Aggregate Boundary chưa?
-- Nếu tách Aggregate, consistency và quy trình phối hợp mới đã rõ chưa?
+- Is the public Repository defined for the Aggregate Root?
+- Does the application service load the root before modifying a child Entity?
+- Do all commands modifying children pass through the root's behavior?
+- Does the root enforce invariants spanning the entire Aggregate?
+- Do child Entities avoid exposing mutable APIs to external callers?
+- Are child collections protected from direct modification?
+- Does the repository adapter persist the entire Aggregate with appropriate mapping?
+- Are domain Repositories distinguished from internal DAOs and query projections?
+- Does the transaction boundary enclose the use case?
+- Does concurrency control properly protect Aggregate-level invariants?
+- Do Domain Events reflect changes accepted by the root?
+- If a child needs independent mutation, has the Aggregate Boundary been reconsidered?
+- If splitting Aggregates, are consistency and the new coordination workflow clear?
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Principle to Remember
 
-Repository không nên được tạo cho mọi Entity chỉ vì mỗi Entity có một bảng hoặc một class riêng. Trong DDD, Repository thường đại diện cho cách nạp và lưu Aggregate Root. Entity bên trong có thể có identity và hành vi riêng, nhưng các thay đổi nghiệp vụ phải đi qua root để bảo vệ invariant, transaction boundary và concurrency.
+A Repository should not be created for every Entity simply because each Entity has its own table or class. In DDD, a Repository typically represents how an Aggregate Root is loaded and saved. Internal Entities can have their own identity and behavior, yet business changes must pass through the root to protect invariants, transaction boundaries, and concurrency.
 
-Nếu một child thực sự cần được truy cập và thay đổi độc lập, hãy xem lại Aggregate Boundary và xác định nó có nên trở thành Aggregate Root riêng hay không. Khi đó cần thiết kế lại consistency và cách các Aggregate phối hợp. Đừng giữ child bên trong một Aggregate nhưng đồng thời mở Repository riêng cho bên ngoài sửa trực tiếp; điều đó làm mất chính ranh giới mà Aggregate được tạo ra để bảo vệ.
+If a child genuinely needs independent access and modification, revisit the Aggregate Boundary and determine whether it should become its own Aggregate Root. When doing so, redesign consistency and how Aggregates coordinate. Do not keep a child inside an Aggregate while simultaneously opening a separate Repository for outsiders to modify it directly; doing so destroys the very boundary the Aggregate was created to protect.

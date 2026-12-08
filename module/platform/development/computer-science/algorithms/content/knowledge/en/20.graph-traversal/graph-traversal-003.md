@@ -1,21 +1,21 @@
-# Duyệt theo chiều sâu (DFS)
+# Depth-First Search (DFS)
 
-**Duyệt theo chiều sâu** (*Depth-First Search – DFS*) là một kỹ thuật khám phá đồ thị bằng cách **đi tiếp theo một nhánh sâu nhất có thể**, rồi **quay lui** khi không còn đỉnh kề chưa được thăm. DFS có thể viết tự nhiên bằng **đệ quy** hoặc cài bằng **stack tường minh**. Khi biểu diễn đồ thị bằng danh sách kề, một lượt DFS trên toàn đồ thị có thời gian **O(V+E)**, với V là số đỉnh và E là số cạnh.
+**Depth-First Search (DFS)** is a graph exploration technique that **goes as deep as possible along one branch**, then **backtracks** when no unvisited adjacent vertices remain. DFS can be written naturally using **recursion** or implemented with an **explicit stack**. When a graph is represented as an adjacency list, one full-graph DFS pass takes **O(V+E)** time, where V is the number of vertices and E is the number of edges.
 
-DFS là nền tảng cho nhiều bài toán: kiểm tra một đỉnh có tới được từ nguồn hay không, tìm **một đường đi**, phân chia thành phần liên thông của **đồ thị vô hướng**, phát hiện **chu trình có hướng**, tạo thứ tự tô-pô trên DAG, phân loại cạnh, và các thuật toán nâng cao như tìm thành phần liên thông mạnh, cầu và đỉnh khớp. Tuy nhiên **DFS không tự bảo đảm đường đi ít cạnh nhất** trên đồ thị không trọng số; đó thường là vai trò của BFS.
+DFS underpins many problems: checking reachability from a source, finding **a path**, partitioning connected components of an **undirected graph**, detecting **directed cycles**, producing topological orders on a DAG, classifying edges, and advanced algorithms such as finding strongly connected components, bridges, and articulation points. However, **DFS does not guarantee minimum-edge paths** on unweighted graphs; that is typically the role of BFS.
 
-Bài học tập trung vào cơ chế chọn đỉnh, đánh dấu đã thăm, lúc khám phá/lúc hoàn tất, cách quản lý stack, chứng minh tính đúng, xử lý đồ thị không liên thông, và những điểm rất dễ sai khi đổi giữa đồ thị vô hướng và có hướng. Phần thực hành là một chương trình **Java 17+** có thể chạy độc lập, minh họa DFS đệ quy, DFS lặp giữ đúng thứ tự đệ quy, truy vết đường đi, thành phần liên thông vô hướng, phát hiện chu trình có hướng và thứ tự tô-pô.
+This lesson focuses on vertex selection mechanics, marking visited, discovery/finish timing, stack management, correctness proofs, handling disconnected graphs, and common pitfalls when switching between undirected and directed graphs. The practical section provides a standalone **Java 17+** program demonstrating recursive DFS, iterative DFS preserving recursive order, path tracing, undirected connected components, directed cycle detection, and topological ordering.
 
-## 1. DFS đang duyệt cái gì?
+## 1. What is DFS Traversing?
 
-Cho đồ thị \(G=(V,E)\). Một **đỉnh** là một trạng thái/vị trí; một **cạnh** cho biết có thể đi từ đỉnh này tới đỉnh khác.
+Given a graph \(G=(V,E)\). A **vertex** is a state/location; an **edge** indicates that you can move from one vertex to another.
 
-- **Đồ thị vô hướng:** cạnh \(\{u,v\}\) cho phép đi từ u tới v và ngược lại.
-- **Đồ thị có hướng:** cạnh \(u\to v\) chỉ bảo đảm có thể đi từ u tới v. Không được tự đi ngược nếu không tồn tại cạnh \(v\to u\).
-- **Danh sách kề:** `adj[u]` lưu các đỉnh v có cạnh đi từ u tới v. Với đồ thị vô hướng, mỗi cạnh thường được thêm vào danh sách kề của **cả hai đầu mút**.
-- **Đỉnh đã thăm:** `visited[u]` cho biết thuật toán đã **khám phá** u hay chưa, nhằm tránh xử lý lặp và chặn vòng lặp vô hạn trên đồ thị có chu trình.
+- **Undirected graph:** an edge \(\{u,v\}\) allows moving from u to v and vice versa.
+- **Directed graph:** an edge \(u\to v\) only guarantees moving from u to v. You cannot move backward unless edge \(v\to u\) also exists.
+- **Adjacency list:** `adj[u]` stores vertices v with an edge from u to v. For an undirected graph, each edge is normally added to the adjacency lists of **both endpoints**.
+- **Visited vertex:** `visited[u]` indicates whether the algorithm has already **discovered** u, preventing redundant work and stopping infinite loops on cyclic graphs.
 
-Xét đồ thị có hướng:
+Consider the directed graph:
 
 ~~~text
 0 -> 1 -> 3 -> 4
@@ -27,7 +27,7 @@ Xét đồ thị có hướng:
 5 -> 6
 ~~~
 
-Các cạnh chính xác là:
+The exact edges are:
 
 ~~~text
 0 -> 1
@@ -39,33 +39,33 @@ Các cạnh chính xác là:
 5 -> 6
 ~~~
 
-Nếu khám phá các đỉnh kề theo **thứ tự xuất hiện trong danh sách kề**, DFS từ 0 lần lượt tìm thấy:
+If neighbors are explored in the **order they appear in the adjacency list**, DFS from 0 discovers:
 
 ~~~text
 0, 1, 3, 4, 2
 ~~~
 
-Diễn biến: từ 0 sang 1, từ 1 sang 3, từ 3 sang 4; đỉnh 4 hết lối đi mới, quay về 3, 1, 0; sau đó xét cạnh 0→2. Đỉnh 2 có cạnh 2→3 nhưng 3 **đã thăm**, nên không đi sâu lại.
+Trace: from 0 to 1, from 1 to 3, from 3 to 4; vertex 4 has no new outgoing path, so it backtracks to 3, 1, 0; next it checks 0→2. Vertex 2 has edge 2→3, but 3 is **already visited**, so it does not recurse again.
 
-Các đỉnh **5 và 6 không thể tới từ 0**, vì không có đường đi theo hướng cạnh từ thành phần chứa 0 tới chúng. DFS bắt đầu ở 0 **không tự đi thăm mọi đỉnh của đồ thị**.
+Vertices **5 and 6 are unreachable from 0**, because there is no directed path from 0's component to them. Starting DFS at 0 **does not automatically visit every vertex in the graph**.
 
-### Một thứ tự DFS có duy nhất không?
+### Is a DFS Order Unique?
 
-**Không.** Thứ tự khám phá phụ thuộc vào **thứ tự liệt kê các đỉnh kề**. Nếu `adj[0]` bắt đầu bằng 2 thay vì 1, DFS từ 0 có thể khám phá 2 và 3 trước 1. Nhiều thứ tự hợp lệ cùng mô tả DFS trên một đồ thị.
+**No.** Discovery order depends on the **listing order of adjacent vertices**. If `adj[0]` starts with 2 instead of 1, DFS from 0 can discover 2 and 3 before 1. Multiple valid orders can describe DFS on the same graph.
 
-Vì vậy khi đề yêu cầu một **thứ tự cụ thể**, phải công bố cách duyệt neighbor (theo thứ tự đầu vào, tăng dần, giảm dần...). Mã Java trong bài **giữ nguyên thứ tự các cạnh được thêm** vào danh sách kề; không âm thầm sắp xếp lại.
+Therefore, when a problem specifies a **particular order**, you must declare how neighbors are scanned (input order, ascending, descending...). The Java code in this lesson **keeps the insertion order of edges** in the adjacency lists; it does not silently re-sort them.
 
-## 2. Ý tưởng DFS đệ quy
+## 2. The Recursive DFS Idea
 
-Khi DFS đang ở u:
+When DFS is at u:
 
-1. **Đánh dấu u đã thăm ngay khi khám phá**.
-2. Xử lý công việc tại u, chẳng hạn ghi u vào thứ tự duyệt.
-3. Xét lần lượt các v trong `adj[u]`.
-4. Nếu v chưa thăm, gọi đệ quy DFS(v).
-5. Khi tất cả neighbor đã xét xong, **trả về** cho lời gọi cha.
+1. **Mark u visited immediately upon discovery**.
+2. Perform work at u, such as recording u in the traversal order.
+3. Inspect each v in `adj[u]` in turn.
+4. If v is unvisited, recursively call `DFS(v)`.
+5. Once all neighbors are checked, **return** to the parent call.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 dfs(u):
@@ -74,11 +74,11 @@ dfs(u):
 
     for v in adj[u]:
         if not visited[v]:
-            parent[v] = u       // nếu cần khôi phục đường đi
+            parent[v] = u       // if path reconstruction is needed
             dfs(v)
 ~~~
 
-Để duyệt **mọi đỉnh**, kể cả những đỉnh không tới được từ một nguồn duy nhất:
+To traverse **every vertex**, including those unreachable from a single source:
 
 ~~~text
 for u = 0 .. V-1:
@@ -86,30 +86,30 @@ for u = 0 .. V-1:
         dfs(u)
 ~~~
 
-Vòng lặp ngoài tạo nên một **rừng DFS** (*DFS forest*): mỗi lần tìm thấy một đỉnh chưa thăm, ta bắt đầu một cây DFS mới. Riêng ở **đồ thị có hướng**, số cây trong rừng DFS **không nhất thiết** bằng số thành phần liên thông yếu hay thành phần liên thông mạnh; không được dùng nó như thuật toán đếm SCC.
+The outer loop produces a **DFS forest**: each time an unvisited vertex is found, a new DFS tree starts. Specifically in **directed graphs**, the number of trees in a DFS forest **does not necessarily** equal the number of weakly or strongly connected components; never use it as an SCC counting algorithm.
 
-### Vì sao đánh dấu ngay khi thăm?
+### Why Mark Immediately Upon Visit?
 
-Với chu trình `0→1→2→0`, nếu DFS không kiểm tra/đánh dấu, nó có thể gọi liên tiếp 0→1→2→0→... mà không dừng. Đánh dấu **trước khi duyệt hàng xóm** bảo đảm không một đỉnh nào bị mở đệ quy thành một lời gọi mới nhiều hơn một lần.
+On cycle `0→1→2→0`, if DFS fails to check/mark, it can recurse endlessly 0→1→2→0→... without stopping. Marking **before iterating over neighbors** guarantees no vertex is opened recursively in a new call more than once.
 
-Ở DFS đệ quy, trạng thái của lời gọi (đỉnh hiện tại, vị trí neighbor đang xét, nơi quay về) được lưu trong **call stack** của Java. Vì vậy ta không tự viết thao tác push/pop nhưng thuật toán vẫn hoạt động theo nguyên tắc ngăn xếp **LIFO – Last In, First Out**.
+In recursive DFS, call state (current vertex, current neighbor position, return address) is stored on Java's **call stack**. Even though we do not write explicit push/pop calls, the algorithm still operates in **LIFO – Last In, First Out** stack order.
 
-## 3. Khám phá và hoàn tất: hai thời điểm khác nhau
+## 3. Discovery and Finish: Two Distinct Moments
 
-Một đỉnh u có hai sự kiện quan trọng:
+A vertex u has two key events:
 
-- **Khám phá** (*discovery / entry*): u vừa được thăm lần đầu, trước khi đi sâu vào con DFS.
-- **Hoàn tất** (*finish / exit*): toàn bộ neighbor có thể khám phá từ u đã được xử lý, lời gọi tại u chuẩn bị trả về.
+- **Discovery / entry:** u is visited for the first time, before descending into DFS children.
+- **Finish / exit:** all discoverable neighbors from u have been processed, and the call at u is about to return.
 
-Nếu cần ghi thời gian logic, ta có thể dùng một bộ đếm tăng ở mỗi sự kiện:
+If logical timestamps are needed, increment a counter at each event:
 
 ~~~text
 enter[u] = ++timer
-... xử lý các neighbor ...
+... process neighbors ...
 exit[u] = ++timer
 ~~~
 
-Ví dụ một phần cây DFS:
+Example of a DFS tree chain:
 
 ~~~text
 0
@@ -121,35 +121,35 @@ Ví dụ một phần cây DFS:
 4
 ~~~
 
-Thứ tự khám phá dọc chuỗi có thể là `0,1,3,4` nhưng thứ tự hoàn tất lại là `4,3,1,0`. Trực giác “vào trước, ra sau” chính là tính chất stack.
+Discovery order along the chain is `0,1,3,4`, whereas finish order is `4,3,1,0`. The "first in, last out" intuition is precisely the stack property.
 
-**Thứ tự khám phá** hữu ích cho liệt kê đỉnh, truy vết cây DFS. **Thứ tự hoàn tất** đặc biệt hữu ích cho sắp xếp tô-pô và nhiều thuật toán đồ thị nâng cao. Không được lấy thứ tự khám phá rồi mặc nhiên coi đó là thứ tự tô-pô: trên đồ thị có hướng, các cạnh nối chéo có thể làm thứ tự khám phá không thỏa điều kiện mọi cạnh đi từ trước tới sau.
+**Discovery order** is useful for listing vertices and tracing the DFS tree. **Finish order** is especially useful for topological sorting and many advanced graph algorithms. Never take discovery order and assume it is a topological order: in directed graphs, cross-connecting edges can prevent discovery order from satisfying the all-edges-forward condition.
 
-### Trạng thái trắng–xám–đen
+### White–Gray–Black States
 
-Khi chỉ cần reachability, mảng `visited` dạng boolean thường đủ. Khi cần phân biệt đỉnh **đang ở trên stack đệ quy** với đỉnh đã xử lý xong, dùng ba màu:
+When only reachability is needed, a boolean `visited` array usually suffices. When you need to distinguish vertices **currently on the recursion stack** from finished vertices, use three colors:
 
-| Màu | Giá trị minh họa | Ý nghĩa |
+| Color | Illustrative Value | Meaning |
 |---|---:|---|
-| **Trắng – WHITE** | 0 | Chưa khám phá |
-| **Xám – GRAY** | 1 | Đã khám phá, đang xử lý; **chưa hoàn tất** |
-| **Đen – BLACK** | 2 | Đã hoàn tất toàn bộ neighbor |
+| **WHITE** | 0 | Undiscovered |
+| **GRAY** | 1 | Discovered, currently active; **not finished** |
+| **BLACK** | 2 | Finished processing all neighbors |
 
-Khi DFS bắt đầu ở u: `color[u]=GRAY`. Khi toàn bộ neighbor đã được xét: `color[u]=BLACK`.
+When DFS enters u: `color[u]=GRAY`. When all neighbors are processed: `color[u]=BLACK`.
 
-Đối với **đồ thị có hướng**, gặp cạnh \(u\to v\) với **v đang GRAY** là một **cạnh ngược (back edge)** vào một tổ tiên trên stack DFS, do đó tồn tại **chu trình có hướng**. Gặp v BLACK thì không tự kết luận có chu trình; v đã hoàn tất từ trước.
+In a **directed graph**, encountering edge \(u\to v\) with **v currently GRAY** is a **back edge** to an ancestor on the DFS stack, proving a **directed cycle** exists. Encountering BLACK v does not imply a cycle; v finished earlier.
 
-**Cẩn thận với đồ thị vô hướng:** cạnh dẫn ngược về **cha DFS** là bình thường, vì một cạnh vô hướng được biểu diễn ở cả hai danh sách kề. Nếu áp nguyên quy tắc “thấy GRAY là chu trình” vào đồ thị vô hướng, ngay cạnh `0—1` cũng có thể bị nhận nhầm là chu trình. Với đồ thị vô hướng đơn, cần bỏ qua **cạnh về cha**, còn cạnh tới đỉnh đã thăm khác cha báo chu trình. Nếu có **cạnh song song**, cần phân biệt **ID cạnh** khi bỏ qua cạnh cha, không chỉ bỏ qua mọi cạnh về cùng một đỉnh.
+**Be careful with undirected graphs:** an edge leading back to the **DFS parent** is normal, because an undirected edge appears in both adjacency lists. Applying "seeing GRAY means a cycle" blindly to an undirected graph would falsely flag even a single edge `0—1` as a cycle. In a simple undirected graph, skip the **edge to the parent**; an edge to a visited vertex other than the parent indicates a cycle. If **parallel edges** exist, distinguish **edge IDs** when skipping the parent edge rather than skipping every edge to the same vertex.
 
-## 4. DFS dùng stack tường minh
+## 4. DFS Using an Explicit Stack
 
-DFS đệ quy dễ hiểu, nhưng trên một đường dài có hàng chục nghìn hoặc hàng trăm nghìn đỉnh, **độ sâu đệ quy lớn** có thể gây `StackOverflowError` trong Java. Một phương án khác là dùng `ArrayDeque` làm stack.
+Recursive DFS is easy to read, but on a long path of tens or hundreds of thousands of vertices, **deep recursion** can cause a `StackOverflowError` in Java. An alternative is using `ArrayDeque` as a stack.
 
-Cách đơn giản thường gặp:
+A common simple approach:
 
 ~~~text
 stack.push(start)
-while stack chưa rỗng:
+while stack not empty:
     u = stack.pop()
     if visited[u]: continue
     visited[u] = true
@@ -158,27 +158,27 @@ while stack chưa rỗng:
             stack.push(v)
 ~~~
 
-Cách này vẫn có thể tạo một **DFS hợp lệ**. Tuy nhiên vì stack là LIFO, các neighbor được push theo thứ tự 1,2,3 sẽ thường được pop theo thứ tự **3,2,1**. Mỗi đỉnh cũng có thể bị đưa vào stack **nhiều lần** trước khi được đánh dấu lúc pop; số mục chờ có thể tăng theo số cạnh trong một số đồ thị.
+This still produces a **valid DFS**. However, because a stack is LIFO, neighbors pushed in order 1,2,3 are typically popped in order **3,2,1**. Each vertex can also be pushed onto the stack **multiple times** before being marked at pop; pending entries can grow with the number of edges on some graphs.
 
-Một cách khác là **đánh dấu khi push** và push neighbor theo thứ tự đảo, nhưng trên đồ thị có các cạnh chéo, các đỉnh có thể bị đánh dấu quá sớm và làm thứ tự khám phá khác DFS đệ quy. **Đảo neighbor thôi chưa bảo đảm** kết quả giống hoàn toàn đệ quy với mọi đồ thị.
+Another approach is **mark on push** and push neighbors in reverse order, yet on graphs with cross-connecting edges, vertices can be marked too early, changing discovery order from recursive DFS. **Reversing neighbor push order alone does not guarantee** identical output to recursion across all graphs.
 
-### Mô phỏng chính xác khung đệ quy bằng frame
+### Accurately Simulating the Recursion Frame
 
-Muốn DFS lặp có **cùng thứ tự khám phá như DFS đệ quy**, ta lưu một **frame** cho mỗi lời gọi đang hoạt động:
+To make iterative DFS have the **exact same discovery order as recursive DFS**, store a **frame** for each active call:
 
 ~~~text
 Frame:
-    vertex      // đỉnh hiện tại
-    nextIndex   // neighbor tiếp theo chưa xét
+    vertex      // current vertex
+    nextIndex   // next unchecked neighbor
 
 mark start visited
 record start
 push Frame(start, 0)
 
-while stack chưa rỗng:
+while stack not empty:
     f = stack.peek()
     if f.nextIndex == adj[f.vertex].size:
-        stack.pop()    // đỉnh hoàn tất
+        stack.pop()    // vertex finished
         continue
 
     v = adj[f.vertex][f.nextIndex]
@@ -190,65 +190,65 @@ while stack chưa rỗng:
         stack.push(Frame(v, 0))
 ~~~
 
-Frame của u **vẫn nằm trên stack** khi DFS đi vào v; khi v hoàn tất và pop, ta quay lại đúng vị trí neighbor tiếp theo của u. Đây là điều mà lời gọi đệ quy Java làm tự động.
+The frame of u **remains on the stack** while DFS descends into v; when v finishes and pops, execution resumes at the exact next neighbor position of u. This is what Java recursive calls do automatically.
 
-Ưu điểm của frame:
+Advantages of frames:
 
-- Đỉnh được **đánh dấu ngay khi khám phá**.
-- Mỗi đỉnh tạo **tối đa một frame**.
-- Cạnh kề của mỗi đỉnh được đọc **đúng một lần**.
-- Thứ tự khám phá khớp DFS đệ quy nếu cả hai dùng cùng thứ tự neighbor.
-- Stack chủ động có kích thước O(V) và không phụ thuộc ngưỡng call stack đệ quy của JVM.
+- Vertices are **marked immediately upon discovery**.
+- Each vertex creates **at most one frame**.
+- Each vertex's adjacency list is read **exactly once**.
+- Discovery order matches recursive DFS when both use the same neighbor order.
+- The explicit stack has size O(V) and does not depend on the JVM's recursive call stack limit.
 
-Bản Java phía dưới sử dụng phương án frame này.
+The Java code below uses this frame approach.
 
-## 5. Tìm một đường đi bằng cây cha DFS
+## 5. Finding a Path Using the DFS Parent Tree
 
-Khi lần đầu khám phá v từ u, đặt:
+When first discovering v from u, set:
 
 \[
 parent[v]=u.
 \]
 
-Mỗi đỉnh được khám phá (trừ nguồn s) có một **cha DFS**. Sau khi duyệt từ s, nếu đích t đã thăm, có thể lần theo:
+Every discovered vertex (except source s) has a **DFS parent**. After traversing from s, if target t is visited, trace backward:
 
 ~~~text
 t -> parent[t] -> parent[parent[t]] -> ... -> s
 ~~~
 
-rồi đảo ngược để nhận một đường đi **từ s tới t**, với cạnh đi theo đúng hướng đồ thị.
+and reverse to get a path **from s to t**, with edges following the graph's direction.
 
-Với đồ thị minh họa, nếu duyệt neighbor theo thứ tự đầu vào:
+On the illustrative graph, traversing neighbors in input order:
 
 ~~~text
 DFS path 0 -> 4 = [0, 1, 3, 4]
 ~~~
 
-Nhưng đồ thị **có cạnh trực tiếp 0→4**, nên đường đi ngắn nhất theo **số cạnh** là `[0,4]`, chỉ dài 1 cạnh. Đường DFS tìm thấy dài 3 cạnh; nó là **một đường đi hợp lệ**, **không phải** đường ngắn nhất.
+Yet the graph **has direct edge 0→4**, so the shortest path by **edge count** is `[0,4]`, only 1 edge long. The DFS path found has 3 edges; it is **a valid path**, **not** the shortest path.
 
-Để tìm đường ngắn nhất theo số cạnh trên **đồ thị không trọng số**, nên dùng **BFS**, vì BFS khám phá theo khoảng cách số cạnh tăng dần. Nếu đồ thị có trọng số, cần xét loại trọng số và thuật toán thích hợp (Dijkstra khi trọng số không âm, Bellman–Ford cho một số trường hợp có âm, DP tô-pô trên DAG...), không thể chỉ dùng DFS.
+To find minimum-edge shortest paths on **unweighted graphs**, use **BFS**, because BFS explores in increasing edge-distance layers. On weighted graphs, consider the weight type and appropriate algorithm (Dijkstra for non-negative weights, Bellman–Ford for some negative-edge cases, topological DP on a DAG...), rather than plain DFS alone.
 
-### Trường hợp không tới được
+### Unreachable Case
 
-Nếu từ s không đi tới t, `visited[t]=false`. Hàm tìm một đường đi có thể trả **danh sách rỗng**, nhưng cần phân biệt rõ với trường hợp `s==t`: khi ấy đường đi độ dài 0 vẫn có thể được biểu diễn bởi danh sách chỉ chứa `s`.
+If t cannot be reached from s, `visited[t]=false`. A path-finding function can return an **empty list**, but clearly distinguish this from `s==t`: a 0-length path can still be represented by the single-element list `[s]`.
 
-Không được lần theo `parent[t]` ở đỉnh chưa từng khám phá mà coi một số mặc định nào đó là một đường đi. Ví dụ mã dùng `-1` làm ký hiệu **không có cha** và chỉ dựng đường đi khi `visited[target]` là true.
+Never follow `parent[t]` on an undiscovered vertex and treat some default value as a path. The sample code uses `-1` to denote **no parent** and only builds the path when `visited[target]` is true.
 
-## 6. Duyệt một thành phần hay toàn bộ đồ thị?
+## 6. Traversing One Component or the Whole Graph?
 
-Nếu đề hỏi “những đỉnh nào tới được từ nguồn s?”, chỉ cần **một DFS(s)**. Nếu hỏi một tính chất của **toàn bộ đồ thị**, cần lặp qua mọi đỉnh và gọi DFS tại các đỉnh chưa thăm.
+If the problem asks "which vertices are reachable from source s?", **one `DFS(s)`** suffices. If it asks about a property of the **whole graph**, loop over all vertices and start DFS at unvisited vertices.
 
-### Thành phần liên thông của đồ thị vô hướng
+### Connected Components of an Undirected Graph
 
-Một **thành phần liên thông** (*connected component*) trong đồ thị vô hướng là tập đỉnh lớn nhất mà mọi cặp đỉnh đều có đường đi nối nhau.
+A **connected component** in an undirected graph is a maximal set of vertices where every pair has a connecting path.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 -- 1 -- 2       3 -- 4 -- 5        6
 ~~~
 
-Có ba thành phần:
+There are three components:
 
 ~~~text
 [0,1,2]
@@ -256,7 +256,7 @@ Có ba thành phần:
 [6]
 ~~~
 
-Thuật toán:
+Algorithm:
 
 ~~~text
 visited[*] = false
@@ -269,36 +269,36 @@ for u = 0 .. V-1:
         components.add(component)
 ~~~
 
-Mỗi lần DFS bắt đầu ở một đỉnh chưa thăm, nó khám phá **toàn bộ thành phần liên thông vô hướng** chứa đỉnh đó và không sang được thành phần khác. Đếm số lần bắt đầu DFS chính là đếm số thành phần.
+Each time DFS starts at an unvisited vertex, it discovers the **entire undirected connected component** containing that vertex and cannot cross into another component. Counting how many times DFS starts counts the components.
 
-### Đồ thị có hướng: ba khái niệm không được đánh đồng
+### Directed Graphs: Three Concepts Not to Confuse
 
-- **Reachability từ s:** những v có đường có hướng từ s tới v.
-- **Thành phần liên thông yếu:** coi các cạnh có hướng như vô hướng rồi tìm thành phần liên thông.
-- **Thành phần liên thông mạnh (SCC):** hai đỉnh u,v cùng thành phần nếu có **đường có hướng u→v và v→u**.
+- **Reachability from s:** vertices v having a directed path from s to v.
+- **Weakly connected components:** treat directed edges as undirected and find connected components.
+- **Strongly connected components (SCCs):** two vertices u,v are in the same component if there exist **directed paths u→v and v→u**.
 
-Ví dụ chỉ có cạnh `0→1`: DFS từ 0 thăm cả 0 và 1, nhưng DFS từ 1 không thăm 0. Đây là một **thành phần liên thông yếu** gồm cả hai đỉnh, nhưng có **hai SCC riêng**.
+For example, with only edge `0→1`: DFS from 0 visits both 0 and 1, whereas DFS from 1 does not visit 0. This is one **weakly connected component** containing both vertices, but **two separate SCCs**.
 
-Không thể lấy số cây trong một rừng DFS tùy ý của đồ thị có hướng để kết luận số SCC. Muốn tìm SCC có thể dùng **Kosaraju** hoặc **Tarjan** (đều dựa trên DFS với thông tin bổ sung), chứ không chỉ lặp DFS đơn giản.
+You cannot take the number of trees in an arbitrary directed DFS forest and conclude the SCC count. To find SCCs, use **Kosaraju** or **Tarjan** (both built on DFS with extra metadata), not just a plain DFS loop.
 
-## 7. Phát hiện chu trình có hướng bằng DFS ba màu
+## 7. Detecting Directed Cycles with Three-Color DFS
 
-Cho đồ thị có hướng. Dùng mảng `color[u]` với ba trạng thái:
+Given a directed graph, use `color[u]` with three states:
 
 ~~~text
-WHITE = chưa khám phá
-GRAY  = đang trong stack
-BLACK = đã hoàn tất
+WHITE = undiscovered
+GRAY  = currently on stack
+BLACK = finished
 ~~~
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 cycleDfs(u):
     color[u] = GRAY
     for v in adj[u]:
         if color[v] == GRAY:
-            return true          // có cạnh ngược -> chu trình
+            return true          // back edge -> cycle
         if color[v] == WHITE and cycleDfs(v):
             return true
     color[u] = BLACK
@@ -310,22 +310,22 @@ for u in 0 .. V-1:
 return false
 ~~~
 
-Nếu gặp cạnh \(u\to v\) với v GRAY, v là tổ tiên đang hoạt động của u trong cây DFS. Đường đi trong cây từ v tới u, cộng cạnh u→v, tạo thành một chu trình có hướng. Ngược lại, một chu trình có hướng phải tạo ít nhất một cạnh ngược trong một lượt DFS toàn đồ thị, nên thuật toán phát hiện được.
+Encountering edge \(u\to v\) with v GRAY means v is an active ancestor of u in the DFS tree. The tree path from v to u, plus edge u→v, forms a directed cycle. Conversely, any directed cycle must produce at least one back edge in a full-graph DFS, so the algorithm detects it.
 
-**Đừng chỉ dùng `visited[v]` để phát hiện chu trình có hướng.** Gặp một đỉnh đã thăm **BLACK** không chứng minh có chu trình. Ví dụ DAG `0→1`, `0→2`, `1→3`, `2→3`: khi đi từ 2 tới 3, có thể thấy 3 đã thăm, nhưng không có chu trình nào.
+**Do not use boolean `visited[v]` alone to detect directed cycles.** Encountering a **BLACK** visited vertex does not prove a cycle. For example, DAG `0→1`, `0→2`, `1→3`, `2→3`: moving from 2 to 3 sees 3 already visited, yet there is no cycle.
 
-Nếu muốn **phát hiện chu trình vô hướng**, thay bằng logic riêng theo cha/cạnh cha như ở phần 3. Không tái sử dụng nguyên hàm ba màu cho đồ thị vô hướng.
+To **detect undirected cycles**, use separate parent/parent-edge logic as described in Section 3. Do not reuse the three-color check verbatim for undirected graphs.
 
-## 8. Thứ tự tô-pô từ thời điểm hoàn tất
+## 8. Topological Order from Finish Times
 
-Với **DAG** – đồ thị có hướng không chu trình – một **thứ tự tô-pô** là dãy đỉnh sao cho với mọi cạnh \(u\to v\), u xuất hiện **trước** v.
+For a **DAG** – a Directed Acyclic Graph – a **topological order** is a sequence of vertices such that for every edge \(u\to v\), u appears **before** v.
 
-DFS có thể tạo thứ tự này bằng cách:
+DFS can generate this order by:
 
-1. Duyệt toàn bộ các đỉnh (khởi động DFS từ mọi đỉnh chưa thăm).
-2. **Chỉ thêm u vào `finishOrder` sau khi đã duyệt xong mọi neighbor của u**.
-3. Nếu gặp cạnh tới đỉnh GRAY, báo đồ thị **có chu trình**, không tạo thứ tự tô-pô hợp lệ.
-4. Đảo ngược `finishOrder` để được thứ tự tô-pô.
+1. Traversing all vertices (starting DFS from every unvisited vertex).
+2. **Adding u to `finishOrder` only after finishing all neighbors of u**.
+3. If an edge to a GRAY vertex is encountered, reporting that the graph **has a cycle** and has no valid topological order.
+4. Reversing `finishOrder` to obtain the topological order.
 
 ~~~text
 topoDfs(u):
@@ -333,56 +333,56 @@ topoDfs(u):
 
     for v in adj[u]:
         if color[v] == GRAY:
-            báo lỗi: có chu trình
+            error: cycle detected
         if color[v] == WHITE:
             topoDfs(v)
 
     color[u] = BLACK
     finishOrder.append(u)
 
-for mọi đỉnh u chưa thăm:
+for every unvisited vertex u:
     topoDfs(u)
 reverse(finishOrder)
 return finishOrder
 ~~~
 
-### Vì sao đảo finish order lại đúng?
+### Why Is Reversing Finish Order Correct?
 
-Với mọi cạnh \(u\to v\) trên một DAG:
+For any edge \(u\to v\) in a DAG:
 
-- Nếu DFS từ u đi vào v chưa thăm, v **phải hoàn tất trước u** vì là hậu duệ trong cây DFS.
-- Nếu v đã hoàn tất trước khi cạnh u→v được xét, v cũng **hoàn tất trước u**.
-- Trường hợp v đang GRAY sẽ tạo chu trình và **không thể xảy ra trong DAG**.
+- If DFS from u visits unvisited v, v **must finish before u** because it is a descendant in the DFS tree.
+- If v had already finished before edge u→v was inspected, v also **finished before u**.
+- The case where v is GRAY would create a cycle and **cannot occur in a DAG**.
 
-Vì vậy trên DAG, thời điểm hoàn tất của u luôn **sau** thời điểm hoàn tất của v đối với cạnh u→v. Đảo danh sách hoàn tất đặt u **trước** v, thỏa yêu cầu tô-pô.
+Thus in a DAG, u's finish time is always **after** v's finish time for every edge u→v. Reversing the finish list places u **before** v, satisfying the topological condition.
 
-Trong đồ thị 7 đỉnh phần đầu, một thứ tự tô-pô do mã Java sinh ra là:
+In the 7-vertex graph from the beginning, a topological order produced by the Java code is:
 
 ~~~text
 [5, 6, 0, 2, 1, 3, 4]
 ~~~
 
-Thứ tự này hợp lệ dù 5 và 6 không tới được từ nguồn 0: thuật toán tô-pô phải xét **toàn bộ đỉnh**. Các thứ tự tô-pô khác có thể cũng đúng. Một đồ thị có hướng có chu trình **không có** thứ tự tô-pô của toàn bộ đồ thị; không thể chỉ đảo finish order rồi bỏ qua kiểm tra chu trình.
+This order is valid even though 5 and 6 are unreachable from 0: topological sorting must cover **all vertices**. Other valid topological orders may also exist. A cyclic directed graph **has no** topological order over the whole graph; you cannot just reverse `finishOrder` and omit cycle checking.
 
-### Ứng dụng
+### Applications
 
-Thứ tự tô-pô hữu ích khi các công việc có quan hệ **phải hoàn thành trước**, hoặc DP trên DAG yêu cầu mọi tiền nhiệm đã tính trước khi xét một đỉnh. Tùy bài, có thể dùng **Kahn** (đếm bậc vào) thay cho DFS: cả hai đều chạy O(V+E) trên danh sách kề, nhưng có cách tổ chức bộ nhớ và kiểm tra chu trình khác nhau.
+Topological order is useful when tasks have **prerequisite** dependencies, or when DP on a DAG requires every predecessor to be computed before evaluating a vertex. Depending on the problem, **Kahn's algorithm** (indegree counting) can be used instead of DFS: both run in O(V+E) on adjacency lists, with different memory organization and cycle-checking mechanics.
 
-## 9. Java 17+: DFS đệ quy, stack frame và các ứng dụng
+## 9. Java 17+: Recursive DFS, Stack Frames, and Applications
 
-Chương trình bên dưới cài đặt:
+The program below implements:
 
-- **`buildGraph`:** xây danh sách kề cho đồ thị có hướng hoặc vô hướng; kiểm tra chỉ số đỉnh và cạnh.
-- **`dfsRecursive`:** ghi thứ tự khám phá từ một nguồn.
-- **`dfsIterative`:** dùng `Frame(vertex,nextIndex)` để mô phỏng lời gọi đệ quy; giữ **đúng cùng thứ tự khám phá** trên một danh sách kề.
-- **`dfsPath`:** xây cây cha để trả một đường đi có hướng từ nguồn tới đích.
-- **`componentsUndirected`:** gom các thành phần liên thông khi đồ thị đầu vào là **vô hướng**.
-- **`hasDirectedCycle`:** phát hiện chu trình có hướng bằng DFS ba màu.
-- **`topologicalOrder`:** dùng thứ tự hoàn tất đảo ngược và từ chối đồ thị có chu trình.
+- **`buildGraph`:** builds an adjacency list for a directed or undirected graph; validates vertex indices and edges.
+- **`dfsRecursive`:** records discovery order from a source.
+- **`dfsIterative`:** uses `Frame(vertex,nextIndex)` to mimic recursive calls; preserves the **exact same discovery order** on a given adjacency list.
+- **`dfsPath`:** builds a parent tree to return one directed path from source to target.
+- **`componentsUndirected`:** collects connected components when the input graph is **undirected**.
+- **`hasDirectedCycle`:** detects directed cycles using three-color DFS.
+- **`topologicalOrder`:** reverses finish order and rejects cyclic graphs.
 
-Chương trình không sắp neighbor tự động, vì vậy thứ tự kết quả dựa trên **thứ tự cạnh được truyền vào**; tất cả kết quả sau đây có thể tái lập với dữ liệu mẫu.
+The program does not automatically sort neighbors, so output order depends on the **edge insertion order**; all outputs below are reproducible with the sample data.
 
-Lưu thành **DfsGraphDemo.java**:
+Save as **DfsGraphDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -644,14 +644,14 @@ public class DfsGraphDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac DfsGraphDemo.java
 java DfsGraphDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact Stdout:**
 
 ~~~text
 Recursive DFS from 0: [0, 1, 3, 4, 2]
@@ -665,184 +665,184 @@ Directed cycle in triangle: true
 Cycle rejected: graph has directed cycle
 ~~~
 
-### Phân tích thiết kế của chương trình
+### Program Design Analysis
 
-**Đọc cạnh có kiểm tra.** `buildGraph` từ chối số đỉnh âm, cạnh thiếu hai đầu mút hoặc chỉ số vượt `[0,V-1]`. Với `directed=false`, nó thêm cạnh ngược; self-loop vô hướng được thêm một lần vào danh sách kề của chính đỉnh. Các hàm sau giả định danh sách kề đã xây có chỉ số hợp lệ.
+**Validated edge reading.** `buildGraph` rejects negative vertex counts, edges lacking two endpoints, or indices outside `[0,V-1]`. With `directed=false`, it adds reverse edges; an undirected self-loop is added once to the vertex's own adjacency list. Subsequent functions assume the constructed adjacency list has valid indices.
 
-**Đệ quy và stack frame cho cùng thứ tự.** `dfsRecursive` đánh dấu khi bắt đầu thăm; `dfsIterative` đánh dấu khi push frame và lưu `nextIndex` cho từng lời gọi còn hoạt động. Khi frame của con kết thúc, frame của cha tiếp tục đúng neighbor chưa xét. Vì cả hai đọc cùng danh sách kề, hai danh sách khám phá trong stdout **giống nhau**.
+**Recursion and stack frames produce the same order.** `dfsRecursive` marks upon entering a visit; `dfsIterative` marks when pushing a frame and stores `nextIndex` per active call. When a child frame completes, the parent frame resumes at the exact next unchecked neighbor. Since both read the same adjacency list, the two discovery lists in stdout are **identical**.
 
-**Đường đi có hướng, không nhất thiết ngắn nhất.** `dfsPath` chỉ đặt `parent[v]` khi lần đầu khám phá v. Với cạnh trực tiếp 0→4 có sẵn, nó vẫn trả đường `[0,1,3,4]` vì theo thứ tự neighbor, DFS đi sâu qua 1 trước. Muốn số cạnh nhỏ nhất nên dùng BFS.
+**Directed path, not necessarily shortest.** `dfsPath` sets `parent[v]` only when first discovering v. Despite direct edge 0→4 existing, it returns `[0,1,3,4]` because, by neighbor order, DFS goes deep through 1 first. For minimum edges, use BFS.
 
-**Thành phần liên thông vô hướng.** `componentsUndirected` dùng cùng DFS cơ bản nhưng khởi động từ tất cả đỉnh chưa thăm. Từ kết quả `[[0,1,2],[3,4,5],[6]]`, có **3 thành phần**; đỉnh 6 là thành phần một đỉnh. Hàm chỉ có ý nghĩa “connected components” theo cách này khi **đồ thị vô hướng**.
+**Undirected connected components.** `componentsUndirected` uses the same basic DFS while starting from all unvisited vertices. From `[[0,1,2],[3,4,5],[6]]`, there are **3 components**; vertex 6 is a single-vertex component. This function only means "connected components" in this sense when the **graph is undirected**.
 
-**Kiểm tra chu trình có hướng.** `hasDirectedCycle` dùng ba màu `0,1,2`. Với DAG, mọi cạnh trỏ tới đỉnh đã hoàn tất hoặc chưa thăm, không có cạnh dẫn về GRAY. Với vòng `0→1→2→0`, cạnh 2→0 trỏ tới GRAY nên báo true.
+**Directed cycle checking.** `hasDirectedCycle` uses three colors `0,1,2`. For a DAG, every edge points to a finished or unvisited vertex, never to GRAY. For cycle `0→1→2→0`, edge 2→0 points to GRAY and reports true.
 
-**Thứ tự tô-pô.** `topologicalOrder` thêm đỉnh vào danh sách **sau khi hoàn tất**, rồi đảo thứ tự. Nó đi qua tất cả 7 đỉnh, kể cả 5,6 không tới được từ 0; kết quả vẫn tôn trọng mọi cạnh. Nếu gặp chu trình, hàm ném `IllegalArgumentException` thay vì trả một danh sách tưởng hợp lệ.
+**Topological ordering.** `topologicalOrder` appends vertices **after finishing**, then reverses the order. It processes all 7 vertices, including 5 and 6 unreachable from 0; the result still respects every edge. If a cycle is encountered, it throws `IllegalArgumentException` instead of returning a seemingly valid list.
 
-**Giới hạn của đệ quy.** Ba chức năng `dfsRecursive`, `dfsPath` và phân tích chu trình/tô-pô hiện dùng lời gọi đệ quy, nên trên đồ thị rất sâu có nguy cơ `StackOverflowError`. Chỉ `dfsIterative` minh họa bản không phụ thuộc call stack. Khi dữ liệu có thể chứa chuỗi cạnh rất dài, có thể chuyển **cả** các chức năng còn lại sang frame tường minh và giữ đúng quy tắc enter/exit.
+**Recursion limits.** Three features—`dfsRecursive`, `dfsPath`, and cycle/topo analysis—currently use recursive calls, risking `StackOverflowError` on very deep graphs. Only `dfsIterative` demonstrates the call-stack-independent version. When inputs may contain very long edge chains, **all** remaining functions can be converted to explicit frames while preserving the same enter/exit rules.
 
-## 10. Phân tích độ phức tạp
+## 10. Complexity Analysis
 
-Ký hiệu V là số đỉnh và E là số cạnh trong đồ thị (cạnh vô hướng được lưu hai lần trong danh sách kề nhưng vẫn là O(E)).
+Let V be the number of vertices and E the number of edges in the graph (undirected edges are stored twice in adjacency lists, which is still O(E)).
 
-| Thao tác | Thời gian | Bộ nhớ phụ (ngoài dữ liệu đồ thị) |
+| Operation | Time | Auxiliary Space (excluding graph data) |
 |---|---:|---:|
-| Tạo danh sách kề | **O(V+E)** | **O(V+E)** để chứa đồ thị |
-| DFS từ một nguồn | O(V_r+E_r) | O(V) visited và tối đa O(V) stack |
-| DFS toàn đồ thị | **O(V+E)** | **O(V)** visited + stack |
-| DFS truy vết một đường | **O(V+E)** cận trên | **O(V)** parent, visited + stack |
-| Tìm các thành phần liên thông vô hướng | **O(V+E)** | **O(V)** visited, stack; O(V) lưu kết quả |
-| Phát hiện chu trình có hướng | **O(V+E)** | **O(V)** color + stack |
-| Thứ tự tô-pô bằng DFS | **O(V+E)** | **O(V)** color, thứ tự, stack |
+| Build adjacency list | **O(V+E)** | **O(V+E)** to hold graph |
+| Single-source DFS | O(V_r+E_r) | O(V) visited and up to O(V) stack |
+| Full-graph DFS | **O(V+E)** | **O(V)** visited + stack |
+| DFS path reconstruction | **O(V+E)** upper bound | **O(V)** parent, visited + stack |
+| Find undirected connected components | **O(V+E)** | **O(V)** visited, stack; O(V) output |
+| Directed cycle detection | **O(V+E)** | **O(V)** color + stack |
+| Topological order via DFS | **O(V+E)** | **O(V)** color, order, stack |
 
-Ở dòng DFS từ nguồn, \(V_r\) là số đỉnh có thể tới từ nguồn, \(E_r\) là số cạnh **xuất phát từ các đỉnh ấy được thuật toán kiểm tra**. Nếu tính luôn chi phí cấp phát mảng `visited[V]` trong chương trình Java, tổng thời gian thực thi hàm là **O(V+V_r+E_r)**, do cần khởi tạo mảng dài V; cận O(V+E) vẫn đúng. Cách viết \(O(V_r+E_r)\) thường mô tả **công việc duyệt** sau phần khởi tạo.
+In the single-source DFS row, \(V_r\) is the number of vertices reachable from the source, and \(E_r\) is the number of edges **outgoing from those vertices inspected by the algorithm**. Including the allocation of `visited[V]` in the Java program, total execution time is **O(V+V_r+E_r)** because initializing an array of length V is needed; the O(V+E) bound still holds. Writing \(O(V_r+E_r)\) typically describes the **traversal work** after initialization.
 
-**Vì sao là O(V+E)?** Mỗi đỉnh được đánh dấu khám phá tối đa một lần. Khi DFS xử lý một đỉnh u, nó xét lần lượt các mục trong `adj[u]`; trong toàn lượt, mỗi mục danh sách kề được xét một lần. Tổng số lần xét neighbor là O(E) cho đồ thị có hướng hoặc O(2E)=O(E) cho đồ thị vô hướng.
+**Why O(V+E)?** Each vertex is marked discovered at most once. When DFS processes a vertex u, it iterates through `adj[u]`; across the whole run, each adjacency entry is checked once. Total neighbor checks are O(E) for directed graphs or O(2E)=O(E) for undirected graphs.
 
-**Độ sâu đệ quy:** với đồ thị dạng đường dài V đỉnh, độ sâu có thể là O(V), nên bộ nhớ call stack O(V) và có thể vượt stack thực tế của JVM. Cài đặt lặp bằng frame sử dụng O(V) bộ nhớ tường minh, tránh lỗi giới hạn call stack ở cùng độ sâu.
+**Recursion depth:** on a path graph of V vertices, depth can reach O(V), so call stack memory is O(V) and can exceed the JVM's actual stack limit. Iterative frame-based implementation uses O(V) explicit heap memory, avoiding call stack limits at the same depth.
 
-**Lưu toàn bộ thứ tự/kết quả:** nếu ta ghi một danh sách có V phần tử, bản thân danh sách đầu ra cần O(V) bộ nhớ. Nếu chỉ hỏi một điều kiện boolean, có thể bỏ một số cấu trúc lưu kết quả; mảng visited vẫn cần thiết trong các bài tổng quát để không lặp vô hạn.
+**Storing full order/results:** if recording a V-element list, the output list itself takes O(V) space. If only checking a boolean condition, some result structures can be omitted; the visited array remains necessary in general problems to prevent infinite loops.
 
-Lưu ý: nếu biểu diễn đồ thị bằng **ma trận kề V×V**, mỗi lần tìm neighbor có thể phải quét V cột, nên duyệt toàn đồ thị thường tốn **O(V²)** thay vì O(V+E); lợi thế O(V+E) ở đây gắn với **danh sách kề**.
+Note: if the graph is represented by a **V×V adjacency matrix**, each neighbor lookup may scan V columns, so full-graph traversal typically takes **O(V²)** instead of O(V+E); the O(V+E) advantage here relies on **adjacency lists**.
 
-## 11. DFS khác BFS ở đâu?
+## 11. How Does DFS Differ from BFS?
 
-| Tiêu chí | DFS | BFS |
+| Criterion | DFS | BFS |
 |---|---|---|
-| Cấu trúc điều khiển | Stack / đệ quy | Queue |
-| Cách khám phá | Đi sâu theo một nhánh, rồi quay lui | Duyệt theo số cạnh từ nguồn tăng dần |
-| Một đường đi có hướng | Có thể tìm được | Có thể tìm được |
-| Đường ít cạnh nhất trên đồ thị không trọng số | **Không bảo đảm** | **Bảo đảm** khi đánh dấu đúng |
-| Kiểm tra reachability | Có | Có |
-| Thành phần liên thông vô hướng | Có | Có |
-| Phát hiện chu trình có hướng bằng GRAY/BACK | Phù hợp | Cần cách tổ chức khác |
-| Sắp topo bằng reverse finish | Phù hợp trên DAG | Có thể dùng phương pháp khác như Kahn với queue |
-| Độ phức tạp danh sách kề | O(V+E) | O(V+E) |
+| Control structure | Stack / recursion | Queue |
+| Exploration style | Go deep along one branch, then backtrack | Explore by increasing edge count from source |
+| Finding one directed path | Possible | Possible |
+| Minimum-edge path on unweighted graph | **Not guaranteed** | **Guaranteed** when marked properly |
+| Reachability check | Yes | Yes |
+| Undirected connected components | Yes | Yes |
+| Directed cycle detection via GRAY/BACK | Well suited | Needs different organization |
+| Topological sort via reverse finish | Well suited on DAG | Can use alternatives like Kahn with queue |
+| Adjacency list complexity | O(V+E) | O(V+E) |
 
-Không có câu trả lời “DFS luôn tốt hơn BFS”. Chọn theo đại lượng cần tìm: DFS phù hợp cấu trúc **quan hệ tổ tiên–hậu duệ, vào/ra, quay lui**; BFS phù hợp khi cần **khoảng cách ít cạnh nhất** hoặc tìm theo lớp.
+There is no "DFS is always better than BFS." Choose based on what needs to be computed: DFS fits **ancestor–descendant structure, entry/exit times, and backtracking**; BFS fits **minimum-edge distances** or level-by-level search.
 
-Trong bài có trọng số, cả DFS lẫn BFS đơn giản có thể không giải đúng bài đường đi ngắn nhất theo tổng trọng số; cần thuật toán phù hợp với trọng số và tính chất đồ thị.
+In weighted problems, neither plain DFS nor plain BFS generally solves minimum total-weight shortest paths; choose an algorithm suited to the weights and graph properties.
 
-## 12. Trường hợp biên và những giả định cần chốt
+## 12. Edge Cases and Assumptions to Pin Down
 
-| Tình huống | Kết quả/xử lý đúng |
+| Situation | Correct Result / Handling |
 |---|---|
-| Đồ thị không đỉnh, V=0 | Duyệt mọi thành phần có thể trả danh sách rỗng; không có đỉnh nguồn hợp lệ cho DFS(s) |
-| Một đỉnh không cạnh | DFS từ đỉnh đó trả một phần tử; topo cũng có một phần tử |
-| Đỉnh cô lập trong đồ thị nhiều đỉnh | DFS từ nguồn khác không tới được; là một thành phần vô hướng riêng |
-| Đồ thị vô hướng có một cạnh | Có đường đi hai chiều nhưng **không phải chu trình** chỉ vì cạnh được lưu hai lượt |
-| Cạnh tự nối u→u (directed self-loop) | Có chu trình có hướng |
-| Đồ thị có hướng chỉ chứa cạnh 0→1 | 0 tới được 1; 1 không chắc tới được 0; có thể là hai SCC |
-| DAG có nhiều cạnh hội tụ vào cùng một v | v chỉ khám phá một lần; không có chu trình chỉ vì nhiều cha |
-| Đồ thị có nhiều cạnh trùng u→v | Reachability và topo vẫn có nghĩa; thứ tự neighbor có thể lặp nhưng visited tránh mở lại v |
-| Nguồn bằng đích | Đường đi độ dài 0 `[source]` hợp lệ |
-| Đích không tới được | Trả `[]`; không dựng parent từ giá trị chưa xác định |
-| Thứ tự neighbor khác | Thứ tự khám phá/parent có thể khác; tính reachability giữ nguyên |
-| Chuỗi cạnh rất dài | Đệ quy Java có thể tràn stack; ưu tiên DFS lặp |
-| Đồ thị có hướng có chu trình | Không có topo cho toàn đồ thị; phải từ chối hoặc đổi yêu cầu |
-| Dữ liệu chứa ID ngoài `0..V-1` | Phải kiểm tra hoặc ánh xạ nhãn sang ID hợp lệ |
+| Zero-vertex graph, V=0 | All-components traversal can return an empty list; no valid source exists for `DFS(s)` |
+| One vertex, no edges | DFS from that vertex returns one element; topological order also has one element |
+| Isolated vertex in multi-vertex graph | Unreachable from other sources; forms its own undirected component |
+| Undirected graph with one edge | Bidirectional path exists, **not a cycle** merely because the edge is stored twice |
+| Self-loop u→u (directed self-loop) | Has a directed cycle |
+| Directed graph with only edge 0→1 | 0 reaches 1; 1 does not necessarily reach 0; may be two SCCs |
+| DAG with multiple edges converging at v | v is discovered once; multiple parents do not make a cycle |
+| Graph with parallel edges u→v | Reachability and topo remain valid; neighbor list repeats, but `visited` prevents reopening v |
+| Source equals target | Valid 0-length path `[source]` |
+| Unreachable target | Return `[]`; do not trace parent from uninitialized values |
+| Different neighbor order | Discovery order/parents can differ; reachability stays the same |
+| Very long edge chain | Java recursion can overflow stack; prefer iterative DFS |
+| Cyclic directed graph | No full-graph topological order exists; must reject or revise requirement |
+| Data contains IDs outside `0..V-1` | Must validate or map labels to valid IDs |
 
-**Đỉnh cô lập là trường hợp dễ bị bỏ sót** khi code chỉ bắt đầu từ những đỉnh có xuất hiện trong danh sách cạnh. Ví dụ đồ thị có V=7 nhưng danh sách cạnh không nhắc tới đỉnh 6: nếu cần tính tất cả thành phần hoặc thứ tự topo, vẫn phải chứa đỉnh 6 trong cấu trúc đồ thị và vòng lặp ngoài.
+**Isolated vertices are easy to overlook** when code starts only from vertices appearing in the edge list. For example, a graph has V=7 but the edge list never mentions vertex 6: if computing all components or a topological order, vertex 6 must still be included in the graph structure and outer loop.
 
-### Đồ thị vô hướng có cạnh song song
+### Undirected Graphs with Parallel Edges
 
-Trong một **multigraph** vô hướng, hai cạnh độc lập nối cùng một cặp u,v có thể tạo chu trình độ dài 2 theo định nghĩa chu trình cho phép phân biệt **cạnh**. Nếu phát hiện chu trình bằng DFS, cách chỉ bỏ qua mọi lần gặp `v==parent[u]` sẽ bỏ qua cả **cạnh thứ hai về cha**, dẫn đến không nhận ra chu trình này.
+In an undirected **multigraph**, two distinct edges connecting the same pair u,v can form a length-2 cycle under definitions that distinguish **edges**. When detecting cycles with DFS, merely skipping all occurrences of `v==parent[u]` would also skip the **second edge to the parent**, failing to detect that cycle.
 
-Nếu đề cho phép multigraph và cần xử lý chu trình/cầu/đỉnh khớp, nên gán **ID cạnh** khi xây danh sách kề và chỉ bỏ qua **chính cạnh cây đã đưa đến u**; không bỏ mọi cạnh có cùng đỉnh kề. Mã Java hiện dùng ba màu chỉ cho **đồ thị có hướng**, tránh tình huống lẫn lộn này.
+If the problem permits multigraphs and requires cycle/bridge/articulation-point analysis, assign **edge IDs** when building the adjacency list and skip only **the exact tree edge used to enter u**, not all edges to the same neighbor. The Java code currently uses three colors only for **directed graphs**, avoiding this confusion.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Không đánh dấu visited trước khi đệ quy**, khiến đồ thị có chu trình gọi lặp không dừng.
-2. **Không kiểm tra visited khi duyệt neighbor**, xử lý một đỉnh nhiều lần và có thể tràn stack.
-3. **Chỉ gọi DFS từ đỉnh 0** rồi kết luận đã duyệt toàn đồ thị, bỏ các thành phần không tới được.
-4. **Đồng nhất reachability có hướng với thành phần liên thông vô hướng**, làm sai khi cạnh không có chiều ngược.
-5. **Dùng số cây DFS để đếm SCC**, trong khi đồ thị có hướng có các đỉnh chỉ tới được một chiều.
-6. **Dùng `visited` boolean để kết luận chu trình có hướng**, nhầm cạnh tới một đỉnh hoàn tất với cạnh ngược.
-7. **Dùng phát hiện chu trình ba màu cho đồ thị vô hướng mà không xử lý cạnh về cha**.
-8. **Đảo danh sách khám phá để làm topo**, thay vì đảo danh sách **hoàn tất** và kiểm tra đồ thị không có chu trình.
-9. **Thử topo cho đồ thị có chu trình** mà không báo lỗi.
-10. **Dùng DFS để tìm đường ít cạnh nhất**, mặc dù DFS có thể đi đường vòng dài trước cạnh trực tiếp.
-11. **Xây `parent[v]` ở mọi lần gặp v**, thay vì khi v **mới được khám phá**, có thể phá cây cha và gây vòng lặp khi truy vết.
-12. **Không kiểm tra đích đã thăm** trước khi lần theo parent ở đỉnh không tới được.
-13. **Nhầm stack LIFO với queue FIFO** hoặc dùng `ArrayDeque` ở đầu sai, làm kết quả thành BFS/khác thứ tự mong muốn.
-14. **Push neighbor cùng thứ tự rồi yêu cầu thứ tự y hệt DFS đệ quy**, quên rằng stack đảo thứ tự pop.
-15. **Đánh dấu mọi neighbor ngay khi push ở bản stack đơn giản** mà tưởng thứ tự luôn giống đệ quy, kể cả đồ thị có cạnh chéo.
-16. **Không reset visited giữa hai yêu cầu DFS độc lập**, khiến lượt sau thấy các đỉnh “đã thăm” của lượt trước.
-17. **Bỏ đỉnh cô lập khỏi đồ thị** do chỉ tạo danh sách kề cho những ID xuất hiện trong cạnh.
-18. **Tự sắp xếp neighbor mà không công bố**, dẫn tới stdout khác đặc tả thứ tự duyệt.
-19. **Không để ý giới hạn đệ quy Java**, lỗi StackOverflowError trên đường dài.
-20. **Cho rằng thời gian O(V+E) với mọi biểu diễn**, quên rằng ma trận kề có thể khiến quét neighbor O(V) mỗi đỉnh.
-21. **Đồng nhất cạnh song song với một cạnh** trong các bài cần phân biệt ID cạnh, làm sai phân tích chu trình/cầu.
-22. **Tính thời gian chỉ theo số đỉnh**, bỏ qua tổng số cạnh phải duyệt.
+1. **Not marking `visited` before recursing**, causing cyclic graphs to loop infinitely.
+2. **Not checking `visited` when iterating neighbors**, processing a vertex repeatedly and risking stack overflow.
+3. **Calling DFS only from vertex 0** and concluding the whole graph was traversed, missing unreachable components.
+4. **Equating directed reachability with undirected connected components**, failing when reverse edges do not exist.
+5. **Using DFS tree count to count SCCs**, even though directed graphs have one-way reachability.
+6. **Using boolean `visited` to detect directed cycles**, confusing edges to finished vertices with back edges.
+7. **Using three-color cycle detection on undirected graphs without handling the parent edge**.
+8. **Reversing discovery order to make a topological order**, instead of reversing **finish** order and checking acyclicity.
+9. **Attempting topological sort on a cyclic graph** without throwing an error.
+10. **Using DFS for minimum-edge paths**, even though DFS can take a long detour before a direct edge.
+11. **Setting `parent[v]` every time v is seen**, rather than when v is **newly discovered**, potentially breaking the parent tree and creating loops during reconstruction.
+12. **Not checking whether target was visited** before tracing parent from an unreachable vertex.
+13. **Confusing a LIFO stack with a FIFO queue** or using the wrong end of `ArrayDeque`, turning traversal into BFS or an unintended order.
+14. **Pushing neighbors in forward order and expecting exact recursive DFS order**, forgetting that a stack reverses pop order.
+15. **Marking all neighbors on push in a simple vertex stack** and assuming order always matches recursion, even on graphs with cross edges.
+16. **Forgetting to reset `visited` between independent DFS queries**, causing subsequent runs to see vertices from the earlier run as "visited."
+17. **Dropping isolated vertices from the graph** by creating adjacency lists only for IDs present in edges.
+18. **Silently sorting neighbors without stating it**, causing stdout to differ from specified traversal order.
+19. **Ignoring Java recursion limits**, triggering `StackOverflowError` on long paths.
+20. **Assuming O(V+E) time for all representations**, forgetting that an adjacency matrix can cost O(V) per vertex scan.
+21. **Conflating parallel edges with a single edge** in problems requiring edge IDs, breaking cycle/bridge analysis.
+22. **Counting time solely by vertices**, ignoring the total number of edges scanned.
 
-## 14. Khi nào mở rộng DFS lên thuật toán khác?
+## 14. When to Extend DFS into Other Algorithms?
 
-DFS cơ bản chỉ đánh dấu, ghi thứ tự, duyệt và quay lại. Nhiều thuật toán thêm đúng một vài biến:
+Basic DFS only marks, records order, traverses, and backtracks. Many algorithms add just a few variables:
 
-- **Chu trình có hướng:** thêm màu WHITE/GRAY/BLACK, tìm cạnh về GRAY.
-- **Tô-pô trên DAG:** ghi vào kết quả tại **thời điểm hoàn tất**, sau đó đảo thứ tự và từ chối chu trình.
-- **Cầu và đỉnh khớp trong đồ thị vô hướng:** thêm thời điểm khám phá `tin[u]` và giá trị `low[u]`, phân biệt cạnh cây/cạnh ngược, kiểm tra điều kiện cắt kết nối; cần đặc biệt cẩn thận với cạnh song song.
-- **SCC:** Kosaraju dùng thứ tự hoàn tất DFS và đồ thị chuyển vị; Tarjan giữ chỉ số khám phá/lowlink cùng một stack thành phần. Đây là bài toán nâng cao, không thể thay chỉ bằng visited boolean.
-- **Tìm đường và truy vết:** thêm `parent[v]` cho đỉnh vừa khám phá; chỉ trả một đường đi, không bảo đảm tối ưu.
-- **Đồ thị trạng thái của bài toán khác:** nếu mỗi cấu hình là một đỉnh, DFS kiểm tra khả năng tới được; phải thiết kế cách đánh dấu trạng thái để tránh lặp.
+- **Directed cycles:** add WHITE/GRAY/BLACK colors, look for edges to GRAY.
+- **Topological sort on DAG:** record into output at **finish time**, then reverse and reject cycles.
+- **Bridges and articulation points in undirected graphs:** add discovery times `tin[u]` and `low[u]` values, distinguish tree/back edges, and check cut conditions; be especially careful with parallel edges.
+- **SCC:** Kosaraju uses DFS finish order and the transpose graph; Tarjan tracks discovery/lowlink indices plus a component stack. This is an advanced algorithm and cannot be replaced by boolean `visited` alone.
+- **Path finding and tracing:** add `parent[v]` for newly discovered vertices; returns one path with no optimality guarantee.
+- **State-space graphs of other problems:** if each configuration is a vertex, DFS checks reachability; design state marking properly to avoid repeats.
 
-Những mở rộng này dùng chung cơ chế **đi sâu rồi hoàn tất**, nhưng mỗi bài có **bất biến và điều kiện đúng riêng**. Không nên sao chép mẫu DFS rồi bỏ qua ý nghĩa của `low`, `color`, `parent` hoặc thời điểm hoàn tất.
+These extensions share the **go deep, then finish** mechanism, yet each problem has its own **invariants and correctness conditions**. Do not copy a DFS template while ignoring the meaning of `low`, `color`, `parent`, or finish timing.
 
-## 15. Quy trình giải bài DFS mới
+## 15. Workflow for Solving a New DFS Problem
 
-1. **Đọc đặc tả đồ thị:** có hướng hay vô hướng, đơn hay đa cạnh, có self-loop không, nhãn đỉnh từ đâu đến đâu?
-2. **Chọn biểu diễn:** danh sách kề thường hiệu quả với đồ thị thưa và cho O(V+E); cần quyết định thứ tự neighbor.
-3. **Xác định phạm vi:** chỉ từ nguồn s hay tất cả đỉnh? Trường hợp đỉnh cô lập có được xét không?
-4. **Xác định kết quả cần thu:** reachability, thứ tự khám phá, đường đi, thành phần, chu trình, topo... mỗi bài cần trạng thái riêng.
-5. **Chọn DFS đệ quy hay lặp:** tính tới chiều sâu tối đa và giới hạn stack JVM.
-6. **Phát biểu bất biến visited:** chỉ đánh dấu một lần tại sự kiện khám phá; mọi neighbor được xem xét theo đúng hướng cạnh.
-7. **Nếu cần parent:** chỉ gán khi gặp một đỉnh chưa thăm, giữ nguyên cho đến khi truy vết.
-8. **Nếu cần finish/color:** ghi sự kiện đúng lúc, phân biệt GRAY và BLACK trong đồ thị có hướng.
-9. **Nếu cần trả một đường:** kiểm tra đích tới được và đảo chuỗi parent; không gắn nhãn “ngắn nhất” khi dùng DFS.
-10. **Kiểm thử đồ thị có chu trình, nhiều thành phần, đỉnh cô lập, cạnh tự nối và nhiều cạnh hội tụ**.
-11. **So sánh đầu ra với một oracle nhỏ:** kiểm tra mỗi đỉnh khám phá một lần, mọi cạnh của đường đã trả thật sự tồn tại, thứ tự topo tôn trọng mọi cạnh.
-12. **Đếm chi phí trên V và E**, kể cả biểu diễn đồ thị, mảng visited, stack và danh sách kết quả.
+1. **Read the graph specification:** directed or undirected, simple or multigraph, self-loops allowed, what range are vertex labels?
+2. **Choose representation:** adjacency list is usually efficient for sparse graphs and gives O(V+E); decide neighbor order.
+3. **Determine scope:** only from source s or all vertices? Are isolated vertices considered?
+4. **Determine required outputs:** reachability, discovery order, path, components, cycles, topological order... each needs specific state.
+5. **Choose recursive or iterative DFS:** account for maximum depth and JVM stack limits.
+6. **State the `visited` invariant:** mark once at discovery; inspect all neighbors in valid edge directions.
+7. **If `parent` is needed:** assign only when meeting an unvisited vertex, keep unchanged until tracing.
+8. **If finish/color is needed:** record events at the right moment, distinguish GRAY and BLACK in directed graphs.
+9. **If returning a path:** verify target is reachable and reverse the parent chain; do not label DFS output "shortest."
+10. **Test graphs with cycles, multiple components, isolated vertices, self-loops, and converging edges**.
+11. **Cross-check output with a small oracle:** verify each vertex is discovered once, every edge in returned paths actually exists, and topological order respects every edge.
+12. **Account for cost in V and E**, including graph representation, `visited` arrays, stack, and result lists.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1 — Thứ tự DFS.** Với các cạnh `0→1`, `0→2`, `1→3`, `2→3` và danh sách kề `adj[0]=[1,2]`, DFS đệ quy từ 0 khám phá theo thứ tự nào?
+**Exercise 1 — DFS Order.** Given edges `0→1`, `0→2`, `1→3`, `2→3` and `adj[0]=[1,2]`, in what order does recursive DFS from 0 discover vertices?
 
-*Đáp án:* **[0,1,3,2]**. Từ 0 đi vào 1 trước, tới 3; khi quay lại 0 mới xét 2. Cạnh 2→3 không tạo lần khám phá 3 thứ hai.
+*Answer:* **[0,1,3,2]**. From 0 it visits 1 first, reaching 3; upon returning to 0 it checks 2. Edge 2→3 does not trigger a second discovery of 3.
 
-**Bài 2 — Đường đi không tối ưu.** Trong ví dụ chính có cạnh trực tiếp 0→4. Vì sao `dfsPath(0,4)` vẫn có thể trả `[0,1,3,4]`?
+**Exercise 2 — Non-Optimal Path.** In the main example there is a direct edge 0→4. Why can `dfsPath(0,4)` still return `[0,1,3,4]`?
 
-*Đáp án:* Vì DFS thăm neighbor 1 trước neighbor 4, nên 4 được khám phá lần đầu qua 1→3. Parent lưu đường theo cây khám phá, không tối ưu hóa số cạnh.
+*Answer:* Because DFS visits neighbor 1 before neighbor 4, so 4 is first discovered via 1→3. `parent` records a path along the discovery tree, not optimizing edge count.
 
-**Bài 3 — Đồ thị không liên thông.** Nếu DFS từ 0 chỉ thăm 5 trong 7 đỉnh, muốn phân tích toàn đồ thị phải làm gì?
+**Exercise 3 — Disconnected Graph.** If DFS from 0 visits only 5 out of 7 vertices, what must be done to analyze the whole graph?
 
-*Đáp án:* Duyệt mọi u từ 0 tới V-1; ở mỗi u **chưa thăm**, khởi động DFS mới. Riêng với đồ thị có hướng, số cây DFS không nhất thiết là số SCC.
+*Answer:* Iterate u from 0 to V-1; at each **unvisited** u, start a new DFS. Note that for directed graphs, the number of DFS trees is not necessarily the number of SCCs.
 
-**Bài 4 — GRAY và BLACK.** Trong đồ thị có hướng, cạnh tới v GRAY và cạnh tới v BLACK khác nhau thế nào khi tìm chu trình?
+**Exercise 4 — GRAY vs BLACK.** In a directed graph, how do an edge to GRAY v and an edge to BLACK v differ when detecting cycles?
 
-*Đáp án:* Cạnh tới **GRAY** quay về tổ tiên đang hoạt động, xác nhận chu trình có hướng. Cạnh tới **BLACK** chỉ tới một đỉnh hoàn tất; không đủ để kết luận có chu trình.
+*Answer:* An edge to **GRAY** points back to an active ancestor, confirming a directed cycle. An edge to **BLACK** only points to a finished vertex; it is not enough to conclude a cycle.
 
-**Bài 5 — Topological sort.** Có thể lấy danh sách khám phá rồi đảo để tạo topo không? Cần dùng danh sách nào?
+**Exercise 5 — Topological Sort.** Can you take discovery order and reverse it to obtain a topological order? Which list should be used?
 
-*Đáp án:* **Không nói chung.** Phải dùng **danh sách hoàn tất** (đỉnh được ghi khi toàn bộ neighbor đã xử lý), đảo danh sách đó; nếu gặp chu trình thì không có topo hợp lệ.
+*Answer:* **Not in general.** You must use the **finish list** (vertices recorded once all neighbors are processed), reverse it, and report no valid topological order if a cycle is found.
 
-**Bài 6 — Stack lặp.** Vì sao push các neighbor 1,2,3 rồi pop bằng stack có thể đưa ra thứ tự 3,2,1?
+**Exercise 6 — Iterative Stack.** Why can pushing neighbors 1,2,3 and popping with a stack yield order 3,2,1?
 
-*Đáp án:* Stack theo **LIFO**, đỉnh push sau được pop trước. Muốn khớp DFS đệ quy chắc chắn cả trên đồ thị có cạnh chéo, dùng frame ghi **neighbor tiếp theo** như mã Java, thay vì chỉ đảo thứ tự push.
+*Answer:* Stacks are **LIFO**, so vertices pushed later are popped earlier. To reliably match recursive DFS even with cross edges, use frames storing the **next neighbor** as in the Java code, rather than only reversing push order.
 
-**Bài 7 — Thành phần vô hướng.** Đồ thị gồm cạnh 0—1, 1—2, 3—4 và đỉnh 5 cô lập có mấy thành phần liên thông?
+**Exercise 7 — Undirected Components.** A graph has edges 0—1, 1—2, 3—4 and an isolated vertex 5. How many connected components does it have?
 
-*Đáp án:* **3**: `{0,1,2}`, `{3,4}`, `{5}`.
+*Answer:* **3**: `{0,1,2}`, `{3,4}`, `{5}`.
 
-**Bài 8 — Hai chiều.** Đồ thị có hướng chỉ có cạnh 0→1. Hai đỉnh có thuộc cùng SCC không?
+**Exercise 8 — Bidirectional.** A directed graph has only edge 0→1. Do the two vertices belong to the same SCC?
 
-*Đáp án:* **Không.** Có đường 0→1 nhưng không có đường 1→0. Chúng cùng thành phần liên thông **yếu** khi bỏ hướng cạnh.
+*Answer:* **No.** There is path 0→1 but no path 1→0. They are in the same **weakly** connected component when edge direction is ignored.
 
-**Bài 9 — Độ phức tạp.** Vì sao DFS dùng danh sách kề mất O(V+E) mà không phải O(VE)?
+**Exercise 9 — Complexity.** Why does adjacency-list DFS take O(V+E) rather than O(VE)?
 
-*Đáp án:* Mỗi đỉnh được mở xử lý một lần; tất cả danh sách kề cộng lại có O(E) mục (hoặc 2E ở vô hướng), và mỗi mục được kiểm tra một lần. Tổng cộng O(V+E), chưa kể đầu ra tỷ lệ số đỉnh.
+*Answer:* Each vertex is expanded once; all adjacency lists combined have O(E) entries (or 2E undirected), and each entry is inspected once. Total is O(V+E), excluding output proportional to vertex count.
 
-**Bài 10 — Chuỗi cạnh sâu.** Nếu graph là một đường có hàng trăm nghìn đỉnh, nên cân nhắc phiên bản DFS nào trong Java?
+**Exercise 10 — Deep Chain.** If a graph is a path of hundreds of thousands of vertices, which DFS version should be considered in Java?
 
-*Đáp án:* **DFS lặp với stack tường minh**, vì DFS đệ quy có thể gây `StackOverflowError`. Nếu phải bảo toàn thứ tự DFS đệ quy, dùng stack frame lưu vị trí neighbor.
+*Answer:* **Iterative DFS with an explicit stack**, because recursive DFS can cause `StackOverflowError`. If recursive order must be preserved, use a frame stack storing the neighbor position.
 
-**Tổng kết:** DFS khám phá đồ thị theo chiến lược **đi sâu trước, quay lại sau**, với quy tắc quan trọng nhất là **đánh dấu đỉnh ngay khi khám phá**. Đệ quy và stack frame đều duyệt trong **O(V+E)** trên danh sách kề; chỉ DFS từ nguồn chưa đủ để mô tả toàn đồ thị không liên thông. **Parent** trả một đường đi chứ không bảo đảm đường ngắn nhất; **GRAY/BLACK** giúp phát hiện chu trình có hướng; **đảo thứ tự hoàn tất** cho thứ tự tô-pô trên DAG. Muốn dùng DFS đúng, luôn chốt **hướng cạnh, thứ tự neighbor, thời điểm khám phá/hoàn tất, và ý nghĩa trạng thái visited**.
+**Summary:** DFS explores graphs with a **go deep first, backtrack later** strategy, governed by the core rule: **mark vertices immediately upon discovery**. Both recursion and frame stacks traverse in **O(V+E)** on adjacency lists; DFS from a single source alone does not cover a disconnected graph. **`parent`** yields a path without guaranteeing shortest length; **GRAY/BLACK** detects directed cycles; **reversing finish order** produces a topological order on a DAG. To use DFS correctly, always fix **edge direction, neighbor order, discovery/finish timing, and the exact meaning of visited state**.

@@ -1,144 +1,144 @@
-# Cluster state, lựa chọn master và điều kiện hình thành cluster trong Elasticsearch
+# Cluster state, master election, and cluster formation conditions in Elasticsearch
 
-## 1. Bối cảnh: vì sao Elasticsearch cần cơ chế điều phối?
+## 1. Context: why does Elasticsearch need a coordination mechanism?
 
-Trong chương **Kiến trúc phân tán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta tìm hiểu cách nhiều tiến trình Elasticsearch phối hợp thành một cluster thống nhất. Module hướng đến việc lập chỉ mục và tìm kiếm toàn văn trên document, xây dựng mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, cũng như quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Những chức năng này đều cần một cluster có trạng thái điều phối nhất quán.
+In the **Distributed Architecture** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we explore how multiple Elasticsearch processes coordinate into a unified cluster. The module covers indexing and full-text document search, building mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, as well as shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. All of these capabilities rely on a cluster with a consistent coordination state.
 
-Giả sử hệ thống tìm kiếm sản phẩm có ba node. Khi quản trị viên tạo index, một node mới gia nhập hoặc một data node bị mất kết nối, tất cả node còn hoạt động cần thống nhất về những câu hỏi như:
+Suppose a product search system has three nodes. When an administrator creates an index, a new node joins, or a data node disconnects, all remaining active nodes must agree on questions such as:
 
-- Index nào đang tồn tại, mapping của index là gì?
-- Node nào thuộc cluster?
-- Primary shard và replica shard được phân bổ ở đâu?
-- Node nào đang chịu trách nhiệm cập nhật thông tin điều phối chung?
-- Khi mạng chia cắt, nhóm node nào có quyền quyết định thay đổi cấu trúc cluster?
+- Which indices exist, and what are their mappings?
+- Which nodes belong to the cluster?
+- Where are primary shards and replica shards allocated?
+- Which node is responsible for updating shared coordination information?
+- During a network partition, which group of nodes has the authority to decide cluster structure changes?
 
-Elasticsearch giải quyết thông qua **cluster state**, một **elected master node** và quy tắc biểu quyết dựa trên **quorum**. Việc khám phá node (*discovery*) và khởi tạo một cluster mới (*bootstrapping*) giúp quá trình này bắt đầu an toàn.
+Elasticsearch solves this through the **cluster state**, an **elected master node**, and voting rules based on **quorum**. Node **discovery** and initializing a new cluster (**bootstrapping**) allow this process to start safely.
 
-Sau bài học, bạn có thể phân biệt cluster state với dữ liệu document; giải thích master election, voting-only node và quorum; cấu hình discovery và bootstrap đúng vòng đời; phân tích các tình huống mất node/chia mạng; sử dụng REST API để kiểm tra master và trạng thái cluster.
+After this lesson, you will be able to distinguish cluster state from document data; explain master election, voting-only nodes, and quorum; configure discovery and bootstrapping properly across the cluster lifecycle; analyze node-loss and network-split scenarios; and use REST APIs to inspect the master and cluster status.
 
-## 2. Cluster state là gì?
+## 2. What is cluster state?
 
-**Cluster state** là cấu trúc dữ liệu điều phối được các node sử dụng để thống nhất cách cluster vận hành. Trong một cluster đã hình thành, node master được bầu duy trì trạng thái có thẩm quyền và công bố các thay đổi cho những node còn lại.
+**Cluster state** is the coordination data structure that nodes use to agree on how the cluster operates. In a formed cluster, the elected master node maintains the authoritative state and publishes changes to the remaining nodes.
 
-Một cách hình dung:
+One way to visualize it:
 
-| Nhóm thông tin | Nội dung tiêu biểu | Tại sao cần? |
+| Information group | Typical contents | Why it is needed |
 |---|---|---|
-| Nhận dạng cluster | Tên cluster, cluster UUID, phiên bản trạng thái | Phân biệt cluster và tiến trình cập nhật |
-| Thành viên | Danh sách node, ID, vai trò, địa chỉ | Biết node nào có thể tham gia xử lý hoặc biểu quyết |
-| Index metadata | Tên index, mapping, index settings | Các node hiểu cấu trúc dữ liệu và cách vận hành index |
-| Routing table | Trạng thái/vị trí primary và replica shard | Quyết định shard nào được dùng hoặc cần phục hồi |
-| Cluster settings | Một số cấu hình áp dụng phạm vi cluster | Phối hợp cách phân bổ và quản lý tài nguyên |
-| Coordination metadata | Voting configuration và thông tin phục vụ điều phối | Hỗ trợ bầu master và cam kết thay đổi an toàn |
+| Cluster identity | Cluster name, cluster UUID, state version | Distinguishes the cluster and tracks update progression |
+| Membership | List of nodes, IDs, roles, addresses | Knows which nodes can participate in processing or voting |
+| Index metadata | Index names, mappings, index settings | Enables nodes to understand data structure and index behavior |
+| Routing table | Status and placement of primary and replica shards | Determines which shards are usable or need recovery |
+| Cluster settings | Configurations scoped to the cluster | Coordinates allocation and resource management |
+| Coordination metadata | Voting configuration and coordination tracking data | Supports master election and safe state commits |
 
-### 2.1. Cluster state không phải nội dung của tất cả document
+### 2.1. Cluster state is not the contents of all documents
 
-Cluster state chứa **metadata và thông tin routing**, chứ không phải tập hợp toàn bộ document hay các posting list của Lucene. Document thực tế nằm trong những shard trên data node. Nếu index có hàng triệu sản phẩm, cluster state không cần chứa nội dung đầy đủ của hàng triệu sản phẩm để biết shard của index nằm ở đâu.
+Cluster state holds **metadata and routing information**, not all documents or Lucene posting lists. Actual documents live inside shards on data nodes. If an index contains millions of products, the cluster state does not need to store the full content of millions of products just to know where the index's shards reside.
 
-Khi gửi một truy vấn tìm kiếm đến một node, node điều phối sử dụng trạng thái cluster để xác định những shard liên quan. Công việc tìm kiếm dữ liệu và tính relevance score diễn ra trên bản shard phù hợp; **master không phải điểm trung chuyển bắt buộc của mọi lượt tìm kiếm hoặc ghi document**.
+When a search query is sent to a node, the coordinating node uses the cluster state to locate the relevant shards. Searching data and computing relevance scores happen on the appropriate shard copies; **the master is not a mandatory pass-through for every search or document write**.
 
-### 2.2. Ai tạo và phổ biến cluster state?
+### 2.2. Who creates and distributes cluster state?
 
-Các thao tác như tạo index, thay mapping, đổi một số settings, node gia nhập/rời cluster hoặc phân bổ lại shard có thể dẫn đến cập nhật cluster state.
+Operations such as creating an index, changing mappings, updating certain settings, nodes joining/leaving the cluster, or relocating shards can trigger a cluster state update.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng quản trị
+    participant A as Admin application
     participant M as Elected master
     participant V as Master-eligible voters
-    participant D as Các node còn lại
-    A->>M: Yêu cầu thay đổi metadata
-    M->>M: Tính cluster state mới
-    M->>V: Công bố state mới
-    M->>D: Công bố state mới
-    V-->>M: Xác nhận nhận state
-    Note over M,V: Đủ quorum để commit
-    M->>V: Thông báo state đã commit
-    M->>D: Thông báo state đã commit
-    V-->>M: Áp dụng và xác nhận
-    D-->>M: Áp dụng và xác nhận
+    participant D as Remaining nodes
+    A->>M: Metadata change request
+    M->>M: Compute new cluster state
+    M->>V: Publish new state
+    M->>D: Publish new state
+    V-->>M: Acknowledge receipt of state
+    Note over M,V: Quorum reached to commit
+    M->>V: Notify state committed
+    M->>D: Notify state committed
+    V-->>M: Apply and acknowledge
+    D-->>M: Apply and acknowledge
 ```
 
-Đây là mô hình đơn giản hóa: quá trình publication gồm pha phát trạng thái mới, thu thập đủ xác nhận để **commit**, rồi yêu cầu các node **apply** trạng thái đã commit. Những node đã nhận state nhưng chưa được thông báo commit chưa được coi là đã áp dụng state mới. Nếu cluster không thể commit trong giới hạn thời gian công bố, master có thể từ chức và bắt đầu quá trình bầu lại.
+This is a simplified model: publication consists of a phase to distribute the new state, gather enough acknowledgements to **commit**, and then instruct nodes to **apply** the committed state. Nodes that have received the state but have not been notified of the commit are not yet considered to have applied the new state. If the cluster cannot commit within the publication timeout, the master may step down and trigger a new election.
 
-Các bản cập nhật kế tiếp thường được truyền dưới dạng **diff** thay vì gửi lại toàn bộ trạng thái. Node bị thiếu lịch sử state, chẳng hạn sau khi gia nhập lại, có thể được gửi bản đầy đủ để đồng bộ. Cluster state có **version** cho các lần cập nhật và cơ chế điều phối sử dụng **term** nhằm xử lý chuyển giao master; không được suy ra rằng một node giữ bản state cũ có quyền tự công bố metadata mới.
+Subsequent updates are typically sent as **diffs** rather than resending the entire state. A node missing state history, such as after rejoining, may be sent the full state to synchronize. Cluster state has a **version** for updates, and the coordination mechanism uses a **term** to manage master handoffs; you must never assume a node holding an older state has authority to publish new metadata on its own.
 
-### 2.3. Vì sao cluster state ảnh hưởng đến hiệu năng?
+### 2.3. Why does cluster state affect performance?
 
-Nhiều index, nhiều shard, mapping phình to hoặc cập nhật mapping liên tục có thể làm metadata lớn và tăng chi phí công bố/truyền/áp dụng state. Việc tạo hàng loạt index và thay đổi cấu trúc có thể khiến hàng đợi tác vụ cluster state tích tụ. Độ ổn định của master, tốc độ lưu trữ và độ trễ kết nối giữa các master-eligible node do đó có thể ảnh hưởng đến thao tác quản trị toàn cluster.
+Many indices, many shards, bloated mappings, or constant mapping updates can enlarge metadata and increase the cost of publishing, transmitting, and applying state. Creating batches of indices and changing structures frequently can cause the cluster state task queue to back up. Consequently, the stability of the master, its storage speed, and network latency between master-eligible nodes can affect cluster-wide administrative operations.
 
-**Đừng gọi API lấy toàn bộ cluster state liên tục để monitoring**: phản hồi có thể rất lớn, cấu trúc nội bộ không được bảo đảm ổn định qua phiên bản. Hãy dùng các API chuyên biệt như cluster health, nodes info, CAT master, pending tasks; chỉ lấy phần nhỏ của cluster state khi cần chẩn đoán.
+**Do not repeatedly poll the full cluster state API for monitoring**: the response can be huge, and its internal structure is not guaranteed to remain stable across versions. Use dedicated APIs such as cluster health, nodes info, CAT master, and pending tasks; only fetch small portions of cluster state when needed for diagnostics.
 
-## 3. Master node, master-eligible node và voting-only node
+## 3. Master node, master-eligible node, and voting-only node
 
-Elasticsearch phân biệt vai trò của một node với việc node đó có đang được bầu làm master hay không:
+Elasticsearch distinguishes a node's configured role from whether that node is currently elected as master:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Master-eligible node** | Node có role `master`, có thể tham gia quy trình điều phối và biểu quyết. |
-| **Elected master node** | Node đã được đa số cần thiết bầu làm master hiện tại; duy trì metadata và quyết định điều phối cluster. |
-| **Voting-only master-eligible node** | Node có roles `master` và `voting_only`; tham gia bỏ phiếu nhưng **không thể trở thành elected master**. |
-| **Data node** | Node chứa shard và xử lý dữ liệu/tìm kiếm; có thể đồng thời có vai trò master nếu được cấu hình như vậy. |
-| **Coordinating node** | Vai trò điều phối request và gom kết quả tìm kiếm; các node đều có khả năng điều phối request, kể cả node không giữ shard. |
+| **Master-eligible node** | A node with the `master` role that can participate in coordination and voting. |
+| **Elected master node** | The node elected by the required majority to serve as the current master; maintains metadata and cluster coordination decisions. |
+| **Voting-only master-eligible node** | A node with `master` and `voting_only` roles; participates in voting but **cannot become the elected master**. |
+| **Data node** | A node that holds shards and handles data/search; it may also carry the master role if configured to do so. |
+| **Coordinating node** | The role of coordinating requests and merging search results; every node can coordinate requests, even those without shards. |
 
-Một cluster bình thường chỉ có **một elected master tại một thời điểm**. Không phải mọi master-eligible node đều là master đang được bầu.
+A normal cluster has **only one elected master at a time**. Not every master-eligible node is the currently elected master.
 
-Elected master chịu trách nhiệm quản trị những thay đổi chung, như quản lý thành viên, index metadata và phân bổ shard. Primary shard nhận và xử lý ghi dữ liệu trên data node tương ứng; **master của cluster khác với primary shard**.
+The elected master is responsible for managing cluster-wide changes, such as membership, index metadata, and shard allocation. Primary shards receive and process data writes on their respective data nodes; **the cluster master is distinct from a primary shard**.
 
-### 3.1. Cấu hình role bằng `node.roles`
+### 3.1. Configuring roles with `node.roles`
 
-Node chuyên làm master:
+A dedicated master node:
 
 ```yaml
 node.name: master-a
 node.roles: [ master ]
 ```
 
-Node có thể bỏ phiếu nhưng không được bầu làm master:
+A node that can vote but cannot be elected master:
 
 ```yaml
 node.name: voter-c
 node.roles: [ master, voting_only ]
 ```
 
-Node chuyên giữ dữ liệu:
+A dedicated data node:
 
 ```yaml
 node.name: data-d
 node.roles: [ data ]
 ```
 
-Trong cấu hình thực tế, một node có thể có nhiều role. Ví dụ trên chỉ minh họa các vai trò riêng lẻ; toàn cluster vẫn phải có data role thích hợp và các role khác cho tính năng đang sử dụng.
+In real configurations, a node can carry multiple roles. The examples above only illustrate individual roles; the cluster as a whole must still have appropriate data roles and any other roles required for the features in use.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Chỉ node có `master` mới có thể mang thêm role `voting_only`.
-- Voting-only node đóng góp phiếu vào quyết định và vào quá trình publication, nên vẫn cần kết nối mạng và lưu trữ ổn định.
-- Muốn chịu được lỗi mất một master-eligible node theo mô hình thông thường, cluster cần ít nhất **ba master-eligible node**, trong đó **ít nhất hai node có khả năng thật sự được bầu làm master**.
-- Master-eligible node cũng cần `path.data` bền vững vì metadata cluster được lưu trên đĩa, ngay cả khi node không mang vai trò data.
-- Trong cluster lớn, thường nên dành node master riêng để các tác vụ tìm kiếm/ingest nặng không làm gián đoạn điều phối.
+- Only a node with `master` can additionally carry the `voting_only` role.
+- A voting-only node contributes votes to decisions and participates in publication, so it still requires stable networking and storage.
+- To tolerate losing one master-eligible node under the standard model, a cluster needs at least **three master-eligible nodes**, of which **at least two are actually eligible to be elected master**.
+- Master-eligible nodes also require persistent `path.data` because cluster metadata is stored on disk, even if the node does not have the data role.
+- In large clusters, dedicated master nodes are generally recommended so heavy search or ingest workloads do not disrupt coordination.
 
-## 4. Master election hoạt động thế nào?
+## 4. How does master election work?
 
-**Master election** là quá trình các master-eligible node phối hợp lựa chọn một node có quyền điều phối cluster. Quá trình này xảy ra khi cluster hình thành lần đầu hoặc khi elected master trước đó ngừng hoạt động/không còn được coi là hợp lệ.
+**Master election** is the process by which master-eligible nodes coordinate to choose one node with authority to coordinate the cluster. This occurs when a cluster forms for the first time or when the previous elected master stops working or is no longer considered valid.
 
-Elasticsearch dùng cơ chế điều phối dựa trên biểu quyết; một node không thể tự xưng master được cả cluster công nhận nếu thiếu **quorum**.
+Elasticsearch uses a voting-based coordination mechanism; a node cannot declare itself master and be recognized by the cluster without **quorum**.
 
-### 4.1. Quorum là đa số của voting configuration
+### 4.1. Quorum is a majority of the voting configuration
 
-**Voting configuration** là tập node mà phiếu được tính trong các quyết định như bầu master hoặc commit cluster state. Trong nhiều trường hợp tập này trùng với các master-eligible node hiện tại, nhưng không phải lúc nào cũng hoàn toàn trùng. Elasticsearch có thể tự điều chỉnh voting configuration khi node gia nhập/rời cluster, bao gồm tối ưu tập biểu quyết trong một số cluster có số node chẵn.
+The **voting configuration** is the set of nodes whose votes are counted in decisions such as electing a master or committing cluster state. In many cases this set matches the current master-eligible nodes, though not always identically. Elasticsearch can automatically adjust the voting configuration as nodes join or leave the cluster, including optimizing the voting set in certain clusters with an even number of nodes.
 
-Điều kiện quyết định thông thường:
+Standard decision condition:
 
 ```text
-Quorum = floor(số node trong voting configuration / 2) + 1
+Quorum = floor(number of nodes in voting configuration / 2) + 1
 ```
 
-Ví dụ các trường hợp voting configuration đã xác định:
+Examples for defined voting configurations:
 
-| Số voter trong cấu hình biểu quyết | Số phiếu tối thiểu | Số voter đồng thời có thể mất mà vẫn giữ quorum |
+| Voters in voting configuration | Minimum votes required | Concurrent voter losses tolerated while keeping quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -146,46 +146,46 @@ Ví dụ các trường hợp voting configuration đã xác định:
 | 4 | 3 | 1 |
 | 5 | 3 | 2 |
 
-**Không suy ra quorum chỉ từ tổng số node**: data-only node không đóng góp phiếu cho master election. Khi số master-eligible node và voting configuration khác nhau, hãy dùng **số voter trong cấu hình hiện hành** để lý giải quorum; số lượng data node không thay đổi trực tiếp kết quả.
+**Do not derive quorum solely from total node count**: data-only nodes do not vote in master elections. When the number of master-eligible nodes differs from the voting configuration, use the **number of voters in the active configuration** to reason about quorum; the number of data nodes does not directly alter that calculation.
 
-### 4.2. Tại sao quorum ngăn “split brain”?
+### 4.2. Why does quorum prevent "split brain"?
 
-Giả sử ba voter `A`, `B`, `C`, cần ít nhất hai phiếu. Mạng bị chia thành:
+Suppose there are three voters `A`, `B`, `C`, requiring at least two votes. The network splits into:
 
 ```text
-Nhóm 1                     Nhóm 2
+Group 1                    Group 2
 ┌───────────────┐           ┌─────────┐
 │ A      B      │           │ C       │
 │ 2/3: quorum   │           │ 1/3     │
-│ có thể bầu    │           │ thiếu   │
-│ master        │           │ quorum  │
+│ can elect     │           │ lacks   │
+│ a master      │           │ quorum  │
 └───────────────┘           └─────────┘
 ```
 
-Chỉ nhóm `A+B` có đủ đa số để bầu master và cam kết trạng thái mới. Nhóm `C` không thể đồng thời hình thành một master hợp lệ khác. Hai tập con đều là **đa số** của cùng voting configuration bắt buộc có phần tử giao nhau; đây là nguyên lý giúp tránh hai nhóm cam kết các quyết định mâu thuẫn.
+Only group `A+B` has the majority needed to elect a master and commit new state. Group `C` cannot simultaneously form another valid master. Any two subsets that are both **majorities** of the same voting configuration must overlap; this principle prevents two groups from committing conflicting decisions.
 
-Nếu mạng phân chia thành nhóm không đủ đa số, một số request có thể lỗi hoặc bị gián đoạn; việc tìm kiếm/đọc ở từng shard phụ thuộc thêm vào trạng thái dữ liệu và cách cluster xử lý kết nối. **Không được bảo đảm rằng mọi thao tác đọc vẫn hoạt động chỉ vì một data node còn sống**.
+If the network partitions into groups without a majority, some requests may fail or be disrupted; per-shard reads/searches depend further on data state and how the cluster handles connections. **There is no guarantee that all read operations remain functional simply because a data node is alive.**
 
-### 4.3. Khi master ngừng hoạt động
+### 4.3. When the master stops working
 
-1. Các node phát hiện kết nối hay kiểm tra sức khỏe với master thất bại.
-2. Chúng bắt đầu lại discovery và quy trình election.
-3. Một ứng viên có đủ phiếu hợp lệ được bầu làm elected master mới.
-4. Master mới tiếp tục quản lý cluster state và điều phối recovery/phân bổ shard nếu cần.
+1. Nodes detect that connections or health checks to the master have failed.
+2. They restart discovery and the election process.
+3. A candidate with enough valid votes is elected as the new elected master.
+4. The new master resumes managing cluster state and coordinating shard recovery/allocation as needed.
 
-Trong giai đoạn chưa có master, nhiều thao tác quản trị metadata sẽ không thể hoàn thành. Elasticsearch có thể ghi log kiểu `master not discovered yet` hoặc trả lỗi liên quan đến việc chưa phát hiện master. Một số request dữ liệu cũng có thể gặp lỗi; cần phân biệt lỗi điều phối với lỗi primary shard không sẵn sàng.
+While no master is elected, many metadata operations cannot complete. Elasticsearch may log messages such as `master not discovered yet` or return errors indicating no master has been discovered. Some data requests may also fail; distinguish coordination errors from primary shard unavailability errors.
 
-**Thêm replica shard không tạo thêm phiếu bầu master.** Replica bảo vệ tính sẵn sàng của dữ liệu trên shard, còn quorum bảo vệ tính nhất quán của quyết định điều phối.
+**Adding replica shards does not add master election votes.** Replicas protect data availability on shards, whereas quorum protects the consistency of coordination decisions.
 
-## 5. Điều kiện hình thành một cluster
+## 5. Conditions for forming a cluster
 
-Cần phân biệt ba tình huống: **khởi tạo cluster mới hoàn toàn**, **node gia nhập cluster đã tồn tại** và **khởi động lại node/cluster đã có metadata**.
+You must distinguish three scenarios: **bootstrapping a brand-new cluster**, **a node joining an existing cluster**, and **restarting a node/cluster that already has metadata**.
 
-### 5.1. Discovery: các node tìm thấy nhau
+### 5.1. Discovery: how nodes find each other
 
-Khi chưa biết master hiện tại, Elasticsearch dùng quá trình **discovery** để tìm các peer có khả năng điều phối. Một nguồn khởi đầu thường là `discovery.seed_hosts`, chứa những địa chỉ có thể kết nối đến các master-eligible node. Node hỏi những peer đã tìm thấy để mở rộng danh sách node mà chúng biết.
+When the current master is unknown, Elasticsearch uses **discovery** to find peers capable of coordination. A common starting point is `discovery.seed_hosts`, which lists reachable addresses of master-eligible nodes. Nodes query the peers they find to expand their list of known nodes.
 
-Ví dụ:
+Example:
 
 ```yaml
 discovery.seed_hosts:
@@ -194,13 +194,13 @@ discovery.seed_hosts:
   - master-c.internal.example:9300
 ```
 
-`9300` thường là **transport port** để các node Elasticsearch trao đổi với nhau; nó khác **HTTP REST API port** thường là `9200`. Giá trị thực tế có thể thay đổi theo cấu hình. Nếu DNS, network, firewall hoặc TLS transport không cho các node liên lạc, chúng sẽ không thể hoàn tất quá trình khám phá và gia nhập như mong muốn.
+`9300` is typically the **transport port** for inter-node Elasticsearch communication; it differs from the **HTTP REST API port**, which is typically `9200`. Actual ports can vary by configuration. If DNS, networking, firewalls, or transport TLS prevent nodes from communicating, they will fail to complete discovery and join as intended.
 
-`discovery.seed_hosts` chỉ là **đầu mối tìm peer**, không phải danh sách voter bắt buộc của mọi phiên bầu chọn. Các node có thể tìm thêm peer qua discovery và cluster state.
+`discovery.seed_hosts` is only a **starting hint for finding peers**, not a mandatory voter list for every election. Nodes can learn about additional peers via discovery and cluster state.
 
-### 5.2. Bootstrapping: khởi tạo cluster lần đầu
+### 5.2. Bootstrapping: initializing a cluster for the first time
 
-Một cluster **mới hoàn toàn**, chưa từng hình thành và chưa có cluster metadata, cần xác lập **cấu hình biểu quyết ban đầu** để tổ chức cuộc bầu master đầu tiên. Với cluster nhiều node tự quản lý, cơ chế này dùng setting:
+A **brand-new** cluster that has never formed and has no cluster metadata yet needs to establish an **initial voting configuration** to hold its first master election. For self-managed multi-node clusters, this mechanism uses the setting:
 
 ```yaml
 cluster.initial_master_nodes:
@@ -209,63 +209,63 @@ cluster.initial_master_nodes:
   - master-c
 ```
 
-Đây là **danh sách node.name của những master-eligible node tham gia bootstrap**, không phải danh sách host:port seed. Các tên phải khớp **chính xác** với `node.name`, kể cả việc dùng tên ngắn hay FQDN.
+This is a **list of `node.name` values of the master-eligible nodes participating in bootstrapping**, not a list of `host:port` seeds. Names must match `node.name` **exactly**, including whether short names or FQDNs are used.
 
-Các quy tắc đặc biệt quan trọng:
+Crucial rules:
 
-1. Chỉ đặt `cluster.initial_master_nodes` khi **bootstrap một cluster mới lần đầu**.
-2. Mọi node được cấu hình setting này trong cùng đợt bootstrap phải dùng **chính xác cùng một danh sách**.
-3. Không đặt setting này trên node không có vai trò master.
-4. **Sau khi cluster hình thành thành công, xóa setting này khỏi cấu hình của tất cả node và không cấu hình lại cho cluster đó**, kể cả khi thêm node hoặc khởi động lại toàn cluster.
-5. Đừng nhầm `cluster.initial_master_nodes` với `discovery.seed_hosts`: cái trước chỉ định tập khởi đầu để bầu master lần đầu, cái sau giúp tìm địa chỉ peer.
+1. Set `cluster.initial_master_nodes` only when **bootstrapping a new cluster for the first time**.
+2. Every node configured with this setting during the same bootstrap must use the **exact same list**.
+3. Do not set this on nodes without the master role.
+4. **Once the cluster has formed successfully, remove this setting from the configuration of all nodes and never set it again for that cluster**, even when adding nodes or restarting the entire cluster.
+5. Do not confuse `cluster.initial_master_nodes` with `discovery.seed_hosts`: the former specifies the initial set for the first master election, while the latter helps locate peer addresses.
 
-Giữ `cluster.initial_master_nodes` sau khi cluster đã tồn tại làm tăng nguy cơ cấu hình sai và khởi tạo nhầm **một cluster thứ hai**. Các cluster đã hình thành riêng biệt không thể được hợp nhất an toàn chỉ bằng cách đặt cùng `cluster.name`.
+Leaving `cluster.initial_master_nodes` in place after a cluster already exists increases the risk of misconfiguration and accidentally bootstrapping **a second cluster**. Separately formed clusters cannot be safely merged simply by giving them the same `cluster.name`.
 
-### 5.3. Cluster đã hình thành: node gia nhập hoặc khởi động lại
+### 5.3. Already-formed cluster: nodes joining or restarting
 
-Sau bootstrap, cluster có metadata và **cluster UUID** riêng. Các node từng gia nhập lưu thông tin cần thiết trên đĩa. Khi chúng khởi động lại, chúng dùng dữ liệu đã lưu để tìm và gia nhập **cluster cũ**. Node mới hoàn toàn có thể học thông tin điều phối từ elected master đang hoạt động thông qua discovery.
+After bootstrapping, a cluster has its own metadata and **cluster UUID**. Nodes that have joined persist the necessary information on disk. When they restart, they use the saved data to locate and rejoin the **existing cluster**. Brand-new nodes learn coordination details from the active elected master via discovery.
 
-Trong trạng thái này:
+In this state:
 
-- Giữ `cluster.name` thống nhất và cấu hình discovery để tìm được các node chủ chốt.
-- Bảo đảm phiên bản Elasticsearch tương thích với cluster trong quy trình nâng cấp/triển khai.
-- Đảm bảo transport connectivity, TLS/certificate trust nếu bật security, địa chỉ publish có thể kết nối và role hợp lệ.
-- Duy trì dữ liệu trên `path.data` đối với node đã có metadata; không xóa dữ liệu chỉ để buộc node gia nhập.
-- Không thêm lại `cluster.initial_master_nodes`.
+- Keep `cluster.name` consistent and configure discovery to reach key nodes.
+- Ensure Elasticsearch versions are compatible with the cluster during upgrades/deployments.
+- Ensure transport connectivity, TLS/certificate trust if security is enabled, reachable publish addresses, and valid roles.
+- Preserve data in `path.data` for nodes that already hold metadata; never wipe data just to force a node to join.
+- Do not re-add `cluster.initial_master_nodes`.
 
-**Cluster UUID** phân biệt hai cluster đã bootstrap riêng biệt dù chúng dùng trùng tên. Khi một node báo xung đột cluster UUID, phải điều tra nguồn metadata/đường dẫn dữ liệu và lịch sử hình thành; không sửa bằng cách đổi tên cluster hoặc xóa dữ liệu một cách tùy tiện.
+The **cluster UUID** distinguishes two separately bootstrapped clusters even if they share the same name. When a node reports a cluster UUID mismatch, investigate the metadata source/data path and formation history; never "fix" it by renaming the cluster or wiping data arbitrarily.
 
-### 5.4. Sơ đồ quyết định
+### 5.4. Decision flow diagram
 
 ```mermaid
 flowchart TD
-    Start["Node Elasticsearch khởi động"] --> Prior{"Node thuộc cluster<br/>đã hình thành?"}
-    Prior -->|Có| DiscoverExisting["Tìm peer/master hiện có<br/>bằng discovery và metadata đã lưu"]
-    Prior -->|Chưa| New{"Đang bootstrap cluster<br/>mới hoàn toàn?"}
-    New -->|Có| Bootstrap["Dùng initial_master_nodes<br/>để xác lập voter ban đầu"]
-    New -->|Không| DiscoverExisting
-    Bootstrap --> Reach{"Tìm được voter cần thiết,<br/>đủ quorum?"}
+    Start["Elasticsearch node starts"] --> Prior{"Node belongs to an<br/>already-formed cluster?"}
+    Prior -->|Yes| DiscoverExisting["Find existing peers/master<br/>using discovery and saved metadata"]
+    Prior -->|No| New{"Bootstrapping a<br/>brand-new cluster?"}
+    New -->|Yes| Bootstrap["Use initial_master_nodes<br/>to establish initial voters"]
+    New -->|No| DiscoverExisting
+    Bootstrap --> Reach{"Found required voters<br/>with quorum?"}
     DiscoverExisting --> Reach
-    Reach -->|Không| Retry["Tiếp tục discovery;<br/>đọc log, kiểm tra kết nối"]
+    Reach -->|No| Retry["Continue discovery;<br/>check logs and connectivity"]
     Retry --> Reach
-    Reach -->|Có| Elect["Bầu hoặc nhận diện elected master"]
-    Elect --> Join["Xác thực điều kiện gia nhập<br/>và đồng bộ cluster state"]
-    Join --> Ready["Cluster/node hoạt động<br/>theo state đã cam kết"]
+    Reach -->|Yes| Elect["Elect or recognize elected master"]
+    Elect --> Join["Validate join conditions<br/>and sync cluster state"]
+    Join --> Ready["Cluster/node operates<br/>under committed state"]
 ```
 
-Sơ đồ chỉ nhằm phân biệt các giai đoạn. Một node **không có role master** không tự tham gia bầu chọn; nó tiếp tục khám phá cho đến khi thấy elected master đủ điều kiện để gia nhập.
+This diagram only distinguishes the stages. A node **without the master role** does not participate in elections itself; it keeps discovering until it finds an eligible elected master to join.
 
-## 6. Ví dụ cấu hình ba node tự quản lý
+## 6. Example three-node self-managed configuration
 
-Đây là cấu hình minh họa cho **một cluster lab mới** gồm ba node vừa có thể được bầu master, vừa lưu trữ data. Địa chỉ dùng dải IP tài liệu `192.0.2.0/24` nên **phải được thay bằng địa chỉ thực tế**; ví dụ chưa bao gồm cấu hình TLS transport, chứng chỉ và các kiểm tra hệ điều hành cần cho triển khai nhiều node.
+This is an illustrative configuration for **a new lab cluster** of three nodes that are both master-eligible and store data. The addresses use the documentation IP range `192.0.2.0/24` and **must be replaced with real addresses**; the example omits transport TLS, certificates, and OS-level checks required for multi-node deployments.
 
-| Node | `node.name` | `network.host` | Role trong ví dụ |
+| Node | `node.name` | `network.host` | Roles in example |
 |---|---|---|---|
 | A | `master-a` | `192.0.2.11` | `master, data, ingest` |
 | B | `master-b` | `192.0.2.12` | `master, data, ingest` |
 | C | `master-c` | `192.0.2.13` | `master, data, ingest` |
 
-Ví dụ `elasticsearch.yml` của **node A, chỉ trong lần bootstrap đầu tiên**:
+Example `elasticsearch.yml` for **node A, during initial bootstrap only**:
 
 ```yaml
 cluster.name: search-lab
@@ -278,16 +278,16 @@ discovery.seed_hosts:
   - 192.0.2.12:9300
   - 192.0.2.13:9300
 
-# CHỈ cho lần đầu khởi tạo cluster mới.
+# ONLY for first-time initialization of a new cluster.
 cluster.initial_master_nodes:
   - master-a
   - master-b
   - master-c
 ```
 
-Trên node B và C, thay `node.name`/`network.host` theo bảng; giữ nguyên `cluster.name`, `discovery.seed_hosts` và **chính xác cùng** `cluster.initial_master_nodes` trong giai đoạn bootstrap. Mọi node phải thực sự kết nối được trên transport port và có cấu hình bảo mật tương thích.
+On nodes B and C, update `node.name`/`network.host` according to the table; keep `cluster.name`, `discovery.seed_hosts`, and the **exact same** `cluster.initial_master_nodes` during bootstrapping. Every node must be genuinely reachable on the transport port and have compatible security settings.
 
-**Ngay sau khi cluster hình thành và có elected master**, phần cấu hình trên phải được sửa để **bỏ hoàn toàn**:
+**Immediately after the cluster forms and has an elected master**, edit the configuration above to **completely remove**:
 
 ```yaml
 cluster.initial_master_nodes:
@@ -296,9 +296,9 @@ cluster.initial_master_nodes:
   - master-c
 ```
 
-Các phần còn lại của cấu hình discovery được giữ phù hợp để node có thể tìm peer khi cần. Đây là thay đổi trong **file cấu hình** của hệ thống lab, không phải REST API đổi cluster state.
+Keep the rest of the discovery configuration appropriate so nodes can find peers when needed. This is a change to the lab's **configuration file**, not a REST API call modifying cluster state.
 
-Khi thêm node data D vào cluster **đã tồn tại**, ví dụ cấu hình:
+When adding data node D to an **existing** cluster, example configuration:
 
 ```yaml
 cluster.name: search-lab
@@ -311,19 +311,19 @@ discovery.seed_hosts:
   - 192.0.2.13:9300
 ```
 
-Không khai báo `cluster.initial_master_nodes` trên node D. Nếu hệ thống được quản lý bởi Elastic Cloud, ECK hoặc dịch vụ điều phối, hãy dùng cơ chế cấu hình triển khai tương ứng; các ví dụ `elasticsearch.yml` ở đây nhắm đến **self-managed Elasticsearch**.
+Do not declare `cluster.initial_master_nodes` on node D. If the system is managed by Elastic Cloud, ECK, or an orchestration service, use the corresponding deployment configuration mechanism; the `elasticsearch.yml` examples here target **self-managed Elasticsearch**.
 
-## 7. Thí nghiệm tư duy về quorum và mất node
+## 7. Thought experiments on quorum and node loss
 
-### Tình huống A: ba master-eligible node, một node mất kết nối
+### Scenario A: three master-eligible nodes, one loses connectivity
 
-Cluster có voter `A, B, C`, quorum = 2. `C` không còn kết nối, `A+B` vẫn hoạt động. Nếu master cũ là `C`, `A+B` có thể bầu master khác và tiếp tục cam kết cluster state mới. Sau khi `C` trở lại, nó đồng bộ state có thẩm quyền thay vì tự áp trạng thái đã cũ lên cluster.
+The cluster has voters `A, B, C`, quorum = 2. `C` loses connectivity, while `A+B` remain up. If the previous master was `C`, `A+B` can elect another master and continue committing new cluster state. When `C` returns, it syncs the authoritative state instead of forcing its stale state onto the cluster.
 
-### Tình huống B: chỉ hai master-eligible node
+### Scenario B: only two master-eligible nodes
 
-Quorum = 2, nên khi một node ngừng hoạt động thì node còn lại thiếu đa số. Dù còn nhiều data node không có role master, chúng **không bù được phiếu bầu**. Vì vậy hai master-eligible node riêng lẻ không tạo được thiết kế điều phối chịu lỗi một node.
+Quorum = 2, so when one node goes down, the remaining node lacks a majority. Even if many data nodes without the master role remain alive, they **cannot make up for the missing election vote**. Therefore, two master-eligible nodes alone do not provide a single-node fault-tolerant coordination design.
 
-### Tình huống C: hai node có thể làm master, một voting-only node
+### Scenario C: two nodes eligible to be master, one voting-only node
 
 ```text
 A = master
@@ -331,21 +331,21 @@ B = master
 C = master + voting_only
 ```
 
-Cả ba có thể nằm trong voting configuration, quorum = 2. `C` không thể trở thành elected master, nhưng có thể làm phiếu phân định khi `A` hoặc `B` mất kết nối. Đây là một cách tăng khả năng chịu lỗi điều phối với **ít nhất hai ứng viên master thực sự**. Node C vẫn quan trọng với quá trình commit cluster state.
+All three can be in the voting configuration, quorum = 2. `C` cannot become the elected master, but it can serve as the tie-breaking vote if `A` or `B` loses connectivity. This is one way to achieve coordination fault tolerance with **at least two genuine master candidates**. Node C remains critical to committing cluster state.
 
-### Tình huống D: một data node mất, master vẫn khỏe
+### Scenario D: one data node lost, master remains healthy
 
-Nếu node bị mất chỉ có role data và **không thuộc voting configuration**, số phiếu điều phối không tự giảm. Master có thể cập nhật routing table, đánh dấu shard thiếu và phân bổ bản sao khi có đủ tài nguyên. Sức khỏe cluster có thể `yellow` hoặc `red` tùy primary/replica còn hoạt động, nhưng **cluster health khác với việc có đủ quorum bầu master**.
+If the lost node only has the data role and is **not in the voting configuration**, the coordination vote count does not decrease. The master can update the routing table, mark missing shards, and allocate copies when resources permit. Cluster health may turn `yellow` or `red` depending on surviving primaries/replicas, but **cluster health is separate from having master election quorum**.
 
-### Tình huống E: tắt nhiều master-eligible node để bảo trì
+### Scenario E: shutting down multiple master-eligible nodes for maintenance
 
-Không nên dừng đồng thời từ **một nửa voting configuration trở lên**. Sau khi thêm hoặc gỡ node master-eligible, voting configuration có thể thay đổi tự động nhưng cần thời gian để cập nhật/commit; phải xác nhận điều phối đã ổn định trước khi tiếp tục gỡ thêm. Trường hợp gỡ nhiều node cùng lúc cần kế hoạch thay đổi voting configuration phù hợp, không coi việc tăng `number_of_replicas` là giải pháp thay thế.
+Avoid stopping **half or more of the voting configuration** simultaneously. After adding or removing a master-eligible node, the voting configuration can update automatically, but it takes time to update and commit; verify that coordination has stabilized before removing another node. Removing multiple nodes at once requires proper voting configuration planning, and increasing `number_of_replicas` is never a substitute.
 
-## 8. Thực hành quan sát qua REST API
+## 8. Hands-on observation via REST API
 
-Bạn cần quyền giám sát cluster thích hợp và endpoint Elasticsearch đang chạy. Các request sau dùng cú pháp **Kibana Dev Tools Console**; đều là request đọc, không thay đổi cấu hình hoặc dữ liệu.
+You need appropriate cluster monitoring permissions and a running Elasticsearch endpoint. The requests below use **Kibana Dev Tools Console** syntax; all are read-only requests that do not modify configuration or data.
 
-### 8.1. Nhận dạng cluster và master hiện tại
+### 8.1. Identify the cluster and current master
 
 ```http
 GET /
@@ -353,134 +353,134 @@ GET /_cat/master?v
 GET /_cat/nodes?v&h=name,ip,node.role,master
 ```
 
-`GET /` thường trả `cluster_name`, `cluster_uuid` và thông tin version. `_cat/master` cho biết node đang được bầu làm master; `_cat/nodes` cho phép quan sát các node và cột `master` (thường dấu `*` ở master hiện tại). Nếu tên node dễ nhầm, hãy đối chiếu **node ID** và địa chỉ thực tế.
+`GET /` typically returns `cluster_name`, `cluster_uuid`, and version info. `_cat/master` shows the currently elected master node; `_cat/nodes` lets you inspect nodes and the `master` column (usually `*` for the current master). If node names could be confusing, cross-check **node IDs** and actual addresses.
 
-Với hai node kết nối tới cùng một cluster, trường `cluster_uuid` của `GET /` phải trùng nhau sau khi cluster đã hình thành. Hai endpoint có cùng `cluster_name` nhưng **khác `cluster_uuid`** là dấu hiệu bạn đang gọi hai cluster riêng biệt.
+For two nodes connected to the same cluster, the `cluster_uuid` returned by `GET /` must match once the cluster has formed. Two endpoints returning the same `cluster_name` but **different `cluster_uuid` values** indicate you are talking to two separate clusters.
 
-### 8.2. Xem trạng thái sức khỏe và thành viên
+### 8.2. Inspect health and membership
 
 ```http
 GET /_cluster/health?pretty
 GET /_nodes?filter_path=nodes.*.name,nodes.*.roles
 ```
 
-`_cluster/health` thể hiện `number_of_nodes`, `number_of_data_nodes`, `active_primary_shards`, `unassigned_shards` và `status`; đây là chỉ số về tình trạng phân bổ shard, **không trực tiếp phản ánh số phiếu quorum**. API `_nodes` cho biết role đang được node khai báo, nhờ đó phân biệt master-eligible node, voting-only node và data-only node.
+`_cluster/health` shows `number_of_nodes`, `number_of_data_nodes`, `active_primary_shards`, `unassigned_shards`, and `status`; these are indicators of shard allocation status and **do not directly reflect quorum votes**. The `_nodes` API reveals each node's declared roles, allowing you to distinguish master-eligible, voting-only, and data-only nodes.
 
-### 8.3. Xem một phần nhỏ cluster state
+### 8.3. Inspect a small slice of cluster state
 
 ```http
 GET /_cluster/state/version,master_node?filter_path=cluster_uuid,version,master_node
 ```
 
-Phản hồi cho biết phiên bản state và ID của elected master trong phiên quan sát. Khi thao tác quản trị metadata thành công, version có thể thay đổi; không nên dựa vào việc version tăng đơn lẻ để kết luận một request cụ thể đã hoàn tất trên mọi node.
+The response reports the state version and the ID of the elected master at the time of observation. When metadata administration operations succeed, the version can change; do not rely solely on a version increment to conclude a specific request has finished across all nodes.
 
-Khi cần kiểm tra **voting configuration** phục vụ điều tra:
+When you need to inspect the **voting configuration** for troubleshooting:
 
 ```http
 GET /_cluster/state/metadata?filter_path=metadata.cluster_coordination.last_committed_config
 ```
 
-Giá trị trả về là các **node ID** trong cấu hình biểu quyết đã commit; đối chiếu với thông tin node để hiểu ai đang có phiếu. Tên field nội bộ có thể thay đổi giữa các phiên bản, vì vậy chỉ dùng cho chẩn đoán có chủ đích. Trong vận hành thường xuyên, tránh thu thập toàn bộ `/_cluster/state`.
+The returned values are the **node IDs** in the last committed voting configuration; cross-reference them with node info to see who holds votes. Internal field names can vary across versions, so use this only for targeted diagnostics. In routine operations, avoid fetching the entire `/_cluster/state`.
 
-### 8.4. Quan sát hàng đợi tác vụ và phân bổ shard
+### 8.4. Inspect pending tasks and shard allocation
 
 ```http
 GET /_cluster/pending_tasks
 GET /_cat/shards?v&h=index,shard,prirep,state,node
 ```
 
-`_cluster/pending_tasks` hữu ích khi thao tác tạo index, cập nhật mapping hoặc phân bổ shard chậm vì các tác vụ cluster state đang chờ xử lý. `_cat/shards` giúp xác định primary/replica đang nằm ở đâu, nhưng bản thân nó không giải thích trực tiếp việc bầu master.
+`_cluster/pending_tasks` is helpful when index creation, mapping updates, or shard allocation are slow because cluster state tasks are queued. `_cat/shards` helps locate primaries and replicas, though it does not directly explain master election.
 
-Ví dụ mẫu khi kiểm tra:
+Example checklist interpretation:
 
-| Dấu hiệu | Điều có thể suy luận | Bước tiếp theo |
+| Symptom | Possible inference | Next step |
 |---|---|---|
-| Có một elected master và quorum đủ | Cluster có đầu mối điều phối hợp lệ | Xem cluster health, shard và các thao tác đang đợi |
-| Không tìm thấy master | Discovery, election hoặc quorum có vấn đề | Đọc log các master-eligible node, kiểm tra voting config và mạng transport |
-| Có master nhưng cluster `yellow` | Primary đang có mặt, một số replica chưa gán | Xem allocation và điều kiện phân bổ replica |
-| Cluster `red` | Ít nhất một primary shard chưa được gán | Kiểm tra shard, allocation và dữ liệu khả dụng |
-| Nhiều pending tasks | Các cập nhật cluster state đang chờ xử lý | Xác định loại task, kích thước metadata và tải master |
+| One elected master and sufficient quorum | Cluster has a valid coordination point | Check cluster health, shards, and pending tasks |
+| No master discovered | Discovery, election, or quorum issue | Read master-eligible node logs, check voting config and transport network |
+| Master present but cluster is `yellow` | Primaries are active, some replicas unassigned | Inspect allocation and replica placement conditions |
+| Cluster is `red` | At least one primary shard is unassigned | Check shards, allocation, and available data |
+| Many pending tasks | Cluster state updates are queued | Identify task types, metadata size, and master load |
 
-## 9. Chẩn đoán cluster không hình thành hoặc node không thể join
+## 9. Diagnosing failure to form a cluster or nodes unable to join
 
-Khi một node mới không thấy cluster, không nên vội chỉnh các giá trị liên quan quorum. Hãy phân loại sự cố theo từng điều kiện:
+When a new node cannot see the cluster, do not rush to tweak quorum-related settings. Classify the problem by condition:
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| `master not discovered yet` | Không tìm đủ peer/voter, cấu hình bootstrap thiếu hoặc mạng bị chia cắt | Kiểm tra `discovery.seed_hosts`, số voter đang sống và log election |
-| Không kết nối được `host:9300` | Sai DNS, sai transport port, firewall/NAT, publish address không tới được | Kiểm tra kết nối trực tiếp và cấu hình network/transport của node |
-| Tên node không khớp khi bootstrap | `cluster.initial_master_nodes` khác `node.name`, ví dụ dùng FQDN lẫn tên ngắn | So sánh chính xác tên trong YAML và log khởi tạo |
-| Kết nối transport bị từ chối | Cấu hình TLS/certificate/ủy quyền giữa các node không tương thích | Kiểm tra log handshake, CA, SAN, chứng chỉ và thiết lập bảo mật |
-| Cùng `cluster.name` nhưng không join | Có thể là hai cluster với `cluster_uuid` khác nhau hoặc khác điều kiện gia nhập | So sánh `GET /` trên từng endpoint và metadata lưu trên node |
-| Node chưa từng vào cluster nhưng đang cấu hình theo kiểu restart | Thiếu cấu hình bootstrap hợp lệ cho cluster mới hoàn toàn | Phân biệt rõ lần khởi tạo đầu tiên và việc join cluster đã tồn tại |
-| Mất master sau thay đổi nhiều node | Không còn quorum hoặc voting configuration chưa cập nhật xong | Kiểm tra danh sách voter trước/sau thao tác, khôi phục đủ node để có quorum |
-| Cluster vẫn có master nhưng tạo index rất chậm | Master quá tải, cluster state lớn hoặc backlog | Xem `/_cluster/pending_tasks`, tài nguyên master và tốc độ publication |
+| `master not discovered yet` | Cannot reach enough peers/voters, missing bootstrap config, or network partition | Check `discovery.seed_hosts`, live voter count, and election logs |
+| Cannot connect to `host:9300` | Wrong DNS, wrong transport port, firewall/NAT, unreachable publish address | Test direct connectivity and node network/transport settings |
+| Node name mismatch during bootstrap | `cluster.initial_master_nodes` differs from `node.name`, e.g., mixing FQDNs and short names | Compare exact names in YAML and startup logs |
+| Transport connection rejected | Incompatible TLS/certificate/authorization settings between nodes | Inspect handshake logs, CA, SANs, certificates, and security settings |
+| Same `cluster.name` but fails to join | Likely two clusters with different `cluster_uuid` values or unmet join conditions | Compare `GET /` on each endpoint and metadata persisted on nodes |
+| Node never joined a cluster but configured as if restarting | Missing valid bootstrap config for a brand-new cluster | Clearly distinguish first-time initialization from joining an existing cluster |
+| Lost master after changing multiple nodes | Lost quorum or voting configuration has not finished updating | Check voter list before/after the change, restore enough nodes for quorum |
+| Cluster has a master but index creation is very slow | Master overloaded, large cluster state, or backlog | Check `/_cluster/pending_tasks`, master resources, and publication speed |
 
-### Quy trình điều tra ngắn
+### Short investigation workflow
 
-1. Đọc log startup/election của **từng master-eligible node**, ghi rõ thời điểm và tên node.
-2. Kiểm tra `cluster.name`, `node.name`, roles và tính tương thích phiên bản.
-3. Kiểm tra `discovery.seed_hosts` trỏ tới **transport endpoint** đúng và có thể kết nối hai chiều; không nhầm với HTTP port `9200`.
-4. Xác định cluster đang **bootstrap lần đầu** hay **khởi động lại/gia nhập**; chỉ trường hợp đầu mới có `cluster.initial_master_nodes`.
-5. Nếu là cluster đã có dữ liệu, kiểm tra **cluster UUID** và trạng thái metadata trên đĩa; giữ nguyên dữ liệu khi chưa xác định được nguyên nhân.
-6. Xác định voting configuration và số voter thực sự còn có thể giao tiếp; kiểm tra có quorum hay chưa.
-7. Khi đã có master, dùng cluster health, shard allocation và pending tasks để xử lý các vấn đề dữ liệu/metadata còn lại.
+1. Read startup/election logs of **every master-eligible node**, noting timestamps and node names.
+2. Check `cluster.name`, `node.name`, roles, and version compatibility.
+3. Verify `discovery.seed_hosts` points to the right **transport endpoints** with two-way connectivity; do not confuse with HTTP port `9200`.
+4. Determine whether the cluster is **bootstrapping for the first time** or **restarting/joining**; only the former should have `cluster.initial_master_nodes`.
+5. If the cluster already holds data, inspect the **cluster UUID** and on-disk metadata state; preserve data until the root cause is identified.
+6. Identify the voting configuration and how many voters can actually communicate; check whether quorum exists.
+7. Once a master is present, use cluster health, shard allocation, and pending tasks to resolve remaining data/metadata issues.
 
-Các thông báo lỗi điều phối liên quan đến cấu hình và giao tiếp trên **transport layer**, còn lỗi gửi Query DSL qua HTTP có thể do quyền, mapping hoặc shard. Cần chẩn đoán đúng tầng trước khi sửa.
+Coordination errors relate to **transport-layer** configuration and communication, whereas errors when sending Query DSL over HTTP may stem from permissions, mappings, or shards. Diagnose at the right layer before making fixes.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Incorrect claim | Accurate understanding |
 |---|---|
-| “Node được đặt role `master` là master hiện tại.” | Role `master` chỉ có nghĩa **master-eligible**; cluster bầu **một elected master**. |
-| “Cluster có 10 node nên quorum là 6.” | Quorum tính từ **voting configuration**, không phải mọi data/ingest node. |
-| “Voting-only node không tham gia cluster state.” | Nó không được bầu làm master nhưng vẫn bỏ phiếu và tham gia các bước publication cần quorum. |
-| “Có replica là đủ để bầu master.” | Replica của shard liên quan dữ liệu, không phải phiếu điều phối. |
-| “`discovery.seed_hosts` là danh sách master được bầu ban đầu.” | Đó là danh sách **địa chỉ peer để discovery**; bootstrap lần đầu dùng `cluster.initial_master_nodes`. |
-| “`cluster.initial_master_nodes` phải giữ mãi để restart.” | Phải **gỡ sau lần bootstrap đầu tiên** và không dùng lại cho cluster đã hình thành. |
-| “Cùng `cluster.name` thì hai cluster tự gộp.” | Mỗi cluster đã hình thành có **cluster UUID** riêng, không thể hợp nhất an toàn chỉ bằng đổi cấu hình tên. |
-| “Mọi truy vấn search đều phải qua elected master.” | Tìm kiếm thường được điều phối trực tiếp giữa node nhận request và các shard; master lo metadata toàn cục. |
-| “`green` chứng minh master không thể bị mất.” | `green` nói về shard allocation tại thời điểm đo; độ bền của quorum và tính sẵn sàng còn phụ thuộc kiến trúc node. |
+| "A node assigned the `master` role is the current master." | The `master` role only means **master-eligible**; the cluster elects **one elected master**. |
+| "The cluster has 10 nodes so quorum is 6." | Quorum is computed from the **voting configuration**, not all data/ingest nodes. |
+| "Voting-only nodes do not participate in cluster state." | They cannot be elected master, yet they still vote and participate in publication steps requiring quorum. |
+| "Having replicas is enough to elect a master." | Shard replicas relate to data, not coordination votes. |
+| "`discovery.seed_hosts` is the list of initially elected masters." | It is a list of **peer addresses for discovery**; initial bootstrapping uses `cluster.initial_master_nodes`. |
+| "`cluster.initial_master_nodes` must stay forever for restarts." | It must be **removed after initial bootstrap** and never reused for an already-formed cluster. |
+| "Sharing `cluster.name` makes two clusters merge automatically." | Each formed cluster has its own **cluster UUID** and cannot be safely merged simply by matching names. |
+| "Every search query must pass through the elected master." | Searches are usually coordinated directly between the receiving node and shards; the master handles global metadata. |
+| "`green` proves the master cannot be lost." | `green` describes shard allocation at measurement time; quorum resilience and availability still depend on node architecture. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Bài 1.** Cluster có ba node master-eligible `A`, `B`, `C`, đang cùng nằm trong voting configuration. Khi `A` bị ngắt kết nối, `B` và `C` có thể bầu master mới không?
+**Exercise 1.** A cluster has three master-eligible nodes `A`, `B`, `C`, all in the voting configuration. When `A` is disconnected, can `B` and `C` elect a new master?
 
-**Gợi ý đáp án:** Có. Quorum là 2/3; `B+C` đủ đa số. Cần giả sử B/C có quyền ứng cử (không phải cả hai đều voting-only) và có thể giao tiếp với nhau.
+**Suggested answer:** Yes. Quorum is 2/3; `B+C` form a majority. This assumes B/C are eligible candidates (not both voting-only) and can communicate with each other.
 
-**Bài 2.** Cluster có một master-eligible node và năm data-only node. Nếu master-eligible node bị dừng, năm data node có thể tự bầu master không?
+**Exercise 2.** A cluster has one master-eligible node and five data-only nodes. If the master-eligible node stops, can the five data nodes elect a master among themselves?
 
-**Gợi ý đáp án:** Không. Data-only node không tham gia voting configuration; cluster phải có master-eligible node đáp ứng điều kiện điều phối.
+**Suggested answer:** No. Data-only nodes do not participate in the voting configuration; the cluster must have master-eligible nodes satisfying coordination requirements.
 
-**Bài 3.** So sánh hai cấu hình:
+**Exercise 3.** Compare these two settings:
 
 ```yaml
 discovery.seed_hosts: ["master-a:9300", "master-b:9300", "master-c:9300"]
 cluster.initial_master_nodes: ["master-a", "master-b", "master-c"]
 ```
 
-**Gợi ý đáp án:** Dòng thứ nhất là danh sách **địa chỉ tìm peer**; dòng thứ hai là **tên node xác định biểu quyết bootstrap lần đầu**. Sau khi cluster đã thành công, giữ discovery nhưng gỡ initial master nodes.
+**Suggested answer:** The first line is a list of **addresses to discover peers**; the second is **node names defining the initial bootstrap voters**. Once the cluster forms successfully, keep discovery but remove initial master nodes.
 
-**Bài 4.** Trong một cluster đã hình thành, `GET /` từ hai endpoint trả cùng `cluster_name` nhưng `cluster_uuid` khác nhau. Đây có phải hai node của cùng một cluster?
+**Exercise 4.** In an already-formed cluster, `GET /` from two endpoints returns the same `cluster_name` but different `cluster_uuid` values. Are these two nodes in the same cluster?
 
-**Gợi ý đáp án:** Không. Đó là dấu hiệu của **hai cluster riêng**, cần kiểm tra cách bootstrap và kết nối; không ép gộp bằng cách xóa metadata.
+**Suggested answer:** No. That indicates **two separate clusters**, requiring investigation of how they were bootstrapped and connected; do not force a merge by deleting metadata.
 
-**Bài 5.** Tình huống `_cluster/health` báo `yellow` nhưng `_cat/master` vẫn có master. Đây là lỗi election hay phân bổ shard?
+**Exercise 5.** `_cluster/health` reports `yellow`, while `_cat/master` still shows a master. Is this an election issue or a shard allocation issue?
 
-**Gợi ý đáp án:** Trước hết là vấn đề **replica shard chưa được gán**. Cluster vẫn có elected master, nên cần kiểm tra phân bổ shard và node chứa dữ liệu.
+**Suggested answer:** Primarily an **unassigned replica shard** issue. The cluster still has an elected master, so inspect shard allocation and data-holding nodes.
 
-**Bài 6.** Vì sao nhiều cập nhật mapping trên hàng nghìn index có thể làm thời gian tạo index và cập nhật cluster settings tăng?
+**Exercise 6.** Why can frequent mapping updates across thousands of indices slow down index creation and cluster setting updates?
 
-**Gợi ý đáp án:** Các thao tác đó thay đổi metadata trong cluster state, cần master xử lý và công bố tới node khác. State lớn và hàng đợi cập nhật dài làm tăng độ trễ phối hợp.
+**Suggested answer:** Those operations modify metadata in the cluster state, which the master must process and publish to other nodes. A large state and long update queue increase coordination latency.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Elastic Docs — Discovery and cluster formation](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation): tổng quan discovery, quorum, election và cluster state.
-- [Elastic Docs — Cluster state](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/cluster-state-overview): nội dung cluster state và quá trình publication/commit.
-- [Elastic Docs — Voting configurations](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-voting): quorum và cấu hình node tham gia bỏ phiếu.
-- [Elastic Docs — Bootstrapping a cluster](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-bootstrap-cluster): nguyên tắc `cluster.initial_master_nodes` chỉ dùng lần đầu.
-- [Elastic Docs — Node roles](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles): master-eligible, dedicated master và voting-only.
-- [Elastic Docs — Discovery and cluster formation settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/discovery-cluster-formation-settings): tham số discovery và bootstrap.
-- [Elastic API — Get the cluster state](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-state): API đọc state và các giới hạn khi sử dụng cho monitoring.
+- [Elastic Docs — Discovery and cluster formation](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation): overview of discovery, quorum, election, and cluster state.
+- [Elastic Docs — Cluster state](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/cluster-state-overview): cluster state contents and the publication/commit process.
+- [Elastic Docs — Voting configurations](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-voting): quorum and configuring voting nodes.
+- [Elastic Docs — Bootstrapping a cluster](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-bootstrap-cluster): the rule that `cluster.initial_master_nodes` is for first-time use only.
+- [Elastic Docs — Node roles](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles): master-eligible, dedicated master, and voting-only nodes.
+- [Elastic Docs — Discovery and cluster formation settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/discovery-cluster-formation-settings): discovery and bootstrap parameters.
+- [Elastic API — Get the cluster state](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-state): state reading API and caveats for monitoring usage.
 
-Hiểu **cluster state** giúp giải thích vì sao thay mapping, tạo index hay phân bổ shard cần sự đồng thuận. Hiểu **master election và quorum** giúp thiết kế cluster chịu lỗi mà không rơi vào quyết định mâu thuẫn. Nắm rõ sự khác nhau giữa **discovery**, **bootstrap lần đầu** và **rejoin cluster** là cơ sở để triển khai, mở rộng và khôi phục Elasticsearch an toàn.
+Understanding **cluster state** explains why mapping changes, index creation, and shard allocation require consensus. Understanding **master election and quorum** helps you design fault-tolerant clusters without conflicting decisions. Knowing the difference between **discovery**, **initial bootstrap**, and **cluster rejoin** is fundamental to deploying, scaling, and recovering Elasticsearch safely.

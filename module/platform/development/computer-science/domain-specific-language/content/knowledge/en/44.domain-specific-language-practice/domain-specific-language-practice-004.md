@@ -1,16 +1,16 @@
-# Thiết kế cú pháp cho DSL
+# Designing Syntax for a DSL
 
-Cú pháp là phần người dùng nhìn thấy và viết trực tiếp khi sử dụng một DSL (*Domain-Specific Language*). Nó quyết định cách biểu diễn biểu thức, câu lệnh, khai báo, dữ liệu và cấu trúc nghiệp vụ. Một cú pháp tốt giúp người dùng diễn đạt đúng ý định, đọc lại chương trình dễ dàng và nhận biết lỗi nhanh chóng.
+Syntax is the part users see and write directly when using a DSL (*Domain-Specific Language*). It determines how expressions, statements, declarations, data, and business structures are represented. Good syntax helps users express intent accurately, read programs back easily, and spot errors quickly.
 
-**Thiết kế cú pháp** (*syntax design*) là quá trình lựa chọn ký hiệu, từ khóa, cấu trúc câu lệnh, quy tắc kết hợp và cách tổ chức chương trình để biểu diễn các khái niệm của domain. Công việc này bao gồm cả lexical syntax như identifier, literal và comment, lẫn grammar syntax như expression, statement, block và declaration.
+**Syntax design** is the process of choosing symbols, keywords, statement structures, combination rules, and program organization to represent domain concepts. This work includes both lexical syntax such as identifiers, literals, and comments, and grammar syntax such as expressions, statements, blocks, and declarations.
 
-Ví dụ, cùng một quy tắc giảm giá có thể được biểu diễn theo nhiều cách:
+For example, the same discount rule can be represented in several ways:
 
 ```text
 if order.total >= 1000000 then order.discount = 0.1
 ```
 
-Hoặc:
+Or:
 
 ```text
 rule "large-order-discount" {
@@ -19,7 +19,7 @@ rule "large-order-discount" {
 }
 ```
 
-Hoặc dạng khai báo:
+Or in declarative form:
 
 ```text
 discount "large-order" {
@@ -28,74 +28,74 @@ discount "large-order" {
 }
 ```
 
-Mỗi cách có ưu điểm khác nhau. Cú pháp thứ nhất ngắn gọn, cách thứ hai thể hiện rõ điều kiện và hành động, cách thứ ba gần với cấu hình nghiệp vụ. Việc lựa chọn cần dựa trên mục tiêu, người dùng, độ phức tạp và cách DSL sẽ được mở rộng.
+Each approach has different strengths. The first syntax is concise, the second clearly shows condition and action, and the third is close to business configuration. The choice should be based on goals, users, complexity, and how the DSL will be extended.
 
-## 1. Mục tiêu của thiết kế cú pháp
+## 1. Goals of syntax design
 
-Một DSL thường có nhóm người dùng và domain cụ thể. Cú pháp nên hỗ trợ họ biểu đạt công việc tự nhiên, nhưng vẫn đủ chính xác để parser và runtime hiểu một nghĩa duy nhất.
+A DSL usually has a specific user group and domain. Syntax should help them express their work naturally, yet remain precise enough for the parser and runtime to interpret unambiguously.
 
-Các mục tiêu chính:
+Key goals:
 
-- **Readability:** chương trình dễ đọc và dễ review.
-- **Writability:** người dùng có thể viết mà không phải nhớ quá nhiều ký hiệu.
-- **Consistency:** cùng một khái niệm được viết theo cùng một quy tắc.
-- **Unambiguity:** một chương trình hợp lệ có cách parse rõ ràng.
-- **Error locality:** lỗi được phát hiện gần vị trí gây ra.
-- **Extensibility:** có thể thêm tính năng mà không phá cấu trúc cũ.
-- **Toolability:** hỗ trợ formatter, editor, completion và source mapping.
-- **Domain fit:** từ vựng và cấu trúc phản ánh khái niệm nghiệp vụ.
-- **Compatibility:** thay đổi cú pháp có thể được version hóa và migration.
+- **Readability:** programs are easy to read and review.
+- **Writability:** users can write without memorizing too many symbols.
+- **Consistency:** the same concept is written following the same rule.
+- **Unambiguity:** a valid program has a clear parse.
+- **Error locality:** errors are detected close to the causing location.
+- **Extensibility:** features can be added without breaking old structures.
+- **Toolability:** supports formatters, editors, completion, and source mapping.
+- **Domain fit:** vocabulary and structure reflect business concepts.
+- **Compatibility:** syntax changes can be versioned and migrated.
 
-Không thể tối đa hóa tất cả mục tiêu cùng lúc. Ví dụ, cú pháp rất ngắn có thể khó đọc; cú pháp rất tường minh có thể dài. Thiết kế cần cân bằng theo người dùng và loại chương trình.
+Not all goals can be maximized simultaneously. For instance, very terse syntax can be hard to read; very explicit syntax can be verbose. Design must balance according to users and program types.
 
-## 2. Bắt đầu từ domain và người dùng
+## 2. Starting from the domain and users
 
-Trước khi chọn ký hiệu, hãy xác định ai sẽ viết DSL và họ đang giải quyết công việc nào.
+Before choosing symbols, identify who will write the DSL and what tasks they are solving.
 
-Người dùng có thể là:
+Users may be:
 
-- Developer tích hợp DSL vào ứng dụng.
-- Chuyên gia nghiệp vụ viết rule.
-- Data analyst tạo query.
-- Operator cấu hình workflow.
-- Administrator quản lý policy.
-- Người dùng cuối chỉnh sửa template đơn giản.
+- Developers integrating the DSL into an application.
+- Domain experts writing rules.
+- Data analysts creating queries.
+- Operators configuring workflows.
+- Administrators managing policies.
+- End users editing simple templates.
 
-Mỗi nhóm có mức độ quen thuộc với lập trình khác nhau. Một DSL dành cho developer có thể dùng expression, generic type và function call. Một DSL cho chuyên gia nghiệp vụ có thể ưu tiên block khai báo, vocabulary domain và form-based editing.
+Each group has a different familiarity with programming. A DSL for developers may use expressions, generic types, and function calls. A DSL for domain experts may favor declarative blocks, domain vocabulary, and form-based editing.
 
 ### Task analysis
 
-Thu thập các tác vụ phổ biến:
+Collect common tasks:
 
-- Viết một điều kiện.
-- Kết hợp nhiều điều kiện.
-- Khai báo biến.
-- Gọi hàm.
-- Định nghĩa rule.
-- Xử lý ngoại lệ.
-- Import module.
-- Cấu hình output.
-- Đọc lỗi và sửa source.
+- Writing a condition.
+- Combining multiple conditions.
+- Declaring variables.
+- Calling functions.
+- Defining rules.
+- Handling exceptions.
+- Importing modules.
+- Configuring outputs.
+- Reading errors and fixing source.
 
-Từ mỗi tác vụ, tạo ví dụ ngắn. Những cấu trúc xuất hiện thường xuyên nên có cú pháp thuận tiện và nhất quán.
+From each task, create short examples. Frequently occurring constructs should have convenient, consistent syntax.
 
-## 3. Chọn phong cách cú pháp
+## 3. Choosing a syntax style
 
-Một số phong cách thường gặp.
+Some common styles.
 
-### Cú pháp dạng expression
+### Expression-oriented syntax
 
-Phù hợp khi DSL chủ yếu mô tả công thức hoặc phép tính:
+Fits when the DSL mainly describes formulas or calculations:
 
 ```text
 price * quantity * (1 - discountRate)
 ```
 
-Ưu điểm là ngắn và dễ kết hợp với host language. Hạn chế là khó biểu diễn workflow hoặc nhiều bước có trạng thái.
+The advantage is brevity and ease of composition with the host language. The limitation is difficulty representing workflows or multi-step stateful logic.
 
-### Cú pháp dạng statement
+### Statement-oriented syntax
 
-Phù hợp khi có sequence, assignment và control flow:
+Fits when there are sequences, assignments, and control flow:
 
 ```text
 let total = price * quantity
@@ -104,9 +104,9 @@ if total > limit {
 }
 ```
 
-### Cú pháp dạng block khai báo
+### Declarative block syntax
 
-Phù hợp cho rule, policy và cấu hình:
+Fits rules, policies, and configurations:
 
 ```text
 policy "refund" {
@@ -116,9 +116,9 @@ policy "refund" {
 }
 ```
 
-### Cú pháp dạng bảng
+### Tabular syntax
 
-Phù hợp khi người dùng cần nhìn nhiều tổ hợp điều kiện và kết quả:
+Fits when users need to see many combinations of conditions and results:
 
 ```text
 decision-table "discount" {
@@ -129,9 +129,9 @@ decision-table "discount" {
 }
 ```
 
-### Cú pháp dạng pipeline
+### Pipeline syntax
 
-Phù hợp với transformation hoặc xử lý dữ liệu theo chuỗi:
+Fits transformations or chained data processing:
 
 ```text
 orders
@@ -140,46 +140,46 @@ orders
     |> sum(order.total)
 ```
 
-Một DSL có thể kết hợp nhiều phong cách, nhưng cần quy tắc nhất quán để người dùng không phải học nhiều cách biểu diễn cùng một khái niệm.
+A DSL can combine multiple styles, yet needs consistent rules so users do not have to learn multiple ways to express the same concept.
 
-## 4. Từ vựng và naming conventions
+## 4. Vocabulary and naming conventions
 
-Cú pháp bắt đầu từ token: keyword, identifier, operator, literal, delimiter và comment.
+Syntax starts from tokens: keywords, identifiers, operators, literals, delimiters, and comments.
 
-### Keyword
+### Keywords
 
-Keyword là từ dành riêng cho cấu trúc ngôn ngữ như if, rule, function, match hoặc import.
+Keywords are words reserved for language constructs like if, rule, function, match, or import.
 
-Cần quyết định keyword là:
+Decide whether keywords are:
 
-- **Reserved:** không được dùng làm identifier.
-- **Contextual:** chỉ có ý nghĩa đặc biệt trong một vị trí grammar nhất định.
+- **Reserved:** cannot be used as identifiers.
+- **Contextual:** carry special meaning only in a specific grammar position.
 
-Reserved keyword giúp parser đơn giản nhưng làm giảm không gian tên của người dùng. Contextual keyword linh hoạt hơn nhưng có thể làm grammar phức tạp.
+Reserved keywords keep the parser simple but shrink the user's namespace. Contextual keywords are more flexible but can complicate the grammar.
 
-### Identifier
+### Identifiers
 
-Identifier cần có quy tắc về:
+Identifiers need rules for:
 
-- Ký tự bắt đầu.
-- Ký tự tiếp theo.
+- Starting characters.
+- Subsequent characters.
 - Unicode.
-- Phân biệt hoa/thường.
-- Quy tắc normalization.
+- Case sensitivity.
+- Normalization rules.
 - Reserved words.
-- Naming convention.
+- Naming conventions.
 
-Ví dụ, DSL có thể dùng camelCase cho variable và PascalCase cho type, hoặc để người dùng tự chọn nhưng formatter chuẩn hóa.
+For example, the DSL might use camelCase for variables and PascalCase for types, or let users choose while the formatter normalizes.
 
 ### Naming consistency
 
-Nếu một cấu trúc dùng when/then, không nên dùng condition/action cho cùng ý nghĩa ở một nơi khác mà không có lý do. Từ khóa cần có semantics ổn định và dễ dự đoán.
+If one construct uses when/then, do not use condition/action for the same meaning elsewhere without good reason. Keywords need stable, predictable semantics.
 
-## 5. Literal và cách biểu diễn giá trị
+## 5. Literals and value representation
 
-Literal là giá trị được viết trực tiếp trong source.
+Literals are values written directly in source.
 
-Các loại phổ biến:
+Common types:
 
 ```text
 42
@@ -193,21 +193,21 @@ null
 { name: "Ada", active: true }
 ```
 
-Cần xác định:
+Determine:
 
-- Integer literal hỗ trợ decimal, hexadecimal hay binary?
-- Numeric separator có được phép không?
-- Decimal có suffix hoặc scale không?
-- String dùng dấu nháy đơn, đôi hay cả hai?
-- Escape sequence gồm những gì?
-- Multiline string được viết thế nào?
-- Date/time literal có format nào?
-- Collection literal phân biệt list và set ra sao?
-- Object literal có cho phép key không quoted không?
+- Do integer literals support decimal, hexadecimal, or binary?
+- Are numeric separators allowed?
+- Do decimals have suffixes or scales?
+- Do strings use single quotes, double quotes, or both?
+- Which escape sequences are supported?
+- How are multiline strings written?
+- What formats do date/time literals use?
+- How do collection literals distinguish lists and sets?
+- Do object literals allow unquoted keys?
 
 ### Numeric literals
 
-Ví dụ:
+Examples:
 
 ```text
 1000
@@ -217,17 +217,17 @@ Ví dụ:
 1.25e3
 ```
 
-Nếu hỗ trợ nhiều dạng, parser và formatter cần thống nhất cách hiển thị. Với DSL tài chính, Decimal literal cần có semantics rõ về precision và rounding.
+If multiple forms are supported, the parser and formatter must agree on display conventions. For financial DSLs, Decimal literals need clear semantics for precision and rounding.
 
 ### String literals
 
-String syntax cần xác định escape cho quote, newline, tab, Unicode và backslash. Nếu hỗ trợ raw string hoặc template string, cần tránh ambiguity với các delimiter khác.
+String syntax needs to define escapes for quotes, newlines, tabs, Unicode, and backslashes. If raw strings or template strings are supported, avoid ambiguity with other delimiters.
 
-## 6. Operator và ký hiệu
+## 6. Operators and symbols
 
-Operator biểu diễn phép toán hoặc quan hệ.
+Operators express computations or relationships.
 
-Các nhóm thường gặp:
+Common groups:
 
 - Arithmetic: +, -, *, /, %.
 - Comparison: ==, !=, <, <=, >, >=.
@@ -236,76 +236,76 @@ Các nhóm thường gặp:
 - Membership: in.
 - Null handling: ??, ?.
 - Pipeline: |>.
-- Range: .. hoặc ..=.
+- Range: .. or ..=.
 
-Không nên chọn ký hiệu chỉ vì ngắn. Operator cần dễ đọc, không xung đột với token khác và phù hợp với domain.
+Do not pick symbols merely for brevity. Operators must be readable, avoid conflicting with other tokens, and fit the domain.
 
-### Word operators và symbolic operators
+### Word operators and symbolic operators
 
-So sánh:
+Compare:
 
 ```text
 isActive and hasPermission
 ```
 
-với:
+with:
 
 ```text
 isActive && hasPermission
 ```
 
-Từ khóa and dễ đọc với người dùng nghiệp vụ. Ký hiệu && quen thuộc với developer. Một DSL có thể hỗ trợ một hoặc cả hai, nhưng nếu hỗ trợ cả hai thì cần định nghĩa chính xác và formatter nên chọn một dạng canonical.
+The keyword and is easy to read for business users. The symbol && is familiar to developers. A DSL can support one or both, though if both are supported they must be precisely defined and the formatter should choose one canonical form.
 
-## 7. Precedence và associativity
+## 7. Precedence and associativity
 
-Khi một expression có nhiều operator, parser cần biết operator nào được nhóm trước.
+When an expression has multiple operators, the parser must know which operator groups first.
 
-Ví dụ:
+Example:
 
 ```text
 2 + 3 * 4
 ```
 
-Nếu multiplication có precedence cao hơn addition, kết quả là 14.
+If multiplication has higher precedence than addition, the result is 14.
 
-Associativity xác định cách nhóm các operator cùng precedence:
+Associativity determines how operators of equal precedence group:
 
 ```text
 20 - 5 - 2
 ```
 
-Nếu phép trừ kết hợp trái, biểu thức là (20 - 5) - 2 và kết quả bằng 13. Nếu kết hợp phải, kết quả sẽ khác.
+If subtraction is left-associative, the expression is (20 - 5) - 2 and evaluates to 13. If right-associative, the result differs.
 
-Một bảng precedence có thể là:
+A precedence table might be:
 
-| Mức | Operator | Associativity |
+| Level | Operator | Associativity |
 |---:|---|---|
-| Cao | Function call, member access | Trái |
-|  | Unary +, -, not | Phải |
-|  | *, /, % | Trái |
-|  | +, - | Trái |
-|  | <, <=, >, >= | Không kết hợp hoặc theo policy |
-|  | ==, != | Không kết hợp hoặc theo policy |
-|  | and | Trái |
-| Thấp | or | Trái |
+| High | Function call, member access | Left |
+|  | Unary +, -, not | Right |
+|  | *, /, % | Left |
+|  | +, - | Left |
+|  | <, <=, >, >= | Non-associative or per policy |
+|  | ==, != | Non-associative or per policy |
+|  | and | Left |
+| Low | or | Left |
 
-Bảng thực tế cần phù hợp với grammar của DSL. Không nên để cùng một operator có precedence khác nhau ở những context không rõ ràng.
+The actual table must match the DSL grammar. Do not let the same operator have different precedence in unclear contexts.
 
 ### Parentheses
 
-Parentheses cho phép người dùng biểu diễn grouping tường minh:
+Parentheses allow users to express explicit grouping:
 
 ```text
 (2 + 3) * 4
 ```
 
-Cần hỗ trợ parentheses nhất quán trong expression và tránh để chúng có nghĩa khác nhau ở các construct không liên quan.
+Support parentheses consistently in expressions and avoid giving them unrelated meanings in other constructs.
 
-## 8. Grammar và cấu trúc câu lệnh
+## 8. Grammar and statement structure
 
-Grammar định nghĩa cách token kết hợp thành chương trình.
+Grammar defines how tokens combine into programs.
 
-Một grammar nhỏ có thể bắt đầu từ:
+A small grammar might start from:
 
 ```text
 Program     ::= Statement*
@@ -315,19 +315,19 @@ IfStatement ::= "if" Expression Block ("else" Block)?
 Block       ::= "{" Statement* "}"
 ```
 
-Grammar nên phản ánh syntax đã được quyết định, không nên cố nhồi mọi semantics vào parser. Các quy tắc về tên tồn tại, type compatibility hoặc quyền truy cập thường thuộc semantic analysis.
+The grammar should reflect decided syntax and should not cram all semantics into the parser. Rules about name existence, type compatibility, or permissions normally belong to semantic analysis.
 
 ### Expression grammar
 
-Expression grammar cần xử lý precedence và associativity. Có thể dùng precedence climbing, Pratt parser hoặc grammar phân tầng theo operator levels.
+Expression grammar must handle precedence and associativity. Precedence climbing, Pratt parsers, or stratified operator-level grammars can be used.
 
 ### Statement grammar
 
-Statement thường có side effect hoặc điều khiển luồng. Cần phân biệt expression trả value với statement chỉ thực hiện hành động nếu điều đó quan trọng với type system.
+Statements typically have side effects or control flow. Distinguish expressions that return values from statements that only perform actions if that distinction matters to the type system.
 
-## 9. Delimiters và block structure
+## 9. Delimiters and block structure
 
-DSL có thể dùng braces, indentation hoặc keyword kết thúc block.
+A DSL can use braces, indentation, or closing keywords for blocks.
 
 ### Braces
 
@@ -339,7 +339,7 @@ if condition {
 }
 ```
 
-Ưu điểm là cấu trúc rõ và ít phụ thuộc whitespace. Hạn chế là nhiều dấu ngoặc có thể làm code dài.
+The advantage is clear structure and low whitespace sensitivity. The drawback is that many braces can make code verbose.
 
 ### Indentation-sensitive syntax
 
@@ -350,7 +350,7 @@ else:
     reject()
 ```
 
-Ưu điểm là gần với cách trình bày tự nhiên và giảm dấu ngoặc. Hạn chế là lexer cần xử lý INDENT/DEDENT, tab và spaces.
+The advantage is closeness to natural layout and fewer braces. The drawback is that the lexer must handle INDENT/DEDENT, tabs, and spaces.
 
 ### Keyword delimiters
 
@@ -362,69 +362,69 @@ else
 end
 ```
 
-Cách này tường minh nhưng có thể dài khi nesting nhiều.
+This approach is explicit yet can become verbose with deep nesting.
 
-Chọn một mô hình block chính và quy định rõ newline, semicolon, indentation và empty block. Trộn nhiều mô hình mà không có quy tắc nhất quán sẽ làm người dùng khó đoán parser.
+Choose one primary block model and define rules for newlines, semicolons, indentation, and empty blocks clearly. Mixing multiple models without consistent rules makes the parser hard for users to predict.
 
-## 10. Whitespace, newline và semicolon
+## 10. Whitespace, newlines, and semicolons
 
-Cần quyết định whitespace có ý nghĩa hay chỉ dùng để tách token.
+Decide whether whitespace is significant or merely separates tokens.
 
-Các câu hỏi:
+Questions:
 
-- Newline có kết thúc statement không?
-- Có cần semicolon không?
-- Có cho phép nhiều statement trên một dòng không?
-- Continuation line được nhận diện thế nào?
-- Tab và spaces có tương đương không?
-- Blank line có ý nghĩa không?
-- Comment có ảnh hưởng newline handling không?
+- Do newlines terminate statements?
+- Are semicolons required?
+- Are multiple statements allowed on one line?
+- How are continuation lines recognized?
+- Are tabs and spaces equivalent?
+- Do blank lines carry meaning?
+- Do comments affect newline handling?
 
-Ví dụ:
+Example:
 
 ```text
 let total = price * quantity
 let tax = total * 0.1
 ```
 
-Nếu newline kết thúc statement, parser cần quy tắc continuation khi expression kéo dài qua nhiều dòng.
+If newlines terminate statements, the parser needs continuation rules when an expression spans multiple lines.
 
-Không nên để một newline tùy ý làm thay đổi semantics nếu người dùng có thể format lại code mà không nhận ra.
+Never let an arbitrary newline change semantics if users might reformat code without realizing it.
 
-## 11. Comments và documentation syntax
+## 11. Comments and documentation syntax
 
-Comment giúp giải thích ý định mà không ảnh hưởng execution.
+Comments explain intent without affecting execution.
 
-Các kiểu thường gặp:
+Common styles:
 
 ```text
-// Comment một dòng
+// Single-line comment
 
-# Comment theo phong cách shell
+# Shell-style comment
 
 /*
-   Comment nhiều dòng
+   Multi-line comment
 */
 ```
 
-Không nhất thiết hỗ trợ mọi kiểu. Chọn một quy ước nhất quán và xác định comment có thể lồng nhau hay không.
+Supporting every style is unnecessary. Choose one consistent convention and determine whether comments can nest.
 
-Documentation comment có thể gắn với declaration:
+Documentation comments can attach to declarations:
 
 ```text
-/// Tính phí giao hàng theo khu vực.
+/// Calculates shipping fee by region.
 function shippingFee(order: Order): Money {
     ...
 }
 ```
 
-Nếu hỗ trợ documentation comments, cần định nghĩa cách liên kết comment với declaration và cách sinh API reference.
+If documentation comments are supported, define how comments bind to declarations and how API references are generated.
 
-## 12. Syntax cho declaration, function và module
+## 12. Syntax for declarations, functions, and modules
 
-DSL có thể cần khai báo biến, function, type, module hoặc rule.
+A DSL may need declarations for variables, functions, types, modules, or rules.
 
-Ví dụ:
+Example:
 
 ```text
 let taxRate: Decimal = 0.1
@@ -440,25 +440,25 @@ module pricing {
 }
 ```
 
-Cần nhất quán về:
+Maintain consistency on:
 
-- Thứ tự tên, type và parameter.
-- Dấu phân cách giữa parameter.
-- Required/default argument.
-- Return type.
+- Order of names, types, and parameters.
+- Parameter separators.
+- Required/default arguments.
+- Return types.
 - Visibility.
 - Export/import.
-- Generic parameter.
-- Annotation hoặc metadata.
-- Body expression hay block.
+- Generic parameters.
+- Annotations or metadata.
+- Expression bodies vs. block bodies.
 
-Nếu DSL chỉ dành cho cấu hình, có thể không cần function hoặc module đầy đủ. Tránh thêm construct chỉ vì ngôn ngữ lập trình tổng quát thường có chúng.
+If the DSL is purely for configuration, full functions or modules may not be needed. Avoid adding constructs merely because general-purpose programming languages have them.
 
-## 13. Syntax cho domain constructs
+## 13. Syntax for domain constructs
 
-Một DSL có thể có construct chuyên biệt như rule, workflow, query hoặc policy.
+A DSL can have specialized constructs such as rules, workflows, queries, or policies.
 
-Ví dụ rule:
+Rule example:
 
 ```text
 rule "high-risk-order" {
@@ -467,7 +467,7 @@ rule "high-risk-order" {
 }
 ```
 
-Ví dụ workflow:
+Workflow example:
 
 ```text
 workflow "refund" {
@@ -478,7 +478,7 @@ workflow "refund" {
 }
 ```
 
-Ví dụ query:
+Query example:
 
 ```text
 from orders
@@ -487,13 +487,13 @@ select customerId, total
 order by total desc
 ```
 
-Domain construct nên làm nổi bật khái niệm quan trọng và giảm boilerplate. Nhưng cần giữ semantics rõ: thứ tự thực thi, default behavior, error path, permission và output type.
+Domain constructs should highlight important concepts and reduce boilerplate. Yet semantics must stay clear: execution order, default behavior, error paths, permissions, and output types.
 
-## 14. Syntax cho type và schema
+## 14. Syntax for types and schemas
 
-Nếu DSL có type system, syntax cần mô tả type rõ ràng mà không gây quá nhiều nhiễu.
+If the DSL has a type system, syntax must describe types clearly without introducing excessive noise.
 
-Ví dụ:
+Example:
 
 ```text
 type Customer {
@@ -503,25 +503,25 @@ type Customer {
 }
 ```
 
-Cần xác định cách viết:
+Specify how to write:
 
-- Primitive type.
-- Optional và nullable type.
-- Generic type.
-- Union và intersection.
-- Record và tuple.
-- Enum.
-- Function type.
-- Type alias.
-- Constraint như min/max hoặc pattern.
+- Primitive types.
+- Optional and nullable types.
+- Generic types.
+- Unions and intersections.
+- Records and tuples.
+- Enums.
+- Function types.
+- Type aliases.
+- Constraints like min/max or patterns.
 
-Không nên để cùng một dấu ? có nhiều nghĩa khó phân biệt, chẳng hạn vừa optional field vừa nullable type mà không có quy tắc rõ.
+Do not let the same `?` symbol carry multiple hard-to-distinguish meanings, such as both optional field and nullable type without clear rules.
 
-## 15. Syntax cho pattern matching và destructuring
+## 15. Syntax for pattern matching and destructuring
 
-Pattern matching giúp xử lý nhiều dạng dữ liệu theo cấu trúc.
+Pattern matching helps handle multiple data shapes structurally.
 
-Ví dụ:
+Example:
 
 ```text
 match result {
@@ -530,23 +530,23 @@ match result {
 }
 ```
 
-Cần xác định:
+Determine:
 
-- Pattern có exhaustive không?
-- Case được đánh giá theo thứ tự nào?
-- Có guard condition không?
-- Wildcard pattern viết thế nào?
-- Destructuring có tạo binding mới không?
-- Pattern có thể gọi function không?
-- Có cho phép pattern trùng hoặc unreachable không?
+- Must patterns be exhaustive?
+- In what order are cases evaluated?
+- Are guard conditions supported?
+- How are wildcard patterns written?
+- Does destructuring introduce new bindings?
+- Can patterns call functions?
+- Are duplicate or unreachable patterns allowed?
 
-Syntax nên làm rõ khác biệt giữa pattern binding và expression comparison.
+Syntax should clarify the difference between pattern binding and expression comparison.
 
-## 16. Annotation và metadata
+## 16. Annotations and metadata
 
-Annotation có thể bổ sung metadata mà không làm thay đổi cấu trúc chính.
+Annotations can supply metadata without altering the core structure.
 
-Ví dụ:
+Example:
 
 ```text
 @Deprecated(replacement = "dateFromParts")
@@ -558,15 +558,15 @@ rule "approve-expense" {
 }
 ```
 
-Cần xác định annotation áp dụng lên declaration nào, thứ tự annotation, cách truyền argument và annotation nào được compiler kiểm tra.
+Specify which declarations annotations apply to, annotation ordering, argument passing, and which annotations the compiler validates.
 
-Không nên dùng annotation để giấu một phần lớn semantics. Nếu behavior quan trọng, nên thể hiện bằng construct hoặc metadata rõ ràng có documentation.
+Do not use annotations to hide major semantics. If behavior is important, express it via clear, documented constructs or metadata.
 
-## 17. Error recovery và diagnostics
+## 17. Error recovery and diagnostics
 
-Syntax design cần tính đến trường hợp người dùng đang viết dở hoặc viết sai.
+Syntax design must account for incomplete or erroneous user input.
 
-Ví dụ:
+Example:
 
 ```text
 rule "discount" {
@@ -575,93 +575,93 @@ rule "discount" {
 }
 ```
 
-Parser nên có khả năng phát diagnostic tại vị trí gần lỗi và tiếp tục phân tích phần sau nếu có thể.
+The parser should emit diagnostics near the error location and continue analyzing subsequent parts if possible.
 
-Một diagnostic tốt thường có:
+A good diagnostic usually includes:
 
-- Error code ổn định.
+- Stable error code.
 - Severity.
 - Source range.
-- Expected token hoặc construct.
-- Actual token nếu phù hợp.
-- Gợi ý sửa khi có cơ sở.
-- Context đủ để editor hiển thị.
+- Expected token or construct.
+- Actual token if helpful.
+- Fix suggestions when well-founded.
+- Enough context for the editor to display.
 
-Error recovery cần tránh tạo quá nhiều lỗi dây chuyền từ một lỗi gốc. Nếu thiếu dấu đóng block, parser có thể đồng bộ tại keyword hoặc delimiter tiếp theo theo quy tắc đã thiết kế.
+Error recovery must avoid producing a cascade of errors from a single root mistake. If a closing block delimiter is missing, the parser can synchronize at the next keyword or delimiter according to designed rules.
 
-## 18. Syntax và tooling
+## 18. Syntax and tooling
 
-Cú pháp không chỉ được dùng trong parser. Nó còn được sử dụng bởi:
+Syntax is used not only by the parser. It is also used by:
 
 - Syntax highlighting.
 - Auto-completion.
-- Formatter.
-- Language server.
+- Formatters.
+- Language servers.
 - Go to definition.
-- Rename symbol.
+- Symbol renaming.
 - Refactoring.
-- Debugger.
+- Debuggers.
 - Source maps.
-- Documentation generator.
+- Documentation generators.
 
-Một cú pháp quá phụ thuộc ngữ cảnh có thể khó highlight hoặc completion. Một cấu trúc có nhiều cách viết tương đương có thể làm formatter khó tạo output canonical.
+Overly context-dependent syntax can be hard to highlight or complete. Constructs with many equivalent forms can make it hard for a formatter to produce canonical output.
 
 ### Formatter
 
-Formatter nên tạo một dạng trình bày chuẩn:
+A formatter should produce a standard layout:
 
 - Indentation.
-- Spaces quanh operator.
+- Spaces around operators.
 - Line breaks.
 - Quote style.
-- Trailing comma.
-- Ordering nếu semantics cho phép.
-- Parentheses cần thiết.
+- Trailing commas.
+- Ordering if semantics permit.
+- Necessary parentheses.
 
-Formatter không được thay đổi semantics. Nếu có nhiều cách viết hợp lệ, formatter giúp giảm khác biệt không cần thiết trong code review.
+A formatter must never alter semantics. When multiple valid forms exist, a formatter reduces unnecessary diffs in code reviews.
 
-## 19. Unicode và identifier
+## 19. Unicode and identifiers
 
-DSL có thể cho phép identifier Unicode để hỗ trợ domain hoặc ngôn ngữ tự nhiên. Cần quy định:
+A DSL may allow Unicode identifiers to support domains or natural languages. Specify:
 
-- Ký tự nào hợp lệ ở đầu và giữa identifier.
-- Có normalize Unicode không.
-- Identifier có phân biệt hoa/thường không.
-- Có cho phép chữ có dấu không.
-- Confusable characters được xử lý ra sao.
-- Source offset tính theo byte, code point hay UTF-16 unit.
-- Formatter và language server dùng cùng quy ước không.
+- Which characters are valid at the start and middle of an identifier.
+- Whether Unicode is normalized.
+- Whether identifiers are case-sensitive.
+- Whether accented characters are allowed.
+- How confusable characters are handled.
+- Whether source offsets are measured in bytes, code points, or UTF-16 units.
+- Whether the formatter and language server follow the same convention.
 
-Ví dụ:
+Example:
 
 ```text
 let kháchHàng = customer
 let giáTrị = 100
 ```
 
-Unicode identifier có thể cải thiện trải nghiệm cho một số nhóm, nhưng cũng tạo rủi ro nhầm ký tự giống hình dạng. Với DSL có yêu cầu bảo mật cao, có thể cần cảnh báo confusable identifier hoặc giới hạn script mixing.
+Unicode identifiers can improve experience for some groups, yet introduce risks of visually similar characters. For high-security DSLs, consider warning on confusable identifiers or restricting script mixing.
 
-## 20. Syntax evolution và compatibility
+## 20. Syntax evolution and compatibility
 
-Sau khi phát hành, syntax trở thành contract mà chương trình cũ phụ thuộc.
+Once released, syntax becomes a contract that existing programs depend on.
 
-Khi thay đổi, cần xem:
+When making changes, consider:
 
-- Keyword mới có trùng identifier cũ không?
-- Operator mới có làm đổi precedence không?
-- Grammar mới có parse source cũ theo cách khác không?
-- Formatter có đổi output hàng loạt không?
-- Có cần language version mới không?
-- Có migration tool không?
-- Có deprecation window không?
+- Does a new keyword collide with old identifiers?
+- Does a new operator alter precedence?
+- Does the new grammar parse old source differently?
+- Does the formatter rewrite output en masse?
+- Is a new language version needed?
+- Is there a migration tool?
+- Is there a deprecation window?
 
 ### Contextual keywords
 
-Một cách giảm breaking change là dùng contextual keyword thay vì reserved keyword khi phù hợp. Tuy nhiên, cách này tăng độ phức tạp parser và có thể làm error message khó hiểu.
+One way to reduce breaking changes is using contextual keywords instead of reserved keywords where appropriate. However, this increases parser complexity and can make error messages harder to understand.
 
 ### Language version
 
-Có thể gắn source với language version:
+Source can be tagged with a language version:
 
 ```text
 language "2.5"
@@ -671,65 +671,65 @@ rule "discount" {
 }
 ```
 
-Compiler có thể chọn grammar và semantics tương ứng. Cần xác định default version cho source mới và cách xử lý source thiếu version metadata.
+The compiler can select the matching grammar and semantics. Define a default version for new source and how source missing version metadata is handled.
 
-## 21. Syntax và security
+## 21. Syntax and security
 
-Cú pháp có thể mở hoặc hạn chế khả năng của chương trình.
+Syntax can enable or restrict program capabilities.
 
-Các câu hỏi:
+Questions:
 
-- Có cho phép dynamic evaluation không?
-- Có thể gọi function tùy ý không?
-- Có construct truy cập filesystem hoặc network không?
-- Identifier có thể trỏ tới class hoặc module tùy ý không?
-- String interpolation có thể thực thi expression không?
-- Macro expansion có giới hạn không?
-- Parser có giới hạn độ sâu và kích thước input không?
+- Is dynamic evaluation permitted?
+- Can arbitrary functions be called?
+- Are there constructs accessing the filesystem or network?
+- Can identifiers point to arbitrary classes or modules?
+- Can string interpolation execute expressions?
+- Are macro expansions bounded?
+- Does the parser limit input depth and size?
 
-Một DSL an toàn thường chỉ cung cấp các construct cần thiết và để host kiểm soát capability. Cú pháp không nên vô tình mở ra reflection hoặc arbitrary code execution.
+A safe DSL typically exposes only necessary constructs and lets the host control capabilities. Syntax should not inadvertently open reflection or arbitrary code execution.
 
-Parser cũng cần chống input quá lớn hoặc lồng nhau sâu gây stack overflow và denial of service.
+The parser must also guard against oversized or deeply nested inputs causing stack overflows and denial of service.
 
-## 22. So sánh syntax design alternatives
+## 22. Comparing syntax design alternatives
 
-Khi có nhiều phương án, hãy ghi trade-off rõ ràng.
+When multiple options exist, document trade-offs clearly.
 
-Ví dụ lựa chọn block syntax:
+Example of choosing block syntax:
 
-| Tiêu chí | Braces | Indentation | End keyword |
+| Criterion | Braces | Indentation | End keyword |
 |---|---|---|---|
-| Dễ parse | Thường dễ | Cần lexer xử lý indent | Tương đối dễ |
-| Nhìn nesting | Rõ qua dấu ngoặc | Rõ qua thụt lề | Rõ qua end |
-| Nhạy whitespace | Thấp | Cao | Thấp |
-| Viết nhiều dòng | Tốt | Tốt | Có thể dài |
-| Editor support | Phổ biến | Cần indent logic | Phổ biến |
-| Lỗi thiếu delimiter | Thiếu brace | Sai indent | Thiếu end |
+| Ease of parsing | Usually easy | Needs lexer indent handling | Relatively easy |
+| Visual nesting | Clear via braces | Clear via indentation | Clear via end |
+| Whitespace sensitivity | Low | High | Low |
+| Multi-line writing | Good | Good | Can be verbose |
+| Editor support | Widespread | Needs indent logic | Widespread |
+| Missing delimiter error | Missing brace | Wrong indent | Missing end |
 
-Không có lựa chọn đúng cho mọi DSL. Cần thử bằng ví dụ thật, parser prototype và editor workflow.
+No single choice fits every DSL. Test with real examples, a parser prototype, and editor workflows.
 
-## 23. Prototype syntax trước khi xây compiler đầy đủ
+## 23. Prototyping syntax before building a full compiler
 
-Một prototype nhỏ có thể giúp đánh giá syntax nhanh.
+A small prototype helps evaluate syntax quickly.
 
-Quy trình:
+Process:
 
-1. Chọn 5–10 scenario đại diện.
-2. Viết 2–3 phương án syntax cho từng scenario.
-3. Cho người dùng đọc và giải thích lại ý nghĩa.
-4. Xác định các cách hiểu mơ hồ.
-5. Viết grammar prototype.
-6. Parse thành AST đơn giản.
-7. Chạy formatter hoặc pretty printer.
-8. Thu thập feedback và cập nhật syntax.
+1. Pick 5–10 representative scenarios.
+2. Write 2–3 syntax alternatives for each scenario.
+3. Have users read them and explain the meaning back.
+4. Identify ambiguous interpretations.
+5. Write a prototype grammar.
+6. Parse into a simple AST.
+7. Run a formatter or pretty printer.
+8. Gather feedback and update syntax.
 
-Prototype không cần có optimizer hoặc runtime hoàn chỉnh. Mục tiêu là kiểm tra khả năng diễn đạt, readability và parser feasibility trước khi đầu tư lớn.
+The prototype does not need a full optimizer or runtime. The goal is testing expressiveness, readability, and parser feasibility before heavy investment.
 
-## 24. Ví dụ thiết kế syntax cho rule engine
+## 24. Syntax design example for a rule engine
 
-Giả sử domain cần mô tả điều kiện miễn phí giao hàng.
+Suppose the domain requires describing free-shipping conditions.
 
-### Phương án A: if statement
+### Option A: if statement
 
 ```text
 if customer.segment == "gold" and order.total >= 500000 {
@@ -737,9 +737,9 @@ if customer.segment == "gold" and order.total >= 500000 {
 }
 ```
 
-Phù hợp với người quen lập trình. Nhưng nếu cần priority, metadata và nhiều outcome, block có thể nhanh chóng phức tạp.
+Fits people familiar with programming. However, if priority, metadata, and multiple outcomes are needed, blocks can quickly become complex.
 
-### Phương án B: rule block
+### Option B: rule block
 
 ```text
 rule "gold-free-shipping" priority 100 {
@@ -753,9 +753,9 @@ rule "gold-free-shipping" priority 100 {
 }
 ```
 
-Cấu trúc thể hiện rõ rule identity, priority, condition và action.
+The structure clearly highlights rule identity, priority, condition, and action.
 
-### Phương án C: declarative policy
+### Option C: declarative policy
 
 ```text
 shippingPolicy "gold-customer" {
@@ -765,78 +765,77 @@ shippingPolicy "gold-customer" {
 }
 ```
 
-Cú pháp này gần ngôn ngữ cấu hình và có thể dễ dùng hơn với người không phải developer. Nhưng biểu thức condition và khả năng mở rộng cần được thiết kế rõ.
+This syntax resembles configuration languages and may be easier for non-developers. However, condition expressions and extensibility need clear design.
 
-Đánh giá các phương án bằng scenario, parser prototype, readability test, diagnostics và khả năng mở rộng trước khi chốt.
+Evaluate options via scenarios, parser prototypes, readability tests, diagnostics, and extensibility before locking down.
 
-## 25. Những lỗi thường gặp khi thiết kế cú pháp
+## 25. Common mistakes in syntax design
 
-**Chọn syntax trước khi hiểu domain.** Ngôn ngữ có thể không phù hợp công việc. Thu thập scenario và vocabulary trước.
+**Choosing syntax before understanding the domain.** The language may not fit the job. Collect scenarios and vocabulary first.
 
-**Quá nhiều keyword.** Người dùng khó nhớ và identifier bị hạn chế. Ưu tiên identifier, schema và function cho khái niệm domain.
+**Too many keywords.** Users struggle to memorize them and identifiers become restricted. Favor identifiers, schemas, and functions for domain concepts.
 
-**Operator không nhất quán.** Cùng một ký hiệu có nhiều nghĩa không rõ. Định nghĩa precedence và context tường minh.
+**Inconsistent operators.** The same symbol carries multiple unclear meanings. Define precedence and context explicitly.
 
-**Không quy định associativity.** Expression có thể được parse khác nhau. Công bố bảng precedence và test AST.
+**Unspecified associativity.** Expressions may parse differently. Publish a precedence table and test the AST.
 
-**Whitespace có semantics ngầm.** Formatter có thể vô tình đổi chương trình. Định nghĩa newline, indentation và continuation rõ.
+**Implicit whitespace semantics.** A formatter could accidentally alter programs. Define newline, indentation, and continuation rules clearly.
 
-**Trộn expression và statement tùy tiện.** Người dùng không biết construct trả value hay tạo side effect. Quy định rõ type và execution semantics.
+**Arbitrarily mixing expressions and statements.** Users do not know whether a construct returns a value or causes side effects. Define types and execution semantics clearly.
 
-**Không thiết kế diagnostics.** Parser chỉ báo syntax error chung chung. Dùng source range, error code và recovery strategy.
+**Not designing diagnostics.** The parser only emits generic syntax errors. Use source ranges, error codes, and recovery strategies.
 
-**Không thử editor.** Syntax parse được nhưng khó completion và formatting. Prototype language tooling sớm.
+**Not testing in an editor.** Syntax parses cleanly yet is awkward for completion and formatting. Prototype language tooling early.
 
-**Thêm reserved keyword gây breaking change.** Identifier cũ có thể không còn hợp lệ. Cân nhắc contextual keyword và language version.
+**Adding reserved keywords causing breaking changes.** Old identifiers may become invalid. Consider contextual keywords and language versions.
 
-**Syntax quá linh hoạt.** Nhiều cách viết tương đương làm formatter và documentation phức tạp. Định nghĩa canonical style.
+**Overly flexible syntax.** Many equivalent ways to write the same thing complicate formatters and documentation. Define a canonical style.
 
-**Bỏ qua Unicode.** Identifier và source range có thể sai. Định nghĩa normalization và offset convention.
+**Ignoring Unicode.** Identifiers and source ranges may break. Define normalization and offset conventions.
 
-**Không version hóa syntax.** Compiler mới có thể hiểu source cũ khác đi. Gắn language version và migration policy.
+**Not versioning syntax.** Newer compilers may interpret old source differently. Attach language versions and migration policies.
 
-## 26. Quy trình thiết kế cú pháp
+## 26. Syntax design workflow
 
-Có thể thực hiện theo trình tự:
+Can be carried out in sequence:
 
-1. Xác định người dùng, domain và các tác vụ chính.
-2. Thu thập examples và scenario thật.
-3. Xác định vocabulary và construct thường dùng.
-4. Chọn phong cách expression, statement, block, table hoặc pipeline phù hợp.
-5. Quy định identifier, keyword, literal và operator.
-6. Thiết kế precedence, associativity và grouping.
-7. Định nghĩa grammar cho declaration, statement và expression.
-8. Quy định delimiter, whitespace, comment và newline.
-9. Thiết kế type syntax và domain-specific constructs.
-10. Tạo parser prototype và kiểm tra ambiguity.
-11. Thiết kế diagnostics và error recovery.
-12. Thử formatter, completion và editor experience.
-13. Kiểm tra Unicode, security và resource limits.
-14. Định nghĩa language version và compatibility strategy.
-15. Ghi ví dụ, tài liệu và migration rules.
+1. Identify users, domain, and primary tasks.
+2. Collect real examples and scenarios.
+3. Determine common vocabulary and constructs.
+4. Choose suitable expression, statement, block, table, or pipeline styles.
+5. Specify identifiers, keywords, literals, and operators.
+6. Design precedence, associativity, and grouping.
+7. Define grammar for declarations, statements, and expressions.
+8. Specify delimiters, whitespace, comments, and newlines.
+9. Design type syntax and domain-specific constructs.
+10. Build a parser prototype and check for ambiguity.
+11. Design diagnostics and error recovery.
+12. Test formatter, completion, and editor experience.
+13. Verify Unicode, security, and resource limits.
+14. Define language version and compatibility strategy.
+15. Document examples, manuals, and migration rules.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. Thiết kế cú pháp cho DSL là gì và gồm những quyết định nào?
-2. Readability, writability, unambiguity và extensibility có thể xung đột ra sao?
-3. Reserved keyword và contextual keyword khác nhau như thế nào?
-4. Identifier cần quy định những đặc tính Unicode nào?
-5. Numeric và string literals cần những quy tắc gì?
-6. Khi nào nên dùng word operators thay cho symbolic operators?
-7. Precedence và associativity quyết định cách parse expression như thế nào?
-8. Braces, indentation và end keyword có trade-off gì?
-9. Grammar nên phân chia expression, statement và declaration ra sao?
-10. Vì sao whitespace và newline semantics cần được xác định rõ?
-11. Comment và documentation syntax nên gắn với declaration thế nào?
-12. Domain-specific construct cần thể hiện metadata và execution order ra sao?
-13. Optional, nullable và generic types nên được biểu diễn thế nào?
-14. Error recovery giúp editor và người dùng như thế nào?
-15. Formatter có thể thay đổi semantics trong trường hợp nào?
-16. Unicode identifier tạo ra những vấn đề bảo mật và source mapping nào?
-17. Khi nào cần tăng language version cho syntax mới?
-18. Làm thế nào prototype syntax trước khi xây compiler đầy đủ?
-19. Vì sao cần thử cú pháp trong editor chứ không chỉ parser?
-20. Hãy thiết kế cú pháp cho một rule miễn phí giao hàng, nêu hai phương án và phân tích trade-off.
+1. What is DSL syntax design and what decisions does it entail?
+2. How can readability, writability, unambiguity, and extensibility conflict?
+3. How do reserved keywords and contextual keywords differ?
+4. Which Unicode characteristics need to be specified for identifiers?
+5. What rules do numeric and string literals require?
+6. When should word operators be used instead of symbolic operators?
+7. How do precedence and associativity govern expression parsing?
+8. What are the trade-offs between braces, indentation, and end keywords?
+9. How should a grammar separate expressions, statements, and declarations?
+10. Why must whitespace and newline semantics be explicitly defined?
+11. How should comments and documentation syntax attach to declarations?
+12. How should domain-specific constructs express metadata and execution order?
+13. How should optional, nullable, and generic types be represented?
+14. How does error recovery help editors and users?
+15. Under what circumstances can a formatter alter semantics?
+16. What security and source-mapping issues do Unicode identifiers introduce?
+17. When should the language version be bumped for new syntax?
+18. How do you prototype syntax before building a full compiler?
+19. Why test syntax in an editor rather than only in a parser?
+20. Design syntax for a free-shipping rule, propose two alternatives, and analyze trade-offs.
 
-Thiết kế cú pháp là quá trình chuyển khái niệm domain thành cách viết có thể đọc, parse và phát triển lâu dài. Khi từ vựng, literal, operator, grammar, block structure, diagnostics và versioning được xác định nhất quán, DSL sẽ giúp người dùng diễn đạt ý định rõ ràng và giúp toolchain xử lý chương trình một cách dự đoán được.
-
+Syntax design is the process of turning domain concepts into notation that can be read, parsed, and evolved long-term. When vocabulary, literals, operators, grammar, block structure, diagnostics, and versioning are defined consistently, the DSL enables users to express intent clearly and enables the toolchain to process programs predictably.

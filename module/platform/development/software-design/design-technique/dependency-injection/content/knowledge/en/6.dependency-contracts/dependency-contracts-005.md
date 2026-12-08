@@ -1,22 +1,22 @@
-# Interface quá rộng, chia nhỏ hợp đồng và tránh lộ chi tiết triển khai
+# Overly Broad Interfaces, Splitting Contracts, and Avoiding Implementation Leaks
 
-Trong chương **Hợp đồng phụ thuộc** của module **Dependency Injection**, câu hỏi thiết kế không dừng ở “đã tạo interface chưa?”. Điều quan trọng hơn là: **interface đang hứa điều gì, ai thực sự cần lời hứa đó, và nó có buộc mã nghiệp vụ phải hiểu cơ chế kỹ thuật phía sau không?**
+In the **Dependency Contracts** chapter of the **Dependency Injection** module, the design question does not stop at "have we created an interface yet?" More importantly: **what is the interface promising, who actually needs that promise, and does it force business code to understand the underlying technical mechanism?**
 
-**Dependency Injection (DI)** giúp đối tượng nhận các cộng tác viên từ bên ngoài, tách mã **sử dụng** phụ thuộc khỏi mã **tạo và lắp ghép**. **Inversion of Control (IoC)** diễn tả việc quyền điều phối lắp ghép được chuyển ra ngoài mã sử dụng. Tuy nhiên, cả DI và DI container đều không tự bảo đảm hợp đồng phụ thuộc được thiết kế tốt: một interface quá rộng hoặc làm lộ chi tiết hạ tầng vẫn khiến consumer phụ thuộc vào những thứ không cần thiết.
+**Dependency Injection (DI)** lets an object receive collaborators from outside, separating code that **uses** dependencies from code that **creates and wires** them. **Inversion of Control (IoC)** describes shifting wiring coordination outside the consuming code. However, neither DI nor a DI container guarantees well-designed dependency contracts: an overly broad interface or one that leaks infrastructure details still forces consumers to depend on things they do not need.
 
-Bài này tập trung vào việc tạo **hợp đồng vừa đủ** cho consumer. Ta sẽ phân tích một interface quá rộng, chia nó theo **vai trò**, thiết kế chữ ký phương thức không rò rỉ JDBC/HTTP, rồi thực hành **constructor injection**, **composition root**, **kiểm thử bằng Java thuần**, đồng thời xem xét hệ quả về scope và vòng đời trước khi dùng DI container.
+This lesson focuses on crafting **right-sized contracts** for consumers. We will analyze an overly broad interface, split it by **role**, design method signatures that do not leak JDBC/HTTP, and practice **constructor injection**, the **composition root**, and **pure Java testing**, while examining scope and lifecycle consequences before using a DI container.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện interface quá rộng qua số trách nhiệm, số consumer, nhu cầu thay đổi và phương thức mà một consumer không dùng.
-- Áp dụng **Interface Segregation Principle (ISP)** để thiết kế hợp đồng dựa trên nhu cầu của consumer, thay vì chia máy móc mỗi phương thức thành một interface.
-- Phân biệt **port** (hợp đồng mà use case cần) với **adapter** (cách triển khai bằng JDBC, HTTP, file, email...) và giữ chi tiết công nghệ khỏi chữ ký nghiệp vụ.
-- Tạo, thay thế, kiểm thử những adapter qua constructor injection và lắp ghép tại composition root bằng Java thuần.
-- Biết các trường hợp nên giữ một interface lớn hơn, xử lý nhiều thao tác trong cùng transaction, hoặc cần factory/provider và quản lý vòng đời riêng.
+- Identify an overly broad interface by its number of responsibilities, consumers, reasons to change, and methods a consumer never calls.
+- Apply the **Interface Segregation Principle (ISP)** to design contracts around consumer needs rather than mechanically splitting every method into its own interface.
+- Distinguish a **port** (the contract a use case needs) from an **adapter** (implementations using JDBC, HTTP, files, email, etc.) and keep technical details out of business signatures.
+- Create, swap, and test adapters via constructor injection and wire them at the composition root using pure Java.
+- Recognize when to keep a larger interface, handle multiple operations in one transaction, or use factories/providers and dedicated lifecycle management.
 
-## 1. Một interface có thể “đúng cú pháp” nhưng sai ranh giới
+## 1. An Interface Can Be "Syntactically Valid" Yet Have the Wrong Boundary
 
-Giả sử ứng dụng đặt thuê xe có use case **xác nhận đặt xe**. Để xác nhận, chương trình cần kiểm tra xe còn khả dụng, lưu đặt xe và gửi thông báo. Ban đầu nhóm phát triển tạo một interface duy nhất cho mọi chức năng liên quan đến thuê xe:
+Suppose a car rental application has a **confirm booking** use case. To confirm, the program needs to check vehicle availability, save the booking, and send a notification. Initially, the team creates a single interface for all rental-related functions:
 
 ```java
 import java.io.OutputStream;
@@ -34,23 +34,23 @@ interface RentalPlatform {
 }
 ```
 
-Một `BookingService` chỉ dùng `isVehicleAvailable` và `saveBooking` nhưng vẫn phải khai báo phụ thuộc `RentalPlatform`. Hệ quả:
+A `BookingService` that only uses `isVehicleAvailable` and `saveBooking` still has to declare a dependency on `RentalPlatform`. Consequences:
 
-1. **Phụ thuộc thừa:** Mã nghiệp vụ bị ràng buộc với các chức năng hủy đặt, thanh toán, xuất báo cáo, kết nối JDBC mà nó không cần.
-2. **Triển khai giả khó viết:** Một adapter chỉ hỗ trợ kiểm tra tình trạng xe vẫn phải triển khai cả các phương thức không liên quan, thường bằng `throw new UnsupportedOperationException()`.
-3. **Thay đổi lan rộng:** Đổi kiểu dữ liệu thanh toán hoặc cách truy cập JDBC có thể buộc các triển khai cùng interface phải biên dịch lại, dù consumer đặt xe không dùng chúng.
-4. **Lộ chi tiết kỹ thuật:** `Connection` và `OutputStream` nói về JDBC và cơ chế I/O thay vì nhu cầu nghiệp vụ. Một consumer chỉ muốn xác nhận đặt xe không nên có quyền nhìn thấy hoặc quản lý connection.
-5. **Khó xác định vòng đời:** Đối tượng triển khai một interface “làm mọi thứ” có thể vô tình trộn phụ thuộc sống dài với connection, stream hay transaction sống ngắn.
+1. **Unnecessary dependencies:** Business code is coupled to cancellation, payment, report exporting, and JDBC connection features it does not need.
+2. **Hard-to-write test doubles:** An adapter that only supports vehicle availability checks must still implement unrelated methods, typically via `throw new UnsupportedOperationException()`.
+3. **Widespread ripple effects:** Changing payment data types or JDBC access may force implementations of the same interface to recompile, even though the booking consumer does not use them.
+4. **Leaked technical details:** `Connection` and `OutputStream` speak in terms of JDBC and I/O mechanisms rather than business needs. A consumer merely confirming a booking should not have visibility into or management over connections.
+5. **Unclear lifecycles:** A class implementing a "do-everything" interface can accidentally mix long-lived dependencies with short-lived connections, streams, or transactions.
 
-Đặc biệt, `openConnection()` cho phép consumer tự thao tác JDBC. Dù `RentalPlatform` là một interface, use case vẫn phải hiểu transaction, connection và tài nguyên JDBC; vậy việc đặt interface chưa tạo ra ranh giới trừu tượng phù hợp.
+In particular, `openConnection()` lets the consumer manipulate JDBC directly. Even though `RentalPlatform` is an interface, the use case still must understand transactions, connections, and JDBC resources; thus the interface failed to establish a meaningful abstraction boundary.
 
-Interface quá rộng còn có tên thường gặp là **fat interface** hoặc **god interface**. Không thể đánh giá chỉ qua số lượng phương thức: vấn đề cốt lõi là **nhóm hành vi có phục vụ cùng một trách nhiệm và cùng nhóm consumer hay không**.
+An overly broad interface is commonly called a **fat interface** or **god interface**. You cannot judge solely by method count: the core issue is **whether the group of behaviors serves a single cohesive responsibility and the same group of consumers**.
 
-## 2. Nguyên tắc ISP: hợp đồng theo nhu cầu của consumer
+## 2. The ISP Principle: Contracts Driven by Consumer Needs
 
-**Interface Segregation Principle (ISP)** thường được diễn đạt: *client không nên bị buộc phụ thuộc vào phương thức mà nó không sử dụng*. “Client” ở đây là **mã tiêu thụ interface**, chẳng hạn một application service, bộ xử lý tác vụ, job xuất dữ liệu hoặc lớp triển khai một hợp đồng.
+The **Interface Segregation Principle (ISP)** is commonly stated as: *clients should not be forced to depend on methods they do not use*. Here, "client" refers to the **code consuming the interface**, such as an application service, task processor, export job, or contract-implementing class.
 
-Với use case đặt xe, ta có thể tách:
+For the car rental booking use case, we can split it into:
 
 ```java
 import java.time.LocalDate;
@@ -69,65 +69,65 @@ interface BookingNotifier {
 }
 ```
 
-Giờ đây, mỗi interface mô tả **một khả năng mà use case cần**:
+Now each interface describes **one capability the use case needs**:
 
-| Hợp đồng | Consumer cần điều gì? | Có thể được triển khai như thế nào? |
+| Contract | What does the consumer need? | How might it be implemented? |
 | --- | --- | --- |
-| `VehicleAvailability` | Trả lời xe có khả dụng trong khoảng thời gian đặt không | Dữ liệu trong bộ nhớ, database, API quản lý đội xe |
-| `BookingWriter` | Lưu một đặt xe theo quy tắc của ứng dụng | Repository JDBC/JPA, dịch vụ lưu trữ, adapter giả trong test |
-| `BookingNotifier` | Phát tín hiệu xác nhận đặt xe | Console, email, message broker, bộ ghi sự kiện trong test |
+| `VehicleAvailability` | Answer whether a vehicle is available in the booking date range | In-memory data, database, fleet management API |
+| `BookingWriter` | Save a booking per application rules | JDBC/JPA repository, storage service, fake adapter in tests |
+| `BookingNotifier` | Emit a booking confirmation signal | Console, email, message broker, event recorder in tests |
 
-**Điểm đáng chú ý:** Không phải một interface cho mỗi lớp triển khai; một hợp đồng có thể có nhiều adapter. Cũng không bắt buộc một interface cho từng phương thức. Chỉ tách khi có **ranh giới trách nhiệm hoặc nhóm consumer khác nhau**.
+**Worth noting:** This is not one interface per implementation class; a single contract can have multiple adapters. Nor does it require one interface per method. Split only when there are **distinct responsibility boundaries or consumer groups**.
 
-### ISP liên quan thế nào đến DIP và DI?
+### How Does ISP Relate to DIP and DI?
 
-| Khái niệm | Quyết định thiết kế |
+| Concept | Design decision |
 | --- | --- |
-| **ISP** | Consumer nên thấy một hợp đồng vừa đủ với những hành vi nó thực sự dùng. |
-| **Dependency Inversion Principle (DIP)** | Mã nghiệp vụ cấp cao phụ thuộc vào trừu tượng phù hợp, thay vì phụ thuộc trực tiếp vào chi tiết JDBC/email. |
-| **DI** | Đối tượng nhận các cộng tác viên qua constructor hoặc điểm cấp phụ thuộc khác, thay vì tự tạo chúng. |
-| **IoC** | Việc lựa chọn và lắp ghép các thành phần được điều phối từ bên ngoài consumer, chẳng hạn tại composition root. |
+| **ISP** | Consumers should see a contract sized appropriately to the behaviors they actually use. |
+| **Dependency Inversion Principle (DIP)** | High-level business code depends on suitable abstractions instead of directly on JDBC/email details. |
+| **DI** | Objects receive collaborators via constructors or other dependency-providing mechanisms, rather than creating them. |
+| **IoC** | Selecting and wiring components is coordinated outside the consumer, such as at the composition root. |
 
-ISP giúp **định hình** interface, DIP giúp **định hướng** phụ thuộc trong mã nguồn, DI giúp **cung cấp** phụ thuộc; chúng bổ trợ nhau nhưng không đồng nghĩa. Một hệ thống có DI và nhiều interface vẫn có thể vi phạm ISP nếu mỗi consumer phải nhận một hợp đồng khổng lồ.
+ISP **shapes** interfaces, DIP **directs** dependencies in source code, and DI **supplies** dependencies; they complement one another without being synonymous. A system with DI and many interfaces can still violate ISP if every consumer is handed a massive contract.
 
-## 3. Chia theo vai trò, không chia máy móc theo phương thức
+## 3. Split by Role, Not Mechanically by Method
 
-Một quy trình phân tích thực tế là **đi từ consumer về hợp đồng**:
+A practical analysis workflow is to **work backward from consumers to contracts**:
 
-1. Liệt kê các consumer cụ thể, ví dụ `BookingService`, `CancellationService`, `BookingReportJob`.
-2. Với từng consumer, viết **các hành vi thực sự cần**, kèm ngữ nghĩa mong đợi và các trường hợp lỗi.
-3. Nhóm các hành vi thường cần **cùng nhau vì cùng một trách nhiệm** thành một hợp đồng.
-4. Xem biến thể nào có thể đổi độc lập: cách kiểm tra khả dụng, cách lưu dữ liệu, cách gửi thông báo.
-5. Để composition root lựa chọn adapter và nối chúng vào consumer qua constructor.
+1. List concrete consumers, such as `BookingService`, `CancellationService`, and `BookingReportJob`.
+2. For each consumer, write down the **behaviors it truly needs**, along with expected semantics and failure cases.
+3. Group behaviors typically needed **together for the same responsibility** into one contract.
+4. Check which parts can vary independently: availability checking, data persistence, and notification sending.
+5. Let the composition root select adapters and wire them into consumers via constructors.
 
-Ví dụ về góc nhìn consumer:
+Example from the consumer perspective:
 
-| Consumer | Hành vi cần | Hợp đồng phù hợp |
+| Consumer | Behaviors needed | Suitable contracts |
 | --- | --- | --- |
-| `BookingService` | Kiểm tra xe, ghi đặt xe, gửi xác nhận | `VehicleAvailability`, `BookingWriter`, `BookingNotifier` |
-| `CancellationService` | Tìm đặt xe và hủy theo quy tắc | Có thể là `BookingReader` và `BookingCanceller` hoặc một `BookingRepository` phù hợp với cả hai hành vi |
-| `BookingReportJob` | Truy vấn dữ liệu tổng hợp để lập báo cáo | `BookingReportQuery` |
-| Lớp adapter JDBC | Tạo câu SQL, quản lý connection/transaction trong phạm vi được giao | Chi tiết nội bộ adapter; không bắt consumer gọi API JDBC |
+| `BookingService` | Check vehicle, write booking, send confirmation | `VehicleAvailability`, `BookingWriter`, `BookingNotifier` |
+| `CancellationService` | Find booking and cancel according to rules | Either `BookingReader` and `BookingCanceller`, or a `BookingRepository` fitting both behaviors |
+| `BookingReportJob` | Query aggregated data for reporting | `BookingReportQuery` |
+| JDBC adapter class | Build SQL queries, manage connections/transactions within assigned scope | Internal adapter detail; do not make consumers call JDBC APIs |
 
-Không nhất thiết phải tạo interface `BookingReader` và `BookingWriter` chỉ vì một cái đọc, một cái ghi. Nếu một use case luôn cần đọc và ghi **trong cùng một giao dịch** và chúng tạo thành một trách nhiệm gắn kết, một `BookingRepository` có hai phương thức có thể rõ ràng hơn. Cũng không nên ép nhiều consumer dùng một interface chung chỉ vì chúng truy cập cùng bảng database.
+You do not need to create separate `BookingReader` and `BookingWriter` interfaces just because one reads and the other writes. If a use case always needs to read and write **within the same transaction** and they form a cohesive responsibility, a two-method `BookingRepository` can be clearer. Conversely, do not force multiple consumers to share one interface merely because they touch the same database table.
 
-**Cấu trúc hợp đồng phải phản ánh hành vi ổn định mà consumer cần**, không phản ánh danh sách khả năng ngẫu nhiên của công cụ đang dùng hoặc tên các package.
+**Contract structure should reflect stable behaviors consumers need**, not an accidental list of features offered by a tool or package names.
 
-### Dấu hiệu cần tách một hợp đồng
+### Signs a Contract Needs Splitting
 
-- Nhiều adapter phải ném `UnsupportedOperationException` ở những phương thức vốn không thuộc trách nhiệm của chúng.
-- Test double của một use case phải cài đặt nhiều phương thức không bao giờ được gọi.
-- Một thay đổi chỉ liên quan đến báo cáo, thanh toán hoặc tích hợp bên ngoài lại làm consumer đặt xe bị ảnh hưởng.
-- Một lớp dùng toàn bộ quyền của gateway dù về nghiệp vụ chỉ được phép đọc hoặc chỉ được phép ghi.
-- Hợp đồng chứa cả hành vi nghiệp vụ, cấu hình runtime, quyền truy cập tài nguyên và cơ chế truyền dữ liệu.
+- Multiple adapters must throw `UnsupportedOperationException` on methods outside their responsibility.
+- A use case's test double has to implement many methods that are never called.
+- A change related only to reporting, payments, or external integrations impacts the booking consumer.
+- A class receives full gateway privileges even though in business terms it should only read or only write.
+- A contract mixes business behavior, runtime configuration, resource access rights, and data transport mechanisms.
 
-Nhưng **không tự động chia ngay** khi thấy interface có nhiều phương thức. Một `Map` hoặc một hợp đồng xử lý giao dịch có thể chứa nhiều thao tác gắn kết và vẫn hợp lý. Hãy dựa vào sự thay đổi, mức kết dính và nhu cầu thực tế của consumer.
+However, **do not split automatically** whenever an interface has multiple methods. A `Map` or a transactional contract can legitimately contain several cohesive operations. Base your choice on reasons to change, cohesion, and real consumer needs.
 
-## 4. Đừng để kiểu dữ liệu hạ tầng đi qua ranh giới nghiệp vụ
+## 4. Do Not Let Infrastructure Types Cross Business Boundaries
 
-Chữ ký phương thức chính là hợp đồng công khai giữa consumer và dependency. Kiểu trả về, kiểu tham số, exception, hành vi và tính nhất quán dữ liệu đều là các phần của hợp đồng.
+Method signatures form the public contract between consumer and dependency. Return types, parameter types, exceptions, behavior, and data consistency are all parts of the contract.
 
-Hợp đồng sau vẫn khiến use case biết JDBC:
+The following contract still forces the use case to know JDBC:
 
 ```java
 import java.sql.Connection;
@@ -140,9 +140,9 @@ interface JdbcBookingLookup {
 }
 ```
 
-Lúc này consumer phải biết cách viết SQL, duyệt `ResultSet`, xử lý `SQLException`, giữ `Connection` còn mở và chịu trách nhiệm đóng tài nguyên. Interface chỉ đổi tên nơi gọi JDBC, **không tách được chi tiết triển khai**.
+Here the consumer must know how to write SQL, iterate a `ResultSet`, handle `SQLException`, keep `Connection` open, and close resources. The interface merely renames where JDBC is called; it **does not isolate implementation details**.
 
-Thay vào đó, hãy diễn tả khả năng đúng ngôn ngữ của consumer:
+Instead, express the capability in the consumer's language:
 
 ```java
 interface BookingReader {
@@ -150,27 +150,27 @@ interface BookingReader {
 }
 ```
 
-Adapter có thể dùng `PreparedStatement`, `ResultSet` hoặc HTTP bên trong, chuyển dữ liệu thành một kiểu domain/application như `Booking`, rồi trả về `Optional.empty()` khi không tìm thấy. Consumer chỉ thấy **nghĩa của thao tác**, không phải công cụ.
+The adapter can use `PreparedStatement`, `ResultSet`, or HTTP internally, convert data into a domain/application type like `Booking`, and return `Optional.empty()` when not found. The consumer sees only **the meaning of the operation**, not the tool.
 
-### Quy tắc thiết kế chữ ký
+### Signature Design Rules
 
-| Khía cạnh | Dễ làm lộ triển khai | Hợp đồng hướng consumer |
+| Aspect | Prone to leaking implementation | Consumer-oriented contract |
 | --- | --- | --- |
-| Đầu vào | `String sql`, `Connection connection`, tên bảng | `bookingId`, `Booking`, khoảng ngày cần kiểm tra |
-| Kết quả | `ResultSet`, `HttpResponse`, JSON của nhà cung cấp | `Booking`, `Optional<Booking>`, kiểu kết quả có ý nghĩa nghiệp vụ |
-| Lỗi | `SQLException` hoặc mã HTTP cụ thể chạy xuyên mọi tầng | Ngoại lệ ứng dụng có ngữ nghĩa rõ; giữ nguyên thông tin lỗi kỹ thuật trong log/`cause` |
-| Tài nguyên | Consumer phải giữ và đóng connection/stream của adapter | Adapter hoặc lớp quản lý vòng đời phù hợp sở hữu, đóng tài nguyên |
-| Cấu hình | Consumer tự truy xuất URL, credential hoặc pool | Cấu hình và adapter được chọn tại composition root |
+| Inputs | `String sql`, `Connection connection`, table names | `bookingId`, `Booking`, date range to check |
+| Outputs | `ResultSet`, `HttpResponse`, vendor JSON | `Booking`, `Optional<Booking>`, business-meaningful result types |
+| Errors | `SQLException` or specific HTTP codes passing through every layer | Application exceptions with clear semantics; preserve technical details in logs/`cause` |
+| Resources | Consumer must hold and close adapter connections/streams | Adapter or appropriate lifecycle manager owns and closes resources |
+| Configuration | Consumer fetches URLs, credentials, or pools directly | Configuration and adapters are selected at the composition root |
 
-Giữ ngoài ranh giới không có nghĩa là **xóa mọi thông tin lỗi**. Ví dụ, lỗi “không tìm thấy đặt xe” khác lỗi “database đang không khả dụng”. Adapter nên diễn đạt sự khác biệt theo hợp đồng của ứng dụng, giữ `cause` để chẩn đoán khi bọc ngoại lệ, và không biến mọi lỗi lưu trữ thành `Optional.empty()`. Ngoài ra, những chi tiết như transaction, deadline hoặc tính idempotent cần được thiết kế thành **cam kết hành vi**, dù chữ ký không nhắc đến JDBC.
+Keeping details outside the boundary does not mean **erasing all error information**. For instance, "booking not found" differs from "database unavailable." The adapter should express that distinction according to the application's contract, preserve `cause` for diagnostics when wrapping exceptions, and not turn every storage failure into `Optional.empty()`. Furthermore, details such as transactions, deadlines, or idempotency must be designed as **behavioral commitments**, even when signatures do not mention JDBC.
 
-**Tránh trừu tượng giả:** Đổi tên `ResultSet` thành `MyResultSet` hay bọc nguyên `HttpResponse` vào `BookingResponse` mà consumer vẫn phải đọc status code/header của nhà cung cấp thì chưa thực sự tạo ranh giới. Hãy bắt đầu bằng câu hỏi “use case muốn biết kết quả gì?”.
+**Avoid fake abstractions:** Renaming `ResultSet` to `MyResultSet` or wrapping a raw `HttpResponse` in `BookingResponse` while still forcing the consumer to inspect vendor status codes/headers does not establish a real boundary. Start by asking "what outcome does the use case want to know?"
 
-## 5. Ví dụ Java thuần: hợp đồng hẹp và composition root
+## 5. Pure Java Example: Narrow Contracts and Composition Root
 
-Ví dụ sau dùng Java 11 trở lên, chỉ cần JDK. Nó minh họa một `BookingService` phụ thuộc vào ba **port nhỏ**. Adapter in-memory và console được lắp từ `main`; test tự tạo fake bằng lambda.
+The following example uses Java 11 or later, requiring only the JDK. It demonstrates a `BookingService` depending on three **small ports**. In-memory and console adapters are wired from `main`; tests create fakes via lambdas.
 
-Lưu vào file `NarrowContractsDemo.java`:
+Save to `NarrowContractsDemo.java`:
 
 ```java
 import java.time.LocalDate;
@@ -179,7 +179,7 @@ import java.util.List;
 import java.util.Objects;
 
 public class NarrowContractsDemo {
-    // Mô hình nghiệp vụ không biết JDBC, HTTP hoặc console.
+    // Business model unaware of JDBC, HTTP, or console.
     static final class Booking {
         final String id;
         final String vehicleId;
@@ -226,7 +226,7 @@ public class NarrowContractsDemo {
         }
     }
 
-    // Consumer chỉ phụ thuộc vào những hành vi mà nó cần.
+    // Consumer depends only on the behaviors it needs.
     static final class BookingService {
         private final VehicleAvailability availability;
         private final BookingWriter writer;
@@ -252,7 +252,7 @@ public class NarrowContractsDemo {
         }
     }
 
-    // Adapter minh họa, chỉ triển khai đúng hành vi ghi đặt xe.
+    // Illustrative adapter, implementing only the booking write behavior.
     static final class InMemoryBookingWriter implements BookingWriter {
         final List<Booking> saved = new ArrayList<>();
 
@@ -263,7 +263,7 @@ public class NarrowContractsDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root: chọn và tạo các phụ thuộc.
+        // Composition root: chooses and creates dependencies.
         VehicleAvailability availability =
                 (vehicleId, from, until) -> true;
         InMemoryBookingWriter realWriter = new InMemoryBookingWriter();
@@ -281,7 +281,7 @@ public class NarrowContractsDemo {
             throw new AssertionError("Booking was not stored");
         }
 
-        // Test doubles chỉ cần hiện thực hành vi mà consumer sử dụng.
+        // Test doubles only need to implement behaviors used by the consumer.
         List<Booking> stored = new ArrayList<>();
         List<Booking> notified = new ArrayList<>();
         BookingService testService = new BookingService(
@@ -294,7 +294,7 @@ public class NarrowContractsDemo {
             throw new AssertionError("Successful flow was incorrect");
         }
 
-        // Nhánh lỗi: xe không khả dụng thì không ghi, không thông báo.
+        // Failure branch: when vehicle is unavailable, do not save or notify.
         BookingService unavailableService = new BookingService(
                 (vehicleId, from, until) -> false,
                 stored::add,
@@ -313,21 +313,21 @@ public class NarrowContractsDemo {
 }
 ```
 
-Chạy trong thư mục chứa file:
+Run in the directory containing the file:
 
 ```bash
 javac NarrowContractsDemo.java
 java NarrowContractsDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Confirmed: B-01
 Pure Java test: PASS
 ```
 
-**Điều cần quan sát:** `BookingService` không biết `InMemoryBookingWriter` hay cách gửi thông báo; constructor thể hiện **ba phụ thuộc bắt buộc** và lưu chúng trong các field `final`. `main` là **composition root**, nơi quyết định adapter cụ thể. Kiểm thử chỉ cần lambda hoặc method reference đáp ứng từng interface, không phải một mock khổng lồ hỗ trợ thanh toán, xuất báo cáo và JDBC.
+**What to observe:** `BookingService` knows nothing about `InMemoryBookingWriter` or how notifications are sent; the constructor declares **three required dependencies** and stores them in `final` fields. `main` is the **composition root**, where concrete adapters are selected. Tests only need lambdas or method references satisfying each interface, not a giant mock supporting payments, report exports, and JDBC.
 
 ```mermaid
 flowchart TD
@@ -339,25 +339,25 @@ flowchart TD
     AV["Availability adapter"]
     IW["InMemoryBookingWriter"]
     CN["Console notifier"]
-    Root -->|lắp ghép| S
+    Root -->|wires| S
     Root --> AV
     Root --> IW
     Root --> CN
-    S -->|kiểm tra| A
-    S -->|ghi| W
-    S -->|thông báo| N
+    S -->|checks| A
+    S -->|saves| W
+    S -->|notifies| N
     AV -.->|implements| A
     IW -.->|implements| W
     CN -.->|implements| N
 ```
 
-Đồ thị phân biệt **hướng phụ thuộc trong mã nguồn** (`BookingService` nhìn thấy các port) với **đối tượng được chọn khi chạy** (`main` tạo và truyền adapter). Khi thay `InMemoryBookingWriter` bằng `JdbcBookingWriter`, lớp `BookingService` không cần thay đổi nếu adapter mới giữ đúng hợp đồng `BookingWriter`.
+The diagram distinguishes **source-code dependency direction** (`BookingService` sees the ports) from **runtime selected objects** (`main` creates and passes adapters). Replacing `InMemoryBookingWriter` with `JdbcBookingWriter` requires no changes to `BookingService` as long as the new adapter honors the `BookingWriter` contract.
 
-Ví dụ cố ý đơn giản: `VehicleAvailability` trả về `true` để tập trung vào hình dạng hợp đồng; danh sách trong bộ nhớ không an toàn cho ghi đồng thời. Trong sản phẩm thật, phải thiết kế cách kiểm tra và ghi đặt xe nhất quán khi nhiều yêu cầu cùng chọn một xe.
+The example is intentionally simple: `VehicleAvailability` returns `true` to focus on contract shape; the in-memory list is not safe for concurrent writes. In a real product, checking and saving bookings must be designed consistently when multiple requests pick the same vehicle simultaneously.
 
-## 6. Ngoài chữ ký: hợp đồng phải nêu cả ngữ nghĩa
+## 6. Beyond Signatures: Contracts Must State Semantics
 
-Một interface nhỏ nhưng **mơ hồ** vẫn có thể gây lỗi. Chẳng hạn:
+A small yet **vague** interface can still cause bugs. For instance:
 
 ```java
 interface BookingWriter {
@@ -365,103 +365,103 @@ interface BookingWriter {
 }
 ```
 
-Consumer và adapter cần thống nhất các điểm sau:
+Consumer and adapter must agree on the following points:
 
-- **Điều kiện đầu vào:** `booking` có hợp lệ không? `id` đã tồn tại thì ghi đè, từ chối hay coi là thao tác idempotent?
-- **Ý nghĩa thành công:** `save` chỉ ghi vào bộ đệm hay đã bảo đảm được lưu trữ theo cam kết? Có cần transaction không?
-- **Lỗi có thể xảy ra:** Lỗi dữ liệu nghiệp vụ có khác lỗi hạ tầng tạm thời? Ngoại lệ nào được cho phép chạy qua ranh giới?
-- **Tính đồng thời:** Hai lệnh `save` cạnh tranh cùng một xe được xử lý thế nào? `isAvailable` trước `save` có thể bị thay đổi giữa hai bước.
-- **Vòng đời:** Có thể dùng chung adapter giữa nhiều luồng, request không? Ai tạo và đóng những tài nguyên mà nó sở hữu?
+- **Input conditions:** Is `booking` valid? If `id` already exists, should it overwrite, reject, or behave idempotently?
+- **Meaning of success:** Does `save` merely write to a buffer or guarantee committed storage per the promise? Is a transaction needed?
+- **Possible errors:** Do business data errors differ from transient infrastructure errors? Which exceptions may cross the boundary?
+- **Concurrency:** How are two competing `save` calls for the same vehicle handled? Availability checked via `isAvailable` before `save` could change between steps.
+- **Lifecycle:** Can the adapter be shared across threads or requests? Who creates and closes resources it owns?
 
-**Không thể giải quyết race condition chỉ bằng việc tách interface.** Trong ví dụ, khoảng thời gian giữa `isAvailable` và `save` có thể cho phép hai yêu cầu cùng thấy xe khả dụng rồi cùng lưu. Nếu yêu cầu nghiệp vụ là “không bao giờ đặt trùng”, hợp đồng có thể cần thay đổi thành **một thao tác bảo đảm tính nguyên tử**:
+**You cannot solve race conditions merely by splitting interfaces.** In the example, the window between `isAvailable` and `save` could allow two requests to see the vehicle as available and both save a booking. If the business rule is "never double-book," the contract may need to evolve into **an operation guaranteeing atomicity**:
 
 ```java
 interface BookingCommitter {
-    // Hợp đồng ứng dụng: hoàn tất đặt xe nếu còn khả dụng,
-    // hoặc trả về một kết quả từ chối có ngữ nghĩa rõ.
+    // Application contract: completes booking if still available,
+    // or returns a rejection result with clear semantics.
     BookingAttempt tryBook(Booking booking);
 }
 ```
 
-Trong đó `BookingAttempt` là kiểu kết quả nghiệp vụ cần được định nghĩa rõ (thành công, hết chỗ, đặt xe đã tồn tại...). Adapter thực hiện thao tác nguyên tử bằng transaction, khóa dữ liệu hoặc cơ chế nhất quán thích hợp. Đây là ví dụ cho thấy **ranh giới hợp đồng phải phản ánh bất biến nghiệp vụ**, không chỉ gom/tách phương thức.
+Here `BookingAttempt` is a business result type that must be clearly defined (success, unavailable, booking already exists, etc.). The adapter executes the atomic operation using a transaction, lock, or appropriate consistency mechanism. This demonstrates that **contract boundaries must reflect business invariants**, not merely split or merge methods.
 
-Tương tự, việc `BookingService` gọi `writer.save` rồi `notifier.confirmed` không khiến hai tác vụ thành một giao dịch phân tán. Nếu ghi thành công nhưng gửi thông báo thất bại, cần chính sách riêng: retry, outbox hoặc xử lý trạng thái chờ thông báo. Không nên che lỗi phân tán bằng cách coi mọi adapter là một đối tượng “tất cả trong một”.
+Similarly, having `BookingService` call `writer.save` and then `notifier.confirmed` does not make those two tasks a distributed transaction. If saving succeeds while notifying fails, a separate policy is needed: retries, outbox, or handling pending-notification state. Do not hide distributed failure modes by lumping every adapter into an "all-in-one" object.
 
-## 7. Đừng lạm dụng interface và abstraction
+## 7. Do Not Overuse Interfaces and Abstractions
 
-Tách hợp đồng là để **giảm phụ thuộc không cần thiết**, không phải để tối đa số lượng file. Những trường hợp sau cần cân nhắc:
+Splitting contracts is meant to **reduce unnecessary dependencies**, not to maximize file counts. Consider these cases:
 
-| Tình huống | Cách chọn hợp lý |
+| Scenario | Reasonable choice |
 | --- | --- |
-| Một thuật toán ổn định chỉ có một triển khai, không có ranh giới I/O hoặc nhu cầu thay thế rõ | Có thể inject **lớp cụ thể** qua constructor; DI không đòi hỏi interface. |
-| Một consumer cần đọc và ghi cùng một thực thể theo một giao dịch thống nhất | Một hợp đồng repository gắn kết có thể tốt hơn hai port làm mất cam kết transaction. |
-| Hai consumer cùng gọi phương thức nhưng có chính sách quyền truy cập khác nhau | Cân nhắc hai role interface khác nhau để biểu đạt quyền cần thiết, thay vì phát hết quyền của gateway. |
-| Chia mỗi phương thức thành interface riêng dù luôn được dùng cùng nhau | Cân nhắc gom các phương thức có cùng một trách nhiệm và cùng nhóm consumer. |
-| Adapter trả đối tượng domain nhưng thực chất chỉ chứa toàn bộ JSON của nhà cung cấp | Cần tái thiết kế kiểu kết quả theo ngữ nghĩa ứng dụng; đổi tên kiểu dữ liệu thôi chưa đủ. |
-| Có hàng chục interface chỉ chuyển tiếp cùng một chữ ký | Kiểm tra xem abstraction có tạo ranh giới hữu ích, cô lập thay đổi hoặc hỗ trợ kiểm thử thực tế không. |
+| A stable algorithm with one implementation, no I/O boundary, and no clear substitution need | You can inject the **concrete class** via constructor; DI does not require an interface. |
+| A consumer needs to read and write the same entity within one consistent transaction | One cohesive repository contract may be better than two ports that lose transactional guarantees. |
+| Two consumers call similar methods but have different access policies | Consider two distinct role interfaces to express needed permissions rather than handing out full gateway privileges. |
+| Splitting every method into its own interface even though they are always used together | Consider grouping methods sharing one responsibility and the same consumer group. |
+| Adapter returns a domain object that actually just wraps the vendor's raw JSON | Redesign the return type with application semantics; renaming a data type is not enough. |
+| Dozens of interfaces merely forwarding the same signature | Check whether the abstraction creates a useful boundary, isolates change, or aids real testing. |
 
-Một dấu hiệu abstraction tốt là: **có thể viết adapter thay thế mà không cần mở mã nguồn consumer để biết các chi tiết ẩn**. Một interface không cần phải “dùng lại ở mọi nơi”; nó có thể là hợp đồng rất cụ thể của một use case. Ngược lại, đừng tạo abstraction chỉ vì dự đoán xa rằng “sau này có thể đổi mọi thứ”.
+A sign of a good abstraction is: **you can write a replacement adapter without opening the consumer's source code to inspect hidden assumptions**. An interface does not need to be "reusable everywhere"; it can be a very specific contract for a single use case. Conversely, do not create abstractions solely on the distant speculation that "anything might change someday."
 
-## 8. Scope, vòng đời và DI container
+## 8. Scope, Lifecycle, and DI Containers
 
-Hợp đồng xác định **consumer cần hành vi nào**; scope và vòng đời xác định **instance nào được cấp, sử dụng bao lâu và ai chịu trách nhiệm tài nguyên**. Đây là những quyết định liên quan nhưng không đồng nhất.
+Contracts define **which behaviors a consumer needs**; scope and lifecycle define **which instances are provided, how long they live, and who owns resources**. These are related but distinct decisions.
 
-| Thành phần | Lựa chọn vòng đời có thể phù hợp | Điều phải kiểm tra |
+| Component | Potentially suitable lifecycle choice | What to verify |
 | --- | --- | --- |
-| `BookingService` không giữ trạng thái request | Có thể dùng lại nếu mọi dependency phù hợp | Tránh đặt dữ liệu đơn đặt xe trong field của service chia sẻ. |
-| Adapter in-memory dùng `ArrayList` | Chỉ để demo/kiểm thử đơn luồng, hoặc cần đồng bộ khi chia sẻ | `final` của tham chiếu không làm `ArrayList` thread-safe. |
-| Adapter JDBC dùng connection pool | Có thể giữ tham chiếu pool lâu dài | Connection được mượn/trả theo thao tác hoặc transaction; không chia sẻ tùy tiện một `Connection` giữa các thread. |
-| Adapter giữ session hoặc request context | Thường dùng trong phạm vi thao tác/request | Tránh đưa instance sống ngắn vào singleton rồi tái sử dụng quá hạn. |
-| Factory/provider của tài nguyên sống ngắn | Có thể inject factory vào consumer | Factory phải công bố rõ nó trả instance mới hay dùng lại và ai đóng tài nguyên. |
+| Stateless `BookingService` | Can be reused if all dependencies are suitable | Avoid storing booking-specific data in fields of a shared service. |
+| In-memory adapter using `ArrayList` | Only for single-threaded demos/tests, or requires synchronization if shared | `final` on the reference does not make `ArrayList` thread-safe. |
+| JDBC adapter using a connection pool | Can hold the pool reference long-term | Connections are borrowed/returned per operation or transaction; never share one `Connection` arbitrarily across threads. |
+| Adapter holding session or request context | Typically scoped to operation/request | Avoid injecting short-lived instances into a singleton and reusing them past expiration. |
+| Factory/provider for short-lived resources | Can inject the factory into the consumer | The factory must clearly declare whether it returns a fresh or reused instance and who closes resources. |
 
-Trong Java thuần, composition root có thể tạo adapter và truyền qua constructor. Khi ứng dụng có nhiều thành phần, DI container giúp tự động hóa việc tạo, chọn và cấp các instance theo cấu hình scope; nó **không tự xác định** ranh giới ISP đúng, không biến adapter thiếu an toàn thành thread-safe và không loại bỏ nhu cầu đóng tài nguyên đúng cách.
+In pure Java, the composition root can create adapters and pass them through constructors. As an application grows to many components, a DI container automates creating, choosing, and supplying instances based on scope configuration; it **does not automatically determine** proper ISP boundaries, does not make unsafe adapters thread-safe, and does not eliminate the need to close resources properly.
 
-Đối với adapter cần `close()`, phải thống nhất **quyền sở hữu**: nơi tạo và quản lý vòng đời adapter thường chịu trách nhiệm đóng, còn `BookingService` chỉ sử dụng port. Nếu adapter mở kết nối cho mỗi thao tác, adapter cần đóng kết nối trong phạm vi thao tác phù hợp; consumer không nên nhận `Connection` chỉ để đóng hộ.
+For adapters needing `close()`, **ownership** must be agreed upon: whoever creates and manages the adapter's lifecycle usually handles closing, while `BookingService` merely uses the port. If an adapter opens a connection per operation, the adapter must close that connection within the appropriate operation scope; the consumer should not receive a `Connection` just to close it on the adapter's behalf.
 
-## 9. Quy trình refactor một interface quá rộng
+## 9. Process for Refactoring an Overly Broad Interface
 
-Khi gặp một interface đang được nhiều lớp sử dụng, hãy refactor có kiểm soát:
+When encountering an interface used by many classes, refactor in a controlled way:
 
-1. **Liệt kê các consumer và phương thức thật sự được gọi.** Đừng suy từ tên interface. Vẽ bảng consumer × hành vi để tìm các nhóm có trách nhiệm riêng.
-2. **Định nghĩa port theo ngôn ngữ ứng dụng.** Tên và tham số nên thể hiện hành vi mà consumer cần, kèm quy tắc lỗi và ngữ nghĩa giao dịch.
-3. **Đưa các kiểu hạ tầng vào adapter.** Dịch `ResultSet`, `SQLException`, `HttpResponse` hoặc định dạng của nhà cung cấp thành kiểu/domain result thích hợp.
-4. **Đổi constructor của consumer.** Chỉ nhận các port cần thiết. Tạo các adapter cụ thể tại composition root, không đặt `new Jdbc...` trong nghiệp vụ.
-5. **Kiểm thử từng hành vi qua fake đơn giản.** Xác nhận trường hợp thành công, không tìm thấy, thất bại hạ tầng và biên nghiệp vụ tùy hợp đồng.
-6. **Xem lại tính nguyên tử và vòng đời.** Đảm bảo tách interface không làm mất transaction, khả năng đồng bộ, chính sách đóng tài nguyên.
-7. **Loại bỏ đường phụ thuộc cũ khi các caller đã chuyển xong.** Không duy trì một “gateway tổng” chỉ để mọi lớp tiếp tục dựa vào API quá rộng.
+1. **List consumers and the methods actually called.** Do not guess from the interface name. Build a consumer × behavior matrix to spot distinct responsibility groups.
+2. **Define ports in the application's language.** Names and parameters should express behaviors the consumer needs, along with error rules and transaction semantics.
+3. **Move infrastructure types inside adapters.** Translate `ResultSet`, `SQLException`, `HttpResponse`, or vendor formats into appropriate domain/application results.
+4. **Update consumer constructors.** Accept only the required ports. Create concrete adapters at the composition root, never `new Jdbc...` inside business logic.
+5. **Test each behavior with simple fakes.** Verify success, not found, infrastructure failures, and business edge cases per contract.
+6. **Review atomicity and lifecycle.** Ensure splitting interfaces did not break transactions, synchronization, or resource-closing policies.
+7. **Remove old dependency paths once all callers have migrated.** Do not keep a "god gateway" around allowing classes to continue relying on the bloated API.
 
-Khi thay một hợp đồng đã xuất bản cho nhiều thành phần, hãy xét tương thích ngược và chiến lược di chuyển. **Không xóa phương thức đang được consumer khác sử dụng** nếu chưa di chuyển các consumer đó. Với phạm vi bài học này, việc lắp ghép và kiểm thử Java thuần giúp quan sát tác động refactor trước khi chuyển sang annotation/container.
+When changing a contract published to multiple components, consider backward compatibility and migration strategy. **Do not delete methods still used by other consumers** until those consumers have been migrated. Within this lesson's scope, pure Java wiring and tests help you observe refactoring impact before moving to annotations or containers.
 
-## 10. Bài thực hành và tự kiểm tra
+## 10. Practice Exercises and Self-Check
 
-### Bài tập 1 — Phát hiện hợp đồng dư thừa
+### Exercise 1 — Spot Redundant Contracts
 
-Cho interface `CustomerGateway` có các phương thức `findCustomer`, `saveCustomer`, `sendMarketingEmail`, `generateInvoicePdf`, `openConnection`. Một `CustomerLookupService` chỉ cần tìm thông tin khách.
+Given `CustomerGateway` with methods `findCustomer`, `saveCustomer`, `sendMarketingEmail`, `generateInvoicePdf`, and `openConnection`. A `CustomerLookupService` only needs to look up customer information.
 
-Hãy chỉ ra những phương thức bị buộc phụ thuộc không cần thiết. Đề xuất một port chỉ cung cấp khả năng tra cứu; xác định rõ trường hợp “không tìm thấy” khác “backend thất bại”. Giải thích vì sao trả `ResultSet` không phải thiết kế tốt cho port đó.
+Identify the unnecessary forced dependencies. Propose a port providing only lookup capability; clearly distinguish "not found" from "backend failed." Explain why returning `ResultSet` is a poor design for that port.
 
-### Bài tập 2 — Thay adapter không thay consumer
+### Exercise 2 — Swap Adapters Without Changing the Consumer
 
-Từ `NarrowContractsDemo.java`:
+Starting from `NarrowContractsDemo.java`:
 
-1. Tạo `RejectAllAvailability` trả về `false` và truyền vào `BookingService` tại composition root.
-2. Chạy trường hợp xe không khả dụng. Kiểm tra không có lệnh lưu và thông báo nào được gọi.
-3. Tạo `RecordingNotifier` lưu danh sách `Booking` đã xác nhận; thay `ConsoleBookingNotifier`. Kiểm tra không phải sửa code của `BookingService`.
+1. Create `RejectAllAvailability` returning `false` and pass it into `BookingService` at the composition root.
+2. Run the vehicle-unavailable case. Verify neither save nor notification is called.
+3. Create `RecordingNotifier` that stores a list of confirmed `Booking`s; replace `ConsoleBookingNotifier`. Verify no edits to `BookingService` are needed.
 
-### Bài tập 3 — Xét lại transaction
+### Exercise 3 — Re-examine Transactions
 
-Giả sử nhiều khách có thể đặt cùng một xe trong cùng một khoảng thời gian. Dù có `VehicleAvailability` và `BookingWriter` riêng, hãy giải thích tình huống hai yêu cầu cùng được chấp nhận. Thiết kế port như `BookingCommitter.tryBook(...)` với cam kết nguyên tử; viết bảng kết quả có thể xảy ra. Tránh đưa `Connection` hoặc tên transaction của framework vào chữ ký dùng bởi nghiệp vụ.
+Suppose multiple customers can attempt to book the same vehicle for the same date range. Even with separate `VehicleAvailability` and `BookingWriter` ports, explain how two requests could both be accepted. Design a port like `BookingCommitter.tryBook(...)` with an atomic guarantee; write a table of possible outcomes. Avoid exposing `Connection` or framework transaction names in business-facing signatures.
 
-### Bài tập 4 — Cân nhắc khi nào không nên tách
+### Exercise 4 — Weigh When Not to Split
 
-Một use case cần `loadCart`, `addLine` và `removeLine` trong một phạm vi làm việc nhất quán. Hãy so sánh thiết kế ba interface đơn phương thức với một hợp đồng `CartRepository` gắn kết. Chọn dựa trên **ranh giới giao dịch và các consumer thực tế**, không dựa trên số phương thức.
+A use case needs `loadCart`, `addLine`, and `removeLine` within a consistent unit of work. Compare designing three single-method interfaces against one cohesive `CartRepository` contract. Decide based on **transaction boundaries and actual consumers**, not method count.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- ISP giải quyết vấn đề gì mà việc chỉ dùng constructor injection không tự giải quyết?
-- Một interface trả `HttpResponse` hoặc `ResultSet` có phải đã “ẩn hạ tầng” khỏi use case chưa? Vì sao?
-- Nếu hai port nhỏ riêng biệt khiến một bất biến nghiệp vụ không thể bảo đảm nguyên tử, bạn cần thay đổi điều gì trong **ngữ nghĩa hợp đồng**?
-- Vì sao `private final BookingWriter writer` không bảo đảm adapter bên dưới là bất biến hoặc an toàn đa luồng?
-- Khi nào DI container giúp ích, và vì sao vẫn cần thiết kế port, adapter, scope, vòng đời trước?
+- What problem does ISP solve that using constructor injection alone does not?
+- Does an interface returning `HttpResponse` or `ResultSet` already "hide infrastructure" from the use case? Why or why not?
+- If two small separate ports prevent a business invariant from being guaranteed atomically, what must change in the **contract semantics**?
+- Why does `private final BookingWriter writer` not guarantee the underlying adapter is immutable or thread-safe?
+- When does a DI container help, and why must ports, adapters, scopes, and lifecycles still be designed beforehand?
 
-Một hợp đồng phụ thuộc tốt cho phép consumer nói rõ **mình cần hành vi gì**, adapter tự quyết định **thực hiện bằng kỹ thuật nào**, còn composition root quyết định **ghép triển khai nào vào ứng dụng**. Khi interface vừa đủ, không rò rỉ chi tiết hạ tầng và giữ đúng cam kết nghiệp vụ, constructor injection cùng kiểm thử Java thuần trở nên rõ ràng; việc mở rộng sang DI container sau này chủ yếu thay đổi cơ chế lắp ghép, không phải mục đích của các hợp đồng.
+A well-designed dependency contract lets the consumer state **what behavior it needs**, lets the adapter decide **which technology fulfills it**, and lets the composition root decide **which implementation to wire into the application**. When interfaces are right-sized, leak no infrastructure details, and uphold business commitments, constructor injection and pure Java testing become clear; scaling up to a DI container later mainly changes the wiring mechanism, not the purpose of the contracts.

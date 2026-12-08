@@ -1,173 +1,173 @@
-# File download entitlement — Quyền nghiệp vụ để tải tệp
+# File download entitlement — Business Entitlement to Download Files
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**File download entitlement** là quyền nghiệp vụ cho phép một chủ thể tải một tệp hoặc một tập phiên bản tệp trong những điều kiện xác định. Điều kiện có thể đến từ đơn hàng đã thanh toán, giấy phép nội dung, gói dịch vụ, quyền trên hồ sơ, quyết định phê duyệt hoặc một grant chia sẻ có thời hạn.
+**File download entitlement** is the business authorization permitting a subject to download a file or set of file versions under defined conditions. Conditions may derive from paid orders, content licenses, service plans, record permissions, approval decisions, or time-bound share grants.
 
-Trong chương **File Business Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, bài học tập trung vào việc giữ đúng các điều kiện đó trước yêu cầu giả mạo, bỏ qua bước, gửi lặp và thao tác đồng thời. Một tệp đã upload thành công hoặc một người đã đăng nhập chưa đủ để kết luận được tải.
+In the **File Business Rules** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, this lesson focuses on preserving those conditions against spoofing, step-skipping, repeated requests, and concurrent operations. A successfully uploaded file or a logged-in user is insufficient to grant a download.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt ownership, entitlement, download session và khả năng truy cập qua URL.
-- Mô hình hóa quyền tải theo tenant, chủ thể, tệp, phiên bản, thời gian và nguồn cấp quyền.
-- Bảo vệ điều kiện thanh toán, phê duyệt, giới hạn lượt tải và thu hồi quyền.
-- Dùng transaction, state machine và idempotency để chống tiêu dùng quyền trùng hoặc vượt hạn mức.
-- Thiết kế gateway, URL có chữ ký, cache và HTTP Range phù hợp với cam kết nghiệp vụ.
-- Kiểm thử những đường truy cập có thể lách quyết định entitlement.
+- Distinguish ownership, entitlement, download sessions, and URL-based access capability.
+- Model download rights by tenant, subject, file, version, time window, and grant source.
+- Protect payment, approval, download-limit, and revocation conditions.
+- Use transactions, state machines, and idempotency to prevent duplicate consumption or quota bypass.
+- Design gateways, signed URLs, caching, and HTTP Range aligned with business commitments.
+- Test access paths that could bypass entitlement decisions.
 
-Các số liệu, state machine, schema và đoạn mã dưới đây là **thiết kế minh họa**. Chúng cần được điều chỉnh theo chính sách sản phẩm; đặc biệt phải định nghĩa rõ một “lượt tải” là sự kiện nào.
+Figures, state machines, schemas, and code snippets below are **illustrative designs**. They must be tailored to product policies; in particular, explicitly define what event counts as one "download."
 
-## 2. Bốn khái niệm không được gộp làm một
+## 2. Four Concepts That Must Not Be Collapsed Into One
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Ownership | Ai quản lý tài liệu và tài liệu thuộc ngữ cảnh nào? | Hóa đơn thuộc hồ sơ hoàn ứng của công ty A |
-| Entitlement | Ai được nhận nội dung, theo căn cứ và điều kiện nào? | Người mua được tải bộ tài liệu đã thanh toán trong 30 ngày |
-| Download session | Lần thực hiện cụ thể nào đang được cho phép? | Một phiên của Lan, gắn với phiên bản V3, hết hạn sau 10 phút |
-| Khả năng truy cập ở tầng truyền tải | Bằng cách nào byte được phục vụ? | Gateway có xác thực hoặc URL có chữ ký cho một object |
+| Ownership | Who manages the document and what context does it belong to? | Invoice belongs to Company A's reimbursement record |
+| Entitlement | Who may receive the content, on what basis, and under what conditions? | Buyer may download purchased document bundle for 30 days |
+| Download session | Which specific execution attempt is currently authorized? | One session for Lan, pinned to version V3, expiring in 10 minutes |
+| Transport-layer access capability | How are bytes served? | Authenticating gateway or signed URL for an object |
 
-Chủ sở hữu nghiệp vụ có thể bị chặn tải khi tệp đang cách ly. Một người không sở hữu tệp vẫn có thể được tải qua grant hợp lệ. Người giữ URL có chữ ký có thể nhận byte trong cửa sổ URL có hiệu lực dù ứng dụng không xác thực lại họ ở mỗi request storage.
+A business owner may be blocked from downloading while a file is quarantined. A non-owner may still download via a valid grant. A holder of a signed URL can fetch bytes during the URL's validity window even if the application does not re-authenticate them on each storage request.
 
-Do đó, không dùng một trong các biểu thức sau làm toàn bộ chính sách:
+Therefore, never use any single one of these expressions as the entire policy:
 
 ```text
-đã đăng nhập
+logged in
 file.owner_id == actor.id
-order tồn tại
+order exists
 file.state == READY
-biết file_id
-URL có chữ ký hợp lệ
+knows file_id
+valid signed URL
 ```
 
-Mỗi điều kiện chỉ giải quyết một phần bài toán. Entitlement cần gắn với action cụ thể, đối tượng cụ thể và ngữ cảnh hiện tại.
+Each condition solves only part of the problem. Entitlement must bind to the specific action, specific object, and current context.
 
-## 3. Tình huống xuyên suốt và hợp đồng “lượt tải”
+## 3. Running Scenario and the "Download Count" Contract
 
-Xét một nền tảng bán tài liệu kỹ thuật cho nhiều doanh nghiệp:
+Consider a multi-tenant platform selling technical documents to enterprises:
 
-- Đơn hàng O101 của tenant A có dòng hàng L1 mua tài liệu F1.
-- Chỉ trạng thái thanh toán hợp lệ do backend xác nhận mới tạo quyền tải.
-- Quyền áp dụng cho phiên bản V3 của F1, không tự bao gồm mọi phiên bản tương lai.
-- Người mua được kích hoạt tối đa ba download session trong thời hạn 30 ngày.
-- Phiên chưa kích hoạt hết hạn sau 60 giây; phiên đã kích hoạt có thời hạn tối đa 10 phút và không vượt hạn entitlement.
-- Trong một phiên, client được retry hoặc dùng HTTP Range; mỗi request truyền tải không tính thêm một lượt kích hoạt.
-- Quyền bị thu hồi thì các yêu cầu tải mới qua gateway phải bị chặn.
-- Quản trị hệ thống không mặc nhiên được nhận nội dung thay cho người mua.
+- Order O101 of tenant A has line item L1 purchasing document F1.
+- Only backend-verified valid payment status creates download rights.
+- Entitlement applies to version V3 of F1, without automatically including future versions.
+- Buyers may activate up to three download sessions within a 30-day window.
+- Unactivated sessions expire after 60 seconds; activated sessions last at most 10 minutes and never exceed entitlement expiration.
+- Within a session, clients may retry or use HTTP Range; individual transfer requests do not consume extra activations.
+- If entitlement is revoked, new download requests through the gateway must be blocked.
+- System administrators do not inherently receive content on behalf of buyers.
 
-Ở đây, sản phẩm đếm **lần kích hoạt phiên được chấp thuận**, không hứa đếm “số lần người dùng đã nhận đủ tệp”. Lượt kích hoạt được ghi nhận bằng một lệnh POST có chủ ý. Request GET/HEAD để truyền hoặc kiểm tra nội dung không tự trừ thêm lượt.
+Here, the product counts **approved session activations**, without promising to count "how many times the user received the complete file." Activation is recorded by an intentional POST command. GET/HEAD requests to transfer or inspect content do not automatically deduct extra counts.
 
-Hợp đồng này cần được mô tả cho người dùng. Nếu mạng lỗi sau khi kích hoạt, hệ thống cho tiếp tục trong cùng phiên còn hạn; không tự động tạo một phiên mới hoặc hoàn lượt vì không thấy log hoàn tất.
+This contract must be communicated to users. If the network drops after activation, the system allows resuming within the same unexpired session; it does not auto-create a new session or refund counts because completion logs were absent.
 
-Với tệp hồ sơ nội bộ không có lượt tải, có thể bỏ ngân sách kích hoạt. Tuy nhiên, kiểm tra tenant, quyền theo đối tượng, trạng thái và thu hồi vẫn cần giữ.
+For internal record files without download limits, activation budgets can be omitted. However, tenant, object-level permissions, state, and revocation checks must still remain.
 
-## 4. Những business invariants phải luôn đúng
+## 4. Business Invariants That Must Always Hold
 
-| Invariant | Hệ quả thực thi |
+| Invariant | Enforcement Consequence |
 |---|---|
-| Entitlement có chủ thể và tenant xác định | Danh tính và tenant được máy chủ xác minh; không nhận từ tham số tải như một nguồn quyền |
-| Căn cứ cấp quyền phải hợp lệ | Không cấp quyền chỉ vì client báo thanh toán thành công hoặc gửi `approved=true` |
-| Quyền gắn đúng tài nguyên và phạm vi phiên bản | Mua F1/V3 không cho tải F2 hoặc V4 |
-| Một grant không vượt các điều kiện cấm hiện hành | Tài khoản bị khóa, tệp bị cách ly hoặc nguồn bị thu hồi có thể chặn tải |
-| Quyền xem metadata không tự bao gồm nhận byte | Bảo vệ action `file.download` và các đường xem trước có nội dung tương đương |
-| Ngân sách không bị vượt khi có request đồng thời | Giữ chỗ, tiêu dùng và hoàn giữ chỗ bằng transaction có điều kiện |
-| Retry cùng ý định không tiêu dùng thêm lượt | Idempotency gắn với actor, operation và request xác định |
-| Mỗi session chỉ phục vụ đúng nội dung đã được cho phép | Pin phiên bản bất biến; không tra “bản mới nhất” tùy ý lúc truyền |
-| Phiên còn hạn không vượt qua quyền đã bị thu hồi | Gateway kiểm tra lại chính sách; URL trực tiếp phải có cửa sổ rủi ro được chấp nhận |
-| Việc cấp URL không chứng minh đã tải xong | Audit phân biệt cho phép, kích hoạt, bắt đầu truyền và kết quả quan sát được |
-| Không có endpoint phụ bỏ qua entitlement | HEAD, Range, preview, CDN và storage origin không trở thành đường vòng |
+| Entitlement has defined subject and tenant | Identity and tenant verified server-side; never taken from download params as authority |
+| Granting basis must be valid | Never grant access merely because client reports payment success or sends `approved=true` |
+| Rights bind to exact resource and version scope | Buying F1/V3 does not allow downloading F2 or V4 |
+| Grants never override active deny conditions | Locked accounts, quarantined files, or revoked sources can block downloads |
+| Metadata read access does not include byte receipt | Protect `file.download` and preview paths carrying equivalent content |
+| Budget cannot be exceeded under concurrency | Reserve, consume, and release reservations via conditional transactions |
+| Retries of same intent consume no extra counts | Idempotency bound to actor, operation, and specific request |
+| Each session serves only authorized content | Pin immutable version; never look up "latest" arbitrarily during transfer |
+| Live sessions cannot bypass revoked rights | Gateway re-checks policy; direct URLs require an accepted risk window |
+| Issuing a URL does not prove download completion | Auditing distinguishes allow, activate, stream start, and observed outcomes |
+| No auxiliary endpoint bypasses entitlement | HEAD, Range, previews, CDNs, and storage origins cannot become backdoors |
 
-OWASP khuyến nghị từ chối mặc định và kiểm tra quyền trên từng yêu cầu, bao gồm quyền với đúng đối tượng được truy cập. Bảng invariant trên là cách cụ thể hóa nguyên tắc đó cho download. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends deny-by-default and per-request authorization checks, including authorization for the exact accessed object. The invariant table above applies that principle specifically to downloads. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-## 5. Thiết kế quyết định entitlement
+## 5. Designing the Entitlement Decision
 
-### 5.1. Một quyết định cần nhiều đầu vào
+### 5.1. A Decision Requires Multiple Inputs
 
-Một quyết định có thể biểu diễn:
+A decision may be expressed as:
 
 ```text
 allow_download(actor, file_version, session, now) =
-    actor được xác thực và còn hoạt động
-    AND ngữ cảnh tenant được phép
-    AND có căn cứ entitlement còn hiệu lực
-    AND entitlement bao phủ đúng tệp, phiên bản, action và mục đích
-    AND quan hệ actor với chủ thể entitlement còn hợp lệ
-    AND tệp và hồ sơ chứa tệp cho phép phục vụ
-    AND session hợp lệ nếu action yêu cầu session
-    AND không có điều kiện cấm ưu tiên cao hơn
+    actor is authenticated and active
+    AND tenant context is permitted
+    AND valid entitlement basis exists
+    AND entitlement covers exact file, version, action, and purpose
+    AND actor's relationship to entitlement subject remains valid
+    AND file and containing record permit serving
+    AND session is valid if action requires a session
+    AND no higher-priority deny condition applies
 ```
 
-Với action tạo hoặc kích hoạt phiên, thêm kiểm tra ngân sách tương ứng. Với GET của một phiên đã kích hoạt, kiểm tra phiên đã được tính lượt hợp lệ; **không yêu cầu số lượt còn lại phải lớn hơn 0**. Nếu không phân biệt hai trường hợp này, phiên cuối cùng sẽ bị chặn ngay sau khi chính nó tiêu dùng lượt cuối.
+For creating or activating a session, add the corresponding budget check. For GET on an already-activated session, verify the session validly consumed a count; **do not require remaining count > 0**. Failing to distinguish these two cases blocks the final session right after it consumes the last activation.
 
-Các khoảng hiệu lực nên có ngữ nghĩa rõ, ví dụ:
+Validity windows should have clear semantics, for example:
 
 ```text
 valid_from <= now < valid_until
 ```
 
-Dùng thời điểm từ nguồn đáng tin cậy và kiểu dữ liệu có timezone/instant phù hợp. Không để timestamp client gửi quyết định quyền đã hết hạn hay chưa.
+Use timestamps from a trusted source and appropriate timezone/instant types. Never let client-sent timestamps decide whether rights have expired.
 
-### 5.2. Căn cứ cấp quyền phải đến từ nguồn có thẩm quyền
+### 5.2. Granting Bases Must Come From Authoritative Sources
 
-| Nguồn | Điều phải xác minh |
+| Source | What Must Be Verified |
 |---|---|
-| Đơn hàng | Đúng người mua/tổ chức, đúng dòng hàng, trạng thái thanh toán được chấp nhận và chính sách hoàn tiền |
-| Gói dịch vụ | Đúng gói, khoảng hiệu lực, nội dung được bao phủ và điều kiện đình chỉ |
-| Hồ sơ nghiệp vụ | Membership, quan hệ với hồ sơ, trạng thái hồ sơ và quyền nhận loại nội dung |
-| Phê duyệt | Đúng request, đối tượng, phiên bản, người nhận và hạn phê duyệt |
-| Grant chia sẻ | Đúng action, người nhận, thời gian, phiên bản và trạng thái thu hồi |
+| Order | Exact buyer/organization, exact line item, accepted payment state, and refund policy |
+| Subscription plan | Exact plan, validity window, covered content, and suspension state |
+| Business record | Membership, record relationship, record state, and permission to receive content type |
+| Approval | Exact request, object, version, recipient, and approval expiration |
+| Share grant | Exact action, recipient, duration, version, and revocation status |
 
-Không coi trang redirect về từ cổng thanh toán là bằng chứng đã trả tiền. Backend xác minh thông tin từ nguồn thanh toán được cấu hình và gắn kết quả với đúng order/line item. Trạng thái `PAID` do client gửi không tạo entitlement.
+Never treat a redirect back from a payment gateway as proof of payment. The backend verifies information from the configured payment source and links results to the exact order/line item. A client-sent `PAID` status never creates entitlement.
 
-Hành vi sau hoàn tiền phụ thuộc hợp đồng sản phẩm: thu hồi toàn bộ, thu hồi phần chưa sử dụng hoặc giữ quyền đã cấp. Phải xác định chính sách trước; không để logic này hình thành ngẫu nhiên từ việc một bảng vẫn còn dòng dữ liệu.
+Post-refund behavior depends on the product contract: full revocation, revoking unused portions, or retaining issued grants. Define this policy upfront; never let logic emerge accidentally from whether a table still contains rows.
 
-### 5.3. Quyền cấp cho nhóm hoặc doanh nghiệp
+### 5.3. Rights Granted to Groups or Enterprises
 
-Một entitlement cấp cho tenant hoặc nhóm không đồng nghĩa mọi tài khoản từng thuộc nhóm đều được dùng mãi mãi. Khi mỗi request đến, cần xác minh quan hệ hiện hành hoặc một grant độc lập được sản phẩm quy định.
+An entitlement granted to a tenant or group does not mean every account ever in that group keeps access forever. As each request arrives, verify current membership or a standalone grant defined by the product.
 
-Lưu `subject_type` và `subject_id` rõ ràng; không so sánh mọi loại chủ thể với cùng một `userId`. Quyền của thành viên nhóm có thể khác quyền của tài khoản mua cá nhân.
+Store `subject_type` and `subject_id` explicitly; never compare every subject type against one `userId` column. Group-member rights may differ from individual buyer rights.
 
-Nếu cho chia sẻ liên tenant, xây một luồng chuyên biệt với người nhận và phạm vi cụ thể. Không bỏ kiểm tra tenant ở endpoint chung để hỗ trợ một ngoại lệ.
+If cross-tenant sharing is allowed, build a dedicated flow with explicit recipients and scope. Never remove tenant checks on general endpoints to accommodate an exception.
 
-## 6. Mô hình dữ liệu tối thiểu
+## 6. Minimal Data Model
 
-### 6.1. Entitlement bền vững
+### 6.1. Persistent Entitlement
 
-Một bản ghi `download_entitlement` có thể gồm:
+A `download_entitlement` record may contain:
 
-| Nhóm | Trường minh họa |
+| Group | Illustrative Fields |
 |---|---|
-| Định danh | `tenant_id`, `entitlement_id` |
-| Chủ thể | `subject_type`, `subject_id` |
-| Tài nguyên | `file_id`, `version_scope`, `action` |
-| Nguồn cấp quyền | `source_type`, `source_id`, `source_line_id`, `source_version` |
-| Thời gian | `valid_from`, `valid_until` |
-| Trạng thái | `state`, `revoked_at`, `reason_code` |
-| Đồng thời | `security_epoch`, `version` |
-| Ngân sách | Tham chiếu đến budget hoặc ledger theo phạm vi được sản phẩm định nghĩa |
+| Identity | `tenant_id`, `entitlement_id` |
+| Subject | `subject_type`, `subject_id` |
+| Resource | `file_id`, `version_scope`, `action` |
+| Grant source | `source_type`, `source_id`, `source_line_id`, `source_version` |
+| Timing | `valid_from`, `valid_until` |
+| State | `state`, `revoked_at`, `reason_code` |
+| Concurrency | `security_epoch`, `version` |
+| Budget | Reference to budget or ledger per product-defined scope |
 
-`version_scope` phải có ngữ nghĩa được cưỡng chế: một version cụ thể, một danh sách version đã phát hành hoặc quy tắc bao phủ release. Không lưu chuỗi “ALL” rồi mặc nhiên hiểu là mọi nội dung và mọi bản cập nhật tương lai.
+`version_scope` must have enforced semantics: a specific version, a list of released versions, or a release-coverage rule. Never store the string `"ALL"` and implicitly treat it as all content plus all future updates.
 
-Một source có thể sinh nhiều entitlement hợp lệ, ví dụ bundle gồm nhiều tài liệu. Ràng buộc chống tạo trùng cần dựa trên khóa nghiệp vụ của **grant dự định tạo**, chẳng hạn tenant, nguồn, dòng hàng, chủ thể, action và phạm vi nội dung. Không đặt unique quá rộng làm mất các quyền hợp lệ trong bundle.
+One source can spawn multiple valid entitlements, such as a multi-document bundle. Deduplication constraints must key on the business key of the **intended grant**, such as tenant, source, line item, subject, action, and content scope. Avoid overly broad unique constraints that block legitimate bundle grants.
 
-### 6.2. Download session ngắn hạn
+### 6.2. Short-Lived Download Session
 
-`download_session` gồm:
+`download_session` includes:
 
-- Tenant, session ID, entitlement ID và actor được phép sử dụng.
-- File ID, file version ID và liên kết storage bất biến do máy chủ quản lý.
-- Trạng thái `ISSUED`, `ACTIVE`, `EXPIRED` hoặc `REVOKED`.
-- Epoch quyền đã đối chiếu, thời điểm cấp, hạn kích hoạt và hạn phục vụ.
-- Reservation/charge ID cùng phiên bản cho cập nhật có điều kiện.
-- Idempotency key hoặc tham chiếu bản ghi xử lý idempotency.
-- Dấu truy vết và các thông số giới hạn đồng thời/băng thông nếu có.
+- Tenant, session ID, entitlement ID, and authorized actor.
+- File ID, file version ID, and server-managed immutable storage link.
+- State `ISSUED`, `ACTIVE`, `EXPIRED`, or `REVOKED`.
+- Checked security epoch, issuance time, activation deadline, and serving deadline.
+- Reservation/charge ID plus version for conditional updates.
+- Idempotency key or reference to idempotency handling record.
+- Traceability markers and concurrency/bandwidth limits if applicable.
 
-Session ID nên khó đoán nhưng vẫn phải kiểm tra quyền. Không xem nó như bí mật duy nhất đủ để cấp byte trong mô hình gateway có ràng buộc tài khoản.
+Session IDs should be unpredictable yet still undergo authorization checks. Never treat them as sole secrets sufficient to serve bytes in an account-bound gateway model.
 
-Nếu dùng token opaque để trao quyền cho người không đăng nhập, đó là mô hình capability riêng. Cần entropy đủ, bảo vệ bí mật, thời hạn, thu hồi và hợp đồng người nhận; không mô tả token bearer là đã ràng buộc danh tính.
+If using opaque tokens to delegate access to unauthenticated users, that is a separate capability model. It requires sufficient entropy, secret protection, expiration, revocation, and recipient contracts; never describe a bearer token as identity-bound.
 
-### 6.3. Budget và tính toàn vẹn quan hệ
+### 6.3. Budgets and Referential Integrity
 
-Ví dụ ngân sách:
+Budget example:
 
 ```text
 activation_limit = 3
@@ -177,76 +177,76 @@ reserved_activations = 1
 used_activations + reserved_activations <= activation_limit
 ```
 
-Dùng ràng buộc không âm, unique ledger key cho từng reservation/charge và liên kết tenant nhất quán giữa entitlement, session và file. Nếu file ID chỉ duy nhất trong tenant, khóa ngoại phải chứa cả tenant.
+Enforce non-negative constraints, unique ledger keys per reservation/charge, and consistent tenant links across entitlement, session, and file. If file IDs are unique only within a tenant, foreign keys must include tenant.
 
-Vị trí storage không phải đầu vào công khai. Download API tra nó từ file version đã được xác minh, thay vì nhận `bucket` hoặc `objectKey` từ request.
+Storage location is not a public input. Download APIs resolve it from verified file versions rather than accepting `bucket` or `objectKey` from requests.
 
-## 7. State machine cho quyền và phiên
+## 7. State Machines for Entitlements and Sessions
 
-### 7.1. Vòng đời entitlement
-
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING: Chờ nguồn cấp quyền
-    PENDING --> ACTIVE: Nguồn được xác nhận hợp lệ
-    PENDING --> CANCELLED: Nguồn không đủ điều kiện
-    ACTIVE --> SUSPENDED: Tạm ngừng
-    SUSPENDED --> ACTIVE: Khôi phục hợp lệ
-    ACTIVE --> EXPIRED: Hết thời hạn
-    SUSPENDED --> EXPIRED: Hết thời hạn
-    ACTIVE --> REVOKED: Thu hồi
-    SUSPENDED --> REVOKED: Thu hồi
-```
-
-Trong mô hình này, `REVOKED` là kết thúc. Nếu nghiệp vụ cho cấp lại, tạo grant mới hoặc một chuyển trạng thái chuyên biệt có kiểm soát; callback thanh toán cũ không được tự khôi phục quyền.
-
-Thời gian phải được kiểm tra trực tiếp khi ra quyết định. Nếu scheduler chưa đổi `ACTIVE` sang `EXPIRED`, entitlement đã quá `valid_until` vẫn không được sử dụng.
-
-### 7.2. Vòng đời download session
+### 7.1. Entitlement Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Giữ chỗ lượt kích hoạt
-    ISSUED --> ACTIVE: Kích hoạt và tiêu dùng lượt
-    ISSUED --> EXPIRED: Hết hạn chưa dùng
-    ISSUED --> REVOKED: Hủy hoặc thu hồi
-    ACTIVE --> EXPIRED: Hết hạn phiên
-    ACTIVE --> REVOKED: Thu hồi quyền
+    [*] --> PENDING: Awaiting grant source
+    PENDING --> ACTIVE: Source verified valid
+    PENDING --> CANCELLED: Source ineligible
+    ACTIVE --> SUSPENDED: Suspended
+    SUSPENDED --> ACTIVE: Validly restored
+    ACTIVE --> EXPIRED: Validity window ended
+    SUSPENDED --> EXPIRED: Validity window ended
+    ACTIVE --> REVOKED: Revoked
+    SUSPENDED --> REVOKED: Revoked
 ```
 
-Mô hình không dùng trạng thái `COMPLETED` để tự hoàn/trừ lượt. Server có thể quan sát stream kết thúc, nhưng điều đó không chứng minh người dùng đã lưu hoặc mở đủ tệp. Các số liệu truyền tải được lưu riêng với mức chắc chắn phù hợp.
+In this model, `REVOKED` is terminal. If business rules allow re-issuance, create a new grant or controlled dedicated transition; stale payment callbacks must never revive rights.
 
-Phiên `ACTIVE` không phải giấy phép vĩnh viễn. Nó còn phụ thuộc entitlement, actor, file version và thời hạn hiện hành.
+Time bounds must be checked directly at decision time. If a scheduler has not yet flipped `ACTIVE` to `EXPIRED`, an entitlement past `valid_until` must still not be used.
 
-## 8. Luồng cấp phiên và kích hoạt có kiểm soát
+### 7.2. Download Session Lifecycle
 
-Luồng minh họa tách thao tác làm thay đổi ngân sách khỏi request truyền tải:
+```mermaid
+stateDiagram-v2
+    [*] --> ISSUED: Reserve activation slot
+    ISSUED --> ACTIVE: Activate and consume count
+    ISSUED --> EXPIRED: Expired unused
+    ISSUED --> REVOKED: Cancelled or revoked
+    ACTIVE --> EXPIRED: Session expired
+    ACTIVE --> REVOKED: Rights revoked
+```
+
+The model avoids a `COMPLETED` state for automatically refunding/deducting counts. The server can observe stream completion, yet that does not prove the user saved or opened the full file. Transfer telemetry is stored separately with appropriate confidence levels.
+
+An `ACTIVE` session is not a permanent license. It still depends on entitlement, actor, file version, and active deadlines.
+
+## 8. Controlled Session Issuance and Activation Flow
+
+The illustrative flow separates budget-mutating operations from transfer requests:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant API as Download API
     participant DB as Entitlement, budget, session
     participant G as Download gateway
     participant S as Private storage
-    U->>API: POST tạo download session + Idempotency-Key
-    API->>DB: Kiểm tra quyền và giữ chỗ nguyên tử
+    U->>API: POST create download session + Idempotency-Key
+    API->>DB: Verify rights and reserve atomically
     DB-->>API: Session ISSUED
-    API-->>U: Session ID, hạn kích hoạt
+    API-->>U: Session ID, activation deadline
     U->>API: POST activate session
-    API->>DB: Kiểm tra lại, tiêu dùng reservation, ACTIVE
-    DB-->>API: Commit kết quả kích hoạt
-    API-->>U: Endpoint content của phiên
-    U->>G: GET content hoặc GET Range
-    G->>DB: Kiểm tra actor, quyền, phiên và version hiện hành
-    G->>S: Đọc đúng nội dung bất biến
-    S-->>G: Byte của version đã cho phép
-    G-->>U: Nội dung theo quyền còn hiệu lực
+    API->>DB: Re-check, consume reservation, ACTIVE
+    DB-->>API: Commit activation outcome
+    API-->>U: Session content endpoint
+    U->>G: GET content or GET Range
+    G->>DB: Verify actor, rights, session, and current version
+    G->>S: Read exact immutable content
+    S-->>G: Bytes of permitted version
+    G-->>U: Content per still-valid rights
 ```
 
-### 8.1. Tạo phiên: giữ chỗ thay vì đọc rồi đếm
+### 8.1. Creating Sessions: Reserve Instead of Read-Then-Count
 
-Request công khai có thể chứa:
+A public request may contain:
 
 ```http
 POST /files/F1/download-sessions
@@ -259,18 +259,18 @@ Content-Type: application/json
 }
 ```
 
-Actor, tenant, source order, ngân sách và thời hạn do máy chủ xác định hoặc kiểm tra theo nguồn có thẩm quyền. Một chuỗi `purpose` không cấp quyền chỉ vì nó có tên hợp lệ.
+Actor, tenant, source order, budget, and deadlines are determined or verified server-side from authoritative sources. A `purpose` string does not grant rights merely by having a valid name.
 
-Trong transaction:
+Inside the transaction:
 
-1. Kiểm tra idempotency key và hash của nội dung chuẩn hóa.
-2. Xác minh quyền tạo phiên cho file/version trong ngữ cảnh hiện tại.
-3. Giữ chỗ một lượt bằng cập nhật nguyên tử.
-4. Tạo session `ISSUED` gắn với actor, entitlement, version và epoch.
-5. Lưu kết quả idempotency, audit và sự kiện cần thiết.
-6. Commit rồi mới trả session ID.
+1. Check idempotency key and hash of canonicalized payload.
+2. Verify permission to create a session for the file/version in current context.
+3. Reserve one count via atomic update.
+4. Create `ISSUED` session bound to actor, entitlement, version, and epoch.
+5. Save idempotency result, audit, and required events.
+6. Commit before returning session ID.
 
-Ví dụ phần giữ chỗ:
+Reservation example:
 
 ```sql
 UPDATE download_budget
@@ -281,13 +281,13 @@ WHERE tenant_id = :trusted_tenant_id
   AND used_activations + reserved_activations < activation_limit;
 ```
 
-Chỉ cập nhật được một dòng mới tiếp tục. Câu SQL không tự thay thế kiểm tra quyền; entitlement, reservation và session phải được phối hợp trong cùng transaction theo cơ chế khóa/version đã chọn.
+Proceed only if exactly one row updates. SQL alone does not replace authorization; entitlement, reservation, and session must coordinate within the same transaction under chosen lock/version rules.
 
-Một `SELECT` xem còn lượt rồi `INSERT session` riêng lẻ có thể cho hai request cùng dùng lượt cuối. Khi budget được chia sẻ bởi cả nhóm, các actor khác nhau cũng phải cạnh tranh trên cùng ngân sách phù hợp.
+A standalone `SELECT` to check remaining counts followed by `INSERT session` allows two requests to claim the final slot. When a budget is shared by a group, different actors must also contend properly on the shared budget.
 
-Reservation có thời hạn để tránh giữ lượt vô hạn. Giới hạn số session chưa kích hoạt và rate limit giúp ngăn hành vi giữ chỗ liên tục để cản người khác.
+Reservations carry expirations to prevent indefinite slot locking. Limiting open unactivated sessions and rate limiting deter reservation hoarding that blocks other users.
 
-### 8.2. Kích hoạt: cổng kiểm tra cuối trước khi cấp khả năng nhận byte
+### 8.2. Activation: Final Gate Before Issuing Byte Capabilities
 
 Endpoint:
 
@@ -295,48 +295,48 @@ Endpoint:
 POST /download-sessions/{sessionId}/activate
 ```
 
-Cần đánh giá lại quyền, vì thanh toán, membership, phê duyệt hoặc trạng thái file có thể đổi sau khi tạo session.
+Permissions must be re-evaluated because payment, membership, approval, or file state may have changed since session creation.
 
-Trong transaction ngắn:
+Inside a short transaction:
 
-- Đọc/khóa session, entitlement, budget và các trạng thái có thẩm quyền cần thiết.
-- Kiểm tra actor/tenant, epoch, thời gian, nguồn cấp quyền và version nội dung.
-- Nếu session đã `ACTIVE`, trả lại cùng kết quả theo quyền hiện tại, không trừ thêm.
-- Nếu còn `ISSUED`, kiểm tra hạn kích hoạt và reservation.
-- Chuyển reservation sang lượt đã dùng; tạo charge ledger duy nhất cho session.
-- Chuyển session sang `ACTIVE` và lưu hạn phục vụ được giới hạn bởi entitlement.
-- Commit trước khi trả endpoint hoặc khả năng tải.
+- Load/lock session, entitlement, budget, and required authoritative states.
+- Check actor/tenant, epoch, timestamps, grant source, and content version.
+- If session is already `ACTIVE`, return the same result per current rights without extra deduction.
+- If still `ISSUED`, verify activation deadline and reservation.
+- Convert reservation to used count; insert unique charge ledger entry for the session.
+- Transition session to `ACTIVE` and save serving deadline bounded by entitlement.
+- Commit before returning endpoint or download capability.
 
-Quy tắc ngân sách khi kích hoạt:
+Budget rule upon activation:
 
 ```text
 reserved_activations := reserved_activations - 1
 used_activations     := used_activations + 1
 ```
 
-Cả hai thay đổi và chuyển trạng thái session phải cùng commit. Không giải phóng reservation trước rồi mới tăng lượt đã dùng bằng một transaction khác.
+Both mutations and session transition must commit together. Never release a reservation first and increment used counts in a separate transaction.
 
-### 8.3. Idempotency ở hai cấp
+### 8.3. Two-Level Idempotency
 
-Với create-session, có thể dùng:
+For create-session, use:
 
 ```text
 UNIQUE (tenant_id, actor_id, operation, idempotency_key)
 ```
 
-Cùng key nhưng đổi file, version hoặc phạm vi entitlement phải trả xung đột. Hai request cùng key và cùng nội dung chỉ tạo một session và một reservation.
+Same key with changed file, version, or entitlement scope must return conflict. Two requests with the same key and same payload create only one session and one reservation.
 
-Với activate, session ID đã cung cấp một định danh nghiệp vụ cho việc kích hoạt. Một unique charge key theo session và chuyển trạng thái có điều kiện bảo đảm không tiêu dùng lần hai, kể cả khi client đổi idempotency key.
+For activate, session ID already provides a business identifier for activation. A unique charge key per session plus conditional state transition guarantees no second consumption, even if the client changes the idempotency key.
 
-Bản ghi kết quả không được biến thành đường vượt quyền. Nếu actor đã mất membership sau lần thành công trước, replay không được trả lại một URL còn hiệu lực mà không kiểm tra lại.
+Stored result records must never become an authorization bypass. If an actor lost membership after a prior success, replays must not return a live URL without re-checking.
 
-Nếu transaction commit nhưng client mất phản hồi, retry nhận diện được kết quả đã có. Không tự hoàn lượt vì timeout ở phía client.
+If the transaction commits yet the client loses the response, retries recognize the existing outcome. Never refund counts due to client-side timeouts.
 
-## 9. Khung Java cho kích hoạt và phục vụ nội dung
+## 9. Java Skeleton for Activation and Content Serving
 
-Các đoạn mã sau thể hiện hợp đồng thiết kế. Repository, policy engine và lớp stream là thành phần cần triển khai, không phải API có sẵn.
+The following snippets show design contracts. Repositories, policy engines, and streaming layers are components to implement, not ready-made APIs.
 
-### 9.1. Kích hoạt trong transaction ngắn
+### 9.1. Activation in a Short Transaction
 
 ```java
 @Transactional
@@ -346,16 +346,16 @@ public DownloadSessionView activate(
 
     UUID tenantId = actor.requireVerifiedTenant();
 
-    // Nạp và khóa dữ liệu liên quan theo thứ tự thống nhất
-    // giữa activate, expire, revoke và các cập nhật budget.
+    // Load and lock related records in a consistent order
+    // across activate, expire, revoke, and budget updates.
     ActivationContext context =
         repository.lockActivationContext(tenantId, sessionId)
             .orElseThrow(NotFoundException::new);
 
     Instant now = repository.databaseNow();
 
-    // Kiểm tra quyền dùng phiên hiện tại, không kiểm tra "còn lượt"
-    // đối với phiên đã được kích hoạt và tính lượt trước đó.
+    // Check current session usage rights without requiring "remaining count"
+    // for a session already activated and charged earlier.
     policy.requireMayUseSession(actor, context, now);
 
     DownloadSession session = context.session();
@@ -385,16 +385,16 @@ public DownloadSessionView activate(
 }
 ```
 
-Các ràng buộc quan trọng:
+Key constraints:
 
-- `requireMayUseSession` kiểm tra chủ thể, tenant, entitlement, file/version, điều kiện cấm và epoch hiện hành. Nó không chỉ tin quyết định đã lưu lúc tạo.
-- Quyền và trạng thái cần bảo vệ trong transaction phải đến từ dữ liệu được khóa hoặc đối chiếu version phù hợp.
-- Nếu nguồn quyền nằm ở hệ thống từ xa, khóa DB không tự làm nguồn đó nhất quán. Cần cơ chế epoch/sự kiện đồng bộ và quy định độ trễ.
-- Nếu exception làm transaction rollback, mọi thay đổi budget và session cũng rollback. Reservation chưa dùng có thể được bộ hết hạn xử lý, không bị trừ lần hai.
-- Không gọi storage để truyền tệp trong transaction này.
-- Nếu việc tạo URL sau commit thất bại, retry dùng lại session đã kích hoạt; không tạo charge mới.
+- `requireMayUseSession` checks subject, tenant, entitlement, file/version, deny conditions, and current epoch. It does not merely trust decisions stored at creation.
+- Permissions and states protected in the transaction must come from locked data or matching version checks.
+- If the permission source sits in a remote system, DB locks do not synchronize that source. Implement epoch/event sync and define latency bounds.
+- If an exception rolls back the transaction, all budget and session mutations roll back too. Unused reservations are reclaimed by expiration handling, never charged twice.
+- Never call storage to stream files inside this transaction.
+- If URL generation fails post-commit, retry reuses the activated session without creating a new charge.
 
-### 9.2. GET content không dùng lại một boolean “đã được duyệt”
+### 9.2. GET Content Never Reuses a Bare "Approved" Boolean
 
 ```java
 public DownloadResponse content(
@@ -410,8 +410,8 @@ public DownloadResponse content(
 
     policy.requireMayServe(actor, context, now);
 
-    // Authorization đi trước cả HEAD, điều kiện cache và lỗi Range
-    // có thể chứa thông tin về tài nguyên.
+    // Authorization precedes HEAD, cache conditionals, and Range errors
+    // that could disclose resource metadata.
     context.session().requireActiveAndNotExpired(now);
 
     ImmutableObjectRef object = context.pinnedFileVersion().objectRef();
@@ -419,124 +419,124 @@ public DownloadResponse content(
 }
 ```
 
-Trong triển khai thật, phải xác định thời điểm quyết định này có hiệu lực. Nếu grant bị thu hồi ngay sau kiểm tra và trước byte đầu, một lệnh kiểm tra ở Java không tự loại bỏ khoảng TOCTOU.
+In real deployments, define when this decision holds. If a grant is revoked right after the check and before the first byte, a Java check alone does not eliminate the TOCTOU window.
 
-Nếu yêu cầu nghiêm ngặt ở điểm bắt đầu phục vụ, gateway có thể cần thủ tục admission được phối hợp với nguồn quyền và kiểm tra epoch ngay tại điểm đó. Nếu phải ngắt stream đang chạy, còn cần cơ chế tín hiệu thu hồi hoặc lease phục vụ theo chunk. Những cơ chế này vẫn không thu hồi byte đã gửi.
+If strict enforcement at stream start is required, the gateway may need an admission step coordinated with the permission source and checking epoch at admission. Cutting off running streams additionally requires revocation signals or chunk-level serving leases. Even those mechanisms cannot retract already-sent bytes.
 
-Không lưu một context rồi tái sử dụng vô thời hạn trong nhiều request GET. Mỗi request mới phải đáp ứng hợp đồng quyền và độ mới mà sản phẩm đã chọn.
+Never cache a context and reuse it indefinitely across multiple GET requests. Every new request must meet the product's chosen authorization and freshness contract.
 
-## 10. Thu hồi quyền và đồng bộ nguồn cấp quyền
+## 10. Revocation and Grant-Source Synchronization
 
-### 10.1. Các sự kiện có thể làm thay đổi quyền
+### 10.1. Events That Can Alter Entitlement
 
-Ví dụ: đơn hàng bị hủy/hoàn tiền theo chính sách, grant bị thu hồi, tài khoản bị khóa, thành viên rời nhóm, file bị cách ly hoặc hồ sơ bị đổi phân loại.
+Examples: order cancelled/refunded per policy, grant revoked, account locked, member leaves group, file quarantined, or record classification changed.
 
-Một luồng thu hồi bền vững có thể:
+A durable revocation flow can:
 
-1. Cập nhật nguồn hoặc trạng thái entitlement bằng điều kiện version hợp lệ.
-2. Tăng `security_epoch`.
-3. Chặn các quyết định tải mới dựa trên trạng thái/epoch hiện tại.
-4. Thu hồi session và giải phóng reservation chưa dùng đúng một lần.
-5. Ghi audit/outbox để vô hiệu hóa cache và thông báo cho gateway.
-6. Theo dõi các tác dụng phụ chưa hoàn thành bằng reconciliation.
+1. Update the source or entitlement state using valid version checks.
+2. Increment `security_epoch`.
+3. Block new download decisions based on current state/epoch.
+4. Revoke sessions and release unused reservations exactly once.
+5. Write audit/outbox entries to invalidate caches and notify gateways.
+6. Track incomplete side effects via reconciliation.
 
-Không chờ một batch cập nhật toàn bộ session mới có hiệu lực chặn tải. Gateway nên kiểm tra entitlement gốc hoặc trạng thái thu hồi đáng tin cậy, để session chưa được batch chạm tới vẫn không vượt quyền.
+Never wait for a batch job updating all sessions before blocking downloads. Gateways should verify the underlying entitlement or trusted revocation state so sessions not yet touched by batches cannot bypass restrictions.
 
-### 10.2. Event trùng và sai thứ tự
+### 10.2. Duplicate and Out-of-Order Events
 
-Nếu hệ thống thanh toán gửi lại cùng một sự kiện, consumer không được tạo thêm entitlement hoặc hoàn ngân sách lần hai.
+If billing redelivers the same event, consumers must not create duplicate entitlements or duplicate budget refunds.
 
-Nếu sự kiện “thanh toán thành công” cũ đến sau sự kiện “đã thu hồi”, nó không được kích hoạt lại quyền chỉ vì được nhận sau. Cần event ID để chống xử lý trùng và source version/trạng thái từ nguồn có thẩm quyền để quyết định thứ tự hợp lệ.
+If a stale "payment succeeded" event arrives after a "revoked" event, it must never reactivate rights just because it arrived later. Use event IDs for deduplication and authoritative source version/state to establish valid ordering.
 
-Chỉ deduplicate theo event ID không giải quyết sai thứ tự. Chỉ dùng thời gian nhận tại consumer cũng không chứng minh thứ tự nghiệp vụ. Khi nguồn không cung cấp version đáng tin cậy, có thể cần truy vấn lại trạng thái chuẩn hoặc một cơ chế đối soát phù hợp.
+Deduplicating by event ID alone does not solve out-of-order delivery. Consumer arrival timestamps also do not prove business ordering. When a source provides no reliable version, query authoritative state directly or use reconciliation.
 
-### 10.3. Chính sách độ trễ phải được công bố trung thực
+### 10.3. Freshness Policies Must Be Stated Honestly
 
-| Mô hình | Điều có thể cam kết |
+| Model | What Can Be Committed |
 |---|---|
-| Nguồn quyền và admission cùng transaction | Có thể tuyến tính hóa điểm chấp thuận với cập nhật thu hồi theo cùng cơ chế khóa |
-| Read model đồng bộ bằng event | Có cửa sổ trễ; cần đo, giới hạn và xác định hành vi khi lag |
-| Gateway kiểm tra quyền cho từng request | Chặn request mới khi nhận biết thu hồi; stream đã mở là vấn đề riêng |
-| URL tải trực tiếp đã cấp | Có thể tiếp tục được dùng trong cửa sổ URL còn hiệu lực nếu không có biện pháp thu hồi khác |
+| Permission source and admission share transaction | Admission can linearize with revocation updates under shared locking |
+| Event-synchronized read model | Has a lag window; measure, bound, and define behavior under lag |
+| Gateway checks permissions per request | Blocks new requests once revocation is visible; open streams are separate |
+| Already-issued direct download URL | May remain usable within URL validity window absent other revocation controls |
 
-Cache key chứa epoch chỉ giúp khi bên kiểm tra biết epoch hiện tại. Nếu lấy cả epoch cũ từ một cache chưa được vô hiệu hóa, hệ thống vẫn dùng quyền cũ.
+An epoch-keyed cache helps only if the checker knows the current epoch. Reading a stale epoch from an uninvalidated cache still grants stale rights.
 
-Khi không xác định được quyền do lỗi policy service hoặc read model không đáp ứng độ mới bắt buộc, từ chối hoặc trả lỗi tạm thời cho yêu cầu mới theo chính sách. Không tự coi timeout là cho phép.
+When permissions cannot be verified because policy services error or read models violate freshness bounds, deny or return temporary errors per policy. Never treat timeouts as allow.
 
-## 11. Gateway hay URL có chữ ký?
+## 11. Gateway or Signed URL?
 
-### 11.1. Gateway kiểm tra quyền
+### 11.1. Authorizing Gateway
 
-Gateway phù hợp khi cần ràng buộc tài khoản, kiểm tra lại từng request và áp dụng giới hạn phiên. Storage origin chỉ cho gateway hoặc dịch vụ được cấp quyền truy cập; một URL object công khai sẽ phá hàng rào này.
+Gateways fit requirements needing account binding, per-request re-checks, and session limits. Storage origins must allow access only from authorized gateways or services; a public object URL breaks this boundary.
 
-Chi phí là băng thông, kết nối dài, xử lý Range, khả năng phục hồi và giới hạn đồng thời. Kiểm soát entitlement không thay thế bảo vệ tài nguyên: một phiên hợp lệ có thể tạo nhiều request gây tải hệ thống.
+Trade-offs include bandwidth, long-lived connections, Range handling, resilience, and concurrency limits. Entitlement checks do not replace resource protection: one valid session can generate many high-load requests.
 
-Có thể thêm giới hạn số stream đồng thời và băng thông theo actor/session/tenant. Nếu dùng lease cho stream, việc hết lease và giải phóng phải chịu được crash; một bộ đếm tăng rồi không giảm có thể khóa phiên mãi mãi.
+Add concurrent-stream and bandwidth limits per actor/session/tenant. If using stream leases, lease expiration and release must tolerate crashes; an incremented counter that never decrements can lock a session permanently.
 
-### 11.2. URL có chữ ký
+### 11.2. Signed URLs
 
-Với S3, presigned URL là bearer token, dùng được nhiều lần trong thời gian còn hiệu lực và bị giới hạn bởi credential dùng để ký. Ai có URL có khả năng sử dụng quyền mà URL cấp; storage không tự kiểm tra entitlement ứng dụng của người đó. [Amazon S3 — Presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+In S3, presigned URLs are bearer tokens, reusable multiple times while valid, and bounded by the signing credentials. Anyone possessing the URL can exercise the granted capability; storage does not verify the user's application entitlement. [Amazon S3 — Presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 
-Chỉ cấp URL sau khi kích hoạt và kiểm tra quyền hiện tại. URL phải gắn đúng object/version và phương thức. Thời hạn hiệu lực không vượt giới hạn chính sách:
+Issue URLs only after activation and current-permission verification. Bind URLs to the exact object/version and HTTP method. Validity must stay within policy bounds:
 
 ```text
 effective_expiry <= min(
     session_expiry,
     entitlement_expiry,
-    giới_hạn_ngắn_hạn_của_sản_phẩm,
-    hạn_credential_ký
+    product_short_ttl_cap,
+    signing_credential_expiry
 )
 ```
 
-Các điều kiện không có hạn hữu hạn được xử lý theo chính sách, không thay bằng thời gian tùy ý từ client.
+Unbounded conditions are governed by policy, never replaced with arbitrary client-supplied durations.
 
-Không ghi URL vào log, analytics, thông báo hoặc nơi công khai. Bảo vệ cả API cấp URL, redirect và đường nội dung cuối. Tùy mô hình, URL cũ vẫn có thể dùng sau khi quyền ứng dụng bị thu hồi; TTL ngắn giảm cửa sổ nhưng không tạo thu hồi tức thì.
+Never log URLs into application logs, analytics, notifications, or public channels. Protect the URL-issuing API, redirects, and final content paths. Depending on design, old URLs may remain usable after application rights are revoked; short TTLs shrink windows but do not yield instant revocation.
 
-S3 kiểm tra hạn URL tại thời điểm request bắt đầu. Một lượt tải đã bắt đầu trước hạn có thể tiếp tục sau hạn; không hứa rằng TTL cắt luồng đúng giây hết hạn. [Amazon S3 — Expiration time for presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html#PresignedUrl-Expiration)
+S3 validates URL expiration when the request begins. A download started before expiration may continue past expiration; do not promise TTL cuts off streams at the exact expiry second. [Amazon S3 — Expiration time for presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html#PresignedUrl-Expiration)
 
-### 11.3. “Một lần đổi token” khác “một lần nhận tệp”
+### 11.3. "One-Time Token Exchange" Differs From "Single File Receipt"
 
-Token đổi một lần rồi redirect đến một URL storage dùng nhiều lần chỉ giới hạn số lần **đổi token**. Nó không giới hạn số GET trên URL cuối, không chứng minh danh tính người giữ URL và không ngăn copy tệp sau khi nhận.
+A single-use token redirecting to a reusable storage URL limits only **token exchanges**. It does not limit GET calls against the final URL, verify the holder's identity, or prevent copying the file once received.
 
-Nếu sản phẩm thực sự yêu cầu một phiên duy nhất, gateway phải quản lý phiên cùng retry/Range và khả năng truyền đồng thời. Ngay cả vậy, không thể bảo đảm người nhận không sao chép byte. Entitlement là kiểm soát truy cập, không tự trở thành DRM.
+If the product genuinely requires a single session, a gateway must manage sessions along with retries/Ranges and concurrent transfers. Even then, recipients cannot be prevented from copying bytes. Entitlement is access control, not DRM.
 
-## 12. HTTP Range, HEAD và cache không được tạo đường vòng
+## 12. HTTP Range, HEAD, and Caching Must Not Create Backdoors
 
-### 12.1. Tải tiếp phải giữ đúng phiên bản
+### 12.1. Resuming Must Pin the Exact Version
 
-HTTP Range cho phép yêu cầu một phần của representation; response thành công có thể là `206 Partial Content` và dùng `Content-Range`. `If-Range` giúp client xử lý việc representation có thay đổi. Các cơ chế này thuộc tầng truyền tải, không cấp entitlement. [RFC 9110 — Range Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-14)
+HTTP Range permits requesting portions of a representation; successful responses may be `206 Partial Content` with `Content-Range`. `If-Range` helps clients handle representation changes. These are transport mechanisms that do not grant entitlement. [RFC 9110 — Range Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-14)
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-- Mọi request Range phải dùng cùng session hợp lệ và cùng actor.
-- Session pin file version bất biến; không chuyển sang “bản mới nhất” giữa hai phần tải.
-- Mỗi request mới vẫn kiểm tra entitlement, thu hồi và thời hạn.
-- Range trong một phiên không trừ lượt kích hoạt mới.
-- Giới hạn số range, số stream đồng thời và băng thông để tránh lạm dụng.
-- Nếu phiên đã hết hạn, client không được tiếp tục chỉ vì còn phần chưa tải; việc cấp phiên mới theo đúng hợp đồng ngân sách.
+- Every Range request must use the same valid session and same actor.
+- Sessions pin immutable file versions; never switch to "latest" mid-download.
+- Every new request still checks entitlement, revocation, and deadlines.
+- Ranges within one session consume no new activation counts.
+- Cap range counts, concurrent streams, and bandwidth to prevent abuse.
+- Once a session expires, clients cannot continue merely because bytes remain; issuing new sessions obeys the budget contract.
 
-Không coi mọi response `206` là một lần tải hoàn tất. Cũng không tự cộng độ dài các range rồi kết luận người dùng đã nhận toàn bộ tệp: các range có thể trùng, phản hồi có thể bị ngắt và số byte phía server ghi ra không chứng minh client đã lưu.
+Never treat every `206` response as a completed download. Also never sum range lengths to conclude the user received the whole file: ranges can overlap, responses can abort, and bytes written by the server do not prove the client saved them.
 
-Nếu hệ thống không hỗ trợ Range, có thể chọn hợp đồng không hỗ trợ theo HTTP; phải bảo đảm fallback tải toàn bộ vẫn đi qua authorization. Không để một route phục vụ Range riêng đọc storage trực tiếp mà quên kiểm tra quyền.
+If Range is unsupported, choose not to advertise support via HTTP; ensure full-download fallbacks still pass through authorization. Never expose a separate Range route reading storage directly while skipping permission checks.
 
-### 12.2. HEAD và conditional request cũng cần quyền
+### 12.2. HEAD and Conditional Requests Also Need Authorization
 
-HEAD có thể lộ filename, kích thước, MIME type hoặc ETag. Yêu cầu có `If-None-Match` cũng có thể xác nhận sự tồn tại của một tài nguyên. Kiểm tra quyền trước khi trả các thông tin này hoặc quyết định `304 Not Modified`.
+HEAD can leak filename, size, MIME type, or ETag. Requests carrying `If-None-Match` can also confirm a resource exists. Check permissions before returning such metadata or `304 Not Modified` responses.
 
-Trong mô hình đếm kích hoạt bằng POST:
+In the POST-counted activation model:
 
-- HEAD không giữ chỗ hoặc tiêu dùng lượt.
-- GET, GET Range và conditional GET không tạo lượt mới.
-- Client phải có session `ACTIVE` hợp lệ để dùng endpoint content.
-- Lỗi Range có chứa kích thước tệp chỉ được trả sau khi người gọi đã được phép tiếp cận thông tin đó.
+- HEAD neither reserves nor consumes counts.
+- GET, Range GET, and conditional GET create no new counts.
+- Clients must hold an `ACTIVE` valid session to use the content endpoint.
+- Range errors revealing file size are returned only after the caller is authorized to see that information.
 
-Điều này còn tránh việc link scanner, prefetch hoặc trình duyệt tự kiểm tra URL làm mất lượt ngoài ý định của người dùng. Với xác thực bằng cookie, bảo vệ các POST tạo/kích hoạt phiên theo cơ chế chống CSRF của ứng dụng.
+This also prevents link scanners, prefetchers, or browsers auto-probing URLs from accidentally draining user counts. With cookie authentication, protect session-creation and activation POSTs under the application's CSRF defenses.
 
-### 12.3. Chỉ thị cache có ý nghĩa khác nhau
+### 12.3. Cache Directives Have Distinct Meanings
 
-Theo RFC 9111, `private` hạn chế shared cache, `no-cache` yêu cầu xác thực lại trước khi dùng response đã lưu, còn `no-store` yêu cầu không lưu response. Chúng không phải các tên gọi thay thế cho nhau. [RFC 9111 — Cache-Control Response Directives](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2)
+Per RFC 9111, `private` restricts shared caches, `no-cache` requires revalidation before reusing stored responses, and `no-store` forbids storing responses. They are not interchangeable synonyms. [RFC 9111 — Cache-Control Response Directives](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2)
 
-Với tệp nhạy cảm qua gateway, một cấu hình có thể là:
+For sensitive files served through a gateway, a configuration may be:
 
 ```http
 Cache-Control: private, no-store
@@ -544,233 +544,233 @@ Content-Type: application/pdf
 Content-Disposition: attachment; filename="document.pdf"
 ```
 
-Tên tệp và header phải do máy chủ xây an toàn từ metadata được chấp nhận. Những header này không ngăn người nhận chủ động lưu byte; chúng hướng dẫn hành vi cache của thành phần tuân thủ.
+Filenames and headers must be safely constructed server-side from accepted metadata. These headers do not prevent determined recipients from saving bytes; they direct caching behavior of compliant components.
 
-Áp dụng chính sách phù hợp cho response chứa nội dung, bao gồm partial content, cùng response cấp URL/redirect nếu có thông tin nhạy cảm. `Cache-Control` trên một response 302 không tự điều khiển response object cuối từ storage hoặc CDN.
+Apply appropriate policies to content responses, including partial content, as well as URL/redirect responses if they carry sensitive data. `Cache-Control` on a `302` response does not control caching of the final object response from storage or CDN.
 
-### 12.4. CDN và storage origin
+### 12.4. CDNs and Storage Origins
 
-Nếu CDN trả nội dung cache mà không kiểm tra quyền ở đường cache hit, gateway kiểm tra ở origin không còn đủ. Thiết kế phải bảo đảm quyết định truy cập ở edge hoặc buộc luồng phù hợp đi qua gateway.
+If a CDN serves cached content without checking permissions on cache hits, origin gateway checks become insufficient. Design must enforce edge access decisions or route relevant traffic through the gateway.
 
-Không dùng cùng cache entry công khai cho các bản có watermark riêng theo người nhận. Với nội dung dùng chung, việc dùng chung byte cache vẫn phải tách khỏi quyền nhận byte.
+Never share public cache entries across per-recipient watermarked copies. Even for shared content, caching shared bytes must remain separate from authorization to receive bytes.
 
-Cần bảo vệ origin để người dùng không bỏ CDN/gateway rồi gọi object URL trực tiếp. CORS không thay thế phân quyền: một HTTP client ngoài trình duyệt vẫn có thể gọi origin nếu origin cho phép.
+Protect origins so users cannot bypass CDNs/gateways and fetch object URLs directly. CORS does not replace authorization: non-browser HTTP clients can still call origins if origins permit access.
 
-## 13. Hết hạn, hủy và lỗi một phần
+## 13. Expiration, Cancellation, and Partial Failures
 
-### 13.1. Hoàn reservation chưa dùng đúng một lần
+### 13.1. Refunding Unused Reservations Exactly Once
 
-Khi session `ISSUED` hết hạn, bộ xử lý thực hiện trong transaction:
+When an `ISSUED` session expires, the processor runs inside a transaction:
 
 ```text
-khóa hoặc CAS session còn ISSUED và đã qua hạn
--> đánh dấu EXPIRED
--> chuyển reservation từ RESERVED sang RELEASED
--> giảm reserved_activations đúng một lần
--> ghi audit/outbox
+lock or CAS session still ISSUED and past deadline
+-> mark EXPIRED
+-> transition reservation from RESERVED to RELEASED
+-> decrement reserved_activations exactly once
+-> write audit/outbox
 ```
 
-Expire và activate phải cạnh tranh bằng cùng cơ chế dữ liệu. Nếu activate thắng, expire không được hoàn reservation đã chuyển thành lượt dùng. Nếu expire thắng, activate không được tạo charge.
+Expiration and activation must contend through the same data mechanism. If activation wins, expiration must not refund a reservation already converted to used count. If expiration wins, activation must not create a charge.
 
-Không chỉ xóa session khỏi cache rồi giảm bộ đếm. Hai worker có thể xử lý cùng session; khi đó một reservation phải vẫn chỉ được giải phóng một lần.
+Never just evict a session from cache and decrement a counter. Two workers might process the same session; a reservation must still release only once.
 
-### 13.2. Hủy phiên đã kích hoạt
+### 13.2. Cancelling Activated Sessions
 
-Trong hợp đồng minh họa, hủy một session `ACTIVE` chặn các request tiếp theo nhưng không tự hoàn lượt. Đây là lựa chọn nghiệp vụ để tránh hành vi kích hoạt, nhận phần lớn tệp, hủy rồi lấy lại toàn bộ ngân sách.
+In the illustrative contract, cancelling an `ACTIVE` session blocks subsequent requests without automatically refunding the count. This business rule prevents activating, downloading most of a file, cancelling, and reclaiming full budget.
 
-Nếu sản phẩm cần hoàn lượt do lỗi dịch vụ, thực hiện một nghiệp vụ bù có:
+If a product requires refunding counts due to service errors, execute a compensating workflow with:
 
-- Quyền thực hiện và điều kiện rõ ràng.
-- Charge gốc và mã lý do.
-- Khóa chống bù trùng.
-- Audit và cập nhật budget nhất quán.
+- Explicit execution permissions and conditions.
+- Original charge reference and reason code.
+- Deduplication key preventing duplicate compensation.
+- Consistent audit and budget updates.
 
-Không giảm trực tiếp `used_activations` chỉ vì frontend gửi “download failed”. Client không phải nguồn tin cậy cho sự kiện đã nhận hay chưa nhận dữ liệu.
+Never decrement `used_activations` solely because the frontend sends "download failed." Clients are not trusted sources for whether data was received.
 
-### 13.3. Các điểm lỗi cần có hợp đồng
+### 13.3. Failure Points Requiring Explicit Contracts
 
-| Điểm lỗi | Hành vi an toàn |
+| Failure Point | Safe Behavior |
 |---|---|
-| Tạo session commit, phản hồi bị mất | Retry cùng key trả session cũ nếu còn được phép |
-| Activate commit, phản hồi bị mất | Không tiêu dùng lần hai; đọc trạng thái/ledger đã có |
-| Ký URL thất bại sau activate | Thử cấp lại cho cùng phiên còn quyền, không tạo lượt mới |
-| Storage thiếu object đã pin | Trả lỗi kiểm soát; không đổi sang version khác ngoài entitlement |
-| Mạng ngắt giữa stream | Cho resume theo phiên còn hạn; không tự hoàn lượt |
-| Không rõ kết quả một transaction | Đọc lại trạng thái bằng định danh nghiệp vụ, không đoán rollback |
-| Worker expire nhận message trùng | Không giảm reservation hai lần |
-| Policy service không truy cập được | Xử lý lỗi tạm thời theo chính sách, không bỏ qua quyền |
-| CDN còn URL cũ | Đánh giá theo cơ chế edge/TTL đã chọn; không coi DB revoke là đã thu hồi mọi khả năng |
+| Create session commits, response lost | Retry with same key returns old session if still permitted |
+| Activate commits, response lost | Never charge twice; read existing state/ledger |
+| URL signing fails after activate | Re-issue for same still-authorized session without new count |
+| Storage lacks pinned object | Return controlled error; never swap to another version outside entitlement |
+| Network drops mid-stream | Allow resume within unexpired session; never auto-refund count |
+| Outcome of transaction unknown | Read state by business identifier; never guess rollback |
+| Expire worker receives duplicate message | Never decrement reservation twice |
+| Policy service unreachable | Return temporary error per policy; never bypass authorization |
+| CDN retains stale URL | Evaluate per chosen edge/TTL mechanism; never treat DB revoke as total revocation |
 
-Budget giới hạn số phiên không giới hạn tổng chi phí truyền tải. Một session có thể retry nhiều lần; cần ngân sách băng thông hoặc giới hạn vận hành riêng nếu đó là yêu cầu sản phẩm.
+Session-count budgets do not bound total transfer costs. One session can retry repeatedly; add bandwidth budgets or operational limits if required by the product.
 
-## 14. Quyền tải qua các đường gián tiếp
+## 14. Download Rights Across Indirect Paths
 
-Một entitlement chỉ có ý nghĩa khi mọi đường có thể trả nội dung đều giữ chính sách tương ứng.
+An entitlement is meaningful only if every path capable of returning content enforces corresponding rules.
 
-| Đường truy cập | Điều cần bảo vệ |
+| Access Path | What Must Be Protected |
 |---|---|
-| Preview hoặc thumbnail | Có thể tiết lộ thông tin tương đương bản gốc dù không gọi là download |
-| OCR hoặc trích xuất văn bản | Không cho đọc toàn văn qua endpoint dẫn xuất khi bản gốc bị chặn |
-| Phiên bản lịch sử | Quyền với V3 không tự bao gồm V1, V2 hoặc bản mới |
-| Batch download/ZIP | Kiểm tra từng mục, pin version và không nhận storage key từ client |
-| Export từ hồ sơ | Quyền export không tự cấp quyền nhận mọi attachment trong hồ sơ |
-| Watermark/chuyển định dạng | Job đầu ra kế thừa giới hạn người nhận và quyền nguồn phù hợp |
-| Link từ thông báo | Chỉ dẫn về luồng xác thực hoặc capability được thiết kế có giới hạn |
-| Endpoint hỗ trợ vận hành | Cần quyền đặc biệt và audit; không mặc nhiên dùng quyền service để đọc thay |
+| Preview or thumbnail | Can disclose equivalent information despite not being called a download |
+| OCR or text extraction | Never allow reading full text via derived endpoints when original is blocked |
+| Historical versions | Rights on V3 do not automatically include V1, V2, or newer versions |
+| Batch download/ZIP | Check each item, pin versions, and never accept storage keys from client |
+| Record export | Export rights do not automatically grant access to every embedded attachment |
+| Watermarking/format conversion | Output jobs inherit recipient limits and source permissions |
+| Notification links | Route only to authenticated flows or deliberately scoped capabilities |
+| Support operations endpoints | Require elevated permissions and auditing; never use service privileges to read on callers' behalf |
 
-Với batch ZIP, có thể chọn all-or-nothing hoặc loại các mục không đủ quyền theo hợp đồng rõ ràng. Không âm thầm bỏ tệp rồi báo “đầy đủ” nếu nghiệp vụ yêu cầu một bộ hồ sơ hoàn chỉnh.
+For batch ZIPs, choose all-or-nothing or omit unauthorized items per explicit contract. Never silently drop files and report "complete" when business rules require a complete dossier.
 
-Nếu dựng ZIP bất đồng bộ, quyền có thể đổi trong lúc chờ. Cần kiểm tra trước xử lý, trước công bố và khi tải theo chính sách đã chọn. Không dùng kết quả bundle làm bản sao tải được mãi sau khi entitlement nguồn bị thu hồi.
+If building ZIPs asynchronously, permissions may change while queued. Check before processing, before publishing, and at download time per chosen policy. Never let bundled results serve indefinitely after source entitlements are revoked.
 
-Đối với tài liệu có watermark riêng, session phải gắn với output dành cho đúng chủ thể. Một file output chung bị tái sử dụng cho người khác có thể làm sai cả chính sách lẫn dữ liệu định danh.
+For individually watermarked documents, sessions must bind to the output generated for that exact subject. Reusing a shared output file for another user violates both policy and watermarking attribution.
 
-## 15. Audit và quan sát với mức chắc chắn phù hợp
+## 15. Auditing and Observability With Accurate Confidence Levels
 
-Nên phân biệt các sự kiện:
+Distinguish these events:
 
 - `ENTITLEMENT_GRANTED`, `ENTITLEMENT_SUSPENDED`, `ENTITLEMENT_REVOKED`, `ENTITLEMENT_EXPIRED`.
 - `DOWNLOAD_SESSION_ISSUED`, `DOWNLOAD_SESSION_ACTIVATED`, `DOWNLOAD_SESSION_EXPIRED`.
 - `DOWNLOAD_AUTHORIZED`, `DOWNLOAD_DENIED`.
 - `DOWNLOAD_RESPONSE_STARTED`, `DOWNLOAD_STREAM_ENDED`, `DOWNLOAD_STREAM_ABORTED`.
-- `DOWNLOAD_ACTIVATION_COMPENSATED` nếu có nghiệp vụ bù.
+- `DOWNLOAD_ACTIVATION_COMPENSATED` if compensation workflows exist.
 
-Mỗi bản ghi có thể chứa tenant, actor, entitlement, source/version, file/version, session, reservation/charge, epoch, mã lý do, correlation ID và thời điểm.
+Each record may contain tenant, actor, entitlement, source/version, file/version, session, reservation/charge, epoch, reason code, correlation ID, and timestamp.
 
-Không ghi token, URL có chữ ký, nội dung tệp hoặc thông tin thanh toán nhạy cảm vào log. Mã nguồn cấp quyền và filename cũng cần quyền đọc audit phù hợp.
+Never log tokens, signed URLs, file contents, or sensitive payment details. Grant source IDs and filenames also require appropriate audit read controls.
 
-Các sự kiện có ý nghĩa khác nhau:
+Events carry distinct meanings:
 
-| Sự kiện | Có thể kết luận |
+| Event | What Can Be Concluded |
 |---|---|
-| Entitlement granted | Đã ghi quyền nghiệp vụ theo nguồn được chấp nhận |
-| Session activated | Một lượt kích hoạt đã được chấp thuận và tính ngân sách |
-| URL issued | Đã cấp khả năng tải, chưa chứng minh URL được sử dụng |
-| Response started | Server bắt đầu phản hồi |
-| Stream ended | Stream kết thúc theo quan sát ở thành phần ghi log |
-| Client báo đã tải | Một tín hiệu từ client, không tự là bằng chứng duy nhất để quyết toán |
+| Entitlement granted | Business rights recorded from accepted source |
+| Session activated | An activation count was approved and charged to budget |
+| URL issued | Download capability issued; does not prove URL was used |
+| Response started | Server began writing response |
+| Stream ended | Stream finished as observed by logging component |
+| Client reported downloaded | Client signal; insufficient alone for settlement |
 
-Theo dõi các mẫu như nhiều lần yêu cầu version không mua, actor khác dùng cùng session, reservation không kích hoạt liên tục, Range quá nhiều, lượt bù bất thường hoặc nguồn thu hồi có độ trễ cao.
+Monitor patterns such as repeated requests for unpurchased versions, different actors using the same session, repeated unactivated reservations, excessive Range requests, abnormal compensation counts, or high revocation-source lag.
 
-Rate limit phát hiện lạm dụng giúp bảo vệ tài nguyên; nó không sửa việc một request sai quyền vẫn được phục vụ.
+Abuse-detection rate limits protect resources; they do not fix serving an unauthorized request.
 
-## 16. Kiểm thử các tình huống tấn công logic
+## 16. Testing Logic Attack Scenarios
 
-Mỗi kiểm thử nên xác minh cả kết quả trả về và hiệu ứng bền vững: entitlement, session, budget, charge ledger, URL được cấp và khả năng nhận nội dung.
+Every test should verify both returned outcomes and persisted effects: entitlement, session, budget, charge ledger, issued URLs, and actual ability to receive content.
 
-| Tình huống | Cách dựng thử nghiệm | Kết quả mong đợi |
+| Scenario | Test Setup | Expected Outcome |
 |---|---|---|
-| Giả thanh toán | Client gửi `paid=true` hoặc tự gọi URL thành công | Không tạo entitlement |
-| Sai dòng hàng | Có order mua F1 nhưng yêu cầu F2 | Không được cấp phiên |
-| Sai version | Mua V3, gửi V4 hoặc bỏ version để lấy latest | Không vượt phạm vi version |
-| Sai tenant | Dùng actor tenant B với file/session của A | Không lộ metadata hoặc byte |
-| Sai chủ thể | Người khác dùng session ID đã biết | Bị chặn trong mô hình ràng buộc tài khoản |
-| Uploader không có grant | Người upload thử tải tài liệu đã bị giới hạn theo hồ sơ | Ownership không vượt điều kiện entitlement |
-| Quyền hết hạn nhưng state chưa đổi | Giữ state ACTIVE, cho thời gian qua `valid_until` | Không tạo/kích hoạt/phục vụ mới |
-| Thu hồi khi còn ISSUED | Thu hồi sau create, trước activate | Không tiêu dùng để cấp quyền mới; reservation được xử lý đúng |
-| Thu hồi khi đang ACTIVE | Sau activate, gọi GET mới qua gateway | Bị chặn theo độ mới quyền đã cam kết |
-| Hai request cùng key | Gửi create đồng thời | Một session và một reservation |
-| Đổi request dưới key cũ | Cùng key nhưng đổi file/version | Xung đột, không tạo hiệu ứng mới |
-| Lượt cuối cạnh tranh | Hai actor hợp lệ cùng giữ chỗ khi còn một slot | Chỉ một reservation thành công |
-| Activate lặp | Gửi activate đồng thời cho một session | Một charge, session ACTIVE duy nhất |
-| Activate và expire | Điều khiển hai transaction cùng cạnh tranh | Không vừa hoàn reservation vừa tiêu dùng nó |
-| Lượt cuối đã dùng | GET trong session vừa dùng lượt cuối | Vẫn được phục vụ nếu quyền khác còn hợp lệ |
-| Mất phản hồi commit | Ngắt phản hồi sau activate đã commit | Retry không trừ thêm lượt |
-| Event nguồn trùng | Giao lại cùng sự kiện thanh toán | Không tạo grant hoặc budget trùng |
-| Event sai thứ tự | Giao sự kiện thành công cũ sau thu hồi | Không khôi phục quyền sai |
-| HEAD không quyền | Gọi HEAD khi không có quyền tải | Không lộ kích thước, ETag hoặc filename |
-| Conditional request | Dùng ETag cũ sau thu hồi | Không trả 304 để xác nhận tài nguyên ngoài quyền |
-| Range bypass | Gọi route Range riêng hoặc đổi session | Vẫn phải qua entitlement |
-| Resume qua version khác | Đổi current version giữa hai request Range | Session vẫn pin version được cấp hoặc bị chặn rõ ràng |
-| URL đã cấp | Thu hồi trong DB rồi thử URL trực tiếp còn hạn | Hành vi đúng cửa sổ rủi ro đã quy định |
-| Cache chéo người dùng | Cho actor không quyền gọi sau một cache hit hợp lệ | Không nhận nội dung của actor trước |
-| Origin bypass | Gọi object URL trực tiếp | Không vượt gateway/edge policy |
-| Preview/OCR bypass | Bị chặn bản gốc rồi gọi bản dẫn xuất | Chính sách tương ứng vẫn được thực thi |
-| Client báo lỗi giả | Đã nhận dữ liệu nhưng gửi “failed” | Không tự hoàn lượt |
-| Bù trùng | Gửi lại cùng nghiệp vụ bù | Budget chỉ thay đổi một lần |
-| Batch chứa một tệp cấm | Thêm file không đủ quyền vào ZIP | Hành vi đúng hợp đồng batch; không lộ byte bị cấm |
-| Policy service lỗi | Làm timeout lúc cấp hoặc phục vụ | Không chuyển thành cho phép mặc định |
+| Payment spoofing | Client sends `paid=true` or directly visits success URL | Creates no entitlement |
+| Wrong line item | Order buys F1 but requests F2 | No session issued |
+| Wrong version | Buys V3, sends V4 or omits version to grab latest | Cannot exceed version scope |
+| Wrong tenant | Tenant B actor uses A's file/session | Leaks no metadata or bytes |
+| Wrong subject | Another user uses a known session ID | Blocked in account-bound model |
+| Uploader without grant | Uploader attempts to download record-restricted file | Ownership does not override entitlement rules |
+| Expired entitlement before state flip | Leave state ACTIVE, advance clock past `valid_until` | No new create/activate/serve |
+| Revoked while ISSUED | Revoke after create, before activate | Cannot consume for new access; reservation handled properly |
+| Revoked while ACTIVE | Post-activate, call new GET via gateway | Blocked per committed freshness contract |
+| Two requests share key | Concurrent create calls | One session and one reservation |
+| Alter payload under old key | Same key, different file/version | Conflict, no new side effect |
+| Last-count race | Two valid actors reserve when 1 slot remains | Only one reservation succeeds |
+| Duplicate activate | Send concurrent activates for one session | One charge, single ACTIVE session |
+| Activate vs. expire | Pit two transactions against each other | Never both refund reservation and consume it |
+| Last count consumed | GET inside session that just used final count | Still served if other rights remain valid |
+| Lost commit response | Drop response after committed activate | Retry deducts no extra count |
+| Duplicate source event | Redeliver same payment event | Creates no duplicate grant or budget |
+| Out-of-order events | Deliver old success event after revocation | Does not wrongly revive rights |
+| Unauthorized HEAD | Call HEAD without download rights | Leaks no size, ETag, or filename |
+| Conditional request | Use stale ETag post-revocation | Never returns 304 confirming unauthorized resource |
+| Range bypass | Hit separate Range route or switch session | Still passes through entitlement |
+| Resume across versions | Change current version between Range calls | Session pins granted version or blocks clearly |
+| Issued URL | Revoke in DB, try still-valid direct URL | Behaves within documented risk window |
+| Cross-user cache | Unauthorized actor requests after valid cache hit | Never receives previous actor's content |
+| Origin bypass | Call object URL directly | Cannot bypass gateway/edge policy |
+| Preview/OCR bypass | Blocked on original, call derivative endpoint | Corresponding policy still enforced |
+| Fake client error | Receive data then report "failed" | Never auto-refunds count |
+| Duplicate compensation | Resend same compensation workflow | Budget changes only once |
+| Batch with forbidden file | Include unauthorized file in ZIP | Matches batch contract; leaks no forbidden bytes |
+| Policy service failure | Inject timeout during grant or serve | Never fails open to default allow |
 
-Dùng barrier/latch trong test harness để kiểm soát race condition, thay vì sleep ngẫu nhiên. Ví dụ kiểm thử ngân sách lượt cuối:
+Use barriers/latches in test harnesses for race conditions rather than random sleeps. Final-slot budget test example:
 
 ```text
 Given:
   activation_limit = 3
   used_activations = 2
   reserved_activations = 0
-  actor A và B đều có entitlement hợp lệ
+  actors A and B both hold valid entitlements
 
 When:
-  A và B đồng thời tạo session với hai idempotency key khác nhau
+  A and B concurrently create sessions with two distinct idempotency keys
 
 Then:
-  chỉ một reservation được commit
+  only one reservation commits
   used_activations + reserved_activations <= 3
-  không có session ISSUED mà thiếu reservation hợp lệ
-  request thua không nhận được URL hoặc capability tải
+  no ISSUED session exists without a valid reservation
+  losing request receives no usable URL or download capability
 ```
 
-Ví dụ kiểm thử activate cạnh tranh expire:
+Activate vs. expire race test example:
 
 ```text
 Given:
-  S1 ISSUED, có reservation R1
-  đồng hồ chuẩn ở sát hạn kích hoạt
+  S1 ISSUED, holding reservation R1
+  trusted clock near activation deadline
 
 When:
-  một transaction activate và một transaction expire cùng xử lý S1
+  an activate transaction and an expire transaction concurrently process S1
 
 Then:
-  nếu activate thắng:
-      S1 ACTIVE, R1 đã tiêu dùng, chỉ một charge
-      expire không giảm reserved lần nữa
-  nếu expire thắng:
-      S1 EXPIRED, R1 được giải phóng đúng một lần
-      activate không cấp endpoint/capability dùng được
+  if activate wins:
+      S1 ACTIVE, R1 consumed, exactly one charge
+      expire does not decrement reserved again
+  if expire wins:
+      S1 EXPIRED, R1 released exactly once
+      activate returns no usable endpoint/capability
 ```
 
-Cần kiểm thử cả cơ sở dữ liệu thật cho điều kiện khóa/unique và adapter HTTP/storage cho route bypass. Một unit test mock tất cả repository khó chứng minh race về ngân sách đã được loại bỏ.
+Test against real databases for lock/unique constraints and real HTTP/storage adapters for route bypasses. Unit tests mocking all repositories struggle to prove budget races are eliminated.
 
-## 17. Những lỗi thiết kế cần nhận diện nhanh
+## 17. Design Flaws to Spot Quickly
 
-| Cách làm | Lỗi nghiệp vụ | Hướng sửa |
+| Practice | Business Bug | Fix |
 |---|---|---|
-| Order tồn tại là được tải | Đơn chưa trả tiền hoặc sai dòng hàng vẫn được dùng | Căn cứ nguồn, chủ thể và line item hợp lệ |
-| Mua file là được lấy latest | Vượt phạm vi phiên bản được mua | Version scope và nội dung bất biến |
-| Có session là bỏ mọi kiểm tra | Session cũ vượt thu hồi | Kiểm tra trạng thái, thời hạn, epoch và quyền hiện tại |
-| Còn lượt mới được GET | Lượt cuối tự khóa phiên hợp lệ | Tách quyền tạo phiên khỏi phục vụ phiên đã tính lượt |
-| Mỗi GET trừ một lượt | HEAD/prefetch/retry/Range làm sai ngân sách | Lệnh kích hoạt rõ ràng và idempotent |
-| Tăng used sau khi stream xong | Request đồng thời vượt lượt; crash làm mất quyết toán | Admission/reservation bền vững trước khả năng tải |
-| Token một lần redirect sang URL dài hạn | Quyền thực tế dùng được nhiều lần và lâu hơn dự định | Hợp đồng capability rõ hoặc gateway quản lý phiên |
-| Chỉ chặn API cấp URL | URL cũ, cache hoặc origin vẫn phục vụ | Kiểm soát toàn đường truyền và cửa sổ hiệu lực |
-| Hoàn lượt theo client báo lỗi | Có thể tải rồi báo lỗi để dùng vô hạn | Nghiệp vụ bù có căn cứ và chống trùng |
-| Grant từ event được nhận cuối cùng thắng | Event cũ làm sống lại quyền thu hồi | Source version, state transition và đối soát |
+| Order existing grants download | Unpaid orders or wrong line items still work | Valid source, subject, and line-item basis |
+| Buying file grants latest | Exceeds purchased version scope | Version scope and immutable content |
+| Having session skips checks | Stale session bypasses revocation | Check state, deadline, epoch, and current rights |
+| Requiring remaining count on GET | Last count locks out valid session | Separate session creation from serving already-charged session |
+| Deducting count on every GET | HEAD/prefetch/retry/Range corrupt budget | Explicit, idempotent activate command |
+| Incrementing used after stream finishes | Concurrent requests exceed limit; crashes lose accounting | Durable admission/reservation before download capability |
+| One-time token redirects to long-lived URL | Actual capability reusable repeatedly and longer than intended | Clear capability contract or gateway session control |
+| Blocking only URL-issuing API | Old URLs, caches, or origins still serve | Control full delivery path and validity windows |
+| Refunding counts on client error reports | Users can download then report errors for unlimited use | Justified, deduplicated compensation workflow |
+| Last-received event grant wins | Stale events resurrect revoked rights | Source version, state transitions, and reconciliation |
 
-## 18. Bài tập áp dụng
+## 18. Applied Exercise
 
-Thiết kế quyền tải báo cáo kiểm toán với các điều kiện:
+Design download entitlement for audit reports under these conditions:
 
-- Báo cáo thuộc tenant và chỉ định danh người nhận trong nhóm được phê duyệt.
-- Người phê duyệt không được đồng thời là người yêu cầu.
-- Phê duyệt gắn với đúng report version, không tự bao gồm bản mới.
-- Mỗi người được kích hoạt tối đa hai phiên trong 24 giờ sau phê duyệt.
-- Mỗi phiên cho resume trong tối đa năm phút và không vượt hạn quyền.
-- Thu hồi phê duyệt phải chặn các request mới qua gateway.
-- Người vận hành được xem trạng thái nhưng không mặc nhiên được tải nội dung.
+- Reports belong to tenants and specify authorized recipients within an approved group.
+- Approvers must not simultaneously be requesters.
+- Approvals bind to the exact report version, without automatically covering new versions.
+- Each person may activate up to two sessions within 24 hours post-approval.
+- Each session allows resuming for up to five minutes without exceeding entitlement expiry.
+- Revoking approval must block new requests via the gateway.
+- Operators may view status without inherently downloading content.
 
-Hãy tạo:
+Produce:
 
-1. Entitlement model và bảng quyết định cho create-session, activate, HEAD, GET và Range.
-2. State machine cho phê duyệt, entitlement, session và reservation.
-3. Transaction cho giữ chỗ, kích hoạt, hết hạn và thu hồi.
-4. Chính sách độ mới quyền, cache, origin và xử lý stream đang truyền.
-5. Ít nhất mười kiểm thử, có cạnh tranh lượt cuối, event sai thứ tự và mất phản hồi sau commit.
+1. An entitlement model and decision table for create-session, activate, HEAD, GET, and Range.
+2. State machines for approval, entitlement, session, and reservation.
+3. Transactions for reservation, activation, expiration, and revocation.
+4. Policies for permission freshness, caching, origins, and handling in-flight streams.
+5. At least ten tests, covering last-count races, out-of-order events, and lost responses after commit.
 
-Tiêu chí tự đánh giá: không có một bước cũ, một request lặp hoặc một đường tải phụ nào tạo khả năng nhận nội dung vượt phạm vi đã cho phép.
+Self-evaluation criterion: no stale step, repeated request, or auxiliary download path enables receiving content outside granted scope.
 
-## 19. Những điểm cần ghi nhớ
+## 19. Key Takeaways
 
-Entitlement là điều kiện nghiệp vụ để nhận nội dung, khác với ownership và khả năng truy cập storage. Quyết định phải gắn với chủ thể, tenant, action, nguồn cấp quyền, phiên bản và thời điểm.
+Entitlement is the business condition to receive content, distinct from ownership and storage access capability. Decisions must bind to subject, tenant, action, grant source, version, and point in time.
 
-Giới hạn lượt tải chỉ có thể được cưỡng chế rõ khi định nghĩa đúng sự kiện được đếm. Reservation, transaction và idempotency bảo vệ ngân sách; kiểm tra quyền hiện hành bảo vệ trước thu hồi và thay đổi ngữ cảnh.
+Download limits can only be enforced clearly when the counted event is defined accurately. Reservations, transactions, and idempotency protect budgets; current-permission checks protect against revocations and context changes.
 
-Gateway, URL có chữ ký, Range và cache có các giới hạn khác nhau. Chọn cơ chế theo cam kết thực tế, đồng thời bảo vệ cả đường cấp quyền lẫn mọi đường có thể trả byte.
+Gateways, signed URLs, Range, and caching carry different limits. Choose mechanisms matching real commitments while protecting both grant-issuing paths and every path capable of returning bytes.

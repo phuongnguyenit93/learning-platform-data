@@ -1,136 +1,136 @@
-# Biểu diễn rời rạc và chuyển đổi từ tín hiệu liên tục sang dữ liệu số
+# Discrete Representation and Converting Continuous Signals to Digital Data
 
-Một chiếc micro thu âm, camera ghi hình hay cảm biến nhiệt độ đều quan sát những hiện tượng vật lý biến đổi liên tục. Trong khi đó, chương trình máy tính chủ yếu thao tác trên các **giá trị được biểu diễn bằng một số bit hữu hạn**: các số nguyên, mảng mẫu âm thanh, ma trận điểm ảnh hoặc bản ghi cảm biến. Muốn một chương trình phân tích những hiện tượng ấy, ta cần hiểu cách chuyển từ đại lượng liên tục sang biểu diễn rời rạc.
+A recording microphone, a camera capturing images, or a temperature sensor all observe physical phenomena that vary continuously. Meanwhile, computer programs primarily operate on **values represented by a finite number of bits**: integers, arrays of audio samples, pixel matrices, or sensor records. For a program to analyze such phenomena, we need to understand how to convert from continuous quantities to discrete representations.
 
-Quá trình này không chỉ là “đổi tín hiệu thành số”. Ta phải quyết định **đo ở những thời điểm/vị trí nào**, **phân biệt được bao nhiêu mức giá trị**, **mã hóa kết quả ra sao**, và **giữ những thông tin ngữ cảnh nào** để người nhận hiểu đúng dữ liệu. Mỗi quyết định có thể làm mất thông tin hoặc tạo sai khác giữa hiện tượng thật và dữ liệu được chương trình xử lý.
+This process is not merely "turning a signal into numbers." We must decide **at which times/positions to measure**, **how many value levels to distinguish**, **how to encode the results**, and **what contextual information to preserve** so the receiver understands the data properly. Every decision can discard information or introduce discrepancies between the real phenomenon and the data processed by the program.
 
-Trong chương *Thông tin và biểu diễn* của nền tảng khoa học máy tính, chủ đề này là cầu nối giữa tư duy tính toán, biểu diễn thông tin, toán học rời rạc, thuật toán, cấu trúc dữ liệu và các hệ thống thực tế như hệ điều hành, mạng và cơ sở dữ liệu.
+In the *Information and Representation* chapter of Computer Science Fundamentals, this topic serves as a bridge between computational thinking, information representation, discrete mathematics, algorithms, data structures, and real-world systems such as operating systems, networks, and databases.
 
-## 1. Liên tục và rời rạc khác nhau ở đâu?
+## 1. Where Do Continuous and Discrete Differ?
 
-Một tín hiệu liên tục theo thời gian có thể được mô hình hóa bằng hàm:
+A continuous-time signal can be modeled as a function:
 
 \[
 x(t),\qquad t\in\mathbb{R}.
 \]
 
-Ở đây `t` có thể là thời gian và `x(t)` là điện áp từ micro, nhiệt độ môi trường hoặc áp suất. Trong mô hình lý tưởng, ta có thể hỏi giá trị tại **bất kỳ** thời điểm nào.
+Here `t` may be time and `x(t)` the voltage from a microphone, ambient temperature, or pressure. In the ideal model, we can query the value at **any** instant.
 
-Một dãy rời rạc theo thời gian có dạng:
+A discrete-time sequence has the form:
 
 \[
 x[n],\qquad n\in\mathbb{Z}.
 \]
 
-Thay vì liên tục theo thời gian, ta chỉ có các giá trị tại những chỉ số nguyên `n`. Khi lấy mẫu đều với chu kỳ `T_s`:
+Instead of being continuous in time, we only have values at integer indices `n`. With uniform sampling of period `T_s`:
 
 \[
 t_n=nT_s,\qquad x[n]=x(nT_s).
 \]
 
-Điểm cần phân biệt: **rời rạc theo thời gian** chưa chắc **rời rạc theo biên độ**. Nếu mỗi mẫu lý tưởng vẫn nhận một giá trị thực bất kỳ, ta mới chỉ rời rạc hóa một chiều của tín hiệu. Để lưu mỗi mẫu bằng số bit hữu hạn, thông thường còn cần lượng tử hóa biên độ.
+A key distinction: **discrete in time** does not automatically mean **discrete in amplitude**. If each ideal sample can still take any real value, we have only discretized one dimension of the signal. To store each sample in a finite number of bits, amplitude quantization is normally also required.
 
-| Dạng biểu diễn | Miền thời gian/vị trí | Miền giá trị | Ví dụ |
+| Representation Form | Time/Position Domain | Value Domain | Example |
 | --- | --- | --- | --- |
-| Tín hiệu tương tự liên tục | Thời điểm có thể biến đổi liên tục | Giá trị được mô hình hóa liên tục | Điện áp trên dây micro trước bộ chuyển đổi |
-| Tín hiệu đã lấy mẫu, chưa lượng tử hóa (mô hình lý tưởng) | Các thời điểm xác định | Giá trị thực bất kỳ | Dãy `x(nT_s)` trong phân tích toán học |
-| Dữ liệu số | Chỉ số mẫu/điểm ảnh rời rạc | Các mã giá trị hữu hạn | Mảng PCM âm thanh, mã ADC của cảm biến |
-| Dữ liệu ký hiệu vốn rời rạc | Các đơn vị ký hiệu | Tập ký hiệu đã quy ước | Văn bản UTF-8, mã sản phẩm, số lần nhấp |
+| Continuous analog signal | Instant can vary continuously | Value modeled continuously | Voltage on a microphone wire before the converter |
+| Sampled, unquantized signal (ideal model) | Specific instants | Any real value | Sequence `x(nT_s)` in mathematical analysis |
+| Digital data | Discrete sample/pixel indices | Finite value codes | PCM audio array, sensor ADC codes |
+| Inherently discrete symbolic data | Symbolic units | Agreed symbol set | UTF-8 text, product codes, click counts |
 
-Văn bản người dùng gõ sẵn là dữ liệu ký hiệu; không phải mọi dữ liệu số đều cần đi qua bộ chuyển đổi tương tự–số. Ngược lại, cảm biến đo đại lượng vật lý thường phải thực hiện nhiều bước để tạo ra các con số có thể lưu và truyền.
+Text typed by a user is symbolic data; not all digital data must pass through an analog-to-digital converter. Conversely, sensors measuring physical quantities usually perform multiple steps to produce numbers suitable for storage and transmission.
 
-### Không nên hiểu “rời rạc” là “không chính xác”
+### Do Not Equate "Discrete" with "Inaccurate"
 
-Biểu diễn số cho phép lưu trữ, sao chép, kiểm tra lỗi và xử lý bằng thuật toán một cách nhất quán. Nhưng dữ liệu đã số hóa vẫn có **giới hạn độ phân giải**, sai số đo và sai số do cách lấy mẫu. Còn tín hiệu vật lý trong thực tế cũng chịu nhiễu và giới hạn của thiết bị; mô hình liên tục vô hạn độ chính xác chỉ là một công cụ toán học.
+Digital representation enables consistent storage, copying, error checking, and algorithmic processing. However, digitized data still has **resolution limits**, measurement errors, and sampling errors. Real-world physical signals are also subject to noise and hardware limits; an infinitely precise continuous model is only a mathematical tool.
 
-Vấn đề có ý nghĩa hơn là: **biểu diễn hiện tại giữ lại đủ thông tin cho bài toán nào, với mức sai số chấp nhận được là bao nhiêu?**
+A more meaningful question is: **does the current representation retain enough information for the target problem, within an acceptable error bound?**
 
-## 2. Những bước của quá trình số hóa
+## 2. Steps of the Digitization Process
 
-Một chuỗi xử lý thường gặp:
+A typical processing pipeline:
 
 ```mermaid
 flowchart LR
-    A["Hiện tượng vật lý liên tục"] --> B["Cảm biến / bộ biến đổi"]
-    B --> C["Lọc tương tự, giới hạn dải tần"]
-    C --> D["Lấy mẫu theo thời gian hoặc không gian"]
-    D --> E["Lượng tử hóa thành các mức"]
-    E --> F["Mã hóa thành các bit"]
-    F --> G["Đóng gói cùng thời gian và metadata"]
-    G --> H["Lưu trữ / truyền / xử lý"]
+    A["Continuous physical phenomenon"] --> B["Sensor / transducer"]
+    B --> C["Analog filtering, bandlimiting"]
+    C --> D["Sampling in time or space"]
+    D --> E["Quantization into levels"]
+    E --> F["Encoding into bits"]
+    F --> G["Packaging with timestamps and metadata"]
+    G --> H["Storage / transmission / processing"]
 ```
 
-Trên thiết bị thật, một số công đoạn có thể nằm chung trong mạch ADC (analog-to-digital converter), bộ cảm biến số hoặc phần mềm. Sơ đồ trên nhằm làm rõ **vai trò logic** của từng bước:
+On real hardware, several stages may reside together inside an ADC (analog-to-digital converter) circuit, digital sensor module, or software. The diagram above clarifies the **logical role** of each step:
 
-| Bước | Quyết định chính | Thông tin có thể mất hoặc bị thay đổi |
+| Step | Key Decision | Information That Can Be Lost or Altered |
 | --- | --- | --- |
-| Cảm biến và biến đổi thành tín hiệu điện | Đại lượng nào được đo, dải đo ra sao? | Hiện tượng nằm ngoài khả năng cảm biến, nhiễu, độ lệch chuẩn |
-| Lọc trước khi lấy mẫu | Giữ dải tần nào? | Thành phần tần số bị lọc bỏ |
-| **Lấy mẫu (sampling)** | Đo tại thời điểm/vị trí nào, với mật độ bao nhiêu? | Chi tiết thay đổi giữa các mẫu; hiện tượng aliasing |
-| **Lượng tử hóa (quantization)** | Chia miền giá trị thành bao nhiêu mức? | Khác biệt nhỏ giữa các giá trị rơi cùng một mức |
-| **Mã hóa (encoding)** | Ánh xạ mức lượng tử thành dãy bit nào? | Bản thân phép mã hóa một-một không phải mất mát mới; giới hạn có từ bước trước |
-| Đóng gói và lưu/truyền | Dùng cấu trúc, đơn vị, mốc thời gian và giao thức nào? | Có thể mất metadata hoặc mẫu nếu thiết kế/đường truyền không bảo toàn |
+| Sensor and conversion to electrical signal | Which quantity is measured, and over what range? | Phenomena outside sensor capability, noise, offset |
+| Pre-sampling filtering | Which frequency band to keep? | Filtered-out frequency components |
+| **Sampling** | Measure at which times/positions, and at what density? | Details of changes between samples; aliasing |
+| **Quantization** | Divide the value range into how many levels? | Small differences between values falling in the same level |
+| **Encoding** | Map quantized levels to which bit sequences? | A one-to-one encoding itself introduces no new loss; limits come from earlier steps |
+| Packaging and storage/transmission | Which structure, units, timestamps, and protocol to use? | Metadata or samples can be lost if design/transport does not preserve them |
 
-Lấy mẫu, lượng tử hóa và mã hóa là ba việc liên quan nhưng **không đồng nghĩa**. Chẳng hạn, tăng số bit/mẫu cải thiện độ mịn của lượng tử hóa nhưng không tự động sửa lỗi lấy mẫu quá thưa.
+Sampling, quantization, and encoding are three related operations, yet **not synonymous**. For example, increasing bits per sample improves quantization granularity but does not automatically fix sampling that is too sparse.
 
-## 3. Lấy mẫu theo thời gian: từ `x(t)` đến `x[n]`
+## 3. Time-Domain Sampling: From `x(t)` to `x[n]`
 
-Với **lấy mẫu đều**, ta định nghĩa:
+With **uniform sampling**, we define:
 
 \[
 f_s=\frac{1}{T_s},
 \]
 
-trong đó:
+where:
 
-- `f_s` là **tần số lấy mẫu** (samples per second, thường ghi Hz hoặc mẫu/giây);
-- `T_s` là **chu kỳ lấy mẫu** (giây/mẫu);
-- `n` là số thứ tự mẫu, thường bắt đầu từ 0.
+- `f_s` is the **sampling rate / sampling frequency** (samples per second, often written Hz or samples/s);
+- `T_s` is the **sampling period** (seconds/sample);
+- `n` is the sample index, usually starting at 0.
 
-Ví dụ `f_s = 100` mẫu/giây nghĩa là hai mốc đo liên tiếp cách nhau `T_s = 0{,}01` giây, tức 10 mili giây. Đó là **mật độ quan sát theo thời gian**, không phải số lượng mức giá trị có thể đo.
+For instance, `f_s = 100` samples/second means two consecutive measurements are separated by `T_s = 0.01` seconds, i.e., 10 milliseconds. That is the **temporal observation density**, not the number of distinct measurable value levels.
 
-### Ví dụ: một sóng hình sin
+### Example: A Sine Wave
 
-Giả sử tín hiệu lý tưởng:
+Suppose the ideal signal is:
 
 \[
 x(t)=\sin(2\pi\cdot3t),
 \]
 
-nghĩa là sóng có tần số 3 Hz. Lấy mẫu tại `f_s = 8` mẫu/giây, ta có:
+meaning a wave with frequency 3 Hz. Sampling at `f_s = 8` samples/second gives:
 
 \[
 x[n]=\sin\left(2\pi\frac{3n}{8}\right).
 \]
 
-Một số mẫu đầu, làm tròn đến ba chữ số thập phân:
+Some initial samples, rounded to three decimal places:
 
-| Chỉ số `n` | Thời điểm `t_n` (giây) | Giá trị `x[n]` |
+| Index `n` | Time `t_n` (seconds) | Value `x[n]` |
 | ---: | ---: | ---: |
 | 0 | 0 | 0 |
-| 1 | 0,125 | 0,707 |
-| 2 | 0,250 | −1 |
-| 3 | 0,375 | 0,707 |
-| 4 | 0,500 | 0 |
-| 5 | 0,625 | −0,707 |
-| 6 | 0,750 | 1 |
-| 7 | 0,875 | −0,707 |
+| 1 | 0.125 | 0.707 |
+| 2 | 0.250 | −1 |
+| 3 | 0.375 | 0.707 |
+| 4 | 0.500 | 0 |
+| 5 | 0.625 | −0.707 |
+| 6 | 0.750 | 1 |
+| 7 | 0.875 | −0.707 |
 
-Sau bước này, chương trình có một dãy gồm các giá trị tại tám thời điểm trong giây đầu. Bảng **chưa nói các giá trị được làm tròn thành mã nhị phân thế nào**; đó là quyết định của bước lượng tử hóa và mã hóa.
+After this step, the program has a sequence of values at eight instants in the first second. The table **does not yet specify how those values are rounded into binary codes**; that is decided by quantization and encoding.
 
-Lấy mẫu đều thường thuận tiện cho âm thanh và nhiều cảm biến. Nhưng không phải mọi hệ thống đều đo theo chu kỳ cố định: cảm biến có thể ghi sự kiện khi vượt ngưỡng hoặc khi trạng thái thay đổi. Khi đó phải lưu **thời điểm thực tế** thay vì ngầm coi mọi mẫu cách nhau bằng một khoảng.
+Uniform sampling is convenient for audio and many sensors. However, not every system measures at a fixed period: a sensor might record events when a threshold is crossed or when state changes. In that case, the **actual timestamp** must be stored rather than implicitly assuming all samples are equally spaced.
 
-### Tốc độ lấy mẫu lớn hơn có luôn tốt hơn?
+### Is a Higher Sampling Rate Always Better?
 
-Tăng `f_s` làm khoảng cách giữa các mẫu nhỏ hơn và có thể giữ được biến đổi nhanh hơn. Tuy vậy, nó cũng tăng số điểm cần xử lý, băng thông truyền và dung lượng lưu trữ. Nếu tín hiệu hữu ích biến đổi rất chậm, lấy mẫu quá dày có thể tạo nhiều dữ liệu lặp mà không tăng đáng kể thông tin có ích.
+Increasing `f_s` narrows the spacing between samples and can capture faster variations. However, it also increases the number of points to process, transmission bandwidth, and storage size. If the useful signal changes very slowly, oversampling may generate lots of redundant data without meaningfully increasing useful information.
 
-Ví dụ nhiệt độ phòng thường biến đổi chậm hơn dạng sóng âm thanh. Một hệ thống theo dõi nhiệt độ có thể quan tâm dữ liệu mỗi giây hoặc mỗi phút; một hệ thống ghi âm cần hàng chục nghìn mẫu mỗi giây. **Bài toán và phổ biến thiên của tín hiệu** mới quyết định tần số phù hợp.
+For example, room temperature typically changes much more slowly than an audio waveform. A temperature monitoring system may care about data per second or per minute; an audio recording system needs tens of thousands of samples per second. **The problem and the signal's variation spectrum** determine the appropriate rate.
 
-## 4. Aliasing: khi tín hiệu nhanh bị nhìn thành tín hiệu chậm
+## 4. Aliasing: When a Fast Signal Appears as a Slow Signal
 
-**Aliasing (chồng phổ, nhận dạng nhầm tần số)** xảy ra khi các tín hiệu liên tục khác nhau tạo ra cùng dãy mẫu tại tần số lấy mẫu đang dùng. Điều này làm cho chương trình không thể xác định chính xác tín hiệu ban đầu chỉ dựa trên các mẫu ấy.
+**Aliasing (spectral folding, frequency misidentification)** occurs when different continuous signals produce the exact same sequence of samples at the sampling rate in use. This prevents a program from uniquely determining the original signal from those samples alone.
 
-Với tín hiệu hình sin được lấy mẫu đều, những tần số chênh nhau một bội nguyên của `f_s` có thể cho dãy giá trị giống nhau hoặc tương đương về pha. Ta có:
+For uniformly sampled sine waves, frequencies differing by an integer multiple of `f_s` can yield identical or phase-equivalent sample sequences. We have:
 
 \[
 \sin\left(2\pi\frac{(f+kf_s)n}{f_s}\right)
@@ -138,9 +138,9 @@ Với tín hiệu hình sin được lấy mẫu đều, những tần số chê
 \qquad k\in\mathbb{Z}.
 \]
 
-### Ví dụ: 120 Hz bị quan sát thành 20 Hz
+### Example: 120 Hz Observed as 20 Hz
 
-Giả sử cảm biến quan sát tín hiệu 120 Hz nhưng chỉ lấy `f_s=100` mẫu/giây:
+Suppose a sensor observes a 120 Hz signal while taking only `f_s=100` samples/second:
 
 \[
 \begin{aligned}
@@ -151,241 +151,241 @@ x[n]
 \end{aligned}
 \]
 
-Với mọi `n` nguyên, hai tín hiệu **120 Hz** và **20 Hz** cho cùng dãy mẫu. Nếu chỉ xem dữ liệu đã lấy mẫu, ta có thể kết luận nhầm rằng tín hiệu gốc chỉ dao động ở 20 Hz.
+For every integer `n`, the two signals **120 Hz** and **20 Hz** yield the exact same sample sequence. Looking only at the sampled data, one might mistakenly conclude that the original signal oscillates at only 20 Hz.
 
-Đây là lỗi của **quá trình lấy mẫu**, không thể giải quyết chỉ bằng cách tăng số bit lượng tử hóa hoặc “làm mịn” đồ thị sau khi dữ liệu đã mất.
+This is a flaw of the **sampling process**, and cannot be resolved merely by adding more quantization bits or "smoothing" the plot after the information has been lost.
 
-### Giới hạn Nyquist và định lý lấy mẫu
+### The Nyquist Limit and the Sampling Theorem
 
-Nếu một tín hiệu lý tưởng **bị giới hạn dải tần** với mọi thành phần hữu ích nằm dưới `B` Hz, định lý lấy mẫu cho biết có thể tái tạo chính xác tín hiệu từ mẫu đều khi các điều kiện lý tưởng được đáp ứng, bao gồm:
+If an ideal signal is **bandlimited** with all useful components below `B` Hz, the sampling theorem states that the signal can be reconstructed accurately from uniform samples when ideal conditions are satisfied, including:
 
 \[
 f_s>2B.
 \]
 
-Giá trị `f_s/2` thường gọi là **tần số Nyquist**. Ví dụ, nếu chỉ quan tâm tới các thành phần dưới 3 kHz, tần số lấy mẫu cần lớn hơn 6 kHz trong mô hình lý tưởng. Khi triển khai thực tế, cần chừa vùng chuyển tiếp cho bộ lọc và tính đến sai số phần cứng, nên không thể chỉ chọn đúng ranh giới `2B` rồi mặc định an toàn.
+The value `f_s/2` is often called the **Nyquist frequency**. For instance, if we only care about components below 3 kHz, the sampling rate must exceed 6 kHz in the ideal model. In practical implementations, transition bands for filters and hardware tolerances must be accommodated, so one cannot simply pick the exact `2B` boundary and assume safety.
 
-Điểm then chốt: `f_s > 2B` chỉ hữu ích khi **tín hiệu đưa vào bộ lấy mẫu thực sự đã được giới hạn dải tần thích hợp**. Một tín hiệu chứa thành phần cao hơn tần số Nyquist vẫn có thể gây aliasing, kể cả khi phần tín hiệu mà ta *muốn* đo có tần số thấp.
+Crucial point: `f_s > 2B` only helps when **the signal entering the sampler has actually been properly bandlimited**. A signal containing components above the Nyquist frequency can still cause aliasing, even if the part of the signal we *intend* to measure is low-frequency.
 
-### Bộ lọc chống alias phải đặt trước khi lấy mẫu
+### Anti-Aliasing Filters Must Be Placed Before Sampling
 
-Để tránh thành phần tần số cao “gập xuống” thành tần số thấp, hệ thống thường dùng **bộ lọc thông thấp tương tự (anti-aliasing filter)** trước ADC. Bộ lọc giảm các thành phần vượt dải cần giữ; sau đó ADC lấy mẫu tín hiệu đã được giới hạn.
+To prevent high-frequency components from "folding down" into low frequencies, systems usually use an **analog low-pass filter (anti-aliasing filter)** before the ADC. The filter attenuates components beyond the desired band; the ADC then samples the bandlimited signal.
 
 ```mermaid
 flowchart LR
-    A["Tín hiệu chứa tần số thấp và cao"] --> B["Bộ lọc chống alias"]
-    B --> C["Lấy mẫu"]
-    C --> D["Mẫu số"]
-    D --> E["Xử lý / hiển thị"]
+    A["Signal containing low and high frequencies"] --> B["Anti-aliasing filter"]
+    B --> C["Sampling"]
+    C --> D["Digital samples"]
+    D --> E["Processing / display"]
 ```
 
-Một bộ lọc số đặt **sau** khi lấy mẫu có thể hỗ trợ xử lý dữ liệu số, nhưng nó thường không thể phân biệt thành phần 20 Hz thật với thành phần 120 Hz đã alias thành 20 Hz trong ví dụ trên. Thông tin để phân biệt đã bị mất ở bước lấy mẫu.
+A digital filter placed **after** sampling can aid digital processing, but it generally cannot distinguish a true 20 Hz component from a 120 Hz component that has already aliased to 20 Hz in the example above. The distinguishing information was already lost during sampling.
 
-Trong thực tế, có thể lấy mẫu ở tần số cao hơn nhu cầu cuối cùng rồi lọc số và giảm tần số lấy mẫu (**decimation**). Cách này vẫn cần bảo đảm tín hiệu không gây aliasing ở giai đoạn lấy mẫu đầu và ở mỗi lần giảm tốc độ sau đó.
+In practice, one may sample at a higher rate than ultimately needed, then digitally filter and reduce the sampling rate (**decimation**). This approach still requires ensuring the signal does not alias during the initial sampling stage or at each subsequent rate reduction.
 
-## 5. Lượng tử hóa: biến giá trị thực thành một số mức hữu hạn
+## 5. Quantization: Turning Real Values into Finite Levels
 
-Sau khi lấy mẫu, mỗi `x[n]` vẫn có thể là một số thực trong mô hình toán học. Nhưng nếu một mã chỉ chứa `b` bit, số mã khác nhau tối đa là:
+After sampling, each `x[n]` can still be a real number in the mathematical model. But if one code holds only `b` bits, the maximum number of distinct codes is:
 
 \[
 L=2^b.
 \]
 
-**Lượng tử hóa** ánh xạ một khoảng giá trị liên tục vào các mức hữu hạn đó. Ví dụ, với `b=3` bit, có `2^3=8` mã từ `000` đến `111`. Đó là **tám mức phân biệt**, không phải tám mẫu theo thời gian.
+**Quantization** maps a continuous range of values into those finite levels. For example, with `b=3` bits, there are `2^3=8` codes from `000` to `111`. Those are **eight distinct amplitude levels**, not eight time samples.
 
-### Mô hình lượng tử hóa đều
+### Uniform Quantization Model
 
-Giả sử bộ chuyển đổi có dải đo `[V_{\min},V_{\max})`, được chia thành `L=2^b` khoảng bằng nhau. Độ rộng mỗi khoảng:
+Suppose a converter has a measurement range `[V_{\min},V_{\max})`, divided into `L=2^b` equal intervals. The width of each interval is:
 
 \[
 \Delta=\frac{V_{\max}-V_{\min}}{2^b}.
 \]
 
-Với giá trị đầu vào trong dải đo, mã lý tưởng có thể xác định bởi:
+For an input value within range, the ideal code can be defined by:
 
 \[
 c=\left\lfloor\frac{V-V_{\min}}{\Delta}\right\rfloor,
 \qquad c\in\{0,\ldots,L-1\}.
 \]
 
-Để minh họa phép tái tạo, có thể quy ước giá trị đại diện ở **trung điểm khoảng**:
+To illustrate reconstruction, one can adopt the convention of a representative value at the **interval midpoint**:
 
 \[
 \hat V=V_{\min}+\left(c+\frac12\right)\Delta.
 \]
 
-Đây là một **mô hình lượng tử hóa cụ thể**. ADC thực tế có thể quy ước ranh giới và điểm mã khác nhau, nên khi chuyển mã thành đơn vị vật lý phải theo tài liệu và hiệu chuẩn của thiết bị.
+This is one **specific quantization model**. Real ADCs may define thresholds and code points differently, so converting codes to physical units must follow the device's documentation and calibration.
 
-### Ví dụ có thể tính bằng tay: 3 bit trên dải 0–8 V
+### Hand-Calculable Example: 3 Bits Over 0–8 V
 
-Với `b=3`, `V_{\min}=0`, `V_{\max}=8` V:
+With `b=3`, `V_{\min}=0`, `V_{\max}=8` V:
 
 \[
 L=8,\qquad\Delta=\frac{8-0}{8}=1\ \mathrm V.
 \]
 
-| Điện áp đầu vào | Mã thập phân | Mã nhị phân | Giá trị đại diện |
+| Input Voltage | Decimal Code | Binary Code | Representative Value |
 | ---: | ---: | --- | ---: |
-| 0,2 V | 0 | `000` | 0,5 V |
-| 2,3 V | 2 | `010` | 2,5 V |
-| 6,9 V | 6 | `110` | 6,5 V |
-| 7,9 V | 7 | `111` | 7,5 V |
+| 0.2 V | 0 | `000` | 0.5 V |
+| 2.3 V | 2 | `010` | 2.5 V |
+| 6.9 V | 6 | `110` | 6.5 V |
+| 7.9 V | 7 | `111` | 7.5 V |
 
-Điện áp 2,3 V và 2,4 V cùng được mã thành `010` trong quy tắc này; ta không thể phân biệt chúng chỉ bằng mã đã lượng tử hóa. Mã nhị phân `010` là biểu diễn số nguyên `2`, không có nghĩa điện áp thực sự bằng 2 V.
+Voltages 2.3 V and 2.4 V are both encoded as `010` under this rule; they cannot be distinguished using the quantized code alone. The binary code `010` represents the integer `2`, not a true voltage of 2 V.
 
-Nếu cảm biến nhận **8,4 V**, giá trị đã vượt dải đã quy ước. Một bộ chuyển đổi có thể bão hòa ở mã cao nhất (**clipping/saturation**) hoặc báo lỗi quá dải theo thiết kế. Với trường hợp bão hòa, sai số không còn bị giới hạn bởi nửa bước lượng tử.
+If the sensor receives **8.4 V**, the value exceeds the specified range. A converter may saturate at the maximum code (**clipping/saturation**) or report an out-of-range error by design. With saturation, the error is no longer bounded by half a quantization step.
 
-### Sai số lượng tử hóa
+### Quantization Error
 
-Với bộ lượng tử hóa đều chọn **trung điểm khoảng**, nếu đầu vào nằm trong dải hợp lệ và không xét các sai số phần cứng:
+With a uniform quantizer using the **interval midpoint**, if the input lies within the valid range and ignoring hardware errors:
 
 \[
 e=\hat V-V,\qquad |e|\le\frac{\Delta}{2}.
 \]
 
-Tăng `b` thêm một bit làm `L` tăng gấp đôi và `\Delta` giảm một nửa **nếu dải đo giữ nguyên**. Tuy nhiên, số bit cao không làm cảm biến tự nhiên chính xác tuyệt đối: độ lệch chuẩn, nhiễu, độ phi tuyến và điều kiện môi trường vẫn có thể lớn hơn sai số lượng tử.
+Increasing `b` by one bit doubles `L` and halves `\Delta` **if the measurement range stays the same**. However, high bit count does not automatically make a sensor absolutely accurate: offset, noise, nonlinearity, and environmental conditions can still exceed the quantization error.
 
-Trong phân tích âm thanh, với sóng sin toàn thang lý tưởng và lượng tử hóa đều có các giả định nhiễu lượng tử thích hợp, người ta thường sử dụng xấp xỉ:
+In audio analysis, for an ideal full-scale sine wave and uniform quantization with appropriate quantization noise assumptions, the approximation commonly used is:
 
 \[
-\mathrm{SQNR}\approx 6{,}02b+1{,}76\ \mathrm{dB}.
+\mathrm{SQNR}\approx 6.02b+1.76\ \mathrm{dB}.
 \]
 
-Đây **không phải** công thức bảo đảm SNR của mọi cảm biến hay mọi tín hiệu; nó mô tả một mô hình lý tưởng với các điều kiện riêng. Thiết bị thật còn chịu nhiễu mạch, méo, jitter và nhiều giới hạn khác.
+This is **not** a formula guaranteeing the SNR of every sensor or every signal; it describes an ideal model under specific assumptions. Real devices also suffer from circuit noise, distortion, jitter, and other limitations.
 
-## 6. Mã hóa: từ các mức lượng tử đến bit, byte và ý nghĩa
+## 6. Encoding: From Quantized Levels to Bits, Bytes, and Meaning
 
-Sau lượng tử hóa, mỗi mẫu được gán một **mã số**; sau mã hóa, mã đó được biểu diễn dưới dạng bit. Với `b=12` bit, ta có tối đa:
+After quantization, each sample is assigned a **numeric code**; after encoding, that code is represented as bits. With `b=12` bits, there are up to:
 
 \[
 2^{12}=4096
 \]
 
-mã, đánh số từ 0 tới 4095. Một cảm biến nhiệt độ số có thể gửi mã này dưới dạng một số nguyên trong khung dữ liệu của thiết bị. Để chuyển mã thành độ C, chương trình cần **quy tắc ánh xạ và thông tin hiệu chuẩn**.
+codes, numbered 0 through 4095. A digital temperature sensor might send this code as an integer in its device data frame. To convert the code to degrees Celsius, the program needs **mapping rules and calibration information**.
 
-Ví dụ, nếu một bộ ADC lý tưởng đo trong dải 0–3,3 V theo mô hình lượng tử hóa đều nói trên:
+For example, if an ideal ADC measures over 0–3.3 V under the uniform quantization model above:
 
 \[
-\Delta=\frac{3{,}3}{4096}\ \mathrm V\approx0{,}806\ \mathrm{mV}.
+\Delta=\frac{3.3}{4096}\ \mathrm V\approx0.806\ \mathrm{mV}.
 \]
 
-Điện áp **1,65 V** nằm tại ranh giới giữa hai khoảng và sẽ nhận mã `2048` nếu dùng công thức `floor` đã công bố. Với một cảm biến khác, việc đổi mã `2048` thành nhiệt độ cần thêm mối quan hệ giữa điện áp với nhiệt độ: ví dụ 10 mV tương ứng mỗi độ C, có hoặc không có độ lệch gốc.
+A voltage of **1.65 V** lies on the boundary between two intervals and receives code `2048` under the stated `floor` formula. For another sensor, converting code `2048` into temperature requires the relationship between voltage and temperature: for example, 10 mV per degree Celsius, with or without a base offset.
 
-### Những điều phải biết để đọc được bit
+### What Must Be Known to Read the Bits
 
-Dãy bit không mang sẵn ý nghĩa “nhiệt độ”, “âm thanh” hay “màu sắc”. Cần một **giao ước biểu diễn**:
+Bit sequences do not inherently carry meanings like "temperature", "audio", or "color." A **representation convention** is required:
 
-| Thuộc tính | Câu hỏi cần đặc tả |
+| Property | Question to Specify |
 | --- | --- |
-| Số bit / kiểu dữ liệu | Mẫu là số nguyên 8, 12, 16 bit hay số thực dấu phẩy động? |
-| Có dấu hay không | Mã `11111111` là 255 theo unsigned 8-bit, hay −1 theo signed two's complement 8-bit? |
-| Thứ tự byte | Với nhiều byte, byte có trọng số cao đứng trước hay sau (big-endian/little-endian)? |
-| Tỷ lệ và đơn vị | Một đơn vị mã tương ứng bao nhiêu volt, °C hay Pascal? |
-| Hiệu chuẩn và dải đo | Có hệ số khuếch đại, offset, ngưỡng bão hòa hay phiên bản hiệu chuẩn? |
-| Thời gian và thứ tự | Mẫu được ghi lúc nào; có mẫu mất, lặp hoặc đến sai thứ tự không? |
+| Bit width / data type | Is the sample an 8-, 12-, or 16-bit integer, or a floating-point number? |
+| Signedness | Is `11111111` 255 in 8-bit unsigned, or −1 in 8-bit signed two's complement? |
+| Byte order | For multi-byte values, does the most significant byte come first or last (big-endian/little-endian)? |
+| Scale and unit | How many volts, °C, or Pascals does one code unit correspond to? |
+| Calibration and range | Are there gain factors, offsets, saturation thresholds, or calibration versions? |
+| Timing and ordering | When was the sample recorded; can samples be lost, duplicated, or arrive out of order? |
 
-Một ADC **12 bit** đôi khi được lưu trong một trường **16 bit** của chương trình hoặc giao thức. Khi đó dữ liệu có thể chiếm 2 byte/mẫu, mặc dù chỉ 12 bit mang mã giá trị ADC; phải phân biệt **độ phân giải lượng tử** với **kích thước vùng chứa**.
+A **12-bit** ADC is sometimes stored in a **16-bit** field in a program or protocol. In that case, the data may take 2 bytes/sample even though only 12 bits carry the ADC code; one must distinguish **quantization resolution** from **container size**.
 
-Số bit trong tệp hoặc gói tin cũng có thể bao gồm header, mã phát hiện lỗi, dấu thời gian, kênh và phần đệm. Do đó, “12 bit/mẫu” không tự suy ra tệp luôn có đúng 1,5 byte cho mỗi mẫu.
+Bits in a file or packet may also include headers, error-detection codes, timestamps, channels, and padding. Hence, "12 bits/sample" does not automatically mean a file takes exactly 1.5 bytes per sample.
 
-## 7. Tính dung lượng từ tần số lấy mẫu và số bit
+## 7. Computing Storage Size from Sampling Rate and Bit Depth
 
-Khi ghi tín hiệu chưa nén ở tốc độ đều, một công thức cơ bản cho lượng dữ liệu lý thuyết là:
+When recording an uncompressed signal at a uniform rate, a basic formula for the theoretical data rate is:
 
 \[
 \text{bitrate}
 = f_s\times b\times k,
 \]
 
-trong đó:
+where:
 
-- `f_s`: mẫu mỗi giây **trên mỗi kênh**;
-- `b`: số bit lưu trữ **mỗi mẫu trên mỗi kênh**;
-- `k`: số kênh.
+- `f_s`: samples per second **per channel**;
+- `b`: storage bits **per sample per channel**;
+- `k`: number of channels.
 
-Trong `T` giây, số bit dữ liệu mẫu là:
+Over `T` seconds, the number of sample data bits is:
 
 \[
 N_{\mathrm{bit}}=T f_s b k.
 \]
 
-**Ví dụ: âm thanh PCM 48 kHz, 16 bit, stereo.** Âm thanh hai kênh lấy 48.000 mẫu/giây trên mỗi kênh, lưu 16 bit mỗi mẫu:
+**Example: 48 kHz, 16-bit, stereo PCM audio.** Two-channel audio takes 48,000 samples/second per channel, storing 16 bits per sample:
 
 \[
 48\,000\times16\times2
-=1\,536\,000\ \text{bit/giây}.
+=1\,536\,000\ \text{bits/second}.
 \]
 
-Chia cho 8, ta được **192.000 byte/giây**. Một phút dữ liệu mẫu PCM chiếm:
+Dividing by 8 gives **192,000 bytes/second**. One minute of PCM sample data occupies:
 
 \[
-192\,000\times60=11\,520\,000\ \text{byte}
+192\,000\times60=11\,520\,000\ \text{bytes}
 \]
 
-tức **11,52 MB** theo quy ước thập phân (1 MB = 1.000.000 byte), khoảng **10,99 MiB** theo quy ước nhị phân (1 MiB = 1.048.576 byte).
+which is **11.52 MB** under the decimal convention (1 MB = 1,000,000 bytes), or about **10.99 MiB** under the binary convention (1 MiB = 1,048,576 bytes).
 
-Đây là dung lượng **dữ liệu mẫu chưa nén**, chưa tính header tệp, metadata và những phần phụ. Tệp âm thanh được nén có thể nhỏ hơn đáng kể; dung lượng nén phụ thuộc thuật toán, chế độ mã hóa và nội dung.
+This is the size of **uncompressed sample data**, excluding file headers, metadata, and overhead. Compressed audio files can be significantly smaller; compressed size depends on the algorithm, encoding mode, and content.
 
-### So sánh khi thay một tham số
+### Comparing Parameter Changes
 
-Giả sử các dòng đều dùng âm thanh hai kênh PCM chưa nén:
+Assume all rows represent two-channel uncompressed PCM audio:
 
-| Tần số lấy mẫu | Bit mỗi mẫu | Bitrate dữ liệu mẫu | Byte/giây |
+| Sampling Rate | Bits per Sample | Sample Data Bitrate | Bytes/second |
 | ---: | ---: | ---: | ---: |
-| 24.000 mẫu/s | 16 | 768.000 bit/s | 96.000 |
-| 48.000 mẫu/s | 16 | 1.536.000 bit/s | 192.000 |
-| 48.000 mẫu/s | 24 | 2.304.000 bit/s | 288.000 |
-| 96.000 mẫu/s | 24 | 4.608.000 bit/s | 576.000 |
+| 24,000 samples/s | 16 | 768,000 bits/s | 96,000 |
+| 48,000 samples/s | 16 | 1,536,000 bits/s | 192,000 |
+| 48,000 samples/s | 24 | 2,304,000 bits/s | 288,000 |
+| 96,000 samples/s | 24 | 4,608,000 bits/s | 576,000 |
 
-Tăng tần số lấy mẫu chủ yếu thay đổi khả năng biểu diễn **sự biến thiên nhanh theo thời gian**. Tăng bit depth chủ yếu giảm **bước lượng tử hóa giá trị** trong cùng một dải. Hai trục này khác nhau, dù đều làm dung lượng mẫu tăng.
+Increasing the sampling rate mainly changes the ability to represent **rapid time variations**. Increasing bit depth mainly reduces the **value quantization step** within the same range. These are two distinct axes, even though both increase sample data volume.
 
-Nếu truyền qua mạng, cần thêm băng thông cho header, cơ chế truyền, bảo vệ lỗi và dự phòng dao động tốc độ. Nếu ghi lên đĩa, cần xét tốc độ ghi liên tục, bộ đệm và sự chậm trễ của hệ điều hành. Công thức bitrate cho dữ liệu mẫu là điểm khởi đầu, không phải toàn bộ dự toán của hệ thống.
+For network transmission, additional bandwidth is needed for headers, transport mechanisms, error protection, and jitter headroom. For writing to disk, sustained write throughput, buffering, and OS scheduling delays must be considered. The sample bitrate formula is a starting point, not the entire system budget.
 
-## 8. Ảnh số: lấy mẫu theo không gian
+## 8. Digital Images: Spatial Sampling
 
-Không chỉ thời gian, **không gian** cũng có thể được lấy mẫu. Một cảnh vật có phân bố ánh sáng thay đổi liên tục theo vị trí. Camera và hệ quang học tạo hình ảnh trên cảm biến, sau đó thu nhận thông tin tại những vị trí cảm biến hữu hạn.
+Not only time, **space** can also be sampled. A scene has a light distribution that varies continuously with position. A camera and optics form an image on a sensor, which then captures information at finite sensor locations.
 
-Nếu mô hình độ sáng liên tục là `I(x,y)`, ảnh số có thể được mô tả đơn giản:
+If the continuous brightness model is `I(x,y)`, a digital image can be simply described as:
 
 \[
 I[m,n] = I(m\Delta_x,n\Delta_y),
 \]
 
-với `\Delta_x` và `\Delta_y` là bước lấy mẫu theo hai hướng. Trong camera thật, mỗi phần tử cảm biến thường **tích phân ánh sáng trên một vùng và khoảng thời gian phơi sáng**, nên công thức lấy giá trị tại đúng một điểm là mô hình lý tưởng hóa.
+where `\Delta_x` and `\Delta_y` are sampling steps in the two directions. In a real camera, each sensor element usually **integrates light over an area and exposure interval**, so sampling at an exact mathematical point is an idealization.
 
-| Khái niệm ở ảnh | Tương ứng ở âm thanh/cảm biến thời gian |
+| Concept in Images | Counterpart in Audio / Time Sensors |
 | --- | --- |
-| Khoảng cách giữa các vị trí ảnh (pixel pitch và hệ quang) | Chu kỳ lấy mẫu `T_s` |
-| Số điểm ảnh theo chiều rộng, chiều cao | Số mẫu trong khoảng thời gian |
-| Độ sâu bit của giá trị kênh màu | Số bit/mẫu |
-| Hiện tượng răng cưa, vân moiré | Aliasing do lấy mẫu không đủ |
-| Làm mờ/lọc quang trước khi thu | Lọc chống alias trước ADC |
+| Spacing between image positions (pixel pitch and optics) | Sampling period `T_s` |
+| Pixel count across width and height | Number of samples over a time interval |
+| Bit depth of a color channel value | Bits per sample |
+| Jagged edges, moiré patterns | Aliasing from insufficient sampling |
+| Optical blurring/filtering before capture | Anti-aliasing filter before ADC |
 
-**Ví dụ 8 bit mỗi kênh RGB:** mỗi kênh đỏ, xanh lá và xanh dương có thể biểu diễn 256 mức, tức `256^3` tổ hợp màu theo mô hình mã hóa ba kênh. Điều đó **không đồng nghĩa** một camera đo trực tiếp đủ ba kênh tại mỗi vị trí vật lý. Nhiều cảm biến dùng bộ lọc màu như Bayer, mỗi phần tử thu một thành phần màu rồi thuật toán tái dựng các kênh còn lại (**demosaicing**).
+**Example: 8 bits per RGB channel:** each red, green, and blue channel can represent 256 levels, giving `256^3` color combinations under the three-channel encoding model. That **does not mean** a camera directly measures all three channels at every physical site. Many sensors use a color filter array such as Bayer, where each photosite captures one color component and an algorithm reconstructs the remaining channels (**demosaicing**).
 
-### Độ phân giải không gian khác độ sâu màu
+### Spatial Resolution Differs from Color Depth
 
-- Tăng **số điểm ảnh** có thể giữ nhiều chi tiết không gian hơn nếu hệ quang và cảm biến cung cấp đủ thông tin.
-- Tăng **số bit mỗi kênh** cho nhiều mức giá trị sáng/màu hơn, có thể giảm các bậc màu rõ rệt.
-- Một ảnh có nhiều pixel nhưng bị nhòe bởi quang học không tự nhiên sắc nét; một ảnh 16 bit/kênh không tự nhiên có màu “đúng” nếu cảm biến hoặc hiệu chuẩn sai.
+- Increasing **pixel count** can retain finer spatial detail if the optics and sensor provide sufficient information.
+- Increasing **bits per channel** gives more brightness/color levels, which can reduce visible color banding.
+- An image with many pixels that is optically blurred does not automatically become sharp; a 16-bit/channel image does not automatically have "accurate" color if the sensor or calibration is wrong.
 
-Những đường kẻ rất sát nhau hoặc họa tiết lặp với tần số không gian cao có thể tạo **moiré** sau khi lấy mẫu. Đây là biểu hiện của aliasing trong không gian. Thực tế có thể dùng bộ lọc quang, thay đổi mật độ lấy mẫu hoặc các kỹ thuật giảm alias phù hợp.
+Closely spaced lines or repeating high-spatial-frequency patterns can produce **moiré** after sampling. This is spatial aliasing. In practice, optical filters, changing sampling density, or appropriate anti-aliasing techniques can be used.
 
-**Nén ảnh** là công đoạn khác với lấy mẫu/lượng tử hóa ở cảm biến. PNG có thể bảo toàn chính xác giá trị pixel đã mã hóa; JPEG thông dụng sử dụng các phép biến đổi và lượng tử hóa có mất mát để giảm dung lượng. “Lưu không mất mát” không có nghĩa khôi phục được mọi chi tiết của cảnh vật trước khi camera lấy mẫu.
+**Image compression** is separate from sensor sampling/quantization. PNG can preserve the encoded pixel values exactly; standard JPEG uses transforms and lossy quantization to shrink file size. "Lossless storage" does not mean recovering every detail of the physical scene before camera sampling.
 
-## 9. Ví dụ cảm biến: từ điện áp đến dữ liệu cho chương trình
+## 9. Sensor Example: From Voltage to Program Data
 
-Giả sử thiết bị thu điện áp `V` trong dải 0–3,3 V và dùng ADC 12 bit. Mục tiêu là lưu mã ADC theo thời gian để một ứng dụng có thể hiển thị và phân tích dữ liệu.
+Suppose a device captures voltage `V` in the 0–3.3 V range using a 12-bit ADC. The goal is to store ADC codes over time so an application can display and analyze the data.
 
-### 9.1. Mô phỏng mã lượng tử hóa
+### 9.1. Simulating Quantization Codes
 
-Đoạn Python sau **mô phỏng một quy tắc lượng tử hóa lý tưởng**, không phải chương trình điều khiển ADC thật:
+The Python snippet below **simulates an ideal quantization rule**, not a real ADC hardware driver:
 
 ```python
 def quantize_adc(voltage: float, vref: float = 3.3, bits: int = 12) -> int:
-    """Lượng tử hóa đều trên dải [0, vref]; giá trị ngoài dải bị bão hòa."""
+    """Uniformly quantize over [0, vref]; out-of-range values saturate."""
     if vref <= 0 or bits <= 0:
-        raise ValueError("vref và bits phải dương")
+        raise ValueError("vref and bits must be positive")
 
     levels = 1 << bits
     clipped = min(max(voltage, 0.0), vref)
@@ -393,10 +393,10 @@ def quantize_adc(voltage: float, vref: float = 3.3, bits: int = 12) -> int:
 
 
 def nominal_voltage(code: int, vref: float = 3.3, bits: int = 12) -> float:
-    """Giá trị đại diện tại trung điểm khoảng lượng tử."""
+    """Representative value at the quantization interval midpoint."""
     levels = 1 << bits
     if not 0 <= code < levels:
-        raise ValueError("Mã ADC nằm ngoài phạm vi")
+        raise ValueError("ADC code out of range")
     return (code + 0.5) * vref / levels
 
 
@@ -405,13 +405,13 @@ print(code)                         # 2048
 print(round(nominal_voltage(code), 6))  # 1.650403
 ```
 
-Với mô hình này, 1,65 V nhận mã 2048. Hàm tái dựng trả về **trung điểm khoảng mã** khoảng 1,650403 V, không thể biết điện áp trước lượng tử hóa chính xác tới từng phần triệu volt. Sai số giữa hai giá trị ở đây chỉ phản ánh quy ước lượng tử, chưa bao gồm độ sai lệch của cảm biến và mạch ADC.
+Under this model, 1.65 V receives code 2048. The reconstruction function returns the **code interval midpoint** of roughly 1.650403 V; it cannot know the pre-quantization voltage down to microvolts. The discrepancy between the two values here reflects only the quantization convention, excluding sensor and ADC circuit inaccuracy.
 
-Ngoài ra, `NaN`, số vô hạn hay dữ liệu từ thiết bị bị hỏng cần chính sách xử lý riêng; ví dụ mô phỏng trên chỉ nhằm minh họa các đầu vào hữu hạn thông thường.
+Additionally, `NaN`, infinities, or faulty device readings require separate handling policies; the simulation above only illustrates ordinary finite inputs.
 
-### 9.2. Dữ liệu có ích cần đi kèm ngữ cảnh
+### 9.2. Useful Data Needs Context
 
-Một dòng dữ liệu cảm biến có thể được tổ chức như sau:
+A sensor data record can be structured as follows:
 
 ```json
 {
@@ -424,140 +424,140 @@ Một dòng dữ liệu cảm biến có thể được tổ chức như sau:
 }
 ```
 
-Các giá trị trên là ví dụ minh họa cấu trúc, không suy ra `adc_code` là nhiệt độ hay cảm biến thật có độ chính xác nhất định. Để tính nhiệt độ từ điện áp, phải biết **đặc tuyến cảm biến và hệ số hiệu chuẩn**. Nếu bỏ đơn vị, mốc thời gian hoặc phiên bản hiệu chuẩn, cùng một số 2048 có thể bị diễn giải sai sau này.
+These values illustrate structure and do not imply that `adc_code` is temperature or that a real sensor has a specific accuracy. To compute temperature from voltage, one must know the **sensor characteristic curve and calibration coefficients**. Omitting units, timestamps, or calibration versions can cause the same number 2048 to be misinterpreted later.
 
-Trong hệ thống dữ liệu chuỗi thời gian, còn nên quy định xử lý:
+In time-series data systems, handling should also be specified for:
 
-- **Mẫu mất:** phân biệt không có bản ghi với giá trị đo bằng 0.
-- **Mẫu trùng:** dùng định danh, thời điểm hoặc số thứ tự để nhận biết yêu cầu gửi lại.
-- **Đến trễ/không đúng thứ tự:** phân biệt lúc cảm biến đo với lúc máy chủ nhận dữ liệu.
-- **Không đều thời gian:** lưu timestamp thực tế khi chu kỳ đo có thể lệch; thuật toán phân tích không được mặc định khoảng cách hoàn toàn đều.
-- **Sai đơn vị và dải đo:** nêu rõ °C, K, V, mV, khoảng đo, độ phân giải và giới hạn chấp nhận được.
+- **Missing samples:** distinguish an absent record from a measured value of 0.
+- **Duplicate samples:** use an identifier, timestamp, or sequence number to detect retransmissions.
+- **Late / out-of-order arrival:** distinguish when the sensor measured from when the server received the data.
+- **Irregular timing:** store actual timestamps when the measurement interval may drift; analysis algorithms must not assume perfectly uniform spacing.
+- **Unit and range mismatches:** explicitly state °C, K, V, mV, measurement span, resolution, and acceptable limits.
 
-### 9.3. Độ phân giải không đồng nghĩa độ chính xác
+### 9.3. Resolution Does Not Equal Accuracy
 
-Giả sử ADC có bước lý tưởng 0,806 mV nhưng cảm biến có nhiễu điện áp khoảng vài mV. Khi đó mã đầu ra có thể thay đổi nhiều mức ngay cả lúc hiện tượng vật lý gần như không đổi. Việc tăng ADC từ 12 lên 16 bit trong cùng điều kiện **không tự động** làm số đo đáng tin hơn theo tỷ lệ tăng bit.
+Suppose an ADC has an ideal step of 0.806 mV, while the sensor has voltage noise of several mV. Then the output code can fluctuate across multiple levels even when the physical phenomenon barely changes. Upgrading the ADC from 12 to 16 bits under the same conditions **does not automatically** make measurements proportionally more trustworthy.
 
-Cần phân biệt:
+We must distinguish:
 
-| Thuật ngữ | Câu hỏi |
+| Term | Question |
 | --- | --- |
-| **Độ phân giải (resolution)** | Hai mức đầu ra gần nhau nhất cách nhau bao nhiêu? |
-| **Độ chính xác (accuracy)** | Kết quả gần giá trị thật đến đâu? |
-| **Độ lặp lại (repeatability/precision)** | Đo lại nhiều lần trong cùng điều kiện có cho kết quả gần nhau không? |
-| **Dải đo (measurement range)** | Đại lượng nào được đo mà chưa quá giới hạn? |
-| **Tốc độ cập nhật** | Thiết bị cung cấp phép đo mới nhanh đến đâu? |
+| **Resolution** | How far apart are two adjacent output levels? |
+| **Accuracy** | How close is the result to the true value? |
+| **Repeatability / precision** | Do repeated measurements under identical conditions give close results? |
+| **Measurement range** | What span of quantities can be measured without exceeding limits? |
+| **Update rate** | How quickly does the device provide new measurements? |
 
-Một hệ thống tốt phải chọn các đại lượng này theo câu hỏi thực tế, thay vì chỉ tối đa hóa số bit trên thông số kỹ thuật.
+A good system selects these specifications based on practical requirements rather than merely maximizing the bit count on a datasheet.
 
-## 10. Khôi phục và diễn giải dữ liệu sau số hóa
+## 10. Reconstructing and Interpreting Digitized Data
 
-Máy tính thường chỉ có dãy mẫu hoặc ma trận pixel, còn người dùng lại muốn nghe âm thanh, xem ảnh hoặc hiểu nhiệt độ theo thời gian. Lúc này cần **giải mã** và, nếu muốn tạo tín hiệu liên tục, cần một phương pháp **tái tạo**.
+Computers typically hold only sequences of samples or pixel matrices, whereas users want to hear audio, view images, or understand temperature over time. This requires **decoding** and, when producing a continuous signal, a **reconstruction** method.
 
-Đối với âm thanh số, bộ chuyển đổi số–tương tự (**DAC**) cùng bộ lọc đầu ra có thể biến dãy số thành điện áp biến thiên để đưa tới loa. Các kỹ thuật như **giữ mẫu (zero-order hold)** hoặc **nội suy** là những cách tạo giá trị giữa các thời điểm mẫu. Việc vẽ một đường nối mượt không chứng minh rằng đường ấy chính là tín hiệu ban đầu.
+For digital audio, a digital-to-analog converter (**DAC**) with an output filter turns a sequence of numbers into a varying voltage sent to speakers. Techniques such as **zero-order hold** or **interpolation** generate values between sample instants. Drawing a smooth connecting curve does not prove that the curve is the original signal.
 
-Trong điều kiện lý tưởng của định lý lấy mẫu — tín hiệu giới hạn dải tần, lấy mẫu đủ nhanh, giá trị mẫu chính xác vô hạn và tái dựng lý tưởng — tín hiệu có thể được khôi phục từ mẫu. Nhưng lượng tử hóa, nhiễu, clipping, mất mẫu hoặc aliasing đã xảy ra có thể khiến thông tin ban đầu **không thể phục hồi hoàn toàn**.
+Under the ideal conditions of the sampling theorem — a bandlimited signal, sufficiently fast sampling, infinitely precise sample values, and ideal reconstruction — the signal can be recovered from its samples. However, quantization, noise, clipping, lost samples, or aliasing that already occurred can make the original information **impossible to recover completely**.
 
-Trong nhiều ứng dụng, ta không cần tái dựng tín hiệu vật lý gốc. Một chương trình cảnh báo chỉ cần biết “nhiệt độ vượt ngưỡng”, ứng dụng nhận dạng giọng nói cần đặc trưng âm học, hay hệ thống camera cần phát hiện vật thể. **Mức độ biểu diễn đủ dùng** phụ thuộc trực tiếp vào mục tiêu xử lý.
+In many applications, reconstructing the original physical signal is unnecessary. An alert program only needs to know "temperature exceeded threshold", speech recognition needs acoustic features, and a camera system needs object detection. **What constitutes an adequate representation** depends directly on the processing goal.
 
-## 11. Sai lệch có thể xuất hiện ở những khâu nào?
+## 11. At Which Stages Can Discrepancies Arise?
 
-Nếu dữ liệu số không giống hiện tượng đo, không nên mặc định mọi lỗi đều do “thiếu bit”. Hãy xác định lớp nào tạo ra sai khác.
+When digital data does not match the measured phenomenon, do not assume every error is caused by "too few bits." Identify which layer introduced the discrepancy.
 
-| Hiện tượng | Khâu liên quan | Biểu hiện | Hướng kiểm tra |
+| Phenomenon | Stage Involved | Manifestation | What to Check |
 | --- | --- | --- | --- |
-| **Aliasing** | Lấy mẫu và lọc trước lấy mẫu | Tín hiệu nhanh trông như biến thiên chậm; vân moiré trên ảnh | Tần số thành phần tín hiệu, `f_s`, anti-alias filter |
-| **Sai số lượng tử** | Lượng tử hóa | Nhiều giá trị gần nhau thành cùng một mã | Số bit, dải đo, bước `\Delta` |
-| **Clipping / bão hòa** | Dải đo hoặc biểu diễn | Đỉnh tín hiệu bị cắt ở giá trị lớn nhất/nhỏ nhất | Biên độ đầu vào, dải cảm biến/ADC |
-| **Nhiễu và sai lệch cảm biến** | Đo lường vật lý | Mẫu dao động hoặc có offset dù điều kiện gần như không đổi | Chống nhiễu, hiệu chuẩn, đặc tính thiết bị |
-| **Sai thời điểm (jitter)** | Đồng hồ và lịch lấy mẫu | Thời gian đo lệch khỏi các mốc kỳ vọng | Đồng hồ, timestamp thực tế, khả năng thời gian thực |
-| **Giải mã sai** | Định dạng và giao thức | Giá trị vô lý, sai dấu, đảo byte hoặc sai đơn vị | Signedness, endian, hệ số tỷ lệ, phiên bản giao thức |
-| **Mất/trùng mẫu** | Bộ đệm, lưu trữ, mạng | Đứt đoạn, trùng dữ liệu, thứ tự sai | Số thứ tự, timestamp, kiểm tra toàn vẹn, retry |
-| **Nén mất mát** | Bộ mã hóa tệp/luồng | Mất chi tiết hoặc tạo hiện vật | Thuật toán nén, bitrate nén, chất lượng cấu hình |
+| **Aliasing** | Sampling and pre-sampling filtering | Fast signal looks slow; moiré patterns in images | Signal frequency components, `f_s`, anti-alias filter |
+| **Quantization error** | Quantization | Many nearby values collapse to the same code | Bit depth, range, step size `\Delta` |
+| **Clipping / saturation** | Measurement range or representation | Signal peaks flat-topped at max/min value | Input amplitude, sensor/ADC span |
+| **Sensor noise and bias** | Physical measurement | Samples fluctuate or show offset under near-constant conditions | Noise shielding, calibration, device specs |
+| **Timing error (jitter)** | Clock and sampling schedule | Measurement times drift from expected ticks | Clocks, actual timestamps, real-time capability |
+| **Misdecoding** | Format and protocol | Nonsensical values, wrong sign, swapped bytes, or wrong units | Signedness, endianness, scaling factor, protocol version |
+| **Lost / duplicate samples** | Buffers, storage, network | Gaps, repeated data, wrong order | Sequence numbers, timestamps, integrity checks, retries |
+| **Lossy compression** | File/stream encoder | Lost detail or artifacts | Compression algorithm, bitrate, quality settings |
 
-Các sai lệch có thể cộng dồn. Chẳng hạn, một cảm biến đã nhiễu vẫn bị lấy mẫu quá chậm; tăng độ sâu bit sẽ không giải quyết cả hai vấn đề. Cần dựa vào **bằng chứng đo và mô hình tín hiệu** để xác định nguyên nhân.
+Errors can compound. For instance, a noisy sensor might also be sampled too slowly; increasing bit depth will solve neither issue. Rely on **empirical measurements and signal models** to isolate the root cause.
 
-## 12. Liên hệ với hệ điều hành, mạng và cơ sở dữ liệu
+## 12. Connections to Operating Systems, Networks, and Databases
 
-Số hóa tạo ra dữ liệu có thể lưu và truyền. Nhưng từ đây, hiệu quả và tính đúng còn phụ thuộc vào những tầng khác của hệ thống.
+Digitization creates storable and transmittable data. From there, efficiency and correctness depend on other system layers.
 
-### Hệ điều hành và bộ đệm
+### Operating Systems and Buffers
 
-Nếu thiết bị tạo 192.000 byte PCM mỗi giây mà tiến trình không xử lý kịp, bộ đệm có thể đầy. Hệ điều hành không luôn bảo đảm chương trình người dùng chạy chính xác tại từng mốc 1/48.000 giây; ứng dụng âm thanh thường dựa vào phần cứng, driver và bộ đệm có thiết kế phù hợp. Khi thời gian lấy mẫu thực tế không đều, cần xem xét **jitter, timestamp và sự rơi mẫu**.
+If a device generates 192,000 bytes of PCM per second and a process cannot keep up, buffers can overflow. An operating system does not always guarantee user-space code runs at exact 1/48,000-second intervals; audio applications typically rely on hardware, drivers, and properly sized buffers. When actual sampling intervals are uneven, examine **jitter, timestamps, and dropped samples**.
 
-### Mạng truyền dữ liệu
+### Data Networks
 
-Khi phát luồng từ xa, tốc độ truyền hữu ích phải đáp ứng tốc độ dữ liệu và phần phụ của giao thức. Mạng còn có độ trễ, dao động độ trễ (**jitter mạng**), mất gói, trùng và sai thứ tự. **Jitter truyền gói** khác **jitter thời điểm lấy mẫu**: cái đầu liên quan thời gian đến nơi nhận, cái sau liên quan lúc tín hiệu được đo. Không nên dùng hai khái niệm này thay cho nhau.
+When streaming remotely, usable throughput must accommodate the data rate plus protocol overhead. Networks also exhibit latency, latency variation (**network jitter**), packet loss, duplication, and reordering. **Packet transmission jitter** differs from **sampling-time jitter**: the former concerns arrival time at the receiver, while the latter concerns when the signal was measured. The two concepts should not be used interchangeably.
 
-### Cơ sở dữ liệu
+### Databases
 
-Với cảm biến, một bản ghi thường cần khóa cảm biến, timestamp, giá trị, đơn vị/định dạng và thông tin hiệu chuẩn. Việc lưu 1 triệu dòng không giúp truy vấn đúng nếu dữ liệu không ghi rõ những mẫu thuộc cảm biến nào hay mốc thời gian nào. Hệ thống có thể dùng chỉ mục theo thiết bị và thời gian, chính sách lưu dữ liệu cũ, tổng hợp theo cửa sổ và phát hiện thiếu mẫu. Những thiết kế ấy liên quan tới **khối lượng và ý nghĩa của biểu diễn số**, không làm thay đổi hiện tượng vật lý ban đầu.
+For sensors, a record typically needs a sensor key, timestamp, value, unit/format, and calibration info. Storing 1 million rows does not enable accurate queries if the data fails to identify which samples belong to which sensor or timestamp. Systems can use device-and-time indexes, retention policies, windowed aggregations, and gap detection. Those design choices relate to the **volume and semantics of digital representations**, without altering the original physical phenomenon.
 
-### Thuật toán và độ phức tạp
+### Algorithms and Complexity
 
-Nếu thu `N` mẫu, phép tính trung bình trực tiếp cần xét `N` giá trị, thường là `O(N)` thời gian. Một thuật toán xử lý từng mẫu khi nó tới có thể giữ tổng và số lượng với `O(1)` bộ nhớ cho trung bình cộng đơn giản. Nhưng trung bình sẽ che mất các đỉnh ngắn; để phát hiện đỉnh, phải chọn mô hình và phương pháp phân tích khác. **Dữ liệu được biểu diễn thế nào** và **câu hỏi đặt ra là gì** cùng quyết định cấu trúc dữ liệu và thuật toán phù hợp.
+With `N` samples collected, computing a direct average examines `N` values, typically `O(N)` time. A streaming algorithm processing each sample as it arrives can maintain a running sum and count in `O(1)` memory for a simple arithmetic mean. However, averaging hides brief spikes; detecting spikes requires choosing a different model and analysis method. **How data is represented** and **what question is asked** jointly determine appropriate data structures and algorithms.
 
-## 13. Các nhầm lẫn phổ biến
+## 13. Common Misconceptions
 
-### Nhầm lẫn 1: “Lấy mẫu là chuyển ngay thành bit”
+### Misconception 1: "Sampling directly turns a signal into bits"
 
-Lấy mẫu chỉ chọn thời điểm/vị trí. **Lượng tử hóa** mới chia miền giá trị thành mức hữu hạn, rồi **mã hóa** biến các mức ấy thành bit. Khi phân tích lỗi cần biết lỗi nằm ở khâu nào.
+Sampling only selects instants/positions. **Quantization** divides the value domain into finite levels, and **encoding** turns those levels into bits. When debugging errors, identify which stage failed.
 
-### Nhầm lẫn 2: “Bit depth cao sẽ bù được lấy mẫu chậm”
+### Misconception 2: "High bit depth compensates for slow sampling"
 
-Sai. Độ sâu bit giải quyết sự phân biệt giá trị biên độ; tần số lấy mẫu giải quyết sự phân biệt theo thời gian/không gian. Aliasing đã xảy ra không được sửa bằng việc lưu thêm bit cho cùng mẫu.
+False. Bit depth addresses amplitude value discrimination; sampling rate addresses temporal/spatial discrimination. Aliasing that has already occurred cannot be fixed by storing more bits per sample.
 
-### Nhầm lẫn 3: “Chọn `f_s = 2f_{\max}` luôn là đủ”
+### Misconception 3: "Choosing `f_s = 2f_{\max}` is always enough"
 
-Định lý lấy mẫu cần các giả định về giới hạn dải tần và tái dựng. Đặt đúng ngưỡng không để dư địa cho bộ lọc thực tế và có thể gặp các trường hợp pha biên. Trong thực hành phải xét **tín hiệu đầu vào thật, bộ lọc và dải chuyển tiếp**, thường lựa chọn `f_s` cao hơn mức tối thiểu lý tưởng.
+The sampling theorem relies on bandlimiting and reconstruction assumptions. Sitting right at the boundary leaves no room for real filters and can encounter edge-case phase issues. In practice, consider the **real input signal, filters, and transition band**, typically choosing `f_s` above the ideal minimum.
 
-### Nhầm lẫn 4: “Độ phân giải bằng độ chính xác”
+### Misconception 4: "Resolution equals accuracy"
 
-ADC 16 bit có nhiều mã hơn 12 bit, nhưng chưa chắc đo gần giá trị vật lý thật hơn nếu cảm biến sai lệch, nhiễu lớn hoặc hiệu chuẩn không phù hợp.
+A 16-bit ADC has more codes than a 12-bit one, yet it is not guaranteed to measure closer to the true physical value if the sensor has bias, heavy noise, or improper calibration.
 
-### Nhầm lẫn 5: “Có số đọc được là đã hiểu dữ liệu”
+### Misconception 5: "Being able to read a number means understanding the data"
 
-Mã `2048` vô nghĩa nếu không biết số bit, có dấu hay không, hệ số đổi sang đơn vị vật lý, thời điểm đo và trạng thái hiệu chuẩn.
+The code `2048` is meaningless without knowing bit width, signedness, scaling to physical units, measurement timestamp, and calibration state.
 
-### Nhầm lẫn 6: “Số hóa xong có thể tái tạo nguyên xi hiện tượng gốc”
+### Misconception 6: "Digitized data can perfectly reconstruct the original phenomenon"
 
-Chỉ đúng trong những mô hình và điều kiện đặc biệt. Lấy mẫu dưới ngưỡng, lượng tử hóa, clipping, nén mất mát và nhiễu có thể loại bỏ thông tin không khôi phục được.
+True only in special models and conditions. Undersampling, quantization, clipping, lossy compression, and noise can remove unrecoverable information.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Trước khi xem gợi ý, hãy giải bằng công thức và nêu rõ giả định.
+Before checking the hints, solve using formulas and state your assumptions clearly.
 
-**Bài 1 — Chu kỳ lấy mẫu.** Cảm biến đo `f_s=250` mẫu/giây. Hai thời điểm đo đều lý tưởng cách nhau bao nhiêu mili giây? Trong 20 giây, thiết bị có bao nhiêu mẫu nếu lấy đúng 250 mẫu cho mỗi giây và không mất mẫu?
+**Exercise 1 — Sampling period.** A sensor measures at `f_s=250` samples/second. How many milliseconds separate two ideal uniform measurements? In 20 seconds, how many samples does the device produce if it takes exactly 250 samples per second with no dropped samples?
 
-**Bài 2 — Dung lượng âm thanh.** Một luồng PCM mono dùng 16.000 mẫu/giây, 16 bit/mẫu. Tính bitrate và dung lượng dữ liệu mẫu trong 10 giây (không có header và nén).
+**Exercise 2 — Audio size.** A mono PCM stream uses 16,000 samples/second at 16 bits/sample. Compute the bitrate and sample data size over 10 seconds (excluding headers and compression).
 
-**Bài 3 — Bước lượng tử.** Một ADC lý tưởng 10 bit có dải đo 0–5 V. Theo mô hình chia đều `2^{10}` khoảng, bước lượng tử là bao nhiêu mV? Nếu tăng lên 11 bit mà giữ nguyên dải, bước thay đổi ra sao?
+**Exercise 3 — Quantization step.** An ideal 10-bit ADC has a 0–5 V range. Under a uniform division into `2^{10}` intervals, what is the quantization step in mV? If increased to 11 bits while keeping the same range, how does the step change?
 
-**Bài 4 — Aliasing.** Tín hiệu sin 90 Hz được lấy mẫu ở 70 mẫu/giây. Hãy tìm một tần số thấp hơn 35 Hz tạo ra cùng dãy mẫu (cho phép lựa chọn pha thích hợp). Vì sao tăng từ 8 lên 16 bit/mẫu không sửa được vấn đề này?
+**Exercise 4 — Aliasing.** A 90 Hz sine wave is sampled at 70 samples/second. Find a frequency below 35 Hz that produces the exact same sample sequence (allowing an appropriate phase choice). Why does increasing from 8 to 16 bits/sample fail to fix this issue?
 
-**Bài 5 — Cảm biến ngoài trời.** Một ứng dụng muốn phát cảnh báo khi nhiệt độ bất chợt tăng nhanh trong vài giây. Thiết kế ban đầu chỉ lưu trung bình mỗi 10 phút. Hãy chỉ ra ít nhất hai thông tin đã mất và đề xuất thay đổi cách đo/lưu phù hợp.
+**Exercise 5 — Outdoor sensor.** An application wants to raise an alert when temperature rises sharply within a few seconds. The initial design stores only 10-minute averages. Identify at least two pieces of lost information and propose an appropriate measurement/storage change.
 
-**Bài 6 — Phân biệt đại lượng.** Một cảm biến ghi “12 bit, 20 Hz, độ chính xác ±0,5°C”. Hãy giải thích lần lượt ba thông số đó biểu thị điều gì và tại sao không thể lấy độ rộng một mức mã để suy ra ngay độ chính xác ±0,5°C.
+**Exercise 6 — Distinguishing quantities.** A sensor spec states "12-bit, 20 Hz, accuracy ±0.5 °C." Explain what each of the three parameters indicates and why you cannot derive the ±0.5 °C accuracy directly from the width of one code level.
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-- **Bài 1:** `T_s=1/250=0,004` giây = **4 ms**; có **5.000 mẫu** trong 20 giây nếu số mẫu được tính đúng theo tốc độ và khoảng quan sát đã quy định.
-- **Bài 2:** `16.000×16×1=256.000` bit/giây = **32.000 byte/giây**; trong 10 giây là **320.000 byte**, tức 320 kB thập phân.
-- **Bài 3:** `5/1024≈0,004883` V = **4,883 mV**. Với 11 bit: `5/2048≈2,441 mV`, bằng một nửa.
-- **Bài 4:** `90-70=20` Hz; tín hiệu 90 Hz có thể alias thành **20 Hz**. Tăng số bit chỉ chia biên độ thành nhiều mức, không thay đổi các mốc thời gian đã chọn.
-- **Bài 5:** Trung bình 10 phút có thể làm mất **độ cao đỉnh**, **thời điểm đỉnh** hoặc tốc độ thay đổi vài giây. Cần lấy mẫu nhanh hơn theo nhu cầu cảnh báo, lưu timestamp, và có thể dùng thuật toán phát hiện ngưỡng trên luồng dữ liệu trước khi tổng hợp lưu trữ.
-- **Bài 6:** 12 bit nói số mức mã hóa tối đa là `4096`; 20 Hz nói tốc độ tạo mẫu danh nghĩa 20 mẫu/giây; ±0,5°C là thông số sai lệch đo theo điều kiện được nhà sản xuất công bố. Độ phân giải, tốc độ và độ chính xác là **ba khía cạnh khác nhau**.
+- **Exercise 1:** `T_s=1/250=0.004` seconds = **4 ms**; there are **5,000 samples** in 20 seconds if the sample count is computed directly from the specified rate and observation interval.
+- **Exercise 2:** `16,000×16×1=256,000` bits/second = **32,000 bytes/second**; over 10 seconds that is **320,000 bytes**, i.e., 320 kB decimal.
+- **Exercise 3:** `5/1024≈0.004883` V = **4.883 mV**. With 11 bits: `5/2048≈2.441 mV`, half as large.
+- **Exercise 4:** `90-70=20` Hz; the 90 Hz signal can alias to **20 Hz**. Increasing bit count only subdivides amplitude into more levels; it does not change the chosen sampling instants.
+- **Exercise 5:** A 10-minute average can lose **peak height**, **peak timestamp**, or few-second rate of change. One must sample faster according to alert needs, store timestamps, and potentially run threshold detection on the data stream before aggregated storage.
+- **Exercise 6:** 12 bits indicates a maximum of `4096` encoding levels; 20 Hz indicates a nominal sampling rate of 20 samples/second; ±0.5 °C is the measurement error spec under manufacturer-stated conditions. Resolution, rate, and accuracy are **three distinct aspects**.
 
-## 15. Danh sách tự kiểm khi thiết kế hệ thống số hóa
+## 15. Self-Check List When Designing a Digitization System
 
-1. **Đo hiện tượng nào?** Đại lượng, đơn vị, dải đo và sai số chấp nhận được là gì?
-2. **Cần giữ biến thiên nhanh nhất đến đâu?** Đã phân tích phổ hoặc giới hạn thay đổi của tín hiệu và chọn tần số lấy mẫu phù hợp chưa?
-3. **Lọc trước khi lấy mẫu thế nào?** Có thành phần vượt tần số Nyquist gây aliasing không?
-4. **Cần phân biệt bao nhiêu mức giá trị?** Số bit và dải đo đã đủ chưa; có nguy cơ clipping không?
-5. **Mã được diễn giải thế nào?** Signedness, endian, tỷ lệ, offset, đơn vị và hiệu chuẩn có được công bố không?
-6. **Dữ liệu được ghi nhận lúc nào?** Có timestamp thực tế và cách phát hiện mẫu mất/trùng/đến trễ không?
-7. **Tài nguyên có đáp ứng được không?** Đã tính bitrate, bộ đệm, dung lượng lưu trữ, băng thông mạng và chi phí xử lý chưa?
-8. **Mục đích sử dụng là gì?** Cần khôi phục tín hiệu, hiển thị xu hướng, phát hiện đỉnh, nhận dạng sự kiện hay chỉ tính thống kê?
-9. **Đã kiểm tra bằng dữ liệu biên chưa?** Thử mức 0, sát cực đại, quá dải, nhiễu, mất mẫu và tần số gần/vượt giới hạn.
+1. **What phenomenon is being measured?** What are the quantity, unit, measurement range, and acceptable error?
+2. **How fast a variation must be preserved?** Have the signal's spectrum or change limits been analyzed and an appropriate sampling rate chosen?
+3. **How is pre-sampling filtering handled?** Are there components above the Nyquist frequency that could cause aliasing?
+4. **How many value levels need to be distinguished?** Are the bit depth and range sufficient; is there a risk of clipping?
+5. **How are codes interpreted?** Are signedness, endianness, scaling, offset, units, and calibration documented?
+6. **When was the data recorded?** Are actual timestamps and detection for missing/duplicate/late samples present?
+7. **Can resources handle it?** Have bitrate, buffers, storage size, network bandwidth, and processing cost been calculated?
+8. **What is the usage goal?** Signal reconstruction, trend display, peak detection, event recognition, or statistics only?
+9. **Have boundary cases been tested?** Test zero level, near-maximum, out-of-range, noise, dropped samples, and frequencies near/beyond limits.
 
-Biểu diễn rời rạc là cách chuyển một hiện tượng hoặc thông tin thành các đơn vị mà máy tính có thể lưu và xử lý. **Lấy mẫu** quyết định giữ những thời điểm/vị trí nào; **lượng tử hóa** quyết định phân biệt được những mức giá trị nào; **mã hóa** quyết định các mức đó được biểu diễn thành bit ra sao. Hiểu đúng ba bước này giúp chọn cấu trúc dữ liệu và thuật toán hợp lý, dự toán tài nguyên, phát hiện sai số và tránh suy luận quá mức từ những con số mà chương trình hiển thị.
+Discrete representation is how a phenomenon or piece of information is converted into units that computers can store and process. **Sampling** determines which instants/positions are kept; **quantization** determines which value levels are distinguished; **encoding** determines how those levels are represented as bits. Properly understanding these three steps helps choose suitable data structures and algorithms, budget resources, detect errors, and avoid over-interpreting the numbers a program displays.

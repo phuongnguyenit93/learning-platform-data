@@ -1,8 +1,8 @@
-# Tính linh hoạt
+# Flexibility
 
-Trong thiết kế ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **tính linh hoạt (flexibility)** là khả năng cho phép người dùng biểu diễn nhiều trường hợp nghiệp vụ, thích ứng với thay đổi và mở rộng cách sử dụng mà không phải sửa toàn bộ nền tảng DSL. Một DSL linh hoạt có thể hỗ trợ cấu hình theo môi trường, extension, plugin, custom rule, type mới hoặc những biến thể của cùng một workflow. Tuy nhiên, càng mở rộng quyền tùy biến thì ngôn ngữ càng có nguy cơ khó học, khó kiểm tra, khó tối ưu và khó bảo đảm tính nhất quán.
+In designing a Domain-Specific Language (DSL), **flexibility** is the ability to let users express diverse business scenarios, adapt to change, and extend usage without rewriting the entire DSL platform. A flexible DSL can support per-environment configuration, extensions, plugins, custom rules, new types, or variations of the same workflow. However, the broader the customization power, the greater the risk that the language becomes harder to learn, verify, optimize, and keep consistent.
 
-Ví dụ, một DSL triển khai có thể cho phép khai báo service theo một cấu trúc chuẩn:
+For example, a deployment DSL might allow declaring a service in a standard structure:
 
 ~~~text
 service orderApi {
@@ -11,145 +11,145 @@ service orderApi {
 }
 ~~~
 
-Nếu mọi project đều phải dùng đúng cấu trúc này, DSL dễ học và dễ validate nhưng có thể không đáp ứng các trường hợp đặc biệt. Nếu DSL cho phép người dùng viết bất kỳ script nào để cấu hình service, khả năng biểu đạt tăng lên nhưng compiler khó phân tích, tooling khó hỗ trợ và việc thực thi có thể tạo rủi ro. Một thiết kế tốt tìm điểm cân bằng: cung cấp cấu trúc khai báo đủ mạnh cho phần lớn use case, có extension point được kiểm soát và chỉ mở escape hatch khi thật sự cần.
+If every project must follow this exact structure, the DSL is easy to learn and validate yet may fail to handle special cases. If the DSL lets users write arbitrary scripts to configure services, expressive power increases, yet the compiler struggles to analyze it, tooling struggles to assist, and execution introduces risks. Good design strikes a balance: provide a declarative structure strong enough for most use cases, expose controlled extension points, and open escape hatches only when truly necessary.
 
-Tính linh hoạt không phải một thuộc tính đơn lẻ. Nó gồm linh hoạt về cú pháp, semantics, type system, configuration, composition, extension, runtime behavior, platform và lifecycle. Mỗi chiều có chi phí riêng. Thiết kế DSL cần xác định ai được tùy biến, tùy biến ở đâu, mức nào được hỗ trợ và những invariant nào phải luôn được giữ.
+Flexibility is not a single property. It spans syntax, semantics, type system, configuration, composition, extensions, runtime behavior, platform targets, and lifecycle. Each dimension carries its own costs. DSL design must determine who may customize, where customization is allowed, what level is supported, and which invariants must always hold.
 
-## 1. Tính linh hoạt trong DSL là gì?
+## 1. What Is Flexibility in a DSL?
 
-Một DSL linh hoạt cho phép cùng một mô hình ngôn ngữ đáp ứng các nhu cầu khác nhau mà vẫn giữ được semantics có thể hiểu và kiểm tra.
+A flexible DSL enables the same language model to meet varying needs while preserving understandable and checkable semantics.
 
-### 1.1. Khả năng biểu đạt
+### 1.1. Expressiveness
 
-Người dùng có thể mô tả nhiều trường hợp nghiệp vụ bằng những construct phù hợp. Ngôn ngữ quá hạn chế khiến họ phải dùng workaround hoặc rời khỏi DSL.
+Users can describe varied business cases using suitable constructs. An overly restrictive language forces users into workarounds or out of the DSL.
 
-### 1.2. Khả năng tùy biến
+### 1.2. Customizability
 
-Người dùng có thể thay đổi giá trị, policy, profile, template hoặc hành vi ở những điểm được thiết kế để cấu hình.
+Users can adjust values, policies, profiles, templates, or behaviors at points designed to be configurable.
 
-### 1.3. Khả năng mở rộng
+### 1.3. Extensibility
 
-Nhóm phát triển hoặc plugin author có thể thêm type, function, provider, rule hoặc backend mà không phải fork toàn bộ compiler.
+Development teams or plugin authors can add types, functions, providers, rules, or backends without forking the entire compiler.
 
-### 1.4. Khả năng kết hợp
+### 1.4. Composability
 
-Các construct nhỏ có thể ghép thành module, workflow, rule set hoặc component lớn. Composition giúp DSL mở rộng bằng cách kết hợp những thành phần có sẵn.
+Small constructs can be combined into larger modules, workflows, rule sets, or components. Composition lets a DSL scale by assembling existing building blocks.
 
-### 1.5. Khả năng thích ứng
+### 1.5. Adaptability
 
-DSL có thể hỗ trợ nhiều environment, platform, version và tổ chức với các constraint khác nhau.
+The DSL can accommodate different environments, platforms, versions, and organizations with differing constraints.
 
-### 1.6. Giới hạn của linh hoạt
+### 1.6. Limits of flexibility
 
-Một cấu hình tùy biến quá rộng có thể làm behavior khó dự đoán. Tính linh hoạt có giá trị khi người dùng vẫn hiểu được kết quả và công cụ vẫn kiểm tra được các invariant quan trọng.
+Overly broad customization can make behavior unpredictable. Flexibility is valuable only when users can still understand outcomes and tools can still verify key invariants.
 
-## 2. Vì sao DSL cần tính linh hoạt?
+## 2. Why Does a DSL Need Flexibility?
 
-Domain thực tế hiếm khi chỉ có một trường hợp chuẩn. DSL cần đáp ứng khác biệt giữa project mà không làm ngôn ngữ phình to không kiểm soát.
+Real-world domains rarely fit a single uniform mold. A DSL must handle project differences without bloating uncontrollably.
 
-### 2.1. Khác biệt giữa các project
+### 2.1. Differences across projects
 
-Hai project cùng dùng một DSL có thể khác số lượng service, quy tắc bảo mật, naming convention và deployment target.
+Two projects sharing a DSL may differ in service counts, security policies, naming conventions, and deployment targets.
 
-### 2.2. Khác biệt giữa environment
+### 2.2. Differences across environments
 
-Development có thể dùng mock service và ít replica; production cần secret, autoscaling và policy nghiêm ngặt. Profile giúp biểu diễn khác biệt mà không nhân bản toàn bộ source.
+Development may use mock services and minimal replicas; production requires secrets, autoscaling, and strict policies. Profiles express these differences without duplicating entire source trees.
 
-### 2.3. Tiến hóa nghiệp vụ
+### 2.3. Business evolution
 
-Rule và workflow có thể thay đổi theo tổ chức, sản phẩm hoặc regulation. Extension point cho phép thích ứng mà không sửa core language cho mọi thay đổi nhỏ.
+Rules and workflows evolve across organizations, products, or regulations. Extension points enable adaptation without modifying the core language for every minor change.
 
-### 2.4. Tích hợp hệ thống hiện có
+### 2.4. Integrating existing systems
 
-Một DSL có thể cần kết nối với database, broker, cloud provider hoặc legacy API. Adapter và plugin giúp mở rộng integration.
+A DSL may need to connect with databases, brokers, cloud providers, or legacy APIs. Adapters and plugins expand integration options.
 
-### 2.5. Nhu cầu của người dùng khác nhau
+### 2.5. Different user needs
 
-Người mới có thể cần default và high-level construct; chuyên gia có thể cần control chi tiết. DSL có thể cung cấp nhiều mức trừu tượng trên cùng model.
+Newcomers may want defaults and high-level constructs; experts may need fine-grained control. A DSL can expose multiple abstraction tiers over the same model.
 
-### 2.6. Tránh fork
+### 2.6. Avoiding forks
 
-Nếu không có extension mechanism, mỗi nhóm có thể tạo một phiên bản DSL riêng. Điều này làm phân mảnh tooling, documentation và compatibility.
+Without an extension mechanism, teams may create their own variants of the DSL. This fragments tooling, documentation, and compatibility.
 
-### 2.7. Đổi mới có kiểm soát
+### 2.7. Controlled innovation
 
-Một extension API ổn định cho phép thử nghiệm feature mới bên ngoài core và đưa vào ngôn ngữ khi đã chứng minh giá trị.
+A stable extension API lets teams experiment with new features outside the core and graduate them into the language once proven valuable.
 
-## 3. Các chiều của tính linh hoạt
+## 3. Dimensions of Flexibility
 
-Có thể phân tích flexibility theo những chiều khác nhau thay vì chỉ hỏi DSL có “mở” hay không.
+Flexibility can be analyzed across distinct dimensions instead of merely asking whether a DSL is “open”.
 
-| Chiều | Câu hỏi thiết kế | Cơ chế thường dùng |
+| Dimension | Design question | Common mechanisms |
 |---|---|---|
-| Syntax | Người dùng có thể viết theo những dạng nào? | Grammar, aliases, macros |
-| Semantics | Có thể tùy biến behavior đến đâu? | Rules, policies, functions |
-| Types | Có thể mở rộng type system không? | Custom types, constraints |
-| Configuration | Có thể thay đổi theo context nào? | Profiles, variables |
-| Composition | Có thể ghép construct thế nào? | Modules, imports, templates |
-| Extension | Có thể thêm capability mới không? | Plugins, providers |
-| Runtime | Có thể chọn execution behavior nào? | Strategies, adapters |
-| Platform | Có thể target nhiều môi trường không? | Backends, target profiles |
-| Lifecycle | Có thể tiến hóa mà không phá consumer không? | Versioning, migration |
+| Syntax | Which forms can users write? | Grammar, aliases, macros |
+| Semantics | How far can behavior be customized? | Rules, policies, functions |
+| Types | Can the type system be extended? | Custom types, constraints |
+| Configuration | What can vary by context? | Profiles, variables |
+| Composition | How are constructs assembled? | Modules, imports, templates |
+| Extension | Can new capabilities be added? | Plugins, providers |
+| Runtime | Which execution behaviors are selectable? | Strategies, adapters |
+| Platform | Can it target multiple environments? | Backends, target profiles |
+| Lifecycle | Can it evolve without breaking consumers? | Versioning, migration |
 
 ### 3.1. Syntax flexibility
 
-Alias, shorthand, custom operator hoặc macro có thể làm cú pháp tiện hơn. Tuy nhiên, nhiều cách viết cho cùng một ý tưởng làm tài liệu và formatter phức tạp.
+Aliases, shorthands, custom operators, or macros can make syntax more convenient. However, multiple ways to express the same idea complicate documentation and formatters.
 
 ### 3.2. Semantic flexibility
 
-Policy hoặc function cho phép thay đổi cách hệ thống xử lý. Đây là chiều mạnh nhưng cần type checking, determinism và security boundary.
+Policies or functions allow altering how the system processes data. This is a powerful dimension requiring type checking, determinism, and security boundaries.
 
 ### 3.3. Type flexibility
 
-Custom type giúp mô hình hóa domain riêng. Nếu type system quá mở hoặc cho phép coercion tùy ý, lỗi có thể chỉ xuất hiện ở runtime.
+Custom types help model domain specifics. If the type system is too permissive or allows arbitrary coercion, errors may surface only at runtime.
 
 ### 3.4. Configuration flexibility
 
-Variable, profile và override hỗ trợ nhiều environment. Cần quy định precedence và nguồn giá trị.
+Variables, profiles, and overrides support multiple environments. Precedence rules and value provenance must be specified.
 
 ### 3.5. Extension flexibility
 
-Plugin và provider cho phép thêm năng lực mà không thay core. Cần API compatibility và permission model.
+Plugins and providers add capabilities without modifying the core. API compatibility and a permission model are essential.
 
 ### 3.6. Runtime flexibility
 
-Có thể chọn retry strategy, concurrency policy hoặc transport. Những lựa chọn cần có default an toàn và contract rõ.
+Users may select retry strategies, concurrency policies, or transports. These choices need safe defaults and clear contracts.
 
-## 4. Đánh đổi giữa linh hoạt và đơn giản
+## 4. The Trade-Off Between Flexibility and Simplicity
 
-Tăng số lựa chọn làm tăng khả năng đáp ứng nhưng cũng tăng chi phí học, cấu hình và vận hành.
+More options increase adaptability while raising learning, configuration, and operational costs.
 
 ### 4.1. Cognitive load
 
-Người dùng phải hiểu nhiều option, precedence và tương tác. DSL có quá nhiều cách biểu đạt một việc khiến người dùng khó chọn.
+Users must understand many options, precedence rules, and interactions. A DSL with too many ways to achieve one task leaves users unsure which to pick.
 
 ### 4.2. Configuration surface
 
-Mỗi option mới cần documentation, validation, default, test và compatibility policy. Nhiều option ít dùng có thể làm hệ thống khó bảo trì.
+Each new option requires documentation, validation, defaults, tests, and a compatibility policy. Many rarely used options make the system hard to maintain.
 
 ### 4.3. Predictability
 
-Cấu hình càng động, behavior càng phụ thuộc context. Người dùng cần biết chính xác giá trị cuối cùng được resolve như thế nào.
+The more dynamic configuration becomes, the more behavior depends on context. Users need to know exactly how final values are resolved.
 
 ### 4.4. Discoverability
 
-Feature tùy biến cần được IDE, help và documentation khám phá. Extension không có metadata tốt có thể tồn tại nhưng người dùng không biết.
+Customizable features should be discoverable via IDE, help, and documentation. Extensions lacking good metadata may exist without users knowing about them.
 
 ### 4.5. Debuggability
 
-Khi behavior được tạo từ nhiều layer override, tìm nguồn giá trị cuối cùng khó hơn. Tool cần explain configuration và show effective model.
+When behavior emerges from layered overrides, tracing the source of a final value gets harder. Tools should explain configuration and show the effective model.
 
 ### 4.6. Learning curve
 
-Một DSL có cấu trúc chuẩn giúp người mới bắt đầu nhanh. Escape hatch và extension có thể dành cho trường hợp nâng cao thay vì bắt mọi người học ngay.
+A DSL with standard structure helps newcomers start fast. Escape hatches and extensions can be reserved for advanced cases rather than forced on everyone upfront.
 
-### 4.7. Thiết kế progressive disclosure
+### 4.7. Progressive disclosure design
 
-Hiển thị lựa chọn phổ biến trước, cho phép mở rộng khi cần. Default và high-level construct xử lý phần lớn use case; advanced configuration chỉ xuất hiện ở nơi có nhu cầu thực.
+Present common options first and allow expansion when needed. Defaults and high-level constructs handle most cases; advanced configuration appears only where genuinely required.
 
-## 5. Thiết kế DSL theo mức trừu tượng
+## 5. Designing a DSL by Abstraction Tiers
 
-Một cách tạo flexibility là cung cấp nhiều mức abstraction trên cùng semantics.
+One way to provide flexibility is offering multiple abstraction layers over the same semantics.
 
 ~~~mermaid
 flowchart TD
@@ -160,141 +160,141 @@ flowchart TD
     F[Advanced extension] --> C
 ~~~
 
-### 5.1. High-level construct
+### 5.1. High-level constructs
 
-Người dùng khai báo ý định nghiệp vụ thay vì chi tiết triển khai. Ví dụ khai báo service có health check thay vì tự viết toàn bộ probe resource.
+Users declare business intent rather than deployment mechanics—for example, declaring a service with a health check instead of writing every probe resource manually.
 
-### 5.2. Domain component
+### 5.2. Domain components
 
-Component tái sử dụng gom nhiều khai báo liên quan. Người dùng có thể dùng component chuẩn hoặc tạo component riêng theo contract.
+Reusable components bundle related declarations. Users can rely on standard components or author custom ones following a contract.
 
 ### 5.3. Intermediate representation
 
-IR chuẩn hóa các construct khác nhau thành model thống nhất. Nhiều syntax hoặc frontend có thể cùng chuyển vào IR.
+An IR normalizes differing constructs into a unified model. Multiple syntaxes or frontends can lower into the same IR.
 
-### 5.4. Platform adapter
+### 5.4. Platform adapters
 
-Adapter ánh xạ IR sang nền tảng đích. Điều này cho phép DSL giữ semantics chung trong khi target có implementation khác nhau.
+Adapters map the IR onto target platforms. This lets the DSL maintain shared semantics even as targets differ in implementation.
 
-### 5.5. Advanced escape hatch
+### 5.5. Advanced escape hatches
 
-Khi abstraction không đủ, người dùng có thể dùng extension hoặc target-specific block có giới hạn. Cần xác định rõ phần nào không còn portable.
+When abstractions fall short, users can employ constrained extensions or target-specific blocks. Clearly mark which parts are no longer portable.
 
-### 5.6. Abstraction leak
+### 5.6. Abstraction leaks
 
-High-level construct có thể che chi tiết quan trọng như network policy hoặc transaction boundary. Documentation cần cho phép xem effective model và target output.
+High-level constructs can obscure critical details such as network policies or transaction boundaries. Documentation and tools should let users inspect the effective model and target output.
 
-## 6. Flexibility trong cú pháp
+## 6. Flexibility in Syntax
 
-Cú pháp linh hoạt có thể hỗ trợ alias, shorthand, nhiều style hoặc macro.
+Flexible syntax can support aliases, shorthands, multiple styles, or macros.
 
-### 6.1. Alias
+### 6.1. Aliases
 
-Alias giúp người dùng chuyển từ cú pháp cũ hoặc dùng tên phù hợp domain. Nhiều alias kéo dài làm tăng số dạng source mà parser phải hỗ trợ.
+Aliases help users migrate from legacy syntax or use domain-aligned names. Long-lived aliases expand the forms the parser must maintain.
 
-### 6.2. Shorthand
+### 6.2. Shorthands
 
-Shorthand rút gọn khai báo phổ biến. Cần bảo đảm semantics giống dạng đầy đủ và formatter có thể chuẩn hóa về một style.
+Shorthands abbreviate common declarations. Ensure semantics match the full form and let the formatter normalize to one canonical style.
 
 ### 6.3. Named arguments
 
-Named arguments giúp cấu hình dễ đọc khi có nhiều tham số. Chúng hỗ trợ thêm parameter mà ít ảnh hưởng call site hơn positional-only syntax.
+Named arguments keep configurations readable when there are many parameters. They also tolerate adding new parameters with less call-site disruption than positional-only syntax.
 
-### 6.4. Optional block
+### 6.4. Optional blocks
 
-Block tùy chọn giảm boilerplate nhưng default phải rõ. Người dùng cần biết khi không khai báo thì engine chọn behavior nào.
+Optional blocks cut boilerplate, yet defaults must be clear. Users need to know how the engine behaves when a block is omitted.
 
-### 6.5. Macro
+### 6.5. Macros
 
-Macro có thể tạo syntax hoặc AST từ một construct cấp cao. Macro mạnh nhưng làm source-to-source mapping và debugging khó hơn.
+Macros can generate syntax or ASTs from high-level constructs. Macros are powerful, yet make source-to-source mapping and debugging harder.
 
-### 6.6. Custom operator
+### 6.6. Custom operators
 
-Operator tùy biến có thể làm biểu thức ngắn nhưng precedence và readability khó kiểm soát. Nên giới hạn số operator và định nghĩa rõ associativity.
+Custom operators make expressions concise, though precedence and readability become harder to control. Limit operator counts and define associativity explicitly.
 
-### 6.7. Syntax extension policy
+### 6.7. Syntax extension policies
 
-Nếu cho plugin thêm grammar, cần quản lý ambiguity, namespace, parser compatibility và tooling. Một syntax extension không được làm parser các file hiện có đổi cách diễn giải.
+If plugins can extend grammar, manage ambiguity, namespaces, parser compatibility, and tooling. A syntax extension must not alter how existing files parse.
 
-## 7. Flexibility trong semantics và rule
+## 7. Flexibility in Semantics and Rules
 
-Semantics linh hoạt cho phép domain thay đổi policy mà không sửa compiler core.
+Flexible semantics allow domains to vary policies without modifying the compiler core.
 
 ### 7.1. Declarative rules
 
-Người dùng khai báo điều kiện và kết quả. Engine chịu trách nhiệm đánh giá theo semantics đã công bố.
+Users declare conditions and outcomes. The engine evaluates them according to published semantics.
 
-### 7.2. Policy object
+### 7.2. Policy objects
 
-Policy gom các lựa chọn như retry, authorization hoặc routing thành object có type. Consumer có thể dùng policy chuẩn hoặc khai báo policy riêng.
+Policies group choices like retries, authorization, or routing into typed objects. Consumers can use standard policies or define custom ones.
 
 ### 7.3. Strategy pattern
 
-Một field có thể chọn strategy implementation qua identifier đã đăng ký. DSL cần xác minh strategy tồn tại và tương thích với context.
+A field can select a strategy implementation by registered identifier. The DSL must verify the strategy exists and is compatible with the context.
 
 ### 7.4. Rule priority
 
-Rule có thể được sắp theo priority hoặc hit policy. Precedence cần tường minh để thay đổi rule không tạo behavior khó đoán.
+Rules may be ordered by priority or hit policy. Precedence must be explicit so changing rules does not create unpredictable behavior.
 
-### 7.5. Pure expression
+### 7.5. Pure expressions
 
-Biểu thức thuần dễ cache, kiểm thử và tái lập. Cho phép side effect trong mọi expression làm semantics khó hiểu và giảm khả năng tối ưu.
+Pure expressions are easy to cache, test, and reproduce. Allowing side effects in every expression complicates semantics and limits optimization.
 
-### 7.6. Custom function
+### 7.6. Custom functions
 
-Function extension có thể mở rộng domain operations. Cần signature, return type, error semantics, resource budget và permission rõ.
+Extension functions expand domain operations. They require clear signatures, return types, error semantics, resource budgets, and permissions.
 
 ### 7.7. Policy composition
 
-Có thể kết hợp policy theo AND, OR, override hoặc fallback. DSL cần quy định cách xử lý conflict và thứ tự đánh giá.
+Policies can combine via AND, OR, override, or fallback. The DSL must specify conflict resolution and evaluation order.
 
-## 8. Flexibility trong type system
+## 8. Flexibility in the Type System
 
-Type system có thể hỗ trợ domain-specific types và user-defined structures.
+A type system can support domain-specific types and user-defined structures.
 
-### 8.1. Custom scalar type
+### 8.1. Custom scalar types
 
-Người dùng có thể tạo type như EmailAddress, CustomerId hoặc Money. Type mới có validation và semantics riêng.
+Users can define types such as `EmailAddress`, `CustomerId`, or `Money`, each carrying its own validation and semantics.
 
-### 8.2. Record type
+### 8.2. Record types
 
-Record cho phép mô hình hóa cấu trúc dữ liệu domain. Field có type, nullability, default và constraint.
+Records model domain data structures. Fields declare types, nullability, defaults, and constraints.
 
-### 8.3. Enum extension
+### 8.3. Enum extensions
 
-Một số DSL cho phép enum mở rộng bởi plugin. Cần cân nhắc consumer có thể xử lý giá trị mới hay không.
+Some DSLs allow plugins to extend enums. Consider whether existing consumers can handle newly introduced values.
 
 ### 8.4. Generic types
 
-Generic giúp tái sử dụng component với nhiều type. Inference và constraint cần đủ rõ để diagnostic dễ hiểu.
+Generics allow reusing components across multiple types. Inference and constraints must be clear enough for readable diagnostics.
 
 ### 8.5. Refinement types
 
-Refinement type bổ sung predicate lên type cơ sở, ví dụ PositiveInteger. Nó tăng độ chính xác nhưng cần kiểm soát chi phí validation.
+Refinement types attach predicates to base types, such as `PositiveInteger`. They increase precision while requiring control over validation costs.
 
 ### 8.6. Type coercion
 
-Coercion tiện lợi nhưng có thể che lỗi. Chỉ cho phép conversion an toàn và không mơ hồ; conversion có mất dữ liệu nên cần tường minh.
+Coercion is convenient, yet can mask bugs. Permit only safe, unambiguous conversions; lossy conversions should be explicit.
 
-### 8.7. Dynamic type
+### 8.7. Dynamic types
 
-Dynamic type tăng flexibility nhưng làm lỗi chuyển sang runtime và giảm khả năng phân tích tĩnh. Nên giới hạn ở boundary hoặc use case có lý do.
+Dynamic types increase flexibility at the cost of deferring errors to runtime and weakening static analysis. Restrict them to boundaries or well-justified cases.
 
 ### 8.8. Type extension compatibility
 
-Thêm type hoặc đổi constraint có thể ảnh hưởng serialized model và generated code. Type schema cần versioning.
+Adding types or changing constraints can affect serialized models and generated code. Type schemas need versioning.
 
-## 9. Configuration và profile flexibility
+## 9. Configuration and Profile Flexibility
 
-Configuration cho phép một model được triển khai trong nhiều context.
+Configuration lets a single model deploy across diverse contexts.
 
 ### 9.1. Variables
 
-Variable đặt tên cho giá trị có thể thay đổi theo project hoặc environment. Type và default giúp giảm lỗi.
+Variables name values that vary by project or environment. Types and defaults help prevent misconfiguration.
 
 ### 9.2. Profiles
 
-Profile gom các cấu hình theo mục đích như development, test, staging và production.
+Profiles group settings by purpose such as `development`, `test`, `staging`, and `production`.
 
 ~~~text
 profile development {
@@ -308,502 +308,502 @@ profile production {
 }
 ~~~
 
-### 9.3. Override
+### 9.3. Overrides
 
-Một layer có thể override giá trị từ layer khác. Cần quy định precedence giữa defaults, project, profile, command line và environment.
+One layer can override values from another. Define explicit precedence among defaults, project settings, profiles, command-line flags, and environment variables.
 
 ### 9.4. Inheritance
 
-Profile có thể kế thừa profile chung. Cần xác định merge behavior cho scalar, list và map.
+Profiles can inherit from a shared base profile. Define merge semantics for scalars, lists, and maps.
 
 ### 9.5. Conditional configuration
 
-Có thể bật block theo feature flag hoặc target. Điều kiện cần được kiểm tra và ghi vào resolved configuration.
+Blocks can be toggled by feature flags or targets. Conditions must be checked and recorded in the resolved configuration.
 
-### 9.6. Secret reference
+### 9.6. Secret references
 
-Configuration có thể tham chiếu secret store thay vì chứa credential trực tiếp. Điều này tăng flexibility nhưng cần permission và runtime resolution policy.
+Configuration can reference a secret store instead of embedding credentials directly. This increases flexibility while requiring permission checks and a runtime resolution policy.
 
 ### 9.7. Effective configuration
 
-Tool nên hiển thị giá trị cuối cùng cùng nguồn override. Nếu không, người dùng khó biết tại sao production nhận một giá trị khác file gốc.
+Tools should display final resolved values alongside override origins. Otherwise, users struggle to see why production received a value differing from the base file.
 
 ### 9.8. Configuration explosion
 
-Quá nhiều profile và override tạo ra nhiều tổ hợp khó test. Giới hạn combination và cung cấp profile chuẩn giúp giảm rủi ro.
+Too many profiles and overrides create countless combinations that are hard to test. Limiting combinations and offering standard profiles lowers risk.
 
-## 10. Composition, module và reuse
+## 10. Composition, Modules, and Reuse
 
-Composition cho phép mở rộng behavior bằng cách kết hợp component nhỏ.
+Composition extends behavior by assembling small components.
 
-### 10.1. Module
+### 10.1. Modules
 
-Module gom type, rule, service hoặc task thành đơn vị có interface rõ. Module có thể được import và tái sử dụng.
+Modules group types, rules, services, or tasks into units with clear interfaces. Modules can be imported and reused.
 
-### 10.2. Component template
+### 10.2. Component templates
 
-Template tạo component từ parameter. Parameter cần có type và default để template không sinh cấu hình thiếu.
+Templates instantiate components from parameters. Parameters need types and defaults so templates do not emit incomplete configurations.
 
-### 10.3. Inheritance và composition
+### 10.3. Inheritance vs. composition
 
-Inheritance chia sẻ behavior qua base definition nhưng có thể tạo coupling sâu. Composition ghép component độc lập thường dễ kiểm soát hơn.
+Inheritance shares behavior through a base definition, yet can create deep coupling. Composition assembles independent components and is usually easier to control.
 
-### 10.4. Extension of component
+### 10.4. Extending components
 
-Component có thể cung cấp hook hoặc slot để consumer thêm behavior. Hook cần có lifecycle và ordering rõ.
+Components can expose hooks or slots for consumers to attach behavior. Hooks require clear lifecycles and ordering.
 
-### 10.5. Reuse boundary
+### 10.5. Reuse boundaries
 
-Không phải mọi khác biệt đều nên trở thành parameter. Nếu hai component có semantics khác đáng kể, tạo component riêng có thể dễ hiểu hơn một abstraction có quá nhiều option.
+Not every difference belongs in a parameter. If two components have substantially different semantics, separate components are often clearer than one abstraction overloaded with options.
 
 ### 10.6. Dependency management
 
-Reusable module cần version, dependency constraint và compatibility policy. Module flexible nhưng phụ thuộc nhiều plugin không tương thích sẽ khó sử dụng.
+Reusable modules need versions, dependency constraints, and compatibility policies. Flexible modules tied to incompatible plugins become hard to adopt.
 
 ### 10.7. Encapsulation
 
-Module nên ẩn implementation và công bố interface cần thiết. Expose mọi internal detail khiến consumer phụ thuộc vào cấu trúc khó thay đổi.
+Modules should hide implementation details and expose only necessary interfaces. Exposing internals causes consumers to depend on structures that are hard to evolve.
 
-## 11. Plugin và extension points
+## 11. Plugins and Extension Points
 
-Plugin là cơ chế phổ biến để thêm khả năng mà không sửa core DSL.
+Plugins are a common mechanism for adding capabilities without editing the core DSL.
 
-### 11.1. Extension point
+### 11.1. Extension points
 
-Extension point xác định nơi plugin có thể tham gia, ví dụ parser phase, type provider, code generator, deployment backend hoặc validation rule.
+Extension points define where plugins participate—such as parser phases, type providers, code generators, deployment backends, or validation rules.
 
-### 11.2. Plugin contract
+### 11.2. Plugin contracts
 
-Contract mô tả API, version, lifecycle, input/output, exception behavior và capability được phép.
+A contract specifies APIs, versions, lifecycles, input/output schemas, exception behavior, and allowed capabilities.
 
 ### 11.3. Plugin registry
 
-Registry ánh xạ extension ID sang implementation. DSL tham chiếu ID thay vì class name hoặc arbitrary code.
+A registry maps extension IDs to implementations. The DSL references IDs rather than raw class names or arbitrary code.
 
 ### 11.4. Version compatibility
 
-Plugin cần khai báo host API range. Loader kiểm tra compatibility trước khi khởi tạo.
+Plugins must declare a host API version range. The loader checks compatibility before initialization.
 
 ### 11.5. Plugin ordering
 
-Nếu nhiều plugin cùng tham gia phase, thứ tự phải được định nghĩa hoặc yêu cầu plugin khai báo dependency/priority.
+If multiple plugins run in the same phase, execution order must be deterministic or require plugins to declare dependencies/priorities.
 
 ### 11.6. Plugin isolation
 
-Plugin có thể chạy trong process riêng hoặc sandbox với quyền giới hạn. Không nên mặc định plugin được tin cậy chỉ vì cài qua registry.
+Plugins can run in separate processes or sandboxes with restricted privileges. Never assume a plugin is trusted merely because it was installed from a registry.
 
 ### 11.7. Plugin discovery
 
-IDE và CLI cần có metadata để hiển thị extension được cài, capability, version và documentation.
+IDEs and CLIs need metadata to display installed extensions, capabilities, versions, and documentation.
 
 ### 11.8. Plugin lifecycle
 
-Install, enable, disable, upgrade và removal cần được quản lý. Một project nên pin plugin version nếu behavior phụ thuộc vào plugin đó.
+Installation, enabling, disabling, upgrading, and removal must be managed. Projects should pin plugin versions when behavior depends on them.
 
-## 12. Custom backend và platform portability
+## 12. Custom Backends and Platform Portability
 
-Một DSL có thể target nhiều nền tảng bằng cách tách domain model khỏi code emission.
+A DSL can target multiple platforms by separating the domain model from code emission.
 
-### 12.1. Backend interface
+### 12.1. Backend interfaces
 
-Backend nhận IR và sinh artifact cho target. Interface cần xác định capability và limitation.
+A backend accepts an IR and emits target artifacts. Its interface must state supported capabilities and limitations.
 
 ### 12.2. Capability detection
 
-Không phải target nào cũng hỗ trợ mọi feature. Compiler có thể kiểm tra capability trước khi generation.
+Not every target supports every feature. The compiler can check capabilities prior to generation.
 
 ### 12.3. Portable core
 
-Phần DSL portable nên biểu diễn semantics chung. Target-specific block cần được đánh dấu rõ để người dùng biết project bị ràng buộc vào platform nào.
+The portable portion of the DSL should express common semantics. Target-specific blocks must be marked clearly so users know where platform lock-in begins.
 
-### 12.4. Backend-specific extension
+### 12.4. Backend-specific extensions
 
-Một backend có thể cung cấp option riêng. Namespace và type cần tránh làm option target-specific lọt sang backend khác.
+A backend may offer its own options. Namespaces and types should prevent target-specific options from leaking into other backends.
 
 ### 12.5. Capability fallback
 
-Nếu target không hỗ trợ feature, engine có thể báo error, dùng fallback đã định nghĩa hoặc yêu cầu người dùng chọn target khác. Không tự hạ cấp semantics một cách âm thầm.
+If a target lacks a feature, the engine can raise an error, apply a documented fallback, or ask the user to choose a compatible target. Never silently downgrade semantics.
 
 ### 12.6. Cross-target testing
 
-Cùng một DSL model cần được test trên từng backend được hỗ trợ. Output khác nhau có thể hợp lệ nếu behavior theo contract tương đương.
+The same DSL model should be tested across every supported backend. Output formats may differ as long as runtime behavior conforms to the contract.
 
-### 12.7. Portability report
+### 12.7. Portability reports
 
-Tool có thể báo construct nào portable, construct nào target-specific và construct nào cần thay thế khi chuyển platform.
+Tools can report which constructs are portable, which are target-specific, and which require replacement when switching platforms.
 
-## 13. Escape hatch và quyền tùy biến cấp thấp
+## 13. Escape Hatches and Low-Level Customization
 
-Escape hatch cho phép người dùng truy cập khả năng mà abstraction DSL chưa biểu diễn.
+Escape hatches give users access to capabilities not yet modeled by DSL abstractions.
 
-### 13.1. Khi nào cần escape hatch?
+### 13.1. When are escape hatches needed?
 
-Có thể cần khi platform có feature mới, integration đặc biệt hoặc trường hợp hiếm chưa được đưa vào core language.
+They help when a platform introduces a new feature, requires a specialized integration, or involves a rare case not yet added to the core language.
 
-### 13.2. Raw target block
+### 13.2. Raw target blocks
 
-Một DSL có thể cho phép nhúng đoạn cấu hình hoặc code của target. Cần chỉ rõ phần đó không được DSL type-check đầy đủ hoặc không portable.
+A DSL can allow embedding target configuration or code snippets. Clearly state that such blocks are not fully type-checked by the DSL and are not portable.
 
-### 13.3. Opaque payload
+### 13.3. Opaque payloads
 
-Có thể giữ payload dạng opaque để chuyển tiếp đến target system. Tuy nhiên, validation và security vẫn phải được thực hiện ở boundary phù hợp.
+Payloads can pass through opaquely to the target system. Validation and security checks must still occur at appropriate boundaries.
 
 ### 13.4. Scope limitation
 
-Escape hatch nên giới hạn trong một block, resource hoặc task. Không mở toàn bộ runtime nếu chỉ cần một cấu hình cụ thể.
+Limit escape hatches to a specific block, resource, or task. Do not open up the entire runtime when only one targeted configuration is needed.
 
-### 13.5. Validation boundary
+### 13.5. Validation boundaries
 
-DSL cần xác định phần nào được validate và phần nào do target tool chịu trách nhiệm. Error mapping nên chỉ rõ nguồn lỗi.
+The DSL must clarify which parts it validates and which parts are delegated to the target tool. Error mapping should indicate the source of any failure.
 
 ### 13.6. Portability cost
 
-Escape hatch thường gắn project với target cụ thể. Tool nên hiển thị portability warning và hỗ trợ inventory các block này.
+Escape hatches tie a project to a particular target. Tools should emit portability warnings and support inventorying these blocks.
 
 ### 13.7. Migration path
 
-Nếu escape hatch được dùng rộng rãi, có thể là tín hiệu core DSL thiếu abstraction. Theo dõi usage để quyết định có nên đưa capability thành feature chuẩn.
+Heavy use of an escape hatch often signals a missing core abstraction. Track usage to decide whether to promote the capability into a standard feature.
 
-## 14. Flexibility và type safety
+## 14. Flexibility and Type Safety
 
-Tùy biến không nên làm mất các bảo đảm mà DSL có thể cung cấp.
+Customization should not sacrifice the guarantees a DSL can provide.
 
 ### 14.1. Typed configuration
 
-Dùng schema và type để giới hạn giá trị hợp lệ. IDE có thể completion và diagnostic trước runtime.
+Use schemas and types to constrain valid values. IDEs can provide completion and pre-runtime diagnostics.
 
-### 14.2. Typed extension API
+### 14.2. Typed extension APIs
 
-Plugin nhận object có type rõ thay vì map string tùy ý. Contract typed giúp compiler và host kiểm tra tương thích.
+Plugins should receive strongly typed objects instead of arbitrary string maps. Typed contracts let the compiler and host verify compatibility.
 
-### 14.3. Validation at boundary
+### 14.3. Validation at boundaries
 
-Giá trị dynamic cần được validate khi đi vào typed core. Sau khi xác thực, các bước tiếp theo có thể dựa vào invariant đã thiết lập.
+Dynamic values must be validated upon entering the typed core. Once verified, downstream stages can rely on established invariants.
 
 ### 14.4. Avoid unsafe coercion
 
-Không tự chuyển mọi chuỗi thành số, path hoặc identifier. Conversion cần được khai báo và báo lỗi nếu mất thông tin.
+Do not implicitly convert arbitrary strings into numbers, paths, or identifiers. Conversions should be declared and fail on data loss.
 
-### 14.5. Typed escape hatch
+### 14.5. Typed escape hatches
 
-Ngay cả raw block cũng có thể có schema envelope, allowed target và capability rõ để giới hạn phạm vi.
+Even raw blocks can use a typed schema envelope, allowed target list, and explicit capability declarations to constrain scope.
 
-### 14.6. Static versus runtime checks
+### 14.6. Static vs. runtime checks
 
-Static checking phát hiện lỗi trước execution; runtime check cần cho dữ liệu động. DSL nên chỉ rõ guarantee nào đến từ mỗi tầng.
+Static checks catch errors before execution; runtime checks handle dynamic data. The DSL should clarify which guarantees come from each layer.
 
-### 14.7. Soundness trade-off
+### 14.7. Soundness trade-offs
 
-Nếu cho phép dynamic behavior, compiler có thể không chứng minh được mọi property. Cần báo rõ phần nào được kiểm tra và phần nào chỉ được xác nhận lúc runtime.
+When dynamic behavior is permitted, the compiler may not prove every property statically. State clearly what is verified statically and what is verified only at runtime.
 
-## 15. Flexibility và hiệu năng
+## 15. Flexibility and Performance
 
-Cấu hình và extension động có thể làm tăng chi phí parse, resolve, compile và runtime.
+Dynamic configurations and extensions can increase parsing, resolution, compilation, and runtime overhead.
 
 ### 15.1. Dynamic dispatch
 
-Plugin hoặc strategy được chọn runtime có thể tăng overhead và làm khó tối ưu. Nếu choice có thể biết lúc compile, resolve sớm có thể hiệu quả hơn.
+Plugins or strategies selected at runtime add dispatch overhead and hinder optimization. Resolving choices at compile time when known can be more efficient.
 
 ### 15.2. Reflection
 
-Reflection giúp mở rộng nhưng giảm khả năng static analysis và có thể tăng chi phí runtime. Dùng reflection ở boundary cần thiết thay vì trong hot path.
+Reflection enables extensibility at the cost of reduced static analyzability and higher runtime overhead. Confine reflection to necessary boundaries rather than hot paths.
 
 ### 15.3. Configuration resolution
 
-Nhiều layer override và inheritance làm tăng chi phí resolve. Có thể compile effective configuration thành immutable snapshot để reuse.
+Many override layers and inheritance chains increase resolution cost. Compile effective configuration into an immutable snapshot for reuse.
 
 ### 15.4. Plugin loading
 
-Load nhiều plugin có thể làm startup chậm. Lazy loading hoặc capability-based loading giúp chỉ nạp extension cần thiết.
+Loading many plugins slows startup. Lazy loading or capability-driven loading loads only needed extensions.
 
 ### 15.5. Cacheability
 
-Pure expression và immutable model dễ cache. Dynamic function phụ thuộc environment hoặc network có thể làm cache không an toàn.
+Pure expressions and immutable models cache cleanly. Dynamic functions depending on environment or network state can make caching unsafe.
 
-### 15.6. Optimization boundary
+### 15.6. Optimization boundaries
 
-Compiler có thể tối ưu phần typed/known trong khi giữ dynamic boundary riêng. Cần tránh làm optimization thay đổi behavior của extension.
+The compiler can optimize known/typed regions while isolating dynamic boundaries. Ensure optimizations do not alter extension behavior.
 
-### 15.7. Performance budget
+### 15.7. Performance budgets
 
-Cho phép custom function nhưng giới hạn thời gian, memory và call count. Extension cần có performance contract.
+Permit custom functions while bounding time, memory, and call counts. Extensions should carry a performance contract.
 
-## 16. Flexibility và bảo mật
+## 16. Flexibility and Security
 
-Khả năng tùy biến thường mở rộng bề mặt tấn công.
+Greater customizability typically expands the attack surface.
 
 ### 16.1. Arbitrary code execution
 
-Cho người dùng nhúng script tổng quát có thể cấp quyền quá rộng. Ưu tiên declarative construct hoặc expression language giới hạn.
+Allowing users to embed general-purpose scripts grants broad power. Prefer declarative constructs or bounded expression languages.
 
 ### 16.2. Capability model
 
-Cấp quyền theo capability cụ thể như đọc source, ghi output hoặc gọi provider. Không cho mọi plugin quyền của host process.
+Grant fine-grained capabilities such as reading source, writing output, or invoking a provider. Never grant every plugin host-process privileges.
 
 ### 16.3. Plugin trust
 
-Xác minh nguồn, signature, version và permission manifest. Cần process isolation khi plugin không cùng trust domain.
+Verify origin, signatures, versions, and permission manifests. Use process isolation when plugins do not share the same trust domain.
 
 ### 16.4. Secret access
 
-Extension chỉ nhận secret mà nó cần và được phép dùng. Không đưa secret vào global context có thể truy cập từ mọi function.
+Extensions should receive only the secrets they require and are permitted to use. Never place secrets into a global context reachable by arbitrary functions.
 
 ### 16.5. Network access
 
-Custom provider hoặc function có thể gọi network. Dùng allowlist endpoint, timeout, response limit và audit.
+Custom providers or functions may make network calls. Enforce endpoint allowlists, timeouts, response limits, and auditing.
 
 ### 16.6. Configuration injection
 
-Raw config có thể tạo command, path hoặc query nguy hiểm. Validate và encode theo sink.
+Raw configuration values can produce dangerous commands, paths, or queries. Validate and encode according to the sink.
 
 ### 16.7. Tenant isolation
 
-Extension do tenant cấu hình không được truy cập dữ liệu hoặc resource của tenant khác. Tenant context phải được xác minh tại runtime.
+Tenant-configured extensions must never access data or resources of other tenants. Tenant context must be verified at runtime.
 
 ### 16.8. Secure defaults
 
-Khi người dùng không cấu hình, chọn default có quyền tối thiểu và behavior an toàn. Không mở rộng quyền để làm feature “tự hoạt động” một cách tiện lợi.
+When users omit configuration, choose defaults with minimal privileges and safe behavior. Never widen privileges just to make a feature “work automatically”.
 
-## 17. Flexibility và khả năng bảo trì
+## 17. Flexibility and Maintainability
 
-Một DSL linh hoạt vẫn cần có cấu trúc để codebase và ecosystem có thể phát triển.
+A flexible DSL still needs structure so the codebase and ecosystem can evolve sustainably.
 
 ### 17.1. API surface
 
-Mỗi extension point là một contract cần versioning và support. Không mở quá nhiều hook trước khi có use case thực tế.
+Every extension point is a contract requiring versioning and support. Avoid exposing excessive hooks before real use cases exist.
 
 ### 17.2. Deprecation cost
 
-Cấu hình linh hoạt có thể tạo nhiều legacy variants. Cần deprecation policy và migration support cho từng API public.
+Flexible configuration breeds legacy variants. Establish deprecation policies and migration support for every public API.
 
 ### 17.3. Documentation burden
 
-Mỗi option, plugin và interaction cần tài liệu. Nếu không thể giải thích behavior ngắn gọn, abstraction có thể quá phức tạp.
+Every option, plugin, and interaction requires documentation. If behavior cannot be explained concisely, the abstraction may be overly complex.
 
 ### 17.4. Test matrix
 
-Nhiều feature flag, profile và plugin tạo ra tổ hợp cấu hình lớn. Cần xác định supported combinations thay vì tuyên bố mọi tổ hợp đều hoạt động.
+Multiple feature flags, profiles, and plugins generate large configuration matrices. Define supported combinations instead of claiming every combination works.
 
 ### 17.5. Debugging
 
-Cần giải thích effective config, plugin order, selected backend và source of each value.
+Tools must explain effective config, plugin execution order, selected backends, and the origin of every value.
 
 ### 17.6. Ownership
 
-Mỗi extension API cần owner chịu trách nhiệm compatibility và review. API không có owner dễ trở thành surface không được quản lý.
+Every extension API needs an owner responsible for compatibility and reviews. Unowned APIs turn into unmanaged surfaces.
 
 ### 17.7. Observability
 
-Log và metrics cần cho biết extension nào đã chạy, version nào được chọn và capability nào được dùng mà không lộ dữ liệu nhạy cảm.
+Logs and metrics should identify which extensions ran, which versions were selected, and which capabilities were used—without leaking sensitive data.
 
-## 18. Precedence và conflict giữa các lớp cấu hình
+## 18. Precedence and Conflicts Across Configuration Layers
 
-Khi DSL có defaults, profile, environment và CLI override, phải xác định giá trị nào thắng.
+When a DSL has defaults, profiles, environment settings, and CLI overrides, the winner must be deterministic.
 
 ### 18.1. Precedence order
 
-Một policy có thể dùng thứ tự: built-in default, module default, project config, environment profile, command-line override. Thứ tự cụ thể cần được công bố.
+A policy might order layers as: built-in defaults, module defaults, project config, environment profile, command-line overrides. The exact order must be documented.
 
-### 18.2. Explicit override
+### 18.2. Explicit overrides
 
-Override nên thể hiện rõ nguồn và giá trị cũ. Một số trường nhạy cảm có thể không cho override ở scope thấp hơn.
+Overrides should clearly show the source and previous value. Sensitive fields may forbid overrides from lower-trust scopes.
 
 ### 18.3. Merge semantics
 
-Scalar thường replace; map có thể merge theo key; list có thể replace hoặc append. Mỗi kiểu cần semantics riêng.
+Scalars typically replace; maps may merge by key; lists may replace or append. Each type needs explicit merge semantics.
 
 ### 18.4. Conflict detection
 
-Nếu hai layer cùng đặt một giá trị nhưng không có precedence rõ, engine có thể báo conflict thay vì chọn ngẫu nhiên.
+If two layers set the same value without clear precedence, the engine should report a conflict rather than picking arbitrarily.
 
-### 18.5. Explain effective value
+### 18.5. Explain effective values
 
-Tool có thể trả lời “giá trị này đến từ đâu?” bằng cách hiển thị layer, file và dòng tạo override cuối cùng.
+Tools should answer “where did this value come from?” by displaying the layer, file, and line responsible for the final override.
 
 ### 18.6. Immutable resolved model
 
-Sau khi resolve, tạo model bất biến cho build/deploy. Không để extension thay đổi cấu hình giữa lúc các task đang dùng.
+Once resolved, produce an immutable model for build/deploy execution. Prevent extensions from mutating configuration mid-task.
 
 ### 18.7. Secret precedence
 
-Credential cần policy riêng. Không cho một file project không tin cậy override secret source hoặc identity đã được cấp bởi platform.
+Credentials need their own policy. Never allow an untrusted project file to override secret sources or identities granted by the platform.
 
-## 19. Standard extension và custom extension
+## 19. Standard Extensions vs. Custom Extensions
 
-Không phải mọi khả năng đều nên nằm trong core DSL.
+Not every capability belongs in the core DSL.
 
-### 19.1. Core feature
+### 19.1. Core features
 
-Đưa vào core khi semantics phổ biến, ổn định và cần được hỗ trợ nhất quán bởi tooling.
+Include features in the core when semantics are common, stable, and require consistent tooling support.
 
 ### 19.2. Standard library
 
-Một thư viện chuẩn cung cấp reusable type, function và component nhưng có thể version độc lập với grammar core.
+A standard library provides reusable types, functions, and components while versioning independently of the core grammar.
 
-### 19.3. Official plugin
+### 19.3. Official plugins
 
-Plugin chính thức mở rộng khả năng theo contract được kiểm soát. Nó có thể phát hành độc lập nhưng cần compatibility matrix.
+Official plugins extend capabilities under controlled contracts. They can release independently while maintaining a compatibility matrix.
 
-### 19.4. Third-party plugin
+### 19.4. Third-party plugins
 
-Plugin bên ngoài tăng ecosystem flexibility nhưng cần trust, review, signing, permissions và support expectations.
+External plugins expand ecosystem flexibility, yet require trust verification, reviews, signing, permissions, and clear support expectations.
 
-### 19.5. Local extension
+### 19.5. Local extensions
 
-Project có thể có function hoặc component nội bộ. Cần namespace và boundary để tránh xung đột khi module được chia sẻ.
+Projects may define internal functions or components. Namespaces and boundaries prevent collisions when modules are shared.
 
 ### 19.6. Extension promotion
 
-Nếu một extension được dùng rộng rãi, có thể xem xét đưa vào standard library hoặc core. Cần đánh giá semantics, compatibility và support cost.
+When an extension sees widespread adoption, consider promoting it into the standard library or core. Evaluate semantics, compatibility, and support costs.
 
 ### 19.7. Extension retirement
 
-Plugin hoặc custom API cũng cần deprecation plan. Ecosystem không thể ổn định nếu extension cũ không có lifecycle.
+Plugins and custom APIs also require deprecation plans. An ecosystem cannot stay stable if old extensions lack a lifecycle.
 
-## 20. Flexibility và khả năng tương thích
+## 20. Flexibility and Compatibility
 
-Càng nhiều cách mở rộng thì càng cần contract versioning rõ.
+More extension mechanisms require clearer contract versioning.
 
 ### 20.1. Language compatibility
 
-Thêm syntax hoặc đổi precedence có thể ảnh hưởng source cũ. Version gate bảo đảm file được diễn giải theo language version đã chọn.
+Adding syntax or changing precedence can affect existing source files. Version gates ensure files are interpreted according to their declared language version.
 
 ### 20.2. Plugin API compatibility
 
-Host và plugin cần khai báo API range. Loader phải từ chối tổ hợp không tương thích với diagnostic rõ.
+Hosts and plugins must declare API ranges. The loader must reject incompatible combinations with clear diagnostics.
 
 ### 20.3. IR compatibility
 
-Nhiều backend dùng chung IR. IR schema cần version để backend cũ không hiểu sai model mới.
+Multiple backends share the IR. The IR schema must be versioned so older backends do not misinterpret newer models.
 
-### 20.4. Serialized model
+### 20.4. Serialized models
 
-Nếu DSL lưu compiled model hoặc cache, type và field extension cần schema migration.
+If the DSL persists compiled models or caches, type and field extensions require schema migration.
 
 ### 20.5. Target compatibility
 
-Custom backend có thể hỗ trợ feature subset. Capability negotiation giúp phát hiện trước khi generate.
+Custom backends may support only a subset of features. Capability negotiation catches unsupported features before code generation.
 
 ### 20.6. Backward and forward compatibility
 
-Nêu rõ consumer mới đọc config cũ được không và consumer cũ có bỏ qua field mới được không. Không mặc định cả hai chiều đều tương thích.
+Specify whether new consumers can read old configs and whether old consumers can ignore new fields. Never assume two-way compatibility automatically.
 
 ### 20.7. Compatibility testing
 
-Test các version combination được công bố và từ chối tổ hợp nằm ngoài support matrix.
+Test published version combinations and reject combinations outside the support matrix.
 
-## 21. Thiết kế default và convention
+## 21. Designing Defaults and Conventions
 
-Default tốt giúp DSL dễ dùng mà vẫn cho phép điều chỉnh.
+Good defaults make a DSL easy to use while leaving room for adjustment.
 
 ### 21.1. Convention over configuration
 
-Cung cấp quy tắc mặc định cho trường hợp phổ biến. Người dùng chỉ cần override khi có yêu cầu khác.
+Provide sensible default rules for common cases. Users override only when their requirements differ.
 
-### 21.2. Safe default
+### 21.2. Safe defaults
 
-Default nên ưu tiên security, predictability và resource limits. Ví dụ không mở network hoặc quyền admin chỉ vì không có config.
+Defaults should prioritize security, predictability, and resource bounds—for example, never opening network access or admin privileges simply because config is missing.
 
-### 21.3. Visible default
+### 21.3. Visible defaults
 
-Tool nên có khả năng hiển thị effective default. Default ẩn có thể gây ngạc nhiên khi nâng version.
+Tools should display effective defaults. Hidden defaults cause surprises during version upgrades.
 
-### 21.4. Versioned default
+### 21.4. Versioned defaults
 
-Thay đổi default có thể làm behavior đổi dù source không thay. Cần versioning, release note hoặc explicit opt-in.
+Changing a default can alter behavior even when source code has not changed. Use versioning, release notes, or explicit opt-in.
 
-### 21.5. Override guard
+### 21.5. Override guards
 
-Một số default quan trọng có thể không được override ở project scope. Policy enforcement cần được thực hiện tại compiler hoặc runtime.
+Critical defaults can be locked against project-scope overrides. Policy enforcement must happen in the compiler or runtime.
 
 ### 21.6. Avoid magic behavior
 
-Không tự suy luận quá nhiều từ tên file, environment hoặc convention không được công bố. Convention cần có tài liệu và diagnostic.
+Do not infer too much from filenames, environment quirks, or undocumented conventions. Conventions need documentation and diagnostics.
 
-## 22. Đánh giá trade-off bằng decision framework
+## 22. Evaluating Trade-Offs with a Decision Framework
 
-Trước khi thêm một cơ chế linh hoạt, có thể đánh giá theo một số câu hỏi.
+Before adding a flexibility mechanism, evaluate it against key questions.
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 |---|---|
-| Frequency | Bao nhiêu use case thực sự cần tùy biến này? |
-| Stability | Semantics có đủ ổn định để trở thành public API? |
-| Safety | Có thể giới hạn quyền và validate không? |
-| Tooling | IDE, formatter, analyzer có thể hỗ trợ không? |
-| Portability | Có làm project phụ thuộc một platform không? |
-| Performance | Có ảnh hưởng parse, compile hoặc runtime không? |
-| Compatibility | Có thể version và migrate không? |
-| Ownership | Ai duy trì và hỗ trợ extension? |
-| Complexity | Người dùng phải học bao nhiêu khái niệm mới? |
-| Alternatives | Có thể giải quyết bằng composition hoặc configuration hiện có? |
+| Frequency | How many use cases genuinely need this customization? |
+| Stability | Are the semantics stable enough to become a public API? |
+| Safety | Can permissions be bounded and inputs validated? |
+| Tooling | Can the IDE, formatter, and analyzer support it? |
+| Portability | Does it lock projects into a single platform? |
+| Performance | Does it impact parsing, compilation, or runtime? |
+| Compatibility | Can it be versioned and migrated? |
+| Ownership | Who maintains and supports the extension? |
+| Complexity | How many new concepts must users learn? |
+| Alternatives | Can existing composition or configuration solve this? |
 
-### 22.1. Bắt đầu từ use case
+### 22.1. Start from use cases
 
-Không thêm extension point chỉ vì nó có vẻ tổng quát. Xác định use case, consumer và constraint trước.
+Never add an extension point merely because it looks general. Identify use cases, consumers, and constraints first.
 
-### 22.2. Chọn cơ chế nhỏ nhất
+### 22.2. Pick the smallest mechanism
 
-Nếu một profile giải quyết được khác biệt, không cần thêm plugin. Nếu một function thuần đủ, không cần nhúng script tổng quát.
+If a profile handles the variation, do not add a plugin. If a pure function suffices, do not embed general-purpose scripting.
 
-### 22.3. Ước lượng support cost
+### 22.3. Estimate support cost
 
-Tính chi phí documentation, test, compatibility, security review và deprecation trong suốt lifecycle.
+Account for documentation, testing, compatibility, security reviews, and deprecation over the full lifecycle.
 
-### 22.4. Thử nghiệm trước khi chuẩn hóa
+### 22.4. Experiment before standardizing
 
-Có thể thử capability trong plugin hoặc experimental API. Khi semantics đã ổn định và có nhu cầu rộng, mới promote.
+Trial new capabilities inside a plugin or experimental API. Promote them only after semantics stabilize and broad demand is confirmed.
 
-### 22.5. Ghi quyết định
+### 22.5. Record the decision
 
-Architecture decision record có thể lưu lý do chọn mức flexibility và trade-off được chấp nhận.
+An architecture decision record can capture why a flexibility level was chosen and which trade-offs were accepted.
 
-## 23. Kiểm thử tính linh hoạt
+## 23. Testing Flexibility
 
-Flexibility cần được kiểm thử trên các cấu hình và extension được hỗ trợ.
+Flexibility must be tested across supported configurations and extensions.
 
 ### 23.1. Configuration matrix
 
-Test profile, override, default và environment combinations được công bố.
+Test documented combinations of profiles, overrides, defaults, and environments.
 
 ### 23.2. Extension contract tests
 
-Mỗi plugin cần test interface, lifecycle, error behavior và compatibility.
+Each plugin needs tests covering its interface, lifecycle, error behavior, and compatibility.
 
 ### 23.3. Negative tests
 
-Thử extension không tồn tại, version không tương thích, capability bị từ chối và config conflict.
+Test missing extensions, incompatible versions, denied capabilities, and configuration conflicts.
 
 ### 23.4. Type safety tests
 
-Kiểm tra custom type, coercion, generic constraint và dynamic boundary.
+Verify custom types, coercions, generic constraints, and dynamic boundaries.
 
 ### 23.5. Determinism tests
 
-Cùng model và cấu hình phải tạo effective model và output ổn định.
+Identical models and configurations must yield identical effective models and outputs.
 
 ### 23.6. Portability tests
 
-Chạy cùng DSL trên các backend được hỗ trợ và kiểm tra construct target-specific được báo đúng.
+Run the same DSL across supported backends and verify target-specific constructs are reported properly.
 
 ### 23.7. Security tests
 
-Kiểm tra plugin sandbox, secret access, network policy, path boundary và tenant isolation.
+Test plugin sandboxes, secret access, network policies, path boundaries, and tenant isolation.
 
 ### 23.8. Performance tests
 
-Đo chi phí khi bật extension, nhiều profile hoặc dynamic resolution. Kiểm tra giới hạn resource.
+Measure overhead with extensions enabled, layered profiles, or dynamic resolution. Check resource limits.
 
 ### 23.9. Compatibility tests
 
-Test source và plugin ở version range được hỗ trợ, cùng migration khi API extension thay đổi.
+Test source code and plugins across supported version ranges, along with migrations when extension APIs evolve.
 
 ### 23.10. Usability tests
 
-Quan sát người dùng tìm option, hiểu precedence và debug effective configuration. Flexibility không hữu ích nếu không thể khám phá hoặc giải thích.
+Observe users finding options, understanding precedence, and debugging effective configurations. Flexibility is ineffective if it cannot be discovered or explained.
 
-## 24. Ví dụ tổng hợp: thiết kế DSL triển khai linh hoạt
+## 24. End-to-End Example: Designing a Flexible Deployment DSL
 
-Giả sử DSL cần hỗ trợ nhiều cloud provider và environment.
+Suppose a DSL must support multiple cloud providers and environments.
 
 ### 24.1. Core service model
 
@@ -817,9 +817,9 @@ service checkout {
 }
 ~~~
 
-Core model mô tả ý định chung mà không chứa resource-specific detail.
+The core model expresses common intent without embedding provider-specific resource details.
 
-### 24.2. Environment profile
+### 24.2. Environment profiles
 
 ~~~text
 profile development {
@@ -833,7 +833,7 @@ profile production {
 }
 ~~~
 
-Profile cho phép điều chỉnh theo environment.
+Profiles allow tuning settings per environment.
 
 ### 24.3. Provider selection
 
@@ -844,169 +844,169 @@ target cloud {
 }
 ~~~
 
-Provider được chọn từ registry đã cài và được xác minh compatibility.
+The provider is resolved from an installed registry and checked for compatibility.
 
-### 24.4. Provider extension
+### 24.4. Provider extensions
 
-Provider adapter chuyển core service model sang resource của cloud. Adapter công bố capability như autoscaling, ingress và managed identity.
+Provider adapters translate the core service model into cloud resources, advertising capabilities such as autoscaling, ingress, and managed identity.
 
-### 24.5. Escape hatch
+### 24.5. Escape hatches
 
-Nếu cần một resource đặc biệt chưa được core model hỗ trợ, người dùng có thể khai báo target-specific block. Tool đánh dấu phần này không portable.
+When a specialized resource is not yet supported by the core model, users can declare a target-specific block. Tools flag this section as non-portable.
 
 ### 24.6. Validation
 
-Compiler xác minh provider hỗ trợ feature đã chọn, region hợp lệ, replica trong quota và extension có quyền cần thiết.
+The compiler verifies that the provider supports selected features, the region is valid, replica counts stay within quotas, and extensions hold required permissions.
 
 ### 24.7. Explain plan
 
-Tool hiển thị effective profile, provider, resource được tạo và nguồn của mỗi giá trị. Người dùng có thể kiểm tra trước khi apply.
+Tools display the effective profile, provider, generated resources, and the origin of every value so users can inspect changes before applying them.
 
 ### 24.8. Portability report
 
-Khi đổi provider, tool liệt kê construct portable và target-specific. Những phần không thể ánh xạ được cần diagnostic thay vì tự bỏ qua.
+When switching providers, tools list portable versus target-specific constructs. Unmappable parts produce diagnostics instead of being silently dropped.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-### 25.1. Coi nhiều option là flexibility tốt
+### 25.1. Treating more options as better flexibility
 
-Nhiều option có thể chỉ tăng cognitive load. Chỉ thêm lựa chọn khi có use case và semantics rõ.
+Excessive options may simply raise cognitive load. Add options only with clear use cases and semantics.
 
-### 25.2. Mở arbitrary code quá sớm
+### 25.2. Opening arbitrary code too early
 
-Script tổng quát làm giảm khả năng phân tích tĩnh, cache và security. Ưu tiên declarative extension và function allowlist.
+General-purpose scripting degrades static analysis, caching, and security. Prefer declarative extensions and function allowlists.
 
-### 25.3. Không có precedence
+### 25.3. Lacking precedence rules
 
-Nhiều layer override mà không có thứ tự rõ tạo behavior khó dự đoán. Cần effective config và source-of-value explanation.
+Multiple override layers without clear ordering produce unpredictable behavior. Provide effective configuration and value-origin explanations.
 
-### 25.4. Expose internal implementation
+### 25.4. Exposing internal implementations
 
-Cho consumer truy cập mọi internal detail khiến API khó thay đổi. Chỉ công bố extension point có contract và owner.
+Letting consumers depend on every internal detail makes APIs hard to evolve. Publish only extension points with clear contracts and owners.
 
-### 25.5. Extension không có lifecycle
+### 25.5. Extensions without lifecycles
 
-Plugin API không version hoặc deprecation policy sẽ gây gánh nặng lâu dài.
+Unversioned plugin APIs lacking deprecation policies create long-term maintenance burdens.
 
-### 25.6. Không kiểm soát target-specific behavior
+### 25.6. Uncontrolled target-specific behavior
 
-Raw block có thể làm project không portable. Cần đánh dấu và report rõ.
+Raw blocks can make projects non-portable. Mark and report them clearly.
 
-### 25.7. Default không an toàn
+### 25.7. Unsafe defaults
 
-Giá trị mặc định tiện lợi có thể mở quyền hoặc resource quá rộng. Chọn safe default và cho phép override có kiểm soát.
+Convenient defaults may grant overly broad permissions or resources. Pick safe defaults with controlled overrides.
 
-### 25.8. Dynamic behavior không được test
+### 25.8. Untested dynamic behavior
 
-Configuration và plugin combination tạo nhiều trường hợp. Xác định supported matrix và kiểm thử các tổ hợp quan trọng.
+Configurations and plugins combine into many cases. Define a supported matrix and test key combinations.
 
-### 25.9. Không có explainability
+### 25.9. Missing explainability
 
-Người dùng không biết giá trị cuối đến từ đâu hoặc plugin nào đã can thiệp. Cung cấp resolved model và trace.
+Users cannot tell where final values came from or which plugin intervened. Provide resolved models and resolution traces.
 
 ### 25.10. Over-abstraction
 
-Một abstraction có quá nhiều parameter có thể khó hiểu hơn các component riêng. Tách abstraction khi semantics thực sự khác.
+An abstraction overloaded with parameters can be harder to understand than separate components. Split abstractions when semantics genuinely diverge.
 
-### 25.11. Không tính chi phí support
+### 25.11. Ignoring support costs
 
-Mỗi extension point cần documentation, testing, compatibility và incident support. Đánh giá lifecycle cost trước khi mở rộng.
+Every extension point requires documentation, testing, compatibility, and incident support. Evaluate lifecycle costs before expanding.
 
-### 25.12. Không có fallback rõ
+### 25.12. Missing explicit fallbacks
 
-Khi target không hỗ trợ feature, engine không nên âm thầm bỏ qua. Báo error hoặc dùng fallback được định nghĩa.
+When a target lacks a feature, the engine must not silently ignore it. Raise an error or apply a documented fallback.
 
-## 26. Nguyên tắc thiết kế tính linh hoạt cho DSL
+## 26. Principles for Designing DSL Flexibility
 
-Một DSL tốt cho phép thích ứng mà vẫn duy trì khả năng dự đoán, kiểm tra và bảo trì.
+A well-designed DSL adapts to change while preserving predictability, checkability, and maintainability.
 
-### 26.1. Bắt đầu từ domain invariant
+### 26.1. Start from domain invariants
 
-Xác định điều gì luôn phải đúng và điều gì có thể tùy biến. Invariant không nên bị phá bởi extension.
+Determine what must always hold true and what may vary. Invariants must not be broken by extensions.
 
-### 26.2. Ưu tiên cấu trúc khai báo
+### 26.2. Prefer declarative structures
 
-Dùng typed configuration, rule, profile và component trước khi mở arbitrary script.
+Use typed configuration, rules, profiles, and components before opening up arbitrary scripts.
 
-### 26.3. Phân tầng abstraction
+### 26.3. Layer abstractions
 
-Cung cấp high-level construct cho use case phổ biến, advanced option cho trường hợp đặc biệt và escape hatch có giới hạn.
+Offer high-level constructs for common use cases, advanced options for special cases, and bounded escape hatches.
 
-### 26.4. Extension point có contract
+### 26.4. Contract-driven extension points
 
-Định nghĩa ID, type, lifecycle, version compatibility, permission và error behavior.
+Define IDs, types, lifecycles, version compatibility, permissions, and error behavior.
 
-### 26.5. Default an toàn và hiển thị được
+### 26.5. Safe and inspectable defaults
 
-Người dùng nên biết giá trị mặc định và nguồn override. Default cần ổn định theo language version.
+Users should be able to see defaults and override origins. Defaults must remain stable within a language version.
 
-### 26.6. Type safety tại boundary
+### 26.6. Type safety at boundaries
 
-Custom hoặc dynamic input phải được validate trước khi đi vào typed core.
+Custom or dynamic inputs must be validated before entering the typed core.
 
-### 26.7. Kiểm soát side effect
+### 26.7. Control side effects
 
-Expression thuần dễ kiểm tra; task có side effect cần khai báo capability, dependency và retry semantics.
+Pure expressions are easy to verify; tasks with side effects must declare capabilities, dependencies, and retry semantics.
 
 ### 26.8. Explainability
 
-Cung cấp effective configuration, selected plugin/backend, source location và resolution trace.
+Provide effective configurations, selected plugins/backends, source locations, and resolution traces.
 
-### 26.9. Quản lý compatibility
+### 26.9. Manage compatibility
 
-Version hóa syntax, IR, plugin API và serialized model. Có deprecation/migration policy cho extension public.
+Version syntax, IR, plugin APIs, and serialized models. Maintain deprecation and migration policies for public extensions.
 
-### 26.10. Bảo mật theo least privilege
+### 26.10. Least-privilege security
 
-Giới hạn filesystem, network, secret và resource cho từng extension. Không cấp quyền host mặc định.
+Restrict filesystem, network, secret, and resource access per extension. Never grant host privileges by default.
 
 ### 26.11. Test supported combinations
 
-Kiểm thử profile, target, plugin, version và security boundary. Không hứa mọi tổ hợp nếu chưa xác nhận.
+Test profiles, targets, plugins, versions, and security boundaries. Do not promise untested combinations.
 
-### 26.12. Theo dõi usage và support cost
+### 26.12. Track usage and support cost
 
-Dùng feedback và metrics phù hợp để biết extension nào có giá trị, extension nào tạo nợ bảo trì.
+Use appropriate feedback and metrics to identify which extensions deliver value and which create maintenance debt.
 
-### 26.13. Giữ core nhỏ
+### 26.13. Keep the core small
 
-Chỉ đưa capability phổ biến và ổn định vào core. Phần đặc thù có thể nằm trong standard library hoặc plugin.
+Place only common, stable capabilities in the core. Domain-specific additions can live in a standard library or plugins.
 
-### 26.14. Có đường tiến hóa
+### 26.14. Provide an evolution path
 
-Experimental, stable, deprecated và removed cần lifecycle rõ để DSL có thể đổi mà không phá consumer bất ngờ.
+Experimental, stable, deprecated, and removed stages need clear lifecycles so the DSL can evolve without breaking consumers unexpectedly.
 
-## 27. Thuật ngữ cần nhớ
+## 27. Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Flexibility | Khả năng thích ứng và tùy biến DSL trong các use case khác nhau |
-| Expressiveness | Khả năng biểu đạt ý tưởng miền bằng construct của ngôn ngữ |
-| Extensibility | Khả năng bổ sung capability hoặc behavior mới |
-| Customization | Điều chỉnh cấu hình hoặc behavior cho một context |
-| Abstraction | Che chi tiết triển khai và biểu diễn ý định ở mức cao hơn |
-| Composition | Ghép component nhỏ thành model lớn |
-| Extension Point | Vị trí được thiết kế để plugin hoặc user bổ sung behavior |
-| Plugin | Thành phần mở rộng DSL hoặc toolchain |
-| Provider | Adapter triển khai capability trên một nền tảng |
-| Escape Hatch | Cơ chế truy cập khả năng cấp thấp ngoài abstraction chuẩn |
-| Intermediate Representation | Model trung gian dùng giữa frontend và backend |
-| Capability | Tập khả năng mà target hoặc extension hỗ trợ |
-| Profile | Nhóm cấu hình cho một environment hoặc use case |
-| Override | Thay giá trị được kế thừa hoặc mặc định |
-| Precedence | Thứ tự ưu tiên giữa các nguồn cấu hình |
-| Effective Configuration | Cấu hình cuối cùng sau khi resolve defaults và overrides |
-| Type Safety | Bảo đảm thao tác phù hợp với kiểu dữ liệu |
-| Dynamic Dispatch | Chọn implementation tại runtime |
-| Portability | Khả năng chuyển model giữa các target |
-| Abstraction Leak | Chi tiết cấp thấp bị lộ qua abstraction |
-| Safe Default | Giá trị mặc định giới hạn rủi ro và behavior ngoài ý muốn |
-| Compatibility Matrix | Bảng các tổ hợp version được hỗ trợ |
-| Contract Testing | Kiểm tra extension hoặc consumer tuân thủ interface đã cam kết |
-| Configuration Explosion | Số tổ hợp cấu hình tăng đến mức khó kiểm soát |
-| Progressive Disclosure | Chỉ hiển thị lựa chọn nâng cao khi người dùng cần |
-| Semantic Invariant | Điều kiện ngữ nghĩa luôn phải được giữ |
-| Extension Lifecycle | Vòng đời phát triển, version, deprecation và removal của extension |
-| Portability Report | Báo cáo construct portable và target-specific |
+| Flexibility | Ability of a DSL to adapt and customize across different use cases |
+| Expressiveness | Ability to convey domain ideas through language constructs |
+| Extensibility | Ability to add new capabilities or behaviors |
+| Customization | Tailoring configuration or behavior for a specific context |
+| Abstraction | Hiding implementation details and expressing intent at a higher level |
+| Composition | Assembling small components into larger models |
+| Extension Point | A designed location where plugins or users can add behavior |
+| Plugin | A component extending the DSL or toolchain |
+| Provider | An adapter implementing capabilities on a specific platform |
+| Escape Hatch | A mechanism for accessing low-level capabilities outside standard abstractions |
+| Intermediate Representation | An intermediate model bridging frontends and backends |
+| Capability | A set of abilities supported by a target or extension |
+| Profile | A group of settings tailored for an environment or use case |
+| Override | Replacing an inherited or default value |
+| Precedence | Priority order among configuration sources |
+| Effective Configuration | The final configuration after resolving defaults and overrides |
+| Type Safety | Guaranteeing operations match data types |
+| Dynamic Dispatch | Selecting an implementation at runtime |
+| Portability | Ability to move a model across different targets |
+| Abstraction Leak | Low-level details surfacing through an abstraction |
+| Safe Default | A default value limiting risk and unintended behavior |
+| Compatibility Matrix | Table of supported version combinations |
+| Contract Testing | Verifying that extensions or consumers honor committed interfaces |
+| Configuration Explosion | Growth in configuration combinations to an unmanageable level |
+| Progressive Disclosure | Surfacing advanced options only when users need them |
+| Semantic Invariant | A semantic condition that must always hold |
+| Extension Lifecycle | Lifecycle of development, versioning, deprecation, and removal for extensions |
+| Portability Report | A report listing portable versus target-specific constructs |
 
-Tính linh hoạt giúp DSL thích ứng với nhiều project, environment và nền tảng, nhưng mọi lựa chọn mở rộng đều có chi phí về độ phức tạp, type safety, hiệu năng, bảo mật, tooling và compatibility. Thiết kế tốt bắt đầu từ invariant của domain, cung cấp abstraction và cấu hình có kiểu cho use case phổ biến, mở extension point có contract và giới hạn escape hatch cho trường hợp đặc biệt. Khi default an toàn, precedence rõ, effective model có thể giải thích, extension được version hóa và các tổ hợp được kiểm thử, DSL có thể linh hoạt mà vẫn giữ được tính dự đoán và khả năng bảo trì.
+Flexibility allows a DSL to adapt across projects, environments, and platforms, yet every expansion choice carries costs in complexity, type safety, performance, security, tooling, and compatibility. Good design starts from domain invariants, offers typed abstractions and configuration for common use cases, opens contract-backed extension points, and restricts escape hatches to special cases. When defaults are safe, precedence is clear, effective models are explainable, extensions are versioned, and combinations are tested, a DSL can stay flexible while preserving predictability and maintainability.

@@ -1,37 +1,37 @@
-# Tính chính xác của phép kiểm tra và lựa chọn số nguyên hay số thực
+# Predicate Precision and Choosing Between Integers and Floating Point
 
-Trong **hình học tính toán**, nhiều câu hỏi cần một quyết định **đúng hoặc sai tuyệt đối**: ba điểm rẽ trái hay rẽ phải, hai đoạn thẳng có giao nhau không, điểm nằm trên cạnh hay ở trong đa giác, một điểm có phải đỉnh bao lồi hay không. Các quyết định này thường được gọi là **geometric predicates**. Chúng khác với các phép đo xấp xỉ như độ dài Euclid, góc và chu vi. Một sai số rất nhỏ trong tích có hướng có thể đổi dấu một predicate, khiến cả thuật toán hình học bị sai cấu trúc.
+In **computational geometry**, many questions demand an **absolute true-or-false decision**: whether three points turn left or right, whether two segments intersect, whether a point lies on an edge or inside a polygon, or whether a point is a convex hull vertex. These decisions are known as **geometric predicates**. They differ from approximate measurements such as Euclidean length, angle, and perimeter. Even a tiny error in a cross product can flip a predicate's sign, corrupting the topological structure of an entire geometric algorithm.
 
-Bài thuộc nhóm **Hình học tính toán** trong Computer Science Algorithms. Ta học cách chọn `int`, `long`, `BigInteger`, `double`, `BigDecimal` hoặc **phân số hữu tỉ**; chứng minh cận tràn số; nhận diện sai số làm tròn IEEE-754; cài **orientation, on-segment, giao đoạn, diện tích shoelace, convex hull, point-in-polygon và tọa độ giao hữu tỉ**; giải thích khi nào `EPS` là heuristic nguy hiểm và khi nào cần **robust/adaptive predicates**.
+This lesson belongs to **Computational Geometry** in Computer Science Algorithms. We learn how to choose among `int`, `long`, `BigInteger`, `double`, `BigDecimal`, and **exact rational fractions**; prove overflow bounds; spot IEEE-754 rounding errors; implement **orientation, on-segment, segment intersection, shoelace area, convex hull, point-in-polygon, and rational line intersection**; understand when `EPS` is a dangerous heuristic; and see when **robust/adaptive predicates** are needed.
 
-Chương trình Java 17 ở cuối dùng **BigInteger cho mọi quyết định chính xác trên tọa độ signed long**, có ví dụ phản chứng cho double và các phép đối chiếu độc lập trên **77.932 trường hợp**.
+The Java 17 program at the end uses **BigInteger for every exact decision on signed `long` coordinates**, includes counterexamples for `double`, and cross-checks independent oracles across **77,932 test cases**.
 
-## 1. Predicate hay phép đo?
+## 1. Predicate or Measurement?
 
-Một **predicate hình học** trả kết quả rời rạc:
-- `orientation(A,B,C)`: dương (rẽ trái), âm (rẽ phải), không (thẳng hàng).
-- `onSegment(A,B,P)`: P thuộc **đoạn đóng** AB.
-- `segmentsIntersect(A,B,C,D)`: hai đoạn có ít nhất một điểm chung, **bao gồm chạm đầu và chồng lấn**.
-- `pointInPolygon(P)`: `INSIDE`, `BOUNDARY` hay `OUTSIDE`.
-- `inCircle(A,B,C,D)` trong Delaunay: D nằm trong/ngoài/trên đường tròn, phụ thuộc chiều định hướng của ba điểm đầu.
+A **geometric predicate** returns a discrete result:
+- `orientation(A,B,C)`: positive (left turn), negative (right turn), zero (collinear).
+- `onSegment(A,B,P)`: whether P lies on **closed segment** AB.
+- `segmentsIntersect(A,B,C,D)`: whether two segments share at least one point, **including endpoint touches and overlaps**.
+- `pointInPolygon(P)`: `INSIDE`, `BOUNDARY`, or `OUTSIDE`.
+- `inCircle(A,B,C,D)` in Delaunay triangulation: whether D lies inside/outside/on the circle, depending on the orientation of the first three points.
 
-**Phép đo** trả số lượng, chẳng hạn khoảng cách, góc, tọa độ giao hoặc diện tích. Đôi khi chỉ cần in 6 chữ số thập phân nên số thực đủ; nhưng khi dùng phép đo để quyết định **thứ tự chính xác**, có thể so giá trị bình phương dưới số học nguyên thay vì tính căn gần đúng.
+A **measurement** returns a numeric quantity such as distance, angle, intersection coordinates, or area. Sometimes printing to 6 decimal places makes floating point sufficient; yet when a measurement is used to decide **exact ordering**, comparing squared values in integer arithmetic avoids approximate square roots.
 
-| Yêu cầu | Cách tiếp cận phù hợp khi đầu vào nguyên |
+| Requirement | Suitable approach for integer inputs |
 | --- | --- |
-| Xác định trái/phải/thẳng hàng | Tích chéo **nguyên chính xác** |
-| Điểm trên cạnh, giao đoạn | Định hướng + kiểm tra khoảng đóng |
-| So sánh khoảng cách | **Bình phương khoảng cách**, không cần sqrt |
-| Diện tích đa giác | **Hai lần diện tích** nguyên chính xác |
-| Convex hull | Sort có thứ tự chặt + orientation exact |
-| Giao hai đường thẳng | Tọa độ có thể là **phân số** |
-| In khoảng cách, góc, chu vi | Double có kiểm soát yêu cầu sai số |
+| Determine left / right / collinear | **Exact integer** cross product |
+| Point on edge, segment intersection | Orientation + closed interval checks |
+| Compare distances | **Squared distance**, no `sqrt` needed |
+| Polygon area | Exact integer **twice area** |
+| Convex hull | Strict comparator sorting + exact orientation |
+| Line–line intersection | Coordinates can be **rational fractions** |
+| Print distance, angle, perimeter | `double` with controlled error requirements |
 
-**Quy tắc:** chọn kiểu theo **giá trị trung gian có thể xuất hiện**, không chỉ theo kiểu của tọa độ đầu vào.
+**Rule:** choose types based on **intermediate values that can arise**, not solely on the type of input coordinates.
 
-## 2. Định hướng ba điểm bằng tích có hướng
+## 2. Three-Point Orientation via Cross Product
 
-Với A=(aₓ,aᵧ), B=(bₓ,bᵧ), C=(cₓ,cᵧ), đặt:
+Given A=(aₓ,aᵧ), B=(bₓ,bᵧ), C=(cₓ,cᵧ), define:
 
 \[
 \boxed{
@@ -40,13 +40,13 @@ D(A,B,C)=(b_x-a_x)(c_y-a_y)
 }
 \]
 
-D là **tích có hướng** của vector B−A và C−A; cũng là **hai lần diện tích có hướng** của tam giác ABC.
+D is the **cross product** of vectors B−A and C−A; it is also **twice the signed area** of triangle ABC.
 
-- `D>0`: A→B→C **ngược chiều kim đồng hồ (CCW)**, C ở **bên trái** tia A→B.
-- `D<0`: rẽ phải, theo chiều kim đồng hồ.
-- `D=0`: thẳng hàng, kể cả khi có hai điểm trùng nhau.
+- `D>0`: A→B→C is **counterclockwise (CCW)**, C lies to the **left** of ray A→B.
+- `D<0`: turns right, clockwise.
+- `D=0`: collinear, including when two points coincide.
 
-Ví dụ:
+Examples:
 
 ~~~text
 A=(0,0), B=(4,0), C=(2,3)
@@ -55,13 +55,13 @@ D(A,C,B) = 2*0 - 3*4 = -12   RIGHT
 D(A,B,(2,0)) = 0             COLLINEAR
 ~~~
 
-Không được đảo thứ tự tham số tùy tiện: đổi B,C đổi dấu. Nhiều thuật toán như Andrew convex hull, segment intersection, ray casting và polygon clipping dựa vào **dấu**, nên kết quả rất nhạy với overflow/rounding.
+Do not reorder arguments arbitrarily: swapping B and C flips the sign. Algorithms like Andrew's convex hull, segment intersection, ray casting, and polygon clipping depend on **signs**, making them highly sensitive to overflow and rounding.
 
-## 3. Vì sao phép tính với long vẫn có thể sai?
+## 3. Why Can long Arithmetic Still Fail?
 
-`int` có 32 bit, `long` có 64 bit signed, nhưng **tích của hai hiệu tọa độ** có thể rộng hơn nhiều.
+`int` has 32 bits and `long` has 64 signed bits, yet **the product of two coordinate differences** can require much more.
 
-### A. Tràn khi nhân
+### A. Overflow During Multiplication
 
 ~~~text
 A=(0,0)
@@ -72,9 +72,9 @@ D exact = 4000000000 * 4000000000
         = 16000000000000000000
 ~~~
 
-`Long.MAX_VALUE=9223372036854775807`. Tích chính xác trên **lớn hơn giới hạn long**, nên biểu thức `(b.x-a.x)*(c.y-a.y)` bằng `long` có thể tràn thành số âm. Một phép rẽ **trái** có thể bị nhận nhầm thành **rẽ phải**.
+`Long.MAX_VALUE=9223372036854775807`. The exact product above **exceeds the `long` limit**, so `(b.x-a.x)*(c.y-a.y)` in `long` wraps around to a negative number. A **left** turn can be misread as a **right** turn.
 
-### B. Tràn ngay khi trừ
+### B. Overflow Immediately at Subtraction
 
 ~~~text
 A=(Long.MIN_VALUE,0)
@@ -85,211 +85,211 @@ B.x - A.x = 18446744073709551615
 D exact   = 18446744073709551615
 ~~~
 
-Hiệu toán học đã vượt long. Nếu viết `BigInteger.valueOf(b.x-a.x)`, phép trừ đã tràn **trước** khi chuyển kiểu, nên BigInteger chỉ nhận một kết quả sai.
+The mathematical difference already exceeds `long`. Writing `BigInteger.valueOf(b.x-a.x)` overflows **before** conversion, passing a wrong value to `BigInteger`.
 
-Cách làm đúng:
+Correct code:
 
 ~~~java
 BigInteger dx = BigInteger.valueOf(b.x())
         .subtract(BigInteger.valueOf(a.x()));
 ~~~
 
-Phải **chuyển từng toán hạng gốc** rồi mới trừ/nhân/cộng.
+Always **convert each raw operand first**, then subtract/multiply/add.
 
-### C. Cận chứng minh long đủ
+### C. Proving Bounds Where long Suffices
 
-Nếu mọi tọa độ đều thỏa `|x|,|y|≤B`, mỗi hiệu có trị tuyệt đối tối đa 2B, nên:
+If all coordinates satisfy `|x|,|y|≤B`, each difference has magnitude at most 2B, so:
 
 \[
 |D|\le |dx_1dy_2|+|dy_1dx_2|\le 8B^2.
 \]
 
-Nếu `8B²≤Long.MAX_VALUE`, đây là **điều kiện đủ bảo thủ** để tính một D bằng long (với mọi hiệu/tích đã được thực hiện dưới kiểu long). Với B=10^9, `8×10^{18}<9.22×10^{18}`, long có thể đủ cho một cross. Nhưng với B=2×10^9, cận `32×10^{18}` đã vượt long.
+If `8B²≤Long.MAX_VALUE`, that is a **conservative sufficient condition** to compute a single D in `long` (with all subtractions and products in `long`). For B=10^9, `8×10^{18}<9.22×10^{18}`, so `long` works for a single cross. Yet for B=2×10^9, `32×10^{18}` already exceeds `long`.
 
-Cận cho một orientation **không tự bảo đảm** tổng diện tích shoelace qua hàng nghìn cạnh vẫn vừa long. Với độ lớn bất kỳ trong signed long, chương trình chọn BigInteger để không cần giả định thêm.
+A bound for one orientation **does not automatically ensure** that a shoelace sum across thousands of edges fits in `long`. For arbitrary signed `long` magnitudes, the program uses `BigInteger` to avoid extra assumptions.
 
-`Math.subtractExact`, `Math.multiplyExact` giúp **phát hiện** overflow trong fast path long; nếu cần tốc độ cao, có thể dùng long có kiểm tra rồi fallback BigInteger, thay vì âm thầm để tràn.
+`Math.subtractExact` and `Math.multiplyExact` help **detect** overflow on a `long` fast path; when high throughput is needed, use checked `long` with `BigInteger` fallback rather than silently wrapping.
 
-## 4. Bình phương khoảng cách và các phép đo
+## 4. Squared Distance and Measurements
 
-Khoảng cách Euclid giữa A và B là:
+Euclidean distance between A and B is:
 
 \[
 \sqrt{(b_x-a_x)^2+(b_y-a_y)^2}.
 \]
 
-Nếu chỉ so hai khoảng cách, **so bình phương**:
+When merely comparing two distances, **compare squares**:
 
 \[
 \boxed{D^2(A,B)=(b_x-a_x)^2+(b_y-a_y)^2.}
 \]
 
-Căn bậc hai là hàm tăng trên số không âm, nên so D² cho cùng thứ tự mà không cần sai số sqrt.
+Square root is increasing on non-negative numbers, so comparing D² yields the exact same order without `sqrt` rounding error.
 
-Ví dụ A=(0,0), B=(4×10^9,4×10^9):
+Example A=(0,0), B=(4×10^9,4×10^9):
 
 ~~~text
 D² = (4000000000)^2 + (4000000000)^2
    = 32000000000000000000 (> Long.MAX_VALUE)
 ~~~
 
-Trong bài, cả các phép trừ, bình phương và cộng đều được làm bằng BigInteger. Nếu yêu cầu **in khoảng cách với độ chính xác thập phân cho phép**, có thể dùng `Math.hypot` trên dữ liệu double; đây là **phép đo xấp xỉ**, khác với so sánh thứ tự exact.
+Here all subtractions, squares, and additions use `BigInteger`. If **printing distance to a given decimal accuracy** is required, `Math.hypot` on `double` is an **approximate measurement**, distinct from exact order comparisons.
 
-Tương tự, để kiểm tra P thuộc đường tròn có tâm nguyên O và bán kính nguyên r, có thể so `D²(O,P)≤r²` bằng BigInteger. Nhưng nếu bán kính/tâm là phân số hoặc bài cần dấu định thức `inCircle` trong Delaunay, phải thiết kế predicate và bound riêng.
+Similarly, to test whether P lies inside or on a circle with integer center O and integer radius r, compare `D²(O,P)≤r²` in `BigInteger`. If radius/center are rational or a problem needs Delaunay's `inCircle` determinant sign, design dedicated predicates and bounds.
 
-## 5. Điểm nằm trên đoạn AB
+## 5. Point on Segment AB
 
-Ba điểm thẳng hàng **chưa đủ** để P thuộc đoạn hữu hạn AB. Cần:
+Collinearity of three points is **insufficient** to prove P lies on finite segment AB. We need:
 
 \[
 D(A,B,P)=0
 \]
 
-và:
+and:
 
 \[
 \min(a_x,b_x)\le p_x\le\max(a_x,b_x),\quad
 \min(a_y,b_y)\le p_y\le\max(a_y,b_y).
 \]
 
-Ví dụ AB=(0,0)–(4,0):
-- P=(2,0): nằm trên đoạn.
-- P=(7,0): thẳng hàng nhưng **ngoài** đoạn.
-- P=(4,0): trùng đầu mút, vẫn nằm trên đoạn.
+Example AB=(0,0)–(4,0):
+- P=(2,0): on segment.
+- P=(7,0): collinear yet **outside** segment.
+- P=(4,0): endpoint, still on segment.
 
-**Trường hợp suy biến A=B:** đoạn chỉ có **một điểm**. Cross(A,B,P) luôn bằng 0, nhưng hai khoảng x,y suy biến buộc P=A. Vì thế công thức trên xử lý được cả đoạn độ dài 0.
+**Degenerate case A=B:** the segment contains only **one point**. Cross(A,B,P) is always 0, while the degenerate x/y intervals force P=A. Thus the formula handles zero-length segments as well.
 
-Không cần dùng phép đo `|AP|+|PB|≈|AB|` với EPS cho tọa độ nguyên: cách đó thêm căn bậc hai và sai số mà không có ích.
+Do not use `|AP|+|PB|≈|AB|` with EPS for integer coordinates: that needlessly introduces square roots and rounding error.
 
-## 6. Giao hai đoạn thẳng, kể cả đầu mút và chồng lấn
+## 6. Segment–Segment Intersection, Including Endpoints and Overlaps
 
-Xét AB và CD, tính:
+For AB and CD, compute:
 
 \[
 o_1=D(A,B,C),\quad o_2=D(A,B,D),
 \quad o_3=D(C,D,A),\quad o_4=D(C,D,B).
 \]
 
-Nếu `o₁,o₂` **trái dấu nghiêm ngặt** và `o₃,o₄` trái dấu nghiêm ngặt thì hai đoạn **cắt nhau tại nội bộ**, không phải chỉ tại đầu mút.
+If `o₁,o₂` have **strictly opposite signs** and `o₃,o₄` have strictly opposite signs, the segments **cross in their interiors**, not merely at endpoints.
 
-Nhưng phải kiểm tra riêng các trường hợp bằng 0:
-- o₁=0 và **C nằm trên AB**;
-- o₂=0 và **D nằm trên AB**;
-- o₃=0 và **A nằm trên CD**;
-- o₄=0 và **B nằm trên CD**.
+However, zero cases must be checked explicitly:
+- o₁=0 and **C lies on AB**;
+- o₂=0 and **D lies on AB**;
+- o₃=0 and **A lies on CD**;
+- o₄=0 and **B lies on CD**.
 
-Bất kỳ điều kiện nào đúng thì hai đoạn giao. Nếu không có và không có cắt nghiêm ngặt, kết luận không giao.
+If any of these holds, the segments intersect. Otherwise, if strict crossing also fails, they do not intersect.
 
-| AB | CD | Giao? |
+| AB | CD | Intersect? |
 | --- | --- | --- |
-| (0,0)–(4,0) | (2,−2)–(2,2) | Có, giao cắt |
-| (0,0)–(4,0) | (4,0)–(5,5) | Có, chạm đầu mút |
-| (0,0)–(4,0) | (2,0)–(6,0) | Có, chồng lấn |
-| (0,0)–(2,0) | (3,0)–(4,0) | Không, thẳng hàng rời |
-| (2,0)–(2,0) | (0,0)–(4,0) | Có, đoạn suy biến nằm trên đoạn kia |
-| (2,1)–(2,1) | (0,0)–(4,0) | Không |
+| (0,0)–(4,0) | (2,−2)–(2,2) | Yes, proper crossing |
+| (0,0)–(4,0) | (4,0)–(5,5) | Yes, endpoint touch |
+| (0,0)–(4,0) | (2,0)–(6,0) | Yes, overlap |
+| (0,0)–(2,0) | (3,0)–(4,0) | No, collinear disjoint |
+| (2,0)–(2,0) | (0,0)–(4,0) | Yes, degenerate point on segment |
+| (2,1)–(2,1) | (0,0)–(4,0) | No |
 
-**Phản ví dụ quan trọng:** bốn orientation có thể đều bằng 0 khi AB,CD **thẳng hàng nhưng rời nhau**. Nếu chỉ kiểm tra `o₁×o₂≤0` và `o₃×o₄≤0` mà không kiểm tra **khoảng đóng**, sẽ kết luận sai.
+**Important counterexample:** all four orientations can be 0 when AB and CD are **collinear yet disjoint**. Checking only `o₁×o₂≤0` and `o₃×o₄≤0` without **closed-interval** checks gives the wrong answer.
 
-Nên kiểm tra dấu bằng `signum()` thay vì nhân hai BigInteger chỉ để biết chúng trái dấu; vừa đơn giản vừa tránh phép nhân không cần thiết.
+Compare signs via `signum()` rather than multiplying two `BigInteger` values solely to test opposite signs; it is simpler and avoids unneeded multiplication.
 
-## 7. Nếu cần tọa độ giao, phải xét phân số
+## 7. When Intersection Coordinates Are Needed, Use Fractions
 
-Tọa độ nguyên không bảo đảm giao điểm đường thẳng là số nguyên. Cho:
+Integer inputs do not guarantee integer line intersection coordinates. Given:
 
 \[
 A+t(B-A)=C+u(D-C).
 \]
 
-Đặt `r=B−A`, `s=D−C`, `q=C−A`. Nếu hai đường thẳng không song song (`den=cross(r,s)≠0`):
+Let `r=B−A`, `s=D−C`, `q=C−A`. If the lines are not parallel (`den=cross(r,s)≠0`):
 
 \[
 \boxed{t=\frac{cross(q,s)}{cross(r,s)},\qquad I=A+t\,r.}
 \]
 
-Tọa độ I là phân số của các định thức nguyên. Ta có thể lưu **tử và mẫu BigInteger**, chuyển mẫu về dương, chia `gcd` để tối giản, không cần ép sang double.
+Coordinates of I are ratios of integer determinants. Store **`BigInteger` numerator and denominator**, normalize the denominator positive, and divide by `gcd` to reduce, avoiding any cast to `double`.
 
-Ví dụ:
+Example:
 
 ~~~text
 AB: (0,0)–(3,2)
 CD: (0,2)–(3,0)
 
-Giao hai đường thẳng: (3/2,1)
+Line intersection: (3/2,1)
 ~~~
 
-Nếu `den=0`, hai đường thẳng **song song phân biệt hoặc trùng nhau** nên không có **một giao điểm duy nhất**. Hàm trả `null` trong cả hai trường hợp và nêu rõ hợp đồng.
+If `den=0`, the two lines are **parallel distinct or coincident**, so there is no **unique single intersection point**. The function returns `null` in both cases under a documented contract.
 
-Giao của hai **đường thẳng vô hạn** khác với giao của hai **đoạn hữu hạn**. Khi den khác 0, muốn biết giao điểm thuộc cả hai đoạn thì phải kiểm tra `t,u∈[0,1]` (so tử/mẫu chính xác) hoặc gọi predicate giao đoạn. Khi các đoạn thẳng hàng, phần giao có thể rỗng, một điểm hoặc cả đoạn.
+Intersection of two **infinite lines** differs from intersection of two **finite segments**. When `den` is nonzero, to check whether the crossing lies on both segments you must verify `t,u∈[0,1]` (comparing exact integer numerators/denominators) or run the segment intersection predicate. When segments are collinear, their intersection may be empty, a point, or a segment.
 
-## 8. Diện tích đa giác theo công thức shoelace
+## 8. Polygon Area via Shoelace Formula
 
-Với các đỉnh theo thứ tự biên `P_0,...,P_{h-1}` và `P_h=P_0`, diện tích **có hướng gấp đôi**:
+For ordered boundary vertices `P_0,...,P_{h-1}` with `P_h=P_0`, **twice the signed area** is:
 
 \[
 \boxed{2S_{\rm signed}=
 \sum_{i=0}^{h-1}(x_i y_{i+1}-y_i x_{i+1}).}
 \]
 
-- Các đỉnh theo CCW: `2S_signed>0`.
-- Theo CW: `2S_signed<0`.
-- Diện tích hình học là `|2S_signed|/2`; với tọa độ nguyên, hai lần diện tích là **số nguyên chính xác**.
+- CCW vertices: `2S_signed>0`.
+- CW vertices: `2S_signed<0`.
+- Geometric area is `|2S_signed|/2`; for integer coordinates, twice area is an **exact integer**.
 
-Ví dụ rectangle `[(0,0),(4,0),(4,3),(0,3)]` có `2S=24`, diện tích 12. Đảo chiều thứ tự đỉnh được `2S=−24`.
+For example, rectangle `[(0,0),(4,0),(4,3),(0,3)]` has `2S=24`, area 12. Reversing vertex order gives `2S=−24`.
 
-Dùng BigInteger cho từng tích và **tổng**, vì polygon có nhiều cạnh có thể tràn long ở tổng ngay cả khi một tích vẫn vừa long. Nếu `|2S|` lẻ, có thể in diện tích chính xác dạng `|2S|/2` hoặc biểu diễn số nguyên kèm `.5`.
+Use `BigInteger` for both products and **the running sum**, because polygons with many edges can overflow `long` in the sum even when individual products fit in `long`. If `|2S|` is odd, print exact area as `|2S|/2` or integer plus `.5`.
 
-Cần phân biệt đa giác **đơn** với đa giác tự cắt: shoelace cho diện tích có hướng đại số, không mặc nhiên bằng diện tích hợp các vùng theo mọi quy tắc tô màu.
+Distinguish **simple** polygons from self-intersecting ones: shoelace gives signed algebraic area, not automatically union area under every fill rule.
 
-## 9. Bao lồi Andrew monotone chain
+## 9. Andrew's Monotone Chain Convex Hull
 
-**Convex hull** là bao lồi nhỏ nhất chứa toàn bộ tập điểm. Cách xây monotone chain:
+The **convex hull** is the smallest convex set containing all input points. Monotone chain steps:
 
-1. Sort tăng theo x rồi y; dùng `Long.compare` hoặc comparator `comparingLong`, không lấy `(int)(a.x-b.x)`.
-2. Xóa điểm trùng tọa độ.
-3. Xây **lower hull** khi đi từ trái sang phải.
-4. Xây **upper hull** khi đi ngược.
-5. Khi ba điểm cuối cho `orientation≤0`, bỏ điểm giữa (không tạo rẽ trái nghiêm ngặt).
-6. Bỏ hai đầu mút lặp rồi ghép lower và upper.
+1. Sort ascending by x then y; use `Long.compare` or `comparingLong`, never `(int)(a.x-b.x)`.
+2. Remove duplicate coordinates.
+3. Build **lower hull** scanning left to right.
+4. Build **upper hull** scanning right to left.
+5. Whenever the last three vertices give `orientation≤0`, pop the middle vertex (not a strict left turn).
+6. Drop both duplicated endpoints and concatenate lower and upper.
 
-Cách dùng `≤0` **loại các điểm thẳng hàng nằm giữa trên biên**, chỉ giữ **đỉnh cực trị**. Nếu đề yêu cầu giữ **mọi điểm trên cạnh hull**, phải thay chính sách và xử lý riêng trường hợp tất cả thẳng hàng.
+Using `≤0` **drops intermediate collinear edge points**, keeping only **extreme vertices**. If a problem wants **all points on hull edges**, change the policy and handle the all-collinear case separately.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tập đầu vào:
+Input set:
 [(0,0),(4,0),(4,3),(0,3),(2,2),(4,0)]
 
-Bao lồi CCW:
+CCW convex hull:
 [(0,0),(4,0),(4,3),(0,3)]
 ~~~
 
-Nếu đầu vào rỗng, hull rỗng; một điểm cho hull một điểm; tập toàn điểm thẳng hàng có ít nhất hai vị trí phân biệt cho **hai đầu cực trị**.
+An empty input gives an empty hull; one point gives a one-point hull; an all-collinear set with at least two distinct positions gives **the two extreme endpoints**.
 
-Độ phức tạp: `O(h log h)` phép so sánh để sort h điểm, sau đó `O(h)` lời gọi orientation amortized; bộ nhớ `O(h)`. Một orientation sai dấu do overflow/double có thể bỏ nhầm một điểm cực trị, không còn là một “sai số diện tích nhỏ”.
+Complexity: `O(h log h)` comparisons to sort h points, then `O(h)` amortized orientation calls; space `O(h)`. A wrong orientation sign from overflow or `double` rounding can drop a genuine extreme corner, not just cause a tiny area error.
 
-## 10. Điểm trong đa giác: ray casting với boundary chính xác
+## 10. Point in Polygon: Exact-Boundary Ray Casting
 
-Cho một **đa giác đơn** không tự cắt, các đỉnh xếp quanh biên, không lặp đỉnh đầu ở cuối. Ta phân loại điểm P:
-- `BOUNDARY` nếu P nằm trên một cạnh (dùng `onSegment`).
-- `INSIDE` nếu tia từ P sang phải cắt biên số lần **lẻ**.
-- `OUTSIDE` nếu cắt số lần **chẵn**.
+Given a non-self-intersecting **simple polygon** ordered around its boundary without repeating the start vertex at the end, classify P:
+- `BOUNDARY` if P lies on any edge (via `onSegment`).
+- `INSIDE` if a rightward ray from P crosses the boundary an **odd** number of times.
+- `OUTSIDE` if it crosses an **even** number of times.
 
-**Tránh đếm đôi một đỉnh:** xét cạnh A→B cắt đường ngang tại y=P.y khi:
+**Avoid double-counting vertices:** edge A→B crosses horizontal line y=P.y when:
 
 ~~~text
 (A.y > P.y) != (B.y > P.y)
 ~~~
 
-Đây là **quy tắc nửa mở theo y**. Cạnh nằm ngang không vượt qua đường ngang theo quy tắc ấy, nhưng điểm thuộc cạnh đã được xử lý bởi onSegment.
+This is the **half-open y rule**. Horizontal edges never cross that condition, while points lying on them are already handled by `onSegment`.
 
-Với cạnh vượt qua đường ngang, không cần tính hoành độ giao bằng double. Đặt `o=D(A,B,P)`:
-- Nếu cạnh đi lên (`B.y>A.y`), giao tia nằm **bên phải P** khi o>0.
-- Nếu đi xuống (`B.y<A.y`), giao tia bên phải khi o<0.
+For crossing edges, there is no need to divide in `double` for the crossing x-coordinate. Let `o=D(A,B,P)`:
+- Upward edge (`B.y>A.y`): ray crossing lies **to the right of P** when `o>0`.
+- Downward edge (`B.y<A.y`): ray crossing lies to the right when `o<0`.
 
-Khi đúng, đảo boolean inside.
+When true, toggle boolean `inside`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Rectangle=[(0,0),(4,0),(4,3),(0,3)]
@@ -298,92 +298,92 @@ P=(4,1): BOUNDARY
 P=(5,1): OUTSIDE
 ~~~
 
-Mã có oracle **winding number** độc lập để đối chiếu với ray casting trên đa giác đơn. Với đa giác tự cắt, parity và winding number có thể định nghĩa vùng trong khác nhau; không được giả định hai phương pháp luôn tương đương nếu phá hợp đồng đầu vào.
+The code includes an independent **winding number** oracle to cross-check ray casting on simple polygons. On self-intersecting polygons, parity and winding number can define different interiors; never assume equivalence when the simple-polygon contract is broken.
 
-## 11. Sai số double và vấn đề EPS
+## 11. Double Rounding Errors and the EPS Problem
 
-Java `double` là binary64, có **53 bit độ chính xác phần trị**, còn khoảng cách giữa hai giá trị có thể biểu diễn (*ULP*) tăng theo độ lớn. Không phải mọi số nguyên lớn đều có biểu diễn double chính xác.
+Java `double` is binary64, having **53 bits of significand precision**, so the gap between adjacent representable values (*ULP*) grows with magnitude. Not every large integer has an exact `double` representation.
 
-### Ví dụ double đánh mất cả dấu định hướng
+### Example Where double Loses Even the Orientation Sign
 
-Xét các điểm **nguyên chính xác**:
+Consider **exact integer** points:
 
 ~~~text
 A=(0,0)
 B=(1000000000000000000,1000000000000000000)
 C=(1000000000000000001,1000000000000000002)
 
-Cross exact = 1000000000000000000  (>0)
-Cross double sau ép tọa độ = 0.0
+Exact cross = 1000000000000000000  (>0)
+Double cross after casting coords = 0.0
 ~~~
 
-`10^18+1` và `10^18+2` đều quá gần `10^18` so với bước ULP tại miền này nên có thể được lưu bằng cùng một giá trị double. Thông tin đã mất **trước** phép cross; giảm EPS không thể khôi phục dấu dương từ kết quả 0.0.
+`10^18+1` and `10^18+2` are both closer to `10^18` than the ULP spacing there, so they round to the exact same `double`. Information is lost **before** computing cross; shrinking EPS cannot recover a positive sign from 0.0.
 
-### Một EPS tuyệt đối có thể quá lớn hoặc quá nhỏ
+### An Absolute EPS Can Be Too Large or Too Small
 
-Nhiều mã viết:
+Much code writes:
 
 ~~~text
 if (abs(cross) < 1e-9) return COLLINEAR;
 else return sign(cross);
 ~~~
 
-Nhưng cross có đơn vị **tọa độ bình phương**; khi nhân thang tọa độ với k, cross nhân k². Với:
+Yet cross has units of **squared coordinates**; scaling coordinates by k scales cross by k². With:
 
 ~~~text
 A=(0,0)
 B=(1e-12,0)
 C=(0,1e-12)
 
-Cross toán học = 1e-24 > 0
-EPS = 1e-9 => coi nhầm là COLLINEAR
+Mathematical cross = 1e-24 > 0
+EPS = 1e-9 => misclassified as COLLINEAR
 ~~~
 
-Ở hình lớn, ngược lại, sai số tuyệt đối của hiệu hai tích lớn có thể vượt 1e-9 mà vẫn rất nhỏ theo tỉ lệ dữ liệu; một EPS cố định không phản ánh điều kiện số.
+Conversely, on huge coordinates, the rounding error of subtracting two large products can exceed 1e-9 while still tiny relative to the data; a fixed EPS ignores numerical conditioning.
 
-**Điều đúng:** nếu có **cận sai số đã chứng minh** cho phép tính double, và trị tuyệt đối định thức tính được lớn hơn cận ấy, ta có thể chứng nhận dấu. Nếu không chắc chắn, cần fallback độ chính xác cao hơn. Một heuristic kiểu `eps*(|dx1*dy2|+|dy1*dx2|)` chỉ có ý nghĩa **chứng nhận** khi hệ số eps thực sự được xây từ phân tích sai số của phép toán và mô hình floating-point.
+**The right approach:** if you have a **proven error bound** for the `double` calculation and the computed determinant magnitude exceeds that bound, its sign is certified. If uncertain, fall back to higher precision. A heuristic like `eps*(|dx1*dy2|+|dy1*dx2|)` acts as a **certificate** only when `eps` is rigorously derived from floating-point error analysis of those operations.
 
-### EPS có thể phá Comparator
+### EPS Can Break Comparators
 
-Quan hệ “a≈b nếu |a−b|<EPS” **không bắc cầu**. Có thể a≈b, b≈c nhưng a không gần c. Nếu comparator trong sort trả 0 khi hai tọa độ cách nhau dưới EPS, nó có thể vi phạm hợp đồng thứ tự, làm sai sort/sweep line hoặc khiến Java sort phát sinh lỗi comparator bất nhất.
+The relation "a≈b if |a−b|<EPS" is **not transitive**. You can have a≈b and b≈c without a≈c. If a sort comparator returns 0 when two coordinates differ by less than EPS, it can violate ordering contracts, break sweep lines, or cause Java sort to fail with inconsistent-comparator exceptions.
 
-Trong code:
-- Sort tọa độ nguyên bằng `Long.compare` / `Comparator.comparingLong`.
-- Sort tọa độ double hữu hạn bằng `Double.compare` với thứ tự nhất quán.
-- Nếu muốn **gom điểm gần nhau theo ngưỡng**, cần quy tắc clustering riêng, không biến “gần” thành “bằng” của comparator.
+In code:
+- Sort integer coordinates using `Long.compare` / `Comparator.comparingLong`.
+- Sort finite `double` coordinates using `Double.compare` for a consistent total order.
+- If **clustering nearby points** by a threshold, use a dedicated clustering rule rather than turning "close" into comparator "equality".
 
-### NaN, Infinity và −0.0
+### NaN, Infinity, and −0.0
 
-Số thực có NaN, ±Infinity và ±0.0. Một predicate kiểu `det>eps` hoặc `det<−eps` sẽ đều false khi det là NaN, dễ vô tình trả “thẳng hàng”. Với thuật toán yêu cầu tọa độ hữu hạn, nên kiểm tra `Double.isFinite` và có chính sách từ chối hay xử lý cụ thể. Đừng mặc định phép so float có đầy đủ tính chất thứ tự của số thực toán học.
+Floating point includes NaN, ±Infinity, and ±0.0. Checks like `det>eps` and `det<−eps` both evaluate to false when `det` is NaN, silently misclassifying as "collinear". For algorithms requiring finite coordinates, validate `Double.isFinite` and explicitly reject or handle invalid inputs. Never assume float comparisons obey real-number ordering axioms.
 
-## 12. Khi nào chọn int, long, BigInteger, BigDecimal hoặc Rational?
+## 12. Choosing Between int, long, BigInteger, BigDecimal, or Rational
 
-| Kiểu | Lợi ích | Cảnh báo chính |
+| Type | Benefits | Key Caveats |
 | --- | --- | --- |
-| `int` | Nhẹ, nhanh, tọa độ nhỏ | Hiệu/tích thường tràn int |
-| `long` | Nhiều bài có bound có thể dùng an toàn | Phải chứng minh cả hiệu, tích **và tổng** |
-| `BigInteger` | Exact trên tọa độ nguyên signed long và các trung gian rất lớn | Có overhead và chi phí nhân số lớn |
-| `double` | Phù hợp đo gần đúng, sqrt, góc và đầu vào đo đạc | Có ULP, cancellation, NaN; predicate gần zero khó |
-| `BigDecimal(String)` | Giữ chính xác chuỗi thập phân hữu hạn | Không tự phục hồi số gốc nếu đã ép double |
-| `Rational(BigInteger)` | Tọa độ giao hữu tỉ **chính xác** | Phải tối giản, so bằng nhân chéo/chung mẫu an toàn |
+| `int` | Compact, fast, small coordinates | Differences/products overflow `int` easily |
+| `long` | Safe for many bounded problems | Must prove bounds on differences, products, **and sums** |
+| `BigInteger` | Exact on signed `long` inputs and huge intermediates | Allocation overhead and multi-bit multiplication cost |
+| `double` | Good for approximate metrics, sqrt, angles, measured inputs | ULP spacing, cancellation, NaN; near-zero predicates are hard |
+| `BigDecimal(String)` | Preserves finite decimal strings exactly | Cannot recover original precision if already cast to `double` |
+| `Rational(BigInteger)` | **Exact** rational intersection coordinates | Must reduce; compare safely via cross-multiplication / common denominator |
 
-**Chọn theo nguồn dữ liệu:**
-- Tọa độ **nguyên exact**, chỉ cần predicate: ưu tiên long sau chứng minh bound, hoặc BigInteger.
-- Tọa độ từ **chuỗi thập phân hữu hạn** như "0.125": đọc `new BigDecimal("0.125")`, quy về cùng scale nguyên hoặc Rational, rồi tính exact.
-- Tọa độ đã ở dạng **double**: nếu cần predicate chắc chắn của **giá trị binary64 đang lưu**, có thể dùng **robust/adaptive exact predicates** (chẳng hạn thuật toán định hướng thích nghi) để bảo đảm dấu của định thức từ các số binary64. `BigDecimal.valueOf(double)` dùng chuỗi thập phân biểu diễn giá trị double, không phải công cụ khôi phục tọa độ thật trước khi nó bị làm tròn.
-- Đầu ra chỉ cần **khoảng cách/góc xấp xỉ**: `Math.hypot`, `Math.atan2` có thể thích hợp theo sai số bài.
+**Choose by data source:**
+- **Exact integer** coordinates needing predicates: prefer `long` with proven bounds, or `BigInteger`.
+- **Finite decimal strings** such as `"0.125"`: parse `new BigDecimal("0.125")`, scale to integers or `Rational`, then compute exact determinants.
+- Coordinates already in **`double`**: if exact predicates on **the stored binary64 values** are required, use **robust/adaptive exact predicates** (e.g., adaptive orientation) to certify determinant signs on binary64 inputs. `BigDecimal.valueOf(double)` converts the stored `double` value's decimal string; it cannot recover digits lost prior to rounding.
+- Outputs needing only **approximate distance/angle**: `Math.hypot` and `Math.atan2` are appropriate within required error tolerances.
 
-Tối ưu thực tế có thể kết hợp **fast path long với `Math.*Exact`** rồi chuyển BigInteger khi vượt cận; nhưng phải chắc rằng không có phép tính long âm thầm tràn trước khi điều kiện fallback được đánh giá.
+A practical optimization pairs a **`long` fast path with `Math.*Exact`**, falling back to `BigInteger` on overflow — provided no `long` operation can silently overflow before the fallback condition triggers.
 
-## 13. Java 17: chương trình hình học exact và kiểm thử
+## 13. Java 17: Exact Geometry Program and Verification
 
-File **GeometryPrecisionDemo.java** là một chương trình chạy độc lập. Mã có:
-- `Pt(long x,long y)`, `orientation` BigInteger, `distanceSquared`;
-- `onSegment`, `segmentsIntersect`, `lineIntersection` trả Rational;
-- `twiceSignedArea`, `convexHull` Andrew, `pointInPolygon` exact;
-- `orientationDouble` và `fixedEpsSign` để minh họa trường hợp **không robust**;
-- Ba oracle: định thức khai triển, giao đoạn bằng **hệ phương trình hữu tỉ**, và point-in-polygon bằng **winding number**.
-- Bộ kiểm thử xác định có lưới 4×4, đoạn suy biến và tọa độ signed long cực trị.
+File **GeometryPrecisionDemo.java** is a standalone program containing:
+- `Pt(long x,long y)`, `BigInteger` `orientation`, `distanceSquared`;
+- `onSegment`, `segmentsIntersect`, `lineIntersection` returning `RationalPt`;
+- `twiceSignedArea`, Andrew's `convexHull`, exact `pointInPolygon`;
+- `orientationDouble` and `fixedEpsSign` illustrating **non-robust** pitfalls;
+- Three oracles: expanded determinant, segment intersection via **rational linear system**, and point-in-polygon via **winding number**.
+- Deterministic test suite covering a 4×4 grid, degenerate segments, and extreme signed `long` coordinates.
 
 ~~~java
 import java.math.BigInteger;
@@ -406,7 +406,7 @@ public class GeometryPrecisionDemo {
     static BigInteger bi(long x) {
         return BigInteger.valueOf(x);
     }
-    // Ep hai toa do rieng truoc khi tru.
+    // Convert both coordinates separately before subtracting.
     static BigInteger diff(long a, long b) {
         return bi(a).subtract(bi(b));
     }
@@ -415,13 +415,13 @@ public class GeometryPrecisionDemo {
             BigInteger bx, BigInteger by) {
         return ax.multiply(by).subtract(ay.multiply(bx));
     }
-    // Exact cho toan bo mien toa do signed long.
+    // Exact across the entire signed long coordinate range.
     static BigInteger orientation(Pt a, Pt b, Pt c) {
         return crossVec(
                 diff(b.x(), a.x()), diff(b.y(), a.y()),
                 diff(c.x(), a.x()), diff(c.y(), a.y()));
     }
-    // Oracle theo cong thuc dinh thuc khai trien.
+    // Oracle via expanded determinant formula.
     static BigInteger orientationOracle(Pt a, Pt b, Pt c) {
         return bi(a.x()).multiply(diff(b.y(), c.y()))
                 .add(bi(b.x()).multiply(diff(c.y(), a.y())))
@@ -444,7 +444,7 @@ public class GeometryPrecisionDemo {
     static boolean opposite(BigInteger x, BigInteger y) {
         return x.signum() * y.signum() < 0;
     }
-    // Giao bao gom cham dau mut, overlap va doan suy bien.
+    // Intersection includes endpoint touches, overlaps, and degenerate segments.
     static boolean segmentsIntersect(
             Pt a, Pt b, Pt c, Pt d) {
         BigInteger o1 = orientation(a,b,c);
@@ -458,7 +458,7 @@ public class GeometryPrecisionDemo {
         return opposite(o1,o2) && opposite(o3,o4);
     }
 
-    // Oracle khac: A+t(B-A)=C+u(D-C), 0<=t,u<=1.
+    // Alternative oracle: A+t(B-A)=C+u(D-C), 0<=t,u<=1.
     static boolean segmentOracle(Pt a, Pt b, Pt c, Pt d) {
         if (a.equals(b)) return onSegment(c,d,a);
         if (c.equals(d)) return onSegment(a,b,c);
@@ -470,7 +470,7 @@ public class GeometryPrecisionDemo {
         if (den.signum()==0) {
             if (crossVec(qx,qy,rx,ry).signum()!=0)
                 return false;
-            // Cung duong: intersection cua 2 projection x/y.
+            // Same line: intersection of both x/y projections.
             return Math.max(Math.min(a.x(),b.x()),
                             Math.min(c.x(),d.x()))
                     <= Math.min(Math.max(a.x(),b.x()),
@@ -489,7 +489,7 @@ public class GeometryPrecisionDemo {
                 && u.signum()>=0 && u.compareTo(den)<=0;
     }
 
-    // Phan so mau duong, toi gian.
+    // Fraction with positive, reduced denominator.
     record Fraction(BigInteger num, BigInteger den) {
         Fraction {
             if (den.signum()==0)
@@ -510,7 +510,7 @@ public class GeometryPrecisionDemo {
             return "("+x+","+y+")";
         }
     }
-    // Giao DUONG THANG vo han, null neu khong don nhat.
+    // Infinite LINE intersection, null if not unique.
     static RationalPt lineIntersection(
             Pt a, Pt b, Pt c, Pt d) {
         BigInteger rx=diff(b.x(),a.x()), ry=diff(b.y(),a.y());
@@ -545,7 +545,7 @@ public class GeometryPrecisionDemo {
             chain.remove(chain.size()-1);
         chain.add(p);
     }
-    // Hull CCW, bo duplicate va collinear o giua.
+    // CCW hull, dropping duplicates and intermediate collinear points.
     static List<Pt> convexHull(List<Pt> input) {
         List<Pt> sorted=new ArrayList<>(input);
         sorted.sort(Comparator.comparingLong(Pt::x)
@@ -568,7 +568,7 @@ public class GeometryPrecisionDemo {
         return lower;
     }
 
-    // Da giac DON, khong lap dinh dau o cuoi.
+    // SIMPLE polygon, without repeating the first vertex at the end.
     static Location pointInPolygon(List<Pt> poly, Pt p) {
         if (poly.size()<3)
             throw new IllegalArgumentException(
@@ -586,7 +586,7 @@ public class GeometryPrecisionDemo {
         }
         return inside?Location.INSIDE:Location.OUTSIDE;
     }
-    // Oracle PIP dung winding number thay parity.
+    // PIP oracle using winding number instead of parity.
     static Location polygonOracle(List<Pt> poly, Pt p) {
         int winding=0;
         for (int i=0;i<poly.size();i++) {
@@ -602,7 +602,7 @@ public class GeometryPrecisionDemo {
         return winding==0?Location.OUTSIDE:Location.INSIDE;
     }
 
-    // KHONG robust: chi minh hoa mat precision double.
+    // NOT robust: only demonstrates double precision loss.
     static double orientationDouble(
             DoublePt a, DoublePt b, DoublePt c) {
         return (b.x()-a.x())*(c.y()-a.y())
@@ -811,14 +811,14 @@ public class GeometryPrecisionDemo {
 }
 ~~~
 
-Lưu thành tệp **GeometryPrecisionDemo.java**, chạy với **JDK 17 trở lên**:
+Save to **GeometryPrecisionDemo.java**, run with **JDK 17 or higher**:
 
 ~~~bash
 javac GeometryPrecisionDemo.java
 java GeometryPrecisionDemo
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 orientation.left=12
@@ -852,216 +852,216 @@ verified.randomSegments=4000
 verified.total=77932
 ~~~
 
-### Cách hiểu kết quả
+### Interpreting the Output
 
-`orientation.large` và `orientation.subtractionOverflow` lớn hơn `Long.MAX_VALUE` nhưng BigInteger vẫn trả đúng dấu/giá trị. `orientation.nearExact` là **10^18 dương**, trong khi `orientation.nearDouble=0.0` vì tọa độ bị làm tròn khi ép kiểu. `tiny.doubleDet` dương nhưng `fixedEpsSign=0` cho thấy EPS có thể làm mất một góc thực sự.
+`orientation.large` and `orientation.subtractionOverflow` exceed `Long.MAX_VALUE`, yet `BigInteger` returns the exact sign and value. `orientation.nearExact` is **positive 10^18**, whereas `orientation.nearDouble=0.0` because coordinates were rounded upon casting. `tiny.doubleDet` is positive while `fixedEpsSign=0`, showing EPS can erase a genuine turn.
 
-Các phép giao đoạn xử lý đúng **giao cắt, chạm đầu mút, chồng lấn, rời thẳng hàng và đoạn suy biến**. Giao hai đường thẳng là phân số `(3/2,1)`. Diện tích gấp đôi của rectangle là `24` hoặc `−24` theo chiều đỉnh. Bao lồi loại điểm (2,2) và bản sao của (4,0). Bình phương khoảng cách lớn vượt signed long.
+Segment intersections handle **proper crossing, endpoint touch, overlap, collinear disjoint, and degenerate segments**. Line intersection returns the exact fraction `(3/2,1)`. Rectangle twice area is `24` or `−24` depending on vertex order. Convex hull drops interior point (2,2) and duplicate (4,0). Large squared distance exceeds signed `long`.
 
-Bộ kết quả thống kê **không đo hiệu năng**: đây là số ca kiểm thử và đối chiếu, không phải thời gian chạy hoặc chứng chỉ cho mọi input.
+These counts **do not measure performance**: they count verification checks, not execution time or a certificate over all inputs.
 
-## 14. Kiểm thử độc lập 77.932 trường hợp
+## 14. Independent Verification Across 77,932 Cases
 
-Để tránh “một thuật toán tự xác nhận chính nó”, bài sử dụng các oracle theo **cách lập luận khác**:
-1. **Orientation:** công thức chính dùng `(B−A)×(C−A)`. Oracle dùng dạng khai triển `a_x(b_y−c_y)+b_x(c_y−a_y)+c_x(a_y−b_y)`.
-2. **Giao đoạn:** hàm chính xét bốn dấu orientation và onSegment. Oracle giải **hệ tuyến tính tham số hữu tỉ**; nếu song song thì kiểm tra collinear và chồng lấn khoảng chiếu; nếu suy biến thì xét điểm.
-3. **Điểm trong polygon:** hàm chính là ray casting **parity**; oracle là **winding number**. Với polygon đơn, cả hai phải khớp.
+To avoid "an algorithm validating itself", the code uses oracles built on **different reasoning**:
+1. **Orientation:** main formula uses `(B−A)×(C−A)`. The oracle uses expanded `a_x(b_y−c_y)+b_x(c_y−a_y)+c_x(a_y−b_y)`.
+2. **Segment intersection:** main function uses four orientation signs and `onSegment`. The oracle solves the **rational parametric linear system**; when parallel, checks collinearity and projected interval overlap; when degenerate, checks points.
+3. **Point in polygon:** main function is ray-casting **parity**; oracle is **winding number**. For simple polygons, both must match.
 
-| Bộ test | Số phép kiểm |
+| Test Suite | Number of Checks |
 | --- | ---: |
-| Mọi bộ ba từ lưới 4×4 gồm 16 điểm | `16^3=4096` |
-| Mọi bộ bốn điểm (hai đoạn có thứ tự) từ cùng lưới | `16^4=65536` |
-| Ba đa giác đơn, mỗi đa giác 100 vị trí điểm | 300 |
-| 4.000 bộ bốn điểm giả ngẫu nhiên, so orientation | 4.000 |
-| Cùng 4.000 bộ, so giao đoạn | 4.000 |
-| **Tổng** | **77.932** |
+| All triples from a 4×4 grid of 16 points | `16^3=4096` |
+| All quadruples (two ordered segments) from the same grid | `16^4=65536` |
+| Three simple polygons, 100 query positions each | 300 |
+| 4,000 pseudorandom quadruples, comparing orientation | 4,000 |
+| Same 4,000 quadruples, comparing segment intersection | 4,000 |
+| **Total** | **77,932** |
 
-Các đoạn được thử có thể **suy biến hoặc trùng nhau**, vì đầu và cuối được chọn độc lập. Các polygon gồm rectangle CCW, rectangle CW và một đa giác lõm. Bộ random có tọa độ `Long.MIN_VALUE`, `Long.MAX_VALUE`, ±10^18 và các giá trị nhỏ; seed cố định để tái tạo được kết quả.
+Tested segments may be **degenerate or coincident**, since start and end points are chosen independently. Polygons include a CCW rectangle, a CW rectangle, and a concave polygon. Random inputs include `Long.MIN_VALUE`, `Long.MAX_VALUE`, ±10^18, and small values, with a fixed seed for reproducibility.
 
-Mô hình định thức exact, kiểm tra đoạn bằng tham số và kiểm tra polygon bằng winding đã được đối chiếu độc lập trên các nhóm này: **không phát hiện sai khác**. Bộ thử hữu hạn không thay thế các chứng minh về định thức, khoảng đóng và số học nguyên chính xác.
+The exact determinant model, parametric segment test, and winding-number polygon test agreed independently across all these groups: **zero discrepancies observed**. Finite testing does not replace mathematical proofs of determinants, closed-interval bounds, and exact integer arithmetic.
 
-### Vì sao phải có test đối kháng?
+### Why Use Adversarial Tests?
 
-Nếu chỉ thử tọa độ `0..10`, phép tính `int` hoặc double thiếu an toàn vẫn có thể vượt hàng triệu test. Những ca khó thực sự gồm:
-- Số nguyên đầu vào vừa long nhưng tích hai hiệu **không vừa long**.
-- Phép **trừ tọa độ** đã tràn trước khi nhân.
-- Hai tọa độ nguyên rất gần nhau ở vùng 10^18 bị double coi là một.
-- Cross khác 0 nhưng cực nhỏ hơn EPS tuyệt đối tùy chọn.
-- Đoạn thẳng hàng rời nhau, chạm đầu mút, chồng lấn hoặc suy biến.
-- Đa giác lõm, chiều CW/CCW, điểm chính xác trên cạnh.
-- Bao lồi có điểm trùng và điểm thẳng hàng nằm giữa.
+If you only test coordinates in `0..10`, unsafe `int` or `double` math can pass millions of tests. Real edge cases include:
+- Inputs fitting in `long` whose product of two differences **overflows `long`**.
+- **Coordinate subtraction** overflowing before multiplication.
+- Two integers near 10^18 collapsing to the same `double`.
+- Nonzero cross values much smaller than an arbitrary absolute EPS.
+- Disjoint collinear, endpoint-touching, overlapping, and degenerate segments.
+- Concave polygons, CW/CCW reversals, and exact edge points.
+- Hulls with duplicates and intermediate collinear points.
 
-Những ca này được chọn để kiểm tra **điều kiện ranh giới** mà chương trình hình học thường mắc lỗi.
+These cases target **boundary conditions** where geometry programs commonly fail.
 
-## 15. Vì sao các phép kiểm tra exact đúng?
+## 15. Why Are These Exact Predicates Correct?
 
-**Orientation:** tích có hướng là định thức cấp hai của B−A và C−A. Dấu của định thức xác định nửa mặt phẳng chính xác. BigInteger bảo toàn mọi phép trừ và nhân trên tọa độ long, nên không thể đổi dấu do overflow hoặc rounding.
+**Orientation:** the cross product is the 2×2 determinant of B−A and C−A. Its sign identifies the exact half-plane. `BigInteger` preserves every subtraction and product on `long` coordinates, preventing sign flips from overflow or rounding.
 
-**On-segment:** P nằm trên đoạn AB khi và chỉ khi thẳng hàng với A,B và nằm trong cả hai khoảng tọa độ đóng. Công thức vẫn đúng với đoạn suy biến A=B.
+**On-segment:** P lies on AB if and only if it is collinear with A, B and lies within both closed coordinate intervals. The formula stays valid even for degenerate A=B.
 
-**Segment intersection:** khi hai đoạn không thẳng hàng cắt nhau tại nội bộ, các đầu của mỗi đoạn nằm ở hai phía khác nhau của đường chứa đoạn kia, nên hai cặp orientation trái dấu nghiêm ngặt. Khi có giao tại biên hoặc collinear overlap, ít nhất một đầu mút thuộc đoạn còn lại; kiểm tra onSegment bao phủ các trường hợp đó.
+**Segment intersection:** when non-collinear segments cross internally, each segment's endpoints lie on opposite sides of the other's line, giving two pairs of strictly opposite signs. For boundary intersections or collinear overlap, at least one endpoint lies on the other segment; `onSegment` covers those cases.
 
-**Convex hull:** mỗi lần thêm điểm, bỏ đỉnh giữa nếu tạo rẽ phải hoặc collinear, nên lower và upper lần lượt giữ biên lồi. Sau khi sort, các điểm không phải cực trị nằm phía trong hoặc trên cạnh bị loại; hai chuỗi ghép thành hull. Orientation exact giữ bất biến.
+**Convex hull:** on each insertion, popping the middle vertex on right turns or collinearity maintains the convex boundary in lower and upper chains. After sorting, non-extreme interior and edge-interior points are discarded, and both chains concatenate into the hull. Exact orientation preserves the invariant.
 
-**Ray casting:** với polygon đơn, parity số lần tia xuất/nhập vùng quyết định inside/outside. Quy tắc nửa mở theo y tránh đếm trùng đỉnh; dấu orientation xác định tia cắt bên phải P bằng số nguyên, không phải chia số thực.
+**Ray casting:** for a simple polygon, the parity of rightward ray crossings decides inside/outside. Half-open y-intervals avoid double-counting vertices; orientation signs detect rightward crossings in integer arithmetic without floating-point division.
 
-**Rational intersection:** nghiệm tham số `t=cross(C−A,D−C)/cross(B−A,D−C)` của hai đường thẳng không song song là phân số hai số nguyên. BigInteger và chuẩn hóa gcd giữ tọa độ chính xác. Nếu cần giao của **đoạn**, phải thêm điều kiện t,u∈[0,1].
+**Rational intersection:** the parametric solution `t=cross(C−A,D−C)/cross(B−A,D−C)` of two non-parallel lines is a ratio of integers. `BigInteger` and gcd reduction preserve exact coordinates. For **segment** intersection, also require `t,u∈[0,1]`.
 
-## 16. Độ phức tạp
+## 16. Complexity
 
-| Phép toán | Số phép số học | Bộ nhớ phụ |
+| Operation | Arithmetic Operations | Auxiliary Space |
 | --- | --- | --- |
-| Orientation, D², onSegment | O(1) cộng/nhân/so sánh | O(1) số lớn |
-| Hai đoạn giao | O(1) orientation | O(1) số lớn |
-| Giao hai đường thẳng | O(1) định thức và gcd | O(1) phân số |
-| Twice signed area với h đỉnh | O(h) | O(1) số lớn ngoài input |
-| Convex hull h điểm | O(h log h) so sánh, O(h) orientation amortized | O(h) |
-| Point in polygon h cạnh | O(h) | O(1) số lớn |
+| Orientation, D², onSegment | O(1) additions/multiplications/comparisons | O(1) big integers |
+| Segment intersection | O(1) orientations | O(1) big integers |
+| Line–line intersection | O(1) determinants and gcd | O(1) fractions |
+| Twice signed area for h vertices | O(h) | O(1) big integers beyond input |
+| Convex hull of h points | O(h log h) comparisons, O(h) amortized orientations | O(h) |
+| Point in h-edge polygon | O(h) | O(1) big integers |
 
-Ở bảng, O(1) là **số phép toán trên hệ số**, không có nghĩa phép nhân BigInteger với b bit có bit-complexity O(1). Với tọa độ đầu vào signed long, các toán hạng do tích chéo sinh ra có số bit giới hạn, nên các phép BigInteger thường phù hợp cho bài học; với n cực lớn cần benchmark và thiết kế fast path.
+In this table, O(1) counts **operations on numeric values**, not bit complexity of b-bit `BigInteger` multiplication. For signed `long` inputs, cross-product operands have bounded bit widths, making `BigInteger` practical for learning; for massive n, benchmark and consider a checked fast path.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Nguyên nhân sai | Cách sửa |
+| Mistake | Cause of Failure | Fix |
 | --- | --- | --- |
-| `long D=(bx-ax)*(cy-ay)-...` với tọa độ không bound | Tích/trừ long có thể tràn | BigInteger trước phép trừ |
-| `BigInteger.valueOf(bx-ax)` | Long tràn trước ép kiểu | Chuyển từng toán hạng gốc |
-| `(int)(x1-x2)` trong Comparator | Tràn, không bảo đảm thứ tự | Long.compare |
-| Thấy tọa độ int nên dùng cross int | Tích hai int có thể ~10^18 | Chứng minh cận và ép trước |
-| So cross double với EPS cố định | Sai theo scale và mất bit | Robust/exact predicate |
-| Dùng EPS “gần bằng” trong comparator | Quan hệ không bắc cầu | Strict comparator |
-| Chuyển long lớn sang double rồi mới BigDecimal | Không khôi phục bit đã mất | Giữ dữ liệu nguyên gốc |
-| Chỉ orientation=0 để kết luận onSegment | Điểm thẳng hàng ngoài đoạn | Kiểm tra khoảng đóng |
-| Chỉ `o₁o₂≤0` và `o₃o₄≤0` để kiểm giao | Đoạn collinear rời vẫn có o=0 | OnSegment riêng |
-| Nhầm line intersection với segment intersection | Nghiệm có thể ngoài đoạn | Kiểm tra t,u trong [0,1] |
-| Trả tọa độ giao bằng long khi là 3/2 | Mất phần phân số | Rational |
-| Tính shoelace bằng long với polygon lớn | Tổng có thể tràn | BigInteger cho tích/tổng |
-| Quên xử lý điểm biên trước ray casting | Boundary bị phân loại tùy tiện | OnSegment trước |
-| Đếm hai cạnh tại cùng một đỉnh | Sai parity | Nửa mở theo y |
-| Convex hull quên dedupe | Có thể tạo đỉnh/cạnh thừa | Loại điểm trùng |
-| Không rõ yêu cầu giữ collinear hull | Kết quả khác hợp đồng | Chốt cross≤0 hoặc <0 |
-| Không kiểm tra NaN/Infinity | So double không như số thực | Validate finite |
-| Chỉ test tọa độ nhỏ | Bỏ overflow và precision loss | Test giá trị long cực trị |
+| `long D=(bx-ax)*(cy-ay)-...` on unbounded coords | `long` subtraction/product overflows | Convert to BigInteger before subtracting |
+| `BigInteger.valueOf(bx-ax)` | `long` overflows before conversion | Convert each raw operand separately |
+| `(int)(x1-x2)` in Comparator | Overflows, violates ordering | `Long.compare` |
+| Using `int` cross for `int` coordinates | Products can reach ~10^18 | Prove bounds and widen before multiplying |
+| Comparing `double` cross against fixed EPS | Fails across scales and loses precision bits | Robust/exact predicates |
+| Using EPS "approx equal" in a comparator | Relation is non-transitive | Strict total-order comparator |
+| Casting large `long` to `double` then `BigDecimal` | Lost low bits cannot be recovered | Keep original integer data |
+| Using only orientation=0 for `onSegment` | Collinear points outside segment | Check closed coordinate intervals |
+| Using only `o₁o₂≤0` and `o₃o₄≤0` for intersection | Disjoint collinear segments have o=0 | Handle `onSegment` explicitly |
+| Confusing line intersection with segment intersection | Crossing may lie outside segments | Check `t,u` in `[0,1]` |
+| Returning `long` intersection when value is 3/2 | Truncates fractional part | Use `Rational` |
+| Computing shoelace in `long` for large polygons | Running sum can overflow | `BigInteger` for products and sum |
+| Skipping boundary checks before ray casting | Boundary points misclassified | Check `onSegment` first |
+| Counting both adjacent edges at a shared vertex | Breaks parity | Half-open y-rule |
+| Skipping deduplication in convex hull | Produces duplicate edges/vertices | Deduplicate points |
+| Leaving collinear hull policy unspecified | Mismatches output contract | Fix `cross≤0` vs. `<0` |
+| Not checking NaN/Infinity | `double` comparisons break real-number logic | Validate `isFinite` |
+| Testing only small coordinates | Misses overflow and precision loss | Test `long` extremes |
 
-## 18. Bài tập và lời giải
+## 18. Exercises and Solutions
 
-**Bài 1.** A=(0,0), B=(4,0), C=(2,3). Orientation?
+**Exercise 1.** A=(0,0), B=(4,0), C=(2,3). Orientation?
 
-*Đáp án:* 12>0, C ở bên trái A→B.
+*Answer:* 12>0, C lies to the left of A→B.
 
-**Bài 2.** Đổi B,C trong bài 1 cho dấu gì?
+**Exercise 2.** What sign does swapping B and C in Exercise 1 give?
 
-*Đáp án:* −12, vì đổi hai vector trong cross đảo dấu.
+*Answer:* −12, because swapping the two vectors in cross negates the sign.
 
-**Bài 3.** A=(0,0), B=(4,0), P=(8,0) có thuộc AB không?
+**Exercise 3.** Does P=(8,0) lie on AB with A=(0,0), B=(4,0)?
 
-*Đáp án:* Không; thẳng hàng nhưng ngoài khoảng x=[0,4].
+*Answer:* No; collinear yet outside x=[0,4].
 
-**Bài 4.** Đoạn A=B=(2,0), P=(2,0) có thuộc không?
+**Exercise 4.** Does P=(2,0) lie on degenerate segment A=B=(2,0)?
 
-*Đáp án:* Có, đoạn suy biến chỉ gồm điểm ấy.
+*Answer:** Yes, the degenerate segment consists of that single point.
 
-**Bài 5.** Tích `4×10^9×4×10^9` vừa signed long không?
+**Exercise 5.** Does `4×10^9×4×10^9` fit in signed `long`?
 
-*Đáp án:* Không, là 16×10^18 > Long.MAX_VALUE.
+*Answer:* No, it equals `16×10^18 > Long.MAX_VALUE`.
 
-**Bài 6.** Vì sao ép `bx-ax` sang BigInteger sau phép trừ chưa đủ?
+**Exercise 6.** Why is converting `bx-ax` to `BigInteger` after subtracting insufficient?
 
-*Đáp án:* Phép trừ long có thể tràn trước khi ép; phải ép cả bx và ax riêng.
+*Answer:* `long` subtraction can overflow before conversion; convert both `bx` and `ax` separately.
 
-**Bài 7.** D² giữa (0,0) và (4×10^9,4×10^9) là bao nhiêu?
+**Exercise 7.** What is D² between (0,0) and (4×10^9,4×10^9)?
 
-*Đáp án:* 32×10^18, vượt signed long.
+*Answer:* `32×10^18`, exceeding signed `long`.
 
-**Bài 8.** AB=(0,0)–(4,0), CD=(2,−2)–(2,2) có giao?
+**Exercise 8.** Do AB=(0,0)–(4,0) and CD=(2,−2)–(2,2) intersect?
 
-*Đáp án:* Có, tại (2,0).
+*Answer:* Yes, at (2,0).
 
-**Bài 9.** Hai đoạn chỉ chạm tại (4,0) thì giao theo bài không?
+**Exercise 9.** Do two segments touching only at (4,0) intersect under this lesson's rules?
 
-*Đáp án:* Có, hợp đồng bài bao gồm đầu mút.
+*Answer:* Yes, the lesson's contract uses closed segments including endpoints.
 
-**Bài 10.** Hai đoạn thẳng hàng nhưng AB có x∈[0,2], CD có x∈[3,4] có giao?
+**Exercise 10.** Do collinear segments AB with x∈[0,2] and CD with x∈[3,4] intersect?
 
-*Đáp án:* Không, hai khoảng chiếu không chồng.
+*Answer:* No, their projected intervals do not overlap.
 
-**Bài 11.** Giao của hai đường (0,0)–(3,2) và (0,2)–(3,0)?
+**Exercise 11.** Line intersection of (0,0)–(3,2) and (0,2)–(3,0)?
 
-*Đáp án:* (3/2,1), phải dùng phân số nếu cần exact.
+*Answer:* (3/2,1); requires fractions if exactness is needed.
 
-**Bài 12.** Hình chữ nhật (0,0),(4,0),(4,3),(0,3) có 2S?
+**Exercise 12.** What is 2S for rectangle (0,0),(4,0),(4,3),(0,3)?
 
-*Đáp án:* 24. Đảo thứ tự đỉnh thì 2S=−24.
+*Answer:* 24. Reversing vertex order yields 2S=−24.
 
-**Bài 13.** Point-in-polygon của (4,1) trên rectangle trên?
+**Exercise 13.** Point-in-polygon for (4,1) on the rectangle above?
 
-*Đáp án:* BOUNDARY, không phải INSIDE hoặc OUTSIDE.
+*Answer:* BOUNDARY, neither INSIDE nor OUTSIDE.
 
-**Bài 14.** Bao lồi của bốn góc rectangle thêm (2,2)?
+**Exercise 14.** Convex hull of the four rectangle corners plus (2,2)?
 
-*Đáp án:* Vẫn là bốn góc vì (2,2) nằm trong.
+*Answer:* Still the four corners since (2,2) lies inside.
 
-**Bài 15.** Với tất cả điểm trên một đường, cross≤0 của Andrew loại gì?
+**Exercise 15.** When all points lie on a single line, what does Andrew's `cross≤0` drop?
 
-*Đáp án:* Các điểm collinear nằm giữa; chỉ giữ hai điểm cực trị nếu có ít nhất hai điểm phân biệt.
+*Answer:* Intermediate collinear points; it keeps only the two extreme points when at least two distinct points exist.
 
-**Bài 16.** Cross=10^−24 dương nhưng EPS=10^−9. Kết luận collinear chính xác?
+**Exercise 16.** Cross=10^−24 > 0, while EPS=10^−9. Is concluding collinear accurate?
 
-*Đáp án:* Không; EPS đang lớn hơn cross 10^15 lần.
+*Answer:* No; EPS is 10^15 times larger than cross.
 
-**Bài 17.** Vì sao long 10^18+1 và 10^18+2 có thể bị double coi cùng số?
+**Exercise 17.** Why can `long` values 10^18+1 and 10^18+2 collapse to the same `double`?
 
-*Đáp án:* Bước ULP tại cỡ 10^18 lớn hơn các chênh lệch 1,2.
+*Answer:* ULP spacing around 10^18 is larger than gaps of 1 or 2.
 
-**Bài 18.** Gọi BigDecimal.valueOf sau khi đã ép long thành double có hồi phục được bit không?
+**Exercise 18.** Does calling `BigDecimal.valueOf` after casting `long` to `double` recover lost bits?
 
-*Đáp án:* Không, bit thấp bị mất ở lần ép đầu tiên.
+*Answer:* No, low-order bits were lost in the initial cast.
 
-**Bài 19.** Đầu vào "0.125" là số thập phân chính xác. Muốn định hướng exact làm thế nào?
+**Exercise 19.** Input `"0.125"` is an exact decimal. How do you compute exact orientation?
 
-*Đáp án:* Đọc BigDecimal(String), quy về cùng scale nguyên hoặc Rational, rồi định thức BigInteger.
+*Answer:* Parse via `BigDecimal(String)`, scale to common integers or `Rational`, then evaluate the `BigInteger` determinant.
 
-**Bài 20.** Vì sao comparator coi hai double cách dưới EPS là bằng nhau có thể sai?
+**Exercise 20.** Why can a comparator treating two `double`s within EPS as equal fail?
 
-*Đáp án:* Quan hệ gần bằng không bắc cầu, làm thứ tự sort bất nhất.
+*Answer:* Approximate equality is not transitive, causing inconsistent sort orderings.
 
-**Bài 21.** Tại sao ray casting dùng điều kiện (A.y>P.y)!=(B.y>P.y)?
+**Exercise 21.** Why does ray casting use `(A.y>P.y)!=(B.y>P.y)`?
 
-*Đáp án:* Dùng quy tắc nửa mở để không đếm đôi một đỉnh.
+*Answer:* It applies the half-open rule so vertices are never double-counted.
 
-**Bài 22.** Tọa độ `|x|,|y|≤10^9` có thể dùng long cho một orientation không?
+**Exercise 22.** Can `long` compute a single orientation safely for `|x|,|y|≤10^9`?
 
-*Đáp án:* Có theo cận đủ `|D|≤8×10^18<Long.MAX_VALUE`, nếu tất cả bước tính dưới long. Tổng shoelace nhiều cạnh cần cận riêng.
+*Answer:* Yes, by the sufficient bound `|D|≤8×10^18<Long.MAX_VALUE`, provided all intermediate steps use `long`. Multi-edge shoelace sums still need separate bounds.
 
-**Bài 23.** Chỉ cần in độ dài tới 6 chữ số thập phân. Có nhất thiết dùng BigInteger cho sqrt?
+**Exercise 23.** If you only need to print distance to 6 decimal places, is `BigInteger` required for `sqrt`?
 
-*Đáp án:* Không. Math.hypot/double có thể phù hợp nếu đáp ứng sai số; còn so thứ tự khoảng cách exact nên dùng D² nguyên.
+*Answer:* No. `Math.hypot`/`double` is fine within error bounds; use integer D² for exact distance ordering.
 
-**Bài 24.** Convex hull monotone chain có độ phức tạp nào?
+**Exercise 24.** What is the complexity of Andrew's monotone chain convex hull?
 
-*Đáp án:* O(n log n) so sánh sort, thêm O(n) orientation amortized, chưa tính bit complexity.
+*Answer:* O(n log n) sort comparisons plus O(n) amortized orientations, before bit complexity.
 
-**Bài 25.** Điểm đầu vào là double thực sự và cross rất gần 0. Có được tuyên bố dấu exact chỉ với EPS tùy chọn?
+**Exercise 25.** Inputs are genuine `double`s and cross is very near 0. Can you claim an exact sign using an arbitrary EPS?
 
-*Đáp án:* Không; cần một cận sai số **đúng với phép tính** hoặc adaptive/exact predicate cho giá trị binary64.
+*Answer:* No; you need an **operation-specific certified error bound** or an adaptive/exact predicate for the binary64 inputs.
 
 ## 19. Checklist
 
-1. Chốt tọa độ là **nguyên exact, thập phân exact hay double đo đạc**.
-2. Chốt yêu cầu **predicate đúng tuyệt đối** hay phép đo **cho sai số**.
-3. Chứng minh cận **hiệu, tích và tổng** nếu muốn dùng int/long.
-4. Với BigInteger, **chuyển từng tọa độ trước khi trừ**.
-5. Với giao đoạn, xử lý **biên và collinear** thay vì chỉ nhìn dấu hai tích.
-6. Với giao đường thẳng, dùng Rational khi tọa độ có thể không nguyên; kiểm tra thêm t,u khi xét **đoạn**.
-7. Với polygon, tính twiceArea nguyên, dùng onSegment trước parity, và quy tắc y nửa mở.
-8. Với hull, sort comparator chặt, loại trùng, chốt chính sách đối với collinear.
-9. Đừng dùng EPS cố định hay “phần thập phân rất nhỏ” như chứng nhận exact.
-10. Với double, kiểm tra NaN/Infinity và cân nhắc robust/adaptive predicates.
-11. Test input cực trị long, mất precision double, giao đầu mút, đoạn suy biến, polygon lõm/CW.
-12. Dùng **oracle khác công thức** và minh bạch số ca kiểm tra, không đánh đồng kiểm thử hữu hạn với chứng minh.
+1. Clarify whether coordinates are **exact integers, exact decimals, or measured doubles**.
+2. Clarify whether you need an **exact predicate** or an **approximate measurement** within tolerance.
+3. Prove bounds on **differences, products, and sums** if using `int`/`long`.
+4. With `BigInteger`, **convert each coordinate before subtracting**.
+5. For segment intersection, handle **boundaries and collinearity** rather than checking only sign products.
+6. For line intersection, use `Rational` when crossings can be non-integer; check `t,u` for **segments**.
+7. For polygons, compute integer `twiceArea`, run `onSegment` before parity, and apply half-open y rules.
+8. For convex hulls, use a strict comparator, deduplicate, and lock down the collinear policy.
+9. Never treat a fixed EPS or "tiny decimal" as an exactness guarantee.
+10. For `double`, check NaN/Infinity and consider robust/adaptive predicates.
+11. Test extreme `long` inputs, `double` precision loss, endpoint touches, degenerate segments, and concave/CW polygons.
+12. Cross-check with **oracles using different formulas** and state tested case counts transparently without equating finite tests with proofs.
 
-## Tổng kết
+## Summary
 
-Trong hình học tính toán, **predicate** là các quyết định rời rạc nên sai một dấu có thể làm hỏng cả thuật toán. Tọa độ nguyên nên dùng số nguyên đủ rộng hoặc BigInteger cho định thức, giao đoạn, khoảng cách bình phương và hai lần diện tích. Khi giao đường thẳng có tọa độ phân số, Rational giúp giữ exact. Với double, EPS cố định không thể khôi phục bit đầu vào đã mất và không phải bảo đảm tổng quát cho dấu của cross.
+In computational geometry, **predicates** are discrete decisions where a single wrong sign can corrupt an entire algorithm. Integer coordinates should use sufficiently wide integers or `BigInteger` for determinants, segment intersection, squared distances, and twice area. When line intersections yield fractional coordinates, `Rational` preserves exactness. For `double`, a fixed EPS cannot restore lost input bits and is not a universal guarantee for cross signs.
 
-Chương trình Java 17 đưa ra một bộ predicate **chính xác trên toàn miền tọa độ signed long** bằng BigInteger và Rational; đồng thời cho thấy double có thể biến một cross dương rất lớn thành 0.0. Các phép kiểm tra đã được đối chiếu với oracle độc lập trên **77.932 trường hợp**, bao gồm 65.536 cặp đoạn nhỏ và hàng nghìn bộ tọa độ long cực trị. Độ tin cậy tổng quát vẫn dựa vào **định thức toán học, kiểm tra khoảng đóng và phép tính nguyên chính xác**, không chỉ số lượng test.
+The Java 17 program provides a set of **exact predicates across the entire signed `long` domain** using `BigInteger` and `Rational`, while demonstrating how `double` can turn a large positive cross into 0.0. Checks were cross-verified against independent oracles across **77,932 cases**, including 65,536 small segment pairs and thousands of extreme `long` coordinates. General reliability still rests on **mathematical determinants, closed-interval checks, and exact integer arithmetic**, not solely on test counts.

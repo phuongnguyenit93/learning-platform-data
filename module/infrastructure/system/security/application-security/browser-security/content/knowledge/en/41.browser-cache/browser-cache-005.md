@@ -1,96 +1,96 @@
-# Cache key: cách trình duyệt xác định response có thể được tái sử dụng
+# Cache key: how browsers determine whether a response can be reused
 
-Browser cache lưu response để giảm thời gian tải và lượng dữ liệu phải truyền lại. Khi một request mới xuất hiện, cache phải xác định response cũ có thuộc đúng request và đúng ngữ cảnh hay không. Tập thông tin dùng để nhận diện một mục cache được gọi là **cache key**.
+A browser cache stores responses to reduce load times and the amount of data that must be retransmitted. When a new request arrives, the cache must determine whether an old response belongs to the right request and the right context. The set of information used to identify a cache entry is called the **cache key**.
 
-Nếu cache key thiếu một yếu tố làm thay đổi response, browser hoặc intermediary cache có thể trả nhầm nội dung: ngôn ngữ sai, dữ liệu cá nhân của người khác, response CORS không phù hợp hoặc tài nguyên được tạo cho một biến thể request khác. Nếu key chứa quá nhiều yếu tố không cần thiết, cache bị phân mảnh và tỷ lệ cache hit giảm.
+If a cache key omits a factor that alters the response, the browser or an intermediary cache may return the wrong content: the wrong language, another user's personal data, an incompatible CORS response, or a resource generated for a different request variant. If the key includes too many unnecessary factors, the cache becomes fragmented and the cache hit rate drops.
 
-Trong HTTP caching, key cơ bản gắn với method và target URI; response có thể khai báo thêm các request header ảnh hưởng nội dung bằng Vary. Browser còn có thể phân vùng cache theo site/top-level context để giảm theo dõi cross-site. Service Worker Cache API có cơ chế matching riêng và không nên bị nhầm với HTTP cache tích hợp của browser.
+In HTTP caching, the basic key is tied to the method and target URI; the response may declare additional request headers that influence content using `Vary`. Browsers may also partition caches by site/top-level context to mitigate cross-site tracking. The Service Worker Cache API uses its own matching mechanism and should not be confused with the browser's built-in HTTP cache.
 
-Bài học thuộc chương **Browser cache**, theo đề bài **Cache key**, trong phạm vi **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Browser cache** chapter, on the topic **Cache key**, within the scope of **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích cache key và vai trò của nó trong việc tìm response có thể tái sử dụng.
-2. Phân biệt HTTP cache key, cache partition key và Cache API matching.
-3. Xác định vai trò của request method, scheme, host, port, path và query.
-4. Dùng Vary để phân biệt response theo request headers.
-5. Giải thích vì sao Vary: Origin quan trọng khi server tạo CORS response theo Origin.
-6. Đánh giá tác động của Cookie, Authorization và dữ liệu cá nhân đến cache safety.
-7. Phân biệt cache key với freshness, validator và Cache-Control.
-8. Sử dụng Fetch cache modes đúng mục đích.
-9. Thiết kế cache key và cache namespace cho Service Worker Cache API.
-10. Phát hiện cache poisoning, cache confusion và nguy cơ dùng nhầm response giữa người dùng.
-11. Kiểm tra cache hit/miss và cache variants bằng DevTools.
+1. Explain cache keys and their role in finding reusable responses.
+2. Distinguish HTTP cache keys, cache partition keys, and Cache API matching.
+3. Identify the roles of request method, scheme, host, port, path, and query.
+4. Use `Vary` to differentiate responses by request headers.
+5. Explain why `Vary: Origin` matters when a server generates CORS responses per Origin.
+6. Evaluate the impact of `Cookie`, `Authorization`, and personal data on cache safety.
+7. Distinguish cache keys from freshness, validators, and `Cache-Control`.
+8. Use Fetch cache modes for their intended purposes.
+9. Design cache keys and cache namespaces for the Service Worker Cache API.
+10. Detect cache poisoning, cache confusion, and cross-user response reuse risks.
+11. Inspect cache hits/misses and cache variants using DevTools.
 
-## 2. Cache key giải quyết vấn đề gì?
+## 2. What problem does a cache key solve?
 
-Giả sử browser đã lưu response cho:
+Suppose a browser has stored the response for:
 
 ```http
 GET https://shop.example.test/products/42
 Accept-Language: vi
 ```
 
-Request sau tới cùng URL nhưng có Accept-Language: en. Nếu server trả nội dung theo ngôn ngữ, cache phải biết hai request này có thể cần hai response khác nhau. Nếu cache chỉ xét URL và bỏ qua ngôn ngữ, người dùng có thể nhận trang tiếng Việt trong khi đã yêu cầu tiếng Anh.
+A subsequent request targets the same URL, but sends `Accept-Language: en`. If the server returns localized content, the cache must know these two requests may require two different responses. If the cache examines only the URL and ignores language, the user may receive a Vietnamese page when they requested English.
 
-Một ví dụ khác là CORS. Server có thể trả Access-Control-Allow-Origin theo Origin của request. Nếu cache dùng chung một response chứa allow-origin của website A cho request từ website B, kết quả có thể sai hoặc gây rò rỉ dữ liệu. Khi response thay đổi theo Origin, server cần khai báo Vary: Origin để cache phân biệt các biến thể.
+Another example is CORS. A server may return `Access-Control-Allow-Origin` tailored to the request's `Origin`. If a cache shares a single response containing Website A's allow-origin with a request from Website B, the result may fail or cause data leakage. When a response varies by `Origin`, the server must declare `Vary: Origin` so the cache differentiates variants.
 
-Cache key trả lời câu hỏi: **response này có được tạo cho đúng request variant hiện tại không?** Các chỉ thị freshness trả lời câu hỏi khác: **response đó còn được phép dùng mà không cần xác minh lại không?**
+A cache key answers the question: **was this response generated for the current request variant?** Freshness directives answer a different question: **is that response still permitted to be used without revalidating?**
 
-### Cache hit và cache miss
+### Cache hit and cache miss
 
-- **Cache hit:** cache tìm thấy một response phù hợp với key và response còn dùng được theo freshness/validation policy.
-- **Cache miss:** không có response phù hợp, response đã hết freshness hoặc cần lấy lại từ network.
-- **Variant mismatch:** URI có thể giống nhau nhưng request header được nêu trong Vary khác nên response đã lưu không phù hợp.
+- **Cache hit:** the cache finds a response matching the key and the response is still usable per freshness/validation policy.
+- **Cache miss:** no matching response exists, the response has expired its freshness, or it must be fetched from the network.
+- **Variant mismatch:** the URI may be identical, yet a request header listed in `Vary` differs, so the stored response does not match.
 
-Cache hit không chứng minh người dùng có quyền truy cập dữ liệu. Authorization phải được kiểm tra ở server; cache chỉ là cơ chế lưu và tái sử dụng response.
+A cache hit does not prove a user is authorized to access the data. Authorization must be enforced on the server; a cache is only a mechanism for storing and reusing responses.
 
-## 3. Phân biệt các loại cache trong browser
+## 3. Distinguishing cache types in the browser
 
-Browser có nhiều lớp cache. Chúng có mục đích và quy tắc key khác nhau.
+Browsers contain multiple cache layers. They serve different purposes and follow different keying rules.
 
-| Loại | Ai quản lý? | Cách nhận diện/matching | Freshness và eviction |
+| Type | Managed by? | Identification/matching | Freshness and eviction |
 | --- | --- | --- | --- |
-| HTTP cache | Browser network stack | Method + target URI, Vary và partitioning theo implementation | Theo HTTP caching headers, validators và chính sách browser. |
-| Cache API / CacheStorage | Ứng dụng hoặc Service Worker | Request URL/method và Vary; cache name chọn namespace | Ứng dụng tự quản lý version, expiry và xóa entry. |
-| Memory cache | Browser process | Phụ thuộc HTTP cache và implementation | Thường ngắn hạn, có thể bị giải phóng khi tab/process thay đổi. |
-| Disk cache | Browser profile | HTTP cache key và metadata nội bộ | Tồn tại qua lần mở browser, tùy quota và eviction. |
-| CDN/shared proxy cache | Hạ tầng trung gian | URI, method, Vary và cấu hình cache key riêng | Theo cấu hình CDN/proxy và HTTP directives. |
+| HTTP cache | Browser network stack | Method + target URI, Vary, and implementation-specific partitioning | Per HTTP caching headers, validators, and browser policies. |
+| Cache API / CacheStorage | Application or Service Worker | Request URL/method and Vary; cache name selects namespace | Application manages versions, expiry, and entry deletion manually. |
+| Memory cache | Browser process | Depends on HTTP cache and implementation | Typically short-lived; may be freed when tabs/processes close. |
+| Disk cache | Browser profile | HTTP cache key and internal metadata | Persists across browser restarts, subject to quota and eviction. |
+| CDN/shared proxy cache | Intermediate infrastructure | URI, method, Vary, and custom cache key configuration | Per CDN/proxy configuration and HTTP directives. |
 
-Không giả định một request chỉ có một nơi lưu. Response có thể được cache ở browser, Service Worker Cache API, reverse proxy và CDN. Mỗi lớp cần được cấu hình đúng với dữ liệu mà nó có thể phục vụ.
+Never assume a request has only one storage location. A response can be cached in the browser, Service Worker Cache API, reverse proxy, and CDN. Each layer must be configured appropriately for the data it may serve.
 
 ### HTTP cache
 
-HTTP cache là cache tích hợp trong browser cho request/response HTTP. Browser tự áp dụng HTTP semantics, freshness, conditional request và response headers như Cache-Control, ETag, Last-Modified, Vary.
+The HTTP cache is the browser's built-in cache for HTTP requests/responses. The browser automatically applies HTTP semantics, freshness, conditional requests, and response headers such as `Cache-Control`, `ETag`, `Last-Modified`, and `Vary`.
 
-Ứng dụng không trực tiếp đặt tên entry trong HTTP cache. Nó điều khiển cách response có thể được lưu/tái sử dụng thông qua URI, method, headers và caching directives.
+Applications do not directly name entries in the HTTP cache. They control how responses may be stored/reused via URIs, methods, headers, and caching directives.
 
 ### Cache API
 
-Cache API là storage lập trình được qua CacheStorage và Cache. Service Worker thường dùng API này để precache app shell, offline page hoặc tài nguyên được chọn.
+The Cache API is programmatic storage exposed through `CacheStorage` and `Cache`. Service Workers commonly use this API to precache an app shell, offline pages, or selected assets.
 
-Ứng dụng chủ động chọn cache name, Request dùng để lưu/match và thời điểm xóa entry. Cache API không tự động vận hành theo toàn bộ freshness semantics của HTTP cache; ứng dụng phải tự quản lý expiry, version và invalidation.
+The application actively selects cache names, the `Request` used to store/match, and when to delete entries. The Cache API does not automatically enforce full HTTP cache freshness semantics; applications must manage expiry, versioning, and invalidation themselves.
 
-### Hai lớp có thể cùng tồn tại
+### Both layers can coexist
 
-Một fetch trong trang có thể được Service Worker intercept. Worker có thể trả response từ Cache API hoặc gọi fetch() để browser sử dụng HTTP cache/network. Do đó, DevTools có thể cho thấy response đến từ Service Worker hoặc disk/memory cache tùy đường đi.
+A fetch on a page may be intercepted by a Service Worker. The worker can return a response from the Cache API or call `fetch()` so the browser uses its HTTP cache/network. Consequently, DevTools may show a response coming from Service Worker or disk/memory cache depending on the path taken.
 
-Không dùng kết quả một lớp cache để kết luận lớp còn lại đã được cập nhật.
+Do not use the state of one cache layer to conclude the other layer has been updated.
 
-## 4. Primary cache key của HTTP
+## 4. Primary HTTP cache key
 
-Theo mô hình HTTP caching, primary cache key được xây dựng từ:
+Under the HTTP caching model, the primary cache key is constructed from:
 
 - Request method.
 - Target URI.
 
-Target URI bao gồm scheme, authority và path/query. Authority xác định host và port theo URL. Fragment không được gửi trong HTTP request target nên không phải thành phần của HTTP cache key.
+The target URI includes scheme, authority, and path/query. The authority specifies host and port per the URL. Fragments are not sent in the HTTP request target and therefore are not part of the HTTP cache key.
 
-### Scheme, host và port
+### Scheme, host, and port
 
-Các URL sau có origin khác nhau:
+The following URLs have different origins:
 
 ```text
 https://app.example.test/data
@@ -99,11 +99,11 @@ https://api.example.test/data
 https://app.example.test:8443/data
 ```
 
-Scheme, host hoặc port thay đổi có thể tạo target URI khác. Không coi HTTP và HTTPS là cùng một cache entry, hoặc hai subdomain là cùng một host.
+Changes to scheme, host, or port produce distinct target URIs. Do not treat HTTP and HTTPS as the same cache entry, or two subdomains as the same host.
 
 ### Path
 
-Path thường phân biệt tài nguyên:
+The path typically identifies the resource:
 
 ```text
 /users/me
@@ -111,11 +111,11 @@ Path thường phân biệt tài nguyên:
 /users/43
 ```
 
-Nếu response cho từng path khác nhau, chúng phải được cache như các URI khác nhau. Không chuẩn hóa path tùy tiện ở CDN hoặc reverse proxy theo cách khiến hai route có quyền truy cập khác nhau dùng chung cache entry.
+If responses for each path differ, they must be cached as distinct URIs. Do not arbitrarily normalize paths at the CDN or reverse proxy in a way that causes two routes with different access controls to share a cache entry.
 
 ### Query string
 
-Query string là một phần của target URI:
+The query string is part of the target URI:
 
 ```text
 /search?q=browser
@@ -124,32 +124,32 @@ Query string là một phần của target URI:
 /products?category=network
 ```
 
-Các URL khác query thường tạo key khác. Vì vậy, cache-busting bằng query version như ?v=42 tạo một URL variant mới. Điều này hữu ích cho asset versioning nhưng có thể làm cache phân mảnh nếu query chứa timestamp hoặc giá trị ngẫu nhiên không cần thiết.
+URLs with different queries normally produce different keys. Consequently, cache-busting with a query version like `?v=42` creates a new URL variant. This is useful for asset versioning, though it can fragment caches if queries contain timestamps or unnecessary random values.
 
-Không giả định mọi cache hoặc CDN chuẩn hóa thứ tự query, encoding hoặc tham số trùng lặp giống nhau. Nếu ứng dụng coi hai URL là tương đương, hãy định nghĩa canonicalization nhất quán ở tầng routing và cache; không để proxy và origin hiểu URL khác nhau.
+Do not assume all caches or CDNs normalize query order, encoding, or duplicate parameters identically. If the application treats two URLs as equivalent, define consistent canonicalization across routing and caching; do not let the proxy and origin interpret URLs differently.
 
-### Fragment không thuộc HTTP request
+### Fragments do not belong to HTTP requests
 
-Fragment sau dấu # không được gửi tới server:
+The fragment after `#` is not sent to the server:
 
 ```text
 https://docs.example.test/guide#section-a
 https://docs.example.test/guide#section-b
 ```
 
-Hai URL có thể hiển thị khác fragment trong browser nhưng HTTP request target vẫn là /guide. Do đó, fragment không tạo một HTTP cache variant riêng. Không đặt secret trong fragment với giả định browser cache sẽ phân biệt nó.
+The two URLs may display different fragments in the browser, but the HTTP request target remains `/guide`. Therefore, fragments do not create separate HTTP cache variants. Never place secrets in fragments assuming the browser cache will isolate them.
 
 ### Method
 
-Method là một phần của primary key theo mô hình HTTP cache. GET là method được cache phổ biến nhất; HEAD có quy tắc liên hệ với metadata của GET. Một số response cho method khác có thể được cache khi semantics và freshness cho phép, nhưng không nên giả định POST request tự động được cache.
+The method is part of the primary key under the HTTP cache model. `GET` is the most commonly cached method; `HEAD` has rules tied to `GET` metadata. Some responses to other methods may be cached when semantics and freshness permit, though you should not assume `POST` requests are automatically cached.
 
-Các method không an toàn như POST, PUT hoặc DELETE còn có quy tắc invalidation đối với URI liên quan. Cache key không phải lý do để cache response thay đổi trạng thái một cách tùy tiện.
+Unsafe methods such as `POST`, `PUT`, or `DELETE` also trigger invalidation rules for related URIs. Cache keys are not a reason to cache state-mutating responses indiscriminately.
 
-## 5. Secondary key: Vary header
+## 5. Secondary key: the Vary header
 
-Primary key chưa đủ nếu server tạo nhiều response cho cùng method và URI dựa trên request headers. Response có thể khai báo header Vary để cache so sánh các request header đó khi tìm variant.
+The primary key is insufficient if the server generates multiple responses for the same method and URI based on request headers. A response can declare a `Vary` header so caches compare those request headers when selecting variants.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -158,171 +158,171 @@ Vary: Accept-Language
 Cache-Control: public, max-age=300
 ```
 
-Nếu response được tạo cho Accept-Language: vi, cache không được dùng nó cho request variant Accept-Language: en như thể hai request giống nhau.
+If the response was generated for `Accept-Language: vi`, the cache must not serve it to a request variant with `Accept-Language: en` as if the two requests were identical.
 
-### Vary hoạt động như thế nào?
+### How does Vary work?
 
-1. Request đầu tiên gửi URL và request headers.
-2. Server trả response có Vary.
-3. Cache lưu response cùng metadata của các request header được nêu trong Vary.
-4. Request tiếp theo tới cùng primary key.
-5. Cache so sánh các header được nêu trong Vary.
-6. Nếu phù hợp và response còn fresh, cache có thể reuse; nếu không, cần tìm variant khác hoặc gửi request lên network.
+1. The first request sends the URL and request headers.
+2. The server returns a response containing `Vary`.
+3. The cache stores the response along with metadata for the request headers listed in `Vary`.
+4. A subsequent request arrives with the same primary key.
+5. The cache compares the headers listed in `Vary`.
+6. If they match and the response is fresh, the cache can reuse it; otherwise, it must locate another variant or forward the request to the network.
 
 ### Vary: Accept-Language
 
-Phù hợp khi server trả nội dung theo ngôn ngữ:
+Suitable when the server returns localized content:
 
 ```http
 Vary: Accept-Language
 ```
 
-Request tiếng Việt và tiếng Anh có thể dùng hai cache variant khác nhau. Nếu ngôn ngữ được xác định từ cookie hoặc profile thay vì header Accept-Language, chỉ thêm Vary: Accept-Language là không đủ.
+Vietnamese and English requests can use two separate cache variants. If language is determined from a cookie or profile rather than the `Accept-Language` header, adding `Vary: Accept-Language` alone is insufficient.
 
 ### Vary: Accept-Encoding
 
-Server có thể trả nội dung nén khác nhau:
+The server can return differently compressed content:
 
 ```http
 Vary: Accept-Encoding
 ```
 
-Cache cần phân biệt response gzip, br hoặc encoding khác theo request header. Nhiều server/CDN tự thêm header này; cần kiểm tra cấu hình để tránh response nén bị dùng sai.
+Caches must distinguish `gzip`, `br`, or other encodings according to the request header. Many servers/CDNs add this header automatically; verify configuration to prevent serving compressed responses to incompatible clients.
 
 ### Vary: Origin
 
-Khi CORS response phụ thuộc Origin, server thường cần:
+When a CORS response depends on `Origin`, the server typically needs:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
 Vary: Origin
 ```
 
-Nếu server phản chiếu một Origin đã allowlist, response có thể khác theo từng Origin. Vary: Origin giúp cache không tái sử dụng response chứa Access-Control-Allow-Origin của origin khác.
+If the server reflects an allowlisted `Origin`, the response can differ per `Origin`. `Vary: Origin` prevents the cache from reusing a response containing another origin's `Access-Control-Allow-Origin`.
 
-Nếu ACAO là một giá trị cố định cho mọi request, việc cần Vary phụ thuộc cách server tạo response. Khi response thay đổi theo Origin, khai báo Vary là bắt buộc để cache phân biệt. Cấu hình CORS vẫn phải dùng allowlist; Vary: Origin không tự xác thực Origin.
+If ACAO is a fixed value for all requests, whether `Vary` is needed depends on how the server constructs the response. Whenever the response changes by `Origin`, declaring `Vary` is mandatory so caches distinguish variants. CORS configuration must still use an allowlist; `Vary: Origin` does not validate `Origin` by itself.
 
-### Nhiều field trong Vary
+### Multiple fields in Vary
 
-Có thể nêu nhiều header:
+Multiple headers can be listed:
 
 ```http
 Vary: Accept-Language, Accept-Encoding
 ```
 
-Cache phải xét tất cả các field được liệt kê. Tên field không phân biệt chữ hoa/thường.
+Caches must evaluate all listed fields. Field names are case-insensitive.
 
 ### Vary: *
 
-Vary: * biểu thị response phụ thuộc vào yếu tố ngoài các request header có thể so sánh theo cơ chế Vary thông thường. Nó không match một request khác để reuse theo cách thông thường. Không dùng Vary: * như cách thay thế Cache-Control: no-store cho dữ liệu bí mật; nếu không được phép lưu, hãy nói rõ bằng no-store.
+`Vary: *` indicates the response depends on factors beyond request headers comparable via normal `Vary` mechanics. It does not match subsequent requests for normal cache reuse. Never use `Vary: *` as a substitute for `Cache-Control: no-store` on confidential data; if storage is forbidden, state it explicitly with `no-store`.
 
-## 6. Cache key và request headers không có trong Vary
+## 6. Cache keys and request headers not listed in Vary
 
-Không phải mọi request header đều tự động trở thành một phần của HTTP cache key. Ngoài primary key, cache sử dụng những header được response nêu trong Vary và các partitioning/policy riêng của implementation.
+Not every request header automatically becomes part of the HTTP cache key. Beyond the primary key, caches use headers declared by the response in `Vary` along with implementation-specific partitioning/policies.
 
-Ví dụ, server trả nội dung theo Accept-Language nhưng quên Vary; hoặc response phụ thuộc X-Tenant-ID nhưng cache không xét header đó. Khi đó, response có thể được dùng cho request khác không cùng ngữ cảnh.
+For instance, a server returns content based on `Accept-Language` but forgets `Vary`; or a response depends on `X-Tenant-ID` while the cache ignores that header. In such cases, the response may be served for another request from a different context.
 
-### Cookie và dữ liệu cá nhân
+### Cookies and personal data
 
-Nếu response phụ thuộc Cookie, cache cần được thiết kế rất cẩn thận. Một browser private cache có thể lưu response riêng cho profile; shared cache như CDN có thể phục vụ nhầm dữ liệu giữa người dùng nếu cấu hình không an toàn.
+If a response depends on `Cookie`, caching must be designed with extreme care. A browser's private cache may store responses for that profile; a shared cache like a CDN can mistakenly serve data across users if configured unsafely.
 
-Với response cá nhân hoặc dữ liệu nhạy cảm:
+For personal responses or sensitive data:
 
-- Dùng Cache-Control: private nếu chỉ cho phép private cache lưu và dữ liệu có thể được cache theo thiết kế.
-- Dùng Cache-Control: no-store nếu response không được lưu trong cache.
-- Không dựa vào Vary: Cookie như lớp bảo vệ duy nhất.
-- Không đưa cookie/session ID vào URL hoặc custom cache key.
-- Kiểm tra cache ở CDN/reverse proxy, không chỉ browser.
+- Use `Cache-Control: private` if only private caching is allowed and data is cacheable by design.
+- Use `Cache-Control: no-store` if the response must not be stored in caches.
+- Do not rely on `Vary: Cookie` as the sole layer of protection.
+- Do not place cookies/session IDs into URLs or custom cache keys.
+- Verify caching at the CDN/reverse proxy, not just the browser.
 
-Vary: Cookie có thể tạo rất nhiều variant, giảm hiệu quả cache và vẫn không thay thế authorization. Với dữ liệu tài khoản, đơn hàng, hồ sơ hoặc response theo session, no-store thường là lựa chọn an toàn hơn nếu không có yêu cầu cache rõ ràng.
+`Vary: Cookie` can produce excessive variants, reduce cache effectiveness, and still fail to replace authorization. For account data, orders, profiles, or session-bound responses, `no-store` is usually the safer choice unless explicit caching is required.
 
-### Authorization header
+### The Authorization header
 
-Request có Authorization cần được xử lý theo HTTP caching rules. Shared cache không được tùy tiện reuse response cho request có Authorization; response phải có directive cho phép shared caching theo chuẩn, ví dụ public, s-maxage hoặc must-revalidate trong trường hợp thích hợp. Không dùng các directive này cho dữ liệu riêng tư chỉ để tăng cache hit.
+Requests carrying `Authorization` must be handled per HTTP caching rules. A shared cache must not arbitrarily reuse responses to requests with `Authorization`; the response must carry a standard directive permitting shared caching, such as `public`, `s-maxage`, or `must-revalidate` in appropriate cases. Never use these directives for private data merely to increase cache hits.
 
-Browser private cache và shared cache có semantics khác nhau. Không giả định Authorization tự động được thêm vào Vary hoặc mọi cache đều xử lý giống nhau. Nếu response cá nhân không nên được lưu, dùng no-store và kiểm tra toàn bộ cache chain.
+Browser private caches and shared caches have different semantics. Never assume `Authorization` is automatically added to `Vary` or that every cache handles it identically. If a personal response must not be stored, use `no-store` and verify the entire cache chain.
 
-### Custom header và tenant
+### Custom headers and tenants
 
-Ví dụ server trả nội dung theo tenant:
+Suppose a server returns content per tenant:
 
 ```http
 X-Tenant-ID: tenant-a
 ```
 
-Nếu cache không phân biệt tenant, response của tenant A có thể bị phục vụ cho tenant B. Thiết kế tốt hơn là xác định tenant từ authenticated server context và không dùng cache dùng chung cho response cá nhân. Nếu một response public thật sự thay đổi theo header, khai báo Vary tương ứng và kiểm thử cache key ở mọi tầng.
+If the cache does not differentiate tenants, Tenant A's response may be served to Tenant B. A better design determines the tenant from an authenticated server context and avoids shared caching for personal responses. If a genuinely public response varies by a header, declare the corresponding `Vary` and test cache keys at every layer.
 
-## 7. Cache partitioning trong browser
+## 7. Cache partitioning in browsers
 
-Ngoài URL và Vary, browser hiện đại có thể phân vùng cache theo ngữ cảnh site để giảm khả năng một website theo dõi người dùng qua tài nguyên bên thứ ba.
+Beyond URL and `Vary`, modern browsers can partition caches by site context to reduce the ability of websites to track users via third-party resources.
 
-Ví dụ:
+Example:
 
-1. Người dùng mở news.example.
-2. Trang tải một script từ cdn.vendor.test.
-3. Sau đó người dùng mở shop.example, cũng tải cùng URL script từ cdn.vendor.test.
-4. Với cache partitioning, browser có thể dùng cache partition khác nhau theo top-level site, thay vì chia sẻ cùng entry chỉ vì URL CDN giống nhau.
+1. A user visits `news.example`.
+2. The page loads a script from `cdn.vendor.test`.
+3. Next, the user visits `shop.example`, which loads the exact same script URL from `cdn.vendor.test`.
+4. With cache partitioning, the browser may use separate cache partitions keyed by top-level site instead of sharing one entry solely because the CDN URL matches.
 
-Đây thường được mô tả là double-keyed hoặc partitioned cache: cache key còn gắn với top-level site/network isolation context bên cạnh resource URL. Tên và các thành phần partition key cụ thể phụ thuộc browser và phiên bản.
+This is often described as a double-keyed or partitioned cache: the cache key incorporates the top-level site/network isolation context alongside the resource URL. Exact names and partition key components depend on the browser and version.
 
-### Partitioning không thay thế HTTP Vary
+### Partitioning does not replace HTTP Vary
 
-Hai cơ chế giải quyết hai chiều khác nhau:
+The two mechanisms address two orthogonal dimensions:
 
-- Vary phân biệt response theo request headers được server khai báo.
-- Cache partitioning cô lập cache giữa các top-level site/context theo implementation.
+- `Vary` distinguishes responses by server-declared request headers.
+- Cache partitioning isolates caches across top-level sites/contexts per browser implementation.
 
-Một response vẫn cần Vary đúng dù browser có partitioning. Không dựa vào partitioning để sửa một cache key sai ở CDN hoặc reverse proxy.
+A response still needs an accurate `Vary` header even when browsers enforce partitioning. Never rely on browser partitioning to compensate for a flawed cache key on a CDN or reverse proxy.
 
-### Partitioning và storage khác
+### Partitioning and other storage
 
-Browser có thể partition nhiều loại state như HTTP cache, Cache API, storage hoặc service worker theo các quy tắc riêng. Không giả định cache partitioning có cùng key hoặc cùng vòng đời với cookie partitioning, localStorage hay IndexedDB.
+Browsers may partition various forms of state—such as the HTTP cache, Cache API, storage, or service workers—under distinct rules. Never assume cache partitioning shares the exact same key or lifecycle as cookie partitioning, `localStorage`, or `IndexedDB`.
 
-Kiểm tra browser mục tiêu nếu ứng dụng phụ thuộc vào cache behavior giữa iframe/third-party context. Không thiết kế ứng dụng dựa trên việc cache bên thứ ba chắc chắn được chia sẻ giữa các top-level site.
+Test target browsers if an application depends on caching behavior across iframes/third-party contexts. Do not design applications assuming third-party caches are guaranteed to be shared across top-level sites.
 
-## 8. Cache key khác freshness và validation
+## 8. Cache keys differ from freshness and validation
 
-Cache key tìm đúng response variant. Freshness xác định response đó có thể được dùng ngay hay phải kiểm tra lại.
+The cache key locates the right response variant. Freshness determines whether that response can be used immediately or must be revalidated.
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 | --- | --- |
-| Cache key | Đây có phải response cho đúng method, URI, Vary và partition context không? |
-| Freshness | Response còn trong thời gian được reuse trực tiếp không? |
-| Validator | Nếu stale, server có xác nhận representation chưa thay đổi không? |
-| Cache-Control | Response/request được lưu, reuse và validation theo policy nào? |
+| Cache key | Is this response for the right method, URI, Vary, and partition context? |
+| Freshness | Is the response still within its direct-reuse window? |
+| Validator | If stale, does the server confirm the representation has not changed? |
+| Cache-Control | Under what policy may the response/request be stored, reused, and validated? |
 
 ### Cache-Control: max-age
 
-Ví dụ:
+Example:
 
 ```http
 Cache-Control: public, max-age=600
 ```
 
-Response có thể được cache và fresh trong 600 giây theo HTTP semantics, nếu các điều kiện khác cho phép. max-age không thay đổi cache key.
+The response may be cached and considered fresh for 600 seconds per HTTP semantics, if other conditions permit. `max-age` does not alter the cache key.
 
-### no-cache và no-store
+### no-cache and no-store
 
 ```http
 Cache-Control: no-cache
 ```
 
-no-cache cho phép lưu response nhưng yêu cầu cache xác minh lại trước khi reuse theo các quy tắc HTTP. Tên directive dễ gây nhầm; nó không đồng nghĩa “không lưu”.
+`no-cache` allows storing the response, but requires the cache to revalidate before reuse according to HTTP rules. The directive name is misleading; it does not mean "do not store."
 
 ```http
 Cache-Control: no-store
 ```
 
-no-store yêu cầu cache không lưu request/response. Dùng cho dữ liệu nhạy cảm cần tránh lưu trữ. Nó không xóa bản sao đã ghi trước đó và không thay thế việc xóa cache/storage do ứng dụng quản lý.
+`no-store` instructs caches not to store the request/response. Use it for sensitive data that must avoid storage. It does not delete previously written copies and does not replace clearing application-managed caches/storage.
 
-### private và public
+### private and public
 
-- private: response dành cho một user; shared cache không được lưu, private cache của browser có thể lưu nếu các directive khác cho phép.
-- public: cho phép shared cache lưu response trong các trường hợp mà mặc định có thể bị hạn chế; không dùng cho response chứa dữ liệu riêng tư.
+- `private`: response intended for one user; shared caches must not store it, while the browser's private cache may store it if other directives permit.
+- `public`: allows shared caches to store the response in cases where caching might otherwise be restricted; never use for responses containing private data.
 
-### Validators: ETag và Last-Modified
+### Validators: ETag and Last-Modified
 
-Response có thể chứa:
+A response may include:
 
 ```http
 ETag: "profile-v17"
@@ -330,26 +330,26 @@ Last-Modified: Tue, 10 Nov 2026 10:00:00 GMT
 Cache-Control: private, no-cache
 ```
 
-Khi response stale, browser có thể gửi If-None-Match hoặc If-Modified-Since. Server trả 304 Not Modified nếu representation chưa đổi. Validator giúp xác nhận nội dung của variant đã cache; nó không phải thành phần thay thế cho key.
+When stale, the browser can send `If-None-Match` or `If-Modified-Since`. The server returns `304 Not Modified` if the representation is unchanged. Validators confirm the contents of a cached variant; they are not substitutes for the cache key.
 
-### Cache-Control không tự tạo cache key riêng
+### Cache-Control does not create separate cache keys
 
-Thêm private, max-age, no-cache hoặc no-store không làm cache phân biệt tenant, locale hay Origin. Nếu response thay đổi theo header, cần Vary/key đúng; nếu không được phép lưu, dùng no-store.
+Adding `private`, `max-age`, `no-cache`, or `no-store` does not make caches differentiate tenant, locale, or `Origin`. If a response varies by header, proper `Vary`/keys are required; if storage is prohibited, use `no-store`.
 
-## 9. Fetch cache mode
+## 9. Fetch cache modes
 
-Fetch API có thuộc tính cache để điều khiển tương tác với HTTP cache. Nó không cấu hình Cache API caches.open() hoặc cache.match().
+The Fetch API provides a `cache` option to control interaction with the HTTP cache. It does not configure Cache API `caches.open()` or `cache.match()`.
 
-| Mode | Hành vi khái quát |
+| Mode | General behavior |
 | --- | --- |
-| default | Browser áp dụng freshness và validation bình thường. |
-| no-store | Không đọc từ HTTP cache và không lưu response vào HTTP cache. |
-| reload | Bỏ qua response cache hiện có khi tạo request, nhưng có thể cập nhật cache bằng response mới. |
-| no-cache | Yêu cầu xác minh lại response trước khi reuse, kể cả khi còn fresh. |
-| force-cache | Dùng response cache nếu có, kể cả stale; nếu không có thì fetch network. |
-| only-if-cached | Chỉ dùng response cache; nếu không có entry phù hợp, request thất bại/504 theo semantics. Chế độ này yêu cầu mode same-origin. |
+| default | Browser applies standard freshness and validation. |
+| no-store | Does not read from the HTTP cache and does not write the response to the HTTP cache. |
+| reload | Ignores existing cached responses when making the request, though it may update the cache with the new response. |
+| no-cache | Forces revalidation of any cached response before reuse, even if still fresh. |
+| force-cache | Uses a cached response if present, even if stale; fetches from network only if absent. |
+| only-if-cached | Uses cached responses only; if no matching entry exists, fails/returns 504 per semantics. Requires mode `same-origin`. |
 
-Ví dụ:
+Example:
 
 ```js
 const response = await fetch('/api/public-catalog', {
@@ -357,9 +357,9 @@ const response = await fetch('/api/public-catalog', {
 });
 ```
 
-Đây là cách yêu cầu browser xác minh lại cache entry theo HTTP semantics. Nó không có nghĩa response luôn không được lưu.
+This instructs the browser to revalidate the cache entry per HTTP semantics. It does not mean the response is never stored.
 
-### Không dùng force-cache cho dữ liệu nhạy cảm
+### Do not use force-cache for sensitive data
 
 ```js
 const response = await fetch('/api/account', {
@@ -367,9 +367,9 @@ const response = await fetch('/api/account', {
 });
 ```
 
-Nếu response có thể thay đổi theo session hoặc user, force-cache có thể làm ứng dụng hiển thị dữ liệu cũ. Chọn response headers và cache mode theo contract; dữ liệu nhạy cảm thường cần no-store.
+If a response can change by session or user, `force-cache` can cause the application to display stale data. Align response headers and cache modes with your contract; sensitive data typically requires `no-store`.
 
-### no-store cho request nhạy cảm
+### no-store for sensitive requests
 
 ```js
 const response = await fetch('/api/private-profile', {
@@ -378,11 +378,11 @@ const response = await fetch('/api/private-profile', {
 });
 ```
 
-Fetch cache mode này điều khiển HTTP cache. Nếu Service Worker tự lưu response vào Cache API, worker vẫn phải chủ động tôn trọng policy của ứng dụng; đừng giả định cache mode tự ngăn một đoạn code cache.put().
+This Fetch cache mode controls the HTTP cache. If a Service Worker manually saves responses into the Cache API, the worker must still actively enforce application policy; never assume cache mode stops a `cache.put()` call.
 
-## 10. Cache key trong Service Worker Cache API
+## 10. Cache keys in the Service Worker Cache API
 
-Cache API cung cấp một namespace có tên và các entry được matching theo Request/Response. Ví dụ:
+The Cache API provides named namespaces and entries matched by `Request`/`Response`. Example:
 
 ```js
 const CACHE_NAME = 'app-shell-v3';
@@ -398,7 +398,7 @@ async function cacheAppShell() {
 }
 ```
 
-Tên cache phân chia namespace. Trong một cache, Request/URL và các quy tắc matching xác định entry phù hợp. Hai cache có tên khác nhau có thể chứa entry cùng URL mà không phải cùng một mục.
+Cache names partition namespaces. Within a cache, `Request`/URL and matching rules determine eligible entries. Two differently named caches can hold entries for the same URL independently.
 
 ### cache.match()
 
@@ -407,7 +407,7 @@ const cache = await caches.open('app-shell-v3');
 const response = await cache.match('/offline.html');
 ```
 
-Cache API matching xét URL và method theo quy tắc của API, cùng Vary mặc định. Mặc định, query string được xét; method không phải GET không match như một entry thông thường; Vary được xét trừ khi dùng tùy chọn bỏ qua.
+Cache API matching inspects URL and method per API rules, plus `Vary` by default. By default, query strings are matched; non-GET methods do not match normal entries; `Vary` is honored unless overridden by an option.
 
 ### ignoreSearch
 
@@ -417,9 +417,9 @@ const response = await cache.match('/catalog?lang=vi', {
 });
 ```
 
-ignoreSearch: true bỏ qua query string khi matching. Điều này có thể hữu ích khi query chỉ chứa tham số tracking không ảnh hưởng representation, nhưng nguy hiểm nếu query có lang, tenant, user, filter hoặc version làm thay đổi nội dung.
+`ignoreSearch: true` ignores query strings during matching. This can help when queries contain only tracking parameters that do not affect the representation, but is dangerous if queries contain `lang`, `tenant`, `user`, `filter`, or `version` affecting content.
 
-Không dùng ignoreSearch cho URL chứa credential, user context hoặc tham số quyết định quyền truy cập.
+Never use `ignoreSearch` on URLs carrying credentials, user context, or parameters determining access rights.
 
 ### ignoreVary
 
@@ -429,37 +429,37 @@ const response = await cache.match(request, {
 });
 ```
 
-ignoreVary: true bỏ qua sự khác nhau của request headers được response khai báo trong Vary. Nếu response phụ thuộc Accept-Language, Origin hoặc một header khác, tùy chọn này có thể trả nhầm variant.
+`ignoreVary: true` ignores differences in request headers declared in the response's `Vary` header. If the response depends on `Accept-Language`, `Origin`, or another header, this option can return the wrong variant.
 
-Chỉ dùng khi ứng dụng đã chứng minh header đó không làm thay đổi representation trong cache namespace đang xét. Mặc định nên giữ Vary matching.
+Use only when the application has proven that the header never changes the representation within the target cache namespace. Keep `Vary` matching enabled by default.
 
 ### ignoreMethod
 
-ignoreMethod: true yêu cầu Cache API bỏ qua kiểm tra method khi matching. Đây là tùy chọn hiếm dùng; không dùng để biến response GET thành response cho thao tác ghi hoặc để làm mờ semantics của request. Giữ method matching mặc định trong ứng dụng thông thường.
+`ignoreMethod: true` tells the Cache API to ignore the HTTP method when matching. This option is rarely needed; never use it to turn a `GET` response into a response for a write operation or blur request semantics. Keep default method matching in typical applications.
 
-### CacheStorage.match() và cache name
+### CacheStorage.match() and cache names
 
 ```js
 const response = await caches.match('/offline.html');
 ```
 
-caches.match() tìm qua các cache trong CacheStorage. Nếu nhiều cache cùng có URL, kết quả có thể đến từ cache được tìm thấy trước theo thứ tự API. Với logic ứng dụng, mở cache có tên rõ ràng rồi gọi cache.match() giúp tránh match nhầm entry từ cache khác.
+`caches.match()` searches across caches in `CacheStorage`. If multiple caches contain the same URL, the result can come from whichever cache is found first in API order. For application logic, opening a specific named cache and calling `cache.match()` avoids matching entries from another cache by mistake.
 
-## 11. Cache API không tự tuân thủ HTTP freshness
+## 11. The Cache API does not automatically obey HTTP freshness
 
-Cache API là storage do ứng dụng điều khiển. Nó không tự động hết hạn entry theo Cache-Control: max-age, không tự revalidate bằng ETag và không tự xóa cache cũ khi asset đổi.
+The Cache API is application-controlled storage. It does not automatically expire entries per `Cache-Control: max-age`, does not automatically revalidate via `ETag`, and does not automatically purge old caches when assets change.
 
-Ứng dụng phải tự:
+The application must manage on its own:
 
-- Đặt tên cache theo version.
-- Xác định URL/Request được phép lưu.
-- Quyết định response nào được lưu.
-- Quản lý expiry hoặc version metadata nếu cần.
-- Xóa cache cũ khi activate worker mới.
-- Tránh lưu response chứa dữ liệu cá nhân hoặc token.
-- Cập nhật entry khi nội dung thay đổi.
+- Versioning cache names.
+- Determining permitted URLs/Requests to store.
+- Deciding which responses may be saved.
+- Managing expiry or version metadata if needed.
+- Deleting old caches when activating a new worker.
+- Avoiding storing responses containing personal data or tokens.
+- Updating entries when content changes.
 
-### Ví dụ cache-first có giới hạn
+### Bounded cache-first example
 
 ```js
 const STATIC_CACHE = 'static-v4';
@@ -497,11 +497,11 @@ async function cacheFirst(request) {
 }
 ```
 
-Ví dụ chỉ cache một allowlist tài nguyên tĩnh cùng origin. Trong ứng dụng thực tế, cần cân nhắc query string/version, response headers, loại nội dung, update strategy và giới hạn dung lượng. Không dùng cùng cache cho app shell và API cá nhân.
+This example caches only an allowlist of same-origin static resources. In production applications, consider query strings/versions, response headers, content types, update strategies, and storage quotas. Never share a single cache between the app shell and private APIs.
 
-### Không cache mọi request trong fetch handler
+### Do not cache every request inside a fetch handler
 
-Một lỗi phổ biến:
+A common anti-pattern:
 
 ```js
 self.addEventListener('fetch', (event) => {
@@ -517,13 +517,13 @@ self.addEventListener('fetch', (event) => {
 });
 ```
 
-Đoạn code minh họa này nguy hiểm nếu áp dụng cho mọi request: có thể lưu response cá nhân, API theo session, lỗi server, redirect hoặc response không phù hợp; đồng thời bỏ qua chiến lược freshness và invalidation.
+This illustrative snippet is dangerous if applied to every request: it can store personal responses, session-scoped APIs, server errors, redirects, or unsuitable responses, while bypassing freshness and invalidation strategies.
 
-Hãy phân loại request trước khi cache: static versioned asset, public API, navigation hay private API. Chỉ lưu những loại được cho phép và kiểm tra status/type/header trước khi put().
+Classify requests before caching: versioned static assets, public APIs, navigations, or private APIs. Store only permitted categories and check status/type/headers before calling `put()`.
 
-## 12. Cache key, CORS và response theo Origin
+## 12. Cache keys, CORS, and Origin-dependent responses
 
-Một API có thể cho phép nhiều frontend origin:
+An API may permit multiple frontend origins:
 
 ```js
 const allowedOrigins = new Set([
@@ -545,152 +545,152 @@ function corsHeaders(request) {
 }
 ```
 
-Nếu response thay đổi theo Origin, Vary: Origin cần được giữ trên response phù hợp để cache phân biệt variant. Hãy đảm bảo cả response được phép và response bị từ chối đều có caching behavior nhất quán với cách server chọn ACAO.
+If responses vary by `Origin`, `Vary: Origin` must be preserved on relevant responses so caches distinguish variants. Ensure both allowed and rejected responses exhibit caching behavior consistent with how the server selects ACAO.
 
-### Vary không phải CORS allowlist
+### Vary is not a CORS allowlist
 
-Vary: Origin chỉ ảnh hưởng cache matching. Nó không kiểm tra Origin có đáng tin hay không, không cấp quyền truy cập và không thay authorization.
+`Vary: Origin` only affects cache matching. It does not check whether `Origin` is trustworthy, does not grant access permissions, and does not replace authorization.
 
-Server vẫn phải:
+The server must still:
 
-- So sánh Origin với allowlist chính xác.
-- Không phản chiếu Origin bất kỳ.
-- Chỉ bật credentialed CORS cho origin cụ thể được tin cậy.
-- Dùng Access-Control-Allow-Credentials: true chỉ khi cần.
-- Không dùng Access-Control-Allow-Origin: * cùng credentialed response.
-- Kiểm tra quyền người dùng ở API.
+- Compare `Origin` against an exact allowlist.
+- Never reflect arbitrary Origins.
+- Enable credentialed CORS only for specific trusted origins.
+- Use `Access-Control-Allow-Credentials: true` only when required.
+- Never combine `Access-Control-Allow-Origin: *` with credentialed responses.
+- Enforce user permissions in the API.
 
-### CDN và CORS
+### CDNs and CORS
 
-Nếu CDN cache response CORS nhưng không đưa Origin vào cache key/variant, response cho origin này có thể bị trả cho origin khác. Kiểm tra cấu hình CDN để bảo đảm nó tôn trọng Vary: Origin hoặc cấu hình cache key tương đương. Không chỉ kiểm tra header ở origin server.
+If a CDN caches CORS responses without including `Origin` in its cache key/variant logic, a response for one origin may be served to another origin. Verify CDN configuration to ensure it respects `Vary: Origin` or implements an equivalent cache key. Do not inspect headers solely at the origin server.
 
-## 13. Cache poisoning và cache confusion
+## 13. Cache poisoning and cache confusion
 
-Cache poisoning xảy ra khi attacker khiến cache lưu response bị ảnh hưởng bởi input không được đưa vào cache key, sau đó response đó được phục vụ cho request khác.
+Cache poisoning occurs when an attacker tricks a cache into storing a response influenced by an input omitted from the cache key, after which that response is served to other requests.
 
-### Unkeyed input
+### Unkeyed inputs
 
-Giả sử origin tạo response dựa trên X-Forwarded-Host, nhưng CDN chỉ key theo URL và không xét header này. Attacker có thể gửi header độc hại để response chứa host không mong muốn được cache; request tiếp theo nhận response đó.
+Suppose the origin builds a response using `X-Forwarded-Host`, while the CDN keys solely on URL and ignores that header. An attacker can send a malicious header so the response containing an unwanted host gets cached; subsequent requests receive that response.
 
-Biện pháp:
+Mitigations:
 
-- Không dùng header không tin cậy để tạo nội dung cacheable.
-- Chuẩn hóa và xác thực forwarded headers tại trusted proxy.
-- Nếu response thực sự thay đổi theo request header, khai báo Vary hoặc cấu hình cache key tương ứng.
-- Không phản chiếu Host, Origin hoặc input tùy ý vào HTML/script/redirect.
-- Purge cache sau khi phát hiện poisoned response.
+- Do not use untrusted headers to construct cacheable content.
+- Normalize and validate forwarded headers at a trusted proxy.
+- If a response genuinely varies by a request header, declare `Vary` or configure an equivalent cache key.
+- Never reflect arbitrary `Host`, `Origin`, or inputs into HTML/scripts/redirects.
+- Purge caches upon detecting poisoned responses.
 
-### Cache key quá rộng
+### Overly broad cache keys
 
-Nếu cache bỏ qua query, Cookie, Origin hoặc tenant header nhưng response phụ thuộc chúng, có nguy cơ phục vụ nhầm variant.
+If a cache omits queries, `Cookie`, `Origin`, or tenant headers while the response depends on them, there is a risk of serving the wrong variant.
 
-| Response phụ thuộc | Nếu key bỏ qua | Nguy cơ |
+| Response depends on | If key omits | Risk |
 | --- | --- | --- |
-| Accept-Language | Ngôn ngữ request | Trả sai ngôn ngữ. |
-| Origin | Origin frontend | ACAO sai, lỗi CORS hoặc response bị dùng nhầm. |
-| Cookie/session | Người dùng | Rò rỉ dữ liệu giữa user. |
-| Tenant header | Tenant | Rò rỉ dữ liệu giữa tenant. |
-| Query filter | Filter/search parameter | Trả nhầm kết quả hoặc trang cá nhân hóa. |
+| Accept-Language | Request language | Serves wrong language. |
+| Origin | Frontend Origin | Wrong ACAO, CORS errors, or misused response. |
+| Cookie/session | User | Data leakage across users. |
+| Tenant header | Tenant | Data leakage across tenants. |
+| Query filter | Filter/search parameter | Wrong results or personalized page served. |
 
-### Cache key quá hẹp
+### Overly narrow cache keys
 
-Nếu key phân biệt các tham số không ảnh hưởng nội dung, cache bị phân mảnh:
+If the key differentiates parameters that do not affect content, the cache fragments:
 
-- Timestamp ngẫu nhiên trong query.
-- Tracking parameter không cần thiết.
-- Tham số thứ tự khác nhau nhưng server coi tương đương.
-- Header không cần thiết được thêm vào Vary.
+- Random timestamps in queries.
+- Unnecessary tracking parameters.
+- Equivalent parameters ordered differently.
+- Unnecessary headers added to `Vary`.
 
-Không bỏ tham số chỉ để tăng hit ratio nếu nó ảnh hưởng representation hoặc quyền truy cập. Tối ưu cache key phải giữ đúng semantics và boundary bảo mật.
+Never strip a parameter merely to improve hit ratios if it affects the representation or access control. Cache key optimization must preserve exact semantics and security boundaries.
 
 ### Cache deception
 
-Một số ứng dụng và CDN phân loại cache dựa trên phần mở rộng path hoặc rule tĩnh. Nếu route cá nhân có thể được hiểu nhầm như tài nguyên tĩnh, attacker có thể khiến response riêng tư được cache. Đảm bảo route API/account có cache policy rõ ràng và CDN không cache response nhạy cảm chỉ vì URL trông giống file ảnh/CSS.
+Some applications and CDNs classify cacheability based on path extensions or static rules. If a personal route can be misinterpreted as a static asset, an attacker can trick the cache into storing a private response. Ensure API/account routes carry explicit cache policies and the CDN never caches sensitive responses merely because the URL looks like an image/CSS file.
 
-## 14. Thiết kế cache key an toàn theo loại dữ liệu
+## 14. Designing safe cache keys by data type
 
-| Loại tài nguyên | Key/variant cần quan tâm | Chính sách thường phù hợp |
+| Resource type | Key/variant considerations | Typically appropriate policy |
 | --- | --- | --- |
-| JS/CSS có content hash | Scheme/host/path chứa hash; query nếu có ảnh hưởng | Cache public dài hạn, immutable khi URL thay đổi theo nội dung. |
-| HTML app shell | URL và deployment version | Revalidate hoặc chiến lược cập nhật app shell; quản lý cache version. |
-| Nội dung đa ngôn ngữ | Accept-Language hoặc locale trong URL | Vary đúng header hoặc URL locale rõ ràng. |
-| Public API theo query | Query parameter ảnh hưởng representation | Giữ query trong key; cache có freshness phù hợp. |
-| API theo session | Cookie/Authorization và user context | Thường no-store; không cache shared. |
-| CORS API theo Origin | Origin nếu response header thay đổi theo Origin | Vary: Origin và allowlist. |
-| Tenant-specific data | Tenant identity từ authenticated context | Private/no-store; tránh shared cache nếu không có thiết kế cách ly rõ. |
-| Password reset/OAuth callback | Query chứa code/token | no-store, no-referrer và xử lý/loại URL nhạy cảm. |
+| Content-hashed JS/CSS | Scheme/host/path containing hash; query if impactful | Long-term public cache, `immutable` when URL changes with content. |
+| HTML app shell | URL and deployment version | Revalidate or app-shell update strategy; manage cache versions. |
+| Multilingual content | `Accept-Language` or locale in URL | Accurate `Vary` header or explicit locale URLs. |
+| Query-driven public API | Query parameters affecting representation | Keep queries in key; cache with suitable freshness. |
+| Session-bound API | `Cookie`/`Authorization` and user context | Usually `no-store`; no shared caching. |
+| Origin-scoped CORS API | `Origin` if response headers vary by `Origin` | `Vary: Origin` and allowlist. |
+| Tenant-specific data | Tenant identity from authenticated context | `private`/`no-store`; avoid shared caching without explicit isolation design. |
+| Password reset/OAuth callback | Query containing code/token | `no-store`, `no-referrer`, and sanitize/strip sensitive URLs. |
 
 ### Static asset versioning
 
-Tên file content-hashed:
+Content-hashed filenames:
 
 ```text
 /assets/app.8f31c2.js
 /assets/app.91a7d0.css
 ```
 
-Khi nội dung đổi, hash đổi và URL mới tạo cache key mới. Có thể dùng:
+When content changes, the hash changes and the new URL yields a new cache key. You can use:
 
 ```http
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-Chỉ dùng immutable khi URL thực sự thay đổi mỗi khi nội dung thay đổi. HTML entry point thường cần freshness/revalidation ngắn hơn để browser nhận asset version mới.
+Use `immutable` only when the URL truly changes whenever content changes. HTML entry points typically need shorter freshness/revalidation so browsers pick up new asset versions.
 
 ### Public API
 
-Nếu response chỉ phụ thuộc URL/query và là dữ liệu công khai, có thể cache theo HTTP semantics với Vary đúng và freshness phù hợp. Không thêm Cookie/Authorization vào response public nếu không cần.
+If a response depends solely on URL/query and is public data, it can be cached per HTTP semantics with accurate `Vary` and suitable freshness. Avoid attaching `Cookie`/`Authorization` to public responses unnecessarily.
 
 ### Private API
 
-Với profile, billing, order, hồ sơ sức khỏe hoặc dữ liệu theo session:
+For profiles, billing, orders, health records, or session-bound data:
 
 ```http
 Cache-Control: no-store
 ```
 
-Đảm bảo CDN, reverse proxy và Service Worker cũng không lưu response. No-store ở HTTP response không tự ngăn ứng dụng gọi Cache API put(); code Service Worker phải có allowlist.
+Ensure CDNs, reverse proxies, and Service Workers also avoid storing the response. `no-store` on an HTTP response does not stop application code from calling Cache API `put()`; Service Worker code must enforce an allowlist.
 
-## 15. Kiểm tra cache key bằng DevTools
+## 15. Inspecting cache keys with DevTools
 
-DevTools giúp quan sát request URL, request headers, response headers và nguồn response. Cache behavior có thể khác theo browser, profile, partition context và trạng thái DevTools.
+DevTools helps inspect request URLs, request headers, response headers, and response sources. Cache behavior can differ by browser, profile, partition context, and DevTools settings.
 
 ### Network panel
 
-Mở DevTools → **Network**:
+Open DevTools → **Network**:
 
-- Bật Preserve log khi cần theo dõi redirect/navigation.
-- Xem Request URL và Request Method.
-- Xem request headers có các field được nêu trong Vary.
-- Xem response headers: Cache-Control, Vary, ETag, Last-Modified, Age.
-- Kiểm tra status/indicator cho memory cache, disk cache hoặc Service Worker.
-- Tải lại cùng URL và so sánh cache hit/miss.
+- Enable Preserve log when tracking redirects/navigations.
+- Inspect Request URL and Request Method.
+- Check request headers for fields declared in `Vary`.
+- Inspect response headers: `Cache-Control`, `Vary`, `ETag`, `Last-Modified`, `Age`.
+- Check status/indicators for memory cache, disk cache, or Service Worker.
+- Reload the same URL and compare cache hits/misses.
 
-Tùy browser, Network panel có thể hiển thị (memory cache), (disk cache), from ServiceWorker hoặc thông tin tương đương. Không dựa vào một label duy nhất để kết luận cache key; đối chiếu request/response headers và server logs.
+Depending on the browser, the Network panel may display `(memory cache)`, `(disk cache)`, `from ServiceWorker`, or equivalent indicators. Do not rely on a single label to infer the cache key; cross-check request/response headers and server logs.
 
 ### Application panel
 
-Mở **Application → Cache Storage**:
+Open **Application → Cache Storage**:
 
-- Xem tên cache namespace.
-- Mở từng cache và kiểm tra Request URL.
-- So sánh query string.
-- Kiểm tra response headers và Vary.
-- Xóa cache lab và chạy lại Service Worker.
+- Inspect cache namespace names.
+- Open each cache and check Request URLs.
+- Compare query strings.
+- Inspect response headers and `Vary`.
+- Clear lab caches and re-run the Service Worker.
 
-Cache Storage hiển thị entry do ứng dụng quản lý. Nó không phải danh sách toàn bộ HTTP cache của browser.
+Cache Storage shows entries managed by the application. It is not a list of the browser's entire HTTP cache.
 
 ### Disable cache
 
-Tùy chọn **Disable cache** trong Network panel thường chỉ tác động khi DevTools đang mở và có thể làm thay đổi kết quả thử nghiệm. Tắt tùy chọn này khi muốn quan sát cache behavior bình thường; dùng Clear site data hoặc xóa Cache Storage riêng khi cần reset lab.
+The **Disable cache** option in the Network panel normally applies only while DevTools is open and can alter test behavior. Turn this option off when observing normal cache behavior; use Clear site data or manually delete Cache Storage when resetting labs.
 
-## 16. Thực hành: quan sát cache key và variants
+## 16. Lab: observing cache keys and variants
 
-Thực hành trên localhost hoặc HTTPS staging do người học kiểm soát. Dùng dữ liệu giả và response công khai; không dùng profile, token hoặc dữ liệu người dùng thật.
+Practice on localhost or an HTTPS staging environment you control. Use synthetic data and public responses; never use real profiles, tokens, or user data.
 
-### 16.1. Kiểm tra primary key theo URL
+### 16.1. Checking URL-based primary keys
 
-Tạo endpoint /lab/item trả JSON:
+Create an endpoint `/lab/item` returning JSON:
 
 ```json
 {
@@ -699,7 +699,7 @@ Tạo endpoint /lab/item trả JSON:
 }
 ```
 
-Gọi lần lượt:
+Call sequentially:
 
 ```js
 await fetch('/lab/item');
@@ -707,18 +707,18 @@ await fetch('/lab/item?lang=vi');
 await fetch('/lab/item?lang=en');
 ```
 
-Quan sát Network và server log. Query string khác tạo target URI khác; không mong đợi cache entry của URL đầu tiên tự động phục vụ hai URL sau.
+Observe Network and server logs. Different query strings produce different target URIs; do not expect the cache entry for the first URL to automatically serve the latter two URLs.
 
-### 16.2. Kiểm tra Vary: Accept-Language
+### 16.2. Checking Vary: Accept-Language
 
-Tạo endpoint trả nội dung theo Accept-Language và response:
+Create an endpoint returning content by `Accept-Language` with response headers:
 
 ```http
 Cache-Control: public, max-age=300
 Vary: Accept-Language
 ```
 
-Gửi hai request với header:
+Send two requests with headers:
 
 ```js
 await fetch('/lab/language', {
@@ -730,21 +730,21 @@ await fetch('/lab/language', {
 });
 ```
 
-Kỳ vọng: cache phân biệt hai variant. Sau đó bỏ Vary ở server lab, xóa cache và quan sát vì sao response có thể bị dùng nhầm nếu representation thực sự phụ thuộc header.
+Expected: the cache distinguishes both variants. Next, remove `Vary` on the lab server, clear the cache, and observe how a response can be served incorrectly when the representation actually depends on that header.
 
-### 16.3. Kiểm tra Vary: Origin
+### 16.3. Checking Vary: Origin
 
-Tạo API CORS lab allowlist hai origin và phản chiếu origin được phép vào Access-Control-Allow-Origin. Thêm:
+Create a lab CORS API allowlisting two origins and reflecting permitted origins into `Access-Control-Allow-Origin`. Add:
 
 ```http
 Vary: Origin
 ```
 
-Gọi từ hai frontend origin khác nhau và kiểm tra response headers/Network. Xác nhận CDN hoặc reverse proxy trong lab cũng tôn trọng Vary.
+Call from two different frontend origins and inspect response headers/Network. Confirm any CDN or reverse proxy in the lab also honors `Vary`.
 
-### 16.4. Kiểm tra Fetch cache mode
+### 16.4. Checking Fetch cache modes
 
-Gọi cùng endpoint với các mode:
+Call the same endpoint with modes:
 
 ```js
 await fetch('/lab/item', { cache: 'default' });
@@ -753,11 +753,11 @@ await fetch('/lab/item', { cache: 'reload' });
 await fetch('/lab/item', { cache: 'no-store' });
 ```
 
-Quan sát request conditional headers và server logs. Kết quả phụ thuộc freshness, validator và browser cache state; ghi lại cả response headers thay vì chỉ đếm request.
+Observe conditional request headers and server logs. Outcomes depend on freshness, validators, and browser cache state; record response headers rather than merely counting requests.
 
-### 16.5. Kiểm tra Cache API ignoreSearch
+### 16.5. Checking Cache API ignoreSearch
 
-Trong Service Worker hoặc trang cùng origin:
+In a Service Worker or same-origin page:
 
 ```js
 const cache = await caches.open('cache-key-lab');
@@ -784,89 +784,89 @@ console.log({
 });
 ```
 
-Kỳ vọng: exact match trả nội dung vi; URL lang=en không match chính xác; ignoreSearch có thể trả nhầm nội dung vi. Xóa cache lab sau khi thử.
+Expected: exact match returns the `vi` content; `lang=en` does not match exactly; `ignoreSearch` mistakenly returns the `vi` content. Delete the lab cache after testing.
 
-### 16.6. Kiểm tra Cache API và Vary
+### 16.6. Checking Cache API and Vary
 
-Tạo hai response cùng URL nhưng khác nội dung theo Accept-Language, mỗi response có Vary: Accept-Language. Lưu request/response tương ứng và gọi cache.match() với từng header. Xác nhận Vary được xét theo mặc định.
+Create two responses for the same URL with different content per `Accept-Language`, each carrying `Vary: Accept-Language`. Store each request/response and call `cache.match()` with each header. Confirm `Vary` is honored by default.
 
-Sau đó thử ignoreVary: true để thấy ứng dụng có thể lấy sai variant. Không dùng tùy chọn này trong production nếu header làm thay đổi representation.
+Then test `ignoreVary: true` to see how the application can retrieve the wrong variant. Never use this option in production if the header alters the representation.
 
-### 16.7. Kiểm tra private response
+### 16.7. Checking private responses
 
-Tạo endpoint lab trả dữ liệu giả theo session và Cache-Control: private, no-store. Xác nhận Service Worker không gọi cache.put() cho route đó và CDN không cache. Dùng hai account lab riêng để kiểm tra không có response chéo.
+Create a lab endpoint returning synthetic session-scoped data with `Cache-Control: private, no-store`. Confirm the Service Worker does not call `cache.put()` on that route and the CDN does not cache it. Use two separate lab accounts to confirm no cross-user responses occur.
 
-### 16.8. Kiểm tra cache partitioning
+### 16.8. Checking cache partitioning
 
-Trong browser hỗ trợ partitioning, tạo hai top-level site lab cùng tải một tài nguyên từ host CDN lab. Quan sát Network và server request count. Kết quả phụ thuộc browser, privacy mode và phiên bản; ghi nhận hành vi cụ thể thay vì giả định tất cả browser giống nhau.
+In a browser supporting partitioning, create two lab top-level sites both loading a resource from a lab CDN host. Observe Network and server request counts. Results depend on browser, privacy mode, and version; document exact observed behavior rather than assuming all browsers behave identically.
 
-### 16.9. Bằng chứng cần lưu
+### 16.9. Evidence to retain
 
-| Bằng chứng | Điều cần xác nhận |
+| Evidence | What to verify |
 | --- | --- |
-| URL variants | Query khác tạo request/cache variant khác. |
-| Vary language | Accept-Language tạo variant phù hợp. |
-| Vary Origin | CORS response không bị dùng nhầm giữa origin. |
-| Fetch modes | no-cache/reload/no-store ảnh hưởng HTTP cache như dự kiến. |
-| Cache API query | ignoreSearch có thể gộp URL khác query. |
-| Cache API Vary | ignoreVary có thể bỏ qua variant. |
-| Private response | Response session không vào shared/app cache. |
-| Partitioning | Ghi nhận cache behavior giữa top-level site trên browser mục tiêu. |
+| URL variants | Different queries generate different request/cache variants. |
+| Vary language | Accept-Language produces appropriate variants. |
+| Vary Origin | CORS responses are not mistakenly reused across origins. |
+| Fetch modes | no-cache/reload/no-store affect the HTTP cache as expected. |
+| Cache API query | ignoreSearch can collapse URLs with differing queries. |
+| Cache API Vary | ignoreVary can bypass variants. |
+| Private response | Session responses do not enter shared/app caches. |
+| Partitioning | Record cache behavior across top-level sites on target browsers. |
 
-## 17. Những lỗi thường gặp
+## 17. Common troubleshooting issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Người dùng thấy ngôn ngữ của người khác | Response theo Accept-Language nhưng thiếu Vary | Thêm Vary: Accept-Language hoặc đưa locale vào URL. |
-| CORS response có ACAO sai | Response theo Origin nhưng cache không phân biệt Origin | Thêm Vary: Origin và kiểm tra CDN key. |
-| Dữ liệu user A hiện cho user B | Cache response theo session trong shared/app cache | Dùng private/no-store và không cache route cá nhân. |
-| Query khác nhưng trả cùng nội dung | Cache API dùng ignoreSearch hoặc CDN bỏ query | Giữ query ảnh hưởng representation trong key. |
-| Response cũ vẫn tồn tại trong Cache API | Mong Cache API tự tôn trọng max-age | Tự quản lý expiry/version/invalidation. |
-| HTTP cache miss liên tục | Vary quá rộng hoặc query tracking phân mảnh | Giảm variant chỉ khi không làm thay đổi nội dung/quyền. |
-| CDN cache response bị poison | Nội dung phụ thuộc unkeyed header | Xác thực forwarded headers và cấu hình cache key/Vary đúng. |
-| no-store nhưng Service Worker vẫn trả dữ liệu cũ | Worker tự cache và không kiểm tra policy | Allowlist rõ; không cache response nhạy cảm. |
-| Dùng force-cache cho profile | Cache mode ép dùng response stale | Dùng no-store hoặc policy phù hợp dữ liệu cá nhân. |
-| Xóa HTTP cache nhưng app vẫn offline | Cache Storage còn entry | Xóa Cache Storage và kiểm tra Service Worker. |
-| Cache key dùng cả timestamp | URL luôn khác nhau | Dùng content hash/version ổn định khi nội dung đổi. |
-| Dựa vào partitioning để bảo vệ CDN | Partitioning chỉ ở browser | Cấu hình key/Vary và access policy ở từng cache layer. |
+| User sees another user's language | Response varies by Accept-Language without Vary | Add `Vary: Accept-Language` or put locale in the URL. |
+| CORS response has wrong ACAO | Response varies by Origin without differentiating Origin | Add `Vary: Origin` and inspect CDN key. |
+| User A's data shown to User B | Session-dependent response cached in shared/app cache | Use `private`/`no-store` and do not cache personal routes. |
+| Different queries return identical content | Cache API uses ignoreSearch or CDN strips queries | Retain content-affecting queries in the key. |
+| Old response persists in Cache API | Expected Cache API to obey max-age automatically | Manage expiry/versioning/invalidation manually. |
+| Constant HTTP cache misses | Overly broad Vary or fragmenting tracking queries | Reduce variants only when content/permissions are unaffected. |
+| CDN caches poisoned response | Content depends on unkeyed header | Validate forwarded headers and configure cache keys/Vary properly. |
+| no-store set yet Service Worker serves stale data | Worker caches manually without checking policy | Use explicit allowlists; never cache sensitive responses. |
+| Used force-cache for profile | Cache mode forces serving stale responses | Use `no-store` or an appropriate policy for personal data. |
+| Cleared HTTP cache but app still works offline | Cache Storage still retains entries | Clear Cache Storage and inspect the Service Worker. |
+| Cache key includes timestamps | URL is always unique | Use stable content hashes/versions that change only when content changes. |
+| Relied on partitioning to protect CDN | Partitioning exists only in the browser | Configure keys/Vary and access policies at every cache layer. |
 
-## 18. Checklist production
+## 18. Production checklist
 
-| Hạng mục | Câu hỏi rà soát | Kết quả mong đợi |
+| Item | Review question | Expected outcome |
 | --- | --- | --- |
-| Primary key | Method và target URI có phân biệt representation đúng không? | Scheme/host/port/path/query được giữ đúng semantics. |
-| Query | Query nào thực sự ảnh hưởng nội dung/quyền? | Không bỏ query cần thiết khỏi key. |
-| Vary | Response phụ thuộc request header nào? | Vary liệt kê đủ field ảnh hưởng representation. |
-| CORS | ACAO có thay đổi theo Origin không? | Vary: Origin và allowlist chính xác. |
-| Cookie | Response phụ thuộc session/user không? | private/no-store theo yêu cầu; không shared-cache dữ liệu cá nhân. |
-| Authorization | Shared cache có thể lưu response auth không? | Chỉ cho phép theo HTTP directive và threat model rõ; dữ liệu nhạy cảm no-store. |
-| Partitioning | Có giả định cache chia sẻ giữa top-level sites không? | Kiểm thử browser mục tiêu; không dùng partitioning thay server policy. |
-| Freshness | Cache key có bị nhầm với max-age/ETag không? | Key, freshness và validation được cấu hình riêng. |
-| Fetch | Cache mode có phù hợp dữ liệu không? | Không force-cache private data. |
-| Cache API | Cache name và URL allowlist có rõ không? | Cache namespace/version được quản lý chủ động. |
-| Matching options | Có dùng ignoreSearch/ignoreVary/ignoreMethod không? | Chỉ dùng khi đã chứng minh an toàn cho representation. |
-| Service Worker | Worker có cache response cá nhân hoặc lỗi không? | Chỉ cache tài nguyên đã phân loại/allowlist. |
-| CDN/proxy | Cache key có đồng nhất với origin semantics không? | Vary và custom key được kiểm tra ở mọi tầng. |
-| Cache poisoning | Có response phụ thuộc unkeyed header/input không? | Forwarded headers được xác thực; input không tin cậy không tạo cacheable response. |
-| Invalidation | Asset/API update có xóa hoặc thay version entry không? | Versioning và purge có quy trình. |
-| Observability | Có thể xác định cache hit/miss/variant mà không log secret không? | Log key metadata đã chuẩn hóa, không log credential. |
-| Testing | Có test nhiều user, locale, Origin, query và cache mode không? | Có bằng chứng DevTools và staging. |
+| Primary key | Do method and target URI accurately distinguish representations? | Scheme/host/port/path/query preserve semantics. |
+| Query | Which queries actually affect content/permissions? | Essential queries are not stripped from keys. |
+| Vary | Which request headers does the response depend on? | Vary lists all fields affecting representation. |
+| CORS | Does ACAO vary by Origin? | `Vary: Origin` and exact allowlist enforced. |
+| Cookie | Does the response depend on session/user? | `private`/`no-store` per requirement; no shared caching of personal data. |
+| Authorization | Can shared caches store auth responses? | Permitted only per explicit HTTP directives and threat model; `no-store` for sensitive data. |
+| Partitioning | Does the design assume shared caches across top-level sites? | Tested on target browsers; partitioning never replaces server policies. |
+| Freshness | Is cache key confused with max-age/ETag? | Keys, freshness, and validation are configured independently. |
+| Fetch | Do cache modes fit data sensitivity? | Never `force-cache` private data. |
+| Cache API | Are cache names and URL allowlists explicit? | Cache namespaces/versions actively managed. |
+| Matching options | Are ignoreSearch/ignoreVary/ignoreMethod used? | Used only where proven safe for the representation. |
+| Service Worker | Does the worker cache personal or error responses? | Caches only classified/allowlisted resources. |
+| CDN/proxy | Do cache keys align with origin semantics? | Vary and custom keys verified across all layers. |
+| Cache poisoning | Do responses depend on unkeyed headers/inputs? | Forwarded headers validated; untrusted inputs never produce cacheable responses. |
+| Invalidation | Do asset/API updates delete or bump entry versions? | Versioning and purging procedures exist. |
+| Observability | Can cache hits/misses/variants be identified without logging secrets? | Normalized key metadata logged; credentials omitted. |
+| Testing | Have multiple users, locales, Origins, queries, and cache modes been tested? | DevTools and staging evidence recorded. |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Cache key có nhiệm vụ gì và khác freshness như thế nào?
-2. Primary cache key của HTTP gồm những thành phần nào?
-3. Vì sao fragment không phải một phần của HTTP request cache key?
-4. Query string ảnh hưởng cache key và cache-busting ra sao?
-5. Vary bổ sung thông tin nào vào việc chọn response variant?
-6. Vì sao API CORS phản chiếu Origin thường cần Vary: Origin?
-7. Vì sao Vary: Cookie không phải giải pháp tổng quát cho dữ liệu cá nhân?
-8. Cache partitioning khác Vary như thế nào?
-9. Cache-Control no-cache khác no-store ra sao?
-10. Fetch cache mode no-store có tự ngăn Service Worker gọi Cache API put() không?
-11. Cache API ignoreSearch và ignoreVary có thể gây lỗi bảo mật nào?
-12. Vì sao CDN có thể bị cache poisoning khi response phụ thuộc header không nằm trong key?
-13. Khi nào nên dùng content-hashed URL và immutable?
-14. Làm thế nào kiểm tra HTTP cache và Cache Storage bằng DevTools?
+1. What is the role of a cache key, and how does it differ from freshness?
+2. What components make up the primary HTTP cache key?
+3. Why are fragments not part of the HTTP request cache key?
+4. How do query strings affect cache keys and cache-busting?
+5. What information does `Vary` add when selecting response variants?
+6. Why do CORS APIs reflecting `Origin` typically need `Vary: Origin`?
+7. Why is `Vary: Cookie` not a general-purpose solution for personal data?
+8. How does cache partitioning differ from `Vary`?
+9. How does `Cache-Control: no-cache` differ from `no-store`?
+10. Does the Fetch cache mode `no-store` automatically prevent a Service Worker from calling Cache API `put()`?
+11. What security flaws can Cache API `ignoreSearch` and `ignoreVary` cause?
+12. Why can a CDN suffer cache poisoning when responses depend on an unkeyed header?
+13. When should content-hashed URLs and `immutable` be used?
+14. How can you inspect the HTTP cache and Cache Storage using DevTools?
 
-**Tiêu chí hoàn thành:** người học có thể xác định primary/secondary cache key, giải thích Vary và cache partitioning, phân biệt HTTP cache với Cache API, chọn Cache-Control/Fetch mode phù hợp, thiết kế cache cho static/public/private/CORS response và phát hiện cache confusion hoặc poisoning bằng thực hành DevTools.
+**Completion criteria:** learners can identify primary/secondary cache keys, explain `Vary` and cache partitioning, distinguish the HTTP cache from the Cache API, choose appropriate `Cache-Control`/Fetch modes, design caching for static/public/private/CORS responses, and detect cache confusion or poisoning through DevTools labs.

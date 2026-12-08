@@ -1,103 +1,103 @@
-# Consent scope — Phạm vi đồng ý
+# Consent scope — Scope of consent
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Consent Rules**, consent scope là phạm vi cụ thể của một quyết định đồng ý: ai đồng ý, cho bên nào, dùng dữ liệu hoặc tài nguyên nào, thực hiện hành động gì, vì mục đích nào, qua kênh nào và trong khoảng thời gian nào.
+In the **Consent Rules** chapter, consent scope defines the exact boundaries of a consent decision: who is consenting, for which party, using which data or resources, performing which actions, for which purpose, through which channel, and during which time period.
 
-Một cờ `consent = true` không diễn đạt được các ràng buộc đó. Người dùng đồng ý nhận ưu đãi qua email từ cửa hàng A không có nghĩa là đồng ý nhận SMS, chia sẻ số liên hệ với đối tác B hoặc cho phép một nhân viên truy cập mọi dữ liệu của mình.
+A single `consent = true` flag cannot express these constraints. A user agreeing to receive promotional offers via email from Store A does not mean agreeing to receive SMS, share contact numbers with Partner B, or allow an employee to access all of their data.
 
-Trong bảo mật logic nghiệp vụ, phạm vi đồng ý cần được kiểm tra cùng quyền theo đối tượng, business invariants, state machine, transaction và idempotency. Bài học mô hình hóa các yêu cầu consent đã được sản phẩm xác định thành chính sách kỹ thuật; mỗi loại hành động cần được phân loại rõ thay vì áp dụng một cờ chung cho mọi xử lý.
+In business logic security, consent scope must be checked alongside object-level authorization, business invariants, state machines, transactions, and idempotency. This lesson models product-defined consent requirements into technical policies; each type of action must be clearly classified rather than applying one blanket flag to all processing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế scope đủ rõ để backend kiểm tra được.
-- Phân biệt phạm vi người dùng đã chọn với phạm vi ứng dụng đang yêu cầu sử dụng.
-- Ngăn mở rộng scope, ghép sai nhiều consent và dùng lại consent đã hết hiệu lực.
-- Xử lý thay đổi phạm vi, rút lại đồng ý và công việc bất đồng bộ.
-- Kiểm thử các tình huống vượt quyền hoặc bỏ qua bước trong vòng đời consent.
+- Design scopes clear enough for the backend to enforce.
+- Distinguish the scope the user chose from the scope the application is requesting to use.
+- Prevent scope expansion, invalid combining of multiple consents, and reuse of expired consent.
+- Handle scope changes, consent withdrawal, and asynchronous jobs.
+- Test authorization-bypass or step-skipping scenarios across the consent lifecycle.
 
-## 1. Từ một ô chọn đến một quyền sử dụng có giới hạn
+## 1. From a checkbox to a bounded usage permission
 
-Giả sử người dùng chọn:
+Suppose a user chooses:
 
-> Cho cửa hàng A dùng email đã xác nhận của tôi để gửi ưu đãi qua email trong thời hạn được hiển thị.
+> Allow Store A to use my confirmed email to send promotional offers via email for the displayed period.
 
-Quyết định này có nhiều thành phần độc lập:
+This decision has multiple independent components:
 
-- Chủ thể là người dùng đó, không phải mọi thành viên trong tổ chức.
-- Bên được phép sử dụng là cửa hàng A.
-- Dữ liệu được chọn là email đã xác nhận, không phải toàn bộ hồ sơ.
-- Hành động là gửi ưu đãi, không phải xuất danh sách khách hàng cho bên khác.
-- Mục đích là liên lạc quảng bá đã được mô tả.
-- Kênh là email, không tự bao gồm SMS hoặc cuộc gọi.
-- Thời gian hiệu lực và điều kiện rút lại phải được thực thi.
+- The subject is that user, not every member of the organization.
+- The party permitted to use it is Store A.
+- The selected data is the confirmed email, not the entire profile.
+- The action is sending offers, not exporting customer lists to another party.
+- The purpose is the described promotional communication.
+- The channel is email, not automatically including SMS or phone calls.
+- Effective period and withdrawal conditions must be enforced.
 
-Một hệ thống chỉ lưu `marketingConsent = true` rồi dùng nó để cho phép mọi chiến dịch sẽ đánh mất các ràng buộc này. Lỗi không nằm ở xác thực request mà ở việc biến một quyết định hẹp thành quyền rộng hơn.
+A system that only stores `marketingConsent = true` and uses it to permit every campaign loses all these constraints. The flaw lies not in request authentication, but in turning a narrow decision into a broader permission.
 
-Consent cũng không tự cấp quyền vận hành hệ thống. Một nhân viên không có quyền truy cập khách hàng vẫn bị từ chối, dù khách hàng đã đồng ý với một mục đích xử lý cụ thể. Ngược lại, một dịch vụ có quyền kỹ thuật đọc dữ liệu vẫn cần đáp ứng điều kiện consent khi chính sách yêu cầu nó cho hành động đang thực hiện.
+Consent also does not automatically grant system operational permissions. An employee without permission to access a customer is still denied, even if the customer agreed to a specific processing purpose. Conversely, a service with technical permission to read data still needs to satisfy consent conditions when policy requires it for the action being performed.
 
-## 2. Các chiều cần mô hình hóa
+## 2. Dimensions to model
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| Chủ thể dữ liệu | Quyết định này thuộc về ai? | `customer_42`. |
-| Người thực hiện quyết định | Ai đang thao tác và có được đại diện không? | Chính chủ qua phiên xác thực hoặc một đại diện đã được kiểm tra thẩm quyền. |
-| Tenant | Consent thuộc ranh giới tổ chức nào? | `merchant_A`, không phải mọi cửa hàng. |
-| Bên được cấp phạm vi sử dụng | Tổ chức nào được thực hiện mục đích đã mô tả? | Cửa hàng A. |
-| Tài nguyên hoặc bộ chọn | Dữ liệu của đối tượng nào được bao phủ? | Một thông tin liên hệ xác định hoặc một tập đối tượng được mô tả rõ. |
-| Nhóm dữ liệu | Những loại dữ liệu nào được sử dụng? | Email; không tự thêm số điện thoại hoặc lịch sử mua hàng. |
-| Hành động | Được làm gì với dữ liệu? | Gửi thông điệp, dùng để phân nhóm hoặc chia sẻ là các hành động khác nhau. |
-| Mục đích | Vì sao thực hiện hành động? | Gửi ưu đãi theo một mục đích được định nghĩa. |
-| Kênh | Tương tác qua phương thức nào? | Email, SMS hoặc cuộc gọi. |
-| Bên nhận dữ liệu | Dữ liệu được cung cấp cho bên nào trong mô hình? | Chỉ tổ chức đã nêu, không mặc nhiên thêm đối tác độc lập. |
-| Thời gian | Bắt đầu, kết thúc và bị rút lại khi nào? | Khoảng hiệu lực do server kiểm tra. |
-| Phiên bản | Người dùng đã chọn nội dung và cấu trúc nào? | Phiên bản thông báo, schema scope và revision của grant. |
+| Data subject | Who does this decision belong to? | `customer_42`. |
+| Decision actor | Who is acting and are they authorized to delegate? | The subject via an authenticated session or a delegate with verified authority. |
+| Tenant | Which organizational boundary does consent belong to? | `merchant_A`, not all stores. |
+| Grantee party | Which organization is permitted to execute the described purpose? | Store A. |
+| Resource or selector | Whose object's data is covered? | A specific contact record or a clearly described set of objects. |
+| Data categories | Which types of data are used? | Email; do not automatically add phone number or purchase history. |
+| Action | What may be done with the data? | Sending a message, segmenting, or sharing are different actions. |
+| Purpose | Why is the action performed? | Sending offers under a defined purpose. |
+| Channel | Through which medium does interaction happen? | Email, SMS, or phone call. |
+| Data recipient | Which party receives data in the model? | Only the stated organization; do not implicitly add independent partners. |
+| Time | When does it start, end, and get withdrawn? | Validity window checked by the server. |
+| Version | Which content and structure did the user choose? | Notice version, scope schema, and grant revision. |
 
-Trong mô hình minh họa của bài, **bên nhận dữ liệu** là tổ chức nhận quyền sử dụng dữ liệu trong luồng đã mô tả; **địa chỉ nhận email** là tài nguyên liên hệ của chủ thể. Hai khái niệm này không dùng chung một trường `recipient` không rõ nghĩa.
+In this lesson's illustrative model, a **data recipient** is an organization granted permission to use data in the described flow; an **email receiving address** is a contact resource of the subject. These two concepts must not share an ambiguous `recipient` field.
 
-Một thành phần chuyển thư kỹ thuật và một đối tác muốn dùng dữ liệu cho mục đích riêng cũng cần được mô hình hóa khác nhau. Chính sách phải xác định quan hệ và giới hạn của từng bên, không dùng từ “đối tác” để ngầm cho phép mọi mục đích về sau.
+A technical mail relay component and a partner wanting to use data for its own purposes must also be modeled differently. Policy must define each party's relationship and boundaries rather than using the word "partner" to implicitly allow all future purposes.
 
-### Bộ chọn tài nguyên phải có ngữ nghĩa ổn định
+### Resource selectors must have stable semantics
 
-“Các đơn hàng hiện có” và “mọi đơn hàng hiện tại lẫn tương lai” là hai phạm vi khác nhau. Nếu giao diện mô tả một tập hiện tại nhưng backend lưu một truy vấn động bao gồm mọi dữ liệu phát sinh sau này, phạm vi có thể bị mở rộng mà không có quyết định mới.
+"Existing orders" and "all current and future orders" are two different scopes. If the UI describes a current set while the backend stores a dynamic query covering all future data, the scope can expand without a new decision.
 
-Có thể dùng danh sách ID cố định, một phiên bản tập dữ liệu hoặc một bộ chọn động được mô tả rõ. Với bộ chọn động, cần đánh giá điều kiện tại thời điểm sử dụng và kiểm soát việc đổi định nghĩa bộ chọn.
+You can use a fixed list of IDs, a dataset version, or a clearly described dynamic selector. With dynamic selectors, conditions must be evaluated at usage time and changes to the selector definition must be controlled.
 
-Tương tự, consent gắn với một thông tin liên hệ cụ thể có thể cần đánh giá lại khi địa chỉ thay đổi. Nếu sản phẩm chọn mô hình “email đã xác nhận hiện hành của chủ thể”, ngữ nghĩa đó phải được ghi rõ trong scope và chính sách; không tự suy ra từ một trường ID bị bỏ trống.
+Similarly, consent bound to a specific contact detail may need re-evaluation when the address changes. If the product chooses the model "the subject's current confirmed email", that semantics must be stated explicitly in the scope and policy rather than inferred from a blank ID field.
 
-## 3. Bốn khái niệm không nên trộn lẫn
+## 3. Four concepts that must not be conflated
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| Phạm vi được đề nghị | Các lựa chọn và nội dung mà hệ thống đưa ra cho người dùng. |
-| Phạm vi đã chọn | Những thành phần người dùng thực sự chấp nhận trong đề nghị đó. |
-| Consent grant | Bản ghi bền vững của quyết định, phạm vi và vòng đời hiệu lực. |
-| Quyết định cho một lần sử dụng | Kết quả đánh giá grant còn hiệu lực với hành động cụ thể ngay lúc cần thực hiện. |
+| Offered scope | The choices and content presented by the system to the user. |
+| Selected scope | The components the user actually accepted within that offer. |
+| Consent grant | The durable record of the decision, scope, and validity lifecycle. |
+| Single-use decision | The evaluation result of whether a valid grant covers a specific action at execution time. |
 
-Đề nghị có ba lựa chọn không có nghĩa người dùng đã đồng ý cả ba. Một grant từng được kích hoạt cũng không phải quyết định cho phép mọi lần sử dụng trong tương lai bất kể thay đổi trạng thái.
+An offer with three options does not mean the user agreed to all three. An activated grant is also not a decision permitting every future use regardless of state changes.
 
-Chấp nhận điều khoản tài khoản, xác minh địa chỉ email và đồng ý nhận ưu đãi là các hành động khác nhau nếu chính sách mô hình hóa chúng khác nhau. Không lấy việc hoàn tất một bước làm bằng chứng đã chấp nhận mọi phạm vi của các bước còn lại.
+Accepting account terms, verifying an email address, and consenting to promotional offers are distinct actions if policy models them differently. Do not treat completing one step as proof of accepting all scopes of the remaining steps.
 
-Sự im lặng hoặc request thiếu trường lựa chọn không nên bị tự diễn giải thành một quyết định đồng ý mới. Mọi giá trị mặc định trong backend phải bảo toàn đúng ý nghĩa lựa chọn, thay vì làm rộng phạm vi khi client cũ chưa biết một trường mới.
+Silence or requests missing choice fields must not be interpreted as a new grant decision. All backend defaults must preserve the exact meaning of choices rather than broadening scope when an old client does not yet know about a new field.
 
-## 4. Các invariant của consent scope
+## 4. Invariants of consent scope
 
-Một thiết kế nên nêu rõ các điều kiện bắt buộc:
+A design should explicitly state mandatory conditions:
 
-1. Chỉ chủ thể hoặc người đại diện có thẩm quyền đã được xác minh mới được tạo hay thay đổi quyết định của chủ thể đó.
-2. Scope được lưu không rộng hơn những lựa chọn đã được chấp nhận theo đúng nội dung đề nghị.
-3. Hành động cần consent chỉ được cấp quyết định cho phép khi có grant đang hiệu lực bao phủ đầy đủ hành động đó.
-4. Tenant, bên được cấp quyền sử dụng, mục đích, dữ liệu, kênh và bên nhận không được tự mở rộng bằng tham số client.
-5. Consent không vượt qua kiểm tra quyền theo đối tượng, trạng thái tài khoản hoặc các invariant nghiệp vụ khác.
-6. Grant đã bị rút lại, hết hạn hoặc bị thay thế không được kích hoạt lại bởi retry hay sự kiện cũ.
-7. Thay đổi dữ liệu cấu hình không được âm thầm làm ý nghĩa scope đã chọn trở nên rộng hơn.
-8. Mọi lần cấp quyết định cần có đủ tham chiếu để giải thích grant và chính sách nào đã được dùng.
+1. Only the subject or a delegate with verified authority may create or modify that subject's decisions.
+2. The stored scope must be no broader than the options accepted under the exact offered content.
+3. Consent-requiring actions receive an allow decision only when an active grant fully covers that action.
+4. Tenant, grantee, purpose, data, channel, and recipient must not be self-expanded via client parameters.
+5. Consent does not bypass object-level authorization, account state, or other business invariants.
+6. Grants that are withdrawn, expired, or superseded must not be reactivated by retries or stale events.
+7. Configuration data changes must not silently broaden the meaning of an already selected scope.
+8. Every decision grant must include enough references to explain which grant and policy were used.
 
-Các invariant này cần tồn tại trong dịch vụ nghiệp vụ và lưu trữ, không chỉ trong giao diện cài đặt thông báo.
+These invariants must live in business services and storage, not solely in notification settings UIs.
 
-## 5. Mô hình dữ liệu cho một grant
+## 5. Data model for a grant
 
-Ví dụ sau là dữ liệu giả phục vụ thiết kế:
+The following is mock data for design purposes:
 
 ```json
 {
@@ -126,24 +126,24 @@ Ví dụ sau là dữ liệu giả phục vụ thiết kế:
 }
 ```
 
-Grant này không bao phủ SMS, dữ liệu số điện thoại, tổ chức khác hoặc một mục đích phân tích chưa được chọn. Khoảng ngày chỉ là ví dụ, không phải thời hạn mặc định cho các sản phẩm.
+This grant does not cover SMS, phone number data, another organization, or an unselected analytics purpose. Date ranges are examples only, not default durations for products.
 
-Ngoài dữ liệu trên, thường cần lưu tham chiếu tới:
+Beyond the fields above, you typically need references to:
 
-- Người thực hiện và căn cứ đại diện nếu có.
-- Đề nghị và các option đã chọn.
-- Bản nội dung thông báo đúng phiên bản, ngôn ngữ và cách biểu diễn có liên quan.
-- Thời điểm server ghi nhận quyết định cùng command ID.
-- Sự kiện kích hoạt, rút lại, thay thế hoặc hết hiệu lực.
-- Phiên bản điều khiển dùng để phân xử cập nhật đồng thời.
+- The actor and delegation basis if applicable.
+- The offer and selected options.
+- The notice content with exact version, language, and relevant presentation.
+- Server recording timestamp along with command ID.
+- Activation, withdrawal, replacement, or expiration events.
+- Control version used to arbitrate concurrent updates.
 
-Một giá trị băm có thể hỗ trợ kiểm tra nội dung có bị thay đổi, nhưng không tự chứng minh ai đã thao tác hoặc rằng người đó đã đọc và hiểu toàn bộ nội dung. Cần giữ mối liên hệ với nguồn nội dung và sự kiện đã được xác thực.
+A hash value can help verify whether content changed, but does not prove who acted or that the person read and understood the entire content. Maintain links to the content source and authenticated events.
 
-Không bắt buộc thu thập mọi thông tin thiết bị hoặc địa chỉ mạng chỉ vì muốn có “bằng chứng”. Chọn dữ liệu đủ cho mục đích kiểm chứng và bảo vệ quyền truy cập hồ sơ đó; lịch sử consent cũng có thể chứa thông tin nhạy cảm.
+It is not mandatory to collect all device info or network addresses merely to have "evidence". Select data sufficient for verification and protect access to those records; consent history can also contain sensitive information.
 
-## 6. Thu nhận consent mà không cho client tự mở rộng scope
+## 6. Capturing consent without letting clients self-expand scope
 
-Một cách tổ chức là server tạo đề nghị có định danh và các lựa chọn đã xác định. Client gửi những lựa chọn đã chọn, không tự cung cấp một scope có quyền tùy ý:
+One approach is for the server to create an identified offer with defined choices. The client submits selected options rather than supplying an arbitrary permission scope:
 
 ```json
 {
@@ -154,69 +154,69 @@ Một cách tổ chức là server tạo đề nghị có định danh và các 
 }
 ```
 
-Backend xử lý theo các bước:
+Backend processing steps:
 
-1. Xác thực người gọi và xác định subject từ quan hệ tin cậy.
-2. Kiểm tra quyền quyết định cho subject và tenant tương ứng.
-3. Tải đề nghị đúng phiên bản, kiểm tra còn hiệu lực và có thuộc ngữ cảnh này không.
-4. Xác minh mọi option đã chọn nằm trong đề nghị và không bị thay đổi ý nghĩa.
-5. Dựng scope chuẩn từ cấu hình server, gắn với các tài nguyên thực tế được phép.
-6. Kiểm tra điều kiện xác nhận bổ sung nếu chính sách của luồng yêu cầu.
-7. Ghi grant, bằng chứng và kết quả lệnh bằng giao dịch có kiểm soát.
+1. Authenticate caller and determine subject from trusted relationships.
+2. Verify decision authorization for the corresponding subject and tenant.
+3. Load the exact offer version, checking validity and whether it belongs to this context.
+4. Verify all selected options belong to the offer and their meaning has not changed.
+5. Build the normalized scope from server configuration, bound to actual permitted resources.
+6. Check additional confirmation conditions if required by the flow's policy.
+7. Write the grant, evidence, and command result in a controlled transaction.
 
-Trường `subjectId` nếu xuất hiện trong request chỉ là đối tượng được yêu cầu, không phải bằng chứng về thẩm quyền. Một nhân viên hỗ trợ không được tự tạo consent thay khách hàng bằng cách biết ID hoặc có quyền sửa hồ sơ thông thường.
+A `subjectId` field if present in the request is only the requested target, not proof of authority. A support agent must not create consent on a customer's behalf merely by knowing their ID or having normal profile-edit permissions.
 
-Với một liên kết xác nhận có thời hạn, quyền của liên kết cần gắn với đúng subject, contact, đề nghị, scope và hành động. Không lấy một token xác nhận email để chấp nhận một scope mới rộng hơn được cấu hình sau khi token được tạo. Nếu dùng cookie phiên, luồng thay đổi consent cũng cần biện pháp chống yêu cầu giả mạo phù hợp với cơ chế xác thực.
+For time-limited confirmation links, the link's authority must bind to the exact subject, contact, offer, scope, and action. Do not accept an email confirmation token to approve a broader new scope configured after the token was created. If using session cookies, consent-changing flows also need anti-forgery protections matching the authentication mechanism.
 
-### Giao diện phải giữ được ý nghĩa của lựa chọn
+### The UI must preserve choice meaning
 
-Tách các lựa chọn có mục đích hoặc kênh khác nhau khi chúng là các quyết định khác nhau trong mô hình sản phẩm. Không hiển thị một nhãn hẹp như “nhận email ưu đãi” rồi lưu các option chia sẻ dữ liệu hoặc SMS không được thể hiện.
+Separate choices with different purposes or channels when they are distinct decisions in the product model. Do not display a narrow label like "receive promotional emails" and store unmentioned data-sharing or SMS options.
 
-Server không nên tự bật một option mới khi client cũ gửi payload thiếu trường đó. Việc thêm lựa chọn vào giao diện cần đi cùng phiên bản đề nghị và quy tắc tương thích, không biến giá trị thiếu thành chấp nhận.
+The server should not automatically turn on a new option when an old client sends a payload missing that field. Adding choices to the UI must accompany offer versioning and compatibility rules, not turning missing values into acceptance.
 
-## 7. Kiểm tra scope cho một lần sử dụng
+## 7. Checking scope for a single use
 
-### 7.1. Dựng yêu cầu sử dụng từ nghiệp vụ thực tế
+### 7.1. Build usage requests from actual business operations
 
-Một yêu cầu sử dụng nên mô tả được:
-
-```text
-tenant, subject, người thực thi và bên được đại diện,
-hành động, tài nguyên, nhóm dữ liệu thực sự cần dùng,
-mục đích, kênh, bên nhận dữ liệu, thời điểm và operation ID
-```
-
-Các thuộc tính này phải đến từ luồng nghiệp vụ đáng tin cậy. Không để một chiến dịch quảng bá tự khai là thông báo trạng thái đơn hàng để tránh kiểm tra consent. Backend phân loại hành động và mục đích theo nội dung, cấu hình và quyền của dịch vụ, không chỉ theo một header `purpose`.
-
-Đối với hành động không dùng cùng một loại consent, chính sách tương ứng vẫn phải được đánh giá tường minh. “Không tìm thấy cấu hình yêu cầu consent” không được mặc định trở thành cho phép mọi xử lý.
-
-Một biểu thức tổng quát là:
+A usage request should describe:
 
 ```text
-Được thực hiện
-  = có quyền vận hành trên đúng đối tượng
-    AND thỏa invariant và trạng thái nghiệp vụ
-    AND thỏa chính sách xử lý của hành động
-    AND, khi chính sách yêu cầu consent,
-        có grant hiệu lực bao phủ yêu cầu sử dụng
+tenant, subject, executor and represented party,
+action, resource, data categories actually needed,
+purpose, channel, data recipient, timestamp, and operation ID
 ```
 
-### 7.2. So khớp mọi chiều liên quan
+These attributes must come from trusted business flows. Do not let a promotional campaign self-declare as an order status notification to bypass consent checks. The backend classifies actions and purposes based on content, configuration, and service permissions, not solely from a `purpose` header.
 
-Để grant bao phủ một lần sử dụng, cần kiểm tra:
+For actions that do not use the same consent type, their own policy must still be explicitly evaluated. "No consent requirement configuration found" must not default to permitting all processing.
 
-- Cùng subject và tenant; bên được cấp phạm vi sử dụng phù hợp.
-- Hành động, mục đích và kênh nằm trong những lựa chọn được chấp nhận.
-- Dữ liệu thực sự dùng là tập con của dữ liệu được cho phép.
-- Tài nguyên nằm trong bộ chọn có đúng ngữ nghĩa.
-- Bên nhận dữ liệu được bao phủ và người thực thi có quyền đại diện phù hợp.
-- Trạng thái hiện tại cho phép sử dụng, chưa bị rút lại hoặc thay thế.
-- Thời điểm thuộc khoảng hiệu lực.
-- Phiên bản scope được hiểu và tương thích với chính sách hiện hành.
+A general expression is:
 
-Với quy ước thời gian `[validFrom, validUntil)`, đúng tại thời điểm bắt đầu có thể sử dụng; đúng tại thời điểm kết thúc thì không. Nếu cho phép không có thời điểm kết thúc, đó phải là ý nghĩa được cấu hình rõ, không phải hậu quả của lỗi parse hoặc trường bị thiếu ngoài dự kiến.
+```text
+Permitted
+  = has operational permission on the exact object
+    AND satisfies business invariants and state
+    AND satisfies the action's processing policy
+    AND, when policy requires consent,
+        has an active grant covering the usage request
+```
 
-Giả mã Java minh họa phần so khớp một grant đã được tải theo snapshot phù hợp:
+### 7.2. Match all relevant dimensions
+
+For a grant to cover a single use, verify:
+
+- Same subject and tenant; matching grantee party.
+- Action, purpose, and channel are within the accepted choices.
+- Data actually used is a subset of permitted data.
+- Resource falls within the selector with the right semantics.
+- Data recipient is covered and executor has appropriate delegation authority.
+- Current state permits use, not withdrawn or superseded.
+- Timestamp falls within the validity window.
+- Scope version is understood and compatible with current policy.
+
+With time convention `[validFrom, validUntil)`, use is allowed right at start time, and disallowed right at end time. If indefinite validity is allowed, that must be explicitly configured semantics, not the consequence of a parse error or an unexpectedly missing field.
+
+Java pseudocode illustrating matching a grant loaded under an appropriate snapshot:
 
 ```java
 boolean covers(ConsentGrant grant, DataUse use, Instant now) {
@@ -241,39 +241,39 @@ boolean covers(ConsentGrant grant, DataUse use, Instant now) {
 }
 ```
 
-Đây là giả mã về hợp đồng, không phải chương trình chạy độc lập. Nó chưa thực hiện xác thực, phân quyền, kiểm tra phiên bản schema hay giải quyết cạnh tranh. Các giá trị của `DataUse` phải được tạo từ kế hoạch xử lý đã xác minh, bao gồm đầy đủ dữ liệu sẽ dùng; bỏ bớt trường khỏi kế hoạch rồi vẫn đọc dữ liệu đó là một lỗi logic.
+This is contract pseudocode, not a standalone runnable program. It does not yet perform authentication, authorization, schema version checks, or concurrency resolution. `DataUse` values must be generated from a verified processing plan including all data to be used; omitting fields from the plan and still reading that data is a logic bug.
 
-Các mã mục đích và hành động nên được quản lý rõ ràng. Không dùng phép kiểm tra chuỗi kiểu “có chứa từ marketing” hoặc coi wildcard do client gửi là một quyền hợp lệ. Giá trị chưa biết phải đi theo quy tắc từ chối hoặc đánh giá lại, thay vì được ánh xạ về một phạm vi chung rộng hơn.
+Purpose and action codes should be explicitly managed. Do not use string checks like "contains the word marketing" or treat client-sent wildcards as valid permissions. Unknown values must follow a deny or re-evaluation rule rather than mapping to a broader generic scope.
 
-## 8. Không ghép các grant thành một phạm vi chưa từng được chọn
+## 8. Do not combine grants into an unselected scope
 
-Giả sử có hai grant độc lập:
+Suppose there are two independent grants:
 
-| Grant | Dữ liệu | Mục đích | Kênh | Bên nhận |
+| Grant | Data | Purpose | Channel | Recipient |
 |---|---|---|---|---|
-| G1 | Email | Ưu đãi | Email | Cửa hàng A |
-| G2 | Số điện thoại | Hỗ trợ | SMS | Đơn vị B |
+| G1 | Email | Promotions | Email | Store A |
+| G2 | Phone number | Support | SMS | Entity B |
 
-Một cách triển khai sai là hợp nhất riêng từng cột:
+A flawed implementation merges each column independently:
 
 ```text
-Dữ liệu được phép = email hoặc số điện thoại
-Mục đích được phép = ưu đãi hoặc hỗ trợ
-Kênh được phép = email hoặc SMS
-Bên nhận được phép = A hoặc B
+Permitted data = email or phone number
+Permitted purposes = promotions or support
+Permitted channels = email or SMS
+Permitted recipients = A or B
 ```
 
-Sau đó hệ thống có thể cho B dùng số điện thoại để gửi SMS ưu đãi, dù không grant nào bao phủ tổ hợp đó. Lỗi này là mất quan hệ giữa các chiều khi tạo một tích kết hợp rộng hơn.
+Then the system might let B use the phone number to send promotional SMS, even though no grant covers that combination. This bug loses the relationship between dimensions by creating a broader Cartesian product.
 
-Với mô hình đơn giản, một hạng mục xử lý phải có ít nhất một grant bao phủ đầy đủ các chiều của chính hạng mục đó. Nếu hệ thống cho phép kết hợp nhiều grant, quy tắc kết hợp phải giữ các quan hệ và được định nghĩa tường minh; không chỉ lấy hợp của từng danh sách.
+In a simple model, a processing item must have at least one grant covering all dimensions of that exact item. If the system allows combining multiple grants, combination rules must preserve relationships and be explicitly defined; do not simply take the union of each list.
 
-Một batch gồm nhiều hạng mục có thể được tách để đánh giá từng phần. Nếu chỉ một phần được phép, hợp đồng phải nêu rõ từ chối toàn bộ hay thực hiện phần hợp lệ. Không gắn nhãn batch là “đã có consent” rồi dùng nhãn đó cho mọi hàng và mọi cột dữ liệu.
+A batch of multiple items can be split to evaluate each piece. If only part is permitted, the contract must specify whether to reject all or execute the valid portion. Do not label a batch "has consent" and apply that label across all rows and data columns.
 
-Tương tự, email đã được cho phép không tự bao phủ số điện thoại chỉ vì hai trường cùng nằm trong object `contact`. Danh mục dữ liệu cần đủ rõ để một truy vấn lấy thêm trường không âm thầm mở rộng nội dung xử lý.
+Similarly, permitted email does not automatically cover phone numbers just because both fields sit inside the `contact` object. Data categories must be granular enough that a query fetching extra fields does not silently expand processing content.
 
-## 9. State machine và thay đổi phạm vi
+## 9. State machine and scope changes
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```text
 OFFERED -> PENDING_CONFIRMATION -> ACTIVE
@@ -283,212 +283,212 @@ ACTIVE -> EXPIRED
 ACTIVE -> SUPERSEDED
 ```
 
-Nhánh xác nhận bổ sung chỉ áp dụng khi chính sách của luồng yêu cầu. Chưa hoàn tất bước đó thì chưa được dùng trạng thái chờ như một grant hiệu lực.
+The additional confirmation branch applies only when the flow's policy requires it. Until that step completes, pending state must not be treated as an active grant.
 
-`REVOKED`, `EXPIRED` và `SUPERSEDED` không tự trở về `ACTIVE` khi người dùng đăng nhập lại, worker chạy lại hoặc một callback cũ tới muộn. Nếu người dùng đồng ý lại, tạo một quyết định mới có bằng chứng và quan hệ lịch sử rõ ràng.
+`REVOKED`, `EXPIRED`, and `SUPERSEDED` must not automatically return to `ACTIVE` when a user logs back in, a worker retries, or a late callback arrives. If the user consents again, create a new decision with clear evidence and historical lineage.
 
-### Thu hẹp, mở rộng và sửa nội dung không giống nhau
+### Narrowing, expanding, and wording edits are not the same
 
-- **Thu hẹp:** bỏ một mục đích, kênh hoặc nhóm dữ liệu; phải phản ánh ở quyết định sử dụng tiếp theo.
-- **Mở rộng:** thêm bên nhận, hành động, kênh hoặc dữ liệu; cần quyết định phù hợp với phạm vi mới, không tự sao chép trạng thái `ACTIVE`.
-- **Sửa cách diễn đạt:** có thể giữ nguyên ngữ nghĩa hoặc làm thay đổi ngữ nghĩa; cần quy tắc tương thích được đánh giá, không chỉ nhìn số phiên bản.
+- **Narrowing:** removing a purpose, channel, or data category; must be reflected in subsequent usage decisions.
+- **Expanding:** adding recipients, actions, channels, or data; requires a decision matching the new scope rather than copying `ACTIVE` state.
+- **Wording edits:** may preserve or alter semantics; requires evaluated compatibility rules, not just inspecting version numbers.
 
-Không phải mọi lần tăng phiên bản giao diện đều làm toàn bộ grant hết hiệu lực. Ngược lại, cùng một tên scope không chứng minh rằng ý nghĩa vẫn giữ nguyên. Lưu nội dung bất biến theo phiên bản và một chính sách tương thích rõ ràng giúp phân biệt hai trường hợp.
+Not every UI version increment invalidates all grants. Conversely, keeping the same scope name does not prove the meaning stayed identical. Storing immutable content per version and an explicit compatibility policy helps distinguish the two cases.
 
-Một thay đổi như thêm `recipientIds = ALL_PARTNERS` vào cấu hình không được làm các grant cũ tự bao phủ mọi đối tác. Schema hoặc phạm vi mới mà consumer cũ chưa hiểu cũng không được rơi về một boolean cho phép.
+A change like adding `recipientIds = ALL_PARTNERS` to configuration must not make old grants automatically cover all partners. New schemas or scopes not yet understood by old consumers must also not fall back to an allowing boolean.
 
-## 10. Rút lại đồng ý và ý nghĩa của phạm vi rút lại
+## 10. Withdrawing consent and withdrawal scope semantics
 
-Người dùng có thể rút một grant cụ thể hoặc yêu cầu ngừng một mục đích/kênh trong phạm vi rộng hơn. Hai ý định này cần được mô hình hóa và hiển thị chính xác.
+Users may withdraw a specific grant or request stopping a purpose/channel across a broader scope. These two intents must be accurately modeled and displayed.
 
-Ví dụ, nếu người dùng chọn “ngừng mọi email ưu đãi của cửa hàng A”, chỉ đổi trạng thái một grant cũ có thể chưa đủ nếu còn một grant khác độc lập bao phủ cùng hành động. Hệ thống phải xác định các grant và quy tắc hiệu lực liên quan để kết quả thực tế khớp với phạm vi rút lại đã chọn.
+For example, if a user chooses "stop all promotional emails from Store A", flipping the status of one old grant may be insufficient if another independent grant covers the same action. The system must identify relevant grants and validity rules so the actual outcome matches the selected withdrawal scope.
 
-Một thiết kế có thể rút mọi grant hiện hành khớp yêu cầu trong cùng ranh giới điều khiển, đồng thời giữ dấu vết phiên bản để sự kiện hoặc dữ liệu nhập lại cũ không làm chúng hoạt động trở lại. Một quyết định đồng ý mới về sau phải là hành động mới có căn cứ, không phải replay của lệnh chấp nhận trước đó.
+One design withdraws all active grants matching the request within the control boundary, while retaining version traces so stale events or re-imports do not reactivate them. A later new consent decision must be a substantiated new action, not a replay of the prior acceptance command.
 
-Nếu chỉ rút một grant hẹp, không được vô tình hủy các lựa chọn độc lập khác. Giao diện cần mô tả khả năng xử lý còn lại một cách trung thực, không báo “đã tắt toàn bộ” khi vẫn tồn tại một đường cho phép tương đương.
+If withdrawing only a narrow grant, do not accidentally cancel other independent choices. The UI must honestly describe remaining processing capability rather than reporting "all disabled" when an equivalent permission path still exists.
 
-Rút consent không đồng nghĩa tự xóa mọi dữ liệu, hủy mọi giao dịch hoặc dừng mọi loại thông báo. Các luồng như thông báo trạng thái đơn cần được phân loại và đánh giá theo chính sách riêng. Không được đổi nhãn một thông điệp ưu đãi thành thông báo vận hành chỉ để tiếp tục gửi sau khi người dùng đã tắt mục đích đó.
+Withdrawing consent does not mean automatically deleting all data, canceling all transactions, or stopping all notification types. Flows like order status notifications must be classified and evaluated under separate policies. Do not relabel a promotional message as an operational notification merely to keep sending after the user disabled that purpose.
 
-Lịch sử quyết định và dữ liệu nghiệp vụ có vòng đời riêng. Giữ dữ liệu tối thiểu cần thiết để giải thích trạng thái, bảo vệ quyền truy cập và tránh xóa dấu vết khiến hệ thống không biết grant đã bị rút lại. Việc giữ lịch sử không tạo quyền tiếp tục sử dụng dữ liệu cho mục đích đã bị ngừng.
+Decision history and business data have distinct lifecycles. Retain the minimum data needed to explain state, protect access control, and avoid erasing traces that would leave the system unaware a grant was withdrawn. Retaining history does not grant permission to keep using data for a stopped purpose.
 
-## 11. Transaction, idempotency và cạnh tranh
+## 11. Transactions, idempotency, and concurrency
 
-### 11.1. Áp dụng một quyết định
+### 11.1. Applying a decision
 
-Luồng ghi tham chiếu trong một cơ sở dữ liệu có thể là:
+A reference write flow in a single database might be:
 
 ```text
 BEGIN TRANSACTION
-  Xác thực và kiểm tra quyền quyết định cho subject/tenant.
-  Khóa bản ghi điều khiển consent ổn định của subject trong phạm vi.
-  Phân xử commandId và dấu vân tay nội dung.
+  Authenticate and check decision authorization for subject/tenant.
+  Lock the subject's stable consent control record within scope.
+  Arbitrate commandId and content fingerprint.
 
-  Nếu lệnh đã có: trả thông tin lệnh và trạng thái hiện tại được phép xem.
-  Nếu cùng commandId nhưng khác nội dung: từ chối xung đột.
+  If command already exists: return command info and authorized current state.
+  If same commandId but different content: reject with conflict.
 
-  Kiểm tra expectedControlVersion.
-  Kiểm tra đề nghị, lựa chọn, xác nhận và chuyển trạng thái.
-  Ghi quyết định, scope bất biến tương ứng và hiệu lực mới.
-  Tăng phiên bản điều khiển.
-  Ghi kết quả lệnh và outbox.
+  Verify expectedControlVersion.
+  Verify offer, choices, confirmation, and state transition.
+  Write decision, corresponding immutable scope, and new validity.
+  Increment control version.
+  Write command result and outbox.
 COMMIT
 ```
 
-Ràng buộc duy nhất hoặc cơ chế tương đương cần bảo vệ cả trường hợp `commandId` chưa tồn tại. Không dựa vào “đọc không thấy rồi insert” ở hai request cạnh tranh mà thiếu phân xử.
+A unique constraint or equivalent mechanism must also protect the case where `commandId` does not yet exist. Do not rely on "read not found then insert" across two concurrent requests without arbitration.
 
-Một lệnh đồng ý và một lệnh rút lại cùng dùng phiên bản cũ không nên âm thầm ghi đè nhau theo thứ tự ghi cuối. Kiểm tra phiên bản hoặc cơ chế phân xử tương ứng buộc bên dùng dữ liệu cũ phải đánh giá lại trạng thái mới.
+A consent command and a withdrawal command both using an old version must not silently overwrite each other in last-write-wins order. Version checks or corresponding arbitration force the party holding stale data to re-evaluate the new state.
 
-### 11.2. Retry lệnh cũ sau khi đã rút lại
+### 11.2. Retrying an old command after withdrawal
 
-Giả sử lệnh C1 đã tạo grant G1, sau đó C2 rút G1. Khi C1 được gửi lại vì client cũ retry, idempotency phải nhận diện rằng đó là lệnh đã xử lý; không chạy lại việc kích hoạt.
+Suppose command C1 created grant G1, and then C2 withdrew G1. When C1 is resent because an old client retried, idempotency must recognize it as an already-processed command; do not re-run activation.
 
-Phản hồi có thể cho biết C1 từng được chấp nhận và trạng thái hiện tại của G1 là đã rút lại. Không trả một snapshot `ACTIVE` cũ như thể đó là trạng thái hiện hành, khiến client hoặc downstream dùng nó làm quyền xử lý mới.
+The response can indicate that C1 was accepted earlier and that G1's current state is withdrawn. Do not return an old `ACTIVE` snapshot as if it were the current state, causing clients or downstream systems to treat it as new processing permission.
 
-Nếu hệ thống có nhiều grant, phiên bản điều khiển của subject dùng cho phân xử không thay thế revision riêng của từng grant. Một lần đổi lựa chọn khác có thể yêu cầu đánh giá lại snapshot, nhưng không có nghĩa mọi grant độc lập đều tự bị rút.
+If the system has multiple grants, a subject-level control version used for arbitration does not replace per-grant revisions. Changing another choice may require re-evaluating a snapshot, but does not mean all independent grants are automatically withdrawn.
 
-### 11.3. Cạnh tranh với một lần sử dụng dữ liệu
+### 11.3. Contention with a data usage operation
 
-Một luồng nguy hiểm:
+A dangerous flow:
 
 ```text
-T1: Worker đọc grant đang ACTIVE.
-T2: Người dùng rút lại; giao dịch commit.
-T3: Worker dùng kết quả T1 để cấp một quyết định xử lý mới.
+T1: Worker reads grant as ACTIVE.
+T2: User withdraws; transaction commits.
+T3: Worker uses T1 result to issue a new processing decision.
 ```
 
-Nếu yêu cầu là không cấp quyết định sử dụng mới sau khi rút lại có hiệu lực, chỉ đọc trước rồi ghi sau không đủ. Trong thiết kế cùng cơ sở dữ liệu, việc rút lại và việc cấp operation có thể cùng phân xử trên bản ghi điều khiển consent ổn định, với dữ liệu quyền được đọc ở mức nhất quán phù hợp.
+If the requirement is not to issue new usage decisions after withdrawal takes effect, reading first and writing later is insufficient. In a single-database design, withdrawal and operation issuance can both arbitrate on the stable consent control record, with permission data read at an appropriate consistency level.
 
-Nếu giao dịch cấp operation commit trước, operation thuộc nhóm đã được tiếp nhận trước thay đổi. Nếu giao dịch rút lại commit trước, lần cấp operation sau phải thấy trạng thái mới và bị ngăn khi không còn grant bao phủ. Bảo đảm cần phát biểu theo thứ tự quyết định bền vững, không theo đồng hồ client hoặc thứ tự request bắt đầu.
+If the operation-issuance transaction commits first, the operation belongs to the batch accepted prior to the change. If the withdrawal transaction commits first, subsequent operation issuance must see the new state and be blocked when no covering grant remains. Guarantees must be stated in terms of durable decision order, not client clocks or request start order.
 
-Transaction cục bộ không tự bao phủ một dịch vụ consent ở xa và cơ sở dữ liệu nghiệp vụ riêng. Khi tách hệ thống, phải thiết kế ranh giới cấp quyết định, cơ chế phiên bản và giới hạn độ trễ; không gọi hai request độc lập là một giao dịch nguyên tử.
+Local transactions do not automatically span a remote consent service and a separate business database. When systems are split, design decision-issuance boundaries, versioning mechanisms, and latency limits; do not call two independent requests an atomic transaction.
 
-## 12. Queue, cache và các lần sử dụng sau đó
+## 12. Queues, caches, and subsequent uses
 
-### 12.1. Đồng ý lúc tạo job không đủ cho mọi lần thực thi
+### 12.1. Consent at job creation is insufficient for all executions
 
-Một job gửi email có thể được tạo trước khi người dùng rút consent nhưng thực thi sau đó. Theo chính sách minh họa của bài, worker cần đánh giá lại trước khi cấp quyền thực hiện bước gửi. Job không được chỉ mang theo `consent=true` từ lúc tạo.
+An email-sending job may be created before the user withdraws consent but execute afterward. Under this lesson's illustrative policy, the worker must re-evaluate before granting permission to execute the send step. Jobs must not merely carry `consent=true` from creation time.
 
-Operation nên lưu các tham chiếu cần giải thích như subject, tenant, mục đích, nhóm dữ liệu, bên nhận, grant ID/revision, phiên bản quyết định và trạng thái. Chỉ truyền dữ liệu cần thiết tới consumer có đúng quyền; không phát dữ liệu đầy đủ sang một topic chung vì grant từng cho phép một mục đích khác.
+Operations should store explanatory references such as subject, tenant, purpose, data categories, recipient, grant ID/revision, decision version, and status. Pass only necessary data to properly authorized consumers; do not broadcast full data to a shared topic just because a grant once allowed another purpose.
 
-Các job đang chờ không còn đủ điều kiện có thể chuyển sang `BLOCKED_BY_CONSENT` hoặc bị hủy theo chính sách. Worker nhận lại cùng job không được tạo thêm tác động; cần khử trùng lặp theo operation ID và bảo vệ chuyển trạng thái.
+Pending jobs that no longer qualify can transition to `BLOCKED_BY_CONSENT` or be canceled per policy. Workers receiving the same job again must not create duplicate effects; deduplicate by operation ID and guard state transitions.
 
-### 12.2. Giới hạn của việc dừng tác động bên ngoài
+### 12.2. Limits of stopping external effects
 
-Kiểm tra ngay trước khi gửi vẫn có một khoảng cạnh tranh: consent có thể bị rút sau kiểm tra nhưng trước khi nhà cung cấp tạo tác động. Vì vậy, cần phân biệt:
+Checking right before sending still leaves a race window: consent may be withdrawn after the check but before the provider creates the effect. Therefore, distinguish:
 
-- Không cấp quyết định xử lý mới sau mốc hiệu lực theo ranh giới đã thiết kế.
-- Xử lý công việc đã được cấp trước đó theo chính sách trạng thái.
-- Khả năng hủy một yêu cầu đã gửi ra hệ thống bên ngoài.
+- Not issuing new processing decisions after the effective boundary per designed boundaries.
+- Handling previously issued work per state policy.
+- Capability to cancel a request already sent to an external system.
 
-Không thể suy ra rằng không có thông điệp nào tới sau mốc rút lại chỉ từ một câu `if (active)`. Nếu bên ngoài không hỗ trợ hủy hoặc phân xử tương ứng, hệ thống cần thừa nhận giới hạn, giảm khoảng trễ và đối soát công việc đang xử lý. Thông điệp đã gửi hoặc dữ liệu đã được tải không tự biến mất khi cập nhật trạng thái consent.
+One cannot conclude that no message arrives after withdrawal solely from an `if (active)` statement. If external parties do not support cancellation or corresponding arbitration, the system must acknowledge the limit, minimize latency, and reconcile in-flight work. Sent messages or downloaded data do not vanish when updating consent status.
 
-### 12.3. Cache phải xét phạm vi và độ mới
+### 12.3. Caches must account for scope and freshness
 
-Khóa cache cho quyết định cần phân biệt subject, tenant và các chiều sử dụng liên quan, cùng phiên bản trạng thái/chính sách. Cache chỉ theo `subjectId` có thể lấy quyết định cho email để cho phép SMS hoặc lấy quyền của cửa hàng A dùng tại B.
+Cache keys for decisions must distinguish subject, tenant, and relevant usage dimensions, along with state/policy version. A cache keyed only by `subjectId` might take an email decision to permit SMS or take Store A's permission for use at B.
 
-Đưa version vào khóa chưa đủ nếu caller vẫn có thể chọn hoặc tiếp tục dùng version cũ mà không kiểm tra nguồn đáng tin cậy. Cần cơ chế biết trạng thái hiện tại và độ trễ được chấp nhận. Với bước nhạy cảm đòi hỏi dừng cấp quyền mới ngay theo nguồn sự thật, cache cho phép đồng bộ trễ không cung cấp cùng bảo đảm.
+Putting version into the key is insufficient if callers can still pick or keep using an old version without checking the authoritative source. A mechanism is needed to know current state and acceptable staleness. For sensitive steps requiring immediate cessation of new permissions against the source of truth, caches allowing delayed sync do not provide the same guarantee.
 
-Sự kiện có thể đến lặp hoặc sai thứ tự. Consumer không được áp dụng sự kiện kích hoạt cũ sau sự kiện rút lại mới. Nếu sự kiện là snapshot đầy đủ, có thể quản lý theo version phù hợp; nếu là thay đổi từng phần, phải xử lý thứ tự hoặc phát hiện khoảng trống và đồng bộ lại để không mất một thay đổi độc lập.
+Events can arrive duplicated or out of order. Consumers must not apply an old activation event after a newer withdrawal event. If events are full snapshots, they can be managed by appropriate versioning; if partial deltas, handle ordering or detect gaps and resync so no independent change is lost.
 
-Khi nguồn trạng thái không hoạt động, không coi “không đọc được consent” là “đã đồng ý”. Với hành động yêu cầu consent, có thể tạm giữ công việc hoặc từ chối cấp quyết định mới. Hành vi dự phòng cần được xác định theo loại thao tác, đồng thời duy trì đường quản lý lựa chọn và phục hồi trạng thái phù hợp.
+When the state store is unavailable, do not treat "unable to read consent" as "consented". For consent-requiring actions, hold the work or refuse issuing new decisions. Fallback behavior must be defined per operation type while maintaining appropriate choice-management and state-recovery paths.
 
-## 13. Những lỗi mở rộng scope thường gặp
+## 13. Common scope-expansion bugs
 
-| Lỗi | Hậu quả | Kiểm soát cần có |
+| Bug | Consequence | Required control |
 |---|---|---|
-| Một boolean cho mọi consent | Mất mục đích, kênh và bên nhận | Grant và yêu cầu sử dụng có các chiều rõ ràng. |
-| Tin `subjectId` hoặc tenant do client khai | Quyết định thay người khác hoặc sang tổ chức khác | Xác thực, quyền đại diện và quyền đối tượng. |
-| Nhãn giao diện hẹp nhưng scope lưu rộng | Ghi nhận nhiều quyền hơn lựa chọn | Đề nghị có phiên bản, ánh xạ option phía server. |
-| Gộp riêng từng chiều của nhiều grant | Tạo tổ hợp chưa từng được chọn | So khớp trọn một hạng mục hoặc quy tắc kết hợp giữ quan hệ. |
-| Thêm trường hoặc đối tác vào cấu hình cũ | Grant cũ bị mở rộng âm thầm | Scope bất biến theo revision và đánh giá tương thích. |
-| Đổi purpose qua query hoặc header | Né chính sách consent | Phân loại mục đích từ nghiệp vụ đáng tin cậy. |
-| Token xác nhận dùng cho scope khác | Bỏ qua bước chấp nhận phạm vi mới | Ràng buộc subject, đề nghị, scope và thời hạn. |
-| Retry đồng ý cũ kích hoạt lại grant | Vô hiệu hóa việc rút lại | Idempotency, phiên bản và chuyển trạng thái hợp lệ. |
-| Chỉ rút một grant khi người dùng tắt cả mục đích | Một grant trùng khác tiếp tục cho phép | Thực thi đúng phạm vi yêu cầu rút lại và giải thích hiệu lực còn lại. |
-| Job giữ boolean lúc tạo | Vẫn xử lý sau thay đổi | Đánh giá lại ở điểm thực thi và chính sách công việc đang chạy. |
-| Cache quyết định thiếu chiều hoặc dùng version cũ | Cho phép sai kênh, bên nhận hoặc trạng thái | Khóa đúng ngữ cảnh và kiểm tra độ mới. |
-| Gọi dữ liệu dẫn xuất là ngoài scope một cách mặc định | Tiếp tục dùng dữ liệu liên quan cho mục đích khác | Phân loại dữ liệu và hành động dẫn xuất theo chính sách, không chỉ theo tên cột. |
+| One boolean for all consent | Loses purpose, channel, and recipient | Grants and usage requests with explicit dimensions. |
+| Trusting client-supplied `subjectId` or tenant | Decisions on behalf of others or across organizations | Authentication, delegation authority, and object authorization. |
+| Narrow UI label but broad stored scope | Records more permissions than chosen | Versioned offers, server-side option mapping. |
+| Merging individual dimensions across multiple grants | Creates combinations never chosen | Match whole item or combination rules preserving relationships. |
+| Adding fields or partners to old config | Old grants silently expanded | Immutable scopes per revision and compatibility evaluation. |
+| Changing purpose via query or header | Bypasses consent policy | Classify purpose from trusted business logic. |
+| Using confirmation token for another scope | Skips accepting the new scope | Bind subject, offer, scope, and expiration. |
+| Retrying old consent reactivates grant | Nullifies withdrawal | Idempotency, versioning, and valid state transitions. |
+| Withdrawing only one grant when user disables whole purpose | Another overlapping grant keeps allowing | Enforce exact withdrawal scope and explain remaining validity. |
+| Job holds boolean from creation time | Keeps processing after change | Re-evaluate at execution point and in-flight job policy. |
+| Decision cache missing dimensions or using stale version | Permits wrong channel, recipient, or state | Context-accurate keys and freshness checks. |
+| Treating derived data as outside scope by default | Keeps using related data for another purpose | Classify derived data and actions by policy, not just column names. |
 
-Hash email, mã tham chiếu hoặc một audience được tạo từ dữ liệu cá nhân không tự chứng minh rằng mọi ràng buộc mục đích đã hết áp dụng. Cần xác định dữ liệu và hành động thực sự, thay vì đổi cách biểu diễn để bỏ qua scope.
+Email hashes, reference codes, or audiences built from personal data do not prove all purpose constraints cease to apply. Identify the actual data and action rather than changing representation to bypass scope.
 
-## 14. Dấu vết và quan sát hiệu lực
+## 14. Traceability and observing validity
 
-Một lần cấp hoặc từ chối quyết định nên có đủ thông tin để đối soát:
+Each granted or denied decision should have enough information for reconciliation:
 
-- Operation ID, subject và tenant theo cách quản lý truy cập phù hợp.
-- Hành động, mục đích, kênh, nhóm dữ liệu và bên nhận được đánh giá.
-- Grant ID/revision hoặc mã lý do không có grant bao phủ.
-- Phiên bản schema, chính sách và trạng thái liên quan.
-- Thời điểm đánh giá và kết quả: cho phép, từ chối hoặc chờ xác minh.
+- Operation ID, subject, and tenant under appropriate access management.
+- Action, purpose, channel, data categories, and recipient evaluated.
+- Grant ID/revision or reason code for lack of covering grant.
+- Relevant schema, policy, and state versions.
+- Evaluation timestamp and outcome: allow, deny, or pending verification.
 
-Không cần sao chép email, số liên hệ hoặc toàn bộ nội dung xử lý vào audit chỉ để chứng minh đã có consent. Dùng tham chiếu và dữ liệu tối thiểu phục vụ kiểm chứng, bảo vệ cả log, event và hồ sơ quyết định.
+There is no need to copy emails, contact numbers, or full processed payloads into audits just to prove consent existed. Use references and minimal data for verification, protecting logs, events, and decision records alike.
 
-Các chỉ số có ích gồm số lần bị từ chối do sai chiều scope, job bị ngăn sau khi rút lại, độ trễ đồng bộ trạng thái, grant bị kích hoạt lại trái chuyển trạng thái và khoảng thời gian chờ khi nguồn consent gặp lỗi. Phân biệt truy cập màn hình quản lý consent với hành động sử dụng dữ liệu thực tế.
+Useful metrics include denials due to mismatched scope dimensions, jobs blocked after withdrawal, state sync lag, grants violating state-transition reactivation, and wait times when the consent source errors. Distinguish visits to consent management screens from actual data usage actions.
 
-Số grant `ACTIVE` lớn không chứng minh cơ chế đúng. Cần kiểm tra rằng mỗi hành động đã dùng đúng grant, các yêu cầu rút lại có hiệu lực thật và không có đường gọi khác bỏ qua chính sách.
+A high count of `ACTIVE` grants does not prove the mechanism is right. Verify each action uses the right grant, withdrawals take real effect, and no alternate call paths bypass policy.
 
-## 15. Kiểm thử tình huống tấn công logic
+## 15. Testing logic attack scenarios
 
-### 15.1. Ma trận phạm vi
+### 15.1. Scope matrix
 
-Với grant email ưu đãi của cửa hàng A, kiểm tra từng thay đổi độc lập:
+For Store A's promotional email grant, test each change independently:
 
-| Yêu cầu sử dụng | Kết quả cần xác minh |
+| Usage request | Outcome to verify |
 |---|---|
-| Đúng subject, email, mục đích, hành động, A và khoảng hiệu lực | Được xét cho phép sau khi các quyền và invariant khác đều đạt. |
-| Đổi sang SMS hoặc thêm số điện thoại | Không được bao phủ bởi grant email. |
-| Đổi bên nhận sang B | Không được tự cho phép. |
-| Giữ email nhưng đổi sang mục đích chưa được chọn | Không dùng lại grant cũ như quyền chung. |
-| Đổi subject hoặc tenant | Bị từ chối theo quyền và phạm vi. |
-| Đúng tại `validUntil` | Không còn hiệu lực theo quy ước khoảng thời gian đã chọn. |
-| Schema hoặc mã mục đích chưa biết | Không rơi về một quyền rộng hơn. |
-| Dùng bộ chọn dữ liệu hiện tại để lấy thêm dữ liệu tương lai | Theo đúng ngữ nghĩa đã được chọn, không tự mở rộng. |
+| Correct subject, email, purpose, action, A, and validity window | Considered allowed after other permissions and invariants pass. |
+| Switch to SMS or add phone number | Not covered by email grant. |
+| Switch recipient to B | Not automatically allowed. |
+| Keep email but switch to unselected purpose | Old grant not reused as blanket permission. |
+| Switch subject or tenant | Rejected per authorization and scope. |
+| Exactly at `validUntil` | No longer valid under chosen interval convention. |
+| Unknown schema or purpose code | Does not fall back to a broader permission. |
+| Use current-data selector to fetch future data | Follows exact selected semantics, does not self-expand. |
 
-Thêm bài kiểm tra G1 và G2 ở phần ghép grant: tổ hợp chưa được grant nào bao phủ phải bị từ chối. Với batch, kiểm tra cả dữ liệu thực sự được đọc và bên thực sự nhận, không chỉ metadata khai báo.
+Add tests for G1 and G2 from the grant-merging section: combinations not covered by any single grant must be rejected. For batches, verify both the data actually read and actual recipients, not just declared metadata.
 
-### 15.2. Quyền quyết định và bỏ qua bước
+### 15.2. Decision authority and step skipping
 
-- Đổi `subjectId`, tenant hoặc `offerId` sang đối tượng khác: không tạo grant trái quyền.
-- Người chỉ có quyền sửa hồ sơ gọi API consent thay khách hàng: không mặc nhiên được phép.
-- Client thêm option không có trong đề nghị hoặc gửi wildcard: từ chối hoặc xử lý theo hợp đồng hạn chế rõ ràng.
-- Request thiếu option mới: không tự bật option đó.
-- Dùng token xác nhận cũ cho đề nghị, contact hoặc scope khác: không kích hoạt.
-- Chưa hoàn tất xác nhận bổ sung mà job đã chạy: không được coi trạng thái chờ là `ACTIVE`.
+- Change `subjectId`, tenant, or `offerId` to another object: does not create unauthorized grants.
+- Someone with only profile-edit rights calls consent API on customer's behalf: not implicitly permitted.
+- Client adds an option absent from offer or sends wildcard: reject or handle per strict explicit contract.
+- Request omits new option: does not auto-enable that option.
+- Use old confirmation token for a different offer, contact, or scope: does not activate.
+- Job runs before additional confirmation completes: pending state must not count as `ACTIVE`.
 
-### 15.3. Đồng thời, retry và rút lại
+### 15.3. Concurrency, retries, and withdrawal
 
-1. Hai request cùng command và cùng nội dung: một quyết định tương ứng, không nhân bản grant hoặc bằng chứng nghiệp vụ.
-2. Cùng command nhưng khác lựa chọn: xung đột, không cập nhật ngầm phạm vi.
-3. Đồng ý và rút lại cùng dùng phiên bản cũ: có phân xử hoặc xung đột rõ ràng, không ghi đè mất quyết định.
-4. Retry lệnh đồng ý sau khi đã rút lại: không kích hoạt lại; phản hồi không trình bày snapshot cũ như trạng thái hiện tại.
-5. Giao dịch rút lại commit trước giao dịch cấp operation: operation cần consent không được tiếp nhận bằng trạng thái cũ trong mô hình nhất quán đã chọn.
-6. Operation commit trước khi rút lại: được xử lý theo chính sách công việc đã tiếp nhận; worker đánh giá lại ở bước được quy định.
-7. Sự kiện kích hoạt tới sau sự kiện rút lại: dữ liệu chiếu không lùi phiên bản.
-8. Rút mọi email ưu đãi khi có nhiều grant trùng phạm vi: không còn một grant cũ làm hành động vẫn được phép ngoài ý định.
+1. Two requests with same command and content: one corresponding decision, no duplicate grants or business evidence.
+2. Same command but different choice: conflict, no silent scope update.
+3. Consent and withdrawal both using old version: clear arbitration or conflict, no lost decision.
+4. Retry consent command after withdrawal: does not reactivate; response does not present stale snapshot as current state.
+5. Withdrawal transaction commits before operation-issuance transaction: consent-requiring operation must not be accepted using stale state in the chosen consistency model.
+6. Operation commits before withdrawal: handled per accepted-work policy; worker re-evaluates at specified step.
+7. Activation event arrives after withdrawal event: projection does not regress version.
+8. Withdraw all promotional emails when multiple overlapping grants exist: no old grant remains to unintentionally allow the action.
 
-Dùng điểm đồng bộ để tái hiện chính xác thứ tự giao dịch và kiểm tra trên cơ chế lưu trữ cần bảo vệ. Chỉ mock `isConsentActive()` trả true/false không bộc lộ lỗi cạnh tranh hay ghép sai phạm vi.
+Use synchronization points to deterministically reproduce transaction order and test against the storage mechanism being protected. Simply mocking `isConsentActive()` to return true/false does not reveal concurrency or scope-merging bugs.
 
-### 15.4. Các đường sử dụng dữ liệu khác
+### 15.4. Other data usage paths
 
-- Danh sách chiến dịch được tạo trước khi rút lại nhưng gửi sau: không dựa mãi vào snapshot boolean.
-- Export, API quản trị và consumer nền: cùng chính sách phạm vi tương ứng, không dùng quyền kỹ thuật để mở rộng dữ liệu.
-- Cache được tạo cho kênh email: không cho phép dùng tại SMS hoặc tenant khác.
-- Nguồn trạng thái không truy cập được: không tự chuyển sang cho phép.
-- Worker nhận job lặp: không tạo thêm tác động và không tái kích hoạt grant.
-- Dữ liệu hoặc bên nhận thực tế khác kế hoạch đã xét: phát hiện và ngăn việc sử dụng ngoài phạm vi.
+- Campaign list built before withdrawal but sent afterward: do not rely indefinitely on boolean snapshot.
+- Exports, admin APIs, and background consumers: apply corresponding scope policies; do not use technical privileges to broaden data.
+- Cache built for email channel: cannot be used for SMS or another tenant.
+- State store unreachable: do not default to allowing.
+- Worker receives duplicate job: creates no extra effects and does not reactivate grants.
+- Actual data or recipients differ from evaluated plan: detect and block out-of-scope usage.
 
-Kiểm tra trạng thái bền vững, dữ liệu thực sự được dùng, đích nhận và tác động cuối cùng. Một request có `consentId` hoặc một nhánh code đã gọi policy không đủ chứng minh consent scope được thực thi.
+Verify durable state, data actually used, destination, and final effect. A request carrying `consentId` or a code branch calling policy is insufficient to prove consent scope is enforced.
 
-## 16. Bài tập thiết kế
+## 16. Design exercise
 
-Một người dùng đã đồng ý nhận email ưu đãi từ cửa hàng A, nhưng chưa chọn SMS hoặc chia sẻ với B. Một job chiến dịch được xếp hàng. Sau đó người dùng tắt mọi email ưu đãi của A; đồng thời một callback xác nhận cũ và một request retry đồng ý tới hệ thống.
+A user agreed to receive promotional emails from Store A, but has not chosen SMS or sharing with B. A campaign job is queued. Later, the user disables all promotional emails from A; simultaneously, an old confirmation callback and a consent retry request arrive at the system.
 
-Hãy mô tả mô hình dữ liệu, điểm phân xử và cách xử lý cho các câu hỏi:
+Describe the data model, arbitration points, and handling for these questions:
 
-1. Scope phải có những chiều nào để job không tự thêm số điện thoại hoặc bên B?
-2. Request retry và callback cũ được ràng buộc thế nào để không kích hoạt lại lựa chọn đã rút?
-3. Nếu có hai grant cùng bao phủ email ưu đãi, hành động “tắt mọi email ưu đãi” thay đổi hiệu lực thế nào?
-4. Job đã tiếp nhận nhưng chưa gửi cần được đánh giá và chuyển trạng thái ở đâu?
-5. Nếu yêu cầu đã ra ngoài, hệ thống có thể bảo đảm điều gì và cần đối soát điều gì?
-6. Cache, outbox và consumer dùng phiên bản nào để không áp dụng trạng thái cũ?
-7. Bằng chứng tối thiểu nào giải thích được vì sao từng lần sử dụng đã được cho phép hoặc bị ngăn?
+1. Which dimensions must the scope contain so the job does not automatically add phone numbers or Party B?
+2. How are the retry request and old callback constrained so they do not reactivate the withdrawn choice?
+3. If two grants both cover promotional emails, how does "disable all promotional emails" change their validity?
+4. Where are accepted-but-unsent jobs evaluated and transitioned?
+5. If a request has already gone external, what can the system guarantee and what must it reconcile?
+6. Which version do caches, outboxes, and consumers use to avoid applying stale state?
+7. What minimal evidence explains why each single use was allowed or blocked?

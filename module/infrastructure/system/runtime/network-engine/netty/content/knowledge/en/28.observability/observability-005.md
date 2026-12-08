@@ -1,43 +1,43 @@
-# Số luồng, tác vụ chờ và độ trễ EventLoop trong Netty
+# Thread Count, Pending Tasks, and EventLoop Lag in Netty
 
-## 1. Vì sao cần quan sát ba tín hiệu này?
+## 1. Why Observe These Three Signals?
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, người học xây dựng client/server mạng bất đồng bộ sử dụng `EventLoop`, `Channel`, pipeline handler, codec TCP/UDP, `ByteBuf`, reference counting, backpressure, TLS và `EmbeddedChannel`. Ưu điểm quan trọng của Netty là một số ít luồng I/O có thể phục vụ rất nhiều Channel. Nhưng mô hình đó đòi hỏi các callback trên EventLoop hoàn tất nhanh, tránh chặn I/O và quản lý lượng tác vụ được xếp lịch.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, learners build asynchronous network clients and servers using `EventLoop`, `Channel`, pipeline handlers, TCP/UDP codecs, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel`. A key advantage of Netty is that a small number of I/O threads can serve a massive number of Channels. However, that model requires EventLoop callbacks to finish quickly, avoid blocking I/O, and keep scheduled task queues under control.
 
-Giả sử server WebSocket có 20.000 kết nối và bốn worker EventLoop. Một handler dùng JDBC blocking mất 400 ms trong `channelRead0()`. Dù JVM có nhiều CPU chưa sử dụng, một EventLoop không thể quay lại phục vụ các Channel khác trên cùng thread trong khoảng chờ JDBC. Các client có thể thấy Ping/Pong trễ, read timeout, response chậm và reconnect storm. Chỉ nhìn CPU trung bình hoặc số request/giây sẽ khó tìm ra vấn đề.
+Suppose a WebSocket server holds 20,000 connections across four worker EventLoops. One handler runs a blocking JDBC call taking 400 ms inside `channelRead0()`. Even if the JVM has plenty of idle CPU capacity, that EventLoop cannot return to serve other Channels on the same thread while blocked on JDBC. Clients may experience delayed Ping/Pong, read timeouts, slow responses, and reconnect storms. Looking only at average CPU or requests/sec makes the issue hard to diagnose.
 
-Ba nhóm chỉ số trả lời ba câu hỏi:
+Three metric groups answer three questions:
 
-1. **Số luồng (thread count):** Có bao nhiêu thread, thread thuộc vai trò nào, có tăng bất thường hay bị giữ lâu?
-2. **Tác vụ chờ (pending tasks):** Công việc đã được enqueue đang chờ trong EventLoop hoặc business executor bao nhiêu? Queue nào đang tăng?
-3. **Độ trễ EventLoop (scheduling lag):** Một callback được lên lịch cho thời điểm T nhưng thực sự bắt đầu trễ bao lâu?
+1. **Thread count:** How many threads exist, what role does each serve, and are counts growing abnormally or being held too long?
+2. **Pending tasks:** How much enqueued work is waiting in an EventLoop or business executor? Which queue is growing?
+3. **EventLoop scheduling lag:** If a callback was scheduled for time T, how late did it actually start?
 
-**Không chỉ số nào đủ một mình.** Một EventLoop đang chặn trong callback dài có thể có rất ít pending tasks; nhiều task queue của broker chưa được đưa vào Netty nên không nằm trong `pendingTasks()`; lag thấp nhưng DB chậm vẫn làm request p99 xấu.
+**No single metric suffices on its own.** An EventLoop blocked inside one long callback may show very few pending tasks; broker queues not yet submitted to Netty do not show up in `pendingTasks()`; low lag alongside a slow database still degrades request p99.
 
-Sau bài học, bạn có thể phân biệt thread I/O và thread nghiệp vụ; đo, giải thích và xuất metric queue/lag; cấu hình bounded executor; liên hệ EventLoop lag với GC, CPU, TLS, backpressure; viết test, dashboard và playbook xử lý sự cố.
+After this lesson, you will be able to distinguish I/O threads from business threads; measure, interpret, and export queue/lag metrics; configure bounded executors; relate EventLoop lag to GC, CPU, TLS, and backpressure; and write tests, dashboards, and incident playbooks.
 
-## 2. Sơ đồ các loại luồng trong một Netty server
+## 2. Diagram of Thread Types in a Netty Server
 
 ```mermaid
 flowchart TB
-    C["Nhiều TCP/WebSocket clients"] --> B["Boss EventLoopGroup<br/>accept kết nối"]
-    B --> W["Worker EventLoopGroup<br/>I/O và pipeline"]
-    W --> H["Handler nonblocking"]
-    H -->|"Tác vụ blocking / CPU dài"| E["Bounded business executor"]
+    C["Many TCP/WebSocket clients"] --> B["Boss EventLoopGroup<br/>accept connections"]
+    B --> W["Worker EventLoopGroup<br/>I/O and pipeline"]
+    W --> H["Nonblocking handler"]
+    H -->|"Blocking / long CPU task"| E["Bounded business executor"]
     E -->|"Completion"| W
-    H -->|"Async I/O"| D["DB/HTTP/broker async"]
-    D -->|"Kết quả"| W
+    H -->|"Async I/O"| D["Async DB/HTTP/broker"]
+    D -->|"Result"| W
 ```
 
-| Nhóm thread | Vai trò | Chỉ số quan sát chính |
+| Thread Group | Role | Primary Observability Metrics |
 | --- | --- | --- |
-| Boss EventLoop | Accept kết nối mới, đăng ký accepted Channel | Số executor, pending tasks, lag, accept/connect rate |
-| Worker EventLoop | Đọc/ghi socket, codec, pipeline callbacks, timer | Lag theo loop, pending tasks, số Channel, throughput |
-| Business worker pool | SDK blocking, CPU task hoặc xử lý tách EventLoop | Active threads, queue depth/wait, reject, execution time |
-| Async client/executor | Callback và I/O của dependency | In-flight, connection-pool wait, timeout |
-| JVM/internal threads | GC, JIT, logger, telemetry exporter, scheduler | JVM threads, GC pause, CPU, thread growth |
+| Boss EventLoop | Accept new connections, register accepted Channels | Executor count, pending tasks, lag, accept/connect rate |
+| Worker EventLoop | Socket read/write, codecs, pipeline callbacks, timers | Per-loop lag, pending tasks, Channel count, throughput |
+| Business worker pool | Blocking SDKs, CPU tasks, or work offloaded from EventLoop | Active threads, queue depth/wait, rejections, execution time |
+| Async client/executor | Dependency I/O and callbacks | In-flight requests, connection-pool wait, timeouts |
+| JVM/internal threads | GC, JIT, loggers, telemetry exporters, schedulers | JVM threads, GC pauses, CPU, thread growth |
 
-Ví dụ cấu hình thread count chủ động:
+Example of explicit thread-count configuration:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -51,35 +51,35 @@ ServerBootstrap bootstrap = new ServerBootstrap()
         .group(boss, workers)
         .channel(NioServerSocketChannel.class);
 
-// Còn cần childHandler(...), option(...) và bind(...).
-// Shutdown cả hai group bằng shutdownGracefully().
+// Still requires childHandler(...), option(...), and bind(...).
+// Shut down both groups with shutdownGracefully().
 ```
 
-Ví dụ có một boss và bốn worker theo cấu hình, **không có nghĩa JVM chỉ có năm thread**. Pool có thể tạo thread khi cần; JVM còn thread GC/JIT; ứng dụng có thể tạo worker pool, client HTTP, log async. Mặc định số EventLoop thread phụ thuộc phiên bản Netty và cấu hình runtime; không giả định “luôn luôn bằng số CPU”.
+Configuring one boss and four workers **does not mean the JVM only has five threads**. Pools may spawn threads on demand; the JVM runs GC/JIT threads; the application may create worker pools, HTTP clients, and async loggers. Default EventLoop thread counts depend on Netty version and runtime settings; do not assume "always equals CPU count."
 
-**EventLoop không phải một thread cho mỗi Channel.** Một worker có thể xử lý nhiều Channel. Trong đường inbound thông thường, callback của một Channel được thực thi tuần tự trên EventLoop của nó. Nếu callback blocking, nhiều Channel chia sẻ loop bị ảnh hưởng, kể cả khi các client đó không gọi downstream chậm.
+**An EventLoop is not one thread per Channel.** One worker serves many Channels. On the standard inbound path, callbacks for a given Channel execute sequentially on its assigned EventLoop. If a callback blocks, every Channel sharing that loop stalls, even clients not calling the slow dependency.
 
-### 2.1. Chọn số luồng dựa trên workload
+### 2.1. Choosing Thread Counts Based on Workload
 
-Yếu tố cần cân nhắc: CPU thực được cấp trong container, tỷ lệ TLS/codec/JSON, số kết nối hoạt động, tần suất bytes/messages, tỷ lệ task offload, chi phí scheduling và số replica. Tăng worker từ 4 lên 32 không sửa một truy vấn JDBC blocking trong handler; đôi khi còn tăng số lời gọi đồng thời vào dependency đang quá tải. Quyết định tuning cần load test và telemetry.
+Factors to consider include actual container CPU allocation, TLS/codec/JSON cost, active connection count, byte/message frequency, task offload ratio, scheduling overhead, and replica count. Increasing workers from 4 to 32 will not fix a blocking JDBC query in a handler; it can even increase concurrent load against an already overloaded dependency. Tuning decisions require load testing and telemetry.
 
-## 3. Các loại thời gian chờ thường bị nhầm
+## 3. Commonly Confused Wait Times
 
-| Chỉ số | Từ đâu đến đâu? | Giải thích |
+| Metric | From Where to Where? | Explanation |
 | --- | --- | --- |
-| **EventLoop scheduling lag** | Deadline task đã lên lịch → callback thực sự bắt đầu | Loop không được chạy đúng hạn |
-| **Executor queue wait** | Task được nhận → worker bắt đầu chạy | Backlog ở business pool |
-| **Task execution duration** | Task bắt đầu → task hoàn thành | CPU hoặc blocking time của công việc |
-| **Business latency** | Request được nhận → xử lý/phản hồi hoàn tất | SLO nghiệp vụ đầu-cuối |
-| **Downstream latency** | Bắt đầu gọi API/DB → completion | Dependency có chậm không |
-| **Outbound write latency** | Gọi write → Netty write future hoàn tất | Áp lực pipeline/socket |
-| **Client ACK latency** | Server gửi dữ liệu → client xác nhận xử lý | Tốc độ tiêu thụ nghiệp vụ phía peer |
+| **EventLoop scheduling lag** | Scheduled task deadline → callback actually starts | The loop could not run on time |
+| **Executor queue wait** | Task submitted → worker starts executing | Backlog in the business pool |
+| **Task execution duration** | Task starts → task finishes | CPU or blocking time of the work |
+| **Business latency** | Request received → processing/response completes | End-to-end business SLO |
+| **Downstream latency** | API/DB call starts → completion | Whether a dependency is slow |
+| **Outbound write latency** | Write called → Netty write future completes | Pipeline/socket pressure |
+| **Client ACK latency** | Server sends data → client confirms processing | Peer business consumption rate |
 
-Ví dụ: EventLoop lag 2 ms nhưng p99 request 5 giây có thể do database hoặc connection-pool wait. Ngược lại, một EventLoop lag 600 ms dù business response trung bình tốt cho thấy một nhóm Channel có nguy cơ heartbeat timeout. `ChannelFuture` ghi thành công không chứng minh ứng dụng peer đã xử lý bytes; nếu nghiệp vụ cần xác nhận, phải có app-level ACK.
+For example, 2 ms EventLoop lag with 5-second request p99 points to database or connection-pool waits. Conversely, 600 ms EventLoop lag despite healthy average business response times indicates a group of Channels is at risk of heartbeat timeouts. A successful write `ChannelFuture` does not prove the peer application processed the bytes; if business confirmation is required, implement an app-level ACK.
 
-## 4. Quan sát số luồng: JVM, Netty và executor nghiệp vụ
+## 4. Observing Thread Counts: JVM, Netty, and Business Executors
 
-JVM cung cấp `ThreadMXBean`:
+The JVM exposes `ThreadMXBean`:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -91,22 +91,22 @@ int daemonThreads = bean.getDaemonThreadCount();
 int peakThreads = bean.getPeakThreadCount();
 long totalStarted = bean.getTotalStartedThreadCount();
 
-// Ghi gauge/counter đúng loại, không in log trong EventLoop mỗi request.
+// Record proper gauges/counters; never log per request in the EventLoop.
 ```
 
-**Cách diễn giải:**
+**How to interpret:**
 
-- `getThreadCount()` là tổng thread sống của JVM, không phải số Netty worker.
-- `getPeakThreadCount()` giúp phát hiện thread count từng bùng lên, nhưng không cho biết hiện có bao nhiêu thread bận.
-- `getTotalStartedThreadCount()` có thể tăng kể cả khi số thread đang sống không đổi, cho thấy churn/tạo hủy luồng.
-- Thread sống không đồng nghĩa thread sử dụng CPU; có thể đang idle, blocked, waiting hoặc running.
+- `getThreadCount()` is total live JVM threads, not Netty worker count.
+- `getPeakThreadCount()` helps spot past thread spikes, but does not show how many threads are currently busy.
+- `getTotalStartedThreadCount()` can climb even when live thread count stays flat, revealing thread churn/creation-destruction.
+- Live threads are not necessarily consuming CPU; they may be idle, blocked, waiting, or running.
 
-Khi cần điều tra, kết hợp thread dump, profiler, CPU time nếu runtime hỗ trợ, GC pause, CPU throttling và metric per-executor. Đừng tạo thread dump liên tục trong EventLoop; thu thập có kiểm soát từ tooling vận hành.
+During investigations, correlate thread dumps, profilers, per-thread CPU time (if supported), GC pauses, CPU throttling, and per-executor metrics. Never take continuous thread dumps inside the EventLoop; collect them under controlled operational tooling.
 
-### 4.1. Số Channel không quyết định số thread
+### 4.1. Channel Count Does Not Determine Thread Count
 
 ```text
-20.000 Channel TCP/WSS
+20,000 TCP/WSS Channels
         |
         v
 4 EventLoop workers
@@ -117,11 +117,11 @@ Khi cần điều tra, kết hợp thread dump, profiler, CPU time nếu runtime
         +---- worker-3: ...
 ```
 
-Việc chia Channel tương đối đều về **số lượng** không đảm bảo đều về **chi phí xử lý**. Một Channel phát 10.000 messages/giây có thể nặng hơn hàng nghìn Channel idle. Vì vậy cần cả throughput/CPU theo loại handler và lag theo EventLoop.
+Distributing Channels evenly by **count** does not guarantee equal **processing load**. One Channel emitting 10,000 messages/sec can be heavier than thousands of idle Channels. Thus you need both throughput/CPU by handler type and per-EventLoop lag.
 
-## 5. Pending tasks là gì và không phải là gì?
+## 5. What Pending Tasks Are—and Are Not
 
-EventLoop phối hợp I/O với các task từ `execute(...)` và các callback/timer từ `schedule(...)`:
+An EventLoop interleaves I/O with tasks from `execute(...)` and callbacks/timers from `schedule(...)`:
 
 ```java
 channel.eventLoop().execute(() -> refreshSessionState());
@@ -131,7 +131,7 @@ channel.eventLoop().schedule(
         5, java.util.concurrent.TimeUnit.SECONDS);
 ```
 
-Với những EventLoop kế thừa `SingleThreadEventExecutor`, Netty 4.1 cung cấp `pendingTasks()`. Có thể lấy snapshot từ worker group:
+For EventLoops extending `SingleThreadEventExecutor`, Netty 4.1 exposes `pendingTasks()`. You can sample a snapshot across a worker group:
 
 ```java
 import io.netty.channel.EventLoopGroup;
@@ -147,7 +147,7 @@ public final class QueueSampler {
             if (executor instanceof SingleThreadEventExecutor) {
                 int pending =
                     ((SingleThreadEventExecutor) executor).pendingTasks();
-                // Demo: production chuyển thành gauge với loop ID ổn định.
+                // Demo: in production export as a gauge with a stable loop ID.
                 System.out.println("loop-" + index + ": " + pending);
             }
             index++;
@@ -156,19 +156,19 @@ public final class QueueSampler {
 }
 ```
 
-`System.out.println` trong ví dụ chỉ dành cho CLI/test; không log liên tục trong EventLoop. Exporter nên lấy mẫu nhẹ, theo chu kỳ vừa phải, không tạo một nhãn riêng cho mỗi Channel.
+`System.out.println` here is strictly for CLI/testing; never log continuously on the EventLoop. Exporters should sample lightly at moderate intervals without creating a separate label per Channel.
 
-**Giới hạn của chỉ số này:**
+**Limitations of this metric:**
 
-1. Không phải số request chưa trả response hay số Channel đang hoạt động.
-2. Không nhất thiết gồm toàn bộ scheduled tasks tương lai; cấu trúc queue phụ thuộc implementation.
-3. Không đo bytes đang nằm trong kernel socket, Netty outbound buffer, TLS hoặc queue ứng dụng.
-4. Không tính một task đang thực thi như một task còn đợi; một handler chạy 500 ms có thể khiến queue gần 0 nhưng lag cao.
-5. Là snapshot biến đổi đồng thời với producer/consumer; không nên kiểm tra đẳng thức tuyệt đối tại thời điểm tải cao.
+1. It is not the count of unanswered requests or active Channels.
+2. It does not necessarily include all future scheduled tasks; queue internals depend on the implementation.
+3. It does not measure bytes sitting in kernel sockets, Netty outbound buffers, TLS, or application queues.
+4. It does not count a currently executing task as pending; a handler stuck for 500 ms can show nearly 0 pending tasks yet high lag.
+5. It is a snapshot mutated concurrently by producers and consumers; never assert exact equalities under heavy load.
 
-Một anti-pattern là truy cập `Channel.unsafe()` để soi cấu trúc nội bộ vì mục đích metric. Hãy dùng public API và những metric được ứng dụng quản lý trực tiếp.
+Accessing `Channel.unsafe()` to inspect internal structures for metrics is an anti-pattern. Rely on public APIs and application-managed metrics.
 
-### 5.1. Những queue khác cần giám sát riêng
+### 5.1. Other Queues Requiring Separate Monitoring
 
 ```mermaid
 flowchart LR
@@ -181,32 +181,32 @@ flowchart LR
     O --> S["Socket send buffer"]
 ```
 
-Nếu worker ngoài liên tục xếp triệu task qua `channel.eventLoop().execute(...)`, queue EventLoop có thể tăng trước khi handler được chạy để kiểm tra quota. Bounded mailbox, demand/credit, hoặc admission **trước điểm schedule** là biện pháp đúng. `channel.isWritable()` phản ánh áp lực outbound chứ không phải số task EventLoop đang chờ.
+If an external worker continuously enqueues millions of tasks via `channel.eventLoop().execute(...)`, the EventLoop task queue can grow before the handler runs to check quotas. Bounded mailboxes, demand/credit, or admission **before the schedule point** are the proper safeguards. `channel.isWritable()` reflects outbound pressure, not pending EventLoop tasks.
 
-## 6. Đo EventLoop scheduling lag
+## 6. Measuring EventLoop Scheduling Lag
 
-Ta xếp lịch một callback nhẹ dự kiến chạy sau một khoảng thời gian cố định. Khi callback bắt đầu, đo chênh lệch giữa thời điểm thực tế và deadline:
+Schedule a lightweight callback expected to run after a fixed interval. When the callback starts, measure how much actual time exceeded the deadline:
 
 ```text
 scheduledAt = System.nanoTime()
 dueAt       = scheduledAt + intervalNanos
 
-Khi callback chạy:
+When the callback runs:
 actualAt    = System.nanoTime()
 lagNanos    = max(0, actualAt - dueAt)
 ```
 
-Ví dụ task cần chạy lúc T+100 ms nhưng thực tế chạy tại T+260 ms, lag quan sát được gần 160 ms. Phép đo chịu ảnh hưởng từ handler blocking, CPU-heavy code, GC pause, CPU throttling, task queue và độ phân giải timer. Nó **không tự khẳng định nguyên nhân**; cần đối chiếu CPU, GC và handler duration.
+For example, if a task is due at T+100 ms and runs at T+260 ms, observed lag is roughly 160 ms. The measurement reflects blocking handlers, CPU-heavy code, GC pauses, CPU throttling, task queues, and timer resolution. It **does not isolate the root cause by itself**; correlate with CPU, GC, and handler durations.
 
-Sử dụng `System.nanoTime()` để đo duration, không dùng `System.currentTimeMillis()` vì wall clock có thể thay đổi. Convert nanoseconds sang seconds/milliseconds thống nhất khi xuất metric. Không lập một timer đo lag cho **mỗi Channel**: một probe nhẹ cho **mỗi EventLoop** thường thích hợp hơn.
+Use `System.nanoTime()` for durations, never `System.currentTimeMillis()`, because wall clocks can jump. Convert nanoseconds consistently to seconds/milliseconds on export. Never create a lag timer **per Channel**: one lightweight probe **per EventLoop** is appropriate.
 
-### 6.1. Cần đo theo từng loop và cả toàn group
+### 6.1. Measure Both Per-Loop and Group-Wide
 
-Nếu ba EventLoop có lag 2 ms nhưng một EventLoop lag 500 ms, trung bình toàn group có thể che mất nhóm Channel bị ảnh hưởng. Nên có phân bố lag toàn nhóm và một tín hiệu phát hiện loop nóng như max lag gần nhất hoặc gauge gần nhất theo loop. Nhãn loop nên là ID ổn định có số lượng nhỏ, ví dụ `worker-0`, `worker-1`, không phải request ID hoặc Channel ID.
+If three EventLoops have 2 ms lag while one EventLoop has 500 ms lag, a group-wide average hides the affected Channels. Track both the group-wide lag distribution and a hot-loop indicator such as recent max lag or per-loop gauge. Loop labels must use a small, fixed ID set such as `worker-0`, `worker-1`, never request IDs or Channel IDs.
 
-## 7. Code: probe đo lag bất đồng bộ không chặn EventLoop
+## 7. Code: Nonblocking Asynchronous Lag Probe
 
-Lớp dưới đây sở hữu một timer theo mỗi EventLoop. Nó đặt lịch lần đo kế tiếp sau khi xử lý sample trước đó, nhờ vậy không tạo burst các task “bù lịch” sau một lần pause dài. Callback thu metric phải là thao tác **rất nhẹ**, không làm HTTP request, ghi file hay gọi logger đồng bộ.
+The class below owns one timer per EventLoop. It schedules the next measurement only after handling the previous sample, avoiding a burst of "catch-up" tasks after a long pause. The metric callback must be **extremely lightweight**, with no HTTP calls, file writes, or synchronous logging.
 
 ```java
 import io.netty.channel.EventLoop;
@@ -222,7 +222,7 @@ public final class EventLoopLagProbe {
     private final long periodNanos;
     private final LongConsumer metric;
 
-    // Chỉ sửa state này trên chính EventLoop.
+    // Mutate this state only on the EventLoop itself.
     private boolean running;
     private ScheduledFuture<?> scheduled;
 
@@ -267,8 +267,8 @@ public final class EventLoopLagProbe {
                 try {
                     metric.accept(lag);
                 } catch (RuntimeException instrumentationFailure) {
-                    // Không để lỗi metric ngăn EventLoop chạy tiếp.
-                    // Theo dõi exporter/metric failure ở subsystem khác.
+                    // Never let metric failures stop the EventLoop.
+                    // Track exporter/metric failures in a separate subsystem.
                 } finally {
                     if (running) scheduleNext();
                 }
@@ -290,22 +290,22 @@ public final class EventLoopLagProbe {
             try {
                 loop.execute(action);
             } catch (RejectedExecutionException shuttingDown) {
-                // Group đang shutdown; không xếp timer mới.
+                // Group is shutting down; do not schedule a new timer.
             }
         }
     }
 }
 ```
 
-**Những giới hạn của probe:**
+**Probe limitations:**
 
-1. Nó đo **scheduling lag của chính probe**, không đo thời gian từng handler hoặc p99 của request.
-2. Nếu EventLoop chặn một lần 700 ms, callback probe chờ qua khoảng đó sẽ ghi lag cao; không nhất thiết có đủ sample cho từng 100 ms bị bỏ lỡ.
-3. Độ chính xác phụ thuộc scheduler/timer OS, JVM và container. Cần hiệu chuẩn với baseline thực.
-4. Nếu exporter metric chậm mà được gọi đồng bộ từ probe, bản thân phép đo làm EventLoop chậm thêm; phải tách exporter.
-5. Khi shutdown, hủy probe trước khi shutdown group. Không có sample trong một khoảng thời gian có thể là exporter/scrape lỗi, không nhất thiết là lag bằng 0.
+1. It measures **scheduling lag of the probe itself**, not individual handler duration or request p99.
+2. If an EventLoop blocks once for 700 ms, the delayed probe callback records one high lag sample; it does not produce separate samples for every missed 100 ms tick.
+3. Accuracy depends on OS, JVM, and container scheduler/timer resolution. Calibrate against a real baseline.
+4. Calling a slow metric exporter synchronously from the probe makes measurement itself slow down the EventLoop; keep exporters decoupled.
+5. On shutdown, stop probes before shutting down the group. Missing samples over a period may indicate an exporter/scrape failure rather than zero lag.
 
-### 7.1. Gắn một probe cho từng worker EventLoop
+### 7.1. Attaching One Probe per Worker EventLoop
 
 ```java
 import io.netty.channel.EventLoop;
@@ -325,7 +325,7 @@ for (EventExecutor executor : workers) {
 
     EventLoopLagProbe probe = new EventLoopLagProbe(
             loop, 100, nanos -> {
-                // Hàm do ứng dụng cung cấp, ghi vào histogram đã tạo sẵn.
+                // Application-provided function recording into a pre-created histogram.
                 recordLagMetric(loopId, nanos);
             });
 
@@ -333,20 +333,20 @@ for (EventExecutor executor : workers) {
     probe.start();
 }
 
-// Khi shutdown:
+// On shutdown:
 // for (EventLoopLagProbe probe : probes) probe.stop();
 // workers.shutdownGracefully();
 ```
 
-`recordLagMetric` là hàm minh họa do adapter observability của ứng dụng định nghĩa. Có thể dùng Micrometer/OpenTelemetry với histogram hoặc recorder in-memory. Không đăng ký meter mới mỗi tick; giữ số label có giới hạn.
+`recordLagMetric` is an illustrative function defined by the application's observability adapter, such as Micrometer/OpenTelemetry histograms or an in-memory recorder. Never register new meters on every tick; keep labels bounded.
 
-### 7.2. Chu kỳ đo chọn thế nào?
+### 7.2. How to Choose the Sampling Period?
 
-Một probe mỗi 100 ms/loop cho khoảng 10 mẫu/giây/loop khi EventLoop khỏe. Chu kỳ quá thưa có thể bỏ sót đỉnh ngắn, chu kỳ quá dày tạo thêm scheduling và metric overhead. Thử 100–500 ms là một **điểm khởi đầu minh họa**, rồi kiểm tra chi phí thực và yêu cầu SLO. Một hệ thống đòi deadline rất thấp có thể chọn chu kỳ khác, nhưng phải đo độ phân giải timer và overhead của instrumentation.
+One probe every 100 ms per loop produces roughly 10 samples/sec/loop when healthy. Too sparse a period can miss brief spikes; too frequent a period adds scheduling and metric overhead. Starting at 100–500 ms is an **illustrative baseline**, then evaluate actual overhead and SLO requirements. Systems with tight deadlines may choose another interval after measuring timer resolution and instrumentation cost.
 
-## 8. Quan sát worker pool: active threads, queue và thời gian chờ
+## 8. Observing Worker Pools: Active Threads, Queues, and Wait Time
 
-Khi ứng dụng offload JDBC blocking hoặc tính toán nặng, queue nghiệp vụ phải được giới hạn độc lập với Netty EventLoop. Ví dụ:
+When offloading blocking JDBC or heavy computation, business queues must be bounded independently of Netty's EventLoop. Example:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -359,11 +359,11 @@ ThreadPoolExecutor businessPool = new ThreadPoolExecutor(
         new ArrayBlockingQueue<>(64),
         new ThreadPoolExecutor.AbortPolicy());
 
-// 8 worker threads tối đa; 64 task chờ trong queue.
-// AbortPolicy giúp reject thay vì chặn EventLoop khi pool đầy.
+// Max 8 worker threads; 64 queued tasks.
+// AbortPolicy rejects rather than blocking the EventLoop when the pool is full.
 ```
 
-Các metric có thể lấy từ `ThreadPoolExecutor`:
+Metrics exposed by `ThreadPoolExecutor`:
 
 ```java
 int threads = businessPool.getPoolSize();
@@ -372,20 +372,20 @@ int queued = businessPool.getQueue().size();
 long completed = businessPool.getCompletedTaskCount();
 long scheduled = businessPool.getTaskCount();
 
-// Snapshot xấp xỉ vì executor đang được cập nhật đồng thời.
+// Approximate snapshots since the executor is updated concurrently.
 ```
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| `getPoolSize()` | Số thread hiện có | Không phải số thread đang bận |
-| `getActiveCount()` | Ước lượng thread đang chạy task | Snapshot biến đổi theo thời gian |
-| `getQueue().size()` | Số task đang chờ worker | Không bao gồm task đã bắt đầu chạy |
-| `getCompletedTaskCount()` | Tổng task đã hoàn tất | Không đủ để biết latency |
-| `getTaskCount()` | Ước lượng số task đã được executor nhận/lên lịch | Không thay thế counter request/reject |
+| `getPoolSize()` | Current thread count | Not the count of busy threads |
+| `getActiveCount()` | Approximate threads running tasks | Point-in-time snapshot |
+| `getQueue().size()` | Tasks waiting for a worker | Excludes tasks already running |
+| `getCompletedTaskCount()` | Total completed tasks | Insufficient to tell latency |
+| `getTaskCount()` | Approximate accepted/scheduled tasks | Does not replace request/rejection counters |
 
-**Cần thêm queue wait và execution time**, vì queue 20 task có thể hoàn toàn bình thường nếu mỗi task mất 1 ms, nhưng nghiêm trọng nếu mỗi task chờ 5 giây.
+**Also measure queue wait and execution time**, because 20 queued tasks is harmless at 1 ms per task, yet severe if each task waits 5 seconds.
 
-### 8.1. Wrapper đo queue wait bằng đồng hồ đơn điệu
+### 8.1. Wrapper Measuring Queue Wait with a Monotonic Clock
 
 ```java
 import java.util.Objects;
@@ -424,75 +424,75 @@ public final class TimedExecutor implements Executor {
 }
 ```
 
-Code minh họa measurement; ứng dụng thật phải bảo đảm metric callback không ném lỗi làm thay đổi kết quả task và không làm việc blocking. Nếu delegate `execute()` từ chối trước khi nhận task, cần đếm **rejected tasks** riêng ở caller; task chưa có execution time.
+This illustrates measurement; real applications must ensure metric callbacks neither throw exceptions that alter task outcomes nor block. If `delegate.execute()` rejects before accepting a task, count **rejected tasks** separately at the caller; that task has no execution duration.
 
-### 8.2. Vì sao queue bounded và reject là dấu hiệu tốt?
+### 8.2. Why Bounded Queues and Rejections Are Healthy Signals
 
-Khi pool 8 worker + queue 64 đầy, cách xử lý an toàn thường là từ chối có kiểm soát, áp dụng backpressure hoặc trả response `BUSY` theo protocol. Nếu dùng queue vô hạn, triệu task có thể giữ heap/`ByteBuf` và gây OOM trước khi có cảnh báo rõ. Nếu dùng `CallerRunsPolicy` từ I/O EventLoop, task blocking có thể chạy trực tiếp trên EventLoop làm lag tăng đột biến.
+When an 8-worker + 64-queue pool fills up, safe behavior is controlled rejection, backpressure, or returning a protocol `BUSY` response. Unbounded queues can accumulate millions of tasks holding heap/`ByteBuf` memory and trigger OOM before clear warnings appear. Using `CallerRunsPolicy` from an I/O EventLoop executes blocking work directly on the EventLoop, spiking lag.
 
-**Không tự động tăng queue lên 100.000** để loại bỏ metric reject. Điều đó thường chỉ chuyển lỗi quá tải thành latency cực lớn và memory pressure. Cần xử lý nguyên nhân ở downstream, rate limit, quota per-client/global và deadline.
+**Never blindly raise queue size to 100,000** to silence rejection metrics. That merely converts overload errors into extreme latency and memory pressure. Fix the downstream root cause, rate limits, per-client/global quotas, and deadlines.
 
-## 9. Kết hợp ba tín hiệu để chẩn đoán
+## 9. Combining the Three Signals to Diagnose Issues
 
-| Quan sát | Giả thuyết cần xác minh |
+| Observation | Hypothesis to Verify |
 | --- | --- |
-| Lag cao, pending tasks tăng liên tục | Task được xếp nhanh hơn EventLoop xử lý hoặc có callback lâu |
-| Lag cao, pending tasks gần 0 | Một callback dài, blocking I/O, GC pause, CPU throttling |
-| Lag thấp, business pool queue tăng | Backend hoặc worker pool nghẽn; I/O vẫn phản hồi tốt |
-| Pool active gần max, queue tăng, reject tăng | Pool đã bão hòa, cần giảm admission/điều tra dependency |
-| JVM thread count tăng dù tải không đổi | Tạo pool mới liên tục, thread leak, lifecycle shutdown sai |
-| Channel unwritable nhiều nhưng lag thấp | Outbound/backpressure hoặc slow receiver, không nhất thiết nghẽn EventLoop |
-| Mọi loop cùng lag đột biến | GC stop-the-world, throttling, CPU contention hoặc task storm đồng loạt |
-| Một worker có lag rất cao, worker khác ổn | Hot Channel, CPU-heavy handler hoặc blocking callback cục bộ |
-| Business p99 cao nhưng lag/queue đều ổn | Remote API, DB locks, client ACK hoặc network latency |
+| High lag, pending tasks climbing steadily | Tasks enqueued faster than EventLoop drains them, or long callbacks |
+| High lag, pending tasks near 0 | One long callback, blocking I/O, GC pause, or CPU throttling |
+| Low lag, business pool queue growing | Backend or worker pool bottleneck; I/O remains responsive |
+| Pool active near max, queue growing, rejections up | Pool saturated; shed load/investigate dependencies |
+| JVM thread count rising at steady load | Repeated pool creation, thread leak, faulty shutdown lifecycle |
+| Many unwritable Channels yet low lag | Outbound/backpressure or slow receivers, not necessarily EventLoop congestion |
+| All loops lag simultaneously | Stop-the-world GC, CPU throttling, contention, or synchronized task storm |
+| One worker very high lag, others fine | Hot Channel, CPU-heavy handler, or localized blocking callback |
+| Business p99 high while lag and queues fine | Remote API, DB locks, client ACK, or network latency |
 
-Ví dụ 1:
+Example 1:
 
 ```text
-10:00:00  Database bắt đầu chậm.
+10:00:00  Database starts slowing down.
 10:00:03  Business pool active = 8/8, queue = 60/64.
-10:00:04  Pool rejects tăng.
-10:00:05  Business p99 tăng từ 200 ms lên 5 s.
-10:00:06  EventLoop lag vẫn dưới 5 ms.
+10:00:04  Pool rejections climb.
+10:00:05  Business p99 climbs from 200 ms to 5 s.
+10:00:06  EventLoop lag remains under 5 ms.
 ```
 
-Khả năng lớn: nghẽn ở backend/business pool, không phải số I/O thread quá ít. Cần đo DB latency, connection pool wait, retry, và chính sách admission.
+Likely cause: backend/business pool saturation rather than too few I/O threads. Inspect DB latency, connection pool wait, retries, and admission policy.
 
-Ví dụ 2:
+Example 2:
 
 ```text
-11:00:00  Deploy handler giải nén dữ liệu lớn trên EventLoop.
-11:00:02  worker-2 ghi lag 850 ms; các worker khác khoảng 3 ms.
-11:00:03  Channel trên worker-2 xuất hiện Ping/Pong timeout.
-11:00:04  Reconnect tăng, có thể làm tải tiếp tục dâng.
+11:00:00  Handler deployed that decompresses large payloads on the EventLoop.
+11:00:02  worker-2 records 850 ms lag; other workers ~3 ms.
+11:00:03  Channels on worker-2 experience Ping/Pong timeouts.
+11:00:04  Reconnects climb, potentially amplifying load further.
 ```
 
-Khả năng lớn: một đường xử lý nặng/không giới hạn trên worker-2. Cần CPU profiler, timing handler và kiểm tra frame/decompression limit; không chỉ tăng số EventLoop.
+Likely cause: heavy/unbounded work on worker-2. Run a CPU profiler, time handlers, and enforce frame/decompression limits instead of simply adding EventLoops.
 
-## 10. Metric nên là gauge, counter hay histogram?
+## 10. Should a Metric Be a Gauge, Counter, or Histogram?
 
-| Tên gợi ý | Kiểu | Nhãn nên dùng | Ý nghĩa |
+| Suggested Name | Type | Recommended Labels | Meaning |
 | --- | --- | --- | --- |
-| `jvm_threads_live` | Gauge | instance | JVM thread count hiện tại |
-| `netty_eventloop_pending_tasks` | Gauge | role, loop ID cố định | Task đang chờ theo EventLoop |
-| `netty_eventloop_lag_seconds` | Histogram | role, optional loop ID | Phân bố scheduling lag |
-| `netty_eventloop_lag_threshold_total` | Counter | role, threshold class | Số tick vượt ngưỡng |
-| `business_executor_active_threads` | Gauge | pool | Thread đang thực thi |
-| `business_executor_queue_depth` | Gauge | pool | Task chờ |
-| `business_executor_rejected_total` | Counter | pool, reason | Task bị từ chối |
-| `business_executor_queue_wait_seconds` | Histogram | pool, task class | Thời gian chờ worker |
-| `business_executor_duration_seconds` | Histogram | pool, task class | Task chạy bao lâu |
-| `netty_channels_active` | Gauge | listener | Số Channel active |
-| `netty_channels_unwritable` | Gauge | listener | Áp lực outbound |
-| `netty_write_completion_seconds` | Histogram | message class | Độ trễ hoàn tất write |
-| `jvm_gc_pause_seconds` | Runtime metric | cause | Thời gian JVM pause |
-| `container_cpu_throttled_total` | Counter theo nguồn | instance | Thời gian/lần throttling CPU |
+| `jvm_threads_live` | Gauge | instance | Current live JVM thread count |
+| `netty_eventloop_pending_tasks` | Gauge | role, fixed loop ID | Pending tasks per EventLoop |
+| `netty_eventloop_lag_seconds` | Histogram | role, optional loop ID | Scheduling lag distribution |
+| `netty_eventloop_lag_threshold_total` | Counter | role, threshold class | Ticks exceeding threshold |
+| `business_executor_active_threads` | Gauge | pool | Threads executing tasks |
+| `business_executor_queue_depth` | Gauge | pool | Queued tasks |
+| `business_executor_rejected_total` | Counter | pool, reason | Rejected tasks |
+| `business_executor_queue_wait_seconds` | Histogram | pool, task class | Worker queue wait duration |
+| `business_executor_duration_seconds` | Histogram | pool, task class | Task execution duration |
+| `netty_channels_active` | Gauge | listener | Active Channel count |
+| `netty_channels_unwritable` | Gauge | listener | Outbound pressure |
+| `netty_write_completion_seconds` | Histogram | message class | Write completion latency |
+| `jvm_gc_pause_seconds` | Runtime metric | cause | JVM pause duration |
+| `container_cpu_throttled_total` | Source-dependent Counter | instance | CPU throttling time/events |
 
-Tên này là **gợi ý thiết kế**, không phải Netty tự động cung cấp toàn bộ. Các public API của Netty và JVM được nối vào Micrometer/OpenTelemetry hoặc hệ thống metric trong ứng dụng. Không dùng request ID, Channel ID hay user ID như một label riêng ở mọi sample: cardinality sẽ rất lớn.
+These names are **design suggestions**, not built-in Netty metrics. Wire Netty and JVM public APIs into Micrometer/OpenTelemetry or your application metric system. Never attach request ID, Channel ID, or user ID as a label on every sample: cardinality will explode.
 
-### 10.1. Ví dụ với Micrometer
+### 10.1. Micrometer Example
 
-Nếu ứng dụng đã có Micrometer:
+If the application already uses Micrometer:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -512,77 +512,77 @@ EventLoopLagProbe probe = new EventLoopLagProbe(
 probe.start();
 ```
 
-`registry` và `loop` do ứng dụng cấp, dependency Micrometer phải có trong project. Recorder được khởi tạo **một lần**, sau đó ghi sample in-memory; không tạo histogram mới mỗi tick. Cách tính p95/p99 và đơn vị xuất ra phụ thuộc registry/backend và cấu hình metric.
+`registry` and `loop` are provided by the application, with Micrometer dependencies present. Register the recorder **once**, then record samples in-memory; never construct a new histogram per tick. How p95/p99 and exported units are computed depends on the registry/backend and meter configuration.
 
-### 10.2. Không làm telemetry trở thành nguyên nhân tạo lag
+### 10.2. Do Not Let Telemetry Become the Source of Lag
 
 ```java
-// Anti-pattern: KHÔNG chạy kiểu này trong EventLoop callback.
+// Anti-pattern: NEVER run code like this inside an EventLoop callback.
 String json = expensiveSerializeForLog(message);
 remoteHttpMetricsClient.sendSynchronously(json);
 Thread.sleep(10);
 ```
 
-Synchronous logs, exporter HTTP hoặc tạo stack trace lớn ở tốc độ cao có thể làm EventLoop lag. Exporter nên chạy bất đồng bộ trên thread riêng và dùng bounded queue; hệ thống giám sát cũng cần sampling/rate limit khi xảy ra lỗi hàng loạt.
+Synchronous logs, HTTP exporters, or generating large stack traces at high rates cause EventLoop lag. Exporters must run asynchronously on dedicated threads with bounded queues; monitoring also needs sampling/rate limits during error bursts.
 
-## 11. Liên hệ với Channel, TLS và backpressure
+## 11. Relationship to Channel, TLS, and Backpressure
 
-Một EventLoop có thể lag thấp nhưng client vẫn đọc response rất chậm. `Channel.isWritable()` cho biết trạng thái writability liên quan đến outbound pending bytes và các cờ khác, **không phải** số pending EventLoop tasks.
+An EventLoop can have low lag while clients still read responses very slowly. `Channel.isWritable()` indicates writability tied to outbound pending bytes and related flags, **not** pending EventLoop tasks.
 
 ```text
 EventLoop pendingTasks = 0
 Channel isWritable()   = false
 ```
 
-Điều đó có thể xảy ra khi TCP send buffer không thoát dữ liệu đủ nhanh. Ngược lại:
+This happens when the TCP send buffer cannot drain fast enough. Conversely:
 
 ```text
 EventLoop pendingTasks = 1000
 Channel isWritable()   = true
 ```
 
-Có thể callback từ ứng dụng đang xếp hàng nhưng transport chưa bị nghẽn. Vì vậy nên kết hợp `channelWritabilityChanged()`, `WriteBufferWaterMark`, outbound queue bytes, write future latency với event-loop lag.
+Application callbacks may be queueing up while the transport is not yet congested. Therefore, correlate `channelWritabilityChanged()`, `WriteBufferWaterMark`, outbound queued bytes, write future latency, and event-loop lag.
 
-TLS còn có CPU/buffer và deadline riêng: handshake, mã hóa TLS record và đóng `close_notify` có thể tăng tải. Khi handshake timeouts đồng loạt tăng, hãy xem TLS CPU, EventLoop lag, auth latency và connection storm trước khi đơn giản tăng timeout. Với HTTP/2, stream flow-control có thể hạn chế dữ liệu ngay cả khi Channel TCP còn writable.
+TLS also has its own CPU, buffer, and deadline demands: handshakes, TLS record encryption, and `close_notify` shutdowns add load. When handshake timeouts spike together, inspect TLS CPU, EventLoop lag, auth latency, and connection storms before merely raising timeouts. With HTTP/2, stream flow-control can throttle data even while the underlying TCP Channel remains writable.
 
-## 12. Nguyên nhân thường làm EventLoop lag tăng
+## 12. Common Causes of Rising EventLoop Lag
 
-### 12.1. Blocking I/O trong pipeline handler
+### 12.1. Blocking I/O in a Pipeline Handler
 
 ```java
-// SAI: chạy SDK database đồng bộ trên I/O EventLoop.
+// WRONG: running a synchronous database SDK on the I/O EventLoop.
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, Request request) {
-    Result result = jdbcClient.query(request); // Có thể chờ rất lâu.
+    Result result = jdbcClient.query(request); // May block for a long time.
     ctx.writeAndFlush(result);
 }
 ```
 
-Handler blocking làm các Channel chung EventLoop phải chờ. Thay bằng async client có callback hoặc offload sang bounded executor, không gọi `Future.get()`/`sync()` để đợi worker trên EventLoop. Nếu dependency chậm, metric downstream và worker queue phải phản ánh điều đó; EventLoop lag nên thấp khi offload đúng cách.
+A blocking handler stalls every Channel sharing that EventLoop. Replace it with an async client using callbacks or offload to a bounded executor—never call `Future.get()`/`sync()` to wait for a worker on the EventLoop. If a dependency is slow, downstream and worker-queue metrics should reflect it while EventLoop lag stays low when properly offloaded.
 
-### 12.2. CPU-heavy decoder/handler
+### 12.2. CPU-Heavy Decoders/Handlers
 
-JSON nesting sâu, regex có catastrophic backtracking, giải nén payload lớn, mã hóa TLS, thao tác mật mã hoặc vòng lặp xử lý một batch quá lớn đều có thể chiếm một callback dài. Giới hạn frame/size/nesting, chia việc thành batch hữu hạn và offload tác vụ CPU phù hợp; dùng CPU profiler và timing handler để xác định vị trí nóng.
+Deep JSON nesting, regexes with catastrophic backtracking, large payload decompression, TLS encryption, cryptographic operations, or huge batch loops can monopolize a single callback. Bound frame/size/nesting limits, process work in bounded batches, and offload heavy CPU tasks appropriately; use a CPU profiler and handler timing to locate hotspots.
 
-### 12.3. Timer và scheduled task storm
+### 12.3. Timer and Scheduled Task Storms
 
-Nếu 50.000 Channel đều đặt heartbeat đúng mỗi 30 giây, server có thể nhận một đỉnh callback đồng pha. Cân nhắc jitter, chia lịch hợp lý, gom công việc định kỳ khi phù hợp và chỉ tạo số task cần thiết. Đừng tự đặt timer lag cho từng Channel; một probe nhẹ cho mỗi EventLoop là đủ cho mục tiêu quan sát scheduling health.
+If 50,000 Channels all schedule heartbeats every 30 seconds in lockstep, the server can hit synchronized callback spikes. Use jitter, stagger schedules, coalesce periodic work where appropriate, and schedule only needed tasks. Never create a per-Channel lag timer; one lightweight probe per EventLoop suffices to monitor scheduling health.
 
-### 12.4. Đồng bộ ghi log hoặc exporter
+### 12.4. Synchronous Logging or Exporters
 
-Ghi stack trace liên tục, gọi remote logging HTTP blocking, format JSON lớn trong EventLoop hoặc quét heap khi có lỗi hàng loạt gây thêm lag. Dùng asynchronous logger có queue bounded, sampling và rate limiting; kiểm tra overhead observability khi load test.
+Repeatedly logging stack traces, making blocking remote HTTP logging calls, formatting huge JSON payloads on the EventLoop, or scanning the heap during error floods introduces lag. Use asynchronous loggers with bounded queues, sampling, and rate limiting; measure observability overhead during load tests.
 
-### 12.5. GC, CPU throttling và áp lực bộ nhớ
+### 12.5. GC, CPU Throttling, and Memory Pressure
 
-GC pause có thể làm tất cả EventLoop trễ cùng lúc. Khi container bị throttling, timer vẫn trễ ngay cả khi thread không gọi blocking API. Theo dõi GC duration/count, CPU utilization, throttled time, allocation rate, direct-memory pressure và số thread runnable. Không quy mọi lag spike cho lỗi của một handler.
+GC pauses stall all EventLoops simultaneously. Under container CPU throttling, timers fire late even when threads make no blocking calls. Track GC duration/count, CPU utilization, throttled time, allocation rate, direct-memory pressure, and runnable thread counts. Never blame every lag spike on a handler bug.
 
-### 12.6. Fan-out và outbound bão hòa
+### 12.6. Fan-Out and Outbound Saturation
 
-Broadcast tới nhiều nghìn Channel rồi `writeAndFlush()` từng message nhỏ có thể tiêu tốn nhiều callback, codec invocation và write attempts. Batch ở mức phù hợp, kiểm tra `isWritable()`, queue bounded và nhường EventLoop mỗi lượt. Khi peer không đọc, watermark chỉ báo pressure, **không cấm** ứng dụng tiếp tục write vô hạn.
+Broadcasting to thousands of Channels via per-message `writeAndFlush()` triggers heavy callback, codec, and write overhead. Batch appropriately, check `isWritable()`, bound queues, and yield the EventLoop between turns. When peers stop reading, watermarks only signal pressure—they **do not stop** an application from writing unboundedly.
 
-## 13. Đo thời gian handler mà không làm sai kết quả
+## 13. Measuring Handler Duration Without Skewing Results
 
-Ngoài scheduling lag, có thể gắn một handler đo thời gian xử lý đồng bộ của các handler phía sau trong pipeline.
+Beyond scheduling lag, you can add a handler that times synchronous execution of downstream handlers in the pipeline.
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -607,17 +607,17 @@ public final class InboundTimingHandler
             ctx.fireChannelRead(msg);
         } finally {
             long elapsed = Math.max(0L, System.nanoTime() - start);
-            recorder.accept(elapsed); // Chỉ ghi metric nhanh, không blocking.
+            recorder.accept(elapsed); // Fast metric recording only, nonblocking.
         }
     }
 }
 ```
 
-**Giới hạn:** phép đo này đo thời gian truyền sự kiện **đồng bộ** qua phần pipeline tiếp theo được gọi ngay trên stack đó. Nếu handler sau dispatch sang executor khác hoặc khởi tạo async request rồi return, nó **không** đo toàn bộ thời gian nghiệp vụ. Để đo request end-to-end phải gắn timestamp/correlation ID từ khi nhận request đến lúc completion theo hợp đồng. Với recorder có thể throw, production cần cách bảo vệ lỗi instrumentation để không biến một event hợp lệ thành lỗi chỉ vì metric thất bại.
+**Limitation:** this times **synchronous** event propagation through subsequent handlers executed on that call stack. If a downstream handler dispatches to another executor or initiates an async request and returns, it **does not** measure full business duration. For end-to-end request duration, track timestamps/correlation IDs from request admission to contract completion. If the recorder can throw, guard instrumentation errors in production so metric failures never turn valid events into failures.
 
-### 13.1. Offload đúng cách và đo queue wait
+### 13.1. Offloading Properly and Measuring Queue Wait
 
-Ví dụ rút gọn một handler có input `ByteBuf`:
+Abbreviated example of a handler accepting `ByteBuf` input:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -643,13 +643,13 @@ public final class OffloadedMessageHandler
             return;
         }
 
-        // Snapshot độc lập; SimpleChannelInboundHandler sẽ release inbound.
+        // Independent snapshot; SimpleChannelInboundHandler will release inbound.
         byte[] copy = new byte[inbound.readableBytes()];
         inbound.getBytes(inbound.readerIndex(), copy);
 
         try {
             boundedWorkerPool.execute(() -> {
-                // Xử lý nghiệp vụ blocking/CPU trên worker, không trên EventLoop.
+                // Blocking/CPU business processing on worker, not EventLoop.
                 byte[] response = processBusiness(copy);
                 try {
                     ctx.executor().execute(() -> {
@@ -662,7 +662,7 @@ public final class OffloadedMessageHandler
                         }
                     });
                 } catch (RejectedExecutionException shuttingDown) {
-                    // EventLoop đã ngừng nhận task; bỏ response chưa được write.
+                    // EventLoop stopped accepting tasks; drop unwritten response.
                 }
             });
         } catch (RejectedExecutionException overloaded) {
@@ -671,82 +671,82 @@ public final class OffloadedMessageHandler
     }
 
     private static byte[] processBusiness(byte[] request) {
-        // Placeholder nghiệp vụ; production phải có error/deadline policy.
+        // Business placeholder; production needs error/deadline policies.
         return request;
     }
 }
 ```
 
-Đây là mẫu minh họa ranh giới thread, **chưa phải handler production hoàn chỉnh**: cần xử lý lỗi worker, callback bị hủy, order của response, quota per-channel/global và giới hạn số completion task đang chờ EventLoop. Bản thân `Executor` chỉ đảm bảo queue bounded nếu implementation bên dưới được cấu hình đúng; không nên dùng một queue vô hạn rồi gọi là đã offload an toàn. Nếu một worker trả response lớn, phải thêm response size/budget và backpressure. Handler không gọi `release()` trên inbound vì `SimpleChannelInboundHandler` mặc định auto-release; response `ByteBuf` được chuyển quyền sở hữu cho outbound pipeline khi write.
+This illustrates thread boundaries, **not a complete production handler**: production code still needs worker error handling, cancellation, response ordering, per-channel/global quotas, and bounds on completion tasks queued back to the EventLoop. `Executor` only guarantees a bounded queue if the underlying implementation is configured with one; never pair an unbounded queue and call offloading safe. If workers produce large responses, enforce response size/budgets and backpressure. The handler omits `release()` on inbound because `SimpleChannelInboundHandler` auto-releases by default; the response `ByteBuf` transfers ownership to the outbound pipeline on write.
 
-## 14. Dashboard: từ JVM tới trải nghiệm client
+## 14. Dashboards: From JVM to Client Experience
 
-Một dashboard hữu ích thường có bốn nhóm panel:
+An effective dashboard typically organizes four panel groups:
 
-### 14.1. EventLoop và Channel
+### 14.1. EventLoop and Channel
 
-- Lag p50, p95, p99 theo boss/worker.
-- Max lag gần nhất, pending tasks theo loop.
-- Số Channel active, số Channel unwritable và thời gian unwritable.
-- Bytes/messages inbound/outbound, connection và handshake rate.
+- Lag p50, p95, p99 across boss/workers.
+- Recent max lag, pending tasks per loop.
+- Active Channels, unwritable Channels, and unwritable duration.
+- Inbound/outbound bytes and messages, connection and handshake rates.
 
-### 14.2. Worker pool và downstream
+### 14.2. Worker Pool and Downstream
 
 - Pool size, active threads, queue depth, queue utilization.
 - Queue wait p95/p99, task execution p95/p99.
-- Rejected tasks/s, backend timeout, DB/HTTP connection-pool wait.
-- In-flight request, saturation theo dependency.
+- Rejected tasks/s, backend timeouts, DB/HTTP connection-pool wait.
+- In-flight requests, saturation per dependency.
 
-### 14.3. JVM và hạ tầng
+### 14.3. JVM and Infrastructure
 
 - Live/peak threads, CPU, CPU throttling.
-- Heap/direct memory, pooled allocator, allocation rate.
-- GC pause, file descriptors và socket count.
+- Heap/direct memory, pooled allocator stats, allocation rate.
+- GC pauses, file descriptors, and socket counts.
 - Event loop probe sample count/liveness, exporter errors.
 
-### 14.4. Đầu-cuối nghiệp vụ
+### 14.4. End-to-End Business
 
-- Request p50/p95/p99 và error rate.
+- Request p50/p95/p99 and error rate.
 - TLS handshake p95/p99, authentication latency.
-- Outbound write completion và application ACK latency.
-- Reconnect attempts, các session đã thật sự READY.
+- Outbound write completion and application ACK latency.
+- Reconnect attempts, sessions truly reaching READY.
 
-Nên vẽ các trục thời gian trên **cùng thang thời gian** để thấy mối liên hệ: ví dụ worker queue tăng trước business p99, hoặc CPU throttle tăng trước các spike lag đồng thời.
+Align all timelines on **the same time axis** so causal order stands out: e.g., worker queue climbing before business p99, or CPU throttling rising right before synchronized lag spikes.
 
-### 14.5. Một ví dụ diễn giải dashboard
+### 14.5. Example Dashboard Interpretation
 
-| Thời điểm | Worker active | Worker queue | EventLoop lag p99 | Business p99 |
+| Time | Worker active | Worker queue | EventLoop lag p99 | Business p99 |
 | --- | ---: | ---: | ---: | ---: |
 | 09:00 | 2/8 | 0 | 3 ms | 150 ms |
-| 09:05 | 8/8 | 60/64 | 4 ms | 2.500 ms |
-| 09:06 | 8/8 | 64/64 | 5 ms | 5.000 ms |
+| 09:05 | 8/8 | 60/64 | 4 ms | 2,500 ms |
+| 09:06 | 8/8 | 64/64 | 5 ms | 5,000 ms |
 | 09:10 | 3/8 | 3/64 | 3 ms | 250 ms |
 
-Đây là dữ liệu giả lập. Nó gợi ý backend/worker pool đang bão hòa trong khi EventLoop vẫn được scheduling đúng hạn. Tăng I/O threads không phải phản ứng ưu tiên; cần xem dependency, queue wait, retry và admission.
+This simulated data suggests backend/worker pool saturation while EventLoops continue scheduling on time. Adding I/O threads is not the priority fix; inspect dependencies, queue wait, retries, and admission.
 
-## 15. Đặt cảnh báo và SLO mà không báo động sai
+## 15. Setting Alerts and SLOs Without False Pages
 
-Một số ngưỡng **minh họa**, phải hiệu chỉnh theo baseline và SLO:
+**Illustrative** thresholds, to be calibrated against your baseline and SLOs:
 
-| Điều kiện | Hành động được gợi ý |
+| Condition | Suggested Action |
 | --- | --- |
-| Worker EventLoop lag p99 > 25 ms liên tục 5 phút | Kiểm tra GC, CPU, callback blocking |
-| Max lag > 200 ms lặp nhiều lần trong một phút | Tìm loop nóng/pauses/timer storm |
-| Pending tasks liên tục tăng 5 phút | Kiểm tra task producer và khả năng xử lý |
-| Business queue > 80% giới hạn 3 phút | Xem backend latency và worker pool saturation |
-| Rejects tăng kèm business p99 xấu | Áp dụng overload policy, điều tra downstream |
-| Live threads tăng dù tải ổn định | Kiểm tra thread leak/lifecycle của pool |
-| Nhiều Channel unwritable và memory pressure | Điều tiết producer, bounded queue và slow receiver |
+| Worker EventLoop lag p99 > 25 ms for 5 consecutive minutes | Check GC, CPU, and blocking callbacks |
+| Max lag > 200 ms repeatedly within one minute | Hunt for hot loops, pauses, or timer storms |
+| Pending tasks climbing steadily for 5 minutes | Check task producers and processing capacity |
+| Business queue > 80% capacity for 3 minutes | Inspect backend latency and worker pool saturation |
+| Rejections rising alongside bad business p99 | Enforce overload policy, investigate downstream |
+| Live threads climbing under steady load | Check for thread leaks / pool lifecycle bugs |
+| Many unwritable Channels and memory pressure | Throttle producers, bound queues, handle slow receivers |
 
-Không cảnh báo cứng vì **một tick lag cao đơn lẻ** nếu yêu cầu nghiệp vụ cho phép jitter; GC hoặc scheduler có thể tạo spike tạm thời. Với hệ thống real-time có deadline ngắn, cần ngưỡng mạnh hơn. Nên dùng phân vị, tỷ lệ samples vượt ngưỡng, khoảng thời gian kéo dài và service error rate.
+Do not page rigidly on **a single elevated lag tick** if business requirements tolerate minor jitter; GC or OS scheduling can create brief spikes. Real-time systems with tight deadlines require stricter thresholds. Prefer percentiles, threshold-exceedance ratios, sustained windows, and service error rates.
 
-**Sampling bias:** Probe mỗi 100 ms không bắt được mọi đoạn blocking ngắn nằm giữa hai tick. p99 của probe **không phải** p99 của mọi callback. Muốn biết handler nào chậm, đo execution duration/traces và dùng profiler khi cần.
+**Sampling bias:** A 100 ms probe cannot catch every short blocking call falling between ticks. Probe p99 **is not** the p99 of all callbacks. To identify slow handlers, measure execution durations/traces and run profilers when needed.
 
-## 16. Kiểm thử từ phép tính tới Netty thật
+## 16. Testing from Math to Real Netty
 
-### 16.1. Unit test công thức lag
+### 16.1. Unit Testing the Lag Formula
 
-Hàm `lagNanos()` trong `EventLoopLagProbe` có thể kiểm tra deterministically:
+`lagNanos()` in `EventLoopLagProbe` can be tested deterministically:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -762,9 +762,9 @@ class EventLoopLagProbeTest {
 }
 ```
 
-Test này chỉ kiểm tra phép toán, không chứng minh timer thật của Netty có độ chính xác nanoseconds. Với timing test, có thể trừu tượng hóa clock và scheduler để inject nguồn thời gian giả.
+This tests only the arithmetic; it does not prove real Netty timers achieve nanosecond precision. For timing tests, abstract the clock and scheduler to inject fake time.
 
-### 16.2. EmbeddedChannel kiểm thử task scheduling
+### 16.2. Testing Task Scheduling with EmbeddedChannel
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -800,77 +800,77 @@ class ScheduledHandlerTest {
 }
 ```
 
-`EmbeddedChannel` giúp kiểm tra thứ tự callback, scheduled task và cleanup ở handler, nhưng **không** mô phỏng network throughput, kernel selector, TCP congestion hoặc tình trạng CPU throttle/GC thực. Với số liệu EventLoop lag thật cần integration/load test dùng `NioEventLoopGroup`.
+`EmbeddedChannel` validates callback ordering, scheduled tasks, and handler cleanup, but **does not** simulate network throughput, kernel selectors, TCP congestion, or real CPU throttling/GC. Real EventLoop lag measurements require integration/load tests using `NioEventLoopGroup`.
 
-### 16.3. Ma trận kiểm thử quan sát
+### 16.3. Observability Test Matrix
 
-| Kịch bản | Tác động trong test | Metric kỳ vọng |
+| Scenario | Test Action | Expected Metrics |
 | --- | --- | --- |
-| Hàng nghìn Channel idle | Tăng kết nối nhưng không gửi data | Thread count ổn định tương đối; lag thấp |
-| Burst inbound hợp lệ | Gửi nhiều message cùng thời điểm | Pending tasks/lag có thể tăng rồi hồi phục |
-| Downstream chậm | Bounded worker pool có task chờ | Worker active/queue wait tăng; lag EventLoop thấp nếu offload đúng |
-| CPU-heavy handler | Tạo tải CPU có giới hạn | Lag tăng trên loop thực thi, handler duration cao |
-| GC pause trong test | Tạo allocation pressure có kiểm soát | GC duration và lag có thể tăng cùng lúc |
-| Client đọc rất chậm | Tạm ngừng đọc socket của client | Unwritable/write latency tăng, lag có thể thấp |
-| Worker pool đầy | Submit vượt thread+queue limit | Rejections tăng, queue không vượt cap |
-| Reconnect storm | Nhiều client quay lại sau outage | Accept/TLS lag, retry/reconnect metrics tăng |
-| Shutdown | Đóng Channel và EventLoopGroup | Probe dừng, timer và thread lifecycle sạch |
+| Thousands of idle Channels | Ramp connections without traffic | Thread count relatively stable; lag low |
+| Valid inbound burst | Send many messages simultaneously | Pending tasks/lag may spike then recover |
+| Slow downstream | Bounded worker pool has queued tasks | Worker active/queue wait climb; EventLoop lag stays low if offloaded properly |
+| CPU-heavy handler | Apply bounded CPU load | Lag rises on the executing loop; handler duration rises |
+| GC pause during test | Apply controlled allocation pressure | GC duration and lag rise together |
+| Very slow client reader | Pause client socket reads | Unwritable/write latency rise; lag may remain low |
+| Worker pool full | Submit beyond threads + queue capacity | Rejections rise; queue stays capped |
+| Reconnect storm | Many clients reconnect after outage | Accept/TLS lag and retry/reconnect metrics rise |
+| Shutdown | Close Channels and EventLoopGroup | Probes stop; timers and thread lifecycles clean |
 
-Không dùng `Thread.sleep()` bên trong một I/O handler production để “mô phỏng” mạng chậm. Trong môi trường test cô lập, có thể tạo workload có kiểm soát hoặc giả lập backend chậm trên worker pool, rồi so sánh telemetry với mức tải chuẩn. Khi thử nghiệm, phải có timeout và cleanup để tránh kẹt tiến trình test.
+Never put `Thread.sleep()` inside a production I/O handler to "simulate" slow networks. In isolated tests, generate controlled workloads or simulate slow backends on the worker pool, then compare telemetry against baseline. Always enforce test timeouts and cleanup so test processes never hang.
 
-### 16.4. Đo overhead của instrumentation
+### 16.4. Measuring Instrumentation Overhead
 
-Chạy cùng workload với/không có lag probe và metric ghi log; so sánh CPU, throughput, business p99, GC và memory. Ví dụ 100 EventLoop × probe mỗi 1 ms có thể tạo số lượng sample và histogram cập nhật lớn. Chu kỳ 100–500 ms chỉ là điểm khởi đầu, không bảo đảm phù hợp tất cả dịch vụ.
+Run identical workloads with and without lag probes and logging/metrics enabled; compare CPU, throughput, business p99, GC, and memory. For example, 100 EventLoops × 1 ms probes generate heavy sample and histogram update volume. A 100–500 ms interval is only a starting point, not guaranteed optimal for all services.
 
-## 17. Playbook điều tra khi lag tăng
+## 17. Investigation Playbook When Lag Rises
 
-1. **Xác nhận phạm vi:** một loop, một node hay toàn cụm? Boss hay worker? Có trùng với deploy, spike traffic hoặc GC không?
-2. **So queue theo đúng executor:** pending EventLoop tăng hay business pool queue tăng? Có queue ứng dụng/broker ngoài Netty không?
-3. **Kiểm tra CPU/GC/throttling:** có pause hoặc runnable threads bị tranh CPU?
-4. **Lấy thread dump/profiler có kiểm soát:** stack EventLoop đang chạy parser, JDBC, HTTP blocking call, synchronized lock, disk/log I/O hay vòng lặp fan-out?
-5. **Đối chiếu Channel traffic:** hot tenant, hot Channel, message rất lớn, TLS handshake nhiều hay Ping timers đồng pha?
-6. **Xem downstream:** DB/API response latency và connection-pool wait có tăng trước lag không?
-7. **Xem outbound:** `isWritable()`, queue bytes, write latency và slow receivers.
-8. **Giảm áp lực đúng tầng:** offload blocking task, giới hạn concurrency, bounded queue, giảm batch, sửa parser, tách pool hoặc điều chỉnh hạ tầng.
-9. **Xác minh sau sửa:** so sánh lag, pending, rejects, business p99, GC, CPU và error rate với baseline.
+1. **Confirm scope:** one loop, one node, or whole cluster? Boss or worker? Does it coincide with a deploy, traffic spike, or GC?
+2. **Check the right executor queues:** is EventLoop pending rising or business pool queue rising? Are there app/broker queues outside Netty?
+3. **Check CPU/GC/throttling:** are pauses occurring or runnable threads contending for CPU?
+4. **Take controlled thread dumps/profiles:** are EventLoop stacks in parsers, JDBC, blocking HTTP calls, synchronized locks, disk/log I/O, or fan-out loops?
+5. **Correlate Channel traffic:** hot tenants, hot Channels, huge messages, heavy TLS handshakes, or synchronized Ping timers?
+6. **Check downstream:** did DB/API latency and connection-pool wait climb before lag?
+7. **Check outbound:** `isWritable()`, queued bytes, write latency, and slow receivers.
+8. **Relieve pressure at the right layer:** offload blocking work, limit concurrency, bound queues, reduce batches, fix parsers, isolate pools, or scale infrastructure.
+9. **Verify after fixing:** compare lag, pending, rejections, business p99, GC, CPU, and error rates against baseline.
 
-Tăng số EventLoop thread **không nên là phản xạ đầu tiên**. Nếu root cause là một API blocking, tăng thread có thể che triệu chứng và đẩy nhiều cuộc gọi đồng thời hơn vào backend chậm. Nếu root cause là container CPU throttling, thêm thread còn có thể làm tranh CPU trầm trọng hơn.
+Increasing EventLoop thread count **should not be your first reflex**. If the root cause is a blocking API, adding threads masks symptoms while pushing even more concurrent calls onto a slow backend. If the root cause is container CPU throttling, adding threads worsens CPU contention.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Số luồng.** Server cấu hình `NioEventLoopGroup(1)` cho boss, `NioEventLoopGroup(8)` cho workers và pool nghiệp vụ 12 thread. Vì sao `ThreadMXBean.getThreadCount()` không nhất thiết bằng 21? Vì sao 50.000 Channel không cần 50.000 thread?
+**Exercise 1 — Thread counts.** A server configures `NioEventLoopGroup(1)` for boss, `NioEventLoopGroup(8)` for workers, and a 12-thread business pool. Why might `ThreadMXBean.getThreadCount()` not equal 21? Why don't 50,000 Channels require 50,000 threads?
 
-**Bài 2 — Chẩn đoán loop nóng.** Trong 10 phút, worker-3 lag p99 = 400 ms nhưng pending tasks khoảng 0–3; các worker khác dưới 5 ms. Đề xuất bốn giả thuyết và cách kiểm tra từng giả thuyết.
+**Exercise 2 — Diagnosing a hot loop.** For 10 minutes, worker-3 shows lag p99 = 400 ms while pending tasks stay at 0–3; other workers stay under 5 ms. Propose four hypotheses and how to test each.
 
-**Bài 3 — Executor queue.** Tạo `ThreadPoolExecutor` có 4 thread, queue 16 và `AbortPolicy`. Đo active threads, queue depth, queue wait và rejects khi chạy 100 yêu cầu. Giải thích nguy cơ dùng `CallerRunsPolicy`.
+**Exercise 3 — Executor queue.** Create a `ThreadPoolExecutor` with 4 threads, queue capacity 16, and `AbortPolicy`. Measure active threads, queue depth, queue wait, and rejections under 100 requests. Explain the danger of `CallerRunsPolicy`.
 
-**Bài 4 — Lag probe.** Thêm counter số tick lag vượt 50 ms và gauge last lag vào `EventLoopLagProbe`, nhưng không tạo meter mới mỗi tick. Viết unit test có clock giả để kiểm tra deadline và cơ chế stop.
+**Exercise 4 — Lag probe.** Add a counter for ticks exceeding 50 ms lag and a last-lag gauge to `EventLoopLagProbe`, without creating new meters per tick. Write a unit test with a fake clock to verify deadlines and `stop()`.
 
-**Bài 5 — Slow receiver.** EventLoop pending tasks = 0 nhưng một Channel có `isWritable() == false`. Giải thích hiện tượng và những metric/bounded queue cần có để bảo vệ bộ nhớ.
+**Exercise 5 — Slow receiver.** EventLoop pending tasks = 0 yet a Channel has `isWritable() == false`. Explain this state and which metrics/bounded queues are needed to protect memory.
 
-**Bài 6 — Upstream task flood.** Một broker đẩy 100.000 callback/giây qua `eventLoop.execute(...)`, trong khi handler chỉ xử lý 100/giây. Bạn phải đặt admission ở đâu để EventLoop task queue không tăng vô hạn?
+**Exercise 6 — Upstream task flood.** A broker pushes 100,000 callbacks/sec via `eventLoop.execute(...)`, while the handler processes 100/sec. Where must admission control live so the EventLoop task queue does not grow unboundedly?
 
-**Bài 7 — Dashboard.** Thiết kế dashboard gồm thread count, pending tasks, EventLoop lag, worker queue, GC, CPU throttling, TLS handshake, Channel unwritable, business p99. Diễn giải một sự cố dựa trên **ít nhất hai metric** có quan hệ thời gian.
+**Exercise 7 — Dashboard.** Design a dashboard covering thread counts, pending tasks, EventLoop lag, worker queues, GC, CPU throttling, TLS handshakes, unwritable Channels, and business p99. Explain an incident using **at least two time-correlated metrics**.
 
-### Gợi ý đáp án
+### Answer Hints
 
-- Bài 1: JVM còn GC/JIT/logger/other pools; thread có thể được tạo lazily; một EventLoop multiplex nhiều Channel.
-- Bài 2: callback blocking, CPU-heavy parser, thread scheduling, lock contention hoặc GC; xem profiler, thread dump, GC và traffic theo loop.
-- Bài 3: `CallerRunsPolicy` có thể chạy task blocking ngay trên EventLoop, gây lag.
-- Bài 4: `System.nanoTime()` đo duration; record metric nhẹ, timer ownership rõ ràng và dọn khi shutdown.
-- Bài 5: pendingTasks không đo outbound pending bytes; kiểm tra watermark/writability và producer queue.
-- Bài 6: đặt quota trước khi schedule task: bounded mailbox, demand hoặc credit upstream.
-- Bài 7: nếu worker queue tăng trước p99 trong khi lag thấp, ưu tiên điều tra downstream/business pool.
+- Exercise 1: JVM runs GC/JIT/loggers/other pools; threads may start lazily; one EventLoop multiplexes many Channels.
+- Exercise 2: blocking callback, CPU-heavy parser, OS thread scheduling, lock contention, or GC; inspect profiler, thread dumps, GC, and per-loop traffic.
+- Exercise 3: `CallerRunsPolicy` can run blocking tasks directly on the EventLoop, causing lag.
+- Exercise 4: `System.nanoTime()` for duration; lightweight recorder, clear timer ownership, clean shutdown.
+- Exercise 5: `pendingTasks` does not measure outbound pending bytes; inspect watermarks/writability and producer queues.
+- Exercise 6: enforce quotas before scheduling tasks: bounded mailboxes, demand, or upstream credit.
+- Exercise 7: if worker queue rises ahead of p99 while lag remains low, investigate downstream/business pool first.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Netty phục vụ nhiều Channel bằng số luồng I/O tương đối nhỏ, vì vậy ba tín hiệu **số luồng**, **pending tasks** và **EventLoop scheduling lag** phải được xem cùng nhau. Thread count phản ánh cấu trúc/lifecycle executor; pendingTasks phản ánh một loại backlog theo implementation; lag cho biết khả năng thực thi task đúng hạn.
+Netty serves many Channels with relatively few I/O threads, so **thread count**, **pending tasks**, and **EventLoop scheduling lag** must be read together. Thread count reflects executor structure and lifecycle; `pendingTasks` reflects one implementation-specific backlog; lag measures whether tasks run on schedule.
 
-Một hệ thống quan sát đáng tin cần phân biệt EventLoop queue với queue của worker, broker và outbound; đo lag bằng probe không blocking, giữ telemetry cardinality thấp và xác minh bằng integration test. Kết hợp GC/CPU, Channel writability và business p99 giúp tránh kết luận sai hoặc tăng luồng vô ích.
+Reliable observability distinguishes the EventLoop queue from worker, broker, and outbound queues; measures lag via nonblocking probes; keeps telemetry cardinality low; and validates behavior with integration tests. Combining GC/CPU, Channel writability, and business p99 avoids misdiagnosis and pointless thread inflation.
 
-Điều quan trọng nhất trong vận hành là biến số liệu thành hành động đúng tầng: **không block EventLoop, giới hạn backlog, đo queue wait, xử lý slow clients và bảo vệ các dependency**, thay vì chỉ xem số thread hoặc lượng CPU trung bình.
+Most importantly in operations, turn numbers into action at the right layer: **never block the EventLoop, bound backlogs, measure queue waits, handle slow clients, and protect dependencies**, instead of watching only thread counts or average CPU.
 
-### Tài liệu tham khảo
+### References
 
 - [Netty 4.1 API — EventLoop](https://netty.io/4.1/api/io/netty/channel/EventLoop.html).
 - [Netty 4.1 API — EventLoopGroup](https://netty.io/4.1/api/io/netty/channel/EventLoopGroup.html).

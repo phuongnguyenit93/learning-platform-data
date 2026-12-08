@@ -1,18 +1,18 @@
-# Tách cấu hình, định nghĩa tái sử dụng và luồng công việc chính trong Apache Ant
+# Separating Configuration, Reusable Definitions, and Main Workflow in Apache Ant
 
-Khi dự án còn nhỏ, một file `build.xml` có thể chứa tất cả: đường dẫn nguồn, thư mục đầu ra, classpath, các lệnh copy, biên dịch Java, kiểm thử và đóng gói. Cách viết này nhanh ở giai đoạn đầu, nhưng khi build có nhiều target, nhiều môi trường hoặc nhiều người bảo trì, việc thay đổi một thông số dễ kéo theo sửa mã XML ở nhiều nơi. Một đoạn lệnh bị sao chép nhiều lần còn có thể được cập nhật không đồng đều, gây ra kết quả khác nhau giữa các target.
+When a project is small, a single `build.xml` file can contain everything: source paths, output directories, classpaths, copy commands, Java compilation, testing, and packaging. This style is quick early on, but when a build grows to many targets, multiple environments, or multiple maintainers, changing one parameter can easily require editing XML in many places. Copied blocks of commands can also be updated unevenly, producing inconsistent results across targets.
 
-Với **Apache Ant**, nên phân tách ba trách nhiệm:
+With **Apache Ant**, three responsibilities should be separated:
 
-1. **Cấu hình:** các giá trị thay đổi theo dự án hoặc môi trường, chẳng hạn `src.dir`, `build.dir`, `dist.dir`, tên artifact và tùy chọn biên dịch.
-2. **Định nghĩa tái sử dụng:** các khối khai báo được nhiều nơi dùng lại, chẳng hạn `<path>`, `<fileset>`, `<patternset>`, `<macrodef>`, `<presetdef>` hoặc target chung.
-3. **Luồng công việc chính:** những target thể hiện thứ tự thực thi, ví dụ `clean → init → compile → resources → package`, trong đó `depends` diễn tả quan hệ phụ thuộc.
+1. **Configuration:** values that vary by project or environment, such as `src.dir`, `build.dir`, `dist.dir`, artifact names, and compiler options.
+2. **Reusable definitions:** declaration blocks reused in multiple places, such as `<path>`, `<fileset>`, `<patternset>`, `<macrodef>`, `<presetdef>`, or shared targets.
+3. **Main workflow:** targets representing execution order, such as `clean → init → compile → resources → package`, where `depends` expresses dependency relationships.
 
-Sự phân chia này giúp người đọc tìm đúng nơi cần sửa: đổi tên thư mục đầu ra trong cấu hình, đổi hành vi copy chung trong định nghĩa và đổi thứ tự các giai đoạn trong luồng công việc. Mục tiêu là giữ build **rõ ràng, tái sử dụng được và có thể dự đoán**, không phải tăng số lượng file một cách máy móc.
+This separation helps readers locate the exact place to edit: change an output directory name in configuration, adjust shared copy behavior in definitions, and modify stage order in the main workflow. The goal is to keep the build **clear, reusable, and predictable**, not to increase file count mechanically.
 
-## 1. Vì sao một `build.xml` lớn khó bảo trì?
+## 1. Why Is a Large `build.xml` Hard to Maintain?
 
-Xét ví dụ rút gọn:
+Consider this condensed example:
 
 ~~~xml
 <project name="legacy-demo" default="package" basedir=".">
@@ -44,27 +44,27 @@ Xét ví dụ rút gọn:
 </project>
 ~~~
 
-Cấu hình này bộc lộ một số vấn đề khi quy mô tăng:
+This configuration exposes several problems as scale increases:
 
-- Đường dẫn `build/classes` được lặp lại; nếu đổi thư mục output, phải sửa nhiều vị trí.
-- Hai target copy có cấu trúc gần giống nhau; muốn thay đổi quy tắc loại trừ file cần cập nhật ở nhiều nơi.
-- `package` mô tả công việc cuối cùng nhưng không tách riêng phần chuẩn bị đường dẫn đầu ra.
-- Classpath, tên artifact, phiên bản Java và tùy chọn môi trường có thể dần bị nhúng trực tiếp vào các task.
-- Người mới cần đọc một khối XML lớn để xác định cấu hình nào là đầu vào và target nào tạo kết quả cuối cùng.
+- The path `build/classes` is repeated; changing the output directory requires editing multiple locations.
+- Two copy targets have nearly identical structures; updating file exclusion rules requires updating multiple places.
+- `package` describes the final task without cleanly separating output path preparation.
+- Classpaths, artifact names, Java version, and environment options gradually get embedded directly inside tasks.
+- Newcomers must read a large XML block just to tell which configurations are inputs and which targets produce final outputs.
 
-Tách trách nhiệm cho phép thay đổi một phần mà ít tác động đến các phần còn lại. Tuy nhiên, không nên trừu tượng hóa mọi task đơn giản: một lệnh `<mkdir>` dùng đúng một lần có thể giữ trực tiếp trong target `init`.
+Separating responsibilities allows changing one part with minimal impact on the rest. However, do not over-abstract every simple task: a `<mkdir>` used only once can remain directly inside the `init` target.
 
-## 2. Mô hình tổ chức ba lớp
+## 2. The Three-Layer Organization Model
 
-Một cấu trúc gọn cho dự án Ant:
+A clean layout for an Ant project:
 
 ~~~text
 maintainable-ant/
-├── build.xml                    # Luồng công việc chính
+├── build.xml                    # Main workflow
 ├── config/
-│   └── build.properties         # Giá trị cấu hình
+│   └── build.properties         # Configuration values
 ├── ant/
-│   └── common.xml               # Định nghĩa dùng chung
+│   └── common.xml               # Shared definitions
 ├── src/
 │   └── main/
 │       ├── java/
@@ -72,65 +72,65 @@ maintainable-ant/
 │       │       └── Main.java
 │       └── resources/
 │           └── app.properties
-├── lib/                         # JAR phụ thuộc nếu dự án dùng
-└── out/                         # Output sinh ra, có thể xóa
+├── lib/                         # Dependency JARs if used by project
+└── out/                         # Generated outputs, safe to delete
     ├── build/
     └── dist/
 ~~~
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 flowchart TD
-    P[config/build.properties<br/>Giá trị cấu hình] --> B[build.xml<br/>Điều phối target]
-    D[ant/common.xml<br/>Path, macro, định nghĩa] --> B
+    P[config/build.properties<br/>Configuration values] --> B[build.xml<br/>Target orchestration]
+    D[ant/common.xml<br/>Paths, macros, definitions] --> B
     B --> T[clean, init, compile, resources, package]
-    T --> O[out/build và out/dist]
+    T --> O[out/build and out/dist]
 ~~~
 
-Trong cấu trúc này, `config/` và `ant/` chứa **đầu vào do nhóm phát triển bảo trì**. Thư mục `out/` chứa **kết quả được sinh ra**. Phân biệt hai loại thư mục rất quan trọng: không đặt file định nghĩa Ant bên trong thư mục mà target `clean` sẽ xóa.
+In this structure, `config/` and `ant/` contain **inputs maintained by the development team**. The `out/` directory contains **generated results**. Distinguishing these two folder types is critical: never place Ant definition files inside a directory that the `clean` target will delete.
 
-Thực tế dự án có thể dùng tên khác như `build-support/`, `build-logic/` hoặc `properties/`. Điều quan trọng là ý nghĩa và quyền sở hữu của từng phần rõ ràng.
+Real projects may use different names such as `build-support/`, `build-logic/`, or `properties/`. What matters is that the meaning and ownership of each part are clear.
 
-## 3. Tách giá trị cấu hình vào file properties
+## 3. Extracting Configuration Values into a Properties File
 
-Tạo `config/build.properties`:
+Create `config/build.properties`:
 
 ~~~properties
-# Cac duong dan tuong doi so voi basedir cua build.
+# Paths relative to the build basedir.
 src.dir=src/main/java
 resources.dir=src/main/resources
 lib.dir=lib
 
-# Chi chua output duoc sinh ra.
+# Contains only generated output.
 build.dir=out/build
 dist.dir=out/dist
 
-# Thong tin artifact va tuy chon chung.
+# Artifact details and common options.
 artifact.name=maintainable-demo.jar
 java.encoding=UTF-8
 ~~~
 
-File `.properties` phù hợp cho cấu hình dạng `key=value`. Có thể giữ chú thích và nhóm các property theo mục đích. Các giá trị đường dẫn này được dùng trong task Ant, thay vì lặp lại chuỗi đường dẫn tại từng nơi.
+A `.properties` file fits `key=value` configuration well. Comments can be kept and properties grouped by purpose. These path values are referenced in Ant tasks instead of repeating path strings in each location.
 
-Trong file chính, nạp bằng:
+In the main file, load it with:
 
 ~~~xml
 <property file="config/build.properties"/>
 ~~~
 
-Sau khi nạp, sử dụng biến theo cú pháp `${tên.property}`:
+Once loaded, reference variables with `${property.name}` syntax:
 
 ~~~xml
 <mkdir dir="${build.dir}"/>
 <mkdir dir="${dist.dir}"/>
 ~~~
 
-### Property trong Ant thường được gán một lần
+### Ant Properties Are Normally Assigned Once
 
-Một đặc điểm quan trọng của Ant là **property thông thường có tính bất biến sau khi được đặt**: lần khai báo sau không tự ghi đè giá trị đã có. Cơ chế này ảnh hưởng trực tiếp đến thứ tự nạp cấu hình.
+An important characteristic of Ant is that **ordinary properties are immutable once set**: later declarations do not automatically overwrite an existing value. This mechanism directly affects configuration loading order.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="property-order" default="show" basedir=".">
@@ -143,58 +143,58 @@ Ví dụ:
 </project>
 ~~~
 
-Ở đây `build.dir` được gán `out/custom` trước nên giá trị `build.dir=out/build` trong file properties không thay thế nó. Nếu muốn file properties cung cấp mặc định, hãy đặt việc nạp file ở vị trí phù hợp **trước những định nghĩa phụ thuộc vào nó**.
+Here `build.dir` is assigned `out/custom` first, so `build.dir=out/build` inside the properties file does not replace it. If you want the properties file to supply defaults, place the file load in an appropriate position **before definitions that depend on it**.
 
-### Ghi đè bằng tham số lệnh
+### Overriding via Command-Line Arguments
 
-Ant hỗ trợ truyền property qua `-D`:
+Ant supports passing properties via `-D`:
 
 ~~~bash
 ant -f build.xml -Dbuild.dir=out/ci-build package
 ~~~
 
-Giá trị truyền qua command line có độ ưu tiên phù hợp để tùy biến cấu hình build, và `<property file="..."/>` không tự ghi đè giá trị này. Nhờ đó một buildfile có thể dùng tại máy phát triển và CI với các thư mục output khác nhau mà không cần sửa mã XML.
+Values passed via the command line have the appropriate precedence to customize build configuration, and `<property file="..."/>` does not automatically overwrite them. Thus a single buildfile can run on developer machines and CI with different output directories without editing XML.
 
-Trên Windows PowerShell, nếu đường dẫn có dấu cách, đặt toàn bộ đối số property trong dấu nháy phù hợp, ví dụ:
+On Windows PowerShell, if a path contains spaces, wrap the entire property argument in quotes appropriately, for example:
 
 ~~~powershell
 ant -f build.xml "-Dbuild.dir=out/CI Build" package
 ~~~
 
-**Lưu ý về cấu hình dẫn xuất:** nếu `classes.dir` được định nghĩa từ `build.dir`, cần đặt `build.dir` trước thời điểm `classes.dir` được thiết lập. Vì Ant không tự cập nhật property đã gán, thay đổi `build.dir` sau đó không làm `classes.dir` tự tính lại. Ví dụ ở phần tiếp theo sẽ tính `classes.dir` khi file định nghĩa chung được import.
+**Note on derived configuration:** if `classes.dir` is defined from `build.dir`, `build.dir` must be set before `classes.dir` is evaluated. Because Ant does not automatically recompute already-assigned properties, changing `build.dir` afterward will not recalculate `classes.dir`. The example in the next section computes `classes.dir` when the shared definition file is imported.
 
-### Các loại giá trị nên đưa ra file cấu hình
+### Types of Values That Belong in Configuration Files
 
-| Nhóm | Ví dụ | Lý do |
+| Category | Examples | Reason |
 |---|---|---|
-| Thư mục | `src.dir`, `resources.dir`, `build.dir`, `dist.dir` | Dễ đổi bố cục dự án, môi trường CI |
-| Artifact | `artifact.name` | Không phải sửa trực tiếp task đóng gói |
-| Công cụ | Tùy chọn compiler, encoding, path đến công cụ phụ trợ | Tập trung các giá trị thay đổi |
-| Chế độ build | Cờ bật/tắt phần việc có kiểm soát | Dễ quan sát cấu hình thực tế |
-| Môi trường | Đường dẫn cục bộ, endpoint thử nghiệm | Tách các giá trị phụ thuộc môi trường |
+| Directories | `src.dir`, `resources.dir`, `build.dir`, `dist.dir` | Easy to adapt project layout and CI environments |
+| Artifacts | `artifact.name` | Avoid editing packaging tasks directly |
+| Tooling | Compiler options, encoding, paths to helper tools | Centralize varying values |
+| Build modes | Controlled flags enabling/disabling sections of work | Easy to inspect effective configuration |
+| Environment | Local paths, test endpoints | Isolate environment-dependent values |
 
-Không nên commit mật khẩu, token hay khóa bí mật vào file properties trong repository. Với giá trị nhạy cảm, sử dụng cơ chế truyền bí mật của môi trường chạy hoặc CI, đồng thời tránh in giá trị qua `<echo>`.
+Do not commit passwords, tokens, or secret keys into properties files in the repository. For sensitive values, use the secret-injection mechanism of the runtime or CI environment, and avoid printing values with `<echo>`.
 
-## 4. Tập trung các định nghĩa tái sử dụng vào `ant/common.xml`
+## 4. Centralizing Reusable Definitions in `ant/common.xml`
 
-Tạo `ant/common.xml`:
+Create `ant/common.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-common">
 
-    <!-- Gia tri dan xuat: su dung property da nap tu build.xml. -->
+    <!-- Derived value: uses property already loaded by build.xml. -->
     <property name="classes.dir"
               location="${build.dir}/classes"/>
 
-    <!-- Path dung chung cho cac task can dependency Java. -->
+    <!-- Shared path for tasks requiring Java dependencies. -->
     <path id="compile.classpath">
         <fileset dir="${lib.dir}"
                  includes="**/*.jar"
                  erroronmissingdir="false"/>
     </path>
 
-    <!-- Mot thao tac copy co tham so, co the goi nhieu lan. -->
+    <!-- Parameterized copy operation, callable multiple times. -->
     <macrodef name="copy-resource-tree">
         <attribute name="from"/>
         <attribute name="to"/>
@@ -210,33 +210,33 @@ Tạo `ant/common.xml`:
 </project>
 ~~~
 
-File này định nghĩa ba thành phần phục vụ tái sử dụng:
+This file defines three reusable components:
 
-1. **`classes.dir`:** giá trị dẫn xuất từ thư mục output; chỉ cần thay đổi `build.dir` là mọi task dùng `classes.dir` đều nhận đường dẫn tính theo cùng nguồn.
-2. **`compile.classpath`:** một tham chiếu `id` đến tập JAR trong `lib.dir`; các task Java có thể dùng lại bằng `refid`.
-3. **`copy-resource-tree`:** một macro có hai tham số `from` và `to`, bao gồm quy tắc bỏ qua file `.tmp`. Những nơi cần copy không phải chép lại toàn bộ cấu trúc `<copy>`.
+1. **`classes.dir`:** a derived value built from the output directory; changing `build.dir` updates every task using `classes.dir` from a single source.
+2. **`compile.classpath`:** an `id` reference to the JAR set in `lib.dir`; Java tasks can reuse it via `refid`.
+3. **`copy-resource-tree`:** a macro taking two parameters `from` and `to`, including the rule to exclude `.tmp` files. Call sites do not have to duplicate the entire `<copy>` block.
 
-Thuộc tính `erroronmissingdir="false"` giúp `fileset` của classpath không báo lỗi nếu thư mục `lib` chưa được tạo vì dự án chưa có JAR phụ thuộc. Nếu dự án yêu cầu nhất định phải có thư mục này, nên bỏ cơ chế cho phép thiếu và báo lỗi rõ ràng.
+The `erroronmissingdir="false"` attribute keeps the classpath `fileset` from failing if the `lib` directory has not been created yet because the project has no dependency JARs. If the project strictly requires that directory to exist, remove the missing-directory tolerance and fail explicitly.
 
-### `${property}` và `@{attribute}` khác nhau thế nào?
+### How Do `${property}` and `@{attribute}` Differ?
 
-Đây là hai cách tham chiếu có mục đích khác nhau:
+These are two reference syntaxes with different purposes:
 
-- `${build.dir}` là property của Ant project, được nạp/tạo theo quy tắc property của Ant.
-- `@{from}` là **attribute của `macrodef`**, lấy giá trị tại từng lần gọi macro.
+- `${build.dir}` is an Ant project property, loaded/created according to Ant property rules.
+- `@{from}` is an **attribute of `macrodef`**, taking its value per macro invocation.
 
-Khi gọi:
+When invoked:
 
 ~~~xml
 <copy-resource-tree from="src/main/resources"
                     to="out/build/classes"/>
 ~~~
 
-Ant thay `@{from}` và `@{to}` theo lời gọi đó. Cùng một macro có thể dùng cho cặp thư mục khác mà không cần đổi property toàn cục.
+Ant substitutes `@{from}` and `@{to}` for that call. The same macro can be used for a different pair of directories without modifying global properties.
 
-## 5. Giữ `build.xml` làm điểm vào và điều phối target
+## 5. Keeping `build.xml` as the Entry Point and Target Orchestrator
 
-File `build.xml` chính:
+The main `build.xml` file:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -244,13 +244,13 @@ File `build.xml` chính:
          default="package"
          basedir=".">
 
-    <!-- 1. Nap thong so truoc khi dinh nghia dung chung. -->
+    <!-- 1. Load parameters before shared definitions. -->
     <property file="config/build.properties"/>
 
-    <!-- 2. Nap cac macro, path va gia tri dan xuat. -->
+    <!-- 2. Load macros, paths, and derived values. -->
     <import file="ant/common.xml"/>
 
-    <!-- 3. Dinh nghia luong cong viec. -->
+    <!-- 3. Define workflow. -->
     <target name="clean" description="Remove generated output">
         <delete dir="${build.dir}" failonerror="true"/>
         <delete dir="${dist.dir}" failonerror="true"/>
@@ -285,17 +285,17 @@ File `build.xml` chính:
 </project>
 ~~~
 
-Với ví dụ này, file chính vẫn đủ rõ để nhìn ra các bước của build nhưng không chứa lại toàn bộ cấu hình copy và classpath. Nội dung Java, tài nguyên và thư viện thuộc cấu trúc dự án; nếu không có thư mục `src/main/resources` thì cần bỏ target copy tương ứng hoặc cung cấp thư mục theo cấu hình thực tế.
+With this example, the main file remains clear enough to see all build steps without repeating every copy and classpath detail. Java source, resources, and libraries belong to the project layout; if there is no `src/main/resources` directory, omit the corresponding copy target or provide the directory to match actual configuration.
 
-### Cách Ant thực hiện chuỗi target
+### How Ant Executes Target Chains
 
-Lệnh:
+Command:
 
 ~~~bash
 ant -f build.xml package
 ~~~
 
-Dựa trên quan hệ `depends`:
+Based on `depends` relationships:
 
 ~~~mermaid
 flowchart LR
@@ -305,60 +305,60 @@ flowchart LR
     R --> P
 ~~~
 
-`package` chỉ chạy sau khi các target phụ thuộc đã hoàn thành theo quy tắc của Ant. Trong một lần chạy cùng project, `init` không phải chạy hai lần dù `compile` và `resources` đều phụ thuộc vào nó.
+`package` runs only after its dependent targets finish according to Ant's rules. Within a single run of the same project, `init` does not run twice even though both `compile` and `resources` depend on it.
 
-Muốn dọn output rồi tạo mới:
+To clean outputs and rebuild from scratch:
 
 ~~~bash
 ant -f build.xml clean package
 ~~~
 
-Ở đây `clean` được yêu cầu trực tiếp qua dòng lệnh. **`package` không phụ thuộc vào `clean`** vì build thông thường không nên tự động xóa toàn bộ đầu ra trước mỗi lần chạy. Cách tách này giữ được khả năng build tăng dần và cho phép người sử dụng chủ động chọn clean build.
+Here `clean` is requested explicitly on the command line. **`package` does not depend on `clean`** because a regular build should not automatically wipe all outputs before every run. This separation preserves incremental builds and lets callers choose a clean build intentionally.
 
-Chạy Ant từ một thư mục khác có thể dùng tham số `-f` với đường dẫn đầy đủ đến `build.xml`. Khi tính đường dẫn dự án, lưu ý giá trị `basedir` và file đang được Ant nạp; không mặc định thư mục làm việc của mọi command line là nơi chứa buildfile.
+When running Ant from another directory, you can pass `-f` with the full path to `build.xml`. When resolving project paths, pay attention to `basedir` and which file Ant is loading; do not assume every command line's working directory is the directory containing the buildfile.
 
-### Đọc tên target và mô tả
+### Inspecting Target Names and Descriptions
 
-Có thể xem các target công khai có mô tả:
+You can view public targets that have descriptions:
 
 ~~~bash
 ant -f build.xml -projecthelp
 ~~~
 
-Thêm `description` cho target mà người dùng/CI cần gọi trực tiếp (chẳng hạn `clean`, `package`) giúp file build tự giải thích được giao diện sử dụng. Các target nội bộ như `init` có thể không cần mô tả nếu không được dùng trực tiếp.
+Adding `description` to targets that users/CI need to invoke directly (such as `clean` and `package`) makes the build file self-documenting for its usage interface. Internal targets like `init` can omit descriptions if they are not meant to be called directly.
 
-## 6. `<import>` kết nối các phần như thế nào?
+## 6. How `<import>` Connects the Pieces
 
-Task `<import file="ant/common.xml"/>` nạp định nghĩa từ file XML khác vào **cùng ngữ cảnh project Ant**. Nó phù hợp khi muốn tách các phần của một build có chung property, path, macro và target.
+The `<import file="ant/common.xml"/>` task loads definitions from another XML file into **the same Ant project context**. It fits cases where you want to split parts of a build that share properties, paths, macros, and targets.
 
-Trong ví dụ:
+In the example:
 
-1. `build.xml` nạp `config/build.properties`.
-2. `<import>` nạp `ant/common.xml`.
-3. `ant/common.xml` tạo `classes.dir` dựa trên `build.dir` đã có và đăng ký `compile.classpath` cùng macro.
-4. Target `compile` và `resources` trong file chính sử dụng định nghĩa đó.
+1. `build.xml` loads `config/build.properties`.
+2. `<import>` loads `ant/common.xml`.
+3. `ant/common.xml` creates `classes.dir` from the existing `build.dir` and registers `compile.classpath` and the macro.
+4. The `compile` and `resources` targets in the main file use those definitions.
 
-### Đường dẫn trong file được import
+### Paths Inside Imported Files
 
-Cần phân biệt:
+Be careful to distinguish:
 
-- Đường dẫn trong thuộc tính `file` của `<import>` được xử lý trong mối quan hệ với file có lệnh import.
-- Đường dẫn tương đối của nhiều task khi thực thi vẫn theo `basedir` của Ant project, không tự động chuyển sang thư mục của file XML được import.
+- The path in the `file` attribute of `<import>` is resolved relative to the file containing the import statement.
+- Relative paths in many tasks at execution time still follow the Ant project's `basedir`, rather than automatically switching to the directory of the imported XML file.
 
-Vì vậy, nếu `ant/common.xml` khai báo `<fileset dir="lib">`, đừng mặc định thư mục này là `ant/lib`. Trong cấu trúc của bài học, property `lib.dir=lib` mô tả thư mục `lib/` ở gốc project.
+Therefore, if `ant/common.xml` declares `<fileset dir="lib">`, do not assume that directory is `ant/lib`. In this lesson's layout, `lib.dir=lib` describes the `lib/` directory at the project root.
 
-Khi thật sự cần tài nguyên nằm cạnh file được import, Ant cung cấp property đặc biệt theo tên project được import (chẳng hạn `ant.file.ant-common` với project name tương ứng). Có thể xác định thư mục bằng task `<dirname>` rồi xây dựng đường dẫn từ đó:
+When you genuinely need a resource located next to the imported file, Ant provides a special property named after the imported project (such as `ant.file.ant-common` for the corresponding project name). You can resolve its directory with `<dirname>` and build paths from there:
 
 ~~~xml
 <dirname property="ant.common.dir"
          file="${ant.file.ant-common}"/>
 ~~~
 
-Cách này hữu ích nếu file dùng chung đi kèm cấu hình/template riêng bên cạnh nó. Tuy nhiên chỉ nên thêm khi có nhu cầu cụ thể, tránh tăng số property dẫn xuất không cần thiết.
+This is useful when a shared file ships alongside its own configs/templates. Only add it when specifically needed, avoiding unnecessary derived properties.
 
-### Trùng tên target giữa file chính và file được import
+### Target Name Collisions Between the Main File and Imported Files
 
-Ant cho phép file chính **ghi đè** một target cùng tên từ file được import. Điều này có thể có chủ đích, nhưng dễ gây bất ngờ khi nhiều nhóm cùng sửa file:
+Ant allows the main file to **override** a target with the same name from an imported file. This can be intentional, but it can easily cause surprises when multiple teams edit files:
 
 ~~~xml
 <!-- ant/common.xml -->
@@ -374,29 +374,29 @@ Ant cho phép file chính **ghi đè** một target cùng tên từ file đượ
 </target>
 ~~~
 
-Target tên `prepare` trong file chính được ưu tiên theo cơ chế import. Trong trường hợp cần gọi target gốc đã được import, Ant hỗ trợ tên có tiền tố theo project được import, chẳng hạn `ant-common.prepare` khi phù hợp với tên project/prefix đang dùng.
+The `prepare` target in the main file takes precedence under the import mechanism. When you need to invoke the original imported target, Ant supports a project-prefixed name, such as `ant-common.prepare` when matching the project/prefix in use.
 
-Để hạn chế va chạm không chủ đích, hãy đặt tên rõ nghĩa, ví dụ `common.init-tools` thay vì dùng lại các tên chung chung quá nhiều, và quy định file nào sở hữu target điều phối.
+To avoid unintended collisions, use descriptive names like `common.init-tools` instead of overusing generic names, and establish which file owns orchestration targets.
 
-## 7. Chọn cơ chế tái sử dụng phù hợp
+## 7. Choosing the Right Reuse Mechanism
 
-Ant có nhiều cơ chế chia sẻ logic, nhưng không phải cơ chế nào cũng thích hợp cho cùng một nhu cầu.
+Ant offers several ways to share logic, and not every mechanism fits every need.
 
-| Cơ chế | Dùng khi | Ví dụ |
+| Mechanism | When to use | Example |
 |---|---|---|
-`<property>` / `<property file>` | Chia sẻ giá trị cấu hình | `build.dir`, `artifact.name` |
-`<path id=...>` và `refid` | Chia sẻ classpath hay tập đường dẫn | Compile/test cùng dùng thư viện |
-`<fileset>` / `<patternset>` với `id/refid` | Tái sử dụng danh sách file hoặc mẫu include/exclude | Nhiều task dùng chung tập tài nguyên |
-`<macrodef>` | Dùng lại chuỗi task có tham số | Copy, kiểm tra, đóng gói nhiều thư mục |
-`<presetdef>` | Dùng lại cấu hình mặc định của một task | Cùng encoding và cờ biên dịch |
-`<import>` | Chia tệp định nghĩa trong cùng Ant project | `build.xml` nạp `ant/common.xml` |
-`<include>` | Nạp target từ file khác với cơ chế đặt tên target có tiền tố | Tách các nhóm target lớn |
-`<ant>` / `<subant>` | Gọi buildfile/project riêng hoặc nhiều build con | Multi-module có buildfile độc lập |
-`depends` | Diễn tả luồng target trong cùng project | `package` cần `compile` |
+`<property>` / `<property file>` | Share configuration values | `build.dir`, `artifact.name` |
+`<path id=...>` and `refid` | Share classpaths or path sets | Compile/test sharing libraries |
+`<fileset>` / `<patternset>` with `id/refid` | Reuse file lists or include/exclude patterns | Multiple tasks sharing a resource set |
+`<macrodef>` | Reuse a parameterized task sequence | Copy, check, or package multiple directories |
+`<presetdef>` | Reuse default settings of a single task | Shared encoding and compiler flags |
+`<import>` | Split definitions within the same Ant project | `build.xml` importing `ant/common.xml` |
+`<include>` | Load targets from another file under prefixed names | Separating large target groups |
+`<ant>` / `<subant>` | Invoke a separate buildfile/project or multiple sub-builds | Multi-module builds with independent buildfiles |
+`depends` | Express target flow within the same project | `package` needing `compile` |
 
-### Chia sẻ một `path` bằng `id` và `refid`
+### Sharing a `path` with `id` and `refid`
 
-Đã định nghĩa trong `ant/common.xml`:
+Defined in `ant/common.xml`:
 
 ~~~xml
 <path id="compile.classpath">
@@ -406,7 +406,7 @@ Ant có nhiều cơ chế chia sẻ logic, nhưng không phải cơ chế nào c
 </path>
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~xml
 <javac srcdir="${src.dir}"
@@ -416,11 +416,11 @@ Sử dụng:
 </javac>
 ~~~
 
-`id` đặt tên một đối tượng tham chiếu trong Ant project; `refid` lấy lại đối tượng đó. Cách này tránh lặp toàn bộ `<fileset>` thư viện ở từng task, đồng thời tạo một nơi thống nhất để cập nhật classpath.
+`id` names a reference object inside the Ant project; `refid` retrieves that object. This avoids repeating the entire library `<fileset>` in each task while providing a single place to update the classpath.
 
-### Tái sử dụng bộ quy tắc lọc file
+### Reusing File Filter Rules
 
-Ví dụ chia sẻ một `patternset`:
+Example of sharing a `patternset`:
 
 ~~~xml
 <patternset id="common.resource.patterns">
@@ -430,7 +430,7 @@ Ví dụ chia sẻ một `patternset`:
 </patternset>
 ~~~
 
-Một task copy sử dụng lại:
+A copy task reusing it:
 
 ~~~xml
 <copy todir="${classes.dir}">
@@ -440,11 +440,11 @@ Một task copy sử dụng lại:
 </copy>
 ~~~
 
-Nếu nhiều task áp dụng cùng một quy tắc lọc, việc dùng chung `patternset` làm giảm nguy cơ target này quên loại trừ `.tmp` nhưng target khác vẫn loại trừ.
+When multiple tasks apply the same filtering rules, sharing a `patternset` reduces the chance that one target forgets to exclude `.tmp` while another still does.
 
-### `macrodef` hay `presetdef`?
+### `macrodef` or `presetdef`?
 
-`macrodef` phù hợp với **một nhóm thao tác có tham số**:
+`macrodef` fits **a parameterized group of operations**:
 
 ~~~xml
 <macrodef name="copy-tree">
@@ -459,14 +459,14 @@ Nếu nhiều task áp dụng cùng một quy tắc lọc, việc dùng chung `p
 </macrodef>
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~xml
 <copy-tree source="src/main/resources"
            target="out/build/classes"/>
 ~~~
 
-`presetdef` hữu ích khi muốn **tạo biến thể của một task** có sẵn với các thuộc tính mặc định:
+`presetdef` is useful when you want to **create a variant of an existing task** with preset default attributes:
 
 ~~~xml
 <presetdef name="javac-standard">
@@ -476,20 +476,20 @@ Gọi:
 </presetdef>
 ~~~
 
-Sau đó:
+Then:
 
 ~~~xml
 <javac-standard srcdir="${src.dir}"
                 destdir="${classes.dir}"/>
 ~~~
 
-Không cần tạo macro cho mỗi task một dòng; chỉ tách khi quy tắc dùng lại thật sự mang ý nghĩa và có nhiều nơi cần áp dụng.
+There is no need to create a macro for every one-line task; extract only when the reused rule carries real meaning and applies in multiple places.
 
-## 8. Thiết kế luồng công việc bằng `depends`
+## 8. Designing the Workflow with `depends`
 
-Một build dễ bảo trì cần phân biệt **công việc phải làm** với **thứ tự công việc**. Trong Ant, target giữ các thao tác; thuộc tính `depends` khai báo những target cần hoàn tất trước.
+A maintainable build separates **the work to be done** from **the order of work**. In Ant, targets hold operations; the `depends` attribute declares targets that must complete beforehand.
 
-Ví dụ luồng thông thường:
+Typical workflow example:
 
 ~~~mermaid
 flowchart TD
@@ -501,51 +501,51 @@ flowchart TD
     E --> F[verify artifact]
 ~~~
 
-Sơ đồ này minh họa cách mở rộng quy trình, không phải khẳng định ví dụ `build.xml` ở phần 5 đã chứa target `test` hoặc `verify`. Khi bổ sung các target đó, phải triển khai task kiểm thử/xác minh thực tế và cập nhật dependencies phù hợp.
+This diagram illustrates how a workflow can be extended; it does not claim the `build.xml` example in section 5 already contains `test` or `verify` targets. When adding those targets, actual testing/verification tasks must be implemented and dependencies updated accordingly.
 
-### Những nguyên tắc thiết kế target
+### Principles of Target Design
 
-1. **Target đại diện một mục đích rõ ràng.** `compile` phụ trách biên dịch; `package` phụ trách tạo artifact; `clean` phụ trách dọn output.
-2. **Phụ thuộc diễn tả yêu cầu thực sự.** Chỉ đặt `depends="compile"` nếu target cần kết quả biên dịch.
-3. **Hạn chế phụ thuộc vào hiệu ứng bên ngoài.** Một target đòi file được tạo ở target khác nên khai báo quan hệ thay vì chỉ giả định người dùng sẽ gọi đúng thứ tự.
-4. **Chọn target mặc định có ý nghĩa.** `default="package"` cho phép `ant` chạy quy trình chính của dự án.
-5. **Không ép clean vào mọi build.** Dọn output nên là lựa chọn có chủ ý, trừ khi quy trình thực sự đòi trạng thái sạch.
+1. **Targets represent one clear purpose.** `compile` handles compilation; `package` handles artifact creation; `clean` handles clearing outputs.
+2. **Dependencies express real requirements.** Only add `depends="compile"` if the target needs compilation results.
+3. **Avoid relying on external side effects.** A target requiring files created by another target should declare that relationship rather than assuming users will always invoke targets in the right order.
+4. **Choose a meaningful default target.** `default="package"` lets `ant` run the project's primary flow.
+5. **Do not force clean on every build.** Cleaning outputs should be an intentional choice unless the workflow genuinely requires a clean state.
 
-### Vì sao không dùng `<antcall>` thay `depends` cho mọi target?
+### Why Not Use `<antcall>` Instead of `depends` Everywhere?
 
-`<antcall>` cho phép gọi target của build hiện tại trong ngữ cảnh Ant project con với cơ chế truyền property/reference riêng. Nó hữu ích trong một số tình huống tham số hóa đặc biệt, nhưng không phải lựa chọn đơn giản nhất để diễn tả quan hệ bắt buộc giữa các target của cùng build.
+`<antcall>` invokes a target of the current build inside a child Ant project context with its own property/reference passing rules. It is useful in certain specialized parameterization scenarios, but it is not the simplest way to express mandatory relationships between targets in the same build.
 
-Nếu `package` luôn cần `compile`, viết:
+If `package` always requires `compile`, writing:
 
 ~~~xml
 <target name="package" depends="compile">
-    <!-- Tao artifact o day -->
+    <!-- Create artifact here -->
 </target>
 ~~~
 
-thường dễ đọc hơn so với nhúng một lời gọi `<antcall target="compile"/>`. Dùng `depends` cũng giúp Ant quản lý target đã chạy trong cùng lượt thực thi và biểu diễn được đồ thị phụ thuộc.
+is generally easier to read than embedding an `<antcall target="compile"/>` call. Using `depends` also lets Ant track which targets have already run within the same invocation and represent the dependency graph.
 
-## 9. Khác biệt giữa `<import>`, `<include>` và build con
+## 9. Differences Between `<import>`, `<include>`, and Sub-Builds
 
-Khi một dự án lớn có nhiều nhóm target, có thể cần phân tách nhiều file XML hơn. Lúc đó, cần chọn cách kết nối đúng:
+When a large project has many target groups, you may need to split across more XML files. At that point, choose the right connection mechanism:
 
-### `<import>`: hợp nhất các định nghĩa
+### `<import>`: Merging Definitions
 
 ~~~xml
 <import file="ant/common.xml"/>
 ~~~
 
-Các định nghĩa được nạp vào project đang chạy; target từ file import có thể tương tác với target chính và có cơ chế override của import. Phù hợp cho macro, path và nhóm target dùng chung.
+Definitions are loaded into the running project; targets from the imported file can interact with main targets and participate in import override rules. Suited for shared macros, paths, and target groups.
 
-### `<include>`: đưa target vào dưới tên có tiền tố
+### `<include>`: Bringing Targets In Under Prefixed Names
 
 ~~~xml
 <include file="ant/checks.xml"/>
 ~~~
 
-`<include>` thiên về việc nạp nhóm target với tên được đặt tiền tố, giúp tránh va chạm target giữa nhiều file. Cách đặt tiền tố thực tế phụ thuộc vào `name` của project được include và các thuộc tính điều chỉnh prefix nếu được cấu hình. Khi muốn tách từng nhóm target thành không gian tên dễ nhận diện, đây là lựa chọn đáng cân nhắc.
+`<include>` focuses on loading target groups with prefixed names, helping avoid target collisions across files. Actual prefixing depends on the included project's `name` and any configured prefix attributes. When separating target groups into easily identifiable namespaces, this option is worth considering.
 
-### `<ant>`: chạy một buildfile riêng
+### `<ant>`: Running a Separate Buildfile
 
 ~~~xml
 <target name="build-child">
@@ -555,51 +555,51 @@ Các định nghĩa được nạp vào project đang chạy; target từ file i
 </target>
 ~~~
 
-`<ant>` dùng để chạy build của một project/buildfile con; cách truyền property, basedir và reference khác với import trực tiếp trong cùng project. Ví dụ `inheritAll="false"` thể hiện mong muốn giới hạn property kế thừa, nhưng một số property nội tại và các giá trị được truyền rõ ràng vẫn phải được hiểu theo quy tắc Ant.
+`<ant>` runs the build of a child project/buildfile; property, basedir, and reference propagation differ from direct import within the same project. For example, `inheritAll="false"` expresses the intent to restrict inherited properties, though certain intrinsic properties and explicitly passed values still follow Ant's rules.
 
-Nếu một nhóm mã nguồn có vòng đời build và file `build.xml` độc lập, có thể dùng `<ant>`/`<subant>`. Nếu chỉ muốn dùng lại một bước copy, `<macrodef>` đơn giản hơn. Không nên biến mọi target nhỏ thành một buildfile con chỉ để tách file.
+If a source group has an independent build lifecycle and `build.xml`, `<ant>`/`<subant>` can be used. If you only want to reuse a copy step, `<macrodef>` is simpler. Do not turn every small target into a separate sub-buildfile merely to split files.
 
-## 10. Quản lý cấu hình theo môi trường mà không nhân bản buildfile
+## 10. Managing Environment Configuration Without Duplicating Buildfiles
 
-Một nhu cầu phổ biến là máy phát triển dùng thư mục `out/build`, còn CI dùng thư mục riêng theo job.
+A common need is for developer machines to use `out/build`, while CI uses a job-specific directory.
 
-Có thể giữ cấu hình mặc định trong `config/build.properties` rồi truyền giá trị khác khi chạy:
+You can keep defaults in `config/build.properties` and pass overrides at runtime:
 
 ~~~bash
-# Ban build mac dinh cho dev
+# Default build for dev
 ant -f build.xml package
 
-# Ban build cho CI, cach ly output
+# CI build, isolated outputs
 ant -f build.xml -Dbuild.dir=out/ci/build -Ddist.dir=out/ci/dist package
 ~~~
 
-Với cấu trúc ở phần 5, `classes.dir` được tính sau khi nạp property nên phản ánh `build.dir` đã được truyền khi Ant bắt đầu. Mục đích không phải hard-code tên môi trường vào nhiều nhánh `<if>`, mà là để cấu hình điều khiển các giá trị khác nhau.
+With the structure in section 5, `classes.dir` is computed after properties load, so it reflects the `build.dir` passed when Ant starts. The goal is not to hard-code environment names into `<if>` branches, but to let configuration drive differing values.
 
-Nếu dự án thật sự có nhiều tập giá trị, có thể tách các file properties theo mục đích và xác định **thứ tự nạp** rõ ràng. Vì property thường không bị ghi đè, file nạp trước có thể giữ giá trị ưu tiên so với file nạp sau. Các file nhạy cảm hoặc cấu hình cục bộ nên được quản lý theo chính sách riêng của dự án, tránh đưa secret vào source control.
+If a project genuinely has multiple sets of values, you can split properties files by purpose and establish a clear **loading order**. Because properties are normally immutable once set, an earlier-loaded file holds priority over a later-loaded file. Sensitive or local configuration files should follow a separate project policy, keeping secrets out of source control.
 
-### Phân biệt “cấu hình” và “logic”
+### Distinguishing "Configuration" from "Logic"
 
-Nên là property:
+Should be a property:
 
 ~~~properties
 artifact.name=service.jar
 dist.dir=out/dist
 ~~~
 
-Nên là logic trong XML:
+Should be logic in XML:
 
 ~~~xml
 <jar destfile="${dist.dir}/${artifact.name}"
      basedir="${classes.dir}"/>
 ~~~
 
-Nếu mọi thay đổi tên artifact đều phải chỉnh sửa `<jar>`, việc tách cấu hình chưa hiệu quả. Ngược lại, đẩy toàn bộ chuỗi lệnh XML vào một property văn bản cũng không làm logic dễ hiểu hơn.
+If every artifact rename requires editing `<jar>`, configuration separation is incomplete. Conversely, stuffing entire XML command sequences into a text property does not make logic clearer either.
 
-## 11. Tách cấu hình nhưng vẫn bảo đảm lỗi rõ ràng
+## 11. Separating Configuration While Keeping Errors Clear
 
-Khi chuyển giá trị ra file, dễ xuất hiện lỗi thiếu hoặc gõ sai property. Nếu task nhận một chuỗi chưa được thay thế như `${some.dir}`, đường dẫn và thông báo lỗi có thể trở nên khó hiểu.
+Moving values into external files makes missing or misspelled properties easier to introduce. If a task receives an unresolved string like `${some.dir}`, paths and error messages become confusing.
 
-Có thể kiểm tra cấu hình bắt buộc trước khi thực hiện công việc:
+You can validate required configuration before performing work:
 
 ~~~xml
 <target name="validate-config">
@@ -612,7 +612,7 @@ Có thể kiểm tra cấu hình bắt buộc trước khi thực hiện công v
 </target>
 ~~~
 
-Sau đó khai báo:
+Then declare:
 
 ~~~xml
 <target name="init" depends="validate-config">
@@ -621,79 +621,79 @@ Sau đó khai báo:
 </target>
 ~~~
 
-`<fail unless="...">` kiểm tra property đã được đặt, **không bảo đảm giá trị là đường dẫn hợp lệ hoặc không rỗng**. Nếu cần kiểm soát sâu hơn, dùng `<condition>`, `<available>` hoặc task xác minh thích hợp để kiểm tra từng điều kiện.
+`<fail unless="...">` checks that a property is set; **it does not guarantee the value is a valid or non-empty path**. When deeper validation is needed, use `<condition>`, `<available>`, or appropriate verification tasks to check each requirement.
 
-Trong dự án yêu cầu bảo vệ output, nên xác định rõ giá trị `build.dir`/`dist.dir` được phép trỏ đến đâu; tránh một lựa chọn tùy tiện cho `clean` xóa dữ liệu không thuộc output của build.
+In projects that must protect outputs, clearly constrain where `build.dir`/`dist.dir` are allowed to point; prevent an arbitrary choice from letting `clean` delete data outside build outputs.
 
-### Không che lỗi bằng target tùy chọn thiếu minh bạch
+### Do Not Hide Errors with Unclear Optional Targets
 
-Nếu file `config/build.properties` bắt buộc, sự vắng mặt của nó nên được phát hiện sớm. Một cách là khai báo property của file và kiểm tra các giá trị quan trọng, hoặc thêm bước xác minh file cấu hình. Nếu một thư mục resources bắt buộc, đừng đặt tất cả `fileset` thành “bỏ qua khi thiếu” chỉ để build kết thúc xanh.
+If `config/build.properties` is required, its absence should be caught early. One approach is declaring the file's properties and validating key values, or adding a config-file verification step. If a resources directory is mandatory, do not set every `fileset` to "ignore when missing" just to make the build end green.
 
-Chỉ cho phép thiếu những đầu vào **thật sự không bắt buộc**, và mô tả điều kiện đó rõ ràng trong build.
+Only permit missing inputs that are **truly optional**, and document that condition clearly in the build.
 
-## 12. Kế hoạch tách file từ một buildfile cũ
+## 12. Migration Plan to Split an Existing Legacy Buildfile
 
-Việc cải tổ một `build.xml` đang dùng nên tiến hành theo những bước nhỏ, có thể đối chiếu kết quả:
+Refactoring a working `build.xml` should proceed in small, verifiable steps:
 
-1. **Xác định giao diện hiện tại.** Ghi các target mà người dùng/CI gọi, lệnh đầy đủ, tập đầu vào và đường dẫn artifact được tạo. Phân biệt build sạch với build tăng dần.
-2. **Lập danh sách property.** Tìm đường dẫn và giá trị lặp lại, phân loại giá trị nào thuộc cấu hình và giá trị nào là logic của target.
-3. **Tách cấu hình trước.** Đưa các giá trị phù hợp vào `config/build.properties`; giữ nguyên tên target và luồng build.
-4. **Tách định nghĩa tái sử dụng.** Đưa `path`, `patternset`, `macrodef` hoặc các target chung có chủ đích vào `ant/common.xml`, dùng `<import>` theo thứ tự property thích hợp.
-5. **Giữ file chính dễ đọc.** Để các target điều phối và quan hệ `depends` tại điểm vào chính; tránh giấu luồng build trong hàng loạt macro.
-6. **Đối chiếu hành vi.** Các target quan trọng cần tạo đúng output và mã thoát như trước; thay đổi tổ chức file không được làm mất resource, dependency hoặc bước kiểm thử.
-7. **Ghi hướng dẫn sử dụng.** Mô tả target mặc định, lệnh clean build, cách ghi đè property và thư mục output. Đây là phần hỗ trợ nhóm bảo trì về sau.
+1. **Identify the current interface.** Record the targets called by users/CI, full commands, input sets, and generated artifact paths. Distinguish clean builds from incremental builds.
+2. **Inventory properties.** Find repeated paths and values; classify which are configuration and which are target logic.
+3. **Extract configuration first.** Move appropriate values into `config/build.properties`; keep target names and build flow unchanged.
+4. **Extract reusable definitions.** Move `path`, `patternset`, `macrodef`, or intentional shared targets into `ant/common.xml`, using `<import>` in the proper property order.
+5. **Keep the main file readable.** Leave orchestration targets and `depends` relationships at the main entry point; avoid burying the build flow inside layers of macros.
+6. **Verify behavior.** Key targets must produce the same outputs and exit codes as before; file organization changes must not drop resources, dependencies, or test steps.
+7. **Write usage documentation.** Document the default target, clean build command, property overrides, and output directories to support future maintainers.
 
-Đây là quy trình đề xuất khi cải tổ build thật; những đoạn code ở bài học chỉ là ví dụ minh họa cấu trúc và không thay thế việc xác minh với dự án cụ thể.
+This is a recommended process for refactoring a real build; code snippets in this lesson illustrate structure and do not replace verification on a specific project.
 
-### Dấu hiệu tách file đã đủ
+### Signs That Splitting Is Sufficient
 
-- Khi đổi một đường dẫn, nhóm phát triển biết ngay file properties cần sửa.
-- Khi thay đổi quy tắc copy hoặc classpath chung, chỉ có một định nghĩa có trách nhiệm điều khiển.
-- Khi cần biết cách tạo JAR, đọc `build.xml` là nhận ra thứ tự target.
-- Khi gặp lỗi, log vẫn cho phép xác định target, task và file cấu hình liên quan.
-- Người mới không cần mở nhiều lớp gọi lồng nhau để hiểu quy trình cơ bản.
+- When changing a path, developers immediately know which properties file to edit.
+- When updating shared copy or classpath rules, a single definition controls it.
+- When checking how the JAR is built, reading `build.xml` immediately shows the target order.
+- When an error occurs, logs still identify the relevant target, task, and config file.
+- Newcomers do not need to open multiple nested call layers to understand the basic workflow.
 
-Nếu phải chuyển qua bốn, năm file XML chỉ để tìm một lệnh `<mkdir>` hoặc mọi target đều gọi macro chỉ chứa một task, cấu trúc có thể đã bị chia nhỏ quá mức.
+If you must jump across four or five XML files just to find a `<mkdir>` call, or every target calls a macro containing a single task, the structure may have been over-fragmented.
 
-## 13. Những sai lầm thường gặp khi bảo trì Ant
+## 13. Common Ant Maintenance Mistakes
 
-### Đặt file định nghĩa vào thư mục sẽ bị `clean` xóa
+### Placing Definition Files Inside a Directory Deleted by `clean`
 
-Ví dụ đặt `common.xml` dưới `build/` trong khi `clean` chạy `<delete dir="build"/>` sẽ làm mất file đầu vào của chính build. Tách `ant/` (source do người bảo trì sở hữu) khỏi `out/` (output có thể xóa) giúp tránh lỗi này.
+For example, putting `common.xml` under `build/` while `clean` runs `<delete dir="build"/>` deletes the build's own input file. Separating `ant/` (maintainer-owned source) from `out/` (deletable output) prevents this mistake.
 
-### Định nghĩa property sau khi task/definition đã dùng
+### Defining Derived Properties Before Required Base Properties Load
 
-Ví dụ `classes.dir` được tính từ `build.dir` trước khi nạp property mong muốn. Vì property thông thường bất biến, thiết lập muộn có thể không thay đổi giá trị đã gán. Hãy nạp giá trị cơ sở trước và tạo giá trị dẫn xuất sau.
+For instance, computing `classes.dir` from `build.dir` before loading the intended properties file. Because normal properties are immutable, setting a property later may not change an already-assigned value. Load base values first and compute derived values afterward.
 
-### Nhân bản macro thay vì tái sử dụng
+### Duplicating Macros or Tasks Instead of Reusing
 
-Nếu nhiều target chứa cùng một khối `<copy>` và cùng quy tắc loại trừ, một lần sửa chính sách copy phải cập nhật nhiều vị trí. Dùng macro hoặc patternset để giữ một nguồn định nghĩa.
+If several targets contain identical `<copy>` blocks and exclusion rules, a copy-policy change requires editing multiple places. Use a macro or patternset to keep a single source of truth.
 
-### Lạm dụng `<antcall>` cho luồng tuyến tính
+### Overusing `<antcall>` for Linear Flows
 
-Thay vì dùng `depends` để Ant biết thứ tự công việc, nhiều lời gọi `<antcall>` có thể làm người đọc khó theo dấu property và target đang chạy. Dùng `depends` cho luồng trong một project; chỉ dùng lời gọi build/target đặc biệt khi có nhu cầu riêng.
+Instead of using `depends` so Ant knows the task order, excessive `<antcall>` calls make it harder to trace properties and running targets. Use `depends` for intra-project workflows; reserve sub-target/sub-build calls for special needs.
 
-### Trùng tên `id`, macro hoặc target giữa các file import
+### Name Collisions on `id`, Macros, or Targets Across Imported Files
 
-Hai file chung có tên tham chiếu giống nhau có thể gây va chạm hoặc tạo hành vi ghi đè không rõ ràng. Đặt tên có ngữ cảnh, như `compile.classpath` và `resources.common.patterns`; với target import, hiểu rõ cơ chế tiền tố và ưu tiên.
+Two shared files with identical reference names can collide or produce unclear override behavior. Use contextual names such as `compile.classpath` and `resources.common.patterns`; for imported targets, understand prefix and precedence rules.
 
-### Giấu toàn bộ luồng build trong file “common”
+### Hiding the Entire Build Flow in a "Common" File
 
-File định nghĩa chung chỉ nên sở hữu hành vi thật sự dùng chung. Nếu file chính chỉ còn vài dòng import và không cho thấy các bước build, người bảo trì sẽ khó hiểu điểm vào và quan hệ phụ thuộc.
+A shared definitions file should own only genuinely shared behavior. If the main file shrinks to a few import lines without showing build stages, maintainers struggle to understand entry points and dependencies.
 
-### Cấu hình riêng từng máy nằm trong repository
+### Keeping Machine-Specific Configuration in the Repository
 
-Đường dẫn cứng như `C:\Users\Alice\...` hoặc thư mục tuyệt đối của một máy làm build khó chạy trên máy khác. Dùng đường dẫn tương đối, property cấu hình và giá trị được truyền từ môi trường phù hợp.
+Hard-coded paths like `C:\Users\Alice\...` or machine-specific absolute paths prevent the build from running on other machines. Use relative paths, configurable properties, and environment-supplied values appropriately.
 
-### Xem refactor cấu trúc là lý do thay đổi chức năng
+### Treating Structural Refactoring as an Excuse to Change Functionality
 
-Tách file nên bảo toàn kết quả build hiện có. Không nên đồng thời đổi compiler, loại bỏ test hoặc đổi nội dung artifact nếu mục tiêu chỉ là giúp bảo trì dễ hơn; nếu cần sửa nghiệp vụ build, hãy mô tả riêng.
+Splitting files should preserve existing build results. Do not simultaneously change compilers, drop tests, or alter artifact contents when the goal is maintainability; if build behavior changes are needed, describe them separately.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenarios
 
-### Bài tập A — Đổi thư mục output cho CI
+### Exercise A — Changing Output Directories for CI
 
-Giả sử build trên máy phát triển dùng `out/build` nhưng CI cần `out/job-42/build`. Với cấu trúc đã tách:
+Suppose developer builds use `out/build`, while CI needs `out/job-42/build`. With the separated layout:
 
 ~~~bash
 ant -f build.xml \
@@ -702,19 +702,19 @@ ant -f build.xml \
   clean package
 ~~~
 
-Trên Linux/macOS, dấu `\` ở cuối dòng trong ví dụ là ký tự tiếp dòng của shell. Trên Windows PowerShell, nên viết một dòng hoặc dùng ký tự tiếp dòng phù hợp của PowerShell:
+On Linux/macOS, the trailing `\` in the example is the shell line-continuation character. On Windows PowerShell, write it on one line or use PowerShell's appropriate line-continuation character:
 
 ~~~powershell
 ant -f build.xml "-Dbuild.dir=out/job-42/build" "-Ddist.dir=out/job-42/dist" clean package
 ~~~
 
-**Cần giải thích:** vì `classes.dir` được tính từ `build.dir` sau khi nạp property, mã XML trong target `compile` không cần đổi.
+**Explanation:** because `classes.dir` is computed from `build.dir` after properties load, no XML in the `compile` target needs to change.
 
-### Bài tập B — Cả tài nguyên chính và tài nguyên báo cáo đều cần loại file `.tmp`
+### Exercise B — Both Main Resources and Report Resources Must Exclude `.tmp` Files
 
-Đề xuất dùng một `<patternset>` hoặc `<macrodef>` ở file định nghĩa chung. Hai lời gọi có thể truyền thư mục `from` và `to` khác nhau; không sao chép lại nhiều lần chính sách loại trừ.
+Use a `<patternset>` or `<macrodef>` in the shared definitions file. Two call sites can pass different `from` and `to` directories without duplicating the exclusion policy.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <copy-resource-tree from="${resources.dir}"
@@ -723,11 +723,11 @@ Ví dụ:
                     to="${dist.dir}/report-assets"/>
 ~~~
 
-Hai lần gọi dùng chung macro nhưng có dữ liệu khác nhau; chỉ nên thêm lời gọi thứ hai nếu dự án thực sự có thư mục `src/report-assets` và yêu cầu đóng gói tương ứng.
+Both calls share the macro with different data; only add the second call if the project actually has `src/report-assets` and the corresponding packaging requirement.
 
-### Bài tập C — Target `package` chạy khi chưa có tài nguyên
+### Exercise C — The `package` Target Runs Before Resources Are Copied
 
-Nếu `package` cần cả mã Java và tài nguyên, cần khai báo:
+If `package` requires both Java classes and resources, declare:
 
 ~~~xml
 <target name="package" depends="compile,resources">
@@ -736,15 +736,15 @@ Nếu `package` cần cả mã Java và tài nguyên, cần khai báo:
 </target>
 ~~~
 
-Phần phụ thuộc bảo đảm các target chuẩn bị nội dung hoàn thành trước khi tạo JAR. Đừng chỉ trông chờ người chạy lệnh luôn nhớ gọi `resources` bằng tay.
+The dependency declaration ensures the preparation targets finish before creating the JAR. Do not rely on callers remembering to run `resources` manually.
 
-### Bài tập D — Nhiều nhóm cần dùng chung thao tác đóng gói
+### Exercise D — Multiple Teams Need Shared Packaging Operations
 
-Nếu quy trình đóng gói gồm nhiều task lặp lại giữa các module, có thể tách một `<macrodef>` được tham số hóa hoặc dùng buildfile chung phù hợp. Nhưng nếu từng module có cách đóng gói và vòng đời hoàn toàn riêng, dùng `<ant>`/`<subant>` để gọi các buildfile độc lập có thể rõ ràng hơn so với ép tất cả module vào một macro lớn.
+If packaging consists of multiple repeated tasks across modules, a parameterized `<macrodef>` or shared buildfile can help. However, if each module has a completely distinct packaging layout and lifecycle, using `<ant>`/`<subant>` to invoke independent buildfiles can be clearer than forcing every module into one large macro.
 
-## 15. Mẫu mô tả kiến trúc build cho người bảo trì
+## 15. Build Architecture Summary Template for Maintainers
 
-Một README ngắn bên cạnh `build.xml` có thể ghi:
+A short README beside `build.xml` can document:
 
 ~~~text
 Build system: Apache Ant
@@ -779,6 +779,6 @@ Generated outputs:
   out/dist/
 ~~~
 
-Người tiếp nhận dự án chỉ cần đọc mô tả này và `build.xml` là biết đâu là điểm vào, đâu là cấu hình, đâu là phần dùng chung và output nào có thể bị xóa. Nếu quy trình thay đổi, giữ phần mô tả này đồng bộ với build thật.
+Someone taking over the project only needs to read this summary and `build.xml` to know the entry point, configuration, shared pieces, and which outputs can be deleted. When the workflow changes, keep this description synchronized with the actual build.
 
-Điểm mấu chốt của bảo trì Ant là **đưa mỗi loại trách nhiệm về đúng nơi**. File properties diễn đạt các giá trị có thể thay đổi; file định nghĩa chung diễn đạt hành vi lặp lại; file `build.xml` chính cho thấy các bước và thứ tự thực thi. Khi cả ba phần rõ ràng, việc đổi môi trường, thêm task, sửa classpath hoặc mở rộng pipeline sẽ ít gây tác động ngoài ý muốn hơn.
+The key to Ant maintainability is **putting each responsibility in its proper place**. Properties files express configurable values; shared definition files express repeated behavior; the main `build.xml` shows the steps and execution order. When all three are clear, changing environments, adding tasks, updating classpaths, or extending pipelines causes far fewer unintended side effects.

@@ -1,42 +1,42 @@
-# So sánh lưu đối tượng đỉnh với các mảng chỉ số liên tiếp
+# Comparing Vertex Objects with Contiguous Index Arrays
 
-Khi cài đặt đồ thị, ta có thể biểu diễn mỗi đỉnh bằng một **đối tượng riêng** có thuộc tính và danh sách láng giềng, hoặc gán cho mỗi đỉnh một **chỉ số nguyên liên tiếp** rồi lưu dữ liệu trong các mảng. Cả hai cách đều biểu diễn được cùng một đồ thị, nhưng khác nhau về bộ nhớ, cách truy cập, chi phí cập nhật và tốc độ duyệt.
+When implementing a graph, each vertex can be represented as an **individual object** carrying attributes and a neighbor list, or each vertex can be assigned a **contiguous integer index** with data stored in arrays. Both approaches represent the exact same graph, yet they differ in memory layout, access patterns, update cost, and traversal speed.
 
-Biểu diễn bằng đối tượng thường dễ đọc và thuận tiện khi mỗi đỉnh mang nhiều dữ liệu nghiệp vụ hoặc đồ thị thay đổi thường xuyên. Biểu diễn bằng chỉ số giúp thuật toán làm việc trên dữ liệu gọn, giảm truy cập con trỏ và tận dụng cache. Với đồ thị tĩnh lớn, có thể nén danh sách kề thành **CSR** (*Compressed Sparse Row*) để lưu cạnh trong các mảng liên tiếp.
+Object-based representations are often easier to read and convenient when each vertex holds rich business data or the graph mutates frequently. Index-based representations let algorithms operate on compact data, reduce pointer indirection, and improve cache utilization. For large static graphs, adjacency lists can be compressed into **CSR** (*Compressed Sparse Row*) to store edges in contiguous arrays.
 
-Bài học thuộc chương **Biểu diễn đồ thị** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **so sánh lưu đối tượng đỉnh với các mảng chỉ số liên tiếp**, gồm mô hình dữ liệu, chi phí bộ nhớ, locality, ánh xạ định danh, cài đặt BFS, cập nhật đồ thị và cách chọn biểu diễn theo workload.
+This lesson belongs to the **Graph Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity to pick the right structure. This lesson focuses on **comparing vertex objects with contiguous index arrays**, covering data models, memory overhead, locality, identifier mapping, BFS implementation, graph updates, and workload-based selection.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đồ thị khi đỉnh là đối tượng có tham chiếu trực tiếp đến láng giềng.
-- Mô tả đồ thị khi đỉnh được đánh số từ `0` đến `V-1` và dữ liệu nằm trong các mảng.
-- Phân biệt adjacency list dùng chỉ số với CSR lưu cạnh trong một vùng liên tiếp.
-- Giải thích chi phí của con trỏ, object header, hash map và cấp phát riêng lẻ.
-- Giải thích cache locality và vì sao mảng thường thuận lợi cho các vòng lặp duyệt đồ thị.
-- Chuyển nhãn hoặc đối tượng đỉnh thành chỉ số ổn định.
-- Cài đặt và so sánh BFS trên hai biểu diễn.
-- Chọn mô hình theo yêu cầu cập nhật, bộ nhớ, loại truy vấn và kích thước đồ thị.
+- Describe a graph where vertices are objects holding direct neighbor references.
+- Describe a graph where vertices are numbered `0` to `V-1` and data resides in arrays.
+- Distinguish indexed adjacency lists from CSR storing edges in one contiguous buffer.
+- Explain the costs of pointers, object headers, hash maps, and per-object allocations.
+- Explain cache locality and why arrays often favor graph traversal loops.
+- Map labels or vertex objects to stable indices.
+- Implement and compare BFS across both representations.
+- Choose a model based on update requirements, memory, query types, and graph size.
 
-## 1. Hai cách nhìn về cùng một đồ thị
+## 1. Two Views of the Same Graph
 
-Đồ thị gồm tập đỉnh `V` và tập cạnh `E`. Với đồ thị có hướng, cạnh `(u,v)` đi từ `u` đến `v`; với đồ thị vô hướng, cạnh biểu diễn quan hệ hai chiều.
+A graph consists of vertex set `V` and edge set `E`. In a directed graph, edge `(u,v)` goes from `u` to `v`; in an undirected graph, edges represent symmetric relationships.
 
-Xét mạng đường đi:
+Consider a road network:
 
 ```text
 A ---- B ---- C
        |
        D
 
-Các cạnh vô hướng:
+Undirected edges:
 (A,B), (B,C), (B,D)
 ```
 
-Đồ thị này có bốn đỉnh và ba cạnh. Ta có thể lưu nó bằng đối tượng hoặc bằng chỉ số.
+This graph has four vertices and three edges. It can be stored via objects or via indices.
 
-### 1.1. Đỉnh là đối tượng
+### 1.1. Vertices as Objects
 
-Mỗi đỉnh là một object có định danh và danh sách láng giềng:
+Each vertex is an object holding an identifier and a neighbor list:
 
 ```python
 class Vertex:
@@ -56,9 +56,9 @@ c.neighbors.append(b)
 d.neighbors.append(b)
 ```
 
-`b.neighbors` giữ tham chiếu trực tiếp đến các object `a`, `c`, `d`. Khi duyệt đồ thị, thuật toán lấy một object rồi đọc thuộc tính `neighbors` của nó.
+`b.neighbors` holds direct references to objects `a`, `c`, and `d`. When traversing, the algorithm grabs an object and reads its `neighbors` attribute.
 
-Nếu cần tra đỉnh theo nhãn, thường thêm một dictionary:
+If vertices need lookup by label, a dictionary is commonly added:
 
 ```python
 vertices = {
@@ -69,18 +69,18 @@ vertices = {
 start = vertices["A"]
 ```
 
-### 1.2. Đỉnh là chỉ số nguyên
+### 1.2. Vertices as Integer Indices
 
-Gán chỉ số liên tiếp:
+Assign contiguous indices:
 
-| Nhãn | Chỉ số |
+| Label | Index |
 | --- | ---: |
 | A | 0 |
 | B | 1 |
 | C | 2 |
 | D | 3 |
 
-Danh sách kề lưu chỉ số của các đỉnh láng giềng:
+The adjacency list stores integer indices of neighboring vertices:
 
 ```python
 labels = ["A", "B", "C", "D"]
@@ -92,7 +92,7 @@ adj = [
 ]
 ```
 
-Đỉnh `u` được biểu diễn bằng số nguyên; các láng giềng của nó nằm trong `adj[u]`. Những thuộc tính khác như màu, khoảng cách, cha trong BFS hoặc trọng số đỉnh có thể lưu ở các mảng song song:
+Vertex `u` is represented by an integer; its neighbors sit in `adj[u]`. Other properties such as color, distance, BFS parent, or vertex weight can live in parallel arrays:
 
 ```python
 visited = [False] * len(labels)
@@ -100,24 +100,24 @@ distance = [-1] * len(labels)
 parent = [-1] * len(labels)
 ```
 
-Ở đây `distance[u]` và `parent[u]` thuộc về đỉnh có chỉ số `u`.
+Here `distance[u]` and `parent[u]` belong to vertex index `u`.
 
-### 1.3. Đồ thị không thay đổi
+### 1.3. The Graph Itself Does Not Change
 
-Hai biểu diễn chỉ là hai cách mã hóa. Với cùng tập đỉnh và cạnh, chúng phải cho cùng kết quả về:
+Both representations are merely two encodings. Given the same vertices and edges, they must produce identical answers for:
 
-- Đỉnh nào kề với một đỉnh cho trước.
-- Đường đi nào tồn tại.
-- Số thành phần liên thông.
-- Kết quả BFS/DFS và các thuật toán đồ thị khác.
+- Which vertices are adjacent to a given vertex.
+- Which paths exist.
+- Number of connected components.
+- Outputs of BFS/DFS and other graph algorithms.
 
-Khác biệt nằm ở cách ánh xạ dữ liệu và chi phí thực thi, không nằm ở định nghĩa toán học của đồ thị.
+Differences lie in data mapping and execution costs, not in the mathematical definition of the graph.
 
-## 2. Biểu diễn bằng đối tượng đỉnh
+## 2. Vertex-Object Representation
 
-Trong mô hình hướng đối tượng, mỗi đỉnh có thể chứa dữ liệu nghiệp vụ và các tham chiếu đến đỉnh khác.
+In an object-oriented model, each vertex can encapsulate business data and references to other vertices.
 
-Ví dụ một mạng xã hội:
+Social network example:
 
 ```python
 class Person:
@@ -133,86 +133,86 @@ bob = Person("u-205", "Bob")
 alice.following.add(bob)
 ```
 
-Object `Person` vừa là đỉnh, vừa giữ thuộc tính miền nghiệp vụ. Cạnh được biểu diễn bằng tham chiếu từ Alice đến Bob.
+The `Person` object is both a vertex and a holder of domain attributes. Edges are represented by references from Alice to Bob.
 
-### 2.1. Cấu trúc và thao tác
+### 2.1. Structure and Operations
 
-Một đồ thị object thường có:
+An object graph typically has:
 
-- Một object cho mỗi đỉnh.
-- Một danh sách hoặc set láng giềng trong mỗi đỉnh.
-- Một dictionary từ ID/nhãn đến object nếu cần tìm đỉnh theo ID.
-- Các thuộc tính khác gắn trực tiếp vào object.
+- One object per vertex.
+- One list or set of neighbors inside each vertex.
+- One dictionary mapping ID/label to object if lookup by ID is needed.
+- Other attributes attached directly to the object.
 
-Các thao tác thường gặp:
+Common operations:
 
-| Thao tác | Chi phí điển hình |
+| Operation | Typical cost |
 | --- | --- |
-| Truy cập thuộc tính đỉnh đã có tham chiếu | `O(1)` |
-| Tìm đỉnh theo ID qua dictionary | `O(1)` trung bình |
-| Duyệt láng giềng của `u` | `O(degree(u))` |
-| Thêm cạnh vào list kề | `O(1)` khấu hao |
-| Thêm cạnh vào set kề | `O(1)` trung bình |
-| Kiểm tra cạnh trong set kề | `O(1)` trung bình |
-| Xóa một cạnh khỏi list kề | `O(degree(u))` |
-| Xóa một cạnh khỏi set kề | `O(1)` trung bình |
+| Access attribute of a vertex given its reference | `O(1)` |
+| Find vertex by ID via dictionary | Average `O(1)` |
+| Iterate neighbors of `u` | `O(degree(u))` |
+| Add edge to neighbor list | `O(1)` amortized |
+| Add edge to neighbor set | Average `O(1)` |
+| Check edge in neighbor set | Average `O(1)` |
+| Remove edge from neighbor list | `O(degree(u))` |
+| Remove edge from neighbor set | Average `O(1)` |
 
-Với đồ thị vô hướng, thêm hoặc xóa một cạnh thường phải cập nhật cả hai danh sách kề.
+For undirected graphs, adding or removing an edge generally updates both neighbor lists.
 
-### 2.2. Ưu điểm
+### 2.2. Advantages
 
-- Mã gần với mô hình miền: `person.following`, `city.roads`, `service.dependencies`.
-- Mỗi đỉnh có thể mang nhiều trường dữ liệu khác nhau.
-- Dễ gắn hành vi hoặc phương thức vào đỉnh.
-- Thêm đỉnh mới tự nhiên; không cần đánh số lại toàn bộ dữ liệu.
-- Tham chiếu trực tiếp thuận tiện khi các thành phần khác trong ứng dụng đã giữ object.
+- Code closely mirrors the domain model: `person.following`, `city.roads`, `service.dependencies`.
+- Each vertex can hold rich, heterogeneous data fields.
+- Easy to attach behaviors or methods onto vertices.
+- Adding new vertices is natural; no renumbering of existing data is required.
+- Direct references are convenient when other application modules already hold object references.
 
-### 2.3. Chi phí
+### 2.3. Costs
 
-Mỗi object thường có object header, vùng nhớ thuộc tính và tham chiếu đến các object khác. Danh sách kề chứa các tham chiếu, không phải bản thân dữ liệu đỉnh được đặt liền nhau.
+Each object typically carries an object header, attribute storage, and references to other objects. Neighbor lists hold references rather than placing vertex data contiguously.
 
-- Nhiều object nhỏ có thể được cấp phát ở các vị trí rời rạc.
-- Mỗi tham chiếu cần một lần dereference để đến object đích.
-- Set/dictionary cần bảng băm và metadata.
-- Garbage collector hoặc bộ cấp phát phải quản lý nhiều object.
-- Vòng lặp thuật toán thường truy cập nhiều vùng nhớ khác nhau.
+- Many small objects may be allocated at scattered heap addresses.
+- Each reference requires dereferencing to reach the target object.
+- Sets/dictionaries require hash tables and metadata.
+- The garbage collector or allocator must manage many objects.
+- Algorithm loops often jump across disparate memory regions.
 
-Trong ngôn ngữ có object model nặng như Python, chi phí cố định của một object có thể lớn hơn nhiều lần kích thước một số nguyên hoặc một trường dữ liệu đơn.
+In languages with heavy object models like Python, the fixed per-object overhead can be several times larger than a raw integer or a single data field.
 
-## 3. Biểu diễn bằng chỉ số liên tiếp
+## 3. Contiguous-Index Representation
 
-Trong mô hình chỉ số, mỗi đỉnh nhận một số nguyên trong khoảng `[0,V)`. Các thuộc tính được đặt ở vị trí tương ứng trong mảng.
+In the indexed model, each vertex receives an integer in `[0, V)`. Attributes reside at corresponding array slots.
 
-### 3.1. Mảng chỉ số và danh sách kề
+### 3.1. Index Arrays and Adjacency Lists
 
-Một dạng phổ biến là mảng chứa danh sách kề:
+A common form is an array of adjacency lists:
 
 ```python
 labels = ["A", "B", "C", "D"]
 adj = [[1], [0, 2, 3], [1], [1]]
 
-# Thuộc tính song song theo chỉ số đỉnh.
+# Parallel properties indexed by vertex index.
 weight = [1.0, 2.5, 1.2, 3.0]
 visited = bytearray(len(labels))
 distance = [-1] * len(labels)
 ```
 
-Chỉ số đỉnh `u` là khóa truy cập đến mọi thuộc tính tương ứng. Ví dụ `weight[u]` là trọng số của đỉnh `u`, còn `adj[u]` là danh sách láng giềng.
+Vertex index `u` acts as the key to every corresponding property. For example, `weight[u]` is vertex `u`'s weight, and `adj[u]` is its neighbor list.
 
-Đây là **indexed adjacency list**. Mảng ngoài có thứ tự chỉ số liên tiếp, nhưng mỗi `adj[u]` vẫn có thể là một vùng nhớ riêng.
+This is an **indexed adjacency list**. The outer array is contiguously ordered by index, yet each `adj[u]` can still occupy its own separate memory block.
 
-### 3.2. CSR: lưu cạnh trong các mảng liên tiếp
+### 3.2. CSR: Storing Edges in Contiguous Arrays
 
-Nếu đồ thị ít thay đổi và cần duyệt nhanh, có thể lưu danh sách kề bằng CSR (*Compressed Sparse Row*). CSR dùng hai mảng chính:
+When a graph changes infrequently and needs fast traversal, adjacency lists can be stored as CSR (*Compressed Sparse Row*). CSR uses two main arrays:
 
-- `offsets`: độ dài `V+1`, xác định đoạn láng giềng của từng đỉnh.
-- `neighbors`: nối tất cả danh sách kề thành một mảng dài `2E` cho đồ thị vô hướng hoặc `E` cho đồ thị có hướng.
+- `offsets`: length `V+1`, marking each vertex's neighbor slice.
+- `neighbors`: concatenates all adjacency lists into one array of length `2E` for undirected graphs or `E` for directed graphs.
 
-Láng giềng của đỉnh `u` nằm ở:
+Neighbors of vertex `u` lie in:
 
 `neighbors[offsets[u]:offsets[u+1]]`.
 
-Ví dụ:
+Example:
 
 ```text
 adj:
@@ -224,14 +224,14 @@ adj:
 offsets   = [0, 1, 4, 5, 6]
 neighbors = [1, 0, 2, 3, 1, 1]
 
-Đỉnh 1 có neighbors[1:4] = [0, 2, 3].
+Vertex 1 has neighbors[1:4] = [0, 2, 3].
 ```
 
-`offsets[u]` là vị trí bắt đầu; `offsets[u+1]` là vị trí ngay sau láng giềng cuối. Vì vậy mọi láng giềng của một đỉnh nằm liên tiếp.
+`offsets[u]` is the start position; `offsets[u+1]` is the position right past the last neighbor. All neighbors of a vertex therefore sit contiguously.
 
-### 3.3. Trọng số cạnh
+### 3.3. Edge Weights
 
-Với đồ thị có trọng số, có thể dùng mảng `edge_weights` song song với `neighbors`:
+For weighted graphs, an `edge_weights` array can run parallel to `neighbors`:
 
 ```text
 neighbors    = [1, 0, 2, 3, 1, 1]
@@ -239,113 +239,113 @@ edge_weights = [4, 4, 7, 2, 7, 2]
 offsets      = [0, 1, 4, 5, 6]
 ```
 
-Phần tử `neighbors[p]` và `edge_weights[p]` mô tả cùng một cạnh. Cần giữ bất biến rằng hai mảng có cùng độ dài và các phần tử ở cùng vị trí luôn thuộc cùng cạnh.
+`neighbors[p]` and `edge_weights[p]` describe the same edge. Preserve the invariant that both arrays have identical length and elements at the same index belong to the same edge.
 
-## 4. Vì sao mảng thường có locality tốt?
+## 4. Why Do Arrays Often Have Better Locality?
 
-CPU không chỉ lấy đúng một phần tử cần dùng; nó thường tải dữ liệu theo các cache line chứa nhiều byte liên tiếp. Khi chương trình truy cập các phần tử gần nhau, một lần tải cache line có thể phục vụ nhiều lần đọc tiếp theo.
+CPUs do not fetch solely the exact single element requested; they fetch cache lines spanning multiple contiguous bytes. When a program accesses nearby elements, a single cache line load serves multiple subsequent reads.
 
-### 4.1. Truy cập qua object
+### 4.1. Access Through Objects
 
-Với danh sách kề chứa object:
+With an adjacency list storing objects:
 
-1. Đọc tham chiếu từ danh sách.
-2. Theo tham chiếu đến object đỉnh.
-3. Đọc thuộc tính hoặc danh sách láng giềng của object đó.
-4. Lặp lại với các object tiếp theo.
+1. Read a reference from the list.
+2. Dereference to the vertex object.
+3. Read that object's attributes or neighbor list.
+4. Repeat for subsequent objects.
 
-Các object có thể nằm rải rác trong heap, nên CPU có thể phải tải nhiều cache line khác nhau. Đây là pointer chasing.
+Objects can be scattered across the heap, forcing the CPU to load many different cache lines. This is pointer chasing.
 
-### 4.2. Truy cập qua chỉ số
+### 4.2. Access Through Indices
 
-Với CSR:
+With CSR:
 
-1. Đọc hai offset của đỉnh `u`.
-2. Duyệt đoạn liên tiếp trong `neighbors`.
-3. Lấy chỉ số `v` rồi truy cập `distance[v]`, `visited[v]` hoặc `weight[v]`.
+1. Read two offsets for vertex `u`.
+2. Scan a contiguous slice inside `neighbors`.
+3. Take index `v` and read `distance[v]`, `visited[v]`, or `weight[v]`.
 
-Việc đọc danh sách láng giềng đi tuần tự trên một mảng. Điều này giúp prefetcher và cache hoạt động hiệu quả hơn trong nhiều workload.
+Reading the neighbor list proceeds sequentially over one array. Hardware prefetchers and caches work much more effectively across many workloads.
 
-### 4.3. Sơ đồ khác biệt
+### 4.3. Layout Comparison Diagram
 
 ```text
-Đối tượng:
+Objects:
 adj[A] -> object B -> adj[B] -> object C ...
    |          |          |
    v          v          v
-vùng nhớ    vùng nhớ    vùng nhớ
-có thể rời rạc
+memory     memory     memory
+potentially scattered
 
 CSR:
 offsets[u] --------+
                    v
 neighbors: [ ... v0 v1 v2 v3 v4 ... ]
                    ^^^^^^^^^
-                   đoạn liên tiếp của u
+                   contiguous slice of u
 ```
 
-Locality tốt không có nghĩa mọi truy cập chỉ số đều liên tục. `visited[v]` vẫn có thể truy cập ngẫu nhiên nếu các chỉ số láng giềng phân tán. Lợi thế rõ nhất là bản thân danh sách cạnh được lưu tuần tự, và các mảng metadata theo đỉnh có thể đóng gói liên tục.
+Good locality does not mean every indexed access is sequential. `visited[v]` can still jump randomly if neighbor indices are scattered. The clearest win is that edge lists themselves are stored sequentially, and per-vertex metadata arrays pack tightly.
 
-## 5. Bộ nhớ: số lượng phần tử và chi phí cố định
+## 5. Memory: Element Counts and Fixed Overhead
 
-Với đồ thị có `V` đỉnh và `E` cạnh:
+For a graph with `V` vertices and `E` edges:
 
-- Object adjacency list vẫn cần `O(V+E)` tham chiếu và cấu trúc.
-- Indexed adjacency list cần `O(V+E)` phần tử chỉ số.
-- CSR cần `O(V+E)` phần tử trong `offsets` và `neighbors`.
+- An object adjacency list still needs `O(V+E)` references and structures.
+- An indexed adjacency list needs `O(V+E)` index entries.
+- CSR needs `O(V+E)` elements across `offsets` and `neighbors`.
 
-Cả ba đều có cùng bậc độ phức tạp tiệm cận. Khác biệt thực tế đến từ kích thước mỗi phần tử, số object, dung lượng dự phòng và metadata.
+All three share the same asymptotic complexity order. Real-world differences come from element sizes, object counts, spare capacity, and metadata.
 
-### 5.1. Các thành phần bộ nhớ
+### 5.1. Memory Components
 
-| Thành phần | Object graph | Indexed adjacency list | CSR |
+| Component | Object graph | Indexed adjacency list | CSR |
 | --- | --- | --- | --- |
-| Đỉnh | Object và thuộc tính | Chỉ số, mảng thuộc tính | Chỉ số, mảng thuộc tính |
-| Cạnh | Tham chiếu object hoặc entry set | Số nguyên trong list kề | Số nguyên trong mảng `neighbors` |
-| Cấu trúc ngoài | Có thể cần ID map | Mảng ngoài theo đỉnh | `offsets` |
-| Cấp phát | Nhiều object/list/set | Mảng ngoài và danh sách con | Ít mảng lớn |
-| Bộ nhớ dư | Capacity của list/set, object header | Capacity của từng list kề | Thường ít slack sau khi đóng gói |
-| Metadata thuật toán | Thường gắn trên object hoặc map | Mảng song song | Mảng song song |
+| Vertices | Objects and attributes | Indices, attribute arrays | Indices, attribute arrays |
+| Edges | Object references or set entries | Integers inside neighbor lists | Integers inside `neighbors` array |
+| Outer structure | May need ID map | Outer array by vertex | `offsets` |
+| Allocations | Many objects/lists/sets | Outer array and inner lists | Few large arrays |
+| Slack/overhead | List/set capacity, object headers | Inner list capacities | Usually minimal slack once packed |
+| Algorithm metadata | Often attached to objects or maps | Parallel arrays | Parallel arrays |
 
-### 5.2. Ví dụ ước lượng CSR
+### 5.2. CSR Estimation Example
 
-Giả sử đồ thị vô hướng có:
+Suppose an undirected graph has:
 
-- `V = 1.000.000` đỉnh.
-- `E = 5.000.000` cạnh.
-- Mỗi chỉ số dùng số nguyên 32-bit.
+- `V = 1,000,000` vertices.
+- `E = 5,000,000` edges.
+- Each index uses a 32-bit integer.
 
-CSR cần:
+CSR requires:
 
-- `offsets`: `V+1` số nguyên, khoảng 4 MB.
-- `neighbors`: `2E` số nguyên, khoảng 40 MB.
-- Tổng hai mảng: khoảng 44 MB, chưa tính trọng số, văn bản nhãn, capacity phụ hoặc mảng thuật toán.
+- `offsets`: `V+1` integers, roughly 4 MB.
+- `neighbors`: `2E` integers, roughly 40 MB.
+- Total for both arrays: roughly 44 MB, excluding weights, label strings, extra capacities, or algorithm arrays.
 
-Nếu dùng 64-bit cho chỉ số, hai mảng xấp xỉ 88 MB. Mảng trọng số 32-bit cho mỗi cung sẽ thêm khoảng 40 MB.
+With 64-bit indices, the two arrays total roughly 88 MB. A 32-bit weight array per directed entry adds roughly 40 MB.
 
-Đây là kích thước dữ liệu đóng gói, chẳng hạn typed array hoặc vector trong ngôn ngữ hệ thống. Một `list[int]` trong Python lưu tham chiếu đến object số nguyên và có overhead lớn hơn đáng kể; không nên lấy 4 byte làm chi phí thực tế của một phần tử `int` trong Python list.
+These are packed data sizes, such as typed arrays or vectors in systems languages. A Python `list[int]` holds references to integer objects and incurs far greater overhead; never use 4 bytes as the actual cost of an `int` element inside a Python list.
 
-### 5.3. Định lượng object graph
+### 5.3. Quantifying Object Graphs
 
-Không có một con số byte cố định cho object graph vì nó phụ thuộc:
+There is no fixed byte count for an object graph because it depends on:
 
-- Ngôn ngữ và runtime.
-- Kích thước object header.
-- Object có dictionary thuộc tính riêng hay dùng layout tối ưu.
-- List hay set được dùng cho láng giềng.
-- Bộ cấp phát và garbage collector.
-- Có giữ thêm map từ ID đến object hay không.
+- Language and runtime.
+- Object header size.
+- Whether objects use per-instance attribute dicts or compact slot layouts.
+- Whether lists or sets store neighbors.
+- Allocator and garbage collector behavior.
+- Whether an ID-to-object map is maintained.
 
-Do đó, hãy dùng profiler hoặc đo bộ nhớ của runtime trên dữ liệu thật. Kết luận đáng tin cậy ở mức cấu trúc là object graph có thêm chi phí cho object và tham chiếu; CSR có biểu diễn cạnh gọn và tuần tự hơn.
+Use a profiler or measure runtime memory on real data. The reliable structural conclusion is that object graphs pay extra per-object and reference overhead, whereas CSR has a tighter, sequential edge layout.
 
-## 6. Ánh xạ định danh sang chỉ số
+## 6. Mapping Identifiers to Indices
 
-Trong dữ liệu nghiệp vụ, đỉnh thường có ID như chuỗi, UUID hoặc object. Thuật toán mảng cần một số nguyên liên tiếp. Ta cần một bảng ánh xạ:
+In business data, vertices often have IDs like strings, UUIDs, or objects. Array-based algorithms need contiguous integers. Maintain a bidirectional mapping:
 
-- `id_to_index`: ID bên ngoài → chỉ số nội bộ.
-- `index_to_id`: chỉ số nội bộ → ID bên ngoài.
+- `id_to_index`: external ID → internal index.
+- `index_to_id`: internal index → external ID.
 
-Ví dụ:
+Example:
 
 ```python
 vertex_ids = ["server-a", "server-b", "server-c"]
@@ -358,11 +358,11 @@ assert id_to_index["server-b"] == 1
 assert vertex_ids[1] == "server-b"
 ```
 
-Tra ID bằng dictionary có thời gian `O(1)` trung bình. Sau khi đổi sang chỉ số, các vòng lặp thuật toán chỉ làm việc với số nguyên.
+Dictionary ID lookup runs in average `O(1)`. Once converted to indices, algorithm loops work purely with integers.
 
-### 6.1. Chuyển object sang chỉ số
+### 6.1. Converting Objects to Indices
 
-Nếu ứng dụng đã có object đỉnh:
+If the application already holds vertex objects:
 
 ```python
 vertices = [a, b, c, d]
@@ -375,29 +375,29 @@ adj = [[] for _ in vertices]
 adj[object_to_index[a]].append(object_to_index[b])
 ```
 
-Điều kiện quan trọng: object dùng làm khóa dictionary phải có `__hash__` và `__eq__` nhất quán. Nếu hash hoặc trường tham gia so sánh thay đổi sau khi object đã nằm trong dictionary/set, tra cứu có thể hỏng.
+Crucial requirement: objects used as dictionary keys must have consistent `__hash__` and `__eq__`. If hashes or equality fields mutate after placing an object in a dict/set, lookups can fail.
 
-Nếu muốn phân biệt từng object theo identity, dùng identity semantics (ví dụ lớp không định nghĩa equality theo nội dung) hoặc một ID bất biến riêng. Không nên dùng tên hiển thị có thể đổi làm định danh cấu trúc.
+To distinguish objects purely by identity, use identity semantics (e.g., classes without value-based equality) or a dedicated immutable ID. Never use mutable display names as structural identifiers.
 
-### 6.2. Chỉ số phải ổn định đến mức nào?
+### 6.2. How Stable Must Indices Be?
 
-Nếu đồ thị chỉ được xây một lần rồi chạy thuật toán, có thể đánh số từ `0` đến `V-1` theo thứ tự đọc dữ liệu.
+If a graph is built once and analyzed, vertices can simply be numbered `0` to `V-1` in input order.
 
-Nếu đỉnh có thể bị xóa:
+If vertices can be deleted:
 
-- Xóa phần tử giữa mảng và dồn chỉ số làm mọi chỉ số sau đó thay đổi.
-- Giữ lỗ trống giúp chỉ số cũ ổn định nhưng không còn dày đặc.
-- Dùng free list để tái sử dụng slot.
-- Dùng handle gồm `(index, generation)` để phát hiện tham chiếu cũ sau khi slot được tái sử dụng.
-- Định kỳ compact/remap khi có thể cập nhật mọi tham chiếu liên quan.
+- Deleting from the middle of an array and compacting shifts all subsequent indices.
+- Leaving gaps keeps old indices stable, though arrays are no longer dense.
+- Use a free list to recycle slots.
+- Use `(index, generation)` handles to detect stale references after slot reuse.
+- Periodically compact/remap when all related references can be updated.
 
-Một chỉ số mảng không tự động là ID bền vững. Nếu chỉ số được lưu bên ngoài lâu dài, cần hợp đồng rõ về tính ổn định và vòng đời của nó.
+An array index is not automatically a persistent ID. If indices are stored externally long-term, define a clear contract around stability and lifecycle.
 
-## 7. Cài đặt hai biểu diễn bằng Python
+## 7. Implementing Both Representations in Python
 
-Ví dụ dưới đây lưu đồ thị vô hướng không trọng số. Để giữ code dễ đọc, mô hình object dùng object đỉnh làm phần tử của danh sách kề; mô hình indexed dùng số nguyên.
+The examples below store an unweighted undirected graph. To keep code readable, the object model places vertex objects directly in neighbor lists; the indexed model uses integers.
 
-### 7.1. Object adjacency list
+### 7.1. Object Adjacency List
 
 ```python
 class Vertex:
@@ -428,9 +428,9 @@ graph.add_edge("B", "C")
 graph.add_edge("B", "D")
 ```
 
-Đoạn code giả định không thêm cạnh trùng. Nếu đồ thị cho phép đa cạnh, list kề có thể giữ nhiều lần cùng một láng giềng. Nếu cần ngăn cạnh trùng, có thể dùng set hoặc kiểm tra trước khi append.
+This snippet assumes no duplicate edges are added. If multigraphs are permitted, neighbor lists can retain multiple entries of the same neighbor. To forbid duplicates, use sets or check before appending.
 
-### 7.2. Indexed adjacency list
+### 7.2. Indexed Adjacency List
 
 ```python
 class IndexedGraph:
@@ -466,13 +466,13 @@ assert indexed.index["B"] == 1
 assert indexed.adj[1] == [0, 2, 3]
 ```
 
-`labels` cho phép chuyển ngược từ chỉ số sang nhãn. Các thuật toán nội bộ chỉ cần dùng `adj` và các mảng số nguyên.
+`labels` converts indices back to labels. Internal algorithms need only `adj` and integer arrays.
 
-## 8. BFS trên hai biểu diễn
+## 8. BFS on Both Representations
 
-BFS là ví dụ rõ để so sánh: thuật toán giữ tập đã thăm và hàng đợi; khác biệt chính là phần tử trong hàng đợi là object hay integer index.
+BFS provides a clear comparison: the algorithm maintains a visited set/array and a queue; the main difference is whether queue items are objects or integer indices.
 
-### 8.1. BFS dùng object
+### 8.1. Object-Based BFS
 
 ```python
 from collections import deque
@@ -499,9 +499,9 @@ def bfs_objects(graph: ObjectGraph, start_label: str) -> list[str]:
 assert bfs_objects(graph, "A") == ["A", "B", "C", "D"]
 ```
 
-`visited` là set object. Việc thêm/kiểm tra phần tử dựa trên hash và equality của object.
+`visited` is a set of objects. Insertions and checks rely on object hash and equality.
 
-### 8.2. BFS dùng chỉ số
+### 8.2. Index-Based BFS
 
 ```python
 from collections import deque
@@ -529,24 +529,24 @@ def bfs_indexed(graph: IndexedGraph, start_label: str) -> list[str]:
 assert bfs_indexed(indexed, "A") == ["A", "B", "C", "D"]
 ```
 
-Trong ví dụ Python này, `adj` vẫn là list chứa các list Python và số nguyên Python; nó chưa phải CSR đóng gói. Tuy nhiên, thuật toán đã tránh việc lưu object đỉnh trong mọi cạnh và dùng `bytearray` cho cờ visited.
+In this Python example, `adj` is still a list of Python lists containing Python integer objects, not packed CSR. Even so, it avoids storing vertex object references in every edge and uses a `bytearray` for `visited` flags.
 
-### 8.3. Độ phức tạp BFS
+### 8.3. BFS Complexity
 
-Với adjacency list, cả hai cách đều có:
+With adjacency lists, both approaches have:
 
-- Thời gian: `O(V+E)` cho đồ thị có hướng; với đồ thị vô hướng, mỗi cạnh xuất hiện trong hai danh sách kề nhưng vẫn là `O(V+E)`.
-- Bộ nhớ phụ: `O(V)` cho visited và queue.
+- Time: `O(V+E)` for directed graphs; for undirected graphs, each edge appears in two adjacency lists, still `O(V+E)`.
+- Auxiliary space: `O(V)` for `visited` and the queue.
 
-Big-O giống nhau. Khác biệt thời gian thực đến từ hash lookup, object dereference, layout bộ nhớ, cấp phát và runtime. Không thể kết luận chỉ bằng độ phức tạp tiệm cận.
+Big-O is identical. Actual runtime differences stem from hash lookups, object dereferencing, memory layout, allocations, and runtime behavior. Do not draw performance conclusions purely from asymptotic complexity.
 
-## 9. CSR và cách duyệt mảng cạnh liên tiếp
+## 9. CSR and Traversing Contiguous Edge Arrays
 
-Để có biểu diễn thực sự nén, ta chuyển adjacency list sang hai mảng `offsets` và `neighbors`.
+To achieve a truly compressed layout, convert adjacency lists into `offsets` and `neighbors` arrays.
 
-### 9.1. Tạo CSR từ danh sách cạnh
+### 9.1. Building CSR from an Edge List
 
-Ví dụ sau xây CSR cho đồ thị vô hướng. Mỗi cạnh `(u,v)` được thêm vào cả hai chiều:
+The example below builds CSR for an undirected graph. Each edge `(u,v)` is added in both directions:
 
 ```python
 def build_csr(
@@ -582,9 +582,9 @@ assert offsets == [0, 1, 4, 5, 6]
 assert neighbors[offsets[1]:offsets[2]] == [0, 2, 3]
 ```
 
-Đoạn code dùng Python list để minh họa quy trình. Trong triển khai bộ nhớ chặt, có thể lưu `offsets` và `neighbors` bằng `array`, NumPy typed array hoặc vector số nguyên 32/64-bit.
+The code uses Python lists to illustrate the algorithm. In memory-tight implementations, store `offsets` and `neighbors` using `array`, NumPy typed arrays, or 32/64-bit integer vectors.
 
-### 9.2. Duyệt BFS trên CSR
+### 9.2. Running BFS on CSR
 
 ```python
 def bfs_csr(
@@ -614,210 +614,210 @@ def bfs_csr(
 assert bfs_csr(4, offsets, neighbors, 0) == [0, 1, 2, 3]
 ```
 
-Mỗi lần lấy láng giềng, vòng lặp đọc tuần tự một đoạn trong `neighbors`. Không phải lấy một list con riêng cho từng đỉnh.
+Each neighbor scan reads sequentially across a slice of `neighbors`, without fetching a separate inner list per vertex.
 
-### 9.3. Bất biến CSR
+### 9.3. CSR Invariants
 
-CSR hợp lệ phải thỏa:
+A valid CSR must satisfy:
 
 1. `len(offsets) == V+1`.
 2. `offsets[0] == 0`.
-3. `offsets` không giảm.
+3. `offsets` is non-decreasing.
 4. `offsets[V] == len(neighbors)`.
-5. Láng giềng của `u` là đoạn nửa mở `[offsets[u], offsets[u+1])`.
-6. Với đồ thị vô hướng, mỗi cạnh `(u,v)` phải có cả cung `u -> v` và `v -> u`.
+5. Neighbors of `u` occupy the half-open slice `[offsets[u], offsets[u+1])`.
+6. For undirected graphs, each edge `(u,v)` has both arcs `u -> v` and `v -> u`.
 
-Nếu có trọng số, `edge_weights` phải cùng độ dài và đồng bộ vị trí với `neighbors`.
+If weighted, `edge_weights` must have the same length and stay position-aligned with `neighbors`.
 
-## 10. Cập nhật động và chi phí chuyển đổi
+## 10. Dynamic Updates and Conversion Costs
 
-Object adjacency list và indexed adjacency list phù hợp hơn khi đồ thị cần thêm/xóa đỉnh hoặc cạnh thường xuyên. CSR phù hợp nhất khi đồ thị đã tương đối ổn định và chủ yếu được truy vấn/duyệt.
+Object adjacency lists and indexed adjacency lists fit graphs needing frequent vertex/edge insertions or deletions. CSR fits best when the graph is relatively stable and mainly queried/traversed.
 
-### 10.1. Thêm cạnh
+### 10.1. Adding an Edge
 
-| Biểu diễn | Thêm cạnh |
+| Representation | Adding an edge |
 | --- | --- |
-| Object + list kề | Append vào một hoặc hai list, `O(1)` khấu hao |
-| Object + set kề | Thêm vào set, `O(1)` trung bình |
-| Indexed adjacency list | Append chỉ số vào list kề, `O(1)` khấu hao |
-| CSR | Thường phải xây lại hoặc dùng vùng cập nhật phụ |
+| Object + neighbor list | Append to one or two lists, `O(1)` amortized |
+| Object + neighbor set | Insert into set, average `O(1)` |
+| Indexed adjacency list | Append index to neighbor list, `O(1)` amortized |
+| CSR | Usually requires rebuild or auxiliary delta buffer |
 
-### 10.2. Xóa cạnh
+### 10.2. Removing an Edge
 
-- Với set kề, xóa cạnh có thể `O(1)` trung bình nếu object/ID hash ổn định.
-- Với list kề, tìm và xóa một láng giềng thường tốn `O(degree(u))`.
-- Với CSR, xóa trực tiếp trong mảng liên tục sẽ làm dịch chuyển phần tử hoặc để lại tombstone; thường nên rebuild hoặc dùng cấu trúc delta.
+- With neighbor sets, removal can be average `O(1)` if objects/IDs hash stably.
+- With neighbor lists, searching and removing a neighbor typically takes `O(degree(u))`.
+- With CSR, deleting directly inside contiguous arrays shifts elements or leaves tombstones; usually rebuild or use a delta structure.
 
-### 10.3. Thêm và xóa đỉnh
+### 10.3. Adding and Removing Vertices
 
-Object graph có thể thêm object mới và đưa vào dictionary. Xóa object cần gỡ các cạnh tham chiếu đến nó, tránh để object còn được giữ bởi láng giềng.
+An object graph can instantiate a new object and add it to the dictionary. Deleting an object requires detaching edges referencing it so neighbors do not keep deleted objects alive.
 
-Indexed graph có thể cấp chỉ số mới bằng `len(labels)`. Xóa đỉnh phức tạp hơn nếu muốn giữ chỉ số dày đặc:
+An indexed graph can issue the next index via `len(labels)`. Deleting a vertex is harder if indices must remain dense:
 
-- Dồn mảng làm thay đổi chỉ số của các đỉnh khác.
-- Để lỗ trống thì cần trạng thái active/inactive.
-- Tái sử dụng slot cần generation để tránh stale handle.
+- Compacting the array shifts indices of other vertices.
+- Leaving gaps requires active/inactive status flags.
+- Reusing slots requires generation counters to prevent stale handles.
 
-CSR thường được xây lại sau một batch cập nhật. Nếu cần cập nhật thường xuyên, có thể giữ CSR nền cộng với một adjacency delta nhỏ rồi định kỳ hợp nhất; đổi lại, thuật toán phải đọc cả hai vùng.
+CSR is typically rebuilt after a batch of updates. If frequent updates are needed, pair a base CSR with a small delta adjacency buffer and merge periodically; algorithms must then read both regions.
 
-## 11. Python: mảng chỉ số chưa chắc là mảng số nguyên đóng gói
+## 11. Python: Index Arrays Are Not Necessarily Packed Integer Arrays
 
-Đây là điểm quan trọng khi đo hiệu năng bằng Python.
+This is crucial when benchmarking in Python.
 
-- `list[int]` là một mảng tham chiếu đến object Python; mỗi số nguyên thường là một object riêng.
-- `list[list[int]]` có thêm list object cho từng đỉnh và các tham chiếu đến số nguyên.
-- `bytearray` lưu byte liên tiếp, phù hợp cho cờ visited dạng 0/1.
-- `array('I')`, `array('Q')` hoặc NumPy array có thể lưu số nguyên theo độ rộng cố định và đóng gói hơn.
+- `list[int]` is an array of references to Python objects; each integer is typically a separate object.
+- `list[list[int]]` adds a list object per vertex plus references to integer objects.
+- `bytearray` stores contiguous bytes, ideal for 0/1 `visited` flags.
+- `array('I')`, `array('Q')`, or NumPy arrays store fixed-width integers in a tightly packed form.
 
-Vì vậy, indexed adjacency list trong Python giảm tham chiếu đến object đỉnh nhưng không tự động có bộ nhớ tương đương `uint32_t[]` trong C. Muốn đo lợi thế CSR đóng gói, phải chọn kiểu dữ liệu lưu số nguyên phù hợp.
+Thus, an indexed adjacency list in Python eliminates vertex object references on edges yet does not automatically match the memory footprint of `uint32_t[]` in C. To realize packed CSR advantages, choose an appropriate integer array storage type.
 
-Trong C/C++/Rust, `vector<int>` hoặc slice số nguyên thường lưu giá trị trong vùng liên tiếp. Một mảng struct cũng có thể lưu các trường đỉnh liên tiếp; tuy nhiên, nếu mỗi struct chứa con trỏ đến danh sách láng giềng riêng, phần cạnh vẫn có thể phân tán.
+In C/C++/Rust, `vector<int>` or integer slices store values contiguously. An array of structs can also pack vertex fields contiguously; however, if each struct holds a pointer to a separate neighbor list, edge storage can still be scattered.
 
-## 12. Bảng so sánh tổng hợp
+## 12. Comprehensive Comparison Table
 
-| Tiêu chí | Object vertices | Indexed adjacency list | CSR |
+| Criterion | Object vertices | Indexed adjacency list | CSR |
 | --- | --- | --- | --- |
-| Định danh trong thuật toán | Tham chiếu object | Số nguyên `0..V-1` | Số nguyên `0..V-1` |
-| Láng giềng | Tham chiếu object | Chỉ số trong list con | Chỉ số trong đoạn mảng |
-| Thuộc tính đỉnh | Trường trên object | Mảng song song | Mảng song song |
-| Tìm theo ID ngoài | Dictionary đến object | Dictionary đến index | Dictionary đến index nếu cần |
-| Duyệt láng giềng | `O(degree)` | `O(degree)` | `O(degree)` |
-| Bộ nhớ tiệm cận | `O(V+E)` | `O(V+E)` | `O(V+E)` |
-| Hằng số bộ nhớ | Thường cao | Trung bình | Thường thấp |
-| Cache locality cạnh | Thường kém hơn | Tùy layout từng list | Tốt cho đoạn cạnh liên tiếp |
-| Thêm cạnh | Dễ | Dễ | Cần rebuild/delta |
-| Xóa cạnh | Dễ hơn nếu dùng set | Tùy list/set | Thường rebuild/tombstone |
-| Cài đặt | Tự nhiên cho domain object | Cân bằng giữa đơn giản và hiệu quả | Phức tạp hơn khi xây dựng/cập nhật |
-| Phù hợp | Đồ thị động, giàu metadata | Thuật toán tổng quát, cập nhật vừa phải | Đồ thị lớn, tĩnh, duyệt nhiều |
+| Identifier in algorithms | Object reference | Integer `0..V-1` | Integer `0..V-1` |
+| Neighbors | Object references | Indices inside inner lists | Indices inside array slice |
+| Vertex attributes | Fields on object | Parallel arrays | Parallel arrays |
+| Lookup by external ID | Dictionary to object | Dictionary to index | Dictionary to index if needed |
+| Neighbor iteration | `O(degree)` | `O(degree)` | `O(degree)` |
+| Asymptotic memory | `O(V+E)` | `O(V+E)` | `O(V+E)` |
+| Memory constant factor | Typically high | Moderate | Typically low |
+| Edge cache locality | Usually lower | Depends on inner list layout | High for contiguous edge slices |
+| Add edge | Easy | Easy | Needs rebuild/delta |
+| Remove edge | Easier with sets | Depends on list/set | Usually rebuild/tombstone |
+| Implementation | Natural for domain objects | Balance of simplicity and speed | More complex to build/update |
+| Best suited for | Dynamic graphs, rich metadata | General algorithms, moderate updates | Large, static, read-heavy graphs |
 
-## 13. Chọn biểu diễn theo workload
+## 13. Choosing a Representation by Workload
 
-### 13.1. Chọn object khi
+### 13.1. Choose Objects When
 
-- Đỉnh gắn với thực thể nghiệp vụ có nhiều thuộc tính.
-- Ứng dụng thêm/xóa đỉnh và cạnh thường xuyên.
-- Mã cần dễ đọc và các module khác đã giữ tham chiếu đến object.
-- Đồ thị không quá lớn đến mức overhead bộ nhớ trở thành vấn đề chính.
-- Mỗi đỉnh có thể mang loại dữ liệu hoặc hành vi khác nhau.
+- Vertices correspond to domain entities with many attributes.
+- The application frequently adds/removes vertices and edges.
+- Code readability matters and other modules already hold object references.
+- The graph is not so large that object overhead dominates memory.
+- Different vertices may carry heterogeneous data types or behaviors.
 
-Ví dụ: mô hình quan hệ giữa dịch vụ, người dùng, thiết bị hoặc các đối tượng trong trình biên tập sơ đồ.
+Examples: relationship graphs of services, users, devices, or objects inside a diagram editor.
 
-### 13.2. Chọn indexed adjacency list khi
+### 13.2. Choose Indexed Adjacency Lists When
 
-- Thuật toán cần mảng `visited`, `distance`, `parent`, `color` theo đỉnh.
-- Đỉnh có ID ngoài nhưng có thể ánh xạ sang chỉ số nội bộ.
-- Đồ thị có cập nhật vừa phải.
-- Muốn tránh giữ object reference trong mỗi cạnh.
-- Cần biểu diễn đơn giản trước khi tối ưu sâu hơn.
+- Algorithms need per-vertex arrays like `visited`, `distance`, `parent`, `color`.
+- Vertices have external IDs that can map to internal indices.
+- The graph undergoes moderate updates.
+- You want to avoid holding object references in every edge.
+- You want a straightforward representation before deeper optimization.
 
-Đây thường là lựa chọn cân bằng cho bài toán thuật toán và ứng dụng cần cập nhật.
+This is often the balanced default for algorithmic problems and moderately dynamic applications.
 
-### 13.3. Chọn CSR khi
+### 13.3. Choose CSR When
 
-- Đồ thị lớn và tương đối tĩnh.
-- Phần lớn thời gian dành cho BFS, PageRank, shortest path hoặc quét toàn bộ cạnh.
-- RAM và cache locality quan trọng.
-- Có thể gom cập nhật thành batch rồi rebuild.
-- Muốn tuần tự hóa hoặc truyền dữ liệu đồ thị dưới dạng mảng.
+- The graph is large and relatively static.
+- Most time goes into BFS, PageRank, shortest paths, or scanning all edges.
+- RAM and cache locality are critical.
+- Updates can be batched and rebuilt.
+- You want to serialize or transfer graph data as flat arrays.
 
-CSR thường xuất hiện trong xử lý đồ thị hiệu năng cao, đồ thị thưa và pipeline phân tích dữ liệu.
+CSR frequently appears in high-performance graph processing, sparse graphs, and data analytics pipelines.
 
-### 13.4. Mô hình lai
+### 13.4. Hybrid Model
 
-Một hệ thống không nhất thiết phải chọn một biểu diễn cho mọi tầng:
+A system does not have to use a single representation across every layer:
 
-1. Tầng API nhận object hoặc ID nghiệp vụ.
-2. Bộ chuyển đổi ánh xạ ID sang chỉ số nội bộ.
-3. Thuật toán chạy trên indexed adjacency list hoặc CSR.
-4. Kết quả chỉ số được chuyển ngược sang ID/object ở ranh giới API.
+1. The API layer accepts objects or business IDs.
+2. An adapter maps IDs to internal indices.
+3. Core algorithms run on indexed adjacency lists or CSR.
+4. Index results map back to IDs/objects at the API boundary.
 
-Cách này giữ API dễ dùng và phần lõi thuật toán có layout gọn. Cần quản lý vòng đời của mapping để chỉ số không trỏ nhầm sang đỉnh khác sau khi xóa hoặc tái sử dụng slot.
+This keeps APIs ergonomic while giving core algorithms a compact layout. Manage mapping lifecycles carefully so indices never point to the wrong vertex after deletions or slot reuse.
 
-## 14. Benchmark công bằng
+## 14. Fair Benchmarking
 
-Không nên kết luận object graph chậm hơn CSR chỉ từ một ví dụ nhỏ. Hãy đo cùng một đồ thị và cùng một chuỗi thao tác.
+Do not conclude that object graphs are slower than CSR from a single tiny example. Measure the exact same graph and operation sequence.
 
-Nên đo:
+Measure:
 
-- Thời gian xây dựng cấu trúc.
-- Bộ nhớ đỉnh sau khi xây dựng.
-- Thời gian BFS/DFS trên một thành phần và trên toàn đồ thị.
-- Thời gian duyệt tất cả cạnh.
-- Thời gian tìm đỉnh theo ID.
-- Thời gian thêm/xóa cạnh nếu workload có cập nhật.
-- p50/p95 nếu thao tác chạy trong dịch vụ có yêu cầu latency.
+- Structure build time.
+- Peak memory after construction.
+- BFS/DFS time on a single component and across the whole graph.
+- Full edge iteration time.
+- Vertex lookup time by ID.
+- Edge addition/removal time if the workload updates.
+- p50/p95 latencies if running inside a latency-sensitive service.
 
-Giữ cố định:
+Hold constant:
 
-- Cùng số đỉnh, cạnh và hướng đồ thị.
-- Cùng thứ tự duyệt và điểm bắt đầu.
-- Cùng quy tắc xử lý cạnh trùng.
-- Cùng cách biểu diễn trọng số.
-- Cùng môi trường runtime và dữ liệu đầu vào.
+- Vertex count, edge count, and graph direction.
+- Traversal order and starting vertex.
+- Duplicate-edge handling rules.
+- Weight representation.
+- Runtime environment and input dataset.
 
-Với Python, hãy đo cả `list[int]` lẫn typed array nếu muốn đánh giá lợi thế của mảng đóng gói. Nếu chỉ đo BFS trên đồ thị nhỏ, chi phí tạo object hoặc khởi tạo runtime có thể lấn át thời gian duyệt.
+In Python, benchmark both `list[int]` and typed arrays when evaluating packed-array benefits. On tiny graphs, object creation or runtime startup can dwarf traversal time.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Nghĩ mảng ngoài của `list[list[int]]` làm toàn bộ cạnh liên tiếp | Mỗi list con vẫn có vùng nhớ riêng | Phân biệt indexed adjacency list với CSR |
-| Nghĩ Python `list[int]` là mảng số nguyên đóng gói | Ước lượng bộ nhớ thấp hơn thực tế | Dùng typed array/NumPy hoặc đo runtime |
-| Dùng object làm key nhưng thay đổi hash/equality | Dictionary/set có thể không tìm lại được object | Dùng identity ổn định hoặc ID bất biến |
-| Dùng tên hiển thị làm ID | Đổi tên làm hỏng mapping | Tách ID bất biến khỏi nhãn hiển thị |
-| Xóa đỉnh rồi dồn chỉ số mà không cập nhật tham chiếu | Cạnh và metadata trỏ sang đỉnh sai | Dùng remap toàn bộ hoặc slot ổn định |
-| Tái sử dụng slot nhưng không có generation | Handle cũ có thể trỏ nhầm đỉnh mới | Dùng generation/version trong handle |
-| Chỉ lưu một chiều cạnh cho đồ thị vô hướng | BFS/DFS có thể không đi được chiều ngược | Thêm cả hai cung hoặc định nghĩa rõ quy ước |
-| CSR cập nhật từng cạnh bằng cách dịch mảng liên tục | Chi phí cập nhật cao | Batch rebuild hoặc dùng delta |
-| So sánh tốc độ nhưng không so cùng dữ liệu | Kết quả benchmark không công bằng | Giữ cùng đồ thị, thao tác và runtime |
-| Chọn CSR cho đồ thị thay đổi liên tục | Rebuild làm chi phí cập nhật lớn | Dùng adjacency list động hoặc mô hình lai |
+| Thinking the outer array of `list[list[int]]` makes all edges contiguous | Each inner list still has separate allocation | Distinguish indexed adjacency lists from CSR |
+| Thinking Python `list[int]` is a packed integer array | Underestimates real memory usage | Use typed arrays/NumPy or measure runtime |
+| Using objects as keys while mutating hash/equality | Dict/set may fail to retrieve the object | Use stable identity or immutable IDs |
+| Using display names as IDs | Renaming breaks mappings | Separate immutable IDs from display labels |
+| Deleting a vertex and compacting indices without updating references | Edges and metadata point to wrong vertices | Remap completely or use stable slots |
+| Reusing slots without generations | Stale handles can point to newly allocated vertices | Include generation/version in handles |
+| Storing only one direction for undirected edges | BFS/DFS fails to traverse the reverse way | Add both arcs or define explicit conventions |
+| Updating CSR per edge by shifting contiguous arrays | High update overhead | Batch rebuilds or use delta buffers |
+| Comparing speeds across different datasets | Unfair benchmark results | Keep graph, operations, and runtime identical |
+| Picking CSR for continuously changing graphs | Rebuilds make updates prohibitively costly | Use dynamic adjacency lists or a hybrid model |
 
-## 16. Bài tập vận dụng
+## 16. Applied Exercises
 
-**Bài 1 — Biểu diễn.** Với đồ thị `A-B`, `B-C`, `B-D`, hãy viết danh sách kề dạng object và dạng chỉ số.
+**Exercise 1 — Representation.** For graph `A-B`, `B-C`, `B-D`, write its object adjacency list and indexed adjacency list.
 
-**Bài 2 — Mapping.** Vì sao cần cả `id_to_index` và `index_to_id` trong ứng dụng có ID nghiệp vụ nhưng thuật toán dùng số nguyên?
+**Exercise 2 — Mapping.** Why are both `id_to_index` and `index_to_id` needed when an application uses business IDs while algorithms use integers?
 
-**Bài 3 — Độ phức tạp.** Vì sao BFS trên object adjacency list và indexed adjacency list đều có `O(V+E)`?
+**Exercise 3 — Complexity.** Why do BFS on an object adjacency list and BFS on an indexed adjacency list both run in `O(V+E)`?
 
-**Bài 4 — CSR.** Với `offsets=[0,1,4,5,6]`, các láng giềng của đỉnh 1 nằm ở đoạn nào của `neighbors`?
+**Exercise 4 — CSR.** With `offsets=[0,1,4,5,6]`, which slice of `neighbors` holds vertex 1's neighbors?
 
-**Bài 5 — Bộ nhớ.** Một đồ thị vô hướng có 1 triệu đỉnh và 5 triệu cạnh. Nếu offsets và neighbors dùng số nguyên 32-bit, cần bao nhiêu byte gần đúng cho hai mảng CSR?
+**Exercise 5 — Memory.** An undirected graph has 1 million vertices and 5 million edges. If `offsets` and `neighbors` use 32-bit integers, roughly how many bytes do the two CSR arrays need?
 
-**Bài 6 — Locality.** Vì sao duyệt một đoạn `neighbors` liên tiếp có thể tận dụng cache tốt hơn việc theo nhiều object reference rời rạc?
+**Exercise 6 — Locality.** Why can scanning a contiguous `neighbors` slice utilize cache better than following scattered object references?
 
-**Bài 7 — Python.** Vì sao không thể lấy 4 byte làm chi phí thực tế cho mỗi phần tử trong `list[int]` của Python?
+**Exercise 7 — Python.** Why can't 4 bytes be used as the real memory cost per element in a Python `list[int]`?
 
-**Bài 8 — Cập nhật.** Vì sao CSR không thuận tiện khi cần xóa một cạnh bất kỳ thường xuyên?
+**Exercise 8 — Updates.** Why is CSR inconvenient when arbitrary edges must be deleted frequently?
 
-**Bài 9 — Định danh.** Nếu xóa một đỉnh rồi tái sử dụng chỉ số của nó cho đỉnh mới, handle cũ có nguy cơ gì? Generation giải quyết vấn đề nào?
+**Exercise 9 — Identity.** If a vertex is deleted and its index reused for a new vertex, what risk does an old handle pose? What problem do generations solve?
 
-**Bài 10 — Chọn cấu trúc.** Một đồ thị rất lớn, tĩnh, chủ yếu chạy BFS/DFS và bị giới hạn RAM. Bạn chọn biểu diễn nào? Giải thích.
+**Exercise 10 — Choosing a structure.** A very large, static graph runs mainly BFS/DFS under tight RAM limits. Which representation would you choose? Explain.
 
-**Bài 11 — Chọn cấu trúc.** Một ứng dụng mô hình hóa người dùng và quan hệ theo thời gian thực, mỗi đỉnh có nhiều thuộc tính và cạnh thay đổi liên tục. Biểu diễn nào thuận tiện?
+**Exercise 11 — Choosing a structure.** An application models users and real-time relationships, where each vertex has many attributes and edges change continuously. Which representation is convenient?
 
-**Bài 12 — Mô hình lai.** Mô tả cách giữ API nhận object/ID nhưng chạy thuật toán trên CSR hoặc indexed adjacency list.
+**Exercise 12 — Hybrid model.** Describe how to keep an API accepting objects/IDs while running algorithms on CSR or indexed adjacency lists.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Object: `A.neighbors=[B]`, `B.neighbors=[A,C,D]`, `C.neighbors=[B]`, `D.neighbors=[B]`. Chỉ số: `adj=[[1],[0,2,3],[1],[1]]` với `A=0`, `B=1`, `C=2`, `D=3`.
-2. `id_to_index` chuyển ID bên ngoài sang vị trí mảng; `index_to_id` chuyển kết quả thuật toán về ID bên ngoài.
-3. Mỗi đỉnh được đưa vào hàng đợi/đánh dấu hữu hạn lần và mỗi cạnh được xét số lần hằng số; khác biệt layout không đổi số bước tiệm cận.
-4. Đoạn nửa mở `[offsets[1], offsets[2]) = [1,4)`, tức `neighbors[1:4]`.
-5. Offsets có `1.000.001 * 4` byte, khoảng 4 MB; neighbors có `10.000.000 * 4` byte, khoảng 40 MB; tổng khoảng 44 MB.
-6. Các phần tử cạnh được đọc tuần tự trong ít cache line hơn; object graph có thể phải dereference nhiều địa chỉ rời rạc.
-7. Python list lưu con trỏ đến object số nguyên, cộng overhead object và list; 4 byte chỉ là kích thước một số nguyên 32-bit đóng gói.
-8. CSR giữ cạnh trong vùng liên tiếp; xóa giữa mảng cần dịch chuyển phần tử hoặc tombstone, thường nên rebuild hoặc dùng delta.
-9. Handle cũ có thể trỏ nhầm đỉnh mới dùng cùng slot. Generation cho biết handle thuộc phiên bản nào và phát hiện handle cũ.
-10. CSR, vì lưu cạnh liên tiếp, giảm overhead và cải thiện locality; dùng typed array 32/64-bit phù hợp.
-11. Object graph hoặc adjacency list động, vì dễ gắn metadata và thêm/xóa cạnh/đỉnh.
-12. Ánh xạ ID/object sang dense index, chạy thuật toán trên mảng chỉ số, sau đó ánh xạ kết quả về ID/object; quản lý mapping khi cập nhật hoặc compact.
+1. Object: `A.neighbors=[B]`, `B.neighbors=[A,C,D]`, `C.neighbors=[B]`, `D.neighbors=[B]`. Indexed: `adj=[[1],[0,2,3],[1],[1]]` with `A=0`, `B=1`, `C=2`, `D=3`.
+2. `id_to_index` converts external IDs to array positions; `index_to_id` converts algorithm results back to external IDs.
+3. Each vertex is enqueued/marked finitely many times and each edge is inspected a constant number of times; layout differences do not change asymptotic steps.
+4. The half-open slice `[offsets[1], offsets[2]) = [1,4)`, i.e., `neighbors[1:4]`.
+5. `offsets` has `1,000,001 * 4` bytes (~4 MB); `neighbors` has `10,000,000 * 4` bytes (~40 MB); total ~44 MB.
+6. Edge entries are read sequentially across fewer cache lines; object graphs can require dereferencing scattered addresses.
+7. Python lists store pointers to integer objects, plus object and list overhead; 4 bytes is only a single packed 32-bit integer.
+8. CSR keeps edges in contiguous memory; deleting mid-array requires shifting elements or tombstones, typically requiring rebuilds or deltas.
+9. Old handles can mistakenly point to the new vertex reusing that slot. Generations identify which version a handle belongs to and detect stale handles.
+10. CSR, because it packs edges contiguously, reduces overhead, and improves locality; pair with 32/64-bit typed arrays as appropriate.
+11. An object graph or dynamic adjacency list, because attaching metadata and adding/removing edges/vertices are straightforward.
+12. Map IDs/objects to dense indices, run algorithms on index arrays, and map results back to IDs/objects; manage mappings upon updates or compaction.
 
 </details>
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Đối tượng đỉnh tối ưu sự thuận tiện của mô hình dữ liệu; mảng chỉ số tối ưu cách thuật toán truy cập dữ liệu.** Object graph dễ gắn thuộc tính, biểu diễn quan hệ nghiệp vụ và cập nhật động, nhưng có thêm object header, tham chiếu, hash map và pointer chasing. Indexed adjacency list dùng số nguyên để truy cập đỉnh và các mảng metadata; nó vẫn có thể chứa nhiều list con riêng.
+**Vertex objects optimize data-model convenience; index arrays optimize algorithmic data access.** Object graphs easily attach attributes, represent business relations, and support dynamic updates, at the cost of object headers, references, hash maps, and pointer chasing. Indexed adjacency lists use integers to access vertices and metadata arrays, though they can still hold separate inner lists.
 
-CSR đưa danh sách cạnh vào các mảng liên tiếp bằng `offsets` và `neighbors`, thường giảm overhead và cải thiện locality cho đồ thị lớn, tĩnh. Cả ba cách vẫn có độ phức tạp tiệm cận `O(V+E)` về bộ nhớ và BFS; khác biệt thực tế nằm ở hằng số, cấp phát, cache và cập nhật. Hãy chọn theo workload, hoặc dùng mô hình lai: nhận object/ID ở API, ánh xạ sang chỉ số để chạy thuật toán, rồi chuyển kết quả ngược lại.
+CSR packs edge lists into contiguous arrays via `offsets` and `neighbors`, typically cutting overhead and improving cache locality for large static graphs. All three approaches share `O(V+E)` asymptotic space and BFS complexity; real-world differences come from constants, allocations, caching, and updates. Choose according to workload, or use a hybrid model: accept objects/IDs at the API, map to indices for algorithms, and convert results back.

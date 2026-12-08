@@ -1,235 +1,235 @@
-# Thu thập ví dụ thực tế
+# Collecting Real-World Examples
 
-## 1. Vì sao cần thu thập ví dụ thực tế?
+## 1. Why Collect Real-World Examples?
 
-Trong quá trình khám phá miền nghiệp vụ, ví dụ thực tế là bằng chứng cụ thể về cách công việc đang diễn ra. Một mô tả như “hệ thống cần áp dụng khuyến mãi linh hoạt” cho biết mong muốn chung, nhưng chưa giải thích khuyến mãi nào được áp dụng, dữ liệu nào được kiểm tra, ai có quyền quyết định, hoặc điều gì xảy ra khi nhiều điều kiện cùng xuất hiện. Một trường hợp đã xảy ra giúp nhóm nhìn thấy các quyết định và quy tắc ẩn sau câu mô tả đó.
+During business domain discovery, real-world examples serve as concrete evidence of how work actually takes place. A description like "the system needs to apply flexible promotions" states a general wish, but it does not explain which promotions apply, which data is checked, who has decision-making authority, or what happens when multiple conditions appear together. A case that has actually occurred lets the team see the decisions and rules hidden behind that description.
 
-Ví dụ thực tế giúp nhóm phát triển ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL):
+Real-world examples help a Domain-Specific Language (DSL) development team:
 
-- Hiểu công việc trong bối cảnh cụ thể, gồm tác nhân, mục tiêu, dữ liệu và kết quả.
-- Thu thập đúng từ ngữ mà chuyên gia nghiệp vụ sử dụng.
-- Phát hiện quy tắc, ngoại lệ, giới hạn và các trường hợp chưa có cách xử lý thống nhất.
-- Phân biệt điều thường xảy ra với điều chỉ được giả định hoặc ghi trong tài liệu.
-- Xác định những nội dung người dùng cần diễn đạt bằng DSL.
-- Kiểm tra xem một mô hình hoặc cú pháp đề xuất có mô tả được công việc thật hay không.
+- Understand work in concrete context, including actors, goals, data, and outcomes.
+- Capture the exact wording used by business experts.
+- Uncover rules, exceptions, limits, and cases that do not yet have a consistent handling approach.
+- Distinguish what commonly happens from what is merely assumed or written in documentation.
+- Identify what users need to express using the DSL.
+- Test whether a proposed model or syntax can describe real work.
 
-Ví dụ càng cụ thể thì cuộc trao đổi càng dễ kiểm chứng. Thay vì hỏi “Chương trình khuyến mãi hoạt động như thế nào?”, hãy đề nghị người phụ trách kể lại một đơn hàng gần đây đã được áp dụng ưu đãi: khách hàng thuộc nhóm nào, giỏ hàng có những sản phẩm gì, mã nào được nhập, hệ thống đánh giá điều kiện ra sao, kết quả là gì và vì sao.
+The more concrete the example, the easier the discussion is to verify. Instead of asking "How does the promotion program work?", ask the person in charge to walk through a recent order that received a discount: what tier the customer belonged to, what products were in the cart, what code was entered, how the system evaluated conditions, what the outcome was, and why.
 
-Thu thập ví dụ không có nghĩa là sao chép mọi dữ liệu vào tài liệu thiết kế. Mục tiêu là hiểu cấu trúc và quy tắc của công việc. Chỉ giữ thông tin cần thiết cho việc phân tích, ghi rõ nguồn và bối cảnh, đồng thời bảo vệ dữ liệu cá nhân hoặc thông tin kinh doanh nhạy cảm.
+Collecting examples does not mean copying all raw data into design documents. The goal is to understand the structure and rules of the work. Keep only the information needed for analysis, record the source and context clearly, and protect personal data or sensitive business information.
 
-## 2. Ví dụ thực tế là gì?
+## 2. What Is a Real-World Example?
 
-Một ví dụ thực tế là bản ghi có căn cứ về một tình huống nghiệp vụ cụ thể đã xảy ra hoặc đang được xử lý. Nó cần đủ thông tin để người khác hiểu bối cảnh, lần theo quyết định và kiểm tra kết quả.
+A real-world example is an evidence-backed record of a specific business situation that has occurred or is being processed. It needs enough information for others to understand the context, trace the decisions, and verify the outcome.
 
-Một ví dụ có giá trị thường trả lời được các câu hỏi:
+A valuable example usually answers these questions:
 
-1. **Bối cảnh:** Công việc diễn ra ở đâu, vào thời điểm nào, trong tình huống nào?
-2. **Mục tiêu:** Người tham gia muốn đạt kết quả gì?
-3. **Tác nhân:** Ai thực hiện, phê duyệt hoặc nhận kết quả?
-4. **Đầu vào:** Những thông tin nào được dùng để đưa ra quyết định?
-5. **Diễn biến:** Các hành động và quyết định diễn ra theo thứ tự nào?
-6. **Quy tắc:** Vì sao một lựa chọn được chấp nhận hoặc từ chối?
-7. **Kết quả:** Trạng thái, dữ liệu hoặc công việc tiếp theo thay đổi ra sao?
-8. **Ngoại lệ:** Có dữ liệu thiếu, điều kiện biên, xung đột hay xử lý thủ công nào không?
-9. **Bằng chứng:** Thông tin đến từ quan sát, hồ sơ, hệ thống hay lời kể của ai?
+1. **Context:** Where, when, and in what situation did the work occur?
+2. **Goal:** What outcome did the participants want to achieve?
+3. **Actors:** Who executed, approved, or received the result?
+4. **Inputs:** What information was used to make the decision?
+5. **Progression:** In what order did the actions and decisions take place?
+6. **Rules:** Why was an option accepted or rejected?
+7. **Outcome:** How did states, data, or subsequent work change?
+8. **Exceptions:** Were there missing data, boundary conditions, conflicts, or manual handling?
+9. **Evidence:** Did the information come from observation, records, a system, or someone's account?
 
-Một câu chuyện chung chung chưa phải ví dụ đủ chi tiết. Chẳng hạn, “khách hàng được giảm giá vì là thành viên thân thiết” chưa cho biết hạng thành viên nào đủ điều kiện, giá trị đơn hàng được tính trước hay sau giảm giá, hoặc có giới hạn mức giảm hay không. Cần hỏi tiếp để chuyển lời kể thành một trường hợp có thể phân tích.
+A generic story is not a sufficiently detailed example. For instance, "the customer got a discount for being a loyal member" does not tell you which membership tier qualifies, whether order value is calculated before or after discounts, or whether there is a maximum discount cap. You need to ask follow-up questions to turn the account into an analyzable case.
 
-### 2.1 Phân biệt ví dụ, quy tắc và giả thuyết
+### 2.1 Distinguishing Examples, Rules, and Hypotheses
 
-Ba loại thông tin này cần được ghi riêng:
+These three kinds of information need to be recorded separately:
 
-| Loại thông tin | Ý nghĩa | Ví dụ |
+| Information Type | Meaning | Example |
 |---|---|---|
-| Ví dụ quan sát được | Một trường hợp cụ thể có nguồn hoặc người xác nhận | Đơn hàng A đã nhận mức giảm 10% vào ngày X |
-| Quy tắc được xác nhận | Chính sách hoặc điều kiện được người có thẩm quyền xác nhận | Đơn từ 2.000.000 đồng mới đủ điều kiện |
-| Giả thuyết cần kiểm chứng | Cách giải thích tạm thời của nhóm | Có thể hệ thống tính ngưỡng trên tổng tiền trước giảm giá |
+| Observed example | A specific case with a source or verifier | Order A received a 10% discount on date X |
+| Confirmed rule | A policy or condition confirmed by an authorized person | Orders from 2,000,000 VND upward qualify |
+| Hypothesis to verify | A tentative explanation by the team | Perhaps the system evaluates the threshold on the pre-discount total |
 
-Một trường hợp đã xảy ra có thể cho thấy hệ thống đã làm gì, nhưng không tự chứng minh rằng hành vi đó đúng với chính sách hiện hành. Có thể hệ thống đang chứa lỗi, dữ liệu lịch sử đã cũ hoặc nhân viên đã xử lý ngoại lệ. Vì vậy, hãy ghi lại cả điều đã quan sát và cách giải thích được người sở hữu nghiệp vụ xác nhận.
+A case that happened can show what the system did, but it does not by itself prove that the behavior matches current policy. The system might contain a bug, historical data might be outdated, or an employee might have handled an exception manually. Therefore, record both what was observed and the explanation confirmed by the business owner.
 
-Tương tự, một ví dụ minh họa do nhóm phát triển tự tạo có ích để giải thích mô hình, nhưng không được ghi nhận như bằng chứng thực tế. Luôn đánh dấu rõ ví dụ nào đến từ hoạt động thật và ví dụ nào chỉ dùng để minh họa.
+Similarly, an illustrative example created by the development team is useful for explaining a model, but it must not be recorded as real-world evidence. Always clearly mark which examples come from actual operations and which are purely illustrative.
 
-## 3. Xác định cần thu thập những loại ví dụ nào
+## 3. Determining Which Kinds of Examples to Collect
 
-Nếu chỉ thu thập những trường hợp thành công và dễ gặp nhất, nhóm sẽ bỏ sót phần lớn quy tắc quan trọng. DSL thường phải biểu diễn cả điều kiện biên, trường hợp bị từ chối, xung đột và ngoại lệ.
+If the team collects only successful and most common cases, it will miss most of the important rules. A DSL often must express boundary conditions, rejected cases, conflicts, and exceptions as well.
 
-Nên lập danh sách các nhóm tình huống trước khi phỏng vấn hoặc quan sát:
+Make a list of scenario categories before interviewing or observing:
 
-| Nhóm ví dụ | Mục đích | Câu hỏi gợi ý |
+| Example Category | Purpose | Prompting Question |
 |---|---|---|
-| Trường hợp điển hình | Hiểu luồng công việc thường ngày | Một trường hợp bình thường được xử lý từ đầu đến cuối thế nào? |
-| Trường hợp thành công | Xác định điều kiện tạo ra kết quả hợp lệ | Điều kiện nào đã được đáp ứng? |
-| Trường hợp bị từ chối | Tìm hiểu quy tắc loại trừ và lý do lỗi | Trường hợp gần đây nào không được chấp nhận? Vì sao? |
-| Trường hợp biên | Xác định giới hạn và toán tử so sánh | Điều gì xảy ra khi giá trị đúng bằng ngưỡng? |
-| Trường hợp ngoại lệ | Hiểu cách xử lý khi quy trình thông thường không áp dụng | Khi dữ liệu thiếu hoặc có sự cố, nhân viên làm gì? |
-| Trường hợp xung đột | Khám phá thứ tự ưu tiên và cách phối hợp quy tắc | Nếu hai chính sách cùng đúng thì chọn thế nào? |
-| Trường hợp thay đổi | Hiểu hiệu lực theo thời gian và lịch sử | Nếu chính sách đổi giữa chừng, giao dịch cũ được xử lý ra sao? |
-| Trường hợp liên miền | Nhận diện ranh giới và phụ thuộc | Dữ liệu hoặc quyết định nào đến từ bộ phận khác? |
-| Trường hợp hiếm nhưng quan trọng | Phát hiện rủi ro có tác động lớn | Có tình huống ít gặp nào gây thiệt hại đáng kể không? |
+| Typical case | Understand the everyday workflow | How is a normal case processed from start to finish? |
+| Successful case | Identify conditions that produce a valid outcome | Which conditions were satisfied? |
+| Rejected case | Learn exclusion rules and error reasons | What recent case was not accepted? Why? |
+| Boundary case | Determine limits and comparison operators | What happens when a value equals the threshold exactly? |
+| Exception case | Understand handling when normal flow does not apply | When data is missing or an error occurs, what do staff do? |
+| Conflict case | Uncover priority order and rule coordination | If two policies both match, how is one chosen? |
+| Change case | Understand temporal validity and history | If a policy changes mid-way, how are older transactions handled? |
+| Cross-domain case | Identify boundaries and dependencies | Which data or decisions come from another department? |
+| Rare but critical case | Detect high-impact risks | Are there uncommon situations that cause significant damage? |
 
-Không nhất thiết phải thu thập số lượng bằng nhau ở mọi nhóm. Hãy ưu tiên theo tần suất, mức độ ảnh hưởng, độ phức tạp của quy tắc và mức độ không chắc chắn. Một trường hợp rất hiếm nhưng liên quan đến hoàn tiền lớn hoặc vi phạm chính sách có thể quan trọng hơn nhiều trường hợp thông thường.
+It is not necessary to collect equal numbers across all categories. Prioritize by frequency, impact severity, rule complexity, and degree of uncertainty. A very rare case involving a large refund or policy violation can be more important than many routine cases.
 
-### 3.1 Chọn mẫu có chủ đích
+### 3.1 Purposive Sampling
 
-Chọn mẫu có chủ đích nghĩa là tìm những trường hợp có khả năng làm rõ một câu hỏi cụ thể. Ví dụ:
+Purposive sampling means finding cases likely to clarify a specific question. For example:
 
-- Chọn một giao dịch đúng ngưỡng để xác định điều kiện dùng toán tử lớn hơn hoặc lớn hơn bằng.
-- Chọn một giao dịch có hai ưu đãi hợp lệ để hiểu thứ tự ưu tiên.
-- Chọn một hồ sơ thiếu dữ liệu để tìm hiểu cách xử lý thông tin không xác định.
-- Chọn một trường hợp được sửa sau khi phê duyệt để hiểu lịch sử và quyền thay đổi.
-- Chọn một trường hợp phải chuyển cho bộ phận khác để tìm điểm bàn giao.
+- Pick a transaction right at the threshold to determine whether a condition uses greater-than or greater-than-or-equal.
+- Pick a transaction with two valid promotions to understand priority order.
+- Pick a record missing data to learn how undefined information is handled.
+- Pick a case edited after approval to understand history and modification permissions.
+- Pick a case routed to another department to find handoff points.
 
-Có thể bắt đầu với một vài trường hợp đại diện, sau đó bổ sung ví dụ khi xuất hiện quy tắc mới hoặc mâu thuẫn. Số lượng ví dụ không quan trọng bằng khả năng giải thích các quyết định và bao phủ những tình huống có ý nghĩa.
+You can start with a few representative cases and add examples as new rules or contradictions emerge. The number of examples matters less than their ability to explain decisions and cover meaningful situations.
 
-## 4. Nguồn thu thập ví dụ
+## 4. Sources for Collecting Examples
 
-Không nên dựa vào một nguồn duy nhất. Mỗi nguồn cho thấy một phần khác nhau của hoạt động nghiệp vụ.
+Do not rely on a single source. Each source reveals a different part of business operations.
 
-### 4.1 Phỏng vấn chuyên gia nghiệp vụ
+### 4.1 Interviewing Business Experts
 
-Phỏng vấn giúp hiểu mục tiêu, lý do của quyết định, chính sách và ngoại lệ. Nên mời cả người thực hiện công việc hằng ngày lẫn người sở hữu hoặc phê duyệt quy tắc.
+Interviews help clarify goals, rationales behind decisions, policies, and exceptions. Invite both day-to-day practitioners and rule owners or approvers.
 
-Thay vì chỉ hỏi quan điểm chung, hãy yêu cầu người được phỏng vấn kể lại một trường hợp gần đây:
+Instead of asking only for general opinions, ask the interviewee to walk through a recent case:
 
-- “Anh/chị có thể kể lại lần gần nhất xử lý trường hợp này không?”
-- “Lúc đó thông tin nào đã có sẵn?”
-- “Anh/chị đã kiểm tra điều gì trước?”
-- “Vì sao bước đó cần thiết?”
-- “Điều gì khiến trường hợp này khác với trường hợp thông thường?”
-- “Nếu thiếu thông tin này thì anh/chị sẽ làm gì?”
-- “Ai có quyền quyết định ngoại lệ?”
-- “Có tài liệu hoặc bản ghi nào thể hiện trường hợp đó không?”
+- "Could you recount the last time you handled this case?"
+- "What information was available at that time?"
+- "What did you check first?"
+- "Why was that step necessary?"
+- "What made this case different from a normal case?"
+- "If this information were missing, what would you do?"
+- "Who has the authority to decide on exceptions?"
+- "Is there a document or record reflecting that case?"
 
-Khi người tham gia dùng từ mơ hồ như “đủ điều kiện”, “khách tốt”, “đơn lớn” hoặc “xử lý nhanh”, hãy hỏi họ đưa ra ví dụ và tiêu chí cụ thể. Không tự suy diễn định nghĩa từ những từ quen thuộc.
+When participants use vague words like "eligible", "good customer", "large order", or "fast processing", ask them for concrete examples and criteria. Do not infer definitions on your own from familiar words.
 
-### 4.2 Quan sát công việc
+### 4.2 Observing Work
 
-Quan sát trực tiếp giúp phát hiện các bước mà người thực hiện có thể quên kể, chẳng hạn mở nhiều màn hình, tra cứu bảng riêng, gọi điện xác nhận hoặc ghi chú thủ công.
+Direct observation helps uncover steps practitioners might forget to mention, such as opening multiple screens, looking up a separate spreadsheet, calling to confirm, or taking manual notes.
 
-Trong lúc quan sát:
+During observation:
 
-1. Ghi lại thời điểm bắt đầu và kết thúc của tình huống.
-2. Ghi hành động thực tế theo thứ tự.
-3. Ghi thông tin mà người thực hiện xem hoặc nhập.
-4. Hỏi về lý do sau khi người thực hiện hoàn tất một quyết định, tránh ngắt quãng liên tục.
-5. Ghi nhận thao tác ngoài hệ thống và điểm cần người khác phê duyệt.
-6. Xác nhận lại phần ghi chép với người thực hiện.
+1. Record the start and end times of the case.
+2. Record actual actions in order.
+3. Record the information the practitioner views or enters.
+4. Ask about reasons after the practitioner finishes a decision, avoiding constant interruption.
+5. Note off-system actions and points requiring approval from someone else.
+6. Confirm the notes with the practitioner.
 
-Phân biệt hành động quan sát được với lời giải thích. Ví dụ, “nhân viên mở bảng thành viên” là quan sát; “nhân viên làm vậy vì hệ thống không tự lấy được hạng thành viên” là lời giải thích cần được xác nhận.
+Distinguish observed actions from explanations. For instance, "the staff member opened the membership table" is an observation; "the staff member did that because the system cannot automatically retrieve the membership tier" is an explanation that needs verification.
 
-### 4.3 Hồ sơ và tài liệu nghiệp vụ
+### 4.3 Business Records and Documents
 
-Các nguồn có thể gồm:
+Sources may include:
 
-- Biểu mẫu yêu cầu và phiếu phê duyệt.
-- Chính sách, quy định và hướng dẫn vận hành.
-- Bảng tính, danh mục và bảng quy tắc.
-- Hợp đồng, biểu mẫu trao đổi với đối tác.
-- Hồ sơ giao dịch, lịch sử trạng thái và nhật ký xử lý.
-- Phiếu hỗ trợ, khiếu nại và báo cáo sự cố.
-- Tài liệu đào tạo và hướng dẫn cho nhân viên.
+- Request forms and approval slips.
+- Policies, regulations, and operating manuals.
+- Spreadsheets, catalogs, and rule tables.
+- Contracts and partner exchange forms.
+- Transaction records, state histories, and processing logs.
+- Support tickets, complaints, and incident reports.
+- Training materials and staff guides.
 
-Tài liệu cho biết quy trình được quy định như thế nào; hồ sơ thực tế cho thấy công việc đã được thực hiện ra sao. Khi hai nguồn khác nhau, ghi lại sự khác biệt và hỏi người sở hữu chính sách. Không mặc định tài liệu mới nhất hoặc hệ thống hiện tại luôn phản ánh đúng thực tế.
+Documents show how the process is prescribed; actual records show how work was carried out. When two sources differ, record the discrepancy and ask the policy owner. Do not assume the latest document or current system always reflects reality accurately.
 
-### 4.4 Nhật ký và dữ liệu hệ thống
+### 4.4 System Logs and Data
 
-Nhật ký có thể cho thấy thứ tự sự kiện, trạng thái trước và sau, lỗi, lần thử lại và thời điểm xử lý. Dữ liệu hệ thống giúp kiểm chứng tần suất và tìm trường hợp biên mà phỏng vấn khó nhớ.
+Logs can show event sequences, before-and-after states, errors, retries, and processing timestamps. System data helps verify frequencies and find boundary cases that are hard to recall in interviews.
 
-Khi sử dụng dữ liệu, cần hiểu:
+When using data, you need to understand:
 
-- Ý nghĩa nghiệp vụ của từng trường, mã trạng thái và thời điểm.
-- Dữ liệu nào được ghi tự động, dữ liệu nào do người dùng nhập.
-- Có sự thay đổi hoặc sửa dữ liệu sau khi sự kiện xảy ra không.
-- Múi giờ, đơn vị đo và cách làm tròn được sử dụng.
-- Bản ghi bị thiếu có nghĩa là không xảy ra sự kiện hay chỉ là không được ghi nhận.
+- The business meaning of each field, status code, and timestamp.
+- Which data is recorded automatically and which is user-entered.
+- Whether data can be modified or corrected after an event occurs.
+- Time zones, units of measurement, and rounding conventions used.
+- Whether a missing record means the event did not happen or merely was not logged.
 
-Không đọc giá trị kỹ thuật như một quy tắc nghiệp vụ nếu chưa xác nhận. Ví dụ, trạng thái PENDING có thể được dùng cho nhiều tình huống khác nhau tùy hệ thống.
+Do not read a technical value as a business rule without verification. For example, a `PENDING` status may be used for several different situations depending on the system.
 
-### 4.5 Trao đổi với các bên ở điểm bàn giao
+### 4.5 Talking to Parties at Handoff Points
 
-Một ví dụ thường liên quan đến nhiều nhóm. Hãy hỏi cả bên gửi và bên nhận thông tin để xác định:
+An example often involves multiple teams. Ask both the sending and receiving sides to determine:
 
-- Ai tạo dữ liệu và ai chịu trách nhiệm về độ chính xác?
-- Bên nhận cần thông tin nào để tiếp tục?
-- Khi dữ liệu không hợp lệ, ai xử lý?
-- Có cam kết về thời gian hoặc thứ tự xử lý không?
-- Cách hiểu trạng thái ở hai bên có giống nhau không?
+- Who produces the data and who is responsible for its accuracy?
+- What information does the receiver need to continue?
+- When data is invalid, who handles it?
+- Are there commitments on timing or processing order?
+- Do both sides interpret statuses the same way?
 
-Những câu hỏi này giúp nhận diện ranh giới miền và hợp đồng trao đổi giữa các ngữ cảnh.
+These questions help identify domain boundaries and exchange contracts between contexts.
 
-## 5. Cách khai thác một ví dụ trong phỏng vấn
+## 5. How to Elicit an Example in an Interview
 
-Một cuộc phỏng vấn hiệu quả đi từ trường hợp cụ thể đến quy tắc khái quát. Có thể sử dụng quy trình sau.
+An effective interview moves from concrete cases to general rules. You can follow this procedure.
 
-### Bước 1: Chọn một trường hợp có thật
+### Step 1: Choose a Real Case
 
-Đề nghị người tham gia chọn một trường hợp gần đây và nhớ rõ, có thể kiểm tra bằng hồ sơ hoặc hệ thống. Ghi nhận mã tham chiếu đã được ẩn danh nếu cần.
+Ask the participant to pick a recent, clearly remembered case that can be checked in records or the system. Record an anonymized reference code if needed.
 
-### Bước 2: Xác định điểm bắt đầu và kết quả mong muốn
+### Step 2: Identify the Trigger and Desired Outcome
 
-Hỏi điều gì kích hoạt công việc, ai yêu cầu xử lý và kết quả nào được xem là hoàn thành. Nếu có nhiều mục tiêu, ghi rõ mục tiêu chính và mục tiêu phụ.
+Ask what triggers the work, who requests processing, and what result counts as complete. If there are multiple goals, note the primary and secondary goals.
 
-### Bước 3: Đi theo dòng thời gian
+### Step 3: Follow the Timeline
 
-Yêu cầu người tham gia kể từng bước theo đúng thứ tự. Với mỗi bước, hỏi:
+Ask the participant to recount each step in exact order. For each step, ask:
 
-- Ai thực hiện?
-- Dùng dữ liệu hoặc công cụ nào?
-- Đưa ra quyết định gì?
-- Dựa vào điều kiện nào?
-- Có cần chờ hoặc xin xác nhận không?
-- Kết quả của bước này được chuyển cho ai?
+- Who performs it?
+- What data or tools are used?
+- What decision is made?
+- Based on what conditions?
+- Does it require waiting or asking for confirmation?
+- To whom is the output of this step passed?
 
-### Bước 4: Đào sâu vào quyết định
+### Step 4: Probe into Decisions
 
-Mỗi khi người tham gia nói “hệ thống tự động”, “đủ điều kiện” hoặc “theo quy định”, hãy hỏi điều kiện cụ thể và nguồn quy định. Nếu quyết định phụ thuộc vào kinh nghiệm cá nhân, ghi nhận đó là thao tác chuyên môn hoặc ngoại lệ, không tự biến thành quy tắc phổ quát.
+Whenever the participant says "the system automatically...", "eligible", or "per policy", ask for the specific conditions and the source of the policy. If a decision depends on personal experience, record it as expert judgment or an exception rather than turning it into a universal rule.
 
-### Bước 5: Tìm biến thể và ngoại lệ
+### Step 5: Look for Variants and Exceptions
 
-Sau khi hiểu trường hợp chính, thay đổi từng điều kiện:
+Once the main case is understood, vary each condition:
 
-- Nếu giá trị thấp hơn hoặc đúng bằng ngưỡng thì sao?
-- Nếu thiếu một trường dữ liệu thì sao?
-- Nếu hai điều kiện mâu thuẫn thì sao?
-- Nếu sự kiện xảy ra muộn hoặc được gửi lại thì sao?
-- Nếu người dùng sửa yêu cầu sau khi đã phê duyệt thì sao?
+- What if the value is below or equal to the threshold?
+- What if a data field is missing?
+- What if two conditions conflict?
+- What if an event arrives late or is resent?
+- What if the user edits the request after approval?
 
-Các câu hỏi giả định giúp mở rộng hiểu biết, nhưng câu trả lời cho tình huống giả định cần được đánh dấu là giả định cho đến khi có ví dụ hoặc người có thẩm quyền xác nhận.
+Hypothetical questions help broaden understanding, but answers to hypothetical scenarios should be marked as assumptions until confirmed by real examples or an authorized person.
 
-### Bước 6: Kiểm tra bằng bằng chứng
+### Step 6: Verify with Evidence
 
-Đề nghị xem tài liệu, màn hình, lịch sử giao dịch hoặc bản ghi có liên quan nếu được phép. Đối chiếu lời kể với bằng chứng và ghi lại điểm chưa thống nhất.
+Ask to view relevant documents, screens, transaction histories, or logs if permitted. Cross-check the account against evidence and note discrepancies.
 
-### Bước 7: Đọc lại và xác nhận
+### Step 7: Read Back and Confirm
 
-Tóm tắt trường hợp bằng ngôn ngữ trung lập. Hỏi người tham gia xem trình tự, thuật ngữ, điều kiện và kết quả đã chính xác chưa. Ghi rõ ai đã xác nhận và phần nào còn chờ người khác quyết định.
+Summarize the case in neutral language. Ask the participant whether the sequence, terminology, conditions, and outcomes are accurate. Record clearly who confirmed what and which parts await another person's decision.
 
-## 6. Mẫu ghi chép một ví dụ
+## 6. Template for Recording an Example
 
-Sử dụng một cấu trúc thống nhất giúp so sánh nhiều ví dụ mà không làm mất bối cảnh. Mẫu dưới đây có thể điều chỉnh theo miền:
+Using a uniform structure makes it easier to compare multiple examples without losing context. The template below can be adapted to the domain:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Mã ví dụ | Mã nội bộ không chứa thông tin định danh |
-| Tên ngắn | Mô tả tình huống trong một câu |
-| Nguồn | Phỏng vấn, quan sát, tài liệu hay bản ghi hệ thống |
-| Thời điểm | Ngày hoặc khoảng thời gian đã được làm mờ nếu cần |
-| Người xác nhận | Vai trò của người xác nhận, không nhất thiết ghi tên |
-| Mục tiêu | Kết quả nghiệp vụ cần đạt |
-| Tác nhân | Người, nhóm hoặc hệ thống tham gia |
-| Điều kiện ban đầu | Trạng thái và giả định trước khi bắt đầu |
-| Đầu vào | Dữ liệu và đơn vị đo được sử dụng |
-| Trình tự | Các hành động và quyết định theo thứ tự |
-| Quy tắc liên quan | Điều kiện được áp dụng và nguồn xác nhận |
-| Kết quả | Trạng thái, giá trị hoặc công việc tiếp theo |
-| Ngoại lệ | Dữ liệu thiếu, xung đột, xử lý thủ công hoặc lỗi |
-| Thuật ngữ | Từ ngữ nghiệp vụ được sử dụng |
-| Điểm chưa rõ | Câu hỏi hoặc mâu thuẫn còn mở |
-| Mức độ tin cậy | Đã quan sát, có hồ sơ đối chiếu, chỉ được kể lại hoặc đang giả định |
+| Example ID | Internal code containing no identifying information |
+| Short name | One-sentence description of the situation |
+| Source | Interview, observation, document, or system log |
+| Timestamp | Date or time range, obfuscated if necessary |
+| Verifier | Role of the verifier, without necessarily recording a name |
+| Goal | Business outcome to achieve |
+| Actors | People, teams, or systems involved |
+| Preconditions | State and assumptions before starting |
+| Inputs | Data and units of measurement used |
+| Sequence | Actions and decisions in order |
+| Related rules | Applied conditions and verification source |
+| Outcome | State, values, or subsequent work |
+| Exceptions | Missing data, conflicts, manual handling, or errors |
+| Terminology | Business terms used |
+| Open questions | Unresolved questions or contradictions |
+| Confidence level | Observed, backed by records, recounted only, or assumed |
 
-Một ví dụ có thể được ghi dưới dạng bảng, biểu mẫu hoặc cấu trúc dữ liệu. Điều quan trọng là cùng một ý nghĩa được dùng nhất quán giữa các trường hợp.
+An example can be recorded as a table, form, or data structure. What matters is that the same meaning is used consistently across cases.
 
-Ví dụ cấu trúc YAML minh họa:
+Illustrative YAML structure example:
 
 ~~~yaml
 exampleId: PROMO-CASE-014
@@ -260,332 +260,332 @@ openQuestions:
   - "Cart value is measured before or after other discounts?"
 ~~~
 
-Đây là cấu trúc minh họa, không phải dữ liệu được trích từ một doanh nghiệp cụ thể. Trong hồ sơ thực tế, cần bổ sung nguồn bằng chứng, thời điểm, định nghĩa trường và trạng thái xác nhận. Không đưa tên, số điện thoại, địa chỉ hoặc mã khách hàng thật vào ví dụ dùng chung.
+This is an illustrative structure, not data extracted from a specific enterprise. In actual records, include the evidence source, timestamp, field definitions, and verification status. Do not put real names, phone numbers, addresses, or customer IDs into shared examples.
 
-## 7. Ví dụ minh họa cách thu thập trong miền khuyến mãi
+## 7. Illustrative Collection Example in the Promotions Domain
 
-Giả sử nhóm đang khám phá miền quản lý khuyến mãi cho một doanh nghiệp bán lẻ. Các tình huống sau là **ví dụ giả định để minh họa phương pháp ghi chép**, không phải kết luận về chính sách của một doanh nghiệp. Trong một dự án thật, từng điều kiện phải được kiểm tra bằng hồ sơ và người sở hữu quy tắc.
+Suppose the team is exploring a promotions management domain for a retail business. The following scenarios are **hypothetical examples to illustrate the recording method**, not conclusions about a specific company's policy. In a real project, each condition must be verified against records and rule owners.
 
-### 7.1 Trường hợp được áp dụng ưu đãi
+### 7.1 Discount-Applied Case
 
-Người vận hành cung cấp một giao dịch đã được xác nhận:
+An operator provides a verified transaction:
 
-- Khách hàng có hạng thành viên Vàng.
-- Giá trị giỏ hàng trước ưu đãi là 2.500.000 đồng.
-- Mã GOLD10 được nhập trong thời hạn chiến dịch.
-- Kết quả hiển thị mức giảm 10%, tương đương 250.000 đồng.
+- Customer has Gold membership tier.
+- Cart value before discount is 2,500,000 VND.
+- Code `GOLD10` is entered within the campaign period.
+- The outcome shows a 10% discount, equivalent to 250,000 VND.
 
-Các câu hỏi cần đặt ra:
+Questions to raise:
 
-- Hạng thành viên được lấy tại thời điểm tạo giỏ hàng hay thời điểm đặt đơn?
-- Giá trị giỏ hàng có bao gồm phí giao hàng và thuế không?
-- Mức giảm được tính trên toàn bộ giỏ hàng hay chỉ sản phẩm đủ điều kiện?
-- Có giới hạn số tiền giảm tối đa không?
-- Vì sao mã được chấp nhận: do mã hợp lệ, do hạng thành viên hay do cả hai?
+- Is membership tier read at cart creation time or order placement time?
+- Does cart value include shipping fees and taxes?
+- Is the discount calculated on the whole cart or only eligible items?
+- Is there a maximum discount amount cap?
+- Why was the code accepted: because the code was valid, because of membership tier, or both?
 
-Không thể kết luận toàn bộ quy tắc chỉ từ một giao dịch thành công. Cần thêm ví dụ và xác nhận chính sách.
+You cannot conclude the full rule from a single successful transaction. More examples and policy confirmations are needed.
 
-### 7.2 Trường hợp đúng bằng ngưỡng
+### 7.2 Exact-Threshold Case
 
-Giả sử một chính sách yêu cầu giá trị giỏ hàng tối thiểu 2.000.000 đồng. Hãy tìm hoặc tạo yêu cầu kiểm chứng với giá trị đúng 2.000.000 đồng, sau đó hỏi người sở hữu quy tắc kết quả nào là đúng.
+Suppose a policy requires a minimum cart value of 2,000,000 VND. Find or construct a verification case with an exact value of 2,000,000 VND, then ask the rule owner which result is correct.
 
-Trường hợp này giúp phân biệt:
+This case helps distinguish:
 
-- “Lớn hơn 2.000.000”.
-- “Lớn hơn hoặc bằng 2.000.000”.
+- "Greater than 2,000,000".
+- "Greater than or equal to 2,000,000".
 
-Nếu chỉ quan sát một đơn hàng 2.500.000 đồng, cả hai cách hiểu đều cho kết quả đạt. Ví dụ đúng bằng ngưỡng mới giúp phân biệt ngữ nghĩa. Nếu chưa có giao dịch thật ở điểm biên, hãy đánh dấu đây là tình huống kiểm chứng giả định, không ghi là sự kiện đã xảy ra.
+If you observe only a 2,500,000 VND order, both interpretations pass. An exact-threshold example is what distinguishes the semantics. If no real transaction exists at the boundary yet, mark this as a hypothetical test scenario, not a recorded past event.
 
-### 7.3 Trường hợp nhiều ưu đãi cùng hợp lệ
+### 7.3 Multiple Valid Promotions Case
 
-Một đơn hàng có thể đồng thời thỏa điều kiện của ưu đãi thành viên và ưu đãi theo danh mục sản phẩm. Cần tìm hiểu:
+An order may simultaneously satisfy a membership promotion and a product-category promotion. Determine:
 
-- Hai ưu đãi có được kết hợp không?
-- Nếu không, ưu đãi nào được chọn?
-- Thứ tự ưu tiên do ai cấu hình?
-- Hệ thống có chọn mức giảm lớn nhất hay tuân theo thứ tự chính sách?
-- Người dùng có thể chọn thủ công không?
-- Kết quả có được giải thích trong lịch sử đơn hàng không?
+- Can the two promotions be combined?
+- If not, which promotion is chosen?
+- Who configures the priority order?
+- Does the system choose the largest discount or follow policy order?
+- Can the user choose manually?
+- Is the outcome explained in the order history?
 
-Đây là loại ví dụ thường bộc lộ quy tắc ưu tiên mà tài liệu chỉ mô tả từng chương trình riêng lẻ không thể hiện.
+This kind of example often exposes precedence rules that documentation describing individual campaigns in isolation fails to capture.
 
-### 7.4 Trường hợp thiếu dữ liệu thành viên
+### 7.4 Missing Membership Data Case
 
-Giả sử hệ thống không lấy được hạng thành viên khi đánh giá mã. Hãy xác định hệ thống đã:
+Suppose the system fails to retrieve the membership tier while evaluating a code. Determine whether the system:
 
-- Từ chối ưu đãi ngay lập tức.
-- Tạm dừng và yêu cầu tra cứu lại.
-- Cho phép tiếp tục theo một chính sách dự phòng.
-- Chuyển trường hợp cho nhân viên xử lý.
+- Rejects the promotion immediately.
+- Pauses and requests a retry lookup.
+- Allows proceeding under a fallback policy.
+- Routes the case to staff for manual handling.
 
-Mỗi lựa chọn có ý nghĩa nghiệp vụ và rủi ro khác nhau. Không được tự chọn một hành vi chỉ vì cách đó dễ lập trình hơn. Hãy tìm ví dụ thực tế và hỏi người sở hữu chính sách về hành vi mong muốn.
+Each option carries different business meaning and risk. Do not choose a behavior on your own just because it is easier to program. Look for real cases and ask the policy owner about the desired behavior.
 
-### 7.5 Trường hợp hết hạn hoặc thay đổi chính sách
+### 7.5 Expiration or Policy Change Case
 
-Tìm một giao dịch xảy ra gần thời điểm chiến dịch kết thúc hoặc một chính sách được sửa trong thời gian có giao dịch đang xử lý. Xác định:
+Find a transaction occurring near the end of a campaign or a policy modified while transactions are in flight. Determine:
 
-- Thời điểm nào quyết định hiệu lực: lúc tạo giỏ hàng, lúc đặt đơn hay lúc thanh toán?
-- Dùng múi giờ nào?
-- Nếu đơn được tạo trước khi hết hạn nhưng thanh toán sau đó thì sao?
-- Các đơn đã được áp dụng ưu đãi có bị tính lại khi chính sách thay đổi không?
-- Có lưu phiên bản chính sách đã dùng cho giao dịch không?
+- Which timestamp determines validity: cart creation, order placement, or payment?
+- Which time zone is used?
+- If an order was created before expiration but paid afterward, what happens?
+- Are orders with previously applied discounts recalculated when the policy changes?
+- Is the policy version used for the transaction stored?
 
-Các trường hợp thời gian giúp làm rõ ý nghĩa của ngày bắt đầu, ngày kết thúc và lịch sử thay đổi.
+Temporal cases help clarify the meaning of start dates, end dates, and change history.
 
-## 8. Từ ví dụ riêng lẻ đến quy tắc của miền
+## 8. From Individual Examples to Domain Rules
 
-Sau khi thu thập nhiều ví dụ, nhóm cần so sánh để tìm điểm chung và khác biệt. Không nên biến mỗi trường hợp thành một nhánh xử lý riêng ngay lập tức.
+After collecting multiple examples, the team needs to compare them to find commonalities and differences. Do not immediately turn each case into a separate processing branch.
 
-### 8.1 Nhóm các ví dụ có cùng cấu trúc
+### 8.1 Grouping Structurally Similar Examples
 
-Có thể nhóm theo:
+You can group by:
 
-- Mục tiêu hoặc kết quả nghiệp vụ.
-- Loại tác nhân.
-- Loại đầu vào.
-- Quyết định được đưa ra.
-- Trạng thái đầu ra.
-- Quy tắc hoặc ngoại lệ liên quan.
+- Business goal or outcome.
+- Actor type.
+- Input type.
+- Decision made.
+- Output state.
+- Related rules or exceptions.
 
-Nếu các ví dụ khác nhau về dữ liệu nhưng có cùng trình tự và cùng quyết định, chúng có thể là những trường hợp của một quy tắc chung. Nếu cùng tên gọi nhưng có cách xử lý khác nhau, cần kiểm tra xem chúng thuộc hai ngữ cảnh hay hai chính sách khác nhau không.
+If examples differ in data yet share the same sequence and decision, they may be instances of a common rule. If they share the same name yet are handled differently, check whether they belong to two different contexts or two different policies.
 
-### 8.2 So sánh các trường hợp tương phản
+### 8.2 Comparing Contrasting Cases
 
-Một cách hiệu quả là đặt cạnh nhau hai ví dụ chỉ khác một điều kiện. Ví dụ:
+An effective technique is placing side by side two examples that differ in only one condition. For example:
 
-| Thuộc tính | Ví dụ A | Ví dụ B |
+| Attribute | Example A | Example B |
 |---|---:|---:|
-| Hạng thành viên | Vàng | Bạc |
-| Giá trị giỏ hàng | 2.500.000 | 2.500.000 |
-| Mã ưu đãi | GOLD10 | GOLD10 |
-| Kết quả | Được áp dụng | Bị từ chối |
+| Membership tier | Gold | Silver |
+| Cart value | 2,500,000 | 2,500,000 |
+| Promo code | GOLD10 | GOLD10 |
+| Outcome | Applied | Rejected |
 
-Nếu các yếu tố khác thực sự giống nhau, khác biệt có thể đến từ hạng thành viên. Tuy nhiên, vẫn cần kiểm tra thời hạn, danh mục sản phẩm, trạng thái mã và các điều kiện ẩn trước khi kết luận.
+If other factors are truly identical, the difference may stem from membership tier. Still, check validity dates, product categories, code status, and hidden conditions before concluding.
 
-### 8.3 Tách quy tắc, dữ liệu và quy trình
+### 8.3 Separating Rules, Data, and Processes
 
-Khi phân tích, phân loại thông tin:
+During analysis, classify the information:
 
-- **Dữ liệu:** giá trị, hạng thành viên, mã, thời gian hoặc trạng thái được cung cấp.
-- **Quy tắc:** điều kiện quyết định một giao dịch hợp lệ.
-- **Quy trình:** thứ tự các bước và người thực hiện.
-- **Quyết định:** kết quả lựa chọn tại một điểm trong quy trình.
-- **Ngoại lệ:** cách xử lý khi điều kiện thông thường không đáp ứng.
+- **Data:** values, membership tiers, codes, timestamps, or statuses provided.
+- **Rules:** conditions determining whether a transaction is valid.
+- **Process:** sequence of steps and performers.
+- **Decisions:** chosen outcome at a point in the process.
+- **Exceptions:** handling when normal conditions are not met.
 
-Sự phân biệt này giúp tránh thiết kế DSL chỉ mô phỏng giao diện hoặc trình tự thao tác của một hệ thống cụ thể. Có thể một số bước giao diện thay đổi nhưng quy tắc nghiệp vụ vẫn giữ nguyên.
+This separation prevents designing a DSL that merely mimics the UI or interaction sequence of one specific system. UI steps may change while business rules remain the same.
 
-### 8.4 Ghi nhận tần suất và mức độ quan trọng
+### 8.4 Recording Frequency and Severity
 
-Nếu có đủ dữ liệu, ước lượng tần suất của từng loại tình huống. Đồng thời ghi mức độ ảnh hưởng khi xử lý sai. Không nên chỉ ưu tiên theo số lần xuất hiện: một trường hợp hiếm nhưng gây tổn thất lớn có thể cần được biểu diễn rõ trong mô hình và kiểm tra nghiêm ngặt.
+If sufficient data is available, estimate the frequency of each situation type. At the same time, record the severity of mishandling. Do not prioritize solely by occurrence count: a rare case that causes major losses may need explicit representation in the model and strict validation.
 
-Phân biệt số liệu đã đo với nhận định của người tham gia. Ví dụ, “xảy ra khoảng một lần mỗi tháng theo kinh nghiệm của nhân viên” không có độ chắc chắn giống báo cáo thống kê từ hệ thống.
+Distinguish measured statistics from participant impressions. For example, "happens about once a month based on staff experience" does not carry the same certainty as a statistical report from the system.
 
-## 9. Phát hiện mâu thuẫn và xử lý điểm chưa rõ
+## 9. Detecting Contradictions and Handling Unclear Points
 
-Trong thực tế, các nguồn thường không hoàn toàn thống nhất. Hai nhân viên có thể mô tả khác nhau; tài liệu có thể cũ; hành vi hệ thống có thể khác chính sách.
+In practice, sources often do not fully agree. Two staff members may describe things differently; documentation may be outdated; system behavior may differ from policy.
 
-Khi gặp mâu thuẫn:
+When encountering contradictions:
 
-1. Giữ lại từng cách diễn giải cùng nguồn và thời điểm.
-2. Xác định đó là khác biệt do vai trò, chi nhánh, thời gian, loại giao dịch hay do hiểu sai.
-3. Tìm thêm trường hợp hoặc tài liệu có liên quan.
-4. Hỏi người có thẩm quyền sở hữu quy tắc.
-5. Ghi quyết định, người xác nhận, ngày hiệu lực và phạm vi áp dụng.
-6. Nếu chưa giải quyết được, giữ câu hỏi ở trạng thái mở.
+1. Preserve each interpretation along with its source and timestamp.
+2. Determine whether the difference is due to role, branch, time period, transaction type, or misunderstanding.
+3. Look for additional relevant cases or documents.
+4. Ask the person with authority over the rule.
+5. Record the decision, verifier, effective date, and applicable scope.
+6. If unresolved, keep the question in an open state.
 
-Không tự chọn cách hiểu thuận tiện cho việc viết parser hoặc triển khai. Nếu chính sách thực sự có nhiều biến thể, DSL có thể cần biểu diễn các phiên bản hoặc ngữ cảnh khác nhau.
+Do not pick an interpretation convenient for writing a parser or implementation. If the policy genuinely has multiple variants, the DSL may need to represent different versions or contexts.
 
-Một bảng theo dõi điểm chưa rõ có thể dùng cấu trúc:
+An open-questions tracking table can use the structure:
 
-| Mã | Câu hỏi | Nguồn phát hiện | Người cần xác nhận | Trạng thái |
+| ID | Question | Discovery Source | Approver Needed | Status |
 |---|---|---|---|---|
-| Q-01 | Giá trị giỏ hàng tính trước hay sau giảm giá? | Hai giao dịch cho kết quả khác nhau | Chủ sở hữu chính sách khuyến mãi | Chờ xác nhận |
-| Q-02 | Mã hết hạn theo múi giờ nào? | Tài liệu và hệ thống khác cách hiển thị | Nhóm vận hành chiến dịch | Đang xác minh |
-| Q-03 | Thiếu hạng thành viên thì từ chối hay thử lại? | Phỏng vấn và nhật ký hệ thống | Chủ sở hữu trải nghiệm bán hàng | Chưa quyết định |
+| Q-01 | Is cart value measured before or after discounts? | Two transactions yielded different results | Promotions policy owner | Pending confirmation |
+| Q-02 | Which time zone governs code expiration? | Documentation and system display differ | Campaign operations team | Verifying |
+| Q-03 | Should missing membership tier reject or retry? | Interviews and system logs | Sales experience owner | Undecided |
 
-Các nội dung trong bảng chỉ là ví dụ minh họa. Trong dự án, trạng thái và người chịu trách nhiệm cần được cập nhật theo thực tế.
+The entries in this table are only illustrative examples. In a project, statuses and owners should be updated according to reality.
 
-## 10. Bảo vệ dữ liệu và chất lượng bằng chứng
+## 10. Protecting Data and Evidence Quality
 
-Ví dụ thực tế có thể chứa thông tin cá nhân, bí mật kinh doanh hoặc dữ liệu vận hành. Hãy chỉ thu thập những gì cần thiết cho câu hỏi nghiệp vụ.
+Real-world examples can contain personal information, trade secrets, or operational data. Collect only what is needed for business questions.
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-- Xin phép trước khi ghi âm, chụp màn hình hoặc trích xuất hồ sơ theo quy định của tổ chức.
-- Dùng mã ví dụ thay cho tên, email, số điện thoại, địa chỉ và mã định danh thật.
-- Thay giá trị nhạy cảm bằng giá trị đại diện khi danh tính hoặc con số chính xác không cần thiết.
-- Giữ lại đơn vị, quan hệ và điều kiện cần cho việc phân tích; không làm sai ý nghĩa khi ẩn danh.
-- Giới hạn quyền truy cập và thời gian lưu giữ theo chính sách áp dụng.
-- Ghi nguồn và mức độ xác nhận để người đọc biết bằng chứng đến từ đâu.
-- Không đưa dữ liệu khách hàng hoặc bí mật nội bộ vào ví dụ công khai, tài liệu đào tạo bên ngoài hay kho mã không được phép.
+- Ask permission before recording audio, taking screenshots, or extracting records per organizational policy.
+- Use example IDs instead of real names, emails, phone numbers, addresses, and identifiers.
+- Replace sensitive values with representative values when exact identities or figures are unnecessary.
+- Preserve units, relationships, and conditions needed for analysis; do not distort meaning when anonymizing.
+- Restrict access permissions and retention periods according to applicable policy.
+- Record sources and verification levels so readers know where evidence comes from.
+- Do not put customer data or internal secrets into public examples, external training materials, or unauthorized code repositories.
 
-Chất lượng của ví dụ phụ thuộc vào khả năng truy nguyên. Một ghi chép tốt cho biết nó được quan sát trực tiếp, trích từ hồ sơ hay chỉ được kể lại. Nếu người cung cấp không chắc chắn về thời điểm hoặc con số, hãy ghi rõ độ không chắc chắn thay vì tự điền giá trị.
+The quality of an example depends on traceability. A good record states whether it was directly observed, extracted from files, or only recounted. If the provider is unsure about a timestamp or number, record the uncertainty explicitly instead of filling in a value yourself.
 
-## 11. Dùng ví dụ để định hình DSL
+## 11. Using Examples to Shape the DSL
 
-Chỉ sau khi hiểu các ví dụ và quy tắc, nhóm mới nên thử diễn đạt chúng bằng DSL. Mỗi khái niệm hoặc cấu trúc cú pháp cần có căn cứ từ công việc thật.
+Only after understanding examples and rules should the team try expressing them in the DSL. Every concept or syntactic construct should be grounded in real work.
 
-### 11.1 Tạo từ vựng từ ngôn ngữ nghiệp vụ
+### 11.1 Building Vocabulary from Business Language
 
-Tập hợp các danh từ và động từ xuất hiện lặp lại trong ví dụ. Xác nhận định nghĩa với người dùng và phân biệt từ đồng nghĩa, từ gần nghĩa hoặc từ chỉ có nghĩa trong một ngữ cảnh.
+Gather nouns and verbs that recur in examples. Confirm definitions with users and distinguish synonyms, near-synonyms, or context-specific terms.
 
-Ví dụ trong miền khuyến mãi:
+Examples in the promotions domain:
 
-- Chiến dịch.
-- Điều kiện áp dụng.
-- Mã ưu đãi.
-- Quyền lợi.
-- Thời hạn hiệu lực.
-- Thứ tự ưu tiên.
-- Kết hợp ưu đãi.
+- Campaign.
+- Applicability condition.
+- Promo code.
+- Benefit.
+- Validity period.
+- Priority order.
+- Promotion stacking.
 
-Không nên đưa một thuật ngữ vào DSL chỉ vì nó xuất hiện trong tên cột hoặc tên lớp của hệ thống hiện tại. Thuật ngữ cần có ý nghĩa ổn định đối với người sử dụng ngôn ngữ.
+Do not introduce a term into the DSL simply because it appears in a column or class name of the current system. Terms need stable meaning for language users.
 
-### 11.2 Xác định cấu trúc cần biểu diễn
+### 11.2 Identifying Required Constructs
 
-Từ các ví dụ, xác định người dùng cần khai báo những phần nào:
+From the examples, determine which parts users need to declare:
 
-- Đối tượng hoặc chính sách được mô tả.
-- Điều kiện đầu vào.
-- Hành động hoặc quyền lợi.
-- Phạm vi và thời hạn.
-- Thứ tự ưu tiên.
-- Ngoại lệ và điều kiện kết hợp.
+- Object or policy being described.
+- Input conditions.
+- Actions or benefits.
+- Scope and validity period.
+- Priority order.
+- Exceptions and combination conditions.
 
-Nếu một thông tin không cần người dùng thay đổi hoặc không thuộc trách nhiệm của miền, có thể không cần xuất hiện trong DSL. Cần phân biệt cấu hình nghiệp vụ với chi tiết triển khai.
+If a piece of information does not need to be changed by users or falls outside the domain's responsibility, it may not need to appear in the DSL. Distinguish business configuration from implementation details.
 
-### 11.3 Kiểm tra ngữ nghĩa bằng ví dụ
+### 11.3 Checking Semantics with Examples
 
-Với mỗi cấu trúc dự kiến, thử diễn đạt ít nhất một trường hợp hợp lệ, một trường hợp không hợp lệ và một trường hợp biên. Hỏi chuyên gia xem kết quả diễn giải có đúng với ý định nghiệp vụ không.
+For each proposed construct, try expressing at least one valid case, one invalid case, and one boundary case. Ask experts whether the interpretation matches business intent.
 
-Ví dụ, nếu DSL có điều kiện “giá trị giỏ hàng lớn hơn hoặc bằng 2.000.000”, cần xác định:
+For example, if the DSL has a condition "cart value greater than or equal to 2,000,000", determine:
 
-- Giá trị giỏ hàng có đơn vị tiền tệ nào?
-- Giá trị được tính từ những thành phần nào?
-- Hai triệu đúng bằng có đạt không?
-- Giá trị bị thiếu được xử lý thế nào?
-- Có làm tròn trước khi so sánh không?
+- What currency unit does cart value use?
+- Which components make up that value?
+- Does exactly two million pass?
+- How is a missing value handled?
+- Is rounding applied before comparison?
 
-Một biểu thức có thể phân tích cú pháp thành công nhưng vẫn sai ngữ nghĩa. Vì vậy, ví dụ phải kiểm tra cả ý nghĩa và kết quả, không chỉ hình thức câu lệnh.
+An expression can parse successfully yet still be semantically wrong. Therefore, examples must test both meaning and outcomes, not merely statement form.
 
-### 11.4 Biến ví dụ đã xác nhận thành bộ trường hợp kiểm thử
+### 11.4 Turning Verified Examples into Test Suites
 
-Các ví dụ được người sở hữu nghiệp vụ xác nhận có thể trở thành bộ trường hợp tham chiếu (acceptance examples) để kiểm tra DSL và bộ diễn giải sau này. Với mỗi trường hợp, lưu:
+Examples confirmed by the business owner can become acceptance examples for testing the DSL and interpreter later. For each case, store:
 
-- Mô tả đầu vào.
-- Quy tắc hoặc phiên bản chính sách được áp dụng.
-- Kết quả mong đợi.
-- Lý do của kết quả.
-- Người hoặc nguồn xác nhận.
+- Input description.
+- Applied rule or policy version.
+- Expected outcome.
+- Reason for the outcome.
+- Verifier or confirmation source.
 
-Giữ riêng ví dụ nghiệp vụ đã xác nhận với ví dụ giả định dùng để khám phá. Khi chính sách thay đổi, cần biết trường hợp nào vẫn đúng, trường hợp nào cần phiên bản mới và trường hợp nào đã lỗi thời.
+Keep verified business examples separate from hypothetical examples used for exploration. When policies change, you need to know which cases still hold, which need a new version, and which are obsolete.
 
-## 12. Sai lầm thường gặp khi thu thập ví dụ
+## 12. Common Mistakes When Collecting Examples
 
-### Chỉ hỏi ý kiến chung
+### Asking Only for General Opinions
 
-Các câu trả lời như “quy trình rất đơn giản” hoặc “hệ thống tự xử lý” không cho thấy các bước và điều kiện thực tế.
+Answers like "the process is very simple" or "the system handles it automatically" do not show actual steps and conditions.
 
-**Cách cải thiện:** yêu cầu kể lại một trường hợp gần đây và lần theo từng hành động, quyết định, đầu vào và kết quả.
+**How to improve:** ask for a walkthrough of a recent case and trace every action, decision, input, and outcome.
 
-### Chỉ thu thập trường hợp thành công
+### Collecting Only Successful Cases
 
-Luồng thành công không cho biết điều kiện bị từ chối, giới hạn hoặc cách xử lý dữ liệu thiếu.
+The happy path does not reveal rejection conditions, limits, or how missing data is handled.
 
-**Cách cải thiện:** chủ động tìm trường hợp biên, lỗi, hủy, sửa đổi và xung đột.
+**How to improve:** proactively seek edge cases, errors, cancellations, amendments, and conflicts.
 
-### Dẫn dắt câu trả lời
+### Leading the Answers
 
-Hỏi “Hệ thống luôn chọn mức giảm cao nhất đúng không?” có thể khiến người tham gia đồng ý dù chính sách thực tế dùng thứ tự ưu tiên khác.
+Asking "The system always picks the highest discount, right?" can make participants agree even if actual policy uses a different priority order.
 
-**Cách cải thiện:** hỏi mở “Khi hai ưu đãi cùng hợp lệ, hệ thống đã chọn thế nào trong trường hợp gần nhất?” rồi xác minh bằng hồ sơ.
+**How to improve:** ask openly "When two promotions were both eligible, how did the system choose in the most recent case?" and verify against records.
 
-### Nhầm hành vi hiện tại với chính sách đúng
+### Confusing Current Behavior with Correct Policy
 
-Hệ thống có thể chứa lỗi hoặc quy trình tạm thời. Việc một thao tác đã xảy ra không chứng minh rằng nó được cho phép.
+A system may contain bugs or temporary workarounds. The fact that an action happened does not prove it is permitted.
 
-**Cách cải thiện:** đối chiếu hành vi với tài liệu có hiệu lực và người sở hữu quy tắc.
+**How to improve:** cross-check behavior against effective documentation and rule owners.
 
-### Khái quát từ một trường hợp
+### Generalizing from a Single Case
 
-Một giao dịch không đủ để chứng minh quy tắc áp dụng cho mọi khách hàng hoặc mọi thời điểm.
+One transaction is not enough to prove a rule applies to every customer or at all times.
 
-**Cách cải thiện:** tìm ví dụ tương phản, xác định phạm vi hiệu lực và ghi mức độ chắc chắn của kết luận.
+**How to improve:** find contrasting examples, determine the effective scope, and record confidence levels.
 
-### Ghi lại dữ liệu mà không ghi bối cảnh
+### Recording Data Without Context
 
-Một con số hoặc trạng thái riêng lẻ không cho biết ai tạo ra nó, đơn vị nào được dùng hoặc quyết định nào phụ thuộc vào nó.
+An isolated number or status does not tell you who produced it, what unit was used, or which decision depended on it.
 
-**Cách cải thiện:** luôn ghi mục tiêu, tác nhân, thời điểm, nguồn và trình tự xử lý.
+**How to improve:** always record goal, actors, timestamp, source, and processing sequence.
 
-### Vội thiết kế cú pháp
+### Rushing into Syntax Design
 
-Nếu bắt đầu bằng từ khóa hoặc dấu câu trước khi hiểu khái niệm, DSL dễ phản ánh sở thích của người phát triển hơn là công việc của người dùng.
+Starting with keywords or punctuation before understanding concepts easily causes the DSL to reflect developer preferences rather than user work.
 
-**Cách cải thiện:** dùng ví dụ để thống nhất thuật ngữ, quy tắc và kết quả trước; sau đó mới thử cách biểu diễn.
+**How to improve:** use examples to align on terminology, rules, and outcomes first; then test representations.
 
-## 13. Quy trình làm việc đề xuất
+## 13. Recommended Workflow
 
-Một vòng thu thập và phân tích có thể tổ chức như sau:
+A collection and analysis cycle can be organized as follows:
 
 ~~~text
-Xác định câu hỏi cần tìm hiểu
+Define questions to investigate
           |
           v
-Chọn nhóm người và nguồn bằng chứng
+Select participant groups and evidence sources
           |
           v
-Thu thập trường hợp cụ thể
+Collect concrete cases
           |
           v
-Ghi bối cảnh, đầu vào, quyết định, kết quả
+Record context, inputs, decisions, outcomes
           |
           v
-Đối chiếu nguồn và xác nhận với chuyên gia
+Cross-check sources and confirm with experts
           |
           v
-So sánh ví dụ, tìm mẫu chung và ngoại lệ
+Compare examples, find common patterns and exceptions
           |
           v
-Ghi quy tắc, thuật ngữ và câu hỏi còn mở
+Document rules, terms, and open questions
           |
           v
-Kiểm tra mô hình miền bằng các ví dụ
+Validate domain model against examples
           |
           v
-Thử biểu diễn bằng DSL và nhận phản hồi
+Prototype DSL representation and gather feedback
 ~~~
 
-Có thể lặp lại quy trình khi xuất hiện loại tình huống mới hoặc khi người dùng không thể diễn đạt một ví dụ bằng mô hình hiện tại. Một vòng lặp nên có câu hỏi cụ thể, người chịu trách nhiệm và kết quả cần xác nhận để tránh thu thập dữ liệu dàn trải.
+This cycle can repeat when new scenario types emerge or when users cannot express an example with the current model. Each iteration should have specific questions, responsible owners, and items needing confirmation to avoid unfocused data collection.
 
-## 14. Sản phẩm cần có sau hoạt động thu thập
+## 14. Deliverables After Collection Activities
 
-Kết thúc một đợt khám phá, nhóm nên có các đầu ra có thể sử dụng lại:
+At the end of a discovery phase, the team should have reusable outputs:
 
-| Đầu ra | Nội dung |
+| Deliverable | Content |
 |---|---|
-| Danh mục ví dụ | Các tình huống được mã hóa, phân loại và ghi nguồn |
-| Hồ sơ tình huống | Bối cảnh, tác nhân, đầu vào, diễn biến, quy tắc và kết quả |
-| Ma trận bao phủ | Các nhóm điển hình, biên, ngoại lệ, xung đột và liên miền đã có ví dụ |
-| Bảng thuật ngữ | Từ ngữ nghiệp vụ, định nghĩa và ngữ cảnh sử dụng |
-| Danh sách quy tắc | Điều kiện đã xác nhận, nguồn và phạm vi hiệu lực |
-| Danh sách câu hỏi mở | Mâu thuẫn, giả thuyết và quyết định đang chờ |
-| Bộ ví dụ tham chiếu | Các trường hợp đã xác nhận để kiểm tra mô hình hoặc DSL |
-| Ghi chú nguồn dữ liệu | Nguồn, thời điểm, mức độ tin cậy và giới hạn sử dụng |
+| Example catalog | Coded, categorized, and sourced scenarios |
+| Case records | Context, actors, inputs, progression, rules, and outcomes |
+| Coverage matrix | Typical, boundary, exception, conflict, and cross-domain categories with examples |
+| Glossary | Business terms, definitions, and usage contexts |
+| Rule list | Confirmed conditions, sources, and effective scope |
+| Open questions list | Contradictions, hypotheses, and pending decisions |
+| Acceptance example set | Confirmed cases for testing the model or DSL |
+| Data source notes | Sources, timestamps, confidence levels, and usage restrictions |
 
-Các đầu ra này cần liên kết được với nhau. Chẳng hạn, một quy tắc nên trỏ đến những ví dụ chứng minh hoặc làm rõ quy tắc đó; một câu hỏi mở nên cho biết ví dụ nào đã làm phát sinh câu hỏi.
+These deliverables need to link to one another. For instance, a rule should point to the examples that prove or clarify it; an open question should indicate which example gave rise to it.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao một lời mô tả chung về quy trình chưa đủ làm ví dụ thực tế?
-2. Phân biệt ví dụ quan sát được, quy tắc đã xác nhận và giả thuyết.
-3. Vì sao cần thu thập cả trường hợp biên, ngoại lệ và xung đột?
-4. Nêu ưu điểm và giới hạn của phỏng vấn, quan sát, tài liệu và nhật ký hệ thống.
-5. Khi phỏng vấn, vì sao nên yêu cầu người tham gia kể lại một trường hợp gần đây?
-6. Một hồ sơ ví dụ cần lưu những thông tin nào để có thể kiểm chứng?
-7. Nếu hành vi hệ thống khác với tài liệu chính sách, cần xử lý thông tin đó thế nào?
-8. Vì sao không nên khái quát quy tắc từ một giao dịch duy nhất?
-9. Làm thế nào để bảo vệ dữ liệu nhạy cảm mà vẫn giữ đủ ý nghĩa nghiệp vụ?
-10. Ví dụ đã xác nhận có thể hỗ trợ thiết kế và kiểm thử DSL ra sao?
+1. Why is a general process description insufficient as a real-world example?
+2. Distinguish an observed example, a confirmed rule, and a hypothesis.
+3. Why is it necessary to collect boundary, exception, and conflict cases as well?
+4. State the strengths and limitations of interviews, observation, documents, and system logs.
+5. During interviews, why ask participants to recount a recent case?
+6. What information should an example record store so it can be verified?
+7. If system behavior differs from policy documentation, how should that information be handled?
+8. Why should you not generalize a rule from a single transaction?
+9. How can you protect sensitive data while retaining sufficient business meaning?
+10. How can confirmed examples support DSL design and testing?
 
-Khi thực hành, hãy chọn một quy trình quen thuộc, thu thập ít nhất một trường hợp điển hình và một trường hợp ngoại lệ, rồi ghi rõ nguồn, bối cảnh, quyết định, kết quả và điểm chưa được xác nhận. Mục tiêu là tạo ra bằng chứng đủ rõ để người nghiệp vụ và người phát triển cùng kiểm tra cách hiểu về miền.
+When practicing, choose a familiar process, collect at least one typical case and one exception case, and clearly record the source, context, decisions, outcome, and unconfirmed points. The goal is to produce evidence clear enough for business stakeholders and developers to jointly verify their understanding of the domain.

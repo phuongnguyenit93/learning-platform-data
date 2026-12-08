@@ -1,37 +1,37 @@
-# Hiện thực họ DarkButton và DarkCheckbox cùng DarkGUIFactory
+# Implementing the `DarkButton`, `DarkCheckbox`, and `DarkGUIFactory` Family
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and context
 
-Bài học thuộc chương **Hiện thực bằng Java** của chủ đề **Abstract Factory** trong nhóm *Creational Design Patterns*. Ta sẽ hiện thực một **họ sản phẩm Dark** gồm hai thành phần giao diện:
+This lesson belongs to the **Java Implementation** chapter of the **Abstract Factory** topic under *Creational Design Patterns*. We will implement a **Dark product family** consisting of two UI components:
 
-- `DarkButton`: nút bấm có nhãn, sử dụng quy ước màu của giao diện tối.
-- `DarkCheckbox`: ô chọn có nhãn, trạng thái được chọn và quy ước màu của giao diện tối.
+- `DarkButton`: a labeled button using the dark theme's color conventions.
+- `DarkCheckbox`: a checkbox with a label, checked state, and dark theme color conventions.
 
-Cả hai được tạo bởi **`DarkGUIFactory`**. Client chỉ phụ thuộc vào **`GUIFactory`**, **`Button`** và **`Checkbox`**, nên không phải gọi constructor của từng concrete product.
+Both are created by **`DarkGUIFactory`**. The client depends only on **`GUIFactory`**, **`Button`**, and **`Checkbox`**, so it never has to call the constructor of any concrete product.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Cài đặt `DarkButton implements Button` và `DarkCheckbox implements Checkbox`.
-2. Cài đặt `DarkGUIFactory implements GUIFactory` với hai phương thức tạo **đúng họ Dark**.
-3. Đặt chính sách kiểm tra đầu vào, trạng thái sản phẩm và kiểu trả về đúng vị trí.
-4. Dùng `GUIFactory` trong client và chọn concrete factory ở điểm khởi tạo ứng dụng.
-5. Kiểm tra kiểu, hành vi, tính nhất quán họ sản phẩm và tính độc lập giữa các đối tượng.
+1. Implement `DarkButton implements Button` and `DarkCheckbox implements Checkbox`.
+2. Implement `DarkGUIFactory implements GUIFactory` with two creation methods belonging to the **same Dark family**.
+3. Place input validation policies, product state, and return types in the right locations.
+4. Use `GUIFactory` in the client and select the concrete factory at the application's entry point.
+5. Verify types, behavior, product-family consistency, and independence between instances.
 
-Ví dụ sử dụng **Java 17+** và biểu diễn widget bằng chuỗi để tập trung vào mẫu thiết kế. Đây là mô phỏng kiến trúc, **không tạo cửa sổ GUI thực** và không phải phép đo khả năng tiếp cận giao diện.
+The examples use **Java 17+** and represent widgets as strings to keep the focus on the design pattern. This is an architectural simulation; it **does not create real GUI windows** and does not measure UI accessibility compliance.
 
-## 2. Xác định rõ các vai trò trong Abstract Factory
+## 2. Clearly defining roles in Abstract Factory
 
-Trước khi viết code, phân biệt các thành phần:
+Before writing code, distinguish the components:
 
-| Vai trò pattern | Kiểu Java | Trách nhiệm |
+| Pattern role | Java type | Responsibility |
 |---|---|---|
-| AbstractFactory | `GUIFactory` | Khai báo cách yêu cầu một `Button` và một `Checkbox` |
-| AbstractProduct A | `Button` | Khai báo những thao tác client có thể thực hiện với nút |
-| AbstractProduct B | `Checkbox` | Khai báo thao tác với ô chọn và trạng thái của nó |
-| ConcreteProduct A | `DarkButton` | Triển khai hợp đồng `Button` theo giao diện tối |
-| ConcreteProduct B | `DarkCheckbox` | Triển khai hợp đồng `Checkbox` theo giao diện tối |
-| ConcreteFactory | `DarkGUIFactory` | Tạo hai concrete product thuộc **cùng họ Dark** |
-| Client | `SettingsScreen` | Sử dụng sản phẩm qua các interface |
+| AbstractFactory | `GUIFactory` | Declares how to request a `Button` and a `Checkbox` |
+| AbstractProduct A | `Button` | Declares operations the client can perform on a button |
+| AbstractProduct B | `Checkbox` | Declares operations on a checkbox and its state |
+| ConcreteProduct A | `DarkButton` | Implements the `Button` contract in dark theme style |
+| ConcreteProduct B | `DarkCheckbox` | Implements the `Checkbox` contract in dark theme style |
+| ConcreteFactory | `DarkGUIFactory` | Creates two concrete products belonging to **the same Dark family** |
+| Client | `SettingsScreen` | Uses products through the interfaces |
 
 ```mermaid
 classDiagram
@@ -64,18 +64,18 @@ classDiagram
     SettingsScreen --> GUIFactory : depends on
 ```
 
-**Hai tầng abstraction khác nhau:**
+**Two distinct layers of abstraction:**
 
-- `GUIFactory` là hợp đồng **tạo sản phẩm**: client yêu cầu các loại đối tượng mà không biết constructor.
-- `Button` và `Checkbox` là hợp đồng **sử dụng sản phẩm**: client gọi hành vi mà không cần biết implementation.
+- `GUIFactory` is the **product creation** contract: the client requests object types without knowing constructors.
+- `Button` and `Checkbox` are the **product usage** contracts: the client invokes behavior without knowing implementations.
 
-Chỉ dùng interface cho factory nhưng để `createButton()` trả về `DarkButton` sẽ khiến client vẫn phụ thuộc vào lớp Dark. Vì vậy, **kiểu trả về của phương thức factory nên là product interface**.
+Using an interface for the factory while letting `createButton()` return `DarkButton` would still tie the client to Dark classes. Therefore, **the return type of factory methods should be product interfaces**.
 
-## 3. Khai báo các interface trước khi tạo sản phẩm
+## 3. Declare the interfaces before creating products
 
 ### 3.1. AbstractProduct: Button
 
-Ở ví dụ này, client cần biểu diễn nút dưới dạng chuỗi:
+In this example, the client needs a string representation of a button:
 
 ```java
 interface Button {
@@ -83,11 +83,11 @@ interface Button {
 }
 ```
 
-`Button` định nghĩa hành vi chung, không quy định màu sắc, nhãn được lưu như thế nào hay dùng thư viện UI nào. Các lớp `DarkButton`, `LightButton` hoặc một biến thể khác đều có thể implement `Button`.
+`Button` defines common behavior without prescribing colors, how labels are stored, or which UI library is used. `DarkButton`, `LightButton`, or another variant can all implement `Button`.
 
 ### 3.2. AbstractProduct: Checkbox
 
-Checkbox có trạng thái tương tác; vì thế contract rộng hơn:
+A checkbox has interactive state; thus its contract is broader:
 
 ```java
 interface Checkbox {
@@ -97,17 +97,17 @@ interface Checkbox {
 }
 ```
 
-Ý nghĩa các phương thức:
+Meaning of the methods:
 
-- `isChecked()` trả trạng thái hiện tại.
-- `setChecked(boolean)` cập nhật trạng thái của **chính đối tượng đó**.
-- `render()` phản ánh giao diện và trạng thái hiện tại.
+- `isChecked()` returns the current state.
+- `setChecked(boolean)` updates the state of **that specific object**.
+- `render()` reflects the appearance and current state.
 
-Đây là **sản phẩm mutable**: hai checkbox được tạo riêng không được vô tình chia sẻ trường trạng thái. Phần sau sẽ kiểm tra điều này.
+This is a **mutable product**: two separately created checkboxes must never accidentally share a state field. A later section checks this.
 
 ### 3.3. AbstractFactory: GUIFactory
 
-Khi đã biết client cần những loại sản phẩm nào, khai báo interface factory:
+Once you know which product types the client needs, declare the factory interface:
 
 ```java
 interface GUIFactory {
@@ -116,18 +116,18 @@ interface GUIFactory {
 }
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-1. `createButton` trả về **`Button`**, không phải `DarkButton`.
-2. `createCheckbox` trả về **`Checkbox`**, không phải `DarkCheckbox`.
-3. Các tham số mô tả dữ liệu cần thiết của **sản phẩm**, không yêu cầu client truyền tên theme.
-4. **Concrete factory được chọn** sẽ quyết định lớp cụ thể và họ sản phẩm.
+1. `createButton` returns **`Button`**, not `DarkButton`.
+2. `createCheckbox` returns **`Checkbox`**, not `DarkCheckbox`.
+3. The parameters describe data required by the **product**, without asking the client to pass a theme name.
+4. **The selected concrete factory** determines the concrete class and product family.
 
-Trong ví dụ, các phương thức tạo **đối tượng mới ở mỗi lần gọi**. Abstract Factory không mặc định bắt buộc mọi sản phẩm đều mới: việc dùng lại hay cache là chính sách vòng đời riêng, phải được thiết kế rõ nếu áp dụng.
+In this example, the methods create **new objects on every call**. Abstract Factory does not inherently require every product to be new: reuse or caching is a separate lifecycle policy that must be explicitly designed if used.
 
-## 4. Hiện thực DarkButton
+## 4. Implementing DarkButton
 
-`DarkButton` cần giữ nhãn và mô tả nút thuộc giao diện tối. Dùng class `final` vì ví dụ này không cần mở rộng qua kế thừa:
+`DarkButton` needs to hold a label and describe a button belonging to the dark theme. Mark the class `final` since this example does not require inheritance-based extension:
 
 ```java
 final class DarkButton implements Button {
@@ -153,27 +153,27 @@ final class DarkButton implements Button {
 }
 ```
 
-Phân tích từng phần:
+Analyzing each part:
 
-- `implements Button` cho phép instance của `DarkButton` được dùng như một `Button`.
-- `label` là `private final`: sau khi tạo, nhãn nút không thay đổi.
-- Constructor từ chối `null` và chuỗi chỉ có khoảng trắng. Đây là **quy ước của ví dụ**; nếu hệ thống thực cho phép nút không nhãn thì cần xác định contract khác.
-- `BACKGROUND` và `FOREGROUND` là giá trị mô phỏng của theme Dark.
-- `render()` có `@Override`, giúp trình biên dịch kiểm tra phương thức thật sự triển khai hợp đồng của `Button`.
+- `implements Button` allows a `DarkButton` instance to be used as a `Button`.
+- `label` is `private final`: once created, the button label does not change.
+- The constructor rejects `null` and whitespace-only strings. This is **a convention of this example**; if a real system allows unlabeled buttons, a different contract should be defined.
+- `BACKGROUND` and `FOREGROUND` are simulated Dark theme values.
+- `render()` uses `@Override`, letting the compiler verify that the method genuinely implements the `Button` contract.
 
-Khi gọi `new DarkButton("Lưu").render()`, chuỗi dự kiến là:
+When calling `new DarkButton("Lưu").render()`, the expected string is:
 
 ```text
 [Dark] Button[label=Lưu, bg=#202124, fg=#FFFFFF]
 ```
 
-Việc chọn màu trong ví dụ là **chi tiết của concrete product**. `Button` không cần có phương thức `getDarkBackgroundColor()` hoặc bất kỳ API chỉ dành cho một theme.
+Choosing colors in the example is a **concrete product detail**. `Button` does not need a `getDarkBackgroundColor()` method or any API specific to a single theme.
 
-**Lưu ý:** Các giá trị màu là dữ liệu minh họa. Muốn triển khai UI thật cần tính tương phản theo trạng thái, font, nền thực tế và các yêu cầu accessibility; tên `DarkButton` tự nó không bảo đảm những điều đó.
+**Note:** Color values are illustrative data. Implementing a real UI requires calculating state-dependent contrast, fonts, actual backgrounds, and accessibility requirements; the name `DarkButton` alone does not guarantee those.
 
-## 5. Hiện thực DarkCheckbox
+## 5. Implementing DarkCheckbox
 
-Checkbox có hai phần dữ liệu: **nhãn bất biến** và **trạng thái mutable**.
+A checkbox holds two kinds of data: an **immutable label** and **mutable state**.
 
 ```java
 final class DarkCheckbox implements Checkbox {
@@ -211,7 +211,7 @@ final class DarkCheckbox implements Checkbox {
 }
 ```
 
-Thử tương tác với sản phẩm:
+Interacting with the product:
 
 ```java
 Checkbox notifications = new DarkCheckbox("Nhận thông báo", false);
@@ -222,19 +222,19 @@ System.out.println(notifications.isChecked()); // true
 System.out.println(notifications.render());
 ```
 
-Kết quả cuối:
+Final output:
 
 ```text
 [Dark] Checkbox[label=Nhận thông báo, state=checked, accent=#8AB4F8]
 ```
 
-`DarkCheckbox` triển khai **đúng hợp đồng của Checkbox**: `setChecked(true)` làm `isChecked()` trả `true` và `render()` phản ánh trạng thái mới. Dữ liệu `checked` là trường của từng object, vì vậy nếu cấp phát riêng hai checkbox thì thay đổi một object không ảnh hưởng object còn lại.
+`DarkCheckbox` implements **the Checkbox contract properly**: `setChecked(true)` causes `isChecked()` to return `true` and `render()` to reflect the new state. `checked` is a per-object field, so allocating two separate checkboxes ensures modifying one object does not affect the other.
 
-Đây là khác biệt với `DarkButton`: cả hai cùng thuộc họ Dark nhưng có **hành vi và trạng thái khác nhau**. Không nên gộp chúng vào một interface kiểu `GenericWidget` chứa mọi thao tác của cả nút và ô chọn.
+This differentiates it from `DarkButton`: both belong to the Dark family yet have **different behavior and state**. They should not be combined into a `GenericWidget` interface containing every operation for both buttons and checkboxes.
 
-## 6. Hiện thực DarkGUIFactory
+## 6. Implementing DarkGUIFactory
 
-Sau khi có hai concrete product, implement **một factory tạo đủ cả hai loại**:
+After creating both concrete products, implement **a factory that creates both types**:
 
 ```java
 final class DarkGUIFactory implements GUIFactory {
@@ -251,13 +251,13 @@ final class DarkGUIFactory implements GUIFactory {
 }
 ```
 
-`DarkGUIFactory` có ba trách nhiệm trực tiếp:
+`DarkGUIFactory` has three direct responsibilities:
 
-1. **Ánh xạ đúng loại sản phẩm**: `createButton` tạo `DarkButton`, `createCheckbox` tạo `DarkCheckbox`.
-2. **Giữ đúng họ**: hai phương thức đều trả sản phẩm Dark, tránh phối trộn `DarkButton` với `LightCheckbox`.
-3. **Ẩn concrete constructor khỏi client**: mã sử dụng factory chỉ thấy `GUIFactory` và các product interface.
+1. **Map to the right product types**: `createButton` produces `DarkButton`, `createCheckbox` produces `DarkCheckbox`.
+2. **Maintain the same family**: both methods return Dark products, avoiding mixing `DarkButton` with `LightCheckbox`.
+3. **Hide concrete constructors from the client**: code using the factory only sees `GUIFactory` and the product interfaces.
 
-Một lần sử dụng qua abstraction:
+Usage through the abstractions:
 
 ```java
 GUIFactory factory = new DarkGUIFactory();
@@ -269,21 +269,21 @@ System.out.println(save.render());
 System.out.println(notifications.render());
 ```
 
-Trình biên dịch biết `save` là `Button` và `notifications` là `Checkbox`. Nó không yêu cầu client ép kiểu sang `DarkButton` hay `DarkCheckbox`.
+The compiler knows `save` is a `Button` and `notifications` is a `Checkbox`. It does not require the client to cast to `DarkButton` or `DarkCheckbox`.
 
-### Vì sao không tạo mỗi sản phẩm bằng factory riêng?
+### Why not create a separate factory per product?
 
-Nếu tách thành `DarkButtonFactory` và `DarkCheckboxFactory`, client sẽ cần chọn **hai factory** và tự bảo đảm chúng cùng theme. Một `DarkGUIFactory` giúp chuyển cả **họ sản phẩm** sang cùng một điểm lựa chọn. Nếu các loại sản phẩm không có yêu cầu tương thích, việc dùng Abstract Factory có thể chưa cần thiết.
+If split into `DarkButtonFactory` and `DarkCheckboxFactory`, the client would have to select **two factories** and ensure they share the same theme. A single `DarkGUIFactory` moves the entire **product family** behind one selection point. If product types have no compatibility requirement, Abstract Factory may be unnecessary.
 
-### Có được trả kiểu cụ thể trong concrete factory không?
+### Can a concrete factory return concrete types?
 
-Java cho phép kiểu trả về **hiệp biến** khi override, ví dụ một phương thức của `DarkGUIFactory` khai báo `DarkButton createButton(String label)` vẫn có thể triển khai `Button createButton(String label)` từ `GUIFactory`. Tuy nhiên, khi client gọi qua biến kiểu `GUIFactory`, kết quả vẫn được xem là `Button`.
+Java allows **covariant** return types when overriding—for example, a method in `DarkGUIFactory` declaring `DarkButton createButton(String label)` can still implement `Button createButton(String label)` from `GUIFactory`. However, when the client invokes it through a `GUIFactory` variable, the result is still typed as `Button`.
 
-Trong bài này ta khai báo các kiểu trả về bằng **product interface ngay tại concrete factory** để nhấn mạnh contract chung và hạn chế lệ thuộc vào implementation.
+In this lesson, we declare return types using the **product interfaces even on the concrete factory** to emphasize the shared contract and limit dependence on implementations.
 
-## 7. Chương trình Java 17+ chạy độc lập
+## 7. Standalone runnable Java 17+ program
 
-Để chạy ví dụ từ đầu đến cuối, đặt **toàn bộ đoạn sau** vào file `Demo.java`. Đây là một ví dụ độc lập, không cần thư viện ngoài JDK.
+To run the example end-to-end, place **all of the following code** into a file named `Demo.java`. This is a standalone example requiring no libraries beyond the JDK.
 
 ```java
 import java.util.Objects;
@@ -306,7 +306,7 @@ interface GUIFactory {
     Checkbox createCheckbox(String label, boolean initiallyChecked);
 }
 
-// ConcreteProduct A: thuộc họ Dark
+// ConcreteProduct A: belongs to the Dark family
 final class DarkButton implements Button {
     private static final String BACKGROUND = "#202124";
     private static final String FOREGROUND = "#FFFFFF";
@@ -329,7 +329,7 @@ final class DarkButton implements Button {
     }
 }
 
-// ConcreteProduct B: thuộc họ Dark
+// ConcreteProduct B: belongs to the Dark family
 final class DarkCheckbox implements Checkbox {
     private static final String ACCENT = "#8AB4F8";
 
@@ -364,7 +364,7 @@ final class DarkCheckbox implements Checkbox {
     }
 }
 
-// ConcreteFactory: tạo đủ các loại sản phẩm thuộc họ Dark
+// ConcreteFactory: creates all product types belonging to the Dark family
 final class DarkGUIFactory implements GUIFactory {
     @Override
     public Button createButton(String label) {
@@ -378,7 +378,7 @@ final class DarkGUIFactory implements GUIFactory {
     }
 }
 
-// Client không phụ thuộc DarkButton/DarkCheckbox
+// Client does not depend on DarkButton/DarkCheckbox
 final class SettingsScreen {
     private final GUIFactory factory;
 
@@ -400,12 +400,12 @@ final class SettingsScreen {
 
 public class Demo {
     public static void main(String[] args) {
-        // Composition root chọn concrete factory.
+        // Composition root selects the concrete factory.
         GUIFactory factory = new DarkGUIFactory();
 
         new SettingsScreen(factory).show();
 
-        // Kiểm tra tính độc lập của hai sản phẩm mutable.
+        // Verify independence between two mutable products.
         Checkbox first = factory.createCheckbox("Điều khoản", false);
         Checkbox second = factory.createCheckbox("Điều khoản", false);
         first.setChecked(true);
@@ -416,14 +416,14 @@ public class Demo {
 }
 ```
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ```powershell
 javac -encoding UTF-8 Demo.java
 java Demo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [Dark] Button[label=Lưu, bg=#202124, fg=#FFFFFF]
@@ -432,13 +432,13 @@ First checked: true
 Second checked: false
 ```
 
-Hai dòng đầu được tạo bởi `SettingsScreen`. Hai dòng sau xác nhận hai lời gọi `createCheckbox` tạo ra các đối tượng **có trạng thái riêng**: thay đổi `first` không làm `second` đổi trạng thái.
+The first two lines are produced by `SettingsScreen`. The last two lines confirm that two calls to `createCheckbox` produce objects **with separate state**: changing `first` does not change `second`.
 
-Nếu tách chương trình thành nhiều file Java, bạn có thể tổ chức theo tên interface/class, chẳng hạn `GUIFactory.java`, `Button.java`, `Checkbox.java`, `DarkButton.java`, `DarkCheckbox.java`, `DarkGUIFactory.java` và `SettingsScreen.java`. Ví dụ một file giữ các kiểu hỗ trợ ở phạm vi package để dễ chạy; trong dự án thật, cần quyết định `public` và package theo ranh giới API.
+If splitting the program into multiple Java files, you can organize them by interface/class name, such as `GUIFactory.java`, `Button.java`, `Checkbox.java`, `DarkButton.java`, `DarkCheckbox.java`, `DarkGUIFactory.java`, and `SettingsScreen.java`. The single-file example keeps supporting types package-private for ease of running; in a real project, `public` visibility and packages should be chosen according to API boundaries.
 
-## 8. Luồng cộng tác trong runtime
+## 8. Runtime collaboration flow
 
-Khi client cần nút và ô chọn, trình tự diễn ra như sau:
+When the client needs a button and a checkbox, the sequence proceeds as follows:
 
 ```mermaid
 sequenceDiagram
@@ -463,25 +463,25 @@ sequenceDiagram
     C->>X: render()
 ```
 
-Sơ đồ thể hiện **các lớp thực thi ở runtime**. Ở mức khai báo biến và hợp đồng, `SettingsScreen` chỉ nhìn thấy `GUIFactory`, `Button` và `Checkbox`. Điều này khác với việc client tự gọi `new DarkButton(...)`: trách nhiệm tạo được đưa về concrete factory.
+The diagram shows **the classes executing at runtime**. At the level of variable declarations and contracts, `SettingsScreen` only sees `GUIFactory`, `Button`, and `Checkbox`. This differs from having the client call `new DarkButton(...)` directly: creation responsibility is delegated to the concrete factory.
 
-### Thành phần nào nên biết tên lớp Dark?
+### Which components should know the Dark class names?
 
-| Thành phần | Có cần biết `DarkButton` / `DarkCheckbox`? | Lý do |
+| Component | Needs to know `DarkButton` / `DarkCheckbox`? | Reason |
 |---|---|---|
-| `DarkGUIFactory` | **Có** | Chịu trách nhiệm tạo các concrete product thuộc họ Dark |
-| `SettingsScreen` | **Không** | Chỉ sử dụng contract của các product interface |
-| `GUIFactory` | **Không** | Khai báo loại sản phẩm, độc lập theme |
-| `Button`, `Checkbox` | **Không** | Mô tả hành vi chung cho mọi họ |
-| `Demo.main` | Biết `DarkGUIFactory` | Điểm cấu hình chọn họ cho ứng dụng |
+| `DarkGUIFactory` | **Yes** | Responsible for instantiating concrete products of the Dark family |
+| `SettingsScreen` | **No** | Only uses the contracts of the product interfaces |
+| `GUIFactory` | **No** | Declares product types, independent of theme |
+| `Button`, `Checkbox` | **No** | Describe shared behavior for all families |
+| `Demo.main` | Knows `DarkGUIFactory` | Configuration point selecting the family for the application |
 
-Trong ứng dụng thật, `Demo.main` có thể chọn factory thông qua dependency injection, cấu hình hoặc một factory registry. Chính sách lựa chọn đó không cần đưa vào mã xử lý của `SettingsScreen`.
+In a real application, `Demo.main` may pick the factory via dependency injection, configuration, or a factory registry. That selection policy does not belong in `SettingsScreen`'s processing code.
 
-## 9. Kiểm tra contract và tính nhất quán họ Dark
+## 9. Verifying the contract and Dark family consistency
 
-Đoạn mẫu có thể biên dịch nhưng vẫn có lỗi nghiệp vụ nếu factory trả về sản phẩm sai họ, không cập nhật trạng thái đúng hoặc chia sẻ object mutable không mong muốn. Một bộ kiểm tra thủ công đơn giản có thể viết riêng như sau.
+Sample code can compile yet still have business-logic errors if the factory returns a product from the wrong family, fails to update state properly, or shares a mutable object unintentionally. A simple standalone manual check can be written separately as follows.
 
-Các phương thức dưới đây **giả định các kiểu Java ở phần 7 đã tồn tại**; có thể đặt vào lớp kiểm thử hoặc thêm vào một lớp helper chạy riêng:
+The methods below **assume the Java types from section 7 already exist**; they can be placed in a test class or added to a separate helper runner:
 
 ```java
 static void check(boolean condition, String message) {
@@ -499,13 +499,13 @@ static void verifyDarkFactory(GUIFactory factory) {
     check(first != null && second != null,
             "Checkbox must not be null");
 
-    // Kiểm tra cả loại sản phẩm lẫn biểu diễn theo họ.
+    // Check both the product type and family representation.
     check(button.render().startsWith("[Dark] Button["),
             "Button is not from Dark family");
     check(first.render().startsWith("[Dark] Checkbox["),
             "Checkbox is not from Dark family");
 
-    // Kiểm tra mỗi lần tạo checkbox có trạng thái độc lập.
+    // Verify each created checkbox has independent state.
     check(first != second, "Checkboxes must be distinct instances");
     check(!first.isChecked() && !second.isChecked(),
             "Initial state must be false");
@@ -518,23 +518,23 @@ static void verifyDarkFactory(GUIFactory factory) {
         factory.createButton("  ");
         throw new AssertionError("Blank label was accepted");
     } catch (IllegalArgumentException expected) {
-        // Đúng quy ước kiểm tra đầu vào của ví dụ.
+        // Matches the example's input validation convention.
     }
 }
 
-// Gọi khi chạy bộ kiểm tra:
+// Call when running the test suite:
 // verifyDarkFactory(new DarkGUIFactory());
 ```
 
-Ở đây việc kiểm tra chuỗi `"[Dark]"` phù hợp vì ví dụ quy định định dạng `render()` rõ ràng. Trong GUI thật, hãy kiểm tra **kiểu style, token màu, trạng thái và hành vi quan sát được**, thay vì giả định tên lớp hay tiền tố chuỗi luôn là dấu hiệu đủ để phân biệt theme.
+Here, checking the `"[Dark]"` string works because the example defines an explicit `render()` format. In a real GUI, check **style properties, color tokens, state, and observable behavior** rather than assuming class names or string prefixes are always sufficient to identify a theme.
 
-### Phân biệt đúng loại và đúng họ
+### Distinguishing right type vs. right family
 
-Java bảo đảm `DarkButton` có thể gán cho `Button` và `DarkCheckbox` có thể gán cho `Checkbox`. Nhưng Java **không tự chứng minh** rằng `DarkGUIFactory` chỉ tạo ra sản phẩm Dark. Ví dụ sai:
+Java guarantees that `DarkButton` can be assigned to `Button` and `DarkCheckbox` can be assigned to `Checkbox`. However, Java **does not automatically prove** that `DarkGUIFactory` only produces Dark products. Wrong example:
 
 ```java
-// Giả sử LightCheckbox cũng implements Checkbox.
-// Đoạn này có thể đúng kiểu Java nhưng sai mục tiêu Abstract Factory.
+// Suppose LightCheckbox also implements Checkbox.
+// This may be valid Java typing yet violates Abstract Factory's goal.
 @Override
 public Checkbox createCheckbox(
         String label, boolean initiallyChecked) {
@@ -542,31 +542,31 @@ public Checkbox createCheckbox(
 }
 ```
 
-Do đó, cần kiểm tra **tính nhất quán của họ sản phẩm** bên cạnh việc kiểm tra phương thức có trả đúng product interface hay không.
+Therefore, you must test **product-family consistency** in addition to checking that methods return the right product interfaces.
 
-## 10. Lỗi thường gặp khi cài đặt họ Dark
+## 10. Common mistakes when implementing the Dark family
 
-| Lỗi | Vì sao gây vấn đề | Cách sửa |
+| Mistake | Why it causes problems | How to fix |
 |---|---|---|
-| `DarkGUIFactory.createButton` trả `DarkButton` trực tiếp trong contract chung | Client dùng `GUIFactory` bị buộc biết concrete product | Khai báo kiểu trả về `Button` trong `GUIFactory` |
-| Client gọi `new DarkCheckbox(...)` rải rác | Lựa chọn họ và logic tạo bị phân tán | Gọi `factory.createCheckbox(...)` |
-| `DarkGUIFactory` trả một sản phẩm Dark, một sản phẩm Light | Hai widget có thể không tương thích | Mọi phương thức của factory phải tuân cùng chính sách họ |
-| Cả hai lời gọi factory trả chung một `DarkCheckbox` mutable | Trạng thái checkbox của client này ảnh hưởng client khác | Tạo mới mỗi lần hoặc thiết kế rõ cơ chế ownership |
-| Một concrete product bỏ qua `checked` đầu vào | Hành vi không khớp contract | Lưu `initiallyChecked` và kiểm tra `isChecked()` |
-| Factory kiểm tra theme trong từng `create...` | Trách nhiệm chọn họ bị lặp, factory không còn đại diện một họ cố định | Chọn concrete factory trước; mỗi factory thuộc một họ |
-| Product interface lộ màu sắc hoặc API đặc thù Dark | Các họ khác khó implement hợp đồng | Giữ chi tiết theme trong concrete product hoặc trong cấu hình riêng của factory |
-| Factory trả `null` khi đầu vào sai | Client dễ gặp `NullPointerException` ở nơi khác | Chọn quy tắc đầu vào/lỗi rõ ràng, nhất quán |
-| Mỗi chỗ tự dùng màu Dark khác nhau | Họ sản phẩm có phong cách thiếu thống nhất | Cân nhắc chia sẻ theme token bất biến trong cùng họ |
+| `DarkGUIFactory.createButton` returns `DarkButton` directly in the shared contract | Clients using `GUIFactory` are forced to know the concrete product | Declare return type `Button` in `GUIFactory` |
+| Client calls `new DarkCheckbox(...)` in scattered places | Family selection and creation logic become fragmented | Call `factory.createCheckbox(...)` |
+| `DarkGUIFactory` returns one Dark product and one Light product | The two widgets may be incompatible | Every factory method must follow the same family policy |
+| Two factory calls return the same mutable `DarkCheckbox` | One client's checkbox state affects another client | Create a new instance each time or clearly design ownership |
+| A concrete product ignores the input `checked` parameter | Behavior violates the contract | Store `initiallyChecked` and verify `isChecked()` |
+| Factory checks the theme inside each `create...` method | Family selection is duplicated; the factory no longer represents one fixed family | Choose the concrete factory upfront; each factory belongs to one family |
+| Product interface exposes Dark-specific colors or APIs | Other families cannot cleanly implement the contract | Keep theme details inside concrete products or private factory configuration |
+| Factory returns `null` on invalid input | Clients easily hit `NullPointerException` elsewhere | Choose clear, consistent input/error validation rules |
+| Different places use inconsistent Dark colors | The product family lacks a unified style | Consider sharing immutable theme tokens within the same family |
 
-## 11. Mở rộng sang theme khác mà không sửa client
+## 11. Extending to another theme without modifying the client
 
-Với các interface hiện có, ta có thể thêm một concrete factory khác như `LightGUIFactory implements GUIFactory`, rồi cung cấp `LightButton implements Button` và `LightCheckbox implements Checkbox`. Khi đó, `SettingsScreen` vẫn dùng API như cũ.
+With the existing interfaces, we can add another concrete factory such as `LightGUIFactory implements GUIFactory`, along with `LightButton implements Button` and `LightCheckbox implements Checkbox`. Then `SettingsScreen` continues using the exact same API.
 
-Ví dụ ở mức **ý tưởng**, không phải một chương trình chạy độc lập:
+Conceptual example (not a standalone runnable program):
 
 ```java
-// Giả sử đã có LightButton và LightCheckbox implement
-// hai product interface tương ứng.
+// Assume LightButton and LightCheckbox implement
+// the two corresponding product interfaces.
 final class LightGUIFactory implements GUIFactory {
     @Override
     public Button createButton(String label) {
@@ -581,10 +581,10 @@ final class LightGUIFactory implements GUIFactory {
 }
 ```
 
-Ở composition root, chọn **một** concrete factory để cấp cho toàn bộ client:
+At the composition root, select **one** concrete factory to supply to the entire client:
 
 ```java
-// Minh họa khi cả LightGUIFactory và DarkGUIFactory đã có:
+// Illustrates when both LightGUIFactory and DarkGUIFactory exist:
 GUIFactory factory = useDarkTheme
         ? new DarkGUIFactory()
         : new LightGUIFactory();
@@ -593,56 +593,55 @@ SettingsScreen screen = new SettingsScreen(factory);
 screen.show();
 ```
 
-Lợi ích chính của Abstract Factory chỉ bộc lộ rõ khi cần **thay cả họ sản phẩm** nhưng client không phải đổi lệnh tạo và thao tác sử dụng. Ví dụ chỉ có Dark là bước xây dựng một concrete factory; thêm một họ khác dùng cùng abstraction minh họa khả năng mở rộng của pattern.
+The main benefit of Abstract Factory becomes clear only when **replacing an entire product family** without changing creation calls or usage logic in the client. Implementing only Dark is the step of building one concrete factory; adding another family using the same abstractions demonstrates the pattern's extensibility.
 
-## 12. Cân nhắc vòng đời, thread safety và tài nguyên
+## 12. Lifecycle, thread safety, and resource considerations
 
-Trong ví dụ:
+In the example:
 
-- `createButton` tạo một `DarkButton` mới mỗi lần gọi.
-- `createCheckbox` tạo một `DarkCheckbox` mới mỗi lần gọi.
-- `DarkButton` giữ dữ liệu bất biến; `DarkCheckbox` giữ trạng thái mutable của **từng instance**.
-- `DarkGUIFactory` không giữ tài nguyên ngoài, nên không có bước `close()` trong mẫu.
+- `createButton` creates a new `DarkButton` on every call.
+- `createCheckbox` creates a new `DarkCheckbox` on every call.
+- `DarkButton` holds immutable data; `DarkCheckbox` holds mutable state **per instance**.
+- `DarkGUIFactory` holds no external resources, so there is no `close()` step in the sample.
 
-Các điều đó là **lựa chọn của triển khai này**, không phải quy tắc bắt buộc cho mọi Abstract Factory.
+These are **choices of this implementation**, not mandatory rules for every Abstract Factory.
 
-Nếu muốn **cache sản phẩm**, hãy chỉ cache loại chia sẻ an toàn (thường bất biến) và xác định rõ khóa, phạm vi lưu, thời hạn và chính sách vô hiệu hóa. Không cache checkbox mutable theo nhãn nếu nhiều màn hình cần trạng thái riêng.
+If you want to **cache products**, only cache types that are safe to share (usually immutable) and clearly define the cache key, scope, lifetime, and invalidation policy. Do not cache mutable checkboxes by label if multiple screens need independent state.
 
-Nếu một concrete product chứa tài nguyên cần đóng (chẳng hạn handle hình ảnh), phải xác định ai sở hữu và đóng tài nguyên; shared/cached product không nên bị client đóng tùy ý nếu client khác còn sử dụng. Nếu nhiều luồng truy cập cùng một `DarkCheckbox`, trường `checked` trong ví dụ **không được đồng bộ hóa**; đối tượng này được thiết kế cho ngữ cảnh thông thường có một luồng sở hữu/truy cập. Cần bổ sung cơ chế đồng bộ hoặc mô hình trạng thái khác khi sử dụng chung nhiều luồng.
+If a concrete product holds resources that must be closed (such as image handles), clarify who owns and closes those resources; a shared/cached product must not be closed arbitrarily by one client while other clients still use it. If multiple threads access the same `DarkCheckbox`, the `checked` field in this example is **not synchronized**; this object is designed for typical single-thread ownership/access contexts. Synchronization mechanisms or another state model must be added if shared across threads.
 
-Ở ứng dụng GUI thật, cần tuân thủ quy tắc luồng giao diện của toolkit (ví dụ UI thread); mẫu hiển thị chuỗi ở đây không thay thế các quy tắc đó.
+In real GUI applications, always follow the toolkit's UI thread rules; the string-rendering sample here does not replace those rules.
 
-## 13. Bài tập tự luyện
+## 13. Self-practice exercises
 
-**Bài 1 — Thêm hành vi của Button.** Client cần biết nút có được bật hay không. Bạn sẽ bổ sung phương thức nào vào `Button` và cài đặt trong `DarkButton` ra sao? Lưu ý không đưa tên theme vào chữ ký phương thức.
+**Exercise 1 — Add Button behavior.** The client needs to know whether a button is enabled. Which method would you add to `Button`, and how would you implement it in `DarkButton`? Be careful not to include any theme name in the method signature.
 
-**Bài 2 — Kiểm tra việc tạo mới.** Viết đoạn code gọi `createCheckbox("A", false)` hai lần, thay đổi object thứ nhất và xác nhận object thứ hai giữ `false`. Giải thích vì sao việc cache checkbox theo nhãn là không phù hợp trong ngữ cảnh này.
+**Exercise 2 — Verify new instance creation.** Write code that calls `createCheckbox("A", false)` twice, modifies the first object, and verifies that the second object remains `false`. Explain why caching checkboxes by label is inappropriate in this context.
 
-**Bài 3 — Họ HighContrast.** Tạo `HighContrastButton`, `HighContrastCheckbox` và `HighContrastGUIFactory` theo đúng ba interface có sẵn. Kiểm tra rằng `SettingsScreen` không cần sửa logic để dùng factory mới.
+**Exercise 3 — HighContrast family.** Create `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastGUIFactory` conforming to the three existing interfaces. Verify that `SettingsScreen` requires no logic changes to use the new factory.
 
-**Bài 4 — Phát hiện lỗi cùng họ.** Một `DarkGUIFactory` trả `DarkButton` và `LightCheckbox`. Hãy cho biết vì sao Java có thể vẫn biên dịch và cách viết kiểm tra để phát hiện lỗi ở mức yêu cầu nghiệp vụ.
+**Exercise 4 — Detect a cross-family mismatch.** A `DarkGUIFactory` returns `DarkButton` and `LightCheckbox`. Explain why Java can still compile it and how to write a test that catches the error at the business-requirement level.
 
 <details>
-<summary>Gợi ý đánh giá</summary>
+<summary>Evaluation hints</summary>
 
-- **Bài 1:** Thêm contract như `boolean isEnabled()` vào `Button`, rồi cho các concrete button triển khai nhất quán. Nếu chọn dùng trạng thái mutable, cân nhắc thêm `setEnabled(boolean)` và quy định rõ semantics.
-- **Bài 2:** Hai lần gọi phải trả các đối tượng độc lập theo **chính sách tạo mới của ví dụ**; cập nhật object đầu không ảnh hưởng object thứ hai.
-- **Bài 3:** Thêm ba kiểu concrete mới và thay factory tại composition root; `GUIFactory`, `Button`, `Checkbox` và `SettingsScreen` có thể giữ nguyên.
-- **Bài 4:** `LightCheckbox` vẫn implements `Checkbox` nên đúng kiểu trả về. Cần kiểm tra tính tương thích của họ, ví dụ qua thuộc tính hiển thị hoặc test contract đặc thù Dark.
+- **Exercise 1:** Add a contract like `boolean isEnabled()` to `Button`, and implement it consistently across concrete buttons. If choosing mutable state, consider adding `setEnabled(boolean)` and clearly specifying its semantics.
+- **Exercise 2:** Two calls must return independent objects under **this example's instantiation policy**; updating the first object does not affect the second.
+- **Exercise 3:** Add three new concrete types and swap the factory at the composition root; `GUIFactory`, `Button`, `Checkbox`, and `SettingsScreen` can stay unchanged.
+- **Exercise 4:** `LightCheckbox` still implements `Checkbox`, so it satisfies the return type. You must test family compatibility—for example, via rendering attributes or Dark-specific contract tests.
 
 </details>
 
-### Checklist hoàn thành
+### Completion checklist
 
-- [ ] `DarkButton implements Button`, render theo quy ước của họ Dark.
-- [ ] `DarkCheckbox implements Checkbox`, đọc/ghi trạng thái chính xác.
-- [ ] `DarkGUIFactory implements GUIFactory` và triển khai đủ hai phương thức.
-- [ ] Factory trả về `Button` và `Checkbox` qua abstraction.
-- [ ] Hai sản phẩm mà factory tạo ra đều thuộc họ Dark.
-- [ ] Client chỉ biết interface, không ép kiểu hoặc tạo concrete product trực tiếp.
-- [ ] Tham số không hợp lệ được xử lý theo một quy ước rõ ràng.
-- [ ] Hai checkbox được tạo mới có trạng thái độc lập.
-- [ ] Có thể thay bằng concrete factory của họ khác mà không sửa client.
+- [ ] `DarkButton implements Button`, rendering according to the Dark family convention.
+- [ ] `DarkCheckbox implements Checkbox`, reading/writing state accurately.
+- [ ] `DarkGUIFactory implements GUIFactory` and implements both methods.
+- [ ] The factory returns `Button` and `Checkbox` via abstractions.
+- [ ] Both products created by the factory belong to the Dark family.
+- [ ] The client knows only the interfaces, without casting or directly instantiating concrete products.
+- [ ] Invalid arguments are handled according to a clear convention.
+- [ ] Two newly created checkboxes have independent state.
+- [ ] Can be swapped with a concrete factory from another family without modifying the client.
 
-**Ghi nhớ:** `DarkButton` và `DarkCheckbox` hiện thực **hai loại AbstractProduct**, còn `DarkGUIFactory` hiện thực **AbstractFactory** để tạo **một họ Dark nhất quán**. Client phụ thuộc `GUIFactory`, `Button` và `Checkbox`; chi tiết lớp cụ thể, phong cách Dark và việc khởi tạo nằm trong concrete factory/concrete product. Đây là nền tảng để bổ sung họ giao diện khác mà vẫn giữ nguyên mã sử dụng sản phẩm.
-
+**Remember:** `DarkButton` and `DarkCheckbox` implement **two AbstractProduct types**, while `DarkGUIFactory` implements **AbstractFactory** to create **a consistent Dark family**. The client depends on `GUIFactory`, `Button`, and `Checkbox`; concrete class details, Dark styling, and instantiation live inside the concrete factory and concrete products. This lays the groundwork for adding other UI families while keeping product-consuming code unchanged.

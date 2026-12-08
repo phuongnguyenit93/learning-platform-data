@@ -1,56 +1,56 @@
-# File, Directory, FileCollection và FileTree trong Gradle
+# File, Directory, FileCollection, and FileTree in Gradle
 
-Khi cấu hình Gradle, bạn cần chỉ định **một file**, **một thư mục**, **tập nhiều đường dẫn** hoặc **cả cây file có cấu trúc thư mục**. Các dạng dữ liệu này không tương đương: dùng nhầm `files('src')` thay cho `fileTree('src')`, gọi `.files` quá sớm hoặc ghép đường dẫn bằng `new File('...')` có thể khiến task bỏ sót input, mất cấu trúc khi copy hoặc chạy không giống nhau trên máy cá nhân và CI.
+When configuring Gradle, you need to specify **a single file**, **a directory**, **a set of multiple paths**, or **an entire file tree with directory structure**. These data types are not equivalent: mistakenly using `files('src')` instead of `fileTree('src')`, calling `.files` too early, or concatenating paths with `new File('...')` can cause tasks to miss inputs, lose directory structure during copying, or behave differently on a local machine versus CI.
 
-Bài này giải thích và thực hành bốn đối tượng trọng tâm:
+This lesson explains and practices four core objects:
 
-- **`File`** (`java.io.File`): biểu diễn một **đường dẫn** đơn lẻ, có thể là file hoặc thư mục; bản thân đối tượng không đảm bảo đường dẫn tồn tại.
-- **`Directory`** (Gradle API): biểu diễn một vị trí **thư mục** trong mô hình filesystem của Gradle; cùng với `RegularFile`, `DirectoryProperty`, `RegularFileProperty` và `Provider` hỗ trợ cấu hình đường dẫn lazy, có kiểu.
-- **`FileCollection`** (Gradle API): một **tập phẳng các đường dẫn file/thư mục**, không đòi hỏi chung thư mục cha; có thể là tập đầu vào hoặc output của task.
-- **`FileTree`** (Gradle API): một dạng **`FileCollection` có biểu diễn cây thư mục**, phù hợp để quét một directory, lọc theo mẫu và giữ đường dẫn tương đối khi copy hoặc đóng gói.
+- **`File`** (`java.io.File`): represents a single **path**, which may be a file or a directory; the object itself does not guarantee that the path exists.
+- **`Directory`** (Gradle API): represents a **directory** location in Gradle's filesystem model; together with `RegularFile`, `DirectoryProperty`, `RegularFileProperty`, and `Provider`, it supports lazy, typed path configuration.
+- **`FileCollection`** (Gradle API): a **flat collection of file/directory paths** that does not require a shared parent directory; it can serve as a task's input or output collection.
+- **`FileTree`** (Gradle API): a form of **`FileCollection` with a directory tree representation**, suitable for scanning a directory, filtering by patterns, and preserving relative paths when copying or packaging.
 
-Ngữ cảnh là **Build Tool Gradle → Tệp và tài nguyên**. Các ví dụ dùng Gradle Wrapper và Java 17, với một `build.gradle` Groovy DSL hoàn chỉnh; những tương đương Kotlin DSL được ghi rõ. Trọng tâm không chỉ là kiểu dữ liệu mà còn là **tính lazy, quan hệ giữa các task, input/output tracking và cách dùng an toàn**.
+The context is **Build Tool Gradle → Files and Resources**. The examples use the Gradle Wrapper and Java 17, with a complete Groovy DSL `build.gradle`; Kotlin DSL equivalents are explicitly noted. The focus is not only on data types, but also on **laziness, relationships between tasks, input/output tracking, and safe usage**.
 
-## 1. Sơ đồ tư duy: “một vị trí” khác “một tập tệp”
+## 1. Mind Map: “A Single Location” vs. “A Collection of Files”
 
 ```mermaid
 flowchart TD
-    P["Đường dẫn trong Gradle"] --> One["Một vị trí"]
-    P --> Many["Nhiều vị trí"]
+    P["Paths in Gradle"] --> One["A single location"]
+    P --> Many["Multiple locations"]
     One --> J["java.io.File"]
-    One --> D["Directory hoặc RegularFile"]
+    One --> D["Directory or RegularFile"]
     D --> Props["DirectoryProperty / RegularFileProperty"]
-    Many --> FC["FileCollection: tập phẳng"]
-    FC --> FT["FileTree: có cấu trúc cây"]
+    Many --> FC["FileCollection: flat collection"]
+    FC --> FT["FileTree: has tree structure"]
     FT --> Filters["include / exclude / matching / visit"]
 ```
 
-Sự khác biệt chính:
+Key differences:
 
-| Đối tượng | Biểu diễn | Có giữ cấu trúc thư mục khi dùng như cây nguồn? | Tạo thường gặp | Đặc điểm quan trọng |
+| Object | Represents | Preserves directory structure when used as a source tree? | Common creation | Important characteristics |
 | --- | --- | --- | --- | --- |
-| `java.io.File` | Một đường dẫn file **hoặc** directory | Không phải cây dữ liệu Gradle | `file('docs/intro.md')` | API Java; không tự tạo task dependency hoặc theo dõi input/output. |
-| `RegularFile` | Một vị trí **file thông thường** | Không | `layout.projectDirectory.file('docs/intro.md')` | Wrapper vị trí file của Gradle, có `asFile`. |
-| `Directory` | Một vị trí **directory** | Có thể làm gốc cho các đường dẫn con; không tự quét toàn bộ | `layout.projectDirectory.dir('docs')` | Có `file(...)`, `dir(...)`, `asFile`. |
-| `DirectoryProperty` | Thuộc tính lazy có giá trị `Directory` | Phụ thuộc cách task tiêu thụ | `layout.buildDirectory`, `objects.directoryProperty()` | Có thể gắn Provider để thay đổi theo cấu hình. |
-| `RegularFileProperty` | Thuộc tính lazy có giá trị `RegularFile` | Không | `objects.fileProperty()` | Phù hợp `@InputFile` / `@OutputFile`. |
-| `FileCollection` | Tập các đường dẫn, không có root chung bắt buộc | **Không mang cây tương đối chung** | `files('a.txt', 'b.txt')` | Có `files`, `asPath`, phép hợp/trừ, có thể lazy. |
-| `FileTree` | FileCollection gắn với cây thư mục/tập các cây | **Có**, khi API tiêu thụ hỗ trợ | `fileTree('docs')`, `zipTree('x.zip')` | Có `include`, `exclude`, `matching`, `visit` và `relativePath`. |
+| `java.io.File` | A file **or** directory path | Not a Gradle data tree | `file('docs/intro.md')` | Java API; does not automatically create task dependencies or input/output tracking. |
+| `RegularFile` | A **regular file** location | No | `layout.projectDirectory.file('docs/intro.md')` | Gradle file location wrapper, provides `asFile`. |
+| `Directory` | A **directory** location | Can serve as root for child paths; does not automatically scan all contents | `layout.projectDirectory.dir('docs')` | Provides `file(...)`, `dir(...)`, `asFile`. |
+| `DirectoryProperty` | Lazy property holding a `Directory` value | Depends on how the task consumes it | `layout.buildDirectory`, `objects.directoryProperty()` | Can bind a Provider to vary by configuration. |
+| `RegularFileProperty` | Lazy property holding a `RegularFile` value | No | `objects.fileProperty()` | Suitable for `@InputFile` / `@OutputFile`. |
+| `FileCollection` | Set of paths, with no required common root | **Does not carry a common relative tree** | `files('a.txt', 'b.txt')` | Provides `files`, `asPath`, union/difference operations, can be lazy. |
+| `FileTree` | FileCollection bound to a directory tree / set of trees | **Yes**, when the consuming API supports it | `fileTree('docs')`, `zipTree('x.zip')` | Provides `include`, `exclude`, `matching`, `visit`, and `relativePath`. |
 
-**Lưu ý kiểu:** `FileTree` mở rộng `FileCollection` (*is-a*), nên có thể được dùng ở nhiều nơi nhận `FileCollection`. Chiều ngược lại không đúng: một `FileCollection` bất kỳ không tự nhiên có directory tree hay đường dẫn tương đối gắn với một root.
+**Type note:** `FileTree` extends `FileCollection` (*is-a*), so it can be used in many places that accept `FileCollection`. The reverse is not true: an arbitrary `FileCollection` does not inherently have a directory tree or relative paths tied to a root.
 
-## 2. `File`: một đường dẫn Java, không phải nội dung file
+## 2. `File`: A Java Path, Not File Contents
 
-Trong script Gradle viết bằng Groovy, bạn có thể dùng:
+In a Gradle script written in Groovy, you can use:
 
 ```groovy
 File config = file('config/banner.txt')
 println config.name
 ```
 
-`Project.file(...)` trả về **`java.io.File`**, biểu diễn vị trí được yêu cầu. Nếu đường dẫn là tương đối, Gradle giải quyết nó **tương đối với project directory của project hiện tại**, không phải thư mục được người dùng tình cờ đứng ở khi gọi lệnh.
+`Project.file(...)` returns a **`java.io.File`** representing the requested location. If the path is relative, Gradle resolves it **relative to the project directory of the current project**, not whatever directory the user happened to be in when invoking the command.
 
-Ví dụ trong multi-project build:
+Example in a multi-project build:
 
 ```text
 root/
@@ -61,29 +61,29 @@ root/
     └── config/banner.txt
 ```
 
-- Gọi `file('config/banner.txt')` bên trong root build script thường nhắm `root/config/banner.txt`.
-- Gọi cùng biểu thức trong `:app/build.gradle` thường nhắm `root/app/config/banner.txt`.
-- Muốn nhắm file ở root một cách rõ ràng từ module, dùng `rootProject.file('config/banner.txt')` hoặc `rootProject.layout.projectDirectory.file('config/banner.txt')`.
+- Calling `file('config/banner.txt')` inside the root build script typically targets `root/config/banner.txt`.
+- Calling the same expression in `:app/build.gradle` typically targets `root/app/config/banner.txt`.
+- To explicitly target a file at the root from a module, use `rootProject.file('config/banner.txt')` or `rootProject.layout.projectDirectory.file('config/banner.txt')`.
 
-**Không nên dùng `new File('config/banner.txt')` một cách tùy tiện trong Gradle.** Constructor này hiểu đường dẫn tương đối dựa trên **current working directory của JVM**, và Gradle không cam kết CWD luôn trùng project directory. Với mã build dùng chung, `file(...)` hoặc `layout.projectDirectory.file(...)` đáng tin cậy hơn.
+**Do not arbitrarily use `new File('config/banner.txt')` in Gradle.** This constructor interprets relative paths based on the **JVM's current working directory**, and Gradle does not guarantee that the CWD always matches the project directory. For shared build code, `file(...)` or `layout.projectDirectory.file(...)` is more reliable.
 
-### `File` không tự đảm bảo đường dẫn đã tồn tại
+### `File` Does Not Guarantee That the Path Already Exists
 
 ```groovy
 def report = file('build/reports/summary.txt')
 println report.exists()
 ```
 
-Dòng cuối sẽ trả `true` hoặc `false` tùy trạng thái filesystem tại thời điểm kiểm tra. Việc có một `File` không tự tạo file hoặc thư mục, không cam kết nó là file thường và không khiến Gradle tạo task để sinh nó.
+The last line will return `true` or `false` depending on the filesystem state at the time of checking. Having a `File` does not automatically create the file or directory, does not guarantee it is a regular file, and does not cause Gradle to create a task to generate it.
 
-Các method `File.exists()`, `isFile()`, `isDirectory()`, `mkdirs()` và Java NIO `Files.readString(...)` là thao tác trên filesystem. Nếu chúng làm công việc thực tế như tạo/xóa/copy dữ liệu, hãy thực hiện **trong task action** thích hợp, với input/output được khai báo rõ, thay vì âm thầm ghi file ngay khi script đang được cấu hình.
+Methods such as `File.exists()`, `isFile()`, `isDirectory()`, `mkdirs()`, and Java NIO `Files.readString(...)` are filesystem operations. If they perform actual work such as creating, deleting, or copying data, execute them **inside an appropriate task action**, with explicitly declared inputs and outputs, rather than silently writing files while the script is being configured.
 
-## 3. `Directory` và `RegularFile`: đường dẫn có kiểu của Gradle
+## 3. `Directory` and `RegularFile`: Gradle's Typed Paths
 
-Gradle cung cấp **`ProjectLayout`** qua `layout` để lấy các vị trí phù hợp với project:
+Gradle provides **`ProjectLayout`** via `layout` to obtain project-appropriate locations:
 
 ```groovy
-// build.gradle — các biểu thức minh họa
+// build.gradle — illustrative expressions
 def projectRoot = layout.projectDirectory
 def docsDir = layout.projectDirectory.dir('docs')
 def bannerFile = layout.projectDirectory.file('config/banner.txt')
@@ -91,20 +91,20 @@ def reportsDir = layout.buildDirectory.dir('reports')
 def reportFile = layout.buildDirectory.file('reports/summary.txt')
 ```
 
-Đọc từng dòng:
+Reading line by line:
 
-- `layout.projectDirectory` là một **`Directory`** đại diện cho project directory.
-- `.dir('docs')` trả về **`Directory`** cho thư mục con.
-- `.file('config/banner.txt')` trả về **`RegularFile`**.
-- `layout.buildDirectory` là **`DirectoryProperty`**. Bởi vậy `layout.buildDirectory.dir('reports')` trả về **`Provider<Directory>`**, không nhất thiết là `Directory` đã lấy ra.
-- Tương tự, `layout.buildDirectory.file('reports/summary.txt')` trả về **`Provider<RegularFile>`**.
+- `layout.projectDirectory` is a **`Directory`** representing the project directory.
+- `.dir('docs')` returns a **`Directory`** for the subdirectory.
+- `.file('config/banner.txt')` returns a **`RegularFile`**.
+- `layout.buildDirectory` is a **`DirectoryProperty`**. Therefore, `layout.buildDirectory.dir('reports')` returns a **`Provider<Directory>`**, not necessarily a materialized `Directory`.
+- Similarly, `layout.buildDirectory.file('reports/summary.txt')` returns a **`Provider<RegularFile>`**.
 
-Điểm này dễ nhầm khi viết code: `Directory` biểu diễn **một vị trí đã xác định**, trong khi `DirectoryProperty` là **thuộc tính cấu hình lazy có thể mang vị trí đó**. Trong Groovy DSL, bạn có thể không ghi kiểu biến nên sự khác biệt bị che khuất; trong Kotlin DSL sự khác biệt dễ thấy hơn.
+This point is easy to confuse when writing code: `Directory` represents **a resolved location**, whereas `DirectoryProperty` is a **lazy configuration property that can hold that location**. In Groovy DSL, you might omit variable types, which hides the difference; in Kotlin DSL, the distinction is more visible.
 
-Ví dụ tương đương Kotlin DSL:
+Kotlin DSL equivalent:
 
 ```kotlin
-// build.gradle.kts — mảnh cấu hình minh họa
+// build.gradle.kts — illustrative configuration snippet
 val projectRoot = layout.projectDirectory
 val docsDir = layout.projectDirectory.dir("docs")
 val bannerFile = layout.projectDirectory.file("config/banner.txt")
@@ -112,29 +112,29 @@ val reportsDir = layout.buildDirectory.dir("reports")
 val reportFile = layout.buildDirectory.file("reports/summary.txt")
 ```
 
-### Lấy đối tượng `java.io.File` từ vị trí Gradle
+### Getting a `java.io.File` Object from a Gradle Location
 
 ```groovy
 def docsDir = layout.projectDirectory.dir('docs')
 File javaDir = docsDir.asFile
 
 def reportFile = layout.buildDirectory.file('reports/summary.txt')
-// reportFile là Provider<RegularFile>.
-// Chỉ khi thực sự cần lấy giá trị hiện tại:
+// reportFile is a Provider<RegularFile>.
+// Only when the current value is actually needed:
 File javaReport = reportFile.get().asFile
 ```
 
-`asFile` trên `Directory` / `RegularFile` cho `java.io.File`. Nhưng **`.get()` trên provider có thể buộc giá trị được tính ngay**. Nếu API đích nhận `Provider` hoặc typed location, tốt hơn nên truyền provider trực tiếp để Gradle giữ khả năng lazy.
+`asFile` on `Directory` / `RegularFile` yields a `java.io.File`. However, **`.get()` on a provider can force the value to be evaluated immediately**. If the target API accepts a `Provider` or typed location, it is better to pass the provider directly so Gradle preserves laziness.
 
-Đừng cố gọi `.asFile` trực tiếp lên một `Provider<RegularFile>` như thể nó là `RegularFile`. Và đừng gọi `.get()` sớm chỉ để nối đường dẫn.
+Do not try to call `.asFile` directly on a `Provider<RegularFile>` as if it were a `RegularFile`. And do not call `.get()` eagerly just to join paths.
 
-### `Directory` có tạo thư mục không?
+### Does `Directory` Create the Directory on Disk?
 
-Không. `layout.buildDirectory.dir('generated')` mô tả nơi dự kiến có thư mục; **nó không tự chạy `mkdir`** chỉ vì bạn khai báo location. Các task Gradle có output directory được khai báo đúng thường được Gradle chuẩn bị đầu ra theo semantics của task; nếu viết `@TaskAction` tự tạo file, bạn vẫn nên bảo đảm parent directory tồn tại tại thời điểm ghi.
+No. `layout.buildDirectory.dir('generated')` describes where a directory is expected to be; **it does not automatically run `mkdir`** simply because you declared the location. Gradle tasks with properly declared output directories usually have their outputs prepared by Gradle according to task semantics; if you write a `@TaskAction` that creates files manually, you should still ensure the parent directory exists at write time.
 
-## 4. `DirectoryProperty` và `RegularFileProperty`: nơi đặt input/output lazy
+## 4. `DirectoryProperty` and `RegularFileProperty`: Where to Place Lazy Inputs and Outputs
 
-Một custom task có thể khai báo:
+A custom task can declare:
 
 ```groovy
 abstract class ProduceSummary extends DefaultTask {
@@ -146,34 +146,34 @@ abstract class ProduceSummary extends DefaultTask {
 }
 ```
 
-Đây chỉ là **khung lớp**, chưa có `@TaskAction`; ví dụ chạy hoàn chỉnh xuất hiện ở mục 10.
+This is only a **class skeleton**, without a `@TaskAction`; a complete runnable example appears in section 10.
 
-Vì sao kiểu property được khuyến nghị?
+Why are property types recommended?
 
-- Gradle biết `sourceFile` là **một input file**, `summaryFile` là **một output file**.
-- Người cấu hình task có thể `sourceFile.set(layout.projectDirectory.file(...))` và `summaryFile.set(layout.buildDirectory.file(...))` mà không phải tự tính đường dẫn tuyệt đối.
-- Provider giúp nối giá trị từ một task sang task khác **khi cần**, hạn chế `get()` eager.
-- Gradle có cơ sở để kiểm tra input, xác minh output, suy luận quan hệ task và hỗ trợ incremental/up-to-date checks theo điều kiện.
+- Gradle knows `sourceFile` is **an input file** and `summaryFile` is **an output file**.
+- Anyone configuring the task can call `sourceFile.set(layout.projectDirectory.file(...))` and `summaryFile.set(layout.buildDirectory.file(...))` without computing absolute paths manually.
+- Providers help wire values from one task to another **when needed**, avoiding eager `.get()` calls.
+- Gradle has the metadata needed to validate inputs, verify outputs, infer task relationships, and support incremental/up-to-date checks when applicable.
 
-Bảng chú giải những thuộc tính thường dùng trong class task:
+Reference table for commonly used properties in a task class:
 
-| Tình huống | Kiểu property thường dùng | Annotation phù hợp |
+| Scenario | Common property type | Appropriate annotation |
 | --- | --- | --- |
-| Một file bắt buộc đầu vào | `RegularFileProperty` | `@InputFile` |
-| Một directory đầu vào | `DirectoryProperty` | `@InputDirectory` |
-| Nhiều file đầu vào | `ConfigurableFileCollection` | `@InputFiles` |
-| Một file đầu ra | `RegularFileProperty` | `@OutputFile` |
-| Một directory đầu ra | `DirectoryProperty` | `@OutputDirectory` |
+| A required input file | `RegularFileProperty` | `@InputFile` |
+| An input directory | `DirectoryProperty` | `@InputDirectory` |
+| Multiple input files | `ConfigurableFileCollection` | `@InputFiles` |
+| A single output file | `RegularFileProperty` | `@OutputFile` |
+| A single output directory | `DirectoryProperty` | `@OutputDirectory` |
 
-Đối với file input, cân nhắc thêm **`@PathSensitive(PathSensitivity.RELATIVE)`** hoặc cách normalizing thích hợp khi đường dẫn tương đối ảnh hưởng logic; đừng gắn nhãn một cách máy móc nếu ứng dụng thực sự phụ thuộc đường dẫn tuyệt đối. Với `@InputFiles`, có thể dùng `@SkipWhenEmpty` ở trường hợp input rỗng thì không cần làm việc.
+For input files, consider adding **`@PathSensitive(PathSensitivity.RELATIVE)`** or appropriate normalization when relative paths affect logic; do not apply it mechanically if the application truly depends on absolute paths. With `@InputFiles`, `@SkipWhenEmpty` can be used when empty inputs mean no work is needed.
 
-**Không phải cứ dùng `FileCollection` thì Gradle tự biết đó là input.** Task phải **khai báo** `@InputFiles` hoặc `inputs.files(...)`; tương tự muốn output được quản lý phải dùng annotation/output API phù hợp.
+**Using a `FileCollection` does not automatically tell Gradle it is an input.** A task must **declare** `@InputFiles` or `inputs.files(...)`; similarly, for outputs to be managed, the appropriate output annotation/API must be used.
 
-## 5. `FileCollection`: tập phẳng nhiều đường dẫn
+## 5. `FileCollection`: A Flat Collection of Multiple Paths
 
-Một `FileCollection` là một tập các `java.io.File` với các khả năng hợp/trừ, lặp, lọc và nguồn được đánh giá lazy. Các phần tử có thể nằm rải rác, thậm chí ở nhiều thư mục khác nhau; **không yêu cầu tất cả cùng một root**.
+A `FileCollection` is a set of `java.io.File` instances supporting union/difference, iteration, filtering, and lazily evaluated sources. Elements can be scattered across different directories; **there is no requirement that they share a single root**.
 
-Tạo một collection:
+Creating a collection:
 
 ```groovy
 def selectedFiles = files(
@@ -183,9 +183,9 @@ def selectedFiles = files(
 )
 ```
 
-Có thể dùng `layout.files(...)` trong phiên bản Gradle hỗ trợ; `Project.files(...)` là cú pháp thông dụng, xử lý đường dẫn tương đối theo project directory. Hàm nhận nhiều dạng nguồn: chuỗi, `File`, `RegularFile`, danh sách, provider, task với output được định nghĩa, và các đối tượng mà API mô tả hỗ trợ.
+`layout.files(...)` can be used in supported Gradle versions; `Project.files(...)` is the common syntax and resolves relative paths against the project directory. The function accepts many source forms: strings, `File`, `RegularFile`, lists, providers, tasks with defined outputs, and other objects supported by the API.
 
-Truy cập thường gặp:
+Common access patterns:
 
 ```groovy
 def docs = files('docs/intro.md', 'docs/guide/advanced.md')
@@ -194,14 +194,14 @@ String classpathLike = docs.asPath
 File onlyFile = files('docs/intro.md').singleFile
 ```
 
-- `.files`: lấy một tập `File` khi collection được giải quyết; hành động này có thể đánh giá nguồn lazy.
-- `.asPath`: nối các đường dẫn bằng **dấu phân cách danh sách path của hệ điều hành** (thường `:` trên Unix, `;` trên Windows), phù hợp các API mong một path-list; không phải đường dẫn thư mục đơn.
-- `.singleFile`: chỉ hợp lệ nếu collection có **đúng một phần tử**; có thể báo lỗi nếu rỗng hoặc nhiều file.
-- Khi lặp collection, mỗi phần tử là `File`, không phải thông tin cây có `relativePath` nguyên thủy.
+- `.files`: resolves the collection and returns a `Set<File>`; this action may evaluate lazy sources.
+- `.asPath`: joins paths using the **operating system's path-list separator** (typically `:` on Unix, `;` on Windows), suitable for APIs expecting a path list; it is not a single directory path.
+- `.singleFile`: valid only if the collection contains **exactly one element**; throws an error if empty or if there are multiple files.
+- When iterating over a collection, each element is a `File`, without native tree `relativePath` information.
 
-### `files('docs')` không đồng nghĩa `fileTree('docs')`
+### `files('docs')` Is Not Equivalent to `fileTree('docs')`
 
-Đây là khác biệt quan trọng nhất:
+This is the most important distinction:
 
 ```groovy
 def oneDirectoryPath = files('docs')
@@ -210,11 +210,11 @@ def allMarkdown = fileTree('docs') {
 }
 ```
 
-Trong phép lặp trực tiếp, `oneDirectoryPath` mô tả một **phần tử directory path**. Nó không tự mở rộng thành mọi file con chỉ vì tham số là thư mục. `allMarkdown` mô tả một **cây file được duyệt và lọc** dưới `docs`.
+When iterated directly, `oneDirectoryPath` describes a single **directory path element**. It does not automatically expand into all child files simply because the argument is a directory. `allMarkdown` describes a **traversed and filtered file tree** under `docs`.
 
-Một số task (như `Copy`) có logic riêng: khi nhận **directory** qua `from(...)`, chúng có thể mở rộng nội dung thư mục thành cây để copy. Đó là semantics của **task/API tiêu thụ**, không phải bằng chứng `FileCollection` tự có cấu trúc FileTree.
+Some tasks (such as `Copy`) have their own logic: when passed a **directory** via `from(...)`, they can expand the directory's contents into a tree for copying. That is semantics of the **consuming task/API**, not evidence that `FileCollection` inherently has `FileTree` structure.
 
-### Kết hợp collection bằng `+` và `-`
+### Combining Collections with `+` and `-`
 
 ```groovy
 def first = files('docs/intro.md')
@@ -224,14 +224,14 @@ def combined = first + second
 def remaining = combined - first
 ```
 
-Kết quả biểu diễn:
+Resulting representation:
 
-- `combined`: hai file.
-- `remaining`: chỉ `docs/guide/advanced.md`.
+- `combined`: both files.
+- `remaining`: only `docs/guide/advanced.md`.
 
-Trong Gradle, các phép kết hợp này có tính **live** theo nguồn: nếu các collection nguồn được cấu hình bổ sung sau đó và API cho phép, collection kết hợp sẽ phản ánh nguồn hiện tại khi được giải quyết. Đừng ép `.files` hoặc `.asPath` quá sớm khi dữ liệu còn đang được plugin/task khác bổ sung.
+In Gradle, these combination operations are **live** with respect to their sources: if the source collections are configured further later and the API allows it, the combined collection reflects the current sources when resolved. Do not force `.files` or `.asPath` too early while other plugins or tasks are still adding to the data.
 
-### Khi cần thay đổi danh sách file: `ConfigurableFileCollection`
+### When You Need a Mutable List of Files: `ConfigurableFileCollection`
 
 ```groovy
 def inputsToCheck = objects.fileCollection()
@@ -239,13 +239,13 @@ inputsToCheck.from('docs/intro.md')
 inputsToCheck.from(fileTree('docs/guide') { include '**/*.md' })
 ```
 
-`objects.fileCollection()` tạo một **`ConfigurableFileCollection`** có thể nhận thêm nguồn với `from(...)`. Bạn cũng có thể khai báo nó là thuộc tính `@InputFiles` trong custom task. Đừng dùng `new HashSet<File>()` để thay mọi file collection khi bạn muốn Gradle giữ metadata về nguồn task và xử lý lazy.
+`objects.fileCollection()` creates a **`ConfigurableFileCollection`** that can accept additional sources via `from(...)`. You can also declare it as an `@InputFiles` property in a custom task. Do not use `new HashSet<File>()` to replace every file collection when you want Gradle to retain task source metadata and lazy evaluation.
 
-**`builtBy(...)`** trên `ConfigurableFileCollection` có thể khai báo task nào tạo các file của collection; điều đó giúp Gradle biết dependency khi đối tượng được dùng như input. Nhưng nếu nguồn đã xuất phát từ output property/provider của task, ưu tiên **nối provider output trực tiếp**, tránh thiết kế quan hệ `builtBy` bằng chuỗi tên task không cần thiết.
+**`builtBy(...)`** on `ConfigurableFileCollection` can declare which task produces the collection's files; this helps Gradle know the dependency when the object is used as an input. However, if the source already comes from a task's output property/provider, prefer **wiring the output provider directly**, avoiding unnecessary `builtBy` wiring using task name strings.
 
-## 6. `FileTree`: cây tệp và quy tắc chọn file theo mẫu
+## 6. `FileTree`: File Trees and Pattern-Based File Selection
 
-`FileTree` mở rộng `FileCollection`, nhưng gắn với một **cây file** có đường dẫn tương đối dưới root. Đây là lựa chọn phù hợp để quét và chọn file theo vị trí, đuôi, mẫu tên và thư mục.
+`FileTree` extends `FileCollection`, but is bound to a **file tree** with relative paths under a root. This is the right choice for scanning and selecting files by location, extension, filename pattern, and directory.
 
 ```groovy
 def markdownTree = fileTree('docs') {
@@ -254,26 +254,26 @@ def markdownTree = fileTree('docs') {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `fileTree('docs')`: tạo cây trong thư mục `docs`; không đưa chính root directory vào như một phần tử file.
-- `include '**/*.md'`: chọn file Markdown ở thư mục gốc **và** các thư mục con.
-- `exclude '**/draft-*.md'`: loại những file có tên bắt đầu `draft-` ở các cấp phù hợp.
-- Kết quả còn lưu thông tin đường dẫn **tương đối trong cây**; lý tưởng cho việc copy giữ hierarchy.
+- `fileTree('docs')`: creates a tree rooted at the `docs` directory; does not include the root directory itself as a file element.
+- `include '**/*.md'`: selects Markdown files in the root directory **and** subdirectories.
+- `exclude '**/draft-*.md'`: excludes files whose names start with `draft-` at matching levels.
+- The result retains **relative path** information within the tree, making it ideal for copying while preserving hierarchy.
 
-Đường dẫn mẫu là kiểu **Ant pattern**:
+Pattern syntax follows **Ant patterns**:
 
-| Mẫu | Thông thường khớp |
+| Pattern | Typically matches |
 | --- | --- |
-| `*.md` | File `.md` ngay ở cấp directory áp dụng filter. |
-| `**/*.md` | File Markdown cả ở root và các cấp thư mục con. |
-| `guide/**` | Các nội dung dưới thư mục con `guide`. |
-| `**/draft-*.md` | Những file Markdown có tên bắt đầu `draft-` ở nhiều cấp. |
-| `**/*.java` | File source Java ở cây đang quét. |
+| `*.md` | `.md` files directly at the directory level where the filter applies. |
+| `**/*.md` | Markdown files both at the root and in subdirectories. |
+| `guide/**` | Contents under the `guide` subdirectory. |
+| `**/draft-*.md` | Markdown files whose names start with `draft-` at any depth. |
+| `**/*.java` | Java source files in the scanned tree. |
 
-Đừng nhầm **`files('docs/**/*.md')`** với globbing. `files()` thường coi chuỗi là **một đường dẫn**, không tự triển khai glob thành file matching; muốn chọn theo pattern thì dùng `fileTree` hoặc API SourceDirectorySet/CopySpec thích hợp.
+Do not confuse **`files('docs/**/*.md')`** with globbing. `files()` generally treats the string as **a literal path**, not automatically expanding globs into file matching; to select by pattern, use `fileTree` or an appropriate `SourceDirectorySet`/`CopySpec` API.
 
-### `matching { ... }` tạo phần cây đã lọc
+### `matching { ... }` Creates a Filtered View of the Tree
 
 ```groovy
 def allDocs = fileTree('docs')
@@ -283,9 +283,9 @@ def selectedDocs = allDocs.matching {
 }
 ```
 
-Bạn có thể truyền `selectedDocs` vào task `Copy` hoặc dùng như `@InputFiles`. Cách này giúp tách định nghĩa cây ban đầu với quy tắc lọc theo từng công việc.
+You can pass `selectedDocs` into a `Copy` task or use it as `@InputFiles`. This separates the base tree definition from task-specific filtering rules.
 
-### `visit` để lấy thông tin đường dẫn tương đối
+### `visit` to Access Relative Path Information
 
 ```groovy
 selectedDocs.visit { details ->
@@ -295,18 +295,18 @@ selectedDocs.visit { details ->
 }
 ```
 
-Đây là **mảnh mã**, giả sử `selectedDocs` đã được định nghĩa. `FileVisitDetails.relativePath` mô tả vị trí file tính từ root của cây. Nếu chỉ gọi `selectedDocs.files`, bạn nhận lại **`Set<File>` phẳng** và không còn trực tiếp được thao tác thông qua cấu trúc `FileVisitDetails`.
+This is a **code snippet**, assuming `selectedDocs` is already defined. `FileVisitDetails.relativePath` describes the file's location relative to the tree root. If you only call `selectedDocs.files`, you get back a flat **`Set<File>`** and can no longer interact directly with the `FileVisitDetails` structure.
 
-**Thứ tự duyệt cây không phải hợp đồng nên dựa vào.** Nếu output/report cần so sánh chính xác, hãy chuyển đường dẫn tương đối về chuỗi rồi `.sort()` trước khi in; ví dụ chạy đầy đủ ở mục 9 áp dụng cách này.
+**Tree traversal order is not a contract you should rely on.** If output or reports need exact comparison, convert relative paths to strings and call `.sort()` before printing; the full runnable example in section 9 applies this approach.
 
-### `zipTree` và `tarTree`: xem archive như cây
+### `zipTree` and `tarTree`: Treating Archives as Trees
 
 ```groovy
 def zipContents = zipTree('archives/resources.zip')
 def tarContents = tarTree('archives/resources.tar')
 ```
 
-Đây là FileTree cho **nội dung** archive. Có thể dùng:
+These are `FileTree` instances for archive **contents**. You can use:
 
 ```groovy
 tasks.register('unpackResources', Copy) {
@@ -315,13 +315,13 @@ tasks.register('unpackResources', Copy) {
 }
 ```
 
-Đây là mảnh cấu hình yêu cầu archive có tồn tại. Nó không tạo file ZIP, và không phù hợp để copy archive **nguyên vẹn**. Nếu chỉ cần di chuyển file `resources.zip` như một file duy nhất, truyền file đó cho `Copy.from`, không dùng `zipTree`.
+This configuration snippet requires the archive to exist. It does not create a ZIP file, and it is not suitable for copying the archive **intact**. If you only need to copy `resources.zip` as a single file, pass that file to `Copy.from`, not `zipTree`.
 
-Khi giải nén archive do bên thứ ba cung cấp, cân nhắc đường dẫn, tên file trùng và độ tin cậy của nguồn; không mặc định mọi cấu trúc bên trong archive đều an toàn cho điểm đến.
+When extracting archives supplied by third parties, consider paths, duplicate filenames, and source trustworthiness; do not assume every path inside an archive is safe for the destination.
 
-## 7. FileCollection và FileTree ảnh hưởng thế nào đến `Copy`?
+## 7. How Do `FileCollection` and `FileTree` Affect `Copy`?
 
-Giả sử có:
+Suppose you have:
 
 ```text
 docs/
@@ -332,7 +332,7 @@ docs/
     └── notes.txt
 ```
 
-Với `FileTree`:
+With `FileTree`:
 
 ```groovy
 def markdownTree = fileTree('docs') {
@@ -346,7 +346,7 @@ tasks.register('copyMarkdown', Copy) {
 }
 ```
 
-Sau khi task chạy, cấu trúc mong đợi:
+After the task runs, the expected structure is:
 
 ```text
 build/markdown-copy/
@@ -355,9 +355,9 @@ build/markdown-copy/
     └── advanced.md
 ```
 
-Không có `draft-idea.md` (bị exclude), cũng không có `notes.txt` (không phải `.md`). Đường dẫn `guide/advanced.md` vẫn được giữ vì `FileTree` mang cấu trúc tương đối.
+Neither `draft-idea.md` (excluded) nor `notes.txt` (not `.md`) is present. The path `guide/advanced.md` is preserved because `FileTree` carries relative structure.
 
-Ngược lại với một collection chỉ liệt kê hai file:
+In contrast, with a collection listing only two files:
 
 ```groovy
 def selectedFiles = files(
@@ -371,7 +371,7 @@ tasks.register('copyFlat', Copy) {
 }
 ```
 
-Kết quả:
+Result:
 
 ```text
 build/flat-copy/
@@ -379,53 +379,53 @@ build/flat-copy/
 └── advanced.md
 ```
 
-Đây là hai **file path riêng**; không có root tree `docs` để Gradle tự giữ `guide/` khi chúng được dùng như file đơn trong ví dụ. Nếu hai file từ những thư mục khác nhau cùng mang tên `README.md`, copy phẳng có thể gây **xung đột tên**, phụ thuộc `duplicatesStrategy` và cấu hình của task. Với file tree có cấu trúc, nhiều file trùng tên có thể vẫn tồn tại ở những thư mục tương đối khác nhau.
+These are two **separate file paths**; there is no `docs` tree root for Gradle to preserve `guide/` when they are used as individual files in this example. If two files from different directories share the same name `README.md`, a flat copy can cause a **filename collision**, depending on `duplicatesStrategy` and task configuration. With a structured file tree, multiple files with the same name can coexist in different relative directories.
 
-**Ghi chú:** `Copy.from(directory)` cũng có thể giữ cấu trúc con nhờ cách riêng của CopySpec. Đừng dùng điều đó để kết luận `FileCollection` và `FileTree` giống hệt nhau.
+**Note:** `Copy.from(directory)` can also preserve child structure due to `CopySpec`'s own behavior. Do not use that to conclude that `FileCollection` and `FileTree` are identical.
 
-## 8. Mô hình lazy: đừng lấy `.asFile`/`.files` trước khi cần
+## 8. The Lazy Model: Do Not Resolve `.asFile`/`.files` Before Needed
 
-Gradle hỗ trợ cấu hình kiểu **Provider** để giá trị file/directory được xác định vào thời điểm thích hợp, sau khi plugin và task đã được cấu hình.
+Gradle supports **Provider**-based configuration so file/directory values are determined at the appropriate time, after plugins and tasks have been configured.
 
-So sánh:
+Compare:
 
 ```groovy
-// Tốt: giữ Provider<Directory> trong khai báo task.
+// Good: keep Provider<Directory> in the task declaration.
 tasks.register('copyToReportArea', Copy) {
     from(layout.projectDirectory.dir('docs'))
     into(layout.buildDirectory.dir('report-area'))
 }
 ```
 
-Với:
+With:
 
 ```groovy
-// Có thể ép lấy giá trị quá sớm nếu đặt ở top-level script.
+// Can force early evaluation if placed at the top level of the script.
 File fixedOutput = layout.buildDirectory.dir('report-area').get().asFile
 ```
 
-Nếu một plugin đổi `layout.buildDirectory` trong giai đoạn cấu hình, `fixedOutput` có thể đã chốt vị trí trước thời điểm mong muốn. Với những API cho phép, hãy nối trực tiếp `Provider<Directory>` hoặc `Provider<RegularFile>`.
+If a plugin changes `layout.buildDirectory` during the configuration phase, `fixedOutput` may already have locked in the location before the intended time. Where APIs accept them, pass `Provider<Directory>` or `Provider<RegularFile>` directly.
 
-Việc duyệt filesystem ở configuration time có thể làm build chậm hoặc làm mất lợi ích **configuration cache**; tránh:
+Scanning the filesystem at configuration time can slow down builds or break **configuration cache** benefits; avoid:
 
 ```groovy
-// Anti-pattern: quét file ngay trong cấu hình.
+// Anti-pattern: scanning files eagerly during configuration.
 def foundNow = fileTree('docs').files
 println foundNow.size()
 ```
 
-Nó không tự động gây lỗi ở mọi build, nhưng khiến việc lấy danh sách tệp xảy ra sớm, làm công việc không cần thiết cho những task khác. Nếu chỉ cần file để task xử lý, đăng ký `FileTree` làm input và để Gradle snapshot ở thời điểm thích hợp.
+It does not automatically fail every build, but it forces the file list to be resolved early, doing unnecessary work for other tasks. If you only need files for a task to process, register the `FileTree` as an input and let Gradle snapshot it at the appropriate time.
 
-**Đừng trộn lẫn hai loại lazy:**
+**Do not mix up the two kinds of laziness:**
 
-1. `TaskProvider` lazy tạo/configure **đối tượng task**.
-2. `Provider<Directory>` / `Provider<RegularFile>` / FileCollection lazy đánh giá **giá trị đường dẫn/tập file**.
+1. `TaskProvider` lazily creates/configures **task objects**.
+2. `Provider<Directory>` / `Provider<RegularFile>` / `FileCollection` lazily evaluate **path/file set values**.
 
-Cả hai thường phối hợp với nhau, nhưng chúng không phải cùng một kiểu dữ liệu.
+Both often work together, but they are not the same data type.
 
-## 9. Ví dụ Gradle hoàn chỉnh: copy cây, copy phẳng và liệt kê file
+## 9. Complete Gradle Example: Tree Copy, Flat Copy, and File Listing
 
-Tạo project độc lập:
+Create a standalone project:
 
 ```text
 gradle-files-lab/
@@ -447,7 +447,7 @@ gradle-files-lab/
 └── src/main/java/demo/Hello.java
 ```
 
-Để lặp lại ví dụ, dùng Gradle Wrapper của project. Nếu chưa có Wrapper, trên máy đã cài Gradle tương thích có thể tạo một lần bằng `gradle wrapper --gradle-version 8.5` và lưu đủ các file Wrapper. Ví dụ dùng **JDK 17** cho task Java; nếu Gradle chạy ở JVM khác, cần có Java 17 toolchain sẵn hoặc được cung cấp qua cấu hình toolchain.
+To reproduce the example, use the project's Gradle Wrapper. If no Wrapper exists yet, on a machine with a compatible Gradle installation you can generate it once with `gradle wrapper --gradle-version 8.5` and commit/keep all Wrapper files. The example uses **JDK 17** for the Java task; if Gradle runs on a different JVM, a Java 17 toolchain must be available or configured via toolchain settings.
 
 **`settings.gradle`:**
 
@@ -506,7 +506,7 @@ public final class Hello {
 }
 ```
 
-**`build.gradle` (toàn bộ phiên bản Groovy DSL của phần thao tác file):**
+**`build.gradle` (full Groovy DSL version of the file operations section):**
 
 ```groovy
 plugins {
@@ -519,19 +519,19 @@ java {
     }
 }
 
-// FileTree: giữ cấu trúc dưới docs/ và chọn theo Ant pattern.
+// FileTree: preserves structure under docs/ and selects by Ant patterns.
 def markdownTree = fileTree('docs') {
     include '**/*.md'
     exclude '**/draft-*.md'
 }
 
-// FileCollection: chỉ liệt kê hai file cụ thể, không có root tree chung.
+// FileCollection: lists only two specific files, without a shared root tree.
 def selectedFiles = files('docs/intro.md', 'docs/guide/advanced.md')
 
-// Directory đại diện cho docs/; dùng để tính relative path.
+// Directory representing docs/; used to compute relative paths.
 def docsDirectory = layout.projectDirectory.dir('docs')
 
-// Tìm file; khai báo input để Gradle theo dõi thay đổi.
+// Find files; declare input so Gradle tracks changes.
 tasks.register('listMarkdown') {
     group = 'learning'
     description = 'List Markdown files under docs'
@@ -552,21 +552,21 @@ tasks.register('listMarkdown') {
     }
 }
 
-// Copy FileTree: giữ lại guide/ bên dưới thư mục kết quả.
+// Copy FileTree: preserves guide/ under the target directory.
 tasks.register('copyMarkdown', Copy) {
     group = 'learning'
     from(markdownTree)
     into(layout.buildDirectory.dir('markdown-copy'))
 }
 
-// Copy FileCollection: hai file được xem là nguồn file đơn.
+// Copy FileCollection: two files treated as individual file sources.
 tasks.register('copyFlat', Copy) {
     group = 'learning'
     from(selectedFiles)
     into(layout.buildDirectory.dir('flat-copy'))
 }
 
-// Zip dùng cùng FileTree; giữ đường dẫn tương đối bên trong archive.
+// Zip uses the same FileTree; preserves relative paths inside the archive.
 tasks.register('zipMarkdown', Zip) {
     group = 'learning'
     archiveFileName = 'docs.zip'
@@ -575,13 +575,13 @@ tasks.register('zipMarkdown', Zip) {
 }
 ```
 
-Chạy từ root trên Linux/macOS:
+Run from the root on Linux/macOS:
 
 ```bash
 ./gradlew -q listMarkdown
 ```
 
-Nếu bạn đã tạo đúng các file trong cây ví dụ và không có file Markdown bổ sung, stdout **chính xác của task** là:
+If you created the exact files in the example tree with no extra Markdown files, the **exact stdout of the task** is:
 
 ```text
 Markdown count=2
@@ -589,35 +589,35 @@ guide/advanced.md
 intro.md
 ```
 
-Thứ tự của những đường dẫn đã được `.sort()` nên không phụ thuộc thứ tự Gradle quét filesystem. Bản `listMarkdown` minh họa task nhập file **không khai báo output**, vì vậy Gradle có thể thực thi lại nó khi được gọi; khai báo input ở đây chủ yếu giúp theo dõi quan hệ với file nguồn và minh họa API. Không coi đây là một task sinh artifact có caching đầy đủ.
+The order of the paths is sorted via `.sort()`, so it does not depend on the order in which Gradle scans the filesystem. `listMarkdown` illustrates a task that takes file inputs **without declaring outputs**, so Gradle may re-execute it whenever invoked; declaring inputs here mainly helps track relationships with source files and demonstrate the API. Do not treat this as a fully cached artifact-producing task.
 
-Tiếp theo:
+Next:
 
 ```bash
 ./gradlew copyMarkdown copyFlat zipMarkdown classes
 ```
 
-Sau một lần chạy thành công:
+After a successful run:
 
-- `build/markdown-copy/intro.md` tồn tại.
-- `build/markdown-copy/guide/advanced.md` tồn tại.
-- `build/flat-copy/intro.md` và `build/flat-copy/advanced.md` tồn tại.
-- `build/archives/docs.zip` chứa các file Markdown được lọc, với đường dẫn tương đối dưới `docs/`.
-- `build/classes/java/main/demo/Hello.class` được JavaCompile tạo từ Java source.
+- `build/markdown-copy/intro.md` exists.
+- `build/markdown-copy/guide/advanced.md` exists.
+- `build/flat-copy/intro.md` and `build/flat-copy/advanced.md` exist.
+- `build/archives/docs.zip` contains the filtered Markdown files, with paths relative to `docs/`.
+- `build/classes/java/main/demo/Hello.class` is produced by `JavaCompile` from the Java source.
 
-Với Java 17 đã sẵn sàng, có thể chạy:
+With Java 17 ready, you can run:
 
 ```bash
 java -cp build/classes/java/main demo.Hello
 ```
 
-Stdout của chương trình Java là:
+The stdout of the Java program is:
 
 ```text
 Hello from Java 17!
 ```
 
-Muốn kiểm tra Java source **không phụ thuộc Gradle**, từ root trên Unix:
+To test the Java source **independently of Gradle**, from the root on Unix:
 
 ```bash
 mkdir -p manual-classes
@@ -625,22 +625,22 @@ javac -d manual-classes src/main/java/demo/Hello.java
 java -cp manual-classes demo.Hello
 ```
 
-Stdout vẫn là `Hello from Java 17!`. Trên Windows, dùng `gradlew.bat` và lệnh tạo thư mục tương đương với shell đang dùng.
+Stdout is still `Hello from Java 17!`. On Windows, use `gradlew.bat` and the directory-creation command appropriate for your shell.
 
-### 9.1. Khi thêm một file mới dưới `docs/`
+### 9.1. Adding a New File Under `docs/`
 
-Nếu thêm `docs/guide/new.md`, `markdownTree` sẽ phản ánh file đó khi được duyệt/giải quyết lại; lệnh `listMarkdown` tiếp theo có thể in thêm `guide/new.md` và tăng số lượng lên 3. Bạn không cần sửa danh sách `selectedFiles`, nhưng **`copyFlat` sẽ không tự thêm** file đó vì collection đã chỉ định đích danh hai đường dẫn.
+If you add `docs/guide/new.md`, `markdownTree` will reflect that file when traversed/resolved again; the next `listMarkdown` run can print `guide/new.md` as well and increase the count to 3. You do not need to edit `selectedFiles`, yet **`copyFlat` will not automatically include** that file because the collection explicitly listed two paths.
 
-Điều này minh họa khác biệt:
+This illustrates the difference:
 
-- `FileTree`: phù hợp **chọn file theo quy tắc**.
-- `FileCollection` chỉ định cụ thể: phù hợp **một tập file đã biết hoặc được ghép từ nhiều nguồn**.
+- `FileTree`: suited for **rule-based file selection**.
+- Explicitly specified `FileCollection`: suited for **a known set of files or one assembled from multiple sources**.
 
-## 10. Ví dụ custom task: `RegularFileProperty` làm input/output và nối task bằng Provider
+## 10. Custom Task Example: `RegularFileProperty` as Input/Output and Task Wiring via Provider
 
-Ví dụ trước dùng task `Copy`, `Zip` có sẵn. Khi phải **tự viết task tạo file**, bạn nên khai báo đầu vào/đầu ra typed thay vì tự đọc file ở top level rồi ghi output mà Gradle không biết.
+The previous example used built-in `Copy` and `Zip` tasks. When you must **write a custom task that produces a file**, declare typed inputs and outputs instead of reading files at the top level and writing outputs unknown to Gradle.
 
-Thêm đoạn **class và đăng ký task sau đây vào cuối `build.gradle` ở mục 9**:
+Add the following **task class and task registrations to the end of `build.gradle` in section 9**:
 
 ```groovy
 abstract class UppercaseBanner extends DefaultTask {
@@ -681,23 +681,23 @@ def bannerTask = tasks.register('uppercaseBanner', UppercaseBanner) {
 tasks.register('stageBanner', Copy) {
     group = 'learning'
 
-    // Lấy output Provider của task producer, không hard-code đường dẫn.
+    // Get the producer task's output Provider without hard-coding the path.
     from(bannerTask.flatMap { it.destinationFile })
     into(layout.buildDirectory.dir('staged'))
 }
 ```
 
-Các kiểu `DefaultTask`, `RegularFileProperty`, `@InputFile`, `@OutputFile`, `@TaskAction`, `@PathSensitive` và `PathSensitivity` thuộc API Gradle được đưa vào những default imports của Gradle script; bạn cũng có thể viết explicit imports nếu chuyển class sang source set plugin riêng. Đây là Groovy DSL/Gradle task class; không đưa lớp này vào `src/main/java` của ứng dụng để biên dịch bằng `javac`.
+`DefaultTask`, `RegularFileProperty`, `@InputFile`, `@OutputFile`, `@TaskAction`, `@PathSensitive`, and `PathSensitivity` belong to the Gradle API included in Gradle script default imports; you can also write explicit imports if you move the class into a separate plugin source set. This is a Groovy DSL/Gradle task class; do not place this class in the application's `src/main/java` to compile with `javac`.
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew stageBanner
 ```
 
-Gradle cần `uppercaseBanner` để có file đầu vào cho `stageBanner`. Vì `from(bannerTask.flatMap { it.destinationFile })` nối output `RegularFileProperty` của task producer, Gradle có thể suy luận task dependency từ metadata của Provider. Bạn **không cần gọi `bannerTask.get()`** chỉ để lấy đường dẫn.
+Gradle needs `uppercaseBanner` to produce the input file for `stageBanner`. Because `from(bannerTask.flatMap { it.destinationFile })` wires the producer task's output `RegularFileProperty`, Gradle can infer the task dependency from the Provider's metadata. You **do not need to call `bannerTask.get()`** just to obtain the path.
 
-Sau khi chạy, bạn có:
+After running, you have:
 
 ```text
 build/
@@ -707,27 +707,27 @@ build/
     └── banner-upper.txt
 ```
 
-Với `config/banner.txt` chứa văn bản `hello from gradle`, nội dung của cả hai file là:
+With `config/banner.txt` containing `hello from gradle`, the contents of both files are:
 
 ```text
 HELLO FROM GRADLE
 ```
 
-Nếu file nguồn kết thúc bằng newline, file kết quả cũng giữ newline vì code chỉ thay chữ hoa; không nên dùng độ dài byte/file làm “stdout” ở đây.
+If the source file ends with a newline, the output file also preserves that newline because the code only uppercases characters; do not treat byte/file length as "stdout" here.
 
-Điểm đáng học:
+Key takeaways:
 
-1. **`sourceFile`** là `RegularFileProperty` có `@InputFile`; Gradle biết file nguồn ảnh hưởng output.
-2. **`destinationFile`** là `RegularFileProperty` có `@OutputFile`; Gradle biết file được tạo.
-3. `@TaskAction` mới là nơi thực sự đọc/ghi file.
-4. Lệnh `Files.createDirectories(...)` chạy trong action để bảo đảm thư mục cha tồn tại.
-5. **Provider từ output của producer** cho phép kết nối task mà không hard-code path và không `.get()` sớm trong build script.
+1. **`sourceFile`** is a `RegularFileProperty` with `@InputFile`; Gradle knows the source file affects the output.
+2. **`destinationFile`** is a `RegularFileProperty` with `@OutputFile`; Gradle knows which file is produced.
+3. `@TaskAction` is where file reading/writing actually happens.
+4. `Files.createDirectories(...)` runs inside the action to ensure the parent directory exists.
+5. **A Provider from a producer's output** lets you wire tasks without hard-coding paths and without calling `.get()` eagerly in the build script.
 
-**Giới hạn của ví dụ:** việc task có input/output đúng là nền tảng cho up-to-date checks; còn **build-cache eligibility**, configuration-cache compatibility, đường dẫn tuyệt đối, implementation và tính tái lập cần được kiểm tra theo yêu cầu plugin/build thực tế. Đừng tuyên bố mọi custom task tự động cache chỉ vì có `@OutputFile`.
+**Limitation of the example:** having proper task inputs/outputs is the foundation for up-to-date checks; **build-cache eligibility**, configuration-cache compatibility, absolute paths, implementation details, and reproducibility still need to be verified against actual plugin/build requirements. Do not claim every custom task is automatically cached just because it has `@OutputFile`.
 
-## 11. `DirectoryProperty` trong custom task: đầu ra là cả thư mục
+## 11. `DirectoryProperty` in a Custom Task: An Entire Directory as Output
 
-Với một công việc tạo **nhiều file** trong cùng directory, thay vì cố tạo một `RegularFileProperty` cho một file rồi nhồi nhiều file khác bên cạnh, bạn có thể khai báo `DirectoryProperty` làm output:
+For work that generates **multiple files** in the same directory, instead of trying to create a `RegularFileProperty` for one file and stuffing other files alongside it, you can declare a `DirectoryProperty` as the output:
 
 ```groovy
 abstract class GeneratePages extends DefaultTask {
@@ -752,11 +752,11 @@ tasks.register('generatePages', GeneratePages) {
 }
 ```
 
-Đây là **mảnh độc lập** có thể thêm vào `build.gradle` trong ví dụ trên. Khi gọi `./gradlew generatePages`, task tạo `build/generated-pages/index.txt`. Vì task dùng `@OutputDirectory`, Gradle theo dõi directory output; tuy nhiên task không có input thay đổi được khai báo trong ví dụ, nên bạn cần bổ sung các `@Input` hoặc `@InputFiles` thực sự ảnh hưởng nội dung trước khi áp dụng mẫu này cho generator production.
+This is a **standalone snippet** you can add to `build.gradle` in the example above. When invoking `./gradlew generatePages`, the task creates `build/generated-pages/index.txt`. Because the task uses `@OutputDirectory`, Gradle tracks the output directory; however, the task declares no changeable inputs in this example, so you should add the `@Input` or `@InputFiles` properties that actually affect the output before applying this pattern to a production generator.
 
-Không nên đưa kết quả của `layout.buildDirectory.dir('generated-pages')` ra top-level bằng `.get().asFile` rồi dùng giá trị đó khắp nơi. Cấu hình có kiểu bằng `DirectoryProperty` giúp các task và plugin làm việc với output đúng phạm vi.
+Do not extract `layout.buildDirectory.dir('generated-pages')` at the top level with `.get().asFile` and pass that value around everywhere. Typed configuration with `DirectoryProperty` keeps tasks and plugins working with outputs within the proper scope.
 
-### Khi có nhiều input files trong custom task
+### When There Are Multiple Input Files in a Custom Task
 
 ```groovy
 abstract class InspectSources extends DefaultTask {
@@ -766,7 +766,7 @@ abstract class InspectSources extends DefaultTask {
 }
 ```
 
-Đoạn này là **khung class minh họa**, chưa có action. Cách cấu hình:
+This snippet is an **illustrative class skeleton**, without an action. How to configure it:
 
 ```groovy
 tasks.register('inspectSources', InspectSources) {
@@ -774,27 +774,27 @@ tasks.register('inspectSources', InspectSources) {
 }
 ```
 
-Cả hai đoạn chỉ biểu diễn typed input; bạn cần thêm `@TaskAction` vào class để thực thi phân tích thật. **`ConfigurableFileCollection`** phù hợp cho tập nhiều input từ một hoặc nhiều FileTree, Provider và output task.
+Both snippets only illustrate typed inputs; you need to add a `@TaskAction` to the class to perform actual analysis. **`ConfigurableFileCollection`** is suitable for multi-input collections coming from one or more `FileTree` instances, `Provider`s, and task outputs.
 
-## 12. So sánh Groovy DSL và Kotlin DSL cho cùng các thao tác
+## 12. Comparing Groovy DSL and Kotlin DSL for the Same Operations
 
-Kotlin DSL dùng cú pháp khác nhưng mô hình file không thay đổi:
+Kotlin DSL uses different syntax, but the file model does not change:
 
-| Mục tiêu | Groovy DSL | Kotlin DSL |
+| Goal | Groovy DSL | Kotlin DSL |
 | --- | --- | --- |
-| Một File Java | `file('docs/intro.md')` | `file("docs/intro.md")` |
-| Directory Gradle | `layout.projectDirectory.dir('docs')` | `layout.projectDirectory.dir("docs")` |
-| RegularFile Gradle | `layout.projectDirectory.file('config/banner.txt')` | `layout.projectDirectory.file("config/banner.txt")` |
-| Output directory lazy | `layout.buildDirectory.dir('reports')` | `layout.buildDirectory.dir("reports")` |
-| Output file lazy | `layout.buildDirectory.file('reports/out.txt')` | `layout.buildDirectory.file("reports/out.txt")` |
+| A Java File | `file('docs/intro.md')` | `file("docs/intro.md")` |
+| Gradle Directory | `layout.projectDirectory.dir('docs')` | `layout.projectDirectory.dir("docs")` |
+| Gradle RegularFile | `layout.projectDirectory.file('config/banner.txt')` | `layout.projectDirectory.file("config/banner.txt")` |
+| Lazy output directory | `layout.buildDirectory.dir('reports')` | `layout.buildDirectory.dir("reports")` |
+| Lazy output file | `layout.buildDirectory.file('reports/out.txt')` | `layout.buildDirectory.file("reports/out.txt")` |
 | FileCollection | `files('a.txt', 'b.txt')` | `files("a.txt", "b.txt")` |
 | FileTree | `fileTree('docs') { include '**/*.md' }` | `fileTree("docs") { include("**/*.md") }` |
 | Copy | `tasks.register('copyDocs', Copy) { ... }` | `tasks.register<Copy>("copyDocs") { ... }` |
 
-Ví dụ Kotlin DSL thay thế cho hai task copy, với cùng `docs/` ở mục 9:
+Kotlin DSL alternative for the two copy tasks, using the same `docs/` from section 9:
 
 ```kotlin
-// build.gradle.kts — mảnh cấu hình để đưa vào dự án Kotlin DSL
+// build.gradle.kts — configuration snippet for a Kotlin DSL project
 val markdownTree = fileTree("docs") {
     include("**/*.md")
     exclude("**/draft-*.md")
@@ -816,23 +816,23 @@ tasks.register<Copy>("copyFlat") {
 }
 ```
 
-**Không giữ đồng thời `build.gradle` và `build.gradle.kts` để mong hai script cùng tham gia cấu hình một project.** Khi chuyển DSL, cần chuyển những cấu hình liên quan cho đầy đủ và chạy lại task để kiểm chứng.
+**Do not keep both `build.gradle` and `build.gradle.kts` at the same time expecting both scripts to configure one project.** When switching DSLs, migrate all relevant configurations completely and re-run tasks to verify.
 
-## 13. Những trường hợp FileCollection và FileTree không thay thế nhau
+## 13. Cases Where `FileCollection` and `FileTree` Are Not Interchangeable
 
 ### 13.1. Classpath
 
-Java classpath thường gồm nhiều file JAR và directory classes:
+A Java classpath typically consists of multiple JAR files and classes directories:
 
 ```groovy
 def runtimeFiles = files('libs/api.jar', 'build/classes/java/main')
 ```
 
-Ở ví dụ minh họa, JAR có thể tồn tại hoặc chưa; đó là **đường dẫn**, không phải dependency từ Maven Central. Trong ứng dụng thật, Java plugin có `configurations.runtimeClasspath` là nguồn giàu metadata để lấy dependency đã giải quyết. Dùng `FileCollection`/Configuration phù hợp với classpath; không nên biến toàn bộ classpath thành `fileTree` rồi mất ý nghĩa các phần tử JAR và thứ tự cần thiết của classpath.
+In this illustrative example, the JAR may or may not exist yet; it is a **path**, not a dependency from Maven Central. In a real application, the Java plugin provides `configurations.runtimeClasspath` as a metadata-rich source for resolved dependencies. Use `FileCollection`/`Configuration` for classpaths; do not turn an entire classpath into a `fileTree` and lose the identity of JAR elements and the required classpath ordering.
 
-**`asPath`** có thể cung cấp đường dẫn dạng classpath cho command-line, nhưng nên ưu tiên API `classpath.from(...)`, `classpath = ...` hoặc task type tương ứng khi nó nhận FileCollection trực tiếp; tránh tự nối path string không portable.
+**`asPath`** can supply a classpath-formatted string for command lines, though you should prefer `classpath.from(...)`, `classpath = ...`, or task types that accept `FileCollection` directly; avoid manually concatenating non-portable path strings.
 
-### 13.2. Bộ nguồn của compiler
+### 13.2. Compiler Source Set
 
 ```groovy
 def javaSources = fileTree('src/main/java') {
@@ -840,31 +840,31 @@ def javaSources = fileTree('src/main/java') {
 }
 ```
 
-`FileTree` phù hợp khi bạn cần duyệt các file source Java theo cây. Nhưng với Java plugin, source set `sourceSets.main.java` và task `compileJava` đã quản lý nguồn, convention và file tracking. Hãy cấu hình source set/task bằng API chuyên biệt khi phù hợp, thay vì tự tạo task compile bằng những file liệt kê thủ công.
+`FileTree` is suitable when you need to traverse Java source files as a tree. However, with the Java plugin, the `sourceSets.main.java` source set and the `compileJava` task already manage sources, conventions, and file tracking. Configure source sets/tasks through their dedicated APIs when appropriate, rather than building custom compile tasks from manually listed files.
 
-### 13.3. Một file cấu hình bắt buộc
+### 13.3. A Single Required Configuration File
 
-Nếu task đọc đúng một `config/banner.txt`, dùng `RegularFileProperty` với `@InputFile`, không cần `FileTree` hoặc `FileCollection` chỉ vì chúng linh hoạt hơn. Dùng đúng kiểu giúp validation phát hiện directory bị đưa vào thay cho file.
+If a task reads a single `config/banner.txt`, use `RegularFileProperty` with `@InputFile`, not `FileTree` or `FileCollection` merely because they are more flexible. Using the exact type enables validation to catch a directory passed where a file is expected.
 
-### 13.4. Một directory đầu vào
+### 13.4. A Single Input Directory
 
-Nếu task phải xem **cả thư mục** (ví dụ một bộ template có cấu trúc), `DirectoryProperty` với `@InputDirectory` có thể thể hiện hợp đồng rõ hơn tập file riêng lẻ. Nếu chỉ muốn chọn `.md` trong một directory, `FileTree` rồi `@InputFiles` giúp giới hạn input chính xác.
+If a task must inspect **an entire directory** (for example, a structured template set), `DirectoryProperty` with `@InputDirectory` expresses the contract more clearly than individual files. If you only want to select `.md` files inside a directory, `FileTree` with `@InputFiles` narrows the input accurately.
 
-### 13.5. Archive và cây bên trong archive
+### 13.5. Archives vs. Trees Inside Archives
 
-Để sao chép `package.zip` như file đơn, dùng `RegularFile`/`File` hoặc FileCollection có một phần tử. Để **giải nén** hoặc lấy từng entry bên trong, dùng `zipTree('package.zip')`. Hai thao tác có kết quả hoàn toàn khác nhau dù đường dẫn nguồn cùng là một ZIP file.
+To copy `package.zip` as a single file, use `RegularFile`/`File` or a single-element `FileCollection`. To **unpack** or read individual entries inside it, use `zipTree('package.zip')`. The two operations yield completely different results even though the source path points to the same ZIP file.
 
-## 14. Input/output của Gradle, up-to-date và bảo toàn đường dẫn
+## 14. Gradle Inputs/Outputs, Up-to-Date Checks, and Path Preservation
 
-Một task tự tạo file phải xác định **dữ liệu nào ảnh hưởng kết quả** (inputs) và **file/dir nào được tạo** (outputs). Gradle dùng thông tin này để:
+A task that creates files must define **what data affects the result** (inputs) and **which files/directories are produced** (outputs). Gradle uses this information to:
 
-- Kiểm tra đường dẫn input có hợp lệ khi task cần chạy.
-- Kiểm tra thay đổi input/output và quyết định `UP-TO-DATE` khi thích hợp.
-- Hỗ trợ build cache theo chính sách và điều kiện của task.
-- Suy luận quan hệ producer–consumer khi dùng provider/output của task.
-- Phát hiện một số quan hệ input/output chưa khai báo rõ.
+- Validate that input paths are valid when the task needs to run.
+- Check input/output changes and mark the task `UP-TO-DATE` when appropriate.
+- Support the build cache according to task policies and conditions.
+- Infer producer–consumer relationships when task providers/outputs are used.
+- Detect certain undeclared input/output relationships.
 
-Ví dụ cấu hình ad-hoc:
+Ad-hoc configuration example:
 
 ```groovy
 tasks.register('reportDocCount') {
@@ -889,118 +889,118 @@ tasks.register('reportDocCount') {
 }
 ```
 
-Đây là một **task bổ sung chạy được** khi project đã có thư mục `docs/` và bạn thêm vào `build.gradle` từ mục 9. Khi thư mục có đúng ba file `.md` gồm intro, draft và advanced, nội dung output là `Count=3`; ví dụ này **không** áp dụng exclude `draft-*.md`, vì nó cố ý dùng một FileTree khác với `markdownTree` ở mục 9.
+This is a **runnable extra task** when the project already has the `docs/` directory and you add it to `build.gradle` from section 9. When the directory has the three `.md` files—intro, draft, and advanced—the output content is `Count=3`; this example **does not** exclude `draft-*.md`, because it intentionally uses a different `FileTree` than `markdownTree` in section 9.
 
-Điểm đáng chú ý:
+Notable points:
 
-- `inputs.files(docs)` cho Gradle biết file nguồn; `outputs.file(destination)` cho biết output.
-- `PathSensitivity.RELATIVE` cho biết cách Gradle chuẩn hóa đường dẫn input khi fingerprint; phù hợp khi tên/đường dẫn tương đối có ý nghĩa.
-- `doLast` mới là lúc file được ghi.
-- `destination.get()` nằm trong action, không ép output provider ở top-level.
-- `Count=3` là **nội dung file**, không phải stdout của task.
+- `inputs.files(docs)` tells Gradle the source files; `outputs.file(destination)` declares the output.
+- `PathSensitivity.RELATIVE` tells Gradle how to normalize input paths when fingerprinting; appropriate when relative names/paths matter.
+- `doLast` is where the file is actually written.
+- `destination.get()` is inside the action, not eagerly forcing the output provider at the top level.
+- `Count=3` is the **file content**, not task stdout.
 
-**Cảnh báo:** trong task production, nên viết custom task type với typed properties như mục 10 thay vì lạm dụng ad-hoc task. Khi muốn hỗ trợ configuration cache, cần tránh capture Project/Script hoặc API không tương thích trong action và tuân thủ các quy định của Gradle theo phiên bản. Ví dụ ở đây nhằm làm rõ input/output và đường dẫn, không cam kết là mẫu production đã tối ưu hoàn toàn.
+**Warning:** in production tasks, write a custom task type with typed properties as in section 10 rather than overusing ad-hoc tasks. To support the configuration cache, avoid capturing `Project`/`Script` or incompatible APIs in actions and follow Gradle's version-specific rules. This example is meant to clarify inputs/outputs and paths, not to claim full production optimization.
 
-### Cần phân biệt input tree và output tree
+### Distinguishing Input Trees from Output Trees
 
-Đầu vào `@InputFiles` có thể là `FileTree`: Gradle sẽ snapshot file phù hợp với filter.
+An `@InputFiles` input can be a `FileTree`: Gradle snapshots the files matching the filter.
 
-Nhưng đối với **output**, thông thường nên khai báo một `@OutputDirectory` hoặc danh sách output file có cấu trúc rõ. Đừng dùng một FileTree quét động làm `@OutputFiles` khi bạn muốn caching, vì tập output không biết trước và khả năng xác định đầy đủ output có thể bị hạn chế. Tài liệu Gradle nêu rằng việc dùng file tree cho một số output collection có thể vô hiệu hóa caching của task.
+For **outputs**, however, you should usually declare an `@OutputDirectory` or a well-defined list of output files. Do not use a dynamically scanned `FileTree` as `@OutputFiles` when you want caching, because the output set is not known upfront and full output identification may be limited. Gradle documentation notes that using a file tree for certain output collections can disable task caching.
 
-### Không nhầm tên task với tên file
+### Do Not Confuse Task Names with File Names
 
-`tasks.register('generateDocs')` đăng ký **task**, không tạo `build/docs/` chỉ do tên gọi. `layout.buildDirectory.dir('docs')` chỉ chỉ ra một vị trí, không tự tạo task. Muốn Gradle thực sự sinh file, cần một task có action thích hợp và output khai báo đúng.
+`tasks.register('generateDocs')` registers a **task**; it does not create `build/docs/` just from its name. `layout.buildDirectory.dir('docs')` only specifies a location; it does not create a task. For Gradle to actually produce files, you need a task with an appropriate action and properly declared outputs.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Pitfalls and How to Fix Them
 
-| Vấn đề | Vì sao xảy ra? | Cách xử lý |
+| Problem | Why does it happen? | How to fix |
 | --- | --- | --- |
-| `new File('docs')` chỉ đúng trên máy cá nhân | Dựa vào current working directory của JVM | Dùng `file('docs')` hoặc `layout.projectDirectory.dir('docs')`. |
-| `files('docs/**/*.md')` không tìm được Markdown | `files` không tự áp dụng Ant glob cho chuỗi | Dùng `fileTree('docs') { include '**/*.md' }`. |
-| Copy hai file bị mất cấu trúc thư mục con | Nguồn là FileCollection phẳng các file đơn | Dùng FileTree hoặc CopySpec với root directory đúng. |
-| `copyMarkdown` nhận cả `draft-idea.md` | Chưa khai báo `exclude` đúng hoặc filter ở sai CopySpec | Đặt `include/exclude` trên cây hoặc trong đúng block `from`. |
-| Mẫu `*.md` bỏ sót file trong thư mục con | Mẫu áp dụng cho cấp trực tiếp | Dùng `**/*.md` khi cần quét đệ quy. |
-| `.singleFile` báo lỗi | Collection không có đúng một phần tử | Kiểm tra nguồn; dùng `.files` nếu có nhiều đường dẫn. |
-| `Provider<RegularFile>` không có `.asFile` như mong đợi | Gọi property trên provider, chưa lấy giá trị | Truyền Provider trực tiếp; chỉ `.get().asFile` khi thật sự cần. |
-| Task đọc file trước khi producer chạy | Chỉ truyền chuỗi path, thiếu metadata dependency | Nối task qua provider output hoặc khai báo dependency đúng. |
-| Chạy `./gradlew help` đã scan hàng nghìn file | Eager `.files` hoặc `visit` trong script configuration | Đưa việc quét vào action/task input; tránh filesystem I/O ở top-level. |
-| Task bị `UP-TO-DATE` dù đầu vào thật đã đổi | Chưa khai báo đầy đủ `@InputFile`/`@InputFiles` hoặc tracking sai | Khai báo input đúng, xem path sensitivity và nguồn dữ liệu ẩn. |
-| Task chạy lại quá thường xuyên | Input có file thừa, output sai hoặc fingerprint thay đổi | Thu hẹp FileTree, khai báo input/output tối thiểu nhưng đầy đủ. |
-| Copy báo xung đột file trùng tên | FileCollection phẳng hoặc nhiều cây có cùng relative path | Xem lại cấu trúc nguồn và chính sách `duplicatesStrategy`; tránh ghi đè mất dữ liệu. |
-| `FileTree` không thấy archive contents | `fileTree` chỉ quét filesystem bình thường | Dùng `zipTree`/`tarTree` cho nội dung archive. |
-| Không tìm thấy output dù đã có `Directory` | Directory là **mô tả vị trí**, không phải task tạo file | Chạy task producer và kiểm tra output property/path đã khai báo. |
+| `new File('docs')` works only on a personal machine | Relies on the JVM's current working directory | Use `file('docs')` or `layout.projectDirectory.dir('docs')`. |
+| `files('docs/**/*.md')` finds no Markdown files | `files` does not apply Ant globbing to strings | Use `fileTree('docs') { include '**/*.md' }`. |
+| Copying two files loses subdirectory structure | Source is a flat `FileCollection` of individual files | Use a `FileTree` or a `CopySpec` with the right root directory. |
+| `copyMarkdown` includes `draft-idea.md` | Missing `exclude` or filter placed on the wrong `CopySpec` | Apply `include`/`exclude` on the tree or inside the right `from` block. |
+| Pattern `*.md` misses files in subdirectories | Pattern applies only to the direct level | Use `**/*.md` when recursive scanning is needed. |
+| `.singleFile` throws an error | Collection does not contain exactly one element | Check the source; use `.files` if multiple paths are expected. |
+| `Provider<RegularFile>` lacks `.asFile` as expected | Accessing property on the provider instead of its value | Pass the `Provider` directly; only call `.get().asFile` when truly needed. |
+| Consumer reads file before producer runs | Passed only a path string, missing dependency metadata | Wire tasks via output provider or declare the proper dependency. |
+| Running `./gradlew help` already scans thousands of files | Eager `.files` or `visit` during script configuration | Move scanning into task actions/inputs; avoid top-level filesystem I/O. |
+| Task stays `UP-TO-DATE` even though real input changed | Incomplete `@InputFile`/`@InputFiles` or wrong tracking | Declare inputs properly, check path sensitivity and hidden data sources. |
+| Task re-runs too frequently | Inputs contain extra files, wrong outputs, or changing fingerprints | Narrow the `FileTree`, declare minimal yet complete inputs/outputs. |
+| `Copy` reports filename collision | Flat `FileCollection` or multiple trees produce the same relative path | Review source structure and `duplicatesStrategy`; avoid silent data loss. |
+| `FileTree` does not see archive contents | `fileTree` scans only the regular filesystem | Use `zipTree`/`tarTree` for archive contents. |
+| Output missing even though `Directory` exists | `Directory` is a **location descriptor**, not a file-creating task | Run the producer task and verify the declared output property/path. |
 
-## 16. Quy tắc thiết kế một build ổn định
+## 16. Rules for Designing a Reliable Build
 
-1. **Dùng `ProjectLayout` khi có thể.** `layout.projectDirectory` và `layout.buildDirectory` rõ ràng hơn đường dẫn cứng theo máy.
-2. **Tách đường dẫn khỏi thao tác.** Tạo location không phải tạo file; chọn input/output trong configuration, làm I/O trong task action.
-3. **Giữ Provider lazy.** Tránh `.get()`, `.files`, `.asPath` ở top-level nếu API tiêu thụ chấp nhận provider/collection trực tiếp.
-4. **Chọn FileCollection cho một tập rời rạc; FileTree cho mẫu chọn trên directory tree.** Không gộp mọi trường hợp vào một `Set<File>` thủ công.
-5. **Ưu tiên typed properties trong custom task.** Một input file → `RegularFileProperty`; nhiều input → `ConfigurableFileCollection`; directory output → `DirectoryProperty`.
-6. **Khai báo mọi input/output ảnh hưởng công việc.** Không có metadata đúng, Gradle khó đảm bảo incremental, up-to-date, cache và task ordering.
-7. **Nối output producer bằng Provider khi có thể.** Đừng thay bằng chuỗi path `build/foo` và hy vọng Gradle tự nhận ra task cần chạy.
-8. **Giữ cấu trúc tương đối khi copy/zip.** Kiểm tra `FileTree`/CopySpec để tránh gộp file cùng tên làm mất dữ liệu.
-9. **Chỉ dùng glob ở API hỗ trợ.** `fileTree` hỗ trợ Ant pattern; `files('*.md')` không có semantics tương đương.
-10. **Không phụ thuộc thứ tự duyệt filesystem.** Sort danh sách nếu muốn log, báo cáo hoặc artifact có thứ tự ổn định.
-11. **Tránh đọc secret hoặc file không liên quan trong task tự động.** Chọn file bằng pattern hẹp, hạn chế in ra nội dung nhạy cảm, không giải nén nguồn không tin cậy vào vị trí quan trọng.
-12. **Kiểm chứng bằng Wrapper và build sạch khi cần.** Một task thành công nhờ output cũ không chứng minh quan hệ producer/consumer đúng.
+1. **Use `ProjectLayout` when possible.** `layout.projectDirectory` and `layout.buildDirectory` are clearer than machine-specific hardcoded paths.
+2. **Separate paths from operations.** Creating a location does not create a file; declare inputs/outputs during configuration, and perform I/O in task actions.
+3. **Keep Providers lazy.** Avoid `.get()`, `.files`, and `.asPath` at the top level if the consuming API accepts a provider or collection directly.
+4. **Choose `FileCollection` for discrete sets; `FileTree` for pattern-based selection over a directory tree.** Do not collapse every case into a manual `Set<File>`.
+5. **Prefer typed properties in custom tasks.** One input file → `RegularFileProperty`; multiple inputs → `ConfigurableFileCollection`; directory output → `DirectoryProperty`.
+6. **Declare all inputs/outputs that affect the work.** Without accurate metadata, Gradle cannot reliably ensure incremental builds, up-to-date checks, caching, and task ordering.
+7. **Wire producer outputs via Provider when possible.** Do not replace this with a hardcoded `build/foo` path string hoping Gradle will infer which task must run.
+8. **Preserve relative structure when copying or zipping.** Check `FileTree`/`CopySpec` to avoid flattening identically named files and losing data.
+9. **Use globs only in APIs that support them.** `fileTree` supports Ant patterns; `files('*.md')` does not have equivalent semantics.
+10. **Do not depend on filesystem traversal order.** Sort lists if you want deterministic logs, reports, or artifacts.
+11. **Avoid reading secrets or unrelated files in automated tasks.** Select files with narrow patterns, avoid printing sensitive content, and do not unpack untrusted archives into sensitive locations.
+12. **Verify with the Wrapper and a clean build when needed.** A task succeeding thanks to stale outputs does not prove that producer/consumer relationships are correct.
 
-## 17. Tự kiểm tra hiểu bài
+## 17. Self-Check Questions
 
-**Câu 1.** `file('docs/intro.md')` và `layout.projectDirectory.file('docs/intro.md')` trả về cùng kiểu không?
+**Q1.** Do `file('docs/intro.md')` and `layout.projectDirectory.file('docs/intro.md')` return the same type?
 
-**Đáp án:** Không. Biểu thức đầu trả về `java.io.File`; biểu thức sau trả về `RegularFile` của Gradle. Hai giá trị có thể chỉ cùng vị trí.
+**Answer:** No. The first returns `java.io.File`; the second returns Gradle's `RegularFile`. Both values can point to the same location.
 
-**Câu 2.** `layout.buildDirectory.dir('reports')` trả về `Directory` trực tiếp hay một provider?
+**Q2.** Does `layout.buildDirectory.dir('reports')` return a `Directory` directly or a provider?
 
-**Đáp án:** Một `Provider<Directory>` vì `layout.buildDirectory` là `DirectoryProperty`. Chỉ gọi `.get()` khi thực sự cần lấy Directory ngay.
+**Answer:** A `Provider<Directory>`, because `layout.buildDirectory` is a `DirectoryProperty`. Call `.get()` only when you actually need the `Directory` immediately.
 
-**Câu 3.** Vì sao `files('docs')` không được hiểu mặc định là mọi file `.md` bên trong `docs/`?
+**Q3.** Why isn't `files('docs')` interpreted by default as all `.md` files inside `docs/`?
 
-**Đáp án:** FileCollection ở đây biểu diễn directory path như một phần tử. Muốn quét theo mẫu, dùng `fileTree('docs') { include '**/*.md' }` hoặc API duyệt directory thích hợp.
+**Answer:** Here, `FileCollection` represents the directory path as a single element. To scan by pattern, use `fileTree('docs') { include '**/*.md' }` or an appropriate directory-traversal API.
 
-**Câu 4.** File `docs/guide/advanced.md` được copy qua FileTree và một FileCollection chỉ liệt kê file đơn thì có thể khác nhau thế nào?
+**Q4.** How can copying `docs/guide/advanced.md` differ between a `FileTree` and a `FileCollection` listing only that individual file?
 
-**Đáp án:** FileTree giữ đường dẫn tương đối `guide/advanced.md` khi task Copy tiêu thụ cây; FileCollection phẳng trong ví dụ copy file đơn thành `advanced.md` ở đầu ra.
+**Answer:** `FileTree` preserves the relative path `guide/advanced.md` when consumed by a `Copy` task; the flat `FileCollection` in the example copies the single file as `advanced.md` at the destination root.
 
-**Câu 5.** `FileTree` có phải một loại `FileCollection` không?
+**Q5.** Is `FileTree` a kind of `FileCollection`?
 
-**Đáp án:** Có, `FileTree` mở rộng `FileCollection`. Nhưng mọi FileCollection không tự trở thành một FileTree.
+**Answer:** Yes, `FileTree` extends `FileCollection`. However, not every `FileCollection` automatically becomes a `FileTree`.
 
-**Câu 6.** `files('docs/**/*.md')` có quét tất cả Markdown như `fileTree` không?
+**Q6.** Does `files('docs/**/*.md')` scan all Markdown files like `fileTree`?
 
-**Đáp án:** Không. `files` không tự mở rộng chuỗi glob thành mọi file khớp. Phải dùng API có hỗ trợ filter.
+**Answer:** No. `files` does not automatically expand glob strings into matching files. You must use an API that supports filtering.
 
-**Câu 7.** Custom task nhận một file cấu hình và sinh một file báo cáo nên dùng annotation/property nào?
+**Q7.** Which annotations/properties should a custom task use if it takes one config file and generates one report file?
 
-**Đáp án:** `@InputFile RegularFileProperty` cho nguồn và `@OutputFile RegularFileProperty` cho đích; chạy I/O trong `@TaskAction`.
+**Answer:** `@InputFile RegularFileProperty` for the source and `@OutputFile RegularFileProperty` for the destination; perform I/O inside `@TaskAction`.
 
-**Câu 8.** Đã khai báo `layout.buildDirectory.file('generated/output.txt')` thì file có tự xuất hiện không?
+**Q8.** After declaring `layout.buildDirectory.file('generated/output.txt')`, does the file appear automatically?
 
-**Đáp án:** Không. Đó là vị trí dự kiến. Cần task producer thật sự tạo file và khai báo output đúng.
+**Answer:** No. That only defines the expected location. A producer task must actually create the file and properly declare its output.
 
-**Câu 9.** Có `TaskProvider<Generate>` với output `RegularFileProperty`. Muốn task `Copy` nhận file ấy, nên lấy `.get().asFile` ở top-level không?
+**Q9.** Suppose you have `TaskProvider<Generate>` with a `RegularFileProperty` output. If a `Copy` task needs that file, should you call `.get().asFile` at the top level?
 
-**Đáp án:** Không nên. Hãy nối output Provider như `producer.flatMap { it.outputFile }` vào `Copy.from(...)` để giữ metadata dependency và laziness khi API hỗ trợ.
+**Answer:** No. Wire the output Provider, such as `producer.flatMap { it.outputFile }`, into `Copy.from(...)` to preserve dependency metadata and laziness when the API supports it.
 
-**Câu 10.** Nếu task chỉ in số file Markdown và không tạo artifact, `inputs.files(fileTree(...))` có tự làm task trở thành cacheable không?
+**Q10.** If a task only prints the count of Markdown files and produces no artifacts, does `inputs.files(fileTree(...))` automatically make the task cacheable?
 
-**Đáp án:** Không. Task thiếu output được theo dõi và còn có điều kiện caching khác; khai báo input không tự tạo output hay bật cache.
+**Answer:** No. The task lacks tracked outputs and other caching requirements; declaring inputs does not create outputs or enable caching on its own.
 
-**Câu 11.** Khi nào chọn `zipTree` thay cho `fileTree`?
+**Q11.** When should you choose `zipTree` instead of `fileTree`?
 
-**Đáp án:** Khi cần xem hoặc giải nén **nội dung ZIP/JAR** như một cây, thay vì quét directory thông thường.
+**Answer:** When you need to inspect or extract the **contents of a ZIP/JAR** as a tree, rather than scanning a regular directory.
 
-**Câu 12.** Tại sao tránh dùng `new File('src')` trong build script?
+**Q12.** Why should `new File('src')` be avoided in build scripts?
 
-**Đáp án:** Vì đường dẫn tương đối dựa vào working directory của JVM, không có cam kết giống project directory. Dùng API `file`/`layout` giúp build portable hơn.
+**Answer:** Because relative paths depend on the JVM's working directory, which is not guaranteed to match the project directory. Using `file`/`layout` APIs makes builds more portable.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Gradle User Manual — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Project.file`, `Project.files`, `FileCollection`, `FileTree`, `zipTree`, `Copy`, directory và lazy file paths.
+- [Gradle User Manual — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Project.file`, `Project.files`, `FileCollection`, `FileTree`, `zipTree`, `Copy`, directories, and lazy file paths.
 - [Gradle User Manual — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): `@InputFile`, `@InputFiles`, `@InputDirectory`, `@OutputFile`, `@OutputDirectory`, task input/output validation.
-- [Gradle — ConfigurableFileCollection API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ConfigurableFileCollection.html): `from`, `builtBy`, nguồn file collection.
-- [Gradle — FileTree API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/FileTree.html): `visit`, `matching`, cấu trúc cây file.
-- [Gradle — ProjectLayout API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ProjectLayout.html): `projectDirectory`, `buildDirectory` và các vị trí thuộc project.
+- [Gradle — ConfigurableFileCollection API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ConfigurableFileCollection.html): `from`, `builtBy`, file collection sources.
+- [Gradle — FileTree API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/FileTree.html): `visit`, `matching`, file tree structure.
+- [Gradle — ProjectLayout API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/ProjectLayout.html): `projectDirectory`, `buildDirectory`, and project-relative locations.
 
-**Kết luận:** `File` và `RegularFile` là vị trí một file; `Directory` là vị trí một directory; `FileCollection` gom các đường dẫn rời rạc; `FileTree` biểu diễn cây file có thể lọc theo pattern. Kết hợp các đối tượng này với **typed properties, Provider API và khai báo task inputs/outputs** mới làm Gradle biết rõ file nào được đọc, file nào được tạo, task nào cần chạy và vì sao build có thể tái lập giữa các môi trường.
+**Conclusion:** `File` and `RegularFile` represent a single file's location; `Directory` represents a directory's location; `FileCollection` groups discrete paths; and `FileTree` represents a file tree that can be filtered by patterns. Combining these objects with **typed properties, the Provider API, and task input/output declarations** enables Gradle to know which files are read, which files are produced, which tasks must run, and why builds stay reproducible across environments.

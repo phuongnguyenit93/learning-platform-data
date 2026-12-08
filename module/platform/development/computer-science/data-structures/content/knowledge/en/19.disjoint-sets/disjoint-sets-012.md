@@ -1,34 +1,34 @@
-# DSU hoàn tác và lý do thường không dùng nén đường đi tùy ý
+# Rollback DSU and Why Path Compression Is Usually Omitted
 
-Một hệ thống cần trả lời truy vấn liên thông theo từng thời điểm: hai máy có kết nối với nhau không, một cạnh được thêm vào lúc nào, và khi một cạnh bị gỡ thì những truy vấn sau thay đổi ra sao? DSU thông thường xử lý rất nhanh khi chỉ hợp nhất các nhóm, nhưng không có thao tác tách nhóm. Trong một số bài toán, ta có thể xử lý việc thêm và xóa cạnh bằng cách **xử lý ngoại tuyến theo các khoảng thời gian**, kết hợp DSU có khả năng hoàn tác.
+A system needs to answer connectivity queries at different points in time: are two machines connected, when was an edge added, and when an edge is removed, how do later queries change? Standard DSU runs very fast when only merging groups, yet has no group-splitting operation. In certain problems, edge additions and deletions can be handled by **offline processing over time intervals**, combining DSU with undo capability.
 
-**Rollback DSU** (DSU hoàn tác, còn gọi là DSU with rollback) lưu lại những thay đổi cấu trúc do mỗi phép hợp nhất tạo ra. Ta chụp một mốc bằng độ dài ngăn xếp lịch sử, thực hiện một loạt union, rồi quay lại mốc đó bằng cách khôi phục các thay đổi theo thứ tự ngược. Cách cài đặt phổ biến dùng **union by size nhưng không dùng path compression**. Khi đó cây có chiều cao O(log n), find vẫn nhanh, và mỗi lần hợp nhất thành công chỉ cần ghi một lượng thông tin hằng số.
+**Rollback DSU** (or DSU with rollback) records the structural changes produced by each merge. We capture a checkpoint via the history stack length, perform a series of unions, and revert to that checkpoint by restoring changes in reverse order. A common implementation uses **union by size without path compression**. Trees then have O(log n) height, find stays fast, and each successful merge only needs to record a constant amount of information.
 
-Bài thuộc chương **Tập hợp rời nhau** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào cách lưu lịch sử, tạo snapshot, rollback theo thứ tự LIFO, lý do thường bỏ path compression trong biến thể này, và ứng dụng trong truy vấn liên thông động được biết trước toàn bộ dòng thời gian.
+This lesson belongs to the **Disjoint Sets** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations through **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on recording history, creating snapshots, LIFO rollback, why path compression is normally omitted in this variant, and applications to offline dynamic connectivity queries where the full timeline is known in advance.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao DSU thông thường không hỗ trợ tách một nhóm sau khi đã union.
-2. Mô tả ý tưởng rollback: ghi lại thay đổi và hoàn tác theo thứ tự ngược.
-3. Phát biểu bất biến của parent forest, size ở root và component count trong rollback DSU.
-4. Tạo snapshot bằng độ dài lịch sử và khôi phục trạng thái tới snapshot đó.
-5. Giải thích vì sao rollback DSU thường kết hợp union by size với find không nén đường đi.
-6. Cài đặt rollback DSU bằng Python với union, find, connected, snapshot và rollback.
-7. Xử lý union không làm thay đổi trạng thái và các snapshot lồng nhau.
-8. Phân tích find/union O(log n), snapshot O(1) và rollback O(t) cho t lần hợp nhất cần hoàn tác.
-9. Dùng segment tree trên trục thời gian để xử lý ngoại tuyến các cạnh có khoảng hoạt động.
-10. Phân biệt rollback DSU với persistent DSU và thuật toán dynamic connectivity trực tuyến.
+1. Explain why standard DSU does not support splitting a group after unioning.
+2. Describe the rollback idea: logging changes and undoing them in reverse order.
+3. State the invariants of the parent forest, root size, and component count in rollback DSU.
+4. Create snapshots using history length and restore state to that snapshot.
+5. Explain why rollback DSU usually pairs union by size with non-compressing find.
+6. Implement rollback DSU in Python with union, find, connected, snapshot, and rollback.
+7. Handle no-op unions and nested snapshots.
+8. Analyze O(log n) find/union, O(1) snapshot, and O(t) rollback for t merges to undo.
+9. Use a segment tree over the time axis to process edges with active intervals offline.
+10. Distinguish rollback DSU from persistent DSU and online dynamic connectivity algorithms.
 
-## 2. Vì sao DSU thông thường khó hoàn tác?
+## 2. Why Is Standard DSU Hard to Undo?
 
-### 2.1. DSU thường chỉ tiến về phía hợp nhất
+### 2.1. Standard DSU Only Moves Forward Toward Merging
 
-DSU thông thường bắt đầu với n nhóm đơn. Mỗi thao tác union thành công làm hai nhóm nhập thành một nhóm. Số thành phần giảm đi một và không tăng trở lại.
+Standard DSU starts with n singleton groups. Each successful union merges two groups into one. The component count drops by one and never rises back up.
 
 ~~~text
-Ban đầu:
+Initially:
 {A}  {B}  {C}  {D}
 
 union(A, B):
@@ -38,27 +38,27 @@ union(B, C):
 {A, B, C}  {D}
 ~~~
 
-Sau hai lần union, DSU biết A, B, C thuộc cùng nhóm. Nhưng nếu ứng dụng yêu cầu xóa quan hệ B—C để tách {A, B} khỏi {C}, DSU không biết phải làm gì.
+After two unions, DSU knows A, B, and C belong to the same group. However, if the application asks to delete relation B—C to separate {A, B} from {C}, DSU does not know what to do.
 
-### 2.2. Parent forest không phải đồ thị gốc
+### 2.2. The Parent Forest Is Not the Original Graph
 
-Các liên kết parent chỉ là cách biểu diễn đại diện nhóm. Chúng không tương ứng một-một với những cạnh thực tế đã được thêm vào đồ thị.
+Parent links are merely a way to represent group leaders. They do not map one-to-one with actual edges added to a graph.
 
-Ví dụ đồ thị có các cạnh:
+For example, a graph with edges:
 
 ~~~text
 A --- B --- C
  \_________/
 ~~~
 
-Cả ba đỉnh thuộc cùng một thành phần. DSU có thể biểu diễn thành một cây parent với root A, nhưng cây này không lưu đủ ba cạnh gốc. Nếu xóa cạnh B—C, thành phần vẫn liên thông nhờ cạnh A—C; nếu xóa cạnh A—C, thành phần vẫn liên thông nhờ A—B—C. Chỉ nhìn parent forest không thể xác định kết quả của các thao tác xóa đó.
+All three vertices belong to one component. DSU may represent it as a parent tree rooted at A, yet this tree does not store all three original edges. If edge B—C is deleted, the component remains connected via A—C; if edge A—C is deleted, the component remains connected via A—B—C. Inspecting the parent forest alone cannot determine the outcome of those deletions.
 
-### 2.3. Path compression làm việc khôi phục phức tạp hơn
+### 2.3. Path Compression Makes Restoration More Complex
 
-Trong DSU thông thường, find có thể đổi parent của nhiều nút để nén đường đi:
+In standard DSU, find may modify parent pointers of multiple nodes to compress paths:
 
 ~~~text
-Trước find:
+Before find:
 A
 |
 B
@@ -67,50 +67,50 @@ C
 |
 D
 
-Sau find(D):
+After find(D):
     A
   / | \
  B  C  D
 ~~~
 
-Những thay đổi này chỉ nhằm tăng tốc lần tìm tiếp theo, không làm thay đổi phân hoạch. Nhưng nếu muốn rollback, mỗi lần ghi đè parent đều phải được lưu để có thể khôi phục chính xác.
+These changes only aim to speed up future lookups without altering the partition. Yet if rollback is needed, every parent overwrite must be logged so it can be restored accurately.
 
-Một chuỗi find có thể tạo thêm nhiều thay đổi trong lịch sử dù không hề có union. Nếu sau đó quay lui qua một nhánh, các cập nhật nén đường đi cũng phải được đảo ngược đúng thứ tự.
+A sequence of finds can generate many history entries even without a single union. When backtracking across a branch later, those path-compression updates must also be reversed in exact order.
 
-**Path compression không bất khả thi trong mọi cấu trúc có rollback.** Ta có thể ghi log từng thay đổi của nó. Tuy nhiên, cách đó làm lịch sử lớn hơn, khiến find cũng trở thành thao tác ghi, và việc phân tích lợi ích khấu hao qua nhiều lần rollback phức tạp hơn. Rollback DSU phổ biến thường bỏ path compression để mỗi union thành công chỉ cần ghi một bản ghi nhỏ, còn find hoàn toàn không sửa trạng thái.
+**Path compression is not impossible in every rollback structure.** Each of its changes can be logged. However, doing so enlarges history, turns find into a write operation, and complicates analyzing amortized benefits across repeated rollbacks. Common rollback DSU omits path compression so each successful union logs only one small record, while find leaves state completely untouched.
 
-## 3. Ý tưởng rollback: lưu lịch sử thay đổi
+## 3. The Rollback Idea: Logging Change History
 
-### 3.1. Mỗi union thành công thay đổi những gì?
+### 3.1. What Does Each Successful Union Change?
 
-Dùng union by size. Khi hợp nhất hai root:
+Use union by size. When merging two roots:
 
-- Chọn root của cây lớn hơn làm root mới.
-- Đổi parent của root cây nhỏ để trỏ tới root cây lớn.
-- Cộng size của root lớn.
-- Giảm component count đi một.
+- Select the root of the larger tree as the new root.
+- Change the parent of the smaller tree's root to point to the larger tree's root.
+- Add to the larger root's size.
+- Decrement component count by one.
 
-Giả sử root A có size 3, root B có size 2:
+Suppose root A has size 3 and root B has size 2:
 
 ~~~text
-Trước:
+Before:
 parent[A] = A, size[A] = 3
 parent[B] = B, size[B] = 2
 components = 4
 
-Sau union(A, B):
+After union(A, B):
 parent[B] = A
 size[A] = 5
 components = 3
 ~~~
 
-Để hoàn tác, chỉ cần biết root B đã bị gắn xuống dưới root A và size cũ của A. Khi undo, ta cho B tự trở thành root, khôi phục size[A], rồi tăng component count.
+To undo, we only need to know that root B was attached under root A and A's old size. When undoing, we make B its own root again, restore size[A], and increment component count.
 
-Ta không cần ghi lại mọi nút trong hai cây vì union chỉ đổi parent của một root; các liên kết khác không thay đổi.
+We do not need to record every node in the two trees because union changes only one root's parent; other links stay untouched.
 
-### 3.2. Ngăn xếp lịch sử
+### 3.2. History Stack
 
-Mỗi lần union thành công, đẩy một bản ghi vào stack:
+On each successful union, push a record onto a stack:
 
 ~~~text
 history:
@@ -120,76 +120,76 @@ history:
 ]
 ~~~
 
-Khi rollback, lấy bản ghi cuối cùng ra trước:
+When rolling back, pop the last record first:
 
-1. Cho child_root tự trở thành root lại.
-2. Khôi phục size của parent_root.
-3. Tăng component count.
-4. Tiếp tục cho tới khi lịch sử có độ dài bằng snapshot được yêu cầu.
+1. Restore child_root to be its own root again.
+2. Restore parent_root's size.
+3. Increment component count.
+4. Continue until history reaches the requested snapshot length.
 
-Thứ tự ngược là bắt buộc. Nếu union thứ hai phụ thuộc vào kết quả union thứ nhất, ta phải undo union thứ hai trước rồi mới undo union thứ nhất.
+Reverse order is mandatory. If the second union depended on the outcome of the first union, the second union must be undone before the first union.
 
-### 3.3. Vì sao chỉ cần log union thành công?
+### 3.3. Why Log Only Successful Unions?
 
-Nếu find(a) == find(b), union không đổi parent, size hay component count. Trong cài đặt dùng snapshot là độ dài lịch sử, ta không cần ghi một bản ghi cho thao tác này.
+If find(a) == find(b), union modifies neither parent, size, nor component count. In an implementation where snapshots are history lengths, no record needs to be logged for this operation.
 
-Điều đó có nghĩa snapshot đại diện cho **trạng thái cấu trúc**, không phải số lần API union đã được gọi. Nếu một ứng dụng cần undo đúng từng lời gọi, kể cả union không thành công, nó có thể ghi thêm một marker cho thao tác no-op. Bài này dùng mô hình checkpoint theo trạng thái nên bỏ qua no-op.
+That means a snapshot represents **structural state**, not the number of times the union API was called. If an application needs to undo exact call counts, including unsuccessful unions, it can push a marker for no-op calls. This lesson uses the state-checkpoint model and skips no-ops.
 
-## 4. Snapshot và quy tắc LIFO
+## 4. Snapshots and the LIFO Rule
 
-### 4.1. Snapshot là gì?
+### 4.1. What Is a Snapshot?
 
-Snapshot lưu độ dài hiện tại của stack lịch sử:
+A snapshot saves the current length of the history stack:
 
 \[
 snapshot()=|history|.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-history có 3 bản ghi
+history has 3 records
 
-snapshot() trả về 3
+snapshot() returns 3
 ~~~
 
-Ta có thể thực hiện thêm union, làm lịch sử dài lên 5. Gọi rollback(3) sẽ undo các bản ghi thứ 5 và thứ 4, trả DSU về trạng thái tại snapshot.
+We can perform more unions, growing history to 5. Calling rollback(3) undoes the 5th and 4th records, returning DSU to its state at the snapshot.
 
-Snapshot không cần sao chép toàn bộ mảng parent và size; nó chỉ là một số nguyên.
+A snapshot does not need to copy the entire parent and size arrays; it is just an integer.
 
-### 4.2. Ví dụ hai mốc
+### 4.2. Two-Checkpoint Example
 
 ~~~text
-Trạng thái S0:
+State S0:
 {0} {1} {2} {3} {4}
 history length = 0
 s0 = snapshot() = 0
 
 union(0, 1)
-Trạng thái S1:
+State S1:
 {0,1} {2} {3} {4}
 history length = 1
 s1 = snapshot() = 1
 
 union(1, 2)
-Trạng thái S2:
+State S2:
 {0,1,2} {3} {4}
 history length = 2
 
 rollback(s1)
-Trở lại S1:
+Back to S1:
 {0,1} {2} {3} {4}
 history length = 1
 
 rollback(s0)
-Trở lại S0:
+Back to S0:
 {0} {1} {2} {3} {4}
 history length = 0
 ~~~
 
-### 4.3. Snapshot lồng nhau
+### 4.3. Nested Snapshots
 
-Có thể tạo snapshot trong một nhánh công việc:
+Snapshots can be taken inside a branch of work:
 
 ~~~text
 base = snapshot()
@@ -202,33 +202,33 @@ union(D, E)
 rollback(branch)
 ~~~
 
-Sau rollback(branch), union(A, B) vẫn còn; hai union xảy ra sau branch bị hoàn tác. Sau đó gọi rollback(base) sẽ hoàn tác cả union(A, B).
+After rollback(branch), union(A, B) remains; the two unions after branch are undone. Calling rollback(base) afterward will undo union(A, B) as well.
 
-Đây là cách dùng theo ngăn xếp: checkpoint trong phải được khôi phục trước checkpoint ngoài nếu muốn quay ngược qua cả hai.
+This is stack-based usage: the inner checkpoint must be restored before the outer checkpoint if reverting across both.
 
-### 4.4. Mốc đã bị vượt qua không còn là phiên bản độc lập
+### 4.4. Past Checkpoints Are No Longer Independent Versions
 
-Một snapshot chỉ là độ dài lịch sử tại một thời điểm. Nếu đã rollback qua mốc đó, rồi thực hiện nhánh union mới, cùng một con số có thể lại được dùng cho một trạng thái khác.
+A snapshot is merely the history length at a given instant. Once you roll back past that checkpoint and start a new branch of unions, the same integer can represent a different state.
 
-Vì vậy, đừng xem số snapshot như một ID phiên bản bất biến có thể dùng mãi mãi. Nó chỉ có ý nghĩa khi tiền tố lịch sử tương ứng vẫn còn. Rollback DSU hỗ trợ các checkpoint lồng nhau theo LIFO; nó không giữ mọi phiên bản cũ để truy cập tùy ý.
+Therefore, do not treat a snapshot number as an immutable version ID usable forever. It is meaningful only while its corresponding history prefix remains intact. Rollback DSU supports LIFO nested checkpoints; it does not retain all old versions for arbitrary access.
 
-## 5. Vì sao thường dùng union by size nhưng bỏ path compression?
+## 5. Why Usually Use Union by Size While Omitting Path Compression?
 
-### 5.1. Union by size vẫn kiểm soát chiều cao
+### 5.1. Union by Size Still Controls Height
 
-Khi root của cây nhỏ được nối dưới root cây lớn, kích thước thành phần chứa mỗi nút trên cây nhỏ ít nhất tăng gấp đôi. Vì vậy một nút chỉ có thể tăng độ sâu tối đa O(log n) lần.
+When the smaller tree's root is attached under the larger tree's root, the size of the component containing every node in the smaller tree at least doubles. Thus a node can increase in depth at most O(log n) times.
 
-Kết quả:
+Result:
 
 \[
 height(DSU)=O(\log n).
 \]
 
-Không dùng path compression nhưng find vẫn chỉ đi qua tối đa O(log n) parent pointer.
+Even without path compression, find traverses at most O(log n) parent pointers.
 
-### 5.2. Find không nén đường đi là thao tác chỉ đọc
+### 5.2. Non-Compressing Find Is Read-Only
 
-Trong rollback DSU, find được cài đặt:
+In rollback DSU, find is implemented as:
 
 ~~~python
 def find(self, x):
@@ -237,73 +237,73 @@ def find(self, x):
     return x
 ~~~
 
-Hàm không gán lại parent. Do đó:
+The function never reassigns parent. Consequently:
 
-- Find không thêm bản ghi vào history.
-- Find không cần rollback.
-- Snapshot không bị thay đổi khi chỉ truy vấn.
-- Một bản ghi history tương ứng với một union thành công.
+- Find adds no records to history.
+- Find requires no rollback.
+- Snapshots are unaffected by read-only queries.
+- One history record corresponds to one successful union.
 
-### 5.3. So sánh hai cách
+### 5.3. Comparing the Two Approaches
 
-| Đặc điểm | DSU thường tối ưu đầy đủ | Rollback DSU phổ biến |
+| Feature | Standard fully optimized DSU | Common rollback DSU |
 | --- | --- | --- |
-| Union policy | Size hoặc rank | Size hoặc rank |
-| Path compression | Có | Thường không |
-| Find | O(α(n)) khấu hao | O(log n) worst-case |
-| Union | O(α(n)) khấu hao | O(log n) worst-case |
-| Find có sửa parent | Có thể có | Không |
-| Lịch sử cần ghi | Không cần nếu không rollback | Mỗi union thành công ghi O(1) |
-| Rollback | Không có sẵn | Có theo snapshot LIFO |
+| Union policy | Size or rank | Size or rank |
+| Path compression | Yes | Usually no |
+| Find | O(α(n)) amortized | O(log n) worst-case |
+| Union | O(α(n)) amortized | O(log n) worst-case |
+| Does find modify parent? | Potentially yes | No |
+| History to log | None if no rollback | O(1) per successful union |
+| Rollback | Not built-in | Yes, via LIFO snapshots |
 
-Rollback DSU chấp nhận find chậm hơn một chút để đổi lấy lịch sử dễ quản lý và thao tác undo dự đoán được.
+Rollback DSU trades slightly slower finds for manageable history and predictable undo operations.
 
-### 5.4. Có thể dùng path compression và ghi log không?
+### 5.4. Can Path Compression Be Used with Logging?
 
-Về nguyên tắc, có thể. Mỗi lần find đổi parent của một nút, ta ghi lại giá trị cũ; rollback sẽ khôi phục từng thay đổi theo thứ tự ngược.
+In principle, yes. Each time find modifies a node's parent, log the old value; rollback restores each change in reverse order.
 
-Nhưng cách này có các hệ quả:
+However, this approach has consequences:
 
-- Một find có thể tạo nhiều bản ghi history.
-- Bộ nhớ lịch sử phụ thuộc cả số lần find và độ dài đường đi.
-- Khi rollback rồi đi lại nhánh khác, những thay đổi nén trước đó có thể phải thực hiện lại.
-- Cận khấu hao quen thuộc của DSU có path compression không tự động áp dụng nguyên vẹn cho lịch sử có nhiều lần undo.
+- A single find can generate multiple history records.
+- History space depends on both the number of finds and path lengths.
+- After rolling back and taking another branch, earlier compression updates may have to be redone.
+- The familiar amortized bound of path-compressing DSU does not automatically carry over unchanged across histories with many undos.
 
-Trong các bài toán dùng segment tree theo thời gian, union by size không nén đường đi thường là lựa chọn đủ nhanh và đơn giản hơn. Chỉ nên thêm compression có rollback khi có phân tích riêng chứng minh lợi ích và chi phí phù hợp.
+In problems using a segment tree over time, union by size without path compression is usually fast enough and much simpler. Add logged compression only when a separate analysis proves the trade-off worthwhile.
 
-## 6. Cài đặt Rollback DSU bằng Python
+## 6. Implementing Rollback DSU in Python
 
-Ví dụ sau dùng:
+The example below uses:
 
-- Phần tử là số nguyên từ 0 đến n−1.
+- Integer elements from 0 to n−1.
 - Union by size.
-- Find không path compression.
-- History chỉ ghi union thành công.
-- Snapshot là độ dài history.
+- Find without path compression.
+- History logging only successful unions.
+- Snapshots as history length.
 
-### 6.1. Lớp RollbackDSU
+### 6.1. The RollbackDSU Class
 
 ~~~python
 class RollbackDSU:
     def __init__(self, n):
         if n < 0:
-            raise ValueError("n phải không âm")
+            raise ValueError("n must be non-negative")
 
         self.parent = list(range(n))
         self.size = [1] * n
         self.component_count = n
 
-        # Mỗi bản ghi: (child_root, parent_root, old_parent_size).
+        # Each record: (child_root, parent_root, old_parent_size).
         self.history = []
 
     def _check(self, x):
         if not isinstance(x, int) or not 0 <= x < len(self.parent):
-            raise IndexError(f"phần tử ngoài miền: {x}")
+            raise IndexError(f"element out of range: {x}")
 
     def find(self, x):
         self._check(x)
 
-        # Cố ý không nén đường đi: find không thay đổi trạng thái.
+        # Intentionally omit path compression: find does not mutate state.
         while self.parent[x] != x:
             x = self.parent[x]
 
@@ -314,10 +314,10 @@ class RollbackDSU:
         root_b = self.find(b)
 
         if root_a == root_b:
-            # Không có thay đổi nên không cần ghi history.
+            # No state change, so no history entry needed.
             return False
 
-        # Root của cây lớn hơn sẽ làm cha.
+        # Larger tree's root becomes parent.
         if self.size[root_a] < self.size[root_b]:
             root_a, root_b = root_b, root_a
 
@@ -346,25 +346,25 @@ class RollbackDSU:
 
     def rollback(self, snapshot):
         if not isinstance(snapshot, int):
-            raise TypeError("snapshot phải là số nguyên")
+            raise TypeError("snapshot must be an integer")
 
         if snapshot < 0 or snapshot > len(self.history):
-            raise ValueError("snapshot không thuộc lịch sử hiện tại")
+            raise ValueError("snapshot not in current history")
 
         while len(self.history) > snapshot:
             child_root, parent_root, old_parent_size = self.history.pop()
 
-            # Khôi phục child thành root của cây riêng.
+            # Restore child as root of its own tree.
             self.parent[child_root] = child_root
 
-            # Khôi phục size của root nhận cây.
+            # Restore size of the receiving root.
             self.size[parent_root] = old_parent_size
 
-            # Một lần union thành công đã được hoàn tác.
+            # One successful union has been undone.
             self.component_count += 1
 
     def validate(self):
-        """Kiểm tra parent forest, size ở root và component count."""
+        """Check parent forest, root sizes, and component count."""
         n = len(self.parent)
         roots = 0
         root_sizes = {}
@@ -389,9 +389,9 @@ class RollbackDSU:
         return roots == self.component_count
 ~~~
 
-Hàm validate có thể tốn O(n log n) trong cận cây union-by-size nếu tìm root riêng cho từng phần tử; nó phục vụ kiểm thử/debug, không phải thao tác thường gọi trong production. Có thể tối ưu validator bằng cách gom số lượng nút theo root trong một lượt nếu cần.
+The validate method can take O(n log n) under union-by-size bounds if finding roots separately for each element; it is intended for testing/debugging, not frequent calls in production. The validator can be optimized by tallying node counts per root in a single pass if needed.
 
-### 6.2. Ví dụ snapshot và rollback
+### 6.2. Snapshot and Rollback Example
 
 ~~~python
 dsu = RollbackDSU(5)
@@ -411,7 +411,7 @@ assert dsu.connected(3, 4) is True
 assert dsu.count() == 2
 assert dsu.validate()
 
-# Hoàn tác về sau union(0, 1).
+# Roll back to right after union(0, 1).
 dsu.rollback(s1)
 
 assert dsu.connected(0, 1) is True
@@ -420,7 +420,7 @@ assert dsu.connected(3, 4) is False
 assert dsu.count() == 4
 assert dsu.validate()
 
-# Hoàn tác toàn bộ về trạng thái ban đầu.
+# Roll back completely to initial state.
 dsu.rollback(s0)
 
 assert dsu.count() == 5
@@ -428,7 +428,7 @@ assert all(dsu.component_size(x) == 1 for x in range(5))
 assert dsu.validate()
 ~~~
 
-### 6.3. Union không thành công không tạo lịch sử
+### 6.3. Failed Unions Create No History
 
 ~~~python
 dsu = RollbackDSU(3)
@@ -436,18 +436,18 @@ dsu = RollbackDSU(3)
 dsu.union(0, 1)
 checkpoint = dsu.snapshot()
 
-# 0 và 1 đã cùng nhóm.
+# 0 and 1 are already in the same group.
 assert dsu.union(0, 1) is False
 assert dsu.snapshot() == checkpoint
 
-# Rollback checkpoint không làm thay đổi nhóm {0,1}.
+# Rolling back to checkpoint leaves group {0,1} intact.
 dsu.rollback(checkpoint)
 assert dsu.connected(0, 1) is True
 ~~~
 
-Điều này nhất quán vì checkpoint đo số thay đổi cấu trúc thành công, không đo số lần union được gọi.
+This is consistent because checkpoints measure successful structural changes, not the number of union calls made.
 
-### 6.4. Snapshot lồng nhau
+### 6.4. Nested Snapshots
 
 ~~~python
 dsu = RollbackDSU(4)
@@ -478,110 +478,110 @@ assert dsu.count() == 4
 assert dsu.validate()
 ~~~
 
-## 7. Chứng minh rollback khôi phục đúng trạng thái
+## 7. Proving Rollback Restores Exact State
 
-### 7.1. Bất biến trước union
+### 7.1. Pre-Union Invariant
 
-Trước một union thành công, giả sử:
+Before a successful union, assume:
 
-- root A và root B là hai root khác nhau.
-- size[A] và size[B] là kích thước chính xác của hai thành phần.
-- component_count là số root trong rừng.
+- root A and root B are two distinct roots.
+- size[A] and size[B] are the exact sizes of the two components.
+- component_count is the number of roots in the forest.
 
-Ta chọn root lớn hơn làm cha, ghi lại root con, root cha và size cũ của cha.
+We select the larger root as parent and log the child root, parent root, and old size of the parent.
 
-### 7.2. Bất biến sau union
+### 7.2. Post-Union Invariant
 
-Sau khi gắn B dưới A:
+After attaching B under A:
 
-- B không còn là root.
-- A đại diện cho hợp của hai thành phần.
-- size[A] bằng size cũ của A cộng size[B].
-- Số root giảm đúng một.
-- Các phần tử trong mỗi thành phần không thay đổi membership.
+- B is no longer a root.
+- A represents the union of the two components.
+- size[A] equals A's old size plus size[B].
+- Number of roots decreases by exactly one.
+- Membership of elements in each component is preserved.
 
-Một union thành công do đó tạo ra đúng một bản ghi có đủ thông tin để đảo ngược thay đổi.
+A successful union therefore creates exactly one record containing enough information to reverse the change.
 
-### 7.3. Đảo ngược bản ghi
+### 7.3. Reversing a Record
 
-Khi rollback:
+During rollback:
 
-- Đặt parent[B] = B để B trở lại root.
-- Khôi phục size[A] về giá trị trước union.
-- Tăng component_count thêm một.
+- Set parent[B] = B so B becomes a root again.
+- Restore size[A] to its pre-union value.
+- Increment component_count by one.
 
-Size[B] không cần ghi vào lịch sử vì thao tác union không sửa size của root bị gắn xuống. Nếu có những union sau đó tác động tới A hoặc B, chúng được undo trước do thứ tự LIFO; vì thế khi xử lý bản ghi của union cũ, các giá trị phụ thuộc đã trở về đúng trạng thái.
+size[B] does not need to be logged because union never modifies the attached root's size. If later unions touched A or B, they are undone first due to LIFO order; thus when processing an older union's record, dependent values have already returned to their proper state.
 
-### 7.4. Chứng minh theo quy nạp trên số bản ghi bị undo
+### 7.4. Proof by Induction on the Number of Undone Records
 
-- Nếu không có bản ghi nào cần undo, trạng thái hiện tại chính là trạng thái tại snapshot.
-- Giả sử undo được t−1 bản ghi cuối. Bản ghi thứ t cần đảo ngược là union thành công gần nhất còn lại.
-- Các union xảy ra sau nó đã được hoàn tác, nên hai root và size cũ trong bản ghi lại có đúng ý nghĩa.
-- Ba cập nhật parent, size và component_count khôi phục trạng thái ngay trước union đó.
+- If zero records need undoing, current state is already the state at the snapshot.
+- Suppose the last t−1 records are undone properly. The t-th record to reverse is the most recent remaining successful union.
+- Unions occurring after it have already been undone, so the two roots and old size in the record again have their exact pre-union meanings.
+- The three updates to parent, size, and component_count restore the state right before that union.
 
-Do đó, sau khi undo t bản ghi, DSU trở về chính xác trạng thái tại thời điểm lịch sử có độ dài snapshot.
+Hence after undoing t records, DSU returns to the exact state when history had length `snapshot`.
 
-## 8. Độ phức tạp của rollback DSU
+## 8. Complexity of Rollback DSU
 
-Gọi n là số phần tử, u là số union thành công hiện đang có trong lịch sử, và t là số union cần hoàn tác.
+Let n be the number of elements, u be the number of successful unions currently in history, and t be the number of unions to undo.
 
-| Thao tác | Độ phức tạp | Giải thích |
+| Operation | Complexity | Explanation |
 | --- | --- | --- |
-| Khởi tạo | O(n) | Tạo parent và size |
-| Find | O(log n) worst-case | Union by size giới hạn chiều cao |
-| Union | O(log n) worst-case | Hai find và một bản ghi O(1) |
-| Connected | O(log n) worst-case | Hai lần find |
-| Snapshot | O(1) | Trả độ dài history |
-| Rollback | O(t) | Mỗi bản ghi được pop và khôi phục O(1) |
-| Bộ nhớ DSU | O(n + u) | Mảng và lịch sử union chưa hoàn tác |
+| Initialization | O(n) | Create parent and size |
+| Find | O(log n) worst-case | Union by size bounds height |
+| Union | O(log n) worst-case | Two finds and one O(1) log entry |
+| Connected | O(log n) worst-case | Two finds |
+| Snapshot | O(1) | Return history length |
+| Rollback | O(t) | Each record popped and restored in O(1) |
+| DSU space | O(n + u) | Arrays plus un-undone union history |
 
-### 8.1. Vì sao find là O(log n) dù không nén đường đi?
+### 8.1. Why Is Find O(log n) Without Path Compression?
 
-Union by size bảo đảm mỗi khi một nút trở thành con của root khác, kích thước thành phần chứa nút ít nhất tăng gấp đôi. Một nút không thể nằm trong thành phần lớn hơn n phần tử, nên độ sâu của nó tối đa O(log n).
+Union by size ensures that whenever a node becomes a child of another root, the size of the component containing it at least doubles. A node cannot belong to a component larger than n elements, so its depth is at most O(log n).
 
-Find đi theo một đường từ nút tới root; đường dài tối đa O(log n).
+Find walks a path from the node to the root; path length is at most O(log n).
 
-### 8.2. Rollback O(t), không phải O(log n)
+### 8.2. Rollback Is O(t), Not O(log n)
 
-Mỗi union thành công chỉ ghi một bản ghi. Undo một bản ghi chỉ cần một số phép gán và phép cộng/trừ, tức O(1). Nếu có t union cần undo, tổng chi phí là O(t).
+Each successful union logs one record. Undoing one record takes a few assignments and an addition/subtraction, i.e., O(1). If t unions must be undone, total cost is O(t).
 
-Không thể kỳ vọng rollback về một checkpoint cũ mà không xử lý các thay đổi nằm sau checkpoint; phải pop các bản ghi đó theo thứ tự ngược.
+You cannot expect to roll back to an old checkpoint without processing changes after that checkpoint; those records must be popped in reverse order.
 
-### 8.3. Bộ nhớ lịch sử phụ thuộc nhánh hiện tại
+### 8.3. History Space Depends on the Current Branch
 
-History chỉ giữ các union chưa bị hoàn tác. Khi rollback, các bản ghi đã pop được giải phóng khỏi stack. Nếu một nhánh thực hiện nhiều union rồi rollback, nhánh tiếp theo có thể tái sử dụng dung lượng lịch sử.
+History only keeps unions not yet undone. When rolling back, popped records are removed from the stack. If one branch performs many unions and then rolls back, the next branch can reuse that history capacity.
 
-Trong DFS trên segment tree thời gian, history thường chứa các union đang có hiệu lực trên đường từ gốc segment tree tới nút hiện tại, không phải tất cả union từng được thử trong toàn bộ quá trình.
+In a DFS over a time segment tree, history typically holds only the unions active along the path from the segment tree root to the current node, not all unions ever attempted during the entire run.
 
-## 9. Ứng dụng: truy vấn liên thông có thêm và xóa cạnh
+## 9. Application: Connectivity Queries with Edge Additions and Deletions
 
-### 9.1. Bài toán dynamic connectivity
+### 9.1. The Dynamic Connectivity Problem
 
-Cho đồ thị vô hướng có n đỉnh. Theo thời gian, hệ thống nhận các sự kiện:
+Given an undirected graph with n vertices, over time the system receives events:
 
-- Thêm cạnh (u, v).
-- Xóa một cạnh đã thêm.
-- Hỏi u và v có còn liên thông không.
+- Add edge (u, v).
+- Delete a previously added edge.
+- Query whether u and v are still connected.
 
-DSU thông thường xử lý tốt thao tác thêm cạnh, nhưng không xử lý trực tiếp thao tác xóa cạnh. Rollback DSU giúp giải quyết phiên bản **ngoại tuyến** của bài toán: ta biết trước toàn bộ chuỗi sự kiện/truy vấn, nên có thể xác định khoảng thời gian mỗi cạnh tồn tại.
+Standard DSU handles edge additions well, but does not directly handle edge deletions. Rollback DSU solves the **offline** version of the problem: the entire event/query sequence is known upfront, so we can determine each edge's active time interval.
 
-### 9.2. Khoảng hoạt động của một cạnh
+### 9.2. Active Interval of an Edge
 
-Giả sử cạnh e được thêm tại thời điểm l và bị xóa tại thời điểm r. Ta nói cạnh hoạt động trên khoảng nửa mở:
+Suppose edge e is added at time l and deleted at time r. We say the edge is active on the half-open interval:
 
 \[
 [l,r).
 \]
 
-Nó có mặt ở các trạng thái thời gian l, l+1, ..., r−1 và không có mặt từ r trở đi.
+It is present in states at times l, l+1, ..., r−1, and absent from r onward.
 
-Nếu cạnh không bị xóa trong dòng thời gian, khoảng hoạt động kết thúc ở Q, với Q là số mốc truy vấn.
+If the edge is never deleted within the timeline, its active interval ends at Q, where Q is the number of query timestamps.
 
-Dùng khoảng nửa mở giúp xử lý biên rõ ràng: một cạnh được xóa ở thời điểm r không còn được dùng cho truy vấn tại r nếu trạng thái truy vấn được định nghĩa sau khi xử lý sự kiện xóa ở thời điểm đó.
+Using half-open intervals makes boundaries clean: an edge deleted at time r is no longer used for a query at r if query state is defined after processing the deletion event at that time.
 
-### 9.3. Ví dụ dòng thời gian
+### 9.3. Timeline Example
 
-Giả sử các trạng thái sau mỗi sự kiện:
+Suppose states are observed after each event:
 
 ~~~text
 t=0: add(A, B)
@@ -592,42 +592,42 @@ t=4: remove(A, B)
 t=5: query(A, C)       -> disconnected
 ~~~
 
-Theo các mốc truy vấn sau khi xử lý cập nhật:
+According to query timestamps after processing updates:
 
-- Cạnh A—B hoạt động ở các thời điểm 1, 2, 3, tức [1, 4).
-- Cạnh B—C hoạt động ở các thời điểm 3, 4, 5, tức [3, 6).
+- Edge A—B is active at times 1, 2, 3, i.e. [1, 4).
+- Edge B—C is active at times 3, 4, 5, i.e. [3, 6).
 
-Tại t=1 chỉ A—B tồn tại; tại t=3 cả hai cạnh tồn tại; tại t=5 chỉ B—C còn tồn tại.
+At t=1 only A—B exists; at t=3 both edges exist; at t=5 only B—C remains.
 
-### 9.4. Vì sao không thể chỉ gọi union rồi rollback khi xóa?
+### 9.4. Why Can't We Just Call Union and Roll Back on Deletion?
 
-Nếu xử lý trực tuyến, thao tác remove có thể xảy ra trước nhiều thao tác union khác. Một union về sau có thể phụ thuộc vào thành phần được tạo bởi nhiều cạnh. Không có một phép undo đơn giản cho đúng cạnh bị xóa nếu những union sau đã chồng lên trạng thái đó.
+In an online sequence, a remove operation may target an edge added before many other unions. Later unions may depend on components built by multiple edges. There is no simple undo for just the deleted edge if later unions have layered on top of that state.
 
-Ý tưởng ngoại tuyến là tổ chức các cạnh theo khoảng thời gian hoạt động, rồi duyệt những khoảng thời gian theo thứ tự phân cấp. Snapshot/rollback bảo đảm mỗi nhánh chỉ thấy những cạnh đang hoạt động trên nhánh đó.
+The offline idea organizes edges by their active time intervals, then traverses those intervals hierarchically. Snapshot/rollback ensures each branch sees only the edges active along that branch.
 
-## 10. Segment tree trên trục thời gian
+## 10. Segment Tree Over the Time Axis
 
-### 10.1. Phân rã một khoảng thành các nút
+### 10.1. Decomposing an Interval into Nodes
 
-Xây một segment tree trên các mốc thời gian 0 đến Q−1. Mỗi nút đại diện một đoạn thời gian liên tiếp.
+Build a segment tree over timestamps 0 to Q−1. Each node represents a contiguous time segment.
 
-Một khoảng hoạt động [l, r) có thể được phân rã thành O(1 + log Q) đoạn segment tree không giao nhau. Lưu cạnh vào các nút đại diện những đoạn đó.
+An active interval [l, r) can be decomposed into O(1 + log Q) disjoint segment tree segments. Store the edge at the nodes representing those segments.
 
-Khi DFS từ gốc xuống một lá thời gian t:
+When DFS walks from the root down to a time leaf t:
 
-- Các cạnh lưu ở nút gốc đang hoạt động trên toàn bộ dòng thời gian.
-- Các cạnh lưu ở nút con đang hoạt động trên đoạn con tương ứng.
-- Tập cạnh trên đường từ gốc tới lá t chính là tập cạnh hoạt động tại thời điểm t.
+- Edges stored at the root are active across the entire timeline.
+- Edges stored at child nodes are active over the corresponding sub-segments.
+- The set of edges along the path from root to leaf t is exactly the set of edges active at time t.
 
-### 10.2. DFS kết hợp snapshot và rollback
+### 10.2. DFS Combined with Snapshot and Rollback
 
-Tại mỗi nút segment tree:
+At each segment tree node:
 
-1. Lấy snapshot DSU.
-2. Union tất cả cạnh lưu ở nút hiện tại.
-3. Nếu là lá thời gian, trả lời các truy vấn tại thời điểm đó.
-4. Nếu không, DFS hai con.
-5. Rollback về snapshot trước khi rời nút.
+1. Take a DSU snapshot.
+2. Union all edges stored at the current node.
+3. If it is a time leaf, answer queries at that timestamp.
+4. Otherwise, DFS both children.
+5. Roll back to the snapshot before leaving the node.
 
 ~~~text
 DFS(node, interval):
@@ -636,8 +636,8 @@ DFS(node, interval):
     for each edge in node.edges:
         dsu.union(edge.u, edge.v)
 
-    if node là lá thời gian:
-        trả lời truy vấn tại thời điểm này
+    if node is a time leaf:
+        answer queries at this timestamp
     else:
         DFS(node.left)
         DFS(node.right)
@@ -645,9 +645,9 @@ DFS(node, interval):
     dsu.rollback(checkpoint)
 ~~~
 
-Khi DFS đi từ nhánh trái sang nhánh phải, các cạnh chỉ hoạt động ở nhánh trái đã được rollback. Nhánh phải bắt đầu từ trạng thái cha chung, nên không bị nhiễm các cạnh của nhánh trái.
+When DFS moves from the left branch to the right branch, edges active only in the left branch have already been rolled back. The right branch starts from the common parent state, avoiding contamination from the left branch's edges.
 
-### 10.3. Minh họa cây thời gian
+### 10.3. Visualizing the Time Tree
 
 ~~~text
                   [0, 8)
@@ -656,13 +656,13 @@ Khi DFS đi từ nhánh trái sang nhánh phải, các cạnh chỉ hoạt độ
              /   \      /   \
           [0,2) [2,4) [4,6) [6,8)
 
-Mỗi cạnh được đặt ở các đoạn phủ chính xác khoảng hoạt động.
-DFS áp dụng cạnh khi vào nút, rồi rollback khi rời nút.
+Each edge is placed at segments covering its exact active interval.
+DFS applies edges on entry, then rolls back on exit.
 ~~~
 
-Một cạnh có thể được lưu ở một số nút segment tree, nhưng trên bất kỳ đường từ gốc tới một lá, nó chỉ được áp dụng đúng một lần nếu phân rã khoảng là chuẩn.
+An edge may be stored at several segment tree nodes, yet along any root-to-leaf path it is applied at most once when interval decomposition is standard.
 
-## 11. Giả mã giải dynamic connectivity offline
+## 11. Pseudocode for Offline Dynamic Connectivity
 
 ~~~text
 BUILD_SEGMENT_TREE(Q)
@@ -687,50 +687,50 @@ DFS(node, left, right):
     dsu.rollback(checkpoint)
 ~~~
 
-Đây là thuật toán ngoại tuyến: các khoảng hoạt động và truy vấn phải được biết trước để xây segment tree. Khi trả lời truy vấn ở lá, DSU đang chứa chính xác các cạnh có hiệu lực tại thời điểm đó.
+This is an offline algorithm: active intervals and queries must be known beforehand to build the segment tree. When answering queries at a leaf, the DSU holds the exact edges active at that timestamp.
 
-### 11.1. Ví dụ đầu vào theo khoảng
+### 11.1. Interval Input Example
 
-Giả sử có 6 mốc truy vấn và ba đỉnh 0, 1, 2:
+Suppose there are 6 query timestamps and three vertices 0, 1, 2:
 
 ~~~text
-Cạnh 0--1 hoạt động [1, 4)
-Cạnh 1--2 hoạt động [3, 6)
+Edge 0--1 active on [1, 4)
+Edge 1--2 active on [3, 6)
 
-Truy vấn:
+Queries:
 time 1: connected(0, 1) -> True
 time 3: connected(0, 2) -> True
 time 5: connected(0, 2) -> False
 ~~~
 
-Tại thời điểm 5, cạnh 0—1 đã hết hiệu lực; chỉ còn 1—2. DSU trong lá thời gian 5 sẽ chỉ chứa cạnh 1—2, nên trả False.
+At time 5, edge 0—1 has expired; only 1—2 remains. The DSU at time leaf 5 contains only edge 1—2, so it returns False.
 
-## 12. Ví dụ code segment tree theo thời gian
+## 12. Time Segment Tree Code Example
 
-Đoạn code dưới đây nhận:
+The code below takes:
 
-- n: số đỉnh.
-- q: số mốc truy vấn.
-- edge_intervals: danh sách (left, right, u, v) với khoảng hoạt động nửa mở.
-- queries: danh sách (time, u, v, query_id).
+- n: number of vertices.
+- q: number of query timestamps.
+- edge_intervals: list of (left, right, u, v) with half-open active intervals.
+- queries: list of (time, u, v, query_id).
 
-Hàm giả định lớp RollbackDSU ở mục 6 đã được định nghĩa.
+The function assumes the `RollbackDSU` class from section 6 is already defined.
 
 ~~~python
 def offline_connectivity(n, q, edge_intervals, queries):
     if q < 0:
-        raise ValueError("q phải không âm")
+        raise ValueError("q must be non-negative")
 
     edge_intervals = list(edge_intervals)
     queries = list(queries)
 
     for left, right, u, v in edge_intervals:
         if not 0 <= left <= right <= q:
-            raise ValueError("khoảng hoạt động không hợp lệ")
+            raise ValueError("invalid active interval")
 
     if q == 0:
         if queries:
-            raise ValueError("không có mốc thời gian để truy vấn")
+            raise ValueError("no timestamps available to query")
         return {}
 
     tree = [[] for _ in range(4 * q)]
@@ -758,7 +758,7 @@ def offline_connectivity(n, q, edge_intervals, queries):
 
     for time, u, v, query_id in queries:
         if not 0 <= time < q:
-            raise ValueError("thời điểm truy vấn ngoài miền")
+            raise ValueError("query time out of range")
         queries_at[time].append((u, v, query_id))
 
     dsu = RollbackDSU(n)
@@ -784,12 +784,12 @@ def offline_connectivity(n, q, edge_intervals, queries):
     return answers
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 intervals = [
-    (1, 4, 0, 1),  # Cạnh 0--1 hoạt động ở thời điểm 1, 2, 3.
-    (3, 6, 1, 2),  # Cạnh 1--2 hoạt động ở thời điểm 3, 4, 5.
+    (1, 4, 0, 1),  # Edge 0--1 active at times 1, 2, 3.
+    (3, 6, 1, 2),  # Edge 1--2 active at times 3, 4, 5.
 ]
 
 queries = [
@@ -807,244 +807,244 @@ assert answers == {
 }
 ~~~
 
-Đây là minh họa thuật toán. Một ứng dụng thực tế còn phải chuyển chuỗi sự kiện add/remove thành các khoảng hoạt động chính xác, xử lý nhiều lần thêm cùng một cạnh, ID cạnh song song và quy tắc thời điểm truy vấn nhìn thấy cập nhật.
+This illustrates the algorithm. A production application must also convert add/remove event streams into exact active intervals, handle repeated additions of the same edge, parallel edge IDs, and rules for when queries observe updates.
 
-## 13. Phân tích độ phức tạp của dynamic connectivity offline
+## 13. Complexity Analysis of Offline Dynamic Connectivity
 
-Gọi:
+Let:
 
-- n: số đỉnh.
-- Q: số mốc thời gian.
-- M: số khoảng hoạt động của cạnh.
-- R: số truy vấn liên thông.
-- O(1 + log Q): số nút segment tree dùng để biểu diễn một khoảng hoạt động.
+- n: number of vertices.
+- Q: number of timestamps.
+- M: number of edge active intervals.
+- R: number of connectivity queries.
+- O(1 + log Q): number of segment tree nodes used to represent one active interval.
 
-### 13.1. Số lần thêm cạnh vào segment tree
+### 13.1. Edge Additions into the Segment Tree
 
-Mỗi khoảng [l, r) được phân rã thành O(log Q) đoạn segment tree. Tổng số bản ghi cạnh lưu trong các nút là:
+Each interval [l, r) is decomposed into O(log Q) segment tree segments. Total edge records stored across nodes is:
 
 \[
 O(M(1+\log Q)).
 \]
 
-### 13.2. Chi phí DSU
+### 13.2. DSU Cost
 
-Mỗi bản ghi cạnh trong segment tree được áp dụng một lần trong DFS. Rollback DSU dùng union by size không nén đường đi:
+Each edge record in the segment tree is applied once during DFS. Rollback DSU uses union by size without path compression:
 
-- Một union: O(log n) worst-case.
-- Một connected query: O(log n) worst-case.
-- Undo một union thành công: O(1).
+- One union: O(log n) worst-case.
+- One connected query: O(log n) worst-case.
+- Undoing one successful union: O(1).
 
-Vì vậy phần xử lý cạnh tốn:
+Thus edge processing takes:
 
 \[
 O(M(1+\log Q)\log n).
 \]
 
-Các truy vấn tốn:
+Queries take:
 
 \[
 O(R\log n).
 \]
 
-### 13.3. Tổng thời gian và bộ nhớ
+### 13.3. Total Time and Space
 
-Tổng thời gian:
+Total time:
 
 \[
 O((M(1+\log Q)+R)\log n+Q).
 \]
 
-Bộ nhớ segment tree lưu cạnh là O(M(1 + log Q) + Q); DSU dùng O(n) cho parent/size và tối đa O(n) union thành công trên một trạng thái hiện hành vì một rừng n đỉnh có tối đa n−1 cạnh hợp nhất. Tổng bộ nhớ có bậc:
+Segment tree space storing edges is O(M(1 + log Q) + Q); DSU uses O(n) for parent/size and at most O(n) successful unions on an active state because an n-vertex forest has at most n−1 merging edges. Total space is of order:
 
 \[
 O(M(1+\log Q)+Q+n).
 \]
 
-Các cận trên bỏ qua chi phí đọc/ghi đầu vào và lưu kết quả R truy vấn; nếu giữ toàn bộ câu trả lời trong dictionary, phần output cần thêm O(R).
+These upper bounds exclude input/output parsing and storing R query results; if keeping all answers in a dictionary, output takes an extra O(R).
 
-## 14. Rollback DSU khác persistent DSU thế nào?
+## 14. How Does Rollback DSU Differ from Persistent DSU?
 
-Hai khái niệm đều liên quan đến nhiều trạng thái, nhưng semantics khác nhau.
+Both concepts relate to multiple states, yet their semantics differ.
 
-| Tiêu chí | Rollback DSU | Persistent DSU |
+| Criterion | Rollback DSU | Persistent DSU |
 | --- | --- | --- |
-| Trạng thái | Một trạng thái mutable hiện tại | Nhiều phiên bản được giữ lại |
-| Cách quay lại | Undo các thay đổi theo LIFO | Truy cập trực tiếp phiên bản cũ |
-| Phân nhánh | Thực hiện nhánh, rollback rồi thử nhánh khác | Có thể giữ nhiều nhánh đồng thời |
-| Lịch sử | Stack thay đổi | Cấu trúc phiên bản/persistent nodes |
-| Bộ nhớ | Chủ yếu thay đổi chưa rollback | Có thể tăng theo số phiên bản và cập nhật |
-| Ứng dụng điển hình | DFS backtracking, segment tree theo thời gian | Truy vấn nhiều phiên bản lịch sử |
+| State | One mutable current state | Multiple versions retained |
+| How to revert | Undo changes in LIFO order | Directly access old versions |
+| Branching | Execute branch, roll back, then try another | Can hold multiple branches simultaneously |
+| History | Change stack | Versioned structure / persistent nodes |
+| Space | Mainly un-rolled-back changes | Can grow with versions and updates |
+| Typical applications | DFS backtracking, segment tree over time | Querying many historical versions |
 
-Rollback DSU không giữ đồng thời mọi trạng thái. Khi rollback, các thay đổi của nhánh vừa đi qua bị loại khỏi trạng thái hiện tại. Persistent DSU cần biểu diễn sao cho cập nhật tạo phiên bản mới mà phiên bản cũ vẫn truy cập được; đây là một thiết kế khác.
+Rollback DSU does not hold all states simultaneously. Upon rollback, changes from the traversed branch are removed from current state. Persistent DSU requires a representation where updates create new versions while old versions remain accessible; that is a different design.
 
-## 15. Những giới hạn của rollback DSU
+## 15. Limitations of Rollback DSU
 
-### 15.1. Rollback không phải xóa cạnh trực tuyến tùy ý
+### 15.1. Rollback Is Not Arbitrary Online Edge Deletion
 
-Rollback chỉ quay về một checkpoint theo thứ tự LIFO. Nó không nhận một cạnh bất kỳ rồi xóa riêng ảnh hưởng của cạnh đó khỏi trạng thái hiện tại.
+Rollback only reverts to a checkpoint in LIFO order. It cannot take an arbitrary edge and remove that single edge's effect from current state.
 
-Để xử lý add/remove đã biết trước, ta chuyển mỗi cạnh thành khoảng hoạt động và dùng segment tree theo thời gian. Nếu cần trả lời cập nhật tùy ý ngay khi chúng đến mà không biết tương lai, cần cấu trúc dynamic connectivity trực tuyến chuyên biệt.
+To handle pre-known add/remove sequences, convert each edge to an active interval and use a segment tree over time. To respond immediately to arbitrary online updates without knowing the future, specialized online dynamic connectivity structures are required.
 
-### 15.2. Không có path compression trong biến thể phổ biến
+### 15.2. No Path Compression in the Common Variant
 
-Find O(log n) thay vì O(α(n)) khấu hao. Với phần lớn bài toán dùng segment tree theo thời gian, cận logarithmic này đủ tốt và đổi lại history gọn.
+Find is O(log n) instead of O(α(n)) amortized. For most problems using a segment tree over time, this logarithmic bound is sufficient and keeps history compact.
 
-### 15.3. Thứ tự rollback bắt buộc là LIFO
+### 15.3. Rollback Order Must Be LIFO
 
-Không thể undo union cũ trước union mới hơn nếu các thao tác sau phụ thuộc vào nó. Muốn rollback một nhánh, phải khôi phục snapshot tương ứng và loại bỏ toàn bộ thay đổi nằm sau mốc đó.
+You cannot undo an older union before a newer union if later operations depend on it. To roll back a branch, restore the corresponding snapshot and discard all changes after that checkpoint.
 
-### 15.4. Chỉ quản lý quan hệ tương đương
+### 15.4. Only Manages Equivalence Relations
 
-Rollback DSU vẫn chỉ trả lời hai phần tử có cùng thành phần hay không. Nó không lưu đường đi cụ thể, khoảng cách, danh sách cạnh hay reachability có hướng.
+Rollback DSU still only answers whether two elements belong to the same component. It does not store concrete paths, distances, edge lists, or directed reachability.
 
-### 15.5. Metadata bổ sung cũng phải được ghi log
+### 15.5. Extra Metadata Must Also Be Logged
 
-Nếu mỗi thành phần có thêm tổng trọng số, min/max, parity hoặc một thuộc tính khác, union có thể sửa các trường metadata ở root. Mọi trường bị thay đổi phải có giá trị cũ trong history để rollback khôi phục đầy đủ.
+If each component carries extra total weight, min/max, parity, or another property, union may modify metadata fields at the root. Every modified field must have its old value saved in history so rollback restores completely.
 
-Một quy tắc an toàn là: **mọi mutation có ảnh hưởng đến trạng thái quan sát được đều phải được ghi lại**. Nếu quên một trường, parent có thể đúng nhưng metadata sau rollback vẫn sai.
+A safe rule is: **every mutation affecting observable state must be logged**. Forgetting one field can leave parent accurate while metadata after rollback is wrong.
 
-## 16. Những lỗi thường gặp khi cài đặt
+## 16. Common Implementation Mistakes
 
-**Lỗi 1 — Dùng path compression mà không ghi log.** Find làm thay đổi parent; rollback sẽ không khôi phục được trạng thái trước đó.
+**Mistake 1 — Using path compression without logging.** Find mutates parent; rollback will fail to restore earlier state.
 
-**Lỗi 2 — Nghĩ rollback DSU không cần union by size.** Nếu không nén đường đi, union by size giữ chiều cao O(log n); nếu bỏ cả hai tối ưu, find có thể O(n).
+**Mistake 2 — Thinking rollback DSU does not need union by size.** Without path compression, union by size keeps height O(log n); dropping both optimizations can make find O(n).
 
-**Lỗi 3 — Ghi log cả trạng thái toàn bộ mảng cho mỗi union.** Không cần thiết; union by size chỉ thay đổi một parent và size của một root cùng component count.
+**Mistake 3 — Logging the entire array state for every union.** Unnecessary; union by size modifies only one parent, one root's size, and component count.
 
-**Lỗi 4 — Không lưu size cũ của root cha.** Khi undo, không thể khôi phục chính xác kích thước thành phần.
+**Mistake 4 — Not saving the parent root's old size.** When undoing, component size cannot be restored accurately.
 
-**Lỗi 5 — Undo theo thứ tự xuôi.** Phải pop history từ cuối về snapshot vì union sau có thể phụ thuộc union trước.
+**Mistake 5 — Undoing in forward order.** Pop history from the end back to the snapshot because later unions may depend on earlier unions.
 
-**Lỗi 6 — Quên tăng component count khi rollback.** Mỗi union thành công làm giảm một thành phần; undo phải tăng lại một.
+**Mistake 6 — Forgetting to increment component count on rollback.** Each successful union decreases components by one; undo must increment it back by one.
 
-**Lỗi 7 — Ghi history khi union hai phần tử đã cùng nhóm nhưng không xử lý nhất quán.** Có thể ghi marker no-op nếu muốn đếm từng lời gọi; nếu snapshot là history length của union thành công, bỏ qua no-op cũng đúng. Không trộn lẫn hai semantics.
+**Mistake 7 — Logging history on same-group unions inconsistently.** You may push a no-op marker if counting calls; if snapshots are history length of successful unions, skipping no-ops is also valid. Never mix both semantics.
 
-**Lỗi 8 — Dùng snapshot như ID phiên bản vĩnh viễn.** Snapshot chỉ là độ dài tiền tố history hiện tại; sau khi rollback và rẽ nhánh, giá trị số cũ có thể đại diện một trạng thái khác.
+**Mistake 8 — Treating snapshots as permanent version IDs.** A snapshot is only the length of the current history prefix; after rolling back and branching, old numbers can represent different states.
 
-**Lỗi 9 — Xóa cạnh trực tiếp bằng rollback gần nhất.** Union gần nhất có thể không tương ứng cạnh cần xóa; phải dùng khoảng thời gian hoặc thuật toán dynamic connectivity thích hợp.
+**Mistake 9 — Deleting an edge directly by rolling back the latest union.** The latest union may not correspond to the edge being deleted; use active intervals or an appropriate dynamic connectivity algorithm.
 
-**Lỗi 10 — Sai quy ước biên khoảng hoạt động.** Phải xác định cạnh có hiệu lực tại thời điểm query nào; dùng khoảng nửa mở [l,r) giúp tránh tính cả thời điểm đã xóa.
+**Mistake 10 — Wrong active-interval boundary convention.** Define clearly which query timestamps see an edge; half-open intervals [l,r) avoid including the deletion timestamp.
 
-**Lỗi 11 — Không rollback sau khi duyệt một nhánh segment tree.** Cạnh của nhánh trái có thể rò sang nhánh phải và làm truy vấn sai.
+**Mistake 11 — Forgetting to roll back after traversing a segment tree branch.** Edges from the left branch can leak into the right branch and corrupt queries.
 
-**Lỗi 12 — Ghi metadata mà quên lưu giá trị cũ.** Tất cả trường bị union thay đổi phải được phục hồi khi undo.
+**Mistake 12 — Writing metadata while forgetting to save old values.** All fields modified by union must be restored on undo.
 
-**Lỗi 13 — Nghĩ rollback DSU giải quyết dynamic connectivity online.** Phương pháp segment tree theo thời gian cần biết trước các khoảng hoạt động; bài toán online cần cấu trúc khác.
+**Mistake 13 — Thinking rollback DSU solves online dynamic connectivity.** The time segment tree method requires knowing active intervals upfront; online problems require different structures.
 
-**Lỗi 14 — Nhầm rollback với persistence.** Rollback bỏ trạng thái nhánh cũ khỏi trạng thái hiện tại; persistence giữ nhiều phiên bản để truy cập độc lập.
+**Mistake 14 — Confusing rollback with persistence.** Rollback removes the old branch's state from current state; persistence keeps multiple versions independently accessible.
 
-## 17. Bài tập vận dụng có đáp án
+## 17. Practice Exercises with Answers
 
-Dùng DSU có 5 phần tử, ban đầu mỗi phần tử là một nhóm đơn. Lịch sử chỉ ghi union thành công.
+Use a DSU with 5 elements, initially each a singleton group. History logs only successful unions.
 
-### Bài 1 — Snapshot ban đầu
+### Exercise 1 — Initial Snapshot
 
-Ngay sau khởi tạo, snapshot() trả về bao nhiêu?
+Immediately after initialization, what does snapshot() return?
 
-**Đáp án:** 0 vì history chưa có bản ghi.
+**Answer:** 0 because history has no records yet.
 
-### Bài 2 — Union thành công
+### Exercise 2 — Successful Union
 
-Gọi union(0,1), sau đó snapshot. Lịch sử có bao nhiêu bản ghi?
+Call union(0,1), then snapshot. How many records are in history?
 
-**Đáp án:** 1. Một union thành công tạo một bản ghi hoàn tác.
+**Answer:** 1. One successful union creates one undo record.
 
-### Bài 3 — Union no-op
+### Exercise 3 — No-Op Union
 
-Sau union(0,1), gọi union(1,0). History có tăng không?
+After union(0,1), call union(1,0). Does history grow?
 
-**Đáp án:** Không. Hai phần tử đã cùng root nên không có trạng thái thay đổi.
+**Answer:** No. Both elements already share the same root so no state changed.
 
-### Bài 4 — Rollback một bước
+### Exercise 4 — Single-Step Rollback
 
-Thực hiện union(0,1), lấy snapshot s1; tiếp tục union(1,2), rồi rollback(s1). Các cặp nào còn liên thông?
+Execute union(0,1), take snapshot s1; then union(1,2), then rollback(s1). Which pairs remain connected?
 
-**Đáp án:** 0 và 1 vẫn liên thông; 2 trở lại nhóm riêng.
+**Answer:** 0 and 1 remain connected; 2 returns to its own singleton group.
 
-### Bài 5 — Snapshot lồng nhau
+### Exercise 5 — Nested Snapshots
 
-Lấy base, union(0,1), lấy inner, union(1,2), rollback(inner). Trạng thái nào được giữ?
+Take base, union(0,1), take inner, union(1,2), rollback(inner). Which state is preserved?
 
-**Đáp án:** Nhóm {0,1} được giữ; 2 trở lại nhóm riêng.
+**Answer:** Group {0,1} is preserved; 2 returns to its own singleton group.
 
-### Bài 6 — Vì sao không nén đường đi?
+### Exercise 6 — Why Omit Path Compression?
 
-Find trong rollback DSU không nén đường đi để bảo đảm tính chất nào?
+What property does omitting path compression in rollback DSU find guarantee?
 
-**Đáp án:** Find không sửa parent và không tạo thay đổi cần ghi log; history chỉ cần ghi những thay đổi do union.
+**Answer:** Find does not modify parent and creates no changes needing logging; history only needs to record union changes.
 
-### Bài 7 — Union by size
+### Exercise 7 — Union by Size
 
-Vì sao union by size giới hạn chiều cao O(log n) ngay cả khi không path compression?
+Why does union by size bound height to O(log n) even without path compression?
 
-**Đáp án:** Mỗi lần một nút tăng độ sâu, kích thước thành phần chứa nó ít nhất gấp đôi; kích thước tối đa n nên chỉ có O(log n) lần tăng độ sâu.
+**Answer:** Each time a node increases in depth, its component size at least doubles; size is at most n so depth increases occur at most O(log n) times.
 
-### Bài 8 — Chi phí rollback
+### Exercise 8 — Rollback Cost
 
-Nếu có t union thành công sau snapshot, rollback về snapshot tốn bao nhiêu?
+If there are t successful unions after a snapshot, how much does rolling back to the snapshot cost?
 
-**Đáp án:** O(t), vì mỗi bản ghi được pop và khôi phục trong O(1).
+**Answer:** O(t), because each record is popped and restored in O(1).
 
-### Bài 9 — Tại sao phải LIFO?
+### Exercise 9 — Why LIFO?
 
-Nếu union B dưới A, sau đó hợp nhất thành phần A với C, tại sao phải undo union thứ hai trước?
+If B is unioned under A, and then A's component is merged with C, why must the second union be undone first?
 
-**Đáp án:** Vì union sau có thể thay đổi root hoặc size liên quan tới union trước. Undo theo thứ tự ngược khôi phục đúng tiền trạng thái của từng bản ghi.
+**Answer:** Because the later union may alter the root or size related to the earlier union. Undoing in reverse order restores each record's exact prior state.
 
-### Bài 10 — Cạnh hoạt động theo thời gian
+### Exercise 10 — Edge Active Over Time
 
-Một cạnh được thêm trước mốc truy vấn 2 và bị xóa sau mốc truy vấn 5. Nếu dùng khoảng nửa mở trên các mốc query, khoảng hoạt động là gì?
+An edge is added before query timestamp 2 and deleted after query timestamp 5. Using half-open intervals over query timestamps, what is the active interval?
 
-**Đáp án:** [2,6) nếu cạnh có mặt tại các mốc 2, 3, 4, 5 và không còn ở mốc 6. Phải xác định rõ thời điểm query quan sát cập nhật.
+**Answer:** [2,6) if the edge is present at timestamps 2, 3, 4, 5 and absent at timestamp 6. Clarify exact query observation timing.
 
-### Bài 11 — Segment tree theo thời gian
+### Exercise 11 — Segment Tree Over Time
 
-Vì sao một khoảng hoạt động được lưu ở O(log Q) nút segment tree?
+Why is an active interval stored in O(log Q) segment tree nodes?
 
-**Đáp án:** Một đoạn liên tiếp có thể được phân rã thành O(1 + log Q) đoạn chuẩn không giao nhau trong segment tree.
+**Answer:** A contiguous segment can be decomposed into O(1 + log Q) standard disjoint segments in the segment tree.
 
-### Bài 12 — Rollback giữa hai nhánh
+### Exercise 12 — Rollback Between Two Branches
 
-Khi DFS xong nhánh trái của segment tree, tại sao phải rollback trước khi DFS nhánh phải?
+After finishing DFS on the left branch of the segment tree, why must we roll back before DFS on the right branch?
 
-**Đáp án:** Để các cạnh chỉ hoạt động trong nhánh trái không ảnh hưởng tới truy vấn ở nhánh phải. Nhánh phải phải bắt đầu từ trạng thái chung của cha.
+**Answer:** So edges active only in the left branch do not affect queries in the right branch. The right branch must start from the shared parent state.
 
-### Bài 13 — Rollback và persistence
+### Exercise 13 — Rollback and Persistence
 
-Một ứng dụng cần truy cập đồng thời trạng thái DSU của 10 phiên bản cũ mà không bỏ trạng thái hiện tại. Rollback DSU có phù hợp trực tiếp không?
+An application needs simultaneous access to 10 historical DSU versions without discarding current state. Is rollback DSU directly suitable?
 
-**Đáp án:** Không. Rollback DSU giữ một trạng thái mutable và hoàn tác LIFO; cần persistent DSU hoặc một cách lưu phiên bản khác.
+**Answer:** No. Rollback DSU keeps one mutable state and undoes LIFO; persistent DSU or another versioning approach is required.
 
-### Bài 14 — Dynamic connectivity online
+### Exercise 14 — Online Dynamic Connectivity
 
-Một server nhận add/remove cạnh tùy ý và phải trả lời truy vấn ngay, không biết trước các sự kiện tương lai. Segment tree theo thời gian có áp dụng trực tiếp không?
+A server receives arbitrary edge add/remove requests and must answer queries immediately without knowing future events. Does the time segment tree apply directly?
 
-**Đáp án:** Không. Cách này cần biết trước khoảng hoạt động; bài toán online cần cấu trúc dynamic connectivity chuyên biệt hoặc một chiến lược khác phù hợp.
+**Answer:** No. That approach requires knowing active intervals upfront; online problems need specialized dynamic connectivity structures or another suitable strategy.
 
-## 18. Quy trình thiết kế rollback DSU
+## 18. Rollback DSU Design Workflow
 
-Trước khi chọn rollback DSU, hãy kiểm tra:
+Before choosing rollback DSU, check:
 
-1. **Có cần undo không?** Nếu chỉ thêm quan hệ và không quay lui, DSU thông thường với path compression thường phù hợp hơn.
-2. **Undo có theo LIFO không?** Nếu có, snapshot và history stack là mô hình tự nhiên.
-3. **Có thể dùng union by size/rank không?** Đây là điều kiện để find O(log n) khi bỏ path compression.
-4. **Find có được phép sửa trạng thái không?** Trong biến thể phổ biến, find phải chỉ đọc.
-5. **Mỗi mutation thay đổi những trường nào?** Ghi lại parent, size và mọi metadata liên quan.
-6. **Snapshot biểu diễn điều gì?** Chọn rõ độ dài history hay số thao tác; bài này dùng độ dài history của union thành công.
-7. **Có no-op union không?** Xác định có ghi marker hay bỏ qua; đừng trộn hai semantics.
-8. **Rollback theo checkpoint nào?** Bảo đảm checkpoint còn thuộc tiền tố lịch sử hiện tại.
-9. **Có thể xử lý offline không?** Nếu biết trước các khoảng hoạt động, segment tree theo thời gian là lựa chọn phổ biến.
-10. **Có cần trạng thái cũ tồn tại đồng thời không?** Nếu có, cân nhắc persistence thay vì rollback.
-11. **Có xóa cạnh online không?** Nếu có, rollback DSU đơn lẻ không đủ.
-12. **Đo đúng chi phí:** find/union O(log n), rollback O(số union thành công bị undo), history O(số union chưa rollback).
+1. **Is undo needed?** If relationships are only added without backtracking, standard DSU with path compression is usually better.
+2. **Is undo LIFO?** If yes, snapshots and a history stack are a natural model.
+3. **Can union by size/rank be used?** This is required for O(log n) find when omitting path compression.
+4. **Is find allowed to mutate state?** In the common variant, find must be read-only.
+5. **Which fields does each mutation modify?** Log parent, size, and all relevant metadata.
+6. **What does a snapshot represent?** Clearly choose history length or operation count; this lesson uses history length of successful unions.
+7. **Are there no-op unions?** Decide whether to log a marker or skip; never mix both semantics.
+8. **Which checkpoint is rolled back to?** Ensure the checkpoint still belongs to the current history prefix.
+9. **Can it be processed offline?** If active intervals are known upfront, a segment tree over time is a common choice.
+10. **Must old states coexist simultaneously?** If yes, consider persistence instead of rollback.
+11. **Are there online edge deletions?** If yes, rollback DSU alone is insufficient.
+12. **Measure cost accurately:** find/union O(log n), rollback O(number of successful unions undone), history O(un-rolled-back unions).
 
-## 19. Tổng kết
+## 19. Summary
 
-Rollback DSU mở rộng DSU bằng một **ngăn xếp lịch sử thay đổi**. Mỗi union thành công ghi lại root con, root cha và size cũ; snapshot lưu độ dài history; rollback pop các bản ghi theo thứ tự ngược để khôi phục parent, size và component count.
+Rollback DSU extends DSU with a **change history stack**. Each successful union records the child root, parent root, and old size; snapshot saves the history length; rollback pops records in reverse order to restore parent, size, and component count.
 
-Rollback DSU thường **không dùng path compression** vì find khi đó chỉ đọc parent và không tạo thay đổi cần ghi log. Kết hợp union by size, chiều cao cây được giữ ở O(log n), nên find và union có O(log n) worst-case; snapshot O(1), còn rollback t bản ghi O(t).
+Rollback DSU usually **omits path compression** because find then only reads parent and creates no mutations to log. Combined with union by size, tree height stays O(log n), so find and union take O(log n) worst-case; snapshot takes O(1), and rolling back t records takes O(t).
 
-Giá trị lớn của kỹ thuật này xuất hiện trong các thuật toán duyệt nhiều nhánh hoặc xử lý ngoại tuyến. Với dynamic connectivity đã biết trước dòng thời gian, ta đưa khoảng hoạt động của mỗi cạnh vào segment tree theo thời gian, DFS cây đó, áp dụng union khi đi xuống và rollback khi đi lên. Nhờ vậy, mỗi truy vấn nhìn thấy đúng tập cạnh đang hoạt động tại thời điểm tương ứng.
+The major value of this technique shines in multi-branch search or offline processing. For dynamic connectivity with a pre-known timeline, place each edge's active interval into a segment tree over time, DFS the tree, apply unions going down, and roll back coming up. That way, each query sees the exact set of edges active at its timestamp.
 
-Hãy nhớ ba điểm: **rollback là LIFO**, **find thường không nén đường đi**, và **rollback DSU không phải cấu trúc xóa cạnh trực tuyến tùy ý**. Chọn nó khi bài toán cần quay lui giữa các trạng thái hoặc xử lý khoảng thời gian đã biết; nếu chỉ hợp nhất nhóm theo một chiều, DSU thông thường thường đơn giản và nhanh hơn.
+Remember three points: **rollback is LIFO**, **find usually does not compress paths**, and **rollback DSU is not an arbitrary online edge-deletion structure**. Choose it when a problem needs to backtrack between states or process known time intervals; if only merging groups in one direction, standard DSU is usually simpler and faster.

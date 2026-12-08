@@ -1,18 +1,18 @@
-# Chạy tuần tự hoặc song song bằng `sequential` và `parallel` trong Apache Ant
+# Running Sequentially or in Parallel with `sequential` and `parallel` in Apache Ant
 
-Apache Ant thường thực hiện các task trong một target theo thứ tự chúng xuất hiện. Khi một bước cần kết quả của bước trước, cách chạy tuần tự là phù hợp: tạo thư mục, copy file, rồi đóng gói. Khi có nhiều công việc độc lập, Ant có task container `parallel` để chạy chúng trên các thread riêng. Task `sequential` cho phép gom một chuỗi thao tác thành một nhánh có thứ tự bên trong vùng chạy song song.
+Apache Ant normally executes tasks inside a target in the order they appear. When a step depends on the result of a previous step, sequential execution is appropriate: create directory, copy files, then package. When there are multiple independent tasks, Ant provides the `parallel` task container to run them on separate threads. The `sequential` task lets you group a series of operations into an ordered branch inside a parallel execution block.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Thứ tự task thông thường:** các task được khai báo trong một target chạy lần lượt từ trên xuống dưới.
-- **`sequential`:** một container thực thi các task con lần lượt; thường được dùng để tạo một pipeline trong một nhánh của `parallel`.
-- **`parallel`:** một container chạy các task con đồng thời trên những thread riêng, trong giới hạn số thread được cấu hình.
+- **Normal task ordering:** tasks declared inside a target run sequentially from top to bottom.
+- **`sequential`:** a container executing child tasks one after another; typically used to create an ordered pipeline inside a branch of `parallel`.
+- **`parallel`:** a container running child tasks concurrently on separate threads, within the configured thread limit.
 
-`sequential` và `parallel` là task container, không phải target và cũng không thay thế đồ thị dependency của `target depends`. Chúng điều khiển cách thực thi các task được lồng bên trong.
+`sequential` and `parallel` are task containers, not targets, and they do not replace the `target depends` dependency graph. They control how the tasks nested inside them are executed.
 
-## 1. Chạy tuần tự: bước sau dùng kết quả bước trước
+## 1. Sequential Execution: Later Step Uses Previous Step's Result
 
-Trong target thông thường, Ant chạy các task theo thứ tự khai báo. Ví dụ:
+In a standard target, Ant runs tasks in declaration order. Example:
 
 ```xml
 <target name="prepare-release">
@@ -25,17 +25,17 @@ Trong target thông thường, Ant chạy các task theo thứ tự khai báo. V
 </target>
 ```
 
-Trình tự thực hiện là:
+Execution sequence:
 
-1. Tạo thư mục `build/stage`.
-2. Copy các file phát hành vào thư mục staging.
-3. Tạo `build/release.zip` từ nội dung đã staging.
+1. Create the `build/stage` directory.
+2. Copy release files into the staging directory.
+3. Create `build/release.zip` from the staged content.
 
-Task `zip` cần file được copy ở bước trước, nên ba thao tác phải chạy theo thứ tự. Nếu đưa chúng vào các nhánh song song riêng biệt, `zip` có thể bắt đầu trước khi `copy` hoàn tất và tạo archive thiếu nội dung.
+The `zip` task needs files copied in the preceding step, so all three operations must run in order. If placed into separate parallel branches, `zip` could start before `copy` finishes and produce an incomplete archive.
 
-### Dùng `sequential` tường minh
+### Using `sequential` Explicitly
 
-Có thể gom cùng chuỗi thao tác vào một `<sequential>`:
+You can wrap the same sequence of operations inside `<sequential>`:
 
 ```xml
 <target name="prepare-release">
@@ -50,15 +50,15 @@ Có thể gom cùng chuỗi thao tác vào một `<sequential>`:
 </target>
 ```
 
-Trong một target, việc dùng `sequential` như trên thường không cần thiết vì các task cấp cao nhất vốn đã chạy theo thứ tự. Giá trị chính của nó xuất hiện khi chuỗi này được đặt bên trong `<parallel>`: toàn bộ chuỗi trở thành một nhánh, và các task trong nhánh vẫn chạy lần lượt.
+Inside a target, using `sequential` like this is usually unnecessary because top-level tasks already run in order. Its real value appears when this sequence is placed inside `<parallel>`: the entire sequence becomes one branch, and tasks within that branch still run sequentially.
 
-`sequential` không có thuộc tính cấu hình riêng và chỉ nhận các Ant task làm phần tử con. Không đặt một phần tử `<target>` bên trong `sequential`; hãy đặt các task thực thi hoặc task điều phối phù hợp.
+`sequential` has no configuration attributes of its own and only accepts Ant tasks as child elements. Do not place a `<target>` element inside `sequential`; place execution or orchestration tasks instead.
 
-## 2. Chạy song song bằng `parallel`
+## 2. Parallel Execution with `parallel`
 
-`parallel` khởi chạy các task con trên các thread riêng. Ant chờ các task hoàn tất trước khi tiếp tục phần tiếp theo của target trong trường hợp chạy thành công bình thường.
+`parallel` launches child tasks on separate threads. Ant waits for the tasks to finish before continuing to the rest of the target under normal successful execution.
 
-Ví dụ, hai nhóm tài nguyên độc lập có thể được staging và nén đồng thời:
+For example, two independent resource groups can be staged and compressed simultaneously:
 
 ```xml
 <target name="build-resource-archives">
@@ -86,42 +86,42 @@ Ví dụ, hai nhóm tài nguyên độc lập có thể được staging và né
 </target>
 ```
 
-Có hai nhánh độc lập:
+There are two independent branches:
 
-- Nhánh tài liệu copy `docs/` rồi tạo `docs.zip`.
-- Nhánh cấu hình copy `config/release/` rồi tạo `config.zip`.
+- The docs branch copies `docs/` and creates `docs.zip`.
+- The config branch copies `config/release/` and creates `config.zip`.
 
-Hai nhánh có thể chạy đồng thời vì chúng ghi vào thư mục staging và archive khác nhau. Bên trong mỗi nhánh, `mkdir` phải hoàn tất trước `copy`, và `copy` phải hoàn tất trước `zip`; do đó mỗi nhánh được đặt trong một `<sequential>`.
+Both branches can run simultaneously because they write to different staging directories and archives. Inside each branch, `mkdir` must finish before `copy`, and `copy` must finish before `zip`; therefore each branch is placed inside a `<sequential>`.
 
-`threadCount="2"` giới hạn tối đa hai task con chạy đồng thời. Vì ở đây có hai nhánh `sequential`, Ant có thể chạy cả hai cùng lúc.
+`threadCount="2"` limits execution to at most two concurrent child tasks. Because there are two `sequential` branches here, Ant can run both at the same time.
 
-### Thứ tự bắt đầu và thứ tự hoàn tất
+### Start Order and Completion Order
 
-Khi giới hạn bằng `threadCount`, Ant khởi chạy các task con theo thứ tự chúng được khai báo, nhưng không bảo đảm task nào hoàn tất trước. Nhánh copy nhanh có thể kết thúc trước nhánh copy chậm. Không viết logic phụ thuộc vào thứ tự hoàn tất của các nhánh song song.
+When limited by `threadCount`, Ant starts child tasks in declaration order, but does not guarantee which task finishes first. A fast copy branch may finish before a slow copy branch. Do not write logic that depends on the completion order of parallel branches.
 
-Nếu không đặt `threadCount`, các task con có thể được chạy đồng thời cùng lúc. Với nhiều task nặng, điều này có thể làm máy thiếu CPU, RAM hoặc băng thông đĩa. Hãy đặt giới hạn phù hợp với tài nguyên và đặc điểm công việc.
+If `threadCount` is omitted, child tasks may all run concurrently at once. With many heavy tasks, this can starve the machine of CPU, RAM, or disk bandwidth. Set a limit suited to system resources and workload characteristics.
 
-## 3. Kết hợp `parallel` và nhiều nhánh `sequential`
+## 3. Combining `parallel` and Multiple `sequential` Branches
 
-Đây là mẫu sử dụng quan trọng nhất khi một build có nhiều pipeline độc lập. Mỗi nhánh thực hiện một chuỗi công việc theo thứ tự riêng; các nhánh chạy đồng thời với nhau.
+This is the most important pattern when a build has multiple independent pipelines. Each branch executes its own ordered sequence of work; branches run concurrently with each other.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu target"] --> P["parallel: tối đa 2 nhánh"]
-    P --> B1["Nhánh A: sequential"]
-    P --> B2["Nhánh B: sequential"]
-    B1 --> A1["Chuẩn bị A"]
-    A1 --> A2["Xử lý A"]
-    A2 --> A3["Đóng gói A"]
-    B2 --> C1["Chuẩn bị B"]
-    C1 --> C2["Xử lý B"]
-    C2 --> C3["Đóng gói B"]
-    A3 --> Z["Cả hai nhánh hoàn tất"]
+    A["Start target"] --> P["parallel: max 2 branches"]
+    P --> B1["Branch A: sequential"]
+    P --> B2["Branch B: sequential"]
+    B1 --> A1["Prepare A"]
+    A1 --> A2["Process A"]
+    A2 --> A3["Package A"]
+    B2 --> C1["Prepare B"]
+    C1 --> C2["Process B"]
+    C2 --> C3["Package B"]
+    A3 --> Z["Both branches complete"]
     C3 --> Z
-    Z --> N["Tiếp tục target"]
+    Z --> N["Continue target"]
 ```
 
-Ví dụ thực tế hơn là build hai module độc lập. Mỗi module có buildfile riêng với target `verify` và `package`:
+A more practical example is building two independent modules. Each module has its own buildfile with `verify` and `package` targets:
 
 ```xml
 <target name="build-modules">
@@ -147,30 +147,30 @@ Ví dụ thực tế hơn là build hai module độc lập. Mỗi module có bu
 </target>
 ```
 
-Trong nhánh `catalog`, target `package` chỉ được gọi sau khi `verify` của catalog hoàn tất. Nhánh billing có trình tự tương tự. Hai module chạy song song vì chúng độc lập với nhau.
+In the `catalog` branch, `package` is only called after catalog's `verify` finishes. The `billing` branch follows the same sequence. Both modules run in parallel because they are independent of each other.
 
-Ví dụ này giả định mỗi module có output directory riêng và buildfile con không ghi chung file với module khác. Nếu buildfile con dùng `javac`, hãy xem xét chạy compiler trong tiến trình riêng bằng `fork="true"`; không nên mặc định mọi task Ant đều an toàn khi nhiều thread gọi đồng thời.
+This example assumes each module has its own output directory and child buildfiles do not write to shared files with other modules. If child buildfiles use `javac`, consider running the compiler in a separate process using `fork="true"`; do not assume every Ant task is safe when called concurrently from multiple threads.
 
-## 4. Phân biệt task container với dependency giữa target
+## 4. Distinguishing Task Containers from Target Dependencies
 
-`depends` và `parallel` giải quyết hai loại quan hệ khác nhau:
+`depends` and `parallel` solve two different types of relationships:
 
-| Cơ chế | Điều khiển | Ví dụ |
+| Mechanism | Controls | Example |
 |---|---|---|
-| `depends` | Target tiền đề phải chạy trước target được yêu cầu | `test` phụ thuộc `compile` |
-| Task thông thường trong target | Thứ tự các task trong phần thân target | `mkdir` rồi `copy` rồi `zip` |
-| `sequential` | Thứ tự các task con trong cùng container | `copy` rồi `zip` trong một nhánh |
-| `parallel` | Chạy các task con độc lập trên thread riêng | Build hai module độc lập cùng lúc |
+| `depends` | Prerequisite targets must run before the requested target | `test` depends on `compile` |
+| Normal tasks inside a target | Order of tasks in the target body | `mkdir`, then `copy`, then `zip` |
+| `sequential` | Order of child tasks inside the same container | `copy` then `zip` in one branch |
+| `parallel` | Running independent child tasks on separate threads | Build two independent modules concurrently |
 
-Ví dụ khai báo:
+Declaration example:
 
 ```xml
 <target name="compile">
-    <!-- Biên dịch ứng dụng -->
+    <!-- Compile the application -->
 </target>
 
 <target name="test" depends="compile">
-    <!-- Chạy kiểm thử sau khi compile -->
+    <!-- Run tests after compile -->
 </target>
 
 <target name="release" depends="test">
@@ -190,32 +190,32 @@ Ví dụ khai báo:
                  basedir="build/release/config"/>
         </sequential>
     </parallel>
-    <echo message="Các gói release đã được tạo."/>
+    <echo message="Release packages created."/>
 </target>
 ```
 
-Khi gọi `ant release`, Ant thực hiện `compile`, sau đó `test`, rồi mới vào phần thân `release`. Bên trong target release, hai nhánh copy/zip chạy song song. Task `echo` sau container chỉ chạy sau khi `parallel` kết thúc thành công.
+When running `ant release`, Ant executes `compile`, then `test`, and only then enters the body of `release`. Inside the release target, the two copy/zip branches run in parallel. The `echo` task after the container runs only after `parallel` completes successfully.
 
-Khai báo `depends="compile,test"` không tự biến hai target thành hai nhánh song song. Dependency của target được Ant xử lý theo đồ thị target; muốn chạy các task đồng thời, phải dùng task container `parallel` ở vị trí thích hợp.
+Declaring `depends="compile,test"` does not automatically turn two targets into parallel branches. Target dependencies are processed by Ant according to the target graph; to run tasks concurrently, you must use the `parallel` task container in the appropriate place.
 
-## 5. Các thuộc tính quan trọng của `parallel`
+## 5. Key Attributes of `parallel`
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 |---|---|
-| `threadCount` | Giới hạn số task con được thực thi đồng thời; nếu bỏ qua, các task con có thể được chạy cùng lúc |
-| `threadsPerProcessor` | Xác định số thread theo số processor khả dụng trên JVM hỗ trợ; khi được chỉ định, giá trị này chi phối giới hạn thread thay cho `threadCount` |
-| `failonany` | Khi `true`, container kết thúc ngay khi một task con thất bại, không chờ các task con khác hoàn tất; mặc định là `false` |
-| `timeout` | Giới hạn thời gian thực thi của container, tính bằng mili giây |
+| `threadCount` | Limits the number of child tasks executed concurrently; if omitted, child tasks may run all at once |
+| `threadsPerProcessor` | Sets thread count based on available processors on supported JVMs; when specified, this governs the thread limit instead of `threadCount` |
+| `failonany` | When `true`, the container terminates as soon as one child task fails, without waiting for other child tasks to finish; defaults to `false` |
+| `timeout` | Limits the container's execution time, in milliseconds |
 
-Không cần đặt tất cả thuộc tính trong mọi buildfile. Thường chỉ cần `threadCount` để kiểm soát tải và `failonany` để chọn cách phản ứng khi có lỗi.
+You do not need to set every attribute in every buildfile. Usually only `threadCount` is needed to control load and `failonany` to choose how failures are handled.
 
-### `failonany` và lỗi trong nhánh
+### `failonany` and Branch Errors
 
-Mặc định `failonany="false"`. Nếu một task con thất bại, các task ở thread khác vẫn tiếp tục; Ant chờ các task còn lại hoàn tất rồi mới báo lỗi của container.
+By default `failonany="false"`. If one child task fails, tasks on other threads continue; Ant waits for the remaining tasks to finish before reporting the container failure.
 
-Khi đặt `failonany="true"`, container kết thúc ngay khi phát hiện một task con thất bại và không chờ các task còn lại hoàn tất. Điều này không nên được hiểu là mọi tác vụ đang chạy chắc chắn bị dừng tức thì. Một tiến trình hoặc task đã bắt đầu có thể còn đang thực hiện thao tác bên ngoài; hãy tránh để nó tiếp tục ghi vào đầu ra dùng chung hoặc dữ liệu mà bước sau sẽ xóa.
+When `failonany="true"`, the container stops as soon as a child task failure is detected without waiting for the remaining tasks to complete. This must not be understood as guaranteeing that every running operation is halted instantaneously. A process or task that has already started may still be performing external operations; avoid letting it continue writing to shared outputs or data that a subsequent step will delete.
 
-Ví dụ:
+Example:
 
 ```xml
 <parallel threadCount="3" failonany="true">
@@ -231,52 +231,52 @@ Ví dụ:
 </parallel>
 ```
 
-Với `exec`, cần đặt `failonerror="true"` nếu mã thoát khác 0 phải được xem là thất bại của task. Nếu không, tiến trình ngoài có thể trả lỗi nhưng task Ant vẫn không báo lỗi theo cách build mong đợi.
+With `exec`, set `failonerror="true"` if a non-zero exit code must count as task failure. Otherwise, the external process may return an error while the Ant task still does not report failure as the build expects.
 
 ### Timeout
 
-Có thể đặt timeout theo mili giây cho các tác vụ có thời gian chạy giới hạn:
+You can set a timeout in milliseconds for tasks with bounded run times:
 
 ```xml
 <parallel threadCount="2" timeout="300000" failonany="true">
-    <!-- Các task độc lập -->
+    <!-- Independent tasks -->
 </parallel>
 ```
 
-`300000` mili giây tương đương 5 phút. Timeout giúp giới hạn thời gian chờ của container; không nên dùng nó thay cho cơ chế dừng/cleanup chuyên biệt của một server hoặc tiến trình ngoài.
+`300000` milliseconds equals 5 minutes. Timeout limits how long the container waits; do not use it in place of a dedicated stop/cleanup mechanism for a server or external process.
 
-## 6. Chọn công việc phù hợp để chạy song song
+## 6. Choosing Work Suitable for Parallel Execution
 
-Một nhóm công việc chỉ phù hợp để chạy song song khi chúng độc lập về dữ liệu, đầu ra và trạng thái dùng chung. Ví dụ thường phù hợp:
+A set of tasks is only suitable for parallel execution when they are independent in inputs, outputs, and shared state. Typical good candidates:
 
-- Tạo archive tài liệu và archive cấu hình vào hai file khác nhau.
-- Chạy các kiểm tra độc lập trên các module có workspace/output riêng.
-- Chạy một tiến trình server và một bộ kiểm thử cần server đó, khi đã thiết kế cơ chế khởi động, chờ sẵn sàng và dừng server rõ ràng.
-- Gọi nhiều công cụ bên ngoài độc lập, mỗi công cụ nhận input và ghi output riêng.
+- Creating a documentation archive and a configuration archive into two different files.
+- Running independent checks on modules that have separate workspaces/outputs.
+- Running a server process and a test suite needing that server, when startup, readiness wait, and shutdown mechanisms are explicitly designed.
+- Invoking multiple independent external tools, each taking separate inputs and writing separate outputs.
 
-Các tình huống không phù hợp:
+Unsuitable situations:
 
-- Task B cần file do task A tạo ra.
-- Hai nhánh ghi cùng một file, cùng thư mục staging hoặc cùng archive.
-- Nhiều task cập nhật cùng một property hoặc reference dùng chung.
-- Một task xóa thư mục trong khi task khác đang đọc/ghi bên trong.
-- Task có trạng thái nội bộ không an toàn khi nhiều instance chạy cùng lúc.
+- Task B needs a file produced by Task A.
+- Two branches write to the same file, same staging directory, or same archive.
+- Multiple tasks update the same shared property or reference.
+- One task deletes a directory while another task is reading/writing inside it.
+- Tasks have internal state that is unsafe when multiple instances run concurrently.
 
-Không nên song song hóa chỉ vì máy có nhiều lõi CPU. Một tác vụ có thể bị giới hạn bởi ổ đĩa, mạng hoặc bộ nhớ; thêm thread có thể làm build chậm hơn do tranh chấp tài nguyên.
+Do not parallelize solely because a machine has many CPU cores. A task may be bottlenecked by disk, network, or memory; adding threads can slow the build down due to resource contention.
 
-## 7. Thread safety và trạng thái dùng chung của Ant
+## 7. Thread Safety and Ant Shared State
 
-Ant cảnh báo rằng task lồng trong `parallel` không được bảo đảm an toàn luồng. Dù phần lõi Ant được xem là thread-safe, các task không được kiểm thử để bảo đảm mọi cách dùng đồng thời đều an toàn. Task của bên thứ ba có thể có hành vi riêng; một số task lõi như `javac` không re-entrant vì thư viện compiler được sử dụng không được thiết kế cho nhiều lần gọi đồng thời trong cùng tiến trình.
+Ant warns that tasks nested inside `parallel` are not guaranteed to be thread-safe. Even though Ant's core is considered thread-safe, tasks have not been tested to guarantee every concurrent usage is safe. Third-party tasks can have their own behavior; some core tasks like `javac` are not re-entrant because the underlying compiler library was not designed for multiple concurrent invocations in the same process.
 
-Vì vậy, hãy đặc biệt thận trọng với:
+Therefore, be particularly cautious with:
 
-- **`javac`:** không chạy nhiều instance trong cùng JVM song song một cách mặc định. Nếu cần biên dịch độc lập đồng thời, cân nhắc `fork="true"` để mỗi compiler chạy trong tiến trình riêng và ghi vào `destdir` riêng.
-- **`javadoc`:** không chạy đồng thời với `javac` hoặc một Javadoc task khác nếu chưa xác minh tổ hợp task/JDK an toàn.
-- **Task bên thứ ba:** đọc tài liệu hoặc kiểm thử thread safety trước khi đưa vào `parallel`.
-- **Property:** Ant property thông thường bất biến sau khi thiết lập. Không để các nhánh đua nhau thiết lập cùng một tên property rồi phụ thuộc vào nhánh nào thắng.
-- **File output:** mỗi nhánh cần output path riêng; việc hai nhánh cùng ghi một file có thể làm hỏng hoặc ghi đè kết quả.
+- **`javac`:** do not run multiple instances in the same JVM in parallel by default. If concurrent independent compilation is needed, consider `fork="true"` so each compiler runs in a separate process and writes to its own `destdir`.
+- **`javadoc`:** do not run concurrently with `javac` or another Javadoc task unless that task/JDK combination has been verified safe.
+- **Third-party tasks:** read documentation or test thread safety before putting them inside `parallel`.
+- **Properties:** standard Ant properties are immutable once set. Do not let branches race to set the same property name and depend on which branch wins.
+- **Output files:** each branch needs its own output path; two branches writing the same file can corrupt or overwrite results.
 
-Ví dụ dùng compiler forked cho hai module độc lập:
+Example using forked compilers for two independent modules:
 
 ```xml
 <parallel threadCount="2" failonany="true">
@@ -292,11 +292,11 @@ Ví dụ dùng compiler forked cho hai module độc lập:
 </parallel>
 ```
 
-Đây là một mẫu minh họa cho hai lần biên dịch được cô lập trong tiến trình compiler riêng. Hai `destdir` khác nhau và source root độc lập. Vẫn cần bảo đảm classpath, thư viện, output và các tác động khác không xung đột. Nếu compiler hoặc annotation processor dùng cache/thư mục tạm chung, hãy cấu hình chúng riêng hoặc chạy tuần tự.
+This illustrates two compilations isolated in separate compiler processes. The two `destdir` paths differ and source roots are independent. You still must verify that classpaths, libraries, outputs, and other side effects do not conflict. If the compiler or an annotation processor uses a shared cache/temp directory, configure separate ones or run sequentially.
 
-## 8. Kết hợp tuần tự sau giai đoạn song song
+## 8. Combining Sequential Steps After a Parallel Phase
 
-Thông thường, một build có thể chạy các bước độc lập đồng thời, rồi thực hiện một bước tổng hợp sau khi tất cả nhánh đã hoàn tất:
+Commonly, a build runs independent steps concurrently and then performs an aggregation step after all branches complete:
 
 ```xml
 <target name="assemble-release">
@@ -319,30 +319,30 @@ Thông thường, một build có thể chạy các bước độc lập đồng
         </sequential>
     </parallel>
 
-    <!-- Chỉ chạy sau khi cả hai nhánh hoàn tất thành công. -->
+    <!-- Runs only after both branches complete successfully. -->
     <zip destfile="build/release/release-bundle.zip"
          basedir="build/release"/>
 </target>
 ```
 
-Archive tổng hợp chỉ được tạo sau khi container `parallel` trả về thành công. Nếu một nhánh thất bại, task container ném lỗi và các task phía sau trong target không được chạy.
+The combined archive is only created after the `parallel` container returns successfully. If one branch fails, the task container throws an error and subsequent tasks in the target do not run.
 
-Với `failonany="true"`, nhánh còn lại có thể vẫn đang hoàn tất tác động bên ngoài khi container trả lỗi. Vì thế, không nên có một target cleanup tự động xóa ngay output của các nhánh đang chạy mà không kiểm tra trạng thái tiến trình.
+With `failonany="true"`, the other branch may still be finishing external side effects when the container returns an error. Consequently, avoid having a cleanup target automatically delete outputs of running branches right away without checking process state.
 
-## 9. Logging và khả năng quan sát
+## 9. Logging and Observability
 
-Khi nhiều task chạy cùng lúc, thông điệp log của chúng có thể xen kẽ. Không dựa vào thứ tự dòng log để suy luận chính xác thứ tự thực thi. Hãy đặt thông điệp nhận diện nhánh hoặc cấu hình mỗi tiến trình ghi log vào file riêng:
+When multiple tasks run at the same time, their log messages may interleave. Do not rely on log line order to deduce exact execution order. Prefix messages to identify the branch or configure each process to write logs to a separate file:
 
 ```xml
 <parallel threadCount="2">
     <sequential>
-        <echo message="[catalog] Bắt đầu kiểm tra"/>
+        <echo message="[catalog] Starting check"/>
         <exec executable="catalog-checker"
               failonerror="true"
               output="build/logs/catalog.log"/>
     </sequential>
     <sequential>
-        <echo message="[billing] Bắt đầu kiểm tra"/>
+        <echo message="[billing] Starting check"/>
         <exec executable="billing-checker"
               failonerror="true"
               output="build/logs/billing.log"/>
@@ -350,11 +350,11 @@ Khi nhiều task chạy cùng lúc, thông điệp log của chúng có thể xe
 </parallel>
 ```
 
-Ví dụ giả định thư mục `build/logs` đã tồn tại và hai công cụ ngoài hỗ trợ cách gọi này. Mỗi tiến trình ghi log riêng để dễ xem lại khi log console bị xen kẽ.
+The example assumes `build/logs` already exists and both external tools support this invocation style. Each process writes a separate log so it is easy to review when console logs interleave.
 
-## 10. Ví dụ buildfile hoàn chỉnh
+## 10. Complete Buildfile Example
 
-Ví dụ dưới đây staging hai nhóm tài nguyên độc lập đồng thời, sau đó tạo một archive tổng hợp:
+The example below stages two independent resource groups concurrently and then produces a combined archive:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -404,78 +404,77 @@ Ví dụ dưới đây staging hai nhóm tài nguyên độc lập đồng thờ
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant stage
 ant release
 ```
 
-`ant stage` chỉ thực hiện hai nhánh staging và tạo hai archive riêng. `ant release` gọi `stage` trước nhờ dependency, rồi tạo archive tổng hợp. Trong lần chạy `release`, target `stage` chỉ được thực hiện một lần trong invocation đó.
+`ant stage` performs only the two staging branches and builds the two separate archives. `ant release` invokes `stage` first via dependency, then builds the combined archive. During the `release` run, the `stage` target executes only once in that invocation.
 
-Ví dụ này minh họa cách chia một target thành các nhánh độc lập. Với dự án thực tế, hãy kiểm tra thread safety của các task được chọn và bảo đảm không có hai nhánh ghi cùng một đường dẫn.
+This example demonstrates splitting a target into independent branches. In a real project, verify thread safety of the selected tasks and ensure no two branches write to the same path.
 
-## 11. Những lỗi thường gặp và cách xử lý
+## 11. Common Pitfalls and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Archive thiếu file | `zip` chạy song song với `copy` thay vì sau nó | Gom `copy` rồi `zip` vào cùng một `sequential` |
-| Một nhánh đọc file trước khi nhánh khác tạo xong | Hai công việc có dependency nhưng bị đặt ở hai nhánh song song | Chuyển chúng vào cùng nhánh tuần tự hoặc tạo target tiền đề riêng |
-| Build lỗi ngẫu nhiên khi chạy song song | Task không thread-safe hoặc dùng trạng thái chung | Chạy tuần tự, cô lập tiến trình bằng `fork` khi phù hợp, hoặc thay task |
-| File output bị ghi đè/hỏng | Hai nhánh cùng ghi một file hoặc thư mục | Tách output directory và tên artifact theo nhánh |
-| Property nhận giá trị không ổn định | Nhiều nhánh cùng cố thiết lập property | Tính property trước `parallel`; dùng tên riêng cho dữ liệu riêng của từng nhánh |
-| Build dừng ngay khi một nhánh lỗi | Đặt `failonany="true"` | Dùng mặc định nếu cần chờ tất cả nhánh hoàn tất trước khi báo lỗi |
-| Build chỉ báo lỗi sau khi mọi nhánh đã chạy xong | `failonany` mặc định là false | Đặt `failonany="true"` nếu chính sách cần kết thúc container ngay khi phát hiện lỗi |
-| Máy chậm hơn khi bật parallel | Quá nhiều thread, tranh chấp CPU/RAM/đĩa hoặc công việc vốn phụ thuộc I/O chung | Giới hạn `threadCount` và đo thời gian trên workload thực tế |
-| Log khó đọc | Nhiều thread ghi console cùng lúc | Gắn nhãn log hoặc ghi output mỗi nhánh vào file riêng |
-| Compiler lỗi khi nhiều module build cùng lúc | `javac` chạy trong cùng JVM và không re-entrant | Dùng `fork="true"` với output riêng hoặc biên dịch tuần tự |
+| Archive missing files | `zip` ran in parallel with `copy` rather than after it | Group `copy` then `zip` into the same `sequential` |
+| One branch reads a file before another branch finishes creating it | Two dependent tasks placed in parallel branches | Move them into the same sequential branch or create a separate prerequisite target |
+| Build fails randomly under parallel execution | Task is not thread-safe or uses shared state | Run sequentially, isolate process with `fork` where appropriate, or replace the task |
+| Output file overwritten/corrupted | Two branches write to the same file or directory | Separate output directories and artifact names per branch |
+| Property gets inconsistent values | Multiple branches try to set the same property | Compute properties before `parallel`; use distinct names for per-branch data |
+| Build stops immediately when one branch errors | `failonany="true"` is set | Use default if you need to wait for all branches to finish before failing |
+| Build reports error only after all branches finish | `failonany` defaults to `false` | Set `failonany="true"` if policy requires exiting the container immediately on error |
+| Machine slows down with parallel enabled | Too many threads, CPU/RAM/disk contention, or tasks bound by shared I/O | Limit `threadCount` and benchmark on real workloads |
+| Logs hard to read | Multiple threads write to console simultaneously | Tag log messages or write each branch's output to a separate file |
+| Compiler fails when multiple modules build concurrently | `javac` runs in the same JVM and is not re-entrant | Use `fork="true"` with separate outputs or compile sequentially |
 
-## 12. Quy tắc tổ chức buildfile
+## 12. Buildfile Organization Rules
 
-- Để các task phụ thuộc nhau trong cùng target chạy theo thứ tự khai báo hoặc gom chúng trong một `sequential`.
-- Dùng `parallel` chỉ cho những task/nhánh độc lập về đầu vào, đầu ra và trạng thái.
-- Dùng một `sequential` cho mỗi pipeline cần giữ thứ tự bên trong nhưng có thể chạy đồng thời với pipeline khác.
-- Đặt `threadCount` để giới hạn số task con chạy cùng lúc; không mặc định càng nhiều thread càng nhanh.
-- Chọn `failonany` theo chính sách lỗi của build và hiểu rằng task khác có thể vẫn đang tác động bên ngoài khi container trả về sớm.
-- Không chạy nhiều task `javac` trong cùng JVM song song nếu chưa cô lập hoặc xác minh thread safety; cân nhắc `fork="true"`.
-- Không để các nhánh cập nhật cùng property, reference, file hoặc thư mục output.
-- Dùng `depends` cho thứ tự giữa các target; không trông chờ danh sách dependency tự chạy song song.
-- Giữ bước tổng hợp sau `parallel` để chỉ dùng đầu ra khi các nhánh đã hoàn tất thành công.
-- Kiểm tra log riêng cho từng nhánh khi cần chẩn đoán lỗi.
+- Let dependent tasks in the same target run in declaration order or wrap them in a `sequential`.
+- Use `parallel` only for tasks/branches independent in inputs, outputs, and state.
+- Use one `sequential` per pipeline that must maintain internal ordering while running concurrently with other pipelines.
+- Set `threadCount` to cap concurrent child tasks; do not assume more threads always means faster.
+- Choose `failonany` according to build failure policy and understand that other tasks may still have active external side effects when the container returns early.
+- Do not run multiple `javac` tasks in the same JVM concurrently without isolation or verified thread safety; consider `fork="true"`.
+- Do not let branches update the same property, reference, file, or output directory.
+- Use `depends` for ordering across targets; do not expect a dependency list to execute in parallel automatically.
+- Keep aggregation steps after `parallel` so outputs are consumed only after all branches finish successfully.
+- Inspect per-branch logs when diagnosing errors.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Một target cần chạy `mkdir`, `copy`, rồi `zip`. Có cần `parallel` không?
+**Exercise 1.** A target needs to run `mkdir`, `copy`, then `zip`. Is `parallel` needed?
 
-**Đáp án:** Không. Đây là chuỗi phụ thuộc; các task trong target vốn chạy tuần tự. Có thể dùng `sequential` để biểu diễn rõ một chuỗi, đặc biệt nếu nó sẽ được lồng vào `parallel`.
+**Answer:** No. This is a dependent sequence; tasks inside a target already run sequentially. `sequential` can be used to express a sequence explicitly, especially if it will be nested inside `parallel`.
 
-**Bài 2.** Có hai module độc lập, mỗi module cần chạy `verify` rồi `package`. Cách tổ chức nào phù hợp?
+**Exercise 2.** There are two independent modules, and each needs to run `verify` then `package`. What structure fits?
 
-**Đáp án:** Dùng một `parallel` chứa hai `sequential`. Trong mỗi nhánh, gọi `verify` trước `package`; hai nhánh module có thể chạy đồng thời nếu output và task của chúng độc lập, thread-safe.
+**Answer:** Use one `parallel` containing two `sequential` blocks. In each branch, invoke `verify` before `package`; the two module branches can run concurrently if their outputs and tasks are independent and thread-safe.
 
-**Bài 3.** `threadCount="2"` có bảo đảm nhánh thứ nhất hoàn tất trước nhánh thứ hai không?
+**Exercise 3.** Does `threadCount="2"` guarantee the first branch finishes before the second branch?
 
-**Đáp án:** Không. Nó giới hạn số task con chạy đồng thời. Ant có thể khởi chạy task theo thứ tự khai báo nhưng không bảo đảm thứ tự hoàn tất.
+**Answer:** No. It limits the number of concurrently running child tasks. Ant may start tasks in declaration order, but does not guarantee completion order.
 
-**Bài 4.** Khi một task con thất bại, `failonany="false"` làm gì?
+**Exercise 4.** When one child task fails, what does `failonany="false"` do?
 
-**Đáp án:** Các task còn lại tiếp tục chạy; container chờ các task hoàn tất rồi mới báo lỗi. Với `failonany="true"`, container kết thúc khi phát hiện lỗi mà không chờ các task khác hoàn tất.
+**Answer:** The remaining tasks keep running; the container waits for them to complete before reporting the error. With `failonany="true"`, the container finishes as soon as an error is detected without waiting for the other tasks to complete.
 
-**Bài 5.** Có nên chạy hai task `javac` trong cùng một `parallel` không?
+**Exercise 5.** Should two `javac` tasks be run inside the same `parallel`?
 
-**Đáp án:** Không nên mặc định làm vậy. `javac` không re-entrant trong cùng JVM; nếu cần chạy đồng thời, cân nhắc `fork="true"` và bảo đảm mỗi compiler có output riêng.
+**Answer:** Not by default. `javac` is not re-entrant in the same JVM; if concurrent compilation is needed, consider `fork="true"` and ensure each compiler has a separate output directory.
 
-**Bài 6.** Vì sao không nên để hai nhánh song song cùng ghi `build/release.zip`?
+**Exercise 6.** Why shouldn't two parallel branches both write `build/release.zip`?
 
-**Đáp án:** Hai thread có thể cùng ghi một archive, dẫn đến ghi đè hoặc file hỏng. Mỗi nhánh cần tạo artifact riêng; bước tổng hợp chạy sau khi tất cả nhánh hoàn tất.
+**Answer:** Two threads could write the same archive concurrently, leading to overwrites or file corruption. Each branch must create its own artifact; an aggregation step runs after all branches finish.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Manual: Parallel Task](https://ant.apache.org/manual/Tasks/parallel.html)
 - [Apache Ant Manual: Sequential Task](https://ant.apache.org/manual/Tasks/sequential.html)
 - [Apache Ant Manual: Java Task](https://ant.apache.org/manual/Tasks/java.html)
 
-## Kết luận
+## Conclusion
 
-`sequential` giữ thứ tự giữa các task trong cùng một pipeline; `parallel` chạy những task hoặc pipeline độc lập trên các thread riêng. Kết hợp hai container cho phép mỗi nhánh thực hiện các bước phụ thuộc theo thứ tự, trong khi những nhánh khác chạy đồng thời. Để build ổn định, cần giới hạn số thread, tách đầu ra, chọn chính sách lỗi phù hợp và kiểm tra thread safety của task. Với các quan hệ giữa target, tiếp tục dùng `depends`; với các công việc độc lập bên trong một target, dùng `parallel` có chủ đích.
-
+`sequential` preserves order among tasks within a single pipeline; `parallel` runs independent tasks or pipelines on separate threads. Combining both containers lets each branch execute dependent steps in order while other branches run concurrently. For stable builds, cap thread counts, isolate outputs, select an appropriate failure policy, and verify task thread safety. Keep using `depends` for target-level relationships, and use `parallel` intentionally for independent work inside a target.

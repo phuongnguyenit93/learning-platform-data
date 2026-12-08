@@ -1,16 +1,16 @@
-# Dependency Inversion để bảo vệ mô hình miền
+# Dependency Inversion to Protect the Domain Model
 
-Domain-Driven Design (DDD) đặt mô hình nghiệp vụ ở vị trí trung tâm. Entity, Value Object, Aggregate và Domain Service cần diễn đạt quy tắc của doanh nghiệp, không nên bị chi phối bởi cách dữ liệu được lưu, framework web hay nhà cung cấp dịch vụ bên ngoài. Tuy nhiên, một ứng dụng thực tế vẫn phải đọc ghi cơ sở dữ liệu, nhận HTTP request, gửi thông điệp và gọi các hệ thống khác.
+Domain-Driven Design (DDD) places the business model at the center. Entities, Value Objects, Aggregates, and Domain Services need to express the rules of the business rather than being dictated by how data is stored, web frameworks, or external service providers. However, a real-world application still has to read and write databases, receive HTTP requests, send messages, and call other systems.
 
-**Dependency Inversion Principle (DIP)** giúp tổ chức mối quan hệ này. Nguyên tắc yêu cầu chính sách cấp cao và chi tiết cấp thấp cùng phụ thuộc vào những abstraction phù hợp, thay vì để mô hình nghiệp vụ phụ thuộc trực tiếp vào công nghệ hạ tầng. Nhờ đó, domain có thể giữ ngôn ngữ và quy tắc riêng, còn các chi tiết kỹ thuật có thể được thay thế mà không buộc mô hình nghiệp vụ thay đổi theo.
+The **Dependency Inversion Principle (DIP)** helps organize this relationship. The principle requires high-level policies and low-level details to both depend on appropriate abstractions, rather than letting the business model depend directly on infrastructure technology. As a result, the domain can preserve its own language and rules, while technical details can be replaced without forcing the business model to change along with them.
 
-Trong DDD, DIP thường được thể hiện qua kiến trúc phân lớp có hướng phụ thuộc rõ ràng, kiến trúc Hexagonal (Ports and Adapters) hoặc Clean Architecture. Các cách tổ chức này có điểm chung: mã nguồn hướng vào trong, nơi chứa chính sách nghiệp vụ; phần giao tiếp với thế giới bên ngoài nằm ở rìa và triển khai các hợp đồng mà lõi ứng dụng cần.
+In DDD, DIP is commonly realized through a layered architecture with clear dependency direction, Hexagonal Architecture (Ports and Adapters), or Clean Architecture. These approaches share a common point: source code points inward, where business policies reside; the parts communicating with the outside world sit at the edges and implement contracts needed by the application core.
 
-## 1. Vì sao mô hình miền cần được bảo vệ?
+## 1. Why Does the Domain Model Need Protection?
 
-Hãy xem một chức năng đặt đơn hàng. Khi khách đặt đơn, hệ thống phải kiểm tra trạng thái đơn, dòng hàng, số lượng, chính sách giá và các điều kiện nghiệp vụ. Sau khi hợp lệ, hệ thống lưu đơn vào cơ sở dữ liệu và có thể phát thông tin cho các phần khác.
+Let us look at an order placement feature. When a customer places an order, the system must check order status, order lines, quantities, pricing policies, and business conditions. Once valid, the system persists the order to the database and may publish information to other parts.
 
-Nếu lớp nghiệp vụ trực tiếp sử dụng framework lưu trữ, ví dụ:
+If a business class uses a persistence framework directly, for example:
 
 ```java
 @Entity
@@ -22,14 +22,14 @@ public class Order {
     private OrderStatus status;
 
     public void place() {
-        // Kiểm tra quy tắc nghiệp vụ
+        // Check business rules
     }
 }
 ```
 
-thì mô hình miền đang mang annotation và kiểu dữ liệu của persistence framework. Với một ứng dụng nhỏ, cách làm này có thể thuận tiện. Nhưng khi mô hình ngày càng chứa nhiều quy tắc, chi tiết lưu trữ có thể ảnh hưởng đến cách thiết kế và kiểm thử domain.
+then the domain model carries annotations and data types of the persistence framework. For a small application, this approach may be convenient. However, as the model accumulates more rules, storage details can affect how the domain is designed and tested.
 
-Vấn đề nghiêm trọng hơn xuất hiện khi lớp điều phối use case phụ thuộc trực tiếp vào repository cụ thể hoặc dịch vụ bên ngoài:
+A more serious issue arises when the use-case orchestration layer depends directly on concrete repositories or external services:
 
 ```java
 public class OrderService {
@@ -50,24 +50,24 @@ public class OrderService {
 }
 ```
 
-Ở đây, quy tắc cấp cao về đặt đơn phụ thuộc trực tiếp vào hai chi tiết kỹ thuật: JPA và một client thanh toán cụ thể. Nếu đổi cách lưu trữ hoặc nhà cung cấp thanh toán, lớp điều phối nghiệp vụ phải thay đổi. Khi kiểm thử, ta cũng phải dựng hoặc mô phỏng các thành phần hạ tầng ngay cả khi chỉ muốn xác minh một quy tắc nghiệp vụ.
+Here, the high-level policy for placing an order depends directly on two technical details: JPA and a specific payment client. If the storage mechanism or payment provider changes, the business orchestration layer must change. During testing, we also have to set up or mock infrastructure components even when only wanting to verify a business rule.
 
-DIP giúp đảo chiều phụ thuộc mã nguồn: lớp chứa chính sách sử dụng hợp đồng trừu tượng; adapter ở bên ngoài triển khai hợp đồng đó bằng công nghệ cụ thể.
+DIP inverts the source-code dependency direction: the policy-holding layer uses an abstract contract; an outer adapter implements that contract with concrete technology.
 
-## 2. Dependency Inversion Principle là gì?
+## 2. What Is the Dependency Inversion Principle?
 
-DIP là một trong năm nguyên tắc SOLID. Có thể diễn đạt thành hai ý:
+DIP is one of the five SOLID principles. It can be stated in two parts:
 
-1. Module cấp cao, nơi chứa chính sách và quy tắc quan trọng, không nên phụ thuộc trực tiếp vào module cấp thấp chứa chi tiết triển khai. Cả hai nên phụ thuộc vào abstraction.
-2. Abstraction không nên phụ thuộc vào chi tiết. Chi tiết nên phụ thuộc vào abstraction.
+1. High-level modules, which contain important policies and rules, should not depend directly on low-level modules containing implementation details. Both should depend on abstractions.
+2. Abstractions should not depend on details. Details should depend on abstractions.
 
-Trong DDD, module cấp cao thường là Domain Layer hoặc Application Layer. Module cấp thấp thường là Infrastructure Layer, nơi chứa adapter cho database, message broker, HTTP client, file system và các dịch vụ bên ngoài.
+In DDD, high-level modules are typically the Domain Layer or Application Layer. Low-level modules are typically the Infrastructure Layer, containing adapters for databases, message brokers, HTTP clients, file systems, and external services.
 
-Điểm cần chú ý là **hướng phụ thuộc của mã nguồn**. Trong lúc chạy, application vẫn có thể gọi một adapter để ghi dữ liệu. Nhưng ở thời điểm biên dịch, application chỉ biết interface mà nó cần; adapter ở bên ngoài phụ thuộc vào interface ấy và cung cấp cách thực hiện.
+The important point is **the source-code dependency direction**. At runtime, the application can still invoke an adapter to write data. At compile time, however, the application only knows the interface it needs; the outer adapter depends on that interface and supplies the implementation.
 
 ```mermaid
 flowchart TB
-    subgraph CORE["Phần lõi: chính sách ứng dụng và nghiệp vụ"]
+    subgraph CORE["Core: application and business policies"]
         A["Application Service"]
         D["Domain Model"]
         P["Port / Interface"]
@@ -75,7 +75,7 @@ flowchart TB
         A --> P
     end
 
-    subgraph OUTER["Phần ngoài: chi tiết hạ tầng"]
+    subgraph OUTER["Outer: infrastructure details"]
         I["Persistence Adapter"]
         E["External Service Adapter"]
         DB[("Database")]
@@ -87,19 +87,19 @@ flowchart TB
     end
 ```
 
-Mũi tên thể hiện phụ thuộc mã nguồn. Application biết abstraction; adapter biết abstraction và công nghệ cụ thể. Domain không cần biết JPA, JDBC, Kafka hay HTTP client.
+Arrows indicate source-code dependencies. Application knows the abstraction; adapters know the abstraction and specific technology. Domain does not need to know JPA, JDBC, Kafka, or HTTP clients.
 
-### 2.1. Phụ thuộc bị đảo chiều như thế nào?
+### 2.1. How Are Dependencies Inverted?
 
-Trước khi áp dụng DIP, một module nghiệp vụ có thể phụ thuộc vào lớp repository cụ thể:
+Before applying DIP, a business module might depend on a concrete repository class:
 
 ```mermaid
 flowchart LR
-    A["OrderService<br/>nghiệp vụ"] --> B["JpaOrderRepository<br/>hạ tầng"]
+    A["OrderService<br/>business"] --> B["JpaOrderRepository<br/>infrastructure"]
     B --> C[("Database")]
 ```
 
-Sau khi áp dụng DIP, module nghiệp vụ định nghĩa hợp đồng mà nó cần. Adapter persistence triển khai hợp đồng đó:
+After applying DIP, the business module defines the contract it needs. The persistence adapter implements that contract:
 
 ```mermaid
 flowchart TB
@@ -108,13 +108,13 @@ flowchart TB
     I --> DB[("Database")]
 ```
 
-Lúc chạy, dependency injection cung cấp implementation phù hợp cho application service. Hướng gọi lúc chạy và hướng phụ thuộc mã nguồn là hai góc nhìn khác nhau; hiểu rõ sự khác biệt này giúp tránh nhầm DIP với việc đảo luồng thực thi.
+At runtime, dependency injection provides the appropriate implementation to the application service. Runtime call direction and source-code dependency direction are two different perspectives; understanding this distinction helps avoid confusing DIP with inverting execution flow.
 
-### 2.2. Abstraction phải phục vụ nhu cầu của phía sử dụng
+### 2.2. Abstractions Must Serve the Caller's Needs
 
-Không phải cứ tạo interface là đã áp dụng DIP tốt. Interface nên diễn đạt điều mà module cấp cao cần, bằng ngôn ngữ của nghiệp vụ hoặc use case.
+Merely creating an interface does not mean DIP has been applied well. An interface should express what the high-level module needs, in the language of the domain or use case.
 
-Ví dụ, domain cần lưu và nạp Aggregate Order:
+For example, the domain needs to save and load the Order Aggregate:
 
 ```java
 public interface OrderRepository {
@@ -123,22 +123,22 @@ public interface OrderRepository {
 }
 ```
 
-Hợp đồng này diễn đạt thao tác với Aggregate Order. Nó không để lộ SQL, tên bảng, Entity JPA hay kiểu truy vấn của một thư viện cụ thể.
+This contract expresses operations on the Order Aggregate. It does not expose SQL, table names, JPA entities, or query types of a specific library.
 
-Ngược lại, một interface như `GenericDatabaseService` với các phương thức `executeSql`, `openConnection` và `commitTransaction` có thể chỉ là abstraction bọc quanh công nghệ. Nếu domain phải sử dụng những khái niệm đó, chi tiết hạ tầng vẫn đang chi phối mô hình.
+Conversely, an interface such as `GenericDatabaseService` with methods `executeSql`, `openConnection`, and `commitTransaction` may just be an abstraction wrapping technology. If the domain has to use those concepts, infrastructure details are still dictating the model.
 
-## 3. Vị trí của DIP trong kiến trúc DDD
+## 3. Where DIP Fits in DDD Architecture
 
-Một cách tổ chức DDD phổ biến chia ứng dụng thành các lớp có trách nhiệm khác nhau:
+A common DDD organization divides an application into layers with different responsibilities:
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Examples |
 |---|---|---|
-| Presentation / Interface | Nhận yêu cầu và trả kết quả qua giao diện bên ngoài | REST Controller, GraphQL resolver, CLI |
-| Application | Điều phối use case, quản lý giao dịch và phối hợp các đối tượng domain | PlaceOrderService, CancelOrderUseCase |
-| Domain | Mô hình và quy tắc nghiệp vụ cốt lõi | Order, Money, OrderPolicy, OrderRepository |
-| Infrastructure | Triển khai các kết nối và chi tiết kỹ thuật | JPA adapter, Kafka publisher, HTTP client |
+| Presentation / Interface | Receives requests and returns results via an external interface | REST Controller, GraphQL resolver, CLI |
+| Application | Orchestrates use cases, manages transactions, and coordinates domain objects | PlaceOrderService, CancelOrderUseCase |
+| Domain | Core business model and rules | Order, Money, OrderPolicy, OrderRepository |
+| Infrastructure | Implements connections and technical details | JPA adapter, Kafka publisher, HTTP client |
 
-Hướng phụ thuộc mã nguồn thường hướng vào domain:
+Source-code dependencies typically point inward toward the domain:
 
 ```mermaid
 flowchart TB
@@ -148,58 +148,58 @@ flowchart TB
     INFRA --> DOMAIN
 ```
 
-Sơ đồ này mô tả một cách tổ chức thường gặp. Presentation gọi application; application điều phối domain; infrastructure triển khai các abstraction mà application hoặc domain khai báo. Domain không phụ thuộc các lớp bên ngoài.
+This diagram shows a common organization. Presentation calls application; application orchestrates domain; infrastructure implements abstractions declared by application or domain. Domain does not depend on outer layers.
 
-### 3.1. Domain Layer: giữ quy tắc nghiệp vụ độc lập
+### 3.1. Domain Layer: Keeping Business Rules Independent
 
-Domain Layer chứa những khái niệm và hành vi phản ánh domain:
+The Domain Layer contains concepts and behaviors reflecting the domain:
 
-- Entity và Value Object.
-- Aggregate và Aggregate Root.
-- Domain Service khi hành vi không thuộc tự nhiên về một Entity hoặc Value Object.
-- Domain Event.
-- Các abstraction thực sự thuộc mô hình domain, chẳng hạn repository cho Aggregate Root hoặc một domain policy cần nguồn dữ liệu.
+- Entities and Value Objects.
+- Aggregates and Aggregate Roots.
+- Domain Services when behavior does not naturally belong to an Entity or Value Object.
+- Domain Events.
+- Abstractions that truly belong to the domain model, such as a repository for an Aggregate Root or a domain policy needing a data source.
 
-Domain không nên phụ thuộc vào HTTP request, ORM entity, message broker, framework dependency injection hay API của nhà cung cấp thanh toán. Nó cần biểu đạt quy tắc bằng kiểu và hành vi của chính domain.
+Domain should not depend on HTTP requests, ORM entities, message brokers, dependency injection frameworks, or payment provider APIs. It should express rules using the domain's own types and behaviors.
 
-### 3.2. Application Layer: điều phối use case
+### 3.2. Application Layer: Orchestrating Use Cases
 
-Application Layer nhận yêu cầu từ bên ngoài và điều phối các bước để hoàn thành use case. Nó thường:
+The Application Layer receives external requests and coordinates steps to complete a use case. It typically:
 
-- Tìm Aggregate qua repository abstraction.
-- Gọi hành vi trên Aggregate hoặc Domain Service.
-- Phối hợp các port cần thiết.
-- Xác định ranh giới giao dịch.
-- Ghi nhận hoặc chuyển tiếp kết quả của use case.
-- Trả kết quả phù hợp cho lớp gọi.
+- Looks up Aggregates via a repository abstraction.
+- Invokes behavior on Aggregates or Domain Services.
+- Coordinates required ports.
+- Defines transaction boundaries.
+- Records or forwards use-case outcomes.
+- Returns an appropriate result to the calling layer.
 
-Application Service không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ. Nếu một điều kiện luôn phải đúng với Order, hãy đặt nó trong Order. Application chỉ điều phối trình tự và phối hợp các thành phần.
+Application Services should not become the place holding all business rules. If a condition must always hold for an Order, place it inside Order. Application only orchestrates sequencing and coordinates components.
 
-### 3.3. Infrastructure Layer: triển khai chi tiết
+### 3.3. Infrastructure Layer: Implementing Details
 
-Infrastructure Layer cung cấp cách thực hiện các hợp đồng mà lõi ứng dụng cần. Ví dụ:
+The Infrastructure Layer provides implementations for the contracts needed by the application core. For example:
 
-- Repository adapter dùng JPA hoặc JDBC.
-- Adapter gọi Payment Gateway.
-- Message publisher gửi Integration Event.
-- Adapter đọc file hoặc gọi hệ thống ERP.
-- Cấu hình kết nối và wiring dependency.
+- Repository adapters using JPA or JDBC.
+- Adapters calling a Payment Gateway.
+- Message publishers sending Integration Events.
+- Adapters reading files or calling an ERP system.
+- Connection configuration and dependency wiring.
 
-Adapter có thể phụ thuộc vào domain và application. Đây là hướng phụ thuộc có chủ đích: chi tiết biết hợp đồng của lõi, còn lõi không biết chi tiết.
+Adapters can depend on domain and application. This dependency direction is intentional: details know the core's contracts, while the core does not know the details.
 
-### 3.4. Presentation Layer: giao tiếp với người dùng hoặc hệ thống khác
+### 3.4. Presentation Layer: Communicating with Users or Other Systems
 
-Controller nhận HTTP request, xác thực dữ liệu đầu vào ở mức giao thức, chuyển thành command hoặc input model của application và chuyển kết quả thành HTTP response.
+Controllers receive HTTP requests, validate input data at the protocol level, convert them into application commands or input models, and convert results into HTTP responses.
 
-Controller không nên tự thực hiện invariant của Aggregate hoặc viết truy vấn SQL trực tiếp để thay đổi trạng thái nghiệp vụ. Nếu controller chứa nhiều điều kiện như “đơn chỉ được hủy khi chưa giao”, quy tắc có nguy cơ bị lặp ở nhiều điểm gọi.
+Controllers should not enforce Aggregate invariants themselves or write direct SQL queries to change business state. If a controller contains many conditions like "an order can only be cancelled before delivery", the rule risks being duplicated across multiple entry points.
 
-## 4. Ví dụ Java: đảo chiều phụ thuộc cho OrderRepository
+## 4. Java Example: Dependency Inversion for OrderRepository
 
-Hãy xây dựng một ví dụ đơn giản với use case đặt đơn. Mục tiêu là application service làm việc với hợp đồng repository; adapter JPA chịu trách nhiệm chuyển đổi giữa mô hình domain và cấu trúc lưu trữ.
+Let us build a simple example with the place-order use case. The goal is for the application service to work with a repository contract while the JPA adapter is responsible for converting between the domain model and storage structures.
 
-### 4.1. Domain định nghĩa mô hình và hợp đồng
+### 4.1. Domain Defines the Model and Contract
 
-Trước tiên, domain biểu diễn định danh và hành vi của Order:
+First, the domain expresses the identity and behavior of Order:
 
 ```java
 public record OrderId(UUID value) {
@@ -254,9 +254,9 @@ public class Order {
 }
 ```
 
-Các kiểu OrderLine và quy tắc kiểm tra số lượng được lược giản để tập trung vào hướng phụ thuộc. Trong domain thực tế, Aggregate cần kiểm soát cách tạo và thay đổi dòng hàng để bảo vệ đầy đủ invariant.
+The `OrderLine` type and quantity check rules are simplified to focus on dependency direction. In a real domain, the Aggregate needs to control how order lines are created and modified to fully protect invariants.
 
-Domain định nghĩa repository abstraction:
+Domain defines the repository abstraction:
 
 ```java
 public interface OrderRepository {
@@ -265,11 +265,11 @@ public interface OrderRepository {
 }
 ```
 
-Interface thuộc về mô hình mà nó phục vụ. Nó dùng Order và OrderId, không dùng JpaRepository hoặc kiểu dữ liệu của database.
+The interface belongs to the model it serves. It uses Order and OrderId, not JpaRepository or database data types.
 
-### 4.2. Application Service chỉ biết abstraction
+### 4.2. Application Service Knows Only the Abstraction
 
-Use case đặt đơn có thể được viết như sau:
+The place-order use case can be written as follows:
 
 ```java
 public class PlaceOrderService {
@@ -291,13 +291,13 @@ public class PlaceOrderService {
 }
 ```
 
-Application Service không biết đơn hàng được lưu bằng JPA, JDBC, MongoDB hay một adapter giả trong kiểm thử. Nó chỉ biết hợp đồng cần thiết để hoàn thành use case.
+The Application Service does not know whether orders are stored via JPA, JDBC, MongoDB, or a fake adapter in tests. It only knows the contract required to fulfill the use case.
 
-Trong ứng dụng thực tế, ranh giới giao dịch thường được quản lý ở application/infrastructure integration. Có thể dùng transaction manager của framework ở lớp triển khai, nhưng không cần đưa annotation hoặc kiểu transaction của framework vào domain model.
+In real applications, transaction boundaries are typically managed at the application/infrastructure integration level. A framework's transaction manager can be used in the implementation layer without bringing framework annotations or transaction types into the domain model.
 
-### 4.3. Infrastructure triển khai repository
+### 4.3. Infrastructure Implements the Repository
 
-Adapter persistence chuyển đổi giữa domain model và kiểu dữ liệu lưu trữ. Ví dụ rút gọn:
+The persistence adapter converts between the domain model and storage data types. A condensed example:
 
 ```java
 public class JpaOrderRepositoryAdapter implements OrderRepository {
@@ -325,13 +325,13 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-`SpringDataOrderRepository`, `OrderJpaEntity` và `OrderMapper` thuộc infrastructure. Adapter triển khai `OrderRepository` của domain. Mapper giúp tách cách biểu diễn của ORM khỏi cách biểu diễn của mô hình nghiệp vụ.
+`SpringDataOrderRepository`, `OrderJpaEntity`, and `OrderMapper` belong to infrastructure. The adapter implements the domain's `OrderRepository`. The mapper separates the ORM's representation from the business model's representation.
 
-Cách ánh xạ cần bảo toàn invariant và trạng thái hợp lệ. Không nên để adapter tạo ra một Aggregate ở trạng thái mà domain không cho phép. Khi nạp dữ liệu cũ không còn phù hợp với quy tắc hiện tại, cần có chiến lược xử lý dữ liệu và chuyển đổi rõ ràng.
+Mapping must preserve invariants and valid states. Avoid letting an adapter construct an Aggregate in a state disallowed by the domain. When loading legacy data that no longer conforms to current rules, have a clear data handling and migration strategy.
 
-### 4.4. Dependency Injection kết nối implementation với abstraction
+### 4.4. Dependency Injection Connects Implementations to Abstractions
 
-Một composition root hoặc cấu hình dependency injection có thể kết nối các thành phần:
+A composition root or dependency injection configuration can wire components together:
 
 ```java
 @Configuration
@@ -350,25 +350,25 @@ public class OrderConfiguration {
 }
 ```
 
-Cấu hình biết cả abstraction lẫn implementation vì đây là nơi lắp ghép ứng dụng. Domain và application không cần tự tìm implementation thông qua service locator hoặc khởi tạo lớp hạ tầng.
+Configuration knows both abstractions and implementations because this is where the application is assembled. Domain and application do not need to look up implementations themselves via a service locator or instantiate infrastructure classes.
 
-Ví dụ dùng Spring để minh họa wiring. Với framework khác, có thể kết nối dependency bằng cấu hình tương ứng hoặc khởi tạo thủ công tại điểm khởi động ứng dụng.
+This example uses Spring to illustrate wiring. With another framework, dependencies can be wired via the corresponding configuration or instantiated manually at application startup.
 
-## 5. Ports and Adapters: cách tổ chức DIP rõ ràng
+## 5. Ports and Adapters: A Clear Way to Organize DIP
 
-Kiến trúc Hexagonal, còn gọi là Ports and Adapters, diễn đạt ứng dụng như một lõi có các cổng giao tiếp với bên ngoài.
+Hexagonal Architecture, also called Ports and Adapters, portrays an application as a core with ports communicating with the outside.
 
-- **Port** là hợp đồng mà lõi cung cấp hoặc cần từ môi trường.
-- **Adapter** là thành phần chuyển đổi giao thức hoặc công nghệ bên ngoài thành cách tương tác theo port.
+- A **Port** is a contract that the core provides or requires from the environment.
+- An **Adapter** is a component that converts an external protocol or technology into interactions conforming to a port.
 
-Có hai nhóm port thường gặp:
+There are two common groups of ports:
 
-| Loại port | Hướng tương tác | Ví dụ |
+| Port Type | Interaction Direction | Examples |
 |---|---|---|
-| Inbound Port | Bên ngoài gọi vào ứng dụng | PlaceOrderUseCase, CancelOrderUseCase |
-| Outbound Port | Ứng dụng cần gọi ra ngoài | OrderRepository, PaymentAuthorizationPort, NotificationPort |
+| Inbound Port | Outside calling into the application | PlaceOrderUseCase, CancelOrderUseCase |
+| Outbound Port | Application needing to call outside | OrderRepository, PaymentAuthorizationPort, NotificationPort |
 
-Adapter inbound có thể là REST Controller, message consumer hoặc giao diện dòng lệnh. Adapter outbound có thể là JPA repository, HTTP client, message publisher hoặc adapter gửi email.
+Inbound adapters can be REST Controllers, message consumers, or command-line interfaces. Outbound adapters can be JPA repositories, HTTP clients, message publishers, or email-sending adapters.
 
 ```mermaid
 flowchart TB
@@ -402,22 +402,22 @@ flowchart TB
     BUS --> PORT_OUT
 ```
 
-Hình lục giác chỉ là cách hình dung lõi ứng dụng và các cổng xung quanh; số lượng cạnh không có ý nghĩa kỹ thuật. Điều quan trọng là lõi không phụ thuộc vào giao thức hoặc framework của adapter.
+The hexagon is simply a mental model of the application core and surrounding ports; the number of sides has no technical significance. What matters is that the core does not depend on adapter protocols or frameworks.
 
-### 5.1. Khi nào port thuộc Domain, khi nào thuộc Application?
+### 5.1. When Does a Port Belong to Domain, and When to Application?
 
-Không phải mọi interface đều phải nằm trong Domain Layer. Hãy đặt abstraction ở nơi có nhu cầu và ý nghĩa phù hợp:
+Not every interface has to live in the Domain Layer. Place the abstraction where the appropriate need and meaning reside:
 
-- Nếu hợp đồng thể hiện khả năng nạp và lưu Aggregate theo ngôn ngữ domain, repository interface thường được đặt trong Domain Layer hoặc một package gần domain.
-- Nếu hợp đồng phục vụ một use case cụ thể, chẳng hạn gửi yêu cầu đến Payment Gateway, nó thường phù hợp ở Application Layer.
-- Nếu hợp đồng là một khái niệm nghiệp vụ thực sự, chẳng hạn chính sách tính phí hoặc nguồn tỷ giá được domain sử dụng, vị trí cần dựa trên ý nghĩa và trách nhiệm của mô hình.
-- Adapter triển khai hợp đồng nằm ở Infrastructure Layer.
+- If the contract expresses the ability to load and save an Aggregate in domain language, the repository interface is usually placed in the Domain Layer or a package close to the domain.
+- If the contract serves a specific use case, such as sending a request to a Payment Gateway, it is usually appropriate in the Application Layer.
+- If the contract is a genuine business concept, such as a fee policy or exchange rate source used by the domain, placement should be based on the model's meaning and responsibilities.
+- Adapters implementing contracts belong in the Infrastructure Layer.
 
-Một nguyên tắc thực dụng: module nào cần một khả năng thì module đó hoặc lớp lõi sở hữu hợp đồng mô tả khả năng ấy. Không tạo interface chỉ để mọi class đều có một interface riêng.
+A pragmatic rule: whichever module needs a capability, that module or the core layer owns the contract describing that capability. Do not create interfaces just so every class has its own interface.
 
-### 5.2. Ví dụ port cho dịch vụ thanh toán
+### 5.2. Example Port for a Payment Service
 
-Domain không nên gọi trực tiếp SDK của nhà cung cấp thanh toán. Application có thể định nghĩa port cần thiết:
+Domain should not call a payment provider's SDK directly. Application can define the needed port:
 
 ```java
 public interface PaymentAuthorizationPort {
@@ -428,7 +428,7 @@ public interface PaymentAuthorizationPort {
 }
 ```
 
-Adapter triển khai port bằng HTTP client hoặc SDK cụ thể:
+An adapter implements the port using a concrete HTTP client or SDK:
 
 ```java
 public class AcmePaymentAdapter
@@ -452,23 +452,23 @@ public class AcmePaymentAdapter
 }
 ```
 
-`AcmePaymentClient` và `AcmeAuthorizationResponse` là chi tiết của nhà cung cấp. Chúng không nên rò rỉ vào domain hoặc application. Adapter chuyển đổi phản hồi bên ngoài thành kiểu kết quả mà use case hiểu.
+`AcmePaymentClient` and `AcmeAuthorizationResponse` are vendor details. They should not leak into domain or application. The adapter converts external responses into a result type understood by the use case.
 
-Lưu ý: việc ủy quyền thanh toán thường là một tương tác có tác dụng phụ và có thể thất bại độc lập với lưu đơn hàng. Application cần xác định trình tự, trạng thái trung gian, timeout, retry và cách xử lý khi kết quả chưa rõ. Không nên gọi cổng thanh toán bên trong phương thức của Aggregate Order.
+Note: payment authorization is usually an interaction with side effects and can fail independently of saving an order. Application must determine sequencing, intermediate states, timeouts, retries, and how to handle uncertain outcomes. Do not call a payment gateway inside a method of the Order Aggregate.
 
-## 6. Phân biệt DIP, Dependency Injection và Inversion of Control
+## 6. Distinguishing DIP, Dependency Injection, and Inversion of Control
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question It Answers | Example |
 |---|---|---|
-| Dependency Inversion Principle | Mã nguồn nên phụ thuộc theo hướng nào? | Application phụ thuộc OrderRepository abstraction |
-| Dependency Injection (DI) | Dependency được cung cấp cho đối tượng bằng cách nào? | Constructor nhận OrderRepository |
-| Inversion of Control (IoC) | Ai kiểm soát việc tạo và điều phối đối tượng? | Container hoặc composition root tạo và kết nối object graph |
+| Dependency Inversion Principle | In which direction should source code depend? | Application depends on OrderRepository abstraction |
+| Dependency Injection (DI) | How are dependencies supplied to an object? | Constructor receives OrderRepository |
+| Inversion of Control (IoC) | Who controls object creation and orchestration? | Container or composition root creates and wires the object graph |
 
-DIP là nguyên tắc thiết kế. DI là kỹ thuật cung cấp dependency. IoC là khái niệm rộng hơn về việc chuyển quyền kiểm soát tạo hoặc điều phối từ một thành phần sang một thành phần khác.
+DIP is a design principle. DI is a technique for supplying dependencies. IoC is a broader concept of transferring control over creation or coordination from one component to another.
 
-Có thể áp dụng DIP mà không dùng framework DI:
+DIP can be applied without using a DI framework:
 
 ```java
 OrderRepository repository =
@@ -478,15 +478,15 @@ PlaceOrderService service =
     new PlaceOrderService(repository);
 ```
 
-Trong ví dụ này, application vẫn phụ thuộc vào interface. Composition root chọn implementation và truyền vào constructor. Không cần Spring hoặc container để thực hiện DIP.
+In this example, application still depends on an interface. The composition root selects the implementation and passes it into the constructor. Spring or a container is not needed to practice DIP.
 
-Ngược lại, dùng `@Autowired` hoặc constructor injection không tự động có nghĩa là kiến trúc đã tuân thủ DIP. Nếu application vẫn phụ thuộc vào một class cụ thể của hạ tầng, dependency vẫn chưa được đảo chiều.
+Conversely, using `@Autowired` or constructor injection does not automatically mean the architecture follows DIP. If application still depends on a concrete infrastructure class, dependencies have not yet been inverted.
 
-## 7. Kiểm thử mô hình miền nhờ phụ thuộc được đảo chiều
+## 7. Testing the Domain Model Thanks to Inverted Dependencies
 
-Khi domain không phụ thuộc database hoặc framework, có thể kiểm thử quy tắc bằng unit test đơn giản. Application service cũng có thể kiểm thử với repository giả.
+When the domain does not depend on a database or framework, rules can be verified with simple unit tests. Application services can also be tested with fake repositories.
 
-### 7.1. Unit test cho Domain Model
+### 7.1. Unit Tests for the Domain Model
 
 ```java
 @Test
@@ -503,9 +503,9 @@ void cannotPlaceAnEmptyOrder() {
 }
 ```
 
-Kiểm thử này không cần khởi động Spring, database hoặc message broker. Nó tập trung vào invariant của Order.
+This test does not need to start Spring, a database, or a message broker. It focuses on Order's invariant.
 
-### 7.2. Kiểm thử Application Service với fake repository
+### 7.2. Testing an Application Service with a Fake Repository
 
 ```java
 class InMemoryOrderRepository implements OrderRepository {
@@ -523,91 +523,90 @@ class InMemoryOrderRepository implements OrderRepository {
 }
 ```
 
-Fake repository cho phép kiểm tra use case và cách nó điều phối domain. Tuy nhiên, fake không chứng minh adapter JPA ánh xạ đúng hoặc giao dịch database hoạt động đúng. Những hành vi đó cần integration test riêng với công nghệ thực tế.
+A fake repository enables testing the use case and how it orchestrates the domain. However, a fake does not prove the JPA adapter maps correctly or that database transactions work properly. Those behaviors require separate integration tests with real technology.
 
-### 7.3. Kiểm thử từng ranh giới phù hợp
+### 7.3. Testing Each Boundary Appropriately
 
-Một chiến lược kiểm thử có thể chia thành:
+A testing strategy can be divided into:
 
-- **Domain unit tests:** kiểm tra invariant, hành vi Entity, Value Object và Domain Service.
-- **Application tests:** kiểm tra use case, trình tự gọi port và cách xử lý kết quả.
-- **Adapter integration tests:** kiểm tra mapper, truy vấn, transaction, HTTP client hoặc message broker.
-- **End-to-end tests:** kiểm tra một số luồng quan trọng qua các ranh giới tích hợp.
+- **Domain unit tests:** verify invariants, Entity behavior, Value Objects, and Domain Services.
+- **Application tests:** verify use cases, port invocation order, and result handling.
+- **Adapter integration tests:** verify mappers, queries, transactions, HTTP clients, or message brokers.
+- **End-to-end tests:** verify selected critical flows across integration boundaries.
 
-DIP không loại bỏ nhu cầu kiểm thử hạ tầng. Nó giúp mỗi loại kiểm thử tập trung vào đúng trách nhiệm và giảm chi phí dựng môi trường khi kiểm tra quy tắc domain.
+DIP does not eliminate the need to test infrastructure. It helps each test type focus on its proper responsibility and reduces environment setup cost when verifying domain rules.
 
-## 8. Những sai lầm thường gặp khi áp dụng DIP trong DDD
+## 8. Common Mistakes When Applying DIP in DDD
 
-**Tạo interface cho mọi class.** Một interface chỉ lặp lại toàn bộ phương thức của implementation mà không tạo ranh giới có ý nghĩa sẽ làm tăng số lượng file và mức độ gián tiếp. Hãy tạo abstraction tại nơi có một nhu cầu độc lập hoặc một ranh giới thay đổi thực sự.
+**Creating an interface for every class.** An interface that merely duplicates every method of an implementation without creating a meaningful boundary increases file count and indirection. Create abstractions where an independent need or genuine change boundary exists.
 
-**Đặt abstraction trong Infrastructure rồi bắt Domain phụ thuộc vào nó.** Nếu interface repository nằm trong package hạ tầng và domain import nó, hướng phụ thuộc vẫn đang đi ra ngoài. Hãy đặt hợp đồng ở phía lõi cần sử dụng.
+**Placing abstractions in Infrastructure and making Domain depend on them.** If a repository interface sits in an infrastructure package and domain imports it, dependency direction still points outward. Place the contract on the inner core side that uses it.
 
-**Để abstraction phản ánh công nghệ.** Một interface có tên `JpaOrderRepository` hoặc phương thức `saveEntityManager` vẫn mang khái niệm của persistence framework. Hợp đồng nên dùng ngôn ngữ của domain hoặc use case.
+**Letting abstractions reflect technology.** An interface named `JpaOrderRepository` or a method named `saveEntityManager` still carries persistence framework concepts. Contracts should use the language of the domain or use case.
 
-**Đưa mọi logic vào Application Service.** DIP không yêu cầu application service chứa toàn bộ quy tắc. Aggregate vẫn cần bảo vệ invariant và hành vi thuộc vòng đời của nó.
+**Putting all logic into Application Services.** DIP does not require application services to hold every rule. Aggregates still need to protect invariants and behaviors belonging to their lifecycle.
 
-**Đưa thao tác bên ngoài vào Entity.** Một phương thức `order.chargeCreditCard()` khiến Aggregate biết về dịch vụ thanh toán và tác dụng phụ bên ngoài. Hãy để application điều phối port thanh toán; domain biểu diễn các quyết định và chuyển trạng thái nghiệp vụ.
+**Putting external operations into Entities.** A method `order.chargeCreditCard()` makes the Aggregate aware of payment services and external side effects. Let application coordinate the payment port; domain expresses business decisions and state transitions.
 
-**Nhầm DI với DIP.** Constructor injection là cách cung cấp dependency. Nếu kiểu dependency vẫn là implementation hạ tầng, hướng phụ thuộc chưa được giải quyết.
+**Confusing DI with DIP.** Constructor injection is a way to provide dependencies. If the dependency type is still an infrastructure implementation, dependency direction has not been resolved.
 
-**Tạo abstraction quá tổng quát.** Một `GenericRepository<T, ID>` có thể hữu ích trong một số trường hợp, nhưng nếu nó làm mất các truy vấn và hành vi có ý nghĩa riêng của Aggregate thì không nên ép mọi repository vào cùng một hợp đồng.
+**Creating overly generic abstractions.** A `GenericRepository<T, ID>` may be useful in some cases, but if it obscures queries and behaviors specifically meaningful to an Aggregate, do not force every repository into the same contract.
 
-**Để DTO và ORM Entity rò rỉ vào Domain.** Request model, response model và persistence entity có vòng đời và mục đích khác với mô hình nghiệp vụ. Hãy chuyển đổi ở ranh giới adapter hoặc application.
+**Letting DTOs and ORM Entities leak into Domain.** Request models, response models, and persistence entities have different lifecycles and purposes than the business model. Translate at the adapter or application boundary.
 
-**Bỏ qua ranh giới giao dịch.** Repository abstraction không tự bảo đảm nhiều thao tác được commit nguyên tử. Application và infrastructure cần phối hợp transaction boundary phù hợp với invariant và use case.
+**Ignoring transaction boundaries.** Repository abstractions do not automatically ensure multiple operations commit atomically. Application and infrastructure must coordinate transaction boundaries aligned with invariants and use cases.
 
-**Nghĩ rằng đảo chiều phụ thuộc loại bỏ mọi phụ thuộc.** Các module vẫn cần trao đổi qua hợp đồng. Mục tiêu là làm cho phụ thuộc có ý nghĩa, ổn định và hướng vào chính sách nghiệp vụ.
+**Thinking dependency inversion removes all dependencies.** Modules still need to communicate through contracts. The goal is to make dependencies meaningful, stable, and directed toward business policies.
 
-## 9. Quy trình áp dụng Dependency Inversion cho một module DDD
+## 9. Process for Applying Dependency Inversion to a DDD Module
 
-Có thể thực hiện theo các bước sau khi xây dựng hoặc cải tiến một module:
+You can follow these steps when building or refactoring a module:
 
-1. **Xác định chính sách nghiệp vụ quan trọng.** Tìm Aggregate, Domain Service và use case cần được bảo vệ khỏi thay đổi công nghệ.
-2. **Liệt kê các phụ thuộc ra ngoài.** Ghi nhận database, message broker, API đối tác, hệ thống file, đồng hồ hệ thống và các dịch vụ bên ngoài.
-3. **Xác định nhu cầu thực sự của lõi.** Với mỗi phụ thuộc, hỏi application hoặc domain cần khả năng gì, dùng vào thời điểm nào và cần kết quả ở dạng nào.
-4. **Định nghĩa port ở phía cần sử dụng.** Dùng tên và kiểu dữ liệu theo ngôn ngữ domain hoặc use case. Chỉ đưa vào hợp đồng những thao tác cần thiết.
-5. **Tạo adapter ở Infrastructure.** Chuyển đổi giữa port và công nghệ cụ thể; giữ kiểu dữ liệu và exception của framework ở ranh giới.
-6. **Kết nối bằng composition root hoặc DI.** Chọn implementation ở cấu hình khởi tạo ứng dụng và truyền vào constructor.
-7. **Kiểm thử theo từng lớp.** Kiểm thử domain độc lập, application bằng fake, adapter bằng integration test.
-8. **Kiểm tra lại hướng phụ thuộc.** Xác nhận package domain không import framework hạ tầng và application không phụ thuộc implementation cụ thể.
-9. **Đánh giá chi phí abstraction.** Nếu interface không bảo vệ ranh giới hoặc không giúp thay đổi độc lập, cân nhắc đơn giản hóa.
+1. **Identify critical business policies.** Find Aggregates, Domain Services, and use cases that need protection from technology changes.
+2. **List outward dependencies.** Record databases, message brokers, partner APIs, file systems, system clocks, and external services.
+3. **Identify the core's true needs.** For each dependency, ask what capability application or domain needs, when it uses it, and what result shape it expects.
+4. **Define ports on the consuming side.** Use names and types in domain or use-case language. Include only operations that are necessary in the contract.
+5. **Create adapters in Infrastructure.** Convert between ports and concrete technologies; keep framework types and exceptions at the boundary.
+6. **Wire via composition root or DI.** Choose implementations in application startup configuration and pass them via constructors.
+7. **Test by layer.** Test domain independently, application with fakes, and adapters with integration tests.
+8. **Recheck dependency direction.** Verify that domain packages do not import infrastructure frameworks and application does not depend on concrete implementations.
+9. **Evaluate abstraction cost.** If an interface neither protects a boundary nor enables independent change, consider simplifying it.
 
-Không cần tạo nhiều tầng hoặc interface ngay từ đầu cho mọi thành phần. Hãy bắt đầu ở những điểm mà chi tiết kỹ thuật đang làm mô hình nghiệp vụ khó hiểu, khó kiểm thử hoặc khó thay đổi.
+There is no need to create many layers or interfaces upfront for every component. Start where technical details are making the business model hard to understand, hard to test, or hard to change.
 
-## 10. Checklist đánh giá hướng phụ thuộc
+## 10. Checklist for Evaluating Dependency Direction
 
-**Đối với Domain Layer**
+**For the Domain Layer**
 
-- Entity, Value Object và Aggregate có phụ thuộc vào ORM hoặc framework web không?
-- Quy tắc nghiệp vụ có thể được kiểm thử bằng Java thuần không?
-- Domain có gọi trực tiếp database, HTTP client hoặc message broker không?
-- Các abstraction trong domain có dùng ngôn ngữ của nghiệp vụ không?
+- Do Entities, Value Objects, and Aggregates depend on ORMs or web frameworks?
+- Can business rules be tested with plain Java?
+- Does Domain directly call databases, HTTP clients, or message brokers?
+- Do abstractions in the domain use business language?
 
-**Đối với Application Layer**
+**For the Application Layer**
 
-- Use case có phụ thuộc vào port hoặc hợp đồng phù hợp không?
-- Application Service có điều phối thay vì chứa invariant của Aggregate không?
-- Transaction boundary và xử lý lỗi có được xác định rõ không?
-- Dependency được truyền qua constructor hoặc cơ chế rõ ràng khác không?
+- Do use cases depend on appropriate ports or contracts?
+- Do Application Services orchestrate rather than hold Aggregate invariants?
+- Are transaction boundaries and error handling clearly defined?
+- Are dependencies passed through constructors or another explicit mechanism?
 
-**Đối với Infrastructure Layer**
+**For the Infrastructure Layer**
 
-- Adapter có triển khai port do lõi định nghĩa không?
-- Kiểu dữ liệu của framework có được giữ ở ranh giới không?
-- Mapper có chuyển đổi rõ giữa domain model và persistence model không?
-- Lỗi từ hệ thống ngoài có được chuyển thành kết quả mà application hiểu không?
+- Do adapters implement ports defined by the core?
+- Are framework data types kept at the boundary?
+- Do mappers convert cleanly between the domain model and persistence model?
+- Are errors from external systems translated into outcomes understood by application?
 
-**Đối với toàn kiến trúc**
+**For the Architecture as a Whole**
 
-- Hướng phụ thuộc mã nguồn có đi vào phía chính sách nghiệp vụ không?
-- Có module lõi nào import package hạ tầng không?
-- Việc thay database hoặc nhà cung cấp có buộc sửa domain không?
-- Các test domain và application có chạy mà không cần khởi động toàn bộ hạ tầng không?
-- Mỗi abstraction có lý do tồn tại và người sở hữu rõ ràng không?
+- Does source-code dependency direction point toward business policies?
+- Does any core module import infrastructure packages?
+- Does changing the database or vendor force edits to the domain?
+- Can domain and application tests run without starting the entire infrastructure?
+- Does each abstraction have a clear reason to exist and a clear owner?
 
-## 11. Kết luận
+## 11. Conclusion
 
-Dependency Inversion giúp DDD giữ mô hình nghiệp vụ độc lập với công nghệ triển khai. Domain và Application định nghĩa những hợp đồng mà chúng cần; Infrastructure triển khai các hợp đồng đó bằng database, framework và dịch vụ bên ngoài. Dependency Injection hoặc composition root kết nối các implementation khi ứng dụng khởi động.
+Dependency Inversion helps DDD keep the business model independent of deployment technology. Domain and Application define the contracts they need; Infrastructure implements those contracts using databases, frameworks, and external services. Dependency Injection or a composition root connects implementations when the application starts.
 
-Khi hướng phụ thuộc được tổ chức đúng, quy tắc nghiệp vụ có thể được đọc và kiểm thử mà không cần dựng toàn bộ hạ tầng. Adapter có thể thay đổi theo nhu cầu công nghệ trong khi mô hình miền giữ được ngôn ngữ và trách nhiệm của nó. Hãy bắt đầu từ các phụ thuộc đang làm domain bị gắn chặt với framework, xác định đúng port ở phía lõi, rồi kiểm chứng hướng phụ thuộc bằng cấu trúc package và các bài kiểm thử.
-
+When dependency direction is organized properly, business rules can be read and tested without standing up the entire infrastructure. Adapters can change with technological needs while the domain model preserves its language and responsibilities. Start from the dependencies currently tying the domain tightly to frameworks, define the right ports on the core side, and verify dependency direction through package structure and tests.

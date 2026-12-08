@@ -1,74 +1,74 @@
-# Tiêu chí cần container và trường hợp DI thủ công đã đủ
+# Criteria for Needing a Container and When Manual DI Is Enough
 
-## 1. Chọn công cụ dựa trên bài toán lắp ghép, không dựa trên tên framework
+## 1. Choose Tools Based on the Wiring Problem, Not Framework Names
 
-**Dependency Injection (DI)** là kỹ thuật cung cấp phụ thuộc cho đối tượng sử dụng từ bên ngoài, qua constructor, tham số phương thức hoặc một cơ chế thích hợp khác. **Inversion of Control (IoC)** là ý tưởng rộng hơn về việc chuyển một phần quyền quyết định/điều phối ra khỏi thành phần đang sử dụng. Một **DI container** là công cụ hỗ trợ đăng ký, tạo, kết nối và đôi khi quản lý vòng đời các đối tượng.
+**Dependency Injection (DI)** is the technique of supplying dependencies to a consuming object from outside, via constructors, method parameters, or another suitable mechanism. **Inversion of Control (IoC)** is the broader idea of moving part of the decision-making and orchestration authority out of the consuming component. A **DI container** is a tool that assists with registering, creating, connecting, and sometimes managing object lifecycles.
 
-Ba khái niệm liên quan nhưng không đồng nhất. **Ứng dụng vẫn có DI khi không dùng Spring, CDI, Guice hay container nào**: một constructor nhận các phụ thuộc đã được tạo ở `main()` là một ví dụ hợp lệ.
+These three concepts are related but not identical. **An application still has DI without using Spring, CDI, Guice, or any container:** a constructor receiving dependencies instantiated in `main()` is a valid example.
 
 ~~~java
-// Java thuần: constructor injection và composition root.
+// Plain Java: constructor injection and composition root.
 PaymentGateway gateway = new SandboxPaymentGateway();
 ReceiptSender receipts = new ConsoleReceiptSender();
 CheckoutService checkout = new CheckoutService(gateway, receipts);
 ~~~
 
-Đoạn trên chỉ minh họa mối quan hệ; các lớp được định nghĩa ở ứng dụng. Nơi chứa các lệnh khởi tạo và lắp ghép gần điểm khởi động gọi là **composition root**. Nó chịu trách nhiệm chọn hiện thực, cấu hình dependency và xác định ai sở hữu tài nguyên.
+The snippet above only illustrates the relationship; the classes are defined in the application. The place containing instantiation and wiring statements near startup is called the **composition root**. It is responsible for selecting implementations, configuring dependencies, and defining who owns resources.
 
-Một container có thể giảm công lắp ghép khi hệ thống phức tạp, nhưng đồng thời bổ sung cơ chế đăng ký, cách giải quyết nhiều ứng viên, scope, lifecycle hook và quy tắc framework mà đội ngũ phải hiểu. Vì vậy, câu hỏi đúng là:
+A container can reduce wiring effort as a system grows complex, yet it also adds registration mechanisms, multi-candidate resolution rules, scopes, lifecycle hooks, and framework conventions that the team must understand. Therefore, the right question is:
 
-> **Việc tự quản lý object graph đang tạo ra chi phí và lỗi thực tế mà một container có thể giảm đáng kể hay chưa?**
+> **Is managing the object graph manually currently creating real costs and errors that a container can significantly reduce?**
 
-Bài này thuộc chương **Bộ chứa DI** của module **DEPENDENCY_INJECTION**. Ta sẽ xây dựng tiêu chí quyết định từ constructor injection, composition root, scope/vòng đời và kiểm thử Java thuần, rồi mới xem container tự động hóa được phần nào.
+This lesson belongs to the **DI Containers** chapter of the **DEPENDENCY_INJECTION** module. We will establish decision criteria from constructor injection, composition roots, scopes/lifecycles, and plain Java testing before examining what parts a container automates.
 
-## 2. Hai cách lắp ghép cùng một object graph
+## 2. Two Ways to Wire the Same Object Graph
 
-Hình dung một chức năng phát hành biên nhận:
+Picture a receipt-issuing feature:
 
-- `ReceiptService` cần `MessageSender`, `AuditLog`, `ReceiptFormatter` và `Clock`.
-- `ConsoleSender` là hiện thực của `MessageSender`.
-- `FileAuditLog` ghi tệp và cần được đóng khi ứng dụng kết thúc.
-- `ReceiptFormatter` và `Clock` cung cấp định dạng và thời gian.
+- `ReceiptService` needs `MessageSender`, `AuditLog`, `ReceiptFormatter`, and `Clock`.
+- `ConsoleSender` is an implementation of `MessageSender`.
+- `FileAuditLog` writes to a file and must be closed when the application ends.
+- `ReceiptFormatter` and `Clock` provide formatting and time.
 
 ~~~mermaid
 flowchart TD
-    Root["Composition root hoặc DI container"]
+    Root["Composition root or DI container"]
     Service["ReceiptService"]
     Sender["ConsoleSender : MessageSender"]
     Audit["FileAuditLog : AuditLog"]
     Formatter["ReceiptFormatter"]
     Clock["Clock"]
 
-    Root -->|"tạo và lắp ghép"| Service
-    Root -->|"tạo"| Sender
-    Root -->|"mở tài nguyên"| Audit
-    Root -->|"tạo"| Formatter
-    Root -->|"chọn"| Clock
+    Root -->|"creates and wires"| Service
+    Root -->|"creates"| Sender
+    Root -->|"opens resource"| Audit
+    Root -->|"creates"| Formatter
+    Root -->|"selects"| Clock
     Service --> Sender
     Service --> Audit
     Service --> Formatter
     Service --> Clock
 ~~~
 
-**Với DI thủ công**, mã ở composition root viết rõ từng bước tạo/ghép. **Với container**, ta cung cấp cách đăng ký, metadata hoặc factory method; container tìm và tạo các nút theo hợp đồng. Trong cả hai cách, `ReceiptService` vẫn có thể giữ **cùng một constructor**.
+**With manual DI**, code in the composition root explicitly writes each creation and wiring step. **With a container**, we provide registrations, metadata, or factory methods; the container looks up and creates nodes according to contracts. In both approaches, `ReceiptService` can keep the **exact same constructor**.
 
-| Quyết định thiết kế | DI thủ công | DI container |
+| Design Decision | Manual DI | DI Container |
 | --- | --- | --- |
-| Service cần những gì | Tham số constructor | Vẫn là tham số constructor/hợp đồng của service |
-| Hiện thực nào được chọn | Lệnh `new`/factory/cấu hình ở composition root | Đăng ký thành phần, qualifier, factory method hoặc cấu hình container |
-| Thời điểm tạo | Do mã startup/factory quyết định | Do cấu hình khởi tạo và scope của container quyết định |
-| Dùng chung hay tạo mới | Code quản lý instance và factory rõ ràng | Scope hoặc provider do container hỗ trợ |
-| Tài nguyên được đóng khi nào | `try-with-resources`, `close()`, lifecycle manager | Hook/lifecycle của container nếu được đăng ký đúng |
-| Phát hiện cấu hình sai | Kiểm tra và chạy đường build graph của ứng dụng | Container có thể báo thiếu/trùng/cycle khi resolve; tùy cơ chế |
-| Kiểm thử service | Truyền fake/stub bằng Java thuần | **Vẫn có thể** truyền fake/stub mà không khởi động container |
+| What the service needs | Constructor parameters | Still the service's constructor parameters / contract |
+| Which implementation is chosen | `new` calls / factories / config in composition root | Component registrations, qualifiers, factory methods, or container config |
+| Creation timing | Determined by startup/factory code | Determined by container initialization settings and scopes |
+| Shared vs. new instance | Code manages instances and factories explicitly | Scopes or providers supported by the container |
+| When resources are closed | `try-with-resources`, `close()`, lifecycle manager | Container hooks/lifecycles if registered properly |
+| Catching misconfigurations | Checking and running the application's graph-building path | Container may report missing/duplicate/cycles at resolution; mechanism-dependent |
+| Testing the service | Pass fakes/stubs in plain Java | **Can still** pass fakes/stubs without booting the container |
 
-Sự khác biệt chủ yếu là **cách thực thi việc lắp ghép**, không phải nhu cầu tách sử dụng phụ thuộc khỏi tạo phụ thuộc.
+The primary difference is **how wiring is executed**, not the need to separate using dependencies from creating dependencies.
 
-## 3. Ví dụ chạy được: DI thủ công đủ cho một ứng dụng nhỏ
+## 3. Runnable Example: Manual DI Is Enough for a Small Application
 
-Một công cụ dòng lệnh phát hành biên nhận chỉ có một cách gửi thông báo và một tài nguyên ghi audit. Đồ thị của nó có vài thành phần, cấu hình ít biến thể, cần đóng file khi xong. Ta có thể quản lý bằng Java thuần một cách minh bạch.
+A CLI tool issuing receipts has a single notification method and one audit-logging resource. Its graph has just a few components, minimal configuration variants, and needs to close a file upon completion. We can manage it transparently in plain Java.
 
-Lưu toàn bộ đoạn sau thành **`ManualDiDecisionDemo.java`** (Java 11 trở lên):
+Save the entire snippet below as **`ManualDiDecisionDemo.java`** (Java 11 or higher):
 
 ~~~java
 import java.io.BufferedWriter;
@@ -123,7 +123,7 @@ public final class ManualDiDecisionDemo {
         }
     }
 
-    // Thành phần thuần túy, ổn định: dùng lớp cụ thể cũng là DI.
+    // Pure, stable component: using a concrete class is also DI.
     public static final class ReceiptFormatter {
         public String format(String orderId, Instant issuedAt) {
             return "Biên nhận " + orderId + " lúc " + issuedAt;
@@ -162,10 +162,10 @@ public final class ManualDiDecisionDemo {
             audit.append("RECEIPT_SENT:" + orderId);
         }
 
-        // Service chỉ sử dụng; nó không đóng AuditLog dùng chung.
+        // The service only uses AuditLog; it does not close the shared resource.
     }
 
-    // Composition root sở hữu tài nguyên file.
+    // Composition root owns the file resource.
     public static final class ApplicationGraph implements AutoCloseable {
         private final FileAuditLog audit;
         private final ReceiptService receipts;
@@ -187,7 +187,7 @@ public final class ManualDiDecisionDemo {
                         sender, audit, formatter, clock);
                 return new ApplicationGraph(audit, service);
             } catch (RuntimeException | Error failure) {
-                // Đã mở file nhưng chưa chuyển giao graph: phải đóng.
+                // File was opened before graph handoff: must close it.
                 try {
                     audit.close();
                 } catch (IOException closeFailure) {
@@ -216,36 +216,36 @@ public final class ManualDiDecisionDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ManualDiDecisionDemo.java
 java ManualDiDecisionDemo
 ~~~
 
-Kết quả trên console có dạng:
+Console output looks like:
 
 ~~~text
 TO an@example.com: Biên nhận ORDER-001 lúc <ISO-8601 timestamp>
 ~~~
 
-Thời điểm thực tế phụ thuộc lúc chạy chương trình nên **không cố định** như dòng minh họa. Tệp `receipt-audit.log` được tạo hoặc nối thêm một dòng `RECEIPT_SENT:ORDER-001`. Ví dụ chỉ minh họa lắp ghép và vòng đời; **gửi thông báo thành công nhưng ghi audit thất bại vẫn là tình huống có tác dụng phụ một phần**, cần chính sách nghiệp vụ riêng trong hệ thống thật.
+The actual timestamp depends on when the program runs, so it is **not fixed** like the illustrative line. The file `receipt-audit.log` is created or appended with a line `RECEIPT_SENT:ORDER-001`. The example only illustrates wiring and lifecycle; **sending a notification successfully while audit logging fails remains a partial-side-effect scenario**, requiring its own business policy in a real system.
 
-Ở đây, composition root kiểm soát trọn vẹn:
+Here, the composition root controls everything cleanly:
 
-1. **Chọn hiện thực** gửi thông báo.
-2. **Mở tài nguyên** audit và giữ quyền sở hữu.
-3. **Lắp ghép** `ReceiptService` bằng constructor injection.
-4. **Trả về graph đã hoàn chỉnh**; nếu lỗi trong lúc dựng graph sau khi mở tệp, cố đóng tệp.
-5. **Đóng tài nguyên** sau khi xử lý xong bằng `try-with-resources`.
+1. **Selects the notification implementation**.
+2. **Opens the audit resource** and holds ownership.
+3. **Wires** `ReceiptService` via constructor injection.
+4. **Returns the completed graph**; if an error occurs while building the graph after opening the file, attempts to close the file.
+5. **Closes the resource** after processing via `try-with-resources`.
 
-Không có cơ chế kỹ thuật nào ở đây bắt buộc phải dùng container. Đối với một ứng dụng tương đối nhỏ và ít biến thể, đoạn lắp ghép này thường dễ đọc và đủ để vận hành.
+No technical constraint here requires a container. For a relatively small application with few variants, this wiring snippet is readable and sufficient to operate.
 
-## 4. Kiểm thử Java thuần cho thấy có DI không cần container
+## 4. Plain Java Testing Shows You Can Have DI Without a Container
 
-Một lý do thường được nêu để đưa framework DI vào dự án là “để test được”. Nhưng test cho `ReceiptService` chỉ cần cung cấp các dependency qua constructor. Ta không cần khởi động application context, quét component hay dùng annotation.
+A reason often cited for introducing a DI framework is "to make code testable." Yet testing `ReceiptService` only requires supplying dependencies through its constructor. We do not need to start an application context, scan components, or use annotations.
 
-Tạo **`ManualDiDecisionDemoTest.java`** bên cạnh chương trình:
+Create **`ManualDiDecisionDemoTest.java`** alongside the program:
 
 ~~~java
 import java.time.Clock;
@@ -325,124 +325,124 @@ public final class ManualDiDecisionDemoTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ManualDiDecisionDemo.java ManualDiDecisionDemoTest.java
 java ManualDiDecisionDemoTest
 ~~~
 
-Hai fake ghi nhận lời gọi, còn `Clock.fixed(...)` biến thời gian thành dữ liệu tất định. Kiểm thử chỉ dùng các đối tượng cần thiết, vì vậy không bị ràng buộc vào vòng đời container hoặc tài nguyên I/O.
+Two fakes record calls, while `Clock.fixed(...)` turns time into deterministic data. The test uses only the needed objects, so it is not coupled to a container lifecycle or I/O resources.
 
-**Diễn giải đúng:** container có thể giúp tạo môi trường **integration test** gần với cấu hình sản phẩm, nhưng **unit test của service không nhất thiết phải khởi động container**. Tính dễ kiểm thử đến từ việc khai báo và cung cấp phụ thuộc rõ ràng.
+**Accurate interpretation:** a container can help build an **integration test** environment close to production configuration, yet **service unit tests do not have to boot a container**. Testability comes from declaring and supplying dependencies explicitly.
 
-## 5. Container bổ sung khả năng gì khi đồ thị lớn lên?
+## 5. What Capabilities Does a Container Add as the Graph Grows?
 
-DI container giúp giảm công tổ chức object graph bằng một số cơ chế, tùy sản phẩm và cấu hình:
+A DI container reduces the effort of organizing an object graph through several mechanisms, depending on the product and configuration:
 
-| Khả năng | Tác dụng khi phức tạp tăng | Điều vẫn phải tự quyết định |
+| Capability | Effect as Complexity Grows | What You Must Still Decide Yourself |
 | --- | --- | --- |
-| Đăng ký bean/component và resolve theo type | Không cần viết thủ công mọi lệnh nối đối tượng | Hợp đồng nào nên được tiêm và ranh giới module ở đâu |
-| Qualifier, tên đăng ký và ưu tiên | Chọn một trong nhiều implementation phù hợp | Semantics của lựa chọn, khi nào cần fail fast |
-| Scope như singleton, request, prototype/transient | Tái sử dụng hoặc tạo mới theo chính sách | Có an toàn luồng không, có captive dependency không |
-| Factory method, provider và lazy resolution | Tạo muộn, cấp theo yêu cầu và quản lý một số trường hợp vòng đời | Trạng thái sản phẩm, quyền sở hữu, hành vi khi lỗi |
-| Hook khởi tạo và kết thúc | Gọi callback/`close()` cho bean được quản lý | Shutdown thứ tự nào, request còn đang chạy không |
-| Cấu hình theo profile/môi trường | Chọn adapter theo cách triển khai | Cấu hình nào được hỗ trợ, kiểm tra tính đầy đủ ra sao |
-| Chẩn đoán thiếu bean, vòng phụ thuộc | Một số lỗi lắp ghép xuất hiện sớm ở startup | Lỗi không nằm trong graph, lỗi runtime và lỗi logic vẫn phải xử lý |
-| Tích hợp với framework web, persistence, messaging | Đồng bộ vòng đời thành phần với request, transaction hoặc job | Transaction boundary, retry, authorization và tính nhất quán |
+| Bean/component registration and type resolution | No need to hand-write every object-wiring statement | Which contracts should be injected and where module boundaries sit |
+| Qualifiers, registration names, and priority | Picks one among multiple matching implementations | Selection semantics and when to fail fast |
+| Scopes such as singleton, request, prototype/transient | Reuses or creates fresh per policy | Whether thread-safe, whether captive dependencies exist |
+| Factory methods, providers, and lazy resolution | Defers creation, supplies on demand, and manages some lifecycle cases | Product state, ownership, and error behavior |
+| Initialization and destruction hooks | Calls callbacks/`close()` on managed beans | Shutdown order, whether requests are still in flight |
+| Profile/environment-based configuration | Picks adapters per deployment mode | Which configurations are supported, how completeness is checked |
+| Missing-bean and cycle diagnostics | Some wiring mistakes surface early at startup | Non-graph errors, runtime errors, and logic bugs still need handling |
+| Integration with web, persistence, and messaging frameworks | Aligns component lifecycles with requests, transactions, or jobs | Transaction boundaries, retries, authorization, and consistency |
 
-**Không có cơ chế duy nhất áp dụng giống nhau cho mọi container.** Spring, CDI, Guice và các container khác có phạm vi chức năng, quy tắc mặc định và cách cấu hình khác nhau. Không nên giả định rằng tính năng của một framework sẽ tồn tại trong mọi framework DI.
+**No single mechanism applies identically across all containers.** Spring, CDI, Guice, and other containers differ in feature sets, default rules, and configuration styles. Do not assume a feature from one framework exists in every DI framework.
 
-Một container thường mang lại giá trị lớn hơn khi đội ngũ đang phải **tự xây các quy tắc chọn thành phần, scope, factory, lifecycle và cấu hình** lặp đi lặp lại ở nhiều module. Khi ấy container giúp chuẩn hóa phần cơ sở hạ tầng thay vì mỗi nhóm viết một bộ container nhỏ riêng.
+A container usually brings greater value when a team finds itself **reimplementing component selection rules, scopes, factories, lifecycles, and configuration repeatedly** across many modules. In that situation, a container standardizes infrastructure rather than each team writing its own small custom container.
 
-## 6. Tiêu chí chọn container: đánh giá theo chi phí duy trì thực tế
+## 6. Criteria for Choosing a Container: Evaluate by Real Maintenance Cost
 
-Đừng quyết định theo một ngưỡng cứng như “từ 20 class trở lên thì phải dùng Spring”. Một đồ thị có hàng chục node nhưng ổn định, ít scope và ít biến thể có thể dễ bảo trì hơn một đồ thị chỉ vài node nhưng phụ thuộc vào hàng loạt request-scoped resource.
+Do not decide by a rigid threshold like "once you hit 20 classes you must use Spring." A graph with dozens of nodes that is stable, has few scopes, and few variants can be easier to maintain than a graph with just a handful of nodes depending on layers of request-scoped resources.
 
-Bảng đánh giá sau dùng các **dấu hiệu thực tế**:
+The evaluation table below uses **practical signals**:
 
-| Tiêu chí | DI thủ công thường đã đủ khi... | Container đáng cân nhắc khi... |
+| Criterion | Manual DI Is Usually Enough When... | A Container Is Worth Considering When... |
 | --- | --- | --- |
-| **Độ phức tạp object graph** | Các bước lắp ghép tập trung, ngắn và dễ đọc | Nhiều graph, nhiều nhánh cấu hình và thay đổi liên tục |
-| **Tốc độ thay đổi hiện thực** | Ít adapter; thay đổi tại composition root dễ kiểm soát | Nhiều biến thể theo môi trường, tenant, tính năng hoặc plugin |
-| **Scope và lifecycle** | Chủ yếu application-scope hoặc các task có `try-with-resources` rõ | Request/session/job scope đa tầng cần giải quyết nhất quán |
-| **Khởi tạo tài nguyên** | Tài nguyên ít, ownership rõ và cleanup đơn giản | Nhiều resource, thứ tự init/shutdown và callback phức tạp |
-| **Tổ chức đội ngũ/module** | Một nhóm có thể nhìn và kiểm soát việc lắp ghép | Nhiều nhóm/module đăng ký component độc lập, cần quy ước chung |
-| **Framework đang dùng** | Ứng dụng Java thuần hoặc thư viện độc lập | Framework web/persistence đã cung cấp container và lifecycle tích hợp |
-| **Độ quan sát lỗi cấu hình** | Có test lắp ghép và lỗi dễ xác định | Cần validation/diagnostics nhất quán qua nhiều cấu hình triển khai |
-| **Chi phí học và vận hành** | Đội ngũ nắm vững constructor/factory, ít phụ thuộc công cụ | Lợi ích tự động hóa lớn hơn chi phí annotation, metadata, debug |
-| **Yêu cầu khởi động** | Muốn startup tối giản, footprint nhỏ, có graph tĩnh | Chấp nhận chi phí khởi tạo container để đổi lấy quản trị phức tạp |
+| **Object graph complexity** | Wiring steps are centralized, short, and easy to read | Multiple graphs, many config branches, and frequent changes |
+| **Rate of implementation change** | Few adapters; changes at the composition root are easy to control | Many variants per environment, tenant, feature, or plugin |
+| **Scopes and lifecycles** | Mostly application-scoped or tasks with clear `try-with-resources` | Multi-layered request/session/job scopes must be managed uniformly |
+| **Resource initialization** | Few resources, clear ownership, and simple cleanup | Many resources with complex init/shutdown order and callbacks |
+| **Team/module organization** | One team can inspect and control wiring | Multiple teams/modules register components independently, needing shared conventions |
+| **Framework in use** | Plain Java application or standalone library | Web/persistence framework already provides an integrated container and lifecycle |
+| **Configuration error observability** | Wiring tests exist and errors are easy to pinpoint | Need consistent validation/diagnostics across many deployment configs |
+| **Learning and operational cost** | Team knows constructors/factories well with minimal tooling dependencies | Automation benefits outweigh annotation, metadata, and debugging overhead |
+| **Startup requirements** | Want minimal startup, small footprint, and static graph | Accept container initialization cost in exchange for managing complexity |
 
-Đây là **ma trận gợi ý**, không phải bộ điều kiện để tính điểm máy móc. Hai hoặc ba dấu hiệu quan trọng cùng xuất hiện có thể là lý do tốt để thử container, nhưng cần kiểm chứng bằng cấu hình và bài toán cụ thể.
+This is a **reference matrix**, not a mechanical scoring sheet. Two or three strong signals appearing together can be good reason to trial a container, yet verify against the actual configuration and problem.
 
-### Tín hiệu nên ưu tiên điều tra trước
+### Signals to Investigate First
 
-- Composition root phình to vì phải tự kiểm tra **hàng loạt biến thể**, không chỉ vì có nhiều lệnh `new`.
-- Mỗi module tự viết một registry/service locator, cơ chế lựa chọn và lifecycle riêng.
-- Lỗi thiếu binding, scope mismatch hoặc cleanup lặp lại qua nhiều môi trường.
-- Phần lớn code mới là wiring mà không bổ sung quy tắc nghiệp vụ.
-- Một framework hiện hữu đã có container chính thức, nhưng nhóm đang cố duy trì hệ lắp ghép tay song song mà không có lợi ích rõ.
+- The composition root bloats because it must manually coordinate **lots of variants**, not simply because there are many `new` calls.
+- Each module ends up writing its own custom registry/service locator, selection mechanism, and lifecycle.
+- Missing bindings, scope mismatches, or cleanup bugs recur across environments.
+- Most new code is wiring glue without adding business rules.
+- An existing framework already ships an official container, yet the team maintains a parallel hand-wired system with no clear benefit.
 
-Ngược lại, nếu phần wiring chiếm một tệp ngắn, đọc một lượt là hiểu, unit test không cần context và resource dễ đóng, **chi phí chuyển sang container có thể lớn hơn lợi ích ngay lúc này**.
+Conversely, if wiring fits in one short file, is understandable in a single read, unit tests need no context, and resources close cleanly, **the cost of migrating to a container may exceed the benefit right now**.
 
-## 7. Ba tình huống đối chiếu
+## 7. Three Comparative Scenarios
 
-### Tình huống A — Công cụ dòng lệnh một lần chạy
+### Scenario A — One-Shot Command-Line Tool
 
-Một tiện ích đọc CSV, áp quy tắc chuẩn hóa, ghi kết quả và kết thúc. Mỗi job mở nguồn và đích rồi đóng bằng `try-with-resources`. Không có request scope, ít cách cấu hình, những thành phần cần dùng được biết ngay tại `main()`.
+A utility reads CSV, applies normalization rules, writes output, and exits. Each job opens source and destination and closes them via `try-with-resources`. There is no request scope, few configuration options, and all required components are known in `main()`.
 
-**Quyết định thường hợp lý: DI thủ công.** Constructor injection cho các policy, factory cho stream nếu cần, composition root nhỏ và đường cleanup rõ ràng. Thêm container có thể tăng cấu hình, thời gian khởi động và lượng khái niệm phải học mà không giảm nhiều mã thật.
+**Usually sensible decision: manual DI.** Constructor injection for policies, a factory for streams if needed, a small composition root, and a clear cleanup path. Adding a container may increase configuration, startup time, and conceptual overhead without reducing much real code.
 
-### Tình huống B — Dịch vụ web với nhiều adapter và scope
+### Scenario B — Web Service With Many Adapters and Scopes
 
-Ứng dụng có HTTP request, hàng đợi sự kiện, repository, cache, nhiều cổng thanh toán theo môi trường, transaction theo request, client dùng chung và shutdown phối hợp. Một số component phụ thuộc vào profile hoặc feature flag; nhiều module được phát triển độc lập.
+An application handles HTTP requests, event queues, repositories, caches, multiple payment gateways per environment, per-request transactions, shared clients, and coordinated shutdown. Some components depend on profiles or feature flags; multiple modules are developed independently.
 
-**Quyết định: container đáng để đánh giá.** Nó có thể chuẩn hóa lắp ghép, phân giải phụ thuộc, scope và lifecycle. Tuy nhiên, phải định nghĩa ranh giới transaction, chọn adapter, phân biệt singleton với request state và kiểm tra shutdown thực tế. Nếu ứng dụng dùng framework web đã tích hợp container, tận dụng cơ chế ấy thường giúp tránh tạo một lifecycle framework thứ hai.
+**Decision: a container is worth evaluating.** It can standardize wiring, dependency resolution, scopes, and lifecycles. However, transaction boundaries, adapter selection, separating singletons from request state, and real shutdown still must be designed and tested. If the application uses a web framework with an integrated container, leveraging that mechanism usually avoids building a second lifecycle framework.
 
-### Tình huống C — Thư viện Java được dùng trong nhiều môi trường
+### Scenario C — Java Library Used Across Multiple Environments
 
-Một thư viện tính giá hoặc xác thực nghiệp vụ chỉ cần vài interface và class, được sử dụng trong ứng dụng CLI, dịch vụ Spring hoặc một hệ thống khác. Thư viện không tự sở hữu HTTP server hay request lifecycle.
+A pricing or business-validation library needs only a few interfaces and classes, used in a CLI app, a Spring service, or another system. The library does not own an HTTP server or request lifecycle.
 
-**Quyết định thường hợp lý: giữ core bằng constructor injection Java thuần**, để ứng dụng dùng thư viện chọn cách lắp ghép. Một module tích hợp riêng có thể khai báo bean/container binding nếu cần. Nhờ vậy thư viện vẫn dùng được ở môi trường không có framework DI.
+**Usually sensible decision: keep the core in plain Java constructor injection**, letting consuming applications choose how to wire it. A separate integration module can declare bean/container bindings if needed. That keeps the library usable in environments without a DI framework.
 
-Ba ví dụ cho thấy **loại ứng dụng và trách nhiệm vòng đời** thường quan trọng hơn số lượng class.
+These three examples show that **application type and lifecycle responsibilities** usually matter more than class count.
 
-## 8. Cái giá của container cũng là một phần của quyết định
+## 8. Container Costs Are Also Part of the Decision
 
-Một container giải quyết một nhóm bài toán nhưng có chi phí cần quản lý:
+A container solves one set of problems while introducing costs that must be managed:
 
-**Độ phức tạp cấu hình.** Có thể có nhiều cách đăng ký cùng một type: annotation scan, factory method, conditional binding, profile và override cho test. Nếu không có quy ước rõ, lựa chọn implementation trở nên khó nhìn hơn lệnh `new` tường minh.
+**Configuration complexity.** There may be multiple ways to register the same type: annotation scanning, factory methods, conditional bindings, profiles, and test overrides. Without clear conventions, implementation selection becomes harder to see than explicit `new` calls.
 
-**Lỗi chuyển thời điểm.** Container thường có thể phát hiện nhiều lỗi graph khi khởi động, nhưng cấu hình lazy hoặc provider có thể dời lỗi đến lần dùng đầu tiên. Không nên đồng nhất “context khởi động thành công” với “mọi tính năng và mọi hệ thống ngoài luôn sẵn sàng”.
+**Shifted error timing.** Containers can often catch many graph errors at startup, yet lazy configurations or providers can defer errors until first use. Do not equate "the context booted successfully" with "all features and external systems are ready."
 
-**Khả năng quan sát object graph.** Khi wiring được suy ra từ annotation/metadata, người review phải biết cách tra dependency, qualifier và scope. Nên tận dụng công cụ chẩn đoán hoặc test lắp ghép có chủ đích.
+**Object graph observability.** When wiring is inferred from annotations/metadata, reviewers must know how to trace dependencies, qualifiers, and scopes. Leverage diagnostic tools or intentional wiring tests.
 
-**Hiệu suất và tài nguyên.** Việc quét, phản chiếu (reflection), proxy, khởi tạo bean và metadata có thể tác động footprint hoặc startup, tùy cách dùng. Mức độ ảnh hưởng phải **đo trong ứng dụng thực tế**, không suy ra chỉ từ việc có container.
+**Performance and resources.** Scanning, reflection, proxies, bean initialization, and metadata can impact memory footprint or startup, depending on usage. The impact must be **measured in the real application**, not guessed merely from having a container.
 
-**Phụ thuộc framework.** Nếu mã nghiệp vụ cần trực tiếp một `ApplicationContext` hoặc API container để chạy, phần core khó sử dụng/kiểm thử độc lập hơn. Tốt hơn là giới hạn API container ở nơi lắp ghép, adapter hoặc thành phần tích hợp thật sự cần nó.
+**Framework coupling.** If business code directly needs an `ApplicationContext` or container API to run, the core becomes harder to reuse and test independently. Better to restrict container APIs to wiring boundaries, adapters, or integration components that genuinely need them.
 
-**Quy tắc vòng đời khó thấy.** Một singleton giữ session request-scoped, task bất đồng bộ truy cập request proxy sau khi scope kết thúc hoặc bean không được đóng đúng cách vẫn có thể xảy ra. Container không tự suy ra ownership và ý nghĩa nghiệp vụ cho mọi resource.
+**Subtle lifecycle rules.** A singleton holding a request-scoped session, an async task accessing a request proxy after the scope ends, or a bean failing to close properly can still happen. A container does not automatically deduce ownership and business semantics for every resource.
 
-Chọn container vì nó **giảm tổng chi phí vận hành và bảo trì** của graph, chứ không vì mong muốn loại bỏ hết lệnh `new` khỏi chương trình.
+Adopt a container because it **reduces total operational and maintenance cost** of the graph, not out of a desire to eliminate every `new` statement from the program.
 
-## 9. Scope và vòng đời: điểm dễ đưa ra quyết định sai nhất
+## 9. Scopes and Lifecycles: Where Wrong Decisions Happen Most Easily
 
-Phân biệt ba loại quan hệ:
+Distinguish three kinds of relationships:
 
-| Consumer | Dependency | Có thể hợp lý? | Điều kiện |
+| Consumer | Dependency | Can This Be Valid? | Condition |
 | --- | --- | --- | --- |
-| Singleton/app-scoped service | Shared client/pool app-scoped | Có | Client đủ an toàn với concurrency, đóng khi app ngừng |
-| Request-scoped handler | Shared client app-scoped | Có | Handler mượn client và không đóng nó khi kết thúc request |
-| Singleton service giữ **instance thật** của request context | Request-scoped state | Thường sai | Context có thể hết hiệu lực trong khi singleton vẫn dùng |
-| Singleton service giữ factory/provider | Tạo hoặc phân giải dependency theo tác vụ/scope | Có thể | Không cache instance ngắn hạn; resolve trong scope hợp lệ |
-| Task chạy nền giữ object thuộc HTTP request | Request-scoped context | Rủi ro | Phải chuyển dữ liệu phù hợp hoặc tạo scope công việc riêng |
+| Singleton/app-scoped service | App-scoped shared client/pool | Yes | Client is concurrency-safe and closed when app stops |
+| Request-scoped handler | App-scoped shared client | Yes | Handler borrows client and does not close it when request ends |
+| Singleton service holds a **real instance** of request context | Request-scoped state | Usually wrong | Context may expire while singleton keeps using it |
+| Singleton service holds a factory/provider | Creates or resolves dependency per task/scope | Possible | Do not cache short-lived instances; resolve inside a valid scope |
+| Background task holds an object belonging to an HTTP request | Request-scoped context | Risky | Must transfer needed data or create an independent job scope |
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
-// Phác họa sai scope, không phải file độc lập.
+// Sketch of wrong scoping, not a standalone file.
 final class ReportService {
-    private final RequestContext request; // Request 1 bị giữ lâu.
+    private final RequestContext request; // Request 1 gets retained long-term.
 
     ReportService(RequestContext request) {
         this.request = request;
@@ -450,17 +450,17 @@ final class ReportService {
 }
 ~~~
 
-Chuyển sang container mà giữ nguyên ý tưởng này không mặc nhiên làm nó an toàn. Một số container sẽ phát hiện scope mismatch, một số dùng proxy hoặc provider, một số để lỗi xuất hiện khi sử dụng. **Hành vi cụ thể phụ thuộc cấu hình framework.**
+Moving to a container while keeping this exact idea does not make it automatically safe. Some containers catch the scope mismatch, some use proxies or providers, and some let errors surface during usage. **Exact behavior depends on framework configuration.**
 
-Với DI thủ công, có thể truyền context qua tham số phương thức:
+With manual DI, context can be passed as a method parameter:
 
 ~~~java
 void generateReport(RequestContext request, String reportId) {
-    // Dùng request trong lần gọi; không lưu vào field sống lâu.
+    // Use request within this call; do not store in a long-lived field.
 }
 ~~~
 
-Khi tạo đối tượng gắn với request, request boundary có thể dùng factory:
+When creating request-bound objects, the request boundary can use a factory:
 
 ~~~java
 try (ReportSession session = sessionFactory.open(requestId)) {
@@ -468,17 +468,17 @@ try (ReportSession session = sessionFactory.open(requestId)) {
 }
 ~~~
 
-Hai đoạn chỉ minh họa API và giả định các type được ứng dụng định nghĩa. Điểm chính là **phạm vi sử dụng và quyền đóng phải được thiết kế trước**, bất kể container hay manual DI.
+Both snippets only illustrate the API and assume application-defined types. The key point is that **usage boundaries and closing authority must be designed first**, regardless of container or manual DI.
 
-### Shutdown không biến mất khi dùng container
+### Shutdown Does Not Disappear When Using a Container
 
-Nếu ứng dụng đang nhận request hoặc xử lý job, việc đóng pool/client quá sớm vẫn làm tác vụ hỏng. Cần dừng nhận việc mới, đợi hoặc hủy tác vụ theo chính sách, rồi đóng resource theo thứ tự phụ thuộc. Một callback như `@PreDestroy` hoặc một phương thức `close()` được container gọi chỉ là **điểm thực thi** của chính sách vòng đời ấy.
+If the application is accepting requests or processing jobs, closing pools/clients prematurely still breaks running work. You must stop accepting new work, wait for or cancel tasks per policy, and then close resources in dependency order. A callback like `@PreDestroy` or a container-invoked `close()` method is merely the **execution point** for that lifecycle policy.
 
-## 10. Khi chuyển sang container, nên giữ nguyên ranh giới nghiệp vụ
+## 10. When Migrating to a Container, Keep Business Boundaries Intact
 
-Giả sử ứng dụng sau này sử dụng Spring. `ReceiptService` có thể giữ nguyên constructor nhận `MessageSender`, `AuditLog`, `ReceiptFormatter`, `Clock`. Ta chuyển cách lắp ghép ở composition root thành cấu hình bean.
+Suppose the application later adopts Spring. `ReceiptService` can keep its exact constructor accepting `MessageSender`, `AuditLog`, `ReceiptFormatter`, and `Clock`. We move wiring from the composition root into bean configuration.
 
-Ví dụ dưới đây là **mã minh họa tích hợp Spring**, yêu cầu các thư viện và cấu hình ứng dụng Spring tương ứng; không phải phần của chương trình Java thuần đã chạy ở trên:
+The example below is **Spring integration illustrative code**, requiring Spring libraries and application configuration; it is not part of the plain Java program executed above:
 
 ~~~java
 import java.io.IOException;
@@ -522,16 +522,16 @@ class ReceiptWiring {
 }
 ~~~
 
-Ở cấu hình này, Spring có thể tạo các bean, resolve phụ thuộc theo type và sử dụng phương thức close được cấu hình khi application context đóng. Với nhiều bean cùng type, cần chỉ rõ lựa chọn phù hợp, ví dụ qualifier. Cách tạo application context, scope và shutdown cụ thể phải được thiết lập trong ứng dụng Spring thực tế.
+In this configuration, Spring can instantiate the beans, resolve dependencies by type, and invoke the configured close method when the application context shuts down. When multiple beans share a type, the right selection must be specified, such as via qualifiers. Creating the application context, scopes, and shutdown must be configured properly in a real Spring application.
 
-**Điểm cần giữ:** `ReceiptService` hoàn toàn không import Spring, không gọi `getBean()` và không biết cách khởi tạo `FileAuditLog`. Chuyển công cụ lắp ghép **không buộc phải thay đổi lõi nghiệp vụ**.
+**Point to preserve:** `ReceiptService` imports nothing from Spring, never calls `getBean()`, and has no idea how `FileAuditLog` is initialized. Switching wiring tools **does not require altering the business core**.
 
-### Đừng dùng container làm service locator tổng quát
+### Do Not Use the Container as a General Service Locator
 
-Ví dụ nên cân nhắc lại:
+An example worth reconsidering:
 
 ~~~java
-// Phác họa cách che giấu dependency.
+// Sketch of hiding dependencies.
 final class ReceiptService {
     private final ApplicationContext context;
 
@@ -546,76 +546,76 @@ final class ReceiptService {
 }
 ~~~
 
-Các type trong phác họa cần import/cấu hình framework tương ứng. Đoạn này làm mất tính rõ ràng của dependency ở constructor. Service phụ thuộc vào container thay vì hợp đồng thật. Nếu cần chọn sender động theo dữ liệu runtime, nên tiêm một **factory, registry hoặc router chuyên biệt** có API biểu diễn quyết định nghiệp vụ.
+The types in the sketch require the corresponding framework imports/configuration. This snippet erases dependency visibility from the constructor. The service depends on the container instead of a real contract. If a sender must be chosen dynamically from runtime data, inject a **specialized factory, registry, or router** whose API expresses the business decision.
 
-## 11. Lộ trình chuyển đổi khi DI thủ công bắt đầu quá tải
+## 11. Migration Path When Manual DI Starts Getting Overloaded
 
-Không cần chuyển toàn bộ dự án trong một lần. Một lộ trình giảm rủi ro:
+You do not have to migrate an entire project at once. A risk-reducing path:
 
-1. **Vẽ lại object graph đang có.** Xác định composition root, hợp đồng, adapter, singleton, instance theo request/job, factory và tài nguyên cần đóng.
-2. **Giữ constructor rõ ràng.** Đảm bảo service nhận dependency qua constructor hoặc tham số phương thức; tránh tạo adapter trong logic nghiệp vụ và tránh global service locator.
-3. **Chọn phần wiring lặp lại để chuyển trước.** Ví dụ đăng ký repository, client, policy và lựa chọn adapter theo môi trường.
-4. **Khai báo scope và owner ngay từ đầu.** Đặc biệt kiểm tra singleton có giữ request state, transaction hoặc connection mượn không.
-5. **Dùng container cho graph, giữ test nghiệp vụ thuần Java.** Viết một số integration test khởi động context và xác minh wiring; unit test vẫn trực tiếp tạo service và fake.
-6. **Kiểm tra lỗi cấu hình ở startup.** Thử thiếu bean, nhiều ứng viên, vòng phụ thuộc, cấu hình profile khác nhau và lỗi khi tạo resource.
-7. **Kiểm tra vòng đời thực tế.** Đóng context trong test/ứng dụng và xác nhận resource được đóng; kiểm tra shutdown khi còn tác vụ.
-8. **Xóa đường wiring cũ đã bị thay thế.** Tránh duy trì hai cơ chế chọn component hoặc hai nơi sở hữu cùng một tài nguyên.
+1. **Redraw the existing object graph.** Identify the composition root, contracts, adapters, singletons, per-request/job instances, factories, and resources needing disposal.
+2. **Keep constructors clear.** Ensure services receive dependencies via constructors or method parameters; avoid creating adapters inside business logic and avoid global service locators.
+3. **Pick repetitive wiring first.** For example, repository, client, and policy registrations, or environment-based adapter selection.
+4. **Declare scopes and owners from the start.** Check carefully whether singletons hold request state, transactions, or borrowed connections.
+5. **Use the container for the graph; keep business tests in plain Java.** Write a few integration tests booting the context and verifying wiring; unit tests continue instantiating services and fakes directly.
+6. **Test configuration errors at startup.** Test missing beans, multiple candidates, circular dependencies, different profiles, and resource-creation failures.
+7. **Test real lifecycles.** Close the context in tests/application and verify resources are closed; test shutdown with tasks still running.
+8. **Remove superseded manual wiring paths.** Avoid keeping two component-selection mechanisms or two owners for the same resource.
 
 ~~~mermaid
 flowchart LR
-    A["Manual composition root rõ ràng"] --> B["Đo chi phí wiring và scope"]
-    B --> C{"Container đem lại lợi ích đủ lớn?"}
-    C -->|"Chưa"| D["Giữ manual DI, cải thiện factory và kiểm thử"]
-    C -->|"Có"| E["Đăng ký graph trong container"]
-    E --> F["Kiểm tra qualifier/scope/lifecycle"]
-    F --> G["Giữ constructor và unit test thuần Java"]
+    A["Clear manual composition root"] --> B["Measure wiring and scope cost"]
+    B --> C{"Does a container offer large enough benefits?"}
+    C -->|"Not yet"| D["Keep manual DI, improve factories and tests"]
+    C -->|"Yes"| E["Register graph in container"]
+    E --> F["Verify qualifiers/scopes/lifecycles"]
+    F --> G["Keep plain Java constructors and unit tests"]
 ~~~
 
-Lưu ý: không nhất thiết loại bỏ mọi `new` sau khi chọn container. Tạo value object, collection, command, đối tượng tạm và một số factory product trong nghiệp vụ có thể vẫn đúng. Mục tiêu là **đặt quyết định về phụ thuộc và vòng đời ở nơi có trách nhiệm thích hợp**.
+Note: you do not need to eliminate every `new` call after adopting a container. Creating value objects, collections, commands, temporary objects, and certain factory products inside business code can remain appropriate. The goal is to **place dependency and lifecycle decisions where responsibility belongs**.
 
-## 12. Phép thử lựa chọn bằng tình huống thực tế
+## 12. Decision Test Using Real-World Project Evidence
 
-Khi cân nhắc container cho một dự án, hãy trả lời theo **bằng chứng từ codebase**:
+When considering a container for a project, answer with **evidence from the codebase**:
 
-| Câu hỏi | Dấu hiệu nghiêng về DI thủ công | Dấu hiệu nghiêng về container |
+| Question | Signal Favoring Manual DI | Signal Favoring a Container |
 | --- | --- | --- |
-| Đồ thị có dễ dựng lại tại một điểm? | Có một hoặc vài composition root ngắn, rõ | Nhiều module cần tự đăng ký và liên kết graph |
-| Một thành phần có nhiều cách tạo theo môi trường? | Vài nhánh cấu hình đơn giản | Nhiều điều kiện, qualifier, profile lặp lại |
-| Scope khó ở đâu? | Task rõ điểm mở/đóng, chủ yếu tuần tự | Request/session/job scope giao nhau và phải được quản lý thống nhất |
-| Có phải triển khai cơ chế registry tự chế? | Không hoặc chỉ registry chuyên biệt nhỏ | Đang xây dần container/service locator tự chế |
-| Unit test có phụ thuộc vào công cụ wiring? | Constructor injection hoạt động trực tiếp | Cần nhiều integration test của graph phức tạp; container có diagnostics hữu ích |
-| Chi phí chuyển đổi là gì? | Mang thêm thư viện và cấu hình lớn so với ứng dụng | Framework đã có sẵn container và nhóm vận hành nắm rõ |
-| Khi lỗi production, có dò được thành phần đã chọn? | Wiring tường minh, dễ trace | Container có công cụ xem graph, scope và nguồn bean hiệu quả |
+| Can the graph be reconstructed easily at one point? | One or a few short, clear composition roots | Many modules needing independent registration and graph linking |
+| Do components have many environment-specific creation paths? | A few simple configuration branches | Many repeated conditions, qualifiers, and profiles |
+| Where are scopes difficult? | Tasks with clear open/close boundaries, mostly sequential | Overlapping request/session/job scopes that must be managed uniformly |
+| Are you building a custom registry? | None or just a small specialized registry | Gradually building a homegrown container/service locator |
+| Do unit tests depend on wiring tools? | Constructor injection works directly | Many integration tests on complex graphs; container diagnostics help |
+| What is the adoption cost? | Adding a heavy library and config relative to app size | Framework already includes a container and team operates it fluently |
+| On production errors, can you trace the chosen component? | Explicit wiring, easy to trace | Container offers effective tools to inspect graph, scopes, and bean sources |
 
-Một cách kiểm tra có thể áp dụng là **thử chuyển một use case đại diện** sang container trong nhánh thử nghiệm, rồi so sánh: số dòng cấu hình khó hiểu, thời gian debug khi sai binding, mức độ rõ scope/ownership, thời gian khởi động và khả năng viết unit test. Không cần đề xuất chuyển đổi toàn bộ chỉ vì một ví dụ “ít dòng code hơn”.
+A practical experiment is **converting one representative use case** to a container on a test branch and comparing: lines of hard-to-follow config, debugging time for wrong bindings, clarity of scopes/ownership, startup time, and ease of writing unit tests. You do not have to propose a full migration merely because a sample looks like "fewer lines of code."
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Điều chính xác hơn |
+| Misconception | More Accurate View |
 | --- | --- |
-| “DI nghĩa là phải dùng Spring hoặc CDI” | Constructor injection bằng Java thuần vẫn là DI |
-| “Dùng container thì khỏi cần composition root” | Vẫn có nơi quyết định cấu hình, đăng ký và khởi động graph; hình thức thể hiện thay đổi |
-| “Container tự động làm hệ thống ít coupling” | Coupling phụ thuộc ranh giới abstraction và kiến trúc, không chỉ vào cách tạo bean |
-| “Càng nhiều class càng phải dùng container” | Độ phức tạp scope, biến thể, ownership và thay đổi quan trọng hơn số lượng class |
-| “Container sửa được circular dependency” | Một số cơ chế có thể trì hoãn resolve, nhưng chu trình trách nhiệm vẫn cần thiết kế lại |
-| “Một bean singleton chắc chắn thread-safe” | Scope chỉ mô tả chia sẻ instance; thread safety cần thiết kế riêng |
-| “Đã có lifecycle callback nên không bao giờ rò rỉ” | Phải khai báo đúng owner, scope và shutdown; các resource không do container quản lý vẫn phải được đóng |
-| “Có container thì unit test phải boot context” | Service constructor injection vẫn có thể test bằng fake Java thuần |
-| “Có interface thì wiring sẽ tự đúng” | Thiếu/trùng binding, qualifier và cấu hình vẫn có thể sai |
-| “Tạo lazy luôn làm startup và lỗi tốt hơn” | Lazy có thể dời lỗi sang request đầu tiên và tăng độ trễ lần đầu |
+| "DI means you must use Spring or CDI" | Constructor injection in plain Java is already DI |
+| "With a container you don't need a composition root" | There is still a place deciding configuration, registrations, and graph startup; only its form changes |
+| "A container automatically reduces system coupling" | Coupling depends on abstraction boundaries and architecture, not just bean creation |
+| "More classes always require a container" | Scope complexity, variants, ownership, and rate of change matter more than class count |
+| "Containers fix circular dependencies" | Some mechanisms can defer resolution, yet responsibility cycles still require redesign |
+| "A singleton bean is definitely thread-safe" | Scope only describes instance sharing; thread safety must be designed separately |
+| "Having lifecycle callbacks guarantees no leaks" | Owners, scopes, and shutdown must be configured properly; unmanaged resources still need closing |
+| "With a container, unit tests must boot the context" | Constructor-injected services can still be tested with plain Java fakes |
+| "Having interfaces ensures wiring works automatically" | Missing/duplicate bindings, qualifiers, and configs can still fail |
+| "Lazy creation always improves startup and error behavior" | Lazy creation can push errors to the first request and increase first-call latency |
 
-## 14. Bài tập áp dụng tiêu chí quyết định
+## 14. Exercises for Applying Decision Criteria
 
-**Bài tập 1 — Đọc composition root.** Một công cụ xử lý CSV có `CsvReader`, `Normalizer`, `Validator`, `CsvWriter` và `JobRunner`. Tất cả được tạo tại `main()`, dùng một lần rồi đóng. Hãy vẽ object graph, chỉ ra thứ tự xây dựng/đóng và giải thích vì sao DI thủ công có thể đủ.
+**Exercise 1 — Reading a composition root.** A CSV-processing tool has `CsvReader`, `Normalizer`, `Validator`, `CsvWriter`, and `JobRunner`. All are constructed in `main()`, used once, and closed. Draw the object graph, indicate construction/closing order, and explain why manual DI may be sufficient.
 
-**Bài tập 2 — Phần nào bắt đầu phức tạp?** Dịch vụ báo cáo có hai loại repository, ba kênh xuất, nhiều profile cấu hình, một client dùng chung và transaction theo request. Hãy đánh giá từng tiêu chí ở mục 6. Phần nào có thể giải quyết bằng factory/registry chuyên biệt? Phần nào hợp lý khi giao cho container quản lý?
+**Exercise 2 — Which part starts getting complex?** A reporting service has two repository types, three export channels, multiple configuration profiles, one shared client, and per-request transactions. Evaluate each criterion in section 6. Which parts can be solved with a specialized factory/registry? Which parts make sense to delegate to a container?
 
-**Bài tập 3 — Kiểm thử không context.** Mở rộng `ReceiptService` thêm `ReceiptPolicy` giới hạn số tiền và thời gian. Tiêm policy qua constructor; dùng `Clock.fixed` và fake sender/audit để viết một test hoàn toàn không cần Spring.
+**Exercise 3 — Context-free testing.** Extend `ReceiptService` with a `ReceiptPolicy` limiting amount and time window. Inject the policy via constructor; use `Clock.fixed` and fake sender/audit implementations to write a test needing zero Spring dependencies.
 
-**Bài tập 4 — Scope mismatch.** Một singleton `InvoiceService` giữ một `RequestContext` thực. Viết hai request có danh tính khác nhau để làm lộ lỗi. Sửa bằng method injection hoặc factory, rồi mô tả container có thể giúp **quản lý** request scope ra sao nhưng không thay thế quyết định không giữ state sai vòng đời.
+**Exercise 4 — Scope mismatch.** A singleton `InvoiceService` retains a real `RequestContext`. Write two requests with different identities to expose the bug. Fix it via method injection or a factory, then describe how a container can help **manage** request scope without replacing the decision not to hold state across incompatible lifetimes.
 
-**Bài tập 5 — Migration.** Từ `ApplicationGraph` trong ví dụ, phác thảo cấu hình bean cho từng nút. Chỉ ra bean cần hook đóng tài nguyên, các điểm cần qualifier nếu có thêm sender thứ hai, và test integration cần có để phát hiện cấu hình thiếu/trùng.
+**Exercise 5 — Migration.** Starting from `ApplicationGraph` in the example, sketch bean configuration for each node. Point out which bean needs a resource-closing hook, where qualifiers are needed if a second sender is added, and what integration test is needed to catch missing/duplicate configuration.
 
-**Bài tập 6 — Quyết định có bằng chứng.** Với một dự án bạn đang học hoặc xây dựng, liệt kê những lỗi wiring/lifecycle đã gặp thật và ước lượng phần chi phí do manual DI gây ra. Nếu chưa có lỗi, hãy chọn một phần graph biến động nhiều nhất để mô phỏng việc thêm implementation, thay scope và chạy test. Ghi nhận phần nào container đơn giản hóa, phần nào vẫn phải tự thiết kế.
+**Exercise 6 — Evidence-based decision.** For a project you are studying or building, list actual wiring/lifecycle bugs encountered and estimate the cost caused by manual DI. If none occurred yet, pick the most volatile part of the graph to simulate adding an implementation, changing scope, and running tests. Note what a container simplifies and what still has to be designed manually.
 
-Ba câu hỏi kiểm tra cuối bài là: **(1) Việc lắp ghép thủ công hiện có còn dễ nhìn, dễ sửa và dễ kiểm thử không? (2) Scope, cấu hình và lifecycle có tạo ra độ phức tạp lặp lại mà container giải quyết tốt hơn không? (3) Nếu dùng container, lớp nghiệp vụ có còn nhận dependency rõ ràng và hoạt động độc lập với framework không?** Trả lời được ba câu này giúp chọn DI thủ công hay DI container theo nhu cầu thực tế thay vì theo thói quen.
+Three closing questions at the end of the lesson: **(1) Is manual wiring currently easy to see, modify, and test? (2) Do scopes, configurations, and lifecycles create repetitive complexity that a container handles better? (3) If using a container, do business classes still receive dependencies explicitly and operate independently of the framework?** Answering these three questions helps choose between manual DI and a DI container based on actual needs rather than habit.

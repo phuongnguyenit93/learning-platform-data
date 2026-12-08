@@ -1,100 +1,100 @@
-# Phục hồi giao diện và hướng dẫn thao tác tiếp theo
+# UI Recovery and Guiding Users on the Next Action
 
-Trong ứng dụng web theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, lỗi có thể xuất hiện khi người dùng nhập dữ liệu, gửi biểu mẫu, truy cập một tài nguyên, thực hiện nghiệp vụ hoặc chờ hệ thống phản hồi. Cách ứng dụng trình bày lỗi ảnh hưởng trực tiếp đến việc người dùng có hiểu chuyện gì đã xảy ra, có giữ được công việc đang làm và có biết bước tiếp theo cần thực hiện hay không.
+In a web application built on the **MODEL_VIEW_CONTROLLER (MVC)** architecture, errors can arise when users enter data, submit forms, access resources, execute business actions, or wait for system responses. How the application presents errors directly affects whether users understand what happened, keep their work in progress, and know what step to take next.
 
-**Phục hồi giao diện** là thiết kế phản hồi sau lỗi để người dùng có thể tiếp tục một cách an toàn. Một thông báo tốt cần giải thích điều gì đã xảy ra ở mức phù hợp, dữ liệu hoặc thao tác hiện tại có bị ảnh hưởng không và người dùng có thể làm gì tiếp theo. Trong MVC, Controller và tầng ứng dụng xác định kết quả xử lý; ViewModel mang thông tin lỗi và hành động phục hồi; View trình bày hướng dẫn rõ ràng, dễ tiếp cận.
+**UI recovery** is designing post-error feedback so users can continue safely. A good message explains what happened at an appropriate level, whether current data or the ongoing action was affected, and what the user can do next. In MVC, the Controller and application layer determine the processing outcome; the ViewModel carries error information and recovery actions; the View presents clear, accessible guidance.
 
-Bài học này tập trung vào trải nghiệm phục hồi: phân loại lỗi, chọn thông điệp và hành động phù hợp, giữ dữ liệu biểu mẫu an toàn, xử lý retry, phiên đăng nhập hết hạn, xung đột dữ liệu, lỗi mạng và lỗi máy chủ; đồng thời trình bày cách tổ chức các luồng này trong MVC.
+This lesson focuses on the recovery experience: classifying errors, choosing appropriate messages and actions, keeping form data safe, handling retries, expired sessions, data conflicts, network failures, and server errors; while showing how to structure these flows in MVC.
 
-## 1. Phục hồi lỗi là một phần của luồng nghiệp vụ
+## 1. Error Recovery Is Part of the Business Flow
 
-Một lỗi không chỉ là một ngoại lệ hoặc mã HTTP. Đó là một điểm mà luồng người dùng không thể tiếp tục theo cách dự kiến. Ứng dụng cần quyết định:
+An error is not just an exception or an HTTP code. It is a point where the user flow cannot continue as expected. The application needs to decide:
 
-- Thao tác đã được thực hiện hay chưa?
-- Dữ liệu người dùng nhập có còn dùng được không?
-- Người dùng có thể sửa dữ liệu, thử lại, tải lại hoặc quay lại không?
-- Có cần đăng nhập lại hoặc yêu cầu quyền truy cập không?
-- Có nguy cơ gửi lặp một thao tác đã được máy chủ xử lý không?
-- Có cần cung cấp mã tham chiếu để hỗ trợ điều tra không?
+- Has the operation been executed or not?
+- Is the data entered by the user still usable?
+- Can the user edit input, retry, reload, or go back?
+- Do they need to log in again or request access permission?
+- Is there a risk of resending an action the server already processed?
+- Should a reference code be provided to assist investigation?
 
-Ví dụ, nếu người dùng gửi biểu mẫu tạo đơn hàng và máy chủ báo lỗi validation, họ cần giữ lại những trường hợp lệ để sửa trường sai. Nếu request bị timeout sau khi gửi thanh toán, người dùng không nên được hướng dẫn nhấn “Thanh toán lại” ngay lập tức vì máy chủ có thể đã xử lý giao dịch nhưng response bị mất.
+For example, if a user submits an order creation form and the server reports a validation error, they need valid fields preserved to fix the invalid ones. If a request times out after submitting a payment, the user must not be instructed to click "Pay again" immediately because the server may have processed the transaction while the response was lost.
 
-Vì vậy, hướng dẫn phục hồi phải dựa trên nguyên nhân và trạng thái thực tế của thao tác, không chỉ dựa vào việc request trả về thành công hay thất bại.
+Therefore, recovery guidance must be based on the root cause and actual state of the operation, not solely on whether a request returned success or failure.
 
-## 2. Phân loại lỗi trước khi thiết kế giao diện
+## 2. Classify Errors Before Designing the UI
 
-Các loại lỗi khác nhau cần hành động phục hồi khác nhau. Không nên hiển thị một thông báo chung “Đã xảy ra lỗi” cho mọi trường hợp.
+Different error types call for different recovery actions. Never display a single generic "An error occurred" message for every situation.
 
-| Nhóm lỗi | Ví dụ | Hướng phục hồi thường phù hợp |
+| Error Category | Example | Usually Appropriate Recovery Approach |
 |---|---|---|
-| Lỗi nhập liệu | Thiếu tiêu đề, email sai định dạng | Giữ dữ liệu an toàn, chỉ rõ trường cần sửa |
-| Vi phạm quy tắc nghiệp vụ | Đơn đã khóa nên không thể sửa | Giải thích điều kiện và đề xuất thao tác hợp lệ |
-| Chưa xác thực | Session hết hạn | Đăng nhập lại, sau đó quay về nơi phù hợp nếu an toàn |
-| Không đủ quyền | Người dùng không được sửa hồ sơ này | Giải thích quyền bị giới hạn và hướng đến người có thẩm quyền |
-| Không tìm thấy | Tài nguyên đã bị xóa hoặc URL không còn hợp lệ | Quay về danh sách hoặc trang chủ phù hợp |
-| Xung đột dữ liệu | Người khác đã cập nhật trước | Tải bản mới, so sánh hoặc hợp nhất thay đổi |
-| Giới hạn tần suất | Gửi quá nhiều request | Chờ theo hướng dẫn hoặc thử lại sau thời gian được chỉ định |
-| Lỗi mạng/timeout | Mất kết nối khi gửi form | Kiểm tra trạng thái thao tác trước khi gửi lại |
-| Lỗi máy chủ | Exception không dự kiến | Thử lại sau nếu thao tác an toàn; cung cấp mã tham chiếu |
-| Dịch vụ phụ thuộc lỗi | Dịch vụ vận chuyển hoặc thanh toán không phản hồi | Thông báo phần nào chưa hoàn tất và bước tiếp theo được hỗ trợ |
+| Input error | Missing title, malformed email | Keep data safe, highlight exact fields to fix |
+| Business rule violation | Order locked so cannot edit | Explain condition and suggest valid actions |
+| Unauthenticated | Session expired | Log in again, then return to appropriate place if safe |
+| Insufficient permissions | User cannot edit this record | Explain restricted access and point to authorized role |
+| Not found | Resource deleted or URL no longer valid | Return to list or appropriate home page |
+| Data conflict | Someone else updated first | Load new version, compare or merge changes |
+| Rate limiting | Too many requests sent | Wait per instructions or retry after specified time |
+| Network/timeout error | Connection lost submitting form | Check operation status before resending |
+| Server error | Unexpected exception | Retry later if action is safe; provide reference code |
+| Dependency failure | Shipping or payment service unresponsive | Report what remains incomplete and supported next steps |
 
-Phân loại ở đây là phục vụ thiết kế sản phẩm. Một lỗi có thể cần xử lý ở nhiều lớp: Controller nhận lỗi giao thức, application service phát hiện lỗi use case, Domain Model bảo vệ bất biến và View trình bày kết quả.
+This classification serves product design. One error may involve multiple layers: the Controller receives protocol errors, the application service detects use-case errors, the Domain Model protects invariants, and the View presents the outcome.
 
-## 3. Một thông báo lỗi có thể hành động
+## 3. An Actionable Error Message
 
-Thông báo hữu ích thường trả lời ba câu hỏi:
+A helpful message generally answers three questions:
 
-1. **Điều gì đã xảy ra?** Mô tả ngắn gọn, cụ thể và không đổ lỗi cho người dùng.
-2. **Điều đó ảnh hưởng thế nào đến thao tác?** Ví dụ, dữ liệu chưa được lưu, thay đổi đã được lưu một phần hay trạng thái chưa xác định.
-3. **Người dùng có thể làm gì tiếp theo?** Sửa trường nào, tải lại, đăng nhập, chờ, kiểm tra trạng thái hoặc liên hệ hỗ trợ.
+1. **What happened?** Concise, concrete description without blaming the user.
+2. **How does it affect the operation?** For example, data was not saved, changes were saved partially, or status is uncertain.
+3. **What can the user do next?** Which field to edit, reload, log in, wait, check status, or contact support.
 
-Ví dụ:
+Examples:
 
-| Thông báo yếu | Thông báo hữu ích hơn |
+| Weak Message | More Helpful Message |
 |---|---|
-| Có lỗi xảy ra | Chưa thể lưu hồ sơ. Thông tin bạn nhập vẫn còn; hãy kiểm tra email và thử lại. |
-| Invalid input | Số lượng phải lớn hơn 0. Hãy nhập một số nguyên từ 1 trở lên. |
-| Access denied | Bạn không có quyền chỉnh sửa đơn hàng này. Hãy liên hệ người quản lý đơn hàng nếu cần thay đổi. |
-| Conflict | Đơn hàng đã được cập nhật ở một cửa sổ khác. Tải bản mới nhất trước khi tiếp tục. |
-| Server error | Hệ thống chưa thể hoàn tất yêu cầu. Hãy thử lại sau ít phút; nếu lỗi tiếp tục, gửi mã tham chiếu `R-7K2P` cho bộ phận hỗ trợ. |
-| Request timeout | Chưa nhận được xác nhận. Kiểm tra trạng thái đơn hàng trước khi gửi lại để tránh tạo thao tác trùng. |
+| An error occurred | Unable to save profile yet. The details you entered are still here; please check your email and try again. |
+| Invalid input | Quantity must be greater than 0. Please enter a whole number of 1 or more. |
+| Access denied | You do not have permission to edit this order. Contact the order manager if changes are needed. |
+| Conflict | This order was updated in another window. Load the latest version before continuing. |
+| Server error | The system could not complete the request. Please try again in a few minutes; if the error persists, send reference code `R-7K2P` to support. |
+| Request timeout | Confirmation not yet received. Check order status before resending to avoid duplicate actions. |
 
-Mã `R-7K2P` chỉ là ví dụ về mã tham chiếu do máy chủ tạo; không dùng mã giả cố định trong sản phẩm.
+`R-7K2P` is only an example of a server-generated reference code; never hardcode a fake static code in production.
 
-### Viết thông báo rõ ràng
+### Writing Clear Messages
 
-- Dùng từ ngữ gần với công việc người dùng đang làm, chẳng hạn “đơn hàng”, “hồ sơ” hoặc “bản nháp”.
-- Nêu điều kiện cụ thể nếu người dùng có thể tự sửa.
-- Nói rõ khi dữ liệu chưa được lưu hoặc kết quả chưa xác định.
-- Đưa hành động tiếp theo gần thông báo, ví dụ nút “Tải bản mới nhất” hoặc liên kết “Đăng nhập lại”.
-- Không đưa stack trace, SQL, tên lớp, đường dẫn nội bộ hoặc thông tin nhạy cảm vào nội dung hiển thị.
-- Tránh các câu buộc tội như “Bạn đã làm sai” hoặc thông báo kỹ thuật khó hiểu như “NullPointerException”.
+- Use words close to the user's current task, such as "order", "profile", or "draft".
+- State exact conditions if the user can fix them themselves.
+- State clearly when data has not been saved or the outcome is uncertain.
+- Place next actions near the message, such as a "Load latest version" button or a "Log in again" link.
+- Never include stack traces, SQL, class names, internal paths, or sensitive data in displayed content.
+- Avoid accusatory phrasing like "You did it wrong" or confusing technical jargon like "NullPointerException".
 
-Không phải lỗi nào cũng cần hiển thị chi tiết. Với lỗi xác thực hoặc tài nguyên riêng tư, thông báo cần đủ hữu ích nhưng không tiết lộ liệu một tài khoản hay đối tượng có tồn tại hay không nếu chính sách bảo mật yêu cầu che giấu.
+Not every error should show full details. For authentication or private resource errors, messages should be helpful enough without revealing whether an account or object exists if security policy requires hiding it.
 
-## 4. Chọn hành động phục hồi phù hợp
+## 4. Choosing Appropriate Recovery Actions
 
-Một nút “Thử lại” không phải lúc nào cũng là lựa chọn đúng. Hãy gắn hành động với loại lỗi và trạng thái của thao tác.
+A "Retry" button is not always the right choice. Tie actions to the error type and operation state.
 
-| Trạng thái sau lỗi | Hành động nên cung cấp |
+| State After Error | Action to Offer |
 |---|---|
-| Dữ liệu chưa hợp lệ, chưa ghi | Sửa trường lỗi và gửi lại |
-| Chưa đăng nhập, thao tác chưa chạy | Đăng nhập lại rồi quay về trang phù hợp |
-| Không có quyền | Quay lại hoặc liên hệ người quản lý |
-| Tài nguyên không tồn tại | Về danh sách hoặc tìm tài nguyên khác |
-| Dữ liệu đã thay đổi | Tải bản mới, so sánh hoặc nhập lại thay đổi |
-| Request đọc bị lỗi tạm thời | Thử tải lại |
-| Request ghi có thể đã được xử lý | Kiểm tra trạng thái trước khi gửi lại |
-| Hệ thống giới hạn tần suất | Chờ thời gian được chỉ định rồi thử lại |
-| Lỗi không phục hồi được ở giao diện | Lưu mã tham chiếu và liên hệ hỗ trợ |
+| Invalid input, nothing written | Fix invalid fields and resubmit |
+| Unauthenticated, operation not run | Log in again and return to the right page |
+| Insufficient permissions | Go back or contact a manager |
+| Resource does not exist | Return to list or find another resource |
+| Data changed | Load new version, compare or re-enter changes |
+| Temporary read request failure | Try reloading |
+| Write request may have been processed | Check status before resending |
+| System rate limiting | Wait the specified duration then retry |
+| Unrecoverable error in UI | Save reference code and contact support |
 
-Chỉ hiển thị hành động mà hệ thống thực sự hỗ trợ. Không đưa ra nút “Hoàn tác” nếu backend không có khả năng hoàn tác; không hứa dữ liệu đã được lưu nếu transaction chưa commit.
+Only display actions the system genuinely supports. Do not show an "Undo" button if the backend cannot undo; do not promise data was saved if the transaction has not committed.
 
-## 5. Giữ dữ liệu biểu mẫu khi có lỗi
+## 5. Preserving Form Data on Errors
 
-Khi validation thất bại, người dùng thường cần giữ lại những gì đã nhập. Nếu ứng dụng xóa toàn bộ form, họ phải nhập lại và có thể bỏ dở công việc.
+When validation fails, users usually need what they already entered preserved. If the application wipes the entire form, they have to re-enter everything and may abandon the task.
 
-Trong MVC server-rendered, Controller có thể render lại cùng View với Form Object và lỗi binding/validation:
+In server-rendered MVC, the Controller can re-render the same View with the Form Object and binding/validation errors:
 
 ```java
 @PostMapping("/profile")
@@ -113,247 +113,247 @@ String updateProfile(
 }
 ```
 
-Khi lỗi, View nhận lại các giá trị đã bind cùng `BindingResult`. Controller cần nạp lại dữ liệu phụ trợ như danh sách quốc gia, loại tài khoản hoặc lựa chọn dự án để form render đầy đủ.
+On error, the View receives the bound values alongside `BindingResult`. The Controller must reload auxiliary data such as country lists, account types, or project choices so the form renders completely.
 
-### Chỉ giữ dữ liệu an toàn
+### Keep Only Safe Data
 
-Không nên giữ lại mọi trường một cách máy móc. Các trường như mật khẩu, mã OTP, token bí mật, dữ liệu thanh toán hoặc thông tin nhạy cảm cần được xóa khỏi form khi trả lỗi. Chỉ giữ những dữ liệu cần thiết và được phép lưu tạm.
+Do not mechanically keep every field. Fields like passwords, OTP codes, secret tokens, payment data, or sensitive details should be cleared from the form when returning errors. Keep only data that is necessary and permitted for temporary retention.
 
-Với form nhiều bước, có thể lưu một bản nháp phía server có thời hạn và quyền truy cập rõ ràng. Khi người dùng quay lại, server tải draft theo định danh, kiểm tra chủ sở hữu và trạng thái hết hạn trước khi khôi phục.
+For multi-step forms, a server-side draft with clear expiration and ownership controls can be stored. When the user returns, the server loads the draft by ID, checks ownership and expiration before restoring.
 
-### Không bind trực tiếp vào entity để giữ form
+### Do Not Bind Directly to Entities to Preserve Forms
 
-Form Object hoặc Request DTO nên tách khỏi Domain Object. Khi dữ liệu không hợp lệ, giữ lại form object giúp người dùng sửa tiếp mà không làm entity miền rơi vào trạng thái sai hoặc nhận các trường nội bộ không được phép thay đổi.
+Form Objects or Request DTOs should be separated from Domain Objects. When data is invalid, keeping the form object lets users keep editing without putting domain entities into invalid state or accepting internal fields not allowed to change.
 
-## 6. Hiển thị lỗi ở cấp trường và cấp biểu mẫu
+## 6. Displaying Field-Level and Form-Level Errors
 
-Với biểu mẫu có nhiều trường, nên có cả thông báo tổng quát và lỗi gắn với từng trường:
+For multi-field forms, provide both an overall summary and per-field errors:
 
-- **Tóm tắt lỗi:** giúp người dùng biết form có vấn đề và có thể điều hướng đến trường lỗi.
-- **Lỗi theo trường:** giải thích chính xác trường nào sai và cách sửa.
-- **Thông báo nghiệp vụ:** giải thích điều kiện không thể hoàn thành, ví dụ mã giảm giá đã hết hạn.
+- **Error summary:** lets users know the form has issues and navigate straight to failing fields.
+- **Field-level error:** explains exactly which field is wrong and how to fix it.
+- **Business notice:** explains why completion is blocked, e.g., coupon code expired.
 
-Ví dụ HTML:
+HTML example:
 
 ```html
 <div class="error-summary" role="alert" tabindex="-1" aria-labelledby="error-title">
-  <h2 id="error-title">Chưa thể lưu biểu mẫu</h2>
-  <p>Hãy kiểm tra các mục sau:</p>
+  <h2 id="error-title">Unable to save form</h2>
+  <p>Please check the following items:</p>
   <ul>
-    <li><a href="#email">Địa chỉ email chưa đúng định dạng</a></li>
-    <li><a href="#phone">Số điện thoại chưa hợp lệ</a></li>
+    <li><a href="#email">Email address is not in a valid format</a></li>
+    <li><a href="#phone">Phone number is invalid</a></li>
   </ul>
 </div>
 
-<label for="email">Địa chỉ email</label>
+<label for="email">Email address</label>
 <input
   id="email"
   name="email"
   type="email"
   aria-invalid="true"
   aria-describedby="email-error">
-<p id="email-error">Hãy nhập địa chỉ email hợp lệ.</p>
+<p id="email-error">Please enter a valid email address.</p>
 ```
 
-Sau khi render lại form có lỗi, ứng dụng có thể đưa focus đến vùng tóm tắt để người dùng biết có lỗi và điều hướng đến trường cần sửa. Không nên tự động focus một cách gây bất ngờ nếu lỗi xuất hiện trong một tương tác nền; hãy chọn hành vi theo ngữ cảnh.
+After re-rendering a form with errors, the application can move focus to the summary area so users notice the errors and navigate to fields needing fixes. Avoid moving focus unexpectedly if an error occurs during background interaction; choose behavior by context.
 
-## 7. Mô hình hóa trạng thái giao diện sau lỗi
+## 7. Modeling UI State After Errors
 
-Với giao diện có tương tác bất đồng bộ, nên biểu diễn trạng thái request một cách rõ ràng thay vì chỉ bật/tắt một biến `hasError`.
+For UIs with asynchronous interactions, represent request state explicitly instead of just toggling a `hasError` flag.
 
-Ví dụ một state machine đơn giản:
+Example simple state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Submitting: Người dùng gửi form
-    Submitting --> Success: Server xác nhận thành công
-    Submitting --> ValidationError: Dữ liệu không hợp lệ
-    Submitting --> AuthRequired: Session hết hạn
-    Submitting --> Conflict: Dữ liệu đã thay đổi
-    Submitting --> UnknownOutcome: Timeout sau request ghi
-    Submitting --> RecoverableError: Lỗi tạm thời, chưa ghi
-    ValidationError --> Idle: Người dùng sửa dữ liệu
-    AuthRequired --> Idle: Đăng nhập lại
-    Conflict --> Idle: Tải bản mới và xử lý thay đổi
-    RecoverableError --> Submitting: Thử lại an toàn
-    UnknownOutcome --> CheckingStatus: Kiểm tra trạng thái thao tác
-    CheckingStatus --> Success: Thao tác đã được ghi nhận
-    CheckingStatus --> Idle: Chưa được thực hiện, có thể gửi lại
+    Idle --> Submitting: User submits form
+    Submitting --> Success: Server confirms success
+    Submitting --> ValidationError: Invalid data
+    Submitting --> AuthRequired: Session expired
+    Submitting --> Conflict: Data changed
+    Submitting --> UnknownOutcome: Timeout after write request
+    Submitting --> RecoverableError: Temporary error, not written
+    ValidationError --> Idle: User edits data
+    AuthRequired --> Idle: Log in again
+    Conflict --> Idle: Load new version and resolve changes
+    RecoverableError --> Submitting: Safe retry
+    UnknownOutcome --> CheckingStatus: Check operation status
+    CheckingStatus --> Success: Operation was recorded
+    CheckingStatus --> Idle: Not yet executed, safe to resend
 ```
 
-`UnknownOutcome` rất quan trọng với thao tác ghi. Timeout không chứng minh rằng server chưa xử lý request. UI nên hiển thị trạng thái chưa xác định và hướng người dùng kiểm tra kết quả trước khi gửi lại.
+`UnknownOutcome` is critical for write operations. A timeout does not prove the server failed to process the request. The UI should display an uncertain status and guide the user to verify the result before resending.
 
-### Trạng thái tải, lỗi và rỗng không giống nhau
+### Loading, Error, and Empty States Are Not the Same
 
-| Trạng thái | Ý nghĩa | Phản hồi giao diện |
+| State | Meaning | UI Feedback |
 |---|---|---|
-| Loading | Đang chờ kết quả | Spinner hoặc thông báo đang tải |
-| Success with data | Đã đọc được dữ liệu | Hiển thị nội dung |
-| Empty | Request thành công nhưng không có kết quả | Giải thích chưa có dữ liệu và cách tạo/lọc |
-| Validation error | Request ghi chưa được chấp nhận do đầu vào | Giữ form và hiển thị lỗi |
-| Recoverable error | Tạm thời không hoàn tất | Hướng dẫn thử lại hoặc thao tác khác |
-| Fatal/unavailable | Không thể tiếp tục trong ngữ cảnh hiện tại | Trang lỗi có điều hướng hoặc hỗ trợ |
+| Loading | Waiting for results | Spinner or loading notice |
+| Success with data | Data retrieved | Render content |
+| Empty | Request succeeded with no results | Explain no data yet and how to create/filter |
+| Validation error | Write request rejected due to input | Keep form and show errors |
+| Recoverable error | Temporarily incomplete | Guide retry or alternative action |
+| Fatal/unavailable | Cannot continue in current context | Error page with navigation or support |
 
-Không hiển thị “Không có dữ liệu” khi thực tế API bị lỗi. Empty state là kết quả hợp lệ; error state là một request không hoàn thành như mong đợi.
+Do not show "No data" when the API actually failed. Empty state is a valid result; error state is a request that did not complete as expected.
 
-## 8. Phục hồi theo mã HTTP
+## 8. Recovering by HTTP Status Code
 
-Mã HTTP giúp Controller và client thống nhất loại kết quả. View không nên chỉ hiển thị số mã; nó cần ánh xạ mã và lỗi miền sang thông điệp, hành động phù hợp.
+HTTP codes help Controllers and clients agree on outcome categories. Views should not simply print numeric codes; they must map codes and domain errors into appropriate messages and actions.
 
-| HTTP status | Ý nghĩa thường gặp | Hướng dẫn người dùng thường phù hợp |
+| HTTP status | Common Meaning | Usually Appropriate User Guidance |
 |---|---|---|
-| `400 Bad Request` | Request sai cấu trúc hoặc không thể xử lý | Kiểm tra dữ liệu hoặc tải lại form mới |
-| `401 Unauthorized` | Chưa xác thực hoặc session không còn hợp lệ | Đăng nhập lại |
-| `403 Forbidden` | Đã xác thực nhưng không có quyền | Quay lại hoặc liên hệ người có quyền |
-| `404 Not Found` | Không tìm thấy tài nguyên | Về danh sách hoặc kiểm tra liên kết |
-| `409 Conflict` | Xung đột với trạng thái hiện tại | Tải bản mới hoặc xử lý xung đột |
-| `410 Gone` | Tài nguyên không còn được cung cấp | Quay về nơi thay thế |
-| `422 Unprocessable Content` | Dữ liệu đúng cú pháp nhưng không thỏa điều kiện xử lý | Sửa trường hoặc điều kiện được nêu |
-| `429 Too Many Requests` | Gửi quá nhiều request | Chờ theo `Retry-After` nếu có |
-| `500 Internal Server Error` | Lỗi máy chủ không dự kiến | Thử lại sau nếu an toàn; dùng mã tham chiếu khi liên hệ |
-| `502/503/504` | Gateway, dịch vụ hoặc upstream tạm thời lỗi | Thử lại sau theo hướng dẫn; kiểm tra trạng thái thao tác ghi |
+| `400 Bad Request` | Malformed or unprocessable request | Check input or load a fresh form |
+| `401 Unauthorized` | Unauthenticated or session no longer valid | Log in again |
+| `403 Forbidden` | Authenticated but lacks permission | Go back or contact authorized user |
+| `404 Not Found` | Resource not found | Return to list or check link |
+| `409 Conflict` | Conflict with current state | Load new version or resolve conflict |
+| `410 Gone` | Resource no longer offered | Return to replacement location |
+| `422 Unprocessable Content` | Syntactically valid data failing processing rules | Fix stated field or condition |
+| `429 Too Many Requests` | Too many requests sent | Wait per `Retry-After` if present |
+| `500 Internal Server Error` | Unexpected server error | Try again later if safe; use reference code when contacting support |
+| `502/503/504` | Gateway, service, or upstream temporarily failing | Try again later per guidance; check write operation status |
 
-Các mã trên là quy ước phổ biến, nhưng hợp đồng API và chính sách bảo mật có thể quy định chi tiết khác. Ví dụ, ứng dụng có thể trả 404 thay vì 403 để không tiết lộ tài nguyên có tồn tại hay không.
+These codes are common conventions, though API contracts and security policies may specify different details. For example, an application may return `404` instead of `403` to avoid disclosing whether a resource exists.
 
-## 9. Phục hồi khi session hết hạn
+## 9. Recovering When Sessions Expire
 
-Session hết hạn có thể xảy ra khi người dùng mở form lâu, chuyển sang công việc khác hoặc quay lại sau thời gian dài. Nếu POST bị từ chối vì chưa xác thực, ứng dụng cần giải thích rằng phiên đã hết hạn và hướng dẫn đăng nhập lại.
+Session expiration can occur when a user leaves a form open for a long time, switches tasks, or returns after a long break. If a POST is rejected as unauthenticated, the application must explain that the session expired and guide logging back in.
 
-Một luồng hợp lý:
+A sensible flow:
 
-1. Người dùng gửi request.
-2. Server xác định session không còn hợp lệ và trả kết quả yêu cầu xác thực.
-3. Giao diện thông báo phiên làm việc đã hết hạn.
-4. Người dùng đăng nhập lại.
-5. Ứng dụng quay về trang phù hợp nếu URL đích được kiểm tra và thao tác vẫn còn hợp lệ.
+1. User submits a request.
+2. Server detects the session is no longer valid and returns an authentication-required result.
+3. UI informs the user that their session expired.
+4. User logs in again.
+5. Application returns to the appropriate page if the target URL is validated and the operation remains valid.
 
-Không đưa dữ liệu form nhạy cảm vào query string để giữ qua đăng nhập. Nếu cần tiếp tục bản nháp, lưu dữ liệu được phép vào draft phía server với thời hạn và quyền sở hữu; sau khi đăng nhập, xác minh lại người dùng được phép truy cập draft đó.
+Do not stuff sensitive form data into query strings to preserve it across login. If a draft must continue, store allowed data in a server-side draft with expiration and ownership; after login, re-verify the user is permitted to access that draft.
 
-### An toàn với return URL
+### Return URL Safety
 
-Nếu ứng dụng giữ URL ban đầu để quay lại sau đăng nhập, chỉ chấp nhận đích nội bộ hoặc một danh sách route được phép. Không chuyển hướng đến URL tùy ý từ query parameter do người dùng kiểm soát vì có thể tạo open redirect.
+If the application keeps the original URL to redirect back after login, accept only internal destinations or an allowlist of routes. Never redirect to arbitrary URLs from user-controlled query parameters because doing so creates open redirects.
 
-### Không lặp lại thao tác ghi tự động
+### Never Replay Write Operations Automatically
 
-Sau khi đăng nhập lại, không tự động phát lại một POST thanh toán, tạo đơn hoặc xóa tài nguyên nếu không có cơ chế idempotency và xác minh trạng thái. Có thể đưa người dùng về form hoặc trang trạng thái để họ xác nhận bước tiếp theo.
+After re-logging in, never automatically replay a payment, order-creation, or resource-deletion POST without idempotency and state verification. Return the user to the form or status page so they can confirm the next step.
 
-## 10. Xử lý xung đột dữ liệu và thao tác đồng thời
+## 10. Handling Data Conflicts and Concurrent Operations
 
-Người dùng có thể mở một bản ghi trong hai tab hoặc một người khác có thể cập nhật cùng lúc. Nếu server chỉ ghi đè dữ liệu mới nhất bằng form cũ, thay đổi trước đó có thể bị mất.
+A user may open the same record in two tabs, or another user may update it simultaneously. If the server blindly overwrites the latest data with an older form, earlier changes can be lost.
 
-Với optimistic locking, entity có trường version:
+With optimistic locking, entities carry a version field:
 
 ```java
 @Version
 private long version;
 ```
 
-Khi lưu, ORM kiểm tra version hiện tại. Nếu một request khác đã cập nhật, ứng dụng phát hiện xung đột và có thể trả `409 Conflict` hoặc render lại form với thông báo phù hợp.
+On save, the ORM checks the current version. If another request updated first, the app detects a conflict and can return `409 Conflict` or re-render the form with an appropriate notice.
 
-### Hướng dẫn phục hồi khi conflict
+### Recovery Guidance on Conflict
 
-Không chỉ hiển thị “Conflict”. Hãy giải thích:
+Do not merely show "Conflict". Explain:
 
-- Dữ liệu đã thay đổi kể từ khi người dùng mở form.
-- Thay đổi đang nhập chưa được áp dụng.
-- Người dùng có thể tải bản mới, xem các trường đã thay đổi và nhập lại hoặc hợp nhất.
+- The data has changed since the user opened the form.
+- The user's pending changes were not applied.
+- The user can load the new version, review changed fields, and re-enter or merge.
 
-Với một số form đơn giản, có thể giữ bản người dùng đang nhập ở vùng tạm và cung cấp nút “Tải bản mới nhất”. Với dữ liệu phức tạp, giao diện so sánh hai phiên bản có thể giúp người dùng quyết định trường nào cần giữ.
+For simple forms, keep the user's draft in a temporary area and offer a "Load latest version" button. For complex data, a side-by-side comparison UI can help users choose which fields to keep.
 
-Không tự động merge mọi trường. Những thay đổi ảnh hưởng tài chính, quyền, trạng thái phê duyệt hoặc dữ liệu quan trọng cần chính sách rõ ràng.
+Never auto-merge every field. Changes affecting finances, permissions, approval states, or critical data require explicit rules.
 
-## 11. Retry: khi nào nên và không nên thử lại?
+## 11. Retries: When Should and Should Not Retry?
 
-Retry là hành động lặp lại một request sau khi lỗi tạm thời. Nó hữu ích với thao tác đọc hoặc thao tác ghi được thiết kế idempotent. Tuy nhiên, retry không an toàn nếu lần đầu có thể đã tạo side effect.
+Retrying means repeating a request after a temporary failure. It helps for reads or writes designed to be idempotent. However, retrying is unsafe if the first attempt may already have produced side effects.
 
-| Tình huống | Retry tự động có phù hợp? | Lưu ý |
+| Scenario | Is Auto-Retry Appropriate? | Notes |
 |---|---|---|
-| GET danh sách bị lỗi mạng tạm thời | Thường có | Có thể retry với giới hạn và backoff |
-| GET chi tiết trả 503 | Thường có | Hiển thị trạng thái đang thử lại nếu cần |
-| POST tạo đơn chưa rõ kết quả do timeout | Không nên tùy tiện | Kiểm tra trạng thái hoặc dùng idempotency key |
-| PUT đặt một giá trị cụ thể | Có thể, nếu endpoint thực sự idempotent | Vẫn cần xử lý version và quyền |
-| POST gửi email hoặc thanh toán | Không tự động nếu chưa có bảo vệ | Dùng idempotency và trạng thái giao dịch |
-| 400/422 do dữ liệu sai | Không | Người dùng cần sửa dữ liệu |
-| 401/403 | Không | Cần xác thực hoặc quyền phù hợp |
-| 429 | Chỉ sau thời gian phù hợp | Tôn trọng `Retry-After` nếu server cung cấp |
+| GET list fails on temporary network glitch | Usually yes | Can retry with limits and backoff |
+| GET details returns 503 | Usually yes | Display retrying state if needed |
+| POST creating order has unknown outcome on timeout | Should not blindly retry | Check status or use idempotency key |
+| PUT setting a specific value | Possible, if endpoint is truly idempotent | Still handle versioning and permissions |
+| POST sending email or charging payment | Do not auto-retry without protection | Use idempotency and transaction status |
+| 400/422 from invalid input | No | User must correct input |
+| 401/403 | No | Needs authentication or proper permissions |
+| 429 | Only after proper delay | Respect `Retry-After` if server provides it |
 
-### Backoff và giới hạn retry
+### Backoff and Retry Limits
 
-Với lỗi tạm thời, client có thể dùng exponential backoff và jitter để tránh nhiều client cùng retry một lúc. Cần đặt số lần thử tối đa, thời gian tổng và điều kiện dừng. Không retry liên tục vô hạn hoặc giữ giao diện ở trạng thái loading mà không thông báo.
+For transient errors, clients can use exponential backoff and jitter so many clients do not retry simultaneously. Set max attempts, total duration, and stop conditions. Never retry infinitely or leave the UI stuck loading without explanation.
 
-### Idempotency key cho thao tác ghi
+### Idempotency Keys for Write Operations
 
-Với thao tác tạo hoặc thanh toán, client có thể gửi idempotency key cho một ý định duy nhất. Server lưu kết quả theo key và trả lại kết quả trước đó khi nhận request trùng. Thiết kế cần xử lý request đồng thời cùng key, payload khác nhau và thời hạn lưu key.
+For creation or payment operations, the client can send an idempotency key for a single intent. The server stores results by key and returns the previous result upon receiving a duplicate request. Design must handle concurrent requests with the same key, differing payloads, and key retention duration.
 
-PRG giúp tránh refresh gửi lại POST sau khi redirect, nhưng không thay thế idempotency. Double-click, retry từ mạng hoặc mất response vẫn có thể làm server nhận nhiều request.
+PRG helps prevent refreshes from re-POSTing after redirects, but it does not replace idempotency. Double-clicks, network retries, or lost responses can still deliver duplicate requests to the server.
 
-## 12. Timeout và kết quả chưa xác định
+## 12. Timeouts and Uncertain Outcomes
 
-Timeout có hai tình huống khác nhau:
+Timeouts cover two distinct scenarios:
 
-- Request chưa đến server hoặc server chưa xử lý.
-- Server đã xử lý và commit, nhưng response không đến được trình duyệt đúng hạn.
+- The request never reached the server or the server did not process it.
+- The server processed and committed it, yet the response did not reach the browser in time.
 
-Client thường không thể phân biệt hai trường hợp chỉ từ lỗi mạng. Với thao tác đọc, tải lại thường an toàn. Với thao tác ghi, hãy hiển thị thông báo trung thực như “Chưa nhận được xác nhận” thay vì khẳng định “Không lưu được”.
+Clients usually cannot distinguish these two cases from the network error alone. For reads, reloading is typically safe. For writes, show an honest message like "Confirmation not yet received" rather than claiming "Failed to save".
 
-Một luồng phục hồi có thể là:
+A recovery flow can be:
 
-1. Gửi request ghi với request ID/idempotency key nếu use case hỗ trợ.
-2. Nếu timeout, hiển thị trạng thái chưa xác định.
-3. Gọi endpoint đọc trạng thái thao tác hoặc tài nguyên liên quan.
-4. Nếu đã hoàn tất, hiển thị kết quả.
-5. Nếu chắc chắn chưa thực hiện, cho phép gửi lại theo hợp đồng an toàn.
-6. Nếu không thể xác định, hướng dẫn người dùng chờ hoặc liên hệ hỗ trợ với mã tham chiếu.
+1. Send write request with a request ID/idempotency key if supported by the use case.
+2. On timeout, display an uncertain state.
+3. Call an endpoint to read the status of the operation or related resource.
+4. If already completed, show the outcome.
+5. If definitely not executed, allow resending per safe contract.
+6. If indeterminable, instruct the user to wait or contact support with a reference code.
 
-Không dùng `AbortController.abort()` ở client như bằng chứng server đã hủy transaction. Hủy request ở trình duyệt không bảo đảm side effect phía server được rollback.
+Never treat client-side `AbortController.abort()` as proof the server rolled back a transaction. Cancelling a request in the browser does not guarantee server-side effects were rolled back.
 
-## 13. Lỗi mạng và trạng thái offline
+## 13. Network Errors and Offline States
 
-Ứng dụng có thể mất mạng khi người dùng đang đọc hoặc gửi form. Giao diện nên phân biệt:
+An application may lose connectivity while the user is reading or submitting a form. The UI should distinguish:
 
-- Chưa có kết nối.
-- Request đang chờ quá lâu.
-- Server phản hồi lỗi.
-- Server đã xác nhận nhưng client chưa cập nhật được giao diện.
+- No connection available.
+- Request waiting too long.
+- Server responded with an error.
+- Server confirmed, yet the client failed to update the UI.
 
-Với trang đọc, có thể giữ dữ liệu đã tải trước đó và thông báo rằng nội dung có thể chưa mới nhất. Với form, có thể giữ bản nháp không nhạy cảm trong bộ nhớ hoặc storage phù hợp; khi kết nối trở lại, người dùng cần biết dữ liệu nào sẽ được gửi.
+For read pages, keep previously loaded data and note that content may be stale. For forms, keep non-sensitive drafts in memory or appropriate storage; once connectivity returns, let users know which data is about to be submitted.
 
-Không tự động đồng bộ bản nháp cũ lên server mà không kiểm tra quyền, version và xung đột. Nếu sản phẩm hỗ trợ offline-first, cần thiết kế queue đồng bộ, idempotency, conflict resolution và chính sách xóa dữ liệu riêng.
+Never automatically sync stale drafts to the server without checking permissions, versions, and conflicts. If the product supports offline-first workflows, design explicit sync queues, idempotency, conflict resolution, and data expiration policies.
 
-## 14. Lỗi máy chủ và mã tham chiếu hỗ trợ
+## 14. Server Errors and Support Reference Codes
 
-Với lỗi không dự kiến, người dùng không cần xem stack trace. Họ cần biết hệ thống chưa thể hoàn tất yêu cầu, dữ liệu có thể bị ảnh hưởng ra sao và cách tiếp tục.
+For unexpected errors, users do not need to read stack traces. They need to know the system could not complete the request, how data may be affected, and how to proceed.
 
-Một mã tham chiếu ngắn có thể giúp nhóm hỗ trợ tìm log tương ứng:
+A short reference code helps support teams locate matching logs:
 
 ```text
-Chúng tôi chưa thể tải báo cáo lúc này.
-Hãy thử lại sau ít phút. Nếu lỗi tiếp tục, gửi mã tham chiếu R-7K2P cho bộ phận hỗ trợ.
+We are unable to load the report right now.
+Please try again in a few minutes. If the issue persists, send reference code R-7K2P to support.
 ```
 
-Mã tham chiếu nên được tạo ở phía server, gắn với log/trace và không chứa thông tin cá nhân. Không dùng session ID, access token hoặc dữ liệu bí mật làm mã tham chiếu hiển thị.
+Reference codes should be server-generated, linked to logs/traces, and free of personal information. Never use session IDs, access tokens, or secret data as displayed reference codes.
 
-Log phía server có thể lưu exception, route, user/tenant ID theo chính sách, request ID và thông tin chẩn đoán cần thiết. Cần loại bỏ mật khẩu, token, dữ liệu thanh toán và payload nhạy cảm. Log không nên trở thành bản sao đầy đủ của biểu mẫu người dùng.
+Server-side logs can store the exception, route, user/tenant ID per policy, request ID, and necessary diagnostic data. Strip passwords, tokens, payment details, and sensitive payloads. Logs must not become full copies of user forms.
 
-## 15. Tổ chức xử lý lỗi trong MVC
+## 15. Organizing Error Handling in MVC
 
-Một cách phân chia trách nhiệm hữu ích:
+A helpful division of responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| View | Hiển thị lỗi, giữ giá trị an toàn, hướng dẫn và hành động phục hồi |
-| Controller | Nhận lỗi binding, chọn HTTP status/view/redirect và chuẩn bị ViewModel lỗi |
-| Application service | Điều phối use case, kiểm tra quyền và phát sinh lỗi ứng dụng có ý nghĩa |
-| Domain Model | Bảo vệ bất biến và từ chối chuyển trạng thái không hợp lệ |
-| Repository/infrastructure | Chuyển lỗi persistence hoặc tích hợp thành lỗi kỹ thuật có thể xử lý ở tầng trên |
-| Exception handler | Ánh xạ exception sang response nhất quán và ghi log phù hợp |
+| View | Display errors, preserve safe values, show guidance and recovery actions |
+| Controller | Receive binding errors, choose HTTP status/view/redirect, prepare error ViewModel |
+| Application service | Orchestrate use case, check permissions, raise meaningful application errors |
+| Domain Model | Protect invariants and reject invalid state transitions |
+| Repository/infrastructure | Translate persistence or integration errors into handleable technical errors |
+| Exception handler | Map exceptions to consistent responses and log appropriately |
 
-Không nên để View tự suy luận từ tên exception hoặc để Controller chứa toàn bộ logic phục hồi. Application service nên cung cấp kết quả/exception có ý nghĩa với use case; adapter web quyết định cách trình bày trên HTTP.
+Do not let Views infer logic from exception names or put all recovery logic in Controllers. Application services should expose use-case-meaningful outcomes/exceptions; the web adapter decides how to present them over HTTP.
 
-### Ví dụ xử lý lỗi tập trung với Spring MVC
+### Centralized Handling Example with Spring MVC
 
-`@ControllerAdvice` có thể xử lý exception dùng chung cho nhiều Controller:
+`@ControllerAdvice` can handle shared exceptions across multiple Controllers:
 
 ```java
 @ControllerAdvice
@@ -363,8 +363,8 @@ class WebExceptionHandler {
     ModelAndView handleNotFound(OrderNotFoundException exception) {
         ModelAndView view = new ModelAndView("errors/not-found");
         view.setStatus(HttpStatus.NOT_FOUND);
-        view.addObject("message", "Không tìm thấy đơn hàng này.");
-        view.addObject("nextAction", "Quay lại danh sách đơn hàng.");
+        view.addObject("message", "This order was not found.");
+        view.addObject("nextAction", "Return to the order list.");
         return view;
     }
 
@@ -372,18 +372,18 @@ class WebExceptionHandler {
     ModelAndView handleConflict(ConcurrentUpdateException exception) {
         ModelAndView view = new ModelAndView("errors/conflict");
         view.setStatus(HttpStatus.CONFLICT);
-        view.addObject("message", "Dữ liệu đã được cập nhật ở nơi khác.");
-        view.addObject("nextAction", "Tải bản mới nhất trước khi tiếp tục.");
+        view.addObject("message", "Data was updated elsewhere.");
+        view.addObject("nextAction", "Load the latest version before continuing.");
         return view;
     }
 }
 ```
 
-Đây là ví dụ server-rendered. Trong ứng dụng thực tế, cần bảo đảm các exception handler không vô tình ghi đè lỗi validation cần render lại form; có thể xử lý `MethodArgumentNotValidException`, `BindException` hoặc `HandlerMethodValidationException` theo phiên bản Spring đang dùng. Với API, dùng `@RestControllerAdvice` và response lỗi có cấu trúc phù hợp.
+This is a server-rendered example. In real applications, ensure exception handlers do not accidentally override validation errors that need form re-rendering; handle `MethodArgumentNotValidException`, `BindException`, or `HandlerMethodValidationException` according to your Spring version. For APIs, use `@RestControllerAdvice` and structured error responses.
 
-### Response lỗi cho API
+### API Error Responses
 
-Spring Framework hỗ trợ `ProblemDetail` trong các phiên bản phù hợp. Một response lỗi có thể chứa status, title, detail và extension field như mã tham chiếu:
+Spring Framework supports `ProblemDetail` in compatible versions. An error response can include status, title, detail, and extension fields such as reference codes:
 
 ```java
 @RestControllerAdvice
@@ -393,8 +393,8 @@ class ApiExceptionHandler {
     ResponseEntity<ProblemDetail> handleNotFound() {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy đơn hàng được yêu cầu.");
-        problem.setTitle("Không tìm thấy tài nguyên");
+                "The requested order was not found.");
+        problem.setTitle("Resource not found");
         problem.setProperty("code", "ORDER_NOT_FOUND");
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
@@ -402,182 +402,182 @@ class ApiExceptionHandler {
 }
 ```
 
-Không đưa exception message kỹ thuật thô vào `detail`. Thông tin hiển thị nên được kiểm soát và không chứa SQL, stack trace hoặc dữ liệu nhạy cảm.
+Do not put raw technical exception messages into `detail`. Displayed information must be controlled and free of SQL, stack traces, or sensitive data.
 
-## 16. Phục hồi theo luồng: ví dụ tạo đơn hàng
+## 16. Flow-Based Recovery: Order Creation Example
 
-Giả sử người dùng tạo đơn hàng và server từ chối vì một sản phẩm vừa hết hàng. Giao diện nên giữ các lựa chọn còn hợp lệ, chỉ rõ sản phẩm không thể đặt và hướng dẫn người dùng cập nhật giỏ hàng.
+Suppose a user places an order and the server rejects it because a product just went out of stock. The UI should retain still-valid selections, pinpoint the unavailable product, and guide the user to update their cart.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as OrderController
     participant Service as OrderApplicationService
     participant Inventory as Inventory Service
     participant View as View
 
-    User->>Browser: Gửi biểu mẫu đặt hàng
+    User->>Browser: Submit order form
     Browser->>Controller: POST /orders
     Controller->>Service: createOrder(form, currentUser)
-    Service->>Inventory: Kiểm tra tồn kho
-    Inventory-->>Service: Một sản phẩm đã hết hàng
+    Service->>Inventory: Check inventory
+    Inventory-->>Service: One product out of stock
     Service-->>Controller: OutOfStockException
-    Controller->>View: Form ViewModel + lỗi sản phẩm
-    View-->>Browser: Render lại form
-    Browser-->>User: Giữ lựa chọn hợp lệ và hướng dẫn đổi số lượng
-    User->>Browser: Điều chỉnh giỏ hàng
+    Controller->>View: Form ViewModel + product error
+    View-->>Browser: Re-render form
+    Browser-->>User: Keep valid choices and guide quantity adjustment
+    User->>Browser: Adjust cart
 ```
 
-Nếu đơn hàng chưa được tạo, thông báo có thể nói rõ “Đơn hàng chưa được tạo vì sản phẩm X vừa hết hàng”. Nếu hệ thống đã tạo đơn nhưng một bước phụ thất bại, thông báo cần phân biệt trạng thái đơn và bước phụ đó. Không nói “Đặt hàng thất bại” nếu đơn đã được lưu thành công.
+If the order was not created, the message can state clearly "Order was not created because product X just went out of stock." If the system created the order while a secondary step failed, the message must distinguish the order's state from that secondary step. Never say "Order failed" if the order was already saved successfully.
 
-## 17. Phân biệt lỗi, trạng thái rỗng và trạng thái không có quyền
+## 17. Distinguishing Errors, Empty States, and Unauthorized States
 
-Ba tình huống có thể trông giống nhau trên giao diện nhưng ý nghĩa khác nhau:
+Three situations can look alike in the UI yet have different meanings:
 
-- **Empty state:** request thành công, người dùng có quyền truy cập nhưng chưa có dữ liệu phù hợp.
-- **Error state:** request không hoàn thành do lỗi mạng, server hoặc điều kiện xử lý.
-- **No access state:** người dùng không được phép xem tài nguyên hoặc thao tác.
+- **Empty state:** request succeeded, user has access, no matching data exists yet.
+- **Error state:** request did not complete due to network, server, or processing failure.
+- **No access state:** user is not permitted to view the resource or perform the action.
 
-Ví dụ trang danh sách đơn hàng:
+Order list page example:
 
-| Kết quả | Nội dung giao diện |
+| Outcome | UI Content |
 |---|---|
-| Không có đơn nào | “Bạn chưa có đơn hàng nào. Bắt đầu bằng cách tạo đơn mới.” |
-| Bộ lọc không có kết quả | “Không tìm thấy đơn hàng phù hợp. Thử xóa bớt bộ lọc.” |
-| API lỗi | “Chưa thể tải danh sách đơn hàng. Hãy thử lại sau.” |
-| Không có quyền | “Bạn không có quyền xem danh sách này.” hoặc 404 theo chính sách bảo mật |
+| No orders yet | "You have no orders yet. Start by creating a new order." |
+| Filters match nothing | "No matching orders found. Try clearing some filters." |
+| API failure | "Unable to load order list yet. Please try again later." |
+| Unauthorized | "You do not have permission to view this list." or 404 per security policy |
 
-Không hiển thị empty state khi truy vấn thất bại; điều đó khiến người dùng nghĩ dữ liệu đã bị mất. Cũng không hiển thị nút tạo mới nếu người dùng không có quyền tạo.
+Never display an empty state when a query failed; that makes users think their data vanished. Nor display a "Create new" button if the user lacks permission to create.
 
-## 18. Khả năng tiếp cận của giao diện lỗi
+## 18. Accessibility of Error UIs
 
-Người dùng có thể dùng bàn phím, trình đọc màn hình, phóng to hoặc công nghệ hỗ trợ khác. Thông báo lỗi cần hoạt động với các phương thức này.
+Users may rely on keyboards, screen readers, zoom, or other assistive technologies. Error notifications must work with all of them.
 
-- Gắn lỗi với trường qua `aria-describedby`.
-- Đặt `aria-invalid="true"` trên trường không hợp lệ.
-- Dùng tiêu đề rõ ràng cho vùng tóm tắt lỗi.
-- Cung cấp liên kết đến trường lỗi khi form có nhiều trường.
-- Đảm bảo focus di chuyển hợp lý sau submit lỗi.
-- Không dùng màu sắc làm dấu hiệu duy nhất.
-- Dùng `role="status"` cho thông báo trạng thái thông thường và `role="alert"` có chọn lọc cho lỗi cần được thông báo ngay.
-- Không tạo nhiều live region cùng đọc một nội dung khiến người dùng bị lặp thông báo.
-- Giữ thứ tự tab và nhãn điều khiển rõ ràng.
+- Associate errors with fields via `aria-describedby`.
+- Set `aria-invalid="true"` on invalid fields.
+- Use clear headings for error summary regions.
+- Provide links to invalid fields when forms have many fields.
+- Ensure focus moves sensibly after failed submission.
+- Never use color as the sole indicator.
+- Use `role="status"` for routine status notices and `role="alert"` selectively for urgent errors needing immediate announcement.
+- Avoid creating multiple live regions reading the same content, which repeats announcements to users.
+- Keep tab order and control labels clear.
 
-Ví dụ với lỗi bất đồng bộ:
+Asynchronous error example:
 
 ```html
 <div id="save-status" role="status" aria-live="polite"></div>
 <div id="save-error" role="alert" hidden>
-  Chưa thể lưu thay đổi. Hãy kiểm tra kết nối rồi thử lại.
+  Unable to save changes yet. Check your connection and try again.
 </div>
 ```
 
-Không nên dùng `role="alert"` cho mọi cập nhật nhỏ. Thông báo liên tục có thể làm gián đoạn người dùng trình đọc màn hình.
+Do not use `role="alert"` for every minor update. Constant announcements interrupt screen-reader users.
 
-## 19. Bảo mật khi trình bày và ghi log lỗi
+## 19. Security When Presenting and Logging Errors
 
-Lỗi là nơi dễ vô tình tiết lộ chi tiết nội bộ. Hãy phân biệt thông tin cho người dùng với thông tin chẩn đoán dành cho đội kỹ thuật.
+Errors are a common place to accidentally disclose internal details. Separate user-facing information from technical diagnostics.
 
-### Không tiết lộ chi tiết nội bộ
+### Do Not Expose Internal Details
 
-Không hiển thị stack trace, SQL, tên bảng, đường dẫn máy chủ, biến môi trường, phiên bản thư viện hoặc thông tin cấu hình. Những chi tiết này có thể giúp kẻ tấn công hiểu cấu trúc hệ thống.
+Never display stack traces, SQL, table names, server paths, environment variables, library versions, or configuration details. Those details can help attackers map system internals.
 
-### Không lộ dữ liệu nhạy cảm trong thông báo và log
+### Do Not Leak Sensitive Data in Messages and Logs
 
-Không ghi mật khẩu, OTP, token, cookie, dữ liệu thanh toán hoặc toàn bộ payload form vào log. Nếu cần chẩn đoán, ghi request ID, loại lỗi, route và các thuộc tính đã được lọc theo chính sách.
+Do not log passwords, OTPs, tokens, cookies, payment data, or full form payloads. When diagnostics are needed, record request ID, error type, route, and policy-filtered attributes.
 
-### Escape nội dung do người dùng cung cấp
+### Escape User-Supplied Content
 
-Nếu thông báo lỗi chứa giá trị người dùng nhập, phải escape theo ngữ cảnh HTML. Không nối chuỗi không tin cậy vào `innerHTML` hoặc render raw HTML trong template.
+If an error message contains user-entered values, escape it for HTML context. Never concatenate untrusted strings into `innerHTML` or render raw HTML in templates.
 
-### Không dùng lỗi để xác nhận tài khoản tồn tại
+### Do Not Use Errors to Confirm Account Existence
 
-Với luồng đăng nhập hoặc khôi phục mật khẩu, thông báo có thể cần giống nhau giữa tài khoản không tồn tại và mật khẩu sai để tránh dò tìm tài khoản. Hướng dẫn phục hồi phải cân bằng giữa tính hữu ích và chính sách bảo mật.
+For login or password-recovery flows, messages may need to be identical for nonexistent accounts and wrong passwords to prevent account enumeration. Recovery guidance must balance helpfulness with security policy.
 
-### Không biến mã tham chiếu thành bí mật xác thực
+### Do Not Turn Reference Codes into Authentication Secrets
 
-Request ID hoặc mã hỗ trợ chỉ dùng để tra cứu log; không được cấp quyền truy cập tài nguyên chỉ vì người dùng biết mã đó.
+Request IDs or support codes are strictly for looking up logs; never grant resource access simply because someone knows that code.
 
-## 20. Kiểm thử khả năng phục hồi
+## 20. Testing Recoverability
 
-Kiểm thử cần xác minh cả trạng thái backend lẫn điều người dùng nhìn thấy sau lỗi.
+Tests must verify both backend state and what users see after an error.
 
-| Loại kiểm thử | Nội dung cần xác minh | Ví dụ |
+| Test Type | What to Verify | Example |
 |---|---|---|
-| Unit test | Lỗi nghiệp vụ và mapping lỗi | Hết hàng tạo lỗi có mã ổn định |
-| Controller test | HTTP status, View, ViewModel và redirect | 404 render trang không tìm thấy |
-| Validation test | Dữ liệu form được giữ an toàn | Trường hợp lệ còn nguyên, mật khẩu bị xóa |
-| Integration test | Transaction và side effect | Lỗi trước commit không tạo đơn dở dang |
-| Security test | Không lộ chi tiết nội bộ hoặc dữ liệu nhạy cảm | Response không chứa stack trace/token |
-| Concurrency test | Xung đột được phát hiện | Version cũ trả 409 và không ghi đè |
-| Browser test | Hành động phục hồi hoạt động | Nút tải lại, đăng nhập lại và liên kết lỗi điều hướng đúng |
-| Accessibility test | Lỗi được nhận biết bằng bàn phím/trình đọc màn hình | Focus đến summary và field có mô tả lỗi |
+| Unit test | Business errors and error mapping | Out of stock yields error with stable code |
+| Controller test | HTTP status, View, ViewModel, and redirect | 404 renders not-found page |
+| Validation test | Form data preserved safely | Valid fields intact, password cleared |
+| Integration test | Transactions and side effects | Pre-commit failure creates no partial order |
+| Security test | No internal details or sensitive data leaked | Response contains no stack trace/token |
+| Concurrency test | Conflicts detected | Stale version returns 409 and does not overwrite |
+| Browser test | Recovery actions work | Reload, re-login, and error links navigate properly |
+| Accessibility test | Errors perceptible by keyboard/screen reader | Focus moves to summary and fields describe errors |
 
-Các kịch bản nên có:
+Key scenarios to include:
 
-1. Form thiếu trường bắt buộc: giữ dữ liệu an toàn và chỉ rõ trường cần sửa.
-2. Server trả 500: hiển thị thông báo thân thiện và mã tham chiếu; không hiển thị stack trace.
-3. Session hết hạn: hướng dẫn đăng nhập lại và không tự phát lại POST nhạy cảm.
-4. Request ghi timeout: trạng thái được hiển thị là chưa xác định; không tự gửi lại tạo trùng.
-5. Hai người sửa cùng tài nguyên: xung đột được phát hiện và hướng dẫn tải bản mới.
-6. API trả 429: client tôn trọng thời gian chờ.
-7. Tài nguyên đã xóa: người dùng được hướng đến danh sách hoặc nơi phù hợp.
-8. Nội dung người dùng nhập chứa HTML/script: khi render lỗi không thực thi mã.
-9. Người dùng bàn phím gửi form lỗi: focus và thứ tự điều hướng vẫn hợp lý.
-10. Empty state: không bị dùng thay cho lỗi server.
+1. Form missing required field: retain safe data and highlight fields to fix.
+2. Server returns 500: show friendly message and reference code; no stack trace.
+3. Session expired: guide logging back in and never auto-replay sensitive POSTs.
+4. Write request times out: status shown as uncertain; do not auto-resend duplicates.
+5. Concurrent edits to same resource: conflict detected and reload latest version guided.
+6. API returns 429: client respects wait time.
+7. Deleted resource: user guided back to list or appropriate page.
+8. User input contains HTML/script: rendering the error executes no script.
+9. Keyboard user submits invalid form: focus and navigation order remain sensible.
+10. Empty state: never used in place of server errors.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-### Dùng một thông báo cho mọi lỗi
+### Using One Message for All Errors
 
-Người dùng không biết nên sửa, chờ, đăng nhập hay liên hệ hỗ trợ. Hãy phân loại lỗi và cung cấp hành động phù hợp.
+Users cannot tell whether to edit input, wait, log in, or contact support. Classify errors and provide matching actions.
 
-### Hiển thị exception kỹ thuật
+### Displaying Technical Exceptions
 
-Stack trace và thông báo database không giúp người dùng phục hồi, đồng thời có thể lộ thông tin nội bộ. Hãy ánh xạ sang thông điệp an toàn.
+Stack traces and database errors do not help users recover and can leak internal details. Map them to safe messages.
 
-### Xóa toàn bộ dữ liệu form sau validation lỗi
+### Wiping All Form Data After Validation Failure
 
-Người dùng phải nhập lại. Hãy giữ các trường không nhạy cảm và gắn lỗi với trường tương ứng.
+Users are forced to retype everything. Retain non-sensitive fields and attach errors to matching fields.
 
-### Luôn có nút “Thử lại”
+### Always Offering a "Retry" Button
 
-Retry có thể tạo giao dịch trùng nếu request đầu đã commit. Chỉ cho retry khi thao tác an toàn hoặc có idempotency và kiểm tra trạng thái.
+Retries can duplicate transactions if the first request already committed. Allow retries only when operations are safe or protected by idempotency and status checks.
 
-### Khẳng định thất bại khi chỉ bị timeout
+### Asserting Failure on a Mere Timeout
 
-Server có thể đã xử lý nhưng response bị mất. Hãy thông báo kết quả chưa xác định và cung cấp cách kiểm tra trạng thái.
+The server may have processed the request while the response was lost. Report an uncertain outcome and provide status checking.
 
-### Chuyển mọi lỗi thành trang 500
+### Turning Every Error into a 500 Page
 
-Validation, không có quyền, không tìm thấy và xung đột đều có ngữ nghĩa khác nhau. Ánh xạ đúng lỗi giúp client và người dùng phục hồi chính xác.
+Validation, unauthorized, not-found, and conflict all have distinct semantics. Proper mapping helps clients and users recover accurately.
 
-### Hiển thị empty state khi API lỗi
+### Showing Empty State on API Errors
 
-Người dùng có thể hiểu nhầm dữ liệu đã biến mất. Phân biệt rõ request thành công không có kết quả với request thất bại.
+Users may mistakenly think their data disappeared. Clearly separate successful empty queries from failed requests.
 
-### Để View tự truy cập exception hoặc entity
+### Letting the View Access Exceptions or Entities Directly
 
-View không nên quyết định cách xử lý lỗi kỹ thuật hoặc truy cập lazy entity. Hãy đưa dữ liệu lỗi và hướng dẫn đã chuẩn bị qua ViewModel.
+Views should not decide technical error handling or touch lazy entities. Pass prepared error data and guidance through the ViewModel.
 
-## 22. Quy trình thiết kế phục hồi giao diện
+## 22. Process for Designing UI Recovery
 
-Khi thêm một luồng lỗi, hãy xác định:
+When adding an error flow, determine:
 
-1. **Nguyên nhân:** lỗi nhập liệu, quy tắc nghiệp vụ, quyền, tài nguyên, xung đột, mạng hay máy chủ?
-2. **Trạng thái thao tác:** chưa chạy, đã rollback, đã commit hay chưa xác định?
-3. **Dữ liệu cần giữ:** trường nào an toàn để giữ, trường nào phải xóa?
-4. **Thông điệp:** điều gì xảy ra và ảnh hưởng ra sao?
-5. **Hành động tiếp theo:** sửa, tải lại, đăng nhập, chờ, kiểm tra trạng thái hay liên hệ hỗ trợ?
-6. **Mã HTTP và ViewModel:** response có phản ánh đúng loại lỗi không?
-7. **Bảo mật:** thông báo, URL, flash state và log có làm lộ dữ liệu không?
-8. **Khả năng tiếp cận:** lỗi có được đọc, focus và điều hướng đúng không?
-9. **Retry/idempotency:** thao tác có thể gửi lại an toàn không?
-10. **Kiểm thử:** xác minh cả kết quả backend, giao diện và các trường hợp bất thường.
+1. **Cause:** input error, business rule, permissions, resource, conflict, network, or server?
+2. **Operation state:** not run, rolled back, committed, or uncertain?
+3. **Data to keep:** which fields are safe to keep, which must be cleared?
+4. **Message:** what happened and how is the task affected?
+5. **Next action:** edit, reload, log in, wait, check status, or contact support?
+6. **HTTP code and ViewModel:** does the response accurately reflect the error category?
+7. **Security:** do messages, URLs, flash state, or logs leak data?
+8. **Accessibility:** are errors announced, focused, and navigable properly?
+9. **Retry/idempotency:** can the operation be resent safely?
+10. **Testing:** verify backend outcomes, UI behavior, and edge cases.
 
-## Kết luận
+## Conclusion
 
-Phục hồi giao diện giúp người dùng hiểu lỗi, giữ được công việc hợp lệ và tiếp tục bằng một hành động an toàn. Thông báo cần nói rõ điều gì xảy ra, thao tác có bị ảnh hưởng không và bước tiếp theo là gì. Cách phục hồi phải dựa trên loại lỗi và trạng thái thực tế: sửa dữ liệu, đăng nhập lại, tải bản mới, chờ, kiểm tra kết quả hoặc liên hệ hỗ trợ.
+UI recovery helps users understand errors, preserve valid work, and continue through a safe action. Messages must explain what happened, whether the operation was affected, and what the next step is. Recovery approaches must reflect the error category and actual state: edit data, log in again, load a newer version, wait, check status, or contact support.
 
-Trong MVC, tầng ứng dụng và Domain Model xác định lỗi theo ngữ nghĩa nghiệp vụ; Controller hoặc exception handler ánh xạ lỗi sang HTTP response và ViewModel; View trình bày hướng dẫn có thể tiếp cận. Giữ dữ liệu form an toàn, phân biệt lỗi với trạng thái rỗng, xử lý xung đột và chỉ retry khi an toàn giúp ứng dụng vừa dễ dùng vừa bảo vệ tính nhất quán của dữ liệu.
+In MVC, the application layer and Domain Model define errors in business semantics; Controllers or exception handlers map errors to HTTP responses and ViewModels; Views present accessible guidance. Keeping form data safe, separating errors from empty states, handling conflicts, and retrying only when safe make applications both easier to use and protective of data consistency.

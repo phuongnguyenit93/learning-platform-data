@@ -1,204 +1,204 @@
-# Runbook, trực vận hành và phân công người chịu trách nhiệm
+# Runbooks, On-Call Operations, and Ownership Assignment
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Vận hành và SLO. Tài liệu giải thích cách xây dựng runbook có thể thực thi, tổ chức trực vận hành (on-call), định nghĩa quyền và trách nhiệm của từng nhóm, phân loại và xử lý sự cố, gắn cảnh báo với tác động đến người dùng/SLO, lập cơ chế escalation, bàn giao và học từ sự cố. Ví dụ tập trung vào hệ thống microservices có API Gateway, Order, Payment, Inventory, Kubernetes, cơ sở dữ liệu, message broker và các dependency bên ngoài.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Operations and SLO. This document explains how to build actionable runbooks, organize on-call rotations, define team authority and responsibilities, classify and handle incidents, link alerts to user/SLO impact, establish escalation mechanisms, manage handoffs, and learn from incidents. Examples focus on a microservices system with an API Gateway, Order, Payment, Inventory, Kubernetes, databases, a message broker, and external dependencies.
 
-## 1. Vì sao runbook và ownership là một phần của kiến trúc?
+## 1. Why Are Runbooks and Ownership Part of Architecture?
 
-Một hệ thống có monitoring, tracing và dashboard tốt vẫn có thể gặp sự cố kéo dài nếu không ai biết **ai phải phản hồi**, **quyết định đầu tiên là gì**, **cách kiểm tra phạm vi ảnh hưởng** hoặc **làm sao đảo ngược một thay đổi an toàn**.
+A system with good monitoring, tracing, and dashboards can still suffer prolonged outages if nobody knows **who must respond**, **what the first decision is**, **how to check blast radius**, or **how to safely revert a change**.
 
-Trong microservices, một lỗi checkout có thể liên quan đến:
+In microservices, a checkout failure may involve:
 
-- Gateway và network policy do platform team quản lý.
-- Order Service do product team quản lý.
-- Payment Service và đối tác thanh toán.
-- Database, connection pool, migration và schema.
-- Kafka/RabbitMQ, các consumer, retry và dead-letter queue.
-- Kubernetes rollout, resource quota, secret rotation và ingress.
-- Frontend/mobile hiển thị sai trạng thái dù backend đã xử lý.
-- Dịch vụ observability bị gián đoạn khiến dữ liệu điều tra thiếu.
+- Gateway and network policies managed by the platform team.
+- Order Service managed by a product team.
+- Payment Service and an external payment partner.
+- Databases, connection pools, migrations, and schemas.
+- Kafka/RabbitMQ, consumers, retries, and dead-letter queues.
+- Kubernetes rollouts, resource quotas, secret rotations, and ingress.
+- Frontend/mobile displaying the wrong status even after backend processing succeeded.
+- Observability outages causing investigation data to be missing.
 
-Nếu một alert không có người nhận chịu trách nhiệm, nó chỉ là một thông báo. Nếu alert có người nhận nhưng thiếu runbook, người trực phải tự khám phá lại hệ thống trong lúc áp lực. Nếu runbook có lệnh sửa nhưng thiếu guardrail và owner phê duyệt, việc khắc phục có thể gây mất dữ liệu hoặc lan rộng sự cố.
+If an alert has no accountable recipient, it is just a notification. If an alert has a recipient but lacks a runbook, on-call must rediscover the system under pressure. If a runbook has remediation commands without guardrails and owner approval, recovery actions can cause data loss or spread the outage.
 
-**Ba thành phần phải được thiết kế cùng nhau:**
+**Three components must be designed together:**
 
-1. **SLO và alert:** định nghĩa điều gì đang tác động đến người dùng và khi nào cần hành động.
-2. **On-call và ownership:** ai chịu trách nhiệm tiếp nhận, ai ra quyết định, ai thực thi, ai hỗ trợ.
-3. **Runbook và incident workflow:** từng bước để xác minh, khoanh vùng, giảm tác động, phục hồi và kiểm chứng kết quả.
+1. **SLOs and alerts:** define what is impacting users and when action is needed.
+2. **On-call and ownership:** who is accountable for acknowledging, who decides, who executes, and who supports.
+3. **Runbooks and incident workflows:** step-by-step verification, isolation, mitigation, recovery, and outcome verification.
 
-Mục tiêu không phải viết tài liệu dài nhất có thể. Mục tiêu là người trực không viết code của service vẫn có thể thực hiện các bước đầu tiên **đúng, nhanh, ít rủi ro**, biết khi nào dừng và mời chuyên gia.
+The goal is not to write the longest possible document. The goal is for an on-call responder who did not write the service's code to execute the initial steps **accurately, quickly, and with low risk**, and know when to stop and bring in specialists.
 
-## 2. Khái niệm và phạm vi
+## 2. Concepts and Scope
 
-| Thuật ngữ | Định nghĩa | Ví dụ |
+| Term | Definition | Example |
 | --- | --- | --- |
-| Runbook | Hướng dẫn thao tác vận hành có điều kiện, bước thực hiện, kiểm chứng và rollback | Khi Order API 5xx tăng, kiểm tra rollout, dependency, error budget rồi chọn giảm tác động |
-| Playbook | Kịch bản phối hợp rộng cho một loại tình huống | Quy trình ứng phó sự cố nghiêm trọng liên quan nhiều đội |
-| On-call rotation | Lịch cá nhân/nhóm chịu trách nhiệm phản hồi cảnh báo theo thời điểm | Primary trực từ thứ Hai đến thứ Hai, secondary dự phòng |
-| Service owner | Nhóm sở hữu vận hành và vòng đời dịch vụ | Order Team sở hữu Order Service |
-| Incident commander (IC) | Người điều phối sự cố, ưu tiên quyết định và phân chia công việc | Chỉ định một IC cho sự cố P1 nhiều service |
-| Technical lead | Người dẫn dắt chẩn đoán, đề xuất biện pháp kỹ thuật | Payment SME kiểm tra timeout/provider |
-| Communications lead | Người cập nhật thông tin cho khách hàng/stakeholder | Status page và bản cập nhật nội bộ |
-| Escalation | Chuyển mức phản hồi khi không được nhận hoặc cần quyền/chuyên môn khác | Primary → Secondary → Platform/DBA → Incident manager |
-| SLI/SLO | Tín hiệu chất lượng thực tế và mục tiêu mong muốn | Tỷ lệ checkout thành công trong 28 ngày |
-| Error budget | Mức sai lệch SLO cho phép trong cửa sổ xác định | Phần request lỗi/chậm được phép theo policy |
-| Mitigation | Giảm tác động nhanh dù chưa sửa gốc | Tắt feature mới, failover, rate limit |
-| Resolution | Dịch vụ phục hồi và tiêu chí kết thúc đã đạt | Checkout success và latency về mức bình thường |
-| Postmortem | Phân tích học từ sự cố và hành động phòng tái diễn | Phát hiện thiếu deadline, bổ sung alert và test |
+| Runbook | Operational guide with conditions, execution steps, verification, and rollback | When Order API 5xx rises, check rollout, dependencies, error budget, then choose mitigation |
+| Playbook | Broad coordination scenario for a class of situations | Severe incident response procedure spanning multiple teams |
+| On-call rotation | Schedule of individuals/teams responsible for responding to alerts at given times | Primary on-call Monday to Monday, secondary as backup |
+| Service owner | Team owning operations and lifecycle of a service | Order Team owns Order Service |
+| Incident commander (IC) | Coordinator directing incident response, prioritizing decisions, and delegating work | Assign one IC for a multi-service P1 incident |
+| Technical lead | Lead guiding diagnostics and proposing technical mitigations | Payment SME investigating timeouts/provider |
+| Communications lead | Lead updating customers/stakeholders | Status page and internal updates |
+| Escalation | Escalating response when unacknowledged or needing different permissions/expertise | Primary → Secondary → Platform/DBA → Incident manager |
+| SLI/SLO | Actual quality indicator and desired target | Ratio of successful checkouts over 28 days |
+| Error budget | Allowable SLO deviation within a defined window | Allowable failed/slow requests per policy |
+| Mitigation | Fast impact reduction even before fixing root cause | Disable new feature, failover, rate limit |
+| Resolution | Service recovered and closing criteria satisfied | Checkout success and latency back to normal |
+| Postmortem | Learning analysis from an incident and recurrence-prevention actions | Found missing deadline; added alert and test |
 
-Runbook không thay thế **điều tra kỹ thuật có tư duy**. Nó phải xác định các nhánh quyết định và giới hạn an toàn, không cố giả định mọi lỗi trong tương lai diễn ra giống nhau. Những hoạt động khẩn cấp ngoài tài liệu cần được ghi nhận, kiểm chứng và đưa lại vào tài liệu sau sự cố.
+A runbook does not replace **thoughtful engineering investigation**. It must define decision branches and safety boundaries rather than assuming every future failure will unfold identically. Emergency actions taken outside documentation must be recorded, verified, and folded back into the documentation post-incident.
 
-## 3. Từ mục tiêu sản phẩm đến trách nhiệm trực vận hành
+## 3. From Product Goals to On-Call Responsibilities
 
-Bắt đầu từ các hành trình quan trọng, không chỉ danh sách Pod hoặc container:
+Start from critical user journeys, not just a list of Pods or containers:
 
-| Hành trình | Hậu quả nếu lỗi | Nhóm điều phối chính | Nhóm liên quan |
+| Journey | Consequence if Broken | Primary Coordinating Team | Related Teams |
 | --- | --- | --- | --- |
-| Xem sản phẩm | Không xem được thông tin trước khi mua | Catalog/Frontend | Gateway, Cache, Search |
-| Đặt hàng | Người dùng không tạo được đơn | Order Team | Inventory, Payment, Platform |
-| Thanh toán | Có thể thất bại hoặc kết quả không rõ | Payment Team | Provider, Order, Fraud, Finance |
-| Tra cứu trạng thái đơn | Hiển thị chậm hoặc trạng thái cũ | Order Team | Event pipeline, Frontend |
-| Gửi thông báo | Email/push trễ, không nhất thiết chặn giao dịch | Notification Team | Broker, Email provider |
+| View product | Unable to view info before buying | Catalog/Frontend | Gateway, Cache, Search |
+| Place order | Users cannot create orders | Order Team | Inventory, Payment, Platform |
+| Payment | Failures or indeterminate outcomes | Payment Team | Provider, Order, Fraud, Finance |
+| Check order status | Slow display or stale state | Order Team | Event pipeline, Frontend |
+| Send notifications | Emails/push delayed; not necessarily transaction-blocking | Notification Team | Broker, Email provider |
 
-**Hệ thống được sở hữu theo dịch vụ nhưng sự cố được quản lý theo tác động.** Một lỗi checkout do Kafka backlog có thể thuộc quyền khắc phục của Messaging Team nhưng người điều phối cho hành trình checkout vẫn phải đảm bảo thông tin người dùng và xác nhận kết quả nghiệp vụ.
+**Systems are owned by service, but incidents are managed by impact.** A checkout failure caused by Kafka backlog may belong to the Messaging Team to fix, yet the coordinator for the checkout journey must still keep users informed and verify business outcomes.
 
-Với mỗi service cần ghi:
+For each service, document:
 
-- Tên service, repository, deployment, namespace, cluster và dashboard.
-- Product/business owner và technical owner.
-- On-call primary rotation, secondary rotation, escalation contacts.
-- SLI/SLO và các hành trình chịu ảnh hưởng.
-- Dependency graph: upstream, downstream, DB, queue, provider.
-- Runbook bắt đầu từ alert nào, kịch bản nào có thể làm sai dữ liệu.
-- Chính sách rollback, feature flags, secret/config, backup và recovery.
-- Link đến source of truth cho vận hành và ngày rà soát gần nhất.
+- Service name, repository, deployment, namespace, cluster, and dashboards.
+- Product/business owner and technical owner.
+- Primary on-call rotation, secondary rotation, and escalation contacts.
+- SLIs/SLOs and affected user journeys.
+- Dependency graph: upstream, downstream, DB, queues, providers.
+- Which alerts trigger which runbooks, and which scenarios can corrupt data.
+- Rollback policies, feature flags, secrets/config, backup, and recovery.
+- Links to operational sources of truth and last-reviewed date.
 
-Một bảng ownership chưa có người nhận ca trực tại thời điểm xảy ra lỗi là chưa đủ. **Service ownership phải ánh xạ được đến con người hoặc hệ thống trực có khả năng được gọi ngay bây giờ.**
+An ownership table with no one on shift when a failure happens is insufficient. **Service ownership must map to an actual person or rotation reachable right now.**
 
-## 4. Phân biệt service ownership, incident ownership và action ownership
+## 4. Distinguishing Service Ownership, Incident Ownership, and Action Ownership
 
-Có ba kiểu trách nhiệm dễ bị nhầm:
+Three types of responsibility are easily confused:
 
-1. **Service owner:** chịu trách nhiệm lâu dài về correctness, SLO, deploy, dữ liệu, runbook và cải tiến service.
-2. **Incident owner/IC:** chịu trách nhiệm điều phối toàn sự cố, tổng hợp sự thật, ra quyết định ưu tiên và tuyên bố kết thúc; có thể không sở hữu service lỗi.
-3. **Action owner:** người cụ thể nhận việc như rollback, kiểm tra DB, đối soát giao dịch hoặc phát thông báo; có thời hạn và trạng thái báo cáo.
+1. **Service owner:** long-term accountability for correctness, SLOs, deployments, data, runbooks, and service improvements.
+2. **Incident owner/IC:** accountable for coordinating the entire incident, synthesizing facts, prioritizing decisions, and declaring resolution; may not own the failing service.
+3. **Action owner:** specific individual assigned a task such as rollback, DB check, transaction reconciliation, or posting an update; has a deadline and status report.
 
-Ví dụ sự cố P1 checkout lỗi:
+Example P1 checkout outage:
 
 ~~~text
 Incident Commander (Order on-call)
     |
     +-- Technical lead: Payment on-call
-    |       +-- kiểm tra provider latency
-    |       +-- đề xuất circuit breaker / failover
+    |       +-- check provider latency
+    |       +-- propose circuit breaker / failover
     |
     +-- Platform on-call
-    |       +-- kiểm tra ingress, Kubernetes events, rollout
+    |       +-- check ingress, Kubernetes events, rollouts
     |
     +-- Database SME
-    |       +-- kiểm tra pool waits, locks, replication
+    |       +-- check pool waits, locks, replication
     |
     +-- Communications lead
-            +-- cập nhật nội bộ và status page
+            +-- post internal and status page updates
 ~~~
 
-Một người có thể kiêm nhiều vai trò trong sự cố nhỏ, nhưng với sự cố nghiêm trọng nên tách **IC** khỏi người trực tiếp chạy từng lệnh. Người đang triage query không nên đồng thời phải viết thông báo, quản lý timeline và điều phối ba đội khác nếu có người hỗ trợ.
+One person can wear multiple hats in a minor incident, yet in severe incidents separate the **IC** from hands-on command execution. Someone triaging queries should not simultaneously draft updates, manage the timeline, and coordinate three other teams when support is available.
 
-**Nguyên tắc:** Có thể nhiều người đóng góp, nhưng luôn có **một người điều phối cuối cùng** và **một người được giao cho từng action**. Tránh câu “Team A và B cùng chịu trách nhiệm” mà không ai cần ra quyết định.
+**Principle:** Many people can contribute, yet there must always be **one final coordinator** and **one assigned owner per action**. Avoid "Teams A and B share responsibility" where nobody feels empowered to decide.
 
-## 5. RACI và ma trận quyền quyết định
+## 5. RACI and Decision Authority Matrix
 
-RACI là một cách phân biệt:
+RACI is one way to clarify roles:
 
-- **R – Responsible:** người thực thi công việc.
-- **A – Accountable:** người chịu trách nhiệm kết quả và quyền phê duyệt; nên có một A rõ cho mỗi quyết định.
-- **C – Consulted:** người cần được tham khảo trước hoặc trong quá trình.
-- **I – Informed:** người cần được cập nhật.
+- **R – Responsible:** person executing the work.
+- **A – Accountable:** person accountable for the outcome and approval authority; there should be one clear A per decision.
+- **C – Consulted:** people consulted before or during execution.
+- **I – Informed:** people kept updated.
 
-Một ví dụ, không phải cấu trúc bắt buộc:
+An example, not a mandatory structure:
 
-| Hoạt động | IC | Service on-call | Platform | DBA | Product |
+| Activity | IC | Service On-Call | Platform | DBA | Product |
 | --- | --- | --- | --- | --- | --- |
-| Tuyên bố P1, lập cầu liên lạc | A/R | C | C | I | I |
-| Khoanh vùng lỗi Order API | A | R | C | C | I |
-| Rollback Order Deployment theo chính sách | A | R | C | I | I |
-| Thay đổi DB schema/data khẩn cấp | A | C | C | R | C |
-| Bật chế độ degraded checkout | A | R | C | I | C |
-| Thông báo khách hàng | A | C | I | I | R |
-| Xác nhận SLO đã phục hồi | A | R | R | C | C |
-| Hành động khắc phục dài hạn | C | A/R | C | C | C |
+| Declare P1, open bridge | A/R | C | C | I | I |
+| Isolate Order API failure | A | R | C | C | I |
+| Rollback Order Deployment per policy | A | R | C | I | I |
+| Emergency DB schema/data change | A | C | C | R | C |
+| Enable degraded checkout mode | A | R | C | I | C |
+| Notify customers | A | C | I | I | R |
+| Confirm SLO recovered | A | R | R | C | C |
+| Long-term remediation actions | C | A/R | C | C | C |
 
-Bảng chỉ minh họa: trong tổ chức thực, **IC không nhất thiết là người phê duyệt mọi thay đổi production**. Các thao tác đặc biệt rủi ro như xóa dữ liệu, failover database, thu hồi secret hoặc chuyển vùng có thể yêu cầu quyền riêng theo policy. Quy trình khẩn cấp phải nêu rõ cơ chế break-glass, audit và phê duyệt hậu kiểm nếu có.
+This table is illustrative: in real organizations, **the IC does not necessarily approve every production change**. Particularly risky actions such as deleting data, database failover, revoking secrets, or region failover may require dedicated authorization per policy. Emergency procedures must define break-glass mechanisms, auditing, and post-action review where applicable.
 
-Có thể dùng RACI ở cấp công việc, nhưng đối với vận hành phút-giây nên cung cấp **contact và quyền thực thi thực tế**. Bảng RACI không thay được việc xác định ai đang là primary on-call.
+RACI works at the task level, yet for minute-by-minute operations provide **actual contacts and execution permissions**. A RACI chart cannot replace knowing who is currently primary on-call.
 
-## 6. Định nghĩa SLO và cảnh báo theo tác động
+## 6. Defining SLOs and Impact-Based Alerts
 
-Một SLO có ý nghĩa được mô tả bằng:
+A meaningful SLO specifies:
 
-- Hành trình hoặc API: Checkout / POST /orders/confirm.
-- Population: request hợp lệ từ người dùng thật, phân tách bot/synthetic nếu cần.
-- Success: trạng thái nghiệp vụ đạt điều kiện, không chỉ HTTP 200.
-- Cửa sổ: ví dụ 28 ngày.
-- Target: ví dụ thành công >= 99,9%.
-- Latency: ví dụ 95% giao dịch xác nhận dưới ngưỡng đã thống nhất.
-- Error budget: phần vi phạm cho phép trong cùng window theo định nghĩa SLI.
-- Owner và escalation khi burn rate cao.
+- Journey or API: Checkout / POST /orders/confirm.
+- Population: valid requests from real users, separating bots/synthetics if needed.
+- Success: business state meets criteria, not merely HTTP 200.
+- Window: e.g., 28 days.
+- Target: e.g., success >= 99.9%.
+- Latency: e.g., 95% of confirmed transactions under an agreed threshold.
+- Error budget: allowable violation fraction over the same window per the SLI definition.
+- Owner and escalation on high burn rate.
 
-Ví dụ: SLO request-based 99,9% với 1.000.000 request hợp lệ trong cửa sổ cho phép tối đa khoảng **1.000 request vi phạm** trước khi không còn đạt tỷ lệ mục tiêu. Với time-based availability 99,9% trên 30 ngày, budget lý thuyết khoảng 43,2 phút. **Không đánh tráo error budget request-based thành số phút downtime** nếu phân bố traffic không đồng đều.
+Example: a 99.9% request-based SLO with 1,000,000 valid requests in the window allows at most roughly **1,000 violating requests** before missing the target ratio. For 99.9% time-based availability over 30 days, the theoretical budget is about 43.2 minutes. **Never convert a request-based error budget into downtime minutes** when traffic distribution is uneven.
 
-### Từ metric đến page
+### From Metrics to Pages
 
-Không phải mọi metric vượt ngưỡng đều nên đánh thức on-call. Cảnh báo cần phân cấp:
+Not every threshold crossing should wake on-call. Alerts need tiering:
 
-| Cấp tín hiệu | Ví dụ | Hành động |
+| Signal Tier | Example | Action |
 | --- | --- | --- |
-| Page ngay | Checkout success SLO burn nhanh, mất khả năng tạo đơn toàn vùng | Gọi primary; escalation theo chính sách |
-| Page có điều kiện | Consumer lag tăng đến mức có nguy cơ vượt độ trễ nghiệp vụ | Gọi owner nếu vượt ngưỡng tác động và không tự phục hồi |
-| Ticket | Tỷ lệ cache miss tăng nhẹ, capacity sắp cạn tuần tới | Đưa vào backlog owner |
-| Dashboard | Pod restart một lần rồi Ready và không ảnh hưởng SLO | Theo dõi và điều tra nếu lặp lại |
-| Security alert | Nghi credential leak hoặc hành vi truy cập đáng ngờ | Kênh security incident riêng, không chỉ quy trình availability |
+| Immediate page | Checkout success SLO burning rapidly, region-wide inability to place orders | Call primary; escalate per policy |
+| Conditional page | Consumer lag rising toward risking business-latency violation | Call owner if impact threshold breached and not self-recovering |
+| Ticket | Cache miss ratio edging up, capacity nearing exhaustion next week | Route to owner backlog |
+| Dashboard | Single Pod restart followed by Ready with no SLO impact | Monitor and investigate if recurring |
+| Security alert | Suspected credential leak or suspicious access pattern | Dedicated security incident channel, not merely availability workflow |
 
-**Một page tốt** chứa: tên hành trình/service, mức severity dự kiến, window, SLI hiện tại và baseline, phạm vi ảnh hưởng, đường dẫn dashboard, truy vấn log/trace, runbook, on-call routing và hướng dẫn escalation. Không gửi một thông báo mơ hồ “CPU > 80%” mà không có liên kết đến hành động.
+**A good page** includes: journey/service name, expected severity, window, current SLI and baseline, impact scope, dashboard link, log/trace queries, runbook, on-call routing, and escalation instructions. Never send a vague "CPU > 80%" message with no link to action.
 
-### Burn-rate alert
+### Burn-Rate Alerts
 
-Nếu mục tiêu success 99,9%, tỷ lệ lỗi cho phép là 0,1% trong cửa sổ SLO. Burn rate 10 nghĩa là trong khoảng quan sát, tỷ lệ vi phạm cao gấp 10 lần tốc độ ngân sách cho phép, theo cùng denominator và policy. Có thể sử dụng cảnh báo nhiều cửa sổ (ngắn + dài) để phát hiện sự cố nghiêm trọng mà giảm false positive. Ngưỡng cụ thể phải hiệu chỉnh theo traffic, khả năng chịu lỗi và chính sách tổ chức.
+With a 99.9% success target, the allowed error ratio is 0.1% over the SLO window. Burn rate 10 means during the observation interval, violations occur 10 times faster than the budget pace under the same denominator and policy. Multi-window alerts (short + long) catch severe outages fast while curbing false positives. Specific thresholds must be tuned to traffic, fault tolerance, and organizational policy.
 
-Không nên page từng Pod restart khi controller đã tự thay và journey SLO không bị ảnh hưởng, trừ khi đó là tín hiệu mất resilience nghiêm trọng. Đánh thức con người cần mang lại quyết định có thể thực hiện.
+Do not page on every Pod restart when the controller self-heals and the journey SLO is unaffected, unless it signals severe resilience loss. Waking a human must yield an actionable decision.
 
-## 7. Chọn severity theo ảnh hưởng, không theo độ ồn của log
+## 7. Choosing Severity by Impact, Not Log Noise
 
-Một mô hình phân cấp **tham khảo**:
+A **reference** severity tiering model:
 
-| Severity | Tiêu chí ví dụ | Phản hồi |
+| Severity | Example Criteria | Response |
 | --- | --- | --- |
-| SEV1 / P0 | Ngừng giao dịch trọng yếu trên diện rộng, mất dữ liệu hoặc nghi vi phạm bảo mật nghiêm trọng | Incident command ngay, huy động nhóm cần thiết, truyền thông khẩn theo policy |
-| SEV2 / P1 | Ảnh hưởng đáng kể tới một hành trình, tenant lớn hoặc một vùng; burn-rate cao | Page primary, IC khi sự cố vượt một nhóm, cập nhật đều đặn |
-| SEV3 / P2 | Ảnh hưởng hạn chế, có workaround; chưa đe dọa SLO nghiêm trọng | Điều tra bởi service owner theo mục tiêu phản hồi |
-| SEV4 / P3 | Rủi ro vận hành/chất lượng nhỏ, vấn đề kỹ thuật chưa tác động người dùng | Ticket, xử lý trong chu kỳ ưu tiên phù hợp |
+| SEV1 / P0 | Widespread stoppage of critical transactions, data loss, or suspected severe security breach | Immediate incident command, mobilize needed teams, urgent communications per policy |
+| SEV2 / P1 | Significant impact to a journey, major tenant, or region; high burn rate | Page primary, assign IC if multi-team, post regular updates |
+| SEV3 / P2 | Limited impact with workaround; not severely threatening SLO | Investigated by service owner per response targets |
+| SEV4 / P3 | Minor operational/quality risk, technical issue without user impact yet | Ticket, handled in normal prioritization cycle |
 
-Mức P0/P1/P2 ở đây là **quy ước minh họa**, không phải tiêu chuẩn chung của mọi doanh nghiệp. Phải định nghĩa bằng tác động cụ thể, không chỉ số lượng exception. Một request chậm nhưng thanh toán trùng có thể nghiêm trọng hơn vài nghìn 404 vô hại.
+P0/P1/P2 tiers here are **illustrative conventions**, not universal enterprise standards. Define them by concrete impact rather than exception counts. One slow request causing a duplicate payment can be more severe than thousands of harmless 404s.
 
-Severity có thể thay đổi khi có dữ liệu mới. Việc hạ cấp sự cố cần lý do và người quyết định, không phải chỉ vì alert đã tắt. Nếu nguy cơ mất tiền, rò dữ liệu hoặc vi phạm pháp lý, mở luồng Security/Legal/Finance tương ứng song song với kỹ thuật.
+Severity can evolve as new data emerges. Downgrading an incident requires a rationale and a decision-maker, not merely an alert clearing. When there is risk of financial loss, data exposure, or legal breach, open Security/Legal/Finance tracks in parallel with engineering.
 
-## 8. Thiết kế lịch trực vận hành
+## 8. Designing Sustainable On-Call Schedules
 
-Một lịch on-call bền vững phải cung cấp coverage thực tế mà không mặc định một người luôn sẵn sàng 24/7.
+A sustainable on-call schedule must provide real coverage without assuming one person is always available 24/7.
 
-Các thành phần:
+Components:
 
-1. **Primary:** người nhận page đầu tiên trong ca.
-2. **Secondary:** backup khi primary không xác nhận đúng thời hạn hoặc cần hỗ trợ.
-3. **Escalation chain:** senior engineer, domain SME, platform, DBA, incident manager theo điều kiện.
-4. **Coverage window:** timezone, ngày lễ, cuối tuần, lịch chuyển ca và nhiệm vụ ngoài giờ được quy định.
-5. **SLA/SLO nội bộ về phản hồi:** khoảng xác nhận page, tập hợp nhóm và cập nhật đối với từng severity.
-6. **Hand-off procedure:** thông tin thay đổi hệ thống, alert còn mở, sự cố đang theo dõi và risk của ca tiếp theo.
-7. **Access readiness:** VPN/SSO, MFA, quyền production có thể sử dụng khi trực, không chờ đến lúc lỗi mới xin.
-8. **Compensation và giới hạn sức tải:** phù hợp chính sách lao động và sức khỏe của thành viên trực.
-9. **Escalation khi không có người:** cơ chế tự động chuyển tới secondary và duty manager.
-10. **Audit và freshness:** ai trực hiện tại được xác định từ lịch nguồn sự thật, không phải wiki cũ.
+1. **Primary:** first responder paged during the shift.
+2. **Secondary:** backup when primary fails to acknowledge on time or needs support.
+3. **Escalation chain:** senior engineer, domain SME, platform, DBA, incident manager as needed.
+4. **Coverage windows:** timezones, holidays, weekends, shift handoff times, and after-hours duties clearly defined.
+5. **Internal response SLAs/SLOs:** time to acknowledge a page, assemble responders, and post updates per severity.
+6. **Hand-off procedure:** recent system changes, open alerts, monitored incidents, and risks for the incoming shift.
+7. **Access readiness:** VPN/SSO, MFA, and production permissions usable while on shift—never wait for an outage to request access.
+8. **Compensation and load limits:** aligned with labor policies and responder well-being.
+9. **Unattended escalation:** automatic forwarding to secondary and duty manager.
+10. **Audit and freshness:** current on-call responder resolved from the live rotation source of truth, not a stale wiki page.
 
-### Ví dụ sơ đồ tiếp nhận
+### Example Triage Flow
 
 ~~~text
 SLO / alert page
@@ -221,59 +221,59 @@ Primary on-call
                             domain SME escalation
 ~~~
 
-Không đặt response window cứng như “5 phút” cho mọi tổ chức khi chưa có policy. Thời hạn cần phản ánh severity, coverage và độ khẩn. Lịch trực phải có **người dự phòng thực**, không phải chỉ tên một nhóm chat nhận thông báo.
+Do not hardcode a rigid response window like "5 minutes" for every organization without policy backing. Deadlines should reflect severity, coverage, and urgency. Rotations must have **real backups**, not just a chat channel receiving notifications.
 
-### Chất lượng on-call không đo bằng số lần thức đêm
+### On-Call Quality Is Not Measured by Sleepless Nights
 
-Một hệ thống có nhiều page ban đêm chưa chắc đang được vận hành tốt. Đo số page actionable, false page rate, số lần escalation vì thiếu ownership, thời gian acknowledgment và mức gián đoạn người trực. Chủ động loại alert nhiễu, tự động hóa bước an toàn và sửa hệ thống để người trực có thể ngủ.
+A system generating many overnight pages is not necessarily well-operated. Measure actionable page count, false page rate, escalations due to missing ownership, acknowledgment times, and responder interruption load. Proactively eliminate noisy alerts, automate safe steps, and fix the system so on-call responders can sleep.
 
-## 9. Bàn giao ca: trạng thái hệ thống quan trọng hơn lịch cá nhân
+## 9. Shift Handoffs: System State Matters More Than Personal Schedules
 
-Một handoff ngắn nên có:
+A concise handoff should capture:
 
-- Ngày giờ, timezone và primary/secondary mới.
-- Incident đang mở, severity, IC, cầu liên lạc, thời điểm cập nhật tiếp.
-- Alert đang suppressed/acknowledged và thời điểm suppression kết thúc.
-- Deployment, migration, secret rotation hoặc feature flag thay đổi gần đây.
-- Dependency đang degraded, backlog còn tồn, nguy cơ capacity.
-- Workaround đang bật và điều kiện tháo bỏ.
-- Action tiếp theo, owner, deadline, ai có quyền thực hiện.
-- Những quyền truy cập hoặc dashboard đang có sự cố.
-- Xác nhận người nhận ca đã có mặt và hiểu các điểm rủi ro.
+- Date, time, timezone, and incoming primary/secondary.
+- Open incidents, severity, IC, communication bridge, next update time.
+- Suppressed/acknowledged alerts and suppression expiry times.
+- Recent deployments, migrations, secret rotations, or feature-flag changes.
+- Degraded dependencies, remaining backlogs, capacity risks.
+- Active workarounds and criteria for removing them.
+- Next actions, owners, deadlines, and who holds execution authority.
+- Any broken access or dashboards.
+- Confirmation that the incoming responder is present and understands the risk points.
 
-Ví dụ:
+Example:
 
 ~~~text
-Handoff UTC+07 / Ca 18:00–06:00
-Primary: người theo lịch trực hiện hành
-Secondary: người theo lịch dự phòng hiện hành
+Handoff UTC+07 / Shift 18:00–06:00
+Primary: current scheduled responder
+Secondary: current scheduled backup
 
 Open incident:
-  - Payment provider p99 elevated; checkout SLO đang theo dõi
-  - Current mitigation: đã giảm optional provider retries
-  - Risk: backlog reconciliation chưa xử lý xong
-  - Next action: kiểm tra reconciliation dashboard sau 30 phút
-  - Escalation: Payment technical lead nếu failed transactions tăng
+  - Payment provider p99 elevated; checkout SLO under watch
+  - Current mitigation: reduced optional provider retries
+  - Risk: reconciliation backlog not yet cleared
+  - Next action: check reconciliation dashboard in 30 minutes
+  - Escalation: Payment technical lead if failed transactions rise
 
 Recent changes:
   - Order deployment release-2026-11-12
-  - Feature flag checkout_v2 đang ở mức rollout có kiểm soát
-```
+  - Feature flag checkout_v2 in controlled rollout
+~~~
 
-Các dữ liệu trên chỉ là ví dụ, không phải trạng thái production thực. Thông tin nhạy cảm như token, password, thông tin tài chính của khách hàng không nên đưa vào bản handoff.
+The data above is illustrative, not live production state. Sensitive information such as tokens, passwords, or customer financial details must never appear in handoffs.
 
-Khi chuyển ca giữa các timezone, cần ghi **timestamp có timezone rõ**. Đừng ghi “đến 6 giờ sáng” nếu người nhận ở múi giờ khác.
+When handing off across timezones, always write **timestamps with explicit timezones**. Never write "until 6 AM" if the recipient sits in another timezone.
 
-## 10. Mẫu runbook có thể thực thi
+## 10. Executable Runbook Template
 
-Một runbook nên bắt đầu từ vấn đề người trực thấy trên page. Mẫu khuyến nghị:
+A runbook should start from what the responder sees on the page. Recommended template:
 
 ~~~markdown
-# Runbook: Checkout API 5xx tăng
+# Runbook: Checkout API 5xx Spike
 
 Owner: Order Team
 Secondary: Platform Team
-Severity mặc định: theo ảnh hưởng thực và policy
+Default severity: per actual impact and policy
 Last reviewed: YYYY-MM-DD
 Triggers: Checkout success burn-rate alert; sustained HTTP 5xx
 Dashboards: <dashboard-link>
@@ -281,93 +281,93 @@ Logs/Traces: <query-link>
 Related services: Order, Inventory, Payment, Gateway, DB, Broker
 Required permissions: read-only observability; privileged changes need approval
 
-## Nhận diện
-- Alert nào kích hoạt?
-- Người dùng/region/tenant nào ảnh hưởng?
-- SLO và error budget đang bị tiêu hao thế nào?
+## Identification
+- Which alert fired?
+- Which users/regions/tenants are affected?
+- How are SLOs and error budgets burning?
 
-## Kiểm tra an toàn (read-only)
-1. Xem SLI + traffic + error code distributions.
-2. Xem deployment/config changes gần thời điểm lỗi.
-3. Mở traces để tìm service/dependency trên critical path.
-4. Xem Kubernetes events, pod readiness/restarts.
-5. Xem DB pool, broker lag, provider status nếu liên quan.
+## Safe Checks (read-only)
+1. Check SLI + traffic + error-code distributions.
+2. Check deployment/config changes near onset.
+3. Open traces to locate services/dependencies on the critical path.
+4. Check Kubernetes events, pod readiness/restarts.
+5. Check DB pools, broker lag, and provider status if relevant.
 
-## Cây quyết định
-- Có rollback candidate tương thích? -> đánh giá rollback.
-- Provider external đang lỗi? -> circuit breaker/degrade theo contract.
-- DB saturated? -> giảm tải, kiểm tra pool/slow queries, mời DBA.
-- Mất dữ liệu/transaction không rõ? -> mở reconciliation; không retry mù.
+## Decision Tree
+- Compatible rollback candidate available? -> evaluate rollback.
+- External provider failing? -> circuit breaker/degrade per contract.
+- DB saturated? -> shed load, inspect pools/slow queries, engage DBA.
+- Data loss/indeterminate transactions? -> open reconciliation; no blind retries.
 
-## Mitigation được phép
-- Tác vụ tự động có guardrail / thủ tục cần approval.
-- Commands với target environment và expected output.
-- Điều kiện dừng nếu rủi ro tăng.
+## Permitted Mitigations
+- Guardrailed automated tasks / approval-gated procedures.
+- Commands with explicit target environment and expected output.
+- Stop conditions if risk increases.
 
-## Xác minh
-- Success/latency phục hồi theo target trong observation window.
-- Không tăng duplicate orders, backlog, error secondary.
-- Ghi timestamp, người thực hiện, version trước/sau.
+## Verification
+- Success/latency recover within target over observation window.
+- No spike in duplicate orders, backlogs, or secondary errors.
+- Record timestamp, operator, and before/after versions.
 
-## Rollback/đảo ngược mitigation
-- Điều kiện, người quyết định, và dấu hiệu thất bại.
-- Recovery state hoặc backup nếu hành động thay đổi dữ liệu.
+## Rollback/Reverting Mitigation
+- Conditions, decision-maker, and failure indicators.
+- State recovery or backup if the action modified data.
 
-## Escalation và truyền thông
-- Người cần gọi và khi nào.
-- Bản cập nhật tiếp theo và kênh liên lạc.
+## Escalation and Communications
+- Whom to page and when.
+- Next update cadence and communication channels.
 
-## Hậu sự cố
-- Timeline, root cause, action items, owner.
-```
+## Post-Incident
+- Timeline, root cause, action items, owners.
+~~~
 
-Mẫu dùng placeholder, không ghi nhầm URL/tên cụm thật. Nội dung phải được tùy chỉnh cho topology thực và quyền của đội trực.
+The template uses placeholders; never accidentally hardcode real URLs or cluster names. Content must be tailored to actual topology and responder permissions.
 
-Một runbook tốt có **ngày kiểm tra gần nhất**, owner và đường dẫn mở được. Runbook không có timestamp hoặc chỉ dẫn “hỏi anh X” thường thất bại khi người đó nghỉ phép.
+A good runbook includes a **last-reviewed date**, owner, and working links. Runbooks lacking timestamps or saying "ask Engineer X" fail when that person is on leave.
 
-## 11. Runbook ưu tiên bước đọc an toàn trước bước thay đổi
+## 11. Runbooks Prioritize Safe Read Steps Before Mutating Steps
 
-Trong lúc sự cố, người trực dễ chạy một lệnh quen thuộc nhưng sai namespace hoặc sai cluster. Thiết kế hướng dẫn theo mức độ rủi ro:
+During an incident, responders can easily run a familiar command against the wrong namespace or cluster. Structure instructions by risk tier:
 
-| Mức | Thao tác | Nguyên tắc |
+| Tier | Operations | Principle |
 | --- | --- | --- |
-| Read-only | Xem SLO, logs, traces, events, configs đã che secret | Cho phép người trực thực hiện theo quyền |
-| Low-risk mitigation | Giảm traffic optional, tắt feature flag có kill switch rõ | Có điều kiện trước/sau, audit |
-| Medium-risk | Rollback deployment, điều chỉnh replica hoặc concurrency | Xác minh compatibility và capacity |
-| High-risk | DB failover, migration rollback, broker reset offsets, thay secrets hàng loạt | Cần SME/phê duyệt, backup và kế hoạch phục hồi |
-| Destructive | Xóa dữ liệu, drop table, purge DLQ, xóa topic, force detach volume | Không tự động theo page; cần phê duyệt và quy trình riêng |
+| Read-only | View SLOs, logs, traces, events, secret-redacted configs | Permitted for on-call within access scope |
+| Low-risk mitigation | Throttle optional traffic, disable feature flag with clear kill switch | Pre/post conditions and audit trail |
+| Medium-risk | Rollback deployment, adjust replicas or concurrency | Verify compatibility and capacity |
+| High-risk | DB failover, migration rollback, broker offset reset, bulk secret rotation | Requires SME/approval, backups, and recovery plan |
+| Destructive | Delete data, drop tables, purge DLQ, delete topics, force-detach volumes | Never automatic from a page; requires approval and dedicated procedure |
 
-**Mọi lệnh thay đổi phải nêu target, preconditions, expected outcome, rollback và giới hạn blast radius.** Không hướng dẫn “delete all pods” như phản xạ chung khi thấy 5xx.
+**Every mutating command must specify target, preconditions, expected outcome, rollback, and blast radius bounds.** Never prescribe "delete all pods" as a reflex whenever 5xx appears.
 
-### Checklist trước khi thực hiện thay đổi
+### Pre-Mutation Checklist
 
-1. Đã xác định đúng cluster, region, namespace, service và version?
-2. Lệnh là read-only hay thay đổi trạng thái?
-3. Có thẩm quyền cho thay đổi và approval theo policy?
-4. Có dữ liệu đang xử lý hoặc side effect có thể bị nhân đôi?
-5. Biện pháp có thể khiến dependency chung quá tải hoặc khiến toàn cụm giảm capacity không?
-6. Có thể đảo ngược không, trong bao lâu và cần backup nào?
-7. Quan sát metric nào để biết biện pháp giúp hay gây hại?
-8. Ai ghi timeline và thông báo kết quả?
-9. Khi nào phải dừng, gọi SME hoặc chuyển sang phương án khác?
+1. Verified exact cluster, region, namespace, service, and version?
+2. Is the command read-only or state-mutating?
+3. Do you hold authority and policy approval for the change?
+4. Is there in-flight data or side effects that could duplicate?
+5. Could the action overload a shared dependency or drop cluster capacity?
+6. Is it reversible, how quickly, and what backup is needed?
+7. Which metrics will confirm whether the action helps or harms?
+8. Who records the timeline and communicates outcomes?
+9. When must you stop, engage an SME, or switch approaches?
 
-Không có thay đổi an toàn tuyệt đối; các guardrail giúp người trực nhận ra rủi ro trước khi sửa.
+No change is completely risk-free; guardrails help responders spot hazards before mutating state.
 
-## 12. Ví dụ runbook kỹ thuật: Order API 5xx tăng
+## 12. Technical Runbook Example: Order API 5xx Spike
 
-**Trigger:** checkout success rate giảm, burn rate tăng và request 5xx chủ yếu ở POST /orders.
+**Trigger:** checkout success rate drops, burn rate rises, and 5xx errors concentrate on `POST /orders`.
 
-**Mục tiêu:** giảm tác động mà không gây double order hoặc mất trạng thái nghiệp vụ.
+**Goal:** reduce impact without causing duplicate orders or losing business state.
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm Scope
 
-- Kiểm tra error rate và total request rate, không chỉ số 5xx tuyệt đối.
-- Phân tách region, ingress, route, version, user segment nếu có dữ liệu.
-- Xem lúc bắt đầu lỗi có trùng deploy, migration, feature flag hoặc network policy không.
-- Xác nhận ID của vài request lỗi qua trace, xem bottleneck và HTTP status từ downstream.
-- Kiểm tra loại lỗi: validation 4xx, provider 502/503, DB timeout, saturation.
+- Check both error rate and total request rate, not absolute 5xx count alone.
+- Slice by region, ingress, route, version, and user segment where available.
+- Check if onset coincides with a deploy, migration, feature flag, or network policy change.
+- Pull IDs of several failing requests from traces to see bottlenecks and downstream HTTP statuses.
+- Classify errors: 4xx validation, provider 502/503, DB timeout, saturation.
 
-Một truy vấn PromQL minh họa:
+Illustrative PromQL query:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -383,11 +383,11 @@ clamp_min(
 )
 ~~~
 
-Tên metric và labels khác nhau theo instrumentation; ví dụ không phải cú pháp dùng được nguyên vẹn ở mọi môi trường. Đây là tỷ lệ trên số HTTP server requests theo selector minh họa, **chưa chắc đồng nghĩa với user-journey success SLI** nếu việc xác nhận order là async.
+Metric names and labels vary by instrumentation; this example is not verbatim syntax for every environment. This ratio covers HTTP server requests matching the illustrative selector, **which does not necessarily equal the user-journey success SLI** if order confirmation is asynchronous.
 
-### Bước 2: Kiểm tra tình trạng Pod
+### Step 2: Inspect Pod Health
 
-Lệnh đọc dữ liệu minh họa, thay placeholder bằng namespace/deployment đã xác minh:
+Illustrative read commands (replace placeholders with verified namespace/deployment):
 
 ~~~bash
 kubectl --context <verified-context> -n <namespace> \
@@ -400,40 +400,40 @@ kubectl --context <verified-context> -n <namespace> \
   get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Kiểm tra image version, rollout, Ready/Not Ready, OOMKilled, CrashLoopBackOff, liveness/readiness failures và resource throttling. Không giả định “Pod Running = API khỏe”.
+Check image version, rollout status, Ready/Not Ready, OOMKilled, CrashLoopBackOff, liveness/readiness failures, and resource throttling. Never assume "Pod Running = API healthy."
 
-### Bước 3: Xác định nhánh xử lý
+### Step 3: Select Action Branch
 
-- **Sau deploy mới:** so sánh error rate theo version, xem schema compatibility và config revision; cân nhắc rollback nếu version cũ còn tương thích với DB và secret hiện tại.
-- **DB pool pending cao:** xem connection acquisition latency, slow queries, locks, session limits; mời DBA trước thay đổi pool quá lớn.
-- **Payment provider 503:** có thể giảm retry, bật circuit breaker và đưa order vào PENDING nếu contract cho phép; không retry charge bằng idempotency key khác.
-- **Inventory timeout:** xem queue, network, dependency SLO; giảm tải hoặc degrade nếu nghiệp vụ cho phép.
-- **Broker backlog:** xác minh outbox vẫn durable và consumers còn xử lý; không xóa queue để làm biểu đồ lag về 0.
+- **After a new deploy:** compare error rates by version, inspect schema compatibility and config revisions; consider rollback if the previous version remains compatible with the current DB and secrets.
+- **High DB pool pending:** inspect connection acquisition latency, slow queries, locks, session limits; engage DBA before enlarging pools significantly.
+- **Payment provider 503:** throttle retries, engage circuit breaker, and transition orders to `PENDING` if contract permits; never retry charges with a new idempotency key.
+- **Inventory timeout:** inspect queues, network, and dependency SLO; shed load or degrade if business rules allow.
+- **Broker backlog:** verify outbox durability and active consumer progress; never delete queues to zero out lag charts.
 
-### Bước 4: Xác minh mitigation
+### Step 4: Verify Mitigation
 
-- SLO success và latency trở về trong observation window phù hợp.
-- Error/timeout giảm ở tất cả region/tenant bị ảnh hưởng, không chỉ một Pod.
-- Số order duplicate, pending reconciliation và message backlog không tăng bất thường.
-- Không có lỗi mới ở Payment/Inventory/DB do chuyển tải.
-- Ghi action timestamp, người thực hiện, artifact/config revision và quyết định tiếp theo.
+- Success and latency SLOs return within bounds over an adequate observation window.
+- Errors/timeouts drop across all affected regions/tenants, not just one Pod.
+- Duplicate orders, reconciliation backlogs, and message queues do not spike abnormally.
+- No new errors appear in Payment/Inventory/DB from shifted load.
+- Record action timestamp, operator, artifact/config revision, and next decision.
 
-Nếu symptom giảm nhưng dữ liệu payment chưa rõ, incident có thể tiếp tục mở ở trạng thái business reconciliation. **Khôi phục HTTP 200 không đủ để tuyên bố thanh toán đúng.**
+If symptoms subside while payment states remain unclear, keep the incident open under business reconciliation. **Restoring HTTP 200 is insufficient to declare payments accurate.**
 
-## 13. Ví dụ runbook: Kubernetes Pod Not Ready hoặc restart
+## 13. Runbook Example: Kubernetes Pod Not Ready or Restarting
 
-**Trigger:** available replicas giảm, pod readiness fail hoặc restart count tăng cùng tác động user journey.
+**Trigger:** available replicas drop, pod readiness fails, or restart counts climb alongside user-journey impact.
 
-1. Xác định Pod đang ở trạng thái Pending, ContainerCreating, Running Not Ready hay CrashLoopBackOff.
-2. Dùng events và container status tìm image pull, scheduling/resource, secret mount, startup/liveness probe hoặc OOMKilled.
-3. Kiểm tra đường dẫn/port readiness, app config, startup latency và dependency cần thiết.
-4. Xem CPU throttling, memory, JVM GC pause và thread pool; probe quá nhạy có thể làm restart storm.
-5. Nếu chỉ xảy ra ở phiên bản mới, so sánh runtime, image digest, config/secret và schema migration với phiên bản cũ.
-6. Nếu tất cả Pod cùng Not Ready khi DB outage, không tự restart mọi replica; xem lại readiness dependency policy.
-7. Đánh giá rollout rollback có an toàn với database migration và secret rotation không.
-8. Xác nhận Pod mới Ready ổn định và traffic thật qua ingress/Service thành công.
+1. Determine whether the Pod is Pending, ContainerCreating, Running Not Ready, or CrashLoopBackOff.
+2. Inspect events and container status for image pull, scheduling/resource, secret mount, startup/liveness probe, or OOMKilled issues.
+3. Check readiness path/port, app config, startup latency, and required dependencies.
+4. Inspect CPU throttling, memory, JVM GC pauses, and thread pools; overly sensitive probes can cause restart storms.
+5. If isolated to a new revision, compare runtime, image digest, config/secrets, and schema migrations against the prior version.
+6. If all Pods turn Not Ready during a DB outage, do not manually restart all replicas; review readiness dependency policy.
+7. Evaluate whether rolling back is safe alongside database migrations and secret rotations.
+8. Confirm new Pods stabilize Ready and live traffic through ingress/Service succeeds.
 
-Ví dụ lệnh đọc:
+Example read commands:
 
 ~~~bash
 kubectl --context <verified-context> -n <namespace> \
@@ -443,85 +443,85 @@ kubectl --context <verified-context> -n <namespace> \
   logs <pod-name> -c <container-name> --previous --tail=200
 ~~~
 
-Tùy phiên bản công cụ và trạng thái container, `--previous` chỉ trả log của container instance trước đó nếu tồn tại. Không in giá trị secret hoặc dump environment vào kênh công khai.
+Depending on tool version and container state, `--previous` only returns logs from the prior container instance if one exists. Never print secret values or dump environments into public channels.
 
-Không nhầm sự cố scheduler thiếu quota với lỗi app. Tăng liveness failureThreshold có thể chỉ che app deadlock; thay đổi ngưỡng probe cần có bằng chứng và test sau khắc phục.
+Do not confuse scheduler quota exhaustion with an app bug. Raising liveness `failureThreshold` may merely mask an application deadlock; probe threshold adjustments require evidence and post-fix testing.
 
-## 14. Ví dụ runbook: database connection pool bị nghẽn
+## 14. Runbook Example: Database Connection Pool Saturation
 
-**Triệu chứng:** Order API p99 tăng, nhiều request timeout khi lấy connection; CPU app không nhất thiết cao.
+**Symptoms:** Order API p99 spikes, many requests time out acquiring a connection; app CPU is not necessarily high.
 
-### Chẩn đoán
+### Diagnosis
 
-- Tách **pool acquisition wait**, SQL execution và commit latency.
-- Kiểm tra active/idle/pending connections, giới hạn DB và số replicas.
-- Xem long-running transactions, locks, deadlocks và slow queries.
-- So sánh traffic và pool config ngay trước khi sự cố bắt đầu.
-- Tìm connection leak: active tăng, không giảm dù traffic đã xuống.
-- Xác minh một migration/index maintenance có đang giữ lock kéo dài không.
+- Separate **pool acquisition wait**, SQL execution, and commit latency.
+- Inspect active/idle/pending connections, DB limits, and replica counts.
+- Look for long-running transactions, locks, deadlocks, and slow queries.
+- Compare traffic and pool configs immediately before incident onset.
+- Check for connection leaks: active connections rising without dropping after traffic falls.
+- Verify whether a migration/index maintenance holds long locks.
 
-### Mitigation có kiểm soát
+### Controlled Mitigation
 
-- Hạn chế concurrency hoặc rate limit upstream để DB phục hồi.
-- Rollback code/config mới nếu thấy truy vấn N+1 hoặc leak mới.
-- Kết thúc truy vấn/transaction chỉ theo quy trình DBA và kiểm soát side effects.
-- Tăng connection pool **chỉ sau khi tính tổng toàn cluster** và khả năng DB.
-- Không restart tất cả Pod đồng loạt vì tạo connection storm.
+- Cap concurrency or rate-limit upstream so the DB can recover.
+- Rollback recent code/config if N+1 queries or new leaks appear.
+- Terminate queries/transactions strictly per DBA procedure with side-effect controls.
+- Increase connection pool size **only after summing across the entire cluster** and checking DB capacity.
+- Never restart all Pods simultaneously, as that triggers a connection storm.
 
-Ví dụ 12 replica × pool max 40 có thể tạo tối đa khoảng **480 application DB connections** trước các workload phụ. Nếu DB limit thấp hơn hoặc còn nhiều consumer khác, việc tăng pool lên 60 sẽ làm rủi ro tăng, không tự sửa nguyên nhân.
+Example: 12 replicas × max pool 40 can open up to roughly **480 application DB connections** before counting auxiliary workloads. If DB capacity is lower or other consumers share it, raising pool max to 60 increases risk rather than fixing the root cause.
 
-**Verification:** giảm pool pending và DB lock wait, p95/p99 request phục hồi, error rate giảm, không có transaction bị mất hoặc duplicate retry.
+**Verification:** pool pending and DB lock waits fall, p95/p99 request latency recovers, error rates drop, and no lost transactions or duplicate retries occur.
 
-## 15. Ví dụ runbook: consumer lag hoặc dead-letter queue tăng
+## 15. Runbook Example: Consumer Lag or Dead-Letter Queue Growth
 
-**Trigger:** độ tuổi message cũ nhất vượt ngưỡng nghiệp vụ, event processing latency và consumer lag tăng, backlog đe dọa SLO thông báo hoặc order state.
+**Trigger:** oldest message age breaches business threshold, event processing latency and consumer lag climb, backlog threatens notification or order-state SLOs.
 
-**Kiểm tra read-only:**
+**Read-only checks:**
 
-- Consumer group/vhost/queue cụ thể nào bị ảnh hưởng, partition nào bị lag?
-- Producer rate so với consumer processing rate?
-- Consumer rebalances, authentication errors, poison messages, schema errors?
-- Thread pool/DB dependency của consumer có bị saturation?
-- Có release mới làm message processing chậm, payload lớn hoặc schema không tương thích?
-- DLQ tăng do cùng error code hay nhiều loại khác nhau?
+- Which specific consumer group/vhost/queue is affected, and which partitions lag?
+- Producer rate versus consumer processing rate?
+- Consumer rebalances, authentication errors, poison messages, or schema errors?
+- Are consumer thread pools or DB dependencies saturated?
+- Did a recent release slow message processing, enlarge payloads, or break schema compatibility?
+- Is the DLQ growing from one error code or many distinct ones?
 
 **Mitigation:**
 
-- Sửa dependency/consumer lỗi hoặc rollback phiên bản không tương thích.
-- Giảm producer load nếu có thể và theo policy, tránh đẩy broker đầy.
-- Tăng consumer concurrency/replicas khi partitioning, DB capacity và idempotency cho phép.
-- Đưa poison message vào DLQ theo quy tắc thay vì retry vô hạn.
-- Nếu phải replay, xác minh dữ liệu đã xử lý và idempotency/ordering trước, phân chia batch có giới hạn và quan sát side effects.
+- Fix failing dependencies/consumers or roll back incompatible versions.
+- Throttle producer load if possible and permitted by policy to avoid filling the broker.
+- Increase consumer concurrency/replicas where partitioning, DB capacity, and idempotency allow.
+- Route poison messages to DLQ per rules rather than retrying infinitely.
+- If replay is needed, verify already-processed data and idempotency/ordering first, batch safely, and monitor side effects.
 
-**Cấm mặc định:** reset consumer offsets về latest hoặc purge queue để metric lag trở về 0. Hành động đó có thể **bỏ qua nghiệp vụ chưa xử lý**, không phải phục hồi. Cần approval, snapshot và kế hoạch replay nếu buộc thao tác destructive.
+**Forbidden by default:** resetting consumer offsets to `latest` or purging queues solely to drop lag metrics to zero. That **skips unprocessed business work**, rather than recovering. Destructive actions require approval, snapshots, and a replay plan.
 
-**Verification:** oldest message age giảm, throughput xử lý phục hồi, DLQ không tăng bất thường, dữ liệu Order/Notification nhất quán, không double delivery gây side effect không mong muốn.
+**Verification:** oldest message age drops, processing throughput recovers, DLQ stops growing abnormally, Order/Notification state stays consistent, and no duplicate delivery causes unwanted side effects.
 
-## 16. Ví dụ runbook: Payment Provider chậm hoặc trả lỗi
+## 16. Runbook Example: Payment Provider Slow or Returning Errors
 
-Đối tác thanh toán là dependency nhiều rủi ro vì timeout có thể xảy ra sau khi giao dịch đã được chấp nhận.
+Payment partners are high-risk dependencies because timeouts can occur after a transaction has already been accepted.
 
-**Triệu chứng:** authorization p99 tăng, 502/503/504 hoặc network errors; khách hàng báo bị trừ tiền nhưng màn hình chưa xác nhận.
+**Symptoms:** authorization p99 spikes, 502/503/504 or network errors; customers report being charged while UI lacks confirmation.
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra provider status chính thức và metrics theo provider/region/method.
-2. Phân biệt request **chưa gửi**, **đã gửi nhưng timeout** và **đã nhận response lỗi xác định**.
-3. Xác nhận transaction IDs và idempotency keys có trong kho dữ liệu bảo vệ; không công khai thông tin thẻ.
-4. Không retry charge với key mới khi outcome chưa rõ; dùng reconciliation/status API theo hợp đồng.
-5. Cân nhắc circuit breaker/fallback provider nếu policy cho phép và đủ điều kiện chống double charge.
-6. Đặt trạng thái PENDING_RECONCILIATION khi cần thay vì trả “thanh toán thành công” giả.
-7. Liên hệ provider support theo incident escalation và lưu ticket/correlation ID an toàn.
-8. Truyền thông rõ rằng kết quả đang xử lý nếu chưa có bằng chứng hoàn tất.
-9. Sau khi provider phục hồi, chạy reconciliation được kiểm soát và kiểm tra sổ giao dịch.
+1. Check official provider status and metrics by provider/region/method.
+2. Distinguish requests **not yet sent**, **sent but timed out**, and **definitive error responses**.
+3. Verify transaction IDs and idempotency keys in protected data stores; never expose card details.
+4. Never retry a charge with a new key when outcome is unknown; use contractual reconciliation/status APIs.
+5. Consider circuit breaker/fallback provider if policy allows and double-charge safeguards hold.
+6. Set `PENDING_RECONCILIATION` when needed instead of falsely returning "payment succeeded."
+7. Contact provider support per incident escalation and safely record ticket/correlation IDs.
+8. Communicate clearly that the result is processing if completion proof is absent.
+9. After provider recovery, run controlled reconciliation and audit transaction ledgers.
 
-**Verification:** success rate, p95/p99, pending payments, duplicate authorizations, chargeback risk và audit logs; đóng incident khi cả availability **và tính đúng giao dịch** đã được xác nhận theo policy.
+**Verification:** success rate, p95/p99, pending payments, duplicate authorizations, chargeback risk, and audit logs; close the incident only once both availability **and transaction correctness** are confirmed per policy.
 
-Tránh dùng runbook availability thông thường cho sự cố nghi rò rỉ thông tin thanh toán; mở security incident và xử lý dữ liệu theo quy trình liên quan.
+Avoid using standard availability runbooks for suspected payment-data leaks; open a security incident and handle data under the appropriate procedures.
 
-## 17. Incident workflow: từ page đến phục hồi
+## 17. Incident Workflow: From Page to Recovery
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ~~~text
 Monitoring / user report
@@ -535,7 +535,7 @@ Acknowledge + initial triage
           v
 Assess impact + severity
           |
-          +-- minor/local -> service owner xử lý
+          +-- minor/local -> handled by service owner
           |
           +-- major -> declare incident, assign IC
                           |
@@ -551,7 +551,7 @@ Assess impact + severity
                   Verify recovery
                           |
                           v
-                    Resolve incident
+                   Resolve incident
                           |
                           v
                Postmortem + action items
@@ -560,190 +560,190 @@ Assess impact + severity
                  Update runbooks/SLOs
 ~~~
 
-### 17.1. Acknowledge không đồng nghĩa resolve
+### 17.1. Acknowledge Does Not Mean Resolve
 
-Khi một người nhấn acknowledge, hệ thống chỉ biết đã có người nhận trách nhiệm phản hồi. Phải ghi rõ người đang triage và khi nào escalation nếu không có tiến triển. Không để alert bị acknowledge vô hạn làm mất thông tin.
+When someone clicks acknowledge, the system only knows someone accepted responsibility to respond. Record who is actively triaging and when to escalate if stalled. Never let alerts sit acknowledged indefinitely while losing track of them.
 
-### 17.2. Declare sớm khi có dấu hiệu nghiêm trọng
+### 17.2. Declare Early on Severe Signals
 
-Nếu khách hàng không checkout được trên diện rộng hoặc có rủi ro duplicate payment, nên công bố incident và huy động vai trò cần thiết sớm theo policy. Không cần chứng minh root cause mới được lập incident. Severity có thể được điều chỉnh khi hiểu rõ hơn.
+If customers cannot check out broadly or duplicate payments threaten, declare an incident and mobilize needed roles early per policy. You do not need to prove root cause before opening an incident. Severity can be adjusted as understanding improves.
 
-### 17.3. Phục hồi trước, tìm gốc song song
+### 17.3. Mitigate First, Investigate Root Cause in Parallel
 
-Trong nhiều sự cố, rollback code mới hoặc tắt feature flag rủi ro là cách khôi phục nhanh hơn phân tích từng stack trace. Tuy nhiên **không rollback mù** nếu database migration, credential rotation hoặc schema consumer đã đổi và phiên bản cũ không còn tương thích.
+In many incidents, rolling back recent code or turning off a risky feature flag restores service faster than dissecting every stack trace. However, **never roll back blindly** if database migrations, credential rotations, or consumer schemas have changed and the old version is no longer compatible.
 
-### 17.4. Xác minh trước khi đóng
+### 17.4. Verify Before Closing
 
-Mỗi mitigation cần observation window và success criteria. Đừng đóng sự cố chỉ vì một alert chấm dứt trong một phút khi backlog, dữ liệu không nhất quán hoặc traffic thấp che vấn đề.
+Every mitigation requires an observation window and success criteria. Never close an incident simply because an alert went green for one minute while backlogs, inconsistent data, or low traffic mask the problem.
 
-## 18. Incident command trong sự cố đa nhóm
+## 18. Incident Command in Multi-Team Outages
 
-Một IC tốt tập trung vào thông tin và quyết định, không tự làm mọi phần việc.
+A good IC focuses on information flow and decisions, rather than doing every task personally.
 
-Checklist IC:
+IC checklist:
 
-- Tuyên bố sự cố với ID, severity ban đầu và mô tả impact.
-- Chỉ định technical lead, communications lead và scribe khi cần.
-- Thiết lập kênh hoặc bridge chính, xác định nguồn sự thật của timeline.
-- Chia công việc thành các giả thuyết, mỗi action có owner và thời hạn cập nhật.
-- Thống nhất quy tắc phát biểu: điều đã xác minh, giả thuyết, việc đang thử, bước tiếp theo.
-- Ưu tiên mitigation có blast radius nhỏ; cân nhắc rollback/feature flag/rate limit.
-- Thông báo định kỳ theo severity và audience; không đợi có thông tin hoàn hảo mới cập nhật.
-- Bảo đảm không có hai nhóm đồng thời thay đổi cùng hệ thống theo hướng xung đột.
-- Theo dõi việc phục hồi của primary SLO và downstream side effects.
-- Tuyên bố resolution khi đạt điều kiện, rồi bàn giao follow-up cho owner.
+- Declare the incident with ID, initial severity, and impact summary.
+- Assign technical lead, communications lead, and scribe as needed.
+- Establish the primary channel or bridge and identify the timeline source of truth.
+- Split work into hypotheses; each action gets an owner and update deadline.
+- Enforce clear communication: verified facts, hypotheses, active tests, next steps.
+- Favor small-blast-radius mitigations; evaluate rollback/feature flag/rate limit.
+- Post updates on schedule per severity and audience; do not wait for perfect information.
+- Ensure two teams do not make conflicting changes to the same system simultaneously.
+- Track recovery of primary SLIs and downstream side effects.
+- Declare resolution once criteria are met, then hand off follow-ups to owners.
 
-### Mẫu thông báo cập nhật
+### Status Update Template
 
 ~~~text
 Incident ID: INC-XXXX
-Severity: P1 (theo quy ước nội bộ)
+Severity: P1 (per internal convention)
 Status: INVESTIGATING / MITIGATING / MONITORING / RESOLVED
 Started: timestamp + timezone
-Impact: Tỷ lệ tạo đơn thành công giảm tại region ...
-Known facts: ... (đã kiểm chứng)
-Current hypothesis: ... (chưa xác minh)
-Mitigation: ... (người phụ trách + thời điểm)
+Impact: Order creation success rate degraded in region ...
+Known facts: ... (verified)
+Current hypothesis: ... (unverified)
+Mitigation: ... (owner + timestamp)
 Customer guidance: ...
 Next update: timestamp + timezone
-Incident commander: vai trò/người được phân công
+Incident commander: assigned role/person
 ~~~
 
-Không ghi tên khách hàng, token, thông tin tài chính hoặc dữ liệu nhạy cảm vào status page. Dùng ngôn ngữ mô tả tác động thay vì kết luận nguyên nhân khi chưa có bằng chứng.
+Never put customer names, tokens, financial details, or sensitive data on status pages. Describe impact factually rather than asserting unverified causes.
 
-## 19. Ghi timeline và quản lý giả thuyết
+## 19. Recording Timelines and Managing Hypotheses
 
-Trong incident, trí nhớ cá nhân không đáng tin. Dùng một timeline có thời gian rõ:
+During incidents, human memory is unreliable. Maintain a timestamped timeline:
 
-| Thời điểm minh họa | Sự kiện | Bằng chứng/owner |
+| Illustrative Time | Event | Evidence/Owner |
 | --- | --- | --- |
-| 10:02 +07 | Checkout burn-rate alert bắt đầu | Monitoring |
-| 10:04 +07 | Primary acknowledge | On-call |
-| 10:08 +07 | Xác nhận chỉ region A ảnh hưởng | Traces/RUM |
-| 10:11 +07 | Phát hiện rollout Payment v2 trùng thời điểm | Deployment log |
-| 10:14 +07 | IC chấp thuận rollback tương thích | Decision record |
-| 10:19 +07 | Rollback hoàn tất, error rate giảm | Dashboard |
-| 10:29 +07 | Bắt đầu monitoring recovery | IC |
-| 10:49 +07 | SLO và giao dịch đối soát đạt điều kiện | Technical lead |
+| 10:02 +07 | Checkout burn-rate alert starts | Monitoring |
+| 10:04 +07 | Primary acknowledges | On-call |
+| 10:08 +07 | Confirmed isolated to region A | Traces/RUM |
+| 10:11 +07 | Found Payment v2 rollout coinciding with onset | Deployment log |
+| 10:14 +07 | IC approves compatible rollback | Decision record |
+| 10:19 +07 | Rollback completes, error rate drops | Dashboard |
+| 10:29 +07 | Begin recovery monitoring | IC |
+| 10:49 +07 | SLOs and transaction reconciliation pass criteria | Technical lead |
 
-Bảng này chỉ minh họa, không diễn tả một sự cố thật. Nên ghi **ai làm gì, khi nào, ở môi trường nào, kết quả**; không chỉ liệt kê tin nhắn chat.
+This table is illustrative and does not depict a real incident. Record **who did what, when, in which environment, and the outcome**—not merely a chat transcript.
 
-Phân biệt:
+Distinguish:
 
-- **Fact:** đo được qua metric, trace, event, user report đã xác minh.
-- **Hypothesis:** có khả năng nhưng chưa đủ bằng chứng.
-- **Decision:** chọn hành động A vì trade-off cụ thể.
-- **Action:** người thực hiện và kết quả.
-- **Risk:** điều vẫn chưa biết hoặc có thể gây lỗi tiếp.
+- **Fact:** measured via metrics, traces, events, or verified user reports.
+- **Hypothesis:** plausible explanation lacking sufficient proof.
+- **Decision:** choosing action A given specific trade-offs.
+- **Action:** executor and observed result.
+- **Risk:** remaining unknowns or potential follow-on failures.
 
-Nếu một giả thuyết bị bác bỏ, cập nhật rõ thay vì xóa khỏi lịch sử; đó là dữ liệu giúp postmortem học từ quá trình điều tra.
+If a hypothesis is disproven, mark it clearly rather than deleting it from history; that record helps postmortems learn from the investigation path.
 
-## 20. Escalation theo thời gian, rủi ro và chuyên môn
+## 20. Escalation by Time, Risk, and Expertise
 
-Không chờ primary mất kết nối mới escalation. Một số tình huống cần gọi người khác ngay:
+Do not wait until primary becomes unreachable to escalate. Certain triggers require calling others immediately:
 
-| Điều kiện | Escalation |
+| Condition | Escalation |
 | --- | --- |
-| Primary không acknowledge đúng thời hạn | Secondary/incident manager |
-| Không xác định service owner | Platform/service catalog owner |
-| Cần thay đổi DB dữ liệu hoặc failover | DBA, technical approver |
-| Khả năng rò secret hoặc truy cập trái phép | Security incident commander |
-| Nghi charge trùng hoặc mất giao dịch | Payment/Finance/Operations |
-| Outage ảnh hưởng nhiều team | Chỉ định IC và nhóm chuyên gia |
-| Không có quyền production trong ca | Privileged operator/break-glass policy |
-| Mitigation thất bại hoặc tác động lan rộng | Nâng severity và mở rộng incident bridge |
-| SLO đang phục hồi nhưng backlog dữ liệu lớn | Data/business reconciliation owner |
+| Primary does not acknowledge within deadline | Secondary/incident manager |
+| Service owner unidentified | Platform/service catalog owner |
+| DB data edits or failover needed | DBA, technical approver |
+| Potential secret leak or unauthorized access | Security incident commander |
+| Suspected duplicate charges or lost transactions | Payment/Finance/Operations |
+| Multi-team outage | Assign IC and specialist group |
+| Lacking production permissions on shift | Privileged operator/break-glass policy |
+| Mitigation fails or impact spreads | Raise severity and expand incident bridge |
+| SLO recovering yet large data backlog remains | Data/business reconciliation owner |
 
-Runbook nên có câu **“Dừng ở đây và gọi chuyên gia nếu…”** trước thao tác nguy hiểm. Những gì người trực không biết là tín hiệu cần escalation, không phải lý do để thử destructive command.
+Runbooks should include a **"Stop here and call a specialist if..."** gate before hazardous steps. Unknowns are signals to escalate, never an excuse to experiment with destructive commands.
 
-Escalation không phải quy trách nhiệm cá nhân. Mục đích là đưa đúng chuyên môn và quyền vào thời điểm quyết định mà vẫn giữ một incident owner duy nhất.
+Escalation is not personal blame. Its goal is bringing the right expertise and permissions at the moment of decision while maintaining one incident owner.
 
-## 21. Change management và emergency rollback
+## 21. Change Management and Emergency Rollbacks
 
-Rất nhiều sự cố bắt đầu gần một lần deploy/config change. Do đó runbook cần cho người trực truy vết:
+Many incidents start near a deploy or config change. Runbooks must therefore let responders trace:
 
-- Image digest và artifact version.
+- Image digest and artifact version.
 - Deployment time/region/namespace.
-- Config revision và feature flag changes.
-- DB migration/schema version.
-- Secret rotation/credential version.
+- Config revisions and feature-flag changes.
+- DB migration/schema versions.
+- Secret rotations/credential versions.
 - Infrastructure/IAM/network policy changes.
-- Consumer/provider compatibility matrix.
+- Consumer/provider compatibility matrices.
 
-### Rollback an toàn gồm những bước nào?
+### What Makes a Safe Rollback?
 
-1. Xác minh chỉ số nào suy giảm và nó trùng thay đổi nào.
-2. Đánh giá app version trước có còn tương thích DB schema, event version, API và secret mới không.
-3. Xác nhận mục tiêu rollback và manifest/config revision.
-4. Kiểm tra capacity trong lúc rolling update, connection draining và in-flight requests.
-5. Thực hiện theo policy quyền/approval, ghi đầy đủ hành động.
-6. Theo dõi canary/rollout theo SLO và error rate; dừng nếu hậu quả tăng.
-7. Xác minh trạng thái nghiệp vụ, queue, payment reconciliation và customer impact.
-8. Mở follow-up để xử lý nguyên nhân và tái triển khai khi an toàn.
+1. Verify which metrics degraded and which change aligns with onset.
+2. Check whether the previous app version remains compatible with the new DB schema, event versions, APIs, and secrets.
+3. Confirm rollback target and manifest/config revision.
+4. Check capacity during rolling updates, connection draining, and in-flight requests.
+5. Execute per permission/approval policy and log every action.
+6. Watch canary/rollout via SLOs and error rates; halt if harm increases.
+7. Verify business state, queues, payment reconciliation, and customer impact.
+8. Open follow-up to fix root cause and redeploy safely.
 
-**Tránh “rollback code = rollback mọi thứ”.** Schema migration có thể không đảo ngược được, event đã phát không thể thu hồi, payment đã charge không thể giải quyết bằng deploy bản cũ. Trong các tình huống đó, feature flag, forward fix hoặc traffic rerouting an toàn có thể phù hợp hơn.
+**Avoid "rolling back code = rolling back everything."** Schema migrations may be irreversible, emitted events cannot be un-emitted, and charged payments cannot be undone by deploying an old image. In those scenarios, feature flags, forward fixes, or safe traffic rerouting may be better.
 
-## 22. Tự động hóa runbook mà vẫn giữ guardrail
+## 22. Automating Runbooks While Keeping Guardrails
 
-Có thể tự động hóa bước đọc và thao tác ít rủi ro:
+Safe read steps and low-risk actions can be automated:
 
-- Tạo incident với ID, severity, channel và các đường dẫn dashboard.
-- Tổng hợp error-rate, traffic, version, release diff và Pod readiness.
-- Gắn trace/log exemplars liên quan vào timeline.
-- Kiểm tra on-call schedule và gửi page/escalation.
-- Kiểm tra những điều kiện trước khi bật feature flag hoặc rollback có policy.
-- Đề xuất hành động có kèm risk/rollback instructions.
-- Theo dõi mitigation để xác nhận success criteria.
+- Creating incidents with ID, severity, channel, and dashboard links.
+- Gathering error rates, traffic, versions, release diffs, and Pod readiness.
+- Attaching relevant trace/log exemplars to the timeline.
+- Checking on-call schedules and sending pages/escalations.
+- Validating preconditions before toggling feature flags or executing policy-approved rollbacks.
+- Proposing actions with attached risk/rollback notes.
+- Monitoring mitigations to confirm success criteria.
 
-**Không tự động hóa vô điều kiện** việc xóa message, reset consumer offsets, failover DB, thay đổi security policy hoặc chạy migration destructive khi một alert phát ra. Tự động hóa nên có:
+**Never unconditionally automate** message deletion, consumer offset resets, DB failovers, security policy changes, or destructive migrations when an alert fires. Automation should enforce:
 
-1. Input đã được xác minh (cluster, namespace, service, region).
-2. Idempotency cho tác vụ lặp.
-3. Dry-run hoặc read-only preview khi hỗ trợ.
-4. Thẩm quyền/phê duyệt tương ứng mức rủi ro.
-5. Giới hạn blast radius và tốc độ thay đổi.
-6. Audit log, correlation/incident ID và người chịu trách nhiệm.
-7. Khả năng dừng hoặc đảo ngược.
-8. Tín hiệu kiểm chứng hậu hành động.
+1. Verified inputs (cluster, namespace, service, region).
+2. Idempotency for repeated executions.
+3. Dry-run or read-only previews where supported.
+4. Authority/approvals matched to risk tier.
+5. Bounded blast radius and rate of change.
+6. Audit logs, correlation/incident IDs, and accountable operators.
+7. Ability to pause or revert.
+8. Post-action verification signals.
 
-Một automation chỉ hữu ích khi **nó không nhân sự cố lên nhiều lần** do alert flapping hoặc retry job không idempotent.
+Automation only helps when **it does not amplify an incident multiple times** via alert flapping or non-idempotent retries.
 
-## 23. Runbook và quản lý bí mật, dữ liệu nhạy cảm
+## 23. Runbooks, Secrets, and Sensitive Data Hygiene
 
-Một runbook thường có quyền truy cập production nên cần thiết kế bảo mật:
+Runbooks often touch production access and must be designed securely:
 
-- Không đưa password, API key, private key, recovery code, token hoặc DSN có credential vào Markdown.
-- Không bảo người trực chụp màn hình chứa PII hoặc paste full payment payload vào incident channel.
-- Thay secret bằng link đến secret manager/identity workflow được cấp quyền.
-- Lệnh truy vấn phải lọc hoặc redact các cột nhạy cảm; không xuất bảng khách hàng ra public chat.
-- Chỉ người được phân quyền thực thi lệnh thay đổi; audit và phê duyệt theo risk.
-- Break-glass có TTL, MFA, giám sát và hậu kiểm theo policy.
-- Status page và cập nhật khách hàng chỉ mô tả tác động đã được xác minh.
-- Nghi security incident phải chuyển sang quy trình bảo toàn bằng chứng, hạn chế thay đổi hệ thống làm mất dấu vết.
-- Log/trace/incident attachments có retention và access control; incident ID không tự cấp quyền xem dữ liệu.
-- Không nhúng URL có token hoặc signed link dài hạn vào runbook.
+- Never put passwords, API keys, private keys, recovery codes, tokens, or credentialed DSNs in Markdown.
+- Never instruct responders to screenshot PII or paste full payment payloads into incident channels.
+- Replace secrets with links to authorized secret-manager/identity workflows.
+- Query commands must filter or redact sensitive columns; never export customer tables to public chats.
+- Only authorized personnel execute mutating commands; enforce auditing and risk-based approvals.
+- Break-glass access requires TTLs, MFA, monitoring, and post-use audit per policy.
+- Status pages and customer updates state only verified impact.
+- Suspected security incidents must pivot to evidence-preservation workflows, limiting system changes that destroy forensic traces.
+- Logs/traces/incident attachments require retention and access control; an incident ID does not grant data access rights.
+- Never embed tokenized URLs or long-lived signed links in runbooks.
 
-Sự cố bảo mật có thể xung đột với mục tiêu khôi phục nhanh: restart hoặc cleanup có thể xóa forensic evidence. Ưu tiên phối hợp với security incident commander theo policy, không áp dụng runbook availability một cách máy móc.
+Security incidents can conflict with fast-recovery habits: restarts or cleanups can wipe forensic evidence. Prioritize coordinating with the security incident commander per policy rather than mechanically running availability runbooks.
 
-## 24. Runbook cho thay đổi có thể gây mất dữ liệu
+## 24. Runbooks for Potentially Data-Destructive Changes
 
-Các hành động như manual DB fix, consumer offset reset, queue purge, DLQ replay và failover có rủi ro lớn. Trước khi đề xuất:
+Actions such as manual DB edits, consumer offset resets, queue purges, DLQ replays, and failovers carry major risk. Before proposing them:
 
-1. Xác định **source of truth** và dữ liệu nào có thể bị mất hoặc phát lại.
-2. Xác định recovery point/time objectives (RPO/RTO) theo policy.
-3. Có snapshot/backup hoặc change log tương thích để phục hồi.
-4. Kiểm tra transactional boundaries và idempotency.
-5. Ghi số record/message và phạm vi trước hành động.
-6. Lập dry-run để ước lượng tác động nếu hỗ trợ.
-7. Có phê duyệt của data owner/SME/IC theo policy.
-8. Chọn batch nhỏ, kiểm tra kết quả và dừng khi có dấu hiệu bất thường.
-9. Tạo báo cáo reconciliation sau thay đổi.
+1. Identify the **source of truth** and which data could be lost or replayed.
+2. Check recovery point/time objectives (RPO/RTO) per policy.
+3. Ensure compatible snapshots/backups or change logs exist for recovery.
+4. Verify transactional boundaries and idempotency.
+5. Record record/message counts and scope before acting.
+6. Perform a dry run to estimate impact where supported.
+7. Obtain data-owner/SME/IC approval per policy.
+8. Process in small batches, verify results, and halt on anomalies.
+9. Produce a reconciliation report after the change.
 
-Không dùng một lệnh “xóa topic rồi tạo lại” như biện pháp chữa lag. Có thể làm lag bằng 0 vì không còn dữ liệu, nhưng thực chất mất công việc chưa xử lý. Tương tự, `TRUNCATE` một bảng lỗi tạm thời có thể xóa thông tin duy nhất giúp đối soát giao dịch.
+Never use "delete and recreate topic" to clear lag. It drops lag to zero by discarding data, losing unprocessed work. Similarly, running `TRUNCATE` on an error staging table can destroy the only records needed to reconcile transactions.
 
-## 25. SLO, runbook và incident ưu tiên theo business impact
+## 25. SLOs, Runbooks, and Impact-Driven Incident Prioritization
 
-Một kỹ thuật hữu ích là lập bản đồ:
+A useful technique is mapping the hierarchy:
 
 ~~~text
 User journey SLO
@@ -760,156 +760,156 @@ User journey SLO
       +-- Payment Service
              +-- external provider
              +-- reconciliation
-```
+~~~
 
-Với mỗi node, xác định người sở hữu, runbook và loại alert. Một sự cố “Payment provider mất kết nối” nên mở từ checkout impact, không chỉ từ message “TCP connect failed” trên một Pod. Nếu checkout vẫn hoạt động nhờ provider dự phòng, có thể theo dõi/ticket tùy mức độ rủi ro; nếu 70% thanh toán không hoàn tất, cần incident bất kể CPU có bình thường hay không.
+For each node, define owner, runbook, and alert types. A "Payment provider disconnected" incident should open from checkout impact, not merely from a "TCP connect failed" log on one Pod. If checkout keeps running via a fallback provider, monitoring/ticketing may suffice depending on risk; if 70% of payments fail to complete, declare an incident regardless of normal CPU.
 
-Các câu hỏi ưu tiên:
+Prioritization questions:
 
-- Bao nhiêu người dùng/tenant/region thực sự ảnh hưởng?
-- Hành trình nào không thể hoàn tất, có workaround không?
-- Có nguy cơ dữ liệu sai/mất/nhân đôi?
-- Error budget đang burn nhanh mức nào?
-- Có thể giảm tác động mà không gây thêm hại không?
-- Hệ thống có giảm capacity an toàn nếu chuyển traffic không?
-- Ai có quyền thực hiện phương án giảm tác động?
-- Ai xác nhận khôi phục đúng nghĩa nghiệp vụ?
+- How many users/tenants/regions are truly affected?
+- Which journeys cannot complete, and is there a workaround?
+- Is data at risk of corruption, loss, or duplication?
+- How fast is the error budget burning?
+- Can impact be mitigated without causing further harm?
+- Will capacity drop safely or overload if traffic shifts?
+- Who holds authority to execute the mitigation?
+- Who confirms recovery in true business terms?
 
-Không nhầm **độ ồn alert** với **tác động sản phẩm**. Một trăm error logs của một background task ít quan trọng có thể kém khẩn hơn một triệu giao dịch mất khả năng xác nhận thanh toán với rất ít exception.
+Never confuse **alert noise** with **product impact**. A hundred error logs from a low-priority background job are far less urgent than a million transactions failing payment confirmation with very few exceptions logged.
 
-## 26. Postmortem không đổ lỗi và action items thực chất
+## 26. Blameless Postmortems and Substantive Action Items
 
-Sau sự cố, nên viết postmortem theo cách tìm lỗ hổng hệ thống và quy trình, không quy trách nhiệm dựa trên kết quả mà người xử lý không thể biết lúc đó.
+After an incident, write a postmortem focused on uncovering system and process gaps, never judging responders based on outcomes they could not foresee at the time.
 
-Cấu trúc:
+Structure:
 
-1. **Summary:** điều xảy ra, khoảng ảnh hưởng, severity.
-2. **User impact:** hành trình, tỷ lệ request lỗi/chậm, tenant/region và dữ liệu nghiệp vụ.
-3. **Timeline:** theo timestamp và bằng chứng, từ detection đến resolution.
-4. **Detection gap:** alert báo chậm, sai owner hay tín hiệu bị mất?
-5. **Contributing factors:** code, config, dependency, deployment, capacity, quy trình.
-6. **What went well:** bước giúp giảm tác động, dashboard/runbook hiệu quả.
-7. **What was difficult:** quyền truy cập, log thiếu, ownership mơ hồ, lệnh rủi ro.
-8. **Root cause / causal analysis:** nguyên nhân đã xác minh và các giới hạn của bằng chứng.
-9. **Prevent recurrence:** test, safeguard, architecture fixes, rollout gate.
-10. **Reduce time to recover:** alert, runbook, ownership, automation, đào tạo.
-11. **Actions:** owner, ưu tiên, deadline, điều kiện hoàn tất có thể kiểm tra.
+1. **Summary:** what happened, impact window, severity.
+2. **User impact:** journeys, failed/slow request rates, tenants/regions, and business data.
+3. **Timeline:** timestamped with evidence, from detection to resolution.
+4. **Detection gap:** did alerts fire late, route to the wrong owner, or miss signals?
+5. **Contributing factors:** code, config, dependencies, deployments, capacity, processes.
+6. **What went well:** steps that reduced impact, effective dashboards/runbooks.
+7. **What was difficult:** access permissions, missing logs, unclear ownership, risky commands.
+8. **Root cause / causal analysis:** verified causes and evidence limitations.
+9. **Prevent recurrence:** tests, safeguards, architectural fixes, rollout gates.
+10. **Reduce time to recover:** alerts, runbooks, ownership, automation, training.
+11. **Actions:** owner, priority, deadline, verifiable completion criteria.
 
-Ví dụ action không đủ tốt: “Team phải cẩn thận hơn”. Action tốt hơn: “Thêm integration test chứng minh consumer cũ đọc được event schema mới; owner Messaging Team; kiểm tra qua CI compatibility gate”. Một action khác: “Bổ sung runbook phân biệt timeout sau provider accepted vs provider rejected để tránh double charge”.
+Weak action item: "Team needs to be more careful." Better action item: "Add integration test proving old consumers can read new event schemas; owner Messaging Team; enforced via CI compatibility gate." Another: "Update runbook to distinguish timeouts after provider-accepted vs. provider-rejected to prevent double charges."
 
-**Không cần biến mọi sự cố nhỏ thành báo cáo dài**, nhưng sự cố nghiêm trọng hoặc có tác động lặp lại cần có review, action items và theo dõi đến khi đóng thật.
+**Do not turn every minor incident into a lengthy report**, yet major or recurring incidents require reviews, action items, and tracking until truly closed.
 
-## 27. Đo chất lượng vận hành và mức trưởng thành của runbook
+## 27. Measuring Operational Quality and Runbook Maturity
 
-Những chỉ số có thể theo dõi:
+Metrics worth tracking:
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation Warning |
 | --- | --- | --- |
-| MTTA – Mean Time to Acknowledge | Thời gian từ alert đến khi có người nhận | Acknowledge nhanh không có nghĩa giảm tác động nhanh |
-| TTD/MTTD – Time to Detect | Bao lâu mới phát hiện dấu hiệu ảnh hưởng | Định nghĩa mốc bắt đầu rõ |
-| TTM – Time to Mitigate | Bao lâu để giảm tác động người dùng | Phân biệt giảm tác động với sửa gốc |
-| MTTR – Mean Time to Recover/Restore | Thời gian phục hồi theo định nghĩa cụ thể | “R” có thể được hiểu khác nhau; cần ghi rõ |
-| Page actionability rate | Tỷ lệ page cần và có hành động | Page vô ích gây mệt mỏi, bỏ sót page nguy hiểm |
-| Escalation due to missing ownership | Số lần không tìm được người phụ trách | Cho thấy service catalog/on-call mapping yếu |
-| Runbook coverage | Tỷ lệ cảnh báo actionable có runbook đang dùng được | Có link không đồng nghĩa runbook đúng |
-| Runbook freshness | Ngày kiểm tra gần nhất và tỉ lệ tài liệu lỗi thời | Tài liệu cần test theo thay đổi hệ thống |
-| Recurring incidents | Lỗi tái diễn cùng nguyên nhân | Cho thấy action chưa hoàn tất |
-| Error budget burn | Tác động trực tiếp tới mục tiêu SLO | Cần denominator và cửa sổ nhất quán |
-| Change failure rate | Tỷ lệ thay đổi gây suy giảm dịch vụ | Phải định nghĩa phạm vi/thời gian |
-| Reconciliation backlog | Tác động nghiệp vụ còn sau phục hồi | HTTP khỏe không đủ để đóng |
+| MTTA – Mean Time to Acknowledge | Time from alert to human acknowledgment | Fast acknowledgment does not mean fast mitigation |
+| TTD/MTTD – Time to Detect | How long until impact signals are detected | Define the start timestamp clearly |
+| TTM – Time to Mitigate | Time until user impact is reduced | Distinguish mitigation from root-cause fix |
+| MTTR – Mean Time to Recover/Restore | Recovery time per specific definition | "R" can mean different things; state explicitly |
+| Page actionability rate | Ratio of pages requiring and receiving action | Useless pages cause fatigue and missed critical pages |
+| Escalations due to missing ownership | Count of alerts unable to locate an owner | Signals weak service catalog/on-call mapping |
+| Runbook coverage | Ratio of actionable alerts with usable runbooks | Having a link does not mean the runbook is accurate |
+| Runbook freshness | Last-reviewed date and stale-doc ratio | Docs must be tested against system changes |
+| Recurring incidents | Failures repeating from the same cause | Indicates incomplete follow-up actions |
+| Error budget burn | Direct impact on SLO targets | Requires consistent denominators and windows |
+| Change failure rate | Ratio of changes causing service degradation | Must define scope/time bounds |
+| Reconciliation backlog | Remaining business impact post-recovery | Healthy HTTP alone is insufficient to close |
 
-Không nên tối ưu một metric độc lập bằng cách đóng sự cố sớm hoặc giảm page vô điều kiện. Một hệ thống với MTTR thấp nhưng mất giao dịch không được coi thành công. Dùng kết hợp **SLO, tác động dữ liệu, trải nghiệm người dùng và mức công việc trực**.
+Never optimize one metric in isolation by closing incidents prematurely or blindly suppressing pages. A system with low MTTR that loses transactions is not succeeding. Evaluate **SLOs, data impact, user experience, and on-call toil** together.
 
-### Đo runbook thực sự hữu ích
+### Measuring Whether a Runbook Is Truly Useful
 
-Một runbook tốt không chỉ có mặt:
+A good runbook does not merely exist:
 
-- Người mới trực có thể mở trong vài thao tác, không phải hỏi link.
-- Hướng dẫn còn đúng với namespace, dashboard và quyền hiện tại.
-- Bước đầu tiên chỉ đọc, rõ ràng và ít rủi ro.
-- Có cây quyết định và điều kiện gọi SME.
-- Có thao tác phục hồi/rollback phù hợp với phiên bản đang chạy.
-- Có cách xác minh tác động giảm và theo dõi side effect.
-- Có owner, lịch kiểm tra và cơ chế cập nhật sau incident.
-- Có lịch diễn tập không phá production khi cần.
+- A brand-new on-call responder can open it in a couple of clicks without asking for links.
+- Instructions match current namespaces, dashboards, and permissions.
+- Initial steps are read-only, clear, and low-risk.
+- Includes a decision tree and explicit SME escalation triggers.
+- Recovery/rollback steps fit the currently running version.
+- Specifies how to verify reduced impact and monitor side effects.
+- Has an owner, review cadence, and post-incident update loop.
+- Has non-destructive drill schedules when needed.
 
-## 28. Diễn tập incident và game day
+## 28. Incident Drills and Game Days
 
-Runbook chỉ được kiểm chứng khi người dùng thử thực hiện. Có thể tổ chức game day trên môi trường staging tạm hoặc môi trường thử được kiểm soát:
+Runbooks are only proven when someone tries executing them. Run game days on temporary staging or controlled test environments:
 
-1. Mô phỏng Payment API trả 503 hoặc latency tăng.
-2. Gửi page tới nhóm diễn tập theo quy trình và ghi thời gian acknowledgment.
-3. Cho người trực mở runbook mà không tiết lộ trước root cause.
-4. Kiểm tra dashboard, trace links, quyền truy cập và bước xác định impact.
-5. Đề xuất mitigation trong giới hạn an toàn, xác minh bằng SLO synthetic.
-6. Test escalation khi primary không thể xử lý.
-7. Đo thời gian tìm owner, thời gian ra quyết định và điểm mơ hồ trong tài liệu.
-8. Ghi nhận thiếu sót, cập nhật runbook rồi kiểm tra lại.
+1. Simulate Payment API returning 503s or high latency.
+2. Page the drill team via standard workflow and measure acknowledgment time.
+3. Have responders follow the runbook without disclosing the root cause beforehand.
+4. Test dashboards, trace links, permissions, and impact-sizing steps.
+5. Propose safe mitigations and verify via synthetic SLOs.
+6. Test escalation when primary cannot act.
+7. Measure time to locate owners, time to decide, and ambiguities in documentation.
+8. Record gaps, update the runbook, and re-test.
 
-Các kịch bản hay:
+Strong drill scenarios:
 
-- Một Pod version mới CrashLoopBackOff vì config thiếu.
-- All Pod Not Ready do readiness gọi DB đang lỗi.
-- Kafka consumer lag sau schema incompatibility.
-- DB pool saturation do traffic burst.
-- Secret rotation làm client mất auth.
-- Payment callback bị duplicate hoặc timeout.
-- Region failover cần thay định tuyến và đối soát.
-- Observability backend bị lỗi đúng lúc incident.
+- A new Pod version in CrashLoopBackOff due to missing config.
+- All Pods Not Ready because readiness checks a failing DB.
+- Kafka consumer lag after schema incompatibility.
+- DB pool saturation from a traffic burst.
+- Secret rotation breaking client authentication.
+- Duplicate or timed-out payment callbacks.
+- Region failover requiring rerouting and reconciliation.
+- Observability backend failing during an active incident.
 
-**Không tạo chaos vào production tùy tiện**. Diễn tập cần phạm vi được phê duyệt, rollback và quy tắc dừng rõ; đối với thao tác rủi ro, dùng sandbox với synthetic data.
+**Never inject arbitrary chaos into production.** Drills need approved scope, rollbacks, and clear stop rules; for high-risk actions, use sandboxes with synthetic data.
 
-## 29. Runbook theo mô hình "5 phút đầu"
+## 29. The "First 5 Minutes" Runbook Model
 
-Trong năm phút đầu của một sự cố nghiêm trọng, mục tiêu thường không phải chứng minh root cause hoàn toàn mà là tạo quyết định có ích:
+In the first five minutes of a major incident, the goal is usually not proving the complete root cause, but making sound initial decisions:
 
-- Xác nhận đã nhận page, tránh trôi alert.
-- Ghi incident ID, giờ bắt đầu và primary owner.
-- Xác minh người dùng có bị ảnh hưởng không và ước lượng phạm vi.
-- Xác minh SLO/burn-rate/traffic, xem các deploy gần thời điểm lỗi.
-- Chọn kênh liên lạc và chỉ định IC nếu vượt một nhóm.
-- Bảo vệ dữ liệu, đặc biệt payment/order/authorization khi outcome chưa rõ.
-- Kiểm tra có mitigation ít rủi ro như feature kill switch/circuit breaker không.
-- Gọi secondary/SME sớm nếu cần quyền hoặc có dấu hiệu mất dữ liệu.
-- Chốt lần cập nhật tiếp theo, kể cả khi nguyên nhân chưa rõ.
+- Acknowledge the page so alerts do not go unowned.
+- Log the incident ID, start time, and primary owner.
+- Verify whether users are impacted and estimate scope.
+- Check SLOs/burn rate/traffic and recent deploys near onset.
+- Open the communication channel and assign an IC if multi-team.
+- Protect data—especially payment/order/authorization flows with indeterminate outcomes.
+- Check for low-risk mitigations such as feature kill switches or circuit breakers.
+- Engage secondary/SMEs early if permissions are lacking or data loss is suspected.
+- Set the next update timestamp, even while root cause remains unknown.
 
-Người trực không cần thuộc lòng tất cả command. Runbook cần dẫn họ tới đúng decision tree, quyền và dashboard. Một bước “nhấn vào dashboard này và kiểm tra hai chỉ số này” tốt hơn một đoạn giải thích dài không đưa ra hành động.
+Responders do not need to memorize every command. Runbooks should route them straight to the right decision tree, permissions, and dashboards. "Open this dashboard and check these two metrics" beats paragraphs of theory that yield no action.
 
-## 30. Tình huống nhiều nhóm cùng có một thay đổi gần thời điểm lỗi
+## 30. When Multiple Teams Ship Changes Near Incident Onset
 
-Giả sử Payment Team vừa triển khai retry policy, Platform Team thay ingress và Order Team bật feature flag checkout mới. Nếu tất cả xảy ra cùng giờ, giả thuyết “last deploy caused it” chưa đủ.
+Suppose Payment Team deployed a retry policy, Platform Team altered ingress, and Order Team enabled a new checkout feature flag. If all occurred within the same hour, the "last deploy caused it" heuristic is insufficient.
 
-IC nên:
+The IC should:
 
-1. Lập **timeline thay đổi theo thời gian** và phạm vi, không chọn một thủ phạm ngay.
-2. So sánh lỗi theo version/region/tenant/route để biết lỗi chỉ ở phiên bản nào.
-3. Chỉ định một nhóm đọc traffic/ingress, một nhóm đọc trace/Payment, một nhóm kiểm tra feature flag.
-4. Tránh ba nhóm cùng rollback độc lập khiến không còn bằng chứng biết thay đổi nào hữu ích.
-5. Ưu tiên action có blast radius nhỏ và quan sát được; ghi rõ thời gian trước/sau.
-6. Nếu có phục hồi, tiếp tục kiểm tra dữ liệu thanh toán/đơn hàng, không kết luận vội từ 5xx.
-7. Sau incident, đánh giá thay đổi nào thiếu canary, deployment coordination hay rollback guide.
+1. Build a **chronological change timeline** with scopes, rather than picking one culprit immediately.
+2. Slice errors by version/region/tenant/route to see which revision fails.
+3. Assign one person to inspect traffic/ingress, another to inspect traces/Payment, and another to check the feature flag.
+4. Prevent three teams from rolling back independently at once, which destroys evidence of what actually helped.
+5. Favor observable, small-blast-radius actions; record timestamps before and after.
+6. Once service stabilizes, keep verifying payment/order data rather than stopping at 5xx.
+7. Post-incident, assess which change lacked canaries, deployment coordination, or rollback guidance.
 
-Runbook nên hỗ trợ **thay đổi có phối hợp** chứ không tự động giả định service của mình luôn là nguyên nhân.
+Runbooks should support **coordinated change triage**, rather than assuming one's own service is always the sole cause.
 
-## 31. Tài liệu as code và kiểm tra freshness
+## 31. Docs-as-Code and Freshness Checks
 
-Một cách giữ runbook không lỗi thời là lưu Markdown cùng repository hoặc knowledge base có pull request/review. Khi deployment hoặc topology thay đổi, yêu cầu kiểm tra liên kết:
+One way to keep runbooks current is storing Markdown alongside repositories or knowledge bases with pull-request reviews. When deployments or topology change, enforce link checks:
 
-- Runbook link từ alert còn truy cập được.
-- Tên deployment/namespace và route đúng theo source of truth.
-- Query dashboard/log phù hợp phiên bản instrumentation.
-- Contact và rotation dùng link động tới lịch trực, không hard-code người.
-- Break-glass/permission workflow đã cập nhật.
-- Recovery/rollback process phản ánh migration và secret rotation mới.
-- Checklist kiểm thử được cập nhật sau incident hoặc game day.
+- Runbook URLs from alerts remain reachable.
+- Deployment/namespace names and routes match the source of truth.
+- Dashboard/log queries match current instrumentation versions.
+- Contacts and rotations link dynamically to live schedules rather than hardcoding individuals.
+- Break-glass/permission workflows stay up to date.
+- Recovery/rollback steps reflect current migrations and secret rotations.
+- Verification checklists are updated after incidents or game days.
 
-Có thể chạy linter cho link, schema các trường bắt buộc và code block mang tính read-only. Với command có quyền thay đổi, nên đặt trong automation được kiểm soát hoặc tài liệu có preconditions rõ, không cho phép người đọc copy vào cluster bất kỳ.
+You can lint links, required metadata schemas, and read-only code blocks. Mutating commands should live in controlled automation or explicitly precondition-gated documentation so readers never copy-paste commands into arbitrary clusters.
 
-**Owner phải chịu trách nhiệm làm mới runbook** khi thay đổi quan trọng. Một quy trình tốt là mỗi change request liên quan alert, dependency hoặc kiến trúc phải xem xét liệu runbook và on-call routing cần cập nhật không.
+**Owners are accountable for refreshing runbooks** upon significant changes. A good practice is checking whether runbooks and on-call routing need updates on every change request touching alerts, dependencies, or architecture.
 
-## 32. Service catalog là nơi tìm ownership
+## 32. Service Catalog as the Source of Ownership
 
-Khi đội trực nhận alert “HTTP 503 qua gateway”, không nên phải dò Git để biết team nào sở hữu endpoint. Service catalog tối thiểu cần:
+When on-call receives an "HTTP 503 at gateway" alert, they should never have to dig through Git to find which team owns the endpoint. A minimal service catalog should record:
 
 ~~~yaml
 service: order-service
@@ -928,116 +928,116 @@ dependencies:
   - payment-service
   - order-database
 data_classification: "sensitive-business-data"
-```
+~~~
 
-Đây chỉ là schema minh họa, không phải định dạng bắt buộc của Backstage hay hệ catalog cụ thể. Tránh lưu tên cá nhân cố định trong repo mà không cập nhật khi đổi ca; dùng liên kết tới hệ lịch trực đang hoạt động.
+This is only an illustrative schema, not a mandatory Backstage or catalog format. Avoid hardcoding individual names in repositories where they go stale across shift changes; link to active on-call schedules instead.
 
-Dịch vụ không có owner cần được gắn **temporary accountable owner** và kế hoạch hoàn thiện. Không để một production service tiếp tục vận hành không có người có trách nhiệm bảo trì, permission và SLO.
+An unowned service must receive a **temporary accountable owner** and a remediation plan. Never leave a production service operating without someone accountable for maintenance, permissions, and SLOs.
 
-## 33. Quyền và trách nhiệm theo vòng đời phát hành
+## 33. Rights and Responsibilities Across the Release Lifecycle
 
-Một service owner không chỉ là “người sửa bug khi production lỗi”. Trách nhiệm gồm:
+A service owner is not merely "who fixes bugs when production breaks." Responsibilities span:
 
-| Giai đoạn | Owner chịu trách nhiệm |
+| Phase | Owner Responsibilities |
 | --- | --- |
-| Thiết kế | Xác định SLO, dependency, degradation mode, dữ liệu và failure modes |
-| Phát triển | Test timeout/retry, idempotency, observability, security |
-| Trước deploy | Runbook, dashboard, on-call routing, rollback compatibility |
-| Khi deploy | Theo dõi rollout, canary, acceptance gates, capacity |
-| Khi có incident | Nhận page, triage, giảm tác động, escalation |
-| Sau incident | Postmortem, sửa nguyên nhân, cập nhật runbook/alerts |
-| Khi ngừng service | Gỡ alerts/rotation, chuyển ownership dữ liệu và phụ thuộc |
+| Design | Define SLOs, dependencies, degradation modes, data, and failure modes |
+| Development | Test timeouts/retries, idempotency, observability, security |
+| Pre-deploy | Runbooks, dashboards, on-call routing, rollback compatibility |
+| During deploy | Monitor rollout, canaries, acceptance gates, capacity |
+| During incident | Receive pages, triage, mitigate impact, escalate |
+| Post-incident | Postmortem, fix root causes, update runbooks/alerts |
+| Decommissioning | Remove alerts/rotations, transfer data and dependency ownership |
 
-**You build it, you run it** có thể là một phương pháp, nhưng không phải doanh nghiệp nào cũng tổ chức cùng một kiểu. Dù mô hình là DevOps, SRE-centralized hay shared operations, một dịch vụ production vẫn cần primary accountable owner, quyền ra quyết định và lộ trình escalation rõ.
+**"You build it, you run it"** is one model, though not every enterprise organizes identically. Whether using DevOps, centralized SRE, or shared operations, every production service still requires a clear primary accountable owner, decision authority, and escalation path.
 
-Đội platform có thể hỗ trợ Kubernetes, gateway, observability và shared database, nhưng không tự nhiên sở hữu semantics của thanh toán hay reservation. Ngược lại, product team không nên bị yêu cầu tự thực hiện failover storage nếu không có quyền và chuyên môn.
+Platform teams can support Kubernetes, gateways, observability, and shared databases, yet do not inherently own payment or inventory reservation semantics. Conversely, product teams should not be asked to execute storage failovers without permissions and expertise.
 
-## 34. Kế hoạch vận hành cho thay đổi quy mô lớn
+## 34. Operational Planning for Large-Scale Changes
 
-Một migration API/event, database hoặc region cần chuẩn bị trước runbook và lịch trực:
+An API/event, database, or regional migration requires advance runbook and on-call preparation:
 
-1. Chốt owner/phân quyền và cửa sổ triển khai.
-2. Thống nhất SLI/SLO và rollback gates.
-3. Xác nhận backward/forward compatibility giữa version cũ/mới.
-4. Chuẩn bị dashboard/traces, error code và alert routing.
-5. Chuẩn bị người trực từ các nhóm phụ thuộc và người phê duyệt thao tác rủi ro.
-6. Ghi data reconciliation plan nếu migration gây duplicate/missing events.
-7. Xác định stop conditions nếu burn rate tăng hoặc dữ liệu không nhất quán.
-8. Chuẩn bị runbook rollback/forward-fix và chiến lược phục hồi phụ thuộc.
-9. Thực hiện canary/rolling theo policy, theo dõi đến khi ổn định.
-10. Bàn giao hệ thống cho ca sau nếu rollout kéo qua cửa sổ trực.
+1. Lock in owners/permissions and deployment windows.
+2. Agree on SLIs/SLOs and rollback gates.
+3. Verify backward/forward compatibility between old and new versions.
+4. Prepare dashboards/traces, error codes, and alert routing.
+5. Line up on-call coverage from dependent teams and approvers for high-risk actions.
+6. Document a data reconciliation plan if migration can cause duplicate/missing events.
+7. Define stop conditions if burn rate spikes or data diverges.
+8. Prepare rollback/forward-fix runbooks and dependency recovery strategies.
+9. Execute canary/rolling steps per policy and watch until stable.
+10. Hand off to the incoming shift if the rollout spans shift boundaries.
 
-Một release chưa có runbook cho failure mode nghiêm trọng hoặc chưa có owner đang trực trong cửa sổ rủi ro có thể cần hoãn theo change policy. Không mặc định mọi thay đổi đều phải có “war room” lớn, nhưng thay đổi nguy hiểm phải có quyền và kế hoạch được xác nhận.
+A release lacking a runbook for severe failure modes or lacking an active owner during a high-risk window may need to be deferred per change policy. Not every change needs a massive "war room," yet hazardous changes require verified permissions and plans.
 
-## 35. Checklist runbook sẵn sàng đưa vào production
+## 35. Production-Readiness Runbook Checklist
 
-- [ ] Mọi hành trình trọng yếu có SLI/SLO, owner và đường dẫn dashboard.
-- [ ] Mọi alert cần page có **rotation và runbook rõ**, không chỉ kênh chung.
-- [ ] Primary/secondary và escalation chain có coverage thực theo timezone.
-- [ ] Service catalog ghi owner team, dependency, deployment, repository và runbook.
-- [ ] Có severity policy dựa trên tác động người dùng và dữ liệu.
-- [ ] Vai trò IC, technical lead, communications và action owner được định nghĩa.
-- [ ] Runbook có trigger, symptom, impact, checks, decision tree, mitigation, verification và rollback.
-- [ ] Các bước đầu an toàn/read-only; bước ghi production có scope/approval/guardrail.
-- [ ] Mọi command chỉ rõ cluster/namespace/service, không sử dụng wildcard destructive.
-- [ ] Có tiêu chí chuyển cấp khi không nhận page, cần quyền hoặc rủi ro mất dữ liệu.
-- [ ] Có kế hoạch đối soát order/payment/event khi HTTP phục hồi nhưng kết quả nghiệp vụ chưa rõ.
-- [ ] Monitoring bổ sung đủ traffic, latency, error rate, traces, deployment diff và backlog.
-- [ ] Alert noise được đo; page không actionable được đưa vào cải tiến.
-- [ ] Tài liệu không chứa credentials, PII hoặc thông tin bí mật.
-- [ ] Các biến động như rollout/config/secret rotation có thể truy vết.
-- [ ] Có quy trình handoff ca trực và lưu incident timeline.
-- [ ] Postmortem có action owner, deadline và verification condition.
-- [ ] Game day diễn tập cả ứng phó và escalation, không chỉ test kỹ thuật.
-- [ ] Runbook được version/review và kiểm tra link/commands sau các thay đổi.
-- [ ] Có cách đóng incident theo SLO và business correctness, không chỉ alert hết đỏ.
+- [ ] Every critical journey has SLIs/SLOs, an owner, and dashboard links.
+- [ ] Every paging alert has an **explicit rotation and runbook**, not just a shared chat room.
+- [ ] Primary/secondary and escalation chains provide real coverage across timezones.
+- [ ] Service catalog records owner team, dependencies, deployments, repository, and runbooks.
+- [ ] Severity policy is anchored on user and data impact.
+- [ ] IC, technical lead, communications, and action owner roles are defined.
+- [ ] Runbooks contain triggers, symptoms, impact, checks, decision tree, mitigations, verification, and rollback.
+- [ ] Initial steps are safe/read-only; production mutations carry scope/approvals/guardrails.
+- [ ] Every command specifies cluster/namespace/service without destructive wildcards.
+- [ ] Escalation criteria exist for unacknowledged pages, missing permissions, or data-loss risks.
+- [ ] Reconciliation plans exist for orders/payments/events when HTTP recovers before business outcomes clear.
+- [ ] Monitoring covers traffic, latency, error rates, traces, deployment diffs, and backlogs.
+- [ ] Alert noise is measured; non-actionable pages feed back into improvements.
+- [ ] Documentation contains no credentials, PII, or secrets.
+- [ ] Changes such as rollouts/configs/secret rotations are traceable.
+- [ ] Shift handoff procedures and incident timeline logging exist.
+- [ ] Postmortems assign action owners, deadlines, and verification criteria.
+- [ ] Game days drill both response and escalation, not just technical checks.
+- [ ] Runbooks are versioned/reviewed and links/commands are validated after changes.
+- [ ] Incidents close on SLOs and business correctness, not merely green alerts.
 
-## 36. Câu hỏi thường gặp
+## 36. Frequently Asked Questions
 
-**Runbook có cần ghi tất cả command sửa lỗi không?**
+**Must a runbook list every possible remediation command?**
 
-Không. Runbook phải có đủ bước phát hiện, kiểm tra an toàn, cây quyết định, guardrail và escalation. Các thao tác nguy hiểm có thể trỏ đến quy trình riêng được kiểm soát. Một danh sách command không có phạm vi và rollback dễ gây hại hơn thiếu command.
+No. A runbook must cover detection, safe checks, decision trees, guardrails, and escalation. Hazardous procedures can link to controlled dedicated workflows. A command list lacking scope and rollback instructions is more dangerous than missing commands.
 
-**Một dịch vụ có hai team cùng sở hữu được không?**
+**Can two teams co-own a single service?**
 
-Có thể cùng phát triển hoặc hỗ trợ, nhưng trách nhiệm production và lịch on-call cần một accountable owner rõ. Đối với sự cố nhiều service, IC chịu trách nhiệm điều phối toàn sự cố; action owners là những người thực hiện ở từng nhóm.
+They can co-develop or co-support it, yet production accountability and on-call schedules need one clear accountable owner. During multi-service incidents, the IC coordinates the whole incident while action owners execute within their respective teams.
 
-**Khi alert đã chuyển xanh, có thể đóng incident ngay không?**
+**Once an alert turns green, can we close the incident immediately?**
 
-Chỉ khi tiêu chí phục hồi đã đạt. Nếu còn queue backlog, payment outcome chưa rõ, dữ liệu sai hoặc có traffic thấp che lỗi, cần tiếp tục monitoring và reconciliation. Đặt observation window theo policy.
+Only when recovery criteria are met. If queue backlogs remain, payment outcomes are uncertain, data is skewed, or low traffic masks failures, continue monitoring and reconciliation. Follow policy observation windows.
 
-**Có nên page khi CPU > 80%?**
+**Should we page when CPU > 80%?**
 
-Không mặc định. CPU cao có thể bình thường theo thiết kế, còn p99 và success SLO mới phản ánh tác động. CPU/capacity signal có ích để triage hoặc cảnh báo dự báo, nhưng cần phân biệt ticket và urgent page.
+Not by default. High CPU can be normal by design, whereas p99 and success SLIs reflect impact. CPU/capacity signals help triage or trigger predictive alerts, distinguishing tickets from urgent pages.
 
-**MTTR thấp có đồng nghĩa chất lượng vận hành tốt?**
+**Does low MTTR always mean high operational quality?**
 
-Không nếu một incident bị đóng sớm khi dữ liệu chưa đối soát hoặc cứ tái diễn. Cần xem SLO, user impact, thời gian giảm tác động, recurring incidents, action completion và page fatigue.
+Not if incidents are closed prematurely before reconciling data or keep recurring. Evaluate SLOs, user impact, time to mitigate, recurring incidents, action completion, and page fatigue together.
 
-**Team phát triển có phải trực 24/7 không?**
+**Must development teams be on-call 24/7?**
 
-Phụ thuộc tổ chức, thỏa thuận lao động, giờ cung cấp dịch vụ và mức độ rủi ro. Dù dùng SRE tập trung, product on-call hay outsourced operations, phải có coverage và escalation thực, người có đủ quyền và runbook mới.
+That depends on the organization, labor agreements, service hours, and risk levels. Whether using centralized SRE, product on-call, or dedicated operations, ensure real coverage, escalation, adequate permissions, and up-to-date runbooks.
 
-**Cần làm gì khi không biết root cause?**
+**What should we do when the root cause is unknown?**
 
-Vẫn có thể tuyên bố incident và giảm tác động bằng biện pháp an toàn. Ghi fact/hypothesis, kiểm tra release diff, chia nhánh điều tra, escalation sớm, chọn action có thể xác minh và rollback. Không giả định phải biết nguyên nhân hoàn toàn mới được bảo vệ người dùng.
+You can still declare an incident and mitigate impact using safe measures. Record facts/hypotheses, check release diffs, split investigation tracks, escalate early, pick verifiable reversible actions. Never assume you must prove root cause completely before protecting users.
 
-**Nếu rollout mới trùng lúc outage, cứ rollback ngay là tốt nhất?**
+**If a new rollout coincides with an outage, is immediate rollback always best?**
 
-Không phải lúc nào cũng an toàn. App cũ có thể không tương thích DB migration/event schema/secret mới; cần xác minh rollback candidate và blast radius. Đôi khi feature flag hoặc forward fix an toàn hơn.
+Not always safe. Old code may be incompatible with new DB migrations, event schemas, or rotated secrets; verify the rollback candidate and blast radius first. Sometimes feature flags or forward fixes are safer.
 
-**Runbook có cần kiểm thử?**
+**Do runbooks need testing?**
 
-Có. Có thể review định kỳ, game day, test link/permission và diễn tập một số failure mode. Runbook chỉ tồn tại dưới dạng Markdown mà không ai thực hiện thường lỗi thời đúng lúc cần nhất.
+Yes. Run periodic reviews, game days, link/permission checks, and failure-mode drills. Runbooks sitting untouched in Markdown routinely go stale right when needed most.
 
-**Cảnh báo Payment chậm nên gửi Order on-call hay Payment on-call?**
+**Should a slow-Payment alert go to Order on-call or Payment on-call?**
 
-Tín hiệu service kỹ thuật gửi tới Payment owner; user-journey checkout SLO cần incident coordinator/owner của checkout biết và chủ động phối hợp. Quy ước routing nên được khai báo rõ để không có alert bị thất lạc giữa các team.
+Service-level technical signals go to the Payment owner; user-journey checkout SLO alerts need the checkout coordinator/owner informed and actively coordinating. Declare routing conventions clearly so alerts never fall between teams.
 
-**Postmortem cần tập trung vào cá nhân nào đã thao tác sai?**
+**Should postmortems focus on which individual ran the wrong command?**
 
-Nên tập trung vào điều kiện hệ thống/quy trình khiến hành động đó xảy ra hoặc không được bảo vệ: quyền, giao diện, runbook, monitoring, kiểm thử và safeguard. Mục tiêu là giảm xác suất/tác động sự cố lặp lại, chứ không dựa vào kết quả để phán xét người xử lý trong hoàn cảnh thiếu thông tin.
+Focus on the system and process conditions that allowed or failed to guard against that action: permissions, interfaces, runbooks, monitoring, tests, and safeguards. The goal is reducing the probability and impact of recurrence, not judging responders in hindsight under incomplete information.
 
 ---
 
-**Nguyên lý ghi nhớ:** *Một dịch vụ production chỉ thực sự vận hành được khi có SLO đáng tin cậy, cảnh báo dẫn tới hành động, người trực và người chịu trách nhiệm xác định, runbook an toàn có thể làm theo, escalation rõ ràng, cách kiểm chứng phục hồi và cơ chế học từ sự cố. Monitoring cho thấy điều bất thường; ownership và runbook biến tín hiệu đó thành hành động bảo vệ người dùng.*
+**Guiding Principle:** *A production service is truly operable only with trustworthy SLIs/SLOs, actionable alerts, clearly assigned on-call and accountable owners, safe executable runbooks, unambiguous escalation, verified recovery criteria, and incident-learning loops. Monitoring reveals anomalies; ownership and runbooks turn those signals into actions that protect users.*

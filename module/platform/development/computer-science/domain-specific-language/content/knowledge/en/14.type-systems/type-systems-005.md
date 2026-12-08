@@ -1,10 +1,10 @@
-# Tham số hóa và generic trong hệ kiểu
+# Type Parameterization and Generics in Type Systems
 
-Một ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thường phải làm việc với nhiều loại dữ liệu: số, chuỗi, ngày giờ, tiền tệ, đối tượng miền, danh sách và kết quả của các phép tính. Nếu mỗi kiểu dữ liệu đều cần một cấu trúc hoặc hàm riêng, hệ thống sẽ có nhiều mã lặp và khó mở rộng. Ngược lại, nếu dùng một kiểu quá tổng quát cho mọi giá trị, hệ thống mất khả năng kiểm tra kiểu và có thể phát hiện lỗi quá muộn.
+A Domain-Specific Language (DSL) often has to work with many kinds of data: numbers, strings, dates and times, currencies, domain objects, lists, and results of computations. If every data type required a separate structure or function, the system would have extensive code duplication and be hard to extend. Conversely, if an overly general type were used for every value, the system would lose type-checking capability and might detect errors too late.
 
-**Tham số hóa kiểu** (*type parameterization*) cho phép một kiểu hoặc thành phần được định nghĩa với một hay nhiều tham số kiểu. Khi sử dụng, người viết cung cấp kiểu cụ thể cho các tham số đó. **Generic** là cơ chế phổ biến để khai báo và sử dụng những kiểu hoặc hàm có tham số kiểu.
+**Type parameterization** allows a type or component to be defined with one or more type parameters. When using it, the author supplies concrete types for those parameters. **Generics** are the common mechanism for declaring and using types or functions that have type parameters.
 
-Ví dụ, thay vì tạo riêng các kiểu danh sách cho số nguyên, chuỗi và khách hàng, ta có thể định nghĩa một kiểu danh sách tổng quát:
+For example, instead of creating separate list types for integers, strings, and customers, we can define a general list type:
 
 ~~~java
 List<Integer> numbers;
@@ -12,15 +12,15 @@ List<String> names;
 List<Customer> customers;
 ~~~
 
-Trong cả ba trường hợp, cấu trúc List được tái sử dụng; tham số trong dấu ngoặc nhọn xác định kiểu phần tử. Cơ chế này giúp tăng khả năng tái sử dụng, giữ thông tin kiểu và hỗ trợ phát hiện lỗi trước khi chương trình chạy.
+In all three cases, the List structure is reused; the argument in angle brackets specifies the element type. This mechanism increases reusability, preserves type information, and helps detect errors before the program runs.
 
-Trong DSL, tham số hóa có thể xuất hiện ở kiểu dữ liệu, biểu thức, hàm, bộ chuyển đổi, node AST, schema hoặc thành phần thực thi. Thiết kế generic cần cân bằng giữa khả năng tái sử dụng và độ phức tạp của hệ kiểu. Một DSL không nhất thiết phải hỗ trợ mọi tính năng generic của ngôn ngữ lập trình đa dụng; nó chỉ nên cung cấp mức tham số hóa phù hợp với miền và người dùng.
+In a DSL, parameterization can appear in data types, expressions, functions, converters, AST nodes, schemas, or execution components. Designing generics requires balancing reusability with type-system complexity. A DSL does not have to support every generic feature of a general-purpose programming language; it should only provide the level of parameterization suited to its domain and users.
 
-## 1. Kiểu tham số hóa và generic là gì?
+## 1. What Are Parameterized Types and Generics?
 
-### 1.1. Kiểu thông thường
+### 1.1. Regular Types
 
-Một kiểu thông thường mô tả một tập giá trị và những phép toán hợp lệ trên các giá trị đó. Ví dụ:
+A regular type describes a set of values and the valid operations on those values. For example:
 
 ~~~text
 Integer
@@ -30,21 +30,21 @@ Customer
 Order
 ~~~
 
-Nếu có kiểu Order, hệ thống có thể định nghĩa các thuộc tính như mã đơn hàng, tổng tiền và trạng thái. Kiểu Customer mô tả khách hàng và các thuộc tính liên quan.
+If there is an Order type, the system can define properties such as order ID, total amount, and status. The Customer type describes a customer and related properties.
 
-Một kiểu thông thường thường cố định cấu trúc và kiểu dữ liệu của các thành phần bên trong. Khi cần cùng một cấu trúc cho nhiều kiểu phần tử, nếu không có generic, nhóm phát triển có thể phải tạo nhiều kiểu gần giống nhau.
+A regular type typically fixes the structure and data types of its internal components. When the same structure is needed for multiple element types, without generics the development team might have to create many nearly identical types.
 
-### 1.2. Tham số kiểu
+### 1.2. Type Parameters
 
-Tham số kiểu (*type parameter*) là một tên đại diện cho một kiểu chưa được xác định tại thời điểm khai báo. Ví dụ:
+A **type parameter** is a placeholder name representing a type not yet specified at declaration time. For example:
 
 ~~~text
 List<T>
 ~~~
 
-T là tham số kiểu. Khi sử dụng List<Integer>, T được thay bằng Integer; khi sử dụng List<Customer>, T được thay bằng Customer.
+T is a type parameter. When using List<Integer>, T is replaced by Integer; when using List<Customer>, T is replaced by Customer.
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~text
 Generic declaration: List<T>
@@ -56,42 +56,42 @@ Generic declaration: List<T>
           T = Integer              T = Customer
 ~~~
 
-Tham số kiểu thường được đặt tên bằng chữ in hoa hoặc tên có ý nghĩa như T, E, K, V, R. Đây chỉ là quy ước đặt tên; ngữ nghĩa được xác định bởi vị trí tham số và các ràng buộc của nó.
+Type parameters are often named with uppercase letters or meaningful names such as T, E, K, V, R. This is merely a naming convention; semantics are determined by the parameter's position and its constraints.
 
-### 1.3. Khai báo generic và kiểu đã tham số hóa
+### 1.3. Generic Declarations and Parameterized Types
 
-Cần phân biệt:
+We should distinguish:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Khai báo generic | Định nghĩa một cấu trúc có tham số kiểu | List<T> |
-| Tham số kiểu | Biến kiểu được dùng trong khai báo | T |
-| Kiểu đối số (*type argument*) | Kiểu cụ thể được truyền vào tham số | Integer |
-| Kiểu đã tham số hóa | Kiểu generic sau khi cung cấp đối số kiểu | List<Integer> |
-| Kiểu thô (*raw type*) | Cách dùng generic mà bỏ qua tham số kiểu trong Java | List |
+| Generic declaration | Defines a structure with type parameters | List<T> |
+| Type parameter | Type variable used in the declaration | T |
+| Type argument | Concrete type passed into a parameter | Integer |
+| Parameterized type | A generic type after supplying type arguments | List<Integer> |
+| Raw type | Using a generic while omitting type arguments in Java | List |
 
-Khai báo generic là khuôn mẫu. Kiểu đã tham số hóa là một cách sử dụng khuôn mẫu với kiểu cụ thể.
+A generic declaration is a template. A parameterized type is a usage of that template with concrete types.
 
-### 1.4. Generic không phải kiểu dữ liệu động
+### 1.4. Generics Are Not Dynamic Types
 
-Generic không có nghĩa là biến có thể nhận tùy ý mọi kiểu. Ví dụ, List<Integer> mô tả danh sách các phần tử Integer. Hệ thống kiểu có thể ngăn việc thêm String vào danh sách đó.
+Generics do not mean a variable can arbitrarily accept any type. For example, List<Integer> describes a list of Integer elements. The type system can prevent adding a String to that list.
 
 ~~~java
 List<Integer> scores = new ArrayList<>();
 scores.add(95);
 scores.add(88);
-// scores.add("excellent"); // lỗi kiểu khi biên dịch
+// scores.add("excellent"); // compile-time type error
 ~~~
 
-Đây là điểm khác biệt với một danh sách chứa Object mà không có ràng buộc cụ thể. Generic giúp giữ lại thông tin kiểu của phần tử và kiểm tra cách sử dụng.
+This differs from a list holding Object without specific constraints. Generics preserve element type information and check usage.
 
-## 2. Vì sao cần tham số hóa?
+## 2. Why Is Parameterization Needed?
 
-### 2.1. Tái sử dụng cấu trúc
+### 2.1. Reusing Structures
 
-Một cấu trúc dữ liệu như danh sách, tập hợp, cặp khóa-giá trị hoặc kết quả có thể được dùng với nhiều kiểu dữ liệu.
+A data structure such as a list, set, key-value pair, or result can be used with many data types.
 
-Không có generic, nhóm phát triển có thể phải tạo:
+Without generics, a team might have to create:
 
 ~~~text
 IntegerList
@@ -100,60 +100,60 @@ CustomerList
 OrderList
 ~~~
 
-Những kiểu này thường lặp lại cùng logic thêm, xóa, tìm kiếm và duyệt phần tử. Generic cho phép dùng một định nghĩa:
+These types often repeat the same logic for adding, removing, searching, and iterating elements. Generics allow a single definition:
 
 ~~~text
 List<T>
 ~~~
 
-và thay đổi kiểu phần tử theo nhu cầu.
+and varying the element type as needed.
 
-### 2.2. Giữ thông tin kiểu
+### 2.2. Preserving Type Information
 
-Một API tổng quát có thể trả về Object, buộc người gọi phải ép kiểu:
+A general API might return Object, forcing the caller to cast:
 
 ~~~java
 Object value = values.get(0);
 Customer customer = (Customer) value;
 ~~~
 
-Nếu dùng generic:
+With generics:
 
 ~~~java
 Customer customer = customers.get(0);
 ~~~
 
-Kiểu phần tử được giữ trong chữ ký của API. Trình biên dịch có thể kiểm tra phép gán và lời gọi phương thức, giúp giảm ép kiểu thủ công và lỗi ClassCastException.
+The element type is preserved in the API signature. The compiler can check assignments and method calls, reducing manual casts and `ClassCastException` errors.
 
-### 2.3. Biểu diễn quan hệ giữa các kiểu
+### 2.3. Expressing Relationships Between Types
 
-Generic không chỉ mô tả một kiểu phần tử. Nó còn có thể thể hiện quan hệ giữa đầu vào và đầu ra.
+Generics do not just describe a single element type. They can also express relationships between inputs and outputs.
 
-Ví dụ, một hàm chuyển đổi có thể nhận T và trả về R:
+For example, a conversion function can take T and return R:
 
 ~~~java
 R map(T value, Function<T, R> converter)
 ~~~
 
-Chữ ký cho biết kiểu kết quả phụ thuộc vào kiểu đầu ra của converter. Nhờ vậy, hệ kiểu có thể giữ quan hệ này qua nhiều lời gọi mà không cần ép kiểu.
+The signature indicates that the result type depends on the converter's output type. As a result, the type system can preserve this relationship across multiple calls without casting.
 
-### 2.4. Tái sử dụng thuật toán
+### 2.4. Reusing Algorithms
 
-Một thuật toán tìm kiếm, sắp xếp, ánh xạ hoặc kiểm tra có thể hoạt động với nhiều kiểu, miễn là kiểu đó đáp ứng những thao tác mà thuật toán cần.
+A search, sort, map, or validation algorithm can operate on many types, provided those types support the operations the algorithm needs.
 
-Ví dụ, thuật toán tìm giá trị lớn nhất cần biết cách so sánh hai phần tử. Tham số kiểu có thể bị ràng buộc bởi một interface so sánh, thay vì yêu cầu mọi đối tượng đều có cùng kiểu cụ thể.
+For example, an algorithm finding the maximum value needs to know how to compare two elements. The type parameter can be bounded by a comparable interface rather than requiring every object to share one concrete type.
 
-### 2.5. Kiểm tra lỗi sớm
+### 2.5. Early Error Checking
 
-Generic giúp đưa một số lỗi từ thời điểm chạy về thời điểm phân tích hoặc biên dịch. Nếu một hàm yêu cầu List<Customer>, việc truyền List<Order> có thể bị từ chối trước khi chương trình thực thi.
+Generics move certain errors from runtime to analysis or compile time. If a function requires List<Customer>, passing List<Order> can be rejected before the program executes.
 
-Điều này đặc biệt hữu ích trong DSL có các biểu thức lồng nhau hoặc nhiều bước chuyển đổi dữ liệu. Hệ kiểu có thể phát hiện sự không tương thích ngay tại nơi gọi.
+This is especially useful in DSLs with nested expressions or multi-step data transformations. The type system can catch incompatibilities right at the call site.
 
-## 3. Khai báo generic type
+## 3. Declaring Generic Types
 
-### 3.1. Generic class
+### 3.1. Generic Classes
 
-Trong Java, một lớp có thể khai báo tham số kiểu:
+In Java, a class can declare type parameters:
 
 ~~~java
 public class Box<T> {
@@ -173,18 +173,18 @@ public class Box<T> {
 }
 ~~~
 
-Box<T> có thể chứa một giá trị thuộc kiểu T. Khi tạo đối tượng:
+Box<T> can hold a value of type T. When instantiating:
 
 ~~~java
 Box<String> title = new Box<>("DSL");
 Box<Integer> count = new Box<>(3);
 ~~~
 
-Trong Box<String>, T là String. Trong Box<Integer>, T là Integer.
+In Box<String>, T is String. In Box<Integer>, T is Integer.
 
-### 3.2. Generic interface
+### 3.2. Generic Interfaces
 
-Interface cũng có thể tham số hóa:
+Interfaces can also be parameterized:
 
 ~~~java
 public interface Repository<T, ID> {
@@ -194,9 +194,9 @@ public interface Repository<T, ID> {
 }
 ~~~
 
-Repository<T, ID> mô tả một kho lưu trữ cho kiểu thực thể T và kiểu định danh ID.
+Repository<T, ID> describes a repository for entity type T and identifier type ID.
 
-Một triển khai cụ thể:
+A concrete implementation:
 
 ~~~java
 public final class CustomerRepository
@@ -204,74 +204,74 @@ public final class CustomerRepository
 
     @Override
     public Customer findById(Long id) {
-        // Tìm khách hàng theo định danh
+        // Find customer by identifier
         return null;
     }
 
     @Override
     public void save(Customer entity) {
-        // Lưu khách hàng
+        // Save customer
     }
 
     @Override
     public void deleteById(Long id) {
-        // Xóa theo định danh
+        // Delete by identifier
     }
 }
 ~~~
 
-Interface cho phép tái sử dụng hợp đồng mà không buộc mọi miền phải dùng cùng kiểu thực thể hoặc cùng kiểu ID.
+Interfaces enable contract reuse without forcing every domain to use the same entity type or the same ID type.
 
-### 3.3. Nhiều tham số kiểu
+### 3.3. Multiple Type Parameters
 
-Một generic có thể có nhiều tham số:
+A generic can have multiple parameters:
 
 ~~~java
 public record Pair<K, V>(K key, V value) {}
 ~~~
 
-Pair<String, Integer> có khóa kiểu String và giá trị kiểu Integer.
+Pair<String, Integer> has a String key and an Integer value.
 
-Một kiểu kết quả có thể dùng hai tham số:
+A result type can use two parameters:
 
 ~~~text
 Result<T, E>
 ~~~
 
-Trong đó T là kiểu dữ liệu khi thành công, E là kiểu lỗi. Một cách mô hình hóa có thể có hai nhánh Success<T> và Failure<E>.
+Here T is the data type on success, and E is the error type. One way of modeling it can have two branches: Success<T> and Failure<E>.
 
-### 3.4. Tham số kiểu có thể xuất hiện ở trường và phương thức
+### 3.4. Type Parameters in Fields and Methods
 
-Trong một lớp generic, tham số kiểu có thể được dùng cho:
+In a generic class, type parameters can be used for:
 
-- Trường dữ liệu.
-- Tham số và kiểu trả về của phương thức.
-- Kiểu phần tử trong danh sách.
-- Đối tượng được tạo hoặc truyền cho thành phần khác.
-- Kiểu của một interface được triển khai.
+- Data fields.
+- Method parameters and return types.
+- Element types in lists.
+- Objects created or passed to other components.
+- Types of an implemented interface.
 
-Mọi vị trí sử dụng T phải tuân theo ràng buộc mà khai báo generic đặt ra.
+Every usage site of T must obey the constraints imposed by the generic declaration.
 
-### 3.5. Quy ước đặt tên tham số kiểu
+### 3.5. Type Parameter Naming Conventions
 
-Một số quy ước thường gặp:
+Common conventions:
 
-| Tên | Ý nghĩa thường dùng |
+| Name | Common Meaning |
 |---|---|
-| T | Type, một kiểu tổng quát |
-| E | Element, phần tử của collection |
-| K | Key, khóa |
-| V | Value, giá trị |
-| R | Result hoặc Return, kiểu kết quả |
-| ID | Kiểu định danh |
+| T | Type, a general type |
+| E | Element, element of a collection |
+| K | Key |
+| V | Value |
+| R | Result or Return type |
+| ID | Identifier type |
 
-Với generic phức tạp, tên có ý nghĩa có thể dễ đọc hơn một chuỗi ký tự đơn. Điều quan trọng là tên không che khuất vai trò của tham số và được dùng nhất quán.
+For complex generics, meaningful names can be more readable than single letters. What matters is that names do not obscure the parameter's role and are used consistently.
 
-## 4. Generic method và generic function
+## 4. Generic Methods and Generic Functions
 
-### 4.1. Phương thức có tham số kiểu riêng
+### 4.1. Methods with Their Own Type Parameters
 
-Một phương thức có thể khai báo tham số kiểu độc lập với tham số kiểu của lớp:
+A method can declare type parameters independent of the class's type parameters:
 
 ~~~java
 public static <T> T first(List<T> values) {
@@ -282,18 +282,18 @@ public static <T> T first(List<T> values) {
 }
 ~~~
 
-Ký hiệu <T> đứng trước kiểu trả về cho biết phương thức khai báo tham số kiểu T. Khi gọi:
+The `<T>` notation before the return type indicates the method declares type parameter T. When calling:
 
 ~~~java
 String name = first(List.of("Lan", "Minh"));
 Integer score = first(List.of(90, 85));
 ~~~
 
-Trình biên dịch suy luận T từ đối số và ngữ cảnh sử dụng.
+The compiler infers T from the arguments and usage context.
 
-### 4.2. Generic function trong DSL
+### 4.2. Generic Functions in a DSL
 
-Một DSL có thể cho phép khai báo hàm tổng quát:
+A DSL can allow declaring generic functions:
 
 ~~~text
 function first<T>(items: List<T>): T {
@@ -301,24 +301,24 @@ function first<T>(items: List<T>): T {
 }
 ~~~
 
-Hàm nhận một danh sách phần tử kiểu T và trả về một phần tử cùng kiểu T. Khi gọi:
+The function takes a list of elements of type T and returns an element of the same type T. When calling:
 
 ~~~text
 first<Integer>(scores)
 first<Customer>(customers)
 ~~~
 
-Đối số kiểu có thể được ghi tường minh. Một DSL cũng có thể hỗ trợ suy luận kiểu để người dùng chỉ cần viết:
+Type arguments can be written explicitly. A DSL may also support type inference so users only need to write:
 
 ~~~text
 first(scores)
 ~~~
 
-Khi đó, type checker xác định T dựa trên kiểu của scores.
+In that case, the type checker determines T based on the type of scores.
 
-### 4.3. Hàm biến đổi giữa hai kiểu
+### 4.3. Transformation Functions Between Two Types
 
-Một hàm chuyển đổi thường có hai tham số kiểu:
+A transformation function typically has two type parameters:
 
 ~~~java
 public static <T, R> List<R> map(
@@ -332,18 +332,18 @@ public static <T, R> List<R> map(
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = List.of("Lan", "Minh");
 List<Integer> lengths = map(names, String::length);
 ~~~
 
-Ở đây T là String và R là Integer. Chữ ký thể hiện quan hệ giữa danh sách nguồn, hàm chuyển đổi và danh sách kết quả.
+Here T is String and R is Integer. The signature expresses the relationship between the source list, conversion function, and result list.
 
-### 4.4. Generic method trong lớp không generic
+### 4.4. Generic Methods in Non-Generic Classes
 
-Một lớp không cần tham số kiểu vẫn có thể chứa generic method:
+A class does not need type parameters to contain generic methods:
 
 ~~~java
 public class TypeUtilities {
@@ -353,21 +353,21 @@ public class TypeUtilities {
 }
 ~~~
 
-Tham số kiểu thuộc về phương thức, không thuộc về lớp. Mỗi lời gọi có thể suy luận T khác nhau.
+The type parameter belongs to the method, not the class. Each call can infer a different T.
 
-## 5. Ràng buộc tham số kiểu
+## 5. Type Parameter Bounds
 
-### 5.1. Vì sao cần ràng buộc?
+### 5.1. Why Are Bounds Needed?
 
-Một hàm generic có thể cần thực hiện thao tác trên T. Nhưng nếu T là bất kỳ kiểu nào, hệ thống không thể biết T có hỗ trợ thao tác đó hay không.
+A generic function may need to perform operations on T. However, if T can be any type, the system cannot know whether T supports that operation.
 
-Ví dụ, thuật toán tìm phần tử lớn nhất cần so sánh hai phần tử. Không phải mọi kiểu đều có phép so sánh thứ tự tự nhiên.
+For example, an algorithm finding the maximum element needs to compare two elements. Not every type has a natural ordering comparison.
 
-Ràng buộc tham số kiểu (*type bound* hoặc *constraint*) mô tả những điều kiện mà đối số kiểu phải đáp ứng.
+A **type bound** or **constraint** describes the conditions that a type argument must satisfy.
 
-### 5.2. Upper bound
+### 5.2. Upper Bounds
 
-Trong Java, upper bound giới hạn kiểu đối số phải là một kiểu con của lớp hoặc interface được chỉ định:
+In Java, an upper bound restricts the type argument to be a subtype of a specified class or interface:
 
 ~~~java
 public static <T extends Number> double sumAsDouble(
@@ -380,13 +380,13 @@ public static <T extends Number> double sumAsDouble(
 }
 ~~~
 
-T extends Number cho phép gọi doubleValue() vì mọi kiểu T được chấp nhận đều kế thừa Number.
+T extends Number permits calling doubleValue() because every accepted type T inherits from Number.
 
-Trong Java, từ khóa extends được dùng cả với lớp và interface khi khai báo bound.
+In Java, the extends keyword is used for both classes and interfaces when declaring bounds.
 
-### 5.3. Nhiều bound
+### 5.3. Multiple Bounds
 
-Một tham số kiểu có thể bị ràng buộc bởi nhiều kiểu:
+A type parameter can be bounded by multiple types:
 
 ~~~java
 public static <T extends Number & Comparable<T>> T max(
@@ -395,11 +395,11 @@ public static <T extends Number & Comparable<T>> T max(
 }
 ~~~
 
-T phải vừa là Number vừa triển khai Comparable<T>. Trong cú pháp Java, nếu có lớp cha thì lớp phải đứng đầu, sau đó mới đến các interface.
+T must both be a Number and implement Comparable<T>. In Java syntax, if there is a superclass, it must come first, followed by interfaces.
 
-### 5.4. Bound theo quan hệ giữa các tham số
+### 5.4. Bounds Relating Parameters
 
-Ràng buộc có thể mô tả quan hệ giữa nhiều tham số kiểu:
+Bounds can describe relationships between multiple type parameters:
 
 ~~~java
 public static <T, R> R convert(
@@ -409,11 +409,11 @@ public static <T, R> R convert(
 }
 ~~~
 
-Ở đây kiểu của converter liên quan đến T và R. Type checker phải bảo đảm giá trị truyền vào có thể được hàm nhận và kết quả có thể được gán cho kiểu R.
+Here the type of converter relates to T and R. The type checker must ensure the passed value can be accepted by the function and the result can be assigned to type R.
 
-### 5.5. Constraint trong type system của DSL
+### 5.5. Constraints in a DSL Type System
 
-Một DSL có thể dùng cú pháp ràng buộc riêng:
+A DSL can use its own constraint syntax:
 
 ~~~text
 function maximum<T where T supports Comparable<T>>(
@@ -421,68 +421,68 @@ function maximum<T where T supports Comparable<T>>(
 ): T
 ~~~
 
-Ý nghĩa là T phải hỗ trợ phép so sánh với một giá trị cùng kiểu T. Cú pháp minh họa không phải chuẩn chung; DSL cần định nghĩa rõ khái niệm supports, cách kiểm tra và thông báo lỗi khi kiểu không đáp ứng.
+This means T must support comparison with another value of type T. The illustrative syntax is not a universal standard; the DSL must clearly define the meaning of supports, how it is checked, and error messages when a type does not satisfy it.
 
-Ràng buộc có thể dựa trên:
+Constraints can be based on:
 
-- Kế thừa hoặc triển khai interface.
-- Có một tập phương thức hoặc thuộc tính.
-- Hỗ trợ một phép toán cụ thể.
-- Có thể chuyển đổi sang kiểu khác.
-- Thỏa một điều kiện kiểu giữa các tham số.
+- Inheriting or implementing an interface.
+- Having a set of methods or properties.
+- Supporting a specific operation.
+- Being convertible to another type.
+- Satisfying a type condition between parameters.
 
-Không nên biến mọi yêu cầu nghiệp vụ thành bound kiểu. Một điều kiện như “khách hàng đã xác minh” thường là điều kiện giá trị hoặc quyền ở runtime, không phải thuộc tính của kiểu Customer nói chung.
+Not every business requirement should be turned into a type bound. A condition like "verified customer" is usually a runtime value or permission check, not a property of the Customer type in general.
 
-## 6. Wildcard và kiểu biến thiên trong Java
+## 6. Wildcards and Variance in Java
 
-### 6.1. Wildcard là gì?
+### 6.1. What Is a Wildcard?
 
-Wildcard (?) biểu diễn một kiểu chưa biết trong một vị trí sử dụng generic. Nó thường được dùng để viết API linh hoạt hơn mà không cần đặt tên tham số kiểu.
+A wildcard (`?`) represents an unknown type at a generic usage site. It is often used to write more flexible APIs without naming a type parameter.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<?> values;
 ~~~
 
-List<?> là danh sách của một kiểu phần tử chưa biết. Có thể đọc phần tử dưới dạng Object, nhưng không thể thêm một giá trị tùy ý ngoài null vì compiler không biết kiểu thực tế của danh sách.
+List<?> is a list of an unknown element type. Elements can be read as Object, but an arbitrary value other than null cannot be added because the compiler does not know the list's actual type.
 
-### 6.2. Upper-bounded wildcard
+### 6.2. Upper-Bounded Wildcards
 
 ~~~java
 List<? extends Number> numbers;
 ~~~
 
-Kiểu phần tử của danh sách là một kiểu con nào đó của Number. Có thể đọc phần tử như Number:
+The element type of the list is some subtype of Number. Elements can be read as Number:
 
 ~~~java
 Number value = numbers.get(0);
 ~~~
 
-Nhưng không thể thêm một Integer tùy ý, vì danh sách thực tế có thể là List<Double>.
+However, an arbitrary Integer cannot be added because the actual list might be List<Double>.
 
-### 6.3. Lower-bounded wildcard
+### 6.3. Lower-Bounded Wildcards
 
 ~~~java
 List<? super Integer> destinations;
 ~~~
 
-Kiểu phần tử là Integer hoặc một kiểu cha của Integer, chẳng hạn Number hoặc Object. Có thể thêm Integer:
+The element type is Integer or a supertype of Integer, such as Number or Object. An Integer can be added:
 
 ~~~java
 destinations.add(10);
 ~~~
 
-Khi đọc, kiểu an toàn chung chỉ là Object vì danh sách có thể được khai báo với kiểu phần tử là Object.
+When reading, the only general safe type is Object because the list could have been declared with element type Object.
 
-### 6.4. Quy tắc PECS
+### 6.4. The PECS Rule
 
-Một quy tắc ghi nhớ thường dùng là PECS:
+A commonly used mnemonic is PECS:
 
-- **Producer Extends:** nếu cấu trúc chủ yếu cung cấp giá trị để đọc, dùng extends.
-- **Consumer Super:** nếu cấu trúc chủ yếu nhận giá trị để ghi, dùng super.
+- **Producer Extends:** if the structure mainly supplies values to read, use extends.
+- **Consumer Super:** if the structure mainly receives values to write, use super.
 
-Ví dụ:
+Example:
 
 ~~~java
 public static double sum(List<? extends Number> values) {
@@ -500,36 +500,36 @@ public static void addDefaults(
 }
 ~~~
 
-PECS là hướng dẫn thiết kế API, không phải quy tắc thay thế cho việc hiểu kiểu thực tế. Với API vừa đọc vừa ghi, cần cân nhắc dùng tham số kiểu có tên hoặc tách thành các phương thức riêng.
+PECS is an API design guideline, not a substitute for understanding actual types. For APIs that both read and write, consider using a named type parameter or splitting into separate methods.
 
-### 6.5. Invariance của generic trong Java
+### 6.5. Invariance of Generics in Java
 
-Trong Java, dù Integer là kiểu con của Number, List<Integer> không phải kiểu con của List<Number>.
+In Java, even though Integer is a subtype of Number, List<Integer> is not a subtype of List<Number>.
 
 ~~~java
 List<Integer> integers = new ArrayList<>();
-// List<Number> numbers = integers; // không hợp lệ
+// List<Number> numbers = integers; // invalid
 ~~~
 
-Nếu phép gán đó được cho phép, người nhận có thể thêm Double vào danh sách ban đầu chỉ chứa Integer. Vì vậy, generic class trong Java là invariant theo tham số kiểu, trừ khi wildcard được dùng để mô tả quan hệ đọc/ghi phù hợp.
+If that assignment were allowed, the recipient could add a Double into a list originally containing only Integers. Thus, generic classes in Java are invariant in their type parameters unless wildcards are used to express appropriate read/write relationships.
 
-### 6.6. Variance nói chung
+### 6.6. Variance in General
 
-Trong hệ kiểu, variance mô tả cách quan hệ subtype giữa các kiểu đối số ảnh hưởng đến quan hệ subtype giữa các kiểu generic.
+In type systems, variance describes how subtype relationships between type arguments affect subtype relationships between generic types.
 
-| Loại | Ý nghĩa | Mô tả khái quát |
+| Kind | Meaning | General Description |
 |---|---|---|
-| Covariance | Giữ cùng chiều quan hệ subtype | Nếu A là subtype của B, Container<A> có thể là subtype của Container<B> |
-| Contravariance | Đảo chiều quan hệ subtype | Nếu A là subtype của B, Consumer<B> có thể là subtype của Consumer<A> |
-| Invariance | Không suy ra quan hệ subtype | Container<A> và Container<B> không thay thế trực tiếp cho nhau |
+| Covariance | Preserves subtype direction | If A is a subtype of B, Container<A> can be a subtype of Container<B> |
+| Contravariance | Reverses subtype direction | If A is a subtype of B, Consumer<B> can be a subtype of Consumer<A> |
+| Invariance | No subtype relation inferred | Container<A> and Container<B> are not directly substitutable |
 
-Java thể hiện variance chủ yếu qua wildcard ở vị trí sử dụng. Một số ngôn ngữ khác cho phép khai báo variance ngay trên tham số kiểu của lớp hoặc interface.
+Java expresses variance mainly through use-site wildcards. Some other languages allow declaring variance directly on the class or interface type parameter.
 
-## 7. Generic và hệ kiểu của DSL
+## 7. Generics and the DSL Type System
 
-### 7.1. Tham số hóa kiểu miền
+### 7.1. Parameterizing Domain Types
 
-Một DSL có thể định nghĩa kiểu collection tổng quát:
+A DSL can define general collection types:
 
 ~~~text
 List<T>
@@ -538,7 +538,7 @@ Map<K, V>
 Optional<T>
 ~~~
 
-Những kiểu này có thể dùng với kiểu miền:
+These types can be used with domain types:
 
 ~~~text
 List<Order>
@@ -546,19 +546,19 @@ Map<CustomerId, Customer>
 Optional<Payment>
 ~~~
 
-Type checker cần biết số lượng tham số kiểu, vị trí của chúng và những ràng buộc áp dụng.
+The type checker must know the number of type parameters, their positions, and applicable constraints.
 
-### 7.2. Generic expression
+### 7.2. Generic Expressions
 
-Một node biểu thức có thể giữ kiểu kết quả:
+An expression node can carry its result type:
 
 ~~~text
 Expression<T>
 ~~~
 
-Literal số nguyên có kiểu Expression<Integer>; tham chiếu đến khách hàng có kiểu Expression<Customer>. Một node so sánh có thể nhận hai biểu thức tương thích và trả về Expression<Boolean>.
+An integer literal has type Expression<Integer>; a customer reference has type Expression<Customer>. A comparison node can take two compatible expressions and return Expression<Boolean>.
 
-Ví dụ:
+Example:
 
 ~~~text
 greaterThan<T>(
@@ -567,11 +567,11 @@ greaterThan<T>(
 ): Expression<Boolean>
 ~~~
 
-Hàm này yêu cầu hai vế có cùng kiểu T. Nếu DSL cho phép so sánh khác kiểu, cần một quy tắc chuyển đổi hoặc quan hệ kiểu rõ ràng.
+This function requires both sides to have the same type T. If the DSL allows comparing different types, a clear conversion rule or type relationship is needed.
 
-### 7.3. Generic function trong rule engine
+### 7.3. Generic Functions in a Rule Engine
 
-Một rule engine có thể định nghĩa hàm chuyển đổi tổng quát:
+A rule engine can define general transformation functions:
 
 ~~~text
 map<T, R>(
@@ -580,34 +580,34 @@ map<T, R>(
 ): List<R>
 ~~~
 
-Khi áp dụng:
+When applied:
 
 ~~~text
 map<Order, Money>(orders, order -> order.total)
 ~~~
 
-Kết quả là List<Money>. Nếu type inference đủ khả năng, người dùng có thể bỏ các đối số kiểu tường minh.
+The result is List<Money>. If type inference is capable enough, users can omit the explicit type arguments.
 
-### 7.4. Generic cho kết quả và lỗi
+### 7.4. Generics for Results and Errors
 
-Một DSL gọi dịch vụ có thể cần biểu diễn thành công hoặc thất bại:
+A DSL calling services may need to represent success or failure:
 
 ~~~text
 Result<T, E>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 Result<Customer, LookupError>
 Result<Payment, PaymentError>
 ~~~
 
-Kiểu này giữ được kiểu dữ liệu thành công và kiểu lỗi. Nó cũng giúp người viết biết phải xử lý cả hai nhánh thay vì dùng một giá trị null không rõ nguyên nhân.
+This type preserves both the success data type and the error type. It also makes the author aware of handling both branches instead of relying on an unexplained null value.
 
-### 7.5. Generic cho schema và AST node
+### 7.5. Generics for Schemas and AST Nodes
 
-Trong implementation của DSL, generic có thể giúp giữ kiểu dữ liệu của node:
+In the DSL implementation, generics can help retain node data types:
 
 ~~~java
 public interface Expression<T> {
@@ -615,7 +615,7 @@ public interface Expression<T> {
 }
 ~~~
 
-Một literal:
+A literal:
 
 ~~~java
 public final class LiteralExpression<T> implements Expression<T> {
@@ -632,144 +632,144 @@ public final class LiteralExpression<T> implements Expression<T> {
 }
 ~~~
 
-Expression<Integer> có thể được dùng ở nơi cần biểu thức số nguyên; Expression<Boolean> có thể được dùng làm điều kiện. Thiết kế này đưa một phần bảo đảm kiểu vào cấu trúc AST và giảm ép kiểu trong interpreter.
+Expression<Integer> can be used where an integer expression is required; Expression<Boolean> can be used as a condition. This design puts some type guarantees into the AST structure and reduces casts in the interpreter.
 
-Tuy nhiên, khi AST được tạo động từ văn bản, parser vẫn cần semantic analyzer để xác định kiểu. Generic trong Java source code không tự động chứng minh rằng nội dung DSL của người dùng hợp lệ.
+However, when the AST is constructed dynamically from text, the parser still needs a semantic analyzer to determine types. Generics in Java source code do not automatically prove that the user's DSL content is valid.
 
-## 8. Suy luận kiểu (type inference)
+## 8. Type Inference
 
-### 8.1. Khái niệm
+### 8.1. Concept
 
-Suy luận kiểu là quá trình hệ thống tự xác định đối số kiểu dựa trên ngữ cảnh, đối số hàm, kiểu biểu thức hoặc ràng buộc.
+Type inference is the process where the system automatically determines type arguments based on context, function arguments, expression types, or constraints.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 List<String> names = List.of("Lan", "Minh");
 ~~~
 
-Trình biên dịch có thể suy luận kiểu phần tử là String từ ngữ cảnh đích.
+The compiler can infer the element type is String from the target context.
 
-Một lời gọi generic method:
+A generic method call:
 
 ~~~java
 String firstName = first(names);
 ~~~
 
-Compiler có thể suy ra T là String.
+The compiler can infer T is String.
 
-### 8.2. Suy luận từ đối số
+### 8.2. Inference from Arguments
 
-Với hàm:
+With the function:
 
 ~~~text
 function identity<T>(value: T): T
 ~~~
 
-Khi gọi:
+When called:
 
 ~~~text
 identity("hello")
 ~~~
 
-Type checker suy luận T là String từ kiểu của đối số.
+The type checker infers T is String from the argument's type.
 
-### 8.3. Suy luận từ nhiều đối số
+### 8.3. Inference from Multiple Arguments
 
-Với hàm:
+With the function:
 
 ~~~text
 function choose<T>(left: T, right: T): T
 ~~~
 
-Nếu một đối số là Integer và một đối số là Decimal, hệ kiểu phải xác định có kiểu chung nào phù hợp hay không. Tùy quy tắc, nó có thể suy ra Number, Decimal hoặc từ chối vì không có phép chuyển đổi ngầm được cho phép.
+If one argument is Integer and the other is Decimal, the type system must determine whether a suitable common type exists. Depending on rules, it may infer Number, Decimal, or reject because no implicit conversion is allowed.
 
-Suy luận kiểu không nên tự động chuyển đổi dữ liệu theo cách làm mất độ chính xác hoặc thay đổi ý nghĩa miền.
+Type inference should not automatically convert data in a way that loses precision or changes domain meaning.
 
-### 8.4. Suy luận từ kiểu trả về và ngữ cảnh
+### 8.4. Inference from Return Type and Context
 
-Một số hệ kiểu dùng cả kiểu đích để suy luận tham số generic. Ví dụ:
+Some type systems also use the target type to infer generic parameters. For example:
 
 ~~~text
 let result: List<Customer> = emptyList()
 ~~~
 
-Ngữ cảnh cho biết kiểu phần tử cần là Customer dù lời gọi không có đối số cung cấp thông tin đó.
+Context indicates the element type needs to be Customer even though the call has no arguments providing that information.
 
-Nếu có nhiều nghiệm thỏa mãn, hệ kiểu cần quy tắc chọn rõ hoặc yêu cầu người dùng ghi kiểu tường minh.
+If multiple solutions satisfy the constraints, the type system needs a clear selection rule or requires the user to write explicit types.
 
-### 8.5. Khi nào cần ghi kiểu tường minh?
+### 8.5. When Are Explicit Types Needed?
 
-Ghi kiểu tường minh hữu ích khi:
+Explicit types are useful when:
 
-- Suy luận không đủ thông tin.
-- Có nhiều kiểu chung có thể chọn.
-- Muốn làm rõ ý định cho người đọc.
-- Cần chọn một overload hoặc nhánh generic cụ thể.
-- Một phép chuyển đổi có thể gây mất dữ liệu.
+- Inference lacks sufficient information.
+- Multiple common types could be chosen.
+- Clarifying intent for readers.
+- Selecting a specific overload or generic branch.
+- A conversion could cause data loss.
 
-DSL nên hỗ trợ cả suy luận và cách ghi kiểu rõ ràng ở những vị trí quan trọng.
+A DSL should support both inference and explicit type annotations at important positions.
 
-## 9. Giới hạn và khó khăn của generic
+## 9. Limitations and Challenges of Generics
 
-### 9.1. Độ phức tạp của chữ ký
+### 9.1. Signature Complexity
 
-Một chữ ký có nhiều tham số và bound có thể khó đọc:
+A signature with many parameters and bounds can be hard to read:
 
 ~~~java
 <T extends Comparable<? super T>, R extends Serializable>
 Map<R, List<T>> transform(...)
 ~~~
 
-Generic giúp diễn đạt quan hệ kiểu chính xác nhưng cũng có thể làm API khó hiểu. Nên dùng tên tham số có ý nghĩa, tách phương thức phức tạp và tránh thêm bound không cần thiết.
+Generics express type relationships accurately but can also make APIs hard to understand. Use meaningful parameter names, split complex methods, and avoid adding unnecessary bounds.
 
-### 9.2. Suy luận kiểu có thể mơ hồ
+### 9.2. Ambiguous Type Inference
 
-Khi có nhiều overload, nhiều bound hoặc kiểu chung phức tạp, compiler có thể không suy luận được. Người dùng phải ghi kiểu tường minh hoặc thay đổi cách biểu diễn.
+When there are multiple overloads, multiple bounds, or complex common types, the compiler may fail to infer. Users must write explicit types or change how the expression is written.
 
-DSL cần thông báo lỗi nêu rõ tham số kiểu nào chưa xác định và các ràng buộc nào mâu thuẫn.
+The DSL needs error messages clearly stating which type parameter is undetermined and which constraints conflict.
 
-### 9.3. Tương thích với kiểu động
+### 9.3. Compatibility with Dynamic Types
 
-Một số DSL cho phép biến có kiểu xác định ở runtime hoặc dữ liệu không có schema cố định. Khi đó, generic tĩnh có thể khó áp dụng hoàn toàn.
+Some DSLs allow variables whose types are determined at runtime or data without a fixed schema. In such cases, static generics can be hard to apply fully.
 
-Có thể dùng kiểu động ở ranh giới nhập dữ liệu, sau đó xác thực và chuyển sang kiểu đã biết trước khi thực hiện phép toán miền.
+Dynamic types can be used at data ingestion boundaries, then validated and converted to known types before executing domain operations.
 
-### 9.4. Chi phí cho compiler và type checker
+### 9.4. Overhead for Compiler and Type Checker
 
-Generic làm tăng công việc của bộ phân tích kiểu: thay thế tham số, giải ràng buộc, suy luận, kiểm tra subtype và phát hiện đệ quy kiểu.
+Generics increase the work of the type analyzer: substituting parameters, solving constraints, inferring, checking subtypes, and detecting type recursion.
 
-Với DSL nhỏ, hệ thống có thể chỉ cần generic đơn giản và số lượng bound hạn chế. Những tính năng nâng cao nên được thêm khi có nhu cầu thực tế và công cụ chẩn đoán phù hợp.
+For a small DSL, the system may only need simple generics and a limited number of bounds. Advanced features should be added only when real needs and adequate diagnostics exist.
 
-### 9.5. Erasure trong Java
+### 9.5. Type Erasure in Java
 
-Java sử dụng type erasure cho generic. Thông tin tham số kiểu chủ yếu được kiểm tra ở thời điểm biên dịch và bị xóa hoặc thay thế bằng bound trong bytecode.
+Java uses type erasure for generics. Type parameter information is mainly checked at compile time and erased or replaced by bounds in bytecode.
 
-Ví dụ, List<String> và List<Integer> đều dùng cùng lớp runtime List. Vì vậy:
+For example, List<String> and List<Integer> both use the same runtime class List. Therefore:
 
 ~~~java
 List<String> names = new ArrayList<>();
 List<Integer> scores = new ArrayList<>();
 ~~~
 
-Ở runtime, không thể dùng phép kiểm tra thông thường như:
+At runtime, normal checks cannot be used like:
 
 ~~~java
 // if (value instanceof List<String>) { ... }
 ~~~
 
-vì tham số kiểu không được giữ đầy đủ để kiểm tra theo cách đó.
+because type arguments are not fully retained for checking in that way.
 
-Erasure giúp duy trì khả năng tương thích với mã Java cũ nhưng đặt ra một số giới hạn:
+Erasure maintains compatibility with older Java code but imposes several limitations:
 
-- Không thể tạo trực tiếp một đối tượng T bằng new T().
-- Không thể tạo mảng có thành phần T một cách tổng quát.
-- Không thể overload chỉ dựa trên List<String> và List<Integer> vì chữ ký sau erasure trùng nhau.
-- Không thể kiểm tra instanceof với kiểu tham số hóa cụ thể như List<String>.
+- Cannot directly instantiate an object of T using `new T()`.
+- Cannot generically create an array of element type T.
+- Cannot overload solely based on List<String> and List<Integer> because their erased signatures collide.
+- Cannot check `instanceof` against a concrete parameterized type like List<String>.
 
-### 9.6. Raw type và unchecked operation
+### 9.6. Raw Types and Unchecked Operations
 
-Java vẫn cho phép dùng raw type để tương thích với mã cũ:
+Java still permits raw types for compatibility with legacy code:
 
 ~~~java
 List values = new ArrayList();
@@ -777,97 +777,97 @@ values.add("hello");
 values.add(42);
 ~~~
 
-Raw type bỏ qua thông tin kiểu. Khi lấy phần tử, người gọi có thể phải ép kiểu và có nguy cơ lỗi runtime. Compiler thường phát cảnh báo unchecked để chỉ ra rằng bảo đảm kiểu đã bị suy yếu.
+Raw types discard type information. When retrieving elements, callers may have to cast and risk runtime errors. The compiler typically emits unchecked warnings to indicate that type guarantees have been weakened.
 
-Trong mã mới, nên dùng generic type đầy đủ và xử lý cảnh báo unchecked tại ranh giới có kiểm soát.
+In new code, full generic types should be used and unchecked warnings handled at controlled boundaries.
 
-### 9.7. Generic và primitive type trong Java
+### 9.7. Generics and Primitive Types in Java
 
-Java generic dùng kiểu tham chiếu, vì vậy không thể viết trực tiếp List<int>. Cần dùng wrapper như Integer, Long hoặc Double.
+Java generics use reference types, so `List<int>` cannot be written directly. Wrappers such as Integer, Long, or Double must be used.
 
 ~~~java
 List<Integer> scores = new ArrayList<>();
 ~~~
 
-Việc boxing và unboxing có thể tạo thêm chi phí hoặc gây NullPointerException khi unbox một giá trị null. Với dữ liệu số lượng lớn, có thể cân nhắc cấu trúc chuyên biệt cho primitive nếu hiệu năng yêu cầu.
+Boxing and unboxing can incur overhead or cause `NullPointerException` when unboxing a null value. For large datasets, specialized primitive collections can be considered if performance requires it.
 
-## 10. Reified generic và erased generic
+## 10. Reified Generics and Erased Generics
 
-### 10.1. Erased generic
+### 10.1. Erased Generics
 
-Với erased generic, thông tin kiểu tham số không còn đầy đủ ở runtime. Java là ví dụ phổ biến.
+With erased generics, type parameter information is not fully retained at runtime. Java is a common example.
 
-Ưu điểm:
+Advantages:
 
-- Tương thích với mô hình runtime cũ.
-- Không cần tạo một lớp runtime riêng cho mọi đối số kiểu.
-- Giảm một phần chi phí triển khai generic ở runtime.
+- Compatible with older runtime models.
+- No need to generate a separate runtime class for every type argument.
+- Reduces some runtime generic implementation overhead.
 
-Giới hạn là runtime không thể kiểm tra trực tiếp mọi tham số kiểu và một số thao tác cần type token hoặc metadata bổ sung.
+The limitation is that the runtime cannot directly inspect every type argument, and some operations require type tokens or extra metadata.
 
-### 10.2. Reified generic
+### 10.2. Reified Generics
 
-Với reified generic, thông tin kiểu tham số được giữ ở runtime ở mức độ mà ngôn ngữ quy định. Điều này có thể hỗ trợ kiểm tra kiểu hoặc thao tác runtime theo đối số kiểu.
+With reified generics, type parameter information is retained at runtime to the extent specified by the language. This can support runtime type checks or operations based on type arguments.
 
-Một số ngôn ngữ và cơ chế cụ thể hỗ trợ reification theo những cách khác nhau. Không nên giả định mọi generic language đều giữ toàn bộ thông tin kiểu ở runtime.
+Different languages and mechanisms support reification in different ways. Do not assume every language with generics retains full type information at runtime.
 
-### 10.3. Type token và metadata
+### 10.3. Type Tokens and Metadata
 
-Trong Java, khi cần giữ thông tin kiểu tham số ở runtime, có thể dùng một đối tượng đại diện kiểu như Type hoặc một lớp token chuyên dụng. Một số thư viện dùng anonymous subclass để nắm generic type trong metadata.
+In Java, when type parameter information is needed at runtime, an object representing the type such as Type or a dedicated token class can be used. Some libraries use an anonymous subclass to capture generic type metadata.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 TypeToken<List<String>> token = new TypeToken<>() {};
 ~~~
 
-Đây là kỹ thuật của thư viện, không phải tính năng làm thay đổi type erasure của Java. Nó chỉ cung cấp metadata kiểu mà thư viện có thể đọc.
+This is a library technique, not a feature that changes Java's type erasure. It simply provides type metadata that libraries can read.
 
-## 11. Generic, subtype và nguyên tắc thay thế
+## 11. Generics, Subtyping, and the Substitution Principle
 
-### 11.1. Quan hệ subtype
+### 11.1. Subtype Relationships
 
-Nếu Dog là subtype của Animal, một đối tượng Dog có thể được dùng ở nơi cần Animal:
+If Dog is a subtype of Animal, a Dog object can be used where Animal is required:
 
 ~~~java
 Animal pet = new Dog();
 ~~~
 
-Nhưng với generic invariant trong Java:
+However, with invariant generics in Java:
 
 ~~~java
 List<Dog> dogs = new ArrayList<>();
-// List<Animal> animals = dogs; // không hợp lệ
+// List<Animal> animals = dogs; // invalid
 ~~~
 
-Nếu được phép, người nhận có thể thêm Cat vào danh sách chỉ dành cho Dog. Điều đó phá vỡ tính an toàn kiểu.
+If allowed, the recipient could add a Cat to a list meant only for Dogs. That breaks type safety.
 
-### 11.2. Producer và consumer
+### 11.2. Producers and Consumers
 
-Một generic type có thể sản xuất giá trị T để người dùng đọc, tiêu thụ giá trị T để người dùng ghi, hoặc làm cả hai.
+A generic type can produce T values for users to read, consume T values for users to write, or do both.
 
-- Producer chỉ trả dữ liệu T thường có thể dùng covariance.
-- Consumer chỉ nhận dữ liệu T thường có thể dùng contravariance.
-- Thành phần vừa đọc vừa ghi thường cần invariance hoặc một thiết kế API khác.
+- Producers that only return T data can usually use covariance.
+- Consumers that only accept T data can usually use contravariance.
+- Components that both read and write usually require invariance or a different API design.
 
-Trong Java, wildcard giúp mô tả các vị trí này:
+In Java, wildcards help describe these positions:
 
 ~~~java
 void readAnimals(List<? extends Animal> source)
 void addDogs(List<? super Dog> destination)
 ~~~
 
-### 11.3. Variance declaration ở các ngôn ngữ khác
+### 11.3. Variance Declarations in Other Languages
 
-Một số ngôn ngữ cho phép khai báo variance ngay trên tham số kiểu của interface hoặc lớp. Ví dụ, một interface chỉ sản xuất T có thể được khai báo covariant.
+Some languages allow declaring variance directly on an interface or class type parameter. For instance, an interface that only produces T can be declared covariant.
 
-Khi thiết kế DSL, cần quyết định variance ở vị trí khai báo hay vị trí sử dụng. Cách khai báo variance có thể làm API gọn hơn, nhưng type checker phải bảo đảm tham số kiểu chỉ được dùng ở những vị trí phù hợp.
+When designing a DSL, decide between declaration-site or use-site variance. Declaration-site variance can make APIs cleaner, but the type checker must ensure type parameters are used only in valid positions.
 
-## 12. Generic trong mô hình và API của DSL
+## 12. Generics in DSL Models and APIs
 
-### 12.1. Collection type
+### 12.1. Collection Types
 
-DSL thường cần các kiểu collection:
+DSLs often need collection types:
 
 ~~~text
 List<T>
@@ -876,30 +876,30 @@ Map<K, V>
 Sequence<T>
 ~~~
 
-Mỗi kiểu cần định nghĩa:
+Each type must define:
 
-- Số lượng và vai trò tham số kiểu.
-- Thứ tự phần tử có được giữ không.
-- Phần tử trùng lặp có được phép không.
-- Kiểu khóa có yêu cầu hash hoặc equality không.
-- Các phép toán có làm thay đổi collection không.
+- Number and role of type parameters.
+- Whether element ordering is preserved.
+- Whether duplicate elements are permitted.
+- Whether key types require hashing or equality.
+- Whether operations mutate the collection.
 
-Không nên chỉ đặt tên generic mà không định nghĩa ngữ nghĩa collection.
+Do not merely name a generic without defining collection semantics.
 
-### 12.2. Optional và Result
+### 12.2. Optional and Result
 
-Một kiểu Optional<T> biểu diễn giá trị có thể vắng mặt. Result<T, E> biểu diễn kết quả có thể thành công hoặc thất bại.
+An Optional<T> type represents a value that may be absent. Result<T, E> represents a result that can succeed or fail.
 
 ~~~text
 Optional<Customer>
 Result<Payment, PaymentError>
 ~~~
 
-Các kiểu này làm rõ những khả năng trong hợp đồng API. Chúng giúp tránh dùng null cho nhiều ý nghĩa khác nhau như “không có dữ liệu”, “không tìm thấy” và “lỗi xử lý”.
+These types clarify possibilities in API contracts. They avoid using null for multiple distinct meanings such as "no data," "not found," and "processing error."
 
-### 12.3. Function type
+### 12.3. Function Types
 
-Một DSL có thể biểu diễn kiểu hàm:
+A DSL can represent function types:
 
 ~~~text
 Function<T, R>
@@ -907,13 +907,13 @@ Predicate<T>
 Comparator<T>
 ~~~
 
-Function<T, R> nhận T và trả R; Predicate<T> nhận T và trả Boolean; Comparator<T> so sánh hai giá trị T theo một quy tắc.
+Function<T, R> takes T and returns R; Predicate<T> takes T and returns Boolean; Comparator<T> compares two T values according to a rule.
 
-Những kiểu hàm này hỗ trợ higher-order function như map, filter và sort.
+These function types support higher-order functions such as map, filter, and sort.
 
-### 12.4. Generic type cho biểu thức
+### 12.4. Generic Types for Expressions
 
-Khi DSL có type-safe AST, Expression<T> mô tả một biểu thức tạo ra giá trị kiểu T.
+When a DSL has a type-safe AST, Expression<T> describes an expression producing a value of type T.
 
 ~~~text
 Expression<Integer>
@@ -921,13 +921,13 @@ Expression<Money>
 Expression<Boolean>
 ~~~
 
-Một toán tử số học có thể nhận Expression<Number> theo quy tắc kiểu được DSL định nghĩa. Một điều kiện trong rule engine thường yêu cầu Expression<Boolean>.
+An arithmetic operator can accept Expression<Number> according to typing rules defined by the DSL. A condition in a rule engine typically requires Expression<Boolean>.
 
-Type checker có thể phát hiện việc dùng Expression<Money> ở vị trí cần Boolean trước khi thực thi.
+The type checker can detect using Expression<Money> in a position requiring Boolean before execution.
 
-### 12.5. Generic cho adapter và provider
+### 12.5. Generics for Adapters and Providers
 
-Một adapter có thể được định nghĩa theo kiểu dữ liệu đầu vào và đầu ra:
+An adapter can be defined in terms of input and output data types:
 
 ~~~text
 Adapter<Request, Response>
@@ -935,102 +935,102 @@ Converter<Source, Target>
 Repository<Entity, Id>
 ~~~
 
-Điều này giúp các module khác nhau triển khai cùng một hợp đồng mà vẫn giữ kiểu miền cụ thể.
+This allows different modules to implement the same contract while preserving concrete domain types.
 
-### 12.6. Generic và schema động
+### 12.6. Generics and Dynamic Schemas
 
-Nếu DSL hỗ trợ schema được tải từ bên ngoài, type parameter có thể được xác định khi biên dịch hoặc khi nạp schema. Cần quyết định:
+If the DSL supports externally loaded schemas, type parameters may be determined at compile time or when loading the schema. Decisions needed:
 
-- Kiểu có được cố định trong mỗi chương trình không?
-- Schema có thể thay đổi giữa hai lần thực thi không?
-- Chương trình đã biên dịch có cần kiểm tra lại khi schema thay đổi không?
-- Tham số kiểu được lưu trong tài liệu hay chỉ tồn tại trong bộ nhớ?
+- Are types fixed per program?
+- Can the schema change between two executions?
+- Do compiled programs need re-checking when the schema changes?
+- Are type arguments stored in documents or only in memory?
 
-Nếu kiểu phụ thuộc vào schema động, runtime cần có cách xác thực rằng schema thực tế vẫn phù hợp với kiểu mà chương trình đã được kiểm tra.
+If types depend on dynamic schemas, the runtime needs a way to verify that the actual schema still matches the types the program was checked against.
 
-## 13. Type inference và generic trong compiler của DSL
+## 13. Type Inference and Generics in a DSL Compiler
 
-### 13.1. Các bước khái quát
+### 13.1. General Steps
 
-Một type checker có hỗ trợ generic thường cần:
+A type checker supporting generics typically needs to:
 
-1. Thu thập tham số kiểu và bound từ khai báo.
-2. Phân tích kiểu của các đối số thực tế.
-3. Tạo ràng buộc giữa tham số kiểu và kiểu đã biết.
-4. Giải các ràng buộc để tìm kiểu phù hợp.
-5. Kiểm tra bound và quan hệ subtype.
-6. Thay tham số kiểu bằng nghiệm trong kiểu kết quả.
-7. Báo lỗi nếu không có nghiệm hoặc có nhiều nghiệm không thể phân giải.
+1. Collect type parameters and bounds from declarations.
+2. Analyze types of actual arguments.
+3. Generate constraints between type parameters and known types.
+4. Solve constraints to find suitable types.
+5. Check bounds and subtype relationships.
+6. Substitute type parameters with solutions in the result type.
+7. Report errors if no solution exists or multiple unresolvable solutions exist.
 
-Ví dụ:
+Example:
 
 ~~~text
 function identity<T>(value: T): T
 identity(42)
 ~~~
 
-Type checker tạo ràng buộc T = Integer và suy ra kết quả Integer.
+The type checker creates constraint T = Integer and infers result Integer.
 
 ### 13.2. Unification
 
-Unification là một kỹ thuật tìm phép thay thế cho biến kiểu để làm cho hai biểu thức kiểu tương thích.
+Unification is a technique for finding substitutions for type variables to make two type expressions compatible.
 
-Ví dụ, với:
+For example, with:
 
 ~~~text
 List<T> = List<String>
 ~~~
 
-nghiệm đơn giản là T = String.
+the simple solution is T = String.
 
-Với kiểu lồng nhau:
+With nested types:
 
 ~~~text
 Map<String, List<T>> = Map<String, List<Customer>>
 ~~~
 
-hệ thống có thể suy ra T = Customer bằng cách so sánh cấu trúc tương ứng.
+the system can infer T = Customer by comparing corresponding structures.
 
-Một DSL đơn giản có thể dùng unification cơ bản. Nếu hỗ trợ subtype, variance, overload và generic đệ quy, thuật toán suy luận sẽ phức tạp hơn.
+A simple DSL can use basic unification. If it supports subtyping, variance, overloading, and recursive generics, the inference algorithm becomes more complex.
 
-### 13.3. Ràng buộc subtype
+### 13.3. Subtype Constraints
 
-Không phải lúc nào hai kiểu cũng cần bằng nhau. Một lời gọi có thể yêu cầu kiểu đối số là subtype của bound:
+Two types do not always need to be equal. A call may require an argument type to be a subtype of a bound:
 
 ~~~text
 T <: Number
 ~~~
 
-Ký hiệu này đọc là T là subtype của Number. Type checker cần giải các quan hệ subtype cùng với những ràng buộc bằng nhau hoặc chuyển đổi.
+This notation reads T is a subtype of Number. The type checker must solve subtype relationships alongside equality or conversion constraints.
 
-### 13.4. Suy luận thất bại
+### 13.4. Inference Failure
 
-Ví dụ, hàm:
+For example, the function:
 
 ~~~text
 function sameType<T>(left: T, right: T): T
 ~~~
 
-được gọi với Integer và Customer. Nếu hai kiểu không có kiểu chung được phép hoặc không có chuyển đổi hợp lệ, suy luận phải thất bại.
+is called with Integer and Customer. If the two types have no permitted common type or valid conversion, inference must fail.
 
-Thông báo tốt nên nêu:
+A good message should state:
 
-- Tham số kiểu đang được suy luận.
-- Các kiểu đã thu thập từ từng đối số.
-- Ràng buộc bị mâu thuẫn.
-- Cách sửa, chẳng hạn chuyển đổi rõ ràng hoặc dùng một kiểu chung.
+- The type parameter being inferred.
+- The types collected from each argument.
+- Conflicting constraints.
+- How to fix it, such as an explicit conversion or using a common type.
 
-### 13.5. Giới hạn suy luận để dễ hiểu
+### 13.5. Limiting Inference for Comprehensibility
 
-Suy luận càng mạnh càng có thể làm cú pháp ngắn, nhưng cũng khó giải thích lỗi. Một DSL hướng người dùng có thể giới hạn suy luận trong các trường hợp dễ dự đoán và yêu cầu khai báo kiểu rõ ở ranh giới quan trọng.
+More powerful inference can make syntax shorter, but also makes errors harder to explain. A user-oriented DSL can restrict inference to predictable cases and require explicit type declarations at important boundaries.
 
-## 14. Higher-kinded types và mức trừu tượng cao hơn
+## 14. Higher-Kinded Types and Higher Levels of Abstraction
 
-### 14.1. Type constructor
+### 14.1. Type Constructors
 
-Một generic type như List<T> có thể được xem là một type constructor: nó nhận một kiểu T và tạo ra một kiểu mới List<T>.
+A generic type such as List<T> can be viewed as a type constructor: it takes a type T and produces a new type List<T>.
 
-Tương tự:
+Similarly:
 
 ~~~text
 Optional<T>
@@ -1038,30 +1038,30 @@ Result<T, E>
 Map<K, V>
 ~~~
 
-### 14.2. Tham số hóa theo type constructor
+### 14.2. Parameterizing Over Type Constructors
 
-Trong một số hệ kiểu nâng cao, tham số có thể đại diện cho một type constructor chứ không chỉ một kiểu cụ thể. Đây là ý tưởng của higher-kinded types.
+In some advanced type systems, a parameter can represent a type constructor rather than just a concrete type. This is the idea of higher-kinded types.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Functor<F>
   map<A, B>(value: F<A>, transform: Function<A, B>): F<B>
 ~~~
 
-F là một constructor nhận một tham số kiểu. List, Optional hoặc một kiểu container khác có thể cung cấp cấu trúc phù hợp nếu đáp ứng hợp đồng.
+F is a constructor taking one type parameter. List, Optional, or another container type can provide the matching structure if it satisfies the contract.
 
-### 14.3. Khi nào cần?
+### 14.3. When Are They Needed?
 
-Higher-kinded types hỗ trợ trừu tượng hóa các thao tác chung trên nhiều loại container. Tuy nhiên, nó làm hệ kiểu và thông báo lỗi phức tạp hơn.
+Higher-kinded types help abstract common operations across multiple kinds of containers. However, they make the type system and error messages more complex.
 
-Một DSL nghiệp vụ thông thường có thể không cần tính năng này. Chỉ nên cân nhắc khi miền hoặc thư viện nền tảng thực sự có các phép toán chung trên nhiều type constructor và nhóm phát triển có khả năng duy trì công cụ tương ứng.
+An ordinary business DSL usually does not need this feature. Consider it only when the domain or foundational library genuinely has shared operations over multiple type constructors and the development team can maintain the corresponding tooling.
 
-## 15. Generic và đệ quy kiểu
+## 15. Generics and Type Recursion
 
-### 15.1. Cấu trúc đệ quy
+### 15.1. Recursive Structures
 
-Một kiểu có thể chứa các giá trị cùng kiểu hoặc kiểu generic liên quan:
+A type can contain values of the same type or a related generic type:
 
 ~~~text
 Tree<T>
@@ -1069,11 +1069,11 @@ Tree<T>
   Branch(left: Tree<T>, right: Tree<T>)
 ~~~
 
-Tree<Integer> là cây chứa số nguyên; Tree<Customer> là cây chứa khách hàng.
+Tree<Integer> is a tree holding integers; Tree<Customer> is a tree holding customers.
 
-### 15.2. Generic recursive type trong AST
+### 15.2. Generic Recursive Types in ASTs
 
-Một biểu thức có thể chứa các biểu thức con cùng kiểu:
+An expression can contain subexpressions of the same type:
 
 ~~~text
 Expression<T>
@@ -1082,11 +1082,11 @@ Expression<T>
   FunctionCall<T>
 ~~~
 
-Một node điều kiện có thể chứa biểu thức Boolean và hai nhánh có cùng kiểu kết quả T. Type checker cần bảo đảm hai nhánh tương thích.
+A conditional node can contain a Boolean expression and two branches with the same result type T. The type checker must ensure the two branches are compatible.
 
-### 15.3. Ràng buộc đệ quy
+### 15.3. Recursive Bounds
 
-Một số khai báo yêu cầu tham số kiểu tự tham chiếu qua interface:
+Some declarations require a type parameter to reference itself through an interface:
 
 ~~~java
 public interface Comparable<T> {
@@ -1094,67 +1094,67 @@ public interface Comparable<T> {
 }
 ~~~
 
-Kiểu T được so sánh với một giá trị cùng kiểu T. Đây là một dạng ràng buộc đệ quy thường gặp trong generic.
+Type T is compared against a value of the same type T. This is a common form of recursive bound in generics.
 
-Khi DSL hỗ trợ ràng buộc kiểu đệ quy, cần giới hạn thuật toán kiểm tra để tránh đệ quy vô hạn hoặc tiêu tốn tài nguyên bất thường.
+When a DSL supports recursive type bounds, the checking algorithm must be bounded to avoid infinite recursion or excessive resource consumption.
 
-## 16. Generic và hiệu năng
+## 16. Generics and Performance
 
-### 16.1. Generic không đồng nghĩa với chậm
+### 16.1. Generics Do Not Mean Slow
 
-Generic chủ yếu là cơ chế trừu tượng và kiểm tra kiểu. Chi phí runtime phụ thuộc vào ngôn ngữ, cách biên dịch và kiểu dữ liệu được dùng.
+Generics are primarily an abstraction and type-checking mechanism. Runtime cost depends on the language, compilation method, and data types used.
 
-Trong Java, type erasure có nghĩa nhiều kiểu tham số hóa dùng cùng một lớp runtime. Tuy vậy, boxing/unboxing, dispatch qua interface hoặc cấu trúc dữ liệu tổng quát vẫn có thể ảnh hưởng hiệu năng.
+In Java, type erasure means many parameterized types share a single runtime class. Still, boxing/unboxing, interface dispatch, or general-purpose data structures can affect performance.
 
-### 16.2. Specialized generic
+### 16.2. Specialized Generics
 
-Một số ngôn ngữ hoặc runtime có thể sinh mã chuyên biệt cho từng kiểu đối số, ví dụ một phiên bản cho số nguyên và một phiên bản cho số thực. Cách này có thể tránh boxing hoặc cho phép tối ưu sâu hơn, nhưng có thể làm tăng kích thước mã và thời gian biên dịch.
+Some languages or runtimes can generate specialized code for each type argument—for example, one version for integers and one for floating-point numbers. This avoids boxing and allows deeper optimization, but can increase code size and compile times.
 
-### 16.3. Chọn theo nhu cầu miền
+### 16.3. Choosing Based on Domain Needs
 
-Trong DSL xử lý dữ liệu lớn, kiểu generic có thể giúp tái sử dụng pipeline. Nếu hiệu năng trở thành vấn đề, cần đo đạc trước khi chọn specialization, primitive collection hoặc backend riêng.
+In DSLs processing large datasets, generic types enable pipeline reuse. If performance becomes an issue, measure before choosing specialization, primitive collections, or a custom backend.
 
-Không nên hy sinh tính rõ ràng của hệ kiểu chỉ dựa trên giả định rằng generic luôn tạo chi phí đáng kể.
+Do not sacrifice type-system clarity based merely on assumptions that generics always incur significant overhead.
 
-## 17. Thiết kế generic cho DSL
+## 17. Designing Generics for a DSL
 
-### 17.1. Bắt đầu từ các quan hệ kiểu thực sự cần
+### 17.1. Start from Actually Needed Type Relationships
 
-Hãy xác định những cấu trúc cần tái sử dụng và mối quan hệ kiểu mà DSL phải giữ. Ví dụ, List<T> có thể cần thiết; một hệ thống higher-kinded type đầy đủ có thể không.
+Identify which structures need reuse and which type relationships the DSL must preserve. For example, List<T> may be essential; a full higher-kinded type system may not be.
 
-### 17.2. Giới hạn số tham số
+### 17.2. Limit the Number of Parameters
 
-Nhiều tham số kiểu làm chữ ký khó đọc. Mỗi tham số nên đại diện cho một vai trò khác nhau và có tên hoặc tài liệu rõ.
+Many type parameters make signatures hard to read. Each parameter should represent a distinct role and have clear naming or documentation.
 
-### 17.3. Dùng bound có mục đích
+### 17.3. Use Bounds Purposefully
 
-Chỉ thêm bound khi thuật toán cần một khả năng cụ thể. Tránh ràng buộc kiểu quá mạnh làm loại trừ những kiểu có thể hoạt động hợp lệ.
+Add bounds only when the algorithm needs a specific capability. Avoid overly restrictive type constraints that exclude types that could work validly.
 
-### 17.4. Quy định variance
+### 17.4. Specify Variance
 
-Nếu DSL có subtype, cần xác định generic invariant, covariant hay contravariant ở đâu. Không nên để người dùng suy đoán rằng List<Dog> có thể thay cho List<Animal>.
+If the DSL has subtyping, determine where generics are invariant, covariant, or contravariant. Do not leave users guessing whether List<Dog> can substitute for List<Animal>.
 
-### 17.5. Thiết kế type inference có giới hạn
+### 17.5. Design Bounded Type Inference
 
-Suy luận nên dễ dự đoán. Khi không thể suy luận duy nhất, hệ thống cần yêu cầu ghi kiểu tường minh và giải thích ràng buộc bị thiếu.
+Inference should be predictable. When a unique type cannot be inferred, the system should require explicit typing and explain the missing constraint.
 
-### 17.6. Tích hợp với kiểu động ở ranh giới
+### 17.6. Integrate with Dynamic Types at Boundaries
 
-Dữ liệu từ JSON, API hoặc người dùng có thể chưa có kiểu tĩnh. Nên xác thực và chuyển đổi dữ liệu đó vào kiểu miền trước khi dùng trong các biểu thức generic.
+Data from JSON, APIs, or users may not yet have static types. Validate and convert such data into domain types before using it in generic expressions.
 
-### 17.7. Diagnostic theo khái niệm của DSL
+### 17.7. Diagnostics Using DSL Concepts
 
-Thay vì chỉ báo lỗi type variable T không thỏa bound, thông báo nên giải thích kiểu thực tế, kiểu mong đợi và thao tác miền đang yêu cầu.
+Instead of merely reporting that type variable T fails a bound, messages should explain the actual type, expected type, and required domain operation.
 
-### 17.8. Tài liệu hóa bằng ví dụ cụ thể
+### 17.8. Document with Concrete Examples
 
-Mỗi generic API nên có ví dụ với nhiều kiểu đối số, trường hợp suy luận, trường hợp bị từ chối và cách giải quyết.
+Every generic API should include examples with multiple type arguments, inferred cases, rejected cases, and how to resolve errors.
 
-## 18. Ví dụ tổng hợp: generic trong DSL xử lý đơn hàng
+## 18. Comprehensive Example: Generics in an Order-Processing DSL
 
-Giả sử DSL cần biểu diễn pipeline đọc đơn hàng, chuyển đổi dữ liệu và tạo kết quả.
+Suppose a DSL needs to express a pipeline for reading orders, transforming data, and producing results.
 
-### 18.1. Các kiểu cơ bản
+### 18.1. Basic Types
 
 ~~~text
 Order
@@ -1163,7 +1163,7 @@ Money
 PaymentError
 ~~~
 
-### 18.2. Các kiểu generic
+### 18.2. Generic Types
 
 ~~~text
 List<T>
@@ -1172,7 +1172,7 @@ Result<T, E>
 Function<T, R>
 ~~~
 
-### 18.3. Khai báo hàm tổng quát
+### 18.3. Generic Function Declaration
 
 ~~~text
 function map<T, R>(
@@ -1181,7 +1181,7 @@ function map<T, R>(
 ): List<R>
 ~~~
 
-### 18.4. Sử dụng
+### 18.4. Usage
 
 ~~~text
 let orders: List<Order> = loadOrders()
@@ -1190,13 +1190,13 @@ let totals: List<Money> =
     map(orders, order -> order.total)
 ~~~
 
-Từ kiểu đầu vào List<Order> và kiểu trả về của biểu thức order.total là Money, type checker suy ra:
+From the input type List<Order> and the return type Money of order.total, the type checker infers:
 
 - T = Order.
 - R = Money.
-- Kết quả là List<Money>.
+- The result is List<Money>.
 
-### 18.5. Kết quả có lỗi
+### 18.5. Fallible Results
 
 ~~~text
 function loadPayment(
@@ -1204,7 +1204,7 @@ function loadPayment(
 ): Result<Payment, PaymentError>
 ~~~
 
-Người gọi cần xử lý hai nhánh:
+The caller must handle both branches:
 
 ~~~text
 match loadPayment(order.id) {
@@ -1213,11 +1213,11 @@ match loadPayment(order.id) {
 }
 ~~~
 
-Generic giúp giữ kiểu Payment ở nhánh thành công và PaymentError ở nhánh thất bại. Cấu trúc này làm hợp đồng hàm rõ hơn một kết quả không kiểu hoặc giá trị null.
+Generics preserve Payment in the success branch and PaymentError in the failure branch. This structure makes the function contract clearer than an untyped result or null value.
 
-### 18.6. Ràng buộc kiểu
+### 18.6. Type Constraints
 
-Nếu một hàm cần sắp xếp danh sách:
+If a function needs to sort a list:
 
 ~~~text
 function sort<T where T supports Comparable<T>>(
@@ -1225,57 +1225,57 @@ function sort<T where T supports Comparable<T>>(
 ): List<T>
 ~~~
 
-Type checker chỉ chấp nhận T nếu có khả năng so sánh phù hợp. Nếu Order không có thứ tự tự nhiên, người dùng cần truyền Comparator<Order> hoặc chọn một thuộc tính sắp xếp cụ thể.
+The type checker accepts T only if it has suitable comparison capability. If Order has no natural ordering, the user must pass a Comparator<Order> or select a specific sort property.
 
-## 19. Những lỗi thường gặp khi sử dụng generic
+## 19. Common Mistakes When Using Generics
 
-### 19.1. Dùng Object thay cho kiểu tham số hóa
+### 19.1. Using Object Instead of Parameterized Types
 
-Việc dùng Object cho mọi giá trị làm mất thông tin kiểu và tăng nhu cầu ép kiểu. Nên dùng generic khi cấu trúc có thể giữ một quan hệ kiểu rõ ràng.
+Using Object for every value loses type information and increases the need for casting. Use generics when a structure can preserve a clear type relationship.
 
-### 19.2. Dùng raw type
+### 19.2. Using Raw Types
 
-Raw type bỏ qua kiểm tra generic và có thể làm lỗi xuất hiện ở runtime. Mã mới nên giữ tham số kiểu đầy đủ.
+Raw types bypass generic checking and can cause errors to appear at runtime. New code should keep full type arguments.
 
-### 19.3. Nhầm subtype với generic subtype
+### 19.3. Confusing Subtyping with Generic Subtyping
 
-Integer là subtype của Number không có nghĩa List<Integer> là subtype của List<Number> trong Java. Cần hiểu invariance và wildcard.
+Integer being a subtype of Number does not mean List<Integer> is a subtype of List<Number> in Java. Understand invariance and wildcards.
 
-### 19.4. Dùng wildcard ở mọi nơi
+### 19.4. Using Wildcards Everywhere
 
-Wildcard có thể làm chữ ký khó hiểu nếu không có nhu cầu variance thực tế. Nếu cần quan hệ giữa nhiều vị trí, một tham số kiểu có tên thường rõ hơn.
+Wildcards can make signatures hard to read when there is no actual variance need. If a relationship across multiple positions is required, a named type parameter is usually clearer.
 
-### 19.5. Ràng buộc quá mạnh
+### 19.5. Overly Strong Bounds
 
-Một hàm chỉ cần đọc giá trị nhưng yêu cầu kiểu cụ thể không cần thiết sẽ hạn chế khả năng tái sử dụng. Hãy ràng buộc theo năng lực cần dùng, không theo một lớp triển khai cụ thể nếu có thể dùng interface.
+A function that only needs to read values yet demands an unnecessary concrete type limits reusability. Bound by the required capability, not a concrete implementation class if an interface can be used.
 
-### 19.6. Suy luận kiểu mơ hồ
+### 19.6. Ambiguous Type Inference
 
-Nếu nhiều kiểu có thể thỏa mãn, không nên để compiler chọn ngầm một kiểu có thể làm mất dữ liệu. Cần yêu cầu kiểu tường minh hoặc quy tắc chuyển đổi rõ.
+If multiple types could satisfy constraints, the compiler should not implicitly pick one that could lose data. Require explicit types or clear conversion rules.
 
-### 19.7. Mong đợi generic còn đầy đủ ở runtime trong Java
+### 19.7. Expecting Full Runtime Generics in Java
 
-Type erasure làm mất thông tin tham số kiểu ở runtime. Khi cần kiểm tra hoặc deserialize kiểu generic, cần metadata hoặc type token phù hợp.
+Type erasure removes type argument information at runtime. When inspecting or deserializing generic types is needed, use appropriate metadata or type tokens.
 
-### 19.8. Dùng generic cho điều kiện giá trị
+### 19.8. Using Generics for Value Conditions
 
-Generic mô tả quan hệ giữa các kiểu, không thay thế mọi điều kiện nghiệp vụ. “Đơn hàng đã thanh toán” là trạng thái giá trị; “T triển khai Comparable” là ràng buộc kiểu. Cần đặt quy tắc ở đúng lớp.
+Generics describe relationships between types, not every business condition. "Paid order" is a value state; "T implements Comparable" is a type constraint. Place rules at the right layer.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. Tham số kiểu khác đối số kiểu như thế nào?
-2. Vì sao List<T> có thể thay thế nhiều lớp danh sách chuyên biệt?
-3. Generic method khác generic class ở điểm nào?
-4. Bound giúp type checker bảo đảm điều gì?
-5. Phân biệt upper-bounded và lower-bounded wildcard trong Java.
-6. PECS có ý nghĩa gì khi thiết kế API?
-7. Vì sao List<Integer> không thể gán cho List<Number> trong Java?
-8. Type inference sử dụng những thông tin nào để xác định tham số kiểu?
-9. Type erasure tạo ra những giới hạn gì?
-10. Khi nào DSL nên dùng generic đơn giản và khi nào cần variance hoặc higher-kinded type?
+1. How does a type parameter differ from a type argument?
+2. Why can List<T> replace many specialized list classes?
+3. How does a generic method differ from a generic class?
+4. What do bounds help the type checker guarantee?
+5. Distinguish upper-bounded and lower-bounded wildcards in Java.
+6. What does PECS mean when designing APIs?
+7. Why cannot List<Integer> be assigned to List<Number> in Java?
+8. What information does type inference use to determine type parameters?
+9. What limitations does type erasure create?
+10. When should a DSL use simple generics and when does it need variance or higher-kinded types?
 
-## Kết luận
+## Conclusion
 
-Tham số hóa và generic cho phép định nghĩa kiểu, hàm và cấu trúc dữ liệu có thể tái sử dụng với nhiều kiểu cụ thể mà vẫn giữ được quan hệ kiểu. Tham số kiểu tạo ra khuôn mẫu; đối số kiểu xác định cách sử dụng cụ thể. Bound giới hạn những kiểu được phép, type inference có thể tự suy ra kiểu, còn variance mô tả cách quan hệ subtype tương tác với generic.
+Type parameterization and generics allow types, functions, and data structures to be defined for reuse across many concrete types while preserving type relationships. Type parameters create templates; type arguments specify concrete usage. Bounds restrict permitted types, type inference can deduce types automatically, and variance describes how subtyping interacts with generics.
 
-Trong DSL, generic có thể xuất hiện ở collection, kết quả, hàm, biểu thức, AST node, repository và adapter. Mức hỗ trợ cần phù hợp với mục tiêu của ngôn ngữ. Một hệ kiểu hữu ích nên có chữ ký dễ hiểu, ràng buộc vừa đủ, suy luận dự đoán được, diagnostic rõ và quy tắc tương thích với dữ liệu động. Khi thiết kế đúng, generic giúp DSL tái sử dụng cấu trúc mà vẫn bảo vệ tính nhất quán của kiểu dữ liệu.
+In DSLs, generics can appear in collections, results, functions, expressions, AST nodes, repositories, and adapters. The level of support should match the language's goals. A useful type system should have readable signatures, just-enough bounds, predictable inference, clear diagnostics, and clear compatibility rules with dynamic data. When designed properly, generics enable DSLs to reuse structures while protecting data type consistency.

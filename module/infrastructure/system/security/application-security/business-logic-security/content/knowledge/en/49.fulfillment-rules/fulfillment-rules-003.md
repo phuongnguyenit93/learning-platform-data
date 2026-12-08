@@ -1,27 +1,27 @@
-# Fulfillment assignment — Giao nhiệm vụ thực hiện đơn hàng an toàn
+# Fulfillment assignment — Securely assigning order fulfillment tasks
 
-Giao nhiệm vụ fulfillment là quyết định ai hoặc hệ thống nào được phép thực hiện một phần công việc của đơn hàng: lấy hàng, đóng gói, bàn giao, giao hàng hoặc cung cấp dịch vụ. Một lỗi ở bước này có thể khiến hai người cùng xử lý một kiện, người không đủ điều kiện nhận hàng, đối tác khác tenant đọc thông tin người nhận hoặc nhân viên đã bị thu hồi nhiệm vụ vẫn xác nhận hoàn thành.
+Fulfillment assignment is the decision of which person or system is authorized to execute a portion of an order's work: picking, packing, handover, delivery, or service provision. A flaw at this step can allow two workers to handle the same parcel, an unqualified person to receive inventory, a cross-tenant partner to read recipient details, or a worker whose task was revoked to still confirm completion.
 
-Trong chương **Fulfillment Rules**, bảo vệ việc giao nhiệm vụ là bảo vệ một quyết định nghiệp vụ có tác dụng cấp quyền. Quyết định đó cần giữ đúng các bất biến về đối tượng, phạm vi công việc, điều kiện nhận việc và trạng thái, kể cả khi có yêu cầu đồng thời, retry, đổi người phụ trách hoặc sự cố liên dịch vụ.
+In the **Fulfillment Rules** chapter, securing assignment means protecting a business decision that grants execution authority. That decision must preserve invariants regarding objects, work scope, eligibility, and state, even under concurrent requests, retries, reassignments, or cross-service failures.
 
-## 1. Mục tiêu và mô hình sử dụng trong bài
+## 1. Objectives and model used in this lesson
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt quyền giao việc của người điều phối với quyền thực hiện của người nhận việc.
-- Xác định đơn vị công việc cần được giao độc quyền, thay vì mặc định cả đơn hàng luôn chỉ có một người xử lý.
-- Thiết kế bất biến cho người nhận, năng lực xử lý, phiên bản nhiệm vụ và quyền đã bị thu hồi.
-- Phối hợp transaction, khóa, kiểm soát phiên bản và idempotency để ngăn giao trùng.
-- Giải thích giới hạn của timeout, lease, thông báo và transaction khi công việc có tác động vật lý.
-- Kiểm thử các cách vượt điều kiện giao việc hoặc lợi dụng thay đổi người phụ trách.
+- Distinguish a dispatcher's assignment authority from an assignee's execution authority.
+- Identify the unit of work that requires exclusive assignment, rather than assuming an entire order always has a single handler.
+- Design invariants for assignees, workload capacity, task versions, and revoked permissions.
+- Coordinate transactions, locks, versioning, and idempotency to prevent duplicate assignment.
+- Explain the limits of timeouts, leases, notifications, and transactions when work has physical side effects.
+- Test ways of bypassing assignment rules or abusing assignee changes.
 
-Bài dùng ví dụ một hệ thống giao việc lấy và đóng gói hàng tại kho. Mỗi **nhiệm vụ** đã xác định rõ phạm vi được giao cho tối đa một người thực hiện đang có hiệu lực. Người điều phối có thể giao việc; nhân viên kho có thể tự nhận việc nếu chính sách cho phép.
+This lesson uses an example system that assigns warehouse picking and packing tasks. Each clearly scoped **task** is assigned to at most one active executor. Dispatchers can assign tasks; warehouse staff can self-claim tasks if policy permits.
 
-Đây là lựa chọn mô hình cho ví dụ. Nếu một công việc cần nhiều người đồng thực hiện, cần mô hình thành nhóm có vai trò, số người tối đa và người chịu trách nhiệm, hoặc tách thành các nhiệm vụ con. Không áp dụng máy móc quy tắc một người cho mọi nghiệp vụ fulfillment.
+This is a modeling choice for the example. If a job requires multiple co-executors, model it as a group with roles, maximum headcount, and an accountable lead, or split it into subtasks. Do not mechanically apply a single-assignee rule to every fulfillment workflow.
 
-## 2. Vì sao assignment là một ranh giới bảo mật?
+## 2. Why is assignment a security boundary?
 
-Giả sử backend có API sau:
+Suppose the backend exposes this API:
 
 ```http
 POST /fulfillment-tasks/task_701/assignments
@@ -37,9 +37,9 @@ Content-Type: application/json
 }
 ```
 
-Nếu backend chỉ kiểm tra người gọi đã đăng nhập rồi ánh xạ payload vào entity, người gọi có thể tự đổi phạm vi kho, bỏ qua năng lực xử lý hoặc gán nhiệm vụ của tenant khác.
+If the backend only checks that the caller is logged in and binds the payload into an entity, the caller can switch warehouse scope, bypass capacity limits, or assign tasks belonging to another tenant.
 
-Một hợp đồng lệnh hẹp hơn cho người điều phối có thể chỉ nhận:
+A narrower command contract for a dispatcher might accept only:
 
 ```json
 {
@@ -48,9 +48,9 @@ Một hợp đồng lệnh hẹp hơn cho người điều phối có thể ch�
 }
 ```
 
-Tenant, kho, phạm vi nhiệm vụ, điều kiện được giao và trạng thái mới phải lấy từ ngữ cảnh xác thực cùng dữ liệu có thẩm quyền. `assigneeId` là người nhận được đề xuất; nó vẫn phải được đối chiếu với phạm vi và chính sách của nhiệm vụ.
+Tenant, warehouse, task scope, assignment eligibility, and new state must come from the authentication context and authoritative data. `assigneeId` is the proposed recipient; it must still be checked against the task's scope and policy.
 
-Với chức năng tự nhận việc, người nhận nên được suy ra từ danh tính đã xác thực:
+For self-claiming, the assignee should be derived from the authenticated identity:
 
 ```http
 POST /fulfillment-tasks/task_701/claim
@@ -59,180 +59,180 @@ Content-Type: application/json
 { "expectedTaskVersion": 12 }
 ```
 
-Không để nhân viên tự nhận việc bằng cách gửi một `assigneeId` bất kỳ rồi mặc nhiên được hành động thay người đó.
+Do not let workers self-claim by submitting an arbitrary `assigneeId` and acting on someone else's behalf.
 
-Những tình huống lạm dụng tiêu biểu gồm:
+Typical abuse scenarios include:
 
-| Thao tác | Hậu quả nếu thiếu kiểm soát |
+| Action | Consequence if controls are missing |
 | --- | --- |
-| Đổi task ID hoặc assignee ID trong request | Giao việc của người khác hoặc cho người ngoài phạm vi |
-| Nhận công việc tại kho không được phân quyền | Tiếp cận hàng hóa, dữ liệu khách hàng hoặc chức năng nội bộ |
-| Gửi nhiều yêu cầu claim song song | Hai người cùng có bằng chứng rằng mình đã nhận một việc |
-| Giao nhiều task cùng lúc cho một nhân viên | Vượt năng lực xử lý dù từng request riêng lẻ đều hợp lệ |
-| Dùng lại assignment cũ sau khi đã bị đổi người | Tiếp tục lấy hàng hoặc xác nhận hoàn tất trái phép |
-| Để lease hết hạn rồi tự giao lại | Hai người cùng xử lý nếu người cũ đã bắt đầu làm ngoài hệ thống |
-| Giả callback của đối tác là lệnh giao việc | Chuyển người thực hiện ngoài quy trình được cho phép |
+| Changing task ID or assignee ID in request | Assigning someone else's work or assigning out-of-scope personnel |
+| Claiming work at an unauthorized warehouse | Access to inventory, customer data, or internal operations |
+| Sending parallel claim requests | Two people both obtain evidence that they claimed the same task |
+| Assigning multiple tasks to one worker simultaneously | Exceeding capacity even though each individual request looks valid |
+| Reusing an old assignment after reassignment | Continuing to pick goods or confirm completion without authorization |
+| Letting a lease expire and auto-reassigning | Two people handle the same task if the first already started offline/physically |
+| Spoofing a partner callback as an assignment command | Switching executors outside permitted workflows |
 
-## 3. Chọn đúng đơn vị cần bảo vệ
+## 3. Choosing the right unit to protect
 
-### 3.1. Đơn hàng, nhiệm vụ và lần giao việc là ba đối tượng khác nhau
+### 3.1. Order, task, and assignment are three distinct objects
 
-Một đơn hàng có thể tách thành hai kiện từ hai kho. Mỗi kiện có thể trải qua lấy hàng, đóng gói và giao hàng. Gắn duy nhất một cột `assignee_id` lên đơn hàng thường không diễn đạt đủ những quan hệ này.
+An order can split into two parcels from two warehouses. Each parcel may go through picking, packing, and delivery. Putting a single `assignee_id` column on the order usually cannot express these relationships.
 
-Có thể phân biệt:
+You can distinguish:
 
-- **Đơn hàng**: cam kết thương mại, dòng hàng và trạng thái tổng thể.
-- **Nhiệm vụ fulfillment**: một phạm vi công việc cụ thể, chẳng hạn lấy hai đơn vị SKU X tại kho A cho kiện P.
-- **Lần giao việc**: một lần cấp quyền cho một chủ thể thực hiện nhiệm vụ, có thời điểm bắt đầu, kết thúc và lý do thay đổi.
-- **Đề nghị nhận việc**: lời mời có thời hạn, nếu quy trình có bước chấp nhận; chưa chắc đã là quyền thực hiện.
+- **Order**: commercial commitment, order lines, and overall state.
+- **Fulfillment task**: a specific work scope, such as picking two units of SKU X at warehouse A for parcel P.
+- **Assignment**: a grant of authority for one principal to execute a task, with start time, end time, and reason for change.
+- **Work offer**: a time-limited invitation, if the workflow has an acceptance step; not yet execution authority.
 
-Mô hình có thể cho phép gửi nhiều đề nghị cùng lúc nhưng chỉ một người được chấp nhận nhiệm vụ. Khi đó, bất biến độc quyền phải áp vào lần giao việc có hiệu lực, không phải số thông báo đã gửi.
+A model may send multiple offers simultaneously while allowing only one person to accept the task. In that case, the exclusivity invariant must apply to the active assignment, not the number of notifications sent.
 
-### 3.2. Tách đơn không được tạo thêm quyền giao hàng
+### 3.2. Splitting an order must not create extra fulfillment capacity
 
-Nếu đơn cho phép giao 5 sản phẩm, việc tạo hai nhiệm vụ số lượng 3 và 3 sẽ tạo khả năng giao vượt. Vì vậy, ngoài độc quyền trên mỗi nhiệm vụ còn có bất biến ở cấp phân bổ:
-
-```text
-Tổng lượng còn được cam kết trong các nhiệm vụ hợp lệ
-+ lượng đã thực hiện
-<= lượng được phép fulfillment theo revision hiện hành
-```
-
-Cần định nghĩa rõ những trạng thái nhiệm vụ nào giữ phần phân bổ. Nhiệm vụ đã hủy trước khi thực hiện có thể giải phóng lượng; nhiệm vụ đang đối soát sau khi đã lấy hàng không được coi như chưa từng tồn tại.
-
-Tạo, tách hoặc gộp nhiệm vụ phải kiểm tra tổng này dưới cơ chế đồng thời phù hợp. Khóa riêng từng task không bảo vệ được tổng phân bổ của một dòng hàng chung.
-
-### 3.3. Revision fulfillment xác định “đang giao việc gì”
-
-Một đơn có thể đổi địa chỉ, số lượng, cấu hình hàng hoặc kho thực hiện. Lần giao việc phải tham chiếu phạm vi đã được xác nhận, chẳng hạn `fulfillmentRevision = 7`.
-
-Không phải mọi thay đổi ghi chú đều cần vô hiệu hóa nhiệm vụ. Chính sách cần chỉ ra thay đổi nào ảnh hưởng phạm vi hoặc điều kiện thực hiện và phải tạo revision mới. Khi có thay đổi loại đó, nhiệm vụ và assignment cũ cần được hủy, cập nhật hoặc đưa vào đối soát bằng luồng có kiểm soát.
-
-Nếu đơn hàng và task nằm ở hai dịch vụ khác nhau, một bản sao trạng thái “đơn còn hợp lệ” có thể đã cũ. Hệ thống cần xác định điểm chốt quyền thực hiện và cách xử lý hủy đến muộn; không thể mặc định một sự kiện đã được nhận là bằng chứng vĩnh viễn rằng đơn vẫn được phép giao.
-
-## 4. Các bất biến cốt lõi
-
-### 4.1. Đúng phạm vi và đúng người
-
-1. Nhiệm vụ thuộc đúng tenant, kho và revision fulfillment.
-2. Người điều phối có quyền giao đúng loại việc trong phạm vi đó.
-3. Người được giao đang hoạt động và được phép nhận việc tại kho hoặc khu vực tương ứng.
-4. Người thực hiện các bước tiếp theo phải khớp assignment hiện hành hoặc có quyền đại diện được quy định rõ.
-5. Tài khoản dịch vụ, đối tác và công cụ quản trị cũng phải đi qua chính sách tương ứng.
-
-Người mua sở hữu đơn không vì thế có quyền chọn bất kỳ nhân viên kho nào để thực hiện. Ngược lại, một nhân viên có quyền xem danh sách task không mặc nhiên có quyền giao việc cho người khác.
-
-### 4.2. Đủ điều kiện nhận và thực hiện
-
-Điều kiện có thể gồm:
-
-- Chứng nhận hoặc kỹ năng còn hiệu lực cho loại hàng.
-- Quyền vào kho, vùng giao hoặc nhóm khách hàng.
-- Ca làm việc và trạng thái sẵn sàng theo chính sách.
-- Khả năng xử lý hàng lạnh, hàng có yêu cầu đặc biệt hoặc công việc cần thiết bị.
-- Năng lực xử lý còn đủ sau khi nhận thêm nhiệm vụ.
-- Quy tắc phân tách trách nhiệm, nếu người phê duyệt không được đồng thời thực hiện.
-
-Không phải hệ thống nào cũng cần tất cả điều kiện này. Điều quan trọng là điều kiện đã được nghiệp vụ yêu cầu phải được kiểm tra tại phía máy chủ, với nguồn dữ liệu và thời điểm đánh giá rõ ràng.
-
-### 4.3. Độc quyền trên phạm vi đã chọn
-
-Trong mô hình một người của bài:
+If an order allows fulfilling 5 units, creating two tasks for quantities 3 and 3 creates the possibility of over-fulfillment. Therefore, beyond per-task exclusivity, there is an allocation-level invariant:
 
 ```text
-Với mỗi task:
-  số assignment có hiệu lực <= 1
-
-Nếu task là ASSIGNED hoặc IN_PROGRESS:
-  phải có đúng một assignment có hiệu lực
-
-Nếu task là READY, COMPLETED hoặc CANCELLED:
-  không có assignment cho phép bắt đầu thao tác mới
+Sum of committed quantities across valid tasks
++ already fulfilled quantity
+<= quantity permitted for fulfillment under current revision
 ```
 
-Một assignment đã kết thúc vẫn tồn tại trong lịch sử nhưng không còn cấp quyền. Không xóa lịch sử chỉ để làm cho truy vấn “không còn assignment trùng” trả về kết quả đẹp.
+Explicitly define which task states hold an allocation. A task cancelled before execution may release quantity; a task under reconciliation after picking must not be treated as if it never existed.
 
-### 4.4. Năng lực xử lý
+Creating, splitting, or merging tasks must check this sum under appropriate concurrency control. Locking individual tasks does not protect the total allocation of a shared order line.
 
-Nếu năng lực được đo bằng số đơn vị tải:
+### 3.3. Fulfillment revision defines "what is being assigned"
+
+An order may change address, quantity, item configuration, or fulfillment warehouse. An assignment must reference the confirmed scope, such as `fulfillmentRevision = 7`.
+
+Not every note edit needs to invalidate tasks. Policy should define which changes affect scope or execution conditions and require a new revision. When such a change occurs, old tasks and assignments must be cancelled, updated, or routed to reconciliation via a controlled flow.
+
+If orders and tasks reside in separate services, a local replica stating "order is still valid" may be stale. The system needs to define the execution-authority cutoff point and how late cancellations are handled; you cannot assume a previously received event is permanent proof the order is still shippable.
+
+## 4. Core invariants
+
+### 4.1. Right scope and right principal
+
+1. The task belongs to the right tenant, warehouse, and fulfillment revision.
+2. The dispatcher has authority to assign that task type within that scope.
+3. The assignee is active and authorized to take work in the corresponding warehouse or zone.
+4. Subsequent step executors match the current assignment or have explicitly defined delegation rights.
+5. Service accounts, partners, and admin tools must also go through corresponding policy checks.
+
+Owning an order as a buyer does not grant permission to pick which warehouse worker fulfills it. Conversely, a worker permitted to view a task list does not automatically have permission to assign tasks to others.
+
+### 4.2. Eligibility to accept and execute
+
+Conditions may include:
+
+- Active certification or skills for the item type.
+- Access rights to the warehouse, delivery zone, or customer segment.
+- Shift and availability status per policy.
+- Capability to handle cold-chain, special-handling items, or equipment-dependent tasks.
+- Sufficient remaining capacity after adding the task.
+- Segregation of duties, if an approver cannot simultaneously act as executor.
+
+Not every system needs all of these conditions. What matters is that conditions required by the business are checked server-side, with clear data sources and evaluation timing.
+
+### 4.3. Exclusivity over the selected scope
+
+In this lesson's single-assignee model:
+
+```text
+For each task:
+  active assignment count <= 1
+
+If task is ASSIGNED or IN_PROGRESS:
+  there must be exactly one active assignment
+
+If task is READY, COMPLETED, or CANCELLED:
+  no assignment permits starting new operations
+```
+
+An ended assignment remains in history but no longer grants authority. Do not delete history just to make a "no duplicate assignments" query look clean.
+
+### 4.4. Workload capacity
+
+If capacity is measured in load units:
 
 ```text
 0 <= in_use_units <= capacity_units
 ```
 
-`in_use_units` phải tính cả phần công việc giữ chỗ hoặc đang làm theo định nghĩa của hệ thống. Không dùng “số task đang hiển thị trên giao diện” làm nguồn quyết định.
+`in_use_units` must include reserved or in-progress work per system definition. Do not use "number of tasks visible on UI" as the decision source.
 
-Nếu mỗi task có tải khác nhau, giới hạn theo số task có thể sai. Công việc 10 đơn vị tải không được nhận vào chỗ trống 1 đơn vị chỉ vì đó là “một task”.
+If tasks carry different loads, limiting by task count can fail. A 10-load-unit job must not fit into 1 remaining unit just because it counts as "one task".
 
-### 4.5. Quyền gắn với lần giao hiện hành
+### 4.5. Authority bound to the current assignment generation
 
-Mỗi lần cấp hoặc thu hồi quyền cần một thế hệ quyền tăng đơn điệu, bài gọi là `assignmentEpoch`:
+Each grant or revocation needs a monotonically increasing authority generation, called `assignmentEpoch` here:
 
 ```text
-Yêu cầu thực hiện chỉ được chấp nhận nếu:
-  actor được phép hành động
-  assignmentId là assignment hiện hành
-  assignmentEpoch khớp thế hệ hiện hành
-  task ở trạng thái cho phép hành động đó
-  revision và điều kiện bắt buộc vẫn hợp lệ
+Execution request is accepted only if:
+  actor is allowed to act
+  assignmentId is the current assignment
+  assignmentEpoch matches the current generation
+  task is in a state permitting that action
+  revision and mandatory conditions remain valid
 ```
 
-Việc một request từng hợp lệ không chứng minh nó còn hợp lệ sau khi đổi người phụ trách.
+The fact that a request was once valid does not prove it remains valid after reassignment.
 
-## 5. Nguồn dữ liệu có thẩm quyền
+## 5. Authoritative data sources
 
-| Dữ liệu | Nguồn quyết định | Dữ liệu client có thể đề xuất |
+| Data | Authoritative source | What client may propose |
 | --- | --- | --- |
-| Tenant và danh tính actor | Ngữ cảnh xác thực đã kiểm tra | Không tự khai để mở rộng quyền |
-| Task, kho, loại việc, lượng phân bổ | Bản ghi task và revision fulfillment | Task ID để chỉ đối tượng mong muốn |
-| Người được giao | Hồ sơ nhân sự hoặc đối tác cùng chính sách | Assignee ID nếu actor có quyền điều phối |
-| Kỹ năng và giấy phép | Nguồn quản lý năng lực được kiểm soát | Không nhận cờ tự khai “đã đủ điều kiện” |
-| Năng lực còn lại | Dữ liệu được cập nhật có kiểm soát đồng thời | Không nhận số chỗ trống do client tính |
-| Trạng thái mới | State machine phía máy chủ | Lệnh nghiệp vụ, không phải trạng thái tùy ý |
-| Thời điểm và epoch | Đồng hồ, phiên bản do máy chủ quản lý | Thời gian client chỉ có thể là dữ liệu tham khảo |
-| Lý do đổi người | Lệnh điều phối và dấu vết kiểm toán | Nội dung lý do trong giới hạn được phép |
+| Tenant and actor identity | Verified authentication context | Cannot self-declare to expand privileges |
+| Task, warehouse, task type, allocation | Task record and fulfillment revision | Task ID to indicate intended target |
+| Assignee | Staff or partner profile plus policy | Assignee ID if actor has dispatch rights |
+| Skills and licenses | Controlled capability management source | Reject self-declared "eligible" flags |
+| Remaining capacity | Concurrency-controlled capacity data | Reject client-computed free slots |
+| New state | Server-side state machine | Business command, not arbitrary target state |
+| Timestamp and epoch | Server-managed clock and version | Client time can only be reference metadata |
+| Reassignment reason | Dispatch command and audit trail | Reason text within permitted bounds |
 
-Trạng thái “online” hoặc vị trí gần đây là tín hiệu hỗ trợ quyết định, không tự chứng minh người đó đủ quyền và đủ năng lực. Nếu dữ liệu giấy phép hoặc quyền kho có thể bị thu hồi, cần xác định có kiểm tra lại ở thời điểm bắt đầu hoặc trước hành động nhạy cảm hay không.
+"Online" status or recent location is a supporting signal, not proof that someone has authorization and capacity. If licenses or warehouse access can be revoked, determine whether re-checks are needed at start time or before sensitive actions.
 
-Không tin một callback chỉ vì có trường `assignedBySystem = true`. Nguồn gửi phải được xác minh, đồng thời loại sự kiện đó phải có quyền thay đổi đúng phần dữ liệu trong mô hình tích hợp.
+Do not trust a callback just because it carries `assignedBySystem = true`. The sender must be verified, and that event type must be authorized to mutate that exact slice of data in the integration model.
 
-## 6. State machine: giao việc khác với gửi thông báo
+## 6. State machine: assignment is not sending a notification
 
-Một state machine giản lược:
+A simplified state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> READY
-    READY --> ASSIGNED: Giao việc hợp lệ
-    ASSIGNED --> ASSIGNED: Đổi người trước khi bắt đầu
-    ASSIGNED --> READY: Thu hồi trước khi bắt đầu
-    ASSIGNED --> IN_PROGRESS: Người nhận hiện hành bắt đầu
-    IN_PROGRESS --> COMPLETED: Hoàn tất đúng phạm vi
-    READY --> CANCELLED: Hủy khi chưa thực hiện
-    ASSIGNED --> CANCELLED: Hủy an toàn trước thực hiện
-    ASSIGNED --> HOLD: Có tình trạng không chắc chắn
-    IN_PROGRESS --> HOLD: Cần đối soát hoặc bàn giao
+    READY --> ASSIGNED: Valid assignment
+    ASSIGNED --> ASSIGNED: Reassigned before start
+    ASSIGNED --> READY: Revoked before start
+    ASSIGNED --> IN_PROGRESS: Current assignee starts
+    IN_PROGRESS --> COMPLETED: Completed within scope
+    READY --> CANCELLED: Cancelled before execution
+    ASSIGNED --> CANCELLED: Safely cancelled before execution
+    ASSIGNED --> HOLD: Uncertain situation
+    IN_PROGRESS --> HOLD: Needs reconciliation or handover
 ```
 
-Trong ví dụ, chỉ assignment `ACTIVE` của task ở `ASSIGNED` hoặc `IN_PROGRESS` cấp quyền thực hiện tương ứng. Khi vào `HOLD`, hệ thống chặn thao tác thông thường cho đến khi quy trình đối soát quyết định quyền tiếp theo.
+In the example, only an `ACTIVE` assignment of a task in `ASSIGNED` or `IN_PROGRESS` grants corresponding execution authority. Upon entering `HOLD`, the system blocks regular actions until reconciliation decides next authority.
 
-| Chuyển trạng thái | Điều kiện chính |
+| State transition | Key conditions |
 | --- | --- |
-| READY → ASSIGNED | Actor được giao việc; người nhận hợp lệ; đủ tải; đúng revision |
-| ASSIGNED → IN_PROGRESS | Actor thuộc assignment hiện hành; epoch đúng; điều kiện bắt đầu còn hiệu lực |
-| ASSIGNED → ASSIGNED với người mới | Đổi người theo quyền riêng; chưa có thực hiện vật lý cần xử lý; đóng assignment cũ |
-| ASSIGNED → READY | Thu hồi quyền và giải phóng phần tải tương ứng một lần |
-| IN_PROGRESS → COMPLETED | Đủ bằng chứng và kết quả theo loại nhiệm vụ; chống hoàn tất trùng |
-| Trạng thái chưa thực hiện → CANCELLED | Việc hủy không để lại quyền thực hiện hoặc phần tải bị giữ sai |
-| Trạng thái có sự cố → HOLD | Lưu nguyên bối cảnh, chặn luồng thông thường, yêu cầu giải quyết có kiểm soát |
+| READY → ASSIGNED | Actor permitted to assign; valid assignee; sufficient capacity; matching revision |
+| ASSIGNED → IN_PROGRESS | Actor belongs to current assignment; matching epoch; start conditions still valid |
+| ASSIGNED → ASSIGNED (new assignee) | Reassigned under dedicated permission; no physical execution to resolve; close old assignment |
+| ASSIGNED → READY | Revoke authority and release corresponding capacity once |
+| IN_PROGRESS → COMPLETED | Sufficient evidence and outcome per task type; prevent duplicate completion |
+| Pre-execution state → CANCELLED | Cancellation leaves no active execution authority or wrongly held capacity |
+| Incident state → HOLD | Preserve context, block normal flows, require controlled resolution |
 
-Không mặc định cho phép đổi người trực tiếp khi task đã `IN_PROGRESS`. Nếu người cũ đã cầm hàng, thay `assignee_id` trong cơ sở dữ liệu không làm hàng tự chuyển sang người mới. Cần bàn giao, xác nhận quyền giữ hàng hoặc đối soát, rồi mới cấp quyền tiếp theo theo chính sách.
+Do not allow direct reassignment by default once a task is `IN_PROGRESS`. If the previous worker already holds the goods, changing `assignee_id` in the database does not physically transfer the goods to the new worker. Handover, custody confirmation, or reconciliation is needed before granting subsequent authority per policy.
 
-Gửi push notification, email hoặc thông báo tới thiết bị không phải là chuyển trạng thái assignment. Một thông báo có thể đến muộn, bị gửi lặp hoặc không tới; nguồn quyết định vẫn là dữ liệu hiện hành trên máy chủ.
+Sending a push notification, email, or device alert is not an assignment state transition. A notification can arrive late, duplicate, or drop; the source of truth remains current server state.
 
-## 7. Mô hình dữ liệu và ràng buộc
+## 7. Data model and constraints
 
-Có thể dùng các thực thể sau:
+You can use these entities:
 
 ```text
 FulfillmentTask
@@ -256,11 +256,11 @@ OutboxEvent
   event_id, aggregate_id, aggregate_version, event_type, payload
 ```
 
-Task có thể lưu thêm `current_assignment_id` để truy cập nhanh. Nếu vừa lưu con trỏ này vừa lưu trạng thái trên bảng assignment, phải cập nhật nhất quán trong cùng transaction và kiểm tra quan hệ đúng task; không để hai nguồn quyền mâu thuẫn nhau.
+The task can also store `current_assignment_id` for fast lookup. If you store both this pointer and status on the assignment table, update them consistently in the same transaction and verify the relationship belongs to the same task; never let two sources of authority contradict each other.
 
-### 7.1. Ràng buộc chống hai assignment ACTIVE
+### 7.1. Constraint against two ACTIVE assignments
 
-Ví dụ với cú pháp chỉ mục có điều kiện của PostgreSQL, giả định bảng assignment đã có các cột không null và khóa ngoại phù hợp:
+Example using PostgreSQL conditional index syntax, assuming the assignment table has appropriate non-null columns and foreign keys:
 
 ```sql
 CREATE UNIQUE INDEX uq_task_one_active_assignment
@@ -271,46 +271,46 @@ CREATE UNIQUE INDEX uq_task_assignment_epoch
 ON fulfillment_assignments (tenant_id, task_id, assignment_epoch);
 ```
 
-Chỉ mục đầu chặn hai assignment `ACTIVE` cho cùng task, kể cả khi một luồng ghi bỏ sót bước kiểm tra ứng dụng. Chỉ mục thứ hai giúp tránh tái sử dụng thế hệ của một lần giao việc.
+The first index blocks two `ACTIVE` assignments for the same task, even if a write path omits an application check. The second index prevents reusing an assignment generation.
 
-Cần khóa ngoại kiểm tra task và assignee thuộc đúng phạm vi dữ liệu. Nếu tenant được lưu lặp ở các bảng, khóa ngoại ghép theo tenant có thể bảo vệ quan hệ đó. Một khóa ngoại chỉ theo ID không tự chứng minh quan hệ cùng tenant nếu mô hình ID chưa bảo đảm điều này.
+Foreign keys should ensure task and assignee belong to the right data scope. If tenant is denormalized across tables, composite foreign keys including tenant can protect that relationship. A foreign key on ID alone does not prove same-tenant relationship if IDs are not already scoped that way.
 
-Chỉ mục duy nhất không chứng minh người nhận đủ kỹ năng, chưa quá tải hoặc task còn được phép thực hiện. Đây là các lớp bảo vệ khác nhau.
+Unique indexes do not prove the assignee has the required skills, is under capacity, or that the task is still eligible for execution. Those are separate defense layers.
 
-### 7.2. Không chỉ cập nhật một cột người phụ trách
+### 7.2. Do not just update a single assignee column
 
-Một lần đổi người có thể cần:
+A reassignment may require:
 
-1. Kết thúc assignment cũ và ghi lý do.
-2. Giải phóng tải của người cũ nếu phần tải đó thực sự còn được giữ.
-3. Kiểm tra và giữ tải cho người mới.
-4. Tạo assignment mới với epoch lớn hơn.
-5. Cập nhật task và version.
-6. Ghi kết quả lệnh, kiểm toán và sự kiện.
+1. Ending the old assignment and recording the reason.
+2. Releasing the old assignee's load if that load is still genuinely held.
+3. Checking and reserving load for the new assignee.
+4. Creating a new assignment with a higher epoch.
+5. Updating the task and version.
+6. Recording the command result, audit, and event.
 
-Nếu các bảng cùng cơ sở dữ liệu, chúng cần được phối hợp trong transaction. Nếu có dịch vụ ngoài, phải thể hiện trạng thái chưa hoàn tất và có quy trình xử lý thất bại, không coi một transaction local là đã hoàn tất toàn bộ việc chuyển giao.
+If these tables share a database, coordinate them in a transaction. If external services are involved, represent intermediate incomplete states and failure handling rather than treating a local transaction as completing the entire handoff.
 
-## 8. Luồng giao việc an toàn trong một cơ sở dữ liệu
+## 8. Safe assignment flow in a single database
 
-Một luồng khái niệm cho giao việc lần đầu:
+Conceptual flow for initial assignment:
 
 ```text
-1. Xác thực actor; kiểm tra cấu trúc lệnh.
-2. Bắt đầu transaction.
-3. Tải và khóa task trong tenant/phạm vi được phép.
-4. Kiểm tra quyền của actor trên loại lệnh và đối tượng.
-5. Nhận quyền xử lý idempotency hoặc trả kết quả đã hoàn tất.
-6. Với lệnh mới: kiểm tra expected version, trạng thái và revision.
-7. Tải người nhận; xác minh phạm vi, kỹ năng và điều kiện bắt buộc.
-8. Giữ năng lực xử lý bằng cập nhật có điều kiện.
-9. Tạo assignment ACTIVE với epoch mới; cập nhật task.
-10. Ghi kết quả idempotency, kiểm toán và outbox.
-11. Commit; trả assignment ID, epoch và task version mới.
+1. Authenticate actor; validate command structure.
+2. Begin transaction.
+3. Load and lock task within authorized tenant/scope.
+4. Check actor's authorization for command type and object.
+5. Claim idempotency key or return already-completed result.
+6. For new command: verify expected version, state, and revision.
+7. Load assignee; verify scope, skills, and mandatory conditions.
+8. Reserve workload capacity via conditional update.
+9. Create ACTIVE assignment with new epoch; update task.
+10. Record idempotency result, audit, and outbox.
+11. Commit; return assignment ID, epoch, and new task version.
 ```
 
-Một lần retry của lệnh đã thành công có thể mang version cũ. Hệ thống cần nhận ra lệnh đã xử lý trước khi xem version đó như một lệnh mới bị xung đột. Tuy nhiên, việc trả lại kết quả vẫn phải kiểm tra người gọi hiện tại được phép nhận dữ liệu đó.
+A retry of an already-succeeded command may carry the old version. The system should recognize the already-processed command before treating that version as a conflicting new command. However, returning the stored result must still verify the current caller is permitted to receive that data.
 
-### 8.1. Khóa task để tuần tự hóa việc nhận cùng một nhiệm vụ
+### 8.1. Locking the task to serialize claiming the same task
 
 ```sql
 SELECT id, warehouse_id, status, version,
@@ -321,15 +321,15 @@ WHERE id = :task_id
 FOR UPDATE;
 ```
 
-Tenant lấy từ ngữ cảnh được xác thực. Sau khi tải task, chính sách vẫn cần kiểm tra kho, loại việc và phạm vi điều phối cụ thể. Nếu không có quyền, không thực hiện thay đổi.
+Tenant comes from the authenticated context. After loading the task, policy must still check warehouse, task type, and specific dispatch scope. If unauthorized, make no changes.
 
-Khi hai người cùng claim một task, người lấy khóa trước có thể chuyển task sang `ASSIGNED`. Người sau phải đọc lại trạng thái dưới khóa và nhận kết quả không còn khả dụng; không tiếp tục dựa trên trạng thái `READY` đã đọc trước transaction.
+When two people claim the same task simultaneously, the one acquiring the lock first can move the task to `ASSIGNED`. The second must re-read state under the lock and see it is no longer available; do not continue relying on the `READY` state read before the transaction.
 
-### 8.2. Khóa task chưa đủ để bảo vệ tải của người nhận
+### 8.2. Locking the task is not enough to protect assignee capacity
 
-Hai transaction nhận hai task khác nhau có thể cùng thấy người nhận còn một chỗ trống. Vì chúng khóa hai task khác nhau, cả hai vẫn có thể vượt mức nếu kiểm tra tải bằng phép đọc thông thường.
+Two transactions claiming two different tasks might both see the assignee has one free slot left. Because they lock different tasks, both can still exceed capacity if capacity is checked via plain reads.
 
-Có thể giữ tải bằng một cập nhật có điều kiện trên bản ghi năng lực chung:
+Capacity can be reserved via a conditional update on the shared capacity record:
 
 ```sql
 UPDATE assignee_capacity
@@ -342,21 +342,21 @@ WHERE tenant_id = :tenant_id
   AND in_use_units <= capacity_units - :load_units;
 ```
 
-Giả định `load_units` đã được giới hạn theo miền giá trị nghiệp vụ, còn capacity và lượng đang dùng có ràng buộc không âm phù hợp. Phải kiểm tra đúng một hàng được cập nhật. Nếu không giữ được tải, rollback thay đổi và phản hồi theo hợp đồng; không vẫn tạo assignment rồi chờ job nền sửa.
+This assumes `load_units` is bounded to business domain ranges, and capacity and in-use units have appropriate non-negative constraints. Verify that exactly one row is updated. If capacity cannot be reserved, roll back changes and respond per contract; do not create the assignment anyway and rely on a background job to fix it.
 
-Nếu transaction thất bại khi tạo assignment, cập nhật giữ tải trong cùng transaction cũng phải rollback. Khi hoàn tất hoặc thu hồi, việc giảm tải cần gắn với chuyển trạng thái thành công đúng một lần; callback lặp không được làm lượng đang dùng giảm hai lần.
+If the transaction fails while creating the assignment, the capacity reservation in the same transaction must roll back as well. On completion or revocation, reducing load must be tied to a single successful state transition; duplicate callbacks must not decrement in-use load twice.
 
-### 8.3. Quy ước khóa phải bao phủ mọi đường ghi
+### 8.3. Locking conventions must cover all write paths
 
-Các luồng giao việc, tự nhận, đổi người, hủy, hoàn tất và tác vụ quản trị phải tuân thủ giao thức khóa chung. Với đổi người, nếu cần khóa năng lực của cả người cũ và mới, khóa các bản ghi đó theo thứ tự ổn định để giảm nguy cơ deadlock.
+Assignment, self-claim, reassignment, cancellation, completion, and admin task flows must follow the shared locking protocol. For reassignment, if both old and new assignee capacity records must be locked, lock them in a deterministic order to reduce deadlock risk.
 
-Khóa một task không tự bảo vệ tổng phân bổ của dòng hàng hay điều kiện ở đơn cha. Khi những dữ liệu đó có thể thay đổi đồng thời, cần xác định cùng ranh giới khóa hoặc cơ chế kiểm soát phiên bản tương ứng. Nếu phải khóa nhiều loại đối tượng, quy định thứ tự chung cho mọi luồng.
+Locking a task does not automatically protect order-line allocation totals or parent-order conditions. When those can mutate concurrently, define shared lock boundaries or compatible version controls. If multiple object types must be locked, define a global lock ordering across all flows.
 
-Có thể dùng khóa lạc quan thay cho một phần khóa bi quan, nhưng mọi ghi phụ thuộc phải nằm trong transaction có thể rollback khi kiểm tra version thất bại. Không báo xung đột sau khi đã commit giữ tải hoặc tạo assignment.
+Optimistic locking can replace some pessimistic locks, but all dependent writes must reside in a transaction that rolls back if version checks fail. Do not report a conflict after already committing capacity holds or assignment creation.
 
-## 9. Ví dụ Java: kiểm tra điều kiện miền
+## 9. Java example: domain rule validation
 
-Đoạn mã sau minh họa kiểm tra cho **lần giao việc từ READY**. Các snapshot phải là dữ liệu nội bộ đã được xác thực về cấu trúc, không phải object ánh xạ trực tiếp từ JSON.
+The snippet below illustrates checks for **initial assignment from READY**. Snapshots must be structurally validated internal data, not objects deserialized directly from JSON.
 
 ```java
 import java.util.Objects;
@@ -418,45 +418,45 @@ public final class AssignmentRules {
 }
 ```
 
-Hàm này không kiểm tra quyền của actor, thời hạn chứng nhận, revision của đơn cha, tính duy nhất của assignment hoặc idempotency. Chúng phải được triển khai ở các thành phần thích hợp của luồng nghiệp vụ.
+This function does not check actor authorization, certification expiry, parent-order revision, assignment uniqueness, or idempotency. Those must be implemented in the appropriate components of the business flow.
 
-Đặc biệt, `freeUnits` là một snapshot. Việc hàm trả về thành công không bảo đảm còn đủ tải tại thời điểm commit. Cập nhật có điều kiện hoặc cơ chế khóa trên năng lực chung mới quyết định có giữ được tải hay không.
+Specifically, `freeUnits` is a snapshot. Returning successfully from this method does not guarantee capacity remains at commit time. A conditional update or lock on the shared capacity record determines whether capacity is actually reserved.
 
-Các tập kỹ năng và quyền kho cần được xây dựng từ nguồn có thẩm quyền, với chính sách cập nhật hoặc thu hồi rõ ràng. Một danh sách được client gửi lên không trở nên đáng tin cậy chỉ vì được truyền vào hàm có tên “Rules”.
+Skill sets and warehouse permissions must be constructed from authoritative sources, with explicit update and revocation policies. A list sent by the client does not become trustworthy merely by being passed into a class named "Rules".
 
-## 10. Idempotency: một ý định giao việc chỉ tạo một hiệu ứng
+## 10. Idempotency: one assignment intent produces one effect
 
-Giao việc có thể đã commit nhưng response bị mất. Nếu client gửi lại và backend tạo assignment mới hoặc giữ tải thêm lần nữa, trạng thái có thể sai dù người nhận vẫn là cùng một người.
+An assignment may commit while its response is lost. If the client resends and the backend creates a new assignment or reserves capacity again, state can corrupt even though the assignee is the same person.
 
-Một bản ghi chống lặp nên bao gồm:
+A deduplication record should include:
 
 ```text
 scope = tenant + actor + task + command_type
-key = định danh của một ý định thao tác
-fingerprint = command + assignee + expectedVersion + tham số ảnh hưởng ý nghĩa
-result = assignmentId + epoch + taskVersion + kết quả đã hoàn tất
+key = identifier of a single operation intent
+fingerprint = command + assignee + expectedVersion + meaningful parameters
+result = assignmentId + epoch + taskVersion + completed outcome
 ```
 
-Máy chủ tạo fingerprint từ biểu diễn chuẩn hóa của lệnh. Cùng khóa nhưng khác người nhận, task hoặc nội dung có ý nghĩa phải bị từ chối theo hợp đồng, không âm thầm thực hiện nội dung mới.
+The server builds the fingerprint from a normalized command representation. Same key with a different assignee, task, or meaningful payload must be rejected per contract, not silently applied to the new content.
 
-| Tình huống | Hành vi cần bảo đảm |
+| Scenario | Behavior to guarantee |
 | --- | --- |
-| Cùng khóa, cùng nội dung, lệnh đã thành công | Trả lại kết quả đã lưu; không giữ tải hoặc phát hiệu ứng mới |
-| Hai request cùng khóa đến đồng thời | Chỉ một luồng được xử lý; luồng kia chờ hoặc nhận trạng thái phù hợp |
-| Cùng khóa nhưng đổi assignee | Báo xung đột sử dụng khóa |
-| Giao việc đã rollback | Không để kết quả “thành công” giả còn tồn tại |
-| Hai actor dùng hai khóa khác nhau cùng claim | Bất biến độc quyền của task vẫn chặn nhận trùng |
-| Khóa hết thời gian lưu | Quy tắc trạng thái và tính duy nhất vẫn bảo vệ dữ liệu |
+| Same key, same content, command already succeeded | Return stored result; do not reserve capacity or emit new effects |
+| Two concurrent requests with same key | Only one flow processes; the other waits or receives appropriate status |
+| Same key with changed assignee | Report key-reuse conflict |
+| Assignment rolled back | Do not leave a false "success" result persisted |
+| Two actors use different keys to claim simultaneously | Task exclusivity invariant still blocks duplicate claim |
+| Key retention expires | State rules and uniqueness constraints continue protecting data |
 
-Ràng buộc duy nhất cho scope và key cần phối hợp với transaction của assignment. Mẫu “kiểm tra khóa chưa tồn tại, giao việc, rồi mới ghi khóa” có thể chạy hai lần khi request cạnh tranh.
+The unique constraint on scope and key must coordinate with the assignment transaction. A "check key doesn't exist, assign, then insert key" pattern can execute twice under concurrent requests.
 
-Idempotency chỉ nhận diện lần gửi lại cùng ý định. Nó không ngăn mọi lệnh khác nhau cùng nhắm vào một tài nguyên; transaction và bất biến vẫn cần thiết.
+Idempotency only recognizes retries of the same intent. It does not stop distinct commands from targeting the same resource; transactions and invariants remain essential.
 
-## 11. Đổi người và thu hồi quyền cũ
+## 11. Reassignment and revoking stale authority
 
-### 11.1. Một ví dụ về yêu cầu đến muộn
+### 11.1. An example of a late request
 
-Giả sử nhân viên A nhận task ở epoch 8. Người điều phối đổi sang B và tạo epoch 9. Thiết bị A vẫn đang giữ màn hình cũ rồi gửi lệnh:
+Suppose worker A receives a task at epoch 8. The dispatcher reassigns to B and creates epoch 9. A's device still holds the old screen and sends:
 
 ```http
 POST /fulfillment-tasks/task_701/start
@@ -468,166 +468,166 @@ Content-Type: application/json
 }
 ```
 
-Backend phải đối chiếu actor A, assignment ID, epoch và trạng thái hiện hành trong thao tác được kiểm soát đồng thời. Request phải bị từ chối vì A không còn quyền hiện hành; chỉ kiểm tra “A từng được giao task” là chưa đủ.
+The backend must verify actor A, assignment ID, epoch, and current state inside a concurrency-controlled operation. The request must be rejected because A no longer holds current authority; checking only "A was once assigned this task" is insufficient.
 
-Epoch do client gửi là điều kiện được đề xuất để đối chiếu, không phải sự thật có thẩm quyền. Epoch mới phải do máy chủ sinh và lưu. Epoch cũng không thay thế xác thực: một người đoán đúng epoch vẫn không được hành động thay người nhận hiện tại.
+The client-sent epoch is a proposed condition to match against, not authoritative truth. New epochs must be generated and stored by the server. Epochs also do not replace authentication: someone guessing the right epoch still cannot act for the current assignee.
 
-### 11.2. Kiểm tra và thực hiện phải ở cùng ranh giới bảo vệ
+### 11.2. Check and act must share the same protection boundary
 
-Mẫu sau có khoảng đua:
+The following pattern has a race window:
 
 ```text
-Đọc assignment: A còn quyền
-Người điều phối đổi sang B
-A ghi nhận bắt đầu dựa trên kết quả đọc cũ
+Read assignment: A still has authority
+Dispatcher switches to B
+A records task start based on stale read
 ```
 
-Đối với tác động trong cơ sở dữ liệu, kiểm tra quyền hiện hành và ghi chuyển trạng thái phải được khóa hoặc cập nhật có điều kiện trong cùng transaction.
+For database mutations, checking current authority and writing the state transition must be locked or conditionally updated within the same transaction.
 
-Đối với một dịch vụ kho hoặc thiết bị bên ngoài, cần truyền ngữ cảnh assignment và có cách chặn yêu cầu cũ tại nơi thực hiện tác động. Chỉ lưu epoch ở dịch vụ điều phối mà dịch vụ kho không đối chiếu thì không đủ bảo vệ.
+For an external warehouse service or device, propagate assignment context and enforce stale-request rejection where the side effect executes. Storing epochs only in the coordination service without the warehouse service checking them provides inadequate protection.
 
-### 11.3. Fencing token và giới hạn của nó
+### 11.3. Fencing tokens and their limitations
 
-Một epoch tăng đơn điệu có thể làm fencing token: tài nguyên đích từ chối lệnh thuộc thế hệ đã bị thay thế. Tuy nhiên, chỉ so token với “giá trị lớn nhất từng thấy” chưa đủ cho mọi tình huống thu hồi. Nếu tài nguyên đích chưa biết epoch 9, lệnh epoch 8 đến muộn vẫn có thể được chấp nhận.
+A monotonically increasing epoch can act as a fencing token: the target resource rejects commands from superseded generations. However, comparing a token only against "highest value seen so far" does not cover every revocation scenario. If the target resource has not yet learned of epoch 9, a late epoch 8 command can still be accepted.
 
-Thiết kế phải chỉ ra tài nguyên đích biết thế hệ hợp lệ bằng cách nào: kiểm tra nguồn quyền hiện hành, ghi nhận thế hệ mới trước khi cho phép thao tác tiếp hoặc dùng giao thức thu hồi phù hợp. Việc kiểm tra và tác động tại tài nguyên đích cũng phải tránh khoảng đua.
+The design must specify how the target resource knows the valid generation: checking the current authority source, registering the new generation before allowing further operations, or using a suitable revocation protocol. Checking and acting at the target resource must also avoid race windows.
 
-Mã QR, liên kết hoặc token được ký cho assignment cũ vẫn có thể hợp lệ về chữ ký nhưng đã hết quyền về nghiệp vụ. Với thao tác nhạy cảm, cần kiểm tra trạng thái hiện hành hoặc cơ chế thu hồi tương ứng.
+QR codes, links, or signed tokens issued for an old assignment may remain cryptographically valid while being operationally revoked. For sensitive operations, verify current state or use a corresponding revocation mechanism.
 
-## 12. Timeout, lease và tác động vật lý
+## 12. Timeouts, leases, and physical side effects
 
-Lease có thể giới hạn thời gian giữ một đề nghị nhận việc hoặc một quyền đang hoạt động. Cần phân biệt:
+Leases can time-bound a work offer or an active authority grant. Distinguish:
 
-- **Hết hạn đề nghị chưa được nhận**: thường có thể giải phóng lời mời nếu chưa cấp quyền thực hiện.
-- **Hết hạn assignment đã cấp quyền**: cần biết người cũ đã bắt đầu làm hay chưa và có thể còn tiếp tục ngoài hệ thống hay không.
-- **Hết hạn kết nối thiết bị**: chỉ cho biết mất liên lạc, không chứng minh hàng chưa được lấy.
+- **Expired unclaimed offer**: usually safe to release the invitation if execution authority was never granted.
+- **Expired granted assignment**: requires knowing whether the previous worker already started and might continue acting offline/externally.
+- **Expired device connection**: indicates loss of communication, not proof that goods were not picked.
 
-Ví dụ, A đã lấy một kiện nhưng điện thoại mất mạng. Tự động chuyển task về READY rồi giao B có thể tạo hai hành động thực tế xung đột. Một lựa chọn là đưa task vào HOLD, xác minh vị trí hàng và thực hiện bàn giao trước khi mở lại.
+For example, A picked a parcel and their phone lost connectivity. Automatically returning the task to READY and assigning B can cause two conflicting physical actions. One option is moving the task to HOLD, verifying item location, and performing a handoff before reopening.
 
-Gia hạn lease phải gắn với đúng assignment, actor và epoch hiện hành. Không cho một heartbeat muộn kéo dài quyền đã bị thu hồi. Đồng hồ quyết định hết hạn phải do hệ thống kiểm soát; thời gian do thiết bị tự khai không được kéo dài quyền.
+Lease renewals must bind to the exact active assignment, actor, and epoch. Do not let a late heartbeat extend revoked authority. The expiration clock must be server-controlled; device-reported timestamps must not extend authority.
 
-Đối với thao tác offline, hệ thống cần một mô hình chấp nhận rủi ro và đối soát riêng. Không thể bảo đảm thu hồi tức thì trên thiết bị không thể liên lạc nếu thiết bị vẫn được phép tác động vật lý.
+For offline operations, the system needs an explicit risk-acceptance and reconciliation model. Immediate revocation cannot be guaranteed on an unreachable device if that device is still allowed to perform physical actions.
 
-## 13. Phối hợp với dịch vụ ngoài và thông báo
+## 13. Coordinating with external services and notifications
 
-### 13.1. Commit assignment và ý định phát sự kiện
+### 13.1. Committing assignment and event emission intent
 
-Nếu ghi assignment thành công nhưng phát sự kiện thất bại, người nhận có thể không biết mình được giao việc. Nếu phát sự kiện trước commit, người nhận có thể thấy một assignment sau đó đã rollback.
+If writing the assignment succeeds but publishing the event fails, the assignee may not know they were assigned work. If the event is published before commit, the assignee may see an assignment that later rolled back.
 
-Mẫu outbox lưu assignment và ý định phát sự kiện trong cùng transaction local:
+The outbox pattern stores the assignment and event emission intent in the same local transaction:
 
 ```text
 Transaction:
-  giữ tải
-  tạo assignment
-  cập nhật task/version/epoch
-  ghi CommandResult
-  ghi OutboxEvent
+  reserve capacity
+  create assignment
+  update task/version/epoch
+  write CommandResult
+  write OutboxEvent
 Commit
 
 Publisher:
-  gửi sự kiện có eventId, taskId, assignmentId, epoch và version
+  emits event with eventId, taskId, assignmentId, epoch, and version
 ```
 
-Outbox không tự bảo đảm consumer chỉ xử lý một lần. Consumer cần nhận diện sự kiện lặp và không để sự kiện cũ ghi đè trạng thái mới.
+Outbox alone does not guarantee single processing by consumers. Consumers must detect duplicate events and prevent stale events from overwriting newer state.
 
-Ví dụ, sự kiện “giao A, epoch 8” đến sau sự kiện “giao B, epoch 9” không được làm màn hình hoặc dịch vụ kho quay lại coi A là người nhận hiện hành. Cache và mô hình đọc cần kiểm tra version/epoch; hành động nhạy cảm vẫn phải kiểm tra nguồn quyền phù hợp.
+For example, an "assigned A, epoch 8" event arriving after "assigned B, epoch 9" must not cause a screen or warehouse service to revert to treating A as the current assignee. Caches and read models must check version/epoch; sensitive actions must still check the appropriate authority source.
 
-### 13.2. Đối tác ngoài có thể cần bước chấp nhận
+### 13.2. External partners may require an acceptance step
 
-Nếu việc giao cho hãng vận chuyển chưa chắc thành công, có thể dùng trạng thái trung gian biểu thị đang yêu cầu hoặc đang chờ chấp nhận. Chỉ được coi là đã giao theo định nghĩa nghiệp vụ khi các điều kiện cần thiết đã đạt.
+If handoff to a carrier is not guaranteed to succeed immediately, use an intermediate state indicating requested or pending acceptance. Only mark as assigned/dispatched per business definition once required conditions are met.
 
-Timeout khi gọi đối tác không chứng minh đối tác chưa nhận yêu cầu. Trước khi giao sang đối tác khác, cần dùng định danh ổn định để tra cứu, hủy hoặc đối soát yêu cầu cũ theo khả năng của tích hợp.
+A timeout calling a partner does not prove the partner did not receive the request. Before assigning to another partner, use a stable identifier to query, cancel, or reconcile the old request per integration capabilities.
 
-Không giữ khóa cơ sở dữ liệu dài trong khi chờ một cuộc gọi mạng không xác định thời gian. Thiết kế trạng thái, retry, idempotency và bù trừ để xử lý phần ngoài transaction. Nếu việc hủy còn chưa được xác nhận, thể hiện sự không chắc chắn đó thay vì cấp song song hai quyền thực hiện độc quyền.
+Do not hold database locks open across unbounded network calls. Design states, retries, idempotency, and compensation to handle parts outside the transaction. If cancellation is unconfirmed, represent that uncertainty rather than granting two exclusive execution rights in parallel.
 
-## 14. Quyền truy cập dữ liệu đi cùng assignment
+## 14. Data access rights accompanying assignment
 
-Giao việc có thể mở quyền đọc thông tin người nhận, vị trí kho hoặc hướng dẫn xử lý hàng. Cần xác định thời điểm và mức dữ liệu thực sự cần thiết:
+Assignment may open read access to recipient details, warehouse bin locations, or handling instructions. Determine when and how much data is truly necessary:
 
-- Danh sách task để lựa chọn có thể chỉ hiện vùng, loại việc và tải ước tính.
-- Sau khi nhận hợp lệ, người thực hiện được truy cập phần dữ liệu cần cho công việc.
-- Sau khi bị thu hồi, các API thao tác và đọc nhạy cảm phải xét lại quyền hiện hành.
-- Người từng thực hiện có thể vẫn được đọc một phần lịch sử nếu chính sách đối soát yêu cầu; quyền đó cần được định nghĩa riêng.
+- Task lists for selection may show only zone, job type, and estimated load.
+- Once validly claimed, the executor gains access to data required for the job.
+- After revocation, mutation and sensitive read APIs must re-verify current authorization.
+- Past executors may still read partial history if reconciliation policy requires; that access must be separately defined.
 
-URL tải tài liệu hoặc token dài hạn có thể tiếp tục hoạt động sau thu hồi nếu không có cơ chế kiểm soát phù hợp. Cần cân nhắc thời hạn, phạm vi và yêu cầu kiểm tra trạng thái tại lúc truy cập.
+Document download URLs or long-lived tokens may continue working post-revocation without proper controls. Consider lifetimes, scopes, and status checks at access time.
 
-Thu hồi quyền trên máy chủ không xóa được thông tin đã được chụp màn hình hoặc lưu trên thiết bị. Vì vậy, chỉ cấp dữ liệu cần thiết ngay từ đầu và có chính sách xử lý dữ liệu trên ứng dụng phù hợp với mô hình vận hành.
+Revoking server-side access cannot erase information already screenshotted or cached on a device. Therefore, minimize exposed data from the start and enforce application data-handling policies suitable for the operational model.
 
-## 15. Kiểm thử các tình huống tấn công logic
+## 15. Testing logic-attack scenarios
 
-Không chỉ kiểm tra API trả thành công hoặc thất bại. Cần kiểm tra assignment có hiệu lực, tải, version, epoch, lịch sử và tác dụng phụ sau khi transaction kết thúc.
+Do not test only whether the API returns success or failure. Verify active assignments, capacity, versions, epochs, history, and side effects after transactions finish.
 
-| Tình huống | Bất biến cần quan sát |
+| Scenario | Invariant to observe |
 | --- | --- |
-| Actor không có quyền điều phối gửi lệnh giao người khác | Không tạo assignment hoặc giữ tải |
-| Thay task ID thành task của tenant hoặc kho khác | Phạm vi đối tượng được bảo vệ, không lộ dữ liệu không được phép |
-| Tự nhận việc nhưng chèn assignee ID của người khác | Danh tính người nhận vẫn được suy ra đúng hoặc request bị từ chối |
-| Chèn cờ bỏ qua năng lực, trạng thái, tenant vào payload | Không ảnh hưởng dữ liệu có thẩm quyền |
-| Giao cho người bị khóa hoặc thiếu kỹ năng | Không cấp quyền thực hiện |
-| Hai người cùng claim một task bằng hai khóa khác nhau | Chỉ một assignment ACTIVE; người thua không bị giữ tải |
-| Hai task cùng giành phần tải cuối của một người | Không vượt capacity, kể cả hai task có khóa riêng |
-| Cùng lệnh được retry sau mất response | Trả cùng kết quả, chỉ giữ tải và tạo hiệu ứng một lần |
-| Cùng idempotency key nhưng đổi assignee | Xung đột, không chuyển người âm thầm |
-| Đổi A sang B rồi A gửi lệnh start hoặc complete cũ | Epoch và assignment cũ không còn quyền |
-| A bắt đầu đồng thời với lệnh đổi sang B | Chỉ một quyết định hợp lệ được commit theo state machine |
-| Hủy đơn song song với giao việc | Không cấp quyền trên revision đã bị vô hiệu theo giao thức đã chọn |
-| Lỗi sau khi giữ tải nhưng trước khi tạo assignment | Toàn bộ thay đổi local rollback |
-| Lặp sự kiện hoàn tất hoặc thu hồi | Không giảm tải hai lần hoặc ghi hoàn thành hai lần |
-| Sự kiện giao A đến sau sự kiện giao B | Mô hình đọc và quyền thực hiện không quay lại epoch cũ |
-| Lease hết hạn khi người cũ đã cầm hàng | Không tự tạo quyền thực hiện mới trái quy trình đối soát |
-| Tách task nhiều lần để vượt lượng của dòng đơn | Tổng lượng phân bổ và đã thực hiện không vượt quyền fulfillment |
-| Chứng nhận bị thu hồi giữa giao việc và bắt đầu | Quy tắc tái kiểm tra ở bước nhạy cảm được thực thi |
-| Job nền hoặc công cụ quản trị đổi người | Vẫn giữ bất biến và dấu vết như các đường ghi khác |
+| Actor without dispatch rights sends assign command | No assignment created or capacity reserved |
+| Swap task ID to another tenant or warehouse | Object scope protected, no unauthorized data leaked |
+| Self-claim injecting someone else's assignee ID | Assignee identity still derived properly or request rejected |
+| Inject flags bypassing capacity, state, or tenant in payload | No effect on authoritative data |
+| Assign to disabled worker or worker lacking skills | No execution authority granted |
+| Two workers simultaneously claim one task with different keys | Only one ACTIVE assignment; loser holds no capacity |
+| Two tasks race for a worker's last unit of capacity | Capacity never exceeded, even though tasks have separate locks |
+| Same command retried after lost response | Same result returned, capacity reserved and effects created once |
+| Same idempotency key with changed assignee | Conflict reported, no silent reassignment |
+| Reassign A to B then A sends old start or complete command | Old epoch and assignment no longer hold authority |
+| A starts concurrently with reassignment to B | Only one valid decision committed per state machine |
+| Order cancelled concurrently with assignment | No authority granted on invalidated revision per chosen protocol |
+| Failure after reserving capacity but before creating assignment | All local changes roll back |
+| Duplicate completion or revocation events | Capacity not decremented twice or completion recorded twice |
+| Assignment A event arrives after assignment B event | Read model and execution authority do not revert to stale epoch |
+| Lease expires while previous worker already picked goods | No new execution authority granted bypassing reconciliation |
+| Repeated task splitting to exceed order-line quantity | Total allocated and fulfilled never exceeds fulfillment entitlement |
+| Certification revoked between assignment and start | Re-check rule at sensitive step is enforced |
+| Background job or admin tool reassigns worker | Invariants and audit trail preserved like all other write paths |
 
-Để kiểm thử cạnh tranh, dùng điểm đồng bộ để hai luồng cùng tới bước giành task hoặc tải, thay vì dựa vào việc gửi request “gần nhau”. Sau khi cả hai kết thúc, kiểm tra dữ liệu từ nguồn đã commit.
+For concurrency testing, use synchronization barriers so both threads reach task or capacity acquisition together, rather than relying on sending requests "close together". After both finish, inspect data from the committed source.
 
-Một số kiểm tra bất biến có thể biểu diễn như sau:
+Some invariant assertions can be expressed as:
 
 ```text
-Với mọi task thuộc mô hình một người:
-  số assignment ACTIVE <= 1
+For every task in the single-assignee model:
+  ACTIVE assignment count <= 1
 
-Với mọi assignee:
+For every assignee:
   0 <= in_use_units <= capacity_units
 
-Với mọi lệnh có tác động:
-  actor và assignment hiện hành phải khớp chính sách
-  task state cho phép hành động
-  epoch và revision phải còn hợp lệ
+For every mutating command:
+  actor and current assignment match policy
+  task state permits action
+  epoch and revision remain valid
 
-Với mọi lần đổi người thành công:
-  lịch sử cũ còn tồn tại
-  assignment cũ không còn quyền thực hiện
-  thế hệ quyền mới lớn hơn thế hệ đã thay thế
+For every successful reassignment:
+  old history remains intact
+  old assignment no longer holds execution authority
+  new authority generation is greater than the replaced one
 ```
 
-Nếu tải là tổng dẫn xuất từ nhiều assignment, đối soát tổng đó với bộ đếm đang lưu theo đúng định nghĩa trạng thái. Kiểm tra thêm những chuỗi thao tác như claim → retry → đổi người → heartbeat cũ → hoàn tất cũ, vì lỗi thường xuất hiện ở cách ghép lệnh hơn là ở một endpoint riêng lẻ.
+If workload is derived from multiple assignments, reconcile that sum against stored counters per status definitions. Also test command chains such as claim → retry → reassign → stale heartbeat → stale completion, because flaws often surface in how commands compose rather than in a single endpoint.
 
-## 16. Kiểm toán, phát hiện sai lệch và tự kiểm tra thiết kế
+## 16. Audit, discrepancy detection, and design self-check
 
-Một bản ghi kiểm toán nên giúp trả lời:
+An audit record should help answer:
 
-- Ai yêu cầu, ai được giao và actor có vai trò gì tại thời điểm đó?
-- Task thuộc kho, tenant và revision nào?
-- Assignment ID, epoch và version trước–sau là gì?
-- Chính sách hoặc điều kiện nào cho phép hay từ chối quyết định?
-- Có bỏ qua điều kiện theo quyền ngoại lệ không; ai cho phép và lý do là gì?
-- Phần tải được giữ hoặc giải phóng bao nhiêu, có tác động bên ngoài nào còn chưa chắc chắn?
+- Who requested, who was assigned, and what role did the actor hold at that time?
+- Which warehouse, tenant, and revision did the task belong to?
+- What were the assignment ID, epoch, and before/after versions?
+- Which policy or condition allowed or denied the decision?
+- Were any conditions bypassed under exception authority; who approved and why?
+- How much load was reserved or released, and are any external side effects still uncertain?
 
-Ghi correlation ID và định danh lệnh phù hợp; không ghi token xác thực hoặc dữ liệu người nhận không cần thiết. Bản ghi “đã giao thành công” cần phản ánh quyết định đã commit, tránh log thành công cho transaction sau đó rollback.
+Record appropriate correlation IDs and command identifiers; do not log authentication tokens or unnecessary recipient data. "Successfully assigned" records must reflect committed decisions; avoid logging success for a transaction that later rolls back.
 
-Có thể theo dõi các dấu hiệu như nhiều request dùng epoch cũ, một actor cố giao ngoài phạm vi, lặp xung đột năng lực hoặc assignment ACTIVE không khớp trạng thái task. Những tín hiệu này cũng có thể do thiết bị mất mạng hoặc tích hợp lỗi; cần ngữ cảnh để phân biệt.
+Monitor signals such as repeated requests with stale epochs, an actor attempting out-of-scope assignments, repeated capacity conflicts, or `ACTIVE` assignments mismatched with task state. These signals can also stem from offline devices or buggy integrations; context is needed to distinguish causes.
 
-Trước khi triển khai, hãy trả lời được:
+Before implementation, be able to answer:
 
-1. Đơn vị nào được giao độc quyền, và tổng lượng giữa các task được bảo vệ ở đâu?
-2. Actor có quyền giao việc hay chỉ quyền nhận việc; quyền đó có giới hạn theo kho, tenant hoặc loại công việc không?
-3. Điều kiện của người nhận lấy từ nguồn nào và được kiểm tra lại ở bước nào?
-4. Hai request cùng task hoặc cùng phần tải cuối được phân xử bằng cơ chế gì?
-5. Retry của một lệnh thành công có tạo assignment, giữ tải hoặc thông báo mới không?
-6. Khi đổi người, yêu cầu cũ bị chặn ở cả nơi cấp quyền và nơi thực hiện tác động như thế nào?
-7. Nếu mất liên lạc sau khi đã lấy hàng, hệ thống biểu diễn và giải quyết tình trạng đó ra sao?
-8. Thông báo, callback và cache có thể cũ; nguồn nào quyết định quyền thực hiện cuối cùng?
+1. Which unit is assigned exclusively, and where is total quantity across tasks protected?
+2. Does the actor have dispatch authority or only claim authority; is it scoped by warehouse, tenant, or task type?
+3. Where do assignee conditions come from, and at which steps are they re-checked?
+4. What mechanism arbitrates two requests racing for the same task or last unit of capacity?
+5. Does retrying a successful command create a new assignment, capacity hold, or notification?
+6. Upon reassignment, how are stale requests blocked at both the authority source and execution point?
+7. If connectivity drops after picking goods, how does the system represent and resolve that state?
+8. Notifications, callbacks, and caches can be stale; what source determines final execution authority?
 
-Một assignment an toàn cần xác định được người có quyền, phạm vi được thực hiện, điều kiện đang có hiệu lực và thế hệ quyền hiện hành. Khi các quyết định đó được bảo vệ lúc ghi và được đối chiếu ở từng hành động nhạy cảm, việc sửa payload, nhận việc đồng thời hay phát lại yêu cầu cũ sẽ không tạo thêm quyền fulfillment ngoài quy tắc nghiệp vụ.
+A secure assignment design identifies the authorized principal, execution scope, active conditions, and current authority generation. When those decisions are guarded on write and cross-checked at each sensitive action, payload tampering, concurrent claims, or stale request replays cannot manufacture fulfillment authority outside business rules.

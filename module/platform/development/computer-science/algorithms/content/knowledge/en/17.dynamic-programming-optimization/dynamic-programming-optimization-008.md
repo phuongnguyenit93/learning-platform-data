@@ -1,20 +1,20 @@
-# Convex hull trick cho các phép chuyển tuyến tính
+# Convex Hull Trick for Linear Transitions
 
-**Convex Hull Trick (CHT)** là một kỹ thuật tối ưu quy hoạch động khi một chuyển trạng thái có thể được viết dưới dạng **truy vấn giá trị nhỏ nhất hoặc lớn nhất của nhiều hàm tuyến tính**. Mỗi phương án trước đó `j` tạo một đường thẳng `y=m_jx+b_j`; tại trạng thái hiện tại `i`, ta cần chọn đường có giá trị nhỏ nhất/lớn nhất ở tọa độ `x_i`. Thay vì duyệt hết mọi `j<i` với thời gian `O(n²)`, ta duy trì một cấu trúc các đường thẳng để trả lời nhanh.
+**Convex Hull Trick (CHT)** is a dynamic programming optimization technique when a state transition can be written as **querying the minimum or maximum value of multiple linear functions**. Each prior choice `j` creates a line `y=m_jx+b_j`; at current state `i`, we want the line yielding the smallest/largest value at coordinate `x_i`. Instead of scanning all `j<i` in `O(n²)` time, we maintain a data structure of lines to answer quickly.
 
-CHT không phải “mẹo áp dụng cho mọi công thức có phép nhân”. Ta phải **biến đổi đại số đúng**, chứng minh đường nào được đưa vào trước khi truy vấn, kiểm tra thứ tự **hệ số góc (slope)** và **tọa độ hỏi (query x)**, xử lý các đường có cùng slope và tránh lỗi **tràn số khi so sánh giao điểm**.
+CHT is not a "trick for every formula containing multiplication." One must **transform algebraically correctly**, prove which lines are inserted before querying, verify the ordering of **slopes** and **query coordinates (query x)**, handle lines with equal slope, and prevent **overflow errors when comparing intersections**.
 
-Trong nhóm **Tối ưu quy hoạch động**, đây là một ví dụ quan trọng của việc nhận ra hình học ẩn sau công thức DP. Bài học trình bày ba mức triển khai:
+In **Dynamic Programming Optimization**, this is a key example of recognizing geometry hidden behind a DP recurrence. The lesson presents three implementation levels:
 
-1. **DP `O(n²)`** làm lời giải gốc để đối chiếu;
-2. **Monotone Convex Hull Trick** dùng deque, `O(n)` thao tác khi slope và tọa độ truy vấn có thứ tự thích hợp;
-3. **Li Chao tree trên tọa độ rời rạc**, `O(log K)` cho một lần thêm đường/truy vấn khi biết trước `K` tọa độ truy vấn, dùng được khi slope và query **không** theo thứ tự.
+1. **`O(n²)` DP** as the baseline solution for verification;
+2. **Monotone Convex Hull Trick** using a deque, `O(n)` operations when slopes and query coordinates have suitable order;
+3. **Li Chao tree over discrete coordinates**, `O(log K)` per line addition/query when `K` query coordinates are known upfront, usable when slopes and queries are **not** ordered.
 
-Cuối bài là mã Java 17+ hoàn chỉnh, ví dụ stdout và kiểm thử bằng thuật toán chậm độc lập.
+At the end is complete Java 17+ code, stdout examples, and testing against an independent slow algorithm.
 
-## 1. Nhận diện dạng bài toán: min/max các đường thẳng
+## 1. Recognizing the problem form: min/max of lines
 
-Giả sử:
+Suppose:
 
 ```text
 dp[i] = base(i) + min_{0 <= j < i} {
@@ -22,16 +22,16 @@ dp[i] = base(i) + min_{0 <= j < i} {
 }
 ```
 
-Trong đó:
+Where:
 
-- `i`: trạng thái đang tính.
-- `j<i`: các trạng thái trước đã có đáp án.
-- `x(i)`: giá trị tọa độ dùng để **hỏi** cấu trúc các đường.
-- `m(j)`: hệ số góc của đường được sinh từ trạng thái `j`.
-- `b(j)`: hệ số tự do, có thể bao gồm `dp[j]`.
-- `base(i)`: phần không phụ thuộc vào `j`, cộng sau khi có giá trị min.
+- `i`: current state being computed.
+- `j<i`: previously solved states.
+- `x(i)`: coordinate value used to **query** the line structure.
+- `m(j)`: slope of the line generated from state `j`.
+- `b(j)`: intercept, which may include `dp[j]`.
+- `base(i)`: part independent of `j`, added after obtaining the min value.
 
-Tại thời điểm tính `dp[i]`, các đường hợp lệ là những đường ứng với **chính xác `j<i`**. Ký hiệu:
+At the time `dp[i]` is computed, the valid lines are those corresponding to **exact `j<i`**. Denote:
 
 ```text
 line_j(x) = m(j) * x + b(j)
@@ -41,47 +41,47 @@ best(i) = min_{0 <= j < i} line_j(x(i))
 dp[i] = base(i) + best(i)
 ```
 
-**CHT tối ưu phần `best(i)`, không tự thay đổi định nghĩa DP.** Khi dùng Li Chao/CHT, ta phải đảm bảo không truy vấn đường được sinh từ `dp[i]` hoặc các trạng thái tương lai. Nếu thêm đường `i` **trước** khi tính `dp[i]`, vòng phụ thuộc bị sai và có thể tạo nghiệm không hợp lệ.
+**CHT optimizes the `best(i)` part, without altering the DP definition itself.** When using Li Chao/CHT, we must ensure we never query a line generated from `dp[i]` or future states. Inserting line `i` **before** computing `dp[i]` breaks the dependency order and can fabricate invalid solutions.
 
-### Từ các ứng viên thành “bao dưới” (lower envelope)
+### From candidates to a "lower envelope"
 
-Mỗi `j` cho một đường `y=m_jx+b_j`. Hàm cần tìm:
+Each `j` yields a line `y=m_jx+b_j`. The target function:
 
 ```text
 F(x) = min_j (m_j*x + b_j)
 ```
 
-là **bao dưới** của các đường. Một số đường không bao giờ đạt min ở bất cứ `x` nào trong miền cần xét; chúng có thể bị loại nếu ta có chứng minh đúng. Với truy vấn **max**, dùng bao trên hoặc biến đổi dấu:
+is the **lower envelope** of the lines. Some lines never attain the min at any `x` in the domain considered; they can be discarded given a valid proof. For **max** queries, use the upper envelope or negate signs:
 
 ```text
 max_j(m_j*x + b_j)
 = - min_j((-m_j)*x + (-b_j))
 ```
 
-Dấu âm và hướng thứ tự slope phải được xử lý nhất quán. Bài này triển khai trực tiếp **min**; không lấy nguyên công thức so sánh của min để áp sang max mà không sửa dấu.
+Signs and slope order direction must be handled consistently. This lesson directly implements **min**; never copy min comparison formulas straight into max without adjusting signs.
 
-### Khi nào chưa thể dùng CHT?
+### When is CHT not yet usable?
 
-Các công thức có `j` nằm trong một biểu thức phi tuyến **không tách được thành `m_jx_i+b_j`** chưa dùng trực tiếp được CHT. Ví dụ một phép chuyển phụ thuộc vào cả `i,j` theo cách không thể tách, hoặc chi phí có ràng buộc cửa sổ `j∈[L_i,R_i]` thay đổi theo `i`, cần thêm cấu trúc quản lý vòng đời ứng viên hoặc một tối ưu DP khác.
+Formulas where `j` lies inside a nonlinear expression **inseparable into `m_jx_i+b_j`** cannot use CHT directly. For instance, a transition depending on both `i,j` inseparably, or a cost with a window constraint `j∈[L_i,R_i]` varying with `i`, needs additional candidate-lifetime management or another DP optimization.
 
-Một điều kiện khác là phải có **thứ tự tính DP hợp lệ**: khi tạo đường từ trạng thái `j`, `dp[j]` phải đã được tính. CHT không sửa được quan hệ phụ thuộc sai hoặc trạng thái thiếu biến.
+Another requirement is a **valid DP evaluation order**: when forming a line from state `j`, `dp[j]` must already be computed. CHT cannot fix wrong dependency relations or states missing variables.
 
-## 2. Ví dụ xuyên suốt: chi phí bình phương tổng trên từng đoạn
+## 2. Running example: sum of squared segment sums
 
-Cho mảng số nguyên `a[0..n−1]`, đặt tổng tiền tố:
+Given an integer array `a[0..n−1]`, define prefix sums:
 
 ```text
 S[0] = 0
 S[i] = a[0] + a[1] + ... + a[i-1]  (1 <= i <= n)
 ```
 
-Muốn chia `n` phần tử thành các đoạn liên tiếp không rỗng. Mỗi đoạn `[j,i)` có chi phí:
+We want to partition `n` elements into nonempty contiguous segments. Each segment `[j,i)` costs:
 
 ```text
 cost(j,i) = (S[i] - S[j])^2 + C
 ```
 
-Trong đó `C` là phí cố định của **mỗi đoạn** (có thể dương, bằng 0 hoặc âm; tổng số đoạn vẫn hữu hạn). Đặt `dp[i]` là **tổng chi phí nhỏ nhất để chia `i` phần tử đầu**:
+Where `C` is a fixed fee **per segment** (can be positive, 0, or negative; total segments remain finite). Let `dp[i]` be the **minimum total cost to partition the first `i` elements**:
 
 ```text
 dp[0] = 0
@@ -91,9 +91,9 @@ dp[i] = min_{0 <= j < i} {
 }
 ```
 
-Bước quy hoạch động đúng vì trong một phương án chia tối ưu của tiền tố `[0,i)`, đoạn cuối là `[j,i)` với một `j<i`. Phần trước `[0,j)` phải có chi phí tối ưu `dp[j]`; nếu không, thay bằng cách chia tốt hơn sẽ cải thiện phương án toàn cục.
+The DP step is valid because in an optimal partition of prefix `[0,i)`, the last segment is `[j,i)` for some `j<i`. The preceding prefix `[0,j)` must have optimal cost `dp[j]`; otherwise, substituting a better partition would improve the global plan.
 
-### Mở bình phương để xuất hiện đường thẳng
+### Expanding the square to reveal lines
 
 ```text
 dp[j] + (S[i] - S[j])^2 + C
@@ -104,7 +104,7 @@ dp[j] + (S[i] - S[j])^2 + C
   + [(-2*S[j]) * S[i] + (dp[j] + S[j]^2)]
 ```
 
-Đặt:
+Set:
 
 ```text
 x_i = S[i]
@@ -114,32 +114,32 @@ b_j = dp[j] + S[j]^2
 line_j(x) = m_j*x + b_j
 ```
 
-Suy ra chính xác:
+This yields exact:
 
 ```text
 dp[i] = S[i]^2 + C + min_{0 <= j < i} line_j(S[i])
 ```
 
-Cách chạy:
+Execution steps:
 
 ```text
-1. dp[0] = 0; đưa line_0(x) = 0*x + 0 vào cấu trúc.
-2. Với i = 1..n:
+1. dp[0] = 0; insert line_0(x) = 0*x + 0 into structure.
+2. For i = 1..n:
      x = S[i]
-     best = queryMin(x)              // chỉ có các line_j với j<i
+     best = queryMin(x)              // only line_j with j<i present
      dp[i] = S[i]^2 + C + best
      addLine(-2*S[i], dp[i] + S[i]^2)
-3. Trả dp[n].
+3. Return dp[n].
 ```
 
-**Quan hệ giữa hướng tăng/giảm:**
+**Relationship between increasing/decreasing directions:**
 
-- Nếu **mọi `a[i]≥0`**, thì `S[i]` **không giảm**, nên tọa độ truy vấn `x_i=S[i]` **không giảm**.
-- Khi `S[j]` không giảm, slope `m_j=−2S[j]` **không tăng** (tức giảm hoặc bằng nhau).
-- Hai điều kiện này phù hợp với CHT dùng **deque** cho truy vấn min trong bài này.
-- Nếu có số âm, `S[i]` có thể tăng/giảm thất thường, và slope thêm vào cũng không có thứ tự. Lúc đó **không** được dùng phiên bản deque monotone mà bỏ qua giả định; dùng Li Chao, hoặc cấu trúc khác phù hợp.
+- If **all `a[i]≥0`**, then `S[i]` is **nondecreasing**, so query coordinates `x_i=S[i]` are **nondecreasing**.
+- When `S[j]` is nondecreasing, slopes `m_j=−2S[j]` are **nonincreasing** (decreasing or equal).
+- Both conditions match **deque-based CHT** for min queries in this lesson.
+- If negative numbers exist, `S[i]` can rise and fall erratically, and added slopes lack order. Then **never** use the monotone deque version ignoring its assumptions; use Li Chao, or another suitable structure.
 
-### Ví dụ không âm
+### Nonnegative example
 
 ```text
 a = [2, 1, 3, 0, 2]
@@ -147,9 +147,9 @@ C = 4
 S = [0, 2, 3, 6, 6, 8]
 ```
 
-Bảng DP chậm:
+Slow DP table:
 
-| `i` | `S[i]` | Các giá trị ứng viên `dp[j]+(S[i]-S[j])²+C` | `dp[i]` |
+| `i` | `S[i]` | Candidate values `dp[j]+(S[i]-S[j])²+C` | `dp[i]` |
 | ---: | ---: | --- | ---: |
 | 0 | 0 | Base | 0 |
 | 1 | 2 | `j=0: 0+4+4=8` | **8** |
@@ -158,15 +158,15 @@ Bảng DP chậm:
 | 4 | 6 | `j=0:40; j=1:28; j=2:26; j=3:30` | **26** |
 | 5 | 8 | `j=0:68; j=1:48; j=2:42; j=3:34; j=4:34` | **34** |
 
-Kết quả:
+Result:
 
 ```text
 dp = [0, 8, 13, 26, 26, 34]
 ```
 
-Đoạn `a[3]=0` tạo `S[3]=S[4]`, nghĩa là **hai đường có cùng slope**. Một cài đặt đúng phải xử lý được trường hợp này, không chia cho hiệu slope bằng 0.
+Element `a[3]=0` creates `S[3]=S[4]`, meaning **two lines have the same slope**. A correct implementation must handle this case without dividing by a slope difference of 0.
 
-### Ví dụ có số âm
+### Example with negative numbers
 
 ```text
 a = [2, -5, 1, 4]
@@ -180,18 +180,18 @@ dp[3] = 7
 dp[4] = 7
 ```
 
-Ở đây `S` không tăng đơn điệu, nên slope mới `−2S[j]` cũng không giảm đơn điệu. Phiên bản **Li Chao** ở mục 7 tính được đúng:
+Here `S` does not increase monotonically, so new slopes `−2S[j]` do not decrease monotonically either. The **Li Chao** version in section 7 computes exact:
 
 ```text
 dp = [0, 7, 12, 7, 7]
 ```
 
-## 3. Giải pháp gốc O(n²): oracle để kiểm tra tối ưu
+## 3. Baseline O(n²) solution: oracle to verify optimization
 
-Lời giải trực tiếp theo công thức:
+Direct solution from the formula:
 
 ```java
-// Hàm minh họa: prefix[] đã là tổng tiền tố kiểu long.
+// Illustrative method: prefix[] is already long prefix sums.
 static long[] quadraticDP(long[] prefix, long penalty) {
     int n = prefix.length - 1;
     long[] dp = new long[n + 1];
@@ -210,87 +210,87 @@ static long[] quadraticDP(long[] prefix, long penalty) {
 }
 ```
 
-Đoạn trên **không phải chương trình độc lập**, vì thiếu import/class. Với `n` phần tử, tổng số cặp `(j,i)` là:
+The snippet above is **not a standalone program**, missing imports/class. For `n` elements, the total number of `(j,i)` pairs is:
 
 ```text
 1 + 2 + ... + n = n(n+1)/2 = Θ(n²)
 ```
 
-Không gian bảng `dp[]` là `O(n)`; thêm `O(n)` cho prefix. Khi `n` rất nhỏ, giải pháp `O(n²)` có thể là **lựa chọn tốt nhất về độ đơn giản**.
+Space for `dp[]` is `O(n)`; plus `O(n)` for prefix. When `n` is very small, the `O(n²)` solution may be the **best choice for simplicity**.
 
-Bản chậm có vai trò quan trọng trong QA: nó biểu diễn trực tiếp đặc tả toán học, **không** sử dụng hình học hull hay Li Chao. Đem các kết quả CHT so sánh với bản này trên các bộ input nhỏ giúp phát hiện lỗi về dấu, thứ tự thêm đường và xử lý trùng slope.
+The slow version plays a vital role in QA: it directly expresses the mathematical specification, **without** using hull geometry or Li Chao. Comparing CHT results against this baseline on small inputs catches sign bugs, line-insertion order bugs, and duplicate-slope bugs.
 
-**Với số nguyên rất lớn:** `Math.multiplyExact`, `Math.addExact` và `Math.subtractExact` sẽ báo `ArithmeticException` nếu phép tính trung gian vượt miền `long`. Ví dụ Java chính dùng chúng để **không trả kết quả sai âm thầm do overflow**. Đây là hợp đồng có giới hạn giá trị; nếu đề cho dữ liệu khiến bình phương/tổng vượt `long`, cần dùng `BigInteger` hoặc một kiểu số/thủ tục bảo đảm an toàn khác cho toàn bộ phép tính.
+**For very large integers:** `Math.multiplyExact`, `Math.addExact`, and `Math.subtractExact` throw `ArithmeticException` if intermediate results exceed `long`. The main Java example uses them to **avoid silently returning wrong results from overflow**. This is a value-bounded contract; if a problem supplies data whose squares/sums exceed `long`, `BigInteger` or another safe numeric type/procedure must be used for the entire computation.
 
-## 4. CHT dùng deque khi thêm slope giảm và hỏi x tăng
+## 4. Deque CHT when adding decreasing slopes and querying increasing x
 
-Với bài **min**, giả sử ta thêm lần lượt các đường có:
+For **min**, suppose we add lines sequentially with:
 
 ```text
 m_1 >= m_2 >= m_3 >= ...
 ```
 
-và các truy vấn có:
+and queries with:
 
 ```text
 x_1 <= x_2 <= x_3 <= ...
 ```
 
-Ta duy trì một deque các đường còn có thể tối ưu cho truy vấn hiện tại/tương lai. Những đường bị loại khỏi **đầu** hoặc **cuối** deque không bao giờ cần lại, theo các điều kiện thứ tự đã chứng minh.
+We maintain a deque of lines still potentially optimal for current/future queries. Lines popped from the **front** or **back** of the deque will never be needed again, under the proven ordering conditions.
 
-**Không đảo quy ước:** Đây là cách riêng cho **min, slope không tăng, x không giảm**. Có phiên bản đối xứng cho max/hướng slope khác, nhưng điều kiện pop và so sánh cần chỉnh đúng. Đọc code rồi dùng cho bài `max` khi chưa chuyển dấu có thể tạo sai số nghiêm trọng.
+**Do not flip conventions carelessly:** This setup is specifically for **min, nonincreasing slopes, nondecreasing x**. Symmetric variants exist for max/other slope directions, yet pop conditions and comparisons must be adapted properly. Taking min code and running it on a `max` problem without adjusting signs can introduce severe errors.
 
-### 4.1. Query min từ đầu deque
+### 4.1. Querying min from the front of the deque
 
-Giả sử hai đường đầu `L₁` và `L₂` có slope `m₁>m₂`. Khi `x` tăng, đường slope nhỏ `L₂` cuối cùng sẽ trở nên không kém `L₁` ở mọi giá trị `x` đủ lớn. Nếu tại truy vấn hiện tại:
+Suppose the first two lines `L₁` and `L₂` have slopes `m₁>m₂`. As `x` increases, the smaller-slope line `L₂` eventually becomes no worse than `L₁` for all sufficiently large `x`. If at the current query:
 
 ```text
 L₂(x) <= L₁(x)
 ```
 
-thì từ đây trở đi (với `x'≥x`), `L₂(x')≤L₁(x')`. Vì vậy ta có thể **pop đầu `L₁`** mà không ảnh hưởng tới bất kỳ truy vấn tương lai nào.
+then from here onward (for `x'≥x`), `L₂(x')≤L₁(x')`. Hence we can **pop front `L₁`** without affecting any future query.
 
 Pseudocode:
 
 ```text
 query(x):
-    require x >= x_query_trước
-    while deque có ít nhất 2 đường
-          và value(deque[1],x) <= value(deque[0],x):
+    require x >= previous_query_x
+    while deque has at least 2 lines
+          and value(deque[1],x) <= value(deque[0],x):
         pop_front()
     return value(deque.front,x)
 ```
 
-Với hai đường cùng slope, cần xử lý trước trong `addLine`; khi đó deque giữ slope **giảm nghiêm ngặt**, và lập luận về ưu thế trong tương lai rõ ràng hơn.
+Equal-slope lines should be handled beforehand in `addLine`; then the deque holds **strictly decreasing** slopes, making the future-dominance argument cleaner.
 
-**Khi giá trị bằng nhau:** Dùng `<=` để loại đường đầu. Tại `x` hiện tại hai đường cho cùng min; từ các truy vấn phía sau, đường slope nhỏ hơn sẽ tốt hơn hoặc bằng, nên pop vẫn đúng **nếu chỉ cần giá trị min**. Nếu đề còn yêu cầu chọn đúng một chỉ số `j` theo luật phá hòa đặc biệt, phải định nghĩa và xử lý tie-break riêng, không mặc định chỉ số trả về giống bản `O(n²)`.
+**When values tie:** Use `<=` to pop the front line. At the current `x` both lines give the same min; for subsequent queries, the smaller-slope line will be better or equal, so popping remains valid **if only the min value is needed**. If the problem also asks for a specific index `j` under a special tie-break rule, handle tie-breaking separately rather than assuming the returned index matches the `O(n²)` version.
 
-### 4.2. Thêm đường và loại đường ở cuối
+### 4.2. Adding a line and popping from the back
 
-Giả sử ba đường liên tiếp `A,B,C` có slope giảm nghiêm ngặt:
+Suppose three consecutive lines `A,B,C` have strictly decreasing slopes:
 
 ```text
 m_A > m_B > m_C
 ```
 
-Khi xét bao dưới, đường `B` chỉ có thể là lựa chọn tốt nhất trên một khoảng `x` nằm giữa thời điểm `B` vượt `A` và thời điểm `C` vượt `B`.
+Looking at the lower envelope, line `B` can only be the optimal choice on an `x`-interval between the point where `B` overtakes `A` and the point where `C` overtakes `B`.
 
-Hoành độ giao điểm:
+Intersection x-coordinates:
 
 ```text
 x_AB = (b_B - b_A) / (m_A - m_B)
 x_BC = (b_C - b_B) / (m_B - m_C)
 ```
 
-Hai mẫu số **dương** theo thứ tự slope đã giả định. Nếu:
+Both denominators are **positive** under the assumed slope order. If:
 
 ```text
 x_AB >= x_BC
 ```
 
-thì `B` không có khoảng nào **tốt hơn nghiêm ngặt cả A lẫn C**, nên có thể loại `B` khỏi bao dưới. Trong trường hợp giao điểm bằng nhau, tại điểm bằng nhau ta vẫn giữ ít nhất một đường đạt min; loại `B` không ảnh hưởng giá trị.
+then `B` has no interval where it is **strictly better than both A and C**, so `B` can be removed from the lower envelope. When intersections coincide, at the shared intersection we still retain at least one line achieving the min; removing `B` does not affect the value.
 
-Không cần chia số thực. Nhân chéo với hai mẫu số dương:
+No floating-point division is needed. Cross-multiply with two positive denominators:
 
 ```text
 (b_B - b_A) * (m_B - m_C)
@@ -298,18 +298,18 @@ Không cần chia số thực. Nhân chéo với hai mẫu số dương:
 (b_C - b_B) * (m_A - m_B)
 ```
 
-Đó là **điều kiện redundancy** dùng để pop đường cuối thứ hai trong deque khi thêm `C`.
+That is the **redundancy condition** used to pop the second-to-last line in the deque when inserting `C`.
 
-### 4.3. Tránh số thực và tràn phép nhân chéo
+### 4.3. Avoiding floating point and cross-multiplication overflow
 
-Sai lầm thường gặp là tính `x_AB` và `x_BC` bằng `double` rồi so sánh. Với hệ số nguyên rất lớn, sai số làm tròn có thể đảo kết quả khi giao điểm gần nhau. Dùng **nhân chéo trên số nguyên chính xác** sẽ an toàn về toán học.
+A common mistake is computing `x_AB` and `x_BC` in `double` and comparing. With very large integer coefficients, rounding error can flip the comparison when intersections are close. Using **exact integer cross-multiplication** is mathematically safe.
 
-Tuy nhiên, nhân chéo hai số kiểu `long` có thể **tràn 64 bit**. Trong chương trình Java, bốn hiệu được chuyển sang `BigInteger` trước khi nhân, rồi so sánh bằng `compareTo`. Đây là cách minh bạch để ưu tiên tính đúng; nó có chi phí tạo object và phép tính nhiều bit so với cách tối ưu cực hạn dùng số 128 bit hoặc điều kiện ràng buộc nhỏ.
+However, multiplying two `long` differences can **overflow 64 bits**. In the Java program, the four differences are converted to `BigInteger` before multiplying, then compared with `compareTo`. This is a transparent choice prioritizing correctness; it incurs object allocation and multi-word arithmetic overhead compared to extreme optimizations using 128-bit arithmetic or smaller coefficient bounds.
 
-Cách tiếp cận:
+Approach:
 
 ```java
-// Minh họa: a,b,c đều là Line; slope a>b>c.
+// Illustrative: a,b,c are Lines; slope a>b>c.
 BigInteger left =
     BigInteger.valueOf(b.intercept())
         .subtract(BigInteger.valueOf(a.intercept()))
@@ -327,35 +327,35 @@ BigInteger right =
 boolean redundant = left.compareTo(right) >= 0;
 ```
 
-Đoạn trên minh họa toán tử nhân chéo, không phải class độc lập. Code hoàn chỉnh ở mục 9 dùng `Line` record và phương thức truy cập rút gọn.
+The snippet above illustrates cross-multiplication, not a standalone class. The full code in section 9 uses a `Line` record and concise accessor methods.
 
-### 4.4. Đường cùng slope: giữ intercept tốt nhất
+### 4.4. Equal-slope lines: keep the best intercept
 
-Hai đường `L₁(x)=mx+b₁` và `L₂(x)=mx+b₂` có cùng slope. Trong bài **min**:
+Two lines `L₁(x)=mx+b₁` and `L₂(x)=mx+b₂` share the same slope. For **min**:
 
-- Nếu `b₁<b₂`: `L₁` tốt hơn tại **mọi `x`**; bỏ `L₂`.
-- Nếu `b₂<b₁`: bỏ `L₁`.
-- Nếu `b₁=b₂`: hai đường giống nhau; chỉ cần giữ một.
+- If `b₁<b₂`: `L₁` is better at **every `x`**; discard `L₂`.
+- If `b₂<b₁`: discard `L₁`.
+- If `b₁=b₂`: the two lines are identical; keep just one.
 
-**Không được tính giao điểm bằng phép chia cho `m₁−m₂=0`.** Phiên bản deque xử lý bằng nhau ngay khi thêm đường và chỉ dùng công thức nhân chéo cho các slope **giảm nghiêm ngặt**.
+**Never compute an intersection by dividing by `m₁−m₂=0`.** The deque version handles equality immediately upon insertion and applies cross-multiplication only to **strictly decreasing** slopes.
 
-Trong ví dụ có `a[i]=0`, tổng tiền tố lặp và sinh đường cùng slope; xử lý này là yêu cầu thiết yếu chứ không chỉ ca “hiếm”.
+In the example with `a[i]=0`, prefix sums repeat and produce equal-slope lines; handling this is a mandatory requirement, not just a "rare" case.
 
-### 4.5. Tại sao tổng thời gian là O(n) amortized?
+### 4.5. Why is total time O(n) amortized?
 
-Mỗi đường được **push đúng một lần**. Sau đó nó có thể:
+Each line is **pushed exactly once**. Afterward it may:
 
-- Bị pop ở **cuối deque** vì trở nên dư thừa;
-- Hoặc bị pop ở **đầu deque** vì đường kế tốt hơn với mọi truy vấn x về sau;
-- Hoặc vẫn nằm trong deque.
+- Be popped at the **back of the deque** for becoming redundant;
+- Or be popped at the **front of the deque** because the next line is better for all future queries x;
+- Or remain in the deque.
 
-Một đường không bao giờ quay lại sau khi pop. Vì thế tổng số lần push/pop trên **toàn bộ n đường** là `O(n)`, dù một lần add/query riêng lẻ có thể pop nhiều đường. Đây là phân tích **amortized**, không phải đảm bảo mọi lời gọi riêng lẻ đều `O(1)` worst-case.
+A line never re-enters once popped. Therefore total pushes/pops across **all n lines** are `O(n)`, even though a single add/query call might pop many lines. This is **amortized** analysis, not an `O(1)` worst-case guarantee per individual call.
 
-Nếu coi mỗi phép so sánh hệ số nguyên cố định là `O(1)`, tổng **`O(n)` thao tác cấu trúc** và **`O(n)` bộ nhớ xấu nhất** cho deque. Trong chương trình dùng `BigInteger` để so sánh giao điểm, còn có chi phí bit và cấp phát object; với hệ số đầu vào kiểu `long`, số bit của biểu thức nhân chéo bị chặn bởi một hằng số tương đối nhỏ, nhưng overhead JVM vẫn đáng đo khi cần hiệu năng cao.
+Treating each fixed-width integer comparison as `O(1)`, total work is **`O(n)` structure operations** and **`O(n)` worst-case space** for the deque. In the program using `BigInteger` for intersection comparisons, there is bit-length and object allocation overhead; with `long` input coefficients, the bit-width of the cross-product is bounded by a relatively small constant, though JVM overhead is still worth measuring when high performance is critical.
 
-## 5. Bằng ví dụ hình học: một đường có thể bị loại
+## 5. Geometric example: a line can be eliminated
 
-Xét ba đường:
+Consider three lines:
 
 ```text
 A(x) = 5*x + 0
@@ -363,16 +363,16 @@ B(x) = 3*x + 1
 C(x) = 1*x + 0
 ```
 
-Slope giảm: `5>3>1`. Giao điểm:
+Slopes decrease: `5>3>1`. Intersections:
 
 ```text
 x_AB = (1-0)/(5-3) = 0.5
 x_BC = (0-1)/(3-1) = -0.5
 ```
 
-Vì `0.5≥−0.5`, đường `B` **không bao giờ tốt hơn cả A lẫn C** trên bao dưới, có thể bỏ.
+Because `0.5≥−0.5`, line `B` is **never better than both A and C** on the lower envelope, and can be dropped.
 
-Truy vấn tại các điểm không giảm:
+Querying at nondecreasing points:
 
 | `x` | `A(x)` | `B(x)` | `C(x)` | Min |
 | ---: | ---: | ---: | ---: | ---: |
@@ -380,134 +380,134 @@ Truy vấn tại các điểm không giảm:
 | `0` | 0 | 1 | 0 | **0** |
 | `2` | 10 | 7 | 2 | **2** |
 
-Mỗi lần query, nếu đường ở đầu đã bị đường kế tốt hơn hoặc bằng, ta có thể bỏ nó vĩnh viễn do `x` tiếp theo không giảm. Code Java sẽ in:
+At each query, if the front line is matched or beaten by the next line, we can permanently drop it since subsequent `x` never decrease. The Java code prints:
 
 ```text
 Hull lines after redundant removal: 2
 Hull queries [-2,0,2]: [-10, 0, 2]
 ```
 
-Một ví dụ khác:
+Another example:
 
 ```text
 L1(x)=2*x+5
 L2(x)=2*x+3
 ```
 
-Hai đường cùng slope, `L₂` tốt hơn mọi nơi. Ta giữ `L₂`. Đây cũng là cách tránh phép chia cho 0 trong phép tìm giao điểm.
+Both lines share slope 2, with `L₂` better everywhere. Keep `L₂`. This also avoids division by 0 in intersection formulas.
 
-## 6. Ranh giới áp dụng deque CHT: hai kiểu đơn điệu
+## 6. Applicability boundaries of deque CHT: two kinds of monotonicity
 
-Điều kiện đủ của **phiên bản deque trong bài** là:
+Sufficient conditions for the **deque version in this lesson** are:
 
-1. **Thứ tự thêm slope:** mỗi đường mới có slope **không lớn hơn slope trước**. Với hai đường cùng slope, giữ intercept nhỏ hơn.
-2. **Thứ tự query:** mỗi `x` mới **không nhỏ hơn `x` của truy vấn trước**.
-3. **Yêu cầu là giá trị min**, không có luật tie-break chỉ số phức tạp.
-4. Đường được tạo từ các trạng thái đã tính, không cần xóa một đường vì hết hạn theo ràng buộc độc lập.
+1. **Slope insertion order:** each new line has slope **no greater than the previous slope**. When two lines share slope, keep the smaller intercept.
+2. **Query order:** each new `x` is **no smaller than the previous query `x`**.
+3. **Objective is the min value**, with no complex index tie-breaking rules.
+4. Lines are formed from completed states, with no need to delete a line due to independent expiration constraints.
 
-Nếu **thiếu điều kiện 1**, thêm đường mới có slope tùy ý làm deque không còn thứ tự bao dưới phù hợp. Nếu **thiếu điều kiện 2**, một đường bị pop ở đầu do không tốt tại x hiện tại có thể trở lại tối ưu cho một x **nhỏ hơn** trong tương lai. Đã xóa thì không thể khôi phục.
+If **condition 1 is missing**, inserting lines with arbitrary slopes breaks the lower-envelope order in the deque. If **condition 2 is missing**, a line popped from the front for not being best at the current x can become optimal again at a **smaller** x in the future. Once popped, it cannot be recovered.
 
-**Trường hợp chỉ slope đơn điệu nhưng query không đơn điệu:** Có thể giữ các đường trên hull theo thứ tự giao điểm và tìm nhị phân đường tối ưu cho `x`, thay vì pop đầu vĩnh viễn. Thời gian query thường `O(log n)` khi biểu diễn đúng các giao điểm; cần thiết kế thuật toán khác với deque tiêu thụ front trong ví dụ.
+**Case where only slopes are monotonic, queries are not:** One can maintain lines on the hull ordered by intersection points and binary search the optimal line for `x`, rather than popping the front permanently. Query time is typically `O(log n)` when intersections are properly represented; this requires a different algorithm from the front-consuming deque in the example.
 
-**Trường hợp cả hai không có thứ tự:** Có thể dùng **Li Chao tree** khi miền/tọa độ truy vấn được xác định, hoặc cấu trúc hull động tổng quát trong hoàn cảnh thích hợp.
+**Case where neither is ordered:** Use a **Li Chao tree** when query domain/coordinates are known, or a general dynamic hull structure in suitable settings.
 
-**Bài toán max:** Có thể chuyển mọi đường `(m,b)` thành `(−m,−b)` rồi hỏi min và đổi dấu kết quả, nhưng thứ tự slope sau đổi dấu cũng đảo. Phải xây lại cấu trúc theo hướng mới hoặc chọn phiên bản phù hợp.
+**Maximization problems:** One can map every line `(m,b)` to `(−m,−b)`, query min, and negate the answer, though negating also reverses slope order. Rebuild the structure for the new direction or pick the matching variant.
 
-### Một phản ví dụ về việc pop đầu rồi hỏi x giảm
+### Counterexample for popping the front then querying a smaller x
 
-Với `A(x)=5x` và `C(x)=x`:
+With `A(x)=5x` and `C(x)=x`:
 
-- Ở `x=2`, `C(2)=2` tốt hơn `A(2)=10`. Monotone deque có thể bỏ `A`.
-- Nếu lần sau hỏi `x=−2`, `A(−2)=−10` lại tốt hơn `C(−2)=−2`.
-- Vì `A` đã bị bỏ, kết quả có thể sai.
+- At `x=2`, `C(2)=2` beats `A(2)=10`. The monotone deque can pop `A`.
+- If the next query is `x=−2`, `A(−2)=−10` beats `C(−2)=−2`.
+- Because `A` was discarded, the result can be wrong.
 
-Vì vậy điều kiện query x không giảm là **tiền điều kiện bắt buộc**, không phải một chi tiết tối ưu.
+Thus nondecreasing query x is a **mandatory precondition**, not an optional optimization detail.
 
-## 7. Li Chao tree khi slope và x không đơn điệu
+## 7. Li Chao tree when slopes and x are non-monotonic
 
-**Li Chao tree** lưu một tập các đường thẳng trên một miền tọa độ `x`. Ý tưởng là ở mỗi nút quản lý một đoạn tọa độ, giữ một đường có giá trị tốt ở **tọa độ giữa**; khi thêm một đường mới, so sánh ở một vài điểm để quyết định đường nào giữ ở nút và đường nào có thể còn tốt hơn ở **một nửa đoạn**.
+A **Li Chao tree** stores a set of lines over a coordinate domain `x`. The idea is that each node manages a coordinate segment and holds a line performing well at the **midpoint coordinate**; when inserting a new line, comparing at a couple of points decides which line stays at the node and which might still win in **one half of the segment**.
 
-Đặc tính cho bài **min**:
+Properties for **min**:
 
-- Có thể thêm đường với **slope bất kỳ**.
-- Có thể hỏi các `x` theo **thứ tự bất kỳ**.
-- Với miền tọa độ rời rạc gồm `K` điểm đã biết trước, thêm một đường hoặc hỏi một điểm tốn **`O(log K)`** trên cây phân đoạn phù hợp.
-- Bộ nhớ cây **`O(K)`** nút/ô trên miền rời rạc, không kể danh sách đường ngoài cấu trúc.
+- Lines can be inserted with **arbitrary slopes**.
+- Queries `x` can arrive in **arbitrary order**.
+- Over a discrete domain of `K` known points, adding a line or querying a point takes **`O(log K)`** on a suitable segment tree.
+- Tree space is **`O(K)`** nodes/slots on the discrete domain, excluding external line lists.
 
-### 7.1. Dùng n tọa độ query biết trước trong DP
+### 7.1. Using n known query coordinates in DP
 
-Ở bài chia đoạn, mọi tọa độ query là:
+In the partitioning problem, all query coordinates are:
 
 ```text
 x_i = S[i], i=1..n
 ```
 
-Mặc dù `dp[i]` chưa biết trước, **S[i]` vẫn tính được từ mảng đầu vào**. Vì vậy ta có thể:
+Although `dp[i]` is unknown beforehand, **`S[i]` can be computed from the input array**. Thus we can:
 
-1. Lấy danh sách `S[1],...,S[n]`.
-2. **Sort và khử trùng** để có `xs[0..K−1]` tăng nghiêm ngặt.
-3. Xây Li Chao tree trên các vị trí chỉ số `0..K−1`, mỗi vị trí có tọa độ thật `xs[index]`.
-4. Với mỗi `i`, query ở `S[i]` (bắt buộc thuộc `xs`), tính `dp[i]`, rồi thêm đường ứng với `j=i`.
+1. Collect `S[1],...,S[n]`.
+2. **Sort and deduplicate** to get strictly increasing `xs[0..K−1]`.
+3. Build the Li Chao tree over indices `0..K−1`, each position having real coordinate `xs[index]`.
+4. For each `i`, query at `S[i]` (guaranteed to lie in `xs`), compute `dp[i]`, then add the line for `j=i`.
 
-Điều này gọi là **Li Chao trên tọa độ nén/rời rạc (discrete-coordinate Li Chao)**. Nó không cần giả định thứ tự truy vấn hoặc slope. Nhưng **bắt buộc biết trước các tọa độ query hợp lệ**. Nếu ứng dụng cần hỏi một `x` bất kỳ chưa có trong danh sách, phải dùng biến thể Li Chao trên miền số nguyên thực sự (hoặc cấu trúc khác), không truy vấn tùy tiện vào cây chỉ chứa các điểm rời rạc.
+This is called **discrete-coordinate Li Chao**. It requires no assumptions on query order or slope order. However, it **requires knowing all valid query coordinates upfront**. If an application needs to query an arbitrary `x` not in the list, use a Li Chao variant over the full integer range (or another structure) instead of blindly querying a tree built only for discrete points.
 
-### 7.2. Thêm một đường: điểm trái và điểm giữa
+### 7.2. Inserting a line: left point and midpoint
 
-Một nút quản lý các tọa độ `xs[l..r]` có đường hiện tại `old`. Khi thêm `incoming`:
+A node managing coordinates `xs[l..r]` holds current line `old`. When inserting `incoming`:
 
-- So sánh `incoming` với `old` tại tọa độ trái `xs[l]` và giữa `xs[mid]`.
-- Đường tốt hơn tại **điểm giữa** được giữ ở nút.
-- Đường còn lại chỉ có thể cải thiện giá trị min trên **một** nhánh con vì hiệu của hai đường thẳng cũng là một hàm tuyến tính, chỉ có tối đa một lần đổi dấu.
-- Chọn nhánh trái nếu quan hệ tốt/hơn ở trái và giữa khác nhau, ngược lại chọn nhánh phải.
-- Tiếp tục cho tới nút lá hoặc gặp nút chưa chứa đường.
+- Compare `incoming` with `old` at left coordinate `xs[l]` and midpoint `xs[mid]`.
+- The better line at the **midpoint** is kept at the node.
+- The other line can improve the min value in at most **one** child branch because the difference of two lines is also linear, changing sign at most once.
+- Pick the left branch if the better/worse comparison differs between left and midpoint; otherwise pick the right branch.
+- Continue until reaching a leaf or an empty node.
 
-Trong code dùng so sánh **`<` nghiêm ngặt**, khi bằng nhau một đường được giữ theo quy tắc triển khai; vì chỉ cần giá trị min, thứ tự chọn giữa hai đường hòa không ảnh hưởng đáp án.
+The code uses **strict `<`** comparisons; on ties, one line is retained by the implementation rule; because only the min value is needed, tie ordering between two lines does not affect the answer.
 
-Cách phân tích `O(log K)`: một lần thêm đường chỉ đi xuống **một nhánh** ở mỗi mức; độ sâu cây cân bằng theo số tọa độ `K`.
+Why `O(log K)` holds: each insertion descends along **one branch** at each level; tree depth is balanced in the number of coordinates `K`.
 
-### 7.3. Query một tọa độ
+### 7.3. Querying a coordinate
 
-Tìm vị trí `index` của `x` trong mảng `xs` tăng. Đi từ gốc đến lá tương ứng, lấy min của:
+Locate index `index` of `x` in the sorted array `xs`. Walk from the root down to that leaf, taking the min of:
 
 ```text
 value(line_at_node, x)
 ```
 
-trên tất cả các nút có đường dọc đường đi. Bất biến của Li Chao đảm bảo min thu được bằng giá trị nhỏ nhất của **mọi đường đã thêm** tại `x`. Đường bị giữ ở một nút cao hơn vẫn được xét khi truy vấn xuống nút con.
+across all populated nodes along the path. The Li Chao invariant guarantees the obtained min equals the minimum of **all inserted lines** at `x`. A line kept at a higher node is still evaluated when querying down toward a child.
 
-**Không cần lưu tất cả các đường tại một nút.** Một đường được thay thế ở nút có thể được đẩy xuống nhánh phù hợp để giữ khả năng đóng góp vào min.
+**No need to store all lines at a node.** A line replaced at a node is pushed down to the appropriate branch to preserve its ability to contribute to the min.
 
-### 7.4. Độ phức tạp trong DP
+### 7.4. Complexity in DP
 
-Có tối đa `n` tọa độ `S[1..n]`, trùng nhau có thể làm `K<n`:
+There are at most `n` coordinates `S[1..n]`; duplicates can make `K<n`:
 
-- Tạo prefix: `O(n)`.
-- Sort/dedup tọa độ: `O(n log n)`.
-- Khoảng `n+1` lần thêm đường, `n` lần query: `O(n log K)`.
-- Tổng **`O(n log n)` thời gian**, `O(n)` bộ nhớ ngoài input cho prefix, tọa độ, dp và cây.
-- Không có giả định `a[i]≥0`.
+- Building prefix sums: `O(n)`.
+- Sorting/deduplicating coordinates: `O(n log n)`.
+- Roughly `n+1` line insertions, `n` queries: `O(n log K)`.
+- Total **`O(n log n)` time**, `O(n)` auxiliary memory for prefix, coordinates, dp, and tree.
+- No assumption that `a[i]≥0`.
 
-Li Chao có thể **chậm hơn deque** trên input đơn điệu vì chi phí cây và sắp tọa độ. Chỉ nên chọn cấu trúc tổng quát khi bài toán thực sự cần.
+Li Chao can be **slower than deque** on monotonic inputs due to tree overhead and coordinate sorting. Choose the more general structure only when the problem actually needs it.
 
-## 8. Lỗi chính xác số học và giá trị lớn
+## 8. Numerical precision errors and large values
 
-### 8.1. Sai số khi tính giao điểm bằng double
+### 8.1. Precision error when computing intersections with double
 
-Giả sử hệ số góc và intercept có độ lớn sát giới hạn số nguyên. Hai hoành độ giao điểm có thể chênh nhau rất nhỏ so với độ lớn của chúng. `double` chỉ có khoảng 53 bit chính xác ở phần trị, nên so sánh qua phép chia có thể làm tròn hai giao điểm thành cùng giá trị hoặc đảo thứ tự.
+Suppose slopes and intercepts have magnitudes near integer limits. Two intersection x-coordinates might differ by very little relative to their scale. `double` has only ~53 bits of significand precision, so comparing via division can round two intersections to the same value or invert their order.
 
-Với dữ liệu nguyên, tốt hơn là **nhân chéo trên số nguyên chính xác**. Nếu nhân chéo có nguy cơ tràn `long`, dùng `BigInteger` cho phần so sánh.
+With integer data, it is better to **cross-multiply in exact integers**. If cross-multiplication risks overflowing `long`, use `BigInteger` for the comparison.
 
-### 8.2. Tràn khi tính giá trị đường thẳng
+### 8.2. Overflow when evaluating a line
 
-Trong Java:
+In Java:
 
 ```java
 long y = slope * x + intercept;
 ```
 
-có thể bị **tràn trước khi cộng** mà không báo lỗi. Một kết quả âm giả có thể trở thành “min” và làm toàn bộ DP sai.
+can **overflow before adding** without throwing an error. A bogus negative result can become the "min" and corrupt the entire DP.
 
-Chương trình dùng:
+The program uses:
 
 ```java
 long y = Math.addExact(
@@ -515,34 +515,34 @@ long y = Math.addExact(
     intercept);
 ```
 
-Nếu toán học vượt miền `long` ở bước trung gian, API ném `ArithmeticException` thay vì trả giá trị sai. Đây là thiết kế **fail-fast**, không phải phép tính số lớn tùy ý.
+If mathematics exceeds `long` in an intermediate step, the API throws `ArithmeticException` instead of returning a wrong value. This is a **fail-fast** design, not arbitrary-precision arithmetic.
 
-### 8.3. Tràn khi mở bình phương và tính slope
+### 8.3. Overflow when squaring and computing slope
 
-`S[i]^2` và `−2*S[j]` cũng có thể tràn. Code dùng `Math.multiplyExact`, `Math.addExact`, `Math.subtractExact` ở các bước tương ứng. Với input rất lớn cần chuyển **toàn bộ** chuỗi tính sang `BigInteger` (cả dp, slope, intercept, giá trị query) hoặc dùng giới hạn số học chặt chẽ, không chỉ sửa một phép nhân.
+`S[i]^2` and `−2*S[j]` can also overflow. The code uses `Math.multiplyExact`, `Math.addExact`, and `Math.subtractExact` at the corresponding steps. For very large inputs, switch the **entire** computation chain (`dp`, slope, intercept, query value) to `BigInteger` or enforce strict arithmetic bounds, rather than fixing only one multiplication.
 
-### 8.4. Phần giao điểm chỉ cần chính xác thứ tự, không cần giá trị x thực
+### 8.4. Intersections only need exact ordering, not exact x values
 
-Trong deque CHT, ta không cần biết vị trí giao điểm đến bao nhiêu chữ số. Chỉ cần biết `x_AB≥x_BC` hay không. So sánh phân số bằng nhân chéo đúng thứ tự là đủ. Với slope giảm nghiêm ngặt, các mẫu số dương; nếu slope không theo thứ tự, công thức nhân chéo **không còn đúng với cùng dấu bất đẳng thức**.
+In deque CHT, we do not need to know intersection locations to some number of decimal places. We only need whether `x_AB≥x_BC`. Comparing fractions via cross-multiplication preserves order accurately. With strictly decreasing slopes, denominators are positive; if slopes are unordered, the cross-multiplication formula **no longer preserves the same inequality direction**.
 
-### 8.5. Trường hợp hòa
+### 8.5. Tie cases
 
-Nếu hai đường cho cùng giá trị min tại `x`, bất kỳ đường nào cũng trả **giá trị đúng**. Nhưng nếu bài yêu cầu khôi phục cách chia đoạn sao cho ưu tiên `j` nhỏ nhất hoặc lớn nhất, cần lưu `id=j` trong đường và áp dụng tie-break có chứng minh riêng. Mã minh họa dưới đây **trả giá trị DP**, không cam kết chỉ số chuyển tiếp `j` nào được chọn khi có nhiều nghiệm tối ưu.
+If two lines yield the same min at `x`, either line returns the **correct value**. Yet if the problem requires reconstructing the optimal partition prioritizing smallest or largest `j`, store `id=j` in each line and apply a separately proven tie-breaker. The sample code below **returns DP values**, without guaranteeing which transition index `j` is picked among multiple optimal solutions.
 
-## 9. Java 17+ — DP chậm, deque CHT và discrete Li Chao
+## 9. Java 17+ — slow DP, deque CHT, and discrete Li Chao
 
-Chương trình **ConvexHullDPDemo.java** gồm:
+The program **ConvexHullDPDemo.java** contains:
 
-- `quadraticDP(a,C)`: công thức gốc `O(n²)`, đóng vai trò oracle.
-- `monotoneCHT(a,C)`: chỉ chấp nhận `a[i]≥0`, dùng deque các đường có slope không tăng và các query `x_i` không giảm.
-- `liChaoDP(a,C)`: chấp nhận số âm/dương, thêm đường bất kỳ, query x bất kỳ thuộc danh sách tổng tiền tố đã nén.
-- `MonotoneHull`: thêm đường, khử slope trùng, loại đường dư thừa bằng `BigInteger`, pop front ở các query x không giảm.
-- `DiscreteLiChao`: cây theo các tọa độ query biết trước; mỗi nút lưu tối đa một đường.
-- `verifySmallCases()`: duyệt toàn bộ input ngắn có giá trị nhỏ, đối chiếu **hai** cách tối ưu với lời giải `O(n²)` và kiểm tra các trường hợp số âm, số 0, slope trùng.
+- `quadraticDP(a,C)`: original `O(n²)` formula, serving as an oracle.
+- `monotoneCHT(a,C)`: accepts only `a[i]≥0`, using a deque of lines with nonincreasing slopes and nondecreasing queries `x_i`.
+- `liChaoDP(a,C)`: accepts negative/positive numbers, arbitrary line additions, arbitrary query x from the compressed prefix-sum list.
+- `MonotoneHull`: adds lines, eliminates duplicate slopes, prunes redundant lines via `BigInteger`, pops front on nondecreasing queries x.
+- `DiscreteLiChao`: tree over known query coordinates; each node stores at most one line.
+- `verifySmallCases()`: tests all short inputs with small values, cross-checking **both** optimizations against the `O(n²)` solution and covering negative numbers, zeros, and duplicate slopes.
 
-**Đặc tả code:** Input `int[]` không bị sửa; fee `C` kiểu `long`; output `long[]` gồm `dp[0]..dp[n]` để người học nhìn được toàn bộ bảng. `Math.*Exact` ném ngoại lệ nếu các phép toán vượt giới hạn của `long`. Mảng rỗng hợp lệ và trả `[0]`.
+**Code specification:** Input `int[]` is not mutated; fee `C` is `long`; output `long[]` includes `dp[0]..dp[n]` so learners can inspect the whole table. `Math.*Exact` throws if operations exceed `long` limits. An empty array is valid and returns `[0]`.
 
-### Mã đầy đủ: ConvexHullDPDemo.java
+### Full code: ConvexHullDPDemo.java
 
 ```java
 import java.math.BigInteger;
@@ -573,14 +573,14 @@ public class ConvexHullDPDemo {
         return s;
     }
 
-    // Từ j: line_j(x) = -2*S[j]*x + dp[j] + S[j]^2.
+    // From j: line_j(x) = -2*S[j]*x + dp[j] + S[j]^2.
     static Line makeLine(long sj, long dpj) {
         return new Line(
             Math.multiplyExact(-2L, sj),
             Math.addExact(dpj, square(sj)));
     }
 
-    // Lời giải gốc O(n^2), dùng để kiểm thử.
+    // Original O(n^2) solution, used for verification.
     static long[] quadraticDP(int[] a, long fee) {
         long[] s = prefix(a);
         int n = a.length;
@@ -600,11 +600,11 @@ public class ConvexHullDPDemo {
     }
 
     static final class MonotoneHull {
-        // Yêu cầu thêm slope không tăng, query x không giảm.
+        // Requires nonincreasing added slopes, nondecreasing query x.
         private final Deque<Line> lines = new ArrayDeque<>();
         private long lastQuery = Long.MIN_VALUE;
 
-        // Với ma > mb > mc, b dư thừa nếu x_ab >= x_bc.
+        // With ma > mb > mc, b is redundant if x_ab >= x_bc.
         private static boolean redundant(Line a, Line b, Line c) {
             BigInteger left =
                 BigInteger.valueOf(b.intercept())
@@ -628,7 +628,7 @@ public class ConvexHullDPDemo {
                     "slopes must be nonincreasing");
             }
 
-            // Cùng slope: chỉ giữ intercept nhỏ nhất.
+            // Same slope: keep only the smallest intercept.
             if (!lines.isEmpty()
                     && incoming.slope() == lines.peekLast().slope()) {
                 if (incoming.intercept()
@@ -638,7 +638,7 @@ public class ConvexHullDPDemo {
                 lines.removeLast();
             }
 
-            // Kiểm tra đường thứ hai từ cuối có còn cần thiết.
+            // Check if second-to-last line is still needed.
             while (lines.size() >= 2) {
                 Line b = lines.removeLast();
                 Line a = lines.peekLast();
@@ -664,7 +664,7 @@ public class ConvexHullDPDemo {
                 Line first = lines.removeFirst();
                 Line second = lines.peekFirst();
                 if (second.at(x) <= first.at(x)) {
-                    // first sẽ không còn tốt hơn ở x tương lai.
+                    // first will never be better at future x.
                     continue;
                 }
                 lines.addFirst(first);
@@ -678,7 +678,7 @@ public class ConvexHullDPDemo {
         }
     }
 
-    // Dùng khi a[i] >= 0 để S[i] và query x không giảm.
+    // Used when a[i] >= 0 so S[i] and query x are nondecreasing.
     static long[] monotoneCHT(int[] a, long fee) {
         long[] s = prefix(a);
         for (int value : a) {
@@ -699,14 +699,14 @@ public class ConvexHullDPDemo {
             dp[i] = Math.addExact(
                 Math.addExact(square(x), fee), best);
 
-            // Chỉ đưa line_i vào SAU khi dp[i] đã hoàn tất.
+            // Only insert line_i AFTER dp[i] is finalized.
             hull.add(makeLine(x, dp[i]));
         }
         return dp;
     }
 
     static final class DiscreteLiChao {
-        private final long[] xs;  // Tăng nghiêm ngặt.
+        private final long[] xs;  // Strictly increasing.
         private final Line[] tree;
 
         DiscreteLiChao(long[] queryCoordinates) {
@@ -734,7 +734,7 @@ public class ConvexHullDPDemo {
             addAt(1, 0, xs.length - 1, line);
         }
 
-        // Giữ tại nút đường tốt nhất ở tọa độ giữa.
+        // Keep at node the line best at midpoint coordinate.
         private void addAt(int node, int left, int right,
                            Line incoming) {
             if (tree[node] == null) {
@@ -791,7 +791,7 @@ public class ConvexHullDPDemo {
         }
     }
 
-    // Mọi a[i] được phép âm, dương hoặc bằng 0.
+    // Elements a[i] may be negative, positive, or zero.
     static long[] liChaoDP(int[] a, long fee) {
         long[] s = prefix(a);
         int n = a.length;
@@ -820,8 +820,8 @@ public class ConvexHullDPDemo {
         int arbitrary = 0;
         int monotone = 0;
 
-        // Mọi mảng độ dài 0..5 trên {-2,-1,0,1,2}:
-        // 1+5+25+125+625+3125 = 3906 mảng.
+        // All arrays of length 0..5 over {-2,-1,0,1,2}:
+        // 1+5+25+125+625+3125 = 3906 arrays.
         int variants = 1;
         for (int n = 0; n <= 5; n++) {
             for (int encoded = 0; encoded < variants; encoded++) {
@@ -845,8 +845,8 @@ public class ConvexHullDPDemo {
             variants *= 5;
         }
 
-        // Mọi mảng độ dài 0..6 trên {0,1,2}:
-        // 1+3+9+27+81+243+729 = 1093 mảng.
+        // All arrays of length 0..6 over {0,1,2}:
+        // 1+3+9+27+81+243+729 = 1093 arrays.
         variants = 1;
         for (int n = 0; n <= 6; n++) {
             for (int encoded = 0; encoded < variants; encoded++) {
@@ -926,14 +926,14 @@ public class ConvexHullDPDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 ConvexHullDPDemo.java
 java ConvexHullDPDemo
 ```
 
-**Stdout dự kiến**:
+**Expected stdout**:
 
 ```text
 Prefix nonnegative: [0, 2, 3, 6, 6, 8]
@@ -950,120 +950,120 @@ Empty DP: [0]
 Verified: 11718 arbitrary DP cases, 3279 monotone DP cases
 ```
 
-### Tại sao các kết quả trên có ý nghĩa?
+### Why are the above results meaningful?
 
-- Với dữ liệu **không âm**, prefix `S` không giảm. Deque CHT và Li Chao trả **cùng toàn bộ `dp[]`** với công thức chậm, gồm cả vị trí có `a[i]=0` dẫn tới **slope trùng**.
-- Với dữ liệu **có số âm**, prefix và slope không còn đơn điệu. Li Chao vẫn trả đúng `[0,7,12,7,7]`; không chạy deque monotone vì không thỏa hợp đồng.
-- Đường `B(x)=3x+1` ở ví dụ hình học bị loại trong ba đường `5x,3x+1,x`, nên deque còn 2 đường. Truy vấn `x=-2,0,2` tăng dần và trả `[-10,0,2]`.
-- Trường hợp hai đường slope 2, intercept 5 và 3: giữ đường intercept 3; query ở `x=0` và `x=5` có giá trị min `3` và `10`.
-- Mảng rỗng `n=0` có `dp[0]=0` theo định nghĩa “chia không phần tử”; code không tạo Li Chao với danh sách tọa độ rỗng.
-- Kiểm thử 3 giá trị `C∈{-2,0,3}` trên **3906 mảng bất kỳ** độ dài 0..5 từ `{-2,-1,0,1,2}`, thành **11.718 ca Li Chao** so với DP chậm.
-- Kiểm thử thêm **1093 mảng không âm** độ dài 0..6 từ `{0,1,2}`, mỗi mảng với 3 giá trị `C`, thành **3.279 ca**, đối chiếu **cả deque lẫn Li Chao** với DP chậm.
-- Kiểm thử dùng công thức quy hoạch động gốc như oracle, không dùng chính cấu trúc hull để tự xác nhận hull. Điều đó giúp phát hiện sai ở điều kiện pop đầu/cuối và cách xử lý trùng slope.
+- With **nonnegative** data, prefix `S` is nondecreasing. Deque CHT and Li Chao return **the exact same full `dp[]`** as the slow recurrence, including positions where `a[i]=0` causes **duplicate slopes**.
+- With **signed** data, prefixes and slopes are no longer monotonic. Li Chao still returns exact `[0,7,12,7,7]`; the monotone deque is not run because the contract is violated.
+- Line `B(x)=3x+1` in the geometric example is pruned among `5x,3x+1,x`, leaving 2 lines in the deque. Queries `x=-2,0,2` are increasing and return `[-10,0,2]`.
+- For two lines with slope 2 and intercepts 5 and 3: keeps intercept 3; queries at `x=0` and `x=5` give min values `3` and `10`.
+- Empty array `n=0` has `dp[0]=0` by definition "partitioning zero elements"; the code avoids building Li Chao on an empty coordinate list.
+- Tested 3 values `C∈{-2,0,3}` on **3906 arbitrary arrays** of length 0..5 from `{-2,-1,0,1,2}`, totaling **11,718 Li Chao cases** against slow DP.
+- Tested an additional **1093 nonnegative arrays** of length 0..6 from `{0,1,2}`, each with 3 values of `C`, totaling **3,279 cases**, comparing **both deque and Li Chao** against slow DP.
+- Testing uses the original dynamic programming formula as oracle, never using the hull structure itself to validate the hull. That catches errors in front/back pop conditions and duplicate-slope handling.
 
-### Tính an toàn của code mẫu
+### Safety properties of the sample code
 
-**Input:** `prefix(int[])` đọc mảng `a[]` mà không sửa. `DiscreteLiChao` sort trên **bản clone** của tập tọa độ. Các mảng `dp`, tree và deque được cấp phát mới; không viết vào dữ liệu của caller.
+**Input:** `prefix(int[])` reads array `a[]` without modifying it. `DiscreteLiChao` sorts on a **cloned copy** of the coordinate set. Arrays `dp`, tree, and deque are freshly allocated; nothing writes into caller data.
 
-**Giới hạn giá trị:** Mọi phép bình phương, nhân slope với tọa độ và cộng số có thể tràn `long` đều dùng `Math.*Exact`. Khi không đủ miền `long`, phương thức ném ngoại lệ, **không** âm thầm trả một số min sai.
+**Value bounds:** Every squaring, slope-coordinate product, and integer addition that might overflow `long` uses `Math.*Exact`. When exceeding `long`, methods throw instead of silently returning a wrong min.
 
-**So sánh giao điểm:** `BigInteger` chỉ được dùng ở điều kiện redundant của monotone hull để tránh tràn khi nhân chéo. Các giá trị `dp` và line evaluation vẫn dùng `long`, nên nếu đề cho cực trị vượt `long` phải mở rộng toàn bộ kiểu dữ liệu.
+**Intersection comparison:** `BigInteger` is used only in the monotone hull's redundancy check to avoid cross-multiplication overflow. `dp` values and line evaluations still use `long`, so if a problem has extrema exceeding `long`, all numeric types must be widened.
 
-**Li Chao chỉ hỏi tọa độ đã khai báo:** `query(x)` dùng `Arrays.binarySearch(xs,x)`; nếu `x` không có trong mảng nén, code ném `IllegalArgumentException`. Đây là quy tắc hợp lệ của **cấu trúc rời rạc**, không phải hạn chế toán học của CHT tổng quát.
+**Li Chao queries only registered coordinates:** `query(x)` uses `Arrays.binarySearch(xs,x)`; if `x` is missing from the compressed array, the code throws `IllegalArgumentException`. This is a valid rule of the **discrete structure**, not a mathematical limitation of general CHT.
 
-**Khởi tạo tại thời điểm đúng:** Trước `dp[1]` chỉ có `line_0`. Ở mỗi bước `i`, code query trước, cập nhật `dp[i]`, rồi mới add `line_i`. Vì thế không bao giờ vô tình dùng `j=i` cho điều kiện `j<i`.
+**Correct timing of initialization:** Before `dp[1]` only `line_0` exists. At each step `i`, the code queries first, updates `dp[i]`, and only then adds `line_i`. Thus `j=i` is never accidentally used for `j<i`.
 
-## 10. Phân tích thời gian, bộ nhớ và lựa chọn phương pháp
+## 10. Time/space analysis and choosing an approach
 
-| Cách giải | Điều kiện | Thời gian | Bộ nhớ ngoài input |
+| Solution | Condition | Time | Auxiliary space beyond input |
 | --- | --- | --- | --- |
-| DP chậm | Không cần monotonicity | `O(n²)` | `O(n)` cho prefix và dp |
-| Monotone deque CHT | Slope thêm không tăng, query x không giảm, hỏi min | `O(n)` thao tác deque/amortized | `O(n)` cho prefix, dp và hull |
-| Li Chao tọa độ rời rạc | Biết trước `K` tọa độ query, slope/x thứ tự tùy ý | `O(n log n)` gồm sort/nén, `O(log K)` mỗi add/query | `O(n+K)` |
-| Hull đơn điệu + binary search giao điểm | Slope có thứ tự, query có thể tùy ý | Tùy cách xây; thường `O(log n)`/query trên hull được duy trì đúng | `O(n)` |
-| Li Chao trên miền số nguyên cố định | Biết khoảng tọa độ, không nhất thiết biết từng x | `O(log R)`/thao tác với miền rộng `R`, theo biến thể | Tùy số nút cấp phát |
+| Slow DP | No monotonicity needed | `O(n²)` | `O(n)` for prefix and dp |
+| Monotone deque CHT | Added slopes nonincreasing, query x nondecreasing, min | `O(n)` deque operations/amortized | `O(n)` for prefix, dp, and hull |
+| Discrete-coordinate Li Chao | `K` query coordinates known upfront, arbitrary slope/x order | `O(n log n)` including sort/compress, `O(log K)` per add/query | `O(n+K)` |
+| Monotone hull + binary search on intersections | Ordered slopes, arbitrary queries | Build-dependent; often `O(log n)`/query on properly maintained hull | `O(n)` |
+| Li Chao over fixed integer domain | Coordinate range known, individual x not necessarily known | `O(log R)`/op on range width `R`, depending on variant | Depends on allocated nodes |
 
-Với **bảng `dp[mask][last]` hoặc những bài toán không biểu diễn được thành min đường thẳng**, CHT không áp dụng trực tiếp. Với **đầu vào/đáp án vượt `long`**, thời gian phép toán đa độ dài phải được tính, và code mẫu cần chỉnh kiểu số.
+For **`dp[mask][last]` tables or problems inexpressible as min of lines**, CHT does not apply directly. For **inputs/answers exceeding `long`**, multi-precision operation time must be factored in, and sample code types adjusted.
 
-**Làm rõ O(n) của deque:** Đây là tổng số push/pop khi thêm/hỏi n lần, cộng việc tính prefix, dp, bình phương theo số học có độ rộng cố định. Trong Java demo, tính `BigInteger` ở mỗi so sánh giao điểm có overhead nhưng số lần kiểm tra vẫn `O(n)`; đừng lấy một benchmark nhỏ để tuyên bố deque luôn thắng Li Chao ở mọi dữ liệu.
+**Clarifying `O(n)` of the deque:** This counts total pushes/pops across n additions/queries, plus prefix, dp, and squaring in fixed-width arithmetic. In the Java demo, computing `BigInteger` at each intersection comparison adds overhead even though the number of checks stays `O(n)`; do not take a small benchmark to claim deque always beats Li Chao on all data.
 
-**Không có thuật toán tối ưu nào luôn tốt nhất.** Nếu `n` chỉ khoảng vài chục, code `O(n²)` ngắn gọn có thể rẻ hơn cấu trúc CHT phức tạp. Nếu `n` lớn nhưng input không đơn điệu, dùng deque sai không thể bù bằng tốc độ; Li Chao hoặc kỹ thuật khác mới đúng.
+**No single optimization always wins.** When `n` is around a few dozen, concise `O(n²)` code can outperform complex CHT structures. When `n` is large yet input is non-monotonic, a wrong deque cannot be saved by speed; Li Chao or another technique is what makes it correct.
 
-## 11. Lỗi phổ biến khi tối ưu DP bằng CHT
+## 11. Common mistakes when optimizing DP with CHT
 
-**1. Biến đổi đại số sai dấu.** Mở `(S_i−S_j)²` thành `S_i²−2S_iS_j+S_j²`. Thiếu dấu trừ trong slope `m_j=−2S_j` sẽ sai toàn bộ query.
+**1. Sign errors in algebraic expansion.** Expanding `(S_i−S_j)²` gives `S_i²−2S_iS_j+S_j²`. Missing the minus sign in slope `m_j=−2S_j` breaks all queries.
 
-**2. Quên cộng phần `base(i)`.** CHT chỉ trả `min_j(m_jx_i+b_j)`. Với bài chia đoạn vẫn phải cộng `S[i]²+C` sau khi query.
+**2. Forgetting to add `base(i)`.** CHT returns only `min_j(m_jx_i+b_j)`. In partitioning, `S[i]²+C` must still be added after querying.
 
-**3. Thêm `line_i` trước khi tính `dp[i]`.** Vi phạm `j<i`, có thể dùng chính trạng thái đang tính và tạo nghiệm không hợp lệ.
+**3. Inserting `line_i` before computing `dp[i]`.** Violates `j<i`, allowing the current state to use itself and form invalid solutions.
 
-**4. Áp deque khi slope không đơn điệu.** Mảng có số âm tạo tổng tiền tố tăng giảm; phải chứng minh lại thứ tự thêm slope, không nhìn công thức rồi giả định.
+**4. Applying a deque when slopes are non-monotonic.** Arrays with negative values cause prefix sums to rise and fall; re-prove slope insertion order rather than guessing from the formula.
 
-**5. Áp deque khi query x giảm.** Đường đã pop đầu có thể trở lại tối ưu tại x nhỏ hơn. Dùng binary search trên hull không tiêu thụ, Li Chao hoặc phương pháp phù hợp khác.
+**5. Applying a deque when query x decreases.** A line popped from the front may become optimal again at smaller x. Use binary search on a non-consuming hull, Li Chao, or another suitable method.
 
-**6. Không khử slope bằng nhau.** Hai đường song song không có giao điểm hữu hạn. Với min giữ intercept nhỏ, với max giữ intercept lớn.
+**6. Failing to deduplicate equal slopes.** Parallel lines have no finite intersection. Keep the smaller intercept for min, larger intercept for max.
 
-**7. Sai chiều bất đẳng thức redundant.** Điều kiện ở đây dành cho **min và slope giảm**. Nếu đổi dấu/slope/query mà vẫn dùng `>=` cũ, có thể loại đường đang cần.
+**7. Wrong inequality direction in `redundant`.** The condition shown here is for **min and decreasing slopes**. Flipping signs/slopes/queries while keeping `>=` can drop needed lines.
 
-**8. So sánh giao điểm bằng `double` cho số nguyên cực lớn.** Sai số gần giao điểm có thể đảo thứ tự; dùng nhân chéo chính xác.
+**8. Comparing intersections via `double` on huge integers.** Rounding near intersections can invert order; use exact cross-multiplication.
 
-**9. Nhân chéo trên `long` rồi bỏ qua overflow.** Phép nhân có thể tràn ngay cả khi từng slope/intercept vừa `long`; dùng `BigInteger` hoặc kiểu/bounds bảo đảm đủ rộng.
+**9. Cross-multiplying in `long` while ignoring overflow.** Products can overflow even when individual slopes/intercepts fit in `long`; use `BigInteger` or sufficiently wide types/bounds.
 
-**10. Chỉ kiểm tra tràn ở công thức dp, bỏ tràn line evaluation.** `m*x+b` có thể tràn trước khi query trả min. Dùng kiểm tra trên cả slope, intercept, bình phương và evaluation.
+**10. Checking overflow only in the DP formula, ignoring line evaluation.** `m*x+b` can overflow before the query returns min. Apply checks across slope, intercept, squaring, and evaluation.
 
-**11. Dùng Li Chao rời rạc để query x chưa nén.** Cây trên các vị trí `xs[]` chỉ được bảo đảm cho tập tọa độ đó. Muốn query ngoài tập phải xây cấu trúc trên miền khác.
+**11. Using discrete Li Chao to query uncompressed x.** A tree over `xs[]` is guaranteed only for that coordinate set. To query outside it, build a structure over another domain.
 
-**12. Nhầm Li Chao O(log K) với O(1).** Mỗi thao tác đi qua độ sâu cây, và bước sort/nén cũng cần tính vào chi phí đầu vào.
+**12. Confusing Li Chao O(log K) with O(1).** Each operation traverses tree depth, and sorting/compression adds to input processing cost.
 
-**13. Không xử lý trường hợp `n=0`.** Cần trả `dp[0]=0` và tránh xây Li Chao với danh sách tọa độ rỗng.
+**13. Neglecting the `n=0` case.** Return `dp[0]=0` and avoid constructing Li Chao with an empty coordinate list.
 
-**14. Xóa đường đang còn tác dụng vì chỉ nhìn một truy vấn.** Pop đầu chỉ đúng khi query x tương lai không giảm và slope theo đúng hướng; pop cuối phải theo chứng minh giao điểm chứ không theo giá trị ở một x ngẫu nhiên.
+**14. Deleting still-needed lines from looking at a single query.** Popping front is valid only when future query x is nondecreasing and slopes follow the right direction; popping back must follow the intersection proof, not a value at one random x.
 
-**15. Nhầm min với max.** Nếu mục tiêu là max, phải đổi dấu hoặc dùng cấu trúc bao trên với thứ tự/điều kiện đúng.
+**15. Mixing up min and max.** For max, negate signs or build an upper envelope with matching order/conditions.
 
-**16. Truy vết không có chính sách tie-break.** Nhiều `j` có thể đạt cùng min. Nếu chỉ cần giá trị, loại một đường hòa là hợp lệ; nếu cần chỉ số `j`, phải lưu id và quy định cách phá hòa.
+**16. Reconstructing without a tie-breaking policy.** Multiple `j` can tie for the min. When only value is needed, discarding a tied line is valid; when index `j` is needed, store ids and specify tie-breaking.
 
-**17. Không đo tổng chi phí và tài nguyên.** Li Chao có overhead sắp/nén, cây và nhiều lần query. Deque có overhead BigInteger kiểm tra giao điểm. Đối với n nhỏ, `O(n²)` vẫn có thể dễ bảo trì và đủ nhanh.
+**17. Ignoring total cost and resource overhead.** Li Chao has sort/compression, tree, and query overhead. Deque has `BigInteger` overhead on intersection checks. For small n, `O(n²)` can be easier to maintain and fast enough.
 
-## 12. Bài tập tự luyện
+## 12. Practice exercises
 
-**Bài 1 — Mở bình phương.** Với `dp[i]=min_{j<i}(dp[j]+(S_i−S_j)^2+C)`, xác định `x_i`, slope `m_j`, intercept `b_j` và `base(i)`. Giải thích tại sao `j=i` không được phép.
+**Exercise 1 — Expanding the square.** For `dp[i]=min_{j<i}(dp[j]+(S_i−S_j)^2+C)`, identify `x_i`, slope `m_j`, intercept `b_j`, and `base(i)`. Explain why `j=i` is forbidden.
 
-**Bài 2 — Bảng DP gốc.** Dùng `a=[2,1,3,0,2]` và `C=4`, tính `S`, tất cả ứng viên `j<i` và `dp[0..5]`. So sánh với output mẫu.
+**Exercise 2 — Baseline DP table.** Using `a=[2,1,3,0,2]` and `C=4`, compute `S`, all candidates `j<i`, and `dp[0..5]`. Compare with the sample output.
 
-**Bài 3 — Số âm phá đơn điệu.** Với `a=[2,−5,1,4]` và `C=3`, viết chuỗi `S` và dãy slope `−2S[j]`; chỉ ra lần nào slope tăng ngược điều kiện, rồi tính kết quả bằng DP chậm.
+**Exercise 3 — Negatives breaking monotonicity.** With `a=[2,−5,1,4]` and `C=3`, write sequence `S` and slope sequence `−2S[j]`; point out where slope increases against the condition, then compute the result with slow DP.
 
-**Bài 4 — Ba đường dư thừa.** Cho `A=5x`, `B=3x+1`, `C=x`. Tính `x_AB`, `x_BC` và nhân chéo để chứng minh `B` không bao giờ cần cho min.
+**Exercise 4 — Three lines and redundancy.** Given `A=5x`, `B=3x+1`, `C=x`. Compute `x_AB`, `x_BC`, and cross-multiply to prove `B` is never needed for min.
 
-**Bài 5 — Đường song song.** Có ba đường `2x+7`, `2x−3`, `2x+1`. Với bài min, giữ đường nào? Với bài max, giữ đường nào? Tại sao phép tính giao điểm thông thường không dùng được?
+**Exercise 5 — Parallel lines.** Three lines `2x+7`, `2x−3`, `2x+1`. Which line do we keep for min? Which for max? Why cannot standard intersection formulas be used?
 
-**Bài 6 — Hai hướng đơn điệu.** Giải thích vì sao với min, slope giảm và query x tăng, ta được phép pop đầu deque. Cho phản ví dụ khi query lại giảm để thấy một đường đã pop có thể cần trở lại.
+**Exercise 6 — Two monotonicity directions.** Explain why for min, decreasing slopes, and increasing query x, popping the front of the deque is allowed. Give a counterexample when queries decrease to show a popped line can be needed again.
 
-**Bài 7 — Li Chao rời rạc.** Có các query x là `[5,−2,5,0]`. Sau sort và khử trùng, mảng tọa độ có gì? Vì sao Li Chao không cần biết thứ tự các query nhưng vẫn cần biết những tọa độ được phép hỏi?
+**Exercise 7 — Discrete Li Chao.** Query x values are `[5,−2,5,0]`. After sorting and deduplicating, what is the coordinate array? Why does Li Chao not require ordered queries yet still needs to know allowed query coordinates?
 
-**Bài 8 — Dựng đường đi trong DP.** Nếu muốn lấy các điểm chia đoạn tối ưu, mỗi line cần giữ thêm thông tin gì? Khi hai line cùng cho một min, bạn muốn ưu tiên `j` nhỏ hay lớn? Vì sao phải xác định quy tắc này trước khi dùng pop theo dấu bằng?
+**Exercise 8 — Reconstructing paths in DP.** To recover optimal partition boundaries, what extra information must each line carry? When two lines yield the same min, would you prefer smaller or larger `j`? Why must this rule be decided before popping on equality?
 
-**Bài 9 — Độ phức tạp.** Chứng minh tổng thao tác push/pop của monotone deque qua n lần thêm là `O(n)`. So sánh với việc quét mọi `j<i` cần `n(n+1)/2` ứng viên.
+**Exercise 9 — Complexity.** Prove total push/pop operations of a monotone deque across n insertions are `O(n)`. Compare with scanning all `j<i`, which checks `n(n+1)/2` candidates.
 
-**Bài 10 — Lỗi số học.** Cho slope/intercept lớn gần `Long.MAX_VALUE`, tìm tình huống `slope*x+intercept` hoặc nhân chéo bị overflow. Vì sao dùng `BigInteger` chỉ ở redundancy chưa đủ nếu bản thân `dp` vượt `long`?
+**Exercise 10 — Arithmetic bugs.** With slope/intercept near `Long.MAX_VALUE`, find a scenario where `slope*x+intercept` or cross-multiplication overflows. Why is using `BigInteger` only in redundancy insufficient if `dp` itself exceeds `long`?
 
-**Bài 11 — Thêm trạng thái phi tuyến.** Xét chuyển tiếp có `j` trong `j²·x_i²` và một phần còn phụ thuộc vào `i·j`. Hãy thử nhóm theo `x_i` để kiểm tra liệu có thể biểu diễn thành line hay cần hàm bậc cao hơn/cấu trúc khác. Không áp CHT khi chưa chứng minh biểu diễn tuyến tính.
+**Exercise 11 — Adding nonlinear state.** Consider a transition containing `j` inside `j²·x_i²` and a part depending on `i·j`. Try grouping by `x_i` to test whether it can be expressed as lines or needs higher-degree functions/another structure. Never apply CHT before proving linear representation.
 
-**Bài 12 — Kiểm thử độc lập.** Sinh mọi mảng độ dài 0..5 với giá trị `−2..2` và các `C` nhỏ, so sánh Li Chao với `O(n²)`. Sinh mảng không âm cho deque và thử thêm các số 0 để tạo slope trùng. Vì sao các trường hợp này bắt được lỗi không dễ thấy ở input toàn số dương tăng?
+**Exercise 12 — Independent testing.** Generate all arrays of length 0..5 with values `−2..2` and small `C`, comparing Li Chao against `O(n²)`. Generate nonnegative arrays for deque and include zeros to create duplicate slopes. Why do these cases catch bugs rarely seen on strictly positive increasing inputs?
 
-## 13. Checklist trước khi dùng Convex Hull Trick
+## 13. Checklist before using Convex Hull Trick
 
-1. **Có biến đổi được không?** Công thức phải tách thành `base(i)+min_j(m_jx_i+b_j)` hoặc dạng max tương ứng.
-2. **Tập j hợp lệ là gì?** Chỉ thêm đường từ các trạng thái đã giải, bảo đảm `j<i` hoặc điều kiện bài cụ thể.
-3. **Xác định min/max?** Dùng đúng bao dưới/bao trên; nếu đổi dấu, hướng slope thay đổi thế nào?
-4. **Thứ tự slope?** Có chứng minh slope thêm vào không tăng/không giảm không? Có các slope bằng nhau cần loại?
-5. **Thứ tự query?** Query x có không giảm hoặc không tăng như cấu trúc yêu cầu không?
-6. **Chọn cấu trúc đúng?** Deque cho hai thứ tự đơn điệu phù hợp; hull tìm nhị phân nếu query không thứ tự; Li Chao khi slope/x tùy ý với miền tọa độ đã xác định.
-7. **So sánh giao điểm chính xác?** Dùng nhân chéo đúng chiều; có kiểm soát overflow hoặc dùng `BigInteger`?
-8. **Hàm evaluation an toàn?** `m*x+b`, `S²`, `−2S` và cộng phí có vượt kiểu số không?
-9. **Xử lý hòa?** Chỉ cần giá trị min hay cần id/parent của phương án tối ưu?
-10. **Phân tích đúng Big-O?** Tổng `O(n²)` của bản gốc, `O(n)` amortized cho deque, `O(nlog n)` cho Li Chao rời rạc, tính thêm chi phí bộ nhớ/sort.
-11. **Edge cases?** `n=0`, `n=1`, toàn số 0, mảng có số âm, slope trùng, giao điểm trùng và chi phí `C` âm/dương.
-12. **Có oracle?** So với DP nguyên bản `O(n²)` trên các input nhỏ, không chỉ đối chiếu hai phiên bản tối ưu với nhau.
+1. **Is the algebraic transformation exact?** The recurrence must split into `base(i)+min_j(m_jx_i+b_j)` or the corresponding max form.
+2. **What is the valid set of j?** Only insert lines from solved states, ensuring `j<i` or the problem's specific condition.
+3. **Min or max identified?** Use the matching lower/upper envelope; if negating, how does slope direction change?
+4. **Slope order?** Is inserted slope proven nonincreasing/nondecreasing? Are equal slopes deduplicated?
+5. **Query order?** Are query x values nondecreasing or nonincreasing as required by the structure?
+6. **Right structure chosen?** Deque for two suitable monotonicities; hull with binary search if queries are unordered; Li Chao when slopes/x are arbitrary over a defined coordinate domain.
+7. **Exact intersection comparison?** Cross-multiply in the right direction; overflow controlled or `BigInteger` used?
+8. **Safe evaluation function?** Can `m*x+b`, `S²`, `−2S`, and fee addition overflow the numeric type?
+9. **Tie handling?** Is only the min value needed, or also the optimal plan's id/parent?
+10. **Accurate Big-O analysis?** `O(n²)` baseline, `O(n)` amortized for deque, `O(nlog n)` for discrete Li Chao including sort/memory costs.
+11. **Edge cases?** `n=0`, `n=1`, all zeros, negative arrays, duplicate slopes, coincident intersections, and negative/positive fee `C`.
+12. **Oracle available?** Compare against raw `O(n²)` DP on small inputs, not merely comparing two optimized versions with each other.
 
-**Tiêu chí hoàn thành:** Bạn có thể mở một phép chuyển DP bình phương thành **truy vấn min của các đường thẳng**, chứng minh khi nào deque CHT đúng, áp dụng công thức loại đường bằng so sánh giao điểm chính xác, nhận ra lúc nào phải dùng **Li Chao tree**, triển khai Java 17+ không âm thầm overflow và đối chiếu đầu ra với một DP chậm độc lập.
+**Completion criteria:** You can expand a quadratic DP transition into **querying the min of lines**, prove when deque CHT is valid, apply line elimination via exact intersection comparison, recognize when a **Li Chao tree** is required, implement Java 17+ without silent overflow, and cross-check output against an independent slow DP.

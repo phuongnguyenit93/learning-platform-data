@@ -1,99 +1,99 @@
-# Phân biệt bộ nhớ ảo, RSS, cache trang và bộ nhớ thực sự sẵn có
+# Distinguishing Virtual Memory, RSS, Page Cache, and Truly Available Memory
 
-Khi một máy Linux còn rất ít RAM được báo là free, điều đó chưa chắc có nghĩa hệ thống sắp hết bộ nhớ. Kernel thường dùng RAM nhàn rỗi để lưu dữ liệu tệp đã đọc, metadata và các trang có thể thu hồi. Khi ứng dụng cần RAM, một phần cache sạch có thể được giải phóng để cấp trang cho tiến trình. Ngược lại, một tiến trình có vùng địa chỉ ảo rất lớn chưa chắc đang chiếm nhiều RAM vật lý, vì nhiều vùng chỉ được ánh xạ hoặc dành chỗ mà chưa có trang vật lý tương ứng.
+When a Linux machine reports very little RAM as free, it does not necessarily mean the system is running out of memory. The kernel commonly uses idle RAM to cache previously read file data, metadata, and reclaimable pages. When applications need RAM, a portion of clean cache can be freed to allocate pages to processes. Conversely, a process with a huge virtual address space is not necessarily consuming much physical RAM, because many regions are only mapped or reserved without corresponding physical pages.
 
-Để đọc số liệu bộ nhớ đúng, cần phân biệt ít nhất bốn khái niệm:
+To read memory metrics accurately, distinguish at least four concepts:
 
-- **Bộ nhớ ảo (virtual memory/address space):** không gian địa chỉ mà tiến trình nhìn thấy và dùng để tham chiếu code, dữ liệu, stack, heap, thư viện và các vùng ánh xạ.
-- **RSS (Resident Set Size):** lượng trang của một tiến trình hiện đang cư trú trong RAM vật lý.
-- **Page cache (cache trang):** RAM kernel dùng để lưu nội dung tệp và hỗ trợ I/O; một phần có thể thu hồi khi cần.
-- **MemAvailable (bộ nhớ ước tính có thể sử dụng):** ước lượng của Linux về lượng RAM có thể cấp cho ứng dụng mới mà không cần swap đáng kể, có xét đến cache và một số vùng có thể thu hồi.
+- **Virtual memory / address space:** the address space a process sees and uses to reference code, data, stack, heap, libraries, and mapped regions.
+- **RSS (Resident Set Size):** the amount of a process's pages currently resident in physical RAM.
+- **Page cache:** RAM used by the kernel to cache file contents and support I/O; part of it can be reclaimed when needed.
+- **MemAvailable (estimated available memory):** Linux's estimate of how much RAM can be allocated to new applications without significant swapping, taking cache and certain reclaimable areas into account.
 
-Các chỉ số này mô tả những góc nhìn khác nhau. Không thể lấy VIRT làm RAM đã dùng, không thể cộng RSS của mọi tiến trình để suy ra chính xác RAM toàn máy, và không nên xem page cache là bộ nhớ bị lãng phí. Bài học dùng Linux làm ví dụ chính, vì Linux cung cấp nhiều số liệu qua /proc và các công cụ quen thuộc; tên gọi và cách tính trên hệ điều hành khác có thể khác.
+These metrics represent different perspectives. You cannot treat VIRT as used RAM, you cannot sum RSS across all processes to derive exact machine RAM usage, and you should not view the page cache as wasted memory. This lesson uses Linux as the primary example because Linux exposes rich metrics via /proc and familiar tools; naming and calculation rules on other operating systems may differ.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích không gian địa chỉ ảo và cách MMU/page table ánh xạ địa chỉ ảo sang RAM vật lý.
-2. Phân biệt VIRT/VSZ với RSS và hiểu vì sao vùng địa chỉ lớn không đồng nghĩa RAM lớn.
-3. Giải thích RSS gồm các loại trang cư trú nào và vì sao trang dùng chung có thể bị đếm lặp giữa nhiều tiến trình.
-4. Phân biệt RSS, PSS và bộ nhớ riêng của tiến trình ở mức khái niệm.
-5. Mô tả page cache, trang sạch/trang bẩn và khả năng thu hồi bộ nhớ.
-6. Phân biệt page cache với CPU cache và các loại cache khác.
-7. Đọc MemFree, Cached, Buffers, SReclaimable, Swap và MemAvailable trong /proc/meminfo.
-8. Giải thích vì sao RAM free thấp vẫn có thể là trạng thái bình thường.
-9. Nhận diện memory pressure, page fault, swap activity và nguy cơ OOM.
-10. Dùng free, ps, /proc/PID/status, smaps_rollup và vmstat để điều tra bộ nhớ.
-11. Phân biệt số liệu bộ nhớ của host với giới hạn bộ nhớ trong container/cgroup.
-12. Xây dựng quy trình chẩn đoán khi máy hoặc một tiến trình có vẻ dùng quá nhiều RAM.
+1. Explain virtual address spaces and how the MMU/page tables map virtual addresses to physical RAM.
+2. Distinguish VIRT/VSZ from RSS and understand why a large address space does not imply high RAM usage.
+3. Explain which types of resident pages make up RSS and why shared pages can be double-counted across processes.
+4. Distinguish RSS, PSS, and process-private memory conceptually.
+5. Describe the page cache, clean/dirty pages, and memory reclaimability.
+6. Distinguish the page cache from CPU caches and other cache types.
+7. Read MemFree, Cached, Buffers, SReclaimable, Swap, and MemAvailable in /proc/meminfo.
+8. Explain why low free RAM can still be a completely normal state.
+9. Recognize memory pressure, page faults, swap activity, and OOM risks.
+10. Use free, ps, /proc/PID/status, smaps_rollup, and vmstat to investigate memory.
+11. Distinguish host memory metrics from memory limits inside containers/cgroups.
+12. Build a diagnostic workflow when a machine or process appears to consume too much RAM.
 
-## 1. Vì sao có nhiều chỉ số bộ nhớ?
+## 1. Why Are There So Many Memory Metrics?
 
-### 1.1. Một máy tính, nhiều góc nhìn
+### 1.1. One Machine, Multiple Perspectives
 
-Hệ điều hành phải trả lời các câu hỏi khác nhau:
+An operating system must answer different questions:
 
-- Tiến trình có thể tham chiếu đến những địa chỉ nào?
-- Bao nhiêu trang của tiến trình đang thực sự nằm trong RAM?
-- Bao nhiêu RAM đang chứa dữ liệu tệp có thể dùng lại?
-- Bao nhiêu RAM có thể cấp thêm ngay hoặc sau khi thu hồi cache?
-- Hệ thống có đang phải đẩy trang ra swap hoặc đọc lại trang từ đĩa không?
-- Một container có đang gần chạm giới hạn bộ nhớ dù host còn RAM không?
+- Which addresses can a process reference?
+- How many of a process's pages are actually sitting in RAM?
+- How much RAM holds reusable file data?
+- How much RAM can be allocated immediately or after reclaiming cache?
+- Is the system forced to push pages out to swap or read pages back from disk?
+- Is a container approaching its memory limit even while the host has spare RAM?
 
-Mỗi câu hỏi cần một chỉ số riêng. Ví dụ VIRT trả lời gần với câu hỏi về phạm vi địa chỉ ảo; RSS mô tả trang đang cư trú của một tiến trình; MemAvailable mô tả ước lượng toàn hệ thống. Các số liệu không thể thay thế cho nhau.
+Each question calls for its own metric. For example, VIRT relates to virtual address space size; RSS describes resident pages of one process; MemAvailable describes a system-wide estimate. These metrics cannot substitute for one another.
 
-### 1.2. Bảng phân biệt nhanh
+### 1.2. Quick Comparison Table
 
-| Chỉ số/khái niệm | Phạm vi | Ý nghĩa | Không có nghĩa là |
+| Metric / Concept | Scope | Meaning | Does Not Mean |
 | --- | --- | --- | --- |
-| Virtual address space / VIRT / VSZ | Một tiến trình | Kích thước vùng địa chỉ ảo đã ánh xạ hoặc dành chỗ theo cách công cụ báo cáo | RAM vật lý đang dùng |
-| RSS | Một tiến trình | Trang hiện cư trú trong RAM và được tính cho tiến trình | Lượng RAM riêng biệt mà tiến trình sở hữu độc quyền |
-| PSS | Một tiến trình | RSS có chia tỷ lệ cho các trang dùng chung | Một chỉ số toàn máy có thể cộng mọi loại tài nguyên |
-| Page cache | Toàn hệ thống | Trang RAM lưu nội dung tệp để tăng tốc I/O | RAM chắc chắn không thể cấp cho ứng dụng |
-| MemFree | Toàn hệ thống | Trang RAM hiện không được sử dụng | Tổng lượng RAM có thể cấp thêm |
-| MemAvailable | Toàn hệ thống | Ước lượng RAM có thể cấp thêm mà không cần swap đáng kể | Bảo đảm cấp phát thành công mọi yêu cầu |
-| Swap used | Toàn hệ thống hoặc tiến trình tùy công cụ | Dung lượng swap đang chứa trang đã bị đẩy khỏi RAM | Tổng lượng RAM đang sử dụng |
+| Virtual address space / VIRT / VSZ | One process | Size of mapped or reserved virtual address regions as reported by tools | Physical RAM currently in use |
+| RSS | One process | Pages currently resident in RAM and accounted to the process | Exclusive RAM owned solely by the process |
+| PSS | One process | RSS with shared pages proportionally divided | A system-wide metric that can sum all resource types |
+| Page cache | System-wide | RAM pages caching file contents to accelerate I/O | RAM that cannot be given to applications |
+| MemFree | System-wide | RAM pages currently unused | Total RAM available for new allocations |
+| MemAvailable | System-wide | Estimate of RAM allocatable without significant swapping | Guarantee that every allocation request will succeed |
+| Swap used | System-wide or per-process depending on tool | Swap space holding pages evicted from RAM | Total RAM in use |
 
-### 1.3. RAM trống thấp không tự động là lỗi
+### 1.3. Low Free RAM Is Not Automatically an Error
 
-Kernel tận dụng RAM nhàn rỗi làm cache để giảm số lần đọc từ thiết bị lưu trữ. Nếu dữ liệu được đọc lại, cache giúp truy cập nhanh hơn. Nếu ứng dụng cần RAM, kernel có thể thu hồi một số trang cache phù hợp.
+The kernel puts idle RAM to work as cache to reduce reads from storage devices. If data is read again, caching speeds up access. If an application needs RAM, the kernel can reclaim suitable cache pages.
 
-Vì vậy, trên một máy hoạt động tốt, MemFree có thể thấp trong khi MemAvailable vẫn còn nhiều. Cần xem đồng thời MemAvailable, swap-in/swap-out, page fault, OOM events, độ trễ ứng dụng và giới hạn cgroup trước khi kết luận hệ thống thiếu RAM.
+Therefore, on a healthy machine, MemFree can be low while MemAvailable remains plentiful. Inspect MemAvailable, swap-in/swap-out, page faults, OOM events, application latency, and cgroup limits together before concluding the system is out of RAM.
 
-## 2. Bộ nhớ ảo và không gian địa chỉ tiến trình
+## 2. Virtual Memory and Process Address Space
 
-### 2.1. Địa chỉ ảo là gì?
+### 2.1. What Is a Virtual Address?
 
-Chương trình thường thao tác với **địa chỉ ảo (virtual address)**. Mỗi tiến trình có một không gian địa chỉ riêng theo mô hình bảo vệ của hệ điều hành. Khi CPU thực hiện lệnh đọc/ghi bộ nhớ, MMU (Memory Management Unit) và page table hỗ trợ dịch địa chỉ ảo thành địa chỉ vật lý hoặc xác định rằng trang chưa có mapping hợp lệ.
+Programs typically operate with **virtual addresses**. Each process has its own address space under the operating system's protection model. When the CPU executes a memory read or write, the MMU (Memory Management Unit) and page tables help translate virtual addresses to physical addresses or determine that a page lacks a valid mapping.
 
 ~~~text
-Tiến trình A                         RAM vật lý
-Địa chỉ ảo                           Khung trang
+Process A                            Physical RAM
+Virtual address                      Page frame
 ┌───────────────┐                    ┌───────────────┐
 │ 0x1000        │ ── page table ───> │ Frame 42      │
 │ 0x2000        │ ── page table ───> │ Frame 17      │
-│ 0x3000        │ ── chưa resident   │ chưa có frame │
+│ 0x3000        │ ── not resident    │ no frame yet  │
 └───────────────┘                    └───────────────┘
 
-Tiến trình B có page table riêng.
-Cùng một địa chỉ ảo ở A và B không nhất thiết trỏ tới cùng dữ liệu.
+Process B has its own page table.
+The same virtual address in A and B does not necessarily point to the same data.
 ~~~
 
-Địa chỉ ảo giúp:
+Virtual addresses enable:
 
-- Cách ly bộ nhớ giữa các tiến trình.
-- Cấp phát vùng nhớ liên tục về mặt logic dù RAM vật lý phân tán.
-- Ánh xạ tệp và thư viện vào không gian địa chỉ.
-- Hỗ trợ demand paging và swap.
-- Áp dụng quyền đọc/ghi/thực thi theo từng vùng.
+- Memory isolation between processes.
+- Allocating logically contiguous regions even when physical RAM is fragmented.
+- Mapping files and libraries into the address space.
+- Demand paging and swapping.
+- Enforcing read/write/execute permissions per region.
 
-### 2.2. Các vùng thường gặp trong address space
+### 2.2. Common Regions in an Address Space
 
-Một tiến trình native thường có các mapping như:
+A native process typically has mappings such as:
 
 ~~~text
-Địa chỉ ảo cao
+High virtual addresses
 ┌────────────────────────────────────┐
 │ Stack                              │
 ├────────────────────────────────────┤
@@ -107,203 +107,203 @@ Một tiến trình native thường có các mapping như:
 ├────────────────────────────────────┤
 │ Text / executable code             │
 └────────────────────────────────────┘
-Địa chỉ ảo thấp
+Low virtual addresses
 ~~~
 
-Sơ đồ chỉ mang tính khái quát. Thứ tự và vị trí thực tế phụ thuộc kiến trúc, ABI, ASLR, linker, runtime và các mapping do ứng dụng tạo. Stack của nhiều luồng có thể có các mapping riêng; shared libraries và file mapping có thể nằm ở những vị trí khác nhau.
+This diagram is conceptual. Actual order and placement depend on architecture, ABI, ASLR, linker, runtime, and application-created mappings. Stacks for multiple threads may have separate mappings; shared libraries and file mappings can reside at various locations.
 
-### 2.3. Ánh xạ không đồng nghĩa đã chiếm RAM
+### 2.3. Mapping Does Not Equal Consuming RAM
 
-Một tiến trình có thể dành trước một vùng địa chỉ lớn nhưng chưa truy cập các trang đó. Ví dụ, ứng dụng dùng mmap để tạo một vùng địa chỉ ảo 4 GiB; điều này không có nghĩa 4 GiB RAM vật lý được cấp ngay.
+A process can reserve a large address region without touching those pages. For instance, an application uses `mmap` to create a 4 GiB virtual address region; this does not mean 4 GiB of physical RAM is allocated immediately.
 
-Một số trang chỉ được cấp khi tiến trình chạm tới chúng. Đây là demand paging. Với vùng file mapping, trang có thể được đọc từ file khi truy cập. Với vùng anonymous, kernel có thể cấp trang zero-filled khi cần. Các chi tiết cấp phát phụ thuộc hệ điều hành và chính sách overcommit.
+Some pages are allocated only when the process touches them. This is demand paging. For file-backed mappings, pages can be read from the file upon access. For anonymous regions, the kernel can allocate zero-filled pages as needed. Allocation details depend on the operating system and overcommit policy.
 
-### 2.4. VIRT và VSZ trên Linux
+### 2.4. VIRT and VSZ on Linux
 
-Các công cụ như ps và top thường hiển thị VIRT hoặc VSZ. Trên Linux, chúng gần với tổng kích thước không gian địa chỉ ảo mà tiến trình có mapping hoặc được tính vào virtual memory size.
+Tools such as `ps` and `top` commonly display VIRT or VSZ. On Linux, these correspond closely to the total size of the virtual address space that the process has mapped or accounted toward virtual memory size.
 
-VIRT/VSZ có thể bao gồm:
+VIRT/VSZ can include:
 
-- Code và dữ liệu của executable.
-- Heap và stack.
+- Executable code and data.
+- Heap and stack.
 - Shared libraries.
-- File mapping qua mmap.
-- Vùng địa chỉ được reserve nhưng chưa resident.
-- Mapping chia sẻ với tiến trình khác.
+- File mappings via `mmap`.
+- Reserved address regions that are not yet resident.
+- Mappings shared with other processes.
 
-Do đó, VIRT/VSZ không cho biết lượng RAM vật lý mà tiến trình đang dùng. Một tiến trình có VIRT vài chục GiB nhưng RSS chỉ vài trăm MiB là điều có thể xảy ra, chẳng hạn khi nó reserve vùng địa chỉ lớn hoặc map file mà chỉ chạm vào một phần.
+Consequently, VIRT/VSZ does not indicate how much physical RAM a process is using. A process having tens of GiB of VIRT while its RSS is only a few hundred MiB is completely normal—for example, when it reserves large address regions or maps a large file while touching only part of it.
 
-### 2.5. Virtual memory không chỉ là swap
+### 2.5. Virtual Memory Is Not Just Swap
 
-Trong giao tiếp thông thường, đôi khi người ta dùng “virtual memory” để chỉ RAM cộng swap hoặc page file. Trong kiến trúc hệ điều hành, virtual memory rộng hơn: đó là cơ chế địa chỉ hóa, ánh xạ, bảo vệ và quản lý trang. Swap chỉ là một trong các cơ chế hỗ trợ giữ nội dung của một số trang không resident trong RAM.
+In casual conversation, people sometimes use “virtual memory” to mean RAM plus swap or a page file. In operating system architecture, virtual memory is broader: it is the mechanism for addressing, mapping, protection, and page management. Swap is merely one supporting mechanism for storing the contents of certain non-resident pages outside RAM.
 
-Một tiến trình có thể có address space lớn dù swap bằng 0. Ngược lại, hệ thống có thể dùng swap trong khi tổng VIRT của các tiến trình không quá lớn.
+A process can have a huge address space even when swap is 0. Conversely, a system can use swap while the processes' VIRT totals are not especially large.
 
-## 3. RSS: trang của tiến trình đang nằm trong RAM
+## 3. RSS: Process Pages Currently in RAM
 
-### 3.1. RSS là gì?
+### 3.1. What Is RSS?
 
-**Resident Set Size (RSS)** là lượng bộ nhớ vật lý hiện đang cư trú trong RAM được tính cho một tiến trình. RSS phản ánh những trang đang resident, thay vì toàn bộ không gian địa chỉ mà tiến trình có thể sử dụng.
+**Resident Set Size (RSS)** is the amount of physical memory currently resident in RAM accounted to a process. RSS reflects pages that are actually resident, rather than the entire address space a process could reference.
 
-RSS thường bao gồm các loại trang resident như:
+RSS typically includes resident pages such as:
 
-- Trang anonymous: heap, stack và dữ liệu không gắn trực tiếp với file.
-- Trang file-backed: executable, shared library và file được mmap.
-- Trang shared memory: vùng bộ nhớ chia sẻ đang resident.
+- Anonymous pages: heap, stack, and data not directly backed by a file.
+- File-backed pages: executable code, shared libraries, and `mmap`-ed files.
+- Shared memory pages: resident shared memory regions.
 
-Trên Linux, /proc/PID/status có các trường như VmRSS, RssAnon, RssFile và RssShmem. Các số liệu tổng hợp trong status có thể không chính xác tuyệt đối tại mọi thời điểm do cách kernel cập nhật theo hướng tối ưu hiệu năng; khi cần phân tích chi tiết hơn, dùng smaps hoặc smaps_rollup.
+On Linux, `/proc/PID/status` includes fields like `VmRSS`, `RssAnon`, `RssFile`, and `RssShmem`. Summary figures in `status` may not be exact at every instant due to kernel performance optimizations in counter updates; for finer analysis, use `smaps` or `smaps_rollup`.
 
-### 3.2. RSS không phải bộ nhớ độc quyền
+### 3.2. RSS Is Not Exclusive Memory
 
-Giả sử hai tiến trình cùng nạp một thư viện shared library. Các trang code của thư viện có thể được hai tiến trình cùng ánh xạ và cùng sử dụng trong RAM.
+Suppose two processes both load the same shared library. The library's code pages can be mapped and used concurrently in RAM by both processes.
 
 ~~~text
 Process A RSS ─────┐
-                   ├── cùng tham chiếu một physical page
+                   ├── both reference the same physical page
 Process B RSS ─────┘
 
-Nếu cộng RSS(A) + RSS(B), physical page dùng chung có thể bị đếm hai lần.
+If you add RSS(A) + RSS(B), the shared physical page may be counted twice.
 ~~~
 
-Vì thế, tổng RSS của mọi tiến trình có thể lớn hơn RAM vật lý thực sự được sử dụng. Không nên cộng cột RSS của ps để kết luận máy đang tiêu thụ bao nhiêu RAM duy nhất.
+Because of this, the sum of RSS across all processes can exceed the actual physical RAM in use. Do not sum the `RSS` column of `ps` to conclude how much unique RAM the machine is consuming.
 
-### 3.3. RssAnon, RssFile và RssShmem
+### 3.3. RssAnon, RssFile, and RssShmem
 
-Trên Linux, /proc/PID/status có thể cung cấp ba thành phần:
+On Linux, `/proc/PID/status` can expose three components:
 
-- **RssAnon:** trang anonymous resident, thường gồm heap và stack.
-- **RssFile:** trang file-backed resident, ví dụ executable, thư viện và file mapping.
-- **RssShmem:** trang shared memory resident, tùy loại mapping và cách kernel phân loại.
+- **RssAnon:** resident anonymous pages, usually including heap and stack.
+- **RssFile:** resident file-backed pages, such as executables, libraries, and file mappings.
+- **RssShmem:** resident shared memory pages, depending on mapping type and kernel classification.
 
-Ba trường này giúp hiểu RSS được tạo từ đâu. Chúng không phải lúc nào cũng cộng khớp hoàn toàn với VmRSS do thời điểm cập nhật và cách kernel tính số liệu.
+These three fields help explain where RSS comes from. They do not always add up identically to `VmRSS` due to update timing and kernel accounting rules.
 
-### 3.4. PSS: chia tỷ lệ trang dùng chung
+### 3.4. PSS: Proportional Set Size for Shared Pages
 
-**Proportional Set Size (PSS)** phân bổ một phần của trang dùng chung cho mỗi tiến trình đang chia sẻ trang đó. Ví dụ một physical page được ba tiến trình map, mỗi tiến trình nhận khoảng một phần ba dung lượng trang trong PSS.
+**Proportional Set Size (PSS)** splits shared pages proportionally across each process sharing them. For example, if a physical page is mapped by three processes, each process receives about one-third of that page's size in its PSS.
 
 ~~~text
-Một vùng shared gồm 3 trang, tổng 12 KiB
-Process A map vùng: PSS tính khoảng 4 KiB
-Process B map vùng: PSS tính khoảng 4 KiB
-Process C map vùng: PSS tính khoảng 4 KiB
+A shared region of 3 pages, 12 KiB total
+Process A maps the region: PSS counts ~4 KiB
+Process B maps the region: PSS counts ~4 KiB
+Process C maps the region: PSS counts ~4 KiB
 
-Tổng PSS phân bổ cho trang = 12 KiB
+Total PSS allocated for the pages = 12 KiB
 ~~~
 
-PSS hữu ích hơn RSS khi muốn ước tính phần resident memory được phân bổ cho từng tiến trình mà tránh đếm trùng toàn bộ shared pages. PSS vẫn là chỉ số kế toán; nó không phản ánh mọi chi phí kernel, cache toàn máy hay giới hạn cgroup.
+PSS is more useful than RSS when estimating resident memory attributed to each process without double-counting shared pages. PSS is still an accounting metric; it does not capture all kernel overhead, system-wide cache, or cgroup limits.
 
-### 3.5. USS và bộ nhớ riêng
+### 3.5. USS and Private Memory
 
-Một số công cụ như smem còn hiển thị **USS (Unique Set Size)**, gần với tổng trang resident chỉ được tiến trình đó sử dụng. USS có ích khi ước lượng bộ nhớ có thể giải phóng nếu tiến trình kết thúc, nhưng cách phân loại phụ thuộc công cụ và loại mapping.
+Some tools like `smem` also report **USS (Unique Set Size)**, which approximates the total resident pages used solely by that process. USS is useful for estimating how much memory would be freed if the process exited, though classification depends on the tool and mapping types.
 
-Có thể nhớ:
+As a quick summary:
 
-- RSS: tất cả trang resident được tính cho tiến trình, kể cả shared.
-- PSS: chia tỷ lệ phần shared giữa các tiến trình.
-- USS: phần resident riêng, không chia sẻ theo định nghĩa công cụ.
+- RSS: all resident pages accounted to the process, including shared pages.
+- PSS: shared portion divided proportionally across sharing processes.
+- USS: private, unshared resident portion as defined by the tool.
 
-Không có chỉ số đơn lẻ nào luôn trả lời mọi câu hỏi về bộ nhớ.
+No single metric answers every memory question.
 
-## 4. Page cache là gì?
+## 4. What Is the Page Cache?
 
-### 4.1. Kernel dùng RAM để cache dữ liệu tệp
+### 4.1. The Kernel Uses RAM to Cache File Data
 
-Khi ứng dụng đọc một file, kernel có thể giữ các trang dữ liệu vừa đọc trong RAM. Lần đọc tiếp theo có thể được phục vụ từ page cache thay vì phải đọc lại từ SSD/HDD.
+When an application reads a file, the kernel can keep recently read data pages in RAM. Subsequent reads can be served from the page cache instead of reading from SSD/HDD again.
 
-**Page cache** là cache ở cấp kernel cho nội dung file. Nó giúp:
+The **page cache** is a kernel-level cache for file contents. It helps:
 
-- Giảm I/O vật lý lặp lại.
-- Tăng tốc đọc tệp.
-- Hỗ trợ file-backed mmap.
-- Cho phép gom và trì hoãn ghi dữ liệu theo cơ chế writeback.
-- Tận dụng RAM nhàn rỗi để tăng hiệu năng I/O.
+- Reduce repeated physical I/O.
+- Speed up file reads.
+- Back file-backed `mmap` regions.
+- Batch and defer writes via writeback mechanisms.
+- Utilize idle RAM to improve I/O performance.
 
-Ví dụ, khi đọc một file log 2 GiB, kernel có thể đưa một phần hoặc phần lớn các trang file vào RAM. Dữ liệu này có thể vẫn được giữ lại sau khi ứng dụng đóng file để lần đọc sau nhanh hơn.
+For example, when reading a 2 GiB log file, the kernel may pull part or most of the file's pages into RAM. This data can stay cached after the application closes the file so future reads are faster.
 
-### 4.2. Page cache không đồng nghĩa RSS
+### 4.2. Page Cache Is Not the Same as RSS
 
-Page cache và RSS là hai góc nhìn khác nhau:
+Page cache and RSS represent two different views:
 
-- Page cache tính các trang dữ liệu file được kernel giữ trong bộ nhớ.
-- RSS tính các trang resident được ánh xạ và tính cho một tiến trình cụ thể.
+- Page cache accounts for file data pages retained in memory by the kernel.
+- RSS accounts for resident pages mapped and attributed to a specific process.
 
-Nếu một file được đọc bằng read(), dữ liệu có thể nằm trong page cache mà không nhất thiết xuất hiện trong RSS của tiến trình như một mapping file. Nếu file được mmap(), các trang file resident được ánh xạ vào tiến trình và có thể xuất hiện trong RSS/RssFile.
+If a file is read via `read()`, data can sit in the page cache without appearing as file mappings in the process's RSS. If a file is `mmap`-ed, resident file pages are mapped into the process and can appear in `RSS`/`RssFile`.
 
-Một trang vật lý có thể vừa là trang page cache vừa được ánh xạ vào một hoặc nhiều tiến trình. Vì vậy, không cộng page cache với tổng RSS như thể chúng luôn là hai tập trang tách biệt.
+A single physical page can simultaneously be part of the page cache and be mapped into one or more processes. Therefore, do not add page cache and total RSS as if they were always disjoint sets of pages.
 
-### 4.3. Trang sạch và trang bẩn
+### 4.3. Clean Pages and Dirty Pages
 
-Page cache có thể gồm:
+The page cache can contain:
 
-- **Clean page:** nội dung trong RAM khớp với dữ liệu trên backing storage. Kernel thường có thể loại bỏ trang này và đọc lại từ file khi cần.
-- **Dirty page:** nội dung trong RAM đã thay đổi và chưa được ghi lại đầy đủ xuống backing storage. Kernel cần writeback trước khi có thể loại bỏ an toàn trong nhiều trường hợp.
+- **Clean pages:** contents in RAM match data on backing storage. The kernel can usually discard these pages and re-read from the file when needed.
+- **Dirty pages:** contents in RAM have been modified and not yet fully written back to backing storage. The kernel must perform writeback before safely reclaiming them in many cases.
 
 ~~~text
-File trên storage
+File on storage
        │
        │ read
        ▼
 Page cache (clean)
        │
-       │ ứng dụng sửa dữ liệu qua mapping/write
+       │ application modifies data via mapping/write
        ▼
 Page cache (dirty)
        │
        │ writeback
        ▼
-Storage được cập nhật
+Storage updated
 ~~~
 
-Dirty page không thể được loại bỏ đơn giản như clean page nếu dữ liệu cần được bảo toàn. Kernel có thể ghi chúng xuống storage rồi mới thu hồi.
+Dirty pages cannot be discarded as easily as clean pages if data integrity must be preserved. The kernel writes them out to storage before reclaiming.
 
-### 4.4. Cache có thể thu hồi nhưng không phải luôn miễn phí
+### 4.4. Cache Is Reclaimable, Not Always Free of Cost
 
-Page cache sạch thường có thể được thu hồi tương đối nhanh. Nhưng thu hồi cache có thể gây I/O đọc lại sau đó, làm giảm hiệu năng. Trang bẩn cần writeback; metadata, slab và các vùng kernel khác cũng có điều kiện thu hồi riêng.
+Clean page cache can usually be reclaimed relatively quickly. However, reclaiming cache can trigger subsequent read I/O later, reducing performance. Dirty pages require writeback; metadata, slab, and other kernel areas also have their own reclaim rules.
 
-Vì vậy, “reclaimable” không có nghĩa là “hoàn toàn miễn phí và luôn có thể thu hồi ngay lập tức”. MemAvailable là ước lượng có xét đến các yếu tố này, không phải phép cộng đơn giản tất cả cache.
+Thus, “reclaimable” does not mean “completely free and always instantly reclaimable.” MemAvailable is an estimate accounting for these factors, not a naive sum of all caches.
 
-### 4.5. Page cache khác CPU cache
+### 4.5. Page Cache vs. CPU Cache
 
-| Loại cache | Nằm ở đâu | Lưu gì | Mục tiêu |
+| Cache Type | Location | What It Stores | Goal |
 | --- | --- | --- | --- |
-| Page cache | RAM do kernel quản lý | Trang dữ liệu file | Giảm I/O storage |
-| L1/L2/L3 CPU cache | Trong/gần CPU | Cache line từ RAM | Giảm độ trễ truy cập bộ nhớ |
-| Application cache | Trong RAM của tiến trình hoặc dịch vụ | Kết quả/dữ liệu ứng dụng | Tránh tính toán hoặc truy vấn lặp |
-| DNS cache | Trong resolver/client/server | Kết quả phân giải tên | Giảm truy vấn DNS |
+| Page cache | Kernel-managed RAM | File data pages | Reduce storage I/O |
+| L1/L2/L3 CPU cache | Inside/near CPU | Cache lines from RAM | Reduce memory access latency |
+| Application cache | Process or service RAM | Application results/data | Avoid repeated computation or queries |
+| DNS cache | Resolver/client/server | Name resolution results | Reduce DNS queries |
 
-Khi công cụ báo buff/cache, thông thường nó nói về bộ nhớ kernel dùng cho cache và buffer, không phải tổng dung lượng L1/L2/L3 của CPU.
+When tools report `buff/cache`, they normally refer to kernel memory used for caches and buffers, not the size of CPU L1/L2/L3 caches.
 
-## 5. MemFree, Cached và MemAvailable trên Linux
+## 5. MemFree, Cached, and MemAvailable on Linux
 
 ### 5.1. MemFree
 
-MemFree trong /proc/meminfo là lượng RAM hiện không được sử dụng. Nó là một số liệu hữu ích nhưng không phản ánh đầy đủ khả năng cấp phát thêm vì kernel có thể thu hồi một số cache và vùng reclaimable khác.
+`MemFree` in `/proc/meminfo` is the amount of RAM currently unused. It is a helpful metric, yet does not reflect total allocation capacity because the kernel can reclaim caches and other reclaimable areas.
 
-Nếu MemFree thấp, chưa thể kết luận máy sắp hết RAM. Cần kiểm tra MemAvailable và các dấu hiệu áp lực bộ nhớ.
+Low `MemFree` does not allow concluding the machine is running out of RAM. Check `MemAvailable` and signs of memory pressure.
 
-### 5.2. Cached và Buffers
+### 5.2. Cached and Buffers
 
-Trong /proc/meminfo:
+In `/proc/meminfo`:
 
-- **Cached:** bộ nhớ được dùng làm page cache theo cách kernel báo cáo; một số loại bộ nhớ được thống kê riêng.
-- **Buffers:** bộ nhớ dùng cho buffer của block device và một số metadata liên quan.
-- **SReclaimable:** một phần slab kernel có thể thu hồi trong điều kiện phù hợp.
-- **Shmem:** bộ nhớ shared memory/tmpfs theo cách kernel thống kê.
+- **Cached:** memory used as page cache as reported by the kernel; some memory types are tracked separately.
+- **Buffers:** memory used for block device buffers and related metadata.
+- **SReclaimable:** part of the kernel slab that can be reclaimed under suitable conditions.
+- **Shmem:** shared memory/tmpfs usage as accounted by the kernel.
 
-Các trường này có quy tắc kế toán riêng và không nên tự cộng trừ một cách máy móc. Công cụ free thường tổng hợp thành cột buff/cache.
+These fields follow specific accounting rules and should not be mechanically added or subtracted. The `free` tool typically aggregates them into the `buff/cache` column.
 
 ### 5.3. MemAvailable
 
-**MemAvailable** là ước lượng của kernel Linux về lượng bộ nhớ có thể cấp cho tiến trình mới mà không cần swap đáng kể. Ước lượng này xét đến free pages, một phần page cache, slab có thể thu hồi và các watermark/bảo lưu bộ nhớ của kernel.
+**MemAvailable** is the Linux kernel's estimate of how much memory can be allocated to new processes without significant swapping. This estimate accounts for free pages, part of the page cache, reclaimable slab, and kernel watermarks/reserves.
 
-MemAvailable hữu ích hơn MemFree khi đánh giá máy còn bao nhiêu RAM có thể dùng. Tuy nhiên:
+`MemAvailable` is more useful than `MemFree` when judging how much usable RAM remains on a machine. However:
 
-- Đây là ước lượng, không phải cam kết mọi allocation đều thành công.
-- Một allocation lớn, liên tục hoặc yêu cầu đặc biệt có thể thất bại dù MemAvailable còn đáng kể.
-- Fragmentation, NUMA locality, cgroup limits, kernel reserves và loại allocation ảnh hưởng khả năng cấp phát.
-- MemAvailable là số liệu toàn host; một container có thể chạm giới hạn cgroup dù host còn nhiều.
+- It is an estimate, not a guarantee every allocation will succeed.
+- A large, contiguous, or specialized allocation can fail even with substantial `MemAvailable`.
+- Fragmentation, NUMA locality, cgroup limits, kernel reserves, and allocation types affect allocation success.
+- `MemAvailable` is a host-wide metric; a container can hit its cgroup limit while the host has plenty left.
 
-### 5.4. Ví dụ output free
+### 5.4. Example `free` Output
 
 ~~~text
                total        used        free      shared  buff/cache   available
@@ -311,24 +311,24 @@ Mem:            16Gi        5.0Gi       1.0Gi       0.5Gi       10Gi        10Gi
 Swap:            4Gi        0.0Ki       4.0Gi
 ~~~
 
-Đây là số liệu minh họa, không phải kết quả đo trên một máy cụ thể.
+These are illustrative numbers, not measurements from a specific machine.
 
-Cách đọc:
+How to read it:
 
-- MemFree khoảng 1 GiB, nhưng không có nghĩa chỉ còn 1 GiB RAM để ứng dụng dùng.
-- buff/cache khoảng 10 GiB, một phần có thể được thu hồi.
-- available khoảng 10 GiB cho biết kernel ước tính còn nhiều RAM có thể cấp.
-- Swap chưa được dùng trong ví dụ; điều này không tự chứng minh hệ thống chưa từng có memory pressure.
+- `MemFree` is around 1 GiB, which does not mean only 1 GiB of RAM remains for applications.
+- `buff/cache` is around 10 GiB, part of which is reclaimable.
+- `available` around 10 GiB shows the kernel estimates plenty of allocatable RAM remains.
+- Swap is unused in this example; that alone does not prove the system never experienced memory pressure.
 
-Cột used của free được công cụ tổng hợp theo định nghĩa của phiên bản procps; không nên đồng nhất nó với MemAvailable. Cột available là ước lượng riêng lấy từ thông tin kernel. Khi điều tra, ưu tiên đọc available cùng các trường /proc/meminfo thay vì dựa vào một con số used đơn lẻ.
+The `used` column of `free` is computed by the tool according to its `procps` version definition; do not equate it with `MemAvailable`. The `available` column is a dedicated estimate read from kernel data. When investigating, prioritize reading `available` alongside `/proc/meminfo` fields rather than relying on a single `used` number.
 
-### 5.5. Xem /proc/meminfo
+### 5.5. Inspecting `/proc/meminfo`
 
 ~~~sh
 cat /proc/meminfo
 ~~~
 
-Các trường thường đáng chú ý:
+Notable fields:
 
 ~~~text
 MemTotal
@@ -351,115 +351,115 @@ SwapTotal
 SwapFree
 ~~~
 
-Ý nghĩa khái quát:
+General meanings:
 
-- AnonPages: trang anonymous được ánh xạ vào user space.
-- Mapped: trang file-backed được ánh xạ.
-- Active/Inactive: nhóm trang theo trạng thái hoạt động trong cơ chế quản lý/reclaim của kernel.
-- Dirty/Writeback: trang cần hoặc đang được ghi xuống backing storage.
-- Slab: bộ nhớ kernel cho cấu trúc dữ liệu; gồm phần có thể và không thể thu hồi.
-- SwapCached: trang đang có bản sao liên quan trong swap cache.
+- `AnonPages`: anonymous pages mapped into user space.
+- `Mapped`: file-backed pages mapped into user space.
+- `Active`/`Inactive`: page lists grouped by activity status in the kernel's management/reclaim mechanism.
+- `Dirty`/`Writeback`: pages needing or undergoing writeout to backing storage.
+- `Slab`: kernel memory for data structures, split into reclaimable and unreclaimable parts.
+- `SwapCached`: pages that currently have an associated copy in the swap cache.
 
-Các trường thay đổi theo phiên bản kernel. Đọc tài liệu kernel tương ứng nếu cần diễn giải chính xác từng trường.
+Fields vary across kernel versions. Consult the relevant kernel documentation when exact field definitions are needed.
 
-## 6. Swap và page fault
+## 6. Swap and Page Faults
 
-### 6.1. Swap là gì?
+### 6.1. What Is Swap?
 
-Swap là vùng lưu trữ mà kernel có thể dùng để giữ một số trang anonymous đã bị đẩy khỏi RAM khi cần giải phóng bộ nhớ. Trên Linux, swap có thể là partition hoặc file swap.
+Swap is storage space the kernel can use to hold certain anonymous pages evicted from RAM when freeing memory. On Linux, swap can be a partition or a swap file.
 
-Swap giúp hệ thống xử lý áp lực bộ nhớ vượt quá RAM vật lý sẵn có, nhưng truy cập storage thường chậm hơn RAM rất nhiều. Nếu hệ thống liên tục swap-in và swap-out, ứng dụng có thể chậm rõ rệt.
+Swap helps systems absorb memory pressure beyond physical RAM, though storage access is far slower than RAM. If the system continuously swaps in and swaps out, applications can slow down noticeably.
 
-Không phải mọi trang file-backed đều cần ghi vào swap: trang file sạch có thể được đọc lại từ file gốc khi cần. Trang anonymous không có file backing tương ứng có thể cần swap để giữ nội dung.
+Not all file-backed pages need to be written to swap: clean file pages can simply be re-read from their original file when needed. Anonymous pages lack file backing and may need swap to preserve their contents.
 
-### 6.2. Swap used không tự động là sự cố
+### 6.2. Swap Used Is Not Automatically an Incident
 
-Một máy có thể có một số trang ít được dùng đã được chuyển ra swap trong quá khứ, trong khi hiện tại vẫn còn MemAvailable và không có swap activity đáng kể. Vì vậy, chỉ nhìn Swap used không đủ kết luận máy đang thrashing.
+A machine might have rarely used pages moved out to swap in the past while currently having plenty of `MemAvailable` and negligible swap activity. Therefore, looking at `Swap used` alone is insufficient to conclude the machine is thrashing.
 
-Cần xem hoạt động theo thời gian như swap-in/swap-out, page fault, độ trễ và mức sử dụng RAM.
+Observe activity over time such as swap-in/swap-out rates, page faults, latency, and RAM usage.
 
-### 6.3. Minor và major page fault
+### 6.3. Minor and Major Page Faults
 
-Khi tiến trình truy cập một trang chưa có mapping resident phù hợp, CPU tạo page fault để kernel xử lý. Page fault không nhất thiết là lỗi chương trình.
+When a process accesses a page without an appropriate resident mapping, the CPU raises a page fault for the kernel to handle. A page fault is not necessarily a program bug.
 
-- **Minor fault:** kernel xử lý mà không cần đọc dữ liệu từ storage, ví dụ hoàn tất mapping, copy-on-write hoặc cấp trang zero-filled.
-- **Major fault:** cần I/O để đưa nội dung trang từ storage hoặc swap vào RAM.
+- **Minor fault:** handled by the kernel without reading from storage, such as completing a mapping, copy-on-write, or allocating a zero-filled page.
+- **Major fault:** requires I/O to load page contents from storage or swap into RAM.
 
-Một số lượng minor fault lớn có thể bình thường khi ứng dụng khởi động hoặc cấp phát bộ nhớ. Major fault cũng không luôn là lỗi, nhưng nhiều major fault trên đường xử lý nóng có thể làm tăng latency.
+High counts of minor faults can be normal during application startup or memory allocation. Major faults are not always errors either, though frequent major faults on hot paths can inflate latency.
 
-### 6.4. Copy-on-write
+### 6.4. Copy-on-Write
 
-Sau fork trên Linux, parent và child có thể ban đầu cùng tham chiếu các trang vật lý với cơ chế copy-on-write. Khi một tiến trình ghi vào trang được chia sẻ theo COW, kernel tạo bản sao riêng theo nhu cầu.
+After `fork` on Linux, parent and child can initially reference the same physical pages via copy-on-write (COW). When either process writes to a COW-shared page, the kernel creates a private copy on demand.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- VIRT của hai tiến trình có thể lớn.
-- RSS của mỗi tiến trình có thể tính các trang theo cách khiến tổng bị đếm trùng.
-- PSS có thể phản ánh chia sẻ hợp lý hơn.
-- Sau khi ghi nhiều trang, lượng anonymous resident thực tế có thể tăng.
+- VIRT of both processes can be large.
+- Each process's RSS may count shared pages in a way that causes totals to overlap.
+- PSS reflects sharing more reasonably.
+- After writing to many pages, actual resident anonymous memory increases.
 
-## 7. Memory pressure và thu hồi bộ nhớ
+## 7. Memory Pressure and Memory Reclamation
 
-### 7.1. Kernel thu hồi trang như thế nào?
+### 7.1. How Does the Kernel Reclaim Pages?
 
-Khi ứng dụng cần thêm trang vật lý, kernel có thể:
+When applications need more physical pages, the kernel can:
 
-- Dùng trang free.
-- Thu hồi clean file-backed pages vì có thể đọc lại từ file.
-- Ghi dirty pages xuống backing storage rồi thu hồi khi phù hợp.
-- Thu hồi một số slab cache có thể reclaim.
-- Swap một số anonymous pages nếu chính sách và điều kiện cho phép.
+- Allocate free pages.
+- Reclaim clean file-backed pages since they can be re-read from files.
+- Write dirty pages to backing storage and reclaim them when appropriate.
+- Reclaim certain reclaimable slab caches.
+- Swap out some anonymous pages if policy and conditions allow.
 
-Quá trình reclaim có chi phí CPU và I/O. Nếu workload liên tục cần những trang vừa bị thu hồi, hệ thống có thể phải đọc lại chúng, gây churn.
+Reclamation costs CPU and I/O. If a workload repeatedly accesses pages just reclaimed, the system must read them back, causing churn.
 
-### 7.2. Memory pressure
+### 7.2. Memory Pressure
 
-Memory pressure xuất hiện khi nhu cầu bộ nhớ cạnh tranh với khả năng cung cấp RAM và reclaim. Dấu hiệu có thể gồm:
+Memory pressure arises when memory demand competes with available RAM and reclamation capacity. Symptoms can include:
 
-- MemAvailable giảm thấp trong thời gian kéo dài.
-- Swap-in/swap-out tăng liên tục.
-- Major page fault tăng trên ứng dụng quan trọng.
-- Thời gian reclaim/writeback tăng.
-- Latency ứng dụng tăng hoặc throughput giảm.
-- Kernel ghi nhận OOM kill hoặc cgroup memory events.
+- `MemAvailable` staying low over a sustained period.
+- Continuous increases in swap-in/swap-out.
+- Rising major page faults on critical applications.
+- Increased time spent in reclaim/writeback.
+- Rising application latency or falling throughput.
+- Kernel-recorded OOM kills or cgroup memory events.
 
-Không nên dựa vào một ngưỡng MemFree cố định cho mọi máy. Một máy database có cache lớn có thể hoạt động tốt với MemFree thấp; một máy khác có MemAvailable thấp và swap churn có thể đang gặp vấn đề nghiêm trọng.
+Do not apply a fixed `MemFree` threshold across all machines. A database server with a large cache can run well with low `MemFree`; another machine with low `MemAvailable` and swap churn may be in serious trouble.
 
-### 7.3. OOM killer
+### 7.3. OOM Killer
 
-Khi kernel không thể đáp ứng nhu cầu bộ nhớ sau các nỗ lực reclaim và các điều kiện liên quan, hệ thống có thể kích hoạt Out-Of-Memory (OOM) handling. Linux có thể chọn một tiến trình để kết thúc nhằm giải phóng bộ nhớ.
+When the kernel cannot satisfy memory demand after reclamation attempts and related conditions, it may invoke Out-Of-Memory (OOM) handling. Linux can choose a process to terminate in order to free memory.
 
-Trong container/cgroup, cgroup có thể đạt memory.max và kích hoạt OOM trong phạm vi cgroup dù host vẫn còn RAM. Do đó cần phân biệt host OOM với cgroup OOM.
+In containers/cgroups, a cgroup can hit `memory.max` and trigger an OOM inside the cgroup even when the host still has RAM. Thus, distinguish host OOMs from cgroup OOMs.
 
-### 7.4. Cache pressure và writeback
+### 7.4. Cache Pressure and Writeback
 
-Nếu workload ghi nhiều dữ liệu, Dirty và Writeback có thể tăng. Kernel phải đẩy dữ liệu xuống storage. Nếu thiết bị ghi chậm hơn tốc độ tạo dirty pages, ứng dụng có thể bị throttle hoặc chờ writeback.
+If a workload writes heavily, `Dirty` and `Writeback` can rise. The kernel must flush data to storage. If the storage device writes slower than dirty pages are generated, applications can be throttled or stall waiting on writeback.
 
-Trong trường hợp này, tăng RAM không phải lúc nào cũng giải quyết được nguyên nhân gốc; cần xem tốc độ ghi, latency storage, filesystem và cách ứng dụng batch dữ liệu.
+In this case, adding RAM does not always fix the root cause; inspect write rates, storage latency, filesystems, and how the application batches writes.
 
-## 8. Quan sát bộ nhớ của một tiến trình trên Linux
+## 8. Observing Process Memory on Linux
 
-### 8.1. ps và top
+### 8.1. `ps` and `top`
 
 ~~~sh
 ps -eo pid,comm,vsz,rss,%mem --sort=-rss | head
 ~~~
 
-- VSZ: virtual memory size, thường hiển thị KiB.
-- RSS: resident set size, thường hiển thị KiB.
-- %MEM: tỷ lệ RSS theo tổng RAM mà công cụ dùng làm mẫu số.
+- `VSZ`: virtual memory size, usually displayed in KiB.
+- `RSS`: resident set size, usually displayed in KiB.
+- `%MEM`: ratio of RSS to total RAM used as the denominator by the tool.
 
-Đây là cách tìm nhanh tiến trình có RSS lớn. Nhưng RSS có thể tính shared pages cho nhiều tiến trình, nên không phải phép đo bộ nhớ độc quyền.
+This quickly finds processes with large RSS. Remember that RSS can double-count shared pages across processes, so it is not a measure of exclusive memory.
 
-Với top, có thể bật các cột VIRT, RES, SHR và xem từng tiến trình. RES gần với RSS; SHR là ước lượng phần shared theo cách top báo cáo, không phải phép tính PSS chuẩn xác cho mọi trường hợp.
+In `top`, you can inspect `VIRT`, `RES`, and `SHR` per process. `RES` corresponds closely to RSS; `SHR` is `top`'s reported estimate of shared memory, not an exact PSS calculation in all cases.
 
-### 8.2. /proc/PID/status
+### 8.2. `/proc/PID/status`
 
 ~~~sh
 cat /proc/1234/status
 ~~~
 
-Thay 1234 bằng PID thực tế. Các trường đáng chú ý:
+Replace `1234` with the actual PID. Notable fields:
 
 ~~~text
 VmPeak
@@ -476,111 +476,111 @@ VmLib
 VmSwap
 ~~~
 
-- VmSize: kích thước address space theo cách kernel báo cáo.
-- VmRSS: RSS hiện tại.
-- VmHWM: high-water mark của RSS.
-- VmPeak: high-water mark của VmSize.
-- VmSwap: phần swap được tính cho tiến trình.
-- RssAnon/RssFile/RssShmem: thành phần RSS theo loại trang.
+- `VmSize`: address space size as reported by the kernel.
+- `VmRSS`: current RSS.
+- `VmHWM`: high-water mark of RSS.
+- `VmPeak`: high-water mark of `VmSize`.
+- `VmSwap`: swap usage attributed to the process.
+- `RssAnon`/`RssFile`/`RssShmem`: RSS breakdown by page type.
 
-Đơn vị thường được hiển thị là kB theo quy ước của procfs. Các giá trị tổng hợp như VmRSS có thể không chính xác tuyệt đối do cách kernel tối ưu việc cập nhật.
+Units are typically displayed as `kB` per procfs convention. Aggregated values like `VmRSS` may not be exact due to kernel update optimizations.
 
-### 8.3. /proc/PID/smaps_rollup
+### 8.3. `/proc/PID/smaps_rollup`
 
 ~~~sh
 cat /proc/1234/smaps_rollup
 ~~~
 
-smaps_rollup tổng hợp thông tin từ các mapping của tiến trình. Có thể thấy các trường như:
+`smaps_rollup` aggregates metrics across a process's mappings. Fields can include:
 
-- Rss.
-- Pss.
-- Pss_Anon, Pss_File, Pss_Shmem trên kernel hỗ trợ.
-- Shared_Clean, Shared_Dirty.
-- Private_Clean, Private_Dirty.
-- Anonymous.
-- Swap và SwapPss trên kernel hỗ trợ.
+- `Rss`.
+- `Pss`.
+- `Pss_Anon`, `Pss_File`, `Pss_Shmem` on supported kernels.
+- `Shared_Clean`, `Shared_Dirty`.
+- `Private_Clean`, `Private_Dirty`.
+- `Anonymous`.
+- `Swap` and `SwapPss` on supported kernels.
 
-smaps_rollup thường phù hợp hơn status khi cần ước lượng PSS và phân tích trang chia sẻ. Việc đọc smaps có chi phí hơn các trường tổng hợp nhẹ; không nên poll quá dày trên hàng nghìn tiến trình trong hệ thống bận.
+`smaps_rollup` is usually better than `status` when estimating PSS and inspecting shared pages. Reading `smaps` is heavier than lightweight summary fields; avoid polling it too frequently across thousands of processes on a busy system.
 
-### 8.4. /proc/PID/maps
+### 8.4. `/proc/PID/maps`
 
 ~~~sh
 cat /proc/1234/maps
 ~~~
 
-maps liệt kê các vùng địa chỉ ảo, quyền truy cập và backing file nếu có. Nó giúp xác định tiến trình đang map:
+`maps` lists virtual address regions, permissions, and backing files if any. It helps identify whether a process maps:
 
-- Executable.
+- Executables.
 - Shared libraries.
 - Heap.
 - Stack.
-- File mapping.
-- Anonymous mapping.
+- File mappings.
+- Anonymous mappings.
 
-maps mô tả mapping, không phải toàn bộ nội dung trang đang resident. Để xem RSS/PSS của từng mapping, dùng smaps hoặc tổng hợp smaps_rollup.
+`maps` describes mappings, not the full resident page breakdown. To see RSS/PSS per mapping, use `smaps` or aggregated `smaps_rollup`.
 
-## 9. Quan sát bộ nhớ toàn hệ thống
+## 9. Observing System-Wide Memory
 
-### 9.1. free -h
+### 9.1. `free -h`
 
 ~~~sh
 free -h
 ~~~
 
-Đây là công cụ nhanh để xem total, used, free, shared, buff/cache, available và swap. Khi đánh giá RAM còn có thể cấp, tập trung vào available thay vì chỉ free.
+This is a quick way to check `total`, `used`, `free`, `shared`, `buff/cache`, `available`, and `swap`. When evaluating remaining allocatable RAM, focus on `available` rather than `free` alone.
 
-### 9.2. vmstat
+### 9.2. `vmstat`
 
 ~~~sh
 vmstat 1
 ~~~
 
-vmstat hiển thị số liệu theo chu kỳ, giúp xem xu hướng:
+`vmstat` prints periodic metrics, useful for observing trends:
 
-- free: lượng RAM free.
-- buff/cache: tùy phiên bản/cách hiển thị, các vùng buffer/cache.
-- si/so: hoạt động swap-in/swap-out.
-- bi/bo: block input/output.
-- r: số tiến trình runnable.
-- b: số tiến trình blocked.
-- wa: thời gian CPU chờ I/O trong cách tính của công cụ.
+- `free`: free RAM.
+- `buff/cache`: buffer/cache regions depending on version/display mode.
+- `si`/`so`: swap-in / swap-out activity.
+- `bi`/`bo`: block input / output.
+- `r`: runnable processes.
+- `b`: blocked processes.
+- `wa`: CPU time waiting on I/O per the tool's calculation.
 
-Dòng đầu tiên của vmstat thường là trung bình kể từ lúc boot trên một số nền tảng; các dòng tiếp theo mới phản ánh khoảng lấy mẫu. Cần đọc man page của phiên bản đang dùng để hiểu đơn vị và cách tính.
+The first line of `vmstat` is often the average since boot on many platforms; subsequent lines reflect the sampling interval. Read the man page for your version to confirm units and calculations.
 
-### 9.3. sar và pidstat
+### 9.3. `sar` and `pidstat`
 
-Nếu sysstat được cài:
+If `sysstat` is installed:
 
 ~~~sh
 sar -r 1
 pidstat -r -p 1234 1
 ~~~
 
-sar giúp theo dõi memory toàn hệ thống theo thời gian. pidstat có thể hiển thị hoạt động bộ nhớ của tiến trình theo chu kỳ. Các công cụ này hữu ích để xác định memory tăng dần, đột biến hay chỉ cao trong một thời điểm.
+`sar` tracks system-wide memory over time. `pidstat` reports per-process memory activity periodically. These tools help distinguish steady memory growth, spikes, and brief highs.
 
-### 9.4. OOM logs
+### 9.4. OOM Logs
 
-Trên Linux dùng systemd, có thể xem log kernel:
+On Linux systems using `systemd`, check kernel logs:
 
 ~~~sh
 journalctl -k
 dmesg -T
 ~~~
 
-Tìm thông báo liên quan OOM killer, memory cgroup, allocation failure hoặc reclaim. Quyền truy cập và cách lưu log phụ thuộc cấu hình hệ thống.
+Look for messages about OOM killer, memory cgroups, allocation failures, or reclaim. Access permissions and log retention depend on system configuration.
 
-## 10. Bộ nhớ trong container và cgroup
+## 10. Memory in Containers and Cgroups
 
-### 10.1. Host còn RAM không có nghĩa container còn quota
+### 10.1. Host Spare RAM Does Not Mean Container Has Quota
 
-Container Linux thường dựa trên cgroup để giới hạn và kế toán tài nguyên. Một container có thể bị giới hạn memory.max ở mức 2 GiB dù host có 64 GiB RAM.
+Linux containers rely on cgroups to limit and account for resources. A container can have `memory.max` set to 2 GiB even on a host with 64 GiB of RAM.
 
-Nếu cgroup đã dùng gần 2 GiB, tiến trình trong container có thể bị reclaim hoặc OOM trong cgroup. Lúc này MemAvailable trên host vẫn có thể cao.
+If the cgroup approaches 2 GiB, processes inside the container can undergo reclaim or trigger a cgroup OOM while host `MemAvailable` remains high.
 
 ### 10.2. Cgroup v2
 
-Trên hệ thống dùng cgroup v2, các file phổ biến:
+On systems using cgroup v2, common files are:
 
 ~~~sh
 cat /sys/fs/cgroup/memory.current
@@ -590,31 +590,31 @@ cat /sys/fs/cgroup/memory.stat
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-- memory.current: lượng memory hiện được tính cho cgroup.
-- memory.max: giới hạn cứng; giá trị max có thể biểu thị không đặt giới hạn.
-- memory.high: ngưỡng gây reclaim/throttle mạnh hơn theo chính sách cgroup.
-- memory.stat: phân rã theo các loại memory như anon, file, kernel và các thành phần khác tùy kernel.
-- memory.events: bộ đếm sự kiện như high, max, oom và oom_kill tùy phiên bản.
+- `memory.current`: memory currently charged to the cgroup.
+- `memory.max`: hard limit; `max` indicates no limit set.
+- `memory.high`: threshold triggering stronger reclaim/throttling under cgroup policy.
+- `memory.stat`: breakdown by memory types such as `anon`, `file`, `kernel`, and other components depending on kernel version.
+- `memory.events`: event counters such as `high`, `max`, `oom`, and `oom_kill` depending on version.
 
-Đường dẫn thực tế của cgroup tiến trình có thể nằm sâu hơn dưới /sys/fs/cgroup; cần xác định cgroup của PID qua /proc/PID/cgroup thay vì giả định mọi container dùng root cgroup.
+The actual cgroup path of a process may be deeper under `/sys/fs/cgroup`; locate the PID's cgroup via `/proc/PID/cgroup` rather than assuming every container uses the root cgroup.
 
-### 10.3. Cgroup memory không đồng nhất RSS
+### 10.3. Cgroup Memory Is Not Identical to RSS
 
-memory.current có thể tính nhiều loại bộ nhớ thuộc cgroup, bao gồm anonymous memory và file cache được tính cho cgroup, cùng một số thành phần kernel theo phiên bản. Vì vậy, memory.current không phải chỉ số RSS của một tiến trình.
+`memory.current` can charge multiple types of memory to the cgroup, including anonymous memory and file cache attributed to the cgroup, plus certain kernel components depending on kernel version. Therefore, `memory.current` is not simply one process's RSS.
 
-Trong memory.stat, trường anon và file giúp hiểu phần nào đang chiếm quota. File cache có thể thu hồi theo điều kiện nhưng vẫn có thể được tính vào cgroup memory usage. Một cgroup có thể bị giới hạn dù một phần usage là cache có khả năng reclaim.
+In `memory.stat`, `anon` and `file` fields show what is consuming the quota. File cache may be reclaimable under certain conditions yet still count toward cgroup memory usage. A cgroup can hit limits even when part of its usage is reclaimable cache.
 
-### 10.4. Container và OOM
+### 10.4. Containers and OOM
 
-Khi cgroup chạm memory.max, kernel có thể thử reclaim trong cgroup rồi kích hoạt cgroup OOM nếu không thể đáp ứng. memory.events và log kernel giúp xác định sự kiện này.
+When a cgroup hits `memory.max`, the kernel attempts to reclaim within the cgroup and then triggers a cgroup OOM if demand cannot be met. `memory.events` and kernel logs help identify this event.
 
-Không nên kết luận host hết RAM chỉ vì một container báo OOMKilled. Cũng không nên kết luận container an toàn chỉ vì host MemAvailable còn cao.
+Do not conclude the host is out of RAM just because a container reports `OOMKilled`. Equally, do not assume a container is safe just because host `MemAvailable` is high.
 
-## 11. Ví dụ chẩn đoán thực tế
+## 11. Practical Diagnostic Examples
 
-### 11.1. Tình huống A: MemFree thấp nhưng MemAvailable cao
+### 11.1. Scenario A: Low MemFree but High MemAvailable
 
-Giả sử:
+Suppose:
 
 ~~~text
 MemTotal:       16 GiB
@@ -625,11 +625,11 @@ MemAvailable:    8.5 GiB
 SwapFree:        4.0 GiB
 ~~~
 
-Các số liệu minh họa. MemFree thấp nhưng MemAvailable còn 8.5 GiB. Kernel đang dùng RAM làm cache và có thể thu hồi một phần. Nếu swap activity thấp, latency bình thường và không có OOM events, đây thường không phải dấu hiệu thiếu RAM nghiêm trọng.
+Illustrative figures. `MemFree` is low, yet `MemAvailable` is 8.5 GiB. The kernel is using RAM as cache and can reclaim part of it. If swap activity is low, latency is normal, and no OOM events occur, this is usually not severe RAM exhaustion.
 
-### 11.2. Tình huống B: VIRT lớn nhưng RSS nhỏ
+### 11.2. Scenario B: Large VIRT but Small RSS
 
-Một tiến trình hiển thị:
+A process shows:
 
 ~~~text
 VSZ:  20 GiB
@@ -637,148 +637,148 @@ RSS:  300 MiB
 PSS:  220 MiB
 ~~~
 
-Tiến trình có address space lớn nhưng chỉ một phần nhỏ đang resident. Có thể nó reserve vùng địa chỉ, mmap file lớn nhưng chỉ chạm một phần, hoặc có shared mappings. Không nên kết luận tiến trình đang chiếm 20 GiB RAM.
+The process has a huge address space, yet only a small fraction is resident. It may have reserved large address regions, `mmap`-ed a large file while touching little of it, or hold shared mappings. Do not conclude the process is occupying 20 GiB of RAM.
 
-### 11.3. Tình huống C: Tổng RSS lớn hơn RAM
+### 11.3. Scenario C: Sum of RSS Exceeds Physical RAM
 
-Giả sử mười tiến trình cùng dùng chung một thư viện có 100 MiB trang resident. Mỗi tiến trình RSS có thể tính phần trang đó vào RSS của mình. Khi cộng RSS, 100 MiB này có thể xuất hiện nhiều lần.
+Suppose ten processes all share a library with 100 MiB of resident pages. Each process's RSS may count those pages. When summing RSS, those 100 MiB can be counted repeatedly.
 
-Dùng PSS hoặc công cụ phân tích mapping để ước lượng phần chia sẻ; xem MemAvailable và /proc/meminfo để hiểu tình trạng toàn hệ thống.
+Use PSS or mapping analysis tools to estimate shared usage; inspect `MemAvailable` and `/proc/meminfo` for system-wide memory health.
 
-### 11.4. Tình huống D: Host khỏe nhưng container OOM
+### 11.4. Scenario D: Healthy Host but Container OOM
 
-Host có 20 GiB MemAvailable, nhưng container có memory.max 1 GiB và memory.current gần 1 GiB. Container vẫn có thể bị OOM vì quota riêng đã hết. Kiểm tra memory.stat, memory.events và giới hạn của cgroup để tìm nguồn tiêu thụ.
+The host has 20 GiB `MemAvailable`, yet a container has `memory.max` of 1 GiB and `memory.current` near 1 GiB. The container can still be OOM-killed because its own quota is exhausted. Inspect `memory.stat`, `memory.events`, and cgroup limits to find the source of usage.
 
-## 12. Quy trình điều tra khi thấy “RAM gần đầy”
+## 12. Investigation Workflow When “RAM Looks Almost Full”
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định phạm vi:** host, container, VM hay một tiến trình cụ thể.
-2. **Xem toàn hệ thống:** free -h và /proc/meminfo; tập trung MemAvailable, SwapFree, Dirty, Writeback và cache.
-3. **Xem xu hướng:** vmstat 1 hoặc sar -r; tìm swap-in/out, free giảm liên tục và I/O tăng.
-4. **Tìm tiến trình lớn:** ps sort theo RSS; không cộng RSS để tính RAM duy nhất.
-5. **Phân tích tiến trình:** đọc /proc/PID/status và smaps_rollup; so RSS/PSS, anonymous/file-backed và swap.
-6. **Kiểm tra mapping:** dùng /proc/PID/maps hoặc smaps để tìm file mapping, heap, shared libraries và vùng bất thường.
-7. **Nếu chạy container:** xác định cgroup qua /proc/PID/cgroup; xem memory.current, memory.max, memory.stat và memory.events.
-8. **Kiểm tra kernel log:** tìm OOM kill, allocation failure hoặc cảnh báo reclaim.
-9. **Đối chiếu ứng dụng:** kiểm tra leak, cache không giới hạn, queue tăng, buffer tích lũy và workload thay đổi.
-10. **Thay đổi có đo lường:** điều chỉnh cache limit, concurrency hoặc memory limit rồi theo dõi trước/sau.
+1. **Identify scope:** host, container, VM, or a specific process.
+2. **Check system-wide memory:** `free -h` and `/proc/meminfo`; focus on `MemAvailable`, `SwapFree`, `Dirty`, `Writeback`, and caches.
+3. **Check trends:** `vmstat 1` or `sar -r`; look for swap-in/out, steadily falling free memory, and rising I/O.
+4. **Find top consumers:** sort `ps` by RSS; do not sum RSS for unique RAM totals.
+5. **Analyze the process:** read `/proc/PID/status` and `smaps_rollup`; compare RSS/PSS, anonymous/file-backed, and swap.
+6. **Inspect mappings:** use `/proc/PID/maps` or `smaps` to spot file mappings, heap, shared libraries, and unusual regions.
+7. **If in a container:** identify cgroup via `/proc/PID/cgroup`; inspect `memory.current`, `memory.max`, `memory.stat`, and `memory.events`.
+8. **Check kernel logs:** search for OOM kills, allocation failures, or reclaim warnings.
+9. **Correlate with the application:** inspect leaks, unbounded caches, growing queues, accumulating buffers, and workload shifts.
+10. **Make measured changes:** adjust cache limits, concurrency, or memory limits and monitor before/after.
 
-### 12.1. Chọn chỉ số theo câu hỏi
+### 12.1. Choosing Metrics by Question
 
-| Câu hỏi | Chỉ số nên xem trước |
+| Question | Metrics to Check First |
 | --- | --- |
-| Tiến trình có vùng địa chỉ lớn không? | VIRT/VSZ, VmSize, maps |
-| Tiến trình có bao nhiêu trang đang resident? | RSS, VmRSS, smaps_rollup |
-| Bộ nhớ chia sẻ giữa tiến trình ra sao? | PSS, Shared/Private fields |
-| Host còn bao nhiêu RAM có thể cấp? | MemAvailable |
-| RAM đang được dùng làm file cache bao nhiêu? | Cached, Buffers, SReclaimable và các trường liên quan |
-| Hệ thống có swap churn không? | vmstat si/so, sar, swap counters |
-| Container gần giới hạn chưa? | memory.current, memory.max, memory.events |
-| Có OOM kill không? | journalctl -k, dmesg, cgroup memory.events |
+| Does the process have a huge address space? | `VIRT`/`VSZ`, `VmSize`, `maps` |
+| How many resident pages does the process hold? | `RSS`, `VmRSS`, `smaps_rollup` |
+| How is memory shared among processes? | `PSS`, `Shared`/`Private` fields |
+| How much RAM can the host still allocate? | `MemAvailable` |
+| How much RAM is used as file cache? | `Cached`, `Buffers`, `SReclaimable`, and related fields |
+| Is the system experiencing swap churn? | `vmstat` `si`/`so`, `sar`, swap counters |
+| Is a container nearing its limit? | `memory.current`, `memory.max`, `memory.events` |
+| Were there OOM kills? | `journalctl -k`, `dmesg`, cgroup `memory.events` |
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| VIRT 10 GiB nghĩa là tiến trình dùng 10 GiB RAM | VIRT mô tả address space, không phải RAM resident |
-| RSS là lượng RAM độc quyền của tiến trình | RSS có thể tính các trang shared cho nhiều tiến trình |
-| Cộng RSS tất cả tiến trình ra RAM toàn máy | Shared pages có thể bị đếm nhiều lần; còn kernel memory và page cache cần xét riêng |
-| Page cache là RAM bị lãng phí | Cache tăng tốc I/O và một phần có thể thu hồi |
-| MemFree thấp nghĩa máy sắp hết RAM | Xem MemAvailable và dấu hiệu memory pressure |
-| Swap used > 0 nghĩa hệ thống đang gặp sự cố | Cần xem swap-in/out hiện tại, latency và memory pressure |
-| Mọi page fault đều là lỗi | Minor/major page fault là cơ chế quản lý trang; cần xem loại và tác động |
-| Page cache và CPU cache là một | Page cache do kernel quản lý trong RAM; CPU cache nằm trong/gần CPU |
-| Container thấy host còn RAM nên không thể OOM | Cgroup có memory limit riêng |
-| notify/available memory là bảo đảm allocation thành công | MemAvailable chỉ là ước lượng; allocation còn phụ thuộc loại và điều kiện cấp phát |
+| VIRT 10 GiB means the process uses 10 GiB of RAM | VIRT describes address space size, not resident RAM |
+| RSS is exclusive RAM owned by the process | RSS can count shared pages across multiple processes |
+| Summing RSS of all processes equals total machine RAM | Shared pages get double-counted; kernel memory and page cache must be considered separately |
+| Page cache is wasted RAM | Cache speeds up I/O and parts of it are reclaimable |
+| Low MemFree means the machine is nearly out of RAM | Check MemAvailable and signs of memory pressure |
+| Swap used > 0 means the system is having an incident | Check active swap-in/out, latency, and memory pressure |
+| Every page fault is a bug | Minor/major page faults are part of paging; inspect type and impact |
+| Page cache and CPU cache are the same | Page cache is kernel-managed in RAM; CPU cache lives in/near the CPU |
+| Container sees free RAM on host so it cannot OOM | Cgroups enforce separate memory limits |
+| Available memory guarantees any allocation will succeed | MemAvailable is an estimate; allocation also depends on type and allocation constraints |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1: VIRT và RSS
+### Exercise 1: VIRT and RSS
 
-Một tiến trình có VSZ 12 GiB nhưng RSS 400 MiB. Có thể kết luận tiến trình đã chiếm 12 GiB RAM không?
+A process shows VSZ 12 GiB but RSS 400 MiB. Can we conclude the process has occupied 12 GiB of RAM?
 
-**Gợi ý:** Không. VSZ là kích thước không gian địa chỉ ảo; chỉ một phần mapping có thể resident trong RAM.
+**Hint:** No. VSZ is virtual address space size; only part of the mappings may be resident in RAM.
 
-### Bài 2: RSS và shared library
+### Exercise 2: RSS and Shared Libraries
 
-Hai tiến trình cùng map một thư viện 80 MiB. Vì sao tổng RSS của chúng có thể tính khoảng 160 MiB cho phần thư viện đó?
+Two processes both map an 80 MiB library. Why might their combined RSS count roughly 160 MiB for that library?
 
-**Gợi ý:** RSS của từng tiến trình có thể tính toàn bộ trang resident được map, kể cả trang dùng chung. PSS chia tỷ lệ phần shared.
+**Hint:** Each process's RSS can include all mapped resident pages, including shared ones. PSS divides the shared portion proportionally.
 
-### Bài 3: MemFree và MemAvailable
+### Exercise 3: MemFree and MemAvailable
 
-Máy có MemFree 500 MiB, MemAvailable 6 GiB. Có nên kết luận chỉ còn 500 MiB RAM có thể dùng?
+A machine has MemFree 500 MiB and MemAvailable 6 GiB. Should we conclude only 500 MiB of RAM remains usable?
 
-**Gợi ý:** Không. MemAvailable đã ước lượng thêm phần cache/slab có thể thu hồi và các bảo lưu của kernel.
+**Hint:** No. MemAvailable estimates reclaimable cache/slab and accounts for kernel reserves.
 
-### Bài 4: Page cache
+### Exercise 4: Page Cache
 
-Ứng dụng đọc file 3 GiB nhưng RSS của nó chỉ tăng nhẹ. Vì sao page cache vẫn có thể tăng đáng kể?
+An application reads a 3 GiB file, yet its RSS increases only slightly. Why can page cache still grow significantly?
 
-**Gợi ý:** read() có thể đưa dữ liệu file vào page cache mà không map toàn bộ trang vào address space của tiến trình. Page cache là số liệu kernel ở phạm vi hệ thống.
+**Hint:** `read()` brings file data into the page cache without mapping all pages into the process's address space. Page cache is a system-wide kernel metric.
 
-### Bài 5: Trang dirty
+### Exercise 5: Dirty Pages
 
-Vì sao kernel không thể luôn loại bỏ ngay một dirty page như clean page?
+Why cannot the kernel always discard a dirty page immediately like a clean page?
 
-**Gợi ý:** Dirty page chứa thay đổi chưa được ghi lại xuống backing storage. Kernel cần writeback hoặc cơ chế bảo toàn dữ liệu trước khi thu hồi.
+**Hint:** Dirty pages contain modifications not yet written to backing storage. The kernel needs writeback or data-preservation handling before reclaiming them.
 
-### Bài 6: Swap used
+### Exercise 6: Swap Used
 
-Máy có 1 GiB swap used nhưng vmstat cho thấy si/so gần bằng 0 trong thời gian quan sát. Có chắc máy đang thrashing không?
+A machine has 1 GiB of swap used, yet `vmstat` shows `si`/`so` near 0 during observation. Is the machine definitely thrashing?
 
-**Gợi ý:** Không. Một số trang ít dùng có thể đã nằm trong swap từ trước. Cần xem hoạt động swap theo thời gian và latency.
+**Hint:** No. Rarely used pages may have been moved to swap earlier. Check swap activity over time and latency.
 
-### Bài 7: Minor và major fault
+### Exercise 7: Minor and Major Faults
 
-Một tiến trình vừa khởi động có nhiều minor page fault. Điều đó có nhất thiết nghĩa là nó đang đọc đĩa liên tục không?
+A newly started process incurs many minor page faults. Does that necessarily mean it is constantly reading from disk?
 
-**Gợi ý:** Không. Minor fault có thể được xử lý không cần I/O storage, ví dụ cấp trang zero-filled hoặc hoàn tất copy-on-write.
+**Hint:** No. Minor faults can be resolved without storage I/O, such as allocating zero-filled pages or completing copy-on-write.
 
-### Bài 8: PSS
+### Exercise 8: PSS
 
-Một vùng shared gồm ba trang, tổng 12 KiB, được ba tiến trình cùng chia sẻ. PSS phân bổ bao nhiêu cho mỗi tiến trình theo ví dụ lý tưởng?
+A shared region of three pages totaling 12 KiB is shared by three processes. How much PSS is attributed to each process in the ideal example?
 
-**Gợi ý:** Khoảng 4 KiB cho mỗi tiến trình.
+**Hint:** Roughly 4 KiB per process.
 
-### Bài 9: Container OOM
+### Exercise 9: Container OOM
 
-Host có 10 GiB MemAvailable nhưng container bị OOMKilled khi memory.current chạm memory.max 1 GiB. Hai kết quả này có mâu thuẫn không?
+The host has 10 GiB MemAvailable, yet a container gets OOMKilled when `memory.current` hits `memory.max` of 1 GiB. Do these two facts contradict each other?
 
-**Gợi ý:** Không. MemAvailable là số liệu toàn host; memory.max là giới hạn cgroup riêng.
+**Hint:** No. MemAvailable is a host-wide figure; `memory.max` is a separate cgroup limit.
 
-### Bài 10: Chọn công cụ
+### Exercise 10: Choosing Tools
 
-Bạn cần biết tiến trình dùng nhiều RAM riêng hay chủ yếu là shared library. Nên xem RSS hay PSS?
+You need to know whether a process uses mostly private RAM or mainly shared libraries. Should you inspect RSS or PSS?
 
-**Gợi ý:** PSS cùng các trường Shared/Private trong smaps_rollup phù hợp hơn để đánh giá phần bộ nhớ chia sẻ và phần phân bổ.
+**Hint:** PSS along with Shared/Private fields in `smaps_rollup` are better suited for assessing shared versus attributed memory.
 
-## 15. Thuật ngữ cốt lõi
+## 15. Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Virtual memory** | Cơ chế quản lý địa chỉ ảo, ánh xạ và bảo vệ trang |
-| **Address space** | Tập vùng địa chỉ mà tiến trình có thể tham chiếu |
-| **MMU** | Phần cứng dịch địa chỉ ảo và áp dụng quyền truy cập |
-| **Page table** | Cấu trúc ánh xạ trang ảo sang trang vật lý hoặc trạng thái trang |
-| **VIRT / VSZ** | Kích thước bộ nhớ ảo được công cụ báo cho tiến trình |
-| **RSS** | Kích thước trang resident được tính cho tiến trình |
-| **PSS** | RSS có chia tỷ lệ phần trang dùng chung |
-| **USS** | Phần resident riêng của tiến trình theo cách công cụ tính |
-| **Anonymous page** | Trang không có backing file trực tiếp như heap/stack |
-| **File-backed page** | Trang ánh xạ từ file hoặc backing object |
-| **Page cache** | Cache trang dữ liệu file do kernel quản lý |
-| **Clean page** | Trang có nội dung khớp backing storage và thường có thể thu hồi |
-| **Dirty page** | Trang đã thay đổi và cần writeback để bảo toàn nội dung |
-| **MemFree** | Lượng RAM hiện không được dùng |
-| **MemAvailable** | Ước lượng RAM có thể cấp thêm mà không cần swap đáng kể |
-| **Swap** | Storage dùng để giữ một số trang không resident trong RAM |
-| **Page fault** | Sự kiện CPU/kernel xử lý khi truy cập trang chưa có mapping resident phù hợp |
-| **Minor fault** | Page fault xử lý không cần đọc dữ liệu từ storage |
-| **Major fault** | Page fault cần I/O để đưa trang vào RAM |
-| **Memory pressure** | Tình trạng nhu cầu bộ nhớ gây reclaim, swap hoặc ảnh hưởng hiệu năng |
-| **OOM killer** | Cơ chế kết thúc tiến trình khi hệ thống/cgroup không thể đáp ứng bộ nhớ |
-| **Cgroup memory** | Kế toán và giới hạn bộ nhớ cho một nhóm tiến trình |
+| **Virtual memory** | Mechanism for virtual addressing, mapping, and page protection |
+| **Address space** | Set of address ranges a process can reference |
+| **MMU** | Hardware translating virtual addresses and enforcing access permissions |
+| **Page table** | Structure mapping virtual pages to physical frames or page states |
+| **VIRT / VSZ** | Virtual memory size reported by tools for a process |
+| **RSS** | Size of resident pages accounted to a process |
+| **PSS** | RSS with shared pages divided proportionally |
+| **USS** | Private resident memory of a process as computed by tools |
+| **Anonymous page** | Page without a direct backing file, such as heap/stack |
+| **File-backed page** | Page mapped from a file or backing object |
+| **Page cache** | Kernel-managed cache of file data pages |
+| **Clean page** | Page whose content matches backing storage and is usually reclaimable |
+| **Dirty page** | Modified page needing writeback to preserve data |
+| **MemFree** | Amount of RAM currently unused |
+| **MemAvailable** | Estimate of RAM allocatable without significant swapping |
+| **Swap** | Storage used to hold certain pages not resident in RAM |
+| **Page fault** | CPU/kernel-handled event when accessing a page without a suitable resident mapping |
+| **Minor fault** | Page fault resolved without reading data from storage |
+| **Major fault** | Page fault requiring I/O to load a page into RAM |
+| **Memory pressure** | Condition where memory demand triggers reclaim, swap, or performance degradation |
+| **OOM killer** | Mechanism terminating a process when the system/cgroup cannot satisfy memory demand |
+| **Cgroup memory** | Memory accounting and limits for a group of processes |
 
-Khi đọc bộ nhớ hệ thống, hãy bắt đầu từ câu hỏi cần trả lời. VIRT/VSZ cho biết phạm vi địa chỉ ảo; RSS cho biết trang của tiến trình đang nằm trong RAM; PSS giúp phân bổ trang dùng chung; page cache cho biết kernel đang tận dụng RAM để tăng tốc I/O; MemAvailable ước lượng khả năng cấp phát thêm trên host. **RAM free thấp có thể là bình thường nếu cache có thể thu hồi và MemAvailable còn đủ; memory pressure chỉ được xác nhận khi nhìn thêm reclaim, swap activity, page fault, latency và giới hạn tài nguyên.** Với container, luôn kiểm tra cả số liệu cgroup vì giới hạn riêng có thể gây OOM dù host vẫn còn nhiều RAM.
+When reading system memory, start from the question you need to answer. VIRT/VSZ shows virtual address space scope; RSS shows a process's pages resident in RAM; PSS helps allocate shared pages; page cache shows the kernel using RAM to accelerate I/O; MemAvailable estimates additional host allocation headroom. **Low free RAM can be normal if cache is reclaimable and MemAvailable is adequate; memory pressure is confirmed only by also inspecting reclaim, swap activity, page faults, latency, and resource limits.** For containers, always check cgroup metrics too, because container limits can trigger OOMs even when the host still has plenty of RAM.

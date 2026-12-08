@@ -1,570 +1,570 @@
-# Chọn phân vùng tương đương và giá trị biên theo loại dữ liệu
+# Choosing Equivalence Partitions and Boundary Values by Data Type
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), thiết kế bao phủ cần chọn các trường hợp kiểm thử đủ đại diện để phát hiện lỗi mà không tạo ra quá nhiều ca trùng lặp. Hai kỹ thuật nền tảng là **phân vùng tương đương (equivalence partitioning)** và **phân tích giá trị biên (boundary value analysis)**. Phân vùng tương đương chia miền đầu vào thành các nhóm được kỳ vọng có hành vi giống nhau; phân tích giá trị biên tập trung vào những điểm gần nơi hành vi chuyển từ hợp lệ sang không hợp lệ hoặc từ một kết quả nghiệp vụ sang kết quả khác.
+In the validation testing strategy (**VALIDATION_TESTING_STRATEGY**), coverage design needs to select test cases that are representative enough to detect defects without creating excessive duplicate cases. Two foundational techniques are **equivalence partitioning** and **boundary value analysis**. Equivalence partitioning divides the input domain into groups expected to exhibit the same behavior; boundary value analysis focuses on points near where behavior shifts from valid to invalid or from one business outcome to another.
 
-Cách chọn dữ liệu phải phù hợp với kiểu dữ liệu và quy tắc nghiệp vụ. Giá trị biên của một số nguyên khác với giá trị biên của ngày giờ, chuỗi Unicode, danh sách hoặc tệp tải lên. Nếu chỉ chọn một giá trị bất kỳ trong mỗi nhóm, nhóm có thể bỏ lỡ lỗi tại điểm chuyển tiếp; nếu chỉ thử min, max mà không hiểu quy tắc, nhóm có thể tạo nhiều ca nhưng vẫn bỏ sót hành vi quan trọng.
+Data selection must fit the data type and business rules. Boundary values for an integer differ from boundary values for dates/times, Unicode strings, lists, or uploaded files. Choosing an arbitrary value from each group risks missing bugs at transition points; testing only min and max without understanding the rules can create many cases while still missing critical behaviors.
 
-Bài học này hướng dẫn cách xác định phân vùng, tìm ranh giới theo từng loại dữ liệu, kết hợp các kỹ thuật một cách có chủ đích và ghi lại cơ sở lựa chọn để bộ kiểm thử có thể bảo trì.
+This lesson explains how to define partitions, find boundaries by data type, combine techniques intentionally, and document selection rationales so the test suite remains maintainable.
 
-## 1. Hai kỹ thuật và mối quan hệ giữa chúng
+## 1. The Two Techniques and Their Relationship
 
-### 1.1. Phân vùng tương đương
+### 1.1. Equivalence Partitioning
 
-Phân vùng tương đương chia miền đầu vào thành các lớp sao cho các giá trị trong cùng một lớp được kỳ vọng sẽ được xử lý theo cùng một quy tắc. Thay vì kiểm tra mọi giá trị, nhóm chọn một hoặc một số đại diện từ mỗi lớp.
+Equivalence partitioning divides the input domain into classes such that values in the same class are expected to be processed by the same rule. Rather than testing every value, the team selects one or a few representatives from each class.
 
-Ví dụ, hệ thống cho phép tuổi từ 18 đến 65, bao gồm cả hai đầu mút. Có thể chia miền thành ba phân vùng:
+For example, a system allows ages from 18 to 65, inclusive of both endpoints. The domain can be divided into three partitions:
 
-- Hợp lệ: từ 18 đến 65.
-- Không hợp lệ thấp hơn: nhỏ hơn 18.
-- Không hợp lệ cao hơn: lớn hơn 65.
+- Valid: 18 to 65.
+- Invalid below range: less than 18.
+- Invalid above range: greater than 65.
 
-Có thể chọn 30 làm đại diện cho phân vùng hợp lệ, 17 cho phân vùng thấp hơn và 66 cho phân vùng cao hơn. Tuy nhiên, các giá trị sát ranh giới như 17, 18, 19, 64, 65 và 66 cần được xem xét riêng bằng phân tích giá trị biên.
+One can select 30 as a representative for the valid partition, 17 for the lower partition, and 66 for the upper partition. However, values adjacent to the boundaries such as 17, 18, 19, 64, 65, and 66 need separate examination via boundary value analysis.
 
-Một phân vùng tốt cần có cùng kỳ vọng về kết quả. Nếu hai nhóm giá trị có quy tắc xử lý khác nhau, chúng không nên bị gộp chỉ vì cùng kiểu dữ liệu.
+A good partition should share the same expected outcome. If two groups of values have different processing rules, they should not be merged merely because they share the same data type.
 
-### 1.2. Phân vùng hợp lệ và không hợp lệ
+### 1.2. Valid and Invalid Partitions
 
-Với mỗi đầu vào, hãy xác định cả phân vùng hợp lệ lẫn không hợp lệ.
+For each input, identify both valid and invalid partitions.
 
-Ví dụ trường **quantity** phải là số nguyên từ 1 đến 99:
+For example, a **quantity** field must be an integer from 1 to 99:
 
-| Phân vùng | Điều kiện | Kết quả mong đợi |
+| Partition | Condition | Expected result |
 |---|---|---|
-| Hợp lệ | Số nguyên từ 1 đến 99 | Được chấp nhận. |
-| Không hợp lệ | Nhỏ hơn 1 | Bị từ chối theo quy tắc số lượng. |
-| Không hợp lệ | Lớn hơn 99 | Bị từ chối theo giới hạn. |
-| Không hợp lệ | Số thập phân | Bị từ chối nếu hợp đồng yêu cầu số nguyên. |
-| Không hợp lệ | Chuỗi, boolean hoặc kiểu không chuyển đổi được | Bị từ chối với lỗi dữ liệu phù hợp. |
-| Không hợp lệ hoặc trường hợp riêng | Thiếu, null hoặc chuỗi rỗng | Xử lý theo quy tắc bắt buộc/tùy chọn đã định nghĩa. |
+| Valid | Integer from 1 to 99 | Accepted. |
+| Invalid | Less than 1 | Rejected per quantity rule. |
+| Invalid | Greater than 99 | Rejected per limit. |
+| Invalid | Decimal number | Rejected if the contract requires an integer. |
+| Invalid | String, boolean, or unconvertible type | Rejected with appropriate data error. |
+| Invalid or special case | Missing, null, or empty string | Handled per defined required/optional rules. |
 
-Không nên coi “không phải số” là một phân vùng duy nhất nếu hệ thống có thể xử lý riêng chuỗi, boolean, null và trường bị thiếu. Hãy chia nhỏ khi chúng có thể đi qua các nhánh validation khác nhau hoặc có hậu quả khác nhau.
+Do not treat "not a number" as a single partition if the system handles strings, booleans, null, and missing fields differently. Split them when they may take different validation branches or produce different consequences.
 
-### 1.3. Phân tích giá trị biên
+### 1.3. Boundary Value Analysis
 
-Giá trị biên là giá trị nằm tại hoặc sát điểm mà hành vi được kỳ vọng thay đổi. Lỗi thường tập trung quanh các điểm này do điều kiện so sánh sai, làm tròn, chuyển kiểu, lệch chỉ số hoặc quy tắc bao gồm/loại trừ đầu mút.
+A boundary value is a value located at or adjacent to the point where expected behavior changes. Defects often cluster around these points due to wrong comparison operators, rounding, type conversion, off-by-one indexing, or inclusive/exclusive endpoint rules.
 
-Với một miền số nguyên từ 1 đến 99, các giá trị đáng xem xét là:
+For an integer domain from 1 to 99, values worth examining are:
 
-- 0: ngay dưới biên dưới.
-- 1: biên dưới hợp lệ.
-- 2: ngay trên biên dưới.
-- 98: ngay dưới biên trên.
-- 99: biên trên hợp lệ.
-- 100: ngay trên biên trên.
+- 0: just below the lower boundary.
+- 1: valid lower boundary.
+- 2: just above the lower boundary.
+- 98: just below the upper boundary.
+- 99: valid upper boundary.
+- 100: just above the upper boundary.
 
-Với miền liên tục hoặc dữ liệu có độ chính xác khác nhau, “ngay dưới” và “ngay trên” cần được xác định theo độ phân giải được hỗ trợ, chẳng hạn một cent, một millisecond hoặc một đơn vị nhỏ nhất của miền dữ liệu.
+For continuous domains or data with varying precision, "just below" and "just above" must be determined by supported resolution, such as one cent, one millisecond, or the smallest unit of the data domain.
 
-### 1.4. Phân vùng và giá trị biên bổ sung cho nhau
+### 1.4. Partitioning and Boundary Values Complement Each Other
 
-| Kỹ thuật | Tập trung vào | Câu hỏi chính |
+| Technique | Focuses on | Primary question |
 |---|---|---|
-| Phân vùng tương đương | Các nhóm đầu vào có hành vi dự kiến giống nhau. | Những loại dữ liệu hoặc trạng thái nào cần ít nhất một đại diện? |
-| Giá trị biên | Điểm chuyển tiếp giữa các phân vùng hoặc quy tắc. | Điều gì xảy ra ngay trước, tại và ngay sau ranh giới? |
+| Equivalence partitioning | Groups of inputs with expected identical behavior. | Which types of data or states need at least one representative? |
+| Boundary values | Transition points between partitions or rules. | What happens immediately before, at, and immediately after the boundary? |
 
-Phân vùng giúp bao phủ các nhóm hành vi khác nhau. Giá trị biên giúp kiểm tra điểm dễ sai trong từng nhóm. Khi kết hợp, nhóm có thể giảm số ca so với kiểm tra mọi giá trị nhưng vẫn tập trung vào những nơi lỗi có khả năng xuất hiện.
+Partitioning helps cover distinct behavioral groups. Boundary values help test error-prone points within each group. Combined, teams can reduce case counts compared to testing every value while focusing on where defects are likely to appear.
 
-## 2. Quy trình xác định phân vùng và ranh giới
+## 2. Process for Defining Partitions and Boundaries
 
-Có thể áp dụng quy trình sau cho từng trường dữ liệu hoặc tham số.
+The following process can be applied to each data field or parameter.
 
-### Bước 1: Đọc quy tắc và xác định miền dữ liệu
+### Step 1: Read Rules and Define the Data Domain
 
-Tìm nguồn quy định như yêu cầu, tiêu chí chấp nhận, hợp đồng API, schema, quy tắc nghiệp vụ hoặc giới hạn kỹ thuật. Ghi rõ:
+Locate authoritative sources such as requirements, acceptance criteria, API contracts, schemas, business rules, or technical limits. Specify:
 
-- Kiểu dữ liệu và định dạng.
-- Giá trị tối thiểu/tối đa.
-- Đầu mút có được bao gồm không.
-- Độ chính xác hoặc độ phân giải.
-- Trường bắt buộc hay tùy chọn.
-- Quan hệ với trường khác hoặc trạng thái hiện tại.
-- Quy tắc chuẩn hóa, chuyển đổi và thông báo lỗi.
+- Data type and format.
+- Minimum/maximum values.
+- Whether endpoints are inclusive.
+- Precision or resolution.
+- Required vs. optional field.
+- Relationships with other fields or current state.
+- Normalization, conversion, and error message rules.
 
-Nếu yêu cầu chỉ ghi “số lượng hợp lệ” mà không định nghĩa miền, cần làm rõ trước khi có thể thiết kế kiểm thử đáng tin cậy.
+If a requirement only states "valid quantity" without defining a domain, clarify before designing reliable tests.
 
-### Bước 2: Chia các phân vùng theo hành vi
+### Step 2: Split Partitions by Behavior
 
-Liệt kê các nhóm đầu vào có cùng kết quả dự kiến. Tách riêng khi có khác biệt về validation, quyền, trạng thái hoặc tác dụng phụ.
+List groups of inputs with the same expected outcome. Separate them whenever validation, permissions, states, or side effects differ.
 
-Ví dụ trường email có thể có các nhóm: địa chỉ hợp lệ chưa đăng ký, địa chỉ hợp lệ đã tồn tại, thiếu trường, chuỗi sai cấu trúc, có khoảng trắng cần chuẩn hóa và giá trị vượt giới hạn độ dài.
+For example, an email field might have groups: valid unregistered address, valid existing address, missing field, malformed string, string with whitespace needing normalization, and value exceeding length limit.
 
-### Bước 3: Xác định ranh giới của từng phân vùng
+### Step 3: Identify Boundaries of Each Partition
 
-Tìm các điểm mà quy tắc thay đổi: min/max, thời điểm hết hạn, độ dài tối đa, số phần tử tối đa, kích thước file, số chữ số thập phân, ngưỡng phí hoặc trạng thái chuyển tiếp.
+Find points where rules change: min/max, expiration timestamps, max length, max item count, file size, decimal places, fee thresholds, or transition states.
 
-### Bước 4: Chọn giá trị đại diện và giá trị sát biên
+### Step 4: Choose Representative and Near-Boundary Values
 
-Với mỗi phân vùng, chọn ít nhất một đại diện phù hợp. Với mỗi ranh giới quan trọng, xem xét giá trị ngay dưới, tại và ngay trên biên. Chọn số ca dựa trên độ rủi ro và khả năng thay đổi hành vi.
+For each partition, select at least one suitable representative. For each critical boundary, consider values just below, at, and just above the boundary. Choose case volume based on risk and likelihood of behavioral change.
 
-### Bước 5: Xác định kết quả mong đợi rõ ràng
+### Step 5: Define Clear Expected Results
 
-Mỗi ca cần nêu dữ liệu đầu vào, điều kiện ban đầu, kết quả mong đợi và tác dụng phụ được phép hoặc không được phép. “Request thất bại” có thể chưa đủ; cần biết mã lỗi, thông báo, dữ liệu có thay đổi hay không và có phát sinh giao dịch hay không.
+Each case must specify input data, initial conditions, expected outcome, and permitted or prohibited side effects. "Request fails" may not be enough; you need to know the error code, message, whether data changed, and whether a transaction occurred.
 
-### Bước 6: Xem xét tương tác giữa các trường
+### Step 6: Examine Cross-Field Interactions
 
-Một trường có thể hợp lệ riêng lẻ nhưng không hợp lệ khi kết hợp với trường khác. Ví dụ ngày bắt đầu và ngày kết thúc đều hợp lệ, nhưng ngày kết thúc lại trước ngày bắt đầu. Hãy bổ sung phân vùng cho các quan hệ liên trường có ý nghĩa.
+One field can be valid individually yet invalid when combined with another field. For instance, start date and end date are both valid, yet end date precedes start date. Add partitions for meaningful cross-field relationships.
 
-### Bước 7: Ghi lý do và liên kết với yêu cầu
+### Step 7: Record Rationale and Link to Requirements
 
-Ghi vì sao một giá trị được chọn, phân vùng nào được đại diện và rủi ro nào được kiểm tra. Điều này giúp nhóm cập nhật bộ test khi giới hạn hoặc quy tắc thay đổi.
+Document why a value was chosen, which partition it represents, and which risk it tests. This helps the team update the test suite when limits or rules change.
 
-## 3. Chọn phân vùng và giá trị biên cho số nguyên và số thực
+## 3. Choosing Partitions and Boundary Values for Integers and Decimals
 
-### 3.1. Số nguyên có giới hạn
+### 3.1. Bounded Integers
 
-Với miền số nguyên có min và max, hãy xác định đầu mút bao gồm hay không. Nếu quy tắc là \(1 \leq x \leq 99\), bộ giá trị biên thường gồm 0, 1, 2, 98, 99 và 100.
+For an integer domain with min and max, check whether endpoints are inclusive. If the rule is \(1 \leq x \leq 99\), the typical boundary set includes 0, 1, 2, 98, 99, and 100.
 
-Nếu miền là \(1 < x < 99\), thì 1 và 99 là không hợp lệ; giá trị hợp lệ sát biên sẽ là 2 và 98. Không nên mặc định các đầu mút luôn hợp lệ.
+If the domain is \(1 < x < 99\), then 1 and 99 are invalid; valid near-boundary values are 2 and 98. Do not assume endpoints are always inclusive.
 
-Ví dụ kiểm tra số lượng sản phẩm:
+Example testing product quantity:
 
-| Giá trị | Phân vùng | Kỳ vọng |
+| Value | Partition | Expectation |
 |---:|---|---|
-| -1 | Dưới miền | Từ chối. |
-| 0 | Dưới biên thấp | Từ chối. |
-| 1 | Biên dưới hợp lệ | Chấp nhận. |
-| 2 | Ngay trên biên dưới | Chấp nhận. |
-| 50 | Đại diện miền hợp lệ | Chấp nhận. |
-| 99 | Biên trên hợp lệ | Chấp nhận. |
-| 100 | Trên biên | Từ chối. |
+| -1 | Below domain | Reject. |
+| 0 | Below lower boundary | Reject. |
+| 1 | Valid lower boundary | Accept. |
+| 2 | Just above lower boundary | Accept. |
+| 50 | Valid domain representative | Accept. |
+| 99 | Valid upper boundary | Accept. |
+| 100 | Above boundary | Reject. |
 
-Nếu giá trị âm và giá trị 0 dẫn đến thông báo hoặc nhánh xử lý khác nhau, cần giữ chúng thành các phân vùng riêng.
+If negative values and 0 trigger different error messages or processing branches, keep them in separate partitions.
 
-### 3.2. Số thực và độ chính xác
+### 3.2. Floating-Point Numbers and Precision
 
-Với số thực, cần xác định độ chính xác được hỗ trợ. Không nên dùng các số thập phân tùy ý mà không xem xét cách hệ thống lưu và so sánh chúng.
+For decimals/floats, determine supported precision. Do not use arbitrary decimal numbers without considering how the system stores and compares them.
 
-Các khía cạnh cần kiểm tra:
+Aspects to test:
 
-- Giá trị âm, bằng 0 và dương.
-- Ngưỡng min/max.
-- Số chữ số trước và sau dấu thập phân.
-- Giá trị có quá nhiều chữ số thập phân.
-- Làm tròn, cắt bớt hoặc từ chối phần dư.
-- Giá trị rất lớn, rất nhỏ và biểu diễn khoa học nếu được phép.
-- Giá trị không hữu hạn như NaN hoặc Infinity nếu kiểu và giao thức có thể biểu diễn.
+- Negative, zero, and positive values.
+- Min/max thresholds.
+- Number of digits before and after the decimal point.
+- Values with excessive decimal places.
+- Rounding, truncation, or rejection of excess digits.
+- Very large, very small, and scientific notation values if allowed.
+- Non-finite values such as NaN or Infinity if the type and protocol can represent them.
 
-Ví dụ, trường **discountRate** nhận từ 0 đến 1 với tối đa ba chữ số thập phân. Các trường hợp nên xét gồm 0, 0.001, 0.999, 1.000, -0.001, 1.001 và 0.1234. Kỳ vọng với 0.1234 phải được quy định rõ: từ chối, làm tròn hay chuẩn hóa.
+For example, a **discountRate** field accepts 0 to 1 with up to three decimal places. Cases to consider include 0, 0.001, 0.999, 1.000, -0.001, 1.001, and 0.1234. Expectations for 0.1234 must be clearly defined: reject, round, or normalize.
 
-### 3.3. Tiền tệ và phép tính tài chính
+### 3.3. Currency and Financial Calculations
 
-Với tiền, cần phân biệt giá trị số với quy tắc nghiệp vụ. Nên xác định:
+For money, distinguish numeric values from business rules. Determine:
 
-- Đơn vị tiền tệ và số chữ số thập phân được hỗ trợ.
-- Giá trị tối thiểu và tối đa của giao dịch.
-- Có cho phép số tiền bằng 0 hoặc âm không.
-- Quy tắc làm tròn ở từng bước và ở tổng cuối.
-- Cách xử lý thuế, phí, giảm giá và chuyển đổi tiền tệ.
-- Hành vi khi tổng tiền vượt giới hạn hoặc tràn kiểu lưu trữ.
+- Supported currency units and decimal places.
+- Minimum and maximum transaction values.
+- Whether zero or negative amounts are allowed.
+- Rounding rules at each step and at the final total.
+- Handling of taxes, fees, discounts, and currency conversion.
+- Behavior when totals exceed limits or overflow storage types.
 
-Ví dụ, một khoản thanh toán bằng VND có thể yêu cầu số nguyên đơn vị đồng, trong khi một loại tiền khác có thể hỗ trợ hai chữ số thập phân. Không nên áp dụng cùng một quy tắc precision cho mọi currency nếu nghiệp vụ không quy định như vậy.
+For example, a payment in VND might require integer dong units, whereas another currency might support two decimal places. Do not apply the same precision rule to every currency unless business rules specify so.
 
-Với ngưỡng thanh toán tối thiểu 10.000 và tối đa 50.000.000, hãy kiểm tra 9.999, 10.000, 10.001, 49.999.999, 50.000.000 và 50.000.001. Bổ sung trường hợp tổng tiền sau thuế hoặc phí vượt ngưỡng, vì kết quả có thể khác với việc chỉ kiểm tra từng dòng.
+With a minimum payment threshold of 10,000 and maximum of 50,000,000, test 9,999, 10,000, 10,001, 49,999,999, 50,000,000, and 50,000,001. Add cases where the total after tax or fees crosses the threshold, as outcomes may differ from checking individual line items.
 
-### 3.4. Số lớn, tràn và giới hạn kỹ thuật
+### 3.4. Large Numbers, Overflow, and Technical Limits
 
-Nếu dữ liệu được lưu trong kiểu có giới hạn, hãy xem xét:
+If data is stored in bounded types, consider:
 
-- Giá trị tại giới hạn biểu diễn.
-- Giá trị vượt giới hạn.
-- Tràn khi nhân, cộng hoặc chuyển kiểu.
-- Giá trị âm trong trường chỉ cho phép không âm.
-- Sự khác biệt giữa giới hạn ứng dụng, database và API.
+- Values at representation limits.
+- Values exceeding limits.
+- Overflow during multiplication, addition, or type casting.
+- Negative values in fields allowing only non-negative numbers.
+- Discrepancies between application, database, and API limits.
 
-Ví dụ, số lượng và đơn giá đều hợp lệ riêng lẻ nhưng phép nhân có thể vượt giới hạn kiểu tiền. Cần kiểm tra kết quả tính toán và việc từ chối hoặc xử lý tràn theo quy tắc.
+For example, quantity and unit price are individually valid, yet their product might overflow the money type. Check calculation results and rejection or overflow handling per rules.
 
-## 4. Chọn phân vùng và giá trị biên cho ngày giờ
+## 4. Choosing Partitions and Boundary Values for Dates and Times
 
-Ngày giờ thường có nhiều ranh giới nghiệp vụ hơn một miền số đơn giản. Cần phân biệt ngày lịch, thời điểm tuyệt đối, múi giờ và độ phân giải.
+Dates and times often carry more business boundaries than a simple numeric domain. Distinguish calendar dates, absolute instants, time zones, and resolution.
 
-### 4.1. Ngày lịch
+### 4.1. Calendar Dates
 
-Với một trường ngày có giới hạn, ví dụ ngày đặt lịch từ hôm nay đến 90 ngày tiếp theo, cần xác định:
+For a bounded date field, such as booking dates from today through the next 90 days, determine:
 
-- Ngày hôm nay có hợp lệ không?
-- Ngày cuối cùng trong khoảng có được bao gồm không?
-- Ngày quá khứ bị xử lý thế nào?
-- Ngày nhuận và ngày cuối tháng có hợp lệ không?
-- Quy tắc có phụ thuộc múi giờ của người dùng hoặc tổ chức không?
+- Is today valid?
+- Is the final day in the range inclusive?
+- How are past dates handled?
+- Are leap days and month-end dates valid?
+- Does the rule depend on the user's or organization's time zone?
 
-Ví dụ nếu ngày kết thúc được bao gồm, hãy kiểm tra ngày hôm nay, ngày hôm qua, ngày cuối cùng được phép và ngày ngay sau ngày đó. Không nên chỉ dùng ngày cố định trong test nếu hành vi phụ thuộc ngày hiện tại; cần cố định clock hoặc dùng dữ liệu thời gian có thể kiểm soát để test tái lập.
+For example, if the end date is inclusive, test today, yesterday, the last allowed day, and the day immediately after. Do not hardcode fixed dates in tests if behavior depends on the current date; freeze the clock or inject controllable time data so tests remain reproducible.
 
-### 4.2. Thời điểm và độ phân giải
+### 4.2. Instants and Resolution
 
-Với timestamp, ranh giới có thể nằm ở millisecond, second hoặc một đơn vị khác theo hợp đồng. Nếu thời hạn kết thúc tại một thời điểm cụ thể và thời điểm bằng ngưỡng đã hết hạn, cần xác định điều kiện là nhỏ hơn hay nhỏ hơn hoặc bằng.
+For timestamps, boundaries can lie at milliseconds, seconds, or another contract-defined unit. If a deadline ends at a specific instant and equality counts as expired, clarify whether the condition is less-than or less-than-or-equal.
 
-Các giá trị cần xét có thể là:
+Values to consider may include:
 
-- Ngay trước thời điểm hết hạn theo độ phân giải hỗ trợ.
-- Chính xác tại thời điểm hết hạn.
-- Ngay sau thời điểm hết hạn.
-- Thời điểm thiếu timezone hoặc có offset khác.
-- Thời điểm có phần mili giây hoặc độ chính xác vượt giới hạn.
+- Immediately before expiration according to supported resolution.
+- Exactly at expiration.
+- Immediately after expiration.
+- Timestamp missing time zone or having a different offset.
+- Timestamp with millisecond parts or precision exceeding limits.
 
-Không nên dùng sleep để kiểm tra thời gian. Hãy cố định đồng hồ trong test hoặc truyền clock có thể kiểm soát để tạo chính xác các thời điểm cần kiểm tra.
+Do not use sleep to test time. Freeze the clock in tests or pass a controllable clock to generate the exact instants needed.
 
-### 4.3. Múi giờ và chuyển đổi giờ mùa hè
+### 4.3. Time Zones and Daylight Saving Time Transitions
 
-Nếu sản phẩm phục vụ nhiều múi giờ, hãy kiểm tra:
+If the product serves multiple time zones, check:
 
-- Cùng một thời điểm được hiển thị đúng ở các múi giờ khác nhau.
-- Ngày chuyển sang hôm trước hoặc hôm sau khi đổi timezone.
-- Khoảng giờ bị lặp hoặc không tồn tại ở nơi có quy tắc daylight saving time.
-- Ngày giờ nhập không kèm timezone được hiểu theo quy tắc nào.
-- Thời điểm lưu trữ và thời điểm hiển thị có nhất quán không.
+- The same instant displays accurately across different time zones.
+- Date shifts to the previous or next day when changing time zones.
+- Repeated or non-existent hours in regions with daylight saving time rules.
+- Which rule interprets date/time inputs lacking a time zone.
+- Whether stored instants and displayed instants remain consistent.
 
-Không nên giả định một ngày địa phương luôn tương ứng với 24 giờ. Với quy tắc đặt lịch, hạn thanh toán hoặc thời điểm hết hạn, cần dùng timezone đã được xác định trong yêu cầu.
+Do not assume a local day always equals 24 hours. For booking rules, payment deadlines, or expiration times, use the time zone specified in requirements.
 
-### 4.4. Ngày nhuận và lịch
+### 4.4. Leap Days and Calendar Edge Cases
 
-Các trường hợp đặc biệt gồm ngày 29 tháng 2, cuối tháng 2, cuối năm, chuyển năm và các ngày không hợp lệ như 31 tháng 4. Nếu có quy tắc cộng tháng hoặc tính tuổi, hãy kiểm tra cách xử lý ngày không tồn tại ở tháng đích.
+Special cases include February 29, end of February, year-end, year transitions, and invalid dates such as April 31. If there are rules for adding months or calculating age, check how non-existent dates in the target month are handled.
 
-Ví dụ, cộng một tháng vào ngày 31 cần có quy tắc rõ ràng: chuyển sang ngày cuối tháng, từ chối hay áp dụng hành vi khác. Test phải phản ánh quyết định nghiệp vụ thay vì tự giả định.
+For instance, adding one month to the 31st requires a clear rule: snap to the last day of the month, reject, or apply another behavior. Tests must reflect the business decision rather than assumptions.
 
-## 5. Chọn phân vùng và giá trị biên cho chuỗi
+## 5. Choosing Partitions and Boundary Values for Strings
 
-Chuỗi có nhiều chiều hơn độ dài. Cần xét nội dung, định dạng, mã hóa, chuẩn hóa và cách hệ thống đo độ dài.
+Strings have more dimensions than length. Consider content, format, encoding, normalization, and how the system measures length.
 
-### 5.1. Độ dài chuỗi
+### 5.1. String Length
 
-Với trường tên cho phép từ 1 đến 80 ký tự, các giá trị biên cơ bản là 0, 1, 2, 79, 80 và 81. Nhưng cần làm rõ “ký tự” được tính theo byte, code point hay grapheme cluster.
+For a name field allowing 1 to 80 characters, basic boundary values are 0, 1, 2, 79, 80, and 81. However, clarify whether "character" is counted by bytes, code points, or grapheme clusters.
 
-Ví dụ, một emoji có thể được biểu diễn bằng nhiều code unit; một chữ có dấu có thể ở dạng Unicode dựng sẵn hoặc tổ hợp. Nếu backend, database và frontend đếm độ dài khác nhau, dữ liệu có thể bị từ chối hoặc cắt sai.
+For example, an emoji can be represented by multiple code units; an accented character can exist in precomposed or decomposed Unicode form. If the backend, database, and frontend count length differently, data may be rejected or truncated incorrectly.
 
-Vì vậy, hãy kiểm tra:
+Therefore, check:
 
-- Chuỗi rỗng và chuỗi chỉ chứa khoảng trắng.
-- Độ dài tối thiểu và tối đa.
-- Một đơn vị dưới và trên giới hạn.
-- Ký tự tiếng Việt có dấu và ký tự Unicode ngoài ASCII.
-- Emoji hoặc ký tự kết hợp nếu sản phẩm hỗ trợ.
-- Chuỗi có byte length khác character count đáng kể.
-- Khoảng trắng đầu/cuối và nhiều khoảng trắng liên tiếp.
+- Empty strings and whitespace-only strings.
+- Minimum and maximum lengths.
+- One unit below and above limits.
+- Accented Vietnamese characters and non-ASCII Unicode characters.
+- Emoji or combining characters if supported by the product.
+- Strings whose byte length differs significantly from character count.
+- Leading/trailing whitespace and consecutive spaces.
 
-### 5.2. Định dạng và tập ký tự
+### 5.2. Format and Character Sets
 
-Với email, số điện thoại, mã bưu chính hoặc username, hãy chia phân vùng theo quy tắc định dạng:
+For emails, phone numbers, postal codes, or usernames, partition by formatting rules:
 
-- Định dạng hợp lệ phổ biến.
-- Thiếu phần bắt buộc.
-- Có ký tự không được phép.
-- Dấu phân cách sai hoặc lặp.
-- Chữ hoa/chữ thường.
-- Khoảng trắng hoặc ký tự điều khiển.
-- Ký tự Unicode nếu được phép.
-- Chuỗi quá dài hoặc quá ngắn.
+- Common valid formats.
+- Missing required parts.
+- Disallowed characters.
+- Incorrect or repeated delimiters.
+- Uppercase/lowercase letters.
+- Whitespace or control characters.
+- Unicode characters if permitted.
+- Strings that are too long or too short.
 
-Không nên tự tạo regex đơn giản rồi coi đó là định nghĩa chuẩn của email hoặc tên người dùng. Hãy dùng hợp đồng sản phẩm và quy tắc chuẩn hóa thực tế. Các trường hợp hiếm chỉ cần kiểm tra khi sản phẩm có cam kết hỗ trợ.
+Do not invent a simple regex and treat it as the canonical definition of an email or username. Use the product contract and actual normalization rules. Rare cases only need testing when the product commits to supporting them.
 
-### 5.3. Chuẩn hóa và so sánh chuỗi
+### 5.3. String Normalization and Comparison
 
-Một chuỗi có thể trông giống nhau nhưng có biểu diễn khác nhau. Cần xác định hệ thống có:
+Two strings can look identical yet have different representations. Determine whether the system:
 
-- Trim khoảng trắng đầu/cuối không?
-- Chuẩn hóa Unicode không?
-- So sánh không phân biệt hoa/thường không?
-- Chuẩn hóa dấu hoặc ký tự tương đương không?
-- Giữ nguyên khoảng trắng bên trong không?
-- Mã hóa hoặc giải mã URL, HTML và JSON đúng không?
+- Trims leading/trailing whitespace?
+- Normalizes Unicode?
+- Performs case-insensitive comparisons?
+- Normalizes diacritics or equivalent characters?
+- Preserves internal whitespace?
+- Properly encodes or decodes URL, HTML, and JSON?
 
-Ví dụ, hai dạng Unicode của cùng một chữ có thể hiển thị giống nhau nhưng có byte sequence khác nhau. Nếu username được so sánh theo dạng chuẩn hóa, test cần xác minh hai biểu diễn tương đương không tạo hai tài khoản ngoài ý muốn.
+For example, two Unicode forms of the same character may display identically yet have different byte sequences. If usernames are compared in normalized form, tests must verify two equivalent representations do not unintentionally create two accounts.
 
-### 5.4. Chuỗi có ý nghĩa nghiệp vụ
+### 5.4. Business-Meaningful Strings
 
-Đối với mã giảm giá, mã định danh hoặc mã vùng, phân vùng có thể dựa trên trạng thái và quy tắc:
+For discount codes, identifiers, or region codes, partitions can be based on state and rules:
 
-- Mã hợp lệ và còn hiệu lực.
-- Mã đúng định dạng nhưng không tồn tại.
-- Mã đã hết hạn hoặc đã sử dụng.
-- Mã bị vô hiệu hóa.
-- Mã hợp lệ nhưng không áp dụng cho loại người dùng hoặc sản phẩm hiện tại.
-- Mã có chữ hoa/thường hoặc khoảng trắng cần chuẩn hóa.
+- Valid and active code.
+- Well-formed code that does not exist.
+- Expired or already-used code.
+- Disabled code.
+- Valid code not applicable to the current user type or product.
+- Code with uppercase/lowercase or whitespace requiring normalization.
 
-Không gộp tất cả mã bị từ chối thành một phân vùng nếu thông báo, quyền hoặc tác dụng phụ khác nhau.
+Do not lump all rejected codes into one partition if messages, permissions, or side effects differ.
 
-## 6. Chọn phân vùng và giá trị biên cho danh sách và tập hợp
+## 6. Choosing Partitions and Boundary Values for Lists and Collections
 
-Với mảng, danh sách hoặc tập hợp, các ranh giới thường liên quan đến số phần tử, tính duy nhất, thứ tự và quan hệ giữa phần tử.
+For arrays, lists, or sets, boundaries typically involve item count, uniqueness, ordering, and relationships among items.
 
-### 6.1. Số lượng phần tử
+### 6.1. Item Count
 
-Nếu API nhận từ 1 đến 20 sản phẩm trong một request, hãy kiểm tra:
+If an API accepts 1 to 20 products in one request, check:
 
-- 0 phần tử.
-- 1 phần tử.
-- 2 phần tử.
-- 19 phần tử.
-- 20 phần tử.
-- 21 phần tử.
+- 0 items.
+- 1 item.
+- 2 items.
+- 19 items.
+- 20 items.
+- 21 items.
 
-Nếu danh sách cho phép rỗng, 0 là biên hợp lệ và cần xác minh hệ thống trả kết quả đúng. Nếu danh sách có giới hạn phân trang, hãy kiểm tra page size bằng 1, giới hạn tối đa và lớn hơn giới hạn.
+If an empty list is allowed, 0 is a valid boundary and the system must return the right result. If a list has pagination limits, check page size 1, maximum limit, and above limit.
 
-### 6.2. Phần tử trùng và tính duy nhất
+### 6.2. Duplicate Items and Uniqueness
 
-Xác định tập hợp có cho phép phần tử trùng không. Ví dụ, giỏ hàng có thể gộp hai dòng cùng product ID, trong khi danh sách người nhận thông báo có thể loại bỏ email trùng.
+Determine whether the collection allows duplicate items. For example, a shopping cart may merge two lines with the same product ID, while a notification recipient list may deduplicate emails.
 
-Các phân vùng:
+Partitions:
 
-- Tất cả phần tử duy nhất.
-- Có một phần tử lặp.
-- Tất cả phần tử giống nhau.
-- Phần tử trùng khác chữ hoa/thường hoặc khác định dạng chuẩn hóa.
-- Phần tử null hoặc thiếu thuộc tính bắt buộc.
+- All items unique.
+- One repeated item.
+- All items identical.
+- Duplicate items differing in case or normalized format.
+- Null items or items missing required attributes.
 
-Kết quả mong đợi cần nói rõ gộp, từ chối hay giữ nguyên phần tử trùng.
+Expected results must state whether duplicates are merged, rejected, or preserved.
 
-### 6.3. Thứ tự và quan hệ giữa phần tử
+### 6.3. Ordering and Relationships Among Items
 
-Nếu thứ tự có ý nghĩa, hãy kiểm tra danh sách đã sắp xếp, đảo ngược, cùng giá trị, phần tử đầu/cuối và thứ tự không hợp lệ. Nếu thứ tự không có ý nghĩa, không nên viết assertion phụ thuộc thứ tự tùy ý.
+If order matters, test sorted lists, reversed lists, equal values, first/last items, and invalid orderings. If order does not matter, do not write assertions depending on arbitrary ordering.
 
-Với danh sách có quan hệ như khoảng thời gian, tuyến đường hoặc bước quy trình, cần kiểm tra phần tử không liên tục, thiếu phần tử bắt buộc và quan hệ trước/sau.
+For lists with relationships like time intervals, routes, or workflow steps, check non-contiguous items, missing required items, and before/after relationships.
 
-### 6.4. Phân trang và giới hạn truy vấn
+### 6.4. Pagination and Query Limits
 
-Đối với pagination, cần xét:
+For pagination, consider:
 
-- Trang đầu tiên và trang cuối.
-- Page size bằng 1 và bằng giới hạn tối đa.
-- Page size bằng 0 hoặc âm nếu API nhận kiểu số.
-- Trang vượt quá số trang hiện có.
-- Dữ liệu thay đổi giữa các lần truy vấn nếu hệ thống hỗ trợ cursor hoặc snapshot.
-- Kết quả rỗng và tập kết quả đúng tại ranh giới trang.
+- First and last pages.
+- Page size equal to 1 and equal to the maximum limit.
+- Page size equal to 0 or negative if the API accepts numeric types.
+- Pages exceeding existing page count.
+- Data changing between queries if the system supports cursors or snapshots.
+- Empty result sets and result sets matching exact page boundaries.
 
-Ví dụ, với page size tối đa 100, hãy kiểm tra 99, 100 và 101, cùng page number hợp lệ và không hợp lệ. Nếu API dùng cursor, kiểm tra cursor rỗng, không hợp lệ, hết hạn và cursor tại cuối tập kết quả.
+For instance, with a maximum page size of 100, test 99, 100, and 101, alongside valid and invalid page numbers. If the API uses cursors, test empty, invalid, expired, and end-of-set cursors.
 
-## 7. Chọn phân vùng cho enum, trạng thái và boolean
+## 7. Choosing Partitions for Enums, States, and Booleans
 
-### 7.1. Enum và tập giá trị hữu hạn
+### 7.1. Enums and Finite Value Sets
 
-Với trường enum như **orderStatus**, hãy xác định:
+For enum fields like **orderStatus**, identify:
 
-- Mỗi giá trị được hỗ trợ.
-- Giá trị đã ngừng sử dụng nhưng có thể xuất hiện trong dữ liệu cũ.
-- Giá trị không biết hoặc sai chính tả.
-- Giá trị thiếu hoặc null.
-- Khác biệt chữ hoa/chữ thường nếu hợp đồng có quy định.
+- Every supported value.
+- Deprecated values that may still appear in legacy data.
+- Unknown or misspelled values.
+- Missing or null values.
+- Case differences if specified by the contract.
 
-Không nên chỉ kiểm tra một enum hợp lệ và một chuỗi ngẫu nhiên. Mỗi trạng thái có thể kích hoạt hành vi khác nhau, đặc biệt với state machine.
+Do not test only one valid enum and one random string. Each state may trigger different behavior, especially in a state machine.
 
-### 7.2. Trạng thái chuyển tiếp
+### 7.2. State Transitions
 
-Với state machine, cần kiểm tra cả trạng thái hiện tại và hành động:
+For a state machine, test both current state and action:
 
-| Trạng thái hiện tại | Hành động | Kỳ vọng |
+| Current state | Action | Expectation |
 |---|---|---|
-| PENDING | Confirm | Chuyển sang CONFIRMED. |
-| PENDING | Cancel | Chuyển sang CANCELLED nếu quy tắc cho phép. |
-| CONFIRMED | Ship | Chuyển sang SHIPPED. |
-| SHIPPED | Cancel | Từ chối nếu không còn được phép hủy. |
-| CANCELLED | Ship | Từ chối và không phát sinh tác dụng phụ. |
-| Trạng thái không biết | Bất kỳ hành động nào | Từ chối hoặc xử lý theo quy tắc dữ liệu cũ. |
+| PENDING | Confirm | Transition to CONFIRMED. |
+| PENDING | Cancel | Transition to CANCELLED if rules allow. |
+| CONFIRMED | Ship | Transition to SHIPPED. |
+| SHIPPED | Cancel | Reject if cancellation is no longer permitted. |
+| CANCELLED | Ship | Reject with no side effects. |
+| Unknown state | Any action | Reject or handle per legacy data rules. |
 
-Ở đây, phân vùng không chỉ là từng giá trị trạng thái mà còn là cặp trạng thái – hành động. Hãy kiểm tra các chuyển tiếp hợp lệ và không hợp lệ có hậu quả quan trọng.
+Here, the partition is not just each state value but the state–action pair. Test both valid and invalid transitions that carry significant consequences.
 
-### 7.3. Boolean và trường có ba trạng thái
+### 7.3. Booleans and Tri-State Fields
 
-Boolean thường có hai giá trị true/false, nhưng dữ liệu đầu vào có thể có thêm trạng thái thiếu hoặc null. Nếu API phân biệt “không gửi trường”, “gửi false” và “gửi null”, hãy kiểm tra cả ba.
+Booleans usually have two values (true/false), but input data may also include missing or null states. If an API distinguishes "field omitted," "false sent," and "null sent," test all three.
 
-Ví dụ, trường **marketingConsent**:
+For example, the **marketingConsent** field:
 
-- true: người dùng đồng ý.
-- false: người dùng từ chối.
-- absent: chưa cung cấp hoặc giữ nguyên giá trị hiện tại, tùy API.
-- null: có thể không hợp lệ hoặc có ý nghĩa xóa giá trị.
+- true: user consents.
+- false: user declines.
+- absent: not yet provided or retain current value, depending on API.
+- null: may be invalid or mean clearing the value.
 
-Không được tự gộp absent và false nếu hợp đồng phân biệt chúng.
+Do not merge absent and false if the contract distinguishes them.
 
-## 8. Chọn phân vùng và giá trị biên cho tệp
+## 8. Choosing Partitions and Boundary Values for Files
 
-Tệp tải lên có nhiều thuộc tính độc lập. Chọn ca theo loại tệp, kích thước, nội dung, tên, mã hóa và cách xử lý.
+Uploaded files have multiple independent attributes. Select cases by file type, size, content, name, encoding, and processing behavior.
 
-### 8.1. Kích thước tệp
+### 8.1. File Size
 
-Nếu giới hạn là 10 MB, hãy xác định MB được tính theo 1.000.000 hay 1.048.576 byte. Sau đó kiểm tra:
+If the limit is 10 MB, clarify whether MB means 1,000,000 or 1,048,576 bytes. Then test:
 
-- Tệp rỗng nếu được phép hoặc không được phép.
-- Một byte.
-- Ngay dưới giới hạn.
-- Chính xác giới hạn.
-- Ngay trên giới hạn.
-- Tệp lớn hơn nhiều để xác minh giới hạn sớm và xử lý ổn định.
+- Empty file whether permitted or prohibited.
+- One byte.
+- Just below the limit.
+- Exactly at the limit.
+- Just above the limit.
+- Much larger file to verify early limit enforcement and stable handling.
 
-Không chỉ kiểm tra giao diện chặn tệp lớn. Cần xác minh server cũng thực thi giới hạn, vì client có thể bị bỏ qua.
+Do not only verify that the UI blocks large files. Verify that the server also enforces the limit, since the client can be bypassed.
 
-### 8.2. Loại tệp và nội dung thực
+### 8.2. File Type and Actual Content
 
-Không chỉ dựa vào phần mở rộng. Hãy xem xét:
+Do not rely solely on file extensions. Consider:
 
-- Phần mở rộng được hỗ trợ.
-- MIME type khai báo.
-- Magic bytes hoặc chữ ký định dạng thực.
-- Phần mở rộng và nội dung không khớp.
-- Tệp bị hỏng hoặc bị cắt cụt.
-- Nội dung không an toàn theo chính sách sản phẩm.
-- Tên tệp có ký tự đặc biệt, đường dẫn hoặc Unicode.
+- Supported extensions.
+- Declared MIME type.
+- Magic bytes or actual format signature.
+- Mismatch between extension and content.
+- Corrupted or truncated files.
+- Unsafe content per product policy.
+- Filenames with special characters, paths, or Unicode.
 
-Ví dụ, một tệp có đuôi PDF nhưng nội dung không phải PDF cần được xử lý theo chính sách. Việc đổi tên tệp không nên làm hệ thống tin rằng nội dung an toàn.
+For instance, a file with a `.pdf` extension whose content is not PDF must be handled according to policy. Renaming a file should not fool the system into trusting its content as safe.
 
-### 8.3. Tệp và metadata
+### 8.3. Files and Metadata
 
-Nếu sản phẩm sử dụng metadata, hãy kiểm tra tên, encoding, ngày tạo, kích thước, số trang hoặc thuộc tính liên quan. Cân nhắc metadata thiếu, sai định dạng hoặc chứa nội dung không mong đợi.
+If the product uses metadata, test name, encoding, creation date, dimensions, page count, or relevant properties. Consider missing, malformed, or unexpected metadata.
 
-Với upload nhiều tệp, kết hợp phân vùng số lượng phần tử và giới hạn tổng dung lượng. Một tệp riêng lẻ có thể nằm dưới giới hạn nhưng tổng tất cả tệp lại vượt giới hạn request.
+For multi-file uploads, combine item-count partitions with total size limits. Individual files may fall under the limit while the combined total exceeds the request limit.
 
-## 9. Xử lý các trường hợp kết hợp và phụ thuộc giữa dữ liệu
+## 9. Handling Combined Cases and Data Dependencies
 
-Phân vùng từng trường riêng lẻ chưa đủ khi quy tắc phụ thuộc vào nhiều đầu vào. Nhóm cần xác định tổ hợp có ý nghĩa mà không tạo toàn bộ tích Descartes của mọi giá trị.
+Single-field partitioning is insufficient when rules depend on multiple inputs. The team needs to identify meaningful combinations without generating the full Cartesian product of all values.
 
-### 9.1. Quy tắc liên trường
+### 9.1. Cross-Field Rules
 
-Ví dụ:
+Examples:
 
-- Ngày kết thúc phải sau ngày bắt đầu.
-- Số lượng nhân đơn giá không vượt giới hạn tổng tiền.
-- Mã giảm giá chỉ áp dụng cho một số sản phẩm.
-- Quốc gia quyết định định dạng mã bưu chính.
-- Trạng thái đơn quyết định trường nào được phép sửa.
-- Loại tài khoản quyết định giới hạn giao dịch.
+- End date must follow start date.
+- Quantity times unit price must not exceed the total amount limit.
+- Discount codes apply only to certain products.
+- Country determines postal code format.
+- Order status determines which fields can be edited.
+- Account type determines transaction limits.
 
-Hãy tạo phân vùng cho quan hệ: hợp lệ, bằng nhau tại ranh giới, đảo ngược, thiếu một phía hoặc xung đột quy tắc.
+Create partitions for the relationship: valid, equal at boundary, reversed, one side missing, or rule conflict.
 
-### 9.2. Kết hợp theo rủi ro và pairwise
+### 9.2. Risk-Based and Pairwise Combinations
 
-Nếu có nhiều trường với nhiều phân vùng, số tổ hợp tăng nhanh. Không phải lúc nào cũng cần kiểm tra mọi tổ hợp. Có thể dùng:
+When many fields have many partitions, combinations grow rapidly. Testing all combinations is not always necessary. Techniques include:
 
-- **Bảng quyết định:** khi kết quả phụ thuộc vào một số điều kiện kết hợp.
-- **Pairwise testing:** khi muốn bảo đảm mọi cặp giá trị giữa các yếu tố được kết hợp ít nhất một lần.
-- **Risk-based combinations:** chọn tổ hợp có hậu quả cao hoặc có lịch sử lỗi.
-- **State transition testing:** khi trạng thái trước và hành động quyết định trạng thái tiếp theo.
+- **Decision tables:** when outcomes depend on multiple combined conditions.
+- **Pairwise testing:** when ensuring every pair of values across factors is combined at least once.
+- **Risk-based combinations:** selecting combinations with high consequences or defect history.
+- **State transition testing:** when prior state and action determine the next state.
 
-Pairwise không bảo đảm phát hiện lỗi chỉ xuất hiện khi ba hoặc nhiều điều kiện cùng xảy ra. Với quy tắc bảo mật, thanh toán hoặc dữ liệu quan trọng, cần thêm tổ hợp chuyên biệt dựa trên hiểu biết nghiệp vụ.
+Pairwise does not guarantee detecting defects triggered only when three or more conditions coincide. For security, payment, or critical data rules, add targeted combinations based on domain knowledge.
 
-### 9.3. Tránh tổ hợp không thể xảy ra
+### 9.3. Avoiding Impossible Combinations
 
-Một số tổ hợp không hợp lệ về mặt nghiệp vụ hoặc không thể xuất hiện trong hệ thống. Ghi rõ ràng buộc để tránh tạo ca kiểm thử vô nghĩa. Nếu mục tiêu là xác minh hệ thống từ chối một request cố tình vi phạm nhiều quy tắc, có thể vẫn cần test riêng cho trường hợp đó.
+Some combinations are invalid from a business standpoint or cannot occur in the system. Document constraints to avoid creating meaningless test cases. If the goal is to verify the system rejects a request deliberately violating multiple rules, a dedicated test for that case may still be warranted.
 
-## 10. Ví dụ tổng hợp: thiết kế test cho biểu mẫu đặt lịch
+## 10. Comprehensive Example: Designing Tests for a Booking Form
 
-Giả sử biểu mẫu đặt lịch có các trường:
+Suppose a booking form has the fields:
 
-- startDate: ngày bắt đầu, từ hôm nay đến 90 ngày tới.
-- endDate: ngày kết thúc, không trước ngày bắt đầu và thời lượng tối đa 14 ngày.
-- guestCount: số nguyên từ 1 đến 8.
-- guestName: từ 1 đến 80 ký tự sau chuẩn hóa.
-- roomType: STANDARD, DELUXE hoặc SUITE.
-- attachments: tối đa 3 tệp, mỗi tệp PDF hoặc JPG và không quá 5 MB.
+- startDate: start date, from today up to 90 days ahead.
+- endDate: end date, not before startDate and max duration 14 days.
+- guestCount: integer from 1 to 8.
+- guestName: 1 to 80 characters after normalization.
+- roomType: STANDARD, DELUXE, or SUITE.
+- attachments: up to 3 files, each PDF or JPG and no larger than 5 MB.
 
-### 10.1. Phân vùng tương đương
+### 10.1. Equivalence Partitions
 
-| Trường | Phân vùng hợp lệ | Phân vùng không hợp lệ hoặc riêng |
+| Field | Valid partition | Invalid or special partition |
 |---|---|---|
-| startDate | Hôm nay đến ngày thứ 90. | Quá khứ; sau ngày thứ 90; sai định dạng; thiếu nếu bắt buộc. |
-| endDate | Từ startDate đến startDate + 14 ngày. | Trước startDate; vượt thời lượng; sai định dạng. |
-| guestCount | Số nguyên 1–8. | 0; âm; trên 8; số thập phân; chuỗi; null. |
-| guestName | Chuỗi không rỗng sau chuẩn hóa, tối đa 80 ký tự. | Rỗng; chỉ khoảng trắng; quá dài; kiểu dữ liệu sai. |
-| roomType | Một trong ba enum được hỗ trợ. | Giá trị lạ; thiếu; null nếu không cho phép. |
-| attachments | 0–3 tệp đúng định dạng và kích thước. | Trên 3 tệp; loại không hỗ trợ; tệp sai nội dung; tệp quá lớn. |
+| startDate | Today through day 90. | Past; after day 90; wrong format; missing if required. |
+| endDate | From startDate to startDate + 14 days. | Before startDate; exceeds duration; wrong format. |
+| guestCount | Integer 1–8. | 0; negative; over 8; decimal; string; null. |
+| guestName | Non-empty string after normalization, max 80 chars. | Empty; whitespace only; too long; wrong data type. |
+| roomType | One of the three supported enums. | Unknown value; missing; null if disallowed. |
+| attachments | 0–3 files of valid format and size. | Over 3 files; unsupported type; mismatched content; file too large. |
 
-### 10.2. Giá trị biên cần chọn
+### 10.2. Boundary Values to Select
 
-| Trường | Các giá trị sát biên hoặc trường hợp đặc biệt |
+| Field | Near-boundary values or special cases |
 |---|---|
-| startDate | Hôm qua, hôm nay, ngày mai, ngày thứ 90, ngày thứ 91; ngày nhuận nếu có liên quan. |
-| endDate | Bằng startDate; startDate + 1 ngày; đúng 14 ngày; 15 ngày; trước startDate một ngày. |
+| startDate | Yesterday, today, tomorrow, day 90, day 91; leap day if relevant. |
+| endDate | Equal to startDate; startDate + 1 day; exact 14 days; 15 days; one day before startDate. |
 | guestCount | 0, 1, 2, 7, 8, 9. |
-| guestName | 0, 1, 2, 79, 80, 81 ký tự; tiếng Việt có dấu; khoảng trắng; Unicode kết hợp. |
-| roomType | Mỗi enum được hỗ trợ; giá trị không biết; khác biệt chữ hoa/thường nếu hợp đồng quy định. |
-| attachments | 0, 1, 2, 3, 4 tệp; kích thước 0 byte, ngay dưới 5 MB, đúng 5 MB và ngay trên; MIME/đuôi không khớp. |
+| guestName | 0, 1, 2, 79, 80, 81 characters; accented Vietnamese; whitespace; combining Unicode. |
+| roomType | Each supported enum; unknown value; case differences if specified by contract. |
+| attachments | 0, 1, 2, 3, 4 files; size 0 bytes, just under 5 MB, exact 5 MB, and just over; MIME/extension mismatch. |
 
-### 10.3. Tổ hợp liên trường quan trọng
+### 10.3. Critical Cross-Field Combinations
 
-- endDate bằng startDate: xác minh đặt lịch một ngày có được phép không.
-- endDate trước startDate: phải bị từ chối.
-- endDate đúng 14 ngày: xác minh đầu mút có được bao gồm.
-- startDate ở ngày thứ 90 và endDate vượt ngày cho phép: xác minh giới hạn tổng thể.
-- guestCount ở mức 8 với roomType không hỗ trợ sức chứa: xác minh quy tắc sức chứa.
-- Tệp hợp lệ về kích thước nhưng MIME không khớp nội dung: phải bị từ chối.
-- Ba tệp mỗi tệp hợp lệ nhưng tổng request vượt giới hạn: xác minh giới hạn tổng dung lượng nếu có.
+- endDate equals startDate: verify whether single-day booking is permitted.
+- endDate before startDate: must be rejected.
+- endDate at exact 14 days: verify whether endpoint is inclusive.
+- startDate at day 90 and endDate exceeding allowed horizon: verify overall limit.
+- guestCount at 8 with a roomType not supporting that capacity: verify capacity rules.
+- File valid in size but MIME mismatches content: must be rejected.
+- Three individually valid files whose combined request exceeds limit: verify total size limit if present.
 
-### 10.4. Xác định kết quả mong đợi
+### 10.4. Defining Expected Results
 
-Mỗi ca cần xác định không chỉ việc chấp nhận hay từ chối, mà còn:
+Each case must define not only acceptance or rejection, but also:
 
-- Mã lỗi hoặc thông báo theo hợp đồng.
-- Trường nào được đánh dấu lỗi.
-- Có tạo lịch đặt hay không.
-- Có lưu tệp hoặc tài nguyên tạm không.
-- Dữ liệu hợp lệ có được chuẩn hóa nhất quán không.
-- Không phát sinh tác dụng phụ khi request bị từ chối.
+- Error code or message per contract.
+- Which fields are flagged with errors.
+- Whether a booking is created.
+- Whether files or temporary resources are saved.
+- Whether valid data is normalized consistently.
+- No side effects occur when a request is rejected.
 
-## 11. Tổ chức bộ test và ghi nhận độ bao phủ
+## 11. Organizing the Test Suite and Recording Coverage
 
-### 11.1. Liên kết ca kiểm thử với phân vùng
+### 11.1. Linking Test Cases to Partitions
 
-Mỗi test case nên có thể truy ngược đến trường dữ liệu, phân vùng, ranh giới và yêu cầu. Có thể dùng ID như DATE-LOW-01, COUNT-MAX-01 hoặc nhãn trong test framework.
+Each test case should trace back to the data field, partition, boundary, and requirement. IDs such as DATE-LOW-01, COUNT-MAX-01, or test framework tags can be used.
 
-Không bắt buộc đặt tên test theo một quy tắc cụ thể, nhưng tên và mô tả cần cho biết điều kiện nào đang được xác minh.
+No specific test naming convention is mandatory, but names and descriptions should state which condition is being verified.
 
-### 11.2. Ghi lại giá trị biên và giả định
+### 11.2. Documenting Boundary Values and Assumptions
 
-Tài liệu test nên ghi rõ:
+Test documentation should clearly record:
 
-- Giới hạn lấy từ yêu cầu hoặc cấu hình nào.
-- Đơn vị và độ chính xác.
-- Đầu mút bao gồm hay loại trừ.
-- Clock, timezone và locale được dùng.
-- Cách đếm độ dài chuỗi hoặc kích thước tệp.
-- Quy tắc chuẩn hóa dữ liệu.
-- Các tổ hợp được chọn và lý do.
+- Which requirement or configuration provides the limit.
+- Units and precision.
+- Inclusive or exclusive endpoints.
+- Clock, time zone, and locale used.
+- How string length or file size is counted.
+- Data normalization rules.
+- Selected combinations and rationale.
 
-Nếu giới hạn thay đổi, nhóm có thể xác định ca nào cần cập nhật thay vì tìm kiếm thủ công trong toàn bộ bộ test.
+If a limit changes, the team can pinpoint which cases need updating instead of searching manually through the entire suite.
 
-### 11.3. Đánh giá bao phủ theo phân vùng và ranh giới
+### 11.3. Evaluating Coverage by Partition and Boundary
 
-Một báo cáo có thể ghi:
+A report can record:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Phân vùng đã có test / tổng phân vùng xác định | Cho biết các nhóm hành vi có đại diện hay chưa. |
-| Ranh giới đã kiểm tra / tổng ranh giới quan trọng | Cho biết các điểm chuyển tiếp có bằng chứng hay chưa. |
-| Tổ hợp liên trường đã kiểm tra | Cho biết các quy tắc phụ thuộc nhiều trường được xác minh đến đâu. |
-| Trường hợp không hợp lệ đã kiểm tra | Cho biết hệ thống có từ chối dữ liệu sai đúng cách không. |
-| Phân vùng có rủi ro cao chưa được kiểm tra | Nêu khoảng trống cần quyết định. |
+| Partitions tested / total identified partitions | Shows whether behavioral groups have representatives. |
+| Boundaries tested / total critical boundaries | Shows whether transition points have evidence. |
+| Cross-field combinations tested | Shows how thoroughly multi-field rules are verified. |
+| Invalid cases tested | Shows whether the system properly rejects bad data. |
+| Untested high-risk partitions | Highlights gaps requiring decisions. |
 
-Không nên báo cáo một tỷ lệ bao phủ duy nhất nếu nó che khuất loại phân vùng hoặc ranh giới bị bỏ sót. 100% phân vùng có đại diện không có nghĩa mọi giá trị hoặc mọi tổ hợp đều đã được kiểm tra.
+Do not report a single coverage percentage if it hides omitted partition types or boundaries. Having 100% of partitions represented does not mean every value or every combination has been tested.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Chọn một giá trị bất kỳ mà không hiểu phân vùng:** hai giá trị cùng kiểu có thể đi qua quy tắc khác nhau.
-- **Chỉ kiểm tra min và max:** bỏ sót giá trị ngay dưới, ngay trên hoặc đầu mút không được bao gồm.
-- **Giả định đầu mút luôn hợp lệ:** phải đọc chính xác điều kiện nhỏ hơn, nhỏ hơn hoặc bằng, lớn hơn hoặc lớn hơn hoặc bằng.
-- **Bỏ qua kiểu dữ liệu sai:** chuỗi, boolean, null, thiếu trường và số thập phân có thể được xử lý khác nhau.
-- **Không xét độ chính xác:** số thực, tiền và timestamp cần đơn vị nhỏ nhất rõ ràng.
-- **Đếm chuỗi theo một cách duy nhất:** byte, code point và grapheme có thể khác nhau.
-- **Bỏ qua múi giờ và lịch:** thời điểm hết hạn, ngày nhuận và chuyển giờ có thể làm thay đổi kết quả.
-- **Chỉ kiểm tra số phần tử:** danh sách còn có trùng lặp, thứ tự, phần tử null và tổng kích thước.
-- **Chỉ kiểm tra phần mở rộng tệp:** nội dung thực và MIME có thể không khớp.
-- **Không kiểm tra quan hệ giữa trường:** các trường hợp hợp lệ riêng lẻ vẫn có thể tạo tổ hợp không hợp lệ.
-- **Tạo mọi tổ hợp mà không cân nhắc rủi ro:** số ca tăng nhanh nhưng không nhất thiết tạo thêm bằng chứng hữu ích.
-- **Không cập nhật khi quy tắc thay đổi:** bộ test có thể tiếp tục kiểm tra giới hạn cũ.
+- **Picking arbitrary values without understanding partitions:** two values of the same type may take different rule branches.
+- **Testing only min and max:** missing values just below, just above, or exclusive endpoints.
+- **Assuming endpoints are always inclusive:** read exact conditions for less-than, less-than-or-equal, greater-than, or greater-than-or-equal.
+- **Ignoring wrong data types:** strings, booleans, null, missing fields, and decimals may be processed differently.
+- **Overlooking precision:** floats, money, and timestamps need a clear smallest unit.
+- **Counting strings in only one way:** bytes, code points, and graphemes may differ.
+- **Ignoring time zones and calendars:** expiration times, leap days, and DST shifts can alter outcomes.
+- **Checking only item counts:** lists also involve duplicates, ordering, null items, and total size.
+- **Checking only file extensions:** actual content and MIME may not match.
+- **Ignoring cross-field relationships:** individually valid fields can still form invalid combinations.
+- **Generating all combinations without risk judgment:** case counts explode without necessarily adding useful evidence.
+- **Failing to update when rules change:** tests may keep verifying outdated limits.
 
-## 13. Danh sách rà soát trước khi chốt thiết kế bao phủ
+## 13. Pre-Finalization Checklist for Coverage Design
 
-- [ ] Quy tắc và miền dữ liệu được lấy từ nguồn có thẩm quyền.
-- [ ] Kiểu dữ liệu, đơn vị, độ chính xác và điều kiện bắt buộc được ghi rõ.
-- [ ] Phân vùng hợp lệ và không hợp lệ được xác định theo hành vi.
-- [ ] Mỗi phân vùng quan trọng có ít nhất một giá trị đại diện.
-- [ ] Các ranh giới quan trọng có giá trị ngay dưới, tại và ngay trên.
-- [ ] Đầu mút bao gồm hoặc loại trừ được kiểm tra đúng.
-- [ ] Ngày giờ có kiểm tra timezone, độ phân giải và trường hợp lịch phù hợp.
-- [ ] Chuỗi có kiểm tra độ dài, Unicode, khoảng trắng và chuẩn hóa.
-- [ ] Danh sách có kiểm tra số lượng, trùng lặp, thứ tự và phân trang khi liên quan.
-- [ ] Enum, boolean, null và trường bị thiếu được xử lý theo hợp đồng.
-- [ ] Tệp có kiểm tra kích thước, định dạng khai báo và nội dung thực.
-- [ ] Quan hệ giữa các trường và tổ hợp rủi ro cao được kiểm tra.
-- [ ] Mỗi ca có kết quả mong đợi và tác dụng phụ được phép rõ ràng.
-- [ ] Có liên kết giữa phân vùng, ranh giới, yêu cầu và ca kiểm thử.
-- [ ] Khoảng trống bao phủ được ghi nhận và ưu tiên theo rủi ro.
+- [ ] Rules and data domains come from authoritative sources.
+- [ ] Data types, units, precision, and required conditions are specified.
+- [ ] Valid and invalid partitions are defined by behavior.
+- [ ] Each critical partition has at least one representative value.
+- [ ] Critical boundaries include values just below, at, and just above.
+- [ ] Inclusive or exclusive endpoints are properly tested.
+- [ ] Dates and times test time zones, resolution, and relevant calendar edge cases.
+- [ ] Strings test length, Unicode, whitespace, and normalization.
+- [ ] Lists test count, duplicates, ordering, and pagination where relevant.
+- [ ] Enums, booleans, null, and missing fields are handled per contract.
+- [ ] Files test size, declared format, and actual content.
+- [ ] Cross-field relationships and high-risk combinations are tested.
+- [ ] Each case has clear expected results and permitted side effects.
+- [ ] Links exist between partitions, boundaries, requirements, and test cases.
+- [ ] Coverage gaps are documented and prioritized by risk.
 
-## Kết luận
+## Conclusion
 
-Phân vùng tương đương giúp chọn đại diện cho các nhóm đầu vào có hành vi giống nhau; phân tích giá trị biên giúp tập trung vào những điểm mà quy tắc thay đổi. Khi áp dụng theo từng loại dữ liệu, nhóm cần xem xét kiểu, đơn vị, độ chính xác, định dạng, chuẩn hóa, trạng thái và quan hệ giữa các trường. Kết hợp các kỹ thuật này với đánh giá rủi ro và kết quả mong đợi rõ ràng giúp bộ kiểm thử bao phủ có chủ đích, phát hiện lỗi tại ranh giới và dễ cập nhật khi yêu cầu thay đổi.
+Equivalence partitioning helps select representatives for groups of inputs sharing behavior; boundary value analysis focuses on points where rules change. When applying them by data type, teams must account for types, units, precision, formats, normalization, states, and cross-field relationships. Combining these techniques with risk assessment and clear expected results ensures test suites achieve purposeful coverage, catch boundary defects, and adapt easily when requirements change.

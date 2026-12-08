@@ -1,58 +1,58 @@
-# Kiểm tra payload message: xác thực dữ liệu trao đổi qua WebSocket
+# Message payload validation: verifying data exchanged over WebSocket
 
-WebSocket duy trì một kết nối hai chiều để client và server trao đổi message sau khi handshake hoàn tất. Kết nối đã được thiết lập không có nghĩa mọi message gửi qua đó đều đáng tin cậy. Client có thể bị sửa bằng DevTools, script cùng origin có thể bị khai thác qua XSS, và bất kỳ client tùy chỉnh nào cũng có thể gửi message sai cấu trúc, quá lớn hoặc yêu cầu hành động mà người gửi không được phép thực hiện.
+WebSocket maintains a bidirectional connection for clients and servers to exchange messages after the handshake completes. An established connection does not mean every message sent over it is trustworthy. Clients can be modified via DevTools, same-origin scripts can be exploited via XSS, and any custom client can send malformed, oversized, or unauthorized action messages.
 
-**Kiểm tra payload message** là quá trình xác nhận từng message đáp ứng hợp đồng dữ liệu, giới hạn tài nguyên và quy tắc nghiệp vụ trước khi ứng dụng xử lý. Server phải thực hiện validation độc lập cho mọi message; kiểm tra ở client chỉ giúp giao diện thân thiện hơn. Một message hợp lệ về JSON vẫn có thể không hợp lệ về quyền, trạng thái hoặc nghiệp vụ.
+**Message payload validation** is the process of verifying that each message meets data contracts, resource limits, and business rules before the application processes it. The server must validate every message independently; client-side validation only improves UI ergonomics. A syntactically valid JSON message can still be invalid in terms of permissions, state, or business logic.
 
-Bài học thuộc chương **WebSocket**, theo đề bài **Kiểm tra payload message**, trong phạm vi **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **WebSocket** chapter, covering **Message payload validation**, within the scope of **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: analyzing security boundaries between browsers, origins, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and empirical behavior verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt WebSocket handshake, frame và message.
-2. Xây dựng message envelope có type, version, request ID và payload rõ ràng.
-3. Kiểm tra text message, JSON và binary payload trước khi xử lý.
-4. Dùng schema validation để giới hạn field, kiểu dữ liệu, độ dài và giá trị.
-5. Bổ sung validation ngữ nghĩa, authentication và authorization cho từng message.
-6. Giới hạn kích thước, tốc độ, độ sâu và chi phí xử lý để giảm nguy cơ DoS.
-7. Xử lý message lỗi bằng close code phù hợp mà không tiết lộ dữ liệu nội bộ.
-8. Tránh XSS khi hiển thị nội dung nhận từ WebSocket.
-9. Thiết kế idempotency, sequence và chống replay cho message thay đổi trạng thái.
-10. Kiểm thử payload hợp lệ, sai schema, quá lớn, sai quyền và binary bằng DevTools.
+1. Distinguish WebSocket handshakes, frames, and messages.
+2. Build a message envelope with explicit type, version, request ID, and payload.
+3. Validate text messages, JSON, and binary payloads before processing.
+4. Use schema validation to restrict fields, data types, lengths, and values.
+5. Add semantic validation, authentication, and authorization for each message.
+6. Limit size, rate, nesting depth, and processing cost to mitigate DoS risks.
+7. Handle invalid messages with appropriate close codes without leaking internal data.
+8. Prevent XSS when displaying content received from WebSocket.
+9. Design idempotency, sequencing, and replay protection for state-changing messages.
+10. Test valid, schema-invalid, oversized, unauthorized, and binary payloads using DevTools.
 
-## 2. WebSocket message là ranh giới dữ liệu không tin cậy
+## 2. WebSocket messages are an untrusted data boundary
 
-WebSocket bắt đầu bằng HTTP handshake, sau đó chuyển sang giao thức WebSocket để trao đổi frame. Một message có thể gồm một hoặc nhiều frame; thư viện WebSocket thường ghép các fragment thành message trước khi đưa dữ liệu lên API ứng dụng.
+WebSocket begins with an HTTP handshake, then transitions to the WebSocket protocol to exchange frames. A single message can span one or more frames; WebSocket libraries typically reassemble fragments into a complete message before passing the data up to the application API.
 
-Trong browser, sự kiện message cung cấp dữ liệu đã được browser giải mã theo loại message:
+In the browser, the `message` event delivers data already decoded by the browser according to message type:
 
-- Text message thường xuất hiện dưới dạng JavaScript string.
-- Binary message xuất hiện dưới dạng Blob hoặc ArrayBuffer tùy binaryType.
+- Text messages usually appear as JavaScript strings.
+- Binary messages appear as `Blob` or `ArrayBuffer` depending on `binaryType`.
 
-Ở server, thư viện có thể cung cấp Buffer hoặc kiểu byte tương đương và một cờ cho biết message là binary. Chi tiết phụ thuộc thư viện, nhưng ứng dụng cần xác định rõ protocol đang chấp nhận text, binary hay cả hai.
+On the server, the library may supply a `Buffer` or equivalent byte type along with a flag indicating whether the message is binary. Details depend on the library, but the application must explicitly specify whether the protocol accepts text, binary, or both.
 
-### Handshake không validate payload
+### Handshake does not validate payloads
 
-Handshake có thể xác thực người dùng, kiểm tra Origin và quyết định chấp nhận kết nối. Sau khi kết nối mở, mỗi message vẫn là input mới và phải được kiểm tra:
+The handshake can authenticate the user, check Origin, and decide whether to accept the connection. Once the connection opens, every message remains fresh input and must be checked:
 
-1. Message có đúng loại được hỗ trợ không?
-2. Payload có đúng định dạng và schema không?
-3. Kích thước và cấu trúc có nằm trong giới hạn không?
-4. Người dùng hiện tại có được phép thực hiện hành động không?
-5. Trạng thái nghiệp vụ có cho phép hành động ở thời điểm này không?
+1. Is the message of a supported type?
+2. Does the payload conform to the expected format and schema?
+3. Are size and structure within bounds?
+4. Is the current user permitted to perform the action?
+5. Does business state permit the action at this moment?
 
-Không suy luận rằng kết nối đã authenticated thì mọi message từ kết nối đó đều hợp lệ. Quyền có thể khác nhau theo room, resource, tenant hoặc hành động.
+Do not infer that because a connection is authenticated, every message from that connection is valid. Permissions can differ by room, resource, tenant, or action.
 
-### Frame khác message
+### Frames differ from messages
 
-Frame là đơn vị truyền ở tầng giao thức. Message là dữ liệu ứng dụng nhận được sau khi các frame liên quan được ghép lại. Giới hạn payload nên được áp dụng ở tầng WebSocket server/thư viện trước khi ứng dụng parse hoặc cấp phát thêm bộ nhớ.
+A frame is the unit of transmission at the protocol layer. A message is the application data received after related frames are reassembled. Payload limits should be enforced at the WebSocket server/library layer before the application parses or allocates further memory.
 
-Không tự viết bộ ghép fragment nếu thư viện WebSocket đã đảm nhiệm việc đó. Dùng thư viện được duy trì và cấu hình giới hạn message rõ ràng.
+Do not write your own fragment reassembler if the WebSocket library already handles it. Use a maintained library and configure explicit message limits.
 
-## 3. Thiết kế hợp đồng message
+## 3. Designing the message contract
 
-Một protocol dễ kiểm tra nên có envelope thống nhất. Ví dụ:
+An easy-to-validate protocol should have a consistent envelope. Example:
 
 ```json
 {
@@ -65,20 +65,20 @@ Một protocol dễ kiểm tra nên có envelope thống nhất. Ví dụ:
 }
 ```
 
-Các field có vai trò riêng:
+Fields have distinct roles:
 
-| Field | Mục đích | Quy tắc nên áp dụng |
+| Field | Purpose | Rules to apply |
 | --- | --- | --- |
-| type | Phân biệt loại hành động/message | Chỉ nhận giá trị trong allowlist. |
-| version | Phiên bản schema/protocol | Chỉ hỗ trợ version đã triển khai. |
-| requestId | Liên kết request/response và chống xử lý trùng | Có độ dài/format giới hạn; duy nhất trong phạm vi phù hợp. |
-| payload | Dữ liệu riêng của message type | Schema cụ thể theo type. |
+| type | Distinguishes action/message type | Accept only values in an allowlist. |
+| version | Schema/protocol version | Support only deployed versions. |
+| requestId | Correlates request/response and prevents duplicate processing | Bounded length/format; unique within appropriate scope. |
+| payload | Message-type-specific data | Specific schema per type. |
 
-Không nhận userId, role, tenantId hoặc quyền hạn từ payload để quyết định danh tính. Server phải lấy principal từ session đã xác thực trên connection và kiểm tra resource access ở phía server.
+Do not accept `userId`, `role`, `tenantId`, or permissions from payloads to determine identity. The server must retrieve the principal from the connection's authenticated session and check resource access server-side.
 
-### Dùng discriminated message types
+### Use discriminated message types
 
-Thay vì một object lớn với nhiều field tùy chọn, định nghĩa từng message type:
+Instead of one large object with many optional fields, define each message type separately:
 
 ```json
 {
@@ -91,61 +91,61 @@ Thay vì một object lớn với nhiều field tùy chọn, định nghĩa từ
 }
 ```
 
-Ví dụ hai loại message:
+Two message type examples:
 
-- chat.send: payload có text.
-- presence.update: payload có status.
+- chat.send: payload contains `text`.
+- presence.update: payload contains `status`.
 
-Mỗi type chỉ nhận những field cần thiết. Cách này giảm ambiguity và giúp server dễ áp dụng validation/authorization riêng cho từng hành động.
+Each type accepts only the fields it requires. This reduces ambiguity and makes it straightforward for the server to enforce per-action validation and authorization.
 
-### Versioning và unknown fields
+### Versioning and unknown fields
 
-Protocol cần quy định cách xử lý version không hỗ trợ và field lạ:
+The protocol must specify how unsupported versions and unknown fields are handled:
 
-- Từ chối version không hỗ trợ bằng lỗi protocol/application phù hợp.
-- Với message nhạy cảm, ưu tiên từ chối field không được định nghĩa bằng additionalProperties: false.
-- Nếu cần backward compatibility, định nghĩa rõ field mở rộng nào được phép và cách bỏ qua.
-- Không âm thầm diễn giải field lạ thành hành động hoặc quyền mới.
+- Reject unsupported versions with an appropriate protocol/application error.
+- For sensitive messages, prefer rejecting undefined fields with `additionalProperties: false`.
+- If backward compatibility is needed, explicitly define which extension fields are allowed and how unknown fields are ignored.
+- Never silently interpret unknown fields as new actions or permissions.
 
-Không thay đổi ý nghĩa một field cũ giữa các version mà không có migration/compatibility plan.
+Do not change the meaning of an existing field across versions without a migration/compatibility plan.
 
-## 4. Các lớp kiểm tra payload
+## 4. Payload validation layers
 
-Validation nên được thực hiện theo thứ tự từ rẻ và giới hạn tài nguyên trước, tới kiểm tra ngữ nghĩa và quyền sau:
+Validation should proceed from cheap checks and resource caps first to semantic and permission checks later:
 
 ```mermaid
 flowchart TD
-    A["Nhận WebSocket message"] --> B["Giới hạn bytes / loại message"]
-    B --> C{"Đúng loại text/binary?"}
-    C -->|Không| X["Từ chối hoặc đóng kết nối"]
-    C -->|Có| D["Decode và parse"]
-    D --> E{"Đúng cú pháp?"}
-    E -->|Không| X
-    E -->|Có| F["Schema validation"]
-    F --> G{"Đúng schema?"}
-    G -->|Không| X
-    G -->|Có| H["Semantic validation"]
-    H --> I{"Hợp lệ nghiệp vụ?"}
-    I -->|Không| Y["Trả lỗi ứng dụng phù hợp"]
-    I -->|Có| J["Authentication / authorization"]
-    J --> K{"Có quyền?"}
-    K -->|Không| Y
-    K -->|Có| L["Rate limit / replay / state checks"]
-    L --> M["Xử lý message"]
-    M --> N["Gửi acknowledgement"]
+    A["Receive WebSocket message"] --> B["Cap bytes / message type"]
+    B --> C{"Valid text/binary type?"}
+    C -->|No| X["Reject or close connection"]
+    C -->|Yes| D["Decode and parse"]
+    D --> E{"Valid syntax?"}
+    E -->|No| X
+    E -->|Yes| F["Schema validation"]
+    F --> G{"Matches schema?"}
+    G -->|No| X
+    G -->|Yes| H["Semantic validation"]
+    H --> I{"Valid business logic?"}
+    I -->|No| Y["Return appropriate app error"]
+    I -->|Yes| J["Authentication / authorization"]
+    J --> K{"Authorized?"}
+    K -->|No| Y
+    K -->|Yes| L["Rate limit / replay / state checks"]
+    L --> M["Process message"]
+    M --> N["Send acknowledgement"]
 ```
 
-Các lớp có thể được tổ chức khác nhau trong code, nhưng không nên bỏ qua giới hạn bytes, schema và authorization.
+Layers can be organized differently in code, but byte limits, schema checks, and authorization must never be skipped.
 
-### 4.1. Giới hạn kích thước trước khi parse
+### 4.1. Size limits before parsing
 
-Payload lớn có thể tiêu thụ bộ nhớ và CPU trong quá trình nhận, giải mã, parse hoặc validate. Cấu hình max message size tại WebSocket server/thư viện là lớp bảo vệ đầu tiên.
+Large payloads can consume memory and CPU during reception, decoding, parsing, or validation. Configuring max message size in the WebSocket server/library is the first line of defense.
 
-Sau đó, ứng dụng có thể kiểm tra lại byte length theo giới hạn riêng của từng message type. Dùng byte length thay vì chỉ dùng số ký tự vì UTF-8 có thể dùng nhiều byte cho một ký tự.
+Afterward, the application can re-check byte length against per-message-type limits. Use byte length rather than character count alone because UTF-8 can use multiple bytes per character.
 
-### 4.2. Kiểm tra cú pháp
+### 4.2. Syntax checking
 
-Với text protocol dùng JSON, parse có thể thất bại:
+For text protocols using JSON, parsing can fail:
 
 ```js
 function parseJsonMessage(raw) {
@@ -157,13 +157,13 @@ function parseJsonMessage(raw) {
 }
 ```
 
-Không gửi nguyên exception hoặc stack trace về client. Ghi log mã lỗi và request/connection ID đã được làm sạch, không ghi payload nhạy cảm.
+Never send raw exceptions or stack traces back to the client. Log sanitized error codes and request/connection IDs without logging sensitive payloads.
 
 ### 4.3. Schema validation
 
-Schema xác nhận cấu trúc, kiểu dữ liệu, field bắt buộc, độ dài, miền giá trị và field bổ sung. JSON Schema là một lựa chọn phổ biến; có thể dùng validator như Ajv để compile schema và kiểm tra từng message.
+Schemas verify structure, data types, required fields, lengths, value ranges, and extra fields. JSON Schema is a popular choice; validators like Ajv can compile schemas and validate each message.
 
-Ví dụ schema cho hai message type:
+Example schema for two message types:
 
 ```js
 const messageSchema = {
@@ -224,7 +224,7 @@ const messageSchema = {
 };
 ```
 
-Compile schema bằng Ajv:
+Compile the schema with Ajv:
 
 ```js
 const Ajv = require('ajv');
@@ -245,30 +245,30 @@ function validateSchema(message) {
 }
 ```
 
-Schema trên đặt giới hạn cho requestId, text và status, đồng thời từ chối field không được định nghĩa. Trong production, có thể tách schema thành module riêng và compile một lần lúc khởi động thay vì compile lại cho mỗi message.
+The schema above sets bounds for `requestId`, `text`, and `status`, while rejecting undefined fields. In production, split schemas into separate modules and compile once at startup rather than recompiling per message.
 
-Không đưa nguyên message hoặc dữ liệu người dùng vào error log. Nếu cần chẩn đoán, log path/keyword và correlation ID đã được kiểm soát.
+Never put raw messages or user data into error logs. If diagnostics are required, log the controlled path/keyword and correlation ID.
 
 ### 4.4. Semantic validation
 
-Một message có thể đúng schema nhưng sai nghiệp vụ. Ví dụ:
+A message can pass schema validation while still violating business logic. Examples:
 
-- chat.send có text hợp lệ nhưng room đã đóng.
-- presence.update yêu cầu status hợp lệ nhưng người dùng đã hết session.
-- order.cancel có ID đúng format nhưng đơn hàng đã hoàn tất.
-- cursor.move có tọa độ hợp lệ về kiểu số nhưng nằm ngoài vùng cho phép.
+- `chat.send` has valid text, but the room is closed.
+- `presence.update` requests a valid status, but the user's session has expired.
+- `order.cancel` has a properly formatted ID, but the order is already completed.
+- `cursor.move` has numeric coordinates, but they fall outside allowed bounds.
 
-Semantic validation cần kiểm tra trạng thái hiện tại, giới hạn nghiệp vụ, quan hệ giữa các field và dữ liệu authoritative từ server.
+Semantic validation checks current state, business limits, cross-field relationships, and authoritative server data.
 
-### 4.5. Authorization theo từng message
+### 4.5. Per-message authorization
 
-Authentication ở handshake xác định connection thuộc người dùng nào. Authorization phải kiểm tra người đó có được phép thực hiện hành động trên resource cụ thể hay không.
+Handshake authentication determines which user owns the connection. Authorization must check whether that user is permitted to perform the action on the specific resource.
 
-Ví dụ, không tin roomId do client gửi chỉ vì nó là string hợp lệ. Server phải xác minh principal thuộc room đó trước khi broadcast message.
+For example, do not trust a client-sent `roomId` merely because it is a valid string. The server must verify the principal belongs to that room before broadcasting messages.
 
-## 5. Kiểm tra text message trong browser
+## 5. Validating text messages in the browser
 
-Browser WebSocket API nhận message qua event:
+The browser WebSocket API receives messages via events:
 
 ```js
 const socket = new WebSocket('wss://chat.example.test/ws');
@@ -279,11 +279,11 @@ socket.addEventListener('message', (event) => {
 });
 ```
 
-Text frame thường cung cấp string. Binary frame sẽ được biểu diễn theo binaryType. Ứng dụng cần kiểm tra kiểu dữ liệu trước khi parse.
+Text frames typically yield strings. Binary frames are represented according to `binaryType`. Applications must check data type before parsing.
 
-### Giới hạn byte và parse JSON
+### Byte limits and JSON parsing
 
-Ví dụ client xử lý text JSON:
+Client example handling JSON text:
 
 ```js
 const MAX_MESSAGE_BYTES = 64 * 1024;
@@ -309,9 +309,9 @@ function parseIncomingText(raw) {
 }
 ```
 
-Giới hạn ở client giúp tránh xử lý payload không cần thiết, nhưng message đã được browser nhận và chuyển tới JavaScript trước khi handler chạy. Vì vậy, giới hạn bắt buộc phải được áp dụng ở server/network library trước khi parse và cấp phát dữ liệu lớn.
+Client-side limits avoid unnecessary processing, but the browser has already received the message and passed it to JavaScript before the handler runs. Therefore, limits must be enforced at the server/network library before parsing and allocating large structures.
 
-### Validate message nhận được
+### Validating received messages
 
 ```js
 socket.addEventListener('message', (event) => {
@@ -332,11 +332,11 @@ socket.addEventListener('message', (event) => {
 });
 ```
 
-validateServerMessage đại diện cho validator đã compile theo schema mà client hỗ trợ. Client validation giúp tránh lỗi UI và dữ liệu sai định dạng; server vẫn là nơi quyết định message có được chấp nhận hay không.
+`validateServerMessage` represents a compiled validator matching the schema supported by the client. Client validation prevents UI bugs and malformed data; the server remains the authority deciding whether incoming messages are accepted.
 
-### Không đưa message text thẳng vào HTML
+### Never insert message text directly into HTML
 
-Payload có thể chứa HTML hoặc script. Khi hiển thị chat message, dùng text sink:
+Payloads can contain HTML or scripts. When displaying chat messages, use a text sink:
 
 ```js
 function appendChatText(container, text) {
@@ -346,11 +346,11 @@ function appendChatText(container, text) {
 }
 ```
 
-Không gán dữ liệu message vào innerHTML hoặc template HTML không được sanitize. JSON parsing và schema validation không tự ngăn XSS; một string hợp lệ vẫn có thể chứa markup nguy hiểm.
+Do not assign message data to `innerHTML` or unsanitized HTML templates. JSON parsing and schema validation do not stop XSS; a valid string can still carry dangerous markup.
 
-## 6. Kiểm tra message gửi đi từ client
+## 6. Validating outbound client messages
 
-Client nên validate trước khi gửi để cải thiện UX, nhưng không được coi đó là security boundary.
+Clients should validate before sending to improve UX, but this must never be treated as a security boundary.
 
 ```js
 const MAX_OUTBOUND_BYTES = 16 * 1024;
@@ -389,27 +389,27 @@ function sendChatMessage(socket, text, requestId) {
 }
 ```
 
-bufferedAmount là lượng dữ liệu đã được xếp hàng để gửi nhưng chưa truyền xong. Giới hạn queue giúp client tránh tiếp tục đẩy message khi mạng chậm. Server vẫn phải áp dụng rate limit và giới hạn message độc lập.
+`bufferedAmount` is the amount of data queued to send but not yet transmitted. Capping the queue keeps the client from flooding messages over slow networks. The server must still enforce independent rate limits and message caps.
 
-Không lấy requestId hoặc user identity từ dữ liệu không tin cậy để cấp quyền. Request ID chỉ dùng tương quan/deduplication; server phải xác thực và kiểm tra nó trong phạm vi phù hợp.
+Never take `requestId` or user identity from untrusted data to grant permissions. Request IDs are used only for correlation/deduplication; the server must validate and scope them appropriately.
 
-## 7. Kiểm tra binary payload
+## 7. Validating binary payloads
 
-WebSocket có thể gửi binary data dưới dạng ArrayBuffer, TypedArray hoặc Blob. Nếu protocol chỉ chấp nhận JSON text, server nên từ chối binary message thay vì cố đoán cách decode.
+WebSocket can transmit binary data as `ArrayBuffer`, `TypedArray`, or `Blob`. If the protocol accepts only JSON text, the server should reject binary messages rather than guessing how to decode them.
 
-Nếu ứng dụng cần binary protocol, hãy định nghĩa rõ:
+If the application requires a binary protocol, explicitly define:
 
-- Magic bytes hoặc protocol identifier.
+- Magic bytes or protocol identifier.
 - Version.
 - Message type.
-- Độ dài từng phần và byte order.
-- Giới hạn kích thước tổng và từng field.
-- Cách xử lý byte dư, thiếu hoặc trường không hỗ trợ.
-- Cách kiểm tra nội dung thực tế như ảnh, âm thanh hoặc file.
+- Lengths of each section and byte order (endianness).
+- Total and per-field size limits.
+- How trailing bytes, missing bytes, or unsupported fields are handled.
+- How actual contents such as images, audio, or files are verified.
 
-### Đọc binary an toàn
+### Safe binary reading
 
-Ví dụ client nhận ArrayBuffer và kiểm tra kích thước trước khi decode:
+Example client receiving an `ArrayBuffer` and validating sizes before decoding:
 
 ```js
 const MAX_BINARY_BYTES = 64 * 1024;
@@ -448,26 +448,26 @@ function inspectBinaryMessage(data) {
 }
 ```
 
-Đây là format minh họa: một byte version, một byte type và hai byte payload length theo big-endian. Protocol thực tế cần quy định rõ giới hạn và semantics của từng message type.
+This illustrates a sample format: one byte for version, one byte for type, and two bytes for big-endian payload length. Production protocols must explicitly define bounds and semantics for every message type.
 
-### Kiểm tra file/image payload
+### Validating file/image payloads
 
-Nếu binary message chứa file hoặc ảnh:
+If binary messages carry files or images:
 
-- Không tin filename, MIME type hoặc kích thước do client khai báo.
-- Kiểm tra magic bytes và parse bằng thư viện phù hợp.
-- Giới hạn kích thước sau giải nén và số lượng phần tử.
-- Cân nhắc ảnh có kích thước pixel rất lớn dù file nén nhỏ.
-- Không thực thi hoặc deserialize định dạng có khả năng chạy code.
-- Lưu file ngoài web root hoặc trong object storage với quyền truy cập phù hợp.
+- Do not trust client-supplied filenames, MIME types, or declared sizes.
+- Inspect magic bytes and parse using an appropriate library.
+- Cap decompressed size and element counts.
+- Watch out for images with huge pixel dimensions despite small compressed file sizes.
+- Never execute or deserialize formats capable of code execution.
+- Store files outside the web root or in object storage with proper access controls.
 
-Một payload nén nhỏ có thể bung ra rất lớn. Giới hạn byte truyền tải không thay thế giới hạn kích thước sau giải nén hoặc chi phí parse.
+A small compressed payload can expand enormously. Transport byte limits do not replace decompressed size limits or parsing cost caps.
 
-## 8. Validation phía server là bắt buộc
+## 8. Server-side validation is mandatory
 
-Client có thể bị sửa, bỏ qua hoặc thay thế hoàn toàn. Người dùng có thể gửi WebSocket message bằng script riêng, công cụ kiểm thử hoặc một client không phải browser. Vì vậy, mọi quy tắc bảo mật phải được kiểm tra ở server.
+Clients can be tampered with, bypassed, or replaced entirely. Users can send WebSocket messages with custom scripts, testing tools, or non-browser clients. Therefore, all security rules must be enforced on the server.
 
-Ví dụ Node.js với thư viện ws:
+Node.js example with the `ws` library:
 
 ```js
 const { WebSocketServer, WebSocket } = require('ws');
@@ -546,104 +546,104 @@ wss.on('connection', (socket, request) => {
 });
 ```
 
-Đây là khung minh họa cho Node.js và ws; getAuthenticatedPrincipal, authorizeMessage và handleMessage là phần ứng dụng phải triển khai. Trong cấu hình production, authentication phải được hoàn tất theo handshake/session policy và principal cần gắn với connection một cách đáng tin cậy. Không lấy principal từ field do client gửi. Ví dụ tách kết quả không có quyền (1008) khỏi lỗi xử lý nội bộ (1011).
+This is an illustrative skeleton for Node.js and `ws`; `getAuthenticatedPrincipal`, `authorizeMessage`, and `handleMessage` must be implemented by your application. In production setups, authentication must complete per handshake/session policy and the principal must be bound reliably to the connection. Never read the principal from client-sent fields. The example separates unauthorized outcomes (1008) from internal processing failures (1011).
 
-maxPayload giới hạn message ở tầng thư viện trước khi callback ứng dụng xử lý. Kiểm tra data.length là lớp phòng thủ bổ sung. Nếu dùng thư viện khác, tìm tùy chọn tương đương để giới hạn message trước khi parse.
+`maxPayload` caps message size at the library layer before the application callback runs. Checking `data.length` is defense-in-depth. If using another library, locate the equivalent option to limit messages before parsing.
 
-perMessageDeflate: false tắt nén message trong ví dụ. Chỉ bật compression khi đã đánh giá CPU/memory cost, kích thước sau giải nén và rủi ro liên quan dữ liệu bí mật; không bật theo thói quen cho mọi kết nối.
+`perMessageDeflate: false` disables message compression in the example. Enable compression only after assessing CPU/memory cost, decompressed size, and risks involving secrets; do not enable it by default on every connection.
 
-### Kiểm tra UTF-8 và JSON
+### UTF-8 and JSON validation
 
-Với text message, dữ liệu phải là văn bản hợp lệ theo protocol. Ví dụ dùng TextDecoder ở chế độ fatal để từ chối chuỗi byte UTF-8 sai. Nếu thư viện server đã xác minh UTF-8 ở tầng protocol, vẫn cần xử lý lỗi parse JSON và schema.
+For text messages, data must be valid text per the protocol. For example, using `TextDecoder` in `fatal` mode rejects invalid UTF-8 byte sequences. Even if the server library already validates UTF-8 at the protocol layer, you must still handle JSON parsing and schema errors.
 
-Không chuyển binary thành string một cách mù quáng. Một binary payload có thể chứa byte không hợp lệ hoặc dữ liệu không thuộc text protocol.
+Never blindly convert binary to strings. A binary payload can contain invalid bytes or data outside the text protocol.
 
-## 9. Validation ngữ nghĩa, quyền và trạng thái
+## 9. Semantic validation, permissions, and state
 
-Schema chỉ trả lời dữ liệu có đúng hình dạng không. Server còn phải xác minh message có được phép trong ngữ cảnh hiện tại không.
+A schema only answers whether the data has the right shape. The server must also verify whether the message is allowed in the current context.
 
-Ví dụ chat.send:
+Example `chat.send`:
 
-1. Principal đã authenticated và session chưa hết hạn.
-2. Principal là thành viên room được yêu cầu.
-3. Room còn hoạt động và người dùng không bị mute/ban.
-4. Text đáp ứng giới hạn nghiệp vụ và rate limit.
-5. Request ID chưa được xử lý trước đó trong phạm vi deduplication.
-6. Server gắn sender identity từ principal, không lấy tên/role do client tự khai báo.
+1. Principal is authenticated and the session has not expired.
+2. Principal is a member of the requested room.
+3. The room is active and the user is not muted/banned.
+4. Text meets business limits and rate limits.
+5. Request ID has not already been processed within the deduplication window.
+6. The server attaches sender identity from the principal, never taking a client-declared name/role.
 
-### Không tin ID do client gửi
+### Never trust client-sent IDs
 
-ID có format hợp lệ không đồng nghĩa người dùng có quyền truy cập resource đó. Với mọi roomId, documentId, accountId hoặc tenantId, server phải kiểm tra ownership/membership theo principal đã xác thực.
+A properly formatted ID does not mean the user has permission to access that resource. For every `roomId`, `documentId`, `accountId`, or `tenantId`, the server must verify ownership/membership against the authenticated principal.
 
-### Không tin timestamp và role từ payload
+### Never trust timestamps and roles from payloads
 
-Client có thể sửa timestamp, role, price, balance hoặc trạng thái. Nếu nghiệp vụ cần thời điểm, server tạo timestamp. Nếu cần role, server đọc từ session/database. Nếu cần giá hoặc số dư, server lấy từ dữ liệu authoritative.
+Clients can alter timestamps, roles, prices, balances, or statuses. If business logic needs a timestamp, the server generates it. If it needs a role, the server reads it from the session/database. If it needs a price or balance, the server loads authoritative data.
 
-### Idempotency và replay
+### Idempotency and replay
 
-Một client có thể gửi lại cùng message do retry, reconnect hoặc cố tình replay. Với message thay đổi trạng thái:
+A client may resend the same message due to retries, reconnects, or intentional replay. For state-changing messages:
 
-- Dùng request ID/idempotency key có uniqueness trong phạm vi người dùng/hành động.
-- Lưu kết quả xử lý hoặc trạng thái đã tiêu thụ ở server.
-- Kiểm tra sequence/version nếu protocol yêu cầu thứ tự.
-- Đặt TTL cho bảng deduplication và giới hạn số lượng ID giữ lại.
-- Không dùng request ID làm secret hoặc bằng chứng authorization.
+- Use a `requestId`/idempotency key unique within the user/action scope.
+- Store the processing outcome or consumed status on the server.
+- Check sequence/version if the protocol requires ordering.
+- Set a TTL on the deduplication table and bound the number of retained IDs.
+- Never use `requestId` as a secret or proof of authorization.
 
 ### State machine
 
-Một message hợp lệ có thể không hợp lệ ở trạng thái hiện tại. Ví dụ order.confirm chỉ được phép khi order đang ở trạng thái pending. Kiểm tra transition ở server và thực hiện update trong transaction để tránh race condition.
+A valid message may be invalid in the current state. For example, `order.confirm` is allowed only while the order is in `pending` state. Validate state transitions on the server and perform updates inside transactions to prevent race conditions.
 
-## 10. Giới hạn tài nguyên và chống DoS
+## 10. Resource limits and DoS protection
 
-Validation không chỉ là kiểu dữ liệu. Payload có thể đúng schema nhưng quá tốn tài nguyên.
+Validation is not limited to data types. A payload can satisfy a schema yet still consume excessive resources.
 
-### Giới hạn cần có
+### Limits to enforce
 
-| Giới hạn | Ví dụ kiểm soát | Mục đích |
+| Limit | Example control | Purpose |
 | --- | --- | --- |
-| Message bytes | Giới hạn tổng message ở server | Ngăn payload quá lớn. |
-| Field length | maxLength cho text/ID | Tránh chuỗi khổng lồ. |
-| Array/object size | maxItems, maxProperties | Giảm chi phí duyệt và lưu. |
-| Nesting depth | Giới hạn độ sâu parser/schema hoặc format riêng | Tránh object lồng quá sâu. |
-| Numeric range | minimum/maximum, finite number | Ngăn giá trị ngoài miền và overflow nghiệp vụ. |
-| Message rate | Token bucket theo connection/user/IP | Ngăn spam và CPU exhaustion. |
-| Concurrent work | Giới hạn tác vụ đang xử lý | Tránh hàng đợi không giới hạn. |
-| Send queue | Kiểm tra bufferedAmount và backpressure server | Tránh tích lũy dữ liệu chờ gửi. |
-| Decompression | Giới hạn sau giải nén và cân nhắc tắt compression | Giảm nguy cơ payload nén phình lớn. |
+| Message bytes | Cap total message size on the server | Prevents oversized payloads. |
+| Field length | `maxLength` for text/IDs | Avoids massive strings. |
+| Array/object size | `maxItems`, `maxProperties` | Reduces traversal and storage cost. |
+| Nesting depth | Cap parser/schema depth or use flat formats | Prevents deeply nested objects. |
+| Numeric range | `minimum`/`maximum`, finite numbers | Prevents out-of-range values and business overflows. |
+| Message rate | Token bucket per connection/user/IP | Prevents spam and CPU exhaustion. |
+| Concurrent work | Limit in-flight tasks | Prevents unbounded queues. |
+| Send queue | Monitor `bufferedAmount` and server backpressure | Prevents accumulation of unsent data. |
+| Decompression | Cap decompressed size and consider disabling compression | Mitigates decompression bombs. |
 
-### Tránh validator tốn kém
+### Avoid expensive validators
 
-- Compile schema một lần, tái sử dụng.
-- Tránh regex phức tạp có thể gây catastrophic backtracking.
-- Không parse payload nhiều lần.
-- Không thực hiện truy vấn database không giới hạn cho mỗi field.
-- Dùng giới hạn độ sâu/kích thước trước khi chạy logic nghiệp vụ.
-- Đặt timeout hoặc budget cho tác vụ bất đồng bộ.
+- Compile schemas once and reuse them.
+- Avoid complex regexes vulnerable to catastrophic backtracking.
+- Do not parse payloads multiple times.
+- Do not run unbounded database queries for every field.
+- Enforce depth/size limits before running business logic.
+- Set timeouts or budgets for asynchronous tasks.
 
-### Rate limit theo hành động
+### Per-action rate limiting
 
-Không nhất thiết mọi message type có cùng giới hạn. presence.update có thể được coalesce và giới hạn chặt; chat.send có quota theo người dùng/room; message điều khiển có thể cần giới hạn riêng.
+Not all message types need the same limits. `presence.update` can be coalesced and tightly capped; `chat.send` has per-user/room quotas; control messages may require separate limits.
 
-Rate limit phải được áp dụng ở server. Client throttle chỉ giảm request vô tình, không ngăn client độc hại.
+Rate limits must be enforced on the server. Client throttling only prevents accidental bursts; it does not stop malicious clients.
 
-## 11. Xử lý lỗi và WebSocket close code
+## 11. Error handling and WebSocket close codes
 
-Server có thể trả lỗi ứng dụng trong một message envelope hoặc đóng kết nối nếu payload vi phạm protocol/policy nghiêm trọng. Chọn hành vi nhất quán:
+The server can return an application error inside a message envelope or close the connection if the payload severely violates protocol/policy. Choose consistent behavior:
 
-| Close code | Tên chuẩn | Khi nào cân nhắc |
+| Close code | Standard name | When to consider |
 | --- | --- | --- |
-| 1002 | Protocol Error | Vi phạm giao thức WebSocket. |
-| 1003 | Unsupported Data | Server không chấp nhận loại dữ liệu, ví dụ chỉ nhận text nhưng client gửi binary. |
-| 1007 | Invalid frame payload data | Dữ liệu payload không hợp lệ theo encoding/format. |
-| 1008 | Policy Violation | Message vi phạm policy/schema/quy tắc sử dụng. |
-| 1009 | Message Too Big | Message vượt giới hạn kích thước. |
-| 1011 | Internal Error | Server gặp lỗi nội bộ khiến không thể xử lý tiếp. |
+| 1002 | Protocol Error | WebSocket protocol violation. |
+| 1003 | Unsupported Data | Server rejects data type, e.g., accepts only text but client sends binary. |
+| 1007 | Invalid frame payload data | Payload data invalid by encoding/format. |
+| 1008 | Policy Violation | Message violates policy/schema/usage rules. |
+| 1009 | Message Too Big | Message exceeds size limit. |
+| 1011 | Internal Error | Server encountered an internal error preventing further processing. |
 
-Close reason nên ngắn và không chứa stack trace, query, token, PII hoặc chi tiết schema nội bộ. Một số close code được dành riêng và không được ứng dụng gửi tùy ý; chỉ dùng code hợp lệ theo WebSocket protocol.
+Close reasons should be brief and never contain stack traces, queries, tokens, PII, or internal schema details. Some close codes are reserved and must not be sent arbitrarily by applications; use only valid codes per the WebSocket protocol.
 
-### Lỗi nghiệp vụ không phải lúc nào cũng cần đóng socket
+### Business errors do not always require closing the socket
 
-Với một message hợp lệ về cấu trúc nhưng bị từ chối do thiếu quyền hoặc trạng thái nghiệp vụ, server có thể trả lỗi ứng dụng:
+For a structurally valid message rejected due to missing permissions or business state, the server can return an application error:
 
 ```json
 {
@@ -652,77 +652,77 @@ Với một message hợp lệ về cấu trúc nhưng bị từ chối do thi�
   "requestId": "req_7f82a9c4",
   "payload": {
     "code": "NOT_ALLOWED",
-    "message": "Thao tác không được phép."
+    "message": "Operation not permitted."
   }
 }
 ```
 
-Không tiết lộ tài nguyên có tồn tại hay không nếu điều đó tạo rủi ro enumeration. Dùng error code ổn định cho client và thông tin chi tiết trong log server đã kiểm soát.
+Do not disclose whether a resource exists if doing so creates an enumeration risk. Use stable error codes for clients and controlled details in server logs.
 
-### Tránh phản hồi lỗi tạo vòng lặp
+### Avoid error-response loops
 
-Nếu client gửi message lỗi rồi server trả một error message có schema lỗi, client có thể trả lỗi tiếp và tạo vòng lặp. Định nghĩa rõ error envelope, giới hạn lỗi lặp và không phản hồi vô hạn cho message lỗi.
+If a client sends a malformed message and the server returns a schema-invalid error message, the client might send an error back and create a loop. Define the error envelope clearly, cap repeated errors, and never reply endlessly to error messages.
 
-## 12. Kiểm tra payload không đồng nghĩa sanitize nội dung
+## 12. Payload validation does not mean content sanitization
 
-Schema validation kiểm tra hình dạng dữ liệu. Nó không làm chuỗi trở nên an toàn để đưa vào HTML, SQL, shell hoặc log.
+Schema validation verifies the shape of data. It does not make strings safe to insert into HTML, SQL, shells, or logs.
 
-Ví dụ text sau vẫn là string hợp lệ:
+For example, the following text is still a valid string:
 
 ```text
 <img src=x onerror=alert(1)>
 ```
 
-Nếu ứng dụng đưa chuỗi này vào innerHTML, có thể tạo DOM XSS. Khi hiển thị text message, dùng textContent hoặc framework escaping mặc định. Nếu sản phẩm cần hỗ trợ rich text/HTML, dùng sanitizer được duy trì với allowlist chặt và không tự viết regex để lọc HTML.
+If the application puts this string into `innerHTML`, it can create DOM XSS. When displaying text messages, use `textContent` or default framework escaping. If the product needs to support rich text/HTML, use a maintained sanitizer with a strict allowlist and never write custom regexes to filter HTML.
 
-Các nguyên tắc:
+Principles:
 
-- Validate theo schema và nghiệp vụ ở server.
-- Encode/escape khi output theo đúng context.
-- Không dùng JSON parse như biện pháp chống XSS.
-- Không ghép message vào SQL/command/log mà không dùng API parameterized/structured.
-- Không merge object không tin cậy vào object quyền hạn hoặc cấu hình nhạy cảm.
-- Với object có field động, kiểm soát key nguy hiểm và chỉ cho phép property đã định nghĩa.
+- Validate schema and business rules on the server.
+- Encode/escape on output for the target context.
+- Never rely on JSON parsing as an XSS defense.
+- Never concatenate messages into SQL/commands/logs without parameterized/structured APIs.
+- Never merge untrusted objects into permission objects or sensitive configurations.
+- For objects with dynamic fields, guard dangerous keys and permit only defined properties.
 
-## 13. Kiểm tra message theo loại nội dung
+## 13. Validating messages by content type
 
 ### Chat/text
 
-- Giới hạn độ dài theo byte và ký tự.
-- Quy định empty string, whitespace và Unicode normalization nếu nghiệp vụ cần.
-- Giới hạn tần suất gửi.
-- Lưu sender identity từ principal.
-- Escape khi render.
+- Limit length by both bytes and characters.
+- Specify rules for empty strings, whitespace, and Unicode normalization if business logic requires.
+- Limit sending frequency.
+- Store sender identity from the principal.
+- Escape when rendering.
 
 ### Presence/typing
 
-- Chỉ nhận enum trạng thái được hỗ trợ.
-- Không nhận user ID tùy ý để thay đổi presence của người khác.
-- Coalesce cập nhật liên tục và rate limit.
-- Hết hạn trạng thái presence theo server TTL.
+- Accept only supported status enums.
+- Never accept arbitrary user IDs to change someone else's presence.
+- Coalesce rapid updates and rate-limit.
+- Expire presence states using a server-side TTL.
 
 ### Command/event
 
-- Dùng allowlist type.
-- Kiểm tra authorization và state transition.
-- Có request ID/idempotency cho hành động ghi.
-- Không thực thi tên hàm hoặc command tùy ý lấy từ payload.
+- Use a type allowlist.
+- Check authorization and state transitions.
+- Require `requestId`/idempotency for write actions.
+- Never execute arbitrary function names or commands extracted from payloads.
 
 ### Binary/file
 
-- Chỉ nhận binary khi protocol yêu cầu.
-- Giới hạn tổng bytes và kích thước sau giải nén.
-- Kiểm tra magic bytes, cấu trúc và nội dung thực tế.
-- Không tin filename/MIME do client cung cấp.
-- Lưu file với quyền truy cập riêng và không phục vụ trực tiếp từ web root nếu chưa kiểm soát.
+- Accept binary only when required by the protocol.
+- Cap total bytes and decompressed sizes.
+- Validate magic bytes, structure, and actual contents.
+- Never trust client-provided filenames/MIME types.
+- Store files with isolated access permissions and never serve directly from the web root without controls.
 
-## 14. Thực hành: kiểm tra payload WebSocket
+## 14. Practice: validating WebSocket payloads
 
-Thực hành trên localhost hoặc môi trường lab/staging được cho phép. Dùng tài khoản, room và nội dung giả; không gửi payload thử nghiệm tới WebSocket production.
+Practice on localhost or an authorized lab/staging environment. Use fake accounts, rooms, and content; never send test payloads to production WebSockets.
 
-### 14.1. Tạo message hợp lệ
+### 14.1. Send a valid message
 
-Trong Console của trang lab:
+In the lab page's Console:
 
 ```js
 const socket = new WebSocket('ws://localhost:8080');
@@ -741,11 +741,11 @@ socket.addEventListener('open', () => {
 });
 ```
 
-Quan sát server nhận text message, parse JSON, schema validation thành công và xử lý theo principal đã xác thực.
+Observe the server receiving the text message, parsing JSON, passing schema validation, and processing under the authenticated principal.
 
-### 14.2. Thử sai schema
+### 14.2. Test schema error
 
-Gửi message thiếu field bắt buộc:
+Send a message missing a required field:
 
 ```js
 socket.send(JSON.stringify({
@@ -756,9 +756,9 @@ socket.send(JSON.stringify({
 }));
 ```
 
-Kỳ vọng: schema validator từ chối vì payload thiếu text. Server không gọi handler nghiệp vụ.
+Expected: the schema validator rejects because `payload` is missing `text`. The server does not invoke the business handler.
 
-### 14.3. Thử field không được phép
+### 14.3. Test disallowed field
 
 ```js
 socket.send(JSON.stringify({
@@ -767,14 +767,14 @@ socket.send(JSON.stringify({
   requestId: 'req_demo_0003',
   userId: 'another-user',
   payload: {
-    text: 'Payload có field ngoài schema'
+    text: 'Payload with extra schema field'
   }
 }));
 ```
 
-Kỳ vọng: validator từ chối userId vì envelope không cho phép field này. Danh tính người gửi luôn được xác định từ principal trên server.
+Expected: the validator rejects `userId` because the envelope disallows this field. Sender identity is always determined from the server-side principal.
 
-### 14.4. Thử message type không hỗ trợ
+### 14.4. Test unsupported message type
 
 ```js
 socket.send(JSON.stringify({
@@ -785,17 +785,17 @@ socket.send(JSON.stringify({
 }));
 ```
 
-Kỳ vọng: server từ chối type không nằm trong allowlist. Không có handler động nào được gọi dựa trên chuỗi type tùy ý.
+Expected: the server rejects the type because it is not in the allowlist. No dynamic handler is invoked based on an arbitrary type string.
 
-### 14.5. Thử JSON sai cú pháp
+### 14.5. Test malformed JSON
 
 ```js
 socket.send('{"type":"chat.send",');
 ```
 
-Kỳ vọng: parse thất bại, server không tiếp tục schema hoặc business handler. Server có thể đóng kết nối với close code phù hợp theo policy.
+Expected: parsing fails, and the server does not proceed to schema or business handlers. The server may close the connection with an appropriate close code per policy.
 
-### 14.6. Thử payload quá lớn
+### 14.6. Test oversized payload
 
 ```js
 const oversized = {
@@ -810,26 +810,26 @@ const oversized = {
 socket.send(JSON.stringify(oversized));
 ```
 
-Kỳ vọng: giới hạn message size ở server chặn payload trước khi ứng dụng parse/validate sâu. Không cần thử kích thước gây cạn bộ nhớ; dùng giới hạn lab nhỏ và xác nhận close/error behavior.
+Expected: the server-side message size limit blocks the payload before deep application parsing/validation. Do not test sizes meant to exhaust memory; use a small lab limit and verify close/error behavior.
 
-### 14.7. Thử sai quyền
+### 14.7. Test unauthorized access
 
-Đăng nhập bằng tài khoản lab A, gửi message tới room mà A không thuộc về. Đổi roomId trong payload không được cấp quyền. Kỳ vọng: server kiểm tra membership và từ chối, dù payload đúng schema.
+Log in as lab account A and send a message to a room A does not belong to. Change `roomId` in the payload to an unauthorized room. Expected: the server checks membership and rejects, even though the payload passes schema validation.
 
-### 14.8. Thử binary
+### 14.8. Test binary
 
-Nếu server chỉ nhận text, gửi một ArrayBuffer:
+If the server accepts only text, send an `ArrayBuffer`:
 
 ```js
 const bytes = new Uint8Array([1, 2, 3, 4]);
 socket.send(bytes);
 ```
 
-Kỳ vọng: server từ chối binary bằng policy rõ ràng, ví dụ close code 1003. Nếu protocol hỗ trợ binary, chạy riêng bài test version/header/length và payload parser.
+Expected: the server rejects binary with an explicit policy, such as close code 1003. If the protocol supports binary, run dedicated tests for version/header/length and payload parsers.
 
-### 14.9. Kiểm tra UI chống XSS
+### 14.9. Test UI XSS defense
 
-Gửi một text giả lập chứa chuỗi HTML:
+Send mock text containing an HTML string:
 
 ```js
 socket.send(JSON.stringify({
@@ -842,71 +842,71 @@ socket.send(JSON.stringify({
 }));
 ```
 
-Kỳ vọng: message được hiển thị như text thuần, không tạo element ảnh hoặc thực thi event handler. Dùng textContent trong renderer của lab.
+Expected: the message renders as plain text without creating an image element or executing event handlers. Use `textContent` in the lab's renderer.
 
-### 14.10. Kiểm tra rate limit và replay
+### 14.10. Test rate limit and replay
 
-Gửi một số lượng nhỏ message liên tiếp trong môi trường lab để quan sát giới hạn tần suất. Gửi lại cùng request ID cho một thao tác ghi và xác nhận server deduplicate hoặc trả kết quả đã xử lý. Không chạy flood test hoặc stress test trên môi trường dùng chung nếu chưa có phạm vi kiểm thử được duyệt.
+Send a small burst of messages in succession in the lab environment to observe frequency limits. Resend the same request ID for a write operation and confirm the server deduplicates or returns the cached result. Never run flood tests or stress tests against shared environments without an approved test scope.
 
-### 14.11. Bằng chứng cần lưu
+### 14.11. Evidence to retain
 
-| Bằng chứng | Điều cần xác nhận |
+| Evidence | Verification goal |
 | --- | --- |
-| Valid message | Message hợp lệ đi qua schema và handler. |
-| Invalid schema | Thiếu field/field lạ bị từ chối. |
-| Unknown type | Type không nằm trong allowlist không được thực thi. |
-| Invalid JSON | Parser dừng trước business logic. |
-| Oversized payload | Server giới hạn bytes và xử lý message quá lớn. |
-| Authorization | User không thể gửi tới room/resource ngoài quyền. |
-| Binary handling | Binary được từ chối hoặc parse theo protocol đã định nghĩa. |
-| XSS rendering | Nội dung message được hiển thị như text. |
-| Rate/replay | Có rate limit và deduplication cho hành động cần thiết. |
+| Valid message | Valid message passes schema and handler. |
+| Invalid schema | Missing/extra fields are rejected. |
+| Unknown type | Unlisted types are never executed. |
+| Invalid JSON | Parser halts before business logic. |
+| Oversized payload | Server caps bytes and handles oversized messages. |
+| Authorization | User cannot send to unauthorized rooms/resources. |
+| Binary handling | Binary is rejected or parsed per defined protocol. |
+| XSS rendering | Message content renders as text. |
+| Rate/replay | Rate limiting and deduplication work for required actions. |
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Chỉ validate ở browser | Client có thể bị sửa hoặc bỏ qua | Validate độc lập tại server. |
-| JSON parse thành công nhưng handler lỗi | Chưa schema/semantic validation | Kiểm tra type, field, miền giá trị và trạng thái nghiệp vụ. |
-| Message có userId/role tùy ý | Tin danh tính/quyền từ payload | Lấy principal từ session và authorize từng action. |
-| Payload lớn làm CPU/memory tăng | Không có max payload hoặc giới hạn cấu trúc | Giới hạn tại thư viện trước parse, rồi giới hạn field/depth/rate. |
-| String hợp lệ gây XSS | Nhầm schema validation với output sanitization | Dùng textContent/escaping theo context. |
-| Cache/queue chứa message cũ | Không quản lý lifecycle và replay | Dùng expiry, request ID, sequence và cleanup. |
-| Binary bị parse như UTF-8 | Không kiểm tra message type | Tách text/binary protocol và validate header/length. |
-| Validator chạy chậm | Compile schema mỗi message hoặc regex tốn kém | Compile một lần, giới hạn input và tránh regex nguy hiểm. |
-| Client gửi lại thao tác | Retry không idempotent | Dùng idempotency key và deduplication phía server. |
-| Close reason tiết lộ nội bộ | Trả stack trace/schema detail cho client | Dùng reason chung, log chi tiết ở server đã kiểm soát. |
+| Validating only in the browser | Clients can be modified or bypassed | Validate independently on the server. |
+| JSON parse succeeds but handler errors | Missing schema/semantic validation | Check type, fields, value ranges, and business state. |
+| Messages contain arbitrary userId/role | Trusting identity/permissions from payloads | Derive principal from session and authorize each action. |
+| Large payloads spike CPU/memory | Missing max payload or structural bounds | Cap at the library layer before parsing, then cap fields/depth/rate. |
+| Valid strings cause XSS | Confusing schema validation with output sanitization | Use `textContent`/context-aware escaping. |
+| Caches/queues hold stale messages | Missing lifecycle and replay management | Use expiry, request IDs, sequencing, and cleanup. |
+| Binary parsed as UTF-8 | Missing message type checks | Separate text/binary protocols and validate headers/lengths. |
+| Slow validator | Recompiling schemas per message or expensive regexes | Compile once, bound inputs, and avoid dangerous regexes. |
+| Clients re-trigger operations | Non-idempotent retries | Use idempotency keys and server-side deduplication. |
+| Close reason leaks internals | Returning stack traces/schema details to clients | Use generic reasons; log details in controlled server logs. |
 
-## 16. Checklist production
+## 16. Production checklist
 
-| Hạng mục | Câu hỏi rà soát | Kết quả mong đợi |
+| Item | Review question | Expected outcome |
 | --- | --- | --- |
-| Protocol | Message envelope có type/version/requestId rõ không? | Contract được version hóa và tài liệu hóa. |
-| Message size | Có giới hạn bytes ở WebSocket server không? | Payload bị chặn trước khi parse. |
-| Type | Server có allowlist message type không? | Không dispatch theo tên hàm/command tùy ý. |
-| Schema | Có required, type, enum, length, range và additionalProperties policy không? | Validator compile một lần và tái sử dụng. |
-| Semantic | Có kiểm tra trạng thái và quan hệ giữa field không? | Message đúng schema nhưng sai nghiệp vụ bị từ chối. |
-| Authentication | Principal có được gắn từ handshake/session đã xác thực không? | Không lấy user/role từ payload. |
-| Authorization | Mỗi message có kiểm tra quyền trên resource không? | Membership/ownership được xác minh server-side. |
-| Binary | Protocol có định nghĩa version, length, type và parser an toàn không? | Binary sai format bị từ chối sớm. |
-| Rate limit | Có quota theo user/connection/type không? | Message flood và tác vụ đồng thời được giới hạn. |
-| Replay | Hành động ghi có request ID/idempotency và sequence khi cần không? | Retry không gây áp dụng trùng. |
-| Output | Message có được encode khi render không? | Không đưa untrusted string vào HTML sink. |
-| Errors | Close code và error envelope có nhất quán không? | Không tiết lộ token, PII hoặc stack trace. |
-| Observability | Có log correlation ID, type và kết quả validation mà không log payload nhạy cảm không? | Có thể điều tra mà không tạo thêm data leak. |
-| Testing | Có test valid, malformed, oversized, unauthorized, binary và replay không? | Có bằng chứng từ lab/staging. |
+| Protocol | Does the message envelope clearly define type/version/requestId? | Contract is versioned and documented. |
+| Message size | Is there a byte limit on the WebSocket server? | Oversized payloads are blocked before parsing. |
+| Type | Does the server maintain a message type allowlist? | No dispatching via arbitrary function/command names. |
+| Schema | Are required, type, enum, length, range, and `additionalProperties` policies enforced? | Validators are compiled once and reused. |
+| Semantic | Are state and cross-field relationships verified? | Schema-valid but business-invalid messages are rejected. |
+| Authentication | Is the principal bound from an authenticated handshake/session? | Never take user/role from payloads. |
+| Authorization | Does every message check permissions on the resource? | Membership/ownership verified server-side. |
+| Binary | Does the protocol define version, length, type, and a safe parser? | Malformed binary is rejected early. |
+| Rate limit | Are quotas enforced per user/connection/type? | Message floods and concurrent work are bounded. |
+| Replay | Do write actions have request ID/idempotency and sequencing when needed? | Retries do not cause duplicate execution. |
+| Output | Are messages encoded when rendered? | Never pass untrusted strings to HTML sinks. |
+| Errors | Are close codes and error envelopes consistent? | Never leak tokens, PII, or stack traces. |
+| Observability | Are correlation ID, type, and validation results logged without sensitive payloads? | Investigations are possible without creating data leaks. |
+| Testing | Have valid, malformed, oversized, unauthorized, binary, and replay cases been tested? | Evidence exists from lab/staging. |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao handshake thành công không có nghĩa các WebSocket message sau đó đều đáng tin?
-2. Frame khác message ở tầng giao thức như thế nào?
-3. Vì sao cần message envelope có type, version và request ID?
-4. Schema validation khác semantic validation và authorization ra sao?
-5. Vì sao server phải giới hạn message size trước khi parse JSON?
-6. Browser WebSocket API biểu diễn text và binary message như thế nào?
-7. Vì sao additionalProperties: false hữu ích với message nhạy cảm?
-8. Vì sao JSON schema hợp lệ không ngăn XSS khi render nội dung?
-9. Close code 1003, 1007, 1008 và 1009 thường dùng trong tình huống nào?
-10. Làm thế nào kết hợp authentication, authorization, rate limit và idempotency để xử lý message an toàn?
+1. Why does a successful handshake not mean subsequent WebSocket messages are trustworthy?
+2. How does a frame differ from a message at the protocol layer?
+3. Why is a message envelope with type, version, and request ID needed?
+4. How does schema validation differ from semantic validation and authorization?
+5. Why must the server cap message size before parsing JSON?
+6. How does the browser WebSocket API represent text and binary messages?
+7. Why is `additionalProperties: false` useful for sensitive messages?
+8. Why does a valid JSON schema not prevent XSS when rendering content?
+9. In what situations are close codes 1003, 1007, 1008, and 1009 typically used?
+10. How do authentication, authorization, rate limiting, and idempotency combine to process messages safely?
 
-**Tiêu chí hoàn thành:** người học có thể định nghĩa message contract, kiểm tra text/JSON/binary, giới hạn payload và chi phí xử lý, xác minh schema/ngữ nghĩa/quyền ở server, xử lý lỗi đúng cách, tránh XSS khi render và kiểm chứng các trường hợp hợp lệ, sai cấu trúc, quá lớn, sai quyền và replay trong môi trường lab.
+**Completion criteria:** learners can define a message contract, validate text/JSON/binary payloads, limit payload size and processing cost, verify schema/semantics/permissions on the server, handle errors properly, prevent XSS during rendering, and verify valid, malformed, oversized, unauthorized, and replay cases in a lab environment.

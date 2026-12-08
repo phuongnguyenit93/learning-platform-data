@@ -1,105 +1,105 @@
-# Tiêu chí hoàn tất quy trình nghiệp vụ (Workflow completion criteria)
+# Workflow completion criteria
 
-Một quy trình có nhiều bước chỉ an toàn khi hệ thống chứng minh được kết quả nghiệp vụ cuối cùng đã đạt. Việc người dùng đi tới màn hình cuối, nhận HTTP thành công hoặc nhìn thấy mọi ô đã được đánh dấu không đủ để kết luận quy trình hoàn tất.
+A multi-step workflow is only secure when the system proves that the final business outcome has been achieved. Reaching the final screen, receiving an HTTP success status, or seeing all checkboxes marked is not enough to conclude that the workflow is complete.
 
-Trong bảo mật logic nghiệp vụ, kẻ lạm dụng có thể gọi thẳng lệnh hoàn tất, bỏ qua bước phê duyệt, thay đổi nội dung sau khi được duyệt, dùng bằng chứng của giao dịch khác hoặc gửi lại một kết quả cũ. Nếu tiêu chí hoàn tất chỉ là một cờ do client gửi hoặc một phép đếm thiếu ngữ cảnh, toàn bộ quy trình có thể bị vượt qua dù từng API riêng lẻ đều yêu cầu đăng nhập.
+In business logic security, an abuser can call the completion command directly, skip an approval step, alter content after approval, reuse evidence from another transaction, or replay an old result. If the completion criterion is merely a client-sent flag or a contextless counter, the entire workflow can be bypassed even when every individual API requires authentication.
 
-Bài học thuộc chủ đề **Workflow Security**, tập trung vào cách định nghĩa, thực thi và kiểm thử điều kiện hoàn tất. Ví dụ xuyên suốt là quy trình mua và kích hoạt một gói dịch vụ doanh nghiệp, có báo giá, phê duyệt khi cần, xác nhận thanh toán và cấp quyền sử dụng.
+This lesson belongs to the **Workflow Security** topic and focuses on how to define, enforce, and test completion conditions. The running example is a workflow to purchase and activate an enterprise service plan, involving a quote, approval when required, payment confirmation, and entitlement activation.
 
-## 1. Hoàn tất phải có ý nghĩa nghiệp vụ cụ thể
+## 1. Completion must have concrete business meaning
 
-Trước khi viết điều kiện `if`, cần trả lời: sau khi quy trình được đánh dấu hoàn tất, tổ chức cam kết điều gì đã xảy ra?
+Before writing an `if` condition, answer: once the workflow is marked completed, what does the organization commit has happened?
 
-Trong ví dụ này, `COMPLETED` có nghĩa là:
+In this example, `COMPLETED` means:
 
-- Nội dung mua đã được chốt bằng dữ liệu và giá do máy chủ xác định.
-- Các quyết định phê duyệt bắt buộc đã hợp lệ với đúng phiên bản nội dung đó.
-- Khoản thanh toán cần thiết đã được xác nhận ở mức mà nghiệp vụ yêu cầu.
-- Quyền sử dụng đúng gói đã thực sự được kích hoạt cho đúng khách hàng.
-- Không còn lỗi, yêu cầu hủy hoặc kết quả chưa rõ nào có tác dụng ngăn việc chốt quy trình.
+- The purchase content has been finalized using server-determined data and pricing.
+- Mandatory approval decisions are valid for that exact content revision.
+- The required payment has been confirmed at the level demanded by the business.
+- Usage entitlement for the exact plan has actually been activated for the right customer.
+- No error, cancellation request, or unknown outcome remains that blocks finalizing the workflow.
 
-Gửi email thông báo là công việc theo sau, không phải tiêu chí hoàn tất của ví dụ. Nếu một nghiệp vụ khác coi việc giao thông báo có xác nhận là bắt buộc, tiêu chí của nghiệp vụ đó phải thể hiện rõ.
+Sending a notification email is follow-up work, not a completion criterion in this example. If another business domain considers confirmed notification delivery mandatory, its criteria must state that explicitly.
 
-### 1.1. Phân biệt các dấu mốc thường bị nhầm
+### 1.1. Distinguishing commonly confused milestones
 
-| Dấu mốc | Điều đã biết | Điều chưa được bảo đảm |
+| Milestone | What is known | What is not yet guaranteed |
 |---|---|---|
-| Request hợp lệ | Đã nhận đầu vào đúng cấu trúc | Quy tắc nghiệp vụ đã được đáp ứng |
-| HTTP trả về thành công | Endpoint đã xử lý theo hợp đồng của nó | Tất cả công việc bất đồng bộ đã xong |
-| Lệnh được đưa vào hàng đợi | Có yêu cầu chờ xử lý | Dịch vụ đích đã thực hiện thành công |
-| Các bước đã được khởi chạy | Có các lần thực thi | Các kết quả bắt buộc đã đạt |
-| Người dùng mở trang “thành công” | Trình duyệt đã điều hướng tới trang | Thanh toán hoặc cấp quyền đã được xác nhận |
-| Quy trình `COMPLETED` | Tất cả tiêu chí cuối đã được kiểm chứng | Mọi hoạt động tương lai như hoàn tiền hay gia hạn đều đã xong |
+| Valid request | Input received in valid structure | Business rules have been satisfied |
+| HTTP returned success | Endpoint handled the call per its contract | All asynchronous work has finished |
+| Command enqueued | There is a request waiting to be processed | Target service has executed successfully |
+| Steps have been started | Execution attempts exist | Mandatory results have been achieved |
+| User opens the "success" page | Browser navigated to the page | Payment or provisioning has been confirmed |
+| Workflow `COMPLETED` | All final criteria have been verified | All future lifecycle actions such as refund or renewal are done |
 
-Nếu API chỉ tiếp nhận yêu cầu, nên trả trạng thái phản ánh việc đã tiếp nhận hoặc đang xử lý. Không dùng một nhãn “thành công” chung cho cả tiếp nhận lệnh và hoàn tất nghiệp vụ.
+If an API only accepts a request, it should return a status reflecting acceptance or in-progress state. Do not use a generic "success" label for both command acceptance and business completion.
 
-### 1.2. Xác định ranh giới kết quả
+### 1.2. Defining outcome boundaries
 
-Với một đơn hàng vật lý, “đặt hàng hoàn tất” có thể chỉ bao gồm xác nhận đơn và thu tiền, còn giao hàng là quy trình khác. Với dịch vụ số trong bài này, kích hoạt quyền sử dụng nằm trong chính tiêu chí hoàn tất.
+For a physical order, "order placement complete" may only include order confirmation and payment capture, while shipping is a separate workflow. For the digital service in this lesson, activating entitlement lies within the completion criteria itself.
 
-Không có danh sách bước bắt buộc giống nhau cho mọi hệ thống. Điều quan trọng là hợp đồng kết quả phải được ghi rõ và tương ứng với các tác dụng nghiệp vụ mà ứng dụng công bố.
+There is no identical list of mandatory steps for all systems. What matters is that the outcome contract is explicitly documented and matches the business effects the application asserts.
 
-## 2. Viết tiêu chí thành bất biến có thể kiểm chứng
+## 2. Express criteria as verifiable invariants
 
-Gọi:
+Let:
 
-- `W`: một lần chạy quy trình cụ thể.
-- `r`: phiên bản nội dung nghiệp vụ đang được chốt.
-- `p`: phiên bản chính sách áp dụng.
-- `e`: thế hệ thực thi, dùng để phân biệt một lần chạy với các lần chạy lại.
-- `R(W, r, p)`: tập yêu cầu bắt buộc do máy chủ suy ra từ nội dung và chính sách.
-- `T`: thời điểm quyết định hoàn tất.
+- `W`: a specific workflow run.
+- `r`: the business content revision being finalized.
+- `p`: the applicable policy version.
+- `e`: the execution epoch, used to distinguish one run from restarts.
+- `R(W, r, p)`: the set of mandatory requirements derived by the server from content and policy.
+- `T`: the time of the completion decision.
 
-Một cách mô tả điều kiện:
+One way to express the condition:
 
 ```text
-Complete(W, r, p, e, T) khi và chỉ khi:
+Complete(W, r, p, e, T) if and only if:
 
-    W đang ở trạng thái cho phép chốt
-    AND người hoặc dịch vụ chốt có thẩm quyền
-    AND nội dung, chính sách và thế hệ thực thi vẫn khớp
-    AND tập yêu cầu bắt buộc đã được xác định hợp lệ
-    AND mọi yêu cầu bắt buộc đều có bằng chứng chấp nhận được
-    AND các điều kiện tổng hợp giữa các bước đều đúng
-    AND không còn vấn đề có tác dụng chặn hoàn tất
-    AND quyết định chốt được ghi nhận nhất quán với dữ liệu đã kiểm tra
+    W is in a state that allows finalization
+    AND the finalizing actor or service has authority
+    AND content, policy, and execution epoch still match
+    AND the set of mandatory requirements has been validly determined
+    AND every mandatory requirement has acceptable evidence
+    AND aggregate cross-step conditions all hold
+    AND no issue remains that blocks completion
+    AND the finalization decision is recorded consistently with the checked data
 ```
 
-Điều kiện “mọi yêu cầu” cần xét theo ngữ nghĩa, không chỉ theo số lượng bản ghi. Hai bằng chứng cho cùng một bước không thay thế được bằng chứng của một bước bắt buộc khác.
+The "every requirement" condition must be evaluated semantically, not merely by row count. Two pieces of evidence for the same step cannot substitute for missing evidence of another mandatory step.
 
-Tương tự, “thành công” của một bước chỉ có giá trị khi gắn với đúng đối tượng, đúng nội dung, đúng nguồn và đúng lần thực thi. Một bản ghi có `status=SUCCESS` nhưng thuộc đơn hàng khác không giúp quy trình hiện tại hoàn tất.
+Similarly, a step's "success" only has value when bound to the exact object, content, source, and execution run. A record with `status=SUCCESS` belonging to another order does not help complete the current workflow.
 
-### 2.1. Điều kiện tổng hợp giữa các bước
+### 2.1. Aggregate conditions across steps
 
-Một số quy tắc không thuộc riêng bước nào:
+Some rules do not belong to any single step alone:
 
-- Tổng số tiền được ghi nhận phải đáp ứng số tiền cần thu theo chính sách và đúng tiền tệ.
-- Người thụ hưởng và đối tượng được cấp quyền phải trùng với nội dung đã được chốt.
-- Các phê duyệt phải có đủ số người độc lập, đúng cấp thẩm quyền và không vi phạm quy tắc người tạo không tự duyệt.
-- Không được dùng cùng một giao dịch thanh toán để hoàn tất hai đơn khác nhau nếu nghiệp vụ không cho phép phân bổ như vậy.
-- Gói đã được cấp phải đúng mã sản phẩm, phạm vi và thời hạn được mua.
+- Total recorded amount must cover the collectible amount per policy and in the right currency.
+- The beneficiary and entitlement recipient must match the finalized content.
+- Approvals must involve enough independent actors with appropriate authority limits and without violating creator-cannot-self-approve rules.
+- The same payment transaction must not be used to complete two different orders unless the business explicitly permits such allocation.
+- The granted package must match the purchased product code, scope, and duration.
 
-Tất cả bước riêng lẻ có nhãn thành công vẫn có thể tạo ra kết quả tổng hợp sai. Vì vậy, bước chốt cần kiểm tra cả mối liên hệ giữa các bằng chứng.
+All individual steps having a success label can still produce a wrong aggregate outcome. Therefore, the finalization step must also verify relationships across pieces of evidence.
 
-## 3. Xác định các bước bắt buộc từ nguồn đáng tin cậy
+## 3. Determine mandatory steps from trustworthy sources
 
-Tập yêu cầu phải do máy chủ xác định theo dữ liệu nghiệp vụ và chính sách. Client có thể gửi lựa chọn hợp lệ như gói muốn mua, nhưng không được tự quyết định rằng thanh toán hoặc phê duyệt là không cần thiết.
+The requirement set must be determined by the server based on business data and policy. The client may send valid choices such as the desired package, but must not decide on its own that payment or approval is unnecessary.
 
-Ví dụ chính sách:
+Policy example:
 
-| Yêu cầu | Khi nào bắt buộc? | Bằng chứng được chấp nhận |
+| Requirement | When mandatory? | Acceptable evidence |
 |---|---|---|
-| Xác nhận nội dung và giá | Mọi lần mua | Báo giá đã chốt, còn đáp ứng quy tắc hiệu lực, đúng nội dung |
-| Phê duyệt | Khi giá trị hoặc loại gói đạt điều kiện chính sách | Tập quyết định đáp ứng hạn mức, số người và phân tách trách nhiệm |
-| Xác nhận thanh toán | Khi số tiền phải thu lớn hơn không | Kết quả thu tiền đã xác minh và đối soát theo yêu cầu nghiệp vụ |
-| Kích hoạt quyền sử dụng | Mọi lần mua trong ví dụ | Xác nhận hệ thống cấp quyền đã kích hoạt đúng entitlement |
-| Email thông báo | Công việc bổ sung | Không chặn hoàn tất trong hợp đồng ví dụ |
+| Confirm content and pricing | Every purchase | Finalized quote still satisfying validity rules for exact content |
+| Approval | When value or package type meets policy condition | Decision set meeting limit, signer count, and separation of duties |
+| Payment confirmation | When amount due is greater than zero | Verified payment result reconciled per business requirements |
+| Entitlement activation | Every purchase in example | Confirmation that provisioning system activated the right entitlement |
+| Notification email | Follow-up work | Does not block completion under example contract |
 
-Một gói dùng thử có số tiền bằng không có thể không cần thanh toán. Tuy nhiên, số tiền bằng không phải được máy chủ xác định từ chính sách hợp lệ. Giá trị `total=0` do client gửi không đủ để loại bỏ bước thu tiền.
+A trial package with zero amount may not require payment. However, the zero amount must be determined by the server from valid policy. A client-sent `total=0` value is insufficient to eliminate the payment collection step.
 
-### 3.1. Không dùng cờ đầu vào để miễn bước
+### 3.1. Do not use input flags to exempt steps
 
-Đầu vào sau là dấu hiệu thiết kế nguy hiểm nếu được dùng trực tiếp:
+The following input is a dangerous design smell if used directly:
 
 ```json
 {
@@ -110,68 +110,68 @@ Một gói dùng thử có số tiền bằng không có thể không cần than
 }
 ```
 
-Các cờ này chỉ là lời khai của người gọi. Handler cần tải nội dung quy trình và tính kế hoạch thực thi có thẩm quyền.
+These flags are merely caller assertions. The handler must load the workflow content and compute the authoritative execution plan.
 
-Nếu người dùng được phép chọn một chế độ mua khác, máy chủ phải kiểm tra điều kiện để dùng chế độ đó. Ví dụ, chế độ “thanh toán theo hợp đồng công nợ” cần có hợp đồng đang áp dụng và quyền tương ứng; không phải chỉ đổi tên phương thức thanh toán.
+If the user is allowed to choose another purchase mode, the server must verify eligibility for that mode. For example, "invoice billing under credit contract" requires an active contract and corresponding authorization; it cannot be triggered merely by changing the payment method name.
 
-### 3.2. Phiên bản chính sách
+### 3.2. Policy versioning
 
-Một quy trình chạy lâu có thể bắt đầu dưới chính sách `p1`, trong khi hệ thống đã chuyển sang `p2`. Phải xác định cách áp dụng:
+A long-running workflow may start under policy `p1` while the system has transitioned to `p2`. How policy applies must be defined:
 
-- Giữ chính sách đã chốt lúc bắt đầu nếu nghiệp vụ cho phép và ghi lại phiên bản đó.
-- Đánh giá lại theo chính sách mới tại một mốc cụ thể nếu có yêu cầu bắt buộc.
-- Chuyển quy trình sang trạng thái cần xem xét khi thay đổi chính sách làm bằng chứng cũ không còn đủ.
+- Retain the policy locked at start if business rules allow it, and record that version.
+- Re-evaluate under the new policy at a specific milestone if required.
+- Transition the workflow to a review-needed state when policy changes make old evidence insufficient.
 
-Không lấy tập bước từ chính sách cũ rồi kiểm tra hạn mức theo chính sách mới một cách tình cờ. Dữ liệu và phiên bản chính sách phải tạo thành một quyết định có thể giải thích được.
+Do not take the step set from the old policy and accidentally check limits under the new policy. Data and policy version must form an explainable decision.
 
-## 4. Phân biệt thành công, miễn bước và chưa có kết quả
+## 4. Distinguish success, exemption, and unknown outcomes
 
-Một mô hình trạng thái bước có thể gồm:
+A step state model may include:
 
-| Trạng thái bước | Ý nghĩa | Có mặc nhiên thỏa yêu cầu bắt buộc không? |
+| Step state | Meaning | Automatically satisfies mandatory requirement? |
 |---|---|---|
-| `PENDING` | Chưa thực hiện hoặc chưa có kết quả | Không |
-| `RUNNING` | Đang thực thi | Không |
-| `SUCCEEDED` | Đã đạt kết quả bước theo hợp đồng | Chỉ khi bằng chứng hợp lệ và khớp ngữ cảnh |
-| `FAILED` | Lần thực thi thất bại | Không; chỉ có kết quả thay thế hợp lệ mới có thể đáp ứng yêu cầu |
-| `UNKNOWN` | Chưa biết hệ thống ngoài đã thực hiện hay chưa | Không đối với kết quả bắt buộc cần xác nhận |
-| `CANCELLED` | Đã bị hủy | Không |
-| `EXEMPTED` | Được miễn theo một quyết định hoặc quy tắc có thẩm quyền | Chỉ khi chính sách cho phép loại miễn đó |
+| `PENDING` | Not yet executed or no result yet | No |
+| `RUNNING` | Executing | No |
+| `SUCCEEDED` | Achieved step outcome per contract | Only when evidence is valid and matches context |
+| `FAILED` | Execution attempt failed | No; only a valid replacement outcome can satisfy the requirement |
+| `UNKNOWN` | Unknown whether external system executed | No for mandatory confirmed outcomes |
+| `CANCELLED` | Cancelled | No |
+| `EXEMPTED` | Exempted by an authoritative decision or rule | Only when policy permits that exemption type |
 
-Không nên để `SKIPPED` mang đồng thời nghĩa “không cần thực hiện”, “người dùng bỏ qua”, “lỗi nên bỏ qua” và “quản trị viên đã miễn”. Các trường hợp này có giá trị chứng minh khác nhau.
+Do not let `SKIPPED` simultaneously mean "not needed," "user skipped," "error so skipped," and "admin exempted." These cases carry different evidentiary weight.
 
-### 4.1. Miễn bước cũng cần bằng chứng
+### 4.1. Step exemptions also need evidence
 
-Một quyết định miễn nên xác định được:
+An exemption decision should identify:
 
-- Bước hoặc yêu cầu được miễn.
-- Quy tắc hoặc thẩm quyền cho phép miễn.
-- Đúng đối tượng và phiên bản nội dung.
-- Phạm vi, thời hạn nếu có và lý do áp dụng.
-- Người hoặc dịch vụ ra quyết định, cùng dấu vết kiểm toán.
+- The exempted step or requirement.
+- The rule or authority permitting the exemption.
+- The exact object and content revision.
+- Scope, expiration if any, and applied reason.
+- The deciding person or service, along with an audit trail.
 
-Nếu chính sách không cho phép miễn thanh toán trong trường hợp hiện tại, một bản ghi `EXEMPTED` không làm thanh toán trở thành hợp lệ. Kiểm tra loại trạng thái phải đi cùng kiểm tra căn cứ của nó.
+If policy does not permit payment exemption in the current case, an `EXEMPTED` record does not make payment valid. Checking the status type must go together with checking its basis.
 
-### 4.2. Tránh bẫy tập rỗng và phép đếm
+### 4.2. Avoid empty-set and counting traps
 
-Đoạn mã sau có thể cho kết quả đúng dù không có bước nào:
+The following code can return true even when there are no steps:
 
 ```java
 boolean completed = steps.stream()
         .allMatch(step -> step.status() == SUCCEEDED);
 ```
 
-Với tập rỗng, `allMatch` trả về `true`. Nếu cấu hình bước bị thiếu hoặc truy vấn sai tenant trả về tập rỗng, quy trình có thể bị đánh dấu hoàn tất.
+On an empty collection, `allMatch` returns `true`. If step configuration is missing or a wrong-tenant query returns an empty set, the workflow may be marked completed.
 
-Cần xác nhận kế hoạch hợp lệ và sự hiện diện của từng yêu cầu bắt buộc. Với nghiệp vụ cho phép quy trình không có bước, đó phải là một trường hợp được định nghĩa rõ bằng chính sách, không phải hệ quả ngẫu nhiên của tập rỗng.
+Confirm a valid plan and the presence of each mandatory requirement. In domains allowing a zero-step workflow, that must be an explicitly policy-defined case, not an accidental side effect of an empty set.
 
-Tương tự, điều kiện `successfulRows == requiredCount` không chứng minh đã đủ các bước khác nhau. Nên đối chiếu theo định danh yêu cầu và các thuộc tính cần thiết.
+Similarly, `successfulRows == requiredCount` does not prove all distinct steps are present. Match by requirement identifier and required attributes.
 
-## 5. Thiết kế bằng chứng hoàn tất
+## 5. Designing completion evidence
 
-Bằng chứng là dữ liệu có thể dùng để kiểm chứng một kết quả, không chỉ là một cờ trạng thái. Ví dụ, bằng chứng thanh toán cần phân biệt với việc đã gửi một yêu cầu thu tiền.
+Evidence is data that can verify an outcome, not merely a status flag. For example, payment evidence must be distinguished from merely having sent a charge request.
 
-Một cấu trúc tham chiếu có thể gồm:
+A reference structure may include:
 
 ```text
 Evidence:
@@ -185,115 +185,115 @@ Evidence:
     sourceOperationId
     outcome
     verifiedAt
-    các thuộc tính nghiệp vụ cần đối chiếu
+    business attributes needed for reconciliation
 ```
 
-Không phải bằng chứng nào cũng có cùng trường hoặc thời hạn. Báo giá có thể cần còn hiệu lực tại mốc chấp nhận mua; bằng chứng giao dịch đã ghi nhận lại có vòng đời khác. Cần xác định mốc hiệu lực theo ý nghĩa từng loại bằng chứng thay vì áp một thời gian hết hạn chung cho tất cả.
+Not all evidence has the same fields or lifetime. A quote may need to remain valid at purchase acceptance; recorded transaction evidence has a different lifecycle. Validity milestones should be defined according to the semantics of each evidence type rather than applying one uniform expiration to all.
 
-### 5.1. Các ràng buộc phải kiểm tra
+### 5.1. Constraints to verify
 
-| Ràng buộc | Câu hỏi cần trả lời |
+| Constraint | Question to answer |
 |---|---|
-| Phạm vi | Bằng chứng có thuộc đúng tenant và đúng workflow không? |
-| Nội dung | Nó chứng minh kết quả cho đúng phiên bản giá, sản phẩm và người nhận không? |
-| Lần thực thi | Nó thuộc thế hệ hiện tại hay một lần chạy đã bị hủy? |
-| Nguồn | Kết quả đến từ thành phần có thẩm quyền và đã được xác minh chưa? |
-| Tính duy nhất | Bằng chứng này có bị sử dụng trái phép cho đối tượng khác không? |
-| Ngữ nghĩa | `accepted`, `authorized`, `captured` hoặc `active` có đáp ứng đúng hợp đồng kết quả không? |
-| Hiệu lực | Kết quả có còn đủ giá trị tại mốc kiểm tra được chính sách quy định không? |
+| Scope | Does the evidence belong to the right tenant and right workflow? |
+| Content | Does it prove the outcome for the right price revision, product, and recipient? |
+| Execution run | Does it belong to the current epoch or a cancelled run? |
+| Source | Did the outcome come from an authoritative component and get verified? |
+| Uniqueness | Is this evidence being improperly reused for another object? |
+| Semantics | Does `accepted`, `authorized`, `captured`, or `active` match the outcome contract? |
+| Validity | Is the result still valid at the policy-specified check milestone? |
 
-Ví dụ, một kết quả chỉ xác nhận đã giữ hạn mức thanh toán không tự chứng minh tiền đã được thu nếu tiêu chí yêu cầu thu tiền. Tên trạng thái cụ thể phụ thuộc hệ thống thanh toán; ứng dụng phải ánh xạ chúng vào nghĩa nghiệp vụ đã chọn.
+For example, a result confirming payment authorization hold does not itself prove funds were captured if the criterion requires capture. Specific status names depend on the payment system; the application must map them into its chosen business semantics.
 
-### 5.2. Callback và trang chuyển hướng
+### 5.2. Callbacks and browser redirect pages
 
-Trang chuyển hướng về trình duyệt không phải nguồn xác nhận đáng tin cậy cho một khoản thanh toán. Client có thể tự mở URL hoặc phát lại tham số.
+A browser redirect page is not a trustworthy confirmation source for a payment. The client can open the URL directly or replay parameters.
 
-Kết quả từ dịch vụ ngoài cần được xử lý qua kênh đã xác minh theo hợp đồng tích hợp. Sau bước xác minh nguồn, vẫn phải đối chiếu đúng giao dịch, merchant hoặc tài khoản liên quan, số tiền, tiền tệ, người nhận và đối tượng nghiệp vụ.
+Results from external services must be processed through a verified channel per the integration contract. After source verification, you must still reconcile the right transaction, merchant or associated account, amount, currency, recipient, and business object.
 
-Xác minh nguồn trả lời câu hỏi “ai gửi thông báo”; đối chiếu nghiệp vụ trả lời câu hỏi “thông báo này chứng minh điều gì cho quy trình nào”. Cần cả hai.
+Source verification answers "who sent the notification"; business reconciliation answers "what does this notification prove for which workflow." Both are needed.
 
-## 6. Các nhánh song song và điều kiện tổng hợp
+## 6. Parallel branches and composite conditions
 
-Một quy trình có thể có nhiều nhánh chạy đồng thời:
+A workflow may have multiple branches running concurrently:
 
 ```mermaid
 flowchart TD
-    A[Chốt nội dung mua] --> B{Có cần phê duyệt?}
-    B -->|Có| C[Thu thập phê duyệt]
-    B -->|Không| D[Ghi căn cứ không cần phê duyệt]
-    C --> E[Xác nhận thanh toán theo chính sách]
+    A[Finalize purchase content] --> B{Approval required?}
+    B -->|Yes| C[Collect approval]
+    B -->|No| D[Record basis for no approval]
+    C --> E[Confirm payment per policy]
     D --> E
-    E --> F[Kích hoạt quyền sử dụng]
-    F --> G[Đánh giá tiêu chí hoàn tất]
-    G -->|Đủ bằng chứng| H[COMPLETED]
-    G -->|Thiếu hoặc không khớp| I[Chờ, từ chối chốt hoặc xử lý lỗi]
+    E --> F[Activate entitlement]
+    F --> G[Evaluate completion criteria]
+    G -->|Evidence sufficient| H[COMPLETED]
+    G -->|Missing or mismatch| I[Wait, reject finalization, or handle error]
 ```
 
-Sơ đồ chỉ minh họa một lựa chọn thứ tự. Nếu phê duyệt và một bước kiểm tra khác chạy song song, điểm ghép nhánh phải biết rõ cần tất cả nhánh hay một lựa chọn hợp lệ.
+The diagram only illustrates one ordering choice. If approval and another check run in parallel, the join point must know clearly whether all branches are required or any valid choice suffices.
 
-### 6.1. Ghép AND và lựa chọn OR
+### 6.1. AND joins and OR choices
 
-- **AND:** phải có mọi kết quả bắt buộc. Thành công thanh toán không thay thế được kích hoạt quyền.
-- **OR có điều kiện:** một trong các phương án được chính sách cho phép có thể đáp ứng yêu cầu. Ví dụ, trả trước hoặc hợp đồng công nợ hợp lệ.
-- **Quorum:** cần đủ số chủ thể độc lập đáp ứng điều kiện, không chỉ đủ số bản ghi.
+- **AND:** every mandatory result must be present. Payment success does not replace entitlement activation.
+- **Conditional OR:** one of the policy-allowed alternatives can satisfy the requirement. For example, prepayment or a valid credit contract.
+- **Quorum:** enough independent actors must meet the criteria, not just enough records.
 
-Với yêu cầu hai người phê duyệt, hai request từ cùng một người hoặc hai event trùng không tạo thành hai quyết định độc lập. Cần kiểm tra danh tính người duyệt, cấp thẩm quyền, phạm vi, phiên bản nội dung và các ràng buộc về quan hệ giữa họ.
+Where two approvers are required, two requests from the same person or two duplicate events do not form two independent decisions. Verify approver identities, authority levels, scope, content revision, and relationship constraints between them.
 
-### 6.2. Cách chọn kết quả từ nhiều lần thử
+### 6.2. Selecting the outcome from multiple attempts
 
-Một bước có thể thất bại rồi retry thành công. Không nên yêu cầu mọi bản ghi lịch sử của bước đều thành công; cũng không nên chọn tùy tiện một kết quả thành công cũ.
+A step may fail and then succeed on retry. You should not require every historical record of the step to succeed; nor should you arbitrarily pick any old success record.
 
-Cần xác định kết quả có hiệu lực của bước theo định danh thao tác, thế hệ thực thi và quy tắc thay thế. Lịch sử các lần thử được giữ để điều tra, còn quyết định chốt chỉ dùng những bằng chứng có hiệu lực trong lần chạy hiện tại.
+Determine the effective outcome of a step by operation identifier, execution epoch, and superseding rules. Attempt history is kept for investigation, while the finalization decision uses only evidence valid in the current run.
 
-## 7. Chốt nội dung trước khi chốt quy trình
+## 7. Lock content before finalizing the workflow
 
-Nếu giá, sản phẩm hoặc người nhận thay đổi sau khi đã thu thập bằng chứng, bằng chứng cũ có thể không còn chứng minh đúng giao dịch hiện tại.
+If price, product, or recipient changes after evidence has been collected, old evidence may no longer prove the right transaction.
 
-Ví dụ:
+Example:
 
 ```text
-Nội dung revision 12:
-    gói BASIC, số tiền 100, khách hàng A
-    → được phê duyệt và thanh toán
+Content revision 12:
+    BASIC plan, amount 100, customer A
+    → approved and paid
 
-Nội dung bị sửa thành revision 13:
-    gói ENTERPRISE, số tiền 1.000, khách hàng B
-    → client yêu cầu hoàn tất bằng bằng chứng revision 12
+Content modified to revision 13:
+    ENTERPRISE plan, amount 1,000, customer B
+    → client requests completion using revision 12 evidence
 ```
 
-Máy chủ phải từ chối chốt revision 13 bằng bằng chứng không phù hợp. Không chỉ kiểm tra “đã có một phê duyệt” hoặc “đã có một giao dịch thanh toán”.
+The server must refuse to finalize revision 13 with mismatched evidence. Do not merely check "there was an approval" or "there was a payment transaction."
 
-Có thể đóng băng nội dung trong giai đoạn chốt, hoặc cho thay đổi nhưng tạo revision mới và đánh giá lại những yêu cầu chịu ảnh hưởng. Việc sửa một trường mô tả không liên quan và việc đổi người nhận quyền sử dụng có thể cần chính sách khác nhau.
+Content can be frozen during finalization, or changes can be allowed by creating a new revision and re-evaluating affected requirements. Editing an unrelated description field versus changing the entitlement recipient may require different policies.
 
-### 7.1. Ba loại phiên bản hữu ích
+### 7.1. Three useful version types
 
-| Giá trị | Mục đích |
+| Value | Purpose |
 |---|---|
-| `rowVersion` | Phát hiện các lần ghi cạnh tranh trên dữ liệu gốc |
-| `contentRevision` | Liên kết bằng chứng với nội dung nghiệp vụ cần xét |
-| `executionEpoch` | Loại bỏ kết quả muộn từ một lần chạy đã hủy hoặc đã bị thay thế |
+| `rowVersion` | Detect concurrent writes on the root record |
+| `contentRevision` | Bind evidence to the business content under review |
+| `executionEpoch` | Reject late outcomes from a cancelled or superseded run |
 
-Ba giá trị có thể được triển khai khác nhau tùy hệ thống, nhưng không nên đánh đồng mục đích. Tăng version khi cập nhật thời gian nhận callback không có nghĩa mọi bằng chứng nội dung cũ đều phải bị vô hiệu.
+The three values can be implemented differently depending on the system, but their purposes should not be conflated. Incrementing a version when updating callback receipt timestamp does not mean all old content evidence must be invalidated.
 
-Khi một lần chạy bị hủy hoặc được khởi động lại, callback cũ không được phép khôi phục quy trình. Nó có thể được lưu để đối soát, nhưng cần bị loại khỏi tập bằng chứng dùng để chốt lần chạy mới.
+When a run is cancelled or restarted, an old callback must not resurrect the workflow. It may be stored for reconciliation, but must be excluded from the evidence set used to finalize the new run.
 
-## 8. Chốt nhất quán trước cạnh tranh
+## 8. Consistent finalization under concurrency
 
-Giả sử một transaction đang kiểm tra đủ bằng chứng, trong khi transaction khác hủy quy trình hoặc thay đổi quyền lợi cần cấp. Nếu quyết định hoàn tất dựa trên một ảnh chụp không được bảo vệ, cả hai có thể cùng được ghi nhận theo cách mâu thuẫn.
+Suppose one transaction is checking sufficient evidence while another transaction cancels the workflow or alters the entitlement to be granted. If the completion decision relies on an unprotected snapshot, both may be recorded in conflicting ways.
 
-Một thiết kế có thể dùng hàng workflow làm điểm điều phối:
+A design can use the workflow row as the coordination point:
 
-1. Mọi thao tác thay đổi nội dung, trạng thái và bằng chứng có hiệu lực đều khóa cùng hàng gốc theo thứ tự đã quy định.
-2. Handler chốt tải nội dung và bằng chứng trong cùng transaction sau khi có khóa.
-3. Handler đánh giá tiêu chí trên tập dữ liệu nhất quán.
-4. Ghi trạng thái hoàn tất, bản ghi tổng kết, audit và sự kiện outbox trong cùng transaction.
-5. Chỉ công bố kết quả thành công sau khi commit.
+1. Every operation modifying content, state, and effective evidence locks the same root row in a defined order.
+2. The finalization handler loads content and evidence in the same transaction after acquiring the lock.
+3. The handler evaluates criteria on a consistent dataset.
+4. Write the completed state, summary record, audit, and outbox event in the same transaction.
+5. Only expose the success result after commit.
 
-Khóa riêng hàng workflow chỉ có tác dụng như trên nếu các đường ghi liên quan thực sự tuân thủ cùng giao thức. Nếu callback có thể sửa bằng chứng mà không phối hợp, việc handler chốt giữ khóa hàng gốc không tự ngăn được thay đổi đó.
+Locking the workflow row alone only has this effect if related write paths actually follow the same protocol. If a callback can modify evidence without coordinating, the finalization handler holding the root row lock will not prevent that change.
 
-### 8.1. Cập nhật có điều kiện
+### 8.1. Conditional updates
 
-Ngay cả khi đã khóa, câu lệnh ghi có thể củng cố các giả định:
+Even with locking, the write statement can reinforce assumptions:
 
 ```sql
 UPDATE workflow
@@ -310,32 +310,32 @@ WHERE tenant_id = :tenant_id
   AND policy_version = :policy_version;
 ```
 
-Các placeholder biểu diễn tham số bind. Handler phải kiểm tra đúng một hàng được cập nhật và rollback các bản ghi liên quan nếu không đạt.
+Placeholders represent bound parameters. The handler must verify that exactly one row was updated and roll back related records if not met.
 
-Câu lệnh này không tự chứng minh đã có đủ bằng chứng ở bảng con hoặc dịch vụ khác. Tính đúng đắn vẫn phụ thuộc việc kiểm tra và cơ chế phối hợp đã chọn.
+This statement does not by itself prove sufficient evidence exists in child tables or other services. Correctness still depends on the checks and chosen coordination mechanism.
 
-### 8.2. Không gọi dịch vụ ngoài trong khi giả định có transaction toàn cục
+### 8.2. Do not call external services while assuming a global transaction
 
-Transaction cơ sở dữ liệu cục bộ không tự bao phủ hệ thống thanh toán và hệ thống cấp quyền. Không thể gọi hai API bên ngoài rồi kỳ vọng rollback cơ sở dữ liệu sẽ thu hồi mọi tác dụng đã xảy ra.
+A local database transaction does not automatically span the payment system and the entitlement system. You cannot call two external APIs and expect a database rollback to undo every effect that occurred.
 
-Có thể dùng trạng thái `COMPLETING` để điều phối công việc cuối:
+A `COMPLETING` state can be used to coordinate final work:
 
 ```text
 RUNNING
     → COMPLETING
-    → gửi lệnh cấp quyền qua cơ chế giao nhận bền vững
-    → nhận và xác minh kết quả kích hoạt
-    → đánh giá lại điều kiện
+    → send entitlement command via durable delivery
+    → receive and verify activation result
+    → re-evaluate criteria
     → COMPLETED
 ```
 
-Việc đã ghi outbox gửi lệnh kích hoạt chứng minh ý định giao việc đã được lưu. Nó chưa chứng minh quyền sử dụng đã hoạt động. Trong hợp đồng của ví dụ, phải chờ xác nhận kết quả kích hoạt trước khi chốt.
+Recording an outbox entry to send the activation command proves the intent to dispatch work was saved. It does not yet prove the entitlement is active. In the example contract, activation confirmation must be awaited before finalization.
 
-Nếu một phần đã thành công nhưng phần còn lại thất bại, quy trình cần retry, đối soát hoặc bù trừ theo chính sách. Không đổi nhãn thành hoàn tất chỉ để tránh một trạng thái đang xử lý kéo dài.
+If one part succeeded while the rest failed, the workflow must retry, reconcile, or compensate per policy. Do not change the label to completed just to avoid a prolonged in-progress state.
 
-## 9. Ví dụ Java: đánh giá tiêu chí bằng kế hoạch và bằng chứng
+## 9. Java example: evaluating criteria with plan and evidence
 
-Đoạn mã sau là mã giả theo cú pháp Java, tập trung vào thứ tự kiểm tra. Các kiểu dữ liệu và cổng kiểm chứng được mô tả bằng hợp đồng, không phải một ứng dụng có thể chạy độc lập.
+The snippet below is pseudocode in Java syntax focusing on the order of checks. Data types and verification ports are described by contract, not as a standalone runnable application.
 
 ```java
 CompletionManifest evaluateCompletion(
@@ -354,7 +354,7 @@ CompletionManifest evaluateCompletion(
         throw new CompletionRejected("COMPLETION_CONTEXT_MISMATCH");
     }
 
-    // Kế hoạch được dựng bởi máy chủ; không lấy danh sách bước từ client.
+    // Plan is built by the server; do not take step lists from the client.
     if (!plan.isValid() || plan.requiredSteps().isEmpty()) {
         throw new CompletionRejected("INVALID_COMPLETION_PLAN");
     }
@@ -372,7 +372,7 @@ CompletionManifest evaluateCompletion(
         acceptedEvidence.put(requiredStep, evidence.id());
     }
 
-    // Đối soát tiền, người nhận, quorum và quan hệ giữa các bằng chứng.
+    // Reconcile amounts, recipients, quorum, and cross-evidence relationships.
     aggregateRules.requireSatisfied(workflow, plan, acceptedEvidence);
 
     if (workflow.hasBlockingIssue()) {
@@ -384,19 +384,19 @@ CompletionManifest evaluateCompletion(
 }
 ```
 
-Hợp đồng của các thành phần:
+Component contracts:
 
-- `CompletionPlan` được máy chủ dựng từ nội dung và chính sách có thẩm quyền. `isValid()` phải phát hiện thiếu yêu cầu bắt buộc hoặc cấu hình mâu thuẫn; không chỉ kiểm tra danh sách khác rỗng.
-- `effectiveEvidence` chọn bằng chứng có hiệu lực theo quy tắc lần thử và thế hệ thực thi, không chọn một hàng thành công bất kỳ trong lịch sử.
-- `evidenceVerifier` kiểm tra nguồn, ràng buộc tenant, workflow, bước, nội dung, thế hệ, kết quả và hiệu lực theo từng loại bằng chứng.
-- Với `EXEMPTED`, verifier kiểm tra cả căn cứ cho phép miễn; với `SUCCEEDED`, nó kiểm tra kết quả có đúng nghĩa mà yêu cầu cần hay không.
-- `aggregateRules` kiểm tra những quan hệ không thể suy ra từ một bằng chứng riêng lẻ.
-- `hasBlockingIssue` phản ánh các vấn đề thực sự chặn chốt trong mô hình dữ liệu nhất quán; không phải một cờ do request gửi.
-- `CompletionManifest` lưu tham chiếu kết quả đánh giá; tạo manifest chưa có nghĩa transaction đã commit.
+- `CompletionPlan` is built by the server from authoritative content and policy. `isValid()` must detect missing mandatory requirements or conflicting configuration, not merely check for a non-empty list.
+- `effectiveEvidence` selects valid evidence according to attempt and execution epoch rules, not an arbitrary successful row from history.
+- `evidenceVerifier` checks source, tenant binding, workflow, step, content, epoch, outcome, and validity per evidence type.
+- For `EXEMPTED`, the verifier also checks the basis permitting exemption; for `SUCCEEDED`, it verifies the outcome carries the exact semantics the requirement demands.
+- `aggregateRules` checks relationships that cannot be inferred from a single piece of evidence alone.
+- `hasBlockingIssue` reflects issues that actually block finalization in the consistent data model, not a flag sent by the request.
+- `CompletionManifest` stores references to the evaluation outcome; creating the manifest does not mean the transaction has committed.
 
-Trong ví dụ này, kế hoạch bắt buộc có ít nhất một bước nên tập rỗng bị từ chối. Nếu nghiệp vụ cho phép một loại quy trình không có bước, cần một nhánh chính sách riêng mô tả lý do và kết quả tương ứng.
+In this example, the plan requires at least one step, so an empty set is rejected. If a domain allows a step-free workflow type, it needs a dedicated policy branch describing the corresponding reason and outcome.
 
-### 9.1. Handler chốt cuối
+### 9.1. Finalization handler
 
 ```java
 CompletionResult finalizeWorkflow(
@@ -420,7 +420,7 @@ CompletionResult finalizeWorkflow(
 
         workflow.requireRowVersion(command.expectedRowVersion());
 
-        // Cùng transaction và cùng giao thức khóa của các đường ghi.
+        // Same transaction and same locking protocol as write paths.
         WorkflowSnapshot snapshot = snapshotLoader.load(workflow);
         CompletionPlan plan = planner.requiredFor(snapshot);
         CompletionManifest manifest = evaluateCompletion(
@@ -446,86 +446,86 @@ CompletionResult finalizeWorkflow(
 }
 ```
 
-Đây là handler của bước chốt sau khi đã có các kết quả bên ngoài cần thiết. Nó không gửi lệnh thu tiền hoặc cấp quyền ngay trong transaction này.
+This is the handler for the finalization step after the required external results are present. It does not send charge or provisioning commands directly inside this transaction.
 
-Các yêu cầu triển khai cần giữ:
+Implementation requirements to maintain:
 
-- Kiểm tra quyền đối tượng trước khi trả kết quả replay hoặc tiết lộ tiến độ.
-- `transactions.required` chỉ trả kết quả sau khi commit; lỗi kiểm tra hoặc lỗi ghi phải rollback những thay đổi của transaction.
-- Tải snapshot và ghi kết quả dùng cùng cơ chế nhất quán. Dữ liệu quyền hoặc chính sách thay đổi đồng thời cũng cần quy tắc hiệu lực rõ ràng.
-- `commandLog` có ràng buộc duy nhất cho scope của khóa và từ chối cùng khóa nhưng fingerprint khác.
-- Kết quả hoàn tất, audit thành công, outbox và kết quả idempotency được ghi trong cùng transaction cục bộ của thiết kế này.
-- Bằng chứng đầu vào không được tạo bằng cách chép các cờ `verified=true` hay `success=true` từ client.
+- Verify object-level permissions before returning a replay result or revealing progress.
+- `transactions.required` only returns the result after commit; validation or write errors must roll back transaction changes.
+- Loading the snapshot and writing the result use the same consistency mechanism. Concurrently changing permissions or policies also require clear validity rules.
+- `commandLog` has a unique constraint for the key scope and rejects the same key with a different fingerprint.
+- Completion result, success audit, outbox, and idempotency result are written in the same local transaction in this design.
+- Input evidence must not be created by copying `verified=true` or `success=true` flags from the client.
 
-## 10. Hoàn tất đúng một lần ở cấp nghiệp vụ
+## 10. Completing exactly once at the business level
 
-Idempotency key giúp xử lý bản phát lại của cùng một lệnh. Nó không đủ để ngăn cùng một workflow bị chốt hai lần khi hai request dùng hai khóa khác nhau.
+An idempotency key handles replays of the same command. It is insufficient to prevent the same workflow from being finalized twice when two requests use different keys.
 
-Cần kết hợp:
+Combine:
 
-| Lớp kiểm soát | Trách nhiệm |
+| Control layer | Responsibility |
 |---|---|
-| Idempotency của lệnh | Nhận diện retry cùng scope và cùng nội dung |
-| Trạng thái và version của workflow | Chỉ cho phép lần chuyển hợp lệ từ trạng thái được chốt |
-| Ràng buộc duy nhất của kết quả | Ngăn hai kết quả hoàn tất cho cùng định danh lần chạy nghiệp vụ |
-| Định danh tác dụng phụ | Cho phép phía nhận khử trùng lặp khi event được giao lại |
+| Command idempotency | Identify retries with the same scope and same content |
+| Workflow state and version | Only allow a valid transition from a finalizable state |
+| Result unique constraint | Prevent two completion results for the same business run identifier |
+| Side-effect identifier | Allow consumers to deduplicate when events are redelivered |
 
-Ví dụ, nếu một workflow có thể khởi chạy lại, ràng buộc kết quả có thể là `UNIQUE(tenant_id, workflow_id, execution_epoch)`. Nếu mỗi workflow chỉ được hoàn tất một lần trong toàn bộ vòng đời, phạm vi ràng buộc phải tương ứng và không được vô tình cho phép lần thứ hai chỉ bằng cách tăng epoch.
+For example, if a workflow can be restarted, the result constraint might be `UNIQUE(tenant_id, workflow_id, execution_epoch)`. If each workflow may only be completed once in its entire lifetime, the constraint scope must match and must not accidentally allow a second time just by incrementing the epoch.
 
-### 10.1. Tình huống mất phản hồi
+### 10.1. Lost response scenario
 
 ```text
-Máy chủ commit COMPLETED và lưu kết quả lệnh
-    → kết nối đứt
-    → client không nhận được phản hồi
-    → client gửi lại cùng khóa và cùng nội dung
-    → máy chủ kiểm tra quyền rồi trả kết quả đã lưu
+Server commits COMPLETED and saves command result
+    → connection drops
+    → client does not receive response
+    → client resends with same key and same content
+    → server checks permission and returns saved result
 ```
 
-Nhánh replay cần được nhận diện trước các guard chỉ dành cho lần thực thi mới, như kiểm tra version client cũ. Nếu không, retry hợp lệ có thể bị báo xung đột vì lần thành công đầu đã tăng version.
+The replay branch must be identified before guards meant only for new executions, such as checking a stale client version. Otherwise, a valid retry could report a conflict because the first successful call already incremented the version.
 
-Với một lệnh mới nhắm tới workflow đã hoàn tất, API phải định nghĩa rõ trả lại kết quả hiện có hay từ chối việc chốt mới. Dù chọn cách nào, không được tạo thêm audit hoàn tất hoặc phát sinh thêm tác dụng nghiệp vụ cho cùng kết quả.
+For a new command targeting an already-completed workflow, the API must clearly define whether to return the existing result or reject the new finalization. Whichever is chosen, it must not create additional completion audits or generate extra business effects for the same result.
 
-Sự kiện outbox có thể được gửi nhiều lần khi retry. Bên nhận cần khử trùng lặp theo định danh phù hợp; không nên suy ra toàn hệ thống có bảo đảm chỉ giao đúng một lần.
+Outbox events may be delivered multiple times on retry. Consumers must deduplicate by an appropriate identifier; one should not assume the whole system guarantees exactly-once delivery.
 
-## 11. Kết quả chưa rõ và thay đổi sau khi hoàn tất
+## 11. Unknown outcomes and post-completion changes
 
-### 11.1. Timeout không chứng minh thất bại hoặc thành công
+### 11.1. Timeout does not prove failure or success
 
-Khi gọi hệ thống ngoài bị timeout, có thể yêu cầu đã thực thi nhưng phản hồi bị mất. Đánh dấu thành công để tiếp tục là thiếu bằng chứng; tự tạo một yêu cầu mới với định danh khác cũng có thể gây thu tiền hoặc cấp quyền trùng.
+When calling an external system times out, the request may have executed while the response was lost. Marking it successful to proceed lacks evidence; creating a new request with a different identifier can also cause duplicate charges or provisioning.
 
-Cần giữ trạng thái chưa rõ, đối soát bằng định danh thao tác đã lưu và retry theo hợp đồng tích hợp. Trước khi có bằng chứng đủ mạnh, quy trình chưa đáp ứng tiêu chí hoàn tất của kết quả đó.
+Retain the unknown state, reconcile using the saved operation identifier, and retry per the integration contract. Until sufficiently strong evidence arrives, the workflow does not meet the completion criterion for that outcome.
 
-### 11.2. Callback thành công đến muộn sau khi hủy
+### 11.2. Late success callback after cancellation
 
-Một callback hợp lệ về mặt nguồn vẫn có thể thuộc lần chạy đã hủy. Handler phải đối chiếu `executionEpoch`, định danh thao tác và trạng thái hiện tại.
+A source-valid callback may still belong to a cancelled run. The handler must match `executionEpoch`, operation identifier, and current state.
 
-Callback muộn có thể tạo nhu cầu hoàn tiền hoặc thu hồi quyền đã cấp, nhưng không tự cho phép chuyển workflow bị hủy thành hoàn tất. Hành động bù trừ cần được điều phối và theo dõi riêng.
+A late callback may create a need to refund or revoke granted entitlements, but it does not itself permit transitioning a cancelled workflow to completed. Compensating actions must be coordinated and tracked separately.
 
-### 11.3. Hoàn tiền, thu hồi và tranh chấp
+### 11.3. Refunds, revocations, and disputes
 
-`COMPLETED` ghi nhận rằng tiêu chí đã được đáp ứng tại mốc quyết định theo hợp đồng. Sau đó có thể xuất hiện hoàn tiền, thu hồi quyền hoặc tranh chấp.
+`COMPLETED` records that criteria were met at the decision point under the contract. Afterward, refunds, entitlement revocations, or disputes may occur.
 
-Cần định nghĩa mô hình sau hoàn tất, chẳng hạn một quy trình hoàn tiền riêng hoặc trạng thái vận hành mới có lịch sử rõ ràng. Không sửa âm thầm bằng chứng cũ để làm như việc hoàn tất chưa từng xảy ra.
+Define a post-completion model, such as a separate refund workflow or a new operational state with clear history. Do not silently edit old evidence to make it appear completion never happened.
 
-Ngược lại, không nên dùng cờ hoàn tất lịch sử làm quyền truy cập vĩnh viễn. Quyền sử dụng hiện tại cần phản ánh cả các sự kiện thu hồi hoặc hết hạn hợp lệ sau đó.
+Conversely, do not use a historical completion flag as permanent access rights. Current usage entitlement must reflect valid subsequent revocations or expirations.
 
-## 12. Phản hồi và khả năng giải thích quyết định
+## 12. Responses and decision explainability
 
-Khi thiếu điều kiện, API nên phản ánh trạng thái thật:
+When conditions are missing, the API should reflect true state:
 
-| Tình huống | Phản hồi nghiệp vụ phù hợp |
+| Scenario | Appropriate business response |
 |---|---|
-| Đang chờ xác nhận hệ thống ngoài | Đang xử lý; chưa hoàn tất |
-| Thiếu một bằng chứng bắt buộc | Chưa đủ điều kiện, chỉ rõ bước nếu người gọi được biết |
-| Bằng chứng thuộc revision cũ | Xung đột nội dung, cần đánh giá lại phần bị ảnh hưởng |
-| Không đủ quyền chốt | Từ chối truy cập theo hợp đồng và chính sách tiết lộ |
-| Bị hủy hoặc đang cần bù trừ | Không được hoàn tất qua lệnh thông thường |
-| Đã commit thành công nhưng thông báo bổ sung lỗi | Quy trình vẫn hoàn tất; theo dõi lỗi thông báo riêng |
+| Waiting for external system confirmation | Processing; not yet completed |
+| Missing a mandatory evidence item | Not yet eligible, indicating the step if the caller is authorized to know |
+| Evidence belongs to an old revision | Content conflict, affected parts must be re-evaluated |
+| Insufficient authority to finalize | Access denied per contract and disclosure policy |
+| Cancelled or requiring compensation | Cannot be finalized via normal command |
+| Committed successfully but supplemental notification failed | Workflow remains completed; track notification failure separately |
 
-Mã lỗi miền có thể gồm `REQUIRED_EVIDENCE_MISSING`, `COMPLETION_CONTEXT_MISMATCH`, `UNRESOLVED_BLOCKING_ISSUE` hoặc `WORKFLOW_NOT_COMPLETABLE`. Việc ánh xạ sang HTTP phụ thuộc hợp đồng API; nên giữ ý nghĩa nhất quán.
+Domain error codes might include `REQUIRED_EVIDENCE_MISSING`, `COMPLETION_CONTEXT_MISMATCH`, `UNRESOLVED_BLOCKING_ISSUE`, or `WORKFLOW_NOT_COMPLETABLE`. Mapping to HTTP depends on the API contract; semantics should remain consistent.
 
-Một bản ghi quyết định hoàn tất có thể lưu:
+A completion decision record might store:
 
 ```json
 {
@@ -544,75 +544,75 @@ Một bản ghi quyết định hoàn tất có thể lưu:
 }
 ```
 
-Đây là ví dụ tham chiếu kiểm toán, không phải payload mà client được phép tự gửi để chứng minh đã hoàn tất. Thời điểm quyết định, chủ thể chốt, kết quả kiểm tra và các quyết định miễn cũng cần được ghi theo mô hình thực tế.
+This is an audit reference example, not a payload the client is allowed to self-submit as proof of completion. Decision timestamp, finalizing actor, check results, and exemption decisions must also be recorded per the actual model.
 
-Nếu dùng hash để phát hiện thay đổi, phải hiểu hash không tự chứng minh nguồn có thẩm quyền. Tính toàn vẹn, xác thực nguồn và quyền sửa dữ liệu là những yêu cầu cần được bảo vệ trong thiết kế lưu trữ và xử lý.
+If hashes are used to detect tampering, understand that a hash does not itself prove an authoritative source. Integrity, source authentication, and write permissions are requirements that must be protected in storage and processing design.
 
-Một projection tiến độ có thể cập nhật chậm hơn nguồn giao dịch. Có thể dùng nó để hiển thị tiến độ, nhưng quyết định cho phép tiêu thụ quyền lợi cần dựa trên nguồn có bảo đảm phù hợp, không dựa vào cờ do giao diện giữ.
+A progress projection may lag behind the transactional source. It can be used to display progress, but decisions permitting entitlement consumption must rely on a source with appropriate guarantees, not on a UI-held flag.
 
-## 13. Kiểm thử tiêu chí hoàn tất trước các đường lạm dụng
+## 13. Testing completion criteria against abuse paths
 
-### 13.1. Ma trận tình huống
+### 13.1. Scenario matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Gọi thẳng lệnh hoàn tất khi chưa làm bước nào | Từ chối; không tạo kết quả hoàn tất |
-| Cấu hình hoặc truy vấn trả tập bước rỗng | Phát hiện kế hoạch không hợp lệ trong nghiệp vụ ví dụ |
-| Có hai bằng chứng thanh toán nhưng thiếu bằng chứng cấp quyền | Không coi số lượng hàng bằng số bước là hoàn tất |
-| Client tự gửi `paymentRequired=false` | Máy chủ vẫn áp dụng yêu cầu theo chính sách |
-| Gửi bằng chứng của tenant hoặc workflow khác | Từ chối, không tiết lộ dữ liệu ngoài scope |
-| Bằng chứng phê duyệt thuộc revision cũ | Không dùng cho nội dung đã thay đổi |
-| Hai quyết định phê duyệt từ cùng một người | Không đạt quorum yêu cầu hai người độc lập |
-| Có kết quả giữ hạn mức nhưng chưa đạt mức xác nhận thu tiền cần thiết | Không coi là đã đáp ứng thanh toán |
-| Đã ghi outbox cấp quyền nhưng chưa có kết quả kích hoạt | Vẫn đang chờ trong hợp đồng ví dụ |
-| Một bước bắt buộc là `UNKNOWN` sau timeout | Đối soát, không suy đoán hoàn tất |
-| Callback của epoch cũ đến sau khi hủy | Không khôi phục hoặc chốt lần chạy hiện tại |
-| Mọi điều kiện hợp lệ | Chốt đúng một kết quả với đủ tham chiếu bằng chứng |
-| Retry cùng lệnh sau khi mất phản hồi | Trả kết quả đã lưu, không tạo thêm tác dụng |
-| Hai lệnh chốt dùng hai khóa khác nhau | Ràng buộc nghiệp vụ vẫn ngăn hoàn tất hai lần |
+| Call finalization command directly before any step | Rejected; no completion result created |
+| Configuration or query returns an empty step set | Detects invalid plan in the example domain |
+| Two payment evidence records but missing entitlement evidence | Do not treat row count matching step count as completion |
+| Client self-sends `paymentRequired=false` | Server still applies requirement per policy |
+| Submit evidence from another tenant or workflow | Rejected, no cross-scope data disclosure |
+| Approval evidence belongs to an old revision | Cannot be used for modified content |
+| Two approval decisions from the same person | Does not satisfy a two-independent-approver quorum |
+| Authorization hold result present but required capture not reached | Not treated as payment satisfied |
+| Provisioning outbox written but no activation result yet | Still pending under the example contract |
+| A mandatory step is `UNKNOWN` after timeout | Reconcile, do not assume completion |
+| Callback from an old epoch arrives after cancellation | Does not resurrect or finalize the current run |
+| All conditions valid | Finalize exactly one result with full evidence references |
+| Retry same command after lost response | Return saved result, create no extra side effects |
+| Two finalization commands using two different keys | Business constraints still prevent completing twice |
 
-### 13.2. Kiểm thử cạnh tranh và điểm lỗi
+### 13.2. Concurrency and failure-point testing
 
-Các ca tích hợp có giá trị:
+Valuable integration cases:
 
-1. **Hoàn tất đối đầu với hủy:** đồng bộ hai luồng để cùng tranh chấp một workflow; kết quả phải tương ứng với thứ tự hợp lệ và không tạo trạng thái mâu thuẫn.
-2. **Hoàn tất đối đầu với sửa nội dung:** không được chốt revision mới bằng snapshot bằng chứng cũ.
-3. **Callback đối đầu với chốt:** handler không được đọc trạng thái bước và chi tiết bằng chứng từ hai thời điểm không nhất quán.
-4. **Hai lần chốt đồng thời:** chỉ một kết quả nghiệp vụ được tạo, dù idempotency key khác nhau.
-5. **Lỗi sau cập nhật root nhưng trước khi ghi manifest hoặc outbox:** rollback toàn bộ kết quả chốt cục bộ.
-6. **Commit thành công rồi mất phản hồi:** retry không tạo thêm kết quả hoặc thông báo nghiệp vụ độc lập.
-7. **Phát lại sự kiện hoàn tất:** bên nhận không cấp quyền hoặc ghi nhận doanh thu lần hai chỉ vì event bị giao lại.
+1. **Completion vs. cancellation:** synchronize two threads to contend on one workflow; outcome must match a valid order and not create contradictory state.
+2. **Completion vs. content edit:** must not finalize a new revision with a stale evidence snapshot.
+3. **Callback vs. finalization:** handler must not read step state and evidence details from two inconsistent points in time.
+4. **Two concurrent finalizations:** only one business outcome created, even with different idempotency keys.
+5. **Failure after updating root but before writing manifest or outbox:** roll back all local finalization results.
+6. **Commit succeeds then response is lost:** retry creates no extra result or independent business notification.
+7. **Completion event replay:** consumer does not grant entitlement or recognize revenue a second time just because the event was redelivered.
 
-Kiểm thử transaction và cạnh tranh cần dùng cơ sở dữ liệu với đặc tính tương ứng môi trường triển khai. Mock trả về một danh sách bước có sẵn thường không phát hiện được lỗi giữa đọc và ghi.
+Transaction and concurrency tests should use a database matching the deployment environment's characteristics. Mocks returning a canned step list rarely catch bugs between reads and writes.
 
-### 13.3. Xác nhận cả dữ liệu không được thay đổi
+### 13.3. Verify data that must not change
 
-Sau một lần từ chối hoàn tất, cần kiểm tra:
+After a rejected finalization, verify:
 
 ```text
-workflow không chuyển thành COMPLETED
-completedAt và completionId không được gán mới
-không tạo completion manifest thành công
-không ghi audit báo hoàn tất thành công
-không thêm outbox WorkflowCompleted
-không phát sinh thu tiền hoặc cấp quyền từ lệnh chốt bị từ chối
-bằng chứng và nội dung không bị sửa để làm cho điều kiện có vẻ đã đủ
-có dấu vết từ chối theo chính sách quan sát được chọn
+workflow does not transition to COMPLETED
+completedAt and completionId are not newly assigned
+no successful completion manifest is created
+no audit entry reporting successful completion is written
+no WorkflowCompleted outbox event is added
+no payment capture or provisioning occurs from the rejected command
+evidence and content are not altered to make conditions appear met
+a rejection trail exists per the chosen observability policy
 ```
 
-Những kết quả của bước trước đã được ghi nhận hợp lệ vẫn có thể tồn tại. Từ chối chốt không đồng nghĩa xóa lịch sử thanh toán hoặc tự bù trừ mọi bước; điều đó cần luồng xử lý riêng.
+Valid results of earlier steps already recorded may remain. Rejecting finalization does not mean deleting payment history or automatically compensating every step; that requires a separate handling flow.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Thiết kế tiêu chí hoàn tất cho một quy trình mua gói dịch vụ có hai loại khách hàng: trả trước và công nợ theo hợp đồng.
+Design completion criteria for a package purchase workflow with two customer types: prepaid and contract-based credit billing.
 
-1. Viết một câu mô tả chính xác điều `COMPLETED` cam kết cho mỗi loại khách hàng.
-2. Lập bảng yêu cầu bắt buộc, yêu cầu có điều kiện và công việc bổ sung.
-3. Xác định bằng chứng cần có cho giá, phê duyệt, thanh toán hoặc công nợ và kích hoạt quyền.
-4. Chọn các trường nội dung làm mất hiệu lực bằng chứng khi thay đổi.
-5. Mô tả cách xử lý timeout, callback muộn, hủy và retry lệnh chốt.
-6. Chỉ ra ranh giới transaction cục bộ và cơ chế kiểm soát các bước ở dịch vụ ngoài.
-7. Định nghĩa ràng buộc ngăn hai kết quả hoàn tất cho cùng lần chạy nghiệp vụ.
-8. Viết ba ca tấn công bằng cách thay đối tượng của bằng chứng, bỏ một bước và gửi hai lệnh chốt đồng thời.
+1. Write one sentence describing precisely what `COMPLETED` commits to for each customer type.
+2. Build a table of mandatory requirements, conditional requirements, and supplemental work.
+3. Specify the required evidence for pricing, approval, payment or credit billing, and entitlement activation.
+4. Choose which content fields invalidate evidence when changed.
+5. Describe how to handle timeouts, late callbacks, cancellation, and finalization command retries.
+6. Point out local transaction boundaries and control mechanisms for steps in external services.
+7. Define constraints preventing two completion results for the same business run.
+8. Write three attack cases: swapping the evidence's target object, skipping a step, and sending two concurrent finalization commands.
 
-Một thiết kế đạt yêu cầu phải giải thích được quy trình nào đã hoàn tất, hoàn tất nội dung nào, theo chính sách nào và dựa trên bằng chứng nào. Trạng thái cuối chỉ đáng tin khi nó là kết quả của quyết định đó và được ghi nhận nhất quán với các dữ kiện đã kiểm chứng.
+A satisfactory design must explain which workflow completed, what content it completed, under which policy, and based on what evidence. The final status is only trustworthy when it is the outcome of that decision and is recorded consistently with verified facts.

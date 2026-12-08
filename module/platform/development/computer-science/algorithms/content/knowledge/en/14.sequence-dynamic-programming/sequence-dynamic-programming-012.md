@@ -1,318 +1,318 @@
-# Thiết kế trạng thái theo phần tử cuối và trạng thái trước đó
+# Designing States by Last Element and Previous State
 
-Trong **quy hoạch động dãy (sequence dynamic programming)**, nhiều bài toán yêu cầu chọn một dãy con sao cho vẫn giữ thứ tự của các phần tử gốc. Ta thường phải quyết định: **một trạng thái nên ghi nhớ phần tử cuối cùng đã chọn, phần tử đang xét, hay cả hai?**
+In **sequence dynamic programming**, many problems ask to choose a subsequence while preserving the original order of elements. We often have to decide: **should a state remember the last chosen element, the current element being considered, or both?**
 
-Chọn đúng ý nghĩa trạng thái giúp việc viết công thức chuyển trở nên tự nhiên. Chọn sai có thể làm mất thông tin cần thiết: hai dãy con có cùng độ dài nhưng **kết thúc bằng hai giá trị khác nhau** không phải lúc nào cũng được mở rộng bằng cùng một phần tử tiếp theo.
+Choosing the right state meaning makes writing the transition formula natural. Choosing poorly can lose essential information: two subsequences of the same length that **end with two different values** cannot always be extended by the same next element.
 
-Bài này thuộc nhóm **Quy hoạch động dãy**, tập trung vào cách thiết kế trạng thái theo **phần tử cuối** và **trạng thái trước đó**. Ví dụ xuyên suốt là **Longest Increasing Subsequence (LIS)**, tức dãy con tăng nghiêm ngặt dài nhất. Ta sẽ xây dựng hai cách định nghĩa trạng thái, lưu chỉ số tiền nhiệm để khôi phục lời giải, phân tích phương án O(n²) và cách tăng tốc O(n log n), rồi so sánh với bài toán **dãy con tăng có tổng lớn nhất** để thấy chỉ cần đổi mục tiêu là cách tính trạng thái cũng thay đổi.
+This lesson belongs to **Sequence Dynamic Programming**, focusing on designing states by **last element** and **previous state**. The running example is **Longest Increasing Subsequence (LIS)**, the longest strictly increasing subsequence. We will build two state definitions, store predecessor indices to reconstruct solutions, analyze the `O(n²)` approach and the `O(n log n)` speedup, and compare against **maximum-sum increasing subsequence** to see how changing the objective changes how states are computed.
 
-## 1. Đặc tả bài toán và phân biệt dãy con với đoạn con
+## 1. Problem Specification and Subsequence vs. Subarray
 
-Cho mảng số nguyên a có n phần tử, đánh số từ 0 đến n−1. Một **subsequence (dãy con)** được chọn bằng dãy chỉ số tăng nghiêm ngặt:
+Given an integer array `a` of `n` elements indexed `0` to `n−1`. A **subsequence** is selected by a strictly increasing sequence of indices:
 
 ~~~text
 0 <= i1 < i2 < ... < ik < n
 ~~~
 
-Các phần tử không cần kề nhau trong mảng gốc. Ví dụ với a = [4,1,3,2,5], các dãy [1,3,5] (chỉ số [1,2,4]) và [1,2,5] (chỉ số [1,3,4]) đều là những dãy con hợp lệ.
+Elements do not need to be adjacent in the original array. For `a = [4,1,3,2,5]`, both `[1,3,5]` (indices `[1,2,4]`) and `[1,2,5]` (indices `[1,3,4]`) are valid subsequences.
 
-Một dãy con **tăng nghiêm ngặt** cần thêm điều kiện:
+A **strictly increasing** subsequence adds the condition:
 
 ~~~text
 a[i1] < a[i2] < ... < a[ik].
 ~~~
 
-**Bài toán LIS:** tìm dãy con tăng nghiêm ngặt có số phần tử k lớn nhất. Đầu ra có thể chỉ yêu cầu k, hoặc yêu cầu thêm các chỉ số và giá trị đã chọn. Nếu n = 0, độ dài LIS được quy ước là 0 và dãy con kết quả rỗng.
+**LIS problem:** find a strictly increasing subsequence with maximum element count `k`. Output may ask only for `k`, or also for the selected indices and values. If `n = 0`, LIS length is defined as `0` and the resulting subsequence is empty.
 
-**Không nhầm với subarray:** đoạn con liên tiếp phải dùng các chỉ số liền nhau; LIS cho phép bỏ qua các vị trí. Ví dụ a = [4,1,3,2,5] có LIS độ dài 3 mặc dù những vị trí tạo nên LIS có thể không liền kề. Thuật toán cửa sổ trượt cho đoạn liên tiếp không tự áp dụng cho dãy con.
+**Do not confuse with subarray:** a contiguous segment must use consecutive indices; LIS allows skipping positions. For `a = [4,1,3,2,5]`, the LIS has length 3 even though the positions forming it are not adjacent. Sliding-window algorithms for contiguous segments do not automatically apply to subsequences.
 
-**Không nhầm tăng nghiêm ngặt với không giảm:** trong dãy tăng nghiêm ngặt, hai giá trị bằng nhau **không** được cùng xuất hiện liên tiếp trong một dãy con. Với [2,2,2], LIS nghiêm ngặt có độ dài 1; dãy con không giảm có thể có độ dài 3.
+**Do not confuse strictly increasing with non-decreasing:** in a strictly increasing sequence, two equal values **cannot** appear consecutively inside a subsequence. For `[2,2,2]`, strict LIS has length 1; non-decreasing subsequence can have length 3.
 
-## 2. Vì sao độ dài dãy con đã chọn là chưa đủ làm trạng thái?
+## 2. Why Is Chosen Subsequence Length Insufficient as State?
 
-Giả sử đang xét thêm giá trị x. Ta chỉ được nối x vào một dãy con tăng nếu **giá trị cuối** của dãy đang có nhỏ hơn x.
+Suppose we are considering adding value `x`. We may append `x` to an increasing subsequence only if the **last value** of the existing sequence is less than `x`.
 
-Ví dụ có hai dãy con đã chọn:
+For example, suppose we have two already-chosen subsequences:
 
-- Dãy A = [1,4] dài 2, kết thúc bằng 4.
-- Dãy B = [1,3] dài 2, kết thúc bằng 3.
+- Sequence A = `[1,4]` of length 2, ending in 4.
+- Sequence B = `[1,3]` of length 2, ending in 3.
 
-Khi gặp x = 4, có thể nối vào B để thành [1,3,4], nhưng không thể nối vào A vì 4 không nhỏ hơn 4. Nếu chỉ lưu **độ dài 2** và bỏ qua giá trị/chỉ số cuối, hai tình huống bị đồng nhất sai.
+When encountering `x = 4`, we can append it to B to form `[1,3,4]`, but cannot append it to A because 4 is not less than 4. If we stored only **length 2** and discarded the last value/index, those two situations would be falsely merged.
 
-Vì vậy, muốn quyết định một phần tử có nối tiếp được hay không, trạng thái phải giữ được **thông tin đủ để kiểm tra điều kiện chuyển**. Với LIS trên mảng cố định, lưu **chỉ số cuối i** đủ để biết cả giá trị a[i] và vị trí tương ứng.
+Therefore, to decide whether an element can extend a subsequence, the state must keep **enough information to verify the transition condition**. For LIS on a fixed array, storing the **last index `i`** suffices to determine both value `a[i]` and its position.
 
-Đây là nguyên tắc chung: trạng thái DP phải phân biệt mọi quá khứ có ảnh hưởng đến các quyết định tương lai. Những chi tiết không ảnh hưởng tương lai có thể được loại bỏ, nhưng **không được loại bỏ điều kiện nối tiếp**.
+This is a general principle: a DP state must distinguish every past history that affects future decisions. Details that do not affect the future can be discarded, yet **extension conditions must never be discarded**.
 
-## 3. Cách 1: dpEnd[i] là độ dài tốt nhất kết thúc đúng tại i
+## 3. Approach 1: `dpEnd[i]` Is the Best Length Ending Exactly at `i`
 
-Đặt:
-
-~~~text
-dpEnd[i] = độ dài lớn nhất của một dãy con tăng nghiêm ngặt
-           mà phần tử CUỐI CÙNG bắt buộc là a[i].
-~~~
-
-Vì mọi dãy kết thúc ở i đều chứa a[i], ta có base case **dpEnd[i] ≥ 1**, với ứng viên đơn giản nhất chỉ gồm một phần tử [a[i]].
-
-Để dãy kết thúc tại i có nhiều hơn một phần tử, phần tử áp cuối phải nằm ở một vị trí j thỏa:
+Define:
 
 ~~~text
-j < i     (đảm bảo giữ thứ tự chỉ số)
-a[j] < a[i]   (đảm bảo tăng nghiêm ngặt)
+dpEnd[i] = maximum length of a strictly increasing subsequence
+           whose LAST element is forced to be a[i].
 ~~~
 
-Nếu một dãy tối ưu kết thúc tại j đã có độ dài dpEnd[j], nối a[i] vào sẽ tạo dãy độ dài dpEnd[j]+1. Do đó:
+Because every sequence ending at `i` includes `a[i]`, we have the base case **`dpEnd[i] ≥ 1`**, with the simplest candidate being the singleton `[a[i]]`.
+
+For a sequence ending at `i` to have more than one element, its penultimate element must lie at some position `j` satisfying:
 
 ~~~text
-dpEnd[i] = 1 + max(dpEnd[j]) trên mọi j<i có a[j]<a[i].
-
-Nếu không tồn tại j phù hợp, dpEnd[i] = 1.
-
-LIS_length = max(dpEnd[i]) trên i=0..n-1,
-và LIS_length = 0 khi n=0.
+j < i         (ensures index order is preserved)
+a[j] < a[i]   (ensures strict increase)
 ~~~
 
-Điểm then chốt: **dpEnd[i] là lời giải tối ưu trong nhóm buộc kết thúc tại i**, không phải “LIS của tiền tố a[0..i]”. Hai định nghĩa này khác nhau. Khi a[i] rất nhỏ, dpEnd[i] có thể chỉ là 1 dù LIS tốt nhất của tiền tố đã dài hơn.
+If an optimal sequence ending at `j` has length `dpEnd[j]`, appending `a[i]` gives length `dpEnd[j]+1`. Hence:
 
-## 4. Bảng ví dụ và cách chọn phần tử trước đó
+~~~text
+dpEnd[i] = 1 + max(dpEnd[j]) over all j<i with a[j]<a[i].
 
-Xét a = [4,1,3,2,5]. Đi lần lượt từ i=0 tới 4:
+If no valid j exists, dpEnd[i] = 1.
 
-| i | a[i] | Các j hợp lệ có a[j]<a[i] | dpEnd[i] | previous[i] |
+LIS_length = max(dpEnd[i]) over i=0..n-1,
+and LIS_length = 0 when n=0.
+~~~
+
+Key insight: **`dpEnd[i]` is the optimal solution among those forced to end at `i`**, not "the LIS of prefix `a[0..i]`". These two definitions differ. When `a[i]` is very small, `dpEnd[i]` may be only 1 even if the best LIS in the prefix is already much longer.
+
+## 4. Example Table and Choosing the Predecessor
+
+Consider `a = [4,1,3,2,5]`. Go sequentially from `i=0` to `4`:
+
+| i | a[i] | Valid `j` with `a[j]<a[i]` | `dpEnd[i]` | `previous[i]` |
 | ---: | ---: | --- | ---: | ---: |
-| 0 | 4 | Không có | 1 | −1 |
-| 1 | 1 | Không có | 1 | −1 |
-| 2 | 3 | 1 (giá trị 1) | 2 | 1 |
-| 3 | 2 | 1 (giá trị 1) | 2 | 1 |
+| 0 | 4 | None | 1 | −1 |
+| 1 | 1 | None | 1 | −1 |
+| 2 | 3 | 1 (value 1) | 2 | 1 |
+| 3 | 2 | 1 (value 1) | 2 | 1 |
 | 4 | 5 | 0,1,2,3 | 3 | 2 |
 
-Với i=4, có hai ứng viên độ dài 3: nối 5 vào [1,3] hoặc vào [1,2]. Hiện thực O(n²) phía dưới chỉ cập nhật khi gặp độ dài **lớn hơn** (không cập nhật khi bằng nhau), nên trước tiên chọn j=2 và giữ previous[4]=2. Kết quả được dựng là chỉ số [1,2,4], giá trị [1,3,5].
+At `i=4`, there are two candidates of length 3: appending 5 to `[1,3]` or to `[1,2]`. The `O(n²)` implementation below updates only when seeing a **strictly greater** length (not on ties), so it picks `j=2` first and keeps `previous[4]=2`. The reconstructed result has indices `[1,2,4]` and values `[1,3,5]`.
 
-LIS tối ưu của mảng có độ dài **3**. Cả [1,3,5] và [1,2,5] đều đúng. **Nếu đề chỉ yêu cầu một LIS bất kỳ**, không phải áp đặt thứ tự từ điển hay chọn chỉ số nhỏ nhất; các quy tắc hòa khác nhau có thể trả những dãy tối ưu khác nhau.
+The array's optimal LIS length is **3**. Both `[1,3,5]` and `[1,2,5]` are valid. **If the problem asks for any LIS**, do not enforce lexicographic order or smallest indices unnecessarily; different tie-breaking rules may return different optimal sequences.
 
-Điều kiện thử j<i vừa bảo đảm dãy con giữ đúng thứ tự gốc, vừa tạo thứ tự phụ thuộc DP: khi xử lý i, mọi dpEnd[j] cần dùng đã tính xong.
+Checking `j<i` both preserves subsequence order and gives a valid DP dependency order: when processing `i`, every needed `dpEnd[j]` has already been computed.
 
-## 5. Chứng minh công thức kết thúc tại i đúng
+## 5. Proof That the Ending-at-`i` Formula Is Correct
 
-Ta chứng minh bằng quy nạp theo i:
+We prove by induction on `i`:
 
-**Cơ sở i=0:** mọi dãy con tăng kết thúc ở a[0] chỉ có thể chọn chính phần tử này, nên dpEnd[0]=1.
+**Base case `i=0`:** any increasing subsequence ending at `a[0]` can pick only this element, so `dpEnd[0]=1`.
 
-**Bước quy nạp:** giả sử dpEnd[j] đã đúng với mọi j<i. Xét một dãy con tăng bất kỳ kết thúc ở i.
+**Inductive step:** assume `dpEnd[j]` is correct for all `j<i`. Consider any increasing subsequence ending at `i`.
 
-- Nếu dãy dài 1, nó được tính bởi ứng viên cơ sở dpEnd[i]=1.
-- Nếu dãy dài ít nhất 2, gọi j là chỉ số phần tử áp cuối. Vì đây là dãy con tăng, j<i và a[j]<a[i]. Bỏ a[i] đi ta được một dãy con tăng kết thúc tại j, nên độ dài tối đa không thể vượt dpEnd[j]. Do đó dãy ban đầu dài tối đa dpEnd[j]+1.
-- Ngược lại, với mỗi j hợp lệ, nối a[i] vào một dãy tối ưu kết thúc tại j tạo đúng một dãy hợp lệ có độ dài dpEnd[j]+1.
+- If the sequence has length 1, it is covered by the base candidate `dpEnd[i]=1`.
+- If it has length at least 2, let `j` be the index of its penultimate element. Since it is an increasing subsequence, `j<i` and `a[j]<a[i]`. Dropping `a[i]` leaves an increasing subsequence ending at `j`, whose length cannot exceed `dpEnd[j]`. Hence the original sequence has length at most `dpEnd[j]+1`.
+- Conversely, for each valid `j`, appending `a[i]` to an optimal sequence ending at `j` produces a valid sequence of length `dpEnd[j]+1`.
 
-Vậy lấy max các ứng viên trên cùng base case 1 cho đúng độ dài tốt nhất kết thúc ở i. Mọi LIS có một phần tử cuối ở chỉ số i nào đó, nên lấy max trên toàn bộ i cho độ dài LIS của cả mảng.
+Taking the max over candidates alongside base case 1 yields the exact best length ending at `i`. Every LIS has a final element at some index `i`, so taking the max across all `i` gives the LIS length of the entire array.
 
-Ở đây **chỉ số cuối** đóng hai vai trò: xác định điều kiện nối tiếp qua a[i], và bảo đảm các trạng thái phụ thuộc chỉ nằm ở những chỉ số nhỏ hơn.
+Here the **last index** plays two roles: checking the extension condition via `a[i]`, and ensuring dependencies refer strictly to smaller indices.
 
-## 6. Phân biệt độ dài tối ưu với khôi phục lời giải
+## 6. Distinguishing Optimal Length from Solution Reconstruction
 
-Nếu chỉ cần độ dài, mảng dpEnd[] là đủ. Nhưng nếu cần in lại các phần tử thuộc một LIS, chỉ biết số 3 không cho biết những vị trí đã chọn.
+If only length is needed, the `dpEnd[]` array suffices. Yet if asked to print the elements of an LIS, knowing the number 3 alone does not reveal which positions were chosen.
 
-Ta lưu thêm:
+We additionally store:
 
 ~~~text
-previous[i] = chỉ số j đứng ngay trước i trong lời giải
-              tạo ra dpEnd[i], hoặc -1 nếu dãy chỉ có a[i].
+previous[i] = the index j immediately preceding i in a solution
+              achieving dpEnd[i], or -1 if the sequence is just a[i].
 ~~~
 
-Mỗi lần tìm được ứng viên tốt hơn thông qua j, cập nhật đồng thời:
+Whenever a better candidate is found via `j`, update both:
 
 ~~~text
 dpEnd[i] = dpEnd[j] + 1
 previous[i] = j
 ~~~
 
-Sau khi tính xong, tìm chỉ số last có dpEnd[last] lớn nhất. Đi ngược từ last qua previous[last], previous[previous[last]], ... tới −1. Vì mọi previous[i] được gán từ một j<i, chuỗi chỉ số giảm nghiêm ngặt khi đi ngược nên không thể tạo chu trình. Đảo thứ tự truy vết lại sẽ cho chỉ số và giá trị tăng theo chiều từ trái sang phải.
+Once done, find an index `last` with maximum `dpEnd[last]`. Trace backwards from `last` via `previous[last]`, `previous[previous[last]]`, ... until `−1`. Because every `previous[i]` comes from some `j<i`, backward indices strictly decrease and cannot form cycles. Reversing the traced order gives indices and values left-to-right.
 
-**Ví dụ:** last=4 → previous[4]=2 → previous[2]=1 → previous[1]=−1. Đảo thành [1,2,4], đọc được [1,3,5].
+**Example:** `last=4 → previous[4]=2 → previous[2]=1 → previous[1]=−1`. Reversing yields `[1,2,4]`, reading `[1,3,5]`.
 
-**Một lưu ý về độ phức tạp:** truy vết tốn O(L) với L là độ dài LIS, tối đa O(n). Vì việc tính bảng đã O(n²), chi phí truy vết không làm đổi độ phức tạp thời gian tổng thể.
+**Complexity note:** reconstruction takes `O(L)` where `L` is LIS length, at most `O(n)`. Since computing the table already takes `O(n²)`, reconstruction does not change overall time complexity.
 
-## 7. Cách 2: DP theo vị trí đang xét và phần tử đã chọn trước đó
+## 7. Approach 2: DP by Current Position and Previously Chosen Element
 
-Một mô hình khác là đi từ trái sang phải và quyết định **bỏ qua** hay **lấy** phần tử hiện tại. Khi đó trạng thái tự nhiên có hai tham số:
+Another model scans left-to-right and decides whether to **skip** or **take** the current element. The natural state has two parameters:
 
 ~~~text
-F(pos, prev) = độ dài lớn nhất có thể chọn thêm từ các vị trí
-               pos..n-1, khi phần tử cuối ĐÃ CHỌN nằm ở prev.
+F(pos, prev) = maximum length selectable from positions pos..n-1,
+               when the last CHOSEN element is at prev.
 
-prev = -1 nghĩa là chưa chọn phần tử nào.
-Khi prev >= 0, cần prev < pos và a[prev] là giá trị
-cuối cùng mà mọi phần tử tiếp theo phải vượt qua.
+prev = -1 means no element has been chosen yet.
+When prev >= 0, we require prev < pos and a[prev] is the
+last value that any subsequent element must exceed.
 ~~~
 
-Ở trạng thái (pos, prev) có hai hành động:
+At state `(pos, prev)` there are two actions:
 
-1. **Skip:** bỏ a[pos], chuyển tới F(pos+1, prev).
-2. **Take:** chỉ hợp lệ khi prev=−1 hoặc a[prev]<a[pos]. Chọn a[pos], được 1 + F(pos+1, pos).
+1. **Skip:** omit `a[pos]`, transitioning to `F(pos+1, prev)`.
+2. **Take:** valid only when `prev=−1` or `a[prev]<a[pos]`. Select `a[pos]`, getting `1 + F(pos+1, pos)`.
 
-Công thức:
+Recurrence:
 
 ~~~text
 F(pos, prev) = max(
     F(pos+1, prev),
-    1 + F(pos+1, pos) nếu prev=-1 hoặc a[prev]<a[pos]
+    1 + F(pos+1, pos) if prev=-1 or a[prev]<a[pos]
 )
 
 F(n, prev) = 0.
-Đáp án = F(0, -1).
+Answer = F(0, -1).
 ~~~
 
-Hai thông tin pos và prev có nhiệm vụ khác nhau:
+The two parameters `pos` and `prev` serve different purposes:
 
-- pos cho biết còn được xét những phần tử nào về sau, tránh chọn lại hoặc đổi thứ tự;
-- prev cho biết phần tử cuối đã chọn, quyết định khả năng nối tiếp.
+- `pos` tracks which elements remain eligible later, preventing reuse or reordering;
+- `prev` tracks the last chosen element, governing whether the next element can extend it.
 
-Đây là **trạng thái theo phần tử trước đó**, trong khi dpEnd[i] ở cách 1 là **trạng thái theo phần tử cuối của đáp án đang xây**. Hai định nghĩa đều giải đúng LIS nhưng đồ thị phụ thuộc và cách truy vết khác nhau.
+This is a **state by previous element**, whereas `dpEnd[i]` in Approach 1 is a **state by the last element of the sequence being built**. Both definitions solve LIS accurately, yet their dependency graphs and reconstruction methods differ.
 
-## 8. Memoization với prev = −1 và phân tích O(n²)
+## 8. Memoization with `prev = −1` and `O(n²)` Analysis
 
-Trong Java, ta dùng mảng memo[pos][prev+1]. Đẩy prev thêm 1 là cách mã hóa an toàn chỉ số sentinel −1 thành cột 0:
+In Java, we use `memo[pos][prev+1]`. Shifting `prev` by +1 safely encodes sentinel `−1` into column 0:
 
 ~~~text
-prev = -1 -> cột 0
-prev =  0 -> cột 1
-prev =  1 -> cột 2
+prev = -1 -> column 0
+prev =  0 -> column 1
+prev =  1 -> column 2
 ...
-prev = n-1 -> cột n
+prev = n-1 -> column n
 ~~~
 
-Mỗi bộ (pos,prev) được tính nhiều nhất một lần sau khi memoization đã lưu kết quả. Số trạng thái hợp lệ thực tế thỏa **−1 ≤ prev < pos ≤ n** (trừ những trạng thái biên không phải lưu kết quả). Cận trên để cấp bảng là n×(n+1) ô, tức **O(n²)** bộ nhớ. Mỗi trạng thái có tối đa hai phép chuyển O(1), nên **O(n²)** thời gian cho lời giải top-down có nhớ.
+Each `(pos,prev)` pair is computed at most once after memoization caches its result. Valid reachable states satisfy **`−1 ≤ prev < pos ≤ n`** (excluding base states that need no caching). The upper-bound table allocation is `n×(n+1)` cells, i.e., **`O(n²)`** memory. Each state performs at most two `O(1)` transitions, giving **`O(n²)`** time for top-down memoization.
 
-**Đừng nhầm với đệ quy skip/take thuần:** nếu không memo, nhiều chuỗi quyết định khác nhau có thể dẫn tới cùng (pos,prev), bị giải lại nhiều lần. Thời gian có thể tăng theo cấp số nhân. Memo là yếu tố làm việc đếm trạng thái O(n²) có ý nghĩa.
+**Do not confuse with unmemoized skip/take recursion:** without memoization, different choice paths reach the exact same `(pos,prev)` state and solve it repeatedly. Time can grow exponentially. Memoization is what makes the `O(n²)` state count meaningful.
 
-**Chi phí ngăn xếp:** mọi lời gọi con đều tăng pos lên 1; độ sâu tối đa O(n). Với n lớn, bản top-down có thể chạm giới hạn stack dù số trạng thái và thời gian O(n²) đã được phân tích đúng. Cách bottom-up theo dpEnd tránh recursion stack.
+**Stack cost:** every recursive call increments `pos` by 1; maximum depth is `O(n)`. For large `n`, top-down can hit stack limits even though the `O(n²)` state count and time are accurate. Bottom-up via `dpEnd` avoids recursion stack usage.
 
-**Quan trọng khi thiết kế khóa memo:** prev phải là **chỉ số**, không được nhầm với “độ dài hiện tại” hoặc dùng một giá trị sentinel trùng với phần tử có thể xuất hiện trong mảng. Mã −1 ở đây là sentinel chỉ số, hoàn toàn độc lập với giá trị a[i], nên vẫn hoạt động khi mảng có số âm.
+**Important when designing memo keys:** `prev` must be an **index**, not confused with "current length" nor assigned a sentinel value that might actually appear as an element in the array. Sentinel `−1` here is an index sentinel, completely independent of `a[i]` values, so it works even when the array contains negative numbers.
 
-## 9. So sánh hai lựa chọn trạng thái
+## 9. Comparing the Two State Designs
 
-| Tiêu chí | Kết thúc tại i | Vị trí pos + phần tử trước prev |
+| Criterion | Ending at `i` | Position `pos` + previous element `prev` |
 | --- | --- | --- |
-| Định nghĩa | dpEnd[i]: LIS bắt buộc kết thúc ở i | F(pos,prev): LIS dài nhất có thể lấy trong hậu tố từ pos |
-| Điều kiện nối | j<i và a[j]<a[i] | prev=−1 hoặc a[prev]<a[pos] |
-| Quyết định | Chọn một j đứng trước i | Skip hoặc Take phần tử ở pos |
-| Base case | Dãy chỉ gồm a[i], độ dài 1 | pos=n, còn 0 phần tử để chọn |
-| Số trạng thái cận trên | n | O(n²) |
-| Chi phí mỗi trạng thái | Quét tới n phần tử trước | Tối đa hai lựa chọn O(1) |
-| Tổng thời gian | O(n²) | O(n²) với memo |
-| Bộ nhớ trạng thái | O(n) cho dpEnd, O(n) cho previous | O(n²) memo và O(n) stack |
-| Khôi phục | Đi previous[] từ chỉ số cuối | Lưu choice hoặc đối chiếu các nhánh memo |
+| Definition | `dpEnd[i]`: LIS forced to end at `i` | `F(pos,prev)`: longest LIS selectable from suffix starting at `pos` |
+| Extension condition | `j<i` and `a[j]<a[i]` | `prev=−1` or `a[prev]<a[pos]` |
+| Decision | Choose one `j` before `i` | Skip or Take element at `pos` |
+| Base case | Singleton `[a[i]]`, length 1 | `pos=n`, 0 elements left to choose |
+| Upper bound on states | `n` | `O(n²)` |
+| Work per state | Scan up to `n` prior elements | At most two `O(1)` choices |
+| Total time | `O(n²)` | `O(n²)` with memo |
+| State memory | `O(n)` for `dpEnd`, `O(n)` for `previous` | `O(n²)` memo + `O(n)` stack |
+| Reconstruction | Walk `previous[]` from last index | Save `choice` or compare memo branches |
 
-**Bài học:** số trạng thái ít hơn không nhất thiết luôn nhanh hơn nếu mỗi trạng thái có nhiều ứng viên chuyển. Ngược lại, tăng số chiều có thể làm mỗi chuyển đơn giản hơn. Phân tích phải gồm **số trạng thái × chi phí tính mỗi trạng thái**, không chỉ nhìn kích thước bảng.
+**Lesson:** fewer states is not always faster if each state examines many transition candidates. Conversely, adding a dimension can make each transition simpler. Complexity analysis must consider **number of states × cost per state**, not table size alone.
 
-Nếu yêu cầu đếm số LIS, chọn LIS có thứ tự từ điển nhỏ nhất, hoặc áp dụng một quan hệ nối khác, có thể cần mở rộng trạng thái, quy tắc hòa và dữ liệu lưu. Không thể suy diễn trực tiếp rằng các kết quả trả về cũng giống nhau chỉ vì độ dài LIS bằng nhau.
+If asked to count LISs, pick the lexicographically smallest LIS, or use a different extension rule, you may need extra state, tie-breaking rules, and stored data. Do not directly infer that reconstructed outputs match just because LIS lengths match.
 
-## 10. Bất biến để khôi phục dãy con hợp lệ
+## 10. Invariant for Reconstructing a Valid Subsequence
 
-Một hiện thực trả về các **chỉ số** i1,i2,...,ik cần kiểm tra tối thiểu ba điều kiện:
+An implementation returning **indices** `i1,i2,...,ik` must pass at least three checks:
 
-1. Độ dài của danh sách chỉ số đúng bằng k đã công bố.
-2. **0 ≤ i1 < i2 < ... < ik < n** — các vị trí thuộc mảng gốc và không bị lặp.
-3. **a[i1] < a[i2] < ... < a[ik]** — giá trị tăng nghiêm ngặt.
+1. Length of the index list equals the reported `k`.
+2. **`0 ≤ i1 < i2 < ... < ik < n`** — indices lie in the original array without duplicates.
+3. **`a[i1] < a[i2] < ... < a[ik]`** — values are strictly increasing.
 
-Các điều kiện này mới chứng minh dãy đã in **hợp lệ**, chưa chứng minh nó dài nhất. Để chứng minh tính tối ưu, cần thêm công thức quy hoạch động hoặc so sánh với lời giải chuẩn độc lập.
+These checks only prove the returned sequence is **valid**, not that it is longest. Proving optimality still requires the DP recurrence or comparison against an independent reference solution.
 
-Trong bài kiểm thử Java, một dãy được coi là đúng khi **vừa hợp lệ vừa có độ dài trùng oracle vét cạn**. Không yêu cầu hai thuật toán in cùng chuỗi chỉ số, vì có thể có nhiều nghiệm tối ưu.
+In the Java test suite, a returned sequence is judged right when it is **both valid and matches the brute-force oracle's length**. Two algorithms are not required to print identical index lists, because multiple optimal solutions may exist.
 
-Việc giữ chỉ số gốc cũng rất cần thiết khi đề yêu cầu trả các vị trí đã chọn hoặc khi mỗi phần tử còn mang thêm dữ liệu phụ. Chỉ in mảng giá trị đã tăng không đủ để khôi phục chính xác lựa chọn trong trường hợp có giá trị trùng.
+Preserving original indices is also essential when a problem asks for the chosen positions or when each element carries auxiliary payload data. Printing only the increasing values does not uniquely recover which positions were selected when duplicates exist.
 
-## 11. Tăng tốc LIS bằng đuôi tối ưu và tìm nhị phân
+## 11. Speeding Up LIS with Optimal Tails and Binary Search
 
-Với bài toán LIS **chỉ cần độ dài hoặc một LIS bất kỳ**, có thể giảm thời gian từ O(n²) xuống **O(n log n)** bằng một bất biến khác.
+For LIS asking **only for length or any one LIS**, we can reduce time from `O(n²)` to **`O(n log n)`** using a different invariant.
 
-Đặt tailIndex[t] là chỉ số của phần tử kết thúc một dãy con tăng có độ dài t+1, được chọn sao cho **giá trị kết thúc nhỏ nhất có thể** trong số các dãy cùng độ dài đã xét. Các giá trị ở các vị trí tailIndex[0], tailIndex[1], ... tăng nghiêm ngặt.
+Let `tailIndex[t]` be the index of the element ending an increasing subsequence of length `t+1`, chosen to have the **smallest possible ending value** among all sequences of that length considered so far. The values at `tailIndex[0], tailIndex[1], ...` strictly increase.
 
-Ý nghĩa: trong hai dãy con tăng cùng độ dài, dãy có **giá trị kết thúc nhỏ hơn** dễ được nối bằng các phần tử tương lai hơn. Ta có thể bỏ đại diện kết thúc lớn mà **không giảm khả năng đạt độ dài LIS lớn nhất**.
+Intuition: between two increasing subsequences of the same length, the one with the **smaller ending value** is easier to extend with future elements. We can discard representatives with larger tails **without hurting our ability to achieve maximum LIS length**.
 
-Với mỗi phần tử a[i], tìm **vị trí đầu tiên t có giá trị đuôi ≥ a[i]** (lower bound):
+For each element `a[i]`, find the **first slot `t` whose tail value is `≥ a[i]`** (lower bound):
 
-- Nếu t bằng số độ dài đang có, a[i] mở rộng dãy dài nhất thêm một.
-- Nếu t đã tồn tại, thay đại diện kết thúc của độ dài t+1 bằng a[i] để giữ đuôi nhỏ.
-- Nếu t>0, ghi previous[i] = tailIndex[t−1] **trước khi** cập nhật tailIndex[t]. Đây là tiền nhiệm của dãy mới kết thúc tại i.
+- If `t` equals the current `length`, `a[i]` extends the longest sequence by one.
+- If `t` already exists, replace the ending representative of length `t+1` with `a[i]` to keep the tail small.
+- If `t>0`, record `previous[i] = tailIndex[t−1]` **before** updating `tailIndex[t]`. This is the predecessor of the new sequence ending at `i`.
 
-Tìm t bằng binary search O(log n) trên các đuôi có thứ tự. Tổng n phần tử là O(n log n); hai mảng tailIndex và previous tốn O(n) bộ nhớ. Sau khi xử lý hết, truy vết từ tailIndex[length−1] qua previous[] để dựng một LIS.
+Find `t` via `O(log n)` binary search on the ordered tails. Across `n` elements this takes `O(n log n)`; `tailIndex` and `previous` take `O(n)` memory. Afterward, trace back from `tailIndex[length−1]` through `previous[]` to reconstruct an LIS.
 
-**Lưu ý quan trọng:** tailIndex[t] chỉ là đại diện đuôi tốt nhất ở thời điểm hiện tại; không phải mọi tailIndex[t] trên các độ dài khác nhau cùng nằm trong một chuỗi chỉ số đang chọn. Để truy vết, ta dùng **chuỗi previous đã ghi ở từng thời điểm**, không đơn giản ghép các tailIndex lại.
+**Important note:** `tailIndex[t]` is only the best tail representative at the current moment; the `tailIndex[t]` values across different lengths do not necessarily form a single consistent subsequence chain. For reconstruction, use the **`previous` links recorded at each step**, never simply concatenate `tailIndex` elements.
 
-## 12. Phân biệt lower bound, upper bound và quy tắc trùng nhau
+## 12. Lower Bound, Upper Bound, and Duplicate Rules
 
-Với LIS **tăng nghiêm ngặt**, ta tìm vị trí đầu tiên có **đuôi ≥ x**, tức lower bound. Khi giá trị x trùng một đuôi cũ, nó **thay đại diện** chứ không tạo một mức độ dài mới.
+For **strictly increasing** LIS, find the first position with **tail `≥ x`**, i.e., lower bound. When `x` equals an old tail, it **replaces that representative** without creating a new length level.
 
 ~~~text
 a = [2, 2, 2]
-LIS tăng nghiêm ngặt: 1 phần tử
-Đuôi độ dài 1 được cập nhật nhiều lần, nhưng length luôn bằng 1.
+Strictly increasing LIS: 1 element
+The length-1 tail is updated repeatedly, yet length stays 1.
 ~~~
 
-Nếu bài toán yêu cầu **dãy con không giảm** (được phép bằng nhau), điều kiện chuyển của dpEnd đổi thành a[j] ≤ a[i], và binary search trên đuôi cần tìm vị trí đầu tiên có **đuôi > x** (upper bound), cho phép các phần tử bằng nhau mở rộng dãy.
+If the problem asks for a **non-decreasing** subsequence (equality permitted), the `dpEnd` transition changes to `a[j] ≤ a[i]`, and binary search on tails must find the first slot with **tail `> x`** (upper bound), letting equal elements extend the sequence.
 
-Đây không phải một thay đổi cú pháp vô hại. Hai yêu cầu **strictly increasing** và **nondecreasing** có tập nghiệm hợp lệ khác nhau. Khi áp dụng giải pháp cho bài cụ thể, phải viết rõ quan hệ so sánh trước khi chọn lower/upper bound.
+This is not a harmless syntactic tweak. **Strictly increasing** and **non-decreasing** have different valid solution sets. When applying a solution to a specific problem, write down the comparison relation explicitly before picking lower vs. upper bound.
 
-**Tình huống mảng âm và cực trị int:** cách tìm nhị phân so sánh trực tiếp các phần tử bằng <, ≥, không lấy hiệu hai giá trị int, nên không bị tràn vì phép trừ comparator. Nó xử lý được Integer.MIN_VALUE và Integer.MAX_VALUE theo thứ tự số nguyên có dấu.
+**Negative numbers and `int` extremes:** binary search compares elements directly with `<`, `≥`, without subtracting two `int` values, so comparator subtraction overflow cannot happen. It handles `Integer.MIN_VALUE` and `Integer.MAX_VALUE` properly in signed integer order.
 
-## 13. Biến thể: dãy con tăng có tổng lớn nhất, không phải dài nhất
+## 13. Variant: Maximum-Sum Increasing Subsequence, Not Longest
 
-Hãy thay đổi mục tiêu: chọn một **dãy con tăng nghiêm ngặt không rỗng**, tối đa hóa **tổng giá trị**, không tối đa hóa số phần tử.
+Now change the objective: choose a **non-empty strictly increasing subsequence** maximizing the **sum of values**, rather than maximizing element count.
 
-Đặt sumEnd[i] là tổng lớn nhất của một dãy con tăng kết thúc đúng tại a[i]. Ta có:
+Let `sumEnd[i]` be the maximum sum of an increasing subsequence ending right at `a[i]`. We have:
 
 ~~~text
 sumEnd[i] = max(
     a[i],
-    sumEnd[j] + a[i] với mọi j<i và a[j]<a[i]
+    sumEnd[j] + a[i] for all j<i with a[j]<a[i]
 ).
 
-Đáp án = max(sumEnd[i]) trên mọi i, n>0.
+Answer = max(sumEnd[i]) over all i, n>0.
 ~~~
 
-Base case phải là **a[i]**, không phải 0 hoặc 1. Khi tất cả phần tử âm, đáp án vẫn phải chọn ít nhất một phần tử. Ví dụ:
+The base case must be **`a[i]`**, not `0` or `1`. When all elements are negative, the answer must still pick at least one element. Examples:
 
-- a = [9,1,2,3]: LIS dài nhất là [1,2,3] có độ dài 3 và tổng 6, nhưng **tổng dãy con tăng lớn nhất là 9** bằng cách chỉ chọn [9].
-- a = [−5,−2,−7]: tổng lớn nhất của dãy con tăng không rỗng là **−2**, không phải 0.
+- `a = [9,1,2,3]`: the longest LIS is `[1,2,3]` of length 3 and sum 6, yet **maximum increasing subsequence sum is 9** by picking `[9]` alone.
+- `a = [−5,−2,−7]`: maximum sum of a non-empty increasing subsequence is **−2**, not `0`.
 
-Nếu cố dùng dpEnd (độ dài) để giải tối đa tổng, ta tối ưu sai mục tiêu. Chúng ta có thể giữ **cùng kiểu phụ thuộc theo phần tử cuối i**, nhưng đại lượng lưu trong mỗi trạng thái và base case phải thay đổi.
+Trying to use `dpEnd` (length) to solve maximum sum optimizes the wrong objective. We can keep the **exact same dependency pattern on last element `i`**, while the quantity stored in each state and the base case must change.
 
-Trong Java, phương thức maxSumIncreasing dùng **long** để tránh mất kết quả do tổng vượt int. Nó từ chối mảng rỗng bằng IllegalArgumentException, khác với LIS độ dài được định nghĩa bằng 0 khi mảng rỗng. Đó là lựa chọn hợp đồng có chủ đích.
+In Java, `maxSumIncreasing` uses **`long`** to avoid losing answers if sums overflow `int`. It rejects empty arrays with `IllegalArgumentException`, unlike LIS length which is defined as `0` for empty arrays. That is an intentional contract choice.
 
-## 14. Mở rộng cách nghĩ trạng thái cho bài toán dãy khác
+## 14. Extending State Thinking to Other Sequence Problems
 
-Nhiều bài toán dãy được giải bằng cách hỏi: **tương lai cần nhớ gì về phần tử cuối hoặc quyết định trước?**
+Many sequence problems are solved by asking: **what does the future need to remember about the last chosen element or prior decision?**
 
-| Bài toán | Trạng thái ứng viên | Phụ thuộc / điều kiện chuyển |
+| Problem | Candidate state | Dependency / transition condition |
 | --- | --- | --- |
-| Dãy con tăng dài nhất | dpEnd[i] | j<i và a[j]<a[i] |
-| Dãy con tăng tổng lớn nhất | sumEnd[i] | j<i, a[j]<a[i], dùng tổng thay độ dài |
-| Dãy con giảm dài nhất | dpEndDecreasing[i] | j<i và a[j]>a[i] |
-| Dãy xen kẽ tăng/giảm | dp[i][sign] | Trạng thái còn nhớ hướng tăng/giảm gần nhất |
-| Dãy con có tổng theo modulo m | dp[pos][remainder] | Trạng thái nhớ số dư sau khi lấy/bỏ |
-| Dãy con có giới hạn phần tử cuối | dp[pos][previousIndex][constraint] | Cần thêm giới hạn hoặc dữ liệu liên quan |
-| Đường đi dài nhất trong DAG | dp[v] | Mỗi cạnh hợp lệ nối một trạng thái tiền nhiệm |
-| Dãy liên tiếp có quy tắc cặp kề | dpEnd[i] hoặc dp[i][lastType] | Ràng buộc **chỉ trên phần tử kề** của đoạn |
+| Longest increasing subsequence | `dpEnd[i]` | `j<i` and `a[j]<a[i]` |
+| Maximum-sum increasing subsequence | `sumEnd[i]` | `j<i`, `a[j]<a[i]`, sum instead of length |
+| Longest decreasing subsequence | `dpEndDecreasing[i]` | `j<i` and `a[j]>a[i]` |
+| Alternating up/down (wiggle) subsequence | `dp[i][sign]` | State also remembers latest up/down direction |
+| Subsequence sum modulo `m` | `dp[pos][remainder]` | State remembers remainder after take/skip |
+| Subsequence with constraint on last element | `dp[pos][previousIndex][constraint]` | Need extra limit or related tracking |
+| Longest path in a DAG | `dp[v]` | Each valid edge connects a predecessor state |
+| Contiguous segment with adjacent pair rule | `dpEnd[i]` or `dp[i][lastType]` | Constraint **only on adjacent elements** of the segment |
 
-Không phải mọi bài dãy đều cần nhớ toàn bộ prefix. Nếu chỉ giá trị cuối và một số điều kiện phụ quyết định được các hành động hợp lệ tiếp theo, ta có thể gộp rất nhiều quá khứ vào một trạng thái.
+Not every sequence problem needs the entire prefix remembered. If only the last value and a small auxiliary condition govern valid next actions, many histories collapse into one state.
 
-Nhưng không thể gộp hai tình huống có **khả năng tiếp tục khác nhau**. Ví dụ bài dãy xen kẽ dấu tăng/giảm cần nhớ hướng của bước gần nhất; chỉ nhớ vị trí cuối có thể chưa đủ nếu không biết trạng thái hướng đi.
+Still, never merge two histories with **different extension capabilities**. For instance, an alternating-sign wiggle subsequence needs to remember the direction of the most recent step; remembering only the last index is insufficient without knowing direction state.
 
-**Chú ý loại bài:** dãy con cho phép bỏ phần tử, trong khi đoạn liên tiếp có thể có công thức khác dựa vào việc kéo dài từ đúng vị trí kề trước đó. Cùng có chữ “dãy”, nhưng không được tự ý dùng cùng một công thức chuyển.
+**Watch problem type:** subsequences allow skipping elements, whereas contiguous segments can have a different recurrence extending solely from the immediately adjacent index. Sharing the word "sequence" does not mean the same transition formula applies.
 
-## 15. Chương trình Java 17+ hoàn chỉnh
+## 15. Complete Java 17+ Program
 
-Mã dưới đây cung cấp:
+The code below provides:
 
-- **lisEndingAt:** DP O(n²) theo phần tử kết thúc i; trả độ dài, danh sách chỉ số gốc và giá trị của một LIS.
-- **lisPreviousState:** top-down memoization theo (position, previousIndex), trả độ dài LIS để minh họa trạng thái trước đã chọn.
-- **lisBinarySearch:** LIS O(n log n), dùng đại diện đuôi tốt nhất và previous[] để trả một LIS hợp lệ.
-- **maxSumIncreasing:** tối đa tổng của dãy con tăng nghiêm ngặt không rỗng, dùng long.
-- **verify:** kiểm thử các phương thức trên bằng oracle duyệt tập con và kiểm tra tính hợp lệ của dãy trả về.
+- **`lisEndingAt`:** `O(n²)` DP by ending element `i`; returns length, original index list, and values of an LIS.
+- **`lisPreviousState`:** top-down memoization by `(position, previousIndex)`, returning LIS length to illustrate previous-chosen state.
+- **`lisBinarySearch`:** `O(n log n)` LIS using optimal tail representatives and `previous[]` to return a valid LIS.
+- **`maxSumIncreasing`:** maximizes sum of a non-empty strictly increasing subsequence, using `long`.
+- **`verify`:** tests the methods above against a subset-enumerating oracle and validates returned subsequences.
 
-Hợp đồng: mảng đầu vào không null, không bị sửa đổi. Với LIS, mảng rỗng có độ dài 0 và mảng chỉ số/giá trị rỗng; với tổng lớn nhất không rỗng, mảng rỗng bị từ chối. Đối với record chứa int[] trong chương trình học, accessor trả mảng có thể bị bên gọi sửa; trong API sản xuất, có thể copy phòng vệ hoặc trả cấu trúc bất biến để tránh vô tình thay đổi kết quả.
+Contract: input array is non-null and unmodified. For LIS, an empty array has length 0 and empty index/value arrays; for non-empty maximum sum, an empty array is rejected. For a record holding `int[]` in a teaching program, accessors expose arrays that callers could mutate; in production APIs, defensive copying or immutable structures can prevent accidental mutation.
 
-Lưu toàn bộ mã vào tệp **SequenceDpStates.java**:
+Save all code into file **SequenceDpStates.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -593,14 +593,14 @@ public final class SequenceDpStates {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SequenceDpStates.java
 java SequenceDpStates
 ~~~
 
-Đầu ra chính xác đã chạy kiểm chứng:
+Exact verified output:
 
 ~~~text
 LIS length = 3
@@ -617,99 +617,99 @@ Verified 19531 generated arrays: PASS
 Additional edge arrays: PASS
 ~~~
 
-Hai dòng LIS values và Fast LIS values khác nhau nhưng cùng có độ dài 3, là minh họa rằng bài toán cho phép **nhiều đáp án đúng tối ưu**. Một lời giải không được coi là sai chỉ vì nó không trùng chính xác chuỗi chỉ số của một lời giải khác.
+The two lines `LIS values` and `Fast LIS values` differ while both have length 3, demonstrating that the problem permits **multiple valid optimal solutions**. One solution must never be marked wrong simply because its index chain differs from another valid solution.
 
-## 16. Kiểm thử độc lập: không chỉ so sánh hai cách DP với nhau
+## 16. Independent Testing: Do Not Compare Only Two DP Implementations
 
-Bộ verify sinh mọi mảng độ dài 0 tới 6 từ tập 5 giá trị {-2,−1,0,1,2}. Số mảng:
+The `verify` method generates all arrays of length 0 to 6 from the 5-value set `{-2,−1,0,1,2}`. Array count:
 
 ~~~text
 5^0 + 5^1 + 5^2 + 5^3 + 5^4 + 5^5 + 5^6
 = 1 + 5 + 25 + 125 + 625 + 3125 + 15625
-= 19531 mảng.
+= 19531 arrays.
 ~~~
 
-Với mỗi mảng, chương trình:
+For each array, the program:
 
-1. Duyệt tất cả **tập con chỉ số** bằng bitmask (chỉ trên các n nhỏ) và lọc những tập con tạo dãy con tăng nghiêm ngặt, lấy độ dài lớn nhất làm oracle độc lập.
-2. So sánh độ dài LIS của lisPreviousState với oracle.
-3. Kiểm tra hai kết quả của lisEndingAt và lisBinarySearch có cùng độ dài tối ưu; đồng thời xác nhận chỉ số thuộc mảng, tăng theo thứ tự gốc và giá trị cũng tăng nghiêm ngặt.
-4. Nếu mảng không rỗng, đối chiếu maxSumIncreasing với oracle duyệt tất cả dãy con tăng không rỗng rồi lấy tổng lớn nhất.
-5. Xác nhận các hàm không làm đổi mảng đầu vào.
+1. Enumerates all **index subsets** via bitmask (only for small `n`), filters those forming strictly increasing subsequences, and takes the maximum length as an independent oracle.
+2. Compares `lisPreviousState` length against the oracle.
+3. Checks that `lisEndingAt` and `lisBinarySearch` achieve the same optimal length, and validates that indices lie in bounds, follow original order, and have strictly increasing values.
+4. If non-empty, compares `maxSumIncreasing` against an oracle enumerating all non-empty increasing subsequences and taking maximum sum.
+5. Confirms none of the functions mutate the input array.
 
-Sau đó có các mảng biên chứa Integer.MIN_VALUE và Integer.MAX_VALUE, đã tăng, đã giảm, toàn phần tử trùng nhau. Các phép thử **không** yêu cầu hai thuật toán khôi phục cùng danh sách chỉ số.
+It then checks boundary arrays containing `Integer.MIN_VALUE` and `Integer.MAX_VALUE`, sorted ascending, sorted descending, and all-equal elements. The checks **do not** require both algorithms to reconstruct the exact same index list.
 
-Chi phí oracle bitmask là **O(n2^n)** cho mỗi mảng nhỏ nếu quét n vị trí của từng mask; nó phục vụ xác minh, **không phải giải pháp đề xuất cho n lớn**. Dòng PASS chỉ phản ánh những ca đã chạy, không thay thế chứng minh quy nạp theo trạng thái.
+The bitmask oracle costs **`O(n2^n)`** per small array when scanning `n` positions per mask; it serves for verification, **not as a proposed solution for large `n`**. `PASS` reflects only the tested cases and does not replace the inductive proof over states.
 
-## 17. Độ phức tạp của các phương án
+## 17. Complexity of the Approaches
 
-| Thuật toán | Trạng thái / dữ liệu phụ | Chi phí chuyển hoặc tìm | Thời gian | Bộ nhớ phụ |
+| Algorithm | State / auxiliary data | Transition or search cost | Time | Auxiliary memory |
 | --- | --- | --- | --- | --- |
-| LIS theo dpEnd[i] | n trạng thái độ dài | Mỗi i xét tối đa i chỉ số trước | O(n²) | O(n) gồm best và previous |
-| LIS theo (pos,prev) memo | O(n²) trạng thái hợp lệ | Skip/Take, mỗi chuyển O(1) | O(n²) | O(n²) memo + O(n) stack |
-| LIS dùng đuôi + binary search | Tối đa n giá trị đuôi | Mỗi phần tử tìm nhị phân O(log n) | O(n log n) | O(n) cho tailIndex, previous |
-| Tổng dãy con tăng lớn nhất | n trạng thái sumEnd | Mỗi i xét tối đa i chỉ số trước | O(n²) | O(n) |
+| LIS by `dpEnd[i]` | `n` length states | Each `i` scans up to `i` earlier indices | `O(n²)` | `O(n)` including `best` and `previous` |
+| LIS by `(pos,prev)` memo | `O(n²)` valid states | Skip/Take, each transition `O(1)` | `O(n²)` | `O(n²)` memo + `O(n)` stack |
+| LIS using tails + binary search | At most `n` tail values | Binary search `O(log n)` per element | `O(n log n)` | `O(n)` for `tailIndex`, `previous` |
+| Maximum-sum increasing subsequence | `n` `sumEnd` states | Each `i` scans up to `i` earlier indices | `O(n²)` | `O(n)` |
 
-Với DP kết thúc tại i, tổng số cặp j<i cần thử là 0+1+2+...+(n−1)=n(n−1)/2, giải thích cận O(n²). Truy vết O(n) không làm tăng bậc.
+For ending-at-`i` DP, the total number of `j<i` pairs checked is `0+1+2+...+(n−1)=n(n−1)/2`, explaining the `O(n²)` bound. `O(n)` reconstruction does not raise the asymptotic order.
 
-Với memo (pos,prev), mỗi trạng thái được tính một lần và mỗi lần có tối đa hai nhánh; bộ nhớ bảng vuông O(n²) có thể là vấn đề trước cả khi n đủ lớn để thời gian O(n²) trở nên không chấp nhận được.
+For `(pos,prev)` memoization, each state is computed once with at most two branches; quadratic `O(n²)` table memory can become a bottleneck before `n` is even large enough for `O(n²)` time to be unacceptable.
 
-Với cách đuôi, việc **thay thế đại diện** không phải là thao tác ghi đè bảng dpEnd. Ta đã dùng một invariant mới để bỏ phần lớn các lựa chọn j và chỉ giữ giá trị đuôi tối ưu cho mỗi độ dài; cần chứng minh riêng việc giữ đuôi nhỏ hơn không làm mất khả năng đạt một LIS dài hơn.
+With the `tails` approach, **replacing a representative** is not overwriting the `dpEnd` table. We use a new invariant to discard most `j` options and keep only the optimal tail per length; you must prove separately that keeping a smaller tail never loses the ability to achieve a longer LIS.
 
-## 18. Những lỗi thường gặp khi chọn trạng thái và khôi phục lời giải
+## 18. Common Mistakes When Choosing States and Reconstructing Solutions
 
-1. **Chỉ lưu độ dài prefix thay cho phần tử cuối.** Độ dài tốt nhất của tiền tố không đủ để biết có thể nối a[i] hay không.
-2. **Nhầm dãy con với đoạn liên tiếp.** Chỉ kiểm tra a[i−1] trong LIS có thể bỏ lỡ một j hợp lệ xa hơn.
-3. **Quên điều kiện j<i.** Chọn phần tử có vị trí sau rồi quay lại trước không còn là subsequence hợp lệ.
-4. **Dùng ≤ thay vì <.** Dãy không giảm và dãy tăng nghiêm ngặt là hai bài toán khác nhau; [2,2,2] phát hiện lỗi ngay.
-5. **Khởi tạo dpEnd[i]=0.** Dãy đơn phần tử kết thúc ở i đã có độ dài 1.
-6. **Chỉ lấy dpEnd[n−1].** LIS tốt nhất có thể kết thúc trước phần tử cuối; phải lấy max qua mọi i.
-7. **Không lưu previous khi cần dãy thực tế.** Một số độ dài không thể khôi phục trực tiếp thành chỉ số.
-8. **Truy vết nhưng quên đảo thứ tự.** previous đi từ phần tử cuối về đầu.
-9. **Không phân biệt sentinel −1 và dữ liệu âm.** Sentinel là chỉ số, không phải một giá trị trong mảng.
-10. **Sai khóa memo:** dùng (pos,length) thay cho (pos,previousIndex) có thể gộp hai quá khứ có điều kiện nối khác nhau.
-11. **Có memo nhưng base case sai.** F(n,prev)=0 vì không còn phần tử; không dùng F(n,prev)=1.
-12. **Dùng upper bound cho LIS strict.** Với các phần tử bằng nhau, upper bound có thể đếm thêm bước không hợp lệ.
-13. **Ghép trực tiếp mọi tailIndex hiện tại.** Các đại diện đuôi của những độ dài khác nhau không nhất thiết tạo thành cùng một chuỗi; phải dùng previous.
-14. **Giả định hai LIS phải giống nhau.** Khi có nhiều nghiệm tối ưu, đúng đắn được quyết định bởi độ dài tối ưu và điều kiện chỉ số/giá trị.
-15. **Đổi mục tiêu nhưng giữ trạng thái sai.** Độ dài LIS không đồng nghĩa tổng lớn nhất, nhất là khi có số âm hoặc giá trị lớn.
-16. **Bỏ qua stack top-down.** O(n²) trạng thái không ngăn việc đệ quy có độ sâu O(n) gây StackOverflowError.
-17. **Thay đổi mảng gốc khi khôi phục.** Nếu sắp xếp đầu vào trước khi tính LIS sẽ phá quan hệ thứ tự chỉ số của dãy con.
-18. **Đánh giá chỉ bằng vài ví dụ thuận lợi.** Cần kiểm tra rỗng, trùng, tăng, giảm, số âm và cực trị int.
+1. **Storing only prefix length instead of last element.** Best length of a prefix is not enough to decide whether `a[i]` can be appended.
+2. **Confusing subsequence with contiguous segment.** Checking only `a[i−1]` in LIS misses valid `j` further back.
+3. **Forgetting `j<i`.** Picking a later element then stepping backward is no longer a valid subsequence.
+4. **Using `≤` instead of `<`.** Non-decreasing and strictly increasing are different problems; `[2,2,2]` exposes this immediately.
+5. **Initializing `dpEnd[i]=0`.** A single-element sequence ending at `i` already has length 1.
+6. **Taking only `dpEnd[n−1]`.** The best LIS can end before the last element; take `max` across all `i`.
+7. **Omitting `previous` when an actual sequence is needed.** Length numbers alone cannot be turned directly into indices.
+8. **Tracing back and forgetting to reverse order.** `previous` walks from the last element to the first.
+9. **Confusing sentinel `−1` with negative data.** The sentinel is an index, not an array value.
+10. **Wrong memo key:** using `(pos,length)` instead of `(pos,previousIndex)` merges histories with different extension conditions.
+11. **Using memo with wrong base case.** `F(n,prev)=0` because no elements remain; do not return `1`.
+12. **Using upper bound for strict LIS.** On equal elements, upper bound counts invalid extensions.
+13. **Concatenating all current `tailIndex` entries directly.** Tail representatives of different lengths do not necessarily form a single chain; use `previous`.
+14. **Assuming two LISs must look identical.** With multiple optimal solutions, correctness means optimal length plus valid index/value conditions.
+15. **Changing objective while keeping wrong state.** LIS length does not mean maximum sum, especially with negative numbers or large values.
+16. **Ignoring top-down stack depth.** `O(n²)` states do not prevent `O(n)` recursion depth from causing `StackOverflowError`.
+17. **Mutating the original array during reconstruction.** Sorting the input before computing LIS breaks subsequence index order.
+18. **Validating with only a few favorable examples.** Test empty, duplicates, increasing, decreasing, negatives, and `int` extremes.
 
-## 19. Quy trình thiết kế DP dãy theo phần tử cuối
+## 19. Workflow for Designing Last-Element Sequence DP
 
-Một checklist có thể áp dụng lại cho nhiều bài:
+A reusable checklist for many problems:
 
-1. **Định nghĩa chính xác dãy được chọn:** liên tiếp hay không; thứ tự chỉ số; quan hệ <, ≤, > hay điều kiện khác.
-2. **Xác định thông tin tối thiểu về quá khứ:** phần tử cuối, chỉ số cuối, số lần đổi hướng, giá trị tích lũy hoặc trạng thái ràng buộc.
-3. **Nêu ý nghĩa một ô DP bằng câu đầy đủ:** không chỉ đặt tên dp[i], mà nói nó tối ưu cho những lời giải nào.
-4. **Viết base case theo mục tiêu:** độ dài dãy đơn là 1, tổng dãy đơn là a[i], hậu tố đã hết có thể trả 0.
-5. **Chỉ ra mọi tiền nhiệm hợp lệ:** với LIS là j<i và a[j]<a[i], hoặc Skip/Take theo (pos,prev).
-6. **Chứng minh không bỏ sót và không tính sai:** mỗi lời giải hợp lệ tương ứng với một tiền nhiệm hợp lệ, và nối từ một nghiệm tối ưu con tạo được nghiệm hợp lệ.
-7. **Chọn thứ tự tính:** i tăng cho dpEnd, hoặc pos tăng qua lời gọi và memo cho top-down.
-8. **Tính cả công việc mỗi trạng thái:** n trạng thái quét tới n tiền nhiệm vẫn là O(n²).
-9. **Thiết kế cách khôi phục:** lưu previous/choice ngay khi cập nhật, không cố đoán chuỗi chỉ từ độ dài.
-10. **Nếu tối ưu, viết lại invariant:** phương án tails có bất biến “đuôi nhỏ nhất cho từng độ dài”, không đơn thuần là nén dpEnd.
-11. **Kiểm thử bằng oracle nhỏ:** so độ dài, tính hợp lệ của chuỗi, chỉ số gốc và quy tắc strict/nondecreasing.
-12. **Xem xét yêu cầu bổ sung:** thứ tự hòa, đếm số nghiệm, output nhiều dãy tối ưu, tràn số và bộ nhớ.
+1. **Define the selected sequence precisely:** contiguous or not; index order; `<`, `≤`, `>`, or other relation.
+2. **Identify minimal past information:** last element, last index, direction changes, accumulated value, or constraint state.
+3. **State each DP cell's meaning in a full sentence:** don't just name `dp[i]`; say which candidate solutions it optimizes over.
+4. **Write base cases aligned with the objective:** singleton length is 1, singleton sum is `a[i]`, exhausted suffix may return 0.
+5. **List all valid predecessors:** for LIS, `j<i` and `a[j]<a[i]`, or Skip/Take on `(pos,prev)`.
+6. **Prove nothing is missed or invalidly counted:** every valid solution corresponds to a valid predecessor, and extending a sub-optimum yields a valid solution.
+7. **Choose evaluation order:** `i` ascending for `dpEnd`, or `pos` advancing with memoization top-down.
+8. **Include per-state work:** `n` states scanning up to `n` predecessors is still `O(n²)`.
+9. **Design reconstruction:** record `previous`/`choice` on updates, rather than guessing the sequence from lengths alone.
+10. **If optimizing, restate the invariant:** the `tails` method relies on "smallest tail per length", not simply compressing `dpEnd`.
+11. **Test with a small oracle:** check length, sequence validity, original indices, and strict/non-decreasing rules.
+12. **Check extra requirements:** tie-breaking order, counting solutions, outputting multiple optimal sequences, overflow, and memory.
 
-## 20. Bài tập tự luyện và câu hỏi kiểm tra
+## 20. Self-Practice Exercises and Review Questions
 
-**Bài 1 — Lập bảng:** với a = [5,2,6,3,4,7], ghi dpEnd[i] và previous[i] tại từng vị trí. Tìm một LIS bằng truy vết. Giải thích vì sao không chỉ cần biết LIS dài nhất của tiền tố.
+**Exercise 1 — Build the table:** for `a = [5,2,6,3,4,7]`, write `dpEnd[i]` and `previous[i]` at each index. Reconstruct an LIS. Explain why knowing only the longest LIS of the prefix is insufficient.
 
-**Bài 2 — Đổi quan hệ:** thay yêu cầu tăng nghiêm ngặt bằng không giảm. Hãy sửa công thức dpEnd, điều kiện Take trong F(pos,prev) và cách binary search tails. Kiểm thử với [2,2,2] và [1,1,2].
+**Exercise 2 — Change the relation:** replace strictly increasing with non-decreasing. Update the `dpEnd` formula, the Take condition in `F(pos,prev)`, and the `tails` binary search. Test with `[2,2,2]` and `[1,1,2]`.
 
-**Bài 3 — Top-down có nhớ:** viết tay các trạng thái F(pos,prev) có thể được gọi với mảng [3,1,2]. Tách rõ hai nhánh Skip và Take, đánh dấu những bộ trạng thái lặp lại để hiểu lợi ích memoization.
+**Exercise 3 — Top-down memoization:** hand-trace all `F(pos,prev)` states invoked on `[3,1,2]`. Separate Skip and Take branches and mark repeated states to see the benefit of memoization.
 
-**Bài 4 — Tổng lớn nhất:** với [9,1,2,3], tạo bảng sumEnd và so với dpEnd. Với [−5,−2,−7], chứng minh vì sao phải trả −2 thay vì 0 khi dãy không rỗng.
+**Exercise 4 — Maximum sum:** for `[9,1,2,3]`, build the `sumEnd` table and compare with `dpEnd`. For `[−5,−2,−7]`, prove why `−2` must be returned instead of `0` when the sequence is non-empty.
 
-**Bài 5 — Khôi phục tails:** với [4,1,3,2,5], theo dõi tailIndex và previous sau mỗi lần cập nhật. Giải thích vì sao kết quả nhanh có thể là [1,2,5] còn kết quả O(n²) là [1,3,5].
+**Exercise 5 — `tails` reconstruction:** for `[4,1,3,2,5]`, trace `tailIndex` and `previous` after each update. Explain why the fast version can yield `[1,2,5]` while the `O(n²)` version gives `[1,3,5]`.
 
-**Bài 6 — Đếm số LIS:** mở rộng trạng thái dpEnd[i] bằng số dãy tối ưu kết thúc ở i. Nêu cách cộng số phương án khi hai j khác nhau cho cùng độ dài tối ưu, cách đếm các dãy theo **bộ chỉ số** và khi nào cần lấy modulo để tránh tràn số.
+**Exercise 6 — Counting LISs:** extend `dpEnd[i]` with the count of optimal sequences ending at `i`. Describe how to sum counts when different `j`s achieve the same optimal length, how sequences are counted by **index tuple**, and when modulo is needed to prevent overflow.
 
-**Bài 7 — Phần tử cuối và hướng biến thiên:** thiết kế trạng thái cho dãy con *wiggle* (dấu hiệu của các hiệu giữa phần tử kề được chọn phải đổi từ dương sang âm hoặc ngược lại). Nêu vì sao chỉ lưu độ dài dãy con chưa đủ, cần nhớ hướng của bước cuối.
+**Exercise 7 — Last element and trend direction:** design states for a *wiggle* subsequence (differences between adjacent selected elements must alternate positive and negative). Explain why storing only subsequence length is insufficient and why the last step's direction must be remembered.
 
-**Tự kiểm tra:** vì sao previous[i] là **chỉ số** chứ không chỉ là giá trị? Vì sao dpEnd[i] và F(pos,prev) có số trạng thái khác nhau nhưng cùng trả độ dài LIS? Tại sao giảm thời gian từ O(n²) xuống O(n log n) cần một bất biến mới về giá trị đuôi?
+**Self-check:** why is `previous[i]` an **index** rather than just a value? Why do `dpEnd[i]` and `F(pos,prev)` have different numbers of states yet return the same LIS length? Why does reducing time from `O(n²)` to `O(n log n)` require a new invariant on tail values?
 
-**Kết luận:** khi thiết kế quy hoạch động dãy, hãy tìm hiểu **điều gì của phần tử đã chọn cuối cùng còn ảnh hưởng đến lựa chọn tiếp theo**. Trạng thái kết thúc tại i giúp tính độ dài hoặc tổng tốt nhất cho mỗi điểm kết; trạng thái (pos,prev) mô tả trực tiếp quyết định lấy/bỏ. Lưu chỉ số tiền nhiệm cho phép khôi phục lời giải, còn bất biến đuôi nhỏ nhất mở đường cho thuật toán LIS nhanh hơn. Nắm được **ý nghĩa trạng thái → điều kiện nối → công thức chuyển → thứ tự tính → truy vết** quan trọng hơn học thuộc một công thức duy nhất.
+**Conclusion:** when designing sequence DP, determine **what property of the last chosen element still constrains future choices**. Ending-at-`i` state computes best length or sum for each endpoint; `(pos,prev)` state models take/skip decisions directly. Saving predecessor indices enables reconstruction, while the smallest-tail invariant opens the path to faster LIS. Mastering **state meaning → extension condition → transition formula → evaluation order → reconstruction** matters far more than memorizing a single formula.

@@ -1,78 +1,78 @@
-# Incident command, nhật ký sự cố và postmortem trên Alibaba Cloud
+# Incident Command, Incident Logs, and Postmortems on Alibaba Cloud
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning objectives and context
 
-Một hệ thống ứng dụng trên Alibaba Cloud có thể bị gián đoạn dù đã thiết kế VPC, ECS, ACK, RDS, OSS, giám sát và CI/CD đúng nguyên tắc. Ví dụ: bản phát hành Java/Spring Boot mới làm tăng lỗi HTTP 5xx, một thay đổi RAM khiến workload mất quyền đọc OSS, RDS hết connection hoặc cấu hình mạng chặn lưu lượng tới dịch vụ nội bộ. Khi sự cố xảy ra, nhóm cần **khôi phục khả năng phục vụ trước**, đồng thời giữ bằng chứng, truyền thông nhất quán và cải thiện hệ thống sau khi ổn định.
+An application running on Alibaba Cloud can still suffer outages even when VPC, ECS, ACK, RDS, OSS, monitoring, and CI/CD follow sound design principles. For instance, a new Java/Spring Boot release spikes HTTP 5xx errors, a RAM policy edit revokes OSS read access, RDS runs out of connections, or a network change drops internal service traffic. When an incident strikes, the team must **restore service first**, while preserving evidence, communicating consistently, and improving the system once stabilized.
 
-**Incident command** là cơ chế chỉ huy và phân vai trong lúc ứng cứu. **Nhật ký sự cố (incident log/timeline)** là bản ghi có thời điểm về sự kiện, giả thuyết, quyết định, hành động và kết quả. **Postmortem** là hoạt động phân tích sau sự cố để giải thích tác động, các yếu tố góp phần và biện pháp ngăn tái diễn; không phải một buổi tìm người chịu lỗi.
+**Incident command** provides a command and role structure during response. The **incident log/timeline** is a timestamped record of observations, hypotheses, decisions, actions, and outcomes. A **postmortem** is a post-incident analysis explaining impact, contributing factors, and preventive measures—not a session to blame individuals.
 
-Trong chương **Vận hành và quản lý thay đổi** của module `CLOUD_PROVIDERS_ALIBABA`, bài này liên hệ quy trình vận hành với các dịch vụ Alibaba Cloud như Container Service for Kubernetes (ACK), Elastic Compute Service (ECS), ApsaraDB RDS, Application Real-Time Monitoring Service (ARMS), CloudMonitor, Simple Log Service (SLS), ActionTrail, RAM, OSS và các luồng triển khai GitOps.
+Within the **Operations and Change Management** chapter of `CLOUD_PROVIDERS_ALIBABA`, this lesson connects operational processes to Alibaba Cloud services such as Container Service for Kubernetes (ACK), Elastic Compute Service (ECS), ApsaraDB RDS, Application Real-Time Monitoring Service (ARMS), CloudMonitor, Simple Log Service (SLS), ActionTrail, RAM, OSS, and GitOps workflows.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt incident, alert, problem, change và major incident.
-2. Tổ chức đội ứng cứu với **Incident Commander (IC)**, Operations Lead, Communications Lead, Scribe và chuyên gia kỹ thuật.
-3. Xác định mức độ nghiêm trọng và lựa chọn nhịp cập nhật phù hợp.
-4. Duy trì nhật ký sự cố theo dòng thời gian, tách **sự kiện đã xác nhận** khỏi giả thuyết và ghi lại quyết định/rollback.
-5. Phối hợp tín hiệu từ ARMS, CloudMonitor, SLS, ActionTrail, ACK/RDS và hệ thống CI/CD để điều tra.
-6. Tổ chức khôi phục, tuyên bố kết thúc sự cố và viết **blameless postmortem** có hành động khắc phục đo được.
-7. Thực hành một kịch bản sự cố có điều phối, diễn tập truyền thông và đánh giá chất lượng quy trình.
+1. Distinguish incident, alert, problem, change, and major incident.
+2. Organize a response team with an **Incident Commander (IC)**, Operations Lead, Communications Lead, Scribe, and technical specialists.
+3. Determine severity and choose appropriate update cadences.
+4. Maintain a chronological incident log separating **verified facts** from hypotheses while recording decisions and rollbacks.
+5. Correlate signals from ARMS, CloudMonitor, SLS, ActionTrail, ACK/RDS, and CI/CD during investigations.
+6. Coordinate recovery, declare incident closure, and author a **blameless postmortem** with measurable action items.
+7. Run a coordinated incident exercise, rehearse communications, and evaluate process quality.
 
-**Tình huống xuyên suốt:** dịch vụ `order-api` chạy Spring Boot trên ACK, truy cập RDS và OSS, nhận traffic từ ALB. Sau một đợt canary `v2`, tỷ lệ lỗi 5xx tăng và khách hàng không thể tạo đơn hàng. Các thời điểm, số liệu, tên dịch vụ và SLO trong ví dụ đều là **giả định phục vụ học tập**, không phải kết quả đo của một hệ thống thật.
+**End-to-end scenario:** `order-api` runs Spring Boot on ACK, accesses RDS and OSS, and receives traffic from ALB. Following a `v2` canary rollout, 5xx errors surge and customers cannot place orders. All timestamps, metrics, service names, and SLOs in the examples are **hypothetical for learning**, not measurements from a live system.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts that must be distinguished
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Event** | Một sự kiện quan sát được trong hệ thống | Pod mới khởi động, RDS connection tăng |
-| **Alert** | Tín hiệu cảnh báo vượt ngưỡng hoặc điều kiện | Tỷ lệ 5xx trên 5% trong 5 phút |
-| **Incident** | Gián đoạn hoặc suy giảm dịch vụ có tác động cần xử lý | Khách không thể đặt hàng |
-| **Major incident** | Incident có ảnh hưởng đủ lớn để kích hoạt cơ chế chỉ huy/chia vai và truyền thông thường xuyên | API thanh toán ngừng phục vụ nhiều tenant |
-| **Problem** | Nguyên nhân hoặc nhóm nguyên nhân cần phân tích và giải quyết lâu dài | Cơ chế connection pooling thiếu bảo vệ |
-| **Change** | Thay đổi cấu hình/mã/hạ tầng có kiểm soát | Deploy `order-api:v2`, sửa security group |
-| **Mitigation** | Biện pháp giảm tác động ngay, chưa chắc khắc phục nguyên nhân gốc | Chuyển traffic về v1 |
-| **Resolution/Recovery** | Dịch vụ trở lại mức đáp ứng đã xác minh | 5xx và p95 trở về ngưỡng trong cửa sổ giám sát |
-| **Postmortem** | Phân tích sau sự cố, tài liệu hóa bài học và hành động | Timeline, yếu tố góp phần, action items |
+| **Event** | Observable occurrence in the system | New Pod started, RDS connections climbed |
+| **Alert** | Signal triggered by a threshold or condition breach | 5xx rate above 5% for 5 minutes |
+| **Incident** | Unplanned interruption or degradation requiring action | Customers cannot place orders |
+| **Major incident** | Incident severe enough to activate formal command roles and frequent comms | Payment API down across multiple tenants |
+| **Problem** | Underlying cause or cluster of causes needing long-term resolution | Connection pool lacks saturation safeguards |
+| **Change** | Controlled modification to config, code, or infrastructure | Deploying `order-api:v2`, editing a security group |
+| **Mitigation** | Immediate action reducing impact without necessarily fixing root cause | Shifting traffic back to v1 |
+| **Resolution/Recovery** | Service verified back at agreed operating levels | 5xx and p95 back within bounds across observation window |
+| **Postmortem** | Post-incident review documenting lessons and follow-ups | Timeline, contributing factors, action items |
 
-Một alert có thể là false positive, không phải mọi alert đều cần mở incident. Ngược lại, khách hàng có thể báo sự cố trước khi metric phát cảnh báo. Không đánh đồng **hết alert** với **hết tác động tới người dùng**; phải xác minh giao dịch nghiệp vụ đã hoạt động trở lại.
+An alert may be a false positive, so not every alert requires an incident. Conversely, customers may report issues before metrics fire. Never equate **alerts clearing** with **user impact ending**; verify business transactions work again.
 
-### 2.1. Ba đồng hồ cần theo dõi
+### 2.1. Three clocks to track
 
-- **Detection time:** lúc hệ thống hoặc con người phát hiện có dấu hiệu bất thường.
-- **Acknowledgement/response time:** lúc người trực xác nhận đã nhận và bắt đầu xử lý.
-- **Recovery time:** lúc tính năng bị ảnh hưởng trở lại đáp ứng SLO/tiêu chí nghiệp vụ.
+- **Detection time:** when monitoring or a human first detects abnormal behavior.
+- **Acknowledgement/response time:** when an on-call responder acknowledges and engages.
+- **Recovery time:** when impacted functionality returns to SLO/business criteria.
 
-Cần ghi cả **incident start** là thời điểm tác động được xác định bắt đầu, có thể sớm hơn detection time. Không mặc định thời điểm alert phát ra là thời điểm sự cố bắt đầu.
+Also record **incident start**—when user impact began, which often precedes detection time. Never assume alert firing time equals incident start time.
 
-Một số chỉ số vận hành:
+Key operational metrics:
 
 ```text
 Time to detect (TTD) = detection_time - incident_start_time
-Time to acknowledge = acknowledge_time - detection_time
+Time to acknowledge  = acknowledge_time - detection_time
 Time to mitigate     = mitigation_effective_time - incident_start_time
 Time to recover      = verified_recovery_time - incident_start_time
 ```
 
-Định nghĩa MTTR có thể khác giữa tổ chức (mean time to repair/recover/resolve). Trong báo cáo, phải ghi **MTTR đang đo từ mốc nào tới mốc nào**, không dùng chữ viết tắt mà không định nghĩa.
+Definitions of MTTR vary across organizations (mean time to repair/recover/resolve). Always state **which timestamps MTTR measures between**, never using undefined abbreviations.
 
-## 3. Từ kỹ thuật xử lý lỗi tới Incident Command System
+## 3. Moving from ad-hoc debugging to an Incident Command System
 
-Trong sự cố nhỏ, một người có thể tự xem log và sửa cấu hình. Khi nhiều nhóm cùng tham gia, không có người điều phối sẽ dẫn tới các lỗi: hai người sửa cùng resource, giả thuyết chưa được xác nhận bị coi là kết luận, truyền thông mâu thuẫn và không ai ghi lại thay đổi.
+In minor issues, one engineer can inspect logs and apply a fix. When multiple teams swarm a larger outage without coordination, predictable failures follow: two engineers edit the same resource concurrently, unverified hypotheses get treated as facts, conflicting updates go out, and nobody records what changed.
 
-**Incident Commander (IC)** chịu trách nhiệm **điều phối phản ứng**, không nhất thiết là người giỏi nhất về database hoặc Kubernetes. IC giữ mục tiêu khôi phục, phân công rõ và quyết định khi nào chuyển hướng điều tra, tạm dừng deploy, escalate hoặc tuyên bố sự cố đã được kiểm soát.
+The **Incident Commander (IC)** owns **response coordination**, not necessarily deep expertise in databases or Kubernetes. The IC preserves recovery focus, assigns clear tasks, and decides when to pivot investigations, freeze deploys, escalate, or declare stabilization.
 
-### 3.1. Cơ cấu vai trò
+### 3.1. Role structure
 
-| Vai trò | Trách nhiệm chính | Không nên làm |
+| Role | Core responsibilities | Anti-patterns to avoid |
 | --- | --- | --- |
-| **Incident Commander** | Xác định scope/severity, đặt mục tiêu, phân vai, quyết định ưu tiên, kiểm soát rủi ro của thao tác | Tự debug mọi thứ khiến mất góc nhìn tổng thể |
-| **Operations/Technical Lead** | Điều phối chẩn đoán, khắc phục, xác minh health, phân việc cho SME | Thay đổi production không thông báo và không lưu log |
-| **Communications Lead** | Cập nhật stakeholder/customer/status page theo lịch, nêu điều đã biết/chưa biết | Công bố nguyên nhân hoặc ETA chưa có bằng chứng |
-| **Scribe/Timeline Keeper** | Ghi sự kiện, giả thuyết, lệnh thay đổi, quyết định, link bằng chứng và mốc thời gian | Chỉ ghi kết luận cuối cùng mà bỏ quá trình diễn tiến |
-| **Subject-Matter Experts (SME)** | Phân tích các hệ thống cụ thể: ACK, Java, RDS, networking, IAM, SLS | Tự ý triển khai nhiều biện pháp song song không được điều phối |
-| **Customer/Business Liaison** | Ghi nhận tác động khách hàng, ưu tiên nghiệp vụ và liên hệ hỗ trợ | Diễn giải kỹ thuật thiếu kiểm chứng thành cam kết với khách |
+| **Incident Commander** | Set scope/severity, state goals, assign roles, prioritize actions, govern operational risk | Debugging deep details personally and losing big-picture control |
+| **Operations/Technical Lead** | Coordinate diagnosis, mitigations, health checks, and SME assignments | Making unannounced, unlogged production edits |
+| **Communications Lead** | Publish scheduled stakeholder/customer/status updates stating knowns and unknowns | Publishing unproven root causes or baseless ETAs |
+| **Scribe/Timeline Keeper** | Record events, hypotheses, commands, decisions, evidence links, and timestamps | Recording only the final outcome while omitting progression |
+| **Subject-Matter Experts (SMEs)** | Investigate specific domains: ACK, Java, RDS, networking, IAM, SLS | Executing uncoordinated parallel fixes independently |
+| **Customer/Business Liaison** | Capture customer impact, business priorities, and support escalations | Turning unverified technical guesses into customer promises |
 
-Một người có thể kiêm nhiệm ở P2/P3 nếu nhân sự ít, nhưng với major incident nên **tách IC khỏi người trực tiếp chạy lệnh thay đổi**. Nếu phải bàn giao IC, ghi rõ **thời điểm, người nhận, tình trạng hiện tại, rủi ro và hành động đang chạy**.
+One engineer may combine roles during P2/P3 if staffing is lean, yet for major incidents **separate the IC from engineers running commands**. On IC handoff, record **handoff time, incoming IC, current status, risks, and active mitigations**.
 
 ```mermaid
 flowchart TB
@@ -91,44 +91,44 @@ flowchart TB
     MIT --> IC
 ```
 
-### 3.2. Quy tắc điều hành cuộc gọi ứng cứu
+### 3.2. Rules for running an incident bridge
 
-1. IC tuyên bố incident ID, mức nghiêm trọng, tác động đang biết và mục tiêu trước mắt.
-2. Mỗi hành động trên production phải có **owner duy nhất** và thời điểm xác nhận; IC hoặc Technical Lead nắm các thay đổi đang thực hiện.
-3. Mỗi giả thuyết được nói rõ là **giả thuyết**, nêu quan sát nào xác nhận/bác bỏ và thời hạn xem xét.
-4. Chỉ một luồng thông báo chính thức ra ngoài do Communications Lead quản lý.
-5. Scribe ghi **ai làm gì, khi nào, trên resource nào, kết quả ra sao**, và liên kết bằng chứng.
-6. Nếu cuộc gọi có nhiều nhóm, ưu tiên thông báo ngắn, xác thực và quyết định; thảo luận kỹ thuật sâu có thể chuyển breakout nhưng phải báo kết quả về IC.
-7. Khi có sự cố bảo mật, giữ bí mật bằng chứng nhạy cảm và kích hoạt quy trình bảo mật/pháp chế của tổ chức.
+1. The IC declares the incident ID, severity, known impact, and immediate objective.
+2. Every production action has a **single owner** and confirmation time; the IC or Technical Lead tracks active changes.
+3. Every hypothesis is explicitly labeled a **hypothesis**, stating what evidence confirms/refutes it and a review timebox.
+4. Only one official external update stream runs under the Communications Lead.
+5. The Scribe logs **who did what, when, on which resource, and the result**, linking evidence.
+6. On crowded bridges, prioritize concise, verified updates and decisions; move deep technical debates into breakout rooms and report conclusions back to the IC.
+7. During security incidents, restrict sensitive evidence and invoke organizational security/legal procedures.
 
-## 4. Phân cấp severity và cơ chế kích hoạt
+## 4. Severity tiers and activation criteria
 
-Không có hệ thống phân cấp P0/P1/P2/P3 chung cho mọi công ty. Bảng dưới là **khung minh họa** để nhóm tự hiệu chỉnh theo hợp đồng/SLA, số tenant, phạm vi chức năng và mức rủi ro dữ liệu.
+No single P0/P1/P2/P3 scheme fits every company. The table below is an **illustrative framework** to calibrate against contracts/SLAs, tenant counts, feature scope, and data risk.
 
-| Mức | Ví dụ tác động | Cách ứng cứu gợi ý | Truyền thông gợi ý |
+| Tier | Impact example | Suggested response | Suggested communication |
 | --- | --- | --- | --- |
-| **P0 / Critical** | Dịch vụ cốt lõi ngừng hoàn toàn; mất hoặc lộ dữ liệu nghiêm trọng | Kích hoạt major incident ngay, IC + nhiều SME, ưu tiên phục hồi và bảo toàn chứng cứ | Cập nhật thường xuyên theo lịch của tổ chức, kênh ngoài nếu ảnh hưởng khách |
-| **P1 / High** | Lỗi hoặc suy giảm rõ ở lượng người dùng đáng kể; thanh toán/đặt hàng bị ảnh hưởng | Có IC, Operations Lead, Scribe, bridge và owner | Theo cadence công bố, ví dụ 15–30 phút |
-| **P2 / Medium** | Một tính năng/nhóm khách hàng bị ảnh hưởng, có workaround | On-call điều phối, escalate nếu vượt thời gian xử lý | Nội bộ/nhóm liên quan, ví dụ mỗi 30–60 phút |
-| **P3 / Low** | Suy giảm nhỏ, ít tác động hiện tại | Ticket/backlog có owner, theo dõi | Theo kênh hỗ trợ thông thường |
+| **P0 / Critical** | Core service completely down; severe data loss or breach | Trigger major incident immediately; IC + multiple SMEs; prioritize recovery and forensics | Frequent updates per organizational cadence; external channels if customer-facing |
+| **P1 / High** | Clear failure or severe degradation affecting substantial users; checkout/orders impacted | Dedicated IC, Operations Lead, Scribe, bridge, and owners | Scheduled cadence, e.g., every 15–30 minutes |
+| **P2 / Medium** | Single feature or customer segment impaired with workaround | On-call coordinates; escalate if resolution drags | Internal/affected teams, e.g., every 30–60 minutes |
+| **P3 / Low** | Minor degradation with minimal current impact | Owned backlog ticket and monitoring | Standard support channels |
 
-**Severity dựa trên tác động**, không dựa riêng vào CPU 95% hay số pod restart. Một pod crash nhưng có đủ replica có thể chỉ là event; sai quyền IAM khiến một tenant lớn không thể thanh toán có thể là P1 dù CPU bình thường.
+**Severity follows user impact**, not raw thresholds like 95% CPU or pod restarts. One pod crashing amid ample healthy replicas may be routine; a bad IAM edit blocking a major tenant's checkout can be P1 even at normal CPU.
 
-Khi chưa biết chính xác phạm vi, ghi **mức tạm thời** và review lại sau khi có dữ liệu. Có thể nâng hoặc hạ severity theo quan sát mới; lưu lý do trong timeline. Sự cố mất dữ liệu hoặc an toàn thông tin cần theo quy trình chuyên biệt, không chỉ theo ngưỡng 5xx.
+When impact scope is still unclear, declare a **provisional severity** and revisit once data arrives. Upgrade or downgrade severity as evidence shifts, logging the rationale in the timeline. Data loss or security breaches follow dedicated workflows beyond simple 5xx thresholds.
 
-### 4.1. Điều kiện kích hoạt major incident
+### 4.1. Major incident triggers
 
-Các ví dụ:
+Examples:
 
-- Khách hàng không thể thực hiện hành động kinh doanh cốt lõi trên diện rộng.
-- SLO error budget bị tiêu hao nhanh và tiếp tục tăng.
-- Cần nhiều nhóm thay đổi thành phần hạ tầng phụ thuộc lẫn nhau.
-- Có nghi vấn rò rỉ dữ liệu, truy cập trái phép, mất dữ liệu hoặc cấu hình quyền đặc biệt nguy hiểm.
-- Khôi phục vượt ngưỡng thời gian xử lý bình thường hoặc liên tục xảy ra cùng một lỗi.
+- Customers cannot complete core business journeys broadly.
+- SLO error budget is burning rapidly and accelerating.
+- Multiple teams must coordinate edits across interdependent infrastructure layers.
+- Suspected data leak, unauthorized access, data loss, or dangerously permissive policy.
+- Recovery exceeds normal handling thresholds or the same failure recurs repeatedly.
 
-Không đợi xác định nguyên nhân gốc rồi mới mở incident; mục tiêu của cơ chế này chính là **phối hợp trong điều kiện chưa chắc chắn**.
+Do not wait until root cause is proven before declaring an incident; the entire purpose of incident command is **coordinating effectively under uncertainty**.
 
-## 5. Quy trình ứng cứu theo các giai đoạn
+## 5. Phased response workflow
 
 ```mermaid
 flowchart LR
@@ -136,25 +136,25 @@ flowchart LR
     B --> C[Stabilize / Contain]
     C --> D[Investigate & Mitigate]
     D --> E[Verify Recovery]
-    E --> F{SLO / nghiệp vụ đạt?}
-    F -->|Chưa| D
-    F -->|Đạt| G[Communicate Resolution]
+    E --> F{SLO / business met?}
+    F -->|No| D
+    F -->|Yes| G[Communicate Resolution]
     G --> H[Postmortem & Follow-up]
 ```
 
-### 5.1. Detect & Triage — phát hiện và xác nhận
+### 5.1. Detect & Triage
 
-1. Ghi thời điểm alert/customer report, nguồn phát hiện, dịch vụ, môi trường và triệu chứng.
-2. Xác định liệu tác động có đang xảy ra hay chỉ là nhiễu giám sát: request thành công/thất bại, loại người dùng, vùng, tenant, giao dịch nghiệp vụ.
-3. Phân loại tạm thời và gán người nhận trách nhiệm; xác nhận người on-call đã phản hồi.
-4. Tìm nhanh các thay đổi gần thời điểm bắt đầu: deploy image, chỉnh RAM policy, security group, RDS parameters, ALB routing, scaling.
-5. Nếu ảnh hưởng lớn, kích hoạt IC và war room; tránh nhiều nhóm độc lập thay đổi production.
+1. Record alert/report timestamp, detection source, service, environment, and symptoms.
+2. Confirm whether live user impact exists or it is monitoring noise: success/failure counts, user cohorts, regions, tenants, and business transactions.
+3. Assign provisional severity and owner; verify on-call acknowledgment.
+4. Scan recent changes near onset: image deploys, RAM policy edits, security groups, RDS parameters, ALB routing, scaling events.
+5. For broad impact, engage the IC and bridge; stop independent teams from altering production simultaneously.
 
-**Triage không có nghĩa là chứng minh root cause.** “Bắt đầu sau deploy v2” chỉ là tương quan thời gian; lỗi có thể do RDS bão hòa, traffic tăng hoặc sự cố bên ngoài cùng lúc.
+**Triage is not root-cause proof.** "Started after v2 deploy" is temporal correlation; failures could stem from RDS saturation, traffic bursts, or external outages coinciding at the same time.
 
-### 5.2. Declare & Assign Roles — công bố và phân việc
+### 5.2. Declare & Assign Roles
 
-IC mở một mã incident, ví dụ `INC-2026-1129-01`, đặt một nguồn thông tin chính và một kênh bridge. Ghi rõ:
+The IC assigns an incident ID (e.g., `INC-2026-1129-01`), establishes one authoritative doc/ticket, and opens a bridge. Record:
 
 ```text
 Incident ID:      INC-2026-1129-01
@@ -173,129 +173,129 @@ Next status update: <UTC time>
 Source of truth:    <incident document / ticket URL>
 ```
 
-Một hội thoại chat không tự động trở thành bản ghi bền vững; cần trích link quyết định, giữ audit trail và bảo đảm thành viên mới có thể đọc incident summary mà không phải xem hàng trăm tin nhắn.
+Chat threads do not automatically form a durable incident record; summarize decisions with links, maintain an audit trail, and ensure late joiners can grasp the incident summary without scrolling through hundreds of messages.
 
-### 5.3. Stabilize / Contain — ngăn tác động lan rộng
+### 5.3. Stabilize / Contain
 
-Các biện pháp có thể cân nhắc:
+Options to evaluate:
 
-- Tạm dừng rollout hoặc thay đổi cấu hình liên quan.
-- Chặn traffic tới một revision lỗi, rollback image hoặc chuyển blue-green selector về bản ổn định.
-- Giảm tải hoặc giới hạn traffic không quan trọng để bảo vệ DB/queue và SLO cốt lõi.
-- Cách ly workload/credential bị nghi tấn công theo quy trình an ninh.
-- Đảm bảo không có hai kỹ sư cùng sửa một đối tượng ACK, RAM hoặc ALB ở các hướng đối nghịch.
+- Pause ongoing rollouts or related config changes.
+- Cut traffic to a faulty revision, rollback images, or flip blue-green selectors back to stable.
+- Shed or rate-limit non-essential load to protect DBs/queues and core SLOs.
+- Isolate suspected compromised workloads/credentials per security playbooks.
+- Ensure two engineers never adjust the same ACK, RAM, or ALB object in conflicting directions.
 
-Mitigation phải **cân bằng tốc độ phục hồi và tác động phụ**. Ví dụ tăng số replica khi RDS đã hết connection có thể khiến sự cố nặng hơn. Khi nghi mất dữ liệu hoặc xâm nhập, một số thao tác restart/xóa pod/log có thể phá hủy bằng chứng cần bảo toàn.
+Mitigations must **balance recovery speed against side effects**. Scaling replicas when RDS connections are exhausted worsens the outage. During suspected data loss or intrusion, restarting or deleting pods/logs can destroy critical forensic evidence.
 
-### 5.4. Investigate & Mitigate — điều tra và xử lý
+### 5.4. Investigate & Mitigate
 
-Operations Lead chia các giả thuyết có thể kiểm tra:
+The Operations Lead breaks work into testable hypotheses:
 
-| Giả thuyết | Dấu hiệu hỗ trợ | Phép kiểm tra | Điều chỉnh có kiểm soát |
+| Hypothesis | Supporting signal | Test | Controlled adjustment |
 | --- | --- | --- | --- |
-| Bản `v2` gây regression | 5xx chỉ ở revision mới | ARMS metric/log theo `service.version`, compare v1/v2 | Dừng rollout, revert source GitOps |
-| RDS connection pool cạn | Timeout DB, connection tăng, latency truy vấn | ARMS trace, RDS/CloudMonitor, log pool | Giảm concurrency, chỉnh pool an toàn, kiểm tra query |
-| Secret/permission bị thay | `AccessDenied`, STS/IAM 403 sau một thay đổi | ActionTrail, RAM policy, OSS/RDS logs | Khôi phục policy có review hoặc đổi credential |
-| Network/security group đổi | Request timeout tới dependency, lỗi theo subnet | VPC/SG/ACK NetworkPolicy, flow logs khi bật | Khôi phục rule đúng phạm vi |
-| Node/cluster thiếu capacity | Pod Pending/OOM, readiness không đạt | ACK events, node pressure, HPA/requests | Giảm surge, bổ sung capacity theo quota |
-| ALB/Ingress routing sai | Request đi nhầm backend hoặc không tới pod Ready | ALB health, ingress/controller logs, endpoints | Chỉnh routing/Service theo runbook |
+| `v2` introduced regression | 5xx isolated to new revision | Compare ARMS metrics/logs by `service.version` (v1 vs v2) | Pause rollout, revert GitOps source |
+| RDS connection pool exhausted | DB timeouts, climbing connections, query latency | ARMS traces, RDS/CloudMonitor, pool logs | Lower concurrency, tune pools safely, inspect queries |
+| Secret/permission altered | `AccessDenied`, STS/IAM 403 post-change | ActionTrail, RAM policies, OSS/RDS logs | Restore reviewed policy or rotate credentials |
+| Network/security group edited | Timeouts to dependencies, subnet-scoped drops | VPC/SG/ACK NetworkPolicies, flow logs if enabled | Restore strictly scoped rule |
+| Node/cluster lacks capacity | Pending/OOM Pods, failed readiness | ACK events, node pressure, HPA/requests | Reduce surge, add capacity within quotas |
+| ALB/Ingress routing misconfigured | Requests hitting wrong backends or missing Ready pods | ALB health, ingress/controller logs, endpoints | Fix routing/Services per runbook |
 
-Với mỗi giả thuyết, ghi bằng chứng **ủng hộ và phản bác**. Nếu kết quả không phù hợp, loại bỏ hoặc sửa giả thuyết; không lặp thử nghiệm không kiểm soát.
+For each hypothesis, record evidence **for and against**. Disproved hypotheses should be retired or refined rather than repeating uncontrolled trials.
 
-### 5.5. Verify Recovery — xác minh hồi phục
+### 5.5. Verify Recovery
 
-Sau mitigation, cần quan sát đủ thời gian để xác nhận:
+Post-mitigation, observe long enough to verify:
 
-- Request hợp lệ thành công từ nhiều đường đi quan trọng (không chỉ `/health`).
-- Error rate và p95/p99 trở về giới hạn trong thời gian quan sát đã định.
-- RDS, cache, queue, OSS và dependency không còn bị dồn lỗi hoặc backlog bất thường.
-- Số replica/pod Ready, ALB healthy targets, autoscaling và alerts ổn định.
-- Không còn tác động khách hàng kéo dài do job backlog, giao dịch bị treo hoặc cache bẩn.
-- Có xác nhận từ owner nghiệp vụ hoặc synthetic tests khi phù hợp.
+- Valid requests succeed across all critical user paths (not merely `/health`).
+- Error rates and p95/p99 remain within thresholds over the defined observation window.
+- RDS, caches, queues, OSS, and dependencies show no lingering errors or abnormal backlogs.
+- Ready replicas/pods, ALB healthy targets, autoscaling, and alerts stabilize.
+- Zero residual user impact from batch backlogs, stuck transactions, or stale caches.
+- Business owner confirmation or synthetic test passes where applicable.
 
-**Recovery ≠ root cause resolved.** Có thể đóng giai đoạn ứng cứu khi dịch vụ đã ổn định sau rollback nhưng tiếp tục điều tra nguyên nhân gốc ở postmortem/problem ticket.
+**Recovery ≠ root cause resolved.** You can close active response once service stabilizes after rollback while continuing root-cause investigation under a postmortem or problem ticket.
 
-## 6. Nhật ký sự cố: cấu trúc, thời gian và bằng chứng
+## 6. Incident logs: structure, timing, and evidence
 
-Nhật ký tốt phải giúp trả lời: **lúc nào xảy ra chuyện gì, ai biết gì tại thời điểm đó, vì sao chọn hành động nào, kết quả ra sao?** Nó không chỉ ghi các câu “đã xử lý xong”.
+A solid incident log answers: **what happened when, who knew what at that moment, why each action was chosen, and what resulted?** It goes far beyond writing "fixed".
 
-### 6.1. Các trường tối thiểu
+### 6.1. Minimum fields
 
-| Trường | Cách ghi |
+| Field | How to record |
 | --- | --- |
-| Time (UTC) | Mốc thời gian ISO 8601 có múi giờ, ví dụ `2026-11-29T07:18:00Z` |
+| Time (UTC) | ISO 8601 timestamp with timezone, e.g., `2026-11-29T07:18:00Z` |
 | Source | ARMS metric, SLS log, CloudMonitor alert, ActionTrail, ACK event, customer report |
 | Type | Observation / Hypothesis / Decision / Action / Result / Update |
-| Actor/Owner | Vai trò hoặc người thực hiện, tránh nhầm giữa người đề xuất và người phê duyệt |
-| Description | Câu ngắn, chính xác, không dùng kết luận chưa được chứng minh |
-| Evidence | URL dashboard/query, event ID, deployment revision, change ID, log/trace ID đã ẩn dữ liệu nhạy cảm |
-| Status/Next step | Planned / Running / Completed / Failed; việc gì và ai làm tiếp |
+| Actor/Owner | Role or operator; never confuse proposer with approver |
+| Description | Concise, factual phrasing avoiding unproven conclusions |
+| Evidence | Dashboard/query URL, event ID, deployment revision, change ID, redacted log/trace ID |
+| Status/Next step | Planned / Running / Completed / Failed; next task and owner |
 
-Ví dụ bảng timeline:
+Example timeline table:
 
-| Thời điểm UTC | Loại | Nội dung | Chủ sở hữu/bằng chứng |
+| UTC time | Type | Details | Owner/evidence |
 | --- | --- | --- | --- |
-| 07:01 | Observation | Canary `order-api:v2` tăng từ 5% lên 20% | Git commit/revision |
-| 07:05 | Observation | ARMS ghi nhận 5xx tổng tăng từ 0,3% lên 4,8% | Link metric; window 5 phút |
-| 07:07 | Decision | Mở P1; tạm dừng rollout; lập nhóm ứng cứu | IC |
-| 07:09 | Hypothesis | v2 có thể gây lỗi timeout khi ghi RDS | App SME; chờ trace |
-| 07:12 | Action | Đặt traffic về stable theo quy trình GitOps | Ops Lead; PR/commit |
-| 07:16 | Result | Traffic stable ~100%; lỗi bắt đầu giảm | ALB/Ingress metrics |
-| 07:24 | Observation | 5xx dưới 1% trong 10 phút; create order test PASS | SLS/ARMS/synthetic test |
-| 07:28 | Decision | Tuyên bố phục hồi, bắt đầu theo dõi ổn định | IC |
+| 07:01 | Observation | Canary `order-api:v2` raised from 5% to 20% | Git commit/revision |
+| 07:05 | Observation | ARMS shows total 5xx climbing from 0.3% to 4.8% | Metric link; 5-minute window |
+| 07:07 | Decision | Declare P1; pause rollout; convene response team | IC |
+| 07:09 | Hypothesis | v2 may be causing RDS write timeouts | App SME; awaiting traces |
+| 07:12 | Action | Shift traffic back to stable via GitOps workflow | Ops Lead; PR/commit |
+| 07:16 | Result | Traffic ~100% on stable; errors dropping | ALB/Ingress metrics |
+| 07:24 | Observation | 5xx below 1% for 10 minutes; test order creation PASS | SLS/ARMS/synthetic test |
+| 07:28 | Decision | Declare recovery; enter stability watch | IC |
 
-Các số là ví dụ; cần làm rõ **định nghĩa khoảng quan sát**. Ví dụ “5xx dưới 1% trong 10 phút” chỉ hợp lý nếu dashboard thực sự đo dữ liệu 10 phút và có đủ request.
+Numbers are illustrative; clarify **observation window definitions**. For instance, "5xx below 1% over 10 minutes" only holds weight if the dashboard genuinely spans 10 minutes with adequate request volume.
 
-### 6.2. Bốn loại câu cần phân biệt
+### 6.2. Four statement types to separate
 
-- **Quan sát đã xác nhận:** “07:05Z, có 120 lỗi 5xx/2.500 request trong cửa sổ 5 phút trên ALB”.
-- **Giả thuyết:** “có thể v2 thay đổi logic retry và gây tải DB”.
-- **Quyết định:** “ưu tiên giảm traffic canary để giữ đơn hàng thành công”.
-- **Hành động và kết quả:** “07:12Z đã cập nhật commit; 07:16Z ALB metric cho thấy traffic v2 còn rất thấp”.
+- **Confirmed observation:** "07:05Z, 120 HTTP 5xx out of 2,500 requests in a 5-minute ALB window."
+- **Hypothesis:** "v2 may have altered retry logic, driving DB saturation."
+- **Decision:** "Prioritize draining canary traffic to protect order success rates."
+- **Action and result:** "07:12Z commit merged; 07:16Z ALB metrics show negligible v2 traffic."
 
-Không ghi “v2 làm sập DB” trước khi chứng minh chuỗi nhân quả. Trong postmortem, có thể bổ sung phân tích mới nhưng không nên sửa lại timeline khiến các ghi nhận tại thời điểm ứng cứu mất dấu. Sửa lỗi thực tế bằng **bản đính chính có timestamp** hoặc hệ thống có version history.
+Never record "v2 crashed the DB" before proving causality. During postmortem, add deeper analysis without rewriting the live timeline so original response context stays intact. Correct factual errors via **timestamped addenda** or versioned records.
 
-### 6.3. Múi giờ và đồng hồ hệ thống
+### 6.3. Timezones and system clocks
 
-- Chọn **UTC** cho timeline chính; ghi rõ timezone nếu xuất dữ liệu từ console theo giờ địa phương.
-- Ghi phân biệt **event time**, **log ingestion time**, **alert firing time**, **triage time** và **human action time**.
-- Với SLS, trường timestamp event và thời gian thu thập có thể khác nhau nếu collector backlog hoặc hệ thống lệch giờ.
-- Với ActionTrail và CI/CD, đối chiếu timestamp của audit/API call, thời điểm Git commit và thời điểm thực tế resource thay đổi.
-- Nếu nguồn thời gian lệch nhau, ghi mức không chắc chắn: “khoảng 07:02–07:04Z” tốt hơn khẳng định sai chính xác từng giây.
+- Standardize the main timeline on **UTC**; explicitly label timezones when pasting local-time console exports.
+- Distinguish **event time**, **log ingestion time**, **alert firing time**, **triage time**, and **human action time**.
+- In SLS, event timestamps and ingestion times can diverge during collector backlogs or clock skew.
+- Across ActionTrail and CI/CD, align audit/API call timestamps, Git commit times, and live resource mutation times.
+- When timestamps conflict across sources, express uncertainty ("around 07:02–07:04Z") instead of asserting false second-level precision.
 
-### 6.4. Quy tắc lưu bằng chứng
+### 6.4. Evidence preservation rules
 
-Lưu link tới dashboard SLS/ARMS/CloudMonitor, trace ID, alert ID, change ID, revision, image digest và audit trail. **Không chép plaintext token, customer PII, payload nhạy cảm hoặc thông tin bảo mật toàn diện** vào tài liệu incident phổ biến rộng. Giới hạn quyền đọc theo nhóm được phép và lưu chứng cứ theo chính sách retention/forensics. Nếu log trong SLS sắp hết retention, cần quyết định giữ bằng chứng sớm theo quy trình bảo mật, tránh thay đổi TTL tùy tiện.
+Archive links to SLS/ARMS/CloudMonitor dashboards, trace IDs, alert IDs, change IDs, revisions, image digests, and audit trails. **Never paste plaintext tokens, customer PII, sensitive payloads, or full security logs** into broadly accessible incident docs. Restrict permissions and follow forensic/retention rules. If SLS logs near TTL expiry, arrange early preservation via security processes instead of arbitrarily altering retention globally.
 
-## 7. Thu thập bằng chứng trên Alibaba Cloud
+## 7. Collecting evidence on Alibaba Cloud
 
-### 7.1. Nguồn dữ liệu quan trọng
+### 7.1. Key data sources
 
-| Dịch vụ/công cụ | Dữ liệu cần quan sát | Câu hỏi hỗ trợ |
+| Service/tool | Signals to inspect | Diagnostic question |
 | --- | --- | --- |
-| **CloudMonitor** | ECS CPU/RAM/network, RDS metrics, tài nguyên cloud và alarm | Hạ tầng có chạm giới hạn hoặc bất thường đồng thời? |
-| **ARMS** | APM, latency, request/error rate, distributed trace và dependency | Bản v2 hay RDS/OSS đang làm request chậm? |
-| **Simple Log Service (SLS)** | Structured logs, error_type, trace_id, status, log của container/gateway | Request nào lỗi, exception cụ thể là gì? |
-| **ActionTrail** | Alibaba Cloud API activity và sự kiện thay đổi quyền/tài nguyên theo phạm vi hỗ trợ | Ai/role nào đã thay đổi cấu hình cloud và khi nào? |
-| **ACK/Kubernetes** | Deployment revision, events, pod readiness, restart, HPA, node capacity | Rollout đã hoàn thành chưa, pod có bị OOM/Pending? |
-| **ALB/Ingress** | Request code, backend health, target group/route, latency | Lỗi bắt đầu tại gateway hay application backend? |
-| **RDS** | Connection count, CPU/IOPS, slow queries, database errors | DB hết connection hoặc bị lock/truy vấn chậm? |
-| **OSS/RAM/KMS** | AccessDenied, audit operations, role/policy/key state | Lỗi truy cập dữ liệu hay quyền tạm đã hết hạn? |
-| **GitOps/CI/CD** | Commit, image digest, deployment/rollout history, sync status | Có thay đổi nào gần thời điểm sự cố? |
+| **CloudMonitor** | ECS CPU/RAM/network, RDS metrics, cloud resources, and alarms | Did infrastructure hit limits or show concurrent anomalies? |
+| **ARMS** | APM, latency, request/error rates, distributed traces, dependencies | Is v2 or RDS/OSS slowing down requests? |
+| **Simple Log Service (SLS)** | Structured logs, `error_type`, `trace_id`, status, container/gateway logs | Which requests failed and with what exact exception? |
+| **ActionTrail** | Alibaba Cloud API activity and supported IAM/resource edits | Who/which role changed cloud config and when? |
+| **ACK/Kubernetes** | Deployment revisions, events, pod readiness, restarts, HPA, node capacity | Did rollout finish? Are pods OOM/Pending? |
+| **ALB/Ingress** | Response codes, backend health, target groups/routes, latency | Do errors start at the gateway or app backend? |
+| **RDS** | Connection counts, CPU/IOPS, slow queries, DB errors | Is the DB out of connections, locked, or running slow queries? |
+| **OSS/RAM/KMS** | `AccessDenied`, audit events, role/policy/key state | Data access fault or expired temporary credentials? |
+| **GitOps/CI/CD** | Commits, image digests, deploy/rollout history, sync status | Which changes landed near incident onset? |
 
-Không phải mọi nguồn được bật sẵn hoặc có cùng retention. Đội vận hành cần xác định dịch vụ/region/tài khoản nào đang có quyền truy cập và thu thập log trước khi incident xảy ra. Nếu không có trace của request vì sampling, dùng metrics/logs để bù đắp; không kết luận “không có lỗi” chỉ vì không tìm được trace.
+Not every source is enabled everywhere or retains data identically. Teams must confirm permissions, regions, and log pipelines *before* incidents strike. If trace sampling dropped a failing request, lean on metrics/logs instead of claiming "zero errors".
 
-### 7.2. Ví dụ truy vấn SLS để điều tra HTTP 5xx
+### 7.2. Sample SLS queries for HTTP 5xx investigation
 
-Giả định Standard Logstore đã parse JSON thành field `service`, `environment`, `status_code`, `latency_ms`, `error_type` và có field indexes với type phù hợp; nếu chưa có index, câu truy vấn sẽ không hoạt động như mong muốn.
+Assuming a Standard Logstore parses JSON fields `service`, `environment`, `status_code`, `latency_ms`, and `error_type` with properly typed field indexes (otherwise queries fail):
 
-Truy vấn tìm bản ghi 5xx trong **time range đã chọn trên console**:
+Find 5xx logs within the **selected console time range**:
 
 ```text
 service:order-api and environment:prod and status_code>=500
 ```
 
-Thống kê số lỗi theo loại:
+Group error counts by type:
 
 ```sql
 service:order-api and status_code>=500 |
@@ -305,7 +305,7 @@ ORDER BY errors DESC
 LIMIT 20
 ```
 
-Theo dõi tổng request và số server error theo phút (chỉ đúng khi **mỗi HTTP request tạo một event request-summary**):
+Track total requests and server errors per minute (accurate only when **each HTTP request emits exactly one summary log**):
 
 ```sql
 service:order-api |
@@ -318,20 +318,20 @@ ORDER BY minute ASC
 LIMIT 1000
 ```
 
-Nếu một request ghi nhiều log event, `COUNT(*)` sẽ đếm event chứ không phải request; nên dùng metric HTTP server/gateway đầy đủ hoặc thiết kế request-summary riêng. Khi cần p95, field `latency_ms` phải được index đúng kiểu số và phải xác nhận ý nghĩa latency là thời gian phía app hay gateway.
+If one request emits multiple log lines, `COUNT(*)` counts log events rather than HTTP requests; rely on gateway/HTTP metrics or dedicated request-summary logs. For p95 calculations, ensure `latency_ms` has a numeric index and clarify whether it measures app time or gateway time.
 
-Truy vấn tìm `trace_id` cụ thể:
+Query a specific `trace_id`:
 
 ```text
 trace_id:8eaf6b7d209b49d68f8f327be234891b
 ```
 
-Trace ID trên là ví dụ, không liên hệ hệ thống thật. Nếu cần trích bằng chứng vào postmortem, ưu tiên link bảo vệ quyền truy cập thay vì xuất toàn bộ log chứa dữ liệu nhạy cảm.
+This trace ID is fictional. In postmortems, link access-controlled queries rather than exporting raw logs containing sensitive payloads.
 
-### 7.3. Lệnh kubectl phục vụ quan sát rollout
+### 7.3. `kubectl` commands for rollout observation
 
 ```bash
-# Chạy trên namespace/môi trường đã được phép; chỉ đọc trạng thái.
+# Run on authorized namespace/environment; read-only inspection.
 kubectl -n commerce get deployment order-api -o wide
 kubectl -n commerce rollout status deployment/order-api --timeout=60s
 kubectl -n commerce describe deployment order-api
@@ -339,199 +339,199 @@ kubectl -n commerce get pods -l app=order-api -o wide
 kubectl -n commerce get events --sort-by=.lastTimestamp
 ```
 
-Lưu ý `rollout status` có thể trả kết quả lỗi timeout khi rollout chưa hoàn tất, nhưng không phải hành động khôi phục. Muốn đọc log pod cần chọn đúng container/revision và thời gian, chú ý pod đã restart có thể cần `kubectl logs --previous` nếu vẫn còn dữ liệu. Các lệnh quan sát cũng cần Kubernetes RBAC đúng phạm vi.
+Note that `rollout status` can time out on stalled rollouts, yet it does not repair anything. When reading pod logs, verify container name, revision, and window, using `kubectl logs --previous` for crashed containers if retained. Observation commands still require scoped Kubernetes RBAC.
 
-Nếu đang dùng Argo CD/Flux/Argo Rollouts, trạng thái của Deployment có thể không phản ánh đầy đủ traffic split hoặc sync của nguồn Git; cần kiểm tra **controller thực tế sở hữu rollout**.
+When using Argo CD/Flux/Argo Rollouts, raw Deployment status may hide traffic splits or Git sync state; inspect the **controller actually owning the rollout**.
 
-### 7.4. Liên kết hành động cloud với thay đổi ứng dụng
+### 7.4. Linking cloud actions to application changes
 
-Giả sử lỗi `OSS AccessDenied` xuất hiện lúc 07:05Z. Tìm ở ActionTrail xem có đổi RAM role/bucket policy hay không; trong CI/CD xem có đưa bản `v2` dùng role mới hay không; trong SLS kiểm tra error_type; trong ARMS kiểm tra request nào thất bại. Chỉ khi các chứng cứ khớp, nhóm mới có cơ sở nói thay đổi quyền là một yếu tố gây lỗi.
+Suppose `OSS AccessDenied` errors begin at 07:05Z. Check ActionTrail for RAM role or bucket policy edits; check CI/CD to see if `v2` switched roles; check SLS for `error_type`; check ARMS for failing endpoints. Only when independent signals align can the team establish a permission change as a contributing factor.
 
-ActionTrail phản ánh các API events được dịch vụ hỗ trợ và theo cấu hình/kỳ lưu trữ đang có; nó không thay thế log ứng dụng hoặc audit tại database. Cần ghi link, event ID và giới hạn bằng chứng khi điều tra.
+ActionTrail captures supported API events per configured trails and retention; it does not substitute for app logs or DB audit trails. Link event IDs and explicitly note evidence gaps during investigations.
 
-## 8. Quyết định mitigation và rollback dưới áp lực
+## 8. Mitigation and rollback decisions under pressure
 
-Trong incident, ưu tiên giảm tác động lên người dùng, nhưng mỗi hành động có rủi ro phụ. IC nên yêu cầu Operations Lead mô tả **lợi ích dự kiến, phạm vi tác động, cách xác minh và cách quay lại** trước khi thực hiện thay đổi đáng kể.
+During incidents, reducing customer impact comes first, yet every intervention carries side effects. The IC should ask the Operations Lead for **expected benefit, blast radius, verification method, and reversal path** before significant changes.
 
-| Phương án | Khi có thể hữu ích | Rủi ro/điểm cần xác minh |
+| Option | When helpful | Risks/checks |
 | --- | --- | --- |
-| Giảm traffic canary / abort rollout | Regression chỉ ở version mới | Weighted traffic thực tế, GitOps controller, thời gian cập nhật route |
-| Chuyển blue-green về môi trường cũ | Green lỗi nhưng blue còn phục vụ | Schema dữ liệu và session/event tương thích |
-| Rollback Deployment image | Bản mới lỗi logic hoặc config | Thời gian thay pod, readiness, graceful shutdown, state trong Git |
-| Tạm tắt feature flag | Lỗi trong chức năng có toggle | Flag có thực sự ngắt đường lỗi? Có thay đổi dữ liệu không? |
-| Tăng replica | Application CPU bound, có đủ dependency capacity | RDS/cache có thể bị quá tải hơn, thiếu quota/IP/node |
-| Giảm tải/rate limit | Bảo vệ dependency khỏi quá tải, ưu tiên giao dịch cốt lõi | Ảnh hưởng khách hàng, cần thông báo, tránh chặn nhầm |
-| Khôi phục security group/RAM policy | Sai cấu hình quyền/mạng được xác nhận | Không mở quyền rộng hơn cần thiết; kiểm tra audit |
-| Failover/DR | Vùng hoặc hạ tầng chính mất khả năng phục vụ | RPO/RTO, đồng bộ dữ liệu, tính nhất quán và DNS/traffic cutover |
+| Cut canary traffic / abort rollout | Regression isolated to new version | Live weighted traffic, GitOps controller, route convergence time |
+| Flip blue-green back to prior env | Green faulty while blue stays ready | Schema and session/event compatibility |
+| Rollback Deployment image | Bad logic or config in new release | Pod replacement time, readiness, graceful shutdown, Git state |
+| Toggle feature flag off | Fault lives behind toggle | Does flag fully bypass fault? Any partial data writes? |
+| Scale replicas | App CPU-bound with spare downstream capacity | May overload RDS/cache; quota/IP/node limits |
+| Shed load / rate limit | Protect saturated dependencies; preserve core flows | User impact; requires comms; avoid blocking critical traffic |
+| Restore security group/RAM policy | Confirmed misconfiguration | Avoid over-granting permissions; preserve audit trail |
+| Failover/DR | Primary zone/infrastructure unusable | RPO/RTO, data sync, consistency, DNS/traffic cutover |
 
-**Không tự động cho rằng rollback ứng dụng = rollback database.** Nếu `v2` đã ghi định dạng không tương thích, `v1` có thể không đọc được. Đối với dữ liệu, ưu tiên migration tương thích kiểu **expand → migrate → contract**, idempotent events và chuẩn bị rollback ở lớp nghiệp vụ trước khi phát hành.
+**Never assume app rollback = database rollback.** If `v2` wrote incompatible records, `v1` might crash reading them. Prefer **expand → migrate → contract** schemas, idempotent events, and business-layer rollback plans before shipping.
 
-### 8.1. GitOps và “drift quay lại”
+### 8.1. GitOps and "snapback drift"
 
-Nếu `order-api` được Argo CD/Flux quản lý, lệnh:
+If Argo CD/Flux manages `order-api`, running:
 
 ```bash
 kubectl -n commerce rollout undo deployment/order-api
 ```
 
-có thể cứu tình huống tạm thời, nhưng **GitOps controller có thể đưa image lỗi quay lại** vì bản `v2` vẫn trong Git. Runbook cần gồm bước cập nhật/revert commit trong repository, kiểm tra sync status và khôi phục health. Với Argo Rollouts, dùng đúng cơ chế abort/rollback của controller và cập nhật nguồn sự thật; tránh nhiều công cụ đồng thời chỉnh traffic weight.
+gives temporary relief, yet the **GitOps controller may push the broken image right back** because `v2` remains in Git. Runbooks must update/revert the Git commit, verify sync state, and confirm health. With Argo Rollouts, use controller-native abort/rollback alongside updating the Git source of truth; avoid multiple tools fighting over traffic weights.
 
-### 8.2. Freeze thay đổi và quản lý quyền
+### 8.2. Change freezes and access control
 
-Khi đang có major incident, có thể tạm dừng các deploy/change không phục vụ khắc phục để giảm nhiễu. Tuy nhiên **change freeze không đồng nghĩa cấm mọi thay đổi khẩn cấp**: thay đổi ứng cứu vẫn phải có owner, review phù hợp và log hành động. Nếu cần mở rộng quyền RAM tạm để chẩn đoán, ghi rõ hạn sử dụng và thu hồi sau incident.
+During major incidents, pause unrelated deploys/changes to eliminate noise. However, **change freeze does not ban emergency fixes**: response changes still require an owner, appropriate review, and logged actions. When granting temporary elevated RAM access for diagnostics, set an explicit expiry and revoke it post-incident.
 
-## 9. Truyền thông trong và ngoài tổ chức
+## 9. Internal and external communication
 
-Một incident chưa được giải quyết vẫn cần thông tin cập nhật đáng tin cậy. Communications Lead nên giữ một thông điệp chính, đồng bộ với IC, có thời điểm cập nhật tiếp theo.
+Unresolved incidents still demand reliable updates. The Communications Lead maintains one consistent message aligned with the IC, always stating the next update time.
 
-### 9.1. Nội dung status update chuẩn
+### 9.1. Standard status update contents
 
-Một bản cập nhật tốt trả lời năm câu hỏi:
+Good updates answer five questions:
 
-1. **Điều gì đang xảy ra?** Mô tả triệu chứng và tính năng bị ảnh hưởng bằng ngôn ngữ khách hàng hiểu.
-2. **Ai/cái gì bị ảnh hưởng?** Region, dịch vụ, tenant hoặc nhóm request; nêu “đang xác minh” nếu chưa chắc.
-3. **Nhóm đang làm gì?** Tạm dừng rollout, chuyển về stable, theo dõi RDS...
-4. **Trạng thái hiện tại?** Investigating, Identified, Mitigating, Monitoring hoặc Resolved theo quy ước tổ chức.
-5. **Khi nào cập nhật tiếp?** Thời điểm rõ ràng kèm timezone; không hứa ETA khôi phục nếu chưa có cơ sở.
+1. **What is happening?** Symptoms and impacted features in user-understandable terms.
+2. **Who/what is affected?** Regions, services, tenants, or request paths; state "investigating" if uncertain.
+3. **What is the team doing?** Pausing rollout, shifting back to stable, monitoring RDS...
+4. **Current status?** Investigating, Identified, Mitigating, Monitoring, or Resolved per organizational standards.
+5. **When is the next update?** Explicit timestamp with timezone; avoid promising ungrounded recovery ETAs.
 
-### 9.2. Mẫu thông báo nội bộ
+### 9.2. Internal update template
 
 ```text
 [INC-2026-1129-01] P1 — order-api errors
 Time: 2026-11-29 07:10 UTC
 Status: Investigating / Mitigating
-Impact: Một số request tạo đơn hàng tại region <region> lỗi 5xx.
-Evidence: ALB/ARMS tăng lỗi từ khoảng 07:05 UTC; phạm vi khách hàng đang xác minh.
-Action: Đã tạm dừng canary v2; nhóm ứng cứu kiểm tra RDS và đường routing.
+Impact: Subset of order-creation requests in <region> returning 5xx.
+Evidence: ALB/ARMS errors rising since ~07:05 UTC; customer scope under check.
+Action: Paused canary v2; responders inspecting RDS and routing paths.
 Next update: 07:25 UTC.
 Owner: Incident Commander / Communications Lead
 ```
 
-### 9.3. Mẫu thông báo hướng khách hàng
+### 9.3. Customer-facing update template
 
 ```text
-Chúng tôi đang điều tra tình trạng một số yêu cầu tạo đơn hàng bị lỗi
-tại <dịch vụ/khu vực được xác nhận>. Nhóm kỹ thuật đã thực hiện các
-biện pháp giảm tác động và tiếp tục theo dõi khả năng phục vụ.
-Chúng tôi sẽ cập nhật tiếp vào <thời điểm, múi giờ>.
+We are investigating an issue causing errors on some order-creation requests
+in <confirmed service/region>. Our engineering team has applied impact-reduction
+measures and continues to monitor service availability closely.
+We will provide the next update at <time, timezone>.
 ```
 
-Thông báo ngoài cần được duyệt theo quy trình tổ chức, đặc biệt khi có dữ liệu cá nhân, bảo mật hoặc nghĩa vụ hợp đồng. **Không phỏng đoán nguyên nhân, đổ lỗi vendor/nhân sự, đưa số liệu chưa kiểm chứng hoặc cam kết thời điểm phục hồi vô căn cứ.**
+External notices require organizational approval, especially involving personal data, security, or contractual SLAs. **Never speculate on causes, blame vendors or individuals, publish unverified numbers, or make unfounded recovery promises.**
 
-### 9.4. Cadence và handoff
+### 9.4. Cadence and handoff
 
-Nếu P1 yêu cầu cập nhật mỗi 15–30 phút, Communications Lead phải gửi thông báo ngay cả khi chưa có tiến triển lớn: “đang điều tra, không có thêm thay đổi đã xác nhận, lần cập nhật kế tiếp...”. Nếu IC đổi severity hoặc có chuyển hướng tác động, cập nhật không chờ tới lịch. Khi chuyển ca, người nhận cần biết tình trạng service, hành động đang chạy, rủi ro, owner, incident ID và thời điểm cập nhật tiếp.
+If P1 requires 15–30 minute updates, the Communications Lead sends updates on schedule even with little new progress: "investigating, no newly confirmed changes, next update at...". If the IC changes severity or impact shifts, send an immediate off-cycle update. During shift handoffs, brief the incoming lead on service state, active mitigations, risks, owners, incident ID, and next update time.
 
-## 10. Khi nào tuyên bố incident đã phục hồi?
+## 10. When do you declare an incident recovered?
 
-Nên tách ba mốc:
+Separate three milestones:
 
-- **Mitigated:** đã giảm đáng kể tác động nhưng còn lỗi/trễ, hoặc chưa chắc ổn định.
-- **Recovered/Resolved:** dịch vụ đáp ứng các điều kiện vận hành/nghiệp vụ được thống nhất trong một khoảng quan sát đủ.
-- **Closed:** đã hoàn tất thông báo, lưu chứng cứ, giao follow-up và quy trình hậu sự cố cần thiết.
+- **Mitigated:** impact substantially reduced, though lingering errors/delays or stability uncertainty remain.
+- **Recovered/Resolved:** service satisfies agreed operational and business criteria across a full observation window.
+- **Closed:** communications finished, evidence archived, follow-ups assigned, and post-incident duties scheduled.
 
-Ví dụ điều kiện `order-api`:
+Example `order-api` recovery criteria:
 
-| Chỉ số | Ngưỡng lab minh họa | Cách xác minh |
+| Metric | Illustrative lab threshold | Verification method |
 | --- | --- | --- |
-| HTTP 5xx | Dưới 1% ít nhất 15 phút, đủ số request | ALB/ARMS request counters |
-| Latency | p95 dưới 400 ms theo workload cần bảo vệ | ARMS / metric histogram ứng dụng |
-| Readiness | Số replica cần thiết Ready, không còn rollout lỗi | ACK controller/pods |
-| Giao dịch | Tạo đơn hàng thử thành công; queue/retry backlog được kiểm tra | Synthetic/business checks |
-| Dependency | RDS/OSS/network không còn tình trạng bất thường nghiêm trọng | CloudMonitor, RDS metrics, SLS |
-| Giám sát | Alert không còn firing do nguyên nhân đang xử lý; telemetry vẫn hoạt động | Alert status và data freshness |
+| HTTP 5xx | Below 1% for at least 15 minutes with adequate traffic | ALB/ARMS request counters |
+| Latency | p95 under 400 ms on protected routes | ARMS / application latency histograms |
+| Readiness | Required replicas Ready; no failing rollouts | ACK controller/pods |
+| Transactions | Test order creation succeeds; queue/retry backlogs checked | Synthetic/business checks |
+| Dependencies | RDS/OSS/network show no severe anomalies | CloudMonitor, RDS metrics, SLS |
+| Monitoring | Alert no longer firing for this cause; telemetry live | Alert state and data freshness |
 
-Các ngưỡng là minh họa; tổ chức phải dùng SLO thật. Nếu traffic quá thấp, một dashboard xanh không chứng minh mọi thứ đã ổn; cần synthetic test, kiểm tra người dùng bị ảnh hưởng và theo dõi các trường hợp ngoại lệ.
+Thresholds are illustrative; apply real SLOs. Under low traffic, green dashboards prove little—run synthetic tests, verify affected users, and watch edge cases.
 
-IC ghi quyết định “Resolved” cùng bằng chứng và owner theo dõi sau phục hồi. Không đóng incident nếu đang còn backlog dữ liệu, mất giao dịch hoặc ảnh hưởng bảo mật chưa được xử lý mà không mở ticket theo dõi với mức ưu tiên tương ứng.
+The IC records the "Resolved" decision alongside evidence and post-recovery watch owners. Never close an incident with unresolved data backlogs, lost transactions, or security exposures unless tracked in appropriately prioritized follow-up tickets.
 
-## 11. Postmortem: phân tích có hệ thống, không đổ lỗi
+## 11. Postmortem: systemic analysis without blame
 
-**Blameless postmortem** đặt câu hỏi “tại sao quyết định hoặc thao tác đó có vẻ hợp lý tại thời điểm ấy?” thay vì “ai gây ra lỗi?”. Mục tiêu là tìm các điều kiện hệ thống khiến một hành động bình thường có thể gây tác động lớn: kiểm thử thiếu đường lỗi, cảnh báo không phủ vùng rủi ro, quy trình approval không kiểm tra dependency, rollback không được diễn tập, tài liệu runbook lỗi thời...
+A **blameless postmortem** asks "why did that decision or action appear reasonable at the time?" rather than "who messed up?". It uncovers systemic flaws allowing routine actions to cause big outages: untested failure paths, blind spots in alerting, approvals skipping dependency checks, unrehearsed rollbacks, stale runbooks...
 
-Blameless **không đồng nghĩa bỏ qua trách nhiệm**. Nhóm vẫn phải ghi hành động, quyền và hệ thống; các hành vi cố ý, gian lận hoặc vi phạm chính sách an toàn được xử lý theo quy trình phù hợp và không bị che giấu bằng thuật ngữ blameless.
+Blameless **does not mean zero accountability**. Teams still document actions, permissions, and system behavior; malicious acts, fraud, or deliberate policy violations are handled through appropriate governance rather than hidden behind "blameless".
 
-### 11.1. Khi nào tổ chức postmortem?
+### 11.1. When should you hold a postmortem?
 
-Thường nên có postmortem nếu:
+Usually triggered by:
 
-- P0/P1, mất dữ liệu, ảnh hưởng bảo mật hoặc sự cố vượt SLO/error budget quan trọng;
-- Sự cố lặp lại có mẫu hình chung;
-- Near miss: sai cấu hình suýt gây ảnh hưởng lớn nhưng được chặn bởi guardrail;
-- Thao tác khôi phục phức tạp bộc lộ khoảng trống về quy trình/observability.
+- P0/P1 incidents, data loss, security incidents, or major SLO/error-budget burns;
+- Recurring incidents sharing a common pattern;
+- Near misses: bad configs that almost hit production but were caught by guardrails;
+- Complex recoveries exposing process or observability gaps.
 
-Nên chốt **deadline và owner** sớm sau khi phục hồi. Mốc như “bản nháp trong vài ngày làm việc” là quy ước nội bộ, không phải yêu cầu của Alibaba Cloud. Cần đủ thời gian thu thập bằng chứng trước khi retention của logs/traces hết hạn.
+Set **deadlines and owners** quickly post-recovery. Internal targets like "draft within a few business days" are organizational conventions, not Alibaba Cloud rules. Capture evidence before log/trace retention expires.
 
-### 11.2. Cấu trúc postmortem
+### 11.2. Postmortem structure
 
-Một tài liệu có thể gồm:
+Sections to include:
 
-1. **Thông tin chung:** incident ID, severity, trạng thái, date/time, owner, reviewer, affected regions/services.
-2. **Executive summary:** mô tả điều xảy ra và hệ quả bằng 3–6 câu, tránh jargon không cần thiết.
-3. **Customer/business impact:** số request, số tenant, thời gian bị ảnh hưởng, mức mất/độ trễ dữ liệu và giới hạn đo.
-4. **Detection/response:** nguồn phát hiện, thời gian phản hồi, thời gian mitigation/recovery.
-5. **Timeline:** sự kiện từ trước khi xảy ra cho tới khi hoàn tất phục hồi, link bằng chứng và quyết định.
-6. **Contributing factors:** chuỗi kỹ thuật và điều kiện tổ chức/kỹ thuật giúp lỗi lan rộng.
-7. **What went well / What could improve:** điều hữu ích và khoảng trống trong ứng cứu.
-8. **Corrective/preventive actions:** owner, deadline, acceptance criteria, priority và trạng thái.
-9. **Follow-up:** kiểm thử regression, drill, chủ sở hữu action items và thời gian review hiệu quả.
+1. **Metadata:** incident ID, severity, status, dates/times, owner, reviewers, affected regions/services.
+2. **Executive summary:** 3–6 clear sentences describing what happened and the outcome, avoiding jargon.
+3. **Customer/business impact:** failed requests, affected tenants, duration, data loss/delay, and measurement limits.
+4. **Detection/response:** detection source, time to acknowledge, time to mitigate/recover.
+5. **Timeline:** pre-onset context through verified recovery, linking evidence and decisions.
+6. **Contributing factors:** technical chain and systemic/organizational conditions amplifying impact.
+7. **What went well / What could improve:** strengths and gaps during response.
+8. **Corrective/preventive actions:** owners, deadlines, acceptance criteria, priorities, and status.
+9. **Follow-up:** regression tests, drills, action owners, and effectiveness review dates.
 
-### 11.3. Phân tích nhân quả thay vì “5 Whys” máy móc
+### 11.3. Causal analysis instead of mechanical "5 Whys"
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```mermaid
 flowchart TD
-    A[Order creation 5xx tăng] --> B[Ứng dụng timeout khi lấy DB connection]
-    B --> C[Canary v2 tăng concurrency / retry]
-    B --> D[RDS connection gần giới hạn]
-    C --> E[Load test không bao phủ retry under failure]
-    C --> F[Rollout tiếp tục khi p95 và 5xx đang xấu]
-    D --> G[Không có alert pool saturation theo version]
-    F --> H[Chưa có automatic analysis gate]
+    A[Order creation 5xx spikes] --> B[App times out acquiring DB connections]
+    B --> C[Canary v2 raises concurrency / retries]
+    B --> D[RDS connections near limit]
+    C --> E[Load tests omitted retries under failure]
+    C --> F[Rollout advanced despite worsening p95 and 5xx]
+    D --> G[No per-version pool saturation alert]
+    F --> H[No automated canary analysis gate]
 ```
 
-Câu chuyện “người triển khai quên bấm rollback” không giải thích hệ thống. Những câu hỏi hữu ích hơn:
+Blaming "the deployer forgot to click rollback" explains nothing systemic. Better questions:
 
-- Tại sao v2 gây tải database nhiều hơn dự kiến?
-- Vì sao pre-production test không tạo điều kiện tương đương?
-- Vì sao deployment không tự tạm dừng khi lỗi tăng?
-- Vì sao metric DB pool saturation không có dashboard/alert?
-- Tại sao runbook rollback không đề cập GitOps reconciliation?
+- Why did v2 generate higher database load than expected?
+- Why did pre-production testing fail to replicate failure conditions?
+- Why did deployment not auto-pause as errors rose?
+- Why did DB pool saturation lack dashboards and alerts?
+- Why did the rollback runbook omit GitOps reconciliation?
 
-Không bắt buộc mọi sự cố có một **root cause duy nhất**. Một lỗi có thể cần nhiều điều kiện đồng thời mới tạo tác động; tài liệu phải ghi các yếu tố góp phần và mức chắc chắn.
+Not every outage has a **single root cause**. Often multiple conditions align simultaneously; document all contributing factors and confidence levels.
 
-### 11.4. Tránh hindsight bias
+### 11.4. Avoiding hindsight bias
 
-Khi sự cố đã giải quyết, bằng chứng nhìn như hiển nhiên. Nhưng tại 07:07Z, nhóm có thể chưa có trace hoặc chưa biết RDS đang quá tải. Postmortem phải phân biệt **điều biết tại thời điểm ứng cứu** với **điều học được sau đó**. Đây là cách xác định cải tiến thực tế cho alert, dashboard và runbook.
+Once resolved, clues look obvious. At 07:07Z, responders may have lacked traces or didn't yet know RDS was saturated. Postmortems must separate **what was known during response** from **what was learned afterward**, pinpointing practical upgrades for alerts, dashboards, and runbooks.
 
-## 12. Action items phải kiểm chứng được
+## 12. Verifiable action items
 
-Một postmortem dài mà không tạo thay đổi thì không có nhiều giá trị. Mỗi action item nên có **vấn đề cụ thể, owner, mức ưu tiên, hạn hoàn thành, điều kiện nghiệm thu và cách xác minh hiệu quả**.
+A lengthy postmortem that changes nothing adds little value. Every action item needs a **concrete problem, owner, priority, due date, acceptance criteria, and verification method**.
 
-| Action | Owner (ví dụ) | Ưu tiên | Điều kiện nghiệm thu |
+| Action | Example owner | Priority | Acceptance criteria |
 | --- | --- | --- | --- |
-| Bổ sung kiểm thử retry/connection-pool trong CI hoặc staging | App Team | P1 | Load test tái hiện kịch bản, có threshold và kết quả PASS |
-| Gắn dashboard và alert RDS pool saturation | Observability Team | P1 | Alert phát hiện kịch bản test trước khi error rate vượt ngưỡng |
-| Thêm canary analysis gate theo 5xx/p95 và minimum sample size | Platform Team | P1 | Canary bị tạm dừng khi giả lập regression trên staging |
-| Cập nhật runbook rollback GitOps | Release Owner | P1 | Diễn tập revert commit và xác nhận không bị sync lại v2 |
-| Chuẩn hóa timeline template/UTC và link ActionTrail | SRE | P2 | Một buổi drill dùng template, reviewer xác nhận đủ bằng chứng |
-| Đánh giá giới hạn DB connection và capacity headroom | DBA/Platform | P2 | Có sizing report và cảnh báo sớm khi tăng tải |
+| Add retry/connection-pool tests in CI or staging | App Team | P1 | Load test reproduces scenario with defined threshold PASS |
+| Build RDS pool saturation dashboard and alert | Observability Team | P1 | Alert fires during test scenario before error rate breaches |
+| Add canary analysis gate on 5xx/p95 with min sample size | Platform Team | P1 | Canary pauses automatically when staging regression simulated |
+| Update GitOps rollback runbook | Release Owner | P1 | Rehearsed commit revert proving v2 does not re-sync |
+| Standardize UTC timeline template and ActionTrail links | SRE | P2 | One drill completed using template with reviewer sign-off |
+| Review DB connection bounds and capacity headroom | DBA/Platform | P2 | Sizing report delivered with early-warning load alerts |
 
-Không để action “cải thiện monitoring” mà không biết **metric nào**, **ngưỡng nào** và **kiểm thử nào chứng minh**. Với action có chi phí, ghi dự kiến thêm log/trace storage, ARMS/CloudMonitor usage hoặc compute để người phê duyệt cân nhắc.
+Never accept vague items like "improve monitoring" lacking **exact metrics, thresholds, and verification tests**. For actions adding cost (extra log/trace storage, ARMS/CloudMonitor usage, compute), estimate cost impact for approvers.
 
-### 12.1. Phân loại hành động theo hiệu quả
+### 12.1. Classifying actions by effectiveness
 
-- **Prevent:** giảm xác suất sự cố tái diễn (kiểm thử tải, schema validation, IAM policy review).
-- **Detect:** phát hiện sớm hơn (alert theo dependency, synthetic monitoring, error-budget burn rate).
-- **Mitigate:** giảm blast radius (canary 5%, circuit breaker, quota, rollback automation).
-- **Recover:** giảm thời gian hồi phục (runbook, backup/restore drill, GitOps revert nhanh).
+- **Prevent:** lower recurrence probability (load tests, schema validation, IAM policy reviews).
+- **Detect:** catch faults sooner (dependency alerts, synthetics, error-budget burn rates).
+- **Mitigate:** shrink blast radius (5% canaries, circuit breakers, quotas, automated rollbacks).
+- **Recover:** shorten recovery time (runbooks, backup/restore drills, fast GitOps reverts).
 
-Đừng chỉ thêm cảnh báo cho tất cả hậu quả. Cảnh báo nhiều nhưng không actionable có thể gây mệt mỏi cho on-call. Ưu tiên hành động phù hợp nguyên nhân và đo hiệu quả qua các lần diễn tập.
+Avoid adding noisy alerts for every symptom; alert fatigue dulls on-call responsiveness. Target underlying causes and validate improvements in drills.
 
-## 13. Ví dụ hoàn chỉnh: sự cố sau canary Spring Boot trên ACK
+## 13. End-to-end example: incident after Spring Boot canary on ACK
 
-### 13.1. Kiến trúc ban đầu
+### 13.1. Initial architecture
 
 ```mermaid
 flowchart LR
@@ -548,56 +548,56 @@ flowchart LR
     DEPLOY[CI/GitOps] --> APIv2
 ```
 
-Giả sử `v2` đưa vào cơ chế retry request DB mới. Khi canary tăng từ 5% lên 20%, lượng truy vấn lại tăng, connection pool gần cạn và cả stable lẫn canary có thể bị ảnh hưởng qua RDS dùng chung. Điều này minh họa vì sao **canary giới hạn traffic v2 nhưng chưa chắc giới hạn được blast radius của dependency dùng chung**.
+Suppose `v2` introduces a new DB retry policy. Once canary shifts from 5% to 20%, query volume rises, connection pools near saturation, and both stable and canary degrade via the shared RDS instance. This shows how **a canary limits v2 traffic yet may not isolate blast radius on shared dependencies**.
 
-### 13.2. Timeline giả định
+### 13.2. Simulated timeline
 
-| UTC | Sự kiện | Bằng chứng/diễn giải |
+| UTC | Event | Evidence/interpretation |
 | --- | --- | --- |
-| 07:00 | GitOps đưa v2 lên canary 5% | PR/image digest/sync event |
-| 07:01 | Canary tăng lên 20% | Argo Rollouts/Ingress configuration |
-| 07:05 | ALB 5xx lên 4,8%, p95 900 ms | ARMS/ALB dashboard |
-| 07:06 | CloudMonitor cho thấy RDS connection tăng bất thường | RDS metric |
-| 07:07 | On-call xác nhận lỗi tạo đơn hàng, mở P1 | Incident ID, Scribe |
-| 07:08 | IC phân vai Ops/Comms/Scribe/DB SME | Incident log |
-| 07:10 | Tạm dừng rollout, khóa các deploy khác trong phạm vi ảnh hưởng | GitOps/runbook |
-| 07:12 | Giảm traffic canary về stable, rollback cấu hình v2 trong Git | PR/change ID |
-| 07:16 | Error rate bắt đầu giảm, DB connection về gần baseline | ALB/ARMS/CloudMonitor |
-| 07:24 | 5xx dưới 1% trên cửa sổ đủ mẫu, synthetic order test PASS | Monitoring và business check |
-| 07:28 | IC tuyên bố recovered và mở ticket theo dõi | Incident summary |
-| 08:00 | Lập danh sách bằng chứng và action items ban đầu | Postmortem draft |
+| 07:00 | GitOps rolls v2 to 5% canary | PR/image digest/sync event |
+| 07:01 | Canary shifts to 20% | Argo Rollouts/Ingress config |
+| 07:05 | ALB 5xx hits 4.8%, p95 900 ms | ARMS/ALB dashboard |
+| 07:06 | CloudMonitor shows abnormal RDS connection spike | RDS metrics |
+| 07:07 | On-call confirms order creation errors, declares P1 | Incident ID, Scribe |
+| 07:08 | IC assigns Ops/Comms/Scribe/DB SME | Incident log |
+| 07:10 | Rollout paused; unrelated deploys frozen in scope | GitOps/runbook |
+| 07:12 | Canary traffic shifted back to stable; v2 reverted in Git | PR/change ID |
+| 07:16 | Error rate drops; DB connections approach baseline | ALB/ARMS/CloudMonitor |
+| 07:24 | 5xx below 1% across adequate sample; synthetic order PASS | Monitoring and business checks |
+| 07:28 | IC declares recovered and opens follow-up watch ticket | Incident summary |
+| 08:00 | Evidence and initial action items compiled | Postmortem draft |
 
-Đây là một tình huống học tập; không thể kết luận retry ở v2 là nguyên nhân gốc chỉ từ timeline. Cần code diff, trace, số retry, SQL/connection metrics và phép thử tái hiện có kiểm soát.
+This is a learning scenario; timelines alone do not prove v2 retries caused the outage. Confirm with code diffs, traces, retry counters, SQL/connection metrics, and controlled reproduction.
 
-### 13.3. Phép tính tác động
+### 13.3. Impact calculation
 
-Nếu tổng 20.000 request tạo đơn hàng trong cửa sổ ảnh hưởng có 1.200 request trả 5xx, tỷ lệ lỗi request là:
+If 1,200 out of 20,000 order-creation requests returned 5xx during the window, the request error rate is:
 
 ```text
-1.200 / 20.000 × 100 = 6%
+1,200 / 20,000 × 100 = 6%
 ```
 
-Nhưng số **đơn hàng không được tạo** có thể khác 1.200 vì client retry hoặc backend đã commit giao dịch trước khi trả lỗi. Muốn báo tác động nghiệp vụ cần kiểm tra idempotency key, database transaction và số giao dịch duy nhất bị ảnh hưởng. Không đồng nhất HTTP 5xx với số khách hàng bị mất đơn hàng.
+Yet the number of **lost orders** may differ from 1,200 due to client retries or transactions committing before errors returned. Report true business impact by inspecting idempotency keys, DB transactions, and unique affected orders—never equate HTTP 5xx directly with lost customers.
 
-### 13.4. Hành động ứng cứu và quyết định
+### 13.4. Response actions and decisions
 
-IC chọn mitigation “giảm canary và dừng mở rộng” thay vì ngay lập tức tăng 10 replica, vì RDS connection đã gần giới hạn; tăng replica có thể mở thêm pool và làm nặng vấn đề. Operations Lead chịu trách nhiệm thực hiện thay đổi GitOps, DB SME theo dõi connection/slow query, Scribe ghi revision/commit/timestamp, Communications Lead cập nhật khách hàng theo cadence đã công bố.
+The IC chose "cut canary and halt expansion" instead of immediately scaling 10 more replicas because RDS connections were already near ceiling; extra replicas would open more pools and worsen saturation. Operations Lead executed the GitOps revert, DB SME monitored connections/slow queries, Scribe logged revisions/commits/timestamps, and Communications Lead posted scheduled customer updates.
 
-### 13.5. Postmortem rút gọn
+### 13.5. Condensed postmortem
 
-**Tóm tắt:** Canary v2 thay đổi chiến lược retry; trong giai đoạn 20% traffic xuất hiện nhiều DB retries, làm tăng connection pressure và tỷ lệ 5xx. Mitigation là dừng canary, trả traffic về stable, xác minh p95 và 5xx. Nhóm cần kiểm tra kỹ lại retry policy và điều kiện tải đã tái hiện trước khi kết luận nhân quả cuối cùng.
+**Summary:** Canary v2 altered retry strategy; at 20% traffic, DB retries surged, driving connection pressure and 5xx errors. Mitigation paused canary, shifted traffic to stable, and verified p95 and 5xx recovery. The team must inspect retry policies and reproduce load conditions before finalizing root-cause attribution.
 
-**Điểm tốt:** có metrics ALB/ARMS, RDS và quy trình revert Git; Scribe ghi rõ mốc phát hành và mitigation.
+**What went well:** ALB/ARMS/RDS telemetry and Git revert workflow worked smoothly; Scribe captured exact release and mitigation timestamps.
 
-**Điểm chưa tốt:** canary gate chưa xét DB pool saturation; thiếu load test khi RDS trả lỗi; một số log thiếu version label.
+**What could improve:** Canary gate omitted DB pool saturation; load tests lacked RDS error simulation; some logs missed version labels.
 
-**Cải tiến:** kiểm thử retry có giới hạn, bảo vệ connection pool, canary analysis gate theo error rate/p95, alert RDS saturation, diễn tập rollback và xác minh tính đúng của idempotent order creation.
+**Improvements:** Bounded retry tests, connection pool caps, 5xx/p95 canary analysis gates, RDS saturation alerts, rollback drills, and idempotent order-creation verification.
 
-## 14. Quản lý thay đổi trong và sau incident
+## 14. Change management during and after incidents
 
-Incident response thường có **emergency change**: rollback image, mở lại quyền IAM đúng, sửa security group, giảm traffic hoặc thay thông số DB. Đây vẫn là thay đổi production và cần kiểm soát.
+Incident response routinely involves **emergency changes**: image rollbacks, fixing IAM rights, editing security groups, shifting traffic, or tuning DB parameters. These remain production changes requiring governance.
 
-### 14.1. Mẫu change log trong incident
+### 14.1. In-incident change log template
 
 ```text
 Incident ID:         INC-2026-1129-01
@@ -615,45 +615,45 @@ Evidence:            <Git commit, Argo sync, ARMS graphs>
 Result:              <measured outcome>
 ```
 
-Không cấp quyền RAM quá rộng chỉ vì cần chạy nhanh; trong trường hợp phải dùng break-glass access, ghi người cấp, thời gian, lý do, scope và bước thu hồi sau incident. Giữ ActionTrail/audit events nếu chúng thuộc phạm vi bằng chứng.
+Never grant overly broad RAM permissions purely for speed; when using break-glass access, log grantor, timestamp, justification, scope, and post-incident revocation. Retain ActionTrail/audit events if part of evidence.
 
-### 14.2. Kết nối postmortem và change management
+### 14.2. Connecting postmortems to change management
 
-Các action items có thể trở thành:
+Action items can feed into:
 
-- Change request sửa cấu hình GitOps/alert/RAM;
-- Ticket cải tiến ứng dụng và kiểm thử hồi quy;
-- Capacity review cho ECS/ACK/RDS, backup/DR drill;
-- Cập nhật runbook/đào tạo on-call;
-- Quy trình phê duyệt kiểm soát rủi ro trước phát hành.
+- Change requests updating GitOps/alerts/RAM configs;
+- Application improvement and regression-testing tickets;
+- Capacity reviews for ECS/ACK/RDS and backup/DR drills;
+- Runbook updates and on-call training;
+- Pre-release risk approval gates.
 
-Với action cần thay đổi hạ tầng (ví dụ thêm replica hoặc nâng RDS), phải dự toán **chi phí** và đánh giá load/availability; tăng năng lực không thay thế sửa lỗi logic.
+When actions alter infrastructure (adding replicas or scaling RDS), estimate **costs** and evaluate load/availability; adding capacity never replaces fixing flawed logic.
 
-## 15. Bài thực hành diễn tập incident command
+## 15. Incident command tabletop/staging drill
 
-**Đề bài:** tổ chức một tabletop drill hoặc lab staging cho kịch bản “`order-api` tăng lỗi 5xx sau canary v2”. Không gây lỗi có chủ ý trên production hoặc tác động dữ liệu khách hàng thật.
+**Prompt:** Run a tabletop or staging lab drill for "`order-api` 5xx spike after canary v2". Never induce intentional production faults or touch real customer data.
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-1. Tạo incident template và kênh giao tiếp trong hệ thống được phép.
-2. Chia các vai IC, Operations Lead, Communications Lead, Scribe và ít nhất một SME.
-3. Chuẩn bị dashboard giả lập hoặc staging có ARMS/SLS/CloudMonitor, log và timeline sample; không cần tạo tài nguyên phát sinh phí nếu tabletop là đủ mục tiêu.
-4. Đặt severity matrix và chu kỳ cập nhật; giả định region/tenant bị ảnh hưởng.
-5. Chuẩn bị thông tin thay đổi gần sự cố: GitOps rollout v2, RDS connection spike và một cảnh báo 5xx.
-6. Ghi số liệu baseline: RPS, error rate, p95, health, số order transaction thành công trong lab.
+1. Set up an incident template and communication channel in an authorized space.
+2. Assign IC, Operations Lead, Communications Lead, Scribe, and at least one SME.
+3. Prepare simulated dashboards or staging ARMS/SLS/CloudMonitor views, sample logs, and timelines; avoid spinning up paid resources if a tabletop suffices.
+4. Define the severity matrix and update cadence; specify hypothetical impacted regions/tenants.
+5. Seed change context near onset: GitOps v2 rollout, RDS connection spike, and a 5xx alert.
+6. Record baseline metrics: RPS, error rate, p95, health, and lab order success counts.
 
-### 15.2. Diễn tập theo vòng
+### 15.2. Round-by-round drill
 
-| Giai đoạn | Tín hiệu phát cho đội | Kết quả phải tạo |
+| Phase | Inject delivered to team | Expected output |
 | --- | --- | --- |
-| T0: Detect | Alert 5xx tăng; customer report | Ack, mở incident ID, severity tạm |
-| T1: Declare | Nhiều nhóm cùng vào war room | IC phân vai và nêu immediate goal |
-| T2: Investigate | RDS connection tăng, trace DB timeout | Hypothesis và kế hoạch kiểm chứng |
-| T3: Mitigate | Có tùy chọn rollback v2 hoặc scale pod | Decision log với lý do, risk, owner |
-| T4: Recover | Error rate giảm, synthetic order test PASS | Tiêu chí recovery và cập nhật trạng thái |
-| T5: Review | Timeline hoàn chỉnh, bằng chứng và điểm trống | Draft postmortem và action items |
+| T0: Detect | 5xx alert spikes; customer report | Ack, open incident ID, provisional severity |
+| T1: Declare | Multiple teams join war room | IC assigns roles and states immediate goal |
+| T2: Investigate | RDS connections climb, DB timeout traces | Hypotheses and verification plan |
+| T3: Mitigate | Options: rollback v2 or scale pods | Decision log with rationale, risks, owner |
+| T4: Recover | Error rate drops, synthetic order PASS | Recovery criteria and status update |
+| T5: Review | Complete timeline, evidence, and gaps | Draft postmortem and action items |
 
-### 15.3. Mẫu nhật ký thực hành
+### 15.3. Practice log template
 
 ```markdown
 # INC-EXERCISE-001 — order-api 5xx
@@ -695,70 +695,70 @@ Metrics and business checks: ...
 Remaining risks: ...
 ```
 
-### 15.4. Tiêu chí đánh giá
+### 15.4. Evaluation criteria
 
-| Nhóm | Tiêu chí |
+| Category | Criteria |
 | --- | --- |
-| Chỉ huy | Có IC rõ ràng, phân vai, nêu mục tiêu và owner cho từng hành động |
-| Nhận định | Phân biệt observation/hypothesis, có evidence và mức độ không chắc chắn |
-| Timeline | Có timestamp UTC, incident ID, change IDs, quyết định và kết quả |
-| Khắc phục | Có lựa chọn mitigation hợp lý theo rủi ro, rollback hoặc cách đảo ngược |
-| Truyền thông | Cập nhật đúng cadence, không đưa ETA/nguồn gốc chưa chắc |
-| Recovery | Xác minh request nghiệp vụ và SLO, không chỉ pod Ready |
-| Postmortem | Không đổ lỗi, có contributing factors và ít nhất ba action items đo được |
-| Bảo mật/chi phí | Không lộ secret/log nhạy cảm, nêu rủi ro khi mở quyền hoặc tăng capacity |
+| Command | Clear IC, assigned roles, explicit goals, and single owner per action |
+| Analysis | Separates observations/hypotheses, cites evidence, states uncertainty |
+| Timeline | UTC timestamps, incident ID, change IDs, decisions, and outcomes |
+| Mitigation | Risk-aware mitigation selection, rollback or reversible steps |
+| Communication | Meets update cadence; avoids speculative ETAs/causes |
+| Recovery | Verifies business transactions and SLOs, not just Ready pods |
+| Postmortem | Blameless, identifies contributing factors and at least three measurable action items |
+| Security/cost | No leaked secrets/sensitive logs; notes risks of broad permissions or capacity bumps |
 
-Sau diễn tập, đánh giá khoảng trống có hệ thống: thiếu quyền đọc SLS/ARMS, khó tìm ActionTrail, không biết ai sở hữu GitOps controller, timeline thiếu múi giờ hoặc không có đường kiểm chứng nghiệp vụ. Chuyển chúng thành action items có owner.
+Post-drill, review systemic gaps: missing SLS/ARMS read access, slow ActionTrail lookups, unclear GitOps ownership, missing timezones in timelines, or lacking business verification paths. Convert every gap into an owned action item.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-1. **Không có Incident Commander:** mọi người tự hành động, không ai ưu tiên phục hồi và điều phối thay đổi.
-2. **Quá sớm tuyên bố root cause:** tương quan sau deploy bị ghi thành kết luận nhân quả.
-3. **Không ghi timeline ngay từ đầu:** sau vài giờ, đội không nhớ ai thay gì và vào lúc nào.
-4. **Chỉ log thời điểm ứng dụng phát sinh lỗi:** bỏ qua detection, acknowledgement, mitigation và validation timestamps.
-5. **Không phân biệt giờ UTC và giờ địa phương:** timeline các nguồn ARMS/SLS/ActionTrail không khớp.
-6. **Không kiểm tra tác động nghiệp vụ:** alert hết firing nhưng đơn hàng trong queue vẫn kẹt.
-7. **Rollback Kubernetes nhưng không sửa GitOps:** controller đồng bộ lại bản lỗi.
-8. **Tăng replica khi dependency đã bão hòa:** RDS/cache/queue bị quá tải hơn.
-9. **Dùng một postmortem để tìm người gây lỗi:** nhóm tránh ghi nhận sai sót và các điều kiện hệ thống không được cải thiện.
-10. **Action item mơ hồ:** “thêm monitoring” không có chủ sở hữu hoặc điều kiện nghiệm thu.
-11. **Không bảo vệ bằng chứng nhạy cảm:** token, dữ liệu khách hàng hoặc log security lan qua chat rộng quyền.
-12. **Không bàn giao khi đổi ca:** người mới lặp thử nghiệm hoặc thực hiện thay đổi trái kế hoạch.
-13. **Nhầm recovery với closure:** chưa xử lý backlog, quyền tạm hoặc follow-up mà đã coi xong toàn bộ.
-14. **Mọi alert đều thành P1:** đội bị quá tải và bỏ lỡ sự cố thực sự nghiêm trọng.
-15. **Chỉ đo chi phí sau khi tăng năng lực:** thay đổi khẩn cấp để lại tài nguyên chạy vượt nhu cầu lâu dài.
+1. **No Incident Commander:** responders act solo without unified recovery priority or change control.
+2. **Premature root-cause claims:** post-deploy correlation recorded as proven causality.
+3. **Delaying timeline capture:** hours later, nobody remembers who changed what or when.
+4. **Logging only app failure timestamps:** omitting detection, ack, mitigation, and validation times.
+5. **Mixing UTC and local times:** ARMS, SLS, and ActionTrail timelines fail to align.
+6. **Ignoring business impact:** alerts clear while queued orders stay stuck.
+7. **Rolling back Kubernetes without updating GitOps:** controller reconciles broken code right back.
+8. **Scaling replicas into saturated dependencies:** RDS/caches/queues collapse further.
+9. **Using postmortems to blame individuals:** hides mistakes and leaves systemic flaws intact.
+10. **Vague action items:** "add monitoring" without owner or acceptance test.
+11. **Exposing sensitive evidence:** tokens, customer data, or security logs posted in open chat.
+12. **Skipping shift handoffs:** incoming responders repeat failed tests or violate plans.
+13. **Confusing recovery with closure:** leaving backlogs, temporary permissions, or follow-ups open.
+14. **Calling every alert P1:** burns out responders and masks true critical outages.
+15. **Checking costs only after emergency scaling:** emergency capacity keeps running indefinitely.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Incident, alert, problem và change khác nhau ở đâu? Một alert CPU 95% có chắc là incident không?
-2. Vì sao IC không nên mặc định là người giỏi kỹ thuật nhất và tự chạy tất cả lệnh?
-3. Severity nên được xác định theo mức tác động hay theo giá trị tuyệt đối của metric?
-4. Trong nhật ký sự cố, làm thế nào phân biệt quan sát, giả thuyết, quyết định và hành động?
-5. Vì sao timestamp event trong SLS có thể khác thời điểm phát alert của CloudMonitor/ARMS?
-6. Nếu 5xx tăng ngay sau `v2`, cần những bằng chứng nào trước khi xác định v2 là nguyên nhân?
-7. Khi RDS đã cạn connection, tại sao tăng replica `order-api` có thể nguy hiểm?
-8. Sau `kubectl rollout undo`, vì sao GitOps có thể đưa `v2` trở lại?
-9. Những tiêu chí nào đủ để tuyên bố recovered nếu HTTP 5xx đã giảm nhưng queue còn backlog?
-10. Postmortem không đổ lỗi khác gì với việc bỏ qua trách nhiệm thay đổi production?
-11. Một hành động “cải thiện monitoring” cần được cụ thể hóa như thế nào để kiểm chứng đã hoàn thành?
-12. Nếu sự cố có dấu hiệu rò rỉ dữ liệu, cách ghi nhật ký và lưu bằng chứng phải thay đổi ra sao?
-13. Làm sao tính tác động số lượng đơn hàng hỏng khi một số client tự retry và backend dùng idempotency key?
-14. Khi nào cần nâng severity hoặc bàn giao IC dù chưa biết nguyên nhân gốc?
-15. Bạn sẽ cải thiện những gì sau diễn tập nếu đội mất 20 phút mới xác định được ai có quyền đọc ActionTrail?
+1. How do incident, alert, problem, and change differ? Is a 95% CPU alert always an incident?
+2. Why should the IC not automatically be the deepest technical expert running every command?
+3. Should severity be set by user impact or absolute metric values?
+4. In an incident log, how do you separate observations, hypotheses, decisions, and actions?
+5. Why can SLS event timestamps differ from CloudMonitor/ARMS alert firing times?
+6. If 5xx spikes right after `v2`, what evidence is needed before blaming `v2`?
+7. When RDS connections are exhausted, why can scaling `order-api` replicas be dangerous?
+8. After `kubectl rollout undo`, why might GitOps push `v2` right back?
+9. What criteria suffice to declare recovered if HTTP 5xx dropped yet the queue still holds a backlog?
+10. How does a blameless postmortem differ from ignoring accountability for production changes?
+11. How must "improve monitoring" be specified so completion is verifiable?
+12. If an incident shows signs of data leakage, how must logging and evidence storage change?
+13. How do you compute failed-order counts when clients retry automatically and backends enforce idempotency keys?
+14. When should you escalate severity or hand off IC even before knowing root cause?
+15. After a drill where finding who had ActionTrail read access took 20 minutes, what should you improve?
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Các nguồn dưới đây hỗ trợ đối chiếu thao tác theo sản phẩm/phiên bản được triển khai. Chính sách severity, update cadence và postmortem cần được tổ chức xác định; đây không phải cấu hình bắt buộc do Alibaba Cloud áp dụng.
+These sources support checking exact behaviors across deployed products and versions. Severity tiers, update cadences, and postmortem policies are organizational choices, not mandatory Alibaba Cloud configs.
 
-- [Google SRE Book — Managing Incidents](https://sre.google/sre-book/managing-incidents/): phân vai và điều phối major incidents.
-- [Google SRE Book — Postmortem Culture](https://sre.google/sre-book/postmortem-culture/): xây dựng postmortem có hệ thống, không đổ lỗi.
-- [Google SRE Workbook — Incident Response](https://sre.google/workbook/incident-response/): tổ chức ứng cứu, chuẩn bị quy trình và diễn tập.
-- [Alibaba Cloud — CloudMonitor](https://www.alibabacloud.com/help/en/cloudmonitor/): metrics, alarms và tài nguyên hạ tầng.
-- [Alibaba Cloud — Application Real-Time Monitoring Service](https://www.alibabacloud.com/help/en/arms/): traces, lỗi và giám sát ứng dụng.
-- [Alibaba Cloud — Simple Log Service](https://www.alibabacloud.com/help/en/sls/): thu thập, index và truy vấn log.
-- [Alibaba Cloud — ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/): sự kiện API và audit thay đổi tài nguyên.
-- [Alibaba Cloud — ACK](https://www.alibabacloud.com/help/en/ack/): Kubernetes workloads, Deployment, logs và events.
-- [Kubernetes — Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout status, conditions và rollback.
-- [Argo CD Documentation](https://argo-cd.readthedocs.io/): GitOps desired state và reconciliation.
+- [Google SRE Book — Managing Incidents](https://sre.google/sre-book/managing-incidents/): role division and major incident coordination.
+- [Google SRE Book — Postmortem Culture](https://sre.google/sre-book/postmortem-culture/): building systematic, blameless postmortems.
+- [Google SRE Workbook — Incident Response](https://sre.google/workbook/incident-response/): organizing response, processes, and drills.
+- [Alibaba Cloud — CloudMonitor](https://www.alibabacloud.com/help/en/cloudmonitor/): metrics, alarms, and infrastructure resources.
+- [Alibaba Cloud — Application Real-Time Monitoring Service](https://www.alibabacloud.com/help/en/arms/): traces, errors, and application monitoring.
+- [Alibaba Cloud — Simple Log Service](https://www.alibabacloud.com/help/en/sls/): log ingestion, indexing, and querying.
+- [Alibaba Cloud — ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/): API events and resource change audits.
+- [Alibaba Cloud — ACK](https://www.alibabacloud.com/help/en/ack/): Kubernetes workloads, Deployments, logs, and events.
+- [Kubernetes — Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): rollout status, conditions, and rollback.
+- [Argo CD Documentation](https://argo-cd.readthedocs.io/): GitOps desired state and reconciliation.
 
-**Điểm cần ghi nhớ:** sự cố vận hành không chỉ là bài toán tìm và sửa bug. Một quy trình có **Incident Commander rõ ràng, timeline có bằng chứng, communication nhất quán, mitigation an toàn và postmortem với action items kiểm chứng được** giúp Alibaba Cloud workload phục hồi nhanh hơn, giảm tác động khách hàng và biến sự cố thành cải tiến bền vững về độ tin cậy, bảo mật và chi phí.
+**Key takeaway:** operational incidents require more than hunting and patching bugs. A workflow featuring a **clear Incident Commander, evidence-backed timeline, consistent communication, safe mitigation, and postmortems with verifiable action items** restores Alibaba Cloud workloads faster, limits customer impact, and turns outages into lasting gains in reliability, security, and cost efficiency.

@@ -1,87 +1,87 @@
-# CDN và mô hình phân phối nội dung từ origin trên Alibaba Cloud
+# CDN and Content Delivery Model from Origin on Alibaba Cloud
 
-## 1. Vì sao cần CDN?
+## 1. Why Do We Need a CDN?
 
-Giả sử một nền tảng học trực tuyến lưu hình ảnh, CSS, JavaScript, PDF và video bài giảng trên một **origin** đặt tại một Alibaba Cloud region. Khi nhiều học viên ở các khu vực khác nhau truy cập đồng thời, mỗi yêu cầu đều đi về origin có thể gây ra ba vấn đề: **độ trễ cao** do khoảng cách mạng, **tải lớn** lên máy chủ hoặc dịch vụ lưu trữ, và **chi phí truyền dữ liệu** tăng theo lượng truy cập.
+Suppose an online learning platform stores images, CSS, JavaScript, PDFs, and lecture videos on an **origin** located in an Alibaba Cloud region. When many learners from different regions access the platform concurrently, having every request travel back to the origin can cause three problems: **high latency** due to network distance, **heavy load** on the server or storage service, and **data transfer costs** that grow with traffic volume.
 
-**Content Delivery Network (CDN)** là mạng các điểm phục vụ nội dung phân tán theo địa lý. Một CDN có thể lưu bản sao (**cache**) nội dung tại các nút ở gần người dùng, rồi trả lại bản sao đó mà không phải liên tục hỏi origin. Alibaba Cloud cung cấp **Alibaba Cloud CDN** cho bài toán tăng tốc phân phối nội dung; các sản phẩm liên quan như **Dynamic Content Delivery Network (DCDN)** hoặc **Edge Security Acceleration (ESA)** có phạm vi và tính năng khác, cần lựa chọn theo nhu cầu cụ thể.
+A **Content Delivery Network (CDN)** is a geographically distributed network of content delivery nodes. A CDN can store copies (**cache**) of content on nodes close to users and return those copies without repeatedly querying the origin. Alibaba Cloud provides **Alibaba Cloud CDN** for content delivery acceleration; related products such as **Dynamic Content Delivery Network (DCDN)** or **Edge Security Acceleration (ESA)** have different scopes and features and should be chosen based on specific requirements.
 
-Bài học thuộc chương **Phân phối và xử lý nội dung** của module **CLOUD_PROVIDERS_ALIBABA**. Kiến thức này bổ trợ việc xây dựng và vận hành hệ thống Alibaba Cloud với ECS, VPC, OSS, cơ sở dữ liệu, container, serverless, bảo mật, giám sát và kiểm soát chi phí.
+This lesson belongs to the **Content Delivery and Processing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. This knowledge supports building and operating Alibaba Cloud systems with ECS, VPC, OSS, databases, containers, serverless, security, monitoring, and cost control.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **client, DNS, CDN edge, origin, back-to-origin và cache**.
-2. Vẽ luồng **cache hit**, **cache miss**, **cache expiry** và **origin fetch**.
-3. Lựa chọn origin phù hợp: **OSS, ECS/ACK sau load balancer hoặc một dịch vụ HTTP có sẵn**.
-4. Thiết kế tên miền, HTTPS, cache key, TTL, header, truy cập riêng tư và cơ chế làm mới nội dung.
-5. Kiểm thử, theo dõi **hit ratio**, latency, tải origin, lỗi, băng thông, chi phí và sự cố.
-6. Xây dựng phương án phân phối nội dung cho một ứng dụng Java/Spring Boot an toàn và có khả năng mở rộng.
+1. Distinguish between **client, DNS, CDN edge, origin, back-to-origin, and cache**.
+2. Draw the flows for **cache hit**, **cache miss**, **cache expiry**, and **origin fetch**.
+3. Choose an appropriate origin: **OSS, ECS/ACK behind a load balancer, or an existing HTTP service**.
+4. Design domains, HTTPS, cache keys, TTLs, headers, private access, and content refresh mechanisms.
+5. Test and monitor **hit ratio**, latency, origin load, errors, bandwidth, costs, and incidents.
+6. Build a secure and scalable content delivery plan for a Java/Spring Boot application.
 
-## 2. Các thành phần của mô hình CDN
+## 2. Components of the CDN Model
 
-### 2.1. Origin là gì?
+### 2.1. What Is an Origin?
 
-**Origin server** là nguồn nội dung gốc mà CDN cần truy xuất khi không có bản sao hợp lệ để phục vụ tại edge. Origin có thể là:
+An **origin server** is the authoritative content source that a CDN needs to retrieve from when it does not have a valid copy to serve at the edge. An origin can be:
 
-- **OSS bucket:** chứa tệp hình ảnh, tài liệu, JavaScript/CSS, gói tải hoặc nội dung tĩnh. Cần thiết kế quyền bucket và truy cập origin an toàn.
-- **ECS instance hoặc nhóm ECS sau load balancer:** phục vụ file và HTTP response qua máy chủ do doanh nghiệp vận hành.
-- **Ứng dụng trên ACK/SAE hoặc dịch vụ tương tự:** origin có thể là địa chỉ HTTP/HTTPS của ứng dụng, thường được che sau load balancer.
-- **Tên miền máy chủ origin khác:** dùng khi đang chuyển đổi hệ thống, tích hợp nền tảng cũ hoặc kết nối một nhà cung cấp khác.
+- **OSS bucket:** stores images, documents, JavaScript/CSS, download packages, or static content. Bucket permissions and secure origin access must be designed carefully.
+- **ECS instance or group of ECS instances behind a load balancer:** serves files and HTTP responses through servers operated by the organization.
+- **Application on ACK/SAE or similar service:** the origin can be the HTTP/HTTPS address of the application, usually fronted by a load balancer.
+- **Another origin server domain:** used during system migrations, legacy platform integrations, or when connecting another provider.
 
-Origin **không nhất thiết là một máy chủ duy nhất**. Nó có thể là nhóm backend, hệ thống lưu trữ hoặc kiến trúc có failover. Khả năng cấu hình nhiều origin, health check, cân bằng tải và failover phụ thuộc dịch vụ CDN, sản phẩm liên quan và gói tính năng đang sử dụng.
+An origin **is not necessarily a single server**. It can be a backend group, a storage system, or an architecture with failover. The ability to configure multiple origins, health checks, load balancing, and failover depends on the CDN service, related products, and the feature plan in use.
 
-### 2.2. Edge, POP và cache
+### 2.2. Edge, POP, and Cache
 
-**Edge node** là máy chủ hoặc cụm máy chủ phục vụ nội dung gần người dùng hơn so với origin. **Point of Presence (POP)** là địa điểm hiện diện mạng nơi nhà cung cấp triển khai các thành phần phục vụ truy cập. Nhà cung cấp thường điều phối người dùng đến nút/phân cụm phù hợp qua DNS hoặc hệ thống định tuyến của CDN.
+An **edge node** is a server or cluster of servers serving content closer to users than the origin. A **Point of Presence (POP)** is a network location where the provider deploys access-serving components. Providers typically route users to an appropriate node/cluster via DNS or the CDN's routing system.
 
-**Cache** là bộ nhớ hoặc không gian lưu trữ bản sao response tại edge. Cache có thể là:
+A **cache** is memory or storage space holding response copies at the edge. Cache states can be:
 
-- **Fresh:** bản sao chưa hết hạn theo chính sách TTL.
-- **Stale/expired:** bản sao đã hết hạn theo chính sách cache, cần kiểm tra hoặc tải lại trước khi phục vụ, trừ khi có cơ chế stale-serving được cấu hình và hỗ trợ.
-- **Miss:** không có bản sao phù hợp với cache key tại nơi xử lý.
-- **Bypass:** request được xử lý không dùng cache theo quy tắc cấu hình hoặc đặc tính request.
-- **Hit:** bản sao hợp lệ có sẵn, edge có thể phục vụ mà không tải lại từ origin cho yêu cầu đó.
+- **Fresh:** a copy that has not expired according to the TTL policy.
+- **Stale/expired:** a copy that has expired under the cache policy and must be revalidated or re-fetched before serving, unless a stale-serving mechanism is configured and supported.
+- **Miss:** no copy matching the cache key exists at the handling node.
+- **Bypass:** the request is processed without using the cache based on configuration rules or request characteristics.
+- **Hit:** a valid copy is available, and the edge can serve it without re-fetching from the origin for that request.
 
-Các thuật ngữ ở đây dùng để xây dựng mô hình tư duy. Header log thể hiện **HIT/MISS/BYPASS** và ý nghĩa chi tiết có thể khác nhau theo nhà cung cấp, sản phẩm hoặc tầng cache.
+These terms are used to build a mental model. Log headers showing **HIT/MISS/BYPASS** and their exact semantics may vary by provider, product, or cache tier.
 
-### 2.3. Sơ đồ tổng thể
+### 2.3. Overall Architecture Diagram
 
 ~~~mermaid
 flowchart LR
-    USER["Học viên<br/>Trình duyệt / Ứng dụng"] -->|"1. Tra cứu tên miền"| DNS["DNS"]
-    DNS -->|"2. Chọn địa chỉ nút phù hợp"| EDGE["Alibaba Cloud CDN<br/>Edge / Cache"]
+    USER["Learner<br/>Browser / App"] -->|"1. Domain lookup"| DNS["DNS"]
+    DNS -->|"2. Select appropriate node address"| EDGE["Alibaba Cloud CDN<br/>Edge / Cache"]
     USER -->|"3. HTTPS request"| EDGE
-    EDGE --> DECISION{"Bản sao cache<br/>còn hợp lệ?"}
-    DECISION -->|"Có: HIT"| USER
-    DECISION -->|"Không: MISS / Expired"| ORIGIN["Origin<br/>OSS / ALB / ECS / ACK"]
-    ORIGIN -->|"4. Nội dung + Cache-Control / ETag"| EDGE
-    EDGE -->|"5. Trả response và lưu cache nếu hợp lệ"| USER
+    EDGE --> DECISION{"Cached copy<br/>still valid?"}
+    DECISION -->|"Yes: HIT"| USER
+    DECISION -->|"No: MISS / Expired"| ORIGIN["Origin<br/>OSS / ALB / ECS / ACK"]
+    ORIGIN -->|"4. Content + Cache-Control / ETag"| EDGE
+    EDGE -->|"5. Return response and cache if valid"| USER
     OBS["Metrics / Logs / Billing"] -.-> EDGE
     OBS -.-> ORIGIN
 ~~~
 
-*Đây là sơ đồ logic. DNS quyết định nơi client kết nối; nó không tải nội dung. CDN có thể dùng nhiều tầng cache, nhưng người học chỉ cần hiểu hai vai trò: edge phục vụ người dùng và origin chứa nguồn dữ liệu gốc.*
+*This is a logical diagram. DNS decides where the client connects; it does not download content. A CDN may use multiple cache tiers, but learners only need to understand two roles: the edge serving users and the origin holding the source data.*
 
-### 2.4. Phân biệt CDN với những thành phần lân cận
+### 2.4. Distinguishing CDN from Adjacent Components
 
-| Thành phần | Vấn đề chính giải quyết | Quan hệ với CDN |
+| Component | Primary Problem Solved | Relationship with CDN |
 | --- | --- | --- |
-| **DNS** | Tên miền được phân giải về địa chỉ dịch vụ | Đưa người dùng đến mạng CDN; không tự lưu file |
-| **CDN** | Phân phối, cache và giảm độ trễ nội dung | Có thể trả response tại edge hoặc truy xuất origin |
-| **Load balancer** | Phân phối request tới backend origin | Được đặt sau CDN để nhận các request cache miss hoặc nội dung không cache |
-| **OSS** | Lưu trữ đối tượng nguồn | Là một origin phổ biến cho nội dung tĩnh |
-| **ECS/ACK** | Chạy HTTP server và ứng dụng | Có thể cung cấp origin hoặc API riêng |
-| **WAF/anti-DDoS** | Bảo vệ trước lưu lượng và hành vi tấn công theo chức năng hỗ trợ | Có thể tích hợp/bổ sung, cần cấu hình sản phẩm tương ứng |
-| **Global Accelerator** | Tối ưu đường đi đến dịch vụ gốc trong các tình huống hỗ trợ | Phù hợp nhu cầu khác, không tự thay thế cache CDN |
-| **PrivateLink/VPC endpoint** | Kết nối riêng tư tới dịch vụ qua VPC | Giải quyết kết nối private; không phải mạng cache đến người dùng Internet |
+| **DNS** | Resolves a domain name to service addresses | Directs users to the CDN network; does not store files itself |
+| **CDN** | Distributes, caches, and reduces content latency | Can return responses at the edge or fetch from the origin |
+| **Load balancer** | Distributes requests to origin backends | Placed behind the CDN to receive cache-miss requests or uncacheable content |
+| **OSS** | Stores source objects | A common origin for static content |
+| **ECS/ACK** | Runs HTTP servers and applications | Can provide an origin or dedicated APIs |
+| **WAF/anti-DDoS** | Protects against malicious traffic and attacks per supported features | Can be integrated/supplemented; requires configuring the corresponding product |
+| **Global Accelerator** | Optimizes network paths to origin services in supported scenarios | Fits different needs; does not automatically replace CDN caching |
+| **PrivateLink/VPC endpoint** | Private connectivity to services over VPC | Solves private connectivity; not an Internet-facing user cache network |
 
-Không nên đánh đồng **CDN có TLS** với một hệ thống đã có đầy đủ WAF, bot protection, phân quyền nghiệp vụ hoặc bảo vệ khỏi mọi kiểu tấn công.
+Do not equate a **CDN with TLS** to a system that already has full WAF, bot protection, business-level authorization, or protection against all attack types.
 
-## 3. Hành trình request: cache hit, miss và origin fetch
+## 3. Request Journey: Cache Hit, Miss, and Origin Fetch
 
-### 3.1. Cache miss lần đầu
+### 3.1. First-Time Cache Miss
 
-Ví dụ trình duyệt yêu cầu:
+For example, a browser requests:
 
 ~~~http
 GET /assets/course-cover-v3.webp HTTP/1.1
@@ -89,76 +89,76 @@ Host: static.example.com
 Accept: image/avif,image/webp,image/*
 ~~~
 
-Nếu edge chưa có phiên bản phù hợp:
+If the edge does not yet have a matching version:
 
-1. Client phân giải **static.example.com**. DNS của domain dẫn về hostname CDN do dịch vụ cung cấp (thường qua CNAME của subdomain).
-2. Client thực hiện kết nối HTTPS tới mạng CDN. Edge xử lý TLS và xác định quy tắc của domain/path.
-3. CDN tạo **cache key** từ các trường được cấu hình, ví dụ domain và đường dẫn.
-4. Edge không tìm thấy bản sao hợp lệ (**MISS**) nên gửi request đến origin theo cấu hình **origin address, origin protocol, port và Host header**.
-5. Origin trả nội dung và metadata như **Content-Type, Cache-Control, Last-Modified, ETag** nếu có.
-6. CDN quyết định có lưu bản sao, lưu bao lâu theo quy tắc dịch vụ và cấu hình, rồi trả nội dung cho client.
-7. Các yêu cầu tiếp theo phù hợp với cùng cache key có thể được phục vụ từ cache khi bản sao còn hợp lệ.
+1. The client resolves **static.example.com**. The domain's DNS points to the CDN hostname provided by the service (usually via a subdomain CNAME).
+2. The client establishes an HTTPS connection to the CDN network. The edge terminates TLS and identifies the rules for the domain/path.
+3. The CDN builds a **cache key** from configured fields, such as the domain and path.
+4. The edge finds no valid copy (**MISS**), so it sends a request to the origin based on the configured **origin address, origin protocol, port, and Host header**.
+5. The origin returns the content and metadata such as **Content-Type, Cache-Control, Last-Modified, and ETag** if present.
+6. The CDN decides whether to store a copy and for how long based on service rules and configuration, then returns the content to the client.
+7. Subsequent requests matching the same cache key can be served from the cache while the copy remains valid.
 
-**Back-to-origin** hoặc **origin pull** là bước CDN truy vấn nguồn gốc để lấy nội dung, được thực hiện khi cache miss, cache hết hạn cần làm mới hoặc theo quy trình riêng. Không phải tất cả response đều được cache: chính sách, phương thức HTTP, trạng thái phản hồi, kích thước nội dung, header và giới hạn sản phẩm có thể ảnh hưởng.
+**Back-to-origin** or **origin pull** is the step where the CDN queries the origin to retrieve content, performed on a cache miss, when an expired cache needs refreshing, or under specific workflows. Not all responses are cached: policies, HTTP methods, response status codes, content size, headers, and product limits can all affect cacheability.
 
-### 3.2. Cache hit
+### 3.2. Cache Hit
 
-Trong lần truy cập sau, nếu cùng cache key và bản sao còn hợp lệ, edge phục vụ trực tiếp nội dung mà **không cần truy vấn origin cho lần đó**. Điều này có thể:
+On subsequent accesses, if the cache key matches and the copy is still valid, the edge serves the content directly **without querying the origin for that request**. This can:
 
-- Giảm RTT từ edge tới origin.
-- Giảm số request và băng thông back-to-origin.
-- Giúp origin chịu được lưu lượng tăng đột biến đối với nội dung cache được.
-- Giảm áp lực lên ECS/ACK và những thành phần nội bộ phục vụ tệp.
+- Reduce RTT from the edge to the origin.
+- Reduce back-to-origin request counts and bandwidth.
+- Help the origin withstand traffic spikes for cacheable content.
+- Reduce pressure on ECS/ACK and internal file-serving components.
 
-**Cache hit không bảo đảm tốc độ thấp tuyệt đối**: DNS, TLS, ISP của người dùng, kích thước file, tình trạng edge và kết nối cuối vẫn ảnh hưởng.
+A **cache hit does not guarantee unconditionally low latency**: DNS, TLS, the user's ISP, file size, edge health, and last-mile connectivity still matter.
 
-### 3.3. Cache hết hạn và cập nhật
+### 3.3. Cache Expiration and Updates
 
-Khi TTL kết thúc, CDN cần kiểm tra/tải lại bản sao theo quy tắc. Tùy sản phẩm/cấu hình, có thể:
+When the TTL expires, the CDN must check or re-fetch the copy according to rules. Depending on the product and configuration, it may:
 
-- Truy vấn origin và nhận bản nội dung mới.
-- Dùng HTTP conditional request với **If-None-Match/ETag** hoặc **If-Modified-Since/Last-Modified** khi cơ chế hỗ trợ, dẫn đến **304 Not Modified** nếu bản cũ vẫn hợp lệ.
-- Dùng cơ chế **stale-while-revalidate**, **stale-if-error** hoặc tương đương nếu được sản phẩm và chính sách hỗ trợ; không mặc định mọi domain CDN có những khả năng này.
+- Query the origin and receive a new content version.
+- Use an HTTP conditional request with **If-None-Match/ETag** or **If-Modified-Since/Last-Modified** when supported, resulting in **304 Not Modified** if the old copy is still valid.
+- Use **stale-while-revalidate**, **stale-if-error**, or equivalent mechanisms if supported by the product and policy; do not assume every CDN domain has these capabilities by default.
 
-Việc cập nhật file ở OSS hoặc trên ECS **không nhất thiết khiến tất cả cache edge thay đổi ngay lập tức**. Vì vậy, cache policy và phiên bản URL là thành phần của quy trình triển khai ứng dụng.
+Updating a file in OSS or on ECS **does not necessarily cause all edge caches to change immediately**. Therefore, cache policies and URL versioning are part of the application deployment process.
 
-### 3.4. Trình tự minh họa
+### 3.4. Illustrative Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt học viên
+    participant B as Learner Browser
     participant E as CDN Edge
     participant O as OSS / Origin
     B->>E: GET /assets/logo.ab12.webp
-    Note over E: Cache key chưa có
+    Note over E: Cache key not present
     E->>O: Origin fetch
     O-->>E: 200 OK + Content-Type + Cache-Control
-    E-->>B: 200 OK, nội dung ảnh
+    E-->>B: 200 OK, image content
     B->>E: GET /assets/logo.ab12.webp
-    Note over E: Cache HIT, TTL còn hiệu lực
-    E-->>B: 200 OK, trả từ cache
-    Note over E: TTL hết hạn, cần làm mới theo policy
+    Note over E: Cache HIT, TTL still valid
+    E-->>B: 200 OK, served from cache
+    Note over E: TTL expired, refresh needed per policy
     B->>E: GET /assets/logo.ab12.webp
-    E->>O: Kiểm tra / tải lại từ origin
-    O-->>E: 304 Not Modified hoặc 200 bản mới
-    E-->>B: Response thích hợp
+    E->>O: Revalidate / re-fetch from origin
+    O-->>E: 304 Not Modified or 200 new version
+    E-->>B: Appropriate response
 ~~~
 
-*Request điều kiện và phản hồi 304 là nhánh minh họa khi origin và sản phẩm CDN hỗ trợ. Trình tự thực tế có thể khác theo nhiều tầng cache và cơ chế làm mới.*
+*Conditional requests and 304 responses are an illustrative branch when supported by the origin and CDN product. Actual sequences may vary across multiple cache tiers and refresh mechanisms.*
 
-## 4. Cache key, TTL và tính đúng đắn của nội dung
+## 4. Cache Key, TTL, and Content Correctness
 
-### 4.1. Cache key là gì?
+### 4.1. What Is a Cache Key?
 
-**Cache key** xác định các request có thể sử dụng chung một bản sao. Trực giác thường là:
+A **cache key** determines which requests can share the same cached copy. An intuitive model is:
 
 ~~~text
 cache_key ≈ scheme + hostname + path + query-related-settings + selected-headers
 ~~~
 
-Tuy nhiên, **cache key thực tế phụ thuộc cấu hình của sản phẩm**, không phải tất cả trường trên đều được đưa vào theo mặc định. Một số hệ thống có thể có quy tắc bỏ/giữ/sắp xếp tham số URL, biến thể dựa trên header hoặc policy riêng.
+However, **the actual cache key depends on the product configuration**; not all fields above are included by default. Some systems have rules to drop/keep/sort URL parameters, header-based variants, or dedicated policies.
 
-Ví dụ:
+For example:
 
 ~~~text
 /assets/banner.jpg
@@ -167,28 +167,28 @@ Ví dụ:
 /assets/banner.jpg?campaign=abc
 ~~~
 
-- Nếu bỏ qua tất cả query string, các URL có thể cùng trỏ một cache object; điều này **không phù hợp** khi tham số **v** chọn phiên bản nội dung.
-- Nếu mọi tham số đều tạo cache key mới, một tham số theo dõi như **campaign** có thể gây phân mảnh cache, tăng miss và tăng origin traffic.
-- Nếu hệ thống phân phối ảnh khác nhau theo **Accept** hoặc biến thể định dạng, phải kiểm tra cách CDN phân biệt các response để không trả sai định dạng cho client.
+- If all query strings are ignored, these URLs may point to the same cache object; this is **inappropriate** when the **v** parameter selects the content version.
+- If every parameter creates a new cache key, a tracking parameter like **campaign** can cause cache fragmentation, increase misses, and drive up origin traffic.
+- If the system serves different images based on **Accept** or format variants, you must verify how the CDN differentiates responses so clients do not receive the wrong format.
 
-**Nguyên tắc:** cache key phải phân biệt mọi request có **response khác nhau về nội dung hoặc quyền truy cập**, đồng thời tránh phân biệt các request chỉ khác tham số theo dõi không làm thay đổi nội dung.
+**Principle:** the cache key must distinguish every request that produces a **different response in content or access permissions**, while avoiding distinguishing requests that differ only by tracking parameters that do not alter the content.
 
-### 4.2. TTL và Cache-Control
+### 4.2. TTL and Cache-Control
 
-**Time To Live (TTL)** là khoảng thời gian một bản sao được xem là còn mới theo quy tắc cache. Một số HTTP response header quan trọng:
+**Time To Live (TTL)** is the duration a cached copy is considered fresh under cache rules. Several important HTTP response headers include:
 
-| Header | Ý nghĩa khái quát | Lưu ý |
+| Header | General Meaning | Notes |
 | --- | --- | --- |
-| `Cache-Control: max-age=3600` | Tuổi cache tối đa 3.600 giây đối với cache áp dụng header này | Cần xét quy tắc CDN có override hay không |
-| `Cache-Control: public` | Response có thể được chia sẻ ở shared cache theo ngữ nghĩa HTTP | Không dùng cho dữ liệu cá nhân |
-| `Cache-Control: private` | Response dành cho cache riêng của client, không cho shared cache | Phù hợp nhiều trang chứa dữ liệu riêng |
-| `Cache-Control: no-store` | Không lưu response ở cache | Dùng cho nội dung nhạy cảm, token, API động khi cần |
-| `Cache-Control: no-cache` | Có thể lưu nhưng phải tái xác thực trước khi sử dụng lại | **Không đồng nghĩa** với hoàn toàn cấm lưu |
-| `s-maxage=...` | TTL dành cho shared cache như CDN nếu hỗ trợ/tuân theo | Có thể khác TTL trình duyệt |
-| `ETag`, `Last-Modified` | Metadata hỗ trợ xác thực lại bản sao | Không bảo đảm CDN sẽ luôn dùng conditional request |
-| `Vary` | Nêu request header có thể làm thay đổi response | Phải xác minh CDN hỗ trợ các biến thể cần thiết |
+| `Cache-Control: max-age=3600` | Maximum cache age of 3,600 seconds for caches honoring this header | Check whether CDN rules override this |
+| `Cache-Control: public` | Response may be stored in shared caches per HTTP semantics | Do not use for personal data |
+| `Cache-Control: private` | Response is intended for a client's private cache, not shared caches | Suitable for many pages containing user-specific data |
+| `Cache-Control: no-store` | Do not store the response in any cache | Use for sensitive content, tokens, and dynamic APIs when needed |
+| `Cache-Control: no-cache` | May be stored, but must be revalidated before reuse | **Does not mean** completely forbidden to store |
+| `s-maxage=...` | TTL for shared caches such as a CDN if supported/honored | Can differ from browser TTL |
+| `ETag`, `Last-Modified` | Metadata supporting copy revalidation | Does not guarantee the CDN will always send conditional requests |
+| `Vary` | Lists request headers that may alter the response | Must verify that the CDN supports the required variants |
 
-Ví dụ response từ origin dành cho asset có **tên file gắn hash**:
+Example response from an origin for a **hash-named** asset:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -197,132 +197,132 @@ Cache-Control: public, max-age=31536000, immutable
 ETag: "build-6d4c2"
 ~~~
 
-Ở đây TTL rất dài là hợp lý khi **nội dung không bao giờ thay đổi dưới cùng URL**. Nếu cùng tên file bị ghi đè bằng nội dung khác, người dùng có thể tiếp tục nhận bản cũ cho tới khi cache hết hạn hoặc được làm mới.
+Here, a very long TTL is appropriate because **the content never changes under the same URL**. If the same filename is overwritten with different content, users may continue receiving the old version until the cache expires or is refreshed.
 
-### 4.3. Ma trận TTL đề xuất cho ứng dụng học tập
+### 4.3. Suggested TTL Matrix for a Learning Application
 
-| Loại nội dung | Ví dụ URL | Chiến lược mẫu | Rủi ro cần xử lý |
+| Content Type | Example URL | Sample Strategy | Risks to Handle |
 | --- | --- | --- | --- |
-| JS/CSS gắn hash build | `/assets/app.6d4c2.js` | TTL dài; đổi URL khi thay nội dung | Giữ asset cũ đủ lâu cho trang HTML cũ |
-| Ảnh tĩnh không đổi | `/images/course-cover-v5.webp` | TTL tương đối dài, URL có phiên bản | Cập nhật ảnh cần URL mới hoặc invalidation |
-| HTML shell / index | `/index.html` | TTL ngắn hoặc kiểm tra lại theo policy | Không giữ bản HTML trỏ tới asset đã xóa |
-| Danh mục khóa học công khai | `/public/catalog.json` | TTL ngắn nếu nghiệp vụ cho phép trễ | Cập nhật học phí/trạng thái phải đúng thời điểm |
-| API hồ sơ học viên | `/api/me` | Bypass CDN cache; trả `no-store` phù hợp | Rò rỉ dữ liệu giữa tài khoản |
-| API đăng nhập/token | `/auth/*` | Không cache ở shared cache | Lộ thông tin xác thực |
-| Tệp học tập riêng tư | `/private/lesson-101.pdf` | Xác thực và phương án phân phối có thời hạn; thiết kế cache riêng | Người không có quyền có thể đoán/chia sẻ URL |
-| Video có phân đoạn | `/video/course-x/segment-01.m4s` | Cache nội dung/segment phù hợp, xét quyền | Truy cập riêng tư, Range, phiên bản segment |
+| Build-hashed JS/CSS | `/assets/app.6d4c2.js` | Long TTL; change URL when content changes | Keep old assets long enough for cached HTML pages |
+| Unchanging static images | `/images/course-cover-v5.webp` | Relatively long TTL, versioned URL | Image updates require a new URL or invalidation |
+| HTML shell / index | `/index.html` | Short TTL or revalidate per policy | Do not keep HTML pointing to deleted assets |
+| Public course catalog | `/public/catalog.json` | Short TTL if business logic tolerates slight staleness | Tuition/status updates must reflect on time |
+| Learner profile API | `/api/me` | Bypass CDN cache; return `no-store` appropriately | Cross-account data leakage |
+| Login/token API | `/auth/*` | Do not cache in shared cache | Credential exposure |
+| Private study files | `/private/lesson-101.pdf` | Authentication and time-limited delivery; separate cache design | Unauthorized users guessing or sharing URLs |
+| Segmented video | `/video/course-x/segment-01.m4s` | Cache content/segments appropriately, check permissions | Private access, Range requests, segment versioning |
 
-Đây là **gợi ý thiết kế**, không phải TTL mặc định của Alibaba Cloud CDN. TTL thật phải theo tốc độ thay đổi, nghĩa vụ cập nhật dữ liệu, cache policy, mức độ phổ biến và hành vi client.
+These are **design suggestions**, not Alibaba Cloud CDN default TTLs. Real TTLs must follow change frequency, data freshness obligations, cache policies, popularity, and client behavior.
 
-### 4.4. Những trường hợp không nên cache
+### 4.4. Cases That Should Not Be Cached
 
-**Không cache response chứa thông tin cá nhân** như profile, điểm thi, hóa đơn hoặc token khi response phụ thuộc session/cookie/Authorization mà chưa có thiết kế cách ly rõ ràng. Cần đặc biệt thận trọng với:
+**Do not cache responses containing personal information** such as profiles, exam scores, invoices, or tokens when the response depends on a session, cookie, or Authorization header without a clearly proven isolation design. Be especially cautious with:
 
-- Header `Set-Cookie` và cookie xác thực.
-- Query `userId`, `tenantId`, `token` hoặc tham số bí mật.
-- API GET tưởng là “chỉ đọc” nhưng kết quả khác nhau theo quyền người dùng.
-- Response lỗi 401/403, hoặc trang đăng nhập, nếu được lưu làm cache công cộng.
-- Redirect có chứa tham số nhạy cảm hoặc đích thay đổi theo người dùng.
+- `Set-Cookie` headers and authentication cookies.
+- Query parameters like `userId`, `tenantId`, `token`, or secret parameters.
+- GET APIs that look "read-only" but return different results depending on user permissions.
+- 401/403 error responses or login pages if stored in a public cache.
+- Redirects containing sensitive parameters or destinations that vary by user.
 
-**HTTPS chỉ bảo vệ dữ liệu khi truyền, không bảo đảm CDN cache tách dữ liệu theo người dùng.** Cần định nghĩa rõ lớp cache nào được phép lưu và cách kiểm chứng không có cross-user cache leakage.
+**HTTPS only protects data in transit; it does not guarantee that a CDN cache isolates data per user.** You must clearly define which cache layer is allowed to store responses and verify that there is no cross-user cache leakage.
 
-## 5. Chọn origin trên Alibaba Cloud
+## 5. Choosing an Origin on Alibaba Cloud
 
-### 5.1. OSS làm origin cho nội dung tĩnh
+### 5.1. OSS as an Origin for Static Content
 
-Đây là mô hình phù hợp để phân phối ảnh, tài liệu công khai, mã front-end và nội dung ít thay đổi:
+This model is suitable for distributing images, public documents, front-end code, and infrequently changing content:
 
 ~~~mermaid
 flowchart LR
     B["Browser / Mobile"] --> CDN["Alibaba Cloud CDN"]
-    CDN -->|"Origin fetch khi MISS"| OSS["OSS Bucket<br/>assets & documents"]
-    WEB["CI/CD / Content pipeline"] -->|"Upload phiên bản mới"| OSS
-    WEB -. "Đổi URL / purge cần thiết" .-> CDN
+    CDN -->|"Origin fetch on MISS"| OSS["OSS Bucket<br/>assets & documents"]
+    WEB["CI/CD / Content pipeline"] -->|"Upload new version"| OSS
+    WEB -. "Change URL / purge as needed" .-> CDN
     OBS["Metric & Log"] -.-> CDN
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Origin là object storage, không phụ thuộc vòng đời một ECS.
-- Có thể dùng quy tắc cache riêng cho ảnh, JS/CSS, HTML và tệp tải xuống.
-- Dễ tích hợp pipeline upload asset từ hệ thống build.
-- Có thể kiểm soát quyền thao tác OSS bằng RAM role, bucket policy và cơ chế thích hợp.
+- The origin is object storage and does not depend on the lifecycle of a single ECS instance.
+- Separate cache rules can be applied to images, JS/CSS, HTML, and downloadable files.
+- Easy integration with asset upload pipelines from build systems.
+- OSS access permissions can be controlled via RAM roles, bucket policies, and appropriate mechanisms.
 
-Cần quyết định **bucket công cộng hay riêng tư**. Nếu bucket là private, CDN phải có cơ chế **origin authentication/origin access** được dịch vụ hỗ trợ, hoặc một cấu hình được thiết kế để truy xuất nội dung có kiểm soát; không được mặc định CDN có quyền đọc private bucket chỉ vì đã khai báo origin. Cơ chế cấp quyền tới origin phải được kiểm thử với trường hợp không đi qua CDN.
+You must decide between a **public or private bucket**. If the bucket is private, the CDN must have a supported **origin authentication/origin access** mechanism or a configuration designed for controlled access; do not assume the CDN can read a private bucket simply because it was declared as the origin. Origin access controls must be tested against direct requests bypassing the CDN.
 
-### 5.2. ECS, ACK và load balancer làm origin
+### 5.2. ECS, ACK, and Load Balancers as Origins
 
-Khi nội dung được tạo bởi ứng dụng, có thể dùng:
+When content is generated by an application, you can use:
 
 ~~~mermaid
 flowchart LR
-    USER["Người dùng"] --> CDN["Alibaba Cloud CDN"]
+    USER["User"] --> CDN["Alibaba Cloud CDN"]
     CDN -->|"MISS / Bypass"| ALB["Load Balancer"]
     subgraph VPC["Alibaba Cloud VPC"]
       ALB --> APP1["Spring Boot A"]
       ALB --> APP2["Spring Boot B"]
-      APP1 --> DB[("RDS / dữ liệu nghiệp vụ")]
+      APP1 --> DB[("RDS / business data")]
       APP2 --> DB
     end
 ~~~
 
-Phù hợp cho các trang công khai được render sẵn, tài nguyên tạo từ backend, ảnh do dịch vụ xử lý hoặc nội dung cần logic origin. Tuy nhiên, không nên cho CDN cache toàn bộ output Spring Boot theo mặc định, vì API có thể phụ thuộc vào cookie, quyền hoặc dữ liệu biến đổi.
+This fits pre-rendered public pages, backend-generated resources, service-processed images, or content requiring origin logic. However, you should not let the CDN cache all Spring Boot output by default, because APIs may depend on cookies, permissions, or mutable data.
 
-Nên tách:
+You should separate hostnames:
 
-- **`static.example.com`** → CDN → OSS: asset tĩnh có thể cache.
-- **`api.example.com`** → API Gateway/ALB/ứng dụng (hoặc dịch vụ tăng tốc động phù hợp) → Spring Boot: request nghiệp vụ có xác thực, quy tắc cache rất chặt.
-- **`www.example.com`** → CDN hoặc nền tảng web phù hợp cho tài nguyên công cộng và HTML theo chính sách.
+- **`static.example.com`** → CDN → OSS: cacheable static assets.
+- **`api.example.com`** → API Gateway/ALB/application (or an appropriate dynamic acceleration service) → Spring Boot: authenticated business requests with very strict cache rules.
+- **`www.example.com`** → CDN or an appropriate web platform for public resources and HTML per policy.
 
-Tách hostname làm đơn giản hóa cấu hình cache, security và quan sát. Một số tổ chức có thể dùng path-based routing trên một hostname nếu sản phẩm hỗ trợ, nhưng vẫn cần kiểm thử từng loại request.
+Separating hostnames simplifies caching configuration, security, and observability. Some organizations use path-based routing on a single hostname if the product supports it, but every request type still requires testing.
 
-### 5.3. Địa chỉ origin, Host header, HTTPS và kết nối về nguồn
+### 5.3. Origin Address, Host Header, HTTPS, and Back-to-Origin Connectivity
 
-Khi cấu hình origin trên Alibaba Cloud CDN, cần xác định:
+When configuring an origin on Alibaba Cloud CDN, determine:
 
-| Thiết lập | Câu hỏi phải trả lời |
+| Setting | Question to Answer |
 | --- | --- |
-| Origin address | CDN truy vấn FQDN, IP hoặc OSS endpoint nào? |
-| Origin type | OSS, domain hay IP? Có giới hạn sản phẩm/region không? |
-| Origin protocol | HTTP hay HTTPS; có cần mã hóa tới origin không? |
-| Origin port | Dùng cổng nào? Có listener và security rule tương ứng? |
-| Origin Host | HTTP `Host` header cần là tên CDN hay tên host của origin? |
-| TLS SNI/certificate | Chứng chỉ của origin phải khớp tên nào? |
-| Timeout/retry | Khi origin chậm/hỏng, edge xử lý trong bao lâu và retry thế nào? |
-| Multiple origins/failover | Có cấu hình được và có thực sự chạy thử quá trình chuyển đổi không? |
+| Origin address | Which FQDN, IP, or OSS endpoint does the CDN query? |
+| Origin type | OSS, domain, or IP? Are there product/region restrictions? |
+| Origin protocol | HTTP or HTTPS; is encryption to the origin required? |
+| Origin port | Which port is used? Are there matching listener and security rules? |
+| Origin Host | Should the HTTP `Host` header be the CDN domain or the origin hostname? |
+| TLS SNI/certificate | Which name must the origin certificate match? |
+| Timeout/retry | When the origin is slow/down, how long does the edge wait and how does it retry? |
+| Multiple origins/failover | Can it be configured, and has failover actually been tested? |
 
-Cụ thể, nếu cấu hình CDN dùng **`static.example.com`** nhưng origin server nhận virtual host **`origin.internal.example.com`**, backend có thể trả **404**, redirect sai hoặc TLS lỗi khi Host/SNI không phù hợp. Cần cấu hình và thử rõ hành vi **origin Host** và xác minh hostname certificate theo cơ chế dịch vụ, không bỏ kiểm tra TLS để che lỗi.
+Specifically, if the CDN is configured with **`static.example.com`** while the origin server serves the virtual host **`origin.internal.example.com`**, the backend may return **404**, redirect incorrectly, or fail TLS when Host/SNI do not match. You must explicitly configure and test **origin Host** behavior and certificate hostname verification per service mechanisms—never disable TLS verification to hide errors.
 
-### 5.4. Ngăn truy cập vòng qua CDN
+### 5.4. Preventing Requests from Bypassing the CDN
 
-Nếu origin có public endpoint, client có thể truy cập trực tiếp khi biết địa chỉ và bỏ qua các kiểm soát ở CDN. Các biện pháp tùy loại origin:
+If an origin has a public endpoint, clients that know its address can access it directly and bypass edge controls at the CDN. Measures depend on the origin type:
 
-- Với OSS private, sử dụng cơ chế **CDN origin access** được hỗ trợ, giữ bucket policy giới hạn và kiểm thử direct URL bị từ chối.
-- Với ECS/ALB làm origin, đánh giá network access controls, danh sách IP back-to-origin chính thức nếu được duy trì và cập nhật, xác thực origin request bằng secret/header có quản lý hoặc mTLS nếu nền tảng hỗ trợ.
-- Không dùng một header bí mật hard-code ở client để “bảo vệ” origin: client có thể bị quan sát hoặc bắt chước.
-- Thực hiện WAF/rate limiting và xác thực ứng dụng theo phạm vi rủi ro; CDN cache không thay thế các lớp này.
-- Giới hạn RAM của người chỉnh sửa DNS, CDN domain, origin, bucket policy và certificate.
+- For private OSS, use the supported **CDN origin access** mechanism, keep a restrictive bucket policy, and verify that direct URLs are denied.
+- For ECS/ALB origins, evaluate network access controls, official back-to-origin IP lists if maintained and updated, managed origin-request authentication secrets/headers, or mTLS if supported by the platform.
+- Do not hardcode a "secret" header on the client to protect the origin: clients can be inspected or spoofed.
+- Implement WAF/rate limiting and application-level authentication aligned with risk scope; CDN caching does not replace these layers.
+- Restrict RAM permissions for anyone editing DNS, CDN domains, origins, bucket policies, and certificates.
 
-**Lưu ý:** IP của nút CDN/back-to-origin có thể thay đổi; không nên tự hard-code một danh sách cũ rồi coi là giải pháp cố định. Cần theo đúng tài liệu cập nhật và khả năng của sản phẩm.
+**Note:** CDN/back-to-origin node IPs can change; do not hardcode an outdated IP list and treat it as a permanent solution. Follow updated documentation and product capabilities.
 
-## 6. Tên miền, DNS và HTTPS
+## 6. Domains, DNS, and HTTPS
 
-### 6.1. Cấu hình tên miền phân phối
+### 6.1. Configuring a Delivery Domain
 
-Một quy trình phổ biến:
+A common workflow:
 
-1. Chuẩn bị origin và xác minh nội dung truy cập được theo cơ chế cho phép.
-2. Thêm một **accelerated domain name** vào Alibaba Cloud CDN, ví dụ **`static.example.com`**.
-3. Khai báo origin (OSS, domain hoặc IP), origin protocol và các chính sách ban đầu.
-4. Cấu hình HTTPS certificate hợp lệ cho hostname mà client sử dụng.
-5. Nhận **CNAME target** do CDN cấp cho accelerated domain.
-6. Trên hệ thống DNS quản lý domain, tạo CNAME của **`static.example.com`** tới target được cung cấp.
-7. Chờ DNS cập nhật theo TTL/thực tế resolver, rồi kiểm tra từ nhiều mạng.
-8. Bật logging, monitoring, policy cache, bảo vệ nguồn và kiểm thử trước khi chuyển tải lớn.
+1. Prepare the origin and verify that content is accessible via permitted mechanisms.
+2. Add an **accelerated domain name** to Alibaba Cloud CDN, for example **`static.example.com`**.
+3. Declare the origin (OSS, domain, or IP), origin protocol, and initial policies.
+4. Configure a valid HTTPS certificate for the hostname used by clients.
+5. Obtain the **CNAME target** assigned by the CDN for the accelerated domain.
+6. In the DNS system managing the domain, create a CNAME record from **`static.example.com`** to the provided target.
+7. Wait for DNS propagation according to TTL/resolver behavior, then test from multiple networks.
+8. Enable logging, monitoring, cache policies, and origin protection, and test before shifting major traffic.
 
-Tên CNAME target, cách xác minh domain, chứng chỉ và thời gian có hiệu lực **phụ thuộc console và region/product hiện hành**. Không tự chế tạo một target giống tên CDN để đưa vào DNS thật.
+The CNAME target name, domain verification method, certificates, and activation times **depend on the current console and region/product**. Never fabricate a CDN-like target name to put into real DNS.
 
-### 6.2. DNS không phải đường truyền nội dung
+### 6.2. DNS Is Not the Content Data Path
 
 ~~~mermaid
 sequenceDiagram
@@ -330,433 +330,433 @@ sequenceDiagram
     participant DNS as Recursive DNS
     participant CDN as CDN Edge
     participant Origin as OSS / ECS Origin
-    Browser->>DNS: Tra static.example.com
-    DNS-->>Browser: DNS/CNAME resolution tới edge phù hợp
+    Browser->>DNS: Lookup static.example.com
+    DNS-->>Browser: DNS/CNAME resolution to suitable edge
     Browser->>CDN: HTTPS GET /assets/app.js
     alt Cache hit
-        CDN-->>Browser: Trả bản sao hợp lệ
+        CDN-->>Browser: Return valid copy
     else Cache miss
-        CDN->>Origin: Fetch từ origin
-        Origin-->>CDN: Nội dung
+        CDN->>Origin: Fetch from origin
+        Origin-->>CDN: Content
         CDN-->>Browser: Response
     end
 ~~~
 
-Trong luồng thông thường, DNS trả kết quả định tuyến, còn nội dung HTTP/HTTPS đi giữa client ↔ CDN ↔ origin. Khi thay đổi CNAME, cần tính tới DNS cache của resolver và client; không có bảo đảm mọi người dùng đổi điểm truy cập ngay tức thì.
+In the normal flow, DNS returns the routing result, while HTTP/HTTPS traffic flows between client ↔ CDN ↔ origin. When changing a CNAME, account for resolver and client DNS caching; there is no guarantee all users switch endpoints immediately.
 
-### 6.3. Subdomain và apex domain
+### 6.3. Subdomains and Apex Domains
 
-CNAME thường phù hợp với một **subdomain**, chẳng hạn `static.example.com`. DNS zone apex (`example.com`) thường có các bản ghi bắt buộc và không thể đặt CNAME theo cùng cách với subdomain trong DNS chuẩn. Một số nhà cung cấp DNS hỗ trợ **ALIAS/ANAME/CNAME flattening** hoặc giải pháp tương tự; cần kiểm tra khả năng của DNS provider và yêu cầu CDN trước khi triển khai tại apex.
+CNAMEs typically work well for a **subdomain**, such as `static.example.com`. A DNS zone apex (`example.com`) usually requires mandatory records and cannot use a CNAME in the same way as a subdomain in standard DNS. Some DNS providers support **ALIAS/ANAME/CNAME flattening** or equivalent solutions; check your DNS provider's capabilities and CDN requirements before deploying on an apex domain.
 
-### 6.4. HTTPS và chứng chỉ
+### 6.4. HTTPS and Certificates
 
-Dùng HTTPS từ client đến CDN để bảo vệ kết nối. Nếu CDN truy vấn origin bằng HTTP, **đoạn CDN → origin vẫn không được TLS bảo vệ**, ngay cả khi client thấy biểu tượng ổ khóa. Với dữ liệu cần bảo mật, nên đánh giá **HTTPS back-to-origin** khi được hỗ trợ và xác minh chứng chỉ, SNI, cipher/protocol phù hợp.
+Use HTTPS from the client to the CDN to protect the connection. If the CDN queries the origin over HTTP, **the CDN → origin segment remains unencrypted by TLS**, even though the client sees a padlock icon. For sensitive data, evaluate **HTTPS back-to-origin** when supported and verify certificates, SNI, and appropriate ciphers/protocols.
 
-Kiểm thử:
+Verify:
 
-- Domain ở thanh địa chỉ đúng với chứng chỉ.
-- Redirect HTTP → HTTPS theo chính sách.
-- Certificate chain và thời hạn hiệu lực hợp lệ.
-- Origin TLS hoạt động sau khi CDN đặt Host/SNI như cấu hình.
-- Các nội dung nhúng không gây **mixed content**.
-- Hành vi khi gia hạn/đổi certificate không làm gián đoạn request.
+- The domain in the address bar matches the certificate.
+- HTTP → HTTPS redirects follow policy.
+- The certificate chain and validity period are valid.
+- Origin TLS works after the CDN sets Host/SNI as configured.
+- Embedded resources do not cause **mixed content**.
+- Certificate renewal/replacement does not disrupt requests.
 
-Không đặt mật khẩu, access token hay AccessKey trong một URL public rồi dựa vào HTTPS để xem chúng an toàn: URL còn có thể xuất hiện ở log, referer, cache key và lịch sử truy cập.
+Do not put passwords, access tokens, or AccessKeys into a public URL and assume HTTPS makes them safe: URLs can still appear in logs, Referer headers, cache keys, and browsing history.
 
-## 7. Quản lý cache khi triển khai phiên bản nội dung mới
+## 7. Managing Cache When Deploying New Content Versions
 
-### 7.1. Hai chiến lược cập nhật
+### 7.1. Two Update Strategies
 
-**Chiến lược A: tên file bất biến có hash.**
-
-~~~text
-/app.js                 (không khuyến khích cache quá dài nếu ghi đè thường xuyên)
-/assets/app.6d4c2.js    (mỗi build thay hash khi nội dung thay đổi)
-/assets/app.b72a1.js    (phiên bản build sau)
-/index.html             (trả tham chiếu tới build hiện hành)
-~~~
-
-Lợi ích: asset cũ vẫn có thể phục vụ cho client còn dùng HTML cũ; asset mới có URL mới và CDN xem như đối tượng cache mới. Index HTML cần chính sách cập nhật nhanh. Cần giữ asset cũ đủ lâu cho client đang mở trang, offline cache hoặc các phiên bản ứng dụng còn sử dụng chúng.
-
-**Chiến lược B: cùng URL nhưng nội dung thay đổi.**
+**Strategy A: Immutable hashed filenames.**
 
 ~~~text
-/images/home-banner.jpg  (ghi đè tệp cùng tên)
+/app.js                 (long caching not recommended if overwritten frequently)
+/assets/app.6d4c2.js    (each build changes the hash when content changes)
+/assets/app.b72a1.js    (subsequent build version)
+/index.html             (returns references to the current build)
 ~~~
 
-Khi thay nội dung, cần chấp nhận thời gian TTL còn hiệu lực hoặc dùng **cache refresh/purge** tương ứng để xóa/đánh dấu không hợp lệ bản cũ. Cách này có thể gây tải origin đột biến nếu nhiều nút đồng thời fetch bản mới.
+Benefits: old assets can still serve clients running cached old HTML; new assets have new URLs and are treated by the CDN as new cache objects. Index HTML needs a fast-update policy. Keep old assets long enough for clients with open tabs, offline caches, or older app versions still using them.
 
-Trong đa số pipeline front-end, **URL có hash và TTL dài** giảm nhu cầu purge trên diện rộng. Với tài nguyên bắt buộc giữ URL ổn định, hãy có quy trình làm mới cache có kiểm thử.
+**Strategy B: Same URL with changing content.**
 
-### 7.2. Purge và prefetch khác nhau
+~~~text
+/images/home-banner.jpg  (overwriting a file with the same name)
+~~~
 
-| Thao tác | Mục tiêu | Điều cần cân nhắc |
+When replacing content, you must either accept the remaining TTL window or use **cache refresh/purge** to remove/invalidate the old copy. This can cause origin load spikes if many nodes fetch the new version simultaneously.
+
+In most front-end pipelines, **hashed URLs with long TTLs** minimize the need for broad purges. For resources that must keep a stable URL, maintain a tested cache refresh process.
+
+### 7.2. Purge vs. Prefetch
+
+| Operation | Goal | Considerations |
 | --- | --- | --- |
-| **Purge/refresh cache** | Loại bỏ hoặc làm mất hiệu lực bản cache cũ để yêu cầu mới cần lấy nguồn hợp lệ | Có thời gian thực thi, hạn mức API, có thể tăng đột biến origin fetch |
-| **Prefetch / preheat** | Chủ động nạp nội dung từ origin đến cache trước khi người dùng truy cập | Tốn băng thông origin và có thể bị tính phí; nên áp dụng theo hot assets |
-| **Đổi URL bằng version/hash** | Tạo đối tượng cache mới theo tên bất biến | Cần cập nhật HTML/manifest và giữ tài nguyên cũ hợp lý |
-| **Giảm TTL** | Rút ngắn thời gian sử dụng bản cache | Tăng số lần phải kiểm tra hoặc tải lại từ origin |
+| **Purge/refresh cache** | Remove or invalidate stale cached copies so new requests fetch a valid source | Takes propagation time, has API quotas, can cause origin-fetch spikes |
+| **Prefetch / preheat** | Proactively pull content from origin into cache before users access it | Consumes origin bandwidth and may incur charges; apply selectively to hot assets |
+| **Change URL via version/hash** | Create a new cache object under an immutable name | Requires updating HTML/manifest and retaining old assets appropriately |
+| **Reduce TTL** | Shorten how long cached copies are used | Increases origin revalidations or re-fetches |
 
-Tên gọi, phạm vi **URL purge/directory purge**, tốc độ hiệu lực và hạn mức phụ thuộc dịch vụ. Không giả định purge một URL sẽ ngay lập tức xóa mọi bản sao trong mọi hệ thống cache, browser và mạng trung gian.
+Exact naming, **URL purge/directory purge** scope, propagation speed, and quotas depend on the service. Do not assume purging one URL immediately erases every copy across all cache layers, browsers, and intermediate networks.
 
-### 7.3. Quy trình release an toàn
+### 7.3. Safe Release Workflow
 
-Giả sử pipeline phát hành một giao diện Spring Boot/SPA mới:
+Suppose a pipeline releases a new Spring Boot/SPA front-end:
 
-1. Build frontend tạo asset có hash; kiểm tra nội dung và metadata.
-2. Upload asset mới lên OSS; xác minh fetch theo đường origin được phép.
-3. Nếu cần, prefetch những tài nguyên lớn/phổ biến theo ngưỡng vận hành.
-4. Triển khai HTML/manifest tham chiếu đến asset mới, với TTL ngắn hoặc có kiểm tra lại.
-5. Kiểm thử trên domain CDN từ nhiều vùng/mạng: asset tồn tại, HTTPS hợp lệ, không lỗi 404, định dạng MIME đúng.
-6. Quan sát CDN hit ratio, lỗi back-to-origin và tải origin.
-7. Nếu rollback, đưa HTML/manifest về phiên bản trước; đảm bảo asset cũ chưa bị xóa.
-8. Chỉ dọn asset không còn dùng sau thời gian giữ phù hợp.
+1. Build the front-end to produce hashed assets; verify content and metadata.
+2. Upload the new assets to OSS; verify fetches through the permitted origin path.
+3. If needed, prefetch large/popular resources within operational thresholds.
+4. Deploy the HTML/manifest referencing the new assets with a short TTL or revalidation.
+5. Test on the CDN domain from multiple regions/networks: assets exist, HTTPS is valid, no 404s, correct MIME types.
+6. Monitor CDN hit ratio, back-to-origin errors, and origin load.
+7. On rollback, revert the HTML/manifest to the previous version; ensure old assets have not been deleted.
+8. Clean up unused assets only after an appropriate retention period.
 
-### 7.4. Sai lầm khi purge
+### 7.4. Common Purge Mistakes
 
-- Purge toàn bộ domain cho một ảnh vừa cập nhật có thể làm origin tải tăng mạnh.
-- Chỉ upload asset mới nhưng HTML cũ vẫn cache khiến người dùng không thấy bản cập nhật.
-- Xóa asset cũ ngay sau release làm ứng dụng đang mở tab trước đó gặp 404.
-- Không xét browser cache: dù CDN đã purge, browser vẫn có thể giữ bản cũ theo TTL của response.
-- Ghi đè `index.html` và `app.js` cùng lúc mà không có thứ tự phát hành rõ, dẫn đến HTML tham chiếu tài nguyên chưa tồn tại.
+- Purging the entire domain for a single updated image can spike origin load.
+- Uploading new assets while old HTML remains cached prevents users from seeing the update.
+- Deleting old assets immediately after release causes 404 errors for users with previously opened tabs.
+- Ignoring browser cache: even after a CDN purge, browsers may keep old copies according to the response TTL.
+- Overwriting `index.html` and `app.js` simultaneously without a clear release order, causing HTML to reference assets that do not yet exist.
 
-## 8. Bảo mật nội dung phân phối qua CDN
+## 8. Securing Content Delivered via CDN
 
-### 8.1. Nội dung công cộng và nội dung có quyền
+### 8.1. Public Content vs. Authorized Content
 
-Một CDN có thể phân phối rất tốt tài nguyên **công khai và dùng chung**, nhưng một kho tài liệu học có thể chứa giáo trình trả phí hoặc tài liệu chỉ dành cho học viên đã đăng ký. Cần phân loại:
+A CDN excels at delivering **public, shared** resources, but a learning repository may also contain paid courses or materials restricted to enrolled students. Classify content clearly:
 
-| Nội dung | Có thể cache dùng chung? | Biện pháp phù hợp |
+| Content | Safe for Shared Cache? | Appropriate Controls |
 | --- | --- | --- |
-| Logo, CSS, JS public | Có | Cache key/TTL và HTTPS hợp lý |
-| Ảnh bìa khóa học public | Thường có | Version URL, chống hotlink nếu cần |
-| PDF giới thiệu công khai | Có, khi chính sách cho phép | Kiểm soát nguồn và truy cập |
-| Video học trả phí | Có thể, **nếu** cơ chế cấp quyền edge/URL được thiết kế chính xác | URL/token có hạn, quản lý khóa, kiểm thử hết hạn/chia sẻ |
-| Điểm thi, hồ sơ học viên | Không cache chung | Authn/Authz ở backend, `no-store` hoặc bypass |
-| API nhận token đăng nhập | Không | Chặn cache, chống ghi log dữ liệu nhạy cảm |
-| Báo cáo riêng theo tenant | Chỉ khi thiết kế isolation được chứng minh | Thường nên bypass nếu chưa có yêu cầu/cache partition tin cậy |
+| Public logo, CSS, JS | Yes | Sensible cache key/TTL and HTTPS |
+| Public course cover images | Usually yes | Versioned URLs, anti-hotlink if needed |
+| Public brochure PDFs | Yes, when policy allows | Source and access control |
+| Paid course videos | Possibly, **if** edge/URL authorization is designed correctly | Expiring URLs/tokens, key management, test expiry/sharing |
+| Exam scores, student profiles | Do not share-cache | Backend Authn/Authz, `no-store` or bypass |
+| Login/token endpoints | No | Block caching, prevent logging sensitive data |
+| Tenant-specific private reports | Only if isolation is proven | Usually bypass unless trusted cache partitioning is designed |
 
-### 8.2. Signed URL và signed cookie
+### 8.2. Signed URLs and Signed Cookies
 
-Một số dịch vụ hỗ trợ **URL authentication/token signing** để hạn chế ai có thể yêu cầu nội dung trong một khoảng thời gian. Quy trình khái niệm:
+Some services support **URL authentication/token signing** to restrict who can request content during a time window. Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant Student as Học viên
+    participant Student as Learner
     participant API as Spring Boot API
     participant CDN as CDN Edge
     participant Origin as OSS / Origin
-    Student->>API: Xin link tài liệu (đã đăng nhập)
-    API->>API: Kiểm tra quyền học viên/khóa học
-    API-->>Student: URL được ký, có hạn sử dụng
-    Student->>CDN: GET tài liệu kèm chữ ký
-    CDN->>CDN: Kiểm tra token / hạn dùng theo cấu hình
-    alt Token hợp lệ
-        CDN->>Origin: Fetch nếu không có cache hợp lệ
+    Student->>API: Request document link (authenticated)
+    API->>API: Verify student/course entitlement
+    API-->>Student: Signed URL with expiration
+    Student->>CDN: GET document with signature
+    CDN->>CDN: Validate token / expiration per config
+    alt Valid token
+        CDN->>Origin: Fetch if no valid cache exists
         Origin-->>CDN: File
         CDN-->>Student: File
-    else Token không hợp lệ
-        CDN-->>Student: Từ chối
+    else Invalid token
+        CDN-->>Student: Deny
     end
 ~~~
 
-**Điểm bắt buộc:** phương án chỉ đúng nếu **CDN kiểm tra token trước khi trả cache hit**, không để token sai truy cập lại bản cache có sẵn. Cần kiểm tra cách token tương tác với cache key, phạm vi URL, thời gian hết hạn, bí mật ký, clock skew và khả năng thu hồi.
+**Mandatory requirement:** this approach is only valid if **the CDN validates the token before returning a cache hit**, preventing an invalid token from accessing an existing cached copy. Verify how tokens interact with the cache key, URL scope, expiration time, signing secret, clock skew, and revocation capabilities.
 
-Không tự động hiểu rằng **signed OSS URL** và **URL authentication của CDN** là cùng một cơ chế. Một URL do OSS ký có thể không hợp lệ khi thay host sang CDN nếu chuỗi ký/canonical request thay đổi. Hãy dùng cơ chế được sản phẩm và SDK hỗ trợ thay vì tự ghép query token.
+Do not assume that an **OSS signed URL** and **CDN URL authentication** are the same mechanism. An OSS-signed URL may become invalid when switching the host to a CDN if the canonical string/request changes. Use mechanisms supported by the product and SDK instead of manually concatenating query tokens.
 
-### 8.3. Hotlink protection, giới hạn tải và bảo vệ origin
+### 8.3. Hotlink Protection, Rate Limiting, and Origin Protection
 
-- **Referer allowlist/denylist** có thể giảm việc website khác nhúng ảnh, nhưng header Referer có thể thiếu/giả mạo; không dùng để bảo vệ dữ liệu nhạy cảm.
-- **URL authentication** thích hợp hơn khi tài nguyên cần giới hạn thời gian/khách truy cập, nếu sản phẩm hỗ trợ đúng yêu cầu.
-- **Rate limiting/bot protection/WAF** cần xem hỗ trợ theo dịch vụ và kiến trúc; không coi các tính năng này mặc định nằm trong mọi gói CDN.
-- **Origin shielding/giảm back-to-origin** qua cache và kiến trúc phù hợp có thể giảm tải; origin vẫn cần dự phòng cho lúc nhiều miss.
-- **DDoS** có nhiều lớp. Cần xác định khả năng của sản phẩm CDN và dịch vụ bảo vệ chuyên dụng, không tuyên bố CDN loại bỏ mọi kiểu tấn công.
+- **Referer allowlist/denylist** can reduce third-party websites embedding images, but the Referer header can be missing or spoofed; never rely on it to protect sensitive data.
+- **URL authentication** is more appropriate when resources need time- or visitor-limited access, if the product supports the exact requirement.
+- **Rate limiting/bot protection/WAF** depend on service and architecture support; do not assume these are enabled by default in every CDN tier.
+- **Origin shielding / reducing back-to-origin** via proper caching and architecture lowers load; the origin must still be provisioned for high-miss periods.
+- **DDoS** spans multiple layers. Verify the capabilities of the CDN product and dedicated protection services—never claim a CDN eliminates every type of attack.
 
-### 8.4. Quản trị DNS, certificate và log
+### 8.4. Governing DNS, Certificates, and Logs
 
-Các vai trò chỉnh sửa DNS, CDN configuration, TLS certificate, OSS bucket policy và pipeline deploy đều có thể làm thay đổi nội dung người dùng nhận. Nên áp dụng:
+Roles that edit DNS, CDN configurations, TLS certificates, OSS bucket policies, and deploy pipelines can all alter what content users receive. Apply:
 
-- RAM role/user với quyền tối thiểu và MFA cho thao tác quản trị nhạy cảm.
-- Quy trình review thay đổi origin, cache rule, token signing secret và TLS.
-- Đặt secret tại dịch vụ quản lý bí mật phù hợp; không commit AccessKey vào mã Java hoặc cấu hình build.
-- Audit trail cho thay đổi cấu hình, phát hành nội dung và thao tác purge.
-- Lọc token/cookie và dữ liệu cá nhân khỏi log CDN/origin; kiểm soát retention và quyền đọc log.
-- Xác định nghĩa vụ về lưu trữ dữ liệu, vùng phân phối và điều kiện kinh doanh nếu phục vụ người dùng đa khu vực hoặc tại Trung Quốc đại lục.
+- Least-privilege RAM roles/users with MFA for sensitive administrative operations.
+- Review workflows for changes to origins, cache rules, token-signing secrets, and TLS.
+- Store secrets in a proper secrets management service; never commit AccessKeys into Java code or build configs.
+- Audit trails for configuration changes, content releases, and purge actions.
+- Redact tokens/cookies and personal data from CDN/origin logs; enforce retention and log read permissions.
+- Identify data residency, delivery region, and business compliance obligations when serving multi-region users or users in Mainland China.
 
-## 9. Hiệu năng: đo điều gì và tại đâu?
+## 9. Performance: What to Measure and Where
 
-### 9.1. Các chỉ số quan trọng
+### 9.1. Key Metrics
 
-| Chỉ số | Ý nghĩa | Tại sao cần |
+| Metric | Meaning | Why It Matters |
 | --- | --- | --- |
-| **Request hit ratio** | Phần request được phục vụ từ cache trên tổng request có xét chính sách đo | Đánh giá hiệu quả cache theo số yêu cầu |
-| **Byte hit ratio** | Tỷ lệ byte phân phối từ cache so với tổng byte phục vụ theo định nghĩa đo | Phản ánh tải thực tế của nội dung lớn |
-| **Back-to-origin requests** | Số request CDN gửi tới origin | Liên quan CPU, IOPS, request fee và giới hạn origin |
-| **Back-to-origin bandwidth/traffic** | Lưu lượng giữa CDN và origin | Phát hiện hiệu quả cache và chi phí truyền dữ liệu |
-| **Edge traffic / bandwidth** | Dữ liệu phục vụ đến client và tốc độ đỉnh | Dự toán hóa đơn, capacity và burst |
-| **TTFB (Time To First Byte)** | Thời gian đến byte phản hồi đầu tiên | Hỗ trợ tách độ trễ mạng và xử lý ban đầu |
-| **p50/p95/p99 latency** | Phân vị thời gian request | Bắt vấn đề đuôi chậm, không chỉ trung bình |
-| **4xx/5xx error rate** | Tỷ lệ response lỗi | Phân biệt lỗi cấu hình, quyền và origin |
-| **Cache freshness** | Nội dung có đúng phiên bản kỳ vọng? | Tránh hiển thị file cũ dù latency thấp |
-| **Origin availability** | Origin có còn phục vụ khi cache miss? | Hệ thống vẫn cần nguồn khi cache không có bản |
-| **Cost per GB / request** | Chi phí trên lượng phân phối | Đánh giá thay đổi cache và lưu lượng |
+| **Request hit ratio** | Share of requests served from cache out of measured requests per policy | Evaluates cache effectiveness by request count |
+| **Byte hit ratio** | Share of bytes delivered from cache out of total served bytes per measurement definition | Reflects actual offload for large files |
+| **Back-to-origin requests** | Number of requests the CDN sends to the origin | Relates to CPU, IOPS, request fees, and origin limits |
+| **Back-to-origin bandwidth/traffic** | Traffic between the CDN and the origin | Reveals cache efficiency and data transfer costs |
+| **Edge traffic / bandwidth** | Data served to clients and peak throughput | Forecasts billing, capacity, and bursts |
+| **TTFB (Time To First Byte)** | Time until the first response byte arrives | Helps separate network latency from initial processing |
+| **p50/p95/p99 latency** | Request duration percentiles | Catches tail latency issues, not just averages |
+| **4xx/5xx error rate** | Error response ratio | Distinguishes configuration, permission, and origin errors |
+| **Cache freshness** | Is content matching the expected version? | Prevents serving stale files despite low latency |
+| **Origin availability** | Can the origin still serve on cache misses? | Systems still depend on the source when cache lacks a copy |
+| **Cost per GB / request** | Cost per delivered volume | Evaluates caching and traffic changes |
 
-### 9.2. Công thức tính hit ratio
+### 9.2. Hit Ratio Formulas
 
 ~~~text
 Request hit ratio (%) =
-  số request phục vụ từ cache / tổng request được phân loại trong mẫu × 100
+  requests served from cache / total classified requests in sample × 100
 
-Ví dụ giả định:
-  1.000.000 GET requests
-  900.000 HIT
-  100.000 MISS / không HIT
+Hypothetical example:
+  1,000,000 GET requests
+  900,000 HIT
+  100,000 MISS / non-HIT
   -> Request hit ratio = 90%
 ~~~
 
-Với nội dung kích thước trung bình **0,2 MB thập phân/response** và cùng kích thước giữa hit/miss, tổng phân phối xấp xỉ **200 GB**. Nếu mọi miss tải về toàn bộ response, origin có thể phải cung cấp khoảng **20 GB**. Đây là phép tính **đơn giản hóa**: response có kích thước khác nhau, 304, Range, nén, nhiều tầng cache, request không cache và cách đo của CDN có thể thay đổi kết quả.
+With an average content size of **0.2 decimal MB/response** and identical sizes for hits and misses, total delivery is roughly **200 GB**. If every miss fetches the full response, the origin may need to supply around **20 GB**. This is a **simplified** calculation: differing response sizes, 304s, Range requests, compression, multi-tier caching, uncacheable requests, and CDN measurement definitions can all alter the numbers.
 
-Một website có **request hit ratio cao** nhưng **byte hit ratio thấp** nếu những request bị miss chủ yếu là video/file lớn. Cần quan sát cả hai chỉ số.
+A site can have a **high request hit ratio** but a **low byte hit ratio** if most misses are large videos/files. Monitor both metrics.
 
-### 9.3. TTFB và thời gian tải
+### 9.3. TTFB and Load Time
 
-Tốc độ trải nghiệm thực gồm:
+Actual experienced speed comprises:
 
 ~~~text
 T_total ≈ T_DNS + T_TCP/TLS + T_request + T_first_byte
           + T_download + T_render_or_processing
 ~~~
 
-Các thành phần có thể chồng lấn tùy công cụ đo; không cộng các mốc thời gian tích lũy của `curl` hoặc trình duyệt nếu chúng không phải khoảng độc lập.
+Components may overlap depending on the measurement tool; do not add cumulative timestamps from `curl` or a browser as if they were independent intervals.
 
-CDN giảm độ trễ hữu ích nhất khi **origin ở xa, nội dung được tái sử dụng và cache hit**. Với file nhỏ nhưng API gọi nhiều lần đồng bộ, tối ưu ứng dụng và dữ liệu có thể quan trọng hơn việc chỉ bật CDN.
+A CDN reduces latency most effectively when **the origin is distant, content is reused, and requests hit the cache**. For small files or chatty synchronous API calls, optimizing the application and data layer may matter more than simply enabling a CDN.
 
-### 9.4. Tối ưu theo loại nội dung
+### 9.4. Optimization by Content Type
 
-**Ảnh:** định dạng phù hợp như WebP/AVIF khi client hỗ trợ, kích thước phù hợp màn hình, tối ưu chất lượng, tránh tạo số biến thể không kiểm soát làm phân mảnh cache.
+**Images:** use suitable formats like WebP/AVIF when supported by clients, size appropriately for screens, tune quality, and avoid creating uncontrolled variant explosions that fragment cache.
 
-**JavaScript/CSS:** minify/bundle hợp lý, asset immutable với hash, nén Brotli/Gzip khi được hỗ trợ, kiểm tra Content-Encoding và Content-Type.
+**JavaScript/CSS:** minify/bundle sensibly, serve immutable hashed assets, enable Brotli/Gzip compression where supported, and verify Content-Encoding and Content-Type.
 
-**Tài liệu PDF:** cân nhắc kích thước file, Range requests, watermark/bảo vệ quyền và khả năng tải tiếp. Không cache tài liệu riêng tư nếu chưa thiết kế chính sách truy cập đúng.
+**PDF documents:** consider file size, Range requests, watermarking/rights protection, and resumable downloads. Do not cache private documents without a proper access policy design.
 
-**Video:** đánh giá streaming phân đoạn HLS/DASH, CDN support, auth/DRM nếu cần, Range requests, bitrate và lưu lượng cao. Không giả định CDN thường tự động mã hóa/chuyển mã video; đó là pipeline xử lý nội dung riêng hoặc tính năng được hỗ trợ theo sản phẩm.
+**Video:** evaluate segmented streaming (HLS/DASH), CDN support, auth/DRM if needed, Range requests, bitrates, and high traffic volume. Do not assume a basic CDN automatically transcodes video; that requires a separate media-processing pipeline or product-specific feature.
 
-**HTML/API:** cân nhắc TTL ngắn, cache có điều kiện hoặc bypass; kiểm thử ngữ nghĩa Authorization/Cookie và thông tin theo người dùng.
+**HTML/APIs:** consider short TTLs, conditional caching, or bypass; thoroughly test Authorization/Cookie semantics and per-user data handling.
 
-## 10. Đo và kiểm thử trong môi trường thực hành
+## 10. Measuring and Testing in a Lab Environment
 
-### 10.1. Kiểm tra DNS và HTTPS
+### 10.1. Testing DNS and HTTPS
 
-Sau khi cấu hình domain CDN và đợi DNS cập nhật:
+After configuring the CDN domain and waiting for DNS propagation:
 
 ~~~bash
-# Ví dụ, thay bằng accelerated domain do bạn quản lý.
+# Example; replace with an accelerated domain you manage.
 nslookup static.example.com
 
-# Kiểm tra các response header.
+# Inspect response headers.
 curl --head --silent --show-error --location \
   https://static.example.com/assets/logo-v3.webp
 
-# Kiểm tra status, TCP/TLS, TTFB và tổng thời gian.
+# Check status, TCP/TLS, TTFB, and total time.
 curl --silent --show-error --output /dev/null \
   --write-out 'status=%{http_code} tcp=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s\n' \
   https://static.example.com/assets/logo-v3.webp
 ~~~
 
-Tên **static.example.com** và URL chỉ là ví dụ. Các mốc `time_connect`, `time_appconnect`, `time_starttransfer`, `time_total` của curl là mốc tích lũy từ khi bắt đầu request; không được cộng chúng như các độ trễ độc lập.
+The domain **static.example.com** and URL are examples only. Curl's `time_connect`, `time_appconnect`, `time_starttransfer`, and `time_total` are cumulative timestamps from request start; do not sum them as independent latencies.
 
-### 10.2. So sánh cache miss và hit
+### 10.2. Comparing Cache Miss and Hit
 
-Trong môi trường thử nghiệm có quyền kiểm soát:
+In a controlled test environment:
 
-1. Upload một asset mới với tên chưa dùng, ví dụ `/assets/bench-2026-11.webp`.
-2. Đảm bảo cache rule cho URL này cho phép lưu bản sao.
-3. Gửi một request đầu tiên từ client kiểm thử; ghi response status, bytes, TTFB, các header cache nếu có.
-4. Gửi nhiều request tiếp theo từ **cùng mạng và khoảng thời gian ngắn**; ghi số liệu.
-5. So sánh với log/metric CDN để xác định request nào HIT/MISS.
-6. Đối chiếu origin access log/OSS request nếu được bật để xem request back-to-origin.
-7. Lặp lại từ khu vực khác nếu có môi trường đo tương đương; không mặc định hai client được điều phối đến cùng cache node.
+1. Upload a new asset with an unused name, e.g., `/assets/bench-2026-11.webp`.
+2. Ensure the cache rule for this URL allows storing a copy.
+3. Send a first request from a test client; record response status, bytes, TTFB, and cache headers if present.
+4. Send multiple follow-up requests from **the same network within a short interval**; record metrics.
+5. Compare against CDN logs/metrics to identify which requests were HIT/MISS.
+6. Cross-check origin access logs / OSS request metrics if enabled to observe back-to-origin requests.
+7. Repeat from another region if an equivalent test environment exists; do not assume two clients are routed to the same cache node.
 
-**Lưu ý:** Header như `Age`, `Via`, `X-Cache` hoặc biến thể do nhà cung cấp định nghĩa có thể xuất hiện nhưng không phải tiêu chuẩn bắt buộc ở mọi sản phẩm và cấu hình. Không suy luận “không có X-Cache = CDN không hoạt động” nếu chưa xem log/metric chính thức.
+**Note:** Headers such as `Age`, `Via`, `X-Cache`, or provider-specific variants may appear, but they are not mandatory standards across all products and configurations. Do not conclude "no X-Cache = CDN is not working" without checking official logs/metrics.
 
-### 10.3. Kiểm tra tính đúng sau cập nhật
+### 10.3. Verifying Correctness After Updates
 
-Một bài kiểm tra versioning:
+A versioning test:
 
 ~~~text
-A. Upload /assets/app.v1.js, cho phép cache phù hợp.
-B. Tải URL v1 qua CDN; lưu checksum/version.
+A. Upload /assets/app.v1.js, allowing appropriate caching.
+B. Fetch v1 URL via CDN; record checksum/version.
 C. Upload /assets/app.v2.js.
-D. Cập nhật index.html dùng URL v2.
-E. Tải lại index.html và kiểm tra tham chiếu v2.
-F. Tải v2, so checksum mới.
-G. Tải v1: nếu được giữ lại, vẫn hoạt động cho client cũ.
-H. Sau rollback, index.html trỏ lại v1 và không xảy ra 404.
+D. Update index.html to reference v2 URL.
+E. Re-fetch index.html and verify v2 reference.
+F. Fetch v2, verify new checksum.
+G. Fetch v1: if retained, it still works for older clients.
+H. After rollback, index.html points back to v1 with no 404s.
 ~~~
 
-Nếu dùng cùng URL bị ghi đè, thêm phép thử purge và quan sát thời gian cache có hiệu lực. Chỉ kiểm tra một lần từ một client chưa chứng minh tất cả edge node đã cập nhật.
+If overwriting the same URL, add a purge test and observe how long the cache update takes to take effect. Testing once from a single client does not prove all edge nodes have updated.
 
-### 10.4. Ma trận kiểm thử
+### 10.4. Test Matrix
 
-| Kiểm thử | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected Result |
 | --- | --- | --- |
-| DNS | Tra accelerated domain | Đi qua target CDN theo cấu hình |
-| HTTPS | Truy cập từ trình duyệt và curl | Chứng chỉ hợp lệ, không mixed content |
-| Cache hit | Lặp GET asset công cộng | Hit ratio tăng sau warm-up theo quy tắc |
-| Origin miss | GET URL mới | CDN lấy được file từ origin hợp lệ |
-| File not found | GET key không tồn tại | Response lỗi đúng; không cache lỗi quá lâu ngoài chính sách |
-| Private OSS | Truy cập trực tiếp origin không được cấp quyền | Bị từ chối; CDN vẫn phục vụ theo cơ chế xác thực origin |
-| Auth nội dung | URL token hợp lệ / quá hạn / sai chữ ký | Chỉ quyền hợp lệ mới được phép |
-| User-specific API | Hai người dùng truy cập API riêng | Không nhận dữ liệu của nhau qua cache |
-| Cache release | Đổi URL asset và HTML | Phiên bản mới đúng; rollback không 404 |
-| Origin unavailable | Chặn origin trong môi trường test | Quan sát cache hit/miss, timeout và hành vi lỗi có kiểm soát |
-| Regional testing | Đo ở nhiều mạng/vị trí | Biết sự khác biệt routing và tải nội dung |
-| Billing | Tổng hợp traffic edge và back-to-origin | Có số liệu cho dự toán/alert |
+| DNS | Look up accelerated domain | Resolves through configured CDN target |
+| HTTPS | Access via browser and curl | Valid certificate, no mixed content |
+| Cache hit | Repeat GET for public asset | Hit ratio rises after warm-up per rules |
+| Origin miss | GET new URL | CDN retrieves file from valid origin |
+| File not found | GET non-existent key | Proper error response; errors not cached longer than policy |
+| Private OSS | Direct origin access without permission | Denied; CDN still serves via origin auth mechanism |
+| Content auth | Valid / expired / tampered token URL | Only valid authorization is permitted |
+| User-specific API | Two users access private API | Never receive each other's data via cache |
+| Cache release | Update asset URL and HTML | Correct new version; rollback produces no 404 |
+| Origin unavailable | Block origin in test environment | Observe cache hit/miss, timeouts, and controlled error handling |
+| Regional testing | Measure from multiple networks/locations | Understand routing and content load differences |
+| Billing | Aggregate edge and back-to-origin traffic | Data available for budgeting/alerts |
 
-Không thử xóa, làm nghẽn hoặc chặn origin production nếu không có môi trường và quy trình phù hợp. Khi thử cache theo người dùng, dùng **tài khoản kiểm thử** và dữ liệu giả.
+Do not intentionally delete, throttle, or block a production origin without a proper environment and procedure. When testing per-user caching, use **test accounts** and dummy data.
 
-## 11. Quan sát và xử lý sự cố CDN
+## 11. Observing and Troubleshooting CDN
 
-### 11.1. Theo dõi cả CDN lẫn origin
+### 11.1. Monitor Both CDN and Origin
 
-CDN chỉ là một phần của đường request. Hệ thống giám sát nên có ba góc nhìn:
+The CDN is only part of the request path. Monitoring should cover three perspectives:
 
-1. **Client-side:** Real User Monitoring hoặc phép đo trình duyệt; DNS, TLS, TTFB, lỗi mạng, thời gian tải ảnh/JS/video.
-2. **CDN-side:** request, hit/miss, byte hit ratio, 4xx/5xx, băng thông/traffic, origin fetch, trạng thái domain và certificate.
-3. **Origin-side:** OSS request/traffic hoặc ECS/ACK/ALB health, CPU, memory, RPS, error rate, latency, logs và database nếu có.
+1. **Client-side:** Real User Monitoring or browser measurements; DNS, TLS, TTFB, network errors, image/JS/video load times.
+2. **CDN-side:** requests, hit/miss, byte hit ratio, 4xx/5xx, bandwidth/traffic, origin fetch, domain status, and certificates.
+3. **Origin-side:** OSS requests/traffic or ECS/ACK/ALB health, CPU, memory, RPS, error rate, latency, logs, and databases if applicable.
 
-Trên Alibaba Cloud, có thể kết hợp khả năng thống kê của CDN, **CloudMonitor**, log dịch vụ và công cụ phân tích phù hợp. Tên metric, phạm vi export log, cách tích hợp Simple Log Service và biểu đồ có thể khác nhau theo sản phẩm/gói. Cần xác nhận tại tài khoản thực tế.
+On Alibaba Cloud, combine CDN statistics, **CloudMonitor**, service logs, and appropriate analytics tools. Metric names, log export scope, Simple Log Service integration, and charts vary by product/plan. Verify in the actual account.
 
-### 11.2. Triệu chứng và hướng điều tra
+### 11.2. Symptoms and Investigation Paths
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Domain không đi qua CDN | CNAME thiếu/sai, DNS chưa cập nhật | Kiểm tra target được console cung cấp, DNS authoritative và resolver |
-| SSL báo lỗi | Certificate thiếu/hết hạn, hostname mismatch | Sửa cert ở CDN; kiểm tra TLS tới origin |
-| Request đầu tiên chậm, lần sau nhanh | Cache miss rồi hit | Đánh giá TTL, prefetch và origin latency |
-| Luôn MISS với asset tĩnh | Cache rule không phù hợp, query key phân mảnh, response no-store, file quá lớn hoặc không hỗ trợ cache | Xem cấu hình, header, metric và log |
-| Tải bản cũ sau release | TTL dài, browser cache, chưa đổi URL/purge | Kiểm tra cache key, hash/manifest, invalidation |
-| Một nhóm client nhận ảnh sai phiên bản | Cache key bỏ tham số có ý nghĩa hoặc biến thể header | Sửa key và purge những entry bị ảnh hưởng |
-| CDN trả 403 | Origin private không cấu hình origin access; token/whitelist/WAF chặn | Xác định lỗi ở edge hay origin, kiểm tra auth & audit |
-| CDN trả 404 dù OSS có file | Sai object key, origin Host, URI rewrite, case-sensitive path | So path tới origin và quyền object |
-| 502/503/504 tăng | Origin quá tải, timeout, TLS back-to-origin, LB/backend lỗi | Kiểm tra back-to-origin latency, health và log |
-| Origin load tăng đột ngột | Purge toàn domain, TTL quá ngắn, cache fragmentation, DDoS, hot object mới | So sánh hit ratio, cache rule, traffic và hành vi purge |
-| Chi phí CDN tăng | Lưu lượng edge tăng, nhiều response lớn, băng thông đỉnh, dịch vụ phụ trợ | Xem billing, region, CDN traffic và origin egress |
-| API riêng bị cache | Cấu hình cache quá rộng hoặc sai phân vùng | Ngừng cache, thu hồi nếu cần, xử lý dữ liệu rò rỉ theo quy trình |
+| Domain bypasses CDN | Missing/wrong CNAME, DNS not propagated | Check console-provided target, authoritative DNS, and resolvers |
+| SSL errors | Missing/expired certificate, hostname mismatch | Fix cert on CDN; check TLS to origin |
+| First request slow, next fast | Cache miss followed by hit | Evaluate TTL, prefetch, and origin latency |
+| Always MISS for static assets | Wrong cache rule, fragmented query keys, `no-store` response, file too large or ineligible | Check configuration, headers, metrics, and logs |
+| Stale version after release | Long TTL, browser cache, URL unchanged/unpurged | Check cache key, hash/manifest, invalidation |
+| Subset of clients get wrong image version | Cache key ignores meaningful parameter or header variant | Fix key and purge affected entries |
+| CDN returns 403 | Private origin lacks origin access config; blocked by token/whitelist/WAF | Determine edge vs. origin error; check auth & audit |
+| CDN returns 404 though OSS has file | Wrong object key, origin Host, URI rewrite, case-sensitive path | Compare origin path and object permissions |
+| Spike in 502/503/504 | Overloaded origin, timeouts, back-to-origin TLS, LB/backend failure | Check back-to-origin latency, health, and logs |
+| Sudden origin load spike | Full-domain purge, overly short TTL, cache fragmentation, DDoS, new hot object | Compare hit ratio, cache rules, traffic, and purge history |
+| CDN costs rising | Higher edge traffic, large responses, peak bandwidth, add-on services | Review billing, regions, CDN traffic, and origin egress |
+| Private API gets cached | Overly broad cache rule or misconfigured partitioning | Stop caching immediately, revoke/purge if needed, follow data leak incident process |
 
-### 11.3. Xử lý từ cấu hình đến ứng dụng
+### 11.3. Troubleshooting from Configuration to Application
 
-Một quy trình gỡ lỗi hợp lý:
+A sound debugging workflow:
 
-1. **Xác định URL, phương thức, hostname, client region, thời điểm và response status**; không ghi token vào ticket.
-2. **Kiểm tra DNS và TLS** của accelerated domain.
-3. **Kiểm tra cache policy**: key, TTL, kiểu nội dung, HTTP status có thể cache, query/header/cookie.
-4. **Phân biệt lỗi do edge và lỗi do origin** qua thông tin request, CDN logs, origin logs và thử origin trực tiếp bằng đường được phép.
-5. **Kiểm tra truy cập origin**, Host/SNI, path rewrite, certificate, RAM/bucket policy.
-6. **Kiểm tra lưu lượng và khả năng chịu tải origin** khi có hàng loạt miss.
-7. **Áp dụng thay đổi có phạm vi nhỏ nhất**, theo dõi hit ratio, lỗi, latency và chi phí trước/sau.
-8. **Ghi lại kết quả**, cập nhật cấu hình hạ tầng bằng quy trình được kiểm soát để tránh tái phát.
+1. **Identify URL, method, hostname, client region, timestamp, and response status**; never paste tokens into tickets.
+2. **Check DNS and TLS** for the accelerated domain.
+3. **Check cache policy:** key, TTL, content type, cacheable HTTP statuses, query/headers/cookies.
+4. **Separate edge errors from origin errors** using request details, CDN logs, origin logs, and permitted direct origin tests.
+5. **Verify origin access**, Host/SNI, path rewrite, certificates, and RAM/bucket policies.
+6. **Check origin traffic and capacity** under bursts of misses.
+7. **Apply the smallest-scoped fix**, monitoring hit ratio, errors, latency, and cost before/after.
+8. **Document findings** and update infrastructure configs through controlled workflows to prevent recurrence.
 
-Không mở public bucket hoặc tắt authentication như “cách thử nhanh” trên tài nguyên thật. Nếu cần cô lập lỗi 403, dùng bucket/object thử nghiệm hoặc danh tính được cấp quyền có chủ đích.
+Never make a bucket public or disable authentication as a "quick test" on real resources. To isolate a 403 error, use a test bucket/object or an explicitly scoped identity.
 
-## 12. Khả dụng, giới hạn và dự toán chi phí
+## 12. Availability, Limits, and Cost Estimation
 
-### 12.1. CDN không thay thế kiến trúc HA của origin
+### 12.1. CDN Does Not Replace Origin HA Architecture
 
-Một hệ thống có nhiều edge node vẫn có thể lỗi nếu:
+A system with many edge nodes can still fail if:
 
-- Tệp cần thiết không tồn tại tại origin.
-- Origin bị lỗi khi nội dung cache miss hoặc hết hạn.
-- Load balancer nhận route sai, backend Spring Boot không khỏe hoặc database gián đoạn.
-- DNS/certificate sai khiến client không kết nối được dù cache đang chứa nội dung.
-- Policy hoặc token signing sai chặn toàn bộ truy cập.
-- Purge quy mô lớn khiến origin bị tải đột biến.
+- The required file does not exist at the origin.
+- The origin fails when content misses cache or expires.
+- The load balancer routes incorrectly, Spring Boot backends are unhealthy, or the database is disrupted.
+- Misconfigured DNS/certificates prevent clients from connecting even while the cache holds content.
+- Broken policies or token signing block all access.
+- A broad purge overwhelms the origin with sudden load.
 
-Nếu dịch vụ yêu cầu khả dụng cao, cần kết hợp **origin HA**, monitoring, sao lưu/khôi phục OSS/dữ liệu, rollback release và khả năng chuyển origin theo sản phẩm hỗ trợ. Không suy luận từ việc “CDN có nhiều POP” rằng toàn bộ ứng dụng đạt RTO/RPO mong muốn.
+If a service requires high availability, combine **origin HA**, monitoring, OSS/data backup and recovery, release rollbacks, and product-supported origin failover. Never infer from "CDN has many POPs" that the entire application meets target RTO/RPO.
 
-### 12.2. Những khoản chi phí cần xem
+### 12.2. Cost Components to Review
 
-Tùy sản phẩm, khu vực phục vụ, phương thức tính phí và cấu hình, chi phí có thể gồm:
+Depending on product, serving region, billing method, and configuration, costs may include:
 
-| Nguồn chi phí | Ví dụ |
+| Cost Source | Examples |
 | --- | --- |
-| Dữ liệu CDN phân phối tới client | GB traffic được tính phí theo khu vực hoặc cách tính hiện hành |
-| Băng thông CDN | Nếu dùng phương án billing dựa trên peak/commit theo gói |
-| HTTPS và request hoặc tính năng bổ sung | Kiểm tra biểu phí từng sản phẩm/gói |
-| Lưu lượng CDN tải từ origin | Request/GB back-to-origin, egress của OSS/ECS hoặc dịch vụ nguồn nếu áp dụng |
-| OSS | Lưu trữ, request, data transfer và tùy chọn theo cấu hình |
+| CDN data delivered to clients | GB traffic billed by region or active pricing plan |
+| CDN bandwidth | When using peak/commit bandwidth billing |
+| HTTPS, requests, or add-on features | Check pricing schedules per product/plan |
+| CDN back-to-origin traffic | Back-to-origin requests/GB, OSS/ECS egress, or source service fees if applicable |
+| OSS | Storage, requests, data transfer, and configuration options |
 | Origin compute/load balancer | ECS/ACK, ALB/NLB, DB, observability |
-| Bảo mật | WAF, anti-DDoS, token/auth hoặc sản phẩm liên quan nếu tính phí riêng |
-| Log, lưu trữ và phân tích | Export log, retention, Simple Log Service/CloudMonitor theo dịch vụ |
-| Vận hành và thay đổi | Release, purge/preheat, xử lý sự cố, quản trị certificate |
+| Security | WAF, anti-DDoS, token/auth, or related products if billed separately |
+| Logs, storage, and analytics | Log export, retention, Simple Log Service/CloudMonitor per service |
+| Operations and changes | Releases, purge/preheat, incident response, certificate management |
 
-**CDN có thể giảm tải và phí origin**, nhưng không mặc định tổng chi phí thấp hơn phục vụ trực tiếp. Phí CDN đến người dùng có thể tăng theo lượng truy cập; giá còn phụ thuộc khu vực địa lý, sản phẩm và phương thức billing. Cần dự toán toàn bộ luồng.
+**A CDN can reduce origin load and fees**, but it does not automatically make total cost lower than direct serving. Client-facing CDN delivery fees scale with traffic; pricing also depends on geography, product, and billing mode. Estimate the entire end-to-end flow.
 
-### 12.3. Ví dụ ngân sách đơn giản
+### 12.3. Simple Budget Example
 
-Giả sử ứng dụng phân phối nội dung tĩnh **300 GB/tháng** đến client, với request hit ratio tương đối cao. Phần tải ngược về origin là **25 GB/tháng** theo metric thực tế.
+Suppose an application delivers **300 GB/month** of static content to clients with a relatively high request hit ratio. Back-to-origin transfer is **25 GB/month** according to observed metrics.
 
 ~~~text
-Cost_month (khung phân tích)
-  = CDN delivery charges (300 GB / peak bandwidth / gói đã chọn)
-  + origin request and origin transfer charges (25 GB, số request)
+Cost_month (analytical framework)
+  = CDN delivery charges (300 GB / peak bandwidth / selected plan)
+  + origin request and origin transfer charges (25 GB, request count)
   + OSS storage/request or ECS/ALB expenses
-  + HTTPS/security/logging/add-on charges (nếu có)
+  + HTTPS/security/logging/add-on charges (if applicable)
 ~~~
 
-Không điền đơn giá giả khi chưa biết sản phẩm, region, gói và thời điểm sử dụng. Nếu nội dung video làm phân phối tăng lên vài TB/tháng, cần đo riêng **byte hit ratio**, khu vực người xem, thói quen streaming và thời điểm peak.
+Do not plug in fabricated unit prices without knowing the exact product, region, plan, and usage period. If video delivery grows to several TB/month, measure **byte hit ratio**, viewer regions, streaming behavior, and peak concurrency separately.
 
-### 12.4. Bảo vệ chi phí và ngân sách
+### 12.4. Cost and Budget Guardrails
 
-- Gắn nhãn tài nguyên và phân biệt hostname môi trường test/prod.
-- Quan sát lưu lượng edge và origin, đặc biệt sau khi thay cache policy hoặc purge.
-- Đặt cảnh báo ngân sách theo phương thức billing thực tế.
-- Chống request lạm dụng bằng cơ chế security được hỗ trợ; tránh public link không kiểm soát tới tệp rất lớn.
-- Dùng versioning và cache hợp lý để tránh tải lại object không đổi.
-- Rà soát log retention; giữ đủ dữ liệu điều tra và tuân thủ, không kéo dài vô hạn.
-- Có quy trình tắt domain CDN, DNS và credential không còn sử dụng khi dự án kết thúc.
+- Tag resources and separate test/prod hostnames.
+- Monitor edge and origin traffic, especially after cache policy changes or purges.
+- Configure budget alerts aligned with your actual billing model.
+- Prevent abusive requests with supported security controls; avoid uncontrolled public links to very large files.
+- Use versioning and sensible caching to avoid re-fetching unchanged objects.
+- Review log retention; keep enough for investigation and compliance without indefinite retention.
+- Maintain a decommissioning procedure to disable unused CDN domains, DNS records, and credentials when projects end.
 
-## 13. Bài thực hành tổng hợp: Spring Boot + OSS + Alibaba Cloud CDN
+## 13. Comprehensive Lab: Spring Boot + OSS + Alibaba Cloud CDN
 
-### 13.1. Đề bài
+### 13.1. Problem Statement
 
-Nhóm phát triển một nền tảng học trực tuyến có:
+A team is building an online learning platform with:
 
-- **API Spring Boot** chạy trên ECS/ACK, quản lý khóa học và quyền học viên.
-- **OSS** lưu hình ảnh bìa, CSS/JavaScript và tệp tài liệu.
-- Học viên truy cập từ nhiều khu vực, cần thời gian tải tài nguyên nhanh.
-- Nội dung công khai có thể cache; tệp dành cho người mua khóa học cần kiểm tra quyền.
-- Đội vận hành muốn giảm request về origin, có khả năng rollback và theo dõi chi phí.
+- **Spring Boot APIs** on ECS/ACK managing courses and student entitlements.
+- **OSS** storing cover images, CSS/JavaScript, and document files.
+- Learners accessing from multiple regions, requiring fast resource loading.
+- Public content that can be cached; files for enrolled learners requiring authorization checks.
+- An operations team wanting to reduce origin requests, support rollbacks, and track costs.
 
-Thiết kế nên tách **nội dung công cộng** khỏi **API nghiệp vụ và tài liệu riêng tư**.
+The design should separate **public content** from **business APIs and private documents**.
 
-### 13.2. Sơ đồ kiến trúc đề xuất
+### 13.2. Proposed Architecture Diagram
 
 ~~~mermaid
 flowchart TB
-    USER["Web / Mobile học viên"] --> DNS["DNS"]
+    USER["Learner Web / Mobile"] --> DNS["DNS"]
     DNS --> STATIC["static.example.com"]
     DNS --> API["api.example.com"]
     STATIC --> CDN["Alibaba Cloud CDN"]
-    CDN --> OSS["OSS: public assets<br/>bucket origin được bảo vệ"]
+    CDN --> OSS["OSS: public assets<br/>protected origin bucket"]
     API --> LB["ALB / API entry"]
-    subgraph VPC["VPC Alibaba Cloud"]
+    subgraph VPC["Alibaba Cloud VPC"]
       LB --> SB1["Spring Boot service A"]
       LB --> SB2["Spring Boot service B"]
-      SB1 --> DB[("RDS / dữ liệu khóa học")]
+      SB1 --> DB[("RDS / course data")]
       SB2 --> DB
     end
-    SB1 -->|"Quản lý upload/metadata qua quyền phù hợp"| OSS
-    SB2 -->|"Kiểm tra quyền học viên"| DB
+    SB1 -->|"Manage uploads/metadata with proper permissions"| OSS
+    SB2 -->|"Verify student entitlement"| DB
     AUDIT["Monitoring / Logs / Billing"] -.-> CDN
     AUDIT -.-> LB
 ~~~
 
-*Để phân phối **tài liệu riêng tư**, cần một đường riêng: backend xác thực học viên rồi cấp cách truy cập có hạn phù hợp với cơ chế URL authentication/CDN và quyền OSS. Sơ đồ tĩnh ở trên mô tả chủ yếu nội dung công khai.*
+*Delivering **private documents** requires a separate path: the backend authenticates the learner and issues time-limited access compatible with URL authentication/CDN and OSS permissions. The static diagram above mainly illustrates public content.*
 
-### 13.3. Kế hoạch triển khai
+### 13.3. Implementation Plan
 
-**Bước 1 — Thiết kế namespace nội dung.** Chọn:
+**Step 1 — Design the content namespace.** Choose:
 
 ~~~text
 /assets/app.<build-hash>.js
@@ -768,32 +768,32 @@ flowchart TB
 /api/v1/me
 ~~~
 
-Đây là ví dụ để phân loại; không tự động công khai các tệp dưới `private/`. Nên giữ private và public ở bucket/domain khác khi cần giảm nguy cơ sai cấu hình.
+These are classification examples; do not automatically expose files under `private/`. Keep private and public content in separate buckets/domains when needed to minimize misconfiguration risk.
 
-**Bước 2 — Tạo OSS bucket phù hợp.** Quản lý quyền RAM cho pipeline upload và workload backend. Nếu dùng bucket private làm CDN origin, cấu hình cơ chế truy cập origin được sản phẩm hỗ trợ rồi chứng minh chỉ CDN/đường được cho phép mới có thể lấy nội dung.
+**Step 2 — Create appropriate OSS buckets.** Manage RAM permissions for upload pipelines and backend workloads. If using a private bucket as a CDN origin, configure the product-supported origin access mechanism and verify that only the CDN/authorized path can retrieve content.
 
-**Bước 3 — Upload asset có hash.** Dùng pipeline CI/CD hoặc cơ chế upload được quản lý; ghi Cache-Control, Content-Type và metadata phù hợp vào object. Kiểm tra các trường trên qua đường origin được phép.
+**Step 3 — Upload hashed assets.** Use a CI/CD pipeline or managed upload workflow; set appropriate Cache-Control, Content-Type, and metadata on objects. Verify these fields over an authorized origin path.
 
-**Bước 4 — Tạo accelerated domain.** Cấu hình `static.example.com` trên Alibaba Cloud CDN, trỏ origin đến OSS theo phương thức hỗ trợ, cấu hình HTTPS, origin access và cache policy.
+**Step 4 — Create the accelerated domain.** Configure `static.example.com` on Alibaba Cloud CDN, point the origin to OSS using the supported method, and configure HTTPS, origin access, and cache policies.
 
-**Bước 5 — Cập nhật DNS.** Tạo CNAME của `static.example.com` đến target do CDN thực tế cung cấp. Xác minh domain/certificate, chờ DNS cập nhật.
+**Step 5 — Update DNS.** Create a CNAME from `static.example.com` to the actual target provided by the CDN. Verify domain/certificates and wait for DNS propagation.
 
-**Bước 6 — Cấu hình cache rule.** TTL dài cho asset có hash, TTL phù hợp cho ảnh có phiên bản, TTL ngắn cho HTML/manifest, bypass cache nội dung đăng nhập và response cá nhân. Kiểm tra cách query string và Vary ảnh hưởng cache key.
+**Step 6 — Configure cache rules.** Long TTL for hashed assets, appropriate TTL for versioned images, short TTL for HTML/manifests, and cache bypass for authenticated content and personal responses. Check how query strings and `Vary` affect the cache key.
 
-**Bước 7 — Bảo vệ tài nguyên riêng tư.** Spring Boot xác thực người học, kiểm tra quyền khóa học, cấp URL/token thời hạn ngắn qua cơ chế tương thích; đảm bảo hết hạn và không chia sẻ chéo. Kiểm thử quyền cả khi **cache HIT**.
+**Step 7 — Protect private resources.** Spring Boot authenticates the learner, verifies course entitlement, and issues short-lived URLs/tokens via a compatible mechanism; enforce expiry and prevent cross-user sharing. Test authorization even on **cache HIT**.
 
-**Bước 8 — Kiểm thử hiệu năng/độ đúng.** So sánh lượt đầu và lượt sau, kiểm tra header/metric hit ratio, tốc độ tải, 403/404/5xx, origin request, vùng người dùng và chi phí.
+**Step 8 — Test performance and correctness.** Compare first vs. subsequent requests, check hit ratio headers/metrics, load times, 403/404/5xx, origin requests, user regions, and costs.
 
-**Bước 9 — Kiểm thử phát hành.** Đưa asset build mới lên trước rồi mới cập nhật index/manifest; thử rollback và giữ asset cũ. Không purge toàn domain nếu chỉ thay một asset.
+**Step 9 — Test releases.** Upload new build assets first, then update index/manifest; test rollback while retaining old assets. Do not purge the whole domain when updating a single asset.
 
-**Bước 10 — Vận hành.** Thiết lập dashboard, cảnh báo, người chịu trách nhiệm sửa DNS/certificate/origin, quy trình xử lý sự cố và quyền chỉnh CDN configuration.
+**Step 10 — Operations.** Set up dashboards, alerts, owners for DNS/certificates/origins, incident runbooks, and permissions for modifying CDN configuration.
 
-### 13.4. Ví dụ cấu hình HTTP cache tại origin
+### 13.4. Example Origin HTTP Cache Configuration
 
-Nếu origin Spring Boot/NGINX phục vụ static file, có thể trả cache header theo từng tuyến. Ví dụ **NGINX minh họa**:
+If a Spring Boot/NGINX origin serves static files, it can return cache headers per route. Illustrative **NGINX example**:
 
 ~~~nginx
-# Chỉ là ví dụ cấu hình location trong server phù hợp.
+# Example location configuration within an appropriate server block.
 location /assets/ {
     add_header Cache-Control "public, max-age=31536000, immutable";
 }
@@ -807,90 +807,90 @@ location /api/ {
 }
 ~~~
 
-Cấu hình trên **không thay thế** quy tắc CDN, phân quyền API hoặc kiểm thử toàn bộ header. NGINX `add_header` có điều kiện kế thừa và áp dụng theo status code; phải rà soát cấu hình server thực tế. Với OSS origin, metadata/cache-control được đặt trên object theo cơ chế upload phù hợp.
+The configuration above **does not replace** CDN rules, API authorization, or full header testing. NGINX `add_header` has inheritance and status-code rules; review your actual server configuration. For OSS origins, metadata/cache-control is set on objects via the appropriate upload mechanism.
 
-### 13.5. Câu hỏi thiết kế cần trả lời bằng bằng chứng
+### 13.5. Design Questions to Answer with Evidence
 
-1. Có thể truy cập origin trực tiếp để vượt qua token/logic CDN không?
-2. Cùng một URL của hai học viên có thể tạo nội dung khác nhau không? Nếu có, CDN xử lý cache như thế nào?
-3. Sau release, HTML cũ có tiếp tục dùng được asset cũ không?
-4. Cache key có phân biệt phiên bản nội dung và không bị phân mảnh bởi tham số theo dõi không?
-5. Hệ thống theo dõi request hit ratio **và** byte hit ratio, back-to-origin và chi phí không?
-6. Khi origin lỗi, hành vi của HIT, MISS, request mới và URL riêng tư khác nhau thế nào?
-7. Ai có quyền đổi CNAME, origin, signing secret, purge và CDN domain?
-8. Chi phí và hành vi khi traffic gấp 10 lần trong một giờ được dự phòng như thế nào?
+1. Can anyone access the origin directly to bypass CDN tokens or logic?
+2. Can the same URL return different content for two learners? If so, how does the CDN handle caching?
+3. After a release, can old HTML continue using old assets?
+4. Does the cache key distinguish content versions without fragmenting on tracking parameters?
+5. Does the system track both request hit ratio **and** byte hit ratio, back-to-origin traffic, and costs?
+6. When the origin fails, how do HIT, MISS, new requests, and private URLs behave differently?
+7. Who has permission to change CNAMEs, origins, signing secrets, purges, and CDN domains?
+8. How are costs and capacity provisioned if traffic spikes 10x in a single hour?
 
-## 14. Những sai lầm phổ biến
+## 14. Common Misconceptions
 
-**“CDN là nơi lưu nội dung gốc.”** Sai trong mô hình origin pull: origin mới là nơi lưu/kiểm soát phiên bản nguồn; edge giữ bản sao theo chính sách.
+**"The CDN is the primary storage for original content."** False in an origin-pull model: the origin stores and controls the authoritative version; the edge holds copies per policy.
 
-**“Bật CDN là API Spring Boot tự nhanh.”** API động có thể không cache, hoặc bị chi phối bởi DB, authentication và chuỗi xử lý; phải đo trace và thiết kế riêng.
+**"Enabling a CDN automatically makes Spring Boot APIs fast."** Dynamic APIs may be uncacheable or bottlenecked by the DB, authentication, and processing chains; you must measure traces and design accordingly.
 
-**“Cache GET của mọi user đều an toàn.”** Sai. GET có thể trả dữ liệu phụ thuộc quyền/cookie. Cache chung có thể gây lộ dữ liệu.
+**"Caching GET requests for all users is safe."** False. GET requests can return permission- or cookie-dependent data. Shared caching can leak data.
 
-**“Cache-Control: no-cache nghĩa là không lưu gì.”** Sai theo HTTP: no-cache đòi hỏi tái xác thực trước khi tái sử dụng; **no-store** mới yêu cầu không lưu.
+**"`Cache-Control: no-cache` means store nothing."** False under HTTP semantics: `no-cache` requires revalidation before reuse; **`no-store`** forbids storing.
 
-**“Purge CDN thì browser cũng bỏ cache ngay.”** Sai. Browser có bộ nhớ cache và quy tắc riêng; versioned URL thường đáng tin cậy hơn khi phát hành asset bất biến.
+**"Purging the CDN immediately clears browser caches too."** False. Browsers maintain their own caches and rules; versioned URLs are generally more reliable when shipping immutable assets.
 
-**“Cấu hình CNAME xong thì origin đã được bảo vệ.”** Sai. Truy cập trực tiếp origin và quyền bucket/server là vấn đề riêng.
+**"Once CNAME is set, the origin is protected."** False. Direct origin access and bucket/server permissions are separate concerns.
 
-**“Cache hit ratio cao nghĩa là tiết kiệm băng thông theo đúng tỷ lệ.”** Sai nếu file lớn chủ yếu MISS hoặc có nhiều response lớn; cần theo dõi byte hit ratio.
+**"A high cache hit ratio means proportional bandwidth savings."** False if large files mostly miss or responses vary widely in size; track byte hit ratio.
 
-**“HTTPS tới CDN cũng đồng nghĩa HTTPS tới origin.”** Sai. Phải cấu hình và kiểm tra đoạn back-to-origin.
+**"HTTPS to the CDN automatically means HTTPS to the origin."** False. You must configure and verify the back-to-origin segment.
 
-**“CDN thay thế WAF và phân quyền.”** Sai. CDN là nền tảng phân phối/cache; bảo mật theo nhiều lớp vẫn bắt buộc.
+**"A CDN replaces WAF and authorization."** False. A CDN is a delivery/caching platform; layered security remains mandatory.
 
-**“Dùng cùng URL rồi ghi đè file không ảnh hưởng bản cache.”** Sai. User có thể nhận phiên bản cũ cho đến khi TTL/refresh; cần versioning hoặc chiến lược invalidation.
+**"Overwriting a file at the same URL won't affect cached copies."** False. Users may receive stale versions until TTL/refresh; versioning or invalidation is required.
 
-## 15. Checklist thiết kế và ôn tập
+## 15. Design and Review Checklist
 
-### 15.1. Checklist trước khi chạy production
+### 15.1. Pre-Production Checklist
 
-- [ ] Đã phân loại nội dung công khai, có quyền và dữ liệu cá nhân.
-- [ ] Chọn Alibaba Cloud CDN hoặc sản phẩm liên quan đúng với tĩnh/động, bảo mật và streaming.
-- [ ] Origin (OSS/ECS/ACK) và đường back-to-origin được kiểm tra ở cấp mạng, TLS, Host và ứng dụng.
-- [ ] Origin riêng tư không bị truy cập trái phép qua đường trực tiếp.
-- [ ] Accelerated domain, CNAME và certificate HTTPS hợp lệ.
-- [ ] Cache key xử lý path/query/headers và các biến thể nội dung đúng mục tiêu.
-- [ ] TTL, Cache-Control, response status caching và browser cache được xem xét riêng.
-- [ ] Asset có hash; HTML/manifest có quy trình cập nhật và rollback.
-- [ ] Không shared-cache API cá nhân, phiên đăng nhập hoặc token.
-- [ ] URL authentication và quyền backend được kiểm thử cả HIT và MISS đối với nội dung riêng tư.
-- [ ] Có cơ chế theo dõi request hit ratio, byte hit ratio và back-to-origin traffic.
-- [ ] Giám sát 4xx/5xx, TTFB/p95, origin health và lỗi HTTPS/DNS.
-- [ ] Có quy trình purge/prefetch giới hạn phạm vi và phòng tránh origin overload.
-- [ ] Có báo cáo và cảnh báo chi phí CDN/OSS/origin theo môi trường và khu vực.
-- [ ] Quyền RAM, audit, vòng đời certificate/token và dữ liệu trong log được quản lý.
-- [ ] Có runbook xử lý DNS sai, cache cũ, 403 origin, 5xx origin và fallback/rollback.
+- [ ] Classified content into public, authorized, and personal data.
+- [ ] Selected Alibaba Cloud CDN or related products appropriately for static/dynamic content, security, and streaming.
+- [ ] Tested the origin (OSS/ECS/ACK) and back-to-origin path at network, TLS, Host, and application levels.
+- [ ] Verified private origins cannot be accessed directly outside permitted paths.
+- [ ] Validated accelerated domain, CNAME, and HTTPS certificates.
+- [ ] Configured cache keys to handle paths, queries, headers, and content variants accurately.
+- [ ] Reviewed TTL, Cache-Control, status code caching, and browser caching independently.
+- [ ] Hashed static assets; established update and rollback procedures for HTML/manifests.
+- [ ] Ensured personal APIs, login sessions, and tokens are never shared-cached.
+- [ ] Tested URL authentication and backend permissions on both HIT and MISS for private content.
+- [ ] Set up tracking for request hit ratio, byte hit ratio, and back-to-origin traffic.
+- [ ] Monitored 4xx/5xx, TTFB/p95, origin health, and HTTPS/DNS errors.
+- [ ] Established scoped purge/prefetch procedures that guard against origin overload.
+- [ ] Configured CDN/OSS/origin cost reporting and alerts by environment and region.
+- [ ] Managed RAM permissions, auditing, certificate/token lifecycles, and log redaction.
+- [ ] Prepared runbooks for misconfigured DNS, stale cache, origin 403, origin 5xx, and fallback/rollback.
 
-### 15.2. Câu hỏi tự đánh giá
+### 15.2. Self-Assessment Questions
 
-1. Phân biệt **origin**, **edge** và **POP** trong một hệ thống CDN.
-2. Điều gì xảy ra khi client GET một URL có cache MISS? Điều gì khác khi HIT?
-3. Tại sao cache key phải cân bằng giữa phân biệt nội dung và tránh phân mảnh theo query parameter?
-4. Vì sao asset có tên chứa hash thường có thể đặt TTL dài, còn index.html cần TTL ngắn?
-5. `Cache-Control: private`, `no-cache` và `no-store` khác nhau ra sao?
-6. Một bucket OSS private có thể trở thành origin mà không cần xem xét quyền origin access không?
-7. Vì sao CDN và Spring Boot backend đều cần kiểm tra quyền khi phân phối tài liệu trả phí?
-8. CNAME giải quyết bước nào trong luồng phân phối nội dung?
-9. Nếu client thấy HTTP 200 nhanh nhưng người dùng nhận ảnh cũ, kiểm tra những lớp cache nào?
-10. Request hit ratio 90% có chắc làm giảm 90% băng thông back-to-origin không? Vì sao?
-11. Vì sao HTTP 403 có thể phát sinh từ nhiều tầng khác nhau?
-12. Khi origin hỏng, vì sao một số URL còn truy cập được nhưng URL khác lại lỗi?
-13. Hãy đề xuất cách phát hành phiên bản JS/CSS mới mà vẫn rollback an toàn.
-14. Khi lưu lượng tăng đột ngột, những metric và khoản chi phí nào cần theo dõi?
+1. Distinguish between **origin**, **edge**, and **POP** in a CDN architecture.
+2. What happens when a client GETs a URL with a cache MISS? How does that differ on a HIT?
+3. Why must a cache key balance distinguishing content variants against avoiding query-parameter fragmentation?
+4. Why can hashed asset filenames use long TTLs while `index.html` needs a short TTL?
+5. How do `Cache-Control: private`, `no-cache`, and `no-store` differ?
+6. Can a private OSS bucket act as an origin without addressing origin access permissions?
+7. Why must both the CDN and the Spring Boot backend check permissions when delivering paid materials?
+8. Which step in the content delivery flow does a CNAME resolve?
+9. If a client receives a fast HTTP 200 but the user sees an old image, which cache layers should you inspect?
+10. Does a 90% request hit ratio guarantee a 90% reduction in back-to-origin bandwidth? Why or why not?
+11. Why can HTTP 403 originate from multiple different layers?
+12. When the origin goes down, why can some URLs still be accessed while others fail?
+13. Propose a way to release new JS/CSS versions while preserving safe rollback.
+14. During a sudden traffic spike, which metrics and cost items should you monitor?
 
-**Gợi ý trả lời:** (1) Origin là nguồn, edge phục vụ bản sao và POP là điểm hiện diện mạng. (2) MISS kéo dữ liệu từ origin; HIT dùng bản sao hợp lệ. (3) Tham số thay đổi nội dung phải phân biệt, tham số tracking thường không nên làm nổ số cache entry. (4) URL hash bất biến; HTML thay tham chiếu theo release. (5) Private dành cho cache riêng; no-cache phải tái xác thực; no-store không lưu. (6) Không, cần cơ chế truy cập được hỗ trợ và kiểm thử direct access. (7) CDN phải kiểm soát quyền truy cập vào bản cache; backend xác minh quyền học viên và cấp token đúng phạm vi. (8) DNS dẫn người dùng tới hệ thống edge. (9) CDN TTL/key/purge và browser cache. (10) Không; tỷ trọng byte của MISS có thể lớn và response khác kích thước. (11) CDN token/ACL, OSS bucket policy hoặc ứng dụng đều có thể từ chối. (12) Các URL có cache HIT vẫn có bản hợp lệ trong khi MISS phải hỏi origin. (13) Upload asset hash mới trước, đổi manifest/HTML sau, giữ asset cũ để rollback. (14) CDN delivery GB/bandwidth, back-to-origin, byte hit ratio, latency, lỗi, OSS/ECS và logging.
+**Suggested answers:** (1) Origin is the source, edge serves copies, and POP is the network presence location. (2) MISS pulls data from the origin; HIT serves a valid cached copy. (3) Parameters altering content must be differentiated, while tracking parameters should generally not explode cache entries. (4) Hashed URLs are immutable; HTML updates references per release. (5) `private` is for user-private caches; `no-cache` requires revalidation; `no-store` forbids storage. (6) No, supported origin access controls and direct-access testing are required. (7) The CDN enforces access to cached copies; the backend verifies learner entitlement and issues scoped tokens. (8) DNS routing directing users to the edge network. (9) CDN TTL/key/purge and browser cache. (10) No; MISS bytes may be disproportionately large and responses vary in size. (11) CDN token/ACL, OSS bucket policy, or the application can each deny access. (12) URLs with cache HITs still have valid copies while MISSes must query the origin. (13) Upload new hashed assets first, update manifest/HTML afterward, and retain old assets for rollback. (14) CDN delivery GB/bandwidth, back-to-origin, byte hit ratio, latency, errors, OSS/ECS, and logging.
 
-## 16. Tài liệu tra cứu khi triển khai
+## 16. Reference Documentation for Implementation
 
-Thông số, sản phẩm và khả năng cấu hình của Alibaba Cloud có thể thay đổi theo thời gian. Khi xây dựng hệ thống thật, đối chiếu tài liệu chính thức:
+Alibaba Cloud specifications, products, and configuration capabilities can change over time. When building production systems, consult official documentation:
 
-- [Alibaba Cloud CDN documentation](https://www.alibabacloud.com/help/en/cdn/) — tên miền tăng tốc, origin, cache, HTTPS, giám sát và tính phí.
-- [Object Storage Service (OSS) documentation](https://www.alibabacloud.com/help/en/oss/) — bucket, object, ACL/RAM, metadata, Cache-Control và kết nối với CDN.
-- [Dynamic Content Delivery Network documentation](https://www.alibabacloud.com/help/en/dcdn/) — các nhu cầu tăng tốc động và khả năng liên quan theo sản phẩm.
-- [Edge Security Acceleration documentation](https://www.alibabacloud.com/help/en/esa/) — các chức năng edge/security theo gói được hỗ trợ.
-- [CloudMonitor documentation](https://www.alibabacloud.com/help/en/cloudmonitor/) — hệ thống chỉ số, cảnh báo và theo dõi dịch vụ.
-- [Resource Access Management documentation](https://www.alibabacloud.com/help/en/ram/) — danh tính, quyền truy cập tài nguyên và trách nhiệm quản trị.
+- [Alibaba Cloud CDN documentation](https://www.alibabacloud.com/help/en/cdn/) — accelerated domains, origins, caching, HTTPS, monitoring, and billing.
+- [Object Storage Service (OSS) documentation](https://www.alibabacloud.com/help/en/oss/) — buckets, objects, ACL/RAM, metadata, Cache-Control, and CDN integration.
+- [Dynamic Content Delivery Network documentation](https://www.alibabacloud.com/help/en/dcdn/) — dynamic acceleration needs and product capabilities.
+- [Edge Security Acceleration documentation](https://www.alibabacloud.com/help/en/esa/) — edge/security features per supported plan.
+- [CloudMonitor documentation](https://www.alibabacloud.com/help/en/cloudmonitor/) — metrics, alerting, and service monitoring.
+- [Resource Access Management documentation](https://www.alibabacloud.com/help/en/ram/) — identities, resource permissions, and administrative responsibilities.
 
-**CDN và mô hình phân phối nội dung từ origin** đem lại lợi ích rõ nhất khi dữ liệu được phân loại đúng, cache key và TTL phù hợp, origin có kiểm soát truy cập và ứng dụng được giám sát từ client đến backend. Với nền tảng học tập trên Alibaba Cloud, kết hợp OSS cho asset, CDN cho nội dung dùng chung và Spring Boot cho nghiệp vụ giúp tối ưu trải nghiệm người học, khả năng mở rộng, bảo mật và chi phí vận hành.
+**CDN and origin-based content delivery** deliver the clearest benefits when data is classified properly, cache keys and TTLs are aligned, origins have strict access controls, and applications are monitored from client to backend. For a learning platform on Alibaba Cloud, combining OSS for assets, CDN for shared content, and Spring Boot for business logic optimizes learner experience, scalability, security, and operational costs.

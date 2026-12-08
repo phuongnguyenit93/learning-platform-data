@@ -1,225 +1,225 @@
-# Unicast, broadcast, multicast và các phạm vi mạng
+# Unicast, Broadcast, Multicast, and Network Scopes
 
-## 1. Vì sao cần nhiều kiểu truyền dữ liệu?
+## 1. Why Are Multiple Data Delivery Models Needed?
 
-Khi một tiến trình gửi dữ liệu qua mạng, nó có thể muốn liên lạc với đúng một thiết bị, tất cả thiết bị trong một miền mạng, hoặc một nhóm thiết bị đã đăng ký quan tâm đến nội dung. Cách chọn đích truyền ảnh hưởng đến số bản sao gói tin, tải mạng, cách router và switch xử lý, cũng như khả năng mở rộng của ứng dụng.
+When a process sends data over a network, it may want to communicate with a single specific device, every device in a network domain, or a group of devices that have subscribed to particular content. How the transmission target is chosen affects packet copy counts, network load, how routers and switches process traffic, and application scalability.
 
-Ba mô hình cơ bản:
+Three fundamental models:
 
-- **Unicast**: một nguồn gửi đến một đích cụ thể.
-- **Broadcast**: một nguồn gửi đến mọi thiết bị trong phạm vi broadcast được xác định.
-- **Multicast**: một nguồn gửi đến một nhóm người nhận đã tham gia nhóm.
+- **Unicast**: one source sends to one specific destination.
+- **Broadcast**: one source sends to all devices within a defined broadcast scope.
+- **Multicast**: one source sends to a group of receivers that have joined the group.
 
-Đây là các mô hình phân phối gói tin, không phải ba loại cáp hay ba giao thức ứng dụng. Ethernet, IP, UDP và các giao thức quản lý thành viên nhóm phối hợp để thực hiện chúng ở các tầng khác nhau.
+These are packet distribution models, not three cable types or three application protocols. Ethernet, IP, UDP, and group membership management protocols coordinate to implement them at different layers.
 
-Chủ đề thuộc chương Nền tảng mạng của Computer Science System Foundations. Nó kết nối địa chỉ MAC/IP, switch, router, VLAN, subnet, IGMP, MLD và multicast routing để giải thích một gói tin được phân phối đến ai, phạm vi của nó kết thúc ở đâu và khi nào nên chọn từng mô hình.
+This topic belongs to the Networking Fundamentals chapter of Computer Science System Foundations. It connects MAC/IP addressing, switches, routers, VLANs, subnets, IGMP, MLD, and multicast routing to explain who receives a packet, where its scope ends, and when to choose each model.
 
-## 2. Phân biệt tầng liên kết dữ liệu và tầng mạng
+## 2. Distinguishing the Data Link Layer and the Network Layer
 
-Unicast, broadcast và multicast có thể xuất hiện ở cả tầng liên kết dữ liệu (Layer 2) và tầng mạng (Layer 3), nhưng phạm vi và cách xử lý khác nhau.
+Unicast, broadcast, and multicast can appear at both the data link layer (Layer 2) and the network layer (Layer 3), yet their scopes and handling differ.
 
-| Tầng | Địa chỉ đích | Thiết bị xử lý chính | Phạm vi thường gặp |
+| Layer | Destination address | Primary handling devices | Typical scope |
 |---|---|---|---|
-| Ethernet / Layer 2 | MAC unicast, broadcast hoặc multicast | Switch, bridge, NIC | Một VLAN hoặc broadcast domain |
-| IP / Layer 3 | IPv4/IPv6 unicast hoặc multicast; IPv4 còn có broadcast | Router, host IP stack | Một subnet, một link hoặc nhiều mạng được định tuyến |
+| Ethernet / Layer 2 | Unicast, broadcast, or multicast MAC | Switch, bridge, NIC | One VLAN or broadcast domain |
+| IP / Layer 3 | IPv4/IPv6 unicast or multicast; IPv4 also has broadcast | Router, host IP stack | One subnet, one link, or multiple routed networks |
 
-Một Ethernet broadcast thường được switch phát ra các cổng trong cùng VLAN, nhưng router không chuyển tiếp frame đó sang mạng khác. IP multicast có thể được định tuyến qua nhiều subnet nếu các router và mạng được cấu hình hỗ trợ multicast.
+An Ethernet broadcast is typically flooded by switches across ports in the same VLAN, whereas routers do not forward that frame to another network. IP multicast can be routed across multiple subnets if routers and networks are configured to support multicast.
 
-Vì vậy, khi nói “broadcast đến cả mạng”, cần hỏi đang nói đến broadcast Ethernet, IPv4 broadcast hay một cơ chế broadcast ở tầng ứng dụng.
+Thus, when someone says "broadcast to the whole network," ask whether they mean Ethernet broadcast, IPv4 broadcast, or an application-layer broadcast mechanism.
 
-## 3. Unicast: một nguồn đến một đích
+## 3. Unicast: One Source to One Destination
 
-**Unicast** là mô hình truyền một-một. Gói tin có địa chỉ đích xác định một interface hoặc endpoint cụ thể.
+**Unicast** is a one-to-one transmission model. A packet's destination address identifies a specific interface or endpoint.
 
-Ví dụ:
+Examples:
 
-- Trình duyệt kết nối đến địa chỉ IP của một web server.
-- Một máy client gửi truy vấn DNS unicast đến resolver.
-- Một máy chủ gửi phản hồi TCP đến client đã mở kết nối.
-- Một thiết bị gửi log đến một collector cụ thể.
+- A browser connecting to a web server's IP address.
+- A client machine sending a unicast DNS query to a resolver.
+- A server sending a TCP response to a client that opened a connection.
+- A device sending logs to a specific collector.
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn"] --> D["Đích A"]
+    S["Source"] --> D["Destination A"]
 ~~~
 
-### 3.1. Địa chỉ unicast
+### 3.1. Unicast Addresses
 
-Ở Ethernet, MAC unicast thường nhận diện một interface mạng. Ở IP, địa chỉ unicast được gán cho một interface hoặc được định tuyến đến interface đó. Một địa chỉ IP có thể thay đổi theo DHCP, cấu hình hoặc di chuyển workload.
+In Ethernet, a unicast MAC typically identifies a network interface. In IP, a unicast address is assigned to an interface or routed to that interface. An IP address may change due to DHCP, reconfiguration, or workload migration.
 
-Unicast không nhất thiết có nghĩa chỉ một người dùng cuối nhận dữ liệu: server có thể đứng sau load balancer, NAT hoặc anycast. Ở tầng IP, gói tin vẫn được gửi đến một địa chỉ đích cụ thể.
+Unicast does not necessarily mean only one end user receives the data: a server may sit behind a load balancer, NAT, or anycast. At the IP layer, the packet is still addressed to one specific destination address.
 
-### 3.2. Ưu điểm và chi phí
+### 3.2. Advantages and Costs
 
-Ưu điểm:
+Advantages:
 
-- Dễ kiểm soát đường đi và quyền truy cập đến từng đích.
-- Tương thích rộng với TCP và phần lớn ứng dụng client-server.
-- Có thể áp dụng định tuyến, firewall, QoS và giám sát theo endpoint.
+- Easy to control paths and access permissions per destination.
+- Broadly compatible with TCP and most client-server applications.
+- Supports per-endpoint routing, firewalling, QoS, and monitoring.
 
-Chi phí:
+Costs:
 
-- Nếu gửi cùng nội dung đến nhiều người nhận, nguồn có thể phải tạo nhiều luồng hoặc nhiều bản sao.
-- Số kết nối và lượng dữ liệu phát ra có thể tăng theo số người nhận.
-- Một nguồn duy nhất có thể trở thành nút thắt băng thông.
+- When sending the same content to many receivers, the source may have to create multiple streams or copies.
+- Connection counts and outbound data volume can grow with the number of receivers.
+- A single source can become a bandwidth bottleneck.
 
-## 4. Broadcast ở tầng Ethernet
+## 4. Broadcast at the Ethernet Layer
 
-Ethernet broadcast sử dụng địa chỉ MAC đích:
+Ethernet broadcast uses the destination MAC address:
 
 ~~~text
 FF:FF:FF:FF:FF:FF
 ~~~
 
-Switch nhận frame broadcast sẽ flood frame ra các cổng phù hợp trong cùng VLAN, ngoại trừ cổng nhận frame. Mọi thiết bị trong broadcast domain có thể nhận frame và quyết định ở network stack hoặc ứng dụng xem có cần xử lý hay không.
+A switch receiving a broadcast frame floods it out all appropriate ports in the same VLAN, except the ingress port. Every device in the broadcast domain can receive the frame and decide in its network stack or application whether to process it.
 
 ~~~mermaid
 flowchart TD
-    S["Máy A phát broadcast"] --> SW["Switch trong VLAN 10"]
-    SW --> B["Máy B"]
-    SW --> C["Máy C"]
-    SW --> D["Máy D"]
-    SW --> E["Máy E"]
+    S["Host A sends broadcast"] --> SW["Switch in VLAN 10"]
+    SW --> B["Host B"]
+    SW --> C["Host C"]
+    SW --> D["Host D"]
+    SW --> E["Host E"]
 ~~~
 
-### 4.1. Broadcast domain
+### 4.1. Broadcast Domain
 
-Broadcast domain là phạm vi Layer 2 mà frame broadcast được phân phối. VLAN thường tạo ranh giới broadcast domain trên switch được quản lý.
+A broadcast domain is the Layer 2 scope within which broadcast frames are distributed. VLANs typically define broadcast domain boundaries on managed switches.
 
-Một switch có thể có nhiều VLAN độc lập. Frame broadcast của VLAN 10 không được flood sang VLAN 20 chỉ vì cả hai VLAN nằm trên cùng switch.
+One switch can host multiple independent VLANs. A broadcast frame in VLAN 10 is not flooded into VLAN 20 simply because both VLANs reside on the same switch.
 
-### 4.2. Router không chuyển tiếp Ethernet broadcast
+### 4.2. Routers Do Not Forward Ethernet Broadcasts
 
-Router kết thúc frame Layer 2 ở interface nhận, xử lý gói IP bên trong và tạo frame mới cho link tiếp theo. Nó không chuyển tiếp frame Ethernet broadcast nguyên trạng sang interface khác.
+A router terminates the Layer 2 frame on its receiving interface, processes the inner IP packet, and builds a new frame for the next link. It does not forward Ethernet broadcast frames as-is to other interfaces.
 
-Điều này giới hạn broadcast Layer 2 trong broadcast domain, trừ các cơ chế relay ở tầng cao hơn.
+This confines Layer 2 broadcasts to the broadcast domain, aside from higher-layer relay mechanisms.
 
-### 4.3. Broadcast không có nghĩa mọi host đều xử lý
+### 4.3. Broadcast Does Not Mean Every Host Processes It
 
-NIC hoặc kernel có thể nhận frame nhưng host vẫn lọc theo protocol, địa chỉ đích, socket và firewall. “Được phân phối đến link” không đồng nghĩa ứng dụng trên mọi host đều nhận được dữ liệu.
+A NIC or kernel may receive the frame, yet the host still filters by protocol, destination address, socket, and firewall. "Delivered onto the link" does not mean applications on every host receive the data.
 
-## 5. IPv4 broadcast
+## 5. IPv4 Broadcast
 
-IPv4 có hai dạng broadcast thường được nhắc đến:
+IPv4 has two commonly referenced broadcast forms:
 
-1. **Limited broadcast**: địa chỉ `255.255.255.255`, chỉ dùng trên link cục bộ và không được router chuyển tiếp.
-2. **Directed broadcast**: địa chỉ có phần host của một subnet gồm toàn bit 1, ví dụ `192.0.2.255` đối với subnet `192.0.2.0/24`.
+1. **Limited broadcast**: address `255.255.255.255`, used only on the local link and not forwarded by routers.
+2. **Directed broadcast**: an address whose host portion within a subnet consists of all 1 bits, such as `192.0.2.255` for subnet `192.0.2.0/24`.
 
-### 5.1. Limited broadcast
+### 5.1. Limited Broadcast
 
-Một host có thể dùng `255.255.255.255` khi chưa biết địa chỉ subnet hoặc cần phát thông điệp trong link hiện tại, ví dụ một số bước đầu của DHCP.
+A host may use `255.255.255.255` when it does not yet know its subnet address or needs to broadcast a message on the current link, such as early steps of DHCP.
 
-Router không chuyển tiếp limited broadcast sang mạng khác.
+Routers do not forward limited broadcasts to other networks.
 
-### 5.2. Directed broadcast
+### 5.2. Directed Broadcast
 
-Với subnet `192.0.2.0/24`:
+For subnet `192.0.2.0/24`:
 
 - Network address: `192.0.2.0`.
-- Host address có thể gán: `192.0.2.1` đến `192.0.2.254`.
+- Assignable host addresses: `192.0.2.1` through `192.0.2.254`.
 - Directed broadcast: `192.0.2.255`.
 
-Về mặt khái niệm, directed broadcast nhắm đến mọi host của một subnet đích. Tuy nhiên, router hiện đại thường tắt forwarding directed broadcast theo mặc định vì nguy cơ bị lạm dụng trong tấn công khuếch đại như Smurf.
+Conceptually, directed broadcast targets every host in a destination subnet. However, modern routers generally disable directed-broadcast forwarding by default due to abuse risks in amplification attacks such as Smurf.
 
-### 5.3. Broadcast không phải địa chỉ host thông thường
+### 5.3. Broadcast Is Not a Normal Host Address
 
-Không gán địa chỉ broadcast làm địa chỉ unicast cho một host trong subnet. Với subnet mask khác nhau, địa chỉ broadcast cũng khác nhau; cần tính theo prefix thực tế thay vì luôn giả định octet cuối là `255`.
+Do not assign a broadcast address as a unicast host address in a subnet. With different subnet masks, the broadcast address differs; always compute it from the actual prefix instead of assuming the last octet is always `255`.
 
-## 6. IPv6 không có broadcast
+## 6. IPv6 Has No Broadcast
 
-IPv6 loại bỏ broadcast ở tầng IP. Các chức năng cần khám phá hoặc gửi đến nhiều node sử dụng multicast.
+IPv6 eliminates broadcast at the IP layer. Functions that require discovery or sending to multiple nodes use multicast instead.
 
-Ví dụ:
+Examples:
 
-- Neighbor Discovery dùng multicast thay cho ARP broadcast.
-- Một số thông điệp điều khiển gửi đến nhóm all-nodes hoặc all-routers.
-- DHCPv6 và các cơ chế discovery sử dụng multicast theo quy tắc riêng.
+- Neighbor Discovery uses multicast instead of ARP broadcast.
+- Certain control messages are sent to all-nodes or all-routers groups.
+- DHCPv6 and discovery mechanisms use multicast under their own rules.
 
-Việc bỏ broadcast giúp tránh buộc mọi node trên link xử lý mọi loại yêu cầu broadcast. Tuy nhiên, multicast vẫn có thể tạo tải nếu nhóm quá rộng hoặc switch không kiểm soát phân phối hiệu quả.
+Removing broadcast avoids forcing every node on a link to process every kind of broadcast request. Still, multicast can create load if groups are overly broad or switches do not control distribution efficiently.
 
-## 7. Multicast: một nguồn đến một nhóm
+## 7. Multicast: One Source to a Group
 
-**Multicast** là mô hình một-nhiều theo nhóm. Nguồn gửi một luồng dữ liệu đến địa chỉ nhóm; mạng phân phối dữ liệu đến những nơi có receiver đã tham gia nhóm đó.
+**Multicast** is a group-based one-to-many model. A source sends one data stream to a group address; the network delivers data to places where receivers have joined that group.
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn multicast"] --> R["Mạng multicast"]
-    R --> A["Receiver A: đã join"]
-    R --> B["Receiver B: đã join"]
-    R --> C["Receiver C: đã join"]
+    S["Multicast source"] --> R["Multicast network"]
+    R --> A["Receiver A: joined"]
+    R --> B["Receiver B: joined"]
+    R --> C["Receiver C: joined"]
 ~~~
 
-Nếu receiver D không tham gia nhóm, mạng có thể không chuyển luồng multicast đến nhánh chứa D, tùy cơ chế multicast và cấu hình switch/router.
+If receiver D has not joined the group, the network can avoid forwarding the multicast stream to the branch containing D, depending on multicast mechanisms and switch/router configuration.
 
-### 7.1. Group membership
+### 7.1. Group Membership
 
-Receiver đăng ký quan tâm đến một multicast group. Giao thức quản lý membership thông báo trạng thái tham gia/rời nhóm cho mạng:
+Receivers register interest in a multicast group. Membership management protocols inform the network of join/leave state:
 
-- IGMP dùng trong IPv4.
-- MLD dùng trong IPv6.
+- IGMP is used in IPv4.
+- MLD is used in IPv6.
 
-Các giao thức này giúp router và switch biết có receiver nào trên một link quan tâm đến nhóm. Chúng không tự mang nội dung video, audio hoặc dữ liệu ứng dụng.
+These protocols let routers and switches know whether any receivers on a link are interested in a group. They do not themselves carry video, audio, or application data.
 
-### 7.2. Multicast không tạo một kết nối riêng cho từng receiver
+### 7.2. Multicast Does Not Create a Separate Connection Per Receiver
 
-Nguồn thường phát một luồng đến group address. Router tạo các nhánh phân phối khi cần, thay vì yêu cầu nguồn gửi một bản sao độc lập cho từng receiver.
+The source typically transmits one stream to the group address. Routers replicate packets at branching points as needed, rather than requiring the source to send an independent copy to each receiver.
 
-Multicast có thể tiết kiệm băng thông trên các nhánh mạng dùng chung, nhưng không loại bỏ chi phí tại receiver, router, switch hoặc hệ thống quản lý membership.
+Multicast can save bandwidth on shared network branches, though it does not eliminate processing costs at receivers, routers, switches, or membership management systems.
 
-## 8. Địa chỉ IPv4 multicast
+## 8. IPv4 Multicast Addresses
 
-IPv4 multicast dùng dải địa chỉ Class D:
+IPv4 multicast uses the Class D address range:
 
 ~~~text
 224.0.0.0/4
 ~~~
 
-Tương đương từ `224.0.0.0` đến `239.255.255.255`.
+Equivalent to `224.0.0.0` through `239.255.255.255`.
 
-Một số dải và nhóm thường gặp:
+Common ranges and groups:
 
-| Địa chỉ hoặc dải | Ý nghĩa |
+| Address or range | Meaning |
 |---|---|
-| `224.0.0.0/24` | Multicast link-local cho control traffic; router không forward như multicast thông thường |
-| `224.0.0.1` | All Systems trên link |
-| `224.0.0.2` | All Routers trên link |
+| `224.0.0.0/24` | Link-local multicast for control traffic; routers do not forward as normal multicast |
+| `224.0.0.1` | All Systems on the link |
+| `224.0.0.2` | All Routers on the link |
 | `224.0.0.251` | mDNS |
 | `232.0.0.0/8` | Source-Specific Multicast (SSM) |
 | `239.0.0.0/8` | Administratively scoped multicast |
 
-Địa chỉ trong bảng là địa chỉ nhóm, không phải địa chỉ unicast của máy chủ hay receiver.
+Addresses in the table are group addresses, not unicast addresses of servers or receivers.
 
-### 8.1. Link-local multicast
+### 8.1. Link-Local Multicast
 
-Nhóm trong `224.0.0.0/24` được dành cho các giao thức điều khiển trên link. Router không chuyển tiếp loại multicast link-local này sang link khác.
+Groups in `224.0.0.0/24` are reserved for link-local control protocols. Routers do not forward this link-local multicast traffic onto other links.
 
-Ví dụ `224.0.0.251` được mDNS dùng để khám phá dịch vụ trong link cục bộ. Nó không phải cách gửi mDNS toàn Internet.
+For example, `224.0.0.251` is used by mDNS for service discovery on the local link. It is not a mechanism for sending mDNS across the entire Internet.
 
-### 8.2. Administratively scoped multicast
+### 8.2. Administratively Scoped Multicast
 
-Dải `239.0.0.0/8` được dành cho phạm vi quản trị. Tổ chức có thể phân chia và giới hạn việc định tuyến nhóm trong mạng nội bộ theo chính sách.
+The `239.0.0.0/8` range is reserved for administrative scoping. Organizations can allocate and confine group routing inside internal networks according to policy.
 
-Administratively scoped không có nghĩa router tự động chặn mọi gói tin. Quản trị viên phải cấu hình ranh giới và chính sách multicast phù hợp.
+Administratively scoped does not mean routers automatically block packets. Administrators must configure appropriate boundaries and multicast policies.
 
 ### 8.3. Source-Specific Multicast
 
-Trong SSM, receiver đăng ký một cặp nguồn và nhóm (S,G), thay vì chỉ đăng ký nhóm G. Nhờ vậy, mạng biết receiver muốn nhận luồng từ nguồn nào.
+In SSM, a receiver subscribes to a source-and-group pair (S,G), rather than only a group G. This tells the network which specific source the receiver wants to receive the stream from.
 
-IPv4 SSM thường dùng dải `232.0.0.0/8`. SSM giảm nhu cầu rendezvous point trong mô hình PIM-SSM và giúp tránh nhận luồng từ nguồn không mong muốn trong cùng group.
+IPv4 SSM commonly uses `232.0.0.0/8`. SSM removes the need for a rendezvous point in the PIM-SSM model and helps prevent receiving streams from unwanted sources in the same group.
 
-## 9. Địa chỉ IPv6 multicast và scope
+## 9. IPv6 Multicast Addresses and Scope
 
-IPv6 multicast dùng prefix:
+IPv6 multicast uses the prefix:
 
 ~~~text
 FF00::/8
 ~~~
 
-Địa chỉ multicast có các trường biểu diễn flags và scope. Scope xác định phạm vi mà nhóm có ý nghĩa, ví dụ node-local, link-local, site-local, organization-local hoặc global.
+Multicast addresses contain fields representing flags and scope. Scope defines the reach over which the group is meaningful, such as node-local, link-local, site-local, organization-local, or global.
 
-Sau byte prefix `FF`, phần đầu địa chỉ chứa 4 bit flags và 4 bit scope; 112 bit còn lại nhận diện multicast group. Một số giá trị scope thường gặp:
+After the `FF` prefix byte, the beginning of the address holds 4 flag bits and 4 scope bits; the remaining 112 bits identify the multicast group. Common scope values:
 
-| Scope nibble | Tên phạm vi |
+| Scope nibble | Scope name |
 |---:|---|
 | 1 | Interface-local |
 | 2 | Link-local |
@@ -229,329 +229,329 @@ Sau byte prefix `FF`, phần đầu địa chỉ chứa 4 bit flags và 4 bit sc
 | 8 | Organization-local |
 | E | Global |
 
-Scope 0 và F được dành riêng. Việc dùng các scope rộng hơn link-local phụ thuộc cấu hình và chính sách mạng; không nên giả định mọi router đều chuyển tiếp chúng.
+Scopes 0 and F are reserved. Using scopes wider than link-local depends on network configuration and policy; do not assume all routers forward them.
 
-Một số nhóm phổ biến:
+Common groups:
 
-| Địa chỉ | Ý nghĩa |
+| Address | Meaning |
 |---|---|
-| `FF02::1` | All Nodes trên link |
-| `FF02::2` | All Routers trên link |
-| `FF02::1:FF00:0/104` | Prefix của solicited-node multicast |
+| `FF02::1` | All Nodes on the link |
+| `FF02::2` | All Routers on the link |
+| `FF02::1:FF00:0/104` | Solicited-node multicast prefix |
 
-`FF02` biểu thị multicast có link-local scope. Router không forward gói tin đến nhóm link-local sang link khác.
+`FF02` indicates multicast with link-local scope. Routers do not forward packets addressed to link-local groups to other links.
 
-### 9.1. Solicited-node multicast
+### 9.1. Solicited-Node Multicast
 
-Mỗi địa chỉ unicast IPv6 thường tương ứng với một solicited-node multicast address được tạo từ 24 bit thấp của địa chỉ unicast. Neighbor Discovery dùng nhóm này để tìm node sở hữu địa chỉ IPv6 mà không phải broadcast đến mọi node.
+Every IPv6 unicast address typically corresponds to a solicited-node multicast address formed from the low 24 bits of the unicast address. Neighbor Discovery uses this group to locate the node owning an IPv6 address without broadcasting to all nodes.
 
-Nhiều địa chỉ unicast có thể ánh xạ vào cùng solicited-node group do chỉ dùng 24 bit thấp. Host vẫn kiểm tra target address trong Neighbor Solicitation để xác định thông điệp có liên quan đến mình hay không.
+Multiple unicast addresses can map to the same solicited-node group because only the low 24 bits are used. Hosts still inspect the target address inside Neighbor Solicitation messages to confirm whether the message pertains to them.
 
-### 9.2. Scope không phải TTL
+### 9.2. Scope Is Not TTL
 
-IPv6 multicast có scope trong địa chỉ và còn có Hop Limit trong header. Scope quy định phạm vi logic của nhóm; Hop Limit giới hạn số lần chuyển tiếp ở Layer 3.
+IPv6 multicast has a scope inside the address as well as a Hop Limit in the header. Scope defines the logical boundary of the group; Hop Limit caps the number of Layer 3 forwards.
 
-Không nên coi hai trường này là một. Hop Limit thấp không thay thế việc chọn multicast scope hoặc cấu hình ranh giới mạng đúng.
+Do not treat these two fields as the same. A low Hop Limit is no substitute for choosing the right multicast scope or configuring proper network boundaries.
 
-## 10. Ánh xạ IP multicast sang Ethernet MAC
+## 10. Mapping IP Multicast to Ethernet MAC
 
-Trên Ethernet, multicast IP cần được mang trong frame có MAC multicast tương ứng.
+On Ethernet, IP multicast must be carried inside frames with corresponding multicast MAC addresses.
 
-### 10.1. IPv4 multicast MAC
+### 10.1. IPv4 Multicast MAC
 
-IPv4 multicast MAC có dạng:
+IPv4 multicast MAC addresses have the form:
 
 ~~~text
 01:00:5E:xx:xx:xx
 ~~~
 
-Ánh xạ sử dụng 23 bit thấp của địa chỉ IPv4 multicast. Vì IPv4 multicast group có 28 bit biến thiên, 5 bit bị bỏ qua trong ánh xạ. Do đó, nhiều địa chỉ IPv4 multicast khác nhau có thể ánh xạ đến cùng một MAC multicast.
+The mapping uses the low 23 bits of the IPv4 multicast address. Because IPv4 multicast groups have 28 variable bits, 5 bits are ignored in the mapping. Consequently, multiple distinct IPv4 multicast addresses can map to the same multicast MAC.
 
-NIC hoặc IP stack cần kiểm tra địa chỉ IP multicast bên trong frame để lọc nhóm thực sự.
+The NIC or IP stack must inspect the inner multicast IP address inside the frame to filter for the actual subscribed group.
 
-### 10.2. IPv6 multicast MAC
+### 10.2. IPv6 Multicast MAC
 
-IPv6 multicast MAC Ethernet có dạng:
+IPv6 Ethernet multicast MAC addresses have the form:
 
 ~~~text
 33:33:xx:xx:xx:xx
 ~~~
 
-Bốn byte cuối được lấy từ 32 bit thấp của địa chỉ IPv6 multicast. Ánh xạ này cũng có thể có nhiều IPv6 group cùng MAC do chỉ dùng 32 bit thấp.
+The last four bytes are taken from the low 32 bits of the IPv6 multicast address. This mapping can also cause multiple IPv6 groups to share the same MAC because only the low 32 bits are used.
 
-### 10.3. Hệ quả của ánh xạ nhiều-một
+### 10.3. Consequence of Many-to-One Mapping
 
-Switch hoặc NIC lọc ở tầng MAC có thể nhận một frame có MAC phù hợp nhưng địa chỉ IP group bên trong không phải nhóm mà host thực sự đăng ký. IP stack sẽ tiếp tục lọc.
+A switch or NIC filtering at the MAC layer may receive a frame with a matching MAC whose inner group IP address is not one the host actually joined. The IP stack filters it further.
 
-Vì ánh xạ MAC không duy nhất, việc chỉ quan sát MAC multicast không đủ để xác định group IP đích.
+Because MAC mapping is non-unique, observing only the multicast MAC is insufficient to uniquely identify the destination IP group.
 
-## 11. IGMP trong IPv4
+## 11. IGMP in IPv4
 
-**Internet Group Management Protocol (IGMP)** quản lý membership multicast IPv4 trên một link. Host dùng IGMP để báo cho multicast router biết nó muốn nhận hoặc không còn muốn nhận một nhóm.
+**Internet Group Management Protocol (IGMP)** manages IPv4 multicast membership on a link. Hosts use IGMP to inform multicast routers that they want to join or leave a group.
 
-IGMP không định tuyến luồng multicast giữa các router. Việc xây dựng cây phân phối liên mạng thuộc các giao thức multicast routing như PIM.
+IGMP does not route multicast streams between routers. Building inter-network distribution trees belongs to multicast routing protocols such as PIM.
 
-### 11.1. IGMP membership report
+### 11.1. IGMP Membership Report
 
-Khi ứng dụng tham gia một nhóm, host có thể gửi Membership Report. Multicast router hoặc IGMP snooping switch dùng thông tin đó để quyết định nhánh nào cần nhận multicast.
+When an application joins a group, the host can send a Membership Report. Multicast routers or IGMP-snooping switches use that information to decide which branches need to receive the multicast stream.
 
-### 11.2. IGMP querier
+### 11.2. IGMP Querier
 
-Một router hoặc thiết bị mạng có hỗ trợ IGMP querier trên VLAN có thể định kỳ gửi Membership Query để kiểm tra còn receiver quan tâm đến nhóm không. Thiết bị làm querier không nhất thiết phải thực hiện multicast routing.
+A router or network device supporting an IGMP querier on a VLAN can periodically send Membership Queries to check whether receivers are still interested in groups. A device acting as querier does not necessarily perform multicast routing.
 
-Host phản hồi report theo quy tắc IGMP. Cơ chế này giúp thiết bị mạng cập nhật membership khi ứng dụng rời nhóm hoặc host tắt đột ngột.
+Hosts respond with reports according to IGMP rules. This allows network devices to refresh membership when applications leave groups or hosts shut down unexpectedly.
 
-### 11.3. Các phiên bản IGMP
+### 11.3. IGMP Versions
 
-| Phiên bản | Khả năng khái quát |
+| Version | High-level capabilities |
 |---|---|
-| IGMPv1 | Membership query/report cơ bản |
-| IGMPv2 | Có Leave Group và cơ chế query cụ thể hơn |
-| IGMPv3 | Hỗ trợ source filtering, nền tảng cho SSM |
+| IGMPv1 | Basic membership query/report |
+| IGMPv2 | Adds Leave Group and more specific query mechanisms |
+| IGMPv3 | Supports source filtering, foundation for SSM |
 
-Thiết bị mạng cần hỗ trợ phiên bản phù hợp với host và mô hình multicast được triển khai.
+Network devices must support a version compatible with hosts and the deployed multicast model.
 
-## 12. MLD trong IPv6
+## 12. MLD in IPv6
 
-**Multicast Listener Discovery (MLD)** là cơ chế quản lý membership multicast của IPv6. MLD hoạt động dựa trên ICMPv6 và có vai trò tương tự IGMP trong IPv4.
+**Multicast Listener Discovery (MLD)** is the IPv6 multicast membership management mechanism. MLD operates over ICMPv6 and serves a role analogous to IGMP in IPv4.
 
-- MLDv1 hỗ trợ báo cáo membership cơ bản.
-- MLDv2 hỗ trợ source filtering, phục vụ các mô hình như SSM.
-- Router gửi query để xác định còn listener trên link.
-- Host gửi listener report khi tham gia hoặc thay đổi membership.
+- MLDv1 supports basic membership reporting.
+- MLDv2 supports source filtering, serving models such as SSM.
+- Routers send queries to determine whether listeners remain on the link.
+- Hosts send listener reports when joining or changing membership.
 
-Switch hỗ trợ MLD snooping có thể theo dõi report để chỉ chuyển frame multicast đến các cổng có listener phù hợp.
+Switches supporting MLD snooping can watch reports to forward multicast frames only to ports with corresponding listeners.
 
-## 13. IGMP snooping và MLD snooping
+## 13. IGMP Snooping and MLD Snooping
 
-Nếu switch không biết cổng nào có receiver multicast, nó có thể flood frame multicast trong VLAN như một dạng traffic chưa biết đích. **IGMP snooping** và **MLD snooping** cho phép switch quan sát thông điệp membership để xây dựng bảng group-to-port.
+If a switch does not know which ports have multicast receivers, it may flood multicast frames within the VLAN like unknown destination traffic. **IGMP snooping** and **MLD snooping** allow a switch to inspect membership messages to build a group-to-port table.
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn multicast"] --> SW["Switch có IGMP snooping"]
-    SW --> A["Port 1: có receiver"]
-    SW --> B["Port 2: có receiver"]
-    SW -. "không chuyển nếu không có membership" .-> C["Port 3: không có receiver"]
+    S["Multicast source"] --> SW["Switch with IGMP snooping"]
+    SW --> A["Port 1: receiver present"]
+    SW --> B["Port 2: receiver present"]
+    SW -. "not forwarded if no membership" .-> C["Port 3: no receiver"]
 ~~~
 
-### 13.1. Snooping không phải routing
+### 13.1. Snooping Is Not Routing
 
-Snooping chỉ điều khiển việc chuyển frame multicast trong Layer 2 domain. Nó không tạo đường multicast qua router và không thay thế PIM hoặc giao thức định tuyến multicast.
+Snooping controls multicast frame forwarding only within a Layer 2 domain. It does not build multicast paths across routers and does not replace PIM or multicast routing protocols.
 
-### 13.2. Querier và trạng thái membership
+### 13.2. Querier and Membership State
 
-Một số switch cần có IGMP/MLD querier hoạt động trên VLAN để membership được duy trì và hết hạn đúng. Nếu không có querier, bảng snooping có thể stale hoặc hết hạn theo hành vi riêng của thiết bị.
+Some switches require an active IGMP/MLD querier on the VLAN for memberships to be maintained and aged out properly. Without a querier, snooping tables can become stale or expire depending on device-specific behavior.
 
-### 13.3. Fast leave
+### 13.3. Fast Leave
 
-Một số switch hỗ trợ fast-leave để xóa ngay port membership khi nhận Leave. Tùy chọn này cần thận trọng nếu phía sau một port có nhiều receiver: một host rời nhóm có thể khiến luồng bị ngắt cho host khác còn đang tham gia.
+Some switches support fast-leave to immediately remove port membership upon receiving a Leave message. Use this option cautiously if multiple receivers sit behind one port: one host leaving the group could cut off the stream for another host still participating.
 
-## 14. Multicast routing
+## 14. Multicast Routing
 
-Để multicast đi qua nhiều subnet, router cần biết nhánh nào có receiver và xây dựng cây phân phối. Multicast routing khác với unicast routing: thay vì chọn một next hop cho một đích đơn, router có thể sao chép packet sang nhiều interface cần thiết.
+For multicast to cross multiple subnets, routers must know which branches have receivers and construct distribution trees. Multicast routing differs from unicast routing: instead of choosing one next hop for a single destination, a router may replicate packets out multiple required interfaces.
 
 ### 14.1. PIM
 
-**Protocol Independent Multicast (PIM)** sử dụng thông tin từ unicast routing table hoặc RPF check để xây dựng đường multicast. “Protocol independent” nghĩa là PIM không tự cung cấp một giao thức unicast routing riêng; nó dựa vào thông tin định tuyến unicast hiện có.
+**Protocol Independent Multicast (PIM)** uses information from the unicast routing table or RPF checks to build multicast paths. "Protocol independent" means PIM does not provide its own unicast routing protocol; it relies on existing unicast routing information.
 
-### 14.2. Reverse Path Forwarding check
+### 14.2. Reverse Path Forwarding Check
 
-RPF check giúp ngăn multicast packet đi vòng lặp. Router kiểm tra packet có đến từ interface mà nó dùng để đi ngược về source theo unicast routing hay không. Nếu không phù hợp, packet có thể bị loại.
+An RPF check prevents multicast packets from looping. The router verifies whether a packet arrived on the interface it would use to reach back toward the source via unicast routing. If it does not match, the packet may be dropped.
 
-### 14.3. Sparse mode và rendezvous point
+### 14.3. Sparse Mode and Rendezvous Point
 
-PIM Sparse Mode thường xây shared tree qua một **Rendezvous Point (RP)** trong giai đoạn đầu. Router gần receiver gửi yêu cầu tham gia cây hướng về RP; router gần nguồn đăng ký nguồn với RP bằng PIM Register. Sau đó, router có thể chuyển sang source-specific shortest-path tree tùy chính sách.
+PIM Sparse Mode initially builds a shared tree through a **Rendezvous Point (RP)**. Routers near receivers send join requests toward the RP; routers near sources register sources with the RP via PIM Register. Later, routers may switch to a source-specific shortest-path tree depending on policy.
 
-RP là điểm điều phối trong mô hình ASM; nó không nhất thiết nằm trên đường dữ liệu tối ưu lâu dài.
+The RP is a coordination point in the ASM model; it does not necessarily lie on the long-term optimal data path.
 
 ### 14.4. SSM
 
-PIM-SSM dùng cặp (S,G), tức receiver nêu rõ source và group. Nó tránh một số phức tạp của RP và thường phù hợp khi ứng dụng biết địa chỉ nguồn multicast.
+PIM-SSM uses (S,G) pairs, meaning receivers explicitly specify both source and group. It avoids some RP complexity and is often suitable when applications know the multicast source address.
 
-### 14.5. Multicast không tự động đi qua Internet
+### 14.5. Multicast Does Not Automatically Traverse the Internet
 
-Dù địa chỉ multicast là địa chỉ IP, không có nghĩa mọi ISP hoặc router trên Internet đều chuyển tiếp nó. Multicast routing liên miền không được triển khai phổ biến như unicast routing; phần lớn multicast thực tế được giới hạn trong mạng doanh nghiệp, nhà cung cấp hoặc hạ tầng chuyên biệt.
+Even though multicast addresses are IP addresses, not every ISP or Internet router forwards them. Inter-domain multicast routing is not as universally deployed as unicast routing; most practical multicast is confined to enterprise networks, provider networks, or specialized infrastructure.
 
-## 15. TTL, Hop Limit và phạm vi truyền
+## 15. TTL, Hop Limit, and Transmission Scope
 
-IPv4 dùng TTL trong header IP; IPv6 dùng Hop Limit. Mỗi router giảm giá trị khi chuyển tiếp. Khi giá trị về 0, packet bị loại.
+IPv4 uses TTL in the IP header; IPv6 uses Hop Limit. Each router decrements the value when forwarding. When the value reaches 0, the packet is dropped.
 
-Đối với multicast, TTL/Hop Limit có thể giới hạn phạm vi phân phối, nhưng không thay thế địa chỉ group scope hoặc chính sách router.
+For multicast, TTL/Hop Limit can constrain distribution reach, yet it does not replace group address scope or router policies.
 
-- IPv4 multicast link-local control group có quy tắc không forward riêng.
-- IPv6 link-local multicast scope không được router chuyển tiếp.
-- Multicast administratively scoped cần ranh giới quản trị được cấu hình.
-- Một TTL thấp có thể giới hạn số hop nhưng không đảm bảo đúng ranh giới tổ chức nếu topology thay đổi.
+- IPv4 link-local multicast control groups have their own non-forwarding rules.
+- IPv6 link-local multicast scope is not forwarded by routers.
+- Administratively scoped multicast requires configured administrative boundaries.
+- A low TTL can cap hop counts, yet does not guarantee accurate organizational boundaries if topology changes.
 
-Không nên dùng TTL như cơ chế xác thực hoặc bảo mật. ACL, multicast boundary và chính sách membership vẫn cần thiết.
+Do not use TTL as an authentication or security mechanism. ACLs, multicast boundaries, and membership policies remain necessary.
 
-## 16. Các phạm vi mạng thường gặp
+## 16. Common Network Scopes
 
-Từ “scope” có thể chỉ phạm vi địa chỉ, phạm vi chuyển tiếp hoặc ranh giới quản trị. Cần phân biệt:
+The word "scope" can refer to address scope, forwarding reach, or administrative boundaries. Distinguish:
 
-| Phạm vi | Ý nghĩa | Ví dụ |
+| Scope | Meaning | Examples |
 |---|---|---|
-| Host-local | Chỉ trong cùng host | Loopback `127.0.0.1`, `::1` |
-| Link-local | Một link Layer 2, không qua router | IPv4 `169.254.0.0/16`, IPv6 `fe80::/10`, IPv6 multicast `ff02::/16` |
-| Subnet | Một prefix IP | `192.0.2.0/24` |
-| Broadcast domain | Phạm vi Ethernet broadcast | Một VLAN |
-| Routed network | Nhiều subnet nối qua router | Mạng campus hoặc doanh nghiệp |
-| Administrative scope | Phạm vi được tổ chức quản lý | IPv4 multicast `239.0.0.0/8` |
-| Global | Phạm vi định tuyến toàn cầu theo chính sách | Unicast public IP; IPv6 multicast global scope khi được hỗ trợ |
+| Host-local | Within the same host only | Loopback `127.0.0.1`, `::1` |
+| Link-local | A single Layer 2 link, not routed | IPv4 `169.254.0.0/16`, IPv6 `fe80::/10`, IPv6 multicast `ff02::/16` |
+| Subnet | One IP prefix | `192.0.2.0/24` |
+| Broadcast domain | Ethernet broadcast reach | One VLAN |
+| Routed network | Multiple subnets connected by routers | Campus or enterprise network |
+| Administrative scope | Scope managed by an organization | IPv4 multicast `239.0.0.0/8` |
+| Global | Global routing reach per policy | Public unicast IP; global-scope IPv6 multicast where supported |
 
-Subnet và broadcast domain thường được thiết kế tương ứng trong LAN, nhưng không phải khái niệm đồng nhất. Một VLAN có thể chứa nhiều subnet IP; một subnet cũng có thể được kéo qua hạ tầng Layer 2 phức tạp.
+Subnets and broadcast domains are often designed to align in LANs, yet they are not identical concepts. One VLAN can carry multiple IP subnets; one subnet can also span complex Layer 2 infrastructure.
 
-### 16.1. Link-local không có nghĩa host-local
+### 16.1. Link-Local Does Not Mean Host-Local
 
-Link-local cho phép giao tiếp với các node khác trên cùng link. Host-local chỉ cho phép giao tiếp bên trong một máy. Ví dụ `fe80::/10` là IPv6 unicast link-local, không phải loopback.
+Link-local allows communication with other nodes on the same link. Host-local allows communication only inside a single machine. For example, `fe80::/10` is IPv6 link-local unicast, not loopback.
 
-### 16.2. Phạm vi multicast IPv6
+### 16.2. IPv6 Multicast Scopes
 
-Scope field trong IPv6 multicast biểu thị phạm vi như interface-local, link-local, realm-local, admin-local, site-local, organization-local và global. Các router cần tuân thủ scope và cấu hình boundary tương ứng.
+The scope field in IPv6 multicast indicates scopes such as interface-local, link-local, realm-local, admin-local, site-local, organization-local, and global. Routers must respect scopes and corresponding boundary configurations.
 
-Một số scope cũ hoặc ít dùng có thể không được triển khai đồng nhất. Khi thiết kế, hãy dùng scope được định nghĩa và hỗ trợ bởi thiết bị trong mạng.
+Some legacy or rarely used scopes may not be uniformly implemented. In design, use scopes well-defined and supported by the devices in your network.
 
-## 17. Broadcast, multicast và các giao thức quen thuộc
+## 17. Broadcast, Multicast, and Familiar Protocols
 
-| Giao thức/tình huống | Mô hình thường dùng | Lý do |
+| Protocol / scenario | Typical model used | Reason |
 |---|---|---|
-| ARP request trong IPv4 LAN | Ethernet broadcast | Tìm MAC của IPv4 target trong link |
-| DHCP Discover | IPv4 broadcast trong giai đoạn client chưa có cấu hình | Tìm DHCP server hoặc relay |
-| DHCP relay | Unicast giữa relay và server | Chuyển yêu cầu qua ranh giới subnet |
-| mDNS | Multicast link-local | Khám phá dịch vụ trong link |
-| IPv6 Neighbor Discovery | IPv6 multicast | Tìm neighbor và router |
-| OSPF trên broadcast-capable network | IP multicast cho một số thông điệp | Trao đổi thông tin với router trên link |
-| IPTV trong mạng nhà cung cấp | Multicast | Phân phối cùng luồng đến nhiều thuê bao |
-| Web/API thông thường | Unicast | Request/response với endpoint cụ thể |
+| ARP request in IPv4 LAN | Ethernet broadcast | Find MAC of IPv4 target on link |
+| DHCP Discover | IPv4 broadcast while client lacks config | Locate DHCP server or relay |
+| DHCP relay | Unicast between relay and server | Forward request across subnet boundaries |
+| mDNS | Link-local multicast | Discover services on the local link |
+| IPv6 Neighbor Discovery | IPv6 multicast | Locate neighbors and routers |
+| OSPF on broadcast-capable network | IP multicast for certain messages | Exchange routing info with routers on the link |
+| IPTV in provider networks | Multicast | Distribute the same stream to many subscribers |
+| Typical Web / API | Unicast | Request/response with a specific endpoint |
 
 ### 17.1. ARP
 
-Khi host IPv4 cần tìm MAC của một địa chỉ cùng subnet, nó gửi ARP Request dưới dạng Ethernet broadcast. Host có IP đích trả lời thường bằng unicast đến requester.
+When an IPv4 host needs the MAC of an address in the same subnet, it sends an ARP Request as an Ethernet broadcast. The host owning the target IP typically replies via unicast to the requester.
 
-ARP không được router chuyển tiếp sang subnet khác. Nếu đích ở mạng khác, host tìm MAC của default gateway thay vì ARP trực tiếp cho host ở xa.
+ARP is not forwarded by routers to other subnets. If the destination is on another network, the host resolves the MAC of its default gateway instead of ARPing directly for the remote host.
 
 ### 17.2. DHCP
 
-Client chưa có địa chỉ IP có thể phát DHCP Discover bằng broadcast. DHCP relay agent nhận yêu cầu ở subnet client và chuyển tiếp đến DHCP server qua unicast hoặc cơ chế relay phù hợp.
+A client without an IP address can broadcast DHCP Discover. A DHCP relay agent receives the request on the client's subnet and forwards it to the DHCP server via unicast or an appropriate relay mechanism.
 
-DHCP cho thấy một ứng dụng có thể dùng broadcast ở đoạn đầu và unicast ở các đoạn sau.
+DHCP illustrates how an application can use broadcast on the initial segment and unicast on subsequent segments.
 
-### 17.3. mDNS và service discovery
+### 17.3. mDNS and Service Discovery
 
-mDNS dùng multicast link-local để các thiết bị trong cùng link hỏi và trả lời tên hoặc dịch vụ. Nếu cần khám phá qua nhiều subnet, thường cần DNS-SD với unicast DNS hoặc một cơ chế gateway/reflector được cấu hình rõ ràng.
+mDNS uses link-local multicast so devices on the same link query and answer names or services. If discovery is needed across multiple subnets, DNS-SD with unicast DNS or an explicitly configured gateway/reflector mechanism is typically required.
 
-Không nên mở rộng multicast link-local một cách tùy tiện vì điều đó làm thay đổi ranh giới khám phá và có thể tạo rò rỉ thông tin dịch vụ.
+Do not arbitrarily bridge link-local multicast across subnets, as doing so alters discovery boundaries and can leak service information.
 
-## 18. Multicast và UDP
+## 18. Multicast and UDP
 
-IP multicast thường được dùng cùng UDP vì UDP hỗ trợ datagram không thiết lập kết nối và một luồng có thể được nhận bởi nhiều receiver.
+IP multicast is usually paired with UDP because UDP supports connectionless datagrams and one stream can be received by many receivers.
 
-TCP được thiết kế cho kết nối unicast giữa hai endpoint; không có cơ chế TCP multicast tiêu chuẩn tương đương một kết nối gửi đến nhiều receiver.
+TCP is designed for unicast connections between two endpoints; there is no standard TCP multicast mechanism equivalent to one connection sending to many receivers.
 
-### 18.1. UDP multicast không tự bảo đảm tin cậy
+### 18.1. UDP Multicast Does Not Automatically Guarantee Reliability
 
-UDP không đảm bảo:
+UDP does not guarantee:
 
-- Mọi receiver đều nhận packet.
-- Packet đến đúng thứ tự.
-- Không có packet trùng.
-- Receiver đủ nhanh để xử lý dữ liệu.
-- Packet bị mất sẽ được truyền lại.
+- Every receiver receives the packet.
+- Packets arrive in order.
+- No duplicate packets occur.
+- Receivers are fast enough to process data.
+- Lost packets are retransmitted.
 
-Ứng dụng streaming hoặc telemetry có thể chấp nhận mất một số packet. Nếu cần độ tin cậy, ứng dụng có thể bổ sung sequence number, FEC, NACK, repair server hoặc cơ chế truyền lại phù hợp.
+Streaming or telemetry applications may tolerate losing some packets. When reliability is required, applications can add sequence numbers, FEC, NACKs, repair servers, or suitable retransmission mechanisms.
 
-### 18.2. Một nguồn, nhiều receiver
+### 18.2. One Source, Many Receivers
 
-Nếu nguồn gửi cùng một video đến 1.000 receiver bằng unicast, nguồn hoặc hạ tầng phân phối phải tạo nhiều luồng dữ liệu. Với multicast, nguồn có thể phát một luồng và mạng sao chép ở các điểm phân nhánh.
+If a source sends the same video to 1,000 receivers via unicast, the source or distribution infrastructure must generate many data streams. With multicast, the source transmits one stream and the network replicates it at branching points.
 
-Multicast tiết kiệm băng thông trên các liên kết chung, nhưng receiver cuối vẫn cần băng thông để nhận toàn bộ luồng.
+Multicast saves bandwidth on shared links, yet each end receiver still needs enough bandwidth to receive the entire stream.
 
-## 19. Anycast khác unicast, broadcast và multicast
+## 19. Anycast Differs From Unicast, Broadcast, and Multicast
 
-**Anycast** dùng cùng một địa chỉ IP unicast được quảng bá từ nhiều vị trí. Hệ thống định tuyến chọn một vị trí theo metric và chính sách routing.
+**Anycast** advertises the same unicast IP address from multiple locations. The routing system selects one location based on metrics and routing policy.
 
 ~~~mermaid
 flowchart TD
-    C["Client"] --> R["Hệ thống định tuyến"]
+    C["Client"] --> R["Routing system"]
     R --> A["Server location A"]
     R --> B["Server location B"]
     R --> D["Server location C"]
 ~~~
 
-Một client thường được đưa đến một instance trong số nhiều instance có cùng địa chỉ, không phải tất cả instance cùng nhận một packet.
+A client is typically routed to one instance among several sharing the same address, rather than all instances receiving the same packet.
 
-| Mô hình | Đích logic | Số nhóm nhận |
+| Model | Logical target | Receiving group |
 |---|---|---|
-| Unicast | Một endpoint | Một |
-| Broadcast | Mọi node trong phạm vi | Tất cả node trong scope |
-| Multicast | Một group | Các thành viên group |
-| Anycast | Một trong nhiều endpoint cùng địa chỉ | Một endpoint được routing chọn |
+| Unicast | One endpoint | One |
+| Broadcast | Every node in scope | All nodes in scope |
+| Multicast | One group | Group members |
+| Anycast | One of multiple endpoints sharing an address | One endpoint chosen by routing |
 
-Anycast thường được dùng cho DNS resolver, CDN edge và dịch vụ cần đưa client đến điểm phục vụ phù hợp.
+Anycast is commonly used for DNS resolvers, CDN edges, and services that direct clients to a suitable serving point.
 
-## 20. Hiệu năng và khả năng mở rộng
+## 20. Performance and Scalability
 
 ### 20.1. Unicast
 
-Chi phí phát dữ liệu thường tăng theo số receiver nếu nguồn phải gửi một bản sao riêng cho mỗi người. Load balancer, CDN và cache có thể phân phối tải, nhưng vẫn cần tài nguyên cho từng luồng.
+Transmission cost generally scales with the number of receivers if the source must send a separate copy to each one. Load balancers, CDNs, and caches can distribute load, yet resources are still needed per stream.
 
 ### 20.2. Broadcast
 
-Broadcast tạo tải cho mọi node trong broadcast domain, kể cả node không quan tâm đến nội dung. Khi số thiết bị và tần suất broadcast tăng, CPU host và switch có thể chịu áp lực.
+Broadcast imposes load on every node in the broadcast domain, including nodes uninterested in the content. As device counts and broadcast frequency grow, host CPUs and switches can face pressure.
 
 ### 20.3. Multicast
 
-Multicast có thể giảm số bản sao trên các liên kết dùng chung. Mạng chỉ phân phối đến các nhánh có receiver nếu membership và multicast routing hoạt động đúng.
+Multicast can reduce packet copies on shared links. The network delivers only to branches with receivers when membership and multicast routing work properly.
 
-Tuy nhiên:
+However:
 
-- Router và switch phải hỗ trợ, cấu hình multicast.
-- Membership phải được duy trì chính xác.
-- Luồng multicast có thể cạnh tranh băng thông với unicast.
-- Mất packet có thể ảnh hưởng đồng thời nhiều receiver.
-- Debug và observability phức tạp hơn unicast.
+- Routers and switches must support and be configured for multicast.
+- Membership state must be accurately maintained.
+- Multicast streams can compete with unicast for bandwidth.
+- Packet loss can affect many receivers simultaneously.
+- Debugging and observability are more complex than unicast.
 
-## 21. Bảo mật và rủi ro vận hành
+## 21. Security and Operational Risks
 
-### 21.1. Broadcast storm
+### 21.1. Broadcast Storm
 
-Broadcast storm xảy ra khi broadcast traffic tăng rất lớn, thường do loop Layer 2, thiết bị lỗi hoặc ứng dụng phát quá nhiều. Nó có thể chiếm băng thông và làm CPU switch/host quá tải.
+A broadcast storm occurs when broadcast traffic surges enormously, typically caused by Layer 2 loops, faulty devices, or chatty applications. It can saturate bandwidth and overload switch/host CPUs.
 
-Biện pháp:
+Mitigations:
 
-- Thiết kế topology Layer 2 tránh loop và dùng STP/RSTP phù hợp.
-- Giới hạn broadcast domain bằng VLAN hợp lý.
-- Dùng storm control theo chính sách.
-- Theo dõi broadcast rate và port utilization.
+- Design Layer 2 topologies without loops and use STP/RSTP appropriately.
+- Bound broadcast domains sensibly using VLANs.
+- Apply storm control according to policy.
+- Monitor broadcast rates and port utilization.
 
-### 21.2. Smurf và directed broadcast
+### 21.2. Smurf and Directed Broadcast
 
-Smurf là kiểu tấn công khuếch đại cũ, trong đó attacker giả mạo địa chỉ nguồn của nạn nhân rồi gửi ICMP Echo Request đến directed broadcast. Nhiều host phản hồi về nạn nhân.
+Smurf is a classic amplification attack where an attacker spoofs the victim's source address and sends ICMP Echo Requests to a directed broadcast address. Many hosts reply to the victim.
 
-Tắt directed-broadcast forwarding trên router biên là biện pháp quan trọng để giảm nguy cơ này. Firewall và chống spoofing ở mạng biên cũng cần được cấu hình phù hợp.
+Disabling directed-broadcast forwarding on edge routers is a key measure to reduce this risk. Firewalls and anti-spoofing filtering at network borders should also be properly configured.
 
-### 21.3. Multicast leakage
+### 21.3. Multicast Leakage
 
-Nếu multicast boundary hoặc ACL cấu hình sai, luồng có thể đi đến nơi không mong muốn. Điều này có thể làm lộ video, audio, dữ liệu telemetry hoặc nội dung nội bộ.
+If multicast boundaries or ACLs are misconfigured, streams can travel to unintended places. This can expose video, audio, telemetry, or internal content.
 
-### 21.4. Membership không phải xác thực
+### 21.4. Membership Is Not Authentication
 
-IGMP/MLD join chỉ cho biết host muốn nhận group. Nó không xác minh danh tính người dùng hoặc quyền xem nội dung.
+An IGMP/MLD join merely states that a host wants to receive a group. It does not verify user identity or authorization to view content.
 
-Nếu nội dung nhạy cảm, cần xác thực và mã hóa ở tầng ứng dụng hoặc cơ chế bảo vệ phù hợp. Không coi việc group address khó đoán là một ranh giới bảo mật.
+If content is sensitive, apply application-layer authentication and encryption or appropriate protections. Do not treat an obscure group address as a security boundary.
 
-### 21.5. Kiểm soát thực tế
+### 21.5. Practical Controls
 
-- Dùng ACL và multicast boundary để giới hạn nguồn, nhóm và phạm vi.
-- Chỉ bật multicast routing ở nơi cần thiết.
-- Giám sát membership, source và traffic rate.
-- Giới hạn tốc độ broadcast/multicast khi thiết bị hỗ trợ.
-- Mã hóa nội dung nhạy cảm ở tầng ứng dụng.
-- Không xem IGMP snooping là firewall hoặc cơ chế xác thực.
+- Use ACLs and multicast boundaries to restrict sources, groups, and scopes.
+- Enable multicast routing only where needed.
+- Monitor membership, sources, and traffic rates.
+- Rate-limit broadcast/multicast when devices support it.
+- Encrypt sensitive content at the application layer.
+- Do not treat IGMP snooping as a firewall or authentication mechanism.
 
-## 22. Quan sát và chẩn đoán
+## 22. Observation and Diagnostics
 
-Các công cụ Linux hữu ích:
+Useful Linux tools:
 
 ~~~bash
 ip addr
@@ -564,80 +564,80 @@ tcpdump -ni eth0 'ether broadcast or multicast'
 tcpdump -ni eth0 'igmp or icmp6'
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `ip maddr` hiển thị địa chỉ multicast mà interface tham gia.
-- `bridge mdb` hiển thị multicast database trên bridge hỗ trợ snooping.
-- `tcpdump` giúp quan sát frame broadcast/multicast, IGMP và ICMPv6.
-- `ip route` cho biết đường unicast; nó không tự cho biết đầy đủ multicast forwarding state.
+- `ip maddr` shows multicast addresses joined by an interface.
+- `bridge mdb` shows the multicast database on a snooping bridge.
+- `tcpdump` captures broadcast/multicast frames, IGMP, and ICMPv6.
+- `ip route` shows unicast paths; it does not by itself show full multicast forwarding state.
 
-Trên router hoặc switch chuyên dụng, cần kiểm tra thêm IGMP/MLD membership table, querier state, multicast routing table, RPF interface và PIM neighbor.
+On dedicated routers or switches, also inspect IGMP/MLD membership tables, querier state, multicast routing tables, RPF interfaces, and PIM neighbors.
 
-### 22.1. Kiểm tra frame và địa chỉ IP
+### 22.1. Checking Frames and IP Addresses
 
-Khi capture Ethernet, hãy xem cả:
+When capturing Ethernet traffic, inspect all of:
 
 - Destination MAC.
 - EtherType.
 - Destination IP.
 - TTL/Hop Limit.
-- UDP port hoặc protocol payload.
+- UDP port or payload protocol.
 
-MAC multicast không xác định duy nhất IPv4/IPv6 multicast group vì ánh xạ MAC có thể nhiều-một.
+A multicast MAC does not uniquely identify an IPv4/IPv6 multicast group because MAC mapping can be many-to-one.
 
-### 22.2. Vì sao receiver không nhận multicast?
+### 22.2. Why Doesn't a Receiver Receive Multicast?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Ứng dụng chưa join đúng group/interface.
-- Chọn sai network interface hoặc source address.
-- IGMP/MLD report không đến được querier.
-- Switch snooping không có querier hoặc membership đã hết hạn.
-- Router không có multicast route hoặc RPF check thất bại.
-- ACL/firewall chặn group hoặc UDP port.
-- TTL/Hop Limit hoặc scope không đủ.
-- Nguồn không phát hoặc phát sai địa chỉ/port.
+- The application has not joined the right group/interface.
+- Wrong network interface or source address selected.
+- IGMP/MLD reports do not reach the querier.
+- Snooping switch lacks a querier or membership has expired.
+- Router lacks a multicast route or RPF check fails.
+- ACL/firewall blocks the group or UDP port.
+- Insufficient TTL/Hop Limit or wrong scope.
+- Source is not transmitting or is sending to the wrong address/port.
 
-## 23. Chọn mô hình truyền theo tình huống
+## 23. Choosing a Transmission Model by Scenario
 
-| Nhu cầu | Mô hình thường phù hợp | Lý do |
+| Requirement | Typically suitable model | Reason |
 |---|---|---|
-| Client gọi API hoặc web server | Unicast | Một request đến endpoint cụ thể |
-| Host tìm MAC của IPv4 neighbor | Broadcast ở Layer 2 | Chưa biết MAC đích |
-| Client chưa có IP tìm DHCP server | Broadcast và/hoặc relay | Discovery ban đầu trong subnet |
-| Khám phá dịch vụ trong LAN nhỏ | Link-local multicast | Chỉ các host cùng link tham gia |
-| Phát IPTV đến nhiều thuê bao trong mạng được quản lý | Multicast | Chia sẻ luồng trên liên kết chung |
-| Gửi log riêng đến collector | Unicast | Cần định tuyến và kiểm soát đích |
-| Cập nhật trạng thái đến mọi node trong VLAN | Broadcast nếu payload thực sự cần mọi node; nếu không, cân nhắc group | Tránh phát thừa |
-| Đưa client đến điểm dịch vụ gần theo routing | Anycast | Một trong nhiều instance phục vụ request |
+| Client calls an API or web server | Unicast | One request to a specific endpoint |
+| Host finds MAC of an IPv4 neighbor | Layer 2 broadcast | Destination MAC is unknown |
+| Client without IP locates DHCP server | Broadcast and/or relay | Initial discovery within subnet |
+| Service discovery in a small LAN | Link-local multicast | Only hosts on the same link participate |
+| Distributing IPTV to many subscribers in a managed network | Multicast | Shares stream across common links |
+| Sending private logs to a collector | Unicast | Requires routing and destination control |
+| Status updates to every node in a VLAN | Broadcast only if payload truly applies to every node; otherwise consider a group | Avoids unnecessary transmissions |
+| Directing clients to a nearby service point via routing | Anycast | One of multiple instances serves the request |
 
-Đừng chọn broadcast chỉ vì nó dễ lập trình. Nếu chỉ một nhóm nhỏ cần dữ liệu, multicast hoặc một hệ thống pub/sub ở tầng ứng dụng thường phù hợp hơn.
+Do not choose broadcast simply because it is easy to code. If only a small group needs data, multicast or an application-layer pub/sub system is usually more appropriate.
 
-## 24. Tự kiểm tra
+## 24. Self-Check
 
-1. Unicast, broadcast và multicast khác nhau về tập người nhận như thế nào?
-2. Ethernet broadcast dùng MAC đích nào?
-3. Broadcast domain thường liên hệ với VLAN ra sao?
-4. Router có chuyển tiếp Ethernet broadcast không?
-5. Limited broadcast IPv4 khác directed broadcast như thế nào?
-6. Vì sao IPv6 không dùng broadcast?
-7. IPv4 multicast dùng dải địa chỉ nào?
-8. Dải `224.0.0.0/24` có đặc điểm gì?
-9. Địa chỉ `239.0.0.0/8` dùng cho mục đích nào?
-10. IPv6 multicast dùng prefix nào và scope được biểu diễn ra sao?
-11. IGMP và MLD làm nhiệm vụ gì?
-12. IGMP snooping khác multicast routing như thế nào?
-13. Vì sao cần querier?
-14. PIM và RPF tham gia vào multicast routing ra sao?
-15. TTL/Hop Limit khác multicast scope như thế nào?
-16. Anycast khác multicast như thế nào?
-17. Vì sao UDP multicast không tự bảo đảm reliable delivery?
-18. Những nguyên nhân nào khiến receiver không nhận được multicast?
-19. Vì sao multicast group membership không phải xác thực?
-20. Khi nào nên dùng unicast thay cho broadcast?
+1. How do unicast, broadcast, and multicast differ in their receiver sets?
+2. Which destination MAC does Ethernet broadcast use?
+3. How does a broadcast domain typically relate to a VLAN?
+4. Do routers forward Ethernet broadcast frames?
+5. How does IPv4 limited broadcast differ from directed broadcast?
+6. Why does IPv6 not use broadcast?
+7. Which address range does IPv4 multicast use?
+8. What is special about the `224.0.0.0/24` range?
+9. What is `239.0.0.0/8` used for?
+10. Which prefix does IPv6 multicast use and how is scope represented?
+11. What tasks do IGMP and MLD perform?
+12. How does IGMP snooping differ from multicast routing?
+13. Why is a querier needed?
+14. How do PIM and RPF participate in multicast routing?
+15. How do TTL/Hop Limit differ from multicast scope?
+16. How does anycast differ from multicast?
+17. Why does UDP multicast not automatically guarantee reliable delivery?
+18. What causes can prevent a receiver from receiving multicast?
+19. Why is multicast group membership not authentication?
+20. When should unicast be used instead of broadcast?
 
-**Gợi ý trả lời:** Unicast gửi đến một đích, broadcast đến mọi node trong scope, multicast đến group member; Ethernet broadcast dùng FF:FF:FF:FF:FF:FF; VLAN thường tạo broadcast domain; router không chuyển tiếp frame broadcast; limited broadcast chỉ trong link còn directed broadcast nhắm subnet; IPv6 dùng multicast cho discovery thay broadcast; IPv4 multicast là 224.0.0.0/4; 224.0.0.0/24 là link-local control; 239/8 là administratively scoped; IPv6 multicast là FF00::/8 với scope field; IGMP/MLD quản lý membership; snooping kiểm soát port trong Layer 2 còn PIM định tuyến giữa subnet; querier duy trì membership; PIM xây cây và RPF kiểm tra hướng nguồn; TTL/Hop Limit đếm hop còn scope quy định phạm vi logic; anycast chọn một instance theo routing còn multicast phân phối đến group; UDP không có ACK/retransmission mặc định; join/interface/querier/snooping/RPF/ACL/TTL đều có thể gây lỗi; membership không xác minh quyền; unicast phù hợp khi có đích cụ thể hoặc cần kiểm soát từng phiên.
+**Suggested answers:** Unicast sends to one destination, broadcast to all nodes in scope, multicast to group members; Ethernet broadcast uses FF:FF:FF:FF:FF:FF; a VLAN typically defines a broadcast domain; routers do not forward broadcast frames; limited broadcast stays on-link while directed broadcast targets a subnet; IPv6 uses multicast for discovery instead of broadcast; IPv4 multicast is 224.0.0.0/4; 224.0.0.0/24 is link-local control; 239/8 is administratively scoped; IPv6 multicast is FF00::/8 with a scope field; IGMP/MLD manage membership; snooping controls Layer 2 ports while PIM routes across subnets; the querier maintains membership state; PIM builds trees and RPF checks source direction; TTL/Hop Limit counts hops while scope defines logical boundaries; anycast routes to one instance while multicast distributes to a group; UDP has no default ACK/retransmission; join/interface/querier/snooping/RPF/ACL/TTL issues can all cause failures; membership does not verify authorization; unicast suits specific destinations or per-session control.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Unicast, broadcast và multicast mô tả ba cách phân phối dữ liệu với tập người nhận khác nhau. Unicast phù hợp cho giao tiếp endpoint-to-endpoint; broadcast hữu ích cho discovery trong một phạm vi cục bộ nhưng có thể tạo tải cho mọi node; multicast gửi một luồng đến nhóm receiver và có thể tiết kiệm băng thông khi mạng hỗ trợ membership và routing. Cần phân biệt broadcast Layer 2 với IPv4 broadcast, multicast group với địa chỉ host, IGMP/MLD membership với multicast routing, và scope với TTL/Hop Limit. IPv6 không có broadcast mà dùng multicast cho các chức năng như Neighbor Discovery. Lựa chọn đúng mô hình đòi hỏi hiểu topology, phạm vi mạng, khả năng thiết bị, consistency, bảo mật và cách quan sát lưu lượng.
+Unicast, broadcast, and multicast describe three data distribution models with different receiver sets. Unicast fits endpoint-to-endpoint communication; broadcast is useful for discovery within a local scope yet imposes load on every node; multicast sends one stream to a group of receivers and can save bandwidth when networks support membership and routing. Distinguish Layer 2 broadcast from IPv4 broadcast, multicast groups from host addresses, IGMP/MLD membership from multicast routing, and scope from TTL/Hop Limit. IPv6 has no broadcast, relying on multicast for functions like Neighbor Discovery. Selecting the right model requires understanding topology, network scope, device capabilities, consistency, security, and traffic observability.

@@ -1,145 +1,145 @@
-# Nhận diện giới hạn của số ca, tỷ lệ thành công và độ bao phủ mã
+# Recognizing Limitations of Case Counts, Pass Rates, and Code Coverage
 
-Khi đánh giá chất lượng kiểm thử, nhóm thường nhìn vào ba con số quen thuộc: số lượng ca kiểm thử, tỷ lệ ca chạy thành công và độ bao phủ mã nguồn. Các chỉ số này hữu ích để theo dõi quy mô, trạng thái thực thi và phần mã đã được chạy qua. Tuy nhiên, chúng không tự chứng minh rằng hệ thống đáp ứng đúng yêu cầu, các rủi ro quan trọng đã được kiểm tra hay lỗi nghiêm trọng sẽ được phát hiện trước khi phát hành.
+When evaluating test quality, teams often look at three familiar numbers: test case count, pass rate, and source code coverage. These metrics help track suite size, execution status, and executed code portions. However, they do not by themselves prove the system meets requirements, critical risks were tested, or severe defects will be caught before release.
 
-Một bộ kiểm thử có hàng nghìn ca vẫn có thể bỏ sót một quy tắc nghiệp vụ quan trọng. Tỷ lệ pass 99% có thể che giấu một kiểm thử bảo mật trọng yếu đang thất bại hoặc nhiều ca bị bỏ qua. Độ bao phủ câu lệnh 100% vẫn có thể đạt được khi kiểm thử không xác nhận kết quả hoặc chỉ chạy một nhánh của điều kiện phức tạp. Vì vậy, cần hiểu mỗi chỉ số đo điều gì, không đo điều gì và nên kết hợp với bằng chứng nào.
+A suite with thousands of cases can still miss an essential business rule. A 99% pass rate can hide a failing critical security test or many skipped cases. Achieving 100% statement coverage can still happen when tests do not verify outcomes or traverse only one branch of a compound condition. Therefore, teams must understand what each metric measures, what it does not measure, and which evidence must accompany it.
 
-Trong chiến lược kiểm thử, mục tiêu là tạo ra bằng chứng đáng tin cậy về các hành vi và rủi ro quan trọng. Số ca, tỷ lệ thành công và độ bao phủ mã chỉ là những tín hiệu hỗ trợ quyết định. Chúng cần được diễn giải trong bối cảnh yêu cầu, mức độ rủi ro, chất lượng assertion, tính ổn định của kiểm thử và kết quả vận hành.
+In a testing strategy, the goal is producing trustworthy evidence about critical behaviors and risks. Case counts, pass rates, and code coverage are merely decision-support signals. They must be interpreted within the context of requirements, risk levels, assertion quality, test stability, and operational outcomes.
 
-## 1. Phân biệt ba chỉ số thường gặp
+## 1. Distinguishing Three Common Metrics
 
-### Số lượng ca kiểm thử
+### Test Case Count
 
-Số lượng ca kiểm thử cho biết bộ kiểm thử có bao nhiêu trường hợp được định nghĩa hoặc thực thi. Nó có thể phản ánh phạm vi công việc đã tạo ra, nhưng không cho biết các trường hợp đó quan trọng đến đâu, có độc lập hay không, hoặc có kiểm tra được hành vi cần bảo vệ hay không.
+Test case count shows how many cases are defined or executed in a suite. It reflects work volume created, yet reveals neither how important those cases are, whether they are independent, nor whether they verify behaviors needing protection.
 
-Một nhóm có thể có nhiều ca kiểm thử vì tách một kịch bản thành nhiều trường hợp dữ liệu, kiểm tra nhiều biến thể hoặc tạo nhiều assertion. Một nhóm khác có thể dùng ít ca hơn nhưng bao phủ các rủi ro quan trọng bằng bảng quyết định, kiểm thử dựa trên thuộc tính hoặc kịch bản tích hợp có thiết kế tốt. Không thể kết luận bộ nào tốt hơn chỉ từ số lượng.
+One team may have many test cases by splitting one scenario across multiple data cases, testing minor variants, or separating assertions. Another team may use fewer cases yet cover critical risks through decision tables, property-based testing, or well-designed integration scenarios. You cannot conclude which suite is better from counts alone.
 
-### Tỷ lệ thành công
+### Pass Rate
 
-Tỷ lệ thành công (pass rate) thường được tính bằng số ca đạt chia cho số ca đã thực thi và được tính vào mẫu số trong một lần chạy hoặc khoảng thời gian xác định. Nó phản ánh trạng thái của bộ kiểm thử tại thời điểm đo, nhưng không cho biết vì sao ca thất bại, các ca quan trọng có được chạy hay không hoặc assertion có đủ mạnh không.
+Pass rate is typically calculated as passing cases divided by executed cases counted in the denominator during a run or defined period. It reflects suite status at measurement time, yet does not explain why cases failed, whether critical cases ran, or whether assertions are strong enough.
 
-Một tỷ lệ cao có thể là tín hiệu tốt nếu phạm vi kiểm thử đầy đủ, kết quả ổn định và mọi kiểm tra quan trọng đều thực thi. Nhưng tỷ lệ đó có thể gây hiểu nhầm nếu nhiều test bị bỏ qua, test chập chờn được chạy lại đến khi xanh, hoặc các assertion chỉ kiểm tra rằng chương trình không phát sinh ngoại lệ.
+A high pass rate is a good signal when test scope is complete, results are stable, and all critical checks execute. Yet that same rate misleads if many tests are skipped, flaky tests are retried until green, or assertions check only that no exception was thrown.
 
-### Độ bao phủ mã nguồn
+### Source Code Coverage
 
-Độ bao phủ mã (code coverage) đo phần mã có thể thực thi đã được thực thi trong quá trình chạy kiểm thử, theo một tiêu chí nhất định. Các tiêu chí phổ biến gồm độ bao phủ câu lệnh, nhánh, điều kiện và đường đi. Chỉ số giúp tìm những phần mã chưa được chạy, nhưng không chứng minh phần mã đã chạy được kiểm tra đúng về mặt kết quả.
+Code coverage measures executable code run during test execution under a chosen criterion. Common criteria include statement, branch, condition, and path coverage. This metric helps locate unexecuted code, yet does not prove executed code was verified for right outcomes.
 
-Ví dụ, một kiểm thử có thể gọi hàm tính chiết khấu và đi qua tất cả dòng lệnh nhưng không kiểm tra số tiền trả về. Coverage tăng, trong khi lỗi tính toán vẫn có thể tồn tại. Độ bao phủ mã cần được xem như bản đồ thực thi, không phải thước đo trực tiếp về tính đúng đắn.
+For example, a test can call a discount-calculation function and step through every line without checking the returned amount. Coverage rises while calculation bugs can remain. Code coverage should serve as an execution map, not a direct measure of correctness.
 
-| Chỉ số | Đo lường chính | Câu hỏi nó có thể hỗ trợ | Điều nó không tự chứng minh |
+| Metric | Primary measurement | Question it can support | What it does not prove |
 |---|---|---|---|
-| Số ca kiểm thử | Quy mô bộ trường hợp | Nhóm đã xây dựng bao nhiêu trường hợp? | Các trường hợp có giá trị, độc lập và bao phủ rủi ro không? |
-| Tỷ lệ pass | Kết quả thực thi | Bao nhiêu ca đạt trong phạm vi đo? | Hệ thống đúng, không có lỗi nghiêm trọng hoặc test đủ mạnh không? |
-| Code coverage | Mã được thực thi | Phần nào của mã đã được chạy? | Kết quả đúng, yêu cầu được bao phủ hoặc lỗi có thể bị phát hiện không? |
+| Test case count | Suite size | How many cases has the team built? | Whether cases are valuable, independent, or cover risks |
+| Pass rate | Execution outcomes | How many cases passed within measured scope? | Whether the system is right, free of severe bugs, or tests are strong |
+| Code coverage | Executed code | Which parts of code ran? | Whether outputs are right, requirements covered, or defects catchable |
 
-## 2. Giới hạn của số lượng ca kiểm thử
+## 2. Limitations of Test Case Counts
 
-### Nhiều ca không đồng nghĩa với nhiều bằng chứng
+### More Cases Do Not Equal More Evidence
 
-Số lượng có thể tăng mà giá trị phát hiện lỗi không tăng tương ứng. Ví dụ, một nhóm tạo 100 ca chỉ thay đổi tên khách hàng nhưng dùng cùng một đường xử lý và cùng một kiểu assertion. Nếu lỗi nằm ở quy tắc làm tròn giá hoặc phân quyền theo tổ chức, các ca đó có thể không phát hiện được vấn đề.
+Counts can grow without corresponding gains in fault detection. For instance, a team creates 100 cases changing only customer names while exercising the same processing path and assertion style. If a defect lies in price rounding or organization-level authorization, those cases will not catch it.
 
-Một bộ kiểm thử có thể bị phình to do:
+A test suite can bloat due to:
 
-- Tạo nhiều trường hợp gần như trùng nhau mà không có khác biệt rủi ro rõ ràng.
-- Chia quá nhỏ dữ liệu kiểm thử trong khi không thêm hành vi cần xác nhận.
-- Giữ lại ca lỗi thời sau khi yêu cầu hoặc kiến trúc đã thay đổi.
-- Tạo kiểm thử chỉ để tăng số lượng hoặc đạt mục tiêu báo cáo.
-- Đếm từng tham số của một test parameterized như một ca riêng ở hệ thống này nhưng lại đếm cả bộ như một ca ở hệ thống khác.
+- Creating near-duplicate cases without clear risk differences.
+- Over-fragmenting test data without adding behaviors to verify.
+- Keeping outdated cases after requirements or architecture changed.
+- Writing tests merely to boost counts or meet reporting targets.
+- Counting each parameter row of a parameterized test as a separate case in one system while counting the entire block as one case in another.
 
-Số lượng chỉ có ý nghĩa khi cách đếm được định nghĩa nhất quán và từng ca có mục tiêu kiểm tra rõ. Một test parameterized với 20 bộ dữ liệu có thể đại diện cho 20 lần thực thi, một định nghĩa test với 20 tham số hoặc một nhóm logic duy nhất. Báo cáo cần nêu đang đếm định nghĩa, trường hợp dữ liệu hay lần thực thi.
+Counts are meaningful only when counting rules are defined consistently and each case has a clear verification objective. One parameterized test with 20 datasets might represent 20 executions, one test definition with 20 parameters, or a single logical group. Reports must state whether they count definitions, data cases, or executions.
 
-### Số lượng không phản ánh mức độ rủi ro
+### Counts Do Not Reflect Risk Levels
 
-Một ca kiểm tra màu sắc của nhãn có thể được tính ngang với ca xác nhận người dùng không thể đọc dữ liệu của tenant khác. Nhưng hậu quả của hai lỗi khác nhau rất lớn. Nếu chỉ đặt mục tiêu tăng số lượng, nhóm dễ ưu tiên những trường hợp dễ tạo thay vì các kịch bản khó nhưng quan trọng.
+A test checking label color may be counted equally alongside one verifying a user cannot read another tenant's data. Yet the consequences of those two defects differ vastly. Setting count targets encourages teams to favor easy cases over difficult yet vital scenarios.
 
-Nên xem xét số lượng cùng với:
+Counts should be evaluated alongside:
 
-- Mức độ quan trọng của yêu cầu và mục tiêu chất lượng.
-- Khả năng xảy ra và tác động của lỗi.
-- Độ đa dạng của dữ liệu, trạng thái và môi trường.
-- Tính độc lập và khả năng tái hiện của từng ca.
-- Mức độ mạnh của assertion và khả năng phát hiện lỗi.
-- Các rủi ro chưa có kiểm thử hoặc chưa có bằng chứng.
+- Criticality of requirements and quality goals.
+- Likelihood and impact of defects.
+- Diversity of data, states, and environments.
+- Independence and reproducibility of each case.
+- Assertion strength and fault-detection capability.
+- Risks lacking tests or evidence.
 
-### Số lượng có thể che giấu khoảng trống
+### Counts Can Conceal Gaps
 
-Một bộ kiểm thử lớn có thể tập trung quá nhiều vào luồng thành công và bỏ qua trường hợp lỗi, quyền truy cập, đồng thời, retry hoặc dữ liệu biên. Chỉ đếm số ca không cho thấy các nhóm tình huống nào đang thiếu.
+A large suite can over-focus on happy paths while neglecting error cases, permissions, concurrency, retries, or boundary data. Counting cases alone fails to reveal which scenario groups are missing.
 
-Ví dụ, 80 ca E2E có thể đều tạo đơn hàng thành công. Nhưng hệ thống vẫn có thể xử lý sai khi thanh toán timeout sau khi đối tác đã thu tiền, khi webhook đến trễ hoặc khi hai yêu cầu cập nhật cùng một đơn hàng. Nhóm cần lập bản đồ ca kiểm thử theo rủi ro và loại hành vi thay vì chỉ xem tổng số.
+For example, 80 E2E cases might all place orders successfully. Yet the system may still fail when payment times out after the partner already charged, when webhooks arrive late, or when two requests update the same order. Teams must map test cases to risks and behavior types rather than checking totals.
 
-### Số lượng tăng có thể làm chi phí tăng
+### Rising Counts Increase Costs
 
-Mỗi ca cần được đọc hiểu, cập nhật khi yêu cầu thay đổi, chuẩn bị dữ liệu và điều tra khi thất bại. Nhiều ca trùng lặp hoặc mong manh làm pipeline chậm và tăng chi phí duy trì. Bộ kiểm thử lớn nhưng khó bảo trì có thể khiến nhóm ngại sửa, bỏ qua cảnh báo hoặc giảm tần suất chạy.
+Every case must be read, updated when requirements shift, provisioned with data, and investigated when failing. Many duplicate or brittle cases slow pipelines and inflate maintenance costs. Large, hard-to-maintain suites can make teams reluctant to fix issues, ignore alerts, or run tests less often.
 
-Không nên xóa test chỉ để giảm số lượng. Trước khi hợp nhất hoặc loại bỏ, hãy xác định mục tiêu của test, mức độ trùng lặp, rủi ro nó bảo vệ và bằng chứng thay thế. Một test dài nhưng bảo vệ luồng trọng yếu có thể đáng giữ; nhiều test tương đương chỉ khác dữ liệu không mang thêm giá trị có thể được tổ chức lại.
+Do not delete tests just to shrink counts. Before consolidating or removing tests, identify the test's goal, duplication level, protected risk, and alternative evidence. One longer test guarding a critical flow can be worth keeping; many equivalent tests differing only in non-meaningful data can be reorganized.
 
-## 3. Giới hạn của tỷ lệ thành công
+## 3. Limitations of Pass Rates
 
-### Mẫu số có thể làm thay đổi cách hiểu
+### Denominators Change Interpretation
 
-Tỷ lệ pass cần định nghĩa rõ mẫu số. Nếu tính trên số ca đã thực thi, test bị skip hoặc không được lên lịch có thể không xuất hiện trong mẫu số. Nếu chỉ tính kết quả cuối sau retry, các lần thất bại đầu tiên có thể biến mất khỏi báo cáo.
+Pass rates require a clear denominator. If calculated over executed cases, skipped or unscheduled tests drop out of the denominator. If using only final results after retries, initial failures vanish from reports.
 
-Ví dụ, một bộ có 100 ca được lập kế hoạch: 90 ca pass, 5 fail và 5 bị skip. Nếu chỉ tính ca đã thực thi, pass rate là 90/95, khoảng 94,7%. Nếu tính trên toàn bộ kế hoạch và xem skip là chưa có bằng chứng, tỷ lệ hoàn thành đạt yêu cầu chỉ là 90/100, tức 90%. Cả hai phép tính có thể hữu ích nhưng trả lời hai câu hỏi khác nhau. Báo cáo phải nêu rõ cách tính và hiển thị số skip riêng.
+For example, a suite plans 100 cases: 90 pass, 5 fail, and 5 are skipped. Over executed cases, pass rate is 90/95, roughly 94.7%. Across the entire plan treating skips as missing evidence, verified completion is 90/100, or 90%. Both calculations can be useful yet answer different questions. Reports must disclose formulas and show skip counts separately.
 
-Nên phân biệt ít nhất:
+At minimum, distinguish:
 
-- **Pass:** ca đã chạy và đạt assertion.
-- **Fail:** ca đã chạy và không đạt assertion.
-- **Skipped:** ca bị bỏ qua theo điều kiện hoặc cấu hình.
-- **Blocked / not run:** ca chưa chạy vì môi trường, phụ thuộc hoặc pipeline bị chặn.
-- **Flaky / rerun:** ca có kết quả không nhất quán giữa các lần chạy.
-- **Not applicable:** ca không áp dụng cho cấu hình hoặc phạm vi cụ thể, có lý do được ghi nhận.
+- **Pass:** case ran and satisfied assertions.
+- **Fail:** case ran and failed assertions.
+- **Skipped:** case bypassed due to conditions or configuration.
+- **Blocked / not run:** case could not execute due to environment, dependencies, or pipeline blocks.
+- **Flaky / rerun:** case yielded inconsistent results across runs.
+- **Not applicable:** case inapplicable to a specific config or scope, with documented rationale.
 
-Không nên gộp skipped, blocked và not applicable thành một trạng thái chung nếu chúng có ý nghĩa khác nhau. Test bị skip do cấu hình không hỗ trợ khác với test quan trọng không chạy được vì môi trường hỏng.
+Do not merge skipped, blocked, and not applicable into one bucket if their meanings differ. A test skipped for an unsupported config differs from a critical test unable to run due to a broken environment.
 
-### Tỷ lệ pass cao có thể che giấu lỗi nghiêm trọng
+### High Pass Rates Can Hide Severe Failures
 
-Giả sử một bộ có 999 ca pass và một ca bảo mật thất bại. Pass rate là 99,9%, nhưng nếu ca đó kiểm tra khả năng truy cập dữ liệu trái phép thì quyết định phát hành không thể dựa trên tỷ lệ tổng hợp. Một số kiểm tra có tính chất bắt buộc hoặc bảo vệ rủi ro nghiêm trọng cần được xem như điều kiện riêng.
+Suppose a suite has 999 passing cases and one failing security case. Pass rate is 99.9%, yet if that one case checks unauthorized data access, release decisions cannot rest on the aggregate rate. Mandatory checks or checks guarding severe risks must be treated as distinct gates.
 
-Nên báo cáo trạng thái theo nhóm quan trọng: bảo mật, toàn vẹn dữ liệu, thanh toán, quyền truy cập, khả năng phục hồi và luồng nghiệp vụ cốt lõi. Một tỷ lệ tổng thể có thể che khuất việc một nhóm kiểm thử quan trọng đang thất bại hoàn toàn.
+Report statuses by critical groups: security, data integrity, payments, access control, recoverability, and core business flows. An overall rate can mask an entire critical group failing.
 
-### Retry có thể làm đẹp số liệu
+### Retries Can Polish Metrics
 
-Nếu pipeline tự động chạy lại test thất bại cho đến khi pass và chỉ hiển thị kết quả cuối, tỷ lệ pass sẽ không phản ánh độ ổn định của lần chạy đầu. Một test có xác suất thất bại ngẫu nhiên vẫn tạo ra chi phí, thời gian chờ và sự thiếu tin cậy dù cuối cùng có thể xanh.
+If pipelines auto-retry failing tests until passing and display only final outcomes, pass rates fail to reflect first-run stability. A test failing intermittently still creates cost, wait times, and distrust even if it eventually turns green.
 
-Hãy lưu và báo cáo riêng:
+Store and report separately:
 
-- Tỷ lệ pass ở lần chạy đầu (first-run pass rate).
-- Tỷ lệ test cần chạy lại (rerun rate).
-- Tỷ lệ test được xác nhận là flaky.
-- Kết quả cuối cùng sau retry.
-- Số lần retry và tổng thời gian bị tiêu tốn.
+- First-run pass rate.
+- Rerun rate.
+- Confirmed flaky test rate.
+- Final outcome after retries.
+- Retry counts and total time consumed.
 
-Retry có thể dùng để thu thập thêm bằng chứng, nhưng không nên biến một lần chạy lại thành cơ chế xóa lịch sử thất bại. Với test có rủi ro cao, thất bại lần đầu vẫn cần được điều tra theo chính sách.
+Retries can gather additional diagnostic evidence, yet must not become a mechanism to erase failure history. For high-risk tests, first-run failures still require investigation per policy.
 
-### Pass không đảm bảo assertion đủ mạnh
+### Passing Does Not Guarantee Strong Assertions
 
-Một ca có thể pass vì kiểm tra quá ít. Ví dụ, test gọi API tạo thanh toán và chỉ xác nhận HTTP status là 200. API có thể trả trạng thái `FAILED` trong body, số tiền sai hoặc giao dịch bị tạo trùng mà test vẫn pass.
+A case can pass because it checks too little. For example, a test calls a payment-creation API and asserts only HTTP status 200. The API might return `FAILED` in the body, wrong amounts, or create duplicate transactions while the test still passes.
 
-Assertion cần kiểm tra những kết quả có ý nghĩa với hợp đồng và nghiệp vụ, chẳng hạn:
+Assertions must verify contract- and business-meaningful outcomes, such as:
 
-- Mã trạng thái và cấu trúc phản hồi.
-- Giá trị, đơn vị và trạng thái nghiệp vụ.
-- Tác dụng phụ trong cơ sở dữ liệu hoặc sự kiện phát ra.
-- Quyền truy cập và dữ liệu không được tiết lộ.
-- Tính lặp an toàn và bất biến khi có retry.
-- Thông báo, khả năng phục hồi và trạng thái sau lỗi.
+- Status codes and response schemas.
+- Values, units, and business states.
+- Database side effects or emitted events.
+- Access controls and non-disclosure of protected data.
+- Safe repeatability and invariants during retries.
+- Error messages, recoverability, and post-error states.
 
-Tỷ lệ pass chỉ đáng tin khi nhóm hiểu test đã xác nhận điều gì và assertion có khả năng phân biệt hành vi đúng với hành vi sai.
+Pass rates are credible only when teams understand what tests verified and whether assertions distinguish right from wrong behavior.
 
-### Pass rate có thể biến động do phạm vi và môi trường
+### Pass Rates Fluctuate with Scope and Environment
 
-So sánh hai bản build chỉ hợp lý khi phạm vi test, dữ liệu, môi trường và quy tắc tính tương đương. Nếu một bản build chạy 500 test còn bản khác chạy 700 test, tỷ lệ pass có thể tăng chỉ vì nhóm test khó đã bị loại khỏi lần chạy. Nếu môi trường thay đổi, chênh lệch cũng có thể do runner, sandbox hoặc cấu hình chứ không phải sản phẩm.
+Comparing two builds makes sense only when test scope, data, environments, and calculation rules match. If one build runs 500 tests and another runs 700, pass rate might rise simply because harder tests were dropped from the run. If environments change, gaps may stem from runners, sandboxes, or configs rather than the product.
 
-Khi báo cáo theo thời gian, hãy ghi nhận commit, phiên bản test suite, môi trường, nhóm test và các thay đổi trong phạm vi. Phân biệt xu hướng chất lượng sản phẩm với thay đổi cách đo.
+When tracking over time, log commits, test suite versions, environments, test groups, and scope changes. Separate product quality trends from measurement shifts.
 
-## 4. Giới hạn của độ bao phủ mã nguồn
+## 4. Limitations of Code Coverage
 
-### Statement coverage không đo chất lượng assertion
+### Statement Coverage Does Not Measure Assertion Quality
 
-Statement coverage cho biết tỷ lệ câu lệnh có thể thực thi đã được chạy. Nó không cho biết đầu ra có được xác nhận hay không. Một test có thể gọi hàm, thực thi tất cả câu lệnh rồi kết thúc mà không kiểm tra kết quả.
+Statement coverage shows what share of executable statements ran. It does not indicate whether outputs were verified. A test can call a function, run every statement, and finish without checking results.
 
-Ví dụ:
+Example:
 
 ```java
 int calculateDiscount(int total, boolean premium) {
@@ -151,11 +151,11 @@ int calculateDiscount(int total, boolean premium) {
 }
 ```
 
-Một test gọi `calculateDiscount(1000, true)` nhưng không kiểm tra giá trị trả về có thể thực thi các câu lệnh và tăng coverage. Nếu hàm trả về 1000 thay vì 100, test vẫn pass nếu không có assertion. Vì vậy, cần xem test đang xác nhận điều gì, không chỉ xem dòng nào đã chạy.
+A test calling `calculateDiscount(1000, true)` without checking the return value executes the statements and raises coverage. If the function returned 1000 instead of 100, the test passes without assertions. Thus, inspect what tests assert, not just which lines ran.
 
-### Branch coverage không đảm bảo mọi tổ hợp điều kiện
+### Branch Coverage Does Not Guarantee All Condition Combinations
 
-Branch coverage kiểm tra các nhánh điều khiển được thực thi, thường là kết quả đúng và sai của quyết định. Với điều kiện phức hợp, đạt branch coverage chưa chắc mọi điều kiện con đã được kiểm tra độc lập hoặc mọi tổ hợp có ý nghĩa đã được bao phủ.
+Branch coverage checks whether control branches executed, typically true and false outcomes of decisions. For compound conditions, achieving branch coverage does not ensure sub-conditions were tested independently or meaningful combinations were covered.
 
 ```java
 if (customer.isActive() && orderTotal >= minimumTotal) {
@@ -163,53 +163,53 @@ if (customer.isActive() && orderTotal >= minimumTotal) {
 }
 ```
 
-Một bộ test có thể thực thi nhánh `true` khi cả hai điều kiện đều đúng và nhánh `false` khi khách hàng không hoạt động. Nhưng nó chưa kiểm tra trường hợp khách hàng hoạt động mà tổng tiền dưới ngưỡng. Nếu logic xử lý điều kiện con có lỗi, branch coverage có thể không chỉ ra khoảng trống này.
+A suite might execute the `true` branch when both are true and the `false` branch when the customer is inactive. Yet it never tests an active customer whose order total falls below threshold. If sub-condition logic contains a defect, branch coverage may not reveal the gap.
 
-Với logic quan trọng, cần xem xét condition coverage, condition/decision coverage hoặc tiêu chí mạnh hơn như MC/DC tùy yêu cầu. Lựa chọn tiêu chí phải dựa trên rủi ro và chuẩn áp dụng, không phải chạy theo phần trăm cao hơn.
+For critical logic, consider condition coverage, condition/decision coverage, or stronger criteria like MC/DC depending on requirements. Criterion selection must rest on risk and applicable standards rather than chasing higher percentages.
 
-### Coverage không đo yêu cầu hoặc rủi ro đã được kiểm tra
+### Coverage Does Not Measure Tested Requirements or Risks
 
-Mã có thể được thực thi nhưng hành vi nghiệp vụ quan trọng vẫn chưa được xác nhận. Một nhánh xử lý thanh toán có thể chạy, nhưng test không kiểm tra số tiền, tiền tệ, trạng thái đối soát hoặc quyền truy cập. Ngược lại, một yêu cầu có thể được kiểm tra qua API hoặc E2E mà không làm tăng coverage ở một số đoạn mã do test đi qua đường xử lý khác.
+Code can execute while critical business behaviors remain unverified. A payment branch can run without checking amounts, currency, reconciliation state, or permissions. Conversely, a requirement can be verified via API or E2E without raising coverage in certain code paths because tests take another route.
 
-Do đó, code coverage và requirement/risk coverage là hai góc nhìn khác nhau. Code coverage hỏi “mã nào đã chạy?”; requirement/risk coverage hỏi “hành vi hoặc rủi ro nào đã có bằng chứng kiểm tra?”. Cần liên kết chúng nhưng không thay thế chúng cho nhau.
+Hence, code coverage and requirement/risk coverage are distinct perspectives. Code coverage asks "which code ran?"; requirement/risk coverage asks "which behavior or risk has verification evidence?". Link them without substituting one for the other.
 
-### Coverage phụ thuộc cách công cụ đo
+### Coverage Depends on Measurement Tooling
 
-Các công cụ có thể xử lý khác nhau đối với mã sinh tự động, mã thư viện, mã không thể thực thi, nhánh ngoại lệ, lambda, macro hoặc mã được biên dịch. Cấu hình loại trừ cũng ảnh hưởng mẫu số. Vì vậy, báo cáo phải nêu phạm vi được đo, loại mã bị loại trừ, công cụ và tiêu chí coverage.
+Tools differ in handling generated code, library code, unreachable code, exception branches, lambdas, macros, or compiled code. Exclusion configs also alter denominators. Therefore, reports must state measured scope, excluded code types, tools, and coverage criteria.
 
-Một tỷ lệ 90% trên mã sản phẩm có thể có ý nghĩa khác với 90% trên toàn bộ repository gồm mã sinh tự động, migration và test helper. Không so sánh tỷ lệ nếu cách xác định phạm vi hoặc công cụ khác nhau mà không chuẩn hóa.
+A 90% score on product code differs from 90% across an entire repository containing generated code, migrations, and test helpers. Do not compare percentages across differing scopes or tools without normalization.
 
-### Coverage cao vẫn có thể bỏ sót lỗi
+### High Coverage Can Still Miss Defects
 
-Ngay cả khi statement và branch coverage cao, bộ test vẫn có thể thiếu:
+Even with high statement and branch coverage, suites can still miss:
 
-- Giá trị biên và dữ liệu bất thường.
-- Tổ hợp điều kiện và thứ tự sự kiện.
-- Tình huống đồng thời, retry, timeout và lỗi phụ thuộc.
-- Quy tắc phân quyền, cách ly dữ liệu và bảo mật.
-- Bất biến dữ liệu, giao dịch và tác dụng phụ.
-- Khác biệt môi trường, cấu hình và tích hợp thật.
-- Kiểm tra đầu ra hoặc trạng thái sau khi thực thi.
+- Boundary values and unusual data.
+- Condition combinations and event ordering.
+- Concurrency, retries, timeouts, and dependency failures.
+- Authorization rules, data isolation, and security.
+- Data invariants, transactions, and side effects.
+- Environment, configuration, and real integration differences.
+- Post-execution output or state checks.
 
-Coverage cao cũng không chứng minh rằng mọi lỗi có thể có đều được phát hiện. Nó chỉ nói về phạm vi thực thi theo tiêu chí được chọn.
+High coverage also does not prove all possible defects were found. It speaks only to execution reach under the chosen criterion.
 
-## 5. Các loại coverage và điều chúng thực sự đo
+## 5. Coverage Types and What They Actually Measure
 
-Hiểu rõ tiêu chí giúp nhóm chọn thước đo phù hợp thay vì chỉ nhìn một phần trăm tổng hợp.
+Understanding criteria helps teams select fitting metrics instead of reading a single composite percentage.
 
-| Loại coverage | Nội dung đo | Giới hạn cần nhớ |
+| Coverage type | What it measures | Limitations to remember |
 |---|---|---|
-| Statement coverage | Câu lệnh có thể thực thi đã chạy | Không chứng minh kết quả hoặc mọi nhánh đúng/sai đã được kiểm tra |
-| Branch coverage | Các nhánh điều khiển đã được thực thi | Không nhất thiết bao phủ mọi điều kiện con độc lập |
-| Condition coverage | Mỗi điều kiện con đã nhận giá trị true và false | Không luôn bảo đảm quyết định tổng thể có cả hai kết quả |
-| Condition/decision coverage | Điều kiện con và quyết định tổng thể được kiểm tra theo tiêu chí | Có thể chưa đủ cho yêu cầu an toàn hoặc logic phức tạp đặc biệt |
-| MC/DC | Mỗi điều kiện con được chứng minh có thể độc lập làm thay đổi kết quả quyết định | Cần thiết kế test và phân tích kỹ; áp dụng khi yêu cầu phù hợp |
-| Path coverage | Các đường thực thi được chọn đã chạy | Số đường có thể tăng rất nhanh hoặc vô hạn do vòng lặp |
-| Function/method coverage | Hàm hoặc phương thức được gọi | Không cho biết phần thân và các nhánh đã được kiểm tra thế nào |
-| Requirement coverage | Yêu cầu có liên kết đến trường hợp kiểm thử và kết quả | Chất lượng phụ thuộc cách viết yêu cầu và tiêu chí hoàn thành |
-| Risk coverage | Rủi ro có biện pháp kiểm soát và bằng chứng kiểm thử | Cần đánh giá rủi ro và mức độ bằng chứng, không chỉ đếm liên kết |
+| Statement coverage | Executable statements run | Does not prove outputs or all true/false branches were checked |
+| Branch coverage | Control branches executed | Does not necessarily cover every independent sub-condition |
+| Condition coverage | Each sub-condition took true and false | Does not always ensure the overall decision produced both outcomes |
+| Condition/decision coverage | Sub-conditions and overall decisions checked per criterion | May still fall short for safety requirements or highly complex logic |
+| MC/DC | Each sub-condition shown to independently flip decision outcome | Needs careful test design and analysis; apply where warranted |
+| Path coverage | Selected execution paths ran | Path counts grow rapidly or infinitely with loops |
+| Function/method coverage | Functions or methods invoked | Does not show how bodies and branches were tested |
+| Requirement coverage | Requirements linked to test cases and results | Quality depends on how requirements and completion criteria are written |
+| Risk coverage | Risks paired with controls and test evidence | Needs risk assessment and evidence depth, not just counting links |
 
-### Ví dụ về khác biệt giữa statement và branch coverage
+### Example of Statement vs. Branch Coverage Differences
 
 ```java
 String accessLevel(boolean authenticated, boolean isAdmin) {
@@ -220,263 +220,263 @@ String accessLevel(boolean authenticated, boolean isAdmin) {
 }
 ```
 
-Nếu chỉ chạy trường hợp `authenticated = true` và `isAdmin = true`, các câu lệnh trong nhánh admin được thực thi, nhưng nhánh còn lại chưa được chạy. Thêm trường hợp `authenticated = false` có thể đạt branch coverage cho quyết định tổng thể, nhưng vẫn chưa kiểm tra trường hợp người dùng đã xác thực mà không phải admin. Tùy tiêu chí, cần thêm trường hợp để xác nhận mỗi điều kiện con và hành vi phân quyền.
+Running only `authenticated = true` and `isAdmin = true` executes statements in the admin branch, leaving the remaining branch unrun. Adding `authenticated = false` satisfies branch coverage for the overall decision, yet still leaves an authenticated non-admin user untested. Depending on criteria, add cases verifying each sub-condition and authorization behavior.
 
-### Không cộng các loại coverage thành một điểm duy nhất
+### Do Not Add Different Coverage Types into One Score
 
-Không nên cộng statement, branch, condition và requirement coverage thành một phần trăm chung nếu không có định nghĩa và trọng số có căn cứ. Chúng đo các đối tượng khác nhau. Một con số tổng hợp có thể che giấu việc code coverage cao nhưng requirement coverage thấp, hoặc ngược lại.
+Do not sum statement, branch, condition, and requirement coverage into one blended percentage without justified definitions and weights. They measure different entities. A composite figure can mask high code coverage paired with low requirement coverage, or vice versa.
 
-Hãy báo cáo từng loại cùng phạm vi, xu hướng và mục đích sử dụng. Nếu cần một chỉ số tổng hợp cho quản trị, phải công khai cách tính, trọng số và giới hạn diễn giải; không dùng nó thay cho việc xem từng rủi ro quan trọng.
+Report each type alongside scope, trends, and intended use. If governance requires an aggregate index, publish its formula, weights, and interpretation limits; never substitute it for inspecting critical risks individually.
 
-## 6. Kết hợp chỉ số để có bức tranh chất lượng kiểm thử
+## 6. Combining Metrics for a Balanced View of Test Quality
 
-Không có một chỉ số nào đủ để đánh giá chất lượng kiểm thử. Một bức tranh cân bằng cần xem cả đầu vào, thực thi, khả năng phát hiện và kết quả sau phát hành.
+No single metric suffices to judge test quality. A balanced picture examines inputs, execution, fault detection, and post-release outcomes.
 
-### Bản đồ yêu cầu và rủi ro
+### Requirement and Risk Map
 
-Mỗi yêu cầu hoặc rủi ro quan trọng nên liên kết với:
+Each critical requirement or risk should link to:
 
-- Mục tiêu và tiêu chí chấp nhận.
-- Một hoặc nhiều trường hợp kiểm thử.
-- Tầng kiểm thử và môi trường thực thi.
-- Kết quả chạy gắn với phiên bản cụ thể.
-- Bằng chứng như log, trace, dữ liệu hoặc báo cáo.
-- Rủi ro còn lại và người chấp nhận nếu chưa thể kiểm tra đầy đủ.
+- Objectives and acceptance criteria.
+- One or more test cases.
+- Test layer and execution environment.
+- Run results tied to a specific version.
+- Evidence such as logs, traces, data, or reports.
+- Residual risk and approver if full testing is infeasible.
 
-Liên kết này cho biết phạm vi nào đã có bằng chứng. Tuy nhiên, việc có một test liên kết chưa có nghĩa rủi ro đã được kiểm soát; cần xem test có assertion phù hợp, chạy ổn định và thực sự đại diện cho tình huống không.
+This linkage shows which scope has evidence. Yet having a linked test does not prove risk is controlled; verify assertions fit, runs stay stable, and scenarios are truly representative.
 
-### Mutation testing
+### Mutation Testing
 
-Mutation testing đánh giá khả năng phát hiện lỗi của bộ kiểm thử bằng cách tạo những thay đổi nhỏ có chủ đích trong mã, gọi là mutant. Ví dụ, đổi `>=` thành `>`, thay `&&` bằng `||`, đổi một hằng số hoặc bỏ một điều kiện. Nếu kiểm thử phát hiện thay đổi và thất bại, mutant được xem là bị tiêu diệt (killed). Nếu bộ test vẫn đạt, mutant còn sống (survived), có thể cho thấy assertion chưa đủ mạnh hoặc thay đổi đó không ảnh hưởng đến hành vi được kiểm tra.
+Mutation testing evaluates a suite's fault-detection power by introducing deliberate small changes in code, called mutants—for example, changing `>=` to `>`, replacing `&&` with `||`, altering constants, or dropping conditions. If tests catch the change and fail, the mutant is killed. If tests still pass, the mutant survived, indicating assertions may be weak or the change did not affect tested behavior.
 
-Mutation score thường được tính trên các mutant có thể đánh giá, sau khi xử lý mutant tương đương hoặc không thể thực thi theo quy ước của công cụ. Cần đọc định nghĩa mẫu số vì các công cụ có thể xử lý mutant bị timeout, lỗi biên dịch hoặc tương đương khác nhau.
+Mutation scores are usually calculated over evaluable mutants after handling equivalent or unexecutable mutants per tool rules. Check denominator definitions because tools treat timed-out, compile-error, or equivalent mutants differently.
 
-Mutation testing bổ sung cho coverage: coverage cho biết mã đã chạy, mutation testing cung cấp tín hiệu về khả năng test phát hiện một số thay đổi sai. Tuy nhiên, mutation score cao cũng không chứng minh toàn bộ rủi ro nghiệp vụ được bao phủ; mutant được tạo ra chỉ đại diện cho một tập thay đổi nhất định.
+Mutation testing complements coverage: coverage shows code ran, while mutation testing signals whether tests catch certain faulty changes. Yet a high mutation score does not prove full business risk coverage; generated mutants represent only a specific class of faults.
 
-### Defect leakage và lỗi tái diễn
+### Defect Leakage and Recurring Defects
 
-Defect leakage hoặc escaped defects theo dõi lỗi được phát hiện sau khi sản phẩm đi qua một mốc kiểm thử hoặc phát hành. Lỗi lọt giúp nhóm xem xét những rủi ro mà bộ kiểm thử trước đó không phát hiện. Cần phân loại theo mức độ nghiêm trọng, loại lỗi, thành phần và nguyên nhân, không chỉ đếm tổng.
+Defect leakage (escaped defects) tracks bugs discovered after passing a test gate or release. Escaped defects highlight risks prior suites missed. Classify by severity, defect type, component, and root cause rather than counting totals alone.
 
-Lỗi tái diễn (recurrence) cho biết một vấn đề cùng loại hoặc cùng nguyên nhân quay trở lại. Nếu lỗi cũ tái diễn dù có test hồi quy, hãy xem lại dữ liệu, điều kiện kích hoạt, tầng kiểm thử và assertion. Có thể test chỉ kiểm tra ví dụ đã xảy ra mà chưa kiểm tra lớp điều kiện liên quan.
+Defect recurrence shows the same issue or root cause returning. If old bugs recur despite regression tests, review data, triggers, test layers, and assertions. Existing tests may verify only the exact historical instance rather than the underlying condition class.
 
-### Độ ổn định và khả năng chẩn đoán
+### Stability and Diagnosability
 
-Tỷ lệ flaky, tỷ lệ chạy lại, thời gian phản hồi, tỷ lệ lỗi được phân loại rõ và khả năng tái hiện là những tín hiệu quan trọng. Một bộ test có coverage tốt nhưng thường xuyên chập chờn không tạo ra bằng chứng đáng tin cậy. Khi kết quả khó chẩn đoán, nhóm có thể tốn nhiều thời gian hơn để xác định lỗi môi trường hay lỗi sản phẩm.
+Flaky rates, rerun rates, feedback latency, clearly triaged failure rates, and reproducibility are vital signals. A suite with good coverage yet frequent flakiness fails to provide reliable evidence. When results are hard to diagnose, teams spend more time separating environment issues from product defects.
 
-### Chỉ số theo rủi ro
+### Risk-Based Metrics
 
-Đối với rủi ro cao, nên theo dõi riêng:
+For high risks, track separately:
 
-- Rủi ro đã có test và bằng chứng đạt ở phiên bản hiện tại.
-- Rủi ro chỉ có test nhưng chưa chạy hoặc test không ổn định.
-- Rủi ro có kiểm soát thủ công hoặc giám sát thay cho kiểm thử tự động.
-- Rủi ro chưa có kiểm soát hoặc còn giả định chưa được xác minh.
-- Người có thẩm quyền chấp nhận rủi ro còn lại và thời điểm xem xét lại.
+- Risks with tests and passing evidence on the current version.
+- Risks with tests that have not run or remain unstable.
+- Risks relying on manual controls or monitoring instead of automated tests.
+- Risks lacking controls or holding unverified assumptions.
+- Authorized acceptors of residual risk and review dates.
 
-Một dashboard có thể hiển thị các nhóm này rõ hơn một tỷ lệ coverage tổng thể.
+A dashboard showing these categories speaks much more clearly than an overall coverage percentage.
 
-## 7. Xây dựng ma trận bao phủ có ý nghĩa
+## 7. Building a Meaningful Coverage Matrix
 
-Ma trận bao phủ liên kết yêu cầu hoặc rủi ro với trường hợp kiểm thử, tầng, trạng thái và bằng chứng. Nó giúp nhìn ra khoảng trống và tránh coi số lượng test hoặc coverage mã là mục tiêu cuối cùng.
+A coverage matrix links requirements or risks to test cases, layers, statuses, and evidence. It exposes gaps and prevents treating test counts or code coverage as end goals.
 
-Ví dụ cho luồng đặt hàng:
+Example for an order placement flow:
 
-| Yêu cầu / rủi ro | Test liên quan | Tầng | Trạng thái bằng chứng | Khoảng trống cần xem xét |
+| Requirement / risk | Related tests | Layer | Evidence status | Gaps to examine |
 |---|---|---|---|---|
-| Tính đúng tổng tiền | Giá trị biên, tổ hợp thuế và giảm giá | Unit / integration | Đạt | Cần kiểm tra làm tròn theo từng loại tiền tệ |
-| Không xử lý thanh toán trùng | Retry cùng idempotency key, webhook trùng | Integration / E2E | Đạt một phần | Chưa kiểm tra hai worker đồng thời |
-| Cách ly dữ liệu tenant | API đọc/ghi với vai trò và tenant khác nhau | API / security | Chưa chạy | Thiếu test cho endpoint xuất dữ liệu |
-| Trạng thái đơn không quay lùi | Sự kiện đến sai thứ tự | Integration | Flaky | Dữ liệu dùng chung làm kết quả không ổn định |
-| Người dùng nhận biết trạng thái | Luồng xem và xác nhận đơn hàng | E2E / usability | Đạt | Cần đánh giá với người dùng mới |
+| Accurate total calculation | Boundary values, tax and discount combinations | Unit / integration | Passed | Need currency-specific rounding checks |
+| No duplicate payment processing | Retries with same idempotency key, duplicate webhooks | Integration / E2E | Partially passed | Two concurrent workers not yet tested |
+| Tenant data isolation | Read/write APIs across roles and tenants | API / security | Not run | Missing tests for data-export endpoints |
+| Order state cannot regress | Out-of-order events | Integration | Flaky | Shared test data causes unstable outcomes |
+| Users recognize status | Order viewing and confirmation flow | E2E / usability | Passed | Needs evaluation with first-time users |
 
-Ma trận không chỉ có trạng thái pass/fail. Có thể phân biệt chưa thiết kế, đã thiết kế nhưng chưa chạy, đạt, thất bại, bị chặn, flaky và được chấp nhận có điều kiện. Điều này tránh biến một ô có liên kết test thành dấu kiểm giả tạo.
+Matrices go beyond pass/fail. Distinguish not designed, designed but not run, passed, failed, blocked, flaky, and conditionally accepted. This avoids turning a nominal test link into a false checkmark.
 
-### Đánh giá mức độ bao phủ theo rủi ro
+### Qualitative Coverage Assessment by Risk
 
-Có thể dùng một thang định tính:
+A qualitative scale can be used:
 
-- **Được kiểm chứng:** có test phù hợp, chạy trên phiên bản hiện tại, kết quả đạt và bằng chứng đủ tin cậy.
-- **Có kiểm tra nhưng chưa đủ:** có test nhưng thiếu tình huống, assertion hoặc môi trường cần thiết.
-- **Chưa có bằng chứng:** chưa có test hoặc kiểm soát có thể xác minh.
-- **Được chấp nhận có điều kiện:** rủi ro còn lại được người có thẩm quyền chấp nhận, có biện pháp theo dõi và thời hạn xem xét.
+- **Verified:** suitable tests exist, ran on the current version, passed, and have reliable evidence.
+- **Checked but insufficient:** tests exist yet lack scenarios, assertions, or required environments.
+- **No evidence:** no verifiable test or control exists.
+- **Conditionally accepted:** residual risk accepted by proper authority, with monitoring and review dates.
 
-Không nên gán trọng số số học tùy ý để tạo một tỷ lệ “risk coverage” đẹp. Nếu tổ chức dùng điểm số, cần định nghĩa tiêu chí, trọng số và cách xử lý rủi ro bắt buộc. Với quyết định phát hành, các rủi ro nghiêm trọng thường cần được xem xét riêng thay vì bị trung bình hóa với nhiều rủi ro thấp.
+Avoid assigning arbitrary numeric weights to manufacture an attractive "risk coverage" rate. If scores are used, define criteria, weights, and handling of mandatory risks. For release decisions, critical risks typically warrant individual inspection rather than averaging alongside minor risks.
 
-## 8. Diễn giải dashboard và báo cáo kiểm thử
+## 8. Interpreting Dashboards and Test Reports
 
-Dashboard tốt giúp người đọc trả lời được câu hỏi đang cần quyết định. Nó không chỉ hiển thị phần trăm lớn mà cần cho thấy phạm vi, xu hướng, trạng thái và các ngoại lệ.
+Good dashboards help readers answer the decision at hand. Beyond big percentages, they show scope, trends, statuses, and exceptions.
 
-### Những thông tin nên có
+### Recommended Information
 
-- Commit, phiên bản sản phẩm, phiên bản test suite và môi trường.
-- Số ca được lập kế hoạch, thực thi, pass, fail, skip, blocked và not applicable.
-- First-run pass rate, kết quả cuối sau retry và rerun rate.
-- Coverage theo tiêu chí, phạm vi mã và phần loại trừ.
-- Coverage yêu cầu/rủi ro và các rủi ro nghiêm trọng chưa có bằng chứng.
-- Test flaky, thời gian phản hồi và thời gian điều tra.
-- Lỗi mới, lỗi tái diễn, defect leakage và trạng thái khắc phục.
-- Thay đổi trong phạm vi đo hoặc cấu hình công cụ so với lần trước.
+- Commit, product version, test suite version, and environment.
+- Counts planned, executed, passed, failed, skipped, blocked, and not applicable.
+- First-run pass rate, final post-retry result, and rerun rate.
+- Coverage by criterion, code scope, and exclusions.
+- Requirement/risk coverage and critical risks lacking evidence.
+- Flaky tests, feedback time, and triage time.
+- New defects, recurring defects, defect leakage, and remediation status.
+- Changes in measurement scope or tool config since the previous run.
 
-### Xem xu hướng thay vì một lần chụp
+### Watching Trends Instead of Single Snapshots
 
-Một lần chạy có thể bị ảnh hưởng bởi sự cố môi trường hoặc thay đổi phạm vi. Xu hướng qua nhiều phiên bản thường giúp nhận ra vấn đề bền vững hơn. Tuy nhiên, khi thay đổi công cụ, tiêu chí coverage, cấu hình loại trừ hoặc bộ test, cần đánh dấu mốc để người đọc không so sánh sai.
+A single run can reflect transient environment glitches or scope shifts. Trends across versions reveal systemic issues more reliably. Still, mark milestones whenever tools, coverage criteria, exclusion configs, or test sets change so readers do not compare apples to oranges.
 
-Nên xem phân vị thời gian chạy và tỷ lệ thất bại theo nhóm, không chỉ tổng hợp. Ví dụ, pass rate tổng thể ổn định nhưng nhóm kiểm thử thanh toán có thể giảm từ 100% xuống 70%. Phân tích theo rủi ro giúp phát hiện thay đổi quan trọng bị số trung bình che khuất.
+Examine runtime percentiles and failure rates by group rather than only aggregates. For example, overall pass rate may look steady while payment tests drop from 100% to 70%. Risk-based breakdowns catch major shifts hidden by averages.
 
-### Ví dụ cách đọc một báo cáo
+### Example: Reading a Report
 
-Giả sử dashboard hiển thị:
+Suppose a dashboard shows:
 
-| Chỉ số | Giá trị | Diễn giải ban đầu |
+| Metric | Value | Initial interpretation |
 |---|---:|---|
-| Test definitions | 600 | Quy mô định nghĩa test suite |
-| Executions | 720 | Có test parameterized hoặc chạy lại |
-| First-run pass rate | 96% | Kết quả lần đầu chưa đạt toàn bộ |
-| Final pass rate | 99,5% | Sau retry, nhiều ca đạt lại |
-| Skipped / blocked | 24 | Cần xác định lý do và rủi ro chưa có bằng chứng |
-| Statement coverage | 88% | Một phần mã chưa được thực thi |
-| Branch coverage | 73% | Còn nhiều nhánh chưa được chạy |
-| High-risk scenarios without evidence | 3 | Có khoảng trống cần xem xét trước quyết định phát hành |
+| Test definitions | 600 | Suite definition scale |
+| Executions | 720 | Parameterized or retried tests present |
+| First-run pass rate | 96% | Initial run did not pass fully |
+| Final pass rate | 99.5% | Many cases passed after retries |
+| Skipped / blocked | 24 | Must identify reasons and unverified risks |
+| Statement coverage | 88% | Some code went unexecuted |
+| Branch coverage | 73% | Many branches remain unrun |
+| High-risk scenarios without evidence | 3 | Gaps requiring review before release decisions |
 
-Không thể kết luận chất lượng tốt chỉ vì final pass rate là 99,5%. Cần tìm 4% lần chạy đầu thất bại vì nguyên nhân gì, 24 ca bị bỏ qua thuộc phạm vi nào, 3 rủi ro cao chưa có bằng chứng là gì và các nhánh chưa chạy có liên quan đến chức năng quan trọng hay không. Cũng cần xem assertion, dữ liệu và tính ổn định của những test đã pass.
+You cannot conclude quality is good simply from a 99.5% final pass rate. Investigate why the 4% failed on first run, which scope the 24 skipped cases belong to, what the 3 high risks without evidence are, and whether unrun branches touch critical features. Also inspect assertions, data, and stability of passing tests.
 
-## 9. Tránh tối ưu sai mục tiêu và hiện tượng Goodhart
+## 9. Avoiding Misaligned Optimization and Goodhart's Law
 
-Khi một chỉ số trở thành mục tiêu duy nhất, nhóm có thể tối ưu con số thay vì cải thiện điều mà chỉ số được dùng để đại diện. Hiện tượng này thường được gọi là định luật Goodhart: khi một thước đo trở thành mục tiêu, nó có thể mất giá trị như một thước đo.
+When one metric becomes the sole target, teams optimize the number rather than improving what it represents. This is often called Goodhart's Law: when a measure becomes a target, it ceases to be a good measure.
 
-Một số hành vi tối ưu sai thường gặp:
+Common gaming behaviors:
 
-- Tăng số ca bằng cách tạo nhiều trường hợp trùng lặp hoặc ít giá trị.
-- Tăng pass rate bằng cách bỏ qua test thất bại, giảm assertion hoặc retry đến khi xanh.
-- Tăng code coverage bằng cách gọi các hàm mà không kiểm tra kết quả.
-- Giảm thời gian pipeline bằng cách loại bỏ kiểm thử chậm nhưng bảo vệ rủi ro cao.
-- Giảm defect leakage bằng cách thay đổi cách phân loại hoặc không ghi nhận lỗi lọt.
-- Đạt ngưỡng coverage bằng cách loại trừ phần mã khó kiểm tra mà không có lý do kỹ thuật.
+- Inflating case counts with duplicate or low-value cases.
+- Boosting pass rates by skipping failing tests, weakening assertions, or retrying until green.
+- Raising code coverage by invoking functions without checking results.
+- Speeding pipelines by dropping slow tests that guard high risks.
+- Lowering defect leakage by reclassifying or omitting escaped bugs.
+- Meeting coverage thresholds by excluding hard-to-test code without technical justification.
 
-Để giảm nguy cơ này:
+To curb this risk:
 
-1. Dùng nhiều chỉ số bổ sung và kiểm tra mâu thuẫn giữa chúng.
-2. Gắn chỉ số với mục tiêu và quyết định cụ thể.
-3. Công khai định nghĩa, mẫu số, phạm vi và cách loại trừ.
-4. Đánh giá chất lượng bằng chứng và rủi ro còn lại, không chỉ điểm số.
-5. Khuyến khích báo cáo lỗi và cảnh báo trung thực, không phạt nhóm vì phát hiện vấn đề.
-6. Rà soát định kỳ xem chỉ số còn phản ánh điều cần đo không.
+1. Use multiple complementary metrics and watch for contradictions between them.
+2. Tie metrics to concrete goals and decisions.
+3. Disclose definitions, denominators, scopes, and exclusion rules.
+4. Judge evidence quality and residual risk, not just scores.
+5. Encourage honest defect reporting and warnings without penalizing teams for uncovering problems.
+6. Periodically review whether metrics still reflect what matters.
 
-## 10. Ví dụ tổng hợp: cùng một hệ thống, ba chỉ số kể ba câu chuyện khác nhau
+## 10. Comprehensive Example: Same System, Three Metrics Telling Three Stories
 
-Giả sử nhóm phát triển hệ thống quản lý đơn hàng. Bộ test có 1.200 ca, pass rate 99% và statement coverage 95%. Các con số ban đầu có vẻ tích cực, nhưng phân tích sâu cho thấy:
+Suppose a team builds an order management system. The suite has 1,200 cases, a 99% pass rate, and 95% statement coverage. Initial figures look positive, yet deeper review reveals:
 
-- 300 ca kiểm tra các biến thể hiển thị gần giống nhau; chỉ một số ít kiểm tra quy tắc tính phí.
-- 12 test thất bại lần đầu nhưng pass sau retry; phần lớn liên quan đến webhook và dữ liệu dùng chung.
-- 40 ca bị skip trên môi trường CI do thiếu cấu hình sandbox.
-- Coverage thấp tập trung ở nhánh xử lý lỗi thanh toán và hoàn tiền.
-- Một test đạt 100% statement coverage cho hàm tính thuế nhưng không assertion kết quả thuế.
-- Rủi ro truy cập dữ liệu chéo tenant chưa có test API cho endpoint xuất báo cáo.
+- 300 cases verify nearly identical UI display variants; only a few verify fee rules.
+- 12 tests failed on first run yet passed after retries; most involved webhooks and shared data.
+- 40 cases were skipped in CI due to missing sandbox configs.
+- Low coverage concentrated in payment error and refund branches.
+- One test hit 100% statement coverage for the tax function without asserting the tax output.
+- Cross-tenant data access risk lacked API tests on report-export endpoints.
 
-Nhóm điều chỉnh cách đánh giá:
+The team adjusts its evaluation:
 
-1. Lập ma trận yêu cầu và rủi ro để xác định hành vi còn thiếu bằng chứng.
-2. Rà soát 300 ca gần trùng, hợp nhất các trường hợp tương đương và giữ dữ liệu biên có giá trị.
-3. Điều tra test webhook chập chờn, cô lập dữ liệu và ghi nhận kết quả lần đầu.
-4. Bổ sung assertion cho kết quả tính thuế, không chỉ thực thi hàm.
-5. Bổ sung kiểm thử nhánh lỗi thanh toán, hoàn tiền và quyền truy cập tenant.
-6. Khôi phục cấu hình sandbox hoặc thay thế bằng contract/integration test phù hợp; báo cáo rõ những ca chưa chạy.
-7. Dùng mutation testing có chọn lọc cho logic tính tiền và phân quyền để đánh giá sức mạnh assertion.
+1. Built a requirement and risk matrix to pinpoint behaviors lacking evidence.
+2. Reviewed the 300 near-duplicate cases, merged equivalent ones, and kept valuable boundary data.
+3. Investigated flaky webhook tests, isolated data, and recorded first-run outcomes.
+4. Added assertions for tax calculation results, not merely function execution.
+5. Added tests for payment error branches, refunds, and tenant access controls.
+6. Restored sandbox configs or replaced them with suitable contract/integration tests; clearly reported unrun cases.
+7. Selectively applied mutation testing to pricing and authorization logic to gauge assertion strength.
 
-Sau thay đổi, số lượng test có thể giảm, coverage câu lệnh có thể không tăng nhiều và pass rate lần đầu có thể tạm thời giảm do nhóm không còn che thất bại bằng retry. Tuy vậy, bằng chứng về rủi ro quan trọng có thể tốt hơn, test dễ chẩn đoán hơn và quyết định phát hành có căn cứ hơn. Đó mới là cải thiện có ý nghĩa.
+After changes, test count may drop, statement coverage may barely rise, and first-run pass rate may dip temporarily as failures are no longer masked by retries. Yet evidence on critical risks becomes stronger, diagnostics improve, and release decisions rest on solid ground. That is genuine improvement.
 
-## 11. Quy trình đánh giá chất lượng bộ kiểm thử
+## 11. Process for Evaluating Test Suite Quality
 
-Có thể áp dụng quy trình sau trong một đợt rà soát chất lượng:
+Teams can follow this workflow during a quality review:
 
-1. **Xác định mục tiêu:** cần quyết định điều gì, chẳng hạn chấp thuận pull request, phát hành hay đánh giá sức khỏe bộ test.
-2. **Chuẩn hóa phạm vi đo:** phiên bản sản phẩm, test suite, môi trường, loại test, mã nguồn được tính và quy tắc loại trừ.
-3. **Kiểm tra số lượng:** phân biệt định nghĩa test, bộ dữ liệu, lần thực thi và test trùng lặp.
-4. **Phân tích kết quả:** xem pass, fail, skip, blocked, retry và flaky riêng biệt.
-5. **Đọc coverage theo tiêu chí:** statement, branch, condition hoặc tiêu chí phù hợp; xem phần chưa chạy và chất lượng assertion.
-6. **Đối chiếu yêu cầu và rủi ro:** xác định các hành vi quan trọng có bằng chứng đạt hay chưa.
-7. **Xem khả năng phát hiện:** sử dụng lỗi lọt, lỗi tái diễn, mutation testing và đánh giá chất lượng test khi phù hợp.
-8. **Đánh giá chi phí và độ ổn định:** thời gian chạy, chạy lại, khả năng chẩn đoán và công sức duy trì.
-9. **Đưa ra quyết định:** ghi nhận điểm đạt, khoảng trống, rủi ro còn lại, người phụ trách và thời hạn.
-10. **Theo dõi thay đổi:** so sánh xu hướng với cùng định nghĩa và đánh dấu các thay đổi về phạm vi đo.
+1. **Define objectives:** clarify the decision needed, such as PR approval, release readiness, or suite health assessment.
+2. **Normalize measurement scope:** product version, test suite, environment, test types, counted code, and exclusion rules.
+3. **Inspect counts:** separate test definitions, datasets, executions, and duplicate tests.
+4. **Analyze execution outcomes:** inspect pass, fail, skip, blocked, retry, and flaky separately.
+5. **Read coverage by criteria:** statement, branch, condition, or fitting criteria; inspect unrun areas and assertion quality.
+6. **Cross-check requirements and risks:** verify whether critical behaviors have passing evidence.
+7. **Examine detection power:** use escaped defects, recurrences, mutation testing, and test quality reviews where appropriate.
+8. **Evaluate cost and stability:** runtime, reruns, diagnosability, and maintenance effort.
+9. **Make decisions:** document passing areas, gaps, residual risks, owners, and deadlines.
+10. **Track changes:** compare trends using consistent definitions and flag measurement scope shifts.
 
 ```mermaid
 flowchart TD
-    A[Xác định quyết định cần hỗ trợ] --> B[Chuẩn hóa phạm vi và định nghĩa chỉ số]
-    B --> C[Đọc số lượng, trạng thái chạy và coverage]
-    C --> D[Đối chiếu yêu cầu và rủi ro]
-    D --> E[Đánh giá assertion, mutation và lỗi lọt]
-    E --> F[Đánh giá độ ổn định và chi phí]
-    F --> G[Nhận diện khoảng trống và rủi ro còn lại]
-    G --> H[Quyết định và giao hành động]
-    H --> I[Theo dõi xu hướng và rà soát lại]
+    A[Define decision to support] --> B[Normalize scope and metric definitions]
+    B --> C[Read counts, run status, and coverage]
+    C --> D[Cross-check requirements and risks]
+    D --> E[Evaluate assertions, mutation, and leakage]
+    E --> F[Assess stability and cost]
+    F --> G[Identify gaps and residual risks]
+    G --> H[Decide and assign actions]
+    H --> I[Track trends and re-review]
 ```
 
-## 12. Những câu hỏi cần đặt trước khi dùng chỉ số để ra quyết định
+## 12. Questions to Ask Before Using Metrics for Decisions
 
-**Về số lượng ca**
+**On case counts**
 
-- Đang đếm test definition, dữ liệu parameterized hay lần thực thi?
-- Các ca có mục tiêu khác nhau hay chỉ lặp lại cùng một hành vi?
-- Những rủi ro nghiêm trọng nào chưa có ca kiểm thử?
-- Bộ test có chi phí duy trì tương xứng với giá trị phát hiện không?
+- Are we counting test definitions, parameterized datasets, or executions?
+- Do cases test distinct objectives or repeat the same behavior?
+- Which critical risks still lack test cases?
+- Are suite maintenance costs proportionate to detection value?
 
-**Về tỷ lệ pass**
+**On pass rates**
 
-- Mẫu số có bao gồm toàn bộ ca được lên kế hoạch không?
-- Skipped, blocked, not applicable và flaky được báo cáo riêng chưa?
-- Đây là tỷ lệ lần chạy đầu hay kết quả cuối sau retry?
-- Các test quan trọng có đạt và có assertion đủ mạnh không?
-- Phạm vi, dữ liệu và môi trường có tương đương với lần đo trước không?
+- Does the denominator include all planned cases?
+- Are skipped, blocked, not applicable, and flaky reported separately?
+- Is this the first-run rate or final post-retry result?
+- Do critical tests pass with sufficiently strong assertions?
+- Are scope, data, and environment comparable to the prior measurement?
 
-**Về code coverage**
+**On code coverage**
 
-- Đang đo statement, branch, condition hay tiêu chí nào?
-- Mã sinh tự động, mã bên thứ ba và phần loại trừ có được công khai không?
-- Những nhánh chưa chạy có liên quan đến rủi ro cao không?
-- Test có xác nhận kết quả, tác dụng phụ và trạng thái sau khi chạy không?
-- Có dùng mutation testing hoặc đánh giá khác để kiểm tra sức mạnh assertion không?
+- Are we measuring statement, branch, condition, or another criterion?
+- Are generated code, third-party code, and exclusions disclosed?
+- Do unrun branches relate to high risks?
+- Do tests verify outputs, side effects, and post-run state?
+- Are mutation testing or other reviews used to check assertion strength?
 
-**Về quyết định tổng thể**
+**On overall decisions**
 
-- Các yêu cầu và rủi ro quan trọng có bằng chứng đạt ở đúng phiên bản không?
-- Lỗi nghiêm trọng hoặc kiểm thử bắt buộc nào đang thất bại hoặc chưa chạy?
-- Kết quả có ổn định và có thể chẩn đoán không?
-- Rủi ro còn lại đã có người có thẩm quyền chấp nhận chưa?
-- Chỉ số đang hỗ trợ quyết định hay đang khiến nhóm tối ưu con số?
+- Do critical requirements and risks have passing evidence on the exact version?
+- Are any severe defects or mandatory checks failing or unrun?
+- Are results stable and diagnosable?
+- Has an authorized owner accepted residual risks?
+- Are metrics supporting decisions or pushing teams to optimize numbers?
 
-## 13. Danh sách kiểm tra khi xây dựng báo cáo
+## 13. Report-Building Checklist
 
-Một báo cáo chất lượng kiểm thử có thể dùng danh sách sau:
+A test quality report can use the following checklist:
 
-**Phạm vi và định nghĩa**
+**Scope and definitions**
 
-- Ghi rõ commit, phiên bản sản phẩm, test suite và môi trường.
-- Nêu cách đếm test definition, lần thực thi và test parameterized.
-- Công khai mẫu số của pass rate và các trạng thái được tính.
-- Ghi tiêu chí coverage, phạm vi mã và các phần loại trừ.
+- Specify commit, product version, test suite, and environment.
+- State how test definitions, executions, and parameterized tests are counted.
+- Disclose pass rate denominators and counted statuses.
+- Document coverage criteria, code scope, and exclusions.
 
-**Chất lượng thực thi**
+**Execution quality**
 
-- Báo cáo pass, fail, skip, blocked và not applicable riêng.
-- Hiển thị first-run pass rate, retry rate và kết quả cuối.
-- Phân loại flaky test và ghi nhận nguyên nhân đã xác nhận.
-- Kiểm tra assertion và các kết quả nghiệp vụ quan trọng.
+- Report pass, fail, skip, blocked, and not applicable separately.
+- Show first-run pass rate, retry rate, and final outcomes.
+- Classify flaky tests and record verified root causes.
+- Verify assertions and critical business outcomes.
 
-**Mức độ bao phủ**
+**Coverage depth**
 
-- Liên kết yêu cầu và rủi ro với test và bằng chứng.
-- Xem branch/condition chưa chạy ở các khu vực quan trọng.
-- Kiểm tra dữ liệu biên, luồng lỗi, đồng thời và tích hợp.
-- Dùng mutation testing hoặc kỹ thuật bổ sung khi có giá trị.
+- Link requirements and risks to tests and evidence.
+- Inspect unrun branches/conditions in critical regions.
+- Verify boundary data, error flows, concurrency, and integrations.
+- Apply mutation testing or complementary techniques where valuable.
 
-**Diễn giải và hành động**
+**Interpretation and actions**
 
-- Không dùng một phần trăm đơn lẻ làm kết luận chất lượng.
-- Nêu các rủi ro nghiêm trọng chưa có bằng chứng hoặc đang thất bại.
-- Ghi rõ thay đổi phạm vi đo so với kỳ trước.
-- Giao người phụ trách, hành động và thời hạn cho khoảng trống.
+- Do not use a single percentage as a quality verdict.
+- Highlight severe risks lacking evidence or failing.
+- Note measurement scope changes relative to the prior period.
+- Assign owners, actions, and deadlines for gaps.
 
-## Kết luận
+## Conclusion
 
-Số lượng ca kiểm thử phản ánh quy mô, tỷ lệ pass phản ánh kết quả thực thi trong một phạm vi xác định, còn code coverage phản ánh phần mã đã được chạy theo một tiêu chí. Mỗi chỉ số hữu ích nhưng đều có giới hạn: số lượng không đo giá trị, pass rate có thể che giấu test bị bỏ qua hoặc assertion yếu, và coverage không chứng minh hành vi đúng hay rủi ro đã được kiểm tra. Đánh giá chất lượng cần kết hợp chúng với ma trận yêu cầu/rủi ro, chất lượng assertion, mutation testing, lỗi lọt, độ ổn định và bằng chứng vận hành. Quyết định tốt dựa trên những rủi ro quan trọng đã được kiểm chứng và rủi ro còn lại được hiểu rõ, không dựa vào một con số đẹp.
+Test case counts reflect scale, pass rates reflect execution outcomes within a defined scope, and code coverage reflects code executed under a criterion. Each metric helps yet carries limits: counts do not measure value, pass rates can hide skipped tests or weak assertions, and coverage proves neither right behavior nor tested risks. Quality evaluation requires pairing them with requirement/risk matrices, assertion quality, mutation testing, escaped defects, stability, and operational evidence. Sound decisions rely on verified critical risks and understood residual risks, not appealing numbers.

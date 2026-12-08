@@ -1,98 +1,98 @@
-# Giữ kết nối, kết nối chết và phân biệt TCP keepalive với nhịp tim ứng dụng
+# Keeping Connections Alive, Dead Connections, and Distinguishing TCP Keepalive from Application Heartbeats
 
-Một kết nối TCP có thể đang ở trạng thái `ESTABLISHED` dù máy bên kia đã tắt nguồn, tiến trình đã treo hoặc đường truyền đã bị đứt. Nếu không có dữ liệu được trao đổi, hai đầu có thể không phát hiện ra sự cố trong một khoảng thời gian đáng kể. Với ứng dụng duy trì kết nối lâu dài như chat, dịch vụ streaming, kết nối cơ sở dữ liệu hay giao tiếp giữa các dịch vụ, việc phát hiện kết nối không còn hoạt động ảnh hưởng trực tiếp đến độ tin cậy và khả năng phục hồi.
+A TCP connection can remain in the `ESTABLISHED` state even if the remote machine has lost power, the process has hung, or the network path has been severed. If no data is exchanged, both endpoints may fail to detect the failure for a considerable time. For applications maintaining long-lived connections—such as chat, streaming services, database connections, or inter-service communication—detecting dead connections directly affects reliability and resilience.
 
-Bài học này thuộc module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, nơi người học kết nối kiến thức mạng, hệ điều hành và cơ chế thực thi để giải thích vấn đề hiệu năng, đồng bộ và độ tin cậy. Ta sẽ tìm hiểu trạng thái kết nối TCP, cơ chế TCP keepalive ở tầng vận chuyển, nhịp tim ứng dụng (*application heartbeat*), giới hạn của từng cơ chế và cách thiết kế thời gian kiểm tra phù hợp.
+This lesson belongs to the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, where learners connect networking, operating system, and execution mechanics to explain performance, synchronization, and reliability issues. We will examine TCP connection states, transport-layer TCP keepalive, *application heartbeats*, the limits of each mechanism, and how to design appropriate check intervals.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao kết nối TCP có thể ở trạng thái nửa mở (*half-open*) sau khi một đầu gặp sự cố.
-- Phân biệt TCP keepalive, TCP ACK, application heartbeat và timeout của một yêu cầu.
-- Mô tả cách bật và cấu hình TCP keepalive ở mức socket.
-- Giải thích vì sao TCP keepalive không chứng minh tiến trình ứng dụng ở đầu kia vẫn xử lý được yêu cầu.
-- Thiết kế nhịp tim ứng dụng có chu kỳ, thời hạn phản hồi và chính sách xử lý khi bỏ lỡ.
-- Lựa chọn cơ chế phù hợp cho TCP, UDP và các kết nối đi qua NAT hoặc thiết bị trung gian.
+- Explain why a TCP connection can remain in a *half-open* state after one endpoint fails.
+- Distinguish TCP keepalive, TCP ACK, application heartbeat, and per-request timeouts.
+- Describe how to enable and configure TCP keepalive at the socket level.
+- Explain why TCP keepalive does not prove the remote application process can still handle requests.
+- Design an application heartbeat with intervals, response deadlines, and missed-heartbeat policies.
+- Choose suitable mechanisms for TCP, UDP, and connections traversing NAT or intermediate devices.
 
-## 1. Vì sao một kết nối có thể chết mà chưa được phát hiện?
+## 1. Why Can a Connection Die Without Being Detected?
 
-TCP cung cấp một luồng byte tin cậy, có thứ tự giữa hai đầu kết nối. Hai bên thiết lập kết nối bằng bắt tay ba bước, sau đó trao đổi dữ liệu và đóng kết nối theo các quy tắc của TCP. Tuy nhiên, TCP không có một tín hiệu định kỳ bắt buộc để hai bên liên tục xác nhận rằng ứng dụng ở đầu kia vẫn khỏe mạnh.
+TCP provides a reliable, ordered byte stream between two endpoints. Both sides establish the connection via the three-way handshake, exchange data, and close according to TCP rules. However, TCP has no mandatory periodic signal forcing both sides to continually verify that the remote application remains healthy.
 
-Khi một bên đóng kết nối bình thường, nó có thể gửi `FIN`. Khi kết nối bị hủy đột ngột, bên kia có thể nhận `RST` hoặc một lỗi mạng. Nhưng nếu máy đối diện mất điện, kernel bị treo, cáp mạng bị rút hoặc đường truyền bị phân vùng mà không có gói đóng kết nối tới nơi, đầu còn lại có thể không nhận được thông báo nào.
+When one side closes normally, it can send `FIN`. When a connection is aborted abruptly, the other side may receive `RST` or a network error. Yet if the remote host loses power, its kernel hangs, a network cable is unplugged, or the path partitions without any closing packet arriving, the remaining endpoint may receive no notification at all.
 
-Tình huống này thường được gọi là **kết nối nửa mở** (*half-open connection*): một đầu vẫn giữ trạng thái kết nối và tin rằng kết nối còn tồn tại, trong khi đầu kia không còn có thể tiếp tục trao đổi theo cách ứng dụng mong đợi. Trạng thái này có thể kéo dài cho đến khi một thao tác gửi/nhận kích hoạt phát hiện lỗi, bộ định thời TCP hết hạn hoặc một cơ chế kiểm tra khác phát hiện sự cố.
+This situation is commonly called a **half-open connection**: one side retains connection state and believes the connection is still alive, while the other side can no longer communicate as the application expects. This state can persist until a send/receive operation triggers error detection, a TCP timer expires, or another probing mechanism detects the failure.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Máy chủ hoặc máy khách tắt nguồn hay khởi động lại đột ngột.
-- Tiến trình bị dừng, treo hoặc bị hệ điều hành kết thúc.
-- Mất kết nối Wi-Fi, chuyển mạng, đứt cáp hoặc thay đổi tuyến mạng.
-- NAT, firewall hoặc load balancer loại bỏ trạng thái của kết nối nhàn rỗi.
-- Một đầu vẫn hoạt động ở tầng TCP nhưng ứng dụng không còn xử lý được công việc.
+- A server or client loses power or reboots abruptly.
+- A process is paused, hung, or killed by the operating system.
+- Wi-Fi drops, a network switchover occurs, a cable disconnects, or routing changes.
+- NAT, a firewall, or a load balancer expires state for an idle connection.
+- One endpoint remains alive at the TCP layer while the application can no longer process work.
 
-Khi một ứng dụng gửi dữ liệu, TCP có thể phát hiện lỗi thông qua việc không nhận ACK và thử truyền lại. Nhưng nếu kết nối đang nhàn rỗi, không có dữ liệu cần xác nhận thì cơ chế truyền lại dữ liệu không nhất thiết giúp phát hiện sự cố ngay. Đây là lý do có các cơ chế kiểm tra kết nối nhàn rỗi.
+When an application sends data, TCP can detect failures by missing ACKs and attempting retransmissions. However, if the connection is idle and no data requires acknowledgment, data retransmission will not promptly reveal the failure. That is why idle connection checking mechanisms exist.
 
-### FIN, RST và im lặng do mất đường truyền
+### FIN, RST, and Silence from Path Loss
 
-| Tình huống | Dấu hiệu ở TCP | Ý nghĩa ở ứng dụng |
+| Situation | TCP Symptom | Application Meaning |
 |---|---|---|
-| Đóng có trật tự | Nhận `FIN`; thao tác đọc sau khi dữ liệu đã nhận hết có thể trả về EOF (`recv` trả 0 byte). | Đầu kia đã đóng chiều gửi. TCP hỗ trợ đóng một nửa, nên chiều gửi còn lại có thể vẫn tồn tại cho đến khi được đóng hoặc reset. |
-| Kết nối bị reset | Nhận `RST` hoặc lỗi reset tương ứng. | Kết nối bị hủy đột ngột; dữ liệu chưa được ứng dụng xử lý có thể bị mất. |
-| Đầu kia biến mất, không có gói báo lỗi | Không có FIN/RST; trạng thái cục bộ có thể vẫn là `ESTABLISHED`. | Ứng dụng có thể tiếp tục tin rằng kết nối còn sống cho đến khi có timeout hoặc kiểm tra chủ động. |
+| Orderly close | Receives `FIN`; reads after remaining data is consumed can return EOF (`recv` returns 0 bytes). | The peer closed its sending direction. TCP supports half-close, so the other sending direction may remain open until closed or reset. |
+| Connection reset | Receives `RST` or corresponding reset error. | Connection was aborted abruptly; data not yet processed by the app may be lost. |
+| Peer vanishes without error packets | No FIN/RST; local state may stay `ESTABLISHED`. | Application may keep assuming the connection is alive until a timeout or active probe runs. |
 
-Vì vậy, “socket vẫn mở” và “dịch vụ vẫn sẵn sàng xử lý yêu cầu” là hai nhận định khác nhau.
+Therefore, "the socket is still open" and "the service is still ready to process requests" are two different statements.
 
-## 2. TCP keepalive hoạt động như thế nào?
+## 2. How Does TCP Keepalive Work?
 
-**TCP keepalive** là cơ chế ở tầng TCP cho phép hệ điều hành kiểm tra một kết nối đã nhàn rỗi trong một khoảng thời gian. Khi được bật trên socket, TCP có thể gửi các gói thăm dò (*keepalive probes*) sau khi kết nối không có hoạt động trong thời gian cấu hình. Nếu đầu kia phản hồi đúng, kết nối được xem là còn có thể liên lạc ở tầng TCP. Nếu nhiều lần thăm dò không nhận được phản hồi, TCP có thể báo lỗi cho ứng dụng và chuyển kết nối sang trạng thái đóng hoặc thất bại.
+**TCP keepalive** is a TCP-layer mechanism allowing the operating system to check a connection that has been idle for a period of time. When enabled on a socket, TCP can transmit *keepalive probes* after the connection sees no activity for the configured interval. If the peer responds properly, the connection is considered reachable at the TCP layer. If multiple probes receive no reply, TCP can report an error to the application and transition the connection to closed or failed.
 
-Luồng khái quát:
+High-level flow:
 
 ```text
-Ứng dụng A                                      TCP của B
+Application A                                  B's TCP Stack
     |                                               |
-    |       Kết nối TCP nhàn rỗi                    |
+    |       Idle TCP connection                     |
     |                                               |
     |---- TCP keepalive probe --------------------->|
-    |<--- TCP ACK / phản hồi probe -----------------|
+    |<--- TCP ACK / probe reply --------------------|
     |                                               |
-    |       Kết nối tiếp tục được giữ               |
+    |       Connection remains kept                 |
     |                                               |
-    |---- Probe (nếu vẫn nhàn rỗi) ---------------->|
-    |<--- Không có phản hồi                         |
-    |---- Thử lại theo cấu hình ------------------->|
+    |---- Probe (if still idle) ------------------->|
+    |<--- No response                               |
+    |---- Retry per configuration ----------------->|
     |                                               |
-    |       Hết số lần thử / timeout                |
-    |<--- TCP báo lỗi cho socket                    |
+    |       Retries exhausted / timeout             |
+    |<--- TCP reports error to socket               |
 ```
 
-Gói thăm dò keepalive là hoạt động của TCP, thường không mang nội dung nghiệp vụ của ứng dụng. Khi TCP ở đầu bên kia còn hoạt động và nhận được probe, kernel có thể trả lời dù tiến trình ứng dụng không đọc dữ liệu hoặc đã bị treo. Do đó, TCP keepalive kiểm tra khả năng phản hồi của đầu cuối TCP qua đường truyền, không kiểm tra đầy đủ sức khỏe của dịch vụ.
+Keepalive probes are TCP-level activity and normally carry no application business payload. If the peer's TCP stack is alive and receives the probe, the kernel can reply even if the application process is not reading data or is hung. Thus, TCP keepalive verifies TCP endpoint reachability across the path, not full service health.
 
-TCP keepalive thường không được bật mặc định cho mọi socket. Ứng dụng phải bật tùy chọn socket, và các tham số thời gian cụ thể phụ thuộc hệ điều hành. Nhiều hệ thống có khoảng nhàn rỗi mặc định khá dài, có thể lên đến hàng giờ; vì vậy nếu ứng dụng cần phát hiện lỗi trong vài chục giây, phải kiểm tra và cấu hình rõ ràng thay vì giả định keepalive mặc định đáp ứng yêu cầu.
+TCP keepalive is usually not enabled by default on all sockets. Applications must enable the socket option, and exact timing parameters depend on the operating system. Many systems have long default idle periods—up to hours—so if an application needs failure detection within tens of seconds, check and configure parameters explicitly rather than assuming defaults meet requirements.
 
-### Các tham số thường gặp
+### Common Parameters
 
-Tên và đơn vị tùy nền tảng, nhưng nhiều hệ điều hành cung cấp các khái niệm tương tự:
+Names and units depend on the platform, yet many operating systems expose similar concepts:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| Bật keepalive (`SO_KEEPALIVE`) | Cho phép TCP thực hiện thăm dò keepalive trên socket. |
-| Thời gian nhàn rỗi (`TCP_KEEPIDLE` hoặc tên tương đương) | Khoảng thời gian không hoạt động trước khi gửi probe đầu tiên. |
-| Khoảng cách probe (`TCP_KEEPINTVL`) | Thời gian chờ giữa các lần thăm dò khi chưa nhận phản hồi. |
-| Số probe tối đa (`TCP_KEEPCNT`) | Số lần thăm dò không được phản hồi trước khi TCP báo kết nối thất bại. |
+| Enable keepalive (`SO_KEEPALIVE`) | Allows TCP to perform keepalive probing on the socket. |
+| Idle time (`TCP_KEEPIDLE` or equivalent) | Period of inactivity before sending the first probe. |
+| Probe interval (`TCP_KEEPINTVL`) | Wait interval between probes when no reply arrives. |
+| Maximum probe count (`TCP_KEEPCNT`) | Number of unanswered probes before TCP marks the connection failed. |
 
-Có thể ước lượng thời gian phát hiện sự cố theo công thức gần đúng:
+Detection time can be approximated with:
 
 \[
 T_{detect} \approx T_{idle} + N \times T_{interval}
 \]
 
-Trong đó `T_idle` là thời gian nhàn rỗi trước probe đầu tiên, `T_interval` là khoảng cách giữa probe và `N` là số probe không được phản hồi. Đây chỉ là ước lượng để lập kế hoạch; thời điểm chính xác phụ thuộc cách hệ điều hành đếm probe, bộ định thời và trạng thái TCP.
+Where `T_idle` is the idle time before the first probe, `T_interval` is the interval between probes, and `N` is the number of unanswered probes. This is only a planning estimate; exact timing depends on how the OS counts probes, timer granularity, and TCP state.
 
-Ví dụ, nếu cấu hình thời gian nhàn rỗi 60 giây, khoảng cách probe 10 giây và số probe tối đa 5, thời gian phát hiện có thể vào khoảng 110 giây. Con số này không phải cam kết thời gian giống nhau trên mọi hệ điều hành.
+For example, configuring 60 seconds idle time, 10 seconds probe interval, and 5 max probes yields a detection time around 110 seconds. This figure is not a uniform timing guarantee across all operating systems.
 
-### Ví dụ bật TCP keepalive trên Linux
+### Example Enabling TCP Keepalive on Linux
 
-Đoạn mã C sau minh họa cách bật keepalive và cấu hình một số tham số thường có trên Linux:
+The following C snippet illustrates enabling keepalive and configuring common Linux parameters:
 
 ```c
 #include <stdio.h>
@@ -135,32 +135,32 @@ int enable_keepalive(int fd) {
 }
 ```
 
-Đây là ví dụ phụ thuộc Linux và các header có hỗ trợ những tùy chọn trên. Các hệ điều hành khác có thể dùng tên tùy chọn, đơn vị hoặc API khác; trên Windows, chẳng hạn, cấu hình thời gian keepalive có thể được thực hiện qua `SIO_KEEPALIVE_VALS`. Ứng dụng cần kiểm tra lỗi từ `setsockopt` và tài liệu nền tảng đích. Bật `SO_KEEPALIVE` mà không cấu hình các tham số riêng có thể khiến ứng dụng dùng các giá trị mặc định của hệ điều hành.
+This example depends on Linux and headers supporting those options. Other operating systems may use different option names, units, or APIs; on Windows, for instance, keepalive timings can be configured via `SIO_KEEPALIVE_VALS`. Applications must check `setsockopt` errors and target platform documentation. Enabling `SO_KEEPALIVE` without configuring individual parameters leaves OS default values in effect.
 
-## 3. Giới hạn của TCP keepalive
+## 3. Limitations of TCP Keepalive
 
-TCP keepalive hữu ích để phát hiện một số kết nối TCP nhàn rỗi đã mất khả năng phản hồi. Tuy nhiên, nó không phải phép kiểm tra sức khỏe toàn diện.
+TCP keepalive helps detect certain idle TCP connections that have become unresponsive. However, it is not a comprehensive health check.
 
-**Kernel có thể phản hồi khi ứng dụng đã treo.** Nếu máy đối diện vẫn chạy kernel TCP nhưng tiến trình dịch vụ bị deadlock, hết worker hoặc không xử lý thông điệp, kernel vẫn có thể ACK probe. Phía gửi kết luận kết nối TCP còn hoạt động dù dịch vụ không phục vụ được yêu cầu.
+**The kernel can reply when the application is hung.** If the remote machine's TCP kernel is running while the service process is deadlocked, out of workers, or no longer reading messages, the kernel can still ACK probes. The sender concludes the TCP connection is healthy even though the service cannot handle requests.
 
-**Không xác nhận một yêu cầu nghiệp vụ đã hoàn tất.** TCP ACK xác nhận dữ liệu đã được TCP ở đầu nhận tiếp nhận theo quy tắc giao thức. ACK không chứng minh ứng dụng đã đọc, phân tích, lưu vào cơ sở dữ liệu hoặc thực hiện giao dịch. Muốn biết yêu cầu đã được xử lý, giao thức ứng dụng cần phản hồi ở mức nghiệp vụ.
+**It does not confirm a business request completed.** A TCP ACK confirms data was accepted by the receiving TCP layer per protocol rules. An ACK does not prove the application read, parsed, persisted to a database, or executed a transaction. To know a request was processed, the application protocol needs a business-level response.
 
-**Chỉ kiểm tra khi kết nối đủ nhàn rỗi.** Khi ứng dụng liên tục trao đổi dữ liệu, TCP keepalive thường không gửi probe theo chu kỳ như một heartbeat độc lập. Một kết nối bận vẫn có thể gặp vấn đề về độ trễ hoặc ứng dụng không phản hồi đúng hạn mà keepalive không phát hiện theo cách mong muốn.
+**It only probes when the connection is sufficiently idle.** When an application continuously exchanges data, TCP keepalive normally does not emit periodic probes like an independent heartbeat. A busy connection can still suffer latency issues or stalled application responses without keepalive detecting them as desired.
 
-**Thời gian mặc định có thể quá dài.** Giá trị mặc định thường được chọn cho mục tiêu chung của hệ điều hành, không nhất thiết phù hợp với yêu cầu phát hiện lỗi của một dịch vụ cụ thể.
+**Default timings may be far too long.** Defaults are chosen for general-purpose OS behavior, not necessarily the failure-detection targets of a specific service.
 
-**Thiết bị trung gian có chính sách riêng.** NAT, firewall và load balancer có thể hết hạn trạng thái kết nối nhàn rỗi. Một số thiết bị nhận diện và làm mới trạng thái khi thấy gói keepalive; thiết bị khác có thể lọc hoặc xử lý khác. Không nên giả định mọi loại probe đều giữ được mọi trạng thái NAT.
+**Middleboxes have their own policies.** NATs, firewalls, and load balancers can expire idle connection state. Some devices recognize and refresh state on keepalive packets; others may filter or treat them differently. Do not assume every probe refreshes all NAT state.
 
-**Không loại bỏ được mọi lỗi mạng tạm thời.** Một probe bị mất đơn lẻ không chứng minh đầu kia đã chết. TCP thường thử lại theo cấu hình, nhưng nếu đặt ngưỡng quá ngắn, ứng dụng có thể kết luận nhầm khi mạng chỉ bị nghẽn hoặc mất gói tạm thời.
+**It cannot eliminate brief network glitches.** A single lost probe does not prove the peer is dead. TCP retries per configuration, yet if thresholds are set too aggressively, the application may false-trigger disconnects during brief congestion or transient packet loss.
 
-TCP keepalive vì thế phù hợp như một lớp phát hiện kết nối TCP nhàn rỗi, thường bổ sung cho timeout và heartbeat ở tầng ứng dụng.
+TCP keepalive therefore fits best as a layer detecting idle TCP connection failure, usually complementing application-layer timeouts and heartbeats.
 
-## 4. Nhịp tim ứng dụng (application heartbeat)
+## 4. Application Heartbeats
 
-**Application heartbeat** là thông điệp do giao thức hoặc ứng dụng định nghĩa, được gửi định kỳ giữa hai đầu để xác nhận đầu kia vẫn nhận và xử lý được thông điệp ở tầng ứng dụng. Ví dụ, một bên gửi `PING` và bên kia trả `PONG` kèm mã định danh hoặc dấu thời gian.
+An **application heartbeat** is a message defined by the protocol or application, sent periodically between two endpoints to confirm the peer can still receive and process application-layer messages. For instance, one side sends `PING` and the other replies with `PONG` carrying an identifier or timestamp.
 
 ```text
-Ứng dụng A                                      Ứng dụng B
+Application A                                  Application B
     |                                               |
     |---------------- PING(id=41) ----------------->|
     |<--------------- PONG(id=41) ------------------|
@@ -168,186 +168,186 @@ TCP keepalive vì thế phù hợp như một lớp phát hiện kết nối TCP
     |---------------- PING(id=42) ----------------->|
     |<--------------- PONG(id=42) ------------------|
     |                                               |
-    |       Không nhận PONG trong thời hạn          |
-    |       Ghi nhận heartbeat timeout              |
+    |       No PONG within deadline                 |
+    |       Record heartbeat timeout                |
 ```
 
-Vì thông điệp phải được xử lý bởi phần mềm ở đầu kia, heartbeat có thể kiểm tra nhiều hơn khả năng phản hồi của TCP. Nó có thể cho biết tiến trình còn chạy, event loop còn xử lý thông điệp hoặc một thành phần điều phối còn hoạt động. Phạm vi xác nhận tùy cách triển khai: nếu `PONG` được trả bởi một thread chuyên dụng tách khỏi worker xử lý nghiệp vụ, nó chưa chứng minh worker hoặc cơ sở dữ liệu đang khỏe mạnh.
+Because the message must be processed by software on the remote side, a heartbeat checks more than TCP reachability. It can indicate that the process is running, the event loop is still dispatching messages, or a coordinator component is alive. Verification scope depends on implementation: if `PONG` is answered by a dedicated thread decoupled from business workers, it does not prove workers or databases are healthy.
 
-### Thiết kế thông điệp heartbeat
+### Designing Heartbeat Messages
 
-Một giao thức heartbeat nên xác định rõ:
+A heartbeat protocol should clearly specify:
 
-- **Loại thông điệp:** ví dụ `PING` và `PONG`, hoặc một thông điệp health-check tương đương.
-- **Mã định danh:** gắn `PONG` với `PING` tương ứng để tránh nhầm phản hồi cũ hoặc phản hồi trễ.
-- **Chu kỳ gửi:** khoảng thời gian giữa các lần gửi khi không có hoạt động phù hợp.
-- **Thời hạn phản hồi:** thời gian tối đa chờ một phản hồi cho một lần kiểm tra.
-- **Ngưỡng bỏ lỡ:** số lần timeout liên tiếp trước khi đánh dấu kết nối không khỏe.
-- **Hành động khi lỗi:** đóng socket, thử kết nối lại, chuyển sang node khác hoặc báo trạng thái cho tầng quản lý.
+- **Message types:** such as `PING` and `PONG`, or equivalent health-check messages.
+- **Identifier:** correlates `PONG` to the matching `PING` to avoid confusing stale or delayed replies.
+- **Send interval:** interval between checks when no suitable activity has occurred.
+- **Response deadline:** maximum wait time for a reply to one check.
+- **Missed threshold:** number of consecutive timeouts before marking the connection unhealthy.
+- **Failure action:** close socket, attempt reconnect, fail over to another node, or report status to management layer.
 
-Ví dụ định dạng thông điệp dạng JSON có thể là:
+Example JSON message format:
 
 ```json
 {"type":"PING","id":42,"sent_at":1730000000}
 {"type":"PONG","id":42,"sent_at":1730000000}
 ```
 
-Định dạng thực tế phụ thuộc giao thức. Với TCP, ứng dụng cần tự định nghĩa framing để xác định ranh giới thông điệp vì TCP chỉ cung cấp luồng byte, không bảo toàn ranh giới của từng lần `send` hoặc `recv`.
+Actual formatting depends on the protocol. Over TCP, the application must define framing to identify message boundaries because TCP provides only a byte stream and does not preserve individual `send` or `recv` call boundaries.
 
-### Chọn chu kỳ và timeout
+### Choosing Intervals and Timeouts
 
-Giả sử ứng dụng gửi heartbeat mỗi `P` giây, chờ phản hồi tối đa `D` giây và đánh dấu lỗi sau `M` lần liên tiếp không nhận được phản hồi đúng hạn. Thời gian phát hiện gần đúng có thể là:
+Suppose an application sends a heartbeat every `P` seconds, waits at most `D` seconds for a reply, and marks failure after `M` consecutive missed replies. Approximate detection time can be:
 
 \[
 T_{detect} \approx M \times P + D
 \]
 
-Ví dụ, với chu kỳ 10 giây, thời hạn phản hồi 3 giây và ngưỡng 3 lần bỏ lỡ, ứng dụng có thể phát hiện lỗi sau khoảng 33 giây kể từ phản hồi thành công cuối cùng, tùy cách lập lịch các lần gửi và timeout. Hệ thống thực tế cần tính đến độ trễ mạng, jitter, thời gian lập lịch của hệ điều hành, tạm dừng tiến trình và thời gian xử lý của ứng dụng.
+For example, with a 10-second interval, 3-second response deadline, and threshold of 3 missed heartbeats, the application can detect failure roughly 33 seconds after the last successful reply, depending on send scheduling and timeout checks. Real systems must account for network latency, jitter, OS scheduling delays, process pauses, and application processing time.
 
-Nếu đặt `P` hoặc `D` quá nhỏ, một đợt nghẽn mạng ngắn hoặc CPU bị quá tải có thể tạo cảnh báo giả và làm nhiều client đồng loạt ngắt kết nối. Nếu đặt quá lớn, hệ thống mất nhiều thời gian mới phát hiện node không còn phản hồi. Chu kỳ cần cân bằng giữa tốc độ phát hiện, lưu lượng bổ sung và khả năng chịu dao động.
+If `P` or `D` is too small, a brief network spike or CPU saturation can trigger false alarms and cause many clients to disconnect simultaneously. If too large, the system takes too long to detect an unresponsive node. Intervals must balance detection speed, extra traffic, and jitter tolerance.
 
-Nên dùng đồng hồ đơn điệu (*monotonic clock*) để đo khoảng thời gian timeout trong cùng một tiến trình. Đồng hồ lịch có thể bị điều chỉnh bởi đồng bộ thời gian hoặc người quản trị, làm phép đo thời lượng bị nhảy. Nếu heartbeat mang dấu thời gian giữa hai máy, không nên giả định đồng hồ hai máy đồng bộ tuyệt đối; mã định danh và thời gian đo cục bộ thường đáng tin cậy hơn cho việc xác định timeout.
+Use a *monotonic clock* to measure timeout intervals within a single process. Wall-clock time can jump due to time sync or admin edits, causing elapsed calculations to jump. If heartbeats carry timestamps between two machines, do not assume the two machines' clocks are perfectly synchronized; correlation IDs and local elapsed measurements are usually more reliable for determining timeouts.
 
-### Heartbeat không đồng nghĩa với health check toàn hệ thống
+### Heartbeats Are Not Full System Health Checks
 
-Heartbeat thường trả lời câu hỏi “thành phần này còn phản hồi không?”. Health check có thể cần trả lời thêm “thành phần này có đủ khả năng nhận công việc mới không?”. Hai câu hỏi không giống nhau.
+A heartbeat usually answers "is this component still responding?". A health check may also need to answer "is this component ready to accept new work?". Those are different questions.
 
-Ví dụ, một dịch vụ có thể trả `PONG` vì event loop vẫn chạy, nhưng pool kết nối cơ sở dữ liệu đã cạn. Nếu load balancer dùng heartbeat đó để quyết định định tuyến lưu lượng, nó có thể tiếp tục gửi yêu cầu đến một dịch vụ đang không thể hoàn thành công việc. Thiết kế tốt có thể tách:
+For example, a service may answer `PONG` because its event loop is running while its database connection pool is exhausted. If a load balancer routes traffic based solely on that heartbeat, it may keep sending requests to a service unable to complete work. Good design separates:
 
-- **Liveness:** tiến trình hoặc thành phần có còn sống và có thể tiếp tục chạy không?
-- **Readiness:** thành phần đã sẵn sàng nhận yêu cầu mới chưa?
-- **Dependency health:** các phụ thuộc quan trọng như database, queue hoặc dịch vụ khác có đáp ứng không?
+- **Liveness:** is the process or component alive and able to keep running?
+- **Readiness:** is the component ready to receive new requests?
+- **Dependency health:** are critical dependencies such as databases, queues, or downstream services responding?
 
-Không nên đưa mọi kiểm tra phụ thuộc vào heartbeat tần suất cao nếu chúng tốn chi phí. Có thể dùng thông điệp liveness nhẹ, còn readiness/dependency health được kiểm tra theo chính sách riêng.
+Do not put expensive dependency checks inside high-frequency heartbeats. Keep liveness checks lightweight while evaluating readiness and dependency health under separate policies.
 
-## 5. TCP keepalive và application heartbeat khác nhau thế nào?
+## 5. How Do TCP Keepalive and Application Heartbeats Differ?
 
-Hai cơ chế có thể cùng tồn tại trên một kết nối TCP nhưng phục vụ những mục tiêu khác nhau.
+Both mechanisms can coexist on a TCP connection while serving different goals.
 
-| Tiêu chí | TCP keepalive | Application heartbeat |
+| Criterion | TCP Keepalive | Application Heartbeat |
 |---|---|---|
-| Tầng hoạt động | TCP/kernel, tầng vận chuyển. | Giao thức ứng dụng. |
-| Nội dung | Probe TCP, thường không chứa thông tin nghiệp vụ. | Thông điệp như `PING`/`PONG` do ứng dụng định nghĩa. |
-| Bên phản hồi | TCP stack ở đầu kia có thể phản hồi. | Tiến trình hoặc thành phần ứng dụng xử lý thông điệp. |
-| Xác nhận chính | Đầu cuối TCP còn có thể phản hồi qua đường truyền. | Thành phần ứng dụng có thể nhận và xử lý heartbeat theo giao thức. |
-| Phát hiện ứng dụng bị treo | Không đáng tin cậy; kernel vẫn có thể ACK. | Có thể phát hiện nếu heartbeat đi qua đúng thành phần đang cần kiểm tra. |
-| Hoạt động khi kết nối bận | Thường chỉ thăm dò khi kết nối nhàn rỗi đủ lâu. | Có thể chạy định kỳ hoặc được thay thế bởi lưu lượng ứng dụng gần đây tùy thiết kế. |
-| Cấu hình | Tùy chọn socket và tham số hệ điều hành. | Chu kỳ, timeout, định dạng và ngưỡng do ứng dụng/protocol quy định. |
-| Khả năng tương tác với NAT | Tùy thiết bị trung gian và cách nó xử lý probe. | Thông điệp dữ liệu thường làm mới trạng thái lưu lượng, nhưng cũng tùy chính sách trung gian. |
-| Phạm vi sử dụng | TCP. | Có thể dùng trên TCP, UDP hoặc một giao thức khác. |
+| Operating layer | TCP/kernel, transport layer. | Application protocol. |
+| Content | TCP probes, usually without business payload. | Messages such as `PING`/`PONG` defined by the application. |
+| Responder | Remote TCP stack can reply. | Application process or component handling the message. |
+| Primary verification | Remote TCP endpoint is reachable over the path. | Application component can receive and process protocol heartbeats. |
+| Detecting hung application | Unreliable; kernel can still ACK. | Can detect if heartbeat passes through the component being monitored. |
+| Behavior on busy connections | Usually probes only when idle long enough. | Can run periodically or be satisfied by recent application traffic per design. |
+| Configuration | Socket options and OS parameters. | Interval, timeout, format, and thresholds defined by application/protocol. |
+| NAT interaction | Depends on middleboxes and how they treat probes. | Data messages normally refresh traffic state, though still subject to middlebox policy. |
+| Scope of use | TCP. | Usable on TCP, UDP, or other protocols. |
 
-Một TCP ACK cho biết dữ liệu đã được TCP nhận ở đầu bên kia; nó không xác nhận ứng dụng đã xử lý dữ liệu. Một `PONG` do ứng dụng trả lời cho một `PING` cụ thể chứng minh thêm rằng đường xử lý ứng dụng đã hoạt động đến điểm trả lời đó. Tuy nhiên, nó vẫn không tự chứng minh một giao dịch nghiệp vụ hoặc tất cả phụ thuộc của dịch vụ đều thành công.
+A TCP ACK indicates data was received by TCP on the other end; it does not confirm the application processed the data. An application-generated `PONG` replying to a specific `PING` further proves the application processing path is working up to that responder point. Still, it does not automatically prove business transactions or all service dependencies succeed.
 
-## 6. Kết nối UDP và heartbeat
+## 6. UDP Connections and Heartbeats
 
-UDP là giao thức không kết nối ở tầng vận chuyển. Nó không thiết lập trạng thái kết nối TCP, không có bắt tay, không có ACK vận chuyển mặc định và không có TCP keepalive. Một ứng dụng có thể gọi `connect()` trên socket UDP để gắn địa chỉ peer mặc định và lọc nguồn nhận, nhưng thao tác này không tạo một kết nối tin cậy hay xác nhận đầu kia còn sống.
+UDP is a connectionless protocol at the transport layer. It establishes no TCP connection state, has no handshake, no default transport ACK, and no TCP keepalive. An application can call `connect()` on a UDP socket to set a default peer address and filter incoming sources, yet that neither creates a reliable connection nor confirms the peer is alive.
 
-Nếu ứng dụng dùng UDP và cần biết peer còn phản hồi, nó phải tự thiết kế cơ chế ở tầng ứng dụng, chẳng hạn gửi datagram `PING` và chờ `PONG`. Giao thức phải xử lý mất gói, gói trùng, gói đến sai thứ tự và phản hồi trễ. Mã định danh, thời hạn và giới hạn số lần thử giúp tránh xem một phản hồi cũ là bằng chứng cho lần kiểm tra mới.
+If a UDP application needs to know a peer is still responsive, it must design an application-layer mechanism, such as sending `PING` datagrams and awaiting `PONG`. The protocol must handle packet loss, duplicates, out-of-order arrivals, and delayed replies. Identifiers, deadlines, and retry limits prevent mistaking an old reply for confirmation of a new check.
 
-Heartbeat trên UDP cũng không đảm bảo dữ liệu nghiệp vụ được giao. Nếu cần độ tin cậy cho từng thông điệp, ứng dụng phải định nghĩa xác nhận, truyền lại, chống trùng lặp và xử lý thứ tự phù hợp với yêu cầu của nó.
+Heartbeats over UDP also do not guarantee business data delivery. If per-message reliability is required, the application must define acknowledgments, retransmissions, duplicate suppression, and ordering tailored to its needs.
 
-## 7. Kết hợp keepalive, heartbeat và timeout
+## 7. Combining Keepalive, Heartbeat, and Timeouts
 
-Một dịch vụ thường cần nhiều lớp timeout vì mỗi lớp phát hiện một loại vấn đề khác nhau:
+A service often needs multiple timeout layers because each layer catches a different class of problem:
 
-| Cơ chế | Câu hỏi cần trả lời | Ví dụ xử lý |
+| Mechanism | Question to Answer | Example Handling |
 |---|---|---|
-| TCP keepalive | Kết nối TCP nhàn rỗi còn phản hồi ở tầng TCP không? | Đánh dấu socket thất bại sau nhiều probe không được phản hồi. |
-| Application heartbeat | Thành phần ứng dụng ở đầu kia còn xử lý được thông điệp kiểm tra không? | Đánh dấu peer không khỏe sau nhiều `PING` không có `PONG`. |
-| Request timeout | Một thao tác cụ thể có hoàn thành trong thời hạn không? | Hủy hoặc báo timeout cho yêu cầu truy vấn quá lâu. |
-| Idle timeout | Kết nối không có lưu lượng trong bao lâu thì bị đóng? | Đóng socket lâu không sử dụng để giải phóng tài nguyên. |
-| Overall deadline | Toàn bộ chuỗi công việc phải hoàn thành trước thời điểm nào? | Truyền deadline qua các dịch vụ để giới hạn thời gian xử lý tổng thể. |
+| TCP keepalive | Does an idle TCP connection still respond at the TCP layer? | Mark socket failed after repeated unanswered probes. |
+| Application heartbeat | Can the remote application component still process check messages? | Mark peer unhealthy after repeated `PING`s without `PONG`. |
+| Request timeout | Did a specific operation finish within its time limit? | Cancel or time out a query taking too long. |
+| Idle timeout | How long with no traffic before closing a connection? | Close unused sockets to free resources. |
+| Overall deadline | By when must the entire workflow finish? | Propagate deadline across services to cap total latency. |
 
-Các timeout này không thay thế lẫn nhau. Một heartbeat thành công không có nghĩa yêu cầu tiếp theo sẽ hoàn tất đúng hạn. Ngược lại, một request timeout có thể do dịch vụ chậm mà kết nối TCP vẫn hoạt động bình thường.
+These timeouts do not replace one another. A successful heartbeat does not mean the next request will complete on time. Conversely, a request timeout can happen due to slow service processing even while the TCP connection works normally.
 
-### Thiết kế kết nối lâu dài
+### Designing Long-Lived Connections
 
-Với một kết nối TCP lâu dài, có thể cân nhắc các bước sau:
+For a long-lived TCP connection, consider these steps:
 
-1. Bật TCP keepalive nếu muốn hệ điều hành kiểm tra các kết nối TCP nhàn rỗi.
-2. Chọn thời gian nhàn rỗi, khoảng cách probe và số lần thử phù hợp với thời hạn phát hiện sự cố của hệ thống.
-3. Thiết kế application heartbeat nếu cần xác nhận tiến trình hoặc thành phần xử lý giao thức còn phản hồi.
-4. Đặt timeout riêng cho từng yêu cầu và deadline cho toàn bộ công việc.
-5. Khi phát hiện peer không phản hồi, chuyển kết nối sang trạng thái nghi ngờ hoặc thất bại theo chính sách; dừng gửi yêu cầu mới trên kết nối đã bị coi là hỏng.
-6. Thử kết nối lại với exponential backoff và jitter để tránh nhiều client đồng loạt kết nối lại cùng lúc.
-7. Sau khi kết nối lại, xác thực và khôi phục phiên theo giao thức; không giả định trạng thái ứng dụng hoặc giao dịch trước đó đã được đồng bộ.
+1. Enable TCP keepalive if you want the OS to probe idle TCP connections.
+2. Choose idle time, probe interval, and retry count aligned with system failure-detection targets.
+3. Design an application heartbeat if you need confirmation that the protocol-handling process or component remains responsive.
+4. Set per-request timeouts and overall workflow deadlines.
+5. When a peer stops responding, transition the connection to suspect or failed per policy; stop sending new requests on a connection marked broken.
+6. Reconnect with exponential backoff and jitter so many clients do not reconnect simultaneously.
+7. After reconnecting, re-authenticate and restore session state per protocol; never assume prior application state or transactions are automatically synchronized.
 
-Một mô hình trạng thái đơn giản:
+A simple state model:
 
 ```text
-             Kết nối thành công
-                     |
-                     v
-                  HEALTHY
-                     |
-           Bỏ lỡ heartbeat / timeout
-                     |
-                     v
-                 SUSPECT
-                  /     \
-       Có phản hồi       Vượt ngưỡng lỗi
+             Connection succeeds
+                      |
+                      v
+                   HEALTHY
+                      |
+            Missed heartbeat / timeout
+                      |
+                      v
+                   SUSPECT
+                   /     \
+       Reply arrives     Exceeds failure threshold
              |                |
              v                v
-          HEALTHY          FAILED
+          HEALTHY           FAILED
                               |
                        Reconnect backoff
                               |
                               v
                          CONNECTING
                          /        \
-                    Thành công   Thất bại
+                    Success     Failure
                        |            |
                        v            v
-                    HEALTHY     Thử lại
+                    HEALTHY       Retry
 ```
 
-Trạng thái `SUSPECT` giúp hệ thống không vội kết luận peer đã chết sau một lần mất gói. Với các hệ thống cần độ sẵn sàng cao, có thể kết hợp bộ phát hiện lỗi với cơ chế loại node khỏi load balancing, nhưng cần chính sách phục hồi để tránh dao động liên tục giữa khỏe và lỗi.
+The `SUSPECT` state prevents prematurely declaring a peer dead after a single packet loss. High-availability systems can pair failure detection with removing nodes from load balancing, while applying hysteresis/recovery policies to avoid flapping between healthy and failed.
 
-### Tránh reconnect storm
+### Avoiding Reconnect Storms
 
-Nếu hàng nghìn client cùng phát hiện một máy chủ mất kết nối và lập tức kết nối lại, máy chủ vừa phục hồi có thể bị quá tải bởi lượng handshake và xác thực đồng thời. Exponential backoff làm khoảng chờ tăng dần sau mỗi lần thất bại; jitter thêm độ lệch ngẫu nhiên để các client không lặp lại cùng lịch.
+If thousands of clients simultaneously detect a server disconnect and reconnect immediately, the recovering server can be overwhelmed by concurrent handshakes and authentication. Exponential backoff increases wait times after each failure; jitter adds random offset so clients do not retry on the exact same schedule.
 
-Ví dụ, thời gian chờ có thể tăng theo các mức 1, 2, 4, 8 giây, có giới hạn tối đa và thêm jitter. Cần reset backoff sau khi kết nối ổn định trong một khoảng thời gian, thay vì reset ngay khi handshake vừa thành công.
+For example, waits may escalate as 1, 2, 4, 8 seconds up to a maximum cap plus jitter. Reset backoff only after the connection stays stable for a duration, rather than resetting immediately when the handshake succeeds.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Socket ở trạng thái `ESTABLISHED` nghĩa là peer chắc chắn còn sống.” | Trạng thái cục bộ có thể chưa được cập nhật khi peer hoặc đường truyền biến mất im lặng. |
-| “TCP keepalive xác nhận ứng dụng ở đầu kia vẫn khỏe.” | Kernel TCP có thể trả lời probe dù tiến trình ứng dụng bị treo hoặc không xử lý nghiệp vụ. |
-| “TCP ACK nghĩa là ứng dụng đã xử lý yêu cầu.” | ACK xác nhận ở tầng TCP, không xác nhận logic ứng dụng, lưu dữ liệu hay hoàn tất giao dịch. |
-| “Bật `SO_KEEPALIVE` là phát hiện lỗi trong vài giây.” | Thời gian phụ thuộc các tham số hệ điều hành; mặc định có thể rất dài. |
-| “Heartbeat một lần không có phản hồi nghĩa là peer đã chết.” | Gói có thể bị mất hoặc trễ. Nên dùng deadline, ngưỡng bỏ lỡ và trạng thái nghi ngờ. |
-| “UDP `connect()` tạo kết nối như TCP.” | Với UDP, `connect()` chủ yếu gắn peer mặc định cho socket; không có bắt tay hay bảo đảm peer đang hoạt động. |
-| “Heartbeat thành công nghĩa là mọi dependency đều khỏe.” | Nó chỉ xác nhận đường xử lý mà thông điệp heartbeat đi qua. Kiểm tra readiness và dependency cần được thiết kế riêng. |
-| “TCP keepalive và application heartbeat là hai lựa chọn loại trừ nhau.” | Chúng hoạt động ở các tầng khác nhau và có thể bổ sung cho nhau. |
+| "A socket in `ESTABLISHED` means the peer is definitely alive." | Local state may be stale when the peer or path disappears silently. |
+| "TCP keepalive proves the remote application is healthy." | The remote TCP kernel can answer probes even if the app process is hung or deadlocked. |
+| "TCP ACK means the application processed the request." | ACK confirms at the TCP layer, not app logic, persistence, or transaction completion. |
+| "Enabling `SO_KEEPALIVE` detects failures in seconds." | Timings depend on OS parameters; defaults can be very long. |
+| "One missed heartbeat means the peer is dead." | Packets may be lost or delayed. Use deadlines, missed thresholds, and a suspect state. |
+| "UDP `connect()` creates a connection like TCP." | On UDP, `connect()` mainly binds a default peer to the socket; no handshake or liveness guarantee exists. |
+| "A successful heartbeat means all dependencies are healthy." | It only verifies the path traversed by the heartbeat. Readiness and dependency checks must be separate. |
+| "TCP keepalive and application heartbeats are mutually exclusive." | They operate at different layers and can complement each other. |
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Một máy chủ đã tắt nguồn đột ngột nhưng máy khách vẫn thấy socket ở trạng thái `ESTABLISHED`. Vì sao điều này có thể xảy ra?
+**Question 1.** A server lost power abruptly, yet the client still sees its socket in the `ESTABLISHED` state. Why can this happen?
 
-**Gợi ý:** Máy khách chưa nhận FIN, RST hoặc lỗi mạng; khi không có dữ liệu trao đổi, nó có thể chưa có sự kiện để phát hiện đầu kia đã biến mất.
+**Hint:** The client received no FIN, RST, or network error; without data exchange, it may have had no event to detect that the peer vanished.
 
-**Câu 2.** TCP keepalive nhận được phản hồi từ peer. Điều đó chứng minh điều gì và chưa chứng minh điều gì?
+**Question 2.** TCP keepalive receives a reply from the peer. What does that prove and what does it not prove?
 
-**Gợi ý:** Nó cho thấy TCP stack ở đầu kia còn phản hồi qua đường truyền. Nó chưa chứng minh tiến trình ứng dụng đang xử lý yêu cầu hoặc các phụ thuộc nghiệp vụ đều khỏe.
+**Hint:** It shows the remote TCP stack responds across the path. It does not prove the application process is handling requests or that business dependencies are healthy.
 
-**Câu 3.** Vì sao application heartbeat có thể phát hiện một tiến trình bị treo mà TCP keepalive không phát hiện?
+**Question 3.** Why can an application heartbeat detect a hung process that TCP keepalive misses?
 
-**Gợi ý:** Heartbeat cần tiến trình hoặc thành phần ứng dụng xử lý thông điệp và trả lời; kernel có thể tự ACK TCP keepalive mà không cần ứng dụng chạy.
+**Hint:** A heartbeat requires the application process or component to process the message and reply; the kernel can ACK TCP keepalive without involving the application.
 
-**Câu 4.** Một dịch vụ gửi heartbeat mỗi 10 giây, timeout 3 giây và đánh dấu lỗi sau 3 lần bỏ lỡ. Thời gian phát hiện gần đúng là bao lâu?
+**Question 4.** A service sends a heartbeat every 10 seconds, with a 3-second timeout, marking failure after 3 missed replies. Roughly how long is the detection time?
 
-**Gợi ý:** Theo mô hình đơn giản, khoảng `3 × 10 + 3 = 33 giây` kể từ phản hồi thành công cuối cùng; thực tế phụ thuộc lịch gửi, timeout và jitter.
+**Hint:** Under a simple model, roughly `3 × 10 + 3 = 33 seconds` from the last successful reply; actual time depends on send scheduling, timeouts, and jitter.
 
-**Câu 5.** Tại sao một dịch vụ vẫn trả lời heartbeat nhưng có thể không nên nhận yêu cầu mới?
+**Question 5.** Why might a service still answer heartbeats yet should not receive new requests?
 
-**Gợi ý:** Thành phần trả heartbeat có thể còn hoạt động trong khi worker, database connection pool hoặc dependency quan trọng đã quá tải hay không sẵn sàng. Liveness và readiness là hai kiểm tra khác nhau.
+**Hint:** The component answering heartbeats may still run while workers, the database connection pool, or critical dependencies are overloaded or unready. Liveness and readiness are distinct checks.
 
-**Câu 6.** Có thể dùng TCP keepalive cho một socket UDP không?
+**Question 6.** Can TCP keepalive be used on a UDP socket?
 
-**Gợi ý:** Không. TCP keepalive thuộc TCP; ứng dụng UDP cần tự định nghĩa heartbeat và chính sách timeout nếu cần kiểm tra peer.
+**Hint:** No. TCP keepalive belongs to TCP; UDP applications must define their own heartbeats and timeout policies if peer checking is needed.
 
-## Kết luận
+## Summary
 
-TCP keepalive giúp hệ điều hành phát hiện một số kết nối TCP nhàn rỗi không còn phản hồi, nhưng chỉ kiểm tra khả năng phản hồi của TCP stack ở đầu kia. Application heartbeat gửi thông điệp qua giao thức ứng dụng để xác nhận thành phần xử lý còn hoạt động đến điểm trả lời; nó cũng cần chu kỳ, timeout và ngưỡng bỏ lỡ được lựa chọn cẩn thận. TCP ACK, heartbeat và timeout của yêu cầu cung cấp các mức xác nhận khác nhau. Khi xây dựng dịch vụ duy trì kết nối lâu dài, hãy kết hợp các cơ chế theo mục tiêu cần kiểm tra, tính đến NAT và độ trễ mạng, đồng thời thiết kế reconnect có backoff để hệ thống phục hồi ổn định.
+TCP keepalive helps the OS detect some idle TCP connections that stop responding, yet only checks reachability of the remote TCP stack. Application heartbeats send application-protocol messages to confirm the processing component remains active up to the point of reply; they also require carefully chosen intervals, timeouts, and missed thresholds. TCP ACKs, heartbeats, and per-request timeouts provide distinct levels of confirmation. When building services with long-lived connections, combine mechanisms to match what must be verified, account for NAT and network delays, and design reconnect backoff so the system recovers steadily.

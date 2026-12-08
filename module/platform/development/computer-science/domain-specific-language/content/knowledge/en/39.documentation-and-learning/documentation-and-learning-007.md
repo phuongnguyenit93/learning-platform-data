@@ -1,10 +1,10 @@
-# Tài liệu API công cụ
+# Tool API Documentation
 
-Một DSL (Domain-Specific Language) thường đi kèm một bộ công cụ để người dùng viết, kiểm tra, biên dịch, định dạng, chạy hoặc triển khai chương trình. Bộ công cụ đó có thể cung cấp command-line interface (CLI), thư viện lập trình, HTTP API, plugin interface, language server, compiler API và các định dạng cấu hình. Người dùng cần biết mỗi API làm gì, cách gọi, dữ liệu đầu vào, kết quả, lỗi có thể xảy ra và những giới hạn cần tuân thủ.
+A DSL (Domain-Specific Language) usually comes with a suite of tools enabling users to write, check, compile, format, run, or deploy programs. That toolchain may provide a command-line interface (CLI), programming libraries, HTTP APIs, plugin interfaces, a language server, compiler APIs, and configuration formats. Users need to know what each API does, how to invoke it, what inputs it takes, what outputs it produces, what errors may occur, and what constraints must be respected.
 
-**Tài liệu API công cụ (tool API documentation)** là hệ thống tài liệu mô tả các interface mà công cụ DSL cung cấp cho người dùng hoặc cho những công cụ khác. Tài liệu tốt giúp người đọc tìm đúng API, hiểu semantics, sử dụng an toàn, xử lý lỗi và nâng cấp khi interface thay đổi.
+**Tool API documentation** is the system of documentation describing the interfaces exposed by DSL tools to users or other tools. Good documentation helps readers locate the right API, understand semantics, use it safely, handle errors, and upgrade when interfaces evolve.
 
-Ví dụ một công cụ DSL có thể cung cấp CLI:
+For example, a DSL tool might provide a CLI:
 
 ~~~text
 dsl check project.dsl
@@ -13,103 +13,103 @@ dsl compile --target wasm project.dsl
 dsl run --profile development project.dsl
 ~~~
 
-Tài liệu API cần giải thích:
+API documentation must explain:
 
-- Command nào có sẵn và mục đích của từng command.
-- Argument và option nào bắt buộc hoặc tùy chọn.
-- Giá trị mặc định, kiểu và tập giá trị hợp lệ.
-- File hoặc resource nào được đọc hay ghi.
-- Output, exit code và diagnostic format.
-- Quyền cần thiết và side effect.
-- Cách dùng trong script hoặc CI.
-- Khả năng tương thích giữa các phiên bản.
+- Which commands exist and the purpose of each command.
+- Which arguments and options are required or optional.
+- Default values, types, and valid value sets.
+- Which files or resources are read or written.
+- Outputs, exit codes, and diagnostic formats.
+- Required permissions and side effects.
+- How to use it in scripts or CI.
+- Compatibility across versions.
 
-Trong chương **Tài liệu và học tập**, tài liệu API công cụ là cầu nối giữa implementation và người sử dụng. Nó không chỉ liệt kê tên hàm hoặc cú pháp lệnh; nó mô tả hợp đồng có thể dựa vào khi tích hợp, tự động hóa và vận hành công cụ.
+Within the **Documentation and Learning** chapter, tool API documentation bridges the implementation and users. It does not merely list function names or command syntax; it specifies a reliable contract for integrating, automating, and operating the tooling.
 
-## 1. Tài liệu API công cụ là gì?
+## 1. What Is Tool API Documentation?
 
-API là bề mặt giao tiếp mà một thành phần công bố cho bên sử dụng. Với DSL toolchain, API có thể là:
+An API is the interface surface a component publishes to consumers. For a DSL toolchain, APIs may include:
 
-- CLI commands và flags.
-- Public library functions, classes và types.
+- CLI commands and flags.
+- Public library functions, classes, and types.
 - HTTP endpoints.
-- Compiler, parser và AST interfaces.
-- Plugin hoặc extension points.
+- Compiler, parser, and AST interfaces.
+- Plugin or extension points.
 - Language Server Protocol capabilities.
-- Build task API.
-- Configuration schema.
-- File format và artifact interface.
+- Build task APIs.
+- Configuration schemas.
+- File formats and artifact interfaces.
 
-Tài liệu API công cụ mô tả những interface đó theo cách người dùng có thể tra cứu và áp dụng.
+Tool API documentation describes these interfaces so users can look them up and apply them effectively.
 
-### 1.1. API documentation và user guide
+### 1.1. API Documentation vs. User Guides
 
-Hai loại tài liệu có mục tiêu khác nhau:
+Different documentation types serve distinct goals:
 
-| Loại tài liệu | Câu hỏi chính | Nội dung |
+| Documentation Type | Primary Question | Content |
 |---|---|---|
-| API reference | Interface này nhận gì và làm gì? | Signature, option, type, response, error |
-| User guide | Tôi nên dùng công cụ để hoàn thành việc gì? | Quy trình, ví dụ, best practice |
-| Tutorial | Làm sao bắt đầu từng bước? | Bài thực hành có kết quả |
-| Concept guide | Vì sao hệ thống hoạt động như vậy? | Mô hình, semantics, kiến trúc |
-| Troubleshooting | Khi gặp lỗi thì xử lý ra sao? | Diagnostics, nguyên nhân, cách sửa |
-| Release notes | Phiên bản thay đổi điều gì? | Feature, fix, deprecation, breaking change |
+| API reference | What does this interface accept and do? | Signatures, options, types, responses, errors |
+| User guide | How should I use the tool to complete a task? | Workflows, examples, best practices |
+| Tutorial | How do I get started step by step? | Hands-on lessons with concrete outcomes |
+| Concept guide | Why does the system work this way? | Models, semantics, architecture |
+| Troubleshooting | How do I resolve errors? | Diagnostics, causes, fixes |
+| Release notes | What changed in this version? | Features, fixes, deprecations, breaking changes |
 
-API reference nên chính xác và đầy đủ về interface. Tutorial có thể chọn một luồng phổ biến để người mới học nhanh. Hai loại tài liệu hỗ trợ nhau nhưng không thay thế nhau.
+An API reference should be accurate and complete about the interface. Tutorials can focus on a common path so beginners learn quickly. The two complement rather than replace each other.
 
-### 1.2. Tài liệu là một phần của API contract
+### 1.2. Documentation Is Part of the API Contract
 
-Nếu CLI hứa exit code 2 khi source sai cú pháp, script có thể dựa vào quy tắc đó. Nếu thư viện hứa function trả về một type cụ thể, consumer có thể tích hợp theo type. Tài liệu vì thế là một phần của public contract.
+If the CLI promises exit code 2 for syntax errors, scripts can depend on that rule. If a library promises a function returns a specific type, consumers can integrate against that type. Documentation is therefore part of the public contract.
 
-### 1.3. Audience
+### 1.3. Audiences
 
-Một công cụ DSL có thể phục vụ nhiều nhóm:
+A DSL tool can serve multiple groups:
 
-- Người viết DSL.
-- Developer tích hợp CLI vào CI.
-- Người xây plugin.
-- Người phát triển compiler backend.
-- Administrator vận hành dịch vụ.
-- Team bảo mật hoặc platform.
+- DSL authors.
+- Developers integrating the CLI into CI.
+- Plugin builders.
+- Compiler backend developers.
+- Administrators operating services.
+- Security or platform teams.
 
-Mỗi nhóm cần thông tin khác nhau. Tài liệu cần phân nhóm rõ thay vì đặt mọi API trong một danh sách khó tìm.
+Each group needs different information. Documentation should organize APIs into clear groups rather than dumping everything into one hard-to-search list.
 
-## 2. Mục tiêu của tài liệu API
+## 2. Goals of API Documentation
 
-Tài liệu API công cụ nên giúp người đọc:
+Tool API documentation should help readers:
 
-1. Tìm đúng interface theo công việc cần làm.
-2. Hiểu input, output và behavior.
-3. Dùng API theo cách hợp lệ.
-4. Dự đoán side effect và quyền cần thiết.
-5. Xử lý lỗi mà không phải đọc implementation.
-6. Tự động hóa công việc bằng script hoặc CI.
-7. Xác định phiên bản và compatibility.
-8. Biết khi nào cần chuyển sang API khác.
+1. Find the right interface for the task at hand.
+2. Understand inputs, outputs, and behavior.
+3. Use APIs validly.
+4. Predict side effects and required permissions.
+5. Handle errors without reading the implementation.
+6. Automate tasks using scripts or CI.
+7. Check versions and compatibility.
+8. Know when to migrate to another API.
 
 ### 2.1. Discoverability
 
-Tên API, command group và navigation cần phản ánh domain. Người dùng không nên phải biết tên class nội bộ mới tìm được thao tác phổ biến.
+API names, command groups, and navigation should reflect the domain. Users should not need to know internal class names to find common operations.
 
 ### 2.2. Accuracy
 
-Mọi signature, option, default và output phải khớp với phiên bản tool đang phát hành. Tài liệu sai có thể gây lỗi tích hợp dù implementation hoạt động đúng.
+Every signature, option, default, and output must match the released tool version. Incorrect documentation can cause integration failures even when the implementation works properly.
 
 ### 2.3. Completeness
 
-Không chỉ mô tả happy path. Cần nêu input không hợp lệ, lỗi, permission, timeout, output format và giới hạn quan trọng.
+Do not document only the happy path. Cover invalid inputs, errors, permissions, timeouts, output formats, and critical limits.
 
 ### 2.4. Actionability
 
-Ví dụ cần chạy được hoặc có thể chuyển thành ví dụ chạy được. Người đọc cần biết command thực hiện ở thư mục nào, file nào được tạo và kết quả mong đợi.
+Examples should be runnable or easily adapted into runnable examples. Readers need to know which directory commands run in, which files are created, and what results to expect.
 
 ### 2.5. Maintainability
 
-Tài liệu nên được quản lý cùng source hoặc API schema, có version và có kiểm tra tự động để giảm drift.
+Documentation should be managed alongside source or API schemas, versioned, and automatically verified to reduce drift.
 
-## 3. Phân loại API trong một DSL toolchain
+## 3. Classifying APIs in a DSL Toolchain
 
-Một toolchain DSL có thể công bố nhiều lớp API.
+A DSL toolchain may expose multiple API layers.
 
 ~~~mermaid
 flowchart TD
@@ -127,35 +127,35 @@ flowchart TD
 
 ### 3.1. CLI API
 
-CLI API gồm command, subcommand, positional argument, flag, environment variable, config file và exit code.
+Includes commands, subcommands, positional arguments, flags, environment variables, configuration files, and exit codes.
 
 ### 3.2. Library API
 
-Library API gồm package, public type, function, constructor, exception, callback và lifecycle.
+Includes packages, public types, functions, constructors, exceptions, callbacks, and lifecycles.
 
 ### 3.3. HTTP API
 
-HTTP API gồm endpoint, method, request/response schema, authentication, status code, pagination và rate limit.
+Includes endpoints, methods, request/response schemas, authentication, status codes, pagination, and rate limits.
 
 ### 3.4. Compiler API
 
-Compiler API có thể cung cấp parse, analyze, compile, emit, diagnostics, AST visitor hoặc intermediate representation.
+May provide parsing, analysis, compilation, emission, diagnostics, AST visitors, or intermediate representations.
 
 ### 3.5. Plugin API
 
-Plugin API mô tả cách đăng ký extension, lifecycle callback, capability, compatibility version và sandbox boundary.
+Describes registering extensions, lifecycle callbacks, capabilities, compatibility versions, and sandbox boundaries.
 
-### 3.6. Editor và language server API
+### 3.6. Editor and Language Server API
 
-Language server có thể hỗ trợ completion, hover, definition, references, diagnostics, formatting, rename và semantic tokens. Tài liệu cần nêu capability, request/response và behavior khi source chưa hoàn chỉnh.
+A language server may support completion, hover, go-to-definition, references, diagnostics, formatting, rename, and semantic tokens. Documentation must state capabilities, request/response formats, and behavior on incomplete source.
 
 ### 3.7. Configuration API
 
-Configuration API mô tả file cấu hình, schema, environment variable, default, precedence và migration.
+Describes configuration files, schemas, environment variables, defaults, precedence, and migrations.
 
-## 4. Kiến trúc thông tin của bộ tài liệu
+## 4. Information Architecture of Documentation
 
-Một bộ tài liệu dễ dùng thường có các phần:
+A usable documentation set typically contains:
 
 ~~~text
 docs/
@@ -176,53 +176,53 @@ docs/
     release-notes/
 ~~~
 
-### 4.1. Getting started
+### 4.1. Getting Started
 
-Giải thích cài đặt, yêu cầu môi trường và thao tác đầu tiên. Không nên bắt người mới đọc toàn bộ API reference trước khi chạy được một ví dụ.
+Explains installation, environment prerequisites, and first actions. Do not force beginners to read the entire API reference before running a single example.
 
 ### 4.2. Concepts
 
-Giải thích các khái niệm nền tảng như project, module, workspace, profile, target, artifact, compiler phase và execution context.
+Explains foundational concepts such as project, module, workspace, profile, target, artifact, compiler phase, and execution context.
 
 ### 4.3. Guides
 
-Hướng dẫn theo nhiệm vụ: kiểm tra project, tích hợp CI, tạo plugin, viết custom backend hoặc cấu hình language server.
+Task-oriented guides: validating a project, CI integration, building a plugin, writing a custom backend, or configuring a language server.
 
 ### 4.4. Reference
 
-Reference tổ chức theo từng API family và có trang riêng cho từng command, type hoặc operation.
+Organized by API family with dedicated pages per command, type, or operation.
 
 ### 4.5. Examples
 
-Ví dụ nhỏ và project mẫu giúp người đọc áp dụng interface vào tình huống cụ thể.
+Small snippets and sample projects helping readers apply interfaces to concrete situations.
 
 ### 4.6. Troubleshooting
 
-Giải thích error code, nguyên nhân phổ biến và cách xử lý.
+Explains error codes, common causes, and resolutions.
 
-### 4.7. Migration và release notes
+### 4.7. Migration and Release Notes
 
-Mô tả thay đổi giữa phiên bản, deprecation timeline và bước nâng cấp.
+Describes changes across versions, deprecation timelines, and upgrade steps.
 
-## 5. Cấu trúc chuẩn của một trang API reference
+## 5. Standard Structure of an API Reference Page
 
-Một trang API reference nên có cấu trúc nhất quán để người đọc biết vị trí cần tìm.
+An API reference page should follow a consistent layout so readers know where to look.
 
-Các phần thường gồm:
+Typical sections:
 
-1. Tên API và mục đích.
-2. Availability và version.
-3. Signature hoặc command syntax.
-4. Parameters, options và types.
-5. Defaults và constraints.
-6. Return value hoặc output.
-7. Side effects và permissions.
-8. Errors và diagnostics.
+1. API name and purpose.
+2. Availability and version.
+3. Signature or command syntax.
+4. Parameters, options, and types.
+5. Defaults and constraints.
+6. Return value or output.
+7. Side effects and permissions.
+8. Errors and diagnostics.
 9. Examples.
 10. Compatibility notes.
 11. Related APIs.
 
-Ví dụ trang command:
+Example command page:
 
 ~~~text
 Command: dsl check
@@ -247,21 +247,21 @@ Exit codes:
     2  Invocation or configuration error.
 ~~~
 
-Đây là ví dụ minh họa. Tài liệu thực tế phải phản ánh command implementation.
+This is an illustrative example. Actual documentation must reflect the command implementation.
 
 ### 5.1. Purpose
 
-Nêu command hoặc function giải quyết công việc gì. Tránh chỉ lặp lại tên API bằng một câu chung chung.
+State what task the command or function solves. Avoid simply repeating the API name in a generic sentence.
 
 ### 5.2. Availability
 
-Ghi rõ package, edition, platform, feature flag hoặc version cần thiết nếu API không có ở mọi bản cài đặt.
+Note required packages, editions, platforms, feature flags, or versions if the API is not present in all distributions.
 
 ### 5.3. Signature
 
-Hiển thị cú pháp đầy đủ, bao gồm optional argument, generic type hoặc callback khi có.
+Show full syntax, including optional arguments, generic types, or callbacks when present.
 
-### 5.4. Parameter table
+### 5.4. Parameter Table
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -269,25 +269,25 @@ Hiển thị cú pháp đầy đủ, bao gồm optional argument, generic type h
 | --format | Enum | No | text | Output format |
 | --strict | Boolean | No | false | Enable strict validation |
 
-### 5.5. Return value
+### 5.5. Return Value
 
-Với library API, mô tả return type, nullability, ownership, mutability và exception. Với CLI, mô tả stdout, stderr, output file và exit code.
+For library APIs, describe return types, nullability, ownership, mutability, and exceptions. For CLIs, describe stdout, stderr, output files, and exit codes.
 
-### 5.6. Side effects
+### 5.6. Side Effects
 
-Nêu rõ API có tạo file, ghi cache, gọi network, sửa resource hoặc thay đổi state không.
+Explicitly state whether the API creates files, writes caches, makes network calls, modifies resources, or changes state.
 
 ### 5.7. Related APIs
 
-Liên kết tới API liên quan như check, format, compile, run và diagnostics.
+Link to related APIs such as check, format, compile, run, and diagnostics.
 
-## 6. Tài liệu CLI
+## 6. CLI Documentation
 
-CLI thường là interface đầu tiên người dùng tiếp xúc với DSL toolchain. Tài liệu CLI cần giúp cả người dùng tương tác và script tự động hóa.
+The CLI is often the first interface users interact with in a DSL toolchain. CLI documentation must serve both interactive users and automation scripts.
 
-### 6.1. Command hierarchy
+### 6.1. Command Hierarchy
 
-Ví dụ:
+Example:
 
 ~~~text
 dsl
@@ -301,49 +301,49 @@ dsl
   config
 ~~~
 
-Mỗi command nên có trang reference riêng, ngoài trang tổng quan liệt kê nhóm lệnh.
+Each command should have its own reference page in addition to an overview page listing command groups.
 
-### 6.2. Positional arguments
+### 6.2. Positional Arguments
 
-Mô tả thứ tự, số lượng, glob behavior và cách xử lý path tương đối.
+Describe ordering, multiplicity, glob behavior, and relative path handling.
 
-### 6.3. Options và flags
+### 6.3. Options and Flags
 
-Với mỗi option, nêu:
+For each option, state:
 
-- Tên ngắn và tên dài.
-- Kiểu dữ liệu.
-- Required hay optional.
+- Short and long names.
+- Data type.
+- Required or optional.
 - Default.
-- Có thể lặp lại hay không.
-- Có xung đột với option nào không.
-- Environment variable thay thế nếu có.
+- Whether repeatable.
+- Any conflicting options.
+- Fallback environment variable if any.
 
-### 6.4. Option precedence
+### 6.4. Option Precedence
 
-Nếu CLI đọc config file, environment variables và command-line flags, cần mô tả thứ tự ưu tiên. Ví dụ flag tường minh có thể ghi đè environment variable, nhưng phải nêu đúng theo implementation.
+If the CLI reads configuration files, environment variables, and command-line flags, describe precedence order. For example, an explicit flag may override an environment variable, but document the actual implementation.
 
-### 6.5. Working directory
+### 6.5. Working Directory
 
-Giải thích path được resolve tương đối với current working directory, project root hay file cấu hình.
+Explain whether paths resolve relative to the current working directory, project root, or configuration file.
 
-### 6.6. Exit codes
+### 6.6. Exit Codes
 
-Exit code là contract quan trọng với shell script và CI. Cần mô tả mã thành công, validation failure, invocation error, cancellation và internal failure.
+Exit codes are a critical contract for shell scripts and CI. Document codes for success, validation failure, invocation errors, cancellation, and internal failures.
 
-### 6.7. stdout và stderr
+### 6.7. stdout and stderr
 
-Nêu dữ liệu máy đọc được đi đâu. Ví dụ JSON output nên nằm trên stdout, diagnostics hoặc progress có thể nằm trên stderr. Không để progress text phá JSON stream nếu API cam kết output JSON.
+State where machine-readable data goes. For example, JSON output should go to stdout, while diagnostics or progress can go to stderr. Do not let progress text corrupt JSON streams if JSON output is promised.
 
-### 6.8. Shell completion
+### 6.8. Shell Completion
 
-Nếu CLI hỗ trợ completion, tài liệu có thể hướng dẫn cài đặt cho PowerShell, Bash hoặc Zsh và mô tả giới hạn.
+If the CLI supports completion, documentation can show installation steps for PowerShell, Bash, or Zsh and note limitations.
 
-## 7. Tài liệu library API
+## 7. Library API Documentation
 
-Library API được dùng từ code nên cần mô tả type và behavior chính xác.
+Library APIs are invoked from code and therefore need exact type and behavior descriptions.
 
-Ví dụ signature:
+Example signature:
 
 ~~~typescript
 parseSource(
@@ -352,48 +352,48 @@ parseSource(
 ): ParseResult
 ~~~
 
-### 7.1. Package và import
+### 7.1. Packages and Imports
 
-Nêu package name, version, module path và câu lệnh cài đặt. Nếu có nhiều package như core, compiler và plugin SDK, giải thích trách nhiệm từng package.
+State package names, versions, module paths, and installation commands. If multiple packages exist such as core, compiler, and plugin SDK, explain each package's responsibility.
 
-### 7.2. Public types
+### 7.2. Public Types
 
-Mô tả field, constructor, enum variant, generic parameter và mutability. Phân biệt public type với internal implementation type.
+Describe fields, constructors, enum variants, generic parameters, and mutability. Distinguish public types from internal implementation types.
 
 ### 7.3. Lifecycle
 
-Một compiler object có thể cần initialize, compile nhiều lần, close hoặc dispose. Tài liệu cần nêu object có thread-safe không và có thể tái sử dụng giữa request không.
+A compiler object might need initialization, repeated compilations, closing, or disposal. Documentation must state whether objects are thread-safe and reusable across requests.
 
-### 7.4. Exceptions và result types
+### 7.4. Exceptions and Result Types
 
-Nêu API báo lỗi bằng exception, result object, callback hay diagnostic collection. Cần mô tả lỗi nào được ném và lỗi nào được trả trong result.
+Specify whether the API reports errors via exceptions, result objects, callbacks, or diagnostic collections. Clarify which errors are thrown and which are returned in results.
 
-### 7.5. Ownership và resource cleanup
+### 7.5. Ownership and Resource Cleanup
 
-Nếu API trả stream, file handle hoặc native resource, tài liệu cần giải thích ai chịu trách nhiệm đóng và thời điểm đóng.
+If the API returns streams, file handles, or native resources, explain who is responsible for closing them and when.
 
-### 7.6. Thread safety
+### 7.6. Thread Safety
 
-Ghi rõ object có thể được gọi đồng thời hay không. Không để người dùng suy đoán từ implementation.
+Explicitly state whether objects can be invoked concurrently. Do not leave users guessing from implementation details.
 
-## 8. Tài liệu HTTP API
+## 8. HTTP API Documentation
 
-HTTP API reference thường dựa trên OpenAPI hoặc schema tương đương.
+HTTP API references are typically based on OpenAPI or an equivalent schema.
 
-Một operation cần mô tả:
+An operation must describe:
 
-- HTTP method và path.
-- Path, query và header parameters.
+- HTTP method and path.
+- Path, query, and header parameters.
 - Request body.
-- Authentication và authorization.
-- Success response.
-- Error response.
+- Authentication and authorization.
+- Success responses.
+- Error responses.
 - Pagination.
-- Rate limit.
+- Rate limits.
 - Idempotency.
-- Timeout và retry expectation.
+- Timeout and retry expectations.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 paths:
@@ -419,33 +419,33 @@ paths:
 
 ### 8.1. Authentication
 
-Nêu cách cấp token, scope cần thiết, expiry và cách refresh nếu có. Không đưa secret thật vào ví dụ.
+Explain how tokens are issued, required scopes, expiration, and refresh flows if applicable. Do not include real secrets in examples.
 
 ### 8.2. Authorization
 
-Mô tả role hoặc permission cần cho operation. Authentication thành công không có nghĩa caller được phép truy cập mọi project.
+Describe required roles or permissions for operations. Successful authentication does not mean the caller can access every project.
 
 ### 8.3. Pagination
 
-Nêu page size tối đa, cursor format, ordering guarantee và behavior khi cursor hết hạn.
+State max page size, cursor format, ordering guarantees, and behavior when cursors expire.
 
-### 8.4. Rate limit
+### 8.4. Rate Limits
 
-Mô tả scope của quota, response khi vượt giới hạn và header Retry-After nếu có.
+Describe quota scopes, responses when exceeded, and Retry-After headers if present.
 
 ### 8.5. Idempotency
 
-Với operation tạo resource hoặc thực hiện action, mô tả idempotency key, phạm vi và thời gian lưu key.
+For operations creating resources or triggering actions, describe idempotency keys, scope, and retention windows.
 
-### 8.6. API version
+### 8.6. API Versioning
 
-Nêu cách chọn version, thời gian hỗ trợ và quy tắc deprecation.
+Explain how versions are selected, support windows, and deprecation rules.
 
-## 9. Tài liệu compiler và parser API
+## 9. Compiler and Parser API Documentation
 
-Compiler API có thể cung cấp những bước xử lý source DSL cho ứng dụng khác.
+A compiler API can expose DSL processing stages to other applications.
 
-Ví dụ:
+Example:
 
 ~~~java
 ParseResult parse(SourceText source, ParseOptions options);
@@ -453,39 +453,39 @@ AnalysisResult analyze(AstNode ast, AnalysisOptions options);
 CompilationResult compile(SourceText source, CompileOptions options);
 ~~~
 
-### 9.1. Input model
+### 9.1. Input Model
 
-Mô tả SourceText, file identity, language version, encoding và include resolver.
+Describe SourceText, file identity, language version, encoding, and include resolvers.
 
-### 9.2. Parse result
+### 9.2. Parse Results
 
-Nêu AST, diagnostics, partial tree, success state và source map.
+Explain AST, diagnostics, partial trees, success state, and source maps.
 
-### 9.3. Analysis result
+### 9.3. Analysis Results
 
-Mô tả symbol table, type information, dependency graph và semantic diagnostics nếu được public.
+Describe symbol tables, type information, dependency graphs, and semantic diagnostics if exposed publicly.
 
-### 9.4. Compile result
+### 9.4. Compile Results
 
-Nêu generated artifact, metadata, warnings và failure modes.
+State generated artifacts, metadata, warnings, and failure modes.
 
-### 9.5. Incremental compilation
+### 9.5. Incremental Compilation
 
-Nếu API hỗ trợ incremental parse hoặc compile, mô tả cache lifetime, invalidation, edit range và concurrency.
+If the API supports incremental parsing or compilation, describe cache lifetimes, invalidation, edit ranges, and concurrency.
 
-### 9.6. Cancellation và resource limits
+### 9.6. Cancellation and Resource Limits
 
-Nêu deadline, cancellation token, source size limit, AST limit và behavior khi vượt budget. Người dùng cần biết API có thể trả ResourceLimitExceeded hay timeout result.
+State deadlines, cancellation tokens, source size limits, AST limits, and behavior when budgets are exceeded. Users need to know whether the API returns ResourceLimitExceeded or a timeout result.
 
-### 9.7. Version compatibility
+### 9.7. Version Compatibility
 
-Nếu AST hoặc IR được expose, nêu language version và compiler API version. Không giả định serialized AST có thể đọc giữa mọi phiên bản.
+If ASTs or IR are exposed, state language versions and compiler API versions. Do not assume serialized ASTs are readable across all versions.
 
-## 10. Tài liệu plugin và extension API
+## 10. Plugin and Extension API Documentation
 
-Plugin API cho phép mở rộng compiler, editor, generator hoặc runtime. Tài liệu cần mô tả cả capability và giới hạn bảo mật.
+Plugin APIs enable extending the compiler, editor, generator, or runtime. Documentation must describe both capabilities and security boundaries.
 
-Ví dụ interface:
+Example interface:
 
 ~~~typescript
 interface DslPlugin {
@@ -496,39 +496,39 @@ interface DslPlugin {
 }
 ~~~
 
-### 10.1. Plugin lifecycle
+### 10.1. Plugin Lifecycle
 
-Mô tả load, initialize, callback, shutdown và error handling.
+Describe loading, initialization, callbacks, shutdown, and error handling.
 
 ### 10.2. Registration
 
-Giải thích cách đăng ký command, function, rule, parser extension hoặc backend.
+Explain how to register commands, functions, rules, parser extensions, or backends.
 
 ### 10.3. Context
 
-Nêu dữ liệu và service được cung cấp cho plugin, ví dụ logger, source manager hoặc artifact writer.
+State data and services provided to plugins, such as loggers, source managers, or artifact writers.
 
-### 10.4. Capability
+### 10.4. Capabilities
 
-Mô tả plugin được phép đọc file, network, environment variable hoặc ghi output tới đâu.
+Specify what files, networks, environment variables, or outputs a plugin is allowed to read or write.
 
 ### 10.5. Compatibility
 
-Nêu plugin API version, supported compiler range và behavior khi version không tương thích.
+State plugin API versions, supported compiler ranges, and behavior when versions are incompatible.
 
-### 10.6. Resource limits
+### 10.6. Resource Limits
 
-Ghi rõ timeout, memory, CPU, output và concurrency limit. Nếu plugin chạy trong sandbox, tài liệu cần mô tả capability được expose.
+Document timeouts, memory, CPU, output, and concurrency limits. If plugins run in a sandbox, describe exposed capabilities.
 
-### 10.7. Error isolation
+### 10.7. Error Isolation
 
-Mô tả plugin exception ảnh hưởng tới toàn compilation hay chỉ plugin đó, và diagnostics nào được phát ra.
+Explain whether plugin exceptions fail the whole compilation or only that plugin, and which diagnostics are emitted.
 
-## 11. Tài liệu language server và editor integration
+## 11. Language Server and Editor Integration Documentation
 
-Language Server Protocol (LSP) giúp editor giao tiếp với DSL tooling. Tài liệu nên mô tả cách cài đặt server, capabilities và behavior.
+The Language Server Protocol (LSP) lets editors communicate with DSL tooling. Documentation should describe server installation, capabilities, and behavior.
 
-Các tính năng thường gặp:
+Common features:
 
 - Diagnostics.
 - Completion.
@@ -543,29 +543,29 @@ Các tính năng thường gặp:
 
 ### 11.1. Capabilities
 
-Nêu tính năng được hỗ trợ và phiên bản protocol. Có thể phân biệt static capability với dynamic registration.
+State supported features and protocol versions. Distinguish static capabilities from dynamic registration.
 
-### 11.2. File và workspace support
+### 11.2. File and Workspace Support
 
-Giải thích file extension, URI scheme, multi-root workspace và cách server resolve module.
+Explain file extensions, URI schemes, multi-root workspaces, and how the server resolves modules.
 
-### 11.3. Partial source
+### 11.3. Partial Source
 
-Editor thường gửi source chưa hoàn chỉnh. Tài liệu cần nói rõ parser có hỗ trợ partial AST, diagnostics liên tục và cancellation không.
+Editors frequently send incomplete source. Documentation must clarify whether the parser supports partial ASTs, continuous diagnostics, and cancellation.
 
 ### 11.4. Configuration
 
-Mô tả editor settings, project config và precedence.
+Describe editor settings, project configuration, and precedence.
 
 ### 11.5. Troubleshooting
 
-Hướng dẫn xem log, kiểm tra executable path, protocol version và workspace root khi language server không khởi động.
+Guide users on inspecting logs, checking executable paths, protocol versions, and workspace roots when the language server fails to start.
 
-## 12. Tài liệu configuration API
+## 12. Configuration API Documentation
 
-Tool configuration cũng là một API. Người dùng cần biết key, type, default, scope và precedence.
+Tool configuration is also an API. Users need to know keys, types, defaults, scopes, and precedence.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 compiler:
@@ -580,78 +580,78 @@ compiler:
 
 ### 12.1. Schema
 
-Mỗi key cần có:
+Every key needs:
 
 - Name.
 - Type.
 - Required/optional.
 - Default.
-- Valid values hoặc range.
+- Valid values or ranges.
 - Description.
 - Scope.
 - Introduced version.
-- Deprecated version nếu có.
+- Deprecated version if applicable.
 
 ### 12.2. Precedence
 
-Nếu configuration đến từ file, environment variable, CLI và API options, nêu rõ nguồn nào có ưu tiên.
+If configuration comes from files, environment variables, CLI flags, and API options, clearly state which source takes precedence.
 
-### 12.3. Unknown key
+### 12.3. Unknown Keys
 
-Tool có thể từ chối unknown key hoặc phát warning. Hành vi này cần được tài liệu hóa để typo không bị bỏ qua âm thầm.
+The tool may reject unknown keys or emit warnings. Document this behavior so typos are not silently ignored.
 
-### 12.4. Secret configuration
+### 12.4. Secret Configuration
 
-Nêu cách tham chiếu secret provider và cách redaction. Không khuyến khích ghi credential trực tiếp vào file config.
+Explain how to reference secret providers and redaction behavior. Discourage placing raw credentials directly in config files.
 
 ### 12.5. Migration
 
-Khi key đổi tên hoặc semantics thay đổi, cung cấp migration guidance và thời gian deprecation.
+When keys are renamed or semantics change, provide migration guidance and deprecation windows.
 
-## 13. Mô tả kiểu dữ liệu và schema
+## 13. Describing Data Types and Schemas
 
-Tài liệu API phải giải thích kiểu dữ liệu theo semantics của DSL, không chỉ tên kiểu.
+API documentation must explain data types according to DSL semantics, not just type names.
 
-Ví dụ:
+Example:
 
-| Type | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| String | Văn bản Unicode | "staging" |
-| Boolean | Giá trị đúng/sai | true |
-| Integer | Số nguyên | 3 |
-| Decimal | Số thập phân | 12.50 |
-| Duration | Khoảng thời gian | 30s |
-| ByteSize | Dung lượng | 512Mi |
-| Path | Đường dẫn | ./src |
-| Enum | Giá trị trong tập xác định | "strict" |
-| Reference | Tham chiếu declaration | network.backend |
-| Optional<T> | Có thể không có giá trị | null hoặc absent theo contract |
+| String | Unicode text | "staging" |
+| Boolean | True/false value | true |
+| Integer | Whole number | 3 |
+| Decimal | Decimal number | 12.50 |
+| Duration | Time span | 30s |
+| ByteSize | Storage capacity | 512Mi |
+| Path | File/directory path | ./src |
+| Enum | Value from fixed set | "strict" |
+| Reference | Declaration reference | network.backend |
+| Optional<T> | Value may be missing | null or absent per contract |
 
 ### 13.1. Units
 
-Duration và byte size cần nêu đơn vị, cách chuyển đổi và precision. Ví dụ MB và MiB không giống nhau.
+Duration and byte sizes must specify units, conversions, and precision. For example, MB and MiB are not identical.
 
 ### 13.2. Nullability
 
-Phân biệt field absent, null và empty. Đây là thông tin quan trọng cho serializer và consumer.
+Distinguish absent, null, and empty fields. This is critical information for serializers and consumers.
 
-### 13.3. Enum
+### 13.3. Enums
 
-Liệt kê giá trị hợp lệ và behavior khi gặp giá trị mới. Nêu case sensitivity.
+List valid values and behavior on encountering unknown values. Note case sensitivity.
 
-### 13.4. Reference
+### 13.4. References
 
-Giải thích cách resolve, scope, namespace và lỗi khi target không tồn tại.
+Explain resolution, scope, namespaces, and errors when targets do not exist.
 
-### 13.5. Collection
+### 13.5. Collections
 
-Mô tả thứ tự list, uniqueness, map key type và maximum size nếu có.
+Describe list ordering, uniqueness, map key types, and maximum sizes if applicable.
 
-## 14. Tài liệu diagnostics và error codes
+## 14. Diagnostic and Error Code Documentation
 
-Tool DSL thường phát diagnostics khi source sai, configuration thiếu hoặc operation thất bại.
+DSL tools typically emit diagnostics when source is invalid, configuration is missing, or operations fail.
 
-Ví dụ:
+Example:
 
 ~~~text
 error DSL101: Unknown attribute 'repilcas'.
@@ -663,158 +663,158 @@ error DSL101: Unknown attribute 'repilcas'.
   = help: Did you mean 'replicas'?
 ~~~
 
-### 14.1. Diagnostic structure
+### 14.1. Diagnostic Structure
 
-Mô tả:
+Describe:
 
 - Code.
 - Severity.
 - Message.
 - Primary source range.
 - Related locations.
-- Help hoặc suggestion.
-- Documentation link.
+- Help or suggestions.
+- Documentation links.
 
-### 14.2. Error categories
+### 14.2. Error Categories
 
-Phân biệt:
+Distinguish:
 
-- Invocation error.
-- Lexical/syntax error.
-- Semantic/type error.
-- Configuration error.
-- Permission error.
-- Resource limit.
-- Network/dependency error.
-- Internal failure.
+- Invocation errors.
+- Lexical/syntax errors.
+- Semantic/type errors.
+- Configuration errors.
+- Permission errors.
+- Resource limits.
+- Network/dependency errors.
+- Internal failures.
 
-### 14.3. Machine-readable output
+### 14.3. Machine-Readable Output
 
-Nếu CLI hỗ trợ JSON hoặc SARIF, tài liệu cần mô tả schema và version. Script nên dựa vào code hoặc field ổn định thay vì parse human-readable text.
+If the CLI supports JSON or SARIF, documentation must describe schemas and versions. Scripts should rely on codes or stable fields rather than parsing human-readable text.
 
-### 14.4. Exit code mapping
+### 14.4. Exit Code Mapping
 
-Nêu cách diagnostics ảnh hưởng exit code. Ví dụ warning có làm command fail trong strict mode hay không.
+State how diagnostics affect exit codes. For instance, whether warnings fail commands under strict mode.
 
 ### 14.5. Privacy
 
-Diagnostics không nên tiết lộ secret, nội dung file nhạy cảm hoặc path nội bộ ngoài phạm vi cần thiết.
+Diagnostics must not reveal secrets, sensitive file contents, or internal paths beyond what is necessary.
 
-## 15. Ví dụ và code samples
+## 15. Examples and Code Samples
 
-Ví dụ là phần quan trọng của API documentation. Người dùng thường hiểu interface nhanh hơn khi thấy một lời gọi hoàn chỉnh cùng output.
+Examples are vital to API documentation. Users usually grasp interfaces faster when seeing a complete call alongside its output.
 
-### 15.1. Minimal example
+### 15.1. Minimal Examples
 
-Ví dụ nhỏ nhất nên thể hiện một chức năng:
+The smallest example should demonstrate one capability:
 
 ~~~text
 dsl check service.dsl
 ~~~
 
-### 15.2. Complete example
+### 15.2. Complete Examples
 
-Ví dụ đầy đủ nên có:
+Complete examples should include:
 
-- Source hoặc input.
+- Source or input.
 - Command/API call.
-- Output mong đợi.
-- File được tạo nếu có.
-- Cách xác nhận thành công.
+- Expected output.
+- Generated files if any.
+- How to verify success.
 
-### 15.3. Copyable examples
+### 15.3. Copyable Examples
 
-Code sample nên có thể copy và chạy với ít chỉnh sửa. Dùng placeholder rõ cho token hoặc endpoint và không nhúng secret thật.
+Code samples should be copyable and runnable with minimal edits. Use clear placeholders for tokens or endpoints and never embed real secrets.
 
-### 15.4. Expected output
+### 15.4. Expected Output
 
-Nêu phần output ổn định. Nếu output chứa timestamp hoặc random ID, đánh dấu những phần thay đổi.
+Show stable output parts. If outputs contain timestamps or random IDs, mark variable fields.
 
-### 15.5. Error example
+### 15.5. Error Examples
 
-Ví dụ lỗi giúp người dùng hiểu cách tool phản hồi và cách xử lý. Cần bao gồm cả invalid input và permission failure nếu phù hợp.
+Error examples help users understand how the tool responds and how to handle issues. Include invalid inputs and permission failures where relevant.
 
-### 15.6. Multi-language samples
+### 15.6. Multi-Language Samples
 
-Nếu library API hỗ trợ Java, Kotlin, TypeScript hoặc Python, cung cấp ví dụ theo ngôn ngữ được hỗ trợ. Không copy cùng code nhưng khác cú pháp mà chưa chạy kiểm tra.
+If a library API supports Java, Kotlin, TypeScript, or Python, provide examples in each supported language. Never copy code and change syntax without testing it.
 
-### 15.7. Example versioning
+### 15.7. Example Versioning
 
-Gắn ví dụ với tool version hoặc language version. Ví dụ cũ cần được cập nhật hoặc đánh dấu rõ.
+Tag examples with tool or language versions. Outdated examples must be updated or clearly marked.
 
-## 16. Tutorials, guides và reference phối hợp
+## 16. Coordinating Tutorials, Guides, and References
 
-Một người mới thường cần tutorial trước khi đọc reference chi tiết.
+Beginners usually need a tutorial before reading a detailed reference.
 
-### 16.1. Tutorial
+### 16.1. Tutorials
 
-Tutorial dẫn người học qua một mục tiêu hoàn chỉnh, ví dụ tạo project, viết DSL, chạy check và compile.
+Tutorials walk learners through a complete goal, such as creating a project, writing DSL, running checks, and compiling.
 
-### 16.2. Task-oriented guide
+### 16.2. Task-Oriented Guides
 
-Guide giải quyết một nhiệm vụ cụ thể như tích hợp CLI vào CI hoặc tạo plugin. Nó nên dẫn link tới reference cho từng API.
+Guides solve specific tasks such as integrating the CLI into CI or building a plugin. They should link to references for individual APIs.
 
-### 16.3. Reference
+### 16.3. References
 
-Reference trả lời câu hỏi chính xác về signature, option, type và behavior. Nó nên ngắn gọn, có cấu trúc và đầy đủ.
+References answer exact questions about signatures, options, types, and behavior. They should be concise, structured, and complete.
 
-### 16.4. Concept guide
+### 16.4. Concept Guides
 
-Concept guide giải thích mô hình phía sau API. Ví dụ resource lifecycle hoặc compiler phases giúp người dùng hiểu vì sao API có các option đó.
+Concept guides explain the model behind an API. For example, resource lifecycles or compiler phases help users understand why options exist.
 
-### 16.5. Link giữa các loại tài liệu
+### 16.5. Linking Between Documentation Types
 
-Một trang API nên liên kết tới:
+An API page should link to:
 
-- Tutorial đầu tiên dùng API.
-- Guide cho use case phổ biến.
-- Concept giải thích semantics.
-- Troubleshooting cho lỗi thường gặp.
-- Migration guide cho version.
+- The first tutorial using the API.
+- Guides for common use cases.
+- Concepts explaining semantics.
+- Troubleshooting for common errors.
+- Migration guides for versions.
 
-## 17. Tài liệu API được sinh tự động
+## 17. Auto-Generated API Documentation
 
-Một phần API documentation có thể được sinh từ source hoặc schema.
+Parts of API documentation can be generated from source or schemas.
 
-Nguồn sinh:
+Generation sources:
 
-- Doc comments trong source code.
+- Doc comments in source code.
 - Type metadata.
 - OpenAPI/AsyncAPI.
 - JSON Schema.
 - CLI command definitions.
-- Plugin manifest.
-- Grammar hoặc compiler metadata.
+- Plugin manifests.
+- Grammar or compiler metadata.
 
-### 17.1. Ưu điểm
+### 17.1. Advantages
 
-- Giảm sai lệch signature.
-- Cập nhật khi API thay đổi.
-- Tạo navigation nhất quán.
-- Có thể sinh nhiều format.
-- Tích hợp vào CI.
+- Reduces signature drift.
+- Updates as APIs change.
+- Creates consistent navigation.
+- Supports multiple output formats.
+- Integrates into CI.
 
-### 17.2. Giới hạn
+### 17.2. Limitations
 
-Generated reference thường biết type và description nhưng không tự giải thích đầy đủ behavior, trade-off, side effect hoặc use case. Cần nội dung biên tập bổ sung.
+Generated references usually capture types and short descriptions, yet cannot fully explain behavior, trade-offs, side effects, or use cases on their own. Editorial content is needed.
 
-### 17.3. Single source of truth
+### 17.3. Single Source of Truth
 
-Nếu API được định nghĩa bằng schema, hãy ưu tiên sinh reference từ schema đó. Tránh duy trì hai nguồn thủ công có thể lệch nhau.
+If an API is defined via a schema, prefer generating references from that schema. Avoid maintaining two manual sources that can diverge.
 
-### 17.4. Generated docs review
+### 17.4. Reviewing Generated Docs
 
-Khi source API thay đổi, CI có thể sinh docs và kiểm tra diff. Reviewer cần xem nội dung public API thay đổi có được mô tả rõ không.
+When API source changes, CI can regenerate docs and inspect diffs. Reviewers must check whether public API changes are clearly explained.
 
-### 17.5. Versioned output
+### 17.5. Versioned Output
 
-Tài liệu được sinh cần gắn đúng package/tool version. Không để trang latest mô tả API khác với binary mà người dùng đang chạy.
+Generated documentation must match the exact package/tool version. Do not let a latest page describe an API different from the binary users are running.
 
-## 18. Doc comments và naming
+## 18. Doc Comments and Naming
 
-Doc comment đặt gần declaration có thể làm nguồn cho reference.
+Doc comments next to declarations can feed reference generation.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
@@ -827,37 +827,37 @@ Ví dụ:
 ParseResult parse(SourceText source, ParseOptions options);
 ~~~
 
-### 18.1. Viết theo behavior
+### 18.1. Write by Behavior
 
-Mô tả function thực sự làm gì, không chỉ lặp tên. Ví dụ “Parses a complete source document and returns syntax diagnostics” hữu ích hơn “Parse source”.
+Describe what the function actually does rather than merely repeating its name. For example, "Parses a complete source document and returns syntax diagnostics" is more helpful than "Parse source".
 
-### 18.2. Naming consistency
+### 18.2. Naming Consistency
 
-Tên trong tài liệu phải khớp API. Nếu API dùng projectRoot, không gọi nó là workspacePath ở một trang khác nếu hai khái niệm khác nhau.
+Names in documentation must match the API. If the API uses projectRoot, do not call it workspacePath on another page if the two concepts differ.
 
 ### 18.3. Terminology
 
-Xây glossary cho những thuật ngữ như module, workspace, target, artifact, profile và environment. Dùng nhất quán giữa tutorial, reference và diagnostics.
+Build a glossary for terms such as module, workspace, target, artifact, profile, and environment. Use them consistently across tutorials, references, and diagnostics.
 
-### 18.4. Description của parameter
+### 18.4. Parameter Descriptions
 
-Nêu semantics, valid range, default và tác động. Với boolean option, nói rõ behavior khi true và false.
+State semantics, valid ranges, defaults, and effects. For boolean options, clarify behavior when true and when false.
 
-### 18.5. Deprecation annotation
+### 18.5. Deprecation Annotations
 
-Nếu API bị deprecated, ghi replacement, version bắt đầu deprecation và thời điểm dự kiến removal nếu đã được quyết định.
+If an API is deprecated, record its replacement, deprecation start version, and planned removal timeline if decided.
 
-## 19. Versioning và compatibility của API
+## 19. API Versioning and Compatibility
 
-Tool API thay đổi theo thời gian. Tài liệu cần cho biết interface nào thuộc phiên bản nào và cách xử lý thay đổi.
+Tool APIs evolve over time. Documentation must show which interfaces belong to which versions and how to handle changes.
 
-### 19.1. API version
+### 19.1. API Versions
 
-Version có thể theo package semver, CLI major version, HTTP path version, plugin API version hoặc DSL language version. Những version này không nhất thiết trùng nhau.
+Versions may apply to package semver, CLI major versions, HTTP path versions, plugin API versions, or DSL language versions. These versions need not match one another.
 
-### 19.2. Compatibility matrix
+### 19.2. Compatibility Matrix
 
-Một bảng có thể cho biết:
+A table can show:
 
 | Tool version | Language version | Plugin API | Status |
 |---|---|---|---|
@@ -865,81 +865,81 @@ Một bảng có thể cho biết:
 | 4.x | 2, 3 | 3 | Current |
 | 2.x | 1 | 1 | End of support |
 
-Đây là ví dụ; cần dùng version thật của sản phẩm.
+This is an example; use actual product versions.
 
-### 19.3. Breaking change
+### 19.3. Breaking Changes
 
-Breaking change có thể gồm:
+Breaking changes may include:
 
-- Xóa command hoặc option.
-- Đổi default.
-- Đổi exit code.
-- Đổi field type hoặc nullability.
-- Đổi diagnostic code.
-- Thay đổi plugin lifecycle.
-- Thay đổi AST node hoặc serialized format.
+- Removing commands or options.
+- Changing defaults.
+- Changing exit codes.
+- Changing field types or nullability.
+- Changing diagnostic codes.
+- Changing plugin lifecycles.
+- Changing AST nodes or serialized formats.
 
 ### 19.4. Deprecation
 
-Thông báo deprecation cần có:
+Deprecation notices need:
 
-- API cũ.
+- Legacy API.
 - Replacement.
-- Lý do.
-- Phiên bản bắt đầu deprecated.
-- Thời gian hỗ trợ.
-- Cách migration.
+- Reason.
+- Deprecation start version.
+- Support window.
+- Migration instructions.
 
-### 19.5. Migration guide
+### 19.5. Migration Guides
 
-Migration guide nên đưa ví dụ before/after và nêu behavior khác biệt, không chỉ liệt kê tên option đổi.
+Migration guides should provide before/after examples and note behavioral differences rather than only listing renamed options.
 
-### 19.6. Changelog
+### 19.6. Changelogs
 
-Release notes cần phân loại Added, Changed, Fixed, Deprecated và Removed. Chỉ liệt kê thay đổi có ảnh hưởng tới người dùng hoặc consumer API.
+Release notes should categorize Added, Changed, Fixed, Deprecated, and Removed. List only changes affecting users or API consumers.
 
-## 20. Tài liệu bảo mật và resource behavior
+## 20. Security and Resource Behavior Documentation
 
-API công cụ có thể đọc file, gọi network, chạy plugin, tạo artifact hoặc deploy resource. Tài liệu cần nêu quyền và giới hạn quan trọng.
+Tool APIs may read files, make network calls, execute plugins, create artifacts, or deploy resources. Documentation must state critical permissions and limits.
 
-Các thông tin cần có:
+Information needed:
 
-- Quyền filesystem.
+- Filesystem permissions.
 - Network access.
-- Authentication và authorization.
+- Authentication and authorization.
 - Secret handling.
 - Sandbox behavior.
-- CPU, memory và timeout limit.
-- Request size và rate limit.
+- CPU, memory, and timeout limits.
+- Request size and rate limits.
 - Output size.
 - Audit behavior.
-- Side effect và destructive operation.
+- Side effects and destructive operations.
 
-### 20.1. Security-sensitive option
+### 20.1. Security-Sensitive Options
 
-Option như allow-network, execute-plugin hoặc apply-to-production cần mô tả rõ tác động và default. Không đặt tên mơ hồ khiến người dùng không hiểu quyền được mở.
+Options such as allow-network, execute-plugin, or apply-to-production must clearly describe impact and defaults. Avoid vague names that obscure granted permissions.
 
-### 20.2. Least privilege
+### 20.2. Least Privilege
 
-Hướng dẫn chạy tool bằng identity có quyền tối thiểu. Không dùng admin credential trong ví dụ chỉ để command chạy được.
+Guide users to run tools with least-privilege identities. Do not use admin credentials in examples merely to make commands run.
 
-### 20.3. Secret
+### 20.3. Secrets
 
-Nêu cách cung cấp secret qua secret manager hoặc environment injection phù hợp. Cảnh báo không log token hoặc commit secret vào repository.
+Explain how to pass secrets via secret managers or proper environment injection. Warn against logging tokens or committing secrets to repositories.
 
-### 20.4. Resource limits
+### 20.4. Resource Limits
 
-Tài liệu cần công bố giới hạn có ảnh hưởng tới người dùng, cách nhận biết khi vượt ngưỡng và behavior của retry hoặc cancellation.
+Documentation must publish user-facing limits, how limit breaches are signaled, and retry or cancellation behavior.
 
-### 20.5. Destructive API
+### 20.5. Destructive APIs
 
-Command xóa hoặc thay thế resource cần nêu target, phạm vi, side effect và cơ chế xác nhận.
+Commands that delete or replace resources must state targets, scope, side effects, and confirmation mechanisms.
 
-## 21. Tài liệu error handling và troubleshooting
+## 21. Error Handling and Troubleshooting Documentation
 
-Một API reference tốt mô tả lỗi có thể xảy ra; troubleshooting giúp người dùng khắc phục.
+A good API reference documents potential errors; troubleshooting helps users resolve them.
 
-Ví dụ:
+Example:
 
 ~~~text
 Error: DSL_CONFIG_NOT_FOUND
@@ -953,59 +953,59 @@ Check:
 3. Verify the file is readable.
 ~~~
 
-### 21.1. Stable error codes
+### 21.1. Stable Error Codes
 
-Error code nên ổn định hơn message text. Script và monitoring nên dựa vào code hoặc structured field.
+Error codes should be more stable than message text. Scripts and monitoring should rely on codes or structured fields.
 
-### 21.2. Cause và remedy
+### 21.2. Causes and Remedies
 
-Nêu nguyên nhân phổ biến và bước kiểm tra. Không khẳng định một nguyên nhân duy nhất nếu có nhiều khả năng.
+List common causes and verification steps. Do not assert a single cause when multiple possibilities exist.
 
-### 21.3. Diagnostics links
+### 21.3. Diagnostic Links
 
-Diagnostic có thể chứa URL tới trang tài liệu chi tiết. Link cần version-aware nếu semantics thay đổi.
+Diagnostics can include URLs to detailed documentation pages. Links must be version-aware if semantics change.
 
-### 21.4. Debug mode
+### 21.4. Debug Mode
 
-Giải thích debug hoặc verbose mode tạo thêm thông tin gì và có thể tiết lộ path hoặc dữ liệu nhạy cảm hay không.
+Explain what extra information debug or verbose mode outputs and whether it may expose paths or sensitive data.
 
-### 21.5. Support bundle
+### 21.5. Support Bundles
 
-Nếu tool có thể tạo support bundle, tài liệu cần nêu file nào được thu thập, cách redact và cách kiểm tra trước khi chia sẻ.
+If the tool can generate a support bundle, documentation must state which files are collected, how to redact them, and how to inspect them before sharing.
 
-## 22. Accessibility, search và navigation
+## 22. Accessibility, Search, and Navigation
 
-Tài liệu API thường dài và được tra cứu nhanh. Navigation và accessibility ảnh hưởng trực tiếp tới khả năng tìm thông tin.
+API documentation is often long and consulted quickly. Navigation and accessibility directly impact discoverability.
 
 ### 22.1. Search
 
-Search nên hỗ trợ tên command, class, error code, option, synonym và thuật ngữ domain.
+Search should support command names, classes, error codes, options, synonyms, and domain terms.
 
 ### 22.2. Navigation
 
-Menu nên phản ánh API hierarchy. Breadcrumb giúp người đọc biết đang ở CLI, compiler hay plugin reference.
+Menus should reflect the API hierarchy. Breadcrumbs show readers whether they are in the CLI, compiler, or plugin reference.
 
 ### 22.3. Anchors
 
-Mỗi command, type và parameter quan trọng nên có anchor ổn định để liên kết từ issue, code review hoặc diagnostic.
+Every important command, type, and parameter should have a stable anchor for linking from issues, code reviews, or diagnostics.
 
 ### 22.4. Tables
 
-Bảng parameter nên có header rõ, không dựa vào màu sắc để truyền ý nghĩa. Trên màn hình nhỏ, bảng cần có cách cuộn hoặc trình bày thay thế.
+Parameter tables need clear headers and must not rely on color alone to convey meaning. On small screens, tables need scrolling or responsive layouts.
 
-### 22.5. Code blocks
+### 22.5. Code Blocks
 
-Gắn language tag cho syntax highlighting. Đảm bảo code sample có thể đọc bằng screen reader và không dùng màu làm thông tin duy nhất.
+Attach language tags for syntax highlighting. Ensure code samples are screen-reader friendly and do not use color as the sole carrier of information.
 
 ### 22.6. Language
 
-Dùng câu ngắn, thuật ngữ nhất quán và giải thích acronym ở lần đầu. Nếu tài liệu đa ngôn ngữ, cần quản lý version để bản dịch không mô tả API cũ.
+Use short sentences, consistent terminology, and expand acronyms on first use. For multilingual documentation, manage versions so translations do not describe outdated APIs.
 
-## 23. Tổ chức examples và sample projects
+## 23. Organizing Examples and Sample Projects
 
-Một sample project có thể minh họa cách dùng nhiều API kết hợp.
+A sample project can demonstrate using multiple APIs together.
 
-Cấu trúc ví dụ:
+Example structure:
 
 ~~~text
 examples/
@@ -1017,214 +1017,214 @@ examples/
     plugin-extension/
 ~~~
 
-### 23.1. Example README
+### 23.1. Example READMEs
 
-Mỗi example nên có:
+Each example should include:
 
-- Mục tiêu.
-- Yêu cầu cài đặt.
-- Cách chạy.
-- Output mong đợi.
-- Cách reset hoặc cleanup.
-- Version được hỗ trợ.
+- Goal.
+- Setup requirements.
+- How to run.
+- Expected output.
+- How to reset or clean up.
+- Supported versions.
 
-### 23.2. Không chứa secret
+### 23.2. No Secrets
 
-Dùng placeholder và hướng dẫn tạo credential test. Không commit token thật.
+Use placeholders and instructions for creating test credentials. Never commit real tokens.
 
-### 23.3. Small example và full example
+### 23.3. Small vs. Full Examples
 
-Small example giúp học một API. Full sample thể hiện cách kết hợp nhiều API trong project gần thực tế.
+Small examples teach individual APIs. Full samples show how multiple APIs combine in realistic projects.
 
-### 23.4. Example maintenance
+### 23.4. Example Maintenance
 
-Sample cần được build/test định kỳ. Ví dụ cũ không còn chạy nên được sửa hoặc đánh dấu version, không để người học sao chép code lỗi thời.
+Samples must be built/tested periodically. Broken older examples should be fixed or version-marked rather than leaving learners to copy outdated code.
 
-## 24. Docs as code
+## 24. Docs as Code
 
-Docs as code là cách quản lý tài liệu bằng quy trình gần với source code:
+Docs as code manages documentation with workflows close to source code:
 
-- Lưu trong version control.
-- Review qua pull request.
-- Có owner.
-- Chạy lint và link check.
-- Test code samples.
-- Build preview.
-- Publish theo release.
+- Stored in version control.
+- Reviewed via pull requests.
+- Assigned owners.
+- Checked with lint and link checkers.
+- Tested with code samples.
+- Built into previews.
+- Published with releases.
 
-### 24.1. Lợi ích
+### 24.1. Benefits
 
-Tài liệu thay đổi cùng API, có lịch sử và có thể review. Developer có thể sửa docs ngay trong pull request thay vì tạo ticket rời.
+Documentation evolves alongside APIs, preserves history, and undergoes review. Developers can update docs directly inside pull requests rather than opening separate tickets.
 
-### 24.2. Docs versioning
+### 24.2. Docs Versioning
 
-Mỗi major tool release có thể có bộ docs tương ứng. Người dùng cần tìm được tài liệu đúng với version đã cài.
+Each major tool release can have a matching doc set. Users need to locate documentation matching their installed version.
 
-### 24.3. Documentation preview
+### 24.3. Documentation Previews
 
-Pull request có thể tạo preview để reviewer xem navigation, code block, link và rendered page.
+Pull requests can generate previews so reviewers check navigation, code blocks, links, and rendered pages.
 
 ### 24.4. Ownership
 
-API owner chịu trách nhiệm nội dung reference; documentation team hoặc technical writer có thể hỗ trợ cấu trúc, ngôn ngữ và trải nghiệm.
+API owners are responsible for reference accuracy; documentation teams or technical writers can assist with structure, wording, and usability.
 
-## 25. Tự động kiểm tra tài liệu
+## 25. Automated Documentation Checks
 
-Tài liệu API cần có các kiểm tra tự động để giảm drift.
+API documentation needs automated checks to reduce drift.
 
-Các loại check:
+Check types:
 
-- Markdown lint.
-- Link checker.
-- Code block syntax check.
-- Example build/test.
+- Markdown linting.
+- Link checking.
+- Code block syntax checks.
+- Example build/test runs.
 - API schema validation.
-- Generated docs diff.
-- CLI help snapshot.
+- Generated docs diffs.
+- CLI help snapshots.
 - Signature consistency.
-- Spelling và terminology.
+- Spelling and terminology.
 - Version metadata.
 
-### 25.1. CLI help consistency
+### 25.1. CLI Help Consistency
 
-Có thể so sánh output help của CLI với reference hoặc sinh reference từ cùng command definition. Nếu help thay đổi, CI có thể yêu cầu cập nhật docs.
+Compare CLI help output with reference docs or generate reference docs from the same command definitions. If help changes, CI can require doc updates.
 
-### 25.2. OpenAPI validation
+### 25.2. OpenAPI Validation
 
-Validate OpenAPI document theo specification và kiểm tra generated client/server.
+Validate OpenAPI documents against the specification and test generated clients/servers.
 
-### 25.3. Example tests
+### 25.3. Example Tests
 
-Chạy command hoặc compile sample trong CI với fixture. Dùng temporary directory để không sửa workspace người dùng.
+Run commands or compile samples in CI using fixtures. Use temporary directories so user workspaces are never modified.
 
-### 25.4. Link checking
+### 25.4. Link Checking
 
-Kiểm tra internal link và anchor. External link có thể tạm unavailable nên cần retry hoặc policy riêng.
+Check internal links and anchors. External links may be temporarily unavailable and need retries or dedicated policies.
 
-### 25.5. Generated reference
+### 25.5. Generated References
 
-Generate API docs từ source/schema và phát hiện diff không được review.
+Generate API docs from source/schemas and catch unreviewed diffs.
 
-### 25.6. Không để lint quyết định chất lượng nội dung
+### 25.6. Do Not Let Linters Judge Content Quality
 
-Lint phát hiện format, link hoặc một số vấn đề kỹ thuật. Reviewer vẫn cần đánh giá tính đúng, rõ ràng và đầy đủ của giải thích.
+Linters catch formatting, broken links, or mechanical issues. Reviewers still must evaluate correctness, clarity, and completeness of explanations.
 
-## 26. Quy trình viết một trang API
+## 26. Process for Writing an API Page
 
-Một quy trình hữu ích:
+A helpful workflow:
 
-1. Xác định audience và use case.
-2. Xác định public contract và version.
-3. Đọc source hoặc schema chính thức.
-4. Liệt kê signature, parameter, type và default.
-5. Xác minh output, side effect và error behavior.
-6. Viết purpose và syntax.
-7. Thêm parameter/return tables.
-8. Thêm example tối thiểu và output.
-9. Thêm security/resource/permission notes.
-10. Liên kết guide, concept và troubleshooting.
-11. Chạy example và validation tool.
-12. Review với API owner.
-13. Publish theo đúng version.
+1. Identify audience and use cases.
+2. Identify public contract and version.
+3. Read authoritative source or schema.
+4. List signature, parameters, types, and defaults.
+5. Verify outputs, side effects, and error behavior.
+6. Write purpose and syntax.
+7. Add parameter/return tables.
+8. Add a minimal example and output.
+9. Add security/resource/permission notes.
+10. Link guides, concepts, and troubleshooting.
+11. Run examples and validation tools.
+12. Review with the API owner.
+13. Publish under the matching version.
 
-### 26.1. Bắt đầu từ câu hỏi người dùng
+### 26.1. Start from User Questions
 
-Người dùng thường tìm tài liệu bằng câu hỏi như “làm sao validate project?”, “option nào đổi output sang JSON?” hoặc “vì sao plugin không load?”. Cấu trúc trang nên trả lời trực tiếp các câu hỏi đó.
+Users commonly search documentation with questions such as "how do I validate a project?", "which option switches output to JSON?", or "why won't my plugin load?". Page structure should answer those questions directly.
 
-### 26.2. Phân biệt fact và recommendation
+### 26.2. Distinguish Facts from Recommendations
 
-Nêu rõ phần nào là behavior được bảo đảm, phần nào là recommendation hoặc best practice. Không biến một cách dùng phổ biến thành guarantee của API.
+Clearly state which behaviors are guaranteed and which are recommendations or best practices. Do not turn a common usage pattern into an API guarantee.
 
-### 26.3. Xác minh với implementation
+### 26.3. Verify Against Implementation
 
-Kiểm tra default, exit code và side effect bằng implementation hoặc executable contract. Không suy luận từ tên option.
+Verify defaults, exit codes, and side effects against the implementation or executable contract. Never infer them solely from option names.
 
-### 26.4. Review chuyên môn
+### 26.4. Technical and Editorial Review
 
-API owner xác nhận semantics; technical writer kiểm tra tính rõ ràng, cấu trúc và discoverability.
+API owners verify semantics; technical writers review clarity, structure, and discoverability.
 
-## 27. Quản lý thay đổi tài liệu khi API thay đổi
+## 27. Managing Documentation Updates When APIs Change
 
-Khi API thay đổi, tài liệu liên quan cần được cập nhật cùng change.
+When an API changes, related documentation must be updated in the same change.
 
-Một pull request có thể bao gồm:
+A pull request may include:
 
-- Source/API schema change.
+- Source/API schema changes.
 - Tests.
-- Generated reference.
+- Generated references.
 - Updated examples.
 - Migration notes.
-- Release note.
+- Release notes.
 
-### 27.1. Additive change
+### 27.1. Additive Changes
 
-Thêm command hoặc optional parameter cần bổ sung reference và ví dụ.
+Adding a command or optional parameter requires updating the reference and examples.
 
-### 27.2. Default change
+### 27.2. Default Changes
 
-Đổi default có thể ảnh hưởng script hiện có. Cần ghi rõ behavior cũ/mới và migration recommendation.
+Changing defaults can affect existing scripts. Clearly document old/new behavior and migration recommendations.
 
-### 27.3. Removal
+### 27.3. Removals
 
-Khi xóa API, giữ trang deprecation hoặc redirect tới replacement trong thời gian phù hợp. Không để link cũ dẫn tới trang trống.
+When removing an API, keep deprecation notices or redirect to replacements for an appropriate transition period. Avoid leaving old links pointing to empty pages.
 
-### 27.4. Documentation version skew
+### 27.4. Documentation Version Skew
 
-Docs latest có thể mô tả API chưa có trong bản tool người dùng đang chạy. Hiển thị version selector hoặc banner compatibility.
+Latest docs may describe APIs absent from the tool version a user has installed. Display a version selector or compatibility banner.
 
-### 27.5. Changelog và migration guide
+### 27.5. Changelogs and Migration Guides
 
-Changelog tóm tắt thay đổi; migration guide giải thích cách chuyển đổi. Hai trang có mục đích khác nhau.
+Changelogs summarize changes; migration guides explain how to transition. Both serve distinct purposes.
 
-## 28. Metrics cho chất lượng tài liệu
+## 28. Metrics for Documentation Quality
 
-Có thể dùng tín hiệu định lượng để tìm phần docs khó hiểu:
+Quantitative signals can highlight confusing areas in docs:
 
-- Search query không có kết quả.
-- Search result không được click.
-- Page exit sau một error search.
-- Feedback hữu ích/không hữu ích.
-- Link tới trang troubleshooting.
-- Tỷ lệ sample chạy thành công.
-- Issue hoặc support ticket lặp lại.
-- API adoption và deprecation usage.
+- Zero-result search queries.
+- Unclicked search results.
+- Page exits following an error search.
+- Helpful/not-helpful feedback.
+- Click-throughs to troubleshooting pages.
+- Sample execution success rates.
+- Recurring issues or support tickets.
+- API adoption and deprecated usage.
 
-### 28.1. Không tối ưu chỉ theo page view
+### 28.1. Do Not Optimize Solely for Page Views
 
-Trang được xem nhiều có thể là trang lỗi thường gặp hoặc navigation khó hiểu. Page view không tự chứng minh tài liệu tốt.
+A heavily viewed page may reflect a frequent error or confusing navigation. Page views alone do not prove documentation quality.
 
-### 28.2. Feedback loop
+### 28.2. Feedback Loop
 
-Kết hợp search analytics, support issue, developer interview và API usage để ưu tiên cập nhật.
+Combine search analytics, support issues, developer interviews, and API usage to prioritize updates.
 
 ### 28.3. Privacy
 
-Analytics cần hạn chế thu thập dữ liệu cá nhân, token hoặc nội dung source DSL. Không log search query chứa secret hoặc code riêng tư nếu không cần.
+Analytics should minimize collecting personal data, tokens, or DSL source content. Avoid logging search queries containing secrets or private code unnecessarily.
 
-## 29. Các lỗi thường gặp trong tài liệu API công cụ
+## 29. Common Mistakes in Tool API Documentation
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ liệt kê tên function | Người đọc không hiểu behavior | Mô tả purpose, input, output và errors |
-| Không ghi default | Người dùng dựa vào giả định sai | Nêu default và precedence |
-| Không mô tả side effect | Script có thể sửa file hoặc resource ngoài dự kiến | Ghi rõ đọc/ghi/network/deploy behavior |
-| Không có exit code | CI khó xử lý kết quả | Công bố exit code ổn định |
-| Reference và tutorial trộn lẫn | Khó tra cứu nhanh | Tách reference, guide và tutorial |
-| Ví dụ không chạy được | Người học mất thời gian sửa ví dụ | Test sample trong CI |
-| Ví dụ chứa secret | Credential có thể bị lộ | Dùng placeholder và secret manager |
-| Docs không versioned | Người dùng đọc sai API version | Publish docs theo release |
-| Không có error examples | Khó xử lý lỗi thực tế | Mô tả error code và remediation |
-| Không có permission notes | Tích hợp thất bại hoặc cấp quyền quá rộng | Ghi auth, role và capability |
-| Generated docs không review | Nội dung máy sinh có thể khó hiểu | Kết hợp generation và biên tập |
-| Copy API signature thủ công | Dễ drift khỏi source | Generate từ schema/source |
-| Link hỏng | Người dùng không tìm được thông tin liên quan | Link check trong CI |
-| Không có migration guide | Nâng cấp khó và rủi ro | Before/after và compatibility notes |
-| Tên gọi không nhất quán | Người đọc hiểu sai domain | Glossary và terminology review |
-| Không nêu resource limits | Script có thể vượt quota | Công bố limits và exceed behavior |
+| Only listing function names | Readers do not understand behavior | Describe purpose, inputs, outputs, and errors |
+| Omitting defaults | Users rely on wrong assumptions | Document defaults and precedence |
+| Omitting side effects | Scripts modify files or resources unexpectedly | Clarify read/write/network/deploy behavior |
+| Missing exit codes | CI struggles to interpret outcomes | Publish stable exit codes |
+| Mixing references and tutorials | Hard to look up quickly | Separate references, guides, and tutorials |
+| Non-runnable examples | Learners waste time fixing samples | Test samples in CI |
+| Secrets in examples | Credentials may leak | Use placeholders and secret managers |
+| Unversioned docs | Users read the wrong API version | Publish docs per release |
+| Missing error examples | Hard to handle real failures | Document error codes and remediation |
+| Missing permission notes | Integrations fail or get over-privileged | Document auth, roles, and capabilities |
+| Unreviewed generated docs | Machine output may be confusing | Combine generation and editorial review |
+| Manually copying signatures | Easily drifts from source | Generate from schemas/source |
+| Broken links | Users cannot find related info | Run link checks in CI |
+| Missing migration guides | Upgrades become hard and risky | Provide before/after and compatibility notes |
+| Inconsistent naming | Readers misunderstand the domain | Maintain glossary and terminology reviews |
+| Missing resource limits | Scripts exceed quotas | Publish limits and exceedance behavior |
 
-## 30. Ví dụ tổng hợp: tài liệu CLI của DSL tool
+## 30. Comprehensive Example: CLI Documentation for a DSL Tool
 
-Giả sử tool có command:
+Suppose the tool provides the command:
 
 ~~~text
 dsl compile <PROJECT>
@@ -1234,11 +1234,11 @@ dsl compile <PROJECT>
     --format <text|json>
 ~~~
 
-Một trang reference có thể viết:
+A reference page could be written as:
 
 ### Purpose
 
-Compile một project DSL thành artifact cho target được chọn. Command chỉ tạo output trong thư mục chỉ định và không triển khai artifact lên môi trường đích.
+Compiles a DSL project into an artifact for the selected target. The command only generates outputs in the specified directory and does not deploy artifacts to target environments.
 
 ### Syntax
 
@@ -1250,7 +1250,7 @@ dsl compile <PROJECT> [OPTIONS]
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| PROJECT | Path | Yes | Project directory hoặc manifest |
+| PROJECT | Path | Yes | Project directory or manifest |
 
 ### Options
 
@@ -1261,7 +1261,7 @@ dsl compile <PROJECT> [OPTIONS]
 | --profile | String | default | Configuration profile |
 | --format | Enum | text | Diagnostic output format |
 
-### Exit codes
+### Exit Codes
 
 | Code | Meaning |
 |---|---|
@@ -1288,76 +1288,76 @@ Artifact: ./dist/orders.wasm
 Diagnostics: 0 errors, 1 warning
 ~~~
 
-### Side effects and permissions
+### Side Effects and Permissions
 
-Command đọc project source, configuration và dependency được phép. Nó ghi artifact vào output directory. Nếu backend cần tải dependency, network access phải được cấu hình theo policy. Command không thay đổi deployment environment.
+The command reads project source, configuration, and permitted dependencies. It writes artifacts to the output directory. If the backend needs to download dependencies, network access must be configured per policy. The command does not modify deployment environments.
 
 ### Errors
 
-- Project manifest không tồn tại.
-- Target không được hỗ trợ.
-- Dependency không resolve được.
-- Source có syntax hoặc semantic error.
-- Output directory không ghi được.
-- Resource budget bị vượt.
+- Project manifest does not exist.
+- Unsupported target.
+- Unresolvable dependency.
+- Source contains syntax or semantic errors.
+- Output directory is not writable.
+- Resource budget exceeded.
 
-Ví dụ này cho thấy một trang API tốt kết hợp cú pháp, parameter, default, output, exit code, side effect và lỗi.
+This example shows how a strong API page combines syntax, parameters, defaults, output, exit codes, side effects, and errors.
 
-## 31. Checklist review tài liệu API
+## 31. API Documentation Review Checklist
 
-Khi review một trang API, có thể xem xét:
+When reviewing an API page, check:
 
-- Audience và mục đích có rõ không?
-- API có đúng tên và đúng version không?
-- Signature hoặc syntax có đầy đủ không?
-- Parameter type, required, default và constraints có được mô tả không?
-- Return value hoặc output schema có rõ không?
-- Side effect, permission và resource limit có được nêu không?
-- Error code, exit code và retry behavior có được giải thích không?
-- Example có chạy được và không chứa secret không?
-- Link tới guide, concept và troubleshooting có phù hợp không?
-- Compatibility và deprecation có được cập nhật không?
-- Generated content có khớp implementation không?
-- Navigation và anchor có dễ tìm không?
+- Are the audience and purpose clear?
+- Are the API name and version accurate?
+- Is the signature or syntax complete?
+- Are parameter types, required status, defaults, and constraints documented?
+- Are return values or output schemas clear?
+- Are side effects, permissions, and resource limits stated?
+- Are error codes, exit codes, and retry behavior explained?
+- Are examples runnable and free of secrets?
+- Are links to guides, concepts, and troubleshooting appropriate?
+- Are compatibility and deprecations updated?
+- Does generated content match the implementation?
+- Are navigation and anchors easy to find?
 
-Checklist hỗ trợ review, nhưng không thay thế việc xác minh behavior bằng implementation hoặc test.
+A checklist aids reviews, yet does not replace verifying behavior against the implementation or tests.
 
-## 32. Quy trình xây dựng bộ tài liệu API công cụ
+## 32. Process for Building Tool API Documentation
 
-Một dự án có thể triển khai theo các bước:
+A project can follow these steps:
 
-1. **Lập inventory API:** CLI, library, HTTP, compiler, plugin, language server và configuration.
-2. **Xác định audience:** người viết DSL, integrator, plugin author, operator và administrator.
-3. **Xác định source of truth:** source annotations, API schema, OpenAPI, grammar hoặc command definition.
-4. **Thiết kế information architecture:** getting started, concepts, guides, reference, examples và troubleshooting.
-5. **Chuẩn hóa reference template:** purpose, syntax, parameters, output, errors, permissions và examples.
-6. **Đặc tả types và semantics:** nullability, defaults, units, version và constraints.
-7. **Tài liệu hóa behavior vận hành:** side effects, timeout, resource limits, retry và cancellation.
-8. **Tạo examples:** minimal, complete, error và integration samples.
-9. **Sinh nội dung tự động:** reference từ source/schema khi phù hợp.
-10. **Kiểm tra tự động:** lint, links, schema, generated diff và example tests.
-11. **Review với API owner:** xác nhận contract và compatibility.
-12. **Version và publish:** gắn docs với tool release.
-13. **Theo dõi feedback:** search, support issues và usage.
-14. **Cập nhật migration:** deprecation, breaking change và version transition.
+1. **Inventory APIs:** CLI, library, HTTP, compiler, plugin, language server, and configuration.
+2. **Identify audiences:** DSL authors, integrators, plugin authors, operators, and administrators.
+3. **Establish sources of truth:** source annotations, API schemas, OpenAPI, grammars, or command definitions.
+4. **Design information architecture:** getting started, concepts, guides, reference, examples, and troubleshooting.
+5. **Standardize reference templates:** purpose, syntax, parameters, outputs, errors, permissions, and examples.
+6. **Specify types and semantics:** nullability, defaults, units, versions, and constraints.
+7. **Document operational behavior:** side effects, timeouts, resource limits, retries, and cancellation.
+8. **Create examples:** minimal, complete, error, and integration samples.
+9. **Automate generation:** generate references from source/schemas where appropriate.
+10. **Automate checks:** lint, links, schemas, generated diffs, and example tests.
+11. **Review with API owners:** verify contracts and compatibility.
+12. **Version and publish:** tie docs to tool releases.
+13. **Monitor feedback:** search, support issues, and usage.
+14. **Maintain migrations:** deprecations, breaking changes, and version transitions.
 
-## 33. Tiêu chí của tài liệu API công cụ tốt
+## 33. Criteria for Good Tool API Documentation
 
-Tài liệu API công cụ tốt cho người đọc biết chính xác interface nào được hỗ trợ, cách gọi, input hợp lệ, output, lỗi và tác động của thao tác. Nó được tổ chức theo nhu cầu tra cứu, liên kết với hướng dẫn sử dụng và được version hóa cùng sản phẩm.
+Good tool API documentation tells readers exactly which interfaces are supported, how to call them, valid inputs, outputs, errors, and operational impacts. It is organized for quick lookup, linked to usage guides, and versioned alongside the product.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- CLI, library, HTTP, compiler và plugin API có được phân loại rõ không?
-- Mỗi API có purpose, signature và parameter table không?
-- Default, precedence và validation rules có được ghi không?
-- Return value, output schema và exit code có rõ không?
-- Side effect, permission và resource limits có được mô tả không?
-- Error code và remediation có thể tra cứu được không?
-- Ví dụ có chạy được và gắn đúng version không?
-- Generated docs có nguồn dữ liệu đáng tin cậy không?
-- Compatibility, deprecation và migration có được công bố không?
-- Người dùng có thể tìm API bằng search, anchor và navigation không?
-- Tài liệu có được kiểm tra cùng CI và release không?
-- Feedback từ người dùng có được dùng để cải thiện docs không?
+- Are CLI, library, HTTP, compiler, and plugin APIs clearly categorized?
+- Does each API have a purpose, signature, and parameter table?
+- Are defaults, precedence, and validation rules documented?
+- Are return values, output schemas, and exit codes clear?
+- Are side effects, permissions, and resource limits described?
+- Are error codes and remediations searchable?
+- Are examples runnable and accurately versioned?
+- Do generated docs rely on trustworthy data sources?
+- Are compatibility, deprecations, and migrations published?
+- Can users locate APIs via search, anchors, and navigation?
+- Is documentation verified alongside CI and releases?
+- Is user feedback used to improve documentation?
 
-Tài liệu API công cụ là một phần của trải nghiệm và hợp đồng sử dụng DSL toolchain. Khi interface được mô tả chính xác, có ví dụ thực thi được, nêu rõ lỗi và side effect, đồng thời được quản lý theo version, người dùng có thể tích hợp và tự động hóa công cụ với ít giả định sai hơn. Một hệ thống tài liệu tốt giúp API dễ khám phá, dễ học, dễ vận hành và có thể tiến hóa mà vẫn giữ được khả năng tương thích cho các consumer.
+Tool API documentation is part of the user experience and usage contract of a DSL toolchain. When interfaces are accurately described, backed by runnable examples, explicit about errors and side effects, and managed by version, users can integrate and automate tools with fewer false assumptions. A strong documentation system makes APIs easy to discover, learn, operate, and evolve while preserving compatibility for consumers.

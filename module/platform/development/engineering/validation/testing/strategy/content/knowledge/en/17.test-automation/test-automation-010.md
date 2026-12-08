@@ -1,239 +1,239 @@
-# Xác định người sở hữu và ngân sách bảo trì bộ kiểm thử
+# Defining Ownership and Maintenance Budgets for Test Suites
 
-Bộ kiểm thử tự động cần được duy trì trong suốt vòng đời sản phẩm. Khi yêu cầu thay đổi, giao diện được thiết kế lại, API được nâng cấp, dữ liệu thử nghiệm tăng lên hoặc môi trường CI thay đổi, các kiểm thử có thể lỗi thời, chạy chậm hoặc trở nên không ổn định. Nếu không có người chịu trách nhiệm và năng lực dành riêng cho công việc này, bộ kiểm thử dần mất độ tin cậy và nhóm có thể bắt đầu bỏ qua kết quả của nó.
+An automated test suite requires maintenance throughout the product lifecycle. When requirements change, UIs are redesigned, APIs are upgraded, test data grows, or CI environments shift, tests can become obsolete, slow, or unstable. Without clear accountability and dedicated capacity for this work, the test suite gradually loses reliability and the team may start ignoring its results.
 
-Xác định người sở hữu và ngân sách bảo trì là hai quyết định gắn liền với nhau. Người sở hữu bảo đảm bộ kiểm thử có mục tiêu, chất lượng và vòng đời rõ ràng. Ngân sách bảo trì cung cấp thời gian, công cụ, hạ tầng và năng lực cần thiết để thực hiện trách nhiệm đó.
+Defining ownership and maintenance budgets are two tightly coupled decisions. Owners ensure test suites maintain clear objectives, quality, and lifecycles. Maintenance budgets supply the time, tools, infrastructure, and capacity needed to fulfill that responsibility.
 
-Một mô hình phù hợp cần trả lời được: ai chịu trách nhiệm cuối cùng cho từng bộ kiểm thử, ai sửa khi test thất bại, ai duy trì dữ liệu và môi trường, công việc bảo trì được đưa vào kế hoạch như thế nào, chi phí nào cần được dự trù và dấu hiệu nào cho thấy ngân sách hiện tại không còn đủ.
+An effective model must answer: who holds ultimate accountability for each suite, who fixes failing tests, who maintains data and environments, how maintenance work enters planning, which costs must be budgeted, and which signs indicate current budgets are insufficient.
 
-## 1. Vì sao bộ kiểm thử cần người sở hữu?
+## 1. Why Does a Test Suite Need an Owner?
 
-Một kiểm thử tự động không tự duy trì sau khi được viết. Nó có thể phụ thuộc vào mã ứng dụng, hợp đồng API, cơ sở dữ liệu, tài khoản, dữ liệu, trình duyệt, thư viện, container, dịch vụ bên ngoài và pipeline. Khi một phụ thuộc thay đổi, kiểm thử có thể thất bại dù hành vi sản phẩm vẫn đúng, hoặc tiếp tục đạt trong khi không còn xác minh rủi ro ban đầu.
+An automated test does not maintain itself once written. It can depend on application code, API contracts, databases, accounts, data, browsers, libraries, containers, external services, and pipelines. When a dependency changes, a test may fail even though product behavior remains valid, or keep passing while no longer verifying the original risk.
 
-Nếu không có chủ sở hữu, các tình huống sau thường xuất hiện:
+Without an owner, the following situations frequently arise:
 
-- Kiểm thử thất bại nhiều lần nhưng không ai điều tra.
-- Test bị tắt để pipeline chạy tiếp và không được bật lại.
-- Dữ liệu dùng chung bị thay đổi, làm các lần chạy không ổn định.
-- Một thay đổi API làm nhiều bộ kiểm thử hỏng nhưng các nhóm đổ trách nhiệm cho nhau.
-- Kiểm thử chậm dần mà không ai xem xét thời gian chạy.
-- Thư viện hoặc công cụ lỗi thời không được nâng cấp.
-- Test không còn phù hợp với sản phẩm nhưng vẫn nằm trong pipeline.
-- Không rõ ai quyết định giữ, sửa, thay thế hoặc xóa kiểm thử.
+- Tests fail repeatedly yet no one investigates.
+- Tests are disabled to keep pipelines moving and never re-enabled.
+- Shared data is altered, making runs unstable.
+- An API change breaks multiple suites while teams shift blame onto each other.
+- Tests slow down gradually without anyone reviewing execution time.
+- Outdated libraries or tools go un-upgraded.
+- Tests no longer match the product yet remain inside pipelines.
+- It is unclear who decides to keep, fix, replace, or delete a test.
 
-Chủ sở hữu giúp bộ kiểm thử luôn gắn với một mục tiêu chất lượng và có người theo dõi kết quả. Trách nhiệm này không có nghĩa một cá nhân phải tự viết và sửa mọi test. Nó có nghĩa có một đầu mối chịu trách nhiệm bảo đảm các hoạt động cần thiết được thực hiện và các bên liên quan phối hợp với nhau.
+Ownership keeps test suites tied to quality objectives with someone tracking outcomes. This accountability does not mean one individual must write and fix every test personally. It means there is a clear point of accountability ensuring necessary activities happen and stakeholders coordinate.
 
-## 2. Phân biệt quyền sở hữu bộ kiểm thử và trách nhiệm chất lượng sản phẩm
+## 2. Distinguishing Suite Ownership from Product Quality Responsibility
 
-Chủ sở hữu mã kiểm thử và chủ sở hữu chất lượng của tính năng có thể là cùng một nhóm, nhưng hai trách nhiệm cần được hiểu rõ.
+The owner of test code and the owner of feature quality may be the same team, yet both responsibilities must be understood clearly.
 
-**Chủ sở hữu sản phẩm hoặc thành phần** chịu trách nhiệm về hành vi, quy tắc và rủi ro của phần sản phẩm đó. Họ cần bảo đảm các yêu cầu quan trọng được kiểm chứng và kết quả thất bại được xử lý.
+**Product or component owners** are accountable for the behavior, rules, and risks of that product area. They must ensure critical requirements are verified and failing results are addressed.
 
-**Chủ sở hữu bộ kiểm thử** chịu trách nhiệm về cấu trúc, khả năng chạy, tính ổn định, dữ liệu, tài liệu và bảo trì của một nhóm kiểm thử cụ thể.
+**Test suite owners** are responsible for the structure, runnability, stability, data, documentation, and maintenance of a specific test group.
 
-**Chủ sở hữu nền tảng kiểm thử** duy trì công cụ, runner, pipeline, môi trường dùng chung, thư viện nền tảng và cơ chế báo cáo.
+**Test platform owners** maintain tools, runners, pipelines, shared environments, base libraries, and reporting mechanisms.
 
-Một nhóm có thể đảm nhận cả ba vai trò trong sản phẩm nhỏ. Với hệ thống nhiều nhóm, trách nhiệm nên được chia theo phạm vi và có đầu mối điều phối.
+One team can wear all three hats in small products. In multi-team systems, responsibilities should be split by scope with clear coordination points.
 
-Ví dụ, nhóm thanh toán sở hữu hành vi thanh toán và các kiểm thử nghiệp vụ của dịch vụ. Nhóm nền tảng kiểm thử sở hữu runner và thư viện khởi tạo môi trường. Nhóm kiểm thử hoặc chất lượng hỗ trợ đánh giá chiến lược, theo dõi độ tin cậy và phát hiện khoảng trống. Khi một kiểm thử tích hợp thanh toán thất bại, các bên cần phối hợp xác định lỗi thuộc sản phẩm, hợp đồng, môi trường hay chính test.
+For example, the payments team owns payment behavior and business tests for its service. The test platform team owns runners and environment-provisioning libraries. QA or quality engineering assists with strategy reviews, reliability tracking, and spotting gaps. When a payment integration test fails, stakeholders coordinate to pinpoint whether the defect lies in the product, contract, environment, or the test itself.
 
-## 3. Chọn mô hình sở hữu phù hợp
+## 3. Choosing an Appropriate Ownership Model
 
-Không có một mô hình sở hữu duy nhất phù hợp với mọi tổ chức. Cần chọn dựa trên kiến trúc, quy mô nhóm, mức độ dùng chung của bộ kiểm thử và năng lực chuyên môn.
+No single ownership model suits every organization. Select based on architecture, team size, degree of suite sharing, and technical expertise.
 
-### Sở hữu theo nhóm sản phẩm hoặc thành phần
+### Ownership by Product or Component Team
 
-Mỗi nhóm sở hữu mã sản phẩm cũng sở hữu các kiểm thử liên quan đến thành phần và hành vi của mình.
+Each team owning product code also owns tests covering its components and behaviors.
 
-Ưu điểm:
+Strengths:
 
-- Người hiểu sản phẩm trực tiếp duy trì kiểm thử.
-- Thay đổi mã và kiểm thử có thể được thực hiện cùng nhau.
-- Lỗi được xử lý gần nơi phát sinh.
-- Trách nhiệm không bị tách khỏi công việc phát triển.
+- People who understand the product maintain tests directly.
+- Code changes and test updates happen together.
+- Failures are fixed close to where they arise.
+- Accountability stays integrated with development work.
 
-Điểm cần quản lý là sự khác biệt về kỹ năng, tiêu chuẩn và cách tổ chức giữa các nhóm. Tổ chức cần có quy ước chung và hỗ trợ kỹ thuật khi nhóm gặp vấn đề về framework hoặc hạ tầng.
+What must be managed is variation in skills, standards, and organization across teams. Organizations need shared conventions and technical support when teams hit framework or infrastructure issues.
 
-### Sở hữu tập trung bởi nhóm kiểm thử hoặc tự động hóa
+### Centralized Ownership by a Testing or Automation Team
 
-Một nhóm chuyên trách xây dựng và duy trì phần lớn bộ kiểm thử tự động.
+A dedicated team builds and maintains most automated test suites.
 
-Ưu điểm:
+Strengths:
 
-- Có chuyên môn tập trung về công cụ và thiết kế kiểm thử.
-- Dễ chuẩn hóa framework, báo cáo và quy trình.
-- Có thể tối ưu hạ tầng dùng chung.
+- Concentrated expertise in tools and test design.
+- Easier standardization of frameworks, reporting, and workflows.
+- Ability to optimize shared infrastructure.
 
-Rủi ro là nhóm chuyên trách trở thành nút thắt, phải chạy theo thay đổi của nhiều nhóm và thiếu kiến thức chi tiết về hành vi nghiệp vụ. Nếu áp dụng mô hình này, nhóm sản phẩm vẫn cần tham gia xác nhận quy tắc, điều tra lỗi và duy trì các kiểm thử sát với mã của mình.
+The risk is that the dedicated team becomes a bottleneck, chasing changes across many product teams while lacking deep business behavior details. If using this model, product teams must still participate in validating rules, triaging defects, and maintaining tests close to their own code.
 
-### Sở hữu liên kết hoặc mô hình lai
+### Federated or Hybrid Ownership Model
 
-Nhóm sản phẩm sở hữu kiểm thử của thành phần và luồng nghiệp vụ; nhóm nền tảng hoặc tự động hóa sở hữu công cụ và hạ tầng dùng chung; nhóm chất lượng hỗ trợ tiêu chuẩn, đánh giá và điều phối.
+Product teams own component and business-flow tests; platform or automation teams own shared tools and infrastructure; quality teams support standards, reviews, and coordination.
 
-Mô hình này thường phù hợp với hệ thống nhiều nhóm. Nó cần ranh giới trách nhiệm rõ để tránh tình trạng mỗi bên cho rằng bên còn lại sẽ sửa.
+This model often suits multi-team systems. It needs clear responsibility boundaries so one party does not assume another will fix failures.
 
-### Sở hữu theo rủi ro và tầng kiểm thử
+### Ownership by Risk and Testing Layer
 
-Có thể phân công khác nhau theo tầng:
+Responsibilities can be assigned differently per layer:
 
-| Phạm vi | Chủ sở hữu chính gợi ý | Bên phối hợp |
+| Scope | Suggested Primary Owner | Collaborating Parties |
 |---|---|---|
-| Kiểm thử đơn vị và thành phần | Nhóm sở hữu mã nguồn | Kỹ sư kiểm thử hoặc chất lượng |
-| Kiểm thử hợp đồng | Provider và consumer theo hợp đồng | Nhóm tích hợp |
-| Kiểm thử tích hợp | Nhóm sở hữu luồng hoặc các thành phần liên quan | Nền tảng, QA |
-| Kiểm thử hệ thống và E2E | Nhóm sở hữu hành trình hoặc nhóm kiểm thử được chỉ định | Các nhóm dịch vụ, sản phẩm |
-| Kiểm thử hiệu năng và bảo mật chuyên biệt | Nhóm chuyên môn phù hợp | Nhóm sở hữu sản phẩm |
-| Framework và runner dùng chung | Nhóm nền tảng kiểm thử | Các nhóm sản phẩm |
-| Dữ liệu và môi trường dùng chung | Nhóm được giao sở hữu dữ liệu hoặc môi trường | Các nhóm sử dụng |
+| Unit and component tests | Source code owning team | Test or quality engineers |
+| Contract tests | Provider and consumer per contract | Integration teams |
+| Integration tests | Flow-owning team or involved component teams | Platform, QA |
+| System and E2E tests | Journey owner or designated testing team | Service and product teams |
+| Specialized performance and security tests | Appropriate specialist team | Product-owning teams |
+| Shared frameworks and runners | Test platform team | Product teams |
+| Shared data and environments | Designated data or environment owner | Consuming teams |
 
-Bảng là gợi ý. Điều quan trọng là mỗi bộ kiểm thử có một chủ sở hữu chính, một nhóm hỗ trợ khi cần và một quy trình chuyển giao khi phạm vi thay đổi.
+This table is a suggestion. What matters is that every test suite has one primary owner, supporting teams when needed, and a handover workflow when scope shifts.
 
-## 4. Xác định trách nhiệm cụ thể của chủ sở hữu
+## 4. Defining Concrete Owner Responsibilities
 
-Tên một nhóm trong tài liệu chưa đủ. Cần mô tả các công việc mà chủ sở hữu phải bảo đảm.
+Naming a team in a document is insufficient. Specify the duties owners must uphold.
 
-### Trách nhiệm về mục tiêu và phạm vi
+### Scope and Objective Responsibilities
 
-Chủ sở hữu cần biết bộ kiểm thử bảo vệ hành vi hoặc rủi ro nào, tầng kiểm thử nào phù hợp và những phần nào nằm ngoài phạm vi. Khi yêu cầu thay đổi, họ đánh giá test nào cần cập nhật hoặc loại bỏ.
+Owners must know which behaviors or risks the suite protects, which test layer fits, and what lies out of scope. When requirements change, they evaluate which tests need updates or retirement.
 
-### Trách nhiệm về mã kiểm thử
+### Test Code Responsibilities
 
-Bao gồm khả năng đọc, cấu trúc, assertion, tính độc lập, khả năng chạy song song, mức độ trùng lặp và tuân thủ quy ước. Chủ sở hữu cần xem xét thay đổi của test giống như thay đổi mã sản phẩm.
+Includes readability, structure, assertions, independence, parallel safety, duplication levels, and adherence to conventions. Owners review test changes with the same rigor as product code changes.
 
-### Trách nhiệm về dữ liệu và phụ thuộc
+### Data and Dependency Responsibilities
 
-Cần bảo đảm dữ liệu có thể tạo lại, được cách ly, có cleanup và không chứa thông tin nhạy cảm không phù hợp. Phụ thuộc như database, broker, API sandbox và dịch vụ giả lập cần có cách khởi tạo, cấu hình và xử lý lỗi.
+Ensure data is reproducible, isolated, cleaned up, and free of inappropriate sensitive info. Dependencies like databases, brokers, API sandboxes, and mock services need setup, configuration, and failure handling.
 
-### Trách nhiệm về thực thi
+### Execution Responsibilities
 
-Chủ sở hữu theo dõi kiểm thử có chạy đúng thời điểm không, pipeline có báo trạng thái chính xác không, test bị bỏ qua có được xử lý không và thời gian chạy có còn phù hợp không.
+Owners track whether tests run on time, pipelines report status accurately, skipped tests are addressed, and runtimes stay acceptable.
 
-### Trách nhiệm về thất bại và flaky test
+### Failure and Flaky Test Responsibilities
 
-Khi test thất bại, cần phân loại nguyên nhân, xác định có phải lỗi sản phẩm hay lỗi kiểm thử, giao người điều tra và cập nhật trạng thái. Test không ổn định cần có kế hoạch xử lý và thời hạn, không nên bị retry hoặc tắt vô thời hạn.
+When tests fail, classify causes, determine product bug versus test bug, assign investigators, and update status. Unstable tests require remediation plans and deadlines rather than indefinite retries or disabling.
 
-### Trách nhiệm về vòng đời và tài liệu
+### Lifecycle and Documentation Responsibilities
 
-Chủ sở hữu xem xét kiểm thử khi tính năng thay đổi, thư viện hết hỗ trợ, hợp đồng bị thay thế hoặc rủi ro không còn phù hợp. Tài liệu cần cho biết cách chạy, dữ liệu cần thiết, phụ thuộc, người liên hệ và cách xử lý khi thất bại.
+Owners review tests when features evolve, libraries reach end-of-support, contracts get replaced, or risks lose relevance. Documentation must explain how to run tests, required data, dependencies, contacts, and failure handling.
 
-## 5. Dùng ma trận trách nhiệm để tránh khoảng trống
+## 5. Using a Responsibility Matrix to Prevent Gaps
 
-Có thể dùng mô hình RACI để làm rõ ai thực hiện và ai chịu trách nhiệm cuối cùng:
+A RACI model clarifies who executes versus who holds ultimate accountability:
 
-- **R – Responsible:** trực tiếp thực hiện công việc.
-- **A – Accountable:** chịu trách nhiệm cuối cùng về kết quả.
-- **C – Consulted:** được tham vấn.
-- **I – Informed:** được thông báo.
+- **R – Responsible:** performs the work directly.
+- **A – Accountable:** holds ultimate accountability for the outcome.
+- **C – Consulted:** provides input.
+- **I – Informed:** kept updated.
 
-Với mỗi công việc quan trọng, nên có một đầu mối A rõ ràng. Có thể có nhiều người R hoặc C. Không nên để trách nhiệm A mơ hồ giữa nhiều nhóm.
+Every critical task should have one clear `A` owner. Multiple `R` or `C` roles may exist. Never leave `A` accountability ambiguous across teams.
 
-Ví dụ:
+Example:
 
-| Công việc | Nhóm sản phẩm | Nhóm QA | Nền tảng kiểm thử | Chủ sản phẩm |
+| Activity | Product Team | QA Team | Test Platform | Product Owner |
 |---|---|---|---|---|
-| Xác định rủi ro và phạm vi test | R | R | C | A |
-| Viết test đơn vị và thành phần | A/R | C | I | I |
-| Duy trì test E2E của luồng | R | A/R hoặc R theo phân công | C | C |
-| Duy trì runner và framework chung | C | C | A/R | I |
-| Chuẩn bị dữ liệu nghiệp vụ | A/R | R | C | C |
-| Duy trì môi trường dùng chung | C | C | A/R | I |
-| Triage lỗi sản phẩm | A/R | R | C | I |
-| Triage lỗi hạ tầng kiểm thử | C | R | A/R | I |
-| Quyết định chấp nhận rủi ro nghiệp vụ | C | C | I | A/R |
-| Xem xét ngân sách bảo trì | R | R | R | A |
+| Define test risks and scope | R | R | C | A |
+| Write unit and component tests | A/R | C | I | I |
+| Maintain flow E2E tests | R | A/R or R as assigned | C | C |
+| Maintain shared runners and frameworks | C | C | A/R | I |
+| Prepare business test data | A/R | R | C | C |
+| Maintain shared environments | C | C | A/R | I |
+| Triage product bugs | A/R | R | C | I |
+| Triage test infrastructure failures | C | R | A/R | I |
+| Decide business risk acceptance | C | C | I | A/R |
+| Review maintenance budget | R | R | R | A |
 
-Ma trận cần được điều chỉnh theo cấu trúc tổ chức. Nếu một nhóm đảm nhận nhiều vai trò, hãy ghi rõ trong tài liệu để người dùng biết nơi chuyển vấn đề.
+Tailor the matrix to organizational structure. If one team holds multiple roles, note it clearly in documentation so people know where to route issues.
 
-### Gắn quyền sở hữu vào kho mã
+### Anchoring Ownership in Repositories
 
-Có thể dùng CODEOWNERS, quy tắc reviewer, metadata của test hoặc nhãn trong công cụ quản lý để chỉ ra người sở hữu. Những thông tin này nên nằm gần mã kiểm thử hoặc trong hệ thống quản lý nhóm đang sử dụng.
+Use `CODEOWNERS`, reviewer rules, test metadata, or tags in tracking tools to identify owners. Keep this information close to test code or inside existing team management tools.
 
-Cần có quy trình cập nhật khi nhóm đổi tên, thành viên rời nhóm, dịch vụ chuyển quyền sở hữu hoặc test được di chuyển. Một tệp CODEOWNERS lỗi thời không tạo ra trách nhiệm thực tế.
+Maintain update processes when teams rename, members depart, services transfer ownership, or tests move. An outdated `CODEOWNERS` file creates no real accountability.
 
-## 6. Xác định ngân sách bảo trì gồm những gì
+## 6. Defining What a Maintenance Budget Covers
 
-Ngân sách bảo trì không chỉ là thời gian sửa test thất bại. Nó bao gồm toàn bộ nguồn lực để giữ bộ kiểm thử đáng tin cậy và phù hợp với sản phẩm.
+Maintenance budgets go beyond time spent fixing broken tests. They encompass all resources needed to keep test suites trustworthy and aligned with the product.
 
-Các nhóm chi phí thường gặp:
+Common cost categories:
 
-### Công sức con người
+### Human Effort
 
-- Triage và điều tra test thất bại.
-- Sửa test khi hành vi hoặc giao diện thay đổi.
-- Cập nhật dữ liệu và fixture.
-- Sửa flaky test và loại bỏ nguyên nhân không ổn định.
-- Nâng cấp framework, driver và thư viện.
-- Tối ưu thời gian chạy và giảm trùng lặp.
-- Rà soát assertion, phạm vi và khoảng trống.
-- Viết tài liệu, hướng dẫn và hỗ trợ nhóm khác.
-- Đào tạo người mới và chuyển giao quyền sở hữu.
+- Triaging and investigating test failures.
+- Updating tests when behavior or UI changes.
+- Updating data and fixtures.
+- Fixing flaky tests and removing instability causes.
+- Upgrading frameworks, drivers, and libraries.
+- Optimizing execution time and reducing duplication.
+- Reviewing assertions, scope, and gaps.
+- Writing documentation, guides, and supporting other teams.
+- Onboarding newcomers and handing over ownership.
 
-### Hạ tầng và công cụ
+### Infrastructure and Tools
 
-- Máy chạy CI, runner, container và tài nguyên tính toán.
-- Môi trường kiểm thử và dịch vụ phụ trợ.
-- Lưu trữ log, video, trace, báo cáo và artifact.
-- License cho công cụ, trình duyệt hoặc nền tảng.
-- Dịch vụ sandbox hoặc tài khoản thử nghiệm của nhà cung cấp.
-- Công cụ quản lý dữ liệu và bí mật kiểm thử.
+- CI machines, runners, containers, and compute resources.
+- Test environments and backing services.
+- Storing logs, videos, traces, reports, and artifacts.
+- Licenses for tools, browsers, or platforms.
+- Vendor sandbox services or test accounts.
+- Test data and secret management tools.
 
-### Chi phí gián tiếp
+### Indirect Costs
 
-- Thời gian chờ pipeline.
-- Thời gian nhà phát triển bị gián đoạn bởi cảnh báo không đáng tin cậy.
-- Chi phí điều tra lỗi giả.
-- Chi phí phát hành bị trì hoãn do test không ổn định.
-- Chi phí bảo trì framework dùng chung.
-- Chi phí phục hồi dữ liệu hoặc môi trường sau test lỗi.
+- Pipeline wait times.
+- Developer context-switching caused by untrusted alerts.
+- Cost of investigating false failures.
+- Release delays caused by unstable tests.
+- Maintaining shared frameworks.
+- Recovering data or environments after failed test runs.
 
-Ngân sách cần tính cả chi phí trực tiếp và phần năng lực bị tiêu hao do độ tin cậy thấp. Một bộ kiểm thử chạy nhanh nhưng thường xuyên báo sai có thể tốn nhiều thời gian của nhóm hơn một bộ test chạy lâu nhưng ổn định.
+Budgets must reflect both direct costs and capacity drained by low reliability. A fast suite that regularly emits false alarms can consume more team time than a slightly slower stable suite.
 
-## 7. Phân biệt chi phí tạo mới và chi phí duy trì
+## 7. Separating Creation Costs from Sustainment Costs
 
-Khi lập kế hoạch tự động hóa, nhóm thường ước lượng thời gian viết test nhưng đánh giá thấp chi phí trong các vòng lặp sau.
+When planning automation, teams typically estimate test-writing hours while underestimating costs in subsequent cycles.
 
-**Chi phí tạo mới** gồm phân tích hành vi, thiết kế kịch bản, viết test, tạo dữ liệu, thiết lập môi trường và đưa vào pipeline.
+**Creation cost** covers behavior analysis, scenario design, test writing, data creation, environment setup, and pipeline integration.
 
-**Chi phí duy trì** gồm cập nhật theo thay đổi, xử lý thất bại, sửa dữ liệu, nâng cấp phụ thuộc, xử lý flaky test và kiểm tra lại bằng chứng.
+**Sustainment cost** covers updates for product changes, failure triage, data repairs, dependency upgrades, flaky test remediation, and evidence re-verification.
 
-Một test E2E có thể tốn nhiều công sức duy trì hơn test đơn vị vì phụ thuộc vào nhiều thành phần, dữ liệu, giao diện và môi trường. Một test đơn vị cũng có thể khó duy trì nếu nó gắn chặt với chi tiết triển khai hoặc có fixture phức tạp.
+An E2E test often costs more to sustain than a unit test because it depends on many components, data, UI, and environments. Yet a unit test can also prove costly if tightly coupled to implementation details or built atop intricate fixtures.
 
-Không nên quyết định tự động hóa chỉ dựa trên chi phí viết test. Hãy xem xét tổng chi phí sở hữu trong khoảng thời gian dự kiến sử dụng.
+Never base automation decisions solely on authoring cost. Assess total cost of ownership across the expected usage lifespan.
 
-### Ước lượng tổng chi phí sở hữu
+### Estimating Total Cost of Ownership
 
-Có thể mô hình hóa đơn giản:
+A simple model:
 
 \[
 TCO = C_{create} + \sum_{k=1}^{n} C_{maintain,k} + C_{infra} + C_{tooling}
 \]
 
-Trong đó:
+Where:
 
-- \(C_{create}\): công sức tạo và đưa kiểm thử vào sử dụng.
-- \(C_{maintain,k}\): chi phí bảo trì trong chu kỳ thứ \(k\).
-- \(C_{infra}\): chi phí hạ tầng thực thi và lưu trữ.
-- \(C_{tooling}\): chi phí công cụ và license.
+- \(C_{create}\): effort to build and put tests into service.
+- \(C_{maintain,k}\): maintenance cost in cycle \(k\).
+- \(C_{infra}\): execution and storage infrastructure cost.
+- \(C_{tooling}\): tool and license cost.
 
-Mô hình này giúp so sánh các lựa chọn, nhưng cần ghi rõ kỳ tính toán, đơn vị và giả định. Không nên cộng giờ công với tiền hạ tầng thành một con số nếu chưa quy đổi về cùng đơn vị chi phí.
+This model helps compare options, provided the period, units, and assumptions are stated clearly. Never add person-hours and infrastructure dollars into one number without converting to a common cost unit.
 
-## 8. Ước lượng ngân sách thời gian bảo trì
+## 8. Estimating Maintenance Time Budgets
 
-Ngân sách thời gian có thể được ước lượng từ lịch sử thực tế, số lượng test, tầng kiểm thử, tốc độ thay đổi và mức độ không ổn định.
+Time budgets can be estimated from historical data, test volume, testing layers, rate of change, and instability levels.
 
-Một cách tiếp cận là chia công việc thành các nhóm:
+One approach breaks work into groups:
 
-| Nhóm công việc | Cách ước lượng |
+| Work Group | Estimation Approach |
 |---|---|
-| Triage thất bại | Số lần thất bại cần điều tra × thời gian triage trung bình |
-| Sửa test do thay đổi sản phẩm | Số thay đổi ảnh hưởng test × thời gian cập nhật trung bình |
-| Xử lý flaky test | Số test không ổn định × thời gian điều tra và sửa |
-| Dữ liệu và môi trường | Số lần làm mới, lỗi dữ liệu và thời gian chuẩn bị |
-| Nâng cấp công cụ | Số đợt nâng cấp × thời gian kiểm tra tương thích |
-| Tối ưu hiệu năng bộ test | Thời gian phân tích và cải tiến theo mục tiêu |
-| Rà soát phạm vi | Thời gian xem lại test lỗi thời, thiếu assertion hoặc trùng lặp |
+| Failure triage | Failures requiring investigation × average triage time |
+| Updating tests for product changes | Changes affecting tests × average update time |
+| Fixing flaky tests | Unstable tests × investigation and fix time |
+| Data and environments | Refresh counts, data errors, and preparation time |
+| Tool upgrades | Upgrade cycles × compatibility verification time |
+| Suite performance optimization | Targeted analysis and improvement hours |
+| Scope reviews | Time reviewing obsolete, weak-assertion, or duplicate tests |
 
-Có thể dùng công thức dự báo:
+A forecasting formula can be used:
 
 \[
 H_{maintenance} =
@@ -241,455 +241,455 @@ H_{triage} + H_{repair} + H_{data} + H_{environment} +
 H_{upgrade} + H_{review}
 \]
 
-Trong đó \(H\) là số giờ công trong một chu kỳ. Nên thêm phần dự phòng cho sự cố bất ngờ dựa trên biến động lịch sử, thay vì dùng một tỷ lệ không có căn cứ.
+Where \(H\) represents person-hours per cycle. Add contingency buffer for unexpected incidents grounded in historical variance rather than arbitrary percentages.
 
-### Dùng dữ liệu lịch sử thay cho phỏng đoán
+### Using Historical Data Instead of Guesswork
 
-Nếu nhóm đã có dữ liệu từ vài sprint hoặc vài tháng, hãy xem:
+When data exists across sprints or months, check:
 
-- Bao nhiêu test thất bại mỗi tuần?
-- Bao nhiêu phần trăm là lỗi sản phẩm, lỗi test, môi trường hoặc flaky?
-- Trung bình mất bao lâu để xác định nguyên nhân?
-- Bao nhiêu test cần sửa sau mỗi thay đổi lớn?
-- Bao nhiêu giờ bị tiêu hao do dữ liệu hoặc môi trường?
-- Pipeline tăng thời gian chạy bao nhiêu theo thời gian?
-- Có bao nhiêu test bị tắt hoặc bỏ qua và trong bao lâu?
+- How many tests fail per week?
+- What percentage are product bugs, test bugs, environment errors, or flaky?
+- How long does root-cause identification take on average?
+- How many tests break after major changes?
+- How many hours are lost to data or environment issues?
+- How much does pipeline runtime grow over time?
+- How many tests sit disabled or skipped, and for how long?
 
-Nếu chưa có lịch sử, bắt đầu bằng ước lượng nhỏ, ghi nhận thực tế trong một vài chu kỳ rồi điều chỉnh. Không nên giả định rằng số lượng test tỷ lệ tuyến tính với chi phí bảo trì; chất lượng thiết kế, độ ổn định và số lượng phụ thuộc ảnh hưởng rất lớn.
+Without history, start with modest estimates, log actuals over several cycles, and calibrate. Do not assume test count scales linearly with maintenance cost; design quality, stability, and dependency counts exert huge influence.
 
-## 9. Dành năng lực bảo trì trong kế hoạch sprint
+## 9. Allocating Maintenance Capacity in Sprint Planning
 
-Bảo trì kiểm thử cần được đưa vào kế hoạch như công việc có chủ sở hữu và thời lượng, thay vì làm vào thời gian còn dư.
+Test maintenance must be planned with explicit owners and capacity rather than squeezed into leftover spare time.
 
-Có thể sử dụng ba nguồn năng lực:
+Three capacity buckets can be used:
 
-1. **Năng lực thường xuyên:** thời gian dành cho triage, sửa lỗi test, cập nhật dữ liệu và xử lý thay đổi nhỏ.
-2. **Năng lực cải tiến định kỳ:** thời gian xử lý flaky test, giảm thời gian chạy, refactor framework và loại bỏ test lỗi thời.
-3. **Năng lực dự phòng:** thời gian dành cho thay đổi lớn, sự cố pipeline, nâng cấp bắt buộc hoặc vấn đề ảnh hưởng phát hành.
+1. **Routine capacity:** time dedicated to triage, fixing test bugs, refreshing data, and minor updates.
+2. **Periodic improvement capacity:** time spent curing flaky tests, cutting runtime, refactoring frameworks, and retiring obsolete tests.
+3. **Contingency capacity:** buffer for major changes, pipeline outages, mandatory upgrades, or release-impacting issues.
 
-Tỷ lệ cụ thể cần dựa trên lịch sử và mức độ trưởng thành. Một nhóm có bộ test mới, ít phụ thuộc có thể cần ít giờ bảo trì hơn nhóm có hệ thống lâu năm với nhiều test E2E và môi trường dùng chung. Không nên áp dụng một tỷ lệ cứng cho mọi nhóm.
+Exact proportions depend on history and maturity. A team with a fresh, low-dependency suite may need fewer maintenance hours than a team operating a legacy system rich in E2E tests and shared environments. Never apply one rigid ratio across all teams.
 
-### Ví dụ phân bổ năng lực
+### Example Capacity Allocation
 
-Giả sử một nhóm có 100 giờ năng lực kỹ thuật trong một sprint. Dựa trên dữ liệu vài sprint trước, nhóm dự trù:
+Suppose a team has 100 engineering hours in a sprint. Based on recent sprints, it allocates:
 
-| Hạng mục | Giờ dự kiến |
+| Category | Planned Hours |
 |---|---:|
-| Triage và sửa test thất bại | 6 |
-| Cập nhật test do thay đổi tính năng | 5 |
-| Dữ liệu và môi trường | 3 |
-| Flaky test và độ ổn định | 3 |
-| Nâng cấp hoặc cải tiến framework | 2 |
-| Dự phòng sự cố | 1 |
-| Tổng | 20 |
+| Triaging and fixing failing tests | 6 |
+| Updating tests for feature changes | 5 |
+| Data and environments | 3 |
+| Flaky tests and stability | 3 |
+| Framework upgrades or improvements | 2 |
+| Incident buffer | 1 |
+| Total | 20 |
 
-Trong ví dụ, nhóm dành 20 giờ cho bảo trì bộ kiểm thử trong sprint. Đây là cách minh họa, không phải tỷ lệ chuẩn. Nhóm cần điều chỉnh theo khối lượng thực tế, độ rủi ro và năng lực còn lại.
+Here, the team reserves 20 hours for suite maintenance per sprint. This is illustrative, not a standard ratio. Teams must adjust for actual workload, risk level, and remaining capacity.
 
-Nếu công việc bảo trì thường xuyên vượt ngân sách, cần điều tra nguyên nhân: test thiết kế kém, thay đổi giao diện quá thường xuyên, môi trường không ổn định, dữ liệu dùng chung hoặc thiếu người sở hữu. Tăng ngân sách có thể cần thiết, nhưng cũng cần loại bỏ nguyên nhân tạo ra công việc lặp lại.
+If maintenance routinely exceeds budget, investigate root causes: brittle UI coupling, frequent UI churn, unstable environments, shared data, or missing owners. Increasing budget may be needed alongside eliminating drivers of repetitive work.
 
-## 10. Ưu tiên công việc bảo trì
+## 10. Prioritizing Maintenance Work
 
-Không phải mọi test lỗi hoặc cảnh báo đều cần xử lý ngay. Cần ưu tiên theo tác động đến quyết định chất lượng và khả năng tin cậy của pipeline.
+Not every test failure or alert demands immediate action. Prioritize by impact on quality decisions and pipeline reliability.
 
-Có thể dùng các nhóm ưu tiên:
+Priority tiers can be used:
 
-| Mức | Ví dụ | Hướng xử lý |
+| Level | Examples | Handling Direction |
 |---|---|---|
-| Khẩn cấp | Test quan trọng thất bại do lỗi sản phẩm nghiêm trọng hoặc pipeline không thể đánh giá điều kiện phát hành | Điều tra ngay, có thể dừng phát hành |
-| Cao | Flaky test ở luồng cốt lõi, test bị tắt ở khu vực rủi ro cao | Ưu tiên trong chu kỳ hiện tại |
-| Trung bình | Test chậm, dữ liệu khó tái tạo hoặc helper gây khó bảo trì | Lập kế hoạch cải tiến |
-| Thấp | Trùng lặp nhỏ, tên chưa rõ hoặc tài liệu phụ thiếu | Xử lý cùng thay đổi liên quan |
+| Urgent | Critical test failing from severe product bug or pipeline unable to evaluate release criteria | Investigate immediately; may halt release |
+| High | Flaky test on core flow; disabled test in high-risk area | Prioritize within current cycle |
+| Medium | Slow test, hard-to-reproduce data, or hard-to-maintain helper | Schedule improvements |
+| Low | Minor duplication, unclear names, or missing secondary docs | Address alongside related changes |
 
-Thứ tự xử lý cần xem xét cả rủi ro bị che khuất. Một test flaky ở luồng thanh toán có thể làm nhóm bỏ qua cảnh báo thật. Một test chậm ở pipeline chạy mọi pull request có thể làm chậm toàn bộ nhóm. Một test lỗi thời có thể tạo cảm giác bao phủ giả.
+Ordering must account for masked risks. A flaky test in checkout can numb teams to genuine alerts. A slow test in pull-request pipelines slows the whole team. An obsolete test creates false confidence in coverage.
 
-### Không chỉ sửa triệu chứng
+### Fixing Root Causes Rather Than Symptoms
 
-Khi một test thất bại, hãy phân loại nguyên nhân:
+When a test fails, classify its root cause:
 
-- Lỗi sản phẩm.
-- Lỗi mã kiểm thử hoặc assertion.
-- Dữ liệu không đúng hoặc bị chia sẻ.
-- Môi trường hoặc phụ thuộc không sẵn sàng.
-- Timeout hoặc giới hạn tài nguyên.
-- Flaky do đồng thời, thời gian hoặc thứ tự.
-- Thay đổi yêu cầu khiến test không còn đúng.
+- Product bug.
+- Test code or assertion bug.
+- Incorrect or shared data.
+- Unavailable environment or dependency.
+- Timeout or resource limits.
+- Flakiness from concurrency, timing, or ordering.
+- Requirement changes rendering the test outdated.
 
-Sửa đúng nguyên nhân giúp tránh cùng một loại công việc lặp lại trong các sprint tiếp theo.
+Fixing root causes prevents the same work from recurring sprint after sprint.
 
-## 11. Quản lý flaky test như một khoản nợ bảo trì
+## 11. Managing Flaky Tests as Maintenance Debt
 
-Flaky test là kiểm thử cho kết quả không ổn định trong những điều kiện tương đương. Nó có thể đạt ở lần này và thất bại ở lần khác mà không có thay đổi liên quan.
+A flaky test yields inconsistent outcomes under equivalent conditions, passing one run and failing the next without relevant changes.
 
-Flaky test làm giảm niềm tin vào pipeline. Khi nhóm thường xuyên bỏ qua thất bại hoặc chạy lại cho đến khi đạt, cảnh báo thật có thể bị che khuất.
+Flaky tests undermine pipeline trust. When teams routinely ignore failures or rerun until green, genuine alerts risk getting overlooked.
 
-### Theo dõi flaky test
+### Tracking Flaky Tests
 
-Nên ghi:
+Record:
 
-- Tên và định danh test.
-- Tần suất đạt và thất bại.
-- Môi trường, worker và cấu hình liên quan.
-- Lần thất bại đầu tiên và kết quả retry.
-- Nguyên nhân đã biết hoặc giả thuyết.
-- Người sở hữu.
-- Trạng thái điều tra và thời hạn xử lý.
+- Test name and identifier.
+- Pass and fail frequencies.
+- Associated environments, workers, and configs.
+- First failure and retry outcomes.
+- Known root cause or hypothesis.
+- Assigned owner.
+- Investigation status and remediation deadline.
 
-### Quy trình xử lý
+### Remediation Workflow
 
-1. Xác nhận test thực sự không ổn định.
-2. Thu thập log, trace, ảnh chụp và dữ liệu.
-3. Xem xét phụ thuộc thời gian, thứ tự, dữ liệu dùng chung và đồng thời.
-4. Tái hiện trong điều kiện có kiểm soát.
-5. Sửa nguyên nhân gốc hoặc thay đổi cách kiểm chứng.
-6. Chạy đủ số lần và trong môi trường phù hợp để đánh giá độ ổn định.
-7. Gỡ trạng thái cách ly hoặc bật lại test khi có bằng chứng.
-8. Cập nhật chỉ số và bài học.
+1. Confirm the test is genuinely unstable.
+2. Gather logs, traces, screenshots, and data.
+3. Inspect timing, order, shared data, and concurrency dependencies.
+4. Reproduce under controlled conditions.
+5. Fix the root cause or change the verification method.
+6. Run enough iterations in target environments to verify stability.
+7. Lift quarantine or re-enable once evidence confirms stability.
+8. Update metrics and lessons learned.
 
-Nếu cần cách ly test khỏi cổng chặn trong lúc điều tra, phải có chủ sở hữu, thời hạn và biện pháp kiểm soát rủi ro. Không nên tắt test vô thời hạn hoặc loại bỏ nó khỏi báo cáo.
+If isolating a test from blocking gates during investigation, enforce an owner, deadline, and risk mitigation. Never disable tests indefinitely or strip them from reports.
 
-## 12. Ngân sách cho dữ liệu, môi trường và hạ tầng
+## 12. Budgeting for Data, Environments, and Infrastructure
 
-Một bộ kiểm thử đáng tin cậy cần dữ liệu và môi trường có thể tái tạo. Đây thường là phần chi phí bị đánh giá thấp vì nó không nằm trực tiếp trong tệp mã test.
+A trustworthy test suite requires reproducible data and environments. These costs are often underestimated because they live outside test code files.
 
-### Dữ liệu kiểm thử
+### Test Data
 
-Ngân sách dữ liệu có thể gồm:
+Data budgets may cover:
 
-- Tạo và làm sạch dữ liệu.
-- Quản lý tài khoản và quyền.
-- Sinh dữ liệu tổng hợp.
-- Snapshot hoặc khôi phục trạng thái.
-- Cấp phát namespace hoặc database riêng.
-- Xóa dữ liệu hết hạn.
-- Kiểm tra dữ liệu tham chiếu và quan hệ.
-- Bảo vệ dữ liệu và kiểm soát truy cập.
+- Generating and purging data.
+- Managing accounts and permissions.
+- Synthesizing datasets.
+- Snapshots or state restoration.
+- Provisioning isolated namespaces or databases.
+- Expiring stale records.
+- Verifying referential integrity and relationships.
+- Protecting data and controlling access.
 
-Cần chỉ định người sở hữu dữ liệu và quy trình khi dữ liệu bị hỏng. Một bộ test có thể rất ổn định về mã nhưng vẫn thất bại thường xuyên nếu dữ liệu nền không được quản lý.
+Assign data owners and recovery procedures when data corrupts. A code-clean suite will still fail constantly if underlying data goes unmanaged.
 
-### Môi trường kiểm thử
+### Test Environments
 
-Chi phí môi trường gồm tài nguyên tính toán, dịch vụ phụ trợ, mạng, chứng thư, secret, broker, database và công sức vận hành. Cần quyết định môi trường nào được chia sẻ, môi trường nào được tạo tạm thời và ai chịu trách nhiệm khôi phục.
+Environment costs span compute, backing services, networking, certificates, secrets, brokers, databases, and operational toil. Decide which environments are shared, which are ephemeral, and who owns restoration.
 
-### Chi phí thực thi CI
+### CI Execution Cost
 
-Có thể ước lượng chi phí thực thi từ:
+Execution cost can be estimated as:
 
 \[
 C_{CI} = N_{runs} \times T_{average} \times R_{compute}
 \]
 
-Trong đó:
+Where:
 
-- \(N_{runs}\): số lần chạy trong kỳ.
-- \(T_{average}\): thời gian trung bình của một lần chạy.
-- \(R_{compute}\): chi phí tài nguyên trên một đơn vị thời gian.
+- \(N_{runs}\): number of runs in the period.
+- \(T_{average}\): average duration per run.
+- \(R_{compute}\): compute resource rate per unit time.
 
-Công thức chỉ là mô hình đơn giản. Thực tế có thể cần tính thời gian chờ, mức sử dụng runner, chạy song song, lưu trữ artifact và license. Dù vậy, nó giúp thấy tác động của một bộ E2E quá dài khi được chạy trên mọi pull request.
+This is a simplified model. Real calculations may factor queue times, runner utilization, parallelism, artifact storage, and licensing. Still, it illustrates the cost impact of running an overly long E2E suite on every pull request.
 
-### Tối ưu chi phí thực thi
+### Optimizing Execution Cost
 
-Có thể giảm chi phí bằng cách:
+Reduce costs by:
 
-- Chạy test nhanh và quan trọng ở pull request.
-- Chạy bộ test rộng theo lịch hoặc trước phát hành.
-- Chia nhóm theo tầng và mức rủi ro.
-- Loại bỏ test trùng lặp sau khi đánh giá bằng chứng.
-- Chạy song song an toàn.
-- Dùng môi trường tạm thời khi phù hợp.
-- Lưu artifact theo thời hạn cần thiết.
-- Tối ưu fixture và thời gian khởi tạo.
-- Theo dõi test chậm nhất và nguyên nhân.
+- Running fast, critical tests on pull requests.
+- Running broad suites on schedules or pre-release.
+- Tiering groups by layer and risk.
+- Retiring redundant tests after reviewing evidence.
+- Running safely in parallel.
+- Using ephemeral environments where fitting.
+- Retaining artifacts only as long as needed.
+- Optimizing fixtures and startup overhead.
+- Monitoring slowest tests and their bottlenecks.
 
-Không nên giảm chi phí bằng cách bỏ kiểm thử rủi ro cao hoặc tắt cảnh báo mà chưa đánh giá ảnh hưởng.
+Never cut costs by dropping high-risk checks or silencing alerts without impact assessment.
 
-## 13. Lập backlog bảo trì có thể theo dõi
+## 13. Maintaining a Trackable Maintenance Backlog
 
-Công việc bảo trì cần được ghi thành hạng mục có thể lập kế hoạch, ưu tiên và xác nhận hoàn tất. Không nên để nó tồn tại dưới dạng danh sách việc nhỏ không có người chịu trách nhiệm.
+Maintenance work must be logged as plannable, prioritizable, and verifiable backlog items—never left as informal sticky notes lacking accountability.
 
-Một backlog bảo trì có thể gồm:
+A maintenance backlog may include:
 
-- Sửa test hỏng sau thay đổi sản phẩm.
-- Điều tra flaky test.
-- Cập nhật fixture và dữ liệu.
-- Nâng cấp thư viện hoặc framework.
-- Giảm thời gian chạy.
-- Thay thế test dùng mock quá mức.
-- Xóa test trùng lặp hoặc không còn giá trị.
-- Bổ sung assertion cho rủi ro mới.
-- Cập nhật hướng dẫn và quyền sở hữu.
-- Cải thiện báo cáo và khả năng điều tra.
+- Fixing broken tests after product changes.
+- Investigating flaky tests.
+- Updating fixtures and data.
+- Upgrading libraries or frameworks.
+- Cutting runtime.
+- Replacing over-mocked tests.
+- Deleting redundant or obsolete tests.
+- Adding assertions for new risks.
+- Updating guides and ownership metadata.
+- Improving reporting and diagnosability.
 
-Mỗi hạng mục nên có:
+Each item should state:
 
-- Mô tả vấn đề và tác động.
-- Bộ kiểm thử hoặc khu vực liên quan.
-- Người sở hữu.
-- Mức ưu tiên.
-- Ước lượng công sức.
-- Phụ thuộc.
-- Điều kiện hoàn tất.
-- Bằng chứng sau xử lý.
+- Problem description and impact.
+- Affected suite or area.
+- Assigned owner.
+- Priority level.
+- Effort estimate.
+- Dependencies.
+- Definition of done.
+- Post-fix verification evidence.
 
-### Điều kiện hoàn tất bảo trì
+### Maintenance Definition of Done
 
-Ví dụ, một hạng mục sửa flaky test chỉ nên đóng khi:
+For example, a flaky-test fix ticket should close only when:
 
-- Nguyên nhân đã được xác định hoặc có giải thích kỹ thuật đáng tin cậy.
-- Cách sửa đã được áp dụng.
-- Test chạy ổn định trong điều kiện và số lần đã thống nhất.
-- Không làm giảm assertion hoặc phạm vi quan trọng.
-- Pipeline và báo cáo phản ánh đúng trạng thái.
-- Người sở hữu xác nhận và tài liệu được cập nhật nếu cần.
+- Root cause is identified or credibly explained technically.
+- Fix is implemented.
+- Test runs stably across agreed conditions and run counts.
+- No critical assertions or scope were weakened.
+- Pipelines and reports reflect true status.
+- Owner confirms and documentation updates if needed.
 
-Đối với việc xóa test, cần xác minh rằng rủi ro được bảo vệ ở nơi khác hoặc không còn liên quan. Không nên xóa chỉ vì test thường xuyên thất bại.
+When deleting tests, verify the underlying risk is covered elsewhere or no longer relevant. Never delete solely because a test fails often.
 
-## 14. Theo dõi sức khỏe và chi phí của bộ kiểm thử
+## 14. Monitoring Test Suite Health and Costs
 
-Chỉ số giúp nhận ra ngân sách có đủ hay không và công việc bảo trì đang tạo ra giá trị gì. Nên theo dõi một tập chỉ số nhỏ, có thể hành động.
+Metrics reveal whether budgets suffice and whether maintenance delivers value. Track a small, actionable set of metrics.
 
-### Độ tin cậy
+### Reliability
 
-- Tỷ lệ test thất bại do lỗi test hoặc môi trường.
-- Tỷ lệ flaky và số test đang bị cách ly.
-- Tỷ lệ pipeline chạy thành công mà không cần retry.
-- Thời gian trung bình để phân loại thất bại.
+- Failure rate due to test bugs or environment errors.
+- Flaky rate and quarantined test counts.
+- Pipeline pass rate without retries.
+- Mean time to triage failures.
 
-### Khả năng vận hành
+### Operability
 
-- Thời gian chạy theo tầng.
-- Thời gian chờ runner và mức sử dụng tài nguyên.
-- Số lần pipeline bị gián đoạn.
-- Tỷ lệ test bị bỏ qua hoặc tắt.
-- Tuổi của test đang chờ sửa.
+- Runtime per layer.
+- Runner wait time and resource usage.
+- Pipeline disruption counts.
+- Rate of skipped or disabled tests.
+- Age of tests awaiting repair.
 
-### Chi phí bảo trì
+### Maintenance Cost
 
-- Giờ công dành cho triage và sửa test.
-- Giờ công dành cho dữ liệu và môi trường.
-- Thời gian nâng cấp framework.
-- Chi phí tài nguyên CI và lưu trữ.
-- Tỷ lệ công việc bảo trì phát sinh ngoài kế hoạch.
+- Engineering hours spent triaging and fixing tests.
+- Engineering hours spent on data and environments.
+- Time spent upgrading frameworks.
+- CI compute and storage costs.
+- Share of unplanned maintenance work.
 
-### Giá trị chất lượng
+### Quality Value
 
-- Rủi ro quan trọng được kiểm chứng.
-- Lỗi sản phẩm được phát hiện trước phát hành.
-- Lỗi lọt ra sau phát hành có liên quan đến khoảng trống kiểm thử.
-- Tỷ lệ phát hiện được chuyển thành kiểm thử hồi quy.
-- Thời gian từ khi phát hiện đến khi có bằng chứng đáng tin cậy.
+- Critical risks verified.
+- Product bugs caught pre-release.
+- Post-release escaped defects tied to test gaps.
+- Rate of findings converted into regression tests.
+- Time from detection to reliable evidence.
 
-Không nên dùng số lượng test, tỷ lệ pass hoặc số lỗi phát hiện làm thước đo duy nhất. Các chỉ số có thể bị tối ưu theo cách làm giảm chất lượng thực tế. Hãy xem chúng cùng với phạm vi rủi ro và mức độ tin cậy của assertion.
+Never treat test count, pass rate, or bugs found as standalone targets. Any metric can be gamed at the expense of real quality. Read them alongside risk coverage and assertion confidence.
 
-## 15. Nhận biết ngân sách bảo trì đang thiếu
+## 15. Recognizing Underfunded Maintenance Budgets
 
-Một số dấu hiệu cho thấy năng lực hoặc nguồn lực hiện tại không đủ:
+Signs that current capacity or resources fall short:
 
-- Test thất bại tồn đọng qua nhiều sprint.
-- Flaky test bị retry hoặc cách ly lâu ngày.
-- Nhóm thường xuyên tắt test để giữ pipeline chạy.
-- Người phát triển dành nhiều thời gian điều tra cảnh báo giả.
-- Test chậm đến mức nhóm tránh chạy thường xuyên.
-- Dữ liệu và môi trường thường xuyên phải sửa thủ công.
-- Không có thời gian nâng cấp framework hoặc thư viện hết hỗ trợ.
-- Không ai nhận trách nhiệm khi chủ sở hữu cũ rời nhóm.
-- Các thay đổi tính năng liên tục làm test hỏng nhưng không có thời gian cập nhật.
-- Kiểm thử quan trọng chưa được viết vì nhóm chỉ đủ thời gian xử lý công việc mới.
+- Broken tests pile up across multiple sprints.
+- Flaky tests stay retried or quarantined long-term.
+- Teams routinely disable tests to keep pipelines green.
+- Developers spend heavy time chasing false alerts.
+- Suites grow so slow teams avoid running them regularly.
+- Data and environments frequently need manual patching.
+- No time exists to upgrade unsupported frameworks or libraries.
+- Nobody takes ownership when past owners leave.
+- Feature changes continually break tests without time to update them.
+- Important new tests go unwritten because teams barely keep up with new features.
 
-Khi gặp các dấu hiệu này, cần phân tích nguồn gốc trước khi tăng ngân sách. Có thể vấn đề đến từ thiết kế test quá phụ thuộc giao diện, dữ liệu dùng chung, thiếu môi trường tạm thời hoặc quy trình triage chưa rõ. Một khoản đầu tư cải thiện nền tảng có thể giảm chi phí bảo trì lâu dài.
+When these signs appear, analyze root causes before simply inflating budgets. Issues may stem from brittle UI coupling, shared data, missing ephemeral environments, or unclear triage workflows. Targeted platform investments can lower long-term maintenance costs.
 
-## 16. Xem xét giá trị của từng kiểm thử
+## 16. Reviewing Individual Test Value
 
-Không phải test nào cũng đáng được giữ mãi. Một số test có thể trở nên dư thừa, không còn bảo vệ rủi ro hoặc tốn nhiều chi phí hơn giá trị mà nó cung cấp.
+Not every test deserves permanent upkeep. Some become redundant, stop guarding risks, or cost more than they return.
 
-Khi rà soát, hãy xem:
+During reviews, ask:
 
-- Test bảo vệ yêu cầu hoặc rủi ro nào?
-- Rủi ro đó còn tồn tại không?
-- Có test khác cung cấp bằng chứng tương đương không?
-- Test có assertion đủ mạnh không?
-- Test chạy ở tầng phù hợp không?
-- Chi phí chạy và bảo trì là bao nhiêu?
-- Test có thường xuyên thất bại giả không?
-- Nếu xóa, khoảng trống nào sẽ xuất hiện?
+- What requirement or risk does this test protect?
+- Does that risk still exist?
+- Do other tests supply equivalent evidence?
+- Are assertions strong enough?
+- Does it run at the right layer?
+- What are its execution and maintenance costs?
+- Does it trigger frequent false failures?
+- If deleted, what gap opens?
 
-Có thể quyết định:
+Possible decisions:
 
-- Giữ nguyên.
-- Cải thiện assertion hoặc dữ liệu.
-- Chuyển xuống tầng thấp hơn để chạy nhanh và ổn định hơn.
-- Gộp với test khác nếu cùng mục tiêu và không mất bằng chứng.
-- Thay thế bằng cách kiểm chứng phù hợp hơn.
-- Xóa khi rủi ro không còn hoặc đã được bảo vệ đầy đủ ở nơi khác.
+- Keep as-is.
+- Strengthen assertions or data.
+- Shift down to a lower layer for faster, steadier runs.
+- Merge with another test sharing the same goal without losing evidence.
+- Replace with a better-suited verification method.
+- Delete when risk vanishes or is thoroughly guarded elsewhere.
 
-Quyết định cần được ghi lại cho các test quan trọng. Không nên xóa hàng loạt chỉ để giảm thời gian pipeline mà chưa xem xét phạm vi rủi ro.
+Record decisions for important tests. Avoid mass purges solely to shrink runtimes without assessing risk impact.
 
-## 17. Quy trình chuyển giao quyền sở hữu
+## 17. Ownership Handover Process
 
-Quyền sở hữu có thể thay đổi khi nhóm tái cấu trúc, dịch vụ chuyển nhóm, nhân sự rời tổ chức hoặc framework được chuyển sang nền tảng chung. Chuyển giao cần được thực hiện có chủ đích.
+Ownership shifts during team reorganizations, service transfers, staff departures, or migrations onto shared platforms. Handovers must be deliberate.
 
-Một quy trình phù hợp:
+A sound workflow:
 
-1. Xác định bộ kiểm thử và tài nguyên liên quan.
-2. Ghi nhận mục tiêu, phạm vi và rủi ro được bảo vệ.
-3. Liệt kê cách chạy, môi trường, dữ liệu, phụ thuộc và pipeline.
-4. Ghi nhận flaky test, lỗi đang mở và nợ bảo trì.
-5. Chỉ định chủ sở hữu mới và người thay thế.
-6. Tổ chức buổi bàn giao với ví dụ chạy và xử lý thất bại.
-7. Cập nhật CODEOWNERS, tài liệu và quyền truy cập.
-8. Xác nhận nhóm mới có thể chạy và điều tra kiểm thử.
-9. Cập nhật ngân sách và backlog theo trách nhiệm mới.
+1. Identify the test suite and associated resources.
+2. Document objectives, scope, and protected risks.
+3. List run commands, environments, data, dependencies, and pipelines.
+4. Record flaky tests, open bugs, and maintenance debt.
+5. Designate new primary owner and backup.
+6. Hold handover walkthroughs demonstrating runs and failure handling.
+7. Update `CODEOWNERS`, documentation, and access permissions.
+8. Confirm the new team can execute and investigate tests.
+9. Update budgets and backlogs for the new accountability.
 
-Không nên chỉ đổi tên nhóm trong một tệp rồi xem như đã chuyển giao. Chủ sở hữu mới cần hiểu mục tiêu và có đủ quyền, kiến thức cùng năng lực để duy trì.
+Never merely swap a team name in a file and call handover complete. New owners need context on objectives plus the permissions, knowledge, and capacity to sustain them.
 
-## 18. Ví dụ: xác định chủ sở hữu và ngân sách cho bộ kiểm thử thanh toán
+## 18. Example: Defining Ownership and Budgets for a Payment Test Suite
 
-Giả sử sản phẩm có dịch vụ thanh toán với các kiểm thử đơn vị, hợp đồng, tích hợp và E2E. Bộ kiểm thử chạy trên CI và dùng sandbox của nhà cung cấp.
+Suppose a product has a payment service with unit, contract, integration, and E2E tests. Suites run in CI and hit a provider sandbox.
 
-### Phân công sở hữu
+### Ownership Allocation
 
-| Phạm vi | Chủ sở hữu | Trách nhiệm |
+| Scope | Owner | Responsibility |
 |---|---|---|
-| Test đơn vị dịch vụ thanh toán | Nhóm thanh toán | Quy tắc số tiền, trạng thái và idempotency |
-| Test hợp đồng API | Nhóm thanh toán cùng consumer | Schema, mã lỗi và tương thích |
-| Test webhook tích hợp | Nhóm thanh toán | Thông điệp lặp, trễ và sai thứ tự |
-| E2E thanh toán | Chủ sở hữu luồng mua hàng | Hành trình người dùng và trạng thái đơn |
-| Sandbox và secret | Nhóm nền tảng hoặc tích hợp | Cấu hình, tài khoản và quyền |
-| Runner và báo cáo CI | Nhóm nền tảng kiểm thử | Hạ tầng, pipeline và lưu artifact |
-| Quyết định rủi ro phát hành | Chủ sản phẩm | Chấp nhận rủi ro còn lại |
+| Payment service unit tests | Payments team | Amount rules, state transitions, and idempotency |
+| API contract tests | Payments team with consumers | Schemas, error codes, and compatibility |
+| Webhook integration tests | Payments team | Duplicate, delayed, and out-of-order messages |
+| Payment E2E | Purchase-flow owner | User journeys and order state |
+| Sandbox and secrets | Platform or integration team | Configurations, accounts, and permissions |
+| CI runners and reporting | Test platform team | Infrastructure, pipelines, and artifact storage |
+| Release risk decisions | Product Owner | Accepting residual risk |
 
-### Ngân sách bảo trì mẫu theo sprint
+### Sample Maintenance Budget per Sprint
 
-| Công việc | Giờ |
+| Task | Hours |
 |---|---:|
-| Triage và điều tra thất bại | 4 |
-| Cập nhật test theo thay đổi API | 3 |
-| Duy trì dữ liệu và sandbox | 2 |
-| Xử lý flaky test | 3 |
-| Nâng cấp thư viện và runner | 2 |
-| Rà soát phạm vi và assertion | 2 |
-| Dự phòng thay đổi nhà cung cấp | 2 |
-| Tổng | 18 |
+| Triage and failure investigation | 4 |
+| Updating tests for API changes | 3 |
+| Maintaining data and sandbox | 2 |
+| Handling flaky tests | 3 |
+| Upgrading libraries and runners | 2 |
+| Reviewing scope and assertions | 2 |
+| Buffer for provider changes | 2 |
+| Total | 18 |
 
-Nhóm có thể xem lại ngân sách sau vài sprint. Nếu phần lớn thời gian dùng để sửa dữ liệu sandbox hoặc xử lý flaky test, cần cải thiện cách cô lập dữ liệu và mô phỏng phụ thuộc. Nếu phần lớn thời gian đến từ thay đổi hợp đồng, cần tăng phối hợp provider-consumer và tự động hóa kiểm tra tương thích.
+The team can review the budget after several sprints. If most hours go to fixing sandbox data or flaky tests, strengthen data isolation and dependency simulation. If most hours stem from contract churn, tighten provider-consumer coordination and automate compatibility checks.
 
-Ví dụ này cho thấy ngân sách không chỉ là số giờ dành cho việc sửa test. Nó cần bao phủ các yếu tố làm cho kiểm thử có thể chạy và cung cấp bằng chứng đáng tin cậy.
+This example illustrates that budgets extend beyond fixing broken test lines—covering everything enabling suites to run and deliver trustworthy evidence.
 
-## 19. Mẫu sổ đăng ký quyền sở hữu bộ kiểm thử
+## 19. Test Suite Ownership Registry Template
 
-Có thể duy trì một bản ghi cho mỗi bộ kiểm thử hoặc nhóm kiểm thử:
+Maintain a record per suite or test group:
 
 ~~~text
-TÊN BỘ KIỂM THỬ:
-SẢN PHẨM / THÀNH PHẦN:
-MỤC TIÊU VÀ RỦI RO ĐƯỢC BẢO VỆ:
-TẦNG KIỂM THỬ:
-PHẠM VI VÀ GIỚI HẠN:
+TEST SUITE NAME:
+PRODUCT / COMPONENT:
+OBJECTIVES AND PROTECTED RISKS:
+TEST LAYER:
+SCOPE AND LIMITATIONS:
 
-CHỦ SỞ HỮU CHÍNH:
-NHÓM THỰC HIỆN:
-NHÓM HỖ TRỢ:
-NGƯỜI THAY THẾ:
-ĐẦU MỐI QUYẾT ĐỊNH:
+PRIMARY OWNER:
+EXECUTING TEAM:
+SUPPORTING TEAM:
+BACKUP OWNER:
+DECISION ESCALATION POINT:
 
-MÃ NGUỒN / VỊ TRÍ:
-CÁCH CHẠY:
+SOURCE CODE / LOCATION:
+HOW TO RUN:
 PIPELINE:
-MÔI TRƯỜNG:
-DỮ LIỆU:
-PHỤ THUỘC:
-TÀI LIỆU:
+ENVIRONMENT:
+DATA:
+DEPENDENCIES:
+DOCUMENTATION:
 
-TÌNH TRẠNG:
-- Thời gian chạy:
-- Tỷ lệ flaky:
-- Test đang tắt hoặc cách ly:
-- Lỗi bảo trì đang mở:
-- Nợ kỹ thuật:
+STATUS:
+- Runtime:
+- Flaky rate:
+- Disabled or quarantined tests:
+- Open maintenance bugs:
+- Technical debt:
 
-NGÂN SÁCH:
-- Triage và sửa:
-- Dữ liệu và môi trường:
-- Hạ tầng và công cụ:
-- Nâng cấp và cải tiến:
-- Dự phòng:
+BUDGET:
+- Triage and fixes:
+- Data and environments:
+- Infrastructure and tools:
+- Upgrades and improvements:
+- Contingency buffer:
 
-NGÀY RÀ SOÁT GẦN NHẤT:
-NGÀY RÀ SOÁT TIẾP THEO:
-RỦI RO CÒN LẠI:
-HÀNH ĐỘNG TIẾP THEO:
+LAST REVIEW DATE:
+NEXT REVIEW DATE:
+RESIDUAL RISKS:
+NEXT ACTIONS:
 ~~~
 
-Với bộ kiểm thử nhỏ, có thể lưu các trường này trong README hoặc metadata của kho mã. Với hệ thống lớn, nên quản lý trong danh mục dịch vụ hoặc công cụ quản trị kiểm thử hiện có.
+For small suites, store these fields in a `README` or repository metadata. For large systems, manage them in service catalogs or existing test governance tools.
 
-## 20. Mẫu lập ngân sách bảo trì theo chu kỳ
+## 20. Periodic Maintenance Budgeting Template
 
 ~~~text
-CHU KỲ / SPRINT:
-BỘ KIỂM THỬ:
-CHỦ SỞ HỮU:
-NĂNG LỰC DỰ KIẾN:
+CYCLE / SPRINT:
+TEST SUITE:
+OWNER:
+PLANNED CAPACITY:
 
-CÔNG VIỆC:
-1. Triage và phân loại thất bại:
-   Ước lượng giờ:
-   Người phụ trách:
+WORK ITEMS:
+1. Triage and classify failures:
+   Estimated hours:
+   Assignee:
 
-2. Sửa test và assertion:
-   Ước lượng giờ:
-   Người phụ trách:
+2. Fix tests and assertions:
+   Estimated hours:
+   Assignee:
 
-3. Dữ liệu và môi trường:
-   Ước lượng giờ:
-   Người phụ trách:
+3. Data and environments:
+   Estimated hours:
+   Assignee:
 
-4. Flaky test:
-   Ước lượng giờ:
-   Người phụ trách:
+4. Flaky tests:
+   Estimated hours:
+   Assignee:
 
-5. Framework và phụ thuộc:
-   Ước lượng giờ:
-   Người phụ trách:
+5. Frameworks and dependencies:
+   Estimated hours:
+   Assignee:
 
-6. Hiệu năng và thời gian chạy:
-   Ước lượng giờ:
-   Người phụ trách:
+6. Performance and runtime:
+   Estimated hours:
+   Assignee:
 
-7. Rà soát phạm vi và tài liệu:
-   Ước lượng giờ:
-   Người phụ trách:
+7. Scope and documentation review:
+   Estimated hours:
+   Assignee:
 
-8. Dự phòng:
-   Ước lượng giờ:
-   Điều kiện sử dụng:
+8. Contingency buffer:
+   Estimated hours:
+   Trigger conditions:
 
-TỔNG GIỜ:
-CHI PHÍ HẠ TẦNG / CÔNG CỤ:
-GIẢ ĐỊNH:
-RỦI RO VƯỢT NGÂN SÁCH:
-KẾT QUẢ THỰC TẾ:
-ĐIỀU CHỈNH CHO CHU KỲ SAU:
+TOTAL HOURS:
+INFRASTRUCTURE / TOOLING COST:
+ASSUMPTIONS:
+BUDGET OVERRUN RISKS:
+ACTUAL OUTCOME:
+NEXT-CYCLE ADJUSTMENTS:
 ~~~
 
-Nên so sánh ngân sách dự kiến với thực tế qua nhiều chu kỳ. Một sprint có sự cố lớn không nhất thiết đại diện cho mức bảo trì thông thường, nhưng các biến động lặp lại là tín hiệu cần điều chỉnh cách thiết kế, sở hữu hoặc cấp nguồn lực.
+Compare planned versus actual budgets across multiple cycles. One incident-heavy sprint does not represent normal maintenance, yet recurring variances signal needed adjustments in design, ownership, or resourcing.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Pitfalls
 
-- **Không chỉ định chủ sở hữu:** mọi người cùng nghĩ người khác sẽ xử lý test thất bại.
-- **Giao toàn bộ trách nhiệm cho QA:** nhóm sở hữu mã và nghiệp vụ không tham gia duy trì bằng chứng.
-- **Chỉ định tên cá nhân mà không có nhóm thay thế:** trách nhiệm biến mất khi người đó nghỉ hoặc chuyển nhóm.
-- **Chỉ tính thời gian viết test:** bỏ qua triage, dữ liệu, môi trường, nâng cấp và flaky test.
-- **Coi bảo trì là việc làm khi rảnh:** công việc liên tục bị dời và nợ kỹ thuật tăng.
-- **Dùng một tỷ lệ ngân sách cứng cho mọi nhóm:** không phản ánh độ phức tạp và rủi ro.
-- **Đo ngân sách bằng số lượng test:** số lượng không thể hiện chi phí hoặc giá trị.
-- **Tắt test thất bại để giữ pipeline xanh:** làm mất bằng chứng và che khuất lỗi.
-- **Retry cho đến khi đạt:** tạo cảm giác ổn định giả và tiêu tốn tài nguyên.
-- **Không tính chi phí CI và lưu trữ:** bộ test có thể tăng chi phí hạ tầng ngoài dự kiến.
-- **Không rà soát test lỗi thời:** giữ lại kiểm thử không còn bảo vệ rủi ro.
-- **Chuyển quyền sở hữu mà không bàn giao:** nhóm mới không biết cách chạy hoặc xử lý lỗi.
-- **Tăng ngân sách mà không xử lý nguyên nhân:** cùng một công việc lặp lại tiếp tục tiêu tốn năng lực.
+- **Failing to assign owners:** everyone assumes someone else will handle failing tests.
+- **Dumping all responsibility onto QA:** code and business owners disengage from sustaining evidence.
+- **Naming individuals without team backups:** accountability vanishes when someone leaves or switches teams.
+- **Budgeting only authoring hours:** omitting triage, data, environments, upgrades, and flaky tests.
+- **Treating maintenance as spare-time work:** tasks keep getting deferred while technical debt mounts.
+- **Applying one rigid budget ratio to every team:** ignores complexity and risk differences.
+- **Sizing budgets by test count:** count reflects neither cost nor value.
+- **Disabling failing tests to keep pipelines green:** destroys evidence and masks bugs.
+- **Retrying until pass:** creates false stability and burns resources.
+- **Omitting CI and storage costs:** suites can inflate infrastructure spend unexpectedly.
+- **Never pruning obsolete tests:** keeping checks that no longer guard risks.
+- **Transferring ownership without handover:** new teams lack knowledge to run or troubleshoot failures.
+- **Raising budgets without curing root causes:** identical recurring chores continue draining capacity.
 
-## Kết luận
+## Conclusion
 
-Mỗi bộ kiểm thử cần có chủ sở hữu rõ ràng, phạm vi trách nhiệm cụ thể và nguồn lực bảo trì phù hợp. Chủ sở hữu bảo đảm kiểm thử còn đúng mục tiêu, chạy đáng tin cậy, có dữ liệu và môi trường phù hợp, đồng thời được cập nhật khi sản phẩm thay đổi. Ngân sách cần bao gồm công sức con người, hạ tầng, công cụ, dữ liệu, xử lý flaky test, nâng cấp và dự phòng.
+Every test suite requires clear ownership, defined responsibilities, and fitting maintenance resources. Owners ensure checks stay aligned with objectives, run reliably, maintain proper data and environments, and update alongside product evolution. Budgets must account for human effort, infrastructure, tools, data, flaky test remediation, upgrades, and contingency buffers.
 
-Khi phân công theo thành phần và tầng kiểm thử, dùng ma trận trách nhiệm, ghi nhận chi phí thực tế và theo dõi sức khỏe bộ kiểm thử, nhóm có thể dự báo nhu cầu bảo trì và phát hiện sớm tình trạng thiếu nguồn lực. Quyền sở hữu và ngân sách cần được xem xét định kỳ, đặc biệt khi kiến trúc, quy mô bộ kiểm thử hoặc cơ cấu nhóm thay đổi.
+By assigning ownership per component and layer, adopting responsibility matrices, logging real costs, and monitoring suite health, teams can forecast maintenance demand and catch underfunding early. Revisit ownership and budgets regularly—especially when architecture, suite scale, or team structures change.

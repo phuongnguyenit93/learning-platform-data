@@ -1,241 +1,241 @@
-# Vòng đời khóa, luân chuyển, thu hồi và giới hạn của mã hóa đường truyền
+# Key Lifecycle, Rotation, Revocation, and Limits of In-Transit Encryption
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học kết nối cách máy tính lưu trữ, xử lý và truyền dữ liệu với những yêu cầu về độ tin cậy và an toàn của hệ thống. Mật mã giúp bảo vệ dữ liệu khi lưu trữ và khi truyền qua mạng, nhưng hiệu quả của thuật toán phụ thuộc vào cách hệ thống tạo, phân phối, sử dụng, luân chuyển và thu hồi khóa. Một thuật toán mạnh vẫn có thể bị vô hiệu hóa nếu khóa bị lộ, được cấp quyền quá rộng, lưu trữ không an toàn hoặc tiếp tục được dùng sau khi đã bị xâm phạm.
+In **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, learners connect how computers store, process, and transmit data with system reliability and security requirements. Cryptography helps protect data at rest and in transit, yet an algorithm's effectiveness depends on how the system generates, distributes, uses, rotates, and revokes keys. Even a strong algorithm can be rendered ineffective if keys leak, are overly broad in permissions, are stored insecurely, or remain in use after compromise.
 
-Bài học trình bày vòng đời của khóa mật mã, cách tổ chức việc luân chuyển và thu hồi, cách quản lý chứng thư số trong các kênh TLS, cùng những giới hạn cần hiểu khi nói rằng dữ liệu đã được mã hóa trên đường truyền.
+This lesson covers the cryptographic key lifecycle, how to organize key rotation and revocation, how to manage digital certificates in TLS channels, and the limitations to recognize when stating that data is encrypted in transit.
 
-## 1. Khóa mật mã là tài sản cần quản lý
+## 1. Cryptographic Keys Are Assets That Must Be Managed
 
-Thuật toán mật mã quy định phép biến đổi; khóa cung cấp bí mật hoặc quyền kiểm soát cần thiết để thực hiện phép biến đổi đó. Với mã hóa đối xứng, cùng một khóa bí mật được dùng để mã hóa và giải mã. Với mật mã khóa công khai, một cặp khóa gồm khóa riêng và khóa công khai được dùng theo các vai trò liên quan: khóa riêng phải được bảo vệ, còn khóa công khai có thể được phân phối nhưng cần được gắn với đúng chủ thể.
+Cryptographic algorithms specify the transformation; keys supply the secret or control needed to perform that transformation. With symmetric encryption, the same secret key encrypts and decrypts. With public-key cryptography, a key pair of private and public keys serves complementary roles: the private key must be protected, while the public key can be distributed yet must be bound to the rightful entity.
 
-Khóa thường được dùng cho những mục đích khác nhau:
+Keys are typically used for distinct purposes:
 
-- **Mã hóa và giải mã:** bảo vệ tính bí mật của dữ liệu.
-- **Tạo và kiểm tra chữ ký số:** hỗ trợ xác thực nguồn gốc và phát hiện thay đổi.
-- **Trao đổi hoặc thiết lập bí mật phiên:** giúp hai bên tạo khóa dùng cho một phiên giao tiếp.
-- **Xác thực:** chứng minh một dịch vụ hoặc người dùng nắm giữ khóa tương ứng với danh tính đã được xác nhận.
-- **Bảo vệ khóa khác:** một khóa có thể dùng để mã hóa hoặc bọc (wrap) khóa dữ liệu khác.
+- **Encryption and decryption:** protecting data confidentiality.
+- **Digital signing and verification:** supporting origin authentication and tamper detection.
+- **Session secret exchange or establishment:** enabling two parties to establish keys for a communication session.
+- **Authentication:** proving a service or user holds the key corresponding to a verified identity.
+- **Protecting other keys:** one key can encrypt or wrap another data key.
 
-Không nên dùng một khóa tùy tiện cho nhiều mục đích. Khóa mã hóa dữ liệu, khóa ký và khóa xác thực có yêu cầu sử dụng, quyền truy cập và cách xử lý khi bị lộ khác nhau. Tách khóa theo mục đích giúp giới hạn ảnh hưởng khi một khóa gặp sự cố và làm cho chính sách quản lý dễ kiểm tra hơn.
+Never reuse a single key arbitrarily across multiple purposes. Data encryption keys, signing keys, and authentication keys have different usage constraints, access controls, and compromise response procedures. Separating keys by purpose limits blast radius when one key is compromised and makes management policies easier to audit.
 
-### 1.1. Khóa, dữ liệu và danh tính
+### 1.1. Keys, Data, and Identities
 
-Một hệ thống cần biết không chỉ giá trị khóa mà còn cả ngữ cảnh của khóa:
+A system must track not only key values but also key context:
 
-- Khóa thuộc về dịch vụ, người dùng, thiết bị hay môi trường nào?
-- Khóa dùng cho mã hóa, ký, xác thực hay bảo vệ khóa khác?
-- Phiên bản nào đang hoạt động và phiên bản nào chỉ còn dùng để giải mã hoặc xác minh?
-- Ai hoặc thành phần nào được phép sử dụng khóa?
-- Khóa được tạo ở đâu, lưu ở đâu và có thể được sao lưu theo cách nào?
-- Khi nào khóa hết hạn, bị thu hồi hoặc được phép hủy?
+- Which service, user, device, or environment owns the key?
+- Is the key used for encryption, signing, authentication, or wrapping other keys?
+- Which version is active for writing/signing, and which older versions remain valid only for decryption or verification?
+- Who or what component is permitted to use the key?
+- Where was the key created, where is it stored, and how may it be backed up?
+- When does the key expire, get revoked, or become eligible for destruction?
 
-Thông tin định danh và trạng thái có thể được lưu trong metadata của hệ thống quản lý khóa. Mã định danh khóa (key ID) thường được lưu cùng bản mã hoặc chữ ký để hệ thống chọn đúng phiên bản khi giải mã hoặc xác minh. Key ID không phải bí mật; nó là thông tin tham chiếu để tra cứu khóa phù hợp.
+Identity and state information can be stored as metadata in a key management system. A key identifier (`key ID`) is typically stored alongside ciphertext or signatures so the system picks the right version during decryption or verification. A key ID is not secret; it is a reference for looking up the right key.
 
-## 2. Các giai đoạn trong vòng đời khóa
+## 2. Stages of the Key Lifecycle
 
-Vòng đời khóa bắt đầu từ lúc tạo và chỉ kết thúc khi khóa được hủy an toàn hoặc được giữ lại theo chính sách lưu trữ. Các giai đoạn thường gặp gồm:
+A key's lifecycle begins at creation and ends only when the key is securely destroyed or retained under retention policies. Common stages include:
 
-1. **Tạo khóa:** sinh khóa bằng bộ sinh số ngẫu nhiên mật mã phù hợp với thuật toán và độ dài cần dùng.
-2. **Đăng ký và gắn danh tính:** ghi nhận mục đích, chủ sở hữu, phiên bản, thời điểm tạo và trạng thái.
-3. **Phân phối hoặc cấp quyền sử dụng:** đưa khóa tới thành phần cần dùng qua kênh được bảo vệ hoặc cho phép thành phần gọi dịch vụ mật mã từ xa.
-4. **Lưu trữ:** bảo vệ khóa khỏi đọc trái phép, sao chép không kiểm soát và sửa đổi.
-5. **Sử dụng:** giới hạn thao tác và chủ thể có thể yêu cầu mã hóa, giải mã, ký hoặc xác minh.
-6. **Luân chuyển:** thay khóa đang hoạt động bằng một phiên bản mới theo lịch hoặc khi có sự kiện.
-7. **Thu hồi hoặc ngừng sử dụng:** ngăn khóa tiếp tục được dùng cho mục đích không còn được phép.
-8. **Lưu giữ hoặc hủy:** giữ khóa cũ khi cần đọc dữ liệu lịch sử, hoặc hủy vật liệu khóa khi không còn nhu cầu và đã đáp ứng chính sách lưu trữ.
+1. **Key generation:** generating keys using a cryptographic RNG suitable for the target algorithm and key length.
+2. **Registration and identity binding:** recording purpose, owner, version, creation timestamp, and status.
+3. **Distribution or access provisioning:** delivering keys to authorized components over protected channels or allowing components to invoke remote cryptographic services.
+4. **Storage:** protecting keys from unauthorized reading, uncontrolled copying, and modification.
+5. **Usage:** restricting operations and principals permitted to request encryption, decryption, signing, or verification.
+6. **Rotation:** replacing the active key with a new version on schedule or upon an event.
+7. **Revocation or deactivation:** preventing a key from continuing to be used for disallowed purposes.
+8. **Archival or destruction:** retaining old keys if historical data must remain readable, or destroying key material once no longer needed and retention policies are satisfied.
 
-Không phải mọi loại khóa đều đi qua các giai đoạn giống nhau. Khóa ký, khóa mã hóa dữ liệu, khóa phiên TLS và khóa gốc của một hệ thống có thời gian sống, cách phân phối và yêu cầu lưu trữ khác nhau. Chính sách cần xác định rõ từng loại thay vì áp dụng một lịch duy nhất cho tất cả.
+Not every key type follows identical stages. Signing keys, data encryption keys, TLS session keys, and system root keys have different lifetimes, distribution paths, and storage rules. Policies must govern each type explicitly rather than applying one uniform schedule to all.
 
-### 2.1. Tạo khóa an toàn
+### 2.1. Secure Key Generation
 
-Khóa phải được sinh từ nguồn ngẫu nhiên phù hợp với mục đích mật mã. Bộ sinh số giả ngẫu nhiên thông thường dùng cho mô phỏng, trò chơi hoặc tác vụ thống kê không mặc nhiên phù hợp để sinh khóa. Nếu đầu ra có thể dự đoán, kẻ tấn công có thể thử một tập giá trị nhỏ hơn nhiều so với không gian khóa dự kiến.
+Keys must be generated from randomness sources suited for cryptographic use. Ordinary pseudo-random generators used for simulations, games, or statistics are not inherently suitable for key generation. If outputs are predictable, an attacker can search a vastly smaller set of candidates than the intended key space.
 
-Không tự tạo khóa bằng cách ghép tên dịch vụ, ngày tháng, mã người dùng hoặc chuỗi dễ đoán. Cũng không nên tự thiết kế thuật toán sinh khóa. Hãy dùng thư viện mật mã và dịch vụ quản lý khóa được duy trì, có cấu hình phù hợp với tiêu chuẩn của hệ thống.
+Never construct keys by combining service names, dates, user IDs, or predictable strings. Nor should you design your own key-generation algorithm. Use maintained cryptographic libraries and key management services configured according to system standards.
 
-Sau khi tạo, khóa cần được gắn với mục đích và thuật toán dự kiến. Một khóa được tạo cho chữ ký không nên được tái sử dụng cho mã hóa dữ liệu chỉ vì cả hai đều sử dụng khóa có cùng độ dài.
+Once created, a key should be bound to its intended purpose and algorithm. A key generated for signatures must not be reused for data encryption merely because both algorithms take keys of the same length.
 
-### 2.2. Phân phối và cấp quyền
+### 2.2. Distribution and Access Control
 
-Phân phối khóa là một trong những điểm rủi ro lớn nhất. Nếu khóa bí mật được gửi qua kênh không bảo vệ, người quan sát có thể lấy được khóa và đọc dữ liệu. Nếu khóa riêng được đưa vào mã nguồn, ảnh container hoặc tệp cấu hình có quyền truy cập rộng, nhiều thành phần không cần thiết có thể sao chép nó.
+Key distribution is one of the highest-risk points. If a secret key travels over an unencrypted channel, an observer can capture it and read protected data. If a private key is embedded in source code, container images, or broadly readable config files, unintended components can copy it.
 
-Các cách giảm rủi ro gồm:
+Ways to reduce risk include:
 
-- Dùng kênh quản trị đã xác thực và mã hóa khi cấp khóa.
-- Dùng dịch vụ quản lý khóa (KMS) hoặc phần cứng bảo mật (HSM) để kiểm soát thao tác với khóa.
-- Cấp quyền tối thiểu cho từng dịch vụ hoặc workload.
-- Ưu tiên danh tính workload và quyền truy cập ngắn hạn thay cho một bí mật tĩnh dùng chung.
-- Tránh ghi khóa vào log, thông báo lỗi, ảnh container, kho mã nguồn hoặc hệ thống phân tích.
-- Ghi lại ai hoặc thành phần nào đã yêu cầu sử dụng khóa, theo chính sách kiểm toán phù hợp.
+- Use authenticated and encrypted administrative channels when provisioning keys.
+- Use a Key Management Service (KMS) or Hardware Security Module (HSM) to mediate key operations.
+- Grant least-privilege access per service or workload.
+- Prefer workload identities and short-lived credentials over a shared static secret.
+- Avoid writing keys into logs, error messages, container images, code repositories, or analytics systems.
+- Audit who or which component requested key usage according to policy.
 
-Một ứng dụng không nhất thiết phải đọc được toàn bộ giá trị khóa. Ví dụ, ứng dụng có thể gửi yêu cầu mã hóa tới KMS; dịch vụ thực hiện thao tác bên trong vùng bảo vệ và trả về bản mã. Cách này giảm số nơi phải giữ khóa ở dạng có thể đọc được.
+An application does not always need to read raw key bytes directly. For instance, an application can send encryption requests to a KMS; the service executes the operation inside its protected boundary and returns ciphertext. This reduces the number of places holding readable key material.
 
-### 2.3. Lưu trữ và bảo vệ
+### 2.3. Storage and Protection
 
-Khóa riêng và khóa đối xứng cần được bảo vệ khỏi truy cập trái phép. Mức bảo vệ phụ thuộc vào mức độ nhạy cảm của dữ liệu, mô hình đe dọa và hậu quả nếu khóa bị lộ.
+Private keys and symmetric keys must be protected from unauthorized access. Required protection levels depend on data sensitivity, threat model, and compromise impact.
 
-HSM là thiết bị hoặc môi trường phần cứng được thiết kế để bảo vệ vật liệu khóa và thực hiện thao tác mật mã trong ranh giới kiểm soát. KMS cung cấp giao diện quản lý khóa, quyền truy cập, phiên bản và nhật ký sử dụng; một KMS có thể dựa vào HSM để bảo vệ khóa gốc. HSM hoặc KMS không tự động làm cho toàn bộ hệ thống an toàn: danh tính gọi API, chính sách quyền, cấu hình mạng, quy trình vận hành và khả năng phục hồi vẫn phải được quản lý.
+An HSM is a hardware device or environment designed to safeguard key material and execute cryptographic operations inside a controlled boundary. A KMS provides APIs for key management, access policies, versioning, and usage logs; a KMS may rely on HSMs to protect root keys. Neither HSMs nor KMSs automatically secure an entire system: caller identities, permission policies, network configuration, operational procedures, and recovery workflows must still be managed.
 
-Sao lưu khóa cũng cần được kiểm soát. Nếu mất khóa giải mã, dữ liệu đã mã hóa có thể trở nên không thể khôi phục. Nếu bản sao lưu khóa bị lộ, kẻ tấn công có thể giải mã dữ liệu được bảo vệ bằng khóa đó. Bản sao lưu nên được mã hóa, giới hạn quyền truy cập, kiểm tra khả năng phục hồi và lưu tách biệt theo chính sách. Không phải mọi khóa đều nên sao lưu: khóa phiên ngắn hạn thường được tạo lại, trong khi khóa giải mã dữ liệu lưu trữ lâu dài có thể cần chiến lược phục hồi rõ ràng.
+Key backups also require strict controls. Losing a decryption key can render encrypted data permanently unrecoverable. Leaking a key backup lets attackers decrypt data protected by that key. Backups should be encrypted, access-restricted, tested for recoverability, and stored separately per policy. Not all keys should be backed up: ephemeral session keys are regenerated as needed, whereas keys protecting long-term archived data require explicit recovery strategies.
 
-## 3. Phân cấp khóa và mã hóa phong bì
+## 3. Key Hierarchies and Envelope Encryption
 
-Một hệ thống lưu trữ lượng dữ liệu lớn thường không dùng một khóa gốc trực tiếp để mã hóa mọi bản ghi. Thay vào đó, nó dùng phân cấp khóa.
+Systems storing large volumes of data rarely use a single root key directly to encrypt every record. Instead, they use a key hierarchy.
 
-Một mô hình phổ biến là **mã hóa phong bì (envelope encryption)**:
+A common pattern is **envelope encryption**:
 
-- Sinh một khóa dữ liệu (Data Encryption Key, DEK) để mã hóa dữ liệu.
-- Dùng khóa mã hóa khóa (Key Encryption Key, KEK) trong KMS/HSM để bọc hoặc mã hóa DEK.
-- Lưu bản mã dữ liệu cùng DEK đã được bọc và metadata cần thiết.
-- Khi đọc, yêu cầu KMS mở DEK bằng KEK được phép, sau đó dùng DEK để giải mã dữ liệu.
+- Generate a Data Encryption Key (DEK) to encrypt the data.
+- Use a Key Encryption Key (KEK) inside a KMS/HSM to wrap or encrypt the DEK.
+- Store the encrypted data alongside the wrapped DEK and required metadata.
+- On read, ask the KMS to unwrap the DEK using the authorized KEK, then use the DEK to decrypt the data.
 
 ~~~text
-Dữ liệu gốc
+Original data
     |
-    | mã hóa bằng DEK
+    | encrypted with DEK
     v
-Bản mã dữ liệu  ----------------------+
+Encrypted data  ----------------------+
                                       |
-DEK -- bọc bằng KEK trong KMS/HSM --> DEK đã bọc
+DEK -- wrapped by KEK in KMS/HSM ---> Wrapped DEK
                                       |
                                       v
-                           Lưu bản mã + DEK đã bọc
+                           Store ciphertext + wrapped DEK
 ~~~
 
-Cách này giảm số lượng thao tác mã hóa dữ liệu lớn mà KEK phải thực hiện. KEK có thể được quản lý tập trung, trong khi mỗi đối tượng hoặc nhóm dữ liệu có DEK riêng. Nếu cần luân chuyển KEK, hệ thống có thể mở DEK đã bọc bằng KEK cũ rồi bọc lại bằng KEK mới. Khi đó, không nhất thiết phải giải mã và mã hóa lại toàn bộ dữ liệu gốc.
+This reduces the volume of bulk data operations the KEK must perform. KEKs can be managed centrally while individual objects or groups receive distinct DEKs. When rotating a KEK, the system can unwrap DEKs with the old KEK and re-wrap them with the new KEK. Thus, re-encrypting all underlying bulk data is not necessarily required.
 
-Cần phân biệt **luân chuyển KEK** với **luân chuyển DEK**. Đổi KEK có thể chỉ cần bọc lại các DEK; đổi DEK thường đòi hỏi giải mã dữ liệu bằng DEK cũ và mã hóa lại bằng DEK mới, trừ khi kiến trúc có cơ chế chuyển đổi khác. Metadata cần ghi rõ phiên bản KEK và DEK để dữ liệu cũ vẫn có thể được giải mã trong thời gian lưu giữ.
+Distinguish **KEK rotation** from **DEK rotation**. Rotating a KEK may only require re-wrapping DEKs; rotating a DEK generally requires decrypting data with the old DEK and re-encrypting with the new DEK unless the architecture supports another migration path. Metadata must explicitly record KEK and DEK versions so older data remains decryptable throughout its retention period.
 
-## 4. Luân chuyển khóa (key rotation)
+## 4. Key Rotation
 
-**Luân chuyển khóa** là thay khóa đang được dùng bằng một khóa mới theo quy trình có kiểm soát. Mục tiêu là giới hạn thời gian sử dụng của mỗi khóa, giảm lượng dữ liệu hoặc số phiên giao tiếp phụ thuộc vào một khóa và giúp ứng phó khi có dấu hiệu rủi ro.
+**Key rotation** is replacing an active key with a new key through a controlled procedure. The goal is to bound each key's active lifetime, limit how much data or how many sessions depend on one key, and support incident response when risk signals emerge.
 
-Có hai nhóm lý do chính để luân chuyển:
+Two main categories of rotation triggers exist:
 
-- **Theo lịch hoặc chính sách:** khóa đã đến tuổi tối đa, chứng thư sắp hết hạn, yêu cầu tuân thủ hoặc lịch vận hành quy định.
-- **Theo sự kiện:** nghi ngờ khóa bị lộ, nhân sự hoặc workload thay đổi quyền, phát hiện cấu hình yếu, thiết bị lưu khóa bị xâm nhập hoặc nhà cung cấp yêu cầu thay khóa.
+- **Scheduled or policy-driven:** the key reaches maximum age, a certificate nears expiration, compliance rules require it, or operational schedules dictate rotation.
+- **Event-driven:** suspected key compromise, personnel or workload permission changes, discovery of weak configuration, host compromise, or vendor-mandated replacement.
 
-Luân chuyển định kỳ không thể thay thế ứng phó sự cố. Nếu khóa bị xâm phạm, cần thu hồi hoặc vô hiệu hóa theo mức độ rủi ro ngay khi có thể, thay vì chờ tới kỳ luân chuyển tiếp theo.
+Scheduled rotation is no substitute for incident response. If a key is compromised, revoke or disable it per risk severity as soon as possible rather than waiting for the next scheduled rotation window.
 
-### 4.1. Quy trình luân chuyển an toàn
+### 4.1. Safe Rotation Procedure
 
-Một quy trình điển hình có thể gồm:
+A typical procedure includes:
 
-1. **Tạo phiên bản mới:** sinh khóa mới trong KMS/HSM hoặc môi trường tạo khóa được kiểm soát.
-2. **Đăng ký metadata:** cấp key ID, mục đích, thuật toán, thời điểm kích hoạt và trạng thái.
-3. **Phân phối hoặc cấp quyền:** bảo đảm các thành phần cần dùng có thể truy cập phiên bản mới.
-4. **Chuyển ghi sang khóa mới:** ứng dụng bắt đầu mã hóa hoặc ký bằng khóa mới.
-5. **Duy trì đọc bằng khóa cũ:** trong giai đoạn chuyển tiếp, hệ thống vẫn có thể cần khóa cũ để giải mã dữ liệu đã lưu hoặc xác minh chữ ký lịch sử.
-6. **Kiểm tra và theo dõi:** xác nhận dữ liệu mới dùng phiên bản mới, các dịch vụ đều cập nhật và không còn luồng phụ thuộc ngoài dự kiến.
-7. **Ngừng khóa cũ:** loại khóa cũ khỏi đường ghi hoặc xác thực mới khi đã đáp ứng điều kiện.
-8. **Lưu giữ hoặc hủy:** giữ khóa cũ ở trạng thái chỉ đọc/giải mã nếu cần cho dữ liệu lịch sử; hủy khi hết thời hạn lưu giữ và đã kiểm tra khả năng phục hồi.
+1. **Create a new version:** generate a new key inside KMS/HSM or a controlled key-generation environment.
+2. **Register metadata:** assign key ID, purpose, algorithm, activation timestamp, and state.
+3. **Distribute or authorize access:** ensure required components can access the new version.
+4. **Switch writes to the new key:** applications start encrypting or signing using the new key.
+5. **Preserve reads with the old key:** during transition, systems may still need the old key to decrypt existing data or verify historical signatures.
+6. **Verify and monitor:** confirm new writes use the new version, all services have updated, and no unexpected legacy dependencies remain.
+7. **Retire the old key:** remove the old key from write or new-signing paths once criteria are met.
+8. **Archive or destroy:** keep the old key in decrypt/verify-only mode if needed for historical data; destroy it once retention expires and recovery checks pass.
 
-Không nên đổi tất cả thành phần cùng lúc nếu hệ thống có nhiều dịch vụ, worker hoặc bản sao dữ liệu. Trong thời gian triển khai, một số thành phần có thể vẫn dùng phiên bản cũ. Cần có giai đoạn tương thích để producer và consumer không bị lệch phiên bản.
+Do not switch all components instantaneously if a system spans multiple services, workers, or data replicas. During rollout, some components may temporarily run older versions. Maintain a compatibility window so producers and consumers do not drift out of sync.
 
-### 4.2. Ví dụ chuyển phiên bản khóa mã hóa
+### 4.2. Example Encryption Key Version Transition
 
-Giả sử hệ thống đang dùng khóa `K1` để mã hóa bản ghi. Hệ thống tạo `K2` và bắt đầu ghi dữ liệu mới bằng `K2`.
+Suppose a system uses key `K1` to encrypt records. It generates `K2` and begins writing new records with `K2`.
 
-| Giai đoạn | Khóa dùng để mã hóa dữ liệu mới | Khóa dùng để giải mã dữ liệu cũ |
+| Phase | Key Used to Encrypt New Data | Key Used to Decrypt Old Data |
 | --- | --- | --- |
-| Trước luân chuyển | `K1` | `K1` |
-| Chuyển tiếp | `K2` | `K1` và `K2` |
-| Sau chuyển tiếp | `K2` | `K1` và `K2` nếu còn dữ liệu cũ |
-| Sau di chuyển dữ liệu và hết lưu giữ | `K2` | `K2`; `K1` có thể được hủy theo chính sách |
+| Before rotation | `K1` | `K1` |
+| Transition | `K2` | `K1` and `K2` |
+| After transition | `K2` | `K1` and `K2` while old data remains |
+| After data migration and retention expiry | `K2` | `K2`; `K1` may be destroyed per policy |
 
-Bảng này mô tả một tình huống mã hóa dữ liệu lưu trữ. Với khóa ký số, quy tắc khác: hệ thống có thể dùng khóa riêng mới để ký, nhưng cần giữ khóa công khai cũ để xác minh chữ ký đã tạo trước đó. Việc thu hồi khóa ký cần được xử lý theo chính sách tin cậy và thời điểm chữ ký được tạo.
+This table depicts an encryption-at-rest scenario. For digital signing keys, rules differ: the system may switch to a new private key for new signatures while retaining old public keys to verify previously created signatures. Revoking a signing key must follow trust policies regarding when signatures were created.
 
-### 4.3. Luân chuyển không đồng nghĩa với mã hóa lại toàn bộ dữ liệu
+### 4.3. Rotation Does Not Always Mean Re-Encrypting All Data
 
-Khi thay khóa, cần xác định dữ liệu nào được bảo vệ bởi khóa đó:
+When replacing a key, identify what data that key protects:
 
-- Với dữ liệu đã mã hóa trực tiếp bằng khóa cũ, muốn chuyển sang khóa mới có thể phải giải mã rồi mã hóa lại.
-- Với mã hóa phong bì, có thể chỉ cần mở DEK đã bọc và bọc lại bằng KEK mới.
-- Với chữ ký số, thường không sửa chữ ký cũ; hệ thống giữ khóa công khai phù hợp để xác minh, đồng thời dùng khóa mới cho chữ ký mới.
-- Với khóa phiên TLS, mỗi phiên hoặc lần bắt tay mới có thể thiết lập khóa phiên mới; không nhất thiết phải xử lý lại dữ liệu đã truyền trước đó.
+- For data encrypted directly with the old key, migrating to the new key may require decrypting and re-encrypting.
+- For envelope encryption, unwrapping DEKs and re-wrapping them with the new KEK may suffice.
+- For digital signatures, old signatures are usually left intact; systems keep valid old public keys for verification while using the new key for future signatures.
+- For TLS session keys, each new session or handshake establishes fresh session keys; previously transmitted traffic does not need reprocessing.
 
-Nếu dữ liệu cũ cần được đọc trong nhiều năm, việc giữ khóa giải mã cũ có thể là yêu cầu nghiệp vụ. Khi đó, khóa cũ phải được đưa vào trạng thái chỉ dùng cho giải mã, được bảo vệ và kiểm toán chặt chẽ, không tiếp tục dùng để mã hóa dữ liệu mới.
+If old data must remain readable for years, retaining old decryption keys may be a business requirement. In that case, place old keys in decrypt-only status, strongly protect and audit them, and block them from encrypting any new data.
 
-## 5. Thu hồi, vô hiệu hóa và hủy khóa
+## 5. Revocation, Disabling, and Destruction
 
-Các thuật ngữ này có liên quan nhưng không giống nhau:
+These terms are related yet distinct:
 
-- **Thu hồi (revocation):** tuyên bố khóa hoặc chứng thư không còn đáng tin cậy cho một mục đích nhất định.
-- **Vô hiệu hóa (disable):** ngăn hệ thống thực hiện một số thao tác bằng khóa, chẳng hạn ngừng mã hóa hoặc ký.
-- **Ngừng sử dụng (retirement):** khóa không còn được dùng cho hoạt động mới nhưng có thể được giữ để giải mã hoặc xác minh dữ liệu lịch sử.
-- **Hủy (destruction):** loại bỏ vật liệu khóa theo cách khiến nó không thể tiếp tục được sử dụng trong hệ thống.
+- **Revocation:** declaring a key or certificate no longer trustworthy for a given purpose.
+- **Disabling:** blocking the system from performing certain operations with a key, such as halting encryption or signing.
+- **Retirement:** stopping use of a key for new operations while keeping it available to decrypt or verify historical data.
+- **Destruction:** permanently removing key material so it can no longer be used within the system.
 
-Không phải trường hợp nào cũng nên hủy khóa ngay lập tức. Nếu xóa khóa giải mã duy nhất trước khi dữ liệu hết thời hạn lưu giữ, dữ liệu có thể mất vĩnh viễn. Ngược lại, giữ khóa đã bị xâm phạm ở nơi nhiều người có thể truy cập sẽ duy trì rủi ro. Chính sách cần phân biệt khóa bị lộ, khóa hết hạn, khóa không còn dùng và khóa cần giữ để phục hồi dữ liệu.
+Destroying a key immediately is not always right. Deleting the sole decryption key before data retention expires can cause permanent data loss. Conversely, leaving a compromised key accessible increases exposure. Policies must distinguish compromised keys, expired keys, retired keys, and keys retained for data recovery.
 
-### 5.1. Khi khóa bị nghi ngờ hoặc xác nhận xâm phạm
+### 5.1. Suspected or Confirmed Key Compromise
 
-Khi có dấu hiệu khóa bị lộ, quy trình ứng phó thường cần:
+When signs of key leakage appear, an incident response workflow typically requires:
 
-1. Xác định loại khóa, key ID, chủ sở hữu, dịch vụ và dữ liệu phụ thuộc.
-2. Hạn chế hoặc vô hiệu hóa quyền sử dụng khóa bị ảnh hưởng.
-3. Thu hồi chứng thư hoặc thông tin xác thực liên quan nếu khóa được dùng để xác thực.
-4. Tạo khóa mới và cập nhật các dịch vụ, workload, thiết bị hoặc đối tác liên quan.
-5. Đánh giá dữ liệu đã được mã hóa, ký hoặc xác thực bằng khóa bị lộ.
-6. Xem xét việc mã hóa lại dữ liệu lưu trữ, phát hành lại chữ ký hoặc thu hồi token và phiên đăng nhập phụ thuộc.
-7. Kiểm tra log, phạm vi truy cập và khả năng kẻ tấn công đã sao chép dữ liệu hoặc sử dụng khóa.
-8. Ghi nhận nguyên nhân, thời điểm, phạm vi ảnh hưởng và biện pháp khắc phục.
+1. Identify the key type, key ID, owner, dependent services, and protected data.
+2. Restrict or disable permissions on the affected key.
+3. Revoke associated certificates or credentials if the key was used for authentication.
+4. Generate new keys and update affected services, workloads, devices, or partners.
+5. Assess data encrypted, signed, or authenticated using the compromised key.
+6. Evaluate re-encrypting stored data, re-issuing signatures, or revoking dependent tokens and sessions.
+7. Inspect logs, access scope, and whether attackers copied data or used the key.
+8. Document root cause, timeline, blast radius, and corrective actions.
 
-Luân chuyển khóa không thể làm cho dữ liệu đã bị giải mã hoặc sao chép bởi kẻ tấn công trở lại bí mật. Nếu kẻ tấn công đã có cả bản mã và khóa cũ, thay khóa mới chỉ bảo vệ dữ liệu được mã hóa sau khi chuyển đổi. Dữ liệu lịch sử cần được đánh giá riêng.
+Rotating a key cannot restore confidentiality to data already decrypted or copied by an attacker. If an adversary captured both ciphertext and the old key, deploying a new key only protects data encrypted after the switch. Historical data must be evaluated separately.
 
-### 5.2. Thu hồi chứng thư số
+### 5.2. Certificate Revocation
 
-Trong TLS, chứng thư số liên kết danh tính dịch vụ với khóa công khai và được ký bởi một CA (Certificate Authority) hoặc chuỗi CA được tin cậy. Nếu khóa riêng của chứng thư bị lộ hoặc chứng thư được cấp sai, bên phát hành có thể thu hồi chứng thư.
+In TLS, digital certificates bind a service identity to a public key and are signed by a trusted CA or CA chain. If the certificate's private key leaks or the certificate was misissued, the issuer can revoke it.
 
-Hai cơ chế thường gặp:
+Two common mechanisms:
 
-- **CRL (Certificate Revocation List):** danh sách chứng thư bị thu hồi được CA phát hành và cập nhật theo chu kỳ.
-- **OCSP (Online Certificate Status Protocol):** cho phép bên kiểm tra truy vấn trạng thái của một chứng thư. OCSP stapling cho phép máy chủ gửi kèm phản hồi OCSP còn hiệu lực trong quá trình bắt tay TLS, giảm nhu cầu để từng máy khách tự truy vấn CA.
+- **CRL (Certificate Revocation List):** a list of revoked certificates periodically published and updated by the CA.
+- **OCSP (Online Certificate Status Protocol):** allows validators to query a certificate's status. OCSP stapling lets servers attach a valid OCSP response during the TLS handshake, reducing the need for clients to query the CA directly.
 
-Việc kiểm tra trạng thái thu hồi phụ thuộc vào client, trình duyệt, thư viện TLS, chính sách lỗi khi không truy cập được dịch vụ kiểm tra và thời gian cache. Vì vậy, thu hồi không phải lúc nào cũng được mọi máy khách nhận biết ngay lập tức. Chứng thư ngắn hạn và tự động gia hạn giúp giảm khoảng thời gian phụ thuộc vào một chứng thư, nhưng không loại bỏ yêu cầu ứng phó khi khóa riêng bị xâm phạm.
+Revocation checking depends on clients, browsers, TLS libraries, fail-open vs. fail-closed policies when status servers are unreachable, and caching durations. Consequently, revocation is not guaranteed to take effect instantaneously across every client. Short-lived certificates and automated renewal narrow the exposure window of any single certificate, yet do not eliminate the need to respond when private keys are compromised.
 
-## 6. Vòng đời chứng thư và khóa trong TLS
+## 6. Certificate and Key Lifecycle in TLS
 
-TLS bảo vệ một kênh giao tiếp giữa hai điểm kết thúc TLS. Trong mô hình HTTPS thông thường, máy khách xác thực máy chủ bằng chứng thư số và hai bên thiết lập khóa phiên để mã hóa, kiểm tra tính toàn vẹn của dữ liệu truyền.
+TLS protects a communication channel between two TLS termination endpoints. In typical HTTPS, the client authenticates the server via digital certificates, and both establish session keys to encrypt and integrity-check transmitted data.
 
-Vòng đời chứng thư máy chủ thường gồm:
+A server certificate lifecycle typically includes:
 
-1. Tạo cặp khóa riêng/công khai trong môi trường được kiểm soát.
-2. Tạo yêu cầu cấp chứng thư (CSR) chứa khóa công khai và thông tin tên miền hoặc danh tính.
-3. CA xác minh yêu cầu theo chính sách và phát hành chứng thư.
-4. Cài chứng thư cùng chuỗi chứng thư cần thiết vào máy chủ hoặc thiết bị kết thúc TLS.
-5. Cấu hình máy chủ chọn đúng chứng thư và khóa riêng cho tên miền/dịch vụ.
-6. Theo dõi ngày hết hạn, gia hạn và triển khai chứng thư mới.
-7. Thu hồi chứng thư cũ nếu khóa bị lộ, chứng thư cấp sai hoặc không còn được tin cậy.
-8. Loại bỏ khóa riêng cũ khỏi nơi không còn cần dùng, sau khi xác định ảnh hưởng và hoàn tất chuyển đổi.
+1. Generate a private/public key pair in a controlled environment.
+2. Create a Certificate Signing Request (CSR) containing the public key and domain or identity details.
+3. The CA validates the request per policy and issues the certificate.
+4. Install the certificate and required certificate chain on the server or TLS termination device.
+5. Configure the server to present the matching certificate and private key for the domain/service.
+6. Monitor expiration dates, renew, and deploy new certificates.
+7. Revoke the old certificate if the key leaks, the certificate was misissued, or it is no longer trusted.
+8. Remove the old private key from places where it is no longer needed after assessing impact and completing the transition.
 
-Chứng thư mới cần có tên dịch vụ phù hợp với tên máy khách truy cập, chuỗi CA hợp lệ và thời hạn còn hiệu lực. Máy khách cần kiểm tra chứng thư theo đúng tên máy chủ và chuỗi tin cậy. Bỏ qua xác minh chứng thư hoặc chấp nhận mọi chứng thư sẽ làm suy yếu khả năng chống giả mạo máy chủ.
+A new certificate must carry service names matching what clients access, a valid CA chain, and a current validity window. Clients must verify certificates against exact hostnames and trust chains. Skipping certificate validation or accepting any certificate defeats protection against server impersonation.
 
-### 6.1. Gia hạn trước khi hết hạn
+### 6.1. Renewing Before Expiration
 
-Hết hạn chứng thư có thể làm kết nối TLS mới thất bại nếu máy khách kiểm tra thời hạn như thông thường. Do đó, nên tự động hóa việc cấp và gia hạn chứng thư, theo dõi lỗi gia hạn, và cảnh báo trước ngày hết hạn đủ lâu để xử lý sự cố.
+Certificate expiration breaks new TLS connections when clients enforce standard validity checks. Therefore, automate certificate issuance and renewal, monitor renewal errors, and alert sufficiently ahead of expiry to resolve failures.
 
-Quy trình triển khai nên cho phép chứng thư cũ và mới cùng tồn tại trong một khoảng chuyển tiếp. Cần kiểm tra máy chủ thực sự đang trình bày chứng thư mới, chuỗi chứng thư đầy đủ và các máy chủ phía sau load balancer hoặc CDN đều được cập nhật.
+Deployment workflows should allow old and new certificates to overlap during a transition window. Verify that servers actually serve the new certificate, full intermediate chains are present, and all instances behind load balancers or CDNs are updated.
 
-### 6.2. Luân chuyển khóa riêng và chứng thư
+### 6.2. Rotating Private Keys and Certificates
 
-Gia hạn chứng thư không nhất thiết đồng nghĩa đã tạo khóa riêng mới. Một hệ thống có thể yêu cầu chứng thư mới nhưng tiếp tục dùng khóa cũ; nếu mục tiêu là giới hạn rủi ro từ khóa riêng, cần có chính sách tạo và triển khai cặp khóa mới khi luân chuyển.
+Renewing a certificate does not automatically mean a new private key was generated. A system may request a renewed certificate while keeping the existing key; if the goal is limiting private-key exposure, policy must enforce generating and deploying a fresh key pair during rotation.
 
-Khi chuyển sang khóa mới, máy chủ phải sử dụng đúng cặp chứng thư và khóa riêng tương ứng. Nếu chứng thư chứa khóa công khai khác với khóa riêng được cấu hình, bắt tay TLS sẽ thất bại. Sau khi xác minh các điểm kết thúc đã dùng khóa mới, khóa riêng cũ có thể được ngừng sử dụng hoặc thu hồi theo chính sách.
+When switching to a new key, the server must pair the matching certificate and private key. If the certificate's public key differs from the configured private key, the TLS handshake fails. After confirming all endpoints serve the new key, retire or revoke the old private key per policy.
 
-## 7. Mã hóa đường truyền bảo vệ điều gì?
+## 7. What Does In-Transit Encryption Protect?
 
-Mã hóa đường truyền (encryption in transit) bảo vệ dữ liệu khi dữ liệu đi qua mạng giữa các điểm kết thúc của kênh mã hóa. Với TLS được cấu hình đúng, các bên trung gian trên đường truyền không thể đọc nội dung ứng dụng hoặc sửa đổi dữ liệu mà không bị phát hiện, theo các giả định mật mã và mô hình tin cậy của giao thức.
+In-transit encryption protects data while traversing networks between the endpoints of the encrypted channel. With properly configured TLS, intermediaries along the wire cannot read application payloads or modify data undetected, under the protocol's cryptographic assumptions and trust model.
 
-TLS thường cung cấp:
+TLS typically provides:
 
-- **Tính bí mật:** người quan sát trên đường truyền không đọc được nội dung đã mã hóa nếu không có khóa phù hợp.
-- **Tính toàn vẹn:** thay đổi trái phép trong dữ liệu truyền được phát hiện.
-- **Xác thực đối tác:** máy khách có thể xác minh máy chủ dựa trên chứng thư; xác thực hai chiều có thể được dùng khi cả hai phía cần chứng minh danh tính bằng chứng thư.
+- **Confidentiality:** passive observers on the network cannot read encrypted contents without the appropriate keys.
+- **Integrity:** unauthorized tampering with transmitted data is detected.
+- **Peer authentication:** clients can verify the server via certificates; mutual authentication can be used when both sides must prove identity with certificates.
 
-Trong TLS, các khóa phiên được thiết lập cho kết nối và dùng để bảo vệ dữ liệu sau bắt tay. Khóa phiên thường có thời gian sống ngắn hơn khóa chứng thư. Việc thay chứng thư máy chủ bảo vệ các lần bắt tay mới; các kết nối TLS đã tồn tại có thể tiếp tục dùng khóa phiên hiện tại cho đến khi kết thúc hoặc bị đóng theo chính sách.
+In TLS, session keys are established per connection and protect post-handshake data. Session keys normally live far shorter than certificate keys. Replacing a server certificate protects subsequent handshakes; existing TLS connections may continue using active session keys until closed or terminated by policy.
 
-### 7.1. Mã hóa từng chặng và mã hóa đầu cuối
+### 7.1. Hop-by-Hop vs. End-to-End Encryption
 
-Không phải mọi hệ thống đều có một kênh TLS duy nhất từ ứng dụng người dùng tới dịch vụ cuối cùng. Một kiến trúc phổ biến là TLS kết thúc tại load balancer, reverse proxy hoặc API gateway:
+Not every architecture maintains a single TLS channel from user application to final backend service. A common architecture terminates TLS at a load balancer, reverse proxy, or API gateway:
 
 ~~~text
 Client
@@ -244,7 +244,7 @@ Client
   v
 Load balancer / TLS termination
   |
-  | TLS connection B hoặc mạng nội bộ
+  | TLS connection B or internal network
   v
 Application service
   |
@@ -252,118 +252,118 @@ Application service
 Database
 ~~~
 
-Tại điểm kết thúc TLS, dữ liệu được giải mã để thiết bị trung gian xử lý. Nếu thiết bị đó tạo một kết nối TLS mới tới backend, dữ liệu được mã hóa lại trên chặng tiếp theo. Mỗi chặng có phiên TLS, khóa phiên và ranh giới tin cậy riêng.
+At the TLS termination point, data is decrypted so the intermediary can inspect or route it. If that intermediary opens a new TLS connection to the backend, data is re-encrypted for the next hop. Each hop has its own TLS session, session keys, and trust boundary.
 
-Điều này thường được gọi là mã hóa từng chặng (hop-by-hop). Nó bảo vệ dữ liệu trên từng đoạn mạng nhưng cho phép điểm kết thúc trung gian nhìn thấy nội dung rõ. **Mã hóa đầu cuối (end-to-end encryption)** có nghĩa nội dung chỉ được giải mã tại các đầu cuối dự định, trong khi các relay hoặc máy chủ trung gian không nắm khóa giải mã nội dung. TLS giữa trình duyệt và reverse proxy không tự động tạo ra mã hóa đầu cuối giữa người dùng và một thiết bị khác ở phía sau proxy.
+This is commonly called hop-by-hop encryption. It protects data across each network segment while allowing the termination intermediary to see plaintext. **End-to-end encryption** means content is decrypted only at the intended endpoints, while relays or intermediate servers never hold keys to decrypt the content. TLS between a browser and a reverse proxy does not automatically create end-to-end encryption between a user and another endpoint behind the proxy.
 
-### 7.2. Forward secrecy
+### 7.2. Forward Secrecy
 
-Forward secrecy (tính bí mật chuyển tiếp) nhằm hạn chế hậu quả khi khóa riêng dài hạn bị lộ trong tương lai. Với một phiên TLS sử dụng trao đổi khóa tạm thời phù hợp, hai bên tạo bí mật phiên từ các giá trị tạm thời; bản ghi đã thu thập trước đó không thể bị giải mã chỉ bằng khóa riêng chứng thư bị lộ sau này, theo giả định của thuật toán và triển khai.
+Forward secrecy limits the fallout if a long-term private key leaks in the future. In a TLS session using proper ephemeral key exchange, both sides derive session secrets from ephemeral values; previously captured traffic cannot be decrypted solely using a certificate private key leaked later, under algorithm and implementation assumptions.
 
-Tính chất này không có trong mọi kiểu bắt tay hoặc mọi cấu hình. Chẳng hạn, một số chế độ nối lại phiên dựa trên PSK có thể không cung cấp forward secrecy nếu không kết hợp trao đổi khóa tạm thời. Cần xem xét phiên bản TLS, bộ mã hóa và chế độ bắt tay thực tế thay vì suy ra tính chất chỉ từ việc hệ thống dùng HTTPS.
+This property is not present in every handshake type or configuration. For example, some PSK-based session resumption modes may lack forward secrecy unless combined with ephemeral key exchange. Always inspect the actual TLS version, cipher suites, and handshake modes rather than assuming properties solely because HTTPS is enabled.
 
-Forward secrecy cũng không bảo vệ dữ liệu sau khi nó được giải mã tại đầu cuối, không ngăn mã độc lấy dữ liệu từ bộ nhớ, và không thay thế quản lý khóa phiên hoặc bảo vệ thiết bị.
+Forward secrecy also does not protect data once decrypted at an endpoint, does not stop malware from reading memory, and does not replace session key management or endpoint hardening.
 
-## 8. Những giới hạn của mã hóa đường truyền
+## 8. Limits of In-Transit Encryption
 
-Mã hóa đường truyền là lớp bảo vệ quan trọng nhưng chỉ giải quyết một phần mô hình đe dọa. Hệ thống vẫn có thể gặp các rủi ro sau:
+In-transit encryption is a vital layer of defense yet addresses only part of the threat model. Systems remain exposed to the following risks:
 
-### 8.1. Điểm kết thúc có thể bị xâm nhập
+### 8.1. Endpoints Can Be Compromised
 
-Dữ liệu phải được giải mã tại điểm kết thúc để ứng dụng sử dụng. Nếu máy khách, máy chủ, proxy hoặc thiết bị kết thúc TLS bị xâm nhập, kẻ tấn công có thể lấy dữ liệu ở dạng rõ hoặc truy cập khóa phiên trong bộ nhớ. TLS không thể bảo vệ dữ liệu khỏi chính thiết bị đang xử lý dữ liệu đó.
+Data must be decrypted at endpoints for applications to process it. If the client, server, proxy, or TLS termination device is compromised, attackers can read plaintext or extract session keys from memory. TLS cannot protect data from the very machine processing it.
 
-### 8.2. Mã hóa đường truyền không bảo vệ dữ liệu lưu trữ
+### 8.2. In-Transit Encryption Does Not Protect Data at Rest
 
-Sau khi nhận dữ liệu, dịch vụ có thể ghi dữ liệu vào cơ sở dữ liệu, log, cache, hàng đợi hoặc bản sao lưu. TLS không tự mã hóa các bản lưu này. Cần dùng mã hóa dữ liệu lưu trữ, kiểm soát quyền truy cập, bảo vệ bản sao lưu và quản lý khóa tương ứng.
+After receiving data, a service may write it to databases, logs, caches, queues, or backups. TLS does not encrypt those stored copies. Systems still need encryption at rest, access controls, backup protection, and corresponding key management.
 
-### 8.3. Metadata và mẫu lưu lượng vẫn có thể bị quan sát
+### 8.3. Metadata and Traffic Patterns Remain Observable
 
-Ngay cả khi payload được mã hóa, người quan sát có thể vẫn thấy địa chỉ IP, cổng, thời điểm, kích thước gói, tần suất trao đổi và một số metadata của kết nối. DNS truy vấn tên miền cũng có thể lộ thông tin nếu không được bảo vệ bằng cơ chế phù hợp. Mã hóa nội dung không đồng nghĩa che giấu toàn bộ hoạt động mạng.
+Even with encrypted payloads, observers may still see IP addresses, ports, timestamps, packet sizes, communication frequency, and certain connection metadata. DNS queries for domain names can also leak information unless protected by appropriate mechanisms. Content encryption does not mean hiding all network activity.
 
-### 8.4. TLS không thay thế xác thực và phân quyền ứng dụng
+### 8.4. TLS Does Not Replace Application Authentication and Authorization
 
-Chứng thư máy chủ giúp máy khách xác minh máy chủ mà nó đang kết nối theo tên và chuỗi tin cậy. Điều đó không tự chứng minh người dùng cuối có quyền đọc một tài khoản, xem một bản ghi hoặc thực hiện một thao tác. Ứng dụng vẫn cần xác thực người dùng, quản lý phiên, kiểm tra quyền và bảo vệ token.
+A server certificate lets a client verify the server it connects to by name and trust chain. It does not prove an end user has permission to read an account, view a record, or execute an operation. Applications still need user authentication, session management, permission checks, and token protection.
 
-TLS cũng không ngăn người dùng hợp lệ hoặc tài khoản dịch vụ có quyền quá rộng truy cập dữ liệu ngoài phạm vi cần thiết. Phân quyền tối thiểu và kiểm toán vẫn rất quan trọng.
+TLS also does not stop valid users or over-privileged service accounts from accessing data beyond their intended scope. Least-privilege authorization and auditing remain essential.
 
-### 8.5. Cấu hình sai có thể làm mất bảo vệ
+### 8.5. Misconfiguration Can Nullify Protection
 
-Một số cấu hình có thể làm giảm hoặc loại bỏ lợi ích của TLS:
+Several misconfigurations can weaken or negate TLS benefits:
 
-- Chấp nhận chứng thư không hợp lệ hoặc bỏ qua kiểm tra tên máy chủ.
-- Dùng phiên bản giao thức hoặc bộ mã hóa không còn phù hợp với chính sách an toàn.
-- Để lộ khóa riêng trong mã nguồn, log, ảnh triển khai hoặc tệp có quyền quá rộng.
-- Chỉ mã hóa một chặng trong khi giả định toàn bộ đường truyền đã được bảo vệ.
-- Không xác minh TLS khi ứng dụng gọi dịch vụ backend.
-- Dùng chứng thư hết hạn, sai tên hoặc chuỗi CA không đầy đủ.
+- Accepting invalid certificates or disabling hostname verification.
+- Using protocol versions or cipher suites that violate security policy.
+- Exposing private keys in source code, logs, deployment images, or overly permissive files.
+- Encrypting only one hop while assuming the entire path is protected.
+- Skipping TLS verification when calling backend services.
+- Deploying expired certificates, mismatched hostnames, or incomplete CA chains.
 
-Cấu hình an toàn cần được kiểm thử ở cả máy khách và máy chủ, theo dõi khi triển khai và rà soát khi thay đổi kiến trúc.
+Secure configurations must be tested on both client and server sides, monitored in production, and reviewed whenever architecture changes.
 
-### 8.6. Mã hóa không bảo đảm tính sẵn sàng
+### 8.6. Encryption Does Not Guarantee Availability
 
-TLS không ngăn được tấn công từ chối dịch vụ, nghẽn mạng, lỗi định tuyến, mất điện hoặc lỗi phần cứng. Một kẻ tấn công có thể làm cạn tài nguyên bắt tay, số kết nối hoặc băng thông mà không cần giải mã dữ liệu. Hệ thống vẫn cần giới hạn tốc độ, quản lý tải, giám sát và cơ chế phục hồi phù hợp.
+TLS does not prevent denial-of-service attacks, network congestion, routing failures, power outages, or hardware faults. An attacker can exhaust handshake resources, connection slots, or bandwidth without decrypting data. Systems still need rate limiting, load management, monitoring, and resilience mechanisms.
 
-## 9. Thiết kế chính sách vòng đời khóa
+## 9. Designing a Key Lifecycle Policy
 
-Một chính sách quản lý khóa có thể được xây dựng theo các bước:
+A key management policy can be structured around these steps:
 
-1. **Phân loại khóa:** xác định khóa dùng cho mã hóa dữ liệu, ký, xác thực, trao đổi khóa hay bảo vệ khóa khác.
-2. **Định nghĩa chủ sở hữu và phạm vi:** xác định dịch vụ, môi trường, dữ liệu và danh tính được phép sử dụng khóa.
-3. **Chọn cách tạo và lưu trữ:** dùng nguồn ngẫu nhiên mật mã, KMS/HSM và quyền tối thiểu.
-4. **Đặt thời hạn và điều kiện luân chuyển:** xác định thời gian tối đa, ngưỡng sử dụng, sự kiện kích hoạt và trách nhiệm thực hiện.
-5. **Thiết kế chuyển tiếp phiên bản:** cho phép đọc hoặc xác minh dữ liệu cũ trong khi dữ liệu mới dùng khóa mới.
-6. **Xác định thu hồi và phục hồi:** quy định cách xử lý khóa bị lộ, chứng thư bị thu hồi, mất khóa và lỗi KMS.
-7. **Định nghĩa lưu giữ và hủy:** nêu rõ khi nào khóa cũ chỉ còn giải mã, khi nào được hủy và cách kiểm chứng việc hủy.
-8. **Kiểm toán:** ghi nhận thao tác tạo, cấp quyền, sử dụng, luân chuyển, thu hồi và hủy theo chính sách.
+1. **Classify keys:** identify whether keys serve data encryption, signing, authentication, key exchange, or key wrapping.
+2. **Define owners and scope:** specify which services, environments, datasets, and identities may use each key.
+3. **Choose generation and storage:** use cryptographic randomness, KMS/HSM, and least privilege.
+4. **Set lifetimes and rotation triggers:** define maximum age, usage thresholds, event triggers, and operational ownership.
+5. **Design version transitions:** allow reading or verifying historical data while new data uses new keys.
+6. **Define revocation and recovery:** specify handling for leaked keys, revoked certificates, lost keys, and KMS outages.
+7. **Define retention and destruction:** clarify when old keys become decrypt-only, when they are destroyed, and how destruction is verified.
+8. **Audit:** log creation, permission grants, usage, rotation, revocation, and destruction per policy.
 
-Không có một chu kỳ luân chuyển phù hợp cho mọi khóa. Thời hạn nên dựa trên mức độ nhạy cảm, khả năng bị lộ, lượng dữ liệu hoặc số phiên được bảo vệ, khả năng thay khóa, yêu cầu lưu giữ và chi phí vận hành. Lịch quá dài kéo dài hậu quả khi khóa bị lộ; lịch quá ngắn có thể tạo lỗi vận hành nếu các dịch vụ không đồng bộ hoặc dữ liệu lịch sử không còn giải mã được.
+No single rotation cadence fits every key. Lifetimes should reflect sensitivity, exposure likelihood, volume of data or sessions protected, ease of replacement, retention mandates, and operational cost. Overly long schedules prolong exposure after leaks; overly short schedules cause operational outages if services fall out of sync or historical data becomes unreadable.
 
-### 9.1. Kiểm thử quy trình thay khóa
+### 9.1. Testing Key Rotation Workflows
 
-Trước khi áp dụng trên toàn hệ thống, nên kiểm thử ít nhất các tình huống:
+Before rolling out system-wide, test at least these scenarios:
 
-- Dịch vụ mới đọc được dữ liệu đã mã hóa bằng phiên bản cũ.
-- Dữ liệu mới được mã hóa bằng phiên bản mới và lưu đúng key ID.
-- Một thành phần vẫn dùng khóa cũ trong giai đoạn chuyển tiếp được phát hiện.
-- Khóa cũ bị vô hiệu hóa thì thao tác không được phép bị từ chối.
-- Dữ liệu lịch sử vẫn khôi phục được trong thời gian lưu giữ.
-- Quy trình thu hồi chứng thư được quan sát từ các client đại diện.
-- Hệ thống có phương án khi KMS/HSM tạm thời không khả dụng.
-- Bản sao lưu khóa có thể phục hồi trong môi trường được kiểm soát.
+- Updated services can read data encrypted with old key versions.
+- New data is encrypted with the new version and stores the right key ID.
+- Components still using old keys during rollout are detected.
+- Disabling an old key causes unauthorized uses to be rejected.
+- Historical data remains recoverable throughout its retention window.
+- Certificate revocation effects are observed from representative clients.
+- Fallbacks exist if KMS/HSM is temporarily unreachable.
+- Key backups can be restored cleanly in a controlled environment.
 
-Cần kiểm thử cả trường hợp triển khai dở dang và rollback. Nếu ứng dụng quay lại phiên bản cũ nhưng dữ liệu mới đã được mã hóa bằng khóa mới, phiên bản ứng dụng đó vẫn phải có khả năng đọc dữ liệu hoặc có kế hoạch triển khai tương thích.
+Also test partial rollouts and application rollbacks. If an application rolls back to an older release while new data was encrypted with a new key, the older version must still be able to handle that data or compatible deployment safeguards must prevent breakage.
 
-## 10. Ví dụ tổng hợp: luân chuyển khóa cho dịch vụ lưu trữ
+## 10. End-to-End Example: Key Rotation for a Storage Service
 
-Một dịch vụ lưu trữ tài liệu dùng mã hóa phong bì. Mỗi tài liệu được mã hóa bằng DEK riêng; KMS dùng KEK để bọc DEK. Dịch vụ API kết nối tới KMS bằng danh tính workload và chỉ có quyền yêu cầu bọc hoặc mở khóa dữ liệu trong phạm vi được cấp.
+A document storage service uses envelope encryption. Each document is encrypted with its own DEK; the KMS uses a KEK to wrap each DEK. The API service authenticates to the KMS using a workload identity and is only permitted to wrap or unwrap data keys within its granted scope.
 
-Khi KEK phiên bản 4 cần được luân chuyển:
+When KEK version 4 needs rotation:
 
-1. KMS tạo KEK phiên bản 5 và đánh dấu phiên bản mới sẵn sàng.
-2. Dịch vụ bắt đầu dùng phiên bản 5 để bọc DEK của tài liệu mới.
-3. Metadata của mỗi tài liệu lưu key ID và phiên bản KEK đã bọc DEK.
-4. Tác vụ nền đọc các DEK đã bọc bằng phiên bản 4, mở chúng trong KMS rồi bọc lại bằng phiên bản 5.
-5. Dịch vụ kiểm tra số tài liệu còn tham chiếu phiên bản 4 và xử lý lỗi của các tài liệu không chuyển đổi được.
-6. Khi không còn dữ liệu cần phiên bản 4 và thời hạn lưu giữ đã đáp ứng, quản trị viên có thể ngừng hoặc hủy phiên bản cũ theo chính sách.
+1. The KMS creates KEK version 5 and marks it ready.
+2. The service starts using version 5 to wrap DEKs for newly uploaded documents.
+3. Each document's metadata stores the key ID and KEK version that wrapped its DEK.
+4. A background job reads DEKs wrapped under version 4, unwraps them via KMS, and re-wraps them under version 5.
+5. The service tracks remaining documents referencing version 4 and handles errors for documents failing migration.
+6. Once zero records depend on version 4 and retention windows are satisfied, administrators can retire or destroy the old version per policy.
 
-Nếu khóa phiên bản 4 bị nghi ngờ lộ, hệ thống phải đánh giá phạm vi dữ liệu có thể bị giải mã, hạn chế sử dụng khóa và ưu tiên chuyển đổi phù hợp. Việc bọc lại DEK không làm dữ liệu đã bị kẻ tấn công lấy cùng DEK cũ trở lại bí mật; cần đánh giá riêng việc dữ liệu gốc đã bị truy cập hay sao chép hay chưa.
+If version 4 is suspected of compromise, the system must evaluate which data could have been decrypted, restrict key access, and prioritize remediation. Re-wrapping DEKs does not restore confidentiality to data an attacker already captured along with the old DEK; access to the underlying documents must be assessed separately.
 
-Ở lớp giao tiếp, dịch vụ API dùng TLS để bảo vệ kết nối tới KMS. TLS bảo vệ dữ liệu trong quá trình truyền giữa hai điểm kết thúc TLS, còn KMS kiểm tra danh tính workload và quyền thực hiện thao tác khóa. Hai cơ chế giải quyết hai phần khác nhau: mã hóa đường truyền bảo vệ kênh giao tiếp, còn chính sách KMS giới hạn ai được dùng khóa và dùng cho mục đích nào.
+At the transport layer, the API service uses TLS to protect connections to the KMS. TLS protects data in transit between the two TLS endpoints, while the KMS enforces workload identity and key-operation permissions. Both mechanisms address distinct layers: in-transit encryption protects the communication channel, whereas KMS policies govern who may use keys and for what actions.
 
-## 11. Những điểm cần ghi nhớ
+## 11. Key Takeaways
 
-Khóa mật mã cần có danh tính, mục đích, quyền sử dụng và trạng thái rõ ràng trong suốt vòng đời. Luân chuyển khóa gồm tạo phiên bản mới, chuyển hoạt động sang khóa mới, duy trì khả năng đọc dữ liệu cũ trong thời gian cần thiết rồi mới ngừng hoặc hủy khóa cũ. Thu hồi, vô hiệu hóa, ngừng sử dụng và hủy là các thao tác khác nhau, cần được chọn theo nguyên nhân và yêu cầu lưu giữ.
+Cryptographic keys require clear identity, purpose, access permissions, and status throughout their lifecycle. Key rotation involves generating a new version, shifting new writes to it, preserving read access for legacy data as needed, and only then retiring or destroying the old key. Revocation, disabling, retirement, and destruction are distinct actions chosen according to cause and retention rules.
 
-TLS bảo vệ dữ liệu trên chặng giữa các điểm kết thúc TLS, nhưng không tự bảo vệ dữ liệu sau khi giải mã, dữ liệu lưu trữ, metadata, thiết bị đầu cuối hay quyền truy cập ứng dụng. Khi TLS kết thúc ở proxy, mỗi chặng có ranh giới tin cậy riêng; muốn bảo vệ nội dung xuyên qua các máy chủ trung gian cần thiết kế mã hóa đầu cuối phù hợp. Một hệ thống an toàn cần kết hợp mật mã đúng, quản lý khóa có kiểm soát, xác thực và phân quyền, giám sát, sao lưu và quy trình ứng phó sự cố.
+TLS protects data along the hop between TLS endpoints, yet does not automatically protect decrypted data, stored data, metadata, compromised endpoints, or application access rights. When TLS terminates at a proxy, each hop defines its own trust boundary; protecting content across intermediary servers requires appropriate end-to-end encryption. A secure system combines sound cryptography, controlled key management, authentication and authorization, monitoring, backups, and incident response procedures.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một khóa cần có mục đích và danh tính rõ ràng thay vì được dùng chung cho mọi chức năng mật mã?
-2. Trong mã hóa phong bì, DEK và KEK có vai trò gì? Vì sao luân chuyển KEK có thể không cần mã hóa lại toàn bộ dữ liệu?
-3. Vì sao khi luân chuyển khóa mã hóa, hệ thống thường cần giữ khóa cũ ở trạng thái chỉ giải mã trong một thời gian?
-4. Thu hồi, vô hiệu hóa, ngừng sử dụng và hủy khóa khác nhau như thế nào?
-5. Vì sao thu hồi chứng thư không đảm bảo mọi client lập tức ngừng tin cậy chứng thư đó?
-6. TLS bảo vệ dữ liệu giữa những điểm nào khi kết nối kết thúc tại reverse proxy?
-7. Forward secrecy hạn chế hậu quả nào khi khóa riêng dài hạn bị lộ?
-8. Hãy nêu ba loại thông tin hoặc tài sản mà mã hóa đường truyền không tự bảo vệ.
-9. Khi khóa bị xâm phạm, vì sao chỉ tạo khóa mới không đủ để kết luận dữ liệu lịch sử đã an toàn?
+1. Why does a key need an explicit purpose and identity instead of being shared across every cryptographic function?
+2. In envelope encryption, what roles do DEKs and KEKs play? Why might rotating a KEK not require re-encrypting all bulk data?
+3. Why must systems often keep an old encryption key in decrypt-only status for a period during rotation?
+4. How do revocation, disabling, retirement, and destruction differ?
+5. Why does revoking a certificate not guarantee every client immediately stops trusting it?
+6. Which segment does TLS protect when a connection terminates at a reverse proxy?
+7. What consequence does forward secrecy limit when a long-term private key is compromised?
+8. Name three kinds of information or assets that in-transit encryption does not protect on its own.
+9. When a key is compromised, why is generating a new key alone insufficient to conclude historical data is safe?

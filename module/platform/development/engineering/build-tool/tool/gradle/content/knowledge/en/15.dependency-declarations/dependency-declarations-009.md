@@ -1,20 +1,20 @@
-# Lựa chọn phiên bản cố định, động, snapshot và changing module trong Gradle
+# Fixed, Dynamic, Snapshot, and Changing Module Version Selection in Gradle
 
-Một dependency được khai báo bằng `group:name:version` chưa chắc mang ý nghĩa “mỗi lần build sẽ dùng cùng một JAR”. Với Gradle, phải tách **cách chọn phiên bản** khỏi **khả năng nội dung của phiên bản ấy bị thay đổi**. Ví dụ, `3.14.0` là một phiên bản viết rõ ràng, `3.+` là một bộ chọn động, còn `1.2-SNAPSHOT` là một tọa độ có thể được publish lại với nội dung mới. Đặc biệt, một module tên `1.2.0` bình thường vẫn có thể được Gradle xem là **changing** nếu bạn chủ động gắn `changing = true`.
+A dependency declared with `group:name:version` does not automatically guarantee "every build uses the exact same JAR". In Gradle, you must separate **how a version is selected** from **whether the contents of that version can change**. For instance, `3.14.0` is an explicitly written version, `3.+` is a dynamic selector, and `1.2-SNAPSHOT` is a coordinate that can be republished with new contents. Notably, an ordinary-looking `1.2.0` module can still be treated by Gradle as **changing** if you explicitly attach `changing = true`.
 
-Bài thuộc nhóm **Khai báo dependency** của **Build Tool Gradle**, giúp bạn hiểu và quyết định:
+This lesson belongs to the **Dependency Declarations** group of **Build Tool Gradle**, helping you understand and decide:
 
-1. Khi nào nên dùng phiên bản **cố định (fixed/static)**.
-2. Khi nào dùng phiên bản **động (dynamic)** như `1.+`, khoảng `[1.0, 2.0)`, `latest.release` và `latest.integration`.
-3. Maven **`-SNAPSHOT`** hoạt động ra sao và vì sao cùng tọa độ có thể trỏ tới bản build mới.
-4. Khái niệm **changing module**, kể cả bản không có đuôi `-SNAPSHOT`.
-5. Hai TTL cache độc lập `cacheDynamicVersionsFor` và `cacheChangingModulesFor`, mặc định **24 giờ**.
-6. Cách kiểm tra phiên bản cuối cùng được chọn, làm mới cache, quản lý lockfile và bảo vệ tính tái lập trên CI.
-7. Ví dụ **Gradle Wrapper + Java 17** chạy được với một thư viện thực tế; các ví dụ dùng kho giả sẽ được đánh dấu rõ là *minh họa*, không phải dự án chạy ngay.
+1. When to use **fixed/static** versions.
+2. When to use **dynamic** versions such as `1.+`, ranges `[1.0, 2.0)`, `latest.release`, and `latest.integration`.
+3. How Maven **`-SNAPSHOT`** works and why the same coordinates can point to a newer build.
+4. The concept of a **changing module**, even without a `-SNAPSHOT` suffix.
+5. The two independent cache TTLs `cacheDynamicVersionsFor` and `cacheChangingModulesFor`, both defaulting to **24 hours**.
+6. How to inspect the final selected version, refresh caches, manage lockfiles, and protect CI reproducibility.
+7. A **working Gradle Wrapper + Java 17** example with a real library; examples using placeholder repositories are clearly marked *illustrative*, not directly runnable projects.
 
-## 1. Hai câu hỏi khác nhau: chọn tọa độ nào, và nội dung có bất biến không?
+## 1. Two Separate Questions: Which Coordinates Are Chosen, and Are the Contents Immutable?
 
-Khi khai báo:
+When declaring:
 
 ```groovy
 dependencies {
@@ -22,42 +22,42 @@ dependencies {
 }
 ```
 
-ta có:
+we have:
 
 - `org.apache.commons`: **group**.
 - `commons-lang3`: **module/artifact**.
-- `3.14.0`: **version selector**, ở đây là một chuỗi version cố định.
-- `implementation`: **dependency configuration** của Java plugin để đưa thư viện vào compile/runtime classpath theo semantics của plugin.
+- `3.14.0`: **version selector**, here a fixed version string.
+- `implementation`: the Java plugin's **dependency configuration** placing the library on compile/runtime classpaths per plugin semantics.
 
-Nhưng trong Gradle, một **version selector cố định** không phải luôn là mệnh lệnh tuyệt đối “phải chọn đúng bản này”. Nếu trong toàn bộ dependency graph có yêu cầu khác cho cùng module, Gradle còn áp dụng **version conflict resolution**, constraints, platform, dependency locking và các quy tắc liên quan. Muốn bắt buộc chính xác một phiên bản, cân nhắc **rich version `strictly`** hoặc lock state tùy mục tiêu, không chỉ nhìn chuỗi `3.14.0`.
+In Gradle, however, a **fixed version selector** is not always an absolute command meaning "must pick this exact version". If another request for the same module exists anywhere in the dependency graph, Gradle also applies **version conflict resolution**, constraints, platforms, dependency locking, and related rules. To enforce a specific version strictly, consider **rich version `strictly`** or lock state depending on your goal rather than looking solely at the `3.14.0` string.
 
-Mặt khác, ngay cả khi cuối cùng giải quyết ra **đúng một tọa độ** như `com.example:internal-api:1.4.0-SNAPSHOT`, nội dung artifact vẫn có thể đổi nếu nhà phát hành publish snapshot mới. Đó là vấn đề **changing module** chứ không phải dynamic selector.
+On the other hand, even when resolution settles on **one specific coordinate** such as `com.example:internal-api:1.4.0-SNAPSHOT`, artifact contents can still change if the publisher pushes a new snapshot. That is a **changing module** issue, not a dynamic selector.
 
-| Câu hỏi | Ví dụ | Cơ chế chính |
+| Question | Examples | Primary Mechanism |
 | --- | --- | --- |
-| “Chọn số phiên bản nào?” | `3.14.0`, `3.+`, `[3.12,4.0)` | Version selector, graph conflict resolution, constraints, lockfile. |
-| “Một tọa độ có thể có nội dung mới không?” | `1.4-SNAPSHOT`, `changing = true` | Changing module, metadata/artifact caching, repository semantics. |
-| “Khi nào Gradle kiểm tra remote lại?” | `cacheDynamicVersionsFor`, `cacheChangingModulesFor` | TTL của dependency cache, `--refresh-dependencies`, `--offline`. |
-| “Lần chạy sau có đúng version như hôm nay không?” | `dependencyLocking`, version constraints | Khóa kết quả **version resolution**, không đóng băng byte của changing artifact. |
+| "Which version number is chosen?" | `3.14.0`, `3.+`, `[3.12,4.0)` | Version selector, graph conflict resolution, constraints, lockfile. |
+| "Can the same coordinates receive new contents?" | `1.4-SNAPSHOT`, `changing = true` | Changing module, metadata/artifact caching, repository semantics. |
+| "When does Gradle check the remote again?" | `cacheDynamicVersionsFor`, `cacheChangingModulesFor` | Dependency cache TTL, `--refresh-dependencies`, `--offline`. |
+| "Will the next run use the exact same version as today?" | `dependencyLocking`, version constraints | Locks **version resolution** outcomes; does not freeze bytes of a changing artifact. |
 
-**Điểm cốt lõi:** *dynamic* và *changing* là **hai trục độc lập**. Một selector động có thể chọn module release có nội dung bất biến; một selector cố định vẫn có thể trỏ tới changing module.
+**Key takeaway:** *dynamic* and *changing* are **two independent axes**. A dynamic selector can resolve to a release module with immutable contents; a fixed selector can still point to a changing module.
 
-## 2. Bốn nhóm lựa chọn phổ biến
+## 2. Four Common Selection Categories
 
-| Kiểu | Cú pháp ví dụ | Chọn version lúc resolve | Nội dung có thể thay đổi dù cùng version? | Phù hợp |
+| Kind | Example Syntax | Version Selection at Resolution | Can Contents Change Under Same Version? | Best Suited For |
 | --- | --- | --- | --- | --- |
-| **Fixed/static** | `org.slf4j:slf4j-api:2.0.16` | Selector nêu một version cụ thể, nhưng graph có thể áp constraints/conflicts | Thông thường **không nên** bị publish lại; Gradle không bảo đảm chính sách server | Production, release, kiểm thử tái lập. |
-| **Dynamic** | `org.slf4j:slf4j-api:2.0.+`, `[2.0,3.0)` | Gradle chọn một version phù hợp hiện có ở repository và quy tắc resolution | Tùy module được chọn | Tích hợp sớm, kiểm tra tương thích với bản mới. |
-| **Maven SNAPSHOT** | `com.example:lib:1.3-SNAPSHOT` | Selector có tọa độ được chỉ rõ; repository có thể trỏ tới artifact snapshot mới | **Có**, đây là đặc điểm thiết kế của snapshot | Phát triển giữa các nhóm, thử nghiệm trước release. |
-| **Changing module đánh dấu tường minh** | `implementation('com.example:lib:1.3.0') { changing = true }` | Version selector có thể fixed; Gradle coi nội dung module là mutable | **Có** theo khai báo của consumer | Tương tác hệ thống publish lại cùng version, thường là nội bộ. |
+| **Fixed/static** | `org.slf4j:slf4j-api:2.0.16` | Selector states a specific version, though graph constraints/conflicts may apply | Normally **should not** be republished; Gradle does not enforce server policies | Production, releases, reproducible testing. |
+| **Dynamic** | `org.slf4j:slf4j-api:2.0.+`, `[2.0,3.0)` | Gradle chooses a matching version available in repositories under resolution rules | Depends on selected module | Early integration, compatibility checks against newer releases. |
+| **Maven SNAPSHOT** | `com.example:lib:1.3-SNAPSHOT` | Selector specifies explicit coordinates; repository may point to newer snapshot artifacts | **Yes**, by design for snapshots | Cross-team active development, pre-release testing. |
+| **Explicitly marked changing module** | `implementation('com.example:lib:1.3.0') { changing = true }` | Version selector may be fixed; Gradle treats module contents as mutable | **Yes**, per consumer declaration | Interacting with systems republishing the same version, usually internal. |
 
-Một thư viện có tên `1.3-SNAPSHOT` vừa mang một *chuỗi phiên bản cụ thể* vừa được xử lý theo mô hình **changing** trong quy ước Maven. Vì vậy “SNAPSHOT” không phải một kiểu selector thứ năm đối lập hoàn toàn với “fixed”.
+A library versioned `1.3-SNAPSHOT` both carries a *specific version string* and is handled under the **changing** model per Maven convention. Thus "SNAPSHOT" is not a fifth selector kind completely opposite to "fixed".
 
-Hãy dùng bốn nhóm trên để quyết định hành vi mong muốn, thay vì xem mọi dependency đều chỉ là một chuỗi version được thay bằng `+` khi muốn mới hơn.
+Use these four categories to decide the behavior you want, rather than treating every version string as something to turn into `+` whenever you want newer builds.
 
-## 3. Phiên bản cố định (fixed/static): an toàn hơn, nhưng chưa phải khóa tuyệt đối
+## 3. Fixed/Static Versions: Safer, Yet Not an Absolute Lock
 
-Khai báo thông thường trong **Groovy DSL**:
+Standard declaration in **Groovy DSL**:
 
 ```groovy
 plugins {
@@ -89,33 +89,33 @@ dependencies {
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Người đọc biết **version được yêu cầu** mà không cần truy vấn repository.
-- Dễ review khi nâng version; một diff cho thấy bạn đã chủ động thay đổi dependency.
-- Tránh tình huống `3.+` tự chọn phiên bản mới ngay sau khi TTL hết hạn.
-- Thuận lợi cho kiểm thử, quét lỗ hổng, SBOM và kiểm soát chuỗi cung ứng.
+- Readers know the **requested version** without querying a repository.
+- Easy to review version upgrades; a diff shows an intentional dependency change.
+- Avoids situations where `3.+` silently picks up a new version right after a cache TTL expires.
+- Helpful for testing, vulnerability scanning, SBOMs, and supply-chain governance.
 
-Nhưng phải tránh kết luận sai: **“ghi `3.14.0` là chắc chắn toàn graph dùng đúng `3.14.0`.”** Ví dụ giả định:
+Avoid the false assumption: **"writing `3.14.0` guarantees the entire graph uses `3.14.0`."** Hypothetical example:
 
 ```text
-app ───────► commons-lang3:3.14.0  (khai báo trực tiếp)
+app ───────► commons-lang3:3.14.0  (directly declared)
   └► lib-x ─► commons-lang3:3.15.0  (transitive)
 ```
 
-Nếu không có strict constraint, platform hoặc quy tắc khác, cơ chế giải quyết xung đột mặc định của Gradle thường có thể chọn bản **cao hơn**, tức `3.15.0`. Số version cố định của dependency trực tiếp là một **yêu cầu** trong graph; nó không nhất thiết là toàn bộ kết quả cuối cùng.
+Without a strict constraint, platform, or other rule, Gradle's default conflict resolution will typically select the **higher** version, `3.15.0`. A fixed version on a direct dependency is a **request** in the graph; it is not automatically the final outcome.
 
-Để kiểm tra thực tế:
+To verify in practice:
 
 ```bash
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Lệnh cho thấy version được chọn và những lý do liên quan (tùy graph). **Không suy đoán version cuối chỉ từ dòng `implementation`.**
+This command reveals the selected version and relevant reasons (depending on the graph). **Do not guess the final version solely from an `implementation` line.**
 
-### 3.1. Khi thật sự muốn đúng một version: rich version `strictly`
+### 3.1. When You Truly Need One Exact Version: Rich Version `strictly`
 
-Ví dụ Groovy:
+Groovy example:
 
 ```groovy
 dependencies {
@@ -139,17 +139,17 @@ dependencies {
 }
 ```
 
-`strictly` là constraint mạnh: những version khác không được chấp nhận cho yêu cầu đó; nếu graph có constraint khác không tương thích, Gradle có thể **báo lỗi resolution** thay vì âm thầm chọn phiên bản mới. Chỉ dùng strict khi có lý do về tương thích/bảo mật và đã hiểu tác động đến dependencies bắc cầu.
+`strictly` is a strong constraint: no other version is acceptable for that requirement; if the graph contains incompatible constraints, Gradle may **fail resolution** rather than silently picking a newer version. Use strict only when justified by compatibility or security and after understanding its impact on transitive dependencies.
 
-**`strictly` không ngăn người phát hành publish lại byte của artifact cùng tọa độ.** Nó khóa lựa chọn *version*, không thay thế quy trình kiểm tra tính bất biến nội dung.
+**`strictly` does not stop a publisher from overwriting artifact bytes under the same coordinates.** It constrains *version* selection, not content immutability verification.
 
-## 4. Phiên bản động (dynamic): chọn bản mới theo quy tắc, không phải “luôn mới nhất mọi lúc”
+## 4. Dynamic Versions: Rule-Based Selection, Not "Always Latest at Every Moment"
 
-Gradle cho phép các version selector có thể khớp **nhiều version**, thường gặp:
+Gradle supports version selectors that can match **multiple versions**, commonly:
 
 ```groovy
 dependencies {
-    // Mỗi dòng là một ví dụ độc lập; không cần khai báo tất cả cho cùng module.
+    // Each line is an independent example; do not declare multiple for the same module.
     implementation 'org.apache.commons:commons-lang3:3.+'
 }
 ```
@@ -162,25 +162,25 @@ dependencies {
 }
 ```
 
-`3.+` có nghĩa chọn một version trong họ `3.x` phù hợp với các phiên bản có thể được giải quyết, repository metadata và những constraints còn lại; nó **không bảo đảm** là version mới nhất vừa được publish ở thời điểm chạy do dependency cache.
+`3.+` selects a version in the `3.x` line matching resolvable versions, repository metadata, and remaining constraints; it **does not guarantee** picking a newly published version at the exact moment of execution due to dependency caching.
 
-### Các dạng selector động cần nhận biết
+### Common Dynamic Selectors to Recognize
 
-| Selector | Ý nghĩa |
+| Selector | Meaning |
 | --- | --- |
-| `3.+` | Khớp các version bắt đầu theo tiền tố `3.` phù hợp. |
-| `3.14.+` | Khớp nhánh version có tiền tố `3.14.`, nếu publisher thực sự có các bản dạng đó. |
-| `+` | Có thể chấp nhận mọi version phù hợp, rủi ro cao về breaking changes. |
-| `[3.12, 4.0)` | Khoảng từ `3.12` **bao gồm** đến `4.0` **không bao gồm**. |
-| `[3.12, 4.0]` | Bao gồm cả hai cận, nếu tồn tại và các constraints cho phép. |
-| `latest.release` | Chọn version cao nhất với status `release` theo metadata/trạng thái Gradle nhìn thấy. |
-| `latest.integration` | Chọn version cao nhất với status `integration` hoặc thỏa quy tắc status tương ứng; thường rộng hơn release. |
+| `3.+` | Matches suitable versions beginning with the `3.` prefix. |
+| `3.14.+` | Matches versions prefixed with `3.14.`, if the publisher actually publishes such versions. |
+| `+` | Accepts any matching version; high risk of breaking changes. |
+| `[3.12, 4.0)` | Range from `3.12` **inclusive** up to `4.0` **exclusive**. |
+| `[3.12, 4.0]` | Inclusive at both ends, if available and allowed by constraints. |
+| `latest.release` | Selects the highest version with `release` status per metadata/status visible to Gradle. |
+| `latest.integration` | Selects the highest version with `integration` status or matching status rules; typically broader than release. |
 
-**Cẩn thận với range syntax:** dấu `[` / `]` là cận **bao gồm**, dấu `(` / `)` là cận **loại trừ**. Vì vậy `[1.0, 2.0)` loại `2.0`, không phải lấy cả hai cận.
+**Watch range syntax:** `[` / `]` denote **inclusive** bounds, while `(` / `)` denote **exclusive** bounds. Thus `[1.0, 2.0)` excludes `2.0`, rather than including both endpoints.
 
-### 4.1. Dynamic selector có thể chọn SNAPSHOT
+### 4.1. Dynamic Selectors Can Pick SNAPSHOTs
 
-Trong một ví dụ giả định một repository có:
+Suppose a repository hypothetically contains:
 
 ```text
 1.0
@@ -189,26 +189,26 @@ Trong một ví dụ giả định một repository có:
 2.0
 ```
 
-Với selector `1.+` hoặc khoảng `[1,2)`, Gradle có thể chọn `1.2-SNAPSHOT` vì phiên bản đó khớp và đứng cao theo quy tắc version ordering; đừng nghĩ dynamic selector tự động loại mọi prerelease/snapshot.
+With selector `1.+` or range `[1,2)`, Gradle may select `1.2-SNAPSHOT` because it matches and ranks highest under version ordering rules; do not assume dynamic selectors automatically skip prereleases or snapshots.
 
-Muốn chỉ chọn release, cần dùng metadata/status hoặc policy khác phù hợp, ví dụ `latest.release` và quy tắc trạng thái được repository cung cấp. **`latest.release` không phải một phép so sánh chuỗi đơn giản với hậu tố `-SNAPSHOT`**: nó phụ thuộc metadata về status và semantics của kho.
+To select releases only, rely on metadata/status or an appropriate policy such as `latest.release` paired with repository-provided status rules. **`latest.release` is not a simple string check against `-SNAPSHOT`**: it depends on status metadata and repository semantics.
 
-### 4.2. Version động thường dùng khi nào?
+### 4.2. When Are Dynamic Versions Useful?
 
-Có giá trị khi:
+Valuable when:
 
-- Một pipeline chuyên theo dõi **version mới nhất trong nhánh** để phát hiện lỗi tương thích sớm.
-- Nhóm muốn thử nghiệm với prerelease của thư viện nội bộ.
-- Bài kiểm thử tương thích thư viện chạy song song với build release đã khóa.
-- Một ứng dụng mẫu/POC chấp nhận dependency thay đổi theo thời gian.
+- A dedicated pipeline tracks the **latest version on a branch** to catch compatibility issues early.
+- A team tests against prereleases of internal libraries.
+- Library compatibility test suites run alongside locked release builds.
+- A prototype/POC accepts dependencies evolving over time.
 
-Không nên dùng dynamic như mặc định cho production release, thư viện có nhiều consumer, môi trường regulated hoặc build cần tái lập tuyệt đối. Một lệnh `./gradlew build` giống nhau có thể giải quyết ra version khác sau một ngày hoặc trên runner có cache khác.
+Avoid dynamic versions as the default for production releases, libraries with many consumers, regulated environments, or builds requiring strict reproducibility. The exact same `./gradlew build` command can resolve different versions a day later or on a runner with a different cache.
 
-**Quyết định tốt:** dùng dynamic **có chủ đích** cho một luồng cập nhật, đồng thời khóa/ghi lại resolved versions của luồng phát hành.
+**Good practice:** use dynamic versions **intentionally** in an update-checking pipeline while locking or pinning resolved versions in release pipelines.
 
-## 5. Maven SNAPSHOT: cùng tọa độ nhưng artifact có thể được thay mới
+## 5. Maven SNAPSHOT: Same Coordinates, New Artifacts Possible
 
-Maven dùng hậu tố `-SNAPSHOT` cho bản phát triển chưa phát hành ổn định. Ví dụ:
+Maven uses the `-SNAPSHOT` suffix for unstable development builds. Example:
 
 ```groovy
 dependencies {
@@ -216,32 +216,32 @@ dependencies {
 }
 ```
 
-Dòng này mang một **tọa độ logic** `com.example.platform:billing-client:2.1.0-SNAPSHOT`. Repository Maven snapshot có thể được cập nhật sau mỗi lần nhóm producer publish. Tùy cấu hình Maven repository, bản snapshot có thể được lưu với timestamp/build number và metadata ánh xạ từ logical SNAPSHOT tới artifact cụ thể.
+This line carries a **logical coordinate** `com.example.platform:billing-client:2.1.0-SNAPSHOT`. A Maven snapshot repository can update whenever the producer team publishes. Depending on Maven repository configuration, snapshots may be stored with timestamps/build numbers and metadata mapping the logical SNAPSHOT to a specific artifact.
 
 ```text
-Consumer khai báo
+Consumer declares
     com.example.platform:billing-client:2.1.0-SNAPSHOT
                                │
                                ▼
-Kho Maven snapshot có metadata/version của bản publish mới
+Maven snapshot repo holds metadata/version of latest publish
                                │
              ┌─────────────────┴──────────────────┐
              ▼                                    ▼
-   Bản publish sáng nay                    Bản publish buổi chiều
-   API/bytecode phiên bản A                API/bytecode phiên bản B
-   Cùng logical -SNAPSHOT                  Cùng logical -SNAPSHOT
+   Morning publish                         Afternoon publish
+   API/bytecode version A                  API/bytecode version B
+   Same logical -SNAPSHOT                  Same logical -SNAPSHOT
 ```
 
-Vì vậy:
+Consequently:
 
-- Một build chạy sáng nay và chiều nay có thể sử dụng **nội dung khác** mặc dù chuỗi version không đổi.
-- Gradle dùng cơ chế **changing dependency** để quản lý metadata/artifact cache cho Maven SNAPSHOT.
-- Ngay cả khi lockfile ghi `2.1.0-SNAPSHOT`, nó chỉ khóa tọa độ/version logic, **không đóng băng nội dung của bản SNAPSHOT**.
-- Nếu producer publish lại bản SNAPSHOT nhưng consumer chưa refresh cache, consumer có thể vẫn dùng JAR/metadata cũ.
+- A build run this morning and this afternoon may use **different contents** even though the version string never changed.
+- Gradle uses its **changing dependency** mechanism to manage metadata/artifact caching for Maven SNAPSHOTs.
+- Even if a lockfile records `2.1.0-SNAPSHOT`, it locks only the logical coordinate/version, **not the bytes of that SNAPSHOT**.
+- If the producer republishes the SNAPSHOT before the consumer's cache refreshes, the consumer may continue using the older JAR/metadata.
 
-### 5.1. Cần repository có snapshot thật
+### 5.1. Requires a Real Snapshot Repository
 
-Đây là **mẫu cấu hình minh họa**, không phải lệnh có thể chạy với URL giả:
+This is an **illustrative configuration template**, not runnable against the dummy URL:
 
 ```groovy
 repositories {
@@ -261,23 +261,23 @@ dependencies {
 }
 ```
 
-- `mavenCentral()` dành cho thư viện public được publish lên Maven Central.
-- `companySnapshots` phải là **endpoint Maven thật** có module snapshot tương ứng.
-- `mavenContent { snapshotsOnly() }` hạn chế kho này cho snapshot version trong phạm vi Gradle hiểu; giúp tránh hỏi nhầm kho snapshots cho releases.
-- `com.example.platform:billing-client` là tên minh họa; bạn phải thay bằng tọa độ tổ chức thực sự publish.
-- Nếu kho private yêu cầu credentials, cung cấp qua Gradle properties/CI secrets và HTTPS, **không hard-code password** trong file commit.
+- `mavenCentral()` serves public libraries published to Maven Central.
+- `companySnapshots` must be a **real Maven endpoint** hosting the corresponding snapshot module.
+- `mavenContent { snapshotsOnly() }` restricts this repository to snapshot versions as understood by Gradle, avoiding querying a snapshot repo for releases.
+- `com.example.platform:billing-client` is an illustrative name; replace it with coordinates actually published by your organization.
+- If a private repository requires credentials, supply them via Gradle properties/CI secrets over HTTPS; **never hard-code passwords** in committed files.
 
-Nếu project dùng `dependencyResolutionManagement.repositories` tập trung ở `settings.gradle`, hãy đặt kho snapshot ở **đúng block repository của settings** theo `repositoriesMode`, không tùy tiện thêm ở `build.gradle` khi `FAIL_ON_PROJECT_REPOS` đang bật.
+If the project centralizes `dependencyResolutionManagement.repositories` in `settings.gradle`, place the snapshot repository in **settings' repository block** per `repositoriesMode` rather than adding it ad-hoc in `build.gradle` when `FAIL_ON_PROJECT_REPOS` is enabled.
 
-### 5.2. SNAPSHOT khác bản pre-release bất biến
+### 5.2. SNAPSHOT vs. Immutable Pre-Releases
 
-Một version như `2.1.0-rc1` hoặc `2.1.0-beta.2` có thể là bản phát hành thử **có tọa độ riêng và nội dung bất biến**, tùy chính sách publisher. Sự xuất hiện của hậu tố `beta` hoặc `rc` **không tự đồng nghĩa** Gradle phải coi module là changing.
+A version such as `2.1.0-rc1` or `2.1.0-beta.2` can be a pre-release build **with its own coordinates and immutable contents**, depending on publisher policy. Having a `beta` or `rc` suffix **does not automatically make** Gradle treat the module as changing.
 
-Ngược lại, hậu tố `-SNAPSHOT` trong Maven biểu thị convention snapshot có thể đổi nội dung. Hãy đánh giá theo **cách repository publish và metadata**, không chỉ nhìn chuỗi có chữ “alpha/beta”.
+By contrast, the `-SNAPSHOT` suffix in Maven signals the mutable snapshot convention. Evaluate based on **how the repository publishes and serves metadata**, not simply by spotting "alpha/beta" in a string.
 
-## 6. Changing module: phiên bản không đổi nhưng Gradle cần kiểm tra artifact mới
+## 6. Changing Modules: Same Version, Yet Gradle Checks for Newer Artifacts
 
-Ngoài Maven SNAPSHOT, Gradle có thể được chỉ thị xem **bất kỳ external module dependency** nào là changing:
+Beyond Maven SNAPSHOTs, Gradle can be told to treat **any external module dependency** as changing:
 
 **Groovy DSL:**
 
@@ -299,42 +299,42 @@ dependencies {
 }
 ```
 
-Hai đoạn đều là **minh họa cho module giả định**. Không thể chạy nếu module không được publish trong một repository thực tế.
+Both snippets **illustrate a hypothetical module**. They cannot resolve unless the module is published in a real repository.
 
-Cách hiểu:
+How to read this:
 
-- `2.1.0` vẫn là **một version selector cụ thể**, không biến thành `2.+`.
-- `changing = true` chỉ báo cho Gradle rằng metadata/artifact của **tọa độ này có thể đổi**.
-- Gradle dùng **changing module cache policy** cho module đó, thay vì giả định một version thông thường bất biến.
-- Phương pháp này không khiến producer tự phát hành file; bạn vẫn cần một kho cung cấp artifact hợp lệ.
+- `2.1.0` remains **a specific version selector**, not `2.+`.
+- `changing = true` simply tells Gradle that metadata/artifacts for **these coordinates may change**.
+- Gradle applies its **changing module cache policy** to that module instead of assuming a normal immutable version.
+- This flag does not cause producers to publish files; you still need a repository serving valid artifacts.
 
-Tình huống sử dụng là một nhóm nội bộ **chủ động publish lại cùng GAV** trong vòng phát triển ngắn, hoặc tương tác với repository không dùng `-SNAPSHOT` nhưng có semantics tương tự. Trong production, nên tránh publish lại một release version; version bất biến mới là nền tảng để audit và debug.
+Use cases include internal teams **intentionally republishing the same GAV** during rapid development, or interacting with repositories that do not use `-SNAPSHOT` yet behave mutably. In production, avoid republishing release versions; immutable versions are the foundation for auditing and debugging.
 
-### 6.1. Changing và dynamic có thể cùng xuất hiện
+### 6.1. Changing and Dynamic Can Appear Together
 
-Hai cờ diễn đạt hai loại biến động:
+The two flags express two kinds of variability:
 
-- **Dynamic selector:** yêu cầu một tập phiên bản, ví dụ `2.+`. Sau TTL, Gradle có thể chọn bản `2.5` thay vì `2.4`.
-- **Changing module:** sau khi chọn `2.4-SNAPSHOT` hoặc module được đánh dấu `changing`, Gradle còn có thể thấy **artifact mới của cùng tọa độ** sau TTL khác.
+- **Dynamic selector:** requests a range of versions, such as `2.+`. After the TTL expires, Gradle may choose `2.5` instead of `2.4`.
+- **Changing module:** after selecting `2.4-SNAPSHOT` or a module marked `changing`, Gradle may discover a **new artifact for the same coordinates** after the other TTL expires.
 
-Trong một graph có dynamic selector trỏ đến SNAPSHOT, **cả hai quy tắc cache** có thể cùng quan trọng: cache của phép chọn số version và cache của metadata/nội dung module changing.
+When a dynamic selector resolves to a SNAPSHOT, **both cache rules** matter: caching the version-number selection and caching changing module metadata/contents.
 
-## 7. Hai TTL cache trong Gradle: mặc định đều 24 giờ
+## 7. Gradle's Two Cache TTLs: Both Default to 24 Hours
 
-Gradle lưu thông tin resolution tại Gradle User Home cache, không cần tải lại mọi artifact ở mỗi lần chạy. Điều này tăng tốc và giảm phụ thuộc mạng, nhưng khiến một dependency động hoặc changing không lập tức nhận giá trị mới.
+Gradle caches resolution state in the Gradle User Home cache so it does not re-download artifacts on every invocation. This speeds up builds and reduces network dependence, yet means dynamic or changing dependencies do not pick up updates instantaneously.
 
-Theo Gradle Dependency Caching/ResolutionStrategy, mặc định:
+Per Gradle Dependency Caching / ResolutionStrategy defaults:
 
-| Cache | Mục tiêu | TTL mặc định | Ví dụ |
+| Cache | Target | Default TTL | Example |
 | --- | --- | --- | --- |
-| **Dynamic version cache** | Kết quả ánh xạ selector động → version đã được chọn | **24 giờ** | `3.+` → `3.18.0` |
-| **Changing module cache** | Metadata và artifact của module được xem là changing | **24 giờ** | `2.1-SNAPSHOT` có artifact mới trên server |
+| **Dynamic version cache** | Mapping of dynamic selector → selected version | **24 hours** | `3.+` → `3.18.0` |
+| **Changing module cache** | Metadata and artifacts of modules considered changing | **24 hours** | `2.1-SNAPSHOT` has a newer artifact on the server |
 
-Các con số ở hàng ví dụ chỉ là minh họa; phiên bản thực tế tùy repository tại thời điểm resolve.
+Numbers in the example column are illustrative; actual resolved versions depend on repository contents at resolution time.
 
-### 7.1. Điều chỉnh TTL qua `ResolutionStrategy`
+### 7.1. Tuning TTLs via `ResolutionStrategy`
 
-**Groovy DSL — mảnh cấu hình `build.gradle`:**
+**Groovy DSL — `build.gradle` configuration snippet:**
 
 ```groovy
 configurations.configureEach {
@@ -352,63 +352,63 @@ configurations.configureEach {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `cacheDynamicVersionsFor 10, 'minutes'`: sau TTL dynamic, Gradle có thể truy vấn lại metadata để chọn version phù hợp từ kho.
-- `cacheChangingModulesFor 30, 'minutes'`: sau TTL changing, Gradle có thể kiểm tra lại metadata và artifact của **cùng module/version**.
-- `configurations.configureEach`: áp dụng chính sách cho các configuration của project khi được cấu hình, tránh phải gọi logic eager cho từng configuration.
-- Hai TTL có thể chọn **khác nhau** vì mục tiêu khác nhau.
-- Đây là **ví dụ cấu hình thay đổi chính sách cache của project**, không phải một yêu cầu bắt buộc cho mọi dự án.
+- `cacheDynamicVersionsFor 10, 'minutes'`: once the dynamic TTL expires, Gradle re-queries metadata to select a matching version from the repository.
+- `cacheChangingModulesFor 30, 'minutes'`: once the changing TTL expires, Gradle checks metadata and artifacts for **the same module/version**.
+- `configurations.configureEach`: applies the policy lazily as configurations are configured, avoiding eager configuration of every configuration.
+- The two TTLs can have **different values** because they serve different purposes.
+- This is an **example configuration altering project cache policy**, not a requirement for every project.
 
-Với một môi trường test chuyên tích hợp snapshot, bạn có thể thử `cacheChangingModulesFor 0, 'seconds'` để kiểm tra thường xuyên. Nhưng TTL quá ngắn gây thêm request, chậm build, tăng tải kho và làm kết quả dễ thay đổi giữa các lần chạy; không nên bật trên mọi máy/CI theo phản xạ.
+In a dedicated snapshot integration test environment, you might try `cacheChangingModulesFor 0, 'seconds'` to check frequently. However, overly short TTLs add network requests, slow down builds, increase repository load, and make outcomes fluctuate between runs; do not enable zero TTLs across all developer machines or CI by reflex.
 
-### 7.2. TTL không phải lịch chạy tự động
+### 7.2. TTL Is Not a Background Scheduled Job
 
-“Cache 24 giờ” **không có nghĩa** Gradle tự tải mới đúng sau 24 giờ. Nó có nghĩa khi một lần resolve tương ứng xảy ra sau khi entry hết hiệu lực, Gradle có thể kiểm tra lại nguồn. Nếu không có build được chạy, sẽ không có việc refresh tự động. Nếu không có version/artifact mới trên kho, kết quả có thể giữ nguyên dù đã hết TTL.
+"24-hour cache" **does not mean** Gradle automatically downloads updates every 24 hours. It means that when a resolution occurs after the cached entry expires, Gradle checks the remote source again. If no build runs, nothing refreshes. If the repository has no newer version or artifact, the outcome stays the same even after the TTL expires.
 
-Đối với môi trường doanh nghiệp có proxy/mirror, repository cũng có chính sách cache riêng. Một lệnh refresh ở Gradle client không thể làm xuất hiện artifact nếu mirror chưa đồng bộ hoặc server trả metadata lỗi.
+In enterprise environments with proxies/mirrors, repositories also have their own cache policies. Refreshing on the Gradle client cannot make an artifact appear if the mirror has not synced or the server returns stale metadata.
 
-## 8. `--refresh-dependencies` và `--offline`: hai lệnh đối lập về mục đích
+## 8. `--refresh-dependencies` and `--offline`: Opposite Intents
 
-Muốn kiểm tra nguồn remote lại trong một lần chạy:
+To re-verify remote sources on a single run:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath --refresh-dependencies
 ```
 
-Hoặc chạy task cần resolution:
+Or on a task requiring resolution:
 
 ```bash
 ./gradlew compileJava --refresh-dependencies
 ```
 
-**`--refresh-dependencies`** yêu cầu Gradle kiểm tra lại metadata/version/artifact theo repository được cấu hình, thay vì dùng nguyên thông tin đã cache theo TTL. Nó **không cam kết tải lại từng byte**: Gradle có thể dùng checksum và HTTP HEAD để xác nhận file đang cache không đổi, rồi tái sử dụng artifact hợp lệ.
+**`--refresh-dependencies`** instructs Gradle to re-check metadata, versions, and artifacts against configured repositories instead of trusting cached TTL entries. It **does not guarantee re-downloading every byte**: Gradle can use checksums and HTTP HEAD requests to verify cached files are unchanged and reuse valid artifacts.
 
-Đừng hiểu lệnh này là “xóa toàn bộ Gradle cache”, “nâng toàn bộ module lên bản mới nhất” hoặc “chữa mọi lỗi phiên bản”. Với version cố định và không có change/graph override, selected version có thể vẫn như cũ.
+Do not mistake this flag for "wipe the entire Gradle cache", "upgrade all modules to latest", or "fix any version error". With fixed versions and no changes or graph overrides, selected versions remain identical.
 
-Ngược lại:
+Conversely:
 
 ```bash
 ./gradlew compileJava --offline
 ```
 
-**`--offline`** dùng dependency cache hiện có và **không truy cập mạng để resolution**. Nếu module/metadata cần thiết chưa được cache, build có thể fail ngay cả khi repository remote có artifact hợp lệ. Với dynamic/changing, cache cũ có thể được sử dụng trong offline mode mà không kiểm tra version mới trên server.
+**`--offline`** uses the existing dependency cache and **makes no network requests for resolution**. If required modules or metadata are missing from the cache, the build fails even if the remote repository hosts valid artifacts. For dynamic/changing modules, stale cached entries are reused in offline mode without checking the server for updates.
 
-| Tình huống | Lệnh phù hợp | Giới hạn |
+| Situation | Appropriate Command | Limitation |
 | --- | --- | --- |
-| Muốn dùng kết quả cache trong điều kiện bình thường | `./gradlew build` | Dynamic/changing có TTL riêng; cache có thể stale. |
-| Muốn kiểm tra remote ngay lần này | `./gradlew build --refresh-dependencies` | Không tạo module chưa được publish; không sửa credentials. |
-| Phải làm việc không có mạng | `./gradlew build --offline` | Chỉ có thể dùng module/metadata đã cache. |
-| Muốn xem version được chọn | `./gradlew dependencyInsight --dependency module --configuration runtimeClasspath` | Chỉ kiểm tra một configuration cụ thể. |
-| Muốn danh sách graph | `./gradlew dependencies --configuration runtimeClasspath` | Output tùy repository/constraints và version tại thời điểm resolve. |
+| Normal cached execution | `./gradlew build` | Dynamic/changing entries have TTLs; cache may be stale. |
+| Force remote check this run | `./gradlew build --refresh-dependencies` | Cannot conjure unpublished modules; does not fix credentials. |
+| Must work without network | `./gradlew build --offline` | Can use only already-cached modules and metadata. |
+| Inspect selected version | `./gradlew dependencyInsight --dependency module --configuration runtimeClasspath` | Inspects one specific configuration. |
+| View full graph | `./gradlew dependencies --configuration runtimeClasspath` | Output depends on repositories, constraints, and versions at resolution time. |
 
-**Không nên kết hợp `--offline` với mong muốn buộc lấy snapshot mới**: hai mục đích đó mâu thuẫn. Nếu cần artifact mới, phải có mạng/kho hoặc một cách cung cấp artifact được quản lý.
+**Do not combine `--offline` with expecting fresh snapshots**: those two goals contradict each other. Obtaining new artifacts requires network/repository access or a managed artifact distribution.
 
-## 9. Ví dụ Gradle + Java 17 đầy đủ: bắt đầu bằng fixed version
+## 9. Complete Gradle + Java 17 Example: Starting with a Fixed Version
 
-Mục tiêu thực hành là tạo một ứng dụng Java 17 dùng thư viện có **version cố định** để có output đáng tin cậy, sau đó sửa *chính selector* để quan sát dynamic resolution. Chúng ta dùng Apache Commons Lang 3 đã phát hành trên Maven Central, không phụ thuộc kho snapshot nội bộ.
+The hands-on goal is building a Java 17 app using a library with a **fixed version** for predictable output, then modifying *only the selector* to observe dynamic resolution. We use Apache Commons Lang 3 published on Maven Central, avoiding reliance on any internal snapshot repository.
 
-Thư mục:
+Directory layout:
 
 ```text
 version-selectors-lab/
@@ -427,20 +427,20 @@ version-selectors-lab/
                 └── Main.java
 ```
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 có thể dùng cho Java toolchain.
-- Gradle Wrapper được cấu hình cho một Gradle 8.x tương thích, ví dụ **8.10.2**, hoặc phiên bản Wrapper hiện có của nhóm hỗ trợ Java 17.
-- Có kết nối Maven Central cho lần tải đầu, hoặc dependency đã có trong cache.
-- Các lệnh Unix dùng `./gradlew`; trên Windows dùng `gradlew.bat`.
+- JDK 17 available for the Java toolchain.
+- Gradle Wrapper configured for a compatible Gradle 8.x version, e.g., **8.10.2**, or your team's existing Wrapper supporting Java 17.
+- Access to Maven Central on first download, or dependencies already cached.
+- Unix commands use `./gradlew`; on Windows use `gradlew.bat`.
 
-Nếu chưa có Wrapper, trên máy đã cài Gradle thích hợp, có thể tạo một lần bằng:
+If a Wrapper does not yet exist on a machine with a compatible Gradle installed, generate it once with:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ```
 
-Sau đó commit các file Wrapper vào repository khi làm trong nhóm. Không dùng lệnh tạo Wrapper để thay phiên bản dự án production mà chưa kiểm tra tương thích.
+Commit Wrapper files to version control when working in a team. Do not use the wrapper command to alter a production project's Gradle version without checking compatibility.
 
 **`settings.gradle`:**
 
@@ -448,7 +448,7 @@ Sau đó commit các file Wrapper vào repository khi làm trong nhóm. Không d
 rootProject.name = 'version-selectors-lab'
 ```
 
-**`build.gradle` — bản đầy đủ, Groovy DSL:**
+**`build.gradle` — complete version, Groovy DSL:**
 
 ```groovy
 plugins {
@@ -473,7 +473,7 @@ application {
     mainClass = 'demo.Main'
 }
 
-// Chỉ phục vụ thực hành javac/java thủ công trong mục 9.2.
+// Used solely for manual javac/java practice in section 9.2.
 tasks.register('copyRuntimeDeps', Copy) {
     from(configurations.runtimeClasspath)
     into(layout.buildDirectory.dir('runtime-libs'))
@@ -498,47 +498,47 @@ public final class Main {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `application` là core Gradle plugin, cung cấp task `run` và Java support phù hợp.
-- `repositories { mavenCentral() }` nói nơi lấy Commons Lang, **không tự chọn version**.
-- `implementation '...:3.14.0'` yêu cầu version cụ thể.
-- `java.toolchain.languageVersion = 17` yêu cầu JDK 17 cho các task Java liên quan.
-- `Main.java` sử dụng trực tiếp `StringUtils` của thư viện ngoài, nên nếu dependency không resolve/không có trên classpath, Java compilation sẽ fail.
-- Task `copyRuntimeDeps` chỉ để đưa các JAR runtime về thư mục dễ truy cập khi gọi `javac`/ `java` thủ công.
+- `application` is a core Gradle plugin providing the `run` task and appropriate Java support.
+- `repositories { mavenCentral() }` specifies where to fetch Commons Lang; it **does not pick the version**.
+- `implementation '...:3.14.0'` requests a specific version.
+- `java.toolchain.languageVersion = 17` requests JDK 17 for relevant Java tasks.
+- `Main.java` directly uses the external `StringUtils` class, so if the dependency fails to resolve or is absent from the classpath, Java compilation fails.
+- The `copyRuntimeDeps` task merely copies runtime JARs to an easy-to-access folder for manual `javac`/`java` invocations.
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --version
 ./gradlew -q run
 ```
 
-Khi Maven Central truy cập được và không có cấu hình môi trường khác phá ví dụ, stdout **do Java in ra** là:
+When Maven Central is reachable and no external environment setting breaks the example, **stdout printed by Java** is:
 
 ```text
 Capitalize: Gradle
 Blank: true
 ```
 
-Đây là output của `Main.main`, không phải output cố định của toàn bộ Gradle console. Nếu dùng `-q`, log Gradle được giảm bớt nhưng lỗi resolution/compilation vẫn được báo.
+This is the output of `Main.main`, not fixed output for the entire Gradle console. Using `-q` reduces Gradle logs while still reporting resolution/compilation errors.
 
-### 9.1. Xem version thực sự được giải quyết
+### 9.1. Inspecting the Actually Resolved Version
 
-Dùng:
+Run:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Trong ví dụ đơn giản chỉ khai báo Commons Lang 3.14.0, bản được chọn kỳ vọng là **3.14.0**. Nếu sửa build để có constraints hoặc dependency khác, kết quả có thể thay đổi; hãy đọc dependency insight thay vì coi version ở dòng `implementation` là kết quả cuối.
+In this simple example declaring only Commons Lang 3.14.0, the expected selected version is **3.14.0**. If you alter the build to introduce constraints or other dependencies, the outcome may change; inspect `dependencyInsight` rather than treating the `implementation` line as final.
 
-### 9.2. Biên dịch và chạy bằng `javac`/`java` sau khi Gradle đã tải thư viện
+### 9.2. Compiling and Running with `javac`/`java` After Gradle Downloads Libraries
 
-Vì `Main.java` import `org.apache.commons.lang3.StringUtils`, gọi thẳng `javac Main.java` **không đủ**: cần Commons Lang JAR trên classpath.
+Because `Main.java` imports `org.apache.commons.lang3.StringUtils`, running `javac Main.java` alone is **insufficient**: the Commons Lang JAR must be on the classpath.
 
-Từ root trên Unix:
+From the root on Unix:
 
 ```bash
 ./gradlew copyRuntimeDeps
@@ -547,14 +547,14 @@ javac -cp "build/runtime-libs/*" -d manual-classes src/main/java/demo/Main.java
 java -cp "manual-classes:build/runtime-libs/*" demo.Main
 ```
 
-Với `javac`/ `java` của JDK 17 và thư viện đã được copy, Java in:
+With JDK 17 `javac`/`java` and the copied library, Java prints:
 
 ```text
 Capitalize: Gradle
 Blank: true
 ```
 
-Trên Windows CMD/PowerShell, tạo thư mục bằng `mkdir manual-classes` nếu chưa có; dấu phân cách classpath của Windows là **`;`**, ví dụ:
+On Windows CMD/PowerShell, create `manual-classes` with `mkdir manual-classes` if absent; Windows' classpath separator is **`;`**, for example:
 
 ```powershell
 .\gradlew.bat copyRuntimeDeps
@@ -563,11 +563,11 @@ javac -cp "build/runtime-libs/*" -d manual-classes src/main/java/demo/Main.java
 java -cp "manual-classes;build/runtime-libs/*" demo.Main
 ```
 
-`javac` và `java` chạy **mã Java**, còn Gradle quyết định dependency/version và đưa các JAR cần thiết về máy. Đây là cách phân biệt build tool/dependency management với Java compiler thực tế.
+`javac` and `java` execute **Java code**, while Gradle handles dependency/version resolution and fetches the needed JARs locally. This separates build-tool dependency management from the underlying Java compiler.
 
-## 10. Thử dynamic version với cùng ứng dụng
+## 10. Trying a Dynamic Version on the Same Application
 
-Trong **một bản copy của project lab**, đổi đúng dòng dependency thành:
+In **a copy of the lab project**, change just the dependency line to:
 
 ```groovy
 dependencies {
@@ -575,20 +575,20 @@ dependencies {
 }
 ```
 
-Lúc này không nên cam kết trong README rằng Gradle “sẽ luôn chọn 3.14.0” hay “sẽ luôn chọn bản cao nhất hiện có ngay bây giờ”. Phiên bản được chọn phụ thuộc metadata ở repository, các rules/constraints của graph và **dynamic version cache** trên máy.
+At this point, do not claim in a README that Gradle "will always choose 3.14.0" or "will always pick the highest version available right now". The selected version depends on repository metadata, graph rules/constraints, and the local **dynamic version cache**.
 
-Kiểm tra:
+Check:
 
 ```bash
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath --refresh-dependencies
 ```
 
-Hai lần resolution có thể cho cùng kết quả nếu không có version mới, hoặc kết quả khác nếu repository đã publish version phù hợp mới và không có ràng buộc khác. Lần hai chủ động kiểm tra lại nguồn thay vì đợi TTL cache mặc định.
+Both resolutions may yield the same version if no new version exists, or different results if the repository published a newer matching version and no other constraint restricts it. The second command actively checks the remote instead of waiting for the default cache TTL.
 
-Nếu bản Commons Lang 3.x được chọn vẫn cung cấp `StringUtils.capitalize` và `StringUtils.isBlank` tương thích Java 17, `./gradlew run` có thể chạy như trước. Nhưng dynamic selection có rủi ro bản mới thay yêu cầu JDK hoặc API. Khi build fail sau khi đổi selector, kiểm tra version thực tế và release notes trước khi thay code một cách mù quáng.
+If the selected Commons Lang 3.x version still provides `StringUtils.capitalize` and `StringUtils.isBlank` compatible with Java 17, `./gradlew run` can still succeed. However, dynamic selection carries the risk of a newer release changing JDK requirements or APIs. When a build fails after changing selectors, inspect the resolved version and release notes before blindly modifying code.
 
-**Thử giới hạn bằng khoảng:**
+**Testing a range bound:**
 
 ```groovy
 dependencies {
@@ -596,11 +596,11 @@ dependencies {
 }
 ```
 
-Selector này nêu khoảng được chấp nhận, nhưng **không tự bảo đảm chỉ chọn release đã qua kiểm thử**. Dùng dynamic để thử tương thích và **lock/pin** kết quả cho pipeline release khi phù hợp.
+This selector expresses an acceptable range, yet **does not guarantee selecting only tested releases**. Use dynamic selectors to test compatibility and **lock/pin** results in release pipelines as appropriate.
 
-## 11. Thực hành mô hình SNAPSHOT/changing: phần minh họa có điều kiện
+## 11. Practicing the SNAPSHOT/Changing Model: Conditional Illustration
 
-Vì Maven Central không phải kho để tự ý publish SNAPSHOT của tổ chức, những đoạn sau giả định bạn có **kho Maven snapshot nội bộ hợp lệ**. Đây là cấu hình minh họa để áp dụng vào một project thật sau khi thay repository URL, credentials và GAV:
+Since Maven Central is not a sandbox for publishing your own organization's SNAPSHOTs, the following snippets assume you have a **valid internal Maven snapshot repository**. These are illustrative configurations to adapt to a real project after replacing repository URLs, credentials, and GAVs:
 
 ```groovy
 repositories {
@@ -617,16 +617,16 @@ dependencies {
 }
 ```
 
-Muốn quan sát thay đổi nội dung:
+To observe content changes:
 
-1. Nhóm producer publish SNAPSHOT lần A.
-2. Consumer resolve `2.1.0-SNAPSHOT` và lưu cache metadata/artifact.
-3. Nhóm producer publish SNAPSHOT lần B **với cùng logical version**.
-4. Consumer chạy lại trước khi changing cache hết TTL; có thể vẫn dùng bản A.
-5. Sau TTL hoặc với `--refresh-dependencies`, nếu server/mirror trả metadata và artifact mới, consumer có thể lấy bản B.
-6. Dùng kiểm tra tích hợp/giá trị artifact thực tế để xác minh, không chỉ nhìn chuỗi `2.1.0-SNAPSHOT`.
+1. The producer team publishes SNAPSHOT build A.
+2. The consumer resolves `2.1.0-SNAPSHOT` and caches metadata/artifact.
+3. The producer team publishes SNAPSHOT build B **with the same logical version**.
+4. The consumer runs again before the changing cache TTL expires; it may still use build A.
+5. After the TTL expires or with `--refresh-dependencies`, if the server/mirror returns updated metadata and artifacts, the consumer receives build B.
+6. Verify with integration tests or actual artifact behavior, not merely by reading the `2.1.0-SNAPSHOT` string.
 
-Nếu tổ chức publish lại version **không có `-SNAPSHOT`**, consumer có thể đánh dấu:
+If an organization republishes a version **without `-SNAPSHOT`**, the consumer can mark it:
 
 ```groovy
 dependencies {
@@ -636,15 +636,15 @@ dependencies {
 }
 ```
 
-Như vậy Gradle biết cần dùng **changing module TTL**. Tuy nhiên thay vì dùng việc publish lại release version lâu dài, tốt hơn nên thay quy trình phát hành thành **version bất biến** (mỗi build có version/commit identity riêng), nhất là với production.
+This informs Gradle to apply the **changing module TTL**. Rather than republishing release versions long-term, however, switch your release workflow to **immutable versions** (each build gets a distinct version/commit identity), especially for production.
 
-**Không coi project lab ở mục 9 và snippet kho `.invalid` này là một build duy nhất có thể copy nguyên rồi chạy.** Cần một artifact snapshot thật và quyền truy cập đúng thì ví dụ snapshot mới resolve được.
+**Do not treat the section 9 lab project and this `.invalid` repo snippet as a single copy-pasteable runnable build.** A real snapshot artifact and valid access permissions are needed for snapshot resolution to work.
 
-## 12. Dependency locking: ổn định version động, không “đóng băng” SNAPSHOT
+## 12. Dependency Locking: Stabilizing Dynamic Versions, Not "Freezing" SNAPSHOTs
 
-**Dependency locking** lưu lại **những version thực sự được giải quyết** cho configuration, bao gồm dependency bắc cầu, để lần chạy sau kiểm tra và giữ cùng tập version. Đây là cách quan trọng để sử dụng dynamic selector trong một môi trường cần tái lập.
+**Dependency locking** records **the actual resolved versions** for configurations, including transitive dependencies, so subsequent runs verify and retain that same version set. It is an essential technique when using dynamic selectors in environments needing reproducibility.
 
-Ví dụ trong `build.gradle`:
+Example in `build.gradle`:
 
 ```groovy
 dependencyLocking {
@@ -660,46 +660,46 @@ dependencyLocking {
 }
 ```
 
-Sau khi bật locking, thực hiện một lệnh có resolution các configuration phù hợp:
+After enabling locking, run a command that resolves the relevant configurations:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Gradle tạo/cập nhật **`gradle.lockfile`** theo project/configuration đã được resolve. Commit file đó vào version control sau khi kiểm tra kết quả. Một lần chạy sau vẫn có thể khai báo `3.+`, nhưng lockfile giữ version đã chọn khi locking áp dụng.
+Gradle generates or updates **`gradle.lockfile`** per resolved project/configuration. Commit that file to version control after reviewing the result. Future builds can keep declaring `3.+`, while the lockfile enforces the selected version whenever locking is active.
 
-### 12.1. Một vòng đời cập nhật version động an toàn
+### 12.1. A Safe Dynamic Version Update Lifecycle
 
-1. Đội phát triển khai báo selector `3.+` nhằm chấp nhận bản Commons Lang mới trong nhánh được duyệt.
-2. Chạy resolution với `--write-locks`, kiểm tra version được chọn.
-3. Chạy `./gradlew test` / integration tests và kiểm tra các cảnh báo compatibility.
-4. Review thay đổi `gradle.lockfile`, commit cùng source/config liên quan.
-5. CI chạy với lock state để tránh tự nâng version sau mỗi TTL.
-6. Khi muốn nâng lại, chủ động cập nhật lock file và kiểm thử, không sửa cache thủ công.
+1. The team declares selector `3.+` to accept newer Commons Lang releases within an approved branch.
+2. Run resolution with `--write-locks` and inspect selected versions.
+3. Run `./gradlew test` / integration tests and check compatibility warnings.
+4. Review changes to `gradle.lockfile` and commit alongside relevant sources/configs.
+5. CI runs with lock state enforced so versions do not auto-upgrade after each TTL.
+6. When ready to upgrade again, intentionally update the lockfile and test instead of editing caches manually.
 
-Muốn cập nhật một số module cụ thể, Gradle hỗ trợ:
+To update specific modules, Gradle supports:
 
 ```bash
 ./gradlew dependencies --update-locks org.apache.commons:commons-lang3
 ```
 
-Cập nhật module có thể tác động các module bắc cầu theo các constraints. Review toàn bộ lock diff, không chỉ dòng dependency trực tiếp. Tùy multi-project và configuration nào được resolve, lock state có thể chỉ ghi những configuration thực sự tham gia; dùng đúng lệnh/task cho project cần khóa.
+Updating a module can affect transitive modules under constraints. Review the entire lock diff, not just the direct dependency line. Depending on multi-project setup and which configurations resolve, lock state may record only participating configurations; run the appropriate tasks for projects being locked.
 
-### 12.2. Không dùng locking để chứng minh changing version có nội dung bất biến
+### 12.2. Do Not Use Locking to Claim Changing Versions Have Immutable Contents
 
-Gradle khuyến cáo **không dùng dependency locking như cách xử lý changing modules**, ví dụ `-SNAPSHOT`. Lockfile chứa logical version `2.1.0-SNAPSHOT`, nhưng artifact đằng sau version đó có thể đổi và Gradle cảnh báo khi lưu lock state có changing dependency.
+Gradle advises **against using dependency locking as a solution for changing modules** such as `-SNAPSHOT`. A lockfile records the logical version `2.1.0-SNAPSHOT`, yet the artifact behind that version can change, and Gradle warns when saving lock state containing changing dependencies.
 
-Cần tái lập byte-for-byte thì phải:
+For byte-for-byte reproducibility, you must:
 
-- Dùng **version bất biến**, tốt nhất được publish một lần với metadata rõ ràng.
-- Có thể kết hợp **dependency verification** (checksum/signature) để kiểm tra tính toàn vẹn artifact, nhưng không xem verification thay cho chính sách version immutable.
-- Với môi trường đòi audit chặt, lưu tọa độ, checksum, nguồn repository và kết quả build/CI phù hợp.
+- Use **immutable versions**, ideally published once with clear metadata.
+- Optionally combine with **dependency verification** (checksums/signatures) to verify artifact integrity, without treating verification as a substitute for an immutable-version policy.
+- For tightly audited environments, store coordinates, checksums, repository sources, and build/CI provenance appropriately.
 
-Đây là điểm phân biệt quan trọng nhất: **locking giữ số version**, không khiến repository không thể publish lại file dưới cùng số version.
+Here is the crucial distinction: **locking pins version numbers**, it does not stop a repository from republishing files under the same version number.
 
-## 13. Version catalog giúp tập trung khai báo, không tự là lockfile
+## 13. Version Catalogs Centralize Declarations, They Are Not Lockfiles
 
-Với Gradle hỗ trợ version catalogs, bạn có thể đặt version ở `gradle/libs.versions.toml`:
+In Gradle versions supporting version catalogs, you can store versions in `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -709,7 +709,7 @@ commonsLang = "3.14.0"
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang" }
 ```
 
-Và dùng trong `build.gradle`:
+And reference them in `build.gradle`:
 
 ```groovy
 dependencies {
@@ -725,15 +725,15 @@ dependencies {
 }
 ```
 
-Catalog giúp nhiều module dùng **cùng một yêu cầu version** và giảm lặp. Nó **không tự khóa resolved transitive graph** và không tự làm một `SNAPSHOT` trở thành immutable. Nếu trong catalog ghi `"3.+"`, đó vẫn là **selector động** và có rủi ro như khi ghi trực tiếp trong `implementation`.
+Catalogs let multiple modules share **the same version request** and reduce duplication. They **do not lock the resolved transitive graph**, nor do they make a `SNAPSHOT` immutable. If the catalog specifies `"3.+"`, it remains a **dynamic selector** with the exact same risks as writing it directly in `implementation`.
 
-Có thể dùng version catalog **cùng với** dependency locking và dependency verification: mỗi cơ chế giải quyết một vấn đề khác nhau. Đừng nhầm một danh sách version ở TOML với trạng thái resolution đã chốt trong lockfile.
+You can combine a version catalog **with** dependency locking and dependency verification: each addresses a distinct concern. Do not confuse a TOML version list with resolved resolution state pinned in a lockfile.
 
-## 14. Kiểm tra vì sao Gradle chọn một version khác mong đợi
+## 14. Investigating Why Gradle Selected an Unexpected Version
 
-Một dependency có thể xuất hiện ở nhiều nơi: trực tiếp trong module, transitive qua thư viện khác, trong platform/BOM hoặc do plugin thêm configuration. Vì thế xem `build.gradle` là chưa đủ.
+A dependency can enter from many places: directly in the module, transitively via another library, from a platform/BOM, or added by a plugin configuration. Reading `build.gradle` alone is not enough.
 
-Lệnh hữu ích cho Java project:
+Useful commands for a Java project:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -741,14 +741,14 @@ Lệnh hữu ích cho Java project:
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Những điều cần đọc:
+What to read:
 
-- **Requested**: selector mà một cạnh dependency trong graph yêu cầu.
-- **Selected**: version/component cuối mà Gradle chọn sau resolution.
-- **Selection reasons**: nguyên nhân có thể bao gồm conflict resolution, constraint, forced version, rule hoặc dependency locking.
-- **Repository/metadata**: khi artifact không tìm thấy hoặc version động không có lựa chọn hợp lệ, cần kiểm tra kho và metadata.
+- **Requested**: the selector requested by an edge in the graph.
+- **Selected**: the final version/component chosen by Gradle after resolution.
+- **Selection reasons**: causes such as conflict resolution, constraints, forced versions, rules, or dependency locking.
+- **Repository/metadata**: when artifacts are missing or dynamic versions find no valid match, check repositories and metadata.
 
-Ví dụ minh họa output của `dependencies`:
+Illustrative `dependencies` output excerpt:
 
 ```text
 +--- org.example:client:1.0
@@ -756,13 +756,13 @@ Ví dụ minh họa output của `dependencies`:
 \--- org.apache.commons:commons-lang3:3.14.0 -> 3.15.0
 ```
 
-Đây là **đồ thị giả định**, không phải stdout từ project lab ở mục 9. Mũi tên `3.14.0 -> 3.15.0` cho thấy yêu cầu trực tiếp một version nhưng graph chọn version khác. Thực tế các quy tắc constraint/platform/metadata có thể tạo kết quả khác.
+This is a **hypothetical graph**, not stdout from the section 9 lab project. The arrow `3.14.0 -> 3.15.0` shows a direct request for one version while the graph selected another. Real builds with constraints, platforms, or metadata rules may produce different outputs.
 
-**Không áp dụng duy nhất một kết quả cho mọi configuration:** `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath` và các configuration khác có thể có dependency graph khác nhau. Khi muốn debug một task compile/test cụ thể, kiểm tra configuration mà task ấy dùng.
+**Do not generalize one result across every configuration:** `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, and other configurations can have different dependency graphs. When debugging a specific compile or test task, inspect the configuration that task consumes.
 
-## 15. Bài toán “cùng code, local chạy được nhưng CI fail”
+## 15. The "Same Code Works Locally, Fails in CI" Problem
 
-Một tình huống phổ biến:
+A common scenario:
 
 ```groovy
 dependencies {
@@ -770,9 +770,9 @@ dependencies {
 }
 ```
 
-Local đã giải quyết version `2.4.0` và còn cache trong TTL, CI sạch thấy `2.5.0` mới publish. CI thất bại vì `2.5.0` đổi API, trong khi local vẫn compile được. Chưa chắc người nào “cấu hình Gradle sai”: đây là hệ quả có thể dự đoán của selector động cùng trạng thái cache khác nhau.
+Local had resolved `2.4.0` within its cache TTL, while a clean CI build picked up a newly published `2.5.0`. CI fails because `2.5.0` changed an API, while local still compiles. Neither environment is necessarily "misconfigured": this is a predictable consequence of dynamic selectors combined with differing cache states.
 
-Tình huống khác:
+Another scenario:
 
 ```groovy
 dependencies {
@@ -780,148 +780,148 @@ dependencies {
 }
 ```
 
-Local đang dùng artifact A, CI resolve artifact B đã publish lại cùng version. **Số version hiển thị có thể giống nhau**, nhưng bytecode khác. Đổi TTL cache có thể khiến local và CI “đồng bộ” nhất thời, nhưng không chữa được **tính biến đổi nội dung**.
+Local holds artifact A while CI resolves republished artifact B under the same version. **The printed version numbers look identical**, yet the bytecode differs. Adjusting cache TTLs might temporarily sync local and CI, yet never fixes **mutable contents**.
 
-Quy trình phân tích:
+Diagnostic workflow:
 
-1. Chạy `./gradlew --version` để xem cùng Gradle Wrapper/JDK hay không.
-2. Dùng `dependencyInsight` cho configuration thực sự liên quan, ghi lại requested và selected version.
-3. Kiểm tra selector `+`, version range, `latest.*`, `-SNAPSHOT`, `changing = true`.
-4. Kiểm tra `gradle.lockfile` nếu build có locking; xem lock state còn phù hợp không.
-5. Xác nhận repository URL/mirror, metadata và quyền truy cập; cùng version không có nghĩa mọi mirror có cùng artifact mới nhất.
-6. So sánh điều kiện cache: local/User Home, CI cache restore, thời điểm expire, `--offline`, `--refresh-dependencies`.
-7. Nếu là changing module, so sánh checksum/artifact thực tế và quy trình publish, **không chỉ chuỗi version**.
-8. Quyết định có chấp nhận nâng SNAPSHOT/dynamic cho nhánh này hay không, rồi cập nhật selector/lockfile bằng review và kiểm thử.
+1. Run `./gradlew --version` to verify whether Gradle Wrapper and JDK match.
+2. Run `dependencyInsight` on the relevant configuration, recording requested and selected versions.
+3. Check for `+` selectors, version ranges, `latest.*`, `-SNAPSHOT`, and `changing = true`.
+4. Check `gradle.lockfile` if locking is enabled; verify whether lock state is up to date.
+5. Verify repository URLs/mirrors, metadata, and access permissions; matching versions do not guarantee every mirror holds the same latest artifact.
+6. Compare cache conditions: local User Home, CI cache restoration, expiry times, `--offline`, `--refresh-dependencies`.
+7. For changing modules, compare actual checksums/artifacts and publishing workflows, **not just version strings**.
+8. Decide whether to adopt the newer SNAPSHOT/dynamic build on this branch, then update selectors/lockfiles with review and tests.
 
-Tránh xóa `~/.gradle` của mọi người hoặc bật TTL bằng 0 vĩnh viễn chỉ để chữa một trường hợp. Những biện pháp đó có thể tạo nhiều yêu cầu mạng và che giấu lỗi của repository policy.
+Avoid wiping everyone's `~/.gradle` or permanently setting TTLs to 0 just to work around one incident. Those habits increase network traffic and mask broken repository policies.
 
-## 16. Rủi ro bảo mật và tái lập build
+## 16. Security and Build Reproducibility Risks
 
-### 16.1. Dynamic version có rủi ro supply-chain
+### 16.1. Dynamic Versions Introduce Supply-Chain Risk
 
-Khi selector tự chấp nhận bản mới, build có thể nhận artifact bạn chưa review. Việc nâng version tự động là một **quyết định quản lý rủi ro**: cần giới hạn repository được tin cậy, kiểm thử, quét dependency và có chiến lược rollback.
+When a selector automatically accepts newer versions, builds may pull artifacts you have not reviewed. Automatic version upgrades are a **risk-management decision**: restrict trusted repositories, run tests, scan dependencies, and maintain a rollback strategy.
 
-Nên dùng:
+Recommended practices:
 
-- Repository có chính sách quản lý (Maven Central, private mirror được duyệt).
-- Dependency locking hoặc công cụ update dependency tạo PR để review.
-- Version constraints khi API/JDK compatibility quan trọng.
-- Dependency verification khi phù hợp để phát hiện artifact bị thay ngoài dự kiến.
+- Use repositories with governed policies (Maven Central, approved private mirrors).
+- Use dependency locking or automated update PR tools so changes are reviewed.
+- Use version constraints when API/JDK compatibility matters.
+- Use dependency verification where appropriate to catch unexpected artifact tampering.
 
-Không dùng `latest.integration` trong release CI chỉ vì muốn “được cập nhật nhanh”. Nó có thể chấp nhận phiên bản chưa ổn định tùy metadata/status của repository.
+Never use `latest.integration` in release CI merely to "get updates quickly". It can pull unstable versions depending on repository metadata/status.
 
-### 16.2. SNAPSHOT có rủi ro khó tái hiện sự cố
+### 16.2. SNAPSHOTs Make Incident Reproduction Difficult
 
-Ngay cả khi commit cùng mã và cùng `gradle.lockfile`, người khác có thể không tìm được artifact SNAPSHOT cũ nếu repository chỉ giữ các bản mới. Khi release, ưu tiên **promote** artifact bất biến sang version phát hành hoặc lưu artifact theo build identity/checksum để truy xuất có kiểm soát.
+Even with identical source code and `gradle.lockfile`, teammates may be unable to recover an older SNAPSHOT artifact if the repository retains only recent builds. For releases, prefer **promoting** an immutable artifact to a release version or storing artifacts by build identity/checksum for controlled retrieval.
 
-### 16.3. Dependency cache không phải nguồn sự thật của release
+### 16.3. The Dependency Cache Is Not the Source of Truth for Releases
 
-Một máy phát triển có thể giữ JAR từ lần build cũ. Không nên coi “máy tôi có file trong cache” là xác nhận artifact đã được publish đúng repository, đúng version và đúng quyền. Build release cần được thử từ môi trường có thể dựng lại được và có lock/verification phù hợp.
+A developer machine may retain a JAR from an older build. Do not treat "my machine has it cached" as proof an artifact was published properly to the right repository, version, and permissions. Release builds should be validated from a clean, reproducible environment with appropriate locking/verification.
 
-## 17. Khi nào nên chọn phương án nào?
+## 17. When Should You Choose Which Approach?
 
-| Mục tiêu | Khuyến nghị | Tránh nhầm |
+| Goal | Recommendation | Avoid This Mistake |
 | --- | --- | --- |
-| Release có yêu cầu tái lập | Version cụ thể, artifact bất biến, locking/verification khi cần | “Ghi `3.14.0` nên mọi bản bắc cầu cũng cố định”. |
-| POC hoặc mẫu học Gradle | Fixed version đã biết tồn tại | Dùng `+` rồi ghi một stdout phụ thuộc bản mới nhất không kiểm soát. |
-| CI kiểm tra tương thích với bản mới | Dynamic selector có giới hạn, pipeline kiểm thử riêng | Dùng chung một pipeline như release mà không kiểm soát version. |
-| Hai nhóm đang phát triển tích hợp liên tục | Maven `-SNAPSHOT` trên kho phù hợp | Mong lockfile đóng băng byte của snapshot. |
-| Kho nội bộ publish lại cùng version không snapshot | `changing = true` như biện pháp thích nghi tạm thời | Coi đó là quy trình phát hành release chuẩn. |
-| Cần cập nhật module mới ngay hôm nay | `--refresh-dependencies` trong một lần chạy | Tưởng Gradle phải tải lại mọi JAR dù checksum như cũ. |
-| Làm việc không có mạng | `--offline` với cache đủ | Mong nhận được snapshot mới từ server. |
-| Nhiều module dùng chung version | Version catalog / constraints / platform | Nghĩ catalog tự đóng băng toàn dependency graph. |
-| Cần tăng tần suất kiểm tra remote | Điều chỉnh TTL cho đúng mục tiêu, đo tác động | Đặt TTL 0 trên mọi configuration theo mặc định. |
+| Release requiring reproducibility | Specific version, immutable artifacts, locking/verification as needed | "I wrote `3.14.0`, so every transitive is fixed too." |
+| POC or Gradle learning sample | Known existing fixed version | Using `+` and assuming fixed stdout independent of future releases. |
+| CI checking compatibility against new releases | Bounded dynamic selector in a dedicated test pipeline | Sharing one uncontrolled pipeline with production releases. |
+| Two teams actively integrating continuously | Maven `-SNAPSHOT` on an appropriate repository | Expecting a lockfile to freeze snapshot bytes. |
+| Internal repo republishes same non-snapshot version | `changing = true` as a temporary adaptation | Treating mutable releases as standard release engineering. |
+| Need a newly published module today | `--refresh-dependencies` for that run | Expecting Gradle to re-download every JAR even when checksums match. |
+| Working offline | `--offline` with a populated cache | Expecting fresh snapshots from the server. |
+| Multiple modules sharing a version | Version catalog / constraints / platform | Thinking a catalog freezes the entire dependency graph. |
+| Increase remote check frequency | Tune the targeted TTL and measure impact | Setting TTL to 0 across all configurations by default. |
 
-**Quy tắc thiết kế:** càng gần môi trường production/release, bạn càng nên chuyển từ **“version thay đổi tự động”** sang **“version được chọn có chủ đích, có bằng chứng kiểm thử và có thể truy xuất lại artifact”**.
+**Design rule:** the closer you get to production and releases, the more you should transition from **"automatically changing versions"** toward **"intentionally chosen, test-verified versions with traceable artifacts"**.
 
-## 18. Lỗi thường gặp và cách sửa
+## 18. Common Errors and How to Fix Them
 
-| Lỗi/hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Error / Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `3.+` không lấy bản mới vừa publish | Dynamic selector mapping còn cache trong TTL hoặc mirror chưa đồng bộ | Dùng `--refresh-dependencies` có chọn lọc; xem repository metadata. |
-| `2.0-SNAPSHOT` vẫn dùng bản cũ | Changing cache còn hiệu lực, proxy/mirror trả nội dung cũ | Refresh changing dependency; kiểm tra timestamp/metadata và checksum thực tế. |
-| `--offline` báo module không tồn tại | Chưa cache module/metadata cần thiết | Chạy online một lần với đúng repo hoặc cung cấp artifact đã duyệt. |
-| Ghi `3.14.0` nhưng selected thành `3.15.0` | Conflict resolution/constraints/platform | Dùng `dependencyInsight`, xem version graph và rich constraints nếu cần. |
-| `latest.release` chọn bản không mong đợi | Module status metadata hoặc repository policy khác giả định | Kiểm tra status/metadata, repository filter và selector; pin bản release đã duyệt. |
-| Snapshot không tìm thấy | Kho chỉ chứa release, sai GAV, credentials/URL hoặc metadata | Khai báo đúng snapshot repository, xác nhận publish và quyền truy cập. |
-| Release build chọn artifact khác máy CI | Repo/mirror/cache thay đổi, artifact mutable | Dùng version bất biến, locking/verification, ghi lại nguồn/đầu ra. |
-| Lockfile có SNAPSHOT vẫn khác byte | Lock chỉ khóa version logic, không khóa nội dung | Đừng dựa vào locking cho changing module; publish bản bất biến. |
-| Thay `cacheDynamicVersionsFor` nhưng snapshot vẫn cũ | Đang cần `cacheChangingModulesFor` cho cùng tọa độ | Điều chỉnh đúng TTL theo loại thay đổi. |
-| Đặt `changing=true` trên mọi dependency | Làm Gradle kiểm tra remote không cần thiết, tăng thời gian build | Chỉ đánh dấu module biết chắc mutable; sửa quy trình publish. |
-| Dynamic chọn version không tương thích Java 17 | Bản mới yêu cầu JDK/API khác | Pin/strict đúng version, kiểm thử compatibility, xem release notes. |
-| Gradle cache làm test “qua” trên máy cá nhân | Local artifact/metadata còn tồn tại, release remote đã khác | Thử trên CI/build sạch có kiểm soát, kiểm tra resolved version. |
+| `3.+` does not pick up a newly published release | Dynamic selector mapping still cached within TTL or mirror not synced | Use `--refresh-dependencies` selectively; inspect repository metadata. |
+| `2.0-SNAPSHOT` still uses old build | Changing cache still valid, or proxy/mirror serves stale bytes | Refresh changing dependency; check timestamps/metadata and actual checksums. |
+| `--offline` reports missing module | Required module/metadata not yet cached | Run online once against the proper repo or supply approved artifacts. |
+| Wrote `3.14.0` yet resolved to `3.15.0` | Conflict resolution / constraints / platform | Run `dependencyInsight`, inspect version graph and rich constraints if needed. |
+| `latest.release` selects an unexpected version | Module status metadata or repo policy differs from assumption | Inspect status/metadata, repository filters, and selectors; pin approved release. |
+| Snapshot not found | Release-only repo, wrong GAV, credentials/URL, or metadata issue | Declare proper snapshot repo, confirm publish and access rights. |
+| Release build picks different artifact than CI | Repo/mirror/cache drift or mutable artifacts | Use immutable versions, locking/verification, record sources/outputs. |
+| Lockfile with SNAPSHOT still has differing bytes | Locking pins logical version, not contents | Do not rely on locking for changing modules; publish immutable versions. |
+| Changed `cacheDynamicVersionsFor`, snapshot still stale | Needed `cacheChangingModulesFor` for the same coordinate | Adjust the TTL matching the kind of change. |
+| Setting `changing=true` on all dependencies | Forces unnecessary remote checks, slows builds | Mark only modules known to be mutable; fix the publishing process. |
+| Dynamic selector chooses Java 17-incompatible version | Newer release requires different JDK/API | Pin/strict compatible version, test compatibility, read release notes. |
+| Gradle cache lets tests pass only on local machine | Local cached artifact/metadata still exists while remote differs | Test in a clean controlled CI build and inspect resolved versions. |
 
-### Hai phản xạ không nên có
+### Two Reflexes to Avoid
 
-- **“Cứ xóa hết cache là hết lỗi.”** Không chắc: nếu server vẫn publish SNAPSHOT sai, credentials sai hoặc metadata không nhất quán, lỗi sẽ tái xuất.
-- **“Cứ ghi `strictly` là không cần kiểm thử.”** Sai: strict kiểm soát lựa chọn version chứ không chứng minh artifact an toàn, không đổi hay tương thích ứng dụng.
+- **"Just delete the entire cache to fix it."** Uncertain: if the server publishes broken SNAPSHOTs, credentials are wrong, or metadata is inconsistent, the error returns.
+- **"Adding `strictly` means no testing needed."** False: strict controls version selection, not whether the artifact is safe, unchanged, or compatible with your application.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Câu 1.** `implementation 'org.example:api:2.+'` có nghĩa version chắc chắn sẽ đổi ở mọi lần chạy Gradle không?
+**Q1.** Does `implementation 'org.example:api:2.+'` mean the version will definitely change on every Gradle run?
 
-**Đáp án:** Không. Đây là selector động; Gradle có thể dùng kết quả cached trong TTL, và repository có thể chưa publish version mới.
+**A:** No. It is a dynamic selector; Gradle may reuse cached results within the TTL, and the repository may not have published a new version.
 
-**Câu 2.** `implementation 'org.example:api:2.4.0'` có chắc chắn selected version cuối luôn là `2.4.0` không?
+**Q2.** Does `implementation 'org.example:api:2.4.0'` guarantee the final selected version is always `2.4.0`?
 
-**Đáp án:** Không trong mọi graph. Gradle có thể giải quyết xung đột/constraints để chọn version khác; cần `dependencyInsight` và nếu thật sự cần có thể dùng `strictly` hoặc locking.
+**A:** Not in every graph. Gradle can resolve conflicts or constraints to pick another version; use `dependencyInsight`, and if genuinely required, `strictly` or locking.
 
-**Câu 3.** `2.4.0-SNAPSHOT` có phải tự động mang ý nghĩa “luôn lấy bản mới bất kể cache” không?
+**Q3.** Does `2.4.0-SNAPSHOT` automatically mean "always fetch the latest build regardless of cache"?
 
-**Đáp án:** Không. Maven SNAPSHOT có thể đổi nội dung nhưng Gradle vẫn cache changing modules (mặc định 24 giờ).
+**A:** No. Maven SNAPSHOTs can change contents, yet Gradle still caches changing modules (24 hours by default).
 
-**Câu 4.** `cacheDynamicVersionsFor` và `cacheChangingModulesFor` khác nhau ra sao?
+**Q4.** How do `cacheDynamicVersionsFor` and `cacheChangingModulesFor` differ?
 
-**Đáp án:** Cái đầu kiểm soát thời gian cache ánh xạ **selector động → resolved version**; cái sau kiểm soát metadata/artifact của **module changing**.
+**A:** The former controls cache duration for mapping **dynamic selectors → resolved versions**; the latter controls metadata/artifacts of **changing modules**.
 
-**Câu 5.** Một module `org.example:api:2.4.0` được publish lại với cùng GAV nhưng không có `-SNAPSHOT`. Có thể thông báo Gradle rằng module ấy changing không?
+**Q5.** A module `org.example:api:2.4.0` is republished under the same GAV without `-SNAPSHOT`. Can you inform Gradle that the module is changing?
 
-**Đáp án:** Có. Khai báo dependency với `changing = true` (Groovy) hoặc `isChanging = true` (Kotlin). Tuy nhiên publish lại release version không phải thực hành tốt cho production.
+**A:** Yes. Declare the dependency with `changing = true` (Groovy) or `isChanging = true` (Kotlin). However, republishing release versions is bad practice for production.
 
-**Câu 6.** `--refresh-dependencies` có bắt buộc tải lại từng JAR dù remote checksum giống cache không?
+**Q6.** Does `--refresh-dependencies` force re-downloading every JAR even when remote checksums match the cache?
 
-**Đáp án:** Không. Gradle có thể xác minh metadata/checksum rồi dùng lại artifact nếu nội dung không đổi.
+**A:** No. Gradle can verify metadata/checksums and reuse cached artifacts if contents are unchanged.
 
-**Câu 7.** Một lockfile ghi `api:2.4-SNAPSHOT`. Nó có bảo đảm JAR SNAPSHOT không đổi giữa hai ngày không?
+**Q7.** A lockfile records `api:2.4-SNAPSHOT`. Does it guarantee the SNAPSHOT JAR stays identical across two days?
 
-**Đáp án:** Không. Lock giữ version được chọn, không giữ byte của một changing module; Gradle còn cảnh báo về changing dependencies trong lock state.
+**A:** No. Locks record the selected version, not the bytes of a changing module; Gradle even warns about changing dependencies in lock state.
 
-**Câu 8.** Khi đã khai báo `libs.versions.toml` với `2.+`, bạn có dùng được version catalog để tự khóa bản chọn không?
+**Q8.** After declaring `2.+` in `libs.versions.toml`, can the version catalog automatically lock the selected version?
 
-**Đáp án:** Không. Catalog tập trung khai báo, còn dynamic resolution vẫn diễn ra; muốn khóa resolved versions cần dependency locking.
+**A:** No. Catalogs centralize declarations while dynamic resolution still occurs; pinning resolved versions requires dependency locking.
 
-**Câu 9.** Trong ví dụ Java 17 ở mục 9, điều gì làm `StringUtils` compile được?
+**Q9.** In the Java 17 example in section 9, what enables `StringUtils` to compile?
 
-**Đáp án:** `implementation 'org.apache.commons:commons-lang3:3.14.0'` đưa JAR vào compile classpath sau khi Gradle resolve từ Maven Central; Gradle gọi compiler phù hợp với Java toolchain.
+**A:** `implementation 'org.apache.commons:commons-lang3:3.14.0'` puts the JAR onto the compile classpath after Gradle resolves it from Maven Central; Gradle invokes the compiler matching the Java toolchain.
 
-**Câu 10.** Muốn biết version nào được chọn sau conflict resolution, dùng `dependencies` hay `dependencyInsight`?
+**Q10.** To find out which version was selected after conflict resolution, use `dependencies` or `dependencyInsight`?
 
-**Đáp án:** Cả hai giúp quan sát graph, nhưng `dependencyInsight --dependency ... --configuration ...` tập trung vào một module và nguyên nhân được chọn.
+**A:** Both help inspect the graph, though `dependencyInsight --dependency ... --configuration ...` focuses on a single module and the reasons it was selected.
 
-**Câu 11.** `latest.release` có nghĩa “bỏ qua cache và dùng đúng release vừa xuất bản cách một giây” không?
+**Q11.** Does `latest.release` mean "bypass cache and use the release published one second ago"?
 
-**Đáp án:** Không. Đây là version selector dựa trên status/metadata, vẫn chịu dynamic version caching và khả năng truy cập repository.
+**A:** No. It is a version selector based on status/metadata, still subject to dynamic version caching and repository reachability.
 
-**Câu 12.** Vì sao không nên bật `cacheChangingModulesFor 0, 'seconds'` trên toàn bộ CI release?
+**Q12.** Why should you avoid enabling `cacheChangingModulesFor 0, 'seconds'` across all release CI builds?
 
-**Đáp án:** Nó có thể làm build chậm, tăng request mạng và dễ lấy nội dung thay đổi giữa các invocation, trong khi release cần version/artifact bất biến và quy trình phê duyệt.
+**A:** It can slow builds, increase network requests, and pull changing contents between invocations, whereas releases require immutable versions/artifacts and an approval workflow.
 
-**Câu 13.** `[1.0, 2.0)` có chứa `2.0` không?
+**Q13.** Does `[1.0, 2.0)` include `2.0`?
 
-**Đáp án:** Không. Cận trái `[` bao gồm `1.0`; cận phải `)` loại `2.0`.
+**A:** No. Left bracket `[` includes `1.0`; right parenthesis `)` excludes `2.0`.
 
-**Câu 14.** Nếu dynamic selector đã chọn bản `2.5.0` nhưng sau đó producer publish lại chính `2.5.0` với byte khác, dynamic TTL có giải quyết mọi vấn đề không?
+**Q14.** If a dynamic selector picked `2.5.0` and the producer later republishes `2.5.0` with different bytes, does the dynamic TTL solve everything?
 
-**Đáp án:** Không. Đây còn là thay đổi **nội dung cùng tọa độ**; cần xem changing semantics và, tốt hơn, bảo đảm release artifact bất biến.
+**A:** No. That is also a **content change under the same coordinates**; changing semantics apply, and even better, enforce immutable release artifacts.
 
-## 20. Nguồn đọc thêm
+## 20. Further Reading
 
-- [Gradle — Declaring Versions and Ranges](https://docs.gradle.org/current/userguide/dependency_versions.html): fixed, version range, `latest.release`, dynamic và changing modules.
-- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): default TTL 24 giờ, `cacheDynamicVersionsFor`, `cacheChangingModulesFor`, `--refresh-dependencies`, `--offline`.
-- [Gradle — Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html): tạo/duy trì lockfile, khóa resolved versions, giới hạn với changing dependencies.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): đọc dependency graph và `dependencyInsight`.
+- [Gradle — Declaring Versions and Ranges](https://docs.gradle.org/current/userguide/dependency_versions.html): fixed, version ranges, `latest.release`, dynamic and changing modules.
+- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): 24-hour default TTL, `cacheDynamicVersionsFor`, `cacheChangingModulesFor`, `--refresh-dependencies`, `--offline`.
+- [Gradle — Locking Versions](https://docs.gradle.org/current/userguide/dependency_locking.html): creating/maintaining lockfiles, locking resolved versions, limitations with changing dependencies.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): reading dependency graphs and `dependencyInsight`.
 - [Gradle — Declaring Rich Versions](https://docs.gradle.org/current/userguide/rich_versions.html): `strictly`, `require`, `prefer`, constraints.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): khai báo version tập trung, phân biệt catalog với resolution lock.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum/signature và yêu cầu tin cậy đối với artifact.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): centralized version declarations, distinguishing catalogs from resolution locks.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums/signatures and artifact trust requirements.
 
-**Tóm tắt cần nhớ:** **Fixed** chọn một version cụ thể nhưng vẫn phải xét toàn graph; **dynamic** cho Gradle chọn version theo quy tắc có thể thay đổi; **Maven SNAPSHOT** là tọa độ phát triển có thể đổi artifact; **changing module** là cơ chế tổng quát để thông báo cùng tọa độ có nội dung mới. Hai TTL cache **dynamic/changing** đều mặc định **24 giờ** nhưng theo dõi hai việc khác nhau. Với release, ưu tiên **version và artifact bất biến**, kiểm thử, lockfile cho resolved versions và verification khi cần — không dựa vào cache hoặc lockfile để giả định SNAPSHOT không đổi.
+**Key takeaway:** **Fixed** picks a specific version yet still interacts with the whole graph; **dynamic** lets Gradle pick versions according to mutable rules; **Maven SNAPSHOT** is a development coordinate whose artifacts can change; **changing module** is the general mechanism signaling that identical coordinates may have updated contents. The two cache TTLs **dynamic/changing** both default to **24 hours** yet track two distinct concerns. For releases, prefer **immutable versions and artifacts**, testing, lockfiles for resolved versions, and verification when needed — never rely on caches or lockfiles to assume a SNAPSHOT stays unchanged.

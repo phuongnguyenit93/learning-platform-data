@@ -1,50 +1,50 @@
-# Vai trò của Aggregate, phiên bản sự kiện và ảnh chụp trạng thái
+# Role of Aggregates, Event Versioning, and State Snapshots
 
-Trong Domain-Driven Design (DDD), Aggregate là ranh giới nhất quán của một nhóm đối tượng miền. Aggregate Root tiếp nhận command, kiểm tra invariant và quyết định hành vi nào được phép xảy ra. Khi kết hợp với Event Sourcing, trạng thái hiện tại của Aggregate được tái tạo từ chuỗi sự kiện đã ghi nhận thay vì chỉ lưu một bản trạng thái mới nhất.
+In Domain-Driven Design (DDD), an Aggregate is the consistency boundary of a cluster of domain objects. The Aggregate Root receives commands, checks invariants, and decides which behaviors are allowed to occur. When combined with Event Sourcing, the Aggregate's current state is reconstructed from the sequence of recorded events instead of storing only a single latest-state snapshot.
 
-Để cách làm này hoạt động an toàn, cần quản lý ba vấn đề liên quan chặt chẽ: Aggregate nào sở hữu một event stream, phiên bản nào dùng để bảo vệ thứ tự và cập nhật đồng thời, và snapshot được dùng ra sao để giảm chi phí khôi phục trạng thái. Cần phân biệt phiên bản của vị trí sự kiện trong stream với phiên bản schema của payload; hai khái niệm này giải quyết hai vấn đề khác nhau.
+For this approach to operate safely, three closely related concerns must be managed: which Aggregate owns an event stream, which version protects ordering and concurrent updates, and how snapshots are used to reduce state-restoration cost. You must distinguish the version of an event's position in a stream from the schema version of its payload; these two concepts solve different problems.
 
-Bài học này trình bày vai trò của Aggregate trong CQRS và Event Sourcing, cách xử lý command và append event có optimistic concurrency, cách replay để khôi phục trạng thái, cách thiết kế snapshot, và cách tiến hóa event schema mà vẫn đọc được lịch sử.
+This lesson covers the role of Aggregates in CQRS and Event Sourcing, how to process commands and append events with optimistic concurrency, how to replay to restore state, how to design snapshots, and how to evolve event schemas while keeping history readable.
 
-## 1. Aggregate là ranh giới quyết định nghiệp vụ
+## 1. Aggregates Are the Business Decision Boundary
 
-Aggregate là một cụm Entity và Value Object được xử lý như một đơn vị nhất quán. Aggregate Root là đối tượng duy nhất mà code bên ngoài dùng để yêu cầu thay đổi trạng thái của cụm đó. Nó chịu trách nhiệm bảo vệ invariant của Aggregate.
+An Aggregate is a cluster of Entities and Value Objects treated as a single consistency unit. The Aggregate Root is the sole object external code uses to request state changes on that cluster. It is responsible for protecting the Aggregate's invariants.
 
-Ví dụ, Aggregate `Order` có thể chứa:
+For example, the `Order` Aggregate may contain:
 
-- `OrderId` để định danh đơn hàng.
-- Trạng thái đơn như `DRAFT`, `PLACED`, `CONFIRMED`.
-- Các dòng hàng `OrderLine`.
-- Tổng tiền và thông tin giao hàng.
-- Quy tắc không cho đặt một đơn rỗng, không cho sửa đơn đã xác nhận và không cho số lượng dòng hàng nhỏ hơn hoặc bằng 0.
+- `OrderId` to identify the order.
+- Order statuses such as `DRAFT`, `PLACED`, `CONFIRMED`.
+- Order lines `OrderLine`.
+- Total amount and delivery information.
+- Rules forbidding placing an empty order, forbidding editing a confirmed order, and forbidding line quantities less than or equal to 0.
 
-Khi có command `PlaceOrder`, Aggregate Root kiểm tra trạng thái và các dòng hàng trước khi quyết định có thể đặt đơn hay không. Application Service điều phối use case, còn Aggregate quyết định thay đổi nghiệp vụ hợp lệ.
+When a `PlaceOrder` command arrives, the Aggregate Root checks the status and order lines before deciding whether the order can be placed. The Application Service orchestrates the use case, while the Aggregate decides valid business changes.
 
 ```mermaid
 flowchart TD
     A[Command: PlaceOrder] --> B[Application Handler]
     B --> C[Load Order Aggregate]
-    C --> D[Order Root kiểm tra invariant]
-    D --> E{Có hợp lệ?}
-    E -->|Không| F[Từ chối command]
-    E -->|Có| G[Quyết định OrderPlaced]
-    G --> H[Append event vào Order stream]
+    C --> D[Order Root checks invariants]
+    D --> E{Is valid?}
+    E -->|No| F[Reject command]
+    E -->|Yes| G[Decide OrderPlaced]
+    G --> H[Append event to Order stream]
 ```
 
-### 1.1. Vì sao Event Sourcing vẫn cần Aggregate?
+### 1.1. Why Does Event Sourcing Still Need Aggregates?
 
-Event Sourcing không loại bỏ domain model hoặc invariant. Nó thay đổi cách lưu trạng thái và cách ghi nhận thay đổi. Aggregate vẫn cần:
+Event Sourcing does not eliminate the domain model or invariants. It changes how state is persisted and how changes are recorded. Aggregates still need to:
 
-- Nhận command và kiểm tra trạng thái hiện tại.
-- Bảo vệ invariant trước khi event được append.
-- Quyết định event nào diễn đạt sự thật nghiệp vụ vừa xảy ra.
-- Giữ logic chuyển trạng thái nhất quán khi replay lịch sử.
+- Receive commands and inspect current state.
+- Protect invariants before events are appended.
+- Decide which events express the business fact that just occurred.
+- Keep state-transition logic consistent when replaying history.
 
-Không nên để controller hoặc event store tự quyết định một command có hợp lệ hay không. Event store chịu trách nhiệm lưu event theo stream và kiểm soát phiên bản; nó không thay thế logic nghiệp vụ của Aggregate.
+Do not let a controller or event store decide on its own whether a command is valid. The event store is responsible for storing events per stream and enforcing version checks; it does not replace the Aggregate's business logic.
 
-### 1.2. Một Aggregate Root thường tương ứng với một event stream
+### 1.2. One Aggregate Root Typically Corresponds to One Event Stream
 
-Trong thiết kế Event Sourcing phổ biến, mỗi Aggregate Root có một stream được nhận diện bằng loại Aggregate và ID, ví dụ `Order-ORD-1001`. Stream chứa các event theo thứ tự đã ghi cho Aggregate đó.
+In common Event Sourcing designs, each Aggregate Root has a stream identified by Aggregate type and ID, such as `Order-ORD-1001`. The stream contains events in the order recorded for that Aggregate.
 
 ```text
 Order-ORD-1001
@@ -55,60 +55,60 @@ Order-ORD-1001
   revision 4: OrderConfirmed
 ```
 
-Các event trong stream cho biết lịch sử thay đổi của một Aggregate. Stream không phải log toàn cục bảo đảm thứ tự nghiệp vụ giữa tất cả Aggregate. Nếu một quy trình liên quan Order, Inventory và Payment, mỗi Aggregate có thể có stream riêng; việc phối hợp giữa chúng cần event, process manager hoặc saga.
+Events in the stream show the change history of one Aggregate. A stream is not a global log guaranteeing business order across all Aggregates. If a workflow involves Order, Inventory, and Payment, each Aggregate can have its own stream; coordinating across them requires events, process managers, or sagas.
 
-## 2. Phân biệt CQRS và Event Sourcing
+## 2. Distinguishing CQRS and Event Sourcing
 
-CQRS (Command Query Responsibility Segregation) tách mô hình xử lý thay đổi (command) khỏi mô hình đọc (query). Event Sourcing lưu các sự kiện thay đổi như nguồn dữ liệu chính để tái tạo trạng thái.
+CQRS (Command Query Responsibility Segregation) separates the change-handling model (commands) from the read model (queries). Event Sourcing persists state-change events as the primary data source to reconstruct state.
 
-Hai khái niệm có thể kết hợp, nhưng không đồng nghĩa:
+The two concepts can be combined, yet they are not synonymous:
 
-| Tiêu chí | CQRS | Event Sourcing |
+| Criterion | CQRS | Event Sourcing |
 |---|---|---|
-| Ý tưởng chính | Tách trách nhiệm ghi và đọc | Lưu lịch sử thay đổi dưới dạng event bất biến |
-| Mô hình ghi | Xử lý command và bảo vệ invariant | Aggregate quyết định event để append |
-| Mô hình đọc | Có thể dùng bảng, view hoặc projection riêng | Thường xây projection từ event stream |
-| Nguồn dữ liệu chính | Có thể là bảng trạng thái hiện tại | Event stream là nguồn sự thật |
-| Có bắt buộc đi cùng nhau? | Không | Không |
+| Core idea | Separate write and read responsibilities | Persist change history as immutable events |
+| Write model | Handles commands and protects invariants | Aggregate decides events to append |
+| Read model | Can use separate tables, views, or projections | Usually builds projections from event streams |
+| Primary data source | Can be current-state tables | Event stream is the source of truth |
+| Must go together? | No | No |
 
-Có thể dùng CQRS với database quan hệ thông thường: command cập nhật Aggregate, query đọc projection. Cũng có thể dùng Event Sourcing nhưng chỉ có một số query trực tiếp từ trạng thái được tái tạo. Khi kết hợp cả hai, event stream là nguồn ghi và các read model được xây từ event.
+You can use CQRS with a standard relational database: commands update Aggregates, queries read projections. You can also use Event Sourcing with only a few direct queries from reconstructed state. When combining both, the event stream is the write source and read models are built from events.
 
-### 2.1. Event Sourcing không chỉ là phát event thông báo
+### 2.1. Event Sourcing Is Not Merely Emitting Notification Events
 
-Một ứng dụng CRUD có thể cập nhật bảng `orders` rồi phát `OrderUpdated` qua message broker. Nếu message chỉ phục vụ thông báo và bảng hiện tại vẫn là nguồn dữ liệu chính, đó không phải Event Sourcing đầy đủ.
+A CRUD application can update the `orders` table and emit `OrderUpdated` over a message broker. If the message only serves notifications and the current table remains the primary data source, that is not full Event Sourcing.
 
-Trong Event Sourcing, event stream lưu các sự kiện nghiệp vụ làm căn cứ tái tạo trạng thái. Nếu mất projection hoặc bảng đọc, hệ thống có thể xây lại chúng từ event history (trong giới hạn retention và dữ liệu được lưu). Message broker có thể vận chuyển event, nhưng broker không tự động là event store.
+In Event Sourcing, the event stream stores business events as the basis for reconstructing state. If projections or read tables are lost, the system can rebuild them from event history (within retention limits and stored data). A message broker can transport events, yet a broker is not automatically an event store.
 
-### 2.2. Event store khác message broker
+### 2.2. Event Stores Differ from Message Brokers
 
-Event store thường cần các khả năng như:
+An event store typically requires capabilities such as:
 
-- Append event vào một stream.
-- Đọc event theo stream và theo thứ tự.
-- Kiểm tra expected revision để chống ghi đồng thời sai.
-- Lưu metadata, event ID, loại event và schema version.
-- Cung cấp subscription hoặc cơ chế phát event cho projection.
-- Lưu trữ bền vững và hỗ trợ khôi phục lịch sử.
+- Appending events to a stream.
+- Reading events by stream and in order.
+- Checking expected revision to prevent conflicting concurrent writes.
+- Storing metadata, event IDs, event types, and schema versions.
+- Providing subscriptions or event-emitting mechanisms for projections.
+- Durable persistence and support for history recovery.
 
-Message broker tập trung vận chuyển message tới consumer, hỗ trợ delivery, partition, retry hoặc retention theo cấu hình. Một broker có thể tham gia kiến trúc Event Sourcing, nhưng không phải mọi broker đều cung cấp semantics của event store như append theo stream với expected revision.
+Message brokers focus on transporting messages to consumers, supporting delivery, partitioning, retries, or configured retention. A broker can participate in an Event Sourcing architecture, yet not every broker provides event-store semantics such as per-stream append with expected revision.
 
-## 3. Aggregate quyết định event, không nhận event như command
+## 3. Aggregates Decide Events; They Do Not Receive Events as Commands
 
-Command diễn đạt yêu cầu cần được xem xét, ví dụ `AddOrderLine` hoặc `PlaceOrder`. Event diễn đạt sự thật đã xảy ra, ví dụ `OrderLineAdded` hoặc `OrderPlaced`.
+Commands express requests to be evaluated, such as `AddOrderLine` or `PlaceOrder`. Events express facts that have occurred, such as `OrderLineAdded` or `OrderPlaced`.
 
-Luồng xử lý:
+Processing flow:
 
-1. Application Handler nhận command.
-2. Repository/Event Store tải stream của Aggregate.
-3. Aggregate được tái tạo từ snapshot (nếu có) và các event tiếp theo.
-4. Aggregate kiểm tra command dựa trên trạng thái hiện tại.
-5. Aggregate trả về một hoặc nhiều event được quyết định.
-6. Event Store append event với expected revision.
-7. Projection và các consumer cập nhật sau khi event được lưu thành công.
+1. The Application Handler receives a command.
+2. Repository/Event Store loads the Aggregate's stream.
+3. The Aggregate is reconstructed from a snapshot (if any) and subsequent events.
+4. The Aggregate evaluates the command against current state.
+5. The Aggregate returns one or more decided events.
+6. The Event Store appends events with expected revision.
+7. Projections and consumers update after the events are persisted successfully.
 
-Ví dụ command và event:
+Command and event examples:
 
-| Command (ý định) | Event (sự thật đã xảy ra) |
+| Command (intent) | Event (fact that occurred) |
 |---|---|
 | `CreateOrder` | `OrderCreated` |
 | `AddOrderLine` | `OrderLineAdded` |
@@ -117,33 +117,33 @@ Ví dụ command và event:
 | `ConfirmOrder` | `OrderConfirmed` |
 | `CancelOrder` | `OrderCancelled` |
 
-Không nên đặt tên event như `ConfirmOrder` vì đó là yêu cầu. `OrderConfirmed` chỉ được ghi khi Aggregate đã chấp nhận yêu cầu và điều kiện nghiệp vụ đã thỏa mãn.
+Do not name an event `ConfirmOrder` because that is a request. `OrderConfirmed` is only recorded once the Aggregate has accepted the request and business conditions are satisfied.
 
-## 4. Event stream và phiên bản của Aggregate
+## 4. Event Streams and Aggregate Versions
 
-Mỗi event trong một stream thường có vị trí hoặc revision tăng dần. Revision cho biết event nằm ở vị trí nào trong lịch sử của Aggregate. Khi stream mới tạo, hệ thống có thể quy ước revision đầu tiên là `0` hoặc `1`; điều quan trọng là nhất quán trong toàn bộ event store.
+Each event in a stream typically has an increasing position or revision. The revision indicates where the event sits in the Aggregate's history. When a stream is newly created, a system may adopt `0` or `1` as the first revision; consistency across the entire event store is what matters.
 
-Ví dụ:
+Example:
 
-| Revision | Event | Ý nghĩa |
+| Revision | Event | Meaning |
 |---:|---|---|
-| 0 | `OrderCreated` | Tạo đơn |
-| 1 | `OrderLineAdded` | Thêm dòng hàng đầu tiên |
-| 2 | `OrderLineAdded` | Thêm dòng hàng thứ hai |
-| 3 | `OrderPlaced` | Đặt đơn |
-| 4 | `OrderConfirmed` | Xác nhận đơn |
+| 0 | `OrderCreated` | Create order |
+| 1 | `OrderLineAdded` | Add first order line |
+| 2 | `OrderLineAdded` | Add second order line |
+| 3 | `OrderPlaced` | Place order |
+| 4 | `OrderConfirmed` | Confirm order |
 
-Aggregate có thể giữ `version` bằng revision cuối cùng đã áp dụng. Khi append, caller gửi `expectedRevision` để Event Store xác nhận stream chưa bị thay đổi kể từ lúc Aggregate được tải.
+The Aggregate can retain `version` equal to the last applied revision. When appending, the caller passes `expectedRevision` so the Event Store confirms the stream has not changed since the Aggregate was loaded.
 
-### 4.1. Optimistic concurrency bằng expected revision
+### 4.1. Optimistic Concurrency via Expected Revision
 
-Giả sử hai request cùng tải `Order-ORD-1001` tại revision 3. Request A quyết định `OrderConfirmed`; request B quyết định `OrderCancelled`. Nếu cả hai cùng append mà không kiểm tra phiên bản, stream có thể chứa hai sự kiện xung đột theo thứ tự không được nghiệp vụ dự kiến.
+Suppose two requests both load `Order-ORD-1001` at revision 3. Request A decides `OrderConfirmed`; request B decides `OrderCancelled`. If both append without checking version, the stream could contain conflicting events in a business-unexpected order.
 
-Với optimistic concurrency:
+With optimistic concurrency:
 
-- A append với `expectedRevision = 3` và thành công, stream lên revision 4.
-- B cũng append với `expectedRevision = 3`, nhưng Event Store phát hiện stream đã ở revision 4 và từ chối.
-- B phải tải lại Aggregate, đánh giá lại command theo trạng thái mới rồi quyết định từ chối hoặc tạo event khác.
+- A appends with `expectedRevision = 3` and succeeds, moving the stream to revision 4.
+- B also appends with `expectedRevision = 3`, yet the Event Store detects the stream is already at revision 4 and rejects it.
+- B must reload the Aggregate, re-evaluate the command against the new state, and decide to reject or emit another event.
 
 ```mermaid
 sequenceDiagram
@@ -160,31 +160,31 @@ sequenceDiagram
     B->>B: Re-evaluate command
 ```
 
-Optimistic concurrency không chỉ là kỹ thuật tránh ghi đè. Nó giúp bảo vệ invariant khi nhiều command cạnh tranh thay đổi cùng một Aggregate.
+Optimistic concurrency is not just a technique to avoid overwrites. It helps protect invariants when multiple commands compete to change the same Aggregate.
 
-### 4.2. Không tự động retry mọi conflict
+### 4.2. Do Not Blindly Retry Every Conflict
 
-Khi gặp conflict, có thể tải lại và thử đánh giá command lần nữa nếu command vẫn còn ý nghĩa. Nhưng không phải command nào cũng được retry vô điều kiện. Ví dụ, command `CancelOrder` có thể không còn hợp lệ sau khi đơn đã được bàn giao. Aggregate phải quyết định lại theo trạng thái mới.
+When encountering a conflict, you can reload and re-evaluate the command if the command still makes sense. However, not every command should be retried unconditionally. For instance, `CancelOrder` may no longer be valid after the order has been handed over. The Aggregate must re-decide based on the new state.
 
-Với command tạo tác động bên ngoài như thu tiền hoặc gửi yêu cầu tới nhà cung cấp, cần idempotency key để tránh thực hiện trùng khi caller không biết lần append trước đã thành công hay chưa.
+For commands causing external effects such as charging payment or sending a request to a supplier, an idempotency key is required to prevent duplicate execution when the caller does not know whether the prior append succeeded.
 
-## 5. Phân biệt các loại version
+## 5. Distinguishing Types of Versions
 
-Trong CQRS và Event Sourcing, từ “version” có thể chỉ nhiều thứ khác nhau. Không nên dùng chung một field mà không ghi rõ ý nghĩa.
+In CQRS and Event Sourcing, the word "version" can refer to several different things. Do not reuse a single field without clearly specifying its meaning.
 
-| Loại version | Ý nghĩa | Dùng để giải quyết |
+| Version Type | Meaning | Used to Solve |
 |---|---|---|
-| Stream revision / Aggregate version | Vị trí event trong stream hoặc trạng thái Aggregate đã áp dụng đến đâu | Thứ tự, expected revision và optimistic concurrency |
-| Event schema version | Phiên bản cấu trúc payload của một loại event | Đọc event cũ khi schema thay đổi |
-| Snapshot revision | Revision cuối cùng đã được đưa vào snapshot | Biết cần replay từ vị trí nào |
-| Snapshot schema version | Phiên bản cấu trúc của snapshot | Chuyển đổi snapshot khi định dạng thay đổi |
-| Projection checkpoint | Vị trí event mà read model đã xử lý đến | Theo dõi tiến độ projection và resume |
+| Stream revision / Aggregate version | Position of an event in a stream or how far the Aggregate state has applied | Ordering, expected revision, and optimistic concurrency |
+| Event schema version | Structural version of an event type's payload | Reading old events when schemas change |
+| Snapshot revision | Last revision included in a snapshot | Knowing from which position to replay |
+| Snapshot schema version | Structural version of a snapshot | Transforming snapshots when format changes |
+| Projection checkpoint | Event position processed up to by a read model | Tracking projection progress and resuming |
 
-Ví dụ, `OrderConfirmed` có thể có `schemaVersion = 2`, nhưng được ghi ở `streamRevision = 17`. Số 2 mô tả cấu trúc payload; số 17 mô tả vị trí của sự kiện trong lịch sử đơn hàng. Chúng không thể thay thế nhau.
+For example, `OrderConfirmed` can have `schemaVersion = 2` while being recorded at `streamRevision = 17`. Number 2 describes the payload structure; number 17 describes the event's position in the order's history. They cannot substitute for each other.
 
-### 5.1. Event envelope
+### 5.1. Event Envelope
 
-Một event được lưu thường có phần payload và metadata. Metadata giúp định danh, sắp xếp, truy vết và diễn giải schema:
+A stored event typically has a payload and metadata. Metadata helps identify, order, trace, and interpret schemas:
 
 ```json
 {
@@ -204,13 +204,13 @@ Một event được lưu thường có phần payload và metadata. Metadata gi
 }
 ```
 
-Đây là envelope minh họa. Event store có thể lưu metadata riêng với payload, dùng binary format hoặc schema registry. Không nên đưa thông tin nhạy cảm không cần thiết vào event vì event thường được giữ lâu và có thể được replay hoặc cấp cho nhiều consumer.
+This is an illustrative envelope. Event stores may store metadata separately from payloads, use binary formats, or use a schema registry. Do not put unnecessary sensitive information into events because events are typically kept for a long time and may be replayed or supplied to multiple consumers.
 
-## 6. Tái tạo Aggregate bằng replay
+## 6. Reconstructing Aggregates via Replay
 
-Replay là quá trình dựng lại trạng thái Aggregate bằng cách áp dụng các event theo đúng thứ tự đã ghi. Mỗi event mô tả một thay đổi; hàm áp dụng event cập nhật trạng thái nội bộ.
+Replay is the process of rebuilding Aggregate state by applying recorded events in exact order. Each event describes a change; the event-application function updates internal state.
 
-Ví dụ:
+Example:
 
 ```java
 final class Order {
@@ -249,59 +249,59 @@ final class Order {
 }
 ```
 
-Đoạn code minh họa cách replay; các kiểu `OrderId`, `StoredEvent`, `DomainEvent` và event record cần được định nghĩa trong ứng dụng. Với Java version chưa hỗ trợ pattern matching cho switch như trên, có thể dùng `instanceof` hoặc dispatcher tương đương.
+This snippet illustrates replay; types such as `OrderId`, `StoredEvent`, `DomainEvent`, and event records must be defined in the application. On Java versions that do not yet support pattern matching in switch as shown, `instanceof` or an equivalent dispatcher can be used.
 
-### 6.1. `decide` và `apply` có trách nhiệm khác nhau
+### 6.1. `decide` and `apply` Have Different Responsibilities
 
-Một cách tổ chức rõ ràng là tách hai thao tác:
+A clean organization separates two operations:
 
-- `decide(command)`: đọc trạng thái hiện tại, kiểm tra invariant và tạo danh sách event nếu command hợp lệ.
-- `apply(event)`: áp dụng một sự kiện đã được chấp nhận để cập nhật trạng thái nội bộ.
+- `decide(command)`: reads current state, checks invariants, and creates a list of events if the command is valid.
+- `apply(event)`: applies an already-accepted event to update internal state.
 
-`decide` trả lời “được phép xảy ra điều gì?”. `apply` trả lời “sự kiện này làm trạng thái thay đổi ra sao?”. Khi replay lịch sử, hệ thống chỉ gọi `apply`, không chạy lại validation của command hoặc gọi dịch vụ bên ngoài.
+`decide` answers "what is allowed to happen?". `apply` answers "how does this event change state?". When replaying history, the system only calls `apply`, without re-running command validation or calling external services.
 
-### 6.2. Replay cần tính xác định
+### 6.2. Replay Requires Determinism
 
-Khi áp dụng cùng một chuỗi event theo cùng thứ tự, Aggregate phải tạo ra cùng trạng thái. Vì vậy, logic `apply` không nên:
+When applying the same sequence of events in the same order, the Aggregate must produce the exact same state. Therefore, `apply` logic should not:
 
-- Gọi API bên ngoài hoặc truy vấn dữ liệu hiện tại từ context khác.
-- Dùng `Instant.now()` để tính lại giá trị lịch sử.
-- Sinh số ngẫu nhiên hoặc ID mới.
-- Dựa vào cấu hình hiện tại nếu cấu hình đó có thể thay đổi kết quả replay.
-- Gửi email, charge payment hoặc thực hiện side effect.
+- Call external APIs or query current data from another context.
+- Use `Instant.now()` to recompute historical values.
+- Generate random numbers or new IDs.
+- Depend on current configuration if that configuration can change replay outcomes.
+- Send emails, charge payments, or execute side effects.
 
-Nếu một quyết định lúc phát sinh phụ thuộc tỷ giá, thuế, tên sản phẩm hoặc chính sách tại thời điểm đó, hãy ghi lại dữ liệu hoặc kết quả cần thiết trong event. Replay cần tái hiện quyết định đã xảy ra, không tính lại theo dữ liệu hiện tại.
+If a decision at the time it occurred depended on an exchange rate, tax, product name, or policy in effect then, record the necessary data or result inside the event. Replay must reproduce the decision that happened, not recalculate it using current data.
 
-### 6.3. Event là sự thật, không phải lệnh
+### 6.3. Events Are Facts, Not Commands
 
-Event `OrderLineAdded` nên chứa dữ liệu đủ để khôi phục dòng hàng đã thêm, ví dụ SKU, tên và đơn giá đã chốt tại thời điểm đó. Khi replay, hệ thống không nên gọi Catalog để lấy giá hiện tại rồi thay thế giá lịch sử.
+The `OrderLineAdded` event should contain enough data to restore the added line, such as SKU, name, and unit price finalized at that moment. During replay, the system must not call Catalog to fetch the current price and replace the historical price.
 
-Tương tự, `PaymentAuthorized` ghi nhận kết quả đã xác thực từ Payment. Replay không được gọi lại Payment API.
+Similarly, `PaymentAuthorized` records the verified result from Payment. Replay must not call the Payment API again.
 
-## 7. Snapshot là gì và giải quyết vấn đề nào?
+## 7. What Is a Snapshot and What Problem Does It Solve?
 
-Khi một Aggregate có hàng nghìn hoặc hàng triệu event, tải toàn bộ stream và replay từ đầu mỗi lần có command có thể tốn thời gian và tài nguyên. Snapshot (ảnh chụp trạng thái) lưu trạng thái Aggregate tại một revision cụ thể để lần khôi phục tiếp theo không phải áp dụng lại toàn bộ lịch sử.
+When an Aggregate has thousands or millions of events, loading the entire stream and replaying from the beginning on every command can cost substantial time and resources. A snapshot persists the Aggregate's state at a specific revision so subsequent restorations do not have to re-apply the entire history.
 
-Ví dụ:
+Example:
 
 ```text
 Event stream Order-ORD-1001:
-  revision 0 ... 99    -> đã được bao gồm trong snapshot
-  revision 100 ... 124 -> cần replay sau snapshot
+  revision 0 ... 99    -> already included in snapshot
+  revision 100 ... 124 -> must be replayed after snapshot
 
 Snapshot:
   aggregateId = ORD-1001
   streamRevision = 99
-  state = trạng thái Order sau khi áp dụng đến revision 99
+  state = Order state after applying up to revision 99
 ```
 
-Khi load Aggregate:
+When loading the Aggregate:
 
-1. Tìm snapshot hợp lệ mới nhất của Aggregate.
-2. Khôi phục trạng thái từ snapshot.
-3. Đọc các event có revision lớn hơn `snapshotRevision`.
-4. Áp dụng các event còn lại theo thứ tự.
-5. Đặt Aggregate version bằng revision cuối cùng đã áp dụng.
+1. Find the latest valid snapshot for the Aggregate.
+2. Restore state from the snapshot.
+3. Read events with revisions greater than `snapshotRevision`.
+4. Apply the remaining events in order.
+5. Set Aggregate version to the last applied revision.
 
 ```mermaid
 flowchart LR
@@ -312,75 +312,75 @@ flowchart LR
     E --> F[Aggregate at current revision]
 ```
 
-### 7.1. Snapshot là tối ưu, không phải nguồn sự thật
+### 7.1. Snapshots Are Optimizations, Not Sources of Truth
 
-Event stream vẫn là lịch sử có thẩm quyền. Snapshot là một checkpoint có thể được tạo lại từ stream. Nếu snapshot hỏng, không tương thích hoặc bị mất, hệ thống có thể bỏ nó và replay từ một snapshot cũ hơn hoặc từ đầu.
+The event stream remains the authoritative history. A snapshot is a checkpoint that can be regenerated from the stream. If a snapshot is corrupted, incompatible, or lost, the system can discard it and replay from an older snapshot or from the beginning.
 
-Không nên xóa event cũ chỉ vì đã có snapshot, trừ khi hệ thống có chính sách lưu trữ/retention riêng đã được đánh giá kỹ. Xóa lịch sử có thể làm mất khả năng audit, replay projection hoặc đáp ứng yêu cầu nghiệp vụ/pháp lý.
+Do not delete old events just because a snapshot exists, unless the system has a dedicated retention policy that has been carefully evaluated. Deleting history can destroy auditability, projection replay, or compliance with business/legal obligations.
 
-### 7.2. Snapshot phải ghi rõ revision đã bao gồm
+### 7.2. Snapshots Must Explicitly Record Included Revision
 
-Snapshot cần lưu ít nhất:
+A snapshot must store at least:
 
-- Aggregate type và Aggregate ID.
-- Revision cuối cùng đã được snapshot bao gồm.
-- Trạng thái được serialize.
+- Aggregate type and Aggregate ID.
+- Last revision included in the snapshot.
+- Serialized state.
 - Snapshot schema version.
-- Thời điểm tạo và metadata cần thiết để kiểm tra.
+- Creation timestamp and metadata needed for verification.
 
-Nếu snapshot ghi sai revision, hệ thống có thể replay thiếu event hoặc áp dụng lặp event. Ví dụ snapshot đã chứa trạng thái đến revision 50 nhưng metadata ghi 49; replay revision 50 lần nữa có thể làm tăng số lượng hai lần.
+If a snapshot records the wrong revision, the system may miss events during replay or apply events twice. For instance, if the snapshot already contains state up to revision 50 yet metadata says 49, replaying revision 50 again can double-increment quantities.
 
-### 7.3. Snapshot phải nhất quán với stream
+### 7.3. Snapshots Must Be Consistent with the Stream
 
-Snapshot cần phản ánh đúng trạng thái sau khi áp dụng tất cả event đến revision được ghi trong snapshot. Có thể tạo snapshot trong lúc đọc stream, hoặc từ một Aggregate đã replay đến revision xác định. Nếu stream tiếp tục nhận event trong khi snapshot đang tạo, cần lưu checkpoint rõ và không gắn snapshot với revision mới hơn trạng thái thực tế.
+A snapshot must accurately reflect the state after applying all events up to the revision recorded in the snapshot. Snapshots can be created while reading a stream, or from an Aggregate replayed up to a specific revision. If the stream continues receiving events while a snapshot is being created, save an explicit checkpoint and never tag the snapshot with a revision newer than its actual state.
 
-Snapshot không cần ngăn event append mới. Nó chỉ cần là một trạng thái hợp lệ tại một revision cụ thể. Event sau revision đó sẽ được replay khi load.
+Snapshotting does not need to block new event appends. It only needs to capture a valid state at a specific revision. Events after that revision will be replayed on load.
 
-## 8. Khi nào nên tạo snapshot?
+## 8. When Should Snapshots Be Created?
 
-Không nên snapshot sau mỗi event nếu chi phí serialize và ghi snapshot lớn hơn chi phí replay. Cũng không nên đợi đến khi stream có hàng triệu event mới đánh giá hiệu năng.
+Do not snapshot after every single event if serialization and write costs exceed replay cost. Neither should you wait until a stream grows to millions of events before evaluating performance.
 
-Một số tín hiệu:
+Some signals:
 
-- Thời gian load Aggregate tăng theo độ dài stream.
-- Số event cần replay vượt ngưỡng đã đặt.
-- Command có yêu cầu latency chặt và thường xuyên tải Aggregate lâu đời.
-- CPU và I/O của replay chiếm tỷ lệ đáng kể.
-- Một số Aggregate có lịch sử dài bất thường so với phần còn lại.
+- Aggregate load time grows with stream length.
+- Number of events to replay exceeds a configured threshold.
+- Commands have tight latency requirements and frequently load long-lived Aggregates.
+- Replay CPU and I/O account for a significant share of load.
+- Some Aggregates have unusually long histories compared to the rest.
 
-Chiến lược có thể dựa trên số event, thời gian replay, kích thước stream hoặc kết hợp. Ví dụ, snapshot sau mỗi 500 event là một ngưỡng khởi đầu để đo, không phải con số đúng cho mọi hệ thống.
+The strategy can be based on event count, replay duration, stream size, or a combination. For example, snapshotting every 500 events is a starting threshold for measurement, not the right number for every system.
 
-### 8.1. Snapshot định kỳ hay theo ngưỡng?
+### 8.1. Periodic or Threshold-Based Snapshots?
 
-| Chiến lược | Ưu điểm | Hạn chế |
+| Strategy | Advantage | Limitation |
 |---|---|---|
-| Sau mỗi N event | Dễ dự đoán số event tối đa cần replay | Aggregate ít hoạt động vẫn có thể tạo snapshot không cần thiết |
-| Theo thời gian | Dễ lập lịch và vận hành | Stream có thể tăng nhanh giữa hai lần snapshot |
-| Theo thời gian replay | Bám sát mục tiêu latency | Cần đo và có thể dao động theo tải |
-| Theo kích thước stream | Kiểm soát dung lượng và chi phí đọc | Kích thước không luôn phản ánh độ phức tạp replay |
+| Every N events | Easy to predict maximum events to replay | Low-activity Aggregates may still generate unnecessary snapshots |
+| Time-based | Easy to schedule and operate | Streams can grow rapidly between two snapshots |
+| By replay duration | Aligns closely with latency targets | Requires measurement and can fluctuate with load |
+| By stream size | Controls storage and read cost | Size does not always reflect replay complexity |
 
-Hãy đo latency load, số event replay, kích thước snapshot, thời gian tạo snapshot và tần suất lỗi trước khi chọn ngưỡng.
+Measure load latency, replayed event count, snapshot size, snapshot creation time, and error rate before picking a threshold.
 
-## 9. Snapshot không phải Read Model
+## 9. Snapshots Are Not Read Models
 
-Snapshot và read model đều có thể là dữ liệu được tạo từ event, nhưng phục vụ mục tiêu khác nhau.
+Both snapshots and read models can be data built from events, yet they serve different goals.
 
-| Tiêu chí | Snapshot | Read Model / Projection |
+| Criterion | Snapshot | Read Model / Projection |
 |---|---|---|
-| Mục tiêu | Tăng tốc khôi phục một Aggregate | Trả lời truy vấn và hiển thị |
-| Hình dạng | Trạng thái đủ để tiếp tục Aggregate | Dữ liệu được tổ chức theo màn hình/câu hỏi |
-| Phạm vi | Thường một Aggregate stream | Có thể tổng hợp nhiều Aggregate |
-| Cập nhật | Checkpoint tại revision cụ thể | Xử lý event theo checkpoint của projection |
-| Có thể xây lại từ event? | Có | Có, nếu lịch sử và logic projection còn đủ |
-| Có dùng để kiểm tra command thay cho Aggregate? | Snapshot là điểm khôi phục Aggregate, sau đó replay phần còn lại | Không; read model có thể trễ và không bảo vệ invariant |
+| Goal | Speed up restoring a single Aggregate | Answer queries and display UI |
+| Shape | State sufficient to continue the Aggregate | Data organized by screen/question |
+| Scope | Usually one Aggregate stream | Can aggregate multiple Aggregates |
+| Updates | Checkpoint at a specific revision | Processes events by projection checkpoint |
+| Rebuildable from events? | Yes | Yes, if history and projection logic remain sufficient |
+| Used to check commands instead of Aggregate? | Snapshot is the Aggregate's restoration point, followed by replaying the rest | No; read models can lag and do not protect invariants |
 
-Ví dụ, snapshot `Order` chứa các dòng hàng, trạng thái và tổng tiền cần thiết để tiếp tục xử lý command. Read model `OrderListItem` chỉ chứa mã đơn, tên khách, tổng tiền và trạng thái để hiển thị danh sách. Không nên dùng `OrderListItem` làm snapshot của Aggregate vì nó thiếu trạng thái cần thiết để bảo vệ invariant.
+For example, an `Order` snapshot holds order lines, status, and totals needed to keep handling commands. An `OrderListItem` read model holds only order code, customer name, total, and status for rendering a list. Do not use `OrderListItem` as an Aggregate snapshot because it lacks the state required to protect invariants.
 
-## 10. Phiên bản schema của event và tiến hóa lịch sử
+## 10. Event Schema Versioning and History Evolution
 
-Theo thời gian, domain model thay đổi. Một event cũ có thể thiếu field mà code mới cần, hoặc một field được đổi kiểu. Không thể giả định rằng mọi event trong lịch sử đều có cấu trúc giống phiên bản code hiện tại.
+Over time, the domain model changes. An older event may lack a field required by new code, or a field may change type. You cannot assume every event in history has the same structure as the current code version.
 
-Ví dụ event cũ:
+Old event example:
 
 ```json
 {
@@ -393,7 +393,7 @@ Ví dụ event cũ:
 }
 ```
 
-Phiên bản mới cần lưu cả currency và số tiền chính xác:
+A newer version needs to store both currency and precise amount:
 
 ```json
 {
@@ -407,11 +407,11 @@ Phiên bản mới cần lưu cả currency và số tiền chính xác:
 }
 ```
 
-Event schema version là phiên bản cấu trúc và ý nghĩa payload. Nó không phải stream revision. Một stream có thể chứa revision 0 với schema version 1, revision 1 với schema version 2, revision 2 với schema version 2.
+Event schema version is the version of payload structure and meaning. It is not stream revision. A single stream can contain revision 0 at schema version 1, revision 1 at schema version 2, and revision 2 at schema version 2.
 
-### 10.1. Upcaster
+### 10.1. Upcasters
 
-Upcaster chuyển event payload từ schema cũ sang biểu diễn mà code hiện tại hiểu được trong lúc đọc. Ví dụ, upcaster có thể chuyển `total` thành `totalAmount` và bổ sung `currencyCode` theo quy tắc đã xác minh.
+An upcaster transforms event payloads from older schemas into the representation current code understands during reading. For instance, an upcaster can convert `total` to `totalAmount` and supply `currencyCode` according to verified rules.
 
 ```java
 public interface EventUpcaster {
@@ -421,55 +421,55 @@ public interface EventUpcaster {
 }
 ```
 
-Upcaster nên xác định, có thể kiểm thử và không làm thay đổi event gốc đã lưu. Nếu thiếu dữ liệu không thể suy ra an toàn, không nên tự điền giá trị đoán. Cần một chính sách migration hoặc cách xử lý event lịch sử rõ ràng.
+Upcasters should be deterministic, testable, and leave the original stored event untouched. If missing data cannot be inferred safely, do not fill in guessed values. Establish a clear migration policy or historical-event handling approach.
 
-### 10.2. Các chiến lược tiến hóa event
+### 10.2. Event Evolution Strategies
 
-- **Tolerant reader:** consumer bỏ qua field không dùng và chấp nhận field bổ sung khi an toàn.
-- **Upcasting:** chuyển payload cũ sang schema nội bộ mới khi đọc.
-- **Event type versioning:** tạo tên event mới khi ngữ nghĩa thay đổi đáng kể, ví dụ `OrderPlacedV2`.
-- **In-place migration:** chuyển đổi dữ liệu event lịch sử bằng quy trình migration có kiểm soát, audit và backup; cách này làm thay đổi lịch sử lưu trữ nên cần cân nhắc đặc biệt.
-- **Dual handling:** hỗ trợ song song schema cũ và mới trong một giai đoạn chuyển tiếp.
+- **Tolerant reader:** consumers ignore unused fields and accept additional fields when safe.
+- **Upcasting:** convert old payloads to the new internal schema on read.
+- **Event type versioning:** create a new event name when semantics change significantly, e.g., `OrderPlacedV2`.
+- **In-place migration:** transform historical event data via a controlled, audited, backed-up migration process; since this alters stored history, it requires special care.
+- **Dual handling:** support old and new schemas in parallel during a transition period.
 
-Không có chiến lược duy nhất cho mọi hệ thống. Nếu chỉ thêm một field tùy chọn, tolerant reader có thể đủ. Nếu ý nghĩa event thay đổi, đổi tên hoặc version event rõ ràng thường an toàn hơn việc giả vờ payload mới và cũ có cùng semantics.
+There is no single strategy for all systems. If only adding an optional field, tolerant reader may suffice. If event meaning changes, renaming or explicitly versioning the event is usually safer than pretending old and new payloads share the same semantics.
 
-### 10.3. Không thay đổi ý nghĩa event cũ
+### 10.3. Do Not Change the Meaning of Old Events
 
-Event là sự thật đã xảy ra. Nếu `OrderPlaced` trong quá khứ có nghĩa là đơn được đặt theo chính sách cũ, không nên thay đổi cách diễn giải để nó mang ý nghĩa của chính sách hiện tại. Nếu nghiệp vụ cần ghi nhận một sự thật mới, hãy tạo event mới hoặc migration được phê duyệt và có thể kiểm toán.
+Events are facts that occurred. If `OrderPlaced` in the past meant an order placed under an old policy, do not alter its interpretation to carry the meaning of the current policy. If the business needs to record a new fact, create a new event or an approved, auditable migration.
 
-## 11. Projection và checkpoint trong CQRS
+## 11. Projections and Checkpoints in CQRS
 
-Projection đọc event stream và xây read model. Projection có thể cập nhật một bảng danh sách đơn hàng, dashboard doanh thu hoặc báo cáo theo khách hàng.
+Projections read event streams and build read models. A projection can update an order list table, revenue dashboard, or customer report.
 
-Một projection thường cần lưu checkpoint để biết đã xử lý đến vị trí nào. Khi consumer dừng giữa chừng, nó có thể tiếp tục từ checkpoint sau khi xử lý an toàn các event chưa hoàn tất.
+A projection usually needs to store a checkpoint to know how far it has processed. When a consumer stops partway through, it can resume from the checkpoint after safely handling unfinished events.
 
 ```mermaid
 flowchart TD
     A[(Event Store)] --> B[Projection Worker]
-    B --> C{Event đã xử lý?}
-    C -->|Chưa| D[Apply vào Read Model]
+    B --> C{Event already processed?}
+    C -->|No| D[Apply to Read Model]
     D --> E[Commit Read Model + Checkpoint]
     E --> B
-    C -->|Rồi| F[Skip duplicate]
+    C -->|Yes| F[Skip duplicate]
     F --> B
     E --> G[(Query Database)]
 ```
 
-### 11.1. Projection cần idempotency
+### 11.1. Projections Need Idempotency
 
-Nếu worker cập nhật read model rồi dừng trước khi lưu checkpoint, event có thể được xử lý lại. Cần thiết kế cập nhật projection và checkpoint trong cùng transaction khi cùng datastore, hoặc dùng event ID/version để deduplicate.
+If a worker updates the read model and then stops before saving the checkpoint, the event may be processed again. Design projection and checkpoint updates in the same transaction when using the same datastore, or use event ID/version for deduplication.
 
-### 11.2. Projection có thể được xây lại
+### 11.2. Projections Can Be Rebuilt
 
-Nếu read model bị hỏng hoặc thay đổi cấu trúc, có thể tạo projection mới từ event history. Cần có quy trình rebuild không làm gián đoạn query quá lâu, ví dụ xây bảng mới rồi chuyển traffic sau khi checkpoint bắt kịp.
+If a read model is corrupted or changes structure, a new projection can be built from event history. Establish a rebuild process that avoids disrupting queries for too long, such as building a new table and switching traffic once the checkpoint catches up.
 
-### 11.3. Snapshot không thay thế projection checkpoint
+### 11.3. Snapshots Do Not Replace Projection Checkpoints
 
-Snapshot ghi revision của Aggregate đã được bao gồm trong trạng thái Aggregate. Projection checkpoint ghi vị trí mà một read model đã xử lý. Chúng thuộc hai tiến trình khác nhau và không nên dùng chung một field version.
+A snapshot records the Aggregate revision already included in the Aggregate's state. A projection checkpoint records the position processed by a read model. They belong to two different processes and should not share a version field.
 
-## 12. Ví dụ luồng command, append và replay
+## 12. Example Flow of Command, Append, and Replay
 
-Một event-sourced command handler có thể được diễn đạt bằng pseudo-Java sau:
+An event-sourced command handler can be expressed in pseudo-Java as follows:
 
 ```java
 public final class PlaceOrderHandler {
@@ -479,10 +479,10 @@ public final class PlaceOrderHandler {
     public void handle(PlaceOrder command) {
         Order order = orders.load(command.orderId());
 
-        // Aggregate quyết định event dựa trên trạng thái đã replay.
+        // The Aggregate decides events based on replayed state.
         List<DomainEvent> newEvents = order.decide(command);
 
-        // Append phải kiểm tra expected revision một cách nguyên tử.
+        // Append must check expected revision atomically.
         eventStore.append(
             order.id(),
             order.version(),
@@ -492,9 +492,9 @@ public final class PlaceOrderHandler {
 }
 ```
 
-Ở đây, `OrderRepository.load()` đọc snapshot và event stream để tạo Aggregate. `decide()` kiểm tra invariant nhưng chưa ghi dữ liệu. `append()` lưu event nếu stream vẫn ở version mà Aggregate đã đọc. Nếu version đã đổi, event store trả concurrency conflict và handler phải tải lại, đánh giá lại command.
+Here, `OrderRepository.load()` reads the snapshot and event stream to construct the Aggregate. `decide()` checks invariants without persisting data yet. `append()` persists events if the stream is still at the version the Aggregate read. If the version has changed, the event store returns a concurrency conflict and the handler must reload and re-evaluate the command.
 
-### 12.1. Event Store append theo expected revision
+### 12.1. Event Store Append with Expected Revision
 
 ```java
 public interface EventStore {
@@ -508,172 +508,172 @@ public interface EventStore {
 }
 ```
 
-`append()` phải bảo đảm việc kiểm tra revision và ghi event là một thao tác nguyên tử trong event store. Không được thực hiện `read current revision` rồi `insert` bằng hai thao tác không có khóa hoặc constraint, vì hai command đồng thời có thể cùng vượt qua kiểm tra.
+`append()` must ensure checking the revision and writing events is a single atomic operation in the event store. Do not perform `read current revision` followed by `insert` as two unlocked or unconstrained operations, because two concurrent commands could both pass the check.
 
-### 12.2. Event append thành công mới là thay đổi đã được ghi nhận
+### 12.2. Only Successfully Appended Events Are Recorded Changes
 
-Aggregate có thể tạo event trong bộ nhớ, nhưng cho đến khi Event Store xác nhận append thành công, event chưa trở thành lịch sử có thẩm quyền. Nếu append thất bại, command không được trả thành công như thể thay đổi đã commit.
+An Aggregate can create events in memory, yet until the Event Store confirms a successful append, those events are not authoritative history. If append fails, the command must not return success as if changes committed.
 
-Sau khi append thành công, event có thể được publish tới projection và consumer. Cơ chế publish phải bảo đảm không mất event khi process dừng; event store có thể cung cấp subscription bền vững hoặc dùng cơ chế outbox tương ứng.
+After append succeeds, events can be published to projections and consumers. The publishing mechanism must prevent losing events when a process stops; the event store can provide durable subscriptions or use a corresponding outbox mechanism.
 
-## 13. Snapshot lifecycle và phục hồi
+## 13. Snapshot Lifecycle and Recovery
 
-Snapshot cần có lifecycle rõ ràng:
+Snapshots need a clear lifecycle:
 
-1. Aggregate được replay đến revision R.
-2. Snapshot worker serialize trạng thái tại R.
-3. Snapshot được ghi kèm Aggregate ID, revision R và snapshot schema version.
-4. Lần load sau dùng snapshot nếu hợp lệ, rồi replay event từ R+1.
-5. Nếu snapshot lỗi hoặc không hỗ trợ schema, hệ thống bỏ qua và dùng snapshot cũ hơn hoặc replay từ đầu.
+1. The Aggregate is replayed up to revision R.
+2. A snapshot worker serializes the state at R.
+3. The snapshot is written along with Aggregate ID, revision R, and snapshot schema version.
+4. Subsequent loads use the snapshot if valid, then replay events from R+1.
+5. If the snapshot is corrupted or its schema unsupported, the system skips it and falls back to an older snapshot or replays from the beginning.
 
-Không nên tạo snapshot từ một Aggregate mutable đang tiếp tục thay đổi mà không chốt revision. Cần bảo đảm trạng thái serialize tương ứng đúng với revision ghi trong metadata.
+Do not create a snapshot from a mutable Aggregate that continues changing without pinning a revision. Ensure the serialized state matches the exact revision recorded in metadata.
 
-### 13.1. Snapshot có thể bị lỗi hoặc không tương thích
+### 13.1. Snapshots Can Be Corrupted or Incompatible
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Schema của Aggregate thay đổi.
-- Serializer thay đổi cách biểu diễn kiểu dữ liệu.
-- Snapshot bị ghi thiếu hoặc hỏng.
-- Snapshot metadata không khớp revision.
-- Một bug trong code replay trước đây tạo ra trạng thái sai.
+- The Aggregate's schema changed.
+- The serializer changed how data types are represented.
+- The snapshot was partially written or corrupted.
+- Snapshot metadata does not match the revision.
+- A bug in previous replay code produced invalid state.
 
-Nên có snapshot schema version, kiểm tra integrity nếu cần, log khi bỏ snapshot và khả năng rebuild. Không nên xem snapshot là bản dữ liệu duy nhất của Aggregate.
+Have a snapshot schema version, integrity checks if needed, logging when discarding snapshots, and rebuild capability. Do not treat a snapshot as the sole data copy of an Aggregate.
 
-### 13.2. Snapshot không phải nơi sửa lịch sử
+### 13.2. Snapshots Are Not Where You Fix History
 
-Nếu replay event history cho kết quả khác với snapshot, cần điều tra nguyên nhân. Không nên tự động tin snapshot rồi bỏ qua event stream. Snapshot là kết quả dẫn xuất; event history là nguồn để tái tạo. Nếu lịch sử có bug, hãy thiết kế upcaster, migration hoặc event correction có kiểm soát và lưu audit trail.
+If replaying event history yields a different result than a snapshot, investigate the cause. Do not blindly trust the snapshot and ignore the event stream. A snapshot is a derived result; event history is the source for reconstruction. If history contains a bug, design an upcaster, controlled migration, or event correction with an audit trail.
 
-## 14. Thiết kế Aggregate để stream không tăng vô hạn
+## 14. Designing Aggregates So Streams Do Not Grow Unboundedly
 
-Snapshot giảm chi phí replay nhưng không chữa được mọi vấn đề của một Aggregate quá lớn. Nếu một Aggregate chứa quá nhiều dữ liệu hoặc mọi thao tác đều append vào một stream duy nhất, có thể xuất hiện:
+Snapshots reduce replay cost, yet they do not cure every problem of an oversized Aggregate. If an Aggregate holds too much data or every operation appends to one single stream, issues can arise:
 
-- Stream tăng liên tục và snapshot ngày càng lớn.
-- Nhiều command cạnh tranh cùng một revision.
-- Tải Aggregate tốn nhiều bộ nhớ.
-- Invariant của các phần không liên quan bị khóa chung.
-- Khó phân vùng và mở rộng xử lý.
+- Streams grow continuously and snapshots become increasingly large.
+- Many commands contend over the same revision.
+- Loading the Aggregate consumes excessive memory.
+- Invariants of unrelated parts share a single lock.
+- Hard to partition and scale processing.
 
-Hãy xem lại Aggregate Boundary. Một Aggregate nên gom các trạng thái cần thay đổi nhất quán cùng nhau. Những đối tượng có identity và vòng đời độc lập có thể là Aggregate khác, được tham chiếu bằng ID và phối hợp qua event/process manager khi cần.
+Re-examine the Aggregate Boundary. An Aggregate should group state that must change consistently together. Objects with independent identity and lifecycles can be separate Aggregates, referenced by ID and coordinated via events/process managers when needed.
 
-### 14.1. Không đưa toàn bộ lịch sử vào Aggregate state
+### 14.1. Do Not Keep Full History in Aggregate State
 
-Aggregate thường chỉ cần trạng thái hiện tại đủ để quyết định command. Không nhất thiết phải giữ toàn bộ danh sách audit hoặc mọi event đã xảy ra trong bộ nhớ. Lịch sử đầy đủ nằm trong event store; query lịch sử có thể dùng projection riêng.
+An Aggregate usually only needs enough current state to decide commands. It does not need to keep the entire audit list or every past event in memory. Full history resides in the event store; historical queries can use dedicated projections.
 
-### 14.2. Không dùng snapshot để che giấu Aggregate Boundary sai
+### 14.2. Do Not Use Snapshots to Mask Wrong Aggregate Boundaries
 
-Nếu snapshot phải lưu một object graph khổng lồ, hoặc command thường xuyên tải và thay đổi dữ liệu không liên quan, vấn đề có thể nằm ở ranh giới Aggregate. Trước khi tăng tần suất snapshot, hãy kiểm tra lại invariant và quyền sở hữu dữ liệu.
+If a snapshot has to store a giant object graph, or commands frequently load and mutate unrelated data, the issue may lie in Aggregate boundaries. Before increasing snapshot frequency, review invariants and data ownership.
 
-## 15. Bảo mật và quyền riêng tư của event history
+## 15. Security and Privacy of Event History
 
-Event thường được lưu lâu, có thể được replay và phân phối tới nhiều consumer. Vì vậy, không nên ghi mọi dữ liệu nhận được vào event một cách tùy tiện.
+Events are usually stored long-term, and can be replayed and distributed to many consumers. Therefore, do not arbitrarily record every incoming datum into events.
 
-Một số nguyên tắc:
+Some principles:
 
-- Chỉ lưu dữ liệu cần để tái tạo trạng thái hoặc đáp ứng mục đích nghiệp vụ đã xác định.
-- Tránh lưu mật khẩu, token, số thẻ đầy đủ hoặc bí mật xác thực.
-- Xác định cách xử lý dữ liệu cá nhân theo chính sách retention và quy định áp dụng.
-- Hạn chế quyền đọc event stream; event store thường chứa lịch sử nghiệp vụ nhạy cảm.
-- Log và metadata cần tránh sao chép payload nhạy cảm không cần thiết.
-- Nếu phải xóa hoặc ẩn dữ liệu cá nhân, thiết kế chiến lược từ đầu vì event append-only làm việc xóa lịch sử phức tạp.
+- Store only data needed to reconstruct state or satisfy defined business purposes.
+- Avoid storing passwords, tokens, full card numbers, or authentication secrets.
+- Define personal data handling under applicable retention policies and regulations.
+- Restrict read access to event streams; event stores often hold sensitive business history.
+- Logs and metadata should avoid copying sensitive payloads unnecessarily.
+- If personal data must be erased or hidden, design a strategy upfront because append-only events complicate history deletion.
 
-Có thể lưu reference tới dữ liệu nhạy cảm ở kho được kiểm soát riêng, hoặc mã hóa field phù hợp. Nhưng nếu key bị xóa hoặc dữ liệu không còn truy cập được, cần xác định liệu replay còn có thể tái tạo trạng thái nghiệp vụ hay không.
+You can store references to sensitive data in a separately controlled store, or encrypt fields appropriately. However, if keys are deleted or data becomes inaccessible, determine whether replay can still reconstruct business state.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **Cho rằng Event Sourcing tự động thay thế Aggregate:** không có nơi bảo vệ invariant thì command có thể tạo event sai.
-- **Dùng event như command:** event phải diễn đạt sự thật đã xảy ra, không phải yêu cầu đang chờ.
-- **Không có expected revision:** hai command đồng thời có thể append các thay đổi xung đột.
-- **Nhầm stream revision với event schema version:** một số chỉ vị trí trong lịch sử, số còn lại chỉ cấu trúc payload.
-- **Coi message broker là event store:** broker không nhất thiết cung cấp append theo stream và optimistic concurrency.
-- **Replay có side effect:** gọi API, gửi email hoặc dùng thời gian hiện tại làm kết quả lịch sử thay đổi.
-- **Tính lại dữ liệu lịch sử từ nguồn hiện tại:** giá, tỷ giá hoặc chính sách hiện tại có thể khác thời điểm event xảy ra.
-- **Snapshot bị coi là nguồn sự thật:** snapshot hỏng hoặc cũ có thể làm mất khả năng tái tạo chính xác.
-- **Không lưu snapshot revision:** replay có thể bỏ sót hoặc áp dụng lặp event.
-- **Nhầm snapshot với read model:** snapshot phục hồi Aggregate; projection phục vụ query.
-- **Không version event schema:** code mới không đọc được event cũ hoặc diễn giải sai ý nghĩa.
-- **Sửa trực tiếp event cũ mà không có migration/audit:** lịch sử nghiệp vụ mất tính tin cậy.
-- **Snapshot quá thường xuyên:** chi phí serialize và lưu trữ có thể lớn hơn lợi ích.
-- **Dùng snapshot để che Aggregate quá lớn:** ranh giới nhất quán vẫn không hợp lý.
-- **Không kiểm soát dữ liệu nhạy cảm:** event history có thể lưu thông tin lâu hơn dự định.
+- **Assuming Event Sourcing automatically replaces Aggregates:** without a place protecting invariants, commands can produce invalid events.
+- **Using events like commands:** events must express facts that happened, not pending requests.
+- **Omitting expected revision:** two concurrent commands can append conflicting changes.
+- **Confusing stream revision with event schema version:** one indicates position in history, the other indicates payload structure.
+- **Treating a message broker as an event store:** brokers do not necessarily provide per-stream appends and optimistic concurrency.
+- **Replay with side effects:** calling APIs, sending emails, or reading current time alters historical outcomes.
+- **Recalculating historical data from current sources:** current prices, exchange rates, or policies may differ from when the event occurred.
+- **Treating snapshots as the source of truth:** corrupted or stale snapshots can break accurate reconstruction.
+- **Not storing snapshot revision:** replay may skip events or apply them twice.
+- **Confusing snapshots with read models:** snapshots restore Aggregates; projections serve queries.
+- **Not versioning event schemas:** new code cannot read old events or misinterprets their meaning.
+- **Directly editing old events without migration/audit:** business history loses trustworthiness.
+- **Snapshotting too frequently:** serialization and storage costs can exceed benefits.
+- **Using snapshots to hide oversized Aggregates:** consistency boundaries remain flawed.
+- **Not controlling sensitive data:** event history may retain data longer than intended.
 
-## 17. Quy trình thiết kế Aggregate, version và snapshot
+## 17. Process for Designing Aggregates, Versions, and Snapshots
 
-Khi thiết kế một Aggregate trong Event Sourcing, hãy đi theo các bước:
+When designing an Aggregate in Event Sourcing, follow these steps:
 
-1. **Xác định invariant:** điều kiện nào phải được bảo vệ khi nhận command?
-2. **Chọn Aggregate Boundary:** trạng thái nào cần thay đổi nhất quán cùng nhau?
-3. **Thiết kế event:** event diễn đạt sự thật đã xảy ra và chứa đủ dữ liệu để replay.
-4. **Thiết kế stream identity:** xác định Aggregate type, ID và quy ước revision.
-5. **Bảo vệ concurrency:** append với expected revision và xử lý conflict bằng cách tải lại, đánh giá lại.
-6. **Tách decide/apply:** command tạo event; replay chỉ áp dụng event, không gọi side effect.
-7. **Định nghĩa version rõ ràng:** stream revision, event schema version, snapshot schema version và projection checkpoint.
-8. **Xây projection:** tạo read model phù hợp với query và hỗ trợ rebuild.
-9. **Đo replay:** xác định ngưỡng snapshot dựa trên latency, số event và kích thước stream.
-10. **Thiết kế snapshot:** lưu Aggregate ID, revision và schema version; có thể bỏ và tạo lại.
-11. **Lập chiến lược event evolution:** tolerant reader, upcaster, event type versioning hoặc migration.
-12. **Kiểm thử lỗi:** concurrency conflict, replay, snapshot hỏng, event cũ, projection duplicate và process restart.
+1. **Identify invariants:** which conditions must be protected when receiving commands?
+2. **Choose Aggregate Boundaries:** which state must change consistently together?
+3. **Design events:** events express facts that occurred and contain enough data for replay.
+4. **Design stream identity:** define Aggregate type, ID, and revision convention.
+5. **Protect concurrency:** append with expected revision and handle conflicts by reloading and re-evaluating.
+6. **Separate decide/apply:** commands produce events; replay only applies events without calling side effects.
+7. **Define versions clearly:** stream revision, event schema version, snapshot schema version, and projection checkpoint.
+8. **Build projections:** create read models suited to queries and support rebuilding.
+9. **Measure replay:** set snapshot thresholds based on latency, event count, and stream size.
+10. **Design snapshots:** store Aggregate ID, revision, and schema version; discardable and regenerable.
+11. **Establish an event evolution strategy:** tolerant reader, upcaster, event type versioning, or migration.
+12. **Test failures:** concurrency conflicts, replay, corrupted snapshots, old events, projection duplicates, and process restarts.
 
 ```mermaid
 flowchart TD
-    A[Thiết kế Aggregate] --> B[Xác định invariant và boundary]
-    B --> C[Định nghĩa event và stream]
+    A[Design Aggregate] --> B[Identify invariants and boundaries]
+    B --> C[Define events and streams]
     C --> D[Command: load + decide]
-    D --> E[Append với expected revision]
-    E --> F{Append thành công?}
-    F -->|Không| G[Reload và re-evaluate hoặc từ chối]
-    F -->|Có| H[Publish cho projection/consumer]
-    H --> I[Đo replay và độ dài stream]
-    I --> J{Cần snapshot?}
-    J -->|Có| K[Tạo snapshot tại revision R]
-    J -->|Chưa| L[Tiếp tục dùng event stream]
-    K --> M[Load: snapshot R + replay event sau R]
+    D --> E[Append with expected revision]
+    E --> F{Append succeeded?}
+    F -->|No| G[Reload and re-evaluate or reject]
+    F -->|Yes| H[Publish to projections/consumers]
+    H --> I[Measure replay and stream length]
+    I --> J{Need snapshot?}
+    J -->|Yes| K[Create snapshot at revision R]
+    J -->|Not yet| L[Continue using event stream]
+    K --> M[Load: snapshot R + replay events after R]
     L --> D
     M --> D
 ```
 
 ## 18. Checklist
 
-Trước khi hoàn thiện thiết kế Aggregate/Event Sourcing, hãy kiểm tra:
+Before finalizing an Aggregate/Event Sourcing design, verify:
 
-- [ ] Aggregate Root là nơi tiếp nhận command và bảo vệ invariant.
-- [ ] Mỗi Aggregate có stream identity ổn định.
-- [ ] Event diễn đạt sự thật đã xảy ra và có đủ dữ liệu cần để replay.
-- [ ] Stream revision được tăng theo thứ tự và có quy ước rõ.
-- [ ] Append dùng expected revision được kiểm tra nguyên tử.
-- [ ] Concurrency conflict dẫn tới tải lại và đánh giá lại command, không retry mù.
-- [ ] `decide` và `apply` có trách nhiệm tách biệt.
-- [ ] Replay xác định, không gọi API hoặc tạo side effect.
-- [ ] Event schema version tách biệt với stream revision.
-- [ ] Snapshot lưu Aggregate ID, revision và snapshot schema version.
-- [ ] Snapshot chỉ là checkpoint tối ưu và có thể rebuild.
-- [ ] Projection checkpoint tách biệt với snapshot revision.
-- [ ] Read model không được dùng thay Aggregate để bảo vệ invariant.
-- [ ] Có chiến lược upcast/version event lịch sử.
-- [ ] Có tiêu chí đo lường để quyết định tần suất snapshot.
-- [ ] Aggregate Boundary không bị mở rộng chỉ để tránh phối hợp event.
-- [ ] Event history không lưu dữ liệu nhạy cảm ngoài nhu cầu đã xác định.
-- [ ] Đã kiểm thử replay, concurrency, snapshot, schema evolution và projection rebuild.
+- [ ] The Aggregate Root is where commands are received and invariants are protected.
+- [ ] Each Aggregate has a stable stream identity.
+- [ ] Events express facts that occurred and contain enough data needed for replay.
+- [ ] Stream revision increments sequentially with a clear convention.
+- [ ] Appends use an atomically checked expected revision.
+- [ ] Concurrency conflicts lead to reloading and re-evaluating commands, not blind retries.
+- [ ] `decide` and `apply` have separated responsibilities.
+- [ ] Replay is deterministic, without API calls or side effects.
+- [ ] Event schema version is separated from stream revision.
+- [ ] Snapshots store Aggregate ID, revision, and snapshot schema version.
+- [ ] Snapshots are purely optimization checkpoints and can be rebuilt.
+- [ ] Projection checkpoints are separated from snapshot revisions.
+- [ ] Read models are not used in place of Aggregates to protect invariants.
+- [ ] There is a strategy to upcast/version historical events.
+- [ ] Measurable criteria exist to decide snapshot frequency.
+- [ ] Aggregate Boundaries are not expanded merely to avoid event coordination.
+- [ ] Event history does not store sensitive data beyond identified needs.
+- [ ] Replay, concurrency, snapshots, schema evolution, and projection rebuilds have been tested.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Aggregate Root đóng vai trò gì trong CQRS và Event Sourcing?
-2. Vì sao một Aggregate thường có một event stream riêng?
-3. CQRS và Event Sourcing khác nhau thế nào? Có thể dùng riêng từng khái niệm không?
-4. Event Store khác message broker ở những khả năng nào?
-5. Expected revision bảo vệ Aggregate trước cập nhật đồng thời ra sao?
-6. Stream revision khác event schema version như thế nào?
-7. Vì sao `decide(command)` và `apply(event)` nên được tách riêng?
-8. Replay cần tính xác định và tránh side effect như thế nào?
-9. Snapshot giúp giảm chi phí gì và vì sao không phải nguồn sự thật?
-10. Snapshot cần lưu revision nào để tránh bỏ sót hoặc áp dụng lặp event?
-11. Snapshot khác Read Model và projection checkpoint ra sao?
-12. Upcaster giải quyết vấn đề gì khi event schema thay đổi?
-13. Khi nào cần xem lại Aggregate Boundary thay vì tăng tần suất snapshot?
-14. Vì sao cần cân nhắc dữ liệu nhạy cảm trong event history?
+1. What role does an Aggregate Root play in CQRS and Event Sourcing?
+2. Why does one Aggregate usually have its own event stream?
+3. How do CQRS and Event Sourcing differ? Can each concept be used independently?
+4. What capabilities distinguish an Event Store from a message broker?
+5. How does expected revision protect an Aggregate from concurrent updates?
+6. How does stream revision differ from event schema version?
+7. Why should `decide(command)` and `apply(event)` be separated?
+8. How must replay achieve determinism and avoid side effects?
+9. What costs do snapshots reduce, and why are they not the source of truth?
+10. Which revision must a snapshot store to avoid missing or double-applying events?
+11. How do snapshots differ from Read Models and projection checkpoints?
+12. What problem do upcasters solve when event schemas change?
+13. When should you review Aggregate Boundaries instead of increasing snapshot frequency?
+14. Why must sensitive data in event history be carefully considered?
 
-## Kết luận
+## Conclusion
 
-Aggregate là nơi quyết định command có hợp lệ và event nào được tạo; event stream lưu lại các sự thật đã xảy ra theo thứ tự của từng Aggregate. Stream revision hỗ trợ concurrency và xác định vị trí lịch sử, trong khi event schema version mô tả cấu trúc payload. Replay tái tạo trạng thái từ event, còn snapshot là checkpoint giúp giảm số event phải đọc khi khôi phục.
+Aggregates decide whether commands are valid and which events are produced; event streams persist the facts that occurred in order for each Aggregate. Stream revisions support concurrency and pinpoint historical positions, while event schema versions describe payload structures. Replay reconstructs state from events, and snapshots are checkpoints that reduce the number of events read during recovery.
 
-Hãy giữ rõ vai trò của từng thành phần: Aggregate bảo vệ invariant, Event Store lưu lịch sử và kiểm tra expected revision, projection phục vụ query, snapshot tối ưu việc load, còn upcaster giúp đọc event cũ theo mô hình hiện tại. Khi các ranh giới và version được định nghĩa chính xác, Event Sourcing có thể hỗ trợ audit và tái tạo trạng thái mà vẫn kiểm soát được concurrency, hiệu năng và thay đổi schema.
+Keep each component's role clear: Aggregates protect invariants, Event Stores persist history and verify expected revisions, projections serve queries, snapshots optimize loading, and upcasters help read old events under current models. When boundaries and versions are defined accurately, Event Sourcing can support auditing and state reconstruction while keeping concurrency, performance, and schema changes under control.

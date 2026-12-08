@@ -1,56 +1,56 @@
-# Đọc sơ đồ marble để mô tả dữ liệu, thời gian và kết thúc
+# Reading Marble Diagrams to Describe Data, Time, and Termination
 
-Trong lập trình reactive, một pipeline không chỉ biến đổi các giá trị. Nó còn quyết định giá trị nào được phát, chúng xuất hiện theo trình tự và nhịp thời gian nào, và luồng kết thúc ra sao. **Sơ đồ marble (marble diagram)** biểu diễn những điều đó bằng một trục thời gian và các ký hiệu ngắn gọn. Nhờ vậy, ta có thể nhìn thấy tác động của một toán tử trước khi đọc hoặc viết mã.
+In reactive programming, a pipeline does more than transform values. It also determines which values are emitted, in what sequence and timing cadence they appear, and how the stream terminates. **Marble diagrams** represent those behaviors using a timeline and concise symbols. This makes it possible to visualize the effect of an operator before reading or writing code.
 
-Đây là kỹ năng nền tảng trong chương **Mô hình luồng** của REACTIVE_PROGRAMMING. Module học cách xử lý các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; sau đó thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi đọc sơ đồ marble, hãy luôn theo dõi đồng thời ba câu hỏi: dữ liệu nào đi qua, thời điểm tương đối của từng lần phát thay đổi thế nào, và tín hiệu kết thúc nào được gửi đến Subscriber.
+This is a foundational skill in the **Stream Model** chapter of REACTIVE_PROGRAMMING. The module covers handling asynchronous event streams, the Publisher–Subscriber contract and backpressure of Reactive Streams; and then practicing `Mono`, `Flux`, combining operators, schedulers, error handling, and pipeline testing in the Java ecosystem. When reading a marble diagram, always track three questions simultaneously: what data flows through, how the relative timing of each emission changes, and which terminal signal is sent to the Subscriber.
 
-## Cấu trúc cơ bản của sơ đồ marble
+## Basic structure of a marble diagram
 
-Một sơ đồ marble thường có đường ngang biểu diễn một luồng và các hình tròn hoặc nhãn trên đường đó biểu diễn những phần tử được phát. Thời gian tiến từ trái sang phải. Các ký hiệu kết thúc thường nằm ở cuối đường. Không có một quy ước hình ảnh duy nhất được mọi tài liệu sử dụng; vì vậy, trước khi đọc sơ đồ trong tài liệu hoặc thư viện cụ thể, hãy xem phần chú giải (legend) của nó.
+A marble diagram usually has a horizontal line representing a stream and circles or labels on that line representing emitted elements. Time progresses from left to right. Termination symbols usually appear at the end of the line. There is no single visual convention used across all documentation; therefore, before reading a diagram in a specific document or library, check its legend.
 
-Trong các ví dụ của bài này, ta dùng quy ước sau:
+In the examples of this lesson, we use the following conventions:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| `──` | Dòng thời gian; đoạn dài hơn biểu thị khoảng cách tương đối dài hơn trong hình |
-| `(A)` | Một phần tử có giá trị `A` được phát (`onNext`) |
-| `\|` | Luồng hoàn tất bình thường (`onComplete`) |
-| `X` | Luồng kết thúc bằng lỗi (`onError`) |
-| `↓ cancel` | Subscriber hủy subscription upstream; đây là chú thích về điều khiển, không phải phần tử dữ liệu |
-| `...` | Phần tiếp diễn được lược bỏ hoặc không xác định trong hình |
+| `──` | Timeline; a longer segment represents a relatively longer interval in the illustration |
+| `(A)` | An element with value `A` is emitted (`onNext`) |
+| `\|` | The stream completes normally (`onComplete`) |
+| `X` | The stream terminates with an error (`onError`) |
+| `↓ cancel` | The Subscriber cancels the upstream subscription; this is a control annotation, not a data element |
+| `...` | Continuation omitted or unspecified in the figure |
 
-Ví dụ một luồng phát ba giá trị rồi hoàn tất:
+Example of a stream emitting three values and then completing:
 
 ```text
-thời gian ───────────────────────────────────────────────►
-source    ──(A)────(B)──(C)───────────────────────────────|
+time   ──────────────────────────────────────────────────►
+source ───(A)────(B)──(C)─────────────────────────────────|
 ```
 
-Ta đọc từ trái sang phải: nguồn phát `A`, sau đó `B`, rồi `C`, cuối cùng gửi tín hiệu hoàn tất. Khoảng cách giữa các phần tử cho thấy nhịp tương đối được minh họa; nó không mặc định là số mili giây chính xác. Nếu sơ đồ không ghi thang thời gian, không thể kết luận `A` cách `B` đúng một giây chỉ dựa vào độ dài đoạn thẳng.
+We read from left to right: the source emits `A`, then `B`, then `C`, and finally sends the completion signal. The spacing between elements illustrates the relative cadence; it does not imply exact milliseconds by default. If the diagram does not specify a time scale, you cannot conclude that `A` and `B` are exactly one second apart based solely on line length.
 
-Một sơ đồ có thể vẽ nhiều đường để so sánh nguồn đầu vào với kết quả đầu ra của toán tử:
+A diagram can draw multiple lines to compare an input source with an operator's output:
 
 ```text
 source    ──(1)────(2)────(3)────────────────────────────|
 map(x10)  ──(10)───(20)───(30)───────────────────────────|
 ```
 
-Hai đường được căn theo trục thời gian. `map(x10)` biến đổi từng giá trị nhưng trong ví dụ này không chủ ý thêm độ trễ, bỏ phần tử hay đổi thứ tự. Khi so sánh hai đường, hãy kiểm tra cả giá trị và vị trí phát, không chỉ nhìn danh sách kết quả.
+The two lines are aligned along the timeline. `map(x10)` transforms each value and in this example does not intentionally add latency, drop elements, or reorder them. When comparing two lines, examine both values and emission positions, not just the list of results.
 
-## Đọc dữ liệu: phần tử được giữ, đổi hoặc loại bỏ
+## Reading data: elements preserved, transformed, or dropped
 
-Các toán tử biến đổi dữ liệu thường được mô tả bằng cách đối chiếu đường nguồn và đường kết quả.
+Data-transforming operators are usually described by aligning the source line and the result line.
 
-### `map`: thay giá trị của từng phần tử
+### `map`: replacing the value of each element
 
-`map` áp dụng một hàm lên từng phần tử. Nếu hàm trả về bình thường, mỗi phần tử đầu vào tạo ra một phần tử đầu ra tương ứng:
+`map` applies a function to each element. If the function returns normally, each input element produces a corresponding output element:
 
 ```text
 source      ──(1)────(2)────(3)──────────────────────────|
 map(n * 2)  ──(2)────(4)────(6)──────────────────────────|
 ```
 
-Số lượng và thứ tự phần tử được giữ nguyên trong ví dụ; giá trị thay đổi theo hàm. `map` không tự tạo một luồng song song. Nếu hàm ánh xạ ném exception, pipeline chuyển sang kết thúc bằng lỗi tại phần tử đó và không tiếp tục phát các phần tử phía sau của subscription.
+The element count and order are preserved in the example; values change according to the function. `map` does not automatically create a parallel stream. If the mapping function throws an exception, the pipeline switches to terminating with an error at that element and stops emitting subsequent elements for that subscription.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -59,25 +59,25 @@ Flux<Integer> doubled = Flux.just(1, 2, 3)
     .map(number -> number * 2);
 ```
 
-### `filter`: chỉ giữ phần tử thỏa điều kiện
+### `filter`: keeping only elements matching a condition
 
-`filter` bỏ những phần tử không thỏa predicate. Các phần tử được giữ lại vẫn theo thứ tự nguồn:
+`filter` drops elements that do not satisfy the predicate. Retained elements remain in source order:
 
 ```text
 source          ──(1)────(2)────(3)────(4)──────────────|
 filter(even)    ─────────(2)───────────(4)──────────────|
 ```
 
-Khoảng trống tại vị trí `1` và `3` cho biết không có phần tử đầu ra tương ứng. Nó không có nghĩa pipeline phát một giá trị rỗng (`null`). Trong Reactive Streams, `null` không phải phần tử hợp lệ của tín hiệu `onNext`.
+The blank spaces at positions `1` and `3` indicate no corresponding output element is emitted. They do not mean the pipeline emits an empty value (`null`). In Reactive Streams, `null` is not a valid element of an `onNext` signal.
 
 ```java
 Flux<Integer> evenNumbers = Flux.range(1, 4)
     .filter(number -> number % 2 == 0);
 ```
 
-### `take`: giới hạn số phần tử và kết thúc sớm
+### `take`: limiting element count and completing early
 
-`take(2)` chỉ chuyển tối đa hai phần tử đầu tiên xuống downstream rồi hoàn tất luồng kết quả:
+`take(2)` forwards at most the first two elements downstream and then completes the resulting stream:
 
 ```text
 source       ──(A)────(B)────(C)────(D)───────────────►
@@ -85,40 +85,40 @@ take(2)      ──(A)────(B)────|
                               ↓ cancel upstream
 ```
 
-Điểm quan trọng là hai sự việc khác nhau diễn ra ở hai phía của toán tử. Downstream nhận `onComplete` sau phần tử thứ hai; toán tử đồng thời hủy subscription upstream để không cần nhận thêm dữ liệu. Một số sơ đồ chỉ vẽ đường kết quả kết thúc mà bỏ qua mũi tên hủy. Vì vậy, không nên suy luận rằng nguồn gốc đã tự phát `onComplete` đúng tại vị trí đó.
+The key point is that two different events occur on the two sides of the operator. Downstream receives `onComplete` after the second element; at the same time, the operator cancels the upstream subscription so it no longer needs to receive more data. Some diagrams draw only the terminated result line and omit the cancellation arrow. Therefore, one should not infer that the original source spontaneously emitted `onComplete` at that exact point.
 
 ```java
 Flux<String> firstTwo = Flux.just("A", "B", "C", "D")
     .take(2);
 ```
 
-## Đọc thời gian: thứ tự, khoảng cách và độ trễ
+## Reading time: order, spacing, and delay
 
-Trục ngang thể hiện thứ tự và quan hệ thời gian giữa các tín hiệu. Có ba điều cần phân biệt:
+The horizontal axis represents ordering and timing relationships between signals. There are three things to distinguish:
 
-1. **Thứ tự:** phần tử nào được phát trước và phần tử nào được phát sau.
-2. **Khoảng cách tương đối:** các lần phát cách nhau gần hay xa theo cách vẽ.
-3. **Thời lượng thực:** bao nhiêu mili giây hoặc giây đã trôi qua. Chỉ kết luận được điều này nếu sơ đồ có thang thời gian hoặc ghi chú cụ thể.
+1. **Order:** which element is emitted earlier and which is emitted later.
+2. **Relative spacing:** whether emissions are drawn close together or far apart.
+3. **Actual duration:** how many milliseconds or seconds elapsed. This can only be concluded if the diagram has a time scale or explicit notes.
 
-Ví dụ, hai sơ đồ dưới đây đều phát `A`, `B`, `C` theo cùng thứ tự nhưng minh họa nhịp khác nhau:
+For example, the two diagrams below both emit `A`, `B`, `C` in the same order, yet illustrate different cadences:
 
 ```text
-nhịp đều       ──(A)──(B)──(C)──────────────────────────|
-nhịp không đều ──(A)────────(B)─(C)─────────────────────|
+even cadence   ──(A)──(B)──(C)──────────────────────────|
+uneven cadence ──(A)────────(B)─(C)─────────────────────|
 ```
 
-Sơ đồ không đều cho thấy khoảng chờ giữa `A` và `B` dài hơn khoảng chờ giữa `B` và `C`. Nếu không có chú giải về thang đo, đây chỉ là so sánh tương đối.
+The uneven diagram shows that the wait between `A` and `B` is longer than the wait between `B` and `C`. Without a scale legend, this is only a relative comparison.
 
-### `delayElements`: dịch thời điểm phát về sau
+### `delayElements`: shifting emission time later
 
-Toán tử `delayElements` trì hoãn việc phát từng phần tử. Sơ đồ kết quả thể hiện các phần tử xuất hiện muộn hơn so với nguồn:
+The `delayElements` operator delays the emission of each element. The resulting diagram shows elements appearing later than in the source:
 
 ```text
 source                 ──(A)──(B)──(C)──────────────────|
 delayElements(200 ms)  ────────(A)──(B)──(C)────────────|
 ```
 
-Đây là hình minh họa khái niệm: mỗi phần tử đầu ra được phát sau khoảng trễ cấu hình. Độ trễ quan sát thực tế còn chịu ảnh hưởng của scheduler và tải hệ thống; sơ đồ không phải cam kết thời gian thực chính xác.
+This is a conceptual illustration: each output element is emitted after the configured delay. Actual observed latency is also affected by the scheduler and system load; the diagram is not an exact real-time guarantee.
 
 ```java
 import java.time.Duration;
@@ -128,85 +128,85 @@ Flux<String> delayed = Flux.just("A", "B", "C")
     .delayElements(Duration.ofMillis(200));
 ```
 
-### `interval`: nguồn tự phát theo nhịp thời gian
+### `interval`: source self-emitting on a timed cadence
 
-`Flux.interval` tạo các giá trị đếm theo khoảng thời gian. Đây là ví dụ về nguồn mà thời điểm phát là một phần của hành vi:
+`Flux.interval` produces counter values at fixed time intervals. This is an example of a source where emission timing is part of its behavior:
 
 ```text
-thời gian (mỗi nhịp 1 giây) ────────────────────────────►
-interval                    ──(0)──(1)──(2)──(3)── ...
+time (1s per tick) ─────────────────────────────────────►
+interval           ──(0)──(1)──(2)──(3)── ...
 ```
 
-Nguồn này thường tiếp tục cho đến khi subscription bị hủy hoặc có điều kiện kết thúc khác. Nếu Subscriber xử lý chậm, không nên mặc định rằng hình minh họa đơn giản đã mô tả đầy đủ cách scheduler, hàng đợi và nhu cầu `request(n)` tương tác. Cần đọc cả hợp đồng nguồn và chính sách backpressure của pipeline.
+This source typically continues until the subscription is cancelled or another termination condition occurs. If a Subscriber processes slowly, do not assume a simple illustration fully describes how the scheduler, queue, and `request(n)` demand interact. Both the source contract and the pipeline's backpressure policy must be read.
 
-## Đọc tín hiệu kết thúc: hoàn tất, lỗi và hủy
+## Reading terminal signals: completion, error, and cancellation
 
-Một luồng Reactive Streams không chỉ phát dữ liệu. Nó còn có tín hiệu kết thúc để Subscriber biết nguồn đã dừng theo cách nào. Hai kết thúc do Publisher gửi là `onComplete` và `onError`; Subscriber có thể chủ động hủy bằng `cancel`.
+A Reactive Streams stream does not only emit data. It also has termination signals so the Subscriber knows how the source stopped. The two terminations sent by a Publisher are `onComplete` and `onError`; the Subscriber can actively cancel via `cancel`.
 
-### Hoàn tất bình thường (`onComplete`)
+### Normal completion (`onComplete`)
 
 ```text
 finite source ──(A)────(B)──────────────────────────────|
 ```
 
-Ký hiệu `|` biểu thị Publisher đã hoàn tất bình thường. Có thể có nhiều phần tử trước đó hoặc không có phần tử nào. Ví dụ `Flux.empty()` hoàn tất mà không phát `onNext`:
+The `|` symbol indicates that the Publisher completed normally. There may be many preceding elements or none at all. For example, `Flux.empty()` completes without emitting `onNext`:
 
 ```text
 Flux.empty()  ──────────────────────────────────────────|
 ```
 
-Vì vậy, một đường không có marble dữ liệu nhưng có `|` là luồng rỗng đã hoàn tất, không phải luồng đang chờ mãi.
+Thus, a line with no data marbles but ending in `|` is an empty stream that has completed, not a stream waiting forever.
 
-### Kết thúc do lỗi (`onError`)
+### Termination due to error (`onError`)
 
 ```text
 source        ──(A)────(B)──────────────────────────────X
 ```
 
-Ký hiệu `X` biểu thị Publisher gửi `onError`. Các phần tử đã phát trước lỗi vẫn đã được Subscriber quan sát; sau lỗi, subscription đó không nhận thêm `onNext` hoặc `onComplete`. Lỗi là tín hiệu kết thúc, không phải một phần tử dữ liệu nằm trong luồng.
+The `X` symbol indicates that the Publisher sent `onError`. Elements emitted before the error were still observed by the Subscriber; after the error, that subscription receives no further `onNext` or `onComplete`. An error is a terminal signal, not a data element within the stream.
 
-Ví dụ một pipeline có thể lỗi khi hàm `map` không xử lý được đầu vào:
+Example of a pipeline that can error when a `map` function cannot handle an input:
 
 ```java
 Flux<Integer> values = Flux.just(1, 2, 0, 4)
     .map(number -> 10 / number);
 ```
 
-Trong ví dụ này, phép chia cho `0` ném `ArithmeticException`. Pipeline phát kết quả của các phần tử trước đó, sau đó kết thúc bằng lỗi tại phép tính gây exception; phần tử `4` phía sau không được xử lý trong subscription đó.
+In this example, dividing by `0` throws `ArithmeticException`. The pipeline emits the results of the preceding elements, then terminates with an error at the exception-throwing calculation; the subsequent element `4` is not processed in that subscription.
 
-### Hủy subscription (`cancel`)
+### Subscription cancellation (`cancel`)
 
-Hủy là hành động của Subscriber thông qua Subscription để báo rằng nó không muốn nhận thêm dữ liệu. `cancel` không phải một tín hiệu kết thúc mà Publisher gửi xuống như `onComplete` hoặc `onError`. Vì thế, sơ đồ chi tiết có thể biểu diễn nó bằng mũi tên từ downstream hướng về upstream:
+Cancellation is an action by the Subscriber through the Subscription to indicate it no longer wants to receive data. `cancel` is not a terminal signal sent down by the Publisher like `onComplete` or `onError`. Therefore, detailed diagrams can represent it with an arrow pointing from downstream back to upstream:
 
 ```text
 Publisher    ──(A)────(B)────(C)────(D)───────────────►
                          │
-Subscriber   ── nhận A, B ┘
-                         ↑ cancel gửi về upstream
+Subscriber   ── recv A, B┘
+                         ↑ cancel sent upstream
 ```
 
-Sau khi hủy, Publisher cần ngừng phát thêm cho subscription đó theo hợp đồng. Subscriber không nên chờ `onComplete` như một xác nhận cho thao tác hủy. Trong sơ đồ giản lược, đường có thể chỉ dừng lại mà không có `|` hay `X`; hãy xem chú giải để biết đó là hủy, phần hình bị lược bỏ hay nguồn chưa phát thêm.
+After cancellation, the Publisher must stop emitting further for that subscription per the contract. The Subscriber should not wait for `onComplete` as confirmation of cancellation. In simplified diagrams, a line might simply stop without `|` or `X`; check the legend to know whether it represents cancellation, omitted continuation, or a source that has not emitted more yet.
 
-## Phân biệt luồng rỗng, luồng chưa phát và luồng chưa kết thúc
+## Distinguishing empty streams, unemitted streams, and non-terminating streams
 
-Ba trường hợp có thể trông giống nhau nếu chỉ nhìn một đoạn đường ngang, nhưng mang ý nghĩa khác nhau:
+Three cases can look similar when looking at a horizontal line segment, yet carry different meanings:
 
-| Trường hợp | Sơ đồ khái niệm | Ý nghĩa |
+| Case | Conceptual diagram | Meaning |
 |---|---|---|
-| Rỗng và hoàn tất | `────────────────|` | Không có phần tử, kết thúc bình thường |
-| Chưa phát tín hiệu | `────────────────` | Trong khoảng được vẽ chưa quan sát thấy dữ liệu hoặc kết thúc; chưa đủ căn cứ kết luận |
-| Không bao giờ phát hay kết thúc | `Flux.never()` | Không phát `onNext`, `onComplete` hoặc `onError` |
-| Liên tục | `──(0)──(1)──(2)──...` | Còn phát dữ liệu; phần tiếp diễn được biểu diễn bằng dấu ba chấm |
+| Empty and completed | `────────────────\|` | No elements, normal termination |
+| No signals emitted yet | `────────────────` | Within the drawn interval neither data nor termination has been observed; insufficient evidence to conclude |
+| Never emits or terminates | `Flux.never()` | Emits neither `onNext`, `onComplete`, nor `onError` |
+| Continuous | `──(0)──(1)──(2)──...` | Still emitting data; continuation represented by ellipsis |
 
-`Flux.never()` hữu ích khi cần biểu diễn hoặc kiểm thử một Publisher không phát tín hiệu nào. Nó khác `Flux.empty()`: nguồn rỗng kết thúc ngay, còn nguồn never không kết thúc. Một đoạn sơ đồ bị cắt ở mép trang cũng không chứng minh nguồn là vô hạn; có thể chỉ là người vẽ không hiển thị phần còn lại.
+`Flux.never()` is useful when needing to represent or test a Publisher that emits no signals at all. It differs from `Flux.empty()`: an empty source terminates immediately, whereas a never source does not terminate. A diagram line cut off at the page edge also does not prove the source is infinite; the author may simply not be showing the rest.
 
-## Đọc sơ đồ của các toán tử kết hợp nguồn
+## Reading diagrams of source-combining operators
 
-Khi pipeline có nhiều nguồn, cần xem sơ đồ của từng nguồn và cách toán tử sắp xếp các tín hiệu đầu ra.
+When a pipeline has multiple sources, examine the diagram of each source and how the operator arranges output signals.
 
-### `concat`: tiêu thụ lần lượt
+### `concat`: sequential consumption
 
-`concat` chờ nguồn trước hoàn tất rồi mới chuyển sang nguồn tiếp theo:
+`concat` waits for the preceding source to complete before moving to the next source:
 
 ```text
 source A  ──(A1)────(A2)──|
@@ -214,11 +214,11 @@ source B  ───────────────────(B1)───
 concat    ──(A1)────(A2)────(B1)────(B2)──|
 ```
 
-Các giá trị của nguồn B chỉ xuất hiện sau khi A hoàn tất. Nếu A không bao giờ kết thúc, B có thể không được đăng ký hoặc tiêu thụ. Đây là hệ quả thời gian quan trọng của việc nối tuần tự.
+Values from source B appear only after A completes. If A never terminates, B may never be subscribed to or consumed. This is an important timing consequence of sequential concatenation.
 
-### `merge`: cho phép các nguồn xen kẽ
+### `merge`: allowing sources to interleave
 
-`merge` kết hợp các tín hiệu theo thời điểm chúng đến từ các nguồn:
+`merge` combines signals according to the time they arrive from the sources:
 
 ```text
 source A  ──(A1)────────────(A2)──────────────|
@@ -226,24 +226,24 @@ source B  ───────(B1)──(B2)───────────�
 merge     ──(A1)─(B1)──(B2)──(A2)─────────────|
 ```
 
-Trong hình minh họa, B phát `B1` và `B2` trong lúc A đang chờ nên các phần tử xen kẽ. Với nguồn bất đồng bộ thực tế, thứ tự xen kẽ phụ thuộc thời điểm phát; không nên giả định một thứ tự cố định nếu không có cơ chế đồng bộ hoặc dữ liệu sequence rõ ràng.
+In the illustration, B emits `B1` and `B2` while A is waiting, so the elements interleave. With real asynchronous sources, the interleaving order depends on emission timing; do not assume a fixed order without synchronization mechanisms or explicit sequence data.
 
-## Cách đọc một sơ đồ marble theo từng bước
+## Step-by-step guide to reading a marble diagram
 
-Khi gặp sơ đồ mới, hãy đọc theo trình tự sau để tránh bỏ sót ý nghĩa:
+When encountering a new diagram, read in the following sequence to avoid missing meaning:
 
-1. **Đọc chú giải:** xác định ký hiệu phần tử, lỗi, hoàn tất, hủy, subscription và trục thời gian.
-2. **Xác định nguồn:** có bao nhiêu Publisher, mỗi nguồn phát kiểu dữ liệu gì và có hữu hạn hay không.
-3. **Theo dõi từng phần tử:** ghi lại giá trị, thứ tự và vị trí tương đối trước khi qua toán tử.
-4. **So sánh đầu vào và đầu ra:** xác định phần tử nào được biến đổi, giữ lại, loại bỏ, trì hoãn hoặc xen kẽ.
-5. **Tìm tín hiệu kết thúc:** kiểm tra đầu ra hoàn tất, lỗi hay bị hủy; không nhầm hủy upstream với `onComplete` downstream.
-6. **Kiểm tra giới hạn của hình:** xem có thang thời gian không, phần nào bị lược bỏ, và hình có biểu diễn `request(n)` hay backpressure không.
+1. **Read the legend:** identify symbols for elements, errors, completion, cancellation, subscription, and the timeline.
+2. **Identify the sources:** how many Publishers exist, what data type each emits, and whether they are finite.
+3. **Track each element:** note the value, order, and relative position before passing through the operator.
+4. **Compare input and output:** identify which elements are transformed, kept, dropped, delayed, or interleaved.
+5. **Find terminal signals:** check whether the output completes, errors, or is cancelled; do not confuse upstream cancellation with downstream `onComplete`.
+6. **Check diagram boundaries:** see if there is a time scale, which parts are omitted, and whether the diagram depicts `request(n)` or backpressure.
 
-Một sơ đồ marble có thể tóm tắt hành vi của toán tử nhưng không nhất thiết thể hiện tất cả chi tiết triển khai. Nếu hình không vẽ luồng yêu cầu, hàng đợi hoặc scheduler, đừng suy diễn rằng nó đã mô tả những khía cạnh đó.
+A marble diagram can summarize an operator's behavior without necessarily showing every implementation detail. If the figure does not depict request flow, queues, or schedulers, do not infer that it describes those aspects.
 
-## Từ sơ đồ sang mã Reactor và kiểm thử
+## From diagrams to Reactor code and tests
 
-Sơ đồ giúp hình thành dự đoán về pipeline; mã và kiểm thử xác nhận dự đoán đó. Ví dụ, từ sơ đồ `filter` rồi `take`, ta dự đoán chỉ các số chẵn đầu tiên được phát và luồng kết thúc sau khi lấy đủ hai số:
+Diagrams help form predictions about a pipeline; code and tests confirm those predictions. For example, from a diagram of `filter` followed by `take`, we predict only the first even numbers are emitted and the stream terminates after taking two numbers:
 
 ```text
 source       ──(1)──(2)──(3)──(4)──(5)──(6)──────────►
@@ -259,7 +259,7 @@ Flux<Integer> firstTwoEven = Flux.range(1, 6)
     .take(2);
 ```
 
-Có thể kiểm tra kết quả bằng `StepVerifier` trong dự án có dependency `reactor-test`:
+Results can be verified with `StepVerifier` in a project with the `reactor-test` dependency:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -280,29 +280,29 @@ class MarbleBehaviorTest {
 }
 ```
 
-`expectNext(2, 4)` xác nhận dữ liệu và thứ tự; `verifyComplete()` xác nhận tín hiệu kết thúc. Nếu sơ đồ dự đoán lỗi, dùng `expectError(...)` hoặc `expectErrorMatches(...)` để xác nhận loại lỗi. Với pipeline dựa trên thời gian, `StepVerifier.withVirtualTime` cho phép kiểm thử các mốc thời gian mà không phải chờ đồng hồ thực chạy hết khoảng trễ; khi đó cần tạo Publisher bên trong supplier được truyền cho verifier để virtual scheduler được áp dụng đúng.
+`expectNext(2, 4)` verifies the data and order; `verifyComplete()` verifies the completion signal. If the diagram predicts an error, use `expectError(...)` or `expectErrorMatches(...)` to verify the error type. For time-based pipelines, `StepVerifier.withVirtualTime` enables testing timing milestones without waiting for a real wall clock to run through delays; in that case, create the Publisher inside the supplier passed to the verifier so the virtual scheduler is applied properly.
 
-## Những lỗi thường gặp khi đọc sơ đồ
+## Common mistakes when reading diagrams
 
-**Coi khoảng cách hình vẽ là thời lượng chính xác.** Trừ khi có thang thời gian hoặc chú giải, độ dài chỉ biểu diễn quan hệ tương đối.
+**Treating drawn spacing as exact duration.** Unless there is a time scale or legend, length represents only relative relationships.
 
-**Coi khoảng trống là giá trị null.** Khoảng trống thường có nghĩa không có phần tử được phát tại vị trí đó, chẳng hạn vì `filter` loại bỏ phần tử.
+**Treating blank space as a null value.** Blank space usually means no element was emitted at that position, for instance because `filter` dropped an element.
 
-**Nhầm `|` với `X`.** `|` là hoàn tất bình thường; `X` là kết thúc do lỗi. Hai tín hiệu này loại trừ nhau trong một subscription.
+**Confusing `|` with `X`.** `|` is normal completion; `X` is termination due to error. These two signals are mutually exclusive within a single subscription.
 
-**Nhầm hủy với hoàn tất.** `cancel` là yêu cầu từ Subscriber gửi về upstream. `onComplete` là tín hiệu Publisher gửi đến Subscriber. Một toán tử như `take` có thể hoàn tất downstream đồng thời hủy upstream.
+**Confusing cancellation with completion.** `cancel` is a request sent from Subscriber to upstream. `onComplete` is a signal sent by the Publisher to the Subscriber. An operator like `take` can complete downstream while simultaneously cancelling upstream.
 
-**Cho rằng đường kết thúc đồng nghĩa nguồn đã phát hết dữ liệu.** Đường downstream có thể kết thúc sớm vì `take`, timeout hoặc hủy. Hãy xác định đường nào đang được vẽ và tín hiệu đến từ phía nào.
+**Assuming a terminated line means the source emitted all its data.** A downstream line can terminate early due to `take`, timeout, or cancellation. Identify which line is being drawn and which side the signal comes from.
 
-**Suy ra song song hoặc backpressure từ hình không thể hiện chúng.** Sơ đồ marble cơ bản mô tả phần tử và thời gian. Muốn kết luận về scheduler, số luồng hoặc nhu cầu `request(n)`, cần thêm ký hiệu hay thông tin tương ứng.
+**Inferring parallelism or backpressure from a diagram that does not show them.** Basic marble diagrams describe elements and time. To conclude anything about schedulers, thread count, or `request(n)` demand, corresponding symbols or details are required.
 
-## Tự kiểm tra
+## Self-check
 
-1. Trên sơ đồ, nguồn phát `(A)`, `(B)`, `(C)` rồi có ký hiệu `|`. Subscriber nhận được những gì và luồng kết thúc thế nào?
-2. Một sơ đồ `filter` có khoảng trống tại vị trí phần tử đầu vào bị loại bỏ. Vì sao khoảng trống đó không biểu diễn `null`?
-3. Nếu đường nguồn tiếp tục có `(C)` và `(D)` nhưng đường `take(2)` đã có `|`, điều gì xảy ra với subscription upstream?
-4. Phân biệt hai sơ đồ kết thúc bằng `|` và `X`. Subscriber có thể mong đợi tín hiệu nào trong mỗi trường hợp?
-5. Hai nguồn A và B được kết hợp bằng `merge`. Vì sao thứ tự xen kẽ trong sơ đồ không phải cam kết về thứ tự cố định ở mọi lần chạy?
-6. Một đường ngang không có marble và cũng chưa có ký hiệu kết thúc. Có thể kết luận Publisher đã hoàn tất không? Vì sao?
+1. On a diagram, the source emits `(A)`, `(B)`, `(C)` followed by `|`. What does the Subscriber receive and how does the stream terminate?
+2. A `filter` diagram has blank space where an input element was dropped. Why does that blank space not represent `null`?
+3. If the source line continues with `(C)` and `(D)` while the `take(2)` line already has `|`, what happens to the upstream subscription?
+4. Distinguish two diagrams ending with `|` and `X`. Which signal can the Subscriber expect in each case?
+5. Two sources A and B are combined with `merge`. Why is the interleaved order in the diagram not a guarantee of a fixed order across all runs?
+6. A horizontal line has no marbles and no terminal symbol yet. Can we conclude the Publisher has completed? Why?
 
-Khi đọc được dữ liệu, trục thời gian và tín hiệu kết thúc trên cùng một sơ đồ, bạn có thể dự đoán hành vi của các toán tử Reactor, nhận ra khác biệt giữa hoàn tất và hủy, rồi chuyển dự đoán đó thành kiểm thử pipeline có ý nghĩa.
+When you can read data, timeline, and terminal signals together on the same diagram, you can predict the behavior of Reactor operators, recognize the difference between completion and cancellation, and translate those predictions into meaningful pipeline tests.

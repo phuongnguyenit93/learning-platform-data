@@ -1,34 +1,34 @@
-# Cú pháp cụ thể và trừu tượng
+# Concrete and Abstract Syntax
 
-Khi thiết kế một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), nhóm cần xác định cả cách người dùng viết hoặc nhìn thấy chương trình lẫn cấu trúc ý nghĩa mà công cụ xử lý bên trong. Hai khía cạnh này thường được gọi là **cú pháp cụ thể** (*concrete syntax*) và **cú pháp trừu tượng** (*abstract syntax*).
+When designing a Domain-Specific Language (DSL), a team needs to define both how users write or view programs and the semantic structure that tools process internally. These two aspects are commonly referred to as **concrete syntax** and **abstract syntax**.
 
-**Cú pháp cụ thể** quy định hình thức biểu diễn mà người dùng trực tiếp tương tác: từ khóa, dấu câu, cách viết tên, thứ tự thành phần, dấu ngoặc, bố cục hoặc ký hiệu đồ họa. **Cú pháp trừu tượng** mô tả những cấu trúc có ý nghĩa của ngôn ngữ và cách chúng kết hợp với nhau, độc lập với nhiều chi tiết trình bày cụ thể. Khi xử lý một DSL dạng văn bản, trình phân tích cú pháp thường chuyển văn bản theo cú pháp cụ thể thành cây cú pháp hoặc mô hình cú pháp trừu tượng để các bước tiếp theo kiểm tra và xử lý.
+**Concrete syntax** specifies the surface representation that users directly interact with: keywords, punctuation, naming conventions, element ordering, brackets, layout, or graphical notation. **Abstract syntax** describes the meaningful constructs of the language and how they combine with each other, independent of many specific presentation details. When processing a textual DSL, a parser typically transforms text written in concrete syntax into a syntax tree or abstract syntax model for subsequent checking and processing steps.
 
-Ví dụ, người dùng có thể viết một quy tắc:
+For example, a user may write a rule:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-Ngữ pháp cụ thể xác định từ khóa `when`, biểu thức điều kiện, từ khóa `then`, hành động và dấu chấm phẩy. Cấu trúc trừu tượng tương ứng có thể là một nút `ConditionalRule` gồm một điều kiện so sánh và một hành động phê duyệt. Trình thực thi quan tâm đến quan hệ điều kiện–hành động và ý nghĩa nghiệp vụ, không cần dựa vào việc người dùng đã viết dấu chấm phẩy hay xuống dòng như thế nào.
+The concrete grammar defines the keyword `when`, the condition expression, the keyword `then`, the action, and the semicolon. The corresponding abstract structure can be a `ConditionalRule` node consisting of a comparison condition and an approval action. The execution engine cares about the condition–action relationship and business meaning, without needing to rely on how the user wrote the semicolon or line breaks.
 
-Phân biệt hai khía cạnh này giúp DSL vừa có cách biểu diễn dễ hiểu vừa có mô hình nội bộ rõ ràng, dễ phân tích, kiểm tra, chuyển đổi, thực thi và phát triển theo phiên bản.
+Distinguishing these two aspects helps a DSL have both an understandable representation and a clear internal model that is easy to analyze, validate, transform, execute, and evolve across versions.
 
-## 1. Cú pháp cụ thể là gì?
+## 1. What is Concrete Syntax?
 
-Cú pháp cụ thể là tập hợp quy tắc xác định một chương trình được viết hoặc trình bày như thế nào. Với DSL dạng văn bản, nó mô tả các ký hiệu và cách sắp xếp chúng thành những cấu trúc hợp lệ.
+Concrete syntax is the set of rules defining how a program is written or presented. For a textual DSL, it describes the symbols and how they are arranged into valid constructs.
 
-Các thành phần thường gặp gồm:
+Common elements include:
 
-- **Từ khóa:** các từ dành riêng có ý nghĩa trong ngôn ngữ, ví dụ `policy`, `when`, `then`, `otherwise`.
-- **Định danh:** tên do người viết đặt cho biến, thực thể, quy tắc hoặc thành phần, ví dụ `order`, `approveOrder`.
-- **Hằng và literal:** giá trị số, chuỗi, ngày giờ, boolean hoặc giá trị miền, ví dụ `1000`, `"priority"`, `true`.
-- **Toán tử:** ký hiệu hoặc từ biểu diễn phép tính và so sánh, ví dụ `+`, `>`, `and`, `in`.
-- **Dấu phân cách và dấu nhóm:** dấu ngoặc, dấu phẩy, dấu chấm phẩy, dấu hai chấm hoặc dấu ngoặc nhọn.
-- **Quy tắc kết hợp:** thứ tự và cấu trúc cho phép ghép các thành phần thành biểu thức, khai báo hoặc câu lệnh.
-- **Quy tắc bố cục:** khoảng trắng, xuống dòng, thụt lề hoặc cách sắp xếp thành phần trên màn hình.
+- **Keywords:** reserved words that carry meaning in the language, such as `policy`, `when`, `then`, `otherwise`.
+- **Identifiers:** names chosen by the author for variables, entities, rules, or components, such as `order`, `approveOrder`.
+- **Constants and literals:** numeric, string, date-time, boolean, or domain values, such as `1000`, `"priority"`, `true`.
+- **Operators:** symbols or words representing computations and comparisons, such as `+`, `>`, `and`, `in`.
+- **Delimiters and grouping symbols:** parentheses, commas, semicolons, colons, or curly braces.
+- **Combination rules:** the ordering and structure that allow elements to be composed into expressions, declarations, or statements.
+- **Layout rules:** whitespace, newlines, indentation, or the arrangement of elements on screen.
 
-Ví dụ, hai đoạn sau có thể được thiết kế để biểu diễn cùng một quy tắc:
+For example, the following two snippets can be designed to represent the same rule:
 
 ~~~text
 when order.total > 1000 then approveOrder;
@@ -41,13 +41,13 @@ rule {
 }
 ~~~
 
-Đoạn thứ nhất dùng cấu trúc giống câu điều kiện; đoạn thứ hai dùng một khối có nhãn `condition` và `action`. Chúng có hình thức khác nhau nhưng có thể được ánh xạ đến cùng một cấu trúc trừu tượng nếu ngữ nghĩa được định nghĩa như nhau.
+The first snippet uses a conditional-sentence-like construct; the second uses a block labeled with `condition` and `action`. They differ in form, yet they can map to the same abstract structure if their semantics are defined identically.
 
-### Cú pháp cụ thể dạng văn bản
+### Textual Concrete Syntax
 
-Đây là dạng thường gặp trong DSL lập trình và cấu hình. Người dùng nhập văn bản, còn công cụ phân tích các ký tự, token và cấu trúc theo ngữ pháp.
+This is the common form in programming and configuration DSLs. Users enter text, and tools analyze characters, tokens, and structures according to a grammar.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Customer {
@@ -57,31 +57,31 @@ entity Customer {
 }
 ~~~
 
-Cú pháp cụ thể quyết định từ khóa `entity`, cách viết tên `Customer`, dấu ngoặc nhọn, dấu hai chấm và cách liệt kê thuộc tính. Những lựa chọn này ảnh hưởng đến khả năng đọc, viết, định dạng và phát hiện lỗi.
+Concrete syntax determines the `entity` keyword, how `Customer` is named, curly braces, colons, and how properties are listed. These choices affect readability, writability, formatting, and error detection.
 
-### Cú pháp cụ thể dạng đồ họa
+### Graphical Concrete Syntax
 
-Cú pháp cụ thể không bắt buộc phải là văn bản. Một DSL đồ họa có thể dùng hộp, đường nối, biểu tượng, màu sắc và vị trí để biểu diễn quy trình hoặc mô hình.
+Concrete syntax does not have to be textual. A graphical DSL can use boxes, connectors, icons, colors, and positions to represent a workflow or model.
 
-Ví dụ, trong một DSL quy trình, hình chữ nhật có thể biểu diễn hoạt động, hình thoi biểu diễn quyết định và mũi tên biểu diễn luồng điều khiển. Người dùng kéo thả các phần tử trên màn hình; công cụ chuyển sơ đồ đó thành cấu trúc trừu tượng tương ứng.
+For example, in a workflow DSL, a rectangle can represent an activity, a diamond can represent a decision, and arrows can represent control flow. Users drag and drop elements on screen; the tool converts that diagram into the corresponding abstract structure.
 
-### Cú pháp cụ thể dạng bảng hoặc biểu mẫu
+### Tabular or Form-Based Concrete Syntax
 
-Một số DSL dùng bảng, biểu mẫu hoặc cấu trúc có cột cố định. Ví dụ, một DSL định nghĩa quy tắc định giá có thể dùng bảng gồm các cột `Điều kiện`, `Mức giảm` và `Ưu tiên`. Cách biểu diễn này vẫn có cú pháp cụ thể: tiêu đề cột, kiểu ô, cách nhóm hàng, quy tắc giá trị bắt buộc và cách biểu diễn điều kiện.
+Some DSLs use tables, forms, or fixed-column structures. For instance, a pricing-rule DSL might use a table with columns `Condition`, `Discount`, and `Priority`. This representation still has a concrete syntax: column headers, cell types, row grouping, required-value rules, and how conditions are expressed.
 
-Do đó, “cú pháp cụ thể” nên được hiểu là hình thức trình bày có quy tắc, không đồng nghĩa với “chuỗi ký tự”.
+Therefore, "concrete syntax" should be understood as a rule-governed presentation form, not synonymous with "character string."
 
-## 2. Cú pháp trừu tượng là gì?
+## 2. What is Abstract Syntax?
 
-Cú pháp trừu tượng mô tả những loại cấu trúc có ý nghĩa mà chương trình DSL có thể chứa và quan hệ giữa chúng. Nó tập trung vào thành phần ngữ nghĩa cần giữ lại, đồng thời bỏ qua nhiều chi tiết chỉ phục vụ cách viết hoặc cách trình bày.
+Abstract syntax describes the kinds of meaningful constructs a DSL program can contain and the relationships between them. It focuses on the semantic components that must be retained while omitting many details that only serve writing or presentation.
 
-Với ví dụ:
+For the example:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-Mô hình trừu tượng có thể được mô tả như sau:
+The abstract model can be described as:
 
 ~~~text
 ConditionalRule
@@ -93,83 +93,83 @@ ConditionalRule
     ActionCall("approveOrder")
 ~~~
 
-Mô hình này thể hiện cấu trúc và quan hệ cần thiết: một quy tắc có điều kiện; điều kiện là phép so sánh lớn hơn; vế trái truy cập thuộc tính `total` của `order`; vế phải là số `1000`; hành động là gọi `approveOrder`.
+This model expresses the essential structure and relationships: a rule has a condition; the condition is a greater-than comparison; the left side accesses the `total` property of `order`; the right side is the number `1000`; and the action calls `approveOrder`.
 
-Nó không cần lưu dấu chấm phẩy, khoảng trắng hoặc việc người dùng xuống dòng ở đâu để biểu diễn ý nghĩa. Nếu công cụ cần định dạng lại văn bản hoặc hiển thị lỗi đúng vị trí, thông tin nguồn có thể được giữ ở một cấu trúc phụ trợ.
+It does not need to store the semicolon, whitespace, or where the user placed line breaks to represent the meaning. If a tool needs to reformat the text or display errors at the exact location, source information can be kept in an auxiliary structure.
 
-### Các loại nút trừu tượng
+### Types of Abstract Nodes
 
-Một mô hình cú pháp trừu tượng thường có những loại nút tương ứng với cấu trúc của ngôn ngữ:
+An abstract syntax model typically has node types corresponding to constructs of the language:
 
-| Loại nút | Vai trò | Ví dụ |
+| Node Type | Role | Example |
 |---|---|---|
-| `Program` hoặc `Module` | Gốc của một chương trình hoặc đơn vị biên dịch. | Một tệp chính sách gồm nhiều khai báo. |
-| `Declaration` | Khai báo khái niệm, biến, thực thể hoặc quy tắc. | `EntityDeclaration`, `PolicyDeclaration`. |
-| `Statement` | Một hành động hoặc cấu trúc điều khiển. | `ConditionalRule`, `Assignment`, `ActionCall`. |
-| `Expression` | Biểu thức tạo ra giá trị hoặc kết quả logic. | `GreaterThan`, `LogicalAnd`, `PropertyAccess`. |
-| `Type` | Kiểu của giá trị hoặc đối tượng. | `MoneyType`, `DateType`, `OrderStatusType`. |
-| `Literal` | Giá trị hằng được viết trong chương trình. | `NumberLiteral(1000)`, `BooleanLiteral(true)`. |
-| `Reference` | Tham chiếu đến một khai báo hoặc phần tử miền. | Tham chiếu đến `Customer` hoặc `approveOrder`. |
+| `Program` or `Module` | Root of a program or compilation unit. | A policy file containing multiple declarations. |
+| `Declaration` | Declares a concept, variable, entity, or rule. | `EntityDeclaration`, `PolicyDeclaration`. |
+| `Statement` | An action or control construct. | `ConditionalRule`, `Assignment`, `ActionCall`. |
+| `Expression` | An expression that produces a value or logical result. | `GreaterThan`, `LogicalAnd`, `PropertyAccess`. |
+| `Type` | Type of a value or object. | `MoneyType`, `DateType`, `OrderStatusType`. |
+| `Literal` | A constant value written in the program. | `NumberLiteral(1000)`, `BooleanLiteral(true)`. |
+| `Reference` | A reference to a declaration or domain element. | Reference to `Customer` or `approveOrder`. |
 
-Không phải DSL nào cũng cần các loại nút này. Mô hình nên phản ánh những khái niệm thực sự có trong miền và những thao tác công cụ cần hỗ trợ.
+Not every DSL needs all of these node types. The model should reflect the concepts actually present in the domain and the operations tools need to support.
 
-### Cú pháp trừu tượng không phải là ngữ nghĩa đầy đủ
+### Abstract Syntax Is Not Full Semantics
 
-Cấu trúc trừu tượng cho biết chương trình được tổ chức ra sao, nhưng chưa nhất thiết giải thích mọi quy tắc nghiệp vụ. Ví dụ, một nút `GreaterThan` cho biết có phép so sánh lớn hơn; việc so sánh hai giá trị `Money` có cùng đơn vị tiền tệ hay không có thể cần kiểm tra kiểu và ngữ nghĩa miền riêng.
+An abstract structure shows how a program is organized, but it does not necessarily explain all business rules. For example, a `GreaterThan` node indicates a greater-than comparison; whether comparing two `Money` values requires the same currency unit may require separate type checking and domain semantics.
 
-Vì vậy, cần phân biệt:
+Thus, it is necessary to distinguish:
 
-- **Cú pháp trừu tượng:** cấu trúc hợp lệ và quan hệ giữa các thành phần.
-- **Ngữ nghĩa tĩnh:** các điều kiện có thể kiểm tra mà không thực thi, chẳng hạn tên tham chiếu tồn tại, kiểu tương thích, khai báo không trùng và quy tắc cấu trúc.
-- **Ngữ nghĩa động:** hành vi và kết quả khi chương trình được thực thi, chẳng hạn cách tính phí, chuyển trạng thái hoặc xử lý ngoại lệ.
+- **Abstract syntax:** valid structure and relationships between components.
+- **Static semantics:** conditions that can be checked without execution, such as referenced names existing, compatible types, non-duplicate declarations, and structural rules.
+- **Dynamic semantics:** behavior and outcomes when the program executes, such as fee calculation, state transitions, or exception handling.
 
-Một AST hợp lệ về mặt cấu trúc vẫn có thể chứa tham chiếu không tồn tại hoặc biểu thức sai kiểu. Ngược lại, một AST đã qua kiểm tra tĩnh vẫn có thể tạo ra kết quả nghiệp vụ không mong muốn nếu ngữ nghĩa động hoặc dữ liệu đầu vào không đúng.
+A structurally valid AST can still contain a nonexistent reference or a mistyped expression. Conversely, an AST that passes static checking can still produce undesired business results if dynamic semantics or input data are incorrect.
 
-## 3. Cú pháp cụ thể và cú pháp trừu tượng khác nhau thế nào?
+## 3. How Do Concrete Syntax and Abstract Syntax Differ?
 
-| Tiêu chí | Cú pháp cụ thể | Cú pháp trừu tượng |
+| Criterion | Concrete Syntax | Abstract Syntax |
 |---|---|---|
-| Mục tiêu | Xác định cách người dùng viết hoặc nhìn thấy chương trình. | Xác định cấu trúc ý nghĩa của chương trình. |
-| Thành phần | Từ khóa, token, dấu câu, bố cục, ký hiệu hoặc thành phần giao diện. | Nút khai báo, biểu thức, câu lệnh, kiểu, quan hệ và tham chiếu. |
-| Phụ thuộc cách trình bày | Phụ thuộc trực tiếp vào hình thức biểu diễn. | Ít phụ thuộc vào chi tiết trình bày. |
-| Người quan tâm chính | Người viết DSL, người đọc DSL, nhà thiết kế trải nghiệm và người xây dựng parser/editor. | Nhà thiết kế ngôn ngữ, bộ kiểm tra ngữ nghĩa, trình thực thi, trình sinh mã và công cụ phân tích. |
-| Thay đổi thường gặp | Đổi từ khóa, dấu phân cách, thứ tự trường, cách định dạng hoặc ký hiệu. | Thêm hoặc thay đổi loại nút, thuộc tính, quan hệ hoặc quy tắc cấu trúc. |
-| Vai trò trong xử lý | Là đầu vào để phân tích và xây dựng cấu trúc. | Là biểu diễn trung gian cho kiểm tra, chuyển đổi và thực thi. |
-| Ví dụ | `when ... then ...;` | `ConditionalRule(condition, action)` |
+| Goal | Defines how users write or view programs. | Defines the semantic structure of programs. |
+| Elements | Keywords, tokens, punctuation, layout, symbols, or UI components. | Declaration nodes, expressions, statements, types, relationships, and references. |
+| Presentation dependence | Directly depends on the representation form. | Largely independent of presentation details. |
+| Primary stakeholders | DSL authors, DSL readers, UX designers, and parser/editor builders. | Language designers, semantic checkers, execution engines, code generators, and analysis tools. |
+| Common changes | Changing keywords, delimiters, field ordering, formatting style, or symbols. | Adding or modifying node types, properties, relationships, or structural rules. |
+| Role in processing | Serves as input for parsing and building structure. | Serves as the intermediate representation for checking, transformation, and execution. |
+| Example | `when ... then ...;` | `ConditionalRule(condition, action)` |
 
-Có thể hình dung cú pháp cụ thể là “cách nói” và cú pháp trừu tượng là “cấu trúc điều được nói”. Một ý nghĩa có thể được biểu diễn bằng nhiều cách cụ thể; một cách viết chỉ hợp lệ nếu tuân theo quy tắc cú pháp cụ thể đã định nghĩa.
+Concrete syntax can be thought of as "the way it is said," and abstract syntax as "the structure of what is said." One meaning can be represented in multiple concrete ways; a written form is valid only if it follows the defined concrete syntax rules.
 
-## 4. Từ cú pháp cụ thể đến cú pháp trừu tượng
+## 4. From Concrete Syntax to Abstract Syntax
 
-Với DSL văn bản, quá trình chuyển đổi thường gồm các giai đoạn: phân tích từ vựng, phân tích cú pháp và xây dựng biểu diễn trừu tượng. Sau đó, bộ kiểm tra ngữ nghĩa xử lý các ràng buộc sâu hơn.
+For a textual DSL, the transformation process typically consists of lexical analysis, parsing, and building the abstract representation. Afterward, a semantic checker handles deeper constraints.
 
 ~~~mermaid
 flowchart LR
-    A[Văn bản DSL] --> B[Phân tích từ vựng]
-    B --> C[Chuỗi token]
-    C --> D[Phân tích cú pháp]
-    D --> E[Cây phân tích / CST]
-    E --> F[Xây dựng AST]
-    F --> G[Kiểm tra ngữ nghĩa]
-    G --> H[Mô hình đã kiểm tra]
-    H --> I[Thực thi hoặc sinh mã]
+    A[DSL Text] --> B[Lexical Analysis]
+    B --> C[Token Stream]
+    C --> D[Parsing]
+    D --> E[Parse Tree / CST]
+    E --> F[Build AST]
+    F --> G[Semantic Checking]
+    G --> H[Validated Model]
+    H --> I[Execution or Code Generation]
 ~~~
 
-Các công cụ và kiến trúc có thể gộp hoặc tách các giai đoạn khác nhau. Một parser có thể tạo AST trực tiếp mà không công khai CST. Với DSL đồ họa, thay vì lexer và parser văn bản, bộ xử lý giao diện có thể tạo mô hình từ các phần tử và kết nối mà người dùng thao tác.
+Different tools and architectures may merge or split stages. A parser may build the AST directly without exposing a CST. For a graphical DSL, instead of a text lexer and parser, a UI handler can construct the model from the elements and connections manipulated by the user.
 
-### 4.1. Phân tích từ vựng (lexical analysis)
+### 4.1. Lexical Analysis
 
-Phân tích từ vựng đọc chuỗi ký tự và nhóm chúng thành các đơn vị gọi là **token**. Token thường có loại, giá trị và vị trí nguồn.
+Lexical analysis reads a character stream and groups characters into units called **tokens**. A token typically has a type, a value, and a source location.
 
-Với dòng DSL:
+For the DSL line:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-Chuỗi token có thể là:
+The token stream might be:
 
-| Thứ tự | Loại token | Giá trị |
+| Order | Token Type | Value |
 |---:|---|---|
 | 1 | `WHEN` | `when` |
 | 2 | `IDENTIFIER` | `order` |
@@ -181,38 +181,38 @@ Chuỗi token có thể là:
 | 8 | `IDENTIFIER` | `approveOrder` |
 | 9 | `SEMICOLON` | `;` |
 
-Khoảng trắng và xuống dòng thường bị bỏ qua hoặc giữ như trivia tùy nhu cầu công cụ. Token vẫn nên mang thông tin vị trí để thông báo lỗi có thể chỉ ra dòng và cột.
+Whitespace and newlines are usually skipped or retained as trivia depending on tooling needs. Tokens should still carry position information so error messages can point to the exact line and column.
 
-### 4.2. Phân tích cú pháp (parsing)
+### 4.2. Parsing
 
-Parser nhận chuỗi token và kiểm tra chúng có tuân theo ngữ pháp hay không. Nó xác định token nào thuộc khai báo, biểu thức, câu lệnh hoặc cấu trúc khác.
+The parser receives the token stream and verifies whether it conforms to the grammar. It determines which tokens belong to declarations, expressions, statements, or other constructs.
 
-Nếu DSL quy định câu lệnh phải có dạng `when Expression then Action ;`, đoạn thiếu `then` hoặc thiếu hành động sẽ gây lỗi cú pháp. Parser có thể tạo một cây phân tích phản ánh cách các quy tắc ngữ pháp được áp dụng.
+If the DSL specifies that a statement must have the form `when Expression then Action ;`, a snippet missing `then` or missing an action will raise a syntax error. The parser can construct a parse tree reflecting how the grammar rules were applied.
 
-### 4.3. Xây dựng cấu trúc trừu tượng
+### 4.3. Building the Abstract Structure
 
-Từ cây phân tích, công cụ có thể tạo AST chỉ giữ các thành phần cần thiết cho các bước tiếp theo. Dấu ngoặc, dấu phân cách và các nút ngữ pháp trung gian có thể được loại bỏ nếu chúng không mang ý nghĩa độc lập.
+From the parse tree, a tool can construct an AST keeping only the components needed for subsequent steps. Parentheses, delimiters, and intermediate grammar nodes can be discarded if they do not carry independent meaning.
 
-Ví dụ, cây phân tích có thể chứa các nút cho `WHEN`, `Expression`, `THEN`, `Action` và `SEMICOLON`. AST có thể chỉ còn `ConditionalRule(condition, action)` cùng các nút biểu thức và hành động.
+For instance, the parse tree may contain nodes for `WHEN`, `Expression`, `THEN`, `Action`, and `SEMICOLON`. The AST might retain only `ConditionalRule(condition, action)` along with the expression and action nodes.
 
-### 4.4. Kiểm tra ngữ nghĩa
+### 4.4. Semantic Checking
 
-Sau khi tạo AST, bộ kiểm tra ngữ nghĩa có thể xác nhận:
+After building the AST, the semantic checker can verify that:
 
-- `order` đã được khai báo hoặc được cung cấp trong ngữ cảnh hiện tại.
-- `total` là thuộc tính hợp lệ của kiểu `Order`.
-- Kiểu của `total` có thể so sánh với literal `1000` theo quy tắc miền.
-- `approveOrder` là hành động được phép gọi trong ngữ cảnh này.
-- Người khai báo có quyền sử dụng hành động đó nếu DSL có quy tắc phân quyền.
-- Quy tắc không mâu thuẫn với các ràng buộc khác trong cùng chính sách.
+- `order` is declared or provided in the current context.
+- `total` is a valid property of type `Order`.
+- The type of `total` can be compared with the literal `1000` according to domain rules.
+- `approveOrder` is an action allowed to be invoked in this context.
+- The author has permission to use that action if the DSL enforces authorization rules.
+- The rule does not conflict with other constraints in the same policy.
 
-Những điều này không thể được xác định chỉ bằng việc token có đúng thứ tự hay không.
+These checks cannot be determined solely from whether tokens appear in the right order.
 
-## 5. Ngữ pháp cụ thể bằng EBNF
+## 5. Concrete Grammar in EBNF
 
-Ngữ pháp hình thức mô tả cách các thành phần cụ thể có thể kết hợp thành chương trình hợp lệ. Một cách ghi phổ biến là EBNF (*Extended Backus–Naur Form*).
+A formal grammar describes how concrete elements can combine into valid programs. A common notation is EBNF (*Extended Backus–Naur Form*).
 
-Ví dụ, DSL chính sách có thể có ngữ pháp đơn giản:
+For example, a policy DSL might have a simple grammar:
 
 ~~~ebnf
 Program        = { Declaration } ;
@@ -231,7 +231,7 @@ Identifier     = Letter, { Letter | Digit | "_" } ;
 Number         = Digit, { Digit } ;
 ~~~
 
-Theo ngữ pháp trên, chương trình:
+Under this grammar, the program:
 
 ~~~text
 policy OrderPolicy {
@@ -239,34 +239,34 @@ policy OrderPolicy {
 }
 ~~~
 
-là một khai báo chính sách có một quy tắc. Ngữ pháp quy định thứ tự thành phần và những token được phép xuất hiện.
+is a policy declaration containing one rule. The grammar governs element ordering and which tokens are allowed to appear.
 
-### Terminal và non-terminal
+### Terminals and Non-Terminals
 
-- **Terminal** là ký hiệu cuối cùng xuất hiện trong chương trình, như `policy`, `{`, `}`, `when`, `then`, `;`, `>` hoặc một token `Identifier` được lexer nhận diện.
-- **Non-terminal** là ký hiệu đại diện cho một cấu trúc có thể được khai triển theo quy tắc khác, như `Program`, `PolicyDeclaration`, `Rule` hoặc `Expression`.
+- **Terminal:** a final symbol appearing in the program, such as `policy`, `{`, `}`, `when`, `then`, `;`, `>`, or an `Identifier` token recognized by the lexer.
+- **Non-terminal:** a symbol representing a construct that can be expanded by other rules, such as `Program`, `PolicyDeclaration`, `Rule`, or `Expression`.
 
-Trong EBNF, dấu ngoặc nhọn `{ ... }` thường biểu thị lặp không hoặc nhiều lần; dấu ngoặc vuông `[ ... ]` thường biểu thị thành phần tùy chọn. Quy ước chính xác có thể khác giữa công cụ, vì vậy tài liệu ngữ pháp cần nêu rõ ký pháp được sử dụng.
+In EBNF, curly braces `{ ... }` typically denote zero or more repetitions; square brackets `[ ... ]` typically denote an optional element. Exact conventions can vary across tools, so grammar documentation should clearly state the notation used.
 
-### Ngữ pháp cụ thể không tự định nghĩa toàn bộ ý nghĩa
+### Concrete Grammar Does Not Define All Meaning on Its Own
 
-Ngữ pháp cho biết `order.total > 1000` có cấu trúc so sánh hợp lệ. Nó chưa cho biết `order` là đối tượng nào, `total` có kiểu gì, đơn vị tiền tệ ra sao hoặc `approveOrder` có được phép gọi hay không. Các điều kiện đó thuộc mô hình trừu tượng, kiểm tra ngữ nghĩa và quy tắc miền.
+The grammar tells us that `order.total > 1000` is a syntactically valid comparison structure. It does not tell us what object `order` is, what type `total` has, what currency unit applies, or whether `approveOrder` is allowed to be called. Those conditions belong to the abstract model, semantic checking, and domain rules.
 
-## 6. Cây phân tích, CST và AST
+## 6. Parse Tree, CST, and AST
 
-Các khái niệm **parse tree**, **Concrete Syntax Tree (CST)** và **Abstract Syntax Tree (AST)** có liên quan nhưng không phải lúc nào cũng được dùng hoàn toàn đồng nhất giữa các công cụ.
+The concepts **parse tree**, **Concrete Syntax Tree (CST)**, and **Abstract Syntax Tree (AST)** are related, though not always used completely uniformly across tools.
 
-### Cây phân tích (parse tree)
+### Parse Tree
 
-Cây phân tích thể hiện cách chuỗi token được suy dẫn từ các quy tắc ngữ pháp. Nó thường giữ lại các nút non-terminal và terminal để giải thích vì sao một chuỗi được xem là hợp lệ theo ngữ pháp.
+A parse tree shows how a token stream is derived from grammar rules. It usually preserves both non-terminal and terminal nodes to explain why a string is considered syntactically valid under the grammar.
 
-Với quy tắc:
+For the rule:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-cây phân tích có thể có dạng khái quát:
+the parse tree can look conceptually like:
 
 ~~~text
 Rule
@@ -285,25 +285,25 @@ Rule
 └── ";"
 ~~~
 
-Cây này hữu ích để hiểu quá trình phân tích và chẩn đoán lỗi cú pháp.
+This tree is useful for understanding the parsing process and diagnosing syntax errors.
 
 ### Concrete Syntax Tree (CST)
 
-CST thường giữ chi tiết cấu trúc theo ngữ pháp cụ thể. Tùy công cụ, nó có thể bảo toàn token, dấu câu, dấu ngoặc, comment, khoảng trắng hoặc thông tin định dạng. CST đặc biệt hữu ích cho công cụ chỉnh sửa mã cần giữ nguyên cách viết của người dùng.
+A CST typically retains structural details according to the concrete grammar. Depending on the tool, it may preserve tokens, punctuation, parentheses, comments, whitespace, or formatting information. A CST is especially useful for code editing tools that need to preserve the user's original writing style.
 
-Ví dụ, nếu người dùng viết:
+For example, if a user writes:
 
 ~~~text
 when (order.total > 1000) then approveOrder ; // urgent orders
 ~~~
 
-CST hoặc cấu trúc cú pháp có thông tin nguồn có thể giữ dấu ngoặc quanh biểu thức, khoảng trắng trước dấu chấm phẩy và comment `// urgent orders` để trình định dạng hoặc trình biên tập bảo toàn chúng.
+a CST or syntax structure with source information can preserve the parentheses around the expression, the space before the semicolon, and the comment `// urgent orders` so a formatter or editor retains them.
 
 ### Abstract Syntax Tree (AST)
 
-AST giữ cấu trúc trừu tượng cần thiết cho phân tích, chuyển đổi hoặc thực thi. Nó thường bỏ qua các chi tiết trình bày không ảnh hưởng đến ý nghĩa.
+An AST retains the abstract structure needed for analysis, transformation, or execution. It usually omits presentation details that do not affect meaning.
 
-AST cho ví dụ trên có thể được biểu diễn:
+The AST for the example above can be represented as:
 
 ~~~text
 ConditionalRule
@@ -315,44 +315,44 @@ ConditionalRule
 └── action: ActionCall("approveOrder")
 ~~~
 
-Hai cách viết có hoặc không có dấu ngoặc có thể tạo cùng AST nếu dấu ngoặc chỉ dùng để nhóm biểu thức mà không thay đổi cấu trúc. Comment và khoảng trắng cũng thường không nằm trong AST thông thường.
+Forms written with or without parentheses can produce the same AST if the parentheses are only used for grouping without changing structure. Comments and whitespace are also typically omitted from a standard AST.
 
-### So sánh CST và AST
+### Comparing CST and AST
 
-| Tiêu chí | CST | AST |
+| Criterion | CST | AST |
 |---|---|---|
-| Mục tiêu | Giữ cấu trúc theo cú pháp cụ thể. | Giữ cấu trúc ý nghĩa cần cho xử lý. |
-| Terminal và dấu câu | Thường được giữ hoặc có thể truy cập. | Thường được loại bỏ nếu không mang ý nghĩa. |
-| Nút trung gian của ngữ pháp | Thường được giữ theo cấu trúc parser. | Có thể được rút gọn hoặc hợp nhất. |
-| Comment và khoảng trắng | Có thể được bảo toàn cùng vị trí nguồn. | Thường không được giữ trong cây AST cơ bản. |
-| Định dạng lại mã | Hữu ích để giữ cách viết gốc. | Cần thông tin nguồn bổ sung hoặc formatter riêng. |
-| Phân tích ngữ nghĩa và thực thi | Có thể dùng, nhưng chứa nhiều chi tiết cú pháp. | Thường thuận tiện hơn vì cấu trúc đã được rút gọn. |
-| Công cụ thường dùng | Parser IDE, formatter, refactoring và bộ xử lý cú pháp cụ thể. | Type checker, optimizer, interpreter, code generator và analyzer. |
+| Goal | Preserves structure according to concrete syntax. | Preserves semantic structure needed for processing. |
+| Terminals and punctuation | Usually retained or accessible. | Usually removed if they carry no independent meaning. |
+| Intermediate grammar nodes | Usually retained according to parser structure. | Can be simplified or merged. |
+| Comments and whitespace | Can be preserved along with source positions. | Usually not stored in a basic AST. |
+| Code reformatting | Useful for preserving original formatting. | Requires extra source information or a separate formatter. |
+| Semantic analysis and execution | Usable, but contains many syntactic details. | Typically more convenient because the structure is condensed. |
+| Common tools | IDE parsers, formatters, refactoring tools, and concrete syntax processors. | Type checkers, optimizers, interpreters, code generators, and analyzers. |
 
-Không phải mọi hệ thống đều tạo cả CST lẫn AST. Một số parser tạo AST trực tiếp; một số công cụ lưu CST giàu thông tin rồi cung cấp API để truy cập cấu trúc trừu tượng. Điều quan trọng là xác định dữ liệu nào cần được giữ cho từng mục tiêu công cụ.
+Not every system creates both a CST and an AST. Some parsers construct an AST directly; some tools store a rich CST and expose APIs to access the abstract structure. What matters is identifying what data must be retained for each tooling goal.
 
-## 7. Thiết kế mô hình cú pháp trừu tượng
+## 7. Designing the Abstract Syntax Model
 
-Mô hình cú pháp trừu tượng cần được thiết kế như một mô hình ngôn ngữ, không chỉ là cấu trúc dữ liệu tạm thời. Nó quyết định những khái niệm nào có thể biểu diễn và các bước xử lý sau đó hiểu chúng như thế nào.
+The abstract syntax model should be designed as a language model, not merely an ad-hoc data structure. It determines what concepts can be represented and how subsequent processing steps interpret them.
 
-### Xác định các loại cấu trúc chính
+### Identifying Core Construct Types
 
-Hãy bắt đầu từ các khái niệm và hành vi trong miền. Với DSL chính sách đơn hàng, mô hình có thể gồm:
+Start from the concepts and behaviors in the domain. For an order-policy DSL, the model might include:
 
-- `Policy`: một chính sách gồm tên và danh sách quy tắc.
-- `Rule`: một quy tắc gồm điều kiện và hành động.
-- `Expression`: biểu thức tạo ra giá trị hoặc kết quả logic.
-- `PropertyAccess`: truy cập thuộc tính của một đối tượng.
-- `Comparison`: so sánh hai biểu thức.
-- `Action`: hành động được phép thực hiện trong miền.
-- `Literal`: giá trị hằng.
-- `Reference`: tham chiếu đến biến, thuộc tính hoặc hành động đã khai báo.
+- `Policy`: a policy consisting of a name and a list of rules.
+- `Rule`: a rule consisting of a condition and an action.
+- `Expression`: an expression producing a value or logical result.
+- `PropertyAccess`: accessing a property of an object.
+- `Comparison`: comparing two expressions.
+- `Action`: an action permitted in the domain.
+- `Literal`: a constant value.
+- `Reference`: a reference to a declared variable, property, or action.
 
-Các loại cấu trúc này cần có quan hệ và kiểu rõ ràng. Chẳng hạn, `Rule.condition` phải là biểu thức cho kết quả boolean; `Rule.action` phải là hành động hợp lệ trong ngữ cảnh chính sách.
+These construct types need clear relationships and types. For instance, `Rule.condition` must be an expression yielding a boolean result; `Rule.action` must be a valid action in the policy context.
 
-### Biểu diễn bằng kiểu dữ liệu
+### Representing with Data Types
 
-Một cách mô hình hóa trừu tượng bằng Java có thể sử dụng sealed interface và record:
+One way to model abstract syntax in Java is by using sealed interfaces and records:
 
 ~~~java
 sealed interface Expr
@@ -373,73 +373,73 @@ record ConditionalRule(Expr condition, ActionCall action) {}
 record Policy(String name, java.util.List<ConditionalRule> rules) {}
 ~~~
 
-Đây là mô hình minh họa. Trong thiết kế thực tế, có thể cần nhiều loại biểu thức hơn, kiểu kết quả, định danh ổn định, thông tin vị trí nguồn, annotation và các cấu trúc cho thông báo lỗi.
+This is an illustrative model. In a real design, you may need more expression types, result types, stable identifiers, source location info, annotations, and structures for error reporting.
 
-### Biểu diễn bằng metamodel
+### Representing with a Metamodel
 
-Với DSL lớn hoặc DSL dựa trên mô hình, cú pháp trừu tượng có thể được định nghĩa bằng một **metamodel**. Metamodel mô tả những loại phần tử có thể tồn tại, thuộc tính của chúng, quan hệ giữa chúng, kiểu dữ liệu và ràng buộc.
+For large DSLs or model-driven DSLs, abstract syntax can be defined using a **metamodel**. A metamodel describes what element types can exist, their attributes, relationships between them, data types, and constraints.
 
-Ví dụ, một metamodel có thể quy định:
+For example, a metamodel might specify:
 
-| Phần tử | Thuộc tính | Quan hệ và ràng buộc |
+| Element | Attributes | Relationships and Constraints |
 |---|---|---|
-| `Policy` | `name: String` | Có 0 hoặc nhiều `Rule`; tên không rỗng. |
-| `Rule` | `description: String` | Có đúng một `condition` và một `action`. |
-| `Condition` | — | Phải tạo ra kết quả boolean. |
-| `Action` | `name: String` | Phải tham chiếu đến hành động đã được đăng ký. |
-| `PropertyReference` | `name: String` | Phải tham chiếu đến thuộc tính có trong kiểu của đối tượng đích. |
+| `Policy` | `name: String` | Has 0 or more `Rule`; name is non-empty. |
+| `Rule` | `description: String` | Has exactly one `condition` and one `action`. |
+| `Condition` | — | Must produce a boolean result. |
+| `Action` | `name: String` | Must reference a registered action. |
+| `PropertyReference` | `name: String` | Must reference a property present on the target object's type. |
 
-Metamodel thường được dùng trong các nền tảng kỹ nghệ hướng mô hình (Model-Driven Engineering — MDE), nơi mô hình được xem như một sản phẩm có cấu trúc và có thể được kiểm tra, biến đổi hoặc sinh mã.
+Metamodels are commonly used in Model-Driven Engineering (MDE) platforms, where models are treated as structured artifacts that can be validated, transformed, or used for code generation.
 
-## 8. Quan hệ giữa cú pháp trừu tượng và ngữ nghĩa DSL
+## 8. Relationship Between Abstract Syntax and DSL Semantics
 
-AST cho biết một chương trình gồm những cấu trúc nào. Để hiểu và thực thi chương trình, DSL cần định nghĩa ý nghĩa của từng cấu trúc.
+The AST tells us what constructs a program consists of. To understand and execute the program, the DSL must define the meaning of each construct.
 
-Ví dụ, nút:
+For example, the node:
 
 ~~~text
 GreaterThan(left, right)
 ~~~
 
-chỉ thể hiện phép so sánh lớn hơn. Ngữ nghĩa phải trả lời:
+only expresses a greater-than comparison. Semantics must answer:
 
-- Hai vế có bắt buộc cùng kiểu không?
-- Có được so sánh `Money` với số nguyên không?
-- Nếu hai giá trị tiền khác đơn vị tiền tệ thì xử lý ra sao?
-- Nếu một thuộc tính không có giá trị thì kết quả là `false`, lỗi hay giá trị không xác định?
-- Phép so sánh được đánh giá lúc biên dịch hay lúc thực thi?
+- Must both sides have the same type?
+- Can `Money` be compared with an integer?
+- How should two money values in different currencies be handled?
+- If a property has no value, is the result `false`, an error, or an unknown value?
+- Is the comparison evaluated at compile time or runtime?
 
-### Ngữ nghĩa tĩnh
+### Static Semantics
 
-Ngữ nghĩa tĩnh là những quy tắc có thể xác định mà không cần chạy chương trình. Ví dụ:
+Static semantics are rules that can be determined without running the program. For example:
 
-- Tên thực thể hoặc hành động được tham chiếu phải tồn tại.
-- Kiểu của biểu thức điều kiện phải là boolean.
-- Một thuộc tính chỉ được truy cập trên kiểu có thuộc tính đó.
-- Một khai báo không được trùng định danh trong cùng phạm vi.
-- Một hành động phải được phép xuất hiện trong loại quy tắc đang xét.
+- Referenced entity or action names must exist.
+- The type of a condition expression must be boolean.
+- A property may only be accessed on a type that defines that property.
+- Declarations must not have duplicate identifiers within the same scope.
+- An action must be permitted inside the rule type under consideration.
 
-### Ngữ nghĩa động
+### Dynamic Semantics
 
-Ngữ nghĩa động mô tả hành vi khi chương trình được thực thi. Ví dụ:
+Dynamic semantics describe behavior when the program executes. For example:
 
-- Đánh giá điều kiện theo dữ liệu đơn hàng hiện tại.
-- Gọi hành động phê duyệt khi điều kiện đúng.
-- Xử lý lỗi khi dịch vụ kho không phản hồi.
-- Quyết định có tiếp tục thực hiện quy tắc kế tiếp hay không.
-- Ghi nhận kết quả, sự kiện hoặc lịch sử thực thi.
+- Evaluating the condition against current order data.
+- Invoking the approval action when the condition is true.
+- Handling errors when the inventory service does not respond.
+- Deciding whether subsequent rules continue to execute.
+- Recording outcomes, events, or execution history.
 
-### Mô hình trừu tượng đã được kiểm tra
+### Validated Abstract Model
 
-Trong một số kiến trúc, sau kiểm tra ngữ nghĩa, AST được bổ sung thông tin kiểu, tham chiếu đã phân giải hoặc metadata. Có thể xem đây là mô hình ngữ nghĩa hoặc AST đã phân giải (*resolved/typed AST*). Nó giúp interpreter và code generator không phải tìm lại thông tin tên và kiểu từ đầu.
+In some architectures, after semantic checking, the AST is enriched with type information, resolved references, or metadata. This can be seen as a semantic model or a resolved/typed AST. It saves the interpreter and code generator from having to re-resolve name and type information from scratch.
 
-Ví dụ, `NameExpr("order")` sau khi phân giải có thể chứa tham chiếu đến biến hoặc tham số có kiểu `Order`. `PropertyExpr(..., "total")` có thể được gắn kiểu `Money`. Khi đó, bộ kiểm tra có đủ thông tin để xác định phép so sánh có hợp lệ hay không.
+For example, `NameExpr("order")` after resolution can hold a reference to a variable or parameter of type `Order`. `PropertyExpr(..., "total")` can be annotated with type `Money`. The checker then has enough information to determine whether the comparison is valid.
 
-## 9. Một ý nghĩa, nhiều cách viết cụ thể
+## 9. One Meaning, Multiple Concrete Representations
 
-Một ưu điểm của việc tách cú pháp cụ thể và trừu tượng là cho phép thay đổi cách trình bày mà không phải thay đổi mô hình ý nghĩa nếu ngữ nghĩa vẫn giữ nguyên.
+An advantage of separating concrete and abstract syntax is that presentation can be changed without altering the semantic model as long as the semantics remain intact.
 
-Ví dụ, DSL có thể cho phép hai cách khai báo:
+For example, a DSL can allow two declaration styles:
 
 ~~~text
 when order.total > 1000 then approveOrder;
@@ -452,7 +452,7 @@ rule {
 }
 ~~~
 
-Cả hai có thể ánh xạ đến:
+Both can map to:
 
 ~~~text
 ConditionalRule(
@@ -461,13 +461,13 @@ ConditionalRule(
 )
 ~~~
 
-Điều này hữu ích khi một DSL hỗ trợ nhiều giao diện: cú pháp văn bản cho lập trình viên, giao diện đồ họa cho người dùng nghiệp vụ hoặc biểu mẫu cho cấu hình đơn giản. Mỗi cách biểu diễn có thể dùng cùng một mô hình trừu tượng và cùng một bộ kiểm tra ngữ nghĩa.
+This is useful when a DSL supports multiple interfaces: textual syntax for developers, a graphical UI for business users, or forms for simple configurations. Each representation can share the same abstract model and semantic checker.
 
-Tuy nhiên, hai cách viết chỉ nên ánh xạ đến cùng cấu trúc khi ý nghĩa thật sự tương đương. Nếu một dạng biểu diễn ngầm định thứ tự ưu tiên hoặc hành vi khác, cần có cấu trúc trừu tượng hoặc metadata thể hiện sự khác biệt đó.
+However, two written forms should only map to the same structure when their meanings are genuinely equivalent. If one representation implies a different precedence or behavior, an abstract construct or metadata must capture that difference.
 
-## 10. Một cách viết cụ thể có thể có nhiều dạng chuẩn hóa
+## 10. One Concrete Syntax Can Have Multiple Normalized Forms
 
-Ngược lại, cùng một chương trình có thể được viết với khác biệt về khoảng trắng, xuống dòng hoặc dấu ngoặc nhưng vẫn có cùng ý nghĩa.
+Conversely, the same program can be written with differences in whitespace, line breaks, or parentheses while retaining the exact same meaning.
 
 ~~~text
 when order.total>1000 then approveOrder;
@@ -478,25 +478,25 @@ when (order.total > 1000)
 then approveOrder ;
 ~~~
 
-Nếu ngữ pháp cho phép các cách viết trên, parser có thể tạo cùng AST. Công cụ định dạng có thể chọn một kiểu viết chuẩn, ví dụ:
+If the grammar permits both forms, the parser can generate the same AST. A formatting tool can select a canonical style, for instance:
 
 ~~~text
 when order.total > 1000 then approveOrder;
 ~~~
 
-Đây là lý do nên phân biệt định dạng nguồn với mô hình ý nghĩa. AST giúp so sánh cấu trúc chương trình mà không bị ảnh hưởng bởi nhiều khác biệt trình bày không quan trọng.
+This is why source formatting should be separated from the semantic model. The AST makes it possible to compare program structure without being affected by inconsequential formatting differences.
 
-## 11. Biểu thức, độ ưu tiên và tính kết hợp
+## 11. Expressions, Precedence, and Associativity
 
-Một phần quan trọng khi thiết kế cú pháp cụ thể là xác định thứ tự đánh giá của biểu thức. Nếu ngữ pháp không làm rõ độ ưu tiên (*precedence*) và tính kết hợp (*associativity*), cùng một biểu thức có thể được hiểu theo nhiều cách.
+An important part of designing concrete syntax is defining the evaluation order of expressions. If a grammar does not clarify **precedence** and **associativity**, the same expression can be interpreted in multiple ways.
 
-Ví dụ:
+For example:
 
 ~~~text
 a + b * c
 ~~~
 
-Thông thường, phép nhân có độ ưu tiên cao hơn phép cộng nên cấu trúc trừu tượng là:
+Normally, multiplication has higher precedence than addition, so the abstract structure is:
 
 ~~~text
 Add
@@ -506,11 +506,11 @@ Add
     └── Name(c)
 ~~~
 
-Tương ứng với `a + (b * c)`, thay vì `(a + b) * c`.
+Corresponding to `a + (b * c)`, rather than `(a + b) * c`.
 
-### Ngữ pháp phân tầng theo độ ưu tiên
+### Stratified Grammar by Precedence
 
-Có thể mô tả ngữ pháp biểu thức theo nhiều tầng:
+An expression grammar can be described in layers:
 
 ~~~ebnf
 Expression  = Additive ;
@@ -522,17 +522,17 @@ Primary     = Number
             | "(", Expression, ")" ;
 ~~~
 
-Trong ví dụ, `Multiplicative` nằm sâu hơn `Additive`, vì vậy toán tử nhân và chia được nhóm trước cộng và trừ. Cách cài parser khác nhau có thể sử dụng precedence table hoặc thuật toán Pratt parser thay cho ngữ pháp phân tầng tường minh.
+In the example, `Multiplicative` sits deeper than `Additive`, so multiplication and division operators are grouped before addition and subtraction. Different parser implementations can use a precedence table or Pratt parser algorithm instead of an explicitly stratified grammar.
 
-### Tính kết hợp
+### Associativity
 
-Với biểu thức:
+For the expression:
 
 ~~~text
 a - b - c
 ~~~
 
-nếu toán tử trừ kết hợp trái, AST sẽ là:
+if subtraction is left-associative, the AST will be:
 
 ~~~text
 Subtract
@@ -542,29 +542,29 @@ Subtract
 └── Name(c)
 ~~~
 
-Tức là `(a - b) - c`. Nếu kết hợp phải, kết quả cấu trúc sẽ là `a - (b - c)`. DSL phải xác định quy tắc kết hợp cho từng toán tử, nhất là khi các phép toán không có tính kết hợp như trừ hoặc chia.
+Meaning `(a - b) - c`. If right-associative, the structural result would be `a - (b - c)`. A DSL must specify associativity rules for each operator, especially for non-associative operations like subtraction or division.
 
-### Tránh ngữ pháp mơ hồ
+### Avoiding Ambiguous Grammars
 
-Một ngữ pháp mơ hồ cho phép cùng một chuỗi đầu vào tạo ra nhiều cây phân tích khác nhau. Điều này làm parser khó quyết định cấu trúc ý nghĩa. Có thể xử lý bằng cách:
+An ambiguous grammar allows the same input string to produce multiple distinct parse trees. This makes it difficult for a parser to decide the semantic structure. This can be addressed by:
 
-- Viết ngữ pháp phân tầng rõ độ ưu tiên.
-- Định nghĩa precedence và associativity trong parser.
-- Yêu cầu dấu ngoặc ở những chỗ cần nhóm biểu thức.
-- Tránh các cấu trúc cú pháp có thể được phân tích theo nhiều cách không cần thiết.
+- Writing a grammar with clearly stratified precedence levels.
+- Defining precedence and associativity in the parser.
+- Requiring parentheses where explicit grouping is needed.
+- Avoiding syntactic constructs that can be parsed in multiple unnecessary ways.
 
-## 12. Cú pháp trừu tượng và cú pháp cụ thể trong DSL đồ họa
+## 12. Abstract and Concrete Syntax in Graphical DSLs
 
-Với DSL đồ họa, người dùng thao tác trên hình dạng và kết nối thay vì viết chuỗi ký tự. Tuy vậy, vẫn cần phân biệt cách trình bày với cấu trúc ý nghĩa.
+In graphical DSLs, users manipulate shapes and connectors rather than typing character strings. Even so, presentation must still be separated from semantic structure.
 
-Ví dụ, một sơ đồ quy trình có:
+For example, a workflow diagram has:
 
-- Hình chữ nhật biểu diễn hành động `ReserveInventory`.
-- Hình thoi biểu diễn quyết định `InventoryAvailable`.
-- Mũi tên có nhãn `yes` và `no` biểu diễn các nhánh.
-- Hình bắt đầu và kết thúc biểu diễn điểm vào/ra của quy trình.
+- A rectangle representing the `ReserveInventory` action.
+- A diamond representing the `InventoryAvailable` decision.
+- Arrows labeled `yes` and `no` representing branches.
+- Start and end shapes representing entry/exit points of the workflow.
 
-Đó là cú pháp cụ thể đồ họa. Mô hình trừu tượng có thể chứa:
+That is the graphical concrete syntax. The abstract model may contain:
 
 ~~~text
 Workflow
@@ -574,67 +574,67 @@ Workflow
     └── Branch(condition = false, target = RequestReplenishment)
 ~~~
 
-Nếu người dùng di chuyển một hình chữ nhật sang vị trí khác mà không thay đổi kết nối hoặc ý nghĩa, mô hình trừu tượng không cần thay đổi. Nếu người dùng đổi nhánh `yes` sang một hoạt động khác, mô hình trừu tượng phải thay đổi.
+If a user moves a rectangle to another position without changing connections or meaning, the abstract model does not need to change. If the user changes the `yes` branch to a different activity, the abstract model must change.
 
-### Vị trí đồ họa có phải là ngữ nghĩa không?
+### Is Graphical Position Semantic?
 
-Thông thường, tọa độ, kích thước, màu nền và vị trí hiển thị là thông tin trình bày. Chúng có thể được lưu trong metadata hoặc mô hình ký hiệu (*notation model*) riêng. Tuy nhiên, một số DSL đồ họa có thể gán ý nghĩa cho vị trí hoặc cấu trúc không gian. Khi đó, vị trí là một phần của ngữ nghĩa và không được loại bỏ như metadata trang trí.
+Usually, coordinates, sizes, background colors, and display positions are presentation information. They can be stored in metadata or a separate notation model. However, some graphical DSLs may assign meaning to position or spatial layout. In such cases, position is part of the semantics and must not be discarded as decorative metadata.
 
-Ví dụ, trong DSL bố trí giao diện, tọa độ và kích thước của thành phần có thể trực tiếp quyết định giao diện được tạo ra. Trong DSL mô tả luồng công việc, vị trí hộp trên màn hình thường chỉ nhằm giúp sơ đồ dễ đọc, còn thứ tự điều khiển được thể hiện bằng kết nối.
+For example, in a UI layout DSL, component coordinates and sizes may directly determine the generated UI. In a workflow DSL, box positions on screen typically only make the diagram readable, while control order is expressed by connectors.
 
-## 13. Ánh xạ giữa cú pháp cụ thể và trừu tượng
+## 13. Mapping Between Concrete and Abstract Syntax
 
-Mối quan hệ giữa hai lớp cú pháp thường được gọi là ánh xạ (*mapping*). Với DSL văn bản, parser thực hiện ánh xạ từ cấu trúc cụ thể sang AST. Với công cụ mô hình, bộ xử lý giao diện có thể tạo AST từ các đối tượng đồ họa.
+The relationship between the two syntax layers is commonly called a **mapping**. For textual DSLs, the parser performs the mapping from concrete structures to the AST. For modeling tools, a UI handler can construct the AST from graphical objects.
 
-### Ánh xạ một-một, một-nhiều và nhiều-một
+### One-to-One, One-to-Many, and Many-to-One Mappings
 
-Không phải lúc nào quan hệ cũng là một-một:
+The relationship is not always one-to-one:
 
-- **Một cấu trúc cụ thể sang một nút trừu tượng:** một khai báo `entity Customer` có thể tạo một nút `EntityDeclaration`.
-- **Một cấu trúc cụ thể sang nhiều nút:** một cú pháp rút gọn có thể được mở rộng thành nhiều nút AST hoặc nút chuẩn hóa.
-- **Nhiều cấu trúc cụ thể sang một nút:** nhiều cách viết tương đương có thể tạo cùng loại AST.
-- **Một nút trừu tượng sang nhiều dạng cụ thể:** cùng một AST có thể được tuần tự hóa thành văn bản, JSON, bảng hoặc sơ đồ đồ họa.
+- **One concrete construct to one abstract node:** an `entity Customer` declaration can produce one `EntityDeclaration` node.
+- **One concrete construct to many nodes:** a shorthand syntax can expand into multiple AST nodes or a normalized node structure.
+- **Many concrete constructs to one node:** multiple equivalent written forms can produce the same AST type.
+- **One abstract node to many concrete forms:** the same AST can be serialized to text, JSON, a table, or a graphical diagram.
 
-Ví dụ, cú pháp rút gọn:
+For example, the shorthand syntax:
 
 ~~~text
 allowPaidOrders;
 ~~~
 
-có thể được chuẩn hóa thành một cấu trúc tương đương:
+can be normalized into an equivalent structure:
 
 ~~~text
 when order.payment.status == ACCEPTED then allowOrder;
 ~~~
 
-Nếu hai cách viết được định nghĩa có cùng ý nghĩa, parser có thể tạo cùng AST. Cú pháp rút gọn giúp người dùng thường xuyên viết trường hợp phổ biến; AST vẫn giữ cấu trúc chuẩn để xử lý thống nhất.
+If both written forms are defined to have the same meaning, the parser can generate the same AST. Shorthand syntax helps users write common cases quickly; the AST preserves a canonical structure for uniform processing.
 
-### Chuẩn hóa (normalization)
+### Normalization
 
-Chuẩn hóa là chuyển nhiều cách biểu diễn hợp lệ về một dạng cấu trúc thống nhất. Ví dụ, alias hoặc cú pháp rút gọn có thể được mở rộng thành cấu trúc chuẩn trước khi kiểm tra ngữ nghĩa.
+Normalization converts multiple valid representations into a single unified structural form. For example, aliases or shorthand syntax can be expanded into canonical structures before semantic checking.
 
-Chuẩn hóa giúp:
+Normalization helps:
 
-- Giảm số trường hợp mà bộ kiểm tra ngữ nghĩa phải xử lý.
-- Đơn giản hóa trình thực thi hoặc trình sinh mã.
-- So sánh chương trình dễ hơn.
-- Hỗ trợ nhiều cú pháp cụ thể cùng dùng chung mô hình.
+- Reduce the number of cases the semantic checker must handle.
+- Simplify the execution engine or code generator.
+- Make program comparison easier.
+- Allow multiple concrete syntaxes to share the same model.
 
-Tuy nhiên, chuẩn hóa cần giữ thông tin nguồn nếu công cụ cần hiển thị lại cách viết ban đầu hoặc chỉ ra vị trí chính xác của lỗi.
+However, normalization needs to preserve source information if tools must display the original written form or pinpoint exact error locations.
 
-## 14. Thông tin nguồn và khả năng chẩn đoán
+## 14. Source Information and Diagnostics
 
-AST thường bỏ các chi tiết trình bày, nhưng công cụ phát triển DSL vẫn cần biết nút AST xuất phát từ đoạn văn bản nào. Vì vậy, nhiều hệ thống lưu **source location** hoặc **source span** cho từng nút.
+ASTs usually drop presentation details, yet DSL developer tooling still needs to know which text span an AST node came from. Therefore, many systems store a **source location** or **source span** on each node.
 
-Thông tin nguồn có thể gồm:
+Source information can include:
 
-- Tên tệp hoặc định danh tài liệu.
-- Vị trí bắt đầu và kết thúc theo offset ký tự hoặc byte.
-- Dòng và cột bắt đầu/kết thúc.
-- Token hoặc đoạn văn bản gốc tương ứng.
-- Liên kết đến comment hoặc trivia liên quan nếu cần.
+- File name or document identifier.
+- Start and end positions by character or byte offset.
+- Start/end line and column numbers.
+- Corresponding original token or text snippet.
+- Links to associated comments or trivia if needed.
 
-Ví dụ, nếu `order.total` không hợp lệ vì `total` không tồn tại, thông báo lỗi có thể trỏ chính xác vào đoạn `total` thay vì chỉ báo “chương trình không hợp lệ”.
+For example, if `order.total` is invalid because `total` does not exist, the error message can point directly to the `total` segment instead of merely reporting "invalid program."
 
 ~~~text
 policy OrderPolicy {
@@ -642,40 +642,40 @@ policy OrderPolicy {
                  ^^^^^
 }
 
-Error: Order không có thuộc tính 'totla'. Có phải bạn muốn dùng 'total'?
+Error: Order does not have property 'totla'. Did you mean 'total'?
 ~~~
 
-Để làm được điều này, parser hoặc AST cần giữ vị trí nguồn và bộ kiểm tra ngữ nghĩa cần liên kết lỗi với nút tương ứng.
+To achieve this, the parser or AST must preserve source locations, and the semantic checker must associate errors with the corresponding nodes.
 
-### Comment, khoảng trắng và trivia
+### Comments, Whitespace, and Trivia
 
-Comment và khoảng trắng thường không ảnh hưởng đến ngữ nghĩa, nhưng lại quan trọng với công cụ định dạng, tài liệu hóa và tái cấu trúc mã. Một parser phục vụ compiler có thể loại bỏ chúng; một parser phục vụ IDE có thể lưu chúng trong CST hoặc cấu trúc trivia riêng.
+Comments and whitespace generally do not affect semantics, yet they matter for formatters, documentation, and code refactoring. A compiler-oriented parser might discard them; an IDE-oriented parser might store them in a CST or a separate trivia structure.
 
-Ví dụ, công cụ đổi tên một định danh cần cập nhật đúng token trong nguồn mà vẫn giữ comment và định dạng. Nếu chỉ có AST không kèm vị trí hoặc cấu trúc nguồn, việc viết lại mã có thể làm mất cách trình bày ban đầu.
+For example, an identifier-renaming tool needs to update the right token in source while preserving comments and formatting. If only an AST without locations or source structure exists, rewriting code can lose the original layout.
 
-## 15. Cú pháp trừu tượng trong các bước xử lý tiếp theo
+## 15. Abstract Syntax in Downstream Processing Steps
 
-Sau khi có AST, nhiều công cụ có thể hoạt động trên cùng một mô hình:
+Once an AST is available, multiple tools can operate on the same model:
 
-| Công cụ hoặc bước xử lý | Cách sử dụng AST |
+| Tool or Processing Step | How the AST Is Used |
 |---|---|
-| Kiểm tra tên | Duyệt các khai báo và tham chiếu để xây dựng symbol table, phát hiện tên chưa tồn tại hoặc khai báo trùng. |
-| Kiểm tra kiểu | Gán kiểu cho biểu thức, kiểm tra toán tử và kiểu tham số. |
-| Kiểm tra quy tắc miền | Xác minh bất biến, trạng thái, quyền và ràng buộc nghiệp vụ. |
-| Trình thông dịch | Duyệt AST và thực hiện hành vi theo ngữ nghĩa DSL. |
-| Trình sinh mã | Chuyển AST thành mã nguồn hoặc cấu hình của nền tảng đích. |
-| Tối ưu hóa | Biến đổi cấu trúc mà vẫn giữ ngữ nghĩa. |
-| Phân tích tĩnh | Tìm mã không thể đạt tới, quy tắc mâu thuẫn hoặc tham chiếu không dùng. |
-| Trình trực quan hóa | Hiển thị cấu trúc DSL dưới dạng cây, đồ thị hoặc sơ đồ. |
-| So sánh phiên bản | So sánh các nút và quan hệ thay vì chỉ so sánh chuỗi văn bản. |
+| Name resolution | Traverses declarations and references to build a symbol table, detecting undeclared names or duplicate declarations. |
+| Type checking | Assigns types to expressions and verifies operators and parameter types. |
+| Domain rule checking | Verifies invariants, states, permissions, and business constraints. |
+| Interpreter | Traverses the AST and executes behavior according to DSL semantics. |
+| Code generator | Translates the AST into target platform source code or configuration. |
+| Optimizer | Transforms structure while preserving semantics. |
+| Static analysis | Finds unreachable code, conflicting rules, or unused references. |
+| Visualizer | Displays the DSL structure as a tree, graph, or diagram. |
+| Version comparison | Compares nodes and relationships rather than merely diffing raw text strings. |
 
-Ví dụ, một trình sinh mã có thể chuyển `ConditionalRule` thành đoạn mã Java, cấu hình workflow hoặc lời gọi API. Vì nó làm việc trên AST, nó không cần biết người dùng đã viết cú pháp dạng `when ... then ...` hay dạng khối `rule { ... }`.
+For example, a code generator can translate `ConditionalRule` into Java code, a workflow configuration, or an API call. Because it works on the AST, it does not need to know whether the user wrote `when ... then ...` syntax or `rule { ... }` block syntax.
 
-## 16. Tách mô hình trừu tượng khỏi cách lưu trữ
+## 16. Separating the Abstract Model from Storage Format
 
-AST hoặc metamodel mô tả cấu trúc của chương trình, còn định dạng lưu trữ mô tả cách dữ liệu được tuần tự hóa. Hai khái niệm có liên quan nhưng không đồng nhất.
+An AST or metamodel describes the structure of a program, whereas a storage format describes how data is serialized. The two concepts are related but not identical.
 
-Ví dụ, một chính sách có thể được lưu dưới dạng JSON:
+For example, a policy can be saved as JSON:
 
 ~~~json
 {
@@ -696,135 +696,135 @@ Ví dụ, một chính sách có thể được lưu dưới dạng JSON:
 }
 ~~~
 
-JSON là định dạng tuần tự hóa. Các giá trị `kind`, `condition`, `left`, `right` và `action` phản ánh mô hình trừu tượng đã chọn. Cùng AST đó có thể được lưu bằng định dạng nhị phân, XML, cơ sở dữ liệu hoặc được tạo trực tiếp trong bộ nhớ.
+JSON is a serialization format. The `kind`, `condition`, `left`, `right`, and `action` values reflect the chosen abstract model. That same AST can be stored in binary format, XML, a database, or constructed directly in memory.
 
-Một DSL có thể có nhiều định dạng trao đổi nhưng vẫn dùng chung một metamodel. Điều này hữu ích khi cần tích hợp với hệ thống khác, lưu phiên bản mô hình hoặc tạo giao diện đồ họa.
+A DSL can have multiple interchange formats while still sharing a single metamodel. This is useful when integrating with external systems, versioning models, or building graphical interfaces.
 
-## 17. Kiểm tra tính hợp lệ của cú pháp cụ thể và trừu tượng
+## 17. Validating Concrete and Abstract Syntax
 
-Việc xác nhận chương trình DSL nên được thực hiện ở nhiều lớp.
+Validating a DSL program should be performed across multiple layers.
 
-### Kiểm tra cú pháp cụ thể
+### Concrete Syntax Validation
 
-Các câu hỏi thường gặp:
+Common questions include:
 
-- Token có hợp lệ không?
-- Từ khóa có được đặt đúng vị trí không?
-- Dấu ngoặc có cân bằng không?
-- Khai báo có tuân theo cấu trúc ngữ pháp không?
-- Biểu thức có thể được phân tích theo một cách xác định không?
-- Các ký hiệu hoặc tên có tuân theo quy tắc từ vựng không?
+- Are the tokens valid?
+- Are keywords placed in the right positions?
+- Are brackets balanced?
+- Do declarations conform to the grammar structure?
+- Can expressions be parsed deterministically?
+- Do symbols or names follow lexical rules?
 
-### Kiểm tra cấu trúc trừu tượng
+### Abstract Structure Validation
 
-Sau khi tạo AST, cần xác nhận:
+After constructing the AST, verify:
 
-- Các nút có đúng loại và đúng số lượng quan hệ không?
-- Các thuộc tính bắt buộc đã có chưa?
-- Một `Policy` có chứa các loại khai báo được phép không?
-- Một `Rule` có đúng một điều kiện và hành động không?
-- Các danh sách và quan hệ có thỏa bội số được quy định không?
+- Do nodes have the right types and expected number of relationships?
+- Are required attributes present?
+- Does a `Policy` contain only allowed declaration types?
+- Does a `Rule` have exactly one condition and one action?
+- Do lists and relationships satisfy specified multiplicities?
 
-### Kiểm tra ngữ nghĩa
+### Semantic Checking
 
-Tiếp theo, xác nhận tên, kiểu, quy tắc nghiệp vụ, quyền và các phụ thuộc. Chẳng hạn, một `ActionCall` có thể đúng cấu trúc nhưng tên hành động không được đăng ký; một `GreaterThan` có thể đúng cấu trúc nhưng hai vế không thể so sánh.
+Next, verify names, types, business rules, permissions, and dependencies. For instance, an `ActionCall` might be structurally valid while its action name is unregistered; a `GreaterThan` might be structurally valid while its two sides cannot be compared.
 
-Phân lớp lỗi giúp người dùng sửa đúng vấn đề. Lỗi thiếu dấu `;` là lỗi cú pháp; lỗi tham chiếu đến `approveOrdre` không tồn tại là lỗi phân giải tên; lỗi so sánh `Money` với `Date` là lỗi kiểu; lỗi phê duyệt đơn chưa thanh toán là vi phạm quy tắc miền khi thực thi hoặc kiểm tra ngữ nghĩa tùy dữ liệu có sẵn.
+Layering errors helps users fix the right issue. A missing `;` is a syntax error; referencing a nonexistent `approveOrdre` is a name-resolution error; comparing `Money` with `Date` is a type error; approving an unpaid order is a domain rule violation detected at runtime or during semantic checking depending on available data.
 
-## 18. Thiết kế cú pháp cụ thể dễ sử dụng
+## 18. Designing Usable Concrete Syntax
 
-Cú pháp cụ thể là phần người dùng nhìn thấy thường xuyên, vì vậy cần cân nhắc khả năng đọc và viết trong công việc thực tế.
+Concrete syntax is what users see regularly, so readability and writability in real work must be considered.
 
-### Sử dụng thuật ngữ miền nhất quán
+### Use Consistent Domain Terminology
 
-Tên từ khóa, thuộc tính và hành động nên phản ánh cách gọi đã được xác nhận trong miền. Nếu nhóm nghiệp vụ gọi là “đơn hàng”, không nên tùy tiện dùng ba tên `order`, `purchase` và `transaction` cho cùng một khái niệm.
+Keyword, property, and action names should reflect the terms established in the domain. If the business team calls it an "order," avoid arbitrarily mixing `order`, `purchase`, and `transaction` for the same concept.
 
-### Giữ cú pháp nhất quán
+### Keep Syntax Consistent
 
-Các cấu trúc cùng loại nên dùng cùng quy ước. Ví dụ, nếu khai báo thuộc tính dùng dấu hai chấm thì không nên dùng dấu bằng cho cùng mục đích ở một cấu trúc khác mà không có lý do rõ ràng.
+Constructs of the same kind should follow the same conventions. For example, if property declarations use a colon, avoid using an equals sign for the same purpose in another construct without a clear reason.
 
-### Hạn chế sự mơ hồ
+### Minimize Ambiguity
 
-Ngữ pháp nên tránh trường hợp một chuỗi có thể được hiểu theo nhiều cách. Khi có thể, hãy xác định rõ thứ tự ưu tiên, cách nhóm biểu thức, phạm vi của khối và cách kết thúc câu lệnh.
+The grammar should avoid situations where a string can be interpreted in multiple ways. Whenever possible, clearly specify precedence, expression grouping, block scope, and statement termination.
 
-### Đưa ra thông báo lỗi gần với thuật ngữ miền
+### Provide Error Messages Close to Domain Terminology
 
-Thông báo như “expected token 17” ít hữu ích hơn “Thiếu từ khóa `then` sau điều kiện của quy tắc”. Công cụ nên gắn lỗi với đoạn nguồn và giải thích điều kiện hợp lệ.
+A message like "expected token 17" is less helpful than "Missing keyword `then` after rule condition." Tools should attach errors to the source span and explain valid constructs.
 
-### Hỗ trợ định dạng chuẩn
+### Support Standard Formatting
 
-Một formatter giúp các chương trình có cách trình bày thống nhất. Formatter nên giữ nguyên ngữ nghĩa, xử lý comment hợp lý và không tự ý thay đổi cấu trúc nghiệp vụ.
+A formatter ensures programs share a uniform layout. The formatter should preserve semantics, handle comments sensibly, and never silently alter business structure.
 
-### Cân nhắc khả năng mở rộng
+### Consider Extensibility
 
-Từ khóa mới, cấu trúc mới và cú pháp rút gọn có thể ảnh hưởng đến chương trình cũ. Cần tránh sử dụng từ khóa có khả năng xung đột với tên người dùng và có quy tắc phiên bản rõ ràng.
+New keywords, new constructs, and shorthand syntax can affect legacy programs. Avoid keywords likely to collide with user identifiers, and maintain clear versioning rules.
 
-## 19. Những thay đổi cú pháp và tác động đến AST
+## 19. Syntax Changes and Their Impact on the AST
 
-Không phải thay đổi cú pháp cụ thể nào cũng yêu cầu thay đổi cú pháp trừu tượng.
+Not every concrete syntax change requires changing the abstract syntax.
 
-| Thay đổi | AST có cần đổi không? | Lý do |
+| Change | Does the AST Need to Change? | Reason |
 |---|---|---|
-| Đổi khoảng trắng hoặc quy tắc thụt lề | Thường không | Chỉ thay đổi định dạng. |
-| Cho phép dấu `;` tùy chọn | Thường không | Cấu trúc câu lệnh và ngữ nghĩa không đổi. |
-| Đổi từ khóa `when` thành `if` | Có thể không | Nếu vẫn biểu diễn cùng một loại quy tắc và không đổi ý nghĩa. |
-| Thêm cú pháp rút gọn cho một quy tắc phổ biến | Có thể không | Cú pháp mới có thể được chuẩn hóa về AST hiện tại. |
-| Thêm loại biểu thức mới | Thường có | AST cần biểu diễn cấu trúc và ngữ nghĩa mới. |
-| Thêm trạng thái mới cho một khái niệm miền | Có thể có | Metamodel hoặc kiểu miền cần hỗ trợ trạng thái mới. |
-| Thay đổi ý nghĩa của một toán tử | Có thể cần | Ngữ nghĩa AST thay đổi dù hình thức có thể giữ nguyên. |
-| Chuyển từ quy tắc tuần tự sang quy tắc song song | Thường có | Mô hình cần biểu diễn quan hệ thực thi hoặc cấu trúc điều khiển mới. |
+| Changing whitespace or indentation rules | Usually no | Only formatting changes. |
+| Making `;` optional | Usually no | Statement structure and semantics do not change. |
+| Renaming keyword `when` to `if` | Possibly no | If it still represents the same rule type without changing meaning. |
+| Adding shorthand syntax for a common rule | Possibly no | The new syntax can normalize into the existing AST. |
+| Adding a new expression type | Usually yes | The AST must represent the new construct and semantics. |
+| Adding a new state to a domain concept | Possibly yes | The metamodel or domain type must support the new state. |
+| Changing the meaning of an operator | Possibly needed | AST semantics change even if the surface form stays the same. |
+| Switching from sequential rules to parallel rules | Usually yes | The model must represent new execution relationships or control structures. |
 
-Việc phân biệt thay đổi cú pháp và thay đổi mô hình giúp kiểm soát tương thích. Một parser có thể hỗ trợ cú pháp cũ và mới nhưng tạo cùng AST; ngược lại, nếu AST thay đổi, các bộ kiểm tra, trình thực thi, trình sinh mã và công cụ liên quan có thể cần cập nhật.
+Distinguishing syntax changes from model changes helps control compatibility. A parser can support both old and new syntax while producing the same AST; conversely, if the AST changes, checkers, execution engines, code generators, and related tools may need updates.
 
-## 20. Quản lý phiên bản của cú pháp và mô hình
+## 20. Versioning Syntax and Models
 
-DSL được sử dụng lâu dài thường cần phát triển cả cú pháp cụ thể lẫn mô hình trừu tượng. Cần xác định phiên bản ngôn ngữ và cách xử lý chương trình được viết bằng phiên bản cũ.
+Long-lived DSLs often need to evolve both concrete syntax and the abstract model. Language versions and policies for handling programs written in older versions must be established.
 
-Một số chiến lược:
+Several strategies include:
 
-- Gắn phiên bản DSL vào tệp hoặc cấu hình dự án.
-- Duy trì parser tương thích với cú pháp cũ trong thời gian chuyển đổi.
-- Chuyển AST cũ sang metamodel mới bằng bước migration.
-- Đánh dấu cú pháp cũ là deprecated và cung cấp cách viết thay thế.
-- Tạo formatter hoặc công cụ migration để chuyển mã nguồn sang cú pháp mới.
-- Kiểm thử rằng chương trình cũ vẫn giữ hành vi nếu thay đổi chỉ mang tính trình bày.
-- Ghi nhận những thay đổi ngữ nghĩa có thể làm kết quả thực thi khác đi.
+- Tagging the DSL version in files or project configuration.
+- Maintaining backward-compatible parser support for old syntax during a transition period.
+- Migrating old ASTs to the new metamodel via a migration step.
+- Marking old syntax as deprecated and providing a replacement form.
+- Building formatters or migration tools to rewrite source code to new syntax.
+- Testing that old programs preserve behavior when changes are purely presentational.
+- Documenting semantic changes that could alter execution outcomes.
 
-Ví dụ, phiên bản 1 dùng:
+For example, version 1 uses:
 
 ~~~text
 when order.paid then confirm;
 ~~~
 
-Phiên bản 2 chuẩn hóa thành:
+Version 2 normalizes it to:
 
 ~~~text
 when order.payment.status == ACCEPTED then confirm;
 ~~~
 
-Nếu hai cách viết được xác định tương đương trong miền, parser phiên bản 2 có thể hỗ trợ cú pháp cũ như alias và tạo cùng cấu trúc trừu tượng chuẩn. Nếu ý nghĩa của `paid` đã thay đổi, không thể chỉ coi đây là đổi tên cú pháp; cần quy định migration và tác động nghiệp vụ.
+If both forms are defined as equivalent in the domain, the version 2 parser can support the old syntax as an alias and build the same canonical abstract structure. If the meaning of `paid` has changed, it cannot be treated merely as a syntax rename; migration rules and business impact must be specified.
 
-## 21. Quy trình thiết kế từ cú pháp cụ thể đến trừu tượng
+## 21. Design Process from Concrete to Abstract Syntax
 
-Một quy trình thực tế có thể triển khai theo các bước sau:
+A practical workflow can follow these steps:
 
-1. **Khám phá khái niệm miền:** xác định thực thể, hành động, điều kiện, trạng thái và quy tắc cần biểu diễn.
-2. **Xác định người sử dụng và tình huống:** ai sẽ viết hoặc chỉnh sửa DSL, họ cần diễn đạt công việc nào và công cụ nào sẽ được dùng.
-3. **Phác thảo cú pháp cụ thể:** viết ví dụ đại diện, chọn từ khóa, toán tử, dấu phân cách, cách nhóm và định dạng.
-4. **Định nghĩa ngữ pháp:** mô tả cấu trúc hợp lệ bằng EBNF hoặc ký pháp phù hợp; xác định độ ưu tiên và tính kết hợp của biểu thức.
-5. **Thiết kế mô hình trừu tượng:** xác định loại nút, thuộc tính, quan hệ, bội số và các ràng buộc cấu trúc.
-6. **Định nghĩa ánh xạ:** chỉ rõ mỗi cấu trúc cụ thể được chuyển thành nút hoặc quan hệ trừu tượng nào.
-7. **Xây dựng parser hoặc bộ chuyển đổi:** tạo CST/AST và giữ thông tin nguồn cần thiết.
-8. **Bổ sung kiểm tra ngữ nghĩa:** phân giải tên, kiểm tra kiểu, quy tắc miền và quyền.
-9. **Tích hợp thực thi hoặc sinh mã:** xử lý AST đã hợp lệ theo ngữ nghĩa đã định nghĩa.
-10. **Kiểm chứng với ví dụ:** kiểm thử cú pháp hợp lệ, cú pháp sai, AST mong đợi, lỗi ngữ nghĩa và kết quả thực thi.
-11. **Duy trì phiên bản:** quản lý thay đổi cú pháp, metamodel, parser và chương trình DSL đã có.
+1. **Discover domain concepts:** identify entities, actions, conditions, states, and rules to be represented.
+2. **Identify users and use cases:** who will write or edit the DSL, what work they need to express, and what tools will be used.
+3. **Sketch concrete syntax:** write representative examples; choose keywords, operators, delimiters, grouping, and formatting.
+4. **Define the grammar:** describe valid structure using EBNF or an appropriate notation; specify expression precedence and associativity.
+5. **Design the abstract model:** define node types, attributes, relationships, multiplicities, and structural constraints.
+6. **Define the mapping:** specify which abstract node or relationship each concrete construct translates into.
+7. **Build the parser or converter:** construct the CST/AST and retain needed source information.
+8. **Add semantic checking:** name resolution, type checking, domain rules, and permissions.
+9. **Integrate execution or code generation:** process validated ASTs according to defined semantics.
+10. **Validate with examples:** test valid syntax, invalid syntax, expected ASTs, semantic errors, and execution results.
+11. **Maintain versions:** manage changes across syntax, metamodel, parser, and existing DSL programs.
 
-Nên thiết kế đồng thời ví dụ cú pháp và mô hình trừu tượng. Nếu chỉ chăm chút cú pháp mà chưa biết cấu trúc nội bộ cần có, nhóm có thể tạo ra ngôn ngữ khó phân tích. Nếu chỉ thiết kế AST mà không thử viết chương trình thực tế, cú pháp cụ thể có thể trở nên cồng kềnh hoặc không phù hợp với người dùng.
+Syntax examples and the abstract model should be designed together. Focusing solely on syntax without knowing the required internal structure can produce a hard-to-parse language. Designing only an AST without trying to write real programs can yield a clunky concrete syntax unsuitable for users.
 
-## 22. Ví dụ tổng hợp: DSL mô tả chính sách đơn hàng
+## 22. End-to-End Example: Order Policy DSL
 
-Giả sử cần một DSL cho phép khai báo quy tắc xác nhận đơn hàng. Một chương trình cụ thể:
+Suppose we need a DSL for declaring order confirmation rules. A concrete program:
 
 ~~~text
 policy OrderPolicy {
@@ -834,9 +834,9 @@ policy OrderPolicy {
 }
 ~~~
 
-### Các token chính
+### Main Tokens
 
-| Token | Giá trị |
+| Token | Value |
 |---|---|
 | `POLICY` | `policy` |
 | `IDENTIFIER` | `OrderPolicy` |
@@ -862,9 +862,9 @@ policy OrderPolicy {
 | `SEMICOLON` | `;` |
 | `RBRACE` | `}` |
 
-Danh sách trên được rút gọn để minh họa; lexer thực tế còn lưu loại token, vị trí nguồn và có thể phân biệt identifier với từ khóa tùy cách định nghĩa ngôn ngữ.
+The list above is simplified for illustration; a real lexer also stores token types, source positions, and may distinguish identifiers from keywords depending on language rules.
 
-### AST khái quát
+### Conceptual AST
 
 ~~~text
 Policy(name = "OrderPolicy")
@@ -879,26 +879,26 @@ Policy(name = "OrderPolicy")
     └── action: ActionCall(confirmOrder)
 ~~~
 
-### Các kiểm tra ngữ nghĩa
+### Semantic Checks
 
-Sau khi tạo AST, công cụ cần xác nhận:
+After constructing the AST, the tool needs to verify:
 
-1. `OrderPolicy` là tên hợp lệ và không trùng với khai báo khác trong phạm vi.
-2. `order` có tồn tại trong ngữ cảnh thực thi của chính sách.
-3. `payment` và `status` là các thuộc tính hợp lệ theo mô hình `Order`.
-4. Kiểu của `status` cho phép so sánh với `ACCEPTED`.
-5. `items.count` trả về kiểu số có thể so sánh với `0`.
-6. Hai biểu thức con của `and` đều trả về boolean.
-7. `confirmOrder` là hành động được đăng ký và được phép gọi trong chính sách.
-8. Điều kiện xác nhận đơn phù hợp với quy tắc nghiệp vụ đã được phê duyệt.
+1. `OrderPolicy` is a valid name and does not collide with another declaration in scope.
+2. `order` exists in the policy's execution context.
+3. `payment` and `status` are valid properties under the `Order` model.
+4. The type of `status` allows comparison with `ACCEPTED`.
+5. `items.count` returns a numeric type comparable with `0`.
+6. Both sub-expressions of `and` return booleans.
+7. `confirmOrder` is a registered action and permitted to be called in this policy.
+8. Order confirmation conditions align with approved business rules.
 
-### Ý nghĩa khi thực thi
+### Execution Meaning
 
-Nếu điều kiện đúng, interpreter hoặc thành phần thực thi có thể gọi hành động xác nhận đơn. Nếu điều kiện sai, hành động không được gọi. Chính sách cần xác định cách ghi nhận kết quả, cách xử lý lỗi khi xác nhận thất bại và liệu các quy tắc khác có tiếp tục được đánh giá hay không.
+If the condition evaluates to true, the interpreter or execution component can invoke the order confirmation action. If the condition is false, the action is not invoked. The policy must define how results are recorded, how errors are handled when confirmation fails, and whether other rules continue to be evaluated.
 
-### Một cú pháp cụ thể khác
+### An Alternative Concrete Syntax
 
-Nếu DSL cung cấp dạng khối:
+If the DSL provides a block form:
 
 ~~~text
 policy "OrderPolicy" {
@@ -909,55 +909,55 @@ policy "OrderPolicy" {
 }
 ~~~
 
-parser có thể tạo cùng cấu trúc AST. Điều này cho phép nhóm thay đổi cách viết hoặc cung cấp một editor đồ họa mà không phải viết lại bộ kiểm tra ngữ nghĩa và trình thực thi, miễn là ánh xạ giữ nguyên ngữ nghĩa.
+the parser can construct the exact same AST structure. This lets the team alter the written style or provide a graphical editor without rewriting the semantic checker and execution engine, provided the mapping preserves semantics.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Pitfalls
 
-**Đồng nhất cú pháp cụ thể với cú pháp trừu tượng.** Một nhóm có thể nghĩ rằng AST chỉ là bản sao của văn bản có dấu ngoặc. Thực tế, AST cần thể hiện cấu trúc ý nghĩa và có thể loại bỏ nhiều chi tiết cú pháp.
+**Equating concrete syntax with abstract syntax.** A team might assume an AST is merely a copy of bracketed text. In reality, an AST should express semantic structure and can strip away many syntactic details.
 
-**Cho rằng AST là toàn bộ ngữ nghĩa.** AST mô tả cấu trúc; kiểu, tham chiếu, ràng buộc và hành vi cần được xác định qua các bước ngữ nghĩa khác.
+**Assuming the AST is all of semantics.** The AST describes structure; types, references, constraints, and runtime behavior must be defined through other semantic steps.
 
-**Thiết kế parser trước khi hiểu miền.** Ngữ pháp có thể rất đẹp nhưng không biểu diễn đúng thuật ngữ và quy tắc nghiệp vụ. Cần bắt đầu từ ví dụ và khái niệm miền.
+**Designing the parser before understanding the domain.** A grammar can look clean yet fail to express domain terminology and business rules accurately. Start from domain examples and concepts.
 
-**Thiết kế AST quá sát cú pháp.** Nếu AST chứa quá nhiều nút chỉ để phản ánh dấu câu hoặc từ khóa, các bước xử lý sẽ phụ thuộc vào cách viết cụ thể và khó hỗ trợ nhiều dạng biểu diễn.
+**Designing an AST too close to concrete syntax.** If the AST contains excessive nodes just to mirror punctuation or keywords, downstream processors become coupled to concrete formatting and struggle to support multiple representations.
 
-**Loại bỏ toàn bộ thông tin nguồn.** Việc bỏ vị trí, comment và token gốc làm cho formatter, IDE và thông báo lỗi khó hoạt động tốt. Cần quyết định thông tin nào được giữ trong CST hoặc metadata.
+**Discarding all source information.** Stripping positions, comments, and original tokens makes formatters, IDEs, and error messages work poorly. Decide what information belongs in a CST or metadata.
 
-**Để ngữ pháp mơ hồ.** Không xác định độ ưu tiên, tính kết hợp hoặc phạm vi khối có thể khiến parser tạo cấu trúc không mong đợi.
+**Leaving the grammar ambiguous.** Failing to specify precedence, associativity, or block scope can cause the parser to build unexpected structures.
 
-**Để nhiều cú pháp có ý nghĩa khác nhau nhưng ánh xạ cùng AST.** Khi ánh xạ làm mất khác biệt ngữ nghĩa, chương trình có thể thực thi sai. Chỉ chuẩn hóa những dạng thực sự tương đương.
+**Mapping syntaxes with different meanings to the same AST.** When a mapping drops semantic distinctions, programs can execute incorrectly. Only normalize forms that are truly equivalent.
 
-**Trộn AST với định dạng lưu trữ.** JSON hoặc XML là cách tuần tự hóa; chúng không tự động là mô hình trừu tượng. Cần định nghĩa metamodel độc lập với định dạng nếu muốn hỗ trợ nhiều cách lưu.
+**Confusing the AST with the storage format.** JSON or XML are serialization formats; they are not automatically the abstract model. Define a format-independent metamodel if multiple persistence formats are needed.
 
-**Thay đổi cú pháp mà không xem xét tương thích.** Một từ khóa mới có thể xung đột với định danh cũ; một thay đổi AST có thể ảnh hưởng parser, validator và interpreter. Cần có quy tắc phiên bản và migration.
+**Changing syntax without considering compatibility.** A new keyword can conflict with old identifiers; an AST change can impact the parser, validator, and interpreter. Maintain versioning and migration rules.
 
-## 24. Câu hỏi khi rà soát thiết kế
+## 24. Design Review Questions
 
-Khi xem xét một DSL, nhóm có thể thảo luận các câu hỏi sau:
+When reviewing a DSL, a team can discuss the following questions:
 
-- Cú pháp cụ thể có phù hợp với người dùng và thuật ngữ miền không?
-- Có thể đọc một chương trình DSL mà không phải hiểu chi tiết triển khai không?
-- Ngữ pháp có xác định rõ từ khóa, định danh, biểu thức và cấu trúc khối không?
-- Các biểu thức có độ ưu tiên và tính kết hợp rõ ràng không?
-- Cú pháp trừu tượng có phản ánh khái niệm miền thay vì sao chép từng dấu câu không?
-- Các nút trừu tượng có kiểu, thuộc tính và quan hệ rõ ràng không?
-- Mỗi dạng cú pháp cụ thể được ánh xạ đến AST như thế nào?
-- Có nhiều dạng cụ thể nào cùng biểu diễn một ý nghĩa không?
-- AST có giữ đủ thông tin nguồn để hỗ trợ lỗi, định dạng và chỉnh sửa không?
-- Kiểm tra cú pháp, cấu trúc, kiểu và quy tắc nghiệp vụ được phân chia ra sao?
-- Thay đổi cú pháp hoặc metamodel ảnh hưởng đến chương trình cũ và công cụ nào?
-- Có ví dụ kiểm thử chứng minh parser tạo đúng AST và AST được xử lý đúng không?
+- Does the concrete syntax fit the users and domain terminology?
+- Can a DSL program be read without understanding implementation details?
+- Does the grammar clearly specify keywords, identifiers, expressions, and block structures?
+- Do expressions have explicit precedence and associativity?
+- Does the abstract syntax reflect domain concepts rather than copying every punctuation mark?
+- Do abstract nodes have clear types, attributes, and relationships?
+- How does each concrete syntax form map to the AST?
+- Do multiple concrete forms represent the same meaning?
+- Does the AST retain sufficient source information for errors, formatting, and editing?
+- How are syntax, structural, type, and business-rule checks divided?
+- Which legacy programs and tools are affected by changes to syntax or the metamodel?
+- Are there test examples proving the parser builds the right AST and the AST is processed properly?
 
-## 25. Kết quả cần có khi thiết kế hai lớp cú pháp
+## 25. Expected Deliverables When Designing Both Syntax Layers
 
-Một thiết kế DSL rõ ràng thường tạo ra các đầu ra sau:
+A clear DSL design typically produces the following outputs:
 
-1. **Đặc tả cú pháp cụ thể:** ví dụ chương trình, danh sách token, quy tắc từ vựng, ngữ pháp và quy tắc định dạng.
-2. **Mô hình cú pháp trừu tượng:** danh sách loại nút, thuộc tính, quan hệ, kiểu và ràng buộc cấu trúc.
-3. **Đặc tả ánh xạ:** cách từng cấu trúc cụ thể được chuyển thành AST hoặc mô hình tương ứng.
-4. **Quy tắc ngữ nghĩa:** phân giải tên, kiểm tra kiểu, ràng buộc miền và hành vi thực thi.
-5. **Thông tin nguồn và chẩn đoán:** cách lưu vị trí, comment hoặc metadata cần thiết cho công cụ.
-6. **Bộ ví dụ và kiểm thử:** chương trình hợp lệ, chương trình sai cú pháp, AST mong đợi và kết quả kiểm tra ngữ nghĩa.
-7. **Quy tắc phiên bản:** cách xử lý thay đổi cú pháp, mô hình, parser và chương trình DSL hiện có.
+1. **Concrete syntax specification:** program examples, token list, lexical rules, grammar, and formatting rules.
+2. **Abstract syntax model:** list of node types, attributes, relationships, types, and structural constraints.
+3. **Mapping specification:** how each concrete construct translates into an AST node or corresponding model element.
+4. **Semantic rules:** name resolution, type checking, domain constraints, and execution behavior.
+5. **Source information and diagnostics:** how locations, comments, or metadata needed by tools are retained.
+6. **Example suite and tests:** valid programs, syntactically invalid programs, expected ASTs, and semantic check outcomes.
+7. **Versioning rules:** how changes to syntax, models, parsers, and existing DSL programs are handled.
 
-Khi hai lớp cú pháp được tách rõ và liên kết bằng quy tắc ánh xạ có thể kiểm chứng, nhóm có thể cải tiến trải nghiệm viết DSL mà vẫn giữ mô hình ý nghĩa ổn định. Cú pháp cụ thể giúp người dùng diễn đạt công việc; cú pháp trừu tượng cung cấp cấu trúc thống nhất cho phân tích, kiểm tra, chuyển đổi và thực thi. Đây là nền tảng quan trọng để xây dựng DSL dễ dùng, có ngữ nghĩa rõ ràng và có khả năng phát triển lâu dài.
+When the two syntax layers are cleanly separated and connected by verifiable mapping rules, a team can improve the DSL authoring experience while keeping the semantic model stable. Concrete syntax helps users express their work; abstract syntax provides a unified structure for analysis, validation, transformation, and execution. This is an essential foundation for building DSLs that are usable, semantically clear, and maintainable over the long term.

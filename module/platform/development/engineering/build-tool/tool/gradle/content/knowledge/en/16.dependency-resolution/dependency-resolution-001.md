@@ -1,8 +1,8 @@
-# Quá trình phân giải dependency trong Gradle: từ khai báo đến component, variant và artifact
+# The Dependency Resolution Process in Gradle: From Declaration to Component, Variant, and Artifact
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi viết một dòng như:
+When you write a line like:
 
 ~~~groovy
 dependencies {
@@ -10,28 +10,28 @@ dependencies {
 }
 ~~~
 
-bạn **chưa** chỉ định một file JAR cụ thể. Bạn đang khai báo một **yêu cầu phụ thuộc** (dependency request) trên một configuration. Từ yêu cầu ấy, Gradle cần xác định phiên bản component, các phụ thuộc bắc cầu, cách sử dụng phù hợp (variant) và cuối cùng là những file đầu vào thực tế (artifacts) cho compiler hoặc runtime.
+you have **not yet** specified a specific JAR file. You are declaring a **dependency request** on a configuration. From that request, Gradle needs to determine the component version, transitive dependencies, the appropriate usage (variant), and finally the actual input files (artifacts) for the compiler or runtime.
 
-Để hiểu đúng, hãy phân biệt các khái niệm:
+To understand this properly, distinguish the following concepts:
 
-- **Dependency declaration / dependency request:** yêu cầu cần một module/project và những điều kiện đi kèm (version, constraint, attributes, capability, exclusions...).
-- **Module:** đơn vị được định danh bằng `group:name` trong kho Maven/Ivy; một module có nhiều version.
-- **Component:** một phiên bản cụ thể của module, chẳng hạn `org.apache.commons:commons-lang3:3.17.0`; component còn có thể là project component trong multi-project/composite build.
-- **Variant:** một cách mà component có thể được tiêu thụ, ví dụ Java API để compile, Java runtime để chạy, platform, debug/release, source/javadoc hoặc target hệ điều hành. Variant có **attributes**, có thể có **capabilities**, dependencies và artifacts riêng.
-- **Artifact:** một file cụ thể như JAR, AAR, ZIP, thư mục class, metadata output, hoặc một artifact đã được transform.
-- **Configuration:** mô hình Gradle xác định chỗ khai dependency, nơi consumer yêu cầu tập files, hoặc nơi producer xuất bản variants.
-- **Resolution result:** kết quả Gradle chọn được component/variant và sau đó các artifact cần thiết, không đồng nghĩa với chuỗi ký tự khai trong `dependencies`.
+- **Dependency declaration / dependency request:** a request requiring a module/project and its accompanying conditions (version, constraint, attributes, capability, exclusions...).
+- **Module:** a unit identified by `group:name` in a Maven/Ivy repository; a module can have many versions.
+- **Component:** a specific version of a module, such as `org.apache.commons:commons-lang3:3.17.0`; a component can also be a project component in a multi-project/composite build.
+- **Variant:** a way in which a component can be consumed, for example Java API for compilation, Java runtime for execution, platform, debug/release, source/javadoc, or OS target. A variant has **attributes**, and may have its own **capabilities**, dependencies, and artifacts.
+- **Artifact:** a concrete file such as a JAR, AAR, ZIP, classes directory, metadata output, or a transformed artifact.
+- **Configuration:** the Gradle model that defines where dependencies are declared, where a consumer requests a set of files, or where a producer publishes variants.
+- **Resolution result:** the outcome in which Gradle selects components/variants and subsequently the required artifacts; it is not synonymous with the literal strings declared in `dependencies`.
 
-**Mục tiêu kiểm chứng:** Giải thích được vì sao cùng `project(':engine')` nhưng `compileClasspath` có thể chọn `apiElements` còn `runtimeClasspath` chọn `runtimeElements`, và vì sao hai configuration có thể cho **tập file cũng như tập dependency bắc cầu khác nhau**.
+**Verification goal:** Be able to explain why for the same `project(':engine')`, `compileClasspath` can select `apiElements` while `runtimeClasspath` selects `runtimeElements`, and why two configurations can yield **different sets of files as well as different sets of transitive dependencies**.
 
-Bài dùng Gradle **Groovy DSL** (`settings.gradle`, `build.gradle`), ví dụ Java 17+ và Gradle Wrapper. Trên Linux/macOS chạy `./gradlew`; Windows PowerShell dùng `.\gradlew.bat`. Các phiên bản thư viện trong ví dụ chỉ được dùng để minh họa, không hàm ý phiên bản mới nhất.
+This lesson uses Gradle **Groovy DSL** (`settings.gradle`, `build.gradle`), Java 17+ examples, and the Gradle Wrapper. On Linux/macOS run `./gradlew`; on Windows PowerShell use `.\gradlew.bat`. Library versions in the examples are for illustration only and do not imply the latest version.
 
-## 2. Bức tranh tổng thể: có hai giai đoạn resolution chính
+## 2. The Big Picture: Two Main Resolution Phases
 
-Theo mô hình chính thức của Gradle, dependency resolution gồm hai nhóm công việc lớn:
+According to Gradle's official model, dependency resolution consists of two major groups of work:
 
-1. **Graph resolution:** dựng đồ thị từ yêu cầu dependency, đọc metadata, giải quyết phiên bản/component, chọn những variants tương thích theo attributes và duyệt các dependency của variants đó.
-2. **Artifact resolution:** từ các component/variants đã chọn, chọn đúng artifact set và lấy các file thực sự cần cho tác vụ đang tiêu thụ chúng; đôi khi Gradle sử dụng **artifact transforms** để tạo dạng artifact được yêu cầu.
+1. **Graph resolution:** builds the graph from dependency requests, reads metadata, resolves versions/components, selects compatible variants by attributes, and traverses the dependencies of those variants.
+2. **Artifact resolution:** from the selected components/variants, selects the right artifact set and retrieves the files actually needed by the consuming task; sometimes Gradle uses **artifact transforms** to produce the requested artifact format.
 
 ~~~text
 build.gradle / settings.gradle / plugin
@@ -48,16 +48,16 @@ GRAPH RESOLUTION
   + repository + module metadata
   + component/version selection, constraints, conflicts
   + variant selection: attributes, capabilities
-  + transitive dependencies của từng variant
+  + transitive dependencies of each variant
           |
           v
 Resolved component + selected variants graph
           |
           v
 ARTIFACT RESOLUTION
-  + chọn artifact set phù hợp với requested attributes
-  + thực hiện transform chain nếu cần và được đăng ký
-  + download/đọc cached artifacts hoặc lấy outputs project
+  + select artifact set matching requested attributes
+  + run transform chain if needed and registered
+  + download/read cached artifacts or retrieve project outputs
           |
           v
 FileCollection / ArtifactCollection
@@ -67,26 +67,26 @@ FileCollection / ArtifactCollection
           +--> Jar, Copy, analysis tool, custom task...
 ~~~
 
-Điểm đáng lưu ý:
-- **Chọn component không phải chọn file.** Gradle có thể biết component/version và graph mà chưa tải tất cả JAR.
-- **Chọn variant là một phần của graph resolution.** Artifact resolution có thể lựa chọn **artifact set / secondary variants** thích hợp trên node đã được chọn.
-- **Cùng một module/version** có thể cung cấp artifact và dependency set khác cho các nhu cầu khác nhau.
-- **Resolution có thể lazy.** Khai báo dependency không nhất thiết lập tức gọi mạng; việc resolve xảy ra khi một resolvable configuration được tiêu thụ (ví dụ compiler cần classpath).
-- **Mỗi resolvable configuration là một ngữ cảnh riêng.** `compileClasspath` và `runtimeClasspath` có thể giải ra graph khác, không nên hiểu dependency graph duy nhất dùng cho mọi task.
+Key points to note:
+- **Selecting a component is not selecting a file.** Gradle can know the component/version and graph without having downloaded all JARs yet.
+- **Variant selection is part of graph resolution.** Artifact resolution can select the appropriate **artifact set / secondary variants** on an already selected node.
+- **The same module/version** can provide different artifact and dependency sets for different needs.
+- **Resolution can be lazy.** Declaring a dependency does not necessarily trigger network calls immediately; resolution occurs when a resolvable configuration is consumed (for example, when the compiler needs the classpath).
+- **Each resolvable configuration is its own context.** `compileClasspath` and `runtimeClasspath` can resolve to different graphs; you should not assume a single dependency graph is used for every task.
 
-## 3. Configuration: khai báo, yêu cầu và công bố variant
+## 3. Configuration: Declaring, Requesting, and Publishing Variants
 
-Trước khi thảo luận về component, cần biết **configuration có ba vai trò**:
+Before discussing components, you need to know that **configurations have three roles**:
 
-| Vai trò | Ý nghĩa | Ví dụ Java |
+| Role | Meaning | Java Example |
 | --- | --- | --- |
-| **Declarable (dependency scope)** | Nơi bạn **khai báo** dependency/constraint | `api`, `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation` |
-| **Resolvable (consumer)** | Nơi Gradle **resolve** các yêu cầu thành graph và files; mang requested attributes | `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath` |
-| **Consumable (producer)** | Nơi project **cung cấp** variant cho project/consumer khác | `apiElements`, `runtimeElements` |
+| **Declarable (dependency scope)** | Where you **declare** dependencies/constraints | `api`, `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation` |
+| **Resolvable (consumer)** | Where Gradle **resolves** requests into a graph and files; carries requested attributes | `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath` |
+| **Consumable (producer)** | Where a project **provides** variants to another project/consumer | `apiElements`, `runtimeElements` |
 
-Với Gradle hiện đại, mỗi configuration nên có **một vai trò chủ đạo**. Những flags liên quan là `canBeDeclared`, `canBeResolved` và `canBeConsumed`. Gradle đã cung cấp các configuration phù hợp qua Java/Java Library plugin; không tự đặt flags lên standard configurations nếu chưa hiểu mô hình.
+In modern Gradle, each configuration should have **one primary role**. The related flags are `canBeDeclared`, `canBeResolved`, and `canBeConsumed`. Gradle already provides appropriate configurations via the Java/Java Library plugins; do not manually set flags on standard configurations if you do not yet understand the model.
 
-### 3.1. `implementation` không phải `compileClasspath`
+### 3.1. `implementation` Is Not `compileClasspath`
 
 ~~~groovy
 plugins {
@@ -100,17 +100,17 @@ dependencies {
 }
 ~~~
 
-Đoạn này là **snippet** cần `repositories { mavenCentral() }` để resolve external dependencies và một build có Java plugin phù hợp.
+This is a **snippet** that requires `repositories { mavenCentral() }` to resolve external dependencies and a build with the appropriate Java plugin.
 
-- `api` và `implementation` là những **địa điểm khai báo** dependencies.
-- `compileClasspath` có thể yêu cầu `api` và `implementation` của chính project để **compile** mã project.
-- `runtimeClasspath` cần dependencies dùng khi chạy, kể cả `runtimeOnly`.
-- Khi **project khác tiêu thụ** library này, `apiElements` công bố dependency API cần cho consumer compile, còn `runtimeElements` công bố các dependency cần cho consumer runtime.
-- Dependency ở `implementation` của library **không lan** vào compile classpath của consumer như API, nhưng được dùng khi consumer chạy và vì vậy xuất hiện trong runtime graph khi thích hợp.
+- `api` and `implementation` are **declaration sites** for dependencies.
+- `compileClasspath` can request both `api` and `implementation` of the project itself to **compile** the project's code.
+- `runtimeClasspath` needs dependencies used at runtime, including `runtimeOnly`.
+- When **another project consumes** this library, `apiElements` exposes the API dependencies needed for consumer compilation, while `runtimeElements` exposes the dependencies needed for consumer runtime.
+- A dependency in a library's `implementation` **does not leak** onto a consumer's compile classpath as API, but it is used when the consumer runs and therefore appears in the runtime graph when appropriate.
 
-**Không được chạy `configurations.implementation.resolve()` chỉ vì bạn khai dependency tại đó.** `implementation` mang vai trò khai báo; hãy inspect `compileClasspath` hoặc `runtimeClasspath`.
+**Do not run `configurations.implementation.resolve()` just because you declared dependencies there.** `implementation` has the declarable role; inspect `compileClasspath` or `runtimeClasspath` instead.
 
-### 3.2. Mô hình quan hệ quan trọng
+### 3.2. Important Relationship Model
 
 ~~~text
 Producer (:engine, java-library)
@@ -118,24 +118,24 @@ Producer (:engine, java-library)
     implementation ---------+ |
     runtimeOnly -----------+| |
                            || |
-    apiElements <----------+? |  chỉ lan api dependencies sang consumer compile
-    runtimeElements <--------+--+  lan runtime-required deps sang consumer runtime
+    apiElements <----------+? |  only propagates api dependencies to consumer compile
+    runtimeElements <--------+--+  propagates runtime-required deps to consumer runtime
 
 Consumer (:app)
     implementation project(':engine')
           |
-          +--> compileClasspath: yêu cầu java-api
-          |        -> chọn :engine apiElements
+          +--> compileClasspath: requests java-api
+          |        -> selects :engine apiElements
           |
-          +--> runtimeClasspath: yêu cầu java-runtime
-                   -> chọn :engine runtimeElements
+          +--> runtimeClasspath: requests java-runtime
+                   -> selects :engine runtimeElements
 ~~~
 
-Sơ đồ biểu thị **quy tắc chung**, không phải log nội bộ chính xác của Gradle; variants còn có attributes/artifact sets và dependencies khác do plugin quyết định. Để hiểu được hoạt động thực tế, phải quan sát **requested attributes** từ consumer và **offered attributes** từ producer.
+The diagram shows the **general rule**, not Gradle's exact internal logs; variants also have other attributes/artifact sets and dependencies determined by plugins. To understand actual behavior, observe the **requested attributes** from the consumer and the **offered attributes** from the producer.
 
-## 4. Từ dependency declaration đến yêu cầu module/project
+## 4. From Dependency Declaration to Module/Project Request
 
-Trong Groovy DSL, nhiều kiểu dependency đều là **yêu cầu**:
+In Groovy DSL, many types of dependencies are all **requests**:
 
 ~~~groovy
 dependencies {
@@ -145,51 +145,51 @@ dependencies {
 }
 ~~~
 
-- **External module dependency:** `group:name:version` được tra qua các repository và metadata. Một module có thể không có đủ metadata hoặc artifact, làm resolution thất bại.
-- **Project dependency:** `project(':engine')` yêu cầu sản phẩm do một project khác trong build cung cấp; Gradle cần chọn **variant** từ những consumable configurations của project đó.
-- **Platform/BOM dependency:** quy định constraints hoặc alignment thay vì nhất thiết cung cấp JAR; thường viết `implementation platform('g:bom:v')`.
-- **File dependency:** tham chiếu trực tiếp file, ví dụ `implementation files('libs/local.jar')`; cách này có ít metadata hơn và không tự biết transitive dependencies như module metadata. Tránh coi nó hoàn toàn tương đương một external module.
-- **Constraint:** tác động đến lựa chọn version của module xuất hiện trong graph nhưng không phải luôn tự kéo module vào graph như một dependency thông thường.
+- **External module dependency:** `group:name:version` is looked up across repositories and metadata. A module may lack sufficient metadata or artifacts, causing resolution to fail.
+- **Project dependency:** `project(':engine')` requests an output provided by another project in the build; Gradle must select a **variant** from that project's consumable configurations.
+- **Platform/BOM dependency:** specifies constraints or alignment rather than necessarily providing a JAR; usually written as `implementation platform('g:bom:v')`.
+- **File dependency:** references files directly, such as `implementation files('libs/local.jar')`; this has less metadata and does not automatically know transitive dependencies like module metadata. Avoid treating it as fully equivalent to an external module.
+- **Constraint:** affects version selection of a module appearing in the graph, but does not always pull the module into the graph on its own like a regular dependency.
 
-### 4.1. Module khác component
+### 4.1. Module vs. Component
 
-| Tên | Ví dụ | Điều nó cho biết |
+| Name | Example | What It Tells You |
 | --- | --- | --- |
-| Module | `org.slf4j:slf4j-api` | Thư viện theo group/name, chưa xác định version |
-| Dependency selector | `org.slf4j:slf4j-api:2.0.13` | Version được yêu cầu ở một cạnh graph |
-| Selected component | `org.slf4j:slf4j-api:2.0.17` | Version cuối cùng được Gradle chọn sau khi xét các yêu cầu và rules (ví dụ minh họa) |
-| Selected variant | `runtimeElements` hoặc variant suy ra từ metadata | Phần của component đáp ứng nhu cầu consumer |
-| Resolved artifact | `slf4j-api-2.0.17.jar` | Một file thực tế được sử dụng sau artifact resolution |
+| Module | `org.slf4j:slf4j-api` | Library by group/name, version not yet determined |
+| Dependency selector | `org.slf4j:slf4j-api:2.0.13` | Version requested on a graph edge |
+| Selected component | `org.slf4j:slf4j-api:2.0.17` | Final version selected by Gradle after evaluating requests and rules (illustrative example) |
+| Selected variant | `runtimeElements` or variant inferred from metadata | Part of the component that satisfies consumer needs |
+| Resolved artifact | `slf4j-api-2.0.17.jar` | An actual file used after artifact resolution |
 
-Không lấy số version minh họa ở bảng làm kết quả mặc định cho bất kỳ build nào. Gradle chỉ có thể chọn version đã có/được phép theo repository metadata, version constraints, resolution strategy và trạng thái graph. Lệnh báo cáo sẽ cho **selected version thực tế**.
+Do not take the illustrative version numbers in the table as the default outcome for any build. Gradle can only select a version that exists/is permitted according to repository metadata, version constraints, resolution strategy, and graph state. Reporting commands will show the **actual selected version**.
 
-### 4.2. Một dependency có thể tạo nhiều cạnh graph
+### 4.2. One Dependency Can Create Multiple Graph Edges
 
-Giả sử:
+Suppose:
 ~~~text
 :app
   ├── org.example:feature-a:1.0 -> org.example:shared:1.2
   └── org.example:feature-b:1.0 -> org.example:shared:1.4
 ~~~
 
-Cùng module `org.example:shared` được yêu cầu hai version. Gradle giải **version conflict** theo các quy tắc version selection; với các yêu cầu version thông thường không có ràng buộc đặc biệt, thường chọn version cao hơn tương thích. Nhưng rich versions, `strictly`, constraints, platforms, rejection/force/rules và module availability có thể thay đổi hoặc khiến resolution **thất bại**.
+The same module `org.example:shared` is requested at two versions. Gradle resolves the **version conflict** according to version selection rules; for ordinary version requests with no special constraints, it usually picks the higher compatible version. However, rich versions, `strictly`, constraints, platforms, rejection/force/rules, and module availability can alter the result or cause resolution to **fail**.
 
-Khi Gradle chọn một version, graph có thể hiển thị các cạnh được chuyển hướng `1.2 -> 1.4`. **Không hiểu từng cạnh là một JAR riêng**. Một graph thường thống nhất selected component cho module trong một ngữ cảnh resolution, nhưng có những cơ chế variants/capabilities riêng cần quan sát đầy đủ.
+When Gradle selects a version, the graph may show edges redirected as `1.2 -> 1.4`. **Do not assume each edge represents a separate JAR.** A graph usually unifies the selected component per module within a resolution context, though there are separate variant/capability mechanisms that need to be observed thoroughly.
 
-## 5. Metadata: nguồn thông tin để dựng component và variants
+## 5. Metadata: The Source of Information for Building Components and Variants
 
-Gradle cần metadata để biết component có những dependencies, variants, attributes và artifacts nào.
+Gradle needs metadata to know what dependencies, variants, attributes, and artifacts a component has.
 
-| Metadata | Nơi thường gặp | Khả năng mô tả |
+| Metadata | Where Commonly Found | Descriptive Capability |
 | --- | --- | --- |
-| **Gradle Module Metadata** (`.module`) | Module/project được publish có metadata Gradle | Variants, attributes, capabilities, dependencies/constraints, artifacts theo từng variant |
-| **Maven POM** (`.pom`) | Maven repositories | Dependencies với Maven scopes, optional/exclusions, parent/BOM; **không biểu diễn đầy đủ variants Gradle** |
-| **Ivy descriptor** (`ivy.xml`) | Ivy repositories | Configurations, artifacts/dependencies theo Ivy model |
-| **Artifact-only metadata** | Repo hoặc nguồn files thiếu descriptor | Ít thông tin hơn, khó suy ra đầy đủ transitive graph và variants |
+| **Gradle Module Metadata** (`.module`) | Published modules/projects with Gradle metadata | Variants, attributes, capabilities, dependencies/constraints, per-variant artifacts |
+| **Maven POM** (`.pom`) | Maven repositories | Dependencies with Maven scopes, optional/exclusions, parent/BOM; **does not fully represent Gradle variants** |
+| **Ivy descriptor** (`ivy.xml`) | Ivy repositories | Configurations, artifacts/dependencies per the Ivy model |
+| **Artifact-only metadata** | Repos or file sources lacking descriptors | Less information, harder to infer full transitive graph and variants |
 
-Khi có metadata chi tiết, Gradle dùng nó để xác định **những variant thực sự có sẵn**. Với một POM truyền thống, Gradle có thể **suy ra synthetic compile/runtime variants** từ Maven scopes; không có nghĩa POM đã publish `apiElements`/`runtimeElements` đầy đủ như GMM.
+When detailed metadata is available, Gradle uses it to determine **which variants are actually available**. For a traditional POM, Gradle can **infer synthetic compile/runtime variants** from Maven scopes; this does not mean the POM published full `apiElements`/`runtimeElements` like GMM.
 
-### 5.1. Cấu trúc component có ý nghĩa gì?
+### 5.1. What Does Component Structure Mean?
 
 ~~~text
 Component: group:name:version
@@ -197,67 +197,67 @@ Component: group:name:version
     +-- Variant A: apiElements
     |      attributes: usage=java-api, category=library, ...
     |      dependencies: api dependencies
-    |      artifacts: có thể là JAR/classes hoặc artifact set tương ứng
+    |      artifacts: may be JAR/classes or corresponding artifact set
     |
     +-- Variant B: runtimeElements
            attributes: usage=java-runtime, category=library, ...
-           dependencies: api + implementation + runtimeOnly cần thiết
-           artifacts: JAR hoặc các artifact sets khác
+           dependencies: required api + implementation + runtimeOnly
+           artifacts: JAR or other artifact sets
 ~~~
 
-Một variant có thể **có không, một hoặc nhiều artifact** và **có không hoặc nhiều dependency**. Ví dụ platform variant thường cung cấp constraints mà không phải JAR binary thông thường. Vì vậy đừng giả định “1 component = 1 variant = 1 JAR”.
+A variant can **have zero, one, or many artifacts** and **have zero or many dependencies**. For example, a platform variant usually provides constraints rather than an ordinary binary JAR. So never assume “1 component = 1 variant = 1 JAR”.
 
-### 5.2. Repository selection và “đến từ đâu”
+### 5.2. Repository Selection and “Where It Came From”
 
-Với module/version cố định, Gradle xét những repository đủ điều kiện theo **thứ tự khai báo và content filters**, tra metadata và chọn nguồn module. Khi tìm được metadata của module tại một repository, Gradle duy trì tính nhất quán nguồn cho artifacts của module đó; nó không tùy tiện lấy JAR của cùng component từ kho khác chỉ vì kho sau có file.
+For a fixed module/version, Gradle inspects eligible repositories in **declaration order and content filters**, looks up metadata, and chooses the module source. Once a module's metadata is found in a repository, Gradle maintains source consistency for that module's artifacts; it does not arbitrarily fetch the JAR for the same component from a different repository just because the later repository has the file.
 
-Với **dynamic version** như `1.+` hoặc `latest.release`, Gradle có thể phải tổng hợp metadata version từ nhiều repository để tìm version thỏa điều kiện. Đây là cơ chế khác với việc bạn đã yêu cầu một version cụ thể.
+For a **dynamic version** such as `1.+` or `latest.release`, Gradle may need to aggregate version metadata from multiple repositories to find a version that satisfies the condition. This mechanism differs from when you request a specific version.
 
-**Hai loại cache dễ nhầm:**
-- **Dependency cache**: metadata, các artifact đã tải và thông tin repository/versions giúp resolution nhanh, hỗ trợ `--offline`.
-- **Build cache**: output của **task execution** cacheable, chẳng hạn kết quả compile. Dependency cache không phải nơi lưu trực tiếp mọi output custom task.
+**Two easily confused caches:**
+- **Dependency cache**: metadata, downloaded artifacts, and repository/version information that speed up resolution and support `--offline`.
+- **Build cache**: outputs of cacheable **task executions**, such as compilation results. The dependency cache is not the place where all custom task outputs are stored directly.
 
-Repo không chứa module/version, metadata thiếu, credentials sai hoặc repository content filters loại group đều có thể khiến resolution thất bại **trước khi** compiler chạy.
+A repository missing the module/version, missing metadata, incorrect credentials, or repository content filters excluding the group can all cause resolution to fail **before** the compiler runs.
 
-## 6. Graph resolution chi tiết: Gradle làm gì trước khi có file?
+## 6. Graph Resolution in Detail: What Does Gradle Do Before Obtaining Files?
 
-Một cách hình dung hợp lý theo logic Gradle:
+A reasonable mental model according to Gradle logic:
 
-1. Một task cần `:app:compileClasspath` hoặc `:app:runtimeClasspath`.
-2. Gradle lấy **root dependencies** và requested **attributes** của resolvable configuration đó.
-3. Với external module, Gradle xác định version/component candidate qua repository metadata; với project dependency, nó tìm project component trong build.
-4. Gradle xét **version conflicts**, constraints, rejects, capabilities/conflicts và những rules liên quan.
-5. Với selected component, nó xem các variants do metadata/producer công bố và chọn variant **tương thích** với consumer.
-6. Nó thêm dependencies của selected variant vào graph, rồi tiếp tục xử lý chúng (có thể bao gồm module đã xuất hiện từ một nhánh khác).
-7. Sau khi những cạnh và lựa chọn tương ứng được giải quyết, nó có **resolved graph**; artifact download/selection là bước tiếp theo khi cần files.
+1. A task needs `:app:compileClasspath` or `:app:runtimeClasspath`.
+2. Gradle collects the **root dependencies** and requested **attributes** of that resolvable configuration.
+3. For an external module, Gradle determines version/component candidates via repository metadata; for a project dependency, it locates the project component in the build.
+4. Gradle evaluates **version conflicts**, constraints, rejects, capabilities/conflicts, and relevant rules.
+5. For the selected component, it inspects the variants published by metadata/producer and selects a variant **compatible** with the consumer.
+6. It adds the selected variant's dependencies to the graph and continues processing them (which may include modules already seen from another branch).
+7. Once those edges and corresponding selections are resolved, it has a **resolved graph**; artifact download/selection is the next step when files are needed.
 
-Vì mỗi variant có dependency set riêng, việc chọn variant **thay đổi chính các cạnh bắc cầu**. Đây là lý do `:app:compileClasspath` của một Java library consumer không nhất thiết thấy tất cả dependencies mà `:app:runtimeClasspath` thấy.
+Because each variant has its own dependency set, variant selection **changes the transitive edges themselves**. This is why `:app:compileClasspath` of a Java library consumer does not necessarily see all the dependencies that `:app:runtimeClasspath` sees.
 
-### 6.1. Conflict ở version khác conflict ở capability
+### 6.1. Version Conflict vs. Capability Conflict
 
-- **Version conflict**: hai cạnh yêu cầu các version khác nhau của **cùng module** (`g:n`); Gradle cần một lựa chọn version phù hợp theo constraints/rules.
-- **Capability conflict**: nhiều components/variants cung cấp **cùng một khả năng**. Có thể là hai implementation khác nhau của cùng API; Gradle cần quyết định một provider hợp lệ hoặc báo lỗi nếu không đủ thông tin lựa chọn.
+- **Version conflict**: two edges request different versions of the **same module** (`g:n`); Gradle needs a suitable version selection per constraints/rules.
+- **Capability conflict**: multiple components/variants provide the **same capability**. This could be two different implementations of the same API; Gradle needs to decide on one valid provider or report an error if there is not enough information to choose.
 
-Không đồng nhất capability với group/name. Một capability có danh tính riêng do producer hoặc metadata/rules khai báo. Việc hai JAR cùng chứa một package Java **không có nghĩa Gradle tự nhận ra capability conflict** nếu chúng không công bố capability tương ứng.
+Do not equate capability with group/name. A capability has its own identity declared by the producer or via metadata/rules. The fact that two JARs happen to contain the same Java package **does not mean Gradle automatically detects a capability conflict** if they do not declare the corresponding capability.
 
-### 6.2. Các cơ chế can thiệp version selection
+### 6.2. Mechanisms That Influence Version Selection
 
-| Cơ chế | Vai trò trong graph |
+| Mechanism | Role in the Graph |
 | --- | --- |
-| `constraints` | Đưa yêu cầu version/điều kiện vào graph cho module khi module được tham gia |
-| `platform(...)` / BOM | Dùng tập constraints/alignment mà platform công bố |
-| `strictly(...)` | Đặt version requirement chặt hơn, có thể làm conflict dẫn đến lỗi |
-| `prefer(...)` / `require(...)` | Thể hiện version intent theo rich version DSL |
-| `reject(...)` | Loại những version không được phép |
-| Dependency locking | Ghi nhận và áp version đã giải, giúp build lặp lại được |
-| Dependency substitution | Thay selector bằng project/module khác theo rules (nếu dùng) |
-| Component metadata rules | Bổ sung/sửa metadata của component, variants, capabilities theo policy |
+| `constraints` | Introduces version requirements/conditions into the graph for a module when that module participates |
+| `platform(...)` / BOM | Applies the set of constraints/alignment published by the platform |
+| `strictly(...)` | Sets a stricter version requirement, which can cause a conflict leading to an error |
+| `prefer(...)` / `require(...)` | Expresses version intent using the rich version DSL |
+| `reject(...)` | Excludes disallowed versions |
+| Dependency locking | Records and enforces resolved versions, enabling reproducible builds |
+| Dependency substitution | Replaces a selector with another project/module according to rules (if used) |
+| Component metadata rules | Adds/modifies component metadata, variants, and capabilities per policy |
 
-**Không dùng `force` như thuốc chữa mọi conflict.** Một conflict có thể phản ánh API không tương thích hoặc metadata thiếu; forced version không làm Java binary compatibility tự đúng.
+**Do not use `force` as a cure-all for every conflict.** A conflict may reflect incompatible APIs or missing metadata; a forced version does not automatically make Java binary compatibility right.
 
-## 7. Variant-aware resolution: không chọn theo tên task mà theo attributes
+## 7. Variant-Aware Resolution: Selecting by Attributes, Not Task Names
 
-Hãy tưởng tượng producer `:engine` có hai variants:
+Imagine producer `:engine` has two variants:
 
 ~~~text
 apiElements:
@@ -273,59 +273,59 @@ runtimeElements:
   artifacts: runtime-facing output
 ~~~
 
-Bộ attributes thật có thể bổ sung `org.gradle.libraryelements`, `org.gradle.dependency.bundling`, target environment hoặc attributes do plugin định nghĩa. Ví dụ trên chỉ là minh họa ý nghĩa những thuộc tính chính.
+The real attribute set may also include `org.gradle.libraryelements`, `org.gradle.dependency.bundling`, target environment, or plugin-defined attributes. The example above only illustrates the meaning of the main attributes.
 
-Consumer `compileClasspath` thường yêu cầu `Usage = java-api`; `runtimeClasspath` thường yêu cầu `Usage = java-runtime`. Gradle xét các **variants ứng viên có attributes tương thích**, sau đó dùng quy tắc **disambiguation** nếu có nhiều ứng viên tương thích.
+Consumer `compileClasspath` typically requests `Usage = java-api`; `runtimeClasspath` typically requests `Usage = java-runtime`. Gradle evaluates **candidate variants with compatible attributes**, then applies **disambiguation** rules if multiple compatible candidates exist.
 
-### 7.1. Bảng attributes cốt lõi trong JVM
+### 7.1. Core JVM Attributes Table
 
-| Attribute | Ví dụ giá trị | Thể hiện điều gì |
+| Attribute | Example Values | What It Represents |
 | --- | --- | --- |
-| `org.gradle.usage` | `java-api`, `java-runtime` | Cần API compile hay runtime |
-| `org.gradle.category` | `library`, `platform`, `documentation` | Loại component/variant |
-| `org.gradle.jvm.version` | `8`, `11`, `17` | Mức JVM target/compatibility tương ứng |
-| `org.gradle.libraryelements` | `jar`, `classes`, `resources` | Hình thức library/secondary artifact |
-| `org.gradle.dependency.bundling` | `external`, `embedded`, `shadowed` | Dependencies là external hay được gộp vào artifact |
-| Attributes của plugin khác | Android build type/flavor, native OS/architecture | Context build chuyên biệt |
+| `org.gradle.usage` | `java-api`, `java-runtime` | Whether compile API or runtime is needed |
+| `org.gradle.category` | `library`, `platform`, `documentation` | Component/variant category |
+| `org.gradle.jvm.version` | `8`, `11`, `17` | Corresponding JVM target/compatibility level |
+| `org.gradle.libraryelements` | `jar`, `classes`, `resources` | Form of the library/secondary artifact |
+| `org.gradle.dependency.bundling` | `external`, `embedded`, `shadowed` | Whether dependencies are external or bundled into the artifact |
+| Other plugin attributes | Android build type/flavor, native OS/architecture | Specialized build context |
 
-### 7.2. Compatible không nhất thiết giống hệt
+### 7.2. Compatible Does Not Necessarily Mean Identical
 
-Một producer tạo bytecode target Java 8 thường có thể được consumer Java 17 sử dụng theo các quy tắc compatibility JVM phù hợp. Ngược lại, consumer yêu cầu Java 11 không thể mặc nhiên dùng library chỉ có variant target Java 17.
+A producer generating Java 8 target bytecode can generally be consumed by a Java 17 consumer under the appropriate JVM compatibility rules. Conversely, a consumer requesting Java 11 cannot automatically use a library that only has a Java 17 target variant.
 
-Quá trình có thể gồm:
-1. **Compatibility rules** lọc variants không thể tiêu thụ.
-2. **Disambiguation rules** chọn ứng viên phù hợp nhất khi còn nhiều variants.
-3. Nếu không có ứng viên phù hợp, báo **No matching variant**.
-4. Nếu không phân biệt được các ứng viên tương thích, có thể báo **ambiguous variants**.
+The process can include:
+1. **Compatibility rules** filter out variants that cannot be consumed.
+2. **Disambiguation rules** pick the best candidate when multiple variants remain.
+3. If no suitable candidate exists, Gradle reports **No matching variant**.
+4. If compatible candidates cannot be distinguished, it may report **ambiguous variants**.
 
-Không “sửa” lỗi bằng cách đổi tên `implementation` sang `api` một cách mù quáng; phải so sánh attributes mà consumer yêu cầu với attributes producer công bố. Lệnh `outgoingVariants` và `dependencyInsight --all-variants` giúp quan sát.
+Do not “fix” errors by blindly changing `implementation` to `api`; compare the attributes requested by the consumer with the attributes published by the producer. Commands like `outgoingVariants` and `dependencyInsight --all-variants` help you observe them.
 
-### 7.3. Phân biệt feature variant với source set hoặc classifier
+### 7.3. Distinguishing Feature Variants from Source Sets or Classifiers
 
-Feature variants/variants có thể có **capability riêng**, dependencies riêng, artifact riêng. Việc xuất bản một classifier như `sources` hoặc `javadoc` không tự tạo đầy đủ một variant-aware model tương đương. Gradle Module Metadata cho phép producer công bố nhiều thông tin hơn Maven POM thuần.
+Feature variants/variants can have their **own capabilities**, their own dependencies, and their own artifacts. Publishing a classifier such as `sources` or `javadoc` does not automatically create an equivalent full variant-aware model. Gradle Module Metadata allows a producer to publish far more information than a plain Maven POM.
 
-Với Android và Kotlin Multiplatform, cùng nguyên lý attributes/capabilities áp dụng nhưng tập variants thường lớn hơn (build type, flavor, target, native architecture). Đừng lấy ví dụ `apiElements`/`runtimeElements` trong Java rồi kết luận mọi plugin đều có đúng hai variants như thế.
+In Android and Kotlin Multiplatform, the same principles of attributes/capabilities apply, though the variant set is usually larger (build type, flavor, target, native architecture). Do not take the Java `apiElements`/`runtimeElements` example and conclude that every plugin has only those two variants.
 
-## 8. Artifact resolution: từ resolved variants đến files
+## 8. Artifact Resolution: From Resolved Variants to Files
 
-Sau khi graph đã chọn component và variant, consumer thực sự cần **files** cho task.
+After the graph has selected components and variants, the consumer actually needs **files** for a task.
 
-Ví dụ:
-- `JavaCompile` cần compile classpath dưới dạng class directories/JARs phù hợp.
-- `Test` hoặc `JavaExec` cần runtime classpath.
-- IDE/documentation tool có thể muốn sources/Javadoc artifacts.
-- Android tool cần AAR/classes/resources/native libs tùy attributes.
-- Một plugin có thể yêu cầu artifact transformed sang format khác.
+For example:
+- `JavaCompile` needs the compile classpath as appropriate class directories/JARs.
+- `Test` or `JavaExec` needs the runtime classpath.
+- IDEs/documentation tools may want sources/Javadoc artifacts.
+- Android tooling needs AAR/classes/resources/native libs depending on attributes.
+- A plugin may request an artifact transformed into another format.
 
-### 8.1. Variant selection khác artifact-set selection
+### 8.1. Variant Selection vs. Artifact-Set Selection
 
-Một selected variant có thể công bố **nhiều dạng artifact** (secondary variants/artifact sets). Chẳng hạn selected Java API variant của project producer có thể cấp **classes directory** thay cho JAR khi Gradle/plugin/consumer chọn cách tiêu thụ phù hợp; trong runtime có thể lấy JAR hoặc output khác tùy cơ chế và yêu cầu.
+A selected variant can expose **multiple artifact forms** (secondary variants/artifact sets). For instance, the selected Java API variant of a producer project can provide a **classes directory** instead of a JAR when Gradle/plugin/consumer selects that consumption mode; at runtime it may take a JAR or another output depending on the mechanism and request.
 
-Do vậy, câu “`compileClasspath` chọn `apiElements`” **không bảo đảm** tập files compile luôn chứa file `engine.jar` cụ thể. Bạn phải xem artifact selection thực tế.
+Therefore, saying “`compileClasspath` selects `apiElements`” **does not guarantee** that the compile file set always contains a specific `engine.jar` file. You must inspect actual artifact selection.
 
-### 8.2. Artifact transforms
+### 8.2. Artifact Transforms
 
-Nếu artifact set không đáp ứng attributes mà consumer muốn, Gradle có thể tìm một **chuỗi artifact transform đã đăng ký** để tạo dạng đích.
+If an artifact set does not satisfy the attributes the consumer wants, Gradle can look for a **registered artifact transform chain** to produce the target format.
 
 ~~~text
 Selected component / selected variant
@@ -333,45 +333,45 @@ Selected component / selected variant
         v
 Available artifact: foo.jar
         |
-        | transform đã được đăng ký, phù hợp attributes
+        | registered transform matching attributes
         v
 Derived artifact: transformed/foo-processed.jar
         |
         v
-Consumer task nhận derived artifact
+Consumer task receives derived artifact
 ~~~
 
-**Không được hiểu transform là bộ chọn lại version/component**. Transform thường hoạt động ở tầng **artifacts** sau khi graph resolution đã quyết định node. Nó không tự tạo ra một dependency bắc cầu mới hoặc sửa phiên bản module theo ý bạn.
+**Do not misunderstand a transform as a re-selector of versions/components.** Transforms generally operate at the **artifact** layer after graph resolution has decided the nodes. They do not invent new transitive dependencies or change module versions on your behalf.
 
-Nếu không có artifact set phù hợp và không có transform chain hợp lệ, artifact resolution có thể thất bại. Một custom transform cũng cần công bố input/output và attributes chính xác để Gradle biết cách dùng/caching phù hợp.
+If no suitable artifact set exists and no valid transform chain is available, artifact resolution can fail. A custom transform must also declare its inputs/outputs and attributes accurately so Gradle knows how to use and cache it properly.
 
-### 8.3. Những API chính khi cần kiểm tra programmatically
+### 8.3. Key APIs When Inspecting Programmatically
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `Configuration.getIncoming().getResolutionResult()` | Truy cập resolved graph/components/variants; không bắt buộc tải artifacts để có graph |
-| `ResolvedComponentResult` | Thông tin một selected component và quan hệ graph |
-| `ResolvedVariantResult` | Thông tin selected variant và attributes |
-| `ArtifactView` | Tùy chỉnh artifact selection, có thể cung cấp requested attributes/lenient/filter |
-| `ArtifactCollection` | Metadata/objects của những resolved artifacts |
-| `FileCollection` | Tập file đầu vào thực tế của task, có dependency metadata/wiring tùy nguồn |
+| `Configuration.getIncoming().getResolutionResult()` | Accesses the resolved graph/components/variants; does not require downloading artifacts to obtain the graph |
+| `ResolvedComponentResult` | Information about a selected component and graph relationships |
+| `ResolvedVariantResult` | Information about a selected variant and its attributes |
+| `ArtifactView` | Customizes artifact selection; can supply requested attributes/lenient/filter |
+| `ArtifactCollection` | Metadata/objects of the resolved artifacts |
+| `FileCollection` | Actual input files for a task, carrying dependency metadata/wiring depending on the source |
 
-Các API cũ như `ResolvedConfiguration`/`ResolvedArtifact` thuộc nhánh maintenance; trong build logic mới ưu tiên `ResolutionResult`, `ArtifactView` và Provider/FileCollection APIs thích hợp.
+Older APIs such as `ResolvedConfiguration`/`ResolvedArtifact` are in maintenance mode; in new build logic, prefer `ResolutionResult`, `ArtifactView`, and appropriate Provider/FileCollection APIs.
 
-**Một lưu ý quan trọng về lifecycle:** Đừng tự resolve mọi configuration ở top-level `build.gradle` chỉ để `println`. Việc này có thể gây network I/O sớm, chốt dependency graph quá trước thời điểm thích hợp, làm build chậm và gây lỗi an toàn khi một project resolve configuration của project khác. Hãy dùng các CLI report tasks sẵn có hoặc code task/plugin có wiring đúng.
+**An important lifecycle note:** Do not eagerly resolve every configuration in top-level `build.gradle` just to `println`. Doing so can trigger premature network I/O, lock in the dependency graph too early, slow down the build, and cause safety errors when one project resolves another project's configuration. Use the built-in CLI report tasks or properly wired task/plugin code instead.
 
-## 9. Phòng thực hành hoàn chỉnh: bốn project Java 17, không cần kho Maven
+## 9. Complete Lab: Four Java 17 Projects Without a Maven Repository
 
-Ví dụ này dùng **project dependencies** để quan sát variant graph mà không phải tải thư viện ngoài. Các module:
+This example uses **project dependencies** to observe the variant graph without downloading external libraries. The modules:
 
-- `:contract` — định nghĩa API `Greeting`.
-- `:support` — chi tiết xử lý nội bộ `Formatter`.
-- `:engine` — Java library; công bố `contract` ở `api`, giấu `support` sau `implementation`.
-- `:app` — Java application; chỉ khai trực tiếp `implementation project(':engine')`.
+- `:contract` — defines the `Greeting` API.
+- `:support` — internal implementation detail `Formatter`.
+- `:engine` — Java library; exposes `contract` via `api`, hides `support` behind `implementation`.
+- `:app` — Java application; only declares `implementation project(':engine')` directly.
 
-Tập file được tạo từ các project khác nhau có thể khác theo task/phiên bản Gradle (classes dirs hoặc JAR). Bài thực hành tập trung vào **graph và variants**, không giả định mọi compile classpath đều chứa JAR.
+The exact set of files produced by different projects may vary by task/Gradle version (classes dirs or JARs). This lab focuses on the **graph and variants**, without assuming every compile classpath contains JARs.
 
-### 9.1. Cấu trúc đầy đủ
+### 9.1. Full Structure
 
 ~~~text
 resolution-lab/
@@ -402,7 +402,7 @@ rootProject.name = 'resolution-lab'
 include 'contract', 'support', 'engine', 'app'
 ~~~
 
-Giả định Gradle Wrapper tương thích JDK 17 và máy có JDK 17 được Gradle toolchain discovery tìm thấy; nếu chưa có Wrapper, dùng Gradle đã cài để chạy `gradle wrapper` một lần rồi giữ các file Wrapper trong repository.
+Assume a JDK 17-compatible Gradle Wrapper and a JDK 17 discoverable by Gradle toolchain discovery; if you do not have a Wrapper yet, use an installed Gradle to run `gradle wrapper` once and keep the Wrapper files in the repository.
 
 ### 9.2. Producer API: `:contract`
 
@@ -430,9 +430,9 @@ public interface Greeting {
 }
 ~~~
 
-`:contract` có Java library variants như `apiElements`/`runtimeElements` để project khác tiêu thụ. Vì class `Greeting` là public API, việc cho consumer nhìn thấy nó khi compile có ý nghĩa.
+`:contract` has Java library variants such as `apiElements`/`runtimeElements` for other projects to consume. Because the `Greeting` interface is public API, making it visible to consumers at compile time makes sense.
 
-### 9.3. Module implementation helper: `:support`
+### 9.3. Implementation Helper Module: `:support`
 
 **`support/build.gradle`:**
 
@@ -463,9 +463,9 @@ public final class Formatter {
 }
 ~~~
 
-`Formatter` là class hỗ trợ cho `:engine`. Trong ví dụ, API public của engine **không** dùng `Formatter` trong method signature; vì vậy nó không cần lan sang compile classpath của `:app`.
+`Formatter` is a helper class for `:engine`. In this example, the engine's public API **does not** use `Formatter` in any method signature; therefore, it does not need to leak onto `:app`'s compile classpath.
 
-### 9.4. Library dùng cả `api` lẫn `implementation`: `:engine`
+### 9.4. Library Using Both `api` and `implementation`: `:engine`
 
 **`engine/build.gradle`:**
 
@@ -502,10 +502,10 @@ public final class Greeter implements Greeting {
 }
 ~~~
 
-Lý do khai dependency:
-- `Greeting` xuất hiện trong **public API** của `Greeter`, vì nó là interface mà `Greeter` implement. Project consumer cần `:contract` khi compile với kiểu `Greeting`; đó là dependency `api`.
-- `Formatter` chỉ dùng **bên trong method body** của `Greeter`. Consumer không cần compile trực tiếp với `Formatter`; `:support` là `implementation`.
-- Runtime của ứng dụng cần `Formatter` để `Greeter.message()` thực thi thành công. Vì vậy `:support` thuộc nhánh runtime graph khi consumer chạy engine.
+Reasons for the dependency declarations:
+- `Greeting` appears in the **public API** of `Greeter`, because it is the interface that `Greeter` implements. Consumer projects need `:contract` when compiling against the `Greeting` type; that is an `api` dependency.
+- `Formatter` is only used **inside the method body** of `Greeter`. Consumers do not need to compile directly against `Formatter`; `:support` is an `implementation` dependency.
+- The application's runtime needs `Formatter` so that `Greeter.message()` executes successfully. Thus `:support` belongs in the runtime graph when a consumer runs the engine.
 
 ### 9.5. Consumer: `:app`
 
@@ -550,29 +550,29 @@ public final class App {
 }
 ~~~
 
-`app` không khai trực tiếp dependency vào `contract` hoặc `support`. Những gì có trên classpath phụ thuộc vào selected variant của `:engine` và các dependency bắc cầu của nó.
+`app` does not declare direct dependencies on `contract` or `support`. What ends up on the classpath depends on the selected variant of `:engine` and its transitive dependencies.
 
-### 9.6. Chạy ứng dụng
+### 9.6. Running the Application
 
-Từ root:
+From the root directory:
 
 ~~~bash
 ./gradlew :app:run --quiet
 ~~~
 
-**Stdout chính xác của ứng dụng Java:**
+**Exact stdout from the Java application:**
 
 ~~~text
 Hello Gradle
 ~~~
 
-Dòng trên do `App.main` in. Nếu Gradle download JDK toolchain hoặc có log môi trường khác, có thể có thông báo ngoài phần stdout của chương trình; ở ví dụ không có plugin bên ngoài và không khai external dependency.
+The line above is printed by `App.main`. If Gradle downloads a JDK toolchain or outputs other environment logs, there may be messages outside the program's stdout; in this example there are no external plugins and no external dependencies declared.
 
-Nếu `:app:compileJava` không tìm `Greeting`, kiểm tra `api project(':contract')` ở engine và source path/package. Nếu runtime báo thiếu `Formatter`, kiểm tra `implementation project(':support')` ở engine và `runtimeClasspath` của app.
+If `:app:compileJava` cannot find `Greeting`, check `api project(':contract')` in engine and the source path/package. If runtime reports missing `Formatter`, check `implementation project(':support')` in engine and app's `runtimeClasspath`.
 
-## 10. Quan sát graph và selected variants của ví dụ
+## 10. Observing the Graph and Selected Variants of the Example
 
-Các lệnh sau chỉ dùng các task báo cáo do Gradle/Java plugin cung cấp; không cần tự tạo task debug xâm nhập model.
+The following commands only use reporting tasks provided by Gradle/Java plugins; there is no need to write intrusive custom model-debugging tasks.
 
 ~~~bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -587,9 +587,9 @@ Các lệnh sau chỉ dùng các task báo cáo do Gradle/Java plugin cung cấp
 ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency engine --all-variants
 ~~~
 
-### 10.1. Dự đoán hai graph
+### 10.1. Predicting the Two Graphs
 
-**Graph logic `:app:compileClasspath` (sơ đồ giản lược, không phải log nguyên văn):**
+**Logical `:app:compileClasspath` graph (simplified diagram, not verbatim log):**
 
 ~~~text
 :app:compileClasspath  [consumer usage=java-api]
@@ -598,38 +598,38 @@ Các lệnh sau chỉ dùng các task báo cáo do Gradle/Java plugin cung cấp
              |
              +-- project :contract  [api dependency]
              
-Không có project :support trong compile classpath của app.
+There is no project :support on app's compile classpath.
 ~~~
 
-**Graph logic `:app:runtimeClasspath`:**
+**Logical `:app:runtimeClasspath` graph:**
 
 ~~~text
 :app:runtimeClasspath  [consumer usage=java-runtime]
     |
     +-- project :engine  [selected runtimeElements]
              |
-             +-- project :contract   [api dependency, cần cả runtime]
+             +-- project :contract   [api dependency, also needed at runtime]
              |
-             +-- project :support    [implementation dependency, cần runtime]
+             +-- project :support    [implementation dependency, needed at runtime]
 ~~~
 
-Các báo cáo Gradle thật có thể thêm tên configuration, deduplication markers, variant details hoặc task outputs; nội dung chính bạn cần xác minh là:
-1. `compileClasspath` của app **có `contract`** nhưng **không có `support`** do engine `api`/`implementation` separation.
-2. `runtimeClasspath` của app **có cả `contract` và `support`**.
-3. Engine cung cấp variants có requested/offered attributes tương ứng cho hai ngữ cảnh.
-4. `:app:run` thành công vì runtime có đủ implementation dependency.
+Actual Gradle reports may add configuration names, deduplication markers, variant details, or task outputs; the key things to verify are:
+1. App's `compileClasspath` **has `contract`** but **does not have `support`** due to the engine's `api`/`implementation` separation.
+2. App's `runtimeClasspath` **has both `contract` and `support`**.
+3. Engine provides variants with matching requested/offered attributes for both contexts.
+4. `:app:run` succeeds because runtime has all required implementation dependencies.
 
-### 10.2. `outgoingVariants` và `resolvableConfigurations` xem hai đầu hợp đồng
+### 10.2. `outgoingVariants` and `resolvableConfigurations` Inspect Both Ends of the Contract
 
-- `:engine:outgoingVariants` là góc nhìn **producer**: component `:engine` sẵn sàng cung cấp những variants nào, attributes, capabilities và artifacts gì.
-- `:app:resolvableConfigurations` là góc nhìn **consumer**: configurations nào được phép resolve, requested attributes, nguồn dependency scope.
-- `dependencyInsight --all-variants` giúp so sánh selected variant với những variants khác khi lệnh/Gradle version hỗ trợ đầy đủ report.
+- `:engine:outgoingVariants` is the **producer** perspective: which variants `:engine` is ready to provide, along with their attributes, capabilities, and artifacts.
+- `:app:resolvableConfigurations` is the **consumer** perspective: which configurations are allowed to be resolved, requested attributes, and dependency scope sources.
+- `dependencyInsight --all-variants` helps compare the selected variant against other variants when the command/Gradle version supports the full report.
 
-Cách này hiệu quả hơn so với việc chỉ đọc `dependencies` rồi kết luận selected artifact là loại file nào. Graph CLI thường cho thấy dependency edges, còn `outgoingVariants` cho thêm thông tin producer variants/artifacts.
+This approach is more effective than just reading `dependencies` and jumping to conclusions about what file types the selected artifacts are. Graph CLI commands typically show dependency edges, while `outgoingVariants` adds information about producer variants/artifacts.
 
-### 10.3. Thử đổi `api` thành `implementation`
+### 10.3. Trying to Change `api` to `implementation`
 
-Trong `engine/build.gradle`, tạm đổi:
+In `engine/build.gradle`, temporarily change:
 
 ~~~groovy
 dependencies {
@@ -638,21 +638,21 @@ dependencies {
 }
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 ./gradlew :app:compileJava
 ~~~
 
-**Kết quả được mong đợi về cơ chế:** `:app` vẫn dùng kiểu `Greeting` và `Greeter`, nhưng `Greeting` không còn được engine công bố qua API dependency. Vì thế consumer compile classpath **không còn `contract`** từ đường phụ thuộc engine; compile có thể thất bại do không tìm thấy `demo.contract.Greeting`. Đây là tình huống minh họa vì sao một public API type phải được export bằng `api`. Khôi phục `api project(':contract')` để bài thực hành chạy thành công.
+**Mechanically expected outcome:** `:app` still uses the types `Greeting` and `Greeter`, but `Greeting` is no longer exposed by engine as an API dependency. Therefore, the consumer compile classpath **no longer has `contract`** via the engine dependency path; compilation can fail because `demo.contract.Greeting` cannot be found. This illustrates why a public API type must be exported with `api`. Restore `api project(':contract')` so the lab runs successfully.
 
-Lưu ý: lỗi cụ thể của javac và file/line phụ thuộc bản Java và cách nó báo missing supertype, nên không cố định một chuỗi lỗi từng chữ.
+Note: the exact javac error message and file/line depend on the Java version and how it reports a missing supertype, so do not assume a verbatim fixed error string.
 
-## 11. Mở rộng: cùng cơ chế với external Maven module
+## 11. Extension: Same Mechanism with an External Maven Module
 
-Ví dụ bốn project ở trên giúp cô lập quyết định variant **không có network**. Với Maven module thật, hãy thêm **repository** và một dependency ngoài vào app.
+The four-project example above isolates variant decisions **without network access**. For a real Maven module, add a **repository** and an external dependency to app.
 
-**Chỉ là phần thêm vào `app/build.gradle`:**
+**Only the addition to `app/build.gradle`:**
 
 ~~~groovy
 repositories {
@@ -665,14 +665,14 @@ dependencies {
 }
 ~~~
 
-Ở đây:
-- Gradle sẽ tìm metadata cho module `org.apache.commons:commons-lang3` từ Maven Central khi configuration tương ứng được resolve.
-- Component version `3.17.0` được yêu cầu; Gradle có thể chọn version khác nếu có conflict/rules khác, nhưng project thực hành không đặt những constraint như vậy.
-- POM/GMM (nếu module publish) mô tả dependencies/variants hoặc cho phép Gradle suy ra compile/runtime variants; không mặc định “dòng dependency chọn trực tiếp file JAR”.
-- `compileClasspath`/`runtimeClasspath` của app có thể chọn những variants hoặc inferred variants khác nhau theo usage.
-- `:app:run` vẫn in `Hello Gradle` vì mã `App` không sử dụng Commons Lang; JAR được khai để học metadata/resolution, không nên giữ dependency không dùng trong dự án thật.
+Here:
+- Gradle will look up metadata for the module `org.apache.commons:commons-lang3` from Maven Central when the corresponding configuration is resolved.
+- Component version `3.17.0` is requested; Gradle could select a different version if there were conflicts/rules, though the lab project has no such constraints.
+- The POM/GMM (if published by the module) describes dependencies/variants or lets Gradle infer compile/runtime variants; do not assume “the dependency line selects the JAR file directly”.
+- App's `compileClasspath`/`runtimeClasspath` can select different variants or inferred variants according to usage.
+- `:app:run` still prints `Hello Gradle` because `App` does not use Commons Lang; the JAR is declared to study metadata/resolution, and unused dependencies should not be kept in real projects.
 
-Dùng:
+Run:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
@@ -680,38 +680,38 @@ Dùng:
 ./gradlew :app:compileJava --info
 ~~~
 
-**Cảnh báo:** Cần network hoặc cache sẵn có để tải external dependency. File JAR thực tế, quá trình tải và log có thể thay đổi theo Gradle version, repository metadata và trạng thái cache. Không coi `dependencies` là lệnh bắt buộc phải tải mọi artifact; nó chủ yếu yêu cầu graph/report.
+**Warning:** Network access or an existing cache is needed to download the external dependency. The actual JAR file, download process, and logs may vary by Gradle version, repository metadata, and cache state. Do not treat `dependencies` as a command guaranteed to download every artifact; it primarily requests the graph/report.
 
-### 11.1. Project component và external module component
+### 11.1. Project Component vs. External Module Component
 
-| Tiêu chí | `project(':engine')` | `org.apache.commons:commons-lang3:3.17.0` |
+| Criterion | `project(':engine')` | `org.apache.commons:commons-lang3:3.17.0` |
 | --- | --- | --- |
-| Danh tính | Project path/component identifier | Group/name/version đã chọn |
-| Metadata | Model biến thể do plugin của project tạo | GMM/POM/Ivy metadata từ repository |
-| Nguồn artifact | Task outputs của project trong build | Repository, dependency cache và/hoặc transform |
-| Dependency bắc cầu | `api`/`implementation`/`runtimeOnly` theo chosen variant | Các dependencies được publish/suy ra theo selected variant/metadata |
-| Lỗi thường gặp | No matching variant, sai plugin, sai target JVM | Could not find module, credential/repo issue, conflict, missing artifact |
+| Identity | Project path/component identifier | Selected group/name/version |
+| Metadata | Variant model created by the project's plugins | GMM/POM/Ivy metadata from a repository |
+| Artifact source | Task outputs of the project in the build | Repository, dependency cache, and/or transform |
+| Transitive dependencies | `api`/`implementation`/`runtimeOnly` per chosen variant | Dependencies published/inferred per selected variant/metadata |
+| Common errors | No matching variant, wrong plugin, wrong JVM target | Could not find module, credential/repo issue, conflict, missing artifact |
 
-Cùng “graph/variant/artifact pipeline” áp dụng cho cả hai, nhưng nguồn metadata và nơi lấy files khác nhau.
+The same “graph/variant/artifact pipeline” applies to both, though the metadata source and where files come from differ.
 
-## 12. Các trường hợp variant matching gây bất ngờ
+## 12. Surprising Variant Matching Cases
 
-### 12.1. JVM target không tương thích
+### 12.1. Incompatible JVM Target
 
-Một project library xuất bản variant target Java 17, nhưng consumer yêu cầu target Java 11:
+A library project publishes a variant targeting Java 17, while the consumer requests target Java 11:
 
 ~~~text
 Consumer request: org.gradle.jvm.version = 11
 Producer offers:  org.gradle.jvm.version = 17
 ~~~
 
-Theo quy tắc JVM compatibility, consumer target thấp hơn không thể mặc nhiên dùng producer target cao hơn. Gradle có thể báo `No matching variant` trước khi Java compiler nhận được classpath.
+Under JVM compatibility rules, a lower consumer target cannot automatically use a higher producer target. Gradle may report `No matching variant` before the Java compiler ever receives a classpath.
 
-**Cách kiểm tra:** xem `java.toolchain`/target compatibility của cả hai project, requested attributes của configuration và `outgoingVariants` ở producer. Không đổi tùy tiện `sourceCompatibility` chỉ để tắt lỗi nếu bytecode/API thật sự cần Java 17.
+**How to check:** inspect `java.toolchain`/target compatibility of both projects, the configuration's requested attributes, and `outgoingVariants` on the producer. Do not arbitrarily change `sourceCompatibility` just to silence the error if the bytecode/API truly requires Java 17.
 
-### 12.2. Sai category
+### 12.2. Wrong Category
 
-Một consumer yêu cầu platform variant (`org.gradle.category=platform`) nhưng producer chỉ cung cấp library binary variant. Gradle có thể không tìm ra variant phù hợp. Cần phân biệt:
+A consumer requests a platform variant (`org.gradle.category=platform`), while the producer only provides a library binary variant. Gradle may fail to find a matching variant. Distinguish:
 
 ~~~groovy
 dependencies {
@@ -720,23 +720,23 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet minh họa**, dùng tọa độ giả định: `platform(...)` thể hiện nhu cầu tiêu thụ **platform constraints**, không phải JAR library. Cấu hình cần repository/module tồn tại để chạy được.
+This is an **illustrative snippet** using hypothetical coordinates: `platform(...)` expresses the intent to consume **platform constraints**, not a library JAR. The configuration requires an existing repository/module to run.
 
-### 12.3. Capability conflict
+### 12.3. Capability Conflict
 
-Hai modules có thể công bố cùng capability `com.example:logging-provider`. Nếu graph đồng thời yêu cầu hai implementations mà rules không giải quyết được, Gradle có thể báo conflict. Phải chọn một implementation hoặc cấu hình capability resolution phù hợp; không thể chữa bằng cách xóa ngẫu nhiên một JAR khỏi `runtimeClasspath` sau khi graph đã resolve.
+Two modules may declare the same capability `com.example:logging-provider`. If the graph simultaneously requires both implementations and no rules resolve the choice, Gradle may report a conflict. You must choose one implementation or configure appropriate capability resolution; you cannot fix it by randomly deleting a JAR from `runtimeClasspath` after the graph has resolved.
 
-### 12.4. Ambiguous variants
+### 12.4. Ambiguous Variants
 
-Một plugin tự định nghĩa hai consumable configurations cùng attributes mà không có quy tắc disambiguation. Consumer có thể nhận lỗi không chọn được một variant duy nhất. **Tên variant khác nhau không tự đủ** để quyết định. Cần công bố attributes/capabilities rõ ràng và chỉ những variants có ý nghĩa với consumer.
+A plugin defines two consumable configurations with the same attributes and no disambiguation rules. A consumer may receive an error stating it cannot select a single variant. **Different variant names alone are not enough** to decide. You must expose distinct attributes/capabilities and only those variants meaningful to consumers.
 
-### 12.5. Artifact transform không có
+### 12.5. Missing Artifact Transform
 
-Consumer yêu cầu một artifact type khác dạng producer có sẵn, nhưng không có transform được đăng ký để đi từ nguồn đến đích. Khi đó artifact selection có thể thất bại **sau** khi component/variant đã được chọn. Đừng nhầm thông báo này với “không tìm thấy module trên Maven Central”.
+The consumer requests an artifact type different from what the producer has available, and no transform is registered to go from source to target. In that case, artifact selection can fail **after** the component/variant has already been selected. Do not confuse this message with “module not found on Maven Central”.
 
-## 13. Trình tự chẩn đoán khi Gradle không giải ra classpath mong muốn
+## 13. Diagnostic Sequence When Gradle Does Not Resolve the Expected Classpath
 
-### 13.1. Bộ lệnh hữu ích
+### 13.1. Useful Commands
 
 ~~~bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -748,139 +748,139 @@ Consumer yêu cầu một artifact type khác dạng producer có sẵn, nhưng 
 ./gradlew :app:run --info
 ~~~
 
-Nếu đang xử lý external dependencies:
+If dealing with external dependencies:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath --offline
 ./gradlew :app:dependencies --configuration runtimeClasspath --refresh-dependencies
 ~~~
 
-- `--offline` chỉ dùng cached metadata/artifacts mà Gradle có thể dùng; nếu thiếu dữ liệu cần thiết, lệnh có thể thất bại. Nó **không** bỏ qua dependency resolution.
-- `--refresh-dependencies` yêu cầu kiểm tra lại trạng thái resolution/metadata theo quy tắc Gradle; nó không vô hiệu hóa constraints, không mở khóa exclusive repository policy và không nhất thiết tải lại bytes không thay đổi.
-- `--info` cung cấp thêm giải thích resolution/task; chỉ dùng `--debug` có kiểm soát vì log có thể chứa URL nội bộ hoặc dữ liệu nhạy cảm.
-- `dependencyInsight` chỉ báo về **một dependency trong một configuration**; xem đúng scope thay vì kết luận từ `compileClasspath` rồi suy ra `runtimeClasspath`.
-- `outgoingVariants` xem producer; nó không tự đảm bảo một consumer bất kỳ có thể tiêu thụ variant đó.
+- `--offline` only uses cached metadata/artifacts that Gradle can access; if required data is missing, the command can fail. It **does not** skip dependency resolution.
+- `--refresh-dependencies` asks Gradle to revalidate resolution/metadata state according to Gradle rules; it does not disable constraints, does not unlock exclusive repository policies, and does not necessarily re-download unchanged bytes.
+- `--info` provides additional resolution/task explanations; use `--debug` with care because logs may contain internal URLs or sensitive data.
+- `dependencyInsight` only reports on **one dependency in one configuration**; inspect the right scope rather than checking `compileClasspath` and assuming `runtimeClasspath`.
+- `outgoingVariants` inspects the producer; it does not by itself guarantee that an arbitrary consumer can consume that variant.
 
-### 13.2. Bảng từ triệu chứng đến pha lỗi
+### 13.2. Symptom-to-Failure-Phase Table
 
-| Triệu chứng | Pha nên điều tra trước | Kiểm tra |
+| Symptom | Phase to Investigate First | Check |
 | --- | --- | --- |
-| `Could not find g:n:v` | Repository/metadata lookup | Tọa độ, repositories, content filters, credentials, metadata source |
-| Version được chọn khác version khai | Graph/version selection | `dependencyInsight`, constraints, platforms, conflicts, locking |
-| `No matching variant` | Graph/variant selection | Consumer attributes so với producer attributes, JVM version, category, usage |
-| `Cannot choose between variants` | Graph/variant disambiguation | Hai biến thể có attributes/capabilities mơ hồ |
-| Capability conflict | Graph/component implementation selection | Những component công bố cùng capability và resolution rules |
-| Graph đúng nhưng thiếu JAR/classes | Artifact selection / task input wiring | Selected variant, artifacts, artifact transforms, publication |
-| `compileClasspath` không có implementation dependency của library khác | **Có thể là hành vi đúng** | Phân biệt `api` và `implementation` của producer |
-| `runtimeClasspath` có nhiều modules hơn compile classpath | **Có thể là hành vi đúng** | `runtimeElements` và runtime-only dependencies |
-| `NoClassDefFoundError` lúc chạy | Runtime graph hoặc packaging | `runtimeClasspath`, `runtimeOnly`, thiếu library, shadow/classloader |
-| Metadata có module nhưng artifact tải lỗi | Artifact resolution/repository | Repository source, artifact existence, checksum, cache |
-| Build chạy local nhưng CI thiếu dependency | Repository/cache/toolchain | `mavenLocal`, offline mode, credentials, platform compatibility |
+| `Could not find g:n:v` | Repository/metadata lookup | Coordinates, repositories, content filters, credentials, metadata source |
+| Selected version differs from declared version | Graph/version selection | `dependencyInsight`, constraints, platforms, conflicts, locking |
+| `No matching variant` | Graph/variant selection | Consumer attributes vs. producer attributes, JVM version, category, usage |
+| `Cannot choose between variants` | Graph/variant disambiguation | Two variants with ambiguous attributes/capabilities |
+| Capability conflict | Graph/component implementation selection | Components declaring the same capability and resolution rules |
+| Graph is right but JAR/classes missing | Artifact selection / task input wiring | Selected variant, artifacts, artifact transforms, publication |
+| `compileClasspath` lacks another library's `implementation` dependency | **May be expected behavior** | Distinguish producer `api` vs. `implementation` |
+| `runtimeClasspath` has more modules than compile classpath | **May be expected behavior** | `runtimeElements` and runtime-only dependencies |
+| `NoClassDefFoundError` at runtime | Runtime graph or packaging | `runtimeClasspath`, `runtimeOnly`, missing library, shadow/classloader |
+| Metadata has module but artifact download fails | Artifact resolution/repository | Repository source, artifact existence, checksum, cache |
+| Build passes locally but CI misses dependency | Repository/cache/toolchain | `mavenLocal`, offline mode, credentials, platform compatibility |
 
-### 13.3. “Debug theo thứ tự”, không thay đổi 5 thứ cùng lúc
+### 13.3. “Debug in Order,” Don't Change 5 Things at Once
 
-1. **Xác định consumer configuration đang lỗi**: `compileClasspath`, `testRuntimeClasspath`, Android `debugRuntimeClasspath`...
-2. **Kiểm tra declaration**: module/project selector, version, `api`/`implementation`/`runtimeOnly`, constraints.
-3. **Nếu external module:** kiểm tra repository, metadata và version được chọn.
-4. **Nếu variant error:** dùng `outgoingVariants` ở producer và report attributes ở consumer.
-5. **Nếu artifact error:** xác định graph đã chọn component/variant chưa, loại files nào task muốn, có artifact set/transform không.
-6. **Nếu runtime error:** kiểm tra runtime graph/packaging; đừng chỉ xem compile.
-7. **Kiểm tra dependencyInsight** về version/conflicts và thử build với môi trường sạch/locked dependencies khi cần tái lập.
-8. **Sửa đúng lớp lỗi**. Không vội tắt transitive dependencies, ép version, thêm `mavenLocal()`, xóa cache hay đổi plugin chỉ để tạm hết lỗi.
+1. **Identify the failing consumer configuration**: `compileClasspath`, `testRuntimeClasspath`, Android `debugRuntimeClasspath`...
+2. **Check the declaration**: module/project selector, version, `api`/`implementation`/`runtimeOnly`, constraints.
+3. **If external module:** check repository, metadata, and selected version.
+4. **If variant error:** use `outgoingVariants` on the producer and attribute reports on the consumer.
+5. **If artifact error:** verify whether the graph already selected the component/variant, what file types the task wants, and whether an artifact set/transform exists.
+6. **If runtime error:** inspect the runtime graph/packaging; do not only look at compile.
+7. **Check `dependencyInsight`** for versions/conflicts and try building in a clean environment/locked dependencies when reproducibility is needed.
+8. **Fix the right layer.** Do not rush to disable transitive dependencies, force versions, add `mavenLocal()`, delete caches, or switch plugins just to make the error temporarily disappear.
 
-## 14. Tái lập và bảo mật của resolution
+## 14. Reproducibility and Security of Resolution
 
-Khi team dùng CI hoặc publish library, một “build chạy được trên laptop” chưa đủ. Resolution cần nhất quán:
+When a team uses CI or publishes libraries, a “build works on my laptop” is not enough. Resolution needs to be consistent:
 
-- **Version locking:** giúp cố định selected versions của dynamic/transitive dependencies theo build policy.
-- **Dependency verification:** xác minh hash/signatures artifacts/metadata được tải theo cơ chế Gradle hỗ trợ; repository tin cậy không có nghĩa mọi artifact tự an toàn.
-- **Repository control:** quản lý nguồn được phép bằng settings, content filters và exclusive content khi phù hợp, tránh dependency confusion.
-- **Gradle Module Metadata:** publish thông tin variant/capability phong phú khi consumers cần phân biệt API/runtime hoặc target.
-- **Không lạm dụng dynamic versions** như `1.+` hoặc `latest.release` trong release builds nếu chưa có locking.
-- **Không tùy tiện dùng `mavenLocal()` trong CI** vì module có thể khác giữa máy.
-- **Không coi artifact classifier là đủ** để đại diện cho variant model.
-- **Đọc graph bằng APIs/report tasks** thay vì hardcode đường dẫn bên trong `~/.gradle/caches`.
+- **Version locking:** locks selected versions of dynamic/transitive dependencies according to build policy.
+- **Dependency verification:** verifies hashes/signatures of downloaded artifacts/metadata via Gradle-supported mechanisms; a trusted repository does not mean every artifact is automatically safe.
+- **Repository control:** manages allowed sources via settings, content filters, and exclusive content where appropriate to avoid dependency confusion.
+- **Gradle Module Metadata:** publishes rich variant/capability information when consumers need to distinguish API/runtime or targets.
+- **Do not overuse dynamic versions** like `1.+` or `latest.release` in release builds without locking.
+- **Do not arbitrarily use `mavenLocal()` in CI** because modules can vary between machines.
+- **Do not treat artifact classifiers as sufficient** to represent a variant model.
+- **Read the graph via APIs/report tasks** instead of hardcoding paths inside `~/.gradle/caches`.
 
-Dù có build cache, Gradle vẫn cần xác định input dependency graph và artifacts đúng để tính task inputs. Artifact được tải từ dependency cache và output lấy từ task build cache là **hai cơ chế khác nhau**.
+Even with a build cache, Gradle still needs to determine the right input dependency graph and artifacts to compute task inputs. Artifacts downloaded from the dependency cache and outputs retrieved from the task build cache are **two different mechanisms**.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-### Bài 1 — Nhận diện tầng
+### Exercise 1 — Identifying the Layer
 
-`implementation 'g:n:1.0'` là gì: component, variant hay artifact?
+What is `implementation 'g:n:1.0'`: a component, a variant, or an artifact?
 
-**Đáp án:** Đó là **dependency request** được khai trên một configuration. Sau resolution mới có selected component/version, selected variant và các artifact files tương ứng.
+**Answer:** It is a **dependency request** declared on a configuration. Only after resolution do you have the selected component/version, selected variant, and corresponding artifact files.
 
-### Bài 2 — Phân loại configuration
+### Exercise 2 — Classifying Configurations
 
-Trong Java library, `implementation`, `compileClasspath` và `runtimeElements` đóng vai trò nào?
+In a Java library, what roles do `implementation`, `compileClasspath`, and `runtimeElements` play?
 
-**Đáp án:** `implementation` là declarable dependency scope; `compileClasspath` là resolvable consumer configuration; `runtimeElements` là consumable producer variant.
+**Answer:** `implementation` is a declarable dependency scope; `compileClasspath` is a resolvable consumer configuration; `runtimeElements` is a consumable producer variant.
 
-### Bài 3 — API và implementation
+### Exercise 3 — API vs. Implementation
 
-Trong `:engine`, `api project(':contract')` và `implementation project(':support')`. Project `:app` chỉ khai `implementation project(':engine')`. `:app:compileClasspath` có hai project bắc cầu nào?
+In `:engine`, `api project(':contract')` and `implementation project(':support')`. Project `:app` only declares `implementation project(':engine')`. Which of the two transitive projects are on `:app:compileClasspath`?
 
-**Đáp án:** `:contract` xuất hiện vì engine công bố API dependency; `:support` **không** cần trên compile classpath của app. Runtime classpath của app có cả hai khi engine cần support.
+**Answer:** `:contract` appears because engine declares it as an API dependency; `:support` is **not** needed on app's compile classpath. App's runtime classpath has both since engine needs support at runtime.
 
-### Bài 4 — Chọn variant
+### Exercise 4 — Variant Selection
 
-Vì sao cùng component `:engine` nhưng app compile thường dùng `apiElements`, app runtime thường dùng `runtimeElements`?
+Why does compiling app with the same `:engine` component typically use `apiElements`, while app runtime typically uses `runtimeElements`?
 
-**Đáp án:** Hai **resolvable configurations** yêu cầu usage attributes khác nhau, nên Gradle chọn variant producer tương thích. Mỗi variant công bố dependencies/artifact sets khác nhau.
+**Answer:** The two **resolvable configurations** request different usage attributes, so Gradle selects compatible producer variants. Each variant exposes different dependencies/artifact sets.
 
-### Bài 5 — Metadata
+### Exercise 5 — Metadata
 
-Maven POM có luôn mô tả chính xác Gradle variants, capabilities và attributes không?
+Does a Maven POM always accurately describe Gradle variants, capabilities, and attributes?
 
-**Đáp án:** Không. Maven POM biểu diễn Maven dependency model; Gradle có thể suy ra compile/runtime variants. GMM (`.module`) mô tả variant-aware metadata chi tiết hơn.
+**Answer:** No. A Maven POM represents the Maven dependency model; Gradle can infer compile/runtime variants. GMM (`.module`) describes variant-aware metadata in much richer detail.
 
-### Bài 6 — Component khác artifact
+### Exercise 6 — Component vs. Artifact
 
-Gradle chọn đúng `org.example:tool:2.0` nhưng task báo không tìm được file input. Điều đó mâu thuẫn không?
+Gradle correctly selects `org.example:tool:2.0`, yet the task reports it cannot find the input file. Is that contradictory?
 
-**Đáp án:** Không. Component selection thuộc graph resolution, còn artifact selection/download/transform thuộc artifact resolution. Graph đúng chưa bảo đảm file mong muốn có sẵn.
+**Answer:** No. Component selection belongs to graph resolution, while artifact selection/download/transform belongs to artifact resolution. A valid graph does not guarantee the desired file is available.
 
-### Bài 7 — Version conflict
+### Exercise 7 — Version Conflict
 
-Module A yêu cầu `common:1.2`, module B yêu cầu `common:1.4`. Có nhất thiết tải hai JAR riêng không?
+Module A requests `common:1.2`, module B requests `common:1.4`. Does Gradle necessarily download two separate JARs?
 
-**Đáp án:** Không. Gradle giải version conflict theo graph/configuration, thường chọn một version phù hợp thay vì mỗi cạnh tạo một JAR. Constraints/strict/force có thể thay đổi kết quả hoặc gây lỗi.
+**Answer:** No. Gradle resolves version conflicts per graph/configuration, typically selecting one suitable version instead of downloading one JAR per edge. Constraints/strict/force can alter the outcome or cause an error.
 
-### Bài 8 — JVM target
+### Exercise 8 — JVM Target
 
-App yêu cầu Java 11, library chỉ công bố variant Java 17. Có thể lỗi ở đâu?
+App requires Java 11, while the library only publishes a Java 17 variant. Where can this fail?
 
-**Đáp án:** Variant compatibility trong graph resolution. Compiler của app không nhất thiết được chạy để phát hiện lỗi này; nên xem `outgoingVariants` và requested JVM attributes.
+**Answer:** Variant compatibility during graph resolution. The app's compiler does not necessarily have to run to surface this error; check `outgoingVariants` and requested JVM attributes.
 
-### Bài 9 — Artifact transform
+### Exercise 9 — Artifact Transform
 
-Một component có JAR, consumer cần processed artifact type, Gradle có transform được đăng ký. Điều gì xảy ra?
+A component has a JAR, the consumer needs a processed artifact type, and Gradle has a registered transform. What happens?
 
-**Đáp án:** Sau khi chọn graph/variant, Gradle có thể chọn transform chain để biến artifact có sẵn thành dạng consumer cần. Transform không tự quyết định lại version/component.
+**Answer:** After selecting the graph/variant, Gradle can select a transform chain to convert the available artifact into the form the consumer needs. The transform does not re-decide the version/component.
 
-### Bài 10 — Thực hành
+### Exercise 10 — Hands-On
 
-1. Chạy project phần 9 và dự đoán stdout.
-2. Chạy `:app:dependencies` cho compile và runtime, vẽ hai graph.
-3. Chạy `:engine:outgoingVariants` để xác định API/runtime variants.
-4. Đổi `api project(':contract')` thành `implementation`, quan sát lỗi compile app và giải thích.
-5. Khôi phục `api`, chạy lại app.
-6. Thêm external module từ Maven Central vào `:app` rồi dùng `dependencyInsight` để kiểm tra version/selection.
+1. Run the project in Section 9 and predict stdout.
+2. Run `:app:dependencies` for compile and runtime, and draw both graphs.
+3. Run `:engine:outgoingVariants` to identify API/runtime variants.
+4. Change `api project(':contract')` to `implementation`, observe the app compile error, and explain it.
+5. Restore `api` and run the app again.
+6. Add an external module from Maven Central to `:app` and use `dependencyInsight` to inspect the version/selection.
 
-**Đạt bài học** khi bạn có thể trả lời liên tục bốn câu: **(1) khai báo gì, (2) selected component nào và vì sao, (3) selected variant nào theo attributes/capabilities, (4) những artifact files cuối cùng nào được consumer nhận?**
+**You have mastered this lesson** when you can consistently answer four questions: **(1) what was declared, (2) which component was selected and why, (3) which variant was selected by attributes/capabilities, and (4) which final artifact files the consumer receives?**
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Gradle — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution_basics.html): tổng quan graph resolution và artifact resolution.
-- [Gradle — Graph Resolution](https://docs.gradle.org/current/userguide/graph_resolution.html): component selection, metadata, variant selection, conflicts và graph traversal.
-- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): compatibility, disambiguation, attributes và variant diagnostics.
-- [Gradle — Artifact Resolution](https://docs.gradle.org/current/userguide/artifact_resolution.html): artifact sets, files và APIs.
-- [Gradle — Artifact Views](https://docs.gradle.org/current/userguide/artifact_views.html): artifact selection nâng cao và alternative variants.
-- [Gradle — Artifact Transforms](https://docs.gradle.org/current/userguide/artifact_transforms.html): chuyển dạng artifacts theo attributes.
+- [Gradle — Dependency Resolution](https://docs.gradle.org/current/userguide/dependency_resolution_basics.html): overview of graph resolution and artifact resolution.
+- [Gradle — Graph Resolution](https://docs.gradle.org/current/userguide/graph_resolution.html): component selection, metadata, variant selection, conflicts, and graph traversal.
+- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): compatibility, disambiguation, attributes, and variant diagnostics.
+- [Gradle — Artifact Resolution](https://docs.gradle.org/current/userguide/artifact_resolution.html): artifact sets, files, and APIs.
+- [Gradle — Artifact Views](https://docs.gradle.org/current/userguide/artifact_views.html): advanced artifact selection and alternative variants.
+- [Gradle — Artifact Transforms](https://docs.gradle.org/current/userguide/artifact_transforms.html): transforming artifact formats by attributes.
 - [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): declarable/resolvable/consumable roles.
-- [Gradle — Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): POM, Ivy và Gradle Module Metadata.
-- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight` và các flags.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`, `implementation` và API/runtime variants.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): cố định selected dependency versions.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): kiểm tra integrity/nguồn dependency.
+- [Gradle — Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): POM, Ivy, and Gradle Module Metadata.
+- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`, and flags.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`, `implementation`, and API/runtime variants.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): locking selected dependency versions.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): verifying dependency integrity/provenance.

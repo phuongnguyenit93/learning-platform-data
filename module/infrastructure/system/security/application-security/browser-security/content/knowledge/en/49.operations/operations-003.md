@@ -1,116 +1,116 @@
-# Vận hành gia hạn chứng chỉ TLS
+# TLS certificate renewal operations
 
-Chứng chỉ TLS giúp trình duyệt xác minh danh tính máy chủ khi thiết lập HTTPS. Chứng chỉ có thời hạn; nếu hết hạn, sai hostname, thiếu intermediate certificate hoặc không còn được chuỗi tin cậy chấp nhận, trình duyệt có thể từ chối kết nối và người dùng không thể truy cập ứng dụng an toàn.
+TLS certificates allow browsers to verify a server's identity when establishing HTTPS. Certificates have a limited validity period; if a certificate expires, has the wrong hostname, lacks an intermediate certificate, or is no longer accepted by the trust chain, the browser may reject the connection and users cannot access the application securely.
 
-Gia hạn chứng chỉ là một quy trình vận hành có nhiều bước: kiểm kê endpoint, theo dõi hạn dùng, xác thực quyền kiểm soát domain, cấp chứng chỉ mới, triển khai private key và certificate chain, nạp cấu hình vào máy chủ, rồi xác minh từ góc nhìn trình duyệt. Một lệnh cấp chứng chỉ thành công chưa chứng minh mọi máy chủ, CDN, load balancer và subdomain đã phục vụ chứng chỉ mới.
+Certificate renewal is a multi-step operational process: inventorying endpoints, monitoring expiration dates, validating domain control, issuing the new certificate, deploying the private key and certificate chain, reloading server configuration, and verifying from the browser's perspective. A successful certificate issuance command does not prove that every server, CDN, load balancer, and subdomain is already serving the new certificate.
 
-Trong vận hành bảo mật trình duyệt, quy trình gia hạn cần duy trì tính liên tục của HTTPS, bảo vệ private key, giữ nguyên hostname và chuỗi tin cậy, đồng thời kiểm tra tương tác với HSTS, cookie `Secure`, CORS và các kết nối API. Bài học này tập trung vào chứng chỉ TLS cho website và API được trình duyệt truy cập; chứng chỉ client dùng cho mutual TLS (mTLS) được đề cập ở những điểm khác biệt cần lưu ý.
+In browser security operations, the renewal process must maintain HTTPS continuity, protect the private key, preserve hostnames and the trust chain, and verify interactions with HSTS, `Secure` cookies, CORS, and API connections. This lesson focuses on TLS certificates for websites and APIs accessed by browsers; client certificates used for mutual TLS (mTLS) are covered where notable differences apply.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập inventory chứng chỉ và xác định endpoint cần gia hạn.
-- Giải thích vòng đời chứng chỉ, SAN, CSR, CA, intermediate chain và ACME challenge.
-- Thiết kế gia hạn tự động có kiểm soát, cảnh báo và kiểm tra trước khi triển khai.
-- Triển khai chứng chỉ mới mà không làm lộ private key hoặc gây gián đoạn HTTPS.
-- Xác minh chứng chỉ được phục vụ trên đúng SNI, hostname, IPv4/IPv6 và các node trong hệ thống.
-- Xử lý lỗi gia hạn, chứng chỉ hết hạn, sai chain và sự cố lộ private key.
+- Build a certificate inventory and identify endpoints that require renewal.
+- Explain the certificate lifecycle, SANs, CSRs, CAs, intermediate chains, and ACME challenges.
+- Design controlled automated renewal with alerting and pre-deployment validation.
+- Deploy new certificates without exposing private keys or causing HTTPS downtime.
+- Verify that the certificate is served on the right SNI, hostname, IPv4/IPv6 addresses, and system nodes.
+- Handle renewal failures, expired certificates, incorrect chains, and private key compromise incidents.
 
-## 1. Vòng đời chứng chỉ TLS
+## 1. TLS certificate lifecycle
 
-Chứng chỉ máy chủ TLS thường được CA cấp sau khi xác minh tổ chức hoặc quyền kiểm soát tên miền theo loại chứng chỉ. Chứng chỉ chứa public key, danh tính được xác thực, thời hạn hiệu lực và các thuộc tính sử dụng. Máy chủ giữ private key tương ứng và dùng nó trong quá trình bắt tay TLS.
+TLS server certificates are typically issued by a CA after verifying the organization or domain control according to the certificate type. A certificate contains the public key, verified identity, validity period, and usage attributes. The server holds the corresponding private key and uses it during the TLS handshake.
 
-Vòng đời vận hành có thể mô tả như sau:
+The operational lifecycle can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê hostname và endpoint] --> B[Theo dõi thời hạn và trạng thái]
-    B --> C[Tạo hoặc chọn key và CSR]
-    C --> D[CA xác minh domain / danh tính]
-    D --> E[CA cấp leaf certificate]
-    E --> F[Kiểm tra SAN, thời hạn và chain]
-    F --> G[Triển khai cert, key và chain]
-    G --> H[Reload hoặc rollout dịch vụ]
-    H --> I[Kiểm tra mọi endpoint và browser]
-    I --> J[Giám sát và lưu bằng chứng]
+    A[Inventory hostnames and endpoints] --> B[Monitor expiration and status]
+    B --> C[Generate or select key and CSR]
+    C --> D[CA validates domain / identity]
+    D --> E[CA issues leaf certificate]
+    E --> F[Verify SAN, validity, and chain]
+    F --> G[Deploy cert, key, and chain]
+    G --> H[Reload or roll out service]
+    H --> I[Verify all endpoints and browsers]
+    I --> J[Monitor and retain evidence]
     J --> B
 ```
 
-Các giai đoạn chính:
+Key stages:
 
-| Giai đoạn | Việc cần làm | Rủi ro nếu bỏ qua |
+| Stage | Tasks | Risk if skipped |
 |---|---|---|
-| Inventory | Xác định hostname, loại chứng chỉ, CA, nơi lưu key và endpoint phục vụ | Bỏ sót subdomain hoặc node đang dùng chứng chỉ cũ |
-| Monitoring | Theo dõi `notAfter`, trạng thái renewal và lỗi job | Chỉ phát hiện khi trình duyệt đã báo chứng chỉ hết hạn |
-| Authorization | Chứng minh quyền kiểm soát domain hoặc danh tính | CA từ chối cấp hoặc xác thực nhầm môi trường |
-| Issuance | Tạo CSR và nhận chứng chỉ mới | SAN, key usage hoặc thời hạn không đúng |
-| Deployment | Cài leaf certificate, intermediate chain và private key tương ứng | Mismatch key, thiếu chain hoặc cấu hình sai SNI |
-| Verification | Kiểm tra endpoint sau rollout và hành vi browser | Job báo thành công nhưng một node vẫn phục vụ cert cũ |
-| Retirement | Thu hồi hoặc loại bỏ vật liệu cũ theo chính sách | Key cũ tiếp tục được dùng hoặc bí mật còn lưu ngoài phạm vi |
+| Inventory | Identify hostnames, certificate types, CAs, key storage locations, and serving endpoints | Missing subdomains or nodes still serving old certificates |
+| Monitoring | Track `notAfter`, renewal status, and job errors | Discovering issues only when browsers report an expired certificate |
+| Authorization | Prove control over the domain or identity | CA refuses issuance or validates the wrong environment |
+| Issuance | Generate CSR and receive the new certificate | Incorrect SAN, key usage, or validity period |
+| Deployment | Install the leaf certificate, intermediate chain, and matching private key | Key mismatch, missing chain, or wrong SNI configuration |
+| Verification | Inspect endpoints post-rollout and check browser behavior | Job reports success while one node still serves an old cert |
+| Retirement | Revoke or remove old material according to policy | Old key continues to be used or secrets remain outside controlled scope |
 
-### 1.1. Những trường cần kiểm tra
+### 1.1. Fields to inspect
 
-Trước khi gia hạn, hãy hiểu các thuộc tính của chứng chỉ:
+Before renewing, understand certificate attributes:
 
-- **Subject:** danh tính được ghi trong chứng chỉ. Với xác thực hostname web hiện đại, không chỉ dựa vào Common Name.
-- **Subject Alternative Name (SAN):** chứa DNS name hoặc IP address mà chứng chỉ có hiệu lực. Trình duyệt đối chiếu hostname truy cập với SAN.
-- **Issuer:** CA hoặc intermediate CA đã ký chứng chỉ.
-- **Validity:** khoảng thời gian `Not Before` đến `Not After`.
-- **Public key:** thuật toán và kích thước khóa được chứng chỉ sử dụng.
-- **Key Usage / Extended Key Usage:** mục đích sử dụng khóa, ví dụ `Digital Signature` và `TLS Web Server Authentication`.
-- **Basic Constraints:** xác định chứng chỉ có phải CA certificate hay không.
-- **Signature Algorithm:** thuật toán chữ ký CA sử dụng.
+- **Subject:** the identity recorded in the certificate. For modern web hostname verification, do not rely solely on the Common Name.
+- **Subject Alternative Name (SAN):** contains the DNS names or IP addresses for which the certificate is valid. Browsers match the accessed hostname against the SAN.
+- **Issuer:** the CA or intermediate CA that signed the certificate.
+- **Validity:** the `Not Before` to `Not After` time window.
+- **Public key:** the algorithm and key size used by the certificate.
+- **Key Usage / Extended Key Usage:** permitted key purposes, such as `Digital Signature` and `TLS Web Server Authentication`.
+- **Basic Constraints:** specifies whether the certificate is a CA certificate.
+- **Signature Algorithm:** the signature algorithm used by the CA.
 
-Wildcard `*.example.test` thường bao phủ một nhãn con như `api.example.test`, nhưng không bao phủ `example.test` và không bao phủ nhiều cấp như `v2.api.example.test`. Nếu cần domain gốc, phải đưa domain gốc vào SAN riêng.
+A wildcard `*.example.test` typically covers a single sub-label such as `api.example.test`, but does not cover `example.test` and does not cover multiple levels like `v2.api.example.test`. If the apex domain is needed, it must be included as a separate SAN entry.
 
-Chứng chỉ mới cần đáp ứng hostname thực tế, loại key và thuật toán được hệ thống hỗ trợ, mục đích sử dụng và yêu cầu của CA/trust store. Đừng giả định đổi chứng chỉ sẽ tự động sửa được DNS sai hoặc cấu hình SNI sai.
+The new certificate must match the actual hostnames, key types and algorithms supported by the system, intended usage, and CA/trust store requirements. Do not assume replacing a certificate will automatically fix misconfigured DNS or wrong SNI settings.
 
-### 1.2. Phân biệt chứng chỉ máy chủ và chứng chỉ client
+### 1.2. Distinguishing server certificates from client certificates
 
-Chứng chỉ máy chủ được server trình ra để browser xác minh server trong HTTPS. Chứng chỉ client được dùng trong mTLS để server xác minh client; trình duyệt hoặc ứng dụng client có thể phải chọn và trình chứng chỉ client khi server yêu cầu.
+A server certificate is presented by the server so the browser can verify the server over HTTPS. A client certificate is used in mTLS so the server can verify the client; the browser or client application may need to select and present a client certificate when requested by the server.
 
-Hai loại chứng chỉ có thể cùng dùng TLS nhưng khác mục đích, EKU, chủ thể quản lý và quy trình phân phối. Không dùng chứng chỉ server thay cho client certificate nếu CA không cấp đúng mục đích. Khi gia hạn mTLS, cần kiểm tra cả trust store phía server và client, không chỉ chứng chỉ website.
+Both certificate types use TLS, but they differ in purpose, EKU, managing principal, and distribution workflow. Do not use a server certificate in place of a client certificate if the CA did not issue it for that purpose. When renewing mTLS, check both server and client trust stores, not just the website certificate.
 
-## 2. Lập inventory và kế hoạch gia hạn
+## 2. Building an inventory and renewal plan
 
-Một hệ thống có thể có nhiều điểm kết thúc TLS: CDN, load balancer, ingress controller, reverse proxy, web server, API gateway, máy chủ origin và endpoint nội bộ. Cùng một hostname có thể được phục vụ bởi nhiều node hoặc nhiều vùng địa lý.
+A system may have multiple TLS termination points: CDN, load balancer, ingress controller, reverse proxy, web server, API gateway, origin servers, and internal endpoints. A single hostname can be served by multiple nodes or geographic regions.
 
-Inventory tối thiểu nên ghi:
+A minimal inventory should record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Hostname/SAN | Tên miền hoặc IP được chứng chỉ bao phủ |
-| Endpoint | CDN, load balancer, ingress, reverse proxy hoặc server |
-| Owner | Nhóm chịu trách nhiệm vận hành |
-| CA / loại cấp | Public CA, private CA, wildcard, DV/OV/EV hoặc loại nội bộ |
-| Fingerprint / serial | Định danh chứng chỉ đang được triển khai |
-| Not Before / Not After | Thời gian bắt đầu và kết thúc hiệu lực |
-| Key location | Secret manager, HSM, filesystem hoặc dịch vụ quản lý khóa |
-| Renewal method | ACME, quy trình CA nội bộ hoặc thao tác được phê duyệt |
-| Challenge / validation | HTTP-01, DNS-01, TLS-ALPN-01 hoặc xác minh khác |
-| Deployment path | Nơi chứng chỉ được cài và cách reload |
-| Monitoring | Cảnh báo hạn dùng, job status và endpoint health |
+| Hostname/SAN | Domain names or IPs covered by the certificate |
+| Endpoint | CDN, load balancer, ingress, reverse proxy, or server |
+| Owner | Team responsible for operations |
+| CA / issuance type | Public CA, private CA, wildcard, DV/OV/EV, or internal type |
+| Fingerprint / serial | Identifier of the currently deployed certificate |
+| Not Before / Not After | Validity start and end timestamps |
+| Key location | Secret manager, HSM, filesystem, or key management service |
+| Renewal method | ACME, internal CA workflow, or approved manual procedure |
+| Challenge / validation | HTTP-01, DNS-01, TLS-ALPN-01, or other validation method |
+| Deployment path | Where the certificate is installed and how services reload |
+| Monitoring | Expiration alerts, job status, and endpoint health |
 
-Hãy rà soát cả các hostname ít truy cập, redirect domain, API phụ, static asset domain và subdomain phục vụ login. Chứng chỉ wildcard cũng cần được ghi rõ nơi sử dụng vì phạm vi private key có thể rộng hơn một endpoint.
+Also review low-traffic hostnames, redirect domains, secondary APIs, static asset domains, and login subdomains. Wildcard certificates must also have all usage locations documented because the private key's blast radius can span more than one endpoint.
 
-### 2.1. Lập lịch trước hạn
+### 2.1. Scheduling ahead of expiration
 
-Không đợi tới ngày hết hạn mới bắt đầu gia hạn. Đặt cửa sổ renewal đủ rộng để xử lý lỗi DNS, CA, quota, phê duyệt hoặc rollout. Mốc cảnh báo nên dựa trên thời hạn chứng chỉ, tần suất phát hành và thời gian xử lý sự cố. Với chứng chỉ ngắn hạn tự động, có thể bắt đầu kiểm tra khi còn vài tuần; với chứng chỉ dài hạn hoặc quy trình phê duyệt thủ công, cần lập kế hoạch sớm hơn.
+Do not wait until the expiration date to start renewing. Set a renewal window wide enough to handle DNS, CA, quota, approval, or rollout failures. Alert thresholds should be based on certificate lifetime, issuance frequency, and incident response time. For short-lived automated certificates, checks can start with a few weeks remaining; for long-lived certificates or manual approval workflows, plan earlier.
 
-Nên có ít nhất các ngưỡng:
+Include at least these thresholds:
 
-- **Thông báo sớm:** chứng chỉ bước vào cửa sổ renewal.
-- **Cảnh báo hành động:** renewal job chưa thành công hoặc chứng chỉ còn ít ngày.
-- **Cảnh báo khẩn:** chứng chỉ sắp hết hạn, endpoint phục vụ serial/fingerprint cũ hoặc renewal bị lỗi liên tiếp.
+- **Early notice:** the certificate has entered its renewal window.
+- **Actionable warning:** the renewal job has not succeeded or few days remain on the certificate.
+- **Critical alert:** the certificate is about to expire, an endpoint is serving an old serial/fingerprint, or renewal has failed repeatedly.
 
-Theo dõi cả `Not After` trên endpoint đang phục vụ và trạng thái job. Job chạy xanh không đảm bảo mọi node đã nhận chứng chỉ mới; ngược lại, một endpoint đang phục vụ chứng chỉ còn hạn không chứng minh quy trình tự động đã sẵn sàng cho kỳ tiếp theo.
+Monitor both `Not After` on the live serving endpoint and job status. A green job run does not guarantee every node received the new certificate; conversely, an endpoint currently serving a valid certificate does not prove automation is ready for the next cycle.
 
-## 3. CSR, private key và certificate chain
+## 3. CSR, private keys, and certificate chains
 
-### 3.1. Tạo key và CSR
+### 3.1. Generating keys and CSRs
 
-CSR (Certificate Signing Request) chứa public key và thông tin yêu cầu cấp chứng chỉ. Private key được tạo và giữ ở phía người yêu cầu; CSR được gửi cho CA. CA không cần nhận private key để ký chứng chỉ.
+A CSR (Certificate Signing Request) contains the public key and information requesting certificate issuance. The private key is generated and kept on the requester's side; the CSR is sent to the CA. The CA does not need to receive the private key to sign a certificate.
 
-Ví dụ tạo private key RSA và CSR bằng OpenSSL cho mục đích minh họa:
+Example generating an RSA private key and CSR with OpenSSL for illustration:
 
 ```bash
 openssl req -new -newkey rsa:3072 -nodes \
@@ -120,160 +120,160 @@ openssl req -new -newkey rsa:3072 -nodes \
   -addext "subjectAltName=DNS:example.test,DNS:www.example.test"
 ```
 
-Tùy chính sách, có thể dùng ECDSA với đường cong và tham số được nền tảng hỗ trợ. Tham số `-nodes` tạo private key không được mã hóa bằng passphrase trong file đầu ra; chỉ dùng trong môi trường kiểm soát và phải bảo vệ file ngay khi tạo. Với production, ưu tiên sinh key trong HSM, KMS hoặc secret manager có cơ chế truy cập phù hợp nếu kiến trúc hỗ trợ.
+Depending on policy, ECDSA may be used with curves and parameters supported by the platform. The `-nodes` flag writes the private key without passphrase encryption in the output file; use it only in controlled environments and protect the file immediately upon creation. For production, prefer generating keys inside an HSM, KMS, or secret manager with appropriate access controls if the architecture supports it.
 
-Nếu dùng lại key khi gia hạn, CSR mới vẫn phải khớp key đó. Nếu xoay key, tạo key mới và CSR tương ứng; không ghi đè key cũ trước khi chứng chỉ mới được xác minh và triển khai thành công. Khi key cũ bị nghi lộ, phải xoay key và xử lý như sự cố bảo mật, không chỉ gia hạn cùng key.
+If reusing a key upon renewal, the new CSR must still match that key. If rotating the key, generate a new key and corresponding CSR; do not overwrite the old key before the new certificate is verified and successfully deployed. When an old key is suspected of compromise, you must rotate the key and handle it as a security incident rather than renewing with the same key.
 
-### 3.2. Bảo vệ private key
+### 3.2. Protecting private keys
 
-Private key là bí mật có khả năng cho phép kẻ tấn công giả mạo endpoint nếu còn hiệu lực và được chấp nhận. Các nguyên tắc vận hành:
+A private key is a secret that can allow an attacker to impersonate the endpoint while the certificate remains valid and trusted. Operational principles:
 
-- Giới hạn quyền đọc private key cho tiến trình hoặc nhóm vận hành cần thiết.
-- Không commit key vào Git, container image công khai, artifact CI hoặc ticket.
-- Không gửi key qua email/chat hoặc đưa vào log lệnh.
-- Mã hóa khi lưu và kiểm soát quyền truy cập, audit theo chính sách tổ chức.
-- Tách quyền quản lý DNS challenge khỏi quyền truy cập private key nếu có thể.
-- Có quy trình backup/restore được bảo vệ; kiểm tra backup không làm phát sinh bản sao ngoài kiểm soát.
-- Xoay key khi có nghi ngờ lộ lọt, thay đổi ranh giới tin cậy hoặc theo chính sách crypto.
+- Restrict read permissions on private keys to required processes or operations groups.
+- Never commit keys to Git, public container images, CI artifacts, or tickets.
+- Never send keys over email/chat or print them into command logs.
+- Encrypt at rest and enforce access control and auditing per organizational policy.
+- Separate DNS challenge management permissions from private key access permissions where possible.
+- Maintain a protected backup/restore process; ensure backups do not create uncontrolled copies.
+- Rotate keys upon suspected exposure, trust boundary changes, or cryptographic policy schedules.
 
-Quyền file trên Linux thường cần giới hạn ở mức chỉ tiến trình TLS hoặc nhóm vận hành được phép đọc, ví dụ `0600` cho private key trong trường hợp phù hợp. Quyền chính xác phụ thuộc user chạy dịch vụ và cơ chế secret mount; không đặt quyền rộng chỉ để tránh lỗi permission.
+File permissions on Linux typically need to be restricted so only the TLS process or operations group can read them, such as `0600` for a private key where appropriate. Exact permissions depend on the service user and secret mounting mechanism; never set overly broad permissions just to avoid permission errors.
 
-### 3.3. Kiểm tra key khớp certificate
+### 3.3. Verifying key-to-certificate match
 
-Có thể so sánh public key được trích từ private key và certificate. Ví dụ với RSA/ECDSA qua định dạng public key PEM:
+You can compare the public key extracted from the private key and the certificate. Example for RSA/ECDSA using PEM public key format:
 
 ```bash
 openssl pkey -in example.test.key -pubout -outform pem | openssl sha256
 openssl x509 -in example.test.crt -pubkey -noout | openssl pkey -pubin -outform pem | openssl sha256
 ```
 
-Hai fingerprint của public key phải giống nhau. Lệnh chỉ đọc public key đã trích xuất; không in private key ra màn hình hoặc log.
+Both public key fingerprints must match. These commands only read the extracted public key; do not print the private key to the screen or logs.
 
 ### 3.4. Certificate chain
 
-Server thường gửi leaf certificate cùng các intermediate certificate cần thiết để browser xây dựng đường dẫn tin cậy tới root CA đã được trust store chấp nhận. Root certificate thường không cần gửi trong TLS handshake vì browser đã có root trong trust store.
+Servers typically send the leaf certificate together with the required intermediate certificates so browsers can build a trust path to a root CA accepted by the trust store. The root certificate usually does not need to be sent during the TLS handshake because browsers already have roots in their trust store.
 
-Thứ tự trong full chain thường là leaf certificate trước, sau đó là intermediate certificate tiếp theo. Thiếu intermediate có thể khiến một số client không xây dựng được chain dù một trình duyệt khác vẫn kết nối nhờ cache hoặc cơ chế tải intermediate riêng.
+The order in a full chain is usually the leaf certificate first, followed by subsequent intermediate certificates. Missing intermediates can prevent some clients from building the chain even when another browser still connects due to caching or separate intermediate fetching mechanisms.
 
-Không ghép chứng chỉ cũ và mới tùy tiện. Dùng chain do CA cung cấp cho đúng leaf certificate và kiểm tra bằng công cụ xác minh trước khi deploy.
+Do not splice old and new certificates arbitrarily. Use the chain provided by the CA for that exact leaf certificate and verify with validation tools before deploying.
 
-## 4. Gia hạn tự động với ACME
+## 4. Automated renewal with ACME
 
-ACME là giao thức cho phép client tự động trao đổi với CA để tạo account, chứng minh quyền kiểm soát domain, yêu cầu cấp và gia hạn chứng chỉ. Các client phổ biến có thể tích hợp với web server, DNS provider hoặc hệ thống điều phối.
+ACME is a protocol allowing clients to automatically interact with a CA to create accounts, prove domain control, and request certificate issuance and renewal. Common clients can integrate with web servers, DNS providers, or orchestration systems.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Client tạo hoặc dùng ACME account đã đăng ký.
-2. Client yêu cầu CA cấp chứng chỉ cho một tập hostname.
-3. CA đưa ra challenge để xác minh quyền kiểm soát tên miền.
-4. Client hoàn thành challenge.
-5. CA xác minh và cấp chứng chỉ.
-6. Client lưu certificate/key/chain và chạy deploy hook hoặc cập nhật secret.
-7. Hệ thống nạp chứng chỉ mới và kiểm tra endpoint.
+1. The client creates or uses a registered ACME account.
+2. The client requests the CA to issue a certificate for a set of hostnames.
+3. The CA issues a challenge to verify domain control.
+4. The client completes the challenge.
+5. The CA verifies and issues the certificate.
+6. The client saves the certificate/key/chain and runs a deploy hook or updates secrets.
+7. The system loads the new certificate and verifies endpoints.
 
 ### 4.1. HTTP-01
 
-Với HTTP-01, client phục vụ token challenge tại đường dẫn dưới đây trên hostname cần xác minh:
+With HTTP-01, the client serves a challenge token at the following path on the hostname being verified:
 
 ```text
 http://example.test/.well-known/acme-challenge/<token>
 ```
 
-CA truy cập qua HTTP cổng 80. Challenge có thể cần hoạt động trước khi redirect hoặc routing đặc biệt làm mất đường dẫn. Kiểm tra CDN, reverse proxy và load balancer chuyển đúng request challenge tới ACME client.
+The CA accesses HTTP port 80. The challenge may need to succeed before redirects or special routing strip or alter the path. Verify that CDNs, reverse proxies, and load balancers forward challenge requests properly to the ACME client.
 
-HTTP-01 phù hợp với hostname có thể phục vụ challenge qua cổng 80. Nó không cấp chứng chỉ wildcard.
+HTTP-01 is suitable for hostnames that can serve challenges over port 80. It cannot issue wildcard certificates.
 
 ### 4.2. DNS-01
 
-Với DNS-01, client tạo TXT record dưới `_acme-challenge` để chứng minh quyền kiểm soát domain. Phương thức này có thể dùng cho wildcard certificate và không yêu cầu mở cổng HTTP của endpoint.
+With DNS-01, the client creates a TXT record under `_acme-challenge` to prove domain control. This method can be used for wildcard certificates and does not require opening an HTTP port on the endpoint.
 
 ```text
 _acme-challenge.example.test TXT "<challenge-value>"
 ```
 
-Kiểm tra:
+Check:
 
-- API credential của DNS provider chỉ có quyền chỉnh sửa zone/record cần thiết.
-- Secret dùng cho DNS automation được lưu trong secret manager và có audit.
-- Record TXT được publish đúng tên và giá trị.
-- DNS propagation hoàn tất trước khi CA xác minh.
-- Cleanup record cũ không xóa nhầm TXT record đang được challenge khác sử dụng.
+- The DNS provider API credential only has permission to modify the necessary zones/records.
+- Secrets used for DNS automation are stored in a secret manager with auditing.
+- The TXT record is published with the correct name and value.
+- DNS propagation completes before CA verification.
+- Old record cleanup does not accidentally delete a TXT record currently in use by another challenge.
 
-DNS-01 có thể tạo quyền rất rộng nếu API token được cấp quyền sửa toàn bộ DNS zone. Hãy dùng credential scope hẹp, tách môi trường và xoay token khi có nghi ngờ lộ lọt.
+DNS-01 can create overly broad permissions if an API token is granted permission to edit the entire DNS zone. Use narrowly scoped credentials, separate environments, and rotate tokens if leakage is suspected.
 
 ### 4.3. TLS-ALPN-01
 
-TLS-ALPN-01 xác minh domain thông qua một bắt tay TLS đặc biệt trên cổng 443 với ALPN protocol dành cho ACME. Nó phù hợp với một số kiến trúc có thể điều khiển trực tiếp endpoint TLS. Cần bảo đảm load balancer hoặc proxy không làm mất challenge protocol trước khi tới ACME client.
+TLS-ALPN-01 validates domains via a special TLS handshake on port 443 using an ALPN protocol designated for ACME. It fits architectures that directly control the TLS endpoint. Ensure load balancers or proxies do not drop or terminate the challenge protocol before it reaches the ACME client.
 
-### 4.4. Dùng môi trường staging khi thử nghiệm
+### 4.4. Using a staging environment during testing
 
-CA có giới hạn cấp chứng chỉ và có thể áp dụng rate limit. Khi phát triển automation, hãy dùng staging endpoint của CA nếu được hỗ trợ để kiểm tra luồng challenge và deploy mà không tiêu tốn quota production hoặc phát hành chứng chỉ không được browser trust.
+CAs have issuance limits and may enforce rate limits. When developing automation, use the CA's staging endpoint if supported to test challenge and deployment flows without consuming production quotas or issuing certificates not trusted by browsers.
 
-Staging certificate thường không được trust store công khai tin cậy. Đó là điều mong đợi; không cài root staging vào máy người dùng production để làm cho test xanh.
+Staging certificates are typically not trusted by public trust stores. That is expected; never install a staging root onto production user machines just to make tests pass.
 
-## 5. Thiết kế quy trình renewal an toàn
+## 5. Designing a safe renewal workflow
 
-Một quy trình tự động tốt cần quản lý cả việc cấp, triển khai và xác minh. Tự động lấy certificate nhưng yêu cầu người vận hành nhớ reload service vẫn có thể dẫn tới hết hạn.
+A good automated process must manage issuance, deployment, and verification together. Automatically fetching a certificate while still requiring an operator to remember to reload the service can still lead to expiration.
 
-### 5.1. Các bước của renewal job
+### 5.1. Renewal job steps
 
-| Bước | Hành động | Điều kiện thành công |
+| Step | Action | Success criteria |
 |---|---|---|
-| Preflight | Kiểm tra DNS, quyền challenge, CA endpoint và disk/secret storage | Hệ thống sẵn sàng thực hiện renewal |
-| Renew | Yêu cầu CA cấp mới khi certificate bước vào cửa sổ renewal | Client nhận cert mới và exit code thành công |
-| Validate | Kiểm tra SAN, validity, issuer, EKU, chain và key match | Certificate đáp ứng baseline |
-| Stage | Đưa cert/key/chain vào vị trí versioned hoặc secret store | File/secret có quyền và nội dung đúng |
-| Deploy | Cập nhật cấu hình và reload/rollout dịch vụ | Tất cả instance nạp được cấu hình mới |
-| Verify | Kết nối từ bên ngoài theo SNI và kiểm tra served certificate | Endpoint phục vụ fingerprint mới, chain hợp lệ |
-| Notify | Gửi trạng thái job, thời hạn mới và lỗi nếu có | Owner nhận được kết quả có thể hành động |
+| Preflight | Check DNS, challenge permissions, CA endpoint, and disk/secret storage | System is ready to perform renewal |
+| Renew | Request a new certificate from the CA when entering the renewal window | Client receives the new cert and exits successfully |
+| Validate | Check SAN, validity, issuer, EKU, chain, and key match | Certificate meets baseline requirements |
+| Stage | Place new cert/key/chain in a versioned location or secret store | Files/secrets have correct permissions and contents |
+| Deploy | Update configuration and reload/roll out the service | All instances load the new configuration |
+| Verify | Connect externally using SNI and inspect the served certificate | Endpoint serves the new fingerprint with a valid chain |
+| Notify | Send job status, new expiration, and any errors | Owners receive actionable results |
 
-Các bước phải có log và mã trạng thái, nhưng log không được chứa private key, token hoặc nội dung challenge nhạy cảm không cần thiết.
+Steps must produce logs and status codes, but logs must never contain private keys, tokens, or unnecessary sensitive challenge data.
 
-### 5.2. Lập lịch và deploy hook
+### 5.2. Scheduling and deploy hooks
 
-Chạy renewal client theo lịch định kỳ, ví dụ systemd timer, cron, scheduler của nền tảng hoặc controller quản lý chứng chỉ. Client thường tự xác định chứng chỉ nào đã tới thời điểm cần gia hạn; việc chạy job định kỳ không có nghĩa lúc nào cũng phát hành chứng chỉ mới.
+Run the renewal client on a periodic schedule, such as a systemd timer, cron, platform scheduler, or certificate management controller. Clients typically determine which certificates are due for renewal; running the job periodically does not mean a new certificate is issued every run.
 
-Với Certbot, có thể thử renewal flow bằng:
+With Certbot, you can test the renewal flow using:
 
 ```bash
 sudo certbot renew --dry-run
 ```
 
-Kiểm tra chứng chỉ mà Certbot quản lý:
+Inspect certificates managed by Certbot:
 
 ```bash
 sudo certbot certificates
 ```
 
-Chỉ reload dịch vụ sau khi chứng chỉ thực sự được gia hạn và đã vượt qua bước kiểm tra. Có thể cấu hình deploy hook riêng, ví dụ script kiểm tra cấu hình rồi reload Nginx. Hook phải trả exit code phù hợp và ghi nhận lỗi để monitoring phát hiện.
+Only reload services after the certificate has actually been renewed and passed validation checks. A dedicated deploy hook can be configured, such as a script that tests configuration and reloads Nginx. The hook must return an appropriate exit code and log errors so monitoring can detect failures.
 
-Không dùng restart/reload mù quáng nếu chưa xác minh file và cấu hình. Một cấu hình lỗi có thể khiến service không nạp được chứng chỉ mới hoặc làm gián đoạn kết nối đang hoạt động.
+Do not perform blind restarts/reloads without verifying files and configuration first. A broken configuration can prevent the service from loading the new certificate or disrupt active connections.
 
-### 5.3. Triển khai theo kiểu atomic
+### 5.3. Atomic deployment
 
-Để giảm thời gian gián đoạn:
+To minimize disruption:
 
-1. Lưu certificate, chain và private key mới vào thư mục/version riêng.
-2. Kiểm tra certificate-key match, SAN, chain và thời hạn.
-3. Kiểm tra cấu hình server trỏ đúng file mới.
-4. Chạy lệnh kiểm tra cấu hình, ví dụ `nginx -t` nếu dùng Nginx.
-5. Cập nhật symlink hoặc secret reference theo cơ chế atomic của nền tảng.
-6. Reload graceful hoặc rollout từng node theo kế hoạch.
-7. Kiểm tra từng node và endpoint công khai.
+1. Save the new certificate, chain, and private key into a separate directory/version.
+2. Verify certificate-key match, SAN, chain, and validity dates.
+3. Verify server configuration points to the new files.
+4. Run a configuration check command, such as `nginx -t` if using Nginx.
+5. Update symlinks or secret references using the platform's atomic mechanism.
+6. Perform a graceful reload or planned node-by-node rollout.
+7. Verify individual nodes and public endpoints.
 
-Không xóa chứng chỉ cũ ngay khi file mới được ghi. Giữ phiên bản trước trong khoảng rollback được kiểm soát, nhưng không để private key cũ tồn tại lâu hơn chính sách yêu cầu. Nếu key cũ bị lộ, không giữ lại để rollback như một chứng chỉ bình thường; cần xử lý thu hồi và containment.
+Do not delete the old certificate immediately when the new file is written. Retain the previous version for a controlled rollback window, while ensuring old private keys do not persist longer than policy allows. If the old key was compromised, do not keep it for rollback like a normal certificate; execute revocation and containment procedures instead.
 
-### 5.4. Nhiều node, CDN và load balancer
+### 5.4. Multiple nodes, CDNs, and load balancers
 
-Nếu TLS kết thúc ở CDN hoặc load balancer, chứng chỉ cần được cập nhật tại lớp đó. Chứng chỉ ở origin server có thể khác chứng chỉ browser nhìn thấy. Nếu TLS kết thúc ở nhiều lớp, hãy lập sơ đồ rõ từng đoạn kết nối và xác định CA/trust policy ở mỗi đoạn.
+If TLS terminates at a CDN or load balancer, the certificate must be updated at that layer. The certificate on the origin server may differ from what the browser sees. If TLS terminates at multiple layers, clearly map each connection segment and define the CA/trust policy for each segment.
 
-Với rollout nhiều node, kiểm tra serial hoặc fingerprint từ từng node hoặc qua từng vùng. Một số node có thể vẫn phục vụ certificate cũ do deployment không đồng bộ, cache control plane hoặc cấu hình SNI riêng.
+For multi-node rollouts, check serials or fingerprints from individual nodes or across regions. Some nodes may still serve the old certificate due to unsynchronized deployments, control plane caching, or separate SNI configurations.
 
-## 6. Kiểm tra chứng chỉ trước khi triển khai
+## 6. Inspecting certificates before deployment
 
-### 6.1. Đọc thông tin certificate
+### 6.1. Reading certificate details
 
-Dùng OpenSSL để xem subject, issuer, thời hạn và SAN:
+Use OpenSSL to inspect subject, issuer, validity, and SAN:
 
 ```bash
 openssl x509 -in example.test.crt -noout \
@@ -281,19 +281,19 @@ openssl x509 -in example.test.crt -noout \
   -ext subjectAltName,keyUsage,extendedKeyUsage
 ```
 
-Xác minh SAN có đủ mọi hostname yêu cầu. Kiểm tra `Not Before` và `Not After` theo thời gian UTC, issuer và EKU cho phép TLS server authentication.
+Verify that the SAN includes every required hostname. Check `Not Before` and `Not After` in UTC, the issuer, and that EKU permits TLS server authentication.
 
-Có thể kiểm tra certificate còn hiệu lực ít nhất 30 ngày nữa hay không:
+You can check whether a certificate remains valid for at least 30 more days:
 
 ```bash
 openssl x509 -in example.test.crt -checkend 2592000 -noout
 ```
 
-Lệnh trả exit code `0` nếu certificate còn hiệu lực qua khoảng thời gian chỉ định, và exit code khác `0` nếu hết hạn sớm hơn hoặc không đọc được certificate. Điều chỉnh số giây theo ngưỡng cảnh báo của hệ thống.
+The command returns exit code `0` if the certificate remains valid beyond the specified duration, and a non-zero exit code if it expires sooner or cannot be read. Adjust the number of seconds according to system alert thresholds.
 
-### 6.2. Xác minh certificate chain
+### 6.2. Verifying the certificate chain
 
-Khi có file leaf và intermediate chain do CA cung cấp:
+When you have the leaf file and intermediate chain provided by the CA:
 
 ```bash
 openssl verify -purpose sslserver \
@@ -302,11 +302,11 @@ openssl verify -purpose sslserver \
   example.test.crt
 ```
 
-`trusted-roots.pem` phải là trust anchor phù hợp với môi trường cần kiểm tra. Không dùng một root tự tạo để kết luận browser công khai sẽ tin cậy chứng chỉ.
+`trusted-roots.pem` must be the trust anchor appropriate for the environment under test. Do not use a self-created root to conclude that public browsers will trust the certificate.
 
-### 6.3. Xác minh endpoint đang phục vụ chứng chỉ nào
+### 6.3. Verifying which certificate an endpoint is serving
 
-Kết nối với SNI hostname:
+Connect with the SNI hostname:
 
 ```bash
 openssl s_client -connect example.test:443 \
@@ -315,211 +315,211 @@ openssl s_client -connect example.test:443 \
   -verify_hostname example.test < /dev/null
 ```
 
-Kiểm tra certificate leaf được trình ra, chain, kết quả xác minh và hostname. Tham số có thể khác theo phiên bản OpenSSL; nếu công cụ không hỗ trợ `-verify_hostname`, dùng phương thức tương đương được phiên bản hỗ trợ và xác minh SAN riêng.
+Check the presented leaf certificate, chain, verification result, and hostname. Flags may vary by OpenSSL version; if your tool version does not support `-verify_hostname`, use an equivalent mechanism supported by that version and verify the SAN separately.
 
-SNI rất quan trọng khi một địa chỉ IP phục vụ nhiều hostname. Nếu bỏ `-servername`, máy chủ có thể trả certificate mặc định khác với certificate browser nhận khi truy cập domain thật.
+SNI is critical when a single IP address serves multiple hostnames. If `-servername` is omitted, the server may return a default certificate that differs from what browsers receive when accessing the real domain.
 
-### 6.4. So sánh fingerprint
+### 6.4. Comparing fingerprints
 
-Ghi lại fingerprint SHA-256 của certificate mới và so sánh với certificate đang phục vụ sau rollout. Fingerprint là định danh certificate, không phải bí mật. Không so sánh private key bằng cách in nội dung key ra log.
+Record the SHA-256 fingerprint of the new certificate and compare it with the certificate served after rollout. A fingerprint is a certificate identifier, not a secret. Do not compare private keys by printing key contents to logs.
 
-## 7. Xác minh từ góc nhìn trình duyệt
+## 7. Verifying from the browser perspective
 
-Sau khi triển khai, mở website bằng hostname thực tế qua HTTPS. Kiểm tra thông tin certificate trong giao diện bảo mật của trình duyệt hoặc phần Security/Network details của DevTools, tùy trình duyệt.
+After deployment, open the website via its actual hostname over HTTPS. Inspect certificate details in the browser's security UI or the Security/Network details section of DevTools, depending on the browser.
 
-Các điểm cần xác minh:
+Points to verify:
 
-- Browser không hiển thị cảnh báo chứng chỉ.
-- Hostname trong URL được bao phủ bởi SAN.
-- Certificate còn hiệu lực và chain được xây dựng tới trust anchor được chấp nhận.
-- Intermediate certificate được server gửi đầy đủ.
-- Kết nối sử dụng phiên bản TLS và cipher suite đáp ứng baseline.
-- Redirect HTTP sang HTTPS hoạt động theo thiết kế.
-- Các API, WebSocket, font, script và tài nguyên khác vẫn tải được.
-- Cookie `Secure` tiếp tục được gửi trong đúng ngữ cảnh.
-- HSTS tiếp tục được áp dụng sau khi browser nhận policy qua HTTPS.
+- The browser displays no certificate warnings.
+- The hostname in the URL is covered by the SAN.
+- The certificate is valid and the chain builds to an accepted trust anchor.
+- Intermediate certificates are served completely by the server.
+- The connection uses a TLS version and cipher suite meeting the baseline.
+- HTTP-to-HTTPS redirects operate as designed.
+- APIs, WebSockets, fonts, scripts, and other resources still load.
+- `Secure` cookies continue to be sent in the proper context.
+- HSTS continues to be enforced after the browser receives the policy over HTTPS.
 
-Kiểm tra ít nhất một trình duyệt đại diện theo ma trận hỗ trợ của sản phẩm. Các browser/OS có trust store và hành vi cập nhật khác nhau; một máy có cache intermediate hoặc trust store riêng không đại diện cho tất cả người dùng.
+Test in at least one representative browser from the product's support matrix. Browsers and OSes have differing trust stores and update behaviors; a machine with cached intermediates or a custom trust store does not represent all users.
 
-### 7.1. HSTS và chứng chỉ hết hạn
+### 7.1. HSTS and expired certificates
 
-HSTS yêu cầu browser dùng HTTPS cho host trong thời gian policy có hiệu lực. Nếu certificate hết hạn hoặc không hợp lệ, người dùng có thể không có cách bỏ qua cảnh báo thông thường, tùy trạng thái HSTS và browser. Vì vậy, monitoring hạn dùng và rollout chứng chỉ phải hoàn tất trước expiry.
+HSTS requires browsers to use HTTPS for the host while the policy is active. If a certificate expires or becomes invalid, users may have no normal way to bypass warnings, depending on HSTS state and browser. Therefore, expiration monitoring and certificate rollout must complete before expiry.
 
-Gia hạn certificate không tự động xóa hoặc thay đổi HSTS. Sau renewal, kiểm tra response HTTPS vẫn có `Strict-Transport-Security` với `max-age` và phạm vi `includeSubDomains`/preload đúng với baseline.
+Renewing a certificate does not automatically remove or change HSTS. After renewal, verify HTTPS responses still include `Strict-Transport-Security` with the `max-age` and `includeSubDomains`/preload scope matching the baseline.
 
-### 7.2. TLS và các cơ chế browser khác
+### 7.2. TLS and other browser mechanisms
 
-Sau khi thay certificate, kiểm tra các cơ chế phụ thuộc HTTPS:
+After replacing a certificate, verify mechanisms that depend on HTTPS:
 
-- Cookie `Secure` và luồng đăng nhập.
-- CORS giữa frontend và API trên các hostname khác nhau.
-- CSP `connect-src` nếu endpoint hoặc scheme đã thay đổi.
-- WebSocket `wss://` và các kết nối realtime.
-- Service Worker registration và cache nếu origin hoặc redirect thay đổi.
-- Mixed content, bảo đảm tài nguyên không bị gọi qua HTTP.
+- `Secure` cookies and login flows.
+- CORS between frontend and API across different hostnames.
+- CSP `connect-src` if endpoints or schemes changed.
+- `wss://` WebSockets and real-time connections.
+- Service Worker registration and caches if origins or redirects changed.
+- Mixed content, ensuring resources are not requested over HTTP.
 
-Chứng chỉ hợp lệ là điều kiện cần cho HTTPS; nó không thay thế xác thực người dùng, phân quyền hoặc chính sách trình duyệt khác.
+A valid certificate is a prerequisite for HTTPS; it does not replace user authentication, authorization, or other browser policies.
 
-## 8. Monitoring và cảnh báo
+## 8. Monitoring and alerting
 
-Monitoring phải kiểm tra cả dữ liệu certificate và endpoint thực tế. Có thể dùng scanner TLS, synthetic probe, công cụ giám sát chứng chỉ hoặc script định kỳ.
+Monitoring must inspect both certificate metadata and live endpoints. You can use TLS scanners, synthetic probes, certificate monitoring tools, or scheduled scripts.
 
-Nên theo dõi:
+Signals to track:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Days to expiry / `Not After` | Thời gian còn lại trước khi chứng chỉ hết hạn |
-| Renewal job exit status | Job có chạy và hoàn thành thành công không |
-| Last successful renewal | Lần gia hạn gần nhất thành công |
-| Served serial/fingerprint | Endpoint đang trình certificate nào |
-| SAN mismatch | Hostname truy cập có nằm trong SAN không |
-| Chain verification | Client có xây dựng được chuỗi tin cậy không |
-| TLS handshake health | Endpoint có hoàn tất bắt tay TLS không |
-| Node/region coverage | Tất cả node và vùng có certificate đồng nhất theo kế hoạch không |
-| Challenge status | DNS/HTTP/TLS challenge có hoàn tất không |
+| Days to expiry / `Not After` | Time remaining before certificate expiration |
+| Renewal job exit status | Whether the job ran and completed successfully |
+| Last successful renewal | Most recent successful renewal timestamp |
+| Served serial/fingerprint | Which certificate the endpoint is currently presenting |
+| SAN mismatch | Whether the accessed hostname is in the SAN |
+| Chain verification | Whether clients can build a valid trust chain |
+| TLS handshake health | Whether the endpoint completes TLS handshakes |
+| Node/region coverage | Whether all nodes and regions serve the planned certificate consistently |
+| Challenge status | Whether DNS/HTTP/TLS challenges completed |
 
-Đặt cảnh báo theo thời gian còn lại, trạng thái job và endpoint. Cảnh báo cần có owner, mức độ ưu tiên, hướng dẫn hành động và đường dẫn tới runbook. Không gửi private key hoặc challenge secret qua hệ thống cảnh báo.
+Configure alerts based on remaining validity, job status, and endpoint checks. Alerts must include an owner, priority level, action guidance, and a link to a runbook. Do not send private keys or challenge secrets through alerting systems.
 
-### 8.1. Kiểm tra nhiều endpoint
+### 8.1. Checking multiple endpoints
 
-Với mỗi hostname, kiểm tra:
+For each hostname, check:
 
-- IPv4 và IPv6 nếu DNS publish cả hai.
-- Mỗi region hoặc edge/CDN POP quan trọng.
-- Từng listener hoặc SNI mapping khi một IP phục vụ nhiều domain.
-- Origin server nếu có TLS riêng giữa CDN và origin.
-- Hostname phụ và redirect domain.
+- Both IPv4 and IPv6 if DNS publishes both.
+- Each important region or edge/CDN POP.
+- Each listener or SNI mapping when one IP serves multiple domains.
+- Origin servers if separate TLS is used between CDN and origin.
+- Secondary hostnames and redirect domains.
 
-DNS round-robin có thể trả về nhiều địa chỉ; một lần kiểm tra thành công có thể chỉ chạm một node. Dùng monitoring có khả năng kiểm tra từng địa chỉ hoặc từng vùng, đồng thời vẫn gửi đúng SNI hostname.
+DNS round-robin may return multiple addresses; a single successful check may hit only one node. Use monitoring capable of checking each IP address or region individually while still sending the proper SNI hostname.
 
 ### 8.2. Certificate Transparency
 
-Chứng chỉ public thường được ghi vào Certificate Transparency logs theo chính sách của hệ sinh thái CA/browser. Theo dõi log CT giúp phát hiện chứng chỉ mới được cấp cho hostname của tổ chức ngoài quy trình dự kiến. CT monitoring là lớp phát hiện bổ sung; nó không thay thế inventory, hạn dùng, kiểm tra endpoint hoặc kiểm soát private key.
+Public certificates are typically logged to Certificate Transparency logs according to CA/browser ecosystem policies. Monitoring CT logs helps detect new certificates issued for the organization's hostnames outside expected workflows. CT monitoring is a supplemental detection layer; it does not replace inventory, expiration tracking, endpoint checks, or private key controls.
 
-## 9. Xử lý sự cố gia hạn
+## 9. Troubleshooting renewal issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| ACME HTTP-01 thất bại | Port 80 bị chặn, challenge path bị redirect hoặc proxy route sai | Kiểm tra DNS, firewall và đường dẫn `/.well-known/acme-challenge/` |
-| DNS-01 không được xác minh | TXT record sai, propagation chậm, API credential thiếu quyền | Kiểm tra tên record, giá trị TXT, TTL, propagation và quyền token |
-| CA từ chối chứng chỉ | Domain validation, CAA, quota hoặc dữ liệu CSR không hợp lệ | Đọc lỗi CA, kiểm tra CAA/SAN/CSR và dùng staging khi thử nghiệm |
-| Certificate mới sai hostname | SAN thiếu tên miền hoặc dùng nhầm profile | Không deploy; tạo CSR/order đúng SAN và xin cấp lại |
-| Private key không khớp | Ghép nhầm key với leaf certificate | So sánh public key fingerprint và chọn đúng cặp |
-| Browser báo chain không tin cậy | Thiếu intermediate, chain sai thứ tự hoặc CA không được trust | Cài full chain do CA cung cấp và xác minh bằng trust store phù hợp |
-| Một số node vẫn dùng certificate cũ | Rollout chưa đồng bộ hoặc listener/SNI khác | Kiểm tra từng node, serial/fingerprint và cấu hình load balancer |
-| Reload thất bại | Cấu hình sai, file permission hoặc path không hợp lệ | Chạy config test, kiểm tra quyền và log service trước khi rollout lại |
-| Certificate mới chưa được browser thấy | CDN/edge chưa cập nhật hoặc cache/control plane chưa đồng bộ | Kiểm tra TLS termination point và từng vùng |
-| Renewal job không chạy | Timer/scheduler, quyền hoặc secret hết hạn | Kiểm tra lịch, log, quyền service account và credential ACME/DNS |
+| ACME HTTP-01 fails | Port 80 blocked, challenge path redirected, or wrong proxy routing | Check DNS, firewall, and the `/.well-known/acme-challenge/` path |
+| DNS-01 not verified | Wrong TXT record, slow propagation, insufficient API credentials | Check record name, TXT value, TTL, propagation, and token permissions |
+| CA rejects certificate | Domain validation, CAA, quota, or invalid CSR data | Read CA error, check CAA/SAN/CSR, and use staging when testing |
+| New certificate has wrong hostname | SAN missing domain or wrong profile used | Do not deploy; create CSR/order with correct SAN and reissue |
+| Private key mismatch | Paired wrong key with leaf certificate | Compare public key fingerprints and select the matching pair |
+| Browser reports untrusted chain | Missing intermediate, wrong chain order, or untrusted CA | Install the full chain provided by the CA and verify against an appropriate trust store |
+| Some nodes still serve old certificate | Unsynchronized rollout or differing listener/SNI | Check individual nodes, serials/fingerprints, and load balancer configuration |
+| Reload fails | Invalid config, file permissions, or invalid path | Run config test, check permissions, and inspect service logs before rolling out again |
+| New certificate not visible to browsers | CDN/edge not updated or cache/control plane out of sync | Check TLS termination points and individual regions |
+| Renewal job does not run | Timer/scheduler, permissions, or expired secret | Check schedule, logs, service account permissions, and ACME/DNS credentials |
 
-### 9.1. Chứng chỉ sắp hết hạn nhưng renewal thất bại
+### 9.1. Certificate expiring soon while renewal fails
 
-Ưu tiên giữ endpoint đang hoạt động trong khi khôi phục quy trình:
+Prioritize keeping the endpoint operational while restoring the workflow:
 
-1. Xác định chính xác hostname và endpoint sắp hết hạn.
-2. Đọc log ACME client và xác định bước lỗi: account, challenge, CA, storage hay deploy.
-3. Kiểm tra DNS/CAA, challenge route và credential có quyền cần thiết.
-4. Dùng staging để xác minh sửa lỗi challenge nếu có thể.
-5. Xin cấp certificate production sau khi luồng thử nghiệm thành công.
-6. Kiểm tra SAN, key match và chain trước khi deploy.
-7. Rollout và xác minh served certificate từ các endpoint.
-8. Theo dõi expiry mới và xác nhận scheduler/deploy hook đã hoạt động trở lại.
+1. Identify the exact expiring hostname and endpoint.
+2. Read ACME client logs and pinpoint the failing step: account, challenge, CA, storage, or deploy.
+3. Verify DNS/CAA, challenge routes, and that credentials have required permissions.
+4. Use staging to verify challenge fixes if possible.
+5. Request production certificate issuance once the test flow succeeds.
+6. Verify SAN, key match, and chain before deploying.
+7. Roll out and verify the served certificate across endpoints.
+8. Monitor the new expiry and confirm schedulers/deploy hooks are working again.
 
-Không thay đổi DNS hoặc firewall diện rộng chỉ để vượt qua challenge nếu chưa hiểu tác động. Ghi nhận thay đổi và phối hợp owner của hạ tầng.
+Do not make broad DNS or firewall changes just to pass a challenge without understanding the impact. Document changes and coordinate with infrastructure owners.
 
-### 9.2. Certificate đã hết hạn
+### 9.2. Expired certificate
 
-Nếu certificate đã hết hạn, trình duyệt có thể từ chối kết nối HTTPS. Hãy cấp mới hoặc phát hành lại qua CA hợp lệ, triển khai full chain và kiểm tra endpoint. Nếu HSTS đang áp dụng, không yêu cầu người dùng bỏ qua cảnh báo; sửa certificate ở server-side để khôi phục tin cậy.
+If a certificate has already expired, browsers may reject HTTPS connections. Issue a new certificate or reissue via a valid CA, deploy the full chain, and verify endpoints. If HSTS is active, do not tell users to bypass warnings; fix the certificate server-side to restore trust.
 
-Nếu có nhiều node, xác định node nào vẫn phục vụ certificate cũ. Với CDN, kiểm tra certificate tại edge và trạng thái cập nhật control plane. Duy trì thông báo sự cố qua kênh vận hành được phê duyệt, không gửi người dùng URL thay thế không được xác minh.
+If multiple nodes exist, identify which nodes are still serving the old certificate. With CDNs, inspect certificates at the edge and control plane update status. Communicate incident updates through approved operational channels; never send users unverified alternative URLs.
 
-### 9.3. Private key bị lộ hoặc nghi bị lộ
+### 9.3. Private key compromised or suspected compromise
 
-Đây là sự cố bảo mật, không phải renewal thông thường:
+This is a security incident, not a routine renewal:
 
-1. Xác định certificate, hostname, hệ thống và thời gian có khả năng bị ảnh hưởng.
-2. Tạo private key mới trong môi trường an toàn; không tái sử dụng key nghi lộ.
-3. Xin cấp certificate mới với key mới.
-4. Triển khai certificate mới lên mọi endpoint và xác minh fingerprint.
-5. Yêu cầu CA thu hồi certificate cũ theo quy trình phù hợp.
-6. Xóa hoặc cô lập bản sao key cũ theo quy trình ứng phó, bảo toàn bằng chứng cần thiết.
-7. Rà soát audit log, secret access và pipeline để tìm nguồn lộ lọt.
-8. Theo dõi trạng thái thu hồi và các client còn có thể tin certificate cũ theo cơ chế hỗ trợ của hệ sinh thái.
+1. Identify potentially affected certificates, hostnames, systems, and timeframes.
+2. Generate a new private key in a secure environment; never reuse the suspected key.
+3. Request a new certificate with the new key.
+4. Deploy the new certificate across all endpoints and verify fingerprints.
+5. Request the CA to revoke the old certificate following proper procedures.
+6. Delete or quarantine copies of the old key per incident response procedures, preserving necessary evidence.
+7. Review audit logs, secret access, and pipelines to locate the source of exposure.
+8. Monitor revocation status and clients that may still trust the old certificate depending on ecosystem mechanisms.
 
-Không giả định thu hồi sẽ có hiệu lực tức thời như nhau trên mọi browser. Cơ chế kiểm tra revocation và hành vi khi OCSP/CRL không khả dụng khác nhau theo browser và hệ điều hành. Vì vậy, thay key, triển khai certificate mới và containment là các bước ưu tiên.
+Do not assume revocation takes effect instantaneously and uniformly across all browsers. Revocation checking mechanisms and behavior when OCSP/CRL are unavailable vary by browser and operating system. Therefore, rotating the key, deploying the new certificate, and containment are priority actions.
 
-## 10. Rollback và quản lý thay đổi
+## 10. Rollback and change management
 
-Trước rollout, ghi nhận certificate đang phục vụ: serial, fingerprint, SAN, issuer và thời hạn. Chuẩn bị phương án quay lại cấu hình trước nếu lỗi thuộc cấu hình server hoặc deployment. Rollback phải được giới hạn và giám sát.
+Before rollout, record the currently served certificate: serial, fingerprint, SAN, issuer, and validity period. Prepare a plan to revert to the previous configuration if an error stems from server configuration or deployment. Rollbacks must be scoped and monitored.
 
-Nếu certificate mới hợp lệ nhưng ứng dụng không nạp được do lỗi cấu hình, có thể khôi phục cấu hình trước trong thời gian ngắn nếu certificate cũ vẫn còn hiệu lực và private key chưa bị thu hồi hoặc nghi lộ. Nếu certificate cũ hết hạn, key bị lộ hoặc CA đã thu hồi, không rollback sang vật liệu cũ; sửa deployment hoặc cấp lại certificate an toàn.
+If the new certificate is valid but the application fails to load it due to configuration errors, you may briefly restore the previous configuration provided the old certificate is still valid and its private key has not been revoked or suspected of compromise. If the old certificate is expired, its key was compromised, or the CA has revoked it, do not roll back to old material; fix the deployment or reissue a certificate safely.
 
-Mỗi thay đổi cần ghi:
+Every change must record:
 
-- Người/automation thực hiện và thời điểm.
-- Certificate serial/fingerprint cũ và mới.
-- Hostname và endpoint được cập nhật.
-- Kết quả config test, reload và TLS probe.
-- Kết quả browser verification.
-- Ngoại lệ, lỗi và hành động rollback nếu có.
+- Operator/automation identity and timestamp.
+- Old and new certificate serials/fingerprints.
+- Updated hostnames and endpoints.
+- Results of config test, reload, and TLS probes.
+- Results of browser verification.
+- Any exceptions, errors, and rollback actions taken.
 
-## 11. Bài thực hành có hướng dẫn
+## 11. Guided hands-on exercises
 
-Thực hiện trên domain và hạ tầng thử nghiệm do bạn kiểm soát. Không thử làm hết hạn chứng chỉ production hoặc thay đổi DNS của domain không thuộc quyền quản lý.
+Perform these on test domains and infrastructure you control. Never attempt to expire production certificates or modify DNS for domains you do not manage.
 
-### Bài tập A: Kiểm kê chứng chỉ
+### Exercise A: Certificate inventory
 
-1. Chọn một hostname staging.
-2. Dùng `openssl s_client` với SNI để lấy certificate đang phục vụ.
-3. Dùng `openssl x509` đọc subject, issuer, serial, SAN và thời hạn.
-4. Ghi lại fingerprint SHA-256 và endpoint kiểm tra.
-5. Đối chiếu hostname trong SAN với URL.
+1. Select a staging hostname.
+2. Use `openssl s_client` with SNI to retrieve the currently served certificate.
+3. Use `openssl x509` to read subject, issuer, serial, SAN, and validity dates.
+4. Record the SHA-256 fingerprint and tested endpoint.
+5. Cross-check the hostnames in the SAN against the URL.
 
-Kết quả cần đạt: có inventory record cho hostname, endpoint, serial, fingerprint, issuer và `Not After`.
+Expected outcome: an inventory record containing hostname, endpoint, serial, fingerprint, issuer, and `Not After`.
 
-### Bài tập B: Thử renewal flow bằng ACME staging
+### Exercise B: Test renewal flow with ACME staging
 
-1. Cài ACME client trong môi trường lab.
-2. Dùng staging directory của CA và một domain thử nghiệm.
-3. Thực hiện HTTP-01 hoặc DNS-01 tùy hạ tầng.
-4. Kiểm tra log challenge và certificate được cấp.
-5. Chạy lại quy trình dry-run nếu client hỗ trợ.
+1. Install an ACME client in a lab environment.
+2. Use the CA's staging directory and a test domain.
+3. Complete HTTP-01 or DNS-01 depending on your infrastructure.
+4. Inspect challenge logs and the issued certificate.
+5. Re-run the dry-run workflow if supported by the client.
 
-Kết quả cần đạt: xác minh automation có thể hoàn thành challenge và nhận certificate thử nghiệm mà không ảnh hưởng production.
+Expected outcome: verified that automation can complete the challenge and obtain a test certificate without affecting production.
 
-### Bài tập C: Kiểm tra chain và key match
+### Exercise C: Verify chain and key match
 
-1. Lấy certificate, intermediate chain và private key của lab.
-2. So sánh public key fingerprint trích xuất từ key và certificate.
-3. Chạy `openssl verify` với trust anchor phù hợp.
-4. Cố ý chọn nhầm key hoặc bỏ intermediate trong bản sao thử nghiệm.
-5. Quan sát lỗi xác minh và ghi lại cách khôi phục.
+1. Obtain the lab certificate, intermediate chain, and private key.
+2. Compare the public key fingerprints extracted from the key and certificate.
+3. Run `openssl verify` with the appropriate trust anchor.
+4. Intentionally pick the wrong key or omit the intermediate in a test copy.
+5. Observe verification errors and document how to recover.
 
-Kết quả cần đạt: giải thích được key mismatch khác với chain không đầy đủ như thế nào.
+Expected outcome: able to explain how a key mismatch differs from an incomplete chain.
 
-### Bài tập D: Kiểm tra sau triển khai
+### Exercise D: Post-deployment verification
 
-1. Deploy certificate mới vào một endpoint staging.
-2. Kiểm tra cấu hình và reload dịch vụ.
-3. Dùng SNI probe kiểm tra serial/fingerprint từ bên ngoài.
-4. Mở website bằng browser và xác minh không có cảnh báo certificate.
-5. Kiểm tra API, WebSocket và redirect HTTPS nếu ứng dụng có sử dụng.
+1. Deploy a new certificate to a staging endpoint.
+2. Check configuration and reload the service.
+3. Use an SNI probe to check the serial/fingerprint externally.
+4. Open the website in a browser and confirm there are no certificate warnings.
+5. Check APIs, WebSockets, and HTTPS redirects if the application uses them.
 
-Kết quả cần đạt: chứng minh endpoint thực sự phục vụ certificate mới và các chức năng trình duyệt vẫn hoạt động.
+Expected outcome: proven that the endpoint actually serves the new certificate and browser features continue working.
 
-## 12. Checklist vận hành gia hạn
+## 12. Renewal operations checklist
 
-- [ ] Inventory bao gồm hostname, SAN, endpoint, owner, CA và nơi lưu key.
-- [ ] Monitoring theo dõi expiry, renewal job và certificate đang phục vụ.
-- [ ] Cửa sổ renewal có đủ thời gian cho challenge, phê duyệt và rollout.
-- [ ] Private key được bảo vệ và không xuất hiện trong log, Git hoặc ticket.
-- [ ] CSR và SAN bao phủ đúng hostname; EKU và key usage phù hợp.
-- [ ] ACME challenge và DNS credential có quyền tối thiểu.
-- [ ] Certificate mới khớp private key và chain xác minh thành công.
-- [ ] Cấu hình server được kiểm tra trước reload/rollout.
-- [ ] Từng node, region, CDN và SNI endpoint phục vụ certificate mới.
-- [ ] Browser xác minh HTTPS thành công, HSTS và tài nguyên ứng dụng vẫn hoạt động.
-- [ ] Cảnh báo và deploy hook có owner, log và kiểm tra lỗi.
-- [ ] Có quy trình xử lý certificate hết hạn, key compromise và rollback.
-- [ ] Bằng chứng vận hành không chứa private key, token hoặc challenge secret.
+- [ ] Inventory includes hostname, SAN, endpoint, owner, CA, and key storage location.
+- [ ] Monitoring tracks expiry, renewal jobs, and currently served certificates.
+- [ ] Renewal window allows sufficient time for challenges, approvals, and rollout.
+- [ ] Private keys are protected and do not appear in logs, Git, or tickets.
+- [ ] CSR and SAN cover exact hostnames; EKU and key usage are appropriate.
+- [ ] ACME challenges and DNS credentials have least-privilege permissions.
+- [ ] New certificate matches the private key and chain verification succeeds.
+- [ ] Server configuration is tested before reload/rollout.
+- [ ] Every node, region, CDN, and SNI endpoint serves the new certificate.
+- [ ] Browser verifies HTTPS successfully; HSTS and application resources continue to work.
+- [ ] Alerts and deploy hooks have owners, logging, and error checks.
+- [ ] Procedures exist for expired certificates, key compromise, and rollback.
+- [ ] Operational evidence contains no private keys, tokens, or challenge secrets.
 
-Gia hạn chứng chỉ TLS hoàn tất khi certificate mới đã được cấp đúng, private key được bảo vệ, toàn bộ điểm kết thúc liên quan đã nạp cấu hình và browser xác minh được kết nối với hostname dự kiến. Theo dõi hạn dùng, tự động hóa challenge và kiểm tra sau rollout giúp duy trì HTTPS liên tục, bảo vệ phiên người dùng và giảm nguy cơ gián đoạn do certificate hết hạn hoặc triển khai thiếu đồng bộ.
+TLS certificate renewal is complete when the new certificate has been properly issued, the private key is protected, all relevant termination points have loaded the configuration, and browsers verify connections to the expected hostname. Tracking expiration dates, automating challenges, and verifying post-rollout help maintain continuous HTTPS, protect user sessions, and reduce outage risk from expired certificates or unsynchronized deployments.

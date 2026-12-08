@@ -1,20 +1,20 @@
-# Writable field inventory — Danh mục trường được phép ghi
+# Writable field inventory
 
-## 1. Mass assignment bắt đầu từ một ranh giới ghi không rõ ràng
+## 1. Mass assignment starts from an unclear write boundary
 
-Một request cập nhật đơn hàng có thể chỉ hiển thị địa chỉ nhận, số lượng và ghi chú trên giao diện. Tuy nhiên, nếu backend gắn toàn bộ JSON vào entity hoặc sao chép mọi thuộc tính cùng tên, người gọi có thể gửi thêm `tenantId`, `ownerId`, `state`, `unitPriceMinor` hoặc thông tin phê duyệt.
+An order update request might only display the shipping address, quantity, and note in the UI. However, if the backend binds the entire JSON into the entity or copies every property with a matching name, the caller can additionally send `tenantId`, `ownerId`, `state`, `unitPriceMinor`, or approval information.
 
-Các trường đó không trở thành được phép sửa chỉ vì người dùng có quyền cập nhật đơn hàng. **Quyền thực hiện action trên đối tượng khác với quyền ghi mọi thuộc tính của đối tượng.**
+Those fields do not become modifiable simply because the user has permission to update the order. **Permission to perform an action on an object is different from permission to write every attribute of the object.**
 
-Mass assignment là tình huống input có thể tác động tới các thuộc tính ngoài phạm vi được phép thông qua cơ chế gán hoặc ánh xạ quá rộng. Nó có thể xảy ra ở controller, mapper, ORM, import, consumer hoặc một lớp xử lý dữ liệu về sau.
+Mass assignment is the situation where input can affect attributes outside the allowed scope through overly broad assignment or mapping mechanisms. It can occur at the controller, mapper, ORM, import, consumer, or a downstream data-processing layer.
 
-**Writable field inventory** là danh mục xác định rõ mỗi trường đầu vào được dùng để làm gì, có được ghi hay không, ai được dùng, ở action và trạng thái nào, cùng những dữ liệu hoặc tác động mà nó có thể làm thay đổi.
+A **writable field inventory** is a catalog that clearly defines what each input field is used for, whether it is writable, who may use it, in which action and state, along with the data or side effects it can alter.
 
-Mục tiêu không chỉ là liệt kê một số field nhạy cảm để chặn. Cần xác định tập field được phép theo hướng đóng: một field mới không tự được mở quyền ghi chỉ vì entity hoặc mapper vừa có thêm thuộc tính.
+The goal is not merely to list a few sensitive fields to block. It is necessary to define the allowed field set in a closed-by-default manner: a new field does not automatically gain write permission simply because an attribute was just added to the entity or mapper.
 
-## 2. Danh mục phải gắn với action, không chỉ với entity
+## 2. The inventory must be tied to the action, not just the entity
 
-Một đối tượng đơn hàng có nhiều thao tác khác nhau:
+An order object has many different operations:
 
 ```text
 CREATE_DRAFT
@@ -26,45 +26,45 @@ REQUEST_CANCELLATION
 PROPOSE_PRICE_OVERRIDE
 ```
 
-Mỗi action có một hợp đồng ghi riêng. Không nên dùng một DTO `OrderUpdate` cho mọi vai trò và mọi bước chỉ vì chúng cùng tác động bảng `purchase_order`.
+Each action has its own write contract. You should not use a single `OrderUpdate` DTO for all roles and all steps just because they all operate on the `purchase_order` table.
 
-Ví dụ:
+For example:
 
-| Dữ liệu | Sửa input bản nháp | Gửi duyệt | Phê duyệt | Ghi nhận thanh toán |
+| Data | Edit draft inputs | Submit for approval | Approve | Record payment |
 | --- | --- | --- | --- | --- |
-| Số lượng sản phẩm | Có điều kiện | Không sửa ngầm | Không sửa ngầm | Không |
-| Ghi chú khách hàng | Theo hợp đồng action | Có thể chỉ đọc snapshot | Không tự đổi nội dung được duyệt | Không |
-| Giá chốt | Server tính theo nguồn định giá | Chốt theo policy | Gắn với nội dung được duyệt | Đọc đúng nghĩa vụ thanh toán |
-| Trạng thái | Không do client chọn | Server thực hiện transition | Server thực hiện transition | Do quy trình xác nhận phù hợp |
-| Người duyệt | Không | Không | Server lấy từ danh tính thật | Không |
-| Tenant và chủ sở hữu | Không sửa qua action này | Không | Không | Không |
+| Product quantity | Conditional | Do not modify implicitly | Do not modify implicitly | No |
+| Customer note | Per action contract | May be read-only snapshot | Do not alter approved content implicitly | No |
+| Finalized price | Server-calculated from pricing source | Locked per policy | Bound to approved content | Reads exact payment obligation |
+| State | Not chosen by client | Server performs transition | Server performs transition | Driven by appropriate confirmation flow |
+| Approver | No | No | Server derives from real identity | No |
+| Tenant and owner | Not modified via this action | No | No | No |
 
-Một trường có thể được thay đổi bởi một quy trình đặc biệt nhưng vẫn không được ghi qua endpoint cập nhật thông thường. Ví dụ sửa giá có thẩm quyền là action riêng, không phải lý do để mở `unitPriceMinor` cho mọi request sửa đơn.
+A field may be modifiable by a specialized workflow yet still not writable through a standard update endpoint. For instance, an authorized price adjustment is a separate action, not a reason to open `unitPriceMinor` to every order edit request.
 
-## 3. Phân loại trường trước khi quyết định mapping
+## 3. Classify fields before deciding on mapping
 
-| Loại trường | Ý nghĩa | Ví dụ |
+| Field category | Meaning | Example |
 | --- | --- | --- |
-| Client được đặt theo hợp đồng | Có thể lấy giá trị đề nghị để lưu sau kiểm tra | Ghi chú khách hàng trong giới hạn được phép |
-| Client được đề nghị, server quyết định | Input tham gia đánh giá hoặc tính toán, không tự là kết quả có thẩm quyền | Mã giảm giá, số lượng, đề nghị chọn địa chỉ |
-| Do server quản lý | Nguồn có thẩm quyền nằm ở server hoặc hệ thống được tin cậy | Tenant, trạng thái, giá tính lại, người phê duyệt |
-| Bất biến đối với action | Action này không được thay đổi dù client biết giá trị | ID đơn, chủ sở hữu hiện tại |
-| Selector | Dùng để chọn đối tượng cần thao tác, không phải giá trị để gán lại khóa | Order ID trên URL, ID một dòng đang sửa |
-| Điều kiện kiểm soát | Dùng để xác nhận tiền đề hoặc nhận diện ý định | Expected version, idempotency key |
+| Client-settable per contract | Proposed value may be taken and stored after validation | Customer note within allowed limits |
+| Client-proposed, server-decided | Input participates in evaluation or calculation, not an authoritative result by itself | Coupon code, quantity, proposed address selection |
+| Server-managed | Authoritative source resides on the server or a trusted system | Tenant, state, recalculated price, approver |
+| Immutable for the action | This action must not change it even if the client knows the value | Order ID, current owner |
+| Selector | Used to select the target object to operate on, not a value to reassign the key | Order ID in URL, ID of a line being edited |
+| Control condition | Used to verify preconditions or identify intent | Expected version, idempotency key |
 
-`expectedVersion=18` không có nghĩa client được đặt cột `version=18`. Nó yêu cầu server chỉ nhận hành động nếu phiên bản hiện tại phù hợp; khi ghi thành công, server tự tăng version.
+`expectedVersion=18` does not mean the client is allowed to set column `version=18`. It asks the server to accept the action only if the current version matches; upon a successful write, the server increments the version itself.
 
-Tương tự, `shippingAddressId` không có nghĩa backend được gắn bất kỳ địa chỉ nào tồn tại. Địa chỉ phải đúng tenant, quan hệ khách hàng và điều kiện sử dụng theo policy.
+Similarly, `shippingAddressId` does not mean the backend may attach any existing address. The address must match the tenant, customer relationship, and usage conditions per policy.
 
-### 3.1. Đừng nhầm trường phản hồi với trường ghi
+### 3.1. Do not confuse response fields with writable fields
 
-Response có thể chứa `state`, `quotedTotalMinor`, `approvedBy` hoặc `createdAt` để hiển thị. Sự hiện diện trong response không tạo quyền gửi lại những field đó để cập nhật.
+A response might include `state`, `quotedTotalMinor`, `approvedBy`, or `createdAt` for display. Presence in the response does not grant permission to send those fields back for updates.
 
-API nên công bố rõ model đọc và hợp đồng ghi. Lấy toàn bộ response rồi PUT trở lại không mặc nhiên là một thao tác được hỗ trợ.
+The API should clearly declare its read model and write contract. Fetching the full response and PUTting it back is not implicitly a supported operation.
 
-## 4. Mỗi mục trong inventory cần chứa gì?
+## 4. What should each inventory entry contain?
 
-Một mục có thể mô tả:
+An entry can describe:
 
 ```text
 WritableFieldEntry = {
@@ -84,64 +84,64 @@ WritableFieldEntry = {
 }
 ```
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Kênh input | Field đến từ body, URL, query, form, file import hay message? |
-| Đường dẫn | Là field cấp cao, field con, phần tử mảng hay key trong map? |
-| Nguồn có thẩm quyền | Client đề nghị hay server tự lấy từ nguồn nào? |
-| Phép ghi | Được tạo, thay thế, xóa, thêm hay chỉ dùng làm điều kiện? |
-| Điều kiện chủ thể | Quyền nào, trong tenant và quan hệ đối tượng nào? |
-| Điều kiện vòng đời | Chỉ bản nháp, trước giao hàng hay sau một phê duyệt riêng? |
-| Tác động | Có đổi giá, tài nguyên, quyền truy cập hoặc làm mất hiệu lực approval không? |
-| Bằng chứng kiểm tra | Test nào chứng minh chỉ có các thay đổi được phép? |
+| Input channel | Does the field arrive from the body, URL, query, form, import file, or message? |
+| Field path | Is it a top-level field, nested field, array element, or map key? |
+| Source of truth | Does the client propose it, or does the server derive it from which source? |
+| Write operation | Can it be created, replaced, deleted, appended, or used only as a condition? |
+| Subject conditions | Which permissions, within which tenant and object relationship? |
+| Lifecycle conditions | Draft only, before shipment, or after a separate approval? |
+| Side effects | Does it change pricing, resources, access rights, or invalidate an approval? |
+| Verification evidence | Which tests prove that only the allowed changes occur? |
 
-Inventory không chỉ là bảng tài liệu. Nó phải được phản ánh trong DTO, parser, mapper, domain method, câu lệnh ghi và các test kiểm tra hành vi thực tế.
+The inventory is not merely a documentation table. It must be reflected in the DTO, parser, mapper, domain methods, write statements, and tests verifying actual behavior.
 
-## 5. Ví dụ inventory cho input bản nháp đơn hàng
+## 5. Example inventory for order draft inputs
 
-Giả sử action `REPLACE_DRAFT_INPUTS` chỉ cho sửa lựa chọn địa chỉ, các dòng sản phẩm, mã ưu đãi và ghi chú của đơn còn ở `DRAFT`.
+Suppose the `REPLACE_DRAFT_INPUTS` action only allows editing the address selection, product lines, promo code, and note of an order that is still in `DRAFT`.
 
-| Đường dẫn | Phân loại | Quy tắc ghi và nguồn |
+| Path | Classification | Write rule and source |
 | --- | --- | --- |
-| `expectedVersion` | Điều kiện kiểm soát | Bắt buộc; so với version hiện tại, không gán vào entity |
-| `shippingAddressId` | Đề nghị tham chiếu | Tra trong phạm vi tenant và khách hàng được phép |
-| `lines[*].skuId` | Đề nghị tham chiếu | Chọn SKU dùng được; không sửa SKU catalog |
-| `lines[*].quantity` | Client đề nghị | Số nguyên dương và có giới hạn; làm server tính lại giá |
-| `couponCode` | Client đề nghị | Có thể để trống theo hợp đồng; server kiểm tra điều kiện áp dụng |
-| `customerNote` | Client được đặt | Nội dung và kích thước hợp lệ; không được diễn giải như lệnh |
-| `lines[*].unitPriceMinor` | Server quản lý | Không nhận từ action này; lấy từ nguồn định giá |
-| `lines[*].discountMinor` | Server quản lý | Server tính theo chính sách, không lấy từ JSON |
-| `quotedTotalMinor` | Server quản lý | Tính từ các dòng và chính sách đã kiểm tra |
-| `quoteRevision` | Server quản lý | Ghi revision thực sự dùng để định giá |
-| `tenantId`, `ownerId` | Không ghi qua action | Lấy và giữ theo ngữ cảnh hoặc dữ liệu hiện tại |
-| `state`, `approvalId`, `approvedBy` | Server quản lý | Chỉ thay đổi qua action nghiệp vụ phù hợp |
-| `paidAmountMinor`, `paymentStatus` | Server quản lý | Không thuộc hợp đồng sửa draft |
+| `expectedVersion` | Control condition | Required; compared against current version, never assigned to entity |
+| `shippingAddressId` | Proposed reference | Looked up within the allowed tenant and customer scope |
+| `lines[*].skuId` | Proposed reference | Selects a usable SKU; does not modify the SKU catalog |
+| `lines[*].quantity` | Client-proposed | Positive bounded integer; triggers server price recalculation |
+| `couponCode` | Client-proposed | May be empty per contract; server validates eligibility |
+| `customerNote` | Client-settable | Valid content and size; never interpreted as a command |
+| `lines[*].unitPriceMinor` | Server-managed | Not accepted from this action; taken from pricing source |
+| `lines[*].discountMinor` | Server-managed | Server calculates per policy, never taken from JSON |
+| `quotedTotalMinor` | Server-managed | Calculated from validated lines and policies |
+| `quoteRevision` | Server-managed | Records the revision actually used for pricing |
+| `tenantId`, `ownerId` | Not writable via action | Taken and preserved from context or current data |
+| `state`, `approvalId`, `approvedBy` | Server-managed | Only changed via the appropriate business action |
+| `paidAmountMinor`, `paymentStatus` | Server-managed | Outside the draft-editing contract |
 
-Quyền sửa input không có nghĩa mọi dữ liệu khác phải giữ nguyên tuyệt đối: thay số lượng có thể làm tổng giá server tính lại thay đổi. Inventory phải mô tả cả những phụ thuộc được phép thay đổi để phân biệt hành vi đúng với mass assignment.
+Permission to edit inputs does not mean all other data must remain strictly unchanged: changing quantity can alter the server-recalculated total price. The inventory must also document allowed dependent changes to distinguish correct behavior from mass assignment.
 
-### 5.1. Selector của dòng không phải quyền nhận một dòng bất kỳ
+### 5.1. A line selector is not permission to accept an arbitrary line
 
-Nếu một endpoint cho sửa dòng hiện có bằng line ID, phải kiểm tra dòng thuộc đúng order và tenant. Không merge một entity dòng được client gửi với ID của đơn khác.
+If an endpoint allows editing an existing line by line ID, it must verify that the line belongs to the right order and tenant. Never merge a client-submitted line entity carrying an ID from another order.
 
-Ví dụ thay toàn bộ lựa chọn SKU và số lượng có thể không cần nhận line ID. Nếu sản phẩm cần giữ định danh dòng, hãy thiết kế selector và phép sửa rõ ràng thay vì mở toàn bộ object dòng cho mapper.
+For example, replacing the entire SKU and quantity selection may not need to accept line IDs. If the product requires preserving line identifiers, design an explicit selector and edit operation instead of exposing the entire line object to a mapper.
 
-## 6. Thu thập inventory từ mọi nguồn ghi
+## 6. Collecting the inventory from every write path
 
-Trong một dự án thực tế, cần lần theo cả đường nhận input lẫn nơi dữ liệu được sử dụng:
+In a real project, you need to trace both the input ingestion path and where the data is used:
 
-1. Endpoint, controller, consumer, import và tác vụ quản trị nhận dữ liệu gì?
-2. DTO hoặc schema cho phép những field và cấu trúc con nào?
-3. Parser có alias, naming strategy, key động hoặc cơ chế nhận field mở rộng không?
-4. Mapper nào chuyển input vào entity, domain command hoặc message khác?
-5. Repository hoặc ORM có thể ghi những cột và quan hệ nào?
-6. Những field nào còn ảnh hưởng quyết định quyền, định giá hoặc lời gọi bên ngoài?
-7. Có đường cập nhật khác sử dụng cùng entity nhưng ít kiểm tra hơn không?
+1. What data do endpoints, controllers, consumers, imports, and administrative jobs accept?
+2. Which fields and nested structures do the DTO or schema allow?
+3. Does the parser have aliases, naming strategies, dynamic keys, or mechanisms for accepting extended fields?
+4. Which mappers transfer input into entities, domain commands, or other messages?
+5. Which columns and relationships can the repository or ORM write?
+6. Which fields also influence authorization decisions, pricing, or external calls?
+7. Are there other update paths using the same entity with fewer checks?
 
-Không chỉ tìm setter công khai. Việc ghi có thể đến từ constructor, builder, reflection, mapper sinh mã, raw map, thao tác merge hoặc cấu hình cascade của quan hệ dữ liệu.
+Do not look only for public setters. Writes can come from constructors, builders, reflection, generated mappers, raw maps, merge operations, or data relationship cascade configurations.
 
-### 6.1. Inventory phải bao gồm input không được lưu trực tiếp
+### 6.1. The inventory must include inputs not stored directly
 
-Các field như sau vẫn có thể mang tác động bảo mật:
+Fields like the following can still carry security impact:
 
 ```text
 force
@@ -152,36 +152,36 @@ sendNotificationTo
 callbackUrl
 ```
 
-Chúng có thể thay đổi luồng kiểm tra, phạm vi đọc hoặc hiệu ứng bên ngoài mà không xuất hiện như một cột entity. Nếu chỉ kiểm kê cột dữ liệu, những đường này sẽ bị bỏ sót.
+They can alter check flows, read scopes, or external side effects without appearing as an entity column. If you only inventory data columns, these paths will be missed.
 
-### 6.2. Nguồn đã xác thực vẫn cần hợp đồng ghi
+### 6.2. Authenticated sources still require a write contract
 
-Một message có chữ ký hoặc một webhook đến từ tích hợp hợp lệ không có nghĩa được sửa mọi field của đối tượng. Mỗi loại sự kiện vẫn phải được ánh xạ vào đúng action, tenant, đối tượng và tập dữ liệu có thẩm quyền.
+A signed message or a webhook from a valid integration does not mean it is allowed to modify every field of an object. Each event type must still be mapped to the exact action, tenant, target object, and authoritative dataset.
 
-## 7. Hình dạng payload không phải ranh giới duy nhất
+## 7. Payload shape is not the only boundary
 
-### 7.1. Object lồng nhau
+### 7.1. Nested objects
 
-Cho phép field `contact` không nên được hiểu là cho phép mọi thuộc tính hiện tại và tương lai của entity contact.
+Allowing the `contact` field should not be interpreted as allowing all current and future attributes of the contact entity.
 
-Cần chỉ rõ các lá được phép, chẳng hạn:
+You must specify the allowed leaf fields, such as:
 
 ```text
 contact.displayName
 contact.phoneNumber
 ```
 
-Nếu bên trong contact còn có `ownerId`, `verificationStatus` hoặc quan hệ tới user, chúng không được tự mở quyền chỉ vì object cha đã được chấp nhận.
+If `contact` also internally contains `ownerId`, `verificationStatus`, or a user relationship, they must not automatically become writable just because the parent object was accepted.
 
-### 7.2. Mảng
+### 7.2. Arrays
 
-Cho phép `lines[*].quantity` khác với cho phép `lines[*]` như một object tự do. Mỗi dòng cần giới hạn schema, số lượng phần tử và quan hệ tới đối tượng cha.
+Allowing `lines[*].quantity` differs from allowing `lines[*]` as an unconstrained object. Each line needs limits on schema, element count, and relationship to the parent object.
 
-Batch chứa nhiều order cũng phải kiểm tra từng order. Quyền trên order đầu không bao phủ các phần tử còn lại.
+A batch containing multiple orders must also check every single order. Permission on the first order does not cover the remaining elements.
 
-### 7.3. Map mở rộng
+### 7.3. Open maps
 
-Một map `metadata` có thể được cho phép để lưu dữ liệu hiển thị, nhưng không được trở thành đường vòng:
+A `metadata` map might be permitted to store display data, yet must not become a bypass path:
 
 ```json
 {
@@ -192,85 +192,85 @@ Một map `metadata` có thể được cho phép để lưu dữ liệu hiển 
 }
 ```
 
-Những key đó không tự có quyền điều khiển nghiệp vụ. Nếu một lớp xử lý về sau trộn metadata vào entity hoặc dùng nó để chọn tenant, quyền ghi ban đầu đã mở rộng qua một bước trung gian.
+Those keys do not inherently hold authority to control business logic. If a downstream layer merges metadata into the entity or uses it to select a tenant, the initial write permission has expanded through an intermediate step.
 
-Cần giới hạn key, kiểu, kích thước, độ sâu và những nơi metadata được phép ảnh hưởng. Đặt tên “metadata” không làm dữ liệu trở nên vô hại.
+You must restrict keys, types, sizes, depth, and the places where metadata is allowed to have an effect. Naming it "metadata" does not make the data harmless.
 
-### 7.4. Alias và field mơ hồ
+### 7.4. Aliases and ambiguous fields
 
-Parser có thể hỗ trợ nhiều tên cho cùng thuộc tính. Inventory phải biết những tên thực sự được chấp nhận, không chỉ tên Java hoặc tên trong tài liệu.
+Parsers may support multiple names for the same property. The inventory must know the names actually accepted, not just the Java field names or those in documentation.
 
-Các key JSON trùng lặp hoặc những biểu diễn được các lớp hiểu khác nhau cũng cần chính sách xử lý rõ ràng. Nếu chọn từ chối input mơ hồ, phải kiểm tra hành vi parser thực tế; không đợi đến mapper rồi giả định đã biết duy nhất một giá trị ban đầu.
+Duplicate JSON keys or representations interpreted differently across layers also require a clear handling policy. If you choose to reject ambiguous input, you must verify actual parser behavior; do not wait until the mapper and assume a single unambiguous initial value was known.
 
-## 8. Create, PUT và PATCH có ngữ nghĩa ghi khác nhau
+## 8. Create, PUT, and PATCH have different write semantics
 
-### 8.1. Tạo mới
+### 8.1. Creation
 
-Client có thể đề nghị các dữ liệu ban đầu nhưng server phải tự thiết lập tenant, actor tạo, trạng thái đầu và những giá trị hệ thống theo policy.
+Clients may propose initial data, but the server must set the tenant, creating actor, initial state, and system values according to policy.
 
-Nếu hỗ trợ tạo thay người khác, đó là một khả năng có quyền riêng. Không mở `ownerId` cho mọi caller chỉ để đáp ứng một trường hợp quản trị đặc biệt.
+If creating on behalf of someone else is supported, that is a capability requiring separate permission. Do not open `ownerId` to all callers just to satisfy a special administrative case.
 
-### 8.2. Thay thế input
+### 8.2. Input replacement
 
-PUT có thể thay thế phần biểu diễn mà endpoint công bố, không mặc nhiên là thay toàn bộ entity lưu trữ. Một endpoint `/draft-inputs` có thể thay bộ input draft nhưng vẫn giữ nguyên nguồn sở hữu, audit và trạng thái do server quản lý.
+PUT may replace the representation exposed by the endpoint, not implicitly the entire stored entity. A `/draft-inputs` endpoint can replace the draft input set while preserving ownership sources, audit data, and server-managed state.
 
-Không lấy field thiếu trong payload thay thế làm lý do đặt lại các cột bảo vệ về giá trị mặc định.
+Do not treat fields missing from a replacement payload as a reason to reset protected columns to default values.
 
-### 8.3. Bản vá và trạng thái hiện diện
+### 8.3. Patching and presence state
 
-Với PATCH, cần phân biệt:
+With PATCH, you must distinguish:
 
 ```text
-Không có field : không sửa, nếu hợp đồng quy định như vậy.
-Field là null : yêu cầu xóa, nếu phép xóa được phép.
-Field có giá trị : đề nghị đặt giá trị mới.
+Field absent    : do not modify, if the contract specifies so.
+Field is null   : request deletion, if deletion is permitted.
+Field has value : propose setting a new value.
 ```
 
-Một mapper biến mọi field vắng mặt thành null hoặc false có thể xóa dữ liệu ngoài ý định, kể cả khi người dùng không gửi một field bảo vệ nào.
+A mapper that turns every absent field into null or false can wipe data unintentionally, even when the user never sent any protected field.
 
-Sau khi áp dụng bản vá vào một candidate, phải kiểm tra toàn bộ điều kiện cần thiết trước khi lưu. Không kiểm tra entity cũ rồi mới áp dụng một patch làm nó mất bất biến.
+After applying a patch to a candidate, all required conditions must be verified before saving. Do not validate the old entity first and then apply a patch that breaks its invariants.
 
-### 8.4. Các phép patch tổng quát
+### 8.4. Generic patch operations
 
-Nếu API nhận các phép như `add`, `replace`, `remove`, `move`, `copy` hoặc `test`, inventory phải xác định phép nào được dùng trên path nào.
+If the API accepts operations such as `add`, `replace`, `remove`, `move`, `copy`, or `test`, the inventory must specify which operations are allowed on which paths.
 
-Với `copy` hoặc `move`, cần xét cả quyền đọc nguồn lẫn ghi đích, cùng các tác động làm thay đổi quan hệ. Một phép `test` trên field bảo vệ cũng có thể tạo tín hiệu suy đoán giá trị nếu được phép thử tùy ý.
+For `copy` or `move`, you must consider both source read permission and destination write permission, along with effects that alter relationships. A `test` operation on a protected field can also create a value-guessing oracle if arbitrary probing is permitted.
 
-Không coi một thư viện áp dụng patch đúng cú pháp là đã cấp quyền đúng cho các path. Với nghiệp vụ nhạy cảm, những command cụ thể thường dễ kiểm soát hơn một cơ chế sửa tùy ý toàn bộ biểu diễn đối tượng.
+Do not treat a syntactically valid patch-application library as having granted proper path-level authorization. For sensitive business operations, specific commands are usually easier to control than an arbitrary mechanism for editing the entire object representation.
 
-## 9. Danh sách cho phép phải được thực thi ở đường ghi
+## 9. The allowlist must be enforced along the write path
 
-Các lớp kiểm soát có thể bổ sung cho nhau:
+Control layers can complement one another:
 
-| Lớp | Vai trò |
+| Layer | Role |
 | --- | --- |
-| Schema hoặc DTO theo action | Giới hạn hình dạng input được hỗ trợ |
-| Parser | Áp dụng chính sách field lạ, alias, kiểu và kích thước |
-| Mapper tường minh | Chỉ đưa những dữ liệu được chọn vào candidate |
-| Authorization | Kiểm tra chủ thể, tenant, đối tượng và quyền sử dụng từng khả năng |
-| Domain method | Giữ trạng thái và bất biến khi thay đổi |
-| Repository có điều kiện | Chỉ ghi đúng đối tượng và version theo hợp đồng |
-| Constraint dữ liệu | Chặn một số trạng thái hoặc quan hệ không hợp lệ |
+| Per-action schema or DTO | Restricts the supported input shape |
+| Parser | Enforces unknown-field, alias, type, and size policies |
+| Explicit mapper | Transfers only selected data into the candidate |
+| Authorization | Verifies subject, tenant, object, and permission to use each capability |
+| Domain method | Preserves state and invariants during mutation |
+| Conditional repository | Writes only the exact target object and version per contract |
+| Data constraints | Blocks certain invalid states or relationships |
 
-Một schema có nhãn field chỉ đọc hoặc cấm property bổ sung chỉ có tác dụng khi đường nhận request thực sự áp dụng đúng quy tắc đó. Object con cần được giới hạn tương ứng, không tự thừa hưởng mọi giới hạn của object cấp trên.
+A schema marked with read-only field labels or disallowing additional properties is effective only if the request-handling path actually enforces those exact rules. Child objects must be constrained accordingly and do not automatically inherit all restrictions of the parent object.
 
-Annotation chỉ đọc ở một cơ chế deserialize cũng không bảo vệ được một mapper khác, một form binder hoặc consumer không dùng cơ chế ấy.
+A read-only annotation in one deserialization mechanism also does not protect another mapper, a form binder, or a consumer that does not use that mechanism.
 
-### 9.1. Vì sao denylist dễ thiếu?
+### 9.1. Why are denylists prone to gaps?
 
-Một mapper có thể chặn `isAdmin` nhưng sau đó entity được thêm `platformRole`, `approvalBypass` hoặc một quan hệ mới. Nếu mặc định mọi field khác đều được copy, thay đổi model vô tình trở thành thay đổi quyền ghi.
+A mapper might block `isAdmin`, only for `platformRole`, `approvalBypass`, or a new relationship to be added to the entity later. If every other field is copied by default, a model change inadvertently becomes a write-permission change.
 
-Danh sách cho phép theo action làm ngược lại: field mới không được mở chỉ vì nó tồn tại. Mỗi lần thêm cần xác định ngữ nghĩa, nguồn và tác động trước.
+A per-action allowlist works in reverse: a new field is not opened simply because it exists. Each addition requires defining semantics, source, and impact first.
 
-### 9.2. Field lạ: từ chối hay bỏ qua?
+### 9.2. Unknown fields: reject or ignore?
 
-Ví dụ trong bài chọn từ chối field ngoài hợp đồng để tránh client tưởng rằng một yêu cầu đã được áp dụng và giúp phát hiện input sai.
+The examples in this lesson choose to reject out-of-contract fields to prevent the client from thinking a request was applied and to help surface invalid input.
 
-Một API có thể chọn bỏ qua để tương thích, nhưng phải chứng minh field đó không được dùng ở bất kỳ bước ghi hay hiệu ứng nào. Bỏ qua ở parser đầu rồi dùng raw body ở lớp khác sẽ phá bảo đảm này.
+An API may choose to ignore them for compatibility, yet must prove those fields are not used in any write step or side effect. Ignoring them in the initial parser and then using the raw body in another layer breaks this guarantee.
 
-## 10. Ví dụ Java: DTO input không phải entity đơn hàng
+## 10. Java example: input DTO, not the order entity
 
-Một hợp đồng input hẹp:
+A narrow input contract:
 
 ```java
 public record DraftLineInput(
@@ -287,13 +287,13 @@ public record ReplaceDraftInput(
 }
 ```
 
-Không có field giá, trạng thái, tenant, owner hoặc approval. Những kiểu nullable cho phép bộ kiểm tra phân biệt thiếu trường với giá trị số mặc định khi hợp đồng cần điều đó.
+There are no price, state, tenant, owner, or approval fields. Nullable types allow the validator to distinguish missing fields from default numeric values when the contract requires it.
 
-DTO vẫn cần kiểm tra danh sách không rỗng, số phần tử, giá trị từng dòng và giới hạn chuỗi. Nó không tự kiểm tra SKU, địa chỉ hoặc coupon có được phép dùng.
+The DTO still requires validating non-empty lists, element counts, per-line values, and string limits. It does not automatically verify whether the SKU, address, or coupon is permitted for use.
 
-Chính sách từ chối field lạ phải được cấu hình và kiểm thử trên parser của endpoint thực tế, kể cả object dòng lồng nhau. Việc định nghĩa record không tự chứng minh mọi cấu hình binding đều từ chối đúng.
+The policy for rejecting unknown fields must be configured and tested on the actual endpoint parser, including nested line objects. Defining a record does not by itself prove every binding configuration rejects them properly.
 
-### 10.1. Payload có trường bảo vệ phải bị xử lý theo hợp đồng
+### 10.1. Payloads with protected fields must be handled per contract
 
 ```json
 {
@@ -306,30 +306,30 @@ Chính sách từ chối field lạ phải được cấu hình và kiểm thử
       "unitPriceMinor": 1
     }
   ],
-  "customerNote": "Giao trong giờ làm việc",
+  "customerNote": "Deliver during business hours",
   "state": "APPROVED"
 }
 ```
 
-Theo lựa chọn từ chối field ngoài hợp đồng, request này không được áp dụng: `lines[*].unitPriceMinor` và `state` không phải input được ghi qua action.
+Under the choice to reject out-of-contract fields, this request must not be applied: `lines[*].unitPriceMinor` and `state` are not writable inputs for this action.
 
-Không chỉ bỏ `state` rồi để giá giả lọt qua mapper con. Inventory và kiểm tra phải đi đến từng path có thể ảnh hưởng dữ liệu.
+Do not merely drop `state` and let the forged price slip through a child mapper. Inventory and validation must reach every path capable of affecting data.
 
-## 11. Ví dụ service: ánh xạ tường minh và định giá từ server
+## 11. Service example: explicit mapping and server-side pricing
 
-### 11.1. Giả định
+### 11.1. Assumptions
 
-Ví dụ sử dụng Spring transaction và dữ liệu cục bộ hoặc snapshot nguồn được bảo vệ theo giao thức phù hợp:
+The example uses Spring transactions and local data or source snapshots protected under an appropriate protocol:
 
-- Người gọi đã có ngữ cảnh tenant được kiểm tra.
-- Mọi sửa đổi draft khóa cùng order và dùng version tương ứng.
-- Dữ liệu địa chỉ, giá và coupon được đọc theo quy tắc nhất quán của hệ thống.
-- Không tạo giữ chỗ tồn kho, thu tiền hoặc gọi dịch vụ bên ngoài trong transaction minh họa.
-- Domain không dùng lại approval cũ cho nội dung draft được thay đổi; quyết định về sau phải gắn đúng content version.
+- The caller already has a verified tenant context.
+- Every draft modification locks the same order and uses the corresponding version.
+- Address, pricing, and coupon data are read according to the system's consistency rules.
+- No inventory reservation, payment capture, or external service calls are made within the illustrative transaction.
+- The domain does not reuse a previous approval for modified draft content; subsequent decisions must bind to the exact content version.
 
-### 11.2. Service minh họa
+### 11.2. Illustrative service
 
-Các repository và kiểu dữ liệu cần được triển khai. Constructor injection được lược bỏ; đây không phải ứng dụng chạy độc lập.
+Repositories and data types must be implemented. Constructor injection is omitted; this is not a standalone runnable application.
 
 ```java
 @Service
@@ -359,7 +359,7 @@ public class OrderDraftInputService {
                 actor.tenantId(), command.orderId())
             .orElseThrow(OrderNotFoundException::new);
 
-        // Quyền trên đối tượng; trạng thái cho lần sửa mới kiểm tra riêng.
+        // Object-level permission; state for a new edit is checked separately.
         policy.requireDraftInputAuthority(actor, order);
 
         CommandScope keyScope = new CommandScope(
@@ -418,13 +418,13 @@ public class OrderDraftInputService {
 }
 ```
 
-Các dependency `final` cần được khởi tạo bằng constructor. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý, và các repository cần dùng đúng transaction manager.
+The `final` dependencies must be initialized via constructor. With typical proxy-based Spring transactions, calls must go through a managed bean, and repositories must use the proper transaction manager.
 
-`fromAllowedInputs()` phải tạo candidate từ từng trường được chọn. Nó không được ẩn một lệnh copy toàn bộ entity hoặc raw map bên trong. `ServerQuote` phải được tạo từ dữ liệu định giá đáng tin cậy, không deserialize từ body rồi coi là kết quả server.
+`fromAllowedInputs()` must construct the candidate from individually selected fields. It must not hide a full-entity or raw-map copy inside. `ServerQuote` must be constructed from trusted pricing data, not deserialized from the body and treated as a server result.
 
-`replaceDraftInputs()` của repository phải giữ phạm vi order, các dòng con và transaction. Nếu thay bộ dòng, chỉ thay các dòng của đúng order và tenant; không dùng ID tùy ý của client để cập nhật entity khác.
+The repository's `replaceDraftInputs()` must preserve the scope of the order, child lines, and transaction. If replacing the line set, replace only the lines of the exact order and tenant; never use an arbitrary client-supplied ID to update another entity.
 
-### 11.3. SQL parent update có danh sách cột rõ ràng
+### 11.3. Parent SQL update with an explicit column list
 
 ```sql
 UPDATE purchase_order
@@ -441,204 +441,204 @@ WHERE tenant_id = :verifiedTenantId
   AND version = :expectedVersion;
 ```
 
-Đây là phần cập nhật parent minh họa; dữ liệu dòng và những ràng buộc khác phải được xử lý trong cùng transaction. Các dấu `:` là tham số bind của lớp truy cập dữ liệu.
+This is an illustrative parent update; line data and other constraints must be handled within the same transaction. The `:` tokens are bound parameters of the data access layer.
 
-Giá trị giá và revision đến từ quote server, không từ một field có cùng tên trong JSON. Thành công cần số dòng parent update bằng 1.
+The price and revision values come from the server quote, not from a field with the same name in JSON. Success requires the updated parent row count to equal 1.
 
-Danh sách cột cụ thể giúp giới hạn tác động ghi nhưng vẫn không thay thế authorization, kiểm tra địa chỉ, định giá hoặc điều kiện domain.
+An explicit column list helps limit write impact, yet still does not replace authorization, address validation, pricing, or domain preconditions.
 
-## 12. Trường nhạy cảm cần những action riêng
+## 12. Sensitive fields require dedicated actions
 
-Một inventory tốt thường làm lộ ra các nhóm field không nên đi chung trong endpoint cập nhật rộng.
+A solid inventory often exposes groups of fields that should not be combined in a broad update endpoint.
 
-| Nhu cầu | Action có thể tách riêng | Điều kiện cần bảo vệ |
+| Need | Action that can be separated | Conditions to protect |
 | --- | --- | --- |
-| Đổi chủ sở hữu | Chuyển quyền sở hữu | Quyền nguồn và đích, tenant, grant cũ, audit |
-| Đổi trạng thái | Submit, approve, cancel | Transition hợp lệ, bằng chứng và version |
-| Thay giá đặc biệt | Đề nghị hoặc phê duyệt override | Thẩm quyền, giới hạn, lý do và phê duyệt nếu cần |
-| Gán role | Quản trị assignment | Trần quyền, scope và phân tách nhiệm vụ |
-| Ghi nhận thanh toán | Xử lý command hoặc xác nhận đã kiểm tra | Nguồn xác nhận, idempotency và hiệu ứng tài chính |
-| Chuyển tenant | Quy trình chuyển giao riêng | Toàn bộ quan hệ dữ liệu và miền quản trị |
+| Change owner | Transfer ownership | Source and target permissions, tenant, old grants, audit |
+| Change state | Submit, approve, cancel | Valid transitions, evidence, and version |
+| Special price change | Propose or approve override | Authority, limits, reason, and approval if needed |
+| Assign role | Manage assignments | Permission ceiling, scope, and separation of duties |
+| Record payment | Process command or verified confirmation | Confirmation source, idempotency, and financial effects |
+| Change tenant | Dedicated transfer workflow | All data relationships and administrative domains |
 
-Tách action không chỉ là đổi URL. DTO, quyền, logic domain và đường ghi của action đó phải thực sự khác hợp đồng cập nhật thông thường.
+Separating actions is not merely changing the URL. The DTO, permissions, domain logic, and write path of that action must genuinely differ from the standard update contract.
 
-Không để role admin tự làm mọi field writable. Quản trị tenant cũng có ranh giới, và một quyền vận hành mạnh vẫn không tự cho phép tắt bất biến tài chính hoặc giả mạo actor phê duyệt.
+Do not let an admin role automatically make every field writable. Tenant administration also has boundaries, and a strong operational permission still does not inherently allow disabling financial invariants or spoofing an approving actor.
 
-## 13. Lỗi cần tránh ở mapper và ORM
+## 13. Pitfalls to avoid in mappers and ORMs
 
-### 13.1. Copy cùng tên không hiểu thẩm quyền
+### 13.1. Same-name copying does not understand authority
 
-Một công cụ copy thuộc tính có thể biết kiểu dữ liệu nhưng không biết rằng `state` chỉ được đổi sau khi kiểm tra phê duyệt, hoặc `ownerId` không thuộc quyền người gọi.
+A property-copying utility may know data types, yet does not know that `state` can only change after approval verification, or that `ownerId` does not belong to the caller's authority.
 
-Nếu dùng mapper sinh mã, cấu hình phải diễn đạt danh sách mapping được cho phép và có kiểm tra phù hợp khi model thay đổi. Không mặc định mọi thuộc tính mới cùng tên đều là một phép ghi an toàn.
+If using a code-generated mapper, configuration must explicitly express the allowed mapping list and include appropriate checks when models change. Never assume every new property with a matching name is a safe write.
 
-### 13.2. Entity detach hoặc quan hệ cascade
+### 13.2. Detached entities or cascading relationships
 
-Nhận một đồ thị entity từ client rồi merge vào persistence context có thể tác động cả quan hệ và entity con tùy cấu hình. Việc root entity đúng order không chứng minh mọi nút trong đồ thị đều thuộc order đó.
+Accepting an entity graph from the client and merging it into the persistence context can affect both relationships and child entities depending on configuration. Having the root entity match the order does not prove every node in the graph belongs to that order.
 
-Nên chọn dữ liệu theo command và tải quan hệ có thẩm quyền ở server, thay vì tin đồ thị đối tượng có ID do client dựng.
+You should select data by command and load authoritative relationships on the server, rather than trusting an object graph with client-constructed IDs.
 
-### 13.3. Giá trị mặc định ghi đè dữ liệu bảo vệ
+### 13.3. Default values overwriting protected data
 
-Một input thiếu `approved` có thể trở thành `false` nếu dùng chung model và mapper không phân biệt hiện diện. Một input thiếu trường quan hệ có thể làm xóa liên kết ngoài ý định.
+An input missing `approved` can become `false` if sharing a model and using a mapper that does not distinguish presence. An input missing a relationship field can cause unintended link deletion.
 
-Vấn đề không chỉ là kẻ tấn công thêm field. Nó còn là cách binder và mapper xử lý field vắng mặt hoặc null làm thay đổi dữ liệu không được phép.
+The issue is not only attackers adding fields. It is also how binders and mappers handle absent or null fields to alter unauthorized data.
 
-### 13.4. Không đặt lại owner thành người đang sửa
+### 13.4. Do not reset owner to the current editor
 
-Khi quản trị viên sửa một ghi chú, tự gán `owner=currentActor` cũng là thay đổi sai ngữ nghĩa dù không lấy owner từ client. Nguồn đúng của field có thể là dữ liệu đang có, không phải luôn luôn là actor hiện tại.
+When an administrator edits a note, automatically assigning `owner=currentActor` is also a semantically incorrect modification even though the owner did not come from the client. The true source of a field may be existing stored data, not always the current actor.
 
-## 14. Quyền ghi phụ thuộc trạng thái và dữ liệu hiện tại
+## 14. Write permission depends on state and current data
 
-Một field trong allowlist vẫn có thể không writable trong hoàn cảnh cụ thể:
+A field on the allowlist can still be non-writable under specific circumstances:
 
-- Địa chỉ không đổi được sau mốc giao hàng theo policy.
-- Số lượng không đổi được sau khi nội dung đã được phê duyệt, trừ một quy trình sửa đổi riêng.
-- Một note chỉ dành cho nhân viên không được khách hàng ghi dù cùng nằm trên order.
-- Một mã tham chiếu dùng làm khóa chống trùng có thể không được đổi tùy ý như nhãn hiển thị.
+- The address cannot be changed after the shipping milestone per policy.
+- Quantity cannot be changed once content has been approved, except through a dedicated amendment flow.
+- A staff-only note must not be writable by a customer even though both reside on the order.
+- A reference code used as a deduplication key may not be arbitrarily modifiable like a display label.
 
-Vì vậy cần kết hợp:
+Therefore, you need to combine:
 
 ```text
-field thuộc hợp đồng action
-AND actor có quyền trên đối tượng
-AND phép ghi cụ thể được phép
-AND trạng thái hiện tại cho phép
-AND candidate sau thay đổi giữ các bất biến
+field belongs to action contract
+AND actor has permission on the object
+AND specific write operation is allowed
+AND current state permits it
+AND post-change candidate preserves invariants
 ```
 
-### 14.1. Kiểm tra rồi ghi phải cùng bảo vệ một phiên bản
+### 14.1. Check-then-write must protect the same version
 
-Nếu đọc `DRAFT`, chờ một lúc rồi ghi toàn entity khi order đã `APPROVED`, dữ liệu input có thể ghi đè snapshot được duyệt hoặc trạng thái hiện tại.
+If you read `DRAFT`, wait, and then write the entire entity after the order is already `APPROVED`, input data can overwrite the approved snapshot or current state.
 
-Khóa, expected version và cập nhật có điều kiện cần ngăn việc nhận phép ghi trên trạng thái khác với điều kiện đã kiểm tra. Mọi đường sửa liên quan phải tuân theo giao thức phù hợp.
+Locks, expected version, and conditional updates must prevent accepting a write under a state different from the verified conditions. All related edit paths must follow the appropriate protocol.
 
-### 14.2. Không dùng field input để tự làm điều kiện cho phép
+### 14.2. Do not use input fields as their own allow condition
 
-Không kiểm tra `input.state == DRAFT` để quyết định quyền sửa rồi ghi input vào entity. Trạng thái có thẩm quyền phải lấy từ đối tượng hiện tại.
+Do not check `input.state == DRAFT` to decide edit permission and then write the input into the entity. Authoritative state must be read from the current object.
 
-Tương tự, một cờ `skipRepricing` hoặc `approvedDiscount` không được làm mất bước tính toán bắt buộc chỉ vì đã có trong request.
+Similarly, a `skipRepricing` or `approvedDiscount` flag must not disable a mandatory calculation step just because it is present in the request.
 
-## 15. Lỗi phản hồi, audit và thay đổi schema
+## 15. Error responses, audit, and schema changes
 
-### 15.1. Phản hồi field ngoài hợp đồng
+### 15.1. Reporting out-of-contract fields
 
-Có thể dùng mã ổn định như `FIELD_NOT_ALLOWED` với path công khai được giới hạn phù hợp. Không trả toàn bộ danh sách thuộc tính nội bộ của entity hoặc stack trace để giải thích field nào không tồn tại.
+You can use a stable code such as `FIELD_NOT_ALLOWED` with an appropriately scoped public path. Do not return the full list of internal entity properties or a stack trace to explain which fields do not exist.
 
-Field không thuộc hợp đồng khác với field có giá trị sai hoặc field chỉ không sửa được ở trạng thái hiện tại. Hợp đồng lỗi nên giúp client phân biệt mà vẫn giữ chính sách không tiết lộ ngoài quyền.
+A field outside the contract differs from a field with an invalid value or a field merely non-modifiable in the current state. The error contract should help the client distinguish them while upholding a non-disclosure policy beyond the caller's permissions.
 
-Không phản chiếu một payload chứa giá giả hoặc trạng thái giả thành read model mà giao diện hiểu là dữ liệu đã được server chấp nhận. Response phải phản ánh kết quả canonical hoặc lỗi thực sự.
+Do not echo a payload containing forged prices or forged state back as a read model that the UI treats as server-accepted data. The response must reflect the canonical result or the actual error.
 
-### 15.2. Audit ghi những thay đổi được nhận
+### 15.2. Audit records accepted changes
 
-Audit có thể lưu action, actor, tenant, object ID, version trước và sau, những nhóm field được sửa, nguồn định giá và policy revision.
+Audit can record the action, actor, tenant, object ID, before and after versions, modified field groups, pricing source, and policy revision.
 
-Nếu một request bị từ chối trước nhận, không phát sự kiện như order đã thay đổi. Nếu audit bắt buộc hoặc outbox ghi lỗi trong transaction, không commit riêng dữ liệu nghiệp vụ còn lại.
+If a request is rejected before acceptance, do not emit events indicating the order changed. If a mandatory audit or outbox write fails inside the transaction, do not commit the remaining business data alone.
 
-Không ghi toàn bộ body hoặc bí mật vào log chỉ để tìm field lạ. Có thể ghi các path được kiểm soát và reason code phù hợp với quyền điều tra.
+Do not log full bodies or secrets merely to detect unexpected fields. You can log controlled paths and reason codes aligned with investigation privileges.
 
-### 15.3. Thêm field là một thay đổi cần đánh giá quyền ghi
+### 15.3. Adding a field is a change requiring write-permission review
 
-Khi entity, DTO, schema hoặc message có field mới, cần xác định:
+When an entity, DTO, schema, or message gains a new field, determine:
 
-- Có phải field client được phép đề nghị không?
-- Nếu có, action và điều kiện nào cho phép?
-- Có ảnh hưởng quyền, giá, trạng thái hoặc nguồn chống trùng không?
-- Nó có mở đường qua nested object hoặc mapper dùng chung không?
-- Inventory, mapping, tài liệu và test nào phải cập nhật?
+- Is it a field the client is allowed to propose?
+- If so, which actions and conditions permit it?
+- Does it affect permissions, pricing, state, or deduplication sources?
+- Does it open a path through a nested object or shared mapper?
+- Which inventory entries, mappings, documentation, and tests must be updated?
 
-Một thay đổi entity đơn thuần không nên tự mở một khả năng API mới. Đây là lợi ích chính của hợp đồng input đóng và mapping tường minh.
+A simple entity change should not automatically open a new API capability. This is the primary benefit of a closed input contract and explicit mapping.
 
-## 16. Kiểm thử mass assignment dựa trên inventory
+## 16. Testing mass assignment based on the inventory
 
-### 16.1. Kiểm thử trường cấm và các lớp lồng nhau
+### 16.1. Testing forbidden fields and nested layers
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 | --- | --- |
-| Thêm `state=APPROVED` vào action sửa draft | Không chuyển trạng thái hoặc tạo phê duyệt |
-| Thêm tenant hoặc owner khác | Không đổi miền sở hữu hoặc truy cập dữ liệu khác |
-| Thêm giá đơn vị hoặc tổng tiền giả | Không ảnh hưởng giá được server chấp nhận |
-| Thêm permission, role hoặc cờ bypass trong object con | Không tạo năng lực ngoài hợp đồng |
-| Thêm field vào từng phần tử `lines` | Kiểm tra đi đến từng object, không chỉ cấp cao |
-| Dùng alias hoặc naming style khác | Không đi vòng hợp đồng binding thực tế |
-| Dùng metadata rồi để consumer xử lý tiếp | Metadata không được nâng thành thuộc tính có thẩm quyền |
-| Dùng selector dòng thuộc order khác | Không cập nhật hoặc gắn nhầm entity con |
+| Add `state=APPROVED` to draft edit action | Does not transition state or create approval |
+| Add a different tenant or owner | Does not change ownership domain or access other data |
+| Add forged unit price or total | Does not affect the price accepted by the server |
+| Add permission, role, or bypass flag in a child object | Does not grant out-of-contract capabilities |
+| Add field inside individual `lines` elements | Validation reaches every object, not just top-level |
+| Use aliases or different naming styles | Does not bypass the actual binding contract |
+| Use metadata and let a consumer process it further | Metadata is not elevated into an authoritative property |
+| Use a line selector belonging to another order | Does not update or misattach a child entity |
 
-Theo chính sách từ chối field lạ của ví dụ, request chứa field cấm bị từ chối toàn bộ và không có thay đổi nghiệp vụ mới. Không chỉ assert mã HTTP; kiểm tra database, event và công việc nền để bảo đảm không có tác động trước khi trả lỗi.
+Under the example's reject-unknown-field policy, a request containing a forbidden field is rejected in full with no new business changes. Do not assert only the HTTP status code; inspect the database, events, and background jobs to ensure no side effects occurred before returning the error.
 
-### 16.2. Kiểm thử trường được phép và tác động dẫn xuất
+### 16.2. Testing allowed fields and derived effects
 
-Thay một số lượng hợp lệ phải cập nhật đúng dòng và để server tính lại giá theo policy. Ghi chú hợp lệ chỉ ảnh hưởng những dữ liệu mà inventory cho phép, không đổi owner hoặc trạng thái.
+Changing a valid quantity must update the exact line and let the server recalculate pricing per policy. A valid note affects only the data allowed by the inventory, without changing owner or state.
 
-Không viết một test chung yêu cầu mọi field không có trong payload giữ nguyên, vì các dữ liệu dẫn xuất như tổng tiền có thể phải thay đổi. Cần đối chiếu đúng tập tác động được khai báo.
+Do not write a generic test requiring every field absent from the payload to remain unchanged, because derived data such as totals may legitimately change. Compare against the exact declared impact set.
 
-Kiểm tra địa chỉ, SKU và coupon sai tenant, sai quan hệ hoặc không dùng được. Field có trong allowlist không thay thế quyền trên đối tượng tham chiếu.
+Test addresses, SKUs, and coupons from the wrong tenant, wrong relationship, or that are unusable. Being on the allowlist does not replace authorization on the referenced object.
 
-### 16.3. Kiểm thử PATCH và hiện diện
+### 16.3. Testing PATCH and presence
 
-1. Field vắng mặt không làm reset dữ liệu ngoài ý định.
-2. Null chỉ xóa những field và trong những trạng thái được phép.
-3. Candidate sau patch vẫn đủ bất biến.
-4. Những phép move hoặc copy không đọc nguồn hoặc ghi đích ngoài hợp đồng.
-5. Phép test không được dùng trên path bảo vệ ngoài quyền được công bố.
-6. Key trùng hoặc cấu trúc mơ hồ được xử lý đúng chính sách parser đã chọn.
+1. Absent fields do not cause unintended data resets.
+2. Null only clears fields and in states where permitted.
+3. The post-patch candidate still satisfies all invariants.
+4. Move or copy operations do not read from sources or write to destinations outside the contract.
+5. Test operations cannot be used on protected paths outside disclosed permissions.
+6. Duplicate keys or ambiguous structures are handled per the chosen parser policy.
 
-### 16.4. Kiểm thử concurrency, retry và transaction
+### 16.4. Testing concurrency, retries, and transactions
 
-Dùng transaction độc lập với barrier hoặc latch để điều khiển cuộc đua:
+Use independent transactions with barriers or latches to orchestrate races:
 
 ```text
-A. Request sửa draft chờ trong lúc order được gửi hoặc duyệt.
-   Kết quả: không ghi input draft lên trạng thái đã thay đổi trái policy.
+A. Draft edit request waits while the order is submitted or approved.
+   Result: draft inputs are not written onto a changed state in violation of policy.
 
-B. Hai request sửa cùng version.
-   Kết quả: xử lý theo giao thức version, không ghi đè dữ liệu mới âm thầm.
+B. Two edit requests target the same version.
+   Result: handled per version protocol, never silently overwriting newer data.
 
-C. Request dùng quote hoặc nguồn định giá đã cũ.
-   Kết quả: kiểm tra hoặc tính lại theo hợp đồng nguồn giá,
-   không dùng một field giá từ client để chữa xung đột.
+C. Request uses a stale quote or pricing source.
+   Result: verified or recalculated per pricing source contract,
+   never using a client price field to resolve conflict.
 ```
 
-Audit hoặc outbox bắt buộc lỗi phải rollback phần ghi liên quan. Response mất sau commit phải được phục hồi bằng idempotency mà không tạo một lần sửa mới. Cùng key nhưng đổi payload phải xung đột theo fingerprint.
+A failure in mandatory audit or outbox must roll back the associated writes. A response lost after commit must be recovered via idempotency without creating a second edit. Reusing the same key with a changed payload must conflict by fingerprint.
 
-Không dùng `sleep` làm bằng chứng đã kiểm tra concurrency. Mock repository không chứng minh được khóa và ranh giới commit của cơ sở dữ liệu thực.
+Do not use `sleep` as evidence of concurrency testing. Mocking repositories does not prove real database locks and commit boundaries.
 
-### 16.5. Kiểm thử mọi điểm vào và sự thay đổi model
+### 16.5. Testing all entry points and model changes
 
-Thực hiện những trường hợp liên quan trên API web, mobile, form, import, batch và consumer có thể tạo cùng hiệu ứng.
+Execute relevant cases across web APIs, mobile, forms, imports, batches, and consumers capable of producing the same effect.
 
-Khi thêm một field entity mới, xác nhận nó không tự trở thành input writable của endpoint cũ. Với DTO hoặc schema mới, kiểm tra field đã được inventory xác nhận và mapping chỉ thực hiện những thay đổi được phép.
+When adding a new entity field, confirm it does not automatically become writable input on older endpoints. For a new DTO or schema, verify the field is confirmed in the inventory and the mapping performs only permitted changes.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design mistakes to avoid
 
-| Cách làm | Vì sao tạo lỗ hổng logic | Hướng thay thế |
+| Practice | Why it creates a logic vulnerability | Alternative approach |
 | --- | --- | --- |
-| Bind request trực tiếp vào entity | Mở cả field và quan hệ ngoài ý định | DTO theo action và mapping tường minh |
-| Có quyền update thì sửa mọi field | Bỏ qua quyền trên hành động và thuộc tính | Inventory theo actor, action, đối tượng và trạng thái |
-| Chỉ chặn vài field nhạy cảm | Field mới dễ tự mở quyền | Danh sách cho phép đóng |
-| Cho object cha là cho mọi field con | Bỏ sót nested mass assignment | Giới hạn từng path và phần tử |
-| ID hợp lệ là được gắn quan hệ | Có thể chọn tài nguyên ngoài tenant hoặc ngoài đối tượng cha | Kiểm tra quyền và quan hệ tham chiếu |
-| Annotation hoặc tài liệu chỉ đọc là đủ | Có thể có binder hoặc đường ghi khác | Thực thi và test trên mọi kênh |
-| Bỏ field lạ ở đầu nhưng dùng raw body về sau | Quyền quay lại qua một lớp trung gian | Một hợp đồng nguồn input xuyên suốt |
-| PATCH thiếu field thành null hoặc false | Ghi đè dữ liệu ngoài ý định | Biểu diễn hiện diện và phép xóa rõ ràng |
-| Metadata được trộn vào entity | Biến dữ liệu mở rộng thành quyền có thẩm quyền | Tách namespace và giới hạn mọi nơi sử dụng |
-| Giá hoặc trạng thái lấy từ client để chọn điều kiện | Người gọi tự quyết định được quyền sửa | Nguồn server và state machine có thẩm quyền |
-| Admin được bỏ mọi giới hạn field | Vượt ranh giới tenant và quy trình nghiệp vụ | Action quản trị có scope và trần cụ thể |
-| Response lỗi là coi không có tác động | Có thể đã ghi dữ liệu hoặc phát event | Kiểm tra trạng thái sau lỗi và bảo vệ transaction |
+| Bind request directly into entity | Exposes unintended fields and relationships | Per-action DTO and explicit mapping |
+| Update permission grants editing every field | Ignores action- and attribute-level permissions | Inventory by actor, action, object, and state |
+| Block only a few sensitive fields | New fields easily become writable by default | Closed allowlist |
+| Allowing parent object allows all child fields | Misses nested mass assignment | Constrain each path and element |
+| Valid ID permits attaching relationship | Can pick resources outside tenant or parent object | Verify authorization and reference relationship |
+| Read-only annotation or docs are enough | Other binders or write paths may exist | Enforce and test across all channels |
+| Drop unknown fields upfront but use raw body later | Permissions return through an intermediate layer | One consistent input source contract |
+| PATCH missing field becomes null or false | Unintentionally overwrites data | Explicit presence representation and delete operations |
+| Metadata merged into entity | Turns extension data into authoritative permissions | Separate namespaces and restrict all usage sites |
+| Client price or state used to pick conditions | Caller decides their own edit permissions | Server sources and authoritative state machine |
+| Admin bypasses all field restrictions | Crosses tenant boundaries and business workflows | Scoped administrative actions with explicit ceilings |
+| Error response assumed to have no effect | Data may already be written or events emitted | Verify post-error state and protect transactions |
 
-## 18. Bài tập lập inventory
+## 18. Inventory exercise
 
-Lập danh mục trường cho các action tạo draft, thay input draft, gửi duyệt và đề nghị sửa giá của một hệ thống đơn hàng nhiều tenant.
+Build a field inventory for the actions: create draft, replace draft inputs, submit for approval, and propose price override in a multi-tenant order system.
 
-Với từng field hoặc path, hãy xác định:
+For each field or path, determine:
 
-1. Nó là dữ liệu client được đặt, đề nghị, selector, điều kiện kiểm soát hay dữ liệu server quản lý?
-2. Nó được tạo, thay thế hoặc xóa ở action và trạng thái nào?
-3. Nguồn nào quyết định tenant, owner, giá, trạng thái và bằng chứng phê duyệt?
-4. Những đối tượng tham chiếu và phần tử con phải được kiểm tra quan hệ ra sao?
-5. Nó có thể ảnh hưởng dữ liệu hoặc hiệu ứng nào ngoài cột được lưu trực tiếp?
-6. Mapper và repository bảo đảm chỉ ghi tập thay đổi đã khai báo bằng cách nào?
-7. Field mới trong entity hoặc metadata có thể xuất hiện ở đường ghi cũ không?
-8. Test nào chứng minh payload có giá, trạng thái hoặc owner giả không tạo tác động trái phép, kể cả qua import và queue?
+1. Is it client-settable, client-proposed, a selector, a control condition, or server-managed data?
+2. In which actions and states can it be created, replaced, or deleted?
+3. Which source determines tenant, owner, price, state, and approval evidence?
+4. How must referenced objects and child elements be checked for relationships?
+5. Which data or side effects can it influence beyond the directly stored column?
+6. How do the mapper and repository ensure only the declared change set is written?
+7. Can a new entity or metadata field appear on an older write path?
+8. Which tests prove that payloads with forged price, state, or owner produce no unauthorized effect, including via imports and queues?
 
-Một inventory đạt yêu cầu phải nối được hợp đồng input với thẩm quyền, nguồn dữ liệu và tác động ghi thực tế, để việc thêm field hoặc mở một action mới không âm thầm mở rộng quyền thao tác nghiệp vụ.
+An effective inventory connects the input contract with authority, data sources, and actual write effects, so that adding a field or opening a new action never silently expands business operation privileges.

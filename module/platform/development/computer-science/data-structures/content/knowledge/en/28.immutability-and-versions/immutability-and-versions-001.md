@@ -1,46 +1,46 @@
-# Bất biến của cấu trúc sau khi tạo và bất biến của các phần tử bên trong
+# Structural Immutability After Creation and Immutability of Inner Elements
 
-Một cấu trúc dữ liệu được gọi là **bất biến (immutable)** khi trạng thái của nó không thể bị thay đổi sau khi tạo. Thay vì sửa trực tiếp một danh sách, cây hoặc ánh xạ hiện có, thao tác cập nhật tạo ra một phiên bản mới chứa kết quả; phiên bản cũ vẫn giữ nguyên. Cách tổ chức này giúp nhiều phần của chương trình cùng đọc dữ liệu mà không phải lo một nơi khác âm thầm sửa nó.
+A data structure is called **immutable** when its state cannot be modified after creation. Instead of modifying an existing list, tree, or map directly, an update operation creates a new version containing the result; the old version remains intact. This organization allows multiple parts of a program to read data concurrently without worrying that another place will silently mutate it.
 
-Cần phân biệt hai điều thường bị gọi chung là “bất biến”. **Bất biến cấu trúc** nói rằng tập phần tử, thứ tự hoặc các liên kết của container không thay đổi. **Bất biến phần tử** nói rằng chính các đối tượng được container tham chiếu cũng không thể thay đổi. Một tuple có thể bất biến về cấu trúc nhưng vẫn chứa một list có thể sửa. Vì vậy, container bất biến chưa chắc tạo thành một giá trị bất biến sâu (deeply immutable).
+It is important to distinguish between two things often loosely called "immutability." **Structural immutability** means that the set of elements, their order, or the links of a container do not change. **Element immutability** means that the objects referenced by the container themselves cannot change. A tuple can be structurally immutable while still containing a mutable list. Therefore, an immutable container does not necessarily form a deeply immutable value.
 
-Bài thuộc chương **Bất biến và phiên bản** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **bất biến của cấu trúc sau khi tạo và bất biến của các phần tử bên trong**, cùng aliasing, cập nhật tạo phiên bản mới và chia sẻ cấu trúc giữa các phiên bản.
+This lesson belongs to the **Immutability and Versions** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on **structural immutability after creation and immutability of inner elements**, along with aliasing, version-creating updates, and structural sharing across versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích bất biến dữ liệu và phân biệt nó với bất biến thuật toán.
-2. Phân biệt bất biến cấu trúc (container) với bất biến của các phần tử bên trong.
-3. Nhận diện shallow immutability và deep immutability.
-4. Giải thích vì sao một container bất biến vẫn có thể quan sát dữ liệu thay đổi.
-5. Phân tích aliasing và tác động của việc nhiều biến cùng tham chiếu một đối tượng.
-6. Phân biệt cập nhật tại chỗ với cập nhật tạo phiên bản mới.
-7. Mô tả persistent data structure và structural sharing.
-8. Cài đặt danh sách liên kết bất biến đơn giản bằng Python.
-9. Giải thích path copying khi cập nhật một nhánh của cây bất biến.
-10. Đánh giá thời gian, bộ nhớ và các đánh đổi của cấu trúc bất biến.
-11. Xác định khi nào cần deep freeze, snapshot hoặc copy-on-write.
-12. Chọn cấu trúc bất biến hay khả biến phù hợp với bài toán.
+1. Explain data immutability and distinguish it from algorithmic invariants.
+2. Distinguish structural (container) immutability from the immutability of inner elements.
+3. Identify shallow immutability and deep immutability.
+4. Explain why an immutable container can still observe changing data.
+5. Analyze aliasing and the impact of multiple variables referencing the same object.
+6. Distinguish in-place updates from updates that create a new version.
+7. Describe persistent data structures and structural sharing.
+8. Implement a simple immutable linked list in Python.
+9. Explain path copying when updating a branch of an immutable tree.
+10. Evaluate the time, memory, and trade-offs of immutable structures.
+11. Determine when deep freeze, snapshots, or copy-on-write are needed.
+12. Choose an immutable or mutable structure suited to a problem.
 
-## 2. Bất biến dữ liệu là gì?
+## 2. What Is Data Immutability?
 
-Một đối tượng bất biến có trạng thái được cố định sau khi tạo. Nếu muốn giá trị khác, chương trình tạo đối tượng khác:
+An immutable object has its state fixed after creation. If a different value is desired, the program creates another object:
 
 ```text
-Phiên bản V0: [10, 20, 30]
+Version V0: [10, 20, 30]
           |
-       cập nhật vị trí 1 thành 99
+       update index 1 to 99
           |
           v
-Phiên bản V1: [10, 99, 30]
+Version V1: [10, 99, 30]
 
-V0 vẫn là [10, 20, 30]
+V0 is still [10, 20, 30]
 ```
 
-Với dữ liệu khả biến (mutable), thao tác có thể thay đổi chính đối tượng đang được nhiều nơi tham chiếu. Với dữ liệu bất biến, một phép cập nhật được mô hình hóa như phép biến đổi từ giá trị cũ sang giá trị mới.
+With mutable data, an operation can modify the very object referenced by many places. With immutable data, an update is modeled as a transformation from an old value to a new value.
 
-Điều này không có nghĩa chương trình không thể thay đổi trạng thái. Chương trình vẫn có thể gán một biến sang phiên bản mới:
+This does not mean a program cannot change state. The program can still reassign a variable to a new version:
 
 ```python
 values = (10, 20, 30)
@@ -50,81 +50,81 @@ print(values)       # (10, 20, 30)
 print(next_values)  # (10, 99, 30)
 ```
 
-Biến values không bị sửa; next_values trỏ tới giá trị mới.
+The variable `values` is not modified; `next_values` points to the new value.
 
-## 3. Bất biến dữ liệu khác bất biến thuật toán
+## 3. Data Immutability Differs from Algorithmic Invariants
 
-Trong cấu trúc dữ liệu, từ “invariant” còn có nghĩa là điều kiện luôn phải đúng trong suốt quá trình thao tác, ví dụ:
+In data structures, the word "invariant" also means a condition that must always hold true throughout operations, for example:
 
-- Trong min-heap, khóa ở node cha không lớn hơn khóa của các con.
-- Trong BST, mọi khóa ở cây con trái nhỏ hơn khóa node theo quy ước thứ tự.
-- Trong queue, phần tử được lấy ra theo thứ tự FIFO.
+- In a min-heap, the key at a parent node is no greater than the keys of its children.
+- In a BST, every key in the left subtree is smaller than the node's key according to the ordering convention.
+- In a queue, elements are dequeued in FIFO order.
 
-Đó là **bất biến thuật toán/cấu trúc**: các điều kiện mà thao tác phải duy trì. Một heap khả biến vẫn có heap invariant; nó được phép đổi phần tử nhưng sau mỗi thao tác phải khôi phục thứ tự heap.
+Those are **algorithmic/structural invariants**: conditions that operations must preserve. A mutable heap still has a heap invariant; it is allowed to swap elements, but after each operation it must restore the heap order.
 
-Ngược lại, **immutability** là thuộc tính về khả năng thay đổi trạng thái sau khi tạo. Một cây bất biến không sửa node cũ khi insert; nó tạo một cây phiên bản mới đồng thời giữ nguyên các node của phiên bản trước.
+In contrast, **immutability** is a property concerning the ability to change state after creation. An immutable tree does not modify old nodes when inserting; it creates a new version of the tree while preserving the nodes of the previous version.
 
-Hai khái niệm liên quan nhưng không đồng nghĩa:
+The two concepts are related but not synonymous:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| Invariant của cấu trúc | Điều kiện nào luôn phải đúng? | Heap parent ≤ child |
-| Immutability | Đối tượng cũ có thể bị sửa sau khi tạo không? | Tuple không cho gán lại phần tử |
-| Persistence | Phiên bản cũ có còn dùng được sau cập nhật không? | Hai root cùng tham chiếu các nhánh cây chưa đổi |
+| Structural invariant | What condition must always hold? | Heap parent ≤ child |
+| Immutability | Can the old object be modified after creation? | Tuple forbids reassigning elements |
+| Persistence | Is the old version still usable after an update? | Two roots share unchanged tree branches |
 
-## 4. Hai lớp bất biến cần phân biệt
+## 4. Two Layers of Immutability to Distinguish
 
-Một cấu trúc thường có ít nhất hai lớp:
+A structure typically has at least two layers:
 
-**Lớp container (cấu trúc bên ngoài)**
+**Container layer (outer structure)**
 
-- Phần tử nào đang nằm trong container?
-- Thứ tự phần tử có thay đổi không?
-- Liên kết giữa các node có thay đổi không?
-- Có thể thêm, xóa hoặc thay thế phần tử không?
+- Which elements are inside the container?
+- Does the order of elements change?
+- Do links between nodes change?
+- Can elements be added, removed, or replaced?
 
-**Lớp phần tử (đối tượng bên trong)**
+**Element layer (inner objects)**
 
-- Giá trị của từng phần tử có thể bị sửa không?
-- Các thuộc tính của đối tượng có thể đổi không?
-- Đối tượng có tham chiếu tới dữ liệu khả biến khác không?
-- Một nơi khác có thể thay đổi đối tượng được container giữ không?
+- Can the value of each element be modified?
+- Can the object's attributes change?
+- Does the object hold references to other mutable data?
+- Can another place modify an object held by the container?
 
-Ví dụ, tuple không cho thay phần tử ở vị trí 0, nhưng nếu phần tử đó là một list thì nội dung list vẫn có thể đổi.
+For example, a tuple forbids replacing the element at index 0, but if that element is a list, the contents of the list can still change.
 
-## 5. Bốn tổ hợp giữa container và phần tử
+## 5. Four Combinations of Container and Elements
 
-| Container | Phần tử | Ví dụ | Có bất biến sâu? |
+| Container | Elements | Example | Deeply immutable? |
 |---|---|---|---|
-| Khả biến | Khả biến | list chứa các object có thể sửa | Không |
-| Bất biến | Khả biến | tuple chứa list hoặc object mutable | Không |
-| Khả biến | Bất biến | list các số nguyên hoặc chuỗi | Không; container vẫn đổi được |
-| Bất biến | Bất biến | tuple các số nguyên/chuỗi bất biến | Có, nếu toàn bộ cây tham chiếu đều bất biến |
+| Mutable | Mutable | list containing modifiable objects | No |
+| Immutable | Mutable | tuple containing a list or mutable object | No |
+| Mutable | Immutable | list of integers or strings | No; the container can still change |
+| Immutable | Immutable | tuple of immutable integers/strings | Yes, if the entire reference graph is immutable |
 
-“Bất biến sâu” cần xét toàn bộ đối tượng có thể truy cập từ container, không chỉ lớp ngoài cùng. Nếu một phần tử giữ tham chiếu tới một object mutable khác, object đó cũng thuộc phạm vi cần xem xét.
+"Deep immutability" requires examining every object reachable from the container, not just the outermost layer. If an element holds a reference to another mutable object, that object is also within scope.
 
-## 6. Shallow immutability: container bất biến nhưng phần tử còn đổi
+## 6. Shallow Immutability: Immutable Container, Mutable Elements
 
-Trong Python, tuple là container bất biến về cấu trúc:
+In Python, a tuple is a structurally immutable container:
 
 ```python
 items = ([1, 2], [3, 4])
 
-# Không thể thay một phần tử của tuple:
+# Cannot replace an element of the tuple:
 # items[0] = [9, 9]  # TypeError
 
-# Nhưng có thể sửa list mà tuple đang tham chiếu:
+# But we can mutate the list that the tuple references:
 items[0].append(5)
 
 print(items)
 # ([1, 2, 5], [3, 4])
 ```
 
-Tuple vẫn giữ nguyên hai tham chiếu theo đúng thứ tự, nhưng đối tượng list đầu tiên đã đổi nội dung. Đây là **shallow immutability**: lớp container không cho sửa cấu trúc trực tiếp, còn đối tượng bên trong vẫn khả biến.
+The tuple still holds the same two references in the exact same order, but the first list object has changed its contents. This is **shallow immutability**: the container layer forbids modifying the structure directly, while the inner objects remain mutable.
 
-Tương tự, một `@dataclass(frozen=True)` ngăn gán lại field, nhưng không tự đóng băng các object mà field tham chiếu.
+Similarly, a `@dataclass(frozen=True)` prevents reassigning fields, but does not automatically freeze the objects referenced by those fields.
 
-## 7. Ví dụ frozen dataclass không phải deep freeze
+## 7. Example: A Frozen Dataclass Is Not a Deep Freeze
 
 ```python
 from dataclasses import dataclass
@@ -138,20 +138,20 @@ class UserProfile:
 
 profile = UserProfile(7, ["student"])
 
-# Không được gán lại field:
+# Cannot reassign a field:
 # profile.user_id = 8  # FrozenInstanceError
 
-# Nhưng list tags vẫn mutable:
+# But the tags list is still mutable:
 profile.tags.append("mentor")
 print(profile.tags)
 # ["student", "mentor"]
 ```
 
-frozen=True bảo vệ việc gán field qua instance theo cơ chế của dataclass; nó không biến list thành tuple và cũng không bảo vệ object được tham chiếu từ field. Khi thiết kế API, tên gọi frozen không đủ để kết luận dữ liệu đã bất biến sâu.
+`frozen=True` protects against field reassignment on the instance via the dataclass mechanism; it does not convert a list into a tuple, nor does it protect objects referenced by fields. When designing an API, the label `frozen` is not enough to conclude that the data is deeply immutable.
 
-## 8. Aliasing: nhiều biến cùng tham chiếu một đối tượng
+## 8. Aliasing: Multiple Variables Referencing One Object
 
-Aliasing xảy ra khi nhiều biến hoặc nhiều container giữ tham chiếu tới cùng một object:
+Aliasing occurs when multiple variables or containers hold references to the same object:
 
 ```python
 source = [1, 2]
@@ -162,9 +162,9 @@ alias.append(3)
 print(source)  # [1, 2, 3]
 ```
 
-Không có bản sao nào được tạo ở phép gán alias = source. Hai tên cùng trỏ tới một list. Vì vậy, thay đổi qua một tên được quan sát qua tên còn lại.
+No copy is created in the assignment `alias = source`. Both names point to the same list. Therefore, changes through one name are observed through the other.
 
-Aliasing trở nên khó phát hiện khi tham chiếu nằm sâu trong một cấu trúc:
+Aliasing becomes harder to spot when references lie deep inside a structure:
 
 ```python
 shared_tags = ["new"]
@@ -177,43 +177,43 @@ print(left)   # (["new", "reviewed"],)
 print(right)  # (["new", "reviewed"],)
 ```
 
-Hai tuple có cấu trúc bất biến nhưng cùng quan sát một list mutable. Đóng băng container không loại bỏ aliasing của phần tử.
+Both tuples are structurally immutable, yet both observe the same mutable list. Freezing the container does not eliminate aliasing of its elements.
 
-## 9. Cập nhật tại chỗ và cập nhật tạo phiên bản mới
+## 9. In-Place Updates vs. Version-Creating Updates
 
-Có hai cách mô hình hóa thao tác cập nhật:
+There are two ways to model an update operation:
 
-| Cách | Hành vi | Phiên bản cũ |
+| Approach | Behavior | Old version |
 |---|---|---|
-| In-place mutation | Sửa object đang tồn tại | Bị thay đổi |
-| Immutable update | Tạo object biểu diễn trạng thái mới | Giữ nguyên |
+| In-place mutation | Modifies the existing object | Changed |
+| Immutable update | Creates an object representing the new state | Preserved |
 
-Ví dụ với list:
+Example with a list:
 
 ```python
 mutable_values = [4, 8, 12]
 mutable_values[1] = 80
-# Chính list ban đầu đã đổi.
+# The original list itself has changed.
 
 immutable_values = (4, 8, 12)
 updated_values = (
     immutable_values[:1] + (80,) + immutable_values[2:]
 )
-# immutable_values vẫn là (4, 8, 12).
+# immutable_values is still (4, 8, 12).
 ```
 
-Immutable update không bắt buộc phải sao chép mọi thứ. Cấu trúc dữ liệu persistent có thể chia sẻ các phần không đổi giữa phiên bản cũ và mới.
+An immutable update does not require copying everything. Persistent data structures can share unchanged parts between old and new versions.
 
-## 10. Deep immutability
+## 10. Deep Immutability
 
-Một giá trị bất biến sâu cần thỏa:
+A deeply immutable value must satisfy:
 
-1. Container không thể thêm, xóa, đổi thứ tự hoặc thay liên kết sau khi tạo.
-2. Mọi phần tử được tham chiếu cũng bất biến.
-3. Các đối tượng lồng sâu bên trong các phần tử tiếp tục bất biến.
-4. Không có đường tham chiếu nào cho phép code bên ngoài sửa trạng thái nội bộ.
+1. Elements cannot be added, removed, reordered, or have links replaced in the container after creation.
+2. All referenced elements are also immutable.
+3. Objects nested further inside elements remain immutable.
+4. There is no reference path allowing external code to mutate internal state.
 
-Ví dụ đơn giản về dữ liệu bất biến sâu trong Python:
+A simple example of deeply immutable data in Python:
 
 ```python
 record = (
@@ -224,13 +224,13 @@ record = (
 )
 ```
 
-Các thành phần ở đây là số nguyên, chuỗi, tuple và frozenset; chúng đều bất biến. Nếu tuple chứa một custom object mutable, kết luận deep immutable sẽ không còn đúng.
+The components here are integers, strings, tuples, and frozensets; they are all immutable. If the tuple contained a mutable custom object, the deep immutability conclusion would no longer hold.
 
-Deep immutability là thuộc tính của toàn bộ đồ thị đối tượng có thể truy cập, không phải một cờ cấu hình duy nhất.
+Deep immutability is a property of the entire reachable object graph, not a single configuration flag.
 
-## 11. Chuyển dữ liệu khả biến thành biểu diễn bất biến
+## 11. Converting Mutable Data to an Immutable Representation
 
-Một ứng dụng có thể cần nhận list/dict từ bên ngoài rồi tạo snapshot bất biến. Với dữ liệu chỉ gồm kiểu nguyên thủy và container chuẩn, có thể chuyển đệ quy:
+An application may need to accept a list/dict from outside and create an immutable snapshot. For data consisting only of primitives and standard containers, recursive conversion can be used:
 
 ```python
 def deep_freeze(value):
@@ -270,13 +270,13 @@ source["labels"].add("computing")
 print(snapshot)
 ```
 
-Hàm này tạo biểu diễn mới bằng tuple/frozenset và không giữ tham chiếu tới list, set hoặc dict gốc. Nó cố ý từ chối custom object chưa có quy tắc freeze. Trong triển khai tổng quát, cần định nghĩa cách freeze từng kiểu, xử lý vòng tham chiếu, thứ tự dict nếu thứ tự có ý nghĩa và kiểu dữ liệu cần giữ.
+This function creates a new representation using tuples/frozensets and retains no references to the original list, set, or dict. It intentionally rejects custom objects without freeze rules. In a general implementation, one must define how to freeze each type, handle reference cycles, preserve dict order if order is significant, and retain required data types.
 
-frozenset không bảo toàn thứ tự. Nếu thứ tự cặp key-value có ý nghĩa, nên dùng tuple các cặp theo thứ tự xác định thay vì frozenset.
+`frozenset` does not preserve order. If the order of key-value pairs matters, use a tuple of pairs in a deterministic order instead of `frozenset`.
 
-## 12. Copy không tự động tạo ra bất biến
+## 12. Copying Does Not Automatically Create Immutability
 
-Một bản sao có thể độc lập ở lớp ngoài nhưng vẫn chia sẻ object con:
+A copy can be independent at the outer layer while still sharing child objects:
 
 ```python
 import copy
@@ -291,18 +291,18 @@ print(shallow["scores"])  # [10, 20, 30]
 print(deep["scores"])     # [10, 20]
 ```
 
-Shallow copy sao chép container ngoài nhưng giữ tham chiếu tới list bên trong. Deep copy cố gắng sao chép đệ quy đồ thị object, nhưng:
+A shallow copy copies the outer container while keeping references to the inner list. A deep copy attempts to recursively copy the object graph, but:
 
-- Không phải object nào cũng copy được.
-- Một số object có chủ ý giữ chung tài nguyên.
-- Deep copy tốn thời gian và bộ nhớ theo kích thước đồ thị object.
-- Bản sao vẫn có thể mutable; copy không đồng nghĩa immutable.
+- Not every object can be copied.
+- Some objects intentionally share resources.
+- Deep copy takes time and memory proportional to the size of the object graph.
+- The copy may still be mutable; copy does not mean immutable.
 
-Nếu mục tiêu là snapshot bất biến, cần kết hợp sao chép với biểu diễn bất biến phù hợp.
+If the goal is an immutable snapshot, copying must be combined with an appropriate immutable representation.
 
-## 13. Persistent data structure và các phiên bản
+## 13. Persistent Data Structures and Versions
 
-Một **persistent data structure** giữ lại các phiên bản trước sau khi cập nhật. Mỗi phép cập nhật trả về một root hoặc handle mới. Phiên bản cũ vẫn hợp lệ và có thể tiếp tục được truy vấn hoặc dùng làm điểm xuất phát cho một nhánh cập nhật khác.
+A **persistent data structure** preserves previous versions after updates. Each update returns a new root or handle. Old versions remain valid and can continue to be queried or used as starting points for another update branch.
 
 ```text
                  V0
@@ -315,19 +315,19 @@ Một **persistent data structure** giữ lại các phiên bản trước sau k
              |        |
              V3      V4
 
-V1 và V2 cùng được tạo từ V0.
-V3 và V4 là hai nhánh lịch sử độc lập.
+V1 and V2 are both created from V0.
+V3 and V4 are two independent history branches.
 ```
 
-Đây là cách biểu diễn tự nhiên cho undo/redo, lịch sử chỉnh sửa, snapshot cấu hình và các truy vấn cần xem trạng thái tại một thời điểm trước.
+This is a natural representation for undo/redo, edit history, configuration snapshots, and queries that need to inspect state at an earlier point in time.
 
-Persistent không có nghĩa mọi phiên bản đều được sao chép toàn bộ. Các phiên bản có thể chia sẻ những phần cấu trúc chưa thay đổi.
+Persistent does not mean every version is copied in full. Versions can share unchanged parts of the structure.
 
-## 14. Structural sharing
+## 14. Structural Sharing
 
-**Structural sharing** là kỹ thuật để phiên bản mới tái sử dụng node hoặc vùng dữ liệu bất biến từ phiên bản cũ.
+**Structural sharing** is a technique where a new version reuses immutable nodes or data regions from an old version.
 
-Ví dụ, một danh sách liên kết bất biến:
+For example, an immutable linked list:
 
 ```text
 V0: A -> B -> C -> D
@@ -335,42 +335,42 @@ V0: A -> B -> C -> D
 prepend X:
 V1: X -> A -> B -> C -> D
      \_____________________/
-       dùng chung suffix A-B-C-D
+       shares suffix A-B-C-D
 ```
 
-Chỉ cần tạo node X; phần A-B-C-D được chia sẻ. Vì các node cũ bất biến, việc chia sẻ không gây xung đột do một phiên bản sửa node của phiên bản kia.
+Only node X needs to be created; the A-B-C-D part is shared. Because the old nodes are immutable, sharing causes no conflicts where one version mutates another version's nodes.
 
-Nếu cấu trúc chia sẻ node mutable, một phiên bản có thể vô tình làm thay đổi phiên bản khác. Do đó, structural sharing an toàn dựa trên tính bất biến của phần được chia sẻ.
+If a structure shares mutable nodes, one version can accidentally alter another version. Therefore, safe structural sharing relies on the immutability of the shared parts.
 
-## 15. Path copying khi cập nhật cây
+## 15. Path Copying When Updating a Tree
 
-Với cây tìm kiếm bất biến, khi thay đổi một khóa, chỉ các node trên đường từ root tới vị trí cập nhật cần được tạo lại. Các subtree không nằm trên đường đi được dùng chung.
+In an immutable search tree, when changing a key, only the nodes on the path from the root to the update location need to be recreated. Subtrees not on the path are shared.
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
+Before:
           8
         /   \
        3     12
       / \    / \
      1   6  10  14
 
-Tạo phiên bản mới khi thay node 6:
-          8'             node 8 được tạo lại
+Creating a new version when replacing node 6:
+          8'             node 8 is recreated
         /    \
-       3'     12         subtree phải được dùng chung
+       3'     12         right subtree is shared
       / \    /  \
      1   6' 10  14
 
-Các node 12, 10, 14 không đổi nên được chia sẻ.
+Nodes 12, 10, 14 are unchanged and thus shared.
 ```
 
-Khi cây cân bằng, cập nhật path-copying tạo O(log U) node cho một thao tác, với U là số khóa. Nếu cây lệch, đường đi có thể dài O(U). Cân bằng cây bất biến cần tạo lại các node bị ảnh hưởng bởi rotation hoặc split/merge, nhưng vẫn giữ nguyên các node ngoài vùng cập nhật.
+When the tree is balanced, a path-copying update creates O(log U) nodes per operation, where U is the number of keys. If the tree is skewed, the path can be O(U) long. Balancing an immutable tree requires recreating nodes affected by rotations or splits/merges, while still keeping nodes outside the update region unchanged.
 
-## 16. Cài đặt danh sách liên kết bất biến
+## 16. Implementing an Immutable Linked List
 
-Danh sách liên kết đơn là ví dụ dễ quan sát structural sharing. Mỗi node chứa một giá trị và tham chiếu tới node kế tiếp. Ta dùng dataclass frozen để không thể gán lại hai field sau khi node được tạo.
+A singly linked list is an easy example to observe structural sharing. Each node holds a value and a reference to the next node. We use a frozen dataclass so that neither field can be reassigned after the node is created.
 
 ```python
 from dataclasses import dataclass
@@ -436,9 +436,9 @@ def iter_values(node: Optional[Cons[T]]) -> Iterator[T]:
         current = current.next
 ```
 
-replace_at tạo node mới từ đầu danh sách tới vị trí cần thay. Phần suffix sau vị trí đó được chia sẻ vì node.next là tham chiếu tới chuỗi node bất biến cũ.
+`replace_at` creates new nodes from the head of the list to the position to be replaced. The suffix after that position is shared because `node.next` references the old chain of immutable nodes.
 
-## 17. Quan sát hai phiên bản cùng tồn tại
+## 17. Observing Two Coexisting Versions
 
 ```python
 v0 = None
@@ -453,13 +453,13 @@ print(list(iter_values(v1)))  # [5, 10, 20, 30, 40]
 print(list(iter_values(v2)))  # [10, 99, 30, 40]
 ```
 
-v1 chia sẻ toàn bộ danh sách v0 làm suffix. v2 tạo lại hai node đầu (10 và 99), sau đó chia sẻ suffix bắt đầu ở 30. Cả ba phiên bản có thể được đọc độc lập.
+`v1` shares the entire `v0` list as its suffix. `v2` recreates the first two nodes (10 and 99), then shares the suffix starting at 30. All three versions can be read independently.
 
-Lưu ý: dataclass frozen chỉ làm node bất biến nông. Nếu value là list hoặc object mutable, người giữ tham chiếu tới value vẫn có thể sửa nó. Muốn bảo đảm deep immutability, giá trị T cũng phải bất biến hoặc được sao chép/freeze khi đưa vào cấu trúc.
+Note: a frozen dataclass only makes the node shallowly immutable. If `value` is a list or mutable object, anyone holding a reference to `value` can still mutate it. To guarantee deep immutability, the value `T` must also be immutable or copied/frozen upon insertion into the structure.
 
-## 18. Cài đặt path copying cho cây tìm kiếm bất biến
+## 18. Implementing Path Copying for an Immutable Search Tree
 
-Ví dụ sau là BST bất biến biểu diễn một tập số nguyên không trùng. Khi insert, hàm trả về root mới; node không nằm trên đường tìm kiếm được chia sẻ với phiên bản cũ.
+The following example is an immutable BST representing a set of unique integers. When inserting, the function returns a new root; nodes not on the search path are shared with the old version.
 
 ```python
 from dataclasses import dataclass
@@ -512,202 +512,202 @@ def inorder(node: Optional[BSTNode]):
     yield from inorder(node.right)
 ```
 
-BST này không tự cân bằng. Với cây cân bằng, bst_contains và bst_insert tốn O(log U); trong trường hợp xấu cây lệch, chúng tốn O(U). bst_insert tạo node mới trên đường đi và chia sẻ subtree còn lại. Một cây AVL hoặc red-black bất biến cần thêm logic tạo lại node khi xoay để duy trì cân bằng.
+This BST is not self-balancing. For a balanced tree, `bst_contains` and `bst_insert` take O(log U); in the worst case of a skewed tree, they take O(U). `bst_insert` creates new nodes along the path and shares the remaining subtrees. An immutable AVL or red-black tree needs additional logic to recreate nodes during rotations to maintain balance.
 
-## 19. Phiên bản không đồng nghĩa với bản sao toàn phần
+## 19. A New Version Does Not Mean a Full Copy
 
-Giả sử cấu trúc có U phần tử. Nếu mỗi lần cập nhật sao chép toàn bộ, ta có:
+Suppose a structure has U elements. If every update copies everything, we get:
 
-- Thời gian tạo phiên bản O(U).
-- Bộ nhớ bổ sung O(U) cho mỗi phiên bản còn sống.
+- Version creation time O(U).
+- Additional memory O(U) for each live version.
 
-Với persistent structure dùng structural sharing, chi phí thường phụ thuộc phần cấu trúc thay đổi:
+With a persistent structure using structural sharing, the cost usually depends on the changed portion of the structure:
 
-| Cấu trúc | Cập nhật tạo phiên bản | Phần thường được chia sẻ |
+| Structure | Version-creating update | Typically shared part |
 |---|---:|---|
-| Danh sách liên kết bất biến | prepend O(1), replace O(U) | Suffix không đổi |
-| BST bất biến | O(h) node mới | Các subtree ngoài đường cập nhật |
-| Cây cân bằng persistent | Thường O(log U) node mới | Phần lớn cây không bị ảnh hưởng |
-| Vector trie persistent | Thường O(log_B U) node mới | Các nhánh vector không đổi |
+| Immutable linked list | prepend O(1), replace O(U) | Unchanged suffix |
+| Immutable BST | O(h) new nodes | Subtrees off the update path |
+| Persistent balanced tree | Typically O(log U) new nodes | Most of the tree unaffected |
+| Persistent vector trie | Typically O(log_B U) new nodes | Unchanged vector branches |
 
-h là chiều cao cây; B là branching factor của vector trie. Chi phí chính xác phụ thuộc biến thể và thao tác.
+`h` is tree height; `B` is the branching factor of the vector trie. Exact costs depend on the variant and operation.
 
-## 20. Các loại persistence
+## 20. Types of Persistence
 
-Có thể phân loại theo cách các phiên bản được phép cập nhật:
+Persistence can be classified by how versions are allowed to be updated:
 
-- **Ephemeral:** chỉ trạng thái hiện tại được giữ; cập nhật thay thế trạng thái cũ.
-- **Partially persistent:** có thể truy vấn mọi phiên bản đã tạo, nhưng chỉ được tạo phiên bản mới từ phiên bản mới nhất.
-- **Fully persistent:** có thể truy vấn và tạo phiên bản mới từ bất kỳ phiên bản cũ nào, tạo thành lịch sử phân nhánh.
-- **Confluently persistent:** ngoài việc phân nhánh, có thể hợp nhất hai phiên bản thành một phiên bản mới (nếu cấu trúc hỗ trợ phép merge có định nghĩa).
+- **Ephemeral:** only the current state is kept; updates replace the old state.
+- **Partially persistent:** any created version can be queried, but new versions can only be created from the latest version.
+- **Fully persistent:** any old version can be queried and updated to create a new version, forming a branching history.
+- **Confluently persistent:** in addition to branching, two versions can be merged into a new version (if the structure supports a well-defined merge operation).
 
-Partially persistent cho phép giữ lịch sử để đọc nhưng không cho rẽ nhánh cập nhật từ phiên bản cũ. Một danh sách liên kết bất biến với prepend hỗ trợ tạo nhiều nhánh từ bất kỳ head cũ nào, là ví dụ đơn giản của fully persistent structure. Không phải cấu trúc persistent nào cũng hỗ trợ merge hai phiên bản; tính confluently persistent là yêu cầu mạnh hơn.
+Partially persistent structures allow keeping history for reading but disallow branching updates from an older version. An immutable linked list with `prepend` supports creating multiple branches from any old head, making it a simple example of a fully persistent structure. Not every persistent structure supports merging two versions; confluent persistence is a stronger requirement.
 
-## 21. Copy-on-write và immutable update
+## 21. Copy-on-Write and Immutable Updates
 
-**Copy-on-write (COW)** trì hoãn việc sao chép cho tới khi có bên định sửa dữ liệu. Nhiều phiên bản có thể ban đầu chia sẻ cùng vùng nhớ; trước khi ghi, hệ thống tạo bản sao để cách ly thay đổi.
+**Copy-on-write (COW)** defers copying until a party attempts to write to the data. Multiple versions can initially share the same memory region; before writing, the system creates a copy to isolate the change.
 
-Khác biệt chính:
+Key differences:
 
 | Immutable/persistent | Copy-on-write |
 |---|---|
-| API không cho sửa trạng thái đã công bố | Có thể chia sẻ vùng nhớ và chỉ sao chép khi ghi |
-| Phiên bản mới là kết quả rõ ràng của update | Việc sao chép có thể do runtime/hệ điều hành thực hiện |
-| Structural sharing dựa trên node bất biến | Chia sẻ được bảo vệ bằng cơ chế COW |
-| Dễ suy luận khi mọi tham chiếu đều bất biến | Phải tính chi phí và điểm kích hoạt copy |
+| API forbids mutating published state | Can share memory and copy only on write |
+| New version is an explicit result of an update | Copying may be performed by the runtime/OS |
+| Structural sharing relies on immutable nodes | Sharing is protected by the COW mechanism |
+| Easy to reason about when all references are immutable | Must account for copy cost and trigger points |
 
-COW là kỹ thuật quản lý bộ nhớ; nó không tự động bảo đảm object graph bất biến sâu. Nếu một vùng dữ liệu được chia sẻ qua con trỏ mutable ngoài cơ chế COW, vẫn có thể xảy ra thay đổi ngoài dự kiến.
+COW is a memory-management technique; it does not automatically guarantee a deeply immutable object graph. If a data region is shared via a mutable pointer outside the COW mechanism, unexpected mutations can still occur.
 
-## 22. Lợi ích của bất biến
+## 22. Benefits of Immutability
 
-**Dễ suy luận:** khi một phiên bản đã tạo, kết quả đọc không bị thay đổi bởi một hàm khác sửa dữ liệu nền.
+**Easy to reason about:** once a version is created, read results cannot be altered by another function mutating the underlying data.
 
-**An toàn khi chia sẻ:** nhiều thread hoặc task có thể đọc cùng một cấu trúc bất biến mà không cần khóa chỉ để ngăn sửa dữ liệu đó. Việc tạo phiên bản mới vẫn cần được công bố an toàn theo memory model của ngôn ngữ/runtime.
+**Safe sharing:** multiple threads or tasks can read the same immutable structure without needing locks solely to prevent mutating that data. Creating a new version still needs to be safely published according to the language/runtime memory model.
 
-**Snapshot và lịch sử:** undo/redo, audit log và truy vấn theo thời điểm có thể giữ root của các phiên bản.
+**Snapshots and history:** undo/redo, audit logs, and point-in-time queries can hold onto version roots.
 
-**Cache và hash key:** giá trị bất biến sâu có thể được hash ổn định, phù hợp làm key trong map hoặc cache. Container chỉ bất biến nông nhưng chứa phần tử mutable thường không thể dùng làm hash key an toàn.
+**Caches and hash keys:** deeply immutable values can be hashed stably, making them suitable as keys in maps or caches. A container that is only shallowly immutable while holding mutable elements usually cannot be used safely as a hash key.
 
-**Tái lập kết quả:** cùng một phiên bản đầu vào và cùng thao tác thuần có thể tạo cùng kết quả, giúp kiểm thử và replay dễ hơn.
+**Reproducibility:** the same input version and the same pure operation produce the same result, making testing and replay easier.
 
-## 23. Chi phí và giới hạn
+## 23. Costs and Limitations
 
-Bất biến không miễn phí:
+Immutability is not free:
 
-- Tạo phiên bản mới có thể cấp phát node và gây áp lực lên garbage collector.
-- Cấu trúc persistent có thể cần nhiều con trỏ và metadata hơn cấu trúc mutable tại chỗ.
-- Một số thao tác tuần tự, như truy cập phần tử thứ i trong linked list, vẫn O(i).
-- Nếu giữ quá nhiều phiên bản, các node dùng chung vẫn còn sống và bộ nhớ không được thu hồi.
-- Deep freeze hoặc deep copy có thể tốn O(S) với S là số object trong đồ thị tham chiếu.
-- Cập nhật nhiều phần tử một lúc có thể đắt hơn batch mutation trên cấu trúc khả biến.
+- Creating new versions can allocate nodes and put pressure on the garbage collector.
+- Persistent structures may require more pointers and metadata than in-place mutable structures.
+- Some sequential operations, such as accessing the i-th element in a linked list, remain O(i).
+- If too many versions are retained, shared nodes remain alive and memory is not reclaimed.
+- Deep freeze or deep copy can cost O(S), where S is the number of objects in the reference graph.
+- Updating many elements at once can be more expensive than batch mutation on a mutable structure.
 
-Chọn bất biến khi lợi ích về snapshot, chia sẻ, lịch sử hoặc tính dự đoán được bù được chi phí tạo phiên bản.
+Choose immutability when the benefits of snapshots, sharing, history, or predictability outweigh the cost of version creation.
 
-## 24. Hashability và khóa trong bảng băm
+## 24. Hashability and Keys in Hash Tables
 
-Một key trong hash table cần có hash ổn định trong suốt thời gian được lưu. Nếu một object mutable thay đổi field tham gia tính hash sau khi được chèn, nó có thể nằm trong bucket không còn tương ứng với hash hiện tại.
+A key in a hash table needs a stable hash for the entire duration it is stored. If a mutable object changes a field participating in its hash calculation after being inserted, it may end up in a bucket that no longer matches its current hash.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 hash(key) = 17
-key được đặt vào bucket 17
+key is placed in bucket 17
 
-Sau đó field dùng để hash thay đổi:
+Later, a field used for hashing changes:
 hash(key) = 42
 
-Tra cứu theo bucket 42 có thể không tìm thấy object đang nằm ở bucket 17.
+Looking up via bucket 42 may fail to find the object sitting in bucket 17.
 ```
 
-Vì vậy, khóa thường nên là giá trị bất biến sâu hoặc có hash dựa trên các field bất biến. Python tuple chỉ hash được nếu mọi phần tử bên trong đều hashable; tuple chứa list không thể làm key của dict.
+Therefore, keys should generally be deeply immutable values or have hashes based on immutable fields. A Python tuple is hashable only if all elements inside it are hashable; a tuple containing a list cannot be used as a dict key.
 
-Không phải mọi object bất biến đều tự động hashable. Hashability và immutability có liên quan nhưng là hai hợp đồng riêng của ngôn ngữ.
+Not every immutable object is automatically hashable. Hashability and immutability are related, but they are two separate language contracts.
 
-## 25. Bất biến trong các ngôn ngữ lập trình
+## 25. Immutability Across Programming Languages
 
-Các ngôn ngữ có cơ chế khác nhau:
+Different languages have different mechanisms:
 
-| Ngôn ngữ | Cơ chế thường gặp | Giới hạn cần nhớ |
+| Language | Common mechanism | Limitations to remember |
 |---|---|---|
-| Python | tuple, frozenset, frozen dataclass | tuple/frozen dataclass có thể chứa object mutable |
-| JavaScript | Object.freeze() | Mặc định chỉ freeze nông; object con vẫn có thể đổi |
-| Java | final field, record, collection không sửa được | final cố định tham chiếu; object được tham chiếu chưa chắc immutable |
-| C++ | const, shared_ptr<const T> | constness phụ thuộc đường truy cập và kiểu thành viên; cần thiết kế deep const đúng |
-| Rust | binding immutable và borrow &T | Interior mutability như Cell/RefCell vẫn cho phép thay đổi qua API chuyên biệt |
+| Python | tuple, frozenset, frozen dataclass | tuple/frozen dataclass can contain mutable objects |
+| JavaScript | Object.freeze() | Shallow freeze by default; child objects can still change |
+| Java | final fields, record, unmodifiable collections | `final` fixes the reference; referenced objects are not guaranteed immutable |
+| C++ | const, shared_ptr<const T> | Constness depends on access path and member types; proper deep const design is needed |
+| Rust | immutable bindings and `&T` borrows | Interior mutability like `Cell`/`RefCell` still allows mutation via specialized APIs |
 
-Không nên suy ra deep immutability chỉ từ một keyword như final, const, frozen hoặc freeze. Cần kiểm tra toàn bộ tham chiếu và hợp đồng API.
+Do not infer deep immutability from a single keyword such as `final`, `const`, `frozen`, or `freeze`. Always check all references and the API contract.
 
-## 26. Những lỗi thường gặp
+## 26. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Proper approach |
 |---|---|---|
-| Cho rằng tuple làm mọi phần tử bất biến | Object con vẫn thay đổi | Kiểm tra toàn bộ object graph |
-| Cho rằng frozen dataclass là deep immutable | List/dict trong field vẫn mutable | Dùng kiểu bất biến hoặc freeze/copy đầu vào |
-| Nhầm assignment với copy | Nhiều biến cùng alias một object | Phân biệt tham chiếu, shallow copy và deep copy |
-| Chia sẻ node mutable giữa các phiên bản | Sửa một phiên bản làm đổi phiên bản khác | Chỉ structural-share node bất biến |
-| Deep copy rồi gọi là immutable | Bản sao vẫn có thể bị sửa | Chuyển sang biểu diễn bất biến |
-| Dùng object mutable làm hash key | Hash/bucket có thể mất nhất quán | Dùng key bất biến theo các field hash |
-| Giữ mọi phiên bản mãi mãi | Bộ nhớ tăng dù node được chia sẻ | Xác định vòng đời snapshot và thu hồi phiên bản |
-| Nghĩ persistent luôn O(log U) | Linked list hoặc cây lệch có thể chậm hơn | Phân tích theo chiều cao và loại cấu trúc |
-| Nghĩ COW và persistent giống nhau | Bỏ sót cơ chế sao chép khi ghi | Phân biệt API bất biến với quản lý trang/buffer |
-| Bỏ qua vòng tham chiếu khi deep freeze | Đệ quy vô hạn hoặc lỗi | Có memoization/ID tracking hoặc từ chối graph cyclic |
-| Gọi container là bất biến nhưng để lộ mutable reference | Bên ngoài sửa được trạng thái nội bộ | Defensive copy hoặc trả immutable view/value |
+| Assuming a tuple makes all elements immutable | Child objects still change | Check the entire object graph |
+| Assuming a frozen dataclass is deeply immutable | Lists/dicts in fields remain mutable | Use immutable types or freeze/copy inputs |
+| Confusing assignment with copying | Multiple variables alias one object | Distinguish reference, shallow copy, and deep copy |
+| Sharing mutable nodes across versions | Mutating one version alters another | Only structurally share immutable nodes |
+| Deep copying and calling it immutable | The copy can still be mutated | Convert to an immutable representation |
+| Using mutable objects as hash keys | Hash/bucket inconsistency | Use keys immutable across hashed fields |
+| Keeping all versions forever | Memory grows despite shared nodes | Define snapshot lifecycles and reclaim versions |
+| Thinking persistent is always O(log U) | Linked lists or skewed trees can be slower | Analyze by height and structure type |
+| Thinking COW and persistent are identical | Missing copy triggers on write | Distinguish immutable APIs from page/buffer management |
+| Ignoring reference cycles during deep freeze | Infinite recursion or error | Use memoization/ID tracking or reject cyclic graphs |
+| Calling a container immutable while exposing mutable references | External code mutates internal state | Defensive copy or return immutable view/value |
 
-## 27. Bài tập vận dụng
+## 27. Practice Exercises
 
-**Bài 1 — Phân loại.** Tuple chứa một list là bất biến cấu trúc hay bất biến sâu?
+**Exercise 1 — Classification.** Is a tuple containing a list structurally immutable or deeply immutable?
 
-**Gợi ý:** Tuple bất biến cấu trúc; list bên trong vẫn mutable nên không deep immutable.
+**Hint:** A tuple is structurally immutable; the inner list is still mutable, so it is not deeply immutable.
 
-**Bài 2 — Aliasing.** Sau phép gán b = a với a là list, append qua b có xuất hiện khi đọc a không?
+**Exercise 2 — Aliasing.** After the assignment `b = a` where `a` is a list, will appending via `b` appear when reading `a`?
 
-**Gợi ý:** Có, vì cả hai tên cùng tham chiếu một list.
+**Hint:** Yes, because both names reference the same list.
 
-**Bài 3 — Frozen dataclass.** Vì sao field kiểu list vẫn thay đổi được trong dataclass frozen=True?
+**Exercise 3 — Frozen dataclass.** Why can a list field still be mutated inside a `frozen=True` dataclass?
 
-**Gợi ý:** Frozen chặn gán field, không đóng băng object được field tham chiếu.
+**Hint:** Frozen blocks field reassignment, not freezing the object referenced by the field.
 
-**Bài 4 — Deep freeze.** Một tuple chỉ chứa số nguyên, chuỗi và frozenset có thể bất biến sâu không?
+**Exercise 4 — Deep freeze.** Can a tuple containing only integers, strings, and frozensets be deeply immutable?
 
-**Gợi ý:** Có, nếu các phần tử và toàn bộ giá trị lồng bên trong đều bất biến.
+**Hint:** Yes, if all elements and all nested values inside are immutable.
 
-**Bài 5 — Copy.** Shallow copy khác deep copy ở đâu?
+**Exercise 5 — Copy.** How does a shallow copy differ from a deep copy?
 
-**Gợi ý:** Shallow copy tạo container ngoài mới nhưng chia sẻ object con; deep copy sao chép đệ quy theo quy tắc của thư viện.
+**Hint:** A shallow copy creates a new outer container but shares child objects; a deep copy recursively copies according to library rules.
 
-**Bài 6 — Persistence.** Vì sao persistent structure giữ được phiên bản cũ sau update?
+**Exercise 6 — Persistence.** Why does a persistent structure preserve old versions after an update?
 
-**Gợi ý:** Update tạo node/đường đi mới, không sửa node cũ.
+**Hint:** Updates create new nodes/paths without modifying old nodes.
 
-**Bài 7 — Structural sharing.** Khi prepend vào immutable linked list, phần nào có thể dùng chung?
+**Exercise 7 — Structural sharing.** When prepending to an immutable linked list, which part can be shared?
 
-**Gợi ý:** Toàn bộ danh sách cũ trở thành suffix của phiên bản mới.
+**Hint:** The entire old list becomes the suffix of the new version.
 
-**Bài 8 — Path copying.** Cập nhật một lá trong BST cân bằng tạo mới bao nhiêu node theo bậc lớn?
+**Exercise 8 — Path copying.** Updating a leaf in a balanced BST creates how many new nodes in big-O terms?
 
-**Gợi ý:** O(log U) node trên đường root tới lá.
+**Hint:** O(log U) nodes on the path from root to leaf.
 
-**Bài 9 — Hash key.** Vì sao key mutable nguy hiểm trong hash table?
+**Exercise 9 — Hash key.** Why is a mutable key dangerous in a hash table?
 
-**Gợi ý:** Thay đổi field tham gia hash có thể làm hash mới không còn khớp bucket cũ.
+**Hint:** Changing a field involved in hashing can cause the new hash to no longer match the old bucket.
 
-**Bài 10 — COW.** COW thường sao chép khi nào?
+**Exercise 10 — COW.** When does COW typically copy?
 
-**Gợi ý:** Khi một bên định ghi vào vùng đang được chia sẻ.
+**Hint:** When a party attempts to write to a shared region.
 
-**Bài 11 — Versioning.** Fully persistent khác persistent thông thường ở điểm nào?
+**Exercise 11 — Versioning.** How does fully persistent differ from partially persistent?
 
-**Gợi ý:** Có thể tạo phiên bản mới từ bất kỳ phiên bản cũ nào, tạo nhánh lịch sử.
+**Hint:** New versions can be created from any old version, creating a branching history.
 
-**Bài 12 — Thiết kế.** Một hệ thống cần undo nhiều bước và cho phép người dùng mở hai nhánh chỉnh sửa từ cùng snapshot. Nên cân nhắc thuộc tính nào?
+**Exercise 12 — Design.** A system needs multi-step undo and must allow users to open two edit branches from the same snapshot. Which property should be considered?
 
-**Gợi ý:** Persistent structure, tốt hơn nữa là fully persistent với structural sharing.
+**Hint:** A persistent structure, or even better, a fully persistent one with structural sharing.
 
-## 28. Checklist thiết kế dữ liệu bất biến
+## 28. Immutable Data Design Checklist
 
-Trước khi công bố một cấu trúc như immutable, hãy kiểm tra:
+Before publishing a structure as immutable, check:
 
-1. **Container:** có thể thêm, xóa hoặc thay phần tử sau khi tạo không?
-2. **Elements:** các phần tử bên trong có mutable không?
-3. **Nested references:** phần tử có trỏ tới object mutable sâu hơn không?
-4. **Aliasing:** có tham chiếu ngoài nào tới trạng thái nội bộ không?
-5. **Construction:** đầu vào có được sao chép hoặc freeze khi cần?
-6. **Accessors:** getter có trả trực tiếp mutable reference không?
-7. **Updates:** thao tác tạo phiên bản mới hay sửa tại chỗ?
-8. **Sharing:** node được chia sẻ giữa phiên bản có thực sự immutable?
-9. **Version lifetime:** khi nào có thể giải phóng snapshot cũ?
-10. **Hashing:** các field tham gia equality/hash có ổn định không?
-11. **Concurrency:** việc công bố root/version mới có an toàn theo runtime?
-12. **Cycles:** deep freeze/copy có xử lý đồ thị tham chiếu có vòng?
-13. **Complexity:** cập nhật tạo bao nhiêu node mới?
-14. **Memory:** structural sharing tiết kiệm bao nhiêu so với full copy?
-15. **Interop:** ngôn ngữ/thư viện có cơ chế freeze nông hay sâu?
-16. **Workload:** snapshot, undo, cache hoặc chia sẻ đọc có đáng để trả chi phí?
+1. **Container:** can elements be added, removed, or replaced after creation?
+2. **Elements:** are the inner elements mutable?
+3. **Nested references:** do elements point to deeper mutable objects?
+4. **Aliasing:** are there external references to internal state?
+5. **Construction:** are inputs copied or frozen when needed?
+6. **Accessors:** do getters directly return mutable references?
+7. **Updates:** do operations create a new version or mutate in place?
+8. **Sharing:** are nodes shared between versions truly immutable?
+9. **Version lifetime:** when can old snapshots be freed?
+10. **Hashing:** are fields involved in equality/hash stable?
+11. **Concurrency:** is publishing a new root/version safe according to the runtime?
+12. **Cycles:** does deep freeze/copy handle cyclic reference graphs?
+13. **Complexity:** how many new nodes does an update create?
+14. **Memory:** how much does structural sharing save compared to full copy?
+15. **Interop:** do the language/libraries provide shallow or deep freeze mechanisms?
+16. **Workload:** are snapshots, undo, caching, or read sharing worth the cost?
 
-## 29. Tổng kết
+## 29. Summary
 
-**Bất biến cấu trúc và bất biến của phần tử bên trong là hai yêu cầu khác nhau.** Một tuple hoặc frozen dataclass có thể ngăn thay đổi container nhưng vẫn tham chiếu tới list, dict hoặc object mutable. Muốn dữ liệu bất biến sâu, phải bảo vệ toàn bộ đồ thị đối tượng, kiểm soát aliasing và không để lộ tham chiếu có thể sửa trạng thái nội bộ.
+**Structural immutability and immutability of inner elements are two different requirements.** A tuple or frozen dataclass can prevent container modifications while still referencing mutable lists, dicts, or objects. To achieve deeply immutable data, the entire object graph must be protected, aliasing must be controlled, and no references capable of mutating internal state may be exposed.
 
-Với persistent data structure, cập nhật tạo phiên bản mới trong khi phiên bản cũ tiếp tục tồn tại. Structural sharing và path copying giúp tái sử dụng node không đổi, giảm chi phí so với sao chép toàn bộ. Danh sách liên kết bất biến có thể prepend trong O(1); cây cân bằng persistent thường tạo O(log U) node cho một cập nhật. Đổi lại, cấu trúc bất biến có thể tốn thêm cấp phát, con trỏ và bộ nhớ nếu giữ nhiều phiên bản.
+With persistent data structures, updates create new versions while old versions continue to exist. Structural sharing and path copying reuse unchanged nodes, reducing costs compared to full copying. An immutable linked list can prepend in O(1); a persistent balanced tree typically creates O(log U) nodes per update. In return, immutable structures can incur extra allocations, pointers, and memory if many versions are retained.
 
-Hãy phân biệt immutability với invariant của thuật toán, shallow copy với deep copy, và persistent update với copy-on-write. **Một cấu trúc chỉ an toàn để chia sẻ như giá trị bất biến khi cả container lẫn dữ liệu mà nó tham chiếu đều được bảo vệ khỏi thay đổi ngoài dự kiến.**
+Distinguish immutability from algorithmic invariants, shallow copy from deep copy, and persistent updates from copy-on-write. **A structure is only safe to share as an immutable value when both the container and all data it references are protected from unexpected modification.**

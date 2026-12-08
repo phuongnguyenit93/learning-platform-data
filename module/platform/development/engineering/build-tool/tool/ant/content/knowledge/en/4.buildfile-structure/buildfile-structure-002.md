@@ -1,12 +1,12 @@
-# Phần tử `project` với `name`, `default` và `basedir`
+# The `project` Element with `name`, `default`, and `basedir`
 
-Trong Apache Ant, tệp `build.xml` mô tả một dự án build bằng XML. Phần tử gốc của tệp là `<project>`. Nó đặt tên cho dự án, xác định target mặc định khi người dùng không chỉ định target trên dòng lệnh và xác định thư mục cơ sở để Ant diễn giải các đường dẫn tương đối.
+In Apache Ant, the `build.xml` file describes a build project using XML. The root element of the file is `<project>`. It names the project, determines the default target when the user does not specify one on the command line, and sets the base directory used by Ant to resolve relative paths.
 
-Ba thuộc tính `name`, `default` và `basedir` giúp người đọc hiểu một buildfile thuộc dự án nào, lệnh `ant` sẽ bắt đầu từ đâu và các thư mục như `src`, `build` hay `dist` được tính từ vị trí nào.
+The three attributes `name`, `default`, and `basedir` help readers understand which project a buildfile belongs to, where the `ant` command will start, and from which location directories like `src`, `build`, or `dist` are resolved.
 
-## 1. Cấu trúc cơ bản của phần tử `project`
+## 1. Basic Structure of the `project` Element
 
-Một buildfile tối thiểu có thể viết như sau:
+A minimal buildfile can be written as follows:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -19,38 +19,38 @@ Một buildfile tối thiểu có thể viết như sau:
 </project>
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `project` là phần tử gốc của buildfile.
-- `name="sample-app"` đặt tên cho dự án Ant.
-- `default="help"` chọn target `help` khi chạy Ant mà không ghi tên target.
-- `basedir="."` đặt thư mục cơ sở là thư mục hiện tại của buildfile theo quy tắc phân giải đường dẫn của Ant.
-- `target` khai báo một công việc có thể được gọi bằng tên.
-- `echo` in thông điệp ra log để minh họa target đã được thực thi.
+- `project` is the root element of the buildfile.
+- `name="sample-app"` sets the name of the Ant project.
+- `default="help"` selects the `help` target when Ant is run without specifying a target name.
+- `basedir="."` sets the base directory to the directory containing the buildfile according to Ant's path resolution rules.
+- `target` declares a unit of work that can be invoked by name.
+- `echo` prints a message to the log to show that the target has been executed.
 
-Phần khai báo XML `<?xml ...?>` thường được đặt ở đầu tệp. Dòng này cho biết đây là tài liệu XML và khai báo encoding; phần tử `<project>` vẫn là phần tử gốc duy nhất của tài liệu.
+The XML declaration `<?xml ...?>` is typically placed at the top of the file. This line indicates that the file is an XML document and declares its encoding; `<project>` remains the sole root element of the document.
 
-Các tên phần tử và thuộc tính XML phân biệt chữ hoa, chữ thường. Vì vậy, hãy viết đúng `project`, `name`, `default` và `basedir` như trong ví dụ.
+XML element and attribute names are case-sensitive. Therefore, write `project`, `name`, `default`, and `basedir` exactly as shown in the example.
 
-## 2. Thuộc tính `name`
+## 2. The `name` Attribute
 
-`name` đặt tên nhận diện cho project. Ví dụ:
+`name` assigns an identifying name to the project. Example:
 
 ```xml
 <project name="customer-service-build" default="compile" basedir=".">
-    <!-- Các target được khai báo bên trong project. -->
+    <!-- Targets are declared inside the project. -->
 </project>
 ```
 
-Tên này giúp người đọc nhận ra buildfile đang mô tả dự án nào, đặc biệt khi làm việc với nhiều buildfile hoặc xem log của nhiều lần build. Hãy chọn tên ngắn gọn, có ý nghĩa và nhất quán với dự án.
+This name helps readers identify which project a buildfile describes, especially when working with multiple buildfiles or inspecting logs across multiple builds. Choose a concise, meaningful name consistent with the project.
 
-`name` không phải tên target mặc định. Trong ví dụ trên, tên project là `customer-service-build`, còn target mặc định là `compile`. Khi chạy `ant`, Ant tìm target `compile` theo thuộc tính `default`; nó không tìm target có tên trùng với `name`.
+`name` is not the default target name. In the example above, the project name is `customer-service-build`, while the default target is `compile`. When running `ant`, Ant looks up the `compile` target via the `default` attribute; it does not look for a target matching `name`.
 
-Thuộc tính `name` là tùy chọn. Tuy vậy, khai báo tên project thường giúp buildfile dễ đọc và log dễ nhận biết hơn.
+The `name` attribute is optional. However, declaring a project name generally makes the buildfile easier to read and logs easier to recognize.
 
-## 3. Thuộc tính `default`
+## 3. The `default` Attribute
 
-`default` chỉ định tên target mà Ant thực thi khi người dùng gọi lệnh `ant` mà không truyền tên target.
+`default` specifies the target name that Ant executes when the user invokes the `ant` command without passing a target name.
 
 ```xml
 <project name="sample-app" default="prepare" basedir=".">
@@ -66,23 +66,23 @@ Thuộc tính `name` là tùy chọn. Tuy vậy, khai báo tên project thườn
 </project>
 ```
 
-Với buildfile này:
+With this buildfile:
 
 ```sh
 ant
 ```
 
-sẽ gọi target `prepare`, vì `default="prepare"`.
+invokes the `prepare` target because `default="prepare"`.
 
-Nếu người dùng chỉ định target:
+If the user specifies a target:
 
 ```sh
 ant compile
 ```
 
-Ant chạy target `compile` được yêu cầu, thay vì target mặc định `prepare`.
+Ant runs the requested `compile` target instead of the default target `prepare`.
 
-Một điểm cần nhớ: target mặc định không có nghĩa là Ant tự chạy tất cả target trong buildfile. Nó chỉ xác định điểm bắt đầu khi không có target nào được truyền trên dòng lệnh. Nếu một target cần target khác chạy trước, hãy khai báo quan hệ phụ thuộc bằng `depends`:
+One thing to keep in mind: having a default target does not mean Ant automatically runs every target in the buildfile. It only determines the starting point when no target is passed on the command line. If one target needs another target to run first, declare the dependency relationship using `depends`:
 
 ```xml
 <project name="sample-app" default="compile" basedir=".">
@@ -98,15 +98,15 @@ Một điểm cần nhớ: target mặc định không có nghĩa là Ant tự c
 </project>
 ```
 
-Khi chạy `ant`, Ant chọn `compile` làm target mặc định. Vì `compile` phụ thuộc `prepare`, Ant thực hiện `prepare` trước rồi mới thực hiện phần thân của `compile`.
+When running `ant`, Ant selects `compile` as the default target. Because `compile` depends on `prepare`, Ant runs `prepare` first and then executes the body of `compile`.
 
-Nếu bỏ thuộc tính `default`, Ant dùng target đầu tiên được khai báo trong buildfile làm target mặc định. Dù vậy, nên ghi rõ `default` để ý định của người viết không phụ thuộc vào thứ tự sắp xếp các target. Giá trị của `default` phải khớp với tên một target có trong buildfile; nếu không, lệnh gọi target mặc định sẽ thất bại.
+If the `default` attribute is omitted, Ant uses the first target declared in the buildfile as the default target. Even so, it is good practice to specify `default` explicitly so that the author's intent does not depend on target ordering. The value of `default` must match the name of a target present in the buildfile; otherwise, invoking the default target will fail.
 
-## 4. Thuộc tính `basedir`
+## 4. The `basedir` Attribute
 
-`basedir` xác định thư mục cơ sở của project. Ant dùng thư mục này để phân giải các đường dẫn tương đối trong những thuộc tính và task làm việc với tệp, thư mục.
+`basedir` specifies the project's base directory. Ant uses this directory to resolve relative paths in attributes and tasks that operate on files and directories.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="sample-app" default="prepare" basedir=".">
@@ -120,11 +120,11 @@ Ví dụ:
 </project>
 ```
 
-Nếu buildfile nằm ở thư mục gốc dự án, `basedir="."` có nghĩa thư mục cơ sở là thư mục đó. Các đường dẫn `build`, `build/classes` và `dist` vì thế được tính từ thư mục gốc dự án.
+If the buildfile is located at the project root directory, `basedir="."` means the base directory is that root directory. The paths `build`, `build/classes`, and `dist` are therefore resolved relative to the project root.
 
-Nếu không khai báo `basedir`, Ant mặc định dùng thư mục chứa buildfile làm thư mục cơ sở. Nếu giá trị `basedir` là đường dẫn tương đối, Ant phân giải nó dựa trên thư mục chứa buildfile. Giá trị cũng có thể là đường dẫn tuyệt đối.
+If `basedir` is not declared, Ant defaults to using the directory containing the buildfile as the base directory. If `basedir` is a relative path, Ant resolves it relative to the directory containing the buildfile. Its value can also be an absolute path.
 
-Ví dụ về buildfile nằm trong thư mục con:
+Example of a buildfile located inside a subdirectory:
 
 ```text
 sample-app/
@@ -134,7 +134,7 @@ sample-app/
     └── alternate-build.xml
 ```
 
-Nếu `alternate-build.xml` cần coi `sample-app/` là thư mục gốc, có thể đặt:
+If `alternate-build.xml` needs to treat `sample-app/` as the root directory, it can specify:
 
 ```xml
 <project name="sample-app" default="prepare" basedir="..">
@@ -144,13 +144,13 @@ Nếu `alternate-build.xml` cần coi `sample-app/` là thư mục gốc, có th
 </project>
 ```
 
-Vì `basedir=".."` được tính từ thư mục chứa `alternate-build.xml`, đường dẫn `build` sẽ trỏ tới `sample-app/build`.
+Because `basedir=".."` is resolved relative to the directory containing `alternate-build.xml`, the `build` path points to `sample-app/build`.
 
-## 5. Phân biệt `basedir` với thư mục làm việc của terminal
+## 5. Distinguishing `basedir` from the Terminal Working Directory
 
-Một nhầm lẫn phổ biến là cho rằng đường dẫn tương đối luôn được tính từ thư mục terminal đang đứng. Trong Ant, các đường dẫn tương đối của project được tính từ project base directory.
+A common misconception is that relative paths are always resolved from the terminal's current working directory. In Ant, project relative paths are resolved from the project base directory.
 
-Giả sử cấu trúc như sau:
+Suppose the directory structure is:
 
 ```text
 workspace/
@@ -159,7 +159,7 @@ workspace/
     └── src/
 ```
 
-Và `build.xml` khai báo:
+And `build.xml` declares:
 
 ```xml
 <project name="sample-app" default="show-path" basedir=".">
@@ -170,19 +170,19 @@ Và `build.xml` khai báo:
 </project>
 ```
 
-Người dùng có thể chạy buildfile từ thư mục `workspace` bằng cách chỉ định đường dẫn:
+A user can run the buildfile from the `workspace` directory by specifying its path:
 
 ```sh
 ant -f sample-app/build.xml show-path
 ```
 
-Trong trường hợp này, `basedir="."` vẫn lấy thư mục chứa buildfile làm thư mục cơ sở theo mặc định đã khai báo, nên đường dẫn nguồn là `sample-app/src`. Thư mục làm việc của terminal quyết định cách shell tìm đường dẫn `sample-app/build.xml` trong lệnh trên; nó không tự thay đổi project base directory đã được xác định trong buildfile.
+In this case, `basedir="."` still uses the directory containing the buildfile as the base directory as declared, so the source path is `sample-app/src`. The terminal's working directory determines how the shell locates `sample-app/build.xml` in the command above; it does not automatically alter the project base directory defined in the buildfile.
 
-Nếu muốn dùng thư mục terminal hiện tại làm cơ sở, cần cấu hình project phù hợp một cách có chủ đích. Không nên dựa vào việc người dùng luôn chạy Ant từ một thư mục nhất định nếu buildfile có thể được gọi từ nhiều vị trí.
+If you want to use the current terminal directory as the base, configure the project explicitly for that purpose. Do not rely on users always running Ant from a particular directory if the buildfile can be invoked from multiple locations.
 
-## 6. Sử dụng property `basedir` trong buildfile
+## 6. Using the `basedir` Property in a Buildfile
 
-Ant cung cấp property `${basedir}` chứa đường dẫn thư mục cơ sở của project. Property này hữu ích khi khai báo các đường dẫn khác dựa trên cùng một gốc.
+Ant provides the `${basedir}` property containing the path to the project's base directory. This property is useful when declaring other paths relative to the same root.
 
 ```xml
 <project name="sample-app" default="prepare" basedir=".">
@@ -200,18 +200,18 @@ Ant cung cấp property `${basedir}` chứa đường dẫn thư mục cơ sở 
 </project>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `src.dir` trỏ tới thư mục `src` bên dưới project base directory.
-- `build.dir` trỏ tới thư mục `build`.
-- `dist.dir` trỏ tới thư mục `dist`.
-- `location` yêu cầu Ant diễn giải giá trị như một vị trí trên hệ thống tệp và chuẩn hóa thành đường dẫn tuyệt đối.
+- `src.dir` points to the `src` directory under the project base directory.
+- `build.dir` points to the `build` directory.
+- `dist.dir` points to the `dist` directory.
+- `location` instructs Ant to interpret the value as a filesystem location and normalize it to an absolute path.
 
-Khi nhiều target cùng dùng các đường dẫn này, việc tập trung chúng thành property giúp buildfile dễ bảo trì. Nếu cấu trúc đầu ra thay đổi, có thể chỉnh property tương ứng mà không phải tìm và sửa mọi task đang dùng đường dẫn.
+When multiple targets use these paths, centralizing them as properties makes the buildfile easier to maintain. If the output directory layout changes, you can update the corresponding property without having to hunt down and edit every task using the path.
 
-## 7. Kết hợp cả ba thuộc tính trong một buildfile
+## 7. Combining All Three Attributes in One Buildfile
 
-Ví dụ dưới đây kết hợp `name`, `default` và `basedir` trong một cấu hình nhỏ:
+The example below combines `name`, `default`, and `basedir` in a compact configuration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -237,41 +237,41 @@ Ví dụ dưới đây kết hợp `name`, `default` và `basedir` trong một c
 </project>
 ```
 
-Chạy target mặc định:
+Run the default target:
 
 ```sh
 ant
 ```
 
-hoặc chỉ định tường minh:
+or specify it explicitly:
 
 ```sh
 ant build
 ```
 
-Hai lệnh trên đều chọn target `build`. Target `build` phụ thuộc vào `prepare`, vì vậy các thư mục đầu ra được tạo trước khi các thông điệp của target `build` được in ra.
+Both commands select the `build` target. Because `build` depends on `prepare`, the output directories are created before the messages in the `build` target are printed.
 
-Có thể xem danh sách target và mô tả bằng:
+You can view the list of targets and their descriptions with:
 
 ```sh
 ant -p
 ```
 
-Lệnh này hữu ích khi đọc một buildfile có nhiều target và cần tìm tên target để gọi.
+This command is useful when reading a buildfile with many targets and finding the target name to invoke.
 
-## 8. Những lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Chạy `ant` nhưng target mong muốn không được gọi | `default` đang trỏ tới target khác hoặc chưa được khai báo | Kiểm tra giá trị `default` và target tương ứng |
-| Ant báo không tìm thấy target mặc định | Giá trị `default` không khớp tên target hiện có | Sửa tên trong `default` hoặc khai báo target còn thiếu |
-| Thay `name` nhưng hành vi build không đổi | `name` chỉ đặt tên project, không chọn target | Sửa thuộc tính `default` nếu muốn thay đổi target được gọi khi chạy `ant` |
-| Thư mục `build` được tạo sai vị trí | `basedir` không trỏ tới thư mục gốc dự kiến | Kiểm tra vị trí buildfile và giá trị `basedir` |
-| Chạy build từ thư mục khác tạo ra kết quả khác dự kiến | Nhầm lẫn thư mục làm việc terminal với project base directory | Dùng `basedir` rõ ràng và kiểm tra `${basedir}` trong log |
-| Các target không chạy theo thứ tự mong muốn | Chưa khai báo quan hệ phụ thuộc | Dùng `depends` để mô tả target nào cần chạy trước |
-| XML không được phân tích | Sai cú pháp XML hoặc sai chữ hoa/chữ thường của tên phần tử, thuộc tính | Kiểm tra thẻ mở/đóng, dấu nháy và cách viết tên thuộc tính |
+| Running `ant` does not invoke the expected target | `default` points to another target or is not declared | Check the `default` attribute value and the corresponding target |
+| Ant reports the default target cannot be found | The `default` value does not match any existing target name | Fix the name in `default` or declare the missing target |
+| Changing `name` does not change build behavior | `name` only names the project and does not select a target | Update the `default` attribute if you want to change the target invoked when running `ant` |
+| The `build` directory is created in the wrong location | `basedir` does not point to the expected root directory | Check the buildfile location and the `basedir` value |
+| Running the build from another directory produces unexpected paths | Confusing the terminal working directory with the project base directory | Use `basedir` explicitly and verify `${basedir}` in the logs |
+| Targets do not run in the expected order | Dependency relationships are not declared | Use `depends` to specify which targets must run first |
+| XML fails to parse | Invalid XML syntax or incorrect casing on element or attribute names | Check opening/closing tags, quotes, and attribute name spelling |
 
-Khi cần chẩn đoán, có thể thêm lệnh `echo` để hiển thị giá trị property:
+When troubleshooting, you can add an `echo` task to print property values:
 
 ```xml
 <target name="show-config">
@@ -280,22 +280,22 @@ Khi cần chẩn đoán, có thể thêm lệnh `echo` để hiển thị giá t
 </target>
 ```
 
-Sau đó chạy:
+Then run:
 
 ```sh
 ant show-config
 ```
 
-Quan sát log sẽ giúp xác định Ant đang sử dụng thư mục cơ sở và đường dẫn đầu ra nào.
+Inspecting the log helps determine which base directory and output paths Ant is actually using.
 
-## 9. Checklist khi khai báo phần tử `project`
+## 9. Checklist When Declaring the `project` Element
 
-- [ ] Buildfile có một phần tử gốc `<project>` hợp lệ.
-- [ ] `name` mô tả đúng dự án và không bị nhầm với tên target.
-- [ ] `default` trỏ tới target có thật và là điểm bắt đầu phù hợp khi chạy `ant` không kèm tên target.
-- [ ] `basedir` trỏ tới thư mục gốc mong muốn; nếu bỏ trống, đã hiểu quy tắc mặc định theo vị trí buildfile.
-- [ ] Các đường dẫn tương đối và property như `${basedir}`, `src.dir`, `build.dir` được tính từ đúng thư mục cơ sở.
-- [ ] Các target phụ thuộc lẫn nhau được liên kết bằng `depends` để Ant thực thi đúng thứ tự.
-- [ ] Đã thử cả lệnh `ant` và lệnh gọi target cụ thể.
+- [ ] The buildfile has a valid single `<project>` root element.
+- [ ] `name` accurately describes the project and is not confused with a target name.
+- [ ] `default` points to an existing target and serves as an appropriate entry point when running `ant` without a target argument.
+- [ ] `basedir` points to the intended root directory; if omitted, the default rule based on the buildfile's location is understood.
+- [ ] Relative paths and properties such as `${basedir}`, `src.dir`, and `build.dir` resolve from the correct base directory.
+- [ ] Interdependent targets are linked with `depends` so Ant executes them in the proper order.
+- [ ] Both `ant` (default) and explicit target invocations have been tested.
 
-Khai báo rõ `name`, `default` và `basedir` tạo nền tảng dễ hiểu cho phần còn lại của `build.xml`: người đọc biết buildfile thuộc dự án nào, lệnh mặc định sẽ chạy công việc gì và mọi đường dẫn tương đối bắt đầu từ đâu.
+Clearly declaring `name`, `default`, and `basedir` establishes an understandable foundation for the rest of `build.xml`: readers know which project the buildfile belongs to, what work the default command performs, and where all relative paths originate.

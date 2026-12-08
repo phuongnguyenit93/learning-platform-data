@@ -1,379 +1,379 @@
-# Chuyển phát hiện có giá trị thành hồi quy phù hợp
+# Converting Valuable Findings into Appropriate Regression Checks
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Kiểm thử thủ công và kiểm thử khám phá giúp nhóm phát hiện những hành vi bất thường mà kịch bản đã viết sẵn có thể chưa bao phủ. Một phát hiện có giá trị có thể là lỗi chức năng, sai lệch dữ liệu, vấn đề bảo mật, khó khăn trong quy trình người dùng hoặc một giả định thiết kế không đúng. Sau khi xử lý phát hiện, nhóm cần quyết định có nên biến nó thành kiểm tra hồi quy hay không, và nếu có thì đặt kiểm tra ở tầng nào.
+Manual and exploratory testing help teams uncover unexpected behaviors that pre-written scripts may not cover. A valuable finding might be a functional defect, data discrepancy, security issue, user workflow friction, or an incorrect design assumption. After handling a finding, the team needs to decide whether to convert it into a regression check and, if so, which testing layer should own it.
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, hồi quy phù hợp giúp bảo vệ sản phẩm khỏi việc lặp lại lỗi đã biết mà không làm bộ kiểm thử phình to hoặc mong manh. Không phải mọi thao tác trong một phiên khám phá đều cần được tự động hóa. Điều cần giữ lại là bằng chứng có giá trị: hành vi sai đã quan sát, điều kiện gây ra nó, quy tắc cần bảo vệ và cách phát hiện lỗi tái diễn với chi phí hợp lý.
+In the VALIDATION_TESTING_STRATEGY strategy, appropriate regression checks protect the product from repeating known defects without making the test suite bloated or brittle. Not every action from an exploratory session should be automated. What deserves preserving is valuable evidence: the erroneous behavior observed, the conditions that triggered it, the rule to protect, and a cost-effective way to detect recurrence.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt phát hiện, lỗi đã xác nhận, rủi ro và đề xuất cải tiến.
-- Ghi nhận đủ bối cảnh để tái hiện và điều tra một phát hiện.
-- Xác định nguyên nhân và hành vi cần được bảo vệ sau khi sửa.
-- Chọn mức kiểm thử hồi quy phù hợp với nguyên nhân và ranh giới bị ảnh hưởng.
-- Viết kiểm tra ổn định, có ý nghĩa và ít phụ thuộc vào chi tiết triển khai.
-- Quyết định khi nào nên tự động hóa, giữ kiểm tra thủ công hoặc chỉ theo dõi rủi ro.
-- Quản lý bộ hồi quy để duy trì giá trị qua các lần thay đổi sản phẩm.
+- Distinguish findings, confirmed defects, risks, and improvement proposals.
+- Record sufficient context to reproduce and investigate a finding.
+- Identify the root cause and behavior that must be protected after a fix.
+- Select a regression testing layer matching the root cause and affected boundary.
+- Write stable, meaningful checks with minimal coupling to implementation details.
+- Decide when to automate, keep manual checks, or simply monitor a risk.
+- Manage the regression suite to sustain its value across product changes.
 
-## 1. Từ phát hiện khám phá đến tài sản kiểm thử
+## 1. From exploratory findings to test assets
 
-Kiểm thử khám phá (exploratory testing) kết hợp việc học hỏi về sản phẩm, thiết kế kiểm tra và thực thi kiểm tra trong cùng một hoạt động. Người kiểm thử quan sát hành vi, hình thành giả thuyết, thử các điều kiện khác nhau và điều chỉnh hướng kiểm tra dựa trên bằng chứng mới.
+Exploratory testing combines product learning, test design, and test execution in one activity. The tester observes behavior, forms hypotheses, varies conditions, and adjusts direction based on new evidence.
 
-Một phiên khám phá có thể phát hiện:
+An exploratory session may uncover:
 
-- Hành vi vi phạm yêu cầu hoặc quy tắc nghiệp vụ.
-- Trường hợp biên mà đặc tả chưa mô tả rõ.
-- Tương tác giữa nhiều chức năng tạo ra trạng thái không hợp lệ.
-- Vấn đề về quyền truy cập, dữ liệu hoặc bảo mật.
-- Khó khăn khiến người dùng hiểu sai trạng thái hoặc không hoàn thành nhiệm vụ.
-- Giả định về môi trường, cấu hình hoặc phụ thuộc không đúng.
-- Một rủi ro tiềm ẩn cần được điều tra thêm dù chưa tái hiện được lỗi.
+- Behavior violating requirements or business rules.
+- Boundary cases not clearly specified in documentation.
+- Interactions across multiple features producing invalid states.
+- Authorization, data, or security issues.
+- Friction causing users to misread status or fail to complete tasks.
+- Flawed assumptions about environment, configuration, or dependencies.
+- A latent risk needing further investigation even if not yet reproduced as a failure.
 
-Không nên chuyển thẳng mọi bước thao tác trong phiên khám phá thành test case. Một chuỗi thao tác dài có thể chỉ là cách người kiểm thử tìm ra nguyên nhân. Bộ hồi quy cần bảo vệ hành vi quan trọng và điều kiện gây lỗi, không nhất thiết phải tái tạo nguyên xi toàn bộ hành trình khám phá.
+Do not turn every interaction step from an exploratory session directly into a test case. A long sequence of actions may merely be how the tester tracked down the cause. The regression suite should protect critical behaviors and failure conditions, not necessarily replay the entire exploratory journey verbatim.
 
-Một phát hiện chỉ trở thành kiểm tra hồi quy hữu ích khi nhóm hiểu điều gì cần được bảo vệ và có cách xác định rõ kết quả đúng. Nếu chưa rõ hành vi mong đợi, trước tiên cần làm rõ yêu cầu hoặc quyết định nghiệp vụ.
+A finding becomes a useful regression check only when the team understands what needs protection and has a clear way to determine the right outcome. If expected behavior is unclear, first clarify the requirement or business decision.
 
-## 2. Phân loại phát hiện trước khi tạo hồi quy
+## 2. Classifying findings before creating regression checks
 
-Phát hiện trong kiểm thử thủ công không phải lúc nào cũng là lỗi phần mềm. Phân loại đúng giúp chọn hành động và tránh tạo kiểm tra dựa trên một giả định sai.
+Findings in manual testing are not always software defects. Proper classification guides the right action and avoids building checks on false assumptions.
 
-| Loại phát hiện | Dấu hiệu | Hướng xử lý |
+| Finding type | Signal | Handling approach |
 |---|---|---|
-| Lỗi đã xác nhận | Hành vi thực tế khác yêu cầu, tiêu chí chấp nhận hoặc hợp đồng đã thống nhất. | Ghi lỗi, điều tra nguyên nhân, sửa và đánh giá kiểm thử hồi quy. |
-| Thiếu hoặc mơ hồ về yêu cầu | Không có căn cứ đủ rõ để xác định hành vi mong đợi. | Làm rõ với chủ sở hữu nghiệp vụ; cập nhật yêu cầu trước khi kết luận. |
-| Cải tiến sản phẩm | Sản phẩm đáp ứng cam kết nhưng có cơ hội tạo trải nghiệm hoặc giá trị tốt hơn. | Ghi backlog cải tiến và xác định chỉ số giá trị; kiểm thử thay đổi khi triển khai. |
-| Rủi ro tiềm ẩn | Chưa tái hiện được lỗi nhưng có điều kiện dễ gây hậu quả hoặc bằng chứng đáng lo ngại. | Điều tra, thử nghiệm bổ sung, bổ sung giám sát hoặc kiểm soát phù hợp. |
-| Vấn đề môi trường hoặc dữ liệu | Kết quả bị ảnh hưởng bởi cấu hình, tài khoản, dữ liệu hoặc dịch vụ kiểm thử. | Khắc phục môi trường, tái hiện trong điều kiện hợp lệ và đánh giá lại. |
-| Hành vi mong đợi | Kết quả khác kỳ vọng chủ quan của người kiểm thử nhưng phù hợp với quy tắc đã thống nhất. | Ghi nhận cách giải thích hoặc cải thiện tài liệu nếu người dùng dễ hiểu nhầm. |
+| Confirmed defect | Actual behavior differs from agreed requirements, acceptance criteria, or contracts. | Log defect, investigate root cause, fix, and evaluate regression check. |
+| Missing or ambiguous requirement | No clear basis to determine expected behavior. | Clarify with business owner; update requirements before concluding. |
+| Product improvement | Product meets commitments but an opportunity exists for better UX or value. | Log in improvement backlog and define value metrics; test when implemented. |
+| Latent risk | Defect not yet reproduced, though risky conditions or worrying evidence exist. | Investigate, run extra experiments, add monitoring or suitable controls. |
+| Environment or data issue | Outcome affected by configuration, accounts, data, or test services. | Fix environment, reproduce under valid conditions, and re-evaluate. |
+| Expected behavior | Result differs from tester's subjective expectation yet aligns with agreed rules. | Document explanation or improve guidance if users are easily confused. |
 
-Một vấn đề có thể thay đổi phân loại khi có thêm bằng chứng. Ví dụ, ban đầu người kiểm thử cho rằng một trạng thái đơn hàng là lỗi; sau khi trao đổi, nhóm phát hiện yêu cầu chưa định nghĩa trạng thái đó. Cần làm rõ quy tắc trước khi viết test để tránh biến hành vi chưa được quyết định thành một cam kết giả.
+A finding's classification can change as new evidence emerges. For instance, a tester might initially treat an order status as a defect; after discussion, the team discovers requirements never defined that state. Clarify rules before writing tests to avoid locking an undecided behavior into a false commitment.
 
-## 3. Ghi nhận phát hiện đủ để tái hiện
+## 3. Recording findings thoroughly enough to reproduce
 
-Một phát hiện khó tái hiện thường khó điều tra và khó chuyển thành hồi quy. Ghi nhận tốt cần cho người khác biết điều kiện nào tạo ra hành vi, hành vi nào đã quan sát và hành vi nào cần xảy ra.
+A hard-to-reproduce finding is hard to investigate and hard to convert into regression protection. Good notes must tell others which conditions produced the behavior, what was observed, and what should have happened.
 
-Thông tin tối thiểu nên có:
+Minimum details to capture:
 
-- **Đối tượng:** chức năng, thành phần, API hoặc luồng nghiệp vụ liên quan.
-- **Phiên bản:** build, commit hoặc phiên bản sản phẩm.
-- **Môi trường:** hệ điều hành, trình duyệt, thiết bị, cấu hình, dịch vụ phụ thuộc.
-- **Điều kiện ban đầu:** vai trò, quyền, trạng thái dữ liệu, feature flag và trạng thái phiên.
-- **Dữ liệu:** đầu vào, giá trị biên, mã tham chiếu và cách tạo dữ liệu.
-- **Các bước tái hiện:** thao tác ngắn, rõ, có thể lặp lại.
-- **Kết quả mong đợi:** căn cứ từ yêu cầu, quy tắc nghiệp vụ hoặc hợp đồng.
-- **Kết quả thực tế:** điều gì đã xảy ra, tần suất và điều kiện thất bại.
-- **Bằng chứng:** log, ảnh, video, request/response đã loại bỏ bí mật, mã giao dịch hoặc dấu thời gian.
-- **Tác động:** người dùng, dữ liệu, nghiệp vụ và mức độ nghiêm trọng.
+- **Target:** relevant feature, component, API, or business flow.
+- **Version:** build, commit, or product version.
+- **Environment:** OS, browser, device, configuration, dependent services.
+- **Initial conditions:** role, permissions, data state, feature flags, and session state.
+- **Data:** inputs, boundary values, reference IDs, and how data was created.
+- **Reproduction steps:** short, clear, repeatable actions.
+- **Expected result:** basis from requirements, business rules, or contracts.
+- **Actual result:** what happened, frequency, and failure conditions.
+- **Evidence:** logs, screenshots, videos, sanitized request/response payloads, transaction IDs, or timestamps.
+- **Impact:** users, data, business, and severity level.
 
-Có thể dùng mẫu sau:
+You can use the following template:
 
 ~~~text
-Mã phát hiện:
-Chức năng/luồng:
-Phiên bản và môi trường:
-Vai trò/quyền:
-Điều kiện ban đầu:
-Dữ liệu:
-Các bước tái hiện:
-Kết quả mong đợi và căn cứ:
-Kết quả thực tế:
-Tần suất tái hiện:
-Bằng chứng:
-Tác động và mức ưu tiên:
-Giả thuyết nguyên nhân:
+Finding ID:
+Feature/flow:
+Version and environment:
+Role/permissions:
+Initial conditions:
+Data:
+Reproduction steps:
+Expected result and basis:
+Actual result:
+Reproduction frequency:
+Evidence:
+Impact and priority:
+Root-cause hypothesis:
 ~~~
 
-Không ghi mật khẩu, token, khóa bí mật hoặc dữ liệu cá nhân không cần thiết vào báo cáo. Dùng dữ liệu tổng hợp hoặc mã tham chiếu an toàn để người khác có thể tái hiện.
+Do not record passwords, tokens, secret keys, or unnecessary personal data in reports. Use synthetic data or safe reference IDs so others can reproduce.
 
-## 4. Xác nhận lỗi và điều tra nguyên nhân
+## 4. Confirming defects and investigating root causes
 
-Trước khi viết kiểm tra hồi quy, nhóm cần hiểu lỗi xảy ra ở đâu và vì sao. Nếu chỉ kiểm tra đúng chuỗi thao tác dẫn đến lỗi nhưng không hiểu điều kiện kích hoạt, bài kiểm tra có thể bảo vệ sai tầng hoặc bỏ qua những biến thể quan trọng.
+Before writing a regression check, the team needs to understand where and why the defect occurred. Simply testing the exact click sequence that triggered the defect without understanding the trigger condition can protect the wrong layer or miss critical variants.
 
-### 4.1. Tái hiện có kiểm soát
+### 4.1. Controlled reproduction
 
-- Dùng đúng phiên bản và điều kiện gần với lúc phát hiện.
-- Thử lặp lại để xác định lỗi luôn xảy ra hay chỉ xuất hiện không ổn định.
-- Thay đổi từng yếu tố để tìm điều kiện cần thiết.
-- Thử dữ liệu đại diện, giá trị biên và trạng thái liên quan.
-- Xác nhận lỗi còn xảy ra trên build chưa sửa.
-- Ghi nhận kết quả khi loại bỏ hoặc thay đổi một điều kiện.
+- Use the exact version and conditions close to discovery.
+- Repeat to determine whether the defect is consistent or intermittent.
+- Vary one factor at a time to isolate necessary conditions.
+- Test representative data, boundary values, and related states.
+- Confirm the defect still reproduces on the unpatched build.
+- Record results when removing or altering each condition.
 
-Nếu lỗi không thể tái hiện, không nên tạo một test tự động dựa trên giả thuyết chưa được xác nhận. Có thể tiếp tục thu thập log, tăng quan sát, kiểm tra dữ liệu hoặc giữ một hoạt động kiểm tra có mục tiêu cho đến khi có đủ bằng chứng.
+If a defect cannot be reproduced, do not build an automated test on an unconfirmed guess. Continue collecting logs, improving observability, inspecting data, or keeping a targeted manual check until sufficient evidence exists.
 
-### 4.2. Tìm nguyên nhân thay vì chỉ ghi biểu hiện
+### 4.2. Finding root causes instead of only recording symptoms
 
-Ví dụ, người kiểm thử phát hiện đơn hàng bị tạo hai lần khi nhấn nút thanh toán nhiều lần trong lúc mạng chậm. Biểu hiện là hai đơn hàng; nguyên nhân có thể nằm ở:
+For example, a tester finds that orders are created twice when clicking Checkout multiple times on a slow network. Two orders is the symptom; the root cause could be:
 
-- Giao diện không khóa thao tác khi gửi yêu cầu.
-- API không xử lý idempotency key.
-- Backend xử lý đồng thời hai request mà không có ràng buộc chống trùng.
-- Timeout khiến client gửi lại yêu cầu dù giao dịch đầu đã được xử lý.
-- Cơ chế retry hoặc hàng đợi tạo thông điệp lặp.
+- The UI fails to lock the action while the request is in flight.
+- The API does not handle the idempotency key.
+- The backend processes two concurrent requests without deduplication constraints.
+- A timeout causes the client to resend the request even though the first transaction already succeeded.
+- A retry or queue mechanism produces duplicate messages.
 
-Mỗi nguyên nhân dẫn đến phạm vi kiểm tra khác nhau. Nếu nguyên nhân nằm ở backend, chỉ thêm E2E kiểm tra nút bấm có thể không đủ để bảo vệ tính duy nhất của giao dịch. Cần kiểm tra ở tầng dịch vụ hoặc tích hợp nơi có thể xác minh trạng thái lưu trữ và xử lý đồng thời.
+Each cause leads to a different testing scope. If the cause is in the backend, adding only a UI E2E test checking the disabled button may fail to protect transaction uniqueness. Checks are needed at the service or integration layer where persistence state and concurrency can be verified.
 
-### 4.3. Phân biệt retest và regression test
+### 4.3. Distinguishing retesting from regression testing
 
-- **Kiểm thử lại (retesting):** chạy lại trường hợp đã thất bại để xác nhận lỗi cụ thể đã được khắc phục.
-- **Kiểm thử hồi quy (regression testing):** kiểm tra rằng thay đổi không làm hỏng hành vi đã hoạt động trước đó, bao gồm hành vi liên quan và các luồng có nguy cơ bị ảnh hưởng.
+- **Retesting:** rerunning the failed case to confirm a specific defect has been fixed.
+- **Regression testing:** verifying that a change did not break previously working behavior, including related behaviors and affected flows.
 
-Một trường hợp có thể vừa là retest vừa được giữ lại làm regression test lâu dài. Tuy nhiên, mục tiêu khác nhau: retest xác nhận bản sửa hiện tại; regression bảo vệ sản phẩm khỏi việc lỗi tái diễn trong các thay đổi tương lai.
+One test case can serve both as a retest and remain as a long-term regression check. However, their goals differ: retesting verifies the current fix; regression protects the product from recurring failures across future changes.
 
-## 5. Chọn tầng hồi quy phù hợp
+## 5. Selecting the appropriate regression layer
 
-Một nguyên tắc hữu ích là đặt kiểm tra ở tầng thấp nhất có thể tái hiện nguyên nhân và cung cấp bằng chứng đáng tin cậy. Không phải lúc nào cũng cần tự động hóa toàn bộ hành trình người dùng nơi lỗi được phát hiện.
+A helpful rule is to place the check at the lowest layer that can reproduce the root cause and yield reliable evidence. You do not always need to automate the full user journey where the defect was spotted.
 
-| Nơi phát hiện hoặc loại nguyên nhân | Tầng hồi quy thường phù hợp | Ví dụ |
+| Where found or root-cause type | Typically suitable regression layer | Example |
 |---|---|---|
-| Quy tắc tính toán hoặc điều kiện logic | Unit test | Làm tròn thuế sai ở giá trị biên. |
-| Trạng thái và hành vi của một thành phần | Component test | Nút gửi không chuyển sang trạng thái chờ khi request đang chạy. |
-| Hợp đồng request/response hoặc mã lỗi | API/contract test | API đổi trường status khiến consumer xử lý sai. |
-| Truy vấn, transaction hoặc migration | Integration test với cơ sở dữ liệu thật hoặc tương đương | Giao dịch rollback không đầy đủ khi lưu đơn hàng thất bại. |
-| Tương tác giữa dịch vụ | Contract/integration test | Dịch vụ thanh toán và đơn hàng không thống nhất trạng thái giao dịch. |
-| Luồng người dùng xuyên nhiều thành phần | E2E test | Người dùng hoàn tất thanh toán nhưng không thấy xác nhận. |
-| Hiển thị, khả năng truy cập hoặc cảm nhận sử dụng | Kiểm tra giao diện tự động kết hợp kiểm tra thủ công phù hợp | Nội dung bị cắt trên màn hình nhỏ hoặc thao tác bàn phím không hoạt động. |
-| Điều kiện môi trường hoặc vận hành | Kiểm tra cấu hình, smoke test, monitoring hoặc diễn tập | Cảnh báo không được kích hoạt khi dịch vụ phụ thuộc ngừng phản hồi. |
+| Calculation rule or logic condition | Unit test | Tax rounding error at boundary values. |
+| Component state and behavior | Component test | Submit button fails to enter loading state while request runs. |
+| Request/response contract or error code | API/contract test | API changes status field, causing consumer misprocessing. |
+| Queries, transactions, or migrations | Integration test with real or equivalent database | Incomplete rollback when saving order fails. |
+| Inter-service interaction | Contract/integration test | Payment and order services disagree on transaction state. |
+| Cross-component user flow | E2E test | User completes payment but never sees confirmation. |
+| Visual display, accessibility, or UX feel | Automated UI checks paired with appropriate manual checks | Content clipped on small screens or keyboard navigation broken. |
+| Environment or operational conditions | Config checks, smoke tests, monitoring, or game-day drills | Alert fails to fire when dependent service stops responding. |
 
-Nếu lỗi chỉ xuất hiện khi nhiều thành phần phối hợp, cần kiểm tra tại ranh giới tương tác. Nếu lỗi nằm trong một hàm thuần, unit test thường nhanh và dễ chẩn đoán hơn. Nếu lỗi là vấn đề thị giác hoặc trải nghiệm, một assertion kỹ thuật đơn giản có thể không đủ để bảo vệ chất lượng.
+If a defect only manifests when multiple components coordinate, test at the interaction boundary. If it lies inside a pure function, a unit test is usually faster and easier to diagnose. If the issue is visual or experiential, a simple technical assertion may not suffice to guard quality.
 
-### 5.1. Khi nào nên giữ E2E?
+### 5.1. When should E2E be kept?
 
-Giữ E2E khi chính hành trình xuyên hệ thống là điều cần bảo vệ, ví dụ:
+Keep an E2E check when the cross-system journey itself is what needs protection, for example:
 
-- Luồng đăng nhập và xác thực đa yếu tố.
-- Tạo và thanh toán đơn hàng.
-- Phê duyệt yêu cầu qua nhiều vai trò.
-- Luồng nhập dữ liệu và xác nhận kết quả trên giao diện.
-- Một lỗi tích hợp trước đây chỉ có thể phát hiện đáng tin cậy qua hành trình đầy đủ.
+- Login and multi-factor authentication flows.
+- Order creation and checkout.
+- Multi-role approval workflows.
+- UI data entry and result confirmation flows.
+- A past integration defect that could only be caught reliably across the full journey.
 
-Nếu nguyên nhân có thể được kiểm tra ổn định ở unit hoặc API test, hãy bổ sung kiểm tra ở tầng đó. Có thể giữ một E2E đại diện cho hành trình quan trọng thay vì nhân bản mọi biến thể ở tầng giao diện.
+If the root cause can be verified stably in unit or API tests, add checks at that layer. Keep a single representative E2E test for critical journeys rather than duplicating every variant at the UI layer.
 
-## 6. Chuyển phát hiện thành kiểm tra hồi quy
+## 6. Converting findings into regression checks
 
-Quy trình chuyển đổi có thể gồm các bước sau.
+The conversion process can follow these steps.
 
-### Bước 1: Chọn phát hiện đáng giữ lại
+### Step 1: Select findings worth retaining
 
-Đánh giá mức độ nghiêm trọng, khả năng tái diễn, phạm vi ảnh hưởng và giá trị phòng ngừa. Lỗi bảo mật, mất dữ liệu, sai giao dịch, phân quyền sai hoặc lỗi ở luồng cốt lõi thường cần được bảo vệ lâu dài. Một phát hiện nhỏ, đơn lẻ hoặc phụ thuộc môi trường tạm thời có thể cần cách xử lý khác.
+Assess severity, likelihood of recurrence, blast radius, and prevention value. Security bugs, data loss, transaction errors, broken authorization, or core-flow failures typically need long-term protection. A minor, isolated, or transient environment-dependent finding may call for another response.
 
-### Bước 2: Xác định khẳng định cần bảo vệ
+### Step 2: Define the assertion to protect
 
-Viết thành một câu có thể đánh giá, ví dụ:
+Write an evaluable statement, for example:
 
-- Cùng một yêu cầu thanh toán được gửi lại với cùng idempotency key không tạo giao dịch trùng.
-- Người dùng không có quyền không thể xem hồ sơ thuộc tenant khác.
-- Khi giao dịch lưu thất bại, dữ liệu liên quan được rollback nhất quán.
-- Tổng tiền đơn hàng luôn tuân thủ quy tắc làm tròn đã phê duyệt.
+- Resubmitting the same payment request with the same idempotency key never creates duplicate transactions.
+- Unauthorized users cannot view records belonging to another tenant.
+- When a save transaction fails, related data rolls back consistently.
+- Order totals always obey approved rounding rules.
 
-Khẳng định nên mô tả hành vi quan sát được, không mô tả tên hàm hoặc thứ tự gọi nội bộ trừ khi đó là hợp đồng cần bảo vệ.
+The assertion should describe observable behavior, not private function names or internal call sequences unless that is the contract being guarded.
 
-### Bước 3: Xác định điều kiện tối thiểu để tái hiện
+### Step 3: Determine minimal reproduction conditions
 
-Rút gọn các bước khám phá thành dữ liệu và trạng thái cần thiết. Loại bỏ thao tác không liên quan. Nếu lỗi cần một chuỗi sự kiện dài, giữ lại những bước tạo ra trạng thái kích hoạt và ghi rõ lý do.
+Strip exploratory steps down to necessary data and state. Remove unrelated interactions. If the defect requires a long event sequence, keep only the steps creating the trigger state and document why.
 
-### Bước 4: Chọn tầng và loại kiểm tra
+### Step 4: Choose test layer and type
 
-Chọn unit, component, API, contract, integration, E2E hoặc thủ công theo nơi có thể xác minh khẳng định. Xem xét độ ổn định, thời gian chạy, khả năng chẩn đoán và môi trường cần thiết.
+Choose unit, component, API, contract, integration, E2E, or manual based on where the assertion can be verified. Consider stability, runtime, diagnosability, and required environment.
 
-### Bước 5: Tạo kiểm tra thất bại trước khi sửa nếu có thể
+### Step 5: Write a failing test before fixing if possible
 
-Khi điều kiện cho phép, thêm kiểm tra trên phiên bản chưa sửa và xác nhận nó thất bại vì đúng lỗi cần bảo vệ. Sau đó chạy trên bản sửa và xác nhận đạt. Cách làm này giúp chứng minh test thực sự phát hiện lỗi, không chỉ chạy qua tình cờ.
+When conditions allow, add the check against the unpatched version and confirm it fails for the exact defect being guarded. Then run it on the fix and confirm it passes. This proves the test actually catches the bug rather than passing by coincidence.
 
-Với lỗi không thể tái hiện ổn định, lỗi chỉ xuất hiện trên môi trường đặc biệt hoặc phát hiện bảo mật cần kiểm tra chuyên môn, không nên cố ép tạo một test tự động không đáng tin cậy. Có thể dùng kiểm tra thủ công có hướng dẫn, kiểm tra cấu hình, giám sát hoặc diễn tập.
+For defects that cannot be reproduced stably, appear only in special environments, or require expert security review, do not force an unreliable automated test. Use guided manual checks, config checks, monitoring, or operational drills instead.
 
-### Bước 6: Kiểm tra tác động hồi quy
+### Step 6: Check regression impact
 
-Chạy các kiểm tra liên quan đến luồng lân cận, dữ liệu dùng chung và thành phần phụ thuộc. Nếu sửa một quy tắc tính toán, cần kiểm tra các loại giao dịch khác; nếu sửa quyền truy cập, cần kiểm tra cả trường hợp được phép và bị từ chối.
+Run tests covering neighboring flows, shared data, and dependent components. If fixing a calculation rule, check other transaction types; if fixing access permissions, check both allowed and denied cases.
 
-### Bước 7: Gắn vào đúng bộ và lịch chạy
+### Step 7: Place in the right suite and schedule
 
-Đặt test ở pipeline phù hợp: pull request, sau hợp nhất, trước phát hành, theo lịch hoặc sau triển khai. Test nhanh và ổn định nên chạy thường xuyên; kiểm tra tốn môi trường hoặc cần dữ liệu đặc biệt có thể chạy theo mốc nhưng phải có lý do và điều kiện rõ.
+Put the test in the suitable pipeline: pull request, post-merge, pre-release, scheduled, or post-deployment. Fast, stable tests should run frequently; environment-heavy checks or those requiring special data can run on milestones with clear rationale and conditions.
 
-### Bước 8: Lưu liên kết và bằng chứng
+### Step 8: Store links and evidence
 
-Liên kết test với mã phát hiện, yêu cầu, thay đổi sửa lỗi và tầng kiểm thử. Lưu cách tái hiện, dữ liệu, phiên bản, kết quả và người sở hữu để có thể xem lại sau này.
+Link the test to the finding ID, requirement, fix change, and test layer. Record reproduction steps, data, version, outcome, and owner for future reference.
 
-## 7. Viết kiểm tra hồi quy bền vững
+## 7. Writing durable regression checks
 
-Một kiểm tra hồi quy tốt phải phát hiện lỗi tái diễn mà không thất bại vì những thay đổi không liên quan.
+A good regression check catches recurring defects without failing due to unrelated changes.
 
-### 7.1. Kiểm tra hành vi có ý nghĩa
+### 7.1. Verify meaningful behavior
 
-Assertion cần xác minh kết quả quan sát được hoặc bất biến quan trọng. Tránh kiểm tra quá nhiều chi tiết triển khai như phương thức private được gọi bao nhiêu lần, thứ tự các lời gọi nội bộ hoặc cấu trúc dữ liệu tạm thời không thuộc hợp đồng.
+Assertions must check observable outcomes or key invariants. Avoid over-specifying implementation details like how many times a private method was called, internal call order, or temporary internal data structures outside the contract.
 
-Ví dụ, với lỗi tính phí, nên kiểm tra tổng tiền cuối cùng theo quy tắc đã thống nhất thay vì chỉ xác minh một hàm nội bộ được gọi. Với lỗi phân quyền, kiểm tra người dùng trái quyền nhận kết quả bị từ chối và không đọc được dữ liệu, không chỉ kiểm tra một nhánh code đã chạy.
+For example, for a pricing bug, assert the final total matches agreed rules rather than merely verifying an internal helper ran. For an authorization bug, verify the unauthorized user is denied and receives no data, not just that a specific code branch executed.
 
-### 7.2. Dùng dữ liệu tối thiểu nhưng đại diện
+### 7.2. Use minimal yet representative data
 
-Chọn dữ liệu đủ kích hoạt điều kiện lỗi và thể hiện ranh giới quan trọng. Dữ liệu quá lớn hoặc chứa nhiều yếu tố không liên quan khiến test khó hiểu và khó bảo trì.
+Select data sufficient to trigger the failure condition and represent key boundaries. Oversized data with unrelated attributes makes tests hard to read and maintain.
 
-Dùng builder hoặc fixture khi cần tạo đối tượng phức tạp. Đặt tên dữ liệu theo mục đích, chẳng hạn accountWithoutPermission hoặc orderAtTaxThreshold, để người đọc hiểu điều kiện đang được bảo vệ.
+Use builders or fixtures for complex objects. Name test data by intent, such as accountWithoutPermission or orderAtTaxThreshold, so readers immediately grasp what condition is guarded.
 
-### 7.3. Tránh phụ thuộc thứ tự và trạng thái dùng chung
+### 7.3. Avoid order dependence and shared state
 
-Mỗi test nên tự chuẩn bị trạng thái cần thiết và dọn dẹp sau khi chạy. Không nên dựa vào test khác đã tạo dữ liệu hoặc thay đổi cấu hình. Nếu kiểm tra dùng chung tài nguyên, cần bảo đảm chạy song song không gây xung đột.
+Each test should prepare its own required state and clean up afterward. Never rely on another test to create data or alter configuration. If checks share resources, ensure parallel runs do not collide.
 
-### 7.4. Kiểm soát thời gian và tính bất đồng bộ
+### 7.4. Control time and asynchronicity
 
-Với lỗi liên quan đến hết hạn, retry hoặc tác vụ nền, dùng clock có thể điều khiển hoặc cơ chế chờ theo điều kiện khi phù hợp. Tránh sleep cố định và phụ thuộc vào thời gian mạng ngẫu nhiên. Nếu cần kiểm tra hành vi concurrency thật, cần môi trường và đồng bộ phù hợp thay vì chỉ mô phỏng tất cả bằng mock.
+For bugs involving expiration, retries, or background jobs, use controllable clocks or condition-based waiting where appropriate. Avoid fixed sleeps and dependence on random network timing. If real concurrency must be tested, use proper environments and synchronization rather than mocking everything away.
 
-### 7.5. Xác minh test có thể phát hiện lỗi
+### 7.5. Verify the test can actually catch the defect
 
-Một test pass trên bản sửa chưa đủ chứng minh nó hữu ích. Nếu có thể, chạy test trên bản chưa sửa hoặc tạm thời đưa lại điều kiện lỗi để xác nhận test thất bại đúng lý do. Đây là kiểm tra sức mạnh phát hiện của test.
+A test passing on the fix is not enough to prove it works. When possible, run the test on the unpatched version or temporarily reintroduce the faulty condition to verify it fails for the right reason. This tests the test's detection power.
 
-## 8. Ví dụ: chuyển lỗi thanh toán trùng thành hồi quy
+## 8. Example: converting duplicate payment bug into regression protection
 
-Một người kiểm thử khám phá thấy rằng khi mạng chậm, nhấn nút Thanh toán hai lần có thể tạo hai giao dịch. Nhóm ghi nhận:
+A tester explores and discovers that on a slow network, clicking Pay twice can create two transactions. The team records:
 
-- Người dùng đã xác nhận đơn hàng.
-- Request thanh toán đầu tiên được gửi nhưng phản hồi chậm.
-- Người dùng nhấn lại nút.
-- Hai giao dịch xuất hiện cho cùng một đơn hàng.
-- Lỗi có thể gây thu tiền hai lần và cần đối soát thủ công.
+- The user confirmed the order.
+- The first payment request was sent, with a slow response.
+- The user clicked the button again.
+- Two transactions appeared for the same order.
+- The bug can double-charge customers and require manual reconciliation.
 
-Sau điều tra, nhóm xác định backend chưa xử lý idempotency key đúng cách. Hướng chuyển thành hồi quy:
+After investigation, the team finds the backend does not handle the idempotency key properly. Regression conversion plan:
 
-1. **Khẳng định:** cùng một khóa idempotency và cùng một yêu cầu nghiệp vụ không tạo nhiều hơn một giao dịch.
-2. **Tầng unit:** kiểm tra logic xử lý trạng thái và quy tắc nhận diện yêu cầu trùng nếu phần logic có thể cô lập.
-3. **Tầng integration:** gửi đồng thời hoặc gửi lặp request đến dịch vụ với cùng khóa, xác minh chỉ có một giao dịch được ghi nhận.
-4. **Tầng E2E:** giữ một hành trình đại diện xác nhận người dùng gửi lại khi chờ phản hồi không tạo thanh toán trùng.
-5. **Bằng chứng:** kiểm tra số giao dịch, trạng thái đơn hàng và phản hồi trả về cho các request lặp.
-6. **Pipeline:** chạy kiểm tra logic nhanh trên pull request và kiểm tra đồng thời ở integration pipeline phù hợp.
+1. **Assertion:** the same idempotency key and business request never create more than one transaction.
+2. **Unit layer:** verify state transition logic and duplicate-request detection rules if isolatable.
+3. **Integration layer:** send concurrent or repeated requests to the service with the same key, verifying only one transaction is recorded.
+4. **E2E layer:** keep one representative journey confirming that user resubmission while waiting does not create duplicate charges.
+5. **Evidence:** verify transaction count, order status, and responses returned for duplicate requests.
+6. **Pipeline:** run fast logic checks on pull requests and concurrency checks in the appropriate integration pipeline.
 
-Không nên chỉ kiểm tra nút thanh toán bị vô hiệu hóa sau lần nhấn đầu tiên. Người dùng có thể gửi lại từ thiết bị khác, client có thể retry hoặc request có thể được phát lại. Bất biến chống giao dịch trùng cần được bảo vệ ở phía dịch vụ.
+Do not merely check that the Pay button disables after the first click. A user could resubmit from another device, a client could retry, or a request could be replayed. The anti-duplicate invariant must be protected server-side.
 
-## 9. Ví dụ: chuyển phát hiện phân quyền thành hồi quy
+## 9. Example: converting an authorization finding into regression protection
 
-Trong một phiên khám phá, người kiểm thử đăng nhập bằng tài khoản thuộc tenant A, sau đó thay mã hồ sơ trong URL và xem được dữ liệu của tenant B. Đây là phát hiện bảo mật nghiêm trọng.
+In an exploratory session, a tester logs in as an account in tenant A, modifies the record ID in the URL, and views tenant B's data. This is a severe security finding.
 
-Cách chuyển thành hồi quy:
+How to convert into regression checks:
 
-- Xác định khẳng định: người dùng chỉ đọc hoặc thay đổi dữ liệu trong phạm vi tenant được cấp quyền.
-- Tạo dữ liệu cho hai tenant độc lập.
-- Kiểm tra ở service/API rằng người dùng tenant A không thể truy cập tài nguyên tenant B.
-- Kiểm tra cả các hành động đọc, cập nhật, xóa và xuất dữ liệu nếu các hành động đó có trong phạm vi.
-- Giữ một E2E đại diện để xác nhận giao diện không hiển thị dữ liệu ngoài quyền.
-- Không chỉ kiểm tra mã HTTP; cần xác minh dữ liệu không bị trả về hoặc thay đổi.
-- Chạy kiểm tra trong các pipeline bắt buộc và theo dõi các thay đổi ở middleware, truy vấn hoặc chính sách phân quyền.
+- Define the assertion: users can only read or modify data within their authorized tenant scope.
+- Provision data for two independent tenants.
+- Verify at the service/API layer that tenant A users cannot access tenant B resources.
+- Check read, update, delete, and export actions if those actions exist in scope.
+- Keep one representative E2E check confirming the UI does not expose unauthorized data.
+- Do not check HTTP status codes alone; verify data is neither returned nor altered.
+- Run checks in mandatory pipelines and monitor changes to middleware, queries, or authorization policies.
 
-Với lỗi bảo mật, test hồi quy là một lớp bảo vệ. Nhóm vẫn cần review bảo mật, kiểm thử quyền theo ma trận và kiểm tra các đường truy cập khác có thể dẫn đến cùng loại rủi ro.
+For security bugs, regression tests are one layer of defense. The team still needs security reviews, permission-matrix testing, and checks across other access paths exposed to the same risk class.
 
-## 10. Khi nào nên giữ kiểm tra thủ công?
+## 10. When should checks stay manual?
 
-Không phải mọi phát hiện đều chuyển tốt thành kiểm tra tự động. Có thể giữ hoạt động thủ công hoặc khám phá có mục tiêu khi:
+Not every finding converts well into an automated test. Keep manual activities or targeted exploration when:
 
-- Kết quả cần đánh giá bằng mắt hoặc nhận định của con người, ví dụ bố cục, ngữ nghĩa nội dung hoặc mức dễ hiểu.
-- Hành vi còn thay đổi nhanh và tiêu chí chưa ổn định.
-- Tình huống hiếm, khó tạo môi trường tự động nhưng hậu quả đáng chú ý.
-- Cần chuyên gia đánh giá bảo mật, khả năng tiếp cận hoặc nghiệp vụ.
-- Tự động hóa có chi phí cao hơn giá trị phòng ngừa.
-- Bằng chứng cần thu thập qua quan sát người dùng hoặc thử nghiệm trong bối cảnh thật.
+- Outcomes require visual inspection or human judgment, e.g., layout, copy semantics, or clarity.
+- Behavior changes rapidly and criteria have not stabilized.
+- Scenarios are rare and hard to automate, yet carry notable consequences.
+- Specialist evaluation is needed for security, accessibility, or business context.
+- Automation cost exceeds prevention value.
+- Evidence must come from user observation or realistic-context trials.
 
-Giữ thủ công không có nghĩa là kiểm tra tùy hứng. Hãy ghi mục tiêu, phạm vi, điều kiện, người thực hiện, tiêu chí, bằng chứng và tần suất. Có thể tạo checklist hoặc exploratory charter để hoạt động được lặp lại và đánh giá.
+Keeping a check manual does not mean testing ad hoc. Record goal, scope, conditions, owner, criteria, evidence, and cadence. Checklists or exploratory charters help keep the activity repeatable and auditable.
 
-Một phát hiện về hiển thị có thể cần ảnh chụp chuẩn và kiểm tra thủ công trên thiết bị đại diện. Một lỗi API xác định được có thể được tự động hóa. Một rủi ro vận hành có thể cần diễn tập định kỳ. Hãy chọn cách bảo vệ phù hợp với bản chất của rủi ro.
+A visual defect may need reference screenshots and manual checks on representative devices. A deterministic API defect can be automated. An operational risk may require periodic drills. Match protection to the nature of the risk.
 
-## 11. Ưu tiên phát hiện nào cần hồi quy trước?
+## 11. Prioritizing which findings become regression checks first
 
-Khi có nhiều phát hiện, không thể tự động hóa tất cả ngay lập tức. Có thể xếp ưu tiên dựa trên:
+When many findings accumulate, not all can be automated immediately. Prioritize based on:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Mức độ nghiêm trọng | Lỗi có thể gây mất dữ liệu, lộ thông tin, giao dịch sai hoặc gián đoạn dịch vụ không? |
-| Tần suất và khả năng xảy ra | Điều kiện lỗi có thường gặp hoặc dễ xuất hiện lại không? |
-| Phạm vi ảnh hưởng | Bao nhiêu người dùng, tenant, dịch vụ hoặc luồng nghiệp vụ bị ảnh hưởng? |
-| Khả năng tái diễn | Nguyên nhân có thể bị kích hoạt bởi các thay đổi thường xuyên không? |
-| Khả năng phát hiện | Có dễ nhận ra trước khi người dùng bị ảnh hưởng không? |
-| Chi phí kiểm tra | Có thể tạo kiểm tra ổn định ở tầng phù hợp với chi phí hợp lý không? |
-| Giá trị phòng ngừa | Test có bảo vệ một bất biến hoặc rủi ro quan trọng cho nhiều luồng không? |
+| Severity | Could the defect cause data loss, data leaks, wrong transactions, or service outages? |
+| Frequency and likelihood | Is the trigger condition common or likely to recur? |
+| Blast radius | How many users, tenants, services, or business flows are affected? |
+| Likelihood of recurrence | Can the root cause be triggered by frequent changes? |
+| Detectability | Is it easy to spot before users are impacted? |
+| Testing cost | Can a stable check be built at the right layer for a reasonable cost? |
+| Prevention value | Does the test guard an invariant or critical risk across multiple flows? |
 
-Ưu tiên cao thường gồm lỗi nghiêm trọng, lỗi tái diễn, lỗi ở thành phần dùng chung, lỗi có nguyên nhân rõ và có thể tự động hóa ổn định. Tuy nhiên, một phát hiện ít gặp nhưng có hậu quả đặc biệt lớn vẫn có thể cần kiểm soát thủ công hoặc giám sát chuyên biệt dù chưa thể tạo regression test tự động.
+High priority typically covers severe defects, recurring defects, shared-component bugs, and bugs with clear causes that stabilize well in automation. However, a rare finding with exceptionally severe consequences may still require manual controls or dedicated monitoring even if an automated regression test is not yet feasible.
 
-## 12. Quản lý bộ kiểm thử hồi quy theo thời gian
+## 12. Managing the regression suite over time
 
-Bộ hồi quy cần được xem như một tài sản sống. Khi sản phẩm thay đổi, một test có thể lỗi thời, trùng lặp hoặc không còn bảo vệ rủi ro hiện tại.
+The regression suite should be treated as a living asset. As the product evolves, tests can become obsolete, redundant, or disconnected from current risks.
 
-### 12.1. Truy vết nguồn gốc
+### 12.1. Traceability to origin
 
-Mỗi test quan trọng nên liên kết với một hoặc nhiều thông tin:
+Every important test should link to one or more details:
 
-- Mã lỗi hoặc phát hiện ban đầu.
-- Yêu cầu hoặc bất biến nghiệp vụ.
-- Thành phần và phạm vi bị ảnh hưởng.
-- Thay đổi sửa lỗi hoặc pull request.
-- Tầng kiểm thử và vị trí trong pipeline.
-- Người hoặc nhóm sở hữu.
-- Dữ liệu, môi trường và điều kiện chạy.
-- Lý do giữ lại test và rủi ro nó bảo vệ.
+- Original bug or finding ID.
+- Requirement or business invariant.
+- Affected component and scope.
+- Fix change or pull request.
+- Test layer and pipeline placement.
+- Owning person or team.
+- Data, environment, and execution conditions.
+- Rationale for keeping the test and the risk it guards.
 
-Truy vết giúp người bảo trì hiểu vì sao test tồn tại. Nếu không biết mục đích, nhóm có thể xóa nhầm một kiểm tra bảo vệ lỗi nghiêm trọng hoặc giữ mãi một test không còn giá trị.
+Traceability helps maintainers understand why a test exists. Without knowing its purpose, the team might accidentally delete a test guarding a severe bug or keep a useless test forever.
 
-### 12.2. Theo dõi test không ổn định
+### 12.2. Tracking flaky tests
 
-Flaky test có thể đạt hoặc thất bại không nhất quán dù mã nguồn không đổi. Cần ghi nhận tỷ lệ chạy lại, môi trường, thời gian và nguyên nhân. Không nên âm thầm bỏ qua kết quả thất bại hoặc tăng retry vô hạn để làm pipeline xanh.
+Flaky tests pass or fail inconsistently even when code has not changed. Record rerun rates, environment, timing, and root cause. Do not silently ignore failures or crank up retries endlessly just to keep pipelines green.
 
-Nếu cần cách ly tạm thời, phải có người phụ trách, lý do, phạm vi rủi ro, biện pháp kiểm soát thay thế và thời hạn khắc phục. Với kiểm tra bảo vệ rủi ro cao, cần cân nhắc biện pháp thủ công hoặc giám sát trong thời gian test được sửa.
+If temporary quarantine is needed, assign an owner, reason, risk scope, compensating control, and resolution deadline. For tests guarding high risks, consider manual checks or monitoring while the test is repaired.
 
-### 12.3. Loại bỏ hoặc thay thế test
+### 12.3. Retiring or replacing tests
 
-Có thể rà soát một test khi:
+Review a test when:
 
-- Chức năng đã bị loại bỏ hoặc hợp đồng thay đổi.
-- Test trùng lặp với kiểm tra khác có bằng chứng tương đương.
-- Test kiểm tra chi tiết triển khai không còn ý nghĩa.
-- Test luôn thất bại do môi trường và không phát hiện lỗi sản phẩm.
-- Một kiểm tra ở tầng thấp hơn đã bảo vệ nguyên nhân ổn định hơn, trong khi hành trình E2E không còn cần thiết.
+- The feature was removed or the contract changed.
+- The test duplicates another check providing equivalent evidence.
+- The test checks meaningless implementation details.
+- The test constantly fails due to environment issues and catches no product bugs.
+- A lower-layer check protects the root cause more reliably, making the E2E path redundant.
 
-Trước khi xóa, kiểm tra rủi ro mà test đang bảo vệ và xác nhận có bằng chứng thay thế nếu cần. Không xóa test chỉ để giảm thời gian pipeline mà chưa đánh giá hậu quả.
+Before deleting, verify which risk the test protects and confirm compensating evidence if needed. Never delete tests solely to trim pipeline time without evaluating consequences.
 
-## 13. Đo lường giá trị của hồi quy
+## 13. Measuring the value of regression checks
 
-Một số chỉ số có thể giúp đánh giá việc chuyển phát hiện thành hồi quy:
+Metrics to evaluate converting findings into regression protection include:
 
-- **Tỷ lệ lỗi tái diễn:** số lỗi lặp lại cùng nguyên nhân hoặc cùng hành vi.
-- **Lỗi lọt qua:** lỗi được phát hiện sau khi thay đổi đã đến môi trường cao hơn hoặc người dùng.
-- **Thời gian phát hiện:** thời gian từ khi lỗi xuất hiện đến khi bộ kiểm thử phát hiện.
-- **Thời gian chẩn đoán:** thời gian xác định nguyên nhân sau khi kiểm tra thất bại.
-- **Tỷ lệ test không ổn định:** số lần kết quả thay đổi không do thay đổi sản phẩm.
-- **Chi phí bảo trì:** thời gian sửa test, fixture, dữ liệu và môi trường.
-- **Độ bao phủ rủi ro:** các bất biến và lỗi quan trọng đã có kiểm tra bảo vệ.
+- **Defect recurrence rate:** count of bugs repeating the same root cause or behavior.
+- **Escaped defects:** bugs found after changes reached higher environments or users.
+- **Time to detection:** elapsed time from introducing a bug to test suite detection.
+- **Time to diagnosis:** time needed to pinpoint cause after a check fails.
+- **Flaky test rate:** rate of outcome changes unrelated to product changes.
+- **Maintenance cost:** time spent fixing tests, fixtures, data, and environments.
+- **Risk coverage:** critical invariants and defects covered by protective checks.
 
-Không nên chỉ đếm số test được thêm sau mỗi phiên khám phá. Một test tốt có thể bảo vệ một bất biến quan trọng qua nhiều lần thay đổi; nhiều test trùng lặp có thể tăng chi phí mà không tăng khả năng phát hiện.
+Do not simply count tests added after each exploratory session. One strong test can guard a key invariant across many changes; many redundant tests raise costs without improving detection.
 
-Hãy xem xét cả chất lượng phát hiện, vị trí test trong pipeline và chi phí vận hành. Nếu lỗi liên tục chỉ được phát hiện ở E2E hoặc production, có thể cần thêm kiểm tra ở tầng thấp hơn hoặc cải thiện khả năng quan sát.
+Consider finding quality, pipeline placement, and operational cost together. If bugs keep getting caught only at E2E or in production, add lower-layer checks or improve observability.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-- **Tự động hóa mọi thao tác khám phá:** biến các bước điều tra tạm thời thành test dài và khó bảo trì.
-- **Chuyển phát hiện thành test trước khi làm rõ yêu cầu:** bảo vệ một hành vi chưa được thống nhất.
-- **Chỉ kiểm tra đúng đường đi đã phát hiện:** bỏ qua các biến thể cùng nguyên nhân hoặc các luồng lân cận.
-- **Đặt test sai tầng:** kiểm tra giao diện cho một quy tắc logic đơn giản hoặc dùng mock để khẳng định tích hợp thật.
-- **Không xác nhận test thất bại trên phiên bản lỗi:** test có thể không thực sự phát hiện vấn đề.
-- **Assertion quá yếu:** test chạy qua nhưng không xác minh bất biến quan trọng.
-- **Assertion quá chặt vào chi tiết nội bộ:** test hỏng khi tái cấu trúc dù hành vi vẫn đúng.
-- **Dữ liệu và trạng thái dùng chung:** kết quả phụ thuộc thứ tự chạy hoặc môi trường.
-- **Không lưu liên kết phát hiện và test:** người khác không biết lý do kiểm tra tồn tại.
-- **Giữ test lỗi thời vô thời hạn:** bộ hồi quy chậm, nhiều nhiễu và giảm niềm tin.
-- **Bỏ qua kiểm tra thủ công có giá trị:** một số rủi ro cần quan sát, phán đoán hoặc đánh giá trong bối cảnh thật.
+- **Automating every exploratory action:** turns temporary investigation steps into long, brittle tests.
+- **Turning findings into tests before clarifying requirements:** locks in unagreed behavior.
+- **Testing only the exact discovered path:** misses variants sharing the same cause or adjacent flows.
+- **Placing tests at the wrong layer:** using UI tests for simple logic rules or mocks to assert real integration.
+- **Not verifying the test fails on the buggy version:** the test may not actually detect the issue.
+- **Overly weak assertions:** tests run and pass without verifying critical invariants.
+- **Assertions tightly coupled to internals:** tests break on refactoring even when behavior stays right.
+- **Shared data and state:** outcomes depend on run order or environment.
+- **Omitting links between findings and tests:** others do not know why the check exists.
+- **Keeping obsolete tests indefinitely:** slows the regression suite, adds noise, and erodes trust.
+- **Ignoring valuable manual checks:** some risks require human observation, judgment, or real-world evaluation.
 
-## 15. Checklist chuyển phát hiện thành hồi quy
+## 15. Checklist for converting findings into regression checks
 
-- [ ] Phát hiện đã được phân loại là lỗi, rủi ro, thiếu yêu cầu hay cải tiến.
-- [ ] Có căn cứ xác định hành vi mong đợi.
-- [ ] Phiên bản, môi trường, vai trò, dữ liệu và bước tái hiện được ghi nhận.
-- [ ] Lỗi được tái hiện hoặc mức độ bất định được ghi rõ.
-- [ ] Nguyên nhân hoặc điều kiện kích hoạt đã được điều tra đủ để chọn tầng kiểm tra.
-- [ ] Khẳng định cần bảo vệ được viết rõ và có thể đánh giá.
-- [ ] Tầng kiểm thử phù hợp với nguyên nhân và ranh giới bị ảnh hưởng.
-- [ ] Kiểm tra có thể phát hiện lỗi trên phiên bản chưa sửa khi điều kiện cho phép.
-- [ ] Có kiểm thử hồi quy cho luồng lân cận và tác động liên quan.
-- [ ] Dữ liệu, thời gian, môi trường và trạng thái được kiểm soát.
-- [ ] Test có tên, assertion và thông điệp lỗi dễ hiểu.
-- [ ] Test được đặt đúng pipeline và có người sở hữu.
-- [ ] Phát hiện được liên kết với test, thay đổi và bằng chứng.
-- [ ] Có kế hoạch bảo trì, xử lý flaky test và rà soát giá trị theo thời gian.
+- [ ] Finding is classified as defect, risk, missing requirement, or improvement.
+- [ ] A clear basis exists for expected behavior.
+- [ ] Version, environment, role, data, and reproduction steps are recorded.
+- [ ] Defect is reproduced or uncertainty level is clearly noted.
+- [ ] Root cause or trigger condition is investigated enough to select the test layer.
+- [ ] Assertion to protect is written clearly and can be evaluated.
+- [ ] Test layer matches the root cause and affected boundary.
+- [ ] Check detects the bug on the unpatched version when conditions permit.
+- [ ] Regression checks exist for adjacent flows and related impacts.
+- [ ] Data, time, environment, and state are controlled.
+- [ ] Test has a clear name, assertions, and understandable failure messages.
+- [ ] Test is placed in the right pipeline and has an owner.
+- [ ] Finding links to the test, fix change, and evidence.
+- [ ] A plan exists for maintenance, flaky test handling, and periodic value review.
 
-## Kết luận
+## Conclusion
 
-Một phát hiện từ kiểm thử thủ công hoặc khám phá chỉ nên trở thành hồi quy khi nhóm hiểu hành vi cần bảo vệ, có căn cứ về kết quả mong đợi và chọn được cách kiểm tra đáng tin cậy. Hãy ghi nhận đủ điều kiện tái hiện, phân loại phát hiện, điều tra nguyên nhân và đặt kiểm tra ở tầng phù hợp. Tự động hóa những gì có thể kiểm tra ổn định; giữ hoạt động thủ công hoặc giám sát cho những rủi ro cần phán đoán và bối cảnh thực tế. Bộ hồi quy có giá trị khi mỗi kiểm tra bảo vệ một hành vi quan trọng, có thể chẩn đoán, tái lập và được duy trì theo vòng đời sản phẩm.
+A finding from manual or exploratory testing should become a regression check only when the team understands the behavior to protect, has a clear basis for expected outcomes, and selects a reliable verification method. Capture sufficient reproduction conditions, classify findings, investigate root causes, and place checks at the appropriate layer. Automate what can be verified stably; keep manual activities or monitoring for risks requiring human judgment and real-world context. A regression suite delivers lasting value when every check guards an important behavior, is diagnosable, repeatable, and maintained throughout the product lifecycle.

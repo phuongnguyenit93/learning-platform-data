@@ -1,370 +1,370 @@
-# Từ bức tranh tổng thể đến thiết kế một quy trình cụ thể
+# From the Big Picture to Designing a Specific Process
 
-Trong Domain-Driven Design (DDD), nhóm cần hiểu cách nghiệp vụ vận hành trước khi quyết định mô hình và cấu trúc phần mềm. Một yêu cầu riêng lẻ thường chỉ cho thấy một phần của câu chuyện. Để hiểu đầy đủ, nhóm cần nhìn thấy các sự kiện đã xảy ra, người hoặc hệ thống tạo ra chúng, những quyết định dẫn đến hành động tiếp theo, các quy tắc chi phối quy trình và những điểm mà nghiệp vụ còn chưa thống nhất.
+In Domain-Driven Design (DDD), a team needs to understand how the business operates before deciding on software models and structure. A single requirement usually shows only one part of the story. To understand fully, the team needs to see the events that happened, the person or system that produced them, the decisions leading to subsequent actions, the rules governing the process, and the points where the business still lacks consensus.
 
-**EventStorming** là một kỹ thuật cộng tác trực quan giúp nhiều vai trò cùng khám phá miền nghiệp vụ bằng cách sắp xếp các sự kiện nghiệp vụ trên một bức tranh chung. Nhóm có thể bắt đầu từ bức tranh tổng thể của một miền, nhận diện các khu vực phức tạp và ranh giới quan trọng, sau đó chọn một quy trình để phân tích sâu và đi đến những quyết định thiết kế phần mềm cụ thể.
+**EventStorming** is a visual collaboration technique that helps multiple roles explore a business domain together by arranging domain events on a shared canvas. The team can start from the big picture of a domain, identify complex areas and important boundaries, and then select a specific process to analyze in depth and arrive at concrete software design decisions.
 
-Quá trình này thường đi từ ba mức độ: **Big Picture** để hiểu toàn cảnh, **Process Modeling** để khám phá một quy trình cụ thể, và **Software Design** để chuyển hiểu biết thành mô hình và thiết kế có thể triển khai. Các mức độ này có liên hệ với nhau nhưng không phải một công thức cứng nhắc. Nhóm có thể quay lại bức tranh tổng thể khi phát hiện thông tin mới làm thay đổi cách hiểu về miền.
+This progression typically moves across three levels: **Big Picture** to understand the overall landscape, **Process Modeling** to explore a specific process, and **Software Design** to turn understanding into implementable models and designs. These levels relate to one another, yet they are not a rigid formula. The team can return to the big picture whenever new information changes how the domain is understood.
 
-## 1. EventStorming giúp nhóm nhìn thấy điều gì?
+## 1. What Does EventStorming Help the Team See?
 
-EventStorming được phát triển bởi Alberto Brandolini. Đây là một workshop sử dụng các ghi chú trực quan, thường là giấy note nhiều màu đặt trên tường hoặc bảng lớn, để khám phá cách một miền nghiệp vụ hoạt động. Người tham gia cùng kể lại các sự kiện, hành động, quyết định và tương tác thay vì chỉ đọc một tài liệu yêu cầu đã được viết sẵn.
+EventStorming was developed by Alberto Brandolini. It is a workshop using visual notes—commonly multi-colored sticky notes placed on a wall or large board—to explore how a business domain operates. Participants recount events, actions, decisions, and interactions together rather than merely reading a pre-written requirements document.
 
-Trọng tâm của EventStorming là **domain event**: một sự việc nghiệp vụ có ý nghĩa đã xảy ra. Domain event thường được diễn đạt ở thì quá khứ, chẳng hạn:
+The centerpiece of EventStorming is the **domain event**: a meaningful business occurrence that has happened. Domain events are usually phrased in the past tense, such as:
 
-- Đơn hàng đã được xác nhận.
-- Kho đã hoàn tất lấy hàng.
-- Thanh toán đã được ghi nhận.
-- Yêu cầu hoàn tiền đã được chấp thuận.
-- Hợp đồng đã hết hiệu lực.
+- Order has been confirmed.
+- Warehouse has completed picking.
+- Payment has been recorded.
+- Refund request has been approved.
+- Contract has expired.
 
-Một sự kiện mô tả điều đã xảy ra và không còn là ý định đang chờ thực hiện. Từ các sự kiện, nhóm lần ngược để hỏi điều gì đã kích hoạt chúng, ai thực hiện, điều kiện nào được kiểm tra và hệ thống hoặc bộ phận nào cần phản ứng.
+An event describes what has happened and is no longer a pending intent waiting to execute. From the events, the team works backward to ask what triggered them, who performed them, what conditions were checked, and which system or department needs to react.
 
-EventStorming có ích vì nó:
+EventStorming is useful because it:
 
-- Tạo một bức tranh mà chuyên gia nghiệp vụ, người vận hành, product owner, kiến trúc sư, lập trình viên và kiểm thử viên có thể cùng thảo luận.
-- Làm lộ ra các bước bị bỏ sót, trường hợp ngoại lệ, quy tắc ngầm và sự khác biệt trong cách hiểu.
-- Cho thấy các bộ phận và hệ thống phụ thuộc vào nhau ở những thời điểm nào.
-- Giúp nhận diện vùng phức tạp, điểm nghẽn, ranh giới trách nhiệm và các ứng viên bounded context.
-- Tạo đầu vào thực tế cho mô hình hóa quy trình, thiết kế domain model và kiểm thử.
+- Creates a shared picture that domain experts, operations staff, product owners, architects, developers, and testers can discuss together.
+- Exposes omitted steps, exceptional cases, implicit rules, and differences in interpretation.
+- Shows at which moments departments and systems depend on one another.
+- Helps identify complex areas, bottlenecks, responsibility boundaries, and candidate bounded contexts.
+- Produces realistic inputs for process modeling, domain model design, and testing.
 
-EventStorming không tự động tạo ra một domain model đúng. Chất lượng kết quả phụ thuộc vào người tham gia, câu hỏi được đặt ra, khả năng xác minh thông tin và cách nhóm diễn giải những gì đã khám phá.
+EventStorming does not automatically produce a correct domain model. The quality of outcomes depends on who participates, the questions asked, the ability to verify information, and how the team interprets what was discovered.
 
-## 2. Ba mức độ khám phá: Big Picture, Process Modeling và Software Design
+## 2. Three Levels of Discovery: Big Picture, Process Modeling, and Software Design
 
-### 2.1. Big Picture: khám phá bức tranh tổng thể
+### 2.1. Big Picture: Exploring the Overall Landscape
 
-Big Picture EventStorming hướng đến việc hiểu một miền nghiệp vụ rộng, chẳng hạn toàn bộ hành trình mua hàng, xử lý yêu cầu bảo hiểm hoặc quy trình tiếp nhận bệnh nhân. Nhóm chưa cần quyết định class, database hay microservice. Mục tiêu là nhìn thấy các sự kiện lớn, luồng công việc, bộ phận tham gia và vùng chưa rõ.
+Big Picture EventStorming aims to understand a broad business domain, such as the entire purchasing journey, insurance claims handling, or patient intake process. The team does not yet need to decide on classes, databases, or microservices. The goal is to see major events, workflows, participating departments, and unclear areas.
 
-Ở mức này, người tham gia thường bắt đầu bằng cách ghi các domain event mà họ biết, đặt chúng lên một timeline tương đối và cùng sắp xếp lại để phản ánh trình tự thực tế. Các sự kiện có thể diễn ra song song, lặp lại, bị hủy hoặc đi theo nhánh ngoại lệ. Timeline là công cụ để khám phá, không phải khẳng định rằng mọi quy trình đều tuyến tính.
+At this level, participants usually begin by writing down the domain events they know, placing them on a relative timeline, and rearranging them together to reflect real sequence. Events may run in parallel, repeat, be cancelled, or follow exception branches. The timeline is a discovery tool, not an assertion that every process is linear.
 
-Big Picture thường giúp nhóm trả lời:
+Big Picture typically helps the team answer:
 
-- Nghiệp vụ bắt đầu từ sự kiện nào và kết thúc ở những kết quả nào?
-- Những sự kiện quan trọng nào xảy ra giữa các mốc đó?
-- Bộ phận, vai trò hoặc hệ thống nào tham gia?
-- Có những quy trình song song hoặc phụ thuộc nào?
-- Những thuật ngữ nào đang được dùng với ý nghĩa khác nhau?
-- Khu vực nào có nhiều tranh luận, ngoại lệ hoặc rủi ro?
-- Ranh giới trách nhiệm nào có thể trở thành ứng viên bounded context?
+- Which event starts the business process, and which outcomes end it?
+- What important events happen between those milestones?
+- Which departments, roles, or systems participate?
+- What parallel processes or dependencies exist?
+- Which terms are being used with different meanings?
+- Which areas have significant debate, exceptions, or risk?
+- Which responsibility boundaries might become candidate bounded contexts?
 
-Kết quả Big Picture là bức tranh chung và danh sách những câu hỏi cần đào sâu. Nó chưa phải sơ đồ kiến trúc hệ thống cuối cùng.
+The outcome of Big Picture is a shared picture and a list of questions to dig deeper into. It is not yet a final system architecture diagram.
 
-### 2.2. Process Modeling: khám phá sâu một quy trình
+### 2.2. Process Modeling: Exploring a Specific Process in Depth
 
-Sau khi có bức tranh tổng thể, nhóm chọn một luồng nghiệp vụ có giá trị hoặc có độ phức tạp đáng kể để phân tích sâu. Ví dụ, trong hành trình mua hàng, nhóm có thể chọn quy trình xác nhận đơn, xử lý thanh toán và chuẩn bị giao hàng.
+Once the big picture is in place, the team picks a high-value or notably complex business flow for deep analysis. For example, in the purchasing journey, the team might choose the order confirmation, payment processing, and shipping preparation process.
 
-Ở mức này, nhóm bổ sung các thành phần giúp giải thích vì sao sự kiện xảy ra:
+At this level, the team adds elements that explain why events happen:
 
-- **Command:** ý định hoặc yêu cầu thực hiện một hành động, ví dụ `ConfirmOrder`.
-- **Actor:** người, vai trò hoặc hệ thống gửi command, ví dụ khách hàng hoặc nhân viên bán hàng.
-- **Policy:** quy tắc hoặc phản ứng tự động khi một sự kiện xảy ra, ví dụ khi thanh toán thành công thì yêu cầu kho chuẩn bị hàng.
-- **Read model:** thông tin được đọc để người dùng hoặc quy trình đưa ra quyết định, ví dụ màn hình trạng thái đơn hàng.
-- **External system:** hệ thống bên ngoài tham gia, ví dụ cổng thanh toán hoặc dịch vụ vận chuyển.
-- **Hotspot:** điểm chưa rõ, mâu thuẫn, giả định hoặc vấn đề cần xác minh.
+- **Command:** an intent or request to perform an action, e.g., `ConfirmOrder`.
+- **Actor:** a person, role, or system sending a command, e.g., customer or sales clerk.
+- **Policy:** a rule or automated reaction when an event occurs, e.g., when payment succeeds, request the warehouse to prepare goods.
+- **Read model:** information read for a user or process to make a decision, e.g., an order status screen.
+- **External system:** an external system involved, e.g., a payment gateway or shipping service.
+- **Hotspot:** an unclear point, conflict, assumption, or issue requiring verification.
 
-Nhóm xem xét từng bước, điều kiện, nhánh lỗi và kết quả. Một quy trình có thể chứa nhiều command dẫn đến nhiều event; một event cũng có thể kích hoạt nhiều policy hoặc quy trình tiếp theo.
+The team examines each step, condition, error branch, and outcome. A process may contain many commands leading to many events; an event may also trigger multiple policies or downstream processes.
 
-### 2.3. Software Design: đi từ quy trình đến thiết kế phần mềm
+### 2.3. Software Design: Moving from Process to Software Design
 
-Khi nhóm hiểu một lát cắt nghiệp vụ đủ sâu, có thể chuyển sang mức thiết kế phần mềm. Mục tiêu là xác định các khái niệm, hành vi, bất biến, trách nhiệm và ranh giới cần có trong mô hình.
+When the team understands a business slice deeply enough, it can move to the software design level. The goal is to identify concepts, behaviors, invariants, responsibilities, and boundaries needed in the model.
 
-Những câu hỏi quan trọng gồm:
+Key questions include:
 
-- Khái niệm nào cần danh tính và vòng đời riêng để trở thành entity?
-- Giá trị nào được xác định bởi các thuộc tính và có thể trở thành value object?
-- Những đối tượng nào cần được bảo vệ trong cùng một ranh giới nhất quán của aggregate?
-- Aggregate root cần cung cấp hành vi nào để bảo vệ bất biến?
-- Quy trình nào cần application service điều phối?
-- Dữ liệu nào được truy xuất qua repository?
-- Sự kiện nào cần được công bố như domain event?
-- Quy tắc nào thuộc context hiện tại và thông tin nào cần trao đổi qua context khác?
+- Which concepts need distinct identity and lifecycle to become entities?
+- Which values are defined by their attributes and can become value objects?
+- Which objects need protection within the same consistency boundary of an aggregate?
+- Which behaviors must an aggregate root expose to protect invariants?
+- Which processes need an application service to coordinate?
+- What data is retrieved via a repository?
+- Which events need to be published as domain events?
+- Which rules belong to the current context, and what information needs to be exchanged across contexts?
 
-Software Design không có nghĩa là chuyển từng sticky note thành một class. Nhóm phải diễn giải các phát hiện theo mô hình miền, xác minh với chuyên gia và thử nghiệm xem thiết kế có bảo vệ đúng quy tắc hay không.
+Software Design does not mean turning every sticky note into a class. The team must interpret findings through a domain model, verify them with experts, and test whether the design properly protects the rules.
 
-## 3. Chuẩn bị một buổi EventStorming
+## 3. Preparing an EventStorming Session
 
-Một workshop hiệu quả bắt đầu bằng phạm vi rõ ràng và người tham gia phù hợp.
+An effective workshop starts with a clear scope and the right participants.
 
-### 3.1. Chọn mục tiêu và phạm vi
+### 3.1. Choosing Goals and Scope
 
-Người điều phối cần nêu vấn đề mà nhóm muốn khám phá. Phạm vi quá rộng khiến người tham gia khó đi đến kết quả; phạm vi quá hẹp có thể bỏ qua những phụ thuộc quan trọng.
+The facilitator needs to state the problem the team wants to explore. Too broad a scope makes it hard for participants to reach outcomes; too narrow a scope can miss important dependencies.
 
-Ví dụ về mục tiêu:
+Example goals:
 
-- Khám phá hành trình từ lúc khách đặt hàng đến khi nhận hàng.
-- Hiểu vì sao đơn hàng bị giữ lại trước khi xác nhận.
-- Làm rõ các trường hợp thanh toán thất bại và thử lại.
-- Xác định các bước khi khách yêu cầu hủy hoặc trả hàng.
+- Explore the journey from when a customer places an order to when they receive the goods.
+- Understand why orders are put on hold before confirmation.
+- Clarify payment failure and retry scenarios.
+- Identify the steps when a customer requests cancellation or a return.
 
-Mục tiêu nên đủ cụ thể để người tham gia biết loại câu chuyện cần kể, nhưng vẫn để mở cho những phát hiện ngoài dự kiến.
+The goal should be specific enough for participants to know what kind of story to tell, while leaving room for unexpected discoveries.
 
-### 3.2. Mời đúng người tham gia
+### 3.2. Inviting the Right Participants
 
-Nên có những người hiểu công việc thực tế, người có quyền giải thích hoặc xác nhận chính sách, và người sẽ thiết kế hoặc phát triển phần mềm. Tùy phạm vi, thành phần có thể gồm:
+Invite people who understand the real work, people authorized to explain or confirm policies, and people who will design or build the software. Depending on scope, attendees may include:
 
-- Chuyên gia nghiệp vụ và nhân viên trực tiếp vận hành.
-- Người quản lý quy trình hoặc người có quyền quyết định chính sách.
-- Product owner hoặc người đại diện nhu cầu sản phẩm.
-- Lập trình viên, kiến trúc sư và chuyên viên phân tích.
-- Kiểm thử viên, người vận hành hoặc đại diện các hệ thống tích hợp.
-- Người điều phối workshop và người ghi nhận các điểm cần xác minh.
+- Domain experts and frontline operations staff.
+- Process managers or policy decision-makers.
+- Product owners or representatives of product needs.
+- Developers, architects, and business analysts.
+- Testers, operators, or representatives of integrated systems.
+- Workshop facilitator and a note-taker tracking points needing verification.
 
-Người tham gia cần có quyền đóng góp vào bức tranh. Nếu chỉ có quản lý mô tả quy trình mà thiếu người trực tiếp xử lý, các ngoại lệ và thao tác thực tế có thể bị bỏ sót. Nếu chỉ có nhóm kỹ thuật, mô hình dễ bị chi phối bởi giả định triển khai.
+Participants must feel empowered to contribute to the canvas. If only managers describe the process while frontline handlers are absent, real-world exceptions and manual steps may be missed. If only the technical team attends, the model easily becomes dominated by implementation assumptions.
 
-### 3.3. Chuẩn bị không gian và vật liệu
+### 3.3. Preparing Space and Materials
 
-EventStorming thường sử dụng tường hoặc bảng đủ rộng để nhiều người cùng quan sát. Giấy note nhiều màu, bút dễ đọc và khoảng trống để di chuyển các ghi chú giúp việc cộng tác thuận tiện. Công cụ trực tuyến có thể thay thế bảng vật lý khi nhóm làm việc từ xa, nhưng cần cho phép mọi người cùng thêm, di chuyển và chú thích ghi chú.
+EventStorming usually uses a wall or board wide enough for everyone to view together. Multi-colored sticky notes, readable markers, and room to move notes around make collaboration smooth. Online tools can replace physical boards for remote teams, provided they allow everyone to add, move, and annotate notes together.
 
-Màu sắc thường được dùng theo quy ước phổ biến, nhưng cách triển khai có thể thay đổi theo nhóm và loại workshop. Người điều phối cần giải thích legend trước khi bắt đầu, tránh coi màu sắc là một chuẩn kỹ thuật bắt buộc.
+Colors are typically used per common convention, though execution can vary by team and workshop type. The facilitator needs to explain the legend before starting, avoiding treating colors as a mandatory technical standard.
 
-Một quy ước thường gặp:
+A common convention:
 
-| Màu ghi chú | Thành phần | Cách diễn đạt |
+| Note Color | Element | How to Phrase |
 | --- | --- | --- |
-| Cam | Domain event | Điều gì đã xảy ra, thường viết ở thì quá khứ |
-| Xanh dương | Command | Hành động hoặc yêu cầu cần thực hiện |
-| Vàng | Actor | Người hoặc vai trò gửi command |
-| Tím nhạt | Policy | Quy tắc hoặc phản ứng khi một event xảy ra |
-| Xanh lá | Read model | Thông tin được đọc để ra quyết định |
-| Hồng | Hotspot | Câu hỏi, mâu thuẫn, giả định hoặc vấn đề chưa rõ |
-| Ghi chú bổ sung | External system, aggregate hoặc ranh giới | Có thể dùng màu riêng theo legend của nhóm |
+| Orange | Domain event | What happened, usually written in past tense |
+| Blue | Command | Action or request to be executed |
+| Yellow | Actor | Person or role sending a command |
+| Lilac / Light Purple | Policy | Rule or reaction when an event occurs |
+| Green | Read model | Information read to make a decision |
+| Pink | Hotspot | Question, conflict, assumption, or unclear issue |
+| Additional notes | External system, aggregate, or boundary | May use dedicated colors per the team's legend |
 
-Không nên dùng màu sắc thay cho định nghĩa. Một event vẫn cần mô tả một sự việc đã xảy ra; một command vẫn thể hiện ý định. Nếu nhóm chọn màu khác, chỉ cần thống nhất và ghi rõ ý nghĩa.
+Do not use colors as a substitute for definitions. An event still must describe an occurrence that happened; a command still expresses an intent. If the team chooses different colors, simply align and document the meanings clearly.
 
-### 3.4. Thống nhất nguyên tắc làm việc
+### 3.4. Agreeing on Working Rules
 
-Trước khi bắt đầu, người điều phối nên thống nhất:
+Before starting, the facilitator should align on:
 
-- Ghi một ý trên mỗi sticky note.
-- Viết ngắn, dễ đọc và dùng ngôn ngữ nghiệp vụ.
-- Chấp nhận nhiều cách diễn đạt ban đầu; chuẩn hóa sau khi đã hiểu ý nghĩa.
-- Không tranh luận quá lâu ở một điểm chưa rõ; ghi thành hotspot rồi tiếp tục.
-- Không vội thiết kế class, database hoặc API khi đang khám phá quy trình.
-- Khuyến khích người tham gia di chuyển và chỉnh sửa ghi chú khi có thông tin mới.
-- Phân biệt điều đã xác nhận, giả định và câu hỏi còn mở.
+- Write one idea per sticky note.
+- Write concisely, legibly, and in business language.
+- Accept multiple phrasings initially; standardize after understanding meanings.
+- Do not debate too long on an unclear point; mark a hotspot and move on.
+- Do not rush into designing classes, databases, or APIs while exploring the process.
+- Encourage participants to move and edit notes as new information surfaces.
+- Separate confirmed facts, assumptions, and open questions.
 
-## 4. Bước đầu: tạo Big Picture từ các domain event
+## 4. First Step: Creating a Big Picture from Domain Events
 
-### Bước 1: Viết các sự kiện nghiệp vụ
+### Step 1: Write Business Events
 
-Mỗi người tham gia ghi lại những sự kiện quan trọng mà họ biết trong phạm vi đã chọn. Sự kiện nên được diễn đạt như một điều đã xảy ra, có ý nghĩa với nghiệp vụ và có thể được xác nhận.
+Each participant writes down important events they know within the chosen scope. An event should be phrased as something that has happened, is meaningful to the business, and can be verified.
 
-Ví dụ cho hành trình mua hàng:
+Examples for the purchasing journey:
 
-- Khách hàng đã gửi yêu cầu đặt hàng.
-- Đơn hàng đã được xác nhận.
-- Thanh toán đã được chấp nhận.
-- Kho đã bắt đầu lấy hàng.
-- Hàng đã được đóng gói.
-- Đơn hàng đã được bàn giao cho đơn vị vận chuyển.
-- Khách hàng đã nhận hàng.
+- Customer submitted an order request.
+- Order has been confirmed.
+- Payment has been accepted.
+- Warehouse started picking items.
+- Goods have been packed.
+- Order has been handed over to the carrier.
+- Customer received the goods.
 
-Tránh viết event dưới dạng mệnh lệnh như “Xác nhận đơn hàng” hoặc “Giao hàng”. Đó là ý định hoặc hành động; sự kiện cần nói rõ điều gì đã xảy ra, ví dụ “Đơn hàng đã được xác nhận”.
+Avoid writing events as imperatives like "Confirm order" or "Deliver goods". Those are intents or actions; an event must state what happened, e.g., "Order has been confirmed".
 
-### Bước 2: Sắp xếp theo trình tự thời gian
+### Step 2: Arrange Chronologically
 
-Nhóm cùng đặt các event lên timeline từ trái sang phải theo diễn tiến nghiệp vụ. Không cần đạt sự chính xác tuyệt đối ngay từ đầu. Khi phát hiện một event xảy ra trước hoặc sau một event khác, nhóm di chuyển ghi chú và giải thích lý do.
+Together, the team places events on a timeline from left to right following business progression. Absolute precision is not needed at first. When discovering an event happens before or after another, the team moves the note and explains why.
 
-Nếu có nhiều nhánh, hãy để chúng tách ra. Ví dụ thanh toán thành công và thanh toán thất bại là hai kết quả khác nhau; một đơn có thể được xử lý lại sau khi thanh toán thất bại. Một sự kiện có thể xảy ra nhiều lần hoặc không xảy ra trong mọi trường hợp.
+If there are multiple branches, let them diverge. For example, payment succeeded and payment failed are two different outcomes; an order might be reprocessed after payment fails. An event can happen multiple times or not happen in every case.
 
-### Bước 3: Kể cả ngoại lệ và đường đi khác
+### Step 3: Include Exceptions and Alternative Paths
 
-Hỏi về các trường hợp bị hủy, bị từ chối, hết hàng, sai địa chỉ, thanh toán chậm, giao hàng thất bại và hoàn tiền. Những đường đi khác thường cho thấy quy tắc cốt lõi và các điểm phụ thuộc.
+Ask about cancellations, rejections, stockouts, wrong addresses, late payments, failed deliveries, and refunds. Alternative paths often reveal core rules and dependency points.
 
-Ví dụ, nếu đơn đã được xác nhận nhưng thanh toán bị từ chối, đơn có tiếp tục tồn tại không? Khách hàng có được thử lại không? Kho có được phép bắt đầu lấy hàng không? Câu trả lời có thể làm thay đổi đáng kể mô hình.
+For example, if an order is confirmed yet payment is declined, does the order continue to exist? Can the customer retry? Is the warehouse allowed to start picking? The answers can significantly reshape the model.
 
-### Bước 4: Nhận diện hotspot
+### Step 4: Identify Hotspots
 
-Khi có bất đồng hoặc thiếu thông tin, ghi lại câu hỏi cụ thể. Ví dụ:
+When there is disagreement or missing information, write a concrete question. Examples:
 
-- “Đơn hàng được xem là xác nhận ở thời điểm nào?”
-- “Có cho phép giao hàng trước khi thanh toán không?”
-- “Ai có quyền hủy sau khi kho đã đóng gói?”
-- “Một lần thanh toán có thể được phân bổ cho nhiều đơn không?”
+- "At what moment is an order considered confirmed?"
+- "Is shipping allowed before payment?"
+- "Who has authority to cancel after the warehouse has packed the goods?"
+- "Can one payment be allocated across multiple orders?"
 
-Hotspot giúp nhóm nhìn thấy phần kiến thức chưa hoàn thiện. Nó không phải lỗi của workshop; đó là kết quả có giá trị để tiếp tục xác minh.
+Hotspots help the team see incomplete knowledge. They are not a flaw of the workshop; they are valuable output for further verification.
 
-### Bước 5: Nhìn ra vùng nghiệp vụ và ranh giới
+### Step 5: Spot Business Areas and Boundaries
 
-Quan sát những cụm event có ngôn ngữ, trách nhiệm hoặc quy tắc riêng. Một nhóm event tập trung quanh bán hàng, nhóm khác quanh thanh toán, kho hoặc giao vận. Đây có thể là tín hiệu để khám phá subdomain và bounded context.
+Observe clusters of events with distinct language, responsibilities, or rules. One group of events centers around sales, another around payment, warehouse, or shipping. These can be signals for exploring subdomains and bounded contexts.
 
-Tuy nhiên, không nên kết luận mỗi cụm event là một bounded context hoặc mỗi phòng ban tương ứng với một context. Cần kiểm tra thêm quyền sở hữu mô hình, bất biến, mức độ thay đổi và cách các phần phối hợp.
+However, do not conclude that every event cluster is a bounded context or every department corresponds to a context. Model ownership, invariants, rate of change, and how parts coordinate must also be checked.
 
-## 5. Từ Big Picture chọn một quy trình cụ thể
+## 5. Selecting a Specific Process from the Big Picture
 
-Sau khi có bức tranh tổng thể, nhóm cần chọn một lát cắt đủ quan trọng để phân tích sâu. Có thể ưu tiên quy trình có nhiều hotspot, ảnh hưởng trực tiếp đến giá trị khách hàng, chứa quy tắc phức tạp hoặc thường gây lỗi trong vận hành.
+Once the overall landscape exists, the team needs to pick a slice important enough to analyze in depth. Prioritize processes with many hotspots, direct impact on customer value, complex rules, or frequent operational errors.
 
-Ví dụ, trong hành trình mua hàng, nhóm chọn quy trình **xác nhận đơn và chuẩn bị giao hàng**. Phạm vi bắt đầu khi khách gửi yêu cầu đặt hàng và kết thúc khi kho bàn giao kiện hàng cho đơn vị vận chuyển. Các quy trình hoàn tiền sau giao hàng có thể được ghi nhận là phần liên quan nhưng chưa đi sâu trong buổi này.
+For example, within the purchasing journey, the team picks the **order confirmation and shipping preparation** process. Scope starts when the customer submits an order request and ends when the warehouse hands the parcel over to the carrier. Post-delivery refund processes can be noted as related areas without going deep in this session.
 
-Khi chọn lát cắt, cần xác định:
+When selecting a slice, define:
 
-- Sự kiện bắt đầu và kết quả mong muốn.
-- Những actor và hệ thống tham gia.
-- Các bounded context có liên quan.
-- Những quy tắc hoặc hotspot cần được giải đáp.
-- Phần nào nằm ngoài phạm vi để tránh workshop mở rộng vô hạn.
+- Starting event and expected outcomes.
+- Participating actors and systems.
+- Related bounded contexts.
+- Rules or hotspots needing answers.
+- What is out of scope to keep the workshop from expanding indefinitely.
 
-Lát cắt nên đủ nhỏ để có thể thảo luận đến mức hành vi và quy tắc, nhưng đủ rộng để không bỏ qua một phụ thuộc quan trọng.
+The slice should be small enough to discuss down to behaviors and rules, yet broad enough not to miss an important dependency.
 
-## 6. Process Modeling: bổ sung command, actor và policy
+## 6. Process Modeling: Adding Commands, Actors, and Policies
 
-### 6.1. Tìm command dẫn đến event
+### 6.1. Finding Commands Leading to Events
 
-Với mỗi domain event, hỏi: “Điều gì đã khiến sự kiện này xảy ra?”. Câu trả lời thường là một command. Command diễn đạt yêu cầu hoặc ý định, thường dùng động từ ở dạng mệnh lệnh, ví dụ `SubmitOrder`, `ConfirmOrder` hoặc `ReserveStock`.
+For each domain event, ask: "What caused this event to happen?". The answer is usually a command. A command expresses a request or intent, typically using an imperative verb, e.g., `SubmitOrder`, `ConfirmOrder`, or `ReserveStock`.
 
-Ví dụ:
+Examples:
 
-| Command | Event có thể xảy ra |
+| Command | Possible Events |
 | --- | --- |
-| `SubmitOrder` | `OrderSubmitted` hoặc `OrderSubmissionRejected` |
-| `ConfirmOrder` | `OrderConfirmed` hoặc `OrderConfirmationFailed` |
-| `CapturePayment` | `PaymentCaptured` hoặc `PaymentCaptureFailed` |
-| `ReserveStock` | `StockReserved` hoặc `StockReservationRejected` |
-| `CreatePickingTask` | `PickingTaskCreated` hoặc `PickingTaskCreationFailed` |
+| `SubmitOrder` | `OrderSubmitted` or `OrderSubmissionRejected` |
+| `ConfirmOrder` | `OrderConfirmed` or `OrderConfirmationFailed` |
+| `CapturePayment` | `PaymentCaptured` or `PaymentCaptureFailed` |
+| `ReserveStock` | `StockReserved` or `StockReservationRejected` |
+| `CreatePickingTask` | `PickingTaskCreated` or `PickingTaskCreationFailed` |
 
-Một command không bảo đảm sẽ có event thành công. Nó có thể bị từ chối do điều kiện không thỏa, dữ liệu không hợp lệ hoặc một quy tắc khác được ưu tiên. Nhóm cần ghi nhận kết quả thất bại khi nó có ý nghĩa với nghiệp vụ.
+A command does not guarantee a successful event. It may be rejected due to unmet conditions, invalid data, or another overriding rule. The team needs to record failure outcomes when they are meaningful to the business.
 
-### 6.2. Xác định actor
+### 6.2. Identifying Actors
 
-Actor là người hoặc vai trò khởi tạo command. Actor có thể là khách hàng, nhân viên, quản lý hoặc một hệ thống tự động. Việc xác định actor giúp làm rõ quyền hạn và nguồn gốc của hành động.
+An actor is the person or role initiating a command. An actor can be a customer, employee, manager, or automated system. Identifying actors clarifies permissions and the origin of actions.
 
-Ví dụ, `CancelOrder` có thể được gửi bởi khách hàng trước thời hạn tự hủy, bởi nhân viên hỗ trợ sau khi xác minh yêu cầu, hoặc bởi một policy tự động khi điều kiện thanh toán hết hạn. Các trường hợp này có thể cần những quy tắc quyền hạn khác nhau.
+For instance, `CancelOrder` might be sent by the customer before a self-cancel cutoff, by a support agent after verifying a request, or by an automated policy when a payment window expires. These cases may require different authorization rules.
 
-### 6.3. Tìm policy giữa event và command
+### 6.3. Finding Policies Between Events and Commands
 
-Policy mô tả phản ứng hoặc quy tắc được kích hoạt khi một event xảy ra. Ví dụ: “Khi thanh toán được chấp nhận, yêu cầu kho tạo nhiệm vụ lấy hàng”. Policy thường được diễn đạt bằng cấu trúc “Khi X xảy ra, nếu điều kiện Y đúng, thì gửi command Z”.
+A policy describes a reaction or rule triggered when an event occurs. For example: "When payment is accepted, ask the warehouse to create a picking task." A policy is often phrased as "When X happens, if condition Y holds, send command Z".
 
-Một event có thể kích hoạt nhiều policy. Chẳng hạn `OrderConfirmed` có thể làm phát sinh yêu cầu giữ hàng, tạo khoản phải thu và gửi thông báo cho khách hàng. Ngược lại, một policy có thể cần nhiều điều kiện hoặc sự kiện trước khi gửi command tiếp theo.
+One event can trigger multiple policies. For instance, `OrderConfirmed` might trigger requests to reserve stock, create a receivable, and notify the customer. Conversely, one policy might require multiple conditions or events before sending the next command.
 
-Không phải mọi policy đều là logic bên trong domain model. Một số policy thuộc quy trình ứng dụng hoặc điều phối giữa các context. Nhóm cần xác định nơi sở hữu quy tắc dựa trên ý nghĩa nghiệp vụ và ranh giới đã chọn.
+Not every policy is logic inside the domain model. Some policies belong to application workflows or cross-context orchestration. The team needs to determine rule ownership based on business meaning and chosen boundaries.
 
-### 6.4. Thêm read model và external system
+### 6.4. Adding Read Models and External Systems
 
-Read model biểu diễn thông tin mà actor cần xem để ra quyết định. Ví dụ, nhân viên bán hàng có thể xem trạng thái đơn, kết quả kiểm tra tín dụng và khả năng đáp ứng hàng trước khi xác nhận. Read model có thể tổng hợp dữ liệu từ nhiều nguồn và không nhất thiết là một entity trong domain model.
+A read model represents information an actor needs to view to make a decision. For example, a salesperson may view order status, credit check results, and stock availability before confirming. A read model can aggregate data from multiple sources and is not necessarily an entity in the domain model.
 
-External system là hệ thống nằm ngoài ranh giới đang phân tích nhưng có tham gia vào quy trình. Ví dụ cổng thanh toán, dịch vụ xác thực địa chỉ hoặc đơn vị vận chuyển. Nhóm cần đánh dấu rõ phần nào là trách nhiệm của context nội bộ và phần nào phụ thuộc vào kết quả từ bên ngoài.
+An external system is a system outside the boundary being analyzed that participates in the process. Examples include a payment gateway, address validation service, or shipping carrier. The team needs to mark clearly which parts are the internal context's responsibility and which depend on external outcomes.
 
-## 7. Ví dụ đầy đủ: từ Big Picture đến quy trình xác nhận đơn
+## 7. Complete Example: From Big Picture to Order Confirmation Process
 
-Giả sử một cửa hàng trực tuyến có hành trình từ lúc khách gửi yêu cầu đặt hàng đến lúc đơn được bàn giao cho đơn vị vận chuyển.
+Suppose an online store has a journey from when a customer submits an order request until the order is handed over to the carrier.
 
-### 7.1. Bức tranh tổng thể
+### 7.1. Big Picture
 
-Các domain event chính có thể được sắp xếp như sau:
+The main domain events can be arranged as follows:
 
 ```text
-Khách gửi yêu cầu đặt hàng
+Customer submitted order request
           |
           v
-Đơn hàng đã được ghi nhận
+Order has been recorded
           |
           v
-Đơn hàng đã được kiểm tra
+Order has been validated
           |
           +------------------------+
           |                        |
           v                        v
-Đơn hàng đủ điều kiện       Đơn hàng bị từ chối
+Order meets criteria         Order is rejected
           |                        |
           v                        v
-Thanh toán đã được          Khách được thông báo
-chấp nhận / hoặc thất bại
+Payment has been             Customer is notified
+accepted / or failed
           |
           v
-Kho đã giữ hàng
+Warehouse reserved stock
           |
           v
-Nhiệm vụ lấy hàng đã được tạo
+Picking task has been created
           |
           v
-Hàng đã được lấy và đóng gói
+Goods picked and packed
           |
           v
-Kiện hàng đã được bàn giao
+Parcel handed over to carrier
 ```
 
-Đây là bức tranh rút gọn. Thực tế có thể có thanh toán khi nhận hàng, giữ hàng trước thanh toán, nhiều kho, giao từng phần hoặc xử lý đơn hết hàng. Những trường hợp đó cần được bổ sung nếu nằm trong phạm vi workshop.
+This is a condensed picture. Real life may include cash on delivery, reserving stock before payment, multiple warehouses, partial delivery, or handling out-of-stock orders. Those cases must be added if within the workshop's scope.
 
-### 7.2. Phân tích một đoạn quy trình
+### 7.2. Analyzing a Process Segment
 
-Nhóm chọn đoạn từ lúc đơn được ghi nhận đến khi kho nhận yêu cầu lấy hàng. Sau khi hỏi chuyên gia, nhóm thống nhất các bước minh họa:
+The team selects the segment from when the order is recorded until the warehouse receives the picking request. After consulting experts, the team agrees on these illustrative steps:
 
-1. Khách gửi command `SubmitOrder`.
-2. Context bán hàng kiểm tra thông tin và phát event `OrderSubmitted` nếu yêu cầu được ghi nhận.
-3. Policy kiểm tra điều kiện bán và yêu cầu thanh toán hoặc phê duyệt tín dụng.
-4. Cổng thanh toán trả kết quả; context thanh toán phát `PaymentCaptured` hoặc `PaymentCaptureFailed`.
-5. Khi điều kiện xác nhận được thỏa mãn, context bán hàng nhận command `ConfirmOrder` và phát `OrderConfirmed`.
-6. Policy điều phối gửi `ReserveStock` đến context kho.
-7. Kho phát `StockReserved` hoặc `StockReservationRejected`.
-8. Nếu giữ hàng thành công, kho tạo `PickingTask` và phát `PickingTaskCreated`.
+1. Customer sends command `SubmitOrder`.
+2. Sales context validates details and emits `OrderSubmitted` if the request is recorded.
+3. Policy checks sales conditions and requests payment or credit approval.
+4. Payment gateway returns result; payment context emits `PaymentCaptured` or `PaymentCaptureFailed`.
+5. When confirmation conditions are satisfied, sales context receives command `ConfirmOrder` and emits `OrderConfirmed`.
+6. Orchestration policy sends `ReserveStock` to warehouse context.
+7. Warehouse emits `StockReserved` or `StockReservationRejected`.
+8. If reservation succeeds, warehouse creates `PickingTask` and emits `PickingTaskCreated`.
 
-Đây là một chính sách mẫu. Doanh nghiệp có thể cho phép xác nhận đơn trước khi thanh toán, sử dụng tín dụng hoặc giữ hàng ở thời điểm khác. EventStorming giúp nhóm tìm ra chính sách thực tế thay vì áp dụng chuỗi bước trên như một chuẩn chung.
+This is a sample policy. A business might allow confirming an order before payment, use store credit, or reserve stock at a different point. EventStorming helps the team discover the actual policy rather than treating the sequence above as a universal standard.
 
-### 7.3. Sơ đồ command, policy và event
+### 7.3. Command, Policy, and Event Diagram
 
 ```mermaid
 flowchart TD
-    A[Khách hàng] --> B[SubmitOrder]
-    B --> C{Kiểm tra yêu cầu}
-    C -->|Hợp lệ| D[OrderSubmitted]
-    C -->|Không hợp lệ| E[OrderSubmissionRejected]
-    D --> F[Policy: kiểm tra điều kiện thanh toán]
+    A[Customer] --> B[SubmitOrder]
+    B --> C{Validate request}
+    C -->|Valid| D[OrderSubmitted]
+    C -->|Invalid| E[OrderSubmissionRejected]
+    D --> F[Policy: check payment conditions]
     F --> G[CapturePayment]
-    G --> H{Kết quả cổng thanh toán}
-    H -->|Thành công| I[PaymentCaptured]
-    H -->|Thất bại| J[PaymentCaptureFailed]
+    G --> H{Payment gateway result}
+    H -->|Succeeded| I[PaymentCaptured]
+    H -->|Failed| J[PaymentCaptureFailed]
     I --> K[ConfirmOrder]
     K --> L[OrderConfirmed]
-    L --> M[Policy: yêu cầu giữ hàng]
+    L --> M[Policy: request stock reservation]
     M --> N[ReserveStock]
-    N --> O{Kho xử lý}
-    O -->|Đủ hàng| P[StockReserved]
-    O -->|Không đủ| Q[StockReservationRejected]
+    N --> O{Warehouse processes}
+    O -->|Sufficient stock| P[StockReserved]
+    O -->|Insufficient| Q[StockReservationRejected]
     P --> R[CreatePickingTask]
     R --> S[PickingTaskCreated]
 ```
 
-Sơ đồ minh họa một luồng có thể xảy ra. Nó không thể hiện mọi nhánh, thời gian chờ, retry hoặc xử lý bù. Những chi tiết này cần được khám phá nếu ảnh hưởng đến tính đúng đắn của quy trình.
+The diagram illustrates one possible flow. It does not show every branch, timeout, retry, or compensation step. Those details need to be explored if they affect process correctness.
 
-### 7.4. Xác định hotspot và câu hỏi cần trả lời
+### 7.4. Identifying Hotspots and Questions to Answer
 
-Trong ví dụ, nhóm có thể phát hiện các câu hỏi:
+In this example, the team may uncover questions:
 
-- Nếu thanh toán thành công nhưng giữ hàng thất bại thì xử lý tiền như thế nào?
-- Giữ hàng có hết hạn không và ai chịu trách nhiệm giải phóng?
-- Một đơn có thể được chia cho nhiều kho không?
-- Nếu khách gửi yêu cầu hủy trong lúc thanh toán đang xử lý thì kết quả nào được ưu tiên?
-- `OrderConfirmed` được phát trước hay sau khi kho giữ hàng thành công?
-- Có cho phép nhân viên xác nhận thủ công khi cổng thanh toán tạm thời không khả dụng không?
+- If payment succeeds yet stock reservation fails, how is the money handled?
+- Does a stock reservation expire, and who is responsible for releasing it?
+- Can one order be split across multiple warehouses?
+- If the customer submits a cancellation request while payment is processing, which outcome takes precedence?
+- Is `OrderConfirmed` emitted before or after the warehouse successfully reserves stock?
+- Can staff manually confirm an order when the payment gateway is temporarily unavailable?
 
-Mỗi câu hỏi có thể ảnh hưởng đến mô hình, thứ tự sự kiện, chính sách và trách nhiệm giữa các context. Người điều phối cần ghi lại người có thể xác minh và quyết định nào còn đang mở.
+Each question can affect the model, event order, policies, and responsibilities across contexts. The facilitator needs to record who can verify them and which decisions remain open.
 
-## 8. Từ Process Modeling đến Software Design
+## 8. From Process Modeling to Software Design
 
-Khi quy trình đã được hiểu đủ sâu, nhóm có thể chọn một phần để thiết kế. Hãy xem xét các quyết định sau trong ví dụ bán hàng.
+Once the process is understood deeply enough, the team can pick a part to design. Consider the following decisions in the sales example.
 
-### 8.1. Nhận diện entity và value object
+### 8.1. Identifying Entities and Value Objects
 
-`Order` có danh tính và vòng đời riêng nên có thể là entity. `Money`, địa chỉ giao hàng hoặc `OrderLineId` có thể là value object nếu được xác định bởi giá trị và quy tắc tương ứng. `PickingTask` có thể là entity riêng trong context kho.
+`Order` has its own identity and lifecycle, so it can be an entity. `Money`, shipping address, or `OrderLineId` can be value objects if defined by their values and corresponding rules. `PickingTask` can be a separate entity in the warehouse context.
 
-Không nên tạo entity chỉ vì một sticky note có tên danh từ. Nhóm cần xác định đối tượng có danh tính ổn định, cần được theo dõi xuyên suốt hay không. Tương tự, một value object cần có ý nghĩa và quy tắc giá trị rõ ràng.
+Do not create an entity merely because a sticky note has a noun name. The team must determine whether the object has a stable identity that needs tracking over time. Similarly, a value object must have clear meaning and value rules.
 
-### 8.2. Xác định aggregate và bất biến
+### 8.2. Defining Aggregates and Invariants
 
-Giả sử context bán hàng cần bảo đảm:
+Suppose the sales context needs to guarantee:
 
-- Không xác nhận một đơn đã bị hủy.
-- Tổng tiền đơn phải được tính từ các dòng hàng và chính sách giá đã áp dụng.
-- Chỉ cho phép chuyển trạng thái theo những điều kiện đã thống nhất.
+- A cancelled order cannot be confirmed.
+- Order total must be computed from line items and applied pricing policies.
+- State transitions are only allowed under agreed conditions.
 
-Nhóm có thể xem xét `Order` là aggregate root để bảo vệ các bất biến liên quan đến đơn. Không nên đưa kho, thanh toán và vận chuyển vào cùng aggregate chỉ vì chúng cùng tham gia hành trình mua hàng. Mỗi context có thể bảo vệ các bất biến riêng và phối hợp qua event hoặc quy trình điều phối.
+The team can consider `Order` as an aggregate root protecting order-related invariants. Do not pull inventory, payment, and shipping into the same aggregate merely because they participate in the purchasing journey. Each context can protect its own invariants and coordinate via events or orchestration workflows.
 
-### 8.3. Xác định application service và domain behavior
+### 8.3. Defining Application Services and Domain Behavior
 
-Application service có thể điều phối command `ConfirmOrder`: tải aggregate, gọi hành vi miền, lưu thay đổi và phát sự kiện theo cơ chế của ứng dụng. Quy tắc quyết định đơn có thể được xác nhận hay không nên được đặt trong domain model hoặc domain service phù hợp.
+An application service can coordinate the `ConfirmOrder` command: load the aggregate, invoke domain behavior, persist changes, and emit events according to the application's mechanism. Rules deciding whether an order can be confirmed should reside in the domain model or an appropriate domain service.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public final class Order {
@@ -383,126 +383,126 @@ public final class Order {
         }
 
         status = OrderStatus.CONFIRMED;
-        // Ghi nhận domain event OrderConfirmed.
+        // Record domain event OrderConfirmed.
     }
 }
 ```
 
-Đây là phác thảo để minh họa vị trí của hành vi và bất biến. Trong thiết kế thực tế, nhóm cần xác định cách biểu diễn policy, cách ghi nhận event, cách xử lý đồng thời và các trạng thái hợp lệ cùng chuyên gia nghiệp vụ.
+This is a sketch illustrating where behavior and invariants live. In a real design, the team needs to define how policies are represented, how events are recorded, how concurrency is handled, and valid states alongside domain experts.
 
-### 8.4. Chọn repository và read model
+### 8.4. Choosing Repositories and Read Models
 
-Repository có thể cung cấp cách tải và lưu aggregate `Order` theo định danh. Read model cho màn hình theo dõi đơn có thể tổng hợp trạng thái từ bán hàng, thanh toán và kho. Read model không nhất thiết là bản sao đầy đủ của aggregate và không nên được dùng để thực thi bất biến thay cho domain model.
+A repository can provide loading and saving of the `Order` aggregate by identity. A read model for an order tracking screen can aggregate statuses from sales, payment, and warehouse. A read model is not necessarily a full copy of an aggregate and should not be used to enforce invariants in place of the domain model.
 
-### 8.5. Xác định domain event và tích hợp
+### 8.5. Defining Domain Events and Integration
 
-`OrderConfirmed` là một sự kiện nghiệp vụ đã xảy ra trong context bán hàng. `StockReserved` và `PickingTaskCreated` thuộc ngôn ngữ của context kho. Khi trao đổi, hai bên cần hợp đồng sự kiện và cách xử lý lỗi, trùng lặp hoặc đến sai thứ tự.
+`OrderConfirmed` is a business event that occurred inside the sales context. `StockReserved` and `PickingTaskCreated` belong to the language of the warehouse context. When exchanging information, both sides need an event contract and handling for failures, duplicates, or out-of-order delivery.
 
-Nhóm cũng cần quyết định sự kiện nào là domain event nội bộ, sự kiện nào được công bố ra bên ngoài và thông tin nào cần được chuyển đổi ở ranh giới bounded context. Không phải mọi event nội bộ đều phải trở thành message tích hợp.
+The team also needs to decide which events are internal domain events, which are published externally, and what information needs translation at bounded context boundaries. Not every internal event must become an integration message.
 
-## 9. Từ kết quả workshop đến tài liệu và công việc phát triển
+## 9. From Workshop Outcomes to Documentation and Development Work
 
-EventStorming chỉ có giá trị lâu dài nếu những phát hiện được chuyển thành quyết định có thể sử dụng. Sau workshop, nhóm nên tổng hợp:
+EventStorming only has lasting value if discoveries are converted into actionable decisions. After the workshop, the team should summarize:
 
-- Bức tranh Big Picture và phạm vi đã khám phá.
-- Các domain event và luồng chính đã được xác nhận.
-- Các command, actor, policy, read model và external system của quy trình cụ thể.
-- Hotspot còn mở, người phụ trách xác minh và thời điểm cần quyết định.
-- Thuật ngữ và định nghĩa thuộc từng bounded context.
-- Những ứng viên entity, value object, aggregate, repository và domain event cần phân tích tiếp.
-- Các quan hệ giữa context và hợp đồng tích hợp liên quan.
-- Những ví dụ nghiệp vụ có thể chuyển thành acceptance criteria hoặc kiểm thử.
+- The Big Picture landscape and explored scope.
+- Confirmed domain events and main flows.
+- Commands, actors, policies, read models, and external systems for the specific process.
+- Open hotspots, verification owners, and deadlines for decisions.
+- Terms and definitions belonging to each bounded context.
+- Candidate entities, value objects, aggregates, repositories, and domain events for further analysis.
+- Relationships between contexts and relevant integration contracts.
+- Business scenarios that can become acceptance criteria or tests.
 
-Không cần biến toàn bộ bảng thành tài liệu dài. Hãy lưu lại những thông tin giúp nhóm hiểu mô hình, giải thích quyết định và tiếp tục công việc. Ảnh chụp workshop có thể hữu ích, nhưng nên kèm chú giải và ghi lại các quyết định đã được xác nhận.
+There is no need to turn the entire board into lengthy documentation. Preserve information that helps the team understand the model, explain decisions, and continue work. Workshop photos can be useful, provided they include legends and records of confirmed decisions.
 
-Nhóm phát triển có thể chuyển các tình huống thành kiểm thử chấp nhận, ví dụ:
-
-```text
-Given: Đơn hàng đã được gửi và thanh toán được chấp nhận
-When: Chính sách xác nhận đơn được thực thi
-Then: Đơn hàng được xác nhận
-And: Yêu cầu giữ hàng được gửi đến context kho
-```
-
-Một ví dụ khác cần kiểm tra nhánh lỗi:
+The development team can turn scenarios into acceptance tests, for example:
 
 ```text
-Given: Thanh toán đã được chấp nhận nhưng kho không đủ hàng
-When: Yêu cầu giữ hàng bị từ chối
-Then: Quy trình phải chuyển sang chính sách xử lý thiếu hàng
-And: Không được âm thầm coi đơn là đã sẵn sàng giao
+Given: Order has been submitted and payment has been accepted
+When: Order confirmation policy executes
+Then: Order is confirmed
+And: Stock reservation request is sent to the warehouse context
 ```
 
-Các điều kiện cụ thể cần được chuyên gia xác nhận. Kiểm thử giúp bảo vệ cách hiểu đã thống nhất và phát hiện khi mô hình hoặc chính sách thay đổi.
+Another example testing a failure branch:
 
-## 10. Vai trò của người điều phối và cách giữ workshop hiệu quả
+```text
+Given: Payment was accepted yet warehouse lacks sufficient stock
+When: Stock reservation request is rejected
+Then: Process must transition to the shortage-handling policy
+And: Must not silently treat the order as ready to ship
+```
 
-Người điều phối (facilitator) giúp nhóm duy trì mục tiêu, nhịp độ và chất lượng trao đổi. Họ không cần là người hiểu nghiệp vụ nhất hoặc người quyết định kiến trúc. Nhiệm vụ chính là tạo điều kiện để kiến thức từ nhiều người được đưa ra và kiểm tra.
+Specific conditions must be verified by domain experts. Tests help protect shared understanding and detect when models or policies change.
 
-Người điều phối nên:
+## 10. Role of the Facilitator and Keeping the Workshop Effective
 
-- Nhắc lại phạm vi và mục tiêu khi thảo luận bắt đầu đi quá xa.
-- Khuyến khích mọi người viết sự kiện trước khi tranh luận về cách triển khai.
-- Hỏi “điều gì đã xảy ra?” khi sticky note đang viết command hoặc ý định.
-- Hỏi “ai hoặc điều gì đã kích hoạt hành động này?” để tìm actor và policy.
-- Đánh dấu bất đồng và giả định bằng hotspot.
-- Tìm ví dụ thực tế để kiểm tra các phát biểu chung chung.
-- Mời người trực tiếp vận hành giải thích ngoại lệ và trường hợp hiếm.
-- Tổng hợp quyết định, câu hỏi mở và người chịu trách nhiệm sau mỗi phần.
+The facilitator helps the team maintain goal, pace, and discussion quality. They do not need to be the foremost domain expert or architecture decision-maker. Their primary job is enabling knowledge from multiple people to surface and be examined.
 
-Một số vấn đề làm workshop kém hiệu quả:
+The facilitator should:
 
-| Vấn đề | Cách xử lý |
+- Restate scope and goal when discussion drifts too far.
+- Encourage everyone to write events before debating implementation.
+- Ask "what happened?" when sticky notes are written as commands or intents.
+- Ask "who or what triggered this action?" to uncover actors and policies.
+- Mark disagreements and assumptions with hotspots.
+- Seek concrete examples to test general statements.
+- Invite frontline operators to explain exceptions and rare cases.
+- Summarize decisions, open questions, and owners after each part.
+
+Common issues that reduce workshop effectiveness:
+
+| Issue | How to Handle |
 | --- | --- |
-| Một người nói thay tất cả bộ phận | Mời đại diện các vai trò liên quan kể lại tình huống thực tế |
-| Nhóm tranh luận về class và database quá sớm | Quay lại event, command, actor và quy tắc nghiệp vụ |
-| Chỉ ghi luồng thành công | Hỏi về thất bại, hủy, thử lại, hoàn tiền và ngoại lệ |
-| Mọi sticky note đều được coi là sự thật | Đánh dấu điều đã xác nhận, giả định và câu hỏi mở |
-| Timeline bị ép thành một chuỗi tuyến tính | Thể hiện nhánh, song song, lặp và điểm hội tụ |
-| Workshop không có đầu ra sau buổi làm việc | Giao người tổng hợp event, hotspot, thuật ngữ và quyết định |
-| Màu sắc bị hiểu như chuẩn cứng | Giải thích legend và cho phép điều chỉnh phù hợp với nhóm |
+| One person speaks for all departments | Invite representatives from relevant roles to tell real scenarios |
+| Team debates classes and databases too early | Return to events, commands, actors, and business rules |
+| Only the happy path is recorded | Ask about failures, cancellations, retries, refunds, and exceptions |
+| Every sticky note is treated as fact | Distinguish confirmed facts, assumptions, and open questions |
+| Timeline is forced into a linear chain | Show branches, parallelism, loops, and join points |
+| Workshop leaves no output afterward | Assign someone to summarize events, hotspots, terms, and decisions |
+| Colors are treated as rigid standards | Explain the legend and allow adjustments fitting the team |
 
-## 11. Những sai lầm thường gặp khi đi từ tổng thể đến thiết kế
+## 11. Common Mistakes When Moving from Big Picture to Design
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Bắt đầu bằng danh sách chức năng hoặc class | Bỏ qua sự kiện, quyết định và quy tắc thực tế | Bắt đầu bằng câu chuyện nghiệp vụ và domain event |
-| Coi Big Picture là sơ đồ quy trình hoàn chỉnh | Bỏ sót nhánh, ngoại lệ và sự kiện lặp | Dùng bức tranh tổng thể để đặt câu hỏi rồi đào sâu lát cắt |
-| Nhầm command với event | Mô hình không phân biệt ý định và sự việc đã xảy ra | Dùng động từ mệnh lệnh cho command, thì quá khứ cho event |
-| Chuyển mỗi sticky note thành một class | Domain model phình to và thiếu cấu trúc | Nhóm các sự kiện theo khái niệm, hành vi và bất biến |
-| Cho rằng mọi policy đều là domain service | Đặt sai trách nhiệm giữa domain và application | Xác định policy là quy tắc miền hay điều phối quy trình |
-| Xem màu sticky note là chuẩn bắt buộc | Tranh luận hình thức thay vì ý nghĩa | Thống nhất legend phù hợp với workshop |
-| Bỏ qua hotspot để hoàn thành sơ đồ | Giả định sai được đưa vào thiết kế | Giữ danh sách câu hỏi mở và xác minh trước quyết định quan trọng |
-| Không quay lại Big Picture khi có phát hiện mới | Quy trình cụ thể bị tách khỏi bối cảnh miền | Cập nhật bức tranh tổng thể khi hiểu biết thay đổi |
+| Starting with a list of features or classes | Misses real events, decisions, and rules | Start with business stories and domain events |
+| Treating Big Picture as a complete process diagram | Misses branches, exceptions, and recurring events | Use the big picture to raise questions, then drill into a slice |
+| Confusing command with event | Model fails to separate intent from occurred fact | Use imperative verbs for commands, past tense for events |
+| Turning every sticky note into a class | Domain model bloats and lacks structure | Group events by concepts, behaviors, and invariants |
+| Assuming every policy is a domain service | Misplaces responsibility between domain and application | Determine whether the policy is a domain rule or process orchestration |
+| Treating sticky note colors as mandatory standards | Formality debates replace meaning | Agree on a legend suited to the workshop |
+| Skipping hotspots to finish the diagram | Wrong assumptions enter the design | Keep an open question list and verify before major decisions |
+| Failing to revisit Big Picture upon new discoveries | Specific process becomes detached from domain context | Update the overall picture as understanding evolves |
 
-## 12. Nguyên tắc thực hành
+## 12. Practical Principles
 
-Khi sử dụng EventStorming để đi từ bức tranh tổng thể đến thiết kế một quy trình cụ thể, nhóm nên duy trì các nguyên tắc sau:
+When using EventStorming to move from the big picture to designing a specific process, the team should uphold these principles:
 
-- **Bắt đầu từ sự kiện nghiệp vụ.** Tập trung vào điều đã xảy ra và có ý nghĩa, sau đó mới tìm command, actor và policy.
-- **Mời người hiểu công việc thực tế.** Kiến thức của người vận hành và chuyên gia giúp kiểm tra những giả định của nhóm kỹ thuật.
-- **Đi từ rộng đến sâu.** Dùng Big Picture để nhận diện vùng quan trọng, rồi chọn lát cắt có mục tiêu để Process Modeling.
-- **Không ép quy trình thành tuyến tính.** Giữ lại nhánh, sự kiện song song, lặp, thất bại và quy trình bù khi chúng có ý nghĩa.
-- **Phân biệt sự thật, ý định và quy tắc.** Event mô tả điều đã xảy ra; command thể hiện yêu cầu; policy mô tả phản ứng hoặc điều kiện.
-- **Để hotspot hiển thị.** Điểm chưa rõ là đầu vào cho việc khám phá và xác minh, không phải thứ cần che đi.
-- **Chỉ thiết kế sau khi hiểu quy tắc.** Entity, value object, aggregate và repository cần xuất phát từ mô hình nghiệp vụ đã được kiểm chứng.
-- **Giữ rõ ranh giới bounded context.** Mỗi context sở hữu ngôn ngữ và bất biến của mình; tích hợp qua hợp đồng có ý nghĩa.
-- **Chuyển phát hiện thành kiểm thử và quyết định.** Lưu ví dụ, quy tắc và câu hỏi mở để kết quả workshop tiếp tục hữu ích.
-- **Coi mô hình là thứ có thể tiến hóa.** Quay lại sơ đồ và điều chỉnh khi có hiểu biết mới hoặc chính sách thay đổi.
+- **Start from business events.** Focus on what happened and why it matters, then find commands, actors, and policies.
+- **Invite people who know the actual work.** Operational staff and expert knowledge help test the technical team's assumptions.
+- **Move from broad to deep.** Use Big Picture to spot important areas, then pick a targeted slice for Process Modeling.
+- **Do not force processes to be linear.** Preserve branches, parallel events, loops, failures, and compensation workflows when meaningful.
+- **Distinguish facts, intents, and rules.** Events describe what happened; commands express requests; policies describe reactions or conditions.
+- **Keep hotspots visible.** Unclear points are inputs for discovery and verification, not things to hide.
+- **Design only after understanding rules.** Entities, value objects, aggregates, and repositories should emerge from a validated business model.
+- **Keep bounded context boundaries clear.** Each context owns its language and invariants; integrate via meaningful contracts.
+- **Turn discoveries into tests and decisions.** Save examples, rules, and open questions so workshop outputs remain useful.
+- **Treat the model as evolving.** Return to the diagrams and adjust when new insights emerge or policies change.
 
-EventStorming giúp nhóm chuyển từ những cách hiểu rời rạc thành bức tranh nghiệp vụ chung. Big Picture cho thấy toàn cảnh và các vùng cần khám phá; Process Modeling giải thích một quy trình qua command, event, actor, policy và các nhánh; Software Design chuyển những phát hiện đã được xác nhận thành mô hình và cấu trúc phần mềm. Khi ba mức độ được kết nối bằng đối thoại và kiểm chứng, thiết kế có cơ sở nghiệp vụ rõ ràng hơn và dễ thích nghi khi tổ chức thay đổi.
+EventStorming helps teams transition from fragmented understandings to a shared business picture. Big Picture shows the landscape and areas needing exploration; Process Modeling explains a specific process via commands, events, actors, policies, and branches; Software Design translates verified discoveries into software models and structure. When these three levels are connected through dialogue and validation, the design has a clearer business basis and adapts more easily as the organization changes.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. EventStorming là gì và vì sao domain event là điểm khởi đầu quan trọng của kỹ thuật này?
-2. Phân biệt mục tiêu của Big Picture, Process Modeling và Software Design.
-3. Vì sao domain event thường được diễn đạt ở thì quá khứ, còn command được diễn đạt như một yêu cầu hành động?
-4. Hotspot biểu thị điều gì và nhóm nên xử lý nó như thế nào trong workshop?
-5. Vì sao không nên kết luận mỗi cụm event là một bounded context hoặc mỗi phòng ban tương ứng với một context?
-6. Actor và policy giúp giải thích quy trình cụ thể như thế nào?
-7. Read model khác domain entity ở mục đích sử dụng nào?
-8. Hãy mô tả một quy trình có nhánh thành công, thất bại và thử lại; xác định event, command và policy tương ứng.
-9. Từ một quy trình đã khám phá, nhóm có thể dùng những tiêu chí nào để đề xuất entity, value object và aggregate?
-10. Vì sao không nên chuyển mỗi sticky note thành một class hoặc coi mọi event đều phải được công bố ra hệ thống khác?
-11. Người điều phối cần làm gì để bảo đảm các quan điểm khác nhau được ghi nhận và kiểm chứng?
-12. Hãy chọn một quy trình trong lĩnh vực bạn biết, phác thảo Big Picture, chọn một lát cắt để Process Modeling và đề xuất những quyết định Software Design cần xác minh.
+1. What is EventStorming, and why are domain events an important starting point for this technique?
+2. Distinguish the goals of Big Picture, Process Modeling, and Software Design.
+3. Why are domain events usually phrased in the past tense, while commands are phrased as action requests?
+4. What does a hotspot signify, and how should a team handle it during a workshop?
+5. Why should you not conclude that every event cluster is a bounded context or every department corresponds to one context?
+6. How do actors and policies help explain a specific process?
+7. In what purpose does a read model differ from a domain entity?
+8. Describe a process with success, failure, and retry branches; identify the corresponding events, commands, and policies.
+9. From an explored process, what criteria can a team use to propose entities, value objects, and aggregates?
+10. Why should you not turn every sticky note into a class or assume every event must be published to other systems?
+11. What must a facilitator do to ensure differing viewpoints are recorded and validated?
+12. Choose a process in a domain you know, sketch a Big Picture, select a slice for Process Modeling, and propose Software Design decisions to verify.

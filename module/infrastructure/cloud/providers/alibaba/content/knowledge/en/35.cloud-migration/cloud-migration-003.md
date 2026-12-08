@@ -1,102 +1,102 @@
-# Lập migration wave theo ràng buộc phụ thuộc
+# Planning Migration Waves by Dependency Constraints
 
-> **Chương:** Di chuyển hệ thống lên Alibaba Cloud  
-> **Module:** `CLOUD_PROVIDERS_ALIBABA` — xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và sự kiện; luyện thiết kế hạ tầng an toàn, mở rộng, giám sát và kiểm soát chi phí.  
-> **Phạm vi:** Khám phá và mô hình hóa phụ thuộc giữa ứng dụng, hạ tầng, dữ liệu và nhóm vận hành; chia công việc thành các **migration wave** có thứ tự, dung lượng và tiêu chí sẵn sàng; liên hệ Server Migration Center (SMC), Data Transmission Service (DTS), Data Online Migration, VPC, VPN/Express Connect, ROS, ECS, OSS, RDS, ACK, giám sát và kế hoạch cutover/rollback. Ví dụ lịch, ID và ngưỡng là giả định học tập, không phải lịch di chuyển hay SLA của Alibaba Cloud.
+> **Chapter:** Migrating Systems to Alibaba Cloud  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA` — build and operate applications on Alibaba Cloud from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, and events; practice designing secure, scalable, observable, and cost-controlled infrastructure.  
+> **Scope:** Discover and model dependencies across applications, infrastructure, data, and operations teams; divide work into ordered **migration waves** with capacity and readiness criteria; integrate Server Migration Center (SMC), Data Transmission Service (DTS), Data Online Migration, VPC, VPN/Express Connect, ROS, ECS, OSS, RDS, ACK, monitoring, and cutover/rollback plans. Example schedules, IDs, and thresholds are for learning purposes, not Alibaba Cloud migration schedules or SLAs.
 
-Di chuyển một máy ảo riêng lẻ tương đối đơn giản; di chuyển **hệ thống đang vận hành** khó hơn vì ứng dụng kết nối đến những hệ thống khác. Máy chủ `orders-api` có thể khởi động trên ECS nhưng không tạo được đơn vì MySQL vẫn ở data center, firewall chưa cho phép kết nối, service `auth-api` nằm ở subnet cũ hoặc dữ liệu hóa đơn chưa được chuyển. Nếu chuyển sai thứ tự, một ứng dụng có thể phải chạy nhiều ngày qua liên kết hybrid không đủ băng thông, làm tăng độ trễ và rủi ro.
+Moving an isolated virtual machine is relatively simple; moving a **running system** is harder because applications connect to other systems. The `orders-api` server may boot on ECS yet fail to create orders because MySQL is still in the data center, firewalls block connectivity, the `auth-api` service sits in an old subnet, or invoice data has not been migrated. If moved out of order, an application may have to run for days over an under-provisioned hybrid link, increasing latency and risk.
 
-**Migration wave** là một tập workload/tài nguyên được chuẩn bị, di chuyển và xác minh trong một cửa sổ thực thi có ranh giới trách nhiệm. Việc chia wave không nên chỉ dựa trên số lượng VM hoặc ngày thuận tiện. Cần nhìn **đồ thị phụ thuộc**, độ nhạy độ trễ, thứ tự dữ liệu, mức rủi ro, khả năng rollback, số người trực và khả năng hạ tầng đích.
+A **migration wave** is a set of workloads/resources prepared, migrated, and verified within an execution window with clear ownership boundaries. Wave grouping should not rely solely on VM counts or convenient dates. You must examine the **dependency graph**, latency sensitivity, data ordering, risk level, rollback capability, on-call staffing, and target infrastructure capacity.
 
-## 1. Mục tiêu học tập và tình huống
+## 1. Learning Objectives and Scenario
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **migration program**, **migration phase**, **migration wave**, **workload**, **resource**, **dependency group** và **cutover window**.
-2. Thu thập inventory có account, region, owner, version, môi trường, tier, dữ liệu và bản đồ phụ thuộc từ các nguồn có thể kiểm tra.
-3. Mô hình hóa quan hệ **DEPENDS_ON**, **CALLS**, **READS_FROM**, **WRITES_TO**, **PUBLISHES_TO**, **RESIDES_IN**, **USES_IDENTITY**, **USES_NETWORK_PATH** và mức phụ thuộc.
-4. Nhận biết **hard prerequisite**, **soft dependency**, **co-migration constraint**, **latency constraint**, **data consistency constraint**, **organization/compliance constraint** và **resource-capacity constraint**.
-5. Rút gọn chu trình phụ thuộc thành nhóm cần di chuyển cùng nhau hoặc cần thiết kế vùng tương thích; tạo DAG và xếp thứ tự migration waves.
-6. Gắn từng wave với đường hybrid network, chuẩn bị landing zone, kế hoạch SMC/DTS/OSS, người chịu trách nhiệm, tiêu chí go/no-go, rollback.
-7. Ước lượng thời gian chuyển dữ liệu, số lần cutover đồng thời, chi phí chạy song song và độ rủi ro cross-wave.
-8. Thực hành xây wave plan cho hệ thống Java/Spring Boot với ALB, ECS/ACK, RDS, OSS, Redis, message queue và hệ định danh dùng chung.
+1. Distinguish **migration program**, **migration phase**, **migration wave**, **workload**, **resource**, **dependency group**, and **cutover window**.
+2. Collect an inventory with account, region, owner, version, environment, tier, data, and a dependency map from verifiable sources.
+3. Model **DEPENDS_ON**, **CALLS**, **READS_FROM**, **WRITES_TO**, **PUBLISHES_TO**, **RESIDES_IN**, **USES_IDENTITY**, and **USES_NETWORK_PATH** relationships and dependency strength.
+4. Identify **hard prerequisites**, **soft dependencies**, **co-migration constraints**, **latency constraints**, **data consistency constraints**, **organization/compliance constraints**, and **resource-capacity constraints**.
+5. Condense dependency cycles into co-migration groups or compatibility-bridge designs; build a DAG and order migration waves.
+6. Tie each wave to hybrid network paths, landing-zone prep, SMC/DTS/OSS plans, owners, go/no-go criteria, and rollback.
+7. Estimate data transfer duration, concurrent cutover limits, dual-run costs, and cross-wave risk.
+8. Practice building a wave plan for a Java/Spring Boot system with ALB, ECS/ACK, RDS, OSS, Redis, a message queue, and shared identity.
 
-**Tình huống xuyên suốt:** Một doanh nghiệp bán hàng đang chạy ở data center: reverse proxy, `orders-api` (Java), `catalog-api`, `auth-api`, MySQL đơn hàng, Redis, object/file storage, batch xuất báo cáo và hệ message broker. Họ muốn chuyển sang Alibaba Cloud với VPC, ECS/ACK, ApsaraDB RDS, OSS, dịch vụ cache/message phù hợp và giám sát SLS/ARMS. Bộ phận vận hành chỉ có hai người DB, một người mạng, ba người ứng dụng và tối đa một cửa sổ cắt chuyển production quan trọng mỗi cuối tuần. Đội cần quyết định **di chuyển cái gì trước, cái gì phải đi cùng nhau và khi nào được đóng data center cũ**.
+**Running Scenario:** A retail enterprise runs in a data center: reverse proxy, `orders-api` (Java), `catalog-api`, `auth-api`, order MySQL, Redis, object/file storage, report-export batches, and a message broker. They want to migrate to Alibaba Cloud with VPC, ECS/ACK, ApsaraDB RDS, OSS, managed cache/messaging services, and SLS/ARMS monitoring. Operations has only two DBAs, one network engineer, three application engineers, and at most one major production cutover window per weekend. The team must decide **what moves first, what must move together, and when the old data center can be shut down**.
 
-## 2. Từ chương trình di chuyển đến từng wave
+## 2. From Migration Program to Individual Waves
 
-### 2.1. Những cấp độ kế hoạch
+### 2.1. Planning Levels
 
-| Cấp độ | Phạm vi | Đầu ra |
+| Level | Scope | Output |
 | --- | --- | --- |
-| **Migration program** | Toàn bộ danh mục ứng dụng, môi trường, ngân sách và mục tiêu kinh doanh | Strategy, target architecture, governance, lịch nhiều tháng |
-| **Phase** | Một giai đoạn triển khai chương trình | Discovery, foundation, pilot, migrations, optimization |
-| **Wave** | Một nhóm workload và các điều kiện chung được thực thi gần nhau | Wave charter, dependencies, cutover plan, owners, go/no-go |
-| **Move group** | Tập thành phần có ràng buộc cần xử lý cùng hoặc có cầu nối tương thích | App + DB hoặc producer + consumer tương thích |
-| **Task** | Thao tác kỹ thuật có thể kiểm tra | Tạo VPC, chạy SMC, cấu hình DTS, smoke test |
-| **Cutover event** | Chuyển quyền phục vụ traffic hoặc nguồn ghi chính | DNS/ALB change, DB writer switch, queue producer switch |
+| **Migration program** | Entire application portfolio, environments, budget, and business goals | Strategy, target architecture, governance, multi-month schedule |
+| **Phase** | A stage of program execution | Discovery, foundation, pilot, migrations, optimization |
+| **Wave** | A group of workloads and shared conditions executed closely together | Wave charter, dependencies, cutover plan, owners, go/no-go |
+| **Move group** | Set of constrained components needing joint handling or a compatibility bridge | App + DB or compatible producer + consumer |
+| **Task** | Verifiable technical action | Create VPC, run SMC, configure DTS, smoke test |
+| **Cutover event** | Shifting traffic serving or primary write authority | DNS/ALB change, DB writer switch, queue producer switch |
 
-**Wave không đồng nghĩa "di chuyển tất cả trong một đêm".** Các hoạt động chuẩn bị như copy dữ liệu hàng TB, tạo ECS replica và kiểm tra bảo mật có thể bắt đầu nhiều ngày trước. **Cutover** là điểm chuyển dịch vụ thực tế; phải có runbook riêng và điều kiện go/no-go.
+**A wave does not mean "move everything overnight."** Preparation tasks like copying terabytes of data, creating ECS replicas, and security checks can start days ahead. **Cutover** is the actual service switch point; it requires its own runbook and go/no-go gates.
 
-Ví dụ:
+Example:
 
 ~~~text
-Phase 0: Discovery và dependency validation
+Phase 0: Discovery and dependency validation
 Phase 1: Landing zone + hybrid connectivity
-Wave P : Pilot ứng dụng thử nghiệm và công cụ giám sát
-Wave 1: Shared identity/config + API internal phù hợp
-Wave 2: Catalog service và dữ liệu đọc nhiều
+Wave P : Pilot test application and monitoring tools
+Wave 1: Shared identity/config + suitable internal APIs
+Wave 2: Catalog service and read-heavy data
 Wave 3: Orders domain (DB + application + event handoff)
-Wave 4: Batch/reporting, tối ưu và giải phóng nguồn
+Wave 4: Batch/reporting, optimization, and source decommissioning
 ~~~
 
-Đây chỉ là lịch minh họa. Trong mỗi tổ chức, shared identity có thể phải duy trì **hybrid** lâu hơn và dữ liệu orders có thể preload trước mọi wave. Thứ tự thực tế phải đến từ graph, RPO/RTO và thử nghiệm kết nối.
+This is only an illustrative schedule. In any given organization, shared identity may have to stay **hybrid** longer and orders data might preload before all waves. Actual order must derive from the graph, RPO/RTO, and connectivity tests.
 
-### 2.2. Tại sao chia wave theo số VM là nguy hiểm?
+### 2.2. Why Splitting Waves by VM Count Is Dangerous
 
-Một quy tắc "mỗi wave 20 VM" bỏ qua rằng:
+A rule like "20 VMs per wave" ignores that:
 
-- Một VM có thể chứa database dùng bởi nhiều ứng dụng.
-- 20 VM ít phụ thuộc có thể đi độc lập, nhưng một VM chứa shared auth có blast radius lớn.
-- Một hệ thống thấp tải nhưng gọi trực tiếp 200 API/DB objects có dependency phức tạp.
-- Một ứng dụng có DB, cache và message broker cần kế hoạch **tính nhất quán dữ liệu**, không chỉ boot.
-- Hai hệ thống có thể có phụ thuộc vòng (A gọi B và B gọi A), khiến xếp thứ tự tuyến tính không thể thực hiện nếu không thiết kế cầu nối.
-- Băng thông, quyền RAM, network IP/CIDR, kiểm thử nghiệp vụ và lịch trực người có thể giới hạn số workload đi trong một wave.
+- One VM may host a database shared by many applications.
+- 20 loosely coupled VMs can move independently, whereas one VM running shared auth has a huge blast radius.
+- A low-traffic system making direct calls to 200 APIs/DB objects has complex dependencies.
+- An application with a DB, cache, and message broker needs a **data consistency plan**, not just booting VMs.
+- Two systems can have a cyclic dependency (A calls B and B calls A), making linear ordering impossible without designing a bridge.
+- Bandwidth, RAM permissions, network IPs/CIDRs, business testing, and on-call schedules may cap how many workloads can move in one wave.
 
-**Kết luận thiết kế:** Chia theo **business capability** và **dependency boundary**, sau đó kiểm tra **risk, capacity và scheduling**.
+**Design conclusion:** Partition by **business capability** and **dependency boundary**, then validate **risk, capacity, and scheduling**.
 
-## 3. Thu thập inventory và bằng chứng phụ thuộc
+## 3. Collecting Inventory and Dependency Evidence
 
-### 3.1. Một workload cần metadata gì?
+### 3.1. What Metadata Does a Workload Need?
 
-| Nhóm thuộc tính | Trường tối thiểu | Ý nghĩa cho việc chia wave |
+| Attribute Group | Minimum Fields | Relevance to Wave Planning |
 | --- | --- | --- |
-| Identity | `workload_id`, `application`, môi trường, owner | Nhận diện đúng đối tượng và người chịu trách nhiệm |
-| Runtime | OS, JDK, framework, container/non-container, CPU/RAM/IOPS | Đánh giá có thể chạy ECS/ACK/SAE không |
-| Network | IP/CIDR, ports, DNS, LB, proxy, ingress/egress, latency | Xác định liên kết hybrid có đáp ứng không |
-| Data | DB engine/version, size, change rate, object/file count, retention | Chọn DTS, OSS migration, preload window |
-| Dependencies | Caller/callee, DB/file/queue, identity, secrets, external endpoints | Tạo edge và quyết định co-migration |
-| Business | Tier, critical path, peak hours, SLO, compliance | Ưu tiên wave và lựa chọn cutover window |
-| Recovery | RPO, RTO, backup, rollback mechanism, owner phê duyệt | Điều kiện go/no-go và phục hồi |
-| Change constraints | Freeze dates, vendor approval, license, security review | Hard/soft schedule constraints |
-| Observability | Metrics/traces/logs, synthetic tests, error budget | Xác nhận migration thành công |
-| Cost | Baseline, target TCO, network egress, parallel-run duration | Dự toán ngân sách từng wave |
+| Identity | `workload_id`, `application`, environment, owner | Accurately identify the workload and accountable owner |
+| Runtime | OS, JDK, framework, container/non-container, CPU/RAM/IOPS | Assess whether it can run on ECS/ACK/SAE |
+| Network | IP/CIDR, ports, DNS, LB, proxy, ingress/egress, latency | Determine whether hybrid links meet requirements |
+| Data | DB engine/version, size, change rate, object/file count, retention | Select DTS, OSS migration, preload window |
+| Dependencies | Caller/callee, DB/file/queue, identity, secrets, external endpoints | Create edges and decide co-migration |
+| Business | Tier, critical path, peak hours, SLO, compliance | Prioritize waves and pick cutover windows |
+| Recovery | RPO, RTO, backup, rollback mechanism, owner approval | Go/no-go conditions and recovery |
+| Change constraints | Freeze dates, vendor approvals, licenses, security reviews | Hard/soft schedule constraints |
+| Observability | Metrics/traces/logs, synthetic tests, error budgets | Confirm migration success |
+| Cost | Baseline, target TCO, network egress, parallel-run duration | Estimate per-wave budget |
 
-**Đừng lấy hostname làm khóa duy nhất.** Có thể trùng tên trong dev/prod; một VM có thể chạy nhiều service. Nên dùng canonical workload ID kèm environment, source account/site, source VM/resource ID; sau migration lưu target ECS/ACK/RDS IDs và mapping.
+**Do not use hostname as the unique key.** Names can collide across dev/prod; one VM can run multiple services. Use a canonical workload ID paired with environment, source account/site, and source VM/resource ID; after migration, store target ECS/ACK/RDS IDs and mappings.
 
-### 3.2. Bốn nguồn để phát hiện quan hệ
+### 3.2. Four Sources for Discovering Relationships
 
-1. **Khám phá cấu hình:** CMDB/service catalog, tài liệu DNS, load balancer, firewall, database endpoints, access-control lists, Kubernetes manifests, cấu hình Spring Boot và queue subscriptions.
-2. **Runtime telemetry:** ARMS/OpenTelemetry traces, network flows, access logs, message broker metrics; xem các cuộc gọi thật trong **nhiều khung thời gian**.
-3. **Cloud resource relationships:** Alibaba Cloud Resource Center/Cloud Config đối với tài nguyên đã ở cloud; bổ sung API VPC/ECS/RDS/ACK/ALB.
-4. **Xác nhận từ owner:** Kết nối batch cuối tháng, nhà cung cấp chỉ cho phép IP cũ, license server, legacy authentication hoặc dependency chưa sinh traffic.
+1. **Configuration discovery:** CMDB/service catalog, DNS records, load balancers, firewalls, database endpoints, access-control lists, Kubernetes manifests, Spring Boot configs, and queue subscriptions.
+2. **Runtime telemetry:** ARMS/OpenTelemetry traces, network flows, access logs, message broker metrics; inspect real calls across **multiple time windows**.
+3. **Cloud resource relationships:** Alibaba Cloud Resource Center/Cloud Config for resources already in the cloud; supplement with VPC/ECS/RDS/ACK/ALB APIs.
+4. **Owner confirmation:** month-end batch connections, vendors allowlisting only old IPs, license servers, legacy authentication, or dependencies that have not yet generated traffic.
 
-**Không có trace ≠ không có dependency.** Một batch cuối quý, job DR hoặc consumer ít được kích hoạt có thể không xuất hiện trong 24 giờ gần nhất. Mỗi edge nên có `source`, `observed_at`, `confidence` và người review.
+**No trace ≠ no dependency.** A quarter-end batch, DR job, or rarely triggered consumer may not appear in the last 24 hours. Each edge should carry `source`, `observed_at`, `confidence`, and reviewer.
 
-### 3.3. Inventory mẫu
+### 3.3. Sample Inventory
 
 ~~~yaml
-# Schema nội bộ dùng trong ví dụ; không phải input của công cụ SMC/DTS.
+# Internal example schema; NOT an input for SMC/DTS tools.
 program: commerce-to-alibaba
 source_site: onprem-hcm
 target_region: ap-southeast-1
@@ -159,18 +159,18 @@ workloads:
     data_gb: 20
 ~~~
 
-Số liệu nhằm luyện phương pháp; không phải thông số một hệ thống thật. Ví dụ `target_region` phải được xác nhận về **dịch vụ có sẵn, pháp lý/lưu trú dữ liệu, độ trễ khách hàng, mức phí, quota và khả năng kết nối** trước khi phê duyệt.
+Figures are for practicing methodology, not parameters of a real system. For instance, `target_region` must be verified for **service availability, legal/data residency, customer latency, pricing, quotas, and connectivity** before approval.
 
-### 3.4. Bản đồ phụ thuộc phải có chiều và ngữ nghĩa
+### 3.4. Dependency Maps Must Have Direction and Semantics
 
-Quy ước của bài:
+Lesson conventions:
 
-- `A DEPENDS_ON B` nghĩa là **A cần B để thực hiện chức năng đã định**.
-- Khi **chuyển A trước B**, phải chứng minh A vẫn truy cập B qua đường hybrid và đạt latency/consistency/SLO; nếu không, đặt constraint chuyển B trước hoặc đồng thời.
-- `A CALLS B` chỉ nói có cuộc gọi; cần thêm tần suất và mức độ quan trọng trước khi quyết định xếp wave.
-- `A MANAGED_BY C` hoặc `A OWNED_BY Team` là quan hệ quản trị, **không tự động tạo ràng buộc runtime**.
+- `A DEPENDS_ON B` means **A requires B to perform its defined function**.
+- When **moving A before B**, you must prove A can still reach B over the hybrid path and meet latency/consistency/SLO; otherwise, place a constraint to move B first or simultaneously.
+- `A CALLS B` only states that a call occurs; frequency and criticality must be added before scheduling waves.
+- `A MANAGED_BY C` or `A OWNED_BY Team` is an administrative relationship and **does not automatically create a runtime constraint**.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -189,28 +189,28 @@ flowchart LR
     Worker --> Auth
 ~~~
 
-Để phân tích blast radius khi `orders-db` lỗi, đi **ngược chiều** các `DEPENDS_ON` edges để thấy `orders-api` và các luồng nghiệp vụ bị ảnh hưởng. Để lập wave, phải xét cả **chiều cần chuẩn bị trước** và tính khả thi của hybrid; không thể chỉ sắp tất cả "database trước application" một cách máy móc.
+To analyze blast radius if `orders-db` fails, traverse `DEPENDS_ON` edges **in reverse** to see `orders-api` and affected business flows. To plan waves, consider both **which direction needs prep first** and hybrid feasibility; you cannot mechanically sort all "databases before applications."
 
-## 4. Phân loại ràng buộc phụ thuộc
+## 4. Classifying Dependency Constraints
 
-### 4.1. Hard, soft, co-migrate và external constraints
+### 4.1. Hard, Soft, Co-Migrate, and External Constraints
 
-| Loại | Ý nghĩa thực tiễn | Ví dụ | Hành động lập wave |
+| Type | Practical Meaning | Example | Wave Planning Action |
 | --- | --- | --- | --- |
-| **Hard prerequisite** | Một điều kiện bắt buộc hoàn tất trước cutover | VPC/DNS/RAM/ACL và network path phải sẵn sàng trước app | Đưa việc chuẩn bị vào wave nền tảng |
-| **Co-migration** | Hai thành phần cần cutover gần như cùng nhau | App + DB giao tiếp cực nhạy latency, không hỗ trợ split read/write | Đưa vào một move group/cửa sổ |
-| **Soft dependency** | Có fallback và chấp nhận thời gian hybrid | Read-only catalog API có cache, SLO chấp nhận | Có thể chia wave sau khi thử nghiệm |
-| **Latency constraint** | Độ trễ cross-site làm hỏng performance | 50 DB round trips/request ở 20 ms extra → +1 s | Co-locate app–DB hoặc đổi kiến trúc |
-| **Consistency constraint** | Có transaction/event/state liên dịch vụ | Orders DB + invoice metadata + queue events | Preload dữ liệu, quyết định writer, reconcile |
-| **Network/security constraint** | Route, firewall, CIDR, TLS, secret, IAM chưa đáp ứng | App cloud không tới LDAP on-prem qua VPN | Xây hybrid path / federated identity trước |
-| **Capacity constraint** | Đích hoặc đội triển khai không đủ | 2 DBAs, 1 DB cutover đồng thời | Giới hạn concurrent waves |
-| **Calendar/vendor constraint** | Cửa sổ và phê duyệt ngoài hệ thống | Không thay billing trong ngày chốt sổ | Đặt hard blocked dates |
-| **Compliance/data location** | Hạn chế pháp lý, data residency, encryption | Chưa được phép rời quốc gia/region | Chặn wave đến khi hợp thức |
-| **External dependency** | Hệ thống bên ngoài không do nhóm kiểm soát | API đối tác whitelist IP cũ | Lấy approval và hợp đồng trước cutover |
+| **Hard prerequisite** | Mandatory condition completed before cutover | VPC/DNS/RAM/ACL and network path ready before app | Place prep work in foundation wave |
+| **Co-migration** | Two components must cut over nearly together | Latency-sensitive app + DB without split read/write support | Put in the same move group/window |
+| **Soft dependency** | Has fallback and tolerates hybrid operation | Read-only catalog API with cache, SLO acceptable | Can split waves after testing |
+| **Latency constraint** | Cross-site latency breaks performance | 50 DB round trips/request at 20 ms extra → +1 s | Co-locate app–DB or redesign |
+| **Consistency constraint** | Cross-service transactions/events/state | Orders DB + invoice metadata + queue events | Preload data, choose writer, reconcile |
+| **Network/security constraint** | Routes, firewalls, CIDRs, TLS, secrets, IAM unmet | Cloud app cannot reach on-prem LDAP over VPN | Build hybrid path / federated identity first |
+| **Capacity constraint** | Insufficient target or deployment staffing | 2 DBAs, 1 concurrent DB cutover | Cap concurrent waves |
+| **Calendar/vendor constraint** | External windows and approvals | No billing changes on accounting close day | Set hard blocked dates |
+| **Compliance/data location** | Legal limits, data residency, encryption | Not yet permitted to leave country/region | Block wave until compliant |
+| **External dependency** | Third-party system outside team control | Partner API allowlists old IP | Obtain approvals and contracts before cutover |
 
-**Hard dependency không phải lúc nào cũng đồng nghĩa “B được di chuyển trước A”.** Nếu A có thể dùng B cũ qua một đường hybrid ổn định, thì **B chỉ cần sẵn sàng ở một trong hai phía** trong suốt wave. Đây là khác biệt lớn giữa đồ thị runtime và đồ thị **predecessor tasks**.
+**A hard dependency does not always mean "B moves before A."** If A can use the old B over a stable hybrid path, then **B only needs to be available on one of the two sides** during the wave. This is a major difference between the runtime graph and the **predecessor task** graph.
 
-### 4.2. Định nghĩa edge chuẩn hóa
+### 4.2. Standardized Edge Definition
 
 ~~~json
 {
@@ -231,21 +231,21 @@ flowchart LR
 }
 ~~~
 
-Đây là **schema nội bộ minh họa**, không phải cấu hình JSON của Alibaba Cloud. `latency_budget_ms` chỉ là mục tiêu thiết kế ví dụ, phải đo từ trace và yêu cầu SLO thực tế.
+This is an **illustrative internal schema**, not an Alibaba Cloud JSON config. `latency_budget_ms` is only an example design target and must be measured from actual traces and SLO requirements.
 
-### 4.3. Ba loại edge cần xử lý riêng
+### 4.3. Three Edge Types to Handle Separately
 
-1. **Runtime dependency:** A gọi B, đọc/ghi DB, dùng cache, queue, auth; có thể ảnh hưởng availability và performance khi qua site khác.
-2. **Control-plane dependency:** A cần VPC, subnet, RAM role, ACK namespace, secret, certificate, DNS, observability để triển khai; chuẩn bị trước nhưng không nhất thiết cutover cùng.
-3. **Migration-process dependency:** SMC full copy trước incremental, DTS precheck trước full+incremental, application test trước cutover, backup và exit gate trước decommission; đây là **các task trong runbook**, không nhất thiết là node ứng dụng.
+1. **Runtime dependency:** A calls B, reads/writes DB, uses cache, queue, auth; affects availability and performance across sites.
+2. **Control-plane dependency:** A needs VPC, subnet, RAM role, ACK namespace, secrets, certificates, DNS, observability to deploy; prepared earlier, not necessarily cut over together.
+3. **Migration-process dependency:** SMC full copy before incremental, DTS precheck before full+incremental, app tests before cutover, backup and exit gates before decommission; these are **runbook tasks**, not necessarily application nodes.
 
-Lập lịch wave cần mô hình hóa cả ba lớp nhưng không nhầm chúng trong cùng một quan hệ `DEPENDS_ON` không có nhãn.
+Wave scheduling must model all three layers without conflating them in a single unlabeled `DEPENDS_ON` relation.
 
-## 5. Phát hiện chu trình và tạo move group
+## 5. Detecting Cycles and Forming Move Groups
 
-### 5.1. Vòng phụ thuộc khiến thứ tự tuyến tính thất bại
+### 5.1. Dependency Cycles Break Linear Ordering
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -256,30 +256,30 @@ flowchart LR
     B --> Cache["shared-redis"]
 ~~~
 
-Nếu yêu cầu "di chuyển mọi dependency trước caller" mà không cho phép hybrid, chu trình `orders-api → pricing-api → promotion-api → orders-api` không thể xếp topological order. Có ba hướng:
+If you demand "move every dependency before its caller" without allowing hybrid links, the cycle `orders-api → pricing-api → promotion-api → orders-api` cannot be topologically sorted. There are three options:
 
-1. **Co-migrate:** Gộp các service trong một move group và cutover cùng một cửa sổ, khi rollback/traffic routing có thể kiểm soát.
-2. **Thiết kế compatibility layer:** Proxy/gateway, API versioning, forward/backward-compatible clients, route tạm, chấp nhận split across sites trong giai đoạn chuyển.
-3. **Refactor/break cycle:** Tách hợp đồng, dùng event contract hoặc loại shared state; cần xem tác động nghiệp vụ và có thể trì hoãn wave.
+1. **Co-migrate:** Combine the services into one move group and cut them over in the same window when rollback/traffic routing can be controlled.
+2. **Design a compatibility layer:** Proxy/gateway, API versioning, forward/backward-compatible clients, temporary routing, accepting cross-site splits during transition.
+3. **Refactor/break the cycle:** Split contracts, use event contracts, or remove shared state; evaluate business impact and possibly defer the wave.
 
-Đừng mặc định cứ có graph cycle là phải co-migrate: **điều kiện thực** là quan hệ đó có thể chạy ổn qua hybrid và có yêu cầu latency/consistency gì.
+Do not assume every graph cycle forces co-migration: **the real condition** is whether that relationship can run stably over hybrid and what latency/consistency it requires.
 
-### 5.2. Strongly connected components (SCC)
+### 5.2. Strongly Connected Components (SCC)
 
-Trong **đồ thị các dependency cứng không thể tách**, một **strongly connected component** là nhóm node mà mỗi node đều có đường phụ thuộc đến node còn lại. Có thể gộp mỗi SCC thành một **super-node**; sau đó đồ thị rút gọn (condensation graph) sẽ là **DAG**. Từ DAG, ta có thể xếp thứ tự wave dựa vào prerequisite.
+In the **graph of inseparable hard dependencies**, a **strongly connected component** is a group of nodes where every node has a dependency path to every other node in the group. Each SCC can be collapsed into a **super-node**; the resulting condensation graph is a **DAG**. From the DAG, waves can be ordered by prerequisites.
 
-Các bước tư duy:
+Thought process:
 
-1. Lọc ra các cạnh runtime có `cross_site_allowed=false` hoặc đã được owner xác nhận không thể tách.
-2. Áp dụng Tarjan hoặc Kosaraju để tìm SCC.
-3. Với SCC nhiều node, đánh giá một move group có nằm trong thời gian cutover/ngân sách rủi ro cho phép không.
-4. Nếu nhóm quá lớn, đưa ra task refactor/proxy/cache/contract trước wave; không cố nhét vào lịch vì thuật toán gộp được.
-5. Gộp nhóm hợp lệ và bổ sung các task prerequisite: network, identity, data staging, monitoring.
-6. Xếp topological order trên các **migration readiness requirements**, không chỉ trên đồ thị runtime ban đầu.
+1. Filter runtime edges where `cross_site_allowed=false` or owners confirmed they cannot be split.
+2. Apply Tarjan's or Kosaraju's algorithm to find SCCs.
+3. For a multi-node SCC, evaluate whether a single move group fits within the allowed cutover time/risk budget.
+4. If the group is too large, schedule refactor/proxy/cache/contract tasks before the wave; do not force it into the schedule just because an algorithm grouped it.
+5. Group valid sets and add prerequisite tasks: network, identity, data staging, monitoring.
+6. Run topological ordering on **migration readiness requirements**, not solely on the initial runtime graph.
 
-**Cảnh báo về chiều:** Nếu edge `A DEPENDS_ON B`, khi một thiết kế bắt buộc **B được chuyển xong trước A**, phải đổi thành precedence edge `B -> A` trong đồ thị lập lịch. Đảo chiều sai khiến toàn bộ wave order bị ngược.
+**Direction warning:** If `A DEPENDS_ON B`, when a design requires **B to finish migrating before A**, convert it to precedence edge `B -> A` in the scheduling graph. Reversing the direction puts the entire wave order backward.
 
-### 5.3. Pseudocode lập nhóm và wave
+### 5.3. Grouping and Wave Pseudocode
 
 ~~~text
 input:
@@ -316,90 +316,90 @@ output:
     waves, owners, blockers, move_groups, cross_wave_hybrid_edges
 ~~~
 
-Đây là **pseudocode thiết kế**, không phải lệnh chạy trong SMC/ROS. Trong triển khai thực tế phải giữ quy tắc **không tự đánh dấu một task hoàn tất chỉ vì wave trước đã đến lịch**; chỉ giải phóng successor khi bằng chứng nghiệm thu đã được ghi.
+This is **design pseudocode**, not runnable commands in SMC/ROS. In real execution, keep the rule: **never auto-mark a task complete just because the previous wave's scheduled date arrived**; release successors only after acceptance evidence is recorded.
 
-## 6. Lập landing zone và hybrid network trước các wave workload
+## 6. Building the Landing Zone and Hybrid Network Before Workload Waves
 
-Mỗi wave workload cần nền tảng đích tối thiểu. Di chuyển server trước khi làm xong network, identity và giám sát sẽ tạo downtime khó xử lý.
+Every workload wave requires a minimal target foundation. Moving servers before finishing networking, identity, and monitoring creates hard-to-recover downtime.
 
-### 6.1. Landing zone tối thiểu
+### 6.1. Minimum Landing Zone
 
-| Năng lực | Tài nguyên/cấu hình Alibaba Cloud | Exit gate trước wave |
+| Capability | Alibaba Cloud Resources/Config | Pre-Wave Exit Gate |
 | --- | --- | --- |
-| Account/organization | Resource Directory, RAM, tags, resource groups | Owners, least privilege và audit được kiểm tra |
-| Network segmentation | VPC, vSwitch, Security Groups, route tables | CIDR không chồng lấn, đường đi và policy hợp lệ |
-| Hybrid connectivity | VPN Gateway/IPsec, Express Connect, CEN khi cần | Kết nối nguồn–đích, TLS và throughput/latency test |
-| DNS/certificates | Private/public DNS, TLS certificates, TTL/caching | Resolution hai phía, phương án cutover/revert |
-| Compute baseline | ECS/ACK/SAE runtime theo workload | Quota, images, OS/JDK, AMI-equivalent/custom image |
-| Data landing | ApsaraDB RDS/PolarDB/OSS/NAS, encryption | Sẵn destination, backups, access permissions |
-| Identity and secrets | RAM roles, federated identity/LDAP bridge, KMS/secret management | Ứng dụng lấy secret, role và cert đúng |
-| Observability | SLS, ARMS, CloudMonitor, audit trail | Metrics/logs/traces và alert route có thể dùng |
-| Infrastructure as Code | ROS/Terraform templates, Git review | Tái tạo được network/dependencies, change record |
-| Billing & security | Tags, cost center, budgets, Security Center/WAF theo nhu cầu | Có cost owner, security sign-off và điều kiện rollback |
+| Account/organization | Resource Directory, RAM, tags, resource groups | Owners, least privilege, and audit verified |
+| Network segmentation | VPC, vSwitch, Security Groups, route tables | Non-overlapping CIDRs, valid paths and policies |
+| Hybrid connectivity | VPN Gateway/IPsec, Express Connect, CEN if needed | Source–target connectivity, TLS, and throughput/latency tested |
+| DNS/certificates | Private/public DNS, TLS certificates, TTL/caching | Bidirectional resolution, cutover/revert plan |
+| Compute baseline | ECS/ACK/SAE runtimes per workload | Quotas, images, OS/JDK, AMI-equivalent/custom images |
+| Data landing | ApsaraDB RDS/PolarDB/OSS/NAS, encryption | Targets ready, backups, access permissions |
+| Identity and secrets | RAM roles, federated identity/LDAP bridge, KMS/secret management | Apps retrieve secrets, roles, and certs properly |
+| Observability | SLS, ARMS, CloudMonitor, audit trail | Metrics/logs/traces and alert routing usable |
+| Infrastructure as Code | ROS/Terraform templates, Git review | Reproducible network/dependencies, change records |
+| Billing & security | Tags, cost centers, budgets, Security Center/WAF as needed | Cost owner, security sign-off, and rollback criteria |
 
-Các dịch vụ/tính năng phụ thuộc region và nhu cầu. Đối với chuyển network hybrid, tài liệu Alibaba Cloud hỗ trợ **VPN Gateway** qua đường Internet có mã hóa IPsec hoặc **Express Connect** qua đường kết nối chuyên dụng; thiết kế cụ thể cần tính bandwidth, HA và phí. Kiểm tra CIDR **không overlap** trước khi định tuyến VPC–data center.
+Services/features depend on region and requirements. For hybrid network transitions, Alibaba Cloud docs support **VPN Gateway** over the Internet with IPsec encryption or **Express Connect** over dedicated circuits; specific designs must calculate bandwidth, HA, and fees. Verify **non-overlapping** CIDRs before routing VPC–data center.
 
-### 6.2. Kiểm thử hybrid là một gate, không phải lời hứa
+### 6.2. Hybrid Testing Is a Gate, Not a Promise
 
-Trước khi app cloud gọi DB/identity ở nguồn, đo ít nhất:
+Before cloud apps call on-prem DB/identity, measure at minimum:
 
-- DNS resolution từ cả hai phía, forward/reverse khi cần và TTL thực tế của cache.
-- TLS handshake, certificate chain, mutual TLS, truststore Java và hostname verification.
-- L4 port reachability; Security Group, firewall, route table, NAT, proxy, allowlists.
-- p50/p95/p99 **round-trip latency** trên tuyến có tải đại diện, packet loss, throughput.
-- Trường hợp link failover hoặc mất một tunnel/circuit, khả năng tiếp tục phục vụ.
-- Kết quả chạy integration tests và timeout/retry/circuit breaker của Spring Boot.
-- Thay đổi nguồn IP egress tới đối tác hoặc license service cần whitelist.
+- DNS resolution from both sides, forward/reverse if needed, and actual cache TTLs.
+- TLS handshake, certificate chain, mutual TLS, Java truststore, and hostname verification.
+- L4 port reachability; Security Groups, firewalls, route tables, NAT, proxies, allowlists.
+- p50/p95/p99 **round-trip latency** under representative load, packet loss, throughput.
+- Link failover or losing one tunnel/circuit, ability to continue serving.
+- Integration test results and Spring Boot timeouts/retries/circuit breakers.
+- Changed egress source IPs to partners or license services requiring allowlisting.
 
-**Ví dụ:** Nếu 40 round trips tới DB trên một request và liên kết mới tăng thêm 15 ms/round trip, riêng phần RTT lý thuyết có thể tăng khoảng **600 ms** (nếu các call tuần tự). Đây là ước tính đơn giản, chưa tính batching, pool, parallelism và network overhead; phải xác minh bằng trace. Khi SLO p95 là 300 ms, chia app và DB qua hybrid như thế không phù hợp.
+**Example:** If a request makes 40 round trips to the DB and the new link adds 15 ms/round trip, theoretical RTT alone may increase by about **600 ms** (if calls are sequential). This is a simple estimate, excluding batching, pooling, parallelism, and network overhead; verify with traces. When the p95 SLO is 300 ms, splitting app and DB over hybrid like this is unsuitable.
 
-## 7. Chọn chiến lược di chuyển cho từng ứng dụng
+## 7. Selecting the Migration Strategy per Application
 
-### 7.1. Các hướng xử lý workload
+### 7.1. Workload Disposition Options
 
-| Chiến lược | Khi phù hợp | Ảnh hưởng lên wave |
+| Strategy | When Suitable | Impact on Waves |
 | --- | --- | --- |
-| **Rehost** | Di chuyển VM gần như nguyên trạng sang ECS bằng SMC | Wave theo VM+network/runtime phụ thuộc; có thể thực hiện nhanh |
-| **Replatform** | Đổi MySQL tự quản sang RDS hoặc app từ VM sang container ACK/SAE | Cần compatibility tests và data sync/cutover riêng |
-| **Refactor/re-architect** | Tách shared state, giảm coupling, tách queue, API versioning | Có thể cần wave tiền đề trước migration |
-| **Repurchase/replace** | Chuyển sang dịch vụ tương đương của bên thứ ba | Cần hợp đồng/data export/API compatibility |
-| **Retire** | Ứng dụng không còn owner/consumer sau đánh giá | Không di chuyển; đóng theo change/decommission runbook |
-| **Retain** | Chưa thể di chuyển do compliance, vendor hoặc rủi ro | Giữ ở nguồn và lập hybrid dependency budget |
-| **Relocate** | Dịch chuyển cả môi trường/VM estate theo tính năng hỗ trợ | Cần xem capacity/network và mức độc lập thực tế |
+| **Rehost** | Move VM largely as-is to ECS via SMC | Wave grouped by VM + dependent network/runtime; fast execution |
+| **Replatform** | Switch self-managed MySQL to RDS or app from VM to ACK/SAE containers | Needs compatibility tests and dedicated data sync/cutover |
+| **Refactor/re-architect** | Decouple shared state, reduce coupling, introduce queues, API versioning | May require a prerequisite wave prior to migration |
+| **Repurchase/replace** | Move to an equivalent third-party service | Requires contracts/data export/API compatibility |
+| **Retire** | Application has no remaining owners/consumers after review | Not migrated; shut down per change/decommission runbook |
+| **Retain** | Cannot move yet due to compliance, vendor, or risk | Kept at source with a hybrid dependency budget |
+| **Relocate** | Move entire environment/VM estate per supported capabilities | Must evaluate capacity/network and true independence |
 
-Các thuật ngữ “R” là **khung quyết định kiến trúc**, không phải chế độ lựa chọn thống nhất trong mọi console Alibaba Cloud. Mỗi workload phải được owner ký xác nhận chiến lược và nêu tại sao.
+The "R" terms are an **architectural decision framework**, not a uniform option menu in every Alibaba Cloud console. Each workload's strategy must be signed off by its owner with rationale.
 
-### 7.2. Chọn nền tảng đích phù hợp
+### 7.2. Choosing the Right Target Platform
 
-- **ECS:** Dành cho ứng dụng VM/OS cần quyền điều khiển hệ điều hành, phù hợp rehost và bước chuyển tạm. **SMC** giúp di chuyển system/data disks được hỗ trợ; các ràng buộc OS, driver, licensing và agent cần kiểm tra.
-- **ACK:** Thích hợp workload container hóa, có manifests, probes, autoscaling, image registry ACR, config/secrets và đường rollout/rollback. Chuyển từ VM sang ACK là **replatform**, không chỉ copy disk.
-- **SAE:** Lựa chọn PaaS cho một số loại ứng dụng Java/container theo chức năng có sẵn; cần verify networking, runtime, namespace và data source.
-- **ApsaraDB RDS/PolarDB:** Quản lý database thay tự quản, cần compatibility, schema, extensions, limits, endpoints, backups và cơ chế chuyển writer. **DTS** thường phụ trách di chuyển dữ liệu giữa những nguồn/đích được hỗ trợ, không thay thế đánh giá schema.
-- **OSS:** Object storage cho ảnh/hóa đơn/backup; nếu ứng dụng cũ kỳ vọng POSIX semantics, **không tự xem OSS là NAS**. Có thể giữ NAS/migrate NAS nếu cần filesystem.
-- **Managed message/Redis:** Cần tương thích client protocol, message ordering, retries, TTL/evictions, persistence và semantic khác nhau; có thể phải đổi cấu hình ứng dụng.
+- **ECS:** For VM/OS apps needing OS control, suitable for rehost and interim steps. **SMC** helps migrate supported system/data disks; OS, driver, licensing, and agent constraints must be checked.
+- **ACK:** Suits containerized workloads with manifests, probes, autoscaling, ACR image registry, config/secrets, and rollout/rollback paths. Moving from VM to ACK is **replatform**, not merely copying disks.
+- **SAE:** PaaS option for certain Java/container applications per available features; verify networking, runtime, namespaces, and data sources.
+- **ApsaraDB RDS/PolarDB:** Managed databases replacing self-managed ones; check compatibility, schemas, extensions, limits, endpoints, backups, and writer-switch mechanisms. **DTS** usually handles data migration between supported source/target pairs, not replacing schema assessment.
+- **OSS:** Object storage for images/invoices/backups; if legacy apps expect POSIX semantics, **do not assume OSS acts like NAS**. Keep NAS/migrate to NAS if filesystem semantics are needed.
+- **Managed message/Redis:** Requires client protocol compatibility, message ordering, retries, TTL/evictions, persistence, and semantic differences; application configuration may need edits.
 
-Đích được chọn quyết định **ràng buộc giữa waves**: app cần sửa JDBC URL, SDK endpoint, cache behavior, authorization, filesystem semantics và sự tương thích của bản phát hành.
+The chosen target drives **inter-wave constraints**: apps must update JDBC URLs, SDK endpoints, cache behavior, authorization, filesystem semantics, and release compatibility.
 
-## 8. Ví dụ lập lịch migration wave từ dependency graph
+## 8. Example of Scheduling Migration Waves from a Dependency Graph
 
-### 8.1. Chốt các nhóm và điều kiện
+### 8.1. Finalizing Groups and Conditions
 
-Giả sử discovery đã xác nhận:
+Assume discovery confirmed:
 
-| Move group | Thành phần | Điều kiện trước khi cutover | Giới hạn đặc biệt |
+| Move Group | Components | Pre-Cutover Conditions | Special Limits |
 | --- | --- | --- | --- |
-| `G0 foundation` | Accounts, VPC, VPN, RAM, DNS, logging | Security/network sign-off | Không chuyển traffic production |
-| `G1 pilot` | Một app nội bộ không chứa dữ liệu nhạy cảm | G0 + monitoring ready | Dùng để hiệu chỉnh SMC/CI/CD |
-| `G2 identity bridge` | Auth proxy + secret/certificate trust | G0; xác minh on-prem auth vẫn khả dụng | Duy trì hybrid cho tới wave cuối |
-| `G3 catalog` | catalog-db + catalog-api + cache riêng | G0, G2; DTS seed và integration tests | Hỗ trợ source fallback read-only tạm |
-| `G4 orders data` | orders-db + invoice data prep | G0, G2; RDS/OSS đích, DTS/OSS preload, checksums | Không đổi writer khi còn sync lag không chấp nhận |
-| `G5 orders runtime` | orders-api + event producer/consumer compatibility | G4 ready, G2, synthetic tests | Cutover phối hợp với G4 writer switch |
-| `G6 reporting` | Reporting batch/job, analytics consumers | Orders schema/endpoint tương thích | Freeze kỳ chốt sổ |
-| `G7 retire` | Reverse proxy cũ, máy và dịch vụ legacy | Exit gates các wave trước đạt, observation đủ | Giữ dữ liệu/backup theo retention |
+| `G0 foundation` | Accounts, VPC, VPN, RAM, DNS, logging | Security/network sign-off | No production traffic shifted |
+| `G1 pilot` | Internal app with no sensitive data | G0 + monitoring ready | Used to calibrate SMC/CI/CD |
+| `G2 identity bridge` | Auth proxy + secret/certificate trust | G0; verify on-prem auth still reachable | Stays hybrid until final wave |
+| `G3 catalog` | `catalog-db` + `catalog-api` + dedicated cache | G0, G2; DTS seed and integration tests | Temporary read-only source fallback supported |
+| `G4 orders data` | `orders-db` + invoice data prep | G0, G2; target RDS/OSS, DTS/OSS preload, checksums | Do not switch writer while sync lag is unacceptable |
+| `G5 orders runtime` | `orders-api` + event producer/consumer compatibility | G4 ready, G2, synthetic tests | Cutover coordinated with G4 writer switch |
+| `G6 reporting` | Reporting batch/jobs, analytics consumers | Compatible orders schema/endpoint | Freeze during financial close |
+| `G7 retire` | Old reverse proxy, legacy machines and services | Previous wave exit gates met, sufficient observation | Retain data/backups per retention |
 
-**Điểm quan trọng:** `G4 orders data` bắt đầu **preload** từ nhiều ngày trước `G5`, nhưng thao tác **đổi writer DB** có thể phải diễn ra **trong cùng cửa sổ cutover G5**. Không nhầm "data migration task started" với "database đã cutover và an toàn cho app".
+**Key point:** `G4 orders data` starts **preloading** days before `G5`, while the **DB writer switch** may have to happen **inside the same G5 cutover window**. Do not confuse "data migration task started" with "database cut over and safe for the app."
 
-### 8.2. Ràng buộc đi trước dạng DAG
+### 8.2. Prerequisite Constraints as a DAG
 
 ~~~mermaid
 flowchart LR
@@ -415,113 +415,113 @@ flowchart LR
     P --> O
 ~~~
 
-Đồ thị trên là **task readiness graph** chứ không phải toàn bộ runtime dependency graph. Mũi tên `G4 → G5` nghĩa là seed/sync được xác minh trước cutover app, **không** có nghĩa source DB có thể bị tắt ngay khi G4 hoàn tất.
+This graph is a **task readiness graph**, not the full runtime dependency graph. The arrow `G4 → G5` means seeding/syncing is verified before app cutover—**not** that the source DB can be turned off once G4 finishes.
 
-### 8.3. Lịch wave mẫu
+### 8.3. Sample Wave Schedule
 
-| Wave | Khoảng thực thi giả lập | Workload/công việc chính | Gate để đóng wave |
+| Wave | Simulated Execution Window | Main Workloads/Tasks | Wave Closure Gate |
 | --- | --- | --- | --- |
-| **W0 Foundation** | Tuần 1–2 | Landing zone, hybrid connectivity, RAM/DNS/SLS/ARMS, quota | Network/identity/security tests pass |
-| **W1 Pilot** | Tuần 3 | Rehost một app nội bộ sang ECS bằng SMC | Smoke test, billing/ops/rollback drill pass |
-| **W2 Shared & catalog** | Tuần 4 | Auth bridge, catalog RDS preload và app cutover | Catalog SLO, JWT/TLS/DB reads, fallback verified |
-| **W3 Orders preparation** | Tuần 5 | DTS full+incremental orders-db, object data preload, schema tests, rehearsal | Data parity, lag, backup, app dry-run pass |
-| **W4 Orders cutover** | Tuần 6, cửa sổ đêm | Dừng ghi nguồn, catch-up DTS, switch DB writer và orders-api/queue | Order create/read, idempotency, p95/5xx, RPO pass |
-| **W5 Reporting** | Tuần 7 | Batch ETL/reporting, consumers, allowlist updates | Báo cáo và kỳ chốt sổ đúng |
-| **W6 Optimize/retire** | Tuần 8+ | Tối ưu chi phí, giám sát, decommission nguồn theo phê duyệt | Observation period và decommission gates đạt |
+| **W0 Foundation** | Weeks 1–2 | Landing zone, hybrid connectivity, RAM/DNS/SLS/ARMS, quotas | Network/identity/security tests pass |
+| **W1 Pilot** | Week 3 | Rehost an internal app to ECS via SMC | Smoke tests, billing/ops/rollback drill pass |
+| **W2 Shared & catalog** | Week 4 | Auth bridge, catalog RDS preload, and app cutover | Catalog SLO, JWT/TLS/DB reads, fallback verified |
+| **W3 Orders preparation** | Week 5 | DTS full+incremental `orders-db`, object data preload, schema tests, rehearsal | Data parity, lag, backups, app dry-run pass |
+| **W4 Orders cutover** | Week 6, night window | Stop source writes, catch up DTS, switch DB writer and `orders-api`/queue | Order create/read, idempotency, p95/5xx, RPO pass |
+| **W5 Reporting** | Week 7 | Batch ETL/reporting, consumers, allowlist updates | Reports and close-period checks accurate |
+| **W6 Optimize/retire** | Week 8+ | Cost optimization, monitoring, source decommission per approval | Observation period and decommission gates passed |
 
-Các mốc chỉ để luyện planning, **không** áp đặt một wave/tuần. W3 và W4 có thể là cùng một wave theo định nghĩa của tổ chức với giai đoạn pre-seed riêng. Điều quyết định là gắn **cùng cutover contract** cho orders data và application.
+Milestones are purely for planning practice and **do not** mandate one wave per week. W3 and W4 can belong to the same organizational wave with a separate pre-seed phase. What matters is binding **the same cutover contract** to orders data and the application.
 
-### 8.4. Danh sách cross-wave dependencies cần chủ động quản lý
+### 8.4. Cross-Wave Dependency Register to Actively Manage
 
-| Consumer đã chuyển | Dependency còn ở nguồn | Cầu nối tạm | Điều kiện phải đo |
+| Migrated Consumer | Dependency Remaining at Source | Temporary Bridge | Conditions to Measure |
 | --- | --- | --- | --- |
-| catalog-api (cloud) | Legacy identity directory | Auth bridge qua VPN/Express Connect | Latency login, TLS, outage failover |
-| orders-api (cloud) | Legacy partner payment API | Egress IP ổn định, allowlist, TLS | Timeouts, retry, source IP, audit |
-| reporting-job (chưa chuyển) | RDS mới trên cloud | Đường hybrid read-only được phê duyệt | Query latency, bandwidth, quyền dữ liệu |
-| invoice-worker (cloud) | NAS cũ chưa preload hết | Chỉ đọc qua hybrid hoặc tạm giữ worker ở nguồn | File integrity, path/ACL, latency |
-| Legacy monitoring | Cloud application logs | SLS export/forwarding phù hợp | Alert ownership, retention, time sync |
+| `catalog-api` (cloud) | Legacy identity directory | Auth bridge over VPN/Express Connect | Login latency, TLS, outage failover |
+| `orders-api` (cloud) | Legacy partner payment API | Stable egress IP, allowlist, TLS | Timeouts, retries, source IP, audit |
+| `reporting-job` (not yet moved) | New cloud RDS | Approved read-only hybrid path | Query latency, bandwidth, data permissions |
+| `invoice-worker` (cloud) | Old NAS not fully preloaded | Read-only over hybrid or keep worker at source temporarily | File integrity, paths/ACL, latency |
+| Legacy monitoring | Cloud application logs | Suitable SLS export/forwarding | Alert ownership, retention, time sync |
 
-Không được để những edge này "ẩn" trong kế hoạch. Mỗi edge phải có **bridge owner**, thời hạn tồn tại, cost/latency budget và task đóng bridge khi decommission.
+Never leave these edges "hidden" in the plan. Every edge needs a **bridge owner**, expiration date, cost/latency budget, and a bridge-closure task upon decommissioning.
 
-## 9. Gắn từng nhóm di chuyển với công cụ Alibaba Cloud
+## 9. Mapping Each Move Group to Alibaba Cloud Tools
 
-### 9.1. Server Migration Center (SMC) cho máy chủ
+### 9.1. Server Migration Center (SMC) for Servers
 
-**SMC** phục vụ các nguồn server được hỗ trợ (máy vật lý, VM trong các hypervisor, instance từ cloud khác) và chuyển system/data disks tới Alibaba Cloud ECS. Theo tài liệu SMC cập nhật tháng 10/2026, có thể thực hiện **full migration**, sau đó **incremental migration** theo khoảng đồng bộ cấu hình, giúp giảm lượng dữ liệu phải chuyển vào lúc cutover.
+**SMC** handles supported server sources (physical machines, VMs on hypervisors, instances from other clouds) and migrates system/data disks to Alibaba Cloud ECS. Per SMC docs updated Oct 2026, you can run **full migration**, followed by **incremental migration** on a configured sync interval, reducing data transferred during cutover.
 
-Workflow đề xuất:
+Recommended workflow:
 
-1. Khảo sát OS/kernel, boot mode, filesystem, disk IDs, cấu trúc mount, drivers, license, local users, Java runtime và endpoints.
-2. Chuẩn bị RAM, snapshot service, target region, VPC/vSwitch/SG, quota và đường mạng từ source tới SMC/dịch vụ đích.
-3. Import migration source, cấu hình task và đích ECS image hoặc instance theo loại nguồn và khả năng hỗ trợ.
-4. Chạy full migration rồi incremental sync, theo dõi errors, snapshot/disk scope và tốc độ.
-5. Tạo môi trường test ở đích; kiểm tra boot, Java service, dữ liệu, DNS, auth, log, certificates và hệ thống file.
-6. Trong cutover window, quiesce/drain nguồn ghi và hoàn tất delta theo cơ chế phù hợp, kiểm chứng target rồi chuyển routing.
-7. Giữ nguồn để rollback theo thời hạn có kiểm soát; chỉ decommission khi mọi consumer đã chuyển và dữ liệu đã được xác minh.
+1. Survey OS/kernel, boot mode, filesystems, disk IDs, mount layout, drivers, licenses, local users, Java runtime, and endpoints.
+2. Prepare RAM, snapshot service, target region, VPC/vSwitch/SG, quotas, and network path from source to SMC/target services.
+3. Import the migration source, configure the task and target ECS image or instance per source type and support scope.
+4. Run full migration then incremental sync, monitoring errors, snapshot/disk scope, and speed.
+5. Build a test environment at the target; test boot, Java services, data, DNS, auth, logs, certificates, and filesystems.
+6. During the cutover window, quiesce/drain source writes, finish the final delta per the supported mechanism, verify the target, and shift routing.
+7. Retain the source for rollback over a controlled period; decommission only after all consumers move and data is verified.
 
-**Giới hạn:** Việc SMC sao chép server trong lúc source vẫn hoạt động **không có nghĩa chuyển ứng dụng hoàn toàn không gián đoạn**. DNS/cache/DB sessions, downtime khi đổi writer và tương thích OS/app vẫn cần runbook. SMC không thay DTS cho DB transaction consistency.
+**Limitation:** Copying a server with SMC while the source stays live **does not mean zero-disruption application migration**. DNS/caches/DB sessions, writer-switch downtime, and OS/app compatibility still require a runbook. SMC does not replace DTS for DB transaction consistency.
 
-SMC được tài liệu mô tả là dịch vụ miễn phí, nhưng ECS, disks, snapshots, public/private network hoặc tài nguyên tạo để kiểm thử vẫn có thể phát sinh phí.
+SMC is documented as a free service, though ECS, disks, snapshots, public/private networking, or test resources created can still incur charges.
 
-### 9.2. Data Transmission Service (DTS) cho database
+### 9.2. Data Transmission Service (DTS) for Databases
 
-**DTS** hỗ trợ di chuyển giữa các nguồn/đích database được công bố, theo những loại task:
+**DTS** supports migrating between published database sources and targets using these task types:
 
-- **Schema migration:** Chuyển cấu trúc, nhưng phải kiểm tra phiên bản engine, collation/charset, views, triggers, procedures và khả năng tương thích.
-- **Full migration:** Chuyển dữ liệu hiện có; nếu vẫn có writes sau đó mà không bắt incremental, đích có thể thiếu thay đổi.
-- **Incremental migration:** Bắt thay đổi từ source logs (ví dụ binlog của MySQL), đồng bộ phần phát sinh sau full load để giảm gián đoạn.
+- **Schema migration:** transfers structure, though engine versions, collation/charset, views, triggers, procedures, and compatibility must be checked.
+- **Full migration:** transfers existing data; if writes continue without incremental capture, the target misses subsequent changes.
+- **Incremental migration:** captures changes from source logs (e.g., MySQL binlogs), syncing post-full-load deltas to shrink disruption.
 
-Với một cơ sở dữ liệu đang phục vụ write liên tục, hướng dẫn DTS 2026 khuyến nghị chọn **schema + full + incremental trong cùng task phù hợp**. Không tạo full-only rồi bổ sung incremental sau nhiều giờ nếu muốn bảo toàn những thay đổi xen giữa.
+For a database serving continuous writes, 2026 DTS guidance recommends choosing **schema + full + incremental within a single appropriate task**. Do not create a full-only task and add incremental hours later if you need to preserve changes in between.
 
-| Preflight DTS | Nội dung cần xác nhận |
+| DTS Preflight | What to Confirm |
 | --- | --- |
 | Compatibility | Source/destination engine, version, table types, PK, DDL, charset, schema |
-| Security | RAM/cross-account authorizations, DB accounts, binlog permissions, TLS, whitelist |
-| Network | VPN/Express Connect/public connection thực tế, route, firewall và peak throughput |
-| Source health | CPU/IOPS/connection/transaction log retention khi copy và đồng bộ |
-| Parity | Table row counts, checksum/sample queries, dữ liệu bị skip/conflict |
-| Synchronization lag | Latency trong giờ cao điểm, không chỉ khi không có giao dịch |
-| Destination writes | Không cho workload khác ghi vào đối tượng đang được DTS migration quản lý |
-| Cutover | Freeze writes, drain jobs, wait catch-up, switch writer, disable/terminate task đúng thời điểm |
-| Recovery | Backup/PITR, khả năng roll-forward/rollback, reconciliations khi đã có writes tại đích |
+| Security | RAM/cross-account authorizations, DB accounts, binlog privileges, TLS, whitelists |
+| Network | Actual VPN/Express Connect/public connection, routes, firewalls, and peak throughput |
+| Source health | CPU/IOPS/connections/transaction log retention during copy and sync |
+| Parity | Table row counts, checksums/sample queries, skipped/conflicted records |
+| Synchronization lag | Latency during peak hours, not just idle periods |
+| Destination writes | Prevent other workloads from writing to objects managed by DTS migration |
+| Cutover | Freeze writes, drain jobs, wait catch-up, switch writer, disable/terminate task at the right time |
+| Recovery | Backup/PITR, roll-forward/rollback capability, reconciliation once target receives writes |
 
-**Cảnh báo quan trọng:** DTS task có thể ghi đè hoặc xung đột dữ liệu tại destination nếu ứng dụng khác ghi vào cùng objects. Sau khi chuyển writer, theo hướng dẫn sản phẩm phải dừng/giải phóng task hoặc thu hồi quyền ghi của DTS tại thời điểm phù hợp; không để một task cũ tự chạy lại rồi tác động dữ liệu mới của production.
+**Important warning:** A DTS task can overwrite or conflict with target data if another application writes to the same objects. After switching writers, product docs require stopping/releasing the task or revoking DTS write privileges at the right moment; never let an old task auto-resume and affect new production data.
 
-### 9.3. Di chuyển object/file với OSS, NAS và Data Online Migration
+### 9.3. Migrating Objects/Files with OSS, NAS, and Data Online Migration
 
-- **OSS** dùng cho object data như ảnh, PDF, logs, archives. Các lựa chọn gồm `ossutil`, Data Online Migration và offline transport cho khối lượng rất lớn/tốc độ mạng thấp.
-- **Data Online Migration** hỗ trợ nhiều nguồn object storage bên ngoài và một số nguồn file, chuyển dữ liệu vào Alibaba Cloud OSS. Có thể cấu hình hạn chế tốc độ, theo dõi tiến trình và cần kiểm tra metadata/permission/overwrite policy.
-- **Data Transport** offline phù hợp với nguồn hàng chục TB đến PB khi giới hạn Internet; phải tính shipping, compliance, bảo mật và vòng đời dữ liệu.
-- **NAS** phù hợp khi ứng dụng kỳ vọng file system semantics, permission, locking/rename. **Không** đổi trực tiếp một mount POSIX thành OSS API khi code chưa được điều chỉnh.
+- **OSS** serves object data like images, PDFs, logs, and archives. Options include `ossutil`, Data Online Migration, and offline transport for massive volumes/low network speed.
+- **Data Online Migration** supports many external object storage sources and certain file sources, moving data into Alibaba Cloud OSS. Speed limits can be configured, progress tracked, and metadata/permissions/overwrite policies must be verified.
+- **Data Transport** offline migration fits tens of TB to PB when Internet links are constrained; factor in shipping, compliance, security, and data lifecycle.
+- **NAS** fits when apps expect filesystem semantics, permissions, and locking/renaming. **Do not** swap a POSIX mount directly to OSS APIs without updating code.
 
-Quy trình object preloading:
+Object preloading workflow:
 
-1. Inventory bucket/path, object count, bytes, file sizes, metadata, ACL, encryption, versioning và retention/legal hold.
-2. Chuẩn bị OSS bucket đích, quyền RAM, encryption, region và network endpoint.
-3. Chạy full copy với throttling phù hợp để không làm nghẽn nguồn.
-4. Lặp delta copy/reconciliation cho file mới/thay đổi, ghi log transfer errors.
-5. Verify object counts, total bytes, checksums hoặc sample reads với metadata source.
-6. Chuyển ứng dụng sang đích đúng SDK endpoint, ACL/content type, presigned URLs và path scheme.
-7. Chỉ ngừng/xóa nguồn sau khi kiểm chứng ứng dụng, backup và thời gian giữ dữ liệu.
+1. Inventory buckets/paths, object counts, bytes, file sizes, metadata, ACLs, encryption, versioning, and retention/legal hold.
+2. Prepare the target OSS bucket, RAM permissions, encryption, region, and network endpoint.
+3. Run full copy with appropriate throttling to avoid saturating the source.
+4. Repeat delta copies/reconciliation for new/modified files, logging transfer errors.
+5. Verify object counts, total bytes, checksums, or sample reads against source metadata.
+6. Switch applications to the target with correct SDK endpoints, ACLs/content types, presigned URLs, and path schemes.
+7. Retire/delete the source only after app verification, backups, and retention periods.
 
-### 9.4. Mapping công cụ theo use case
+### 9.4. Tool Mapping by Use Case
 
-| Source/workload | Đích đề xuất | Công cụ/chiến thuật | Gate |
+| Source/Workload | Suggested Target | Tool/Tactic | Gate |
 | --- | --- | --- | --- |
-| VM Java legacy | ECS | SMC full + incremental + test image | Boot, disk, OS/JVM, network và app pass |
-| Java container-ready | ACK hoặc SAE theo yêu cầu | CI/CD, ACR, manifests, readiness probes | Rollout, logs, integration và SLO pass |
-| MySQL tự quản | RDS MySQL | DTS schema/full/incremental nếu combo được hỗ trợ | Data parity, lag, backup, writer plan |
-| Dữ liệu object | OSS | Data Online Migration/ossutil/offline | Object counts, checksums, metadata và permissions |
-| Shared identity | Hybrid auth bridge/SSO | VPN/Express Connect, certs, federation | Authentication từ cả hai phía |
-| Queue/event | Managed message service phù hợp | Versioned contract, producer/consumer handoff | Không mất/nhân đôi business effects |
-| Load balancing | ALB/SLB, DNS | Shadow path, weight/cutover và drain | Health, TLS, failback path |
-| Hạ tầng nền tảng | VPC/RAM/RDS/ACK/OSS | ROS/Terraform và security approvals | Tái tạo được config và có audit |
+| Legacy Java VM | ECS | SMC full + incremental + test image | Boot, disks, OS/JVM, network, and app pass |
+| Container-ready Java | ACK or SAE as needed | CI/CD, ACR, manifests, readiness probes | Rollout, logs, integration, and SLO pass |
+| Self-managed MySQL | RDS MySQL | DTS schema/full/incremental if combo supported | Data parity, lag, backups, writer plan |
+| Object data | OSS | Data Online Migration/ossutil/offline | Object counts, checksums, metadata, and permissions |
+| Shared identity | Hybrid auth bridge/SSO | VPN/Express Connect, certs, federation | Authentication from both sides |
+| Queues/events | Suitable managed message service | Versioned contracts, producer/consumer handoff | No lost/duplicated business effects |
+| Load balancing | ALB/SLB, DNS | Shadow path, weights/cutover, and drain | Health, TLS, failback path |
+| Foundation infra | VPC/RAM/RDS/ACK/OSS | ROS/Terraform and security approvals | Reproducible config with audit |
 
-Các công cụ là **định hướng**, không phải cam kết mọi source/engine/version/region đều được hỗ trợ. Verify đúng product docs trước khi mua/tạo migration task.
+Tools are **directional guidelines**, not guarantees that every source/engine/version/region is supported. Verify exact product docs before purchasing/creating migration tasks.
 
-## 10. Tách giai đoạn preload với cutover
+## 10. Separating Preload from Cutover
 
-### 10.1. Dữ liệu có thể copy sớm, quyền ghi chỉ chuyển khi đã sẵn sàng
+### 10.1. Data Can Copy Early; Write Authority Shifts Only When Ready
 
 ~~~mermaid
 sequenceDiagram
@@ -545,34 +545,34 @@ sequenceDiagram
     Lead->>Target: Observe SLO and close migration task safely
 ~~~
 
-Đây là **mẫu điều phối**, không phải API chung cho ba công cụ. Một số đối tượng file không hỗ trợ CDC liên tục; cần delta-scan hoặc khoảng dừng ghi để bảo đảm parity. Source of truth phải được chỉ định cụ thể theo thời điểm.
+This is an **orchestration pattern**, not a single shared API across the three tools. Some file objects do not support continuous CDC; delta scans or a write-freeze pause are needed to guarantee parity. The source of truth must be explicitly designated at each point in time.
 
-### 10.2. Bảng chuyển quyền ghi
+### 10.2. Write Authority Handoff Table
 
-| Thành phần | Writer trước | Điểm chuyển | Writer sau |
+| Component | Writer Before | Switch Point | Writer After |
 | --- | --- | --- | --- |
-| `orders-db` | MySQL on-prem | Freeze/drain → DTS catch-up → xác minh → cấu hình JDBC | ApsaraDB RDS |
-| `invoice-files` | NAS/object store cũ | Manifest parity + freeze file writes | OSS/NAS mới |
-| `order-events` | Broker cũ | Drain/stop producers, switch routes/consumers | Broker mới |
-| `orders-api` | VM Java cũ | ALB/DNS/ingress switch theo approved plan | ECS/ACK/SAE mới |
-| `identity-core` | LDAP cũ | Có thể chưa chuyển writer | Hybrid auth bridge |
+| `orders-db` | On-prem MySQL | Freeze/drain → DTS catch-up → verify → update JDBC | ApsaraDB RDS |
+| `invoice-files` | Old NAS/object store | Manifest parity + freeze file writes | New OSS/NAS |
+| `order-events` | Old broker | Drain/stop producers, switch routes/consumers | New broker |
+| `orders-api` | Old Java VM | ALB/DNS/ingress switch per approved plan | New ECS/ACK/SAE |
+| `identity-core` | Old LDAP | May not switch writer yet | Hybrid auth bridge |
 
-Đặc biệt với DB, **không bật dual writers** nếu chưa có cơ chế multi-master, conflict resolution và reconciliation được kiểm chứng. Một wave có thể chạy workload ở hai địa điểm, nhưng chỉ một nguồn ghi chính cho một domain dữ liệu nếu business contract yêu cầu.
+Especially for DBs, **never enable dual writers** without verified multi-master, conflict-resolution, and reconciliation mechanisms. A wave may run workloads in both locations, but only one primary write source per data domain if required by the business contract.
 
-### 10.3. Connection draining và DNS
+### 10.3. Connection Draining and DNS
 
-- DNS TTL giảm trước cutover chỉ là một trợ giúp; client cache/JVM DNS cache và connection pools có thể giữ endpoint cũ.
-- Với ALB/SLB, kiểm tra listener/target group, session affinity, connection draining, long-lived requests và health checks.
-- Đóng ghi cần bao gồm background jobs, consumers, cron tasks và third-party integrations, không chỉ request từ web.
-- Khi đổi JDBC URL, xác nhận TLS truststore, DB user, connection pool, retry/idempotency và timeout.
-- Dịch vụ đối tác whitelist IP cần duyệt egress IP mới **trước cutover** và cả đường failback.
+- Lowering DNS TTL before cutover only helps partially; client/JVM DNS caches and connection pools can retain old endpoints.
+- With ALB/SLB, check listeners/target groups, session affinity, connection draining, long-lived requests, and health checks.
+- Freezing writes must include background jobs, consumers, cron tasks, and third-party integrations, not just web requests.
+- When changing JDBC URLs, confirm TLS truststores, DB users, connection pools, retries/idempotency, and timeouts.
+- Partner services allowlisting IPs must approve new egress IPs **before cutover**, as well as the failback path.
 
-## 11. Wave charter và phân vai vận hành
+## 11. Wave Charter and Operational Roles
 
-### 11.1. Wave charter nội bộ mẫu
+### 11.1. Sample Internal Wave Charter
 
 ~~~yaml
-# Đây là schema quản lý wave tự thiết kế, không phải YAML SMC/DTS/ROS.
+# Self-designed wave management schema, NOT SMC/DTS/ROS YAML.
 wave_id: W4-orders-cutover
 program: commerce-to-alibaba
 status: planned
@@ -629,87 +629,87 @@ rollback_plan_ref: INTERNAL_ROLLBACK_RUNBOOK
 evidence_ref: INTERNAL_WAVE_REPORT
 ~~~
 
-Mốc `2026-12-12T16:00:00Z` tương ứng **23:00 ngày 12/12 theo Việt Nam (UTC+7)** hoặc **00:00 ngày 13/12 theo UTC+8**. Cần ghi timezone rõ khi thông báo lịch trực vận hành, tránh nhầm đêm giữa hai ngày.
+`2026-12-12T16:00:00Z` corresponds to **23:00 on Dec 12 in Vietnam (UTC+7)** or **00:00 on Dec 13 in UTC+8**. Always state timezones clearly when announcing on-call shifts to avoid mixing up nights across date boundaries.
 
-### 11.2. RACI và sự phụ thuộc vào con người
+### 11.2. RACI and Human Dependencies
 
-| Vai trò | Trước wave | Khi cutover | Sau wave |
+| Role | Before Wave | During Cutover | After Wave |
 | --- | --- | --- | --- |
-| Wave commander | Chốt phạm vi, họp go/no-go | Điều phối từng bước, pause/rollback decision | Ký biên bản, theo dõi incident |
-| Network owner | VPC, VPN, Express Connect, SG, DNS | Route/ALB/DNS cutover/failback | Giám sát hybrid path còn tồn |
-| DBA/data owner | DTS, PITR, parity, schema compatibility | Freeze writer, catch-up, switch RDS | Kiểm tra counts/lag/constraints |
-| App owner | Java config, release, dependency review | Chuyển runtime/traffic, smoke tests | Theo dõi business/error/latency |
-| Security | IAM/RAM, TLS, audit, data location | Kiểm tra changes/exposure | Retention và compliance proof |
-| Business approver | Chấp nhận RPO/RTO và window | Quyết định tiếp tục hay no-go | Ký nghiệm thu nghiệp vụ |
-| FinOps/operations | Dự toán dual-run | Theo dõi billing/network use | Cleanup, tối ưu chi phí |
+| Wave commander | Finalize scope, lead go/no-go | Coordinate each step, pause/rollback decision | Sign report, track incidents |
+| Network owner | VPC, VPN, Express Connect, SG, DNS | Route/ALB/DNS cutover/failback | Monitor remaining hybrid paths |
+| DBA/data owner | DTS, PITR, parity, schema compatibility | Freeze writer, catch-up, switch RDS | Verify counts/lag/constraints |
+| App owner | Java configs, releases, dependency review | Switch runtime/traffic, smoke tests | Monitor business/errors/latency |
+| Security | IAM/RAM, TLS, audit, data location | Review changes/exposure | Retention and compliance proof |
+| Business approver | Accept RPO/RTO and window | Decide proceed or no-go | Sign business acceptance |
+| FinOps/operations | Estimate dual-run costs | Track billing/network usage | Cleanup, cost optimization |
 
-Không lên lịch hai production cutovers cùng sử dụng toàn bộ DBA/network team trong cùng cửa sổ. Cần năng lực ứng phó incident ngoài kế hoạch, không sử dụng 100% người trực trên giấy.
+Do not schedule two production cutovers consuming the entire DBA/network team in the same window. Retain capacity for unplanned incidents instead of allocating 100% of on-call staff on paper.
 
-## 12. Go/no-go, nghiệm thu và rollback của wave
+## 12. Wave Go/No-Go, Acceptance, and Rollback
 
-### 12.1. Entry gates
+### 12.1. Entry Gates
 
-Trước cutover production cần:
+Before production cutover, verify:
 
-1. Dependency graph và asset inventory được owner xác nhận, gồm những edge chưa quan sát đủ.
-2. Network hybrid có DNS/TLS/latency/throughput đạt kiểm thử thực tế, không chỉ ping.
-3. Target VPC/SG/RAM/KMS, quota, backup/PITR, monitoring và DR đã sẵn.
-4. SMC/DTS/OSS migration tasks đạt trạng thái yêu cầu, data parity và lag trong ngưỡng.
-5. Contract, schema, Java runtime, image/library, certificates và secret versions phù hợp.
-6. Có kế hoạch **freeze writes, switch writer và tránh split brain**.
-7. Smoke/integration tests, business acceptance tests và rehearsal có bằng chứng.
-8. Đúng người và giờ trực; business owner, security, vendor approvals đã có.
-9. Không xung đột với release freeze, financial closing, campaign hoặc incident nghiêm trọng.
-10. RTO/RPO, rollback, point-of-no-simple-return và communication plan được chấp nhận.
+1. Dependency graph and asset inventory confirmed by owners, including under-observed edges.
+2. Hybrid network passes real DNS/TLS/latency/throughput tests, not just ping.
+3. Target VPC/SG/RAM/KMS, quotas, backups/PITR, monitoring, and DR ready.
+4. SMC/DTS/OSS migration tasks at required state, data parity and lag within thresholds.
+5. Contracts, schemas, Java runtime, images/libraries, certificates, and secret versions aligned.
+6. Plan in place to **freeze writes, switch writers, and prevent split-brain**.
+7. Smoke/integration tests, business acceptance tests, and rehearsals have evidence.
+8. Correct staff and shift hours; business owner, security, and vendor approvals obtained.
+9. No conflicts with release freezes, financial closing, campaigns, or major incidents.
+10. RTO/RPO, rollback, point-of-no-simple-return, and communication plan accepted.
 
-### 12.2. Runbook cutover
+### 12.2. Cutover Runbook
 
 ~~~text
-[ ] Xác nhận thời điểm theo UTC và giờ địa phương, đủ nhân sự
-[ ] Ghi change ticket, wave ID, target IDs và current health
-[ ] Freeze config changes ngoài phạm vi wave
-[ ] Drain web requests, jobs, queue producers/consumers phù hợp
-[ ] Freeze database/file writes tại nguồn
-[ ] Verify DTS lag == 0 hoặc ngưỡng chấp nhận và dữ liệu nhất quán
-[ ] Verify OSS/NAS delta copy, checksum/metadata
-[ ] Switch primary writer/DB endpoints và ứng dụng
-[ ] Update ALB/DNS/ingress route hoặc traffic weights
-[ ] Smoke test login, browse, order create/read, invoice, events
-[ ] Kiểm tra p95, 5xx, DB pool, queue lag, auth errors, logs
-[ ] Ghi quyết định accept / hold / rollback và người phê duyệt
-[ ] Duy trì observation window và source retention theo policy
+[ ] Confirm timestamps in UTC and local time, full staffing present
+[ ] Record change ticket, wave ID, target IDs, and current health
+[ ] Freeze config changes outside wave scope
+[ ] Drain web requests, jobs, queue producers/consumers as planned
+[ ] Freeze database/file writes at source
+[ ] Verify DTS lag == 0 or within threshold and data consistent
+[ ] Verify OSS/NAS delta copy, checksums/metadata
+[ ] Switch primary writer/DB endpoints and applications
+[ ] Update ALB/DNS/ingress routes or traffic weights
+[ ] Smoke test login, browse, order create/read, invoices, events
+[ ] Check p95, 5xx, DB pools, queue lag, auth errors, logs
+[ ] Record accept / hold / rollback decision and approver
+[ ] Maintain observation window and source retention per policy
 ~~~
 
-### 12.3. Exit gates
+### 12.3. Exit Gates
 
-| Lớp | Bằng chứng nghiệm thu | Nếu không đạt |
+| Layer | Acceptance Evidence | If Failed |
 | --- | --- | --- |
-| Compute/network | ECS/ACK Ready, route/DNS/ALB khỏe, TLS đúng | Hold wave, điều tra/hạ traffic |
-| Database/data | RDS schema, counts, checkpoint, backup, no double writer | Không declare complete; data runbook |
-| Files/events | OSS/NAS integrity, queue replay/idempotency | Reconcile trước mở full traffic |
-| Application | Spring Boot health + order/invoice/payment sandbox | Fail business gate, dừng rollout |
-| SLO | 5xx, p95/p99, availability và queue delay trong ngưỡng | Rollback hoặc roll-forward theo quyết định |
-| Security | RAM/SG, secrets, KMS, audit/data residency pass | Không ký production acceptance |
-| Operations | Monitoring, alert routing, owner/runbook cập nhật | Giữ wave ở observation |
-| Budget | Temporary resources, data transfer, dual-run dưới cap | Tạo exception/điều chỉnh được phê duyệt |
-| Business | Chủ nghiệp vụ xác nhận giao dịch | Không decommission nguồn |
+| Compute/network | ECS/ACK Ready, healthy routes/DNS/ALB, valid TLS | Hold wave, investigate/shift traffic down |
+| Database/data | RDS schema, counts, checkpoints, backups, no double writer | Do not declare complete; follow data runbook |
+| Files/events | OSS/NAS integrity, queue replay/idempotency | Reconcile before opening full traffic |
+| Application | Spring Boot health + order/invoice/payment sandbox | Fail business gate, halt rollout |
+| SLO | 5xx, p95/p99, availability, and queue delay within thresholds | Rollback or roll-forward per decision |
+| Security | RAM/SG, secrets, KMS, audit/data residency pass | Do not sign production acceptance |
+| Operations | Monitoring, alert routing, owners/runbooks updated | Keep wave in observation |
+| Budget | Temporary resources, data transfer, dual-run under cap | File exception/approved adjustment |
+| Business | Business owner confirms transactions | Do not decommission source |
 
-### 12.4. Điểm không thể rollback đơn giản
+### 12.4. Point of No Simple Rollback
 
-Trước khi destination nhận writes, việc trả traffic về nguồn có thể tương đối đơn giản nếu nguồn còn là writer và không có in-flight changes. **Sau khi target nhận giao dịch mới**, đổi DNS về source không đồng bộ sẽ làm mất hoặc chia tách giao dịch.
+Before the destination accepts writes, returning traffic to the source can be relatively simple if the source remains the writer and no in-flight changes occurred. **Once the target receives new transactions**, flipping DNS back to an out-of-sync source will lose or split transactions.
 
-Bởi vậy nên ghi rõ:
+Therefore explicitly state:
 
-- **Trước writer switch:** abort wave, app tiếp tục dùng source; kiểm tra jobs/requests đang chạy.
-- **Sau writer switch nhưng chưa có writes:** Có thể failback khi đã xác nhận nguồn vẫn hợp lệ và không có transaction mới.
-- **Sau target writes:** Cần reverse data migration có hỗ trợ, business reconciliation/compensation hoặc **roll forward ở target**. Không tạo hai writers theo phản xạ.
-- **Không có rollback dữ liệu khả thi trong RTO:** Đây là hard risk; thay đổi thiết kế hoặc hạn chế cutover cho tới khi có biện pháp.
+- **Before writer switch:** abort wave, app continues using source; inspect running jobs/requests.
+- **After writer switch but before writes:** can fail back after confirming source is still valid with zero new transactions.
+- **After target writes:** requires supported reverse data migration, business reconciliation/compensation, or **rolling forward at the target**. Never reflexively enable two writers.
+- **No feasible data rollback within RTO:** this is a hard risk; redesign or restrict cutover until a mitigation exists.
 
-SMC/DTS không tự biến migration một chiều thành phương án rollback an toàn cho mọi nguồn.
+SMC/DTS do not automatically turn a one-way migration into a safe rollback option for every source.
 
-## 13. Ước lượng thời gian, tài nguyên và ngân sách
+## 13. Estimating Time, Resources, and Budget
 
-### 13.1. Critical path và concurrency
+### 13.1. Critical Path and Concurrency
 
 ~~~text
 wave_duration =
@@ -719,11 +719,11 @@ wave_duration =
 critical_path = longest path through precedence-dependent tasks
 ~~~
 
-Nhiều task preload/test có thể chạy song song, nhưng các **DB cutovers** có thể bị giới hạn bởi 2 DBAs, mỗi cutover cần 2 người. Vì vậy, dù nhiều database đã preload xong, kế hoạch vẫn có thể chỉ cho **1 DB cutover đồng thời**. Đây là ràng buộc năng lực, không phải dependency runtime.
+Many preload/testing tasks can run in parallel, but **DB cutovers** may be constrained by 2 DBAs where each cutover needs 2 people. Thus, even if multiple databases finish preloading, the plan may allow only **1 concurrent DB cutover**. This is a capacity constraint, not a runtime dependency.
 
-### 13.2. Ước lượng data transfer
+### 13.2. Estimating Data Transfer
 
-Ví dụ 500 GB dữ liệu qua liên kết có **100 Mb/s throughput thực tế**:
+Example: 500 GB of data over a link with **100 Mb/s actual throughput**:
 
 ~~~text
 500 GB * 8 = 4,000 Gb
@@ -731,27 +731,27 @@ Ví dụ 500 GB dữ liệu qua liên kết có **100 Mb/s throughput thực t�
 4,000 Gb / 0.1 Gb/s = 40,000 seconds ≈ 11.1 hours
 ~~~
 
-Đây là **giới hạn lý thuyết theo đơn vị thập phân** nếu duy trì đúng 100 Mb/s, không bao gồm source read speed, target write capacity, encryption, packet overhead, throttling, metadata, retry, file count, DB constraints. Data copy có thể chiếm nhiều ngày trong thực tế. Với incremental dữ liệu thay đổi 35 GB/ngày, throughput thực phải vượt tốc độ sinh dữ liệu trong peak để backlog giảm trước cutover.
+This is a **decimal-unit theoretical bound** assuming a steady 100 Mb/s, excluding source read speed, target write capacity, encryption, packet overhead, throttling, metadata, retries, file counts, and DB constraints. Data copy can take days in practice. With an incremental daily change rate of 35 GB/day, real throughput must exceed peak data generation so the backlog shrinks before cutover.
 
-### 13.3. Chấm điểm candidate nhưng tôn trọng hard constraints
+### 13.3. Scoring Candidates While Respecting Hard Constraints
 
-| Tiêu chí (điểm 1–5) | Điểm cao nghĩa là | Trọng số minh họa |
+| Criterion (1–5 scale) | High Score Means | Illustrative Weight |
 | --- | --- | ---: |
-| Business value | Nhiều giá trị khi di chuyển | 20% |
-| Technical readiness | IaC, runtime, test, owner đầy đủ | 20% |
-| Dependency simplicity | Ít phụ thuộc hoặc bridge được duyệt | 20% |
-| Risk/rollback safety | Blast radius nhỏ, failback có kiểm chứng | 20% |
-| Data readiness | Full copy/lag/parity đạt | 10% |
-| Team/window availability | Đủ nhân sự và cửa sổ | 10% |
+| Business value | High value when migrated | 20% |
+| Technical readiness | IaC, runtime, tests, owners ready | 20% |
+| Dependency simplicity | Few dependencies or approved bridge | 20% |
+| Risk/rollback safety | Small blast radius, tested failback | 20% |
+| Data readiness | Full copy/lag/parity met | 10% |
+| Team/window availability | Sufficient staffing and window | 10% |
 
 ~~~text
 score = 0.20*value + 0.20*readiness + 0.20*simplicity
       + 0.20*safety + 0.10*data + 0.10*capacity
 ~~~
 
-**Hãy lọc các hard blockers trước khi xếp score.** Một app được 4,8/5 vẫn không được di chuyển nếu thiếu quyền pháp lý xử lý dữ liệu, RDS không có PITR, hoặc vendor chưa duyệt IP.
+**Filter hard blockers before ranking scores.** An app scoring 4.8/5 still cannot migrate if legal data-processing authorization is missing, RDS lacks PITR, or a vendor has not allowlisted the IP.
 
-### 13.4. TCO của giai đoạn hybrid
+### 13.4. Hybrid-Phase TCO
 
 ~~~text
 wave_migration_cost =
@@ -764,168 +764,168 @@ wave_migration_cost =
   + contingency
 ~~~
 
-Đây là **cost model nội bộ**, không phải bảng giá Alibaba Cloud. Đánh giá khoản phí ECS/RDS/NAS/OSS, transfer data, SMC-created ECS, DTS instance/traffic, VPC connectivity, snapshots và test environment. Gắn owner/cost center/wave tag khi resource hỗ trợ và kiểm tra hóa đơn, không ngắt bridge trước khi mọi consumer đã chuyển.
+This is an **internal cost model**, not an Alibaba Cloud price list. Evaluate ECS/RDS/NAS/OSS fees, data transfer, SMC-created ECS instances, DTS instance/traffic, VPC connectivity, snapshots, and test environments. Apply owner/cost-center/wave tags where supported and inspect bills; never cut bridges before all consumers have moved.
 
-## 14. Governance, bảo mật và lưu trú dữ liệu
+## 14. Governance, Security, and Data Residency
 
-- **Data residency và pháp lý:** Region đích, dữ liệu cá nhân, encryption, quy định đối tác và cross-border transfer phải được phê duyệt trước khi copy.
-- **IAM/RAM/STS:** Service roles chỉ có quyền theo task, phân biệt operator, approver, backup, rollback và billing. Không đặt AccessKey vào runbook/Git hoặc logs.
-- **KMS/secrets:** Kiểm tra key ở target, TLS cert, Spring Boot config, DB credentials, secret rotation và quyền decrypt trong DR.
-- **Network:** CIDR không overlap, least-privilege Security Group, route đúng, private endpoints khi có thể, hạn chế public DB để đẩy nhanh migration.
+- **Data residency and legal:** Target Region, personal data, encryption, partner rules, and cross-border transfer must be approved before copying.
+- **IAM/RAM/STS:** Task-scoped service roles separating operator, approver, backup, rollback, and billing. Never put AccessKeys in runbooks, Git, or logs.
+- **KMS/secrets:** Check target keys, TLS certs, Spring Boot configs, DB credentials, secret rotation, and decrypt permissions in DR.
+- **Network:** Non-overlapping CIDRs, least-privilege Security Groups, valid routes, private endpoints when possible; avoid opening public DBs just to rush migration.
 - **Audit/monitoring:** ActionTrail, SLS/ARMS/CloudMonitor, event logs, migration task IDs, target resource IDs, approval records.
 - **Vendor dependencies:** License servers, egress allowlists, partner APIs, SSL/TLS trust, data-processing agreements.
-- **Shared services:** Auth, DNS, logging, corporate proxy không được ngắt khi còn legacy consumers; giữ bridge có owner và ngày review.
-- **Data protection:** Backup/PITR và restore drill phải sẵn trước writer cutover; không coi full copy là backup đầy đủ.
+- **Shared services:** Auth, DNS, logging, and corporate proxies must not be shut off while legacy consumers remain; keep bridges with an owner and review date.
+- **Data protection:** Backup/PITR and restore drills must be ready before writer cutover; never treat a full copy as a sufficient backup.
 
-## 15. Giám sát từng wave qua dữ liệu thực
+## 15. Monitoring Each Wave with Real Telemetry
 
-| Tầng | Các tín hiệu nên theo dõi |
+| Layer | Signals to Track |
 | --- | --- |
 | Migration engine | SMC/DTS/OSS task status, full progress, incremental lag, retries, error events |
-| Network | VPN/Express Connect RTT, packet loss, bandwidth, route, connection resets |
+| Network | VPN/Express Connect RTT, packet loss, bandwidth, routes, connection resets |
 | Compute | ECS/ACK Ready, CPU, memory, IOPS, container restarts, autoscaling |
 | Database | RDS connections, latency, binlog lag, locks, errors, backup/PITR |
 | Application | Java/Spring logs, traces, HTTP 5xx, p95/p99, thread/connection pools |
-| Business | Tạo đơn, xem giỏ, xuất hóa đơn, payment sandbox, invoice/report parity |
+| Business | Order creation, cart views, invoice generation, payment sandbox, invoice/report parity |
 | Identity | Auth failures, SSO sessions, secret/cert validity, permissions |
 | Cost | Dual-run, egress, DTS, storage, test infrastructure, cleanup backlog |
 
-**Không dùng mỗi health endpoint để quyết định thành công.** Một `/actuator/health` báo 200 vẫn có thể che lỗi order event, hóa đơn không tải được hoặc một cron job cuối ngày không còn truy cập được database.
+**Never rely solely on a health endpoint to declare success.** A `/actuator/health` returning 200 can still hide broken order events, unreachable invoices, or a nightly cron job unable to reach the database.
 
-Một release/wave marker nên có: `wave_id`, `change_ticket`, `source_target_id_map`, `timestamp`, `writer_switch_time`, `data_cutoff`, `release_id`, `rollback_decision`. Không đưa user ID/request ID tùy ý vào metric labels với cardinality quá lớn.
+A release/wave marker should carry: `wave_id`, `change_ticket`, `source_target_id_map`, `timestamp`, `writer_switch_time`, `data_cutoff`, `release_id`, `rollback_decision`. Never place arbitrary user IDs or request IDs into high-cardinality metric labels.
 
-## 16. Các lỗi thường gặp và runbook
+## 16. Common Failures and Runbooks
 
-| Hiện tượng | Dependency bị bỏ sót | Phản ứng |
+| Symptom | Missed Dependency | Response |
 | --- | --- | --- |
-| ECS boot nhưng login lỗi | Identity bridge, DNS, trust/cert | Hold, kiểm tra LDAP/SSO/TLS |
-| Java app chậm hơn nhiều | DB nằm khác site, quá nhiều round-trips | Trace/RTT, co-locate hoặc bridge tối ưu |
-| DTS full done nhưng thiếu orders mới | Không bật incremental trong cùng task | Không chuyển writer; sửa migration plan |
-| RDS schema mismatch | Engine/collation/DDL/SQL mode khác | Compatibility tests, migration và restore plan |
-| Consumer tiếp tục ghi queue cũ | Producer/consumer handoff thiếu | Pause/reconcile, idempotent replay |
-| OSS file đủ số lượng nhưng lỗi đọc | ACL/KMS/metadata/path semantics sai | Kiểm tra checksum, permissions, SDK endpoints |
-| Partner 403 sau đổi IP | Egress allowlist chưa duyệt | Tạm giữ path hợp lệ, vendor approval |
-| Một số clients vẫn truy cập nguồn | DNS TTL/cache/connection pinning | Logs hai site, drain và compatibility |
-| SMC target thiếu disk/không boot | Disk/OS/driver compat thiếu | Kiểm tra snapshot/image và preflight |
-| Reporting thất bại sau ngắt VPN | Cross-wave dependency chưa đóng | Khôi phục bridge, cập nhật graph |
-| Wave vượt ngân sách | Dual-run, DTS, traffic, NAT/ALB | Cost review, cleanup và exception |
-| Failback DNS sau target writes | Không có reverse data plan | Không rollback mù; reconcile hoặc roll-forward |
+| ECS boots but login fails | Identity bridge, DNS, trust/certs | Hold, inspect LDAP/SSO/TLS |
+| Java app is much slower | DB in different site, excessive round-trips | Trace/RTT, co-locate or optimize bridge |
+| DTS full done but new orders missing | Incremental not enabled in same task | Do not switch writer; fix migration plan |
+| RDS schema mismatch | Differing engine/collation/DDL/SQL mode | Compatibility tests, migration and restore plan |
+| Consumer keeps reading old queue | Missing producer/consumer handoff | Pause/reconcile, idempotent replay |
+| OSS file count matches but reads fail | Wrong ACL/KMS/metadata/path semantics | Check checksums, permissions, SDK endpoints |
+| Partner returns 403 after IP change | Egress allowlist unapproved | Keep valid path temporarily, get vendor approval |
+| Some clients still hit source | DNS TTL/cache/connection pinning | Inspect both sites' logs, drain and maintain compatibility |
+| SMC target missing disk/won't boot | Missing disk/OS/driver compatibility | Check snapshots/images and preflight |
+| Reporting fails after VPN cut | Unclosed cross-wave dependency | Restore bridge, update graph |
+| Wave exceeds budget | Dual-run, DTS, traffic, NAT/ALB | Cost review, cleanup and exception |
+| DNS failback after target writes | Missing reverse data plan | Do not blind-rollback; reconcile or roll-forward |
 
-**Runbook khi go/no-go bị chặn:** Ghi blocker và owner, giữ source serving, tiếp tục incremental nếu an toàn, sửa prerequisite, kiểm tra lại data freshness và hoãn window có thông báo rõ. Không làm green dashboard bằng cách bỏ kiểm tra.
+**Runbook when go/no-go is blocked:** Log blocker and owner, keep source serving, continue incremental sync if safe, fix prerequisites, re-verify data freshness, and reschedule the window with clear communication. Never turn a dashboard green by skipping checks.
 
-**Runbook khi outage trong cutover:** Tạm dừng thay đổi tiếp, chốt writer hiện tại, kiểm tra đã qua `point-of-no-simple-return` chưa, xử lý tầng network/data/app, quyết định rollback có giữ dữ liệu hoặc roll-forward, dùng business smoke test/SLO để xác nhận, ghi incident/postmortem và cập nhật dependency graph.
+**Runbook during cutover outage:** Pause further changes, lock down the current writer, check whether the `point-of-no-simple-return` was crossed, isolate network/data/app layers, decide on data-preserving rollback or roll-forward, confirm via business smoke tests/SLOs, log incident/postmortem, and update the dependency graph.
 
-## 17. Bài thực hành lập migration wave cho hệ thống Java
+## 17. Lab Exercise: Planning Migration Waves for a Java System
 
-### 17.1. Đề bài
+### 17.1. Problem Statement
 
-Lập kế hoạch di chuyển 10 thành phần giả lập từ data center lên Alibaba Cloud:
+Plan the migration of 10 simulated components from a data center to Alibaba Cloud:
 
-| ID | Workload | Dependency | Ràng buộc |
+| ID | Workload | Dependencies | Constraints |
 | --- | --- | --- | --- |
-| A | `identity-core` | LDAP/directory cũ | Duy trì hybrid cho cả cloud và on-prem |
-| B | `web-portal` | A, C, D, J | Downtime tối đa 30 phút |
-| C | `catalog-api` | E, A | Cho phép cache/read-only hybrid tạm |
-| D | `orders-api` | F, G, H, A | Critical, không cho cross-site DB trong prod |
-| E | `catalog-db` | Network/data prerequisites | Có thể preload trước |
-| F | `orders-db` | DTS full+incremental, 800 GB | RPO nghiêm, DBA approval |
-| G | `invoice-files` | DB metadata và app | 900 GB, verify checksum/ACL |
-| H | `order-events` | Producer/consumer | Không tạo duplicate business effects |
-| I | `reporting-job` | F, auth | Không chuyển ngày chốt sổ |
-| J | `payment-adapter` | External partner whitelist | Cần vendor approval và TLS |
+| A | `identity-core` | Legacy LDAP/directory | Maintain hybrid for both cloud and on-prem |
+| B | `web-portal` | A, C, D, J | Max downtime 30 minutes |
+| C | `catalog-api` | E, A | Temporary hybrid cache/read-only allowed |
+| D | `orders-api` | F, G, H, A | Critical; cross-site DB forbidden in prod |
+| E | `catalog-db` | Network/data prerequisites | Can preload early |
+| F | `orders-db` | DTS full+incremental, 800 GB | Strict RPO, DBA approval |
+| G | `invoice-files` | DB metadata and app | 900 GB, verify checksums/ACLs |
+| H | `order-events` | Producer/consumer | Zero duplicate business effects |
+| I | `reporting-job` | F, auth | Do not migrate on accounting close day |
+| J | `payment-adapter` | External partner allowlist | Needs vendor approval and TLS |
 
-Giả định nhân lực: 2 DBAs, 1 network engineer, 3 app engineers, 1 security reviewer. Một production cutover tối đa 3 giờ. Đã có khả năng tạo VPN hoặc Express Connect nhưng phải kiểm thử latency và throughput trước.
+Staffing assumptions: 2 DBAs, 1 network engineer, 3 app engineers, 1 security reviewer. One production cutover maxes out at 3 hours. VPN or Express Connect can be provisioned, but latency and throughput must be tested first.
 
-### 17.2. Nhiệm vụ
+### 17.2. Tasks
 
-1. Thiết kế **inventory** có workload ID, owner, target runtime, region, data size, criticality và source/target IDs.
-2. Vẽ đồ thị `A DEPENDS_ON B` có chiều; gắn hard/soft/external, evidence và latency/consistency budgets.
-3. Tách runtime graph khỏi prerequisite task graph; bảo đảm landing zone/network/identity là hard gate trước app cutovers.
-4. Phát hiện SCC hoặc co-migration groups; giải thích tại sao orders-api và writer của orders-db cần cùng cutover window dù database preload sớm.
-5. Chọn một pilot, ít nhất ba waves production và một wave retirement, kèm ngày giả lập, owner và giới hạn song song.
-6. Chọn SMC/DTS/Data Online Migration/ROS/ACK/ECS theo workload, nêu giới hạn quan trọng của từng công cụ.
-7. Viết một wave charter YAML, entry/exit gates, cutover checklist và rollback plan.
-8. Ước lượng 500 GB qua 100 Mb/s, giải thích tại sao tính toán lý thuyết khác thực tế.
-9. Đánh giá reporting-job ở nguồn sau khi RDS chuyển: cần bridge nào và khi nào được đóng?
-10. Thử tình huống vendor chưa approve IP mới; xem nó là hard blocker hay có phương án compatibility hợp lệ.
-11. Lập dashboard DTS/SMC/OSS progress, DB lag, p95/5xx, order business tests, hybrid RTT và cost.
-12. Mô phỏng việc target đã nhận writes mới và DNS rollback về nguồn; nêu nguy cơ mất giao dịch và hướng sửa.
-13. Đặt điều kiện xóa VM/DB/NAS cũ và chấm dứt VPN/CEN bridge, có retention/backup phê duyệt.
+1. Design an **inventory** with workload ID, owner, target runtime, region, data size, criticality, and source/target IDs.
+2. Draw a directed `A DEPENDS_ON B` graph; label hard/soft/external, evidence, and latency/consistency budgets.
+3. Separate the runtime graph from the prerequisite task graph; ensure landing zone/network/identity act as hard gates before app cutovers.
+4. Detect SCCs or co-migration groups; explain why `orders-api` and the `orders-db` writer share a cutover window despite early DB preloading.
+5. Select one pilot, at least three production waves, and one retirement wave, including simulated dates, owners, and concurrency limits.
+6. Select SMC/DTS/Data Online Migration/ROS/ACK/ECS per workload, stating key tool limitations.
+7. Write a wave charter YAML, entry/exit gates, cutover checklist, and rollback plan.
+8. Estimate 500 GB over 100 Mb/s, explaining why theoretical math differs from reality.
+9. Evaluate `reporting-job` staying at source after RDS migrates: what bridge is needed and when can it close?
+10. Simulate the vendor not yet approving the new IP; decide whether it is a hard blocker or has a valid compatibility option.
+11. Design a dashboard for DTS/SMC/OSS progress, DB lag, p95/5xx, order business tests, hybrid RTT, and cost.
+12. Simulate target receiving new writes followed by DNS rollback to source; describe data-loss risks and remediation.
+13. Define conditions to delete old VMs/DBs/NAS and terminate the VPN/CEN bridge, with retention/backup approvals.
 
-### 17.3. Ma trận kiểm thử kế hoạch
+### 17.3. Plan Verification Matrix
 
-| Test | Tình huống | Kết quả phải có |
+| Test | Scenario | Required Result |
 | --- | --- | --- |
-| T01 | C phụ thuộc A nhưng hybrid đạt SLO | Không ép co-migrate khi bridge có bằng chứng |
-| T02 | D gọi F nhưng cross-site bị cấm | Writer cutover F và D cùng cửa sổ |
-| T03 | DTS lag còn vượt RPO | Hold wave, không flip writer |
-| T04 | J thiếu vendor whitelist | Không cutover J/B nếu chưa có đường hợp lệ |
-| T05 | SMC VM boot lỗi | Không coi task full completed là workload ready |
-| T06 | OSS object count đúng, ACL sai | Không đóng data wave |
-| T07 | SCC lớn quá 3 giờ | Refactor/compatibility task trước khi chạy |
-| T08 | 2 DB cutovers cần cả 2 DBAs | Chỉ 1 cutover DB đồng thời |
-| T09 | I vẫn gọi RDS mới từ on-prem | Giữ hybrid bridge, test query |
-| T10 | Target đã có orders mới, rollback DNS | Không làm split-brain; reconciliation/roll-forward |
-| T11 | Business checkout lỗi nhưng health xanh | Fail exit gate |
-| T12 | Source còn consumer | Không decommission hoặc ngắt link |
-| T13 | Region vi phạm data residency | Hard blocked dù score cao |
-| T14 | Wave cost vượt cap | Có owner/phê duyệt/giải pháp hợp lý |
-| T15 | Đồng hồ cutover ở UTC+7 và UTC+8 | Một timeline chuẩn với offset rõ |
+| T01 | C depends on A but hybrid meets SLO | Do not force co-migration when bridge has evidence |
+| T02 | D calls F and cross-site is forbidden | F writer cutover and D share the same window |
+| T03 | DTS lag still exceeds RPO | Hold wave, do not flip writer |
+| T04 | J lacks vendor allowlist | Do not cut over J/B without a valid path |
+| T05 | SMC VM fails to boot | Do not treat full task completed as workload ready |
+| T06 | OSS object count matches, ACL wrong | Do not close data wave |
+| T07 | SCC too big for 3-hour window | Refactor/compatibility task before execution |
+| T08 | 2 DB cutovers each require 2 DBAs | Only 1 DB cutover at a time |
+| T09 | I still calls new RDS from on-prem | Retain hybrid bridge, test queries |
+| T10 | Target has new orders, DNS rolled back | Prevent split-brain; reconciliation/roll-forward |
+| T11 | Business checkout fails while health is green | Fail exit gate |
+| T12 | Source still has consumers | Do not decommission or cut link |
+| T13 | Region violates data residency | Hard blocked regardless of high score |
+| T14 | Wave cost exceeds cap | Requires owner/approval/justified fix |
+| T15 | Cutover clocks in UTC+7 and UTC+8 | Single canonical timeline with explicit offsets |
 
-### 17.4. Tiêu chí nghiệm thu
+### 17.4. Acceptance Criteria
 
-- Inventory/graph có **hướng dependency, confidence và nguồn chứng cứ**, bao gồm dependency chưa quan sát đủ.
-- Sau xử lý SCC/bridge, tạo được **DAG prerequisite** và topological wave order đúng chiều.
-- Mỗi wave có scope, move group, owner, lịch, hard constraints, hybrid edges, ngân sách và entry/exit gates.
-- Có kế hoạch preload/incremental/data parity tách biệt cutover, tránh hai writers.
-- Có pilot và rehearsal, smoke tests nghiệp vụ, p95/error budgets và monitoring.
-- Có rollback **phân biệt trước/sau đích nhận dữ liệu mới** và người phê duyệt.
-- Có capacity leveling cho DBA/network/team, không dồn tất cả production cùng giờ.
-- Có bảng cross-wave dependencies và điều kiện tắt bridge/decommission nguồn.
-- Có compliance/RAM/TLS/KMS, data residency và giới hạn tool/version được kiểm tra.
+- Inventory/graph includes **dependency direction, confidence, and evidence sources**, including under-observed dependencies.
+- After resolving SCCs/bridges, produces a valid **prerequisite DAG** and correctly directed topological wave order.
+- Each wave defines scope, move groups, owners, schedule, hard constraints, hybrid edges, budget, and entry/exit gates.
+- Preload/incremental/data parity plan separated from cutover, preventing dual writers.
+- Includes pilot and rehearsals, business smoke tests, p95/error budgets, and monitoring.
+- Rollback **distinguishes before vs. after target receives new data** and names approvers.
+- Includes capacity leveling for DBA/network/team instead of stacking all production work in one hour.
+- Includes a cross-wave dependency table and criteria for shutting down bridges/decommissioning sources.
+- Verifies compliance/RAM/TLS/KMS, data residency, and tool/version limits.
 
-## 18. Những sai lầm cần tránh
+## 18. Mistakes to Avoid
 
-1. Chia wave theo số VM thay vì phụ thuộc nghiệp vụ.
-2. Coi mọi runtime edge là hard migration precedence, không kiểm tra khả năng hybrid.
-3. Thấy không có trace rồi kết luận không có dependency.
-4. Đảo sai chiều `DEPENDS_ON` khi tạo task graph.
-5. Bỏ qua vòng phụ thuộc/SCC rồi ép xếp lịch tuyến tính.
-6. Đưa nhóm SCC quá lớn vào cửa sổ không đủ dài.
-7. Chuyển Java app trước database mà không đo độ trễ xuyên site.
-8. Ngắt shared identity/VPN khi còn consumer ở data center.
-9. Dùng SMC thay database-aware backup/DTS cho dữ liệu transaction.
-10. Chạy DTS full-only dù nguồn vẫn tiếp tục nhận writes.
-11. Cho app viết cùng lúc hai DB mà chưa có conflict design.
-12. Coi copy completed đồng nghĩa row/checksum parity.
-13. Dùng OSS như NAS mà không sửa filesystem semantics.
-14. Quên vendor IP allowlist/TLS/secret rotation.
-15. Tính lịch chỉ theo thời gian copy, quên test/approval/cutover.
-16. Không có RPO/RTO, backup restore drill và go/no-go gate.
-17. Không dự toán dual-run/transfer/cross-region traffic.
-18. Ngắt bridge quá sớm để tối ưu chi phí.
-19. Rollback DNS khi target đã có data mới nhưng không chuyển dữ liệu ngược.
-20. Ký nghiệm thu chỉ bằng health endpoint, không kiểm tra business flow.
-21. Không version dependency graph và wave charter.
-22. Không xác minh quota, region, data residency và engine compatibility.
-23. Xóa nguồn sớm khi thiếu observation/backup/retention approval.
-24. Dùng score cao để bỏ qua hard blockers về pháp lý hoặc security.
+1. Grouping waves by VM count instead of business dependencies.
+2. Treating every runtime edge as a hard migration precedence without checking hybrid feasibility.
+3. Seeing zero traces and concluding zero dependencies.
+4. Reversing `DEPENDS_ON` direction when building the task graph.
+5. Ignoring dependency cycles/SCCs and forcing a linear schedule.
+6. Cramming an oversized SCC into an insufficient cutover window.
+7. Moving Java apps before databases without measuring cross-site latency.
+8. Cutting shared identity/VPN while data center consumers still exist.
+9. Using SMC instead of database-aware backups/DTS for transactional data.
+10. Running DTS full-only while the source keeps accepting writes.
+11. Letting apps write to two DBs simultaneously without conflict design.
+12. Equating copy completion with row/checksum parity.
+13. Using OSS like NAS without updating filesystem semantics.
+14. Forgetting vendor IP allowlists/TLS/secret rotation.
+15. Scheduling solely by copy duration, omitting testing/approvals/cutover.
+16. Lacking RPO/RTO, backup restore drills, and go/no-go gates.
+17. Failing to budget dual-run/transfer/cross-region traffic.
+18. Cutting bridges too early to save money.
+19. Rolling back DNS when the target already has new data without reversing the data.
+20. Signing acceptance from health endpoints alone without checking business flows.
+21. Failing to version the dependency graph and wave charter.
+22. Not verifying quotas, regions, data residency, and engine compatibility.
+23. Deleting sources early without observation/backup/retention approval.
+24. Using high scores to override legal or security hard blockers.
 
-## 19. Tài liệu Alibaba Cloud tham khảo
+## 19. Alibaba Cloud References
 
-Các liên kết dùng để kiểm chứng theo **region, engine version, account, quota và thời điểm** trước khi triển khai:
+Links to verify against **region, engine version, account, quota, and current date** before implementation:
 
-- [SMC — Server migration guide](https://www.alibabacloud.com/help/en/smc/user-guide/server-migration-guidelines): nguồn server, full/incremental migration và workflow.
-- [SMC — Incremental server migration](https://www.alibabacloud.com/help/en/smc/use-cases/migrate-incremental-data-from-a-source-server): migration với delta synchronization.
-- [SMC — Quick start](https://www.alibabacloud.com/help/en/smc/user-guide/quick-start): cấu hình source, permissions, ECS/snapshot.
-- [DTS — What is DTS](https://www.alibabacloud.com/help/en/dts/product-overview/what-is-dts): data migration, full/incremental và sync.
-- [DTS — Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios): tương thích engine và migration types.
-- [DTS — Configure migration](https://www.alibabacloud.com/help/en/dts/user-guide/configure-a-data-migration-task): precheck, schema/full/incremental, destination-write warnings.
-- [DTS — Data migration guide](https://www.alibabacloud.com/help/en/dts/getting-started/manage-a-data-migration-task): switchover và đóng task.
-- [DTS — Migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues): destination writes, conflict, lag và troubleshooting.
-- [VPC — Connect to a data center or another cloud](https://www.alibabacloud.com/help/en/vpc/connect-vpc-to-local-idc-office-terminal-other-cloud): VPN/Express Connect và hybrid network.
+- [SMC — Server migration guide](https://www.alibabacloud.com/help/en/smc/user-guide/server-migration-guidelines): server sources, full/incremental migration, and workflow.
+- [SMC — Incremental server migration](https://www.alibabacloud.com/help/en/smc/use-cases/migrate-incremental-data-from-a-source-server): migration with delta synchronization.
+- [SMC — Quick start](https://www.alibabacloud.com/help/en/smc/user-guide/quick-start): source setup, permissions, ECS/snapshots.
+- [DTS — What is DTS](https://www.alibabacloud.com/help/en/dts/product-overview/what-is-dts): data migration, full/incremental, and sync.
+- [DTS — Migration scenarios](https://www.alibabacloud.com/help/en/dts/user-guide/overview-of-data-migration-scenarios): engine compatibility and migration types.
+- [DTS — Configure migration](https://www.alibabacloud.com/help/en/dts/user-guide/configure-a-data-migration-task): prechecks, schema/full/incremental, destination-write warnings.
+- [DTS — Data migration guide](https://www.alibabacloud.com/help/en/dts/getting-started/manage-a-data-migration-task): switchover and closing tasks.
+- [DTS — Migration issues](https://www.alibabacloud.com/help/en/dts/support/data-migration-issues): destination writes, conflicts, lag, and troubleshooting.
+- [VPC — Connect to a data center or another cloud](https://www.alibabacloud.com/help/en/vpc/connect-vpc-to-local-idc-office-terminal-other-cloud): VPN/Express Connect and hybrid networking.
 - [VPC — Network planning](https://www.alibabacloud.com/help/en/vpc/vpc-network-planning): CIDR planning, connectivity, VPC/CEN.
-- [VPN Gateway — Connect data center to VPC](https://www.alibabacloud.com/help/en/dts/connect-a-data-center-to-a-vpc-using-ipsec-vpn): đường IPsec và DTS path.
+- [VPN Gateway — Connect data center to VPC](https://www.alibabacloud.com/help/en/dts/connect-a-data-center-to-a-vpc-using-ipsec-vpn): IPsec path and DTS path.
 - [OSS — Data migration overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-migration-overview): ossutil, online/offline migration.
-- [Data Online Migration — Implementation](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/migrate-data-to-oss): paths, permissions, overwrite và throttling.
-- [Data Transport — Offline migration FAQ](https://www.alibabacloud.com/help/en/data-transport/support/faq-about-data-migration): dữ liệu lớn và giới hạn băng thông.
+- [Data Online Migration — Implementation](https://www.alibabacloud.com/help/en/data-online-migration/user-guide/migrate-data-to-oss): paths, permissions, overwrite, and throttling.
+- [Data Transport — Offline migration FAQ](https://www.alibabacloud.com/help/en/data-transport/support/faq-about-data-migration): large datasets and bandwidth limits.

@@ -1,72 +1,72 @@
-# Mạng luồng, sức chứa và điều kiện bảo toàn
+# Flow Networks, Capacity, and the Conservation Condition
 
-**Mạng luồng** (*flow network*) là một **đồ thị có hướng** có sức chứa trên các cạnh. Ta muốn vận chuyển một lượng tài nguyên — nước, hàng hóa, dữ liệu hoặc đơn vị công việc — từ một **nguồn s** (*source*) tới một **đích t** (*sink*) mà không vượt quá khả năng vận chuyển của từng cạnh. Điều quan trọng là: ở mọi đỉnh trung gian, tổng luồng **đi vào phải bằng tổng luồng đi ra**. Một gán giá trị cho các cạnh chỉ là **luồng hợp lệ** (*feasible flow*) nếu đồng thời thỏa **giới hạn sức chứa** và **bảo toàn luồng**.
+A **flow network** is a **directed graph** with capacities on its edges. We want to transport a quantity of resource — water, goods, data, or units of work — from a **source s** to a **sink t** without exceeding the transport capability of each edge. Crucially: at every intermediate vertex, the total **incoming flow must equal the total outgoing flow**. An assignment of values to edges is a **feasible flow** only if it simultaneously satisfies the **capacity constraint** and **flow conservation**.
 
-Đây là nền tảng để học các thuật toán **Ford–Fulkerson, Edmonds–Karp, Dinic, min-cut, ghép cặp hai phía** và bài toán vận chuyển có ràng buộc. Bài thuộc nhóm **Luồng mạng** trong Computer Science Algorithms và trình bày kỹ ý nghĩa của luồng, những công thức kiểm tra, mạng dư với cạnh ngược, cách tăng luồng và một chương trình Java 17 kiểm chứng tính đúng.
+This is the foundation for learning **Ford–Fulkerson, Edmonds–Karp, Dinic, min-cut, bipartite matching**, and constrained transportation problems. This lesson belongs to the **Network Flows** topic in Computer Science Algorithms and thoroughly covers the meaning of flow, verification formulas, the residual network with reverse edges, how flow is augmented, and a Java 17 program verifying correctness.
 
-## 1. Mô hình toán học
+## 1. Mathematical Model
 
-Một mạng luồng tiêu chuẩn gồm:
+A standard flow network consists of:
 
-- Tập đỉnh `V` và tập **cạnh có hướng** `E`.
-- Hai đỉnh phân biệt: **nguồn s** và **đích t**, `s\ne t`.
-- **Sức chứa** `c(e)\ge0` cho mỗi cạnh `e\in E`. Sức chứa cho biết **giới hạn trên** của lượng tài nguyên đi theo cạnh đó.
-- **Luồng** `f(e)` trên mỗi cạnh, thể hiện lượng tài nguyên **thực sự được gửi** qua cạnh.
+- A vertex set `V` and a **directed edge** set `E`.
+- Two distinct vertices: a **source s** and a **sink t**, `s\ne t`.
+- A **capacity** `c(e)\ge0` for each edge `e\in E`. Capacity specifies the **upper bound** on the amount of resource traveling along that edge.
+- A **flow** `f(e)` on each edge, representing the amount of resource **actually sent** through the edge.
 
-Trong bài và chương trình, `c(e)` là **số nguyên không âm kiểu long**; các thuật toán dựa trên mạng dư vẫn áp dụng cho một số mô hình sức chứa thực với điều kiện số học và dừng thuật toán phải được xem xét phù hợp. Với sức chứa nguyên, mọi bước tăng theo bottleneck nguyên và nghiệm tối ưu có thể nhận **giá trị nguyên**.
+In this lesson and program, `c(e)` is a **nonnegative `long` integer**; residual-network-based algorithms still apply to certain real-valued capacity models provided arithmetic precision and termination conditions are handled appropriately. With integer capacities, every augmentation step uses an integer bottleneck and an optimal solution can take **integer values**.
 
-**Sức chứa khác luồng.** Cạnh `u\to v` có sức chứa 10 không có nghĩa đã gửi 10 đơn vị: có thể gửi 0, 3 hoặc 10, miễn toàn mạng thỏa các ràng buộc.
+**Capacity is not flow.** An edge `u\to v` having capacity 10 does not mean 10 units are already being sent: you may send 0, 3, or 10, as long as the whole network satisfies the constraints.
 
-### Hướng cạnh có ý nghĩa
+### Edge Direction Matters
 
-Nếu dữ liệu có cạnh `u\to v`, ta được gửi luồng **theo chiều u sang v**. Không được tự suy diễn một cạnh thật `v\to u` có sức chứa tương đương. Trong thuật toán sẽ có một **cạnh ngược của mạng dư** dùng để **hủy luồng đã gửi**, nhưng cạnh đó **không phải** một tuyến vận chuyển mới được cấp sức chứa thật trong dữ liệu đầu vào.
+If the input has an edge `u\to v`, you may send flow **from u to v**. You must not infer a real edge `v\to u` with the same capacity. The algorithm will have a **reverse edge in the residual network** used to **cancel previously sent flow**, but that edge is **not** a new transport route granted real capacity in the input data.
 
-Nếu đầu vào có cả `u\to v` và `v\to u`, đó là **hai cạnh thật độc lập**, mỗi cạnh có sức chứa và luồng riêng. Nếu có nhiều cạnh song song `u\to v`, cũng phải xử lý chúng như các cạnh riêng biệt, hoặc gộp sức chứa một cách có chủ đích và an toàn số học.
+If the input contains both `u\to v` and `v\to u`, they are **two independent real edges**, each with its own capacity and flow. If there are multiple parallel edges `u\to v`, they must also be handled as separate edges, or have their capacities merged deliberately and arithmetic-safely.
 
-## 2. Hai điều kiện của một luồng hợp lệ
+## 2. Two Conditions of a Feasible Flow
 
-Ta dùng mô hình **luồng theo cạnh** `f(e)` cho mỗi cạnh thật e. Một mạng có thể có cạnh song song, nên ký hiệu tổng phải hiểu là **cộng theo từng cạnh**, không đơn thuần theo từng cặp đỉnh.
+We use the **per-edge flow** model `f(e)` for each real edge e. A network may contain parallel edges, so summation notation must be understood as **summing over each edge**, not merely over each vertex pair.
 
-### Điều kiện 1 — Giới hạn sức chứa (capacity constraint)
+### Condition 1 — Capacity Constraint
 
-Với mọi cạnh thật `e`:
+For every real edge `e`:
 
 \[
 \boxed{0\le f(e)\le c(e).}
 \]
 
-Ví dụ cạnh `1\to3` có `c=5`:
-- `f=0` hợp lệ theo sức chứa, dù toàn mạng còn phải kiểm tra bảo toàn.
-- `f=4` hợp lệ theo sức chứa.
-- `f=5` là **bão hòa** (*saturated*).
-- `f=6` vi phạm sức chứa.
-- `f=-1` vi phạm mô hình luồng theo cạnh thật.
+For example, for an edge `1\to3` with `c=5`:
+- `f=0` is capacity-valid, though conservation across the network must still be checked.
+- `f=4` is capacity-valid.
+- `f=5` is **saturated**.
+- `f=6` violates capacity.
+- `f=-1` violates the per-real-edge flow model.
 
-Nếu cạnh `c=0` thì bắt buộc `f=0`; cạnh này không thể vận chuyển tài nguyên. Nếu có self-loop `u\to u`, lượng vào và ra tại cùng đỉnh bằng nhau; nó không góp phần tăng luồng ròng từ s tới t. Chương trình mẫu chấp nhận self-loop nhưng BFS mạng dư không dùng nó để tiến sang một đỉnh khác.
+If an edge has `c=0`, then `f=0` is forced; this edge cannot transport any resource. If there is a self-loop `u\to u`, the incoming and outgoing amounts at the same vertex are equal; it does not contribute to increasing net flow from s to t. The sample program accepts self-loops, but residual-network BFS does not use them to advance to another vertex.
 
-### Điều kiện 2 — Bảo toàn tại đỉnh trung gian (flow conservation)
+### Condition 2 — Flow Conservation at Intermediate Vertices
 
-Với mọi đỉnh `v\notin\{s,t\}`:
+For every vertex `v\notin\{s,t\}`:
 
 \[
 \boxed{\sum_{e:\,to(e)=v} f(e)
 =\sum_{e:\,from(e)=v} f(e).}
 \]
 
-Tức **tổng luồng vào = tổng luồng ra**. Một đỉnh trung gian không được tự sinh thêm hoặc làm mất tài nguyên.
+That is, **total inflow = total outflow**. An intermediate vertex cannot generate or lose resource on its own.
 
-Ví dụ ở đỉnh 3:
-- Nhận 2 đơn vị từ 1 và 3 đơn vị từ 2, tổng vào 5.
-- Phải gửi ra tổng 5, chẳng hạn 4 sang 4 và 1 sang t.
-- Nếu chỉ gửi ra 4 thì cấu hình **không phải luồng hợp lệ**, dù không cạnh nào vượt sức chứa.
+For example, at vertex 3:
+- It receives 2 units from 1 and 3 units from 2, for a total inflow of 5.
+- It must send out a total of 5, for instance 4 to 4 and 1 to t.
+- If it only sends out 4, the configuration is **not a feasible flow**, even if no edge exceeds its capacity.
 
-**Bảo toàn không có nghĩa các cạnh riêng lẻ đều mang lượng bằng nhau.** Một đỉnh có thể tách dòng hoặc gộp dòng. Chỉ **tổng** vào và **tổng** ra phải bằng nhau.
+**Conservation does not mean individual edges carry equal amounts.** A vertex can split or merge streams. Only the **total** inflow and **total** outflow must be equal.
 
-### Hai đỉnh đặc biệt s và t
+### The Two Special Vertices s and t
 
-Nguồn s được phép có **luồng ròng đi ra**; đích t được phép có **luồng ròng đi vào**. Không nên chỉ lấy tổng luồng đi ra khỏi s khi s có cạnh đi vào thật, hoặc chỉ lấy tổng luồng đi vào t khi t có cạnh đi ra thật.
+The source s is allowed to have a **net outflow**; the sink t is allowed to have a **net inflow**. You should not simply take total flow leaving s when s has real incoming edges, or simply take total flow entering t when t has real outgoing edges.
 
-Định nghĩa **giá trị luồng**:
+Definition of **flow value**:
 
 \[
 \boxed{|f|=
@@ -74,7 +74,7 @@ Nguồn s được phép có **luồng ròng đi ra**; đích t được phép c
 -\sum_{e:\,to(e)=s}f(e).}
 \]
 
-Đồng thời, từ bảo toàn ở các đỉnh khác:
+At the same time, from conservation at the other vertices:
 
 \[
 \boxed{|f|=
@@ -82,141 +82,141 @@ Nguồn s được phép có **luồng ròng đi ra**; đích t được phép c
 -\sum_{e:\,from(e)=t}f(e).}
 \]
 
-Để hiểu công thức, định nghĩa `balance[v] = outflow(v)-inflow(v)`. Khi đó:
+To understand this formula, define `balance[v] = outflow(v)-inflow(v)`. Then:
 
-| Đỉnh | Điều kiện |
+| Vertex | Condition |
 | --- | --- |
-| Nguồn s | `balance[s]=|f|` |
-| Đích t | `balance[t]=−|f|` |
-| Mọi đỉnh khác | `balance[v]=0` |
+| Source s | `balance[s]=|f|` |
+| Sink t | `balance[t]=−|f|` |
+| Every other vertex | `balance[v]=0` |
 
-Ta thường quan tâm luồng từ s tới t có `|f|\ge0`. Trạng thái ban đầu **tất cả f(e)=0** luôn là một luồng hợp lệ, có giá trị 0.
+We are usually interested in s-to-t flows with `|f|\ge0`. The initial state where **all f(e)=0** is always a feasible flow, with value 0.
 
-### Vì sao luồng ròng ở s bằng luồng ròng ở t?
+### Why Does Net Flow at s Equal Net Flow at t?
 
-Trong tổng:
+In the sum:
 
 \[
 \sum_{v\in V}\big(outflow(v)-inflow(v)\big),
 \]
 
-mỗi cạnh e đóng góp một lần `+f(e)` ở đầu đi và một lần `−f(e)` ở đầu đến, nên tổng bằng 0. Tất cả đỉnh trung gian có balance 0, suy ra `balance[s]+balance[t]=0`, tức hai công thức giá trị luồng bằng nhau.
+each edge e contributes `+f(e)` once at its tail and `−f(e)` once at its head, so the sum equals 0. All intermediate vertices have balance 0, which implies `balance[s]+balance[t]=0`, meaning the two flow value formulas are equal.
 
-Lập luận này vẫn đúng khi mạng có cạnh song song, cạnh đi ngược chiều nguồn/đích, hoặc self-loop.
+This argument still holds when the network has parallel edges, edges entering the source or leaving the sink, or self-loops.
 
-## 3. Phân biệt “có thể đi qua” và “luồng hợp lệ”
+## 3. Distinguishing “Can Pass Through” from “Feasible Flow”
 
-Một người mới học có thể chỉ kiểm tra `0\le f(e)\le c(e)` trên từng cạnh rồi kết luận đúng. Điều này **chưa đủ** vì các cạnh còn bị ràng buộc **qua đỉnh trung gian**.
+A beginner might only check `0\le f(e)\le c(e)` on each edge and conclude it is valid. This is **not enough**, because edges are also coupled **through intermediate vertices**.
 
-Ví dụ:
+Example:
 
 ~~~text
 s=0 --(capacity 5)--> 1 --(capacity 3)--> t=2
 ~~~
 
-Nếu đặt `f(0\to1)=5` và `f(1\to2)=3`:
-- Cả hai cạnh không vượt sức chứa.
-- Nhưng đỉnh 1 nhận vào 5, chỉ gửi ra 3: **vi phạm bảo toàn**.
+If we set `f(0\to1)=5` and `f(1\to2)=3`:
+- Neither edge exceeds its capacity.
+- But vertex 1 receives 5 and only sends out 3: **violating conservation**.
 
-Một luồng hợp lệ có thể đặt **cả hai cạnh cùng bằng 3** và có giá trị 3. Tổng lượng có thể gửi từ s đến t bị giới hạn bởi cạnh hẹp nhất trên đường.
+A feasible flow can set **both edges to 3**, giving a value of 3. The total amount that can be sent from s to t is limited by the narrowest edge along the path.
 
-### Đường đi và nút thắt (bottleneck)
+### Paths and Bottlenecks
 
-Nếu có một đường tăng `P` mà mọi cạnh dư trên P còn sức chứa, ta chỉ có thể tăng luồng theo đường với lượng:
+If there is an augmenting path `P` along which every residual edge still has capacity, we can only augment flow along the path by:
 
 \[
 \Delta=\min_{e\in P}c_f(e).
 \]
 
-`\Delta` gọi là **bottleneck**. Nếu trên đường có sức chứa dư [7,4,5], bottleneck bằng 4; không thể tăng 5 hoặc 7 vì cạnh thứ hai chỉ còn 4.
+`\Delta` is called the **bottleneck**. If the residual capacities along the path are [7,4,5], the bottleneck is 4; we cannot augment by 5 or 7 because the second edge only has 4 remaining.
 
-Điều kiện bảo toàn giải thích vì sao ta tăng **cùng một lượng \Delta** dọc theo toàn đường từ s tới t: ở mỗi đỉnh trung gian trên đường, một lượng đi vào được bù bởi đúng lượng đi ra.
+The conservation condition explains why we augment by **the same amount \Delta** along the entire path from s to t: at each intermediate vertex on the path, an incoming amount is offset by the exact same outgoing amount.
 
-## 4. Bài toán luồng cực đại (maximum flow)
+## 4. The Maximum Flow Problem
 
-Sau khi hiểu một luồng hợp lệ, ta mới hỏi bài toán tối ưu:
+Once we understand what a feasible flow is, we can ask the optimization question:
 
-> Trong các gán luồng thỏa sức chứa và bảo toàn, tìm một luồng có **giá trị |f| lớn nhất** từ s tới t.
+> Among all flow assignments satisfying capacity and conservation, find a flow with the **maximum value |f|** from s to t.
 
-**Một luồng hợp lệ chưa chắc là cực đại.** Chẳng hạn lúc bắt đầu f=0 luôn hợp lệ; nếu có đường từ s tới t còn sức chứa dương, ta có thể tăng giá trị.
+**A feasible flow is not necessarily maximum.** For instance, at the start f=0 is always feasible; if there is a path from s to t with positive residual capacity, we can increase the value.
 
-Trong mạng đơn `s\to1` sức chứa 5, `1\to t` sức chứa 3:
-- Luồng 0 hợp lệ.
-- Luồng 2 hợp lệ nhưng **chưa cực đại**.
-- Luồng 3 hợp lệ và **cực đại**.
+In the simple network `s\to1` of capacity 5, `1\to t` of capacity 3:
+- Flow 0 is feasible.
+- Flow 2 is feasible, but **not yet maximum**.
+- Flow 3 is feasible and **maximum**.
 
-Câu hỏi “tối đa bao nhiêu?” khác câu hỏi “mỗi cạnh được phép chở bao nhiêu?”; chỉ có sức chứa mà không có cấu hình luồng thì chưa thể kiểm tra bảo toàn.
+The question “what is the maximum total?” differs from “how much is each edge allowed to carry?”; having only capacities without a flow configuration does not allow checking conservation.
 
-### Có thể có luồng tuần hoàn
+### Circulations Can Exist
 
-Luồng khả thi trong mạng tổng quát có thể bao gồm những vòng tuần hoàn (**circulation**) với các đỉnh trung gian vẫn bảo toàn. Những luồng tuần hoàn không nhất thiết tăng giá trị s–t; chẳng hạn gửi 1 đơn vị quanh vòng a→b→c→a làm balance cả ba đỉnh bằng 0.
+A feasible flow in a general network may include cycles (**circulations**) while intermediate vertices still conserve flow. Such circulations do not necessarily increase the s–t flow value; for instance, sending 1 unit around a cycle a→b→c→a leaves the balance of all three vertices equal to 0.
 
-Thuật toán đường tăng bắt đầu từ luồng 0 thường không cần chủ động tạo vòng luồng; nhưng khi định nghĩa tập luồng khả thi, không được tự cho rằng mọi cạnh mang luồng dương đều thuộc một đường đơn từ s tới t.
+Augmenting-path algorithms starting from 0 flow typically do not need to deliberately create flow cycles; however, when defining the set of feasible flows, one must not assume that every edge carrying positive flow belongs to a simple path from s to t.
 
-## 5. Mạng dư (residual network) — khả năng điều chỉnh luồng
+## 5. The Residual Network — The Ability to Adjust Flow
 
-Đây là khái niệm quyết định để vừa giữ điều kiện hợp lệ vừa có thể **điều chỉnh một quyết định cũ**.
+This is the crucial concept for both preserving feasibility and being able to **revise a previous decision**.
 
-Với mỗi **cạnh thật** e = u→v sức chứa c và luồng hiện tại f, tạo hai **cạnh dư**:
+For each **real edge** e = u→v with capacity c and current flow f, create two **residual edges**:
 
-1. **Chiều thuận u→v**, sức chứa dư:
+1. **Forward direction u→v**, residual capacity:
 
 \[
 c_f^{forward}(u,v)=c-f.
 \]
 
-   Đây là lượng tối đa còn có thể **tăng thêm** trên cạnh thật.
+   This is the maximum amount by which flow on the real edge can still be **increased**.
 
-2. **Chiều ngược v→u**, sức chứa dư:
+2. **Reverse direction v→u**, residual capacity:
 
 \[
 c_f^{reverse}(v,u)=f.
 \]
 
-   Đây là lượng tối đa có thể **hủy bớt** luồng đã gửi trên cạnh thật u→v.
+   This is the maximum amount of flow previously sent on real edge u→v that can be **canceled**.
 
-**Ban đầu f=0:** residual thuận bằng c, residual ngược bằng 0. Khi tăng một lượng \Delta qua cạnh dư thuận, luồng thật f tăng \Delta; khi tăng qua cạnh dư ngược, luồng thật f giảm \Delta.
+**Initially f=0:** forward residual equals c, and reverse residual equals 0. When augmenting by \Delta across a forward residual edge, real flow f increases by \Delta; when augmenting across a reverse residual edge, real flow f decreases by \Delta.
 
-### Hai phép cập nhật cặp cạnh dư
+### Two Updates on a Residual Edge Pair
 
-Giả sử một cạnh dư `e` được dùng trên đường tăng với lượng \Delta:
+Suppose a residual edge `e` is used on an augmenting path with amount \Delta:
 
 ~~~text
 e.residual -= delta
 e.reverse.residual += delta
 ~~~
 
-Điều này áp dụng cho cả cạnh dư thuận **và** cạnh dư ngược. Đặc biệt, nếu e là cạnh ngược của một cạnh thật, cập nhật trên sẽ tự động **giảm luồng thật** của cạnh gốc.
+This applies to both forward **and** reverse residual edges. In particular, if e is the reverse edge of a real edge, the update above automatically **reduces the real flow** on the original edge.
 
-Với một cặp cạnh gắn với cạnh thật ban đầu có sức chứa c:
+For a pair of edges associated with an original real edge of capacity c:
 
 \[
 residual_{forward}+residual_{reverse}=c.
 \]
 
-Ta suy ra:
+We deduce:
 
 \[
 f=c-residual_{forward}=residual_{reverse}.
 \]
 
-Hai vế luôn không âm khi ta chỉ tăng trên cạnh dư có `residual>0` và không vượt bottleneck.
+Both quantities remain nonnegative when we only augment along residual edges with `residual>0` and do not exceed the bottleneck.
 
-### Cạnh dư ngược không phải cạnh đầu vào thật
+### A Reverse Residual Edge Is Not a Real Input Edge
 
-Nếu mạng **không có cạnh thật v→u**, residual vẫn có thể có cạnh v→u sau khi gửi luồng trên u→v. Nó **không cho phép vận chuyển hàng tự do theo một tuyến mới**; chỉ biểu diễn quyền **rút lại** một phần luồng đã gửi.
+If the network **does not have a real edge v→u**, the residual network can still contain an edge v→u after flow is sent on u→v. It **does not allow freely shipping goods along a new route**; it only represents the right to **retract** part of the already-sent flow.
 
-Nếu mạng **có cả hai cạnh thật u→v và v→u**, cần phân biệt:
-- cạnh dư thuận của cạnh thật u→v;
-- cạnh dư ngược của cạnh thật u→v;
-- cạnh dư thuận của cạnh thật v→u;
-- cạnh dư ngược của cạnh thật v→u.
+If the network **has both real edges u→v and v→u**, we must distinguish:
+- the forward residual edge of real edge u→v;
+- the reverse residual edge of real edge u→v;
+- the forward residual edge of real edge v→u;
+- the reverse residual edge of real edge v→u.
 
-Một cách cài đặt an toàn là tạo **cặp đối tượng liên kết reverse riêng cho mỗi cạnh thật**, không dựa vào việc tìm một cạnh đối diện duy nhất theo hai đỉnh. Nhờ vậy có thể hỗ trợ cạnh song song và cạnh thật ngược chiều mà không nhầm sức chứa.
+A safe implementation creates a **separate reverse-linked object pair for each real edge**, rather than relying on looking up a single opposite edge by the two endpoints. This supports parallel edges and opposing real edges without mixing up capacities.
 
-## 6. Ví dụ buộc phải dùng cạnh ngược để phân phối lại
+## 6. Example Where a Reverse Edge Is Required to Reroute Flow
 
-Xét mạng 6 đỉnh, s=0 và t=5:
+Consider a 6-vertex network, s=0 and t=5:
 
 ~~~text
 0 → 1 (1) → 3 (1) → 5 (1)
@@ -226,9 +226,9 @@ Xét mạng 6 đỉnh, s=0 và t=5:
 2 (1) → 3 (1)
 ~~~
 
-Tập cạnh thật theo đúng thứ tự thêm vào:
+Real edges in exact insertion order:
 
-| Cạnh | Sức chứa |
+| Edge | Capacity |
 | --- | ---: |
 | 0→1 | 1 |
 | 0→2 | 1 |
@@ -238,49 +238,49 @@ Tập cạnh thật theo đúng thứ tự thêm vào:
 | 3→5 | 1 |
 | 4→5 | 1 |
 
-### Đường tăng thứ nhất
+### First Augmenting Path
 
-BFS trên mạng dư tìm một đường ngắn nhất theo số cạnh:
+BFS on the residual network finds a shortest path by edge count:
 
 ~~~text
 0 → 1 → 3 → 5
 ~~~
 
-Bottleneck = 1. Gửi một đơn vị:
+Bottleneck = 1. Send one unit:
 - f(0→1)=1.
 - f(1→3)=1.
 - f(3→5)=1.
 
-Giá trị luồng hiện tại là **1**. Cấu hình này thỏa sức chứa và bảo toàn, nhưng chưa cực đại.
+The current flow value is **1**. This configuration satisfies capacity and conservation, yet is not maximum.
 
-### Nếu chỉ nhìn cạnh thuận đang trống
+### Looking Only at Remaining Forward Edges
 
-Sau bước đầu, cạnh 0→2 còn sức chứa 1 và cạnh 2→3 cũng còn 1, nhưng 3→5 đã bão hòa. Nếu ta **không cho phép hủy/điều chỉnh** luồng ở 1→3, có vẻ không tìm được thêm đường từ 0 tới 5.
+After the first step, edge 0→2 still has capacity 1 and edge 2→3 also has 1, but 3→5 is already saturated. If we **do not allow canceling/adjusting** the flow on 1→3, it appears no further path from 0 to 5 can be found.
 
-Đây là lý do thuật toán **không thể chỉ xóa những sức chứa đã dùng rồi đi tiếp**. Phải xây mạng dư có cạnh ngược.
+This is why the algorithm **cannot simply delete used capacities and move on**. It must build a residual network with reverse edges.
 
-### Đường tăng thứ hai
+### Second Augmenting Path
 
-Vì f(1→3)=1, tồn tại **cạnh dư ngược 3→1 có sức chứa dư 1**. BFS tiếp theo tìm:
+Since f(1→3)=1, there exists a **reverse residual edge 3→1 with residual capacity 1**. The next BFS finds:
 
 ~~~text
 0 → 2 → 3 → 1 → 4 → 5
              ^
-      3→1 là cạnh dư NGƯỢC của 1→3
+      3→1 is the REVERSE residual edge of 1→3
 ~~~
 
-Bottleneck = 1. Tăng dọc đường:
-- Luồng thật f(0→2) tăng từ 0 thành 1.
-- f(2→3) tăng từ 0 thành 1.
-- Đi qua cạnh dư ngược **3→1** làm f(1→3) **giảm từ 1 thành 0**.
-- f(1→4) tăng từ 0 thành 1.
-- f(4→5) tăng từ 0 thành 1.
+Bottleneck = 1. Augment along the path:
+- Real flow f(0→2) increases from 0 to 1.
+- f(2→3) increases from 0 to 1.
+- Traversing reverse residual edge **3→1** **decreases f(1→3) from 1 to 0**.
+- f(1→4) increases from 0 to 1.
+- f(4→5) increases from 0 to 1.
 
-Cạnh thật 3→5 giữ luồng 1. Luồng được **định tuyến lại**, không hề tạo ra luồng âm trên cạnh thật 1→3.
+Real edge 3→5 keeps flow 1. Flow is **rerouted**, without ever creating a negative flow on real edge 1→3.
 
-### Cấu hình luồng cuối
+### Final Flow Configuration
 
-| Cạnh thật | f/c sau hai lần tăng |
+| Real edge | f/c after two augmentations |
 | --- | --- |
 | 0→1 | 1/1 |
 | 0→2 | 1/1 |
@@ -290,143 +290,143 @@ Cạnh thật 3→5 giữ luồng 1. Luồng được **định tuyến lại**,
 | 3→5 | 1/1 |
 | 4→5 | 1/1 |
 
-Có hai đường mang luồng:
-- `0→1→4→5`: 1 đơn vị.
-- `0→2→3→5`: 1 đơn vị.
+There are two flow-carrying paths:
+- `0→1→4→5`: 1 unit.
+- `0→2→3→5`: 1 unit.
 
-Tổng giá trị từ s là **2**. Tại mọi đỉnh trung gian 1,2,3,4, luồng vào = luồng ra = 1. Nguồn 0 có outflow 2, đích 5 có inflow 2.
+Total value from s is **2**. At every intermediate vertex 1,2,3,4, inflow = outflow = 1. Source 0 has outflow 2, and sink 5 has inflow 2.
 
-Tổng sức chứa cạnh rời nguồn 0 bằng `1+1=2`, nên không thể có luồng lớn hơn 2. Vì đã đạt 2, đây là **luồng cực đại**.
+The total capacity of edges leaving source 0 is `1+1=2`, so no flow greater than 2 can exist. Having reached 2, this is a **maximum flow**.
 
-### Điểm không được hiểu sai
+### What Must Not Be Misunderstood
 
-Đường tăng thứ hai `0→2→3→1→4→5` là **đường trong mạng dư**, không phải một đường vận chuyển thực ban đầu. Cạnh 3→1 trong đó **chỉ hủy luồng trên cạnh thật 1→3**. Luồng cuối có thể phân tích thành hai đường thực như trên và hoàn toàn thỏa hai điều kiện hợp lệ.
+The second augmenting path `0→2→3→1→4→5` is a **path in the residual network**, not an original physical transport path. Edge 3→1 in it **only cancels flow on real edge 1→3**. The final flow decomposes into the two real paths above and fully satisfies both feasibility conditions.
 
-## 7. Tăng luồng theo đường dư và tính bảo toàn
+## 7. Augmenting Flow Along a Residual Path and Conservation
 
-Giả sử f ban đầu là luồng khả thi. Chọn một đường có hướng trong mạng dư từ s tới t với tất cả sức chứa dư dương. Đặt:
+Suppose f is initially a feasible flow. Choose a directed path in the residual network from s to t with all positive residual capacities. Set:
 
 \[
-\Delta=\min\{residual(e):e\text{ nằm trên đường}\}>0.
+\Delta=\min\{residual(e):e\text{ is on the path}\}>0.
 \]
 
-Cập nhật mỗi cặp cạnh dư được đi qua bằng cách trừ \Delta ở cạnh sử dụng và cộng \Delta ở cạnh đối ứng.
+Update each traversed residual edge pair by subtracting \Delta from the used edge and adding \Delta to its reverse counterpart.
 
-**Giữ sức chứa:** vì \Delta không lớn hơn sức chứa dư của bất kỳ cạnh sử dụng nào, residual mới của cạnh ấy không âm. Cặp residual thuận/ngược vẫn có tổng c, nên luồng thật vẫn trong `[0,c]`.
+**Capacity preserved:** since \Delta is no greater than the residual capacity of any used edge, its new residual is nonnegative. The forward/reverse residual pair still sums to c, so the real flow stays in `[0,c]`.
 
-**Giữ bảo toàn:** tại mỗi đỉnh trung gian trên đường tăng, có đúng một cạnh của đường đi vào và một cạnh của đường đi ra (nếu BFS lấy đường đơn). Tác động ròng tại đỉnh là 0, kể cả khi một bước qua cạnh dư ngược tương ứng với **giảm** luồng thật. Nguồn tăng net outflow \Delta, đích tăng net inflow \Delta.
+**Conservation preserved:** at each intermediate vertex on the augmenting path, exactly one path edge enters and one path edge leaves (if BFS takes a simple path). The net effect at the vertex is 0, even when a step across a reverse residual edge corresponds to **decreasing** a real flow. The source increases net outflow by \Delta, and the sink increases net inflow by \Delta.
 
-**Tăng giá trị:** sau một lần augment:
+**Value increases:** after one augmentation:
 
 \[
 |f_{new}|=|f_{old}|+\Delta.
 \]
 
-Từ luồng ban đầu 0, mọi bước duy trì tính hợp lệ. Điều này giúp giải thích thuật toán tăng luồng mà không phải kiểm tra lại toàn bộ các đỉnh trong mỗi bước; tuy vậy kiểm tra sau khi hoàn tất vẫn rất hữu ích để bắt lỗi cài đặt.
+Starting from the zero flow, every step preserves feasibility. This explains augmenting-path algorithms without needing to re-check every vertex at each step; nevertheless, verifying after completion is very useful for catching implementation bugs.
 
-## 8. Lát cắt s–t và giới hạn trên của mọi luồng
+## 8. s–t Cuts and the Upper Bound on Every Flow
 
-Một **lát cắt s–t** (*s–t cut*) là cách chia đỉnh thành hai tập rời `S` và `T=V\setminus S` sao cho `s\in S` và `t\in T`.
+An **s–t cut** partitions the vertices into two disjoint sets `S` and `T=V\setminus S` such that `s\in S` and `t\in T`.
 
-**Sức chứa lát cắt**:
+**Cut capacity**:
 
 \[
 \boxed{c(S,T)=\sum_{\substack{e=(u,v)\in E\\u\in S,\,v\in T}}c(e).}
 \]
 
-**Chỉ đếm cạnh thật đi từ S sang T.** Không cộng cạnh đi từ T về S khi tính capacity của lát cắt. Self-loop không thể đi qua ranh giới nên không góp sức chứa cắt.
+**Only count real edges going from S to T.** Do not add edges going from T to S when computing the capacity of a cut. Self-loops cannot cross the boundary and therefore contribute no cut capacity.
 
-Ví dụ mạng hai đường 0→1 và 0→2 ở phần 6, chọn:
+In the two-path network 0→1 and 0→2 from Section 6, choose:
 - `S=\{0\}`,
 - `T=\{1,2,3,4,5\}`.
 
-Chỉ có hai cạnh thật 0→1 và 0→2 đi từ S sang T, mỗi cạnh sức chứa 1, nên **c(S,T)=2**.
+Only the two real edges 0→1 and 0→2 go from S to T, each of capacity 1, so **c(S,T)=2**.
 
-### Vì sao mọi luồng đều bị chặn bởi một lát cắt?
+### Why Is Every Flow Bounded by Every Cut?
 
-Tổng luồng ròng đi từ S sang T:
+Total net flow going from S to T:
 
 \[
 |f|=\sum_{e:S\to T}f(e)-\sum_{e:T\to S}f(e).
 \]
 
-Mọi luồng thật không âm nên:
+Every real flow is nonnegative, so:
 
 \[
 |f|\le\sum_{e:S\to T}f(e)
 \le\sum_{e:S\to T}c(e)=c(S,T).
 \]
 
-Do đó:
+Therefore:
 
 \[
-\boxed{|f|\le c(S,T)\text{ với mọi lát cắt }s-t.}
+\boxed{|f|\le c(S,T)\text{ for every }s-t\text{ cut}.}
 \]
 
-Đây là **giới hạn trên toàn cục**, không phụ thuộc vào cách chọn đường tăng. Một luồng hợp lệ đạt được sức chứa của **một lát cắt** chắc chắn là cực đại.
+This is a **global upper bound**, independent of how augmenting paths are chosen. A feasible flow that achieves the capacity of **some cut** is guaranteed to be maximum.
 
-### Định lý max-flow min-cut
+### Max-Flow Min-Cut Theorem
 
-Trong mạng có sức chứa không âm:
+In a network with nonnegative capacities:
 
 \[
-\boxed{\max\{|f|:f\text{ khả thi}\}
-=\min\{c(S,T):(S,T)\text{ là lát cắt }s-t\}.}
+\boxed{\max\{|f|:f\text{ feasible}\}
+=\min\{c(S,T):(S,T)\text{ is an }s-t\text{ cut}\}.}
 \]
 
-Không phải chỉ vì “không tìm thấy đường thuận”; điều kiện dừng đúng là **không còn đường tăng từ s tới t trong toàn bộ mạng dư**, bao gồm cả cạnh ngược.
+It is not merely “no forward path found”; the true stopping condition is **no augmenting path remains from s to t in the entire residual network**, including reverse edges.
 
-Khi không còn đường tăng, đặt S là tập đỉnh **còn tới được từ s bằng các cạnh dư dương**, T là phần còn lại. Đích t thuộc T. Với mỗi cạnh thật từ S sang T, residual thuận phải bằng 0, nên cạnh đó **bão hòa**. Với mỗi cạnh thật từ T sang S, nếu còn luồng dương thì residual ngược từ S sang T sẽ dương, mâu thuẫn với cách dựng S; vì vậy những cạnh này có luồng 0. Do đó:
+When no augmenting path remains, let S be the set of vertices **still reachable from s via positive residual edges**, and T be the rest. Sink t belongs to T. For each real edge from S to T, its forward residual must be 0, so that edge is **saturated**. For each real edge from T to S, if it carried positive flow then the reverse residual from S to T would be positive, contradicting the construction of S; thus these edges carry 0 flow. Therefore:
 
 \[
 |f|=c(S,T).
 \]
 
-Kết hợp giới hạn trên của mọi lát cắt, f là luồng cực đại và (S,T) là một lát cắt cực tiểu. Đây là chứng chỉ tối ưu có thể kiểm tra trực tiếp.
+Combined with the upper bound over all cuts, f is a maximum flow and (S,T) is a minimum cut. This is a directly verifiable optimality certificate.
 
-## 9. Từ khái niệm sang thuật toán Edmonds–Karp
+## 9. From Concepts to the Edmonds–Karp Algorithm
 
-**Edmonds–Karp** là một hiện thực của phương pháp Ford–Fulkerson, luôn dùng **BFS để chọn đường tăng ngắn nhất theo số cạnh trong mạng dư**.
+**Edmonds–Karp** is an implementation of the Ford–Fulkerson method that always uses **BFS to select a shortest augmenting path by edge count in the residual network**.
 
-Quy trình:
+Procedure:
 
-1. Khởi tạo mọi luồng thật bằng 0. Với mỗi cạnh thật có sức chứa c, tạo residual thuận c và residual ngược 0.
-2. BFS từ s qua các cạnh dư có `residual>0`, lưu **cạnh dư đã dùng để đến từng đỉnh** (*parent edge*), không chỉ lưu đỉnh cha.
-3. Nếu BFS không tới được t, dừng.
-4. Truy vết từ t về s theo parent edge, lấy bottleneck nhỏ nhất trên đường.
-5. Với mỗi cạnh dư e trên đường: `e.residual-=bottleneck`, `e.reverse.residual+=bottleneck`.
-6. Cộng bottleneck vào giá trị luồng, sau đó BFS lại.
-7. Khi dừng, tìm các đỉnh reachable từ s trong mạng dư. Đó là tập S của một **min-cut**.
+1. Initialize all real flows to 0. For each real edge of capacity c, create forward residual c and reverse residual 0.
+2. Run BFS from s over residual edges with `residual>0`, storing the **residual edge used to reach each vertex** (*parent edge*), not just the parent vertex.
+3. If BFS does not reach t, stop.
+4. Trace back from t to s via parent edges, taking the smallest bottleneck on the path.
+5. For each residual edge e on the path: `e.residual-=bottleneck`, `e.reverse.residual+=bottleneck`.
+6. Add bottleneck to the flow value, then run BFS again.
+7. Upon stopping, find the vertices reachable from s in the residual network. That is the set S of a **min-cut**.
 
-### Tại sao lưu parent edge thay vì chỉ parent vertex?
+### Why Store the Parent Edge Instead of Only the Parent Vertex?
 
-Vì có thể có **nhiều cạnh song song** cùng `u→v` với sức chứa riêng. Mỗi cạnh dư có một đối tượng reverse riêng. Lưu chính **đối tượng cạnh** cho phép cập nhật đúng cặp residual khi tăng; chỉ biết `parent[v]=u` là chưa đủ để xác định đã dùng cạnh nào.
+Because there may be **multiple parallel edges** `u→v` with distinct capacities. Each residual edge has its own reverse object. Storing the **edge object** itself allows updating the exact residual pair during augmentation; knowing only `parent[v]=u` is insufficient to determine which edge was used.
 
-Trong mạng có cả **hai cạnh thật u→v và v→u**, lưu parent edge còn tránh nhầm cạnh thật ngược chiều với **cạnh dư ngược**.
+In a network with **both real edges u→v and v→u**, storing the parent edge also avoids confusing an opposing real edge with a **reverse residual edge**.
 
-### Độ phức tạp
+### Complexity
 
-Một lần BFS trên danh sách kề tốn `O(V+E)`. Định lý Edmonds–Karp bảo đảm số lần tăng luồng là `O(VE)`, nên:
+One BFS over an adjacency list takes `O(V+E)`. The Edmonds–Karp theorem guarantees `O(VE)` augmentations, so:
 
 \[
 \boxed{T_{\text{Edmonds–Karp}}=O(VE^2)}
 \]
 
-trong cách viết chuẩn cho đồ thị có V đỉnh và E cạnh (tính cả mạng dư theo hệ số hằng). Bộ nhớ lưu mạng dư, hàng đợi và parent là **O(V+E)**.
+in standard notation for a graph with V vertices and E edges (counting the residual network within a constant factor). Memory for the residual network, queue, and parent array is **O(V+E)**.
 
-Con số `O(VE^2)` khác với bản Ford–Fulkerson chọn đường tùy ý, thường có chặn `O(E|f^*|)` với sức chứa nguyên khi mỗi lần tăng tối thiểu một đơn vị. Việc dùng BFS giúp Edmonds–Karp có bảo đảm đa thức **không phụ thuộc vào giá trị số của sức chứa**. Với mạng rất lớn, có thể học tiếp **Dinic** hoặc thuật toán **push–relabel**.
+The bound `O(VE^2)` differs from basic Ford–Fulkerson with arbitrary path selection, which typically has an `O(E|f^*|)` bound for integer capacities when each augmentation sends at least one unit. Using BFS gives Edmonds–Karp a polynomial guarantee **independent of the numerical values of capacities**. For very large networks, one can study **Dinic** or **push–relabel** algorithms next.
 
-## 10. Java 17: mạng dư có cặp cạnh liên kết, có kiểm tra bảo toàn
+## 10. Java 17: Residual Network with Paired Edges and Conservation Check
 
-Mã sau là **một chương trình độc lập**:
+The following code is a **standalone program**:
 
-- Mỗi cạnh thật tạo **hai đối tượng Edge** liên kết qua trường `reverse`. Những cạnh thật ngược chiều hoặc song song **không bị nhập nhằng**.
-- Lưu riêng danh sách `original` gồm các cạnh **thật** để tính luồng thực tế, kiểm tra sức chứa và tính min-cut.
-- BFS trong residual chỉ đi qua cạnh có `residual>0`. Mảng `parentEdge[]` lưu đối tượng cạnh dư cụ thể.
-- Sau khi tìm max flow, dựng tập `sourceSide` gồm những đỉnh còn reachable từ s trong residual và tính capacity lát cắt.
-- `validFlow` kiểm tra `0<=f<=c` với từng cạnh thật, điều kiện bảo toàn tại mọi đỉnh, giá trị nguồn/đích và chứng chỉ min-cut.
-- Thử cả ví dụ cần hủy luồng, cạnh thật hai chiều, cạnh song song, self-loop, đồ thị không có đường s–t, sức chứa âm, nguồn trùng đích.
-- Bộ kiểm thử nhỏ đối chiếu max-flow với **oracle min-cut bằng vét cạn mọi tập S**.
+- Each real edge creates **two Edge objects** linked via the `reverse` field. Opposing or parallel real edges **are never conflated**.
+- Maintains a separate `original` list of **real** edges to compute actual flow, verify capacity bounds, and compute min-cut.
+- BFS in the residual network only traverses edges with `residual>0`. Array `parentEdge[]` stores the specific residual edge object.
+- After finding max flow, constructs `sourceSide` containing vertices still reachable from s in the residual network and computes the cut capacity.
+- `validFlow` checks `0<=f<=c` for every real edge, flow conservation at every vertex, source/sink values, and the min-cut certificate.
+- Tests examples requiring flow cancellation, bidirectional real edges, parallel edges, self-loops, graphs with no s–t path, negative capacity, and source equal to sink.
+- A small test suite compares max-flow against a **brute-force min-cut oracle over all subsets S**.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -833,14 +833,14 @@ public class FlowCapacityConservationDemo {
 }
 ~~~
 
-Lưu thành tệp **FlowCapacityConservationDemo.java**. Chạy bằng **JDK 17 trở lên**:
+Save as **FlowCapacityConservationDemo.java**. Run with **JDK 17 or newer**:
 
 ~~~bash
 javac FlowCapacityConservationDemo.java
 java FlowCapacityConservationDemo
 ~~~
 
-**Đầu ra chính xác theo thứ tự cạnh trong mã:**
+**Exact output given the edge order in the code:**
 
 ~~~text
 reroute maxFlow=2 cut=2 sourceSide=[0]
@@ -861,229 +861,229 @@ sameEndpointRejected=Source and sink must differ
 testedNetworks=6434
 ~~~
 
-### Cách đọc output
+### How to Read the Output
 
-- `reroute augment2` chứa `reverse=3->1`: đây là bước **hủy một đơn vị luồng của cạnh thật 1→3**, không phải sử dụng một cạnh 3→1 ban đầu.
-- `reroute arcs` in cho **từng cạnh thật** theo định dạng `from->to:flow/capacity`. Cạnh 1→3 có giá trị cuối 0/1, chứng minh luồng có thể được rút lại và định tuyến sang 1→4.
-- `antiparallel` có cả hai cạnh thật 1→2 và 2→1; các cặp residual riêng hoạt động đúng. Max-flow 8 khớp hai cạnh đi ra từ nguồn tổng capacity 5+3.
-- `parallel` giữ hai cạnh 0→1 riêng biệt; max-flow 5 và min-cut là 5. Tập reachable cuối `[0,1]` cho lát cắt với cạnh 1→2 sức chứa 4 và 0→2 sức chứa 1.
-- `selfLoop` có cạnh 0→0 sức chứa 99 nhưng không thể tăng lượng s–t chỉ bằng self-loop; max-flow 3 nhờ các cạnh có hướng tới t.
-- `disconnected` có nguồn và đích ở hai phần không nối được bằng cạnh dư dương; max-flow 0, min-cut 0 và tập reachable từ s là `[0,1]`.
-- `valid=true` là kết quả kiểm tra sức chứa từng cạnh thật, conservation các đỉnh trung gian, balance tại nguồn/đích, và equality giữa giá trị luồng và capacity cut.
-- Những phép kiểm tra chỉ dùng **số nguyên không âm đủ nhỏ** để không gặp overflow; nếu sức chứa đầu vào rất lớn, cần cân nhắc miền số và chính sách xử lý lỗi.
+- `reroute augment2` contains `reverse=3->1`: this step **cancels one unit of flow on real edge 1→3**, not uses an original 3→1 edge.
+- `reroute arcs` prints **each real edge** in the format `from->to:flow/capacity`. Edge 1→3 has a final value of 0/1, proving flow can be retracted and rerouted to 1→4.
+- `antiparallel` has both real edges 1→2 and 2→1; their separate residual pairs work properly. Max-flow 8 matches the two outgoing edges from the source with total capacity 5+3.
+- `parallel` keeps the two 0→1 edges separate; max-flow is 5 and min-cut is 5. The final reachable set `[0,1]` gives a cut with edge 1→2 of capacity 4 and 0→2 of capacity 1.
+- `selfLoop` has edge 0→0 of capacity 99, which cannot increase the s–t flow value via the self-loop alone; max-flow is 3 via directed edges toward t.
+- `disconnected` has the source and sink in two components not connected by positive residual edges; max-flow is 0, min-cut is 0, and the reachable set from s is `[0,1]`.
+- `valid=true` is the result of checking capacity on each real edge, conservation at intermediate vertices, balance at source/sink, and equality between flow value and cut capacity.
+- The checks use **nonnegative integers small enough** to avoid overflow; if input capacities are very large, the numeric range and error-handling policy must be considered.
 
-### Tại sao mã hỗ trợ cả self-loop, cạnh song song và cạnh ngược thật?
+### Why Does the Code Support Self-Loops, Parallel Edges, and Opposing Real Edges?
 
-Với mỗi lần `addArc(u,v,c)`, mã tạo **hai đối tượng Edge khác nhau** liên kết trực tiếp với nhau qua `reverse`. Không tìm cạnh đối diện bằng cách tra `adj[v]` để đoán cặp.
+For each `addArc(u,v,c)` call, the code creates **two distinct Edge objects** linked directly to each other via `reverse`. It does not look up an opposite edge by searching `adj[v]` to guess a pair.
 
-Nếu u=v, hai đối tượng vẫn nằm trong cùng adjacency list của u nhưng **liên kết riêng**; BFS đã seen[u] nên không dùng self-loop để khám phá một đỉnh mới. Luồng thật của self-loop cuối cùng vẫn là 0 trong các ví dụ.
+If u=v, both objects still live in the same adjacency list of u, yet remain **separately linked**; BFS already has seen[u] and thus does not use the self-loop to discover a new vertex. The real flow on the self-loop remains 0 in all examples.
 
-Nếu hai lần thêm `0→1`, mỗi cạnh có residual thuận, residual ngược riêng và xuất hiện một lần trong `original`. Thuật toán sẽ kiểm tra từng cạnh thật khi tính tổng và capacity cut.
+If `0→1` is added twice, each edge gets its own forward residual, reverse residual, and appears once in `original`. The algorithm checks each real edge when summing flows and cut capacity.
 
-Nếu thêm cả `u→v` và `v→u`, đó là **hai thao tác addArc độc lập** tạo bốn đối tượng residual. Một đối tượng residual ngược được dùng để hủy luồng của **đúng cạnh gốc nó tham chiếu**, không được gộp với đối tượng forward của cạnh thật ngược chiều.
+If both `u→v` and `v→u` are added, those are **two independent addArc operations** creating four residual objects. A reverse residual object is used to cancel flow on the **exact original edge it references**, and is never merged with the forward object of the opposing real edge.
 
-### Lưu ý phạm vi API và số học
+### Notes on API Scope and Arithmetic
 
-`maxFlow` được thiết kế cho **một lần chạy trên mạng mới khởi tạo luồng 0**. Gọi lần hai trên cùng một Network sau khi max-flow đã thay residual sẽ không trả lại tổng giá trị luồng của lần trước như một kết quả “tính lại từ đầu”: vòng tăng có thể không thêm gì và biến `value` mới bắt đầu lại từ 0. Nếu muốn chạy lại, **tạo Network mới** hoặc định nghĩa API tăng tiếp từ luồng hiện có và tính value ban đầu cho đúng.
+`maxFlow` is designed for a **single run on a freshly initialized network with 0 flow**. Calling it a second time on the same Network after max-flow has mutated the residual graph will not return the previous total flow value as a “recompute from scratch” result: the augmentation loop may add nothing and the new `value` variable starts at 0 again. To run again, **create a new Network** or define an API that continues augmenting from the existing flow and initializes the starting value properly.
 
-`Math.addExact`/`subtractExact` phát hiện tràn 64-bit thay vì âm thầm quay dấu. Nếu một phép số học báo lỗi trong khi đang cập nhật, mã minh họa không bảo đảm rollback tự động; không nên tiếp tục dùng trạng thái đó mà không khôi phục. Với capacity/tổng luồng vượt khả năng của long, dùng kiểu số lớn hơn hoặc ràng buộc dữ liệu đầu vào.
+`Math.addExact`/`subtractExact` detect 64-bit overflow instead of silently wrapping around. If an arithmetic error occurs mid-update, the demo code does not guarantee automatic rollback; do not continue using that state without restoring it. When capacities or total flow exceed the range of `long`, use a wider numeric type or restrict input bounds.
 
-Khi nguồn và đích trùng nhau, bài toán s–t max flow tiêu chuẩn không còn mang ý nghĩa tăng đường từ một đỉnh sang một đỉnh khác; chương trình từ chối rõ ràng bằng `IllegalArgumentException`. Một mạng chỉ có một đỉnh vẫn có thể được tạo, nhưng không có cặp nguồn–đích phân biệt hợp lệ.
+When source equals sink, the standard s–t max flow problem no longer means augmenting along paths from one vertex to another; the program explicitly rejects it with `IllegalArgumentException`. A single-vertex network can still be constructed, though it has no valid distinct source–sink pair.
 
-## 11. Kiểm thử bằng oracle min-cut độc lập
+## 11. Testing with an Independent Min-Cut Oracle
 
-Ngoài các ví dụ, phần `verifySmallNetworks` kiểm tra **6.434 mạng** nhỏ với giá trị capacity nguyên.
+Beyond the examples, `verifySmallNetworks` checks **6,434 small networks** with integer capacities.
 
-### Tập vét cạn
+### Exhaustive Suite
 
-- **n=2**: có hai cặp có hướng khác đỉnh đầu/cuối; mỗi cạnh có capacity 0, 1 hoặc 2. Có `3^2=9` mạng.
-- **n=3**: có sáu cặp có hướng khác nhau; mỗi cạnh capacity 0, 1 hoặc 2. Có `3^6=729` mạng.
-- **n=4**: có 12 cặp có hướng khác nhau. Thử mọi tập cạnh có/không có `2^12=4096` cách; cạnh được chọn nhận capacity xác định `1+((7u+3v) mod 4)`.
-- **1.600 mạng bổ sung** có n từ 2 tới 7, số cạnh và sức chứa nguyên được tạo bởi bộ sinh giả ngẫu nhiên xác định. Các mạng này cho phép cả cạnh capacity=0, self-loop, cạnh song song và cạnh thật hai chiều.
+- **n=2**: two ordered vertex pairs with distinct endpoints; each edge has capacity 0, 1, or 2. There are `3^2=9` networks.
+- **n=3**: six distinct directed pairs; each edge has capacity 0, 1, or 2. There are `3^6=729` networks.
+- **n=4**: 12 distinct directed pairs. Tests all `2^12=4096` edge presence subsets; selected edges receive deterministic capacity `1+((7u+3v) mod 4)`.
+- **1,600 additional networks** with n from 2 to 7, edge counts and integer capacities generated by a deterministic PRNG. These networks allow capacity-0 edges, self-loops, parallel edges, and bidirectional real edges.
 
-Tổng:
+Total:
 
 \[
 9+729+4096+1600=\boxed{6434}.
 \]
 
-### Oracle kiểm tra cái gì?
+### What Does the Oracle Check?
 
-Với n đỉnh nhỏ, liệt kê mọi tập con `S\subseteq V` sao cho `s\in S` và `t\notin S`. Tính capacity c(S,T) **chỉ từ các cạnh thật** đi từ S sang T, rồi lấy **giá trị nhỏ nhất**.
+For small n, enumerate all subsets `S\subseteq V` such that `s\in S` and `t\notin S`. Compute cut capacity c(S,T) **solely from real edges** going from S to T, then take the **minimum value**.
 
-Đây là một cách kiểm chứng độc lập với việc BFS tìm đường tăng: **đi qua mọi lát cắt** thay vì mô phỏng chính thuật toán max-flow. Nó có chi phí mũ theo n nên chỉ phù hợp với dữ liệu nhỏ.
+This is a verification method independent of BFS augmenting-path search: it **iterates over every cut** rather than simulating the max-flow algorithm itself. It has exponential cost in n and is therefore only suitable for small inputs.
 
-Mỗi lần kiểm thử còn xem:
-1. Từng cạnh thật có `0<=f<=c`.
-2. Residual thuận và ngược của cùng cạnh thật đối ứng đúng.
-3. Mọi đỉnh trung gian có balance=0.
-4. Nguồn có balance bằng value, đích có balance bằng âm value.
-5. t không còn reachable từ s theo residual dương.
-6. Capacity của lát cắt cuối bằng giá trị luồng.
-7. Value khớp oracle vét cạn **mọi lát cắt**.
+Each test also verifies:
+1. Every real edge satisfies `0<=f<=c`.
+2. Forward and reverse residuals of the same real edge correspond properly.
+3. Every intermediate vertex has balance=0.
+4. Source has balance equal to value, and sink has balance equal to negative value.
+5. t is no longer reachable from s via positive residuals.
+6. The final cut capacity equals the flow value.
+7. Value matches the brute-force oracle over **all cuts**.
 
-Việc đối chiếu 6.434 mạng nhỏ giúp bắt lỗi cập nhật cạnh ngược, đếm cạnh song song, self-loop, bảo toàn và tính min-cut. Nó **không thay thế** chứng minh định lý max-flow min-cut ở phần 8.
+Cross-checking 6,434 small networks helps catch bugs in reverse-edge updates, parallel-edge counting, self-loops, conservation, and min-cut computation. It **does not replace** the proof of the max-flow min-cut theorem in Section 8.
 
-## 12. Những câu hỏi nền tảng thường bị nhầm
+## 12. Fundamental Questions Often Misunderstood
 
-### Một cạnh bão hòa có chứng minh luồng cực đại không?
+### Does One Saturated Edge Prove Maximum Flow?
 
-Không. Một cạnh duy nhất có thể bão hòa nhưng mạng còn đường khác từ s tới t. Chỉ khi **không còn đường tăng nào trong mạng dư** (hoặc có chứng chỉ cut đạt bằng value) mới kết luận cực đại.
+No. A single edge may be saturated while the network still has other paths from s to t. Only when **no augmenting path remains in the residual network** (or a cut certificate equals the flow value) can you conclude optimality.
 
-### Nếu luồng không có cạnh nào vượt capacity, đã hợp lệ chưa?
+### If No Edge Exceeds Capacity, Is the Flow Valid?
 
-Chưa. Phải kiểm tra **bảo toàn tại mọi đỉnh trung gian** và giá trị ròng tại s/t. Một mạng có thể có các cạnh độc lập đúng sức chứa nhưng vô tình “tạo” hoặc “mất” tài nguyên tại một đỉnh trung gian.
+Not yet. You must check **conservation at every intermediate vertex** and net values at s/t. A network can have every individual edge within capacity yet accidentally “create” or “lose” resource at an intermediate vertex.
 
-### Nếu không còn đường thật từ s tới t dùng các cạnh thuận chưa bão hòa, đã cực đại chưa?
+### If No Real Path Remains from s to t Using Unsaturated Forward Edges, Is It Maximum?
 
-Chưa chắc. Ví dụ phần 6 phải dùng cạnh **dư ngược 3→1** để hủy luồng 1→3, sau đó có thể tăng thêm một đơn vị. Phải tìm đường trong **toàn bộ mạng dư**, không chỉ cạnh thuận.
+Not necessarily. The example in Section 6 had to use the **reverse residual edge 3→1** to cancel flow on 1→3, after which another unit could be augmented. You must search in the **entire residual network**, not just forward edges.
 
-### Luồng và sức chứa có được âm không?
+### Can Flow and Capacity Be Negative?
 
-Mô hình chuẩn theo cạnh thật dùng `c(e)>=0` và `0<=f(e)<=c(e)`. Sức chứa âm là đầu vào **không hợp lệ**. Một đối tượng cạnh dư ngược có biến residual **không âm**; nó biểu diễn quyền hủy luồng gốc, không phải “luồng thật âm” trên một cạnh đầu vào.
+The standard per-real-edge model uses `c(e)>=0` and `0<=f(e)<=c(e)`. Negative capacity is **invalid input**. A reverse residual edge object has a **nonnegative** residual variable; it represents the right to cancel original flow, not a “negative real flow” on an input edge.
 
-Một số giáo trình dùng biến luồng `f(u,v)=-f(v,u)` theo mô hình **phản đối xứng**. Đó là một cách biểu diễn toán học khác; nếu dùng, phải áp dụng nhất quán các định nghĩa capacity và tổng vào/ra. Chương trình Java của bài dùng **luồng không âm theo từng cạnh thật**, đặc biệt phù hợp với đa cạnh.
+Some textbooks use flow variables `f(u,v)=-f(v,u)` under the **skew-symmetry** model. That is a different mathematical representation; if used, capacity and inflow/outflow definitions must be applied consistently. The Java program in this lesson uses **nonnegative per-real-edge flow**, which is especially suited to multigraphs.
 
-### Có bắt buộc nguồn không có cạnh đi vào và đích không có cạnh đi ra?
+### Must the Source Have No Incoming Edges and the Sink No Outgoing Edges?
 
-Nhiều hình minh họa giả định như vậy cho dễ nhìn, nhưng công thức giá trị tổng quát **không yêu cầu**. Nguồn có thể nhận luồng đi vào, đích có thể có luồng đi ra; lúc đó **value được tính theo lượng ròng**, không dùng riêng tổng out(s) hoặc in(t).
+Many diagrams assume this for visual clarity, but the general value formula **does not require it**. The source may receive incoming flow, and the sink may have outgoing flow; in that case, **value is computed as net flow**, not simply total out(s) or in(t).
 
-### Luồng tối ưu có duy nhất không?
+### Is the Optimal Flow Unique?
 
-Không nhất thiết. Có thể có nhiều cách phân phối luồng thật cùng giá trị cực đại. Thuật toán phụ thuộc thứ tự cạnh và đường BFS có thể trả một nghiệm khác nhưng vẫn hợp lệ; **giá trị cực đại** và **sức chứa min-cut** vẫn khớp.
+Not necessarily. There can be multiple real flow assignments with the same maximum value. Algorithms sensitive to edge ordering and BFS paths may return a different yet valid solution; the **maximum value** and **min-cut capacity** still match.
 
-### Cạnh có trọng số chi phí thì sao?
+### What If Edges Have Cost Weights?
 
-Bài này tối ưu **giá trị luồng**, không tối ưu chi phí vận chuyển. Nếu mỗi cạnh có **chi phí** riêng và đề muốn tối thiểu tổng chi phí khi gửi một lượng luồng, đó là **min-cost flow**. Sức chứa, luồng và bảo toàn vẫn là nền tảng, nhưng phải bổ sung hàm mục tiêu và thuật toán thích hợp.
+This lesson optimizes **flow value**, not transport cost. If each edge also has a **cost** and the problem asks to minimize total cost when sending a given amount of flow, that is **min-cost flow**. Capacity, flow, and conservation remain foundational, but an objective function and appropriate algorithm must be added.
 
-## 13. Trường hợp biên và lỗi phổ biến
+## 13. Edge Cases and Common Pitfalls
 
-| Tình huống | Cách hiểu/kiểm tra đúng |
+| Situation | Correct Interpretation / Check |
 | --- | --- |
-| Không có cạnh | Luồng 0 hợp lệ và cực đại, cut 0 |
-| Có cạnh capacity 0 | Luồng trên cạnh đó bắt buộc 0 |
-| s và t không nối bằng đường dư | Max-flow 0 (nếu luồng khởi đầu 0) |
-| Self-loop u→u | Không tăng value s–t; có thể tồn tại trong mạng |
-| Hai cạnh song song u→v | Mỗi cạnh có capacity và flow riêng, có thể gộp có chủ đích |
-| Hai cạnh thật đối chiều | Là hai cạnh độc lập; không nhầm với cạnh residual ngược |
-| Sức chứa âm | Từ chối input |
-| Nguồn trùng đích | Từ chối theo hợp đồng max-flow tiêu chuẩn |
-| Đỉnh trung gian nhận 7, gửi 6 | Vi phạm bảo toàn dù từng cạnh không vượt sức chứa |
-| Đỉnh trung gian nhận 7, gửi 7 | Đạt conservation, còn phải kiểm tra từng capacity |
-| Có một cạnh bão hòa | Chưa đủ để kết luận max |
-| BFS không tới t trong residual | Chứng cứ dừng Edmonds–Karp |
-| Capacity cut bằng value | Chứng chỉ luồng cực đại |
-| Cut gồm cạnh từ T→S | Các cạnh ấy **không** góp vào c(S,T) |
-| Cạnh có trọng số/chi phí | Bài min-cost flow, không phải bài chỉ max-flow |
-| Tổng capacity vượt long | Cần kiểu số rộng hoặc giới hạn đầu vào |
+| No edges | Flow 0 is valid and maximum, cut 0 |
+| Edge with capacity 0 | Flow on that edge must be 0 |
+| s and t not connected by residual path | Max-flow 0 (when starting from 0 flow) |
+| Self-loop u→u | Does not increase s–t value; may exist in the network |
+| Two parallel edges u→v | Each edge has its own capacity and flow; may be merged deliberately |
+| Two opposing real edges | Two independent edges; do not confuse with reverse residual edge |
+| Negative capacity | Reject input |
+| Source equals sink | Reject under standard max-flow contract |
+| Intermediate vertex receives 7, sends 6 | Violates conservation even if no edge exceeds capacity |
+| Intermediate vertex receives 7, sends 7 | Satisfies conservation; still must check individual capacities |
+| One saturated edge | Not sufficient to conclude maximum |
+| BFS does not reach t in residual | Edmonds–Karp termination certificate |
+| Cut capacity equals value | Maximum flow certificate |
+| Cut includes edges from T→S | Those edges do **not** contribute to c(S,T) |
+| Weighted/costed edges | Min-cost flow problem, not pure max-flow |
+| Total capacity exceeds long | Need a wider numeric type or input bounds |
 
-Những lỗi triển khai thường gặp:
-1. **Chỉ kiểm tra giới hạn trên capacity mà bỏ conservation.**
-2. **Dùng tổng out(s) thay net out(s)** khi có cạnh đi vào s.
-3. **Dùng tổng in(t) thay net in(t)** khi có cạnh đi ra t.
-4. **Chỉ cộng mỗi cặp đỉnh một lần**, vô tình bỏ cạnh song song.
-5. **Tạo một cạnh ngược thật với capacity c** chỉ vì có cạnh u→v, thay đổi mạng đầu vào.
-6. **Không tạo cạnh dư ngược**, không thể hủy/reroute luồng.
-7. **Nhầm cạnh dư ngược với cạnh thật v→u** khi dữ liệu có cả hai chiều.
-8. **Truy parent theo đỉnh rồi cập nhật một cạnh ngẫu nhiên** trong mạng đa cạnh.
-9. **Tăng lớn hơn bottleneck**, làm residual âm hoặc vượt capacity.
-10. **Quên trừ residual của cạnh đã dùng** khi augment.
-11. **Quên cộng residual của cạnh đảo**, không thể thu hồi quyết định cũ.
-12. **Đếm cả cạnh residual là cạnh thật** khi tính cut hoặc kiểm tra flow.
-13. **Cộng cả cạnh T→S vào capacity cut**, khác định nghĩa min-cut.
-14. **Cho rằng một cạnh bão hòa hoặc hết đường thuận là đạt max**.
-15. **Không lọc residual>0 khi BFS**, đi qua cạnh không thể tăng.
-16. **Quên kiểm tra s≠t**, có thể gây vòng xử lý vô nghĩa.
-17. **Cho capacity âm là dữ liệu thường**, phá ràng buộc nền tảng.
-18. **Không xét nhiều thành phần tách rời**, kết luận sai về reachable/cut.
-19. **Chỉ in value không kiểm chứng flow/cut**, khó phát hiện lỗi cập nhật.
-20. **Tính cộng dồn bằng int hoặc long mà không kiểm soát overflow**.
-21. **Gọi lại maxFlow trên mạng dư đã bị thay đổi** như một lần chạy mới mà không khôi phục trạng thái.
-22. **Tưởng rằng mọi đường tăng dư cũng là đường vận chuyển thật**, quên ý nghĩa hủy luồng của cạnh ngược.
+Common implementation mistakes:
+1. **Checking only the capacity upper bound while ignoring conservation.**
+2. **Using total out(s) instead of net out(s)** when s has incoming edges.
+3. **Using total in(t) instead of net in(t)** when t has outgoing edges.
+4. **Summing each vertex pair only once**, accidentally dropping parallel edges.
+5. **Creating a real reverse edge with capacity c** just because u→v exists, altering the input network.
+6. **Failing to create reverse residual edges**, making it impossible to cancel/reroute flow.
+7. **Confusing a reverse residual edge with a real edge v→u** when the input has both directions.
+8. **Tracking parent by vertex and updating an arbitrary edge** in a multigraph.
+9. **Augmenting by more than the bottleneck**, making residual negative or exceeding capacity.
+10. **Forgetting to subtract from the traversed edge's residual** when augmenting.
+11. **Forgetting to add to the reverse edge's residual**, losing the ability to retract earlier decisions.
+12. **Counting residual edges as real edges** when computing cut or checking flow.
+13. **Adding T→S edges into cut capacity**, violating the min-cut definition.
+14. **Assuming one saturated edge or no forward path means maximum is reached.**
+15. **Failing to filter `residual>0` in BFS**, traversing edges that cannot be augmented.
+16. **Forgetting to check `s!=t`**, which can cause meaningless processing loops.
+17. **Treating negative capacity as normal data**, breaking foundational constraints.
+18. **Ignoring disconnected components**, leading to wrong reachability/cut conclusions.
+19. **Printing only value without verifying flow/cut**, making update bugs hard to detect.
+20. **Accumulating sums in `int` or `long` without checking for overflow.**
+21. **Calling maxFlow again on a mutated residual network** as if it were a fresh run without restoring state.
+22. **Thinking every residual augmenting path is also a real physical transport path**, forgetting the cancellation semantics of reverse edges.
 
-## 14. Bài tập tự luyện có đáp án
+## 14. Practice Exercises with Answers
 
-**Bài 1 — sức chứa.** Cạnh `u→v` có capacity 8. Các giá trị luồng 0, 6, 8, 9, −1: giá trị nào thỏa riêng điều kiện sức chứa?
+**Exercise 1 — Capacity.** Edge `u→v` has capacity 8. Among flow values 0, 6, 8, 9, −1: which satisfy the capacity condition alone?
 
-*Đáp án:* 0, 6, 8. Giá trị 9 vượt capacity; −1 vi phạm tính không âm của luồng thật.
+*Answer:* 0, 6, 8. Value 9 exceeds capacity; −1 violates nonnegativity of real flow.
 
-**Bài 2 — bảo toàn.** Đỉnh trung gian x nhận 4 từ a và 3 từ b. Nó gửi 2 tới c, 4 tới d. Cấu hình có hợp lệ không?
+**Exercise 2 — Conservation.** Intermediate vertex x receives 4 from a and 3 from b. It sends 2 to c and 4 to d. Is this configuration valid?
 
-*Đáp án:* Không. Tổng vào 7, tổng ra 6. Thiếu 1 đơn vị; phải điều chỉnh luồng trên các cạnh liên quan.
+*Answer:* No. Total inflow is 7, total outflow is 6. Missing 1 unit; flows on the incident edges must be adjusted.
 
-**Bài 3 — giá trị luồng.** Ở nguồn s, outflow=11 và inflow=2. Giá trị luồng là bao nhiêu?
+**Exercise 3 — Flow value.** At source s, outflow=11 and inflow=2. What is the flow value?
 
-*Đáp án:* `|f|=11−2=9`, không phải 11. Đích t phải có inflow−outflow bằng 9 nếu các đỉnh trung gian bảo toàn.
+*Answer:* `|f|=11−2=9`, not 11. Sink t must have inflow−outflow equal to 9 if intermediate vertices conserve flow.
 
-**Bài 4 — đỉnh t.** Đích t nhận 12, gửi ra 3. Giá trị ròng vào t là bao nhiêu?
+**Exercise 4 — Sink t.** Sink t receives 12 and sends out 3. What is the net value into t?
 
-*Đáp án:* 9.
+*Answer:* 9.
 
-**Bài 5 — bottleneck.** Đường tăng có các sức chứa dư [7,4,5]. Tăng nhiều nhất bao nhiêu?
+**Exercise 5 — Bottleneck.** An augmenting path has residual capacities [7,4,5]. What is the maximum augmentation?
 
-*Đáp án:* 4. Tăng 5 sẽ làm cạnh giữa vượt khả năng dư.
+*Answer:* 4. Augmenting by 5 would exceed the residual capacity of the middle edge.
 
-**Bài 6 — cạnh dư ngược.** Cạnh thật 1→3 capacity 5 đang có flow 2. Residual thuận và ngược tương ứng bằng bao nhiêu?
+**Exercise 6 — Reverse residual edge.** Real edge 1→3 with capacity 5 currently carries flow 2. What are its forward and reverse residuals?
 
-*Đáp án:* Thuận 5−2=3; ngược 2. Đi một đơn vị trên residual 3→1 sẽ giảm flow thật 1→3 từ 2 xuống 1.
+*Answer:* Forward 5−2=3; reverse 2. Sending one unit along residual 3→1 reduces real flow 1→3 from 2 to 1.
 
-**Bài 7 — cấu hình sai.** Mạng s→x capacity 5, x→t capacity 3. Nếu f(s→x)=5 và f(x→t)=3, lỗi gì?
+**Exercise 7 — Invalid configuration.** Network s→x capacity 5, x→t capacity 3. If f(s→x)=5 and f(x→t)=3, what is the error?
 
-*Đáp án:* X vi phạm conservation: vào 5, ra 3. Một cấu hình tối đa hợp lệ là cả hai flow bằng 3.
+*Answer:* x violates conservation: 5 in, 3 out. A valid maximum configuration sets both flows to 3.
 
-**Bài 8 — tái định tuyến.** Trong mạng sáu đỉnh, vì sao cạnh dư 3→1 có residual 1 sau bước đầu?
+**Exercise 8 — Rerouting.** In the 6-vertex network, why does residual edge 3→1 have residual 1 after the first step?
 
-*Đáp án:* Vì ta đã gửi một đơn vị trên cạnh thật 1→3. Cạnh dư ngược cho phép hủy tối đa một đơn vị; bước thứ hai dùng nó để chuyển luồng qua 1→4.
+*Answer:* Because we sent one unit on real edge 1→3. The reverse residual edge allows canceling up to one unit; the second step uses it to divert flow through 1→4.
 
-**Bài 9 — min-cut.** Chọn S={0} trong ví dụ chính. Những cạnh nào đóng vào capacity cut và giá trị cut?
+**Exercise 9 — Min-cut.** Choose S={0} in the main example. Which edges contribute to cut capacity and what is the cut value?
 
-*Đáp án:* Chỉ 0→1 capacity 1 và 0→2 capacity 1, nên cut=2. Các cạnh còn lại ở phía T hoặc không đi qua ranh giới.
+*Answer:* Only 0→1 of capacity 1 and 0→2 of capacity 1, so cut=2. The remaining edges lie on the T side or do not cross the boundary.
 
-**Bài 10 — chứng minh cực đại.** Đã có luồng hợp lệ value=2 và một cut capacity=2. Có cần thử mọi đường tăng khác để khẳng định cực đại không?
+**Exercise 10 — Optimality proof.** Given a feasible flow with value=2 and a cut with capacity=2, do we need to try every other augmenting path to confirm optimality?
 
-*Đáp án:* Không. Mọi luồng <= capacity của mọi cut; luồng hiện tại đạt cut=2 nên không thể cải thiện.
+*Answer:* No. Every flow <= capacity of every cut; the current flow achieves cut=2 and thus cannot be improved.
 
-**Bài 11 — hai chiều.** Dữ liệu có cạnh thật u→v capacity 5 và v→u capacity 3. Có được dùng duy nhất một cặp residual để thay cả hai cạnh thật không?
+**Exercise 11 — Bidirectional edges.** Input has real edges u→v capacity 5 and v→u capacity 3. Can a single residual pair replace both real edges?
 
-*Đáp án:* Không nếu muốn lưu đầy đủ flow/capacity của từng cạnh. Mỗi cạnh thật cần một cặp residual riêng, hoặc phải thiết kế phép gộp tương đương có chứng minh.
+*Answer:* No, if you want to store full per-edge flow/capacity. Each real edge needs its own residual pair, or an equivalent merge with proof must be designed.
 
-**Bài 12 — cạnh song song.** Có hai cạnh thật s→x capacity 2 và 3. Tổng sức chứa của các cạnh này bằng bao nhiêu?
+**Exercise 12 — Parallel edges.** There are two real edges s→x with capacities 2 and 3. What is the combined capacity of these edges?
 
-*Đáp án:* 5, nhưng luồng cực đại đến t còn bị hạn chế bởi những cạnh tiếp theo và các cut khác.
+*Answer:* 5, though the maximum flow to t is still constrained by subsequent edges and other cuts.
 
-**Bài 13 — tự khép.** Cạnh u→u có capacity 100. Nó có thể tự làm tăng giá trị luồng s–t thêm 100 không?
+**Exercise 13 — Self-loop.** Edge u→u has capacity 100. Can it by itself increase the s–t flow value by 100?
 
-*Đáp án:* Không. Nó đóng góp bằng nhau vào inflow và outflow của cùng u, không giúp vận chuyển từ s sang t.
+*Answer:* No. It contributes equally to inflow and outflow of the same vertex u and does not help transport from s to t.
 
-**Bài 14 — mất đường tăng.** Nếu BFS trong mạng dư không còn tới được t từ s, đặt S là gì và suy ra điều gì?
+**Exercise 14 — No more augmenting paths.** If residual BFS can no longer reach t from s, what is S defined as and what follows?
 
-*Đáp án:* S là tập những đỉnh còn reachable từ s qua cạnh dư dương. Cut (S,V\S) có capacity đúng bằng value luồng hiện tại; suy ra đạt max-flow=min-cut.
+*Answer:* S is the set of vertices still reachable from s via positive residual edges. Cut (S,V\S) has capacity equal to the current flow value; hence max-flow=min-cut is achieved.
 
-**Bài 15 — khái niệm.** Nếu một bài yêu cầu gửi đúng 10 đơn vị với tổng chi phí nhỏ nhất trên các cạnh có sức chứa, đó là max-flow thuần túy không?
+**Exercise 15 — Concept.** If a problem asks to send exactly 10 units at minimum total cost over capacitated edges, is that pure max-flow?
 
-*Đáp án:* Không. Cần mô hình **min-cost flow** với hàm mục tiêu chi phí ngoài các ràng buộc capacity và conservation.
+*Answer:* No. It requires a **min-cost flow** model with a cost objective in addition to capacity and conservation constraints.
 
-## 15. Checklist giải bài luồng mạng
+## 15. Network Flow Problem-Solving Checklist
 
-1. **Xác định mô hình:** các đỉnh, cạnh **có hướng**, capacity từng cạnh, nguồn s và đích t phải khác nhau.
-2. **Phân biệt capacity và flow:** capacity là giới hạn, flow là lượng thực dùng.
-3. **Xác minh feasibility:** `0<=f(e)<=c(e)` cho mỗi cạnh thật; `in(v)=out(v)` cho mọi v khác s,t.
-4. **Tính đúng value bằng luồng ròng** ở s hoặc t, nhất là khi có cạnh vào s hoặc cạnh ra t.
-5. **Khởi tạo residual thuận bằng capacity, ngược bằng 0**, liên kết rõ cặp cạnh gốc.
-6. **Với cạnh song song hoặc hai chiều**, không đánh đồng các cạnh dư đối ứng của những cạnh thật khác nhau.
-7. **Chọn đường tăng trong residual**, không chỉ đường theo cạnh thuận; tìm bottleneck và cập nhật cả hai chiều residual.
-8. **Dùng BFS Edmonds–Karp khi cần bảo đảm đa thức**, lưu parent **edge** để biết chính xác cạnh đã chọn.
-9. **Sau khi hết đường tăng**, dựng S reachable trong residual, tính capacity cut từ cạnh thật S→T.
-10. **Kiểm tra chứng chỉ:** value=capacity cut, mọi đỉnh trung gian balance=0, mọi cạnh thật giữ 0<=f<=c.
-11. **Xử lý biên:** capacity 0, self-loop, cạnh ngược, mạng rời, capacity lớn, nguồn/đích không hợp lệ.
-12. **Chọn đúng biến thể bài toán:** max-flow, min-cut, circulation, matching, hay min-cost flow có ràng buộc chi phí.
+1. **Identify the model:** vertices, **directed** edges, per-edge capacities, and distinct source s and sink t.
+2. **Distinguish capacity and flow:** capacity is the limit, flow is the amount actually used.
+3. **Verify feasibility:** `0<=f(e)<=c(e)` for every real edge; `in(v)=out(v)` for all v other than s,t.
+4. **Compute value properly as net flow** at s or t, especially when edges enter s or leave t.
+5. **Initialize forward residual to capacity and reverse to 0**, explicitly pairing each original edge.
+6. **With parallel or bidirectional edges**, do not conflate the residual counterparts of different real edges.
+7. **Find augmenting paths in the residual network**, not only along forward edges; compute bottleneck and update both residual directions.
+8. **Use Edmonds–Karp BFS when a polynomial guarantee is needed**, storing parent **edge** to identify the exact edge chosen.
+9. **After no augmenting path remains**, construct S reachable in the residual network and compute cut capacity from real edges S→T.
+10. **Verify the certificate:** value=cut capacity, all intermediate vertices have balance=0, all real edges satisfy 0<=f<=c.
+11. **Handle edge cases:** capacity 0, self-loops, opposing edges, disconnected networks, large capacities, invalid terminals.
+12. **Choose the right problem variant:** max-flow, min-cut, circulation, matching, or min-cost flow with cost constraints.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Một **luồng khả thi** phải thỏa **hai điều kiện độc lập**: giới hạn sức chứa `0<=f(e)<=c(e)` và **bảo toàn** `in(v)=out(v)` ở mỗi đỉnh trung gian.
-- **Giá trị luồng** là **out(s)−in(s)=in(t)−out(t)**, không phải lúc nào cũng chỉ là tổng out(s).
-- **Mạng dư** gồm khả năng tăng luồng theo cạnh thuận `c−f` và khả năng **hủy luồng theo cạnh ngược f`.
-- **Đường tăng** phải nằm trong mạng dư; bottleneck là residual nhỏ nhất trên đường, và cập nhật cả hai cạnh đối ứng.
-- Một **cạnh bão hòa** không chứng minh luồng cực đại. **Không còn đường tăng** trong mạng dư mới là điều kiện dừng đúng.
-- **Mỗi lát cắt** chặn giá trị luồng từ trên: `|f|<=c(S,T)`. Sau khi Edmonds–Karp kết thúc, lát cắt reachable trong residual có capacity đúng bằng value luồng; đó là định lý **max-flow min-cut**.
-- Khi dùng **Edmonds–Karp**, thời gian chặn trên `O(VE²)` với danh sách kề; chọn BFS và lưu parent edge để hỗ trợ cả **cạnh song song, cạnh thật hai chiều và residual ngược**.
+- A **feasible flow** must satisfy **two independent conditions**: capacity bounds `0<=f(e)<=c(e)` and **conservation** `in(v)=out(v)` at every intermediate vertex.
+- **Flow value** is **out(s)−in(s)=in(t)−out(t)**, not always just total out(s).
+- The **residual network** captures both the ability to increase flow along forward edges `c−f` and the ability to **cancel flow along reverse edges f**.
+- An **augmenting path** must lie in the residual network; the bottleneck is the minimum residual on the path, and both paired edges are updated.
+- One **saturated edge** does not prove maximum flow. **No remaining augmenting path** in the residual network is the true termination condition.
+- **Every cut** upper-bounds the flow value: `|f|<=c(S,T)`. When Edmonds–Karp finishes, the reachable cut in the residual network has capacity equal to the flow value; that is the **max-flow min-cut** theorem.
+- With **Edmonds–Karp**, runtime is upper-bounded by `O(VE²)` using adjacency lists; choose BFS and store parent edge to handle **parallel edges, bidirectional real edges, and reverse residuals**.

@@ -1,301 +1,301 @@
-# Kiểm thử lỗi giữa các phần của giao dịch (Partial transaction failure)
+# Testing failures between parts of a transaction (Partial transaction failure)
 
-Một thao tác xác nhận đơn hàng có thể cập nhật trạng thái, giữ tồn kho, tạo yêu cầu thanh toán và phát sự kiện. Nếu lỗi xuất hiện giữa các bước, hệ thống có thể giữ hàng nhưng không còn operation để phục hồi, thu tiền hai lần khi retry hoặc trả hàng về kho dù khoản thanh toán vẫn có thể thành công.
+An order confirmation operation may update state, reserve inventory, create a payment request, and emit events. If a failure occurs between steps, the system might hold inventory with no operation left to recover, double-charge on retry, or return items to stock while payment could still succeed.
 
-Trong chương **Failure Testing** của module Business Logic Security, partial transaction failure là kiểm thử các tình huống lỗi khiến một phần của **quy trình nghiệp vụ** đã có hiệu lực còn phần khác chưa hoàn tất hoặc chưa biết kết quả. Mục tiêu là giữ business invariants, quyền theo đối tượng và khả năng phục hồi tại từng ranh giới.
+In the **Failure Testing** chapter of the Business Logic Security module, partial transaction failure testing examines fault scenarios in which part of a **business workflow** has taken effect while another part remains incomplete or has an uncertain outcome. The goal is to preserve business invariants, object-level authorization, and recoverability at every boundary.
 
-## 1. Hiểu đúng chữ “partial”
+## 1. Understanding "partial" accurately
 
-### 1.1. Không mặc định database commit nửa transaction
+### 1.1. Do not assume a database commits half a transaction
 
-Trong một transaction cục bộ có tính nguyên tử, các thay đổi được bao trong transaction phải cùng commit hoặc cùng rollback theo bảo đảm của hệ thống lưu trữ. Một exception giữa hai câu ghi không tự có nghĩa câu đầu được commit còn câu sau không.
+Inside an atomic local transaction, changes enclosed in the transaction must commit together or roll back together under the storage engine's guarantees. An exception between two write statements does not mean the first statement committed while the second did not.
 
-Các lỗi từng phần thường xuất hiện vì:
+Partial failures commonly arise because:
 
-- Những lần ghi thực tế nằm trong các transaction khác nhau.
-- Một bước chạy ngoài transaction do cấu hình, luồng hoặc connection khác.
-- Gửi email, gọi thanh toán hoặc phát thông điệp trực tiếp không nằm trong transaction database.
-- Commit đã thành công nhưng phía gọi không nhận được xác nhận.
-- Một bước của workflow đã commit, bước sau bị lỗi hoặc chưa chạy.
-- Tiến trình chết trước khi ghi lại kết quả của hiệu lực bên ngoài.
+- The writes actually reside in separate transactions.
+- One step runs outside the transaction due to configuration, threading, or a different connection.
+- Sending email, calling payment, or publishing messages directly is not inside the database transaction.
+- Commit succeeded, yet the caller did not receive acknowledgment.
+- One workflow step committed while a later step failed or has not run yet.
+- The process crashed before recording the result of an external effect.
 
-Nếu hai hàng trong cùng một transaction thực sự được cam kết nguyên tử mà chỉ một hàng tồn tại sau lỗi, cần điều tra ranh giới transaction, nguồn đọc và giả định hệ thống. Không coi trạng thái đó là điều bình thường rồi dùng retry để che.
+If two rows inside a truly atomic single transaction leave only one row present after a failure, investigate transaction boundaries, read sources, and system assumptions. Do not treat that state as normal and mask it with retries.
 
-### 1.2. Ba loại kết quả cần phân biệt
+### 1.2. Three outcome categories to distinguish
 
-| Kết quả | Ý nghĩa | Điều không được suy ra |
+| Outcome | Meaning | What must NOT be inferred |
 |---|---|---|
-| Đã rollback được xác nhận | Những thay đổi trong transaction đó không commit | Mọi hệ thống ngoài cũng đã được hoàn tác |
-| Đã commit được xác nhận | Thay đổi cục bộ đã durable theo bảo đảm sử dụng | Toàn bộ workflow và tác dụng phụ đã hoàn tất |
-| Chưa biết commit hay chưa | Mất phản hồi hoặc lỗi tại ranh giới xác nhận | Thao tác chắc chắn thất bại và có thể tạo lại từ đầu |
+| Confirmed rolled back | Changes inside that transaction did not commit | All external systems were also undone |
+| Confirmed committed | Local changes are durable under used guarantees | Entire workflow and side effects completed |
+| Commit outcome unknown | Lost response or failure at confirmation boundary | Operation definitely failed and can be recreated from scratch |
 
-HTTP 500, timeout hoặc connection bị đóng không tự chứng minh rollback. Đây là điểm dễ bị lạm dụng: client gửi lại với key khác trong khi lần đầu đã có hiệu lực.
+HTTP 500, timeouts, or closed connections do not prove rollback. This is an easy point to abuse: a client resends with a different key while the first attempt already took effect.
 
-### 1.3. Mục tiêu học tập
+### 1.3. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ đúng ranh giới transaction và tác dụng phụ của một thao tác nghiệp vụ.
-- Chọn điểm tiêm lỗi trước commit, sau commit và quanh hệ thống ngoài.
-- Xác minh rollback bằng dữ liệu đã commit, không chỉ bằng exception.
-- Giải quyết kết quả chưa rõ mà không tạo thêm hiệu lực.
-- Kiểm tra outbox, idempotency, state machine và compensation.
-- Phân biệt tính an toàn với tiến độ phục hồi.
+- Map transaction boundaries and side effects of a business operation accurately.
+- Choose fault-injection points pre-commit, post-commit, and around external systems.
+- Verify rollback via committed data, not merely exceptions.
+- Resolve uncertain outcomes without creating extra effects.
+- Test outbox, idempotency, state machines, and compensation.
+- Distinguish safety from recovery liveness.
 
-## 2. Mô hình xuyên suốt: xác nhận đơn và thanh toán
+## 2. Running model: order confirmation and payment
 
-Fixture có:
+Fixture:
 
-- Đơn ORD-A thuộc người dùng A và tenant T1.
-- Đơn đang APPROVED, version 7; nội dung được duyệt đã được ràng buộc với phiên bản.
-- Giá server đã chấp nhận là 195.000 đồng, không lấy giá mới từ request retry.
-- Kho còn một đơn vị hàng, chưa có reservation cho đơn.
-- Mỗi lần xác nhận có operation được định danh và idempotency key trong scope đã định nghĩa.
-- Adapter thanh toán kiểm thử hỗ trợ định danh hiệu lực và cơ chế chống trùng theo hợp đồng của fixture.
+- Order ORD-A belongs to user A and tenant T1.
+- Order is APPROVED, version 7; approved content is bound to the version.
+- Server-accepted price is 195,000 VND; never take a new price from retry requests.
+- Inventory holds one unit, with no reservation for the order yet.
+- Each confirmation has an identified operation and idempotency key within a defined scope.
+- Test payment adapter supports effect identifiers and deduplication per the fixture contract.
 
-Luồng được chia thành hai transaction cục bộ và một hiệu lực ngoài database.
+The flow splits into two local transactions and one external effect outside the database.
 
-### 2.1. Transaction T1: chấp nhận ý định
+### 2.1. Transaction T1: accepting the intent
 
 ```text
-Xác thực caller và quyền trên ORD-A.
-Kiểm tra APPROVED, version 7, báo giá và các điều kiện nghiệp vụ.
+Authenticate caller and authorization on ORD-A.
+Verify APPROVED, version 7, quote, and business conditions.
 
 T1:
-    tạo operation PENDING_PAYMENT với fingerprint của ý định
-    giữ một đơn vị kho bằng reservation ACTIVE
-    chuyển order sang PAYMENT_PENDING
-    tạo outbox PaymentRequested gắn operation
-    lưu ánh xạ idempotency key về operation
+    create operation PENDING_PAYMENT with intent fingerprint
+    hold one unit of stock via reservation ACTIVE
+    transition order to PAYMENT_PENDING
+    create outbox PaymentRequested bound to operation
+    persist idempotency key mapping to operation
 COMMIT T1
 
-Trả operationId cho caller.
+Return operationId to caller.
 ```
 
-Tất cả các lần ghi được liệt kê trong T1 phải cùng commit. Nếu thiết kế thực tế chia chúng thành nhiều transaction, phải mô hình hóa trạng thái trung gian và cách phục hồi riêng.
+All writes listed in T1 must commit together. If an actual design splits them across multiple transactions, intermediate states and dedicated recovery must be modeled explicitly.
 
-### 2.2. Hiệu lực thanh toán bên ngoài
+### 2.2. External payment effect
 
-Worker đọc sự kiện, xác minh dữ liệu liên quan và gọi bên thanh toán bằng định danh ổn định của operation. Bên ngoài có thể đã thu tiền dù worker không nhận được response.
+A worker reads the event, verifies related data, and calls the payment provider using the operation's stable identifier. Externally, funds may be captured even if the worker receives no response.
 
-Không giữ transaction database mở rồi giả định rollback có thể hoàn tác cuộc gọi mạng. Một cuộc gọi nằm trong thân hàm transaction vẫn không tự trở thành một phần của atomic commit cục bộ.
+Do not keep a database transaction open assuming rollback can undo a network call. A call placed inside a transaction method body still does not become part of the local atomic commit.
 
-### 2.3. Transaction T2: ghi nhận thành công
+### 2.3. Transaction T2: recording success
 
 ```text
-Có bằng chứng thanh toán hợp lệ, đúng operation, số tiền và currency.
+Valid payment evidence exists, matching operation, amount, and currency.
 
 T2:
-    ghi nhận kết quả thanh toán với định danh chống trùng
-    chuyển operation sang SUCCEEDED
-    chuyển order sang PAID
-    chuyển reservation ACTIVE sang COMMITTED
-    tạo outbox OrderPaid
+    record payment result with deduplication identifier
+    transition operation to SUCCEEDED
+    transition order to PAID
+    transition reservation ACTIVE to COMMITTED
+    create outbox OrderPaid
 COMMIT T2
 ```
 
-Trong mô hình, reservation COMMITTED biểu thị một đơn vị kho đã được phân bổ chắc chắn cho đơn đã thanh toán. Việc xuất kho vật lý nằm ngoài phạm vi bài.
+In this model, a COMMITTED reservation represents one unit of stock definitively allocated to a paid order. Physical warehouse dispatch is outside this lesson's scope.
 
-Response của T1 chỉ xác nhận ý định đã được chấp nhận, không chứng minh T2 hay thanh toán đã hoàn tất. Replay phải tìm về cùng operation; hợp đồng có thể trả trạng thái hiện tại hoặc kết quả đã lưu theo API.
+T1's response confirms only that the intent was accepted; it does not prove T2 or payment completed. Replays must resolve back to the same operation; the contract may return current status or stored results per API.
 
-## 3. Viết invariant theo từng ranh giới
+## 3. Writing invariants by boundary
 
-### 3.1. Tính nguyên tử cục bộ
+### 3.1. Local atomicity
 
-Nếu T1 rollback được xác nhận:
+If T1 rollback is confirmed:
 
 ```text
-order vẫn APPROVED với dữ liệu nghiệp vụ ban đầu
-không có operation mới của ý định đó
-không có reservation mới hoặc phần trừ kho bị bỏ lại
-không có outbox PaymentRequested đã commit cho ý định đó
-không có ánh xạ idempotency thành công trỏ tới operation không tồn tại
+order remains APPROVED with initial business data
+no new operation for that intent
+no new reservation or leftover stock deduction
+no committed PaymentRequested outbox for that intent
+no successful idempotency mapping pointing to a non-existent operation
 ```
 
-Audit về request thất bại có thể tồn tại ngoài projection này. Không yêu cầu toàn database giống từng byte.
+Audits for failed requests may exist outside this projection. The entire database is not required to match byte-for-byte.
 
-Nếu T2 rollback, trạng thái trước T2 vẫn phải giữ nguyên theo mô hình, nhưng thanh toán bên ngoài có thể đã có hiệu lực. Không gán kết quả “chưa thanh toán” chỉ vì bảng cục bộ chưa cập nhật.
+If T2 rolls back, pre-T2 state must remain intact per model, yet external payment may already have taken effect. Do not assign an "unpaid" conclusion merely because local tables have not updated.
 
-### 3.2. Bảo toàn tồn kho
+### 3.2. Inventory conservation
 
-Với fixture không nhập thêm hàng, không xuất kho vật lý và không có luồng ngoài mô hình:
+With a fixture having no restocking, no physical dispatch, and no out-of-model flows:
 
 ```text
 initialStock = availableStock
-             + quantity của reservation ACTIVE
-             + quantity của reservation COMMITTED
+             + quantity of ACTIVE reservations
+             + quantity of COMMITTED reservations
 
 availableStock >= 0
 ```
 
-Sau T1, hàng chuyển từ available sang ACTIVE. Sau T2, nó chuyển từ ACTIVE sang COMMITTED, không trả lại available.
+After T1, stock moves from available to ACTIVE. After T2, it moves from ACTIVE to COMMITTED, never returning to available.
 
-Nếu thanh toán được xác nhận thất bại và không còn khả năng có hiệu lực theo hợp đồng, một transaction thất bại nghiệp vụ có thể chuyển reservation sang RELEASED và trả hàng. Khi đó lượng RELEASED không còn tính trong ACTIVE hay COMMITTED.
+If payment is confirmed failed with no remaining chance of taking effect per contract, a business-failure transaction may transition the reservation to RELEASED and return stock. RELEASED quantities then no longer count in ACTIVE or COMMITTED.
 
-### 3.3. Không nhân đôi hiệu lực
+### 3.3. No duplicate effects
 
 ```text
-mỗi operation thanh toán có tối đa một hiệu lực thu tiền được phép
+each payment operation has at most one authorized capture effect
 
-đơn trong luồng mẫu không có hai operation đang cạnh tranh
-để thu cùng một nghĩa vụ thanh toán
+an order in the sample flow never has two competing operations
+to collect the same payment obligation
 
-replay không tạo operation, reservation hoặc khoản thu mới
+replay creates no new operation, reservation, or charge
 ```
 
-Hai idempotency key khác nhau vẫn phải tuân thủ state machine và ràng buộc theo đơn. Chống trùng theo key không tự ngăn hai ý định khác key thu cùng đơn.
+Two different idempotency keys must still obey the state machine and order-level constraints. Key deduplication alone does not prevent two differently keyed intents from charging the same order.
 
-### 3.4. Không công bố thành công sai
+### 3.4. Do not announce false success
 
-Trong mô hình:
+In this model:
 
-- Order PAID phải có bằng chứng thanh toán đã xác minh và reservation tương ứng COMMITTED.
-- Operation SUCCEEDED không được trỏ tới thanh toán sai số tiền, sai currency hoặc sai tenant.
-- Outbox OrderPaid chỉ xuất hiện cùng chuyển trạng thái thành công trong T2.
-- Dữ liệu retry không được thay nội dung đã duyệt hoặc giá đã được server chấp nhận.
+- A PAID order must have verified payment proof and a corresponding COMMITTED reservation.
+- A SUCCEEDED operation must not point to a payment with the wrong amount, currency, or tenant.
+- OrderPaid outbox entries appear only alongside the success transition in T2.
+- Retry payloads must not alter approved content or the server-accepted price.
 
-Khoảng thời gian bên thanh toán đã thu tiền nhưng order còn PAYMENT_PENDING là trạng thái trung gian có thể xảy ra. Nó cần đường phục hồi; không phải lý do để trả thành công giả hoặc thu thêm lần nữa.
+The window where the payment provider captured funds while the order remains PAYMENT_PENDING is a possible intermediate state. It needs a recovery path—not a reason to return fake success or charge again.
 
-### 3.5. An toàn và tiến độ là hai điều khác nhau
+### 3.5. Safety and liveness are two distinct properties
 
-**Safety:** không thu trùng, không trả lại hàng sai, không tạo PAID thiếu chứng cứ.
+**Safety:** no double charging, no erroneous stock release, no PAID without evidence.
 
-**Recovery/liveness:** operation đã được chấp nhận được xử lý tới trạng thái cuối hoặc chuyển sang trạng thái cần can thiệp trong deadline đã định nghĩa.
+**Recovery/liveness:** an accepted operation is driven to a terminal state or routed to intervention within a defined deadline.
 
-Một hệ thống giữ mọi operation ở PENDING_PAYMENT mãi có thể chưa thu trùng, nhưng vẫn không đáp ứng tiến độ nghiệp vụ. Test cần kiểm tra cả hai.
+A system that leaves every operation in PENDING_PAYMENT forever may avoid double charging, yet still fails business progress. Tests must verify both.
 
-## 4. State machine phải biểu diễn kết quả chưa rõ
+## 4. State machines must represent uncertain outcomes
 
-Một tập trạng thái operation minh họa:
+An illustrative set of operation states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| PENDING_PAYMENT | Đã chấp nhận ý định, chưa có kết quả cuối |
-| PAYMENT_UNKNOWN | Có khả năng thanh toán đã có hiệu lực nhưng chưa xác định |
-| SUCCEEDED | Có bằng chứng thành công và trạng thái cục bộ tương ứng đã commit |
-| FAILED_NO_EFFECT | Có căn cứ kết thúc thất bại mà không có hiệu lực thu tiền |
-| COMPENSATION_PENDING | Đã có hiệu lực cần được bù theo quy tắc |
-| COMPENSATED | Hiệu lực bù đã được xác nhận |
-| MANUAL_REVIEW | Không thể tự quyết định an toàn trong phạm vi phục hồi tự động |
+| PENDING_PAYMENT | Intent accepted, no final outcome yet |
+| PAYMENT_UNKNOWN | Payment may have taken effect, not yet determined |
+| SUCCEEDED | Success evidence exists and corresponding local state committed |
+| FAILED_NO_EFFECT | Grounds exist to terminate failed with zero capture effect |
+| COMPENSATION_PENDING | Effect occurred and requires compensation per rules |
+| COMPENSATED | Compensation effect confirmed |
+| MANUAL_REVIEW | Cannot decide safely within automated recovery scope |
 
-Các trạng thái cần có bằng chứng và quy tắc chuyển, không chỉ thêm enum.
+States require evidence and transition rules, not merely adding enum values.
 
-### 4.1. UNKNOWN không phải FAILED
+### 4.1. UNKNOWN is not FAILED
 
-Sau timeout khi gọi thanh toán, worker có thể:
+After a timeout calling payment, a worker can:
 
-- Tra cứu theo định danh operation của bên thanh toán.
-- Gửi lại cùng ý định với cùng external idempotency key nếu giao thức cho phép.
-- Tiếp nhận callback đã được xác minh.
-- Chờ/reconcile theo deadline và chuyển sang trạng thái can thiệp.
+- Query by the payment provider's operation identifier.
+- Resend the same intent with the same external idempotency key if protocol permits.
+- Receive verified callbacks.
+- Wait/reconcile until a deadline and escalate to intervention.
 
-Một kết quả “không tìm thấy” ở hệ thống có độ trễ quan sát không tự chứng minh chưa có khoản thu. Chính sách xác nhận không hiệu lực phải dựa trên bảo đảm của giao thức thực tế.
+A "not found" result on a system with observation latency does not prove no charge occurred. Policy for confirming no-effect must rest on guarantees of the actual protocol.
 
-Không trả reservation về available chỉ vì client hết thời gian chờ trong khi khoản thanh toán vẫn có thể xuất hiện. Nếu có timeout nghiệp vụ và chính sách giải phóng, cần phối hợp việc chấm dứt/đảo hiệu lực bên ngoài hoặc mô hình nghĩa vụ chờ xử lý.
+Do not release a reservation back to available just because a client timed out while a payment might still surface. If a business timeout and release policy exist, coordinate terminating/reversing the external effect or model the pending obligation explicitly.
 
-### 4.2. Compensation không xóa lịch sử
+### 4.2. Compensation does not erase history
 
-Nếu đã thu tiền rồi phải hoàn, một refund là hiệu lực mới, có định danh và chống trùng riêng. Nó không làm khoản thu trước đó chưa từng tồn tại.
+If funds were captured and must be refunded, a refund is a new effect with its own identifier and deduplication. It does not make the prior charge never have happened.
 
-Test nên phân biệt:
+Tests should distinguish:
 
 ```text
-FAILED_NO_EFFECT: không có hiệu lực thu tiền
-COMPENSATED: đã có thu tiền và hiệu lực bù được xác nhận
+FAILED_NO_EFFECT: no capture effect occurred
+COMPENSATED: capture occurred and compensation effect was confirmed
 ```
 
-Không đặt lại tất cả về trạng thái trước T1 rồi báo “rollback thành công”. Phí, thời gian chờ, nghĩa vụ và dấu vết có thể vẫn cần được xử lý theo nghiệp vụ.
+Do not reset everything back to pre-T1 state and report "rollback succeeded." Fees, latency windows, obligations, and audit trails may still require business handling.
 
-## 5. Chọn điểm tiêm lỗi theo hiệu lực đã xảy ra
+## 5. Choosing fault-injection points by occurred effects
 
-Một test case cần nêu rõ **lỗi xảy ra ở đâu, dữ liệu nào đã durable, hiệu lực ngoài nào đã xảy ra và điều gì phải đúng sau phục hồi**. Chỉ ghi “database lỗi” hoặc “payment timeout” chưa đủ để xác định kết quả mong đợi.
+A test case must state clearly **where the fault occurs, which data is durable, which external effects occurred, and what must hold after recovery**. Writing only "database error" or "payment timeout" is insufficient to specify expected outcomes.
 
-Trong bảng dưới, “tiêm lỗi” là hành động của bộ kiểm thử trong môi trường kiểm soát. Đây không phải khả năng mà API nghiệp vụ cho client tùy ý sử dụng.
+In the table below, "fault injection" is an action of the test harness in a controlled environment. It is not a capability business APIs expose arbitrarily to clients.
 
-| Mã | Điểm tiêm lỗi | Điều phải kiểm tra ngay sau lỗi | Điều phải kiểm tra khi phục hồi |
+| Code | Fault injection point | What to check immediately after fault | What to check upon recovery |
 |---|---|---|---|
-| F01 | Sau khi tạo operation, trước các lần ghi còn lại của T1 | Khi rollback được xác nhận, không còn operation mồ côi | Retry có thể tạo một operation hợp lệ; không phát sự kiện cho lần đã rollback |
-| F02 | Sau khi giữ kho, trước khi tạo outbox hoặc ánh xạ key trong T1 | Order, operation, kho, reservation và idempotency cùng rollback | Một lần retry không giữ thêm hàng do dữ liệu bị bỏ lại |
-| F03 | Sau lần ghi cuối của T1, trước COMMIT | Sau rollback, projection nghiệp vụ trở về trước T1 | Không có worker nào gọi thanh toán từ ý định chưa commit |
-| F04 | Database đã commit T1, nhưng response tới client bị mất | Một operation và reservation ACTIVE vẫn tồn tại; không suy ra rollback từ timeout | Cùng key tìm lại operation; khác key cũng không thu lại cùng nghĩa vụ |
-| F05 | Broker nhận sự kiện nhưng relay chưa đánh dấu đã gửi rồi bị dừng | Sự kiện có thể được phát lại | Consumer nhận trùng nhưng không tạo thêm hiệu lực nghiệp vụ |
-| F06 | Worker nhận sự kiện rồi chết trước khi gọi thanh toán | Operation chưa có kết quả cuối; reservation chưa được giải phóng tùy tiện | Lease hoặc cơ chế nhận lại việc cho phép tiếp tục bằng cùng định danh |
-| F07 | Bên thanh toán đã thu tiền nhưng response bị cắt | Ledger của stub có một khoản thu; cục bộ có thể còn pending hoặc unknown | Tra cứu/retry an toàn tìm đúng khoản thu; không phát sinh khoản thứ hai |
-| F08 | Worker có bằng chứng thành công, nhưng một lần ghi trong T2 lỗi | T2 rollback toàn bộ; khoản thu ngoài database vẫn tồn tại | Bằng chứng được tiếp nhận lại và T2 hoàn tất đúng một lần về mặt nghiệp vụ |
-| F09 | T2 đã commit, nhưng worker chết trước ACK message hoặc response API | Order PAID, operation SUCCEEDED, reservation COMMITTED cùng tồn tại | Redelivery, callback và retry không đổi lại trạng thái hay thu thêm |
-| F10 | Refund đã có hiệu lực nhưng response hoặc lần ghi xác nhận bị mất | Chưa được kết luận COMPENSATED chỉ từ việc gửi request | Khôi phục cùng refund operation, xác minh một hiệu lực hoàn tiền |
-| F11 | Callback cũ tới sau callback thành công hoặc sau khi bù | Trạng thái cuối không bị ghi lùi bởi thông tin cũ | Hợp nhất bằng chứng theo quy tắc, giữ lịch sử và đối chiếu xung đột |
-| F12 | External idempotency key có thể hết thời gian lưu trong khi kết quả còn unknown | Không coi key cũ là bảo đảm chống trùng vô thời hạn | Dừng retry có nguy cơ tạo hiệu lực mới, đối soát hoặc chuyển MANUAL_REVIEW |
+| F01 | After creating operation, before remaining T1 writes | Once rollback confirmed, no orphaned operation remains | Retry can create a valid operation; no events emitted for rolled-back try |
+| F02 | After reserving stock, before creating outbox or key mapping in T1 | Order, operation, stock, reservation, and idempotency all roll back together | A retry does not reserve extra stock from leftover records |
+| F03 | After final write of T1, before COMMIT | After rollback, business projection returns to pre-T1 | No worker calls payment from an uncommitted intent |
+| F04 | Database committed T1, but response to client lost | One operation and ACTIVE reservation persist; do not infer rollback from timeout | Same key finds existing operation; different key also does not double-collect same obligation |
+| F05 | Broker accepted event, relay stopped before marking sent | Event can be republished | Consumer receives duplicate without creating extra business effect |
+| F06 | Worker picked up event then died before calling payment | Operation has no final outcome; reservation not arbitrarily released | Lease or reclamation allows resuming with the same identity |
+| F07 | Payment provider captured funds, response severed | Stub ledger has one capture; local may still be pending or unknown | Safe lookup/retry finds that exact capture; no second charge spawned |
+| F08 | Worker has success evidence, but a write in T2 fails | T2 rolls back entirely; external capture still exists | Evidence is re-ingested and T2 completes business-wise exactly once |
+| F09 | T2 committed, worker died before message ACK or API response | Order PAID, operation SUCCEEDED, reservation COMMITTED coexist | Redelivery, callback, and retry neither regress state nor charge extra |
+| F10 | Refund took effect, response or confirmation write lost | Not concluded COMPENSATED solely from sending request | Recover same refund operation; verify single refund effect |
+| F11 | Stale callback arrives after success callback or after compensation | Terminal state not overwritten backward by stale info | Merge evidence per rules, preserve history, reconcile conflicts |
+| F12 | External idempotency key retention may expire while outcome unknown | Do not treat old key as infinite deduplication guarantee | Stop retries risking new effects; reconcile or route to MANUAL_REVIEW |
 
-Với F01–F03 và F08, lặp lại phép thử tại **từng lần ghi** thuộc transaction tương ứng. Một failpoint sau một câu lệnh không đại diện cho mọi đường lỗi: một nhánh có thể dùng connection hoặc transaction riêng.
+For F01–F03 and F08, repeat the test at **each write** inside the corresponding transaction. A failpoint after one statement does not cover every failure path: another branch might use a separate connection or transaction.
 
-Đối với F04, điểm cắt phải thật sự nằm sau khi database commit. Ném exception trước `COMMIT` chỉ kiểm tra được một nhánh khác. Có thể để ứng dụng ghi xong, rồi cắt response ở proxy kiểm thử; hoặc dừng tiến trình tại hook sau commit trước khi gửi phản hồi.
+For F04, the cut point must genuinely sit after database commit. Throwing an exception before `COMMIT` tests a different branch. Let the application finish writing and cut the response at a test proxy, or pause the process at a post-commit hook before sending the response.
 
-### 5.1. Mất ACK có hai nơi khác nhau
+### 5.1. Lost ACKs happen in two different places
 
-- **Relay → broker:** broker đã nhận message, relay chưa biết; relay có thể publish lại.
-- **Worker → broker:** worker đã xử lý message, broker chưa nhận ACK; broker có thể giao lại.
+- **Relay -> broker:** broker accepted the message, relay does not know; relay may republish.
+- **Worker -> broker:** worker processed the message, broker did not receive ACK; broker may redeliver.
 
-Vì vậy, đếm số lần publish hoặc số lần handler chạy không đủ để kết luận lỗi nghiệp vụ. Cần đếm operation, sự kiện logic, reservation và hiệu lực thanh toán thực tế theo định danh ổn định.
+Therefore, counting publish calls or handler runs is insufficient to establish business bugs. Count operations, logical events, reservations, and actual payment effects by stable identifier.
 
-## 6. Chuẩn bị bộ kiểm thử có khả năng quan sát đúng
+## 6. Preparing a test harness with proper observability
 
-### 6.1. Thành phần tối thiểu
+### 6.1. Minimum components
 
-Một bộ kiểm thử tích hợp hữu ích cho mô hình này có:
+A useful integration suite for this model includes:
 
-1. Database với transaction, constraint và cơ chế concurrency phù hợp với triển khai cần kiểm chứng.
-2. Ứng dụng đi qua đúng lớp quản lý transaction thực tế, thay vì gọi một mock repository.
-3. Failpoint có tên tại ranh giới ghi dữ liệu, commit, gọi provider và ACK.
-4. Stub thanh toán có ledger riêng, lưu ánh xạ external key → hiệu lực và cho phép tra cứu kết quả.
-5. Outbox relay/consumer có thể tạm dừng, chạy từng bước và giao message trùng hoặc trễ.
-6. Đồng hồ kiểm thử, barrier hoặc latch để điều khiển timeout, lease và thứ tự thực thi.
-7. Bộ quan sát đọc dữ liệu đã commit và đối chiếu với ledger của provider stub.
+1. A database with transactions, constraints, and concurrency mechanics matching the implementation under test.
+2. Application execution passing through the real transaction management layer rather than calling a mock repository.
+3. Named failpoints at boundaries for data writes, commits, provider calls, and ACKs.
+4. A payment stub with its own ledger, persisting external key -> effect mappings and supporting result lookups.
+5. An outbox relay/consumer capable of pausing, stepping, and delivering duplicate or delayed messages.
+6. A test clock, barriers, or latches to control timeouts, leases, and execution ordering.
+7. An observer reading committed data and reconciling against the provider stub's ledger.
 
-Ledger của stub phải sống qua lần restart ứng dụng được kiểm thử. Nếu reset cả ứng dụng lẫn ledger, phép thử mất dấu khoản thu đã xảy ra và có thể báo thành công giả.
+The stub's ledger must survive restarts of the application under test. Resetting both the application and the ledger erases evidence of occurred charges and can report false passes.
 
-Stub cần mô phỏng ít nhất ba hành vi độc lập:
+The stub should simulate at least three independent behaviors:
 
 ```text
 reject_before_effect:
-    từ chối theo hợp đồng, không tạo khoản thu
+    decline per contract, create no charge
 
 effect_then_response:
-    ghi một khoản thu, trả bằng chứng thành công
+    record one charge, return success proof
 
 effect_then_drop_response:
-    ghi một khoản thu, sau đó làm caller nhận timeout
+    record one charge, then cause caller to time out
 ```
 
-Hành vi thứ ba khác với việc ném timeout trước khi ghi khoản thu. Chỉ mô phỏng timeout trước hiệu lực sẽ bỏ qua điểm nguy hiểm nhất của partial transaction failure.
+The third behavior differs from throwing a timeout before recording a charge. Simulating timeouts only before effects misses the most dangerous point of partial transaction failure.
 
-### 6.2. Chọn đúng loại lỗi
+### 6.2. Choosing the right fault mechanism
 
-| Cách gây lỗi | Xác minh được điều gì | Giới hạn cần nhớ |
+| Fault mechanism | What it verifies | Caveat to remember |
 |---|---|---|
-| Ném exception tại failpoint | Đường xử lý lỗi và rollback theo cấu hình transaction | Tiến trình vẫn có thể chạy `catch`/`finally` |
-| Dừng tiến trình rồi khởi động lại | Khả năng phục hồi từ dữ liệu durable | Không được dựa vào cleanup trong bộ nhớ |
-| Cắt response sau khi downstream tạo hiệu lực | Xử lý kết quả unknown | Phải có chứng cứ downstream đã thực sự tạo hiệu lực |
-| Giao lại hoặc đảo thứ tự message | Idempotency, state machine, xử lý thông tin cũ | Không thay thế kiểm thử rollback database |
-| Tạm dừng worker tới khi hết lease | Tranh chấp giữa worker cũ và worker tiếp quản | Hết lease không chứng minh lời gọi mạng cũ đã bị hủy |
+| Throwing exception at failpoint | Error-handling path and rollback per transaction config | Process can still run `catch`/`finally` |
+| Stopping process and restarting | Recoverability from durable data | Cannot rely on in-memory cleanup |
+| Cutting response after downstream effect | Handling unknown outcomes | Must have evidence downstream actually created the effect |
+| Redelivering or reordering messages | Idempotency, state machine, stale info handling | Does not replace database rollback testing |
+| Pausing worker until lease expires | Contention between stale worker and taking-over worker | Expired lease does not prove old network call was canceled |
 
-Không dùng một exception trong Java để tuyên bố đã kiểm chứng crash recovery. Hai tình huống có thể đi qua các đường cleanup khác nhau.
+Do not use a Java exception to claim crash recovery has been verified. The two scenarios can take different cleanup paths.
 
-### 6.3. Đọc dữ liệu độc lập với transaction đang kiểm thử
+### 6.3. Reading data independently of the transaction under test
 
-Seed fixture rồi commit trước khi gọi luồng cần kiểm thử. Sau lỗi, chờ transaction của ứng dụng kết thúc và dùng connection/transaction quan sát mới để đọc trạng thái.
+Seed fixtures and commit before invoking the flow under test. After the fault, wait for the application transaction to finish and use a fresh observation connection/transaction to read state.
 
-Không bọc toàn bộ test trong một transaction ngoài rồi để framework rollback cuối test. Cách đó có thể che việc ứng dụng chưa thực sự commit, khiến outbox chưa xuất hiện hoặc làm các lần ghi khác connection bị hiểu sai.
+Do not wrap the entire test in an outer transaction and let the framework roll back at test end. That can mask whether the application actually committed, prevent outboxes from appearing, or misrepresent writes across separate connections.
 
-Các trường của snapshot phải thuộc cùng một ảnh dữ liệu nhất quán hoặc được đọc sau khi đã điều phối dừng các bên ghi. Đọc lần lượt nhiều bảng trong khi worker vẫn chạy có thể ghép những thời điểm khác nhau thành một trạng thái “nửa commit” giả.
+Snapshot fields must belong to a consistent read image or be read after coordinating writers to pause. Reading multiple tables sequentially while workers still run can stitch together different points in time into a false "half-committed" state.
 
-Tính nguyên tử và cách nhóm các câu lệnh bằng transaction được minh họa trong [tài liệu Transactions của PostgreSQL](https://www.postgresql.org/docs/current/tutorial-transactions.html). Khi áp dụng vào hệ thống cụ thể, cần kiểm chứng đúng ranh giới transaction mà ứng dụng thực sự mở.
+Atomicity and grouping statements with transactions are illustrated in [PostgreSQL's Transactions documentation](https://www.postgresql.org/docs/current/tutorial-transactions.html). When applying to a specific system, verify the exact transaction boundaries the application actually opens.
 
-## 7. Ba ví dụ kiểm thử từ rollback tới phục hồi
+## 7. Three test examples from rollback to recovery
 
-Các đoạn Java dưới đây là **mã giả theo phong cách JUnit**, diễn đạt hợp đồng kiểm thử; `env`, `observer`, `faults` và các helper là thành phần minh họa, chưa phải API thư viện hay chương trình chạy độc lập. Giả định fixture có order ORD-A như mục 2, provider stub lưu ledger bền qua restart và các test được cách ly dữ liệu.
+The Java snippets below are **JUnit-style pseudocode** expressing the test contract; `env`, `observer`, `faults`, and helpers are illustrative components, not a library API or standalone runnable program. Assume the fixture has order ORD-A from section 2, the provider stub persists its ledger across restarts, and tests are data-isolated.
 
-### 7.1. Lỗi trong T1 phải rollback toàn bộ projection
+### 7.1. Failure inside T1 must roll back the entire projection
 
 ```java
 @Test
@@ -319,11 +319,11 @@ void loiSauGiuKhoKhongDeLaiDuLieuMoCoi() {
 }
 ```
 
-`businessSnapshotFromPrimary` chỉ lấy dữ liệu trong projection nghiệp vụ đã định nghĩa, không gồm sequence, timestamp log hoặc audit của request lỗi. `awaitConfirmedRollbackOfApplicationTransaction` là hook quan sát transaction của harness, không phải suy luận từ HTTP 500.
+`businessSnapshotFromPrimary` reads only data within the defined business projection, excluding sequences, log timestamps, or failed-request audits. `awaitConfirmedRollbackOfApplicationTransaction` is a harness transaction-observation hook, not an inference from HTTP 500.
 
-Sau kiểm tra rollback, nên gỡ failpoint và gửi lại cùng key. Lần chạy này phải có thể chấp nhận một ý định hợp lệ, giữ đúng một đơn vị hàng và tạo đúng một outbox logic. Nếu key bị mắc ở “đang xử lý” mà không có operation hoặc lease để phục hồi, phép thử vẫn phát hiện lỗi dù kho đã rollback đúng.
+After verifying rollback, remove the failpoint and resend the same key. That run must accept one valid intent, reserve exactly one unit of stock, and create one logical outbox entry. If the key stays stuck in "processing" with no operation or lease to recover, the test still catches a defect even if inventory rolled back properly.
 
-### 7.2. Thu tiền rồi timeout: restart không được thu thêm
+### 7.2. Capture then timeout: restart must not charge extra
 
 ```java
 @Test
@@ -356,241 +356,241 @@ void matPhanHoiSauThuTienVanPhucHoiCungOperation() {
 }
 ```
 
-Đường phục hồi có thể tra cứu kết quả hoặc gửi lại cùng external key trong thời gian được provider bảo đảm. Vì vậy không ép số lần gọi provider phải bằng một: **một hiệu lực** và **một lần gọi mạng** là hai phép đếm khác nhau.
+Recovery paths may query outcomes or resend the same external key within the provider's guaranteed window. Thus do not force provider call count to equal one: **one effect** and **one network call** are different counts.
 
-Trong test này, provider stub cung cấp kết quả có thể xác minh, nên yêu cầu cuối là SUCCEEDED. Với fixture cố ý làm bằng chứng không thể khôi phục, kết quả mong đợi phải là MANUAL_REVIEW đúng hạn, kèm bất biến không thu thêm; không sửa assertion tùy theo kết quả tình cờ nhận được.
+In this test, the provider stub supplies verifiable results, so the required terminal state is SUCCEEDED. For a fixture deliberately making evidence unrecoverable, the expected result must be MANUAL_REVIEW on time alongside the no-extra-charge invariant; do not tweak assertions to fit whatever outcome happens to appear.
 
-### 7.3. T2 đã commit rồi mất ACK: message trùng không tạo hiệu lực mới
+### 7.3. T2 committed then ACK lost: duplicate messages create no new effect
 
 ```text
 Given:
-    T1 đã commit, provider đã thu tiền đúng một lần
-    worker nhận bằng chứng thanh toán hợp lệ
+    T1 committed, provider captured funds exactly once
+    worker received valid payment evidence
 
 When:
-    chạy T2 tới khi database xác nhận commit
-    dừng worker trước khi ACK message
-    restart và giao lại chính message đó
-    đồng thời giao callback thành công trùng cho cùng payment
+    run T2 until database confirms commit
+    stop worker before message ACK
+    restart and redeliver that exact message
+    simultaneously deliver duplicate success callback for the same payment
 
 Then:
-    order vẫn PAID, operation vẫn SUCCEEDED
-    reservation vẫn COMMITTED, availableStock vẫn bằng 0
-    chỉ một khoản thu và một payment record logic được ghi nhận
-    chỉ một OrderPaid logic gắn lần chuyển trạng thái đó
-    không tạo refund hoặc chuyển lại PAYMENT_PENDING
+    order remains PAID, operation remains SUCCEEDED
+    reservation remains COMMITTED, availableStock equals 0
+    only one capture and one logical payment record recorded
+    only one logical OrderPaid bound to that state transition
+    no refund created and no transition back to PAYMENT_PENDING
 ```
 
-“Một OrderPaid logic” là một event ID gắn với một lần chuyển trạng thái. Outbox relay có thể gửi nhiều bản sao của event ID ấy; yêu cầu phía consumer là không tạo thêm hiệu lực như giao hàng hai lần.
+"One logical OrderPaid" means one event ID bound to one state transition. Outbox relays may send multiple copies of that event ID; the requirement on consumers is not creating duplicate effects like shipping twice.
 
-## 8. Kiểm thử các cơ chế thường được dùng để xử lý lỗi
+## 8. Testing mechanisms commonly used to handle failures
 
 ### 8.1. Transactional outbox
 
-Ghi business state và outbox trong cùng transaction giúp tránh khoảng hở “database đã cập nhật nhưng ý định phát sự kiện bị mất”. Relay vẫn có thể phát lại, nên consumer cần xử lý trùng. Đây là hai đặc điểm được trình bày trong [AWS Prescriptive Guidance về transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+Writing business state and the outbox in the same transaction avoids the gap where "the database updated while the event-publishing intent was lost." Relays can still republish, so consumers must handle duplicates. These two properties are presented in [AWS Prescriptive Guidance on transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Các assertion áp dụng cho mô hình bài này:
+Assertions applicable to this lesson's model:
 
-- T1 rollback → không có PaymentRequested đã commit và không có khoản thu ngoài.
-- T1 commit nhưng relay chết → outbox còn đủ dữ liệu hoặc dấu vết để gửi lại.
-- Relay publish thành công rồi chết → cùng event ID được giao lại an toàn.
-- T2 rollback → không có OrderPaid được công bố cho chuyển trạng thái chưa commit.
-- T2 commit → OrderPaid được xử lý về sau trong deadline phục hồi của fixture.
+- T1 rolls back -> no committed PaymentRequested and no external charge.
+- T1 commits while relay crashes -> outbox retains sufficient data or trace to resend.
+- Relay publishes successfully then crashes -> same event ID redelivered safely.
+- T2 rolls back -> no OrderPaid published for uncommitted transitions.
+- T2 commits -> OrderPaid eventually processed within the fixture's recovery deadline.
 
-Nếu consumer dùng inbox/dedup record cho thay đổi database cục bộ, kiểm thử việc ghi dedup record cùng transaction với thay đổi ấy. Ghi “đã xử lý” trước khi effect commit có thể làm mất việc; ghi sau trong transaction khác có thể cho phép lặp effect.
+If the consumer uses an inbox/dedup record for local database changes, test writing the dedup record in the same transaction as those changes. Writing "processed" before the effect commits can drop work; writing it afterward in another transaction can permit duplicate effects.
 
-Inbox của database không tự bao được hiệu lực thanh toán bên ngoài. Với bước này vẫn cần operation durable, external idempotency và/hoặc giao thức tra cứu kết quả tương ứng. Không suy ra exactly-once cho toàn workflow chỉ vì có outbox hoặc broker chống trùng.
+A database inbox does not cover external payment effects. That step still requires durable operations, external idempotency, and/or corresponding outcome-lookup protocols. Do not infer workflow-wide exactly-once merely from having an outbox or deduplicating broker.
 
-### 8.2. Idempotency của API và của provider
+### 8.2. API and provider idempotency
 
-Hai lớp idempotency có nhiệm vụ khác nhau:
+The two idempotency layers serve different roles:
 
-| Lớp | Định danh điển hình | Điều cần kiểm thử |
+| Layer | Typical identifier | What to test |
 |---|---|---|
-| API nhận ý định | Scope được định nghĩa, client key, fingerprint | Replay cùng ý định tìm lại operation; khác nội dung bị từ chối |
-| Worker gọi provider | Provider account, action và external key bền vững của operation | Restart/redelivery không đổi key của cùng hiệu lực |
-| Callback/consumer | Provider event ID và/hoặc effect ID cùng scope | Message trùng không ghi nhận hoặc thực hiện lại hiệu lực |
-| Refund | Refund operation và key riêng của hiệu lực bù | Retry refund không hoàn quá số tiền được phép |
+| Intent-receiving API | Defined scope, client key, fingerprint | Replay of same intent finds operation; different content rejected |
+| Worker calling provider | Provider account, action, and operation's durable external key | Restart/redelivery does not change key for the same effect |
+| Callback/consumer | Provider event ID and/or effect ID with scope | Duplicate messages do not re-record or re-execute effect |
+| Refund | Refund operation and dedicated compensation-effect key | Refund retries do not refund beyond allowed amount |
 
-Scope có thể bao gồm tenant, chủ thể và loại thao tác theo hợp đồng API; phải đủ để không trả kết quả của người khác. Fingerprint cần ràng buộc ý định chuẩn hóa như order, version được duyệt, số tiền, currency và loại thao tác. Không lấy một key do client gửi để thay cho mọi kiểm tra nghiệp vụ.
+Scope can include tenant, principal, and operation type per API contract; it must suffice to avoid returning someone else's results. Fingerprints must bind canonical intent such as order, approved version, amount, currency, and operation type. Never let a client-sent key replace business validation.
 
-Các biến thể phải có assertion rõ ràng:
+Variants requiring explicit assertions:
 
-1. Cùng key, cùng fingerprint, đang pending → cùng operation hoặc phản hồi “đang xử lý” theo hợp đồng, không tạo thêm hiệu lực.
-2. Cùng key, đổi order/số tiền/currency → từ chối xung đột, không sửa operation gốc.
-3. Khác key, cùng order còn PAYMENT_PENDING hoặc đã PAID → state machine/ràng buộc nghiệp vụ chặn operation cạnh tranh.
-4. Cùng chuỗi key ở tenant khác → không truy cập dữ liệu tenant ban đầu; hành vi riêng biệt theo scope đã công bố.
-5. Key local hết hạn hoặc cache bị xóa → dữ liệu nghiệp vụ durable vẫn ngăn xác nhận lại đơn đã xử lý.
-6. Worker hết lease rồi chạy lại → external key và fingerprint của cùng operation không bị tạo mới.
+1. Same key, same fingerprint, currently pending -> same operation or "in progress" response per contract, creating no extra effects.
+2. Same key, changed order/amount/currency -> conflict rejection, original operation unmodified.
+3. Different key, same order still PAYMENT_PENDING or PAID -> state machine/business constraints block competing operations.
+4. Same key string in another tenant -> no access to original tenant's data; behavior isolated by published scope.
+5. Local key expired or cache cleared -> durable business data still prevents re-confirming an already-processed order.
+6. Worker lease expires and reruns -> external key and fingerprint of the same operation are not regenerated.
 
-Không coi mọi provider có cùng semantics. Ví dụ, [Stripe Idempotent requests](https://docs.stripe.com/api/idempotent_requests) mô tả với API v1 việc lưu response sau khi endpoint bắt đầu thực thi, có thể replay cả lỗi 500, so khớp tham số và cho phép loại bỏ key sau khi đã đủ thời gian lưu tối thiểu. Bảo đảm retry phải được thiết kế theo đúng API đang tích hợp.
+Do not assume every provider shares identical semantics. For example, [Stripe Idempotent requests](https://docs.stripe.com/api/idempotent_requests) describes for API v1 saving responses after endpoint execution starts, possibly replaying 500 errors, matching parameters, and permitting key pruning after a minimum retention time. Retry guarantees must match the exact API integrated.
 
-Với kết quả còn unknown, hết cửa sổ chống trùng không phải thời điểm tự động phát sinh key mới. [Stripe Advanced error handling](https://docs.stripe.com/error-low-level) cũng phân biệt mất phản hồi với kết quả thất bại và yêu cầu đối soát khi không thể retry trong cửa sổ bảo đảm. Áp dụng vào mô hình ở đây, test F12 phải xác minh việc ngừng tạo yêu cầu có nguy cơ thu thêm.
+With outcomes still unknown, deduplication window expiration is not the time to auto-generate a new key. [Stripe Advanced error handling](https://docs.stripe.com/error-low-level) also distinguishes lost responses from failed outcomes and requires reconciliation when retries cannot occur within the guarantee window. Applied to this model, test F12 must verify stopping requests that risk double-charging.
 
-### 8.3. Concurrency và kiểm soát phiên bản
+### 8.3. Concurrency and version control
 
-Transaction đúng về atomicity vẫn có thể cho phép hai thao tác hợp lệ riêng lẻ cùng vi phạm một invariant khi chạy song song. Thiết kế cần cơ chế phù hợp như conditional update, khóa, ràng buộc duy nhất hoặc isolation với retry đúng cách; test phải đi qua cơ chế thực tế đó.
+A transaction with proper atomicity can still let two individually valid operations jointly violate an invariant when running concurrently. Designs need mechanisms like conditional updates, locks, unique constraints, or isolation with proper retries; tests must exercise those actual mechanisms.
 
-Một lịch kiểm thử có thể điều phối như sau:
+A test schedule can be coordinated as follows:
 
 ```text
-Request R1 dùng key K1 đọc đơn ORD-A ở APPROVED, version 7.
-Request R2 dùng key K2 cũng tới ranh giới tranh chấp của ORD-A.
-Cho các request tiếp tục theo thứ tự do barrier của harness kiểm soát.
+Request R1 using key K1 reads order ORD-A at APPROVED, version 7.
+Request R2 using key K2 also reaches ORD-A's contention boundary.
+Allow requests to proceed in order controlled by harness barriers.
 
-Nếu thiết kế dùng khóa trước khi đọc:
-    xác minh request sau thực sự phải chờ hoặc bị từ chối phù hợp;
-    không bắt cả hai giữ cùng khóa rồi mới nhả barrier.
+If design locks before reading:
+    verify the later request genuinely waits or is rejected properly;
+    do not require both to acquire the same lock before releasing the barrier.
 
-Nếu thiết kế dùng optimistic concurrency:
-    kiểm tra số hàng bị cập nhật và xử lý xung đột phiên bản.
+If design uses optimistic concurrency:
+    verify updated row counts and version-conflict handling.
 
-Quan sát sau commit:
-    chỉ một operation có quyền thực hiện nghĩa vụ thanh toán này;
-    chỉ một reservation ACTIVE và không âm kho;
-    request còn lại không phát thêm PaymentRequested có hiệu lực mới.
+Observe after commit:
+    only one operation owns executing this payment obligation;
+    only one ACTIVE reservation and non-negative inventory;
+    the remaining request emits no new effective PaymentRequested.
 ```
 
-Tiếp theo, làm R1 mất response sau T1 rồi để R2 retry. Cách kết hợp này kiểm tra liệu nhánh phục hồi có bỏ qua khóa hoặc version check mà nhánh thông thường vẫn thực hiện hay không.
+Next, make R1 lose its response after T1 and let R2 retry. This combination tests whether recovery paths omit locks or version checks enforced on normal paths.
 
-Khi database báo deadlock hoặc serialization conflict và bảo đảm transaction đã bị hủy, có thể retry toàn bộ transaction theo chính sách. Nếu kết quả COMMIT chưa rõ, phải giải quyết operation cũ trước; không dùng chung một nhánh “retry mọi exception”.
+When the database reports a deadlock or serialization conflict and guarantees the transaction aborted, retrying the entire transaction per policy is valid. If COMMIT outcome is uncertain, resolve the old operation first; do not share a single "retry any exception" branch.
 
-### 8.4. Lease và worker cũ
+### 8.4. Leases and stale workers
 
-Cho worker W1 bắt đầu gọi provider rồi tạm dừng đến khi lease hết hạn. W2 nhận lại việc và tiếp tục. Sau đó cho W1 chạy tiếp với response muộn.
+Let worker W1 begin calling the provider and pause until its lease expires. W2 reclaims the work and proceeds. Then let W1 resume with a late response.
 
-Test phải chứng minh:
+Tests must prove:
 
-- W1 và W2 sử dụng cùng định danh của hiệu lực đang phục hồi.
-- Việc tiếp quản có fencing/version check hoặc cơ chế tương đương để worker cũ không ghi đè trạng thái mới.
-- Một response cũ báo pending/failed không ghi lùi SUCCEEDED hoặc COMPENSATED.
-- Hết lease không làm hệ thống suy ra khoản thu của W1 chắc chắn chưa xảy ra.
+- W1 and W2 use the same identifier for the effect under recovery.
+- Takeover enforces fencing/version checks or equivalent so the stale worker cannot overwrite newer state.
+- An old response reporting pending/failed does not regress SUCCEEDED or COMPENSATED.
+- Lease expiration does not cause the system to infer W1's charge definitely never happened.
 
-Fencing trong database không tự chặn request đã gửi tới provider. Hai lớp bảo vệ phải được kiểm thử ở đúng nơi chúng có hiệu lực.
+Database fencing does not block requests already sent to the provider. Both protection layers must be tested where each takes effect.
 
-## 9. Ghép lỗi hạ tầng với hành vi lạm dụng nghiệp vụ
+## 9. Combining infrastructure faults with business logic abuse
 
-Một lỗi ngẫu nhiên trở thành vấn đề bảo mật khi người dùng có thể chủ động tạo hoặc khai thác cửa sổ không nhất quán. Không cần chứng minh người dùng điều khiển được database crash; họ có thể đóng kết nối, gửi trùng, thay key hoặc thao tác đồng thời khi hệ thống đang chậm.
+An accidental fault becomes a security issue when users can actively induce or exploit an inconsistency window. You do not need to prove users can crash the database; they can drop connections, send duplicates, swap keys, or act concurrently while the system is slow.
 
-### 9.1. Đổi giá hoặc bỏ qua phê duyệt khi retry
+### 9.1. Changing prices or bypassing approval during retries
 
-Sau F04 hoặc F07, gửi lại yêu cầu với cùng key nhưng giảm giá, đổi currency, đổi order ID hoặc đổi version. Yêu cầu mới phải bị từ chối theo quy tắc xung đột; dữ liệu ban đầu không được sửa và số hiệu lực không tăng.
+After F04 or F07, resend the request with the same key but lower price, altered currency, different order ID, or different version. The new request must be rejected under conflict rules; original data must remain untouched and effect counts must not increase.
 
-Gửi tiếp một key khác với các thay đổi tương tự. State machine và ràng buộc nội dung được duyệt vẫn phải áp dụng; key mới không cấp quyền bỏ qua bước phê duyệt. Nếu nghiệp vụ cho phép sửa đơn sau duyệt, phải tạo phiên bản/quy trình duyệt mới và giải quyết nghĩa vụ pending cũ theo chính sách trước khi thu theo ý định mới.
+Next, send a different key with similar changes. State machines and approved-content bindings must still apply; a new key grants no right to bypass approval. If business rules allow editing an order post-approval, a new version/approval flow must be created and pending obligations resolved per policy before charging the new intent.
 
-Đặc biệt, kiểm tra case đơn đổi version trong khoảng giữa lần đọc điều kiện và lần ghi. Việc “đã kiểm tra APPROVED ở đầu request” không đủ nếu lần ghi không ràng buộc phiên bản hoặc không khóa đúng dữ liệu liên quan.
+Specifically, test cases where order version changes between condition-read and write. Having "checked APPROVED at the start of the request" is insufficient if the write neither binds the version nor locks relevant data properly.
 
-### 9.2. Đọc hoặc phục hồi operation sai quyền
+### 9.2. Reading or recovering operations without authorization
 
-Lấy operation ID hoặc chuỗi idempotency key của fixture A, rồi gọi API bằng người dùng B và tenant khác:
+Take fixture A's operation ID or idempotency key string, then call the API as user B in another tenant:
 
-- Lấy trạng thái operation.
-- Replay lệnh xác nhận đơn.
-- Hủy hoặc yêu cầu refund.
-- Gọi endpoint retry/recover dành cho vận hành nếu có.
+- Fetch operation status.
+- Replay order confirmation command.
+- Cancel or request a refund.
+- Call operational retry/recover endpoints if exposed.
 
-Mỗi lần gọi phải kiểm tra quyền trên đối tượng và phạm vi chức năng theo chính sách. Không trả cached response có dữ liệu của A trước khi kiểm tra quyền; idempotency key và operation ID không phải bằng chứng sở hữu.
+Every call must enforce object-level and functional authorization per policy. Do not return cached responses containing A's data before checking authorization; idempotency keys and operation IDs are not proof of ownership.
 
-Nếu quyền bị thu hồi sau khi ý định đã được chấp nhận, tách hai câu hỏi: B/caller hiện tại có được xem hoặc ra lệnh mới không, và worker có tiếp tục nghĩa vụ đã được chấp nhận không? Câu trả lời theo chính sách nghiệp vụ đã công bố. Không mặc định cứ mất phiên đăng nhập là được bỏ qua việc đối soát khoản thu.
+If permissions are revoked after an intent was accepted, split two questions: may B/current caller view or issue new commands, and should the worker continue an already-accepted obligation? Answers follow published business policy. Do not assume losing a login session excuses failing to reconcile a captured charge.
 
-### 9.3. Callback giả, trùng và sai thứ tự
+### 9.3. Forged, duplicate, and out-of-order callbacks
 
-Thử callback có chữ ký/nguồn không hợp lệ, đúng event ID nhưng sai tenant, sai operation, sai amount/currency hoặc effect ID đã gắn với operation khác. Không được chuyển PAID hoặc phát OrderPaid từ các dữ liệu không hợp lệ đó.
+Test callbacks with invalid signatures/sources, valid event IDs with wrong tenant, wrong operation, wrong amount/currency, or effect IDs already bound to another operation. Never transition to PAID or emit OrderPaid from such invalid data.
 
-Sau callback thành công, giao lại callback pending hoặc failed cũ. Trạng thái không được ghi lùi chỉ vì message tới sau. Quy tắc hợp nhất phải dựa vào semantics của provider và bằng chứng của đúng hiệu lực, không đơn thuần “response cuối cùng thắng”.
+After a success callback, deliver a stale pending or failed callback. State must not regress merely because a message arrived later. Merge rules must rely on provider semantics and evidence of the exact effect, not simply "last response wins."
 
-Đối với callback hợp lệ báo thành công muộn sau khi hệ thống đã giải phóng hàng theo một chính sách khác, phải có đường xử lý nghĩa vụ cụ thể: giữ lại/phân bổ lại hợp lệ, bù hoặc chuyển can thiệp. Không đánh dấu PAID thiếu hàng rồi coi test đã qua. Trong mô hình cơ sở của bài, khoản thu còn unknown thì chưa được giải phóng reservation chỉ vì timeout.
+For a valid late success callback arriving after the system released inventory under a different policy, an explicit obligation-handling path is needed: valid re-allocation, compensation, or intervention. Do not mark PAID without stock and count the test as passing. In this lesson's base model, while a capture remains unknown, reservations must not be released merely on timeout.
 
-### 9.4. Lạm dụng compensation để nhận lợi ích hai lần
+### 9.4. Abusing compensation to claim double benefits
 
-Tạo lỗi sau khoản thu rồi gửi yêu cầu hủy/refund lặp lại, song song với callback và recovery worker. Kiểm tra cả ledger thu tiền, ledger hoàn tiền và trạng thái đơn:
+Inject a failure after capture and send repeated cancel/refund requests in parallel with callbacks and recovery workers. Inspect capture ledger, refund ledger, and order state:
 
 ```text
-với luồng một khoản thu và không có điều chỉnh khác:
-    tổng tiền hoàn đã xác nhận <= tiền đã thu có thể hoàn
+for a single-capture flow with no other adjustments:
+    total confirmed refunded <= refundable captured amount
 
-refund chưa rõ kết quả:
-    không tạo refund mới chỉ vì lần gọi trước timeout
+refund with uncertain outcome:
+    do not create a new refund solely because prior call timed out
 
 COMPENSATED:
-    có bằng chứng refund đúng nghĩa vụ và dữ liệu cục bộ đã commit
+    proof exists of refund for the exact obligation and local data committed
 ```
 
-Nếu có phí, refund từng phần hoặc nhiều loại điều chỉnh, cần định nghĩa lại công thức theo chính sách đó. Không dùng một phép đếm refund duy nhất để đại diện cho mọi nghiệp vụ.
+If fees, partial refunds, or multiple adjustment types exist, redefine the formula under that policy. Do not use a single refund count to represent every business model.
 
-## 10. Tiêu chí đánh giá kết quả và bằng chứng
+## 10. Evaluation criteria and evidence
 
-### 10.1. Đánh giá tại thời điểm lỗi và sau phục hồi
+### 10.1. Evaluating at fault time and after recovery
 
-Mỗi case nên có hai nhóm assertion:
+Each case should have two assertion groups:
 
-| Thời điểm | Assertion về safety | Assertion về tiến độ |
+| Timing | Safety assertions | Liveness assertions |
 |---|---|---|
-| Ngay sau lỗi, khi đã xác định ranh giới commit | Không có dữ liệu cục bộ bị bỏ dở trong transaction; không có hiệu lực vượt quyền hoặc trùng | Có operation/outbox/lease hoặc dấu vết cần thiết cho đường phục hồi đã thiết kế |
-| Trong quá trình retry/reconcile | Invariant tiếp tục đúng ở các checkpoint được điều phối | Không bị vòng lặp retry vô hạn hay bỏ quên operation |
-| Hết deadline kiểm thử | Không thu trùng, không hoàn trùng, không báo thành công sai | Tới trạng thái cuối mong đợi hoặc MANUAL_REVIEW theo đúng fixture và chính sách |
+| Immediately after fault, once commit boundary established | No half-written local data in transaction; no unauthorized or duplicate effects | Operation/outbox/lease or trace needed for designed recovery path exists |
+| During retry/reconcile | Invariants continue holding at coordinated checkpoints | No infinite retry loops or dropped operations |
+| At test deadline | No double charge, no double refund, no false success | Reaches expected terminal state or MANUAL_REVIEW per fixture and policy |
 
-Assertion safety được kiểm tra xuyên suốt lịch chạy có điều phối, không chỉ sau khi hệ thống “tự ổn định”. Một khoản thu trùng rồi được refund ngay sau đó vẫn vi phạm invariant không thu trùng của mô hình.
+Safety assertions are verified throughout the coordinated schedule, not only after the system "settles." A duplicate charge immediately refunded still violates this model's no-double-charge invariant.
 
-Deadline là giá trị của hợp đồng/fixture, không phải `sleep` cố định rồi đoán đã xử lý xong. Ưu tiên chờ điều kiện với timeout hữu hạn, đồng hồ điều khiển được và trace giải thích bước đang chờ. Nếu deadline hết mà chưa đạt trạng thái kỳ vọng, test phải thất bại với bằng chứng đủ để tái hiện.
+Deadlines are fixture/contract values, not fixed `sleep` calls assuming work finished. Prefer bounded condition waits, controllable clocks, and traces explaining what is awaited. If a deadline expires without reaching expected state, the test must fail with reproducible evidence.
 
-### 10.2. Bộ dữ liệu quan sát
+### 10.2. Observation dataset
 
-Ghi nhận theo case ID, tenant, order ID, operation ID, event ID và định danh hiệu lực của provider. Lưu ít nhất:
+Record by case ID, tenant, order ID, operation ID, event ID, and provider effect identifier. Retain at least:
 
-- Failpoint, thứ tự thực thi và lần crash/restart.
-- Trạng thái/version order, operation và reservation trước lỗi, sau lỗi, sau phục hồi.
-- Snapshot outbox/inbox liên quan và thông tin số lần giao lại.
-- Số lượng, amount, currency và định danh các khoản thu/refund trong ledger của stub.
-- Fingerprint ý định, quyết định chấp nhận/reject/replay, và bằng chứng kết quả ngoài.
-- Quyết định chuyển trạng thái, thời gian đối soát, lease/fencing version và nguyên nhân chuyển can thiệp nếu có.
+- Failpoint, execution order, and crashes/restarts.
+- States/versions of order, operation, and reservation before fault, after fault, and after recovery.
+- Related outbox/inbox snapshots and redelivery counts.
+- Counts, amounts, currencies, and identifiers of captures/refunds in the stub ledger.
+- Intent fingerprint, accept/reject/replay decisions, and external outcome proof.
+- State-transition decisions, reconciliation times, lease/fencing versions, and intervention triggers if any.
 
-Không cần log dữ liệu thẻ, token xác thực hoặc secret để chứng minh invariant. Trong báo cáo, có thể dùng định danh kiểm thử hoặc giá trị đã che phù hợp.
+Do not log card data, auth tokens, or secrets to prove invariants. In reports, use test identifiers or appropriately masked values.
 
-Đừng chỉ đếm hàng payment trong database của ứng dụng. Một khoản thu đã xảy ra nhưng chưa được ghi cục bộ chính là tình huống cần tìm; ledger ngoài là nguồn quan sát độc lập trong fixture này.
+Do not count only payment rows in the application database. A charge that occurred externally without local recording is precisely the scenario to catch; the external ledger is an independent observation source in this fixture.
 
-### 10.3. Mẫu một case có thể tái hiện
+### 10.3. Template for a reproducible case
 
 ```text
 Case: F07-capture-response-lost
 Fixture: ORD-A, tenant T1, APPROVED v7, stock=1, amount=195000 VND
-Ý định: xác nhận đúng phiên bản đã duyệt, client key=confirm-k2
-Tiêm lỗi: provider ghi capture rồi làm mất response đúng một lần
-Checkpoint sau lỗi:
-    provider có 1 capture; order PAYMENT_PENDING; reservation ACTIVE
-Phục hồi:
-    restart ứng dụng, giữ DB/broker/provider ledger
-    replay cùng ý định; cho worker tra cứu kết quả hợp lệ
-Kỳ vọng cuối:
-    cùng operation; SUCCEEDED; PAID; reservation COMMITTED
-    1 capture; 0 refund; 1 OrderPaid logic; stock available=0
-Giới hạn:
-    deadline theo fixture; không giả định retry được sau TTL provider
-    không yêu cầu mỗi message hoặc cuộc gọi mạng chỉ xuất hiện một lần
+Intent: confirm exact approved version, client key=confirm-k2
+Fault injection: provider records capture then drops response exactly once
+Post-fault checkpoint:
+    provider has 1 capture; order PAYMENT_PENDING; reservation ACTIVE
+Recovery:
+    restart app keeping DB/broker/provider ledger
+    replay same intent; allow worker to look up valid outcome
+Final expectations:
+    same operation; SUCCEEDED; PAID; reservation COMMITTED
+    1 capture; 0 refunds; 1 logical OrderPaid; stock available=0
+Limits:
+    per fixture deadline; do not assume retries work past provider TTL
+    do not require each message or network call to appear only once
 ```
 
-## 11. Các sai lầm làm test báo qua nhưng vẫn lọt lỗi
+## 11. Mistakes that make tests pass while bugs slip through
 
-| Sai lầm | Vì sao chưa chứng minh được an toàn | Cách sửa phép thử |
+| Mistake | Why safety is unproven | How to fix the test |
 |---|---|---|
-| Chỉ assert HTTP 500 hoặc exception | Không biết transaction đã commit hay provider đã thu tiền | Đọc trạng thái durable và ledger ngoài |
-| Mock timeout trước khi tạo hiệu lực | Bỏ qua nhánh thu tiền thành công nhưng mất response | Thêm chế độ effect-then-drop-response |
-| Chỉ kiểm tra một lần ghi trong transaction | Nhánh khác có thể dùng transaction riêng hoặc commit sớm | Đặt failpoint sau từng lần ghi quan trọng |
-| Chỉ gửi lại cùng key | Không kiểm tra người dùng đổi key để vượt ràng buộc theo đơn | Thêm different-key/same-obligation và concurrency |
-| Gán FAILED sau mọi timeout | Unknown bị xử lý như chắc chắn không thu tiền | Kiểm tra bằng chứng trước chuyển trạng thái hoặc giải phóng hàng |
-| Restart làm mất ledger của stub | Khoản thu đầu biến mất khỏi khả năng quan sát | Giữ ledger qua restart ứng dụng |
-| Đọc nhiều bảng khi worker vẫn chạy mà không có snapshot nhất quán | Ghép nhiều thời điểm thành một vi phạm giả | Điều phối checkpoint hoặc dùng ảnh đọc nhất quán |
-| Chỉ quan sát trạng thái cuối | Hiệu lực vượt invariant có thể đã xảy ra rồi được bù | Kiểm tra lịch sử hiệu lực và các checkpoint |
-| Cho phép test chấp nhận mọi trạng thái pending/manual/final | Che lỗi phục hồi bằng assertion quá rộng | Định nghĩa kết quả và deadline trước khi chạy |
-| Coi mock test qua là bằng chứng transaction thực tế an toàn | Mock không kiểm chứng commit, isolation hay hiệu lực ngoài tiến trình | Bổ sung kiểm thử tích hợp và bằng chứng chạy tại các ranh giới đã nêu |
+| Only asserting HTTP 500 or exception | Unknown whether transaction committed or provider captured | Read durable state and external ledger |
+| Mocking timeout before creating effect | Misses capture-succeeded-but-response-lost branch | Add effect-then-drop-response mode |
+| Checking only one write in a transaction | Another branch might use a separate transaction or commit early | Place failpoints after each critical write |
+| Only resending the same key | Fails to test users changing keys to bypass order constraints | Add different-key/same-obligation and concurrency cases |
+| Setting FAILED after every timeout | Unknown treated as definitely uncharged | Check evidence before transitioning or releasing stock |
+| Restart wipes the stub's ledger | Initial charge disappears from observability | Persist ledger across app restarts |
+| Reading multiple tables while workers run without consistent snapshot | Stitches different points into a false violation | Coordinate checkpoints or use consistent read views |
+| Observing only terminal state | Invariant-breaking effects could have occurred and been compensated | Inspect effect history and intermediate checkpoints |
+| Allowing test to pass on any pending/manual/final state | Masks recovery failures with overly broad assertions | Define exact outcomes and deadlines before running |
+| Treating passing mock tests as proof real transactions are safe | Mocks verify neither commits, isolation, nor out-of-process effects | Add integration tests and execution evidence at stated boundaries |
 
-## 12. Bài tập áp dụng
+## 12. Applied exercises
 
-1. Với luồng xác nhận đơn của bạn, liệt kê từng lần ghi và từng tác dụng phụ; đánh dấu transaction thực sự bao lấy chúng.
-2. Viết invariant cho kho, số tiền, quyền theo đối tượng và nội dung được duyệt; nêu rõ chúng áp dụng ngay lập tức hay sau một mốc phục hồi.
-3. Chọn ba case đại diện: rollback trước T1 commit, mất response sau T1 commit, thu tiền rồi mất response. Mỗi case phải có dữ liệu quan sát và kết quả cuối riêng.
-4. Thêm hai request đồng thời dùng key khác nhau cho cùng đơn. Chứng minh chỉ một nghĩa vụ thanh toán được thực hiện.
-5. Cho refund timeout sau khi đã hoàn tiền. Mô tả vì sao retry cần cùng refund operation và bằng chứng nào cho phép chuyển COMPENSATED.
-6. Cho kết quả unknown kéo dài quá cửa sổ chống trùng của provider. Chỉ ra điểm dừng tự động, nghĩa vụ còn giữ và dữ liệu cần bàn giao để can thiệp.
+1. For your order-confirmation flow, list every write and side effect; mark the exact transactions enclosing them.
+2. Write invariants for inventory, amounts, object-level permissions, and approved content; state whether they apply immediately or after a recovery checkpoint.
+3. Select three representative cases: rollback before T1 commit, lost response after T1 commit, and capture then lost response. Each case needs its own observation data and terminal outcome.
+4. Add two concurrent requests using different keys for the same order. Prove only one payment obligation executes.
+5. Inject a refund timeout after funds were refunded. Explain why retries require the same refund operation and which proof permits transitioning to COMPENSATED.
+6. Keep an unknown outcome past the provider's deduplication window. Identify the automatic stop point, remaining obligations, and handoff data for intervention.
 
-Một lời giải đạt yêu cầu phải giải thích được **hiệu lực nào đã xảy ra, điều gì còn chưa biết, vì sao retry không tạo thêm lợi ích và cơ chế nào đưa workflow tới kết quả có thể kiểm chứng**.
+A complete solution must explain **which effects actually occurred, what remains unknown, why retries create no extra benefit, and which mechanism drives the workflow to a verifiable outcome**.

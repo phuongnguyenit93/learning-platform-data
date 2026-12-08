@@ -1,90 +1,90 @@
-# Quản lý việc khởi tạo và kết thúc tài nguyên trong lắp ghép thủ công
+# Managing Resource Initialization and Shutdown in Manual Wiring
 
-## 1. DI thủ công không chỉ là truyền tham số vào constructor
+## 1. Manual DI is not just passing parameters to constructors
 
-**Dependency Injection (DI)** tách lớp *sử dụng phụ thuộc* khỏi việc *tạo và lắp ghép* chúng. Với Java thuần, ta có thể tạo các đối tượng bằng `new` tại **composition root** (điểm lắp ghép gần lúc khởi động ứng dụng) rồi truyền chúng cho những service cần sử dụng qua constructor.
+**Dependency Injection (DI)** separates *consuming dependencies* from *creating and wiring* them. In plain Java, we can create objects with `new` at the **composition root** (the wiring point near application startup) and pass them into services that need them via constructors.
 
-Khi phụ thuộc là một đối tượng tính toán thuần túy, việc lắp ghép thường rất đơn giản. Nhưng với tài nguyên có vòng đời như file, socket, client có kết nối, executor, transaction hoặc pool kết nối, còn phải trả lời ba câu hỏi:
+When a dependency is a pure calculation object, wiring is usually straightforward. But for lifecycle-managed resources such as files, sockets, connected clients, executors, transactions, or connection pools, three additional questions must be answered:
 
-1. **Khởi tạo lúc nào và theo thứ tự nào?** Đối tượng nào cần tồn tại trước để tạo đối tượng tiếp theo?
-2. **Ai sở hữu tài nguyên?** Thành phần nào chịu trách nhiệm đóng tài nguyên và đảm bảo nó còn sống trong thời gian được sử dụng?
-3. **Kết thúc lúc nào, theo thứ tự nào và xử lý lỗi ra sao?** Nếu khởi tạo được một nửa rồi thất bại, tài nguyên đã mở có được dọn dẹp không?
+1. **When and in what order are they initialized?** Which object must exist first to construct the next object?
+2. **Who owns the resource?** Which component is responsible for closing the resource and ensuring it stays alive while in use?
+3. **When, in what order, and how are errors handled on shutdown?** If initialization succeeds halfway and then fails, are already-opened resources cleaned up?
 
-DI container có thể hỗ trợ một phần việc này, nhưng **scope và lifecycle là các quyết định thiết kế ngay cả khi không dùng framework**. Composition root là chỗ có đủ thông tin để thực hiện các quyết định ấy.
+A DI container can assist with parts of this, yet **scope and lifecycle remain design decisions even without a framework**. The composition root is the place with enough visibility to make those decisions.
 
-Ví dụ không đủ an toàn:
+An insufficiently safe example:
 
 ~~~java
 final class OrderService {
-    private final FileOrderStore store = new FileOrderStore(/* đường dẫn */);
-    // Service nghiệp vụ phải biết cách tạo tài nguyên.
-    // Không rõ ai đóng store và đóng khi nào.
+    private final FileOrderStore store = new FileOrderStore(/* path */);
+    // The business service has to know how to create the resource.
+    // Unclear who closes the store and when.
 }
 ~~~
 
-Đoạn trên là mã phác họa, chưa biên dịch độc lập. Nó cho thấy một rủi ro về trách nhiệm: lớp xử lý đơn hàng tự chọn tài nguyên file, tự khởi tạo và phải tự giải quyết việc đóng file. Khi service được dùng chung, cần test hoặc khởi tạo một phần hệ thống, trách nhiệm trở nên khó kiểm soát.
+The snippet above is sketch code, not standalone compilable. It illustrates a responsibility risk: the order-processing class chooses the file resource itself, opens it, and must deal with closing the file itself. When the service is shared, tested, or partially initialized, responsibilities become hard to control.
 
-Thay vào đó, một lớp nghiệp vụ nên nhận **hợp đồng sử dụng** từ ngoài. Điểm lắp ghép tạo tài nguyên, cung cấp nó cho lớp nghiệp vụ và chịu trách nhiệm giải phóng.
+Instead, a business class should receive a **usage contract** from outside. The wiring point creates the resource, supplies it to the business class, and takes responsibility for releasing it.
 
-## 2. Phân biệt đối tượng thông thường, tài nguyên và quyền sở hữu
+## 2. Distinguishing plain objects, resources, and ownership
 
-Không phải mọi đối tượng được tiêm đều cần gọi `close()`:
+Not every injected object needs `close()` called on it:
 
-| Phụ thuộc | Thường cần đóng? | Quyết định vòng đời |
+| Dependency | Usually needs closing? | Lifecycle decision |
 | --- | --- | --- |
-| Calculator, formatter bất biến | Không | Có thể chia sẻ trong nhiều service nếu an toàn luồng |
-| Repository dựa trên collection trong bộ nhớ | Thường không | Tùy dữ liệu cần giữ theo ứng dụng hay tác vụ |
-| `BufferedWriter`, `InputStream`, socket | Có | Đóng khi kết thúc phạm vi sở hữu |
-| `ExecutorService` | Có bước `shutdown()`/`awaitTermination()` | Ngừng nhận việc, xử lý tác vụ đang chạy, sau đó giải phóng |
-| Connection từ pool | Có hành vi trả connection về pool khi gọi `close()` | Phải trả đúng lúc; pool có vòng đời riêng |
-| Client HTTP hoặc database | Tùy thư viện và cách quản lý kết nối | Đọc hợp đồng API; nếu sở hữu tài nguyên thì đóng lúc shutdown |
+| Immutable calculator or formatter | No | Can be shared across services if thread-safe |
+| In-memory collection-backed repository | Usually no | Depends on whether data lives per application or per task |
+| `BufferedWriter`, `InputStream`, socket | Yes | Close when the owning scope ends |
+| `ExecutorService` | Requires `shutdown()`/`awaitTermination()` | Stop accepting tasks, finish active tasks, then release |
+| Pooled connection | Calling `close()` returns connection to pool | Must be returned promptly; pool has its own lifecycle |
+| HTTP or database client | Depends on library and connection management | Read API contract; if it owns resources, close at shutdown |
 
-Hai kiểu quan hệ cần được phân biệt:
+Two kinds of relationships must be distinguished:
 
-- **Sở hữu (owning):** thành phần mở/tạo một tài nguyên hoặc nhận trách nhiệm quản lý rõ ràng; khi vòng đời kết thúc, nó phải đóng tài nguyên.
-- **Mượn để sử dụng (borrowing):** thành phần nhận tham chiếu để gọi phương thức; nó không tự ý đóng vì tài nguyên có thể còn được dùng ở nơi khác.
+- **Owning:** the component opens/creates a resource or explicitly accepts management responsibility; when its lifecycle ends, it must close the resource.
+- **Borrowing:** the component receives a reference to invoke methods; it does not unilaterally close it because the resource may still be used elsewhere.
 
-Trong manual DI, nguyên tắc hữu ích là **composition root hoặc một đối tượng quản lý vòng đời được tạo tại composition root sở hữu tài nguyên được lắp ghép**. Các service nhận tham chiếu thường chỉ mượn để sử dụng.
+In manual DI, a useful rule of thumb is that **the composition root—or a lifecycle-managing object created at the composition root—owns wired resources**. Services receiving references generally only borrow them for use.
 
-Ví dụ, một `OrderService` dùng chung `FileOrderStore` và `FileAuditLog` **không nên tự gọi `close()`** sau mỗi đơn hàng. Tài nguyên được chia sẻ cho cả ứng dụng phải còn sống cho đến khi ứng dụng dừng tiếp nhận công việc.
+For example, a shared `OrderService` using `FileOrderStore` and `FileAuditLog` **should not call `close()` itself** after every order. Resources shared across the application must remain alive until the application stops accepting work.
 
-### Hợp đồng vòng đời phải rõ
+### Lifecycle contracts must be explicit
 
-Việc một kiểu có phương thức `close()` chưa đủ để biết người nhận có được đóng nó hay không. Cần thể hiện quyền sở hữu bằng cấu trúc chương trình, tài liệu API hoặc tên phương thức như `open()`, `acquire()`, `borrow()`. Nếu caller sở hữu một tài nguyên, hãy có đường đi thực tế đảm bảo đóng tài nguyên kể cả khi ngoại lệ xảy ra.
+Simply having a `close()` method on a type is not enough to tell a recipient whether it is allowed to close it. Express ownership through program structure, API documentation, or method names like `open()`, `acquire()`, and `borrow()`. If a caller owns a resource, provide an actual code path guaranteeing it is closed even when exceptions occur.
 
-## 3. Trình tự khởi tạo và kết thúc: đi ngược chiều đồ thị phụ thuộc
+## 3. Initialization and shutdown order: opposite directions along the dependency graph
 
-Một ví dụ có các thành phần:
+An example has these components:
 
-- `FileOrderStore` mở file lưu đơn hàng.
-- `FileAuditLog` mở file ghi sự kiện.
-- `OrderService` nhận hai hợp đồng sử dụng và không sở hữu hai file.
-- `ApplicationGraph` tạo, lắp ghép và giữ quyền sở hữu hai tài nguyên.
+- `FileOrderStore` opens the order storage file.
+- `FileAuditLog` opens the event log file.
+- `OrderService` receives the two usage contracts and owns neither file.
+- `ApplicationGraph` creates, wires, and holds ownership of both resources.
 
 ~~~mermaid
 flowchart TD
     Root["ApplicationGraph / composition root"]
-    Store["FileOrderStore (tài nguyên: orders.csv)"]
-    Audit["FileAuditLog (tài nguyên: audit.log)"]
-    Service["OrderService (nghiệp vụ)"]
-    Root -->|"1. mở"| Store
-    Root -->|"2. mở"| Audit
-    Root -->|"3. khởi tạo"| Service
-    Service -->|"mượn OrderStore"| Store
-    Service -->|"mượn AuditLog"| Audit
+    Store["FileOrderStore (resource: orders.csv)"]
+    Audit["FileAuditLog (resource: audit.log)"]
+    Service["OrderService (business)"]
+    Root -->|"1. opens"| Store
+    Root -->|"2. opens"| Audit
+    Root -->|"3. constructs"| Service
+    Service -->|"borrows OrderStore"| Store
+    Service -->|"borrows AuditLog"| Audit
 ~~~
 
-**Khởi tạo:** mở store → mở audit → tạo service. **Kết thúc:** dừng công việc sử dụng service → đóng audit → đóng store.
+**Initialization:** open store → open audit → create service. **Shutdown:** stop work using the service → close audit → close store.
 
-Đóng theo **thứ tự ngược với thứ tự mở** là một quy tắc phổ biến, nhất là khi tài nguyên tạo sau có tham chiếu đến tài nguyên tạo trước. Tuy nhiên, điều quan trọng nhất là thứ tự đóng **thực sự tôn trọng đồ thị phụ thuộc**: không đóng tài nguyên khi vẫn còn thành phần cần sử dụng nó.
+Closing in **reverse order of opening** is a common rule, especially when a later-created resource holds a reference to an earlier-created one. Most importantly, shutdown order must **actually respect the dependency graph**: never close a resource while another component still needs to use it.
 
-Nếu việc mở audit thất bại sau khi store đã mở, store cần được đóng ngay. Điều này gọi là **dọn dẹp khi khởi tạo một phần thất bại**. Chỉ viết `try-with-resources` cho luồng chạy chính mà quên xử lý điểm thất bại khi dựng đồ thị cũng có thể làm rò rỉ tài nguyên.
+If opening `audit` fails after `store` has already opened, `store` must be closed immediately. This is called **cleanup on partial initialization failure**. Writing `try-with-resources` only around the main execution flow while forgetting failure points during graph construction can still leak resources.
 
-## 4. Ví dụ hoàn chỉnh bằng Java thuần: lắp ghép và sở hữu vòng đời
+## 4. Complete plain Java example: wiring and lifecycle ownership
 
-Ví dụ sau dùng Java 11 trở lên; không cần Spring, annotation hay DI container. Nó ghi đơn hàng vào `orders.csv` và sự kiện vào `audit.log` trong thư mục `manual-di-output`.
+The following example uses Java 11 or later; no Spring, annotations, or DI container are required. It writes orders to `orders.csv` and events to `audit.log` inside the `manual-di-output` directory.
 
-Lưu toàn bộ thành `ManualDiLifecycleDemo.java`:
+Save everything into `ManualDiLifecycleDemo.java`:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -98,7 +98,7 @@ import java.util.Objects;
 
 public final class ManualDiLifecycleDemo {
 
-    // Hợp đồng nghiệp vụ. Không yêu cầu service tự đóng phụ thuộc.
+    // Business contracts. Do not require the service to close dependencies itself.
     public interface OrderStore {
         void save(String orderId, long amountVnd) throws IOException;
     }
@@ -107,7 +107,7 @@ public final class ManualDiLifecycleDemo {
         void record(String event) throws IOException;
     }
 
-    // Adapter sở hữu một BufferedWriter cụ thể.
+    // Adapter owning a concrete BufferedWriter.
     public static final class FileOrderStore
             implements OrderStore, AutoCloseable {
         private final BufferedWriter writer;
@@ -170,20 +170,20 @@ public final class ManualDiLifecycleDemo {
         public void placeOrder(String orderId, long amountVnd)
                 throws IOException {
             if (orderId == null || !orderId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("Mã đơn không hợp lệ");
+                throw new IllegalArgumentException("Invalid order ID");
             }
             if (amountVnd <= 0) {
-                throw new IllegalArgumentException("Số tiền phải dương");
+                throw new IllegalArgumentException("Amount must be positive");
             }
 
             orders.save(orderId, amountVnd);
             audit.record("ORDER_SAVED:" + orderId);
         }
 
-        // Không có close(): service chỉ mượn hai phụ thuộc.
+        // No close(): the service only borrows both dependencies.
     }
 
-    // Sở hữu các tài nguyên mở tại composition root.
+    // Owns resources opened at the composition root.
     public static final class ApplicationGraph implements AutoCloseable {
         private final FileOrderStore store;
         private final FileAuditLog audit;
@@ -212,7 +212,7 @@ public final class ManualDiLifecycleDemo {
 
                 return new ApplicationGraph(store, audit);
             } catch (IOException | RuntimeException failure) {
-                // Ngược thứ tự mở; giữ lỗi gốc và đính kèm lỗi đóng.
+                // Reverse open order; preserve original error and attach close errors.
                 closeAfterStartFailure(audit, failure);
                 closeAfterStartFailure(store, failure);
                 throw failure;
@@ -233,7 +233,7 @@ public final class ManualDiLifecycleDemo {
 
         public OrderService service() {
             if (closed) {
-                throw new IllegalStateException("Graph đã đóng");
+                throw new IllegalStateException("Graph is closed");
             }
             return service;
         }
@@ -247,13 +247,13 @@ public final class ManualDiLifecycleDemo {
 
             IOException firstFailure = null;
             try {
-                audit.close(); // Được mở sau nên đóng trước.
+                audit.close(); // Opened later, so close first.
             } catch (IOException failure) {
                 firstFailure = failure;
             }
 
             try {
-                store.close(); // Vẫn đóng dù audit.close() lỗi.
+                store.close(); // Still close even if audit.close() failed.
             } catch (IOException failure) {
                 if (firstFailure == null) {
                     firstFailure = failure;
@@ -274,19 +274,19 @@ public final class ManualDiLifecycleDemo {
         try (ApplicationGraph graph = ApplicationGraph.open(directory)) {
             graph.service().placeOrder("ORDER-001", 120_000);
             graph.service().placeOrder("ORDER-002", 250_000);
-        } // graph.close() luôn được gọi khi thoát khối.
+        } // graph.close() is always called on exiting the block.
     }
 }
 ~~~
 
-Chạy trong thư mục chứa file nguồn:
+Run in the directory containing the source file:
 
 ~~~bash
 javac ManualDiLifecycleDemo.java
 java ManualDiLifecycleDemo
 ~~~
 
-Sau khi chạy thành công, bạn có thể xem hai file được tạo trong `manual-di-output`:
+After a successful run, you can inspect the two files created inside `manual-di-output`:
 
 ~~~text
 manual-di-output/
@@ -294,35 +294,35 @@ manual-di-output/
 └── audit.log
 ~~~
 
-`orders.csv` sẽ có hai dòng `ORDER-001,120000` và `ORDER-002,250000`. `audit.log` sẽ có hai sự kiện tương ứng. Chạy lại chương trình sẽ **ghi nối thêm** do cấu hình `StandardOpenOption.APPEND`; đây là ví dụ học tập, chưa giải quyết việc chống lưu trùng đơn hàng.
+`orders.csv` will contain two lines `ORDER-001,120000` and `ORDER-002,250000`. `audit.log` will contain the two corresponding events. Running the program again will **append** due to `StandardOpenOption.APPEND`; this is a learning example and does not handle preventing duplicate order saves.
 
-### Tại sao thiết kế này là DI thủ công?
+### Why is this design manual DI?
 
-`OrderService` chỉ nhận hai hợp đồng `OrderStore` và `AuditLog` qua constructor. Nó không biết dữ liệu được lưu vào file hay database, không biết path, không mở file, và không quyết định khi nào đóng writer.
+`OrderService` only accepts the two contracts `OrderStore` and `AuditLog` via its constructor. It does not know whether data is saved to files or a database, knows no path, opens no files, and does not decide when to close writers.
 
-`ApplicationGraph.open()` là mã lắp ghép thực tế: tạo hai adapter, cung cấp chúng cho service rồi lưu tham chiếu để quản lý vòng đời. Đó là một **composition root có đối tượng quản lý vòng đời**, hoàn toàn thực hiện được bằng Java thuần.
+`ApplicationGraph.open()` is actual wiring code: it creates two adapters, supplies them to the service, and retains references to manage their lifecycle. It is a **composition root with a lifecycle-managing object**, implemented entirely in plain Java.
 
-Các interface `OrderStore` và `AuditLog` hữu ích ở ranh giới lưu trữ và ghi sự kiện, nơi có I/O. Tuy nhiên, việc sử dụng DI **không bắt buộc mọi phụ thuộc phải là interface**; một calculator thuần túy có thể được tiêm trực tiếp bằng lớp cụ thể.
+The `OrderStore` and `AuditLog` interfaces are helpful at storage and event-logging boundaries where I/O happens. However, using DI **does not require every dependency to be an interface**; a pure calculator can be injected directly by concrete class.
 
-### Vì sao `OrderService` không được gọi `close()`?
+### Why must `OrderService` not call `close()`?
 
-Service chỉ **mượn** hai phụ thuộc để thực hiện nghiệp vụ. Nếu đóng `orders` sau khi tạo đơn đầu tiên, đơn thứ hai sẽ thất bại. Nếu nhiều service cùng dùng một adapter, một service không có quyền hủy tài nguyên của service khác. Quyền sở hữu tài nguyên được giữ tập trung ở `ApplicationGraph`.
+The service only **borrows** the two dependencies to perform business work. If it closed `orders` after placing the first order, the second order would fail. If multiple services share an adapter, one service has no authority to destroy another service's resource. Resource ownership is kept centralized in `ApplicationGraph`.
 
-## 5. Xử lý khởi tạo một phần thất bại và ngoại lệ khi đóng
+## 5. Handling partial initialization failures and close exceptions
 
-Hai điểm thường bị bỏ quên trong manual DI:
+Two points are frequently overlooked in manual DI:
 
-**Trường hợp A — mở được một tài nguyên, mở tài nguyên sau thất bại.**
+**Case A — opening the first resource succeeds, opening a subsequent resource fails.**
 
-Giả sử `orders.csv` được mở thành công, nhưng mở `audit.log` ném `IOException` do thiếu quyền ghi. Nếu chỉ thoát khỏi `open()`, writer đầu tiên có thể bị bỏ lại mà không đóng. Trong ví dụ, nhánh `catch` đóng audit nếu có, rồi đóng store nếu có, trước khi ném lại ngoại lệ khởi tạo.
+Suppose `orders.csv` opens successfully, but opening `audit.log` throws `IOException` due to missing write permissions. If `open()` simply exits, the first writer can be left unclosed. In the example, the `catch` block closes `audit` if non-null, then closes `store` if non-null, before rethrowing the initialization exception.
 
-**Trường hợp B — đóng tài nguyên đầu tiên thất bại.**
+**Case B — closing the first resource fails.**
 
-Giả sử `audit.close()` ném `IOException`. Ta vẫn phải cố đóng `store`. Nếu cả hai đều thất bại, giữ ngoại lệ đầu tiên và thêm ngoại lệ sau bằng `addSuppressed()`. Không nên để việc đóng một tài nguyên khiến tất cả tài nguyên còn lại bị bỏ qua.
+Suppose `audit.close()` throws `IOException`. We must still attempt to close `store`. If both fail, keep the first exception and attach the later one with `addSuppressed()`. Never let a failure while closing one resource cause all remaining resources to be skipped.
 
-### `try-with-resources` xử lý được điều gì?
+### What does `try-with-resources` handle?
 
-Khi một phạm vi chỉ cần mở tài nguyên để làm việc rồi đóng ngay, dùng `try-with-resources` là cách ngắn gọn nhất:
+When a scope simply needs to open a resource, perform work, and close it immediately, `try-with-resources` is the cleanest approach:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -332,65 +332,65 @@ import java.nio.file.Path;
 
 try (BufferedWriter writer = Files.newBufferedWriter(
         Path.of("result.txt"), StandardCharsets.UTF_8)) {
-    writer.write("Xin chào");
+    writer.write("Hello");
 }
 ~~~
 
-`try-with-resources` tự đóng resource khi thoát khối, kể cả nếu code trong khối ném ngoại lệ. Với nhiều resource khai báo từ trái sang phải, Java đóng theo thứ tự **từ phải sang trái**; nếu lỗi xảy ra khi đóng, Java duy trì thông tin các lỗi bổ sung dưới dạng suppressed exceptions.
+`try-with-resources` automatically closes the resource on block exit, even if code inside the block throws an exception. With multiple resources declared left-to-right, Java closes them **right-to-left**; if errors occur while closing, Java preserves additional errors as suppressed exceptions.
 
-Ở ví dụ `ApplicationGraph`, `try-with-resources` trong `main` đảm bảo **graph được đóng**. Phần `ApplicationGraph.open()` vẫn phải tự xử lý tình huống **chưa tạo xong graph**. Không có đối tượng graph hoàn chỉnh để đóng nếu constructor hoặc factory ném lỗi trước khi trả về.
+In the `ApplicationGraph` example, `try-with-resources` in `main` ensures **the graph is closed**. `ApplicationGraph.open()` itself still must handle **not having finished creating the graph**. There is no complete graph object to close if a constructor or factory throws before returning.
 
-### Vì sao giữ suppressed exceptions?
+### Why preserve suppressed exceptions?
 
-Giả sử thao tác chính thất bại vì dữ liệu bị từ chối, sau đó close cũng thất bại. Nếu chỉ giữ ngoại lệ từ close, ta mất dấu nguyên nhân ban đầu. `Throwable.addSuppressed()` cho phép lưu cả thông tin lỗi chính và lỗi phát sinh trong quá trình dọn dẹp. Có thể xem bằng `exception.getSuppressed()` hoặc stack trace đầy đủ.
+Suppose the primary operation fails due to rejected data, and then closing also fails. If you keep only the exception from closing, you lose the original root cause. `Throwable.addSuppressed()` preserves both the primary error and errors arising during cleanup. You can inspect them via `exception.getSuppressed()` or the full stack trace.
 
-Đây là đặc điểm đặc biệt hữu ích khi composition root khởi tạo nhiều resource với các bước có thể thất bại khác nhau.
+This feature is particularly useful when a composition root initializes multiple resources whose steps can fail differently.
 
-## 6. Scope quyết định ai được dùng tài nguyên và dùng đến khi nào
+## 6. Scope determines who uses a resource and until when
 
-**Scope** là phạm vi sử dụng chung một instance. **Lifecycle** là tiến trình từ tạo → dùng → đóng. Trong manual DI, cả hai do mã của chính bạn thực hiện.
+**Scope** is the boundary over which an instance is shared. **Lifecycle** is the progression from creation → usage → closing. In manual DI, both are implemented by your own code.
 
-| Scope | Khởi tạo ở đâu? | Kết thúc khi nào? | Ví dụ |
+| Scope | Where initialized? | When ended? | Examples |
 | --- | --- | --- | --- |
-| Theo ứng dụng | Startup/composition root | Sau khi ngừng nhận và xử lý xong công việc, trước khi tiến trình kết thúc | Client dùng chung, pool kết nối, dịch vụ không giữ trạng thái request |
-| Theo request/tác vụ | Đầu request hoặc job | Trong `finally`/`try-with-resources` khi request/job xong | Transaction, stream hoặc session riêng của tác vụ |
-| Theo phương thức | Ngay trước thao tác I/O | Khi khối thao tác kết thúc | Đọc một file hay tải dữ liệu tạm |
-| Theo đối tượng được cấp riêng | Factory tại thời điểm cần | Theo hợp đồng của đối tượng nhận ownership | Một session làm việc độc lập |
+| Application-wide | Startup / composition root | After stopping new work and finishing in-flight work, before process exit | Shared clients, connection pools, request-stateless services |
+| Per request / per task | Start of request or job | In `finally`/`try-with-resources` when request/job finishes | Task-specific transactions, streams, or sessions |
+| Per method | Right before the I/O operation | When the operation block exits | Reading one file or loading temporary data |
+| Per dedicated object | Factory at the moment needed | According to the owning object's contract | An independent working session |
 
-Một cách thiết kế thường gặp là **app-scope resource sống lâu**, còn service nghiệp vụ có thể sống lâu hoặc được tạo theo yêu cầu. Nếu tạo mới `OrderService` cho mỗi request nhưng nó nhận cùng `OrderStore` dùng chung, ta vẫn phải chờ mọi request hoàn thành trước khi đóng store.
+A common design uses **long-lived app-scoped resources**, while business services may be long-lived or created per request. Even if a fresh `OrderService` is created for each request while receiving the same shared `OrderStore`, you must still wait for all active requests to finish before closing the store.
 
-Ngược lại, đưa một connection chỉ có hiệu lực trong một transaction vào service sống cả vòng đời ứng dụng có thể dẫn đến **lệch scope**: service giữ tham chiếu đến tài nguyên đã hết hạn, hoặc nhiều request dùng chung connection vốn không được thiết kế cho việc đó.
+Conversely, passing a connection valid for a single transaction into an application-lifetime service can lead to **scope mismatch**: the service retains a reference to an expired resource, or multiple requests share a connection never designed for concurrent sharing.
 
-### Shared resource và thread safety
+### Shared resources and thread safety
 
-Trong ví dụ, `ApplicationGraph` dùng hai `BufferedWriter` cho cách chạy **tuần tự** trong `main`. Đừng tự suy ra hai adapter này có thể ghi đồng thời từ nhiều request mà vẫn tạo các dòng dữ liệu đúng và không bị xen kẽ. Khi chuyển sang server đa luồng, cần thiết kế cơ chế đồng bộ, hàng đợi ghi hoặc phương án lưu trữ phù hợp.
+In the example, `ApplicationGraph` uses two `BufferedWriter` instances for **sequential** execution in `main`. Do not assume those two adapters can safely handle concurrent writes from multiple requests and still produce valid, un-interleaved lines. Moving to a multithreaded server requires proper synchronization, write queues, or an appropriate storage solution.
 
-`ApplicationGraph.closed` cũng chỉ dùng cho luồng đơn trong bài học. Nó **không tạo bảo đảm shutdown an toàn với đa luồng**. Đối với server, phải phối hợp dừng nhận request, chờ tác vụ đang chạy xong và ngăn phát sinh tác vụ mới trước khi đóng resource. Chỉ thêm `volatile` cho một cờ không thay thế quy trình phối hợp đó.
+`ApplicationGraph.closed` is likewise only for single-threaded use in the lesson. It **does not guarantee thread-safe shutdown**. For a server, you must coordinate stopping incoming requests, waiting for running tasks to complete, and preventing new tasks from starting before closing resources. Merely marking a flag `volatile` does not replace that coordination workflow.
 
-## 7. Quy trình shutdown cho ứng dụng chạy lâu
+## 7. Shutdown sequence for long-running applications
 
-Trong ứng dụng dòng lệnh ngắn, `try-with-resources` quanh toàn bộ hoạt động đủ rõ ràng. Ứng dụng web, queue consumer hoặc worker chạy lâu thường cần **graceful shutdown**:
+In short command-line tools, wrapping the entire run in `try-with-resources` is clear enough. Long-running web applications, queue consumers, or workers usually require **graceful shutdown**:
 
-1. **Dừng nhận công việc mới**: không mở thêm request, message hoặc job.
-2. **Chờ hoặc hủy có kiểm soát công việc đang chạy**: tuân thủ timeout và chính sách nghiệp vụ. Không đóng resource khi tác vụ còn đang ghi.
-3. **Đóng các tài nguyên do ứng dụng sở hữu theo thứ tự phù hợp**: consumer/worker, session, client, pool... tùy quan hệ phụ thuộc.
-4. **Ghi nhận lỗi đóng và hoàn tất**: nếu một resource đóng lỗi, tiếp tục cố đóng resource còn lại; đưa các lỗi vào log/giám sát.
+1. **Stop accepting new work:** accept no more requests, messages, or jobs.
+2. **Wait for or controllably cancel in-flight work:** respect timeouts and business policies. Do not close resources while tasks are still writing.
+3. **Close application-owned resources in the proper order:** consumers/workers, sessions, clients, pools... according to dependency relationships.
+4. **Record close failures and complete:** if one resource fails to close, still attempt to close remaining ones; route errors to logs/monitoring.
 
-Một server có thể dùng shutdown hook hoặc lifecycle callback của hệ điều hành/framework, nhưng phải tránh cài đặt hai đường shutdown cùng tranh nhau đóng tài nguyên. Khi vận hành thực tế, đường đóng nên nhất quán và chịu được việc được gọi lại.
+A server may use OS or framework shutdown hooks or lifecycle callbacks, while avoiding two shutdown paths racing to close the same resources. In production operations, the shutdown path should be consistent and tolerate being invoked more than once.
 
-Một factory hoặc composition root có thể cung cấp `ApplicationGraph.close()` cho lớp điều phối shutdown, thay vì để từng service tự đăng ký shutdown hook. Với executor, cần dùng API ngừng nhận tác vụ, chờ và buộc hủy khi cần, không đánh đồng điều này với `close()` của mọi tài nguyên.
+A factory or composition root can expose `ApplicationGraph.close()` to the shutdown coordinator, rather than letting individual services register shutdown hooks themselves. For executors, use the APIs to stop accepting tasks, await completion, and force cancellation when necessary—do not equate that with `close()` on arbitrary resources.
 
-### `AutoCloseable` có phải luôn idempotent?
+### Is `AutoCloseable` always idempotent?
 
-Không. **Giao diện `AutoCloseable` không bảo đảm mọi hiện thực đều có thể đóng nhiều lần mà không gây hệ quả**. Nếu muốn một đối tượng quản lý graph cho phép gọi `close()` lặp lại, hãy thiết kế và kiểm thử hành vi đó. Trong ví dụ, `ApplicationGraph` đặt cờ `closed` để tránh cố đóng writer hai lần trong ngữ cảnh một luồng, nhưng hành vi này là quyết định của `ApplicationGraph`.
+No. **The `AutoCloseable` interface does not guarantee that every implementation can be closed multiple times without side effects.** If you want a graph manager to allow repeated `close()` calls, design and test that behavior explicitly. In the example, `ApplicationGraph` sets a `closed` flag to avoid attempting to close the writers twice in a single-threaded context, yet that behavior is an explicit decision of `ApplicationGraph`.
 
-## 8. Kiểm thử lắp ghép và dọn dẹp tài nguyên bằng Java thuần
+## 8. Testing wiring and resource cleanup in plain Java
 
-DI giúp kiểm tra logic nghiệp vụ không cần mở file thật. Cùng lúc, kiểm thử lắp ghép cần xác nhận tài nguyên được mở, sử dụng và đóng đúng lúc. Hai loại kiểm thử bảo vệ hai trách nhiệm khác nhau.
+DI enables testing business logic without opening real files. At the same time, wiring tests must confirm resources are opened, used, and closed at the right times. The two test types protect two different responsibilities.
 
-### 8.1. Kiểm thử nghiệp vụ với fake không giữ tài nguyên
+### 8.1. Testing business logic with non-resource-holding fakes
 
-Tạo `ManualDiLifecycleDemoTest.java` cùng thư mục với chương trình chính:
+Create `ManualDiLifecycleDemoTest.java` in the same directory as the main program:
 
 ~~~java
 import java.io.IOException;
@@ -435,19 +435,19 @@ public final class ManualDiLifecycleDemoTest {
                 new ManualDiLifecycleDemo.OrderService(store, audit);
 
         service.placeOrder("ORDER-123", 75_000);
-        check(store.saves == 1, "Phải lưu đúng một đơn hàng");
-        check("ORDER-123".equals(store.lastId), "Sai mã đơn");
-        check(audit.records == 1, "Phải ghi đúng một sự kiện");
+        check(store.saves == 1, "Must save exactly one order");
+        check("ORDER-123".equals(store.lastId), "Wrong order ID");
+        check(audit.records == 1, "Must record exactly one event");
 
         try {
-            service.placeOrder("khong hop le", 1_000);
-            throw new AssertionError("Phải từ chối mã đơn");
+            service.placeOrder("invalid id", 1_000);
+            throw new AssertionError("Must reject invalid order ID");
         } catch (IllegalArgumentException expected) {
-            check(store.saves == 1, "Không được lưu đơn sai");
-            check(audit.records == 1, "Không được log đơn sai");
+            check(store.saves == 1, "Must not save invalid order");
+            check(audit.records == 1, "Must not log invalid order");
         }
 
-        // Kiểm tra thực tế: graph tạo, ghi và đóng file đúng scope.
+        // Real verification: graph creates, writes, and closes files in the right scope.
         Path temporary = Files.createTempDirectory("manual-di-test-");
         try {
             try (ManualDiLifecycleDemo.ApplicationGraph graph =
@@ -462,86 +462,86 @@ public final class ManualDiLifecycleDemoTest {
                     temporary.resolve("audit.log"),
                     StandardCharsets.UTF_8);
 
-            check(orders.size() == 1, "Phải có một dòng đơn hàng");
+            check(orders.size() == 1, "Must have one order line");
             check("ORDER-456,60000".equals(orders.get(0)),
-                    "Nội dung đơn hàng không đúng");
-            check(events.size() == 1, "Phải có một sự kiện");
+                    "Incorrect order content");
+            check(events.size() == 1, "Must have one event");
             check("ORDER_SAVED:ORDER-456".equals(events.get(0)),
-                    "Nội dung sự kiện không đúng");
+                    "Incorrect event content");
         } finally {
             Files.deleteIfExists(temporary.resolve("audit.log"));
             Files.deleteIfExists(temporary.resolve("orders.csv"));
             Files.deleteIfExists(temporary);
         }
 
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ManualDiLifecycleDemo.java ManualDiLifecycleDemoTest.java
 java ManualDiLifecycleDemoTest
 ~~~
 
-Test nghiệp vụ dùng fake nên không cần môi trường file. Test lắp ghép dùng thư mục tạm, kiểm tra dữ liệu được ghi và đọc lại sau khi `try-with-resources` đã đóng graph, rồi dọn dữ liệu tạm.
+The business test uses fakes so it needs no file environment. The wiring test uses a temporary directory, verifies data is written and readable after `try-with-resources` closes the graph, and cleans up temporary files.
 
-### 8.2. Các tình huống vòng đời nên có test riêng trong dự án thật
+### 8.2. Lifecycle scenarios that should have dedicated tests in real projects
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Mở tài nguyên thứ hai thất bại | Tài nguyên đầu tiên đã được đóng |
-| Một tài nguyên ném lỗi trong `close()` | Các tài nguyên khác vẫn được cố đóng |
-| Gọi `close()` lại | Hành vi đúng theo hợp đồng idempotency bạn đã công bố |
-| Service dùng tài nguyên sau shutdown | Có cơ chế chặn sử dụng hoặc trả lỗi rõ ràng |
-| Request đang chạy khi shutdown | Quy trình chờ, hủy và giải phóng tôn trọng thời hạn |
-| Shared resource nhận nhiều lời gọi song song | Dữ liệu không bị race hoặc phá vỡ tính nhất quán |
+| Opening the second resource fails | The first resource was already closed |
+| One resource throws in `close()` | Other resources are still attempted to be closed |
+| Calling `close()` again | Behavior matches your documented idempotency contract |
+| Service uses a resource after shutdown | Usage is blocked or returns a clear error |
+| In-flight request during shutdown | Waiting, cancellation, and release respect timeouts |
+| Shared resource receives concurrent calls | Data does not race or break consistency |
 
-Bài thực hành chính chưa mô phỏng lỗi đóng vì `BufferedWriter` không cung cấp một cách chắc chắn, đơn giản để chủ động gây lỗi ở môi trường học tập. Trong code production, có thể đưa một abstraction quản lý `AutoCloseable` vào lớp chịu trách nhiệm lifecycle để truyền các fake chủ động ném lỗi. Không nên phụ thuộc vào lỗi ngẫu nhiên của hệ thống file để kiểm thử đường đi này.
+The main lesson example does not simulate close failures because `BufferedWriter` does not offer a simple, deterministic way to force failures in a learning environment. In production code, you can pass an abstraction managing `AutoCloseable` into the lifecycle-owning class to inject fakes that throw on demand. Do not rely on random filesystem failures to test this path.
 
-## 9. Lỗi thường gặp khi quản lý tài nguyên trong manual DI
+## 9. Common mistakes when managing resources in manual DI
 
-| Cách làm | Rủi ro | Hướng xử lý |
+| Practice | Risk | Fix |
 | --- | --- | --- |
-| Service gọi `new` để mở kết nối và giữ riêng | Khởi tạo bị phân tán, khó biết nơi đóng | Chuyển tạo và sở hữu tài nguyên về composition root hoặc factory có hợp đồng rõ |
-| Service nhận shared client rồi gọi `close()` sau mỗi request | Các service/request khác mất tài nguyên | Phân biệt borrowing và ownership |
-| Khởi tạo nhiều resource liên tiếp, không có `catch` dọn dẹp | Rò rỉ khi bước giữa thất bại | Dọn những resource đã mở theo thứ tự ngược |
-| `close()` đầu tiên ném lỗi nên bỏ qua các resource còn lại | Rò rỉ thêm tài nguyên | Cố đóng tất cả, dùng suppressed exception |
-| Cấp request-scoped connection cho singleton service | Dùng lại connection đã đóng hoặc bị chia sẻ sai scope | Điều chỉnh thời gian sống hoặc factory cho từng request |
-| Đóng pool trước khi tác vụ còn đang truy cập dữ liệu hoàn tất | Request thất bại trong shutdown | Dừng nhận việc và drain request trước khi đóng pool |
-| Tự coi mọi `close()` đều idempotent | Đóng lặp có thể gây lỗi | Thiết kế hợp đồng đóng cụ thể |
-| Giữ trạng thái mutable của request trong singleton | Race condition, lẫn dữ liệu giữa request | Scope phù hợp và hạn chế shared mutable state |
-| Mở/đóng database connection cho từng thao tác bằng cách tạo mới cả pool | Chi phí rất lớn và có thể cạn tài nguyên | Dùng pool cấp ứng dụng, acquire/release connection ở scope tác vụ |
-| Giả định mở file và ghi log là một transaction | Lưu đơn hàng thành công nhưng log thất bại | Có chiến lược nhất quán nghiệp vụ, retry hoặc outbox khi cần |
+| Service calls `new` to open a connection and holds it privately | Creation is scattered; hard to know where to close | Move resource creation and ownership to the composition root or a clearly contracted factory |
+| Service receives a shared client and calls `close()` after each request | Other services/requests lose the resource | Distinguish borrowing from ownership |
+| Initializing multiple resources sequentially without cleanup `catch` | Leaks when an intermediate step fails | Clean up already-opened resources in reverse order |
+| First `close()` throws, skipping remaining resources | Leaks additional resources | Attempt to close all, using suppressed exceptions |
+| Supplying a request-scoped connection to a singleton service | Reuses closed connections or shares across wrong scopes | Align lifetimes or use a per-request factory |
+| Closing a pool while tasks are still accessing data | Requests fail during shutdown | Stop accepting work and drain requests before closing the pool |
+| Assuming every `close()` is idempotent | Repeated closes can fail | Design an explicit closing contract |
+| Holding mutable per-request state in a singleton | Race conditions, mixed data across requests | Choose suitable scope and minimize shared mutable state |
+| Opening/closing a database connection per operation by recreating the whole pool | Huge overhead and potential resource exhaustion | Use an app-level pool; acquire/release connections per task scope |
+| Assuming opening a file and writing a log are one transaction | Order saved successfully while logging fails | Have a business consistency strategy, retries, or outbox where needed |
 
-Đặc biệt, **vòng đời kỹ thuật không đồng nghĩa với tính nguyên tử nghiệp vụ**. Trong ví dụ, nếu `orders.save` đã hoàn thành nhưng `audit.record` thất bại, đơn hàng vẫn có thể đã được lưu. Dù graph được đóng đúng cách, ứng dụng vẫn cần cơ chế phù hợp để xử lý trạng thái này. DI giúp phân tách trách nhiệm và kiểm thử; nó không thay cho transaction.
+In particular, **technical lifecycle is not the same as business atomicity**. In the example, if `orders.save` completes but `audit.record` fails, the order may already be saved. Even when the graph closes cleanly, the application still needs an appropriate mechanism to handle that state. DI helps separate responsibilities and test; it does not replace transactions.
 
-## 10. Khi nào cần DI container và cần giữ lại kiến thức nào?
+## 10. When is a DI container needed and what knowledge still applies?
 
-Một composition root viết tay đủ hiệu quả khi số lượng phụ thuộc vừa phải, cách cấu hình dễ theo dõi và phạm vi sống của các resource có thể biểu đạt trực tiếp. Mã `new` tập trung ở startup dễ tìm, dễ kiểm soát và không yêu cầu framework.
+A handwritten composition root works well when the number of dependencies is moderate, configuration is easy to follow, and resource lifetimes can be expressed directly. Centralized `new` code at startup is easy to locate, easy to control, and requires no framework.
 
-Khi hệ thống có nhiều module, nhiều hiện thực theo môi trường, nhiều scope hoặc quan hệ vòng đời phức tạp, DI container có thể hỗ trợ tạo object graph, phát hiện thiếu phụ thuộc, quản lý scope và gọi callback shutdown theo cơ chế riêng của từng framework.
+When a system has many modules, multiple per-environment implementations, multiple scopes, or complex lifecycle relationships, a DI container can help construct the object graph, detect missing dependencies, manage scopes, and invoke shutdown callbacks per each framework's mechanism.
 
-Nhưng kể cả với container, bạn vẫn phải quyết định:
+Yet even with a container, you still must decide:
 
-- Phụ thuộc nào là bắt buộc và đâu là abstraction hợp lý?
-- Component nào là singleton, request-scoped hoặc transient?
-- Ai sở hữu connection, pool và thread? Khi nào chúng phải đóng?
-- Shutdown có đợi tác vụ hoàn thành không?
-- Nếu khởi tạo thất bại giữa chừng, framework có cơ chế cleanup nào, và mã adapter của bạn cần đảm bảo điều gì?
+- Which dependencies are required and what are the right abstractions?
+- Which components are singleton, request-scoped, or transient?
+- Who owns connections, pools, and threads? When must they close?
+- Does shutdown wait for tasks to finish?
+- If initialization fails partway through, what cleanup mechanism does the framework have, and what must your adapter code guarantee?
 
-**Framework tự động hóa lắp ghép, không tự hiểu quyền sở hữu và các điều kiện nghiệp vụ ngoài hợp đồng cấu hình.** Học quản lý vòng đời bằng Java thuần giúp đọc và cấu hình container đúng hơn.
+**A framework automates wiring; it does not automatically understand ownership or business constraints outside configuration contracts.** Learning lifecycle management in plain Java helps you read and configure containers accurately.
 
-## 11. Bài tập tự luyện
+## 11. Practice exercises
 
-**Bài 1 — Bổ sung tài nguyên thứ ba.** Thêm một `FileMetricsSink` mở `metrics.log` vào `ApplicationGraph`. Điều chỉnh thứ tự mở và đóng. Nếu mở metrics thất bại, cần đóng những tài nguyên nào? Viết bảng liệt kê từng tình huống thất bại và những handle cần được giải phóng.
+**Exercise 1 — Add a third resource.** Add a `FileMetricsSink` opening `metrics.log` to `ApplicationGraph`. Adjust opening and closing order. If opening metrics fails, which resources must be closed? Write a table listing each failure scenario and which handles must be released.
 
-**Bài 2 — Mô phỏng lỗi đóng.** Tạo một `TrackedResource implements AutoCloseable` nhận tên và danh sách sự kiện. Khi gọi `close()`, resource ghi `closed:<name>` vào danh sách. Lắp hai resource bằng `try-with-resources` để chứng minh Java đóng từ phải sang trái. Cho resource đóng đầu tiên ném ngoại lệ, quan sát `getSuppressed()` khi một thao tác bên trong cũng ném lỗi.
+**Exercise 2 — Simulate close failures.** Create a `TrackedResource implements AutoCloseable` accepting a name and an event list. When `close()` is called, it records `closed:<name>` into the list. Wire two resources with `try-with-resources` to demonstrate Java closes right-to-left. Have the first-closed resource throw an exception and observe `getSuppressed()` when an operation inside the block also throws.
 
-**Bài 3 — Thiết kế scope.** Giả sử một dịch vụ xử lý 100 request đồng thời, trong đó connection pool sống suốt vòng đời ứng dụng còn mỗi request cần transaction riêng. Hãy vẽ nơi khởi tạo pool, nơi cấp/đóng connection, thời điểm commit/rollback và thứ tự graceful shutdown.
+**Exercise 3 — Design scopes.** Suppose a service handles 100 concurrent requests, where the connection pool lives for the entire application lifetime while each request needs its own transaction. Sketch where the pool is initialized, where connections are acquired/closed, when commit/rollback happens, and the graceful shutdown order.
 
-**Bài 4 — Phân tích ownership.** Hai service dùng chung một HTTP client do composition root cấp. Một service muốn đóng client trong phương thức `process()` để “tiết kiệm tài nguyên”. Hãy giải thích tại sao có thể sai và đề xuất cách quản lý vòng đời đúng.
+**Exercise 4 — Analyze ownership.** Two services share one HTTP client supplied by the composition root. One service wants to close the client inside `process()` to “save resources.” Explain why this can be wrong and propose proper lifecycle management.
 
-Để tự kiểm tra, hãy lần theo một đối tượng từ lúc được tạo đến lúc đóng và trả lời: **Ai mở nó? Ai đang sử dụng nó? Ai có quyền đóng? Nếu khởi tạo dở dang thì ai dọn? Nếu đóng thất bại thì các tài nguyên còn lại ra sao?** Khi trả lời được các câu hỏi này, bạn đã thực hiện được phần quan trọng của **manual Dependency Injection**, trước khi chuyển sang DI container.
+To test yourself, trace an object from creation to closing and answer: **Who opens it? Who is using it? Who has the authority to close it? If initialization fails partway through, who cleans up? If closing fails, what happens to the remaining resources?** Once you can answer these questions, you have mastered a crucial part of **manual Dependency Injection** before moving on to a DI container.

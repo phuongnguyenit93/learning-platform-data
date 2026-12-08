@@ -1,143 +1,143 @@
-# Tái sử dụng kết nối, giới hạn kết nối và cạn cổng tạm thời
+# Connection Reuse, Connection Limits, and Ephemeral Port Exhaustion
 
-Thiết lập một kết nối mạng có chi phí. Với TCP, hai đầu phải hoàn tất bắt tay; nếu dùng TLS, chúng còn phải thương lượng khóa và xác thực. Sau đó, ứng dụng và hệ điều hành tiếp tục dành socket, bộ đệm, trạng thái giao thức và tài nguyên kernel cho kết nối. Nếu mỗi yêu cầu ngắn đều mở rồi đóng một kết nối mới, hệ thống phải lặp lại nhiều công việc và có thể nhanh chóng chạm giới hạn file descriptor, bộ nhớ socket hoặc cổng nguồn tạm thời.
+Establishing a network connection has a cost. With TCP, both endpoints must complete a handshake; with TLS, they must also negotiate keys and authenticate. Afterward, the application and operating system continue dedicating sockets, buffers, protocol state, and kernel resources to the connection. If every short request opens and closes a new connection, the system repeats substantial work and can quickly hit file descriptor, socket memory, or ephemeral source port limits.
 
-Tái sử dụng kết nối giúp nhiều yêu cầu dùng chung một kết nối còn sống. Connection pool quản lý một tập kết nối để nhiều luồng hoặc tác vụ mượn dùng theo giới hạn. Tuy nhiên, pool không được tăng vô hạn: kết nối quá nhiều có thể làm quá tải máy chủ, cơ sở dữ liệu, NAT hoặc load balancer. Khi kết nối bị đóng và mở liên tục, các socket ở trạng thái TIME_WAIT có thể giữ lại bộ bốn địa chỉ/cổng TCP trong một khoảng thời gian, làm cạn không gian cổng tạm thời trong một số kiểu tải.
+Connection reuse lets multiple requests share a single live connection. A connection pool manages a set of connections so multiple threads or tasks can borrow them within limits. However, pools cannot grow unboundedly: too many connections can overload servers, databases, NAT devices, or load balancers. When connections are rapidly opened and closed, sockets in the TIME_WAIT state can retain TCP address/port four-tuples for a period, exhausting ephemeral port space under certain load patterns.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích chi phí tạo kết nối TCP/TLS và lợi ích của việc giữ kết nối sống để tái sử dụng.
-- Phân biệt kết nối đang hoạt động, kết nối nhàn rỗi, kết nối trong pool và socket ở trạng thái TIME_WAIT.
-- Thiết kế connection pool với giới hạn, thời gian chờ, thời gian sống và cách loại bỏ kết nối lỗi.
-- Phân tích mối quan hệ giữa bộ bốn TCP, cổng nguồn tạm thời, TIME_WAIT và lỗi cạn cổng.
-- Phân biệt giới hạn kết nối ứng dụng với giới hạn file descriptor, listen backlog, conntrack và NAT.
-- Chẩn đoán lỗi kết nối bằng công cụ hệ điều hành và chọn biện pháp xử lý phù hợp.
+- Explain the cost of creating TCP/TLS connections and the benefits of keeping connections alive for reuse.
+- Distinguish active connections, idle connections, pooled connections, and sockets in TIME_WAIT.
+- Design a connection pool with bounds, wait timeouts, lifetimes, and dead-connection eviction.
+- Analyze the relationship among TCP four-tuples, ephemeral source ports, TIME_WAIT, and port exhaustion errors.
+- Distinguish application connection limits from file descriptor, listen backlog, conntrack, and NAT limits.
+- Diagnose connection failures using operating system tools and pick appropriate remedies.
 
-## 1. Chi phí tạo một kết nối mới
+## 1. The Cost of Creating a New Connection
 
-Một kết nối TCP được xác định bởi giao thức và bộ bốn địa chỉ/cổng ở hai đầu:
+A TCP connection is identified by its transport protocol and the four-tuple of endpoint addresses and ports:
 
-- Địa chỉ IP nguồn.
-- Cổng nguồn.
-- Địa chỉ IP đích.
-- Cổng đích.
+- Source IP address.
+- Source port.
+- Destination IP address.
+- Destination port.
 
-Với TCP, hai đầu thực hiện bắt tay ba bước SYN, SYN-ACK và ACK để đồng bộ trạng thái kết nối. Sau khi kết nối được thiết lập, ứng dụng mới có thể trao đổi dữ liệu theo luồng byte có thứ tự. Nếu kết nối dùng TLS, hai bên còn thực hiện handshake TLS để xác thực và thiết lập khóa phiên. Việc này có thể thêm nhiều lượt trao đổi, phép toán mật mã và độ trễ.
+With TCP, the two sides perform a three-way handshake—SYN, SYN-ACK, and ACK—to synchronize connection state. Only once established can the application exchange data as an ordered byte stream. If the connection uses TLS, both sides also execute a TLS handshake to authenticate and establish session keys. That can add round trips, cryptographic operations, and latency.
 
-Một yêu cầu ngắn gửi đến dịch vụ từ xa có thể tốn ít thời gian xử lý nghiệp vụ hơn thời gian thiết lập TCP và TLS. Nếu mỗi yêu cầu đều tạo một kết nối mới, ứng dụng còn phải:
+A short request to a remote service can spend less time on business logic than on TCP and TLS setup. If every request creates a fresh connection, the application also has to:
 
-- Phân giải DNS hoặc kiểm tra cache DNS.
-- Cấp socket và file descriptor.
-- Chọn cổng nguồn tạm thời.
-- Thực hiện TCP handshake và có thể cả TLS handshake.
-- Khởi tạo trạng thái trong kernel, NAT, firewall và load balancer.
-- Đóng kết nối và chờ các trạng thái TCP liên quan được giải phóng.
+- Resolve DNS or query a DNS cache.
+- Allocate a socket and file descriptor.
+- Select an ephemeral source port.
+- Run a TCP handshake and potentially a TLS handshake.
+- Initialize state in the kernel, NAT, firewalls, and load balancers.
+- Close the connection and wait for associated TCP state to clear.
 
-Tái sử dụng kết nối loại bỏ phần lớn chi phí lặp lại đó. Kết nối có thể mang nhiều yêu cầu liên tiếp hoặc đồng thời, tùy giao thức ứng dụng.
+Connection reuse eliminates most of that repeated overhead. One connection can carry multiple sequential or concurrent requests, depending on the application protocol.
 
-### Kết nối TCP không phải một yêu cầu ứng dụng
+### A TCP Connection Is Not One Application Request
 
-TCP cung cấp luồng byte giữa hai endpoint. Nó không biết ranh giới request/response của HTTP, câu lệnh SQL hay thông điệp nghiệp vụ. Một kết nối có thể phục vụ nhiều yêu cầu nếu giao thức tầng trên hỗ trợ và hai đầu đồng ý giữ kết nối.
+TCP provides a byte stream between two endpoints. It knows nothing of HTTP request/response boundaries, SQL statements, or business messages. One connection can serve many requests if the upper-layer protocol supports it and both sides agree to keep the connection open.
 
-Ví dụ:
+For example:
 
-- HTTP/1.1 thường giữ kết nối mở để gửi nhiều request tuần tự.
-- HTTP/2 cho phép nhiều stream request/response đồng thời trên một kết nối TCP.
-- Một kết nối cơ sở dữ liệu có thể thực hiện nhiều truy vấn tuần tự hoặc theo khả năng multiplex của driver.
-- Một kết nối RPC lâu dài có thể mang nhiều lời gọi hoặc stream.
+- HTTP/1.1 typically keeps connections open to send multiple sequential requests.
+- HTTP/2 multiplexes many concurrent request/response streams over one TCP connection.
+- A database connection can execute many sequential queries or multiplex per driver capabilities.
+- A long-lived RPC connection can carry many calls or streams.
 
-Vì vậy, số kết nối không nhất thiết bằng số request đang xử lý. Một kết nối HTTP/2 có thể mang nhiều stream; ngược lại, một request dài có thể giữ một kết nối trong thời gian dài.
+Therefore, connection count does not necessarily equal active request count. One HTTP/2 connection can carry many streams; conversely, one long request can occupy a connection for a long duration.
 
-## 2. Tái sử dụng kết nối và các loại keepalive
+## 2. Connection Reuse and Types of Keepalive
 
-### Kết nối tồn tại lâu hơn một request
+### Connections Outliving a Single Request
 
-Với giao thức hỗ trợ kết nối bền (persistent connection), client giữ socket mở sau khi một request hoàn tất. Request tiếp theo có thể sử dụng lại socket đó. Việc này giảm handshake, giảm số socket được tạo/đóng và hạn chế áp lực lên cổng nguồn tạm thời.
+With protocols supporting persistent connections, the client keeps the socket open after one request completes. Subsequent requests reuse that socket. This cuts handshakes, reduces socket churn, and relieves pressure on ephemeral source ports.
 
-Trong HTTP/1.1, kết nối persistent là mặc định nếu không có chỉ thị đóng kết nối. Một kết nối thường xử lý các request tuần tự; HTTP pipelining từng được định nghĩa nhưng ít được triển khai rộng rãi vì các vấn đề về thứ tự và head-of-line ở tầng ứng dụng.
+In HTTP/1.1, persistent connections are the default unless a close directive is present. A single connection typically processes requests sequentially; HTTP pipelining was specified but rarely deployed widely due to ordering and application-layer head-of-line issues.
 
-HTTP/2 multiplex nhiều stream trên một TCP connection. Điều này giúp nhiều request cùng tiến triển mà không cần mở một socket cho mỗi request. Tuy nhiên, các byte của nhiều stream vẫn đi qua cùng một luồng TCP; mất một segment có thể làm chậm việc giao dữ liệu cho các stream phía sau cho đến khi TCP khôi phục thứ tự.
+HTTP/2 multiplexes multiple streams over a single TCP connection. This lets many requests progress without opening a socket per request. However, bytes from all streams still travel over the same TCP stream; losing one segment can delay delivery to subsequent streams until TCP recovers order.
 
-HTTP/3 dùng QUIC trên UDP và multiplex stream ở tầng transport. Một số ảnh hưởng head-of-line giữa các stream do TCP được giảm, nhưng QUIC vẫn có quản lý mất gói, điều khiển tắc nghẽn, giới hạn stream và chi phí kết nối riêng. HTTP/3 không có nghĩa kết nối không cần giới hạn hoặc không thể bị đóng.
+HTTP/3 uses QUIC over UDP and multiplexes streams at the transport layer. Some cross-stream TCP head-of-line blocking is reduced, yet QUIC still has its own packet-loss recovery, congestion control, stream limits, and connection costs. HTTP/3 does not mean connections need no bounds or cannot be closed.
 
-### TCP keepalive khác HTTP persistent connection
+### TCP Keepalive vs. HTTP Persistent Connections
 
-Hai khái niệm thường bị nhầm:
+Two concepts are often confused:
 
-| Cơ chế | Mục đích | Hoạt động |
+| Mechanism | Purpose | How It Works |
 |---|---|---|
-| HTTP persistent connection / keep-alive | Tái sử dụng một kết nối cho nhiều request | Giữ kết nối sau khi response hoàn tất |
-| TCP keepalive (SO_KEEPALIVE) | Phát hiện một peer có thể đã mất khi kết nối nhàn rỗi | Kernel gửi probe sau một khoảng idle và chờ phản hồi |
-| Application heartbeat | Kiểm tra tình trạng dịch vụ ở tầng ứng dụng | Ứng dụng gửi thông điệp kiểm tra theo quy ước riêng |
+| HTTP persistent connection / keep-alive | Reuse one connection for multiple requests | Keeps the connection open after a response completes |
+| TCP keepalive (SO_KEEPALIVE) | Detect a peer that may have vanished while idle | Kernel sends probes after an idle interval and waits for replies |
+| Application heartbeat | Check service health at the application layer | Application exchanges health messages per custom rules |
 
-TCP keepalive không tự làm một kết nối có thể phục vụ nhiều request; nó chỉ hỗ trợ phát hiện peer không còn phản hồi. Thời gian mặc định của TCP keepalive trên nhiều hệ thống có thể khá dài. Ứng dụng cần đặt cấu hình phù hợp hoặc dùng heartbeat ở tầng ứng dụng khi cần phát hiện lỗi nhanh.
+TCP keepalive does not by itself allow a connection to serve multiple requests; it only helps detect an unresponsive peer. Default TCP keepalive intervals on many systems are quite long. Applications should tune configuration or use application-layer heartbeats when fast failure detection is required.
 
-Persistent connection cũng không đảm bảo socket sẽ luôn sống. Server, proxy, firewall hoặc load balancer có thể đóng kết nối nhàn rỗi theo idle timeout của chúng. Client phải chấp nhận rằng một socket đã nằm trong pool có thể trở nên stale giữa lần kiểm tra cuối và lần sử dụng tiếp theo.
+Persistent connections also do not guarantee a socket stays alive forever. Servers, proxies, firewalls, or load balancers may close idle connections according to their own idle timeouts. Clients must accept that a pooled socket can turn stale between its last check and its next use.
 
-### TLS session resumption không phải connection reuse
+### TLS Session Resumption Is Not Connection Reuse
 
-TLS session resumption giúp một kết nối TLS mới thiết lập nhanh hơn bằng cách tiếp tục phiên đã được xác lập trước đó, tùy phiên bản và cơ chế TLS. Nó vẫn tạo một kết nối TCP mới (với TLS chạy trên TCP). Connection reuse giữ nguyên kết nối TCP/TLS hiện tại và tránh phải tạo một phiên transport mới. Hai kỹ thuật có thể bổ sung cho nhau.
+TLS session resumption speeds up establishing a *new* TLS connection by resuming a previously established session, depending on TLS version and mechanism. It still creates a new TCP connection (when TLS runs over TCP). Connection reuse keeps the existing TCP/TLS connection open and avoids creating a new transport session. The two techniques complement each other.
 
-## 3. Connection pool hoạt động như thế nào?
+## 3. How Does a Connection Pool Work?
 
-Connection pool là bộ quản lý kết nối có thể tái sử dụng. Thay vì mỗi request tự tạo và đóng socket, request yêu cầu pool cấp một kết nối phù hợp. Sau khi hoàn tất, client trả kết nối về pool nếu nó còn hợp lệ và giao thức cho phép tái sử dụng.
+A connection pool manages reusable connections. Instead of each request creating and closing a socket, requests borrow a suitable connection from the pool. Afterward, the client returns the connection to the pool if it remains valid and the protocol allows reuse.
 
-Một pool thường có các thành phần:
+A pool typically consists of:
 
-- **Idle connections:** kết nối đang mở nhưng chưa được tác vụ nào mượn.
-- **In-use connections:** kết nối hiện đang phục vụ một tác vụ hoặc một stream.
-- **Maximum connections:** giới hạn số kết nối đồng thời mà pool được phép giữ.
-- **Maximum idle:** giới hạn số kết nối nhàn rỗi được giữ lại.
-- **Acquire timeout:** thời gian tối đa một request chờ mượn kết nối.
-- **Idle timeout:** thời gian một kết nối được phép nằm không hoạt động trong pool.
-- **Maximum lifetime:** tuổi tối đa của kết nối trước khi loại bỏ, kể cả khi nó vẫn hoạt động tốt.
-- **Health/validation policy:** quy tắc phát hiện kết nối đã đóng hoặc không còn dùng được.
+- **Idle connections:** open connections not currently borrowed by any task.
+- **In-use connections:** connections currently serving a task or stream.
+- **Maximum connections:** cap on total concurrent connections the pool may hold.
+- **Maximum idle:** cap on idle connections retained.
+- **Acquire timeout:** maximum time a request waits to borrow a connection.
+- **Idle timeout:** duration an unused connection may sit idle in the pool.
+- **Maximum lifetime:** maximum age of a connection before retirement, even if healthy.
+- **Health/validation policy:** rules to detect closed or unusable connections.
 
 ~~~mermaid
 flowchart TD
-    A[Request đến] --> B{Pool có kết nối idle phù hợp?}
-    B -->|Có| C[Mượn kết nối]
-    B -->|Không| D{Đạt giới hạn kết nối?}
-    D -->|Chưa| E[Tạo kết nối mới]
-    D -->|Rồi| F[Chờ trong hàng đợi có timeout]
-    F -->|Được cấp| C
-    F -->|Hết hạn| G[Trả lỗi quá tải hoặc timeout]
-    C --> H[Thực hiện request]
-    H --> I{Kết nối còn hợp lệ và có thể reuse?}
-    I -->|Có| J[Trả về pool]
-    I -->|Không| K[Đóng và giải phóng]
+    A[Incoming request] --> B{Pool has matching idle connection?}
+    B -->|Yes| C[Borrow connection]
+    B -->|No| D{Connection limit reached?}
+    D -->|No| E[Create new connection]
+    D -->|Yes| F[Wait in queue with timeout]
+    F -->|Granted| C
+    F -->|Timed out| G[Return overload or timeout error]
+    C --> H[Execute request]
+    H --> I{Connection valid and reusable?}
+    I -->|Yes| J[Return to pool]
+    I -->|No| K[Close and release]
     J --> B
 ~~~
 
-Pool thường được phân vùng theo đích kết nối. Ví dụ, một client HTTP có thể duy trì pool riêng cho từng origin (scheme, hostname và port), proxy hoặc cấu hình TLS. Với cơ sở dữ liệu, pool thường gắn với endpoint, database, user hoặc các tùy chọn xác thực. Không nên đưa một kết nối đã xác thực bằng danh tính này sang yêu cầu có danh tính khác.
+Pools are typically partitioned by destination. For example, an HTTP client may maintain separate pools per origin (scheme, hostname, and port), proxy, or TLS configuration. With databases, pools are usually bound to endpoint, database, user, or authentication options. Never hand a connection authenticated as one identity to a request requiring another identity.
 
-### Các giới hạn cần cấu hình
+### Limits to Configure
 
-Một pool không giới hạn có thể tạo ra hàng nghìn socket khi tải tăng đột biến. Điều đó đẩy áp lực xuống dịch vụ đích, file descriptor, bộ nhớ kernel và NAT. Các giới hạn nên được xác định theo nhu cầu thực:
+An unbounded pool can open thousands of sockets during traffic spikes, pushing load onto the target service, file descriptors, kernel memory, and NAT. Limits should match real capacity:
 
-- Số kết nối tối đa cho mỗi endpoint.
-- Tổng số kết nối tối đa của tiến trình.
-- Số kết nối nhàn rỗi tối đa.
-- Số request hoặc stream tối đa trên một kết nối nếu giao thức hỗ trợ multiplex.
-- Số request tối đa được xếp hàng chờ kết nối.
-- Thời gian chờ lấy kết nối.
-- Thời gian nhàn rỗi và tuổi tối đa của kết nối.
+- Maximum connections per endpoint.
+- Maximum total connections across the process.
+- Maximum idle connections.
+- Maximum concurrent requests or streams per connection if the protocol supports multiplexing.
+- Maximum requests queued waiting for a connection.
+- Connection acquisition wait timeout.
+- Connection idle timeout and maximum lifetime.
 
-Giới hạn tổng thể cần tính đến tất cả pool trong tiến trình. Nếu ứng dụng có 20 pool, mỗi pool cho phép 100 kết nối, tổng lý thuyết có thể lên đến 2.000 socket, chưa kể socket listener, log, file và các kết nối khác.
+Global limits must account for every pool in the process. If an application has 20 pools each allowing 100 connections, the theoretical sum reaches 2,000 sockets, excluding listener sockets, logs, files, and other connections.
 
-### Chọn kích thước pool
+### Sizing a Pool
 
-Pool quá nhỏ gây xếp hàng và tăng latency. Pool quá lớn làm tăng số socket, bộ nhớ và tải lên server. Kích thước nên dựa trên concurrency thực tế, thời gian xử lý, giới hạn của dịch vụ đích và các phép đo tải.
+Too small a pool causes queuing and raises latency. Too large a pool inflates socket counts, memory, and server load. Size pools according to actual concurrency, processing times, destination service limits, and load tests.
 
-Ví dụ, một dịch vụ cơ sở dữ liệu chỉ chịu được 200 kết nối đồng thời. Nếu có 10 instance ứng dụng, mỗi instance không thể tùy tiện mở pool 200 kết nối; như vậy tổng có thể lên 2.000. Phải phân bổ ngân sách kết nối theo số instance, tác vụ nền, quản trị và dự phòng failover.
+For example, suppose a database service handles only 200 concurrent connections. With 10 application instances, each instance cannot arbitrarily run a 200-connection pool; that could sum to 2,000. Allocate connection budgets across instances, background jobs, admin access, and failover headroom.
 
-Một kết nối HTTP/2 có thể phục vụ nhiều stream, nên số kết nối TCP cần thiết có thể thấp hơn số request đồng thời. Nhưng giới hạn stream, flow control và khả năng xử lý của server vẫn cần được tính. Không nên ép mọi request vào một kết nối duy nhất nếu nó trở thành điểm nghẽn hoặc một lỗi của kết nối làm gián đoạn tất cả request.
+One HTTP/2 connection can serve many streams, so fewer TCP connections may be needed than concurrent requests. Even so, stream limits, flow control, and server capacity still apply. Do not force all traffic onto a single connection if it becomes a bottleneck or a single connection failure disrupts every request.
 
-## 4. Ví dụ tái sử dụng HTTP client
+## 4. HTTP Client Reuse Example
 
-Nhiều thư viện HTTP đã có connection pool. Tạo một client dùng chung thường giúp tận dụng pool; tạo client mới cho từng request có thể vô tình làm mất khả năng reuse.
+Many HTTP libraries include built-in connection pooling. Sharing a single client instance normally enables pooling; instantiating a fresh client per request often defeats reuse accidentally.
 
-Ví dụ Go với net/http:
+Go example using net/http:
 
 ~~~go
 package main
@@ -184,75 +184,75 @@ func fetch(ctx context.Context, url string) error {
 }
 ~~~
 
-Trong ví dụ, client và transport được dùng chung. MaxIdleConnsPerHost giới hạn số kết nối nhàn rỗi được giữ cho mỗi host; MaxConnsPerHost giới hạn tổng kết nối đang được tạo, đang hoạt động hoặc nhàn rỗi cho host theo hành vi của Transport. Timeout của Client đặt hạn chót tổng thể cho một request/response. Ứng dụng thực tế cần chọn các giá trị theo SLO và tải, không sao chép nguyên các con số minh họa.
+In this example, client and transport are shared. MaxIdleConnsPerHost caps idle connections retained per host; MaxConnsPerHost caps total dialing, active, or idle connections per host per Transport behavior. Client.Timeout sets an overall deadline for the request/response. Real applications must pick values based on SLOs and load rather than copying illustrative constants verbatim.
 
-Đọc hết hoặc đóng response body là việc quan trọng. Nếu body không được đọc hết và đóng đúng cách, kết nối có thể không được tái sử dụng như mong đợi. Với response lớn, có thể giới hạn lượng dữ liệu đọc hoặc chủ động đóng body, chấp nhận rằng kết nối đó có thể bị loại bỏ.
+Draining and closing the response body is essential. If the body is neither fully read nor properly closed, the connection may not return to the pool for reuse as expected. For oversized responses, you can cap bytes read or close the body directly, accepting that that connection may be discarded.
 
-Tạo một http.Client mới cho mỗi request không nhất thiết luôn tạo socket mới nếu dùng chung Transport, nhưng cấu hình mặc định và vòng đời transport có thể khiến pool không được chia sẻ. Mẫu đơn giản, dễ kiểm soát là tạo client/transport dùng chung và đóng idle connection khi ứng dụng shutdown.
+Creating a new http.Client per request does not always create new sockets if it shares a Transport, yet default settings and transport lifecycles easily break pooling. The simplest, cleanest pattern is sharing a configured client/transport and closing idle connections on shutdown.
 
-## 5. Kết nối stale, idle timeout và vòng đời pool
+## 5. Stale Connections, Idle Timeouts, and Pool Lifecycles
 
-Một kết nối idle trong pool có thể bị đóng từ xa mà client chưa biết. Ví dụ, load balancer đóng kết nối sau 60 giây nhàn rỗi, trong khi pool client giữ socket trong 5 phút. Request tiếp theo có thể nhận ECONNRESET, EOF hoặc lỗi ghi/đọc.
+An idle pooled connection can be closed remotely without the client knowing. For instance, a load balancer closes connections after 60 seconds of inactivity while the client pool retains sockets for 5 minutes. The next request can hit ECONNRESET, EOF, or a read/write failure.
 
-Các chính sách thường dùng:
+Common policies:
 
-- Đặt idle timeout của pool ngắn hơn idle timeout của proxy hoặc load balancer nếu biết được giới hạn đó.
-- Giới hạn maximum lifetime để kết nối cũ được thay thế dần.
-- Khi mượn kết nối, phát hiện trạng thái đã đóng nếu thư viện hỗ trợ.
-- Loại bỏ kết nối sau lỗi transport; không trả socket lỗi về pool.
-- Đặt timeout cho thao tác và acquire timeout cho hàng đợi.
-- Dừng nhận request mới và drain các request đang chạy trước khi đóng pool khi ứng dụng shutdown.
+- Set the pool's idle timeout shorter than proxy or load balancer idle timeouts when known.
+- Cap maximum lifetime so old connections rotate gradually.
+- Detect closed state upon borrowing if the library supports it.
+- Discard connections after transport errors; never return a broken socket to the pool.
+- Set operation timeouts and queue acquire timeouts.
+- Stop accepting new requests and drain active requests before closing the pool on shutdown.
 
-Không phải lúc nào cũng có thể kiểm tra socket mà không tạo thêm I/O hoặc race. Một kiểm tra thành công ngay trước khi gửi vẫn không đảm bảo peer sẽ không đóng socket ngay sau đó. Vì vậy, ứng dụng cần xử lý lỗi ở lần sử dụng thực tế.
+Checking a socket without extra I/O or races is not always possible. Even a check succeeding moments before sending cannot stop the peer from closing immediately afterward. Applications must still handle errors during actual use.
 
-### DNS và tuổi kết nối
+### DNS and Connection Age
 
-Pool có thể giữ kết nối đến IP đã được phân giải trước đó. Khi DNS thay đổi, kết nối TCP hiện tại vẫn trỏ đến endpoint cũ cho đến khi nó đóng. Các request mới có thể tiếp tục dùng socket cũ nếu pool không giới hạn tuổi. Giới hạn maximum lifetime hoặc chính sách làm mới pool giúp dịch vụ dần chuyển sang endpoint mới.
+Pools can retain connections to previously resolved IPs. When DNS records change, existing TCP connections still point to the old endpoint until closed. New requests keep using old sockets unless the pool limits connection lifetime. Setting a maximum lifetime or pool refresh policy lets services shift smoothly to new endpoints.
 
-DNS TTL không tự động đóng các kết nối đã thiết lập. Nếu dịch vụ dùng DNS để cân bằng tải, cần tính đến vòng đời kết nối và cách client chọn endpoint. Với proxy hoặc service mesh, quy tắc phân phối có thể khác.
+DNS TTL does not automatically close established connections. If a service relies on DNS for load balancing, factor in connection lifetimes and endpoint selection. With proxies or service meshes, traffic distribution rules may differ.
 
-### Retry và tính đúng đắn
+### Retries and Correctness
 
-Nếu một request lỗi khi socket bị đóng, client có thể không biết server đã nhận và xử lý request đến đâu. Retry có thể tạo thao tác trùng lặp. Chỉ retry tự động khi thao tác có tính idempotent hoặc ứng dụng dùng idempotency key/transaction protocol phù hợp. Dùng exponential backoff có jitter và giới hạn retry để tránh tạo thêm bão kết nối khi dịch vụ đang lỗi.
+If a request fails on a closed socket, the client may not know how far the server processed it. Retrying can duplicate operations. Only retry automatically when operations are idempotent or protected by appropriate idempotency keys/transaction protocols. Use exponential backoff with jitter and bounded retries to avoid connection storms during outages.
 
-## 6. Vòng đời TCP và trạng thái TIME_WAIT
+## 6. TCP Lifecycle and the TIME_WAIT State
 
-Khi ứng dụng đóng socket, TCP phải hoàn tất quy trình đóng kết nối. Một phía gửi FIN để báo không còn dữ liệu theo chiều gửi của mình. Phía kia xác nhận FIN và có thể tiếp tục gửi dữ liệu theo chiều ngược lại. Khi cả hai chiều đóng, kết nối đi qua các trạng thái TCP theo máy trạng thái.
+When an application closes a socket, TCP must complete connection teardown. One side sends FIN to signal no more data in its sending direction. The peer ACKs the FIN and may keep sending in the reverse direction. Once both directions close, the connection steps through the TCP state machine.
 
-TIME_WAIT thường xuất hiện ở phía chủ động đóng kết nối. Trạng thái này được giữ để:
+TIME_WAIT typically appears on the side that actively closed the connection first. This state is retained to:
 
-- Có thể gửi lại ACK cuối nếu FIN từ peer được truyền lại.
-- Ngăn segment cũ còn trễ trên mạng bị nhầm với dữ liệu của một kết nối mới dùng lại cùng bộ bốn địa chỉ/cổng.
+- Retransmit the final ACK if the peer's FIN is retransmitted.
+- Prevent delayed old segments from the network from being mistaken for data of a new connection reusing the same address/port four-tuple.
 
-Vì vậy, TIME_WAIT là một phần của bảo đảm đúng đắn TCP, không đơn giản là socket bị rò rỉ. Nó giữ lại thông tin trạng thái trong một khoảng thời gian sau khi ứng dụng đã đóng socket. Chi tiết thời gian và cách triển khai phụ thuộc hệ điều hành; không nên giả định một giá trị chung cho mọi nền tảng.
+Thus, TIME_WAIT is part of TCP's correctness guarantees, not simply a leaked socket. It holds state for a period after the application closes the socket. Exact duration and implementation details depend on the operating system; do not assume one universal value across all platforms.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ESTABLISHED
-    ESTABLISHED --> FIN_WAIT_1: Chủ động close / FIN
-    FIN_WAIT_1 --> FIN_WAIT_2: Nhận ACK
-    FIN_WAIT_2 --> TIME_WAIT: Nhận FIN / gửi ACK
-    TIME_WAIT --> [*]: Hết thời gian chờ
-    ESTABLISHED --> CLOSE_WAIT: Nhận FIN
-    CLOSE_WAIT --> LAST_ACK: Ứng dụng close / FIN
-    LAST_ACK --> [*]: Nhận ACK
+    ESTABLISHED --> FIN_WAIT_1: Active close / FIN
+    FIN_WAIT_1 --> FIN_WAIT_2: Receive ACK
+    FIN_WAIT_2 --> TIME_WAIT: Receive FIN / send ACK
+    TIME_WAIT --> [*]: Wait timer expires
+    ESTABLISHED --> CLOSE_WAIT: Receive FIN
+    CLOSE_WAIT --> LAST_ACK: App close / FIN
+    LAST_ACK --> [*]: Receive ACK
 ~~~
 
-Sơ đồ mô tả một đường đóng phổ biến khi một bên chủ động đóng trước. Nếu hai phía đóng gần như đồng thời, hoặc có dữ liệu chưa xác nhận, máy trạng thái có thể đi qua các trạng thái khác như CLOSING. Không phải mọi kết nối đều đi qua TIME_WAIT ở cùng một endpoint.
+The diagram depicts a common closing path when one side closes actively first. If both sides close nearly simultaneously, or unacknowledged data exists, the state machine can visit other states such as CLOSING. Not every connection enters TIME_WAIT on the same endpoint.
 
-### Vì sao nhiều TIME_WAIT có thể là dấu hiệu của churn?
+### Why Can High TIME_WAIT Counts Signal Churn?
 
-Giả sử một client gọi cùng một API 1.000 lần mỗi giây và mỗi lần tạo một TCP connection mới rồi đóng. Số kết nối mới rất cao; nhiều socket phía client có thể ở TIME_WAIT cùng lúc. Nếu tất cả kết nối đi từ một địa chỉ nguồn đến cùng một địa chỉ/cổng đích, client có thể cạn các cổng nguồn tạm thời khả dụng cho bộ tuple đó.
+Suppose a client calls the same API 1,000 times per second, opening and closing a fresh TCP connection each time. Connection churn is high; many client-side sockets sit in TIME_WAIT simultaneously. If all connections go from one source IP to the same destination IP/port, the client can exhaust available ephemeral source ports for that tuple.
 
-Nếu thay bằng một pool gồm một số lượng kết nối vừa phải, nhiều request được gửi qua từng socket. Số lần handshake và đóng kết nối giảm mạnh; số socket TIME_WAIT tạo ra mỗi giây cũng giảm.
+Switching to a moderately sized pool sends many requests over each socket. Handshakes and closes drop sharply, and the rate of sockets entering TIME_WAIT drops accordingly.
 
-Không nên xem số TIME_WAIT lớn là nguyên nhân duy nhất của mọi lỗi mạng. Cần kiểm tra tốc độ tạo kết nối, số endpoint đích, địa chỉ nguồn, NAT, cổng tạm thời và lỗi thực tế.
+Do not treat high TIME_WAIT counts as the sole cause of every network failure. Check connection creation rate, destination endpoints, source addresses, NAT, ephemeral ports, and exact errors.
 
-## 7. Cổng nguồn tạm thời và cạn ephemeral port
+## 7. Ephemeral Source Ports and Port Exhaustion
 
-Khi ứng dụng gọi connect() mà chưa bind cổng nguồn cụ thể, hệ điều hành thường tự chọn một cổng tạm thời (ephemeral port) từ một dải cấu hình. Cổng này kết hợp với địa chỉ IP nguồn, địa chỉ IP đích và cổng đích để xác định kết nối TCP.
+When an application calls connect() without binding a specific source port, the OS usually picks an ephemeral port from a configured range. That port combines with source IP, destination IP, and destination port to identify the TCP connection.
 
-Ví dụ, client có thể mở:
+For example, a client may open:
 
 ~~~text
 10.0.0.12:49152 -> 203.0.113.20:443
@@ -260,126 +260,126 @@ Ví dụ, client có thể mở:
 10.0.0.12:49154 -> 203.0.113.20:443
 ~~~
 
-Nếu các kết nối được đóng nhanh, những bộ bốn tương ứng có thể còn bị giữ trong TIME_WAIT. Khi dải cổng nguồn có ít chỗ trống cho các kết nối cùng đích, thao tác connect() mới có thể thất bại do không cấp được cổng.
+If connections close rapidly, those four-tuples can remain held in TIME_WAIT. When the source port range has no free slots for connections to the same destination, new connect() calls can fail because no port can be assigned.
 
-### Một cổng nguồn không đồng nghĩa chỉ có một kết nối
+### One Source Port Does Not Mean Only One Connection
 
-Một điểm quan trọng: TCP phân biệt kết nối bằng bộ bốn địa chỉ/cổng, không chỉ bằng cổng nguồn. Cùng một cổng nguồn có thể xuất hiện trong nhiều kết nối đến các địa chỉ hoặc cổng đích khác nhau nếu hệ điều hành có thể cấp phát các tuple riêng biệt và các quy tắc bind cho phép.
+An important point: TCP distinguishes connections by the address/port four-tuple, not by source port alone. The same source port can appear in multiple connections to different destination IPs or ports if the OS can allocate distinct tuples and bind rules permit.
 
-Do đó, khả năng cạn cổng phụ thuộc vào tổ hợp địa chỉ nguồn, đích và chính sách cấp phát, chứ không chỉ phép tính tổng số socket chia cho dải ephemeral port. Khi tất cả kết nối tập trung vào cùng một destination IP:port và cùng source IP, giới hạn thường dễ chạm hơn.
+Hence, port exhaustion depends on combinations of source address, destination, and allocation policy, not merely dividing total sockets by ephemeral range size. Exhaustion occurs most readily when all connections target a single destination IP:port from a single source IP.
 
-IPv4 và IPv6 có không gian địa chỉ khác nhau; nhiều source IP có thể tăng số tuple có thể sử dụng. Tuy nhiên, NAT hoặc load balancer có thể gom nhiều client phía trong về một địa chỉ egress, làm giới hạn cổng trở nên tập trung ở thiết bị đó.
+IPv4 and IPv6 have different address spaces; multiple source IPs can expand available tuples. However, NAT or load balancers may collapse many internal clients behind a single egress IP, concentrating port limits on that device.
 
-### Dấu hiệu cạn cổng tạm thời
+### Signs of Ephemeral Port Exhaustion
 
-Một số triệu chứng thường gặp:
+Common symptoms:
 
-- connect() thất bại với EADDRNOTAVAIL hoặc thông báo tương đương “Cannot assign requested address”.
-- Lỗi tăng khi traffic hoặc tốc độ mở kết nối tăng đột biến.
-- Số socket TIME_WAIT lớn, tập trung vào một cặp source/destination.
-- Ứng dụng hoạt động lại khi tốc độ tạo kết nối giảm hoặc sau khi trạng thái cũ hết thời gian chờ.
-- Nhiều instance sau NAT cùng gặp lỗi kết nối ra một endpoint.
+- connect() fails with EADDRNOTAVAIL or an equivalent "Cannot assign requested address" error.
+- Errors spike alongside traffic or connection-opening bursts.
+- High TIME_WAIT socket counts concentrated on one source/destination pair.
+- Application recovers when connection creation slows down or old state expires.
+- Multiple instances behind NAT simultaneously fail connecting to an endpoint.
 
-Không phải mọi EADDRNOTAVAIL đều là cạn ephemeral port. Nó cũng có thể xuất hiện khi địa chỉ bind không tồn tại hoặc tài nguyên mạng không thể cấp phát. Cần xem socket bind, địa chỉ nguồn, route, dải cổng và trạng thái hệ thống.
+Not every EADDRNOTAVAIL indicates ephemeral port exhaustion. It can also appear when a bound address does not exist or network resources cannot be allocated. Inspect bound sockets, source addresses, routes, port ranges, and system state.
 
-### NAT có thể cạn cổng trước client
+### NAT Can Exhaust Ports Before Clients Do
 
-Khi nhiều máy hoặc container dùng chung một địa chỉ NAT để kết nối ra Internet, NAT phải ánh xạ các kết nối nội bộ thành tuple bên ngoài. Một địa chỉ egress có số lượng cổng hữu hạn. Nếu quá nhiều kết nối đồng thời hoặc churn cao đến cùng endpoint, NAT gateway có thể hết cổng dịch hoặc đạt giới hạn mapping/conntrack.
+When many hosts or containers share one NAT address to reach the Internet, the NAT maps internal connections to external tuples. One egress IP has a finite number of ports. High concurrent connections or churn to the same endpoint can exhaust the NAT gateway's translation ports or hit mapping/conntrack limits.
 
-Trong trường hợp này, mỗi client riêng lẻ có thể chưa cạn ephemeral port, nhưng tổng lưu lượng qua NAT đã vượt khả năng cấp phát. Mở rộng số địa chỉ egress, phân vùng lưu lượng, tái sử dụng kết nối hoặc giảm churn có thể giúp, tùy kiến trúc mạng.
+In such cases, individual clients may still have plenty of local ephemeral ports while aggregate NAT traffic exceeds allocation capacity. Adding egress IPs, partitioning traffic, reusing connections, or reducing churn can help depending on network architecture.
 
-## 8. Giới hạn kết nối không chỉ là ephemeral port
+## 8. Connection Limits Are Not Only Ephemeral Ports
 
-Một ứng dụng có thể gặp giới hạn ở nhiều tầng khác nhau. Tăng dải cổng nguồn không giải quyết được hết các giới hạn sau.
+An application can hit limits at multiple layers. Expanding the source port range will not resolve all of the following bottlenecks.
 
-| Tầng | Tài nguyên bị giới hạn | Triệu chứng có thể gặp |
+| Layer | Constrained Resource | Possible Symptoms |
 |---|---|---|
-| Tiến trình | File descriptor/socket | EMFILE, không mở được socket mới |
-| Hệ điều hành | File table, socket memory, kernel memory | ENFILE, áp lực bộ nhớ, lỗi cấp phát |
-| TCP client | Ephemeral port và tuple khả dụng | EADDRNOTAVAIL khi connect |
-| Server listener | SYN queue và accept queue | Kết nối timeout hoặc bị từ chối khi tải cao |
-| Ứng dụng server | Giới hạn worker, request hoặc connection | Request xếp hàng, latency tăng |
-| NAT/firewall | Port mapping, conntrack entry | Kết nối ra ngoài thất bại hoặc timeout |
-| Load balancer/proxy | Giới hạn connection, stream hoặc idle timeout | Reset, timeout hoặc 503/5xx |
-| Dịch vụ đích | Connection quota, thread, memory | Từ chối kết nối, quá tải hoặc chậm |
+| Process | File descriptors/sockets | EMFILE, unable to open new sockets |
+| Operating system | File table, socket memory, kernel memory | ENFILE, memory pressure, allocation failures |
+| TCP client | Ephemeral ports and available tuples | EADDRNOTAVAIL on connect |
+| Server listener | SYN queue and accept queue | Connections time out or fail under load |
+| Server application | Worker, request, or connection caps | Requests queue up, latency rises |
+| NAT/firewall | Port mappings, conntrack entries | Outbound connections fail or time out |
+| Load balancer/proxy | Connection, stream, or idle limits | Resets, timeouts, or 503/5xx |
+| Target service | Connection quotas, threads, memory | Connection refusals, overload, or slowdowns |
 
-### File descriptor
+### File Descriptors
 
-Trên Unix-like, socket được biểu diễn bằng file descriptor trong tiến trình. Một tiến trình có thể chạm giới hạn soft/hard của RLIMIT_NOFILE trước khi cạn cổng. Mỗi kết nối đang mở thường tiêu thụ một descriptor; listener, file, pipe, log và các tài nguyên khác cũng dùng descriptor.
+On Unix-like systems, sockets are represented as file descriptors within the process. A process can hit its soft/hard RLIMIT_NOFILE cap before running out of ports. Every open connection typically uses one descriptor; listeners, files, pipes, logs, and other resources use descriptors too.
 
-Nếu tiến trình gặp EMFILE, cần kiểm tra giới hạn descriptor và số descriptor đang mở. Trên Linux, ENFILE thường liên quan đến giới hạn file table toàn hệ thống. Tăng số descriptor chỉ nên thực hiện sau khi đánh giá bộ nhớ, giới hạn hệ thống và số kết nối mà server đích có thể chịu.
+If a process hits EMFILE, inspect descriptor limits and open descriptor counts. On Linux, ENFILE usually relates to the system-wide file table limit. Only raise descriptor limits after evaluating memory, system caps, and how many connections the target server can sustain.
 
-### Listen backlog và hàng đợi accept
+### Listen Backlog and the Accept Queue
 
-Server gọi listen() với một backlog để giới hạn số kết nối hoàn tất bắt tay nhưng chưa được ứng dụng accept(). Trên Linux, giá trị backlog chịu giới hạn bởi net.core.somaxconn. Hàng đợi SYN chưa hoàn tất bắt tay có cơ chế và giới hạn riêng, trong đó net.ipv4.tcp_max_syn_backlog là một tham số liên quan.
+A server calls listen() with a backlog bounding connections that finished handshaking but have not yet been accepted via accept(). On Linux, backlog is capped by net.core.somaxconn. The incomplete-handshake SYN queue has its own mechanism and limits, with net.ipv4.tcp_max_syn_backlog as a related parameter.
 
-Backlog không phải giới hạn tổng số kết nối đang hoạt động mà ứng dụng có thể phục vụ. Nó là một phần của cơ chế tiếp nhận kết nối mới. Nếu accept loop không theo kịp, hàng đợi có thể đầy; nếu ứng dụng accept nhanh nhưng worker không đủ, kết nối vẫn có thể được nhận rồi xếp hàng trong tầng ứng dụng.
+Backlog is not a limit on total active connections the application can serve. It is part of accepting new connections. If the accept loop falls behind, the queue can fill; if the application accepts quickly yet lacks workers, connections are accepted and then queue in user space.
 
-### Conntrack và giới hạn dịch vụ đích
+### Conntrack and Target Service Limits
 
-Firewall/NAT stateful có thể lưu conntrack entry cho mỗi flow. Khi bảng conntrack đạt giới hạn hoặc thiết bị quá tải, các flow mới có thể bị drop hoặc timeout. Dịch vụ đích cũng có thể có giới hạn connection riêng: ví dụ database giới hạn số client, proxy giới hạn upstream connections hoặc load balancer giới hạn concurrent connections.
+Stateful firewalls/NATs store conntrack entries per flow. When the conntrack table fills or the device overloads, new flows can be dropped or time out. Target services also enforce their own limits: databases cap clients, proxies cap upstream connections, and load balancers cap concurrent connections.
 
-Vì thế, cần xác định chính xác tầng từ chối kết nối trước khi thay đổi tham số kernel.
+Pinpoint the exact layer rejecting connections before tuning kernel parameters.
 
-## 9. Cấu hình cổng tạm thời và các tùy chọn socket
+## 9. Ephemeral Port Configuration and Socket Options
 
-Trên Linux, dải cổng ephemeral dùng cho cấp phát tự động thường được xem tại:
+On Linux, the ephemeral port range for automatic assignment can usually be checked at:
 
 ~~~sh
 cat /proc/sys/net/ipv4/ip_local_port_range
 cat /proc/sys/net/ipv4/ip_local_reserved_ports
 ~~~
 
-Dải thực tế phụ thuộc cấu hình hệ thống. Không nên giả định mọi máy Linux đều có cùng giá trị. Danh sách ip_local_reserved_ports loại trừ các cổng đã dành riêng khỏi một số hoạt động cấp phát tự động.
+Actual ranges depend on system configuration. Do not assume every Linux machine shares the same defaults. ip_local_reserved_ports excludes reserved ports from certain automatic allocations.
 
-Có thể thay đổi dải ephemeral port để tăng không gian cấp phát, nhưng cần kiểm tra:
+You can adjust the ephemeral port range to expand allocation space, but first check:
 
-- Cổng nào đang được service local sử dụng hoặc được quy hoạch dành riêng.
-- NAT/firewall/load balancer có cùng giới hạn hay không.
-- Ứng dụng có bind source port cố định không.
-- Số lượng kết nối tập trung vào cùng endpoint hay phân tán.
-- Kernel và hệ điều hành có chính sách cấp phát/đụng độ tuple nào.
+- Which ports are used by local services or reserved by plan.
+- Whether NATs, firewalls, or load balancers enforce their own limits.
+- Whether applications bind fixed source ports.
+- Whether connections concentrate on one endpoint or spread across many.
+- What tuple allocation/collision policies the kernel and OS enforce.
 
-Không nên chỉ mở rộng dải cổng để che một ứng dụng tạo kết nối quá thường xuyên. Tái sử dụng kết nối và giới hạn churn thường xử lý đúng nguyên nhân ở tầng ứng dụng.
+Do not merely widen the port range to mask an application opening connections too frequently. Connection reuse and reducing churn address the root cause at the application layer.
 
-### SO_REUSEADDR và SO_REUSEPORT
+### SO_REUSEADDR and SO_REUSEPORT
 
-Hai tùy chọn này có mục đích khác nhau và hành vi cụ thể phụ thuộc hệ điều hành:
+These two options serve distinct purposes and exact behavior depends on the OS:
 
-- SO_REUSEADDR thường được dùng để cho phép bind lại địa chỉ trong một số tình huống, chẳng hạn server khởi động lại trong khi socket cũ còn ở TIME_WAIT. Nó không xóa TIME_WAIT và không cho phép tạo hai TCP connection có cùng bộ bốn đang xung đột.
-- SO_REUSEPORT cho phép nhiều socket listener bind cùng địa chỉ/cổng theo các điều kiện của hệ điều hành, thường dùng để phân phối kết nối đến nhiều worker hoặc tiến trình.
+- SO_REUSEADDR typically allows rebinding an address in certain cases, such as restarting a server while old sockets remain in TIME_WAIT. It does not eliminate TIME_WAIT and does not allow two conflicting TCP connections with identical active four-tuples.
+- SO_REUSEPORT allows multiple listening sockets to bind the same address/port under OS conditions, commonly used to distribute incoming connections across multiple workers or processes.
 
-Không nên bật các tùy chọn này như một cách chung để “tăng số cổng client”. Chúng không thay thế connection pooling và không giải quyết mọi dạng port exhaustion.
+Do not enable these options as a blanket fix to "get more client ports." They do not replace connection pooling and do not solve every form of port exhaustion.
 
-### Tránh chỉnh TCP TIME_WAIT một cách mù quáng
+### Avoid Blindly Tweaking TCP TIME_WAIT
 
-TIME_WAIT bảo vệ tính đúng đắn của TCP. Rút ngắn hoặc tái sử dụng trạng thái này không phù hợp có thể khiến segment cũ ảnh hưởng đến kết nối mới trong một số điều kiện. Các tham số kernel và chính sách tái sử dụng TIME_WAIT thay đổi theo phiên bản, namespace và hệ điều hành. Không áp dụng một sysctl từ bài hướng dẫn cũ nếu chưa hiểu điều kiện và hệ quả của nó.
+TIME_WAIT protects TCP correctness. Improperly shortening or reusing this state can allow stale segments to corrupt new connections under certain conditions. Kernel tunables and TIME_WAIT reuse policies vary across kernel versions, namespaces, and operating systems. Never apply sysctls from old blog posts without understanding their preconditions and side effects.
 
-Đặc biệt, tcp_fin_timeout trên Linux không phải tham số để đặt lại thời gian TIME_WAIT; nó liên quan đến trạng thái FIN_WAIT_2 khi socket mồ côi. Chỉnh nó không phải cách xử lý trực tiếp cạn ephemeral port do TIME_WAIT.
+Specifically, tcp_fin_timeout on Linux is not a setting to reset TIME_WAIT duration; it governs the FIN_WAIT_2 state for orphaned sockets. Tuning it does not directly fix ephemeral port exhaustion from TIME_WAIT.
 
-## 10. Thiết kế giới hạn và backpressure
+## 10. Designing Limits and Backpressure
 
-Connection pool giải quyết chi phí tạo kết nối, nhưng bản thân pool cần cơ chế kiểm soát tải. Nếu mọi request đều được phép chờ vô hạn khi pool đầy, hàng đợi có thể tăng không giới hạn và làm latency lan rộng sang toàn hệ thống.
+Connection pools solve connection setup costs, yet pools themselves need load control. If every request is allowed to wait forever when a pool is full, queues grow unboundedly and latency cascades across the system.
 
-Một thiết kế an toàn thường có:
+A safe design typically includes:
 
-1. Giới hạn kết nối đồng thời theo endpoint và tổng thể.
-2. Giới hạn số tác vụ chờ mượn kết nối.
-3. Acquire timeout ngắn hơn deadline tổng thể của request.
-4. Backpressure: khi pool đầy, giảm nhận việc hoặc trả lỗi có kiểm soát.
-5. Retry có giới hạn, exponential backoff và jitter.
-6. Metrics cho số kết nối idle/in-use, số request chờ, timeout, lỗi tạo kết nối và thời gian giữ kết nối.
-7. Drain kết nối và request đang chạy khi shutdown hoặc đổi cấu hình.
+1. Concurrent connection limits per endpoint and globally.
+2. Limits on tasks queued waiting to borrow a connection.
+3. Acquire timeouts shorter than the overall request deadline.
+4. Backpressure: when the pool is full, throttle incoming work or fail cleanly.
+5. Bounded retries with exponential backoff and jitter.
+6. Metrics for idle/in-use connections, queued waiters, timeouts, dial errors, and hold durations.
+7. Draining active requests and connections on shutdown or config reloads.
 
-### Giới hạn request khác giới hạn connection
+### Request Limits vs. Connection Limits
 
-Một server HTTP/2 có thể có 100 kết nối và mỗi kết nối mang nhiều stream. Giới hạn 100 connection không có nghĩa chỉ xử lý 100 request. Ngược lại, server HTTP/1.1 có thể cần nhiều kết nối hơn nếu mỗi connection chỉ phục vụ một request tại một thời điểm.
+An HTTP/2 server might hold 100 connections while each connection carries many streams. A 100-connection limit does not mean only 100 requests are handled. Conversely, an HTTP/1.1 server may require more connections if each serves one request at a time.
 
-Nên giới hạn cả connection và concurrency ở tầng ứng dụng. Với HTTP/2, cần xem max concurrent streams và flow control. Với database, cần giới hạn truy vấn đang chạy và hàng đợi chờ pool. Với RPC streaming, một kết nối có thể được giữ lâu và chiếm tài nguyên trong suốt vòng đời stream.
+Bound both connections and application-layer concurrency. With HTTP/2, monitor max concurrent streams and flow control. With databases, limit running queries and pool wait queues. With streaming RPCs, one connection can remain occupied for the entire stream lifetime.
 
-### Ví dụ semaphore giới hạn concurrency
+### Example Semaphore Limiting Concurrency
 
-Một server có thể dùng semaphore để giới hạn số tác vụ đang chạy, đồng thời đặt timeout cho việc chờ slot:
+A server can use a semaphore to cap active tasks while placing a timeout on waiting for a slot:
 
 ~~~python
 import asyncio
@@ -404,13 +404,13 @@ async def handle_request(request):
         slots.release()
 ~~~
 
-Ví dụ chỉ minh họa giới hạn tác vụ đang xử lý; framework server thực tế cần xử lý hủy coroutine, deadline, response và exception theo API của nó. Semaphore không giới hạn số TCP socket đã accept. Nếu cần giới hạn connection, phải áp dụng ở listener, proxy hoặc tầng quản lý connection tương ứng.
+This example illustrates limiting in-flight tasks; real server frameworks must also handle coroutine cancellation, deadlines, responses, and exceptions per their APIs. A semaphore does not bound accepted TCP sockets. To cap raw connections, enforce limits at the listener, proxy, or connection-management layer.
 
-## 11. Quan sát và chẩn đoán trên Linux
+## 11. Observing and Diagnosing on Linux
 
-Khi gặp lỗi mở kết nối, cần phân biệt cạn descriptor, cạn cổng nguồn, TIME_WAIT cao, listener quá tải và NAT/conntrack. Không nên dựa vào một chỉ số duy nhất.
+When connection errors appear, distinguish descriptor exhaustion, source port exhaustion, high TIME_WAIT, listener overload, and NAT/conntrack saturation. Never rely on a single metric.
 
-### Xem số lượng socket theo trạng thái
+### Inspecting Socket Counts by State
 
 ~~~sh
 ss -s
@@ -419,20 +419,20 @@ ss -tan state time-wait
 ss -ltn
 ~~~
 
-- ss -s cho tổng quan số socket theo loại/trạng thái.
-- state established cho các kết nối đang thiết lập xong.
-- state time-wait cho các socket ở TIME_WAIT.
-- ss -ltn cho các socket TCP đang lắng nghe và hàng đợi hiện tại.
+- ss -s gives a summary of sockets by type/state.
+- state established lists established connections.
+- state time-wait lists sockets in TIME_WAIT.
+- ss -ltn lists listening TCP sockets and current queues.
 
-Để xem các kết nối theo đích cụ thể:
+To filter connections to a specific destination:
 
 ~~~sh
 ss -tan dst 203.0.113.20:443
 ~~~
 
-Địa chỉ trong ví dụ là địa chỉ tài liệu minh họa; thay bằng endpoint thật của hệ thống cần điều tra.
+The address in this example is a documentation IP; substitute your system's real endpoint.
 
-### Kiểm tra cổng và descriptor
+### Checking Ports and Descriptors
 
 ~~~sh
 cat /proc/sys/net/ipv4/ip_local_port_range
@@ -442,9 +442,9 @@ cat /proc/sys/fs/file-nr
 cat /proc/net/sockstat
 ~~~
 
-Các nguồn này giúp xem dải cổng tự động, cổng dành riêng, giới hạn descriptor của shell/tiến trình, số file handle được cấp phát và một số thống kê socket. ulimit trong shell không nhất thiết phản ánh chính xác limit của service do systemd hoặc container khởi chạy; cần xem cấu hình tiến trình thực tế.
+These inspect the automatic port range, reserved ports, shell/process descriptor limits, allocated file handles, and socket statistics. Shell ulimit does not necessarily reflect the actual limits of services started by systemd or containers; check the running process's actual limits.
 
-### Kiểm tra listener và backlog
+### Checking Listeners and Backlogs
 
 ~~~sh
 ss -ltn
@@ -452,112 +452,111 @@ sysctl net.core.somaxconn
 sysctl net.ipv4.tcp_max_syn_backlog
 ~~~
 
-ss -ltn hiển thị các listener và hàng đợi liên quan. Khi nghi ngờ backlog đầy, cần kết hợp số liệu kernel, log ứng dụng và metrics accept loop; chỉ tăng somaxconn không giải quyết được nếu ứng dụng không accept đủ nhanh.
+ss -ltn shows listeners and their queues. When suspecting full backlogs, combine kernel counters, application logs, and accept-loop metrics; raising somaxconn alone will not help if the application fails to accept fast enough.
 
-### Kiểm tra file descriptor của một tiến trình
+### Checking File Descriptors of a Process
 
 ~~~sh
 ls /proc/1234/fd | wc -l
 cat /proc/1234/limits
 ~~~
 
-Thay 1234 bằng PID thật. Có thể dùng lsof -p PID nếu đã cài đặt. So sánh số descriptor đang mở với giới hạn soft/hard để nhận diện EMFILE.
+Replace 1234 with the real PID. You can also run lsof -p PID if installed. Compare open descriptor count against soft/hard limits to spot EMFILE.
 
-### Kiểm tra conntrack/NAT
+### Checking Conntrack/NAT
 
-Nếu máy có vai trò firewall hoặc NAT, kiểm tra số liệu conntrack và log của gateway. Trên Linux có thể dùng conntrack tools nếu đã cài, hoặc xem các bộ đếm kernel phù hợp. Trong môi trường cloud, cần kiểm tra metrics của NAT gateway, load balancer và quota cổng dịch vụ từ nhà cung cấp. Việc kiểm tra conntrack toàn bảng có thể tốn tài nguyên; ưu tiên bộ đếm và số liệu tổng hợp trước.
+If a host acts as a firewall or NAT, check conntrack metrics and gateway logs. On Linux, conntrack tools (if installed) or relevant kernel counters can help. In cloud environments, inspect NAT gateway, load balancer, and provider port-quota metrics. Dumping the entire conntrack table can be expensive; check summary counters first.
 
-## 12. Quy trình điều tra một sự cố cạn kết nối
+## 12. Workflow for Investigating Connection Exhaustion Incidents
 
-Giả sử một service bắt đầu báo lỗi connect() khi lưu lượng tăng. Có thể điều tra theo thứ tự:
+Suppose a service starts failing connect() calls as traffic climbs. Investigate in order:
 
-1. **Ghi nhận lỗi chính xác.** Phân biệt EADDRNOTAVAIL, EADDRINUSE, EMFILE, ENFILE, ETIMEDOUT, ECONNREFUSED và ECONNRESET. Mỗi lỗi gợi ý một tầng khác nhau.
-2. **Đo tốc độ tạo kết nối.** So sánh số connect/close mỗi giây với số request và mức reuse. Tỷ lệ kết nối mới trên mỗi request cao có thể chỉ ra pool chưa được dùng.
-3. **Quan sát trạng thái TCP.** Đếm ESTABLISHED, TIME_WAIT, SYN-SENT, CLOSE_WAIT và các trạng thái bất thường; phân nhóm theo source/destination.
-4. **Kiểm tra ephemeral range.** Xem dải cổng, reserved ports và số kết nối tập trung đến một endpoint.
-5. **Kiểm tra descriptor.** So sánh số socket và file descriptor với RLIMIT_NOFILE và giới hạn hệ thống.
-6. **Kiểm tra đường mạng trung gian.** Xác định NAT, conntrack, proxy hoặc load balancer có giới hạn cổng và connection hay không.
-7. **Kiểm tra server đích.** Xem accept queue, giới hạn connection, worker, thread và database pool.
-8. **Áp dụng biện pháp theo nguyên nhân.** Ưu tiên reuse, giới hạn concurrency, backpressure, timeout và giảm retry storm; chỉ điều chỉnh kernel hoặc hạ tầng khi số liệu cho thấy đúng giới hạn đó.
+1. **Record the exact error.** Distinguish EADDRNOTAVAIL, EADDRINUSE, EMFILE, ENFILE, ETIMEDOUT, ECONNREFUSED, and ECONNRESET. Each points to a different layer.
+2. **Measure connection creation rate.** Compare connects/closes per second against request rate and reuse ratio. High new connections per request suggests pooling is unused.
+3. **Inspect TCP states.** Count ESTABLISHED, TIME_WAIT, SYN-SENT, CLOSE_WAIT, and abnormal states; group by source/destination.
+4. **Check ephemeral range.** Inspect port range, reserved ports, and concentration toward one endpoint.
+5. **Check descriptors.** Compare socket and file descriptor counts against RLIMIT_NOFILE and system limits.
+6. **Check intermediate network paths.** Verify whether NAT, conntrack, proxies, or load balancers enforce port or connection limits.
+7. **Check the target server.** Inspect accept queues, connection limits, workers, threads, and database pools.
+8. **Remediate based on root cause.** Prioritize reuse, concurrency caps, backpressure, timeouts, and curbing retry storms; tune kernel or infrastructure only when data points directly to that limit.
 
-Một số dấu hiệu giúp phân biệt:
+Diagnostic clues:
 
-| Dấu hiệu | Hướng nghi ngờ đầu tiên |
+| Symptom | First Suspect |
 |---|---|
-| EADDRNOTAVAIL khi mở kết nối ra cùng một đích; TIME_WAIT tăng nhanh | Ephemeral port exhaustion hoặc nguồn địa chỉ/cổng không cấp được |
-| EMFILE và số descriptor gần giới hạn tiến trình | RLIMIT_NOFILE hoặc rò rỉ descriptor |
-| ENFILE trên nhiều tiến trình cùng máy | File table toàn hệ thống |
-| Kết nối mới timeout khi server tải cao, accept queue tăng | Server không accept kịp hoặc backlog/worker quá tải |
-| Chỉ lỗi khi đi qua NAT, nhiều instance cùng egress | NAT port mapping hoặc conntrack capacity |
-| ECONNRESET/EOF khi lấy socket idle từ pool | Kết nối stale do peer/proxy đóng trước |
-| Latency tăng dù connection ổn định | Pool quá nhỏ, hàng đợi acquire hoặc dịch vụ đích quá tải |
+| EADDRNOTAVAIL opening connections to one target; TIME_WAIT climbing | Ephemeral port exhaustion or inability to assign source address/port |
+| EMFILE with descriptor count near process limit | RLIMIT_NOFILE or descriptor leak |
+| ENFILE across multiple processes on the same host | System-wide file table limit |
+| New connections time out under server load, accept queue grows | Server not accepting fast enough or backlog/workers overloaded |
+| Fails only through NAT with multiple instances sharing egress | NAT port mapping or conntrack capacity |
+| ECONNRESET/EOF borrowing an idle socket from pool | Stale connection closed earlier by peer/proxy |
+| Latency rises while connections stay stable | Pool too small, acquire queueing, or target service overloaded |
 
-## 13. Các chiến lược khắc phục
+## 13. Remediation Strategies
 
-### Giảm connection churn
+### Reduce Connection Churn
 
-- Dùng HTTP client, database client hoặc RPC channel dùng chung.
-- Bật persistent connection và cấu hình pool theo endpoint.
-- Không tạo rồi hủy client/transport ở mỗi request.
-- Dùng HTTP/2 hoặc HTTP/3 khi cả client, server và hạ tầng hỗ trợ.
-- Tái sử dụng TLS connection; cân nhắc session resumption cho kết nối mới.
+- Use shared HTTP clients, database clients, or RPC channels.
+- Enable persistent connections and configure pools per endpoint.
+- Avoid creating and destroying clients/transports per request.
+- Use HTTP/2 or HTTP/3 when clients, servers, and infrastructure support it.
+- Reuse TLS connections; consider session resumption for new connections.
 
-### Kiểm soát concurrency
+### Control Concurrency
 
-- Đặt max connection theo endpoint và tổng thể.
-- Giới hạn request/stream đồng thời, không chỉ số socket.
-- Đặt acquire timeout và hàng đợi có giới hạn.
-- Trả lỗi quá tải sớm hoặc giảm tốc độ nhận việc khi pool đầy.
-- Tránh retry không giới hạn; dùng backoff, jitter và retry budget.
+- Set max connections per endpoint and globally.
+- Bound concurrent requests/streams, not just raw sockets.
+- Set acquire timeouts and bounded wait queues.
+- Fail fast or shed load when the pool is full.
+- Avoid unbounded retries; use backoff, jitter, and retry budgets.
 
-### Quản lý vòng đời
+### Manage Lifecycles
 
-- Đặt idle timeout phù hợp với proxy/load balancer.
-- Giới hạn tuổi kết nối để làm mới DNS và phân phối tải.
-- Đóng socket lỗi; không trả socket stale về pool.
-- Drain request và stream đang hoạt động khi shutdown.
-- Giữ buffer và trạng thái request cho đến khi thao tác hoàn tất; không tái sử dụng kết nối khi giao thức chưa cho phép.
+- Match idle timeouts to proxies and load balancers.
+- Cap connection maximum lifetimes to pick up DNS changes and rebalance load.
+- Close broken sockets; never return stale sockets to the pool.
+- Drain in-flight requests and streams on shutdown.
+- Retain buffers and request state until operations finish; never reuse a connection before the protocol allows.
 
-### Mở rộng hạ tầng khi đã chứng minh giới hạn
+### Scale Infrastructure Once Limits Are Proven
 
-Nếu đã giảm churn và giới hạn concurrency hợp lý nhưng vẫn chạm giới hạn hạ tầng, có thể xem xét:
+If churn is minimized and concurrency is properly bounded yet infrastructure caps remain, consider:
 
-- Tăng số địa chỉ nguồn hoặc phân phối egress qua nhiều NAT gateway.
-- Tăng quota connection hoặc port mapping ở load balancer/NAT.
-- Phân vùng client theo nhiều endpoint hoặc nhiều instance đích.
-- Tăng file descriptor limit và tài nguyên socket sau khi đánh giá RAM.
-- Điều chỉnh backlog và worker để server accept/serve đủ nhanh.
-- Tăng ephemeral port range nếu dải hiện tại thực sự là nút thắt và không xung đột cổng dành riêng.
+- Adding source IP addresses or spreading egress across multiple NAT gateways.
+- Increasing connection or port-mapping quotas on load balancers/NATs.
+- Partitioning clients across multiple endpoints or backend instances.
+- Raising file descriptor limits and socket resources after checking RAM headroom.
+- Tuning backlogs and workers so servers accept and serve fast enough.
+- Widening the ephemeral port range if it is proven to be the bottleneck and does not collide with reserved ports.
 
-Không nên áp dụng tất cả thay đổi cùng lúc. Thay đổi một giới hạn có thể chỉ chuyển nút thắt sang tầng kế tiếp, ví dụ tăng số kết nối client làm database hoặc NAT quá tải.
+Do not apply every change at once. Lifting one cap often shifts the bottleneck downstream—for example, letting clients open more connections can overwhelm the database or NAT.
 
-## 14. Những điểm cần nhớ
+## 14. Key Points to Remember
 
-- Tái sử dụng kết nối giúp giảm TCP/TLS handshake, số socket mới và áp lực cổng nguồn.
-- HTTP persistent connection, TCP keepalive và application heartbeat là ba cơ chế khác mục đích.
-- Connection pool cần giới hạn kết nối, hàng đợi, thời gian chờ, idle timeout và maximum lifetime.
-- Kết nối trong pool có thể stale vì server, proxy hoặc load balancer đóng nó khi idle.
-- TCP phân biệt kết nối bằng bộ bốn địa chỉ/cổng; một source port có thể được dùng cho các tuple khác nhau nếu quy tắc cấp phát cho phép.
-- TIME_WAIT bảo vệ TCP khỏi segment cũ và hỗ trợ retransmission ACK cuối; nó không đơn giản là rò rỉ socket.
-- Ephemeral port exhaustion thường dễ xảy ra khi tạo kết nối mới liên tục đến cùng endpoint từ cùng source IP.
-- NAT có thể cạn port mapping dù từng client riêng lẻ chưa hết cổng.
-- File descriptor, listen backlog, conntrack, socket memory và quota của server đều có thể giới hạn kết nối.
-- SO_REUSEADDR và SO_REUSEPORT có mục đích riêng; chúng không thay thế connection pooling.
-- Cần đo trạng thái socket, tốc độ connect/close, descriptor, backlog và NAT trước khi chỉnh sysctl.
-- Pool và backpressure tốt giúp bảo vệ cả client lẫn dịch vụ đích khi tải tăng.
+- Connection reuse reduces TCP/TLS handshakes, new socket allocations, and source port pressure.
+- HTTP persistent connections, TCP keepalive, and application heartbeats serve three distinct purposes.
+- Connection pools need connection limits, bounded queues, acquire timeouts, idle timeouts, and maximum lifetimes.
+- Pooled connections can go stale when servers, proxies, or load balancers close idle sockets.
+- TCP identifies connections by address/port four-tuples; one source port can serve multiple distinct tuples if allocation rules permit.
+- TIME_WAIT protects TCP from stale segments and supports final ACK retransmission; it is not merely a socket leak.
+- Ephemeral port exhaustion occurs most readily when rapidly churning connections to the same endpoint from one source IP.
+- NAT devices can exhaust port mappings even when individual clients still have free local ports.
+- File descriptors, listen backlogs, conntrack, socket memory, and server quotas can all limit connections.
+- SO_REUSEADDR and SO_REUSEPORT serve specific purposes; they do not replace connection pooling.
+- Measure socket states, connect/close rates, descriptors, backlogs, and NAT metrics before altering sysctls.
+- Sound pooling and backpressure protect both clients and downstream services as load rises.
 
-## 15. Tự kiểm tra cách hiểu
+## 15. Check Your Understanding
 
-1. Một client gửi 500 request HTTP/1.1 đến cùng server. Vì sao giữ một số kết nối persistent có thể hiệu quả hơn mở 500 TCP connections?
-2. TCP keepalive có thay thế HTTP persistent connection không? Giải thích mục tiêu của từng cơ chế.
-3. Vì sao một kết nối HTTP/2 có thể mang nhiều request đồng thời nhưng vẫn có thể gặp giới hạn concurrency?
-4. TIME_WAIT giữ thông tin gì và bảo vệ TCP khỏi vấn đề nào?
-5. Một client chỉ có 20.000 ephemeral ports trong dải cấu hình. Vì sao không thể kết luận nó chỉ có thể mở tối đa 20.000 TCP connections đến mọi máy đích?
-6. Tại sao nhiều container phía sau một NAT gateway có thể cạn port mapping dù mỗi container còn nhiều cổng nguồn?
-7. Phân biệt EMFILE, ENFILE và EADDRNOTAVAIL trong một sự cố mở socket.
-8. Vì sao tăng listen backlog không nhất thiết làm tăng số request server xử lý đồng thời?
-9. Khi nào cần đặt maximum lifetime cho kết nối trong pool? DNS thay đổi có tự động chuyển kết nối TCP hiện tại sang IP mới không?
-10. Một request thất bại khi dùng lại socket idle. Vì sao retry có thể gây thao tác trùng lặp và cần điều kiện gì để retry an toàn?
+1. A client sends 500 HTTP/1.1 requests to the same server. Why can keeping a few persistent connections outperform opening 500 TCP connections?
+2. Does TCP keepalive replace HTTP persistent connections? Explain the goal of each mechanism.
+3. Why can an HTTP/2 connection carry many concurrent requests yet still encounter concurrency limits?
+4. What information does TIME_WAIT retain and what problem does it protect TCP from?
+5. A client has only 20,000 ephemeral ports in its configured range. Why can you not conclude it can open at most 20,000 TCP connections across all destination hosts?
+6. Why can multiple containers behind one NAT gateway exhaust port mappings even though each container has plenty of local source ports?
+7. Distinguish EMFILE, ENFILE, and EADDRNOTAVAIL during a socket-opening incident.
+8. Why does increasing listen backlog not necessarily increase how many requests a server processes concurrently?
+9. When should you set a maximum lifetime on pooled connections? Does a DNS change automatically move existing TCP connections to the new IP?
+10. A request fails when reusing an idle socket. Why might retrying cause duplicate operations, and what conditions make retries safe?
 
-Hãy lần theo một request từ lúc ứng dụng mượn kết nối, gửi dữ liệu, nhận response rồi trả socket về pool. Sau đó xét trường hợp peer đóng socket, pool đầy, hoặc client mở quá nhiều kết nối mới. Khi phân biệt được giới hạn ở ứng dụng, TCP, tiến trình, kernel và NAT, bạn có thể chọn cách giảm tải đúng tầng thay vì chỉ tăng một con số cấu hình.
-
+Trace a single request from borrowing a connection, sending data, and reading the response to returning the socket to the pool. Then trace what happens when the peer closes the socket, the pool fills up, or clients open too many fresh connections. Once you separate limits across the application, TCP, processes, kernel, and NAT, you can relieve load at the right layer instead of blindly raising configuration numbers.

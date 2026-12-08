@@ -1,51 +1,51 @@
-# Phân biệt annotation khám phá thành phần với thiết kế hợp đồng phụ thuộc
+# Distinguishing Component Discovery Annotations from Dependency Contract Design
 
-## 1. Hai câu hỏi khác nhau trong DI của framework
+## 1. Two Different Questions in Framework DI
 
-Khi mới dùng framework DI, ta thường thấy những dòng như `@Component`, `@Service` hoặc `@Repository` rồi nghĩ rằng “thêm annotation là đã thiết kế Dependency Injection đúng”. Thực tế, **khám phá thành phần** (*component discovery*) và **thiết kế hợp đồng phụ thuộc** (*dependency contract design*) giải quyết **hai bài toán khác nhau**:
+When first using a DI framework, people often see lines like `@Component`, `@Service`, or `@Repository` and assume "adding annotations means Dependency Injection is designed properly." In reality, **component discovery** and **dependency contract design** solve **two different problems**:
 
-- **Khám phá/đăng ký:** *Container biết lớp hoặc factory nào cần quản lý?* Ví dụ, một framework quét các package đã cấu hình, nhận diện class được đánh dấu `@Component`, rồi đăng ký định nghĩa bean.
-- **Hợp đồng:** *Lớp nghiệp vụ thật sự cần khả năng gì, thuộc kiểu nào và được phép biết bao nhiêu về hạ tầng?* Ví dụ, `BookingService` cần một thao tác `BookingRepository.saveConfirmed(...)`, không cần biết JDBC, HTTP hay tên bean do framework đặt.
+- **Discovery/registration:** *Which classes or factories does the container know to manage?* For example, a framework scans configured packages, detects classes marked with `@Component`, and registers bean definitions.
+- **Contract:** *What capabilities does the business class truly need, of what types, and how much is it allowed to know about infrastructure?* For example, `BookingService` needs an operation `BookingRepository.saveConfirmed(...)`, without knowing JDBC, HTTP, or the bean name chosen by the framework.
 
-Từ đó mới có câu hỏi thứ ba: **lắp ghép** (*wiring*) — với các thành phần được đăng ký, container phải chọn instance nào để cấp cho tham số constructor tương ứng.
+From there arises a third question: **wiring** — given the registered components, which instance must the container choose to supply to the corresponding constructor parameter?
 
-| Việc cần giải quyết | Câu hỏi | Ví dụ | Không tự bảo đảm điều gì? |
+| Problem to solve | Question | Example | What does it not guarantee automatically? |
 | --- | --- | --- | --- |
-| **Component discovery** | Những class/factory nào được container nhìn thấy? | Phát hiện class có `@Service` hoặc `@Component`. | Không bảo đảm class chỉ có một trách nhiệm hay hợp đồng của nó tốt. |
-| **Bean registration** | Container quản lý định nghĩa object nào? | Đăng ký repository qua scan hoặc phương thức `@Bean`. | Không bảo đảm consumer phụ thuộc abstraction thích hợp. |
-| **Dependency resolution/wiring** | Cấp object nào cho constructor? | Cấp một bean `BookingRepository` cho `BookingService`. | Không bảo đảm lựa chọn phù hợp nghiệp vụ hay scope hợp lệ. |
-| **Dependency contract design** | Consumer được phép biết và yêu cầu hành vi nào? | Port `BookingRepository` do application định nghĩa. | Không tự đăng ký implementation hoặc tạo object. |
+| **Component discovery** | Which classes/factories are visible to the container? | Detecting classes annotated with `@Service` or `@Component`. | Does not guarantee the class has a single responsibility or a good contract. |
+| **Bean registration** | Which object definitions does the container manage? | Registering a repository via scanning or a `@Bean` method. | Does not guarantee the consumer depends on an appropriate abstraction. |
+| **Dependency resolution/wiring** | Which object is supplied to a constructor? | Providing a `BookingRepository` bean to `BookingService`. | Does not guarantee the choice fits business rules or has a valid scope. |
+| **Dependency contract design** | What behaviors is the consumer allowed to know and request? | A `BookingRepository` port defined by the application. | Does not automatically register an implementation or instantiate an object. |
 
-Trong chương **DI trong framework** của module **DEPENDENCY_INJECTION**, ta tiếp nối việc học **Dependency Injection** và **Inversion of Control (IoC)**: tách *việc sử dụng phụ thuộc* khỏi *việc tạo và lắp ghép object*. Tư duy về **constructor injection, composition root, scope và vòng đời** vẫn giữ nguyên khi chuyển từ Java thuần sang DI container. Annotation chỉ là **một phương tiện cung cấp metadata/cấu hình** để framework tham gia vào quá trình đó.
+In the **DI in Frameworks** chapter of the **DEPENDENCY_INJECTION** module, we continue studying **Dependency Injection** and **Inversion of Control (IoC)**: separating *using dependencies* from *creating and assembling objects*. Thinking in terms of **constructor injection, composition root, scope, and lifecycle** remains unchanged when moving from plain Java to a DI container. Annotations are merely **one way to provide metadata/configuration** so the framework can participate in that process.
 
-> **Thông điệp chính:** Annotation giúp container *biết nên quản lý hoặc tiêm cái gì*; một hợp đồng tốt giúp nghiệp vụ *chỉ biết điều nó thực sự cần*. Đó là hai trục độc lập.
+> **Key message:** Annotations help the container *know what to manage or inject*; a good contract helps business logic *know only what it truly needs*. Those are two independent axes.
 
-## 2. Một vài annotation thường gặp và phạm vi trách nhiệm
+## 2. Common Annotations and Their Scope of Responsibility
 
-Các tên dưới đây minh họa theo **Spring Framework/Spring Boot**. Đây là ví dụ của **một hệ sinh thái**, không phải quy tắc chung cho mọi container Java. Một số framework dùng annotation khác, quy tắc phát hiện khác hoặc đăng ký tường minh mà không dùng component scanning.
+The names below illustrate **Spring Framework/Spring Boot**. This is an example from **one ecosystem**, not a universal rule for every Java container. Some frameworks use different annotations, different discovery rules, or explicit registration without component scanning.
 
-| Annotation hoặc cơ chế | Vai trò khái quát trong Spring | Có thiết kế abstraction nghiệp vụ không? |
+| Annotation or mechanism | General role in Spring | Does it design a business abstraction? |
 | --- | --- | --- |
-| `@Component` | Đánh dấu class là ứng viên component khi nó nằm trong phạm vi quét phù hợp. | **Không.** Class có thể phụ thuộc lớp cụ thể hoặc interface. |
-| `@Service` | Một dạng stereotype component, thường biểu thị vai trò service. | **Không.** Tên vai trò không bảo đảm Single Responsibility Principle. |
-| `@Repository` | Stereotype cho lớp truy cập dữ liệu; một số cơ chế hỗ trợ xử lý ngoại lệ gắn với vai trò này. | **Không.** Không tự tạo hợp đồng repository theo nhu cầu use case. |
-| `@Controller` / `@RestController` | Đánh dấu thành phần phía web/controller trong ngữ cảnh phù hợp. | **Không.** Không thay thế việc thiết kế ranh giới giữa controller và application. |
-| `@ComponentScan` | Cấu hình phạm vi tìm ứng viên component. | **Không.** Quét nhiều package hơn không có nghĩa giảm coupling. |
-| `@Configuration` và `@Bean` | Cho phép khai báo cấu hình và phương thức tạo bean tường minh. | **Không tự động.** Nhưng đây là nơi thích hợp để chọn implementation khi lắp ghép. |
-| `@Autowired` | Diễn đạt điểm/nhu cầu injection trong Spring; một constructor duy nhất thường có thể được nhận diện không cần ghi annotation này. | **Không.** Constructor nhận sai kiểu vẫn là hợp đồng kém. |
-| `@Qualifier` / `@Primary` | Giúp phân biệt ứng viên khi có nhiều bean cùng tương thích kiểu. | **Không.** Đây là cấu hình chọn bean, không phải ý nghĩa nghiệp vụ của một port. |
-| `@Scope` / cấu hình lazy | Ảnh hưởng phạm vi và thời điểm khởi tạo theo cơ chế container. | **Không.** Chúng không làm một adapter có trạng thái tự an toàn luồng. |
+| `@Component` | Marks a class as a component candidate when inside an appropriate scan scope. | **No.** The class may still depend on concrete classes or interfaces. |
+| `@Service` | A specialized component stereotype, typically indicating a service role. | **No.** A role name does not guarantee the Single Responsibility Principle. |
+| `@Repository` | Stereotype for a data-access class; certain exception-translation mechanisms attach to this role. | **No.** Does not automatically shape a repository contract around use-case needs. |
+| `@Controller` / `@RestController` | Marks a web/controller component in the appropriate context. | **No.** Does not replace designing the boundary between controller and application. |
+| `@ComponentScan` | Configures the scope for finding component candidates. | **No.** Scanning more packages does not mean lower coupling. |
+| `@Configuration` and `@Bean` | Allows declaring configuration and explicit bean-creation methods. | **Not automatically.** However, this is the proper place to select implementations during wiring. |
+| `@Autowired` | Expresses an injection point/requirement in Spring; a single constructor can usually be recognized without writing this annotation. | **No.** A constructor accepting the wrong types is still a poor contract. |
+| `@Qualifier` / `@Primary` | Helps distinguish candidates when multiple beans are type-compatible. | **No.** This is bean selection configuration, not the business meaning of a port. |
+| `@Scope` / lazy configuration | Affects scope and instantiation timing per container mechanisms. | **No.** They do not make a stateful adapter thread-safe. |
 
-Một chi tiết quan trọng về Java: **annotation không phải phép màu do ngôn ngữ tự thực hiện**. Java cho phép khai báo metadata; framework phải có cơ chế đọc, xử lý và xây dựng thành phần dựa trên metadata đó. Nếu chỉ dùng lệnh `javac`/`java` với một class có annotation mà không có container đang vận hành, annotation khám phá không tự tạo và inject repository.
+An important detail about Java: **annotations are not magic executed automatically by the language**. Java lets you declare metadata; a framework must have a mechanism to read, process, and construct components from that metadata. If you simply run `javac`/`java` on an annotated class without a running container, discovery annotations will not instantiate and inject a repository on their own.
 
-Cũng không phải tất cả bean đều xuất phát từ component scan. Một bean có thể được đăng ký bởi `@Bean`, cấu hình của framework, module tích hợp hoặc API đăng ký tường minh. Vì vậy, không nên đồng nhất **“bean được quản lý”** với **“class có `@Component`”**.
+Nor do all beans originate from component scanning. A bean can be registered via `@Bean`, framework configuration, integration modules, or programmatic registration APIs. Therefore, do not equate **"managed bean"** with **"class annotated with `@Component`"**.
 
-## 3. Vì sao thêm `@Service` không giải quyết coupling?
+## 3. Why Adding `@Service` Does Not Solve Coupling
 
-Xét ví dụ mô tả một class nghiệp vụ:
+Consider an example describing a business class:
 
 ```java
-// Mã minh họa theo Spring; các kiểu hạ tầng là giả định.
+// Illustrative Spring code; infrastructure types are hypothetical.
 @Service
 public class BookingService {
     private final JdbcBookingRepository repository;
@@ -62,16 +62,16 @@ public class BookingService {
 }
 ```
 
-Nếu `JdbcBookingRepository` được Spring phát hiện, ứng dụng có thể **được inject thành công**. Nhưng service vẫn:
+If `JdbcBookingRepository` is discovered by Spring, the application may **inject successfully**. Yet the service still:
 
-1. Biết **class hạ tầng cụ thể** `JdbcBookingRepository`.
-2. Biết câu SQL và cấu trúc bảng nằm ngoài trách nhiệm chính của use case.
-3. Có thể phải sửa khi chuyển sang adapter khác.
-4. Khó kiểm tra bằng fake chỉ diễn đạt nhu cầu lưu xác nhận.
+1. Knows the **concrete infrastructure class** `JdbcBookingRepository`.
+2. Knows SQL statements and table structure outside the main responsibility of the use case.
+3. May have to be modified when switching to another adapter.
+4. Is hard to test with a fake that only expresses the need to record confirmation.
 
-**Container hoạt động đúng không đồng nghĩa kiến trúc đã tách trách nhiệm tốt.** Framework chỉ giải quyết phần tạo/cấp object theo cấu hình; nó không tự nhận ra nghiệp vụ nên phụ thuộc vào một abstraction nhỏ thay vì chi tiết JDBC.
+**A working container does not mean the architecture separates responsibilities well.** The framework only handles object creation/provision according to configuration; it does not figure out on its own that business logic should depend on a small abstraction instead of JDBC details.
 
-Một cách khác cũng chưa tốt:
+Another approach that is still poor:
 
 ```java
 @Service
@@ -82,7 +82,7 @@ public class BookingService {
         this.repository = repository;
     }
 
-    // Vấn đề nếu BookingRepository vẫn phơi API kỹ thuật:
+    // Problem if BookingRepository still exposes technical APIs:
     public void confirm(String bookingId) {
         repository.executeSql(
                 "UPDATE bookings SET confirmed = true WHERE id = ?",
@@ -91,13 +91,13 @@ public class BookingService {
 }
 ```
 
-Dù consumer đã phụ thuộc **interface**, interface `BookingRepository` ở đây vẫn có hành vi mang nghĩa “thực hiện SQL”. Chỉ chuyển `JdbcBookingRepository` thành interface hoặc đưa nó sang package khác **không bảo đảm** đã giảm coupling theo chiều nghiệp vụ.
+Even though the consumer now depends on an **interface**, the `BookingRepository` interface here still exposes an operation meaning "execute SQL." Merely turning `JdbcBookingRepository` into an interface or moving it to another package **does not guarantee** reduced coupling along the business axis.
 
-Câu hỏi nên hỏi trước khi dùng annotation: “Use case muốn yêu cầu **điều gì** từ nơi lưu trữ?” Câu trả lời có thể là **`markConfirmed(bookingId)`**, không phải “chạy SQL”.
+The question to ask before adding annotations: "What does the use case want to ask **of** storage?" The answer may be **`markConfirmed(bookingId)`**, not "run SQL."
 
-## 4. Hợp đồng nên phản ánh nhu cầu của consumer
+## 4. Contracts Should Reflect the Consumer's Needs
 
-Để thiết kế theo **Dependency Inversion Principle (DIP)**, ta có thể cho tầng application định nghĩa **outbound port**:
+To design according to the **Dependency Inversion Principle (DIP)**, we can let the application layer define an **outbound port**:
 
 ```java
 public interface BookingRepository {
@@ -105,7 +105,7 @@ public interface BookingRepository {
 }
 ```
 
-`BookingService` nhận port qua constructor:
+`BookingService` receives the port via its constructor:
 
 ```java
 public final class BookingService {
@@ -118,34 +118,34 @@ public final class BookingService {
 
     public void confirm(String bookingId) {
         if (bookingId == null || bookingId.isBlank()) {
-            throw new IllegalArgumentException("bookingId không hợp lệ");
+            throw new IllegalArgumentException("Invalid bookingId");
         }
         repository.markConfirmed(bookingId);
     }
 }
 ```
 
-Adapter hạ tầng triển khai:
+The infrastructure adapter implements it:
 
 ```java
-// Minh họa ý tưởng; không phải implementation JDBC hoàn chỉnh.
+// Conceptual illustration; not a complete JDBC implementation.
 public final class JdbcBookingRepository implements BookingRepository {
-    // Nhận client/JDBC abstraction cần thiết từ bootstrap.
-    // ... constructor và field ...
+    // Receives required client/JDBC abstraction from bootstrap.
+    // ... constructor and fields ...
 
     @Override
     public void markConfirmed(String bookingId) {
-        // Chuyển yêu cầu của application sang thao tác lưu trữ.
-        // SQL, transaction và mapping lỗi được xử lý ở biên thích hợp.
+        // Translates the application's request into a persistence operation.
+        // SQL, transactions, and error mapping are handled at the proper boundary.
     }
 }
 ```
 
-Những đoạn trên minh họa **ranh giới kiểu và trách nhiệm**, không phải một bộ tệp độc lập có thể biên dịch ngay như chương trình Java thuần ở mục 6.
+The snippets above illustrate **type and responsibility boundaries**, not a standalone set of files that compiles immediately like the plain-Java program in section 6.
 
-### Ai sở hữu abstraction?
+### Who owns the abstraction?
 
-Nếu `BookingRepository` mô tả khả năng mà use case cần, ứng viên hợp lý là đặt nó ở **application** (hoặc domain nếu chính domain thật sự cần hợp đồng đó), không phải trong package chỉ chuyên JDBC.
+If `BookingRepository` describes a capability needed by a use case, a reasonable place for it is **application** (or domain if the domain itself genuinely needs that contract), not inside a package dedicated solely to JDBC.
 
 ```text
 com.example.booking
@@ -164,63 +164,63 @@ com.example.booking
     └── ApplicationConfiguration.java
 ```
 
-Chiều phụ thuộc mã nguồn mong muốn:
+Desired source-code dependency direction:
 
 ```mermaid
 flowchart TD
     APP["application / BookingService"]
     PORT["application.port.out / BookingRepository"]
     INFRA["infrastructure / JdbcBookingRepository"]
-    BOOT["bootstrap / cấu hình container"]
-    APP -->|"sử dụng hợp đồng"| PORT
+    BOOT["bootstrap / container configuration"]
+    APP -->|"uses contract"| PORT
     INFRA -->|"implements"| PORT
-    BOOT -. "chọn và đăng ký thành phần" .-> APP
-    BOOT -. "chọn adapter"| INFRA
+    BOOT -. "selects and registers components" .-> APP
+    BOOT -. "selects adapter" .-> INFRA
 ```
 
-Trong runtime, `BookingService` vẫn **gọi phương thức trên adapter** thông qua interface. Nhưng phần mã của service **không cần import lớp hạ tầng**. Chính phần code cấu hình lắp ghép (composition root hoặc module cấu hình framework) được phép biết cả hai.
+At runtime, `BookingService` still **invokes methods on the adapter** through the interface. However, the service's code **does not need to import infrastructure classes**. The wiring configuration code (composition root or framework configuration module) is the part permitted to know both.
 
-**Nơi đặt tệp không phải tiêu chí duy nhất.** Nếu interface ở `application.port.out` nhưng trả về `ResultSet`, nhận `EntityManager` hoặc ném `SQLException` như một phần hợp đồng buộc nghiệp vụ xử lý, chi tiết hạ tầng vẫn rò rỉ vào lõi. Cần xem cả tên method, kiểu tham số/trả về, quy ước lỗi và ngữ nghĩa hợp đồng.
+**File location is not the only criterion.** If an interface sits in `application.port.out` yet returns `ResultSet`, accepts `EntityManager`, or throws `SQLException` as part of a contract forcing business logic to handle it, infrastructure details still leak into the core. Examine method names, parameter/return types, error conventions, and contract semantics as well.
 
-### Có phải mọi class đều cần interface?
+### Does every class need an interface?
 
-Không. Một value object thuần hoặc phép tính nội bộ đơn giản có thể được dùng trực tiếp. Interface hữu ích khi nó biểu diễn **ranh giới thay thế hoặc hợp đồng ổn định** mà consumer thật sự cần, không phải vì muốn mọi class có tiền tố `I` hay vì component scan đang dùng.
+No. A pure value object or simple internal calculation can be used directly. An interface is useful when it represents a **substitutable boundary or stable contract** that consumers truly need—not because you want every class prefixed with `I` or because component scanning is being used.
 
-## 5. Khám phá thành phần, lựa chọn bean và constructor injection là các bước khác nhau
+## 5. Component Discovery, Bean Selection, and Constructor Injection Are Separate Steps
 
-Một dòng thời gian đơn giản cho container:
+A simplified conceptual timeline for a container:
 
 ```mermaid
 flowchart LR
-    SCAN["Tìm/nhận định nghĩa bean"]
-    REG["Đăng ký ứng viên và metadata"]
-    RESOLVE["Chọn bean phù hợp dependency"]
-    CREATE["Tạo instance, áp dụng scope/lifecycle"]
-    INJECT["Cấp tham chiếu cho constructor"]
-    RUN["Consumer sử dụng hợp đồng"]
+    SCAN["Find/discover bean definitions"]
+    REG["Register candidates and metadata"]
+    RESOLVE["Select bean matching dependency"]
+    CREATE["Create instance, apply scope/lifecycle"]
+    INJECT["Supply reference to constructor"]
+    RUN["Consumer uses contract"]
 
     SCAN --> REG --> RESOLVE --> CREATE --> INJECT --> RUN
 ```
 
-Đây là **mô hình khái niệm**, không phải thứ tự triển khai bắt buộc của mọi framework. Một số bean được tạo lazy, một số có proxy, có bean được đăng ký tường minh không qua scan, và các bước có thể được container tổ chức theo cách khác.
+This is a **conceptual model**, not a mandatory execution order for every framework. Some beans are created lazily, some use proxies, some are registered explicitly without scanning, and containers may organize steps differently.
 
-Tách từng trách nhiệm giúp hiểu lỗi:
+Separating each responsibility helps diagnose errors:
 
-| Hiện tượng | Nhóm nguyên nhân có thể có | Bước kiểm tra |
+| Symptom | Possible cause group | What to check |
 | --- | --- | --- |
-| Container không có bean `BookingRepository` | Adapter không được đăng ký hoặc ngoài vùng scan; thiếu `@Bean`/module cấu hình. | Kiểm tra phạm vi quét và cách đăng ký implementation. |
-| Có nhiều bean tương thích `BookingRepository` | Không có quy tắc chọn duy nhất cho injection point. | Kiểm tra bean candidates, cấu hình chọn, qualifier/primary nếu phù hợp. |
-| Đã tiêm thành công nhưng logic vẫn gắn chặt JDBC | Consumer hoặc contract biết chi tiết hạ tầng. | Refactor hợp đồng và hướng phụ thuộc; annotation không giải quyết. |
-| Bean được tiêm nhưng yêu cầu đầu tiên mới lỗi | Lazy target, resource chưa kết nối, dependency ngoài bị lỗi. | Kiểm tra thời điểm tạo, readiness và xử lý lỗi runtime. |
-| Một service singleton giữ dữ liệu của request trước | Chọn scope/lifetime sai; trạng thái mutable dùng chung. | Tách dữ liệu request khỏi field sống lâu hoặc dùng scope thích hợp. |
+| Container lacks a `BookingRepository` bean | Adapter is not registered or outside scan scope; missing `@Bean`/config module. | Check scan scope and implementation registration. |
+| Multiple compatible `BookingRepository` beans | No unique selection rule for the injection point. | Check bean candidates, selection config, qualifier/primary if appropriate. |
+| Injected successfully, yet logic remains tied to JDBC | Consumer or contract knows infrastructure details. | Refactor contracts and dependency direction; annotations will not fix this. |
+| Bean injected, yet first request fails | Lazy target, unconnected resource, or external dependency failure. | Check creation timing, readiness, and runtime error handling. |
+| A singleton service retains data from a previous request | Wrong scope/lifetime chosen; shared mutable state. | Separate per-request data from long-lived fields or use an appropriate scope. |
 
-“Được container phát hiện” chỉ là **một tiền đề của việc lắp ghép**. Bước tiếp theo là chọn được implementation thỏa kiểu, scope và các điều kiện cấu hình. Sau khi wiring xong, vẫn phải kiểm tra chính sách nghiệp vụ và vận hành.
+"Discovered by the container" is only **one prerequisite of wiring**. The next step is selecting an implementation that satisfies type, scope, and configuration conditions. After wiring succeeds, business policies and operational behavior still need testing.
 
-## 6. Ví dụ tự chạy bằng Java thuần: hợp đồng đúng trước framework
+## 6. Standalone Plain-Java Example: Right Contracts Before Framework
 
-Để tránh phụ thuộc annotation, ta xây dựng cùng cấu trúc bằng **Java 11 trở lên** và composition root tường minh. Sau đó sẽ xem cách framework có thể thay thế **cơ chế lắp ghép** mà không thay đổi bản chất hợp đồng.
+To avoid annotation dependency, let us build the same structure using **Java 11 or later** and an explicit composition root. Afterward we will see how a framework can replace the **wiring mechanism** without changing the nature of the contracts.
 
-Lưu toàn bộ đoạn sau vào **`Main.java`**:
+Save the entire snippet below into **`Main.java`**:
 
 ```java
 import java.util.HashSet;
@@ -228,7 +228,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public class Main {
-    // Outbound port theo nhu cầu use case.
+    // Outbound port shaped by use-case needs.
     interface BookingRepository {
         void markConfirmed(String bookingId);
     }
@@ -237,7 +237,7 @@ public class Main {
         void notifyConfirmed(String bookingId, String destination);
     }
 
-    // Chính sách/use case không biết class triển khai.
+    // Policy/use case unaware of implementation classes.
     static final class BookingService {
         private final BookingRepository repository;
         private final BookingNotifier notifier;
@@ -252,11 +252,11 @@ public class Main {
         void confirm(String bookingId, String destination) {
             if (bookingId == null || bookingId.isBlank()) {
                 throw new IllegalArgumentException(
-                        "bookingId không hợp lệ");
+                        "Invalid bookingId");
             }
             if (destination == null || destination.isBlank()) {
                 throw new IllegalArgumentException(
-                        "destination không hợp lệ");
+                        "Invalid destination");
             }
 
             repository.markConfirmed(bookingId);
@@ -264,7 +264,7 @@ public class Main {
         }
     }
 
-    // Adapter chỉ biết cách lưu trong bộ nhớ ở ví dụ.
+    // Adapter knows only in-memory storage in this example.
     static final class InMemoryBookingRepository
             implements BookingRepository {
         private final Set<String> confirmed = new HashSet<>();
@@ -279,52 +279,52 @@ public class Main {
         }
     }
 
-    // Adapter chỉ biết cách xuất thông báo ra console.
+    // Adapter knows only printing notifications to the console.
     static final class ConsoleBookingNotifier implements BookingNotifier {
         @Override
         public void notifyConfirmed(String bookingId, String destination) {
             System.out.println(
-                    "Gửi xác nhận " + bookingId + " tới " + destination);
+                    "Sent confirmation " + bookingId + " to " + destination);
         }
     }
 
-    // Composition root: nơi chọn và tạo các implementation.
+    // Composition root: where implementations are chosen and instantiated.
     public static void main(String[] args) {
         InMemoryBookingRepository repository =
                 new InMemoryBookingRepository();
         BookingNotifier notifier = new ConsoleBookingNotifier();
 
         BookingService service = new BookingService(repository, notifier);
-        service.confirm("B-101", "khach@example.com");
+        service.confirm("B-101", "customer@example.com");
 
-        System.out.println("Đã lưu? " + repository.isConfirmed("B-101"));
+        System.out.println("Saved? " + repository.isConfirmed("B-101"));
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Gửi xác nhận B-101 tới khach@example.com
-Đã lưu? true
+Sent confirmation B-101 to customer@example.com
+Saved? true
 ```
 
-Từ code này có thể tách ba câu hỏi:
+From this code we can separate three questions:
 
-1. **Hợp đồng nào ổn định?** `BookingService` chỉ cần `BookingRepository` và `BookingNotifier` với hai hành vi đặt tên theo use case.
-2. **Implementation nào được cấp?** `InMemoryBookingRepository` và `ConsoleBookingNotifier`, do `Main.main()` quyết định.
-3. **Container tham gia ở đâu nếu sau này cần?** Có thể thay phần tạo và kết nối đối tượng trong `main()` bằng cơ chế đăng ký/giải quyết bean của framework mà **không cần đưa SQL hoặc metadata framework vào use case**.
+1. **Which contracts are stable?** `BookingService` only needs `BookingRepository` and `BookingNotifier` with two behaviors named after the use case.
+2. **Which implementations are supplied?** `InMemoryBookingRepository` and `ConsoleBookingNotifier`, decided by `Main.main()`.
+3. **Where does a container participate if needed later?** Object creation and wiring in `main()` can be replaced by a framework's bean registration/resolution mechanism **without introducing SQL or framework metadata into the use case**.
 
-### Kiểm thử bằng fake, không cần component scan
+### Testing with fakes, without component scanning
 
-Thêm class sau **ngoài class `Main`** vào cuối cùng tệp `Main.java`:
+Add the following class **outside class `Main`** at the end of `Main.java`:
 
 ```java
 class BookingServiceTest {
@@ -360,12 +360,12 @@ class BookingServiceTest {
         service.confirm("B-202", "test@example.com");
 
         if (!"B-202".equals(repository.lastConfirmed)) {
-            throw new AssertionError("Repository nhận sai mã");
+            throw new AssertionError("Repository received wrong ID");
         }
         if (!"B-202".equals(notifier.lastBookingId)
                 || !"test@example.com".equals(notifier.lastDestination)
                 || notifier.calls != 1) {
-            throw new AssertionError("Notifier nhận sai dữ liệu");
+            throw new AssertionError("Notifier received wrong data");
         }
 
         boolean rejected = false;
@@ -375,36 +375,36 @@ class BookingServiceTest {
             rejected = true;
         }
         if (!rejected) {
-            throw new AssertionError("Phải từ chối bookingId rỗng");
+            throw new AssertionError("Must reject blank bookingId");
         }
 
-        System.out.println("PASS: hợp đồng và use case được kiểm thử độc lập");
+        System.out.println("PASS: contract and use case tested independently");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java BookingServiceTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-PASS: hợp đồng và use case được kiểm thử độc lập
+PASS: contract and use case tested independently
 ```
 
-Bài test không tải context, không quét annotation và không cần database. Điều này chứng minh **thiết kế hợp đồng đủ rõ để dựng fake và kiểm thử hành vi**. Nó **chưa chứng minh** container thật tìm đúng component, tiêm đúng bean, tạo đúng proxy/scope hoặc adapter production hoạt động.
+The test loads no context, scans no annotations, and needs no database. This proves **the contract design is clear enough to build fakes and test behavior**. It **does not prove** that the real container discovers the right components, injects the right beans, creates the right proxies/scopes, or that production adapters work.
 
-> **Ghi chú phạm vi:** `HashSet` là bộ nhớ mẫu đơn luồng, không phải giải pháp lưu trữ production hoặc kho dữ liệu an toàn khi nhiều request cập nhật đồng thời. DI không tự mang lại thread safety, transaction hay độ bền dữ liệu.
+> **Scope note:** `HashSet` is a single-threaded sample store, not a production persistence solution or a safe data store under concurrent updates. DI does not by itself provide thread safety, transactions, or durability.
 
-## 7. Mang cùng thiết kế vào framework: hai cách đăng ký
+## 7. Bringing the Same Design into a Framework: Two Registration Approaches
 
-Vẫn giữ nguyên ý nghĩa hai hợp đồng `BookingRepository` và `BookingNotifier`, ta có thể dùng framework để cấp instance. Hai ví dụ dưới đây là **mẫu minh họa Spring**: cần thư viện, cấu hình ứng dụng và các tệp/package thích hợp, **không phải** phần tiếp nối có thể dán trực tiếp vào `Main.java` của mục 6 để chạy bằng `javac` thuần.
+Keeping the exact meaning of the two contracts `BookingRepository` and `BookingNotifier`, we can let a framework supply instances. The two examples below are **Spring illustrative patterns**: they require libraries, application configuration, and proper files/packages, and are **not** continuations you can paste straight into `Main.java` from section 6 to run with plain `javac`.
 
-### Cách A — Component scanning với stereotype
+### Approach A — Component scanning with stereotypes
 
 ```java
 // application.port.out.BookingRepository.java
@@ -439,20 +439,20 @@ public class InMemoryBookingRepository implements BookingRepository {
 }
 ```
 
-Các khối trong chú thích là **các tệp riêng** của một dự án Spring, không phải ba kiểu `public` trong cùng một tệp Java.
+The blocks in comments represent **separate files** in a Spring project, not three `public` types inside a single Java file.
 
-Nếu container **được cấu hình quét** các package phù hợp, nó có thể phát hiện `BookingService` và `InMemoryBookingRepository`. Sau đó nó có thể giải quyết tham số `BookingRepository` trong constructor của service thành instance của adapter được đăng ký.
+If the container **is configured to scan** the appropriate packages, it can detect `BookingService` and `InMemoryBookingRepository`. Then it can resolve the `BookingRepository` parameter in the service's constructor to the registered adapter instance.
 
-Tại sao **`BookingRepository` không có `@Component`**? Vì interface chỉ diễn đạt **hợp đồng**, không phải object cụ thể để framework khởi tạo bằng constructor thông thường. Container cần biết có **implementation hoặc factory tương ứng**. Việc đánh dấu một interface bằng annotation không tự làm xuất hiện một instance triển khai phù hợp.
+Why does **`BookingRepository` not have `@Component`**? Because an interface only expresses a **contract**, not a concrete object for the framework to instantiate via an ordinary constructor. The container needs a **corresponding implementation or factory**. Annotating an interface does not cause a matching implementation instance to materialize on its own.
 
-**Lưu ý:** một constructor duy nhất thường không cần viết `@Autowired` trong cách dùng Spring thông dụng; đó là chi tiết tiện ích của framework. Dù có hay không `@Autowired`, thiết kế tốt vẫn đến từ **các tham số constructor bắt buộc và hợp đồng của chúng**.
+**Note:** a single constructor usually does not need `@Autowired` in standard Spring usage; that is a framework convenience detail. With or without `@Autowired`, good design still comes from **required constructor parameters and their contracts**.
 
-### Cách B — Đăng ký tường minh bằng `@Bean`
+### Approach B — Explicit registration with `@Bean`
 
-Trong trường hợp muốn giữ cả service và adapter hoàn toàn không biết annotation framework, có thể để Java configuration chọn và lắp ghép:
+When you want both the service and adapters to remain completely unaware of framework annotations, Java configuration can select and wire them:
 
 ```java
-// Một mẫu cấu hình Spring minh họa, không dán vào Main.java thuần.
+// An illustrative Spring configuration pattern; do not paste into plain Main.java.
 @org.springframework.context.annotation.Configuration
 public class BookingConfiguration {
 
@@ -475,21 +475,21 @@ public class BookingConfiguration {
 }
 ```
 
-Trong cách B, giả định các class `BookingService`, `InMemoryBookingRepository` và `ConsoleBookingNotifier` **không đồng thời được đăng ký lại qua scanning**, trừ khi cấu hình cố ý quản lý nhiều bean. `@Bean` thể hiện trực tiếp composition root ở dạng cấu hình container: chỗ này biết lớp triển khai; consumer vẫn giữ dependency contract.
+In Approach B, it is assumed that `BookingService`, `InMemoryBookingRepository`, and `ConsoleBookingNotifier` are **not simultaneously registered again via scanning**, unless configuration intentionally manages multiple beans. `@Bean` directly expresses the composition root as container configuration: this place knows concrete classes; the consumer keeps its dependency contracts.
 
-### So sánh hai cách
+### Comparing the two approaches
 
-| Cách | Nguồn định nghĩa bean | Ưu điểm | Cần chú ý |
+| Approach | Source of bean definitions | Pros | Watch out for |
 | --- | --- | --- | --- |
-| **Scan + stereotype** | Annotation trên class và phạm vi quét | Tiện khi nhiều component, ít code registration. | Phụ thuộc phạm vi scan; có thể đăng ký quá nhiều/thiếu bean; module lõi có thể bị gắn annotation framework. |
-| **`@Bean` tường minh** | Phương thức cấu hình tạo object | Wiring và lựa chọn implementation có vị trí rõ, hỗ trợ giữ core thuần Java. | Cần duy trì cấu hình; tránh đăng ký trùng với scan. |
-| **DI thủ công** | `new` và constructor trong `main()` | Không cần container; cơ chế rõ ràng, dễ học và kiểm thử. | Khi graph, scope/lifecycle phức tạp sẽ tốn công quản lý. |
+| **Scan + stereotypes** | Annotations on classes and scan scope | Convenient with many components, minimal registration code. | Depends on scan scope; can over-register or miss beans; core modules may acquire framework annotations. |
+| **Explicit `@Bean`** | Configuration methods creating objects | Wiring and implementation selection live in a clear place, helping keep core plain Java. | Configuration must be maintained; avoid duplicate registration alongside scanning. |
+| **Manual DI** | `new` and constructors in `main()` | No container needed; clear mechanics, easy to learn and test. | As graphs, scopes/lifecycles grow complex, manual management takes more effort. |
 
-**Không có một cách đăng ký phù hợp tuyệt đối.** Quan trọng là đừng để cơ chế đăng ký quyết định ngược lại việc thiết kế hợp đồng nghiệp vụ.
+**There is no universally right registration method.** What matters is not letting the registration mechanism dictate business contract design in reverse.
 
-## 8. Nhiều implementation: cấu hình chọn bean khác với chính sách nghiệp vụ
+## 8. Multiple Implementations: Bean Selection Configuration Differs from Business Policy
 
-Giả sử có hai implementation:
+Suppose there are two implementations:
 
 ```java
 @Repository
@@ -499,13 +499,13 @@ class JdbcBookingRepository implements BookingRepository { /* ... */ }
 class InMemoryBookingRepository implements BookingRepository { /* ... */ }
 ```
 
-Đoạn trên chỉ **minh họa các class ứng viên**, không phải tệp Java hoàn chỉnh. Nếu cả hai được đăng ký và có một injection point yêu cầu một `BookingRepository`, container cần biết **chọn cái nào**. Việc có interface **không tự phân xử** hai implementation.
+The snippet above only **illustrates candidate classes**, not a complete Java file. If both are registered and an injection point requests a single `BookingRepository`, the container needs to know **which one to pick**. Having an interface **does not arbitrate** between two implementations on its own.
 
-Trong Spring, có thể dùng `@Qualifier`, `@Primary`, profile/conditional registration hoặc một cấu hình `@Bean` chọn triển khai tùy thiết kế. Nhưng đây là **quyết định lắp ghép**; nó không thay thế hợp đồng `markConfirmed`.
+In Spring, you can use `@Qualifier`, `@Primary`, profiles/conditional registration, or a `@Bean` configuration choosing the implementation depending on design. Yet that is a **wiring decision**; it does not replace the `markConfirmed` contract.
 
-### Tránh để annotation lựa chọn làm rò rỉ hạ tầng vào ứng dụng
+### Avoid letting selection annotations leak infrastructure into the application
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -517,49 +517,49 @@ class BookingService {
 }
 ```
 
-Đây không nhất thiết là lỗi trong mọi hệ thống, nhưng tên bean `jdbcBookingRepository` đã đưa **quyết định chọn công nghệ** vào chữ ký consumer. Nếu mục tiêu là ứng dụng không biết triển khai, nên chuyển quyết định lựa chọn vào cấu hình/wiring ở biên.
+This is not necessarily wrong in every system, but the bean name `jdbcBookingRepository` brings a **technology choice** into the consumer's signature. If the goal is an application unaware of implementations, move the selection decision to configuration/wiring at the boundary.
 
-Trong một dự án nhỏ, dùng `@Qualifier` ở vị trí phù hợp có thể đơn giản và minh bạch. Khi cân nhắc, hãy hỏi: “Nếu đổi repository từ JDBC sang adapter API, class nào cần sửa?” Nếu bắt buộc sửa service chỉ vì tên bean, coupling về cấu hình đã lan vào nghiệp vụ.
+In a small project, using `@Qualifier` in appropriate places can be simple and transparent. When weighing it, ask: "If we switch the repository from JDBC to an API adapter, which classes must change?" If the service must be modified solely because of a bean name, configuration coupling has leaked into business logic.
 
-### Khi lựa chọn thay đổi theo từng request
+### When selection varies per request
 
-Một trường hợp khác là mỗi request cần chiến lược khác nhau, ví dụ email hay SMS. Lúc này không nên chỉ chọn một bean cố định khi ứng dụng khởi động rồi mong container tự đổi theo `request.channel`. Có thể inject một **selector/factory có hợp đồng hẹp** nhận dữ liệu request và trả về một strategy đã đăng ký.
+Another scenario is when each request needs a different strategy, such as email vs. SMS. In that case, do not pick a single fixed bean at startup and expect the container to switch dynamically by `request.channel`. Instead, inject a **narrowly contracted selector/factory** that takes request data and returns a registered strategy.
 
-Đây là **chính sách lựa chọn runtime của ứng dụng**, khác với **bean discovery** và khác với `@Primary` dùng để chọn ứng viên mặc định ở injection point.
+This is **runtime application selection policy**, distinct from **bean discovery** and distinct from `@Primary` used to select a default candidate at an injection point.
 
-## 9. Scan không phải “ranh giới kiến trúc”
+## 9. Scanning Is Not an "Architectural Boundary"
 
-Một hệ thống có thể khai báo:
+A system might declare:
 
 ```java
 @ComponentScan("com.example")
 ```
 
-Container được phép tìm component trong phạm vi đã cấu hình. Điều đó **không kiểm tra được** những quy tắc như:
+The container is permitted to find components within the configured scope. That **does not enforce** rules such as:
 
-- Package `application` có import `infrastructure` hay không?
-- `BookingService` có giữ đúng một trách nhiệm nghiệp vụ hay chứa cả SQL, HTTP và UI formatting?
-- `BookingRepository` có phương thức mang ý nghĩa use case hay chỉ sao chép API của ORM?
-- Có vòng phụ thuộc giữa các module không?
-- Dữ liệu theo request có bị giữ trong singleton không?
+- Does package `application` import `infrastructure`?
+- Does `BookingService` retain a single business responsibility or contain SQL, HTTP, and UI formatting?
+- Do `BookingRepository` methods express use-case intent or merely mirror an ORM's API?
+- Are there circular dependencies between modules?
+- Is per-request data being held inside a singleton?
 
-Annotation khám phá thành phần và dependency graph ở **mức container** khác với dependency graph ở **mức mã nguồn**. Dù container có lắp thành công, hướng phụ thuộc mã nguồn vẫn có thể sai.
+Component discovery annotations and the **container-level** dependency graph differ from the **source-code-level** dependency graph. Even when the container wires everything successfully, source dependency direction can still be wrong.
 
-### Không để component scanning lan tùy tiện qua mọi module
+### Do not let component scanning sprawl arbitrarily across modules
 
-Trong hệ thống lớn, quét rộng có thể vô tình đăng ký các implementation dành cho thử nghiệm, nhiều bean cùng kiểu hoặc những class không nên được khởi tạo tại môi trường hiện tại. Quét quá hẹp thì class có annotation vẫn **không được phát hiện**.
+In a large system, broad scanning can accidentally register test/experimental implementations, multiple beans of the same type, or classes that should not be instantiated in the current environment. Overly narrow scanning leaves annotated classes **undiscovered**.
 
-Vì vậy, thiết kế package/module và phạm vi scan là **quyết định cấu hình**, không phải thuộc tính tự có của annotation. Một component hợp lệ nhưng nằm ngoài scan path vẫn có thể không thành bean.
+Therefore, package/module design and scan scope are **configuration decisions**, not inherent properties of annotations. A valid component outside the scan path still may not become a bean.
 
-Khi muốn kiểm soát rõ sự lắp ghép giữa module, có thể dùng cấu hình tường minh hoặc các cơ chế registration có chủ đích, thay vì dựa vào kỳ vọng “mọi `@Component` sẽ được tìm thấy”.
+When you want explicit control over wiring across modules, use explicit configuration or deliberate registration mechanisms rather than relying on an assumption that "every `@Component` will be found."
 
-## 10. Constructor, scope và lifecycle vẫn phải được thiết kế đúng
+## 10. Constructors, Scopes, and Lifecycles Still Must Be Designed Properly
 
-Container có thể tạo object giúp lập trình viên, nhưng không thể tự suy ra mọi bất biến ứng dụng.
+A container can instantiate objects for the developer, but it cannot deduce every application invariant automatically.
 
-### Dependency bắt buộc
+### Required dependencies
 
-Constructor nên thể hiện những collaborator bắt buộc:
+The constructor should express required collaborators:
 
 ```java
 BookingService(
@@ -567,95 +567,95 @@ BookingService(
     BookingNotifier notifier)
 ```
 
-Việc container cung cấp instance không thay thế kiểm tra `null`, hợp đồng dữ liệu hoặc điều kiện nghiệp vụ trong trường hợp cần kiểm tra. Một setter có annotation injection vẫn có thể che trạng thái thiếu dependency nếu class được sử dụng ngoài container hoặc cấu hình không bảo đảm setter đã được gọi trước khi sử dụng.
+Having the container supply instances does not replace `null` checks, data contracts, or business preconditions where validation is needed. A setter with an injection annotation can still mask a missing-dependency state if the class is used outside the container or configuration fails to ensure the setter ran before use.
 
-### Scope không được suy ra từ stereotype
+### Scope cannot be inferred from stereotypes
 
-Không nên hiểu `@Service` là “class tự an toàn khi dùng chung” hoặc `@Repository` là “tự quản lý giao dịch”. Scope và lifecycle được quyết định bởi framework, cấu hình và cách tạo object. Nếu một instance được chia sẻ nhiều request, trạng thái mutable bên trong phải phù hợp với truy cập đồng thời.
+Do not interpret `@Service` as "automatically safe to share" or `@Repository` as "manages transactions on its own." Scope and lifecycle are governed by the framework, configuration, and how objects are instantiated. If an instance is shared across multiple requests, internal mutable state must be safe for concurrent access.
 
 ```java
 @Service
 class UnsafeBookingService {
-    private String currentCustomer; // Trạng thái theo request giữ ở field.
+    private String currentCustomer; // Per-request state held in a field.
 
     void confirm(String customer) {
         currentCustomer = customer;
-        // Hai request có thể ghi đè trước khi xử lý xong.
+        // Two requests can overwrite each other before finishing.
     }
 }
 ```
 
-Dù class có `@Service` và được quản lý bởi container, trạng thái `currentCustomer` như vậy vẫn có thể gây race khi nhiều request dùng chung instance. Nên truyền dữ liệu theo request qua **tham số phương thức** hoặc tổ chức scope phù hợp.
+Even though the class has `@Service` and is managed by the container, state like `currentCustomer` can still race when concurrent requests share the instance. Pass per-request data via **method parameters** or design an appropriate scope.
 
-### Proxy và thời điểm khởi tạo
+### Proxies and instantiation timing
 
-Container đôi khi inject **proxy** thay vì target thật, ví dụ để hỗ trợ scope, lazy hoặc AOP. Constructor consumer nhận một tham chiếu khác `null` không chứng minh target đã được tạo hoặc backend đã kết nối thành công.
+Containers sometimes inject a **proxy** instead of the real target—for example, to support scopes, laziness, or AOP. A consumer constructor receiving a non-`null` reference does not prove the target has been instantiated or the backend is connected.
 
-Với cơ chế proxy-based interception, một lời gọi nội bộ từ target qua `this.method()` có thể không đi qua proxy, khiến hành vi như transaction/security advice không áp dụng theo cách người viết kỳ vọng. Những giới hạn này phụ thuộc công nghệ; annotation khám phá không tự định nghĩa hành vi AOP.
+With proxy-based interception, an internal call from the target via `this.method()` may bypass the proxy, causing behaviors like transaction/security advice not to apply as expected. These limits depend on the technology; discovery annotations do not define AOP behavior by themselves.
 
-### Quyền sở hữu tài nguyên
+### Resource ownership
 
-Nếu adapter giữ connection pool, HTTP client hoặc thread pool, cần xác định ai tạo, ai sở hữu và ai đóng. Một số container hỗ trợ lifecycle callback, nhưng **factory/constructor mở tài nguyên rồi thất bại trước khi bàn giao** vẫn cần dọn tài nguyên nội bộ phù hợp. Đừng cho consumer nghiệp vụ đóng một dependency dùng chung chỉ vì nó được inject vào field.
+If an adapter holds a connection pool, HTTP client, or thread pool, clarify who creates, owns, and closes it. Some containers support lifecycle callbacks, yet a **factory/constructor that opens a resource and fails before handing it off** still needs proper internal cleanup. Never let a business consumer close a shared dependency just because it was injected into a field.
 
-## 11. Tách unit test hợp đồng khỏi test container
+## 11. Separating Contract Unit Tests from Container Tests
 
-**Unit test Java thuần** ở mục 6 trả lời:
+**Plain-Java unit tests** in section 6 answer:
 
-- Khi cấp fake `BookingRepository`, service có gọi đúng `markConfirmed` không?
-- Khi input rỗng, service có từ chối trước khi ghi dữ liệu không?
-- Service có thể hoạt động không cần quét annotation hoặc khởi động ứng dụng hoàn chỉnh không?
+- When given a fake `BookingRepository`, does the service call `markConfirmed` properly?
+- Given blank input, does the service reject it before writing data?
+- Can the service operate without annotation scanning or booting the full application?
 
-Nhưng những điều sau cần **kiểm thử tích hợp với framework/cấu hình thật** khi chúng quan trọng:
+However, the following require **integration tests with the real framework/configuration** when they matter:
 
-| Mục tiêu | Loại kiểm thử phù hợp | Vì sao |
+| Goal | Suitable test type | Why |
 | --- | --- | --- |
-| `BookingService` áp dụng quy tắc xác nhận đúng | Unit test với fake Java thuần. | Không phụ thuộc cơ chế tạo bean. |
-| Không có bean bị thiếu do sai scan path | Context/bootstrap test. | Cần chạy cơ chế registration thật. |
-| Nhiều implementation được chọn đúng profile | Configuration/container test. | Phụ thuộc điều kiện và registration thực tế. |
-| Injection theo qualifier/primary đúng | Container wiring test. | Giải quyết ứng viên là trách nhiệm container. |
-| Transaction/security advice được gọi | Integration test qua proxy/interceptor thật. | Unit test trực tiếp `new` bỏ qua hành vi proxy. |
-| Resource target được đóng đúng scope | Lifecycle/integration test. | Phụ thuộc scope/callback và owner thực tế. |
-| Database hoặc API thật hoạt động | Adapter/integration test có hạ tầng kiểm soát. | Fake không chứng minh tính đúng đắn của adapter thật. |
+| `BookingService` applies confirmation rules properly | Unit test with plain-Java fakes. | Does not depend on bean creation mechanics. |
+| No bean missing due to wrong scan path | Context/bootstrap test. | Needs to run actual registration mechanics. |
+| Multiple implementations selected per profile | Configuration/container test. | Depends on real conditions and registration. |
+| Injection via qualifier/primary is right | Container wiring test. | Candidate resolution is the container's responsibility. |
+| Transaction/security advice is invoked | Integration test through real proxy/interceptor. | Direct `new` in unit tests bypasses proxy behavior. |
+| Target resource closed per scope | Lifecycle/integration test. | Depends on actual scope/callbacks and owner. |
+| Real database or API works | Adapter/integration test with controlled infrastructure. | Fakes do not prove real adapter correctness. |
 
-Không nên bắt buộc mọi unit test khởi động toàn bộ container nếu muốn kiểm tra một hàm nghiệp vụ đơn giản. Ngược lại, không nên lấy kết quả unit test qua fake làm bằng chứng rằng scanning, profile, bean ambiguity hoặc proxy của framework đều đúng.
+Do not force every unit test to boot the whole container just to check a simple business rule. Conversely, do not treat unit-test passes with fakes as proof that framework scanning, profiles, bean ambiguity, or proxies are configured properly.
 
-## 12. Quy trình chuyển từ DI thủ công sang DI framework mà không mất ranh giới
+## 12. Process for Migrating from Manual DI to Framework DI Without Losing Boundaries
 
-1. **Viết use case Java thuần trước.** Định nghĩa hành vi nghiệp vụ và các collaborator mà use case thật sự cần.
-2. **Thiết kế abstraction theo nhu cầu consumer.** Ưu tiên method mang nghĩa nghiệp vụ, kiểu dữ liệu phù hợp và hợp đồng lỗi rõ ràng.
-3. **Tạo adapter hạ tầng riêng.** Adapter biết SQL/HTTP/SDK cụ thể; consumer không biết.
-4. **Lắp ghép thủ công một lần.** Tạo adapter và cấp qua constructor tại `main()`; dùng fake xác minh service độc lập.
-5. **Chọn cơ chế registration khi cần framework.** Có thể dùng scan/stereotype hoặc `@Bean`, tránh đăng ký trùng ngoài ý muốn.
-6. **Rà soát candidate resolution.** Mỗi injection point có implementation phù hợp chưa? Nếu nhiều bean, quyết định cấu hình ở nơi nào?
-7. **Rà soát scope và vòng đời.** Instance nào được chia sẻ; resource nào cần đóng; dữ liệu request có bị giữ sai phạm vi không?
-8. **Kiểm tra cơ chế framework bằng integration test.** Đúng scan path, bean wiring, profile, proxy/lazy, lifecycle và lỗi bootstrap.
-9. **Giữ quyền thay implementation.** Thử đổi adapter tại cấu hình; nếu phải sửa chính sách nghiệp vụ vì đổi tên bean hoặc API SQL, xem lại ranh giới.
-10. **Không thêm abstraction vì hình thức.** Nếu một class không cần interface vì không có ranh giới rõ, không ép tạo chỉ để dễ scan.
+1. **Write the use case in plain Java first.** Define business behavior and the collaborators the use case genuinely needs.
+2. **Design abstractions around consumer needs.** Favor business-meaningful methods, suitable data types, and clear error contracts.
+3. **Create separate infrastructure adapters.** Adapters know specific SQL/HTTP/SDK details; consumers do not.
+4. **Wire manually once.** Construct adapters and pass them via constructor in `main()`; verify the service independently with fakes.
+5. **Choose a registration mechanism when adding a framework.** Use scan/stereotypes or `@Bean`, avoiding unintended duplicate registrations.
+6. **Audit candidate resolution.** Does every injection point have a suitable implementation? When multiple beans exist, where is selection configured?
+7. **Audit scopes and lifecycles.** Which instances are shared; which resources need closing; is request data retained in the wrong scope?
+8. **Verify framework mechanics with integration tests.** Correct scan paths, bean wiring, profiles, proxies/laziness, lifecycles, and bootstrap failures.
+9. **Preserve implementation substitutability.** Try swapping an adapter in configuration; if business policy must change just because of a bean name or SQL API, revisit boundaries.
+10. **Do not add abstractions purely for form.** If a class does not need an interface because there is no clear boundary, do not force one just to make scanning easier.
 
-Khi codebase phát triển, tiêu chí không phải **đếm bao nhiêu class có annotation**, mà là khả năng giải thích rõ: **service cần gì, ai sở hữu hợp đồng, ai chọn implementation, ai quản lý vòng đời, và thay đổi hạ tầng ảnh hưởng đến đâu**.
+As the codebase grows, the metric is not **counting how many classes carry annotations**, but being able to explain clearly: **what the service needs, who owns contracts, who selects implementations, who manages lifecycles, and how far infrastructure changes reach**.
 
-## 13. Bảng lỗi thường gặp
+## 13. Common Pitfalls Table
 
-| Nhận định hoặc cách làm | Vấn đề | Hướng xử lý |
+| Claim or practice | Problem | How to address |
 | --- | --- | --- |
-| “Thêm `@Service` là có thiết kế DI tốt.” | Stеreotype không quyết định ranh giới phụ thuộc. | Đánh giá constructor, hợp đồng và hướng coupling. |
-| “Interface có `@Component` thì container tự tạo implementation.” | Interface không tự cung cấp một object triển khai có thể khởi tạo theo cách thông thường. | Đăng ký adapter/factory thực tế. |
-| “`@Autowired` trên field là đủ thay constructor injection.” | Dependency bị giấu khỏi constructor, khó tạo class bằng Java thuần. | Ưu tiên constructor injection cho dependency bắt buộc. |
-| “Có interface thì nghiệp vụ đã độc lập công nghệ.” | Interface vẫn có thể lộ SQL, HTTP, ORM hoặc SDK. | Thiết kế port theo ngôn ngữ use case. |
-| “Quét toàn bộ package chắc chắn tốt hơn.” | Đăng ký nhầm component, trùng bean, khó kiểm soát startup. | Giới hạn phạm vi scan/registration có chủ đích. |
-| “Không inject được bean nghĩa là interface cần đổi.” | Có thể chỉ thiếu registration hoặc sai scan path. | Debug cấu hình container trước khi sửa contract. |
-| “Có hai implementation thì framework luôn tự chọn đúng.” | Injection point có thể mơ hồ hoặc lựa chọn sai ý định. | Chỉ rõ selection tại wiring/configuration. |
-| “Đặt `@Qualifier` tên JDBC trong mọi service là vô hại.” | Quyết định công nghệ lan sang consumer. | Nếu cần tách kiến trúc, chọn bean ở composition root/config. |
-| “`@Repository` tự làm mọi transaction và exception đúng.” | Chính sách giao dịch/lỗi phụ thuộc framework và cấu hình cụ thể. | Thiết kế contract lỗi, transaction boundary và test thực tế. |
-| “`@Service` dùng chung thì mọi field của nó thread-safe.” | Mutable state theo request có thể race. | Tránh lưu request data trong singleton; kiểm tra scope. |
-| “Bean khởi tạo xong nghĩa là backend luôn sẵn sàng.” | Client có thể kết nối lazy hoặc hỏng về sau. | Readiness/health và xử lý lỗi runtime. |
-| “Unit test qua fake chứng minh component scan đúng.” | Test không chạy container. | Thêm test riêng cho wiring/configuration. |
+| "Adding `@Service` gives you good DI design." | Stereotypes do not define dependency boundaries. | Evaluate constructors, contracts, and coupling direction. |
+| "An interface with `@Component` makes the container generate an implementation." | An interface does not provide a concrete instantiable object on its own. | Register an actual adapter/factory. |
+| "`@Autowired` on fields is enough instead of constructor injection." | Dependencies are hidden from the constructor, making plain-Java instantiation hard. | Prefer constructor injection for required dependencies. |
+| "Having an interface makes business logic tech-independent." | The interface can still expose SQL, HTTP, ORM, or SDK types. | Design ports in the language of the use case. |
+| "Scanning all packages is always safer." | Accidental component registration, duplicate beans, hard-to-control startup. | Restrict scan/registration scope deliberately. |
+| "Failing to inject a bean means the interface must change." | It might simply be missing registration or a wrong scan path. | Debug container configuration before changing contracts. |
+| "With two implementations, the framework always picks the right one." | The injection point may be ambiguous or pick the unintended one. | Specify selection explicitly in wiring/configuration. |
+| "Putting JDBC `@Qualifier` names in every service is harmless." | Technology choices leak into consumers. | If architectural separation matters, choose beans in the composition root/config. |
+| "`@Repository` makes every transaction and exception correct automatically." | Transaction/error behavior depends on framework and specific configuration. | Design error contracts, transaction boundaries, and run real tests. |
+| "A shared `@Service` has thread-safe fields." | Per-request mutable state can race. | Avoid storing request data in singletons; check scopes. |
+| "Bean initialization finished means the backend is always ready." | Clients may connect lazily or fail later. | Check readiness/health and handle runtime errors. |
+| "Unit tests with fakes prove component scanning is right." | Tests do not run the container. | Add dedicated tests for wiring/configuration. |
 
-## 14. Bài tập và gợi ý đối chiếu
+## 14. Exercises and Reference Hints
 
-### Bài 1 — Chỉ ra hai vấn đề độc lập
+### Exercise 1 — Identify two independent issues
 
-Xét:
+Consider:
 
 ```java
 @Service
@@ -672,42 +672,42 @@ public class PaymentService {
 }
 ```
 
-Giả định `StripeSdkClient` là lớp của thư viện/hạ tầng bên ngoài. Hãy trả lời: vì sao container có thể inject thành công mà nghiệp vụ vẫn coupling với SDK? Hợp đồng `PaymentGateway` nên mô tả hành vi gì và đặt ở đâu?
+Assume `StripeSdkClient` is an external library/infrastructure class. Explain: why can the container inject successfully while business logic remains coupled to the SDK? What behavior should a `PaymentGateway` contract describe, and where should it live?
 
-### Bài 2 — Annotation nào làm gì?
+### Exercise 2 — Which annotation does what?
 
-Phân loại `@Service`, `@Repository`, `@Autowired`, `@Bean`, `@Qualifier` và một interface `BookingRepository` theo ba khía cạnh: **khám phá/đăng ký**, **lắp ghép/chọn bean**, **thiết kế hợp đồng**. Cái nào là annotation? Cái nào chỉ là kiểu Java do ứng dụng định nghĩa?
+Classify `@Service`, `@Repository`, `@Autowired`, `@Bean`, `@Qualifier`, and a `BookingRepository` interface along three dimensions: **discovery/registration**, **wiring/bean selection**, and **contract design**. Which are annotations? Which is simply an application-defined Java type?
 
-### Bài 3 — Thêm implementation thứ hai
+### Exercise 3 — Adding a second implementation
 
-Bạn có `InMemoryBookingRepository` và `JdbcBookingRepository` đều triển khai `BookingRepository`. Tại sao việc cả hai cùng được phát hiện có thể gây lỗi khi tiêm một `BookingRepository`? Hãy đề xuất cách chọn implementation cho profile dev và production mà không buộc `BookingService` import JDBC.
+You have `InMemoryBookingRepository` and `JdbcBookingRepository`, both implementing `BookingRepository`. Why can discovering both cause an error when injecting a `BookingRepository`? Propose how to select the implementation for `dev` and `production` profiles without forcing `BookingService` to import JDBC.
 
-### Bài 4 — Giữ core thuần Java
+### Exercise 4 — Keeping the core plain Java
 
-Từ chương trình ở mục 6, hãy phác thảo một `@Configuration` với ba phương thức `@Bean` tạo repository, notifier và service. Kiểm tra rằng interface và constructor của `BookingService` không cần thêm annotation framework. Thảo luận mặt lợi và chi phí bảo trì của cấu hình tường minh so với scanning.
+Starting from the program in section 6, sketch a `@Configuration` with three `@Bean` methods creating the repository, notifier, and service. Verify that the interfaces and `BookingService`'s constructor require no framework annotations. Discuss the benefits and maintenance costs of explicit configuration versus scanning.
 
-### Bài 5 — Chọn loại test
+### Exercise 5 — Choosing test types
 
-Hãy xếp các kiểm tra sau vào nhóm unit test Java thuần hay integration test với container:
+Classify the following checks as plain-Java unit tests or container integration tests:
 
-- Từ chối `bookingId` rỗng.
-- Gọi repository đúng mã.
-- Phát hiện thiếu implementation vì package ngoài scan path.
-- Chọn đúng bean khi hai repository cùng tồn tại.
-- Transaction proxy có hiệu lực với lời gọi từ controller.
-- Đóng connection pool khi application context kết thúc.
+- Rejecting a blank `bookingId`.
+- Calling the repository with the right ID.
+- Detecting a missing implementation because a package is outside the scan path.
+- Choosing the right bean when two repositories coexist.
+- Transaction proxy taking effect on calls from a controller.
+- Closing the connection pool when the application context shuts down.
 
-### Bài 6 — Phân tích scope
+### Exercise 6 — Scope analysis
 
-Một `@Service` được cấu hình dùng chung giữ field `currentBookingId` và cập nhật nó khi mỗi request vào. Vì sao annotation không giải quyết race condition? Hãy sửa thiết kế bằng cách đưa dữ liệu của request vào phương thức, hoặc nêu khi nào request scope thật sự cần thiết.
+A `@Service` configured as shared holds a `currentBookingId` field and updates it on each incoming request. Why does the annotation not eliminate the race condition? Fix the design by passing request data into the method, or explain when request scope is truly needed.
 
-### Gợi ý đối chiếu
+### Reference hints
 
-- **Bài 1:** SDK là chi tiết hạ tầng; `PaymentService` nên yêu cầu hợp đồng như `PaymentGateway.charge(PaymentCommand)` có ngữ nghĩa nghiệp vụ. Adapter Stripe thực thi hợp đồng; composition root/container chọn adapter.
-- **Bài 2:** `@Service`/`@Repository` giúp đánh dấu ứng viên quét; `@Bean` đăng ký từ factory; `@Autowired` mô tả điểm injection; `@Qualifier` trợ giúp lựa chọn; `BookingRepository` là hợp đồng Java do ứng dụng thiết kế, không tự thành bean.
-- **Bài 3:** nhiều bean tương thích kiểu có thể gây lựa chọn mơ hồ. Chọn theo profile/conditional config hoặc đăng ký tường minh ở biên lắp ghép; giữ nguyên `BookingService(BookingRepository)`.
-- **Bài 4:** cấu hình `@Bean` có thể giữ lõi độc lập framework và thể hiện lựa chọn adapter ở một nơi, đổi lại cần duy trì wiring rõ ràng; không đăng ký lại cùng object một cách ngoài ý muốn.
-- **Bài 5:** hai kiểm tra đầu là unit test. Scan, lựa chọn bean, transaction proxy và lifecycle cần integration test với cơ chế thật.
-- **Bài 6:** service dùng chung có field thay đổi theo request dễ trộn trạng thái khi nhiều luồng; dùng tham số method hoặc thành phần scope phù hợp, đừng suy thread safety từ `@Service`.
+- **Exercise 1:** The SDK is an infrastructure detail; `PaymentService` should require a contract such as `PaymentGateway.charge(PaymentCommand)` with business semantics. The Stripe adapter implements the contract; the composition root/container selects the adapter.
+- **Exercise 2:** `@Service`/`@Repository` mark scan candidates; `@Bean` registers from a factory; `@Autowired` describes an injection point; `@Qualifier` assists selection; `BookingRepository` is an application-designed Java contract and does not become a bean by itself.
+- **Exercise 3:** Multiple type-compatible beans can cause ambiguous selection. Choose via profile/conditional config or explicit registration at the wiring boundary; leave `BookingService(BookingRepository)` unchanged.
+- **Exercise 4:** `@Bean` configuration keeps the core framework-free and puts adapter choices in one place, in exchange for maintaining explicit wiring; avoid unintentionally re-registering the same object.
+- **Exercise 5:** The first two checks are unit tests. Scanning, bean selection, transaction proxies, and lifecycles require integration tests with the real mechanisms.
+- **Exercise 6:** A shared service with a mutable per-request field mixes state across threads; use method parameters or an appropriately scoped component, and do not infer thread safety from `@Service`.
 
-**Ghi nhớ:** component discovery là cách container **tìm và đăng ký ứng viên**; dependency contract là cách ứng dụng **định nghĩa khả năng cần dùng, chiều phụ thuộc và ranh giới trách nhiệm**. Annotation không thể thay thế thiết kế abstraction. Hãy xây dựng constructor và hợp đồng rõ ràng bằng Java thuần, đặt quyền chọn implementation tại composition root/cấu hình, rồi tận dụng framework để tự động hóa việc lắp ghép, scope và lifecycle theo đúng nhu cầu.
+**Key takeaway:** component discovery is how a container **finds and registers candidates**; a dependency contract is how the application **defines needed capabilities, dependency direction, and responsibility boundaries**. Annotations cannot substitute for abstraction design. Build clear constructors and contracts in plain Java, place implementation selection in the composition root/configuration, and then leverage the framework to automate wiring, scopes, and lifecycles as needed.

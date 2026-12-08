@@ -1,24 +1,24 @@
-# Thay thế triển khai theo môi trường mà không sửa mã nghiệp vụ
+# Swapping Implementations by Environment Without Editing Business Code
 
-## 1. Mục tiêu của DI thủ công khi ứng dụng có nhiều môi trường
+## 1. The goal of manual DI across multiple environments
 
-Một ứng dụng có thể chạy ở nhiều môi trường: máy phát triển (*development*), môi trường kiểm thử tích hợp (*integration/staging*) và production. **Quy tắc nghiệp vụ** xác nhận đặt chỗ vẫn là “ghi nhận xác nhận và yêu cầu gửi thông báo”, nhưng **cách thực hiện** hai công việc đó có thể thay đổi:
+An application may run in multiple environments: a developer's machine (*development*), an integration testing environment (*integration/staging*), and production. The **business rule** for confirming a booking remains “record confirmation and request sending a notification,” yet **how** those two tasks are carried out can change:
 
-| Môi trường | Nơi lưu xác nhận | Cách gửi thông báo | Mục tiêu |
+| Environment | Where confirmations are stored | How notifications are sent | Goal |
 | --- | --- | --- | --- |
-| Phát triển cục bộ | `InMemoryBookingStore` | `ConsoleConfirmationSender` | Chạy nhanh, quan sát hành vi, không cần dịch vụ bên ngoài. |
-| Kiểm thử tích hợp mô phỏng | `FileBookingStore` | `FileConfirmationSender` | Quan sát dữ liệu ghi ra tệp bằng Java thuần, thử các bước triển khai. |
-| Production (định hướng thiết kế) | Adapter database có quản lý kết nối/giao dịch | Adapter email, queue hoặc API thật | Làm việc với hạ tầng thật và các yêu cầu vận hành. |
+| Local development | `InMemoryBookingStore` | `ConsoleConfirmationSender` | Fast execution, observable behavior, no external services needed. |
+| Simulated integration testing | `FileBookingStore` | `FileConfirmationSender` | Observe file-written data with plain Java, try deployment steps. |
+| Production (design direction) | Database adapter with connection/transaction management | Real email, queue, or API adapter | Work with real infrastructure and operational requirements. |
 
-Hai hàng đầu sẽ có **mã chạy được** trong bài. Hàng production là **định hướng thay adapter**, không hàm ý adapter ghi file là lựa chọn an toàn cho production.
+The first two rows have **runnable code** in this lesson. The production row shows **the direction for swapping adapters**, not an implication that file-writing adapters are a safe choice for production.
 
-Trong module **DEPENDENCY_INJECTION**, ta học **Dependency Injection (DI)** và **Inversion of Control (IoC)** để tách *việc sử dụng phụ thuộc* khỏi *việc tạo, chọn và lắp ghép phụ thuộc*. Bài này thuộc nhóm **DI thủ công**: ta thực hiện việc đó bằng Java thuần, không cần Spring hoặc DI container.
+In the **DEPENDENCY_INJECTION** module, we learn **Dependency Injection (DI)** and **Inversion of Control (IoC)** to separate *using dependencies* from *creating, choosing, and wiring dependencies*. This lesson belongs to the **Manual DI** group: we achieve that in plain Java, without Spring or a DI container.
 
-**Kết quả mong muốn:** lớp `BookingService` thực hiện cùng một quy trình nghiệp vụ ở mọi môi trường. Việc chọn repository và notifier được thực hiện ở **composition root**, nơi khởi động và lắp ghép đồ thị đối tượng.
+**Desired outcome:** the `BookingService` class runs the exact same business flow in every environment. Selecting the repository and notifier happens at the **composition root**, where the application boots and assembles the object graph.
 
-## 2. Vì sao chọn triển khai bên trong service gây vấn đề?
+## 2. Why does selecting implementations inside the service cause problems?
 
-Xét cách viết thường gặp sau (các class như `JdbcBookingStore` chỉ là tên minh họa):
+Consider this common pattern (classes like `JdbcBookingStore` are illustrative names only):
 
 ```java
 class BookingService {
@@ -27,8 +27,8 @@ class BookingService {
 
     BookingService() {
         if ("prod".equals(System.getenv("APP_PROFILE"))) {
-            store = new JdbcBookingStore(/* cấu hình database */);
-            sender = new ApiConfirmationSender(/* cấu hình API */);
+            store = new JdbcBookingStore(/* database configuration */);
+            sender = new ApiConfirmationSender(/* API configuration */);
         } else {
             store = new InMemoryBookingStore();
             sender = new ConsoleConfirmationSender();
@@ -39,27 +39,27 @@ class BookingService {
 }
 ```
 
-Đoạn trên có nhiều vấn đề:
+The snippet above has several problems:
 
-1. **Nghiệp vụ biết chi tiết triển khai.** Muốn đổi email provider hoặc database phải sửa `BookingService`.
-2. **Phụ thuộc bắt buộc bị giấu.** Chữ ký constructor rỗng không cho người đọc biết service cần `BookingStore` và `ConfirmationSender`.
-3. **Khó kiểm thử độc lập.** Test phải thao tác với biến môi trường hoặc can thiệp vào cách service tự tạo object.
-4. **Khó phát hiện cấu hình sai.** Nhánh `else` có thể vô tình đưa môi trường chưa cấu hình sang adapter in-memory. Ứng dụng vẫn chạy nhưng dữ liệu cần lưu thật có thể không được ghi.
-5. **Vòng đời hạ tầng bị lẫn với nghiệp vụ.** Nếu repository giữ connection pool, ai đóng nó và khi nào?
+1. **Business logic knows implementation details.** Changing the email provider or database requires editing `BookingService`.
+2. **Required dependencies are hidden.** An empty constructor signature does not tell readers that the service needs `BookingStore` and `ConfirmationSender`.
+3. **Hard to test in isolation.** Tests must manipulate environment variables or intercept how the service constructs objects itself.
+4. **Hard to catch misconfiguration.** The `else` branch can silently route an unconfigured environment to the in-memory adapter. The application keeps running, yet data meant to be persisted may never be saved.
+5. **Infrastructure lifecycle is mixed with business logic.** If the repository holds a connection pool, who closes it and when?
 
-Thêm interface mà giữ nguyên câu lệnh `new` trong service **chưa đạt mục đích thay thế triển khai bằng injection**. Ta cần thay đổi **vị trí đưa ra quyết định**.
+Adding interfaces while keeping `new` statements inside the service **does not achieve implementation swapping via injection**. We need to change **where the decision is made**.
 
-### Thiết kế đúng vai trò
+### Role-appropriate design
 
-- **`BookingService`:** sử dụng các hợp đồng `BookingStore` và `ConfirmationSender`, không đọc `APP_PROFILE`.
-- **Các adapter:** triển khai hợp đồng bằng bộ nhớ, file, database hoặc API.
-- **Composition root:** đọc/cấp profile, chọn adapter, tạo object, truyền vào constructor, quản lý tài nguyên.
+- **`BookingService`:** uses the `BookingStore` and `ConfirmationSender` contracts, without reading `APP_PROFILE`.
+- **Adapters:** implement the contracts using memory, files, databases, or APIs.
+- **Composition root:** reads/supplies the profile, selects adapters, instantiates objects, passes them into constructors, and manages resources.
 
-Điều thay đổi theo môi trường là **đồ thị đối tượng được lắp ghép**, còn quy tắc nghiệp vụ vẫn được biểu diễn ở một nơi.
+What changes per environment is the **assembled object graph**, while business rules remain expressed in one place.
 
-## 3. Chỉ thay đồ thị đối tượng tại composition root
+## 3. Swap only the object graph at the composition root
 
-Một cách đọc sơ đồ:
+One way to read the diagram:
 
 ```mermaid
 flowchart TD
@@ -71,30 +71,30 @@ flowchart TD
     USE["confirm(bookingId, email)"]
 
     ENV --> ROOT
-    ROOT -->|"chọn dev"| DEV
-    ROOT -->|"chọn integration-demo"| INT
-    DEV -. "truyền hai dependency" .-> SVC
-    INT -. "truyền hai dependency" .-> SVC
+    ROOT -->|"selects dev"| DEV
+    ROOT -->|"selects integration-demo"| INT
+    DEV -. "passes two dependencies" .-> SVC
+    INT -. "passes two dependencies" .-> SVC
     SVC --> USE
 ```
 
-**Cùng một bản build** có thể chạy với profile khác nhau nếu mọi implementation cần thiết đều có sẵn. Không cần sửa hoặc biên dịch lại `BookingService` khi chuyển profile. Ở môi trường thực tế, cấu hình triển khai có thể đến từ biến môi trường, tham số CLI, file cấu hình hoặc hệ thống triển khai; nguồn cấu hình cụ thể là quyết định của tầng khởi động.
+**The exact same build** can run under different profiles if all required implementations are present. There is no need to edit or recompile `BookingService` when switching profiles. In real environments, deployment configuration can come from environment variables, CLI arguments, config files, or deployment systems; the specific config source is a startup-layer decision.
 
-Một số thuật ngữ cần phân biệt:
+Some terms to distinguish:
 
-| Thuật ngữ | Trong bài này có nghĩa gì? |
+| Term | What does it mean in this lesson? |
 | --- | --- |
-| **Dependency Injection** | `BookingService` nhận `BookingStore` và `ConfirmationSender` qua constructor. |
-| **Inversion of Control** | Service không tự chọn và tạo cộng tác viên; mã khởi động cấp chúng. |
-| **Composition root** | `Main.main()` và hàm hỗ trợ `wire(...)` là nơi tập trung việc chọn, tạo và nối object. |
-| **Abstraction / contract** | Interface mô tả điều service cần, không chứa thông tin nó chạy ở môi trường nào. |
-| **Environment configuration** | Giá trị `APP_PROFILE` điều khiển **lắp ghép**, không điều khiển quy tắc xác nhận bên trong service. |
+| **Dependency Injection** | `BookingService` receives `BookingStore` and `ConfirmationSender` through its constructor. |
+| **Inversion of Control** | The service does not choose or create collaborators itself; startup code supplies them. |
+| **Composition root** | `Main.main()` and the helper `wire(...)` centralize selecting, creating, and connecting objects. |
+| **Abstraction / contract** | Interfaces describing what the service needs, carrying no info about which environment it runs in. |
+| **Environment configuration** | The `APP_PROFILE` value drives **wiring**, not the confirmation rules inside the service. |
 
-## 4. Ví dụ đầy đủ: hai profile, một BookingService
+## 4. Complete example: two profiles, one BookingService
 
-Ví dụ sau sử dụng **JDK 11 trở lên**. Hai profile đều thực sự hoạt động: `dev` giữ trạng thái trong bộ nhớ và in thông báo ra console; `integration-demo` ghi xác nhận và “thông báo cần gửi” vào hai file riêng. Các file chỉ là mô phỏng có thể kiểm tra bằng mắt, không phải hệ thống gửi email thực tế.
+The following example uses **JDK 11 or later**. Both profiles actually run: `dev` keeps state in memory and prints notifications to the console; `integration-demo` writes confirmations and “notifications to send” into two separate files. The files are merely inspectable simulations, not a real email delivery system.
 
-Lưu toàn bộ đoạn mã thành `Main.java`:
+Save the entire snippet as `Main.java`:
 
 ```java
 import java.io.IOException;
@@ -107,7 +107,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public class Main {
-    // Abstraction mang ý nghĩa của ca sử dụng, không lộ công nghệ.
+    // Use-case-meaningful abstractions, exposing no technology details.
     interface BookingStore {
         void markConfirmed(String bookingId);
     }
@@ -116,7 +116,7 @@ public class Main {
         void sendConfirmed(String bookingId, String customerEmail);
     }
 
-    // Mã nghiệp vụ giống nhau ở mọi profile.
+    // Identical business code across all profiles.
     static final class BookingService {
         private final BookingStore store;
         private final ConfirmationSender sender;
@@ -128,11 +128,11 @@ public class Main {
 
         void confirm(String bookingId, String customerEmail) {
             if (bookingId == null || bookingId.isBlank()) {
-                throw new IllegalArgumentException("bookingId không được rỗng");
+                throw new IllegalArgumentException("bookingId must not be blank");
             }
             if (customerEmail == null || customerEmail.isBlank()) {
                 throw new IllegalArgumentException(
-                        "customerEmail không được rỗng");
+                        "customerEmail must not be blank");
             }
 
             store.markConfirmed(bookingId);
@@ -140,7 +140,7 @@ public class Main {
         }
     }
 
-    // Adapter dành cho môi trường phát triển.
+    // Adapters for the development environment.
     static final class InMemoryBookingStore implements BookingStore {
         private final Set<String> confirmed = new HashSet<>();
 
@@ -159,11 +159,11 @@ public class Main {
         @Override
         public void sendConfirmed(String bookingId, String customerEmail) {
             System.out.println(
-                    "Console: xác nhận " + bookingId + " cho " + customerEmail);
+                    "Console: confirmed " + bookingId + " for " + customerEmail);
         }
     }
 
-    // Adapter mô phỏng môi trường tích hợp bằng tệp.
+    // File-based adapters simulating an integration environment.
     static final class FileBookingStore implements BookingStore {
         private final Path outputFile;
 
@@ -192,7 +192,7 @@ public class Main {
         }
     }
 
-    // Hàm hỗ trợ adapter; service nghiệp vụ không gọi hàm này.
+    // Helper for adapters; business service never calls this method.
     private static void appendLine(Path file, String line) {
         try {
             Files.writeString(
@@ -203,11 +203,11 @@ public class Main {
                     StandardOpenOption.APPEND);
         } catch (IOException exception) {
             throw new IllegalStateException(
-                    "Không thể ghi tệp mô phỏng: " + file, exception);
+                    "Cannot write simulation file: " + file, exception);
         }
     }
 
-    // Composition root có thể tách một phần logic lắp ghép ra hàm.
+    // Composition root may extract part of wiring logic into a helper method.
     static BookingService wire(String profile, Path outputDirectory)
             throws IOException {
         BookingStore store;
@@ -229,7 +229,7 @@ public class Main {
 
             default:
                 throw new IllegalArgumentException(
-                        "APP_PROFILE không hỗ trợ: " + profile);
+                        "Unsupported APP_PROFILE: " + profile);
         }
 
         return new BookingService(store, sender);
@@ -240,59 +240,59 @@ public class Main {
 
         if (profile == null || profile.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu APP_PROFILE. Chọn dev hoặc integration-demo.");
+                    "Missing APP_PROFILE. Choose dev or integration-demo.");
         }
 
         BookingService service = wire(profile, Path.of("demo-output"));
         service.confirm("B-101", "khach@example.com");
 
-        System.out.println("Đã xử lý với APP_PROFILE=" + profile);
+        System.out.println("Processed with APP_PROFILE=" + profile);
     }
 }
 ```
 
-### Vì sao ví dụ đạt mục tiêu?
+### Why does this example meet the goal?
 
-**Toàn bộ `BookingService` không có** `System.getenv`, `switch(profile)`, `new InMemoryBookingStore` hoặc `new FileBookingStore`. Nó chỉ nhìn thấy hai hợp đồng. Khi lựa chọn triển khai thay đổi, mã nghiệp vụ vẫn được dùng nguyên vẹn.
+**All of `BookingService` has no** `System.getenv`, `switch(profile)`, `new InMemoryBookingStore`, or `new FileBookingStore`. It only sees two contracts. When implementation choices change, the business code is reused untouched.
 
-`wire(...)` vẫn dùng `new`; điều đó hoàn toàn bình thường vì **composition root chính là nơi chịu trách nhiệm khởi tạo**. DI thủ công không có nghĩa là cấm `new` trong toàn ứng dụng.
+`wire(...)` still uses `new`; that is completely normal because **the composition root is the place responsible for instantiation**. Manual DI does not mean banning `new` across the entire application.
 
-### Chạy hai môi trường trên Windows PowerShell
+### Running both environments on Windows PowerShell
 
-Biên dịch một lần:
+Compile once:
 
 ```powershell
 javac -encoding UTF-8 Main.java
 ```
 
-Chạy chế độ phát triển:
+Run in development mode:
 
 ```powershell
 $env:APP_PROFILE = "dev"
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Console: xác nhận B-101 cho khach@example.com
-Đã xử lý với APP_PROFILE=dev
+Console: confirmed B-101 for khach@example.com
+Processed with APP_PROFILE=dev
 ```
 
-Chuyển sang mô phỏng tích hợp **mà không sửa hoặc biên dịch lại service**:
+Switch to integration simulation **without editing or recompiling the service**:
 
 ```powershell
 $env:APP_PROFILE = "integration-demo"
 java Main
 ```
 
-Kết quả console:
+Console output:
 
 ```text
-Đã xử lý với APP_PROFILE=integration-demo
+Processed with APP_PROFILE=integration-demo
 ```
 
-Chương trình tạo thư mục `demo-output` cạnh nơi chạy lệnh, chứa:
+The program creates a `demo-output` directory next to where you ran the command, containing:
 
 ```text
 demo-output/
@@ -300,37 +300,37 @@ demo-output/
   notifications.log   # TO: khach@example.com | BOOKING: B-101
 ```
 
-Mỗi lần chạy `integration-demo` sẽ **nối thêm dòng** vào hai file, thay vì ghi đè. Điều này chỉ giúp quan sát được khác biệt giữa adapter. File demo **không** cung cấp giao dịch, khả năng gửi thực, cơ chế chống trùng hay an toàn khi có nhiều tiến trình cùng ghi.
+Each run of `integration-demo` **appends lines** to the two files rather than overwriting them. This merely helps observe differences between adapters. The demo files **do not** provide transactions, real delivery, deduplication, or safety when multiple processes write concurrently.
 
-Nếu chạy trên shell kiểu Bash, có thể truyền profile như sau:
+If running on a Bash-style shell, you can pass the profile like this:
 
 ```bash
 APP_PROFILE=dev java Main
 APP_PROFILE=integration-demo java Main
 ```
 
-### Vì sao không tự mặc định sang dev?
+### Why not default automatically to dev?
 
-`APP_PROFILE` bị thiếu hoặc nhập sai phải được xử lý ở **biên cấu hình**. Ví dụ chủ động báo lỗi, thay vì âm thầm chuyển sang `dev`. Với hệ thống thật, một cấu hình production sai không được làm ứng dụng chuyển sang repository lưu bộ nhớ khiến dữ liệu biến mất sau khi tắt chương trình.
+Missing or mistyped `APP_PROFILE` must be handled at the **configuration boundary**. The example deliberately throws an error instead of silently falling back to `dev`. In a real system, a misconfigured production deployment must not switch to an in-memory repository where data vanishes once the program exits.
 
-Tương tự, không nên đặt mật khẩu database, API token hoặc thông tin xác thực trực tiếp trong mã nguồn. Composition root hoặc hệ thống cấu hình của adapter chịu trách nhiệm lấy, kiểm tra và cấp chúng bằng cách phù hợp với môi trường triển khai.
+Likewise, do not place database passwords, API tokens, or credentials directly in source code. The composition root or adapter configuration system is responsible for fetching, validating, and supplying them appropriately for the deployment environment.
 
-## 5. Thay thế nhiều dependency đồng thời hay từng dependency một?
+## 5. Swap multiple dependencies together or one by one?
 
-Trong `wire`, profile chọn **một cặp** `BookingStore` và `ConfirmationSender`. Tuy nhiên, các lựa chọn này **không bắt buộc phụ thuộc lẫn nhau**. Có những tình huống hợp lý như:
+In `wire`, the profile selects **a pair** of `BookingStore` and `ConfirmationSender`. However, these choices **do not have to depend on each other**. Reasonable combinations include:
 
-| Tình huống | Store | Sender |
+| Scenario | Store | Sender |
 | --- | --- | --- |
-| Kiểm tra nghiệp vụ cục bộ | In-memory | Console |
-| Kiểm tra ghi dữ liệu | File demo | Console |
-| Kiểm tra nội dung thông báo | In-memory | Recording fake |
-| Tích hợp thật có kiểm soát | Database test riêng | Sandbox notification adapter |
-| Production | Database adapter thật | Email/API/queue adapter thật |
+| Local business verification | In-memory | Console |
+| Data-writing verification | File demo | Console |
+| Notification-content verification | In-memory | Recording fake |
+| Controlled real integration | Dedicated test database | Sandbox notification adapter |
+| Production | Real database adapter | Real email/API/queue adapter |
 
-Ở ứng dụng lớn, có thể tách việc lắp ghép thành các hàm nhỏ:
+In larger applications, wiring can be split into small functions:
 
 ```java
-// Minh họa khi cấu hình phức tạp hơn (không nằm trong ví dụ chạy ở mục 4).
+// Illustrative when configuration grows more complex (not in the runnable example in section 4).
 BookingStore chooseStore(AppConfig config) { /* ... */ }
 ConfirmationSender chooseSender(AppConfig config) { /* ... */ }
 BookingService wire(AppConfig config) {
@@ -340,15 +340,15 @@ BookingService wire(AppConfig config) {
 }
 ```
 
-Ở đây `AppConfig` là kiểu cấu hình **giả định**. Lợi ích của cách tổ chức này xuất hiện khi số lựa chọn lớn dần, nhưng không nên tách thêm factory/registry chỉ để giải quyết một `switch` nhỏ.
+Here `AppConfig` is a **hypothetical** configuration type. The benefit of this organization appears as the number of choices grows, though you should not extract extra factories/registries just to handle a small `switch`.
 
-Cần tránh tổ hợp cấu hình không hợp lệ: ví dụ, profile chỉ cho phép sender thật nếu môi trường đã cấp khóa API và hệ thống có chính sách xử lý lỗi. **Quy tắc chọn adapter** thuộc bootstrap/cấu hình; **quy tắc xác nhận đặt chỗ** thuộc service.
+Avoid invalid configuration combinations: for example, a profile should allow the real sender only if the environment provides an API key and the system has an error-handling policy. **Adapter selection rules** belong to bootstrap/configuration; **booking confirmation rules** belong to the service.
 
-## 6. Kiểm thử bằng Java thuần: thay adapter bằng fake
+## 6. Testing in plain Java: replacing adapters with fakes
 
-Việc đổi triển khai chỉ thực sự có giá trị khi consumer không buộc phải khởi chạy công nghệ bên ngoài để kiểm tra. Constructor injection cho phép test tự tạo **composition root nhỏ** với fake.
+Swapping implementations is only truly valuable when consumers do not need to launch external technology to be tested. Constructor injection allows a test to build its own **small composition root** with fakes.
 
-Thêm class sau **ngoài `Main`**, ở cuối cùng tệp `Main.java` trong mục 4:
+Add the following class **outside `Main`**, at the end of `Main.java` from section 4:
 
 ```java
 class BookingServiceTest {
@@ -384,58 +384,58 @@ class BookingServiceTest {
         service.confirm("B-202", "test@example.com");
 
         if (!"B-202".equals(store.bookingId) || store.calls != 1) {
-            throw new AssertionError("Store không được gọi đúng");
+            throw new AssertionError("Store was not called properly");
         }
         if (!"B-202".equals(sender.bookingId)
                 || !"test@example.com".equals(sender.email)
                 || sender.calls != 1) {
-            throw new AssertionError("Sender không được gọi đúng");
+            throw new AssertionError("Sender was not called properly");
         }
 
-        System.out.println("PASS: service hoạt động với fake dependencies");
+        System.out.println("PASS: service works with fake dependencies");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```powershell
 javac -encoding UTF-8 Main.java
 java BookingServiceTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-PASS: service hoạt động với fake dependencies
+PASS: service works with fake dependencies
 ```
 
-**Điểm quan trọng:** test này không gọi `Main.main()` và không cần `APP_PROFILE`. Khi kiểm thử đơn vị, ta cấp trực tiếp fake vào `BookingService`. Nếu cần kiểm tra mapping `APP_PROFILE` sang đúng adapter, đó là **kiểm thử riêng của phần lắp ghép**; nếu cần kiểm tra ghi file hoặc database, đó là **kiểm thử adapter/integration**.
+**Key point:** this test does not call `Main.main()` and does not require `APP_PROFILE`. In unit tests, we pass fakes directly into `BookingService`. If you need to test mapping `APP_PROFILE` to the right adapters, that is a **separate wiring test**; if you need to test writing to files or a database, that is an **adapter/integration test**.
 
-Bài test trên chứng minh đường đi thành công và dữ liệu truyền qua dependency. Nó không chứng minh tính đúng đắn của storage thật, thông báo thật, giao dịch hoặc hành vi retry.
+The test above proves the success path and data flow through dependencies. It does not prove the correctness of real storage, real notifications, transactions, or retry behavior.
 
-## 7. Môi trường không nên quyết định quy tắc nghiệp vụ
+## 7. Environments should not dictate business rules
 
-Một ranh giới thực tế là phân biệt **chính sách nghiệp vụ** với **cơ chế hạ tầng**.
+A practical boundary is distinguishing **business policy** from **infrastructure mechanism**.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 void confirm(String bookingId, String email) {
     if ("prod".equals(System.getenv("APP_PROFILE"))) {
-        // Áp dụng điều kiện xác nhận khác.
+        // Apply different confirmation condition.
     } else {
-        // Bỏ qua điều kiện nghiệp vụ trong dev.
+        // Skip business condition in dev.
     }
 }
 ```
 
-Nếu một điều kiện là bất biến của nghiệp vụ, test và môi trường phát triển cũng nên kiểm tra điều kiện đó. Nếu yêu cầu thật sự có các chính sách khác nhau theo thị trường, gói dịch vụ hoặc loại khách hàng, hãy mô hình hóa **chính sách nghiệp vụ có tên và hợp đồng rõ ràng** (ví dụ `ConfirmationPolicy`), sau đó quyết định chính sách được chọn bằng cấu hình hợp lệ. Không nên nhét các nhánh kiểm tra môi trường vào mọi phương thức nghiệp vụ.
+If a condition is a business invariant, tests and development environments should check that condition too. If requirements genuinely call for different policies by market, service tier, or customer type, model an **explicitly named and contracted business policy** (e.g., `ConfirmationPolicy`), then choose the selected policy via valid configuration. Do not embed environment checks inside every business method.
 
-Ví dụ nhận chính sách qua constructor:
+Example of receiving a policy through a constructor:
 
 ```java
-// Minh họa ý tưởng, không thuộc ví dụ độc lập ở mục 4.
+// Conceptual illustration, not part of the standalone example in section 4.
 interface ConfirmationPolicy {
     void validate(Booking booking);
 }
@@ -449,25 +449,25 @@ class BookingServiceWithPolicy {
 }
 ```
 
-`Booking` là kiểu domain giả định. Mục đích ở đây là chỉ ra: **quyết định một chính sách nào được dùng** có thể được lắp ghép từ bên ngoài, nhưng **ý nghĩa của chính sách** vẫn cần được thiết kế trong miền nghiệp vụ.
+`Booking` is a hypothetical domain type. The goal here is to point out: **deciding which policy is used** can be wired from the outside, while **the meaning of the policy** must still be designed inside the business domain.
 
-Không nên “giảm chất lượng” nghiệp vụ chỉ vì profile là dev hoặc test. Chỉ những phụ thuộc/hành vi ngoại vi vốn hợp lệ để mô phỏng mới nên được đổi.
+Do not “lower the quality” of business logic merely because the profile is dev or test. Only peripheral dependencies/behaviors that are legitimately meant to be simulated should be swapped.
 
-## 8. Vòng đời và scope khi chuyển môi trường
+## 8. Lifecycle and scope when switching environments
 
-Hai adapter có cùng interface có thể có **đặc điểm vòng đời rất khác nhau**:
+Two adapters sharing the same interface can have **very different lifecycle characteristics**:
 
-- `InMemoryBookingStore` trong ví dụ giữ một `HashSet`. Khi tiến trình kết thúc, trạng thái mất; `HashSet` không tự an toàn khi nhiều thread truy cập đồng thời.
-- `FileBookingStore` lưu dữ liệu vào file, mở và đóng file khi ghi bằng `Files.writeString(...)`. Cách này không tự giải quyết ghi đồng thời, cập nhật nguyên tử, trùng lặp hay nhất quán giữa nhiều file.
-- Repository database thật thường dựa vào connection pool, transaction manager hoặc client được cấp từ ngoài. Composition root (hoặc hệ thống quản lý lifecycle) cần quyết định ai tạo, chia sẻ và đóng các tài nguyên đó.
-- Notification adapter dùng HTTP client/queue có thể cần timeout, retry, cấu hình bảo mật và quy tắc xử lý lỗi. Chỉ thay class không tự cung cấp các đặc tính vận hành này.
+- `InMemoryBookingStore` in the example holds a `HashSet`. When the process ends, state is lost; `HashSet` is not inherently safe when multiple threads access it concurrently.
+- `FileBookingStore` stores data in a file, opening and closing the file per write via `Files.writeString(...)`. This does not automatically solve concurrent writes, atomic updates, deduplication, or consistency across multiple files.
+- Real database repositories typically rely on a connection pool, transaction manager, or externally supplied client. The composition root (or lifecycle management system) must decide who creates, shares, and closes those resources.
+- Notification adapters using an HTTP client/queue may require timeouts, retries, security config, and error-handling rules. Swapping the class alone does not automatically supply these operational properties.
 
-Với **DI thủ công**, lập trình viên tự quản lý scope. Nếu tạo một service lúc khởi động và chia sẻ nó, mọi dependency bên trong phải phù hợp với việc dùng chung. `private final` chỉ giữ tham chiếu ổn định, **không** biến `HashSet`, HTTP client hay trạng thái request thành đối tượng an toàn luồng.
+With **manual DI**, the developer manages scope manually. If a service is created at startup and shared, every dependency inside it must be suitable for sharing. `private final` only keeps the reference stable; it **does not** turn a `HashSet`, HTTP client, or request state into a thread-safe object.
 
-Khi adapter sở hữu tài nguyên `AutoCloseable`, có thể xây dựng logic bootstrap dạng:
+When an adapter owns an `AutoCloseable` resource, bootstrap logic can be structured like this:
 
 ```java
-// Minh họa mô hình quản lý tài nguyên, không thuộc ví dụ chạy độc lập.
+// Illustrative resource management pattern, not part of the standalone runnable example.
 try (DatabaseClient client = createDatabaseClient(config)) {
     BookingStore store = new JdbcBookingStore(client);
     BookingService service = new BookingService(store, sender);
@@ -475,55 +475,55 @@ try (DatabaseClient client = createDatabaseClient(config)) {
 }
 ```
 
-Các tên `DatabaseClient`, `JdbcBookingStore`, `config`, `sender` và `runServer` là **giả định**. Điểm cần nhớ: tài nguyên dùng chung được đóng ở **ranh giới sở hữu thích hợp**, không phải service đóng mỗi lần xử lý yêu cầu.
+The names `DatabaseClient`, `JdbcBookingStore`, `config`, `sender`, and `runServer` are **hypothetical**. The point to remember: shared resources are closed at the **appropriate ownership boundary**, not closed by the service on every request.
 
-## 9. Các lỗi phổ biến khi thay triển khai theo môi trường
+## 9. Common mistakes when swapping implementations by environment
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| `BookingService` tự đọc profile và tự gọi `new` adapter. | Service bị coupling với triển khai và cấu hình. | Chọn adapter tại composition root; consumer chỉ nhận interface. |
-| `if (prod)` xuất hiện trong nhiều service. | Phân tán logic chọn môi trường, khó kiểm soát cấu hình nhất quán. | Dồn việc chọn implementation về biên khởi động. |
-| Thiếu profile thì tự rơi về `dev`. | Có thể vô tình dùng lưu trữ in-memory trong môi trường cần dữ liệu bền vững. | Kiểm tra profile bắt buộc và từ chối giá trị lạ. |
-| Môi trường test sử dụng luật nghiệp vụ khác production. | Test không phát hiện lỗi thật. | Giữ cùng logic nghiệp vụ; chỉ thay adapter/chính sách được thiết kế rõ. |
-| Adapter giả không diễn đạt đúng hợp đồng. | Test vượt qua nhưng implementation thật có điều kiện lỗi khác. | Định nghĩa ngữ nghĩa rõ; có contract/integration test cho từng adapter quan trọng. |
-| Dùng file log đơn giản như storage production. | Không có transaction, điều khiển đồng thời, phục hồi lỗi đầy đủ. | Dùng hạ tầng phù hợp và adapter production riêng. |
-| Test phụ thuộc vào biến môi trường toàn cục. | Test khó chạy song song và khó cô lập. | Truyền fake trực tiếp cho consumer; test wiring riêng. |
-| Đổi profile trong lúc ứng dụng đang chạy bằng trạng thái toàn cục. | Đồ thị đối tượng có thể không đồng nhất, khó kiểm soát vòng đời. | Chọn cấu hình lúc bootstrap; nếu cần đổi động, thiết kế cơ chế riêng có quản lý đồng bộ và tài nguyên. |
-| Adapter trả dữ liệu hạ tầng như `ResultSet` qua interface. | Nghiệp vụ vẫn phụ thuộc công nghệ dù sử dụng DI. | Thiết kế hợp đồng theo nhu cầu consumer và domain type phù hợp. |
+| `BookingService` reads the profile and calls `new` on adapters itself. | Service is coupled to implementations and configuration. | Select adapters at the composition root; consumers only accept interfaces. |
+| `if (prod)` appears in multiple services. | Scatters environment selection logic; hard to ensure consistent configuration. | Consolidate implementation selection at the startup boundary. |
+| Missing profile falls back to `dev`. | Risks accidentally using in-memory storage where durable persistence is required. | Validate required profile and reject unknown values. |
+| Test environment uses different business rules than production. | Tests fail to catch real bugs. | Keep the same business logic; swap only adapters or explicitly designed policies. |
+| Fake adapter fails to capture the real contract accurately. | Tests pass while real implementations have different failure modes. | Define clear semantics; write contract/integration tests for critical adapters. |
+| Using a simple log file as production storage. | Lacks transactions, concurrency control, and full crash recovery. | Use proper infrastructure and dedicated production adapters. |
+| Tests depend on global environment variables. | Tests are hard to run in parallel and hard to isolate. | Pass fakes directly to consumers; test wiring separately. |
+| Switching profiles at runtime using global state. | Object graph can become inconsistent and lifecycles hard to control. | Choose configuration at bootstrap; if dynamic switching is needed, design a dedicated mechanism with synchronization and resource management. |
+| Adapter returns infrastructure types like `ResultSet` across an interface. | Business logic still depends on technology despite using DI. | Design contracts around consumer needs and appropriate domain types. |
 
-Đặc biệt, **DI không làm hai tác dụng phụ trở nên nguyên tử**. Trong `BookingService.confirm`, store được gọi trước sender. Nếu lưu thành công nhưng gửi thất bại, hệ thống có thể tồn tại trạng thái “đã xác nhận nhưng chưa thông báo”. Với yêu cầu production, có thể cần giao dịch, outbox, retry, idempotency hoặc chính sách bù trừ. Đây là quyết định độ tin cậy cần thiết kế riêng, không tự động có khi thay adapter.
+In particular, **DI does not make two side effects atomic**. In `BookingService.confirm`, `store` is called before `sender`. If saving succeeds but sending fails, the system can end up in a “confirmed but not notified” state. For production requirements, transactions, an outbox, retries, idempotency, or compensating policies may be needed. This is a reliability decision requiring explicit design, not something obtained automatically by swapping adapters.
 
-## 10. Từ DI thủ công đến DI container
+## 10. From manual DI to a DI container
 
-Khi ứng dụng có vài dependency, `Main.main()` và vài hàm `wire(...)` có thể đủ dễ đọc. Khi số lớp, scope và cấu hình tăng, việc tự lắp ghép có thể dài và dễ sai. Một DI container có thể giúp:
+When an application has a few dependencies, `Main.main()` and a couple of `wire(...)` methods can stay quite readable. As the number of classes, scopes, and configurations grows, manual assembly can get verbose and error-prone. A DI container can help:
 
-- Đăng ký/ràng buộc hợp đồng với implementation theo cấu hình.
-- Tạo đồ thị dependency từ constructor và phát hiện thiếu cấu hình.
-- Quản lý scope, lifecycle, hook khởi động/đóng tài nguyên theo khả năng của container.
-- Thay lựa chọn implementation theo profile hoặc cấu hình container.
+- Register/bind contracts to implementations based on configuration.
+- Build dependency graphs from constructors and detect missing configuration.
+- Manage scopes, lifecycles, and startup/shutdown hooks according to the container's capabilities.
+- Swap implementation selections by profile or container configuration.
 
-Tuy nhiên, container **không thay thế quyết định thiết kế**: interface phải diễn đạt hợp đồng đúng; service vẫn cần rõ dependency bắt buộc; lựa chọn profile phải hợp lệ; scope phải phù hợp; lỗi hạ tầng và giao dịch phải được xử lý.
+However, a container **does not replace design decisions**: interfaces must express accurate contracts; services still need clear required dependencies; profile choices must be valid; scopes must fit; infrastructure errors and transactions must be handled.
 
-Có thể chuyển ví dụ này sang container sau: thay `wire(...)` bằng cấu hình container, giữ `BookingService` và các interface như cũ. **Lợi ích kiến trúc chính đã tồn tại ngay ở bản Java thuần.**
+You can migrate this example to a container later: replace `wire(...)` with container configuration while keeping `BookingService` and the interfaces as they are. **The core architectural benefits already exist in the plain Java version.**
 
-## 11. Bài thực hành và tự đối chiếu
+## 11. Hands-on exercises and self-check
 
-**Bài 1 — Thêm một profile.** Thêm `record-demo` vào `wire(...)` bằng cách dùng `InMemoryBookingStore` và `FileConfirmationSender`. Mục tiêu là ghi thông báo ra file nhưng vẫn giữ dữ liệu đặt chỗ trong bộ nhớ. Xác nhận không cần thay dòng nào trong `BookingService`.
+**Exercise 1 — Add a profile.** Add `record-demo` to `wire(...)` using `InMemoryBookingStore` and `FileConfirmationSender`. The goal is to write notifications to a file while keeping booking data in memory. Confirm no line in `BookingService` needs changing.
 
-**Bài 2 — Phát hiện cấu hình sai.** Chạy chương trình khi `APP_PROFILE` chưa được khai báo và khi giá trị là `production` (chưa được hỗ trợ). Mô tả lỗi ở thời điểm nào, vì sao việc từ chối ngay khi bootstrap an toàn hơn một nhánh mặc định `dev`.
+**Exercise 2 — Catch invalid configuration.** Run the program when `APP_PROFILE` is unset and when its value is `production` (unsupported). Describe when the errors occur and why rejecting immediately at bootstrap is safer than a default `dev` branch.
 
-**Bài 3 — Đổi adapter trong unit test.** Viết `FailingSender implements ConfirmationSender` ném `IllegalStateException` từ `sendConfirmed(...)`. Truyền vào service qua constructor cùng `RecordingStore` và quan sát thứ tự gọi. Xác định vì sao kết quả này không chứng minh tính nguyên tử của hai tác vụ.
+**Exercise 3 — Swap adapter in a unit test.** Write `FailingSender implements ConfirmationSender` throwing `IllegalStateException` from `sendConfirmed(...)`. Pass it into the service via its constructor alongside `RecordingStore` and observe the call order. Explain why this result does not prove atomicity of the two operations.
 
-**Bài 4 — Thiết kế adapter thật.** Vẽ sơ đồ lắp ghép production dùng `JdbcBookingStore`, `EmailConfirmationSender` và một `DatabaseClient` hoặc HTTP client có lifecycle riêng. Nêu vị trí lấy cấu hình, kiểm tra biến môi trường, tạo connection pool và đóng tài nguyên. Không cần viết driver/database thật.
+**Exercise 4 — Design real adapters.** Draw a production wiring diagram using `JdbcBookingStore`, `EmailConfirmationSender`, and a `DatabaseClient` or HTTP client with its own lifecycle. Indicate where config is read, environment variables are validated, connection pools are created, and resources are closed. You do not need to write a real driver/database.
 
-**Bài 5 — Chọn scope.** Nếu chạy server nhiều luồng, `InMemoryBookingStore` có `HashSet` dùng chung có đáp ứng không? Có nên tạo repository mới cho mỗi request nếu mục tiêu lưu xác nhận qua nhiều request? Đề xuất cách lưu trữ và đồng bộ phù hợp.
+**Exercise 5 — Choose scope.** If running a multithreaded server, is a shared `InMemoryBookingStore` backed by a `HashSet` sufficient? Should a fresh repository be created per request if confirmations must persist across requests? Propose suitable storage and synchronization.
 
-### Gợi ý tự đối chiếu
+### Self-check hints
 
-- **Bài 1:** tạo cặp adapter mới trong nhánh `record-demo` của bootstrap; business service giữ nguyên constructor và `confirm(...)`.
-- **Bài 2:** thiếu profile gây `IllegalStateException`; profile lạ gây `IllegalArgumentException`. Cả hai được phát hiện ở biên khởi động, tránh cấu hình ngầm sai.
-- **Bài 3:** `RecordingStore` được gọi trước sender; khi sender ném lỗi, store có thể đã ghi. Cần xác định chính sách transaction/outbox/retry tùy nghiệp vụ; DI chỉ giúp cô lập việc cấp cộng tác viên.
-- **Bài 4:** bootstrap cấp client, cấu hình và adapter vào service; adapter biết SQL/email API, còn `BookingService` chỉ biết hai hợp đồng. Tài nguyên được quản lý ở scope phù hợp.
-- **Bài 5:** `HashSet` không an toàn cho cập nhật đồng thời không được đồng bộ. Tạo repository in-memory mới cho từng request còn có thể làm mất trạng thái xuyên request. Cần cân nhắc kho dữ liệu bền vững có giao dịch hoặc cơ chế đồng bộ/thống nhất dữ liệu phù hợp.
+- **Exercise 1:** create the new adapter pair in the `record-demo` branch of bootstrap; the business service keeps the same constructor and `confirm(...)`.
+- **Exercise 2:** missing profile throws `IllegalStateException`; unknown profile throws `IllegalArgumentException`. Both are caught at the startup boundary, avoiding silent misconfiguration.
+- **Exercise 3:** `RecordingStore` is called before the sender; when the sender throws, the store may already have recorded the write. Determine transaction/outbox/retry policies per business requirements; DI only isolates collaborator provisioning.
+- **Exercise 4:** bootstrap supplies clients, config, and adapters to the service; adapters know SQL/email APIs, while `BookingService` knows only the two contracts. Resources are managed at the appropriate scope.
+- **Exercise 5:** `HashSet` is unsafe for unsynchronized concurrent updates. Creating a fresh in-memory repository per request would also lose state across requests. Consider durable storage with transactions or proper synchronization/consistency mechanisms.
 
-**Điều cốt lõi:** thay thế triển khai theo môi trường trong DI thủ công là **thay cách composition root lắp ghép các phụ thuộc**, không buộc service nghiệp vụ sửa mã để biết nó đang chạy ở môi trường nào. Mô hình này giúp áp dụng constructor injection, kiểm thử bằng Java thuần và suy nghĩ rõ về scope/vòng đời trước khi chuyển sang DI container.
+**Core takeaway:** swapping implementations by environment in manual DI means **changing how the composition root wires dependencies**, without forcing business services to modify code to know which environment they run in. This model puts constructor injection, plain-Java testing, and clear thinking about scope/lifecycle into practice before moving to a DI container.

@@ -1,77 +1,77 @@
-# Thiết kế giao diện cấu hình rõ ràng cho aspect trong AOP
+# Designing Clear Configuration Interfaces for Aspects in AOP
 
-## 1. Vấn đề cần giải quyết
+## 1. The problem to solve
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, một **aspect** đóng gói logic xuyên suốt như logging, metrics, audit, authorization, transaction, cache, validation hay retry. Một **pointcut** lựa chọn những **join point** phù hợp với mô hình của công cụ AOP; **advice** thực hiện hành vi tại các điểm đã chọn.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** encapsulates cross-cutting logic such as logging, metrics, auditing, authorization, transactions, caching, validation, or retries. A **pointcut** selects **join points** compatible with the AOP tool's model; **advice** executes behavior at the selected points.
 
-Khi chỉ có một aspect và một điểm áp dụng cố định, hard-code giá trị có vẻ nhanh:
+When there is only one aspect and one fixed application point, hardcoding values looks quick:
 
 ```text
 TraceAspect:
-  target = "mọi method"
+  target = "all methods"
   enabled = true
   logFullArgs = true
   failureMode = "ignore"
   maxRetry = 5
 ```
 
-Nhưng ngay khi nhiều nhóm nghiệp vụ cùng dùng logic, cách ấy tạo ra vấn đề:
+Yet as soon as multiple business teams share logic, that approach creates problems:
 
-- Không rõ ai có quyền chọn phạm vi áp dụng.
-- Một thay đổi pointcut có thể vô tình áp advice lên logger, audit sink hoặc cả method bảo mật.
-- Cấu hình theo chuỗi `"failmode"` dễ sai chính tả mà chỉ phát hiện lúc chạy.
-- “Tắt logging” bị hiểu nhầm là “tắt validation bắt buộc”.
-- Caller không biết một lỗi audit có chặn nghiệp vụ hay không.
-- Các aspect dùng chung helper nhưng tự hiểu khác nhau về thứ tự, exception, timeout.
-- Cập nhật config giữa các thread có thể làm một invocation thấy nửa cũ nửa mới.
-- Giá trị mặc định có thể vô tình thay đổi contract khi nâng cấp.
-- Chỉ nhìn file cấu hình không đủ biết class nào đã được weave.
+- It is unclear who is allowed to choose the application scope.
+- A pointcut change can accidentally advise loggers, audit sinks, or security-sensitive methods.
+- String-based `"failmode"` configs invite typos caught only at runtime.
+- “Disable logging” gets mistaken for “disable mandatory validation”.
+- Callers do not know whether an audit failure blocks business execution.
+- Aspects sharing helpers interpret ordering, exceptions, and timeouts inconsistently.
+- Updating config across threads can let an invocation observe half-old, half-new settings.
+- Defaults can silently alter contracts on upgrades.
+- Reading a config file alone does not show which classes were actually woven.
 
-**Giao diện cấu hình aspect rõ ràng** là một hợp đồng định nghĩa **những lựa chọn hợp lệ**, **ý nghĩa**, **mặc định**, **giới hạn**, **thời điểm có hiệu lực** và **đường kiểm chứng** của từng lựa chọn, sao cho việc thay đổi cấu hình không tạo hành vi bất ngờ.
+**A clear aspect configuration interface** is a contract defining **valid options**, **meanings**, **defaults**, **constraints**, **effective timing**, and **verification paths** for each option so configuration changes never produce surprising behavior.
 
-Trong bài này, “giao diện” có thể là Java typed API, record/configuration object, properties/XML/YAML có schema, builder, một API quản trị hoặc một biểu thức pointcut được công cụ hỗ trợ. **Không có một định dạng cấu hình thống nhất cho mọi engine AOP.** Mục tiêu là thiết kế contract độc lập với công cụ, rồi ánh xạ chính xác sang cơ chế can thiệp thực tế.
+In this article, an “interface” may be a typed Java API, a record/configuration object, schema-validated properties/XML/YAML, a builder, a management API, or a tool-supported pointcut expression. **There is no universal configuration format across all AOP engines.** The goal is designing a tool-independent contract and mapping it accurately onto the real interception mechanism.
 
-## 2. Mục tiêu học tập
+## 2. Learning objectives
 
-Kết thúc bài, người học có thể:
+By the end of this article, learners can:
 
-1. Phân chia cấu hình aspect thành **phạm vi**, **hành vi**, **thứ tự**, **lifecycle** và **vận hành**.
-2. Thiết kế các **kiểu có ý nghĩa**, enum, immutable value object và các điều kiện kiểm tra hợp lệ.
-3. Phân biệt cấu hình một **pointcut** với cấu hình **policy của advice**.
-4. Mô tả rõ hành vi mặc định, trạng thái disabled và failure modes.
-5. Quản lý cấu hình của **abstract aspect** và những concrete aspects tái sử dụng hành vi chung.
-6. Không nhầm tính năng **proxy interception** với **compile-time/load-time weaving**.
-7. Hiểu vì sao precedence, retry, timeout, context và log masking thuộc contract.
-8. Thiết kế và kiểm thử cập nhật cấu hình an toàn khi có concurrent invocation.
-9. Biết giới hạn của cấu hình pointcut qua XML ở một công cụ có hỗ trợ.
-10. Viết một ví dụ Java 17 runnable để kiểm tra cấu hình typed, lựa chọn operation, best-effort/fail-closed, đường ngoại lệ và bypass.
+1. Partition aspect configuration into **scope**, **behavior**, **ordering**, **lifecycle**, and **operations**.
+2. Design **meaningful types**, enums, immutable value objects, and validation checks.
+3. Distinguish configuring a **pointcut** from configuring an **advice policy**.
+4. Document default behaviors, disabled states, and failure modes explicitly.
+5. Manage configuration of **abstract aspects** and concrete aspects reusing shared behavior.
+6. Avoid confusing **proxy interception** features with **compile-time/load-time weaving**.
+7. Understand why precedence, retries, timeouts, context, and log masking belong to the contract.
+8. Design and test safe configuration updates under concurrent invocations.
+9. Know the limits of XML pointcut configuration in a supporting tool.
+10. Write a runnable Java 17 example verifying typed config, operation selection, best-effort/fail-closed behavior, exception paths, and bypasses.
 
-## 3. Một giao diện cấu hình tốt phải trả lời điều gì?
+## 3. What must a good configuration interface answer?
 
-Một bản mô tả config cần có ít nhất:
+A configuration specification should cover at least:
 
-| Lĩnh vực | Câu hỏi |
+| Area | Question |
 | --- | --- |
-| Identity | Cấu hình thuộc aspect nào? Có version và owner không? |
-| Applicability | Operation/join point nào được chọn? Bao gồm/exclude gì? |
-| Binding | Advice cần args, target, signature, annotation hay runtime context nào? |
-| Behavior | Advice chỉ quan sát hay được chặn, sửa args, retry, trả fallback? |
-| Failure | Lỗi của dependency phụ trợ có ảnh hưởng return/exception target không? |
-| Ordering | Nếu nhiều aspect cùng match, ai ở ngoài/ở trong? |
-| Lifecycle | Config là immutable, per instance, per request hay global? |
-| Defaults | Không cung cấp option thì hành vi cụ thể là gì? |
-| Validation | Giá trị nào hợp lệ, kiểm tra ở lúc nào? |
-| Security | Ai được sửa scope hoặc disable aspect? Có dữ liệu nhạy cảm không? |
-| Change model | Config áp ngay, chỉ với invocation mới hay phải restart/reweave? |
-| Evidence | Có cách xem *effective configuration* và kiểm tra coverage không? |
+| Identity | Which aspect owns this config? Does it have a version and owner? |
+| Applicability | Which operations/join points are selected? What is included/excluded? |
+| Binding | Which args, targets, signatures, annotations, or runtime contexts does advice need? |
+| Behavior | Does advice only observe, or can it block, edit args, retry, or return fallbacks? |
+| Failure | Do auxiliary dependency errors affect target returns/exceptions? |
+| Ordering | When multiple aspects match, which sits outer vs. inner? |
+| Lifecycle | Is config immutable, per instance, per request, or global? |
+| Defaults | If an option is omitted, what is the exact behavior? |
+| Validation | Which values are valid, and when are they checked? |
+| Security | Who may edit scope or disable the aspect? Is sensitive data involved? |
+| Change model | Does config apply immediately, to new invocations only, or require restart/reweave? |
+| Evidence | Is there a way to inspect *effective configuration* and verify coverage? |
 
-**Điểm mấu chốt:** một giao diện được gọi là rõ ràng khi *người dùng không cần đọc implementation để hiểu hậu quả hành vi*. Tên `enabled` hoặc `timeout=1000` không đủ nếu không biết **enable cái gì**, **1000 đơn vị gì**, và nó được áp ở đâu.
+**Key takeaway:** an interface is clear when *users do not have to read the implementation to understand behavioral consequences*. Names like `enabled` or `timeout=1000` are insufficient without knowing **what is enabled**, **1000 in what units**, and where it applies.
 
-## 4. Phân tách năm nhóm cấu hình
+## 4. Separating five configuration groups
 
-### 4.1. Cấu hình phạm vi
+### 4.1. Scope configuration
 
-Ví dụ:
+Example:
 
 ```text
 aspectId = order-tracing
@@ -81,11 +81,11 @@ exclude = TraceSink.write
 boundary = woven-method-execution
 ```
 
-Đây là schema minh họa, **không phải cú pháp cấu hình của một công cụ AOP cụ thể**.
+This is an illustrative schema, **not the configuration syntax of any specific AOP tool**.
 
-Định nghĩa phạm vi cần biết **join-point kind** và **interception boundary**. Một câu “áp cho mọi service” không đủ xác nhận runtime coverage.
+Defining scope requires knowing **join-point kind** and **interception boundary**. Saying “applies to all services” does not verify runtime coverage.
 
-### 4.2. Cấu hình hành vi
+### 4.2. Behavior configuration
 
 ```text
 emitStart = true
@@ -95,9 +95,9 @@ captureArguments = allowlisted-fields-only
 onObserverFailure = BEST_EFFORT
 ```
 
-Các lựa chọn này không quyết định method có match pointcut hay không; chúng quyết định **advice làm gì khi đã được kích hoạt**.
+These choices do not decide whether a method matches the pointcut; they decide **what advice does once triggered**.
 
-### 4.3. Cấu hình thứ tự
+### 4.3. Ordering configuration
 
 ```text
 outermost: Authorization
@@ -105,9 +105,9 @@ middle: Transaction
 innermost: DiagnosticTrace
 ```
 
-Đây là sơ đồ precedence dự kiến, không phải lời khẳng định engine nào cũng hỗ trợ cùng cú pháp. Vị trí của advice ảnh hưởng chuyện có thấy lỗi, thấy kết quả đã biến đổi, hoặc có bị short-circuit không.
+This is an intended precedence diagram, not a claim that every engine supports the same syntax. Advice position affects whether errors are seen, whether transformed results are seen, or whether short-circuiting happens.
 
-### 4.4. Cấu hình lifecycle và context
+### 4.4. Lifecycle and context configuration
 
 ```text
 configScope = application-snapshot
@@ -116,9 +116,9 @@ traceContext = propagate-with-task
 guardContext = local-emission-only
 ```
 
-Đừng trộn **configuration data** vốn tương đối ổn định với **state của một invocation** như start time, current depth hoặc correlation ID.
+Do not mix relatively stable **configuration data** with **per-invocation state** such as start time, current depth, or correlation ID.
 
-### 4.5. Cấu hình vận hành
+### 4.5. Operational configuration
 
 ```text
 observerTimeout = PT250MS
@@ -127,11 +127,11 @@ maxEventBytes = 4096
 failurePolicy = BEST_EFFORT
 ```
 
-Đây là các **ví dụ giá trị** để minh họa ý nghĩa trường, **không phải khuyến nghị mặc định áp dụng cho mọi hệ thống**. Cần chọn số từ nhu cầu nghiệp vụ, chi phí thực tế và mô hình lỗi.
+These are **illustrative values** demonstrating field semantics, **not default recommendations for every system**. Pick numbers based on business requirements, actual overhead, and failure models.
 
-## 5. Nguyên tắc thiết kế: tách selection khỏi policy
+## 5. Design principle: separate selection from policy
 
-Một cấu trúc tốt có thể gồm:
+A sound structure might look like:
 
 ```text
 AspectDefinition
@@ -158,35 +158,35 @@ AspectDefinition
         lifecycle
 ```
 
-**Selection** trả lời “ở đâu”; **policy** trả lời “làm gì”.
+**Selection** answers “where”; **policy** answers “what to do”.
 
-Tách riêng có lợi:
+Separating them brings benefits:
 
-- Có thể tái sử dụng cùng audit behavior cho Order và Payment với selection khác nhau.
-- Có thể giữ nguyên pointcut nhưng thay cách ghi event.
-- Có thể review thay đổi scope như thay đổi về coverage.
-- Có thể review thay đổi exception/fallback như thay đổi hợp đồng API.
-- Có thể khóa một số lựa chọn trong profile production mà vẫn cho phép đổi sampling.
+- Reuse identical audit behavior for Order and Payment with different selections.
+- Keep pointcuts intact while changing how events are recorded.
+- Review scope edits as coverage changes.
+- Review exception/fallback edits as API contract changes.
+- Lock certain options in production profiles while still allowing sampling tweaks.
 
-### 5.1. Những option dễ đặt sai nhóm
+### 5.1. Options easily placed in the wrong group
 
 ```text
 enableAudit = false
 ```
 
-Câu này mơ hồ. Nó có thể có nghĩa:
+This statement is ambiguous. It could mean:
 
-1. Không weave audit aspect.
-2. Pointcut không chọn invocation nào.
-3. Advice vẫn chạy nhưng không ghi event.
-4. Ghi event nội bộ nhưng không gửi sink.
-5. Chỉ tắt metrics, giữ audit bắt buộc.
+1. Do not weave the audit aspect.
+2. Pointcut selects zero invocations.
+3. Advice still runs but emits no events.
+4. Events are buffered internally but not sent to the sink.
+5. Disable metrics only, keeping mandatory audit on.
 
-Giao diện rõ nên dùng tên/hợp đồng riêng cho các ý nghĩa này, ví dụ `auditSinkEnabled`, `traceSamplingEnabled`, `aspectScopeEnabled`, và giới hạn quyền tắt bảo vệ bắt buộc.
+A clear interface uses separate names/contracts for these meanings, such as `auditSinkEnabled`, `traceSamplingEnabled`, `aspectScopeEnabled`, and restricts permissions for disabling mandatory safeguards.
 
-## 6. Chọn kiểu dữ liệu thay vì chuỗi mơ hồ
+## 6. Choose strong types over ambiguous strings
 
-Ví dụ cấu hình kém:
+Poor configuration example:
 
 ```text
 mode = "beSt-effrot"
@@ -195,27 +195,27 @@ timeout = "100"
 scope = "*"
 ```
 
-Nếu mọi thứ là `String`, lỗi có thể xuất hiện xa nơi người vận hành nhập cấu hình.
+When everything is a `String`, errors surface far from where operators enter configuration.
 
-Phương án cải thiện:
+Better alternatives:
 
 - `enum FailureMode { BEST_EFFORT, FAIL_CLOSED }`.
-- `Duration` cho timeout, kèm ràng buộc dương và giới hạn.
-- Số nguyên đã validate cho max attempts.
-- `Set<OperationId>` thay cho một chuỗi ngăn cách bằng dấu phẩy không rõ escaping.
-- `boolean` cho các option thật sự hai trạng thái.
-- Một object `SelectionSpec` mô tả include/exclude rõ.
-- Một enum `ConfigStage` khi cần phân biệt compile/weave/load/runtime.
+- `Duration` for timeouts, with positivity and upper-bound checks.
+- Validated integers for max attempts.
+- `Set<OperationId>` instead of a comma-separated string with unclear escaping.
+- `boolean` for genuinely binary choices.
+- A `SelectionSpec` object explicitly expressing includes/excludes.
+- A `ConfigStage` enum when compile/weave/load/runtime stages must be distinguished.
 
-### 6.1. Không phải mọi boolean đều dễ hiểu
+### 6.1. Not every boolean is self-explanatory
 
 ```text
 strict = true
 ```
 
-“Strict” nghĩa là gì? Có thể là validation nghiêm, audit fail-closed, điểm chọn hẹp, hoặc chống fallback.
+What does “Strict” mean? It could mean strict validation, fail-closed auditing, narrow selection, or forbidding fallbacks.
 
-Tên tốt hơn:
+Better names:
 
 ```text
 rejectInvalidArguments = true
@@ -223,21 +223,21 @@ onAuditSinkFailure = FAIL_CLOSED
 allowFallback = false
 ```
 
-Dù vậy, muốn hiểu đúng vẫn phải có **tài liệu ngữ nghĩa**, không chỉ tên biến đẹp.
+Even then, full comprehension requires **semantic documentation**, not just nice variable names.
 
-### 6.2. Dùng đơn vị rõ ràng
+### 6.2. Use explicit units
 
 ```text
 timeoutMillis = 500
 ```
 
-tốt hơn `timeout=500`; nhưng với Java API, `Duration.ofMillis(500)` còn truyền đạt đơn vị rõ và hỗ trợ kiểm hợp lệ.
+is better than `timeout=500`; yet in a Java API, `Duration.ofMillis(500)` communicates units unambiguously and simplifies validation.
 
-Một config typed nên từ chối `Duration.ZERO` hoặc âm nếu timeout bắt buộc dương, thay vì chấp nhận rồi biến thành “không timeout” không có tài liệu.
+A typed config should reject `Duration.ZERO` or negative durations if timeouts must be positive, rather than silently turning them into undocumented “no timeout” behavior.
 
-## 7. Immutable configuration và snapshot nhất quán
+## 7. Immutable configuration and consistent snapshots
 
-Một config thường được đọc rất nhiều lần. Nếu thay từng field trên object dùng chung:
+Configs are read far more often than written. Mutating fields individually on a shared object:
 
 ```text
 Thread A: reads enabled=true
@@ -246,44 +246,44 @@ Thread A: reads failureMode=FAIL_CLOSED
 Thread B: sets enabled=false
 ```
 
-một invocation có thể thấy tổ hợp trạng thái **chưa bao giờ được công bố như một phiên bản config hoàn chỉnh**.
+allows an invocation to observe a state combination **never published as a complete config version**.
 
-Cách thiết kế an toàn hơn:
+A safer design:
 
-1. Đọc input cấu hình thô.
-2. Parse và validate **toàn bộ**.
-3. Tạo một immutable `AspectConfig`.
-4. Công bố atomically một reference tới config mới.
-5. Mỗi invocation lấy **một snapshot** khi bắt đầu và dùng xuyên suốt.
+1. Read raw configuration input.
+2. Parse and validate **completely**.
+3. Construct an immutable `AspectConfig`.
+4. Atomically publish a reference to the new config.
+5. Each invocation acquires **one snapshot** at entry and uses it throughout.
 
-Trong Java, một `record` với các component immutable/được copy phù hợp giúp làm object cấu hình rõ hơn. Tuy nhiên **record chỉ shallowly immutable**: nếu chứa `Set` hoặc `List` mutable do caller giữ, cần defensive copy như `Set.copyOf`.
+In Java, a `record` with immutable or defensively copied components makes config objects clearer. Remember that **records are only shallowly immutable**: if a component receives a mutable `Set` or `List` from the caller, perform defensive copies such as `Set.copyOf`.
 
-### 7.1. Config immutable khác invocation state
+### 7.1. Immutable config differs from invocation state
 
-Không đặt `currentDepth`, `startedAt`, `lastException` hoặc `retryAttempt` vào `AspectConfig`. Chúng thuộc mỗi lần gọi, có vòng đời khác.
+Never put `currentDepth`, `startedAt`, `lastException`, or `retryAttempt` inside `AspectConfig`. Those belong to individual calls and have different lifecycles.
 
-### 7.2. Atomic publication không sửa được mọi thứ
+### 7.2. Atomic publication cannot fix everything
 
-Thay reference config atomically không tự thay **điểm đã weave** hoặc rút/đổi method signature. Nó chỉ giúp những behavior **đọc config runtime** nhìn bản snapshot nhất quán. Scope weaving có thể đã được quyết định sớm hơn.
+Atomically swapping a config reference does not alter **already-woven points** or add/remove method signatures. It only ensures behaviors **reading config at runtime** observe a consistent snapshot. Weaving scope may have been fixed earlier.
 
-## 8. Kiểm tra giá trị ngay tại ranh giới cấu hình
+## 8. Validating values right at the configuration boundary
 
-Một validator nên từ chối:
+A validator should reject:
 
-- `null` trong tập field bắt buộc.
-- Tên operation rỗng hoặc chỉ whitespace.
-- Duplicate IDs không rõ có cho phép hay không.
-- Enum không được hỗ trợ.
-- Timeout âm hoặc quá lớn ngoài policy.
-- Retry attempts bằng 0/âm khi hợp đồng yêu cầu ít nhất một lần.
-- Bật fallback nhưng không có fallback policy hợp lệ.
-- Bật audit bắt buộc nhưng không có sink/config credentials cần thiết.
-- Phạm vi include/exclude mâu thuẫn theo quy tắc policy.
-- Precedence cycle giữa nhiều aspects.
-- Cấu hình đòi capture data không được phép.
-- Một rule dựa trên feature A nhưng feature A bị tắt.
+- `null` in required fields.
+- Empty or whitespace-only operation names.
+- Duplicate IDs unless explicitly permitted.
+- Unsupported enum values.
+- Negative timeouts or values exceeding policy limits.
+- Zero/negative retry attempts when the contract requires at least one try.
+- Enabling fallback without a valid fallback policy.
+- Enabling mandatory audit without required sink/credential config.
+- Contradictory include/exclude scopes under policy rules.
+- Precedence cycles across aspects.
+- Configs requesting capture of disallowed data.
+- A rule depending on feature A while feature A is disabled.
 
-### 8.1. Parse, validate, activate là ba pha
+### 8.1. Parse, validate, activate are three phases
 
 ```text
 raw input
@@ -294,11 +294,11 @@ raw input
    -> publish/activate
 ```
 
-Parse thành công không có nghĩa **pointcut chọn được join point** hoặc aspect có quyền chạy tại runtime. Validation semantic và integration verification vẫn cần.
+Successful parsing does not prove **pointcuts match join points** or that aspects have runtime authority. Semantic validation and integration verification remain necessary.
 
-### 8.2. Kiểm dependency giữa option
+### 8.2. Checking cross-option dependencies
 
-Ví dụ:
+For example:
 
 ```text
 if retryEnabled:
@@ -306,57 +306,57 @@ if retryEnabled:
     operation must be safe to retry or protected by idempotency
 ```
 
-Điều kiện thứ hai không thể chứng minh chỉ từ một boolean. Nó cần API metadata/hợp đồng nghiệp vụ hoặc danh sách operation cho phép. Interface tốt không hứa rằng cấu hình đúng cú pháp đồng nghĩa retry an toàn.
+The second condition cannot be proven from a boolean alone. It needs API metadata, business contracts, or an allowlist of eligible operations. A good interface never promises that syntactically valid config implies safe retries.
 
-## 9. Mặc định phải được công bố, không phụ thuộc tình cờ
+## 9. Defaults must be published, never accidental
 
-Ví dụ một policy tracing có thể chọn:
+For example, a tracing policy might choose:
 
-| Option | Mặc định minh họa | Điều phải giải thích |
+| Option | Illustrative default | Must explain |
 | --- | --- | --- |
-| enabled | false | Tắt emission hay tắt interception? |
-| selected operations | empty set | Không chọn thao tác nào khi chưa khai báo |
-| failure mode | BEST_EFFORT | Lỗi observer không làm lỗi business trong phạm vi cho phép |
-| argument logging | disabled | Không log toàn bộ dữ liệu đầu vào |
-| sampling | 100% hoặc 0% tùy mục tiêu | Đơn vị phần trăm và cách quyết định |
-| max attempts | 1 | Không tự retry, tránh nhân đôi side effect |
-| output redaction | mandatory | Không cho tắt khi chứa thông tin nhạy cảm |
-| config reload | restart-required | Bảo đảm khi nào có hiệu lực |
+| `enabled` | `false` | Disables emission or disables interception? |
+| `selected operations` | empty set | Selects zero operations when unspecified |
+| `failure mode` | `BEST_EFFORT` | Observer errors do not fail business within permitted bounds |
+| `argument logging` | disabled | Does not log full input data |
+| `sampling` | 100% or 0% by goal | Percentage units and decision rule |
+| `max attempts` | 1 | No automatic retries, preventing duplicated side effects |
+| `output redaction` | mandatory | Cannot be disabled when sensitive info is present |
+| `config reload` | restart-required | Guarantees when changes take effect |
 
-Đây là **những lựa chọn gợi ý để bàn về contract**, không phải “default đúng cho mọi aspect”. Với authorization, “disabled by default” có thể cực kỳ nguy hiểm; chính sách bảo mật phải được thiết kế trên trust boundary và fail-safe behavior.
+These are **suggested choices for contract discussion**, not “universal right defaults for every aspect”. For authorization, “disabled by default” can be extremely dangerous; security policies must be designed around trust boundaries and fail-safe behavior.
 
-### 9.1. Đặt lại mặc định là thay đổi tương thích
+### 9.1. Changing a default is a compatibility change
 
-Nếu release mới đổi `maxAttempts=1` thành `3`, một operation trước đây chạy một lần có thể chạy đến ba lần khi lỗi. Dù caller không thay config, behavior public **đã thay đổi**.
+If a new release changes `maxAttempts=1` to `3`, an operation that previously ran once may run up to three times on failure. Even if callers do not change config, public behavior **has changed**.
 
-Vì vậy version của config schema và các giá trị mặc định phải thuộc release notes.
+Therefore config schema versions and defaults belong in release notes.
 
-## 10. Scope: cấu hình chỉ định join-point kind thật sự
+## 10. Scope: config must specify the true join-point kind
 
-Một câu `include="OrderService.*"` chưa nói được:
+An entry `include="OrderService.*"` fails to specify:
 
-- Chọn **method call** hay **method execution**?
-- Có tính constructor, field access, getter không?
-- Có method private/final/static không?
-- Có self-invocation không?
-- Target binary có nằm trong weaving scope không?
-- Có runtime guard dựa trên args/annotation không?
-- Có lựa chọn method inherited/bridge/generic không?
+- Select **method call** or **method execution**?
+- Include constructors, field accesses, or getters?
+- Include private/final/static methods?
+- Include self-invocation?
+- Are target binaries within weaving scope?
+- Are there runtime guards on args/annotations?
+- Are inherited/bridge/generic methods selected?
 
-**Không chuẩn hóa các câu hỏi này bằng suy đoán.** Một mô hình AOP có thể hỗ trợ call sites, một mô hình khác chỉ intercept interface proxy, mô hình khác có bytecode weaving.
+**Do not standardize these answers by guessing.** One AOP model supports call sites, another intercepts only interface proxies, and another uses bytecode weaving.
 
-### 10.1. Hai chiều coverage
+### 10.1. Two dimensions of coverage
 
-1. **Pointcut match:** logic chọn join point có đúng không?
-2. **Execution reachability:** invocation có thực sự đi qua boundary được can thiệp không?
+1. **Pointcut match:** is the join-point selection logic accurate?
+2. **Execution reachability:** do invocations actually pass through the intercepted boundary?
 
-Với proxy interface, target được tạo bằng `new` và dùng trực tiếp có thể bỏ qua checker. Với compile-time weaving vào execution body, phạm vi có thể khác.
+With interface proxies, targets instantiated via `new` and called directly bypass the checker. With compile-time weaving into execution bodies, coverage differs.
 
-### 10.2. Include/exclude và ưu tiên
+### 10.2. Include/exclude and precedence
 
-Nếu cùng một operation nằm trong `include` và `exclude`, config phải quy định kết quả. Một quy tắc dễ giải thích là **exclude thắng include**, nhưng không tự nhận mọi tool dùng thứ tự này.
+If the same operation appears in both `include` and `exclude`, config must define the outcome. An intuitive rule is **exclude wins over include**, though never assume every tool follows that order.
 
-Nếu dùng matcher phức tạp, cần có API mô tả match result và lý do:
+For complex matchers, provide a diagnostic API explaining match results and reasons:
 
 ```text
 operation=OrderService.cancel
@@ -364,11 +364,11 @@ selected=false
 reason=excluded-by-audit-internals
 ```
 
-Ví dụ là output chẩn đoán thiết kế, không phải output từ một engine cụ thể.
+This illustrates diagnostic design output, not output from any specific engine.
 
-## 11. Cấu hình hành vi advice: observation hay transformation?
+## 11. Configuring advice behavior: observation or transformation?
 
-Một aspect **quan sát** được kỳ vọng:
+An **observational** aspect is expected to honor:
 
 ```text
 Target returns R -> caller receives R
@@ -376,33 +376,33 @@ Target throws E -> caller receives E
 Target execution count is not changed
 ```
 
-Nhưng nếu observer ném lỗi, cách triển khai sơ suất có thể phá tính trong suốt. Vì vậy cần option `onObserverFailure` với contract rõ.
+Yet if an observer throws, careless implementation can break transparency. Hence an `onObserverFailure` option with an explicit contract is needed.
 
-Một aspect **thay đổi** hành vi có thể:
+A **transforming** aspect may:
 
-- Từ chối trước khi gọi target.
-- Sửa args truyền xuống.
-- Thay result trả lên.
-- Đổi exception thành domain exception.
-- Trả fallback.
-- Retry `proceed` nhiều lần.
-- Điều chỉnh transaction/bảo mật context.
+- Reject before invoking the target.
+- Modify arguments passed downstream.
+- Replace the returned result.
+- Translate exceptions into domain exceptions.
+- Return a fallback.
+- Retry `proceed` multiple times.
+- Adjust transaction/security context.
 
-**Không đặt tất cả dưới một option chung `mode=ENABLED`.** Với transformation, mỗi lựa chọn cần ràng buộc bảo toàn API contract và các test tương ứng.
+**Do not lump all of these under a single `mode=ENABLED` option.** For transformations, each option needs constraints preserving API contracts and corresponding tests.
 
-### 11.1. Fallback không chỉ là một giá trị
+### 11.1. Fallbacks are more than a value
 
-Nếu target cập nhật dữ liệu nhưng fallback trả `"OK"` sau lỗi từ audit sink, caller có thể hiểu sai giao dịch đã được commit. Cấu hình fallback phải mô tả loại outcome, thời điểm sử dụng và trạng thái thật đã xác minh được.
+If a target updates data and a fallback returns `"OK"` after an audit sink error, callers may mistakenly believe a transaction committed. Fallback config must define outcome types, when fallbacks apply, and verified real state.
 
-### 11.2. Retry không phải một tính năng logging
+### 11.2. Retry is not a logging feature
 
-Chọn `retryAttempts=3` có thể nhân side effects, độ trễ và số event. Nó cần semantics riêng: loại lỗi được retry, backoff, idempotency, transaction boundary, cancellation và time budget. Đừng đặt retry vào tracing aspect chỉ vì cơ chế quanh-advice hỗ trợ `proceed` nhiều lần.
+Setting `retryAttempts=3` multiplies side effects, latency, and event counts. It needs dedicated semantics: retriable error types, backoff, idempotency, transaction boundaries, cancellation, and time budgets. Never put retries inside a tracing aspect simply because around advice allows calling `proceed` multiple times.
 
-## 12. Error modes: BEST_EFFORT và FAIL_CLOSED
+## 12. Error modes: `BEST_EFFORT` and `FAIL_CLOSED`
 
-### 12.1. BEST_EFFORT
+### 12.1. `BEST_EFFORT`
 
-Một observer phụ trợ như metrics exporter có thể thất bại nhưng caller vẫn nhận outcome target. Policy:
+An auxiliary observer such as a metrics exporter may fail while callers still receive the target's outcome. Policy:
 
 ```text
 On observer error:
@@ -411,11 +411,11 @@ On observer error:
   do not re-run target
 ```
 
-Cần giới hạn: nếu helper ghi diagnostic lại dùng chính sink hỏng, có thể tạo recursion; nếu target chưa chạy, việc observer thất bại vẫn cần policy rõ.
+Mind the boundaries: if the diagnostic helper itself uses the broken sink, recursion can occur; if the target has not run yet, observer failures still require an explicit policy.
 
-### 12.2. FAIL_CLOSED
+### 12.2. `FAIL_CLOSED`
 
-Khi không hoàn thành bước bắt buộc trước target, một policy có thể **từ chối thực hiện target**. Ví dụ ghi audit trước khi thực hiện thao tác nhạy cảm được yêu cầu bởi nghiệp vụ.
+When a mandatory step before the target fails, a policy can **refuse to execute the target**. For instance, pre-operation audit required by business rules before sensitive actions.
 
 ```text
 On mandatory pre-operation audit failure:
@@ -423,11 +423,11 @@ On mandatory pre-operation audit failure:
   propagate a documented failure
 ```
 
-**Không tự suy rằng FAIL_CLOSED luôn rollback.** Nếu bắt lỗi phụ trợ xảy ra **sau khi target chạy**, caller có thể nhận exception trong khi side effect đã xảy ra. Hợp đồng phải chia theo **phase**.
+**Do not assume `FAIL_CLOSED` always rolls back.** If an auxiliary failure occurs **after the target runs**, the caller may receive an exception while side effects have already happened. Contracts must distinguish **phases**.
 
-### 12.3. Đừng bắt tất cả RuntimeException rồi gọi là observer error
+### 12.3. Do not catch all `RuntimeException`s and call them observer errors
 
-Ví dụ sai:
+Flawed example:
 
 ```text
 try:
@@ -439,25 +439,25 @@ catch anyError:
     if bestEffort: return fallbackSuccess
 ```
 
-Catch trên bao cả **business error** và observer error; hành vi best-effort có thể nuốt lỗi nghiệp vụ. Cần giới hạn phạm vi catch tới đúng call observer, và truyền business error theo hợp đồng.
+That catch wraps both **business errors** and observer errors; best-effort behavior could swallow business errors. Scope the `try/catch` tightly to observer calls, propagating business errors per contract.
 
-## 13. Ví dụ Java 17 chạy được: cấu hình typed, immutable và hai failure modes
+## 13. Runnable Java 17 example: typed, immutable config and two failure modes
 
-Ví dụ sau không dùng weaver bên ngoài. Nó là một **interceptor/decorator viết bằng Java**, minh họa **cách thiết kế interface cấu hình**, không phải một abstract aspect hay pointcut compiler.
+The following example uses no external weaver. It is an **interceptor/decorator written in Java**, illustrating **how to design a configuration interface**, not an abstract aspect or pointcut compiler.
 
-Các cấu hình:
+Configuration features:
 
-- `AspectConfig` là Java record và copy tập operation thành set immutable.
-- `FailureMode` là enum, không nhận chuỗi tùy ý.
-- `enabled` quyết định có áp wrapper behavior hay không.
-- `selected` là tập operation được aspect áp dụng.
-- `traceEnabled` quyết định có gửi event sang observer hay không.
-- Lỗi observer dưới `BEST_EFFORT` được xử lý trong **chính hàm emit**, không nuốt business exception.
-- `FAIL_CLOSED` cho phép lỗi observer trước target chặn lời gọi.
-- Direct target call bỏ qua wrapper.
-- Một config invalid bị từ chối khi tạo, trước khi chạy nghiệp vụ.
+- `AspectConfig` is a Java record copying the operation set into an immutable set.
+- `FailureMode` is an enum, disallowing arbitrary strings.
+- `enabled` controls whether wrapper behavior applies.
+- `selected` is the set of operations covered by the aspect.
+- `traceEnabled` controls whether events are emitted to the observer.
+- Observer errors under `BEST_EFFORT` are handled **inside `emit` itself**, never swallowing business exceptions.
+- `FAIL_CLOSED` lets pre-target observer errors abort the call.
+- Direct target calls bypass the wrapper.
+- Invalid configs are rejected upon construction, prior to business execution.
 
-Tạo file `AspectConfigDemo.java`:
+Create file `AspectConfigDemo.java`:
 
 ```java
 import java.util.Objects;
@@ -613,14 +613,14 @@ public class AspectConfigDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac AspectConfigDemo.java
 java AspectConfigDemo
 ```
 
-**Stdout chính xác cho chương trình:**
+**Exact stdout for the program:**
 
 ```text
 case:selected
@@ -664,68 +664,68 @@ case:invalid-config
 config:error:selected contains blank operation
 ```
 
-### 13.1. Vì sao dùng record và `Set.copyOf`?
+### 13.1. Why use a record and `Set.copyOf`?
 
-`AspectConfig` có các component được gắn như state cuối của record. Trong compact constructor, `Set.copyOf(selected)` tạo một tập không thể sửa qua reference trả về. Nếu caller ban đầu có một `HashSet` rồi sửa nó, config đã tạo không phải tự đổi theo.
+`AspectConfig` stores its components as final record state. Inside the compact constructor, `Set.copyOf(selected)` creates a set unmodifiable via the returned reference. If the caller originally held a `HashSet` and later mutates it, the created config does not change unexpectedly.
 
-Cần ghi nhớ: immutable container không đồng nghĩa immutable mọi element. Với `Set<String>`, `String` immutable nên phù hợp. Nếu selected chứa object mutable, cần xem defensive copy sâu/identity semantics.
+Remember: an immutable container does not mean every element is immutable. For `Set<String>`, `String` is immutable, which fits. If `selected` held mutable objects, deep defensive copying or identity semantics would be needed.
 
-### 13.2. Vì sao selected=SKIP không có advice?
+### 13.2. Why does `SKIP` have no advice?
 
-Operation `"SKIP"` không thuộc `Set.of("SAVE","FAIL","FAULT")`, nên wrapper chuyển tiếp thẳng đến target. Điều đó mô phỏng **điều kiện lựa chọn runtime**. Trong một engine có pointcut DSL, matching có thể diễn ra ở giai đoạn compile/weave khác.
+Operation `"SKIP"` is not in `Set.of("SAVE","FAIL","FAULT")`, so the wrapper delegates directly to the target. This simulates a **runtime selection condition**. In an engine with a pointcut DSL, matching can occur at another compile/weave phase.
 
-### 13.3. Vì sao lỗi nghiệp vụ không bị nuốt trong BEST_EFFORT?
+### 13.3. Why is the business error not swallowed under `BEST_EFFORT`?
 
-`target.run("FAIL")` ném `IllegalStateException`. Nó được bắt ở khối try **chỉ bao target**, ghi phân loại `business-error` rồi ném lại lỗi gốc. `emit` chỉ bắt lỗi phát sinh từ `observer.emit`.
+`target.run("FAIL")` throws `IllegalStateException`. It is caught by the `try` block **wrapping only the target**, logs `business-error`, and rethrows the original error. `emit` catches only errors arising from `observer.emit`.
 
-Một interface cấu hình ghi `BEST_EFFORT` phải nói rõ **best effort của observer**, chứ không có nghĩa “nuốt mọi exception trong chuỗi AOP”.
+A config interface stating `BEST_EFFORT` must clarify **best-effort observer**, rather than meaning “swallow every exception in the AOP chain”.
 
-### 13.4. Vì sao FAULT khác nhau giữa hai chế độ?
+### 13.4. Why does `FAULT` behave differently between the two modes?
 
-Observer cố ý ném `IllegalStateException("sink offline")` ở sự kiện `start:FAULT`.
+The observer deliberately throws `IllegalStateException("sink offline")` on the `start:FAULT` event.
 
-- Với **BEST_EFFORT**, emit bắt lỗi và in `aspect:observer-failure:start:FAULT`; business vẫn thực thi và caller nhận `ok:FAULT`.
-- Với **FAIL_CLOSED**, lỗi phát ra trước target nên caller nhận lỗi sink, **không có dòng `business:FAULT` ở ca này**.
+- Under **BEST_EFFORT**, `emit` catches the error and prints `aspect:observer-failure:start:FAULT`; business still executes and the caller receives `ok:FAULT`.
+- Under **FAIL_CLOSED**, the error escapes before the target, so the caller receives the sink error, with **no `business:FAULT` line in this case**.
 
-Việc in dòng `aspect:exit:FAULT` trên đường fail-closed là do `finally` bao toàn bộ khối trong wrapper. Nó không chứng minh business đã chạy.
+The printed `aspect:exit:FAULT` line on the fail-closed path comes from `finally` wrapping the wrapper's inner block. It does not prove business execution occurred.
 
-### 13.5. Disabled và direct target
+### 13.5. Disabled vs. direct target
 
-Trường hợp disabled trả về từ wrapper ngay qua nhánh không áp advice. Trường hợp direct target hoàn toàn không dùng wrapper. Output giống nhau, nhưng nguyên nhân khác:
+The disabled case returns from the wrapper via the non-advised branch. The direct target case never enters the wrapper at all. The outputs match, yet the causes differ:
 
-- Disabled: lời gọi đi qua wrapper, policy nói bỏ instrumentation.
-- Direct: lời gọi không đi qua wrapper.
+- Disabled: call passed through the wrapper, and policy skipped instrumentation.
+- Direct: call bypassed the wrapper entirely.
 
-Trong production, đặc biệt với authorization hoặc validation bắt buộc, cả hai đường cần chính sách bảo vệ rõ.
+In production, especially with mandatory authorization or validation, both paths require explicit protective policies.
 
-### 13.6. Không coi ví dụ Java này là một AOP engine
+### 13.6. Do not treat this Java example as an AOP engine
 
-Nó **không** tự chọn method execution/call join points từ bytecode, không hỗ trợ pointcut DSL, không weave class, không xử lý self-invocation/proxy infrastructure hay multiple-advice precedence. Nó chỉ cho thấy **một thiết kế giao diện cấu hình hợp lệ, typed và có thể kiểm thử**.
+It **does not** automatically select method execution/call join points from bytecode, support a pointcut DSL, weave classes, or handle self-invocation, proxy infrastructure, or multi-advice precedence. It solely demonstrates **a valid, typed, testable configuration interface design**.
 
-### 13.7. Giới hạn failure modes của demo
+### 13.7. Limitations of the demo's failure modes
 
-Nếu observer trên đường `success` ném lỗi dưới FAIL_CLOSED, business có thể đã hoàn tất nhưng caller sẽ nhận exception. Đây là hậu quả quan trọng cần ghi trong hợp đồng. Một giao diện production có thể phải phân tách lỗi ở **before**, **after normal return** và **after exceptional completion** thay vì dùng cùng một `FailureMode` cho cả ba giai đoạn.
+If the observer throws on the `success` path under `FAIL_CLOSED`, business work has already completed yet the caller receives an exception. This is an important consequence to document in the contract. Production interfaces may need separate failure policies for **before**, **after normal return**, and **after exceptional completion**, rather than sharing one `FailureMode` across all three phases.
 
-## 14. Cấu hình như một phần của hợp đồng public API
+## 14. Configuration as part of the public API contract
 
-Một config có thể đổi behavior caller nhìn thấy mà **không đổi chữ ký method**.
+A config can alter caller-visible behavior **without changing any method signatures**.
 
-Ví dụ:
+Examples:
 
-- Từ `BEST_EFFORT` sang `FAIL_CLOSED`: một lỗi sink mới có thể chặn target.
-- Từ `maxAttempts=1` sang `3`: operation có thể chạy nhiều lần.
-- Từ `traceEnabled=false` sang `true`: có thêm I/O/latency và rủi ro dữ liệu nhạy cảm.
-- Đổi pointcut: một method trước đây không được advice giờ bị từ chối bởi validation.
-- Đổi precedence: một authorization advice có thể chạy trước transaction thay vì sau.
-- Đổi default sampling: số event/chi phí và khả năng audit thay đổi.
-- Đổi exception translation: caller phải xử lý loại lỗi mới.
-- Đổi scope từ execution sang call: coverage và self-invocation có thể thay đổi.
+- Changing `BEST_EFFORT` to `FAIL_CLOSED`: a sink error can now block the target.
+- Changing `maxAttempts=1` to `3`: an operation may run multiple times.
+- Changing `traceEnabled=false` to `true`: introduces I/O/latency and sensitive-data risks.
+- Changing pointcuts: a previously unadvised method is now rejected by validation.
+- Changing precedence: authorization advice may run before transactions instead of after.
+- Changing default sampling: event volume, cost, and auditability shift.
+- Changing exception translation: callers must handle new error types.
+- Changing scope from execution to call: coverage and self-invocation change.
 
-**Đừng xem config là “chuyện nội bộ” nếu nó thay lời hứa public.** Version hóa và review nó như thay đổi API/behavior.
+**Never treat config as “internal details” when it changes public guarantees.** Version and review it like API/behavioral changes.
 
-## 15. Giao diện cấu hình cho abstract aspect và concrete aspect
+## 15. Configuration interfaces for abstract and concrete aspects
 
-Khi dùng một **abstract aspect** để tái sử dụng phần hành vi chung:
+When using an **abstract aspect** to reuse shared behavior:
 
 ```text
 AbstractAudit:
@@ -739,9 +739,9 @@ PaymentAudit extends AbstractAudit:
   selectOperations = Payment-related join points
 ```
 
-Base aspect cung cấp hợp đồng ổn định, concrete aspect cung cấp phạm vi/chính sách chuyên biệt.
+The base aspect provides the stable contract; concrete aspects supply specialized scopes/policies.
 
-Một mô hình config rõ có thể tách:
+A clean config model might separate:
 
 ```text
 SharedAuditConfig:
@@ -757,32 +757,32 @@ PaymentAuditSelection:
   payment scope include/exclude
 ```
 
-### 15.1. Đừng biến base aspect thành “god aspect”
+### 15.1. Do not turn a base aspect into a “god aspect”
 
-Nếu base vừa chọn mọi operation, vừa quyết định authorization, transaction, retry, log formatter, error translation và sink configuration, mọi concrete aspect sẽ bị coupling với quá nhiều điều không liên quan.
+If the base selects all operations while also deciding authorization, transactions, retries, log formatting, error translation, and sink configuration, every concrete aspect becomes coupled to countless unrelated details.
 
-Nên để base thể hiện những **bất biến của behavior dùng chung**, còn các chính sách tùy biến ở những component/hook/strategy rõ ràng.
+Let the base express **shared behavioral invariants**, while placing customizable policies in explicit components, hooks, or strategies.
 
-### 15.2. Một abstract pointcut là một phần của config contract
+### 15.2. An abstract pointcut is part of the config contract
 
-Ở ngôn ngữ hỗ trợ, concrete aspect có thể hiện thực abstract pointcut bằng biểu thức lựa chọn khác. Cần biết:
+In supporting languages, concrete aspects implement abstract pointcuts using different selection expressions. Clarify:
 
-- Pointcut có tham số/binding hay không.
-- Có cho phép execution/call/constructor hay chỉ một tập join-point kind?
-- Các dynamic guards có ý nghĩa gì?
-- Mỗi concrete aspect được kích hoạt theo lifecycle nào?
-- Có bao nhiêu concrete aspects có thể chọn cùng một method?
-- Precedence giữa chúng được công bố ở đâu?
+- Whether the pointcut has parameters/bindings.
+- Whether execution/call/constructor or only a subset of join-point kinds is allowed.
+- What dynamic guards mean.
+- Which lifecycle activates each concrete aspect.
+- How many concrete aspects may select the same method.
+- Where precedence among them is published.
 
-Một pointcut biến thiên là **configuration boundary có hậu quả đúng đắn**, không chỉ là nơi để tùy ý viết wildcard.
+A variable pointcut is a **configuration boundary with correctness consequences**, not merely a spot to write arbitrary wildcards.
 
-## 16. Ví dụ cấu hình công cụ cụ thể: AspectJ và `aop.xml`
+## 16. Tool-specific configuration example: AspectJ and `aop.xml`
 
-Một khả năng của **AspectJ load-time weaving** là dùng `META-INF/aop.xml` để xác định những aspects được dùng, những types được weave và một số option của weaver.
+One feature of **AspectJ load-time weaving** is using `META-INF/aop.xml` to declare which aspects are used, which types are woven, and certain weaver options.
 
-Phần này **chỉ minh họa cú pháp của công cụ đó**. Nó không phải định dạng cấu hình AOP chung và không thể chạy chỉ với `javac`.
+This section **illustrates only that specific tool's syntax**. It is not a universal AOP config format and cannot run with `javac` alone.
 
-Ví dụ abstract aspect theo cú pháp **AspectJ code-style**:
+Example abstract aspect in **code-style AspectJ**:
 
 ```java
 package demo;
@@ -796,7 +796,7 @@ public abstract aspect AbstractTrace {
 }
 ```
 
-Một file `META-INF/aop.xml` minh họa:
+An illustrative `META-INF/aop.xml` file:
 
 ```xml
 <aspectj>
@@ -815,80 +815,80 @@ Một file `META-INF/aop.xml` minh họa:
 </aspectj>
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `AbstractTrace` khai báo một abstract pointcut `scope()`.
-2. `concrete-aspect` chỉ định một concrete aspect được tạo dựa trên abstract aspect.
-3. `pointcut name="scope"` cung cấp biểu thức cụ thể.
-4. `weaver/include` giới hạn types được weave, **khác với** biểu thức pointcut.
-5. Class `demo.OrderService` cần thực sự tồn tại, và build/deployment phải hỗ trợ weaving.
+1. `AbstractTrace` declares an abstract pointcut `scope()`.
+2. `concrete-aspect` specifies a concrete aspect synthesized from the abstract aspect.
+3. `pointcut name="scope"` supplies the concrete expression.
+4. `weaver/include` restricts which types are woven, **distinct from** the pointcut expression.
+5. `demo.OrderService` must actually exist, and build/deployment must support weaving.
 
-Không được coi snippet này là một “file cấu hình chạy được ngay” nếu chưa có class target, compiler/weaver, runtime library và VM agent thích hợp.
+Do not treat this snippet as a “ready-to-run config file” without the target class, compiler/weaver, runtime library, and appropriate VM agent.
 
-### 16.1. Những giới hạn quan trọng của cơ chế này
+### 16.1. Key limitations of this mechanism
 
-Theo tài liệu chính thức về concrete aspects trong `aop.xml` của AspectJ:
+Per official documentation on concrete aspects in AspectJ's `aop.xml`:
 
-- Parent aspect phải **abstract**.
-- Những abstract pointcut được cung cấp theo cơ chế này phải là loại đơn giản **không expose state/bind arguments** như những pointcut có `args()`, `this()`, `target()` hay `if()`.
-- Concrete aspect định nghĩa trong XML phải hoàn thành **tất cả abstract pointcuts**.
-- Cơ chế XML này không hiện thực arbitrary **abstract methods** của parent aspect; nếu base có abstract methods thì cần mô hình kế thừa bằng code phù hợp.
-- Aspect name được dùng tạo một concrete type; không được xung đột với class name đã có.
-- Availability và weaving scope phụ thuộc classloader/configuration.
-- Muốn inheritance phức tạp, có thể cần **regular aspect inheritance**, thay vì XML.
+- The parent aspect must be **abstract**.
+- Abstract pointcuts supplied through this mechanism must be simple ones that **do not expose state or bind arguments** such as `args()`, `this()`, `target()`, or `if()`.
+- A concrete aspect defined in XML must complete **all abstract pointcuts**.
+- This XML mechanism does not implement arbitrary **abstract methods** on the parent aspect; if the base has abstract methods, appropriate code-based inheritance is needed.
+- The aspect name generates a concrete type; it must not collide with an existing class name.
+- Availability and weaving scope depend on classloaders and configuration.
+- For complex inheritance, **regular aspect inheritance** may be required instead of XML.
 
-Đây là giới hạn **công cụ cụ thể**, không phải ràng buộc của mọi cách tổ chức abstract aspects.
+These are **tool-specific limitations**, not constraints on all ways of organizing abstract aspects.
 
-### 16.2. Ba lớp lựa chọn khác nhau
+### 16.2. Three distinct selection layers
 
-Trong ví dụ AspectJ:
+In the AspectJ example:
 
-- `<aspect>` hoặc `<concrete-aspect>`: **những aspect nào** được giới thiệu cho weaver.
-- `<weaver><include .../>`: **những type nào** nằm trong phạm vi weaving.
-- `<pointcut expression="..."/>`: **những join point nào** được advice chọn khi weaving/runtime conditions phù hợp.
+- `<aspect>` or `<concrete-aspect>`: **which aspects** are introduced to the weaver.
+- `<weaver><include .../>`: **which types** fall inside weaving scope.
+- `<pointcut expression="..."/>`: **which join points** advice selects when weaving and runtime conditions match.
 
-Tập chọn ở một tầng rộng **không bảo đảm** tầng khác cũng bao phủ. “Pointcut khớp trong lý thuyết” không tương đương “advice chạy trên binary production”.
+A broad selection at one layer **does not guarantee** coverage at the other layers. “Pointcut matches in theory” does not equal “advice executes in the production binary”.
 
-### 16.3. Khi nào dùng cấu hình theo deployment?
+### 16.3. When to use deployment-level configuration?
 
-Khi phạm vi weaving/selection thay đổi theo deployment và công cụ hỗ trợ, external configuration có thể tiện. Nhưng những khác biệt ảnh hưởng type binding, argument capture hoặc requirement của advice vẫn có thể buộc thay source/build.
+When weaving/selection scopes vary per deployment and the tool supports it, external configuration can be convenient. However, changes affecting type binding, argument capture, or advice requirements may still force source/build changes.
 
-Cần version `aop.xml` cùng artifact, không đổi tùy ý trên production mà không regression test.
+Version `aop.xml` alongside the artifact; never edit it ad hoc in production without regression testing.
 
-## 17. Không trộn cấu hình build-time với runtime feature flags
+## 17. Do not mix build-time config with runtime feature flags
 
-Một số thuộc tính quyết định **class nào được weave trước khi load**. Một số chỉ là policy được advice đọc **khi invocation xảy ra**.
+Some properties govern **which classes are woven prior to loading**. Others are policies read by advice **when invocations happen**.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Thường gắn với pha | Hệ quả |
+| Property | Typical phase | Consequence |
 | --- | --- | --- |
-| Join-point kind được compiler hỗ trợ | Language/toolchain | Không thể thêm một loại mới chỉ bằng flag |
-| Class include/exclude ở load-time weaving | Before class definition | Class đã nạp có thể không được can thiệp lại |
-| Pointcut được compile thành advice | Compile/weave | Phải giữ compiler/runtime tương thích |
-| Sampling rate của logger | Runtime | Có thể thay nếu advice đã hỗ trợ đọc policy |
-| Sink endpoint/timeout | Runtime hoặc startup | Phụ thuộc lifecycle client/sink |
-| FailureMode runtime | Invocation snapshot | Thay đổi error behavior quan sát được |
-| New interface/method introduction | Structural weaving | Không phải feature flag runtime đơn giản |
+| Join-point kinds supported by compiler | Language/toolchain | Cannot add a new kind with a flag |
+| Class include/exclude in load-time weaving | Before class definition | Already-loaded classes may not be re-intervened |
+| Pointcut compiled into advice | Compile/weave | Must keep compiler/runtime compatible |
+| Logger sampling rate | Runtime | Can change if advice already reads policy dynamically |
+| Sink endpoint/timeout | Runtime or startup | Depends on client/sink lifecycle |
+| Runtime `FailureMode` | Invocation snapshot | Changes observable error behavior |
+| New interface/method introduction | Structural weaving | Not a simple runtime feature flag |
 
-### 17.1. Nạp class và giới hạn cập nhật
+### 17.1. Class loading and update limits
 
-Đừng hứa “config đổi thì mọi class vừa chạy sẽ được can thiệp ngay”. Trong nhiều mô hình weaving, chỉ những class **chưa được định nghĩa cho VM** mới có thể được biến đổi ở load-time. JVM class redefinition/retransformation có những hạn chế riêng, đặc biệt với **đổi cấu trúc type**.
+Never promise “editing config immediately instruments every running class”. In many weaving models, only classes **not yet defined to the VM** can be transformed at load time. JVM class redefinition/retransformation has strict limitations, especially for **structural type changes**.
 
-### 17.2. Snapshot theo invocation
+### 17.2. Per-invocation snapshots
 
-Với runtime-configurable advice, nên có quy tắc:
+For runtime-configurable advice, establish a rule:
 
 ```text
 Each invocation obtains one effective config version on entry.
 That version is used until the invocation reaches its documented completion boundary.
 ```
 
-Nếu async continuation hoàn tất sau này, cần quyết định dùng config snapshot ban đầu hay bản mới khi completion callback chạy. Cả hai có thể hợp lý, nhưng phải **được công bố**.
+If an async continuation completes later, decide whether it uses the initial config snapshot or the latest one when the completion callback runs. Either can be reasonable, yet it must be **explicitly published**.
 
-## 18. Mô hình precedence cần rõ ràng
+## 18. Precedence models must be explicit
 
-Khi có nhiều aspect, thứ tự làm thay đổi kết quả.
+When multiple aspects exist, ordering changes outcomes.
 
 ```text
 Authorization(
@@ -900,19 +900,19 @@ Authorization(
 )
 ```
 
-Theo lồng nhau đó:
+Under this nesting:
 
-- Authorization có thể từ chối trước Transaction.
-- Transaction có thể bắt exception từ phần bên trong.
-- Audit có thể thấy outcome của Business trước một số biến đổi ở lớp ngoài.
-- Cleanup chạy theo phạm vi cụ thể của mỗi advice.
-- Nếu Authorization không tiếp tục, Audit không chạy trừ khi một lớp ngoài khác có trách nhiệm ghi rejected attempts.
+- Authorization can deny before Transaction starts.
+- Transaction can catch exceptions from inner layers.
+- Audit can observe Business outcomes prior to certain outer transformations.
+- Cleanup runs within each advice's specific scope.
+- If Authorization stops continuation, Audit does not run unless an outer layer is responsible for logging rejected attempts.
 
-**Không có một precedence mặc định chung cho mọi AOP engine.** Một giao diện cấu hình nên mô tả quan hệ như `before/after` hoặc một thứ tự tổng đã kiểm tra.
+**There is no universal default precedence across all AOP engines.** A configuration interface should express relations like `before/after` or a validated total order.
 
-### 18.1. Kiểm chu trình quan hệ
+### 18.1. Checking relation cycles
 
-Nếu operator cấu hình:
+If an operator configures:
 
 ```text
 A before B
@@ -920,15 +920,15 @@ B before C
 C before A
 ```
 
-đó là một chu trình ràng buộc. Validator nên từ chối thay vì “chọn đại” một thứ tự.
+that is a constraint cycle. The validator should reject it instead of “picking an arbitrary” order.
 
-### 18.2. Precedence giữa abstract và concrete aspects
+### 18.2. Precedence between abstract and concrete aspects
 
-Với ngôn ngữ có aspect inheritance, có thể có nhiều concrete aspects kế thừa cùng base và cùng chọn một join point. Base được viết một lần **không đồng nghĩa advice chạy một lần**. Config phải nhận diện từng concrete aspect và mô tả overlap/precedence.
+In languages with aspect inheritance, multiple concrete aspects can inherit the same base and match the same join point. Writing the base once **does not mean advice runs once**. Config must identify each concrete aspect and specify overlaps/precedence.
 
-## 19. Scope exclusions để tránh aspect tự kích hoạt
+## 19. Scope exclusions to prevent self-triggering aspects
 
-Logging advice gọi logger, logger lại có thể khớp pointcut. Với cấu hình quá rộng:
+Logging advice calls a logger, and the logger may match the pointcut. Under an overly broad config:
 
 ```text
 Business.method
@@ -938,22 +938,22 @@ Business.method
               -> TraceSink.write ...
 ```
 
-Các chiến lược:
+Strategies:
 
-1. Chọn scope nghiệp vụ hẹp ngay từ đầu.
-2. Loại chính xác logger/audit sink/formatting helpers nếu không cần advice.
-3. Dùng lexical exclusion nếu engine hỗ trợ.
-4. Dùng control-flow exclusion khi cần phân biệt cùng helper được gọi từ advice và business.
-5. Dùng reentrancy guard hẹp theo invocation/scope; cleanup bằng `finally`.
-6. Test nested business calls vẫn được instrument nếu chúng thuộc hợp đồng.
+1. Choose narrow business scopes from the start.
+2. Exclude loggers, audit sinks, and formatting helpers explicitly when advice isn't wanted there.
+3. Use lexical exclusions if supported by the engine.
+4. Use control-flow exclusions when needing to distinguish the same helper called from advice vs. business code.
+5. Use narrow invocation/scope reentrancy guards, cleaned up in `finally`.
+6. Test that nested business calls still get instrumented when covered by the contract.
 
-Không dùng config đơn giản kiểu `skipAllNestedCalls=true` để chữa recursion mà không hiểu tác động: nó có thể tắt cả audit/authorization của operation lồng nhau hợp lệ.
+Do not use a simplistic `skipAllNestedCalls=true` config to cure recursion without understanding side effects: it can disable auditing/authorization on legitimate nested business operations.
 
-## 20. Thiết kế thay đổi config an toàn trong nhiều luồng
+## 20. Designing thread-safe config changes
 
-Một hệ thống có thể muốn đổi sampling hoặc timeout khi đang chạy.
+A system may want to alter sampling or timeouts at runtime.
 
-Một trình tự triển khai hợp lý:
+A sound rollout sequence:
 
 ```text
 Read candidate configuration
@@ -967,28 +967,28 @@ Read candidate configuration
   -> Observe metrics and rollback if necessary
 ```
 
-Nếu bất kỳ bước nào thất bại, **giữ config cũ đang có hiệu lực** theo chính sách. Không phát hành nửa config.
+If any step fails, **keep the existing active config** per policy. Never publish half a config.
 
-### 20.1. Ví dụ Java pseudo-architecture
+### 20.1. Java pseudo-architecture example
 
 ```java
-// Fragment minh họa, không phải chương trình độc lập.
+// Illustrative fragment, not a standalone program.
 private final java.util.concurrent.atomic.AtomicReference<AspectConfig>
         current = new java.util.concurrent.atomic.AtomicReference<>();
 
 AspectConfig snapshot = current.get();
-// Dùng cùng snapshot trong một invocation.
+// Use the same snapshot within an invocation.
 
 AspectConfig validated = parseAndValidate(candidate);
 current.set(validated);
-// Publish bản hoàn chỉnh, không sửa field lẻ trên object đã công bố.
+// Publish a complete snapshot, never mutating fields on a published object.
 ```
 
-Lưu ý: đoạn này giả định `AspectConfig` và `parseAndValidate` được định nghĩa ở nơi khác. Việc đặt một AtomicReference chỉ giúp công bố **reference** an toàn; nó không xử lý đồng bộ của sink/retry counters, cũng không tự đổi pointcut đã weave.
+Note: this assumes `AspectConfig` and `parseAndValidate` are defined elsewhere. Using an `AtomicReference` safely publishes only the **reference**; it does not synchronize sink/retry counters or alter already-woven pointcuts.
 
-### 20.2. Cần version và rollback
+### 20.2. Versions and rollback are required
 
-Một snapshot nên có version/identifier để log và truy vết, chẳng hạn:
+A snapshot should carry a version/identifier for logging and traceability, such as:
 
 ```text
 policyId = trace-orders
@@ -997,32 +997,32 @@ revision = 2026-10-20.1
 activatedAt = known deployment time
 ```
 
-Đây là dữ liệu minh họa, không phải bản ghi production thật. Cần giữ quan hệ giữa **source config**, **validated snapshot** và **effective config ở runtime**.
+This is illustrative data, not a real production record. Maintain links across **source config**, **validated snapshot**, and **effective runtime config**.
 
-### 20.3. Không hứa strong atomicity của side effects
+### 20.3. Do not promise strong atomicity of side effects
 
-Nếu đổi endpoint của sink khi đang có event inflight, một phần event có thể đi endpoint cũ, phần khác đi endpoint mới. Atomic swap config không tự bảo đảm việc gửi event, transaction hoặc network I/O là atomic.
+If a sink endpoint changes while events are in flight, some events may hit the old endpoint and others the new one. Swapping config atomically does not automatically make event delivery, transactions, or network I/O atomic.
 
-## 21. Bảo mật của giao diện cấu hình
+## 21. Security of the configuration interface
 
-Config aspect có thể làm thay đổi một **security boundary**. Do đó:
+Aspect config can alter a **security boundary**. Therefore:
 
-- Không để người dùng không có quyền tắt authorization aspect.
-- Không cho phép pointcut wildcard rộng trên mã chứa dữ liệu nhạy cảm nếu chưa được review.
-- Không cho phép bật `logFullArgs` ngoài policy dữ liệu.
-- Phân tách quyền thay sampling và quyền đổi fail-open/fail-closed.
-- Không ghi secrets trực tiếp trong log config/diagnostics.
-- Có audit cho những lần sửa policy quan trọng.
-- Validate URI/endpoint/certificates phù hợp trước khi sử dụng.
-- Xem config từ nguồn ngoài là input không tin cậy; không nối thẳng vào biểu thức có thể thực thi code tùy ý nếu engine không bảo đảm sandbox.
-- Nếu parser hỗ trợ regex, phải đánh giá chi phí, phạm vi và điều kiện tránh catastrophic backtracking.
-- Nếu một aspect bảo vệ bất biến cốt lõi, không dựa duy nhất vào toggle có thể bị vô hiệu hóa dễ dàng.
+- Never allow unprivileged users to disable authorization aspects.
+- Disallow broad wildcard pointcuts over sensitive data without review.
+- Disallow enabling `logFullArgs` outside data policies.
+- Separate permission to change sampling from permission to toggle fail-open/fail-closed.
+- Never log secrets directly in config/diagnostic logs.
+- Audit modifications to critical policies.
+- Validate URIs, endpoints, and certificates before use.
+- Treat external config as untrusted input; never concatenate it directly into expressions capable of arbitrary code execution unless sandboxed.
+- If the parser supports regexes, evaluate cost, scope, and protections against catastrophic backtracking.
+- When an aspect enforces a core invariant, never rely solely on an easily disabled toggle.
 
-**Configuration is code-like policy** ở những hệ thống mà nó điều khiển quyền, ngoại lệ và phạm vi can thiệp. Review và kiểm thử thay đổi config là một phần phát triển an toàn.
+**Configuration is code-like policy** wherever it governs permissions, exceptions, and interception scopes. Reviewing and testing config changes is part of secure development.
 
-## 22. Cấu hình logging và dữ liệu nhạy cảm
+## 22. Configuring logging and sensitive data
 
-Một interface tốt có thể chỉ cho phép:
+A sound interface might permit only:
 
 ```text
 captureArguments = NONE | ALLOWLIST
@@ -1031,73 +1031,73 @@ sensitiveFieldPolicy = REDACT
 maxRecordedBytes = 4096
 ```
 
-Không mặc định log `args.toString()` hoặc serialize toàn bộ object graph, vì:
+Never log `args.toString()` or serialize whole object graphs by default, because:
 
-- Có thể lộ token, mật khẩu, thông tin cá nhân.
-- `toString()`/getter có thể làm I/O hoặc bị aspect chọn, gây self-interception.
-- Object graph lớn/có vòng có thể gây memory/CPU cao.
-- Dữ liệu đầu vào có thể chứa nội dung không tin cậy gây log injection.
-- Thay đổi serializer có thể tự làm đổi behavior.
+- It can expose tokens, passwords, and PII.
+- `toString()`/getters can trigger I/O or match an aspect, causing self-interception.
+- Large or cyclic object graphs cause high memory/CPU usage.
+- Input data may contain untrusted payloads causing log injection.
+- Changing serializers can unintentionally alter behavior.
 
-### 22.1. Một giới hạn size không thay quy tắc bảo mật
+### 22.1. Size limits do not replace security rules
 
-Cắt log xuống 4096 bytes **không làm an toàn** một token nằm ở 32 bytes đầu. Cần masking/redaction đúng trường, trước khi áp size limit hoặc xuất event.
+Truncating logs to 4096 bytes **does not protect** a token sitting in the first 32 bytes. Proper field masking/redaction must run before size truncation or emission.
 
-### 22.2. Ghi rõ mức bảo đảm của observer
+### 22.2. State observer delivery guarantees explicitly
 
 ```text
 emitEvent()
 ```
 
-có thể nghĩa gửi vào bộ đệm, đẩy queue, broker ack hoặc lưu bền vững. Contract phải phân biệt các mốc. Không hứa exactly-once hay durable auditing nếu sink không cung cấp.
+could mean buffering, queueing, broker acknowledgement, or durable storage. Contracts must distinguish these milestones. Never promise exactly-once or durable auditing if the sink does not provide it.
 
-## 23. Retry, timeout và idempotency
+## 23. Retries, timeouts, and idempotency
 
-Đây là nhóm cấu hình dễ gây tác dụng phụ lớn.
+This configuration group carries heavy side-effect risks.
 
 ### 23.1. Retry attempts
 
-Không chỉ có `maxAttempts`. Cần ít nhất:
+`maxAttempts` alone is insufficient. You need at least:
 
 - Retry-on exception classification.
 - Backoff policy.
 - Idempotency condition/key.
-- Time budget tổng.
+- Total time budget.
 - Cancellation.
-- Interaction với transaction.
-- Logging mỗi attempt hay mỗi logical request.
-- Có thể retry lỗi phát sinh **sau khi business đã hoàn thành** không?
+- Interaction with transactions.
+- Logging per attempt vs. per logical request.
+- Can errors arising **after business completion** be retried?
 
-Nếu một after advice ném lỗi sau commit, retry ngoài có thể lặp mutation. Chỉ retry các trường hợp **được chứng minh an toàn**.
+If after advice throws after commit, an outer retry can repeat mutations. Retry only cases **proven safe**.
 
-### 23.2. Timeout
+### 23.2. Timeouts
 
-Cần phân biệt:
+Distinguish:
 
-- Timeout của việc gửi metric/audit.
-- Timeout của business.
-- Timeout đợi lock.
-- Timeout của Future/task completion.
-- Timeout network request.
-- Deadline tổng cho một logical operation.
+- Timeout for emitting metrics/audits.
+- Business timeout.
+- Lock-wait timeout.
+- Future/task completion timeout.
+- Network request timeout.
+- Total deadline for a logical operation.
 
-Một timeout exception không tự bảo đảm side effect chưa xảy ra hoặc đã được rollback.
+A timeout exception does not guarantee side effects never happened or were rolled back.
 
 ### 23.3. Sampling
 
-Nếu `sampling=10%`, phải nói:
+If `sampling=10%`, specify:
 
-- Là 10% của requests, attempts hay join point invocations?
-- Quyết định theo random, hash stable key hay mỗi event?
-- Có áp cho failures không?
-- Security audit có được sampling không?
-- Cách đồng nhất sampling trong distributed trace ra sao?
+- 10% of requests, attempts, or join-point invocations?
+- Decided randomly, by hashing a stable key, or per event?
+- Does it apply to failures?
+- Are security audits ever sampled?
+- How is sampling kept consistent in distributed traces?
 
-Không xem sampling là option vô hại nếu consumer/vận hành dựa vào completeness của audit.
+Never treat sampling as harmless if consumers or operations rely on audit completeness.
 
-## 24. Hợp đồng cấu hình khi có async
+## 24. Configuration contracts with async operations
 
-Một method có thể trả `CompletableFuture<Result>`:
+A method may return `CompletableFuture<Result>`:
 
 ```text
 method execution returns Future
@@ -1105,23 +1105,23 @@ method execution returns Future
   -> Future completes later
 ```
 
-Nếu advice after-returning chạy khi method trả Future, một `emitSuccess=true` có thể chỉ ghi **Future được trả**, không phải công việc hoàn tất.
+If after-returning advice runs when the method returns the Future, `emitSuccess=true` might record only **that a Future was returned**, not that the work finished.
 
-Giao diện nên nêu:
+Interfaces should specify:
 
-- `completionBoundary = METHOD_RETURN | ASYNC_COMPLETION` (nếu engine/implementation hỗ trợ).
-- Exception nằm ở method invocation hay completion stage?
-- Context được truyền qua executor như thế nào?
-- Cancellation/timeout có được coi là failure không?
-- Snapshot config cũ hay mới dùng khi completion xảy ra?
-- Lỗi trong callback quan sát có làm stage mới thất bại không?
-- Observer có quyền thay completion result không?
+- `completionBoundary = METHOD_RETURN | ASYNC_COMPLETION` (if supported by engine/implementation).
+- Are exceptions on method invocation or completion stage?
+- How is context propagated across executors?
+- Are cancellation/timeout treated as failures?
+- Is the old or new config snapshot used when completion occurs?
+- Can an observation callback error fail the resulting stage?
+- May observers alter completion results?
 
-Không đưa enum này vào cấu hình nếu implementation **không thể thực hiện**: option đẹp nhưng không có hiệu lực sẽ tạo contract giả.
+Never expose this enum in config if the implementation **cannot honor it**: attractive options with no effect create false contracts.
 
-## 25. Phân biệt schema config và cú pháp pointcut của công cụ
+## 25. Distinguishing config schemas from tool pointcut syntax
 
-Một schema độc lập công cụ có thể khai báo:
+A tool-independent schema might declare:
 
 ```yaml
 aspect:
@@ -1140,22 +1140,22 @@ aspect:
   version: 1
 ```
 
-**YAML trên chỉ là ví dụ cấu trúc dữ liệu**, không phải schema được AOP engine nào nhận trực tiếp.
+**The YAML above is purely a data-structure example**, not a schema accepted directly by any AOP engine.
 
-Cần một adapter/compiler/translator có trách nhiệm:
+An adapter/compiler/translator is needed to:
 
 1. Parse YAML.
 2. Validate config semantics.
-3. Ánh xạ `METHOD_EXECUTION` và include/exclude sang pointcut thực sự được hỗ trợ.
-4. Xác minh module/class loading/weaving scope.
-5. Áp policy runtime phù hợp.
-6. Cung cấp diagnostics về **effective selection** và warnings.
+3. Map `METHOD_EXECUTION` and include/exclude onto an actually supported pointcut.
+4. Verify module/class-loading/weaving scope.
+5. Apply runtime policies appropriately.
+6. Provide diagnostics on **effective selection** and warnings.
 
-**Không đưa một ngôn ngữ pointcut tùy ý vào config string rồi coi đó là một giao diện chuẩn.** DSL có thể có ngữ nghĩa tinh vi về overload, package wildcard, annotation, dynamic conditions, caller/target hoặc control flow.
+**Do not stuff an arbitrary pointcut language into a config string and call it a standard interface.** DSLs have subtle semantics around overloads, package wildcards, annotations, dynamic conditions, callers/targets, and control flow.
 
-## 26. Mẫu tài liệu cấu hình có thể tái sử dụng
+## 26. Reusable configuration documentation template
 
-Một trang reference nên có:
+A reference page should include:
 
 ```markdown
 # Aspect Configuration Contract
@@ -1216,42 +1216,42 @@ Một trang reference nên có:
 - Verification tests:
 ```
 
-Đây là **template cho người triển khai điền giá trị**, không phải một policy cụ thể. Khi công bố artifact production, phải thay tất cả mục trống bằng nội dung có thể kiểm chứng; không coi ô trống là lời hứa mặc định.
+This is a **template for implementers to fill in**, not a concrete policy. When publishing production artifacts, replace all blanks with verifiable content; never treat blank fields as implicit promises.
 
-### 26.1. Đừng ép quá nhiều option vào một constructor dài
+### 26.1. Do not cram too many options into one long constructor
 
-Một constructor 20 boolean khó đọc và dễ truyền nhầm vị trí. Có thể dùng:
+A 20-boolean constructor is unreadable and error-prone with positional mistakes. Use:
 
-- **Typed record nhóm theo chức năng**.
-- Builder có validation sau cùng.
-- Static factories với tên có ý nghĩa.
-- Nhiều cấu hình nhỏ composable.
-- Enum thay cho cụm boolean mâu thuẫn.
+- **Typed records grouped by function**.
+- Builders with final validation.
+- Static factories with meaningful names.
+- Several small composable configs.
+- Enums instead of conflicting boolean clusters.
 
-Nhưng builder không sửa được semantic contract kém: tên rõ, default rõ và tổ hợp hợp lệ vẫn cần thiết.
+Still, builders cannot fix a poor semantic contract: clear names, explicit defaults, and valid combinations remain essential.
 
-## 27. Đánh giá một API cấu hình kém và cách cải thiện
+## 27. Evaluating a poor config API and improving it
 
-### 27.1. Cách làm mơ hồ
+### 27.1. Ambiguous approach
 
 ```java
 configure("*", true, false, 3, 250, "ignore");
 ```
 
-Vấn đề:
+Problems:
 
-- `"*"` match cái gì?
-- `true/false` chỉ những chính sách nào?
-- `3` là số attempt hay số event?
-- `250` là milliseconds hay seconds?
-- `"ignore"` bỏ lỗi observer hay lỗi business?
-- Config áp trên mọi target hay chỉ proxy?
-- Không có constraints.
+- What does `"*"` match?
+- Which policies do `true`/`false` toggle?
+- Is `3` attempts or events?
+- Is `250` milliseconds or seconds?
+- Does `"ignore"` ignore observer errors or business errors?
+- Does config apply to all targets or only proxies?
+- No constraints.
 
-### 27.2. Tường minh hơn
+### 27.2. More explicit
 
 ```java
-// Fragment minh họa API; không phải chương trình độc lập.
+// Illustrative API fragment; not a standalone program.
 AspectConfig config = new AspectConfig(
     true,
     Set.of("SAVE", "CANCEL"),
@@ -1260,9 +1260,9 @@ AspectConfig config = new AspectConfig(
 );
 ```
 
-Mẫu này cải thiện thông qua kiểu `Set<String>` và enum, nhưng vẫn còn điểm yếu: ba tham số boolean/string không nêu rõ trong call site nếu người đọc không mở constructor. Với API lớn, builder/static factories hoặc cấu hình record phân nhóm sẽ dễ đọc hơn.
+This improves via `Set<String>` and an enum, yet keeps a weakness: three boolean/string arguments are unclear at the call site without opening the constructor. For larger APIs, builders, static factories, or grouped config records read much better.
 
-### 27.3. Tính nhất quán quan trọng hơn số dòng
+### 27.3. Consistency matters more than line count
 
 ```text
 selectionPolicy = selected business mutations
@@ -1271,222 +1271,222 @@ capturePolicy = status only
 reloadPolicy = invocation snapshot
 ```
 
-Một cấu hình có thêm vài dòng nhưng giảm khả năng hiểu nhầm sẽ tiết kiệm nhiều chi phí bảo trì hơn một hàm ngắn khó đọc.
+A config with a few extra lines that eliminates misunderstandings saves far more maintenance cost than a terse unreadable call.
 
-## 28. Những lỗi cấu hình thường gặp
+## 28. Common configuration mistakes
 
-**“enabled=false nghĩa toàn bộ code được bảo vệ vẫn an toàn.”** Không. Nếu advice cung cấp validation/authorization bắt buộc, tắt nó có thể bỏ protection.
+**“enabled=false means all protected code stays safe.”** No. If advice provides mandatory validation or authorization, disabling it drops protection.
 
-**“Pointcut khớp nghĩa advice luôn chạy.”** Không nếu class chưa được weave, caller đi vòng proxy, guard sai hoặc continuation bị short-circuit.
+**“Pointcut matches means advice always runs.”** Not if the class is unwoven, callers bypass proxies, guards fail, or continuations short-circuit.
 
-**“Mọi option đều đổi được nóng.”** Không. Weaving/class loading và thay type structure có những giới hạn.
+**“Every option can be hot-reloaded.”** No. Weaving, class loading, and structural type changes have limits.
 
-**“Config record luôn immutable sâu.”** Không. Những component chứa collections mutable cần defensive copy.
+**“Config records are always deeply immutable.”** No. Components containing mutable collections need defensive copies.
 
-**“BEST_EFFORT nghĩa nuốt mọi lỗi.”** Không. Nó phải được giới hạn ở chính dependency phụ trợ được định nghĩa.
+**“BEST_EFFORT means swallow all errors.”** No. It must be restricted strictly to the defined auxiliary dependency.
 
-**“FAIL_CLOSED nghĩa mọi mutation được rollback.”** Sai. Nếu failure phát sinh sau side effect, state có thể đã thay đổi.
+**“FAIL_CLOSED means all mutations roll back.”** False. If a failure arises after side effects, state may already be changed.
 
-**“Timeout ném exception nghĩa server chưa làm gì.”** Không. Kết quả có thể chưa xác định.
+**“A timeout exception means the server did nothing.”** No. Outcomes may be indeterminate.
 
-**“Retry=3 chỉ ảnh hưởng độ trễ.”** Sai. Nó có thể nhân side effects và số lần audit.
+**“Retry=3 affects only latency.”** False. It can multiply side effects and audit counts.
 
-**“Thêm option mới với default an toàn là luôn backward compatible.”** Không nếu default đổi behavior được consumer/vận hành dựa vào.
+**“Adding a new option with a safe default is always backward compatible.”** Not if the default alters behavior relied upon by consumers or operations.
 
-**“Log full args giúp debug tốt hơn nên luôn bật.”** Không. Có rủi ro lộ dữ liệu, vòng instrumentation và overhead.
+**“Logging full args helps debugging, so always enable it.”** No. Risks data leaks, instrumentation loops, and overhead.
 
-**“Precedence có thể đoán từ tên class.”** Không nên. Phải công bố hoặc cấu hình khi engine hỗ trợ.
+**“Precedence can be guessed from class names.”** Never rely on that. Publish or configure explicitly where supported.
 
-**“Một chính sách áp cho tất cả concrete aspects vì chúng cùng extends base.”** Không. Từng concrete pointcut và lifecycle có thể khác.
+**“One policy applies identically to all concrete aspects extending a base.”** No. Each concrete pointcut and lifecycle may differ.
 
-**“YAML là cấu hình AOP chuẩn.”** Không. Nó chỉ có hiệu lực nếu có adapter/engine được xây để hiểu schema đó.
+**“YAML is standard AOP configuration.”** No. It works only if an adapter/engine is built to interpret that schema.
 
-**“Chỉ cần test parse config.”** Không. Cần cả tests actual selection, return/throw, side effects, concurrency và deployment.
+**“Testing config parsing suffices.”** No. Also test actual selection, returns/throws, side effects, concurrency, and deployment.
 
-**“Một global boolean là cách dễ nhất để dynamic enable.”** Nguy hiểm. Nó gây race, không đảm bảo per-invocation snapshot, và có thể thay đổi security boundary.
+**“A global boolean is the easiest dynamic toggle.”** Dangerous. It causes races, lacks per-invocation snapshots, and can compromise security boundaries.
 
-## 29. Ma trận kiểm thử cấu hình
+## 29. Configuration test matrix
 
-| Test | Điều cần kiểm |
+| Test | What to verify |
 | --- | --- |
-| Thiếu required key | Báo lỗi ở config boundary trước invocation |
-| Field null hoặc blank | Báo lỗi xác định, không bỏ qua silently |
-| Enum không hợp lệ | Parse/validation từ chối |
-| Timeout âm | Không activate config |
-| Retry attempts invalid | Từ chối hoặc áp constraint được tài liệu hóa |
-| Include operation hợp lệ | Chỉ operation đúng phạm vi được advice |
-| Excluded operation | Không xuất advice ngoài chủ đích |
-| Pointcut chọn logger | Guard/exclusion ngăn recursion |
-| Config disabled | Behavior đúng nghĩa disabled được công bố |
-| BEST_EFFORT observer failure | Kết quả/lỗi business không bị đổi |
-| FAIL_CLOSED pre-operation failure | Target không chạy |
-| FAIL_CLOSED post-operation failure | Contract nói rõ khả năng side effect đã xảy ra |
-| Business failure | Không bị best-effort nuốt mất |
-| Two concurrent invocations | Mỗi invocation thấy snapshot config nhất quán |
-| Hot reload invalid candidate | Giữ config cũ, không publish partial |
-| Hot reload valid candidate | Invocation mới dùng version mới theo contract |
-| Two concrete aspects match | Event count/precedence đúng |
-| Proxy direct target | Được nhận diện là bypass |
-| Class outside weaving scope | Không giả định advice hiện diện |
-| Async completion | Success không bị ghi nhầm tại Future creation |
-| Retry attempts | Không nhân side effects ngoài policy |
-| Masking | Không log thông tin nhạy cảm |
-| Regression config version | Mọi defaults/migrations đúng release notes |
+| Missing required key | Fails at config boundary before invocations |
+| Null or blank field | Fails deterministically, not silently ignored |
+| Invalid enum | Parse/validation rejects it |
+| Negative timeout | Does not activate config |
+| Invalid retry attempts | Rejects or enforces documented constraint |
+| Valid included operation | Only in-scope operations receive advice |
+| Excluded operation | No unintended advice |
+| Pointcut matches logger | Guard/exclusion prevents recursion |
+| Config disabled | Behavior matches documented disabled semantics |
+| `BEST_EFFORT` observer failure | Business result/error remains unchanged |
+| `FAIL_CLOSED` pre-op failure | Target does not run |
+| `FAIL_CLOSED` post-op failure | Contract notes possible prior side effects |
+| Business failure | Never swallowed by best-effort |
+| Two concurrent invocations | Each sees a consistent config snapshot |
+| Invalid hot-reload candidate | Keeps old config, never publishes partial |
+| Valid hot-reload candidate | New invocations use new version per contract |
+| Two concrete aspects match | Event count and precedence are accurate |
+| Direct call to proxy target | Detected as bypass |
+| Class outside weaving scope | Never assumes advice is present |
+| Async completion | Success never misrecorded at Future creation |
+| Retry attempts | Does not multiply side effects outside policy |
+| Masking | No sensitive information logged |
+| Config version regression | Defaults/migrations match release notes |
 
-### 29.1. Test cả những thứ không được xảy ra
+### 29.1. Test what must NOT happen
 
-Một test chỉ xem “đã có log ở SAVE” chưa đủ. Cần assert:
+Checking only “log appeared for SAVE” is insufficient. Assert:
 
-- Không có log ở operation không chọn.
-- Không gọi target nếu pre-operation mandatory sink fail theo FAIL_CLOSED.
-- Không chạy target hai lần vì observer error.
-- Không swallow `IllegalStateException` của business.
-- Không ghi dữ liệu nhạy cảm.
-- Không bỏ advice của invocation khác do một cờ guard toàn cục.
-- Không làm mất state khi reload config.
+- No logs on unselected operations.
+- Target is not called when a mandatory pre-operation sink fails under `FAIL_CLOSED`.
+- Target does not run twice due to an observer error.
+- Business `IllegalStateException` is not swallowed.
+- Sensitive data is not recorded.
+- A global guard flag never drops advice for other invocations.
+- State is not lost during config reload.
 
-### 29.2. Cấu hình và kết quả phải cùng phiên bản
+### 29.2. Config and results must match versions
 
-Trong integration test, log effective config revision và danh tính aspect/pointcut. Nếu test đọc một config nhưng runtime đang dùng một artifact khác, kết quả pass giả sẽ khó nhận ra.
+In integration tests, log the effective config revision alongside aspect/pointcut identities. If a test reads one config while runtime uses another artifact, false passes are hard to spot.
 
-## 30. Bài tập kèm đáp án
+## 30. Exercises with answers
 
-### Bài 1 — Trộn scope và behavior
+### Exercise 1 — Mixing scope and behavior
 
-Một cấu hình có `enabled=false` nhưng security policy vẫn phải hoạt động. Nên làm gì?
+A config sets `enabled=false`, yet security policy must stay active. What should be done?
 
-**Đáp án:** Phân biệt việc tắt telemetry/observer khỏi tắt security enforcement. Security policy bắt buộc phải được bảo vệ ở trust boundary phù hợp và không phó mặc cho một toggle chung.
+**Answer:** Separate disabling telemetry/observers from disabling security enforcement. Mandatory security policies must be protected at appropriate trust boundaries rather than controlled by a general toggle.
 
-### Bài 2 — Sai đơn vị timeout
+### Exercise 2 — Wrong timeout units
 
-Cùng key `timeout=1000`, đội A hiểu mili giây, đội B hiểu giây. Là lỗi gì?
+Given `timeout=1000`, team A assumes milliseconds and team B assumes seconds. What kind of bug is this?
 
-**Đáp án:** Hợp đồng cấu hình thiếu đơn vị. Dùng `Duration` hoặc tên trường/định dạng rõ, validate phạm vi và tài liệu defaults.
+**Answer:** A configuration contract missing explicit units. Use `Duration` or explicit field names/formats, validate ranges, and document defaults.
 
-### Bài 3 — Cấu hình đang cập nhật
+### Exercise 3 — Mid-update configuration
 
-Một invocation đọc `enabled` trước khi reload và `failureMode` sau reload. Hậu quả?
+An invocation reads `enabled` before reload and `failureMode` after reload. Consequence?
 
-**Đáp án:** Có thể thấy tổ hợp không nhất quán. Tạo immutable snapshot và dùng một reference cho cả invocation.
+**Answer:** It may observe an inconsistent combination. Construct immutable snapshots and keep one reference for the entire invocation.
 
-### Bài 4 — Best effort và lỗi nghiệp vụ
+### Exercise 4 — Best effort and business errors
 
-Observer có lỗi, còn target ném `IllegalArgumentException`. Có được nuốt lỗi target khi `BEST_EFFORT` không?
+The observer fails while the target throws `IllegalArgumentException`. Should the target error be swallowed under `BEST_EFFORT`?
 
-**Đáp án:** Không theo hợp đồng “best effort của observer”. Catch phải giới hạn vào observer call.
+**Answer:** No, under the “observer best-effort” contract. Scope `catch` strictly to observer calls.
 
-### Bài 5 — Pointcut và class loading
+### Exercise 5 — Pointcuts and class loading
 
-Biểu thức pointcut được thay ở config nhưng target class đã được load ở một mô hình LTW không hỗ trợ weave lại. Có chắc advice áp ngay?
+A pointcut expression changes in config, yet the target class is already loaded in an LTW model lacking re-weaving. Will advice definitely apply immediately?
 
-**Đáp án:** Không. Cần đối chiếu pha hiệu lực và khả năng weaver/class loader; có thể cần restart/redeploy.
+**Answer:** No. Check effective phase and weaver/classloader capabilities; a restart/redeploy may be required.
 
-### Bài 6 — Trạng thái sau fail-closed
+### Exercise 6 — State after fail-closed
 
-Business đã ghi dữ liệu rồi after audit thất bại. Caller nhận exception. Có chắc dữ liệu chưa được ghi?
+Business code wrote data, then post-audit failed. The caller gets an exception. Is it guaranteed no data was written?
 
-**Đáp án:** Không. Không có rollback tự động; exceptional guarantee phải chỉ ra trạng thái thật và cách kiểm tra/idempotency.
+**Answer:** No. There is no automatic rollback; exceptional guarantees must state actual state and verification/idempotency steps.
 
-### Bài 7 — Retry và operation không idempotent
+### Exercise 7 — Retries and non-idempotent operations
 
-Config đổi maxAttempts từ 1 sang 3 cho operation tạo hóa đơn. Có nguy hiểm không?
+Config changes `maxAttempts` from 1 to 3 for invoice creation. Is there risk?
 
-**Đáp án:** Có thể tạo hóa đơn trùng khi lỗi xảy ra sau side effect. Phải có phân loại lỗi, idempotency và test trước khi bật.
+**Answer:** Duplicate invoices can be created when errors occur after side effects. Error classification, idempotency, and tests are required before enabling.
 
-### Bài 8 — Concrete aspects dùng chung
+### Exercise 8 — Shared concrete aspects
 
-Hai concrete aspects kế thừa base audit, cùng match một method. Vì mã base chỉ viết một lần, method chỉ có một event?
+Two concrete aspects inherit base audit and both match one method. Since base code was written once, does the method get only one event?
 
-**Đáp án:** Không. Hai concrete aspects có thể cùng áp advice; cần precedence/overlap policy và test số lần.
+**Answer:** No. Both concrete aspects can apply advice; define precedence/overlap policies and test counts.
 
-### Bài 9 — Cấu hình XML aspect
+### Exercise 9 — XML aspect configuration
 
-Một abstract pointcut cần bind `args()` nhưng cơ chế concrete-aspect qua XML cụ thể chỉ hỗ trợ abstract pointcut đơn giản. Có thể đặt expression vào XML và chắc chắn chạy?
+An abstract pointcut needs to bind `args()`, yet the specific XML `concrete-aspect` feature supports only simple abstract pointcuts. Can you put the expression in XML and expect it to work?
 
-**Đáp án:** Không. Phải theo giới hạn cơ chế concrete aspect của tool, hoặc dùng code-style inheritance/solution khác.
+**Answer:** No. Follow the tool's concrete-aspect limits, or use code-style inheritance/another solution.
 
-### Bài 10 — Schema version
+### Exercise 10 — Schema version
 
-Một field mới được thêm nhưng mặc định đổi chính sách xử lý lỗi. Có cần major version không?
+A new field is added whose default alters error-handling policy. Is a major version needed?
 
-**Đáp án:** Phụ thuộc quy ước versioning, nhưng đây là thay đổi behavior có thể breaking. Phải được công bố, đánh giá compatibility và migration, không chỉ dựa vào việc có thêm field.
+**Answer:** Depends on versioning conventions, yet this is a potentially breaking behavioral change. It must be published, assessed for compatibility and migration, not judged solely by adding a field.
 
-## 31. Quy trình thiết kế config aspect từng bước
+## 31. Step-by-step aspect config design process
 
-1. **Xác định consumer của cấu hình:** lập trình viên, operator hay platform owner.
-2. **Chốt contract public:** aspect chỉ quan sát hay thay đổi behavior?
-3. **Phân loại scope:** join-point kind, include/exclude, guard và boundary.
-4. **Chọn type:** enum, Duration, Set of IDs, immutable records hoặc config objects.
-5. **Ghi tất cả defaults và constraints:** đặc biệt các trường tùy chọn.
-6. **Xác định failure policies theo phase:** before, normal return, exceptional return và cleanup.
-7. **Rà soát thay đổi security/transaction/idempotency:** không cho policy nguy hiểm bị bật tùy tiện.
-8. **Chốt ordering/preference:** xác định precedence/overlaps.
-9. **Chốt vòng đời config:** startup, deployment, per-invocation snapshot hoặc dynamic reload.
-10. **Phân biệt cấu hình engine và cấu hình advice runtime.**
-11. **Thiết kế validation atomic:** parse → validate → publish, giữ bản cũ nếu thất bại.
-12. **Cung cấp effective-config diagnostics** với redaction phù hợp.
-13. **Viết test dương/âm:** selected và excluded operations.
-14. **Viết test lỗi:** business failure, sink failure trước/sau target, cleanup.
-15. **Viết test concurrency/async:** nếu scope thực tế dùng multi-thread/Future.
-16. **Kiểm thử packaging/weaving cuối:** source và classloader thực sự đúng.
-17. **Theo dõi khi rollout:** sự kiện/latency và policy revision.
-18. **Đánh giá compat khi nâng cấp:** không đổi default/behavior âm thầm.
-19. **Ghi tài liệu migration:** khi xóa/đổi option hoặc giới hạn mới.
-20. **Thiết kế rollback:** quay về config trước mà không đổi semantics bất ngờ.
+1. **Identify config consumers:** developers, operators, or platform owners.
+2. **Lock down public contracts:** does the aspect only observe or alter behavior?
+3. **Classify scope:** join-point kind, includes/excludes, guards, and boundaries.
+4. **Pick types:** enums, `Duration`, sets of IDs, immutable records, or config objects.
+5. **Document all defaults and constraints:** especially optional fields.
+6. **Define failure policies by phase:** before, normal return, exceptional return, cleanup.
+7. **Review security/transaction/idempotency changes:** disallow enabling risky policies casually.
+8. **Finalize ordering/precedence:** specify precedence and overlaps.
+9. **Finalize config lifecycle:** startup, deployment, per-invocation snapshot, or dynamic reload.
+10. **Separate engine configuration from runtime advice configuration.**
+11. **Design atomic validation:** parse → validate → publish, keeping the old config on failure.
+12. **Expose effective-config diagnostics** with appropriate redaction.
+13. **Write positive/negative tests:** selected and excluded operations.
+14. **Write failure tests:** business failures, pre/post-target sink failures, cleanup.
+15. **Write concurrency/async tests:** if real scope uses multithreading/`Future`.
+16. **Verify final packaging/weaving:** source and classloaders match reality.
+17. **Monitor during rollout:** events, latency, and policy revision.
+18. **Assess upgrade compatibility:** never change defaults/behavior silently.
+19. **Document migrations:** when removing/changing options or introducing new constraints.
+20. **Design rollback:** revert to prior config without unexpected semantic shifts.
 
-## 32. Checklist công bố cấu hình
+## 32. Configuration release checklist
 
-- [ ] Có tên aspect, version, owner và mục đích.
-- [ ] Có schema/type rõ, không phụ thuộc nhiều chuỗi tùy ý.
-- [ ] Phân biệt selection, advice behavior, ordering và runtime operation.
-- [ ] Có include/exclude và join-point kind được tài liệu hóa.
-- [ ] Có weaving/proxy boundary và bypass paths.
-- [ ] Biết option nào cần restart/reweave.
-- [ ] Có default rõ cho từng field, cả những trường không cung cấp.
-- [ ] Có validation ở construction/activation boundary.
-- [ ] Có kiểm tra tổ hợp option mâu thuẫn.
-- [ ] Có defensive copy cho mutable collections.
-- [ ] Có một immutable snapshot nhất quán per invocation.
-- [ ] Có failure mode riêng cho observer, không nuốt business error.
-- [ ] Phân biệt fail-closed trước và sau target.
-- [ ] Không hứa rollback vì một exception từ advice.
-- [ ] Không bật retry cho operation không idempotent ngoài chủ đích.
-- [ ] Timeout có đơn vị và completion boundary.
-- [ ] Không đưa dữ liệu nhạy cảm vào args/result log.
-- [ ] Có masking và retention policy phù hợp.
-- [ ] Có precedence/overlap policy rõ khi nhiều aspects match.
-- [ ] Không biến config thành cách bypass security bắt buộc.
-- [ ] Có test pointcut selection, negative cases và proxy bypass.
-- [ ] Có test business error, observer error và finally cleanup.
-- [ ] Có test hot reload/concurrent invocation nếu áp dụng.
-- [ ] Có test async completion nếu scope chọn async operations.
-- [ ] Có effective-config version/diagnostics.
-- [ ] Có release notes và migration cho changes to defaults/contracts.
-- [ ] Có bằng chứng build/weave/classloader đúng với production.
-- [ ] Có phương án rollback/disable telemetry an toàn khi vận hành.
-- [ ] Không gọi cấu hình XML/YAML tự thiết kế là chuẩn phổ quát.
-- [ ] Có kiểm thử tổng hợp cho tất cả concrete aspects tái sử dụng base.
+- [ ] Aspect name, schema version, owner, and purpose are documented.
+- [ ] Clear schema/types without relying heavily on arbitrary strings.
+- [ ] Separates selection, advice behavior, ordering, and runtime operations.
+- [ ] Documented includes/excludes and join-point kinds.
+- [ ] Documented weaving/proxy boundaries and bypass paths.
+- [ ] Identifies which options require restart/reweave.
+- [ ] Explicit defaults for every field, including omitted ones.
+- [ ] Validation at construction/activation boundaries.
+- [ ] Checks for conflicting option combinations.
+- [ ] Defensive copies for mutable collections.
+- [ ] Consistent immutable snapshot per invocation.
+- [ ] Dedicated observer failure mode that never swallows business errors.
+- [ ] Distinguishes pre-target vs. post-target fail-closed behavior.
+- [ ] Never promises rollback solely from an advice exception.
+- [ ] Never enables retries for non-idempotent operations unintentionally.
+- [ ] Timeouts specify units and completion boundaries.
+- [ ] Sensitive data excluded from args/result logs.
+- [ ] Masking and retention policies defined appropriately.
+- [ ] Explicit precedence/overlap policies when multiple aspects match.
+- [ ] Config cannot serve as a way to bypass mandatory security.
+- [ ] Tests cover pointcut selection, negative cases, and proxy bypasses.
+- [ ] Tests cover business errors, observer errors, and finally cleanup.
+- [ ] Tests cover hot reload/concurrent invocations if applicable.
+- [ ] Tests cover async completion if scope includes async operations.
+- [ ] Effective-config versioning/diagnostics exist.
+- [ ] Release notes and migration guidance accompany default/contract changes.
+- [ ] Evidence that build/weave/classloaders match production.
+- [ ] Safe operational rollback/telemetry-disable procedure exists.
+- [ ] Custom XML/YAML schemas are not presented as universal standards.
+- [ ] Integration tests cover all concrete aspects reusing a base.
 
-## 33. Tài liệu đối chiếu
+## 33. Reference documentation
 
-Các tài liệu sau cung cấp ngữ nghĩa cho **một công cụ AOP cụ thể** và Java 17; không tự biến cú pháp đó thành chuẩn của mọi AOP engine:
+The following documents provide semantics for **one specific AOP tool** and Java 17; do not generalize their syntax into a universal standard across all AOP engines:
 
-- [Eclipse AspectJ – Load-Time Weaving và cấu hình `META-INF/aop.xml`](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): sections của cấu hình, `concrete-aspect`, abstract pointcut limitations, weaving/classloader scope.
-- [Eclipse AspectJ – Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): pointcut/advice, aspect inheritance và precedence.
-- [Eclipse AspectJ – Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): type patterns, join-point kinds và điều kiện chọn.
-- [Java SE 17 – `Objects`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): kiểm null và tiền điều kiện ở API.
-- [Java SE 17 – `Set`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): `Set.copyOf`, tập không sửa được qua interface.
-- [Java SE 17 – `Record Classes`](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10): cấu trúc record và compact constructor.
-- [Java SE 17 – `AtomicReference`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): cơ sở cho atomic config publication.
+- [Eclipse AspectJ – Load-Time Weaving and `META-INF/aop.xml` configuration](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html): configuration sections, `concrete-aspect`, abstract pointcut limitations, weaving/classloader scope.
+- [Eclipse AspectJ – Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): pointcuts/advice, aspect inheritance, and precedence.
+- [Eclipse AspectJ – Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): type patterns, join-point kinds, and selection conditions.
+- [Java SE 17 – `Objects`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html): null checks and API preconditions.
+- [Java SE 17 – `Set`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): `Set.copyOf`, unmodifiable set interfaces.
+- [Java SE 17 – `Record Classes`](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.10): record structure and compact constructors.
+- [Java SE 17 – `AtomicReference`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): foundation for atomic config publication.
 
-## 34. Kết luận
+## 34. Conclusion
 
-**Thiết kế giao diện cấu hình rõ ràng cho aspect không chỉ là tạo một file có vài khóa và giá trị.** Đó là việc công bố một **hợp đồng lựa chọn và hành vi**: can thiệp ở đâu, khi nào, theo thứ tự nào, lỗi được xử lý ra sao, state nào là per invocation, config nào được phép đổi và thay đổi có tác động gì đến caller.
+**Designing clear configuration interfaces for aspects is more than making a file with keys and values.** It means publishing a **selection and behavior contract**: where to intercept, when, in what order, how errors are handled, which state is per invocation, which settings can change, and how changes affect callers.
 
-Ba nguyên tắc quan trọng nhất:
+Three paramount principles:
 
-1. **Phân biệt scope với behavior:** pointcut/weaving lựa chọn join points; runtime policy quy định advice làm gì sau khi được kích hoạt.
-2. **Có typed/validated/immutable config:** giá trị mặc định, constraints và snapshot nhất quán giúp tránh lỗi vận hành khó tái hiện.
-3. **Tôn trọng public contract và giới hạn engine:** một option đổi failure mode, precedence, retry hoặc class coverage có thể là breaking change. Cấu hình không thể tự cung cấp một join-point kind hoặc cơ chế weaving mà công cụ không hỗ trợ.
+1. **Separate scope from behavior:** pointcuts/weaving select join points; runtime policies define what advice does once triggered.
+2. **Use typed, validated, immutable configs:** clear defaults, constraints, and consistent snapshots prevent hard-to-reproduce operational bugs.
+3. **Respect public contracts and engine limits:** options altering failure mode, precedence, retries, or class coverage can be breaking changes. Configuration cannot conjure a join-point kind or weaving mechanism the tool lacks.
 
-Dùng **Java record/enum/validation** hoặc giải pháp tương đương để diễn đạt policy; dùng **tài liệu engine cụ thể** để thực hiện pointcut và weaving; và dùng **kiểm thử có cả selected, excluded, error và bypass paths** để chứng minh hệ thống vận hành đúng những gì giao diện cấu hình cam kết.
+Use **Java records/enums/validation** or equivalents to express policies; consult **engine-specific documentation** to configure pointcuts and weaving; and rely on **tests covering selected, excluded, error, and bypass paths** to prove the system upholds everything the configuration interface promises.

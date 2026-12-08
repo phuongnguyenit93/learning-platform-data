@@ -1,157 +1,157 @@
-# Băm hopscotch và vùng lân cận của một ô
+# Hopscotch Hashing and the Neighborhood of a Slot
 
-Trong chương **Biến thể bảng băm** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta đã gặp bài toán quan trọng: hai khóa khác nhau có thể được hàm băm đưa tới cùng một vị trí. Với bảng băm địa chỉ mở (*open addressing*), những khóa va chạm phải được đặt ở các ô khác trong **cùng một bảng**. Khi cần tra một khóa, thuật toán phải biết cần xem những ô nào, theo thứ tự nào, và khi nào có thể kết luận khóa không tồn tại.
+In the **Hash Table Variants** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we encountered an important problem: two distinct keys can be mapped by a hash function to the same position. In an *open addressing* hash table, colliding keys must be placed in other slots within the **same table**. When looking up a key, the algorithm must know which slots to inspect, in what order, and when it can conclude the key is absent.
 
-**Hopscotch hashing (băm hopscotch)** là một biến thể địa chỉ mở tập trung vào ý tưởng:
+**Hopscotch hashing** is an open-addressing variant centered on the following idea:
 
-> Mỗi khóa phải được đặt **trong một vùng lân cận có kích thước giới hạn** tính từ ô gốc `home` do hàm băm xác định. Nếu ô trống đang ở quá xa, thuật toán thử **di chuyển một số khóa khác** trong phạm vi hợp lệ để đưa chỗ trống tiến về gần `home`.
+> Every key must be placed **within a bounded-size neighborhood** starting from the `home` slot determined by the hash function. If the nearest free slot is too far away, the algorithm tries **relocating some existing keys** within valid bounds to bring an empty slot closer to `home`.
 
-Nhờ giữ các khóa gần ô gốc và duy trì **bitmap vùng lân cận**, phép tìm chỉ cần kiểm tra một số lượng ô hữu hạn do tham số `H` quy định. Đổi lại, phép thêm có thể phải thực hiện nhiều bước di chuyển, thậm chí không chèn được dù bảng vẫn còn ô trống và phải xây lại bảng.
+By keeping keys near their home slots and maintaining a **neighborhood bitmap**, lookups only need to check a bounded number of slots determined by parameter `H`. In return, insertions may perform multiple relocations, or even fail to insert despite empty slots elsewhere, requiring a table rebuild.
 
-Bài học trình bày đầy đủ cách biểu diễn, bất biến, công thức thăm dò, thuật toán thêm/tìm/xóa, chứng minh tính đúng, ví dụ Python và phân tích độ phức tạp thời gian/bộ nhớ. Các nguyên tắc còn giúp so sánh bảng băm với mảng, danh sách liên kết, stack, queue, cây, heap và đồ thị để chọn cấu trúc phù hợp theo tải sử dụng.
+This lesson presents the full representation, invariants, probing formulas, insert/lookup/delete algorithms, correctness proofs, Python examples, and time/space complexity analysis. These principles also help compare hash tables against arrays, linked lists, stacks, queues, trees, heaps, and graphs to pick the right structure for a workload.
 
-## 1. Ô gốc, vùng lân cận và khoảng cách vòng
+## 1. Home Slot, Neighborhood, and Circular Distance
 
-Giả sử bảng có `m` ô, đánh số từ `0` tới `m-1`. Với khóa `k`, **ô gốc (home bucket)** được tính:
+Suppose a table has `m` slots numbered `0` to `m - 1`. For key `k`, its **home bucket** is computed as:
 
 \[
 h(k)=\operatorname{hash}(k)\bmod m.
 \]
 
-Chọn một tham số `H`, gọi là **kích thước vùng lân cận** (*neighborhood size*), thỏa:
+Choose a parameter `H`, called the **neighborhood size**, satisfying:
 
 \[
 1\le H\le m.
 \]
 
-Trong mô hình **bảng vòng (circular table)** của bài này, vùng lân cận của ô gốc `h` gồm đúng `H` vị trí:
+In the **circular table** model of this lesson, the neighborhood of home slot `h` consists of exactly `H` positions:
 
 \[
 N_H(h)=\{(h+d)\bmod m\mid 0\le d<H\}.
 \]
 
-Đặt khoảng cách vòng theo hướng tiến từ `h` đến ô `j` là:
+Define the forward circular distance from `h` to slot `j` as:
 
 \[
 \operatorname{dist}(h,j)=(j-h)\bmod m,\qquad 0\le\operatorname{dist}(h,j)<m.
 \]
 
-Một mục có khóa `k` được đặt đúng quy tắc khi:
+An entry with key `k` is placed validly when:
 
 \[
 \operatorname{dist}(h(k),\operatorname{slot}(k))<H.
 \]
 
-Đây là **bất biến lân cận** quan trọng nhất của hopscotch hashing.
+This is the single most important **neighborhood invariant** of hopscotch hashing.
 
-### 1.1. Ví dụ `m=12`, `H=4`
+### 1.1. Example `m=12`, `H=4`
 
-Khóa `A` có `h(A)=2` chỉ được phép nằm ở một trong bốn ô:
+A key `A` with `h(A) = 2` is allowed to reside only in one of four slots:
 
 ```text
-Chỉ số:   0  1  2  3  4  5  6  7  8  9  10 11
+Index:    0  1  2  3  4  5  6  7  8  9  10 11
                ┌───────────┐
                ▼           ▼
           ... [2][3][4][5] ...
-               0  1  2  3    ← độ lệch so với home=2
+               0  1  2  3    ← offset from home=2
 
-Vùng N₄(2) = {2, 3, 4, 5}.
-Không được lưu khóa có home=2 tại ô 6 nếu giữ H=4.
+Region N₄(2) = {2, 3, 4, 5}.
+A key with home=2 cannot be stored at slot 6 while keeping H=4.
 ```
 
-Điểm cần nhớ: **ô gốc không nhất thiết chứa chính khóa có home bằng ô đó**. Một ô đang trống hoặc đang giữ khóa thuộc về ô gốc khác đều có thể có metadata lân cận của riêng nó.
+Remember: **a home slot does not necessarily contain a key whose home equals that slot**. A slot that is empty or holds a key belonging to another home still has its own neighborhood metadata.
 
-### 1.2. Vùng lân cận có thể đi qua cuối bảng
+### 1.2. Neighborhoods Can Wrap Around the End of the Table
 
-Với `m=12`, `H=4` và `home=10`:
+With `m = 12`, `H = 4`, and `home = 10`:
 
 ```text
-Chỉ số:   0   1   2   3   4   ...   9  10  11
+Index:    0   1   2   3   4   ...   9  10  11
           ↑   ↑                           ↑   ↑
           d2  d3                          d0  d1
 
 N₄(10) = {10, 11, 0, 1}.
 ```
 
-Cộng chỉ số rồi lấy modulo `m` bảo đảm thuật toán vẫn đúng khi vùng lân cận **quấn vòng**. Không thể kiểm tra bằng điều kiện số học `slot >= home` trên toàn bảng; phải dùng khoảng cách modulo.
+Adding the offset and taking modulo `m` ensures the algorithm remains correct when neighborhoods **wrap around**. You cannot test membership using `slot >= home` across the table; you must use modular distance.
 
-### 1.3. `H` không phải số phần tử hiện có
+### 1.3. `H` Is Not the Number of Existing Elements
 
-- `m` là **số ô thực tế** trong bảng.
-- `n` là **số khóa đang có**.
-- `H` là **số vị trí tối đa mà một khóa được phép chiếm tính từ home**.
+- `m` is the **actual number of slots** in the table.
+- `n` is the **number of live keys**.
+- `H` is the **maximum offset range a key is allowed to occupy from its home**.
 
-Một bảng `m=1.024`, `H=32` có thể lưu nhiều hơn 32 phần tử, vì mỗi khóa có thể có **home khác nhau**. Nhưng nếu hơn 32 khóa khác nhau có **cùng một home**, chúng không thể cùng nằm trong một vùng chỉ có 32 vị trí; việc chèn tất cả là **bất khả thi** dưới quy tắc này, dù nhiều ô khác của bảng còn trống.
+A table with `m = 1,024` and `H = 32` can hold far more than 32 elements, because keys can have **different homes**. However, if more than 32 distinct keys share the **exact same home**, they cannot all fit inside a region of only 32 slots; inserting all of them is **impossible** under this rule, even while many other slots in the table sit empty.
 
-## 2. Bitmap lân cận: biết cần tìm ở đâu
+## 2. Neighborhood Bitmap: Knowing Where to Look
 
-Thử lần lượt cả `H` ô trong vùng lân cận là một cách tìm đơn giản. Hopscotch hashing thường lưu thêm **bitmap (hop information)** cho từng ô gốc để biết **độ lệch nào thực sự đang chứa một khóa có home tại đó**.
+Checking all `H` slots in a neighborhood sequentially is a simple lookup method. Hopscotch hashing usually stores an additional **bitmap (hop information)** per home slot to record **which offsets actually hold a key belonging to that home**.
 
-Với mỗi ô gốc `h`, lưu một số nguyên `hop[h]` gồm `H` bit có ý nghĩa:
+For each home slot `h`, store an integer `hop[h]` of `H` bits with the meaning:
 
 \[
 \operatorname{bit}_d(hop[h])=1
 \iff
-\text{ô }(h+d)\bmod m\text{ đang giữ khóa có home }h.
+\text{slot }(h+d)\bmod m\text{ holds a key with home }h.
 \]
 
-Các bit còn lại bằng 0. Một ô vật lý chứa mục dữ liệu và bản thân nó cũng có một bitmap riêng, vì nó đồng thời có thể là home của các khóa khác.
+All other bits are 0. A physical slot holds a data entry and simultaneously carries its own bitmap, because it can also serve as the home for other keys.
 
-### 2.1. Minh họa với hai khóa cùng home
+### 2.1. Illustration with Two Keys Sharing a Home
 
-Giả sử `H=4` và hai khóa `A`, `B` đều có `home=2`. Chúng được lưu tại ô 2 và 3:
+Suppose `H = 4` and two keys `A`, `B` both have `home = 2`. They are stored at slots 2 and 3:
 
 ```text
-Ô:         0  1  2  3  4  5  6  ...
-Dữ liệu:  [-][-][A][B][-][-][-] ...
+Slot:     0  1  2  3  4  5  6  ...
+Data:    [-][-][A][B][-][-][-] ...
 
 home(A) = 2, dist(2,2) = 0
 home(B) = 2, dist(2,3) = 1
 
-hop[2] = 0011 (nhị phân, bit thấp bên phải)
+hop[2] = 0011 (binary, least-significant bit on the right)
            ^^
-           ||── bit 0 = 1: ô 2 giữ khóa có home 2
-           |─── bit 1 = 1: ô 3 giữ khóa có home 2
+           ||── bit 0 = 1: slot 2 holds a key with home 2
+           |─── bit 1 = 1: slot 3 holds a key with home 2
 ```
 
-Nếu ô 4 đang giữ khóa `C` với `home(C)=4`, thì `hop[4]` có bit 0 bằng 1. **`hop[2]` không đánh dấu ô 4** vì `C` không có home là 2, dù ô 4 nằm trong vùng lân cận của home 2.
+If slot 4 holds key `C` with `home(C) = 4`, then `hop[4]` has bit 0 set to 1. **`hop[2]` does not mark slot 4** because `C`'s home is not 2, even though slot 4 lies inside home 2's neighborhood.
 
-### 2.2. Bất biến bitmap
+### 2.2. Bitmap Invariants
 
-Với mọi `h` và `d` thuộc `[0,H)`:
+For all `h` and `d` in `[0, H)`:
 
-1. Nếu bit `d` của `hop[h]` bằng 1 thì ô `(h+d) mod m` **đang chứa một mục hợp lệ** với `home(key)=h`.
-2. Nếu một mục có `home(key)=h` đang nằm tại ô `(h+d) mod m` thì bit `d` **phải** bằng 1.
-3. Mỗi ô vật lý chứa **tối đa một** mục.
-4. Mỗi khóa logic xuất hiện **tối đa một lần** trong bảng, theo quan hệ bằng nhau được định nghĩa.
+1. If bit `d` of `hop[h]` equals 1, then slot `(h + d) mod m` **holds a valid entry** with `home(key) = h`.
+2. If an entry with `home(key) = h` sits at slot `(h + d) mod m`, then bit `d` **must** equal 1.
+3. Each physical slot holds **at most one** entry.
+4. Each logical key appears **at most once** in the table, under the defined equality relation.
 
-Tập các bit 1 và tập vị trí thực tế của khóa có home `h` phải **khớp chính xác**. Nếu thiếu bit, tìm kiếm có thể báo vắng mặt sai. Nếu có bit thừa, thuật toán đọc một ô không còn thuộc home đó và có thể trả kết quả sai hoặc vi phạm invariant.
+The set of 1-bits and the actual positions of keys with home `h` must **match exactly**. Missing a bit causes false-negative lookups. Leaving an extra bit reads a slot that no longer belongs to that home and can yield wrong results or violate invariants.
 
-### 2.3. Tại sao bitmap giúp tìm nhanh?
+### 2.3. Why Do Bitmaps Speed Up Lookups?
 
-Muốn tìm `key` có `home=h`, thuật toán:
+To look up `key` with `home = h`, the algorithm:
 
-1. Đọc `hop[h]`.
-2. Duyệt **chỉ các bit 1** trong bitmap.
-3. Với mỗi bit `d`, đọc ô `(h+d) mod m` và so sánh khóa.
-4. Nếu không có khóa bằng nhau trong các ô được đánh dấu, kết luận không tìm thấy.
+1. Reads `hop[h]`.
+2. Iterates **only over 1-bits** in the bitmap.
+3. For each set bit `d`, inspects slot `(h + d) mod m` and compares keys.
+4. If no equal key is found among the marked slots, reports not found.
 
-Vì bitmap chỉ có `H` vị trí hợp lệ, số ô phải kiểm tra **không vượt `H`**, chưa tính chi phí của hàm băm và so sánh khóa.
+Because the bitmap has only `H` valid bit positions, the number of slots checked **never exceeds `H`**, excluding hash computation and key comparison costs.
 
-Nếu `H` là một hằng số nhỏ, ví dụ 32 hoặc 64, và bitmap thao tác trong một từ máy, số lần truy cập ô của phép tìm được **chặn bởi một hằng số không phụ thuộc `n`**. Đây là lợi ích nổi bật của hopscotch hashing.
+If `H` is a small constant, such as 32 or 64, and the bitmap fits in a single machine word, the number of slot accesses during a lookup is **bounded by a constant independent of `n`**. This is hopscotch hashing's standout benefit.
 
-Tuy nhiên, “tìm nhiều nhất `H` ô” **không có nghĩa** mọi lần tìm luôn chỉ mất một lần truy cập bộ nhớ: còn chi phí cache, so sánh các khóa dài, đồng bộ và hàm băm. Nếu `H` thay đổi theo kích thước đầu vào, ta nên ghi **O(H)** cho số ô kiểm tra.
+However, "inspects at most `H` slots" **does not mean** every lookup takes only one memory access: cache behavior, comparing long keys, synchronization, and hashing also cost time. If `H` scales with input size, state **O(H)** for slot inspections.
 
-## 3. Phép tìm: đọc bitmap, không dò tới khi gặp EMPTY
+## 3. Lookup: Read the Bitmap, Do Not Stop at EMPTY
 
-Mã giả:
+Pseudocode:
 
 ```text
 find(key):
     h = hash(key) mod m
     bits = hop[h]
 
-    for mỗi bit d đang bằng 1 trong bits:
+    for each bit d equal to 1 in bits:
         j = (h + d) mod m
         if table[j].key == key:
             return table[j].value
@@ -159,63 +159,63 @@ find(key):
     return NOT_FOUND
 ```
 
-Trong một **bảng địa chỉ mở tuyến tính** (*linear probing*) thông thường, phép tìm có thể bắt đầu ở `home` rồi dò cho tới khi thấy ô chưa từng sử dụng. Nếu xóa mục giữa đường, thường phải dùng *tombstone* để không cắt đứt chuỗi tìm.
+In a standard **linear probing** open-addressing table, lookup starts at `home` and scans until hitting a never-used slot. Deleting a mid-chain entry typically requires a *tombstone* so searches do not terminate early.
 
-Với thiết kế hopscotch trong bài này, tra cứu **không dừng ở ô EMPTY đầu tiên**. Nó được dẫn trực tiếp bởi bitmap của home. Do đó, các ô trống nằm xen giữa các mục vẫn hoàn toàn hợp lệ.
+In this lesson's hopscotch design, lookup **does not stop at the first EMPTY slot**. It is guided directly by the home's bitmap. Therefore, empty gaps sitting between entries are completely valid.
 
-### 3.1. Ví dụ có ô trống giữa vùng lân cận
+### 3.1. Example with an Empty Slot Inside the Neighborhood
 
 ```text
 home = 5, H = 4
-Chỉ số:        5    6    7    8
-Dữ liệu:      [A]  [-]  [B]  [-]
-Độ lệch:       0    1    2    3
+Index:         5    6    7    8
+Data:         [A]  [-]  [B]  [-]
+Offset:        0    1    2    3
 
-hop[5] = 0101 (bit 0 và bit 2).
+hop[5] = 0101 (bit 0 and bit 2).
 ```
 
-Tìm khóa `B` phải đọc bitmap, sau đó kiểm tra ô 5 và ô 7. Gặp ô 6 trống **không cho phép kết luận `B` vắng mặt**; nếu dùng cách dừng sớm như linear probing, phép tìm có thể sai.
+Looking up `B` reads the bitmap, then checks slot 5 and slot 7. Encountering empty slot 6 **does not allow concluding `B` is absent**; stopping early like linear probing would fail.
 
-### 3.2. Phân biệt khóa trùng và hash trùng
+### 3.2. Distinguishing Equal Keys from Hash Collisions
 
-Nếu hai khóa khác nhau có cùng home, bitmap sẽ có nhiều bit 1. Phép tìm vẫn phải so sánh **khóa thật**, không được coi cùng hash hay cùng home là cùng khóa.
+If two distinct keys share the same home, the bitmap has multiple 1-bits. Lookup must still compare **actual keys**, never treating equal hashes or equal homes as equal keys.
 
-Một thao tác `put(k,v)` phải tìm xem khóa `k` đã có chưa. Nếu có, cập nhật giá trị ở ô hiện tại, **không thêm bản ghi thứ hai** và không tăng `size`.
+A `put(k, v)` operation must first check whether `k` already exists. If so, update its value in its current slot without adding a duplicate entry or incrementing `size`.
 
-## 4. Phép chèn: đặt gần home hoặc kéo ô trống về gần
+## 4. Insertion: Place Near Home or Pull an Empty Slot Closer
 
-Giả sử muốn thêm một khóa `X` có `home=h`.
+Suppose we want to insert a new key `X` with `home = h`.
 
-**Trường hợp dễ:** tồn tại ô EMPTY trong vùng `N_H(h)`. Chọn một ô đó, ghi `X`, rồi bật bit tương ứng trong `hop[h]`. Bất biến lân cận được bảo toàn.
+**Easy case:** an EMPTY slot exists inside `N_H(h)`. Pick one, write `X`, and set the corresponding bit in `hop[h]`. The neighborhood invariant is preserved.
 
-**Trường hợp khó:** mọi ô trong vùng `N_H(h)` đều đã có phần tử, nhưng ở **xa hơn** có một ô trống. Thuật toán có thể di chuyển một vài mục đã có, sao cho:
+**Hard case:** every slot in `N_H(h)` is occupied, yet an empty slot lies **farther ahead**. The algorithm can relocate some existing entries so that:
 
-- Mỗi mục được chuyển vẫn nằm **trong vùng lân cận của home riêng của nó**.
-- Ô trống vừa được tạo chuyển **gần hơn về phía home của `X`**.
-- Bitmap của mọi home bị ảnh hưởng được cập nhật chính xác.
+- Every moved entry stays **inside the neighborhood of its own home**.
+- The newly freed empty slot moves **closer toward `X`'s home**.
+- Bitmaps of all affected homes are updated accurately.
 
-Nếu không thể tìm được cách di chuyển hợp lệ theo chiến lược, phép chèn phải báo thất bại hoặc thử **rehash / mở rộng / đổi chiến lược phân bố khóa**.
+If no valid sequence of moves can bring the gap close enough, insertion must report failure or try **rehashing / growing / changing the key distribution strategy**.
 
-### 4.1. Một ví dụ không cần di chuyển
+### 4.1. Example Requiring No Relocation
 
 ```text
 m = 12, H = 4, home(X) = 2
 
-Chỉ số:  2   3   4   5
-Dữ liệu: [A] [B] [-] [D]
+Index:   2   3   4   5
+Data:   [A] [B] [-] [D]
 
-Ô 4 trống và dist(2,4) = 2 < H.
-Đặt X vào ô 4.
-Bật bit 2 trong hop[2].
+Slot 4 is empty and dist(2,4) = 2 < H.
+Place X in slot 4.
+Set bit 2 in hop[2].
 ```
 
-Không cần dịch khóa nào. Tuy nhiên, **không được chỉ kiểm tra ô 2 rồi báo va chạm thất bại**: định nghĩa lân cận cho phép `X` ở các ô 2, 3, 4 hoặc 5.
+No key shifts are needed. Importantly, **you must not check only slot 2 and declare a collision failure**: the neighborhood rule permits `X` in slots 2, 3, 4, or 5.
 
-### 4.2. Ví dụ cần di chuyển một khóa
+### 4.2. Example Requiring One Key Relocation
 
-Chọn `m=12`, `H=4` và dữ liệu:
+Take `m = 12`, `H = 4`, and data:
 
-| Ô | Khóa đang lưu | Home của khóa | Độ lệch trong home |
+| Slot | Stored Key | Key's Home | Offset in Home |
 |---:|---|---:|---:|
 | 2 | `A` | 2 | 0 |
 | 3 | `B` | 2 | 1 |
@@ -223,94 +223,94 @@ Chọn `m=12`, `H=4` và dữ liệu:
 | 5 | `D` | 5 | 0 |
 | 6 | EMPTY | — | — |
 
-Muốn thêm khóa `X` với `home(X)=2`:
+We want to insert key `X` with `home(X) = 2`:
 
 ```text
-Chỉ số:     2     3     4     5     6
-Trước:     [A]   [B]   [C]   [D]   [-]
+Index:      2     3     4     5     6
+Before:    [A]   [B]   [C]   [D]   [-]
             └───────────────┘
-             vùng hợp lệ của X = {2,3,4,5}
+             valid region of X = {2,3,4,5}
 
-Ô trống đầu tiên tính từ home(X) là ô 6.
-dist(2,6)=4, không hợp lệ vì H=4.
+First empty slot from home(X) is slot 6.
+dist(2,6) = 4, invalid because H = 4.
 ```
 
-Để đưa ô trống về gần 2, ta xét mục `C` đang ở ô 4 và có home là 4. Chuyển `C` từ ô 4 sang ô 6:
+To pull the empty slot closer to 2, inspect entry `C` at slot 4 whose home is 4. Move `C` from slot 4 to slot 6:
 
-- Khoảng cách mới của `C` tính từ home 4 là `dist(4,6)=2`.
-- Vì `2 < H=4`, `C` **vẫn ở trong vùng lân cận hợp lệ** của mình.
-- Ô 4 trở thành trống; vị trí đó nằm trong vùng lân cận của `X`.
+- `C`'s new distance from home 4 is `dist(4, 6) = 2`.
+- Since `2 < H = 4`, `C` **remains within its own valid neighborhood**.
+- Slot 4 becomes empty; that slot lies inside `X`'s neighborhood.
 
 ```text
-Bước 1: dời C từ ô 4 sang ô 6
-Chỉ số:     2     3     4     5     6
+Step 1: move C from slot 4 to slot 6
+Index:      2     3     4     5     6
            [A]   [B]   [-]   [D]   [C]
 
-hop[4]: xóa bit 0, bật bit 2
+hop[4]: clear bit 0, set bit 2
 
-Bước 2: đặt X vào ô 4
-Chỉ số:     2     3     4     5     6
+Step 2: place X into slot 4
+Index:      2     3     4     5     6
            [A]   [B]   [X]   [D]   [C]
 
-hop[2]: bật bit 2
+hop[2]: set bit 2
 ```
 
-Vậy **không cần dời toàn bộ đoạn dữ liệu** như khi chèn giữa mảng đã sắp xếp. Ta chỉ di chuyển một mục phù hợp rồi sử dụng chỗ trống mới. Những mục khác, gồm `A`, `B` và `D`, không cần đổi vị trí.
+Thus **we do not need to shift an entire contiguous block** like inserting into the middle of a sorted array. We relocate one eligible entry and use the newly freed spot. Other entries, including `A`, `B`, and `D`, do not move.
 
-Điểm tinh tế: **mục `C` có home khác home của `X`**. Ta chỉ được di chuyển `C` vì vị trí mới vẫn hợp lệ **đối với home của `C`**, không phải vì nó gần home của `X`.
+Subtle detail: **entry `C` has a different home from `X`**. We are allowed to move `C` because its new slot is valid **for `C`'s home**, not because it is near `X`'s home.
 
-## 5. Thuật toán chuyển chỗ trống bằng hoán đổi có điều kiện
+## 5. Algorithm for Pulling an Empty Slot via Conditional Swaps
 
-Với bảng vòng và khóa mới có home `h`, trước tiên tìm ô trống đầu tiên theo hướng tăng chỉ số vòng:
+In a circular table for a new key with home `h`, first find the earliest empty slot going forward:
 
 ```text
 free = h, h+1, h+2, ... (mod m)
 ```
 
-Gọi `d = dist(h, free)`. Nếu `d < H`, chèn ngay.
+Let `d = dist(h, free)`. If `d < H`, insert immediately.
 
-Nếu `d >= H`, ta thử di chuyển một mục cũ từ một vị trí **đứng trước `free`** sang ô `free`, nhưng mục đó phải vẫn nằm trong vùng lân cận của **home riêng**.
+If `d >= H`, we try moving an existing entry from a slot **preceding `free`** into `free`, provided that entry stays inside **its own home's** neighborhood.
 
-### 5.1. Quy tắc chọn ứng viên
+### 5.1. Candidate Selection Rule
 
-Với mỗi `back` trong `H-1, H-2, ..., 1`:
+For each `back` in `H - 1, H - 2, ..., 1`:
 
-1. Chọn một ô gốc ứng viên:
+1. Pick a candidate home slot:
 
    \[
    c=(free-back)\bmod m.
    \]
 
-2. Xem bitmap `hop[c]`. Tìm một bit `offset` đang bằng 1 và thỏa:
+2. Inspect bitmap `hop[c]`. Find a bit `offset` equal to 1 satisfying:
 
    \[
    0\le offset<back.
    \]
 
-3. Mục đang nằm ở `source=(c+offset) mod m` có home là `c`. Nếu chuyển nó sang `free`, khoảng cách mới tới home `c` là `back`.
+3. The entry at `source = (c + offset) mod m` has home `c`. Moving it to `free` gives it a new distance `back` from home `c`.
 
-4. Vì `back < H`, phép chuyển **bảo toàn vùng lân cận** của mục cũ. Ta cập nhật:
+4. Because `back < H`, the move **preserves the old entry's neighborhood**. Update:
 
    - `table[free] ← table[source]`.
    - `table[source] ← EMPTY`.
-   - Xóa bit `offset` và bật bit `back` trong `hop[c]`.
-   - Coi `source` là vị trí trống mới.
+   - Clear bit `offset` and set bit `back` in `hop[c]`.
+   - Treat `source` as the new empty slot.
 
-Ô trống đã đi ngược về phía home `h` theo một số bước dương:
+The empty slot has moved backward toward home `h` by a strictly positive number of steps:
 
 \[
 \Delta=back-offset\ge1.
 \]
 
-Vì `back≤H-1≤d` khi vòng lặp đang chạy, các ứng viên nằm trên đoạn đi từ home mục tiêu đến vị trí trống. Do đó, **khoảng cách từ `h` tới ô trống giảm**:
+Since `back ≤ H - 1 ≤ d` while the loop runs, candidates lie along the stretch between the target home and the empty slot. Hence, **the distance from `h` to the empty slot decreases**:
 
 \[
 d_{\mathrm{new}}=d_{\mathrm{old}}-(back-offset).
 \]
 
-Lặp cho đến khi `d < H`, khi đó đặt khóa mới vào ô trống và cập nhật bitmap tại `h`.
+Repeat until `d < H`, then place the new key in `free` and update `hop[h]`.
 
-### 5.2. Mã giả
+### 5.2. Pseudocode
 
 ```text
 insert_new(key, value):
@@ -327,8 +327,8 @@ insert_new(key, value):
         for back from H-1 down to 1:
             c = (free - back) mod m
 
-            tìm offset có bit 1 trong hop[c] và offset < back
-            if không có:
+            find offset with bit 1 in hop[c] and offset < back
+            if none:
                 continue
 
             source = (c + offset) mod m
@@ -351,124 +351,124 @@ insert_new(key, value):
     set bit d in hop[h]
 ```
 
-**Điều kiện an toàn:** trong bài dùng `H≤m` và phép dò trong phạm vi tối đa `m` ô. Phải kiểm tra khóa đã tồn tại **trước** khi tìm chỗ chèn để không phá bất biến duy nhất của map/set.
+**Safety condition:** this lesson uses `H ≤ m` and scans at most `m` slots. Check whether the key already exists **before** searching for an insertion spot so you never break uniqueness invariants of the map/set.
 
-### 5.3. Vì sao thuật toán không chạy vòng lặp vô hạn?
+### 5.3. Why Cannot the Algorithm Loop Forever?
 
-Trong mỗi lần di chuyển thành công:
+On each successful relocation:
 
 \[
 d_{\mathrm{new}}<d_{\mathrm{old}}.
 \]
 
-`d` là số nguyên không âm và lúc bắt đầu nhỏ hơn `m`. Vì vậy, vòng lặp chỉ có thể di chuyển hữu hạn lần trước khi:
+`d` is a non-negative integer and starts strictly below `m`. Therefore, the loop can relocate entries only finitely many times before either:
 
-- Đưa ô trống vào vùng `d < H` rồi chèn thành công; hoặc
-- Không tìm được ứng viên di chuyển hợp lệ, khi đó phải dừng và thực hiện chính sách thất bại.
+- Bringing the empty slot into `d < H` and inserting successfully; or
+- Failing to find any valid relocation candidate, in which case it stops and triggers the failure policy.
 
-Tuy nhiên, **kết thúc hữu hạn không đồng nghĩa luôn thành công**. Một bảng còn nhiều ô trống vẫn có thể không có chuỗi dịch chuyển phù hợp với bất biến `H`.
+However, **finite termination does not guarantee success**. A table with plenty of empty slots may still lack a valid relocation sequence respecting `H`.
 
-### 5.4. Không phải lúc nào cũng có khóa để “nhảy” ra xa
+### 5.4. Not Every Configuration Has a Key That Can "Hop" Farther
 
-Giả sử `H=3` và đã có ba khóa khác nhau đều có home 0, được đặt tại các ô `0,1,2`. Khóa thứ tư cũng có home 0:
+Suppose `H = 3` and three distinct keys all have home 0, stored at slots `0, 1, 2`. A fourth key also has home 0:
 
 ```text
 home=0, H=3
 
-Ô:    0   1   2   3   4   5   ...
+Slot:  0   1   2   3   4   5   ...
       [A] [B] [C] [-] [-] [-] ...
 
-Bốn khóa cùng home phải nằm trong N₃(0)={0,1,2}.
-Nhưng vùng chỉ có ba ô.
+Four keys with the same home must fit inside N₃(0) = {0,1,2}.
+Yet the region has only three slots.
 ```
 
-Không có cách di chuyển nào giữ cả bốn khóa trong vùng đó vì **không đủ số vị trí**. Dù bảng có 100 ô, nếu tất cả bốn khóa luôn băm tới cùng home thì chỉ tăng `m` có thể **không giải quyết** vấn đề.
+No relocation can keep all four keys within that neighborhood because **there are not enough slots**. Even if the table has 100 slots, if all four keys always hash to the same home, merely increasing `m` might **not solve** the issue.
 
-Khi gặp trường hợp này, cần xem xét **hàm băm, cách trộn hash, seed, kích thước vùng lân cận hoặc phương án dự phòng như chaining**, không chỉ đơn giản tăng số bucket.
+In this situation, examine the **hash function, hash mixing, seed, neighborhood size, or fallback schemes such as chaining**, rather than simply increasing bucket count.
 
-## 6. Chứng minh tính đúng của ba thao tác
+## 6. Proof of Correctness for the Three Operations
 
-### 6.1. Khi thêm không cần di chuyển
+### 6.1. Insertion Without Relocation
 
-Nếu ô trống `j` có `dist(home(key),j)<H`:
+If empty slot `j` has `dist(home(key), j) < H`:
 
-- Đặt khóa vào `j` bảo toàn bất biến lân cận.
-- Bật bit của home ở đúng độ lệch giúp phép tìm nhìn thấy khóa.
-- Không thay đổi mục khác.
-- Chỉ tăng `size` nếu đây là khóa mới.
+- Placing the key at `j` preserves the neighborhood invariant.
+- Setting the home's bit at that exact offset makes lookup see the key.
+- No other entries change.
+- `size` increments only for a new key.
 
-### 6.2. Khi thêm có di chuyển
+### 6.2. Insertion With Relocation
 
-Giả sử trước một bước chuyển, mọi mục cũ đều thỏa bất biến. Ta chuyển một mục có home `c` từ offset `old` sang offset `back` với `0≤old<back<H`:
+Suppose before a move, all existing entries satisfy the invariants. We move an entry with home `c` from offset `old` to offset `back` where `0 ≤ old < back < H`:
 
-- Mục mới nằm ở `(c+back) mod m`, vẫn hợp lệ.
-- Bitmap `hop[c]` được đổi từ bit `old` sang bit `back`, nên phản ánh đúng chỗ mới.
-- Mục khác không thay đổi.
-- Ô nguồn trở thành EMPTY và vẫn có thể được dùng làm ô trống tiếp theo.
+- The entry's new location is `(c + back) mod m`, still valid.
+- Bitmap `hop[c]` flips from bit `old` to bit `back`, accurately reflecting the new slot.
+- Other entries do not change.
+- The source slot becomes EMPTY and remains usable as the next free slot.
 
-Bởi vậy, mỗi bước chuyển **bảo toàn invariant cho tất cả mục đang có**. Khi ô trống đủ gần home của khóa mới, đặt khóa mới và bật đúng bit hoàn tất thao tác.
+Thus each relocation step **preserves invariants for all existing entries**. Once the empty slot is close enough to the new key's home, placing the new key and setting its bit completes the operation.
 
-### 6.3. Khi tìm khóa
+### 6.3. Key Lookup
 
-Nếu khóa đang tồn tại ở ô `j` và có home `h`, bất biến đảm bảo `d=dist(h,j)<H` và bit `d` của `hop[h]` bằng 1. Phép tìm duyệt các bit 1 nên chắc chắn kiểm tra `j`; nếu quan hệ bằng nhau nhất quán, nó tìm thấy khóa.
+If a key exists at slot `j` with home `h`, the invariant ensures `d = dist(h, j) < H` and bit `d` of `hop[h]` equals 1. Lookup scans all 1-bits and is therefore guaranteed to inspect `j`; given consistent equality, it finds the key.
 
-Nếu không có ô nào được đánh dấu chứa khóa bằng khóa cần tìm, khóa không thể nằm trong bảng hợp lệ vì mọi khóa thuộc home `h` đều được liệt kê bởi bitmap `hop[h]`. Vậy kết luận vắng mặt là đúng.
+If no marked slot contains an equal key, the key cannot exist in a valid table because every key with home `h` is listed by bitmap `hop[h]`. Thus reporting absence is correct.
 
-### 6.4. Khi xóa khóa
+### 6.4. Key Deletion
 
-Tìm vị trí `j` của khóa, tính `h=home(key)` và `d=dist(h,j)` rồi:
+Locate slot `j` of the key, compute `h = home(key)` and `d = dist(h, j)`, then:
 
-1. Xóa bit `d` trong `hop[h]`.
-2. Đặt ô `j` về EMPTY.
-3. Giảm `size`.
+1. Clear bit `d` in `hop[h]`.
+2. Set slot `j` to EMPTY.
+3. Decrement `size`.
 
-Mọi mục còn lại giữ nguyên vị trí và bitmap. Vì phép tìm dựa vào bitmap **chứ không dừng khi gặp ô trống đầu tiên**, không cần tombstone trong **thiết kế cơ bản** này.
+All remaining entries keep their positions and bitmaps. Because lookup relies on the bitmap **rather than stopping at the first empty slot**, tombstones are unnecessary in this **basic design**.
 
-Nếu một hệ thống hopscotch có cơ chế đồng thời, trạng thái di chuyển và ghi bitmap có thể cần khóa, versioning hoặc memory ordering. Không nên lấy ba dòng cập nhật trên rồi cho rằng phép xóa đã nguyên tử trong môi trường đa luồng.
+If a hopscotch system supports concurrency, relocations and bitmap writes may need locks, versioning, or memory ordering. Never take those three sequential lines and assume deletion is atomic under multithreading.
 
-## 7. Xóa trong hopscotch có cần tombstone không?
+## 7. Does Hopscotch Deletion Need Tombstones?
 
-Điểm này rất dễ nhầm với linear probing.
+This point is easily confused with linear probing.
 
-**Linear probing thông thường:** tìm từ home và dừng ở ô EMPTY. Nếu xóa một ô ở giữa một chuỗi dò và biến nó ngay thành EMPTY, phép tìm khóa nằm sau có thể dừng quá sớm. Vì vậy, cần **tombstone** hoặc thuật toán xóa và tái sắp xếp hợp lệ.
+**Standard linear probing:** searches from `home` and stops at an EMPTY slot. Turning a mid-chain slot directly into EMPTY can cut off searches for keys farther down. Hence **tombstones** or valid cluster-repair deletion algorithms are needed.
 
-**Hopscotch với bitmap vùng lân cận:** tìm chỉ đọc các vị trí được đánh dấu trong bitmap home. Xóa một khóa gồm bỏ bit tương ứng và giải phóng ô vật lý; một ô EMPTY ở giữa không cản trở việc xem ô xa hơn đã được đánh dấu.
+**Hopscotch with neighborhood bitmaps:** lookup inspects only positions marked in the home's bitmap. Deleting a key clears its corresponding bit and frees the physical slot; an EMPTY slot in between does not block inspecting marked slots farther ahead.
 
-Ví dụ:
+Example:
 
 ```text
-home = 2, H=4
+home = 2, H = 4
 
-Trước xóa:
-Ô:       2   3   4   5
-         [A] [B] [X] [-]
+Before delete:
+Slot:    2   3   4   5
+        [A] [B] [X] [-]
 hop[2] = 0111
 
-Xóa B:
-Ô:       2   3   4   5
-         [A] [-] [X] [-]
+Delete B:
+Slot:    2   3   4   5
+        [A] [-] [X] [-]
 hop[2] = 0101
 
-Tìm X vẫn kiểm tra bit 2, tức ô 4.
+Finding X still checks bit 2, i.e., slot 4.
 ```
 
-Như vậy, **tombstone không phải yêu cầu cơ bản của thuật toán được trình bày**. Một số biến thể thực tế có trạng thái ô bổ sung để quản lý đồng thời hoặc di chuyển; không nên đồng nhất mọi cài đặt hopscotch với đúng ba trường của ví dụ.
+Thus, **tombstones are not a fundamental requirement of the presented algorithm**. Some practical variants add extra slot states for concurrency or relocation management; do not assume every hopscotch implementation has the exact three fields shown here.
 
-## 8. Cài đặt Python tối giản: bảng cố định, bitmap và di chuyển
+## 8. Minimal Python Implementation: Fixed Table, Bitmaps, and Relocation
 
-Mã dưới đây xây một map bằng hopscotch hashing với những quyết định rõ ràng:
+The code below builds a map using hopscotch hashing with explicit design choices:
 
-- Bảng có `m` ô cố định và không tự mở rộng.
-- Vùng lân cận có `H` ô theo hướng tăng chỉ số, tính modulo `m`.
-- `hop[h]` là một số nguyên có `H` bit thấp mang ý nghĩa.
-- Một ô lưu hoặc **sentinel EMPTY** hoặc cặp `(key,value)`.
-- `put` tìm khóa cũ trước khi chèn mới.
-- Nếu không thể chèn theo invariant `H`, `put` ném `OverflowError`; các khóa cũ **không bị mất**, dù vài mục có thể đã được di chuyển hợp lệ.
-- Phép tìm và xóa không dùng tombstone.
+- Fixed `m`-slot table with no automatic resizing.
+- Neighborhood of `H` slots in increasing index order modulo `m`.
+- `hop[h]` is an integer whose lowest `H` bits carry neighborhood state.
+- Each slot stores either the **EMPTY sentinel** or a `(key, value)` pair.
+- `put` checks for existing keys before inserting a new one.
+- If insertion cannot satisfy invariant `H`, `put` raises `OverflowError`; existing keys **are never lost**, though some entries may have been validly relocated.
+- Lookup and deletion use no tombstones.
 
-Đây là phiên bản dành cho học tập, không phải bảng băm sản xuất với quản lý capacity, song song hóa và xử lý lỗi phức tạp.
+This is an educational version, not a production hash table with capacity management, parallelism, and complex error handling.
 
-### 8.1. Mã đầy đủ
+### 8.1. Complete Code
 
 ```python
 _EMPTY = object()
@@ -477,7 +477,7 @@ _EMPTY = object()
 class HopscotchMap:
     def __init__(self, capacity=12, neighborhood=4):
         if capacity < 1 or not 1 <= neighborhood <= capacity:
-            raise ValueError("Cần 1 <= neighborhood <= capacity")
+            raise ValueError("Require 1 <= neighborhood <= capacity")
 
         self.m = capacity
         self.H = neighborhood
@@ -489,7 +489,7 @@ class HopscotchMap:
         return hash(key) % self.m
 
     def _find_slot(self, key):
-        """Trả chỉ số ô chứa khóa, hoặc None nếu không thấy."""
+        """Return slot index holding key, or None if not found."""
         home = self._home(key)
         bits = self._hop[home]
 
@@ -503,7 +503,7 @@ class HopscotchMap:
             if entry[0] == key:
                 return index
 
-            bits &= bits - 1  # Bỏ bit thấp nhất đã xét.
+            bits &= bits - 1  # Clear the lowest checked bit.
 
         return None
 
@@ -517,7 +517,7 @@ class HopscotchMap:
         return self._find_slot(key) is not None
 
     def put(self, key, value):
-        # Cập nhật khóa đã có: không tăng size hoặc thay bitmap.
+        # Update existing key: does not grow size or alter bitmaps.
         existing = self._find_slot(key)
         if existing is not None:
             old_key, _ = self._slots[existing]
@@ -526,7 +526,7 @@ class HopscotchMap:
 
         home = self._home(key)
 
-        # Bước 1: tìm ô trống đầu tiên từ home, quét tối đa m ô.
+        # Step 1: scan forward from home for first empty slot, up to m slots.
         free = None
         distance = None
         for d in range(self.m):
@@ -536,16 +536,16 @@ class HopscotchMap:
                 break
 
         if free is None:
-            raise OverflowError("Bảng đã đầy")
+            raise OverflowError("Table is full")
 
-        # Bước 2: nếu quá xa, kéo ô trống về vùng lân cận.
+        # Step 2: if too far, pull empty slot back into neighborhood.
         while distance >= self.H:
             moved = False
 
             for back in range(self.H - 1, 0, -1):
                 candidate_home = (free - back) % self.m
 
-                # Chỉ lấy khóa có offset < back.
+                # Pick only keys with offset < back.
                 candidates = (
                     self._hop[candidate_home]
                     & ((1 << back) - 1)
@@ -557,28 +557,28 @@ class HopscotchMap:
                 old_offset = lowest.bit_length() - 1
                 source = (candidate_home + old_offset) % self.m
 
-                # Chuyển một khóa sang ô trống.
+                # Relocate one key into the free slot.
                 self._slots[free] = self._slots[source]
                 self._slots[source] = _EMPTY
 
-                # Bitmap của HOME CỦA KHÓA DI CHUYỂN.
+                # Update bitmap of the MOVED KEY'S HOME.
                 self._hop[candidate_home] &= ~(1 << old_offset)
                 self._hop[candidate_home] |= 1 << back
 
-                # Ô trống đi ngược về gần home của khóa mới.
+                # Empty slot moves backward toward the new key's home.
                 distance -= back - old_offset
                 free = source
                 moved = True
                 break
 
             if not moved:
-                # Các di chuyển trước đó vẫn giữ invariant.
+                # Earlier moves preserved all invariants.
                 raise OverflowError(
-                    "Không kéo được ô trống về vùng lân cận; "
-                    "cần rehash hoặc thay chính sách"
+                    "Could not bring empty slot into neighborhood; "
+                    "rehash or policy change needed"
                 )
 
-        # Bước 3: ghi khóa mới và đánh dấu offset đúng.
+        # Step 3: store the new key and mark its offset bit.
         self._slots[free] = (key, value)
         self._hop[home] |= 1 << distance
         self._size += 1
@@ -606,9 +606,9 @@ class HopscotchMap:
         return self._size
 ```
 
-### 8.2. Kiểm thử một lần di chuyển đúng ví dụ
+### 8.2. Testing a Relocation Matching the Example
 
-Để tạo dữ liệu dễ dự đoán, định nghĩa khóa có hash tùy chọn:
+To construct predictable test data, define a key class with a controllable hash:
 
 ```python
 from dataclasses import dataclass
@@ -646,29 +646,29 @@ assert view_slots(table)[2:7] == ["A", "B", "C", "D", "-"]
 table.put(X, 50)
 assert view_slots(table)[2:7] == ["A", "B", "X", "D", "C"]
 
-# C được di chuyển từ ô 4 sang ô 6,
-# nhưng vẫn được tìm qua hop[4] bit 2.
+# C moved from slot 4 to slot 6,
+# yet is still found via hop[4] bit 2.
 assert table.get(C) == 30
 assert table.get(X) == 50
 assert table._hop[2] & 0b0111 == 0b0111
 assert table._hop[4] & 0b0100 == 0b0100
 
-# Xóa B không cần tombstone.
+# Removing B requires no tombstone.
 assert table.remove(B) == 20
 assert not table.contains_key(B)
 assert table.get(X) == 50
 assert len(table) == 4
 
-# Đưa một khóa mới có home 2 vào ô 3 vừa trống.
+# Place a new key with home 2 into newly freed slot 3.
 Y = TestKey("Y", 2)
 table.put(Y, 60)
 assert table.get(Y) == 60
 assert len(table) == 5
 ```
 
-Để phục vụ giải thích, ví dụ kiểm tra trực tiếp trường `_hop` và `_slots`. Trong một API sản xuất, các thuộc tính này thường được đóng gói, không cho phía ngoài tự sửa.
+For explanatory clarity, the test inspects `_hop` and `_slots` directly. In a production API, these internal fields are normally encapsulated against external mutation.
 
-### 8.3. Kiểm thử vùng lân cận quấn vòng
+### 8.3. Testing a Wrap-Around Neighborhood
 
 ```python
 wrapped = HopscotchMap(capacity=8, neighborhood=4)
@@ -691,9 +691,9 @@ assert not wrapped.contains_key(K2)
 assert wrapped.get(K3) == 3
 ```
 
-Nếu thay công thức `(home+offset)%m` bằng `home+offset` không có modulo, ví dụ sẽ truy cập vượt phạm vi hoặc sai vị trí khi home gần cuối bảng.
+If `(home + offset) % m` were replaced by `home + offset` without modulo, the test would go out of bounds or misplace keys whenever home sits near the end of the table.
 
-### 8.4. Thử trường hợp thật sự không thể chèn
+### 8.4. Testing a Structurally Unplaceable Case
 
 ```python
 small_H = HopscotchMap(capacity=16, neighborhood=3)
@@ -703,7 +703,7 @@ for i in range(3):
 
 try:
     small_H.put(TestKey("K3", 0), 3)
-    assert False, "Phải báo không thể chèn khóa thứ tư"
+    assert False, "Must report failure to insert fourth key"
 except OverflowError:
     pass
 
@@ -711,21 +711,21 @@ assert len(small_H) == 3
 assert sorted(value for _, value in small_H.items()) == [0, 1, 2]
 ```
 
-Bảng có `16` ô nhưng `H=3`, tất cả khóa có home 0. Một khóa thứ tư có cùng home không thể nằm trong ba ô hợp lệ. Đây là **giới hạn cấu trúc**, không phải chỉ là lỗi dung lượng tổng.
+The table has `16` slots yet `H = 3`, and every key has home 0. A fourth key with the same home cannot fit in three valid slots. This is a **structural limitation**, not simply a total-capacity error.
 
-## 9. Rehash và mở rộng: không phải lỗi nào cũng giải bằng tăng `m`
+## 9. Rehashing and Resizing: Not Every Failure Is Solved by Increasing `m`
 
-Một triển khai thực tế thường có chính sách ứng phó khi phép thêm không thể đặt khóa trong vùng:
+A practical implementation typically adopts a fallback policy when insertion cannot place a key inside its neighborhood:
 
-1. **Thử xây bảng mới có nhiều ô hơn.**
-2. **Tính lại home** của từng khóa dưới kích thước mới.
-3. **Chèn lại** tất cả mục vào bảng mới theo invariant `H`.
-4. Chỉ chuyển bảng mới thành bảng chính sau khi xây thành công.
-5. Nếu vẫn thất bại, cân nhắc tăng `H` trong giới hạn metadata, đổi seed/hàm băm hoặc sử dụng phương án dự phòng.
+1. **Try building a new table with more slots.**
+2. **Recompute homes** for every key under the new capacity.
+3. **Re-insert** all entries into the new table under invariant `H`.
+4. Swap the new table in as the primary table only after construction succeeds.
+5. If it still fails, consider increasing `H` within metadata limits, changing the seed/hash function, or using a fallback mechanism.
 
-### 9.1. Vì sao không được chép nguyên vị trí cũ?
+### 9.1. Why Can't Old Positions Be Copied Verbatim?
 
-Bởi vì:
+Because:
 
 \[
 h_{\text{old}}(k)=hash(k)\bmod m,
@@ -733,26 +733,26 @@ h_{\text{old}}(k)=hash(k)\bmod m,
 h_{\text{new}}(k)=hash(k)\bmod m'.
 \]
 
-Khi `m` thay đổi, vị trí home thường thay đổi. Các bitmap cũ mô tả offset theo home cũ, không còn phản ánh đúng cấu trúc mới. Vì vậy, **rehash cần dựng lại cả vị trí dữ liệu và bitmap**, không chỉ sao chép mảng ô cùng các bit.
+When `m` changes, home positions usually change. Old bitmaps record offsets relative to old homes and no longer match the new layout. Therefore, **rehashing must rebuild both slot placements and bitmaps**, not just copy slots and bit arrays.
 
-### 9.2. Khóa trùng home và hiệu quả của resize
+### 9.2. Keys Sharing a Home and the Effect of Resizing
 
-Nếu các khóa có các giá trị hash khác nhau nhưng vô tình cùng home do phép modulo `m`, việc đổi `m` hoặc trộn hash có thể phân tách chúng tốt hơn.
+If keys have distinct hash codes that merely collide modulo `m`, changing `m` or mixing the hash can separate them effectively.
 
-Nhưng nếu tất cả đều có **cùng mã hash chính xác** và `H` nhỏ hơn số khóa, đổi riêng `m` vẫn giữ chúng cùng home. Không có cách nào đặt nhiều hơn `H` khóa ấy **trong cùng vùng `H` ô** nếu giữ công thức home đó.
+However, if all of them produce the **exact same raw hash code** and `H` is smaller than the number of keys, changing `m` alone still leaves them at the same home. There is no way to fit more than `H` such keys **inside the same `H`-slot region** under that home formula.
 
-Trong tình huống xung đột có chủ đích, cần xem xét thuật toán băm khác, dữ liệu khóa, biện pháp bảo vệ hash flooding hoặc một cơ chế xử lý va chạm dự phòng. **Full table** và **không đủ chỗ trong neighborhood** là hai nguyên nhân thất bại khác nhau.
+Under deliberate collision inputs, consider a stronger hash algorithm, key validation, hash-flooding defenses, or a fallback collision structure. **Full table** and **exhausted neighborhood** are two distinct failure causes.
 
-### 9.3. Tránh làm hỏng bảng khi rehash thất bại
+### 9.3. Avoiding Table Corruption If Rehash Fails
 
-Một cách triển khai cẩn thận là:
+A careful implementation follows:
 
 ```text
 rebuild(old_table, new_capacity, new_policy):
     candidate = empty_hopscotch_table(new_capacity, new_policy)
 
-    for mỗi mục (key, value) trong old_table:
-        if candidate.insert(key, value) không thành công:
+    for each entry (key, value) in old_table:
+        if candidate.insert(key, value) fails:
             discard candidate
             return FAILURE
 
@@ -760,237 +760,237 @@ rebuild(old_table, new_capacity, new_policy):
     return SUCCESS
 ```
 
-Cách này giữ nguyên bảng cũ khi bảng mới chưa được xây xong. Nó dùng thêm bộ nhớ cho bảng ứng viên trong lúc rehash nhưng giúp tránh trạng thái nửa chừng, đặc biệt khi thay kích thước hay chính sách hash.
+This leaves the old table intact until the new table finishes building. It temporarily uses extra memory for the candidate table during rehashing, yet prevents half-migrated states when changing capacity or hash policy.
 
-Trong mã Python mục 8, một lần `put` không chèn được vẫn có thể đã dịch chuyển một số khóa cũ **trong cùng bảng**. Các dịch chuyển đó đều hợp lệ theo bất biến nên dữ liệu cũ vẫn tìm được, nhưng chương trình sản xuất có thể cần đảm bảo **tính nguyên tử của toàn thao tác**, nhất là nếu có ngoại lệ hoặc nhiều luồng truy cập.
+In Section 8's Python code, a failing `put` may already have relocated some existing keys **within the same table**. Those relocations are valid under all invariants so old data remains lookup-safe, though production code may require **operation-level atomicity**, especially in the presence of exceptions or concurrent readers.
 
-## 10. Độ phức tạp: tìm nhanh, chèn có thể khó
+## 10. Complexity: Fast Lookup, Potentially Hard Insertion
 
-Gọi:
+Let:
 
-- `m`: số ô hiện có.
-- `n`: số mục đang lưu.
-- `H`: số vị trí trong neighborhood.
-- `W`: số bit trong từ máy; nếu `H≤W`, bitmap mỗi home có thể gói trong một từ máy.
+- `m`: number of slots.
+- `n`: number of stored entries.
+- `H`: neighborhood size.
+- `W`: bits per machine word; if `H ≤ W`, each home's bitmap fits in one machine word.
 
-Giả định phép tính hash, so sánh khóa, đọc/ghi một ô và các thao tác bitmap có **chi phí hằng số** với `H` cố định đủ nhỏ để xử lý trong một từ máy.
+Assume hash evaluation, key comparison, slot reads/writes, and bitmap operations cost **constant time** when `H` is fixed and small enough for one machine word.
 
-### 10.1. Tìm và kiểm tra membership
+### 10.1. Lookup and Membership Check
 
-Phép tìm:
+Lookup:
 
-1. Tính `home`.
-2. Đọc `hop[home]`.
-3. Kiểm tra từng ô tương ứng với một bit 1, tối đa `H` ô.
+1. Compute `home`.
+2. Read `hop[home]`.
+3. Inspect each slot matching a 1-bit, at most `H` slots.
 
-Vậy chi phí xem ô trong trường hợp xấu nhất là:
+Thus worst-case slot-inspection cost is:
 
 \[
 T_{\mathrm{find}}=O(H).
 \]
 
-Nếu `H` cố định, đây là **O(1) theo `n`** trong mô hình đã nêu, ngay cả khi `n` tăng. Phép tìm vẫn có thể kiểm tra tới `H` khóa nếu tất cả chúng cùng home; các khóa dài hoặc phép so sánh tốn kém có thể khiến thời gian thực tế lớn hơn.
+If `H` is fixed, this is **O(1) in `n`** in the stated model, regardless of how large `n` grows. Lookup can still inspect up to `H` keys if all share the same home; long keys or costly comparisons can make wall-clock time higher.
 
-Không nên phát biểu “toàn bộ hệ thống luôn có tra cứu O(1) tuyệt đối” nếu hash của khóa dài có chi phí không hằng số, hoặc bảng đang rehash/đồng bộ/đọc dữ liệu ngoài RAM.
+Never claim "the entire system always has absolute O(1) lookup" if hashing long keys is non-constant or if the table is rehashing, synchronizing, or paging from disk.
 
-### 10.2. Xóa
+### 10.2. Deletion
 
-Xóa cần tìm khóa trước, sau đó chỉ xóa một bit và giải phóng một ô:
+Deletion first looks up the key, then clears one bit and frees one slot:
 
 \[
 T_{\mathrm{remove}}=O(H)
 \]
 
-theo cùng giả định bitmap nhỏ. Không cần quét hoặc dịch chuyển các mục phía sau như khi xóa trong mảng đã sắp, cũng không cần tạo tombstone trong mô hình này.
+under the same small-bitmap assumption. No scanning or shifting of subsequent entries like sorted-array deletion is needed, nor are tombstones required in this model.
 
-### 10.3. Chèn
+### 10.3. Insertion
 
-Phép thêm có nhiều nguồn chi phí:
+Insertion has several cost sources:
 
-- **Tìm khóa cũ:** tối đa O(H) phép kiểm tra ô.
-- **Tìm ô trống ban đầu:** có thể phải quét tới `m` ô theo hướng tiến.
-- **Kéo ô trống:** mỗi lần chuyển giảm khoảng cách của ô trống tối thiểu 1; tối đa O(m) lần chuyển trong mô hình hữu hạn.
-- **Chọn ứng viên di chuyển:** mã minh họa duyệt tối đa `H-1` vị trí home ứng viên và dùng bitmap để chọn offset hợp lệ.
+- **Checking for an existing key:** up to O(H) slot checks.
+- **Finding the initial empty slot:** may scan forward up to `m` slots.
+- **Pulling the empty slot:** each move reduces the gap distance by at least 1; at most O(m) moves in the finite model.
+- **Selecting a relocation candidate:** the demo code checks up to `H - 1` candidate homes and uses bitmaps to pick a valid offset.
 
-Với bitmap xử lý trong O(1), một cận trên bảo thủ cho thuật toán minh họa là:
+With O(1) bitmap operations, a conservative upper bound for the demo algorithm is:
 
 \[
 T_{\mathrm{insert}}=O(mH)
 \]
 
-trong trường hợp xấu nhất, bao gồm tìm ô trống và các lần thử chọn mục dịch chuyển. Nếu `H` là hằng số, cận này trở thành **O(m)**. Nếu không dùng bitmap và phải quét từng offset trong mỗi home ứng viên, cận thao tác có thể cao hơn theo `H`.
+in the worst case, covering empty-slot scanning and candidate-selection attempts. If `H` is constant, this simplifies to **O(m)**. Without bitmaps—scanning every offset inside each candidate home—the worst-case bound grows higher in `H`.
 
-**Không có bảo đảm mọi lần `put` đều O(1)**. Dưới phân bố hash và mức tải thuận lợi, việc chèn thường ít va chạm/di chuyển và có thể có chi phí nhỏ, nhưng các cận trung bình/kỳ vọng định lượng phải dựa trên giả định cụ thể về hàm băm và chiến lược phân bố.
+**There is no guarantee every `put` is O(1).** Under favorable hash distribution and load, insertions usually see few collisions/relocations and small cost, yet quantitative expected/average bounds rely on specific assumptions about the hash function and allocation strategy.
 
-### 10.4. Bộ nhớ
+### 10.4. Memory
 
-- `m` ô cho mục dữ liệu: **O(m)**.
-- `m` bitmap, mỗi bitmap mô tả `H` offset: **O(mH) bit metadata** trong mô hình bitmap lý tưởng.
-- Nếu `H` cố định và mỗi bitmap nằm trong một từ máy: số từ máy cho metadata là **O(m)**.
-- Nếu `H` lớn hơn một từ máy, mỗi home có thể cần `ceil(H/W)` từ, nên phải tính chi phí xử lý/cấp phát bitmap lớn.
-- Khi rehash, có thể tạm giữ **bảng cũ và bảng mới**, làm tăng bộ nhớ đỉnh.
+- `m` slots for data entries: **O(m)**.
+- `m` bitmaps, each tracking `H` offsets: **O(mH) bits of metadata** in an ideal bitmap model.
+- If `H` is fixed and each bitmap fits in one machine word: metadata uses **O(m)** machine words.
+- If `H` exceeds one word, each home may need `ceil(H/W)` words, increasing metadata manipulation and storage costs.
+- During rehashing, **old and new tables** may coexist temporarily, raising peak memory.
 
-Lưu các khóa hoặc giá trị là object bên ngoài bảng còn có bộ nhớ của chính chúng. Trong Python, `list` lưu tham chiếu và số nguyên bitmap là object có overhead runtime; cách tính bit lý tưởng không phải số byte RAM thực tế của ví dụ Python.
+Storing keys or values as heap objects external to the table also adds their own memory. In Python, `list` stores references and integer bitmaps are runtime-allocated objects with overhead; ideal bit counts do not equal the actual RAM bytes of the Python demo.
 
-### 10.5. Tổng quan Big-O
+### 10.5. Big-O Overview
 
-| Thao tác | Hopscotch với `H` nhỏ cố định | Lưu ý |
-|---|---:|---|
-| `get/contains` | O(H), thành O(1) theo `n` khi `H` cố định | Chỉ đọc các ô được bitmap home đánh dấu. |
-| `remove` | O(H), thành O(1) theo `n` khi `H` cố định | Bỏ bit và giải phóng ô; không cần tombstone trong bản cơ bản. |
-| `put` khi vị trí gần home có sẵn | O(H) để kiểm tra khóa cũ và thao tác ghi | Tìm ô trống gần home không vượt H vị trí. |
-| `put` trong trường hợp xấu nhất | O(mH) với mã lựa chọn ứng viên trong bài | Có thể thất bại vì giới hạn neighborhood dù chưa đầy bảng. |
-| Rehash | Phải xây bảng mới và tái chèn `n` mục | Chi phí phụ thuộc kết quả chèn và chính sách mới; không mặc định O(n) xấu nhất. |
-| Bộ nhớ bảng | O(m) ô + O(mH) bit metadata | Với H cố định: O(m) từ/ô. |
+| Operation | Hopscotch with Small Fixed `H` | Notes |
+|---|---|---|
+| `get/contains` | O(H), hence O(1) in `n` for fixed `H` | Reads only slots marked in the home's bitmap. |
+| `remove` | O(H), hence O(1) in `n` for fixed `H` | Clears bit and frees slot; no tombstones in basic model. |
+| `put` when a nearby slot is free | O(H) to check duplicate and write | Finds free slot within H positions of home. |
+| `put` in worst case | O(mH) with this lesson's candidate search | May fail due to neighborhood limit even if table is not full. |
+| Rehash | Must build new table and re-insert `n` entries | Cost depends on insertion outcomes and new policy; not O(n) worst-case by default. |
+| Table memory | O(m) slots + O(mH) metadata bits | For fixed H: O(m) words/slots. |
 
-Tính cục bộ bộ nhớ được cải thiện vì các khóa cùng home nằm gần nhau theo **chỉ số ô**, nhưng đây là một vùng có tối đa `H` **bucket**, không nhất thiết nằm gọn trong **một cache line**. Kích thước mỗi bucket, số cache line, dữ liệu giá trị có phải object ngoài bảng hay không và kiểu truy vấn đều ảnh hưởng hiệu năng.
+Memory locality improves because keys sharing a home lie near each other in **slot index**, yet this is a region of up to `H` **buckets**, which does not necessarily fit inside **a single cache line**. Bucket byte size, cache-line width, whether values are external objects, and query patterns all influence performance.
 
-## 11. So sánh với các biến thể địa chỉ mở khác
+## 11. Comparison with Other Open-Addressing Variants
 
-| Phương pháp | Vị trí khóa có thể nằm ở đâu? | Cách tìm | Chi phí/điểm yếu nổi bật |
+| Method | Where Can a Key Reside? | How Lookup Works | Notable Cost / Weakness |
 |---|---|---|---|
-| **Linear probing** | Theo chuỗi `home,home+1,\ldots` modulo m. | Dò liên tiếp, thường dừng ở ô EMPTY hợp lệ. | Có thể gặp **primary clustering**; xóa cần tombstone hoặc thuật toán sửa cụm. |
-| **Quadratic probing** | Theo `home+c_1i+c_2i²` modulo m. | Lặp theo cùng công thức, có giới hạn lượt dò. | Chuỗi có thể không đi qua tất cả ô; cần xét cặp công thức/kích thước bảng. |
-| **Double hashing** | Theo `home+i\cdot step` modulo m. | Dò theo bước thứ hai; cần `gcd(step,m)=1` để full cycle. | Bước phụ không phù hợp có thể bỏ qua nhiều ô; tải/tombstone vẫn ảnh hưởng. |
-| **Robin Hood hashing** | Cho phép dời mục để cân bằng khoảng cách dò, thường ưu tiên mục đã đi xa hơn home. | Theo quy tắc của biến thể và metadata tương ứng. | Cần duy trì thông tin khoảng cách/đường dò; không có cùng invariant `H` cứng như hopscotch. |
-| **Hopscotch hashing** | **Chỉ trong `H` ô gần home**, theo quy tắc lân cận. | Bitmap home đánh dấu các offset đang chứa khóa. | Lookup bị chặn bởi H, nhưng insert có thể cần nhiều lần chuyển và thất bại cục bộ. |
-| **Separate chaining** | Nút/cặp nằm trong bucket hoặc danh sách phụ của home. | Tìm trong bucket, không dùng neighborhood cố định của địa chỉ mở. | Overhead node/bucket, locality và độ dài bucket quyết định chi phí. |
+| **Linear probing** | Along `home, home+1, ...` mod m. | Scans sequentially, typically stopping at valid EMPTY. | Can suffer **primary clustering**; deletion needs tombstones or cluster repair. |
+| **Quadratic probing** | Along `home + c_1i + c_2i²` mod m. | Repeats the same formula with a probe cap. | Sequence may miss slots; requires compatible formula/capacity pairs. |
+| **Double hashing** | Along `home + i·step` mod m. | Steps by second hash; needs `gcd(step, m) = 1` for full cycle. | Poor secondary step skips poorly; load and tombstones still affect probes. |
+| **Robin Hood hashing** | Relocates entries to balance probe distances, favoring farther keys. | Follows variant rules and matching metadata. | Tracks distance/probe paths; lacks hopscotch's hard `H` neighborhood bound. |
+| **Hopscotch hashing** | **Only within `H` slots from home**, per neighborhood rule. | Home bitmap marks offsets holding its keys. | Lookup bounded by H, yet insertion may relocate many keys and fail locally. |
+| **Separate chaining** | Nodes/pairs reside in a bucket or auxiliary list at home. | Searches inside bucket without open-addressing neighborhood cap. | Node/bucket overhead, locality, and bucket length govern cost. |
 
-Điểm khác biệt quan trọng với **Robin Hood hashing**: Robin Hood điều chỉnh vị trí để cân bằng độ dài dò theo nguyên tắc “mục đã bị đẩy xa hơn có quyền ưu tiên”, còn hopscotch đặt ràng buộc **mọi khóa phải nằm trong neighborhood giới hạn** và dùng bitmap để hỗ trợ lookup tại home. Cả hai có thể di chuyển khóa khi chèn nhưng **bất biến, cơ chế tìm và cách xử lý thất bại khác nhau**.
+Key difference from **Robin Hood hashing**: Robin Hood shifts positions to equalize probe distances via "farther-traveled entry gets priority," whereas hopscotch enforces **every key stays within a bounded neighborhood** and uses bitmaps to accelerate home lookups. Both can relocate keys on insertion, yet **their invariants, search mechanisms, and failure modes differ**.
 
-## 12. Hiệu năng thực tế và vấn đề đồng thời
+## 12. Practical Performance and Concurrency Issues
 
-Hopscotch hashing thường được quan tâm vì vùng lân cận nhỏ có thể cải thiện số lần truy cập cache và tạo đường tìm kiếm có số vị trí bị chặn. Nhưng một thiết kế thực tế phải xem xét thêm:
+Hopscotch hashing draws interest because small neighborhoods can improve cache access patterns and bound lookup positions. Still, a practical design must evaluate:
 
-### 12.1. Hệ số tải
+### 12.1. Load Factor
 
-Gọi `α=n/m`. Khi `α` tăng:
+Let `α = n / m`. As `α` increases:
 
-- Ô trống gần home ít đi.
-- Phép chèn có thể phải tìm ô trống xa hơn.
-- Số lần thử di chuyển có thể tăng.
-- Khả năng không đưa được ô trống về neighborhood tăng.
+- Free slots near home become scarcer.
+- Insertions may search farther for an empty slot.
+- Relocation chains may grow longer.
+- Probability of failing to pull an empty slot into the neighborhood rises.
 
-Không nên chọn một con số tải “an toàn tuyệt đối” cho mọi hàm băm, kích thước `H` và phân bố đầu vào. Cần đo xác suất chèn thất bại, số lần chuyển và độ trễ theo tải đại diện.
+Do not assume a single "universally safe" load number across all hash functions, `H` sizes, and input distributions. Measure insertion failure rates, relocation counts, and latencies under representative loads.
 
-### 12.2. Kích thước `H`
+### 12.2. Size of `H`
 
-`H` nhỏ:
+Small `H`:
 
-- Bitmap gọn.
-- Lookup kiểm tra ít vị trí.
-- Khó đặt nhiều khóa cùng home; phép chèn có thể thất bại sớm.
+- Compact bitmap.
+- Lookup checks fewer slots.
+- Harder to fit multiple keys sharing a home; insertions may fail sooner.
 
-`H` lớn:
+Large `H`:
 
-- Nhiều lựa chọn hơn để đặt và di chuyển.
-- Lookup có thể phải kiểm tra nhiều vị trí hơn.
-- Bitmap lớn hơn; nếu vượt kích thước từ máy, chi phí thao tác metadata tăng.
+- More room for placement and relocation.
+- Lookup may inspect more slots.
+- Larger bitmap; exceeding one machine word increases metadata cost.
 
-Do đó, `H` là **tham số thiết kế**, không phải một giá trị càng lớn càng tốt.
+Thus `H` is a **design parameter**, not something where larger is always better.
 
-### 12.3. Bí danh tham chiếu và thay đổi khóa
+### 12.3. Reference Aliasing and Key Mutation
 
-Nếu bảng lưu đối tượng khóa khả biến, sửa những thuộc tính ảnh hưởng tới `hash` hoặc `==` sau khi đưa khóa vào bảng có thể khiến home và bitmap không còn khớp. Cần khóa có quan hệ hash/equality ổn định trong suốt thời gian lưu, hoặc một API cập nhật khóa có tháo mục và chèn lại đúng quy tắc.
+If a table stores mutable key objects, modifying attributes affecting `hash` or `==` after insertion breaks alignment between homes and bitmaps. Require keys with immutable hash/equality while stored, or provide a key-update API that removes under the old key and re-inserts under the new key.
 
-Tương tự, khi di chuyển một cặp `(key,value)` giữa các ô, **chỉ số vật lý thay đổi**, nên mọi chỉ mục ngoài bảng trỏ trực tiếp tới slot phải được cập nhật hoặc được thiết kế không phụ thuộc vị trí vật lý. Bản thân object giá trị có thể vẫn là cùng object nếu ta chỉ chuyển tham chiếu.
+Similarly, moving a `(key, value)` pair between slots **changes its physical index**, so any external index pointing directly to slots must be updated or avoid relying on slot addresses. The value object itself can remain the same object if only references move.
 
-### 12.4. Đọc/ghi nhiều luồng
+### 12.4. Concurrent Reads and Writes
 
-Bản minh họa Python chỉ phù hợp với thao tác tuần tự. Trong hệ thống nhiều luồng:
+The Python demo suits only sequential execution. In multithreaded systems:
 
-- Một luồng có thể đang đọc `hop[h]` trong khi luồng khác di chuyển mục và đổi bit.
-- Nếu nhìn thấy bitmap mới nhưng dữ liệu ô chưa được ghi xong, lookup có thể đọc trạng thái không nhất quán.
-- Xóa và chèn cùng lúc có thể tranh chấp ô trống hoặc bitmap home.
-- Cần thiết kế khóa, version counter, thao tác nguyên tử và thứ tự bộ nhớ phù hợp với ngôn ngữ/kiến trúc.
+- One thread may read `hop[h]` while another moves an entry and flips bits.
+- Observing an updated bitmap before the slot data finishes writing can yield corrupted reads.
+- Concurrent deletes and inserts can race over empty slots or home bitmaps.
+- Appropriate locking, version counters, atomic operations, and language memory ordering are required.
 
-**Không thể khẳng định “bitmap nên tự động thread-safe”.** Một phiên bản hopscotch đồng thời cần chứng minh tính đúng riêng (ví dụ tính tuyến tính hóa của thao tác) và kiểm tra an toàn bộ nhớ. Những chi tiết đó nằm ngoài cài đặt tuần tự cơ bản của bài.
+**Never assume "bitmaps make it automatically thread-safe."** A concurrent hopscotch design requires its own correctness proof (such as linearizability of operations) and memory-safety verification. Those mechanisms lie outside this lesson's sequential implementation.
 
-### 12.5. Bảng băm không phải luôn là cấu trúc phù hợp nhất
+### 12.5. Hash Tables Are Not Always the Best Structure
 
-- Cần khóa có thứ tự và truy vấn khoảng: **cây tìm kiếm cân bằng** hoặc **mảng đã sắp** thường thuận lợi hơn.
-- Cần thêm ở cuối và truy cập theo chỉ số: **mảng động** phù hợp hơn một map băm.
-- Cần thao tác LIFO hoặc FIFO: **stack/queue** cung cấp hợp đồng rõ ràng hơn, dù bên dưới có thể dùng mảng hoặc danh sách liên kết.
-- Cần lấy phần tử có độ ưu tiên nhỏ nhất/lớn nhất: **heap** thích hợp hơn vì bảng băm không cung cấp min/max có thứ tự một cách tự nhiên.
-- Trong **đồ thị**, hash set/map hữu ích để ghi tập đỉnh đã thăm hoặc ánh xạ ID → đỉnh, nhưng danh sách kề, ma trận kề và các cấu trúc hàng đợi/stack vẫn giữ vai trò riêng.
+- Need ordered keys and range queries: **balanced search trees** or **sorted arrays** are usually better.
+- Need append-at-end and indexed access: **dynamic arrays** fit better than hash maps.
+- Need LIFO or FIFO behavior: **stacks/queues** provide clearer contracts, even if backed by arrays or linked lists.
+- Need to extract minimum/maximum priority elements: **heaps** fit better because hash tables do not maintain min/max order naturally.
+- In **graphs**, hash sets/maps are great for visited sets or mapping ID → vertex, while adjacency lists, adjacency matrices, and queues/stacks still keep their own roles.
 
-## 13. Những lỗi thường gặp khi cài hopscotch hashing
+## 13. Common Mistakes When Implementing Hopscotch Hashing
 
-1. **Nhầm neighborhood với tổng số ô.** `H` là giới hạn vị trí hợp lệ cho **mỗi home**, không phải sức chứa toàn bảng.
-2. **Chỉ đánh dấu “ô đang có dữ liệu” mà không phân biệt home của dữ liệu.** Bitmap `hop[h]` phải đánh dấu đúng các mục **băm về `h`**, không phải tất cả ô OCCUPIED trong vùng.
-3. **Quên modulo khi vùng đi qua cuối bảng.** `home=10`, `H=4`, `m=12` cho vùng `10,11,0,1`.
-4. **Chèn khóa mới ngay khi gặp ô trống xa hơn `H`.** Điều đó phá invariant và khiến `find` không nhìn thấy khóa.
-5. **Di chuyển mục cũ vượt ngoài neighborhood của chính nó.** Phải kiểm tra khoảng cách theo **home của mục được di chuyển**.
-6. **Cập nhật ô nhưng quên cập nhật bitmap.** Dữ liệu và bit phải mô tả cùng vị trí; sai một bit có thể làm lookup bỏ sót khóa.
-7. **Di chuyển nhầm mục theo home của khóa đang chèn.** Mỗi mục có home riêng; không thể tự giả định tất cả khóa trong một đoạn có cùng home.
-8. **Quên kiểm tra khóa đã tồn tại trước khi chèn.** Map/set có thể xuất hiện bản trùng, làm sai `size` và nghĩa của `get`.
-9. **Giữ quy tắc “gặp EMPTY thì dừng tìm” từ linear probing.** Với bitmap hopscotch, ô trống có thể nằm giữa hai offset có bit 1.
-10. **Dùng tombstone dù không cần, hoặc xóa mà không tắt bit.** Trong mô hình này, xóa cần giải phóng ô **và** xóa đúng bit của home.
-11. **Coi mọi thất bại chèn là bảng đã đầy.** Một neighborhood có thể không còn chỗ hợp lệ dù còn nhiều ô EMPTY khác.
-12. **Tưởng resize luôn giải quyết hash collision.** Nhiều khóa có đúng cùng hash vẫn có thể cùng home sau đổi `m`.
-13. **Không đặt giới hạn số bước tìm ô trống hoặc di chuyển.** Có thể lặp vô hạn trong bảng vòng nếu không kiểm soát `m` và khoảng cách.
-14. **Nhầm O(1) lookup với O(1) mọi thao tác.** Lookup bị chặn bởi `H`, nhưng phép thêm có thể phải quét/di chuyển nhiều ô.
-15. **Cho rằng `H` bucket luôn nằm trong một dòng cache.** Vùng lân cận tính theo **số bucket**, không theo kích thước cache line.
-16. **Bỏ qua đồng thời, lỗi và vòng đời tham chiếu.** Một chuỗi cập nhật bitmap + ô vật lý không tự là thao tác nguyên tử.
+1. **Confusing neighborhood size with total slots.** `H` is the valid slot window **per home**, not total table capacity.
+2. **Marking merely "slot is occupied" without checking home ownership.** Bitmap `hop[h]` must mark only entries **hashing to `h`**, not every occupied slot in the window.
+3. **Forgetting modulo when wrapping past the end of the table.** `home = 10`, `H = 4`, `m = 12` gives neighborhood `10, 11, 0, 1`.
+4. **Inserting a new key directly into an empty slot farther than `H`.** That breaks the invariant and hides the key from `find`.
+5. **Relocating an existing entry outside its own neighborhood.** Always verify distance relative to **the moved entry's own home**.
+6. **Updating a slot while forgetting to update its bitmap.** Data and bits must match; one wrong bit makes lookups miss keys.
+7. **Relocating entries using the new key's home by mistake.** Every entry has its own home; never assume all keys in a region share one home.
+8. **Forgetting to check for duplicate keys before inserting.** Maps/sets would gain duplicates, corrupting `size` and `get`.
+9. **Keeping linear probing's "stop on EMPTY" rule.** With hopscotch bitmaps, an empty slot can sit between two set offset bits.
+10. **Using tombstones needlessly, or deleting without clearing the bit.** In this model, deletion clears both the slot **and** the home's bit.
+11. **Treating every insertion failure as a full table.** A neighborhood can run out of valid placements even with many EMPTY slots elsewhere.
+12. **Thinking resize always fixes hash collisions.** Keys with the exact same raw hash still share a home after changing `m`.
+13. **Omitting step bounds when searching for empty slots or relocating.** Circular tables can loop if `m` and distances are unchecked.
+14. **Confusing O(1) lookup with O(1) for every operation.** Lookup is bounded by `H`, while insertion can scan and move many slots.
+15. **Assuming `H` buckets always fit in one cache line.** Neighborhood size counts **buckets**, not cache-line bytes.
+16. **Ignoring concurrency, exceptions, and reference lifetimes.** Sequential updates across a bitmap and physical slot are not automatically atomic.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Câu 1.** Bảng có `m=12`, `H=4`, một khóa có home bằng 10. Những ô nào nằm trong neighborhood?
+**Question 1.** A table has `m = 12`, `H = 4`, and a key has home 10. Which slots lie in its neighborhood?
 
-**Đáp án:** `10,11,0,1`. Tính `(10+d) mod 12` với `d=0,1,2,3`.
+**Answer:** `10, 11, 0, 1`. Compute `(10 + d) mod 12` for `d = 0, 1, 2, 3`.
 
-**Câu 2.** Khóa `A` có home 2 và đang ở ô 4. Bitmap `hop[2]` cần bật bit nào?
+**Question 2.** Key `A` has home 2 and resides at slot 4. Which bit in `hop[2]` should be set?
 
-**Đáp án:** Bit có độ lệch `dist(2,4)=2`. Bật `1<<2` (giá trị nhị phân `0100` trong vùng bốn bit).
+**Answer:** The bit for offset `dist(2, 4) = 2`. Set `1 << 2` (binary `0100` in a four-bit window).
 
-**Câu 3.** Ô 4 nằm trong vùng của home 2 nhưng đang chứa khóa có home 4. `hop[2]` có cần bật bit 2 không?
+**Question 3.** Slot 4 lies inside home 2's neighborhood yet holds a key whose home is 4. Should `hop[2]` have bit 2 set?
 
-**Đáp án:** Không. Bitmap `hop[2]` chỉ đánh dấu các vị trí đang chứa **khóa có home 2**. Ô 4 sẽ được đánh dấu trong `hop[4]` theo độ lệch của khóa thực sự.
+**Answer:** No. Bitmap `hop[2]` marks only slots holding **keys with home 2**. Slot 4 is marked in `hop[4]` at the appropriate offset for its actual key.
 
-**Câu 4.** Bảng `H=4` đang có `A`, `B` có home 2 tại ô 2, 3; `C` home 4 ở ô 4; `D` home 5 ở ô 5; ô 6 trống. Có thể thêm `X` home 2 bằng cách nào?
+**Question 4.** A table with `H = 4` holds `A`, `B` with home 2 at slots 2, 3; `C` with home 4 at slot 4; `D` with home 5 at slot 5; slot 6 is empty. How can `X` with home 2 be inserted?
 
-**Đáp án:** Chuyển `C` từ ô 4 sang 6 vì `dist(4,6)=2<4`, cập nhật `hop[4]` từ bit 0 sang bit 2, rồi đặt `X` vào ô 4 và bật bit 2 trong `hop[2]`.
+**Answer:** Move `C` from slot 4 to 6 since `dist(4, 6) = 2 < 4`, update `hop[4]` from bit 0 to bit 2, then place `X` at slot 4 and set bit 2 in `hop[2]`.
 
-**Câu 5.** Vì sao phép di chuyển trong thuật toán không thể làm ô trống cách xa home của khóa mới hơn?
+**Question 5.** Why can a relocation step in the algorithm never push the empty slot farther from the new key's home?
 
-**Đáp án:** Một ứng viên ở offset `old<back` được chuyển tới ô trống ở offset `back` so với home riêng của nó. Ô trống trở về vị trí nguồn, tiến gần home của khóa mới `back-old≥1` bước theo hướng ngược. Khoảng cách cần giảm là một số nguyên không âm.
+**Answer:** A candidate at offset `old < back` moves into the empty slot at offset `back` from its own home. The hole moves to the source slot, advancing backward toward the new key's home by `back - old ≥ 1` steps. The distance decreases by a positive integer each step.
 
-**Câu 6.** Có cần tombstone sau khi xóa một khóa trong hopscotch dùng bitmap không?
+**Question 6.** Are tombstones needed after deleting a key in bitmap-based hopscotch hashing?
 
-**Đáp án:** Không cần trong thiết kế cơ bản: tắt bit của home ứng với ô bị xóa và đặt ô thành EMPTY. Lookup xem các offset được bitmap đánh dấu nên không dừng sai ở ô trống giữa vùng.
+**Answer:** Not in the basic design: clear the home's bit for the deleted slot and set the slot to EMPTY. Lookup checks offsets marked in the bitmap and does not stop prematurely at empty gaps.
 
-**Câu 7.** Vì sao một bảng có 100 ô với `H=3` vẫn không thể lưu bốn khóa khác nhau đều có cùng home theo invariant bài này?
+**Question 7.** Why can a 100-slot table with `H = 3` still fail to store four distinct keys sharing the same home under this lesson's invariant?
 
-**Đáp án:** Bốn khóa phải chiếm bốn ô phân biệt, trong khi neighborhood của home đó chỉ có ba vị trí hợp lệ. Thiếu chỗ ngay trong vùng, dù những ô ngoài vùng vẫn trống.
+**Answer:** Four keys require four distinct slots, whereas that home's neighborhood contains only three valid positions. Space runs out inside that neighborhood regardless of empty slots elsewhere.
 
-**Câu 8.** Khi tìm khóa chưa tồn tại, phải kiểm tra tối đa bao nhiêu ô theo bitmap?
+**Question 8.** When looking up an absent key, at most how many slots are inspected via the bitmap?
 
-**Đáp án:** Không quá `H` ô vật lý, và thực tế chỉ các offset có bit 1 trong `hop[home]`. Nếu `H` là hằng số nhỏ và hash/equality O(1), chi phí kiểm tra ô là O(1) theo kích thước bảng.
+**Answer:** At most `H` physical slots, and specifically only offsets with a 1-bit in `hop[home]`. When `H` is a small constant and hash/equality are O(1), slot-inspection cost is O(1) in table size.
 
-**Câu 9.** Nếu thuật toán chèn phải tìm ô trống rất xa rồi di chuyển nhiều khóa, có thể khẳng định `put` O(1) trường hợp xấu nhất không?
+**Question 9.** If insertion must scan far for an empty slot and move many keys, can we claim `put` is O(1) worst-case?
 
-**Đáp án:** Không. Có thể cần quét O(m) ô và thực hiện nhiều lần di chuyển với công chọn ứng viên; cận của mã minh họa là O(mH) khi bitmap hỗ trợ thao tác hằng số.
+**Answer:** No. It may scan O(m) slots and perform multiple relocations with candidate searches; the demo's worst-case bound is O(mH) assuming constant-time bitmap ops.
 
-**Câu 10.** Khi đổi từ `m=12` lên `m=24`, có được giữ nguyên chỉ số chứa cặp và các bitmap cũ không?
+**Question 10.** When resizing from `m = 12` to `m = 24`, can we preserve old entry indices and old bitmaps unchanged?
 
-**Đáp án:** Không. `hash(key) mod m` có thể thay đổi, nên phải tái chèn các khóa vào bảng mới, xây lại vị trí và bit của từng home.
+**Answer:** No. `hash(key) mod m` can change, so keys must be re-inserted into the new table, rebuilding both slot placements and home bitmaps.
 
-**Câu 11.** Hopscotch có thể bỏ qua việc so sánh equality nếu hai khóa có home giống nhau không?
+**Question 11.** Can hopscotch skip equality checks if two keys share the same home?
 
-**Đáp án:** Không. Hai khóa khác nhau có thể có cùng hash/home; thuật toán phải so sánh khóa thật để phân biệt cập nhật một khóa cũ với chèn khóa mới.
+**Answer:** No. Two distinct keys can share a hash/home; the algorithm must compare actual keys to distinguish updating an existing key from inserting a new one.
 
-**Câu 12.** Vì sao một cấu trúc có lookup giới hạn trong `H` ô vẫn có thể gặp vấn đề ở tải cao?
+**Question 12.** Why can a structure whose lookups are capped at `H` slots still struggle at high load?
 
-**Đáp án:** Tải cao làm khó tìm ô trống gần home và khó thực hiện các phép di chuyển hợp lệ. Phép chèn có thể chậm hoặc thất bại cục bộ; độ dài lookup được chặn không tự giải quyết chi phí cập nhật.
+**Answer:** High load makes empty slots near home scarce and valid relocations harder to find. Insertions can slow down or fail locally; bounded lookup length does not eliminate update cost.
 
-**Câu 13.** Vì sao hopscotch hashing không tự thay thế được cây tìm kiếm cân bằng trong bài toán truy vấn khóa thuộc một khoảng?
+**Question 13.** Why cannot hopscotch hashing replace a balanced search tree for range queries?
 
-**Đáp án:** Hopscotch tổ chức theo hash, không duy trì thứ tự khóa. Cây cân bằng hỗ trợ tìm vị trí theo thứ tự và duyệt một khoảng với chi phí O(log n + k), khi xuất `k` kết quả.
+**Answer:** Hopscotch organizes keys by hash rather than maintaining key order. Balanced trees locate order bounds and traverse a range in O(log n + k) when returning `k` results.
 
-## Ghi nhớ
+## Summary
 
-- **Hopscotch hashing** duy trì mỗi khóa trong một **neighborhood gồm `H` ô liên tiếp theo vòng** tính từ `home=hash(key)%m`.
-- **`hop[home]` là bitmap của các offset đang chứa khóa có chính home đó**. Lookup chỉ kiểm tra các ô được bật bit, tối đa `H` vị trí; với `H` cố định nhỏ, số phép xem ô là O(1) theo `n`.
-- Khi không còn ô trống gần home, thuật toán **di chuyển các mục cũ nhưng phải giữ chúng trong neighborhood riêng**, kéo ô trống về gần home của khóa mới. Nếu không thể, cần xử lý thất bại bằng rehash/chính sách khác.
-- **Xóa thường không cần tombstone trong mô hình bitmap cơ bản:** xóa mục và tắt bit tương ứng, vì phép tìm không dừng tại ô EMPTY xen giữa.
-- **Chèn không được bảo đảm O(1) trường hợp xấu nhất**, kể cả khi tìm nhanh. Phải xét hash collision, tải, kích thước `H`, chi phí di chuyển, bộ nhớ bitmap và yêu cầu đồng thời trước khi chọn biến thể này.
+- **Hopscotch hashing** keeps each key within a **circular neighborhood of `H` consecutive slots** from `home = hash(key) % m`.
+- **`hop[home]` is a bitmap of offsets holding keys with that exact home**. Lookup inspects only marked slots, at most `H` positions; for small fixed `H`, slot accesses are O(1) in `n`.
+- When no empty slot lies near home, the algorithm **relocates existing entries while keeping them inside their own neighborhoods**, pulling an empty slot closer to the new key's home. When impossible, handle failure via rehashing or a fallback policy.
+- **Deletion generally needs no tombstones in the basic bitmap model:** remove the entry and clear its corresponding bit, because lookups do not halt at intermediate EMPTY slots.
+- **Insertion is not guaranteed O(1) worst-case**, even with fast lookups. Evaluate hash collisions, load, `H` size, relocation overhead, bitmap memory, and concurrency requirements before choosing this variant.

@@ -1,10 +1,10 @@
-# Tìm kiếm văn bản với một mẫu, nhiều mẫu và nhiều truy vấn
+# Text Search with Single Patterns, Multiple Patterns, and Multiple Queries
 
-> **Chủ đề:** Computer Science Algorithms → **Thực hành tổng hợp**. Chọn thuật toán theo workload: **KMP** cho một pattern, **Aho–Corasick** cho dictionary pattern đã biết, **Suffix Array** cho nhiều query trên một text tĩnh. Bài quy định overlap, duplicate ID, pattern rỗng và Unicode; gồm bốn chương trình Java 17, lệnh chạy, stdout và bộ kiểm thử differential có seed cố định.
+> **Topic:** Computer Science Algorithms → **Integrated Practice**. Choose the algorithm by workload: **KMP** for a single pattern, **Aho–Corasick** for a known pattern dictionary, **Suffix Array** for many queries on a static text. This lesson specifies overlap, duplicate IDs, empty patterns, and Unicode; it includes four Java 17 programs, run commands, stdout, and a fixed-seed differential test harness.
 
-## 1. Hợp đồng và chỉ số
+## 1. Contract and Indexing
 
-Cho text T dài n và pattern P dài m, tìm mọi start i sao cho `T[i..i+m)=P`. Vị trí là 0-based start index, đoạn match nửa mở.
+Given text T of length n and pattern P of length m, find every start index i such that `T[i..i+m)=P`. Positions are 0-based start indexes with half-open match ranges.
 
 ```text
 T = a b a b a
@@ -12,39 +12,39 @@ T = a b a b a
 P = a b a
 ```
 
-Kết quả `[0,2]`; hai match chồng lấp tại index2. Không được nhảy qua toàn bộ pattern sau match đầu nếu cần mọi occurrence.
+Result `[0,2]`; two overlapping matches share index 2. Do not skip past the entire pattern after the first match if all occurrences are required.
 
-Quy ước của bài:
+Lesson conventions:
 
-- Exact match, phân biệt hoa/thường.
-- Offset là 0-based UTF-16 code unit của Java `String`.
-- Trả mọi occurrence, kể cả overlap.
-- Pattern null/rỗng bị từ chối bằng `IllegalArgumentException`.
-- Text rỗng hợp lệ; pattern không rỗng cho kết quả rỗng.
-- Aho giữ pattern ID riêng kể cả pattern trùng nội dung.
+- Exact match, case-sensitive.
+- Offsets are 0-based UTF-16 code units of Java `String`.
+- Return all occurrences, including overlaps.
+- Null/empty patterns are rejected with `IllegalArgumentException`.
+- Empty text is valid; any non-empty pattern yields an empty result.
+- Aho–Corasick preserves distinct pattern IDs even for duplicate pattern strings.
 
-Pattern rỗng có thể được định nghĩa là match tại n+1 ranh giới, nhưng bài này từ chối nó để các API thống nhất. `String.charAt()` đếm UTF-16 code unit, không phải code point/grapheme. Nếu cần index code point, chuyển qua `codePoints().toArray()` và chạy trên `int[]`. Nếu cần normalization/case-folding, áp dụng cùng chính sách cho text và pattern trước khi tìm.
+Empty patterns could be defined to match at all n+1 boundaries, but this lesson rejects them so all APIs stay consistent. `String.charAt()` counts UTF-16 code units, not Unicode code points or grapheme clusters. If code-point offsets are needed, convert via `codePoints().toArray()` and run on `int[]`. If case-folding or normalization is required, apply the same policy to both text and patterns before searching.
 
-## 2. Naive search làm oracle
+## 2. Naive Search as an Oracle
 
-Thử mọi start i từ0 đến n−m rồi so từng ký tự. Worst-case O(nm) thời gian, O(1) bộ nhớ phụ ngoài output. Cách này đơn giản, độc lập và phù hợp làm oracle cho input ngắn. Ví dụ `T="aaaaaaaaab"`, `P="aaaaab"` làm naive lặp lại nhiều phép so sánh prefix dài.
+Try every start i from 0 to n−m and compare character by character. Worst-case time is O(nm) with O(1) auxiliary space beyond output. This approach is simple, independent, and well suited as an oracle on short inputs. For example, `T="aaaaaaaaab"`, `P="aaaaab"` forces naive search to repeat many long prefix comparisons.
 
-## 3. KMP: một pattern
+## 3. KMP: Single Pattern
 
-KMP tiền xử lý pattern thành prefix function `pi`. `pi[i]` là độ dài border dài nhất của `P[0..i]`: vừa là prefix vừa là suffix, không tính toàn bộ đoạn.
+KMP preprocesses the pattern into a prefix function `pi`. `pi[i]` is the length of the longest proper border of `P[0..i]`: a substring that is both a prefix and a suffix, excluding the whole segment.
 
 ```text
 P  = a b a b a c
 pi = 0 0 1 2 3 0
 ```
 
-Khi j ký tự đã khớp nhưng ký tự kế tiếp mismatch, chuyển `j=pi[j-1]` thay vì đưa j về0. Khi match đủ m ký tự, ghi `i-m+1`, rồi tiếp tục với `j=pi[j-1]` để giữ overlap.
+When j characters have matched and the next character mismatches, transition `j=pi[j-1]` instead of resetting j to 0. When all m characters match, record `i-m+1`, then continue with `j=pi[j-1]` to preserve overlaps.
 
-Prefix preprocessing O(m), scan O(n), tổng **O(n+m)** thời gian và O(m) bộ nhớ prefix ngoài output O(z). Nếu pattern dùng cho nhiều text, build pi một lần rồi reuse. Với stream nhiều chunk, giữ j qua ranh giới chunk.
+Prefix preprocessing takes O(m), scanning takes O(n), totaling **O(n+m)** time and O(m) prefix memory beyond O(z) output. If the same pattern is searched across multiple texts, build `pi` once and reuse it. Across chunked streams, preserve `j` across chunk boundaries.
 
 ### 3.1. Java 17 — KmpSinglePatternDemo
 
-Lưu file **KmpSinglePatternDemo.java**:
+Save as **KmpSinglePatternDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -100,7 +100,7 @@ public class KmpSinglePatternDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 KmpSinglePatternDemo.java
@@ -115,25 +115,25 @@ overlaps=[0, 1, 2]
 naive oracle=true
 ```
 
-## 4. Aho–Corasick: nhiều pattern trong một text
+## 4. Aho–Corasick: Multiple Patterns in One Text
 
-Aho–Corasick ghép dictionary thành **trie**, thêm failure link và output link để quét text một lượt.
+Aho–Corasick compiles the dictionary into a **trie**, adding failure links and output links to scan the text in a single pass.
 
-- Trie node biểu diễn prefix; terminal list lưu pattern ID.
-- Failure link trỏ đến suffix dài nhất vẫn là prefix của pattern.
-- Output link trỏ đến terminal suffix gần nhất, tránh copy output list ở mọi node.
+- Trie nodes represent prefixes; `terminal` lists store pattern IDs.
+- Failure link points to the longest proper suffix that is also a pattern prefix.
+- Output link points to the nearest terminal suffix, avoiding copying output lists at every node.
 
-Với patterns `"he"` và `"she"`, khi match `"she"` phải báo cả `"she"` lẫn suffix `"he"`.
+With patterns `"he"` and `"she"`, matching `"she"` must report both `"she"` and its suffix `"he"`.
 
-Dùng BFS xây failure link. Với cạnh `v --c--> u`, đi từ `fail[v]` lên đến node có cạnh c hoặc root; đặt `fail[u]` bằng node đích nếu có, nếu không bằng root. Output link trỏ tới failure node nếu terminal, nếu không kế thừa output link của nó.
+Use BFS to build failure links. For edge `v --c--> u`, follow `fail[v]` upward until a node with a `c` transition or root; set `fail[u]` to that target node if found, otherwise root. Set `outputLink` to the failure node if it is terminal, otherwise inherit its `outputLink`.
 
-Khi scan, nếu state không có cạnh c thì đi failure link đến khi có cạnh hoặc root. Sau khi chuyển state, phát terminal hiện tại và các terminal theo output link. Overlap được tìm tự nhiên; duplicate pattern giữ ID riêng.
+While scanning, if the current state has no `c` edge, follow failure links until a matching edge or root. After transitioning, emit the current node's terminals and all terminals along `outputLink`. Overlaps are found naturally; duplicate patterns retain separate IDs.
 
-Gọi S là tổng độ dài patterns, n là text, z là số occurrence. Với HashMap lookup O(1) kỳ vọng, build O(S), scan O(n+z), bộ nhớ O(S). Chương trình sort output theo `(start,patternId)`, thêm O(z log z).
+Let S be total pattern length, n be text length, and z be occurrence count. Assuming O(1) expected HashMap lookup, build takes O(S), scan takes O(n+z), and memory is O(S). The program sorts output by `(start,patternId)`, adding O(z log z).
 
 ### 4.1. Java 17 — AhoCorasickMultiPatternDemo
 
-Lưu file **AhoCorasickMultiPatternDemo.java**:
+Save as **AhoCorasickMultiPatternDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -261,7 +261,7 @@ public class AhoCorasickMultiPatternDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 AhoCorasickMultiPatternDemo.java
@@ -276,27 +276,27 @@ overlapCount=9
 naive oracle=true
 ```
 
-Automaton có thể tái sử dụng cho nhiều text nếu dictionary không đổi.
+The automaton can be reused across multiple texts as long as the dictionary stays unchanged.
 
-## 5. Suffix Array: nhiều query trên một text tĩnh
+## 5. Suffix Array: Many Queries on One Static Text
 
-Suffix bắt đầu tại i là `T[i..n)`. **Suffix Array (SA)** là start index của các suffix được sort theo thứ tự từ điển.
+The suffix starting at i is `T[i..n)`. A **Suffix Array (SA)** stores the start indexes of all suffixes sorted lexicographically.
 
-Với `"banana"`, thứ tự là `a(5), ana(3), anana(1), banana(0), na(4), nana(2)`, nên `SA=[5,3,1,0,4,2]`.
+For `"banana"`, sorted suffixes are `a(5), ana(3), anana(1), banana(0), na(4), nana(2)`, so `SA=[5,3,1,0,4,2]`.
 
-Các suffix bắt đầu bằng cùng pattern nằm liền nhau. `lowerBound` tìm suffix đầu tiên không nhỏ hơn pattern; `upperBound` tìm suffix đầu tiên lớn hơn nhóm match.
+Suffixes starting with the same pattern are contiguous in SA. `lowerBound` finds the first suffix not smaller than the pattern; `upperBound` finds the first suffix strictly greater than the match group.
 
-Comparator suffix–pattern so ký tự; nếu khớp hết pattern thì trả equal vì pattern là prefix của suffix; nếu suffix kết thúc trước pattern thì suffix nhỏ hơn. Đoạn rank `[left,right)` là toàn bộ occurrence. SA sắp theo suffix, không theo vị trí text; nếu cần start tăng dần, sort kết quả. Nếu chỉ cần count, trả `right-left`.
+The suffix–pattern comparator compares characters; if the entire pattern matches, it returns 0 (equal) because the pattern is a prefix of the suffix; if the suffix ends before the pattern, the suffix is smaller. The rank range `[left,right)` holds all occurrences. SA orders by suffix rather than text position; if ascending start positions are needed, sort the results. If only the count is needed, return `right-left`.
 
-### 5.1. Doubling và complexity
+### 5.1. Doubling and Complexity
 
-Khởi tạo rank theo ký tự đầu. Với `width=1,2,4,...`, sort suffix theo `(rank[i],rank[i+width])`; phần vượt cuối text dùng sentinel `−1`. Nén các cặp khác nhau thành rank mới.
+Initialize ranks from the first character. For `width=1,2,4,...`, sort suffixes by `(rank[i],rank[i+width])`, using sentinel `−1` past the end of the text. Re-compress distinct pairs into new ranks.
 
-Bản Java dùng `Integer[]` và comparator sort: O(log n) vòng, mỗi vòng O(n log n), tổng **O(n log² n)** build và O(n) bộ nhớ phụ. Với pattern dài m, k kết quả, query O(m log n + k log k) nếu trả vị trí tăng dần. Build một lần cho text tĩnh; text đổi thì index cũ mất hiệu lực.
+The Java implementation uses `Integer[]` and a comparator sort: O(log n) rounds, each O(n log n), giving **O(n log² n)** build time and O(n) auxiliary space. For pattern length m and k matches, querying takes O(m log n + k log k) when returning sorted positions. Build once for a static text; if the text changes, the old index becomes invalid.
 
 ### 5.2. Java 17 — SuffixArrayManyQueriesDemo
 
-Lưu file **SuffixArrayManyQueriesDemo.java**:
+Save as **SuffixArrayManyQueriesDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -413,7 +413,7 @@ public class SuffixArrayManyQueriesDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 SuffixArrayManyQueriesDemo.java
@@ -432,30 +432,30 @@ query=a positions=[1, 3, 5]
 oracle=true
 ```
 
-## 6. Chọn thuật toán
+## 6. Choosing an Algorithm
 
-| Workload | Lựa chọn | Lý do |
+| Workload | Choice | Reason |
 |---|---|---|
-| Một pattern, một text | KMP | O(n+m), giữ overlap |
-| Một pattern, nhiều text | KMP reuse prefix | Tiền xử lý một lần |
-| Nhiều pattern đã biết, một text | Aho–Corasick | Quét text một lượt |
-| Cùng dictionary, nhiều text | Reuse Aho automaton | Không build trie lại |
-| Một text tĩnh, nhiều query đến sau | Suffix Array | Build index một lần |
-| Text thay đổi | Rebuild hoặc index hỗ trợ update | SA tĩnh phụ thuộc text |
+| One pattern, one text | KMP | O(n+m), preserves overlaps |
+| One pattern, many texts | KMP reuse prefix | Preprocess once |
+| Many known patterns, one text | Aho–Corasick | Single pass over text |
+| Same dictionary, many texts | Reuse Aho automaton | Avoid rebuilding trie |
+| One static text, many arriving queries | Suffix Array | Build index once |
+| Text changes | Rebuild or mutable index | Static SA tied to text |
 
-KMP k lần trên cùng text quét text k lần. Aho chia sẻ prefix/failure structure, O(S+n+z) kỳ vọng. Khi k nhỏ, KMP nhiều lần có thể đơn giản hơn. Aho phù hợp dictionary biết trước; SA phù hợp text được index trước, query pattern đến sau.
+Running KMP k times on the same text scans the text k times. Aho–Corasick shares prefix/failure structures in O(S+n+z) expected time. When k is tiny, running KMP multiple times may be simpler. Aho–Corasick fits a pre-known dictionary; Suffix Array fits pre-indexing a text for queries arriving later.
 
-## 7. Kiểm thử và streaming
+## 7. Testing and Streaming
 
-KMP stream giữ prefix state j qua chunk; Aho stream giữ state automaton và global offset. Reset state ở ranh giới chunk sẽ bỏ match băng qua hai chunk. Suffix Array cần text tĩnh hoàn chỉnh; text đổi thì index cũ không còn hợp lệ.
+Streaming KMP keeps prefix state `j` across chunks; streaming Aho–Corasick keeps automaton state and global offset. Resetting state at chunk boundaries drops matches spanning two chunks. Suffix Array requires the complete static text; if text changes, the old index is stale.
 
-Test gồm text rỗng, pattern dài hơn text, match đầu/cuối, không match, overlap dày, duplicate ID, suffix pattern (`"he"`/`"she"`), Unicode, empty pattern bị từ chối và nhiều query reuse cùng index.
+Tests include empty text, pattern longer than text, start/end matches, no matches, dense overlaps, duplicate IDs, suffix patterns (`"he"`/`"she"`), Unicode, empty pattern rejection, and reusing one index across multiple queries.
 
-Differential testing so từng vị trí với naive oracle, không chỉ count. Alphabet nhỏ `{a,b,c}` làm duplicate xuất hiện thường xuyên. Seed cố định giúp tái lập lỗi. Mọi start trả về phải thỏa `text.startsWith(pattern,start)`; vị trí tăng dần; `count(pattern)==findAll(pattern).length`.
+Differential testing checks every position against a naive oracle, not just counts. A small alphabet `{a,b,c}` makes overlaps and duplicates frequent. Fixed seeds make failures reproducible. Every returned start must satisfy `text.startsWith(pattern,start)`, positions must be ascending, and `count(pattern)==findAll(pattern).length`.
 
-## 8. Java 17 — differential harness
+## 8. Java 17 — Differential Harness
 
-Lưu file **TextSearchDifferentialHarness.java** cùng ba file ở trên:
+Save as **TextSearchDifferentialHarness.java** alongside the three files above:
 
 ```java
 import java.util.ArrayList;
@@ -559,7 +559,7 @@ public class TextSearchDifferentialHarness {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 KmpSinglePatternDemo.java AhoCorasickMultiPatternDemo.java SuffixArrayManyQueriesDemo.java TextSearchDifferentialHarness.java
@@ -569,7 +569,7 @@ java SuffixArrayManyQueriesDemo
 java TextSearchDifferentialHarness
 ```
 
-Stdout tổng hợp:
+Combined stdout:
 
 ```text
 matches=[0, 2]
@@ -592,23 +592,23 @@ unicode UTF-16 offsets PASS
 empty pattern rejected=true
 ```
 
-## 9. Lỗi thường gặp và bài tập
+## 9. Common Mistakes and Exercises
 
-Lỗi phổ biến: bỏ overlap; KMP fallback sai; Aho bỏ terminal suffix/duplicate ID; quên tính z; build lại automaton cho mỗi text; xây SA bằng substring; thiếu sentinel −1; comparator lower/upper bound không nhất quán; chỉ lấy một suffix match; dùng SA sau khi text đổi; nhầm UTF-16 với code point; oracle chỉ so count; không lưu seed.
+Common mistakes: dropping overlaps; wrong KMP fallback; Aho dropping terminal suffixes/duplicate IDs; forgetting z in complexity; rebuilding automaton per text; building SA with substring objects; missing −1 sentinel; inconsistent lower/upper bound comparators; taking only one suffix match; querying SA after text mutation; confusing UTF-16 units with code points; oracle checking counts only; not saving seeds.
 
-Bài tập nhanh:
+Quick exercises:
 
 1. `T="ababa"`, `P="aba"` → `[0,2]`.
 2. `T="aaaa"`, `P="aa"` → `[0,1,2]`.
-3. Prefix function `"ababac"` → `[0,0,1,2,3,0]`.
+3. Prefix function of `"ababac"` → `[0,0,1,2,3,0]`.
 4. KMP → O(n+m).
-5. Aho `"he","she"` khi match `"she"` → báo cả hai.
-6. Aho `"a","aa","aaa"` trong `"aaaa"` → 9 occurrence.
-7. SA `"banana"` → `[5,3,1,0,4,2]`.
+5. Aho `"he","she"` matching `"she"` → reports both.
+6. Aho `"a","aa","aaa"` in `"aaaa"` → 9 occurrences.
+7. SA of `"banana"` → `[5,3,1,0,4,2]`.
 8. Query `"ana"` → `[1,3]`; `"na"` → `[2,4]`; `"a"` → `[1,3,5]`.
-9. SA build demo → O(n log² n).
-10. Pattern rỗng theo bài → IllegalArgumentException.
+9. Demo SA build → O(n log² n).
+10. Empty pattern per this lesson → `IllegalArgumentException`.
 
-Checklist: quy định case/index/Unicode/empty pattern; kiểm overlap, duplicate và suffix pattern; KMP giữ border; Aho BFS failure/output links; SA doubling/sentinel/two bounds; sort vị trí nếu cần; rebuild index khi text đổi; oracle so từng vị trí; test Unicode và seed cố định; tính preprocessing và output memory.
+Checklist: define case/index/Unicode/empty-pattern rules; verify overlaps, duplicates, and suffix patterns; KMP preserves border; Aho BFS builds failure/output links; SA doubling/sentinel/two bounds; sort output positions if required; rebuild index on text change; oracle compares all positions; test Unicode and fixed seeds; account for preprocessing and output memory.
 
-**Tổng kết:** KMP phù hợp một pattern; Aho–Corasick phù hợp dictionary pattern đã biết; Suffix Array phù hợp một text tĩnh với nhiều query đến sau. Chọn theo workload, định nghĩa rõ overlap/duplicate/index và đối chiếu từng vị trí với oracle độc lập.
+**Summary:** KMP fits single patterns; Aho–Corasick fits known pattern dictionaries; Suffix Array fits a static text with many future queries. Choose by workload, clearly define overlaps/duplicates/indexing, and verify every position against an independent oracle.

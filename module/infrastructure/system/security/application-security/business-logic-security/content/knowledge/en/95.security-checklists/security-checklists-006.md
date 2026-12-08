@@ -1,107 +1,107 @@
-# Release review checklist — Bảo mật logic nghiệp vụ
+# Release review checklist — Business logic security
 
-## 1. Mục tiêu của buổi release review
+## 1. Purpose of the release review
 
-Release review là điểm kiểm soát trước khi đưa một thay đổi vào vận hành. Với bảo mật logic nghiệp vụ, câu hỏi trung tâm là: **sau thay đổi này, hệ thống có còn giữ đúng các quy tắc nghiệp vụ khi người gọi cố tình thao tác ngoài luồng dự kiến không?**
+A release review is the checkpoint before putting a change into production. For business logic security, the central question is: **after this change, will the system still uphold business rules when callers deliberately operate outside the intended flow?**
 
-Một API trả về đúng mã HTTP, giao diện chạy trơn tru hoặc bộ kiểm thử thông thường chạy thành công chưa đủ trả lời câu hỏi đó. Người dùng có thể tự gửi yêu cầu, đổi định danh đối tượng, gọi lại bước cũ, gửi đồng thời hai thao tác hoặc giữ một yêu cầu từ phiên bản trước rồi phát lại sau khi triển khai.
+An API returning the right HTTP status code, a UI working smoothly, or standard happy-path tests passing does not suffice to answer that question. Users can submit their own requests, swap object identifiers, replay older steps, send two operations concurrently, or hold a request from a prior version and replay it post-deployment.
 
-Checklist này dùng để đánh giá thay đổi thuộc module bảo mật logic nghiệp vụ: bảo vệ quy trình phê duyệt, giá và hạn mức, quyền theo đối tượng, thao tác chuyển trạng thái, transaction, idempotency và các đường xử lý đồng bộ lẫn bất đồng bộ. Nó không thay thế đánh giá nghiệp vụ hoặc toàn bộ quy trình phát hành của tổ chức.
+This checklist evaluates changes within the business logic security module: protecting approval workflows, pricing and limits, object-level authorization, state transitions, transactions, idempotency, and both synchronous and asynchronous processing paths. It does not replace business sign-off or the organization's overall release process.
 
-**Kết quả cần có** là một quyết định có bằng chứng: được phát hành, được phát hành với giới hạn đã phê duyệt, hoặc bị chặn cho đến khi xử lý xong vấn đề cụ thể.
+**The required output** is an evidence-backed decision: approved for release, approved for release with signed-off restrictions, or blocked until specific issues are resolved.
 
-## 2. Khi nào phải dùng checklist?
+## 2. When must the checklist be used?
 
-Áp dụng checklist khi phát hành một thay đổi có thể ảnh hưởng đến điều kiện thực hiện hành động hoặc kết quả kinh doanh, kể cả khi thay đổi không sửa trực tiếp mã kiểm tra bảo mật.
+Apply the checklist when releasing a change that can affect execution preconditions or business outcomes, even if the change does not directly edit security-check code.
 
-Ví dụ:
+Examples:
 
-- Thêm API duyệt, hủy, thanh toán, hoàn tiền hoặc xuất dữ liệu.
-- Đổi cách tính giá, giảm giá, phí, hạn mức hoặc điều kiện hưởng ưu đãi.
-- Bổ sung vai trò, chia sẻ đối tượng, chuyển chủ sở hữu hoặc hỗ trợ nhiều tenant.
-- Thay transaction, khóa, xử lý đồng thời, cache hoặc cách đọc dữ liệu.
-- Chuyển xử lý sang hàng đợi; thêm retry, webhook hoặc tác vụ định kỳ.
-- Sửa schema, chuyển đổi dữ liệu, bật feature flag hoặc thay đổi cấu hình nghiệp vụ.
+- Adding APIs to approve, cancel, pay, refund, or export data.
+- Changing calculations for prices, discounts, fees, limits, or promo eligibility.
+- Adding roles, object sharing, ownership transfers, or multi-tenant support.
+- Changing transactions, locks, concurrency handling, caches, or data-reading paths.
+- Moving processing to queues; adding retries, webhooks, or scheduled jobs.
+- Modifying schemas, migrating data, toggling feature flags, or changing business configs.
 
-Đánh giá theo mức độ ảnh hưởng của thay đổi. Một mục không áp dụng được phép ghi **N/A**, nhưng phải có lý do gắn với phạm vi thực tế. Không bỏ qua toàn bộ checklist chỉ vì bản phát hành được gọi là “sửa nhỏ”.
+Evaluate proportionally to the change's impact. An inapplicable item may be marked **N/A**, but it must state a reason tied to actual scope. Never skip the entire checklist merely because a release is labeled a "minor fix."
 
-## 3. Hồ sơ đầu vào và cách ghi bằng chứng
+## 3. Input dossier and how to record evidence
 
-Trước buổi review, chuẩn bị mô tả thay đổi, sơ đồ luồng bị ảnh hưởng, các quy tắc phải giữ và kết quả kiểm thử tương ứng. Mỗi mục kiểm tra nên có một dòng ghi nhận như sau:
+Before the review session, prepare a description of the change, diagrams of affected flows, rules to preserve, and corresponding test results. Each checklist item should have a tracking entry like this:
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| Mục kiểm tra | Mã mục và quy tắc đang được kiểm soát |
-| Phạm vi | Endpoint, lệnh, worker, webhook hoặc dữ liệu liên quan |
-| Kết quả | PASS, FAIL hoặc N/A |
-| Bằng chứng | Liên kết nội bộ đến thay đổi, kết quả kiểm thử, log đã che dữ liệu nhạy cảm hoặc báo cáo |
-| Người chịu trách nhiệm | Người có thể giải thích và xử lý phát hiện |
-| Việc còn lại | Điều kiện đóng lỗi, hạn xử lý và người chấp thuận nếu có ngoại lệ |
+| Check item | Item ID and the rule being controlled |
+| Scope | Related endpoints, commands, workers, webhooks, or data |
+| Result | PASS, FAIL, or N/A |
+| Evidence | Internal links to changes, test results, sanitized logs, or reports |
+| Owner | Person able to explain and resolve findings |
+| Open items | Closure criteria, deadline, and approver if an exception exists |
 
-PASS cần thể hiện cả hành vi mong đợi lẫn trạng thái dữ liệu sau thao tác. Một ảnh chụp giao diện báo lỗi không chứng minh rằng số dư, tồn kho hoặc trạng thái phê duyệt chưa bị thay đổi ở phía sau.
+PASS must demonstrate both expected behavior and post-action data state. A UI error screenshot does not prove balances, inventory, or approval status did not change underneath.
 
-Một bằng chứng tốt thường gồm:
+Good evidence typically includes:
 
-1. Trạng thái ban đầu và danh tính người thực hiện.
-2. Yêu cầu hoặc chuỗi hành động được gửi.
-3. Phản hồi quan sát được.
-4. Trạng thái cuối trong nguồn dữ liệu có thẩm quyền.
-5. Tác động phụ: thông điệp, khoản thu, email, thay đổi hạn mức hoặc audit event.
+1. Initial state and actor identity.
+2. Submitted request or sequence of actions.
+3. Observed response.
+4. Final state in the authoritative data source.
+5. Side effects: messages, charges, emails, limit changes, or audit events.
 
-Không đưa token truy cập, khóa bí mật, thông tin thanh toán đầy đủ hoặc dữ liệu cá nhân không cần thiết vào hồ sơ review.
+Do not include access tokens, secret keys, full payment details, or unnecessary personal data in review records.
 
-## 4. Bối cảnh mẫu xuyên suốt
+## 4. Running context example
 
-Giả sử hệ thống có quy trình đơn hàng:
+Suppose the system has an order workflow:
 
 ~~~text
-DRAFT → SUBMITTED → APPROVED → PAYMENT_PENDING → PAID → FULFILLED
+DRAFT -> SUBMITTED -> APPROVED -> PAYMENT_PENDING -> PAID -> FULFILLED
                       │                │
-                      └→ CANCELLED     └→ PAYMENT_FAILED
+                      └─> CANCELLED    └─> PAYMENT_FAILED
 ~~~
 
-Đây là sơ đồ rút gọn; điều kiện hủy, thử thanh toán lại và hoàn tiền phải được đặc tả riêng. Không suy ra một chuyển trạng thái được phép chỉ vì tên trạng thái có vẻ hợp lý.
+This is a simplified diagram; cancellation, payment retry, and refund conditions must be specified separately. Never assume a transition is permitted simply because the state names look reasonable.
 
-Các quy tắc ví dụ:
+Example rules:
 
-- Tổng tiền phải được máy chủ tính từ dữ liệu có thẩm quyền.
-- Người duyệt phải có quyền trên đúng đơn và đúng tenant.
-- Người tạo không được tự duyệt nếu quy trình yêu cầu phân tách nhiệm vụ.
-- Sửa các trường ảnh hưởng đến phê duyệt làm mất hiệu lực phê duyệt cũ.
-- Một đơn chỉ có tối đa một khoản thu thành công cho nghĩa vụ thanh toán ban đầu.
-- Tổng số tiền hoàn thành công cộng phần đã giữ chỗ cho yêu cầu hoàn đang xử lý không vượt quá số tiền có thể hoàn.
-- Một hành động bị từ chối không được để lại thay đổi nghiệp vụ dở dang.
+- Total amount must be computed by the server from authoritative data.
+- Approvers must have permission for the exact order and exact tenant.
+- Creators cannot self-approve if the process requires separation of duties.
+- Editing approval-affecting fields invalidates prior approval.
+- An order has at most one successful capture for its initial payment obligation.
+- Total succeeded refunds plus reserved amounts for in-progress refund requests must not exceed the refundable amount.
+- A rejected action must not leave behind partial business mutations.
 
-Các quy tắc này là ví dụ để minh họa cách review. Nhóm triển khai phải ghi quy tắc cụ thể của sản phẩm, gồm cả các trường hợp ngoại lệ được nghiệp vụ cho phép.
+These rules illustrate how to conduct reviews. The implementation team must document product-specific rules, including business-permitted exception cases.
 
-## 5. Checklist A — Phạm vi thay đổi và bề mặt có thể bị lạm dụng
+## 5. Checklist A — Change scope and abusable surface
 
-- [ ] **A1.** Liệt kê toàn bộ điểm vào bị ảnh hưởng: API công khai, API nội bộ, giao diện quản trị, batch, import, webhook, hàng đợi và tác vụ định kỳ.
-- [ ] **A2.** Mô tả các tài sản nghiệp vụ cần bảo vệ: tiền, tồn kho, hạn mức, quyền phê duyệt, dữ liệu hoặc quyền hưởng ưu đãi.
-- [ ] **A3.** Chỉ rõ trường nào do người gọi cung cấp và trường nào máy chủ quyết định.
-- [ ] **A4.** Ghi các phụ thuộc: dịch vụ giá, cổng thanh toán, kho, danh tính, chính sách quyền và cấu hình.
-- [ ] **A5.** Đã xét đường xử lý cũ còn hoạt động trong giai đoạn triển khai và các yêu cầu được tạo trước release.
-- [ ] **A6.** Có người chịu trách nhiệm nghiệp vụ xác nhận những thay đổi về quy tắc hoặc ngoại lệ.
+- [ ] **A1.** Listed all affected entry points: public APIs, internal APIs, admin UI, batches, imports, webhooks, queues, and scheduled jobs.
+- [ ] **A2.** Described business assets to protect: funds, inventory, limits, approval authority, data, or promo entitlements.
+- [ ] **A3.** Specified which fields are caller-supplied and which are server-determined.
+- [ ] **A4.** Documented dependencies: pricing service, payment gateway, inventory, identity, authorization policy, and configuration.
+- [ ] **A5.** Considered legacy paths still active during rollout and requests created prior to the release.
+- [ ] **A6.** Obtained business owner confirmation for rule changes or exceptions.
 
-**Câu hỏi kiểm tra:** Nếu người dùng bỏ qua giao diện và chỉ gọi API, họ còn đường nào để tạo ra cùng tác động nghiệp vụ?
+**Verification question:** If a user bypasses the UI and calls APIs directly, what other paths remain to produce the same business effect?
 
-Một endpoint mới kiểm tra đủ điều kiện không giúp bảo vệ toàn bộ quy trình nếu endpoint cũ, import hoặc worker vẫn cho phép sửa thẳng trạng thái cuối. Các điểm vào có thể dùng cơ chế khác nhau, nhưng phải cùng bảo vệ quy tắc tương ứng.
+A new endpoint checking all preconditions does not protect the entire workflow if legacy endpoints, imports, or workers still allow writing terminal states directly. Entry points may use different mechanisms, but all must uphold the corresponding rules.
 
-## 6. Checklist B — Business invariants và dữ liệu có thẩm quyền
+## 6. Checklist B — Business invariants and authoritative data
 
-Business invariant là điều kiện phải luôn đúng ở các ranh giới nghiệp vụ đã xác định. Với xử lý bất đồng bộ, cần nói rõ điều kiện nào phải đúng ngay sau commit và điều kiện nào được hoàn tất sau, trong khoảng thời gian và cơ chế phục hồi nào.
+A business invariant is a condition that must always hold at defined business boundaries. For asynchronous processing, clarify which conditions must hold immediately upon commit and which are eventually fulfilled, within what window, and via what recovery mechanism.
 
-| Mã | Điều cần xác nhận | Bằng chứng phù hợp |
+| ID | What to confirm | Appropriate evidence |
 | --- | --- | --- |
-| B1 | Mỗi quy tắc quan trọng được viết thành điều kiện có thể kiểm tra | Đặc tả điều kiện, dữ liệu đầu vào và ranh giới áp dụng |
-| B2 | Máy chủ tính hoặc xác thực lại giá, phí, thuế, hạn mức và điều kiện ưu đãi | Ca sửa giá, số lượng, tiền tệ hoặc mã ưu đãi trong request |
-| B3 | Số âm, số bằng không, giá trị quá lớn và độ chính xác số học được xử lý theo quy tắc | Ca biên về số lượng, số tiền và làm tròn |
-| B4 | Quy tắc tổng hợp được giữ khi có nhiều bản ghi liên quan | Ca hoàn tiền nhiều lần, dùng ưu đãi nhiều đơn hoặc vượt tổng hạn mức |
-| B5 | Thay đổi dữ liệu quan trọng làm vô hiệu quyết định cũ khi cần | Ca sửa đơn sau duyệt hoặc thay giá trị đã được ký duyệt |
-| B6 | Lỗi phụ thuộc không biến thành chấp nhận vô điều kiện | Ca timeout hoặc lỗi đọc chính sách, giá và hạn mức |
-| B7 | Cấu hình nghiệp vụ có kiểm soát quyền và được kiểm tra tính hợp lệ | Ca nhập cấu hình sai hoặc thay cấu hình trong lúc xử lý |
+| B1 | Every critical rule is written as a verifiable condition | Condition specs, input data, and enforcement boundaries |
+| B2 | Server calculates or re-validates price, fees, tax, limits, and promo terms | Cases tampering with price, quantity, currency, or promo code in requests |
+| B3 | Negative values, zero, huge values, and arithmetic precision follow rules | Boundary cases for quantity, amount, and rounding |
+| B4 | Aggregate rules hold across multiple related records | Multiple refunds, multi-order promo uses, or total limit breaches |
+| B5 | Changes to critical data invalidate prior decisions when required | Editing order post-approval or changing signed-off values |
+| B6 | Dependency failures do not turn into unconditional acceptance | Timeouts or errors reading policy, pricing, or limits |
+| B7 | Business configurations have access controls and validity checks | Bad config inputs or changing config mid-processing |
 
-### Ví dụ: sửa giá từ phía client
+### Example: client-side price tampering
 
 ~~~json
 {
@@ -113,83 +113,83 @@ Business invariant là điều kiện phải luôn đúng ở các ranh giới n
 }
 ~~~
 
-Review phải xác định endpoint có chấp nhận những trường như `unitPrice`, `approved` hoặc `total` không. Nếu người gọi không có quyền quyết định chúng, máy chủ phải từ chối hoặc bỏ qua theo hợp đồng API rõ ràng, rồi lấy giá và trạng thái từ nguồn có thẩm quyền.
+The review must determine whether the endpoint accepts fields like `unitPrice`, `approved`, or `total`. If the caller lacks authority over them, the server must reject or ignore them per explicit API contract, then pull price and status from authoritative sources.
 
-Nếu sản phẩm cho phép sửa giá bằng quyền đặc biệt, đó là một thao tác nghiệp vụ riêng: cần kiểm tra quyền, phạm vi, giới hạn và ghi nhận lý do. Không dùng chung khả năng đó với API cập nhật đơn thông thường.
+If the product allows price overrides via special privilege, that is a distinct business action: it needs permission checks, scope, limits, and reason logging. Do not mix that capability into generic order-update APIs.
 
-Với báo giá có thời hạn, xác nhận rõ giá được cố định từ thời điểm nào, hết hạn ra sao và dữ liệu nào gắn với báo giá. “Luôn lấy giá mới nhất” cũng có thể sai nếu hợp đồng nghiệp vụ cam kết giữ giá trong một khoảng thời gian.
+For time-limited quotes, confirm exactly when prices lock, how they expire, and what data binds to the quote. "Always fetch the latest price" can also be wrong if the business contract guarantees holding a price for a window.
 
-## 7. Checklist C — State machine và quy trình phê duyệt
+## 7. Checklist C — State machine and approval workflow
 
-- [ ] **C1.** Có danh sách trạng thái và bảng chuyển trạng thái được phép.
-- [ ] **C2.** Mỗi chuyển trạng thái có actor, tiền điều kiện và tác động phụ được xác định.
-- [ ] **C3.** Máy chủ kiểm tra trạng thái hiện tại từ nguồn có thẩm quyền.
-- [ ] **C4.** Không có API cập nhật chung cho phép sửa trực tiếp các trường như `status`, `approvedBy`, `paidAt` hoặc `approvalVersion` ngoài luồng được phép.
-- [ ] **C5.** Không thể nhảy bước, lùi bước hoặc gọi lại một bước để nhận thêm lợi ích.
-- [ ] **C6.** Quy tắc phân tách nhiệm vụ được kiểm tra nếu áp dụng.
-- [ ] **C7.** Phê duyệt gắn với đúng phiên bản hoặc nội dung cần phê duyệt.
-- [ ] **C8.** Có quyết định rõ với phê duyệt hết hạn, bị thu hồi hoặc mất hiệu lực.
-- [ ] **C9.** Callback, worker và tác vụ quản trị tuân theo cùng quy tắc chuyển trạng thái.
-- [ ] **C10.** Hai hành động cạnh tranh không thể cùng thành công khi kết quả của chúng loại trừ nhau.
+- [ ] **C1.** List of states and permitted transition table exist.
+- [ ] **C2.** Every transition defines actor, preconditions, and side effects.
+- [ ] **C3.** Server verifies current state from an authoritative source.
+- [ ] **C4.** No generic update API lets callers directly edit fields like `status`, `approvedBy`, `paidAt`, or `approvalVersion` outside permitted flows.
+- [ ] **C5.** Impossible to skip steps, move backward, or replay a step to gain extra benefits.
+- [ ] **C6.** Separation of duties is checked where applicable.
+- [ ] **C7.** Approval binds to the exact version or content being approved.
+- [ ] **C8.** Clear decisions exist for expired, revoked, or invalidated approvals.
+- [ ] **C9.** Callbacks, workers, and admin tools follow the same state transition rules.
+- [ ] **C10.** Two competing actions cannot both succeed when their outcomes are mutually exclusive.
 
-Bảng chuyển trạng thái ví dụ:
+Example transition table:
 
-| Hành động | Trạng thái nguồn | Điều kiện bổ sung | Trạng thái đích |
+| Action | Source state | Additional conditions | Target state |
 | --- | --- | --- | --- |
-| Gửi duyệt | DRAFT | Dữ liệu bắt buộc đầy đủ | SUBMITTED |
-| Duyệt | SUBMITTED | Có quyền duyệt; đáp ứng phân tách nhiệm vụ | APPROVED |
-| Khởi tạo thanh toán | APPROVED | Phê duyệt còn hiệu lực; số tiền đã được xác định | PAYMENT_PENDING |
-| Xác nhận thanh toán | PAYMENT_PENDING | Sự kiện hợp lệ; đúng giao dịch, số tiền và tiền tệ | PAID |
-| Giao hàng | PAID | Đủ điều kiện giao và chưa thực hiện tác động này | FULFILLED |
+| Submit for approval | DRAFT | Required fields complete | SUBMITTED |
+| Approve | SUBMITTED | Approval permission; separation of duties met | APPROVED |
+| Initiate payment | APPROVED | Approval still valid; amount determined | PAYMENT_PENDING |
+| Confirm payment | PAYMENT_PENDING | Valid event; matching transaction, amount, and currency | PAID |
+| Fulfill | PAID | Eligible for fulfillment and effect not yet executed | FULFILLED |
 
-**Ca cần chứng minh:** người tạo gửi duyệt đơn, người khác duyệt, sau đó người tạo sửa số lượng. Hành vi phải khớp đặc tả: hoặc chặn sửa, hoặc hủy hiệu lực phê duyệt và yêu cầu duyệt lại. Không được giữ phê duyệt cũ cho nội dung mới mà người duyệt chưa xem.
+**Case to prove:** requester submits order, someone else approves it, then requester edits quantity. Behavior must match the spec: either block the edit, or void approval and require re-approval. Never retain an old approval for new content the approver never reviewed.
 
-## 8. Checklist D — Quyền theo đối tượng, tenant và hành động
+## 8. Checklist D — Object-level, tenant-level, and action-level authorization
 
-Xác thực người gọi chỉ trả lời họ là ai. Release review còn phải xác nhận họ có được thực hiện hành động cụ thể trên đối tượng cụ thể trong ngữ cảnh hiện tại hay không.
+Authenticating callers only answers who they are. Release review must also confirm they are permitted to perform the specific action on the specific object in the current context.
 
-- [ ] **D1.** Quyền được kiểm tra ở máy chủ cho từng hành động nghiệp vụ.
-- [ ] **D2.** Các định danh trong path, query, body và bản ghi con đều được kiểm tra quan hệ sở hữu hoặc phạm vi truy cập.
-- [ ] **D3.** Tenant đáng tin cậy được suy ra từ ngữ cảnh đã xác thực và được kiểm tra với đối tượng; không tin một `tenantId` tùy ý từ client.
-- [ ] **D4.** Vai trò chung như “manager” không tự động cho quyền trên mọi đối tượng.
-- [ ] **D5.** Có kiểm tra quyền ở mức trường khi một số thuộc tính nhạy cảm cần quyền riêng.
-- [ ] **D6.** Batch và import kiểm tra từng đối tượng; cách xử lý thành công một phần được định nghĩa rõ.
-- [ ] **D7.** Quyền tạm thời, chia sẻ, chuyển chủ sở hữu và thu hồi quyền có hành vi đã xác định.
-- [ ] **D8.** Worker xác định rõ quyền dựa trên ủy quyền đã được ghi nhận hay kiểm tra lại quyền hiện tại, theo chính sách của thao tác.
-- [ ] **D9.** Truy cập bị từ chối không làm lộ dữ liệu hoặc gây tác động phụ không được phép.
-- [ ] **D10.** Tài khoản dịch vụ có phạm vi phù hợp; việc dùng tài khoản dịch vụ không bỏ qua kiểm tra ngữ cảnh nghiệp vụ.
+- [ ] **D1.** Permissions are checked on the server for each business action.
+- [ ] **D2.** Identifiers in paths, queries, bodies, and child records are verified for ownership or access scope.
+- [ ] **D3.** Trusted tenant is derived from authenticated context and matched against the object; never trust an arbitrary client-supplied `tenantId`.
+- [ ] **D4.** Generic roles such as "manager" do not automatically grant access to every object.
+- [ ] **D5.** Field-level permission checks exist where sensitive attributes require separate authority.
+- [ ] **D6.** Batches and imports verify each item; partial-success handling is clearly defined.
+- [ ] **D7.** Temporary permissions, sharing, ownership transfers, and permission revocations have defined behavior.
+- [ ] **D8.** Workers explicitly define whether they rely on recorded authorization or re-verify current permissions, per operation policy.
+- [ ] **D9.** Denied access never leaks data or triggers unauthorized side effects.
+- [ ] **D10.** Service accounts have appropriate scope; using a service account never bypasses business-context verification.
 
-Ma trận thử tối thiểu:
+Minimum test matrix:
 
-| Danh tính và mục tiêu | Ví dụ cần thử |
+| Identity and target | Example to test |
 | --- | --- |
-| Người sở hữu, đúng tenant | Thực hiện hành động hợp lệ trên đơn của mình |
-| Người khác, cùng tenant | Thay ID để sửa hoặc đọc đơn không được chia sẻ |
-| Người có vai trò phù hợp, sai tenant | Duyệt đơn của tenant khác |
-| Người từng có quyền | Gọi lại sau khi bị thu hồi hoặc chuyển chủ sở hữu |
-| Người có quyền đọc | Thử hành động sửa, duyệt, hủy hoặc hoàn tiền |
-| Tài khoản dịch vụ | Gửi lệnh thiếu ngữ cảnh hoặc có đối tượng ngoài phạm vi |
+| Owner, right tenant | Perform valid action on own order |
+| Different user, same tenant | Swap ID to edit or read an unshared order |
+| User with right role, wrong tenant | Approve another tenant's order |
+| User whose permission was revoked | Replay action after revocation or ownership transfer |
+| Read-only user | Attempt edit, approve, cancel, or refund |
+| Service account | Send command missing context or targeting out-of-scope object |
 
-ID khó đoán không phải bằng chứng phân quyền. Kiểm thử cần dùng ID có thật của một đối tượng mà người gọi không được phép thao tác.
+Unpredictable IDs are not proof of authorization. Tests must use real IDs of objects the caller is not permitted to manipulate.
 
-## 9. Checklist E — Transaction, cạnh tranh và giới hạn nhất quán
+## 9. Checklist E — Transactions, concurrency, and consistency boundaries
 
-Một mẫu lỗi điển hình là “đọc điều kiện, thấy hợp lệ, rồi cập nhật” trong khi một yêu cầu khác có thể thay đổi điều kiện ở giữa. Kiểm tra đúng trong từng request vẫn có thể cho kết quả sai khi chúng chạy đồng thời.
+A classic bug pattern is "read condition, see valid, then update" while another request modifies the condition in between. Checks that work in single requests can still fail when run concurrently.
 
-- [ ] **E1.** Chỉ rõ dữ liệu nào phải thay đổi nguyên tử trong cùng một transaction.
-- [ ] **E2.** Kiểm tra và cập nhật điều kiện quan trọng được bảo vệ bằng cơ chế cạnh tranh phù hợp.
-- [ ] **E3.** Có xử lý xung đột: từ chối, đọc lại và đánh giá lại, hoặc retry có giới hạn.
-- [ ] **E4.** Constraint ở cơ sở dữ liệu bảo vệ các điều kiện phù hợp như duy nhất một bản ghi theo khóa nghiệp vụ.
-- [ ] **E5.** Quy tắc trải trên nhiều hàng có cơ chế bảo vệ riêng; không coi kiểm tra từng hàng là đủ.
-- [ ] **E6.** Không dựa vào cache hoặc replica có độ trễ để quyết định điều kiện cần nhất quán tức thời.
-- [ ] **E7.** Kiểm thử lỗi giữa chừng chứng minh dữ liệu không dở dang sau rollback.
-- [ ] **E8.** Tác động ngoài cơ sở dữ liệu có chiến lược nhất quán và phục hồi được mô tả.
-- [ ] **E9.** Retry không lặp lại tác động không thể rollback.
-- [ ] **E10.** Cơ chế khóa hoạt động đúng khi chạy nhiều instance; không chỉ khóa trong bộ nhớ một tiến trình.
+- [ ] **E1.** Specified which data must change atomically within the same transaction.
+- [ ] **E2.** Critical condition checks and updates are guarded by appropriate concurrency controls.
+- [ ] **E3.** Conflict handling exists: reject, re-read and re-evaluate, or bounded retry.
+- [ ] **E4.** Database constraints guard suitable rules such as unique records per business key.
+- [ ] **E5.** Rules spanning multiple rows have dedicated protection; single-row checks are not treated as sufficient.
+- [ ] **E6.** Do not rely on caches or lagged replicas for conditions needing immediate consistency.
+- [ ] **E7.** Mid-flight failure tests prove no partial data remains after rollback.
+- [ ] **E8.** External side effects have documented consistency and recovery strategies.
+- [ ] **E9.** Retries never repeat irreversible side effects.
+- [ ] **E10.** Locking mechanisms work properly across multiple instances, not just single-process in-memory locks.
 
-### Ví dụ: hai lần duyệt cạnh tranh
+### Example: two concurrent approvals
 
-Cập nhật có điều kiện có thể dùng làm một phần của cơ chế kiểm soát:
+A conditional update can serve as part of the control mechanism:
 
 ~~~sql
 UPDATE orders
@@ -202,261 +202,261 @@ WHERE id = :order_id
   AND version = :expected_version;
 ~~~
 
-Ứng dụng phải kiểm tra số hàng được cập nhật. Kết quả bằng 0 nghĩa là điều kiện không còn đúng hoặc đối tượng không khớp phạm vi; không được tiếp tục phát tác động như thể đã duyệt thành công.
+The application must inspect the updated row count. Zero rows means conditions no longer hold or the object is out of scope; never continue emitting side effects as if approval succeeded.
 
-Đoạn SQL minh họa không thay thế kiểm tra quyền hoặc phân tách nhiệm vụ. Nếu điều kiện phụ thuộc dữ liệu khác, cơ chế transaction, khóa hoặc kiểm soát phiên bản phải bảo vệ cả phần dữ liệu liên quan theo quy tắc đã chọn.
+This SQL snippet does not replace permission checks or separation of duties. If conditions depend on other data, transactions, locks, or version controls must protect all relevant data per chosen rules.
 
-### Ví dụ: hai yêu cầu hoàn tiền
+### Example: two refund requests
 
-Một khoản thanh toán có thể hoàn tối đa 1.000.000 đồng. Hai yêu cầu hoàn 700.000 đồng cùng đọc số tiền đã hoàn bằng 0. Nếu cả hai chỉ kiểm tra độc lập rồi ghi, tổng hoàn có thể thành 1.400.000 đồng.
+A payment can be refunded at most 1,000,000 VND. Two 700,000 VND refund requests both read refunded amount as 0. If both check independently and write, total refunds can reach 1,400,000 VND.
 
-Review cần bằng chứng rằng hệ thống giữ chỗ hoặc cập nhật hạn mức hoàn một cách nguyên tử trước khi tạo tác động bên ngoài. Khi yêu cầu thất bại, phần giữ chỗ chỉ được giải phóng sau khi xác định trạng thái thực tế; timeout không tự chứng minh rằng bên thanh toán chưa hoàn tiền.
+Reviews need evidence that the system atomically reserves or updates the refund limit before creating external side effects. When a request fails, the reservation is released only after determining actual status; timeouts do not automatically prove the gateway did not refund.
 
-## 10. Checklist F — Idempotency, replay và yêu cầu trùng
+## 10. Checklist F — Idempotency, replay, and duplicate requests
 
-Idempotency của một lệnh nghiệp vụ nhằm bảo đảm việc gửi lại cùng một ý định thao tác không tạo thêm tác động ngoài ý muốn. Nó không cho phép bỏ qua xác thực, quyền hoặc điều kiện nghiệp vụ.
+Idempotency for a business command ensures resending the same operation intent creates no extra unintended effects. It does not permit bypassing authentication, authorization, or business rules.
 
-- [ ] **F1.** Đã chỉ rõ thao tác nào cần chống thực hiện trùng: tạo thanh toán, hoàn tiền, nhận ưu đãi, trừ kho hoặc phát hành quyền lợi.
-- [ ] **F2.** Phạm vi khóa có gắn với tenant, chủ thể hoặc phạm vi quyền phù hợp và loại thao tác.
-- [ ] **F3.** Cùng khóa nhưng payload khác bị phát hiện theo quy tắc chuẩn hóa đã định nghĩa.
-- [ ] **F4.** Việc giành quyền xử lý khóa là nguyên tử và hoạt động giữa nhiều instance.
-- [ ] **F5.** Có mô hình trạng thái cho yêu cầu đang xử lý, thành công, thất bại đã biết và kết quả chưa xác định.
-- [ ] **F6.** Gửi trùng khi yêu cầu đầu đang chạy có phản hồi đã xác định.
-- [ ] **F7.** Sau crash hoặc timeout, retry có thể tìm lại kết quả hoặc đối soát an toàn.
-- [ ] **F8.** Thời gian lưu khóa phù hợp cửa sổ retry, callback trễ và rủi ro phát lại.
-- [ ] **F9.** Sau khi khóa hết hạn, quy tắc nghiệp vụ vẫn ngăn tác động không hợp lệ.
-- [ ] **F10.** Việc đọc lại kết quả cũ vẫn kiểm tra quyền truy cập của người gọi hiện tại.
-- [ ] **F11.** Có kiểm soát hành vi đổi khóa để lặp lợi ích chỉ được nhận một lần.
-- [ ] **F12.** Khóa phía nhà cung cấp và mã tham chiếu nghiệp vụ được dùng phù hợp khi gọi hệ thống ngoài.
+- [ ] **F1.** Identified which operations need anti-duplication: payment creation, refunds, promo claims, inventory deduction, or entitlement issuance.
+- [ ] **F2.** Key scope binds to tenant, actor or appropriate permission scope, and operation type.
+- [ ] **F3.** Same key with different payload is detected under defined normalization rules.
+- [ ] **F4.** Claiming key ownership is atomic and works across multiple instances.
+- [ ] **F5.** State model covers in-progress, succeeded, known failure, and unknown outcome.
+- [ ] **F6.** Duplicates arriving while the first request is running have a defined response.
+- [ ] **F7.** After crash or timeout, retries can retrieve the outcome or safely reconcile.
+- [ ] **F8.** Key retention matches retry windows, late callbacks, and replay risks.
+- [ ] **F9.** After key expiration, business rules still prevent invalid side effects.
+- [ ] **F10.** Reading back old results still verifies current caller permissions.
+- [ ] **F11.** Key rotation aimed at repeating one-time benefits is controlled.
+- [ ] **F12.** Provider keys and business references are used properly in external calls.
 
-Phân biệt hai lớp bảo vệ:
+Distinguish two protection layers:
 
-| Lớp | Tình huống cần xử lý |
+| Layer | Scenario handled |
 | --- | --- |
-| Khóa idempotency | Client retry cùng yêu cầu sau khi mất phản hồi |
-| Quy tắc nghiệp vụ hoặc khóa duy nhất theo nghiệp vụ | Client cố tình dùng khóa mới để thanh toán lại cùng nghĩa vụ hoặc nhận lại quyền lợi |
+| Idempotency key | Client retries the same request after losing the response |
+| Business rule or business unique key | Client intentionally uses a new key to repay the same obligation or re-claim benefits |
 
-Cùng một khóa với cùng payload có thể trả lại kết quả đã lưu theo hợp đồng API. Cùng khóa với payload khác cần được xử lý như xung đột theo hợp đồng, không âm thầm tái sử dụng kết quả không tương ứng.
+Same key with same payload may return the stored result per API contract. Same key with different payload must be handled as a conflict per contract rather than silently reusing a mismatched result.
 
-Không dùng cơ chế “lưu khóa sau khi xong” như bảo vệ duy nhất. Hai yêu cầu có thể cùng chưa thấy khóa, cùng tạo tác động rồi mới ghi kết quả. Tương tự, lưu khóa trong cơ sở dữ liệu không tự tạo ra transaction nguyên tử với cổng thanh toán. Cần kết hợp điều phối, khóa của nhà cung cấp nếu có, trạng thái trung gian và đối soát.
+Never rely solely on "save key after completion." Two requests can both miss the key, both create side effects, and then write outcomes. Similarly, saving a key in the database does not make external gateway calls atomic. Combine orchestration, provider keys where available, intermediate states, and reconciliation.
 
-## 11. Checklist G — Worker, webhook và tác động ngoài hệ thống
+## 11. Checklist G — Workers, webhooks, and external side effects
 
-- [ ] **G1.** Webhook được xác thực nguồn theo cơ chế tích hợp; nội dung vẫn được đối chiếu với dữ liệu nghiệp vụ.
-- [ ] **G2.** Event hoặc callback bị gửi trùng không tạo thêm tác động.
-- [ ] **G3.** Event đến sai thứ tự hoặc đến trễ không làm lùi trạng thái trái quy tắc.
-- [ ] **G4.** Sự kiện thanh toán khớp giao dịch, đơn hàng, tài khoản nhận, số tiền và tiền tệ theo hợp đồng tích hợp.
-- [ ] **G5.** Worker kiểm tra điều kiện tại thời điểm thực hiện theo chính sách đã định nghĩa.
-- [ ] **G6.** Thông điệp chỉ chứa dữ liệu cần thiết; định danh đối tượng không được coi là giấy phép thao tác.
-- [ ] **G7.** Retry và xử lý hàng đợi lỗi không vô hạn tạo lại tác động.
-- [ ] **G8.** Outbox, inbox hoặc cơ chế tương đương có ranh giới commit và xử lý trùng rõ ràng.
-- [ ] **G9.** Có cách tìm và xử lý trạng thái chưa xác định khi hệ thống ngoài đã nhận yêu cầu nhưng ứng dụng chưa lưu kết quả.
-- [ ] **G10.** Thao tác đối soát, bù trừ hoặc chạy lại thông điệp có quyền và audit phù hợp.
+- [ ] **G1.** Webhooks verify sender identity per integration mechanism; payloads are still matched against business data.
+- [ ] **G2.** Duplicate events or callbacks produce no additional side effects.
+- [ ] **G3.** Out-of-order or late events do not illegally roll back states.
+- [ ] **G4.** Payment events match transaction, order, receiving account, amount, and currency per integration contract.
+- [ ] **G5.** Workers verify conditions at execution time per defined policy.
+- [ ] **G6.** Messages carry only necessary data; object IDs are never treated as authorization tickets.
+- [ ] **G7.** Retries and dead-letter queue handling cannot infinitely recreate side effects.
+- [ ] **G8.** Outbox, inbox, or equivalents have clear commit boundaries and deduplication.
+- [ ] **G9.** Mechanism exists to locate and resolve unknown states when the external system received a request before the app saved the outcome.
+- [ ] **G10.** Reconciliation, compensation, or message replay actions have appropriate permissions and audits.
 
-Outbox có thể giúp ghi thay đổi nghiệp vụ và ý định phát thông điệp trong cùng transaction cơ sở dữ liệu. Relay vẫn có thể phát lại thông điệp, nên phía nhận cần xử lý trùng phù hợp. Không dùng nhãn “exactly once” làm bằng chứng nếu chưa chỉ rõ ranh giới mà bảo đảm đó thực sự áp dụng.
+An outbox helps persist business changes and publish intent in the same database transaction. Relays can still redeliver messages, so receivers need appropriate deduplication. Never cite "exactly once" as evidence without specifying the exact boundaries where that guarantee actually holds.
 
-Một trường hợp cần đưa vào review: cổng thanh toán đã thu tiền, ứng dụng timeout trước khi nhận phản hồi. Hành vi an toàn phải phân biệt “kết quả chưa biết” với “thanh toán thất bại”, rồi truy vấn hoặc đối soát trước khi tạo một lần thu mới.
+A mandatory review scenario: payment gateway collected funds, application timed out before receiving the response. Safe behavior must distinguish "unknown outcome" from "payment failed," then query or reconcile before creating a new collection attempt.
 
-## 12. Checklist H — Kiểm thử các tình huống lạm dụng logic
+## 12. Checklist H — Testing logic abuse scenarios
 
-Mỗi quy tắc quan trọng cần có ca hợp lệ và ca cố tình vi phạm. Khi có xử lý đồng thời, bằng chứng phải thể hiện các yêu cầu thực sự chồng lấn tại điểm tranh chấp; gửi nhanh hai request tuần tự chưa chứng minh được điều đó.
+Every critical rule needs both valid cases and deliberate violation cases. When concurrency is involved, evidence must show requests truly overlapping at the contention point; firing two requests sequentially quickly does not prove it.
 
-| Kịch bản | Cách gây tác động | Điều cần quan sát |
+| Scenario | How to trigger | What to observe |
 | --- | --- | --- |
-| Bỏ bước phê duyệt | Gọi thẳng lệnh thanh toán hoặc giao hàng từ DRAFT | Từ chối; trạng thái và tác động phụ không đổi |
-| Sửa giá | Thay giá, tổng tiền hoặc phần trăm giảm trong request | Quyết định dựa trên quy tắc và nguồn dữ liệu có thẩm quyền |
-| Đổi đối tượng | Thay ID đơn, dòng đơn hoặc bản ghi cha | Không truy cập hoặc sửa ngoài phạm vi quyền |
-| Tự duyệt | Người tạo gọi lệnh duyệt khi quy tắc cấm | Bị từ chối và không lưu phê duyệt |
-| Sửa sau duyệt | Đổi nội dung đã được phê duyệt | Chặn hoặc yêu cầu duyệt lại đúng đặc tả |
-| Gửi trùng | Cùng khóa, cùng payload, chạy đồng thời | Một tác động nghiệp vụ; phản hồi phù hợp hợp đồng |
-| Xung đột khóa | Cùng khóa, khác số tiền hoặc đối tượng | Xung đột được phát hiện |
-| Đổi khóa | Nhiều khóa cho lợi ích chỉ được nhận một lần | Quy tắc nghiệp vụ vẫn ngăn nhận thêm |
-| Race hạn mức | Hai yêu cầu cùng sử dụng phần hạn mức cuối | Tổng sử dụng hoặc giữ chỗ không vượt giới hạn |
-| Hủy và thanh toán | Hai hành động cạnh tranh trên cùng đơn | Kết quả theo chính sách; không tạo trạng thái mâu thuẫn |
-| Quyền bị thu hồi | Xếp việc rồi thu hồi trước khi worker chạy | Hành vi đúng chính sách quyền của tác vụ |
-| Callback cũ | Gửi lại sự kiện thành công sau hủy hoặc hoàn | Không làm lùi trạng thái hoặc cấp lại quyền lợi |
-| Mất phản hồi | Tạo tác động rồi ngắt kết nối | Retry tìm lại hoặc đối soát kết quả, không nhân đôi |
-| Lỗi giữa transaction | Gây lỗi sau cập nhật một phần | Dữ liệu cùng transaction rollback đúng |
-| Lỗi sau commit | Gây lỗi trước khi thông điệp được chuyển đi | Ý định xử lý còn bền vững và có thể tiếp tục |
-| Triển khai xen phiên bản | Request đi qua phiên bản cũ và mới | Không xuất hiện đường bỏ qua quy tắc mới |
+| Skip approval step | Call payment or fulfillment directly from DRAFT | Rejected; state and side effects unchanged |
+| Price tampering | Change price, total, or discount percentage in request | Decision uses authoritative rules and data sources |
+| Object swap | Change order ID, line ID, or parent ID | No out-of-scope read or mutation |
+| Self-approval | Requester calls approve command when prohibited | Rejected and no approval saved |
+| Post-approval edit | Modify approved content | Blocked or requires re-approval per spec |
+| Duplicate send | Same key, same payload, run concurrently | One business effect; contract-compliant responses |
+| Key conflict | Same key, different amount or target | Conflict detected |
+| Key rotation | Multiple keys for a one-time benefit | Business rule still prevents extra grants |
+| Limit race | Two requests consume the final limit slice simultaneously | Total usage or reservation does not exceed limit |
+| Cancel and pay | Two actions racing on the same order | Outcome matches policy; no contradictory state |
+| Permission revoked | Enqueue job then revoke permission before worker runs | Behavior matches task's permission policy |
+| Stale callback | Resend success event after cancel or refund | Does not roll back state or re-grant benefits |
+| Lost response | Trigger effect then drop connection | Retry retrieves or reconciles outcome without doubling |
+| Mid-transaction failure | Inject failure after partial updates | Transactional data rolls back cleanly |
+| Post-commit failure | Inject failure before message delivery | Processing intent stays durable and resumable |
+| Mixed-version rollout | Requests hit old and new app versions | No bypass path around new rules |
 
-### Những điều phải kiểm tra ngoài phản hồi HTTP
+### What to inspect beyond HTTP responses
 
-- Số bản ghi nghiệp vụ và trạng thái cuối.
-- Tổng số tiền đã thu, đã hoàn hoặc đang giữ chỗ.
-- Số lượng tồn kho và hạn mức còn lại.
-- Số thông điệp, quyền lợi hoặc lần giao hàng thực tế được tạo.
-- Audit event có thể nối với actor và thao tác.
-- Khả năng tiếp tục xử lý sau khi khởi động lại tiến trình.
+- Business record counts and final states.
+- Total captured, refunded, or reserved amounts.
+- Remaining inventory and limits.
+- Actual messages, entitlements, or fulfillment orders created.
+- Audit events linkable to actor and action.
+- Ability to resume processing after a process restart.
 
-Dùng dữ liệu và môi trường kiểm thử được phép, đặc biệt khi tích hợp có thể tạo khoản thu hoặc tác động thật. Hồ sơ release phải phân biệt bằng chứng chạy thật trong môi trường thử với kết quả từ mock; mock không chứng minh đầy đủ hành vi retry của nhà cung cấp.
+Use authorized test data and environments, especially when integrations could trigger real charges or effects. Release records must separate live-sandbox evidence from mock results; mocks do not fully prove provider retry behavior.
 
-## 13. Checklist I — Migration, feature flag và tương thích triển khai
+## 13. Checklist I — Migrations, feature flags, and deployment compatibility
 
-- [ ] **I1.** Dữ liệu hiện có đáp ứng invariant mới hoặc có phương án chuyển đổi, cách ly hay từ chối thao tác rõ ràng.
-- [ ] **I2.** Migration và backfill không tự ý hợp thức hóa trạng thái đã vi phạm.
-- [ ] **I3.** Có cách xử lý đối tượng đang nằm giữa quy trình khi triển khai.
-- [ ] **I4.** Phiên bản ứng dụng cùng tồn tại không ghi dữ liệu trái quy tắc của nhau.
-- [ ] **I5.** Worker cũ, thông điệp cũ và lịch chạy cũ đã được xét đến.
-- [ ] **I6.** Bật hoặc tắt feature flag không tạo đường đi tắt qua kiểm tra bắt buộc.
-- [ ] **I7.** Cấu hình mặc định khi thiếu hoặc đọc lỗi được xác định cho từng hành động nhạy cảm.
-- [ ] **I8.** Kế hoạch rollback ứng dụng xét khả năng đọc dữ liệu và trạng thái do phiên bản mới tạo.
-- [ ] **I9.** Thao tác không thể đảo ngược có phương án dừng, đối soát hoặc bù trừ.
-- [ ] **I10.** Các thay đổi quyền và cấu hình vận hành có người chịu trách nhiệm.
+- [ ] **I1.** Existing data satisfies new invariants or has a clear migration, quarantine, or rejection plan.
+- [ ] **I2.** Migrations and backfills do not blindly validate already-violating states.
+- [ ] **I3.** Handling exists for objects mid-workflow during deployment.
+- [ ] **I4.** Coexisting application versions do not write data violating each other's rules.
+- [ ] **I5.** Legacy workers, old messages, and old cron schedules are accounted for.
+- [ ] **I6.** Enabling or disabling a feature flag does not create a bypass around mandatory checks.
+- [ ] **I7.** Default config when missing or failing to load is defined for each sensitive action.
+- [ ] **I8.** Application rollback plans consider reading data and states created by the new version.
+- [ ] **I9.** Irreversible actions have pause, reconciliation, or compensation plans.
+- [ ] **I10.** Permission and operational config changes have accountable owners.
 
-**Ví dụ:** phiên bản mới bắt buộc lưu `approvalVersion`, còn phiên bản cũ cho phép thanh toán khi chỉ thấy `status = APPROVED`. Trong giai đoạn cùng tồn tại, request qua phiên bản cũ có thể bỏ qua invariant mới.
+**Example:** the new version requires persisting `approvalVersion`, while the old version permits payment simply upon seeing `status = APPROVED`. During mixed-version coexistence, requests hitting old instances could bypass the new invariant.
 
-Kế hoạch phát hành phải giải quyết khoảng chuyển tiếp đó, chẳng hạn triển khai kiểm tra tương thích trước, chuyển dữ liệu theo quy tắc đã xác nhận, rồi mới bật hành vi phụ thuộc invariant mới. Cách cụ thể phụ thuộc hệ thống; điều cần chứng minh là không có cửa sổ cho phép vượt quy tắc.
+The release plan must close that transition gap, such as deploying compatibility checks first, migrating data per confirmed rules, and only then enabling behavior relying on the new invariant. Specifics depend on the system; what must be proven is the absence of a rule-bypass window.
 
-Rollback mã không tự hoàn lại khoản tiền đã thu, hàng đã giao hoặc quyền lợi đã cấp. Hồ sơ cần tách rõ thao tác kỹ thuật có thể khôi phục và tác động nghiệp vụ phải xử lý bằng đối soát hoặc bù trừ.
+Code rollback does not automatically refund captured money, recall shipped goods, or revoke granted entitlements. Review records must separate technically reversible operations from business side effects requiring reconciliation or compensation.
 
-## 14. Checklist J — Quan sát, dừng tác động và ứng phó
+## 14. Checklist J — Observability, kill switches, and incident response
 
-- [ ] **J1.** Audit ghi đủ actor, tenant, đối tượng, hành động, thời điểm và kết quả; có tham chiếu để nối các bước.
-- [ ] **J2.** Thay đổi trạng thái quan trọng có dấu vết phù hợp, gồm trước và sau khi cần.
-- [ ] **J3.** Ghi nhận được việc từ chối do sai quyền, sai trạng thái, xung đột phiên bản hoặc xung đột idempotency.
-- [ ] **J4.** Có chỉ số phát hiện invariant bị vi phạm và tác động trùng.
-- [ ] **J5.** Cảnh báo có ngưỡng, cửa sổ đo và người tiếp nhận cụ thể.
-- [ ] **J6.** Có cách tạm dừng hành động gây thiệt hại, kèm quy trình xử lý yêu cầu đang chạy.
-- [ ] **J7.** Có cách xác định đối tượng bị ảnh hưởng và đối soát với hệ thống ngoài.
-- [ ] **J8.** Quyền truy cập log, audit và công cụ sửa dữ liệu được kiểm soát.
-- [ ] **J9.** Dữ liệu nhạy cảm trong log được giảm thiểu và che phù hợp.
-- [ ] **J10.** Runbook nêu người xử lý, cách dừng, cách phục hồi và điều kiện mở lại.
+- [ ] **J1.** Audits record actor, tenant, object, action, timestamp, and outcome; references link all steps.
+- [ ] **J2.** Critical state changes have appropriate trails, including before and after values where needed.
+- [ ] **J3.** Denials from unauthorized access, invalid state, version conflicts, or idempotency conflicts are recorded.
+- [ ] **J4.** Metrics detect violated invariants and duplicate side effects.
+- [ ] **J5.** Alerts specify thresholds, measurement windows, and concrete recipients.
+- [ ] **J6.** Ability to pause damaging actions, along with procedures for in-flight requests.
+- [ ] **J7.** Ability to identify affected objects and reconcile against external systems.
+- [ ] **J8.** Access to logs, audits, and data-correction tools is controlled.
+- [ ] **J9.** Sensitive data in logs is minimized and masked appropriately.
+- [ ] **J10.** Runbooks list owners, how to halt, how to recover, and re-enabling criteria.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-| Tín hiệu | Ý nghĩa cần điều tra |
+| Signal | Investigation meaning |
 | --- | --- |
-| Nhiều lần chuyển trạng thái bị từ chối trên cùng đối tượng | Có thể là thử bỏ bước, client lỗi hoặc callback sai thứ tự |
-| Một khóa idempotency đi cùng nhiều payload | Có thể là lạm dụng hoặc lỗi client |
-| Tổng hoàn và giữ chỗ vượt số tiền cho phép | Invariant có khả năng đã bị phá vỡ |
-| Nhiều khoản thu thành công cho cùng nghĩa vụ | Có thể có tác động trùng cần dừng và đối soát |
-| Tác vụ ở trạng thái chưa xác định quá lâu | Cần đối soát hoặc can thiệp theo runbook |
-| Tăng truy cập chéo tenant bị từ chối | Có thể là dò quyền hoặc lỗi tích hợp |
+| Repeated rejected state transitions on the same object | Possible step-skipping attempts, buggy client, or out-of-order callbacks |
+| One idempotency key paired with multiple payloads | Possible abuse or client bug |
+| Refunded plus reserved total exceeds allowed amount | Invariant likely breached |
+| Multiple successful captures for the same obligation | Possible duplicate side effects needing pause and reconciliation |
+| Jobs stuck in unknown state too long | Requires reconciliation or runbook intervention |
+| Spike in rejected cross-tenant accesses | Possible permission probing or integration bug |
 
-Một tín hiệu đơn lẻ chưa xác định được nguyên nhân tấn công. Theo dõi giúp phát hiện và xử lý; nó không thay thế việc ngăn vi phạm trước khi commit hoặc trước khi tạo tác động ngoài hệ thống.
+A single signal does not establish attack root cause. Monitoring aids detection and response; it does not replace preventing violations before commit or before emitting external effects.
 
-## 15. Quy tắc ra quyết định phát hành
+## 15. Release decision rules
 
-Quyết định dựa trên mức ảnh hưởng và bằng chứng đã có, không dựa vào số lượng ô đã đánh dấu.
+Decisions are based on impact severity and available evidence, not on the count of checked boxes.
 
-### Chặn phát hành
+### Block release
 
-Chặn khi còn một trong các vấn đề liên quan đến phạm vi release:
+Block when any release-scoped issue remains among the following:
 
-- Chưa xác định được invariant cho hành động có tác động quan trọng.
-- Có đường bỏ qua phê duyệt, sửa giá trái quyền hoặc thao tác chéo đối tượng/tenant.
-- Có thể làm vượt hạn mức, tạo khoản thu trùng hoặc cấp quyền lợi trùng.
-- Race condition đã biết có thể phá vỡ quy tắc nghiệp vụ.
-- Không xử lý được retry sau trạng thái kết quả chưa xác định.
-- Migration, rollback hoặc giai đoạn cùng tồn tại phiên bản tạo đường vượt kiểm soát.
-- Thiếu bằng chứng cho một kiểm soát trọng yếu mà release phụ thuộc vào.
+- Unspecified invariants for high-impact actions.
+- Any path allowing approval bypass, unauthorized price tampering, or cross-object/cross-tenant manipulation.
+- Potential to exceed limits, double-charge, or double-grant entitlements.
+- Known race conditions capable of breaking business rules.
+- Inability to handle retries after unknown-outcome states.
+- Migrations, rollbacks, or mixed-version rollouts creating control bypasses.
+- Missing evidence for a critical control the release relies upon.
 
-Không dùng ghi chú “đã biết rủi ro” để chuyển một lỗi trọng yếu thành PASS.
+Never use a "known risk" note to turn a critical flaw into PASS.
 
-### Phát hành với giới hạn đã được phê duyệt
+### Release with approved restrictions
 
-Chỉ cân nhắc nếu phần có rủi ro được cô lập bằng biện pháp thực sự ngăn tác động tương ứng, và phần được bật vẫn đáp ứng các quy tắc bắt buộc.
+Consider only when the risky portion is isolated by a control that truly prevents its effects, and the enabled portion still satisfies all mandatory rules.
 
-Ví dụ: vô hiệu hóa endpoint hoàn tiền mới trong khi phát hành phần đọc lịch sử, đồng thời xác minh rằng mọi đường gọi endpoint đó đều bị chặn phía máy chủ. Chỉ ẩn nút trên giao diện không đủ cô lập chức năng.
+Example: disabling a new refund endpoint while releasing history viewing, while verifying every path to that endpoint is blocked server-side. Simply hiding a UI button does not isolate functionality.
 
-Ghi rõ phạm vi giới hạn, người có thẩm quyền chấp thuận, thời hạn, cách theo dõi và điều kiện mở lại. Nếu tổ chức không có cơ chế chấp thuận ngoại lệ phù hợp, giữ quyết định chặn phần thay đổi đó.
+Document restriction scope, authorized approver, expiration date, monitoring plan, and re-enabling criteria. If the organization lacks a proper exception approval process, keep that portion blocked.
 
-### Được phát hành
+### Approved for release
 
-Có thể thông qua khi:
+May proceed when:
 
-- Các mục áp dụng có bằng chứng phù hợp.
-- Không còn phát hiện chặn phát hành.
-- Các mục N/A có lý do được người chịu trách nhiệm xác nhận.
-- Quy tắc triển khai, quan sát, dừng và phục hồi đủ cụ thể để vận hành.
-- Chủ sở hữu nghiệp vụ, kỹ thuật và các bên liên quan đã chấp thuận theo quy trình của tổ chức.
+- Applicable items have adequate evidence.
+- Zero release-blocking findings remain.
+- N/A items have reasons verified by accountable owners.
+- Deployment, monitoring, pause, and recovery rules are concrete enough to operate.
+- Business, technical, and relevant stakeholders have signed off per organizational process.
 
-## 16. Mẫu biên bản release review
+## 16. Release review record template
 
 ~~~text
-Mã release / thay đổi:
-Phạm vi chức năng:
-Luồng nghiệp vụ và dữ liệu bị ảnh hưởng:
-Người chịu trách nhiệm nghiệp vụ:
-Người chịu trách nhiệm kỹ thuật:
-Người phụ trách vận hành:
+Release / change ID:
+Feature scope:
+Affected business flows and data:
+Business owner:
+Technical owner:
+Operations owner:
 
-Invariant trọng yếu:
-- Mô tả điều kiện:
-- Ranh giới cần bảo đảm:
-- Cơ chế bảo vệ:
-- Bằng chứng:
+Critical invariants:
+- Condition description:
+- Boundary to guarantee:
+- Protection mechanism:
+- Evidence:
 
-Quyền theo đối tượng và tenant:
-Chuyển trạng thái mới hoặc bị thay đổi:
-Transaction và kiểm soát cạnh tranh:
-Idempotency, callback trùng và kết quả chưa xác định:
-Tác động ngoài hệ thống và cách đối soát:
-Migration, cùng tồn tại phiên bản và rollback:
+Object-level and tenant-level permissions:
+New or modified state transitions:
+Transactions and concurrency controls:
+Idempotency, duplicate callbacks, and unknown outcomes:
+External side effects and reconciliation plan:
+Migrations, version coexistence, and rollback:
 
-Kết quả theo nhóm A–J:
+Results across groups A–J:
 - PASS:
 - FAIL:
-- N/A và lý do:
+- N/A and reasons:
 
-Phát hiện chặn phát hành:
-- Vấn đề:
-- Tác động nghiệp vụ:
-- Chủ sở hữu:
-- Điều kiện đóng:
+Release-blocking findings:
+- Issue:
+- Business impact:
+- Owner:
+- Closure criteria:
 
-Giới hạn hoặc ngoại lệ được chấp thuận, nếu có:
-- Phạm vi:
-- Biện pháp ngăn tác động:
-- Người chấp thuận:
-- Thời hạn:
-- Điều kiện mở lại:
+Approved restrictions or exceptions, if any:
+- Scope:
+- Effect-prevention control:
+- Approver:
+- Expiration:
+- Re-enabling criteria:
 
-Kế hoạch triển khai và chỉ số theo dõi:
-Điều kiện dừng:
-Người tiếp nhận cảnh báo:
-Cách xử lý yêu cầu đang chạy:
-Cách đối soát hoặc bù trừ:
+Rollout plan and monitoring metrics:
+Halt conditions:
+Alert recipients:
+Handling for in-flight requests:
+Reconciliation or compensation plan:
 
-Quyết định:
-Người quyết định:
-Thời điểm:
-Liên kết bằng chứng:
+Decision:
+Decision maker:
+Timestamp:
+Evidence links:
 ~~~
 
-## 17. Ví dụ kết luận review một thay đổi hoàn tiền
+## 17. Example review conclusion for a refund change
 
-**Thay đổi:** thêm API hoàn tiền một phần và xử lý qua worker.
+**Change:** add a partial-refund API processed via a worker.
 
-**Phát hiện:** khóa idempotency đã hoạt động cho cùng một request, nhưng hai request dùng khóa khác nhau có thể cùng vượt qua bước kiểm tra số tiền còn được hoàn. Worker còn đánh dấu thất bại ngay khi cổng thanh toán timeout.
+**Findings:** idempotency keys worked for identical requests, but two requests using different keys could both pass the remaining-refundable-amount check. Furthermore, the worker marked refunds failed immediately upon payment gateway timeouts.
 
-**Quyết định:** chặn phát hành chức năng hoàn tiền mới.
+**Decision:** block release of the new refund feature.
 
-**Điều kiện để xem xét lại:**
+**Criteria to reconsider:**
 
-1. Có cơ chế giữ chỗ hạn mức hoàn một cách nguyên tử, gồm các yêu cầu đang xử lý.
-2. Hai yêu cầu cạnh tranh không làm tổng hoàn và giữ chỗ vượt số tiền được phép.
-3. Timeout được lưu thành kết quả chưa xác định và có luồng đối soát.
-4. Retry sau crash không tạo tác động hoàn lần hai.
-5. Có bằng chứng thử quyền trên đúng đối tượng, callback trùng và callback đến trễ.
-6. Có chỉ số theo dõi tồn đọng, công cụ đối soát và người chịu trách nhiệm xử lý.
+1. Implement atomic reservation of refund limits, including in-flight requests.
+2. Two concurrent requests cannot push total refunded plus reserved over the permitted amount.
+3. Timeouts persist as unknown outcomes and enter a reconciliation flow.
+4. Retries after crashes do not produce a second refund side effect.
+5. Evidence covers object-level permission tests, duplicate callbacks, and late callbacks.
+6. Backlog monitoring metrics, reconciliation tooling, and accountable incident owners exist.
 
-Ví dụ này cho thấy vì sao đánh dấu “có transaction” và “có idempotency” chưa đủ. Review phải nối từng cơ chế với quy tắc mà nó bảo vệ và tình huống có thể làm quy tắc đó bị phá vỡ.
+This example shows why checking "has transactions" and "has idempotency" is insufficient. Reviews must tie each mechanism to the rule it protects and the scenarios that could break it.
 
-## 18. Các lỗi thường gặp khi dùng checklist
+## 18. Common mistakes when using the checklist
 
-| Lỗi review | Cách thực hiện phù hợp |
+| Review mistake | Proper approach |
 | --- | --- |
-| Chỉ xem giao diện | Gửi trực tiếp các yêu cầu ngoài thứ tự và ngoài quyền |
-| Chỉ kiểm tra vai trò | Kiểm tra thêm đối tượng, tenant, hành động và ngữ cảnh |
-| Chỉ đọc mã kiểm tra | Đối chiếu cả kết quả dữ liệu và tác động phụ |
-| Chỉ thử từng request riêng | Thử yêu cầu cạnh tranh tại điểm tranh chấp |
-| Tin idempotency giải quyết mọi lần lặp | Kiểm tra cả khóa request lẫn quy tắc duy nhất theo nghiệp vụ |
-| Coi timeout là thất bại chắc chắn | Ghi nhận kết quả chưa xác định và đối soát |
-| Chỉ rollback ứng dụng | Xét dữ liệu mới, thông điệp đang chạy và tác động bên ngoài |
-| Đánh N/A không có lý do | Gắn lý do với phạm vi và chỉ rõ người xác nhận |
-| Dùng cảnh báo để chấp nhận lỗi invariant | Sửa hoặc cô lập đường gây vi phạm trước khi bật |
-| Dùng bộ checklist cố định cho mọi release | Chọn mục theo phạm vi, bổ sung kịch bản từ thay đổi cụ thể |
+| Inspecting only the UI | Send out-of-order and unauthorized requests directly |
+| Checking only roles | Also test objects, tenants, actions, and context |
+| Reading validation code only | Cross-check persistent data results and side effects |
+| Testing requests sequentially only | Test concurrent requests at the contention point |
+| Assuming idempotency solves all duplicates | Verify both request keys and business-level uniqueness rules |
+| Treating timeouts as definite failures | Record unknown outcomes and reconcile |
+| Considering only code rollback | Account for new data, in-flight messages, and external effects |
+| Marking N/A without reason | Tie reasons to scope and identify the verifier |
+| Using alerts to accept broken invariants | Fix or isolate the violating path before enabling |
+| Using a rigid fixed checklist for every release | Tailor items to scope and add scenarios from the specific change |
 
-Một buổi release review hữu ích phải cho phép người khác trả lời ba câu hỏi bằng bằng chứng: quy tắc nào cần được giữ, ai hoặc tình huống nào có thể phá vỡ nó, và cơ chế nào đã được chứng minh là giữ được quy tắc đó trong phạm vi phát hành.
+A useful release review enables others to answer three questions with evidence: which rules must hold, who or what scenario could break them, and which mechanisms are proven to uphold them within the release scope.

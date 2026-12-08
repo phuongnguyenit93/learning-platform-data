@@ -1,28 +1,28 @@
-# Các hook vòng đời Gradle và giới hạn khi can thiệp cấu hình
+# Gradle Lifecycle Hooks and Limits When Intervening in Configuration
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Gradle cho phép đăng ký **hook/callback** để phản ứng khi build đi qua một mốc trong vòng đời: trước và sau khi đọc settings, trước và sau khi cấu hình một project, sau khi cấu hình toàn bộ project, hoặc khi task thực thi. Hook có ích cho plugin, init script, công cụ quan sát và một số kiểm tra cấu hình; dùng sai thời điểm dễ gây **sai thứ tự cấu hình, ép tạo task quá sớm, phụ thuộc project khác, làm mất hiệu quả configuration cache** hoặc khiến build chỉ chạy đúng trên máy người viết.
+Gradle lets you register **hooks/callbacks** to react as a build passes milestones in its lifecycle: before and after reading settings, before and after configuring a project, after all projects are configured, or when tasks execute. Hooks are useful for plugins, init scripts, observability tools, and certain configuration checks; used at the wrong time, they easily cause **incorrect configuration order, premature task creation, cross-project coupling, broken configuration caching**, or builds that only work on the author's machine.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **initialization, configuration, execution** và đặt hook đúng giai đoạn.
-- Hiểu ý nghĩa của `beforeSettings`, `settingsEvaluated`, `projectsLoaded`, `lifecycle.beforeProject`, `lifecycle.afterProject`, `afterEvaluate`, `projectsEvaluated`, các callback task graph và task actions.
-- Nhận ra giới hạn khi hook định thay đổi plugin, task, dependency, repository hoặc trạng thái của project.
-- Chọn phương án hiện đại, có khả năng cấu hình trễ như `pluginManager.withPlugin`, `tasks.register`, `tasks.named`, `configureEach`, `Provider` và convention plugin.
-- Kiểm tra kết quả bằng một ví dụ độc lập và hai lượt chạy `--configuration-cache`.
+- Distinguish **initialization, configuration, and execution** and place hooks in the right phase.
+- Understand the meaning of `beforeSettings`, `settingsEvaluated`, `projectsLoaded`, `lifecycle.beforeProject`, `lifecycle.afterProject`, `afterEvaluate`, `projectsEvaluated`, task graph callbacks, and task actions.
+- Recognize the limits when a hook attempts to modify plugins, tasks, dependencies, repositories, or project state.
+- Choose modern, lazy-friendly alternatives such as `pluginManager.withPlugin`, `tasks.register`, `tasks.named`, `configureEach`, `Provider`, and convention plugins.
+- Verify results using a standalone example and two `--configuration-cache` runs.
 
-**Nguyên tắc xuyên suốt:** dùng hook để quan sát hoặc xử lý mốc vòng đời **khi có lý do cụ thể**, còn cấu hình bình thường hãy đặt trong plugin/DSL và mô hình lazy configuration. “Chạy muộn hơn” không bảo đảm dữ liệu sẽ ổn định hơn.
+**Guiding principle:** use hooks to observe or handle lifecycle milestones **when there is a specific reason**, while placing regular configuration in plugins/DSL and the lazy configuration model. "Running later" does not guarantee data will be more stable.
 
-## 2. Ba giai đoạn và những gì mỗi hook thực sự nhìn thấy
+## 2. The three phases and what each hook actually sees
 
-| Giai đoạn | Gradle thực hiện | Dữ liệu sẵn có | Giới hạn quan trọng |
+| Phase | Gradle performs | Available data | Key limits |
 | --- | --- | --- | --- |
-| **Initialization** | Đọc init script, `settings.gradle(.kts)`, xác định root, subproject và included build | `Settings`, project descriptor, danh sách project khi đã load | Chưa nên giả định task hoặc extension do project plugin tạo đã tồn tại |
-| **Configuration** | Đọc build script, áp dụng plugin, tạo/đăng ký task, tính quan hệ task | `Project`, extensions, task providers, dependency declarations | Thứ tự plugin/project ảnh hưởng tính sẵn có; đọc dependency/task quá sớm gây eager configuration |
-| **Execution** | Chạy task đã được chọn và dependency theo task graph | Task inputs/outputs và thông tin runtime được khai báo | Không sửa cấu trúc project/task graph tại đây; tránh truy cập `Project` từ task action khi dùng configuration cache |
+| **Initialization** | Reads init scripts, `settings.gradle(.kts)`, identifies root, subprojects, and included builds | `Settings`, project descriptors, project list once loaded | Do not assume tasks or extensions created by project plugins exist yet |
+| **Configuration** | Reads build scripts, applies plugins, creates/registers tasks, computes task relationships | `Project`, extensions, task providers, dependency declarations | Plugin/project order affects availability; reading dependencies/tasks too early triggers eager configuration |
+| **Execution** | Runs selected tasks and dependencies per the task graph | Declared task inputs/outputs and runtime info | Do not mutate project/task graph structure here; avoid accessing `Project` from task actions under configuration cache |
 
-Luồng điển hình **khi configuration cache không được tái sử dụng**:
+Typical flow **when configuration cache is not reused**:
 
 ```text
 Initialization
@@ -30,52 +30,52 @@ Initialization
       |
       +-- beforeSettings
       v
-  settings.gradle(.kts) hoàn thành
+  settings.gradle(.kts) completes
       |
       +-- settingsEvaluated
       v
-  Khởi tạo các Project
+  Initialize Project objects
       |
       +-- projectsLoaded
       v
 Configuration
-  [beforeProject -> build.gradle(.kts) -> afterProject] cho từng project
+  [beforeProject -> build.gradle(.kts) -> afterProject] per project
       |
       +-- projectsEvaluated
       v
-  Xác định task graph / các task được chọn
+  Determine task graph / selected tasks
       |
 Execution
-  Task action (@TaskAction / doFirst / doLast) khi task thực sự chạy
+  Task actions (@TaskAction / doFirst / doLast) when tasks actually run
 ```
 
-Đây là **sơ đồ logic**. Project có thể được cấu hình song song, theo nhu cầu hoặc bị bỏ qua khi dùng tính năng tối ưu thích hợp; thứ tự giữa các project không nên là hợp đồng nghiệp vụ. Các mốc configuration có thể **không chạy lại** khi configuration cache hit. Một callback đăng ký **sau khi mốc tương ứng đã đi qua** thường không thể quay ngược thời gian để nhận lại sự kiện đó.
+This is a **logical diagram**. Projects may be configured in parallel, on demand, or skipped when appropriate optimization features are enabled; cross-project order should not be a business contract. Configuration milestones may **not re-run** on a configuration cache hit. A callback registered **after its corresponding milestone has passed** generally cannot travel back in time to receive that event.
 
-## 3. Bảng định vị các hook/callback thường gặp
+## 3. Reference table of common hooks/callbacks
 
-| Hook / API | Đăng ký ở đâu | Kích hoạt khi nào | Mục đích và lưu ý |
+| Hook / API | Where registered | When triggered | Purpose and caveats |
 | --- | --- | --- | --- |
-| `gradle.beforeSettings { ... }` | **Init script**, trước settings | Trước khi đánh giá `settings.gradle(.kts)` | Can thiệp sớm vào Settings. Đặt trong settings script thì đã quá muộn cho chính build đó. |
-| `gradle.settingsEvaluated { ... }` | Init script hoặc settings script, trước khi settings kết thúc | Sau khi đánh giá settings | Đọc/xác minh kết quả cấu hình settings; không nên dùng để sửa ngược cấu hình plugin đã được phân giải |
-| `gradle.projectsLoaded { ... }` | Init script hoặc settings script | Project instances đã được tạo, trước build scripts | Biết cấu trúc project nhưng chưa thể giả định plugin/tasks đã cấu hình |
-| `gradle.lifecycle.beforeProject { ... }` | Đăng ký đủ sớm, thường từ init script/settings/plugin | Ngay trước khi một project được đánh giá | Quan sát hoặc thiết lập mặc định sớm; API mới cần phiên bản Gradle Wrapper có hỗ trợ |
-| `gradle.lifecycle.afterProject { ... }` | Đăng ký đủ sớm | Sau khi một project hoàn tất đánh giá | Kiểm tra cấu hình project; tránh thao tác khiến project khác phải cấu hình đồng bộ |
-| `project.beforeEvaluate { ... }` | Nơi khác có quyền đăng ký trước lúc project được đánh giá | Trước khi project cụ thể được đánh giá | Đăng ký ngay **trong build script của chính project** thường là quá muộn; ít khi cần |
-| `project.afterEvaluate { ... }` | Build script hoặc plugin, trước khi project hoàn tất đánh giá | Sau khi đánh giá **một** project | API legacy, dễ tạo phụ thuộc thứ tự; **không khuyến nghị cho wiring task/property/plugin** |
-| `gradle.projectsEvaluated { ... }` | Đăng ký trong giai đoạn sớm | Sau khi các project hoàn tất đánh giá | Từng dùng để tổng hợp/validate; callback legacy gây trở ngại với configuration cache |
-| `gradle.taskGraph.whenReady { ... }` | Build logic cũ | Khi task graph đã được tính | Chỉ quan sát graph là một nhu cầu đặc biệt; đừng sửa task dependencies/mô hình quá muộn; không tương thích configuration cache |
-| `doFirst { ... }`, `doLast { ... }`, `@TaskAction` | Cấu hình/khai báo task | Khi **task được thực thi** | Là task actions, **không phải hook cấu hình toàn build**; phải khai báo inputs/outputs, tránh chụp `Project` |
-| `gradle.buildFinished { ... }` | Build logic cũ | Cuối build | Deprecated/không phù hợp configuration cache; cân nhắc Flow API hoặc build service/CI result |
+| `gradle.beforeSettings { ... }` | **Init script**, before settings | Before evaluating `settings.gradle(.kts)` | Early intervention in `Settings`. Placing it inside the settings script is already too late for that build. |
+| `gradle.settingsEvaluated { ... }` | Init script or settings script, before settings finishes | After evaluating settings | Reads/verifies settings configuration results; should not be used to retroactively alter already-resolved plugin configuration |
+| `gradle.projectsLoaded { ... }` | Init script or settings script | `Project` instances created, before build scripts | Knows the project structure, but cannot assume plugins/tasks are configured |
+| `gradle.lifecycle.beforeProject { ... }` | Registered early enough, typically from init script/settings/plugin | Right before a project is evaluated | Observes or sets early defaults; newer API requiring a supporting Gradle Wrapper version |
+| `gradle.lifecycle.afterProject { ... }` | Registered early enough | After a project finishes evaluation | Checks project configuration; avoid operations forcing other projects to configure synchronously |
+| `project.beforeEvaluate { ... }` | Elsewhere with permission to register before the project is evaluated | Before that specific project is evaluated | Registering directly **inside the project's own build script** is usually too late; rarely needed |
+| `project.afterEvaluate { ... }` | Build script or plugin, before the project finishes evaluation | After evaluating **one** project | Legacy API, prone to ordering dependencies; **not recommended for wiring tasks/properties/plugins** |
+| `gradle.projectsEvaluated { ... }` | Registered in an early phase | After projects finish evaluation | Historically used for aggregation/validation; legacy callback hinders configuration cache |
+| `gradle.taskGraph.whenReady { ... }` | Legacy build logic | Once the task graph has been computed | Graph-only inspection is a special need; do not mutate task dependencies/model too late; incompatible with configuration cache |
+| `doFirst { ... }`, `doLast { ... }`, `@TaskAction` | Task configuration/declaration | When **the task is executed** | These are task actions, **not build-wide configuration hooks**; must declare inputs/outputs and avoid capturing `Project` |
+| `gradle.buildFinished { ... }` | Legacy build logic | End of build | Deprecated/unsuitable for configuration cache; consider Flow API or build service/CI results |
 
-**Lưu ý phiên bản:** các lifecycle API và trạng thái deprecated thay đổi theo Gradle. Tra phiên bản thật bằng `./gradlew --version` và đọc tài liệu **đúng phiên bản Wrapper**; không mặc định mọi hook của Gradle mới có mặt trong một build Gradle cũ. Đặc biệt, API `gradle.lifecycle` không nên copy vào repository cũ trước khi kiểm tra phiên bản.
+**Version note:** lifecycle APIs and deprecation statuses change across Gradle versions. Check your actual version with `./gradlew --version` and consult documentation **for the exact Wrapper version**; do not assume every modern Gradle hook exists in an older Gradle build. In particular, do not copy the `gradle.lifecycle` API into an older repository without checking the version first.
 
-## 4. Thực hành A — quan sát thứ tự vòng đời bằng init script
+## 4. Practice A — observing lifecycle order with an init script
 
-Thực hành này cố ý dùng hook để **ghi log minh họa**, không dùng hook để thay đổi logic build. Nó yêu cầu bản Gradle có `gradle.lifecycle.beforeProject/afterProject` và chạy **không dùng configuration cache** để nhìn đủ callback.
+This exercise intentionally uses hooks to **print illustrative logs**, not to alter build logic. It requires a Gradle version supporting `gradle.lifecycle.beforeProject/afterProject` and runs **without configuration cache** to observe all callbacks.
 
-### 4.1. Cấu trúc demo
+### 4.1. Demo structure
 
-Tạo thư mục Gradle build có Wrapper hoặc sử dụng một bản Gradle cài tạm để khởi tạo Wrapper lần đầu:
+Create a Gradle build directory with Wrapper or use a temporary Gradle installation to initialize the Wrapper first:
 
 ```text
 lifecycle-hooks-demo/
@@ -99,7 +99,7 @@ rootProject.name = 'lifecycle-hooks-demo'
 include 'app'
 ```
 
-`build.gradle` tại root:
+Root `build.gradle`:
 
 ```groovy
 println "[configure] ${project.path}"
@@ -126,7 +126,7 @@ tasks.register('hello', HelloTask) {
 }
 ```
 
-Task `HelloTask` in một dòng khi chạy; nó **không cần tham chiếu Project trong `@TaskAction`**. Task không khai báo output vì chỉ minh họa stdout và sẽ thực thi lại; đây không phải task tạo artifact để cache đầu ra.
+The `HelloTask` prints one line when running; it **does not need to reference `Project` inside `@TaskAction`**. The task declares no outputs because it only illustrates stdout and will re-run; it is not an artifact-producing task for output caching.
 
 `trace.init.gradle`:
 
@@ -156,9 +156,9 @@ gradle.projectsEvaluated {
 }
 ```
 
-Vì init script được nạp **trước settings**, nó có thể đăng ký `beforeSettings` đúng lúc. `lifecycle.beforeProject` và `lifecycle.afterProject` dùng receiver của project đang được cấu hình, nên đọc `path` trực tiếp như ví dụ trong tài liệu Gradle. Các callback chỉ in log, không chỉnh project/task.
+Because an init script loads **before settings**, it can register `beforeSettings` in time. `lifecycle.beforeProject` and `lifecycle.afterProject` receive the project being configured as the receiver, so `path` can be read directly as shown in Gradle docs. The callbacks only log and do not mutate projects/tasks.
 
-### 4.2. Chạy và đối chiếu
+### 4.2. Run and compare
 
 ```bash
 # Linux/macOS
@@ -170,7 +170,7 @@ Vì init script được nạp **trước settings**, nó có thể đăng ký `
 .\gradlew.bat --no-configuration-cache --init-script trace.init.gradle -q :app:hello
 ```
 
-Với **build demo này ở chế độ cấu hình thông thường, không cấu hình song song**, phần stdout liên quan có dạng:
+For **this demo build in normal, non-parallel configuration mode**, the relevant stdout looks like:
 
 ```text
 [beforeSettings]
@@ -186,56 +186,56 @@ Với **build demo này ở chế độ cấu hình thông thường, không c�
 [execute] Hello from :app:hello
 ```
 
-Đây là **dạng kết quả kỳ vọng** khi cả root và app được cấu hình tuần tự. Các thông báo Gradle ngoài ví dụ (ví dụ cảnh báo deprecation, download, daemon) tùy môi trường. Nếu bật cấu hình song song hoặc configuration-on-demand, thứ tự liên project/số project cần cấu hình có thể thay đổi. Bất biến đáng học là: `beforeSettings` trước settings; `projectsLoaded` trước đánh giá project; với từng project, `beforeProject` trước thân build script, `afterProject` sau; `projectsEvaluated` trước task action.
+This is the **expected output pattern** when both root and app are configured sequentially. Additional Gradle messages outside the example (such as deprecation warnings, downloads, or daemon notices) depend on the environment. With parallel configuration or configuration-on-demand enabled, inter-project order or the set of configured projects may change. The invariants worth learning are: `beforeSettings` before settings; `projectsLoaded` before project evaluation; for each project, `beforeProject` before the build script body and `afterProject` after; `projectsEvaluated` before task actions.
 
-Nếu dùng Gradle cũ thiếu `gradle.lifecycle`, ví dụ không biên dịch/chạy được nguyên văn: hãy xem tài liệu API đúng phiên bản và nâng Wrapper theo quy trình dự án nếu cần. Đừng thay ngầm các callback bằng listener legacy rồi tuyên bố chúng có khả năng configuration cache tương đương.
+If using an older Gradle missing `gradle.lifecycle`, the example will not compile/run verbatim: check the API docs for your exact version and upgrade the Wrapper via your project's workflow if needed. Do not silently replace callbacks with legacy listeners and claim equivalent configuration cache support.
 
-### 4.3. Không lẫn hook với task action
+### 4.3. Do not confuse hooks with task actions
 
-`println` ở `build.gradle` chạy trong **configuration**; `@TaskAction` trong `HelloTask` chạy trong **execution** khi task được chọn và không bị skip. Gọi một task khác sẽ không mặc định chạy `:app:hello` dù callback cấu hình vẫn có thể xuất hiện. Khi configuration cache hit, dòng `[configure]` cũng có thể biến mất, nhưng task action vẫn phải chạy bình thường theo kế hoạch thực thi.
+`println` in `build.gradle` runs during **configuration**; `@TaskAction` in `HelloTask` runs during **execution** when the task is selected and not skipped. Invoking another task will not automatically run `:app:hello`, even though configuration callbacks may still appear. On a configuration cache hit, `[configure]` lines may disappear as well, yet the task action must still run normally according to the execution plan.
 
-## 5. Hook được đăng ký ở đâu quyết định nó có chạy hay không
+## 5. Where a hook is registered determines whether it runs
 
-### 5.1. Init script: điểm vào sớm nhất
+### 5.1. Init script: the earliest entry point
 
-Init script chạy bằng `--init-script` hoặc từ vị trí init script của Gradle User Home, trước khi đánh giá settings. Nó phù hợp với quan sát/quy định áp dụng cho nhiều build (ví dụ logging có kiểm soát), nhưng tác động rất rộng, dễ làm một build đang chạy ở CI khác hành vi so với máy developer.
+Init scripts run via `--init-script` or from the init script location in Gradle User Home, before settings evaluation. They fit cross-build observation or policies (such as controlled logging), though their scope is very broad and can easily make a CI build behave differently from a developer's machine.
 
-- Muốn nghe `beforeSettings`: đăng ký trong init script.
-- Muốn nghe `settingsEvaluated` hay `projectsLoaded`: init script hoặc nơi trước sự kiện.
-- Muốn nghe `lifecycle.beforeProject` toàn bộ project: đăng ký trước khi project tương ứng bắt đầu đánh giá.
+- Want to listen to `beforeSettings`: register in an init script.
+- Want to listen to `settingsEvaluated` or `projectsLoaded`: init script or somewhere before the event.
+- Want to listen to `lifecycle.beforeProject` across all projects: register before the corresponding projects begin evaluation.
 
-### 5.2. Settings script: có giới hạn thời gian
+### 5.2. Settings script: time-bounded
 
-`settings.gradle(.kts)` đã được nạp khi phần thân script chạy. Vì vậy viết `gradle.beforeSettings { ... }` **bên trong settings** không thể nhận mốc `beforeSettings` đã xảy ra cho chính build ấy. Những block đặc biệt như `pluginManagement { ... }` phải đặt theo cú pháp/quy định của Gradle để điều khiển plugin resolution **trước** khi plugin được nạp. Không chờ `settingsEvaluated` rồi mới cố sửa ngược repository đã dùng để phân giải settings plugins.
+`settings.gradle(.kts)` is already loaded when its script body runs. Therefore, writing `gradle.beforeSettings { ... }` **inside settings** cannot catch the `beforeSettings` milestone that already occurred for that build. Special blocks like `pluginManagement { ... }` must follow Gradle's syntax/rules to control plugin resolution **before** plugins are loaded. Do not wait until `settingsEvaluated` and then try to retroactively alter the repositories already used to resolve settings plugins.
 
-Nếu cần chuẩn hóa cấu hình settings lâu dài, hãy cân nhắc **Settings plugin**; nếu cần quy ước project, dùng **convention plugin** thay vì init callback tùy tiện.
+If you need long-term standardization of settings configuration, consider a **Settings plugin**; if you need project conventions, use a **convention plugin** rather than ad-hoc init callbacks.
 
-### 5.3. Trong project build script: một số mốc đã đi qua
+### 5.3. Inside a project build script: some milestones have passed
 
-Đến lúc `build.gradle(.kts)` của project đang chạy, `beforeEvaluate` của **chính project** đã không còn là mốc tương lai. Đăng ký `project.beforeEvaluate` tại đây thường vô dụng. `afterEvaluate` vẫn có thể chạy, nhưng điều đó không khiến nó thành phương án mặc định tốt. Với subproject, khi root project hoặc plugin phụ huynh đăng ký callback cho project khác, kết quả còn phụ thuộc trình tự cấu hình.
+By the time a project's `build.gradle(.kts)` is running, `beforeEvaluate` for **that project itself** is no longer a future milestone. Registering `project.beforeEvaluate` there is usually useless. `afterEvaluate` can still run, though that does not make it a good default choice. For subprojects, when a root project or parent plugin registers callbacks on another project, results also depend on configuration order.
 
-**Không có cam kết rằng `afterEvaluate` đã thấy “mọi project hoàn toàn xong”**: nó chỉ có nghĩa **một project** vừa được đánh giá, các action đăng ký sau hoặc plugin khác có thể làm thay đổi thêm mô hình cấu hình.
+**There is no guarantee that `afterEvaluate` sees "all projects completely finished"**: it only means **one project** just finished evaluating; actions registered later or other plugins can still further mutate the configuration model.
 
-## 6. Vì sao `afterEvaluate` thường là anti-pattern?
+## 6. Why is `afterEvaluate` often an anti-pattern?
 
-Ví dụ tình huống: một plugin muốn cấu hình task `test` do plugin `java` cung cấp. Cách legacy thường là:
+Scenario example: a plugin wants to configure the `test` task provided by the `java` plugin. The legacy way is typically:
 
 ```groovy
-// Ví dụ minh họa anti-pattern; không khuyến nghị sao chép.
+// Anti-pattern example; not recommended to copy.
 afterEvaluate {
     tasks.getByName('test').maxParallelForks = 2
 }
 ```
 
-Nhược điểm:
+Drawbacks:
 
-1. Nếu plugin `java` không được áp dụng, `test` không tồn tại.
-2. `getByName` buộc lấy/realize task sớm; với build lớn điều này tăng configuration work.
-3. Thứ tự các callback `afterEvaluate` phụ thuộc lúc đăng ký; plugin khác có thể đọc/mutate giá trị sau đó.
-4. Một cấu hình task lazy do plugin khác đăng ký muộn có thể không được xử lý theo kỳ vọng.
-5. Những hành vi dựa vào callback configuration có thể khác đi khi configuration cache tái sử dụng task graph.
+1. If the `java` plugin is not applied, `test` does not exist.
+2. `getByName` forces early retrieval/realization of the task; in large builds this increases configuration work.
+3. The order of `afterEvaluate` callbacks depends on registration order; another plugin may read/mutate the value afterward.
+4. Lazy task configuration registered late by another plugin may not be processed as expected.
+5. Behavior relying on configuration callbacks can differ when configuration cache reuses the task graph.
 
-Cách đề xuất cho một project **có thể áp dụng Java plugin**:
+Recommended approach for a project **that may apply the Java plugin**:
 
 ```groovy
 import org.gradle.api.tasks.testing.Test
@@ -247,25 +247,25 @@ pluginManager.withPlugin('java') {
 }
 ```
 
-- `pluginManager.withPlugin('java')` chạy action khi plugin được áp dụng; nếu plugin **đã** áp dụng, action cũng được thực thi để cấu hình phù hợp.
-- `withType(Test).configureEach` chỉ cấu hình các task kiểu `Test` **khi task đó được realize**, tránh duyệt/realize tất cả task ngay lúc đăng ký action.
-- Không cần đợi `afterEvaluate` để đoán xem task hoặc plugin đã xuất hiện chưa.
-- Đây là **đoạn cấu hình có thể chèn trong build script Groovy**; không có plugin `java` thì callback không chạy và không lỗi `test` do cố lấy task chưa tồn tại.
+- `pluginManager.withPlugin('java')` runs the action when the plugin is applied; if the plugin was **already** applied, the action also executes to configure accordingly.
+- `withType(Test).configureEach` configures tasks of type `Test` **only when each task is realized**, avoiding iterating over/realizing all tasks when registering the action.
+- No need to wait for `afterEvaluate` to guess whether a task or plugin has appeared yet.
+- This is a **configuration snippet that can be placed in a Groovy build script**; without the `java` plugin, the callback does not run and does not fail trying to fetch a non-existent `test` task.
 
-Nếu đã chắc plugin Java được áp dụng ngay trong cùng build script, có thể dùng `tasks.named('test', Test) { ... }` để cấu hình chính xác task tên `test`. Với nhiều task kiểm thử, `withType(Test).configureEach` tác động lên tất cả task cùng kiểu; chọn đúng API theo phạm vi muốn cấu hình.
+If you are certain the Java plugin is applied directly in the same build script, you can use `tasks.named('test', Test) { ... }` to configure the exact task named `test`. With multiple test tasks, `withType(Test).configureEach` affects all tasks of that type; choose the right API for the scope you wish to configure.
 
-## 7. Khi can thiệp cấu hình, hãy tuân thủ các ranh giới
+## 7. When intervening in configuration, respect the boundaries
 
-### 7.1. Không “sửa task graph” vào phút cuối
+### 7.1. Do not "patch the task graph" at the last minute
 
-Các callback `gradle.taskGraph.whenReady` và `TaskExecutionGraphListener` đến khi graph đã được tính. Đổi `dependsOn`, tạo task mới, thay output hoặc chỉnh cấu trúc dependency ở thời điểm đó có thể bị bỏ qua, thiếu tính xác định hoặc không tương thích configuration cache. Nên khai báo quan hệ task bằng **`dependsOn`, `mustRunAfter`, `shouldRunAfter`, `finalizedBy`** khi cấu hình mô hình.
+Callbacks `gradle.taskGraph.whenReady` and `TaskExecutionGraphListener` arrive once the graph is already computed. Changing `dependsOn`, creating new tasks, changing outputs, or altering dependency structure at that moment can be ignored, non-deterministic, or incompatible with configuration cache. Declare task relationships using **`dependsOn`, `mustRunAfter`, `shouldRunAfter`, and `finalizedBy`** when configuring the model.
 
-- `dependsOn`: quan hệ phụ thuộc, task được kéo vào graph và thực hiện trước task phụ thuộc.
-- `mustRunAfter`: ràng buộc thứ tự nếu cả hai task đã có mặt, **không tự kéo task vào graph**.
-- `shouldRunAfter`: ưu tiên thứ tự mềm, Gradle có thể không tuân khi có lý do lập lịch hợp lệ.
-- `finalizedBy`: khai báo task finalizer theo quy tắc Gradle, không thay cho “callback toàn build”.
+- `dependsOn`: dependency relationship; the target task is pulled into the graph and runs before the dependent task.
+- `mustRunAfter`: ordering constraint if both tasks are already present; **does not pull a task into the graph by itself**.
+- `shouldRunAfter`: soft ordering preference; Gradle may disregard it when there is a valid scheduling reason.
+- `finalizedBy`: declares a finalizer task per Gradle rules; not a substitute for a "build-wide callback".
 
-Ví dụ task graph **được khai báo ngay trong configuration**:
+Example of a task graph **declared directly during configuration**:
 
 ```groovy
 tasks.register('checkData') {
@@ -286,44 +286,44 @@ tasks.register('publishData') {
 ./gradlew -q publishData
 ```
 
-Stdout của hai task trong ví dụ này theo thứ tự:
+Stdout of the two tasks in this example in order:
 
 ```text
 Data checked
 Data published
 ```
 
-Đây là ví dụ minh họa quan hệ task. Với tác vụ production tạo file/tải artifact, còn cần khai báo inputs/outputs, validate và xử lý lỗi; không biến các task này thành pipeline phát hành thực tế chỉ bằng hai lệnh `println`.
+This is an example illustrating task relationships. For production tasks creating files/uploading artifacts, you must also declare inputs/outputs, validate, and handle errors; do not turn these tasks into a real release pipeline with just two `println` statements.
 
-### 7.2. Không đọc dependency và realize task quá sớm
+### 7.2. Do not resolve dependencies and realize tasks prematurely
 
-Trong configuration, các thao tác như `configurations.runtimeClasspath.files`, `resolvedConfiguration`, `tasks.getByName`, `tasks.all` hoặc gọi `TaskProvider.get()` có thể kéo công việc lẽ ra nên để sau lên sớm, làm chậm build hay phá cacheability.
+During configuration, operations like `configurations.runtimeClasspath.files`, `resolvedConfiguration`, `tasks.getByName`, `tasks.all`, or calling `TaskProvider.get()` can pull work forward that belongs later, slowing down builds or breaking cacheability.
 
-Ưu tiên:
+Prefer:
 
-- `tasks.register('name', Type) { ... }` thay `tasks.create`.
-- `tasks.named('name') { ... }` để cấu hình task đã được biết tên.
-- `tasks.withType(Type).configureEach { ... }` cho nhiều task kiểu giống nhau.
-- `configurations.configureEach { ... }` hoặc `configurations.named(...) { ... }` để cấu hình dependency configurations lazy.
-- `Provider.map/flatMap` và `Property.set(provider)` để nối giá trị mà chưa bắt chúng tính ngay.
+- `tasks.register('name', Type) { ... }` instead of `tasks.create`.
+- `tasks.named('name') { ... }` to configure a task whose name is already known.
+- `tasks.withType(Type).configureEach { ... }` for multiple tasks of the same type.
+- `configurations.configureEach { ... }` or `configurations.named(...) { ... }` to configure dependency configurations lazily.
+- `Provider.map/flatMap` and `Property.set(provider)` to wire values without forcing immediate evaluation.
 
-**Đúng thời điểm** để resolve artifact là khi Gradle cần sử dụng dependency hợp lệ cho task; không giải quyết vấn đề thứ tự cấu hình bằng một lệnh `.files` trong `afterEvaluate`. Với configuration cache, Gradle có thể tính một số trạng thái dependency trong giai đoạn lưu graph, nhưng đó là việc của engine, không phải lời mời gọi build script resolve sớm.
+**The right time** to resolve artifacts is when Gradle needs valid dependencies for a task; do not solve configuration ordering issues with a `.files` call inside `afterEvaluate`. With configuration cache, Gradle may evaluate some dependency state while storing the graph, but that is the engine's job, not an invitation for build scripts to resolve eagerly.
 
-### 7.3. Không truy cập project khác như một biến toàn cục
+### 7.3. Do not treat other projects like global variables
 
-Trong multi-project build, mẫu `subprojects { ... }`, `allprojects { ... }` hoặc truy cập `project(':other')` để chỉnh sửa một project khác tạo quan hệ cấu hình chéo. Điều đó cản trở **Isolated Projects**, cấu hình song song và khả năng tái sử dụng cache. Với logic chia sẻ, ưu tiên convention plugin được **mỗi project tự áp dụng**; trao đổi dữ liệu qua dependency/task input/output hoặc model/provider hỗ trợ, thay vì tự sửa Project khác bên trong callback.
+In multi-project builds, patterns like `subprojects { ... }`, `allprojects { ... }`, or accessing `project(':other')` to mutate another project create cross-project configuration coupling. That hinders **Isolated Projects**, parallel configuration, and cache reuse. For shared logic, prefer convention plugins **applied by each project itself**; exchange data through dependencies/task inputs/outputs or supported models/providers, rather than mutating another `Project` inside a callback.
 
-Nếu bắt buộc có logic chạy trước/sau mỗi project, xem API `gradle.lifecycle.beforeProject/afterProject` ở phiên bản Gradle đang dùng và hạn chế action chỉ chạm tới project được truyền vào. Kể cả API lifecycle mới cũng không khiến mọi thao tác cross-project trở nên an toàn.
+If logic truly must run before/after every project, consult `gradle.lifecycle.beforeProject/afterProject` in your Gradle version and restrict the action to touch only the passed project. Even the newer lifecycle API does not make arbitrary cross-project operations safe.
 
-### 7.4. Không để configuration quyết định dữ liệu runtime theo cách khó theo dõi
+### 7.4. Do not let configuration determine runtime data in untrackable ways
 
-Gọi `System.getenv('TOKEN')`, đọc file tùy ý hoặc chạy subprocess ngay trong configuration có thể khiến build khó tái lập, khó cache hoặc vô tình lộ dữ liệu. Ưu tiên `providers.gradleProperty(...)`, `providers.environmentVariable(...)` và `providers.fileContents(...)` khi cần đầu vào; khai báo chúng thành inputs cho task phù hợp. Không in secrets vào log từ hook.
+Calling `System.getenv('TOKEN')`, reading arbitrary files, or spawning subprocesses directly in configuration can make builds unreproducible, hard to cache, or accidentally leak data. Prefer `providers.gradleProperty(...)`, `providers.environmentVariable(...)`, and `providers.fileContents(...)` when inputs are needed; declare them as inputs on the appropriate task. Do not print secrets to logs from hooks.
 
-Đầu vào runtime thuộc task action. Chỉ đăng ký các hooks để đọc thông tin thiết yếu của cấu hình, không làm tác vụ có side effect như ghi/đổi file, tạo kết nối mạng hoặc cập nhật trạng thái bên ngoài ở mỗi lần configuration.
+Runtime inputs belong to task actions. Register hooks only to read essential configuration information, without performing side-effecting operations such as writing/modifying files, opening network connections, or updating external state on every configuration.
 
-## 8. Thực hành B — chuyển logic sang Provider và typed task
+## 8. Practice B — shifting logic to Providers and typed tasks
 
-Nếu task cần một giá trị cấu hình có thể được người dùng thay đổi, hãy dùng `Property<T>` / `Provider<T>` để truyền giá trị **từ configuration sang execution**; task tự sở hữu input của nó. Ví dụ là một `build.gradle` Groovy DSL **độc lập** (dùng trong project demo riêng hoặc thay đổi có kiểm soát):
+If a task needs a configuration value that users can change, use `Property<T>` / `Provider<T>` to pass the value **from configuration to execution**; the task owns its inputs. The example is a **standalone** Groovy DSL `build.gradle` (use in a separate demo project or under controlled changes):
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -353,125 +353,125 @@ tasks.register('printNotice', PrintNotice) {
 ./gradlew -q printNotice -Pnotice="Chao tu CI"
 ```
 
-Kết quả stdout lần 1:
+Stdout on run 1:
 
 ```text
 Xin chào Gradle
 ```
 
-Kết quả stdout lần 2:
+Stdout on run 2:
 
 ```text
 Chao tu CI
 ```
 
-Đối với task này, `notice` là **input có annotation `@Input`** và action chỉ đọc thuộc tính của chính task. `providers.gradleProperty` để Gradle quản lý nguồn giá trị; khi property thay đổi, đầu vào cấu hình được theo dõi theo cơ chế của Gradle. Không cần `afterEvaluate` để “đợi người dùng cấu hình xong”.
+For this task, `notice` is an **input annotated with `@Input`** and the action reads only the task's own property. `providers.gradleProperty` lets Gradle manage the value source; when the property changes, configuration inputs are tracked via Gradle's mechanism. There is no need for `afterEvaluate` to "wait for the user to finish configuring".
 
-Đừng nhầm `Property<T>` của Gradle Provider API với `ext.someKey` hay `gradle.properties`: chúng có thể liên hệ về giá trị nhưng cách khai báo, trì hoãn tính toán và kiểm tra đầu vào khác nhau. Với task tạo file, còn phải khai báo `@OutputFile`/`@OutputDirectory`, đầu vào file tương ứng và cách xử lý deterministic.
+Do not confuse Gradle Provider API's `Property<T>` with `ext.someKey` or `gradle.properties`: they may relate in value, yet how they are declared, lazily evaluated, and checked as inputs differs. For file-producing tasks, you must also declare `@OutputFile`/`@OutputDirectory`, corresponding file inputs, and deterministic processing.
 
-## 9. Configuration Cache thay đổi hợp đồng của lifecycle hooks
+## 9. Configuration Cache changes the contract of lifecycle hooks
 
-**Configuration cache** lưu trạng thái cấu hình/task graph; lần chạy sau với cùng requested tasks và đầu vào cấu hình không đổi có thể **bỏ qua configuration**. Nó độc lập với **build cache** dành cho outputs của task.
+**Configuration cache** stores configuration/task graph state; subsequent runs with the same requested tasks and unchanged configuration inputs can **skip configuration**. It is independent of the **build cache** for task outputs.
 
-| Lúc chạy | Initialization / configuration | Task execution |
+| During run | Initialization / configuration | Task execution |
 | --- | --- | --- |
-| Không bật configuration cache | Cấu hình build theo cơ chế bình thường mỗi lượt | Các task được chọn thực thi hoặc bị skip theo quy tắc task |
-| Bật, **cache miss** | Tính lại cấu hình, kiểm tra khả năng lưu graph; các callback cấu hình có thể chạy | Gradle dùng graph đã tính/lưu rồi chạy tasks |
-| Bật, **cache hit** | Nạp lại graph đã lưu; **không chạy lại** các callback configuration tương ứng | Task actions của task cần chạy vẫn được gọi |
+| Configuration cache disabled | Configures build normally on every run | Selected tasks execute or are skipped per task rules |
+| Enabled, **cache miss** | Recomputes configuration, checks graph storability; configuration callbacks may run | Gradle uses the computed/saved graph and runs tasks |
+| Enabled, **cache hit** | Reloads saved graph; **does not re-run** corresponding configuration callbacks | Task actions of tasks needing execution are still invoked |
 
-Hệ quả: **không đặt hành động bắt buộc xảy ra mỗi lần build vào `afterEvaluate`, `projectsEvaluated`, `taskGraph.whenReady` hay các build listeners**. Với configuration cache, nhóm listener legacy như `BuildListener`, `gradle.buildFinished`, `gradle.projectsEvaluated` hoặc `TaskExecutionListener` có thể bị báo lỗi không hỗ trợ hoặc không được gọi khi cache được tái sử dụng. Một hook mới hơn chỉ được dùng khi **tài liệu phiên bản Gradle xác nhận** phù hợp; không tự suy từ tên method.
+Consequence: **do not place actions that must happen on every build inside `afterEvaluate`, `projectsEvaluated`, `taskGraph.whenReady`, or build listeners**. Under configuration cache, legacy listeners such as `BuildListener`, `gradle.buildFinished`, `gradle.projectsEvaluated`, or `TaskExecutionListener` may fail as unsupported or not be invoked when the cache is reused. Only use a newer hook when **the Gradle version documentation confirms** suitability; do not infer from method names.
 
-Để bắt lỗi thật, trên **build có logic muốn kiểm tra và không nạp `trace.init.gradle` của thực hành A**, chạy hai lần:
+To catch real issues, on a **build containing the logic to test and without loading `trace.init.gradle` from Practice A**, run twice:
 
 ```bash
 ./gradlew --configuration-cache :app:hello
 ./gradlew --configuration-cache :app:hello
 ```
 
-Ở lần đầu có thể thấy Gradle tạo cache entry. Lần hai, nếu input không đổi và build tương thích, Gradle thông báo tái sử dụng entry; dòng `[configure]` của root/app từ ví dụ có thể không còn xuất hiện vì build scripts không được đánh giá lại, nhưng `[execute] Hello from :app:hello` vẫn được in khi task thực thi. Nếu Gradle không tái sử dụng, đọc lý do invalidation.
+On the first run, you may see Gradle store a cache entry. On the second run, if inputs are unchanged and the build is compatible, Gradle reports reusing the entry; the `[configure]` lines for root/app from the example may no longer appear because build scripts are not re-evaluated, yet `[execute] Hello from :app:hello` still prints when the task executes. If Gradle does not reuse the entry, read the invalidation reason.
 
-Có thể chạy riêng:
+You can run separately:
 
 ```bash
 ./gradlew help --configuration-cache --warning-mode all
 ```
 
-Khi có lỗi configuration cache, đọc report do Gradle dẫn tới trong output (thường dưới `build/reports/configuration-cache/`), xác định plugin/script/callback gốc, sửa rồi chạy lại. Tránh bật chế độ “ignore/warn problems” vĩnh viễn để vượt qua lỗi; nó có thể làm cache lưu trạng thái không đúng. `--dry-run` cũng không thay thế phép thử compatibility với execution thật.
+When a configuration cache error occurs, open the report linked by Gradle in the output (usually under `build/reports/configuration-cache/`), identify the root plugin/script/callback, fix it, and re-run. Avoid permanently enabling "ignore/warn problems" to bypass errors; it can cause the cache to store invalid state. Nor does `--dry-run` replace compatibility testing with real execution.
 
-Nếu cần log sau mỗi lần task hoàn tất, Gradle khuyên cân nhắc **Build Service** kết hợp `OperationCompletionListener`. Nếu cần phản ứng ở cuối toàn build, có **FlowAction/FlowScope** trong Gradle hiện đại (một số API còn ở trạng thái incubating), hoặc để hệ thống CI đọc exit code và báo cáo kiểm thử. Đây là phần triển khai plugin chuyên sâu, không thay được bằng cách đổi tên `buildFinished`.
+If you need logging after each task finishes, Gradle recommends considering a **Build Service** combined with `OperationCompletionListener`. If you need to react at the end of the entire build, modern Gradle provides **FlowAction/FlowScope** (some APIs are still incubating), or let the CI system read the exit code and test reports. That is advanced plugin engineering and cannot be replaced by merely renaming `buildFinished`.
 
-## 10. So sánh lựa chọn hook với giải pháp cấu hình chuẩn
+## 10. Comparing hook choices against standard configuration solutions
 
-| Bài toán | Cách dễ gây lỗi | Cách phù hợp hơn |
+| Problem | Error-prone approach | Better approach |
 | --- | --- | --- |
-| Chờ Java plugin rồi cấu hình Test tasks | `afterEvaluate { tasks.getByName('test') ... }` | `pluginManager.withPlugin('java')` + `withType(Test).configureEach` |
-| Tạo task chỉ khi cần | `tasks.create`, duyệt `tasks.all` | `tasks.register` và `TaskProvider` |
-| Lấy thuộc tính sau khi script chạy | Đọc `ext`/biến mutable trong `afterEvaluate` | `Property<T>` / `Provider<T>`, wire giá trị từ configuration |
-| Thêm thứ tự build/publish | Sửa `dependsOn` trong `taskGraph.whenReady` | Khai báo `dependsOn`/`finalizedBy` lúc configuration |
-| Chia sẻ cấu hình giữa nhiều project | Root tùy ý mutate `subprojects` | Convention plugin được từng project áp dụng |
-| Đọc biến môi trường | `System.getenv` từ nhiều callback | `providers.environmentVariable`, task input có khai báo |
-| Muốn một action ở cuối build | `buildFinished` listener legacy | Flow action/build service hoặc CI orchestration |
-| Muốn khảo sát mốc setup/config | Log hook trong production build | Init script tạm dùng cho chẩn đoán, chạy không cache |
-| Muốn phát hiện thiếu cấu hình | Nhiều `afterEvaluate` sửa mô hình | Validate sớm, khai báo yêu cầu rõ ràng, dùng provider; chỉ dùng validation hook tối thiểu khi bắt buộc |
+| Wait for Java plugin then configure Test tasks | `afterEvaluate { tasks.getByName('test') ... }` | `pluginManager.withPlugin('java')` + `withType(Test).configureEach` |
+| Create tasks only when needed | `tasks.create`, iterate `tasks.all` | `tasks.register` and `TaskProvider` |
+| Read property after script runs | Read `ext`/mutable variables in `afterEvaluate` | `Property<T>` / `Provider<T>`, wire values during configuration |
+| Add build/publish ordering | Mutate `dependsOn` in `taskGraph.whenReady` | Declare `dependsOn`/`finalizedBy` at configuration time |
+| Share configuration across multiple projects | Root arbitrarily mutates `subprojects` | Convention plugin applied by each project |
+| Read environment variables | `System.getenv` across callbacks | `providers.environmentVariable`, declared task inputs |
+| Run an action at the end of build | Legacy `buildFinished` listener | Flow action/build service or CI orchestration |
+| Inspect setup/config milestones | Log hooks in production build | Temporary init script for diagnostics, run without cache |
+| Detect missing configuration | Multiple `afterEvaluate` blocks patching the model | Validate early, declare requirements explicitly, use providers; only use minimal validation hooks when mandatory |
 
-## 11. Lỗi phổ biến và cách điều tra
+## 11. Common errors and how to investigate
 
-### Lỗi 1 — “Đã đăng ký `beforeEvaluate` nhưng callback không chạy”
+### Error 1 — "Registered `beforeEvaluate` yet the callback never ran"
 
-Thường do đăng ký ngay trong build script của chính project, khi sự kiện “trước evaluate” đã qua. Đặt callback **ở chỗ được chạy sớm hơn**, nhưng cân nhắc xem có thực sự cần hook hay có thể đặt cấu hình trực tiếp vào plugin/build script.
+Usually caused by registering inside the project's own build script, when the "before evaluate" event has already passed. Place the callback **where it runs earlier**, though consider whether a hook is truly needed or configuration can sit directly in a plugin/build script.
 
-### Lỗi 2 — `afterEvaluate` báo task chưa tồn tại
+### Error 2 — `afterEvaluate` reports task does not exist
 
-Plugin chưa áp dụng, task chưa được register, hoặc callback chạy ở thứ tự không mong muốn. Không giải quyết bằng thêm nhiều tầng `afterEvaluate`. Chuyển sang `pluginManager.withPlugin`, `tasks.named` hoặc `configureEach`; xác nhận task path bằng `./gradlew tasks --all`.
+The plugin has not been applied, the task has not been registered, or the callback ran in an unexpected order. Do not solve this by stacking more `afterEvaluate` layers. Switch to `pluginManager.withPlugin`, `tasks.named`, or `configureEach`; verify task paths with `./gradlew tasks --all`.
 
-### Lỗi 3 — Log hook biến mất ở lần chạy thứ hai
+### Error 3 — Hook logs vanish on the second run
 
-Configuration cache hit đã tái sử dụng graph: không có configuration callback cần chạy lại. Đây có thể là hành vi **đúng**. Nếu logic phải chạy mọi lượt, đặt vào mô hình task, Build Service/Flow API phù hợp, hoặc CI thay vì hook configuration.
+A configuration cache hit reused the graph: no configuration callbacks needed to re-run. This may be **correct** behavior. If logic must run on every invocation, put it in the task model, an appropriate Build Service/Flow API, or CI instead of a configuration hook.
 
-### Lỗi 4 — Build hỏng khi bật `--configuration-cache`
+### Error 4 — Build breaks when `--configuration-cache` is enabled
 
-Một trong các nguyên nhân là legacy listener không được hỗ trợ, task action chụp `Project`/`Gradle`, hoặc đọc trạng thái runtime/ngoài Gradle trái contract. Xem report Gradle, đối chiếu API bị chỉ ra; di chuyển logic sang task inputs/providers hoặc listener được hỗ trợ.
+Common causes include unsupported legacy listeners, task actions capturing `Project`/`Gradle`, or reading runtime/external state contrary to contract. Inspect the Gradle report and check the flagged API; move logic into task inputs/providers or supported listeners.
 
-### Lỗi 5 — Trình tự cấu hình khác giữa local và CI
+### Error 5 — Configuration order differs between local and CI
 
-Build có thể cấu hình project song song hoặc dùng Isolated Projects; callback mutates trạng thái project khác gây race/vi phạm isolation. Thay bằng per-project convention plugin và task dependencies có khai báo rõ.
+Builds may configure projects in parallel or use Isolated Projects; callbacks mutating another project's state cause races or isolation violations. Replace with per-project convention plugins and explicitly declared task dependencies.
 
-### Lỗi 6 — Hook làm build rất chậm
+### Error 6 — Hooks make builds very slow
 
-Trong callback có `tasks.all`, `getByName`, resolve configurations hoặc truy cập tất cả project khiến hàng loạt object/graph bị realize. Đo bằng build profiling/scan theo chính sách dự án, giảm eager API, dùng `configureEach`/`Provider` và kiểm tra cache hit rate.
+Callbacks containing `tasks.all`, `getByName`, eager configuration resolution, or iterating over all projects force massive object/graph realization. Measure using build profiling/scans per project policy, reduce eager APIs, use `configureEach`/`Provider`, and check cache hit rates.
 
-### Lỗi 7 — Cấu hình “thành công” nhưng task có kết quả sai
+### Error 7 — Configuration "succeeds" yet tasks produce wrong outputs
 
-Task đọc input không khai báo, dựa vào giá trị do hook vô tình cập nhật, hoặc action có side effect ngoài kiểm soát. Khai báo `@Input`, `@InputFiles`, `@OutputFile`, định nghĩa dependency giữa task, test cache hit và chạy từ thư mục sạch của demo để xác nhận tính tái lập.
+Tasks read undeclared inputs, rely on values accidentally mutated by hooks, or actions have uncontrolled side effects. Declare `@Input`, `@InputFiles`, `@OutputFile`, define inter-task dependencies, test cache hits, and run from a clean demo directory to verify reproducibility.
 
-## 12. Checklist trước khi thêm một lifecycle hook vào codebase
+## 12. Checklist before adding a lifecycle hook to a codebase
 
-1. **Tôi đang muốn quan sát hay thay đổi?** Nếu thay đổi task/plugin/property thông thường, tìm API cấu hình trực tiếp trước.
-2. **Hook xảy ra lúc nào?** Đã qua mốc đó khi đoạn code đăng ký chạy chưa?
-3. **Callback có quyền nhìn đúng object chưa?** `Settings`, `Project`, `TaskProvider` và `Task` không hoán đổi cho nhau.
-4. **Có project khác bị truy cập/mutate không?** Có thể thay bằng convention plugin hoặc task dependency không?
-5. **Có eager task realization, dependency resolution, network/file I/O trong configuration không?**
-6. **Nếu configuration cache hit, hành vi còn đúng không?** Có tác vụ cần chạy mỗi invocation bị đặt trong callback configuration không?
-7. **Nếu dùng plugin hoặc Gradle version khác, API có còn tồn tại và hoạt động không?** Kiểm tra theo Gradle Wrapper.
-8. **Nếu chạy song song/CI, logic có deterministic và không làm lộ secret không?**
-9. **Có thể kiểm chứng bằng một test nhỏ và lệnh `--configuration-cache` hai lượt không?** Đừng chỉ nhìn “BUILD SUCCESSFUL” của lượt đầu.
-10. **Hook có thật sự mang lại giá trị ngoài độ phức tạp mà nó tạo ra không?** Giữ số điểm can thiệp nhỏ và mô tả rõ lý do.
+1. **Am I trying to observe or mutate?** For normal task/plugin/property changes, look for direct configuration APIs first.
+2. **When does the hook fire?** Has that milestone already passed when the registration code runs?
+3. **Does the callback have visibility into the right object?** `Settings`, `Project`, `TaskProvider`, and `Task` are not interchangeable.
+4. **Is another project being accessed/mutated?** Can it be replaced by a convention plugin or task dependency?
+5. **Is there eager task realization, dependency resolution, or network/file I/O during configuration?**
+6. **If configuration cache hits, is behavior still correct?** Is any per-invocation work trapped inside a configuration callback?
+7. **Across different plugins or Gradle versions, does the API still exist and work?** Verify against the Gradle Wrapper.
+8. **Under parallel execution/CI, is the logic deterministic and free of secret leaks?**
+9. **Can it be verified with a small test and two `--configuration-cache` runs?** Do not look solely at "BUILD SUCCESSFUL" on the first run.
+10. **Does the hook deliver real value beyond the complexity it adds?** Keep intervention points minimal and document the rationale clearly.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- Lifecycle hook **khác** task dependency và task action: hook phản ứng với mốc của build; task model quyết định công việc phải làm, quan hệ và dữ liệu.
-- **`beforeSettings` cần đăng ký trước settings**; `beforeProject` trước đánh giá project; `afterProject` sau đánh giá project; `projectsEvaluated` sau đánh giá các project nhưng trước execution.
-- **`afterEvaluate` là lựa chọn ngoại lệ**, không phải công cụ “chữa” mọi lỗi thứ tự. Với plugin và task, dùng `withPlugin`, `register`, `named`, `configureEach` và `Provider`.
-- **Configuration cache có thể bỏ qua toàn bộ configuration** trên cache hit; listener legacy có thể không được hỗ trợ.
-- Với multi-project build và Isolated Projects, hạn chế callback can thiệp project khác; cấu hình chia sẻ thuộc convention plugin.
-- Với hành vi tại execution/hoàn tất build, khai báo task và inputs/outputs hoặc dùng cơ chế quan sát hỗ trợ như Build Service, Flow API và CI.
+- Lifecycle hooks **differ** from task dependencies and task actions: hooks react to build milestones; the task model determines the work, relationships, and data.
+- **`beforeSettings` must be registered before settings**; `beforeProject` before project evaluation; `afterProject` after project evaluation; `projectsEvaluated` after project evaluations but before execution.
+- **`afterEvaluate` is an exception**, not a universal fix for every ordering bug. For plugins and tasks, use `withPlugin`, `register`, `named`, `configureEach`, and `Provider`.
+- **Configuration cache can skip all of configuration** on a cache hit; legacy listeners may not be supported.
+- In multi-project builds and Isolated Projects, avoid callbacks touching other projects; shared configuration belongs in convention plugins.
+- For execution-time/build-end behavior, declare tasks and inputs/outputs or use supported observation mechanisms like Build Services, Flow API, and CI.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): ba giai đoạn, timeline, lifecycle API, listeners, build services, flow actions.
-- [Gradle — General Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): lý do tránh `afterEvaluate`, ưu tiên lazy properties và `pluginManager.withPlugin`.
+- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): three phases, timeline, lifecycle API, listeners, build services, flow actions.
+- [Gradle — General Best Practices](https://docs.gradle.org/current/userguide/best_practices_general.html): why to avoid `afterEvaluate`, preferring lazy properties and `pluginManager.withPlugin`.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `configureEach`.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cache miss/hit và thay đổi lifecycle.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): API/callback không tương thích và mô hình task input.
-- [Gradle — Adopting the Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): thay listener không hỗ trợ, mở report để sửa.
-- [Gradle — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): ranh giới truy cập giữa project.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cache miss/hit and lifecycle changes.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): incompatible APIs/callbacks and task input modeling.
+- [Gradle — Adopting the Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): replacing unsupported listeners, opening reports to fix issues.
+- [Gradle — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html): access boundaries between projects.

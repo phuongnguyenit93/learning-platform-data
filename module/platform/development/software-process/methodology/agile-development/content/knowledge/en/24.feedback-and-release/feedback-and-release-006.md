@@ -1,100 +1,100 @@
-# Đưa quan sát hệ thống cùng khả năng khôi phục vào kế hoạch phát hành
+# Integrating System Observability and Recoverability Into Release Plans
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **phát hành phần mềm** không chỉ là triển khai một phiên bản mới, mà còn bao gồm **phát hiện vấn đề, đánh giá tác động, phản hồi và khôi phục dịch vụ**.
-- Phân biệt **monitoring** với **observability (khả năng quan sát hệ thống)**; sử dụng đúng vai trò của **metrics, logs, traces, sự kiện nghiệp vụ, synthetic checks** và tín hiệu từ người dùng.
-- Xác định **SLI, SLO**, chỉ số cảnh báo và **ngưỡng quyết định phát hành** gắn với hành trình người dùng, thay vì chỉ theo dõi CPU hoặc trạng thái máy chủ.
-- Thiết kế một kế hoạch phát hành có đủ **điều kiện trước khi triển khai, giai đoạn triển khai, tín hiệu theo dõi, người ra quyết định, cơ chế dừng và phương án khôi phục**.
-- Phân biệt **rollback, roll-forward, tắt feature flag, giảm cấp dịch vụ, khôi phục dữ liệu từ bản sao lưu**; nhận diện giới hạn của từng cách.
-- Giải thích **RTO, RPO**, tính tương thích của thay đổi cơ sở dữ liệu/API, quy trình xử lý sự cố và giá trị của **diễn tập khôi phục**.
-- Áp dụng vào ví dụ nền tảng học trực tuyến: phát hành tính năng **“Tiếp tục học”** có dữ liệu tiến độ, nhiều thiết bị và quyền truy cập.
-- Lựa chọn các cải tiến phù hợp với **Agile, Scrum, Kanban, XP và DevOps** để rút ngắn vòng phản hồi mà không hy sinh chất lượng.
+- Explain why **software release** is not merely deploying a new version, but also includes **detecting issues, assessing impact, responding, and recovering service**.
+- Distinguish **monitoring** from **observability**; apply the proper roles of **metrics, logs, traces, business events, synthetic checks**, and user signals.
+- Define **SLIs, SLOs**, alert thresholds, and **release decision gates** tied to user journeys rather than tracking only CPU or host status.
+- Design a release plan with **pre-deployment conditions, rollout stages, monitored signals, decision-makers, stop mechanisms, and recovery options**.
+- Distinguish **rollback, roll-forward, disabling feature flags, graceful service degradation, and restoring data from backups**; recognize each method's limits.
+- Explain **RTO, RPO**, database/API change compatibility, incident response workflows, and the value of **recovery drills**.
+- Apply these concepts to an online learning platform example: releasing **"Resume learning"** involving progress data, multiple devices, and access control.
+- Select improvements fitting **Agile, Scrum, Kanban, XP, and DevOps** to shorten feedback loops without sacrificing quality.
 
-## 1. Tình huống mở đầu: triển khai thành công nhưng học viên vẫn gặp lỗi
+## 1. Opening Scenario: Deployment Succeeded, Yet Learners Still Hit Bugs
 
-Một Scrum Team xây nền tảng học Java vừa hoàn thành tính năng **“Tiếp tục học”**. Pipeline CI xanh, kiểm thử chấp nhận đã qua, phần mềm đạt **Definition of Done (DoD)** theo chính sách sản phẩm và bản triển khai được hệ thống báo *successful*.
+A Scrum Team building a Java learning platform just finished the **"Resume learning"** feature. CI is green, acceptance tests pass, software meets the **Definition of Done (DoD)** per product policy, and deployment reports *successful*.
 
-Sau khi mở tính năng cho một nhóm học viên, có ba dấu hiệu bất thường:
+After enabling the feature for a group of learners, three anomalies appear:
 
-1. Trên giao diện, một số người nhấn “Tiếp tục học” nhưng bị đưa về **bài cũ**.
-2. Dịch vụ trả phần lớn mã HTTP **200 OK**, nên biểu đồ tỷ lệ lỗi máy chủ có vẻ bình thường.
-3. Người học sử dụng **hai thiết bị** đôi khi làm mất trạng thái hoàn thành gần nhất; lỗi chỉ rõ khi dữ liệu từ hai thiết bị giao nhau.
+1. In the UI, some users click "Resume learning" and get sent to an **old lesson**.
+2. The service returns mostly HTTP **200 OK**, so server error-rate charts look normal.
+3. Learners using **two devices** sometimes lose their most recent completion state; the bug only surfaces when data from both devices intersect.
 
-Nếu đội chỉ hỏi “deployment thành công chưa?”, họ có thể tiếp tục mở tính năng cho tất cả mọi người. Nếu đội có quan sát **hành vi sản phẩm và tính toàn vẹn dữ liệu**, họ có thể dừng mở rộng, xác định nguyên nhân, chọn cách giảm tác động và bảo vệ dữ liệu.
+If the team only asks "did deployment succeed?", they might expand the feature to everyone. If the team observes **product behavior and data integrity**, they can halt expansion, isolate causes, pick mitigation, and protect data.
 
-Bài học quan trọng:
+Key lesson:
 
-> **Một bản phát hành an toàn phải cho đội biết phần mềm có đang tạo giá trị đúng cách hay không, khi nào cần can thiệp và bằng cách nào khôi phục kết quả có thể tin cậy.**
+> **A safe release must tell the team whether the software is creating value properly, when to intervene, and how to restore trustworthy outcomes.**
 
-Đó là lý do **quan sát hệ thống và khả năng khôi phục cần được lên kế hoạch trước khi phát hành**, không bổ sung vội vàng sau khi có sự cố.
+That is why **observability and recoverability must be planned before release**, not patched in hastily after an incident.
 
-### 1.1. Ba câu hỏi không thể thiếu
+### 1.1. Three essential questions
 
-| Trước khi phát hành | Trong khi phát hành | Sau khi phát hành |
+| Before release | During release | After release |
 | --- | --- | --- |
-| **Chúng ta sẽ quan sát điều gì?** Có baseline, dashboard, quyền truy cập và dữ liệu cần thiết chưa? | **Các tín hiệu có đang đúng kỳ vọng?** Có dấu hiệu rủi ro cần dừng rollout không? | **Người dùng thật có nhận được giá trị?** Có lỗi chậm, dữ liệu sai hoặc công việc cần cải tiến không? |
-| **Ai quyết định?** Ai có quyền tạm dừng, rollback, khôi phục và thông báo? | **Cần phản ứng thế nào?** Thu hẹp phạm vi, tắt flag, sửa nhanh hay xử lý sự cố? | **Cần học gì?** Cập nhật backlog, kiểm thử, alert và runbook như thế nào? |
-| **Phục hồi bằng cách nào?** Phần nào đảo ngược được, dữ liệu nào không thể hoàn nguyên đơn giản? | **Khôi phục có an toàn không?** Có rủi ro làm mất dữ liệu hoặc bật lại lỗi cũ không? | **Phục hồi đã được xác minh chưa?** Trạng thái dịch vụ và dữ liệu có thực sự đúng? |
+| **What will we observe?** Are baselines, dashboards, permissions, and needed data ready? | **Are signals matching expectations?** Any risk signs requiring rollout halt? | **Are real users receiving value?** Any slowdowns, bad data, or improvement work? |
+| **Who decides?** Who holds authority to pause, roll back, recover, and communicate? | **How do we respond?** Narrow scope, turn off flag, hotfix, or trigger incident? | **What should we learn?** How to update backlog, tests, alerts, and runbooks? |
+| **How do we recover?** What is reversible, and which data cannot be simply undone? | **Is recovery safe?** Could it lose data or reintroduce old bugs? | **Is recovery verified?** Are service state and data truly accurate? |
 
-Nếu chưa trả lời được các câu hỏi trên đối với một thay đổi có rủi ro cao, không nên giả định rằng một nút “Deploy” và một nút “Rollback” là đã có kế hoạch phát hành đầy đủ.
+If these questions are unanswered for a high-risk change, do not assume a "Deploy" button and a "Rollback" button make a complete release plan.
 
-## 2. Phân biệt triển khai, phát hành, phản hồi và khôi phục
+## 2. Distinguishing Deployment, Release, Feedback, and Recovery
 
-Những thuật ngữ thường bị dùng thay nhau, nhưng có ranh giới khác nhau:
+Terms often used interchangeably carry distinct boundaries:
 
-| Thuật ngữ | Nghĩa thực hành | Ví dụ |
+| Term | Practical meaning | Example |
 | --- | --- | --- |
-| **Build** | Tạo artifact phần mềm từ mã và cấu hình phù hợp. | Đóng gói phiên bản dịch vụ tiến độ. |
-| **Deploy (triển khai)** | Đưa phiên bản phần mềm tới một môi trường. | Triển khai bản mới lên production, chưa mở tính năng cho học viên. |
-| **Release (phát hành)** | Cho nhóm người dùng mục tiêu tiếp cận một khả năng theo chính sách. | Mở “Tiếp tục học” cho một nhóm học viên đã chọn. |
-| **Rollout** | Quá trình mở rộng phạm vi phục vụ của một thay đổi. | Từ một nhóm nhỏ sang phần lớn người học, sau khi kiểm tra tín hiệu. |
-| **Monitoring** | Theo dõi các tín hiệu hoặc điều kiện đã xác định, phát hiện bất thường. | Cảnh báo tỷ lệ lỗi API vượt ngưỡng đã chọn. |
-| **Observability** | Năng lực suy luận về trạng thái bên trong từ các tín hiệu hệ thống, kể cả khi câu hỏi mới xuất hiện. | Kết hợp trace, log và sự kiện để tìm vì sao một nhóm học viên quay lại sai bài. |
-| **Rollback** | Đưa một phần thay đổi về phiên bản/trạng thái trước trong phạm vi có thể. | Chuyển dịch vụ về bản ứng dụng cũ tương thích. |
-| **Roll-forward** | Khắc phục bằng một phiên bản hoặc thay đổi mới tiến về phía trước. | Sửa lỗi chọn bài dở và triển khai bản đã kiểm chứng. |
-| **Recovery** | Khôi phục dịch vụ, dữ liệu hoặc hành vi tới trạng thái chấp nhận được. | Dừng lỗi, sửa các bản ghi tiến độ sai, kiểm tra dữ liệu và phục hồi luồng học. |
+| **Build** | Create software artifact from matching code and config. | Package progress service version. |
+| **Deploy** | Place software version into an environment. | Deploy new build to production, feature still disabled for learners. |
+| **Release** | Give a target user group access to a capability per policy. | Open "Resume learning" to a selected cohort. |
+| **Rollout** | Process of expanding the serving scope of a change. | From a small group to most learners after checking signals. |
+| **Monitoring** | Watching predefined signals or conditions to catch anomalies. | Alert when API error rate crosses chosen threshold. |
+| **Observability** | Ability to infer internal system state from outputs, even for unforeseen questions. | Combining traces, logs, and events to find why one group landed on wrong lessons. |
+| **Rollback** | Return a change to a prior version/state within feasible scope. | Switch service back to compatible older build. |
+| **Roll-forward** | Fix by shipping a new forward change/version. | Fix unfinished-lesson selector and deploy verified build. |
+| **Recovery** | Restore service, data, or behavior to an acceptable state. | Stop bad writes, repair corrupted records, verify data, restore study flow. |
 
-**Deploy không tự đồng nghĩa Release**: có thể triển khai mã phía sau feature flag rồi chỉ mở khi sẵn sàng. **Done không tự đồng nghĩa đã phát hành**: Increment đạt DoD có thể sẵn sàng nhưng chưa được mở theo quyết định sản phẩm. **Rollback ứng dụng không tự đồng nghĩa khôi phục dữ liệu**: dữ liệu đã ghi sai cần một kế hoạch riêng.
+**Deploy does not automatically mean Release**: code can sit behind a feature flag and open only when ready. **Done does not automatically mean Released**: a DoD-compliant Increment can be ready yet unlaunched by product choice. **Application rollback does not automatically mean data recovery**: miswritten records need a dedicated plan.
 
-### 2.1. Mối liên hệ với Scrum
+### 2.1. Connection to Scrum
 
-Trong Scrum Guide 2020, một **Increment** phải hữu dụng và đáp ứng DoD; có thể có nhiều Increment trong một Sprint. Một Increment có thể được giao tới stakeholders trước Sprint Review; **Sprint Review không phải cổng cho phép phát hành**.
+In Scrum Guide 2020, an **Increment** must be usable and meet the DoD; multiple Increments can exist in one Sprint. An Increment may be delivered to stakeholders prior to the Sprint Review; **Sprint Review is not a release approval gate**.
 
-Kế hoạch triển khai, quan sát, khôi phục và ra quyết định phát hành có thể là **thực hành kỹ thuật/vận hành cần thiết** tùy sản phẩm. Scrum Guide không bắt buộc sử dụng một công cụ monitoring, mô hình canary hay lịch rollout cố định. Nhưng không thể dùng Scrum làm lý do bỏ qua các yêu cầu chất lượng và vận hành thuộc DoD hoặc chính sách tổ chức.
+Plans for deployment, observability, recovery, and release decisions may be **necessary engineering/operational practices** depending on the product. The Scrum Guide does not mandate specific monitoring tools, canary models, or fixed rollout schedules. Yet Scrum never excuses skipping quality and operational requirements belonging to DoD or organizational policy.
 
-## 3. Observability và monitoring: theo dõi điều biết trước, khám phá điều chưa biết
+## 3. Observability and Monitoring: Watching Knowns, Exploring Unknowns
 
-**Monitoring** chủ yếu theo dõi các câu hỏi và tín hiệu đã định nghĩa trước, như “tỷ lệ request lỗi có tăng không?”. **Observability** mở rộng khả năng hiểu **vì sao** hệ thống đang có hành vi đó, bằng dữ liệu đủ giàu ngữ cảnh và có thể liên hệ giữa các thành phần.
+**Monitoring** primarily tracks predefined questions and signals, such as "is request error rate rising?". **Observability** extends capability to understand **why** the system behaves that way using context-rich data correlatable across components.
 
-Một hệ thống có nhiều dashboard nhưng vẫn thiếu khả năng quan sát nếu:
+A system can have dozens of dashboards yet lack observability if:
 
-- Chỉ có biểu đồ CPU, không biết học viên có **mở đúng bài** hay không.
-- HTTP 200 vẫn được xem là thành công dù API trả **tiến độ sai**.
-- Logs của hai service không thể nối bằng cùng một request/trace ID.
-- Lỗi chỉ được biết qua tin nhắn hỗ trợ mà không có tín hiệu phát hiện sớm.
-- Dữ liệu telemetry chứa thông tin riêng tư nhưng không có chính sách kiểm soát.
+- Only CPU graphs exist, with no clue whether learners **open the right lesson**.
+- HTTP 200 counts as success even when the API returns **wrong progress**.
+- Logs from two services cannot be linked via a shared request/trace ID.
+- Bugs are learned only from support messages with no early detection.
+- Telemetry leaks private info lacking governance controls.
 
-Observability không phải việc **ghi lại mọi thứ vô hạn**. Nó cần **thiết kế tín hiệu theo câu hỏi quan trọng, bảo vệ dữ liệu, quản lý chi phí và hỗ trợ chẩn đoán**.
+Observability does not mean **recording everything forever**. It requires **designing signals around key questions, protecting data, managing cost, and aiding diagnosis**.
 
-### 3.1. Ba trụ cột phổ biến: metrics, logs và traces
+### 3.1. Three common pillars: metrics, logs, and traces
 
-| Nguồn tín hiệu | Thường trả lời câu hỏi nào? | Ví dụ trong nền tảng học | Giới hạn nếu chỉ dùng riêng |
+| Signal source | Typically answers? | Example in learning platform | Limit if used alone |
 | --- | --- | --- | --- |
-| **Metrics** | Xu hướng và mức độ bất thường đang xảy ra ở đâu? | Tỷ lệ lỗi cập nhật tiến độ; độ trễ p95 của API mở bài. | Một điểm tổng hợp có thể che nhóm người dùng bị ảnh hưởng. |
-| **Logs** | Sự kiện cụ thể đã xảy ra, trạng thái và quyết định nào? | Yêu cầu cập nhật bị từ chối vì phiên bản tiến độ cũ. | Logs không cấu trúc hoặc thiếu tương quan rất khó điều tra. |
-| **Distributed traces** | Một yêu cầu đi qua các service nào, thời gian ở đâu và đâu là lỗi? | Gateway → API tiến độ → cơ sở dữ liệu → dịch vụ quyền. | Trace không tự chứng minh trạng thái dữ liệu nghiệp vụ đúng. |
-| **Sự kiện nghiệp vụ** | Người dùng đạt được kết quả nào? | Mở đúng bài dở; ghi tiến độ thành công; khôi phục được tiến độ. | Cần định nghĩa sự kiện và kiểm soát dữ liệu phù hợp. |
-| **Synthetic checks** | Một hành trình mô phỏng có còn hoạt động không? | Tài khoản thử ghi danh, mở bài và lưu tiến độ định kỳ. | Không bao phủ mọi hành vi và dữ liệu thật. |
-| **Real User Monitoring / phản hồi** | Người dùng thật gặp thời gian tải/lỗi/trở ngại nào? | Không thể mở bài trên trình duyệt di động cụ thể. | Cần bảo vệ riêng tư và tránh xem tương quan là nguyên nhân. |
+| **Metrics** | Where are trends and anomalies occurring? | Progress-update rejection rate; p95 latency of lesson-open API. | Aggregates can mask affected user subgroups. |
+| **Logs** | What specific event, state, or decision occurred? | Update rejected due to stale progress revision. | Unstructured or uncorrelated logs are hard to search. |
+| **Distributed traces** | Which services did a request cross, where was time spent, where did it fail? | Gateway → progress API → DB → entitlement service. | Traces alone do not prove business data accuracy. |
+| **Business events** | What result did users achieve? | Opened right unfinished lesson; saved progress; recovered state. | Needs clear event rules and data governance. |
+| **Synthetic checks** | Does a simulated critical journey still work? | Test account enrolls, opens lesson, saves progress periodically. | Does not cover all real behaviors or data states. |
+| **Real User Monitoring / feedback** | What load times/errors/friction do real users hit? | Cannot open lesson on a specific mobile browser. | Requires privacy care and avoiding causal leaps. |
 
-Ba nguồn đầu thường được gọi là **metrics–logs–traces**, nhưng để hiểu **giá trị người dùng** cần kết hợp tín hiệu sản phẩm và phản hồi thật. Không có một nguồn nào thay thế tất cả nguồn khác.
+The first three are often called **metrics–logs–traces**, yet understanding **user value** also needs product signals and real feedback. No single source replaces the others.
 
-### 3.2. Cấu trúc một dòng log có ích
+### 3.2. Structure of a useful log entry
 
-Một log có cấu trúc có thể chứa:
+A structured log entry might look like:
 
 ```json
 {
@@ -111,950 +111,950 @@ Một log có cấu trúc có thể chứa:
 }
 ```
 
-**Dữ liệu hoàn toàn minh họa.** Không cần đưa email, access token, nội dung bài riêng, mật khẩu hoặc toàn bộ dữ liệu tiến độ của người học vào log. Nếu một định danh cá nhân thật sự cần cho điều tra, phải tuân thủ **chính sách tối thiểu hóa dữ liệu, phân quyền, bảo vệ và thời hạn lưu trữ**; nhiều tình huống chỉ cần mã tương quan không trực tiếp định danh.
+**Data is purely illustrative.** Never put emails, access tokens, private lesson contents, passwords, or full learner progress payloads into logs. If a personal identifier is genuinely needed for investigation, enforce **data minimization, access controls, protection, and retention policies**; often non-identifying correlation IDs suffice.
 
-### 3.3. Tương quan tín hiệu để chẩn đoán
+### 3.3. Correlating signals to diagnose
 
-Giả sử:
+Suppose:
 
-- Metric cho thấy số `progress_update_rejected` tăng ở bản mới.
-- Trace cho thấy thời gian chờ dài tại DB khi hai thiết bị cập nhật.
-- Log thể hiện yêu cầu bị từ chối vì `stale_revision`.
-- Sự kiện sản phẩm cho thấy một nhóm học viên nhấn “Tiếp tục học” lặp lại nhiều lần.
+- Metrics show `progress_update_rejected` spiking in the new build.
+- Traces show long DB waits when two devices update concurrently.
+- Logs show requests rejected for `stale_revision`.
+- Product events show a cohort tapping "Resume learning" repeatedly.
 
-Kết hợp các bằng chứng giúp đội đặt giả thuyết về **xung đột phiên bản và cách ứng dụng xử lý cập nhật đồng thời**. Nó vẫn chưa đủ để khẳng định nguyên nhân nếu thiếu tái hiện, kiểm tra quy tắc và dữ liệu liên quan.
+Combining this evidence lets the team hypothesize **version conflicts and concurrent update handling**. It still does not prove root cause without reproduction and inspecting rules and data.
 
-## 4. Quan sát hành trình người dùng, không chỉ máy chủ
+## 4. Observing User Journeys, Not Just Servers
 
-Một chức năng có thể trả HTTP 200, CPU bình thường và không có exception, nhưng **giá trị sản phẩm đã sai**. Vì vậy, kế hoạch phát hành cần quan sát cả **tín hiệu kỹ thuật** và **tín hiệu nghiệp vụ**.
+A feature can return HTTP 200, show normal CPU, and throw zero exceptions—yet deliver **wrong product value**. Thus a release plan must observe both **technical signals** and **business signals**.
 
-### 4.1. Hành trình “Tiếp tục học” có các điểm cần nhìn
+### 4.1. Key checkpoints in the "Resume learning" journey
 
 ```mermaid
 flowchart LR
-    A["Học viên mở trang khóa"] --> B["Kiểm tra quyền"]
-    B --> C["Tìm tiến độ phù hợp"]
-    C --> D["Chọn bài đang dở"]
-    D --> E["Mở đúng bài"]
-    E --> F["Cập nhật tiến độ khi học"]
-    F --> G["Xác nhận lưu thành công"]
-    B -.-> H["Tín hiệu bị từ chối quyền"]
-    C -.-> I["Tín hiệu thiếu/lỗi dữ liệu"]
-    E -.-> J["Tín hiệu sai bài hoặc lỗi điều hướng"]
-    F -.-> K["Tín hiệu xung đột cập nhật"]
+    A["Learner opens course page"] --> B["Check permissions"]
+    B --> C["Find matching progress"]
+    C --> D["Select unfinished lesson"]
+    D --> E["Open right lesson"]
+    E --> F["Update progress while studying"]
+    F --> G["Confirm durable save"]
+    B -.-> H["Signal: permission denied"]
+    C -.-> I["Signal: missing/corrupt data"]
+    E -.-> J["Signal: wrong lesson or navigation error"]
+    F -.-> K["Signal: update conflict"]
 ```
 
-Các câu hỏi quan sát hữu ích:
+Helpful observation questions:
 
-- Bao nhiêu yêu cầu **được phép** và **bị từ chối**? Có đột biến không bình thường sau rollout?
-- Với người còn quyền, tỷ lệ chọn **đúng bài theo quy tắc đã thống nhất** là bao nhiêu?
-- Khi học viên lưu tiến độ, hệ thống có xác nhận sau khi **lưu bền vững** hay trả sớm một trạng thái chưa nhất quán?
-- Có bao nhiêu xung đột cập nhật được xử lý, bao nhiêu xung đột có nguy cơ làm mất dữ liệu?
-- Độ trễ tăng ở tầng giao diện, dịch vụ hay DB?
-- Có khác biệt đáng kể giữa trình duyệt, thiết bị, loại khóa hoặc phiên bản mới và cũ không?
+- How many requests are **authorized** vs. **denied**? Any unexpected spike post-rollout?
+- Among authorized users, what share gets the **right lesson per agreed rules**?
+- When learners save progress, does the UI confirm only after **durable persistence** or prematurely show unconfirmed state?
+- How many update conflicts occur, and how many risk data loss?
+- Where does latency rise: UI, service, or DB?
+- Are there significant differences across browsers, devices, course types, or new vs. old versions?
 
-Khi định nghĩa một tỷ lệ nghiệp vụ, phải nêu rõ **mẫu số**. Ví dụ “tỷ lệ tiếp tục học thành công” có thể tính trên **lượt nhấn hợp lệ của người có quyền**, không phải tất cả lượt mở trang từ mọi tài khoản.
+When defining a business rate, explicitly state the **denominator**. For instance, "successful resume rate" can be computed over **valid clicks by authorized users**, not every page view across all accounts.
 
-### 4.2. Những gì cần được đánh dấu để so sánh bản phát hành
+### 4.2. Labels needed to compare releases
 
-Một tập thuộc tính telemetry thường hữu ích:
+A useful set of telemetry attributes:
 
-| Thuộc tính | Mục đích | Cảnh báo |
+| Attribute | Purpose | Warning |
 | --- | --- | --- |
-| **Version / build** | So sánh phiên bản mới và cũ. | Cần thống nhất cách gắn nhãn khi nhiều bản đang cùng chạy. |
-| **Environment** | Phân biệt production, staging và thử nghiệm. | Không trộn dữ liệu môi trường thử vào dashboard production. |
-| **Release cohort / flag variant** | So sánh nhóm đã và chưa mở tính năng. | Không tự suy ra quan hệ nhân quả khi hai nhóm khác biệt. |
-| **Operation / endpoint** | Khoanh vùng luồng lỗi. | Tránh tạo hàng triệu nhãn khác nhau theo URL động. |
-| **Error category** | Phân loại lỗi quyền, dữ liệu, timeout, cấu hình. | Không gộp lỗi người dùng bình thường với sự cố hệ thống. |
-| **Trace/request correlation** | Theo dấu một yêu cầu qua nhiều dịch vụ. | Không đưa dữ liệu cá nhân nhạy cảm vào label metrics. |
+| **Version / build** | Compare new vs. old builds. | Standardize tagging while multiple versions coexist. |
+| **Environment** | Separate production, staging, and test. | Never mix test traffic into production dashboards. |
+| **Release cohort / flag variant** | Compare exposed vs. unexposed cohorts. | Do not infer causality if groups differ systematically. |
+| **Operation / endpoint** | Isolate failing flows. | Avoid generating millions of label values from dynamic URLs. |
+| **Error category** | Separate permission, data, timeout, config errors. | Do not lump normal user rejections with system outages. |
+| **Trace / request correlation** | Follow one request across services. | Never put sensitive personal data into metric labels. |
 
-**Cardinality** là số tổ hợp giá trị nhãn có thể phát sinh. Đặt `learner_id`, email hoặc `request_id` thành label của mọi metric có thể khiến chi phí và lượng chuỗi thời gian tăng mạnh. Các định danh cần truy vết thường phù hợp hơn với **log/trace có kiểm soát**, không phải label tổng hợp độ lớn không giới hạn.
+**Cardinality** is the number of distinct label-value combinations. Putting `learner_id`, email, or `request_id` as labels on metrics explodes time-series counts and costs. Investigation identifiers belong in **controlled logs/traces**, not unbounded metric labels.
 
-## 5. SLI, SLO, SLA và error budget trong kế hoạch phát hành
+## 5. SLIs, SLOs, SLAs, and Error Budgets in Release Plans
 
-### 5.1. SLI: phép đo chất lượng dịch vụ
+### 5.1. SLI: measuring service quality
 
-**Service Level Indicator (SLI)** là đại lượng đo một khía cạnh dịch vụ quan trọng. Ví dụ:
+A **Service Level Indicator (SLI)** quantifies an important aspect of service behavior. Examples:
 
-- **Availability SLI:** tỷ lệ yêu cầu hợp lệ nhận kết quả thành công theo định nghĩa rõ.
-- **Latency SLI:** tỷ lệ yêu cầu đáp ứng dưới ngưỡng được xác định, hoặc phân bố độ trễ như p95.
-- **Correctness SLI:** tỷ lệ thao tác tạo kết quả nghiệp vụ đúng và nhất quán.
-- **Durability SLI:** mức độ dữ liệu quan trọng được giữ an toàn theo cách kiểm chứng phù hợp.
+- **Availability SLI:** share of valid requests receiving a successful result per clear definition.
+- **Latency SLI:** share of requests served under a defined threshold, or latency percentiles like p95.
+- **Correctness SLI:** share of operations producing accurate, consistent business results.
+- **Durability SLI:** degree to which critical data remains intact under proper verification.
 
-Ví dụ minh họa cho một SLI:
+Illustrative SLI example:
 
 ```text
-SLI mở bài hợp lệ =
-  Số yêu cầu mở bài của người có quyền và trả đúng nội dung
-  ---------------------------------------------------------
-  Tổng số yêu cầu mở bài hợp lệ trong kỳ quan sát
+Valid lesson-open SLI =
+  Authorized lesson-open requests returning the right content
+  ------------------------------------------------------------
+  Total valid lesson-open requests in observation period
 ```
 
-**Không đếm** trường hợp từ chối hợp lệ một tài khoản không có quyền như một “lỗi dịch vụ” nếu hệ thống đã phản hồi đúng chính sách. Ngược lại, không được tính HTTP 200 là thành công nếu **trả sai bài hoặc lộ nội dung riêng**.
+**Do not count** a proper policy denial of an unauthorized account as a "service error." Conversely, never count HTTP 200 as success if it **returned the wrong lesson or leaked private content**.
 
-Một SLI phải xác định **đối tượng, mốc đo, mẫu số, các ngoại lệ hợp lệ và kỳ quan sát**. Nếu chưa thu thập đủ tín hiệu để kiểm chứng correctness, cần nói rõ hạn chế đo lường.
+Every SLI must specify **subject, measurement point, denominator, valid exclusions, and observation window**. Where correctness telemetry is incomplete, disclose measurement limits openly.
 
-### 5.2. SLO: mục tiêu kỳ vọng cho SLI
+### 5.2. SLO: target objective for an SLI
 
-**Service Level Objective (SLO)** là mục tiêu cho một SLI trong một khoảng thời gian. Ví dụ minh họa:
+A **Service Level Objective (SLO)** sets a target for an SLI over a timeframe. Illustrative example:
 
-> “Trong cửa sổ 28 ngày, ít nhất 99,5% yêu cầu mở bài hợp lệ trả kết quả đúng theo định nghĩa SLI.”
+> "Over a rolling 28-day window, at least 99.5% of valid lesson-open requests return accurate results as defined by the SLI."
 
-Con số **99,5% chỉ dùng để học cách đọc một SLO**, không phải mức chuẩn mặc định cho nền tảng học. Chọn mục tiêu cần dựa trên nhu cầu người dùng, rủi ro, năng lực hệ thống và khả năng đo đáng tin.
+The figure **99.5% is solely to illustrate reading an SLO**, not a default target for learning platforms. Targets depend on user needs, risk, system capability, and measurement accuracy.
 
-### 5.3. SLA khác SLO thế nào?
+### 5.3. How SLA differs from SLO
 
-- **SLI**: thứ đang được đo.
-- **SLO**: mục tiêu nội bộ/được công bố về chất lượng hoặc mức phục vụ của SLI.
-- **SLA (Service Level Agreement)**: thỏa thuận dịch vụ có điều khoản, nghĩa vụ hoặc hệ quả cụ thể tùy hợp đồng/chính sách.
+- **SLI**: what is measured.
+- **SLO**: internal/published quality or service-level objective for an SLI.
+- **SLA (Service Level Agreement)**: service agreement carrying explicit terms, obligations, or remedies depending on contracts/policies.
 
-SLO có thể là đầu vào để thảo luận SLA, nhưng **không tự biến thành cam kết pháp lý**.
+SLOs can inform SLA discussions, yet **do not automatically become legal commitments**.
 
-### 5.4. Error budget không cho phép bỏ qua chất lượng bắt buộc
+### 5.4. Error budgets never excuse dropping mandatory quality
 
-Nếu đội đặt SLO cho một tỷ lệ thành công, phần sai lệch cho phép trong kỳ có thể được gọi là **error budget**. Nó giúp thảo luận đánh đổi giữa **mức độ ổn định đang đạt** và **rủi ro của các thay đổi mới**.
+Where teams set a target rate, the allowed shortfall is sometimes called an **error budget**. It frames trade-offs between **current stability** and **risk of new changes**.
 
-Tuy nhiên:
+However:
 
-- Error budget **không phải giấy phép** cố ý làm lộ dữ liệu hoặc bỏ kiểm tra phân quyền.
-- Không dùng mức lỗi trung bình của dịch vụ để che một **nhóm nhỏ người học bị hại nghiêm trọng**.
-- Việc SLO đang đạt **không tự chứng minh một rollout mới an toàn**.
-- Với sự cố quyền truy cập hoặc mất dữ liệu, quyết định can thiệp có thể phải dựa vào **mức nghiêm trọng**, không chờ đủ số request để vượt ngưỡng SLO.
+- An error budget is **not a license** to knowingly leak data or skip permission checks.
+- Do not let an overall service average hide a **small subgroup of learners suffering severe harm**.
+- Meeting an SLO **does not by itself prove a new rollout is safe**.
+- For access breaches or data loss, intervention must follow **severity**, without waiting for error counts to exhaust an SLO window.
 
-### 5.5. Phân biệt chỉ số nền với chỉ số tác động
+### 5.5. Distinguish infrastructure health from impact health
 
-Một bản phát hành có thể cần hai lớp dashboard:
+A release may require two dashboard tiers:
 
-1. **Service health:** lỗi, latency, traffic, saturation, queue, DB, trạng thái phụ thuộc.
-2. **Product health:** hành trình mở đúng bài, lỗi dữ liệu, tỷ lệ tiếp tục học thành công, phản hồi hỗ trợ.
+1. **Service health:** errors, latency, traffic, saturation, queues, DB, dependency status.
+2. **Product health:** right-lesson navigation, data errors, successful resume rates, support feedback.
 
-Cải tiến tốt cần xét **độ tin cậy kỹ thuật và kết quả người dùng** cùng nhau. Sự ổn định của máy chủ không tự động là thành công về sản phẩm.
+Sound engineering considers **technical reliability and user outcomes** together. Healthy servers do not automatically mean product success.
 
-## 6. Thiết kế cảnh báo để dẫn tới hành động
+## 6. Designing Actionable Alerts
 
-Một dashboard là nơi nhìn dữ liệu; **alert** chỉ có ích nếu có người tiếp nhận và **hành động phù hợp** khi tín hiệu xảy ra.
+Dashboards display data; **alerts** only help when someone receives them and takes **appropriate action** when triggered.
 
-### 6.1. Một alert nên trả lời gì?
+### 6.1. What should an alert answer?
 
-- **Điều gì xảy ra?** Tên SLI, vùng ảnh hưởng, độ nghiêm trọng, phiên bản/cohort.
-- **Vì sao đáng báo động?** Mức tác động người dùng hoặc rủi ro đang tăng.
-- **Cần làm gì đầu tiên?** Link dashboard, runbook, kiểm tra phụ thuộc, phương án dừng.
-- **Ai nhận?** Người trực, kênh liên hệ hoặc đội chịu trách nhiệm phù hợp.
-- **Khi nào cần nâng cấp xử lý?** Dấu hiệu dữ liệu sai, mất quyền, lỗi diện rộng, không thể khôi phục.
-- **Khi nào alert được coi là giải quyết?** Có bằng chứng dịch vụ và hành vi đã ổn định.
+- **What happened?** SLI name, affected area, severity, version/cohort.
+- **Why does it matter?** Rising user impact or risk.
+- **What to do first?** Dashboard link, runbook, dependency checks, stop mechanism.
+- **Who receives it?** On-call responder, channel, or accountable team.
+- **When to escalate?** Signs of data corruption, permission leaks, broad outage, failed recovery.
+- **When is it resolved?** Evidence that service and behavior stabilized.
 
-### 6.2. Tránh alert fatigue
+### 6.2. Avoiding alert fatigue
 
-Nếu mọi lỗi ngắn đều đánh thức cả đội, người trực có thể mất tin cậy và bỏ sót sự cố quan trọng. Các biện pháp thường dùng:
+If every brief blip wakes the whole team, responders lose trust and miss real incidents. Common safeguards:
 
-- Gắn alert với **tác động đến người dùng hoặc mục tiêu dịch vụ**, không chỉ ngưỡng phần cứng tĩnh.
-- Sử dụng **cửa sổ quan sát và điều kiện dữ liệu đủ mẫu**; tránh phản ứng vì một request lỗi lẻ.
-- Dùng mức cảnh báo khác nhau: trang trực khẩn cấp, thông báo trong giờ làm hoặc dashboard để xem xét.
-- Nhóm các cảnh báo cùng nguyên nhân, hạn chế gửi trùng vô ích.
-- Định kỳ kiểm tra cảnh báo gây nhiễu hoặc không dẫn tới hành động.
+- Tie alerts to **user impact or service objectives**, not static hardware thresholds alone.
+- Use **observation windows and minimum sample conditions**; avoid paging on one stray request.
+- Tier alert severities: urgent paging, business-hours notices, or dashboard review.
+- Group alerts sharing a root cause; suppress noisy duplicates.
+- Periodically prune noisy alerts that lead to no action.
 
-**Không áp dụng mọi ngưỡng cảnh báo như một công thức chung.** Với lỗi bảo mật nghiêm trọng hoặc mất dữ liệu, **một sự kiện được xác nhận** có thể đủ để khởi động xử lý; với tỷ lệ lỗi thông thường cần dữ liệu và baseline phù hợp.
+**Do not treat all alert thresholds identically.** For severe security or data-loss events, **one confirmed event** may trigger immediate action; for normal error rates, use baselines and proper sample windows.
 
-### 6.3. Ngưỡng phát hành là tiêu chí quyết định, không chỉ alert
+### 6.3. Release thresholds are decision criteria, not just alerts
 
-Một rollout cần các hành động **go / pause / rollback / escalate** gắn với tín hiệu. Bảng dưới đây là **chính sách ví dụ giả định** cho một dịch vụ thử nghiệm; không được sao chép con số vào production mà chưa xác thực:
+Rollouts need **go / pause / rollback / escalate** actions tied to signals. Below is a **hypothetical example policy** for a trial service; never copy numbers into production without validation:
 
-| Tín hiệu | Điều kiện giả định trong thử nghiệm | Phản ứng dự kiến |
+| Signal | Hypothetical condition in trial | Expected response |
 | --- | --- | --- |
-| Sai quyền truy cập nội dung riêng được xác nhận. | **Bất kỳ sự kiện có bằng chứng đáng tin**. | **Dừng mở rộng ngay**, giới hạn tác động, kích hoạt quy trình bảo mật/sự cố. |
-| Tiến độ học bị ghi đè hoặc mất dữ liệu được xác nhận. | **Bất kỳ sự kiện ảnh hưởng dữ liệu người dùng thật**. | Tạm dừng đường ghi mới nếu an toàn, bảo toàn bằng chứng, điều tra và chọn phương án phục hồi dữ liệu. |
-| Tỷ lệ lỗi server ở cohort mới tăng khác thường. | Vượt ngưỡng được đội thống nhất **trong cửa sổ và lưu lượng đủ mẫu**. | Tạm dừng rollout, so sánh baseline/cohort; rollback nếu liên hệ thay đổi được xác nhận và an toàn. |
-| Độ trễ mở bài tăng rõ. | p95 vượt ngưỡng nội bộ trong khoảng quan sát phù hợp. | Khoanh vùng API/DB, đánh giá ảnh hưởng; không tự khẳng định nguyên nhân. |
-| Không có telemetry đáng tin. | Tín hiệu quan trọng bị mất trong giai đoạn rollout. | **Không mở rộng rollout** cho tới khi khả năng quan sát được khôi phục hoặc có phương án xác minh tương đương. |
+| Confirmed unauthorized access to private content. | **Any event backed by credible evidence**. | **Halt expansion immediately**, limit blast radius, activate security/incident response. |
+| Confirmed overwritten or lost learning progress. | **Any event affecting real user data**. | Pause new writes if safe, preserve evidence, investigate, pick data-recovery plan. |
+| Server error rate spikes abnormally in new cohort. | Exceeds team-agreed threshold **with sufficient window and traffic**. | Pause rollout, compare baseline/cohort; roll back if confirmed linked to change and safe. |
+| Lesson-open latency rises sharply. | p95 exceeds internal threshold in observation window. | Isolate API/DB, assess impact; avoid premature root-cause claims. |
+| Missing trustworthy telemetry. | Critical signals drop out during rollout. | **Do not expand rollout** until observability returns or equivalent verification exists. |
 
-Một bản phát hành có thể dùng **điều kiện dừng nghiêm ngặt hơn** cho quyền và dữ liệu, và **điều kiện thống kê** cho hiệu năng, lỗi có thể chịu đựng. Hành động cuối cùng phải dựa trên rủi ro thật.
+Releases can apply **stricter stop rules** for permissions and data, and **statistical criteria** for tolerable performance/errors. Final decisions must follow real risk.
 
-## 7. Kế hoạch phát hành cần được thiết kế trước khi nhấn Deploy
+## 7. Release Plans Must Be Designed Before Clicking Deploy
 
-Một kế hoạch tốt là **tập quyết định có thể thực thi**, không phải tài liệu hàng chục trang chỉ để được phê duyệt.
+A good plan is an **executable set of decisions**, not a 40-page document created solely for sign-off.
 
-### 7.1. Các thành phần tối thiểu nên có
+### 7.1. Minimum essential elements
 
-| Thành phần | Câu hỏi bắt buộc trả lời |
+| Element | Mandatory questions to answer |
 | --- | --- |
-| **Phạm vi và mục tiêu** | Thay đổi nào được đưa tới nhóm người dùng nào; giá trị và rủi ro chính là gì? |
-| **Điều kiện sẵn sàng** | Increment đã đạt DoD? Test/kiểm tra chất lượng và các ràng buộc tổ chức đã đạt? |
-| **Phụ thuộc** | DB migration, API đối tác, cấu hình, quyền, dữ liệu, cache, ứng dụng mobile cũ? |
-| **Baseline** | Có biết chất lượng trước thay đổi để so sánh không? Có số liệu đủ tin cậy không? |
-| **Tín hiệu theo dõi** | Dashboard, logs, traces, hành trình synthetic, lỗi dữ liệu, outcome? |
-| **Phương pháp rollout** | Mở theo cohort, canary, blue-green, flag hay triển khai trực tiếp? Vì sao? |
-| **Tiêu chí tiến/dừng** | Khi nào tăng phạm vi, dừng, rollback, roll-forward hoặc nâng cấp sự cố? |
-| **Phương án khôi phục** | Cụ thể thay đổi nào có thể đảo ngược; dữ liệu nào phải được bảo toàn? |
-| **Người chịu trách nhiệm** | Ai thực hiện, ai quyết định, ai được gọi hỗ trợ, ai truyền thông? |
-| **Kiểm tra sau phục hồi** | Làm sao xác nhận hành vi người dùng và dữ liệu thực sự trở lại bình thường? |
-| **Phản hồi sau release** | Bao giờ xem kết quả, kênh phản hồi nào và backlog được cập nhật ra sao? |
+| **Scope and goal** | Which changes go to which users; what are the main value and risks? |
+| **Readiness** | Does Increment meet DoD? Have quality checks and organizational constraints passed? |
+| **Dependencies** | DB migrations, partner APIs, config, permissions, data, caches, old mobile clients? |
+| **Baseline** | Do we know pre-change quality for comparison? Is data trustworthy? |
+| **Monitored signals** | Dashboards, logs, traces, synthetic journeys, data errors, outcomes? |
+| **Rollout method** | Cohort, canary, blue–green, flag, or direct deploy? Why? |
+| **Proceed / stop criteria** | When to expand, pause, roll back, roll forward, or escalate? |
+| **Recovery plan** | Specifically what is reversible; which data must be preserved? |
+| **Accountable people** | Who executes, who decides, who supports, who communicates? |
+| **Post-recovery verification** | How to confirm user behavior and data actually returned to normal? |
+| **Post-release feedback** | When to review results, via which channels, and how backlog updates? |
 
-Không phải thay đổi văn bản giao diện nào cũng cần kế hoạch khôi phục như hệ thống giao dịch tài chính. Mức độ kiểm soát phải **tương xứng mức độ rủi ro**, nhưng các hành động cốt lõi vẫn cần được hiểu trước khi thực hiện.
+Not every minor UI copy tweak needs the recovery plan of a financial ledger. Controls must be **proportional to risk**, yet core actions should still be understood beforehand.
 
-### 7.2. Sơ đồ vòng quyết định phát hành
+### 7.2. Release decision loop diagram
 
 ```mermaid
 flowchart TD
-    A["Đã đạt DoD và kiểm soát phát hành?"] -->|Chưa| B["Hoàn tất điều kiện còn thiếu"]
+    A["Meets DoD and release controls?"] -->|No| B["Complete missing conditions"]
     B --> A
-    A -->|Có| C["Kiểm tra baseline, dashboards, runbook"]
-    C --> D{"Quan sát đã sẵn sàng?"}
-    D -->|Chưa| E["Khôi phục telemetry hoặc kế hoạch đo tương đương"]
+    A -->|Yes| C["Verify baseline, dashboards, runbook"]
+    C --> D{"Observability ready?"}
+    D -->|No| E["Restore telemetry or equivalent check plan"]
     E --> C
-    D -->|Có| F["Triển khai và mở phạm vi nhỏ"]
-    F --> G["Theo dõi SLI, dữ liệu và hành vi người học"]
-    G --> H{"Tín hiệu có chấp nhận được?"}
-    H -->|Có, đủ bằng chứng| I["Mở rộng rollout có kiểm soát"]
+    D -->|Yes| F["Deploy and enable small scope"]
+    F --> G["Monitor SLIs, data, and learner behavior"]
+    G --> H{"Signals acceptable?"}
+    H -->|Yes, enough evidence| I["Expand rollout under control"]
     I --> G
-    H -->|Chưa rõ| J["Tạm dừng và thu thêm bằng chứng"]
+    H -->|Unclear| J["Pause and gather more evidence"]
     J --> G
-    H -->|Không| K["Dừng, giảm tác động và kích hoạt phương án khôi phục"]
-    K --> L["Xác minh dịch vụ + dữ liệu + người dùng"]
-    L --> M["Post-incident/feedback và cải tiến"]
-    I --> N["Đủ phạm vi kế hoạch"]
+    H -->|No| K["Stop, mitigate impact, trigger recovery"]
+    K --> L["Verify service + data + users"]
+    L --> M["Post-incident/feedback and improve"]
+    I --> N["Target plan scope reached"]
     N --> M
 ```
 
-Sơ đồ mô tả **cách ra quyết định**, không phải một hệ thống tự động đã được xây sẵn. Một tổ chức có thể yêu cầu phê duyệt hoặc bước kiểm soát bổ sung, đặc biệt khi thay đổi ảnh hưởng bảo mật hay dữ liệu học viên.
+This diagram illustrates **decision logic**, not an automated system built out of the box. Organizations may require extra approvals or gates, especially when changes affect security or learner data.
 
-## 8. Các kỹ thuật giảm rủi ro phát hành
+## 8. Release Risk-Reduction Techniques
 
 ### 8.1. Canary release
 
-**Canary** đưa thay đổi tới một phần nhỏ lưu lượng hoặc nhóm người dùng rồi quan sát trước khi mở rộng. Lợi ích là **giới hạn phạm vi tác động** trong khi thu dữ liệu thật.
+A **canary** exposes a change to a small fraction of traffic or users and observes before expanding. Benefit: **limits blast radius** while gathering live data.
 
-Nhưng canary chỉ hữu ích khi:
+However, canary works only when:
 
-- Nhóm canary **đủ đại diện** cho hành vi cần kiểm chứng.
-- Có thể phân biệt **phiên bản/cohort** trong telemetry.
-- Quan sát đủ thời gian và đủ giao dịch cho các rủi ro quan trọng.
-- Có cách **dừng mở rộng và giảm tác động**.
-- Biết rằng các lỗi hiếm, lỗi theo chu kỳ hoặc lỗi dữ liệu kéo dài **có thể chưa xuất hiện** ở một mẫu nhỏ.
+- The canary cohort is **representative enough** of behaviors being tested.
+- Telemetry distinguishes **versions/cohorts**.
+- Observation spans enough time and transactions for key risks.
+- Mechanisms exist to **halt expansion and reduce impact**.
+- Teams remember rare, periodic, or slow-acting data bugs **may not appear** in small samples.
 
-Không nên tuyên bố “canary qua” chỉ vì trong vài phút không thấy HTTP 500, trong khi tính năng liên quan tiến độ học có thể cần **nhiều phiên sử dụng hoặc hai thiết bị** để lộ lỗi.
+Never declare "canary passed" after a few minutes of zero HTTP 500s when a progress-tracking feature needs **multiple sessions or two devices** to expose bugs.
 
-### 8.2. Blue-green deployment
+### 8.2. Blue–green deployment
 
-**Blue-green** duy trì hai môi trường/phiên bản phục vụ theo chính sách, cho phép chuyển lưu lượng và có thể chuyển lại khi cần. Điều này hỗ trợ **đảo chiều lưu lượng** nếu phiên bản cũ vẫn tương thích và môi trường còn hoạt động.
+**Blue–green** maintains two serving environments/versions per policy, allowing traffic switching and switching back if needed. This supports **fast traffic reversal** if the old version remains compatible and alive.
 
-Hạn chế quan trọng:
+Critical limits:
 
-- Nếu **schema dữ liệu đã thay không tương thích**, chuyển lưu lượng về bản cũ có thể không an toàn.
-- Dữ liệu sinh trong thời gian dùng bản mới không tự biến mất.
-- Kết nối dài, cache, session và tích hợp ngoài có thể cần xử lý bổ sung.
-- Chi phí duy trì hai môi trường không phải lúc nào cũng phù hợp.
+- If **database schema changed incompatibly**, routing traffic back to the old version may fail.
+- Data created while running the new version does not vanish automatically.
+- Long-lived connections, caches, sessions, and external integrations may need extra handling.
+- Maintaining two full environments is not always cost-effective.
 
-### 8.3. Feature flags và progressive delivery
+### 8.3. Feature flags and progressive delivery
 
-**Feature flag** có thể tách **triển khai mã** khỏi **mở khả năng cho người dùng**. Ví dụ:
+**Feature flags** decouple **code deployment** from **user enablement**. Example:
 
-- Triển khai mã “Tiếp tục học” nhưng mặc định chưa bật.
-- Chỉ bật cho nhóm thử nghiệm phù hợp.
-- Quan sát tỷ lệ sử dụng, lỗi quyền, sai tiến độ.
-- Khi đủ bằng chứng thì mở rộng; nếu có rủi ro, tắt flag để không sử dụng đường xử lý mới.
+- Deploy "Resume learning" code disabled by default.
+- Enable only for an appropriate trial cohort.
+- Monitor usage rates, permission errors, and progress accuracy.
+- Expand upon evidence; if risks appear, turn off the flag to stop routing through the new path.
 
-**Giới hạn:** tắt giao diện không xóa bản ghi tiến độ đã viết sai. Flag ở client **không thay kiểm tra quyền tại server**. Cần xác nhận hành vi của cả **nhánh cũ và nhánh mới**, kế hoạch dọn flag, và tác động tới schema/dữ liệu.
+**Limits:** turning off UI does not erase miswritten progress records. Client-side flags **never replace server-side authorization**. Verify behavior of both **old and new branches**, plan flag cleanup, and assess schema/data effects.
 
-### 8.4. Shadow traffic hoặc dark launch
+### 8.4. Shadow traffic or dark launch
 
-Đối với một số hệ thống, có thể cho bản mới **nhận bản sao yêu cầu** để quan sát mà không ảnh hưởng kết quả người dùng. Nhưng với thao tác ghi tiến độ, sao chép lệnh ghi có thể tạo tác dụng phụ nguy hiểm.
+In some systems, the new version can **receive mirrored requests** for observation without affecting user responses. For progress writes, however, duplicating write commands can cause dangerous side effects.
 
-Chỉ dùng shadow traffic khi:
+Use shadow traffic only when:
 
-- Có cách **chặn tác dụng phụ** và không ghi dữ liệu người dùng ngoài phạm vi thử.
-- Quyền, dữ liệu nhạy cảm và chính sách lưu trữ được bảo vệ.
-- Có tiêu chí so sánh và cách diễn giải sai lệch.
-- Môi trường thử không ảnh hưởng hệ thống sản xuất.
+- Side effects can be **blocked** so no production user data is written outside trial scope.
+- Permissions, sensitive data, and retention policies are protected.
+- Clear comparison criteria and divergence interpretation exist.
+- Shadow load does not degrade production systems.
 
-Không phải mọi tính năng đều phù hợp với shadow hoặc canary; cách phát hành phải được chọn theo **loại tác động và rủi ro thật**.
+Not every feature fits shadow or canary; choose approaches matching **real side effects and risks**.
 
-## 9. Rollback, roll-forward, tắt flag và giảm cấp dịch vụ khác nhau thế nào?
+## 9. How Rollback, Roll-Forward, Disabling Flags, and Graceful Degradation Differ
 
-### 9.1. Không có một nút “Undo” cho toàn bộ sản phẩm
+### 9.1. There is no single "Undo" button for an entire product
 
-| Phương án | Làm gì? | Dùng khi nào có thể phù hợp? | Giới hạn/điều kiện |
+| Option | What does it do? | When may it fit? | Limits / conditions |
 | --- | --- | --- | --- |
-| **Rollback ứng dụng** | Chuyển ứng dụng về phiên bản trước. | Lỗi nằm ở mã mới, bản cũ vẫn tương thích và ổn định. | Không tự hoàn tác dữ liệu, sự kiện đã gửi hoặc cấu hình mới. |
-| **Roll-forward / hotfix** | Triển khai bản sửa mới. | Không thể quay về an toàn hoặc lỗi có bản sửa có thể kiểm chứng nhanh. | Cần kiểm thử, kiểm soát phát hành và theo dõi sau sửa. |
-| **Tắt feature flag** | Ngăn một đường chức năng mới tiếp tục được sử dụng. | Có flag đúng phạm vi và nhánh cũ an toàn. | Không khôi phục dữ liệu đã hỏng, không sửa schema. |
-| **Giảm cấp dịch vụ có kiểm soát** | Tạm ẩn chức năng phụ, dùng read-only hoặc đường an toàn hơn. | Bảo vệ tính toàn vẹn trong khi phần phụ thuộc gặp lỗi. | Phải hiểu ảnh hưởng tới người dùng, tránh trả thành công giả. |
-| **Chuyển lưu lượng** | Đưa request tới phiên bản hoặc vùng còn khỏe. | Có bản/region thay thế và trạng thái tương thích. | Dữ liệu, session và phụ thuộc có thể không đồng bộ. |
-| **Khôi phục từ backup** | Phục hồi dữ liệu về một thời điểm hoặc bản sao đã có. | Mất/hỏng dữ liệu không thể sửa đơn giản bằng mã. | Có thể mất cập nhật hợp lệ sau điểm khôi phục; cần RPO/RTO và đối soát. |
-| **Sửa dữ liệu có kiểm soát** | Khắc phục các bản ghi sai theo quy tắc xác nhận. | Lỗi dữ liệu có phạm vi xác định, có bằng chứng sửa đúng. | Cần backup, audit, kiểm chứng và quyền phù hợp; tránh sửa hàng loạt suy đoán. |
+| **Application rollback** | Switch app back to previous build. | Bug is in new code; old build stays compatible and stable. | Does not undo written data, emitted events, or new configs. |
+| **Roll-forward / hotfix** | Deploy a new fix build. | Cannot revert safely, or bug has a fast, verifiable fix. | Requires testing, release controls, and post-fix monitoring. |
+| **Disable feature flag** | Stop a new feature branch from executing. | Flag scopes the change and legacy path stays safe. | Does not repair corrupted data or revert schemas. |
+| **Controlled degradation** | Hide secondary features, use read-only or safer fallback. | Protect integrity while a dependency fails. | Must understand user impact; never fake success. |
+| **Traffic shifting** | Route requests to healthy version or region. | Alternate healthy build/region exists with compatible state. | Data, sessions, and dependencies may lag or diverge. |
+| **Restore from backup** | Restore data to a point in time or snapshot. | Data loss/corruption unfixable via code alone. | May lose valid updates after restore point; needs RPO/RTO & reconciliation. |
+| **Controlled data repair** | Fix corrupted records via verified rules. | Bounded data bug with proven repair logic. | Needs backups, audit trails, verification, authority; never guess bulk edits. |
 
-### 9.2. Ví dụ: lỗi chọn bài sai nhưng dữ liệu vẫn đúng
+### 9.2. Example: wrong lesson picked, yet stored data remains intact
 
-Nếu bản mới **chỉ đọc và chọn sai bài**, không ghi hỏng tiến độ, tắt flag hoặc rollback ứng dụng có thể đưa người học về đường “Danh sách bài” cũ. Cần kiểm tra:
+If the new build **only reads and picks the wrong lesson** without corrupting progress, disabling the flag or rolling back code returns learners to the old "Lesson list" path. Verify:
 
-- Bản cũ có còn đọc schema và định dạng tiến độ hiện hành không?
-- Có cache tạo ra kết quả cũ bất thường không?
-- Người dùng đang ở phiên học dở có cần làm mới giao diện?
-- Metric thành công có trở lại baseline không?
+- Can the old build still read current schemas and progress formats?
+- Do caches serve stale abnormal results?
+- Do learners mid-session need a UI refresh?
+- Do success metrics return to baseline?
 
-### 9.3. Ví dụ: lỗi ghi đè tiến độ đúng
+### 9.3. Example: valid progress overwritten
 
-Nếu bản mới đã ghi sai dữ liệu, rollback mã có thể **chặn lỗi phát sinh thêm** nhưng không tự lấy lại các bản ghi bị ghi đè. Đội cần:
+If the new build wrote bad records, code rollback can **stop further corruption** yet cannot restore overwritten records. The team must:
 
-1. **Giảm tác động**: tắt đường ghi gây lỗi hoặc chuyển sang chế độ bảo vệ dữ liệu nếu có thể.
-2. **Giữ bằng chứng**: log/audit/event liên quan và bản sao dữ liệu theo chính sách.
-3. **Xác định phạm vi**: tài khoản, khóa, thời điểm và loại bản ghi bị ảnh hưởng.
-4. **Chọn nguồn khôi phục**: sự kiện tin cậy, backup, lịch sử thay đổi hoặc đối soát.
-5. **Kiểm chứng cách sửa** trên dữ liệu phù hợp trước khi áp dụng rộng.
-6. **Thông báo và hỗ trợ người dùng** theo mức ảnh hưởng và yêu cầu tổ chức.
-7. **Xác nhận lại** dữ liệu, đường đọc/ghi, quyền truy cập và các cảnh báo sau phục hồi.
+1. **Contain impact:** disable faulty write path or switch to data-protection mode if safe.
+2. **Preserve evidence:** related logs/audits/events and backups per policy.
+3. **Scope impact:** affected accounts, courses, timestamps, and record types.
+4. **Pick recovery source:** trusted events, backups, change logs, or reconciliation.
+5. **Verify fix** on safe test data before broad execution.
+6. **Notify and support users** per impact and organizational rules.
+7. **Re-verify** data, read/write paths, permissions, and alerts post-recovery.
 
-Không nên “restore toàn bộ DB về hôm qua” khi điều đó có thể **xóa các lượt học hợp lệ của nhiều người khác**. Phương án đúng phải cân nhắc phạm vi và tính toàn vẹn dữ liệu.
+Never "restore the whole DB to yesterday" when that would **erase valid learning activity from unaffected users**. Pick recovery matching scope and integrity.
 
-## 10. Tiến hóa dữ liệu và hợp đồng API để rollback còn khả thi
+## 10. Evolving Data and API Contracts So Rollback Remains Possible
 
-Một trong những nguyên nhân khiến rollback không an toàn là **phiên bản ứng dụng mới thay dữ liệu hoặc API theo cách bản cũ không hiểu**.
+A primary reason rollbacks fail is **new builds changing data or APIs in ways old builds cannot understand**.
 
-### 10.1. Một ví dụ về thay đổi schema tiến độ
+### 10.1. Example of a progress schema change
 
-Phiên bản cũ lưu:
+Old version stores:
 
 ```text
 lesson_progress.completed : boolean
 ```
 
-Phiên bản mới muốn lưu:
+New version wants to store:
 
 ```text
 lesson_progress.status : NOT_STARTED | IN_PROGRESS | COMPLETED
 ```
 
-Nếu triển khai bản mới rồi xóa `completed` ngay, bản ứng dụng cũ có thể không còn đọc được dữ liệu. Nếu người học đang ghi tiến độ trong lúc hai bản cùng chạy, việc đổi schema không có kế hoạch có thể tạo sai lệch.
+If you deploy the new build and immediately drop `completed`, the old app can no longer read data. If learners write progress while both versions coexist, unplanned schema edits create mismatches.
 
-### 10.2. Chiến lược expand–migrate–contract
+### 10.2. Expand–migrate–contract strategy
 
-Một cách tiếp cận phổ biến:
+A common approach:
 
-1. **Expand:** thêm cấu trúc mới nhưng giữ tương thích với ứng dụng đang chạy; xác định cơ chế đọc/ghi hợp lệ trong giai đoạn chuyển tiếp.
-2. **Migrate:** chuyển dữ liệu có kiểm soát, đối soát các bản ghi và xử lý trường hợp không đủ thông tin; theo dõi sai lệch.
-3. **Switch:** chuyển dần đường đọc và ghi sang mô hình mới, kiểm tra hoạt động của phiên bản cũ và mới trong giai đoạn đồng tồn tại.
-4. **Contract:** bỏ trường cũ **chỉ khi** consumer đã di trú, dữ liệu đã được xác nhận và khả năng rollback/roll-forward được đánh giá lại.
+1. **Expand:** add new structures while keeping compatibility with running builds; define valid read/write behavior during overlap.
+2. **Migrate:** backfill/transform data under control, reconcile records, handle missing information safely, and monitor drift.
+3. **Switch:** shift reads and writes gradually to the new model, verifying old and new versions coexisting.
+4. **Contract:** drop old fields **only after** consumers migrated, data is verified, and rollback/roll-forward options are re-evaluated.
 
 ```mermaid
 flowchart LR
-    A["Bản cũ: completed"] --> B["Expand: completed + status"]
-    B --> C["Migrate: chuyển đổi và đối soát"]
-    C --> D["Switch: đọc/ghi theo chính sách mới"]
-    D --> E["Contract: bỏ đường cũ khi an toàn"]
-    B -.-> F["Kiểm tra tương thích giữa phiên bản"]
-    C -.-> G["Giám sát sai lệch và lỗi dữ liệu"]
-    D -.-> H["Kế hoạch rollback/roll-forward khả thi"]
+    A["Old build: completed"] --> B["Expand: completed + status"]
+    B --> C["Migrate: convert and reconcile"]
+    C --> D["Switch: read/write per new policy"]
+    D --> E["Contract: drop legacy path when safe"]
+    B -.-> F["Check cross-version compatibility"]
+    C -.-> G["Monitor drift and data errors"]
+    D -.-> H["Keep rollback/roll-forward viable"]
 ```
 
-**Không được suy đoán dữ liệu không tồn tại:** nếu `completed=false` thì không thể tự biết học viên **chưa bắt đầu** hay **đang dở** nếu bản cũ không ghi thông tin đó. Cần quy tắc chuyển đổi được phê duyệt, nguồn dữ liệu bổ sung hoặc trạng thái chưa xác định an toàn.
+**Never fabricate missing data:** if `completed=false`, you cannot magically tell whether a learner is **not started** or **in progress** if the old system never recorded that distinction. Use approved conversion rules, supplementary sources, or a safe unknown state.
 
-### 10.3. Những thay đổi khó đảo chiều cần được nhận diện sớm
+### 10.3. Hard-to-reverse changes to flag early
 
-- Xóa cột hoặc thay đổi ý nghĩa trường đang có client sử dụng.
-- Gửi thông báo/email hoặc tạo giao dịch với hệ thống ngoài.
-- Thay chính sách quyền hoặc thay đổi token.
-- Di trú dữ liệu không giữ lịch sử.
-- Thay đổi thứ tự hoặc cách xử lý các sự kiện bất đồng bộ.
-- Cache phiên bản cũ và mới lưu những giá trị không tương thích.
+- Dropping columns or changing field semantics used by live clients.
+- Sending emails/notifications or triggering external system transactions.
+- Changing permission policies or token formats.
+- Destructive migrations dropping history.
+- Changing ordering or handling of asynchronous events.
+- Incompatible values cached by old and new builds.
 
-Mỗi hạng mục có thể cần một **phương án riêng**: giữ tương thích, phát hành nhiều giai đoạn, idempotency, audit log, bù trừ nghiệp vụ hoặc roll-forward. Không có một thủ tục rollback mã có thể giải quyết tất cả.
+Each requires its own **mitigation**: preserving compatibility, staged rollouts, idempotency, audit logs, business compensation, or roll-forward. No single code-rollback button solves all of them.
 
-## 11. Backup, restore, RTO và RPO: khôi phục được mới là khả năng thực
+## 11. Backup, Restore, RTO, and RPO: Proven Recovery Is What Counts
 
-**Có bản sao lưu** khác với **đã chứng minh khôi phục được**.
+**Having backups** differs from **having proven you can restore**.
 
-### 11.1. RTO và RPO
+### 11.1. RTO and RPO
 
-- **Recovery Time Objective (RTO):** mục tiêu khoảng thời gian tối đa chấp nhận được để khôi phục dịch vụ sau gián đoạn, theo phạm vi và định nghĩa đã thống nhất.
-- **Recovery Point Objective (RPO):** mục tiêu mức dữ liệu tối đa chấp nhận mất tính theo khoảng thời gian trước sự cố; cần nêu hệ thống, dữ liệu và cách đo rõ.
+- **Recovery Time Objective (RTO):** target maximum acceptable downtime to restore service after disruption, under agreed scope and definitions.
+- **Recovery Point Objective (RPO):** target maximum acceptable data loss measured in time before an incident; requires specifying exact systems, data, and measurement.
 
-Ví dụ **chỉ để minh họa**:
+**Illustrative** example only:
 
-> “Đối với dữ liệu tiến độ học quan trọng, mục tiêu RPO là 15 phút và RTO là 60 phút, trong kịch bản sự cố và điều kiện đã được định nghĩa.”
+> "For critical learning-progress data, target RPO is 15 minutes and RTO is 60 minutes under defined incident scenarios and conditions."
 
-Điều này **không bảo đảm** hệ thống luôn khôi phục đúng những mốc đó; đó là **mục tiêu cần được thiết kế và diễn tập để có bằng chứng**. Nếu người học không thể chấp nhận mất 15 phút tiến độ, RPO như ví dụ có thể không phù hợp.
+This **does not guarantee** the system always hits those marks; they are **targets requiring design and drills to prove**. If learners cannot tolerate losing 15 minutes of progress, that example RPO is unsuitable.
 
-### 11.2. Điều gì cần biết về bản sao lưu?
+### 11.2. What must be known about backups?
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 | --- | --- |
-| Backup dữ liệu nào và theo tần suất nào? | Quyết định mức mất dữ liệu tiềm năng và phạm vi phục hồi. |
-| Backup có toàn vẹn và có thể đọc được không? | Bản sao lưu lỗi hoặc thiếu dữ liệu có thể vô dụng. |
-| Cơ chế point-in-time restore có hỗ trợ không? | Cho phép chọn thời điểm khôi phục phù hợp khi có dữ liệu thay đổi liên tục. |
-| Backup có độc lập khỏi sự cố chính không? | Một lỗi hoặc xóa nhầm có thể lan tới cả bản sao lưu nếu không được bảo vệ. |
-| Ai có quyền restore và cần phê duyệt gì? | Phân tách trách nhiệm, tránh thao tác phá hoại trong lúc áp lực. |
-| Có môi trường diễn tập và kiểm chứng sau restore không? | Tránh phát hiện sự cố quy trình vào lúc khẩn cấp. |
-| Nếu khôi phục thì các cập nhật hợp lệ sau đó xử lý thế nào? | Giảm nguy cơ sửa một lỗi bằng cách tạo mất dữ liệu lớn hơn. |
+| Which data is backed up and how often? | Determines potential data loss and recovery scope. |
+| Are backups intact and readable? | Corrupted or incomplete backups are useless. |
+| Is point-in-time restore supported? | Lets you pick an exact recovery moment for continuous writes. |
+| Are backups isolated from the primary failure? | An accidental delete or bug can wipe backups if unprotected. |
+| Who holds restore permissions and approvals? | Separates duties; prevents destructive mistakes under stress. |
+| Is there a test restore environment and verification? | Avoids discovering broken procedures during an emergency. |
+| How are valid post-incident updates preserved? | Prevents fixing one bug by causing larger data loss. |
 
-### 11.3. Một lần restore test nên chứng minh gì?
+### 11.3. What should a restore test prove?
 
-Một bài diễn tập không chỉ kiểm tra lệnh khôi phục trả về mã thành công. Nó cần xác minh:
+A drill checks more than an exit code 0 on a restore command. It verifies:
 
-1. Bản sao lưu được tìm thấy và **giải mã/đọc được** theo chính sách.
-2. Schema, dữ liệu và các phụ thuộc tương thích.
-3. Các bản ghi trọng yếu có **số lượng/trạng thái đúng**, với kiểm tra mẫu có ý nghĩa.
-4. Quyền truy cập sau khôi phục không mở rộng sai.
-5. Hành trình người học quan trọng hoạt động lại.
-6. Thời gian thực tế và điểm dữ liệu phục hồi được **đo**, đối chiếu mục tiêu RTO/RPO.
-7. Vấn đề phát hiện được **ghi và chuyển thành cải tiến**.
+1. Backup is located and **decrypted/readable** per policy.
+2. Schemas, data, and dependencies are compatible.
+3. Key records have **accurate counts/states** via meaningful sampling checks.
+4. Permissions post-restore do not over-grant access.
+5. Critical learner journeys work again.
+6. Actual restore duration and recovered data timestamp are **measured** against RTO/RPO targets.
+7. Gaps found are **logged and turned into improvements**.
 
-Một quy trình “đã có backup” nhưng **chưa từng restore thành công** là một rủi ro cần được làm rõ trước thay đổi dữ liệu có tác động cao.
+Saying "we have backups" without **ever running a successful restore** is a risk to resolve before high-impact data changes.
 
-## 12. Runbook và xử lý sự cố: biết làm gì trong lúc áp lực
+## 12. Runbooks and Incident Response: Knowing What to Do Under Pressure
 
-**Runbook** là hướng dẫn vận hành cụ thể cho tình huống có thể dự đoán: tín hiệu phát hiện, bước điều tra, cách giảm tác động, hành động khôi phục và kiểm chứng.
+A **runbook** is specific operational guidance for predictable situations: detection signals, investigation steps, impact containment, recovery actions, and verification.
 
-Runbook không phải tài liệu để thay thế phán đoán trong sự cố chưa từng xảy ra. Nó giúp giảm thời gian tìm người, tìm lệnh và tránh quyết định vội khi cần phản ứng.
+Runbooks do not replace human judgment in novel incidents. They cut time spent hunting for people or commands and prevent hasty mistakes under stress.
 
-### 12.1. Mẫu runbook ngắn cho tính năng “Tiếp tục học”
+### 12.1. Short sample runbook for "Resume learning"
 
 ```text
-SỰ CỐ: Tiếp tục học mở sai bài hoặc ghi tiến độ không nhất quán
+INCIDENT: Resume learning opens wrong lesson or writes inconsistent progress
 
-Phát hiện:
-- Alert sai lệch hành vi, xung đột lưu tiến độ, lỗi dữ liệu
-- Ticket hỗ trợ đã xác minh; synthetic journey thất bại
+Detection:
+- Alerts for behavioral anomalies, progress save conflicts, data errors
+- Verified support tickets; synthetic journey failures
 
-Đánh giá ban đầu:
-- Phiên bản/cohort nào bị ảnh hưởng?
-- Có ghi sai dữ liệu hay chỉ chọn sai bài lúc đọc?
-- Có ảnh hưởng quyền truy cập hoặc lộ nội dung riêng không?
+Initial assessment:
+- Which version/cohort is affected?
+- Is data being miswritten or only misread when picking lessons?
+- Any impact on access permissions or private content leaks?
 
-Giảm tác động:
-- Tạm dừng mở rộng rollout
-- Tắt feature flag/đường xử lý mới nếu an toàn
-- Chặn đường ghi gây hại nếu phát hiện mất dữ liệu
-- Nâng cấp sự cố theo mức tác động
+Mitigation:
+- Pause rollout expansion
+- Turn off feature flag/new path if safe
+- Block faulty write path if data loss detected
+- Escalate incident per impact severity
 
-Khôi phục:
-- Chọn rollback mã, roll-forward hoặc sửa dữ liệu có kiểm soát
-- Kiểm tra tương thích schema, API và phiên bản client
-- Không restore dữ liệu hàng loạt trước khi xác định phạm vi
+Recovery:
+- Pick code rollback, roll-forward, or controlled data repair
+- Verify schema, API, and client-version compatibility
+- Never bulk-restore data before scoping impact
 
-Xác minh:
-- Người có quyền mở đúng bài, người không có quyền bị từ chối
-- Dữ liệu tiến độ không bị ghi đè sai
-- Metrics/logs/traces và synthetic checks trở lại trạng thái chấp nhận
-- Kênh hỗ trợ xác nhận phạm vi ảnh hưởng đã được xử lý
+Verification:
+- Authorized users open right lesson; unauthorized users denied
+- Progress records are not overwritten wrongly
+- Metrics/logs/traces and synthetic checks return to acceptable levels
+- Support confirms affected scope addressed
 
-Sau sự cố:
-- Lưu timeline và quyết định, cập nhật kiểm thử/alert/runbook/backlog
+Post-incident:
+- Preserve timeline and decisions; update tests/alerts/runbooks/backlog
 ```
 
-Đây là **mẫu thực hành**, không phải runbook đủ để vận hành ngay trong một hệ thống thật. Đội cần thêm công cụ, địa chỉ dashboard, quyền thực hiện, người trực, cách liên lạc, quy tắc rollback và tình huống ngoại lệ tương ứng.
+This is a **practice template**, not a production-ready runbook. Real runbooks need actual tools, dashboard links, permissions, on-call contacts, escalation paths, rollback rules, and edge cases.
 
-### 12.2. Phân vai khi có sự cố
+### 12.2. Incident roles
 
-Trong một tổ chức, có thể cần:
+Within an organization, incidents may need:
 
-- **Người điều phối sự cố (incident lead/commander):** giữ bức tranh chung, ưu tiên giảm tác động, điều phối quyết định.
-- **Người điều tra kỹ thuật:** tìm nguyên nhân, đề xuất rollback/roll-forward, kiểm chứng khôi phục.
-- **Người phụ trách truyền thông:** thông báo có kiểm chứng cho khách hàng, hỗ trợ, stakeholders theo kênh phù hợp.
-- **Người chịu trách nhiệm nghiệp vụ/dữ liệu:** làm rõ chính sách quyền, dữ liệu, giá trị và tác động tới người học.
+- **Incident lead / commander:** holds big picture, prioritizes containment, coordinates decisions.
+- **Technical investigator:** finds causes, proposes rollback/roll-forward, verifies recovery.
+- **Communications lead:** shares verified updates with customers, support, and stakeholders via proper channels.
+- **Business / data owner:** clarifies permission policies, data rules, value, and learner impact.
 
-Tên vai trò và cơ chế phân công **không phải quy định của Scrum Guide**. Với đội nhỏ, một người có thể đảm nhiệm nhiều việc, nhưng cần tránh **không ai chịu trách nhiệm quyết định** hoặc mọi người cùng phát lệnh mâu thuẫn.
+Role names and assignments **are not prescribed by the Scrum Guide**. In small teams, one person may wear multiple hats, yet avoid **nobody owning decisions** or conflicting commands flying around.
 
-### 12.3. Hành động ưu tiên khi chưa biết nguyên nhân
+### 12.3. Priority actions before root cause is known
 
-Trong sự cố ảnh hưởng lớn, thứ tự thực dụng thường là:
+In major incidents, a pragmatic order is:
 
-1. **Bảo vệ người dùng và dữ liệu**, giảm phạm vi tác động.
-2. **Khôi phục dịch vụ ở trạng thái an toàn** nếu có phương án đã được kiểm chứng.
-3. Thu thập thêm bằng chứng để chẩn đoán và sửa bền vững.
-4. Truyền thông kịp thời, trung thực về **điều đã biết/chưa biết**.
-5. Sau khi ổn định, phân tích nguyên nhân, yếu tố góp phần và hành động phòng tái phát.
+1. **Protect users and data**, shrink blast radius.
+2. **Restore service to a safe state** if a verified option exists.
+3. Gather further evidence for diagnosis and durable fixes.
+4. Communicate promptly and honestly about **what is known vs. unknown**.
+5. After stabilizing, analyze causes, contributing factors, and recurrence prevention.
 
-Không nên trì hoãn giảm tác động chỉ để tìm cho ra “ai gây ra lỗi”. **Postmortem không đổ lỗi cá nhân** tạo điều kiện báo cáo sự thật và cải thiện hệ thống; điều đó không loại bỏ trách nhiệm thực thi và kiểm soát cần thiết.
+Never delay containment just to pinpoint "who wrote the bug." **Blameless postmortems** encourage honest reporting and systemic fixes without removing execution accountability and needed controls.
 
-## 13. Ví dụ xuyên suốt: kế hoạch phát hành “Tiếp tục học” có khả năng khôi phục
+## 13. End-to-End Example: Recoverable Release Plan for "Resume Learning"
 
-### 13.1. Bối cảnh và phạm vi
+### 13.1. Context and scope
 
-Một Scrum Team phát triển nền tảng học trực tuyến đã có:
+A Scrum Team building an online learning platform already has:
 
-- Ghi danh khóa miễn phí và cấp quyền mở bài.
-- Lưu trạng thái hoàn thành bài học ở phiên bản cũ.
-- API tiến độ và ứng dụng web đang phục vụ người học.
+- Free course enrollment and lesson access permissions.
+- Legacy lesson-completion persistence.
+- Progress API and web app serving learners.
 
-Nhóm chuẩn bị phát hành **“Tiếp tục học”**: khi học viên mở lại khóa, hệ thống hiển thị lựa chọn dẫn tới bài chưa hoàn thành gần nhất theo quy tắc sản phẩm đã chốt.
+The team prepares to release **"Resume learning"**: when a learner reopens a course, the system surfaces an action leading to the most recent unfinished lesson per agreed product rules.
 
-**Mục tiêu sản phẩm:** giảm công sức tìm lại bài và cải thiện trải nghiệm quay lại học.
+**Product goal:** reduce effort finding lessons again and improve return-to-study experience.
 
-**Các rủi ro chính:**
+**Key risks:**
 
-1. Chọn sai bài khi có nhiều bài đang dở.
-2. Mất hoặc ghi đè tiến độ do yêu cầu đồng thời từ hai thiết bị.
-3. Người học đã mất quyền vẫn xem được nội dung qua đường dẫn cũ.
-4. Client cũ không hiểu schema tiến độ mới.
-5. Giao diện “Tiếp tục học” gây tăng độ trễ mở khóa.
-6. Không thể rollback an toàn nếu bản mới đã ghi dữ liệu khác định dạng.
+1. Picking the wrong lesson when multiple lessons are unfinished.
+2. Losing or overwriting progress via concurrent updates from two devices.
+3. Learners who lost access still reaching content via cached/old links.
+4. Old clients failing to understand new progress schemas.
+5. The "Resume learning" UI slowing down course page loads.
+6. Inability to roll back safely if the new build writes incompatible record formats.
 
-### 13.2. Cùng làm rõ hành vi trước khi phát hành
+### 13.2. Clarifying behavior together before release
 
-Một số acceptance criteria minh họa:
+Illustrative acceptance criteria:
 
 ```gherkin
-Feature: Tiếp tục bài học đang dở
+Feature: Resume unfinished lesson
 
-  Scenario: Có bài đang dở và còn quyền truy cập
-    Given Lan đã đăng nhập và có quyền hợp lệ với khóa "Java nhập môn"
-    And Lan có một bài chưa hoàn thành được chọn theo quy tắc đã chốt
-    When Lan mở trang khóa học
-    Then Lan thấy hành động "Tiếp tục học"
-    And hành động dẫn đến đúng bài đang dở
+  Scenario: Has unfinished lesson and valid access
+    Given Lan is logged in and has valid access to "Introductory Java"
+    And Lan has an unfinished lesson selected per agreed rules
+    When Lan opens the course page
+    Then Lan sees the "Resume learning" action
+    And the action opens the exact unfinished lesson
 
-  Scenario: Không còn quyền truy cập
-    Given Lan không còn quyền xem nội dung riêng của khóa
-    When Lan dùng đường dẫn cũ để mở bài đang dở
-    Then hệ thống từ chối truy cập nội dung riêng
+  Scenario: No longer has access permission
+    Given Lan no longer has permission to view private course content
+    When Lan uses an old link to open the unfinished lesson
+    Then the system denies access to the private content
 
-  Scenario: Cập nhật tiến độ từ dữ liệu cũ
-    Given Lan có tiến độ hợp lệ được lưu từ phiên bản trước
-    When Lan mở lại khóa ở phiên bản mới
-    Then hệ thống đọc đúng trạng thái được hỗ trợ
-    And không tự đánh dấu hoàn thành một bài chưa đủ điều kiện
+  Scenario: Updating progress from legacy records
+    Given Lan has valid progress saved by the prior version
+    When Lan reopens the course in the new version
+    Then the system reads supported states accurately
+    And never auto-marks an incomplete lesson as completed
 ```
 
-Các kịch bản trên phải được **làm rõ bằng ví dụ thật của nghiệp vụ**. Chúng chưa kiểm tra đủ tình huống hai thiết bị, sự kiện gửi lặp hay bất định của đồng bộ dữ liệu; cần kiểm tra theo rủi ro trong các tầng phù hợp.
+Scenarios must be **grounded in real business examples**. They do not yet cover two-device concurrency, duplicate events, or sync edge cases—test those proportionally across appropriate layers.
 
-### 13.3. Bảng kế hoạch phát hành minh họa
+### 13.3. Illustrative release plan table
 
-| Hạng mục | Kế hoạch ví dụ |
+| Item | Example plan |
 | --- | --- |
-| **Thay đổi** | Mở “Tiếp tục học” với đường đọc tiến độ mới; không thay chính sách quyền. |
-| **Chất lượng trước release** | Increment đáp ứng DoD; có test quyền, hồi quy, tích hợp dữ liệu, client cũ và tình huống đồng thời cần thiết. |
-| **Phạm vi đầu** | Một nhóm thử nghiệm được phép, có đủ hành vi quan sát và cơ chế liên hệ hỗ trợ. |
-| **Mở rộng** | Tăng phạm vi sau các vòng quan sát có đủ bằng chứng; không có tỷ lệ canary “chuẩn” bắt buộc. |
-| **Observability** | Dashboard theo cohort/version, success theo nghiệp vụ, errors, latency, progress conflicts, quyền truy cập, synthetic journey. |
-| **Tín hiệu dừng** | Sai quyền/mất dữ liệu được xác nhận; độ trễ hoặc tỷ lệ lỗi vượt chính sách đã chốt; telemetry không đáng tin. |
-| **Giảm tác động** | Tạm dừng rollout; tắt nhánh “Tiếp tục học” nếu dữ liệu và quyền vẫn an toàn; khoanh vùng đường ghi. |
-| **Khôi phục** | Rollback/roll-forward theo tương thích schema; dữ liệu sai cần quy trình đối soát riêng, không tự restore toàn DB. |
-| **Người ra quyết định** | Người được phân quyền vận hành phối hợp Developers; Product Owner tham gia đánh giá tác động giá trị/phạm vi. |
-| **Xác minh** | Học viên có quyền mở đúng bài, không có quyền bị từ chối, tiến độ không mất, chỉ số trở lại mức chấp nhận. |
-| **Phản hồi sản phẩm** | Xem hành vi quay lại học, phản hồi hỗ trợ và quyết định tiếp theo trong Product Backlog. |
+| **Change** | Enable "Resume learning" with new progress read path; permission policies unchanged. |
+| **Pre-release quality** | Increment meets DoD; permission, regression, data integration, old-client, and concurrency tests pass. |
+| **Initial scope** | Authorized trial cohort with full observability and support contact paths. |
+| **Expansion** | Grow scope after observation rounds yield enough evidence; no forced standard canary %. |
+| **Observability** | Dashboards by cohort/version, business success, errors, latency, progress conflicts, access denials, synthetic journeys. |
+| **Stop signals** | Confirmed permission/data loss; latency or error rate breaching agreed policy; unreliable telemetry. |
+| **Containment** | Pause rollout; disable "Resume learning" branch if data and permissions remain safe; isolate write path. |
+| **Recovery** | Rollback/roll-forward per schema compatibility; corrupted data follows separate reconciliation, never blind full DB restore. |
+| **Decision-makers** | Authorized ops collaborating with Developers; PO assesses value/scope impact. |
+| **Verification** | Authorized learners open right lesson, unauthorized denied, zero progress loss, metrics return acceptable. |
+| **Product feedback** | Inspect return-to-study behavior, support input, and next Product Backlog decisions. |
 
-**Đây là kế hoạch minh họa**, không thay thế các thẩm quyền và thủ tục đã được tổ chức phê duyệt.
+**This is an illustrative plan**, not a substitute for organizationally approved authorities and procedures.
 
-### 13.4. Theo dõi sau triển khai theo hai nhóm
+### 13.4. Post-deploy monitoring in two groups
 
-**Tín hiệu an toàn/độ tin cậy:**
+**Safety / reliability signals:**
 
-- Lỗi quyền truy cập và truy cập trái phép.
-- Xung đột, mất dữ liệu hoặc cập nhật tiến độ không nhất quán.
-- Tỷ lệ yêu cầu lỗi, độ trễ, timeout và lỗi DB.
-- Chất lượng synthetic journey, logs/traces và khả năng nhận alert.
+- Permission errors and unauthorized accesses.
+- Conflicts, data loss, or inconsistent progress writes.
+- Request failure rates, latency, timeouts, and DB errors.
+- Synthetic journey health, logs/traces, and alert delivery.
 
-**Tín hiệu tác động sản phẩm:**
+**Product impact signals:**
 
-- Học viên có sử dụng “Tiếp tục học” hay không.
-- Họ có mở đúng bài và tiếp tục một phiên học hữu ích không.
-- Có giảm bước tìm bài theo quan sát phù hợp không.
-- Phản hồi hỗ trợ có cho thấy khó hiểu, nhầm bài hoặc mất tiến độ không.
+- Whether learners actually use "Resume learning."
+- Whether they open the right lesson and continue a meaningful session.
+- Observable drop in lesson-finding steps.
+- Whether support feedback indicates confusion, wrong lessons, or lost progress.
 
-Một chức năng có thể **an toàn** nhưng **ít tạo giá trị**; hoặc có vẻ được dùng nhiều nhưng gây lỗi dữ liệu. Đội phải xem cả hai nhóm tín hiệu, không đánh đổi trách nhiệm vận hành lấy một chỉ số tăng trưởng.
+A feature can be **safe** yet **deliver little value**; or appear heavily used while corrupting data. Teams must watch both signal groups without trading operational safety for growth numbers.
 
-### 13.5. Ba kịch bản phản ứng
+### 13.5. Three response scenarios
 
-**Kịch bản A — Độ trễ tăng, dữ liệu vẫn đúng:** tạm dừng mở rộng, so sánh phiên bản/cohort và trace; cân nhắc tối ưu hoặc rollback mã nếu an toàn. Không nhất thiết khôi phục DB.
+**Scenario A — Latency spikes, data still accurate:** pause expansion, compare builds/cohorts and traces; optimize or roll back code if safe. No DB restore needed.
 
-**Kịch bản B — Sai bài do thuật toán đọc, dữ liệu vẫn đúng:** tắt flag đường chọn bài mới, để người học mở từ danh sách bài cũ; kiểm chứng không lộ quyền và xem xét roll-forward một bản sửa có test.
+**Scenario B — Wrong lesson picked by read algorithm, data intact:** turn off new selector flag so learners use legacy "Lesson list"; verify zero permission leaks and prepare a tested roll-forward fix.
 
-**Kịch bản C — Ghi đè tiến độ ở hai thiết bị:** dừng đường ghi gây lỗi, giữ audit/bằng chứng, xác định bản ghi chịu ảnh hưởng, phối hợp quy tắc dữ liệu và sửa/khôi phục có kiểm chứng. **Rollback mã là chưa đủ** nếu dữ liệu đã bị ghi sai.
+**Scenario C — Progress overwritten across two devices:** halt faulty write path, preserve audits/evidence, scope affected records, align with data rules, and execute verified repair/recovery. **Code rollback is insufficient** once data was overwritten.
 
-Sự khác nhau giữa ba kịch bản là minh chứng vì sao phương án khôi phục **phải gắn với cơ chế lỗi**, không chỉ tên tính năng.
+The contrast across all three scenarios shows why recovery plans **must match failure mechanisms**, not just feature names.
 
-## 14. Một checklist release có quan sát và khả năng khôi phục
+## 14. A Release Checklist With Observability and Recoverability
 
-Đội có thể dùng mẫu ngắn dưới đây trong công việc. Nó là **ví dụ tùy chọn**, không phải checklist Scrum Guide bắt buộc hoặc chuẩn pháp lý của mọi tổ chức.
-
-```text
-PHÁT HÀNH: [Tên thay đổi, phiên bản, môi trường]
-
-1. GIÁ TRỊ VÀ PHẠM VI
-[ ] Mục tiêu người dùng và phạm vi rollout rõ ràng.
-[ ] Người chịu trách nhiệm sản phẩm và kỹ thuật được xác định.
-[ ] Các tình huống nghiệp vụ quan trọng đã được xác nhận.
-
-2. CHẤT LƯỢNG / PHỤ THUỘC
-[ ] Increment đáp ứng Definition of Done/chính sách chất lượng.
-[ ] Kiểm thử quyền, dữ liệu, tích hợp và hồi quy liên quan đạt.
-[ ] DB schema, API/client cũ và cấu hình đã được kiểm tra tương thích.
-[ ] Rủi ro và phụ thuộc còn lại minh bạch, có quyết định phù hợp.
-
-3. QUAN SÁT HỆ THỐNG
-[ ] Dashboard và baseline đủ tin cậy, có nhãn version/cohort.
-[ ] Có tín hiệu kỹ thuật và tín hiệu hành vi người dùng.
-[ ] Alert hành động được, người nhận và runbook đã được xác nhận.
-[ ] Tín hiệu quan trọng không làm lộ dữ liệu riêng tư.
-
-4. ROLLOUT VÀ KHÔI PHỤC
-[ ] Phương án rollout có giới hạn tác động khi phù hợp.
-[ ] Điều kiện tiếp tục/tạm dừng/rollback được ghi rõ.
-[ ] Đã phân biệt rollback mã, tắt flag, sửa dữ liệu và restore.
-[ ] Backup, tương thích và quyền khôi phục đã được kiểm tra theo rủi ro.
-[ ] Người thực hiện, người quyết định và kênh liên lạc sẵn sàng.
-
-5. XÁC MINH VÀ PHẢN HỒI
-[ ] Có bước xác minh hành trình và dữ liệu sau từng giai đoạn.
-[ ] Có cách truyền thông khi sự cố và nhận phản hồi hỗ trợ.
-[ ] Có lịch/điều kiện xem lại outcome và quyết định Product Backlog.
-```
-
-Checklist không nên là cơ chế “tick cho đủ”. Mỗi ô cần **bằng chứng hoặc người chịu trách nhiệm**; những mục không áp dụng nên có lý do rõ, không biến thành khoảng trống mơ hồ.
-
-## 15. Phát hành an toàn khi hệ thống có ít lưu lượng
-
-Một lỗi khó của canary và monitoring là **không đủ dữ liệu**. Giả sử nhóm thử nghiệm chỉ có vài lượt mở bài trong một giờ. Không thấy lỗi không có nghĩa **xác suất lỗi đã rất nhỏ**.
-
-### 15.1. Ngưỡng thống kê có thể thiếu ý nghĩa
-
-Nếu chỉ có 5 yêu cầu, 0 lỗi quan sát được **không chứng minh** tỷ lệ lỗi bằng 0. Ngược lại, một yêu cầu thất bại có thể tạo tỷ lệ 20% rất lớn nhưng vẫn chưa cho biết lỗi có phổ biến ở tải thực không.
-
-Khi thiếu dữ liệu:
-
-- Giữ rollout ở phạm vi nhỏ lâu hơn nếu phù hợp với hành vi và mức rủi ro.
-- Thêm **synthetic checks** cho hành trình quan trọng.
-- Kết hợp unit/integration/security tests và kiểm thử khám phá.
-- Xem những lỗi có **mức nghiêm trọng cao** độc lập với số mẫu.
-- Ghi rõ “**chưa đủ dữ liệu để kết luận**” thay vì nói canary thành công tuyệt đối.
-
-### 15.2. Theo dõi sai lệch theo phân đoạn
-
-Một thay đổi có thể hoạt động tốt với người học một thiết bị nhưng sai với người học đa thiết bị. Tỷ lệ lỗi chung thấp có thể che vấn đề ở **nhóm nhỏ nhưng quan trọng**.
-
-Phân đoạn hợp lý theo:
-
-- Loại thiết bị/trình duyệt.
-- Loại khóa hoặc luồng có ràng buộc khác nhau.
-- Phiên bản ứng dụng.
-- Cohort rollout.
-- Loại thao tác và trạng thái quyền.
-
-Chỉ thu thập các thuộc tính **cần thiết và được phép**; tránh dùng phân đoạn định danh cá nhân hoặc nhãn quá chi tiết gây rủi ro riêng tư/chi phí.
-
-## 16. Diễn tập khôi phục và học từ sự cố
-
-Khả năng khôi phục giống một tính năng chất lượng: **phải được kiểm chứng**.
-
-### 16.1. Các cấp diễn tập
-
-| Hình thức | Mục đích | Ví dụ |
-| --- | --- | --- |
-| **Tabletop exercise** | Kiểm tra người, quyết định, kênh liên hệ và tài liệu. | Cả đội cùng xử lý giả định mất dữ liệu tiến độ, không thao tác trên hệ thống thật. |
-| **Runbook walkthrough** | Xem quy trình có còn dùng được không. | Xác nhận dashboard, quyền truy cập và lệnh rollback còn đúng. |
-| **Restore test trên môi trường cô lập** | Chứng minh backup đọc và phục hồi dữ liệu được. | Khôi phục bản dữ liệu thử và chạy kiểm tra toàn vẹn. |
-| **Game day / failure drill có kiểm soát** | Thử phản ứng hệ thống và con người trước sự cố giả lập. | Mất phụ thuộc DB trong môi trường kiểm soát, theo dõi cảnh báo và khôi phục. |
-| **Review sự cố thật** | Học từ yếu tố kỹ thuật và tổ chức đã góp phần tạo lỗi. | Cải thiện kiểm thử đồng thời, alert và kế hoạch rollout. |
-
-Không được thực hiện **diễn tập phá hoại ở production tùy tiện**. Mọi thử nghiệm cần giới hạn tác động, được phép thực hiện và có phương án dừng/khôi phục.
-
-### 16.2. Đo kết quả diễn tập đúng cách
-
-Có thể theo dõi:
-
-- **Thời gian phát hiện** kể từ khi điều kiện lỗi xuất hiện.
-- **Thời gian xác nhận tác động** và biết nhóm người dùng bị ảnh hưởng.
-- **Thời gian giảm tác động** bằng tắt flag, chuyển lưu lượng hoặc cách khác.
-- **Thời gian phục hồi dịch vụ** và **mốc dữ liệu** thực sự được khôi phục.
-- Các bước runbook bị thiếu, quyền truy cập bị chặn hoặc cảnh báo không hoạt động.
-- Lỗi lặp lại do cơ chế hệ thống chưa được cải thiện.
-
-Định nghĩa các thời điểm đo phải thống nhất. Không nên chỉ báo “RTO đã đạt” nếu các trang vẫn hoạt động nhưng **dữ liệu tiến độ sai hoặc quyền chưa được kiểm tra**.
-
-### 16.3. Postmortem tạo thay đổi thật
-
-Một buổi xem lại có ích tập trung vào:
-
-1. **Timeline có bằng chứng**: thay đổi gì, tín hiệu nào xuất hiện khi nào, quyết định nào đã được đưa ra.
-2. **Tác động thực tế**: bao nhiêu người/hành trình/dữ liệu chịu ảnh hưởng, còn điều gì chưa biết.
-3. **Yếu tố góp phần**: giả định nghiệp vụ, kiểm thử, thiết kế dữ liệu, telemetry, quy trình phát hành, quyền quyết định.
-4. **Điều đã hoạt động tốt**: phát hiện sớm, hỗ trợ chéo, feature flag hữu ích, khả năng chuyển lưu lượng.
-5. **Hành động cải tiến có người chịu trách nhiệm**: kiểm thử, alert, schema migration, runbook, phương án phục hồi.
-6. **Cách xác minh hành động có tác dụng**: diễn tập lại, theo dõi lỗi tái phát, kiểm tra số liệu.
-
-Postmortem **không đổ lỗi** không có nghĩa bỏ qua việc đánh giá những quyết định không phù hợp. Mục đích là tăng khả năng **học, phát hiện và ngăn sự cố lặp lại**, không tạo một báo cáo chỉ để lưu.
-
-## 17. Gắn quan sát và khôi phục với Agile, Scrum, Kanban, XP và DevOps
-
-Một kế hoạch phát hành có khả năng quan sát và khôi phục là cầu nối giữa **phần mềm đã xây** và **giá trị đã thực sự đến người dùng**.
-
-| Cách tiếp cận | Đóng góp phù hợp | Không nên nhầm |
-| --- | --- | --- |
-| **Agile** | Giao phần mềm sớm, phản hồi nhanh, thích nghi khi bằng chứng thay đổi. | “Đón nhận thay đổi” không đồng nghĩa chấp nhận sự cố dữ liệu không kiểm soát. |
-| **Scrum** | Product Goal/Sprint Goal, Increment đạt DoD, Sprint Review nhận phản hồi và Retrospective cải tiến. | Scrum không bắt buộc công cụ logging, canary hoặc chỉ được release cuối Sprint. |
-| **Kanban** | Minh bạch workflow và điểm chờ phát hành, WIP, work item age, cycle time và chính sách xử lý việc khẩn. | Flow metrics không tự chứng minh độ tin cậy và giá trị người dùng. |
-| **XP** | TDD, refactoring, CI, phát hành nhỏ và kiểm thử giúp thay đổi có thể khôi phục, sửa lỗi nhanh. | Unit tests xanh không chứng minh rollback dữ liệu an toàn. |
-| **Lean** | Nhìn toàn dòng từ ý tưởng tới người dùng, giảm chờ và việc làm lại, bảo vệ giá trị. | Không dùng “giảm lãng phí” để bỏ đánh giá rủi ro hoặc backup. |
-| **DevOps/SRE** | Quan sát, tự động hóa, độ tin cậy, xử lý sự cố, khôi phục và vòng phản hồi vận hành. | Không phải chỉ mua công cụ monitoring hoặc tạo một chức danh mới. |
-
-### 17.1. Release feedback làm thay đổi Product Backlog
-
-Giả sử phiên bản “Tiếp tục học” không lỗi nhưng học viên hiếm khi sử dụng vì nút nằm ở vị trí khó thấy. Đây có thể là **vấn đề giá trị/trải nghiệm**, không phải lỗi server.
-
-Product Owner có thể dùng phản hồi và dữ liệu để ưu tiên cải thiện luồng thay vì thêm tính năng mới. Developers xác định lát giá trị, kiểm thử và kế hoạch phát hành tiếp theo; Scrum Team xem kết quả thực ở Sprint Review.
-
-Ngược lại, nếu lỗi tiến độ làm người học mất dữ liệu, ưu tiên có thể chuyển sang **khôi phục tính toàn vẹn và độ tin cậy** trước khi tối ưu tỷ lệ nhấn nút.
-
-### 17.2. Dùng flow để nhận diện điểm chờ phát hành
-
-Một đội thấy:
+Teams may use the short template below. It is an **optional example**, not a mandatory Scrum Guide checklist or universal legal standard.
 
 ```text
-Đã qua kiểm thử → Chờ quyền triển khai → Đang triển khai
-                → Chờ xác minh → Theo dõi → Hoàn thành
+RELEASE: [Change name, version, environment]
+
+1. VALUE AND SCOPE
+[ ] User goal and rollout scope are clear.
+[ ] Product and technical owners are identified.
+[ ] Critical business scenarios are confirmed.
+
+2. QUALITY / DEPENDENCIES
+[ ] Increment meets Definition of Done / quality policies.
+[ ] Relevant permission, data, integration, and regression tests pass.
+[ ] DB schema, legacy APIs/clients, and configs checked for compatibility.
+[ ] Remaining risks and dependencies are transparent with decisions.
+
+3. SYSTEM OBSERVABILITY
+[ ] Dashboards and baselines are trustworthy, tagged by version/cohort.
+[ ] Both technical signals and user behavioral signals exist.
+[ ] Actionable alerts, recipients, and runbooks are confirmed.
+[ ] Signals expose no private data.
+
+4. ROLLOUT AND RECOVERY
+[ ] Rollout limits blast radius where suitable.
+[ ] Proceed / pause / rollback conditions are written clearly.
+[ ] Distinguished code rollback, flag disable, data repair, and restore.
+[ ] Backups, compatibility, and restore authority checked by risk.
+[ ] Operators, decision-makers, and comms channels ready.
+
+5. VERIFICATION AND FEEDBACK
+[ ] Journey and data verified after each rollout wave.
+[ ] Incident comms and support feedback channels ready.
+[ ] Schedule/conditions set to review outcomes and Product Backlog.
 ```
 
-Kanban có thể làm rõ nơi công việc chờ, số hạng mục dở, tuổi hạng mục và chính sách nhận việc. Điều này giúp cải thiện tốc độ giao hàng **mà không bỏ bước kiểm soát cần thiết**. Có thể tự động hóa kiểm tra lặp lại, chuẩn bị quyền và runbook sớm, thay vì cắt bỏ quan sát hậu triển khai.
+Checklists should never be "tick-the-box" rituals. Every box needs **evidence or an accountable owner**; non-applicable items should note clear reasons rather than leaving vague gaps.
 
-### 17.3. Mục tiêu cuối cùng là phản hồi có thể hành động
+## 15. Releasing Safely in Low-Traffic Systems
 
-Thời gian từ một thay đổi tới **tín hiệu đáng tin** càng dài, đội càng dễ xây tiếp trên giả định sai. Phát hành nhỏ, telemetry có ngữ cảnh và phương án khôi phục giúp đội **học nhanh trong giới hạn rủi ro có thể chấp nhận**.
+A tricky limitation of canary rollouts and monitoring is **insufficient data**. Suppose a pilot cohort sees only a handful of lesson opens per hour. Seeing zero errors does not mean **error probability is tiny**.
 
-## 18. Những ngộ nhận và sai lầm phổ biến
+### 15.1. Statistical thresholds can lack meaning
 
-### Sai lầm 1 — “Deploy xanh nghĩa là release thành công”
+With only 5 requests, 0 observed errors **does not prove** a 0% error rate. Conversely, 1 failed request creates a scary 20% rate yet tells little about behavior under real load.
 
-**Vấn đề:** quy trình chỉ chứng minh artifact đã triển khai, không chứng minh hành vi người dùng đúng.
+When traffic is low:
 
-**Khắc phục:** xác minh luồng quan trọng, tín hiệu nghiệp vụ, lỗi quyền và dữ liệu sau khi triển khai.
+- Keep narrow rollouts active longer if appropriate for the behavior and risk.
+- Add **synthetic checks** covering critical journeys.
+- Combine unit/integration/security tests with exploratory testing.
+- Act on **high-severity errors** independently of sample size.
+- State "**insufficient data to conclude**" rather than claiming canary proved total safety.
 
-### Sai lầm 2 — “Có dashboard CPU là đã observability”
+### 15.2. Watch divergence across segments
 
-**Vấn đề:** CPU bình thường nhưng hệ thống vẫn có thể trả sai bài với HTTP 200.
+A change may work fine for single-device learners yet fail for multi-device learners. Low overall error rates can mask problems in **small yet critical subgroups**.
 
-**Khắc phục:** gắn metrics–logs–traces với **hành trình và quy tắc sản phẩm**; có ngữ cảnh phiên bản và cohort.
+Reasonable segments include:
 
-### Sai lầm 3 — “Có log càng nhiều càng tốt”
+- Device / browser type.
+- Course types or differently constrained flows.
+- Application version.
+- Rollout cohort.
+- Action type and permission state.
 
-**Vấn đề:** dữ liệu nhạy cảm, chi phí lớn, nhiều nhiễu và khó tìm nguyên nhân.
+Collect only **necessary, authorized attributes**; avoid personal identifiers or overly fine labels creating privacy/cost risks.
 
-**Khắc phục:** log có cấu trúc, tương quan request/trace, tối thiểu hóa dữ liệu và chính sách lưu trữ.
+## 16. Recovery Drills and Learning From Incidents
 
-### Sai lầm 4 — “Không có lỗi 500 nên người dùng không gặp lỗi”
+Recoverability is like any quality attribute: **it must be verified**.
 
-**Vấn đề:** kết quả nghiệp vụ sai vẫn có thể trả 200.
+### 16.1. Drill tiers
 
-**Khắc phục:** định nghĩa **correctness SLI** và các kiểm tra hành trình phù hợp, không chỉ mã trạng thái mạng.
+| Format | Purpose | Example |
+| --- | --- | --- |
+| **Tabletop exercise** | Test people, decisions, contact paths, and docs. | Team walks through hypothetical progress-loss incident without touching live systems. |
+| **Runbook walkthrough** | Check if procedures still work. | Verify dashboards, access permissions, and rollback commands remain accurate. |
+| **Isolated restore test** | Prove backups can be read and restored. | Restore test snapshot and run integrity checks. |
+| **Controlled game day / failure drill** | Test system and human reaction to simulated faults. | Drop DB dependency in controlled environment; verify alerts and recovery. |
+| **Real incident review** | Learn from technical and organizational factors behind bugs. | Improve concurrency tests, alerts, and rollout plans. |
 
-### Sai lầm 5 — “Canary không thấy lỗi là chắc chắn an toàn”
+Never run **arbitrary destructive chaos tests in production**. Every exercise needs bounded impact, explicit authorization, and stop/recovery safeguards.
 
-**Vấn đề:** cohort nhỏ, hành vi hiếm và lỗi dữ liệu chậm có thể chưa xuất hiện.
+### 16.2. Measuring drill outcomes properly
 
-**Khắc phục:** kết hợp kiểm thử trước release, synthetic checks, dữ liệu đủ mẫu, cửa sổ phù hợp và điều kiện dừng nghiêm trọng.
+Track:
 
-### Sai lầm 6 — “Có feature flag nên không cần rollback”
+- **Time to detect** from fault injection/condition onset.
+- **Time to assess impact** and identify affected user groups.
+- **Time to contain** via flag disable, traffic shift, or other steps.
+- **Time to restore service** and **data recovery point** actually achieved.
+- Missing runbook steps, blocked permissions, or silent alerts.
+- Repeat errors due to unaddressed systemic gaps.
 
-**Vấn đề:** flag có thể ngăn gọi đường mới nhưng **không xóa dữ liệu đã bị ghi sai** hoặc đổi schema về trạng thái cũ.
+Measurement timestamps must be consistent. Never report "RTO met" if pages load yet **progress data is wrong or permissions remain unchecked**.
 
-**Khắc phục:** phân tích tác dụng phụ, thiết kế đường ghi an toàn, đối soát và kế hoạch dữ liệu riêng.
+### 16.3. Postmortems that drive real change
 
-### Sai lầm 7 — “Rollback ứng dụng sẽ hoàn tác mọi thứ”
+A helpful review covers:
 
-**Vấn đề:** sự kiện ngoài, email, thanh toán, schema và bản ghi mới có thể không đảo ngược.
+1. **Evidence-backed timeline:** what changed, when signals appeared, what decisions happened.
+2. **Actual impact:** how many users/journeys/records affected, plus remaining unknowns.
+3. **Contributing factors:** business assumptions, tests, data design, telemetry, release workflow, decision authority.
+4. **What worked well:** early detection, cross-team help, useful flags, traffic shifting.
+5. **Owned improvement actions:** tests, alerts, schema migrations, runbooks, recovery plans.
+6. **How actions are verified:** re-drills, tracking recurrence, checking metrics.
 
-**Khắc phục:** đánh giá tính tương thích, idempotency, cơ chế bù trừ và roll-forward/repair khi cần.
+**Blameless** postmortems do not mean ignoring poor decisions. The goal is strengthening ability to **learn, detect, and prevent recurrence**—not producing a report to file away and forget.
 
-### Sai lầm 8 — “Có backup tức là có thể khôi phục”
+## 17. Connecting Observability and Recovery With Agile, Scrum, Kanban, XP, and DevOps
 
-**Vấn đề:** backup có thể hỏng, thiếu quyền, sai schema hoặc không đáp ứng thời gian/độ mới dữ liệu.
+A release plan with observability and recoverability bridges **built software** and **value actually delivered to users**.
 
-**Khắc phục:** restore test, đối soát, đo RTO/RPO và diễn tập quy trình có quyền phù hợp.
+| Approach | Relevant contribution | Do not confuse with |
+| --- | --- | --- |
+| **Agile** | Early software, fast feedback, adapting as evidence shifts. | "Embracing change" does not mean tolerating uncontrolled data incidents. |
+| **Scrum** | Product/Sprint Goals, DoD-compliant Increments, Sprint Review feedback, Retrospective improvements. | Scrum mandates neither specific logging tools nor releasing only at Sprint end. |
+| **Kanban** | Visualizing workflow and release queues, WIP, work item age, cycle time, expedite policies. | Flow metrics alone do not prove reliability or user value. |
+| **XP** | TDD, refactoring, CI, small releases, and testing keep changes recoverable and fast to fix. | Green unit tests do not prove safe data rollback. |
+| **Lean** | End-to-end flow from idea to user, cutting waits and rework, protecting value. | Never use "eliminating waste" to skip risk reviews or backups. |
+| **DevOps / SRE** | Observability, automation, reliability, incident response, recovery, operational feedback loops. | Not just buying monitoring tools or creating a new job title. |
 
-### Sai lầm 9 — “Đợi SLO vượt ngưỡng mới xử lý lộ dữ liệu”
+### 17.1. Release feedback reshapes the Product Backlog
 
-**Vấn đề:** một lỗi nghiêm trọng vẫn cần can thiệp dù phần trăm tổng thể rất thấp.
+Suppose "Resume learning" throws zero errors yet learners rarely use it because the button is hidden. That is a **value/UX problem**, not a server bug.
 
-**Khắc phục:** tách **điều kiện an toàn bắt buộc** khỏi ngưỡng vận hành thống kê.
+The Product Owner can use feedback and data to prioritize flow improvements over adding new features. Developers define value slices, tests, and the next release plan; the Scrum Team inspects live results at Sprint Review.
 
-### Sai lầm 10 — “Mọi alert đều phải gọi trực khẩn cấp”
+Conversely, if progress bugs lose learner data, priority shifts to **restoring integrity and reliability** before optimizing button clicks.
 
-**Vấn đề:** cảnh báo quá nhiều gây nhiễu, mất tập trung và che lỗi thật.
+### 17.2. Using flow to expose release bottlenecks
 
-**Khắc phục:** alert theo tác động và hành động rõ, phân cấp mức độ và xem xét độ hữu ích định kỳ.
+A team sees:
 
-### Sai lầm 11 — “Sửa sự cố xong là kết thúc”
+```text
+Tests passed → Awaiting deploy approval → Deploying
+            → Awaiting verification → Monitoring → Done
+```
 
-**Vấn đề:** không khắc phục nguyên nhân hệ thống, thiếu kiểm thử và runbook sẽ làm lỗi tái phát.
+Kanban makes visible where work waits, active item counts, item ages, and pull policies. That improves delivery speed **without dropping necessary controls**. Teams can automate repeatable checks and prepare permissions/runbooks early instead of cutting post-deploy observation.
 
-**Khắc phục:** postmortem có bằng chứng, hành động cải tiến và kiểm chứng kết quả.
+### 17.3. The ultimate goal is actionable feedback
 
-### Sai lầm 12 — “Quan sát tốt có thể thay kiểm thử”
+The longer the lag from a change to **trustworthy signals**, the more easily teams keep building on wrong assumptions. Small releases, contextual telemetry, and recovery paths let teams **learn fast within acceptable risk bounds**.
 
-**Vấn đề:** quan sát phát hiện sự cố **sau khi người dùng có thể đã bị ảnh hưởng**.
+## 18. Common Misconceptions and Mistakes
 
-**Khắc phục:** kết hợp kiểm thử rủi ro trước release, rollout có kiểm soát, phát hiện sớm và phương án khôi phục.
+### Mistake 1 — "Green deploy means release succeeded"
 
-### Sai lầm 13 — “Nhóm kỹ thuật tự quyết mọi đánh đổi về dữ liệu người dùng”
+**Problem:** pipelines prove artifact deployment, not accurate user behavior.
 
-**Vấn đề:** sửa dữ liệu, mất thông tin học tập và truyền thông có thể cần quyết định nghiệp vụ, an toàn và pháp lý.
+**Fix:** verify critical flows, business signals, permission errors, and data post-deploy.
 
-**Khắc phục:** xác định trước quyền quyết định, người phụ trách dữ liệu, phương án liên hệ và quy trình phù hợp.
+### Mistake 2 — "Having a CPU dashboard means we have observability"
 
-### Sai lầm 14 — “Release nhanh nhất là release tốt nhất”
+**Problem:** CPU can look fine while the system returns wrong lessons with HTTP 200.
 
-**Vấn đề:** tần suất triển khai cao nhưng lỗi nhiều hoặc người dùng không nhận giá trị thì chưa phải cải tiến.
+**Fix:** connect metrics–logs–traces to **product journeys and rules**; tag version and cohort context.
 
-**Khắc phục:** xét **giá trị, flow, độ tin cậy, an toàn và khả năng học hỏi** đồng thời.
+### Mistake 3 — "More logs are always better"
 
-## 19. Bài tập thực hành và gợi ý đánh giá
+**Problem:** sensitive data leaks, high cost, noise, harder root-cause search.
 
-### Bài tập A — Chọn tín hiệu quan sát cho một user story
+**Fix:** structured logs, request/trace correlation, data minimization, and retention policies.
+
+### Mistake 4 — "No 500 errors means users hit no bugs"
+
+**Problem:** wrong business results can still return HTTP 200.
+
+**Fix:** define **correctness SLIs** and journey checks, not just network status codes.
+
+### Mistake 5 — "Zero errors in canary proves absolute safety"
+
+**Problem:** small cohorts, rare flows, and slow data bugs may not appear yet.
+
+**Fix:** combine pre-release tests, synthetic checks, adequate samples/windows, and strict stop conditions.
+
+### Mistake 6 — "With a feature flag, we don't need rollback"
+
+**Problem:** flags stop new calls, yet **do not delete miswritten data** or revert schemas.
+
+**Fix:** analyze side effects, design safe writes, reconcile, and maintain separate data plans.
+
+### Mistake 7 — "App rollback undoes everything"
+
+**Problem:** external events, emails, payments, schemas, and new records may be irreversible.
+
+**Fix:** verify compatibility, idempotency, compensation, and roll-forward/repair when needed.
+
+### Mistake 8 — "Having backups means we can recover"
+
+**Problem:** backups can be corrupted, lack permissions, mismatch schemas, or miss time/freshness targets.
+
+**Fix:** run restore tests, reconcile, measure RTO/RPO, and drill authorized procedures.
+
+### Mistake 9 — "Wait until SLO breaches before handling data leaks"
+
+**Problem:** severe bugs require intervention even at tiny overall percentages.
+
+**Fix:** separate **mandatory safety conditions** from statistical operational thresholds.
+
+### Mistake 10 — "Every alert must page immediately"
+
+**Problem:** excessive alerts create noise, distraction, and missed real bugs.
+
+**Fix:** alert on clear impact and action, tier severities, and review alert utility regularly.
+
+### Mistake 11 — "Fixing the incident finishes the job"
+
+**Problem:** leaving systemic gaps, missing tests, and stale runbooks causes recurrences.
+
+**Fix:** evidence-backed postmortems, owned improvements, and outcome verification.
+
+### Mistake 12 — "Good observability replaces testing"
+
+**Problem:** observability spots issues **after users may already be impacted**.
+
+**Fix:** pair risk-based pre-release tests, controlled rollouts, early detection, and recovery plans.
+
+### Mistake 13 — "Engineering alone decides all user-data trade-offs"
+
+**Problem:** data repairs, lost study records, and user notices may require business, security, and legal decisions.
+
+**Fix:** define decision authority, data owners, contact plans, and procedures upfront.
+
+### Mistake 14 — "Fastest release is best release"
+
+**Problem:** high deployment frequency with frequent bugs or zero user value is not progress.
+
+**Fix:** evaluate **value, flow, reliability, safety, and learning capability** together.
+
+## 19. Practice Exercises and Evaluation Guides
+
+### Exercise A — Pick observability signals for a user story
 
 PBI:
 
-> “Là học viên, tôi muốn tiếp tục đúng bài chưa hoàn thành để không phải tìm từ đầu.”
+> "As a learner, I want to resume the exact unfinished lesson so I don't have to search from the start."
 
-Hãy thiết kế:
+Design:
 
-1. **Hai metrics kỹ thuật** (ví dụ độ trễ và lỗi API) và định nghĩa phạm vi đo.
-2. **Hai tín hiệu nghiệp vụ** (ví dụ tiếp tục đúng bài và lỗi ghi tiến độ).
-3. **Một log có cấu trúc** cần thông tin tương quan nhưng không chứa dữ liệu nhạy cảm.
-4. **Một trace** cho đường gọi qua frontend, service và DB.
-5. **Một synthetic journey** với tài khoản thử có quyền hợp lệ.
-6. **Một tín hiệu bảo vệ quyền** không được che bởi tỷ lệ HTTP 200.
-7. Cách gắn **version/cohort** để so sánh trước và sau release.
+1. **Two technical metrics** (e.g., API latency and errors) and measurement scope.
+2. **Two business signals** (e.g., resuming right lesson and progress-write errors).
+3. **One structured log** with correlation info yet no sensitive data.
+4. **One trace** spanning frontend, service, and DB.
+5. **One synthetic journey** with an authorized test account.
+6. **One permission-protection signal** not masked by HTTP 200 rates.
+7. How to tag **version/cohort** to compare pre- and post-release.
 
-**Gợi ý:** không dùng `learner_id` làm label metric không giới hạn; cần phân biệt API thành công kỹ thuật với hành vi nghiệp vụ đúng.
+**Hint:** avoid unbounded `learner_id` metric labels; separate technical API success from accurate business behavior.
 
-### Bài tập B — Viết kế hoạch canary có tiêu chí dừng
+### Exercise B — Write a canary plan with stop criteria
 
-Đội định mở tính năng “Tiếp tục học” cho một nhóm người dùng trước.
+The team plans to open "Resume learning" to a small group first.
 
-Hãy viết bảng:
+Draft a table:
 
-| Thành phần | Điều bạn cần quyết định |
+| Element | What you must decide |
 | --- | --- |
-| Phạm vi đầu | Cohort nào phù hợp và có đủ hành vi kiểm chứng không? |
-| Thời gian xem | Cần đủ dữ liệu cho những rủi ro xảy ra theo chu kỳ nào? |
-| Baseline | Tín hiệu cũ ở phiên bản/luồng nào để so sánh? |
-| SLI | Tỷ lệ thành công kỹ thuật và đúng hành vi nào? |
-| Guardrails | Lỗi dữ liệu hoặc quyền nào buộc dừng ngay? |
-| Quyết định | Ai có quyền tăng phạm vi, tạm dừng, rollback? |
-| Khôi phục | Tắt flag hay rollback mã có làm dữ liệu an toàn không? |
-| Xác minh | Bằng chứng nào cho thấy sau can thiệp dịch vụ ổn định? |
+| Initial scope | Which cohort fits and generates enough verifiable behavior? |
+| Observation window | How long is needed to catch periodic/multi-session risks? |
+| Baseline | Which legacy build/flow signals serve as comparison? |
+| SLI | Which technical success and behavioral accuracy rates? |
+| Guardrails | Which data or permission bugs force immediate stop? |
+| Decisions | Who has authority to expand, pause, or roll back? |
+| Recovery | Does disabling flag or rolling back keep data safe? |
+| Verification | What evidence proves stability post-intervention? |
 
-**Định hướng:** đừng tự chọn ngưỡng cố định khi chưa có baseline, mẫu số hoặc mức rủi ro. Một canary nhỏ không chứng minh an toàn tuyệt đối.
+**Guidance:** avoid arbitrary static thresholds without baselines, denominators, or risk assessment. A small canary never proves absolute safety.
 
-### Bài tập C — Phân biệt bốn cách khôi phục
+### Exercise C — Distinguish four recovery methods
 
-Xét bốn sự cố:
+Examine four incidents:
 
-1. UI phiên bản mới dẫn sai trang, **không thay dữ liệu**.
-2. Một API mới tăng độ trễ nhưng DB và schema vẫn tương thích.
-3. Việc ghi tiến độ từ hai thiết bị đã **ghi đè bản ghi hợp lệ**.
-4. DB gặp lỗi nghiêm trọng và bản sao lưu có thể được dùng, nhưng người học vẫn tạo nhiều cập nhật mới trong lúc xử lý.
+1. New UI routes to wrong page, **no data modified**.
+2. New API raises latency while DB and schemas stay compatible.
+3. Progress writes from two devices **overwrote valid records**.
+4. DB suffers severe failure with backups available, yet learners continue saving new updates during mitigation.
 
-Với mỗi trường hợp, hãy xác định:
+For each case, determine:
 
-- Có thể dùng **flag, rollback, roll-forward, degrade hay restore** không?
-- Điều gì phải được kiểm tra trước khi thực hiện?
-- Dữ liệu và quyền truy cập có rủi ro gì?
-- Ai cần tham gia quyết định?
-- Bằng chứng nào chứng minh **phục hồi thành công**?
+- Can **flag, rollback, roll-forward, degradation, or restore** be used?
+- What must be verified before acting?
+- What data and permission risks exist?
+- Who must join the decision?
+- What evidence proves **successful recovery**?
 
-**Gợi ý:** 1 có thể tắt flag/rollback; 2 cần xem nguyên nhân và tính tương thích; 3 cần quy trình phục hồi dữ liệu riêng; 4 cần bảo vệ cập nhật mới và kế hoạch RPO/RTO, không restore hàng loạt tùy tiện.
+**Hint:** 1 allows flag disable/rollback; 2 needs root-cause and compatibility checks; 3 needs dedicated data repair; 4 needs protecting new writes and RPO/RTO planning, never blind bulk restore.
 
-### Bài tập D — Thiết kế diễn tập RTO/RPO
+### Exercise D — Design an RTO/RPO drill
 
-Một đội đặt mục tiêu RTO và RPO cho dịch vụ tiến độ học tập. Hãy viết kế hoạch diễn tập có:
+A team sets RTO and RPO targets for the learning-progress service. Write a drill plan covering:
 
-1. Phạm vi và kịch bản lỗi.
-2. Phương án cô lập môi trường và tránh ảnh hưởng production.
-3. Nguồn backup/PITR và quyền khôi phục.
-4. Cách đo **thời gian gián đoạn** và **điểm dữ liệu thực sự phục hồi**.
-5. Các kiểm tra toàn vẹn, quyền truy cập và luồng “Tiếp tục học”.
-6. Kênh liên lạc và người chịu trách nhiệm.
-7. Điều kiện PASS/FAIL và hành động sau diễn tập.
+1. Scope and failure scenario.
+2. Environment isolation to avoid touching production.
+3. Backup/PITR sources and restore permissions.
+4. How to measure **outage duration** and **actual recovered data timestamp**.
+5. Integrity, access-control, and "Resume learning" checks.
+6. Comms channels and accountable owners.
+7. PASS/FAIL criteria and post-drill actions.
 
-**Gợi ý:** RTO/RPO là mục tiêu, cần dữ liệu thực nghiệm về khả năng đáp ứng. Bài diễn tập không nên chỉ đo thời gian chạy một lệnh restore.
+**Hint:** RTO/RPO are targets requiring empirical evidence. Drills should not measure only how fast one restore command runs.
 
-### Bài tập E — Phân tích alert có gây hành động không
+### Exercise E — Evaluate whether alerts are actionable
 
-Một đội có các cảnh báo:
+A team has these alerts:
 
-- “CPU vượt 70% trong 30 giây.”
-- “Số người học không thể mở bài hợp lệ tăng bất thường.”
-- “Mỗi lần request timeout đều gửi một tin nhắn riêng.”
-- “Phát hiện học viên không có quyền mở được bài riêng.”
-- “Không nhận được telemetry từ bản canary mới.”
+- "CPU over 70% for 30 seconds."
+- "Authorized learners unable to open valid lessons spiked abnormally."
+- "Send a separate message on every request timeout."
+- "Unauthorized learner detected opening private lesson."
+- "No telemetry received from new canary build."
 
-Với mỗi alert, hãy đánh giá:
+For each alert, assess:
 
-- Có **tác động người dùng** hoặc rủi ro nghiêm trọng không?
-- Ai cần nhận, vào lúc nào?
-- Nó cần thêm mẫu số, cửa sổ hoặc baseline không?
-- Hành động đầu tiên có rõ không?
-- Nên dùng paging, ticket, dashboard hay dừng rollout?
+- Is there **user impact** or severe risk?
+- Who needs it and when?
+- Does it need denominators, windows, or baselines?
+- Is the first action clear?
+- Should it page, open a ticket, sit on a dashboard, or halt rollout?
 
-**Định hướng:** lỗi quyền có thể cần can thiệp ngay sau xác nhận; metric tài nguyên có thể chỉ là tín hiệu bổ trợ; mất telemetry làm đội không còn cơ sở mở rộng rollout.
+**Guidance:** permission breaches may require immediate action once confirmed; resource metrics may serve as supporting diagnostics; lost telemetry leaves the team blind and unable to safely expand rollout.
 
-### Bài tập F — Postmortem tình huống LMS
+### Exercise F — LMS incident postmortem
 
-Sau một lần mở tính năng mới, 30 học viên báo bị mất tiến độ; dịch vụ luôn trả 200, dashboard chỉ có CPU/latency, và rollback mã không đưa dữ liệu về đúng trạng thái.
+After enabling a new feature, 30 learners report lost progress; the service still returns HTTP 200, dashboards only track CPU/latency, and code rollback fails to restore data state.
 
-Hãy làm việc theo nhóm để:
+Work as a group to:
 
-1. Viết **timeline sự cố** với những điểm cần xác minh, không tự điền nguyên nhân giả định thành sự thật.
-2. Nêu **bốn lỗ hổng observability hoặc test** có thể có.
-3. Đề xuất bước **giảm tác động tức thời** và cách bảo toàn bằng chứng.
-4. Phân biệt **rollback ứng dụng** với **khôi phục dữ liệu**.
-5. Chọn ba cải tiến: kiểm thử đồng thời, sự kiện nghiệp vụ, trace/log, runbook, restore test hoặc kế hoạch rollout.
-6. Viết một thông báo nội bộ **trung thực về điều đã biết và chưa biết**.
-7. Đề xuất cách đánh giá cải tiến có tác dụng ở lần release tiếp.
+1. Write an **incident timeline** noting points needing verification, never filling guessed causes as facts.
+2. Identify **four possible observability or testing gaps**.
+3. Propose **immediate containment** steps and evidence preservation.
+4. Distinguish **application rollback** from **data recovery**.
+5. Pick three improvements: concurrency tests, business events, traces/logs, runbooks, restore tests, or rollout plans.
+6. Draft an internal update **honest about knowns and unknowns**.
+7. Propose how to verify improvements work in the next release.
 
-### Bài tập G — Kiểm tra sự hiểu đúng về Scrum và phát hành
+### Exercise G — Check understanding of Scrum and releases
 
-Đánh giá những phát biểu sau và giải thích:
+Evaluate these statements and explain:
 
-| Phát biểu | Nhận định |
+| Statement | Assessment |
 | --- | --- |
-| “Scrum bắt buộc chỉ được phát hành cuối Sprint.” | Sai; Increment có thể được phát hành trước Sprint Review khi đạt điều kiện áp dụng. |
-| “Pipeline xanh đồng nghĩa mọi SLI và dữ liệu đã đúng.” | Sai; pipeline chỉ kiểm tra những gì được định nghĩa và thực thi. |
-| “Mỗi lần canary không thấy lỗi là đủ để mở cho 100%.” | Sai; cần xét dữ liệu đủ mẫu, thời gian và các rủi ro cần kiểm chứng. |
-| “Tắt feature flag sẽ tự hoàn tác mọi thay đổi DB.” | Sai; tác dụng phụ và dữ liệu cần kế hoạch riêng. |
-| “RPO mô tả mục tiêu về mất dữ liệu tính theo thời gian.” | Đúng, trong phạm vi/kịch bản được định nghĩa. |
-| “Quan sát dữ liệu người dùng và chất lượng dịch vụ đều cần thiết.” | Đúng; chỉ số kỹ thuật không tự chứng minh giá trị. |
-| “Runbook chỉ cần tạo sau sự cố đầu tiên.” | Sai; nên có cách phản ứng với những rủi ro dự đoán được trước release. |
+| "Scrum mandates releasing only at the end of a Sprint." | False; Increments can be released before Sprint Review when applicable conditions pass. |
+| "Green pipeline means all SLIs and data are accurate." | False; pipelines only check what is defined and executed. |
+| "Zero errors in canary is enough to open 100%." | False; sample adequacy, duration, and target risks must be checked. |
+| "Disabling a feature flag auto-reverts all DB changes." | False; side effects and data require dedicated plans. |
+| "RPO describes a time-based data-loss target." | True, within defined scope and scenarios. |
+| "Both user-data observation and service quality are needed." | True; technical metrics alone do not prove value. |
+| "Runbooks only need writing after the first incident." | False; prepare responses for foreseeable risks pre-release. |
 
-### Bảng tự đánh giá
+### Self-assessment table
 
-| Câu hỏi | Dấu hiệu nắm vững |
+| Question | Sign of mastery |
 | --- | --- |
-| Observability khác monitoring như thế nào? | Nêu được khả năng suy luận về hệ thống từ tín hiệu có ngữ cảnh, không chỉ dashboard cố định. |
-| Có đủ tín hiệu cho hành trình người dùng không? | Kết hợp metrics, logs, traces, sự kiện sản phẩm và quyền/dữ liệu. |
-| Có hiểu SLI/SLO/SLA không? | Phân biệt phép đo, mục tiêu và thỏa thuận; mẫu số và cửa sổ rõ. |
-| Kế hoạch phát hành có tiêu chí dừng không? | Biết ai quyết định, khi nào pause/rollback/escalate và cách xác minh. |
-| Có hiểu giới hạn của rollback không? | Phân biệt mã, cấu hình, dữ liệu, API, sự kiện bên ngoài. |
-| Có thể chứng minh khả năng khôi phục không? | Có restore test, RTO/RPO và kiểm tra toàn vẹn sau phục hồi. |
-| Có gắn với Agile không? | Phản hồi sớm, Increment có chất lượng, thích nghi và học từ vận hành. |
+| How does observability differ from monitoring? | Explains inferring system state from contextual signals, not just fixed dashboards. |
+| Are user-journey signals sufficient? | Combines metrics, logs, traces, product events, and permission/data checks. |
+| Do you understand SLI/SLO/SLA? | Distinguishes indicators, objectives, and agreements; clear denominators and windows. |
+| Does the release plan have stop criteria? | Knows who decides, when to pause/roll back/escalate, and how to verify. |
+| Do you understand rollback limits? | Separates code, config, data, APIs, and external events. |
+| Can recoverability be proven? | Has restore tests, RTO/RPO measures, and post-recovery integrity checks. |
+| Connected to Agile? | Early feedback, quality Increments, adaptation, and operational learning. |
 
-## 20. Ghi nhớ cốt lõi
+## 20. Core Takeaways
 
-1. **Phát hành an toàn** không dừng ở build hoặc deploy thành công; cần quan sát **hành vi người dùng, chất lượng dịch vụ và tác động dữ liệu**, biết khi nào phải can thiệp.
-2. **Observability** giúp giải thích điều hệ thống đang làm từ metrics, logs, traces và dữ liệu nghiệp vụ; **monitoring** theo dõi những tín hiệu đã xác định. Hai năng lực bổ sung nhau.
-3. **SLI** định nghĩa phép đo, **SLO** đặt mục tiêu và **SLA** là thỏa thuận dịch vụ tùy hợp đồng. Chỉ số cần mẫu số, cửa sổ và ngữ cảnh phù hợp; không dùng phần trăm trung bình che lỗi quyền hoặc dữ liệu nghiêm trọng.
-4. **Kế hoạch release** nên có mục tiêu, điều kiện sẵn sàng, baseline, tín hiệu, ngưỡng dừng, người quyết định, chiến lược rollout, khôi phục và xác minh.
-5. **Canary, blue-green và feature flags** giúp giới hạn tác động hoặc tách triển khai khỏi mở tính năng, nhưng không thay kiểm thử, kiểm soát chất lượng và kế hoạch dữ liệu.
-6. **Rollback mã không tự khôi phục dữ liệu**. Cần phân biệt rollback, roll-forward, tắt flag, degrade, sửa dữ liệu và restore; luôn xét tương thích schema/API và tác dụng phụ.
-7. **RTO/RPO là mục tiêu có điều kiện**, không phải cam kết kỹ thuật tự động đạt. Backup chỉ đáng tin khi **đã diễn tập restore và kiểm chứng kết quả**.
-8. **Runbook, on-call, cảnh báo có hành động và postmortem** giúp đội phản ứng nhanh, giảm tác động và học từ sự cố thay vì chỉ tìm lỗi cá nhân.
-9. **Scrum, Kanban, XP, Lean và DevOps** có thể bổ sung nhau để giao phần mềm thường xuyên hơn với mức rủi ro có thể kiểm soát, trong khi vẫn giữ Increment đạt DoD và giá trị người dùng.
-10. **Phản hồi từ hệ thống đang chạy** phải đi vào quyết định sản phẩm và cải tiến kỹ thuật; số lượt deploy cao mà không có quan sát/khôi phục không chứng minh năng lực Agile.
+1. **Safe release** does not stop at build or deploy success; it requires observing **user behavior, service quality, and data impact**, knowing when to intervene.
+2. **Observability** explains what the system is doing from metrics, logs, traces, and business data; **monitoring** watches predefined signals. Both complement each other.
+3. **SLIs** define measures, **SLOs** set objectives, and **SLAs** establish contractual service agreements. Metrics need clear denominators, windows, and context; never hide permission or data bugs behind overall averages.
+4. **Release plans** should specify goals, readiness, baselines, signals, stop thresholds, decision-makers, rollout strategy, recovery, and verification.
+5. **Canary, blue–green, and feature flags** limit blast radius or decouple deploy from enablement, yet never replace testing, quality controls, and data plans.
+6. **Code rollback does not auto-recover data.** Distinguish rollback, roll-forward, flag disable, degradation, data repair, and restore; always assess schema/API compatibility and side effects.
+7. **RTO/RPO are conditional targets**, not automatic technical guarantees. Backups are only trustworthy once **tested via restore drills and verified**.
+8. **Runbooks, on-call, actionable alerts, and postmortems** help teams react fast, reduce harm, and learn systemically instead of hunting individuals to blame.
+9. **Scrum, Kanban, XP, Lean, and DevOps** reinforce one another to deliver more frequently with controlled risk while preserving DoD Increments and user value.
+10. **Live operational feedback** must feed back into product decisions and engineering improvements; high deployment counts without observability/recovery do not prove Agile maturity.
 
-Trước mỗi lần mở tính năng mới, hãy hỏi:
+Before every feature enablement, ask:
 
-> **“Nếu thay đổi này làm người dùng nhận kết quả sai, chúng ta sẽ phát hiện bằng tín hiệu nào, ai ra quyết định dừng, và điều gì chứng minh rằng dịch vụ cùng dữ liệu đã được khôi phục an toàn?”**
+> **"If this change causes users to get wrong results, which signals will detect it, who holds authority to stop it, and what proves that service and data have been safely recovered?"**
 
-## Nguồn tham khảo
+## References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Increment, Definition of Done và việc giao Increment trong Sprint.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao giá trị sớm, chất lượng kỹ thuật và phản hồi với thay đổi.
-- [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) — giám sát theo tín hiệu quan trọng, alerting và chất lượng dịch vụ.
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/) — SLI/SLO, error budget và cách xây cảnh báo hữu ích.
-- [OpenTelemetry — Observability Primer](https://opentelemetry.io/docs/concepts/observability-primer/) — metrics, logs, traces và nền tảng quan sát phân tán.
-- [DORA](https://dora.dev/) — nghiên cứu về năng lực giao phần mềm, độ ổn định và cải tiến vận hành.
-- [AWS Well-Architected — Reliability Pillar](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html) — cách tư duy về độ tin cậy, khôi phục và vận hành theo rủi ro.
-- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — các loại feature flag, lợi ích, chi phí và việc quản lý vòng đời.
-- [Martin Fowler — BlueGreenDeployment](https://martinfowler.com/bliki/BlueGreenDeployment.html) — mô hình chuyển đổi giữa các môi trường triển khai.
-- [Martin Fowler — Evolutionary Database Design](https://martinfowler.com/articles/evodb.html) — thay đổi schema có kiểm soát và duy trì tương thích.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — flow, WIP, cycle time và chính sách quản lý workflow.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — diễn đạt hành vi bằng Given–When–Then.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Increment, Definition of Done, and delivering Increments within a Sprint.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — early value delivery, technical excellence, and responding to change.
+- [Google SRE Book — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) — monitoring key signals, alerting, and service quality.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/) — SLIs/SLOs, error budgets, and building useful alerts.
+- [OpenTelemetry — Observability Primer](https://opentelemetry.io/docs/concepts/observability-primer/) — metrics, logs, traces, and distributed observability foundations.
+- [DORA](https://dora.dev/) — research on software delivery performance, stability, and operational improvement.
+- [AWS Well-Architected — Reliability Pillar](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html) — thinking about reliability, recovery, and risk-based operations.
+- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — feature flag categories, benefits, costs, and lifecycle management.
+- [Martin Fowler — BlueGreenDeployment](https://martinfowler.com/bliki/BlueGreenDeployment.html) — switching traffic between deployment environments.
+- [Martin Fowler — Evolutionary Database Design](https://martinfowler.com/articles/evodb.html) — controlled schema evolution and maintaining compatibility.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — flow, WIP, cycle time, and workflow management policies.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — expressing behavior using Given–When–Then.

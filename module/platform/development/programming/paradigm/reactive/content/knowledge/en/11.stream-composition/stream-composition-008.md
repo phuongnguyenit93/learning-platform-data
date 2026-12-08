@@ -1,39 +1,39 @@
-# Kết hợp một nguồn chính với dữ liệu từ nguồn phụ
+# Combining a Primary Source with Data from a Secondary Source
 
-## Bổ sung dữ liệu mà vẫn giữ vai trò của nguồn chính
+## Enriching Data While Preserving the Role of the Primary Source
 
-Trong một ứng dụng reactive, nguồn chính thường mang đối tượng hoặc sự kiện mà nghiệp vụ đang xử lý. Nguồn phụ cung cấp thông tin bổ sung để hoàn thiện kết quả: đơn hàng cần thông tin khách hàng, giao dịch cần tỷ giá, sự kiện cần cấu hình hiện tại, hoặc bài viết cần thông tin tác giả.
+In a reactive application, the primary source typically carries the entity or event the business logic is processing. The secondary source provides supplementary information to complete the result: an order needs customer information, a transaction needs an exchange rate, an event needs current configuration, or an article needs author details.
 
-Khi kết hợp hai nguồn, cần xác định rõ vai trò của từng nguồn:
+When combining two sources, the role of each source must be clearly defined:
 
-- **Nguồn chính (primary source)** quyết định đối tượng nào đang được xử lý, số lượng kết quả dự kiến và thường quyết định thứ tự nghiệp vụ.
-- **Nguồn phụ (secondary source)** cung cấp dữ liệu để làm giàu (enrich) đối tượng chính, bổ sung thuộc tính hoặc hỗ trợ quyết định xử lý.
-- **Toán tử kết hợp** xác định cách ghép dữ liệu, thời điểm đăng ký nguồn phụ, hành vi khi nguồn phụ rỗng hoặc lỗi, và mức độ xử lý đồng thời.
+- **Primary source** determines which entities are being processed, the expected result count, and usually dictates business ordering.
+- **Secondary source** supplies data to enrich the primary object, add attributes, or support processing decisions.
+- **Combining operator** defines how data is merged, when the secondary source is subscribed, how empty or erroring secondary sources behave, and the level of concurrency.
 
-Trong Project Reactor, `Mono<T>` biểu diễn một kết quả có thể rỗng hoặc có tối đa một phần tử; `Flux<T>` biểu diễn một luồng có thể phát không, một hoặc nhiều phần tử. Có thể kết hợp chúng bằng `zip`, `zipWhen`, `flatMap`, `concatMap`, `flatMapSequential` hoặc `combineLatest`, tùy quan hệ giữa hai nguồn.
+In Project Reactor, `Mono<T>` represents a result that can be empty or hold at most one element; `Flux<T>` represents a stream that can emit zero, one, or many elements. They can be combined using `zip`, `zipWhen`, `flatMap`, `concatMap`, `flatMapSequential`, or `combineLatest`, depending on the relationship between the two sources.
 
-Các đoạn mã dùng `record` để rút gọn mô hình dữ liệu; `record` có từ Java 16. Trong dự án dùng phiên bản Java cũ hơn, có thể thay bằng các lớp thông thường có constructor và accessor tương ứng.
+The code snippets use `record` to keep data models concise; `record` has been available since Java 16. In projects using older Java versions, regular classes with corresponding constructors and accessors can be used instead.
 
-Ví dụ, một luồng đơn hàng là nguồn chính, còn dịch vụ khách hàng cung cấp tên và hạng thành viên để bổ sung vào từng đơn hàng. Mục tiêu là tạo ra `EnrichedOrder` mà vẫn xử lý được trường hợp khách hàng không tồn tại, dịch vụ phụ gặp lỗi hoặc nhiều đơn hàng được xử lý đồng thời.
+For instance, an order stream is the primary source, while a customer service provides name and membership tier to enrich each order. The goal is to produce `EnrichedOrder` while properly handling cases where the customer does not exist, the secondary service errors, or many orders are processed concurrently.
 
-## Chọn toán tử theo quan hệ giữa hai nguồn
+## Choosing an operator by the relationship between two sources
 
-Không có một toán tử kết hợp phù hợp cho mọi tình huống. Hãy bắt đầu bằng câu hỏi: nguồn phụ có phụ thuộc vào giá trị nguồn chính không, có một giá trị dùng chung hay một giá trị riêng cho từng phần tử, và có cần giữ thứ tự không?
+There is no single combining operator that fits every scenario. Start by asking: does the secondary source depend on a value from the primary source, is there one shared value or one per element, and does order need to be preserved?
 
-| Quan hệ dữ liệu | Toán tử thường phù hợp | Hành vi chính |
+| Data relationship | Usually suitable operator | Core behavior |
 |---|---|---|
-| Một `Mono` chính và một `Mono` phụ độc lập | `Mono.zip` | Chờ cả hai có giá trị rồi ghép thành một kết quả |
-| Một `Mono` chính quyết định tham số truy vấn phụ | `zipWhen` hoặc `flatMap` | Nhận giá trị chính rồi tạo publisher phụ thuộc vào giá trị đó |
-| Nhiều phần tử chính, mỗi phần tử cần một truy vấn phụ riêng | `flatMap` | Thực hiện nhiều truy vấn phụ đồng thời và hợp nhất kết quả |
-| Nhiều phần tử chính, cần giữ thứ tự đầu vào | `flatMapSequential` hoặc `concatMap` | Kết hợp publisher phụ nhưng giữ thứ tự phát kết quả |
-| Nhiều phần tử chính dùng chung một dữ liệu phụ | `Mono.cache()` kết hợp `flatMap` | Chia sẻ kết quả phụ giữa các phần tử trong phạm vi cache |
-| Nguồn phụ liên tục cập nhật và cần kết hợp giá trị mới nhất | `combineLatest` | Tạo tổ hợp mới khi một trong các nguồn phát sau khi tất cả đã có giá trị |
+| One independent primary `Mono` and one independent secondary `Mono` | `Mono.zip` | Waits for both to have a value and combines them into one result |
+| One primary `Mono` determines secondary query parameters | `zipWhen` or `flatMap` | Receives primary value, then creates a secondary publisher dependent on it |
+| Many primary elements, each requiring its own secondary lookup | `flatMap` | Executes multiple secondary lookups concurrently and merges results |
+| Many primary elements, needing to preserve input order | `flatMapSequential` or `concatMap` | Combines secondary publishers while preserving emission order |
+| Many primary elements sharing one piece of secondary data | `Mono.cache()` combined with `flatMap` | Shares the secondary result across elements within cache scope |
+| Secondary source updates continuously and latest value must be combined | `combineLatest` | Produces a new combination when either source emits after all have values |
 
-`merge` có mục đích khác: nó trộn các tín hiệu của nhiều nguồn thành một luồng, không ghép từng phần tử chính với dữ liệu phụ. `zip` ghép theo vị trí phát, không tự tìm bản ghi có cùng khóa nghiệp vụ. Cần chọn đúng ngữ nghĩa trước khi viết pipeline.
+`merge` serves a different purpose: it interleaves signals from multiple sources into one stream rather than pairing each primary element with secondary data. `zip` pairs by emission position rather than matching records sharing a business key. Choose the right semantics before writing the pipeline.
 
-## Ghép hai kết quả đơn bằng Mono.zip
+## Combining two single results with Mono.zip
 
-Khi hai nguồn độc lập đều trả về một kết quả đơn, `Mono.zip` là lựa chọn trực tiếp. Publisher chỉ phát kết quả kết hợp khi cả hai nguồn đã phát giá trị:
+When two independent sources each return a single result, `Mono.zip` is the direct choice. The Publisher emits the combined result only when both sources have emitted a value:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -51,11 +51,11 @@ Mono<ProductView> loadProductView(String productId) {
 }
 ```
 
-Hai lời gọi được đăng ký khi `loadProductView` được subscribe. Khi cả hai `Mono` phát giá trị, hàm kết hợp tạo `ProductView`. Lỗi từ một nguồn truyền xuống và kết thúc phép ghép; Reactor sẽ hủy nguồn còn lại khi không còn cần kết quả của nó.
+Both calls are subscribed when `loadProductView` is subscribed. Once both `Mono`s emit values, the combinator function builds `ProductView`. An error from either source propagates downstream and terminates the combination; Reactor cancels the other source once its result is no longer needed.
 
-Điểm cần chú ý là `Mono.zip` cần mỗi nguồn phát ít nhất một giá trị. Nếu một nguồn hoàn tất rỗng, phép zip cũng có thể hoàn tất rỗng mà không tạo `ProductView`. Điều này có thể đúng nếu cả hai dữ liệu đều bắt buộc, nhưng không phù hợp nếu tồn kho hoặc thông tin phụ là tùy chọn.
+One detail to watch is that `Mono.zip` requires each source to emit at least one value. If one source completes empty, the zip may also complete empty without producing `ProductView`. This may be right if both pieces of data are mandatory, yet inappropriate if inventory or secondary info is optional.
 
-Với dữ liệu phụ tùy chọn, chuyển trạng thái rỗng thành một giá trị mặc định hoặc một kiểu biểu diễn rõ ràng:
+For optional secondary data, convert the empty state into a default value or an explicit representation:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -67,11 +67,11 @@ return Mono.zip(productClient.findById(productId), inventory,
     (product, stock) -> new ProductView(product, stock.available()));
 ```
 
-Giá trị mặc định phải phù hợp với ý nghĩa nghiệp vụ. Nếu “không tìm thấy dữ liệu tồn kho” khác với “tồn kho bằng không”, hãy giữ sự khác biệt bằng `Optional`, một kiểu kết quả riêng hoặc nhánh xử lý `switchIfEmpty`, thay vì gán một con số có thể gây hiểu nhầm.
+The default value must align with business meaning. If "inventory record not found" differs from "stock equals zero," preserve that distinction using `Optional`, a dedicated result type, or a `switchIfEmpty` branch rather than assigning a potentially misleading number.
 
-## Tạo nguồn phụ từ kết quả chính bằng zipWhen
+## Creating a secondary source from the primary result with zipWhen
 
-Khi nguồn phụ cần giá trị từ nguồn chính để thực hiện truy vấn, `zipWhen` thể hiện rõ quan hệ phụ thuộc. Nó nhận một giá trị từ `Mono` chính, dùng giá trị đó tạo `Mono` phụ, rồi ghép hai kết quả:
+When the secondary source needs a value from the primary source to perform its lookup, `zipWhen` expresses the dependency clearly. It receives a value from the primary `Mono`, uses that value to construct a secondary `Mono`, and then pairs the two results:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -87,11 +87,11 @@ Mono<OrderSummary> loadSummary(String orderId) {
 }
 ```
 
-Trình tự ở đây là: tải đơn hàng trước, lấy `customerId` từ đơn hàng, rồi mới gọi dịch vụ khách hàng. Hai nguồn không cần được khởi chạy độc lập từ đầu vì nguồn phụ phụ thuộc dữ liệu của nguồn chính.
+The sequence here is: load the order first, extract `customerId` from the order, and then call the customer service. The two sources do not need to be started independently up front because the secondary source depends on data from the primary source.
 
-`zipWhen` phù hợp khi mỗi nguồn chỉ tạo tối đa một giá trị và cần giữ cả giá trị ban đầu lẫn kết quả phụ. Nếu publisher phụ hoàn tất rỗng, kết quả `zipWhen` cũng có thể rỗng. Có thể đặt `defaultIfEmpty` hoặc `switchIfEmpty` bên trong hàm tạo nguồn phụ nếu nghiệp vụ cho phép thiếu dữ liệu khách hàng.
+`zipWhen` fits when each source produces at most one value and both the original value and the secondary result need to be kept. If the secondary publisher completes empty, the `zipWhen` result can also be empty. You can place `defaultIfEmpty` or `switchIfEmpty` inside the secondary source factory function if business rules allow missing customer data.
 
-Một cách viết tương đương về ý tưởng là `flatMap` rồi ánh xạ kết quả phụ về cùng đối tượng chính:
+A conceptually equivalent alternative is `flatMap` followed by mapping the secondary result together with the primary object:
 
 ```java
 Mono<OrderSummary> summary = orderClient.findById(orderId)
@@ -99,11 +99,11 @@ Mono<OrderSummary> summary = orderClient.findById(orderId)
         .map(customer -> new OrderSummary(order, customer)));
 ```
 
-`flatMap` linh hoạt hơn khi cần xử lý nhiều nhánh, nhưng `zipWhen` diễn đạt trực tiếp ý định “lấy kết quả chính rồi ghép với một nguồn phụ được tạo từ kết quả đó”.
+`flatMap` is more flexible when multiple branches must be handled, while `zipWhen` directly expresses the intent "take the primary result and combine it with a secondary source built from that result."
 
-## Làm giàu từng phần tử của Flux bằng flatMap
+## Enriching each element of a Flux with flatMap
 
-Với một luồng nhiều phần tử chính, mỗi phần tử có thể cần một truy vấn phụ riêng. `flatMap` là lựa chọn phổ biến vì nó đăng ký publisher phụ cho từng phần tử và cho phép nhiều publisher phụ chạy đồng thời:
+With a stream of multiple primary elements, each element may need its own secondary lookup. `flatMap` is a common choice because it subscribes to a secondary publisher per element and allows multiple secondary publishers to run concurrently:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -121,13 +121,13 @@ Flux<EnrichedOrder> enrichOrders(Flux<OrderLine> orders) {
 }
 ```
 
-Mỗi `OrderLine` tạo một lời gọi phụ đến `customerClient`. Nếu đơn hàng A được phát trước đơn hàng B nhưng truy vấn khách hàng của B hoàn tất sớm hơn, kết quả của B có thể được phát trước A. `flatMap` ưu tiên khả năng xử lý đồng thời và thông lượng; nó không bảo đảm thứ tự kết quả giống thứ tự nguồn.
+Each `OrderLine` triggers a secondary call to `customerClient`. If order A is emitted before order B, yet B's customer lookup completes earlier, B's result may be emitted before A's. `flatMap` prioritizes concurrency and throughput; it does not guarantee output order matches source order.
 
-Điều này thường chấp nhận được khi các đơn hàng độc lập và bên tiêu thụ không yêu cầu thứ tự. Nếu cần giữ thứ tự, có thể dùng `flatMapSequential` hoặc `concatMap`.
+This is usually acceptable when orders are independent and the consumer does not require ordering. If order preservation is required, `flatMapSequential` or `concatMap` can be used.
 
-### Giữ thứ tự với flatMapSequential
+### Preserving order with flatMapSequential
 
-`flatMapSequential` cho phép đăng ký nhiều publisher phụ đồng thời nhưng phát kết quả theo thứ tự các phần tử nguồn. Nếu publisher phụ của phần tử sau hoàn tất trước, kết quả có thể được giữ tạm trong bộ đệm cho đến khi các publisher phụ đứng trước phát xong:
+`flatMapSequential` allows subscribing to multiple secondary publishers concurrently while emitting results in source element order. If a later element's secondary publisher completes first, its result can be held temporarily in a buffer until preceding secondary publishers finish emitting:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -141,11 +141,11 @@ Flux<EnrichedOrder> ordered = orders.flatMapSequential(
 );
 ```
 
-Tham số thứ hai giới hạn số publisher phụ được đăng ký đồng thời; tham số thứ ba là prefetch cho mỗi publisher phụ. Cần lưu ý rằng giữ thứ tự có thể làm tăng bộ nhớ đệm và độ trễ: một publisher phụ chậm ở đầu luồng có thể giữ các kết quả đã hoàn tất của những phần tử phía sau.
+The second parameter limits how many secondary publishers are subscribed concurrently; the third parameter is prefetch per secondary publisher. Note that preserving order can increase buffer memory and latency: a slow secondary publisher at the front of the stream can hold back already-completed results for later elements.
 
-### Xử lý tuần tự với concatMap
+### Processing sequentially with concatMap
 
-Nếu nghiệp vụ yêu cầu mỗi truy vấn phụ phải hoàn tất trước khi bắt đầu truy vấn tiếp theo, dùng `concatMap`:
+If business rules require each secondary lookup to finish before starting the next lookup, use `concatMap`:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -156,17 +156,17 @@ Flux<EnrichedOrder> orderedSequentially = orders.concatMap(
 );
 ```
 
-`concatMap` giữ thứ tự và chỉ đăng ký publisher phụ tiếp theo sau khi publisher phụ hiện tại kết thúc. Cách này đơn giản và dễ dự đoán, nhưng giảm concurrency. Hãy chọn nó khi các thao tác phụ phụ thuộc thứ tự hoặc hệ thống đích có giới hạn nghiêm ngặt về số request đồng thời.
+`concatMap` preserves order and subscribes to the next secondary publisher only after the current secondary publisher ends. This approach is simple and predictable, though it reduces concurrency. Choose it when secondary operations depend on ordering or the target system has strict limits on concurrent requests.
 
-| Toán tử | Đăng ký publisher phụ | Thứ tự đầu ra | Đánh đổi chính |
+| Operator | Secondary publisher subscription | Output order | Main trade-off |
 |---|---|---|---|
-| `flatMap` | Có thể đồng thời | Theo thời điểm hoàn tất | Thông lượng cao, thứ tự không đảm bảo |
-| `flatMapSequential` | Có thể đồng thời | Theo thứ tự nguồn | Có thể phải đệm kết quả phía sau |
-| `concatMap` | Tuần tự | Theo thứ tự nguồn | Dễ kiểm soát nhưng ít concurrency |
+| `flatMap` | Can be concurrent | By completion time | High throughput, order not guaranteed |
+| `flatMapSequential` | Can be concurrent | By source order | May have to buffer results from later elements |
+| `concatMap` | Sequential | By source order | Easy to control but lower concurrency |
 
-## Dùng chung một nguồn phụ cho nhiều phần tử chính
+## Sharing one secondary source across multiple primary elements
 
-Một tình huống thường gặp là mọi phần tử chính đều cần cùng một dữ liệu phụ, ví dụ cấu hình, tỷ giá hoặc chính sách đang áp dụng cho toàn bộ lô dữ liệu. Nếu tạo một subscription đến publisher cold cho mỗi phần tử, dịch vụ phụ có thể bị gọi lặp lại.
+A common situation is when every primary element needs the same secondary data, such as configuration, exchange rate, or policy applicable to the whole batch. Creating a subscription to a cold publisher for every element can cause the secondary service to be called repeatedly.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -180,9 +180,9 @@ Flux<PriceView> prices = products.flatMap(product ->
 );
 ```
 
-`cache()` chia sẻ tín hiệu của `Mono` cho các subscriber của publisher đó. Khi nhiều phần tử sản phẩm cùng subscribe vào `policy`, nguồn phụ được khởi chạy một lần trong vòng đời cache và kết quả được dùng chung. Đây là cách tránh gọi dịch vụ chính sách cho từng sản phẩm.
+`cache()` shares the `Mono`'s signal across subscribers of that publisher. When multiple product elements subscribe to `policy`, the secondary source is triggered once within the cache's lifetime and the result is shared. This avoids calling the policy service for every product.
 
-Cache không nên được đặt tùy tiện ở một publisher sống lâu hơn dữ liệu mà nó đại diện. `Mono.cache()` không TTL giữ lại tín hiệu đã kết thúc, kể cả lỗi hoặc kết quả rỗng. Nếu chính sách thay đổi theo thời gian, hãy đặt TTL phù hợp hoặc tạo publisher cache trong phạm vi một request/lô xử lý:
+Caching should not be placed arbitrarily on a publisher that outlives the data it represents. `Mono.cache()` without a TTL retains terminal signals, including errors or empty results. If the policy changes over time, set an appropriate TTL or create the cached publisher scoped to a single request/batch:
 
 ```java
 import java.time.Duration;
@@ -192,9 +192,9 @@ Mono<PricingPolicy> policy = policyClient.loadCurrentPolicy()
     .cache(Duration.ofSeconds(30));
 ```
 
-Nếu dữ liệu phụ phụ thuộc tenant, người dùng hoặc quyền truy cập, cache cần được phân vùng theo khóa phù hợp. Không chia sẻ một publisher cache toàn cục nếu các subscriber có thể cần những dữ liệu phụ khác nhau.
+If secondary data depends on tenant, user, or permissions, the cache must be partitioned by an appropriate key. Do not share a global cached publisher if subscribers may need different secondary data.
 
-Một lựa chọn khác là tải dữ liệu phụ một lần rồi kết hợp cả lô trong `Mono.zip`:
+Another option is loading the secondary data once and combining the entire batch in `Mono.zip`:
 
 ```java
 import java.util.List;
@@ -213,13 +213,13 @@ Mono<List<PriceView>> loadPriceViews() {
 }
 ```
 
-Cách này dễ hiểu khi lô sản phẩm hữu hạn và có kích thước vừa phải. Nó thu toàn bộ sản phẩm vào bộ nhớ trước khi tạo kết quả; với luồng lớn hoặc không giới hạn, nên xử lý từng phần tử bằng `flatMap` kết hợp publisher phụ đã cache.
+This approach is easy to follow when the product batch is finite and moderately sized. It collects all products into memory before creating results; for large or unbounded streams, process elements individually using `flatMap` combined with a cached secondary publisher.
 
-## Nguồn phụ rỗng: giữ hay loại bỏ phần tử chính?
+## Empty secondary source: keep or drop the primary element?
 
-Một `Mono` phụ có thể hoàn tất mà không phát giá trị. Khi dùng `flatMap`, nếu publisher phụ rỗng thì phần tử chính tương ứng thường không tạo ra kết quả downstream. Đây có thể là hành vi đúng nếu dữ liệu phụ bắt buộc, nhưng có thể làm mất bản ghi chính nếu dữ liệu phụ chỉ mang tính tùy chọn.
+A secondary `Mono` may complete without emitting a value. When using `flatMap`, if the secondary publisher is empty, the corresponding primary element typically produces no downstream result. This may be right if secondary data is mandatory, yet it can silently drop primary records if secondary data is merely optional.
 
-Ví dụ, nếu không tìm thấy thông tin khách hàng thì vẫn muốn trả về đơn hàng với tên khách hàng mặc định:
+For example, if customer info is not found, you still want to return the order with a default customer name:
 
 ```java
 Flux<EnrichedOrder> enriched = orders.flatMap(order ->
@@ -230,9 +230,9 @@ Flux<EnrichedOrder> enriched = orders.flatMap(order ->
 );
 ```
 
-`switchIfEmpty` ở bên trong nhánh xử lý từng đơn hàng bảo đảm mỗi đơn hàng vẫn tạo một kết quả. Nếu đặt `switchIfEmpty` bên ngoài toàn bộ `Flux`, ý nghĩa sẽ khác: nó chỉ thay thế khi cả publisher ngoài không phát phần tử nào, không phải thay thế riêng từng truy vấn khách hàng rỗng.
+`switchIfEmpty` inside each order's processing branch ensures every order still produces a result. Placing `switchIfEmpty` outside the entire `Flux` has a different meaning: it only substitutes when the outer publisher emits no elements at all, not for individual empty customer lookups.
 
-Nếu thiếu dữ liệu phụ là lỗi nghiệp vụ, có thể chuyển trạng thái rỗng thành lỗi rõ ràng:
+If missing secondary data is a business error, you can turn the empty state into an explicit error:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -240,15 +240,15 @@ import reactor.core.publisher.Mono;
 Mono<CustomerInfo> requiredCustomer(String customerId) {
     return customerClient.findById(customerId)
         .switchIfEmpty(Mono.error(
-            new IllegalStateException("Không tìm thấy khách hàng: " + customerId)));
+            new IllegalStateException("Customer not found: " + customerId)));
 }
 ```
 
-Việc lựa chọn giá trị mặc định, bỏ phần tử hay phát lỗi cần xuất phát từ quy tắc nghiệp vụ, không chỉ từ sự tiện lợi của toán tử.
+Choosing between a default value, dropping the element, or emitting an error should come from business rules, not merely operator convenience.
 
-## Nguồn phụ lỗi: cô lập lỗi theo từng phần tử
+## Erroring secondary source: isolating errors per element
 
-Nếu một truy vấn phụ lỗi trong `flatMap`, lỗi đó thường kết thúc toàn bộ pipeline và hủy các nhánh còn lại. Khi muốn tiếp tục xử lý các phần tử chính khác, hãy đặt xử lý lỗi trong nhánh của từng phần tử:
+If a secondary lookup errors inside `flatMap`, that error normally terminates the entire pipeline and cancels remaining branches. When you want to continue processing other primary elements, place error handling inside each element's branch:
 
 ```java
 Flux<EnrichedOrder> resilient = orders.flatMap(order ->
@@ -261,13 +261,13 @@ Flux<EnrichedOrder> resilient = orders.flatMap(order ->
 );
 ```
 
-Ở đây, lỗi thuộc loại `CustomerServiceException` được chuyển thành kết quả thay thế cho đơn hàng hiện tại. Các đơn hàng khác vẫn tiếp tục. Lỗi không thuộc loại được xử lý sẽ truyền ra ngoài và có thể kết thúc toàn pipeline.
+Here, errors of type `CustomerServiceException` are converted into a fallback result for the current order. Other orders continue. Errors outside the handled type propagate outward and can terminate the whole pipeline.
 
-Vị trí đặt `onErrorResume` rất quan trọng. Nếu đặt sau `flatMap`, một lỗi phụ có thể khiến toàn bộ luồng đơn hàng được thay bằng một publisher dự phòng. Nếu đặt trong nhánh `flatMap`, chỉ nhánh của phần tử tương ứng được phục hồi. Không nên biến mọi lỗi thành dữ liệu mặc định nếu lỗi đó có thể chỉ ra vi phạm hợp đồng, lỗi xác thực hoặc trạng thái hệ thống cần được xử lý ở cấp cao hơn.
+Where `onErrorResume` is placed matters greatly. Placed after `flatMap`, a secondary error can replace the entire order stream with a fallback publisher. Placed inside the `flatMap` branch, only that element's branch recovers. Do not convert every error into default data if that error may indicate a contract violation, authentication failure, or system state requiring higher-level handling.
 
-## Kết hợp với dữ liệu phụ thay đổi theo thời gian
+## Combining with time-varying secondary data
 
-Đôi khi nguồn phụ không phải một kết quả cố định mà là luồng cập nhật liên tục, chẳng hạn tỷ giá, trạng thái tồn kho hoặc cấu hình thay đổi. `combineLatest` tạo tổ hợp từ giá trị mới nhất của các nguồn sau khi mỗi nguồn đã phát ít nhất một giá trị:
+Sometimes the secondary source is not a fixed result, but a stream of continuous updates, such as exchange rates, inventory status, or changing configuration. `combineLatest` creates combinations from the latest values of the sources once each source has emitted at least one value:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -279,56 +279,56 @@ Flux<DashboardView> dashboard = Flux.combineLatest(
 );
 ```
 
-Sau khi cả hai nguồn có giá trị đầu tiên, mỗi lần `orderEvents` hoặc `inventoryUpdates` phát phần tử mới, `combineLatest` có thể tạo một `DashboardView` từ giá trị mới và giá trị gần nhất của nguồn còn lại. Vì thế, một cập nhật tồn kho có thể tạo ra kết quả dashboard mới bằng cách kết hợp với đơn hàng gần nhất đã phát.
+Once both sources have their first value, every time `orderEvents` or `inventoryUpdates` emits a new element, `combineLatest` can create a `DashboardView` from the new value and the latest value of the other source. Thus, an inventory update can produce a new dashboard result combined with the most recent emitted order.
 
-Đây là ngữ nghĩa phù hợp cho trạng thái tổng hợp hoặc giao diện cần phản ánh giá trị mới nhất từ nhiều luồng. Nó khác với làm giàu từng sự kiện chính bằng một lần tra cứu phụ: `combineLatest` có thể phát thêm kết quả khi nguồn phụ thay đổi, kể cả khi nguồn chính không phát sự kiện mới.
+This fits aggregated state or UI views that must reflect the latest values across multiple streams. It differs from enriching each primary event with a secondary lookup: `combineLatest` can emit additional results when the secondary source changes, even when the primary source emits no new event.
 
-Nếu một nguồn chưa phát giá trị đầu tiên, chưa thể tạo tổ hợp. Nếu một nguồn hoàn tất sau khi đã phát giá trị, giá trị cuối cùng của nó có thể tiếp tục được dùng để kết hợp với các cập nhật từ nguồn còn lại; nếu một nguồn kết thúc mà chưa từng phát giá trị, không có tổ hợp nào để tạo. Cần cân nhắc vòng đời và chính sách hoàn tất của từng nguồn.
+If one source has not emitted its first value, no combination can be formed yet. If one source completes after having emitted a value, its last value can continue being used with updates from the remaining source; if a source ends without ever emitting a value, no combination can be formed. Consider the lifecycle and completion policy of each source.
 
-## Phân biệt zip, combineLatest và merge
+## Distinguishing zip, combineLatest, and merge
 
-Ba toán tử thường bị nhầm vì đều nhận nhiều nguồn, nhưng ngữ nghĩa khác nhau:
+These three operators are often confused because all take multiple sources, yet their semantics differ:
 
-| Toán tử | Cách kết hợp | Khi nào phát kết quả | Trường hợp sử dụng |
+| Operator | How it combines | When it emits | Use case |
 |---|---|---|---|
-| `zip` | Ghép phần tử theo vị trí: phần tử thứ nhất với thứ nhất, thứ hai với thứ hai | Khi mỗi nguồn có một phần tử tương ứng | Hai luồng có quan hệ vị trí hoặc chỉ số rõ ràng |
-| `combineLatest` | Ghép giá trị mới nhất của từng nguồn | Sau khi tất cả nguồn có giá trị đầu tiên, rồi mỗi khi một nguồn cập nhật | Tổng hợp trạng thái mới nhất từ nhiều luồng |
-| `merge` | Trộn các tín hiệu từ các nguồn | Khi bất kỳ nguồn nào phát phần tử | Hợp nhất nhiều luồng cùng kiểu dữ liệu, không cần ghép cặp |
+| `zip` | Pairs elements by position: first with first, second with second | When every source has a corresponding element | Two streams with a clear positional or index relationship |
+| `combineLatest` | Combines latest values of each source | After all sources have an initial value, then whenever any source updates | Aggregating latest state across multiple streams |
+| `merge` | Interleaves signals from sources | Whenever any source emits an element | Merging multiple streams of the same data type, no pairing needed |
 
-Ví dụ `zip` trên hai `Flux` ghép theo thứ tự phát và thường kết thúc khi một nguồn không còn phần tử để tạo cặp. Nó không tự đối chiếu `productId` hay `customerId`. Nếu cần ghép theo khóa, hãy xây dựng logic tra cứu hoặc join phù hợp, không dùng `zip` như thể nó là phép join cơ sở dữ liệu.
+For example, `zip` over two `Flux` streams pairs by emission order and usually finishes when one source has no more elements to form pairs. It does not match `productId` or `customerId` automatically. If joining by key is needed, build proper lookup or join logic rather than using `zip` as if it were a database join.
 
-`merge` cũng không phải cách làm giàu dữ liệu. Nếu `Flux<Order>` và `Flux<Customer>` được merge, kết quả là một luồng tín hiệu xen kẽ từ hai nguồn (thường cần cùng kiểu phần tử hoặc chuyển về kiểu chung), chứ không phải `Order` được gắn với `Customer` tương ứng.
+`merge` is not a data-enrichment mechanism either. If `Flux<Order>` and `Flux<Customer>` are merged, the result is a single stream of interleaved signals from the two sources (usually requiring the same element type or mapping to a common type), not an `Order` paired with its corresponding `Customer`.
 
-## Demand, concurrency và cancellation khi kết hợp
+## Demand, concurrency, and cancellation when combining
 
-Khi subscriber cuối yêu cầu dữ liệu, các toán tử kết hợp phối hợp demand với từng nguồn. `zip` cần dữ liệu từ tất cả nguồn để tạo một cặp; `combineLatest` cần giữ giá trị mới nhất; `flatMap` cần quản lý publisher chính cùng nhiều publisher phụ. Do đó, lượng dữ liệu được yêu cầu upstream có thể khác số kết quả mà subscriber cuối đang chờ.
+When the final subscriber requests data, combining operators coordinate demand with each source. `zip` needs data from all sources to form a pair; `combineLatest` needs to retain the latest values; `flatMap` must manage the primary publisher along with multiple secondary publishers. Therefore, the amount of data requested upstream may differ from the number of results the final subscriber is awaiting.
 
-Với `flatMap`, tham số `concurrency` giới hạn số publisher phụ được đăng ký đồng thời; `prefetch` ảnh hưởng đến lượng dữ liệu được yêu cầu trước từ mỗi publisher phụ. Tăng concurrency có thể cải thiện thông lượng khi nguồn phụ là I/O bất đồng bộ, nhưng cũng làm tăng số request đang hoạt động, tải lên dịch vụ phụ và lượng dữ liệu cần giữ. Hãy bắt đầu bằng giới hạn vừa phải, đo độ trễ và tải, rồi điều chỉnh theo khả năng thực tế của dịch vụ phụ.
+With `flatMap`, the `concurrency` parameter bounds how many secondary publishers are subscribed concurrently; `prefetch` affects how many elements are requested in advance from each secondary publisher. Increasing concurrency can boost throughput when the secondary source is asynchronous I/O, yet also increases active requests, load on the secondary service, and buffered data. Start with a moderate limit, measure latency and load, and tune based on actual secondary service capacity.
 
-Cancellation từ subscriber cuối được truyền ngược qua đồ thị. Khi một pipeline kết thúc hoặc bị hủy, các toán tử kết hợp có thể hủy các subscription nguồn phụ còn hoạt động. Điều này giúp dừng request không còn cần thiết, nhưng hiệu quả cuối cùng phụ thuộc client và adapter có liên kết cancellation với thao tác I/O thực tế hay không.
+Cancellation from the final subscriber propagates back through the graph. When a pipeline completes or is cancelled, combining operators can cancel active secondary source subscriptions. This helps stop unneeded requests, though the ultimate effect depends on whether clients and adapters link cancellation to actual I/O operations.
 
-Không nên gọi `subscribe()` bên trong `flatMap` để khởi động nguồn phụ. Hãy trả publisher phụ trực tiếp từ hàm ánh xạ để Reactor quản lý demand, lỗi và cancellation:
+Do not call `subscribe()` inside `flatMap` to start a secondary source. Return the secondary publisher directly from the mapper function so Reactor manages demand, errors, and cancellation:
 
 ```java
-// Nên: publisher phụ là một phần của cùng pipeline.
+// Prefer: the secondary publisher is part of the same pipeline.
 Flux<Result> results = requests.flatMap(request -> client.fetch(request));
 
-// Tránh: subscription tách rời khỏi pipeline bên ngoài.
+// Avoid: subscription detached from the outer pipeline.
 // requests.doOnNext(request -> client.fetch(request).subscribe());
 ```
 
-Khi giữ các nguồn trong cùng một đồ thị, caller có thể quan sát một kết quả thống nhất, xử lý lỗi tại đúng nhánh và hủy toàn bộ công việc khi không còn nhu cầu.
+Keeping sources within a single graph lets callers observe a unified result, handle errors in the right branch, and cancel all work when no longer needed.
 
-## Quy trình thiết kế phép làm giàu dữ liệu
+## Workflow for designing data enrichment
 
-Khi kết hợp một nguồn chính với dữ liệu phụ, hãy lần lượt xác định:
+When combining a primary source with secondary data, determine in sequence:
 
-1. Nguồn chính là `Mono` hay `Flux`, và mỗi phần tử chính cần bao nhiêu dữ liệu phụ.
-2. Nguồn phụ độc lập hay được tạo từ giá trị của nguồn chính; nếu độc lập, cân nhắc `zip`, còn nếu phụ thuộc, cân nhắc `zipWhen` hoặc `flatMap`.
-3. Dữ liệu phụ được dùng một lần cho cả luồng hay được truy vấn riêng cho từng phần tử; nếu dùng chung, xác định phạm vi và TTL của cache.
-4. Nguồn phụ có thể rỗng hoặc lỗi không; quyết định giữ phần tử chính, dùng giá trị thay thế hay kết thúc bằng lỗi.
-5. Có cần giữ thứ tự không; chọn `flatMap`, `flatMapSequential` hoặc `concatMap` theo yêu cầu concurrency và thứ tự.
-6. Nguồn phụ có cập nhật liên tục không; dùng `combineLatest` khi cần trạng thái mới nhất và chấp nhận kết quả mới khi bất kỳ nguồn nào thay đổi.
-7. Đặt giới hạn concurrency, prefetch và timeout phù hợp; kiểm tra cancellation có truyền đến các request phụ.
+1. Whether the primary source is `Mono` or `Flux`, and how much secondary data each primary element needs.
+2. Whether the secondary source is independent or derived from the primary source's value; if independent, consider `zip`, whereas if dependent, consider `zipWhen` or `flatMap`.
+3. Whether secondary data is used once for the entire stream or queried per element; if shared, define cache scope and TTL.
+4. Whether the secondary source can be empty or error; decide whether to keep the primary element, use a fallback value, or terminate with an error.
+5. Whether order preservation is required; pick `flatMap`, `flatMapSequential`, or `concatMap` based on concurrency and ordering requirements.
+6. Whether the secondary source updates continuously; use `combineLatest` when latest state is needed and new results on any source change are desired.
+7. Set appropriate concurrency, prefetch, and timeout limits; verify cancellation propagates to secondary requests.
 
-Trong ứng dụng reactive Java, kết hợp nguồn chính với dữ liệu phụ là một phép ghép có chủ đích về cardinality, thời điểm và vòng đời. Chọn toán tử theo quan hệ dữ liệu giúp giữ đúng ý nghĩa của từng phần tử, tránh gọi dịch vụ phụ lặp lại, xử lý được dữ liệu thiếu hoặc lỗi, và kiểm soát tải khi nhiều phần tử được làm giàu đồng thời.
+In reactive Java applications, combining a primary source with secondary data is an intentional composition across cardinality, timing, and lifecycle. Choosing operators according to the data relationship preserves each element's meaning, avoids redundant secondary service calls, handles missing or failing data properly, and controls load when many elements are enriched concurrently.

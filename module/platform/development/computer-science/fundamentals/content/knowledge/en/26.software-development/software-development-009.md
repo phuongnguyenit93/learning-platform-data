@@ -1,122 +1,122 @@
-# Phụ thuộc, cấu hình và khả năng tái tạo môi trường
+# Dependencies, Configuration, and Environment Reproducibility
 
-Trong phát triển phần mềm, một chương trình không chỉ gồm những dòng mã do nhóm viết. Để chạy được, nó còn dựa vào thư viện, trình biên dịch, hệ điều hành, biến môi trường, dịch vụ cơ sở dữ liệu, dữ liệu khởi tạo và nhiều điều kiện khác. Nếu những đầu vào này thay đổi không kiểm soát, cùng một mã nguồn có thể chạy đúng trên máy người A nhưng thất bại trên máy người B hoặc trong môi trường triển khai.
+In software development, a program consists of more than the lines of code written by a team. To run, it also relies on libraries, compilers, operating systems, environment variables, database services, seed data, and many other conditions. If these inputs change uncontrollably, the exact same source code may run properly on person A's machine yet fail on person B's machine or in the deployment environment.
 
-Bài học thuộc chương **Phát triển phần mềm** của **COMPUTER_SCIENCE_FUNDAMENTALS**, gắn với mục tiêu xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời liên hệ với cách chương trình thực thi trên hệ điều hành, mạng và cơ sở dữ liệu. Trọng tâm là ba vấn đề có liên quan chặt chẽ: **quản lý phụ thuộc**, **thiết kế cấu hình** và **tái tạo môi trường** để phát triển, kiểm thử, xây dựng và vận hành phần mềm đáng tin cậy.
+This lesson belongs to the **Software Development** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, aligned with building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; while connecting to how programs execute on operating systems, networks, and databases. The focus is on three closely related problems: **dependency management**, **configuration design**, and **reproducing environments** for reliable software development, testing, building, and operations.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân loại phụ thuộc trực tiếp, gián tiếp, phụ thuộc lúc xây dựng và lúc chạy.
-- Đọc đồ thị phụ thuộc; giải thích phiên bản, phạm vi tương thích và tệp khóa.
-- Phân biệt cấu hình với mã chương trình, dữ liệu nghiệp vụ và bí mật.
-- Viết một hợp đồng cấu hình, kiểm tra đầu vào cấu hình và quản lý khác biệt giữa các môi trường.
-- Thiết kế quy trình dựng lại môi trường từ mã nguồn, tệp khóa, công cụ và dữ liệu đã xác định.
-- Nhận diện nguyên nhân của hiện tượng “chạy được trên máy tôi” và cách điều tra.
-- Hiểu khác biệt giữa tái tạo **môi trường**, tái tạo **quá trình build** và tạo ra **artifact giống hệt từng byte**.
+- Classify direct, indirect, build-time, and runtime dependencies.
+- Read dependency graphs; explain versions, compatibility ranges, and lockfiles.
+- Distinguish configuration from program code, business data, and secrets.
+- Write a configuration contract, validate configuration inputs, and manage differences across environments.
+- Design a workflow to rebuild an environment from specified source code, lockfiles, tools, and data.
+- Recognize causes of the "works on my machine" phenomenon and how to investigate them.
+- Understand differences between reproducing an **environment**, reproducing a **build process**, and producing a **byte-for-byte identical artifact**.
 
-## 1. Từ mã nguồn đến một chương trình chạy được
+## 1. From source code to a runnable program
 
-Xét một ứng dụng bán hàng có mã nguồn giống nhau trên máy lập trình viên và máy CI (Continuous Integration). Trên máy cá nhân ứng dụng chạy, nhưng CI báo lỗi không tìm thấy mô-đun; sau khi sửa, môi trường staging lại không kết nối được cơ sở dữ liệu.
+Consider an ordering application with identical source code on a developer's laptop and a CI (Continuous Integration) machine. On the personal machine the app runs, yet CI reports a missing module error; after fixing that, the staging environment fails to connect to the database.
 
-Có ít nhất ba câu hỏi cần trả lời:
+There are at least three questions to answer:
 
-1. **Phụ thuộc:** Chương trình yêu cầu những thư viện, công cụ, dịch vụ và phiên bản nào?
-2. **Cấu hình:** Với cùng một bản chương trình, mỗi nơi phải cung cấp những giá trị nào để chạy đúng?
-3. **Khả năng tái tạo:** Người khác hoặc máy tự động có thể thiết lập lại điều kiện chạy và thu được kết quả tương đương hay không?
+1. **Dependencies:** Which libraries, tools, services, and versions does the program require?
+2. **Configuration:** For the same build of a program, which values must each environment supply to run properly?
+3. **Reproducibility:** Can another person or an automated machine set up the running conditions again and obtain equivalent results?
 
-Có thể hình dung:
+This can be visualized:
 
 ~~~mermaid
 flowchart TB
-    S["Mã nguồn và mã kiểm thử"] --> B["Quá trình build / chạy"]
-    D["Thư viện + đồ thị phiên bản đã khóa"] --> B
-    T["Toolchain + hệ điều hành + kiến trúc"] --> B
-    C["Cấu hình và bí mật được cấp đúng cách"] --> B
-    X["Dịch vụ ngoài + schema + dữ liệu"] --> B
-    B --> A["Artifact / chương trình vận hành"]
-    B --> R["Kết quả kiểm thử"]
+    S["Source code and test code"] --> B["Build / run process"]
+    D["Libraries + locked version graph"] --> B
+    T["Toolchain + OS + architecture"] --> B
+    C["Properly supplied config and secrets"] --> B
+    X["External services + schema + data"] --> B
+    B --> A["Artifact / running program"]
+    B --> R["Test results"]
 ~~~
 
-Sơ đồ không có nghĩa mọi đầu vào phải được đưa thẳng vào artifact. Chẳng hạn mật khẩu cơ sở dữ liệu là **cấu hình lúc chạy**, không nên đóng gói vào bản dựng.
+The diagram does not mean every input should be baked straight into the artifact. For instance, database passwords are **runtime configuration** and should not be packaged into the build output.
 
-Một mô hình tư duy hữu ích:
+A useful mental model:
 
 ~~~text
-Kết quả = F(
-  mã nguồn,
-  đồ thị phụ thuộc,
+Result = F(
+  source code,
+  dependency graph,
   toolchain,
-  hệ điều hành và kiến trúc,
-  cấu hình,
-  trạng thái dịch vụ và dữ liệu ngoài,
-  các yếu tố biến đổi như thời gian / ngẫu nhiên / mạng
+  operating system and architecture,
+  configuration,
+  external service state and data,
+  variable factors such as time / randomness / network
 )
 ~~~
 
-Nếu muốn kết quả có thể lặp lại, phải xác định và kiểm soát những đầu vào có ảnh hưởng; chỉ lưu mã nguồn trong Git là chưa đủ.
+If you want repeatable results, you must identify and control the inputs that influence them; storing only source code in Git is not enough.
 
-## 2. Phụ thuộc (dependency) thực sự là gì?
+## 2. What actually is a dependency?
 
-**Phụ thuộc** là một thứ mà thành phần phần mềm cần để xây dựng, kiểm thử, chạy hoặc thực hiện đúng chức năng. Một số phụ thuộc nằm trong cùng tiến trình, một số ở máy khác; có thứ do trình quản lý gói tải về, có thứ do nền tảng triển khai cấp.
+A **dependency** is something a software component needs to build, test, run, or perform its function correctly. Some dependencies reside in the same process, while others live on another machine; some are downloaded by a package manager, while others are provided by the deployment platform.
 
-| Loại | Ví dụ | Nếu thiếu hoặc khác phiên bản |
+| Kind | Examples | If missing or mismatched version |
 | --- | --- | --- |
-| Thư viện lúc chạy | Thư viện HTTP, JSON, driver PostgreSQL | Không khởi động, sai API, thay đổi hành vi |
-| Thư viện phát triển | Test runner, linter, formatter | Không chạy được kiểm thử hoặc quy trình chất lượng |
-| Công cụ build | Compiler, JDK, Node.js, bộ đóng gói | Lỗi biên dịch, khác định dạng artifact |
-| Phụ thuộc hệ thống | libc, OpenSSL, thư viện native | Không nạp được tệp nhị phân, lỗi ABI |
-| Dịch vụ bên ngoài | PostgreSQL, Redis, hàng đợi, API thanh toán | Kết nối lỗi, dữ liệu hoặc hợp đồng khác |
-| Dữ liệu và schema | Migration, dữ liệu mẫu, mã tiền tệ | Truy vấn lỗi, kiểm thử lệch |
-| Điều kiện vận hành | Quyền tệp, cổng mạng, chứng chỉ, DNS | Hoạt động khác nhau giữa máy |
+| Runtime libraries | HTTP library, JSON parser, PostgreSQL driver | Fails to start, wrong API, changed behavior |
+| Development libraries | Test runner, linter, formatter | Cannot run tests or quality checks |
+| Build tools | Compiler, JDK, Node.js, bundler | Compilation error, different artifact format |
+| System dependencies | `libc`, OpenSSL, native libraries | Cannot load binaries, ABI errors |
+| External services | PostgreSQL, Redis, message queues, payment APIs | Connection errors, differing data or contracts |
+| Data and schemas | Migrations, sample data, currency codes | Query errors, skewed tests |
+| Operational conditions | File permissions, network ports, certificates, DNS | Behaves differently across machines |
 
-Một phụ thuộc có thể **trực tiếp** hoặc **gián tiếp (transitive)**.
+A dependency can be **direct** or **transitive** (indirect).
 
-Ví dụ ứng dụng khai báo thư viện A, thư viện A dùng B, còn B dùng C:
+For example, the application declares library A, library A uses B, and B uses C:
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng đặt hàng"] --> A["HTTP library A"]
+    APP["Ordering app"] --> A["HTTP library A"]
     APP --> DB["Database driver D"]
     A --> B["Parser B"]
     B --> C["Utility C"]
 ~~~
 
-A và D là phụ thuộc trực tiếp của ứng dụng; B và C là gián tiếp. Ứng dụng vẫn chịu ảnh hưởng khi B hoặc C gặp lỗi tương thích hoặc lỗ hổng, dù lập trình viên không nhập trực tiếp chúng.
+A and D are direct dependencies of the application; B and C are transitive. The application is still impacted when B or C has compatibility bugs or vulnerabilities, even though the developer did not import them directly.
 
-Trong một số hệ sinh thái còn có:
+Some ecosystems also categorize:
 
-- **Development dependencies:** chỉ cần cho hoạt động phát triển như tạo test hoặc tài liệu.
-- **Runtime/production dependencies:** cần để chạy phần mềm đã triển khai.
-- **Optional dependencies:** thiếu một gói thì có thể tắt một khả năng thay vì dừng toàn bộ chương trình.
-- **Peer dependencies:** gói mong đợi môi trường tiêu thụ cung cấp một phiên bản thư viện chung, thường gặp trong plugin/framework.
-- **Build-time dependencies:** dùng để tạo artifact, có thể không còn cần sau khi build.
+- **Development dependencies:** needed only for development tasks like testing or documentation generation.
+- **Runtime/production dependencies:** needed to run the deployed software.
+- **Optional dependencies:** if missing, a capability can be disabled instead of halting the entire program.
+- **Peer dependencies:** a package expects the consuming environment to supply a shared library version, common in plugins/frameworks.
+- **Build-time dependencies:** used to create artifacts, and may no longer be needed after building.
 
-Những nhãn này là quy ước của từng hệ sinh thái, không thể suy ra rằng một phụ thuộc phát triển luôn vô hại ở production. Ví dụ ứng dụng TypeScript phải được biên dịch trước khi chạy thì trình biên dịch vẫn cần có ở **giai đoạn build**, dù không cần ở **container chạy**.
+These labels are ecosystem conventions; one cannot assume a development dependency is always harmless in production. For example, a TypeScript app must be compiled before running, so the compiler is still required during the **build stage**, even if absent from the **runtime container**.
 
-## 3. Phiên bản và bài toán tương thích
+## 3. Versions and the compatibility problem
 
-Phiên bản được dùng để nhận diện gói, chỉ định phạm vi chấp nhận và hỗ trợ cập nhật có kiểm soát.
+Versions are used to identify packages, specify acceptable ranges, and support controlled updates.
 
 ### 3.1. Semantic Versioning
 
-Quy ước Semantic Versioning (SemVer) thường biểu diễn:
+The Semantic Versioning (SemVer) convention is commonly written as:
 
 ~~~text
 MAJOR.MINOR.PATCH
   3  .  8  .  2
 ~~~
 
-Theo quy ước SemVer khi dự án thực sự tuân thủ nó:
+Under SemVer when a project genuinely follows it:
 
-- **PATCH:** sửa lỗi, không chủ ý phá API tương thích.
-- **MINOR:** thêm chức năng vẫn tương thích.
-- **MAJOR:** có thể thay đổi API không tương thích.
+- **PATCH:** bug fixes without intentionally breaking API compatibility.
+- **MINOR:** backward-compatible feature additions.
+- **MAJOR:** may introduce incompatible API changes.
 
-Đây là cam kết của nhà phát hành, **không phải bằng chứng toán học** rằng hai phiên bản chắc chắn tương thích. Một bản vá cũng có thể chứa lỗi; dự án không theo SemVer có thể dùng cách đánh số khác. Với các bản 0.x, SemVer dành nhiều quyền thay đổi hơn nên không thể áp dụng máy móc giả định ổn định API.
+This is a publisher's commitment, **not a mathematical proof** that two versions are definitely compatible. A patch release can still contain bugs; projects not following SemVer may number versions differently. For `0.x` releases, SemVer grants broader leeway to change, so API stability assumptions cannot be mechanically applied.
 
-### 3.2. Khai báo phiên bản khác với phiên bản đã cài
+### 3.2. Declared version vs. installed version
 
-Ví dụ trong một dự án npm:
+Example in an npm project:
 
 ~~~json
 {
@@ -126,149 +126,149 @@ Ví dụ trong một dự án npm:
 }
 ~~~
 
-Ký hiệu ^ thường cho phép các bản phát hành tương thích theo quy tắc của trình quản lý gói, chẳng hạn trong trường hợp 2.4.1 là các phiên bản từ 2.4.1 đến trước 3.0.0. Ký hiệu ~ thường cho phép phạm vi hẹp hơn, như 2.4.1 đến trước 2.5.0.
+The `^` symbol usually permits compatible releases according to package manager rules—for `2.4.1`, versions from `2.4.1` up to before `3.0.0`. The `~` symbol usually permits a narrower range, such as `2.4.1` up to before `2.5.0`.
 
-Tuy nhiên, dòng khai báo này **không xác định duy nhất** phiên bản sẽ được giải quyết ở mọi thời điểm. Hôm nay có thể chọn 2.4.3, tuần sau chọn 2.5.0, nếu chưa có khóa phiên bản và cách phân giải phù hợp.
+However, this declaration **does not uniquely determine** which version gets resolved at every point in time. Today it may pick `2.4.3`, next week `2.5.0`, unless version locking and proper resolution are in place.
 
-Cần phân biệt ba mức:
+Three levels must be distinguished:
 
-1. **Version constraint:** tập phiên bản được phép chấp nhận, ví dụ ^2.4.1.
-2. **Resolved dependency graph:** phiên bản cụ thể của từng gói, kể cả phụ thuộc gián tiếp.
-3. **Installed files:** những byte thực sự tải về, giải nén và dùng trong quá trình build.
+1. **Version constraint:** set of acceptable versions, such as `^2.4.1`.
+2. **Resolved dependency graph:** exact version of every package, including transitive dependencies.
+3. **Installed files:** the actual bytes downloaded, unpacked, and used during the build.
 
-Hai hệ thống có thể cùng khai báo constraint nhưng chọn đồ thị khác nhau. Ngay cả khi phiên bản giống nhau, nguồn tải không đáng tin cậy hoặc cách cài đặt khác nhau vẫn có thể làm kết quả lệch.
+Two systems can declare the same constraint yet resolve different graphs. Even when versions match, untrusted download sources or different installation methods can still cause divergent results.
 
-## 4. Tệp khóa (lockfile) giải quyết điều gì?
+## 4. What does a lockfile solve?
 
-Một **lockfile** ghi lại kết quả phân giải phụ thuộc để lần cài sau có thể tái sử dụng đồ thị phiên bản đã chọn. Tùy hệ sinh thái, nó còn ghi URL nguồn tải, checksum/integrity, metadata nền tảng hoặc các thông tin liên quan.
+A **lockfile** records the result of dependency resolution so subsequent installations can reuse the chosen version graph. Depending on the ecosystem, it also records download URLs, checksums/integrity hashes, platform metadata, or related details.
 
-Ví dụ tên tệp thường gặp:
+Common filenames:
 
-| Hệ sinh thái | Khai báo ý định | Cơ chế khóa phổ biến |
+| Ecosystem | Intent declaration | Common locking mechanism |
 | --- | --- | --- |
-| npm / Node.js | package.json | package-lock.json |
-| Yarn / Node.js | package.json | yarn.lock |
-| pnpm / Node.js | package.json | pnpm-lock.yaml |
-| Python | pyproject.toml hoặc requirements đầu vào | uv.lock, poetry.lock hoặc tệp requirements đã ghim phiên bản và hash |
-| Rust / Cargo | Cargo.toml | Cargo.lock |
-| Java / Gradle | build.gradle(.kts) | Dependency locking và verification metadata theo cấu hình dự án |
+| npm / Node.js | `package.json` | `package-lock.json` |
+| Yarn / Node.js | `package.json` | `yarn.lock` |
+| pnpm / Node.js | `package.json` | `pnpm-lock.yaml` |
+| Python | `pyproject.toml` or input requirements | `uv.lock`, `poetry.lock`, or version- and hash-pinned requirements files |
+| Rust / Cargo | `Cargo.toml` | `Cargo.lock` |
+| Java / Gradle | `build.gradle(.kts)` | Dependency locking and verification metadata per project config |
 
-**Không phải các lockfile này thay thế cho nhau.** Mỗi loại phải được đọc và tạo bằng đúng công cụ, đúng quy ước của hệ sinh thái.
+**These lockfiles are not interchangeable.** Each must be read and generated using the right tool and ecosystem convention.
 
-Với ứng dụng npm, quy trình cơ bản:
+For an npm application, the basic workflow is:
 
 ~~~bash
-# Lần đầu giải quyết phụ thuộc và tạo/cập nhật lockfile:
+# Initially resolve dependencies and create/update the lockfile:
 npm install
 
-# Commit cả package.json và package-lock.json.
+# Commit both package.json and package-lock.json.
 
-# CI hoặc máy dựng môi trường: cài theo lockfile.
+# CI or environment setup machine: install strictly from lockfile.
 npm ci
 
-# Chạy bước kiểm thử đã được dự án khai báo.
+# Run the test step declared by the project.
 npm test
 ~~~
 
-Trong npm, lệnh *npm ci* được thiết kế cho cài đặt sạch, dùng lockfile hiện có và báo lỗi nếu khai báo phụ thuộc không khớp với lockfile theo những quy tắc công cụ áp dụng. Nó có thể xóa và tạo lại thư mục gói đã cài; vì vậy chỉ chạy khi đúng môi trường và thư mục làm việc.
+In npm, *`npm ci`* is designed for clean installs, uses the existing lockfile, and errors if the dependency declaration mismatches the lockfile under the tool's rules. It may delete and recreate the installed packages directory; therefore, run it only in the proper environment and working directory.
 
-**Vì sao không chỉ dùng npm install trong CI?** Lệnh cài đặt thông thường có thể cập nhật kết quả phân giải hoặc lockfile tùy trạng thái dự án và phiên bản công cụ. CI nên vận hành theo **đồ thị đã được kiểm duyệt và commit**, nhằm hạn chế việc kết quả thay đổi chỉ vì thời điểm chạy.
+**Why not just use `npm install` in CI?** A regular install command may update resolution results or the lockfile depending on project state and tool version. CI should operate on a **reviewed and committed graph**, preventing results from changing solely due to execution time.
 
-### 4.1. Những điều lockfile không tự bảo đảm
+### 4.1. What a lockfile does not automatically guarantee
 
-Lockfile rất quan trọng nhưng không đồng nghĩa tái tạo hoàn toàn:
+Lockfiles are essential, yet do not mean complete reproducibility:
 
-- Phiên bản runtime, package manager hoặc compiler có thể khác.
-- Gói có script cài đặt tải thêm dữ liệu từ mạng hoặc sinh tệp phụ thuộc nền tảng.
-- Thư viện native có thể biên dịch khác theo kiến trúc CPU hoặc hệ điều hành.
-- Artifact ở kho lưu trữ gói có thể bị xóa, chuyển nguồn hoặc không còn truy cập được.
-- Cơ sở dữ liệu, API ngoài, biến môi trường và dữ liệu mẫu không nằm trong lockfile.
-- Lockfile có thể khóa **một phiên bản đã có lỗ hổng**; ghim phiên bản không tự vá bảo mật.
+- Runtime, package manager, or compiler versions may differ.
+- Packages with install scripts may fetch extra network data or generate platform-dependent files.
+- Native libraries may compile differently across CPU architectures or operating systems.
+- Artifacts in package registries may be deleted, moved, or become unreachable.
+- Databases, external APIs, environment variables, and sample data are not inside the lockfile.
+- A lockfile can pin **a version with a known vulnerability**; pinning versions does not automatically patch security issues.
 
-Do đó phải kết hợp tệp khóa với kiểm soát nguồn tải, công cụ, nền tảng và quy trình cập nhật.
+Hence, lockfiles must be combined with control over download sources, tools, platforms, and update workflows.
 
-### 4.2. Ứng dụng và thư viện có nhu cầu khác nhau
+### 4.2. Applications and libraries have different needs
 
-Với **ứng dụng triển khai**, thường mong muốn tái sử dụng chính xác đồ thị đã kiểm thử qua lockfile.
+For **deployed applications**, you typically want to reuse the exact tested graph via a lockfile.
 
-Với **thư viện cung cấp cho dự án khác**, cần kiểm thử cả khả năng hoạt động trong phạm vi phiên bản đã công bố, vì người tiêu dùng có thể giải quyết đồ thị khác. Lockfile của nhóm phát triển giúp kiểm thử lặp lại trên dự án thư viện, nhưng không thể thay mặt mọi ứng dụng tiêu thụ khóa tất cả gói mà họ cài.
+For **libraries consumed by other projects**, you must also test compatibility across the published version range, because consumers may resolve different graphs. The library team's lockfile enables repeatable testing on the library project, but cannot lock packages on behalf of every consuming application.
 
-## 5. Cập nhật phụ thuộc có kiểm soát
+## 5. Controlled dependency updates
 
-Nếu không cập nhật, dự án tích lũy lỗi và lỗ hổng. Nếu cập nhật hàng loạt không kiểm chứng, dự án có thể hỏng dù mã nguồn chính không đổi. Một chu trình hợp lý là:
+Without updates, a project accumulates bugs and vulnerabilities. With unverified bulk updates, a project can break even when main source code has not changed. A sensible cycle is:
 
-1. **Kiểm kê:** biết phụ thuộc trực tiếp, gián tiếp và phiên bản đang dùng.
-2. **Nhận diện nguyên nhân cập nhật:** bản vá bảo mật, sửa lỗi, hỗ trợ nền tảng hoặc chức năng mới.
-3. **Đánh giá thay đổi:** xem tài liệu phát hành, thay đổi API, yêu cầu môi trường và mức độ ảnh hưởng.
-4. **Thay đổi có giới hạn:** cập nhật khai báo và lockfile qua công cụ quản lý gói.
-5. **Kiểm chứng:** cài sạch, chạy kiểm thử, kiểm thử hợp đồng và chức năng bị tác động.
-6. **Theo dõi triển khai:** quan sát lỗi, hiệu năng và chuẩn bị khả năng quay lại phiên bản cũ.
+1. **Inventory:** know direct and transitive dependencies and their current versions.
+2. **Identify update reason:** security patch, bug fix, platform support, or new capability.
+3. **Evaluate changes:** read release notes, API changes, environment requirements, and impact scope.
+4. **Bounded change:** update declarations and lockfile through the package manager.
+5. **Verify:** clean install, run tests, contract tests, and affected features.
+6. **Monitor rollout:** observe errors, performance, and prepare rollback capability.
 
-Có thể tự động tạo đề xuất nâng phiên bản theo lịch nhưng vẫn cần kiểm tra trước khi chấp nhận. Các công cụ quét lỗ hổng cung cấp tín hiệu để ưu tiên; một cảnh báo cần được đánh giá theo khả năng khai thác, phạm vi sử dụng và đường dẫn thực tế của ứng dụng.
+Automated update proposals can run on a schedule, yet still require inspection before acceptance. Vulnerability scanners provide signals for prioritization; an alert should be evaluated by exploitability, usage scope, and actual application code paths.
 
-**Một sai lầm phổ biến:** chạy một lệnh cập nhật “ép buộc” tất cả gói, thấy cài đặt thành công và kết luận an toàn. Cài đặt thành công chỉ chứng minh bộ giải phụ thuộc chọn được tập gói phù hợp với ràng buộc; nó không chứng minh hành vi ứng dụng không đổi.
+**A common mistake:** running an update command that forces all packages, seeing installation succeed, and concluding it is safe. Installation success only proves the dependency resolver found a set of packages satisfying constraints; it does not prove application behavior is unchanged.
 
-## 6. Cấu hình là gì và nằm ở đâu?
+## 6. What is configuration and where does it live?
 
-**Cấu hình (configuration)** là các giá trị quyết định cách một bản phần mềm vận hành trong bối cảnh cụ thể, mà không cần sửa mã nguồn của nó.
+**Configuration** consists of values that determine how a software build operates in a specific context without modifying its source code.
 
-Ví dụ:
+Examples:
 
-- Cổng HTTP: 3000 khi chạy local; 8080 trong container.
-- Địa chỉ kết nối: máy PostgreSQL local hoặc máy chủ được cấp trong staging.
-- Mức ghi log: debug ở môi trường phát triển, info ở production.
-- Cờ bật/tắt tính năng: cho phép một nhóm dùng thử chức năng.
-- Timeout của dịch vụ: 2 giây hay 5 giây tùy mục tiêu vận hành.
-- API key, mật khẩu hoặc token: là **bí mật cấu hình**, cần quản lý riêng.
+- HTTP port: `3000` locally; `8080` in a container.
+- Connection address: local PostgreSQL instance or provisioned staging server.
+- Log level: `debug` in development, `info` in production.
+- Feature flags: enabling a feature for a trial cohort.
+- Service timeouts: 2 seconds vs. 5 seconds depending on operational goals.
+- API keys, passwords, or tokens: these are **configuration secrets**, requiring separate management.
 
-Cần tách các khái niệm dễ bị nhầm:
+Concepts often confused must be separated:
 
-| Đối tượng | Ví dụ | Nên quản lý như thế nào |
+| Subject | Examples | How to manage |
 | --- | --- | --- |
-| **Mã nguồn** | Thuật toán tính tổng đơn hàng | Quản lý phiên bản trong repository |
-| **Cấu hình không nhạy cảm** | PORT=3000, LOG_LEVEL=info | Khai báo có tài liệu, kiểm tra hợp lệ |
-| **Bí mật** | DATABASE_PASSWORD, API_TOKEN | Cấp qua kho bí mật hoặc kênh bảo mật của nền tảng |
-| **Dữ liệu nghiệp vụ** | Đơn hàng, số dư, tồn kho | Lưu và bảo vệ bằng hệ thống dữ liệu |
-| **Schema và migration** | Tạo bảng orders, thêm chỉ mục | Theo dõi thay đổi, áp dụng có kiểm soát |
-| **Trạng thái tạm** | Cache, file tạm, session | Quy định vòng đời, dọn dẹp và khôi phục |
+| **Source code** | Order total calculation algorithm | Versioned in repository |
+| **Non-sensitive configuration** | `PORT=3000`, `LOG_LEVEL=info` | Documented declarations, validated |
+| **Secrets** | `DATABASE_PASSWORD`, `API_TOKEN` | Supplied via secret store or secure platform channel |
+| **Business data** | Orders, balances, inventory | Stored and protected by data systems |
+| **Schemas and migrations** | Create `orders` table, add indexes | Tracked changes, applied with control |
+| **Ephemeral state** | Cache, temp files, sessions | Defined lifecycle, cleanup, and recovery |
 
-Đừng đặt giá trị cố định theo môi trường trực tiếp trong mã:
+Do not hardcode environment-specific values directly in code:
 
 ~~~js
-// Dễ gây vấn đề khi chuyển môi trường:
+// Causes issues when switching environments:
 const databaseHost = "localhost";
 const debugMode = true;
 ~~~
 
-Một hướng thiết kế phù hợp:
+A suitable design approach:
 
 ~~~js
 const databaseHost = requireEnv("DATABASE_HOST");
 const debugMode = parseBoolean(process.env.DEBUG_MODE, false);
 ~~~
 
-Trong ví dụ này, *requireEnv* và *parseBoolean* là các hàm kiểm tra do dự án tự xây dựng. Điểm chính là **mã chỉ mô tả cách đọc và kiểm tra cấu hình; giá trị thực được cung cấp khi chạy**.
+In this example, *`requireEnv`* and *`parseBoolean`* are project-defined validation helpers. The key point is that **code describes only how to read and validate configuration; actual values are provided at runtime**.
 
-Không phải mọi thông số đều nên biến thành cấu hình. Nếu giá trị là quy tắc nghiệp vụ luôn đúng ở mọi môi trường, việc cho phép thay đổi tùy ý có thể tạo ra nhiều tổ hợp khó kiểm chứng. Chỉ cấu hình những gì thực sự cần điều chỉnh theo bối cảnh hoặc có chủ sở hữu rõ ràng.
+Not every parameter should become configuration. If a value is a business rule invariant across all environments, allowing arbitrary overrides can create hard-to-verify combinations. Only configure what genuinely varies by context or has clear ownership.
 
-## 7. Xác định hợp đồng cấu hình
+## 7. Defining a configuration contract
 
-Cấu hình cũng có **hợp đồng**, tương tự một API: tên, kiểu dữ liệu, miền giá trị, đơn vị, mặc định, ràng buộc và phản ứng khi không hợp lệ.
+Configuration also has a **contract**, much like an API: name, data type, value domain, units, default, constraints, and behavior when invalid.
 
-| Biến | Kiểu | Bắt buộc? | Ví dụ / quy tắc |
+| Variable | Type | Required? | Example / rule |
 | --- | --- | --- | --- |
-| APP_ENV | enum | Không | development, test, staging, production |
-| PORT | số nguyên | Không | 1–65535, mặc định 3000 |
-| DATABASE_URL | URL | Có | URL PostgreSQL hợp lệ |
-| REQUEST_TIMEOUT_MS | số nguyên | Không | 100–60000, mặc định 5000 |
-| LOG_LEVEL | enum | Không | debug, info, warn, error |
-| PAYMENT_API_TOKEN | bí mật dạng chuỗi | Tùy chức năng | Chỉ bắt buộc nếu có kết nối thanh toán |
+| `APP_ENV` | enum | No | `development`, `test`, `staging`, `production` |
+| `PORT` | integer | No | `1–65535`, default `3000` |
+| `DATABASE_URL` | URL | Yes | Valid PostgreSQL URL |
+| `REQUEST_TIMEOUT_MS` | integer | No | `100–60000`, default `5000` |
+| `LOG_LEVEL` | enum | No | `debug`, `info`, `warn`, `error` |
+| `PAYMENT_API_TOKEN` | string secret | Feature-dependent | Required only when payment integration is enabled |
 
-Với URL, cần kiểm tra thêm protocol, hostname và chính sách TLS theo môi trường; việc một chuỗi được lớp URL chấp nhận không đủ bảo đảm kết nối an toàn hoặc đúng đích.
+For URLs, protocol, hostname, and TLS policies per environment must also be checked; a string accepted by a `URL` parser does not ensure a safe or intended connection target.
 
-### 7.1. Đọc và kiểm tra lúc khởi động
+### 7.1. Reading and validating at startup
 
-Đoạn mã TypeScript sau minh họa cách tránh để giá trị môi trường dạng chuỗi được dùng bừa bãi trong toàn ứng dụng:
+The following TypeScript snippet illustrates avoiding scattered raw string environment variables throughout an application:
 
 ~~~ts
 type AppEnv = "development" | "test" | "staging" | "production";
@@ -349,55 +349,55 @@ function readConfig(): Readonly<AppConfig> {
 const config = readConfig();
 ~~~
 
-Những nguyên tắc quan trọng trong ví dụ:
+Important principles in this example:
 
-- **Đọc một lần tại ranh giới khởi động**, chuyển thành đối tượng có kiểu rõ; những thành phần khác nhận config qua tham số hoặc phụ thuộc được truyền vào.
-- **Kiểm tra tại nơi đọc:** PORT="abc", PORT=0 và PORT=70000 đều bị từ chối trước khi mở cổng.
-- **Phân biệt thiếu và sai:** không có PORT có thể dùng mặc định; PORT đặt thành chuỗi rỗng bị xem là cấu hình lỗi.
-- **Báo tên biến bị lỗi**, tránh in cả nội dung bí mật trong thông báo.
-- **Không ghi toàn bộ config vào log** vì có thể chứa mật khẩu nhúng trong DATABASE_URL.
+- **Read once at the startup boundary**, transforming into a strongly typed object; other components receive `config` via parameters or injected dependencies.
+- **Validate when reading:** `PORT="abc"`, `PORT=0`, and `PORT=70000` are rejected before opening a socket.
+- **Distinguish missing from invalid:** an omitted `PORT` may use a default; `PORT` set to an empty string is treated as a configuration error.
+- **Report the failing variable name**, avoiding printing secret contents in error messages.
+- **Never log the entire config object** because it may contain passwords embedded in `DATABASE_URL`.
 
-Trong ứng dụng thực tế, cần xử lý thêm lỗi URL không hợp lệ theo cơ chế báo lỗi khi khởi động, yêu cầu TLS, bí mật, và các ràng buộc khác. Có thể dùng thư viện schema validation để định nghĩa hợp đồng; điều cần giữ là quy tắc kiểm tra rõ ràng và tập trung.
+In a real application, invalid URL errors must also be handled cleanly by startup error reporting, alongside TLS requirements, secrets, and other constraints. A schema validation library can be used to define the contract; what matters is clear, centralized validation rules.
 
-### 7.2. Giá trị mặc định và thứ tự ưu tiên
+### 7.2. Defaults and precedence order
 
-Một dự án có thể nhận cùng một thông số từ nhiều nguồn: tham số dòng lệnh, biến môi trường, tệp cấu hình và giá trị mặc định. Nếu không định nghĩa thứ tự ưu tiên, hành vi khó đoán.
+A project may receive the same setting from multiple sources: command-line flags, environment variables, config files, and default values. Without a defined precedence order, behavior becomes unpredictable.
 
-Ví dụ **một chính sách có thể lựa chọn**:
+Example of **one possible policy choice**:
 
 ~~~text
-Tham số dòng lệnh
-    > Biến môi trường
-    > Tệp cấu hình riêng của môi trường
-    > Giá trị mặc định an toàn
+Command-line flags
+    > Environment variables
+    > Environment-specific config file
+    > Safe default values
 ~~~
 
-Đây là **chính sách minh họa**, không phải quy tắc bắt buộc của mọi framework. Các ứng dụng nên tài liệu hóa chính sách thực tế và tránh hai nguồn cấu hình cùng âm thầm ghi đè giá trị quan trọng.
+This is an **illustrative policy**, not a mandatory rule of every framework. Applications should document their actual precedence policy and avoid two config sources silently overriding critical values.
 
-Không nên mặc định một mật khẩu nhạy cảm hoặc địa chỉ production. Thiếu bí mật bắt buộc nên khiến chương trình **dừng sớm và báo rõ tên trường thiếu**.
+Never default a sensitive password or a production address. Missing required secrets should cause the program to **fail fast and clearly name the missing field**.
 
-## 8. Tách môi trường và quản lý bí mật
+## 8. Environment separation and secret management
 
-Các môi trường thường gặp:
+Common environments:
 
-| Thuộc tính | Local | Test/CI | Staging | Production |
+| Property | Local | Test/CI | Staging | Production |
 | --- | --- | --- | --- | --- |
-| Mục tiêu | Phát triển nhanh | Kiểm thử lặp lại | Kiểm thử gần thực tế | Phục vụ người dùng |
-| Dữ liệu | Dữ liệu mẫu | Fixture cô lập | Dữ liệu kiểm thử phù hợp | Dữ liệu thật |
-| Quyền | Tài khoản thử | Quyền tối thiểu đủ chạy test | Quyền gần thực tế, giới hạn | Quyền tối thiểu nghiêm ngặt |
-| Bí mật | Bí mật local ngắn hạn | Bí mật riêng cho CI | Bí mật staging | Bí mật production |
-| Log | Có thể chi tiết | Tập trung chẩn đoán | Phục vụ xác nhận | Có kiểm soát dữ liệu nhạy cảm |
+| Goal | Fast development | Repeatable testing | Near-real testing | Serving users |
+| Data | Sample data | Isolated fixtures | Suitable test data | Real data |
+| Permissions | Test accounts | Minimum needed to run tests | Near-real, restricted | Strict least privilege |
+| Secrets | Short-lived local secrets | Dedicated CI secrets | Staging secrets | Production secrets |
+| Logs | Can be detailed | Focused on diagnostics | Supports verification | Sensitive data controlled |
 
-Các môi trường nên chạy cùng **logic sản phẩm và cách đóng gói** tối đa có thể. Tuy vậy, staging không thể bảo đảm giống production nếu khác quy mô tải, quyền mạng, dữ liệu, nhà cung cấp dịch vụ hoặc cấu trúc hệ thống.
+Environments should run the same **product logic and packaging** as closely as possible. Still, staging cannot guarantee identical behavior to production if load scale, network permissions, data, service providers, or system topology differ.
 
-### 8.1. Tệp .env và .env.example
+### 8.1. `.env` and `.env.example` files
 
-Tệp *.env* thường giúp nạp biến môi trường khi phát triển local. Không phải mọi runtime tự đọc *.env*; điều này phụ thuộc công cụ khởi chạy hoặc thư viện nạp biến.
+A *`.env`* file commonly helps load environment variables during local development. Not every runtime loads *`.env`* automatically; that depends on the launcher tool or a variable-loading library.
 
-Ví dụ **tệp mẫu không chứa bí mật thật**:
+Example of a **template file without real secrets**:
 
 ~~~dotenv
-# .env.example: chỉ mô tả tên và giá trị local minh họa
+# .env.example: describes variable names and illustrative local values only
 APP_ENV=development
 PORT=3000
 LOG_LEVEL=debug
@@ -405,63 +405,63 @@ REQUEST_TIMEOUT_MS=5000
 DATABASE_URL=postgresql://app:local_only@localhost:5432/orders
 ~~~
 
-Một số nguyên tắc:
+Key practices:
 
-- Commit *.env.example* để người mới biết cần cấu hình gì.
-- Không commit *.env* chứa bí mật hoặc endpoint nhạy cảm; thêm mẫu ignore phù hợp.
-- Mật khẩu ví dụ *local_only* chỉ để minh họa môi trường local bị cô lập, **không dùng cho máy public hay dữ liệu thật**.
-- Không dựa hoàn toàn vào *.gitignore*: nếu bí mật từng được commit, phải xử lý theo quy trình thu hồi/đổi bí mật và dọn lịch sử theo yêu cầu của tổ chức.
-- CI và production nhận bí mật qua secret store hoặc cơ chế cấp phát an toàn của nền tảng, có phân quyền và chính sách luân chuyển.
-- Không lưu bí mật trong Docker image, repository, log, URL chia sẻ, ảnh chụp màn hình hoặc kết quả test công khai.
+- Commit *`.env.example`* so newcomers know what configuration is required.
+- Never commit *`.env`* files containing secrets or sensitive endpoints; add appropriate ignore patterns.
+- Example password *`local_only`* is solely to illustrate an isolated local environment—**never use it on public machines or real data**.
+- Do not rely solely on *`.gitignore`*: if a secret was ever committed, follow organizational procedures to revoke/rotate the secret and scrub history.
+- CI and production obtain secrets via a secret store or secure platform injection with access control and rotation policies.
+- Never store secrets in Docker images, repositories, logs, shared URLs, screenshots, or public test outputs.
 
-Các công cụ quản lý bí mật không biến hệ thống thành tuyệt đối an toàn. Quyền đọc bí mật, thời hạn, audit, đường truyền và nguy cơ lộ qua log vẫn cần được thiết kế.
+Secret management tools do not make a system completely secure by themselves. Read permissions, expiration, auditing, transport security, and log-leakage risks still require design.
 
-### 8.2. Khi nào nên dùng feature flag?
+### 8.2. When to use feature flags?
 
-**Feature flag** là một dạng cấu hình kiểm soát hành vi, ví dụ bật một tính năng mới cho 5% người dùng. Cần phân biệt:
+A **feature flag** is a form of behavior-controlling configuration, such as enabling a new feature for 5% of users. Distinguish:
 
-- **Cấu hình vận hành:** endpoint, timeout, kích thước pool kết nối.
-- **Feature flag:** điều kiện bật/tắt đường đi chức năng, có thể thay đổi thường xuyên.
-- **Quy tắc nghiệp vụ:** điều kiện pháp lý, chính sách giá hoặc quyền hạn cần chủ sở hữu và quy trình sửa rõ ràng.
+- **Operational configuration:** endpoints, timeouts, connection pool sizes.
+- **Feature flags:** conditions toggling feature code paths, which may change frequently.
+- **Business rules:** legal conditions, pricing policies, or permissions needing explicit owners and change processes.
 
-Flag tăng số tổ hợp cần kiểm thử. Nên đặt tên, chủ sở hữu, giá trị mặc định, thời hạn dọn cờ và quy tắc khi hệ thống cung cấp flag không phản hồi.
+Flags increase the number of test combinations. Assign names, owners, defaults, cleanup deadlines, and fallback rules when the flag provider is unresponsive.
 
-## 9. “Tái tạo môi trường” có nhiều mức khác nhau
+## 9. "Environment reproducibility" has multiple levels
 
-Ba khái niệm gần nhau nhưng cần tách rõ:
+Three related concepts need to be kept distinct:
 
-1. **Environment reproducibility:** dựng lại môi trường có bộ công cụ, dịch vụ, cấu hình và dữ liệu tương đương để chạy hoặc kiểm thử.
-2. **Build reproducibility:** từ tập đầu vào đã xác định, quá trình build có thể lặp lại theo cách dự kiến và sinh artifact tương đương về mặt hoạt động.
-3. **Bit-for-bit reproducible build:** hai lần build từ các đầu vào đã xác định sinh artifact có **nội dung byte giống hệt nhau**, nên checksum mật mã trùng nhau.
+1. **Environment reproducibility:** rebuilding an environment with equivalent tools, services, configuration, and data to run or test.
+2. **Build reproducibility:** from defined inputs, the build process can be repeated predictably and yields functionally equivalent artifacts.
+3. **Bit-for-bit reproducible build:** two builds from defined inputs produce artifacts with **byte-for-byte identical contents**, so cryptographic checksums match.
 
-Mức thứ ba mạnh hơn hai mức đầu. Một chương trình có thể chạy giống nhau dù tệp ZIP chứa timestamp khác nhau, hoặc file nhị phân có đường dẫn build được nhúng khác nhau. Điều đó có thể đạt tương đương chức năng nhưng chưa đạt giống từng byte.
+The third level is stronger than the first two. A program can run identically even if a ZIP archive carries different timestamps, or a binary embeds different build paths. That achieves functional equivalence without achieving byte-for-byte identity.
 
-Khái niệm liên quan là **hermetic build**: quá trình build cố gắng chỉ sử dụng những đầu vào đã khai báo, hạn chế đọc tùy tiện từ máy chủ hoặc mạng bên ngoài. Một build hermetic dễ phân tích và tái tạo hơn, nhưng vẫn có thể tạo kết quả khác nhau nếu còn nguồn bất định không được xử lý.
+A related concept is a **hermetic build**: a build process attempting to use only declared inputs, avoiding arbitrary reads from the host machine or external networks. A hermetic build is easier to analyze and reproduce, though it can still produce varying outputs if unhandled non-deterministic sources remain.
 
-### 9.1. Các tầng cần kiểm soát
+### 9.1. Layers requiring control
 
 ~~~text
-Tầng 1: Source      -> commit / tag / nội dung mã nguồn cụ thể
-Tầng 2: Packages    -> lockfile + integrity + nguồn gói
-Tầng 3: Toolchain   -> phiên bản compiler/runtime/build tool
-Tầng 4: Platform    -> hệ điều hành, CPU architecture, thư viện hệ thống
-Tầng 5: Services    -> database, cache, message broker, schema
-Tầng 6: Data        -> fixtures, migrations, dữ liệu đầu vào
-Tầng 7: Config      -> biến môi trường, flags, quyền và secret references
-Tầng 8: Externality -> đồng hồ, ngẫu nhiên, mạng, DNS, timezone, locale
+Layer 1: Source      -> specific commit / tag / source contents
+Layer 2: Packages    -> lockfile + integrity + package source
+Layer 3: Toolchain   -> compiler / runtime / build tool versions
+Layer 4: Platform    -> OS, CPU architecture, system libraries
+Layer 5: Services    -> database, cache, message broker, schema
+Layer 6: Data        -> fixtures, migrations, input datasets
+Layer 7: Config      -> environment variables, flags, permissions, and secret references
+Layer 8: Externality -> clock, randomness, network, DNS, timezone, locale
 ~~~
 
-Ở tầng 7, **không cần lưu giá trị bí mật** vào hồ sơ công khai. Nên lưu tham chiếu, tên, phiên bản hoặc dấu vân tay an toàn phù hợp với chính sách; chỉ cấp bí mật thật tại môi trường được phép.
+At Layer 7, **do not store actual secret values** in public records. Store references, names, versions, or safe fingerprints per policy; supply actual secrets only in authorized environments.
 
-Cùng một commit và lockfile nhưng máy A dùng Node.js phiên bản khác, máy B dùng bộ mã hóa khác, ứng dụng vẫn có thể xử lý Unicode hoặc ngày giờ khác. Điều này liên quan trực tiếp đến kiến thức **biểu diễn thông tin** và **hệ điều hành** trong khoa học máy tính.
+With the same commit and lockfile, if machine A uses a different Node.js version and machine B uses a different encoding, the application can still process Unicode or dates differently. This relates directly to **information representation** and **operating systems** in computer science.
 
-## 10. Ví dụ thực hành: tái tạo môi trường dự án Node.js
+## 10. Practical example: reproducing a Node.js project environment
 
-Giả sử nhóm có dịch vụ quản lý đơn hàng viết bằng Node.js. Mục tiêu là để người mới tải mã nguồn về có thể cài đúng phiên bản phụ thuộc, chạy kiểm thử và khởi tạo cơ sở dữ liệu local.
+Suppose a team has an order management service written in Node.js. The goal is for a newcomer cloning the repository to install exact dependency versions, run tests, and initialize a local database.
 
-### 10.1. Chỉ rõ runtime và trình quản lý gói
+### 10.1. Specifying the runtime and package manager
 
-Một cấu trúc tối thiểu:
+A minimal layout:
 
 ~~~text
 order-service/
@@ -477,15 +477,15 @@ order-service/
     └── migrations/
 ~~~
 
-Ví dụ *.nvmrc*:
+Example *`.nvmrc`*:
 
 ~~~text
 22.14.0
 ~~~
 
-Đây là **phiên bản minh họa** để cho thấy cách ghi phiên bản chính xác, không phải yêu cầu mọi dự án phải chọn Node.js 22.14.0. Trong dự án thật, hãy chọn phiên bản còn được hỗ trợ phù hợp với ứng dụng rồi đồng bộ local, CI và production.
+This is an **illustrative version** showing how to pin an exact version, not a requirement that every project use Node.js 22.14.0. In real projects, choose a supported version suited to the application and align local, CI, and production.
 
-Một phần *package.json* có thể khai báo:
+Part of *`package.json`* may declare:
 
 ~~~json
 {
@@ -505,26 +505,26 @@ Một phần *package.json* có thể khai báo:
 }
 ~~~
 
-Đoạn minh họa giả định mã nguồn tương thích với những phiên bản đó. Trường *engines* là thông tin ràng buộc mà mức cưỡng chế phụ thuộc cách cấu hình công cụ; chỉ khai báo trường này **không bắt buộc** mọi môi trường sẽ tự đổi sang đúng runtime.
+This snippet assumes source code compatibility with those versions. The *`engines`* field provides constraint metadata whose enforcement depends on tool configuration; declaring it **does not guarantee** every environment automatically switches to that runtime.
 
-Tiến trình tạo/đồng bộ lockfile và kiểm thử:
+Workflow for generating/syncing the lockfile and testing:
 
 ~~~bash
-# Chạy khi đã chọn đúng phiên bản Node.js và npm.
+# Run after selecting the right Node.js and npm versions.
 npm install
 npm test
 
-# Lưu package.json + package-lock.json vào hệ thống quản lý phiên bản.
-# Trên một bản checkout sạch hoặc trong CI:
+# Commit package.json + package-lock.json to version control.
+# On a clean checkout or in CI:
 npm ci
 npm test
 ~~~
 
-Để nhóm dùng cùng trình quản lý gói, có thể khai báo phiên bản package manager được chọn và sử dụng công cụ quản lý phiên bản của runtime. Không chỉnh thủ công đồ thị trong lockfile.
+To ensure the team uses the same package manager, the chosen package manager version can be declared alongside runtime version-management tools. Do not manually edit the graph inside the lockfile.
 
-### 10.2. Dựng dịch vụ phụ trợ bằng Compose
+### 10.2. Standing up supporting services with Compose
 
-Ví dụ *compose.yaml* chỉ dùng để dựng **PostgreSQL local**:
+Example *`compose.yaml`* solely to run **local PostgreSQL**:
 
 ~~~yaml
 services:
@@ -543,60 +543,60 @@ services:
       retries: 10
 ~~~
 
-Địa chỉ 127.0.0.1 giới hạn cổng được công bố vào loopback của máy host trong ví dụ local; cấu hình mạng thực tế còn phụ thuộc môi trường Docker. Mật khẩu này là dữ liệu demo, không dùng cho hệ thống công khai.
+`127.0.0.1` binds the published port to the host's loopback interface in this local example; actual networking depends on the Docker environment. This password is demo data—never use it on public systems or real data.
 
 ~~~bash
 docker compose up -d db
 docker compose ps
 ~~~
 
-Container “đã chạy” không có nghĩa ứng dụng bên trong đã sẵn sàng nhận kết nối. **Healthcheck** giúp phát hiện trạng thái sẵn sàng ở một mức nhất định. Dù vậy, client vẫn cần xử lý lỗi kết nối tạm thời, và kiểm thử có thể cần chờ dịch vụ thực sự healthy trước khi bắt đầu.
+A container being "running" does not mean the application inside is ready to accept connections. A **healthcheck** helps detect readiness to a degree. Even so, clients still need to handle transient connection failures, and tests may need to wait until the service is genuinely healthy before starting.
 
-Có hai giới hạn quan trọng:
+Two important limitations:
 
-- Tag *postgres:16.8* giúp chọn phiên bản cụ thể hơn *postgres:latest*, nhưng một **tag vẫn có thể được trỏ sang image khác**. Nếu cần mức cố định mạnh hơn, dùng tham chiếu image theo digest SHA-256 do hệ thống build xác minh và ghi nhận.
-- Image PostgreSQL không tự định nghĩa schema ứng dụng. Dự án cần migration và dữ liệu khởi tạo có phiên bản; thứ tự áp dụng migration phải có kiểm soát.
+- The tag *`postgres:16.8`* is more specific than *`postgres:latest`*, yet a **tag can still be repointed to another image**. When stricter pinning is required, reference images by SHA-256 digest verified and recorded by the build system.
+- The PostgreSQL image does not automatically define your application schema. Projects need versioned migrations and seed data; migration application order must be controlled.
 
-Không nên coi việc xóa volume và dựng lại database là thao tác thử nghiệm vô hại trên môi trường có dữ liệu cần giữ. Với bộ kiểm thử có thể tái tạo, dùng **database test cô lập** và phương án reset dữ liệu chỉ dành cho môi trường thử.
+Never treat deleting volumes and rebuilding databases as harmless experimentation in environments holding data you want to keep. For repeatable test suites, use an **isolated test database** and reset routines scoped strictly to test environments.
 
-### 10.3. Có một nguồn cấu hình rõ ràng
+### 10.3. Having one clear configuration source
 
-Mã ứng dụng đọc biến môi trường như phần 7. Người phát triển có thể tự tạo *.env* từ mẫu và nhập các giá trị local phù hợp. Dự án cần hướng dẫn công cụ nào nạp *.env*; không giả định lệnh *node src/server.js* tự nạp file đó ở mọi phiên bản và cấu hình.
+Application code reads environment variables as shown in section 7. Developers create *`.env`* from the template and enter appropriate local values. The project should document which tool loads *`.env`*; do not assume *`node src/server.js`* automatically loads that file across all versions and configurations.
 
-Khi chạy qua CI, biến môi trường được cấp qua cấu hình job và bí mật được cấp qua secret manager. Ứng dụng chỉ biết **hợp đồng cấu hình**, không phải cách từng nền tảng lưu bí mật.
+When running in CI, environment variables are supplied by job config and secrets via a secret manager. The application knows only the **configuration contract**, not how each platform stores secrets.
 
-### 10.4. Ghi lại quy trình có thể lặp lại
+### 10.4. Documenting a repeatable workflow
 
-Một hướng dẫn onboarding tốt có thể mô tả:
+Good onboarding instructions might state:
 
 ~~~text
-Điều kiện:
-  - Đã cài đúng Node.js và npm theo phiên bản dự án chọn.
-  - Đã có Docker và Docker Compose phù hợp.
-  - Có quyền truy cập những gói và image đã khai báo.
+Prerequisites:
+  - Installed the Node.js and npm versions chosen by the project.
+  - Installed compatible Docker and Docker Compose.
+  - Access to declared packages and container images.
 
-Các bước:
-  1. Checkout commit cần tái tạo.
-  2. Kiểm tra phiên bản toolchain.
-  3. Cài phụ thuộc sạch theo lockfile.
-  4. Dựng PostgreSQL local đã khai báo.
-  5. Nạp cấu hình không chứa bí mật thật.
-  6. Áp dụng migration đã được phiên bản hóa.
-  7. Nạp fixture nếu dùng database test.
-  8. Chạy kiểm thử, ghi kết quả và mã commit.
+Steps:
+  1. Check out the commit to reproduce.
+  2. Verify toolchain versions.
+  3. Perform a clean dependency install from the lockfile.
+  4. Start the declared local PostgreSQL service.
+  5. Load non-secret configuration.
+  6. Apply versioned migrations.
+  7. Load fixtures if using a test database.
+  8. Run tests, record results and commit ID.
 ~~~
 
-Lệnh migration và nạp fixture là **script riêng của từng dự án**; không thể tự đoán tên lệnh. Nên cung cấp script có tên rõ và hướng dẫn dự kiến đầu vào, kết quả, điều kiện dữ liệu sạch. Một quy trình lặp lại tốt phải có cách nhận biết bước nào thất bại.
+Migration and fixture-loading commands are **project-specific scripts**; their names cannot be guessed. Provide clearly named scripts with expected inputs, outputs, and clean-data preconditions. A good repeatable workflow lets you tell which step failed.
 
-## 11. Container giúp gì và chưa giải quyết gì?
+## 11. What containers help with and what they leave unsolved
 
-Container đóng gói nhiều thành phần của môi trường chạy: userspace, thư viện, runtime và artifact ứng dụng. Điều này giảm lệch giữa máy phát triển và máy triển khai, nhưng container **không phải máy ảo hoàn chỉnh**; vẫn chia sẻ nhân hệ điều hành host và chịu ảnh hưởng của kiến trúc CPU cùng cấu hình mạng, volume, quyền và tài nguyên.
+Containers package many runtime environment pieces: userspace, libraries, runtime, and application artifacts. This reduces drift between developer machines and deployment targets, yet a container **is not a complete virtual machine**; it still shares the host OS kernel and is affected by CPU architecture, network settings, volumes, permissions, and resource limits.
 
-Một Dockerfile minh họa:
+An illustrative Dockerfile:
 
 ~~~dockerfile
-# Phiên bản minh họa. Với bản build kiểm soát nghiêm ngặt,
-# thay tham chiếu tag bằng image digest đã được xác minh.
+# Illustrative version. For strictly controlled builds,
+# replace tag references with verified image digests.
 FROM node:22.14.0-alpine
 
 WORKDIR /app
@@ -611,107 +611,107 @@ EXPOSE 3000
 CMD ["node", "src/server.js"]
 ~~~
 
-Tệp này nhấn mạnh vài ý tưởng:
+This file highlights several ideas:
 
-- Copy danh sách gói và lockfile **trước** mã nguồn để hỗ trợ cache lớp cài phụ thuộc.
-- Cài theo lockfile thay vì phân giải lại.
-- Tránh chạy tiến trình ứng dụng với quyền root khi không cần.
-- Cần bảo đảm mọi tệp thực sự cần lúc chạy được copy vào image; ví dụ nếu ứng dụng cần migration, template hoặc assets, chúng cũng phải được xử lý.
-- Với ứng dụng cần biên dịch TypeScript, cần thêm giai đoạn build có đầy đủ build dependencies; có thể dùng multi-stage build rồi chỉ copy artifact và runtime dependencies sang image cuối.
+- Copy the package manifest and lockfile **before** source code to leverage dependency layer caching.
+- Install strictly from the lockfile rather than re-resolving.
+- Avoid running the application process as `root` when unnecessary.
+- Ensure all files actually needed at runtime are copied into the image; for example, if the app needs migrations, templates, or assets, handle them as well.
+- For apps needing TypeScript compilation, add a build stage with full build dependencies; a multi-stage build can copy only compiled artifacts and runtime dependencies into the final image.
 
-**Những điều Dockerfile chưa cố định:** image tag thay đổi, nguồn tải package, kết quả script cài đặt, cấu hình lúc chạy, giá trị bí mật, database ngoài, kiến trúc máy và thời điểm đọc mạng. Nếu muốn build gần hermetic hơn, cần đưa các đầu vào này vào cơ chế kiểm soát thích hợp.
+**What a Dockerfile does not pin:** mutable image tags, package registry downloads, install-script outcomes, runtime config, secret values, external databases, host architecture, and network timing. To get closer to hermetic builds, place these inputs under appropriate controls.
 
-Không nhúng token vào Dockerfile qua lệnh tạo layer, biến ARG cho bí mật hoặc lệnh in shell; nhiều cách này có thể làm bí mật xuất hiện trong lịch sử layer hay log build. Sử dụng cơ chế secret cấp riêng cho build khi thực sự cần.
+Never bake tokens into a Dockerfile via layer-creating instructions, `ARG` variables for secrets, or shell printouts; these practices can leave secrets inside layer history or build logs. Use dedicated build-secret mechanisms when genuinely required.
 
-## 12. Build lặp lại và tính tất định (determinism)
+## 12. Repeatable builds and determinism
 
-Một quá trình **tất định** cho cùng kết quả khi cùng đầu vào được xác định. Đây là khái niệm từ thuật toán và hệ thống máy tính: nếu kết quả thay đổi bởi một yếu tố chưa kiểm soát thì yếu tố đó là một đầu vào ẩn.
+A **deterministic** process yields the same output given the same specified inputs. This comes from algorithms and computer systems: if results vary due to an uncontrolled factor, that factor is a hidden input.
 
-Những nguồn bất định thường gặp:
+Common sources of non-determinism:
 
-| Nguồn | Ví dụ gây lệch | Cách tiếp cận |
+| Source | Example causing drift | Approach |
 | --- | --- | --- |
-| Thời gian | Chèn timestamp hiện tại vào file build | Cố định nguồn thời gian theo chuẩn công cụ hỗ trợ |
-| Đường dẫn | Nhúng đường dẫn tuyệt đối của máy build | Chuẩn hóa đường dẫn hoặc loại bỏ metadata không cần |
-| Thứ tự | Duyệt tập tệp/đối tượng không ổn định | Sắp xếp theo thứ tự xác định |
-| Ngẫu nhiên | Sinh ID ngẫu nhiên trong artifact | Cố định seed nếu phù hợp hoặc loại bỏ giá trị ngẫu nhiên |
-| Locale/timezone | Định dạng ngày, số, chữ khác nhau | Xác định locale và timezone khi có liên quan |
-| Môi trường native | Biên dịch khác CPU/compiler flags | Khóa toolchain, kiến trúc và cờ biên dịch |
-| Mạng | Download tài nguyên mới nhất lúc build | Dùng kho lưu trữ và checksum đã kiểm soát |
-| Concurrency | Race condition làm kết quả khác | Loại bỏ phụ thuộc vào thứ tự không được bảo đảm |
+| Time | Embedding current timestamps in build files | Pin time source using tool-supported conventions |
+| Paths | Embedding absolute paths of the build machine | Normalize paths or strip unneeded metadata |
+| Ordering | Iterating sets of files/objects in unstable order | Sort deterministically |
+| Randomness | Generating random IDs inside artifacts | Fix seeds if appropriate or remove random values |
+| Locale/timezone | Formatting dates, numbers, text differently | Specify locale and timezone where relevant |
+| Native environment | Compiling with different CPU/compiler flags | Pin toolchain, architecture, and compiler flags |
+| Network | Downloading latest resources at build time | Use controlled repositories and checksums |
+| Concurrency | Race conditions altering outputs | Remove reliance on unguaranteed ordering |
 
-Các công cụ build có thể hỗ trợ biến như *SOURCE_DATE_EPOCH* hoặc cơ chế chuẩn hóa metadata để làm artifact ổn định. **Chỉ đặt biến là chưa đủ** nếu compiler, bộ đóng gói hoặc plugin không sử dụng nó.
+Build tools may support variables like *`SOURCE_DATE_EPOCH`* or metadata normalization to stabilize artifacts. **Setting a variable alone is not enough** if the compiler, bundler, or plugin ignores it.
 
-Muốn xác minh **bit-for-bit reproducibility**, có thể xây dựng cùng đầu vào ở hai môi trường đủ độc lập, lấy hash của artifact và so sánh:
+To verify **bit-for-bit reproducibility**, build the same inputs in two sufficiently independent environments, hash the artifacts, and compare:
 
 ~~~text
 build A -> artifact A -> SHA-256: H1
 build B -> artifact B -> SHA-256: H2
 
-Nếu H1 == H2:
-  Hai artifact có cùng giá trị băm SHA-256
-  (bằng chứng rất mạnh cho việc nội dung giống nhau).
-Nếu H1 != H2:
-  Có ít nhất một khác biệt trong byte của artifact.
+If H1 == H2:
+  Both artifacts share the same SHA-256 hash
+  (very strong evidence of identical contents).
+If H1 != H2:
+  At least one byte differs between the artifacts.
 ~~~
 
-Hash trùng không tự chứng minh chương trình **đúng nghiệp vụ** hoặc không có mã độc; nó chỉ giúp so sánh nội dung và phát hiện khác biệt. Để xác định nguyên nhân lệch, có thể so sánh file bên trong, metadata, thứ tự tệp, debug symbols và đường dẫn sinh ra.
+Matching hashes do not prove a program is **business-correct** or malware-free; they only compare contents and detect differences. To diagnose discrepancies, inspect archive contents, metadata, file ordering, debug symbols, and generated paths.
 
-## 13. Phụ thuộc vào dữ liệu, mạng và cơ sở dữ liệu
+## 13. Dependencies on data, networks, and databases
 
-Một môi trường chạy được HTTP server nhưng không có schema cần thiết thì chưa phải môi trường có thể kiểm thử nghiệp vụ.
+An environment that can start an HTTP server but lacks the required schema is not yet an environment capable of testing business behavior.
 
-### 13.1. Migration và fixture
+### 13.1. Migrations and fixtures
 
-- **Migration:** chuỗi thay đổi schema hoặc dữ liệu có phiên bản, có thứ tự áp dụng rõ và khả năng theo dõi.
-- **Fixture:** tập dữ liệu test được định nghĩa trước, chẳng hạn 3 sản phẩm, 2 khách hàng và 1 đơn hàng.
-- **Seed data:** dữ liệu ban đầu dùng để khởi tạo; phải phân biệt với dữ liệu thật của hệ thống.
+- **Migration:** a versioned sequence of schema or data changes with explicit ordering and tracking.
+- **Fixture:** a predefined test dataset, such as 3 products, 2 customers, and 1 order.
+- **Seed data:** initial bootstrapping data; must be separated from real production system data.
 
-Kiểm thử nên biết database ở trạng thái nào trước khi chạy. Ví dụ một test dùng “sản phẩm có ID=1” mà sản phẩm này chỉ tồn tại trên máy một lập trình viên thì test không thể tái tạo ở CI. Hãy tạo dữ liệu bằng fixture hoặc qua setup mà bài test sở hữu.
+Tests must know what state the database is in before running. For example, if a test relies on "product with ID=1" that only exists on one developer's laptop, that test cannot be reproduced in CI. Create data via fixtures or test-owned setup.
 
-Các migration production cần có quy trình kiểm soát dữ liệu, backup/khôi phục và khả năng tương thích giữa phiên bản ứng dụng và schema; không tùy tiện reset database thật để tái tạo.
+Production migrations require data controls, backup/recovery plans, and compatibility across application versions and schemas; never arbitrarily reset a real database to reproduce state.
 
-### 13.2. Dịch vụ ngoài và hợp đồng
+### 13.2. External services and contracts
 
-API thanh toán, hệ thống email hoặc bản đồ có thể có trạng thái và chính sách khác nhau theo thời gian. Nếu bài kiểm thử phụ thuộc trực tiếp vào dịch vụ thật, kết quả có thể thay đổi vì hạn mức, mạng, dữ liệu hoặc phiên bản API của nhà cung cấp.
+Payment APIs, email systems, or mapping services can change state and policies over time. If tests depend directly on live services, results can fluctuate due to rate limits, network issues, data, or provider API updates.
 
-Chiến lược phổ biến:
+Common strategy:
 
-- **Unit test:** dùng fake/stub để kiểm thử quy tắc nội bộ.
-- **Contract test:** bảo đảm yêu cầu/đáp ứng tương thích với hợp đồng mong đợi.
-- **Integration test:** dùng dịch vụ test thật hoặc container cô lập, có phiên bản và dữ liệu rõ.
-- **End-to-end test:** kiểm tra luồng thực tế trong môi trường kiểm soát hợp lý.
+- **Unit tests:** use fakes/stubs to verify internal rules.
+- **Contract tests:** ensure requests/responses match expected contracts.
+- **Integration tests:** use real test services or isolated containers with explicit versions and data.
+- **End-to-end tests:** verify real workflows in a reasonably controlled environment.
 
-Fake giúp ổn định test nhưng không chứng minh dịch vụ thật đáp ứng hợp đồng. Integration test bổ sung bằng chứng, với chi phí, thời gian và độ bất định cao hơn.
+Fakes keep tests stable but do not prove the real service honors the contract. Integration tests supply additional evidence, at higher cost, runtime, and flakiness.
 
-## 14. CI/CD: nơi kiểm tra tính tái tạo
+## 14. CI/CD: where reproducibility is tested
 
-CI có vai trò quan trọng vì nó chạy quy trình trên môi trường tự động, tránh phụ thuộc vào một máy cá nhân. Một pipeline cơ bản có các giai đoạn:
+CI plays a vital role because it executes workflows in an automated environment, avoiding reliance on a single personal machine. A basic pipeline includes these stages:
 
 ~~~mermaid
 flowchart LR
-    A["Checkout commit"] --> B["Thiết lập toolchain"]
-    B --> C["Cài theo lockfile"]
-    C --> D["Dựng dịch vụ test"]
-    D --> E["Migration + fixtures"]
+    A["Checkout commit"] --> B["Set up toolchain"]
+    B --> C["Install from lockfile"]
+    C --> D["Start test services"]
+    D --> E["Migrations + fixtures"]
     E --> F["Test + build"]
-    F --> G["Lưu artifact + metadata"]
-    G --> H["Triển khai artifact đã kiểm tra"]
+    F --> G["Store artifact + metadata"]
+    G --> H["Deploy verified artifact"]
 ~~~
 
-Nguyên tắc thiết kế:
+Design principles:
 
-1. **Chỉ rõ commit và toolchain** để biết chính xác CI đang kiểm tra cái gì.
-2. **Dùng cài đặt sạch từ lockfile**; job không nên phụ thuộc vào thư mục package của máy cá nhân.
-3. **Khởi tạo dịch vụ và dữ liệu test** từ mô tả có phiên bản.
-4. **Không đưa bí mật vào log hoặc artifact**; cấp quyền tối thiểu cho từng job.
-5. **Báo lỗi sớm**, giữ log đủ để phân tích nhưng che giá trị nhạy cảm.
-6. **Tạo artifact một lần** rồi chuyển cùng artifact đó qua các môi trường khi phù hợp, tránh mỗi môi trường tự build lại từ nguồn và chọn phụ thuộc khác nhau.
-7. **Ghi lại dấu vết:** commit, lockfile, toolchain, image digest, build ID và checksum artifact.
+1. **Specify commit and toolchain** to know exactly what CI is verifying.
+2. **Use clean installs from the lockfile**; jobs should not rely on a personal machine's package directory.
+3. **Initialize services and test data** from versioned descriptions.
+4. **Never place secrets in logs or artifacts**; grant least privilege per job.
+5. **Fail fast**, keeping enough logs for diagnosis while masking sensitive values.
+6. **Build artifacts once** and promote the exact same artifact across environments where appropriate, rather than rebuilding from source in every environment and resolving different dependencies.
+7. **Record provenance:** commit, lockfile, toolchain, image digest, build ID, and artifact checksum.
 
-Nếu CI có cache, cache là tối ưu hiệu năng chứ không phải **nguồn chân lý**. Cache key cần phụ thuộc vào đầu vào liên quan (như lockfile và toolchain), và phải có khả năng cài sạch khi cache không hợp lệ.
+If CI uses caching, cache is a performance optimization, not a **source of truth**. Cache keys must depend on relevant inputs (such as lockfiles and toolchain), and clean installation must still work when cache is invalidated.
 
-### 14.1. Ví dụ pipeline ở mức ý tưởng
+### 14.1. Conceptual pipeline example
 
 ~~~yaml
 jobs:
@@ -728,183 +728,183 @@ jobs:
       - record-build-metadata: true
 ~~~
 
-Đây là **pseudocode YAML**, không phải cú pháp có thể chạy nguyên trạng trên GitHub Actions, GitLab CI hay một nhà cung cấp cụ thể. Khi triển khai, cần chuyển thành cấu hình hợp lệ của hệ CI, khóa phiên bản các action/plugin được dùng và cấu hình quyền, secret, timeout thực tế.
+This is **YAML pseudocode**, not runnable syntax verbatim on GitHub Actions, GitLab CI, or any specific provider. When implementing, translate into valid syntax for your CI platform, pin versions of used actions/plugins, and configure real permissions, secrets, and timeouts.
 
-## 15. An toàn chuỗi cung ứng phần mềm
+## 15. Software supply chain security
 
-Phụ thuộc là nguồn mã bên ngoài hoặc công cụ bên ngoài có thể chạy trong quá trình build và lúc runtime. Việc cài đặt gói có thể thực thi script; tài khoản nhà phát hành hoặc kho gói có thể bị xâm nhập; tên gói có thể dễ nhầm với gói khác.
+Dependencies represent external code or tools that can execute at build time and runtime. Installing packages can execute scripts; publisher accounts or package registries can be compromised; package names can be confused with typosquatted packages.
 
-Các biện pháp nên cân nhắc theo mức rủi ro:
+Measures to consider based on risk level:
 
-- **Giới hạn nguồn gói đáng tin cậy:** cấu hình registry và kiểm tra tên/đơn vị phát hành.
-- **Ghim đồ thị đã kiểm tra:** lockfile, kiểm tra integrity/hash nếu hệ sinh thái hỗ trợ.
-- **Giới hạn quyền build:** không để script cài package có quyền truy cập các token không cần thiết.
-- **Quét phụ thuộc:** phát hiện phiên bản có lỗ hổng đã biết và quyết định ưu tiên.
-- **Theo dõi provenance:** biết artifact được build từ mã nguồn, toolchain và quy trình nào.
-- **SBOM (Software Bill of Materials):** bản kê các thành phần phần mềm, hữu ích khi cần điều tra một lỗ hổng lan qua phụ thuộc gián tiếp.
-- **Ký và kiểm chứng artifact:** khi hệ thống hỗ trợ, xác minh nguồn phát hành và tính toàn vẹn của artifact nhận được.
-- **Luân chuyển và cô lập bí mật:** giảm tác động nếu một job hoặc thư viện bị xâm nhập.
+- **Restrict trusted package sources:** configure registries and verify package names/publishers.
+- **Pin verified graphs:** lockfiles, checking integrity hashes where supported by the ecosystem.
+- **Limit build permissions:** prevent package install scripts from accessing unneeded tokens.
+- **Scan dependencies:** detect versions with known vulnerabilities and prioritize remediation.
+- **Track provenance:** know which source code, toolchain, and workflow built an artifact.
+- **SBOM (Software Bill of Materials):** an inventory of software components, useful when tracing a vulnerability propagating through transitive dependencies.
+- **Sign and verify artifacts:** where supported, verify publisher origin and integrity of received artifacts.
+- **Rotate and isolate secrets:** limit blast radius if a job or library is compromised.
 
-Các cơ chế có vai trò khác nhau: **hash** phát hiện thay đổi byte; **chữ ký số** gắn nội dung với khóa ký mà bên kiểm chứng tin cậy; **SBOM** cho biết những thành phần được khai báo; **provenance** nói về nguồn gốc/quy trình tạo artifact. Không cơ chế đơn lẻ nào chứng minh tuyệt đối rằng artifact không có lỗ hổng.
+Mechanisms serve different roles: **hashes** detect byte alterations; **digital signatures** bind content to signing keys trusted by verifiers; **SBOMs** list declared components; **provenance** describes artifact origin and build process. No single mechanism absolutely proves an artifact is vulnerability-free.
 
-## 16. Điều tra tình huống “trên máy tôi vẫn chạy”
+## 16. Investigating "it still runs on my machine"
 
-Một quy trình điều tra tốt đi từ dữ liệu quan sát được, không lập tức xóa thư mục package hoặc cài lại mọi thứ.
+A good investigation starts from observed data, rather than immediately deleting package folders or reinstalling everything.
 
-### Tình huống A: Cùng mã nhưng lỗi import một module
+### Scenario A: Same code, module import error
 
-**Dấu hiệu:** máy A chạy thành công; CI báo không tìm thấy module.
+**Symptom:** machine A succeeds; CI reports module not found.
 
-Kiểm tra lần lượt:
+Check sequentially:
 
-1. Hai máy có đang ở cùng commit và cùng thư mục dự án?
-2. Tệp lockfile có được commit và khớp với manifest?
-3. Các máy có sử dụng cùng package manager, runtime và cấu hình cài?
-4. Module lỗi được khai báo trực tiếp hay chỉ có mặt tình cờ qua phụ thuộc gián tiếp?
-5. Ứng dụng đã loại bỏ các gói development nhưng lại cần chúng ở giai đoạn build?
+1. Are both machines on the exact same commit and working directory?
+2. Is the lockfile committed and aligned with the manifest?
+3. Do both machines use the same package manager, runtime, and install flags?
+4. Is the failing module declared directly or only present accidentally via a transitive dependency?
+5. Did the app strip development packages even though they are needed at build time?
 
-**Bài học:** Không nên phụ thuộc vào gói “tình cờ có mặt” trong node_modules. Nếu mã trực tiếp import một package, hãy khai báo nó trong đúng nhóm phụ thuộc.
+**Lesson:** Do not rely on packages "accidentally present" in `node_modules`. If code directly imports a package, declare it in the right dependency group.
 
-### Tình huống B: Lỗi chỉ xảy ra ở staging
+### Scenario B: Fails only in staging
 
-**Dấu hiệu:** local kết nối PostgreSQL được; staging báo timeout.
+**Symptom:** local connects to PostgreSQL; staging times out.
 
-Cần thu thập **thông tin không nhạy cảm**: hostname/port đã che phần cần thiết, thời điểm lỗi, DNS resolution, trạng thái mạng, TLS policy, service readiness, quyền và firewall. Không in toàn bộ DATABASE_URL hoặc mật khẩu vào log để “dễ debug”.
+Gather **non-sensitive diagnostic info**: redacted hostname/port, error timestamp, DNS resolution, network status, TLS policy, service readiness, permissions, and firewall rules. Do not print full `DATABASE_URL` or passwords into logs for "easier debugging."
 
-**Bài học:** Cấu hình đúng về mặt cú pháp không bảo đảm kết nối thành công. Phải xem cả phụ thuộc vận hành như mạng, quyền và tình trạng dịch vụ.
+**Lesson:** Syntactically valid configuration does not guarantee a successful connection. Operational dependencies such as networking, permissions, and service health must also be checked.
 
-### Tình huống C: Test lúc được lúc không
+### Scenario C: Flaky tests
 
-**Dấu hiệu:** cùng commit, cùng lockfile nhưng kết quả thay đổi theo thời điểm.
+**Symptom:** same commit, same lockfile, yet outcomes vary over time.
 
-Các giả thuyết cần kiểm tra:
+Hypotheses to test:
 
-- Test dựa vào đồng hồ thực, timezone hoặc locale mặc định.
-- Dữ liệu test còn sót từ lần trước.
-- Test chia sẻ database hoặc cổng mạng, gây race condition.
-- Yêu cầu đến API ngoài phụ thuộc mạng.
-- Dữ liệu hoặc thứ tự duyệt không được xác định.
-- Có phụ thuộc vào cache cũ hoặc thứ tự thực thi test.
+- Tests rely on wall-clock time, default timezone, or locale.
+- Leftover test data from previous runs.
+- Tests share a database or network port, causing race conditions.
+- Calls to external APIs depend on network stability.
+- Non-deterministic data or iteration order.
+- Reliance on stale caches or test execution order.
 
-**Bài học:** Phải định nghĩa cả **trạng thái ban đầu** và **điều kiện biên** của kiểm thử. Lockfile không xử lý được race condition hay dữ liệu bẩn.
+**Lesson:** Define both **initial state** and **boundary conditions** for tests. Lockfiles cannot fix race conditions or dirty state.
 
-### Tình huống D: Build ra artifact khác checksum
+### Scenario D: Builds produce different checksums
 
-**Dấu hiệu:** hai pipeline cùng commit, cùng lockfile nhưng SHA-256 artifact khác nhau.
+**Symptom:** two pipelines with the same commit and lockfile produce artifacts with different SHA-256 hashes.
 
-So sánh phiên bản compiler, cờ build, image digest, kiến trúc, timestamp, thứ tự tệp, đường dẫn tuyệt đối nhúng trong binary, cách nén archive và plugin build. Nếu mục tiêu chỉ là tương đương chức năng, cần xác định rõ tiêu chí; nếu mục tiêu là bit-for-bit, mọi nguồn byte không ổn định đều là đối tượng điều tra.
+Compare compiler versions, build flags, image digests, architectures, timestamps, file ordering, absolute paths embedded in binaries, archive compression settings, and build plugins. If functional equivalence is the goal, state clear criteria; if bit-for-bit identity is the goal, every unstable byte source is a subject of investigation.
 
-## 17. Thói quen làm việc trong nhóm
+## 17. Team working habits
 
-Để khả năng tái tạo không phụ thuộc vào một cá nhân, cần có các thỏa thuận chung:
+So that reproducibility does not depend on one individual, shared agreements are needed:
 
-| Nội dung | Thỏa thuận hữu ích |
+| Area | Useful agreement |
 | --- | --- |
-| Quản lý mã | Commit rõ ràng, không build từ nhánh không xác định |
-| Quản lý gói | Commit manifest và lockfile phù hợp |
-| Toolchain | Ghi phiên bản và phương pháp cài; CI dùng tương ứng |
-| Cấu hình | Có tài liệu tên, kiểu, mặc định, nguồn và mức độ nhạy cảm |
-| Bí mật | Cấp qua hệ thống an toàn, không commit và không in log |
-| Dữ liệu test | Migration và fixture có thể dựng lại |
-| CI | Kiểm tra cài sạch, build và test trên môi trường đã mô tả |
-| Release | Ghi commit, checksum/digest, phụ thuộc, nguồn gốc |
-| Sự cố | Có cách tái tạo theo release đã triển khai |
-| Cập nhật | Xem xét lỗ hổng và tương thích theo nhịp đều đặn |
+| Code management | Clear commits, never build from unidentified branches |
+| Package management | Commit manifests and corresponding lockfiles |
+| Toolchain | Document version and install method; CI matches it |
+| Configuration | Document names, types, defaults, sources, and sensitivity |
+| Secrets | Supplied via secure systems, never committed or logged |
+| Test data | Reproducible migrations and fixtures |
+| CI | Test clean installs, builds, and tests in documented environments |
+| Releases | Record commit, checksum/digest, dependencies, and provenance |
+| Incidents | Maintain a way to reproduce from deployed releases |
+| Updates | Review vulnerabilities and compatibility on a regular cadence |
 
-Trong monorepo hoặc hệ thống nhiều dịch vụ, mỗi dịch vụ có thể dùng runtime khác nhau. Khi đó cần định nghĩa hợp đồng tương thích giữa các dịch vụ và cách phối hợp thay đổi; không nhất thiết buộc mọi thành phần dùng chung một runtime hay một lockfile nếu hệ sinh thái không hỗ trợ.
+In monorepos or multi-service systems, different services may use different runtimes. Compatibility contracts between services and coordinated change workflows are then needed; you do not have to force every component onto one runtime or lockfile if the ecosystem does not support it.
 
-## 18. Sai lầm thường gặp và cách sửa
+## 18. Common mistakes and fixes
 
-### 18.1. “Đã đưa code lên Git là có thể tái tạo”
+### 18.1. "Pushing code to Git makes it reproducible"
 
-Git lưu mã và nhiều tệp cấu hình, nhưng không tự đóng băng công cụ, môi trường, dữ liệu, registry hay dịch vụ ngoài. Hãy xác định tất cả đầu vào ảnh hưởng đến kết quả.
+Git stores source code and many config files, yet does not freeze tools, environments, data, registries, or external services. Identify every input influencing the outcome.
 
-### 18.2. “Dùng latest để luôn được bản tốt nhất”
+### 18.2. "Use `latest` to always get the best version"
 
-Tham chiếu *latest* hoặc một tag có thể thay đổi làm thời điểm chạy ảnh hưởng đến phiên bản đã dùng. Hãy có quy trình cập nhật có chủ đích và kiểm chứng trước khi đổi.
+Referencing *`latest`* or mutable tags makes execution timing dictate which version is used. Establish deliberate update workflows with verification before switching.
 
-### 18.3. “Có lockfile thì không cần kiểm tra bảo mật”
+### 18.3. "Having a lockfile means no security checks needed"
 
-Lockfile giúp biết đang dùng phiên bản nào, kể cả khi phiên bản đó cũ và có lỗ hổng. Cần quét, đánh giá, cập nhật và kiểm thử định kỳ.
+Lockfiles show what versions are in use, even when those versions are old and vulnerable. Scan, assess, update, and test periodically.
 
-### 18.4. “Cứ lưu toàn bộ cấu hình vào repository cho dễ chia sẻ”
+### 18.4. "Store all config in the repository for easy sharing"
 
-Việc này có thể làm lộ token, mật khẩu hoặc endpoint riêng. Chia sẻ **schema và ví dụ không nhạy cảm**, cấp bí mật bằng kênh phù hợp với quyền và vòng đời.
+Doing so can expose tokens, passwords, or private endpoints. Share **schemas and non-sensitive examples**, supplying secrets via proper channels with access control and lifecycles.
 
-### 18.5. “Container ở đâu cũng giống nhau”
+### 18.5. "Containers are identical everywhere"
 
-Container có thể chịu ảnh hưởng CPU architecture, kernel, volume, network, secrets và các dịch vụ ngoài. Khóa image digest và ghi nhận điều kiện triển khai giúp giảm lệch, nhưng không loại bỏ hết.
+Containers are still influenced by CPU architecture, kernel, volumes, networking, secrets, and external services. Pinning image digests and recording deployment conditions reduces drift, though does not eliminate every factor.
 
-### 18.6. “Bài test chỉ cần chạy được một lần”
+### 18.6. "A test just needs to pass once"
 
-Một lần xanh không chứng minh ổn định. Kiểm thử đáng tin cậy cần trạng thái đầu vào biết trước, không phụ thuộc vào thứ tự may rủi và có kết quả có thể giải thích.
+One green run does not prove stability. Reliable tests need known initial state, freedom from accidental ordering luck, and explainable results.
 
-### 18.7. “Cập nhật mọi phụ thuộc cho nhanh”
+### 18.7. "Update all dependencies at once to be fast"
 
-Nhiều thay đổi cùng lúc khiến khó định vị nguyên nhân khi hỏng. Cập nhật theo nhóm có chủ đích, đọc thay đổi quan trọng và kiểm thử theo rủi ro.
+Many simultaneous changes make root-cause isolation difficult when things break. Update in deliberate batches, read notable changelogs, and test proportionally to risk.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài 1 — Phân loại phụ thuộc
+### Exercise 1 — Classify dependencies
 
-Một chương trình Java dùng thư viện HTTP, bộ kiểm thử JUnit, JDK để biên dịch, PostgreSQL khi chạy và Redis để cache. Hãy phân loại chúng theo vai trò **build/test/runtime**, đồng thời chỉ ra yếu tố nào là dịch vụ ngoài tiến trình.
+A Java program uses an HTTP library, the JUnit test framework, JDK for compilation, PostgreSQL at runtime, and Redis for caching. Classify them by **build/test/runtime** roles, and identify which are out-of-process services.
 
-*Gợi ý:* Một phụ thuộc có thể tham gia nhiều giai đoạn. JDK là một phần toolchain; PostgreSQL và Redis có trạng thái, schema hoặc dữ liệu riêng ngoài mã nguồn.
+*Hint:* A single dependency may participate in multiple phases. JDK is part of the toolchain; PostgreSQL and Redis hold independent state, schemas, or data outside source code.
 
-### Bài 2 — Tìm lỗi trong quy trình npm
+### Exercise 2 — Find flaws in an npm workflow
 
-Một nhóm có *package.json* nhưng không commit *package-lock.json*. Mỗi lập trình viên dùng *npm install* và CI cũng dùng *npm install*.
+A team has *`package.json`* without committing *`package-lock.json`*. Each developer runs *`npm install`*, and CI also runs *`npm install`*.
 
-Hãy giải thích vì sao hai người có thể cài đồ thị phụ thuộc khác nhau. Đề xuất ít nhất ba thay đổi để quá trình cài đặt lặp lại hơn.
+Explain why two people can end up installing different dependency graphs. Propose at least three changes to make installations more repeatable.
 
-*Gợi ý đáp án:* tạo/commit lockfile; dùng *npm ci* cho CI và cài sạch; đồng bộ phiên bản runtime/package manager; kiểm tra nguồn gói và script cài; tự động kiểm thử sau khi thay đổi khóa.
+*Suggested answer:* generate/commit the lockfile; use *`npm ci`* in CI and clean setups; align runtime/package manager versions; verify package registries and install scripts; run automated tests after lockfile changes.
 
-### Bài 3 — Thiết kế hợp đồng cấu hình
+### Exercise 3 — Design a configuration contract
 
-Một dịch vụ gửi email cần SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, RETRY_LIMIT và LOG_LEVEL. Hãy lập bảng gồm kiểu, bắt buộc/tùy chọn, miền giá trị và mức độ nhạy cảm. Điều gì phải xảy ra nếu thiếu SMTP_PASSWORD khi chức năng gửi email được bật?
+An email-sending service needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `RETRY_LIMIT`, and `LOG_LEVEL`. Build a table specifying type, required/optional, value domain, and sensitivity level. What must happen if `SMTP_PASSWORD` is missing when email sending is enabled?
 
-*Gợi ý đáp án:* mật khẩu là bí mật; thiếu giá trị bắt buộc nên gây lỗi khởi động của thành phần cần nó hoặc từ chối kích hoạt chức năng theo hợp đồng đã công bố. Không tự sinh mật khẩu mặc định.
+*Suggested answer:* the password is a secret; missing a required value should fail startup of the component needing it or refuse to enable the feature per the published contract. Never auto-generate a default password.
 
-### Bài 4 — Tái tạo một lỗi CI
+### Exercise 4 — Reproduce a CI failure
 
-CI báo lỗi “relation orders does not exist”, còn máy người phát triển chạy đúng. Hãy liệt kê các giả thuyết và bước kiểm tra.
+CI reports `"relation orders does not exist"`, while the developer's machine runs fine. List hypotheses and verification steps.
 
-*Gợi ý đáp án:* khác database URL/schema, migration chưa chạy hoặc chạy sai thứ tự, quyền truy cập schema, database test không được khởi tạo, test vô tình dùng database có sẵn trên máy local.
+*Suggested answer:* differing database URL/schema, migrations not run or applied out of order, schema permissions, test database uninitialized, tests accidentally hitting a pre-existing local database.
 
-### Bài 5 — Tính tất định
+### Exercise 5 — Determinism
 
-Một script ghi ra file JSON chứa danh sách khóa của đối tượng, thời gian hiện tại và một UUID ngẫu nhiên. Hai lần chạy cùng đầu vào cho file khác checksum. Hãy xác định các nguồn bất định và đề xuất cách khiến artifact kiểm thử ổn định.
+A script writes a JSON file containing an object's keys, the current time, and a random UUID. Two runs with identical inputs yield files with different checksums. Identify the sources of non-determinism and propose ways to stabilize test artifacts.
 
-*Gợi ý đáp án:* sắp xếp khóa theo thứ tự xác định; dùng đồng hồ giả hoặc timestamp cố định khi test; dùng ID được truyền vào hoặc seed xác định; chuẩn hóa cách serialize.
+*Suggested answer:* sort keys deterministically; inject a fake clock or fixed timestamp in tests; pass deterministic IDs or fixed seeds; normalize serialization.
 
-### Bài 6 — Điều tra chuỗi cung ứng
+### Exercise 6 — Supply-chain investigation
 
-Một thư viện gián tiếp có lỗ hổng bảo mật, nhưng ứng dụng không import nó trực tiếp. Giải thích cách tìm đường đi tới thư viện này, xác định phiên bản thực tế và chọn phương án cập nhật.
+A transitive library has a security vulnerability, yet the application does not import it directly. Explain how to trace the path to that library, identify the actual installed version, and choose an update strategy.
 
-*Gợi ý đáp án:* dùng công cụ hiển thị dependency tree và lockfile; đối chiếu advisory; xác định đường đi phụ thuộc và nơi sử dụng; cập nhật gói trực tiếp có liên quan hoặc dùng biện pháp tương thích; chạy kiểm thử, ghi lại quyết định.
+*Suggested answer:* inspect dependency tree tools and the lockfile; cross-check the advisory; trace dependency paths and usage sites; update the relevant direct package or apply compatible mitigations; run tests and document the decision.
 
-### Bài 7 — Thiết kế checklist release
+### Exercise 7 — Design a release checklist
 
-Hãy lập checklist tối đa mười mục để một nhóm có thể tìm lại chính xác bản ứng dụng đã đưa lên production cách đây hai tuần. Đặc biệt chú ý phần **artifact**, **toolchain**, **cấu hình phi bí mật** và **migration**.
+Create a checklist of at most ten items so a team can reconstruct the exact application build deployed to production two weeks ago. Pay special attention to **artifacts**, **toolchain**, **non-secret config**, and **migrations**.
 
-*Gợi ý đáp án:* commit SHA, dependency lockfile, toolchain version, image digest, artifact SHA-256, build ID, migration version, môi trường mục tiêu, tham chiếu phiên bản secret, kết quả kiểm thử/kiểm chứng.
+*Suggested answer:* commit SHA, dependency lockfile, toolchain version, image digest, artifact SHA-256, build ID, migration version, target environment, secret version references, test/verification results.
 
-## 20. Checklist áp dụng trước khi bàn giao
+## 20. Pre-handover checklist
 
-- [ ] Biết mã nguồn và commit cụ thể được dùng.
-- [ ] Khai báo rõ phụ thuộc trực tiếp, phân loại build/test/runtime phù hợp.
-- [ ] Có lockfile hoặc cơ chế khóa tương đương theo hệ sinh thái, được commit và kiểm tra.
-- [ ] Ghi phiên bản runtime, trình quản lý gói, công cụ build và yêu cầu nền tảng.
-- [ ] Có hợp đồng cấu hình: tên, kiểu, miền giá trị, mặc định và nguồn cấp.
-- [ ] Bí mật được cấp riêng, không nằm trong Git, artifact hoặc log.
-- [ ] Có cách dựng dịch vụ phụ trợ, migration và dữ liệu test cô lập.
-- [ ] CI thực hiện cài sạch, kiểm thử và build có thể lặp lại.
-- [ ] Build/release ghi artifact, checksum, toolchain và thông tin nguồn gốc phù hợp.
-- [ ] Có quy trình cập nhật phụ thuộc và đánh giá rủi ro chuỗi cung ứng.
-- [ ] Đã hiểu và ghi nhận giới hạn tái tạo liên quan đến mạng, dữ liệu, thời gian và hệ thống ngoài.
+- [ ] Specific source code and commit known.
+- [ ] Direct dependencies clearly declared and properly classified as build/test/runtime.
+- [ ] Lockfile or ecosystem-equivalent locking mechanism present, committed, and verified.
+- [ ] Versions recorded for runtime, package manager, build tools, and platform requirements.
+- [ ] Configuration contract documented: name, type, value domain, default, and source.
+- [ ] Secrets supplied separately, absent from Git, artifacts, and logs.
+- [ ] Isolated setup exists for supporting services, migrations, and test data.
+- [ ] CI performs repeatable clean installs, tests, and builds.
+- [ ] Builds/releases record artifact, checksum, toolchain, and provenance metadata.
+- [ ] Process exists for updating dependencies and assessing supply-chain risks.
+- [ ] Reproducibility boundaries regarding networks, data, time, and external systems are understood and documented.
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-**Phụ thuộc** trả lời câu hỏi phần mềm cần những gì; **cấu hình** trả lời chương trình nên vận hành ra sao ở một môi trường; **khả năng tái tạo** giúp người khác dựng lại tập điều kiện đã xác định và kiểm chứng kết quả. Ba yếu tố cần được thiết kế cùng nhau, vì khóa phiên bản thư viện không bù được cho cấu hình sai, còn cấu hình đầy đủ cũng không khắc phục được toolchain và dữ liệu test không kiểm soát.
+**Dependencies** answer what the software needs; **configuration** answers how the program should operate in a given environment; **reproducibility** lets others rebuild specified conditions and verify outcomes. All three must be designed together, because locking library versions cannot compensate for misconfiguration, and complete configuration cannot fix uncontrolled toolchains and test data.
 
-Tư duy cốt lõi của khoa học máy tính xuất hiện ngay trong công việc này: **xác định đầu vào, mô tả hợp đồng, loại bỏ trạng thái ẩn, kiểm soát tính bất định và kiểm chứng đầu ra**. Khi nhóm có thể trả lời rõ “bản này được dựng từ đâu, với gì, trong điều kiện nào và có thể lặp lại đến mức nào”, phần mềm sẽ dễ bảo trì, kiểm thử và xử lý sự cố hơn.
+Core computer science thinking appears directly in this work: **specify inputs, define contracts, eliminate hidden state, control non-determinism, and verify outputs**. When a team can clearly answer "where was this build created from, with what, under what conditions, and how far is it repeatable?", software becomes far easier to maintain, test, and troubleshoot.

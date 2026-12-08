@@ -1,92 +1,92 @@
-# So sánh nhu cầu chọn một phần với sắp xếp toàn bộ
+# Comparing Partial Selection vs. Full Sorting
 
-## 1. Mục tiêu và câu hỏi trung tâm
+## 1. Goal and Central Question
 
-Trong nhiều bài toán thuật toán, câu hỏi không phải “sắp xếp nhanh nhất bằng cách nào?” mà là **“đề bài thực sự yêu cầu bao nhiêu thông tin về thứ tự?”**. Nếu chỉ cần một phần tử hạng k, k phần tử đứng đầu bảng xếp hạng hoặc một ngưỡng, sắp xếp toàn bộ dãy có thể làm thừa công việc. Ngược lại, nếu cần xuất cả dãy đã sắp, truy vấn rất nhiều thứ hạng hoặc tái sử dụng thứ tự nhiều lần, sắp toàn bộ có thể hợp lý hơn.
+In many algorithmic problems, the question is not "what is the fastest way to sort?" but rather **"how much ordering information does the problem actually require?"** If only a single rank-k element, the top k items of a leaderboard, or a threshold is needed, sorting the entire sequence can do unnecessary work. Conversely, if the entire sorted sequence must be output, very many ranks are queried, or the order is reused repeatedly, full sorting can be more sensible.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt **selection** (chọn phần tử theo hạng), **top-k**, **partial sorting** và **full sorting**.
-- Biết đặc tả hạng k theo chỉ số từ 0 hoặc 1, cách đếm phần tử trùng và cách xử lý đồng hạng.
-- So sánh các chiến lược quét một lần, **Quickselect**, heap kích thước k, Quickselect rồi sắp k phần tử, và sắp xếp toàn bộ.
-- Hiểu sự khác nhau giữa **kỳ vọng O(n)** của Quickselect ngẫu nhiên và **worst-case O(n²)**; biết khi nào có thể dùng selection worst-case O(n).
-- Chọn thuật toán theo n, k, số lượng truy vấn, dữ liệu tĩnh hay luồng, bộ nhớ và yêu cầu ổn định.
-- Cài đặt, chạy và kiểm thử các cách tiếp cận bằng **Java 17+**.
+- Distinguish **selection** (picking an element by rank), **top-k**, **partial sorting**, and **full sorting**.
+- Know how to specify rank k using 0-based or 1-based indexing, count duplicate elements, and handle ties.
+- Compare single-scan, **Quickselect**, size-k heap, Quickselect-then-sort-k, and full-sort strategies.
+- Understand the difference between randomized Quickselect's **expected O(n)** and **worst-case O(n²)**; know when worst-case O(n) selection is applicable.
+- Choose an algorithm based on n, k, query count, static vs. streaming data, memory, and stability requirements.
+- Implement, run, and test these approaches in **Java 17+**.
 
-Xét dãy:
+Consider the sequence:
 
 ```text
-Dữ liệu gốc:      [7, 2, 9, 2, 5, 9, 1]
-Đã sắp tăng:      [1, 2, 2, 5, 7, 9, 9]
-Đã sắp giảm:      [9, 9, 7, 5, 2, 2, 1]
+Original data:    [7, 2, 9, 2, 5, 9, 1]
+Sorted ascending: [1, 2, 2, 5, 7, 9, 9]
+Sorted descending:[9, 9, 7, 5, 2, 2, 1]
 ```
 
-Nếu chỉ hỏi “số lớn nhất là gì?”, câu trả lời `9` không yêu cầu biết 6 phần tử còn lại nằm theo thứ tự nào. Nếu hỏi “3 phần tử lớn nhất là gì?”, đa tập đáp án `{9,9,7}` vẫn không đòi sắp tất cả 7 phần tử. Nếu đề bài yêu cầu “in toàn bộ dãy theo thứ tự tăng”, khi đó việc tạo toàn bộ thứ tự là phần không thể thiếu của hợp đồng đầu ra.
+If asked only "what is the largest number?", the answer `9` does not require knowing the order of the remaining 6 elements. If asked "what are the 3 largest elements?", the multiset answer `{9,9,7}` still does not require sorting all 7 elements. If the problem asks to "print the entire sequence in ascending order," then producing the total order is an integral part of the output contract.
 
-## 2. Đặc tả chính xác trước khi chọn thuật toán
+## 2. Exact Specification Before Choosing an Algorithm
 
-Có những câu hỏi rất giống nhau về ngôn từ nhưng không giống nhau về đầu ra:
+Some questions sound very similar in phrasing yet differ in output:
 
-| Yêu cầu | Ví dụ đầu ra | Thực sự cần |
+| Requirement | Example output | Actually needed |
 | --- | --- | --- |
-| Giá trị nhỏ nhất | `1` | Một cực trị |
-| Giá trị lớn nhất | `9` | Một cực trị |
-| Phần tử nhỏ thứ ba, đếm cả trùng | `2` | Một thống kê thứ tự |
-| Phần tử lớn thứ ba, đếm cả trùng | `7` | Một thống kê thứ tự |
-| Top-3 lớn nhất, không yêu cầu thứ tự | Đa tập `{7,9,9}` | Chọn 3 lần xuất hiện |
-| Top-3 lớn nhất, giảm dần | `[9,9,7]` | Chọn 3 rồi sắp riêng 3 phần tử |
-| Toàn bộ dãy tăng | `[1,2,2,5,7,9,9]` | Sắp tất cả |
-| Nhiều truy vấn “phần tử thứ k” trên một dãy cố định | `b[k-1]` trên mảng đã sắp `b` | Có thể chuẩn bị toàn bộ thứ tự một lần |
+| Minimum value | `1` | One extremum |
+| Maximum value | `9` | One extremum |
+| 3rd smallest element, counting duplicates | `2` | One order statistic |
+| 3rd largest element, counting duplicates | `7` | One order statistic |
+| Top-3 largest, order not required | Multiset `{7,9,9}` | Select 3 occurrences |
+| Top-3 largest, descending | `[9,9,7]` | Select 3 then sort just those 3 elements |
+| Full ascending sequence | `[1,2,2,5,7,9,9]` | Sort everything |
+| Many "k-th element" queries on a fixed sequence | `b[k-1]` on sorted array `b` | Can prepare full order once |
 
-Những thông tin bắt buộc phải có trong hợp đồng API:
+Information that must be clear in the API contract:
 
-1. **k đánh số từ đâu?** Với phần tử hạng k, nhiều đặc tả dùng k **1-based** (`1≤k≤n`); nhiều thư viện dùng chỉ số **0-based** (`0≤index<n`).
-2. **Có tính giá trị trùng như những lần xuất hiện riêng biệt không?** Ví dụ hai số `2` chiếm hai vị trí thứ hạng trong dãy đã sắp.
-3. **Có cần trả đúng k phần tử không?** Nếu có đồng hạng ở ngưỡng, “trả mọi người đồng điểm” có thể tạo **nhiều hơn k** kết quả.
-4. **Có cần thứ tự của các phần tử được chọn không?** “Top-k” có thể chỉ là tập ứng viên, còn “top-k theo điểm giảm dần” yêu cầu thêm thứ tự.
-5. **Dữ liệu có mang danh tính không?** Hai bản ghi khác nhau cùng điểm có thể cần giữ thứ tự xuất hiện trước–sau.
-6. **Được sửa dữ liệu nguồn không?** Quickselect có thể hoán đổi phần tử; nếu đầu vào phải giữ nguyên, cần sao chép hoặc một phương pháp không sửa.
-7. **Dữ liệu có được đọc lại không?** Dữ liệu đến một lượt qua luồng khác với mảng lưu sẵn trong RAM.
+1. **Where does k start counting?** For rank k, many specs use **1-based** k (`1≤k≤n`); many libraries use **0-based** indexing (`0≤index<n`).
+2. **Are duplicate values counted as separate occurrences?** For instance, two `2`s occupy two rank positions in the sorted sequence.
+3. **Must exact k elements be returned?** With ties at the threshold, "return everyone with the tied score" can produce **more than k** results.
+4. **Do selected elements need to be ordered?** "Top-k" can mean just the candidate set, whereas "top-k by descending score" also requires ordering.
+5. **Do data items carry identity?** Two different records with the same score may need to preserve arrival order.
+6. **May the source data be modified?** Quickselect may swap elements; if input must remain intact, copy it or use a non-mutating approach.
+7. **Can the data be re-read?** Single-pass streaming data differs from an array residing in RAM.
 
-**Số phần tử phân biệt** cũng là một hợp đồng khác. Với `[1,2,2,5,7,9,9]`, phần tử nhỏ thứ ba **đếm trùng** là `2`, còn giá trị phân biệt nhỏ thứ ba là `5`. Không được đổi hai định nghĩa cho nhau.
+**Distinct element count** is also a different contract. With `[1,2,2,5,7,9,9]`, the 3rd smallest element **counting duplicates** is `2`, while the 3rd smallest distinct value is `5`. Never swap the two definitions.
 
-## 3. Selection và thống kê thứ tự (order statistics)
+## 3. Selection and Order Statistics
 
-Gọi `b` là bản sao của mảng `a` được sắp xếp tăng dần, có độ dài `n`. Với `1≤k≤n`:
+Let `b` be a copy of array `a` sorted ascending, of length `n`. For `1≤k≤n`:
 
 \[
 \operatorname{kthSmallest}(a,k)=b[k-1].
 \]
 
-Để lấy phần tử **lớn thứ k**, tính:
+To obtain the **k-th largest** element, compute:
 
 \[
 \operatorname{kthLargest}(a,k)=b[n-k].
 \]
 
-Ví dụ `n=7`:
+Example `n=7`:
 
 - `kthSmallest(a,3)=b[2]=2`.
 - `kthLargest(a,3)=b[4]=7`.
-- `kthLargest(a,2)=b[5]=9`, vì hai lần xuất hiện của 9 đều được tính.
+- `kthLargest(a,2)=b[5]=9`, since both occurrences of `9` are counted.
 
-Điều quan trọng là **chỉ cần biết giá trị của một hạng**, không cần biết thứ tự đầy đủ của các phần tử. Đây là lý do selection có thể có thuật toán nhanh hơn full sort trên đầu vào tổng quát.
+Crucially, **only the value at one rank is needed**, not the full order of all elements. This is why selection can have faster algorithms than full sorting on general inputs.
 
-Trung vị cũng là một bài toán chọn thứ hạng:
+The median is also a rank-selection problem:
 
-- Với `n` lẻ, trung vị là `b[n/2]` (nếu chỉ số từ 0).
-- Với `n` chẵn, nhiều quy ước lấy trung bình `(b[n/2-1]+b[n/2])/2`; cần tìm **hai hạng**, và nếu dùng Java nên nâng sang kiểu rộng trước khi cộng để tránh tràn số nguyên.
-- Một số ứng dụng chọn trung vị thấp hoặc trung vị cao thay vì trung bình. Phải nêu rõ định nghĩa.
+- For odd `n`, the median is `b[n/2]` (with 0-based indexing).
+- For even `n`, many conventions take the mean `(b[n/2-1]+b[n/2])/2`; **two ranks** are needed, and in Java you should widen to a larger type before adding to prevent integer overflow.
+- Some applications choose the lower median or upper median instead of the average. State the definition explicitly.
 
-Cũng vậy, phân vị 90% phụ thuộc quy tắc nội suy và làm tròn hạng. Thuật toán chọn không quyết định thay quy tắc thống kê.
+Likewise, the 90th percentile depends on interpolation and rank-rounding rules. The selection algorithm does not decide the statistical convention for you.
 
-## 4. Cực trị: chỉ cần một lượt quét
+## 4. Extrema: Only a Single Scan Needed
 
-Nếu chỉ cần phần tử lớn nhất hoặc nhỏ nhất, giải pháp đơn giản nhất là duyệt n phần tử một lần:
+If only the maximum or minimum element is needed, the simplest solution is a single scan over n elements:
 
 ```text
 MAXIMUM(a):
-    yêu cầu: n >= 1
+    require: n >= 1
     best = a[0]
     for i = 1..n-1:
         if a[i] > best:
@@ -94,45 +94,45 @@ MAXIMUM(a):
     return best
 ```
 
-- Thời gian `Θ(n)`; trong mô hình so sánh, xác định max của n phần tử phân biệt cần ít nhất `n-1` phép so sánh.
-- Bộ nhớ phụ `O(1)`.
-- Không cấp phát mảng kết quả kích thước n.
-- Với mảng rỗng, phải trả lỗi hoặc định nghĩa kiểu kết quả tùy chọn; không thể đọc `a[0]`.
+- Time `Θ(n)`; in the comparison model, finding the max of n distinct elements requires at least `n-1` comparisons.
+- Auxiliary space `O(1)`.
+- No n-element result array allocation.
+- For an empty array, throw an error or define an optional return type; `a[0]` cannot be read.
 
-Nếu chỉ cần min **và** max, vẫn có thể quét tuyến tính, không cần sắp xếp. Một số biến thể so sánh theo cặp còn giảm số lần so sánh; điểm cốt lõi là **sắp toàn bộ thường tạo thừa thông tin** cho một hoặc hai cực trị.
+If both min **and** max are needed, a linear scan still works without sorting. Pairwise-comparison variants even reduce comparison counts; the core point is that **full sorting creates excess information** for one or two extrema.
 
-## 5. Quickselect: tìm hạng k mà không sắp cả dãy
+## 5. Quickselect: Finding Rank k Without Sorting the Whole Sequence
 
-**Quickselect** kế thừa thao tác **phân hoạch (partition)** từ họ quicksort, nhưng chỉ tiếp tục xử lý miền còn chứa thứ hạng cần tìm. Với `target=k-1` (k 1-based), thuật toán:
+**Quickselect** inherits the **partition** step from the quicksort family, but continues processing only the region containing the target rank. With `target=k-1` (1-based k), the algorithm:
 
-1. Chọn một `pivot` trong đoạn đang xét.
-2. Phân hoạch thành các phần tử **nhỏ hơn**, **bằng**, và **lớn hơn** pivot.
-3. Nếu chỉ số `target` ở miền nhỏ hơn, chỉ tìm trong miền đó.
-4. Nếu `target` ở miền lớn hơn, chỉ tìm trong miền đó.
-5. Nếu `target` nằm trong miền bằng pivot, trả `pivot` ngay.
+1. Picks a `pivot` inside the active segment.
+2. Partitions into elements **less than**, **equal to**, and **greater than** the pivot.
+3. If `target` is in the smaller region, search only that region.
+4. If `target` is in the larger region, search only that region.
+5. If `target` lies in the equal-to-pivot region, return `pivot` immediately.
 
 ```text
-Trước phân hoạch: [các khóa chưa biết thứ tự]
-Sau phân hoạch:  [ < pivot ][ == pivot ][ > pivot ]
-                    left       giữa        right
+Before partition: [keys in unknown order]
+After partition:  [ < pivot ][ == pivot ][ > pivot ]
+                    left       middle      right
 ```
 
-Đây là **phân hoạch ba miền (Dutch national flag partition)**. Nó đặc biệt hữu ích khi dữ liệu có nhiều phần tử trùng: một lần phân hoạch có thể giải quyết tất cả thứ hạng nằm trong dải bằng pivot.
+This is **three-way partitioning (Dutch national flag partition)**. It is especially useful when data has many duplicates: one partition pass can resolve every rank in the equal-to-pivot band.
 
-### Giả mã
+### Pseudocode
 
 ```text
 QUICKSELECT(a, target):
-    yêu cầu: 0 <= target < n
+    require: 0 <= target < n
     left = 0
     right = n-1
 
     while true:
-        pivot = chọn ngẫu nhiên một phần tử trong a[left..right]
-        phân hoạch đoạn theo pivot thành:
-            [left, less)      : giá trị < pivot
-            [less, greater]   : giá trị = pivot
-            (greater, right]  : giá trị > pivot
+        pivot = randomly pick an element in a[left..right]
+        partition segment by pivot into:
+            [left, less)      : values < pivot
+            [less, greater]   : values = pivot
+            (greater, right]  : values > pivot
 
         if target < less:
             right = less - 1
@@ -142,65 +142,65 @@ QUICKSELECT(a, target):
             return pivot
 ```
 
-**Bất biến tính đúng:** `target` luôn nằm trong miền mà thuật toán đang xử lý, trừ khi nó đã thuộc dải đúng hạng có giá trị pivot. Các phần tử bị loại nằm hoàn toàn về phía không thể chứa hạng đích, nên không ảnh hưởng đến giá trị hạng k. Mỗi lần chưa trả kết quả, miền đang xét ngắn lại.
+**Correctness invariant:** `target` always stays inside the segment currently processed, unless it already falls in the exact rank band equal to the pivot. Discarded elements lie entirely on the side that cannot contain the target rank, so they cannot affect the k-th value. Whenever it does not return yet, the active segment shrinks.
 
-### Thời gian kỳ vọng và trường hợp xấu
+### Expected Time and Worst Case
 
-Một lần phân hoạch m phần tử tốn `O(m)`. Nếu pivot thường chia miền còn lại thành những phần nhỏ đáng kể, tổng công việc kiểu:
+One partition over m elements takes `O(m)`. If pivots regularly split the remaining segment into significantly smaller parts, total work looks like:
 
 \[
 n+n/2+n/4+\ldots=O(n).
 \]
 
-Với **pivot được lấy ngẫu nhiên đều từ miền đang xét**, Quickselect có **thời gian kỳ vọng `O(n)`** theo lựa chọn pivot ngẫu nhiên, ngay cả khi đầu vào không được giả sử phân bố đều.
+With a **uniformly random pivot drawn from the active segment**, Quickselect has **expected `O(n)` time** over the random pivot choices, even without assuming the input follows a uniform distribution.
 
-Tuy nhiên, nếu các pivot liên tục rất xấu, có thể phát sinh:
+However, if pivots are repeatedly terrible, we can get:
 
 \[
 n+(n-1)+(n-2)+\cdots=\Theta(n^2).
 \]
 
-Vậy **worst-case của Quickselect thông thường có thể là `O(n²)`**. “Kỳ vọng `O(n)`” không phải “mọi lần chạy đều `O(n)`”, và cũng không phải “mảng ngẫu nhiên thì chắc chắn `O(n)`”.
+Thus **standard Quickselect's worst case can be `O(n²)`**. "Expected `O(n)`" does not mean "every run is `O(n)`," nor "random arrays are guaranteed `O(n)`."
 
-**Bộ nhớ:** phân hoạch dùng vòng lặp có thể triển khai tại chỗ với `O(1)` biến phụ, nhưng **làm xáo trộn mảng đầu vào**. Nếu phải giữ nguyên input, có thể `clone()` mảng, dùng thêm `O(n)` bộ nhớ và `O(n)` thời gian sao chép.
+**Space:** iterative partitioning can be implemented in-place with `O(1)` auxiliary variables, though it **scrambles the input array**. If the input must stay intact, `clone()` the array, adding `O(n)` space and `O(n)` copy time.
 
-### Khi cần bảo đảm worst-case tuyến tính
+### When a Linear Worst-Case Guarantee Is Required
 
-Thuật toán **median of medians** chọn pivot có bảo đảm để giải selection trong `O(n)` **trường hợp xấu** theo mô hình so sánh. Cách cài đặt phức tạp hơn và hằng số có thể lớn; đây là lựa chọn cho yêu cầu nghiêm ngặt về worst-case, không phải cách thay thế bắt buộc cho mọi chương trình.
+The **median of medians** algorithm picks a guaranteed pivot to solve selection in **worst-case `O(n)`** in the comparison model. Implementation is more complex and constants can be larger; it is an option for strict worst-case requirements, not a mandatory replacement for every program.
 
-**Lưu ý:** chọn pivot cố định là “phần tử giữa” hoặc “phần tử đầu” không đồng nghĩa với chọn pivot **ngẫu nhiên**, nên không thể tự nhận cùng bảo đảm kỳ vọng nếu chưa có giả thiết.
+**Note:** picking a fixed pivot like the "middle element" or "first element" is not the same as a **random** pivot, so it cannot claim the same expected guarantee without extra assumptions.
 
-## 6. Top-k bằng min-heap kích thước k
+## 6. Top-k Using a Bounded Size-k Min-Heap
 
-Nếu cần **k phần tử lớn nhất**, có thể giữ một **min-heap** chứa tối đa k ứng viên. Đỉnh heap là **phần tử nhỏ nhất trong số k phần tử đang được chọn**.
+If the **k largest elements** are needed, maintain a **min-heap** holding at most k candidates. The heap top is the **smallest element among the k currently selected elements**.
 
-Khi đọc thêm một phần tử:
+As each new element arrives:
 
-- Nếu heap chưa đủ k phần tử, thêm vào.
-- Nếu đã đủ k và phần tử mới **lớn hơn** đỉnh, bỏ đỉnh rồi thêm phần tử mới.
-- Nếu phần tử mới nhỏ hơn hoặc bằng đỉnh, giữ nguyên heap đối với hợp đồng so sánh **giá trị**.
+- If the heap has fewer than k elements, add it.
+- If it already has k and the new element is **greater than** the top, remove the top and insert the new element.
+- If the new element is less than or equal to the top, leave the heap unchanged under a **value-only** comparison contract.
 
 ```text
 TOP_K_LARGEST(a, k):
-    yêu cầu: 0 <= k <= n
+    require: 0 <= k <= n
     if k == 0: return []
-    heap = min-heap rỗng
+    heap = empty min-heap
 
-    for value trong a:
+    for value in a:
         if size(heap) < k:
             add(heap, value)
         else if value > min(heap):
             removeMin(heap)
             add(heap, value)
 
-    return các giá trị trong heap
+    return values in heap
 ```
 
-**Bất biến:** sau khi đã đọc i phần tử, heap chứa `min(i,k)` lần xuất hiện có giá trị lớn nhất của tiền tố đã đọc. Khi gặp ứng viên mới tốt hơn phần tử yếu nhất của nhóm top-k, việc thay thế bảo toàn bất biến.
+**Invariant:** after reading the first i elements, the heap contains the `min(i,k)` largest occurrences of the prefix read so far. When a new candidate beats the weakest element in the top-k group, replacing it preserves the invariant.
 
-Với `a=[7,2,9,2,5,9,1]` và `k=3`:
+With `a=[7,2,9,2,5,9,1]` and `k=3`:
 
-| Dữ liệu vừa xét | Top-3 đang giữ (viết tăng để minh họa, không phải cấu trúc heap thực) |
+| Item just examined | Current top-3 kept (written ascending for clarity, not actual heap layout) |
 | --- | --- |
 | `7` | `{7}` |
 | `2` | `{2,7}` |
@@ -210,148 +210,148 @@ Với `a=[7,2,9,2,5,9,1]` và `k=3`:
 | `9` | `{7,9,9}` |
 | `1` | `{7,9,9}` |
 
-Kết quả là đa tập `{7,9,9}`. Muốn đầu ra giảm dần `[9,9,7]` phải xử lý thêm việc **xuất/sắp theo thứ tự**. Heap tự thân **không** duy trì thứ tự đầy đủ của tất cả phần tử bên trong.
+The result is the multiset `{7,9,9}`. Wanting descending output `[9,9,7]` requires extra work to **extract/sort in order**. A heap by itself **does not** maintain total order across all internal elements.
 
-### Chi phí và ứng dụng luồng
+### Cost and Streaming Applications
 
-Với `1≤k≤n`:
+For `1≤k≤n`:
 
-- Xử lý n phần tử: `O(n log(k+1))`.
-- Nếu lấy k giá trị theo thứ tự bằng cách `poll` liên tục: cộng thêm `O(k log(k+1))`.
-- Bộ nhớ phụ: `O(k)`.
+- Processing n elements: `O(n log(k+1))`.
+- Extracting k values in order via repeated `poll`: add `O(k log(k+1))`.
+- Auxiliary space: `O(k)`.
 
-Khi `k=1`, nên cân nhắc quét max trực tiếp, `O(n)` thời gian và `O(1)` bộ nhớ. Khi `k≈n`, heap không còn lợi thế rõ so với sắp toàn bộ.
+When `k=1`, consider a direct max scan, `O(n)` time and `O(1)` space. When `k≈n`, a heap loses its clear advantage over full sorting.
 
-Heap đặc biệt hữu ích khi dữ liệu **đến theo luồng** và không thể hoặc không muốn giữ n phần tử: bộ nhớ chỉ tăng theo k. Nhưng nếu sau đó người dùng tăng k từ 10 lên 100 mà các phần tử ngoài top-10 đã bị bỏ, không thể khôi phục top-100 nếu không có nguồn phát lại hay dữ liệu lưu trữ.
+A heap is especially useful when data **arrives as a stream** and retaining all n elements is impossible or undesirable: memory grows only with k. However, if a user later raises k from 10 to 100 after elements outside the top-10 were dropped, the top-100 cannot be recovered without replay or stored data.
 
-**Top-k nhỏ nhất:** dùng **max-heap kích thước k** và bỏ phần tử **lớn nhất** trong heap khi gặp ứng viên nhỏ hơn. Không đổi thuật toán chỉ bằng cách đổi tên “lớn” thành “nhỏ”.
+**Top-k smallest:** use a **size-k max-heap** and evict the **largest** element in the heap when a smaller candidate arrives. Never switch algorithms merely by swapping the words "largest" and "smallest."
 
-## 7. Chỉ sắp k phần tử được chọn
+## 7. Sorting Only the k Selected Elements
 
-Khi đề yêu cầu **top-k có thứ tự**, có ba hướng:
+When the problem asks for **ordered top-k**, there are three main routes:
 
-1. **Heap kích thước k:** duyệt đầu vào, giữ top-k, sau đó lấy ra/sắp riêng các phần tử trong heap.
-2. **Quickselect + sort k:** phân hoạch để tách k phần tử lớn nhất, rồi chỉ sắp **k phần tử đó**.
-3. **Full sort + lấy đuôi:** sắp toàn mảng, sau đó lấy k phần tử cuối khi sắp tăng.
+1. **Size-k heap:** scan input, keep top-k, then extract/sort only the heap's elements.
+2. **Quickselect + sort k:** partition to isolate the k largest elements, then sort only **those k elements**.
+3. **Full sort + take tail:** sort the whole array, then take the last k elements when sorted ascending.
 
-Nếu dùng Quickselect ngẫu nhiên và sắp k phần tử bằng thuật toán có chi phí `O(k log(k+1))`, thời gian kỳ vọng:
+With randomized Quickselect and an `O(k log(k+1))` sort for the k elements, expected time is:
 
 \[
 O(n+k\log(k+1)).
 \]
 
-Nếu không cần thứ tự của top-k, có thể bỏ bước sắp k phần tử, đạt kỳ vọng `O(n)` cho phần chọn (cộng chi phí xuất k phần tử). Nếu input phải giữ nguyên, bản sao chiếm thêm `O(n)` bộ nhớ.
+If top-k ordering is unnecessary, drop the k-element sort to achieve expected `O(n)` for selection (plus the cost to emit k elements). If input must remain unmodified, a copy takes `O(n)` extra space.
 
-### Ranh giới đồng hạng
+### Tie Boundaries
 
-Ví dụ `[10,9,9,9,4]`, `k=2`, ngưỡng top-2 là 9. Nếu lọc **mọi** phần tử `>=9`, ta nhận `[10,9,9,9]`, tức **4 phần tử**, không phải đúng 2.
+For `[10,9,9,9,4]`, `k=2`, the top-2 threshold is `9`. Filtering **all** elements `>=9` yields `[10,9,9,9]`, which is **4 elements**, not 2.
 
-Vì vậy:
+Therefore:
 
-- Nếu hợp đồng yêu cầu **đúng k lần xuất hiện**, phải lấy đủ các phần tử **lớn hơn ngưỡng** và **đúng số cần thiết** trong nhóm bằng ngưỡng.
-- Nếu hợp đồng yêu cầu **tất cả phần tử đồng hạng tại ngưỡng**, kết quả có thể có hơn k phần tử.
-- Nếu là các bản ghi có `id`, phải quy định chọn ai trước khi nhiều người cùng khóa.
+- If the contract requires **exact k occurrences**, take all elements **strictly better than the threshold** plus **just enough** from the threshold-equal group.
+- If the contract requires **all elements tied at the threshold**, output count can exceed k.
+- For records with `id`, specify who is selected first when multiple entries share the same key.
 
-Không được coi việc chọn theo điểm tương đương việc chọn một tập bản ghi ổn định khi ngưỡng có nhiều phần tử trùng.
+Never treat score-based selection as equivalent to stable record selection when ties occur at the threshold.
 
-## 8. Sắp xếp toàn bộ: khi nào đáng làm?
+## 8. Full Sorting: When Is It Worth Doing?
 
-**Sắp xếp toàn bộ** tạo quan hệ thứ tự của tất cả n phần tử. Trong mô hình **chỉ dựa trên so sánh khóa phân biệt**, có giới hạn dưới `\Omega(n log n)` cho sorting nói chung, và có các thuật toán như mergesort/heapsort đạt `O(n log n)` worst-case.
+**Full sorting** establishes the ordering relation among all n elements. In the **comparison-only model on distinct keys**, there is an `\Omega(n log n)` lower bound for general sorting, and algorithms like mergesort/heapsort achieve `O(n log n)` worst-case.
 
-Việc sắp xếp toàn bộ hợp lý khi:
+Full sorting makes sense when:
 
-- Phải xuất cả danh sách theo thứ tự.
-- Cần xử lý rất nhiều truy vấn phần tử hạng k trên **cùng dữ liệu tĩnh**.
-- K gần n nên việc “chỉ sắp k phần tử” cũng phải xử lý gần như toàn bộ đầu ra.
-- Kết quả đã sắp phục vụ bước tiếp theo như tìm kiếm nhị phân, tìm các giá trị trùng liền nhau, truy vấn theo khoảng hoặc duyệt thứ tự.
-- Thuật toán full sort đơn giản, dễ kiểm thử và đáp ứng yêu cầu worst-case/độ ổn định hơn lựa chọn selection cụ thể.
+- The entire list must be output in sorted order.
+- Very many rank-k queries must be answered on **the same static data**.
+- k is close to n so "sorting only k elements" already processes almost the whole output.
+- The sorted result enables subsequent steps like binary search, finding adjacent duplicates, range queries, or ordered traversal.
+- A full sort is simpler, easier to test, and meets worst-case/stability requirements better than a custom selection routine.
 
-Nếu chỉ có **một** truy vấn hạng k, sắp toàn mảng thường làm thừa. Nếu cần **hàng trăm nghìn** truy vấn hạng k mà mảng không đổi, chi phí sắp một lần có thể được bù qua nhiều lần truy cập `O(1)`.
+If there is only **one** rank-k query, sorting the entire array usually does extra work. If **hundreds of thousands** of rank-k queries target an unchanging array, the one-time sort cost is amortized across many `O(1)` lookups.
 
-**Một lưu ý về thư viện Java:** `Arrays.sort(int[])` là API sắp mảng nguyên. Không nên suy ra mọi overload `Arrays.sort` hoặc mọi cách cài đặt có cùng bảo đảm worst-case và bộ nhớ. Khi phát biểu một giới hạn lý thuyết cứng, hãy nêu thuật toán cụ thể có bảo đảm đó, không gán một đặc tính nội bộ không được công bố cho mọi API.
+**A note on Java's library:** `Arrays.sort(int[])` is the primitive-array sort API. Do not assume every `Arrays.sort` overload or implementation shares the same worst-case and space guarantees. When stating a strict theoretical bound, name the specific algorithm carrying that guarantee rather than attributing undisclosed internal properties to every API.
 
-## 9. Bảng so sánh các lựa chọn
+## 9. Comparison Table of Options
 
-Bảng sau dùng n là số phần tử, k trong khoảng `1..n` (trừ top-0), và mô hình so sánh khóa cơ bản:
+The table below assumes n elements, k in `1..n` (except top-0), and the basic key-comparison model:
 
-| Nhu cầu | Phương án | Thời gian | Bộ nhớ phụ / lưu ý |
+| Need | Approach | Time | Auxiliary space / notes |
 | --- | --- | --- | --- |
-| Chỉ min/max | Quét một lần | `Θ(n)` | `O(1)` |
-| Một giá trị hạng k | Quickselect ngẫu nhiên | Kỳ vọng `O(n)`, worst-case có thể `O(n²)` | Có thể in-place; bản sao `O(n)` nếu giữ nguyên input |
-| Một giá trị hạng k, cần worst-case | Median of medians | `O(n)` worst-case | Cài đặt khó hơn |
-| Top-k không cần thứ tự | Quickselect rồi lấy đúng k | Kỳ vọng `O(n)` | Xử lý đồng hạng đúng hợp đồng |
-| Top-k trên luồng | Min-heap kích thước k | `O(n log(k+1))` | `O(k)` |
-| Top-k có thứ tự | Heap + xuất k | `O(n log(k+1)+k log(k+1))` | `O(k)` |
-| Top-k có thứ tự trên mảng | Quickselect + sắp k | Kỳ vọng `O(n+k log(k+1))` | Có thể sửa input hoặc cần sao chép |
-| Toàn bộ thứ tự | Một sort so sánh có cận tốt | `O(n log n)` worst-case với mergesort/heapsort chuẩn | Bộ nhớ/ổn định tùy thuật toán |
-| Nhiều truy vấn hạng trên mảng tĩnh | Sắp một lần, sau đó tra chỉ số | `O(n log n+q)` cho q truy vấn | Sắp và lưu một lần |
+| Min/max only | Single scan | `Θ(n)` | `O(1)` |
+| Single rank-k value | Randomized Quickselect | Expected `O(n)`, worst-case `O(n²)` | Can be in-place; `O(n)` copy if preserving input |
+| Single rank-k value, worst-case bound needed | Median of medians | `O(n)` worst-case | Harder to implement |
+| Unordered top-k | Quickselect then take k | Expected `O(n)` | Handle ties per contract |
+| Streaming top-k | Size-k min-heap | `O(n log(k+1))` | `O(k)` |
+| Ordered top-k (heap) | Heap + extract k | `O(n log(k+1)+k log(k+1))` | `O(k)` |
+| Ordered top-k on array | Quickselect + sort k | Expected `O(n+k log(k+1))` | May mutate input or require a copy |
+| Total order | Well-bounded comparison sort | `O(n log n)` worst-case with standard mergesort/heapsort | Space/stability depend on algorithm |
+| Many rank queries on static array | Sort once, then index | `O(n log n+q)` for q queries | Sort and store once |
 
-Lưu ý các chặn trong bảng nói về **thuật toán đã mô tả**, không bảo đảm công cụ thực tế luôn có cùng tốc độ. Ví dụ, heap chứa `Integer` trong Java có overhead đối tượng/boxing so với `int[]`.
+Note that bounds in the table describe the **stated algorithms**, not a guarantee that real tools always match in raw speed. For example, a Java heap holding `Integer` has object/boxing overhead compared to `int[]`.
 
-### K nhỏ, K lớn và số truy vấn
+### Small k, Large k, and Query Count
 
-- **k rất nhỏ:** heap top-k có lợi nếu không thể giữ n phần tử; với k=1, quét min/max trực tiếp còn đơn giản hơn.
-- **k gần n:** trả gần toàn bộ dãy đã có thứ tự có thể khiến full sort hợp lý hơn.
-- **Một truy vấn hạng k:** Quickselect ngẫu nhiên thường đáng cân nhắc nếu không cần worst-case cứng.
-- **Nhiều truy vấn hạng:** sắp một lần có thể tốt hơn chạy selection nhiều lần.
-- **Dữ liệu đổi liên tục:** một bản sao đã sắp nhanh chóng trở nên cũ; có thể cần cấu trúc thứ tự động và phân tích chi phí cập nhật.
-- **Luồng không thể đọc lại:** heap top-k giữ ít dữ liệu, nhưng không tự trả lời được truy vấn yêu cầu k lớn hơn kích thước đã lưu.
+- **Very small k:** a top-k heap helps when n elements cannot be held; for k=1, a direct min/max scan is even simpler.
+- **k close to n:** returning nearly the entire sorted sequence can make full sorting more sensible.
+- **Single rank-k query:** randomized Quickselect is usually worth considering if a hard worst-case bound is not required.
+- **Many rank queries:** sorting once can beat running selection repeatedly.
+- **Continuously changing data:** a sorted copy quickly goes stale; dynamic order-statistics structures and update-cost analysis may be needed.
+- **Non-replayable stream:** a top-k heap stores little state, yet cannot answer queries asking for k larger than its configured capacity.
 
-## 10. Nhiều truy vấn và chi phí chuẩn bị
+## 10. Multiple Queries and Preparation Cost
 
-Giả sử có q câu hỏi “phần tử nhỏ thứ k là gì?” trên cùng một mảng **không đổi**.
+Suppose there are q questions "what is the k-th smallest element?" on the same **unchanging** array.
 
-**Cách 1:** chạy Quickselect ngẫu nhiên độc lập q lần, mỗi lần kỳ vọng `O(n)`. Tổng kỳ vọng `O(qn)`; có thể còn thêm chi phí sao chép nếu giữ nguyên input.
+**Option 1:** run randomized Quickselect independently q times, each expected `O(n)`. Total expected `O(qn)`; plus possible copy cost if preserving input.
 
-**Cách 2:** sắp mảng một lần bằng thuật toán `O(n log n)`, rồi mỗi truy vấn truy cập một vị trí trong `O(1)`. Tổng `O(n log n+q)`.
+**Option 2:** sort the array once with an `O(n log n)` algorithm, then each query indexes a slot in `O(1)`. Total `O(n log n+q)`.
 
-Khi q lớn, cách 2 có thể có lợi. Khi q rất nhỏ, cách 1 không nhất thiết cần chuẩn bị toàn bộ thứ tự.
+When q is large, Option 2 can pay off. When q is very small, Option 1 avoids preparing the full order unnecessarily.
 
-Nếu biết **một tập nhỏ các thứ hạng cần chọn cùng lúc**, có thể xét thuật toán multiselection hoặc tái sử dụng phân hoạch, nhưng cần chứng minh riêng; không tự coi mọi q truy vấn được giải bằng đúng một lần Quickselect.
+If a **small batch of ranks** is known upfront to be selected together, multiselection or partition reuse can be considered, though it requires separate proof; never assume all q queries are solved by a single Quickselect pass.
 
-Nếu yêu cầu trả chính các **bản ghi** theo thứ hạng mà bản ghi đồng khóa có chính sách ưu tiên riêng, việc truy cập từ bản sao đã sắp cũng phải dựa trên comparator đúng với hợp đồng.
+If required to return **records** by rank where equal-key records have a priority policy, indexing from a sorted copy must also rely on a comparator matching the contract.
 
-## 11. Trùng giá trị, hòa điểm và ổn định
+## 11. Duplicate Values, Score Ties, and Stability
 
-Xét các bản ghi:
+Consider these records:
 
 ```text
-A: 95 điểm
-B: 90 điểm
-C: 90 điểm
-D: 85 điểm
+A: 95 points
+B: 90 points
+C: 90 points
+D: 85 points
 ```
 
-Với k=2, có ít nhất ba hợp đồng:
+For k=2, there are at least three contracts:
 
-- **Đúng 2 bản ghi, ưu tiên ai đến trước khi bằng điểm:** trả `[A,B]`.
-- **Lấy tất cả bản ghi cùng điểm với vị trí k:** trả `[A,B,C]`, vì ngưỡng top-2 là 90.
-- **Đúng 2 bản ghi, không quy tắc hòa:** cả `[A,B]` và `[A,C]` đều có thể hợp lệ.
+- **Exact 2 records, favoring earlier arrival on tie:** return `[A,B]`.
+- **All records tied with the k-th position's score:** return `[A,B,C]`, since the top-2 threshold is 90.
+- **Exact 2 records, no tie rule:** both `[A,B]` and `[A,C]` can be valid.
 
-Nếu muốn kết quả xác định và lặp lại được, dùng thứ tự so sánh rõ ràng, ví dụ:
+For deterministic, repeatable output, define an explicit comparison order, e.g.:
 
-1. Điểm giảm dần.
-2. Cùng điểm thì chỉ số đầu vào tăng dần.
-3. Nếu cần, dùng khóa `id` duy nhất làm tie-breaker cuối.
+1. Score descending.
+2. On equal score, input index ascending.
+3. If needed, use unique `id` as final tie-breaker.
 
-**Quickselect không tự ổn định:** việc hoán đổi phần tử có thể đảo thứ tự các bản ghi có khóa bằng nhau. **Heap top-k với comparator chỉ nhìn điểm** cũng không tự bảo đảm ưu tiên theo thời điểm đến khi xảy ra đồng hạng ở ranh giới.
+**Quickselect is not inherently stable:** element swaps can invert the order of records with equal keys. **A top-k heap whose comparator inspects only score** likewise does not automatically preserve arrival order on boundary ties.
 
-Với mảng số nguyên, các lần xuất hiện bằng nhau không mang danh tính quan sát được. Muốn kiểm thử tính ổn định, phải dùng bản ghi chứa `id` cùng khóa so sánh.
+With integer arrays, equal occurrences carry no observable identity. To test stability, use records containing an `id` alongside the comparison key.
 
-### Hạng k “theo giá trị phân biệt” là bài khác
+### Rank k "by Distinct Value" Is a Different Problem
 
-`a=[7,2,9,2,5,9,1]` có:
+`a=[7,2,9,2,5,9,1]` has:
 
-- Hạng nhỏ thứ 3 đếm trùng: `2`.
-- Hạng nhỏ thứ 3 theo giá trị phân biệt: `5`.
-- Hạng lớn thứ 2 đếm trùng: `9`.
-- Hạng lớn thứ 2 phân biệt: `7`.
+- 3rd smallest counting duplicates: `2`.
+- 3rd smallest by distinct value: `5`.
+- 2nd largest counting duplicates: `9`.
+- 2nd largest distinct: `7`.
 
-Nếu yêu cầu **top-k giá trị phân biệt**, không đủ để chọn k lần xuất hiện rồi loại trùng, vì có thể nhận ít hơn k giá trị. Phải duy trì tập phân biệt hoặc dùng thuật toán phù hợp định nghĩa mới; đồng thời xử lý trường hợp tổng số giá trị phân biệt nhỏ hơn k.
+If asked for the **top-k distinct values**, selecting k occurrences and then deduplicating is insufficient because fewer than k values may remain. Maintain a distinct set or use an algorithm tailored to the new definition, and handle cases where the total number of distinct values is less than k.
 
-## 12. Java 17+: so sánh các cách giải trên cùng dữ liệu
+## 12. Java 17+: Comparing Solutions on the Same Data
 
-Chương trình độc lập dưới đây có tên tệp **`SelectionVsSortDemo.java`**. Nó minh họa quét max, Quickselect ngẫu nhiên ba miền, min-heap top-k và full sort, đồng thời **không sửa mảng input**.
+The standalone program below is named **`SelectionVsSortDemo.java`**. It demonstrates max scan, three-way randomized Quickselect, min-heap top-k, and full sort, while **leaving the input array unmodified**.
 
 ```java
 import java.util.Arrays;
@@ -489,14 +489,14 @@ public class SelectionVsSortDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac SelectionVsSortDemo.java
 java SelectionVsSortDemo
 ```
 
-Đầu ra chuẩn chính xác (giá trị Quickselect không đổi theo cách chọn pivot):
+Exact standard output (Quickselect values are invariant across pivot choices):
 
 ```text
 Original: [7, 2, 9, 2, 5, 9, 1]
@@ -510,110 +510,110 @@ Top-0: []
 Input unchanged: [7, 2, 9, 2, 5, 9, 1]
 ```
 
-### Giải thích code và độ phức tạp
+### Explaining the Code and Complexity
 
-- `maximum` chỉ giữ một biến `best`; đầu vào rỗng bị từ chối.
-- `kthSmallest` yêu cầu hạng **1-based**. `rank=3` tương ứng `target=2`; hạng không hợp lệ ném ngoại lệ.
-- `input.clone()` bảo toàn mảng nguồn. Quickselect thao tác trên bản sao, tốn thêm `O(n)` bộ nhớ và công sao chép.
-- Pivot được chọn trong miền hiện hành bằng `ThreadLocalRandom.current().nextInt(left,right+1)`. Phân hoạch ba miền theo khóa pivot, và trả kết quả chỉ khi hạng đích đã xác định.
-- `topKLargestHeap` dùng `PriorityQueue<Integer>` mặc định là min-heap. Khi k>0, `peek` luôn có giá trị ở thời điểm heap đã đủ k; dùng `>` thay vì `>=` vẫn đúng cho đa tập các **giá trị**.
-- `poll()` lấy **nhỏ nhất** trong heap, nên hàm trả top-k **tăng dần**; muốn giảm dần thì đảo đầu ra sau khi lấy đủ k.
-- `fullSort` sao chép rồi gọi `Arrays.sort`. `topKFromFullSort` lấy đoạn đuôi dài k; nếu `k=0`, đoạn đuôi rỗng.
-- Phần tử lớn thứ ba được đổi sang hạng nhỏ thứ `n-3+1`, tức hạng 5 trong ví dụ, trả `7`.
-- Cả ba chiến lược đều xử lý được giá trị trùng. Không cần tiền điều kiện mảng nguồn đã sắp.
+- `maximum` keeps only one `best` variable; empty input is rejected.
+- `kthSmallest` requires **1-based** rank. `rank=3` corresponds to `target=2`; invalid ranks throw an exception.
+- `input.clone()` preserves the source array. Quickselect operates on the copy, taking extra `O(n)` space and copy work.
+- The pivot is drawn within the active range via `ThreadLocalRandom.current().nextInt(left,right+1)`. Three-way partitioning organizes around the pivot key, returning only once the target rank is resolved.
+- `topKLargestHeap` uses `PriorityQueue<Integer>`, a min-heap by default. When `k>0`, `peek` is always non-null once the heap reaches size k; using `>` rather than `>=` stays accurate for **value** multisets.
+- `poll()` pops the **smallest** item in the heap, so the method returns top-k **ascending**; reverse the output after extracting all k items if descending is wanted.
+- `fullSort` clones then calls `Arrays.sort`. `topKFromFullSort` slices the length-k tail; if `k=0`, the tail slice is empty.
+- The 3rd largest element converts to the `(n-3+1)`-th smallest rank, rank 5 in the example, returning `7`.
+- All three strategies handle duplicate values. No precondition that the source array is sorted is needed.
 
-Phần thời gian thực của `PriorityQueue` trong Java còn có overhead boxing và cấp phát; không lấy một lần chạy nhỏ để khẳng định chênh lệch thời gian. Muốn đánh giá tốc độ, phải đo nhiều kích thước n/k, kiểu dữ liệu và loại tải.
+Actual runtime of Java's `PriorityQueue` also reflects boxing and allocation overhead; never conclude timing differences from one small run. To evaluate speed, benchmark across varying n/k sizes, data types, and workloads.
 
-## 13. Chứng minh tính đúng ngắn gọn
+## 13. Brief Proofs of Correctness
 
-**Quét max:** sau mỗi tiền tố đã duyệt, biến `best` là phần tử lớn nhất của tiền tố ấy. Khi nhận giá trị mới, lấy max của nó và `best`. Sau n bước, bất biến cho max toàn mảng.
+**Max scan:** after each examined prefix, `best` is the maximum element of that prefix. Upon reading a new value, take the max of it and `best`. After n steps, the invariant gives the global max of the array.
 
-**Quickselect ba miền:** sau phân hoạch, các giá trị trước `less` nhỏ hơn pivot, trong `[less,greater]` bằng pivot, sau `greater` lớn hơn pivot. Vì các miền được xác định tương đối theo thứ tự toàn dãy, hạng đích ở miền bằng thì giá trị cần trả bằng pivot; nếu không, một phía có thể bỏ an toàn. Miền chưa xử lý ngắn lại nên thuật toán dừng.
+**Three-way Quickselect:** after partitioning, values before `less` are smaller than pivot, those in `[less,greater]` equal pivot, and those after `greater` exceed pivot. Because these regions are ordered relative to the whole sequence, if the target rank is in the equal region the returned value is pivot; otherwise one side can be safely discarded. The unprocessed segment shrinks, so the algorithm terminates.
 
-**Heap top-k:** sau i phần tử đầu, heap chứa đúng `min(i,k)` lần xuất hiện lớn nhất. Với ứng viên mới không vượt phần tử yếu nhất trong nhóm, bỏ ứng viên không thể làm mất một giá trị cần thiết của top-k. Nếu lớn hơn, thay phần tử yếu nhất giữ bất biến. Sau khi duyệt n phần tử, heap chứa top-k; lấy ra từng min cho dãy tăng dần.
+**Top-k heap:** after the first i elements, the heap holds the exact `min(i,k)` largest occurrences. If a new candidate does not exceed the weakest element in the group, skipping it cannot lose a needed top-k value. If it is larger, replacing the weakest element preserves the invariant. After scanning n elements, the heap holds the top-k; popping minimums yields them in ascending order.
 
-**Full sort rồi cắt:** sau khi mảng được sắp tăng, k phần tử cuối không nhỏ hơn bất kỳ phần tử nào trước chúng. Do đó đoạn đuôi có đúng k lần xuất hiện lớn nhất.
+**Full sort then slice:** once the array is sorted ascending, the last k elements are no smaller than any element before them. Hence the tail slice holds the exact k largest occurrences.
 
-Những chứng minh trên chỉ xét **giá trị**. Để chứng minh tính ổn định trên bản ghi, phải thêm điều kiện về comparator và thứ tự đồng hạng.
+These proofs address **values** only. Proving stability over records requires additional conditions on the comparator and tie ordering.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Sắp toàn bộ để lấy max hoặc một hạng k** mà không xét quét/selection.
-2. **Nhầm hạng k với chỉ số k**: hạng 1-based k tương ứng `aSorted[k-1]`.
-3. **Nhầm top-k với k-th**: top-k cần k phần tử, k-th chỉ cần một giá trị.
-4. **Nhầm top-k không thứ tự với top-k đã sắp**: heap không tự sắp đầy đủ.
-5. **Dùng min-heap cho top-k nhỏ nhất** mà không đổi hướng so sánh; trường hợp đó thường cần max-heap.
-6. **Coi Quickselect luôn `O(n)` worst-case**; bảo đảm tuyến tính thông dụng là kỳ vọng khi pivot ngẫu nhiên.
-7. **Quên sao chép nếu không được thay input**: nhiều thuật toán phân hoạch làm thay đổi vị trí phần tử.
-8. **Bỏ qua phần tử trùng**, làm sai thứ hạng hoặc số phần tử trong top-k.
-9. **Lọc toàn bộ khóa `>=threshold`** rồi tưởng chắc chắn nhận đúng k bản ghi khi có hòa.
-10. **Bỏ qua chính sách tie-breaker** nếu hai bản ghi bằng điểm nhưng khác id.
-11. **Dùng k không hợp lệ**: k-th cần `1≤k≤n`; top-k có thể quy ước `0≤k≤n`.
-12. **Đánh đồng mọi overload `Arrays.sort`** với cùng một cấu trúc nội bộ và cùng cận worst-case.
-13. **Chỉ nhìn công tìm vị trí mà quên chi phí xuất kết quả**: top-k có chi phí ghi đầu ra ít nhất `\Omega(k)`.
-14. **Bỏ qua số truy vấn**: chọn k phần tử một lần khác với phục vụ hàng triệu câu hỏi thứ hạng trên một mảng không đổi.
+1. **Full sorting to get max or one rank k** without considering scanning or selection.
+2. **Confusing rank k with index k:** 1-based rank k corresponds to `aSorted[k-1]`.
+3. **Confusing top-k with k-th:** top-k needs k elements, k-th needs just one value.
+4. **Confusing unordered top-k with sorted top-k:** a heap does not fully sort itself.
+5. **Using a min-heap for top-k smallest** without reversing comparison direction; that case usually requires a max-heap.
+6. **Treating Quickselect as always `O(n)` worst-case;** standard linear performance is expected under random pivots.
+7. **Forgetting to clone when input must stay unmodified:** many partitioning algorithms reorder elements.
+8. **Ignoring duplicate elements,** yielding wrong ranks or wrong counts in top-k.
+9. **Filtering all keys `>=threshold`** and assuming exact k records are returned despite ties.
+10. **Omitting a tie-breaker policy** when two records share a score but have different IDs.
+11. **Using invalid k:** k-th needs `1≤k≤n`; top-k may specify `0≤k≤n`.
+12. **Equating every `Arrays.sort` overload** with the same internal algorithm and same worst-case bound.
+13. **Counting only lookup work while ignoring output emission cost:** top-k has output-writing cost at least `\Omega(k)`.
+14. **Ignoring query count:** selecting k elements once differs from serving millions of rank queries on a static array.
 
-## 15. Kiểm thử kết quả và trường hợp biên
+## 15. Testing Outputs and Edge Cases
 
-| Input / yêu cầu | Kết quả đúng |
+| Input / requirement | Right output |
 | --- | --- |
 | `[]`, top-0 | `[]` |
-| `[]`, k-th hạng 1 | Không hợp lệ |
-| `[5]`, k-th hạng 1 | `5` |
+| `[]`, k-th rank 1 | Invalid |
+| `[5]`, k-th rank 1 | `5` |
 | `[5]`, top-1 | `[5]` |
-| `[3,3,3]`, top-2 đếm trùng | `[3,3]` |
-| `[-5,-1,-9]`, top-2 lớn nhất theo thứ tự tăng | `[-5,-1]` |
-| `[-5,-1,-9]`, nhỏ thứ hai | `-5` |
-| `[7,2,9,2,5,9,1]`, nhỏ thứ ba | `2` |
-| `[7,2,9,2,5,9,1]`, top-3 tăng | `[7,9,9]` |
-| `k<0` hay `k>n` cho top-k | Không hợp lệ |
-| `rank=0` hoặc `rank>n` cho k-th 1-based | Không hợp lệ |
+| `[3,3,3]`, top-2 counting duplicates | `[3,3]` |
+| `[-5,-1,-9]`, top-2 largest ascending | `[-5,-1]` |
+| `[-5,-1,-9]`, 2nd smallest | `-5` |
+| `[7,2,9,2,5,9,1]`, 3rd smallest | `2` |
+| `[7,2,9,2,5,9,1]`, top-3 ascending | `[7,9,9]` |
+| `k<0` or `k>n` for top-k | Invalid |
+| `rank=0` or `rank>n` for 1-based k-th | Invalid |
 
-Đối với thử nghiệm trên mảng nhỏ, có thể dùng `Arrays.sort` trên **bản sao** như **oracle** kiểm thử:
+For testing on small arrays, use `Arrays.sort` on a **copy** as a test **oracle**:
 
-1. Tạo nhiều mảng: tăng sẵn, đảo ngược, nhiều trùng, mọi phần tử bằng nhau, số âm, cực trị `Integer.MIN_VALUE` và `Integer.MAX_VALUE`.
-2. Sắp một bản sao thành `sorted`.
-3. Với mọi `rank=1..n`, so `kthSmallest(a,rank)` với `sorted[rank-1]`.
-4. Với mọi `k=0..n`, so `topKLargestHeap(a,k)` với đoạn cuối `sorted[n-k..n)` theo cùng thứ tự tăng.
-5. Kiểm tra input trước/sau không đổi khi đó là hợp đồng API.
-6. Với các bản ghi đồng khóa, thử các trường hợp có nhiều người bằng điểm ở ranh giới k để kiểm tra tie-breaker.
+1. Generate diverse arrays: already ascending, reversed, heavy duplicates, all elements equal, negative numbers, `Integer.MIN_VALUE` and `Integer.MAX_VALUE`.
+2. Sort a copy into `sorted`.
+3. For every `rank=1..n`, compare `kthSmallest(a,rank)` against `sorted[rank-1]`.
+4. For every `k=0..n`, compare `topKLargestHeap(a,k)` against the tail slice `sorted[n-k..n)` in the same ascending order.
+5. Verify input before/after is unchanged when required by the API contract.
+6. For equal-key records, test cases with multiple entries tied at the k boundary to check tie-breaking.
 
-Đối chiếu với full sort giúp phát hiện lỗi trong nhiều test, nhưng **không thay thế chứng minh** đúng đắn hoặc bảo đảm độ phức tạp cho mọi đầu vào.
+Cross-checking against full sorting catches bugs across many tests, though it **does not replace proving** correctness or complexity guarantees for all inputs.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1.** Với `a=[7,2,9,2,5,9,1]`, tìm phần tử lớn thứ ba, nhỏ thứ ba và top-3 lớn nhất giảm dần. Có bài nào bắt buộc sắp **toàn bộ** hay không?
+**Exercise 1.** For `a=[7,2,9,2,5,9,1]`, find the 3rd largest, 3rd smallest, and descending top-3 largest. Does any of these require sorting **the entire sequence**?
 
-**Bài 2.** Với `a=[4,4,4,8,8,1]`, “lớn thứ hai đếm cả trùng” và “lớn phân biệt thứ hai” có kết quả gì?
+**Exercise 2.** For `a=[4,4,4,8,8,1]`, what are the "2nd largest counting duplicates" and "2nd largest distinct"?
 
-**Bài 3.** Mô phỏng min-heap top-3 khi duyệt `7,2,9,2,5,9,1`. Sau giá trị 5 và sau giá trị 9 thứ hai, heap giữ những giá trị nào?
+**Exercise 3.** Trace the top-3 min-heap while scanning `7,2,9,2,5,9,1`. After `5` and after the second `9`, what values does the heap hold?
 
-**Bài 4.** Khi phân hoạch ba miền trong Quickselect, vì sao hạng k nằm trong miền bằng pivot thì có thể dừng? Nếu hạng đích ở phía phải thì xử lý tiếp miền nào?
+**Exercise 4.** During three-way partitioning in Quickselect, why can it stop when rank k lies in the equal-to-pivot region? If the target rank lies on the right, which region continues?
 
-**Bài 5.** Với `k=10` và n rất lớn, heap top-k có lợi thế nào so với sắp toàn bộ? Khi `k=n`, kết luận thay đổi ra sao?
+**Exercise 5.** With `k=10` and very large n, what advantage does a top-k heap have over full sorting? When `k=n`, how does the conclusion change?
 
-**Bài 6.** Bốn bản ghi `A:95, B:90, C:90, D:85` cần top-2. Kết quả là gì theo (a) đúng 2 người và ưu tiên đến trước; (b) lấy mọi người cùng điểm ở ngưỡng?
+**Exercise 6.** Four records `A:95, B:90, C:90, D:85` need top-2. What is the result under (a) exact 2 records favoring earlier arrival; (b) taking everyone tied at the threshold score?
 
-**Bài 7.** So sánh cách làm q lần Quickselect kỳ vọng `O(qn)` với sắp một lần `O(n log n+q)`. Điều kiện nào làm sắp một lần đáng giá hơn?
+**Exercise 7.** Compare running Quickselect q times in expected `O(qn)` against sorting once in `O(n log n+q)`. Under what condition is sorting once worthwhile?
 
-**Bài 8.** Thiết kế hợp đồng `topKLargest` trả đúng k lần xuất hiện, đã sắp tăng, giữ nguyên mảng nguồn; cho phép k=0. Những tiền điều kiện và hậu điều kiện chính là gì?
+**Exercise 8.** Design the contract for `topKLargest` returning exact k occurrences, sorted ascending, preserving the source array, and allowing k=0. What are the main preconditions and postconditions?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Lớn thứ ba `7`; nhỏ thứ ba `2`; top-3 giảm `[9,9,7]`. Không yêu cầu nào bắt buộc sắp toàn bộ n phần tử.
-2. Lớn thứ hai đếm trùng `8`, lớn phân biệt thứ hai `4`.
-3. Sau 5: `{5,7,9}`; sau số 9 thứ hai: `{7,9,9}`.
-4. Toàn miền giữa bằng pivot và chiếm đúng khoảng thứ hạng; nếu `target>greater` thì xét miền `[greater+1,right]`.
-5. Heap chỉ cần `O(k)` bộ nhớ và `O(n log(k+1))` thời gian. Với `k=n`, heap phải giữ n phần tử và xuất theo thứ tự có chi phí bậc `n log n` nên lợi thế ít đi.
+1. 3rd largest `7`; 3rd smallest `2`; descending top-3 `[9,9,7]`. None requires sorting all n elements.
+2. 2nd largest counting duplicates `8`; 2nd largest distinct `4`.
+3. After `5`: `{5,7,9}`; after the second `9`: `{7,9,9}`.
+4. The entire middle region equals the pivot and occupies that rank interval; if `target>greater`, process `[greater+1,right]`.
+5. The heap needs only `O(k)` space and `O(n log(k+1))` time. When `k=n`, the heap holds n items and ordered extraction costs `n log n`, diminishing the advantage.
 6. (a) `[A,B]`; (b) `[A,B,C]`.
-7. Khi q lớn và mảng không đổi, chi phí sắp một lần được phân bổ cho nhiều truy vấn `O(1)`. Khi dữ liệu liên tục cập nhật, phải phân tích lại.
-8. Yêu cầu `input!=null` và `0≤k≤n`. Kết quả dài đúng k, không giảm, mang đúng k lần xuất hiện có giá trị cao nhất; khi `k>0`, mọi giá trị không được chọn không lớn hơn giá trị nhỏ nhất được chọn; đầu vào không đổi; k=0 trả `[]`.
+7. When q is large and the array does not change, the one-time sort cost amortizes over many `O(1)` queries. When data updates continuously, re-analyze.
+8. Require `input!=null` and `0≤k≤n`. Result has length k, is non-decreasing, holds the k highest-valued occurrences; when `k>0`, every unselected value is no greater than the smallest selected value; input is unchanged; `k=0` returns `[]`.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Chỉ cần min/max:** quét một lượt, `Θ(n)` thời gian và `O(1)` bộ nhớ phụ.
-- **Chỉ cần giá trị hạng k:** Quickselect ngẫu nhiên có **thời gian kỳ vọng `O(n)`**, nhưng trường hợp xấu có thể bậc hai; lựa chọn worst-case `O(n)` cần thuật toán chuyên dụng.
-- **Cần top-k, k nhỏ hoặc dữ liệu luồng:** heap kích thước k có `O(k)` bộ nhớ và không cần giữ toàn bộ dữ liệu.
-- **Cần top-k đã sắp:** có thể chọn trước rồi chỉ sắp k phần tử; phải làm rõ thứ tự xuất và cách xử lý đồng hạng.
-- **Cần toàn bộ thứ tự hoặc nhiều lần truy vấn thứ hạng trên mảng tĩnh:** sắp một lần có thể là lựa chọn tốt hơn.
-- **Luôn đặc tả rõ** k 0-based/1-based, cách đếm trùng, số phần tử đầu ra, chính sách hòa, dữ liệu tĩnh/luồng và có được sửa input hay không.
+- **Only min/max needed:** single scan, `Θ(n)` time and `O(1)` auxiliary space.
+- **Only rank-k value needed:** randomized Quickselect has **expected `O(n)` time**, though worst case can be quadratic; worst-case `O(n)` selection needs a dedicated algorithm.
+- **Top-k needed with small k or streaming data:** a size-k heap uses `O(k)` space without retaining all data.
+- **Sorted top-k needed:** select first then sort only k elements; clarify output order and tie handling.
+- **Full order or many rank queries on a static array needed:** sorting once can be the better choice.
+- **Always specify clearly** 0-based vs. 1-based k, duplicate counting, output count, tie-breaking policy, static vs. streaming data, and whether input mutation is allowed.

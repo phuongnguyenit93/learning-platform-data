@@ -1,43 +1,43 @@
-# Maven Properties và Model: Tránh tham chiếu vòng và phụ thuộc vào thông tin riêng của máy
+# Maven Properties and Model: Avoiding Circular References and Machine-Specific Configuration
 
-## 1. Mục tiêu: POM dùng chung, build có thể tái lập
+## 1. Goal: Shared POM, Reproducible Build
 
-Trong Maven, `pom.xml` mô tả **mô hình dự án** (Project Object Model — POM). Bạn có thể khai báo `<properties>` và dùng biểu thức dạng `${property.name}` để tránh lặp lại giá trị như phiên bản Java, tên resource hoặc thư mục output. Maven cũng có thể lấy giá trị từ project model (`${project.version}`), Java system properties (`${java.home}`), biến môi trường (`${env.NAME}`), settings và các tham số lệnh.
+In Maven, `pom.xml` describes the **Project Object Model (POM)**. You can declare `<properties>` and use expressions like `${property.name}` to avoid repeating values such as Java versions, resource names, or output directories. Maven can also pull values from the project model (`${project.version}`), Java system properties (`${java.home}`), environment variables (`${env.NAME}`), settings, and command-line arguments.
 
-Tính tiện lợi này đi kèm hai rủi ro lớn:
+This convenience brings two major risks:
 
-1. **Tham chiếu vòng (circular reference):** A dùng B, B lại dùng A; hoặc một thuộc tính tự định nghĩa bằng chính giá trị của nó. Chuỗi nội suy không có điểm kết thúc rõ ràng, có thể gây lỗi xây dựng model, biểu thức không được giải quyết đúng hoặc kết quả phụ thuộc plugin/cách đánh giá.
-2. **Phụ thuộc thông tin riêng của máy (machine-specific configuration):** POM chứa đường dẫn như `C:\Users\Alice\...`, thư mục `/Users/alice/...`, Java home của một người, user name, credential, địa chỉ server riêng hoặc file chỉ có trên laptop. Build chạy ở máy tác giả nhưng lỗi trên CI/máy đồng đội.
+1. **Circular references:** A uses B, and B uses A; or a property defines itself in terms of its own value. The interpolation chain has no clear termination point, which can cause model construction errors, unresolved expressions, or results depending on plugin/evaluation behavior.
+2. **Machine-specific configuration:** The POM contains paths such as `C:\Users\Alice\...`, `/Users/alice/...`, one person's Java home, a username, credentials, private server addresses, or files existing only on one laptop. The build passes on the author's machine yet fails on CI or a teammate's machine.
 
-Mục tiêu không phải cấm mọi biến môi trường hay property động. Mục tiêu là **phân biệt cấu hình chung cần cố định trong dự án** với **đầu vào của môi trường cần khai báo, cấp phát và kiểm tra rõ ràng**, đồng thời làm cho **đồ thị phụ thuộc giữa các properties không có chu trình**.
+The goal is not to ban all environment variables or dynamic properties. The goal is to **separate shared configuration that should be fixed in the project** from **environment inputs that must be explicitly declared, provisioned, and verified**, while keeping the **dependency graph among properties acyclic**.
 
-Sau bài học, bạn sẽ biết cách nhận diện vòng tham chiếu, thiết kế property một chiều, tránh đường dẫn tuyệt đối, tách secrets ra khỏi POM, sử dụng profile có chủ đích và kiểm tra bằng `effective-pom`, `help:evaluate` và build sạch.
+After this lesson, you will know how to spot reference cycles, design one-way properties, avoid absolute paths, keep secrets out of the POM, use profiles intentionally, and verify with `effective-pom`, `help:evaluate`, and clean builds.
 
-## 2. Những nguồn giá trị Maven có thể nội suy
+## 2. Value Sources Maven Can Interpolate
 
-Trong một POM, Maven hỗ trợ nhiều loại biểu thức. Các ví dụ này là biểu thức đặt trong **vị trí cho phép nội suy**, không phải lệnh thực thi độc lập.
+Inside a POM, Maven supports several kinds of expressions. These examples are expressions placed in **positions permitting interpolation**, not standalone commands.
 
-| Nguồn | Biểu thức ví dụ | Ý nghĩa và lưu ý |
+| Source | Example Expression | Meaning and Notes |
 | --- | --- | --- |
-| Custom property trong `<properties>` | `${maven.compiler.release}`, `${app.message}` | Giá trị dùng chung của dự án; có thể được khai báo tại parent, child hoặc profile |
-| Trường của project model | `${project.groupId}`, `${project.version}`, `${project.build.directory}` | Tham chiếu những thành phần của POM hiệu lực |
-| Thư mục dự án | `${project.basedir}` hoặc `${basedir}` | Gắn với vị trí POM của module, không cố định đường dẫn máy lập trình viên |
-| Java system property | `${java.home}`, `${user.home}` | Do JVM và môi trường chạy Maven cung cấp; có thể khác nhau giữa máy |
-| Biến môi trường | `${env.JAVA_HOME}`, `${env.BUILD_MODE}` | Do hệ điều hành/CI cung cấp; có thể không tồn tại |
-| Thông tin từ settings | `${settings.offline}` | Phụ thuộc nội dung settings hiệu lực và ngữ cảnh nội suy |
-| User properties qua CLI | `-Dapp.message=CI_OK` | Đầu vào tùy biến của một lần chạy Maven; không nên bí mật hóa trong CLI |
+| Custom property in `<properties>` | `${maven.compiler.release}`, `${app.message}` | Shared project values; can be declared in parent, child, or profile |
+| Project model fields | `${project.groupId}`, `${project.version}`, `${project.build.directory}` | References components of the effective POM |
+| Project directory | `${project.basedir}` or `${basedir}` | Anchored to the module's POM location, not tied to developer machine paths |
+| Java system property | `${java.home}`, `${user.home}` | Provided by the JVM and environment running Maven; can vary across machines |
+| Environment variable | `${env.JAVA_HOME}`, `${env.BUILD_MODE}` | Provided by OS/CI; may not exist |
+| Settings info | `${settings.offline}` | Depends on effective settings content and interpolation context |
+| User properties via CLI | `-Dapp.message=CI_OK` | Customized input for a single Maven run; should not carry secrets on CLI |
 
-**Phân biệt POM model với giá trị trong chương trình Java:** Maven thường nội suy các expression ở **build time**. Còn một dòng `System.getenv("APP_MODE")` trong Java chạy **runtime**. Nếu bạn muốn ứng dụng nhận giá trị lúc chạy, cần chọn cách truyền/cung cấp config runtime thay vì nhúng nhầm môi trường build vào artifact.
+**Distinguish the POM model from values in a Java program:** Maven typically interpolates expressions at **build time**. By contrast, `System.getenv("APP_MODE")` in Java runs at **runtime**. If you want the application to receive a value at runtime, choose an appropriate way to pass/provide runtime config instead of accidentally baking build environment specifics into the artifact.
 
-### 2.1. Nội suy xảy ra sau inheritance, nhưng vẫn có giới hạn
+### 2.1. Interpolation Happens After Inheritance, Yet Still Has Limits
 
-POM con có thể kế thừa properties từ parent; sau inheritance, các biến được dùng trong model theo quy tắc Maven. Ví dụ parent khai báo `<java.release>17</java.release>`, child có thể dùng `${java.release}` trong plugin configuration hoặc khai báo lại property với giá trị khác. Khi property dùng ở nhiều cấp parent/child/profile, phải xem **effective POM** thay vì suy đoán bằng mắt.
+A child POM can inherit properties from its parent; after inheritance, variables are used in the model according to Maven rules. For example, if the parent declares `<java.release>17</java.release>`, the child can use `${java.release}` in a plugin configuration or redeclare the property with a different value. When properties are used across parent/child/profile levels, inspect the **effective POM** instead of guessing by eye.
 
-Không phải mọi vị trí trong POM đều cho phép mọi loại biểu thức hay được đánh giá ở cùng thời điểm. Những trường định danh mô hình như tọa độ `groupId:artifactId:version` và điều kiện kích hoạt profile có ràng buộc riêng; đừng cố “lách” bằng cách dùng biến tự tham chiếu. Đặc biệt, không lấy giá trị `${project.version}` để tự định nghĩa chính `<version>` của project.
+Not every position in a POM allows every kind of expression or is evaluated at the same time. Model-identifying fields such as `groupId:artifactId:version` coordinates and profile activation conditions have special constraints; do not try to "work around" them with self-referencing variables. Specifically, never use `${project.version}` to define the project's own `<version>`.
 
-### 2.2. Đừng nhầm ký pháp với shell
+### 2.2. Do Not Confuse POM Syntax with Shell Syntax
 
-Trong POM:
+In the POM:
 
 ~~~xml
 <properties>
@@ -45,17 +45,17 @@ Trong POM:
 </properties>
 ~~~
 
-Ở nơi được Maven/plugin hỗ trợ nội suy, biểu thức tương ứng là `${app.message}`. Trong terminal, `-Dapp.message=CI_OK` là tham số của Maven, không phải biến môi trường mang tên `app.message`. Biến môi trường do shell đặt có thể được Maven đọc qua tiền tố `env.` khi tên tương ứng tồn tại.
+Where Maven/plugins support interpolation, the corresponding expression is `${app.message}`. In the terminal, `-Dapp.message=CI_OK` is a Maven argument, not an environment variable named `app.message`. Environment variables set by the shell can be read by Maven via the `env.` prefix when the corresponding name exists.
 
-Trên Windows, tên biến môi trường thường được Maven chuẩn hóa thành chữ hoa. Vì vậy nên dùng `${env.JAVA_HOME}`, `${env.BUILD_MODE}` thống nhất, không tùy tiện đổi hoa/thường.
+On Windows, environment variable names are typically normalized to uppercase by Maven. Therefore use `${env.JAVA_HOME}`, `${env.BUILD_MODE}` consistently rather than mixing cases arbitrarily.
 
-## 3. Tham chiếu vòng là gì?
+## 3. What Is a Circular Reference?
 
-Có thể mô tả các property như **đồ thị có hướng**: mỗi property là một nút, mỗi lần một property tham chiếu property khác là một cạnh. Một tập property lành mạnh có các giá trị nguồn cụ thể và các cạnh đi **một chiều**, không tạo chu trình.
+Properties can be modeled as a **directed graph**: each property is a node, and whenever one property references another, that is a directed edge. A healthy set of properties has concrete source values and edges pointing **in one direction**, forming no cycles.
 
-### 3.1. Vòng trực tiếp: A tham chiếu chính A
+### 3.1. Direct Cycle: A References A Itself
 
-Đây là **phản ví dụ**; không thêm vào POM thực tế:
+This is a **counterexample**; do not add it to a real POM:
 
 ~~~xml
 <properties>
@@ -63,11 +63,11 @@ Có thể mô tả các property như **đồ thị có hướng**: mỗi proper
 </properties>
 ~~~
 
-Ý định có thể là “lấy đường dẫn cũ rồi thêm `/generated`”, nhưng ở đây chưa có giá trị nguồn cho `output.dir`: công thức định nghĩa dùng chính tên đang được định nghĩa.
+The intent might be "take the previous path and append `/generated`", yet here there is no base source value for `output.dir`: the formula uses the very name being defined.
 
-Không nên kỳ vọng Maven tự hiểu đây là phép cập nhật giá trị như trong một ngôn ngữ lập trình mệnh lệnh. Tùy vị trí nội suy và phiên bản/plugin, kết quả có thể là vòng không giải quyết được, model không hợp lệ hoặc biểu thức còn nguyên; **không có một thông báo lỗi duy nhất bảo đảm xuất hiện cho mọi trường hợp**.
+Do not expect Maven to interpret this as an in-place variable update like an imperative programming language. Depending on interpolation position and version/plugin, the result can be an unresolvable cycle, an invalid model, or an intact expression; **there is no single guaranteed error message for every case**.
 
-Cách sửa: dùng một biến nguồn **không phụ thuộc ngược** vào `output.dir`:
+Fix: use a source variable that **does not depend back** on `output.dir`:
 
 ~~~xml
 <properties>
@@ -75,11 +75,11 @@ Cách sửa: dùng một biến nguồn **không phụ thuộc ngược** vào `
 </properties>
 ~~~
 
-`project.build.directory` mặc định là thư mục `target` của module và không bị định nghĩa lại từ `output.dir` trong cấu hình này. Nếu Maven chạy từ nơi checkout khác, đường dẫn vẫn dựa trên build directory của project.
+`project.build.directory` defaults to the module's `target` directory and is not redefined from `output.dir` in this configuration. If Maven runs from a different checkout location, the path still anchors to the project's build directory.
 
-### 3.2. Vòng gián tiếp: A → B → A
+### 3.2. Indirect Cycle: A → B → A
 
-**Phản ví dụ**:
+**Counterexample**:
 
 ~~~xml
 <properties>
@@ -88,9 +88,9 @@ Cách sửa: dùng một biến nguồn **không phụ thuộc ngược** vào `
 </properties>
 ~~~
 
-`shared.dir` và `generated.dir` không có giá trị cuối cùng độc lập. Thêm property thứ ba cũng không giải quyết nếu sau cùng nó lại trỏ về property đầu.
+`shared.dir` and `generated.dir` have no independent final value. Adding a third property will not fix it either if it ultimately points back to the first property.
 
-**Bản sửa có hướng phụ thuộc rõ ràng:**
+**Fix with a clear dependency direction:**
 
 ~~~xml
 <properties>
@@ -100,13 +100,13 @@ Cách sửa: dùng một biến nguồn **không phụ thuộc ngược** vào `
 </properties>
 ~~~
 
-Chuỗi phụ thuộc là `project.build.directory → workspace.dir → generated.dir → shared.dir`. Không có cạnh quay trở lại nút cũ. Tuy nhiên **không kéo dài chuỗi alias khi không cần**: cấu hình ngắn hơn thường dễ kiểm tra hơn, chẳng hạn chỉ dùng `generated.dir=${project.build.directory}/generated-sources`.
+The dependency chain is `project.build.directory → workspace.dir → generated.dir → shared.dir`. There is no edge pointing back to an earlier node. However, **do not lengthen alias chains unnecessarily**: shorter configuration is easier to inspect, e.g., simply using `generated.dir=${project.build.directory}/generated-sources`.
 
-### 3.3. Vòng gián tiếp qua parent, child hoặc profile
+### 3.3. Indirect Cycle Across Parent, Child, or Profile
 
-Một vòng tham chiếu không nhất thiết nằm trong cùng một đoạn `<properties>`. Ví dụ:
+A reference cycle does not have to sit inside the same `<properties>` block. Example:
 
-**POM cha (fragment):**
+**Parent POM (fragment):**
 
 ~~~xml
 <properties>
@@ -114,7 +114,7 @@ Một vòng tham chiếu không nhất thiết nằm trong cùng một đoạn `
 </properties>
 ~~~
 
-**POM con (fragment):**
+**Child POM (fragment):**
 
 ~~~xml
 <properties>
@@ -122,9 +122,9 @@ Một vòng tham chiếu không nhất thiết nằm trong cùng một đoạn `
 </properties>
 ~~~
 
-Sau khi Maven kết hợp cấu hình kế thừa, hai property phụ thuộc ngược vào nhau. Khi profile chủ động thay một trong hai property, đồ thị phụ thuộc cũng có thể thay đổi theo lần build.
+After Maven merges inherited configurations, the two properties depend back on each other. When a profile actively changes one of the two properties, the dependency graph can also shift per build.
 
-Sửa bằng cách thống nhất một “nguồn sự thật”:
+Fix by establishing a single "source of truth":
 
 ~~~xml
 <properties>
@@ -133,11 +133,11 @@ Sửa bằng cách thống nhất một “nguồn sự thật”:
 </properties>
 ~~~
 
-Nếu muốn cho child thay đổi vị trí gốc, tốt hơn là đưa ra một biến cấu hình **không tham chiếu tới biến kết quả**, ví dụ `<base.dir>target</base.dir>` (nếu dự án thực sự cần) và xây các đường dẫn một chiều từ đó.
+If you want a child to vary the root location, it is better to expose a configuration variable that **never references the derived variable**, e.g., `<base.dir>target</base.dir>` (if the project truly needs it), and build paths one-way from there.
 
-### 3.4. Vòng thông qua trường project model
+### 3.4. Cycle Through a Project Model Field
 
-**Phản ví dụ** khác:
+Another **counterexample**:
 
 ~~~xml
 <build>
@@ -145,9 +145,9 @@ Nếu muốn cho child thay đổi vị trí gốc, tốt hơn là đưa ra mộ
 </build>
 ~~~
 
-Đoạn trên dùng chính giá trị `project.build.directory` để định nghĩa **trường `build.directory`** đang được giải quyết. Khác với **đọc** `${project.build.directory}` trong một tham số plugin, đây là **tự định nghĩa lại** chính field bằng nó. Không làm vậy.
+The snippet above uses the value of `project.build.directory` to define the **`build.directory` field** itself being resolved. Unlike **reading** `${project.build.directory}` inside a plugin parameter, this **redefines** the field in terms of itself. Do not do this.
 
-Nếu chỉ cần đường dẫn riêng cho một plugin, giữ build directory mặc định và dùng:
+If you only need a custom path for one plugin, keep the default build directory and use:
 
 ~~~xml
 <configuration>
@@ -155,27 +155,27 @@ Nếu chỉ cần đường dẫn riêng cho một plugin, giữ build directory
 </configuration>
 ~~~
 
-Đây là fragment plugin, **chỉ** có ý nghĩa khi `<configuration>` thuộc một goal/plugin có tham số `outputDirectory` hợp lệ. Nếu thực sự muốn đổi `build.directory` cho toàn dự án, dùng giá trị riêng không quay về `project.build.directory`, ví dụ `<directory>build-output</directory>` và cân nhắc ảnh hưởng đến plugins/IDE/CI.
+This is a plugin fragment, **only** meaningful when `<configuration>` belongs to a goal/plugin that has a valid `outputDirectory` parameter. If you truly want to change `build.directory` for the entire project, use a separate value that does not refer back to `project.build.directory`, such as `<directory>build-output</directory>`, and account for impacts on plugins/IDE/CI.
 
-### 3.5. Kỹ thuật tìm vòng trước khi chạy build
+### 3.5. Technique for Finding Cycles Before Running a Build
 
-Khi gặp một chuỗi properties dài:
+When facing a long chain of properties:
 
-1. Liệt kê tên các property **được định nghĩa** (trong parent, child, profiles và plugin config).
-2. Với mỗi property, ghi rõ những property/trường model khác mà giá trị của nó tham chiếu.
-3. Bắt đầu ở property nghi vấn, đi theo cạnh tham chiếu; nếu gặp lại một nút đã qua, bạn đã tìm thấy **chu trình**.
-4. Thay nút gốc bằng một **giá trị nền tảng**: literal version, `project.build.directory` không bị ghi đè, hoặc đầu vào bên ngoài có quy ước rõ ràng.
-5. Chạy lại `mvn validate`, đánh giá property và so sánh effective POM.
+1. List all property names **defined** (in parent, child, profiles, and plugin config).
+2. For each property, note which other properties/model fields its value references.
+3. Starting at a suspect property, follow reference edges; if you revisit a node you already passed, you have found a **cycle**.
+4. Replace the root node with a **ground value**: a literal version, an un-overridden `project.build.directory`, or a well-documented external input.
+5. Re-run `mvn validate`, evaluate the property, and compare the effective POM.
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ~~~text
-Không tốt:
+Bad:
   output.dir ───> generated.dir
       ^                 |
       |_________________|
 
-Tốt:
+Good:
   project.build.directory
             |
             v
@@ -185,11 +185,11 @@ Tốt:
          output.dir
 ~~~
 
-Phần mềm hay plugin có thể xử lý một số expression khác nhau, nên **chỉ nhìn build SUCCESS chưa đủ**: kiểm tra giá trị cuối cùng của đường dẫn/plugin ở output thật.
+Software or plugins can process some expressions differently, so **merely seeing `BUILD SUCCESS` is not enough**: inspect the final value of the path/plugin in real output.
 
-## 4. Phụ thuộc máy cá nhân: các anti-pattern cần tránh
+## 4. Machine-Specific Dependencies: Anti-Patterns to Avoid
 
-Một POM được commit vào Git là hợp đồng build của cả nhóm, không phải bản sao cấu hình máy người viết. Các ví dụ dưới đây **không nên có trong POM dùng chung**:
+A POM committed to Git is the entire team's build contract, not a snapshot of the author's personal machine setup. Examples like the following **should not appear in a shared POM**:
 
 ~~~xml
 <properties>
@@ -200,35 +200,35 @@ Một POM được commit vào Git là hợp đồng build của cả nhóm, kh�
 </properties>
 ~~~
 
-Những giá trị này có thể tồn tại trên một laptop nhưng không đúng trên Linux CI, máy Windows khác hoặc macOS. Tên người dùng, ổ đĩa, cấu trúc thư mục, shell, proxy, locale và các tool được cài đặt khác nhau. Hardcode đường dẫn còn có thể làm lộ cấu trúc nội bộ máy trong artifact/log.
+These values might exist on one laptop yet fail on Linux CI, another Windows machine, or macOS. Usernames, drive letters, folder structures, shells, proxies, locales, and installed tools differ. Hardcoded paths can also leak internal machine layouts into artifacts/logs.
 
-| Dấu hiệu | Hậu quả trên máy khác | Hướng thay thế |
+| Red Flag | Consequence on Other Machines | Better Alternative |
 | --- | --- | --- |
-| `C:\Users\Alice\...`, `/Users/alice/...`, `/home/alice/...` | File/thư mục không tồn tại | Đường dẫn project-relative qua `project.basedir`/`project.build.directory` |
-| `C:\Program Files\Java\...` cho compiler | Sai OS, máy dùng JDK vị trí khác | Dùng JDK trong CI, `maven.compiler.release`, Maven Toolchains khi cần |
-| `<scope>system</scope>` + `<systemPath>...` | Dependency chỉ có trên máy người viết | Publish dependency vào repository quản lý được và khai báo bằng GAV |
-| Ghi trực tiếp password/token vào `pom.xml` | Lộ thông tin nhạy cảm trong Git/artifact/log | Secrets của CI hoặc `settings.xml` được quản lý quyền |
-| Dựa vào `env.HOME` để tìm source code | HOME khác nhau giữa OS/user | Cấu trúc mã nguồn trong repo, dùng đường dẫn module |
-| Profile kích hoạt bằng file chỉ có trên laptop | CI dùng cấu hình build khác | `-Pprofile-id` rõ ràng hoặc quy tắc activation nhất quán |
-| Dùng `SNAPSHOT`/version range thay đổi không kiểm soát | Build hôm nay khác build hôm sau | Cố định/kiểm soát dependency và plugin versions |
-| Sinh file chứa username/absolute path/current time | Artifact khác nhau giữa máy/lần chạy | Tránh lộ dữ liệu môi trường, cấu hình output reproducible |
+| `C:\Users\Alice\...`, `/Users/alice/...`, `/home/alice/...` | File/directory does not exist | Project-relative paths via `project.basedir`/`project.build.directory` |
+| `C:\Program Files\Java\...` for compiler | Wrong OS, JDK installed elsewhere | Provision JDK in CI, `maven.compiler.release`, Maven Toolchains when needed |
+| `<scope>system</scope>` + `<systemPath>...` | Dependency only exists on the author's machine | Publish dependency to a managed repository and declare via GAV |
+| Hardcoding passwords/tokens directly in `pom.xml` | Sensitive data leaked in Git/artifacts/logs | CI secrets or access-controlled `settings.xml` |
+| Relying on `env.HOME` to find source code | `HOME` differs across OS/users | Keep sources in repo, use module paths |
+| Profile activated by a file existing only on a laptop | CI uses a different build configuration | Explicit `-Pprofile-id` or consistent activation rules |
+| Uncontrolled `SNAPSHOT`/changing version ranges | Today's build differs from tomorrow's | Pin/control dependency and plugin versions |
+| Generating files containing username/absolute path/current time | Artifacts differ across machines/runs | Avoid leaking environment data, configure reproducible output |
 
-**Một điểm cần phân biệt:** dùng `${user.home}` hoặc `${env.JAVA_HOME}` **không tự động làm build portable**. Nó chỉ giấu đường dẫn máy trong một biến. Nếu một bước build *bắt buộc* có thư mục tại vị trí ấy, các máy khác vẫn phải đáp ứng cùng một hợp đồng môi trường hoặc có cấu hình thay thế được kiểm chứng.
+**One nuance to distinguish:** using `${user.home}` or `${env.JAVA_HOME}` **does not automatically make a build portable**. It merely hides a machine path behind a variable. If a build step *requires* a directory at that location, other machines must still satisfy the exact same environment contract or have a verified alternative configuration.
 
-## 5. Đường dẫn portable: lấy theo dự án, không theo máy
+## 5. Portable Paths: Anchored to the Project, Not the Machine
 
-### 5.1. Các thuộc tính nên dùng
+### 5.1. Properties to Use
 
-| Biểu thức | Vai trò | Khi thích hợp |
+| Expression | Role | When Appropriate |
 | --- | --- | --- |
-| `${project.basedir}` | Thư mục gốc của module đang xét | File config thuộc repository/module |
-| `${project.build.directory}` | Thư mục output của module, mặc định `target` | Mã sinh, report, output tạm |
-| `${project.build.outputDirectory}` | Output class chính, mặc định `target/classes` | Plugin xử lý class |
-| `${project.build.testOutputDirectory}` | Output class test, mặc định `target/test-classes` | Plugin xử lý test |
-| `${project.version}` | Phiên bản project hiệu lực | Manifest metadata, resource filtering |
-| `${project.build.sourceEncoding}` | Encoding nội dung khi plugin hỗ trợ | Giữ UTF-8 nhất quán |
+| `${project.basedir}` | Root directory of the module being evaluated | Config files inside the repository/module |
+| `${project.build.directory}` | Module output directory, default `target` | Generated sources, reports, temporary outputs |
+| `${project.build.outputDirectory}` | Main class output, default `target/classes` | Plugins processing classes |
+| `${project.build.testOutputDirectory}` | Test class output, default `target/test-classes` | Plugins processing tests |
+| `${project.version}` | Effective project version | Manifest metadata, resource filtering |
+| `${project.build.sourceEncoding}` | Content encoding when supported by plugins | Maintaining consistent UTF-8 |
 
-Một đoạn **hợp lệ** bên trong POM:
+A **valid** snippet inside a POM:
 
 ~~~xml
 <properties>
@@ -237,15 +237,15 @@ Một đoạn **hợp lệ** bên trong POM:
 </properties>
 ~~~
 
-Nếu plugin của bạn có tham số output tương ứng, lấy đường dẫn từ những property trên. Khi checkout project vào thư mục khác, Maven vẫn tính đường dẫn dựa trên module.
+If your plugin has matching output parameters, derive paths from those properties. When the project is checked out into a different folder, Maven still computes paths relative to the module.
 
-### 5.2. Đường dẫn tương đối không có nghĩa mọi build giống byte-for-byte
+### 5.2. Relative Paths Do Not Mean Every Build Is Byte-for-Byte Identical
 
-Một build có thể chạy thành công trên cả Windows/Linux nhưng tạo artifact khác nhau do xuống dòng (CRLF/LF), timestamp, thứ tự file trong archive, encoding, JDK, plugin, locale hoặc biến môi trường. **Portable build** nghĩa là chạy được theo cùng một quy trình; **reproducible build** theo nghĩa chặt hơn là từ cùng input/môi trường được kiểm soát có thể tạo ra artifact giống nhau đến từng byte.
+A build can succeed on both Windows and Linux yet produce different artifacts due to line endings (CRLF/LF), timestamps, archive entry ordering, encoding, JDK, plugins, locale, or environment variables. A **portable build** means it runs via the same process anywhere; a **reproducible build** in the stricter sense means given identical controlled inputs/environments, it produces byte-for-byte identical artifacts.
 
-Đừng ghi **absolute path** vào metadata của JAR, file resource hay mã sinh trừ khi đó là đầu ra runtime được thiết kế rõ ràng. Các file dưới `target` thường **không commit** vào Git vì chúng tái tạo được từ input và cấu hình.
+Do not embed **absolute paths** in JAR metadata, resource files, or generated code unless it is explicitly designed runtime output. Files under `target` are usually **not committed** to Git because they can be regenerated from inputs and configuration.
 
-### 5.3. Vấn đề với system-scope dependency
+### 5.3. Problems with `system`-Scope Dependencies
 
 **Anti-pattern**:
 
@@ -259,7 +259,7 @@ Một build có thể chạy thành công trên cả Windows/Linux nhưng tạo 
 </dependency>
 ~~~
 
-Điều này bỏ qua cơ chế dependency resolution thông thường và phụ thuộc file chỉ có trên máy. Nó còn khó quản lý dependency transitive. Hướng đúng là đưa thư viện hợp pháp vào repository có quản lý và dùng:
+This bypasses normal dependency resolution and depends on a machine-local file. It also makes transitive dependency management difficult. The proper approach is to upload legitimate libraries into a managed repository and use:
 
 ~~~xml
 <dependency>
@@ -269,13 +269,13 @@ Một build có thể chạy thành công trên cả Windows/Linux nhưng tạo 
 </dependency>
 ~~~
 
-Đây là **fragment minh họa dependency**: artifact `org.example:vendor-lib:1.0` phải thực sự có trong repository mà build được phép truy cập. Không tự giả định nó có sẵn ở Maven Central.
+This is an **illustrative dependency fragment**: artifact `org.example:vendor-lib:1.0` must actually exist in a repository the build is permitted to access. Do not assume it is available on Maven Central.
 
-## 6. Ví dụ Java 17 hoàn chỉnh: property một chiều, build không phụ thuộc username
+## 6. Complete Java 17 Example: One-Way Properties, Username-Independent Build
 
-Ví dụ này chứng minh một cách dùng property thực tế: định nghĩa **giá trị mặc định trong POM**, **filter resource trong build** và **cho phép override có chủ đích** qua Maven CLI. Project không chứa đường dẫn tuyệt đối hoặc secrets. Mọi file đều có thể đưa vào Git; Maven sinh output dưới `target`.
+This example demonstrates practical property usage: defining a **default value in the POM**, **filtering a resource during the build**, and **allowing intentional overrides** via the Maven CLI. The project contains no absolute paths or secrets. Every file can go into Git; Maven produces outputs under `target`.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
 ~~~text
 portable-maven/
@@ -290,9 +290,9 @@ portable-maven/
             └── app.properties
 ~~~
 
-### 6.2. POM đầy đủ
+### 6.2. Complete POM
 
-Tạo `portable-maven/pom.xml`:
+Create `portable-maven/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -352,17 +352,17 @@ Tạo `portable-maven/pom.xml`:
 </project>
 ~~~
 
-**Vì sao POM này portable?**
+**Why is this POM portable?**
 
-- Version Java mục tiêu được khai báo ở một nơi qua `maven.compiler.release=17`; máy build phải có **JDK hỗ trợ release 17**, không cần hardcode vị trí JDK.
-- File `src/main/resources/app.properties` được filter ở phase `process-resources`, trước `compile` và `package`. Không có absolute path; Maven dùng cấu trúc thư mục tiêu chuẩn.
-- Các plugin chính có version rõ ràng, làm giảm khác biệt khi nâng cấp toolchain.
-- JAR Plugin khai báo `Main-Class` để chạy `java -jar`; ví dụ không có thư viện runtime ngoài.
-- `app.message` là giá trị config **một chiều** dùng để tạo resource, không tham chiếu ngược vào nội dung resource hay chính nó.
+- Target Java version is declared in one place via `maven.compiler.release=17`; the build machine needs a **JDK supporting release 17**, without hardcoding the JDK location.
+- `src/main/resources/app.properties` is filtered in the `process-resources` phase, before `compile` and `package`. No absolute paths are used; Maven follows the standard directory layout.
+- Core plugins have explicit versions, reducing drift when upgrading toolchains.
+- The JAR Plugin declares `Main-Class` so `java -jar` works; the example has no external runtime libraries.
+- `app.message` is a **one-way** config value used to generate the resource, never referencing back into resource content or itself.
 
-**Giới hạn của ví dụ:** Nó minh họa một project không có dependency ngoài và một resource text đơn giản. Nếu bạn có resources nhạy cảm với ký hiệu `${...}` của framework, cần giới hạn filtering đúng file và delimiter; không được bật filtering bừa bãi cho binary hoặc mọi file cấu hình.
+**Scope of the example:** It demonstrates a project with no external dependencies and one simple text resource. If you have resources sensitive to framework `${...}` markers, restrict filtering to exact files and delimiters; never turn on filtering blindly for binaries or every config file.
 
-### 6.3. Mã Java: src/main/java/org/example/App.java
+### 6.3. Java Code: `src/main/java/org/example/App.java`
 
 ~~~java
 package org.example;
@@ -388,25 +388,25 @@ public final class App {
 }
 ~~~
 
-Java đọc resource qua **classpath**. Dù chương trình chạy bên ngoài thư mục project, file cấu hình đã được đóng gói trong JAR vẫn đọc được. `Properties.load(InputStream)` sử dụng quy ước của Java properties; giá trị minh họa chỉ dùng ký tự ASCII để kết quả chính xác trên các môi trường.
+Java reads the resource via the **classpath**. Even when the program runs outside the project directory, the config file packaged inside the JAR remains readable. `Properties.load(InputStream)` follows Java properties conventions; the sample value uses only ASCII characters so results stay accurate across environments.
 
-### 6.4. Resource: src/main/resources/app.properties
+### 6.4. Resource: `src/main/resources/app.properties`
 
 ~~~properties
 app.message=@app.message@
 ~~~
 
-Maven Resources Plugin hỗ trợ placeholder `@app.message@` khi bật filtering; lúc build, giá trị `<app.message>Portable Maven build</app.message>` từ POM được chèn vào resource. Tệp sau khi filter tại `target/classes/app.properties` sẽ chứa:
+The Maven Resources Plugin supports the `@app.message@` placeholder when filtering is enabled; at build time, `<app.message>Portable Maven build</app.message>` from the POM is injected into the resource. The filtered file at `target/classes/app.properties` will contain:
 
 ~~~properties
 app.message=Portable Maven build
 ~~~
 
-Chọn delimiter `@...@` để dễ phân biệt với nhiều placeholder runtime của các framework, nhưng vẫn cần kiểm tra cấu hình delimiter của plugin khi dự án có plugin/filter tùy biến.
+Choosing the `@...@` delimiter separates it cleanly from many frameworks' runtime placeholders, though you should still check the plugin's delimiter configuration when a project has custom plugins/filters.
 
-### 6.5. Build và chạy thực tế
+### 6.5. Building and Running in Practice
 
-Tại thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~bash
 java -version
@@ -416,42 +416,42 @@ mvn clean package
 java -jar target/portable-maven-1.0.0.jar
 ~~~
 
-**Stdout chính xác của lệnh `java -jar`:**
+**Exact stdout of the `java -jar` command:**
 
 ~~~text
 Portable Maven build
 ~~~
 
-Maven có thể tải plugin từ repository ở lần đầu. Log Maven khi build không phải stdout của chương trình.
+Maven may download plugins from repositories on the first run. Maven build logs are not the program's stdout.
 
-Thử override một giá trị **không nhạy cảm** ngay trên dòng lệnh:
+Try overriding a **non-sensitive** value right on the command line:
 
 ~~~bash
 mvn clean package -Dapp.message=CI_OK
 java -jar target/portable-maven-1.0.0.jar
 ~~~
 
-Stdout bây giờ là:
+Stdout is now:
 
 ~~~text
 CI_OK
 ~~~
 
-Đây là **đầu vào có chủ đích** cho build, không phải đường dẫn/credential bí mật. File `target/classes/app.properties` hoặc nội dung của JAR sẽ thay đổi vì property được **nội suy khi đóng gói**. Đừng gọi hai artifact này là byte-for-byte reproducible khi đầu vào CLI khác nhau; đó là hai cấu hình build khác nhau.
+This is an **intentional input** for the build, not a secret path or credential. `target/classes/app.properties` or the JAR contents will change because the property is **interpolated during packaging**. Do not call these two artifacts byte-for-byte reproducible when CLI inputs differ; they are two distinct build configurations.
 
-Có thể xem archive:
+You can inspect the archive:
 
 ~~~bash
 jar tf target/portable-maven-1.0.0.jar
 ~~~
 
-Cần tìm `org/example/App.class`, `app.properties` và `META-INF/MANIFEST.MF`. Để thấy giá trị đã filter, mở `target/classes/app.properties` bằng text editor/terminal. Nếu JAR báo thiếu Main-Class, kiểm tra manifest và phần cấu hình Maven JAR Plugin.
+Look for `org/example/App.class`, `app.properties`, and `META-INF/MANIFEST.MF`. To see the filtered value, open `target/classes/app.properties` with a text editor/terminal. If the JAR reports a missing Main-Class, check the manifest and the Maven JAR Plugin configuration.
 
-## 7. Profile: tùy biến có kiểm soát, không để môi trường kích hoạt bất ngờ
+## 7. Profiles: Controlled Customization Without Surprising Environment Activation
 
-Maven profiles phù hợp khi **cùng POM cần các cấu hình build có chủ đích** như kiểm thử tích hợp, môi trường phát hành hoặc cấu hình CI. Chúng không nên làm người đọc khó biết lúc nào project đang sử dụng cấu hình nào.
+Maven profiles are appropriate when **the same POM needs intentional build configurations** such as integration testing, release environments, or CI settings. They should not make it hard for readers to tell when the project uses which configuration.
 
-Ví dụ fragment thêm bên trong `<project>` của POM mẫu (không phải một POM hoàn chỉnh mới):
+Example fragment added inside `<project>` of the sample POM (not a new complete POM):
 
 ~~~xml
 <profiles>
@@ -464,7 +464,7 @@ Ví dụ fragment thêm bên trong `<project>` của POM mẫu (không phải m�
 </profiles>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 mvn clean package -Pci
@@ -477,48 +477,48 @@ Stdout:
 Portable Maven CI build
 ~~~
 
-Đây là một **profile được bật tường minh**, dễ tái hiện trên CI và máy khác. Trong dự án thật, nếu profile CI làm thay đổi **artifact ứng dụng** chứ không chỉ cách kiểm tra, cần thiết kế lại việc phân biệt build-time và runtime config.
+This is an **explicitly enabled profile**, easy to reproduce in CI and on other machines. In real projects, if a CI profile changes the **application artifact** rather than just verification steps, redesign how build-time and runtime configs are separated.
 
-**Hạn chế lạm dụng profile tự kích hoạt:**
+**Avoid abusing auto-activated profiles:**
 
-- `activeByDefault` có thể bị mất hiệu lực khi profile khác trong cùng POM được kích hoạt; đừng dựa vào nó như một hằng số không bao giờ đổi.
-- Activation theo JDK, OS, biến môi trường hoặc **sự tồn tại của file trên ổ đĩa** có thể chọn bộ cấu hình khác nhau giữa máy dev và CI.
-- Trong `activation.file` của profile, các biểu thức project model/properties không dùng được như trong cấu hình plugin thông thường; tài liệu Maven chỉ rõ có giới hạn riêng. Đừng nghĩ `${project.build.directory}` sẽ luôn nội suy ở vị trí kích hoạt file.
-- Profile trong `settings.xml` thuộc môi trường cá nhân; profile trong POM thuộc cấu hình project. Không giả định profile cùng ID nhưng định nghĩa khác nhau sẽ cho build như mong muốn.
+- `activeByDefault` can lose effect whenever another profile in the same POM is activated; do not rely on it as an unchanging constant.
+- Activation by JDK, OS, environment variables, or **disk file existence** can pick different configurations between a dev machine and CI.
+- Inside a profile's `activation.file`, project model/properties expressions do not work like normal plugin config; Maven documentation explicitly notes specific limits. Do not expect `${project.build.directory}` to always interpolate in file activation.
+- Profiles in `settings.xml` belong to the personal environment; profiles in the POM belong to project configuration. Do not assume profiles with the same ID but different definitions will behave as desired.
 
-Nếu bắt buộc dùng activation theo OS/JDK (ví dụ plugin native), hãy tài liệu hóa ma trận hỗ trợ và có build trên từng hệ điều hành. Đối với lựa chọn như `ci`, `integration-test`, thường ưu tiên tên profile và lệnh kích hoạt rõ ràng.
+If OS/JDK activation is unavoidable (e.g., native plugins), document the support matrix and run builds on every OS. For choices like `ci` or `integration-test`, explicit profile names and activation flags are generally preferred.
 
-### 7.1. Kiểm tra profile nào đang bật
+### 7.1. Checking Which Profiles Are Enabled
 
 ~~~bash
 mvn help:active-profiles
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Các lệnh sử dụng Maven Help Plugin; máy chưa cache plugin có thể cần tải lần đầu. File `effective-pom.xml` cho phép so sánh giá trị `app.message` và cấu hình plugin sau khi profile được áp dụng. Muốn kiểm tra khi CI profile bật, thêm `-Pci` vào lệnh Maven tương ứng.
+These commands use the Maven Help Plugin; machines without cached plugins may need to download them on the first run. `effective-pom.xml` lets you compare `app.message` and plugin configuration after profiles are applied. To check when the CI profile is enabled, add `-Pci` to the corresponding Maven command.
 
-**Đừng kiểm tra profile bằng cách chỉ mở POM gốc:** một giá trị có thể đến từ parent, profile, CLI hoặc settings; phải xem cấu hình **đã có hiệu lực** trong phiên build thực tế.
+**Do not check profiles solely by opening the source POM:** a value can come from parent, profile, CLI, or settings; inspect the **effective** configuration in the actual build session.
 
-## 8. Phân biệt cấu hình project với thông tin riêng của môi trường
+## 8. Separating Project Configuration from Environment-Specific Information
 
-Đặt đúng loại thông tin vào đúng nơi:
+Place each type of information where it belongs:
 
-| Loại thông tin | Vị trí ưu tiên | Có nên commit? |
+| Type of Information | Preferred Location | Commit? |
 | --- | --- | --- |
-| Project coordinates, Java release, plugin versions | `pom.xml` và parent POM dùng chung | Có |
-| Resource/mã nguồn cần build | `src/main/...` dưới version control | Có |
-| Tham số không bí mật có giá trị mặc định | `<properties>` hoặc file config mẫu | Có, nếu giá trị chung |
-| Định danh profile, tên server/mirror (không chứa secret) | POM hoặc tài liệu phù hợp | Có, nếu không nhạy cảm |
-| Proxy, local repository riêng, mirror/credential người dùng | `~/.m2/settings.xml` hoặc global settings | Thông thường không commit settings cá nhân |
-| Token/password deploy, signing secrets | Secret store của CI hoặc settings được bảo vệ | Không commit giá trị |
-| Thư mục cài JDK của từng máy | Toolchain/settings môi trường, `JAVA_HOME` | Không hardcode trong POM |
-| File build, report, generated source | `target/` | Thông thường không commit |
+| Project coordinates, Java release, plugin versions | `pom.xml` and shared parent POM | Yes |
+| Resources/source code needed for the build | `src/main/...` under version control | Yes |
+| Non-sensitive parameters with default values | `<properties>` or sample config files | Yes, if shared values |
+| Profile IDs, server/mirror names (no secrets) | POM or appropriate docs | Yes, if non-sensitive |
+| Proxies, custom local repository, user mirrors/credentials | `~/.m2/settings.xml` or global settings | Normally do not commit personal settings |
+| Deploy tokens/passwords, signing secrets | CI secret store or protected settings | Never commit values |
+| Machine-specific JDK install directory | Environment toolchain/settings, `JAVA_HOME` | Never hardcode in POM |
+| Build files, reports, generated sources | `target/` | Normally do not commit |
 
-### 8.1. settings.xml dùng làm gì?
+### 8.1. What Is `settings.xml` Used For?
 
-Maven có user settings ở `~/.m2/settings.xml`; global settings nằm trong cài đặt Maven. File này có thể chứa **proxy**, **mirror**, **localRepository**, **servers**, và **profiles** thuộc môi trường. Những thứ đó thường không nên được nhân bản trực tiếp vào POM chung.
+Maven keeps user settings in `~/.m2/settings.xml`; global settings live in the Maven installation. This file can contain environment-specific **proxies**, **mirrors**, **localRepository**, **servers**, and **profiles**. Those items generally should not be duplicated directly into a shared POM.
 
-Ví dụ **settings.xml** ở mức tối thiểu cho một server deploy có ID khớp cấu hình phát hành:
+Minimal **settings.xml** example for a deploy server whose ID matches a release configuration:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -535,21 +535,21 @@ Ví dụ **settings.xml** ở mức tối thiểu cho một server deploy có ID
 </settings>
 ~~~
 
-Hai biến `MAVEN_REPO_USER` và `MAVEN_REPO_TOKEN` là **tên biến môi trường minh họa**, không có giá trị bí mật trong tài liệu. Muốn thực sự deploy, project còn phải có cấu hình repository/distributionManagement và một server với ID phù hợp; example chỉ minh họa cách tách thông tin xác thực khỏi POM.
+`MAVEN_REPO_USER` and `MAVEN_REPO_TOKEN` are **illustrative environment variable names**, containing no real secrets in this documentation. To actually deploy, the project also needs repository/`distributionManagement` configuration and a server with a matching ID; the example only illustrates separating credentials from the POM.
 
-**Bảo mật:** Dùng secret store của CI và cơ chế cung cấp secrets an toàn, hạn chế quyền đọc settings. Mã hóa password kiểu Maven 3 chỉ giúp giảm lộ tình cờ, **không thay thế secret manager**. Không in effective settings, log debug hoặc lệnh chứa token lên nơi công khai; một số công cụ có thể che mật khẩu nhưng bạn không nên coi việc che là bảo đảm tuyệt đối.
+**Security:** Use CI secret stores and secure secret injection, restricting read permissions on settings. Maven 3 password encryption only reduces accidental exposure and **does not replace a secret manager**. Never print effective settings, debug logs, or commands containing tokens publicly; some tools mask passwords, but you should not treat masking as an absolute guarantee.
 
-### 8.2. Maven Toolchains khi cần lựa chọn JDK
+### 8.2. Maven Toolchains When Selecting a JDK
 
-Dùng `<maven.compiler.release>17</maven.compiler.release>` chỉ quy định **đích biên dịch**, không tự tải hay chọn bản JDK trên ổ đĩa. Khi nhiều module cần JDK khác nhau hoặc Maven chạy bằng JDK riêng, **Maven Toolchains** có thể giúp plugin được hỗ trợ dùng JDK đáp ứng yêu cầu mà không hardcode `C:\...\jdk` trong POM.
+Setting `<maven.compiler.release>17</maven.compiler.release>` only sets the **compilation target**, and does not download or locate a JDK on disk. When multiple modules need different JDKs or Maven runs on a separate JDK, **Maven Toolchains** can help supported plugins use a matching JDK without hardcoding `C:\...\jdk` in the POM.
 
-Toolchain request thuộc project; đường dẫn JDK thực tế có thể đến từ toolchain setup trên máy/CI. Không phải plugin nào cũng hỗ trợ toolchain như nhau; cần xem tài liệu của plugin. Nếu không cần sự phức tạp này, chạy Maven bằng JDK hỗ trợ `release` mục tiêu thường đã đủ.
+A toolchain request belongs to the project; the actual JDK path can come from toolchain setup on the machine/CI. Not all plugins support toolchains equally; check plugin documentation. If you do not need that complexity, running Maven with a JDK supporting the target `release` is usually sufficient.
 
-## 9. Phân tích một số vòng tham chiếu và sửa có chủ đích
+## 9. Analyzing Reference Cycles and Fixing Them Intentionally
 
-### 9.1. Bản cấu hình sai do copy/paste
+### 9.1. Broken Configuration from Copy/Paste
 
-**Không dùng:**
+**Do not use:**
 
 ~~~xml
 <properties>
@@ -558,9 +558,9 @@ Toolchain request thuộc project; đường dẫn JDK thực tế có thể đ�
 </properties>
 ~~~
 
-Cấu trúc lặp: `cache.dir → work.dir → cache.dir`. Nói “nhưng tôi có khai báo cả hai rồi” không giải quyết được vì chúng **không có giá trị nguồn cuối**.
+Cyclic structure: `cache.dir → work.dir → cache.dir`. Saying "but I declared both of them" does not solve it because **neither has an independent base value**.
 
-**Dùng:**
+**Use:**
 
 ~~~xml
 <properties>
@@ -569,11 +569,11 @@ Cấu trúc lặp: `cache.dir → work.dir → cache.dir`. Nói “nhưng tôi c
 </properties>
 ~~~
 
-Hai property bây giờ có thể được tính từ build directory và không tham chiếu ngược.
+Both properties can now be computed from the build directory with no backward reference.
 
-### 9.2. Cấu hình phụ thuộc chính username người build
+### 9.2. Configuration Dependent on the Builder's Username
 
-**Không dùng:**
+**Do not use:**
 
 ~~~xml
 <properties>
@@ -581,7 +581,7 @@ Hai property bây giờ có thể được tính từ build directory và không
 </properties>
 ~~~
 
-**Nên dùng nếu schema nằm trong repository:**
+**Use instead if the schema lives in the repository:**
 
 ~~~xml
 <properties>
@@ -589,11 +589,11 @@ Hai property bây giờ có thể được tính từ build directory và không
 </properties>
 ~~~
 
-Đừng chỉ thay bằng `${user.home}/schema/api.yaml` rồi cho rằng build đã tái lập: schema đó vẫn có thể không tồn tại trong CI. Nếu input thực sự đến từ một hệ thống ngoài, cần có bước tải/đồng bộ rõ ràng, version/checksum và quyền truy cập phù hợp.
+Do not merely replace it with `${user.home}/schema/api.yaml` and assume the build is now reproducible: that schema file may still not exist in CI. If the input truly comes from an external system, establish a clear download/sync step with versioning/checksums and proper access permissions.
 
-### 9.3. Cấu hình nhầm biến môi trường trong POM
+### 9.3. Misconfiguring Environment Variables in the POM
 
-**Rủi ro:**
+**Risk:**
 
 ~~~xml
 <properties>
@@ -601,31 +601,31 @@ Hai property bây giờ có thể được tính từ build directory và không
 </properties>
 ~~~
 
-Nếu `API_ENDPOINT` không được đặt trên một máy, plugin có thể nhận chuỗi chưa được thay, giá trị rỗng hoặc lỗi ở bước sử dụng. Điều này phụ thuộc chỗ nội suy và plugin, nên **không dựa vào một thông báo Maven chung**.
+If `API_ENDPOINT` is not set on a machine, a plugin may receive the unreplaced string, an empty value, or fail when using it. This depends on where interpolation occurs and on the plugin, so **do not rely on a uniform Maven message**.
 
-**Lựa chọn có kiểm soát:**
+**Controlled options:**
 
-- Với cấu hình **runtime**, để ứng dụng đọc env/config runtime thay vì bake endpoint production vào JAR ở build time.
-- Với **build-time input bắt buộc**, đặt rõ hợp đồng CI cần cấp `API_ENDPOINT` và kiểm tra sự hiện diện/định dạng ngay ở bước build thích hợp.
-- Với giá trị **không bí mật** có thể dùng mặc định chung, đặt default trong `<properties>` và cho phép thay thế chủ động qua profile hoặc `-D`, ghi rõ kết quả trên artifact.
-- Với credentials, không đặt trực tiếp giá trị trong POM; dùng cơ chế secrets/settings.
+- For **runtime** configuration, have the application read runtime env/config instead of baking a production endpoint into the JAR at build time.
+- For **required build-time inputs**, declare the CI contract needing `API_ENDPOINT` and validate presence/format at the appropriate build step.
+- For **non-sensitive** values that can share a default, place the default in `<properties>` and allow intentional overrides via profiles or `-D`, documenting the impact on the artifact.
+- For credentials, never store values directly in the POM; use secrets/settings mechanisms.
 
-Tránh tạo vòng như `<api.endpoint>${api.endpoint}</api.endpoint>` chỉ để “trông chờ biến ngoài override”. Một bản build không có override phải có trạng thái rõ: hoặc dùng default thực, hoặc dừng sớm với lỗi có ý nghĩa.
+Avoid creating cycles like `<api.endpoint>${api.endpoint}</api.endpoint>` just to "wait for an external variable override". A build without an override should have a clear state: either use a real default, or fail early with a meaningful error.
 
-### 9.4. Khi parent, child và CLI cùng định nghĩa một property
+### 9.4. When Parent, Child, and CLI All Define the Same Property
 
-Xem ví dụ ngữ cảnh:
+Consider this scenario:
 
-- Parent định nghĩa `<app.message>Base</app.message>`.
-- Child định nghĩa `<app.message>Child</app.message>`.
-- Profile `ci` định nghĩa `<app.message>CI</app.message>`.
-- Lệnh Maven có thể truyền `-Dapp.message=CLI_OK`.
+- Parent defines `<app.message>Base</app.message>`.
+- Child defines `<app.message>Child</app.message>`.
+- Profile `ci` defines `<app.message>CI</app.message>`.
+- The Maven command may pass `-Dapp.message=CLI_OK`.
 
-Không nên suy đoán giá trị cuối cùng chỉ từ fragment POM đầu tiên bạn thấy. Hãy chạy **chính lệnh dự kiến** rồi dùng Maven Help Plugin và kiểm tra file đã filter. Đặc biệt, tránh chia nhỏ định nghĩa property vòng qua các cấp POM/profile; sự kết hợp sau inheritance có thể tạo chu trình mà từng file riêng lẻ không bộc lộ.
+Do not guess the final value solely from the first POM fragment you see. Run the **exact intended command**, then inspect using Maven Help Plugin and check the filtered file. In particular, avoid splitting cyclic property definitions across POM/profile layers; post-inheritance merging can create cycles that individual files alone do not reveal.
 
-## 10. Cách kiểm tra giá trị đã nội suy và build thực tế
+## 10. How to Verify Interpolated Values and the Real Build
 
-Trong thư mục có `pom.xml`, các lệnh chẩn đoán hữu ích:
+In the directory containing `pom.xml`, helpful diagnostic commands:
 
 ~~~bash
 mvn -version
@@ -637,58 +637,58 @@ mvn help:active-profiles
 mvn clean verify
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `mvn -version` xác nhận Maven, Java và Java home của process đang chạy; nếu build lỗi do JDK, kiểm tra đây trước.
-2. `mvn validate` xem Maven có dựng được mô hình và thực hiện validate phase hay không. Nó không tự kiểm tra mọi property chỉ được dùng ở goal sau.
-3. `help:evaluate` đánh giá **một expression** có ích để phát hiện giá trị còn placeholder `${...}` hoặc giá trị trỏ nhầm đường dẫn.
-4. `help:effective-pom` xuất mô hình đã tính sau inheritance và profile. File output là **kết quả để điều tra**, không phải tự động đúng với mọi lần build nếu flags/profile khác.
-5. `help:active-profiles` chỉ rõ profile đang có hiệu lực.
-6. `mvn clean verify` kiểm chứng project từ output sạch, gồm compile/test/package và các goal đã được gắn đến verify.
+1. `mvn -version` confirms Maven, Java, and Java home of the running process; if a build fails due to JDK, check here first.
+2. `mvn validate` verifies whether Maven can build the model and run the `validate` phase. It does not automatically check properties only used in later goals.
+3. `help:evaluate` evaluates **a single expression**, useful for spotting lingering `${...}` placeholders or mispointed paths.
+4. `help:effective-pom` exports the computed model after inheritance and profiles. The output file is for **investigation**, not guaranteed to match every run if flags/profiles differ.
+5. `help:active-profiles` explicitly lists effective profiles.
+6. `mvn clean verify` verifies the project from a clean state, covering compile/test/package and goals bound up to `verify`.
 
-Với project mẫu của phần 6, sau `mvn clean package` hãy kiểm tra:
+For the sample project in section 6, after `mvn clean package`, inspect:
 
 ~~~text
 target/classes/app.properties
 target/portable-maven-1.0.0.jar
 ~~~
 
-File `app.properties` trong `target/classes` phải chứa đúng giá trị đã filter; nếu vẫn là `@app.message@`, kiểm tra resource filtering và phạm vi includes. Nếu giá trị chứa username/đường dẫn bất ngờ, truy ngược property và nguồn override.
+`app.properties` in `target/classes` must contain the exact filtered value; if it still says `@app.message@`, check resource filtering and `includes` scope. If the value contains an unexpected username/path, trace the property and its override source.
 
-### 10.1. Tìm source của property, không chỉ giá trị
+### 10.1. Find the Property's Source, Not Just Its Value
 
-`help:evaluate` trả giá trị cuối; nó không nhất thiết cho biết **ai đã đặt giá trị đó**. Khi nghi có override:
+`help:evaluate` returns the final value; it does not necessarily tell you **who set that value**. When suspecting an override:
 
-- Xem `pom.xml` hiện tại, các parent POM, profile đang active, và user properties `-D` của chính lệnh build.
-- Xem `settings.xml` **của đúng user/CI process** khi thông tin được cấp từ settings.
-- Xem env vars và JDK của process thực tế. Shell tích hợp của IDE, terminal bình thường và runner CI có thể nhận env khác nhau.
-- Kiểm tra plugin goal dùng property, vì plugin có thể có default hoặc expression riêng.
-- So sánh effective POM và artifact/output được tạo từ **cùng flags**; không dùng effective POM chạy với `-Pdev` để giải thích artifact build bằng `-Pci`.
+- Inspect the current `pom.xml`, parent POMs, active profiles, and `-D` user properties on the exact build command.
+- Inspect `settings.xml` **of the exact user/CI process** when values come from settings.
+- Inspect env vars and the JDK of the actual process. An IDE's integrated terminal, a regular terminal, and a CI runner can receive different environments.
+- Check the plugin goal consuming the property, as the plugin may have its own defaults or expressions.
+- Compare the effective POM and artifacts/output produced with **identical flags**; never use an effective POM generated with `-Pdev` to explain an artifact built with `-Pci`.
 
-Nếu model chưa dựng được do vòng tham chiếu, đôi khi `help:evaluate` cũng không chạy được. Khi đó đọc lỗi từ `mvn validate -e`, kiểm tra trực tiếp khai báo và vẽ đồ thị property trước; không cần nỗ lực chạy plugin giúp xem POM khi model vẫn bất hợp lệ.
+If the model cannot even be constructed due to a circular reference, `help:evaluate` may fail too. In that case, read the error from `mvn validate -e`, inspect declarations directly, and draw the property graph first; do not keep trying to run POM-inspection plugins while the model remains invalid.
 
-### 10.2. Kiểm tra portablity trên môi trường sạch
+### 10.2. Testing Portability in a Clean Environment
 
-Một cách làm thực tế: sau khi build tại máy phát triển, chạy lại trong **checkout sạch** hoặc môi trường CI/container với JDK/Maven đã xác định, local repository khác/ít cache và không có các file phụ ngoài Git. Nếu build chỉ thành công khi thư mục `/home/developer` tồn tại, đó là dấu hiệu rò rỉ phụ thuộc máy.
+A practical habit: after building on a dev machine, re-run in a **clean checkout** or a CI/container environment with a pinned JDK/Maven, a separate/minimal local repository cache, and no stray files outside Git. If the build only succeeds when `/home/developer` exists, that is a sign of a leaked machine dependency.
 
-Lưu ý môi trường mới có thể cần Internet để tải dependencies/plugins và có cấu hình mirror/settings riêng. Điều đó **không tự động là bug của POM**; hãy phân biệt đầu vào mạng có quy trình (repository) với phụ thuộc vào file tình cờ trong home directory.
+Note that a fresh environment may require Internet access to fetch dependencies/plugins and may have its own mirror/settings configuration. That is **not automatically a POM bug**; distinguish structured network inputs (repositories) from accidental dependencies on files in a home directory.
 
-## 11. Checklist để tiến gần reproducible build
+## 11. Checklist Toward Reproducible Builds
 
-Một dự án Maven đáng tin nên có:
+A reliable Maven project should have:
 
-1. **Properties không có chu trình.** Mỗi chuỗi nội suy kết thúc ở literal hoặc giá trị model/đầu vào đã xác định; không dùng chính field để định nghĩa lại field đó.
-2. **Nguồn dự án có thể version-control.** Schema, template, source và resource cần thiết nằm trong repo hoặc có cơ chế tải versioned rõ ràng.
-3. **Đường dẫn gắn với project/module.** Ưu tiên `project.basedir`, `project.build.directory` và chuẩn directory layout thay vì home/Downloads/Desktop.
-4. **Phiên bản có kiểm soát.** Ghim plugin/dependency versions phù hợp, hạn chế SNAPSHOT/version ranges không chủ đích.
-5. **JDK và Maven được xác định.** Ghi rõ Java target, dùng Wrapper/CI toolchain khi phù hợp; tránh ngầm dựa vào JDK cài trên máy tác giả.
-6. **Profile kích hoạt minh bạch.** Dùng `-Pci`, `-Pintegration-test` khi thực sự cần; tránh profile chỉ bật vì file/OS tình cờ.
-7. **Secrets không nằm trong POM/Git.** Đưa credentials vào CI secret store hoặc settings được bảo vệ; tránh echo/log token.
-8. **Build từ trạng thái sạch.** CI chạy `mvn clean verify`/bộ kiểm tra phù hợp trên checkout mới, không dựa vào generated files bỏ sót.
-9. **Nguồn tạo artifact ổn định.** Tránh nhúng username, đường dẫn tuyệt đối, thời gian hiện tại hoặc danh sách file không có thứ tự xác định vào artifact.
-10. **Reproducible artifacts khi cần byte-for-byte.** Dùng plugin hỗ trợ reproducible output, cấu hình `project.build.outputTimestamp` nếu cần/được hỗ trợ, và thực sự so sánh artifact ở hai môi trường khác nhau.
+1. **Acyclic properties.** Every interpolation chain terminates at a literal or well-defined model/input value; never redefine a field in terms of itself.
+2. **Version-controlled project inputs.** Required schemas, templates, sources, and resources reside in the repo or have a clear versioned download mechanism.
+3. **Project/module-anchored paths.** Prefer `project.basedir`, `project.build.directory`, and standard directory layout over home/Downloads/Desktop.
+4. **Controlled versions.** Pin plugin/dependency versions appropriately, avoiding unintended SNAPSHOTs/version ranges.
+5. **Explicit JDK and Maven.** Specify the Java target, use Wrapper/CI toolchains when appropriate; avoid implicitly relying on the author's local JDK.
+6. **Transparent profile activation.** Use `-Pci`, `-Pintegration-test` when truly needed; avoid profiles turning on silently from accidental files/OS.
+7. **No secrets in POM/Git.** Put credentials in CI secret stores or protected settings; avoid echoing/logging tokens.
+8. **Builds from a clean state.** CI runs `mvn clean verify`/appropriate checks on a fresh checkout rather than relying on leftover generated files.
+9. **Stable artifact inputs.** Avoid embedding usernames, absolute paths, current timestamps, or unordered file lists into artifacts.
+10. **Reproducible artifacts when byte-for-byte identity is required.** Use plugins supporting reproducible output, configure `project.build.outputTimestamp` if needed/supported, and actually compare artifacts across two environments.
 
-**Về outputTimestamp:** Tài liệu Maven hỗ trợ property `project.build.outputTimestamp` để điều khiển timestamp khi plugin đóng gói có hỗ trợ, ví dụ:
+**About `outputTimestamp`:** Maven documentation supports the `project.build.outputTimestamp` property to control timestamps when packaging plugins support it, for example:
 
 ~~~xml
 <properties>
@@ -696,61 +696,61 @@ Một dự án Maven đáng tin nên có:
 </properties>
 ~~~
 
-Đây là fragment minh họa bổ sung trong POM; chọn timestamp ổn định theo quy trình release thay vì tự gán `now()` mỗi lần chạy. Reproducible output **không chỉ là timestamp**: phụ thuộc version JDK, plugin, line endings, encoding và dữ liệu môi trường mà build đưa vào artifact. Trong các bản Maven mới, một số chế độ reproducible đã được bật mặc định; vẫn cần kiểm chứng artifact thực tế và không suy đoán behavior của mọi plugin.
+This is an illustrative snippet added to a POM; pick a stable timestamp per release workflow instead of setting `now()` on every run. Reproducible output is **not just a timestamp**: it depends on JDK version, plugins, line endings, encoding, and environmental data baked into the artifact by the build. In newer Maven versions, some reproducible modes are enabled by default; still verify actual artifacts rather than guessing every plugin's behavior.
 
-## 12. Bảng lỗi và cách khắc phục
+## 12. Troubleshooting Table
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý ưu tiên |
+| Symptom | Possible Cause | Priority Action |
 | --- | --- | --- |
-| Build lỗi khi nội suy properties | Có property tự tham chiếu hoặc vòng qua nhiều property | Vẽ đồ thị phụ thuộc; đặt giá trị gốc độc lập; không tự định nghĩa field bằng chính field |
-| Placeholder `${...}` còn trong effective output | Giá trị chưa được định nghĩa ở context đó hoặc vòng/không hỗ trợ interpolation | Kiểm tra tên property, POM/profile/CLI và chỗ dùng |
-| `mvn validate` PASS nhưng plugin phase sau FAIL | Property chỉ được plugin đọc ở phase sau | Chạy phase thật, xem goal và cấu hình plugin |
-| Build được trên laptop, CI báo file không tồn tại | Absolute path hoặc nguồn file nằm ngoài repo | Dùng project-relative path hoặc bước tạo/tải input có kiểm soát |
-| Windows chạy được, Linux lỗi đường dẫn | Phụ thuộc drive letter/backslash, OS profile, shell tool hoặc tên file case-sensitive | Dùng plugin/cấu trúc Maven portable; kiểm thử trên các OS được hỗ trợ |
-| `systemPath` trỏ tới thư viện trong Downloads | Dependency ngoài repository và ràng buộc máy | Publish library vào repo và dùng dependency GAV |
-| Property `env.*` lúc có lúc không | Env khác giữa shell, IDE hoặc CI runner | Định nghĩa contract cho env, xác nhận biến trước build; tránh baking runtime secrets |
-| Profile ngầm bật trên một số máy | `activeByDefault`, OS, JDK, property hoặc file activation | Dùng `help:active-profiles`; bật bằng `-P` rõ ràng |
-| POM dùng credential plaintext | Cấu hình bí mật lẫn trong source control | Xóa khỏi POM, chuyển sang secret manager/settings; luân chuyển token đã lộ |
-| Build dùng JDK khác dự kiến | `JAVA_HOME`/PATH/IDE Maven runner khác nhau | Xem `mvn -version`; dùng toolchain/CI setup nhất quán |
-| Project đang ghi file vào `/Users/...` | Plugin `outputDirectory` hardcode | Dùng `project.build.directory` và kiểm tra quyền thư mục |
-| Output JAR khác byte giữa hai máy | Timestamp, file ordering, JDK, plugin hoặc environment leak | Cấu hình reproducible output và dùng công cụ so sánh artifact |
-| POM con thay property rồi parent/plugin chạy khác | Override sau inheritance/profile/CLI đổi kết quả nội suy | So sánh effective POM của chính lần build; thiết kế property ngắn, một chiều |
-| `@app.message@` không được thay trong resource | Filtering chưa bật hoặc sai delimiter/resource path | Kiểm tra `<resources>`, plugin và file `target/classes/app.properties` |
-| `java -jar` báo không có Main-Class | JAR Plugin chưa đặt entry point trong manifest | Kiểm tra `META-INF/MANIFEST.MF`, cấu hình plugin và build lại |
+| Build fails while interpolating properties | Self-referencing property or cycle across multiple properties | Draw dependency graph; set independent base value; never define a field using itself |
+| `${...}` placeholder remains in effective output | Value undefined in that context, cycle, or interpolation unsupported | Check property name, POM/profile/CLI, and usage site |
+| `mvn validate` PASSES yet a later plugin phase FAILS | Property is only read by plugin in a later phase | Run actual phase, check goal and plugin configuration |
+| Builds on laptop, CI reports file not found | Absolute path or source file outside repo | Use project-relative path or controlled input generation/fetch step |
+| Works on Windows, fails path on Linux | Drive letter/backslash, OS profile, shell tool, or case-sensitive filenames | Use portable Maven plugins/layout; test on supported OSes |
+| `systemPath` points to a library in Downloads | Dependency outside repository and tied to machine | Publish library to repo and use GAV dependency |
+| `env.*` property present sometimes, missing other times | Env differs across shells, IDEs, or CI runners | Define env contract, validate var before build; avoid baking runtime secrets |
+| Profile silently activates on some machines | `activeByDefault`, OS, JDK, property, or file activation | Use `help:active-profiles`; enable explicitly with `-P` |
+| POM uses plaintext credentials | Secret config mixed into source control | Remove from POM, move to secret manager/settings; rotate exposed tokens |
+| Build uses unexpected JDK | Different `JAVA_HOME`/PATH/IDE Maven runner | Check `mvn -version`; use consistent toolchain/CI setup |
+| Project writes files to `/Users/...` | Hardcoded plugin `outputDirectory` | Use `project.build.directory` and check directory permissions |
+| Output JAR differs byte-for-byte between two machines | Timestamps, file ordering, JDK, plugins, or environment leaks | Configure reproducible output and use artifact diff tools |
+| Child POM changes property and parent/plugin runs differently | Override after inheritance/profile/CLI changed interpolation | Compare effective POM of exact build; design short, one-way properties |
+| `@app.message@` not replaced in resource | Filtering disabled or wrong delimiter/resource path | Check `<resources>`, plugin, and `target/classes/app.properties` |
+| `java -jar` reports no `Main-Class` | JAR Plugin did not set entry point in manifest | Check `META-INF/MANIFEST.MF`, plugin config, and rebuild |
 
-## 13. Bài tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** Trong `<properties>` có `<a>${b}</a>` và `<b>${a}</b>`. Điểm sai cốt lõi?  
-**Đáp án:** Đồ thị property có vòng `a → b → a`, không có giá trị gốc; cần đặt một giá trị độc lập rồi dẫn xuất các property còn lại.
+**Question 1.** `<properties>` has `<a>${b}</a>` and `<b>${a}</b>`. What is the core mistake?  
+**Answer:** The property graph has a cycle `a → b → a` with no root value; set one independent value and derive the remaining properties from it.
 
-**Câu 2.** Dùng `${user.home}/lib/client.jar` thay cho `/Users/alice/lib/client.jar` đã portable chưa?  
-**Đáp án:** Chưa chắc. Đường dẫn tuy đổi theo user nhưng file `client.jar` vẫn cần có ở mỗi máy. Cách bền vững hơn là đưa dependency vào repository và khai báo GAV.
+**Question 2.** Is replacing `/Users/alice/lib/client.jar` with `${user.home}/lib/client.jar` portable?  
+**Answer:** Not necessarily. Although the path varies by user, `client.jar` still must exist on every machine. A more sustainable approach is publishing the dependency to a repository and declaring its GAV.
 
-**Câu 3.** `${project.build.directory}/generated` và `<build><directory>${project.build.directory}/generated</directory></build>` có giống nhau về ý nghĩa?  
-**Đáp án:** Không. Cái đầu là *đọc* build directory để cấu hình output cho một mục khác. Cái sau là **định nghĩa lại chính build.directory bằng nó**, tạo nguy cơ tự tham chiếu.
+**Question 3.** Do `${project.build.directory}/generated` and `<build><directory>${project.build.directory}/generated</directory></build>` mean the same thing?  
+**Answer:** No. The first *reads* the build directory to configure output for another purpose. The second **redefines `build.directory` itself in terms of itself**, risking self-reference.
 
-**Câu 4.** App cần endpoint production lúc runtime. Có nên dùng Maven để filter `${env.PROD_URL}` vào JAR ở build time không?  
-**Đáp án:** Thường không nên nếu cùng artifact sẽ được deploy qua nhiều môi trường. Nên phân tách runtime configuration khỏi build và cung cấp endpoint ở lúc chạy/deploy.
+**Question 4.** An app needs a production endpoint at runtime. Should Maven filter `${env.PROD_URL}` into the JAR at build time?  
+**Answer:** Usually not if the same artifact will be deployed across multiple environments. Separate runtime configuration from the build and supply the endpoint at run/deploy time.
 
-**Câu 5.** Build trên máy cá nhân OK nhưng CI lỗi `Could not find artifact` của một JAR `systemPath`. Xử lý?  
-**Đáp án:** Tránh system-scoped file cá nhân, publish dependency vào repo Maven có quản lý, khai báo dependency theo GAV và cấu hình quyền truy cập cho CI.
+**Question 5.** Build passes on a personal machine yet CI fails with `Could not find artifact` on a `systemPath` JAR. How to fix?  
+**Answer:** Avoid personal system-scoped files, publish the dependency to a managed Maven repo, declare the dependency by GAV, and configure repository access for CI.
 
-**Câu 6.** Vì sao chỉ đọc file `pom.xml` chưa đủ để xác định `app.message` thực tế?  
-**Đáp án:** Giá trị có thể bị thay bởi parent/child, profile hoặc `-D`; cần xem effective POM, tham số lệnh và file output sau filtering.
+**Question 6.** Why is reading `pom.xml` alone not enough to determine the actual `app.message`?  
+**Answer:** The value can be altered by parent/child, profiles, or `-D`; check the effective POM, command arguments, and the filtered output file.
 
-**Câu 7.** Một build chạy được trên Windows và Linux có chắc tạo cùng hash JAR?  
-**Đáp án:** Không. Hash còn chịu ảnh hưởng timestamp, encoding/line endings, JDK, plugin và nội dung được nhúng vào artifact. Phải thiết kế và kiểm chứng reproducible build riêng.
+**Question 7.** If a build runs on both Windows and Linux, is it guaranteed to produce the same JAR hash?  
+**Answer:** No. The hash is also affected by timestamps, encoding/line endings, JDK, plugins, and content embedded in the artifact. Reproducible builds must be designed and verified explicitly.
 
-**Câu 8.** Tại sao `<maven.compiler.release>17</maven.compiler.release>` không tự giải quyết chuyện cài JDK trên CI?  
-**Đáp án:** Nó quy định target biên dịch, không tự cài JDK. CI cần JDK phù hợp, hoặc toolchain/plugin setup được quản lý.
+**Question 8.** Why doesn't `<maven.compiler.release>17</maven.compiler.release>` solve provisioning the JDK on CI?  
+**Answer:** It specifies the compilation target, not installing the JDK. CI needs a suitable JDK or managed toolchain/plugin setup.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Hai thói quen giúp các project Maven dễ bảo trì là **properties có hướng một chiều** và **POM không ràng buộc tình cờ vào máy tác giả**. Khi tham chiếu thuộc tính, hãy kiểm tra giá trị gốc và tránh chu trình dù nó nằm giữa nhiều POM/profile. Khi cấu hình đường dẫn, dùng thư mục dự án/build; khi cần biến môi trường, profile hay settings, phải phân biệt cái gì là cấu hình build chung, cái gì là đầu vào riêng của môi trường và cái gì là secret.
+Two habits keep Maven projects maintainable: **one-way properties** and **POMs free of accidental ties to the author's machine**. When referencing properties, verify the base value and avoid cycles even across multiple POMs/profiles. When configuring paths, use project/build directories; when needing environment variables, profiles, or settings, distinguish what is shared build config, what is environment-specific input, and what is a secret.
 
-Bước kiểm chứng cuối cùng không chỉ là `mvn package` ở một laptop, mà còn là **đọc effective POM**, kiểm tra active profiles, build từ trạng thái sạch trên môi trường khác, và xác nhận output/đường dẫn/phiên bản thực tế.
+The final verification step is not merely `mvn package` on one laptop, but **reading the effective POM**, checking active profiles, building from a clean state in another environment, and confirming actual outputs/paths/versions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — POM Reference, Properties](https://maven.apache.org/pom.html)
 - [Apache Maven — Introduction to the POM, Interpolation](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)

@@ -1,32 +1,32 @@
-# So sánh layered với onion và clean architecture theo hướng phụ thuộc
+# Comparing layered, onion, and clean architecture by dependency direction
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** — **Học tổ chức phần mềm theo kiến trúc phân tầng**, trong chương **Lựa chọn và tiến hóa kiến trúc**. Layered, Onion Architecture và Clean Architecture đều giúp tổ chức phần mềm thành những vùng trách nhiệm có ranh giới. Điểm khác biệt đáng quan tâm khi lựa chọn không nằm ở hình vẽ nhiều tầng hay các vòng tròn, mà ở cách mỗi kiến trúc định hướng **phụ thuộc mã nguồn** và bảo vệ phần nghiệp vụ trước các chi tiết bên ngoài.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module — **Learning to organize software with layered architecture**, in the **Architecture Selection and Evolution** chapter. Layered, Onion Architecture, and Clean Architecture all help organize software into bounded areas of responsibility. The difference that matters when choosing among them lies not in drawings of stacked layers or concentric circles, but in how each architecture directs **source-code dependencies** and shields business logic from external details.
 
-Ba cách tiếp cận có thể cùng dùng những khái niệm như presentation, application, domain và infrastructure. Tuy nhiên, chúng nhấn mạnh các quy tắc khác nhau. Layered truyền thống thường tổ chức theo trách nhiệm kỹ thuật và cho phép layer phía trên phụ thuộc layer phía dưới. Onion và Clean nhấn mạnh quy tắc phụ thuộc hướng vào lõi; abstraction được đặt ở phía trong, còn chi tiết kỹ thuật ở phía ngoài triển khai các hợp đồng đó. Đây là các mô hình thiết kế, không phải yêu cầu về số tiến trình, máy chủ hoặc container.
+All three approaches can use concepts such as presentation, application, domain, and infrastructure. However, they emphasize different rules. Traditional layered often organizes by technical responsibility and allows upper layers to depend on lower layers. Onion and Clean emphasize pointing dependencies inward toward the core; abstractions sit inside, while technical details on the outside implement those contracts. These are design models, not mandates on the number of processes, servers, or containers.
 
-## 1. Phân biệt hướng phụ thuộc với hướng gọi khi chạy
+## 1. Distinguishing dependency direction from runtime call direction
 
-Trước khi so sánh, cần phân biệt hai loại mũi tên:
+Before comparing, we need to distinguish two kinds of arrows:
 
-- **Phụ thuộc mã nguồn (source-code dependency):** lớp hoặc module nào cần biết kiểu/API của lớp hoặc module nào để biên dịch. Nếu A import hoặc khai báo một kiểu của B, có thể nói A phụ thuộc B; mũi tên đi từ A đến B.
-- **Hướng gọi khi chạy (runtime call direction):** thành phần nào thực sự gọi thành phần nào trong một lần xử lý. Mũi tên đi từ caller đến callee thực tế.
+- **Source-code dependency:** which class or module needs to know the types/APIs of which other class or module in order to compile. If A imports or declares a type from B, we say A depends on B; the arrow points from A to B.
+- **Runtime call direction:** which component actually calls which component during a single execution. The arrow points from caller to actual callee.
 
-Trong thiết kế dùng interface, hai hướng này có thể khác nhau. Một use case gọi phương thức qua interface repository do application sở hữu; object nhận lời gọi thực tế có thể là adapter JPA nằm ở infrastructure. Mã nguồn application phụ thuộc vào interface phía trong, trong khi lời gọi runtime được dispatch đến object adapter phía ngoài.
+In designs that use interfaces, these two directions can differ. A use case invokes a method through a repository interface owned by application; the actual object receiving the call may be a JPA adapter in infrastructure. Application source code depends on the inner interface, whereas the runtime call is dispatched to the outer adapter object.
 
-Không nên nhìn một sequence diagram rồi kết luận về hướng phụ thuộc mã nguồn. Cũng không nên chỉ nhìn import để suy ra object runtime được Spring inject là lớp nào. Khi review kiến trúc, hãy kiểm tra riêng dependency graph, runtime call flow và nơi lắp ráp object.
+Do not look at a sequence diagram and draw conclusions about source-code dependency direction. Nor should you inspect imports alone to infer which concrete class Spring injects at runtime. When reviewing an architecture, inspect the dependency graph, runtime call flow, and object wiring separately.
 
-## 2. Layered Architecture: tổ chức theo các layer trách nhiệm
+## 2. Layered Architecture: organizing by responsibility layers
 
-Layered Architecture chia ứng dụng thành các layer có trách nhiệm khác nhau. Một cách tổ chức thường gặp:
+Layered Architecture divides an application into layers with distinct responsibilities. A common organization:
 
-| Layer | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Presentation | Nhận yêu cầu từ HTTP, giao diện hoặc giao thức khác; chuyển kết quả thành phản hồi |
-| Application / Business | Điều phối ca sử dụng, trình tự thao tác và ranh giới giao dịch |
-| Domain | Mô hình hóa khái niệm, hành vi và quy tắc nghiệp vụ |
-| Data access / Infrastructure | Truy cập database, filesystem, message broker hoặc dịch vụ bên ngoài |
+| Presentation | Receives requests from HTTP, UI, or other protocols; transforms results into responses |
+| Application / Business | Orchestrates use cases, operation sequence, and transaction boundaries |
+| Domain | Models business concepts, behaviors, and rules |
+| Data access / Infrastructure | Accesses databases, filesystems, message brokers, or external services |
 
-Trong layered truyền thống, một cách tổ chức phổ biến là layer phía trên gọi layer ngay bên dưới:
+In traditional layered architecture, a common organization lets an upper layer call the layer immediately below it:
 
 ~~~mermaid
 flowchart TD
@@ -35,47 +35,47 @@ flowchart TD
     D --> R[Data access]
 ~~~
 
-Sơ đồ này minh họa một biến thể phân tầng theo hướng gọi và phụ thuộc đi xuống. Một số hệ thống gộp domain vào business layer; một số khác để application service gọi domain và repository. Không có một số lượng layer bắt buộc cho mọi ứng dụng.
+This diagram illustrates a layered variant with downward calls and dependencies. Some systems merge domain into the business layer; others have application services call domain and repositories. There is no fixed number of layers required for every application.
 
-### Closed layering và open layering
+### Closed layering and open layering
 
-Với **closed layering**, một layer chỉ được gọi layer kế tiếp ở phía dưới. Ví dụ, presentation gọi application, application gọi domain hoặc port lưu trữ; presentation không tự gọi thẳng persistence. Cách này làm luồng trách nhiệm dễ theo dõi và ngăn các layer bỏ qua nhau.
+With **closed layering**, a layer may only call the layer directly beneath it. For example, presentation calls application, application calls domain or persistence ports; presentation does not call persistence directly. This makes responsibility flows easy to trace and prevents layers from bypassing one another.
 
-Với **open layering**, một layer có thể gọi xuyên qua một hoặc nhiều layer bên dưới khi có lý do. Cách này đôi khi hữu ích cho truy vấn đơn giản hoặc đường đọc tối ưu, nhưng nếu cho phép tùy tiện sẽ tạo layer bypass: controller tự gọi DAO, module nghiệp vụ tự truy cập bảng của module khác, hoặc các quy tắc bị sao chép ở nhiều nơi.
+With **open layering**, a layer can call through one or more layers below it when justified. This is occasionally useful for simple queries or optimized read paths, but if allowed indiscriminately it creates layer bypasses: controllers calling DAOs directly, business modules accessing another module's tables directly, or rules getting duplicated across multiple places.
 
-Closed/open layering nói về quy tắc truy cập giữa các layer. Nó không tự xác định mọi dependency phải hướng vào trong hay ra ngoài. Trong một layered architecture hiện đại, nhóm vẫn có thể dùng dependency inversion để application định nghĩa repository interface và infrastructure triển khai interface đó.
+Closed/open layering governs access rules between layers. It does not by itself dictate whether all dependencies must point inward or outward. In a modern layered architecture, a team can still use dependency inversion so application defines repository interfaces and infrastructure implements them.
 
-## 3. Onion Architecture: domain ở trung tâm
+## 3. Onion Architecture: domain at the center
 
-Onion Architecture đặt mô hình domain ở lõi và tổ chức các vùng trách nhiệm thành những vòng bao quanh. Các vòng phía trong không phụ thuộc vào vòng phía ngoài. Tên và số vòng có thể thay đổi theo cách triển khai, nhưng quy tắc quan trọng là **dependency hướng vào domain core**.
+Onion Architecture places the domain model at the core and organizes areas of responsibility as surrounding rings. Inner rings do not depend on outer rings. Ring names and counts can vary by implementation, but the essential rule is that **dependencies point inward toward the domain core**.
 
-Một cách biểu diễn khái quát:
+A high-level representation:
 
 ~~~mermaid
 flowchart TB
-    subgraph OUT["Infrastructure và giao diện bên ngoài"]
+    subgraph OUT["Infrastructure and external interfaces"]
         subgraph APP["Application services"]
-            subgraph DS["Domain services và domain model"]
-                CORE["Entities và value objects"]
+            subgraph DS["Domain services and domain model"]
+                CORE["Entities and value objects"]
             end
         end
     end
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- **Domain model** chứa entity, value object và các bất biến nghiệp vụ.
-- **Domain services** biểu đạt hành vi nghiệp vụ không thuộc tự nhiên về một entity cụ thể.
-- **Application services** điều phối use case, làm việc với domain và các abstraction cần thiết.
-- **Infrastructure và UI** cung cấp giao tiếp với database, web framework, message broker và dịch vụ bên ngoài.
+- **Domain model** holds entities, value objects, and business invariants.
+- **Domain services** express business behaviors that do not naturally belong to a specific entity.
+- **Application services** orchestrate use cases, working with the domain and necessary abstractions.
+- **Infrastructure and UI** provide integration with databases, web frameworks, message brokers, and external services.
 
-Các vòng phía ngoài được phép biết và sử dụng abstraction phía trong. Domain core không cần import Spring, JPA, HTTP client hoặc tên database. Nếu domain cần lưu một aggregate, hợp đồng lưu trữ được đặt ở phía trong theo nhu cầu domain/application; adapter ở vòng ngoài triển khai hợp đồng đó.
+Outer rings are permitted to know and use inner abstractions. The domain core does not need to import Spring, JPA, HTTP clients, or database names. When the domain needs to persist an aggregate, the persistence contract is placed inward according to domain/application needs; an adapter in the outer ring implements that contract.
 
-Onion nhấn mạnh việc bảo vệ domain khỏi các chi tiết kỹ thuật và làm cho domain có thể kiểm thử độc lập. Nó không có nghĩa mọi quy tắc điều phối use case phải nằm trong entity. Application service vẫn có vai trò điều phối; domain model giữ những hành vi và bất biến thuộc nghiệp vụ.
+Onion emphasizes protecting the domain from technical details and making the domain independently testable. It does not mean every use-case orchestration rule must live in entities. Application services still hold the orchestration role; the domain model keeps business behaviors and invariants.
 
-## 4. Clean Architecture: ranh giới use case và quy tắc phụ thuộc
+## 4. Clean Architecture: use case boundaries and the Dependency Rule
 
-Clean Architecture cũng tổ chức các vòng đồng tâm và yêu cầu source-code dependencies hướng vào trong. Một cách phân chia thường gặp:
+Clean Architecture also organizes concentric rings and requires source-code dependencies to point inward. A common breakdown:
 
 ~~~mermaid
 flowchart TB
@@ -88,35 +88,35 @@ flowchart TB
     end
 ~~~
 
-Các vùng có ý nghĩa:
+The areas represent:
 
-- **Entities:** quy tắc nghiệp vụ cấp enterprise hoặc domain, có thể được dùng bởi nhiều use case.
-- **Use Cases:** quy tắc ứng dụng cụ thể; mô tả ứng dụng làm gì để đạt một mục tiêu, điều phối entity và xác định các boundary cần thiết.
-- **Interface Adapters:** chuyển đổi dữ liệu giữa giao thức bên ngoài và kiểu mà use case/entity cần. Controller, presenter, gateway hoặc repository adapter thường nằm ở vùng này.
-- **Frameworks and Drivers:** framework web, ORM, database driver, message broker và các công nghệ cụ thể.
+- **Entities:** enterprise-wide or domain business rules that can be used across multiple use cases.
+- **Use Cases:** application-specific rules; describe what the application does to achieve a goal, orchestrate entities, and define necessary boundaries.
+- **Interface Adapters:** convert data between external protocols and the types needed by use cases/entities. Controllers, presenters, gateways, or repository adapters typically live here.
+- **Frameworks and Drivers:** web frameworks, ORMs, database drivers, message brokers, and concrete technologies.
 
-Clean Architecture nhấn mạnh **Dependency Rule**: mã nguồn ở vòng ngoài có thể phụ thuộc vào vòng trong; vòng trong không được biết tên hoặc chi tiết của vòng ngoài. Khi một use case cần lưu dữ liệu, nó định nghĩa output port hoặc interface cần thiết. Gateway/repository adapter ở ngoài triển khai interface đó.
+Clean Architecture emphasizes the **Dependency Rule**: source code in an outer ring may depend on inner rings; inner rings must not know the names or details of outer rings. When a use case needs to persist data, it defines an output port or required interface. An outer gateway/repository adapter implements that interface.
 
-Ranh giới use case thường được thể hiện bằng input boundary và output boundary. Controller chuyển request thành input data rồi gọi input port. Use case thực hiện công việc và gửi output data qua output port; presenter chuyển dữ liệu đó thành response phù hợp. Cách tổ chức cụ thể có thể gọn hơn, nhưng mục đích là để use case không phụ thuộc trực tiếp vào HTTP response, ORM entity hay framework.
+Use case boundaries are often expressed through input boundaries and output boundaries. The controller converts a request into input data and calls an input port. The use case executes the work and sends output data through an output port; a presenter transforms that data into an appropriate response. Concrete organization can be leaner, yet the aim remains keeping use cases free of direct dependencies on HTTP responses, ORM entities, or frameworks.
 
-Clean Architecture thường mô tả ranh giới và luồng dữ liệu use case rõ ràng hơn. Tuy nhiên, không cần tạo interface và lớp riêng cho mọi thao tác nếu chúng không đem lại giá trị. Hãy dùng boundary khi nó bảo vệ một hợp đồng hoặc lý do thay đổi có ý nghĩa.
+Clean Architecture tends to specify use-case boundaries and data flows more explicitly. Still, you do not need separate interfaces and classes for every operation if they bring no value. Use a boundary when it protects a meaningful contract or reason to change.
 
-## 5. So sánh theo hướng phụ thuộc
+## 5. Comparing by dependency direction
 
-| Góc nhìn | Layered truyền thống | Onion Architecture | Clean Architecture |
+| Perspective | Traditional Layered | Onion Architecture | Clean Architecture |
 |---|---|---|---|
-| Cách tổ chức chính | Các layer theo trách nhiệm kỹ thuật | Các vòng quanh domain core | Các vòng theo entity, use case, adapter và framework |
-| Hướng phụ thuộc điển hình | Thường từ layer trên xuống layer dưới | Từ vòng ngoài hướng vào domain core | Từ vòng ngoài hướng vào use case/entity |
-| Trọng tâm | Phân chia trách nhiệm và thứ tự truy cập layer | Bảo vệ domain model khỏi chi tiết ngoài | Bảo vệ use case và entity bằng Dependency Rule |
-| Abstraction lưu trữ | Có thể nằm ở data layer trong biến thể đơn giản; có thể đảo chiều trong layered hiện đại | Được định nghĩa ở phía trong, adapter nằm ngoài | Use case hoặc inner layer định nghĩa port; gateway nằm ngoài |
-| Boundary giao diện | Controller/service theo cách chia layer | UI là vòng ngoài | Controller, presenter, gateway là interface adapters |
-| Câu hỏi thiết kế nổi bật | Layer nào được gọi layer nào? | Domain có bị chi tiết bên ngoài chi phối không? | Use case giữ được độc lập với framework và delivery mechanism không? |
+| Primary organization | Layers by technical responsibility | Rings around the domain core | Rings by entities, use cases, adapters, and frameworks |
+| Typical dependency direction | Generally top layer down to lower layers | From outer rings inward toward the domain core | From outer rings inward toward use cases/entities |
+| Main focus | Dividing responsibilities and layer access order | Protecting the domain model from external details | Protecting use cases and entities via the Dependency Rule |
+| Persistence abstraction | May live in the data layer in simple variants; can be inverted in modern layered | Defined inward, with adapters on the outside | Use cases or inner layers define ports; gateways sit outside |
+| Interface boundary | Controllers/services per layer breakdown | UI as outer ring | Controllers, presenters, gateways as interface adapters |
+| Key design question | Which layer may call which layer? | Is the domain driven by external details? | Are use cases independent of frameworks and delivery mechanisms? |
 
-Không nên xem bảng này như ba công thức tuyệt đối. Layered có thể áp dụng dependency inversion; Onion và Clean cũng thường được triển khai bằng các package hoặc layer có tên tương tự layered. Khác biệt chủ yếu là quy tắc phụ thuộc được nhấn mạnh và cách làm rõ domain/use case boundary.
+Do not treat this table as three rigid recipes. Layered can apply dependency inversion; Onion and Clean are also frequently implemented using packages or layers with names similar to layered. The primary difference is which dependency rules are emphasized and how domain/use-case boundaries are made explicit.
 
-### Hình dung dependency graph
+### Visualizing the dependency graph
 
-Trong layered truyền thống đơn giản, mã nguồn có thể phụ thuộc theo chiều:
+In a simple traditional layered setup, source code may depend in this direction:
 
 ~~~mermaid
 flowchart TD
@@ -125,7 +125,7 @@ flowchart TD
     A --> I[Persistence implementation]
 ~~~
 
-Trong thiết kế hướng vào trong, application định nghĩa port và adapter phụ thuộc vào port:
+In an inward-pointing design, application defines ports and adapters depend on those ports:
 
 ~~~mermaid
 flowchart TD
@@ -136,11 +136,11 @@ flowchart TD
     A --> DB[(Database)]
 ~~~
 
-Ở sơ đồ thứ hai, adapter repository nằm ở infrastructure nhưng mã nguồn adapter phụ thuộc vào port phía trong để triển khai. Use case gọi repository qua port; object adapter được nối ở composition root. Vì vậy, source dependency có thể hướng vào trong trong khi runtime call từ use case đến object adapter đi ra ngoài.
+In the second diagram, the repository adapter lives in infrastructure, yet its source code depends on the inner port in order to implement it. The use case calls the repository via the port; the adapter object is wired at the composition root. Therefore, source dependencies can point inward while the runtime call from the use case to the adapter object goes outward.
 
-## 6. Ví dụ Java/Spring: cùng một use case, ba cách nhìn
+## 6. Java/Spring example: one use case, three perspectives
 
-Giả sử ứng dụng cần tạo đơn hàng. Use case phải tạo aggregate hợp lệ và lưu đơn. Hợp đồng có thể được định nghĩa như sau:
+Suppose an application needs to place an order. The use case must create a valid aggregate and save the order. The contracts can be defined as follows:
 
 ~~~java
 public interface PlaceOrderUseCase {
@@ -152,7 +152,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Application service triển khai use case:
+The application service implements the use case:
 
 ~~~java
 public class PlaceOrderService implements PlaceOrderUseCase {
@@ -171,7 +171,7 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Adapter persistence ở infrastructure:
+Persistence adapter in infrastructure:
 
 ~~~java
 @Repository
@@ -191,7 +191,7 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Controller nhận request và gọi use case:
+The controller receives the request and invokes the use case:
 
 ~~~java
 @RestController
@@ -213,79 +213,79 @@ public class OrderController {
 }
 ~~~
 
-Trong ví dụ này, có thể đọc ba quan hệ riêng:
+In this example, three distinct relationships can be read:
 
-1. **Source dependency:** controller phụ thuộc vào PlaceOrderUseCase; PlaceOrderService triển khai interface đó; PlaceOrderService phụ thuộc vào OrderRepository; JpaOrderRepository triển khai OrderRepository.
-2. **Runtime call:** controller gọi object PlaceOrderService; service gọi phương thức save trên tham chiếu OrderRepository; object nhận lời gọi thực tế là JpaOrderRepository nếu Spring đã inject bean đó.
-3. **Data flow:** request DTO được chuyển thành command; command tạo Order; Order được chuyển thành OrderEntity trong adapter; kết quả lưu được chuyển thành OrderId rồi thành response.
+1. **Source dependency:** controller depends on `PlaceOrderUseCase`; `PlaceOrderService` implements that interface; `PlaceOrderService` depends on `OrderRepository`; `JpaOrderRepository` implements `OrderRepository`.
+2. **Runtime call:** controller calls the `PlaceOrderService` object; the service calls `save` on the `OrderRepository` reference; the actual object receiving the call is `JpaOrderRepository` if Spring injected that bean.
+3. **Data flow:** the request DTO is converted into a command; the command creates an `Order`; `Order` is converted into `OrderEntity` inside the adapter; the saved result is turned into an `OrderId` and then a response.
 
-Trong Spring, constructor injection và cấu hình bean là một cách lắp ráp implementation. Nếu có nhiều bean triển khai cùng interface, cần cấu hình lựa chọn rõ ràng bằng qualifier, primary hoặc bean configuration. Dependency injection không tự đảo chiều source dependency; chính việc đặt interface ở phía trong và để adapter phía ngoài triển khai nó mới tạo ra hướng phụ thuộc mong muốn.
+In Spring, constructor injection and bean configuration are one way of wiring implementations. If multiple beans implement the same interface, selection must be explicitly configured using qualifiers, primary annotations, or bean configuration. Dependency injection does not invert source dependencies by itself; placing the interface inward and having the outer adapter implement it creates the desired dependency direction.
 
-## 7. Chọn kiến trúc theo quy mô và nhu cầu
+## 7. Choosing an architecture by scale and needs
 
-### Khi layered đơn giản là đủ
+### When simple layered is enough
 
-Layered có thể phù hợp khi ứng dụng nhỏ, nghiệp vụ chưa phức tạp, nhóm cần cấu trúc dễ hiểu và hầu hết thay đổi diễn ra trong cùng một phạm vi. Các layer có thể dùng repository abstraction nếu cần thay đổi persistence hoặc kiểm thử. Không cần xây dựng nhiều vòng, port và presenter chỉ để tuân theo một hình mẫu.
+Layered can fit when the application is small, business logic is not yet complex, the team needs a straightforward structure, and most changes happen within the same scope. Layers can still use repository abstractions if persistence swaps or testability are needed. There is no need to construct many rings, ports, and presenters just to follow a template.
 
-### Khi Onion có ích
+### When Onion helps
 
-Onion đáng cân nhắc khi domain có nhiều quy tắc, vòng đời và bất biến cần được bảo vệ; nhiều use case cùng sử dụng mô hình domain; hoặc framework/persistence có khả năng thay đổi. Việc đặt domain ở trung tâm giúp giảm tác động từ công nghệ bên ngoài và kiểm thử nghiệp vụ độc lập.
+Onion is worth considering when the domain has many rules, lifecycles, and invariants to protect; multiple use cases share the domain model; or frameworks/persistence are likely to change. Placing the domain at the center reduces the impact of external technology and enables independent business testing.
 
-### Khi Clean có ích
+### When Clean helps
 
-Clean hữu ích khi use case có ranh giới rõ, ứng dụng có nhiều cách giao tiếp (REST, CLI, message consumer, batch) hoặc cần tách biệt rõ input/output contract khỏi framework. Nó giúp xác định ai gọi use case, use case cần những port nào và dữ liệu đi qua boundary ra sao.
+Clean is useful when use cases have clear boundaries, the application has multiple communication channels (REST, CLI, message consumer, batch), or input/output contracts must stay clearly separated from frameworks. It helps clarify who calls each use case, which ports the use case needs, and how data crosses boundaries.
 
-### Các yếu tố cần cân nhắc
+### Factors to consider
 
-| Tiêu chí | Câu hỏi khi lựa chọn |
+| Criterion | Question when choosing |
 |---|---|
-| Độ phức tạp nghiệp vụ | Có nhiều bất biến và hành vi domain cần bảo vệ không? |
-| Số cách truy cập ứng dụng | Có nhiều controller, consumer, batch hoặc giao diện cùng gọi use case không? |
-| Khả năng thay đổi hạ tầng | Database, framework hoặc nhà cung cấp có khả năng thay đổi đáng kể không? |
-| Kiểm thử | Có cần kiểm thử domain/use case mà không khởi động framework hoặc database không? |
-| Quy mô nhóm | Nhóm có đủ năng lực duy trì abstraction, module boundary và quy tắc kiến trúc không? |
-| Chi phí tổ chức | Số lượng interface, mapper và module có giải quyết vấn đề thực tế không? |
-| Cấu trúc triển khai | Ứng dụng chạy trong một process hay nhiều service? Đây là quyết định triển khai riêng, không được suy ra trực tiếp từ layered/onion/clean. |
+| Business complexity | Are there many invariants and domain behaviors to protect? |
+| Number of entry points | Do multiple controllers, consumers, batches, or UIs call the same use cases? |
+| Infrastructure volatility | Is the database, framework, or provider significantly likely to change? |
+| Testing | Do domain/use cases need to be tested without starting a framework or database? |
+| Team capacity | Does the team have the capacity to maintain abstractions, module boundaries, and architecture rules? |
+| Organizational overhead | Do the number of interfaces, mappers, and modules solve real problems? |
+| Deployment structure | Does the application run in one process or multiple services? This is a separate deployment decision, not directly derived from layered/onion/clean. |
 
-Một hệ thống không nhất thiết chọn duy nhất một tên kiến trúc cho mọi module. Có thể dùng layered package structure, áp dụng dependency rule của Clean cho use case và giữ domain core theo tư tưởng Onion. Điều cần tránh là trộn các quy tắc mâu thuẫn mà không định nghĩa rõ module nào tuân theo quy tắc nào.
+A system does not have to choose a single architectural label for every module. You can use a layered package structure, apply Clean's dependency rule for use cases, and keep the domain core following Onion principles. What to avoid is mixing conflicting rules without clearly defining which module follows which rules.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-- **Cho rằng layered luôn phụ thuộc từ trên xuống:** đó là một biến thể phổ biến; layered hiện đại có thể đảo chiều phụ thuộc bằng port và adapter.
-- **Cho rằng Onion và Clean là hai tên hoàn toàn đồng nghĩa:** chúng chia sẻ dependency direction hướng vào trong, nhưng cách nhấn mạnh domain core, use case boundary và interface adapter có khác biệt.
-- **Cho rằng domain phải chứa toàn bộ nghiệp vụ:** domain giữ quy tắc và bất biến; application vẫn điều phối use case và các tác động bên ngoài.
-- **Cho rằng vòng tròn đồng nghĩa với deployment tier:** các vòng là vùng logic; chúng có thể cùng nằm trong một JVM hoặc được phân phối theo nhu cầu triển khai riêng.
-- **Cho rằng interface nào cũng phải nằm ở domain:** đặt abstraction nơi có trách nhiệm sở hữu hợp đồng; port có thể thuộc application hoặc domain tùy ngữ nghĩa.
-- **Cho rằng dependency injection tự làm source dependency hướng vào trong:** container chỉ cung cấp object; hướng phụ thuộc được quyết định bởi các kiểu mà mã nguồn tham chiếu.
-- **Tạo quá nhiều abstraction:** interface và mapper chỉ có ích khi bảo vệ ranh giới, biểu đạt hợp đồng hoặc hỗ trợ một nhu cầu thay đổi/kiểm thử cụ thể.
+- **Assuming layered always depends top-down:** that is a common variant; modern layered can invert dependencies using ports and adapters.
+- **Assuming Onion and Clean are completely synonymous:** they share an inward dependency direction, yet differ in how they emphasize the domain core, use-case boundaries, and interface adapters.
+- **Assuming the domain must contain all business logic:** the domain holds rules and invariants; application still orchestrates use cases and external effects.
+- **Assuming rings equate to deployment tiers:** rings are logical zones; they can coexist in one JVM or be distributed according to separate deployment needs.
+- **Assuming every interface must live in the domain:** place abstractions where contract ownership belongs; ports can live in application or domain depending on semantics.
+- **Assuming dependency injection automatically makes source dependencies point inward:** the container only supplies objects; dependency direction is determined by the types referenced in source code.
+- **Creating too many abstractions:** interfaces and mappers are only useful when they protect a boundary, express a contract, or support a concrete change/testing need.
 
-## 9. Cách đánh giá và tiến hóa từ layered
+## 9. How to evaluate and evolve from layered
 
-Khi một ứng dụng layered bắt đầu khó thay đổi, không cần viết lại toàn bộ kiến trúc ngay. Hãy đánh giá từng ranh giới:
+When a layered application starts becoming hard to change, you do not need to rewrite the whole architecture at once. Evaluate one boundary at a time:
 
-1. Xác định domain rule hoặc use case nào đang phụ thuộc trực tiếp vào framework, ORM hoặc lớp persistence.
-2. Xác định hợp đồng mà application/domain thực sự cần, ví dụ repository port, clock, payment gateway hoặc notification sender.
-3. Đặt abstraction ở phía sở hữu nhu cầu; chuyển implementation kỹ thuật sang adapter bên ngoài.
-4. Thay các lời gọi trực tiếp bằng constructor injection và nối adapter tại composition root.
-5. Chuyển đổi DTO/persistence entity tại boundary để model nội bộ không bị schema hoặc giao thức chi phối.
-6. Thêm test kiến trúc để kiểm tra hướng phụ thuộc, unit test cho domain/use case và integration test cho adapter.
-7. Tiến hóa từng use case hoặc module, đo xem abstraction có làm thiết kế dễ thay đổi hơn không.
+1. Identify which domain rules or use cases directly depend on frameworks, ORMs, or persistence classes.
+2. Identify the contracts application/domain actually need, such as a repository port, clock, payment gateway, or notification sender.
+3. Place the abstraction on the side that owns the need; move technical implementations to an outer adapter.
+4. Replace direct calls with constructor injection and wire adapters at the composition root.
+5. Convert DTOs/persistence entities at boundaries so internal models are not dictated by schemas or protocols.
+6. Add architecture tests to verify dependency direction, unit tests for domain/use cases, and integration tests for adapters.
+7. Evolve one use case or module at a time, measuring whether abstractions make the design easier to change.
 
-Ví dụ, một ứng dụng ban đầu có ApplicationService import trực tiếp JpaRepository. Có thể bắt đầu bằng cách định nghĩa interface repository theo nhu cầu use case, cho adapter JPA triển khai interface đó và inject qua constructor. Domain/use case được kiểm thử bằng fake repository; adapter được kiểm thử riêng với database thử nghiệm. Đây là bước tiến hóa theo dependency inversion mà không cần thay đổi cách đóng gói hay triển khai ứng dụng.
+For example, an application may initially have an `ApplicationService` importing a `JpaRepository` directly. You can begin by defining a repository interface tailored to the use case's needs, having the JPA adapter implement it, and injecting it via constructor. Domain/use cases are tested with fake repositories; adapters are tested separately against a test database. This is an evolutionary step via dependency inversion without changing how the application is packaged or deployed.
 
-## 10. Checklist review hướng phụ thuộc
+## 10. Dependency direction review checklist
 
-Khi chọn hoặc review layered, onion hay clean, hãy tự hỏi:
+When selecting or reviewing layered, onion, or clean, ask yourself:
 
-- Mỗi layer/vòng có trách nhiệm rõ ràng không?
-- Mã nguồn ở phía trong có import framework, ORM hoặc adapter bên ngoài không?
-- Hợp đồng repository/gateway được đặt ở nơi sở hữu nhu cầu hay bị đặt theo vị trí công nghệ?
-- Adapter triển khai hợp đồng và được nối ở composition root chưa?
-- Controller có phụ thuộc vào use case boundary thay vì tự điều phối domain và persistence không?
-- Domain có bảo vệ bất biến mà không cần biết HTTP hoặc database không?
-- Runtime call flow có được phân biệt với source dependency graph không?
-- DTO, domain model và persistence model có bị trộn thành một kiểu chỉ vì tiện không?
-- Quy tắc phụ thuộc có được kiểm tra tự động và có thể giải thích cho nhóm không?
-- Độ phức tạp của abstraction có tương xứng với nhu cầu thay đổi và kiểm thử không?
+- Does each layer/ring have a clear responsibility?
+- Does inner source code import frameworks, ORMs, or external adapters?
+- Are repository/gateway contracts placed where the need is owned, or placed by technology location?
+- Do adapters implement contracts and get wired at the composition root?
+- Do controllers depend on use case boundaries rather than orchestrating domain and persistence themselves?
+- Does the domain protect invariants without knowing about HTTP or the database?
+- Is runtime call flow distinguished from the source dependency graph?
+- Are DTOs, domain models, and persistence models collapsed into a single type merely for convenience?
+- Are dependency rules automatically verified and explainable to the team?
+- Is the complexity of abstractions proportional to change and testing needs?
 
-Layered, Onion và Clean đều có thể hỗ trợ một ứng dụng dễ bảo trì nếu ranh giới trách nhiệm và hướng phụ thuộc được xác định rõ. Layered cung cấp cách chia trách nhiệm dễ tiếp cận; Onion nhấn mạnh domain core; Clean làm rõ use case và các interface adapter. Khi lựa chọn, hãy xem xét mức độ nghiệp vụ, cách thay đổi hạ tầng, các boundary cần kiểm soát và chi phí duy trì. Không chọn chỉ theo tên kiến trúc hoặc hình vẽ; hãy chọn quy tắc phụ thuộc mà nhóm có thể thực thi và kiểm tra trong chính hệ thống.
+Layered, Onion, and Clean can all support a maintainable application when responsibility boundaries and dependency directions are clearly defined. Layered provides an approachable split of responsibilities; Onion emphasizes the domain core; Clean clarifies use cases and interface adapters. When choosing, examine business complexity, how infrastructure changes, which boundaries require control, and maintenance costs. Do not choose merely by architecture name or diagram shape; choose dependency rules that your team can enforce and verify in the actual system.

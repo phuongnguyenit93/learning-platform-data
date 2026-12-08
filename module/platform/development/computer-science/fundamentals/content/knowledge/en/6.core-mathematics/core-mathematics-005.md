@@ -1,145 +1,145 @@
-# Dãy, tổng, tích và những quy luật tăng trưởng cơ bản
+# Sequences, Sums, Products, and Fundamental Growth Laws
 
-> **Chương:** Toán học cốt lõi  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Core Mathematics  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting with how programs operate on operating systems, networks, databases, and real-world problems.
 
-Giả sử một chương trình phải xử lý một triệu bản ghi. Nếu số bước tăng **tuyến tính** theo số bản ghi, tăng dữ liệu gấp đôi thường khiến khối lượng công việc tăng khoảng gấp đôi. Nếu chương trình cần so sánh **mọi cặp bản ghi**, số công việc có thể tăng xấp xỉ gấp bốn. Còn nếu mỗi bước loại bỏ một nửa dữ liệu còn phải xét, số bước chỉ tăng thêm khoảng một khi kích thước đầu vào gấp đôi. Những khác biệt này bắt nguồn từ các quy luật của **dãy, tổng, tích và hàm tăng trưởng**.
+Suppose a program processes one million records. If the number of steps grows **linearly** with the number of records, doubling the data roughly doubles the amount of work. If the program compares **every pair of records**, work grows roughly fourfold. And if each step eliminates half of the remaining data, the step count increases by only about one when the input size doubles. These differences come from the laws of **sequences, sums, products, and growth functions**.
 
-Bài học cung cấp công cụ toán học để trả lời câu hỏi “Cần bao nhiêu bước khi dữ liệu lớn lên?”, không phụ thuộc vào một ngôn ngữ lập trình cụ thể. Đây là cầu nối từ toán học đến thuật toán, cấu trúc dữ liệu, độ phức tạp, hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson provides the mathematical tools to answer "How many steps are needed as data grows?", independent of any specific programming language. It bridges mathematics to algorithms, data structures, complexity, operating systems, networks, and databases.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Đọc và viết dãy số bằng chỉ số; phân biệt số hạng, độ dài và chỉ số bắt đầu.
-2. Nhận diện cấp số cộng, cấp số nhân và các dãy được định nghĩa truy hồi.
-3. Tính tổng bằng ký hiệu \(\sum\), tích bằng \(\prod\), cùng những công thức cơ bản.
-4. Giải thích bằng trực giác hoặc chứng minh ngắn các tổng \(1+2+\cdots+n\), tổng cấp số nhân và tổng điều hòa.
-5. Phân biệt tốc độ tăng trưởng \(1\), \(\log n\), \(n\), \(n\log n\), \(n^2\), \(2^n\) và \(n!\).
-6. Dùng các công cụ đó để phân tích vòng lặp và những truy hồi đơn giản, đồng thời biết giới hạn của mô hình độ phức tạp.
+1. Read and write number sequences using indices; distinguish terms, lengths, and starting indices.
+2. Recognize arithmetic progressions, geometric progressions, and recursively defined sequences.
+3. Evaluate sums using \(\sum\), products using \(\prod\), and basic identities.
+4. Explain intuitively or prove concisely the sums \(1+2+\cdots+n\), geometric sums, and harmonic sums.
+5. Distinguish growth rates \(1\), \(\log n\), \(n\), \(n\log n\), \(n^2\), \(2^n\), and \(n!\).
+6. Use these tools to analyze loops and simple recurrences while understanding the limits of complexity models.
 
-## 1. Dãy là gì? Giá trị phụ thuộc vào vị trí
+## 1. What Is a Sequence? Values Depending on Position
 
-Một **dãy** (*sequence*) là tập hợp các giá trị có **thứ tự** và được đánh chỉ số. Ví dụ:
+A **sequence** is an **ordered** collection of values indexed by position. For example:
 
 \[
 2,\ 5,\ 8,\ 11,\ 14,\dots
 \]
 
-Ta có thể ký hiệu \(a_0=2\), \(a_1=5\), \(a_2=8\), ... và dùng công thức:
+We can write \(a_0=2\), \(a_1=5\), \(a_2=8\), ... and use the formula:
 
 \[
 a_k=2+3k,\qquad k=0,1,2,\dots
 \]
 
-**Chỉ số** \(k\) cho biết vị trí; **giá trị** \(a_k\) là phần tử tại vị trí đó. Không nên nhầm \(a_k\) với \(k\). Trong lập trình, mảng thường đánh chỉ số từ **0**, còn nhiều công thức toán học đánh chỉ số từ **1**; cả hai đều đúng nếu ghi rõ phạm vi.
+The **index** \(k\) indicates position; the **value** \(a_k\) is the term at that position. Do not confuse \(a_k\) with \(k\). In programming, arrays are usually **0-indexed**, while many mathematical formulas start indexing at **1**; both are valid as long as the range is stated.
 
-| Chỉ số \(k\) | 0 | 1 | 2 | 3 | 4 |
+| Index \(k\) | 0 | 1 | 2 | 3 | 4 |
 |---:|---:|---:|---:|---:|---:|
-| Số hạng \(a_k=2+3k\) | 2 | 5 | 8 | 11 | 14 |
+| Term \(a_k=2+3k\) | 2 | 5 | 8 | 11 | 14 |
 
-### 1.1. Hai cách mô tả một dãy
+### 1.1. Two Ways to Describe a Sequence
 
-**Công thức tường minh** cho phép tính trực tiếp số hạng theo chỉ số:
+An **explicit formula** lets you compute a term directly from its index:
 
 \[
 a_k=2+3k.
 \]
 
-**Quy tắc truy hồi** xác định số hạng dựa vào số hạng trước:
+A **recurrence relation** defines each term using preceding terms:
 
 \[
 a_0=2,\qquad a_{k+1}=a_k+3.
 \]
 
-Hai cách cho cùng dãy. Công thức tường minh hữu ích khi muốn lấy ngay phần tử thứ \(k\); truy hồi gần với cách triển khai vòng lặp hoặc mô hình một trạng thái được cập nhật qua từng bước.
+Both describe the same sequence. An explicit formula is convenient for jumping straight to the \(k\)-th term; a recurrence closely matches a loop implementation or a model of state updated step by step.
 
-Ví dụ truy hồi không đơn giản như cấp số cộng là dãy Fibonacci:
+A recurrence less simple than an arithmetic progression is the Fibonacci sequence:
 
 \[
 F_0=0,\quad F_1=1,\quad F_n=F_{n-1}+F_{n-2}\ \ (n\ge2).
 \]
 
-Các số hạng đầu là **0, 1, 1, 2, 3, 5, 8, ...**. Công thức này mô tả quan hệ giữa các số hạng, nhưng **không tự nói** phải tính chúng bằng đệ quy hay vòng lặp: cùng một dãy có thể được tính bằng những thuật toán có chi phí rất khác nhau.
+The first terms are **0, 1, 1, 2, 3, 5, 8, ...**. The formula states the relationship among terms, yet **does not specify** whether to compute them via recursion or iteration: the same sequence can be computed by algorithms with vastly different costs.
 
-### 1.2. Dãy hữu hạn và dãy vô hạn
+### 1.2. Finite and Infinite Sequences
 
-Một dãy hữu hạn có \(n\) phần tử, ví dụ \(a_0,a_1,\ldots,a_{n-1}\). Một dãy vô hạn tiếp tục cho mọi chỉ số trong miền đã quy định. Khi viết tổng hay tích, phải làm rõ số hạng bắt đầu và kết thúc.
+A finite sequence has \(n\) elements, e.g., \(a_0,a_1,\ldots,a_{n-1}\). An infinite sequence continues for every index in its defined domain. When writing sums or products, clarify the starting and ending indices.
 
-Hai cách viết:
+The two expressions:
 
 \[
-\sum_{i=0}^{n-1} a_i \qquad\text{và}\qquad
+\sum_{i=0}^{n-1} a_i \qquad\text{and}\qquad
 \sum_{i=1}^{n} a_i
 \]
 
-đều có **n số hạng**, nhưng chúng lấy **các chỉ số khác nhau**. Nếu \(a_i=i\), tổng thứ nhất là \(0+1+\cdots+(n-1)\), còn tổng thứ hai là \(1+2+\cdots+n\). Sai lệch ở ranh giới chỉ số là nguồn phổ biến của lỗi *off-by-one* trong thuật toán.
+both have **n terms**, yet they use **different indices**. If \(a_i=i\), the first sum is \(0+1+\cdots+(n-1)\), while the second is \(1+2+\cdots+n\). Index boundary mismatches are a common source of *off-by-one* bugs in algorithms.
 
-## 2. Cấp số cộng: mỗi bước thêm một lượng cố định
+## 2. Arithmetic Progressions: Adding a Fixed Amount Each Step
 
-**Cấp số cộng** (*arithmetic progression*) là dãy có hiệu giữa hai số hạng liên tiếp bằng một hằng số \(d\):
+An **arithmetic progression** is a sequence where the difference between consecutive terms is a constant \(d\):
 
 \[
 a_{k+1}-a_k=d.
 \]
 
-Nếu bắt đầu tại \(a_0\), số hạng thứ \(k\) là:
+Starting from \(a_0\), the \(k\)-th term is:
 
 \[
 \boxed{a_k=a_0+kd.}
 \]
 
-Ví dụ dãy **3, 7, 11, 15, 19** có \(a_0=3\), \(d=4\); số hạng thứ năm theo cách đếm từ một (chỉ số \(k=4\)) là \(3+4\times4=19\).
+For example, the sequence **3, 7, 11, 15, 19** has \(a_0=3\), \(d=4\); the fifth term in 1-based counting (index \(k=4\)) is \(3+4\times4=19\).
 
-### 2.1. Tổng n số hạng đầu của cấp số cộng
+### 2.1. Sum of the First n Terms of an Arithmetic Progression
 
-Với \(n\ge0\) số hạng \(a_0,\ldots,a_{n-1}\):
+For \(n\ge0\) terms \(a_0,\ldots,a_{n-1}\):
 
 \[
 S_n=a_0+a_1+\cdots+a_{n-1}
 =\frac{n\bigl(2a_0+(n-1)d\bigr)}{2}.
 \]
 
-Cũng có thể viết:
+Equivalently:
 
 \[
 \boxed{S_n=\frac{n(a_0+a_{n-1})}{2}.}
 \]
 
-Cách hiểu trực quan: ghép số hạng đầu với số hạng cuối, số thứ hai với số áp cuối; mỗi cặp có cùng tổng \(a_0+a_{n-1}\). Công thức vẫn đúng khi \(n\) lẻ vì số hạng giữa bằng trung bình của đầu và cuối.
+Intuition: pair the first term with the last term, the second with the second-to-last; every pair shares the same sum \(a_0+a_{n-1}\). The formula still holds when \(n\) is odd because the middle term equals the average of the first and last.
 
-Với dãy **3, 7, 11, 15, 19**:
+For **3, 7, 11, 15, 19**:
 
 \[
 S_5=\frac{5(3+19)}2=55.
 \]
 
-Trong lập trình, dãy tăng đều thường xuất hiện khi duyệt các chỉ số theo bước nhảy cố định, tăng bộ đếm, tạo lịch lấy mẫu hoặc phân chia một khoảng thành các mốc cách đều nhau.
+In programming, uniformly spaced sequences arise when stepping through indices with a fixed stride, incrementing counters, scheduling periodic samples, or dividing an interval into equal ticks.
 
-## 3. Cấp số nhân: mỗi bước nhân một tỷ lệ cố định
+## 3. Geometric Progressions: Multiplying by a Fixed Ratio Each Step
 
-**Cấp số nhân** (*geometric progression*) là dãy mà mỗi số hạng sau bằng số trước nhân với một hằng số \(r\):
+A **geometric progression** is a sequence where each term equals the previous term multiplied by a constant \(r\):
 
 \[
 b_{k+1}=r b_k,\qquad b_k=b_0 r^k.
 \]
 
-Ví dụ với \(b_0=2\), \(r=3\), ta được **2, 6, 18, 54, ...**. Số hạng thứ tư (chỉ số 3) là \(2\times3^3=54\).
+For example, with \(b_0=2\) and \(r=3\), we get **2, 6, 18, 54, ...**. The fourth term (index 3) is \(2\times3^3=54\).
 
-### 3.1. Tổng hữu hạn của cấp số nhân
+### 3.1. Finite Sum of a Geometric Progression
 
-Với \(n\) số hạng đầu, \(r\ne1\):
+For the first \(n\) terms with \(r\ne1\):
 
 \[
 G_n=b_0+b_0r+\cdots+b_0r^{n-1}
 =b_0\,\frac{1-r^n}{1-r}.
 \]
 
-Một cách viết tương đương là:
+An equivalent form is:
 
 \[
 \boxed{G_n=b_0\,\frac{r^n-1}{r-1}\quad(r\ne1).}
 \]
 
-**Chứng minh ngắn:** lấy \(G_n=b_0+b_0r+\cdots+b_0r^{n-1}\), nhân hai vế với \(r\), rồi trừ:
+**Short proof:** write \(G_n=b_0+b_0r+\cdots+b_0r^{n-1}\), multiply both sides by \(r\), and subtract:
 
 \[
 \begin{aligned}
@@ -149,163 +149,163 @@ G_n-rG_n&=b_0-b_0r^n,\\
 \end{aligned}
 \]
 
-Chia cho \(1-r\) khi \(r\ne1\) cho công thức đã nêu.
+Dividing by \(1-r\) when \(r\ne1\) gives the formula above.
 
-Nếu **\(r=1\)**, tất cả số hạng bằng \(b_0\), nên **\(G_n=nb_0\)**. Không được thế \(r=1\) vào phân thức có mẫu \(1-r\).
+If **\(r=1\)**, every term equals \(b_0\), so **\(G_n=nb_0\)**. Never plug \(r=1\) into a fraction with denominator \(1-r\).
 
-Với **2, 6, 18, 54**, tổng là:
+For **2, 6, 18, 54**, the sum is:
 
 \[
 G_4=2\frac{3^4-1}{3-1}=2\times40=80.
 \]
 
-### 3.2. Tổng các lũy thừa của 2
+### 3.2. Sum of Powers of 2
 
-Trường hợp đặc biệt rất thường gặp:
+A particularly frequent special case:
 
 \[
 \boxed{1+2+4+\cdots+2^{k-1}=2^k-1,\qquad k\ge0.}
 \]
 
-Ví dụ \(1+2+4+8=15=2^4-1\). Đây là công thức giúp đếm tổng số nút của một cây nhị phân đầy đủ theo số tầng, hoặc tổng kích thước dữ liệu khi một bộ đệm được nhân đôi nhiều lần.
+For example, \(1+2+4+8=15=2^4-1\). This formula counts total nodes in a complete binary tree by depth, or total data copied when a buffer doubles repeatedly.
 
-Khi \(r>1\), **số hạng cuối chi phối quy mô tổng**: đối với \(r\) cố định, \(G_n\) tăng cùng bậc với \(r^n\) khi \(b_0>0\). Khi \(0<r<1\), các số hạng nhỏ dần; tổng hữu hạn bị chặn và tiến gần một giá trị giới hạn:
+When \(r>1\), **the last term dominates the sum**: for fixed \(r\), \(G_n\) grows on the same order as \(r^n\) when \(b_0>0\). When \(0<r<1\), terms shrink; the finite sum is bounded and approaches a limit:
 
 \[
 \sum_{k=0}^{\infty} b_0r^k=\frac{b_0}{1-r}
-\quad\text{nếu }|r|<1.
+\quad\text{if }|r|<1.
 \]
 
-Đây là **tổng vô hạn** có điều kiện hội tụ, khác với tổng hữu hạn. Nếu \(|r|\ge1\), không thể áp dụng công thức tổng vô hạn này một cách tổng quát.
+This is an **infinite series** with a convergence condition, distinct from a finite sum. If \(|r|\ge1\), this infinite-sum formula cannot be applied in general.
 
-## 4. Ký hiệu tổng \(\sum\): viết gọn và đếm chính xác
+## 4. Summation Notation \(\sum\): Concise Writing and Exact Counting
 
-Ký hiệu:
+The notation:
 
 \[
 \sum_{i=a}^{b} f(i)
 \]
 
-nghĩa là cộng các giá trị \(f(a),f(a+1),\ldots,f(b)\) khi \(a\le b\) và bước tăng mặc định là 1.
+means adding the values \(f(a),f(a+1),\ldots,f(b)\) when \(a\le b\) with default step 1.
 
-Ví dụ:
+Example:
 
 \[
 \sum_{i=1}^{4}i^2
 =1^2+2^2+3^2+4^2=30.
 \]
 
-Trong phân tích thuật toán, tổng dùng để mô tả số thao tác tích lũy qua các lần lặp. Nếu vòng thứ \(i\) thực hiện \(f(i)\) phép toán, tổng số phép toán là \(\sum f(i)\).
+In algorithm analysis, sums represent cumulative operations across iterations. If iteration \(i\) performs \(f(i)\) operations, total operations equal \(\sum f(i)\).
 
-### 4.1. Các tính chất cơ bản
+### 4.1. Basic Properties
 
-Với hằng số \(c\):
+For a constant \(c\):
 
 \[
 \sum_{i=a}^{b}c\,f(i)
 =c\sum_{i=a}^{b}f(i).
 \]
 
-Với hai hàm \(f,g\):
+For two functions \(f,g\):
 
 \[
 \sum_{i=a}^{b}\bigl(f(i)+g(i)\bigr)
 =\sum_{i=a}^{b}f(i)+\sum_{i=a}^{b}g(i).
 \]
 
-Và khi có \(n\) số hạng:
+And when there are \(n\) terms:
 
 \[
 \sum_{i=1}^{n}c=cn.
 \]
 
-Cẩn thận: nói chung **tổng không phân phối qua phép nhân** theo cách \(\sum f(i)g(i)=(\sum f(i))(\sum g(i))\). Vế phải chứa thêm nhiều tích chéo nên thường không bằng vế trái.
+Careful: in general **summation does not distribute over multiplication** as \(\sum f(i)g(i)=(\sum f(i))(\sum g(i))\). The right-hand side contains many cross terms and usually differs from the left-hand side.
 
-### 4.2. Tổng rỗng
+### 4.2. Empty Sum
 
-Theo quy ước toán học thông dụng, nếu miền chỉ số **không có phần tử**, tổng bằng **0**:
+By standard mathematical convention, if the index range is **empty**, the sum equals **0**:
 
 \[
 \sum_{i=1}^{0} f(i)=0.
 \]
 
-Điều này phù hợp với vòng lặp không chạy lần nào: nếu biến đếm bắt đầu bằng 0 và không thực hiện phép cộng nào, tổng vẫn là 0. Quy ước giúp các công thức và thuật toán xử lý trường hợp \(n=0\) gọn gàng.
+This matches a loop that executes zero times: if an accumulator starts at 0 and no additions run, the total remains 0. This convention keeps formulas and algorithms clean for \(n=0\).
 
-## 5. Những tổng cơ bản phải nhận ra
+## 5. Fundamental Sums You Must Recognize
 
-### 5.1. Tổng các số nguyên từ 1 đến n
+### 5.1. Sum of Integers from 1 to n
 
 \[
 \boxed{\sum_{i=1}^{n}i=\frac{n(n+1)}2.}
 \]
 
-Ví dụ:
+Example:
 
 \[
 1+2+3+4+5=15=\frac{5\times6}2.
 \]
 
-**Lập luận ghép cặp:** đặt \(S=1+2+\cdots+n\); viết ngược lại \(S=n+(n-1)+\cdots+1\). Cộng theo vị trí có \(n\) cặp, mỗi cặp tổng \(n+1\):
+**Pairing argument:** let \(S=1+2+\cdots+n\); write it reversed as \(S=n+(n-1)+\cdots+1\). Adding term by term yields \(n\) pairs, each summing to \(n+1\):
 
 \[
 2S=n(n+1)\quad\Longrightarrow\quad S=\frac{n(n+1)}2.
 \]
 
-Công thức dùng trực tiếp khi đếm số cặp chỉ số \(i<j\) trong \(n\) phần tử: phần tử đầu ghép với \(n-1\) phần tử, phần tử thứ hai ghép với \(n-2\), ...:
+This formula directly counts index pairs \(i<j\) among \(n\) items: the first pairs with \(n-1\) items, the second with \(n-2\), and so on:
 
 \[
 (n-1)+(n-2)+\cdots+1
 =\frac{n(n-1)}2.
 \]
 
-Đây cũng là số cạnh của đồ thị vô hướng đầy đủ có \(n\) đỉnh, hoặc số cặp không có thứ tự lấy từ \(n\) phần tử phân biệt.
+This is also the number of edges in a complete undirected graph on \(n\) vertices, or the number of unordered pairs chosen from \(n\) distinct items.
 
-### 5.2. Tổng chỉ số bắt đầu từ 0
+### 5.2. Zero-Indexed Sum
 
 \[
 \boxed{\sum_{i=0}^{n-1}i=\frac{n(n-1)}2,\qquad n\ge0.}
 \]
 
-Ví dụ n = 5: \(0+1+2+3+4=10\). Đừng dùng nhầm công thức \(n(n+1)/2\) cho vòng lặp chạy từ **0 đến n−1**.
+For `n = 5`: \(0+1+2+3+4=10\). Do not mistakenly use \(n(n+1)/2\) for a loop running from **0 to n−1**.
 
-### 5.3. Tổng các số lẻ đầu tiên
+### 5.3. Sum of the First Odd Numbers
 
 \[
 \boxed{\sum_{i=0}^{n-1}(2i+1)=n^2.}
 \]
 
-Ví dụ \(1+3+5+7=16=4^2\). Có thể hình dung mỗi số lẻ mới là **dải ô vuông** cần thêm để biến hình vuông cạnh \(n-1\) thành hình vuông cạnh \(n\).
+For example, \(1+3+5+7=16=4^2\). Each new odd number can be pictured as an **L-shaped strip of unit squares** turning an \((n-1)\times(n-1)\) square into an \(n\times n\) square.
 
-### 5.4. Tổng bình phương
+### 5.4. Sum of Squares
 
 \[
 \boxed{\sum_{i=1}^{n}i^2
 =\frac{n(n+1)(2n+1)}6.}
 \]
 
-Ví dụ \(1^2+2^2+3^2+4^2=1+4+9+16=30\). Với n lớn, tử số có bậc \(n^3\), nên tổng này tăng theo **\(\Theta(n^3)\)**.
+For example, \(1^2+2^2+3^2+4^2=1+4+9+16=30\). For large `n`, the numerator has degree \(n^3\), so this sum grows as **\(\Theta(n^3)\)**.
 
-### 5.5. Tổng lập phương
+### 5.5. Sum of Cubes
 
 \[
 \boxed{\sum_{i=1}^{n}i^3
 =\left(\frac{n(n+1)}2\right)^2.}
 \]
 
-Ví dụ \(1+8+27=36=(1+2+3)^2\). Tổng lập phương tăng theo **\(\Theta(n^4)\)**.
+For example, \(1+8+27=36=(1+2+3)^2\). The sum of cubes grows as **\(\Theta(n^4)\)**.
 
-### 5.6. Tổng rút gọn (*telescoping sum*)
+### 5.6. Telescoping Sum
 
-Nếu số hạng có dạng hiệu của hai giá trị liên tiếp:
+If each term is the difference of two consecutive values:
 
 \[
 \sum_{i=1}^{n}\bigl(g(i+1)-g(i)\bigr)
 =g(n+1)-g(1),
 \]
 
-vì các số hạng ở giữa triệt tiêu nhau.
+because intermediate terms cancel out.
 
-Ví dụ:
+Example:
 
 \[
 \sum_{i=1}^{n}\frac{1}{i(i+1)}
@@ -313,173 +313,173 @@ Ví dụ:
 =1-\frac1{n+1}.
 \]
 
-Tổng rút gọn thường xuất hiện khi phân tích sự thay đổi trạng thái: nếu mỗi bước làm đại lượng \(g\) tăng từ \(g(i)\) lên \(g(i+1)\), tổng độ tăng sau nhiều bước chỉ là **mức cuối trừ mức đầu**.
+Telescoping sums arise when analyzing state changes: if step `i` moves quantity \(g\) from \(g(i)\) to \(g(i+1)\), the net change over many steps is simply **final level minus initial level**.
 
-## 6. Tổng điều hòa và tăng trưởng logarit
+## 6. Harmonic Sum and Logarithmic Growth
 
-**Tổng điều hòa** là:
+The **harmonic sum** is:
 
 \[
 H_n=\sum_{i=1}^{n}\frac1i
 =1+\frac12+\frac13+\cdots+\frac1n,\qquad n\ge1.
 \]
 
-Không có công thức đa thức đơn giản như tổng cấp số cộng. Dù có \(n\) số hạng, \(H_n\) tăng rất chậm. Có các chặn hữu ích:
+Unlike arithmetic sums, it has no simple polynomial closed form. Despite having \(n\) terms, \(H_n\) grows very slowly. Useful bounds hold:
 
 \[
 \boxed{\ln(n+1)\le H_n\le1+\ln n,\qquad n\ge1.}
 \]
 
-Các bất đẳng thức có thể thấy bằng cách so sánh diện tích dưới đường cong \(y=1/x\) với các hình chữ nhật chiều rộng 1. Vì hai chặn đều tăng như \(\ln n\), ta có:
+These inequalities follow from comparing the area under \(y=1/x\) with unit-width rectangles. Since both bounds grow like \(\ln n\):
 
 \[
 H_n=\Theta(\log n).
 \]
 
-Trong ký hiệu **\(\Theta\)**, cơ số logarit là một hằng số lớn hơn 1, nên \(\log_2 n\) và \(\ln n\) chỉ khác một hệ số hằng.
+Inside **\(\Theta\)** notation, any fixed logarithm base greater than 1 differs only by a constant factor, so \(\log_2 n\) and \(\ln n\) are equivalent up to a constant multiple.
 
-### 6.1. Vì sao tổng điều hòa xuất hiện trong thuật toán?
+### 6.1. Why Does the Harmonic Sum Appear in Algorithms?
 
-Giả sử một quá trình có nhiều nhóm công việc: ở bước thứ \(i\), chi phí trung bình tỷ lệ với \(1/i\). Tổng chi phí tương ứng \(H_n\), do đó tăng theo logarit thay vì tuyến tính. Một ví dụ khác là các chứng minh kỳ vọng về số lần cập nhật kỷ lục khi quét một hoán vị ngẫu nhiên, với các giả định xác suất phù hợp; xác suất phần tử thứ \(i\) là kỷ lục mới bằng \(1/i\), nên số lần cập nhật kỳ vọng là \(H_n\).
+Suppose a process works across groups where the average cost at step \(i\) is proportional to \(1/i\). Total cost corresponds to \(H_n\), growing logarithmically rather than linearly. Another example is the expected number of maximum-value updates when scanning a random permutation under standard probability assumptions: the \(i\)-th element sets a new record with probability \(1/i\), so the expected number of updates is \(H_n\).
 
-**Phân biệt:** \(\sum_{i=1}^{n}1/i\) là tổng **logarit**, còn \(\sum_{i=1}^{n}i\) là tổng **bậc hai**. Việc có ký hiệu \(\sum\) và \(n\) số hạng không cho biết ngay độ phức tạp; cần xem **giá trị từng số hạng**.
+**Distinction:** \(\sum_{i=1}^{n}1/i\) is a **logarithmic** sum, whereas \(\sum_{i=1}^{n}i\) is a **quadratic** sum. Seeing \(\sum\) with \(n\) terms does not immediately reveal the complexity; you must inspect **the value of each term**.
 
-## 7. Ký hiệu tích \(\prod\): phép nhân lặp có quy luật
+## 7. Product Notation \(\prod\): Patterned Repeated Multiplication
 
-Ký hiệu:
+The notation:
 
 \[
 \prod_{i=a}^{b}f(i)
 =f(a)\times f(a+1)\times\cdots\times f(b).
 \]
 
-Ví dụ:
+Example:
 
 \[
 \prod_{i=1}^{4}i=1\times2\times3\times4=24.
 \]
 
-Các tính chất cần nhớ:
+Properties to remember:
 
-- Nếu một thừa số bằng **0**, toàn bộ tích bằng **0**.
-- Nếu nhân cùng một số \(c\) đúng \(n\) lần, kết quả là **\(c^n\)**.
-- Khi miền chỉ số rỗng, **tích rỗng bằng 1**, vì 1 là phần tử trung hòa của phép nhân; đây là đối ngẫu với tổng rỗng bằng 0.
+- If any factor equals **0**, the entire product equals **0**.
+- Multiplying the same number \(c\) exactly \(n\) times gives **\(c^n\)**.
+- When the index range is empty, the **empty product equals 1**, because 1 is the multiplicative identity; this is dual to the empty sum equaling 0.
 
-### 7.1. Giai thừa (*factorial*)
+### 7.1. Factorial
 
 \[
 \boxed{n!=\prod_{i=1}^{n}i=1\times2\times\cdots\times n,\qquad n\ge1.}
 \]
 
-Quy ước \(0!=1\). Ví dụ:
+By convention, \(0!=1\). Example:
 
 \[
 5!=1\times2\times3\times4\times5=120.
 \]
 
-Giai thừa là số cách **sắp xếp thứ tự \(n\) phần tử phân biệt**. Khi chọn phần tử đầu tiên có \(n\) lựa chọn, tiếp theo có \(n-1\), và cuối cùng còn 1: theo quy tắc nhân, số hoán vị là \(n!\).
+Factorial counts the ways to **order \(n\) distinct elements**. There are \(n\) choices for the first slot, \(n-1\) for the next, down to 1: by the product rule, there are \(n!\) permutations.
 
-Nếu chỉ chọn và sắp xếp \(k\) phần tử trong \(n\) phần tử phân biệt (\(0\le k\le n\)), số cách là:
+If we select and order \(k\) elements out of \(n\) distinct elements (\(0\le k\le n\)), the count is:
 
 \[
 P(n,k)=\frac{n!}{(n-k)!}.
 \]
 
-Nếu chỉ **chọn tập con** gồm \(k\) phần tử mà không quan tâm thứ tự:
+If we only **choose a subset** of \(k\) elements without caring about order:
 
 \[
 \binom{n}{k}=\frac{n!}{k!(n-k)!}.
 \]
 
-Ví dụ chọn 2 người từ 5 người: \(\binom52=10\) nhóm, còn chọn **trưởng nhóm và phó nhóm** theo thứ tự là \(P(5,2)=20\) cách.
+For example, choosing 2 people from 5 gives \(\binom52=10\) pairs, while choosing an ordered **team lead and deputy** gives \(P(5,2)=20\) ways.
 
-### 7.2. Sự tăng trưởng của tích khác tổng
+### 7.2. Products Grow Differently from Sums
 
-Tổng \(1+2+\cdots+n=\Theta(n^2)\), nhưng tích \(1\times2\times\cdots\times n=n!\) tăng nhanh hơn rất nhiều. Một vòng lặp **nhân dồn** đến giai thừa có thể chỉ chạy \(n\) vòng, dù **giá trị kết quả** lớn lên theo \(n!\).
+The sum \(1+2+\cdots+n=\Theta(n^2)\), whereas the product \(1\times2\times\cdots\times n=n!\) grows vastly faster. A loop **multiplying iteratively** up to \(n!\) runs only \(n\) iterations, even though the **resulting value** grows like \(n!\).
 
-Đây là phân biệt thiết yếu:
+This is an essential distinction:
 
-> **Tốc độ tăng của giá trị được tính ra** không tự động bằng **độ phức tạp thời gian để tính giá trị ấy**.
+> **The growth rate of the computed value** does not automatically equal **the time complexity to compute that value**.
 
-Ví dụ, thuật toán nhân lần lượt các số từ 1 đến n dùng **n phép nhân**. Nếu coi mỗi phép nhân có chi phí hằng số, ta đếm được \(O(n)\) bước. Nhưng với số nguyên độ chính xác tùy ý, các giá trị trung gian ngày càng có nhiều chữ số, chi phí mỗi phép nhân cũng tăng; một phân tích theo bit sẽ cần mô hình chi tiết hơn.
+For instance, multiplying integers 1 through `n` performs **n multiplications**. Treating each multiplication as constant cost gives \(O(n)\) steps. However, with arbitrary-precision integers, intermediate values gain more and more digits, so each multiplication costs more; a bit-level analysis requires a finer model.
 
-## 8. Các lớp tăng trưởng cơ bản
+## 8. Fundamental Growth Classes
 
-Trong khoa học máy tính, ta thường quan tâm **mức tăng tương đối khi kích thước đầu vào \(n\) tăng**, thay vì một con số đo được trên một máy cụ thể.
+In computer science, we care about **relative growth as input size \(n\) increases**, rather than a raw timing measured on one specific machine.
 
-| Hàm mẫu | Tên gọi | Hình dung khi \(n\) lớn |
+| Sample function | Name | Intuition when \(n\) is large |
 |---|---|---|
-| \(1\) | Hằng số | Gần như không đổi theo n |
-| \(\log_2 n\) | Logarit | Nhân đôi n chỉ cộng thêm 1 |
-| \(n\) | Tuyến tính | Nhân đôi n thì giá trị gấp đôi |
-| \(n\log_2 n\) | Tuyến tính nhân logarit | Tăng hơn tuyến tính một yếu tố logarit |
-| \(n^2\) | Bậc hai | Nhân đôi n thì giá trị gấp bốn |
-| \(n^3\) | Bậc ba | Nhân đôi n thì giá trị gấp tám |
-| \(2^n\) | Hàm mũ | Tăng n thêm 1 thì giá trị gấp đôi |
-| \(n!\) | Giai thừa | Tăng n thành n+1 thì giá trị nhân thêm n+1 |
+| \(1\) | Constant | Roughly invariant with `n` |
+| \(\log_2 n\) | Logarithmic | Doubling `n` adds only 1 |
+| \(n\) | Linear | Doubling `n` doubles the value |
+| \(n\log_2 n\) | Linearithmic | Grows faster than linear by a log factor |
+| \(n^2\) | Quadratic | Doubling `n` quadruples the value |
+| \(n^3\) | Cubic | Doubling `n` increases the value eightfold |
+| \(2^n\) | Exponential | Incrementing `n` by 1 doubles the value |
+| \(n!\) | Factorial | Increasing `n` to `n+1` multiplies by `n+1` |
 
-Với \(n\) đủ lớn, các hàm này có thứ tự tăng trưởng:
+For sufficiently large \(n\), these functions follow the growth hierarchy:
 
 \[
 1\prec\log n\prec n\prec n\log n\prec n^2\prec n^3\prec2^n\prec n!,
 \]
 
-trong đó \(f\prec g\) có nghĩa \(f(n)/g(n)\to0\) khi \(n\to\infty\), với các hàm đang xét trên miền phù hợp.
+where \(f\prec g\) means \(f(n)/g(n)\to0\) as \(n\to\infty\) on an appropriate domain.
 
-### 8.1. Một bảng số cụ thể
+### 8.1. A Concrete Numerical Table
 
 | \(n\) | \(\log_2 n\) | \(n\) | \(n\log_2 n\) | \(n^2\) | \(2^n\) |
 |---:|---:|---:|---:|---:|---:|
 | 4 | 2 | 4 | 8 | 16 | 16 |
 | 8 | 3 | 8 | 24 | 64 | 256 |
-| 16 | 4 | 16 | 64 | 256 | 65.536 |
-| 32 | 5 | 32 | 160 | 1.024 | 4.294.967.296 |
+| 16 | 4 | 16 | 64 | 256 | 65,536 |
+| 32 | 5 | 32 | 160 | 1,024 | 4,294,967,296 |
 
-Trong bảng này dấu chấm ở **65.536**, **1.024** và **4.294.967.296** là dấu phân tách hàng nghìn, không phải dấu thập phân. Tăng trưởng hàm mũ nhanh chóng vượt xa bậc hai dù các giá trị ban đầu đôi khi bằng nhau.
+In this table, the commas in **65,536**, **1,024**, and **4,294,967,296** are thousands separators. Exponential growth rapidly dwarfs quadratic growth even when small initial values occasionally match.
 
-### 8.2. Nhân đôi đầu vào: một cách so sánh trực giác
+### 8.2. Doubling the Input: An Intuitive Comparison
 
-Với \(n\) lớn:
+For large \(n\):
 
 - **\(f(n)=n\):** \(f(2n)/f(n)=2\).
-- **\(f(n)=n^2\):** tỷ số bằng 4.
-- **\(f(n)=n^3\):** tỷ số bằng 8.
-- **\(f(n)=\log_2 n\):** \(f(2n)=f(n)+1\), nên tỷ số dần tiến tới 1.
-- **\(f(n)=n\log_2 n\):** \(f(2n)=2n(\log_2 n+1)\), nên tỷ số tiến dần tới 2.
-- **\(f(n)=2^n\):** \(f(2n)/f(n)=2^n\), tăng rất nhanh theo n.
+- **\(f(n)=n^2\):** ratio is 4.
+- **\(f(n)=n^3\):** ratio is 8.
+- **\(f(n)=\log_2 n\):** \(f(2n)=f(n)+1\), so the ratio approaches 1.
+- **\(f(n)=n\log_2 n\):** \(f(2n)=2n(\log_2 n+1)\), so the ratio approaches 2.
+- **\(f(n)=2^n\):** \(f(2n)/f(n)=2^n\), growing rapidly with `n`.
 
-Đây là các quy luật của **hàm toán học**, không phải cam kết “chương trình chạy lâu hơn đúng từng ấy lần” trên máy thật. Thời gian chạy còn có hằng số, chi phí cấp phát, truy cập bộ nhớ, cấu trúc dữ liệu và trạng thái hệ thống.
+These are laws of **mathematical functions**, not promises that "a program runs slower by that exact factor" on real hardware. Actual runtime also reflects constant factors, allocation overhead, memory access patterns, data structures, and system load.
 
-## 9. Ký hiệu O, Ω và Θ: mô tả tốc độ tăng không cần biết chính xác thời gian
+## 9. O, Ω, and Θ Notation: Describing Growth Rates Without Exact Timings
 
-Với các hàm \(f(n),g(n)\) không âm khi \(n\) đủ lớn:
+For non-negative functions \(f(n),g(n)\) for sufficiently large \(n\):
 
-- **\(f(n)=O(g(n))\):** tồn tại hằng số \(C>0\) và ngưỡng \(n_0\) để \(f(n)\le Cg(n)\) với mọi \(n\ge n_0\). Đây là **chặn trên tiệm cận**.
-- **\(f(n)=\Omega(g(n))\):** tồn tại hằng số \(c>0\) và ngưỡng \(n_0\) để \(f(n)\ge cg(n)\) với mọi \(n\ge n_0\). Đây là **chặn dưới tiệm cận**.
-- **\(f(n)=\Theta(g(n))\):** đồng thời là \(O(g(n))\) và \(\Omega(g(n))\); hai hàm cùng **bậc tăng trưởng**.
+- **\(f(n)=O(g(n))\):** there exist a constant \(C>0\) and threshold \(n_0\) such that \(f(n)\le Cg(n)\) for all \(n\ge n_0\). This is an **asymptotic upper bound**.
+- **\(f(n)=\Omega(g(n))\):** there exist a constant \(c>0\) and threshold \(n_0\) such that \(f(n)\ge cg(n)\) for all \(n\ge n_0\). This is an **asymptotic lower bound**.
+- **\(f(n)=\Theta(g(n))\):** simultaneously \(O(g(n))\) and \(\Omega(g(n))\); the two functions have the same **asymptotic growth rate**.
 
-Ví dụ:
+Example:
 
 \[
 3n^2+5n+7=\Theta(n^2).
 \]
 
-Với \(n\ge1\), ta có \(3n^2\le 3n^2+5n+7\le15n^2\). Vì vậy, hai hệ số dương cố định chặn biểu thức bởi các bội số của \(n^2\).
+For \(n\ge1\), \(3n^2\le 3n^2+5n+7\le15n^2\). Thus two fixed positive constants sandwich the expression by multiples of \(n^2\).
 
-Một hàm có thể thuộc **nhiều** lớp O: \(n=O(n)\) cũng đúng và \(n=O(n^2)\) cũng đúng. Khi nói một thuật toán “có độ phức tạp \(O(n^2)\)”, đó **không tự động là chặn chặt nhất**. Nếu đã chứng minh cả chặn trên và dưới cùng bậc, ký hiệu \(\Theta\) diễn tả chính xác hơn.
+A function can belong to **multiple** `O` classes: both \(n=O(n)\) and \(n=O(n^2)\) are true. Saying an algorithm "has complexity \(O(n^2)\)" **does not automatically mean it is a tight bound**. When both matching upper and lower bounds are established, \(\Theta\) describes the rate more precisely.
 
-**Lưu ý về trường hợp:** nếu muốn nói trường hợp xấu nhất, trung bình hay tốt nhất, phải **nêu rõ**. Ký hiệu O chỉ nói về chặn trên của **hàm đang phân tích**; nó không tự mang nghĩa “trường hợp xấu nhất”.
+**Note on cases:** to refer to worst-case, average-case, or best-case performance, **state it explicitly**. Big-O merely expresses an upper bound on **the function being analyzed**; it does not inherently mean "worst case".
 
-## 10. Từ dãy và tổng đến đếm vòng lặp
+## 10. From Sequences and Sums to Counting Loop Iterations
 
-Khi đọc một đoạn mã, hãy trả lời hai câu hỏi:
+When reading a piece of code, answer two questions:
 
-1. **Mỗi vòng hoặc mỗi bước làm bao nhiêu công việc?**
-2. **Vòng hoặc bước ấy lặp bao nhiêu lần?**
+1. **How much work does each iteration or step perform?**
+2. **How many times does that loop or step run?**
 
-Sau đó dùng tổng hoặc tích thích hợp để đếm. Các ví dụ dưới đây giả định phép toán cơ bản trên chỉ số có chi phí hằng số, không có I/O và \(n\) là số nguyên không âm.
+Then use an appropriate sum or product to count. The examples below assume basic index operations take constant cost, no I/O occurs, and \(n\) is a non-negative integer.
 
-### 10.1. Vòng lặp tuyến tính
+### 10.1. Linear Loop
 
 ~~~python
 def count_once(n: int) -> int:
@@ -489,15 +489,15 @@ def count_once(n: int) -> int:
     return count
 ~~~
 
-\`range(n)\` với \(n\ge0\) có \(n\) giá trị: \(0,1,\ldots,n-1\). Vì vậy:
+`range(n)` for \(n\ge0\) yields \(n\) values: \(0,1,\ldots,n-1\). Therefore:
 
 \[
 T(n)=\sum_{i=0}^{n-1}1=n=\Theta(n).
 \]
 
-Với \(n=0\), vòng lặp không chạy, trả 0. Đây là trường hợp biên cần nhớ khi suy ra công thức.
+When \(n=0\), the loop does not run and returns 0. Keep this edge case in mind when deriving formulas.
 
-### 10.2. Hai vòng lặp độc lập
+### 10.2. Two Independent Loops
 
 ~~~python
 def count_separate(n: int) -> int:
@@ -509,9 +509,9 @@ def count_separate(n: int) -> int:
     return count
 ~~~
 
-Tổng là \(n+n=2n=\Theta(n)\), **không phải \(n^2\)**. Hai vòng đặt liên tiếp thì cộng chi phí; chỉ khi vòng này chạy bên trong vòng kia, ta mới thường có tích số lần lặp.
+The total is \(n+n=2n=\Theta(n)\), **not \(n^2\)**. Sequential loops add their costs; only when one loop runs inside another do iteration counts typically multiply.
 
-### 10.3. Hai vòng lặp lồng nhau hình chữ nhật
+### 10.3. Two Rectangular Nested Loops
 
 ~~~python
 def count_rectangle(n: int) -> int:
@@ -522,14 +522,14 @@ def count_rectangle(n: int) -> int:
     return count
 ~~~
 
-Với mỗi giá trị \(i\) có \(n\) lượt \(j\), và có \(n\) giá trị \(i\):
+For each value of \(i\), there are \(n\) iterations of \(j\), across \(n\) values of \(i\):
 
 \[
 T(n)=\sum_{i=0}^{n-1}\sum_{j=0}^{n-1}1
 =\sum_{i=0}^{n-1}n=n^2=\Theta(n^2).
 \]
 
-### 10.4. Hai vòng lặp lồng nhau hình tam giác
+### 10.4. Two Triangular Nested Loops
 
 ~~~python
 def count_triangle(n: int) -> int:
@@ -540,16 +540,16 @@ def count_triangle(n: int) -> int:
     return count
 ~~~
 
-Vòng trong chạy lần lượt **0,1,2,...,n−1** lần:
+The inner loop runs **0, 1, 2, ..., n−1** times respectively:
 
 \[
 T(n)=\sum_{i=0}^{n-1}i
 =\frac{n(n-1)}2=\Theta(n^2).
 \]
 
-Với \(n=5\), tổng lượt thực hiện là \(0+1+2+3+4=10\), khác 25 của hình chữ nhật. **Cùng bậc \(\Theta(n^2)\)** không có nghĩa **cùng số thao tác chính xác**.
+For \(n=5\), total iterations equal \(0+1+2+3+4=10\), unlike the 25 of the rectangular loop. **Same \(\Theta(n^2)\) growth order** does not mean **the exact same operation count**.
 
-### 10.5. Vòng lặp nhân đôi
+### 10.5. Doubling Loop
 
 ~~~python
 def count_doublings(n: int) -> int:
@@ -561,15 +561,15 @@ def count_doublings(n: int) -> int:
     return count
 ~~~
 
-Sau \(k\) vòng, \`size = 2**k\`. Khi \(n\ge2\), vòng dừng tại số nguyên \(k\) nhỏ nhất sao cho \(2^k\ge n\), tức:
+After \(k\) iterations, `size = 2**k`. For \(n\ge2\), the loop stops at the smallest integer \(k\) with \(2^k\ge n\), namely:
 
 \[
 k=\lceil\log_2 n\rceil.
 \]
 
-Với \(n=8\), \`size\` lần lượt đổi \(1\to2\to4\to8\), nên có **3 vòng**. Với \(n=9\), cần **4 vòng**. Với \(n=0\) hoặc \(n=1\), vòng không chạy. Do đó, nếu mỗi vòng thực hiện công việc hằng số, ta có **\(\Theta(\log n)\) khi \(n\to\infty\)**.
+For \(n=8\), `size` takes values \(1\to2\to4\to8\), giving **3 iterations**. For \(n=9\), **4 iterations**. For \(n=0\) or \(n=1\), the loop does not run. Hence, if each iteration performs constant work, the cost is **\(\Theta(\log n)\) as \(n\to\infty\)**.
 
-### 10.6. Vòng lặp chia đôi
+### 10.6. Halving Loop
 
 ~~~python
 def count_halvings(n: int) -> int:
@@ -580,80 +580,80 @@ def count_halvings(n: int) -> int:
     return count
 ~~~
 
-Với \(n\ge1\), số vòng là \(\lfloor\log_2 n\rfloor\). Ví dụ \(n=9\): \(9\to4\to2\to1\), chạy 3 vòng. Trường hợp \(n=0\) cũng trả 0, nhưng công thức \(\log_2 0\) **không xác định**; cần xử lý riêng thay vì áp dụng công thức máy móc.
+For \(n\ge1\), the iteration count is \(\lfloor\log_2 n\rfloor\). For example, \(n=9\): \(9\to4\to2\to1\), running 3 iterations. For \(n=0\), it also returns 0, even though \(\log_2 0\) is **undefined**; handle boundaries explicitly rather than applying formulas blindly.
 
-**Ý tưởng chung:** nhân đôi hoặc chia đôi làm kích thước thay đổi theo cấp số nhân, nên **số bước cần để đạt một ngưỡng** thường tăng theo logarit.
+**General idea:** doubling or halving changes size exponentially, so **the number of steps to reach a threshold** typically grows logarithmically.
 
-## 11. Tổng chi phí qua nhiều mức: cây, chia để trị và cấp phát bộ nhớ
+## 11. Total Cost Across Levels: Trees, Divide-and-Conquer, and Memory Allocation
 
-### 11.1. Cấu trúc cây nhị phân đầy đủ
+### 11.1. Complete Binary Tree Structure
 
-Một cây có 1 nút ở mức 0, 2 nút ở mức 1, 4 nút ở mức 2, ... và \(2^{h}\) nút ở mức \(h\) có tổng:
+A tree with 1 node at level 0, 2 nodes at level 1, 4 nodes at level 2, ..., and \(2^{h}\) nodes at level \(h\) has total nodes:
 
 \[
 N=1+2+4+\cdots+2^h=2^{h+1}-1.
 \]
 
-Đây là công thức đếm **nút của cây nhị phân đầy đủ ở mọi mức từ 0 đến h**. Cây nhị phân bất kỳ có thể thiếu nút nên chỉ có tối đa \(2^{h+1}-1\) nút với quy ước chiều cao là mức sâu nhất \(h\).
+This formula counts **nodes of a full binary tree across all levels 0 through h**. An arbitrary binary tree may lack nodes and thus has at most \(2^{h+1}-1\) nodes when height is the deepest level \(h\).
 
-Nếu cấu trúc cây **cân bằng** để số nút tăng gần gấp đôi theo độ sâu, chiều cao thường là \(\Theta(\log N)\). Nhưng nếu cây bị lệch thành một chuỗi, chiều cao có thể là \(\Theta(N)\); không được kết luận mọi cây nhị phân đều có chiều cao logarit.
+If a tree is kept **balanced** so node count roughly doubles per level, its height is typically \(\Theta(\log N)\). However, if the tree degenerates into a chain, height can be \(\Theta(N)\); never assume every binary tree has logarithmic height.
 
-### 11.2. Chia để trị với chi phí n mỗi tầng
+### 11.2. Divide-and-Conquer with Cost n Per Level
 
-Giả sử bài toán kích thước \(n=2^k\) được chia thành **hai bài toán con kích thước n/2**, và phần xử lý ngoài hai lời gọi con mất \(cn\) phép toán:
+Suppose a problem of size \(n=2^k\) splits into **two subproblems of size n/2**, and non-recursive work at that level takes \(cn\) operations:
 
 \[
 T(n)=2T(n/2)+cn,\quad T(1)=d.
 \]
 
-Ở tầng 0 có một bài toán kích thước n, tổng chi phí ngoài đệ quy là \(cn\). Ở tầng 1 có hai bài toán kích thước n/2, tổng chi phí \(2c(n/2)=cn\). Ở tầng 2 có bốn bài toán kích thước n/4, tổng vẫn \(cn\). Có **k = log₂n** tầng chia từ kích thước n xuống 1, và ở tầng lá có \(n\) bài toán cơ sở, tổng chi phí \(dn\).
+At level 0 there is one problem of size `n`, with non-recursive cost \(cn\). At level 1 there are two problems of size `n/2`, totaling \(2c(n/2)=cn\). At level 2 there are four problems of size `n/4`, still totaling \(cn\). There are **k = log₂n** levels splitting from `n` down to 1, and \(n\) base cases at the leaves costing \(dn\).
 
 \[
 T(n)=cn\log_2 n+dn=\Theta(n\log n).
 \]
 
-Đây là một mô hình nền tảng giúp hiểu nhiều thuật toán chia để trị, bao gồm **merge sort** với cách cài đặt và mô hình chi phí phù hợp. Không phải cứ dùng đệ quy là \(O(n\log n)\): số nhánh, kích thước bài toán con và công việc mỗi tầng quyết định kết quả.
+This foundational model explains many divide-and-conquer algorithms, including **merge sort** under standard implementations and cost models. Recursion does not automatically yield \(O(n\log n)\): branching factor, subproblem size, and per-level work determine the outcome.
 
-### 11.3. Dung lượng tăng gấp đôi: tổng các lần sao chép
+### 11.3. Doubling Capacity: Total Copy Operations
 
-Giả sử một mảng động tăng dung lượng theo các mức **1, 2, 4, 8, ...**. Mỗi lần đầy, tạo vùng mới có dung lượng gấp đôi và chép các phần tử cũ. Trước khi chứa được \(n\) phần tử, tổng số phần tử đã chép qua **tất cả các lần mở rộng** bị chặn bởi:
+Suppose a dynamic array grows its capacity through **1, 2, 4, 8, ...**. Each time it fills up, a new buffer of double capacity is allocated and old elements are copied over. Before holding \(n\) elements, total elements copied across **all expansions** are bounded by:
 
 \[
 1+2+4+\cdots+2^{k-1}=2^k-1<2n
 \]
 
-nếu dung lượng cuối là \(2^k\), với \(n\ge2\), \(2^{k-1}<n\) và mô hình bắt đầu dung lượng 1. Chẳng hạn, khi thêm 9 phần tử, lần mở rộng cuối lên dung lượng 16 có thể khiến tổng số phần tử được chép là \(1+2+4+8=15\): lớn hơn 9 nhưng vẫn nhỏ hơn \(2\times9\). Do đó, tổng công việc chép qua quá trình thêm n phần tử là **\(O(n)\)**, dù **một lần thêm riêng lẻ** có thể tốn \(O(n)\) khi phải mở rộng.
+if the final capacity is \(2^k\), with \(n\ge2\), \(2^{k-1}<n\), starting at capacity 1. For example, inserting 9 elements with a final expansion to capacity 16 copies \(1+2+4+8=15\) elements total: more than 9, yet still under \(2\times9\). Thus total copying work over `n` insertions is **\(O(n)\)**, even though **an individual insertion** can cost \(O(n)\) when resizing triggers.
 
-Đây là trực giác của **chi phí trung bình phân bổ** (*amortized cost*): tổng \(O(n)\) công việc chép trải trên \(n\) lần thêm cho chi phí phân bổ \(O(1)\) trên mỗi lần thêm, cùng với chi phí ghi phần tử hằng số. Để đánh giá một thư viện cụ thể, vẫn phải xem chiến lược tăng dung lượng và bảo đảm hiệu năng mà nó công bố.
+This is the intuition behind **amortized cost**: \(O(n)\) total copying spread over \(n\) insertions yields \(O(1)\) amortized cost per insertion alongside constant-time element writes. To evaluate a specific library, check its documented growth strategy and performance guarantees.
 
-## 12. Truy hồi và ước lượng số phép toán
+## 12. Recurrences and Operation Count Estimates
 
-Truy hồi thường phát sinh khi một thuật toán thực hiện một ít công việc tại mỗi bước rồi gọi lại chính nó trên bài toán nhỏ hơn.
+Recurrences arise when an algorithm does some work at each step and calls itself on a smaller problem.
 
-### 12.1. Mỗi bước giảm n đi 1
+### 12.1. Reducing n by 1 Each Step
 
-Nếu:
+If:
 
 \[
 T(n)=T(n-1)+c,\quad T(0)=d,
 \]
 
-thì mở rộng:
+expanding gives:
 
 \[
-T(n)=d+\underbrace{c+c+\cdots+c}_{n\text{ lần}}
+T(n)=d+\underbrace{c+c+\cdots+c}_{n\text{ times}}
 =d+cn=\Theta(n)
 \]
 
-khi \(c>0\). Đây là mô hình đơn giản của thuật toán xử lý một phần tử rồi giảm kích thước còn lại đi 1.
+when \(c>0\). This is the simple model of processing one element and reducing the remaining size by 1.
 
-### 12.2. Mỗi bước giảm n đi 1, nhưng tốn n phép toán
+### 12.2. Reducing n by 1, Doing n Operations Each Step
 
 \[
 T(n)=T(n-1)+cn,\quad T(0)=d.
 \]
 
-Mở rộng:
+Expanding gives:
 
 \[
 T(n)=d+c\sum_{i=1}^{n}i
@@ -661,37 +661,37 @@ T(n)=d+c\sum_{i=1}^{n}i
 =\Theta(n^2)
 \]
 
-khi \(c>0\). Sự khác biệt đến từ **khối lượng công việc của từng bước**, không chỉ số bước.
+when \(c>0\). The difference comes from **the amount of work per step**, not only the step count.
 
-### 12.3. Mỗi bước giảm một nửa
+### 12.3. Halving Each Step
 
 \[
 T(n)=T(\lfloor n/2\rfloor)+c,\quad T(1)=d
 \]
 
-với \(n\ge1\) cho **\(\Theta(\log n)\)** khi n lớn: số lần có thể chia đôi trước khi còn 1 tăng theo logarit. Dạng này thường xuất hiện trong tìm kiếm nhị phân, với giả định mỗi lần chọn phần tử giữa và xác định hướng đi tốn chi phí hằng số.
+for \(n\ge1\) gives **\(\Theta(\log n)\)** for large `n`: the number of halvings before reaching 1 grows logarithmically. This pattern appears in binary search, assuming picking the midpoint and choosing a branch cost constant time.
 
-**Không được áp dụng mọi phương trình truy hồi mà quên điều kiện dừng.** Ví dụ, nếu không xác định \(T(0)\) hay \(T(1)\) và cách làm tròn kích thước, mã có thể không dừng với đầu vào nhỏ.
+**Never apply a recurrence while forgetting base cases.** Without specifying \(T(0)\) or \(T(1)\) and rounding behavior, code might fail to terminate on small inputs.
 
-## 13. Chứng minh công thức bằng quy nạp
+## 13. Proving Formulas by Induction
 
-**Quy nạp toán học** là cách chứng minh một khẳng định đúng với mọi số nguyên \(n\) trong phạm vi đã xác định.
+**Mathematical induction** proves a statement holds for every integer \(n\) in a specified range.
 
-Ví dụ chứng minh:
+Example proof:
 
 \[
 \sum_{i=1}^{n}i=\frac{n(n+1)}2,\qquad n\ge1.
 \]
 
-**Bước cơ sở:** với \(n=1\), vế trái bằng 1 và vế phải bằng \(1(1+1)/2=1\).
+**Base case:** for \(n=1\), the left-hand side is 1 and the right-hand side is \(1(1+1)/2=1\).
 
-**Giả thiết quy nạp:** giả sử công thức đúng với một \(n=k\ge1\):
+**Inductive hypothesis:** assume the formula holds for some \(n=k\ge1\):
 
 \[
 1+2+\cdots+k=\frac{k(k+1)}2.
 \]
 
-**Bước quy nạp:** xét \(n=k+1\):
+**Inductive step:** consider \(n=k+1\):
 
 \[
 \begin{aligned}
@@ -701,25 +701,25 @@ Ví dụ chứng minh:
 \end{aligned}
 \]
 
-Đây là công thức cần chứng minh với \(n=k+1\), nên theo nguyên lý quy nạp, công thức đúng cho mọi \(n\ge1\).
+This matches the formula for \(n=k+1\), so by the principle of induction, the formula holds for all \(n\ge1\).
 
-### 13.1. Vì sao quy nạp liên quan đến vòng lặp?
+### 13.1. Why Does Induction Relate to Loops?
 
-Một **bất biến vòng lặp** có cấu trúc tương tự:
+A **loop invariant** has an analogous structure:
 
-1. Đúng trước vòng lặp đầu tiên (*cơ sở*).
-2. Nếu đúng trước một bước, vẫn đúng sau khi thực hiện bước (*duy trì*).
-3. Khi vòng lặp kết thúc, kết hợp với điều kiện dừng để suy ra kết quả.
+1. Holds before the first iteration (*initialization*).
+2. If it holds before a step, it still holds after executing the step (*maintenance*).
+3. When the loop ends, combine with the termination condition to deduce the result (*termination*).
 
-Ví dụ, sau khi xử lý các chỉ số \(0,1,\dots,k-1\), biến \`total\` bằng \(\sum_{i=0}^{k-1}a_i\). Khẳng định này đúng ban đầu với \(k=0\) vì tổng rỗng bằng 0; sau bước cộng \(a_k\), nó đúng với \(k+1\). Khi \(k=n\), chương trình trả tổng toàn bộ dãy.
+For example, after processing indices \(0,1,\dots,k-1\), `total` equals \(\sum_{i=0}^{k-1}a_i\). This holds initially at \(k=0\) because the empty sum is 0; after adding \(a_k\), it holds for \(k+1\). At \(k=n\), the program returns the sum of the whole sequence.
 
-Quy nạp giúp **chứng minh tính đúng đắn của công thức hoặc thuật toán**; việc vài ví dụ chạy đúng không thay thế chứng minh cho mọi đầu vào hợp lệ.
+Induction **proves correctness of formulas or algorithms**; passing a few test cases does not replace a proof for all valid inputs.
 
-## 14. Thực hành Python: tính dãy, tổng, tích và đếm bước
+## 14. Python Practice: Computing Sequences, Sums, Products, and Step Counts
 
-Các đoạn mã sau là **ví dụ học tập**; chúng minh họa các công thức, không phải kết quả thực thi đã được kiểm chứng trong bài này.
+The snippets below are **educational examples** illustrating the formulas, not benchmarked runtime measurements.
 
-### 14.1. So sánh cách cộng trực tiếp và công thức
+### 14.1. Comparing Direct Summation vs. Formula
 
 ~~~python
 def sum_first_n_loop(n: int) -> int:
@@ -741,9 +741,9 @@ for n in (0, 1, 5, 10, 100):
     assert sum_first_n_loop(n) == sum_first_n_formula(n)
 ~~~
 
-**Mô hình đếm bước:** hàm dùng vòng lặp thực hiện \(n\) phép cộng dồn, còn công thức dùng một số cố định phép nhân, cộng và chia nguyên — \(O(1)\) **theo số phép toán số học cơ bản**, nếu coi những phép toán ấy có chi phí hằng số. Với số nguyên Python lớn tùy ý, phép nhân và lượng bộ nhớ cho số lớn không có chi phí tuyệt đối hằng số theo độ dài bit.
+**Step-count model:** the loop performs \(n\) additions, whereas the formula uses a fixed number of multiplications, additions, and integer divisions — \(O(1)\) **in basic arithmetic operations**, assuming constant cost per operation. For very large arbitrary-precision Python integers, multiplication and storage do not have strictly constant cost in bit length.
 
-### 14.2. Cấp số cộng và cấp số nhân
+### 14.2. Arithmetic and Geometric Progressions
 
 ~~~python
 def arithmetic_sequence(first: int, difference: int, count: int):
@@ -763,9 +763,9 @@ assert geometric_sequence(2, 3, 4) == [2, 6, 18, 54]
 assert arithmetic_sequence(3, 4, 0) == []
 ~~~
 
-Tạo danh sách \(n\) phần tử cần **\(\Omega(n)\) không gian cho chính các phần tử** trong mô hình phần tử có kích thước cố định. Nếu chỉ cần tính một số hạng \(a_k\), ta có thể dùng công thức trực tiếp mà không cần xây dựng cả dãy.
+Building a list of \(n\) elements requires **\(\Omega(n)\) space for the elements themselves** in a fixed-size element model. If only one term \(a_k\) is needed, compute it directly by formula without materializing the entire sequence.
 
-### 14.3. Tính giai thừa theo vòng lặp
+### 14.3. Computing Factorial Iteratively
 
 ~~~python
 def factorial(n: int) -> int:
@@ -782,9 +782,9 @@ assert factorial(1) == 1
 assert factorial(5) == 120
 ~~~
 
-Ở đây \`product\` bắt đầu bằng 1 vì **tích rỗng bằng 1**. Nếu bắt đầu bằng 0 thì mọi kết quả đều bằng 0, bất kể các thừa số sau là gì.
+Here `product` starts at 1 because the **empty product equals 1**. Starting at 0 would make every result 0 regardless of subsequent factors.
 
-### 14.4. Đếm các phép so sánh cặp
+### 14.4. Counting Pairwise Comparisons
 
 ~~~python
 def count_unordered_pairs(n: int) -> int:
@@ -799,102 +799,102 @@ for n in (0, 1, 2, 5, 10):
     assert count_unordered_pairs(n) == n * (n - 1) // 2
 ~~~
 
-Với \(n\) phần tử phân biệt được đánh chỉ số, đoạn mã đếm từng cặp \(i<j\) đúng một lần. Công thức phù hợp với tổng **\((n-1)+(n-2)+\cdots+1\)**. Trường hợp \(n=0\) và \(n=1\) đều có 0 cặp.
+For \(n\) distinct indexed items, this snippet counts each pair \(i<j\) once. The formula matches **\((n-1)+(n-2)+\cdots+1\)**. Both \(n=0\) and \(n=1\) yield 0 pairs.
 
-## 15. Từ toán học đến lựa chọn thiết kế phần mềm
+## 15. From Mathematics to Software Design Choices
 
-### 15.1. Thuật toán và cấu trúc dữ liệu
+### 15.1. Algorithms and Data Structures
 
-Nếu thường xuyên tìm kiếm một phần tử, việc lựa chọn cấu trúc dữ liệu có thể đổi quy luật tăng trưởng. Quét một danh sách chưa có cấu trúc hỗ trợ tra cứu thường cần xét đến **n phần tử** ở trường hợp xấu nhất; tìm kiếm nhị phân trên dãy **đã sắp xếp** chỉ cần số lượt so sánh tăng theo **\(\log n\)**. Nhưng chi phí sắp xếp ban đầu và cập nhật dữ liệu phải được tính nếu đang so sánh cả quy trình.
+If an element is searched frequently, choosing the right data structure can change the growth law. Scanning an unstructured list typically examines up to **n elements** in the worst case; binary search on a **sorted** array needs only **\(\log n\)** comparisons. However, initial sorting and update costs must be included when comparing an entire workflow.
 
-Một bảng băm có thể cho chi phí tra cứu kỳ vọng gần hằng số theo mô hình phù hợp, nhưng không được khẳng định mọi thao tác và mọi đầu vào đều \(O(1)\). Dãy và tổng giúp mô tả từng loại chi phí một cách có điều kiện.
+A hash table can offer near-constant expected lookup cost under suitable models, yet one cannot claim every operation on every input is `O(1)`. Sequences and sums help state each type of cost conditionally.
 
-### 15.2. Hệ điều hành và bộ nhớ
+### 15.2. Operating Systems and Memory
 
-Một chương trình cấp phát bộ đệm tăng dần có thể tạo ra nhiều lần sao chép. Nếu mở rộng từng đơn vị dung lượng và sao chép toàn bộ dữ liệu ở mỗi lần, tổng công việc có thể như \(1+2+\cdots+n=\Theta(n^2)\). Nếu mở rộng theo lũy thừa 2, tổng sao chép có thể bị chặn theo **cấp số nhân**, cho chi phí tổng tuyến tính trong mô hình phù hợp.
+A program growing a buffer incrementally can trigger repeated copies. Growing by a fixed unit and copying all data each time can yield \(1+2+\cdots+n=\Theta(n^2)\) total work. Growing by powers of 2 bounds total copying by a **geometric series**, giving linear total cost in the appropriate model.
 
-Tuy nhiên, số thao tác sao chép không phải toàn bộ thời gian hệ điều hành quan sát được: cấp phát, phân trang, truy cập đĩa, bộ nhớ đệm và tải của hệ thống đều có thể làm thay đổi số đo.
+However, copy operations are not the entire runtime observed by the OS: allocation, paging, disk access, CPU caches, and system load all affect measurements.
 
-### 15.3. Mạng máy tính
+### 15.3. Computer Networks
 
-Giả sử gửi \(n\) gói và mỗi gói có phần chi phí xử lý cố định: tổng số lượt xử lý là tuyến tính. Nếu giao thức hoặc chương trình tạo ra một lượt trao đổi giữa **mọi cặp nút**, tổng số cặp là \(n(n-1)/2\), tăng bậc hai. Dãy và tổng giúp dự đoán quy mô trao đổi, nhưng để tính thời gian thực tế cần thêm độ trễ, thông lượng, số kết nối đồng thời và các giới hạn mạng.
+Sending \(n\) packets with a fixed per-packet processing cost yields linear total processing. If a protocol or program exchanges messages between **every pair of nodes**, the pair count is \(n(n-1)/2\), growing quadratically. Sequences and sums predict communication volume, while actual latency also depends on round-trip time, throughput, concurrent connections, and network limits.
 
-### 15.4. Cơ sở dữ liệu
+### 15.4. Databases
 
-Quét tất cả \(n\) hàng để áp dụng một phép kiểm tra hằng số trên mỗi hàng có mô hình công việc **\(\Theta(n)\)** theo số hàng đọc. Kết hợp mỗi hàng của bảng A có \(n\) hàng với mỗi hàng của bảng B có \(m\) hàng có thể tạo **\(nm\)** cặp ứng viên trong mô hình lồng vòng; nhưng một hệ quản trị cơ sở dữ liệu thực có thể chọn kế hoạch khác (ví dụ sử dụng chỉ mục hoặc hash join).
+Scanning all \(n\) rows to apply a constant-time predicate models as **\(\Theta(n)\)** work in rows read. Combining every row of an `n`-row table A with every row of an `m`-row table B can produce **\(nm\)** candidate pairs under a nested-loop model, though a real DBMS may pick another plan (such as an index scan or hash join).
 
-Do đó, công thức \(n\), \(n\log n\) hoặc \(nm\) là mô hình cho **cách xử lý xác định**, không phải tuyên bố mọi truy vấn SQL tương ứng luôn chạy theo đúng một bậc chi phí.
+Therefore, formulas like \(n\), \(n\log n\), or \(nm\) model **specific execution strategies**, rather than claiming every SQL query always runs in one fixed asymptotic class.
 
-## 16. Những lỗi tính toán và suy luận dễ gặp
+## 16. Common Calculation and Reasoning Errors
 
-| Sai lầm | Ví dụ | Cách sửa |
+| Mistake | Example | Fix |
 |---|---|---|
-| Lệch chỉ số đầu/cuối | Dùng \(n(n+1)/2\) cho \(\sum_{i=0}^{n-1}i\) | Đếm số hạng và thay n nhỏ để kiểm tra |
-| Nhầm dãy với tổng | \(a_n=2^n\) không có nghĩa \(\sum_{i=0}^{n}a_i=2^n\) | Phân biệt một số hạng và tổng nhiều số hạng |
-| Nhầm tổng với tích | \(\sum i\) và \(\prod i\) có tốc độ tăng rất khác | Dùng đúng ký hiệu và phép toán |
-| Quên trường hợp rỗng | Tổng rỗng và tích rỗng được gán cùng giá trị | Nhớ tổng rỗng = 0, tích rỗng = 1 |
-| Áp dụng tổng cấp số nhân với \(r=1\) | Chia cho \(1-r=0\) | Xử lý riêng \(G_n=nb_0\) |
-| Áp dụng \(\log 0\) | Đếm vòng chia đôi với \(n=0\) | Xử lý đầu vào biên ngoài công thức log |
-| Thấy hai vòng lặp là kết luận \(n^2\) | Hai vòng liên tiếp, mỗi vòng n lần | Cộng chi phí các khối; xét phạm vi lồng nhau |
-| Nhầm giá trị kết quả với thời gian | “Tính \(n!\) phải mất \(n!\) bước” | Phân tích số phép toán của thuật toán |
-| Nhầm O với Θ | Biết chặn trên mà tuyên bố bậc chính xác | Chứng minh thêm chặn dưới nếu cần |
-| Bỏ qua các giả định số học | Coi nhân số nguyên rất lớn luôn mất O(1) thời gian | Nêu mô hình chi phí theo phép toán hoặc theo bit |
+| Off-by-one index limits | Using \(n(n+1)/2\) for \(\sum_{i=0}^{n-1}i\) | Count terms and test small `n` |
+| Confusing sequence with sum | \(a_n=2^n\) does not mean \(\sum_{i=0}^{n}a_i=2^n\) | Separate single term from sum of terms |
+| Confusing sum with product | \(\sum i\) and \(\prod i\) grow very differently | Use the right symbol and operation |
+| Forgetting empty cases | Assigning the same value to empty sum and empty product | Remember empty sum = 0, empty product = 1 |
+| Applying geometric sum with \(r=1\) | Dividing by \(1-r=0\) | Handle \(G_n=nb_0\) separately |
+| Evaluating \(\log 0\) | Counting halving loops for \(n=0\) | Handle boundary inputs outside the log formula |
+| Assuming two loops always mean \(n^2\) | Two sequential loops of `n` iterations each | Add sequential blocks; check nesting |
+| Confusing output value with runtime | "Computing \(n!\) must take \(n!\) steps." | Count the algorithm's operations |
+| Confusing `O` with `Θ` | Having an upper bound and claiming a tight rate | Prove a matching lower bound if needed |
+| Ignoring arithmetic assumptions | Treating arbitrary-precision integer multiplication as O(1) | State operation-cost vs. bit-cost model |
 
-**Mẹo tự kiểm tra công thức:** luôn thử \(n=0\) (nếu trong miền), \(n=1\) và một giá trị nhỏ như \(n=4\) bằng cách cộng/nhân trực tiếp. Các kiểm tra nhỏ không thay thế chứng minh, nhưng có thể nhanh chóng phát hiện lỗi chỉ số hoặc dấu.
+**Quick formula sanity check:** always plug in \(n=0\) (if in domain), \(n=1\), and a small value like \(n=4\) by direct addition/multiplication. Small checks do not replace proofs, yet quickly catch index or sign errors.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-**Bài 1 — Dãy và chỉ số.** Cho \(a_0=5\), \(a_{k+1}=a_k+4\). Viết \(a_k\), năm số hạng đầu và tổng năm số hạng ấy.
+**Exercise 1 — Sequences and Indices.** Given \(a_0=5\), \(a_{k+1}=a_k+4\). Write \(a_k\), the first five terms, and their sum.
 
-**Bài 2 — Tổng cấp số nhân.** Tính \(3+6+12+24+48\) bằng công thức; nếu cần thêm một số hạng nữa thì số hạng mới là bao nhiêu?
+**Exercise 2 — Geometric Sum.** Compute \(3+6+12+24+48\) by formula; if one more term is appended, what is the new term?
 
-**Bài 3 — Tổng cơ bản.** Tính \(\sum_{i=0}^{9}i\) và \(\sum_{i=1}^{10}i\). Giải thích vì sao kết quả khác nhau dù mỗi tổng có 10 số hạng.
+**Exercise 3 — Basic Sums.** Compute \(\sum_{i=0}^{9}i\) and \(\sum_{i=1}^{10}i\). Explain why the results differ even though each sum has 10 terms.
 
-**Bài 4 — Tổng số lẻ.** Tính \(1+3+\cdots+19\) mà không cộng từng số. Có bao nhiêu số hạng?
+**Exercise 4 — Sum of Odd Numbers.** Compute \(1+3+\cdots+19\) without adding term by term. How many terms are there?
 
-**Bài 5 — Tích và hoán vị.** Tính \(6!\). Có bao nhiêu cách chọn theo thứ tự 2 vị trí khác nhau từ 6 người, và bao nhiêu cách chọn nhóm 2 người không phân thứ tự?
+**Exercise 5 — Products and Permutations.** Compute \(6!\). How many ways are there to choose 2 ordered distinct roles from 6 people, and how many ways to choose an unordered group of 2 people?
 
-**Bài 6 — Đếm vòng lặp.** Với \(n=6\), đoạn mã \`for i in range(n): for j in range(i): ...\` chạy thân vòng trong bao nhiêu lần? Hãy viết công thức theo n và bậc \(\Theta\).
+**Exercise 6 — Counting Loop Iterations.** For \(n=6\), how many times does the inner body of `for i in range(n): for j in range(i): ...` execute? Write the formula in `n` and its \(\Theta\) order.
 
-**Bài 7 — Nhân đôi và chia đôi.** Cho \`size=1\`, lặp \`size*=2\` khi \`size<n\`. Với \(n=17\), vòng chạy mấy lần? Với \(n=16\)? Giải thích bằng lũy thừa của 2.
+**Exercise 7 — Doubling and Halving.** Given `size=1`, loop `size*=2` while `size<n`. For \(n=17\), how many iterations run? For \(n=16\)? Explain using powers of 2.
 
-**Bài 8 — Tổng điều hòa.** Viết \(H_4\) dưới dạng phân số tối giản. Từ bất đẳng thức \(\ln(n+1)\le H_n\le1+\ln n\), hãy nêu bậc tăng trưởng của \(H_n\).
+**Exercise 8 — Harmonic Sum.** Write \(H_4\) as an exact reduced fraction. From \(\ln(n+1)\le H_n\le1+\ln n\), state the growth order of \(H_n\).
 
-**Bài 9 — Truy hồi.** Với \(T(0)=1\), \(T(n)=T(n-1)+2n\), hãy tìm công thức \(T(n)\) và bậc tăng trưởng khi n lớn.
+**Exercise 9 — Recurrence.** Given \(T(0)=1\) and \(T(n)=T(n-1)+2n\), find a closed formula for \(T(n)\) and its growth order for large `n`.
 
-**Bài 10 — Chia để trị.** Với \(n=16\), truy hồi \(T(n)=2T(n/2)+n\), \(T(1)=1\): tổng chi phí ngoài đệ quy của mỗi tầng chia là bao nhiêu? Tính \(T(16)\).
+**Exercise 10 — Divide-and-Conquer.** For \(n=16\) and recurrence \(T(n)=2T(n/2)+n\), \(T(1)=1\): what is the total non-recursive cost at each split level? Compute \(T(16)\).
 
-**Bài 11 — Chọn mô hình đúng.** Một nhóm kỹ sư nói “Vòng lặp trả kết quả \(2^n\) nên thuật toán có độ phức tạp \(O(2^n)\)”. Nhận định ấy đã đủ bằng chứng chưa? Hãy đưa phản ví dụ.
+**Exercise 11 — Choosing the Right Model.** An engineering team says "The loop returns \(2^n\), so the algorithm has complexity \(O(2^n)\)." Is this claim sufficiently justified? Provide a counterexample.
 
-**Bài 12 — Tư duy thiết kế.** Hệ thống duyệt từng cặp máy chủ trong mạng với \(n\) máy chủ. Nếu tăng số máy từ 100 lên 200, số cặp không thứ tự tăng bao nhiêu lần? So sánh tỷ số chính xác với tỷ số tiệm cận.
+**Exercise 12 — Design Thinking.** A system checks every pair of servers in a network of \(n\) servers. If server count increases from 100 to 200, by what factor does the number of unordered pairs grow? Compare the exact ratio with the asymptotic ratio.
 
-### Gợi ý và đáp án
+### Hints and Answers
 
-1. \(a_k=5+4k\). Năm số hạng: **5, 9, 13, 17, 21**; tổng \(5(5+21)/2=\mathbf{65}\).
-2. Đây là cấp số nhân \(b_0=3\), \(r=2\), \(n=5\). Tổng \(3(2^5-1)=\mathbf{93}\); số hạng tiếp theo là **96**.
-3. \(\sum_{i=0}^{9}i=9\times10/2=\mathbf{45}\); \(\sum_{i=1}^{10}i=10\times11/2=\mathbf{55}\). Tổng thứ hai bỏ 0 nhưng thêm 10.
-4. Có **10** số hạng lẻ từ 1 đến 19; tổng bằng \(10^2=\mathbf{100}\).
-5. \(6!=\mathbf{720}\). Chọn thứ tự hai vị trí: \(6\times5=\mathbf{30}\) cách; chọn nhóm hai người: \(\binom62=\mathbf{15}\) cách.
-6. \(0+1+2+3+4+5=\mathbf{15}\); tổng quát \(n(n-1)/2=\Theta(n^2)\).
-7. Với \(n=17\), các giá trị sau từng vòng là \(2,4,8,16,32\): **5 vòng**. Với \(n=16\): **4 vòng**. Nói chung là \(\lceil\log_2 n\rceil\) khi \(n\ge2\).
-8. \(H_4=1+\tfrac12+\tfrac13+\tfrac14=\mathbf{25/12}\); từ hai chặn logarit, suy ra \(\Theta(\log n)\).
+1. \(a_k=5+4k\). First five terms: **5, 9, 13, 17, 21**; sum \(5(5+21)/2=\mathbf{65}\).
+2. Geometric progression \(b_0=3\), \(r=2\), \(n=5\). Sum \(3(2^5-1)=\mathbf{93}\); next term is **96**.
+3. \(\sum_{i=0}^{9}i=9\times10/2=\mathbf{45}\); \(\sum_{i=1}^{10}i=10\times11/2=\mathbf{55}\). The second drops 0 and includes 10.
+4. There are **10** odd terms from 1 to 19; sum equals \(10^2=\mathbf{100}\).
+5. \(6!=\mathbf{720}\). Two ordered roles: \(6\times5=\mathbf{30}\) ways; unordered pair: \(\binom62=\mathbf{15}\) ways.
+6. \(0+1+2+3+4+5=\mathbf{15}\); generally \(n(n-1)/2=\Theta(n^2)\).
+7. For \(n=17\), values after each iteration are \(2,4,8,16,32\): **5 iterations**. For \(n=16\): **4 iterations**. In general \(\lceil\log_2 n\rceil\) for \(n\ge2\).
+8. \(H_4=1+\tfrac12+\tfrac13+\tfrac14=\mathbf{25/12}\); the two logarithmic bounds imply \(\Theta(\log n)\).
 9. \(T(n)=1+2\sum_{i=1}^{n}i=\mathbf{1+n(n+1)}=\Theta(n^2)\).
-10. Mỗi tầng không phải lá có tổng chi phí **16**: lần lượt các bài toán kích thước 16, 8, 4, 2; có **4 tầng** như vậy. Tầng lá gồm 16 bài toán \(T(1)=1\), tổng 16; nên \(T(16)=4\times16+16=\mathbf{80}\).
-11. Chưa đủ. Ví dụ chương trình chỉ trả \`2 ** n\` có thể có rất ít câu lệnh ở cấp mã nguồn; giá trị đầu ra tăng theo hàm mũ nhưng số bước của thuật toán phụ thuộc mô hình số học. Nếu phải ghi toàn bộ kết quả ở dạng nhị phân, cần tính cả số bit đầu ra (\(n+1\) bit cho \(2^n\)) và chi phí tạo/lưu.
-12. Với 100 máy: \(100\times99/2=\mathbf{4.950}\) cặp. Với 200 máy: \(200\times199/2=\mathbf{19.900}\) cặp. Tỷ số chính xác \(19900/4950\approx\mathbf{4,02}\), tiến gần **4** khi n lớn, phù hợp tăng trưởng bậc hai.
+10. Each non-leaf level totals **16**: problem sizes 16, 8, 4, 2 across **4 levels**. The leaf level has 16 base cases \(T(1)=1\), totaling 16; so \(T(16)=4\times16+16=\mathbf{80}\).
+11. Not justified. For instance, code simply returning `2 ** n` has very few source-level operations; output value grows exponentially while step count depends on the arithmetic model. If writing out the entire binary output is required, account for output bit length (\(n+1\) bits for \(2^n\)) and generation/storage cost.
+12. For 100 servers: \(100\times99/2=\mathbf{4,950}\) pairs. For 200 servers: \(200\times199/2=\mathbf{19,900}\) pairs. Exact ratio \(19900/4950\approx\mathbf{4.02}\), approaching **4** for large `n`, consistent with quadratic growth.
 
-## 18. Checklist tự đánh giá
+## 18. Self-Assessment Checklist
 
-- [ ] Tôi phân biệt được **số hạng \(a_k\)** với **chỉ số \(k\)** và tổng nhiều số hạng.
-- [ ] Tôi nhận diện được **cấp số cộng**, **cấp số nhân** và viết công thức tường minh/truy hồi tương ứng.
-- [ ] Tôi biết đọc giới hạn chỉ số trong \(\sum\) và \(\prod\), kể cả miền rỗng.
-- [ ] Tôi tính được \(\sum i\), \(\sum i^2\), tổng số lẻ và tổng cấp số nhân hữu hạn.
-- [ ] Tôi nhớ \(0!=1\) và phân biệt **tổng** với **tích** và **giai thừa**.
-- [ ] Tôi biết vì sao tổng điều hòa tăng theo logarit.
-- [ ] Tôi phân biệt \(O\), \(\Omega\) và \(\Theta\), cũng như chặn trên với bậc tăng trưởng chặt.
-- [ ] Tôi biết đếm vòng lặp **liên tiếp**, **lồng nhau**, **tam giác**, **nhân đôi/chia đôi** bằng tổng hoặc logarit.
-- [ ] Tôi tính được chi phí tổng qua các mức của một cây hoặc một truy hồi đơn giản.
-- [ ] Tôi không nhầm tốc độ lớn lên của **giá trị kết quả** với chi phí **thực hiện phép tính**.
-- [ ] Tôi nêu được giả định về chi phí phép toán và miền giá trị trước khi kết luận độ phức tạp.
+- [ ] I can distinguish a **term \(a_k\)** from its **index \(k\)** and from a sum of terms.
+- [ ] I recognize **arithmetic** and **geometric progressions** and can write their explicit and recursive formulas.
+- [ ] I can read index bounds in \(\sum\) and \(\prod\), including empty ranges.
+- [ ] I can compute \(\sum i\), \(\sum i^2\), sums of odd numbers, and finite geometric sums.
+- [ ] I remember \(0!=1\) and distinguish **sums** from **products** and **factorials**.
+- [ ] I understand why the harmonic sum grows logarithmically.
+- [ ] I distinguish \(O\), \(\Omega\), and \(\Theta\), as well as upper bounds from tight growth orders.
+- [ ] I can count **sequential**, **nested**, **triangular**, and **doubling/halving** loops using sums or logarithms.
+- [ ] I can compute total cost across tree levels or simple recurrences.
+- [ ] I do not confuse the growth rate of the **computed value** with the cost of **executing the computation**.
+- [ ] I state operation-cost and domain assumptions before concluding complexity.
 
-**Điểm cốt lõi:** **dãy** mô tả giá trị biến đổi theo từng bước; **tổng** cộng dồn công việc; **tích** mô tả các lựa chọn hoặc hệ số được nhân liên tiếp. Nhờ các công cụ ấy, ta nhận ra quy luật tăng trưởng và giải thích vì sao các thuật toán có thể chênh lệch rất lớn khi đầu vào tăng. Nắm vững chúng giúp đi từ những phép đếm nhỏ đến phân tích thuật toán, cấu trúc dữ liệu, quản lý bộ nhớ, hoạt động mạng và xử lý dữ liệu trong hệ thống thực tế.
+**Core takeaway:** **sequences** describe values evolving step by step; **sums** accumulate work; **products** model repeated choices or multiplicative factors. With these tools, we recognize growth laws and explain why algorithms diverge dramatically as inputs scale. Mastering them leads from small counting problems to algorithm analysis, data structures, memory management, networking, and data processing in real systems.

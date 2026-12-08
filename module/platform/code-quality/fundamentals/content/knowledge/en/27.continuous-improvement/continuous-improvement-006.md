@@ -1,406 +1,406 @@
-# Đo lại và giải thích kết quả theo bối cảnh
+# Re-measuring and Interpreting Results in Context
 
-Một nhóm vừa tối ưu API tìm kiếm workshop. Sau thay đổi, dashboard cho thấy thời gian phản hồi trung bình giảm từ 180 ms xuống 120 ms. Nhóm muốn kết luận việc tối ưu đã thành công. Nhưng cùng thời gian đó, lưu lượng giảm gần một nửa, một khách hàng lớn tạm ngừng đồng bộ dữ liệu và tỷ lệ cache hit tăng. Nếu chỉ so sánh hai con số trung bình, nhóm có thể đang gán nhầm nguyên nhân cho thay đổi mã.
+A team just optimized a workshop search API. Afterward, the dashboard shows average response time dropped from 180 ms to 120 ms. The team wants to declare the optimization a success. Yet during the same period, traffic fell by nearly half, one large customer paused data sync, and cache hit ratio rose. Comparing only two averages risks misattributing the gain to the code change.
 
-Một cải thiện kỹ thuật chỉ có ý nghĩa khi ta biết **đã đo điều gì, trong điều kiện nào, thay đổi nào diễn ra và kết quả ảnh hưởng đến mục tiêu nào**. Đo lại không phải thao tác chụp một con số sau khi merge. Đó là bước kiểm chứng giả thuyết: thay đổi đã tạo ra lợi ích mong muốn chưa, có tác dụng phụ nào xuất hiện không và bằng chứng đủ mạnh để quyết định bước tiếp theo hay chưa.
+A technical improvement is meaningful only when we know **what was measured, under what conditions, what else changed, and which goal was affected**. Re-measuring is not grabbing one number after merge. It is verifying a hypothesis: did the change produce the desired benefit, did side effects emerge, and is evidence strong enough to decide the next step?
 
-Trong chương **Cải thiện liên tục** của `CODE_QUALITY_FUNDAMENTALS`, bài học này hướng dẫn cách **đo lại và giải thích kết quả theo bối cảnh**. Mục tiêu của module là hiểu những thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Vì vậy, ta cần kết hợp số liệu về chất lượng code, tốc độ thay đổi, kiểm thử và vận hành với bối cảnh sản phẩm, người dùng, tải và môi trường.
+In the **Continuous Improvement** chapter of `CODE_QUALITY_FUNDAMENTALS`, this lesson explains how to **re-measure and interpret results in context**. The module's goal is understanding the properties that make source code **reliable, understandable, and easy to change**. Therefore, we combine metrics on code quality, change velocity, testing, and operations with product, user, load, and environment context.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Đặt mục tiêu và giả thuyết đo lường trước khi cải thiện.
-- Chọn baseline, metric kết quả và guardrail phù hợp.
-- So sánh dữ liệu trước/sau trong điều kiện tương đương.
-- Đọc phân phối, percentile, mẫu dữ liệu và mức bất định.
-- Nhận diện yếu tố gây nhiễu, thay đổi thành phần lưu lượng và nghịch lý Simpson.
-- Diễn giải kết quả mà không khẳng định quá mức quan hệ nhân quả.
-- Quyết định giữ, điều chỉnh, mở rộng hoặc hoàn tác cải thiện dựa trên bằng chứng.
+- Define measurement goals and hypotheses before making improvements.
+- Select appropriate baselines, outcome metrics, and guardrails.
+- Compare before-and-after data under comparable conditions.
+- Read distributions, percentiles, sample sizes, and uncertainty.
+- Spot confounders, traffic-mix shifts, and Simpson's paradox.
+- Interpret outcomes without overclaiming causality.
+- Decide to keep, adjust, expand, or roll back improvements based on evidence.
 
-## 1. Đo lường để trả lời một câu hỏi cụ thể
+## 1. Measuring to Answer a Concrete Question
 
-Một phép đo có ích bắt đầu từ câu hỏi. Nếu chỉ thu thập mọi metric có sẵn rồi tìm một con số tăng hoặc giảm, ta dễ tìm thấy kết quả đẹp nhưng không liên quan đến vấn đề cần giải quyết.
+Useful measurement begins with a question. Collecting every available metric and hunting for a number that moved up or down often yields nice-looking charts unrelated to the real problem.
 
-Ví dụ, thay vì đặt mục tiêu chung “làm API nhanh hơn”, hãy xác định:
+For example, instead of setting a vague goal like "make the API faster," specify:
 
-- Endpoint nào đang chậm?
-- Người dùng hoặc consumer nào chịu ảnh hưởng?
-- Chậm ở phân vị nào: p50, p95 hay p99?
-- Mục tiêu là giảm độ trễ, tăng throughput hay giảm lỗi timeout?
-- Mức sử dụng CPU, bộ nhớ và database có được phép tăng không?
-- Kết quả cần đạt trong workload và môi trường nào?
+- Which endpoint is slow?
+- Which users or consumers are affected?
+- At which percentile is it slow: p50, p95, or p99?
+- Is the goal lower latency, higher throughput, or fewer timeouts?
+- May CPU, memory, and database usage increase?
+- Under which workload and environment must results hold?
 
-Một mục tiêu rõ có thể là:
+A clear goal might be:
 
-> Với endpoint tìm kiếm workshop ở lưu lượng 300 request/giây và phân phối truy vấn đại diện, giảm p95 latency từ khoảng 450 ms xuống dưới 300 ms, đồng thời giữ error rate dưới 0,5% và không làm CPU trung bình tăng quá 10 điểm phần trăm.
+> For the workshop search endpoint at 300 requests/second with a representative query distribution, reduce p95 latency from roughly 450 ms to under 300 ms while keeping error rate under 0.5% and average CPU increase within 10 percentage points.
 
-Đây là mục tiêu minh họa. Giá trị thật phải đến từ SLA/SLO, trải nghiệm người dùng và giới hạn vận hành của hệ thống.
+This is an illustrative goal. Real targets must come from SLAs/SLOs, user experience, and operational limits.
 
-### 1.1. Giả thuyết phải nối thay đổi với kết quả mong đợi
+### 1.1. Hypotheses Must Connect Changes to Expected Outcomes
 
-Một giả thuyết tốt mô tả:
+A strong hypothesis states:
 
-1. **Vấn đề hiện tại:** điều gì đang gây chi phí hoặc rủi ro?
-2. **Thay đổi dự kiến:** ta sẽ sửa cấu trúc, thuật toán hay quy trình nào?
-3. **Cơ chế tác động:** vì sao thay đổi đó có thể cải thiện kết quả?
-4. **Metric chính:** số liệu nào phản ánh lợi ích?
-5. **Guardrail:** chỉ số nào không được xấu đi vượt mức chấp nhận?
-6. **Điều kiện đo:** workload, thời gian, môi trường và nhóm người dùng nào?
+1. **Current problem:** what is causing cost or risk?
+2. **Planned change:** which structure, algorithm, or workflow are we modifying?
+3. **Mechanism:** why is that change expected to improve results?
+4. **Primary metric:** which numbers capture the benefit?
+5. **Guardrails:** which metrics must not degrade past acceptable limits?
+6. **Measurement conditions:** which workload, timeframe, environment, and user segment?
 
-Ví dụ:
+Example:
 
-- Vấn đề: API tìm kiếm phát sinh nhiều truy vấn lặp để lấy tên địa điểm.
-- Thay đổi: gom truy vấn thành một lần tải theo batch.
-- Cơ chế: giảm round trip tới database.
-- Metric chính: p95 latency và số query mỗi request.
-- Guardrail: error rate, CPU, connection pool và kết quả tìm kiếm.
-- Điều kiện: cùng dataset, cùng loại truy vấn, cùng tải và cùng cấu hình.
+- Problem: the search API issues repeated queries to fetch venue names.
+- Change: batch venue lookups into one load.
+- Mechanism: cut round trips to the database.
+- Primary metrics: p95 latency and queries per request.
+- Guardrails: error rate, CPU, connection pool, and search result correctness.
+- Conditions: same dataset, query mix, load, and configuration.
 
-Nếu không nêu cơ chế, nhóm có thể thấy metric cải thiện nhưng không biết liệu nó đến từ thay đổi đã thực hiện hay từ một yếu tố khác.
+Without stating the mechanism, a team may see a metric improve without knowing whether their change or another factor caused it.
 
-### 1.2. Phân biệt metric kết quả và metric giải thích
+### 1.2. Distinguish Outcome Metrics from Diagnostic Metrics
 
-| Nhóm metric | Trả lời câu hỏi | Ví dụ |
+| Metric group | Answers question | Example |
 | --- | --- | --- |
-| **Outcome metric** | Người dùng/hệ thống nhận được kết quả gì? | p95 latency, tỷ lệ giao dịch thành công, thời gian hoàn tất tác vụ |
-| **Diagnostic metric** | Điều gì có thể giải thích kết quả? | Query count, cache hit ratio, allocation, lock wait |
-| **Guardrail metric** | Điều gì không được xấu đi? | Error rate, CPU, memory, dữ liệu sai, security findings |
-| **Adoption/usage metric** | Cải thiện có được sử dụng trong thực tế không? | Tỷ lệ request đi qua đường code mới, số nhóm dùng API |
-| **Process metric** | Cách làm việc của nhóm có thay đổi không? | Lead time, thời gian review, thời gian CI |
+| **Outcome metric** | What did users or the system gain? | p95 latency, transaction success rate, task completion time |
+| **Diagnostic metric** | What explains the outcome? | Query count, cache hit ratio, allocations, lock waits |
+| **Guardrail metric** | What must not degrade? | Error rate, CPU, memory, wrong data, security findings |
+| **Adoption/usage metric** | Is the improvement actually exercised? | Share of requests hitting new code path, teams adopting API |
+| **Process metric** | Did team workflow change? | Lead time, review duration, CI duration |
 
-Một thay đổi có thể giảm query count nhưng p95 không đổi vì bottleneck nằm ở serialization. Khi đó diagnostic metric xác nhận cơ chế đã xảy ra, còn outcome metric cho biết người dùng chưa nhận được lợi ích mong muốn.
+A change might cut query count while p95 stays flat because serialization is the bottleneck. Here, diagnostics confirm the mechanism worked while outcomes show users did not yet receive the expected gain.
 
-## 2. Xác định baseline trước khi cải thiện
+## 2. Establishing a Baseline Before Improving
 
-**Baseline** là tập dữ liệu và điều kiện tham chiếu trước khi thay đổi. Nó cho biết hệ thống xuất phát từ đâu và giúp so sánh sau này.
+A **baseline** is the reference dataset and conditions before a change. It shows where the system starts and anchors later comparisons.
 
-Một baseline hữu ích cần ghi:
+A useful baseline records:
 
-- Thời điểm và khoảng thời gian đo.
-- Phiên bản code/build/commit.
-- Cấu hình ứng dụng và hạ tầng.
-- Dataset, kích thước dữ liệu và cách tạo dữ liệu.
-- Workload: request rate, tỷ lệ đọc/ghi, phân bố input.
-- Môi trường và vị trí chạy benchmark.
-- Phiên bản database, runtime, JVM và phụ thuộc quan trọng.
-- Trạng thái cache, warm-up và connection pool.
-- Các thay đổi đồng thời như rollout, migration hoặc campaign.
-- Metric và cách tính chính xác.
+- Timestamp and measurement window.
+- Code/build/commit version.
+- Application and infrastructure configuration.
+- Dataset, data size, and generation method.
+- Workload: request rate, read/write ratio, input distribution.
+- Environment and benchmark execution location.
+- Database, runtime, JVM, and key dependency versions.
+- Cache state, warm-up, and connection pool state.
+- Concurrent events like rollouts, migrations, or campaigns.
+- Exact metrics and calculation rules.
 
-Không ghi điều kiện baseline sẽ khiến số liệu trước/sau khó diễn giải. Ví dụ p95 latency đo khi cache lạnh không thể so trực tiếp với p95 đo khi cache đã nóng nếu mục tiêu là đánh giá thay đổi code.
+Omitting baseline conditions makes before/after numbers hard to interpret. Cold-cache p95 cannot be directly compared with warm-cache p95 when evaluating code changes.
 
-### 2.1. Chọn khoảng thời gian đủ đại diện
+### 2.1. Pick a Representative Timeframe
 
-Khoảng đo cần phản ánh chu kỳ hoạt động liên quan:
+The window should reflect relevant operational cycles:
 
-- API thương mại điện tử có thể có giờ cao điểm, cuối tuần và chiến dịch.
-- Batch job chỉ chạy mỗi đêm cần đo qua nhiều lần chạy đại diện.
-- Hệ thống thanh toán có thể có các đợt tải khác nhau theo thời gian.
-- Pipeline CI có thể thay đổi theo kích thước PR và mức độ song song.
-- Tác vụ hỗ trợ khách hàng có thể biến động theo ngày làm việc.
+- E-commerce APIs vary across peak hours, weekends, and campaigns.
+- Nightly batch jobs must be measured across several representative runs.
+- Payment systems experience varying load waves over time.
+- CI pipelines fluctuate with PR size and concurrency.
+- Customer support workloads vary across business days.
 
-Đo trong 10 phút khi traffic thấp có thể phù hợp để smoke test, nhưng không đủ để kết luận cải thiện cho workload giờ cao điểm.
+Measuring 10 minutes during low traffic works for smoke checks, not for concluding peak-hour improvements.
 
-### 2.2. Baseline không nhất thiết là một con số
+### 2.2. A Baseline Need Not Be One Single Number
 
-Có thể lưu phân phối, histogram, mẫu thô đã loại dữ liệu nhạy cảm, số lần quan sát và các phân đoạn quan trọng. Một giá trị trung bình duy nhất che khuất độ biến động và những nhóm chịu ảnh hưởng khác nhau.
+Store distributions, histograms, sanitized raw samples, observation counts, and key segments. A single mean hides variance and affected sub-groups.
 
-Ví dụ, p95 có thể tăng dù median giảm nếu một nhóm truy vấn hiếm nhưng rất nặng bị chậm hơn. Khi đó cần xem histogram và phân đoạn theo loại truy vấn, tenant, kích thước kết quả hoặc cache state.
+For instance, p95 can climb even as median drops if a rare but heavy query group slows down. Inspect histograms and segment by query type, tenant, result size, or cache state.
 
-### 2.3. Khi không có baseline đáng tin cậy
+### 2.3. When No Reliable Baseline Exists
 
-Không nên tự tạo ra một baseline từ một lần chạy không đại diện rồi trình bày như số liệu chuẩn. Có thể:
+Do not manufacture a baseline from one unrepresentative run and present it as standard data. Instead:
 
-1. Ghi rõ chưa có baseline.
-2. Thu thập dữ liệu trong một khoảng thời gian phù hợp.
-3. Tạo workload tái lập nếu production data không thể dùng trực tiếp.
-4. Định nghĩa cách đo và lưu phiên bản công cụ.
-5. Thực hiện thử nghiệm thăm dò, đánh dấu kết quả là sơ bộ.
-6. Chỉ đưa ra kết luận mạnh hơn khi dữ liệu đủ tin cậy.
+1. Explicitly note no baseline exists yet.
+2. Collect data over an appropriate window.
+3. Build a reproducible workload if production data cannot be used directly.
+4. Define measurement rules and record tool versions.
+5. Run exploratory tests and mark findings preliminary.
+6. Draw stronger conclusions only once data is trustworthy.
 
-Nếu cần giảm rủi ro khẩn cấp, vẫn có thể triển khai biện pháp bảo vệ trước; thiếu baseline không có nghĩa phải trì hoãn mọi hành động.
+If urgent risk reduction is needed, deploy protective measures first; lacking a baseline does not justify delaying urgent action.
 
-## 3. Chọn metric đúng với mục tiêu
+## 3. Choosing Metrics Aligned with the Goal
 
-Không có metric duy nhất mô tả toàn bộ chất lượng mã nguồn. Hãy chọn một tập nhỏ gồm outcome, diagnostic và guardrail.
+No single metric describes all of source code quality. Pick a focused set combining outcome, diagnostic, and guardrail metrics.
 
-### 3.1. Độ trễ: đừng chỉ nhìn trung bình
+### 3.1. Latency: Do Not Look Only at the Mean
 
-Với API, những số liệu thường dùng:
+For APIs, common metrics include:
 
-- **Mean (trung bình):** tổng thời gian chia số request; hữu ích nhưng nhạy với giá trị cực lớn.
-- **Median/p50:** một nửa request nhanh hơn hoặc bằng giá trị này.
-- **p90/p95/p99:** mô tả phần đuôi phân phối; hữu ích khi người dùng chịu ảnh hưởng bởi request chậm.
-- **Maximum:** một quan sát lớn nhất; nhạy với nhiễu và không đại diện một mình.
-- **Histogram:** cho phép xem phân phối và tính percentile phù hợp.
+- **Mean:** total time divided by request count; useful yet sensitive to extreme outliers.
+- **Median/p50:** half of requests are faster than or equal to this value.
+- **p90/p95/p99:** describe the distribution tail; essential when slow requests hurt users.
+- **Maximum:** single slowest observation; noisy and unrepresentative alone.
+- **Histogram:** reveals distribution shape and enables valid percentile calculation.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Metric | Trước | Sau |
+| Metric | Before | After |
 | --- | ---: | ---: |
 | Mean | 180 ms | 145 ms |
 | p50 | 95 ms | 90 ms |
 | p95 | 450 ms | 310 ms |
-| p99 | 1.200 ms | 980 ms |
+| p99 | 1,200 ms | 980 ms |
 
-Có thể thấy p95 giảm đáng kể trong mẫu này, trong khi p50 chỉ thay đổi nhẹ. Điều đó gợi ý cải thiện tập trung ở phần request chậm. Nhưng chưa thể kết luận nguyên nhân nếu workload, cache và cấu hình chưa được kiểm soát.
+In this sample, p95 drops markedly while p50 shifts slightly, suggesting gains concentrated in slower requests. Yet causes remain unproven until workload, cache, and config are controlled.
 
-**Percentile cần được tính từ histogram hoặc dữ liệu đủ chi tiết.** Không nên lấy trung bình các p95 từ nhiều instance rồi gọi đó là p95 toàn hệ thống; cách tổng hợp đúng phụ thuộc loại dữ liệu và công cụ metrics.
+**Percentiles must be computed from histograms or sufficiently granular data.** Never average p95 values across instances and call that system-wide p95; valid aggregation depends on data shape and tooling.
 
-### 3.2. Tỷ lệ lỗi và throughput
+### 3.2. Error Rates and Throughput
 
-Độ trễ giảm có thể là kết quả của việc hệ thống từ chối request nhanh hơn. Vì vậy, luôn xem cùng:
+Latency can drop simply because the system rejects requests faster. Always inspect alongside:
 
-- Request rate/throughput.
-- Error rate theo loại lỗi.
-- Timeout và retry.
-- Tỷ lệ thành công theo nghiệp vụ.
-- Số request bị hủy hoặc bị giới hạn.
+- Request rate / throughput.
+- Error rate broken down by error type.
+- Timeouts and retries.
+- Business-level success rate.
+- Canceled or rate-limited requests.
 
-Nếu API giảm p95 từ 450 ms xuống 200 ms nhưng tỷ lệ HTTP 500 tăng từ 0,1% lên 2%, đây không phải cải thiện tổng thể.
+If an API drops p95 from 450 ms to 200 ms while HTTP 500s climb from 0.1% to 2%, that is not an overall improvement.
 
-### 3.3. Tài nguyên và chi phí
+### 3.3. Resources and Cost
 
-Một thuật toán nhanh hơn có thể dùng nhiều bộ nhớ hơn. Một cache giảm latency có thể tăng memory footprint và làm dữ liệu cũ hơn.
+A faster algorithm may consume more memory. A cache cutting latency may inflate memory footprint and introduce data staleness.
 
-Các guardrail có thể gồm:
+Guardrails can include:
 
-- CPU utilization và CPU time/request.
-- Heap usage, allocation rate, GC pause.
-- Số thread, connection và file descriptor.
-- Database query count, lock wait và pool saturation.
-- Chi phí hạ tầng theo request hoặc theo tác vụ.
-- Cache hit ratio cùng độ mới dữ liệu.
+- CPU utilization and CPU time per request.
+- Heap usage, allocation rate, GC pauses.
+- Thread, connection, and file descriptor counts.
+- Database query count, lock waits, and pool saturation.
+- Infrastructure cost per request or task.
+- Cache hit ratio alongside data freshness.
 
-Không phải metric nào cũng cần đặt ngưỡng tuyệt đối. Điều quan trọng là xác định **đánh đổi nào có thể chấp nhận** và theo dõi metric có thể phát hiện tác dụng phụ.
+Not every metric needs a rigid threshold. What matters is agreeing on **acceptable trade-offs** and watching metrics capable of exposing side effects.
 
-### 3.4. Chất lượng phát triển và bảo trì
+### 3.4. Development and Maintenance Quality
 
-Không phải mọi cải thiện đều biểu hiện qua latency. Khi cải thiện quy trình hoặc cấu trúc code, có thể xem:
+Not every improvement shows up in latency. When improving processes or code structure, consider:
 
-| Mục tiêu | Metric/bằng chứng |
+| Goal | Metrics / evidence |
 | --- | --- |
-| Giảm thời gian giao thay đổi | Lead time từ bắt đầu tới production, thời gian review |
-| Tăng độ tin cậy của CI | Tỷ lệ flaky, tỷ lệ rerun, thời gian feedback |
-| Giảm lỗi sau phát hành | Change failure rate, incident liên quan thay đổi |
-| Phục hồi nhanh hơn | MTTR hoặc thời gian từ phát hiện tới khôi phục |
-| Giảm chi phí bảo trì | Thời gian xử lý thay đổi tương tự, số nơi phải sửa cùng quy tắc |
-| Tăng khả năng hiểu | Thời gian onboarding vào module, số câu hỏi/phụ thuộc cần tra cứu |
-| Cải thiện testability | Thời gian setup test, độ ổn định và khả năng cô lập dependency |
+| Cut change delivery time | Lead time from start to production, review duration |
+| Improve CI reliability | Flake rate, rerun rate, feedback time |
+| Reduce post-release defects | Change failure rate, change-linked incidents |
+| Recover faster | MTTR or time from detection to restoration |
+| Lower maintenance cost | Time for comparable changes, places edited per rule |
+| Improve understandability | Module onboarding time, lookups/questions needed |
+| Improve testability | Test setup time, stability, dependency isolation |
 
-Các chỉ số như lead time, change failure rate và MTTR thường chịu ảnh hưởng bởi quy mô thay đổi, quy trình release, độ phức tạp hệ thống và mức độ incident. Không nên quy toàn bộ thay đổi của chúng cho một refactor đơn lẻ.
+Metrics like lead time, change failure rate, and MTTR are influenced by change size, release process, system complexity, and incident severity. Never credit all shifts in them to a single refactor.
 
-## 4. Đo trước và sau trong điều kiện có thể so sánh
+## 4. Measuring Before and After Under Comparable Conditions
 
-Một phép so sánh tốt cố gắng giữ các điều kiện quan trọng giống nhau:
+A sound comparison keeps key conditions aligned:
 
-- Cùng workload hoặc workload tương đương.
-- Cùng dataset và kích thước dữ liệu.
-- Cùng môi trường, tài nguyên và cấu hình.
-- Cùng phiên bản runtime/database.
-- Cùng cách warm-up và trạng thái cache.
-- Cùng thời gian đo và cách tính.
-- Cùng tỷ lệ loại request và nhóm người dùng.
+- Same or equivalent workload.
+- Same dataset and data scale.
+- Same environment, resources, and configuration.
+- Same runtime/database versions.
+- Same warm-up and cache state.
+- Same measurement window and calculation rules.
+- Same request mix and user segments.
 
-Nếu không thể giữ tất cả điều kiện, hãy ghi khác biệt và đánh giá chúng ảnh hưởng theo hướng nào.
+When all conditions cannot be held constant, document differences and assess which direction they bias results.
 
-### 4.1. Một quy trình đo thực dụng
+### 4.1. A Practical Measurement Workflow
 
-1. **Định nghĩa câu hỏi và giả thuyết.** Nêu mục tiêu, metric chính, guardrail và điều kiện.
-2. **Thu thập baseline.** Lưu dữ liệu và metadata trước thay đổi.
-3. **Thực hiện thay đổi.** Ghi commit/version và những thay đổi khác diễn ra cùng lúc.
-4. **Chạy warm-up.** Đặc biệt với JVM, cache và connection pool.
-5. **Đo lại nhiều lần hoặc trong khoảng đại diện.** Không chọn duy nhất lần chạy đẹp nhất.
-6. **Phân tích phân phối và phân đoạn.** So p50/p95/p99, lỗi, throughput và nhóm request.
-7. **Kiểm tra guardrail.** Tìm tác dụng phụ về tài nguyên, độ đúng và vận hành.
-8. **Giải thích yếu tố gây nhiễu.** Nêu thay đổi traffic, dữ liệu, hạ tầng, cache và release khác.
-9. **Kết luận đúng mức bằng chứng.** Phân biệt quan sát, giả thuyết và quan hệ nhân quả.
-10. **Quyết định bước tiếp theo.** Giữ, mở rộng, điều chỉnh, đo thêm hoặc rollback.
+1. **Define question and hypothesis.** State goal, primary metric, guardrails, and conditions.
+2. **Capture baseline.** Save data and pre-change metadata.
+3. **Apply change.** Record commit/version and concurrent changes.
+4. **Warm up.** Especially vital for JVM, caches, and connection pools.
+5. **Re-measure repeatedly or across a representative window.** Never cherry-pick the best run.
+6. **Analyze distributions and segments.** Compare p50/p95/p99, errors, throughput, and request classes.
+7. **Check guardrails.** Watch for side effects in resources, correctness, and operations.
+8. **Account for confounders.** Note shifts in traffic, data, infra, cache, and concurrent releases.
+9. **Draw evidence-proportional conclusions.** Separate observation, hypothesis, and causation.
+10. **Decide next step.** Keep, expand, adjust, measure further, or roll back.
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi và giả thuyết"] --> B["Baseline + điều kiện đo"]
-    B --> C["Thực hiện thay đổi có version"]
-    C --> D["Warm-up và đo lại"]
-    D --> E["So sánh outcome + diagnostic"]
-    E --> F["Kiểm tra guardrail và phân đoạn"]
-    F --> G{"Bằng chứng đủ và mục tiêu đạt?"}
-    G -->|"Đạt, không có tác dụng phụ"| H["Giữ và theo dõi"]
-    G -->|"Chưa rõ"| I["Đo thêm / kiểm soát yếu tố gây nhiễu"]
-    G -->|"Không đạt hoặc guardrail xấu"| J["Điều chỉnh hoặc rollback"]
+    A["Question and hypothesis"] --> B["Baseline + measurement conditions"]
+    B --> C["Apply versioned change"]
+    C --> D["Warm up and re-measure"]
+    D --> E["Compare outcome + diagnostics"]
+    E --> F["Check guardrails and segments"]
+    F --> G{"Evidence sufficient and goal met?"}
+    G -->|"Met, no side effects"| H["Keep and monitor"]
+    G -->|"Unclear"| I["Measure more / control confounders"]
+    G -->|"Unmet or guardrail degraded"| J["Adjust or roll back"]
     I --> D
 ```
 
-### 4.2. Không thay nhiều thứ cùng lúc nếu muốn biết nguyên nhân
+### 4.2. Do Not Change Multiple Things at Once If You Need Causation
 
-Nếu cùng một lần phát hành có:
+If a single release bundles:
 
-- Refactor query.
-- Nâng phiên bản database.
-- Tăng số instance.
-- Thay cache TTL.
-- Thay cấu hình JVM.
+- Query refactor.
+- Database version upgrade.
+- Instance count increase.
+- Cache TTL change.
+- JVM tuning change.
 
-thì kết quả sau release phản ánh tổng hợp nhiều thay đổi. Ta có thể biết hệ thống đang tốt hơn hoặc xấu hơn, nhưng khó quy tác động riêng cho refactor query.
+then post-release outcomes reflect the combined package. You can see whether overall behavior improved or worsened, yet cannot isolate the query refactor's specific impact.
 
-Khi mục tiêu là đánh giá nguyên nhân, hãy cô lập thay đổi hoặc thiết kế thử nghiệm có nhóm so sánh. Khi mục tiêu là vận hành tổng thể, đo toàn bộ release vẫn có ích, nhưng kết luận phải nói rõ đây là **tác động của gói thay đổi**, không phải của một commit riêng.
+When causality matters, isolate the change or use a comparison group. When evaluating overall operations, measuring the whole release still helps—just state conclusions as the **effect of the release bundle**, not one individual commit.
 
-## 5. Phân tích dữ liệu: mức thay đổi, phân phối và độ bất định
+## 5. Analyzing Data: Change Magnitude, Distributions, and Uncertainty
 
-### 5.1. Tính thay đổi tuyệt đối và tương đối
+### 5.1. Computing Absolute and Relative Change
 
-Với metric mà giá trị thấp hơn là tốt hơn:
+For metrics where lower is better:
 
-- Thay đổi tuyệt đối = Sau - Trước.
-- Thay đổi tương đối = (Sau - Trước) / Trước × 100%.
+- Absolute change = After − Before.
+- Relative change = (After − Before) / Before × 100%.
 
-Ví dụ p95 giảm từ 450 ms xuống 310 ms:
+For example, p95 falling from 450 ms to 310 ms:
 
-- Thay đổi tuyệt đối: 310 - 450 = -140 ms.
-- Thay đổi tương đối: (310 - 450) / 450 × 100% ≈ -31,1%.
+- Absolute change: 310 − 450 = −140 ms.
+- Relative change: (310 − 450) / 450 × 100% ≈ −31.1%.
 
-Có thể nói p95 trong mẫu sau thấp hơn khoảng 31,1% so với baseline. Cần nói rõ đây là mức thay đổi quan sát được, chưa tự chứng minh refactor là nguyên nhân.
+You can state post-change sample p95 is roughly 31.1% lower than baseline. Clarify this is an observed difference, not automatic proof that the refactor caused it.
 
-Với metric mà giá trị cao hơn là tốt hơn, như tỷ lệ thành công, dấu của phần trăm thay đổi có ý nghĩa ngược lại. Luôn ghi đơn vị và chiều tốt/xấu để tránh đọc nhầm.
+For metrics where higher is better, such as success rate, percentage-change signs invert. Always include units and good/bad direction to avoid misreading.
 
-### 5.2. Phân biệt phần trăm tương đối và điểm phần trăm
+### 5.2. Distinguish Relative Percent from Percentage Points
 
-Nếu error rate giảm từ 2% xuống 1%:
+If error rate drops from 2% to 1%:
 
-- Mức giảm tuyệt đối là **1 điểm phần trăm**.
-- Mức giảm tương đối là **50%**.
+- Absolute drop is **1 percentage point**.
+- Relative drop is **50%**.
 
-Hai cách nói không tương đương. Báo cáo nên nêu đúng loại thay đổi, đặc biệt với tỷ lệ lỗi, tỷ lệ thành công và coverage.
+The two statements are not interchangeable. Reports should specify the exact form, especially for error rates, success rates, and coverage.
 
-### 5.3. Xem phân phối thay vì chỉ xem một giá trị
+### 5.3. Inspect Distributions Instead of Single Values
 
-Hai hệ thống có cùng mean 100 ms nhưng phân phối khác:
+Two systems can share a 100 ms mean with opposite shapes:
 
-- Hệ thống A: phần lớn request quanh 90–110 ms.
-- Hệ thống B: nhiều request 50 ms nhưng một nhóm nhỏ lên tới vài giây.
+- System A: most requests cluster around 90–110 ms.
+- System B: many requests take 50 ms while a small subset stretches to several seconds.
 
-Người dùng ở phần đuôi B có trải nghiệm kém hơn dù trung bình giống A. Vì vậy, nên chọn percentile theo SLO và nhóm người dùng chịu ảnh hưởng.
+Tail users in System B suffer far worse experiences despite matching System A's mean. Select percentiles aligned with SLOs and affected user groups.
 
-### 5.4. Số lượng quan sát và độ ổn định
+### 5.4. Observation Count and Stability
 
-Một p95 tính từ 20 request không đáng tin như p95 từ hàng trăm nghìn request đại diện. Nhưng nhiều request cũng không tự giải quyết được sai lệch nếu tất cả đến từ cùng một loại truy vấn hoặc một tenant.
+A p95 from 20 requests is far less reliable than one from hundreds of thousands of representative requests. Yet high volume alone does not remove bias if all requests share one query pattern or one tenant.
 
-Cần xem:
+Inspect:
 
-- Số mẫu tổng và số mẫu mỗi phân đoạn.
-- Độ phân tán giữa các lần chạy.
-- Khoảng thời gian và mức độc lập của quan sát.
-- Có warm-up, cache state hay outlier nào đặc biệt không?
-- Phân phối có thay đổi hình dạng hay chỉ dịch chuyển?
-- Kết quả có lặp lại ở các lần đo khác không?
+- Total sample count and per-segment sample counts.
+- Variance across runs.
+- Timeframe and independence of observations.
+- Special warm-up, cache state, or outliers.
+- Whether the distribution shifted uniformly or changed shape.
+- Whether gains repeat across separate runs.
 
-Nếu các lần benchmark cho kết quả dao động mạnh, hãy báo phạm vi quan sát hoặc khoảng tin cậy phù hợp. Đừng trình bày nhiều chữ số thập phân để tạo cảm giác chính xác khi dữ liệu không hỗ trợ.
+If benchmark runs swing widely, report observed ranges or appropriate confidence intervals. Avoid presenting extra decimal places that imply precision data does not support.
 
-### 5.5. Ví dụ về độ biến động giữa các lần chạy
+### 5.5. Example of Run-to-Run Variance
 
-Giả sử ba lần đo p95 trước thay đổi là 440, 455 và 448 ms; ba lần đo sau là 320, 308 và 315 ms. Kết quả sau nhất quán thấp hơn trong các lần đo này. Điều đó tăng độ tin cậy so với chỉ chọn một lần chạy.
+Suppose three pre-change p95 runs yield 440, 455, and 448 ms; three post-change runs yield 320, 308, and 315 ms. Post-change numbers are consistently lower across these runs, boosting confidence over a single run.
 
-Nhưng nếu các lần đo sau đều diễn ra vào lúc traffic thấp hơn hoặc dataset nhỏ hơn, sự nhất quán không loại bỏ yếu tố gây nhiễu. **Độ lặp lại và tính đại diện là hai câu hỏi khác nhau.**
+Yet if post-change runs all occurred during lower traffic or against a smaller dataset, consistency does not remove confounding. **Repeatability and representativeness are distinct questions.**
 
-## 6. Giải thích kết quả theo bối cảnh
+## 6. Interpreting Results in Context
 
-Một metric chỉ có ý nghĩa trong bối cảnh tạo ra nó. Cùng mức p95 300 ms có thể rất tốt cho một báo cáo batch và rất tệ cho thao tác thanh toán cần phản hồi nhanh.
+A metric only makes sense within its producing context. The same 300 ms p95 may be great for a batch report yet terrible for an interactive checkout action.
 
-Khi diễn giải, cần đặt số liệu cạnh:
+Place numbers alongside:
 
-- Mục tiêu/SLO đã thống nhất.
-- Loại người dùng và luồng nghiệp vụ.
-- Lưu lượng, kích thước input và phân phối workload.
-- Thời điểm, mùa vụ, campaign và giờ cao điểm.
-- Cấu hình, môi trường, dependency và trạng thái cache.
-- Các thay đổi khác trong cùng khoảng đo.
-- Hành vi lỗi, retry, timeout và tỷ lệ thành công.
+- Agreed goals / SLOs.
+- User types and business flows.
+- Traffic, input sizes, and workload distribution.
+- Time of day, seasonality, campaigns, and peak hours.
+- Config, environment, dependencies, and cache state.
+- Other changes within the measurement window.
+- Error, retry, timeout, and business success behaviors.
 
-### 6.1. Bối cảnh sản phẩm có thể làm đổi cách đọc
+### 6.1. Product Context Changes How Numbers Read
 
-Ví dụ, thời gian phản hồi của API tăng 15% trong ngày diễn ra chiến dịch đăng ký workshop. Nếu số người dùng đồng thời tăng gấp ba, việc latency tăng có thể vẫn là kết quả chấp nhận được nếu throughput và tỷ lệ thành công cải thiện, đồng thời SLO vẫn được đáp ứng.
+For example, API response time rises 15% on workshop registration launch day. If concurrent users tripled, higher latency may still be acceptable provided throughput and business success rose while SLOs held.
 
-Ngược lại, latency giảm vì hệ thống trả lỗi nhanh hơn là một kết quả xấu. Luôn đọc metric hiệu năng cùng metric thành công nghiệp vụ.
+Conversely, lower latency caused by failing requests fast is a bad result. Always read performance metrics alongside business success metrics.
 
-### 6.2. Phân đoạn dữ liệu để tránh trung bình che khuất vấn đề
+### 6.2. Segment Data to Prevent Averages from Hiding Problems
 
-Có thể chia theo:
+Segment by:
 
-- Loại endpoint hoặc loại truy vấn.
-- Kích thước request/response.
-- Tenant hoặc nhóm khách hàng (dùng phân nhóm phù hợp quyền riêng tư).
+- Endpoint or query category.
+- Request/response size.
+- Tenant or customer tier (respecting privacy rules).
 - Cache hit/miss.
-- Khu vực triển khai.
-- Phiên bản client.
-- Thành phần backend hoặc database shard.
+- Deployment region.
+- Client version.
+- Backend component or database shard.
 
-Không nên phân đoạn quá nhiều đến mức tìm thấy những khác biệt ngẫu nhiên rồi coi là phát hiện. Hãy chọn phân đoạn có lý do trước khi xem kết quả và ghi số mẫu của từng nhóm.
+Avoid slicing so finely that random noise looks like a discovery. Choose sensible segments before inspecting outcomes and report sample counts per segment.
 
-### 6.3. Nghịch lý Simpson: tổng thể và từng nhóm có thể kể chuyện khác nhau
+### 6.3. Simpson's Paradox: Aggregates and Subgroups Can Tell Opposite Stories
 
-Giả sử sau tối ưu, hệ thống nhận tỷ lệ request nhẹ nhiều hơn request nặng. Mean tổng thể có thể giảm ngay cả khi từng nhóm đều chậm hơn. Đây là một dạng nghịch lý Simpson: thay đổi thành phần của các nhóm làm xu hướng tổng hợp khác với xu hướng bên trong từng nhóm.
+Suppose after an optimization, the system receives a higher proportion of light requests than heavy ones. Overall mean can drop even if every subgroup slowed down. This is Simpson's paradox: shifting group proportions reverses the aggregate trend relative to within-group trends.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Nhóm request | Trước: mean | Sau: mean |
+| Request group | Before: mean | After: mean |
 | --- | ---: | ---: |
-| Truy vấn nhẹ | 80 ms | 88 ms |
-| Truy vấn nặng | 400 ms | 420 ms |
+| Light queries | 80 ms | 88 ms |
+| Heavy queries | 400 ms | 420 ms |
 
-Trong từng nhóm, thời gian đều tăng. Nhưng nếu sau thay đổi có tỷ lệ truy vấn nhẹ lớn hơn nhiều, mean tổng thể vẫn có thể giảm.
+Within each group, latency increased. Yet if light queries form a much larger share afterward, overall mean can still drop.
 
-Vì vậy, khi mix traffic thay đổi, cần so sánh **cùng phân đoạn hoặc chuẩn hóa theo cùng trọng số**. Đừng để một thay đổi thành phần lưu lượng tạo ra kết luận sai về hiệu quả của code.
+Whenever traffic mix shifts, compare **within identical segments or reweight using constant weights**. Never let mix shifts masquerade as code efficiency.
 
-## 7. Phân biệt tương quan và quan hệ nhân quả
+## 7. Distinguishing Correlation from Causation
 
-Nếu metric cải thiện sau khi merge một PR, điều đó chứng minh **hai việc xảy ra gần nhau theo thời gian**, chưa đủ chứng minh PR gây ra cải thiện.
+If a metric improves after merging a PR, that proves **two events occurred close in time**, not that the PR caused the gain.
 
-Các yếu tố gây nhiễu thường gặp:
+Common confounders include:
 
-- Traffic thay đổi.
-- Cache nóng hơn.
-- Một khách hàng lớn ngừng gửi request.
-- Hạ tầng được scale.
-- Database vừa được vacuum hoặc index được rebuild.
-- Một dependency bên ngoài có độ trễ khác.
-- Client thay đổi cách retry hoặc timeout.
-- Phiên bản runtime/JVM thay đổi.
-- Các PR khác được phát hành cùng lúc.
+- Traffic shifts.
+- Warmer caches.
+- A heavy customer pausing requests.
+- Infrastructure scaling.
+- Database vacuuming or index rebuilds.
+- External dependency latency shifts.
+- Client retry or timeout adjustments.
+- Runtime/JVM updates.
+- Concurrent PR releases.
 
-### 7.1. Dùng nhóm so sánh khi phù hợp
+### 7.1. Use Comparison Groups When Practical
 
-Nếu có thể, triển khai theo canary hoặc A/B:
+Where feasible, roll out via canary or A/B:
 
-- Nhóm A chạy phiên bản cũ.
-- Nhóm B chạy phiên bản mới.
-- Phân phối request tương đương.
-- Cùng thời điểm và điều kiện môi trường.
-- So sánh outcome và guardrail theo từng nhóm.
+- Group A runs the old version.
+- Group B runs the new version.
+- Traffic is distributed comparably.
+- Both run concurrently in matching environments.
+- Compare outcomes and guardrails across groups.
 
-Cách này giúp giảm một số yếu tố gây nhiễu theo thời gian, nhưng vẫn cần kiểm tra việc phân nhóm, khác biệt người dùng và hiệu ứng lan truyền. Không phải hệ thống nào cũng phù hợp với A/B; với thay đổi database hoặc giao thức, canary theo instance/traffic có thể thích hợp hơn.
+This reduces time-based confounders, though you still check assignment balance, user differences, and spillover effects. Not every system suits A/B tests; database or protocol changes often fit instance/traffic canaries better.
 
-### 7.2. Khi không thể có nhóm so sánh
+### 7.2. When No Comparison Group Is Possible
 
-Có thể dùng:
+Use:
 
-- Benchmark lặp lại với workload cố định.
-- Replay dữ liệu đã được làm sạch và bảo vệ.
-- So sánh trước/sau nhiều chu kỳ tương đương.
-- Canary theo tỷ lệ nhỏ và theo dõi guardrail.
-- Phân tích chuỗi thời gian có điều chỉnh mùa vụ khi đủ dữ liệu.
+- Repeated benchmarks with fixed workloads.
+- Replay of sanitized, privacy-protected traffic.
+- Before/after comparisons across multiple comparable cycles.
+- Small-percentage canaries with guardrail monitoring.
+- Seasonally adjusted time-series analysis where data allows.
 
-Kết luận nên nêu giới hạn: “Sau triển khai, p95 giảm trong workload thử nghiệm cố định” là phát biểu có căn cứ hơn “PR đã giảm p95 production 31%” nếu production có nhiều thay đổi đồng thời.
+Match claim strength to evidence: "Post-deploy, p95 fell under a fixed test workload" is better supported than "The PR cut production p95 by 31%" when production saw concurrent shifts.
 
-### 7.3. Tránh lựa chọn metric sau khi đã thấy kết quả
+### 7.3. Avoid Picking Metrics After Seeing Results
 
-Nếu ban đầu nhóm đặt mục tiêu p95, nhưng sau thử nghiệm p95 xấu đi rồi chuyển sang báo cáo mean vì mean đẹp hơn, kết luận dễ bị thiên lệch.
+If a team initially targets p95, sees p95 worsen, and switches to reporting mean because mean looks better, conclusions become biased.
 
-Hãy định nghĩa metric chính và guardrail **trước khi đo**. Có thể phân tích thêm metric mới khi phát hiện câu hỏi khác, nhưng phải đánh dấu đó là phân tích khám phá, không thay thế mục tiêu ban đầu một cách âm thầm.
+Lock primary metrics and guardrails **before measuring**. You can analyze new metrics when fresh questions arise, provided you mark them as exploratory analysis rather than silently swapping the original goal.
 
-## 8. Ví dụ Java 17: đo lại sau khi giảm truy vấn lặp
+## 8. Java 17 Example: Re-measuring After Reducing Repeated Queries
 
-Xét endpoint trả về danh sách workshop cùng tên địa điểm. Phiên bản cũ tải danh sách workshop, sau đó gọi repository một lần cho mỗi workshop để lấy tên venue. Đây là mô hình dễ tạo nhiều round trip.
+Consider an endpoint returning workshops with venue names. The original version loads workshops, then queries the repository once per workshop for its venue name—a classic N+1 round-trip pattern.
 
-### 8.1. Phiên bản cũ
+### 8.1. Before Version
 
 ```java
 import java.util.List;
@@ -440,9 +440,9 @@ final class WorkshopSearchService {
 }
 ```
 
-Nếu kết quả có 100 workshop và mỗi workshop thuộc một venue khác nhau, cách này có thể tạo 101 truy vấn: một lần tải workshop và 100 lần lấy tên venue. Nếu nhiều workshop dùng chung venue, số truy vấn có thể ít hơn hoặc có thể được tối ưu bởi cache nội bộ của repository; phải đo thực tế thay vì chỉ suy từ code.
+If 100 workshops return across 100 distinct venues, this can trigger 101 queries: one for workshops plus 100 venue lookups. If workshops share venues or an internal cache absorbs lookups, query counts may be lower; measure actual behavior rather than inferring from code alone.
 
-### 8.2. Phiên bản sau: tải venue theo batch
+### 8.2. After Version: Batch-Loading Venues
 
 ```java
 import java.util.List;
@@ -486,333 +486,333 @@ final class BatchedWorkshopSearchService {
 }
 ```
 
-Đoạn code minh họa chiến lược batch. Implementation thực tế cần quyết định cách xử lý `venueId` null, tập ID rỗng, giới hạn số phần tử của `IN (...)`, thứ tự kết quả và trường hợp venue không tồn tại. Nếu danh sách lớn, có thể cần chia batch theo kích thước phù hợp.
+This snippet illustrates batching strategy. Real implementations must decide null `venueId` handling, empty ID sets, `IN (...)` parameter limits, result ordering, and missing venues. Large lists may require chunked batches.
 
-### 8.3. Đặt giả thuyết và metric
+### 8.3. State Hypothesis and Metrics
 
-Giả thuyết:
+Hypothesis:
 
-> Tải tên venue theo batch sẽ giảm số query theo số workshop trả về, nhờ đó giảm độ trễ ở phần đuôi khi database round trip là bottleneck.
+> Batch-loading venue names will reduce query count scaling with returned workshops, lowering tail latency when database round trips are the bottleneck.
 
-Metric:
+Metrics:
 
-- Primary: p95 latency của endpoint.
-- Diagnostic: query count/request và thời gian chờ database.
-- Guardrail: response correctness, error rate, DB CPU, memory và connection pool.
-- Điều kiện: cùng dataset, số workshop trả về, phân phối venue, request rate, cache state và cấu hình.
+- Primary: endpoint p95 latency.
+- Diagnostic: queries/request and database wait time.
+- Guardrails: response correctness, error rate, DB CPU, memory, and connection pool.
+- Conditions: identical dataset, returned workshop count, venue distribution, request rate, cache state, and configuration.
 
-### 8.4. Bộ dữ liệu đo giả định
+### 8.4. Hypothetical Measurement Dataset
 
-Giả sử chạy benchmark với workload cố định, 100.000 request mỗi phiên bản, cùng dataset và môi trường. Số liệu sau chỉ là **minh họa để luyện cách đọc**, không phải kết quả chạy từ repository thật.
+Suppose a fixed-workload benchmark runs 100,000 requests per version with identical dataset and environment. Numbers below are **illustrative exercises for reading data**, not runs from a real repository.
 
-| Metric | Trước | Sau | Thay đổi quan sát |
-| --- | ---: | ---: | ---: |
-| Mean latency | 180 ms | 145 ms | Giảm 19,4% |
-| p50 latency | 95 ms | 90 ms | Giảm 5,3% |
-| p95 latency | 450 ms | 310 ms | Giảm 31,1% |
-| p99 latency | 1.200 ms | 980 ms | Giảm 18,3% |
-| Query/request | 42 | 3 | Giảm 92,9% |
-| Error rate | 0,10% | 0,11% | Tăng 0,01 điểm phần trăm |
-| DB CPU | 68% | 51% | Giảm 17 điểm phần trăm |
-| App heap peak | 420 MB | 455 MB | Tăng khoảng 8,3% |
+| Metric | Before | After | Observed change |
+| --- | ---: | ---: | --- |
+| Mean latency | 180 ms | 145 ms | −19.4% |
+| p50 latency | 95 ms | 90 ms | −5.3% |
+| p95 latency | 450 ms | 310 ms | −31.1% |
+| p99 latency | 1,200 ms | 980 ms | −18.3% |
+| Queries/request | 42 | 3 | −92.9% |
+| Error rate | 0.10% | 0.11% | +0.01 percentage points |
+| DB CPU | 68% | 51% | −17 percentage points |
+| App heap peak | 420 MB | 455 MB | +~8.3% |
 
-### 8.5. Diễn giải có căn cứ
+### 8.5. Grounded Interpretation
 
-Từ dữ liệu giả định:
+From the hypothetical data:
 
-1. Query/request giảm mạnh, phù hợp với cơ chế batch đã dự đoán.
-2. p95 giảm nhiều hơn p50, gợi ý phần đuôi request được cải thiện rõ hơn.
-3. DB CPU giảm, phù hợp với việc giảm round trip/truy vấn.
-4. Heap peak tăng, có thể do map venue được giữ trong bộ nhớ; cần kiểm tra giới hạn kết quả và allocation.
-5. Error rate tăng nhẹ 0,01 điểm phần trăm. Với 100.000 request, điều đó tương ứng khoảng 100 lỗi trước và 110 lỗi sau; cần xem loại lỗi, phân phối và độ bất định trước khi kết luận mức tăng có ý nghĩa.
-6. p99 vẫn cao 980 ms, nên còn một nhóm request chậm cần điều tra.
+1. Queries/request dropped sharply, matching the predicted batching mechanism.
+2. p95 dropped much more than p50, suggesting tail requests gained most.
+3. DB CPU fell, consistent with fewer round trips and queries.
+4. Heap peak rose, potentially from holding the venue map in memory; verify result caps and allocations.
+5. Error rate edged up 0.01 percentage points. Across 100,000 requests, that is roughly 100 errors before vs. 110 after; examine error types, distribution, and variance before judging significance.
+6. p99 remains high at 980 ms, leaving a slow request cohort to investigate.
 
-Kết luận hợp lý:
+Sound conclusion:
 
-> Trong benchmark cố định này, thay đổi batch giảm query/request và cải thiện p95; DB CPU cũng giảm. Heap peak tăng và p99 vẫn còn cao, nên cần kiểm tra kích thước batch, allocation và nhóm request chậm trước khi mở rộng triển khai. Error rate gần như giữ nguyên trong phạm vi quan sát, nhưng cần xác minh thêm nếu số lỗi ít.
+> In this fixed benchmark, batching reduced queries/request and improved p95; DB CPU also dropped. Heap peak increased and p99 stays high, so inspect batch sizes, allocations, and slow-query groups before broad rollout. Error rate stayed roughly flat within scope, though verify error details given low error counts.
 
-Không nên viết “tối ưu đã làm production nhanh hơn 31,1%” nếu dữ liệu chỉ đến từ benchmark. Cũng không nên tuyên bố hệ thống đã đáp ứng mọi SLO chỉ vì p95 đạt mục tiêu; còn phải kiểm tra các guardrail và hành vi đúng.
+Do not write "optimization made production 31.1% faster" when evidence comes solely from a benchmark. Nor claim all SLOs are met solely because p95 passed; check guardrails and functional correctness.
 
-### 8.6. Những test cần giữ bên cạnh benchmark
+### 8.6. Functional Tests to Keep Alongside Benchmarks
 
-Benchmark không thay thế test chức năng. Sau khi batch:
+Benchmarks never replace functional tests. After batching:
 
-- Workshop không có venue phải giữ fallback đã cam kết.
-- Hai workshop cùng venue vẫn có đúng tên.
-- Không bỏ sót hoặc nhân đôi workshop.
-- Kết quả vẫn theo thứ tự hợp đồng.
-- Tập ID rỗng không gây truy vấn lỗi.
-- Dataset lớn không vượt giới hạn batch hoặc query parameter.
-- Venue bị xóa giữa các lần đọc có hành vi được định nghĩa.
+- Workshops without venues preserve the promised fallback.
+- Multiple workshops sharing a venue display the right name.
+- No workshops are dropped or duplicated.
+- Result ordering matches contract.
+- Empty ID sets do not trigger invalid SQL.
+- Large datasets stay within batch or query-parameter limits.
+- Venues deleted between reads behave as defined.
 
-Có thể dùng unit tests cho mapping và integration tests cho repository query. Benchmark chỉ đánh giá hiệu năng trên workload đã chọn.
+Use unit tests for mapping and integration tests for repository queries. Benchmarks evaluate performance only under the chosen workload.
 
-## 9. Đo cải thiện chất lượng code và quy trình làm việc
+## 9. Measuring Code-Quality and Workflow Improvements
 
-Không phải mọi cải thiện đều biểu hiện qua latency. Khi refactor một module để dễ hiểu hơn, có thể cần theo dõi chi phí thay đổi và độ tin cậy của quá trình phát triển.
+Not all improvements surface in latency. When refactoring a module for readability, track change cost and development reliability.
 
-### 9.1. Ví dụ: giảm số nơi phải sửa cùng một quy tắc
+### 9.1. Example: Reducing Places Edited per Rule
 
-Trước cải thiện, chính sách phí được lặp ở ba service. Sau khi đưa vào một policy dùng chung, nhóm muốn kiểm chứng rằng việc thay đổi chính sách ít tốn công hơn.
+Previously, a fee policy lived in three services. After consolidating into a shared policy, the team wants to verify policy edits take less effort.
 
-Có thể ghi lại các lần thay đổi tương tự:
+Track comparable changes:
 
-| Bằng chứng | Trước | Sau |
+| Evidence | Before | After |
 | --- | --- | --- |
-| Số nơi có điều kiện ngưỡng độc lập | 3 | 1 |
-| Số file nghiệp vụ phải sửa cho một thay đổi | 3–4 | 1–2 |
-| Thời gian hoàn tất thay đổi tương tự | Trung vị 4 giờ | Trung vị 2,5 giờ |
-| Regression do lệch policy | 2 lần trong 6 tháng | Chưa quan sát trong 2 tháng |
+| Independent threshold conditions | 3 | 1 |
+| Business files edited per change | 3–4 | 1–2 |
+| Completion time for similar change | Median 4 hours | Median 2.5 hours |
+| Policy-drift regressions | 2 in 6 months | 0 observed in 2 months |
 
-Dữ liệu này cần được diễn giải thận trọng:
+Interpret cautiously:
 
-- Hai tháng chưa đủ để chứng minh regression đã bị loại bỏ.
-- Các thay đổi sau có thể đơn giản hơn trước.
-- Số file giảm không tự chứng minh coupling đã giảm.
-- Thời gian hoàn tất có thể bị ảnh hưởng bởi kinh nghiệm người thực hiện và độ phức tạp yêu cầu.
+- Two months do not prove regressions are eliminated.
+- Subsequent changes may have been simpler than earlier ones.
+- Fewer edited files alone do not prove lower coupling.
+- Completion time reflects author familiarity and requirement complexity.
 
-Một kết luận hợp lý có thể là: “Cấu trúc hiện tại giảm số nguồn chính sách cần sửa; các thay đổi đầu tiên mất ít thời gian hơn trong mẫu quan sát, cần tiếp tục theo dõi qua nhiều lần thay đổi.”
+A reasonable conclusion: "The current structure reduces rule sources requiring edits; early follow-up changes took less time in our sample; keep tracking over further changes."
 
-### 9.2. Ví dụ: cải thiện độ tin cậy của CI
+### 9.2. Example: Improving CI Reliability
 
-Nếu mục tiêu là giảm test flaky, hãy đo:
+If the goal is cutting flaky tests, measure:
 
-- Tỷ lệ test run thất bại không tái hiện được.
-- Tỷ lệ phải rerun.
-- Thời gian từ mở PR đến phản hồi đầu tiên.
-- Tỷ lệ pipeline bị chặn bởi lỗi hạ tầng.
-- Số lỗi sản phẩm bị bỏ sót sau khi giảm flaky.
+- Rate of test runs failing irreproducibly.
+- Rerun rate.
+- Time from PR open to first feedback.
+- Pipeline block rate from infrastructure failures.
+- Escaped product defects after reducing flakiness.
 
-Chỉ giảm số lần test fail bằng cách tăng retry có thể làm dashboard đẹp hơn nhưng che mất lỗi thật. Guardrail cần đảm bảo khả năng phát hiện regression không suy giảm.
+Cutting test failures merely by raising retry counts improves dashboards while masking real bugs. Guardrails must confirm regression detection stays intact.
 
-### 9.3. Ví dụ: cải thiện khả năng phục hồi
+### 9.3. Example: Improving Recoverability
 
-Khi sửa cơ chế retry hoặc transaction, có thể xem:
+When updating retry or transaction handling, inspect:
 
-- Tỷ lệ tác vụ được xử lý thành công sau retry.
-- Số tác vụ bị xử lý trùng.
-- Tuổi backlog lớn nhất.
-- Thời gian phát hiện và khôi phục.
-- Số lỗi cần can thiệp thủ công.
-- Tỷ lệ tác vụ bị bỏ hoặc đưa vào dead-letter queue.
+- Task success rate after retries.
+- Duplicate-processed task count.
+- Oldest backlog item age.
+- Detection and recovery time.
+- Errors needing manual intervention.
+- Dropped or dead-lettered task rate.
 
-Một chỉ số retry success tăng có thể là dấu hiệu tốt, nhưng nếu số lần retry trung bình cũng tăng nhiều, hệ thống có thể đang che một dependency kém ổn định. Phải xem cả kết quả và chi phí phát sinh.
+Rising retry success looks good, yet if average retries per task also surge, the system may be masking a degrading dependency. Inspect both outcomes and incurred cost.
 
-## 10. Những bẫy khi diễn giải kết quả
+## 10. Traps When Interpreting Results
 
-### 10.1. Chọn metric đẹp sau khi xem dữ liệu
+### 10.1. Cherry-Picking Favorable Metrics Post Hoc
 
-Đây là dạng cherry-picking. Định nghĩa metric chính và guardrail trước thử nghiệm; nếu bổ sung metric sau khi thấy kết quả, ghi rõ đó là phân tích khám phá.
+Define primary metrics and guardrails before testing; if adding metrics afterward, label them exploratory analysis.
 
-### 10.2. Chỉ báo cáo trung bình
+### 10.2. Reporting Only Means
 
-Mean có thể che khuất tail latency, nhóm người dùng chậm hoặc outlier. Hãy xem percentile và phân phối phù hợp với mục tiêu.
+Means mask tail latency, slow cohorts, and outliers. Inspect percentiles and distributions suited to your goal.
 
-### 10.3. So sánh workload khác nhau
+### 10.3. Comparing Mismatched Workloads
 
-Nếu trước có nhiều truy vấn nặng, sau có nhiều truy vấn nhẹ, kết quả tổng hợp không thể so trực tiếp. Cần phân đoạn hoặc chuẩn hóa.
+If pre-change saw heavy queries and post-change saw light ones, aggregates cannot compare directly. Segment or normalize.
 
-### 10.4. Nhầm tương quan với nguyên nhân
+### 10.4. Confusing Correlation with Causation
 
-Metric đổi sau release không tự chứng minh release gây ra đổi đó. Kiểm soát các thay đổi đồng thời hoặc dùng nhóm so sánh nếu phù hợp.
+Metric shifts after release do not automatically prove that release caused them. Control concurrent changes or use comparison groups where possible.
 
-### 10.5. Bỏ qua guardrail
+### 10.5. Ignoring Guardrails
 
-Latency giảm nhưng error rate, memory hoặc dữ liệu sai tăng có thể là trao đổi không chấp nhận được. Không kết luận thành công khi chỉ metric chính đẹp.
+Lower latency paired with rising errors, memory, or corrupted data may be unacceptable. Never declare success on the primary metric alone.
 
-### 10.6. Dùng số liệu ít mẫu như bằng chứng chắc chắn
+### 10.6. Treating Small Samples as Certain Proof
 
-Một vài lần chạy hoặc vài incident không đủ tạo xu hướng ổn định. Nêu số lượng mẫu và mức bất định.
+A handful of runs or incidents rarely establish stable trends. Report sample counts and uncertainty.
 
-### 10.7. Coi metric proxy là mục tiêu cuối
+### 10.7. Treating Proxy Metrics as Ultimate Goals
 
-Số dòng giảm, coverage tăng, query count giảm hoặc số warning giảm đều có thể hữu ích, nhưng không phải mục tiêu cuối trong mọi bối cảnh. Hãy nối proxy với outcome cần cải thiện.
+Fewer lines, higher coverage, fewer queries, or fewer warnings help, yet rarely equal the end goal themselves. Connect proxies to real outcomes.
 
-### 10.8. Bỏ qua thay đổi thành phần dữ liệu
+### 10.8. Ignoring Data-Composition Shifts
 
-Một thay đổi trong tỷ lệ request nhẹ/nặng, tenant lớn/nhỏ hoặc cache hit/miss có thể làm metric tổng thể đổi hướng. Phân tích từng nhóm trước khi kết luận.
+Changes in light/heavy ratios, large/small tenants, or cache hit/miss rates flip aggregate metrics. Analyze subgroups before concluding.
 
-### 10.9. Tối ưu cục bộ nhưng làm hệ thống đắt hơn
+### 10.9. Local Optimizations Raising System-Wide Cost
 
-Batch có thể giảm query nhưng tăng heap; cache giảm latency nhưng tăng stale data; async tăng throughput nhưng làm khó quan sát lỗi. Xem toàn bộ luồng và chi phí vận hành.
+Batching cuts queries yet raises heap; caching cuts latency yet adds staleness; async lifts throughput yet complicates error tracking. Examine end-to-end flow and operational cost.
 
-### 10.10. Coi metric tăng/giảm luôn là tốt/xấu
+### 10.10. Assuming Up/Down Always Means Good/Bad
 
-Tăng logging có thể làm observability tốt hơn nhưng tăng storage cost. Tăng test time có thể do thêm kiểm thử tích hợp cần thiết. Một số metric cần diễn giải theo mục tiêu và guardrail.
+More logging improves observability yet raises storage cost. Longer test runs might reflect essential integration checks. Interpret metrics against goals and guardrails.
 
-### 10.11. Không cập nhật baseline sau khi bối cảnh thay đổi
+### 10.11. Failing to Refresh Baselines After Context Shifts
 
-Khi traffic, hạ tầng hoặc sản phẩm thay đổi lớn, baseline cũ có thể không còn phù hợp. Giữ lịch sử cũ nhưng tạo baseline mới với điều kiện rõ ràng.
+When traffic, infra, or product shifts sharply, old baselines go stale. Preserve history and establish a new baseline with explicit conditions.
 
-### 10.12. Đóng kết luận quá sớm
+### 10.12. Closing Conclusions Too Early
 
-Một lần đo tốt chưa chứng minh cải thiện bền vững. Có thể cần theo dõi qua chu kỳ tải, nhiều lần release hoặc nhiều loại request trước khi mở rộng.
+One good run does not prove durable improvement. Monitor across load cycles, multiple releases, and varied request types before scaling.
 
-## 11. Quyết định sau khi đo lại
+## 11. Deciding Next Steps After Re-Measuring
 
-Kết quả đo nên dẫn đến một quyết định cụ thể.
+Measurement should drive concrete decisions.
 
-| Kết quả | Cách phản ứng |
+| Result | Appropriate response |
 | --- | --- |
-| **Metric chính đạt, guardrail ổn, kết quả lặp lại** | Giữ thay đổi, triển khai theo phạm vi dự kiến và tiếp tục theo dõi |
-| **Metric chính đạt nhưng guardrail xấu** | Đánh giá đánh đổi; điều chỉnh, giới hạn rollout hoặc rollback |
-| **Metric chính không đổi nhưng diagnostic cải thiện** | Kiểm tra bottleneck khác; có thể cơ chế đã đúng nhưng chưa tác động outcome |
-| **Metric chính xấu đi** | Xác minh điều kiện đo, tìm regression, cân nhắc rollback |
-| **Kết quả dao động mạnh** | Thu thập thêm mẫu, cải thiện cách đo và giảm yếu tố gây nhiễu |
-| **Chỉ một phân đoạn xấu đi** | Điều tra nhóm đó, tránh để trung bình tổng thể che vấn đề |
-| **Không đủ baseline hoặc dữ liệu** | Ghi rõ giới hạn, thiết kế phép đo tiếp theo |
-| **Tác động tích cực nhưng chi phí tăng** | So sánh lợi ích với chi phí hạ tầng/vận hành và mục tiêu sản phẩm |
+| **Primary met, guardrails hold, repeatable** | Keep change, roll out per plan, continue monitoring |
+| **Primary met, guardrail degraded** | Weigh trade-offs; tune, cap rollout, or roll back |
+| **Primary flat, diagnostics improved** | Find next bottleneck; mechanism worked yet failed to move outcome |
+| **Primary worsened** | Verify conditions, hunt regressions, consider rollback |
+| **Results swing wildly** | Gather larger sample, refine measurement, cut confounders |
+| **Only one segment worsened** | Investigate that cohort; avoid letting overall mean hide it |
+| **Insufficient baseline or data** | State limits, design follow-up measurement |
+| **Positive effect, higher cost** | Weigh gains against infra/ops cost and product goals |
 
-### 11.1. Giữ thay đổi và tiếp tục theo dõi
+### 11.1. Keep and Monitor
 
-Nếu metric chính đạt mục tiêu, guardrail ổn và kết quả lặp lại, có thể giữ thay đổi. Nhưng vẫn cần:
+If primary targets hit, guardrails hold, and results repeat, keep the change—while continuing to:
 
-- Theo dõi sau rollout ở production.
-- Kiểm tra các nhóm traffic chưa có trong benchmark.
-- Ghi baseline mới nếu thay đổi cấu trúc hệ thống đáng kể.
-- Cập nhật dashboard/runbook nếu cần.
-- Ghi lại giả định còn hiệu lực.
+- Monitor post-rollout in production.
+- Check traffic segments absent from benchmarks.
+- Record a new baseline if system structure shifted meaningfully.
+- Update dashboards/runbooks if needed.
+- Document active assumptions.
 
-### 11.2. Điều chỉnh thay vì kết luận thất bại ngay
+### 11.2. Adjust Instead of Declaring Total Failure
 
-Nếu query count giảm nhưng p95 không đổi, có thể bottleneck tiếp theo là network, serialization hoặc dependency khác. Kết quả vẫn có giá trị: giả thuyết về query đã được kiểm chứng một phần, nhưng mục tiêu người dùng chưa đạt.
+If query count drops while p95 stays flat, the next bottleneck might be network, serialization, or another dependency. That result still has value: the query hypothesis passed partially, even though user goals remain unmet.
 
-Đừng tiếp tục tối ưu một phần đã hết ảnh hưởng. Hãy profiling lại và chọn bottleneck tiếp theo theo bằng chứng.
+Stop optimizing an exhausted bottleneck. Profile again and pick the next bottleneck based on evidence.
 
-### 11.3. Rollback khi guardrail vượt ngưỡng
+### 11.3. Roll Back When Guardrails Trip
 
-Nếu error rate tăng mạnh, dữ liệu sai hoặc tài nguyên vượt giới hạn, cần có tiêu chí rollback đã xác định trước. Không chờ đủ mẫu thống kê nếu đang có rủi ro an toàn, dữ liệu hoặc người dùng rõ ràng.
+If error rates spike, data corrupts, or resources breach limits, apply pre-defined rollback criteria. Never wait for statistical significance when clear safety, data, or user harm is occurring.
 
-Rollback cũng là một kết quả của vòng cải thiện: nó cho biết giả thuyết hoặc cách triển khai chưa phù hợp trong điều kiện hiện tại. Ghi lại nguyên nhân và bằng chứng để lần thử sau có cơ sở tốt hơn.
+Rolling back is also an improvement-loop outcome: it reveals the hypothesis or implementation failed under current conditions. Record causes and evidence so the next attempt starts stronger.
 
-## 12. Ghi lại kết quả đo để người khác có thể kiểm tra
+## 12. Documenting Measurements for Verification
 
-Một báo cáo đo ngắn nên chứa:
+A brief measurement report should include:
 
-- **Câu hỏi:** Ta đang kiểm tra vấn đề nào?
-- **Giả thuyết:** Vì sao thay đổi được kỳ vọng tạo ra kết quả?
-- **Phạm vi thay đổi:** Commit, phiên bản, cấu hình và rollout.
-- **Baseline:** Khoảng thời gian, dataset, workload và môi trường.
-- **Metric chính:** Định nghĩa, đơn vị và kết quả trước/sau.
-- **Guardrail:** Các chỉ số phụ và kết quả.
-- **Phân đoạn:** Nhóm request hoặc người dùng có khác biệt đáng kể.
-- **Số mẫu và độ bất định:** Số lần đo, phạm vi biến động, giới hạn dữ liệu.
-- **Yếu tố gây nhiễu:** Các thay đổi đồng thời và cách xử lý.
-- **Kết luận:** Điều gì được hỗ trợ, điều gì chưa được chứng minh?
-- **Quyết định:** Giữ, điều chỉnh, mở rộng, rollback hoặc đo thêm.
-- **Theo dõi:** Owner, metric và điều kiện xem lại.
+- **Question:** what problem are we testing?
+- **Hypothesis:** why is the change expected to work?
+- **Change scope:** commit, version, config, and rollout.
+- **Baseline:** window, dataset, workload, and environment.
+- **Primary metric:** definition, unit, and before/after values.
+- **Guardrails:** secondary indicators and results.
+- **Segments:** cohorts showing meaningful differences.
+- **Sample size and uncertainty:** run counts, variance range, data limits.
+- **Confounders:** concurrent changes and handling.
+- **Conclusion:** what is supported vs. unproven?
+- **Decision:** keep, adjust, scale, roll back, or measure more.
+- **Follow-up:** owner, metrics, and review trigger.
 
-### 12.1. Mẫu báo cáo minh họa
+### 12.1. Illustrative Report Template
 
 ```markdown
-## Kết quả đo: Batch load venue names
+## Measurement Report: Batch-load venue names
 
-### Câu hỏi
-Việc tải tên venue theo batch có giảm tail latency của workshop search không?
+### Question
+Does batch-loading venue names cut tail latency in workshop search?
 
-### Giả thuyết
-Giảm số round trip database sẽ giảm p95 khi database wait là bottleneck.
+### Hypothesis
+Cutting DB round trips lowers p95 when DB wait is the bottleneck.
 
-### Phạm vi
-- Phiên bản trước: build A
-- Phiên bản sau: build B
-- Dataset và request mix được giữ cố định
-- Warm-up JVM và cache theo cùng quy trình
+### Scope
+- Before build: build A
+- After build: build B
+- Dataset and request mix held constant
+- Identical JVM and cache warm-up steps
 
-### Kết quả giả định
-- p95: 450 ms -> 310 ms (-31,1%)
-- Query/request: 42 -> 3 (-92,9%)
+### Hypothetical Results
+- p95: 450 ms -> 310 ms (-31.1%)
+- Queries/request: 42 -> 3 (-92.9%)
 - DB CPU: 68% -> 51%
 - Heap peak: 420 MB -> 455 MB
-- Error rate: 0,10% -> 0,11%
+- Error rate: 0.10% -> 0.11%
 
-### Giới hạn
-Số liệu từ benchmark cố định, chưa đại diện mọi tenant và giờ cao điểm.
-Heap tăng cần điều tra với dataset lớn hơn.
+### Limitations
+Data from fixed benchmark; does not yet cover all tenants or peak hours.
+Heap increase needs checking with larger datasets.
 
-### Quyết định
-Giữ thay đổi trong môi trường thử nghiệm; chạy canary theo traffic đại diện,
-theo dõi p99, heap, error rate và database pool trước khi mở rộng.
+### Decision
+Keep change in test environment; run canary on representative traffic,
+watching p99, heap, error rate, and DB pool before broad rollout.
 
 ### Follow-up
-- Kiểm tra batch size tối đa.
-- Kiểm tra venueId null/missing.
-- Theo dõi oldest slow-query group.
+- Check max batch size.
+- Check null/missing venueId handling.
+- Inspect slowest query group.
 ```
 
-Đây là mẫu sử dụng số liệu giả định từ ví dụ trước. Khi báo cáo thực, thay bằng dữ liệu đo được và ghi rõ nguồn dashboard hoặc công cụ benchmark.
+This template uses hypothetical figures from the prior example. For real reports, plug in observed data and cite exact dashboards or benchmark tools.
 
-## 13. Checklist trước khi kết luận một cải thiện thành công
+## 13. Checklist Before Concluding an Improvement Succeeded
 
-1. **Câu hỏi đo có rõ không?** Metric chính gắn với mục tiêu người dùng/hệ thống?
-2. **Giả thuyết có cơ chế giải thích không?** Thay đổi tác động tới bottleneck nào?
-3. **Baseline có đáng tin cậy không?** Phiên bản, dataset, workload, môi trường và khoảng đo?
-4. **Điều kiện trước/sau có tương đương không?** Nếu khác, đã ghi và điều chỉnh chưa?
-5. **Metric có đúng định nghĩa không?** Mean, percentile, tỷ lệ và đơn vị được tính nhất quán?
-6. **Có đủ mẫu không?** Kết quả có lặp lại và đủ đại diện?
-7. **Đã xem phân phối và phân đoạn chưa?** Có nhóm nào xấu đi bị mean che khuất?
-8. **Guardrail có ổn không?** Error, correctness, security, resource và chi phí?
-9. **Có yếu tố gây nhiễu không?** Traffic, cache, hạ tầng, runtime, dependency, release khác?
-10. **Có phân biệt tương quan và nhân quả không?** Có nhóm so sánh hoặc giới hạn kết luận?
-11. **Có chọn metric sau khi thấy kết quả không?** Phân tích khám phá đã được đánh dấu?
-12. **Kết luận có đúng mức bằng chứng không?** Không biến benchmark thành khẳng định production?
-13. **Quyết định tiếp theo đã rõ chưa?** Giữ, điều chỉnh, rollback, đo thêm hay mở rộng?
-14. **Có owner và điều kiện xem lại không?** Ai theo dõi, metric nào và trong bao lâu?
+1. **Is the question clear?** Does the primary metric match user/system goals?
+2. **Does the hypothesis state a mechanism?** Which bottleneck does the change target?
+3. **Is the baseline trustworthy?** Version, dataset, workload, environment, and timeframe?
+4. **Are pre/post conditions comparable?** If different, documented and adjusted?
+5. **Are metrics properly defined?** Mean, percentiles, rates, and units calculated consistently?
+6. **Is sample size sufficient?** Are results repeatable and representative?
+7. **Were distributions and segments checked?** Did averages hide any degraded group?
+8. **Did guardrails hold?** Errors, correctness, security, resources, and cost?
+9. **Were confounders checked?** Traffic, cache, infra, runtime, dependencies, concurrent releases?
+10. **Are correlation and causation separated?** Comparison group or bounded claims used?
+11. **Were metrics locked beforehand?** Exploratory post-hoc metrics clearly marked?
+12. **Do conclusions match evidence strength?** No turning benchmarks into production claims?
+13. **Is the next decision clear?** Keep, adjust, roll back, measure more, or scale?
+14. **Are owner and review trigger assigned?** Who tracks, which metrics, for how long?
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** p95 giảm 30% sau khi merge một PR. Có thể kết luận PR là nguyên nhân không?
+**Question 1.** p95 dropped 30% after merging a PR. Can you conclude the PR caused it?
 
-*Gợi ý:* Chưa đủ. Cần kiểm tra workload, cache, traffic, hạ tầng và các thay đổi đồng thời; dùng benchmark có kiểm soát hoặc nhóm so sánh khi phù hợp.
+*Hint:* Not yet. Check workload, cache, traffic, infra, and concurrent changes; use controlled benchmarks or comparison groups where feasible.
 
-**Câu 2.** Mean latency giảm nhưng p99 tăng. Nên diễn giải thế nào?
+**Question 2.** Mean latency dropped while p99 rose. How should this be interpreted?
 
-*Gợi ý:* Phần lớn request có thể nhanh hơn trong khi nhóm request chậm nhất xấu đi. Cần xem histogram, phân đoạn và loại request ở tail.
+*Hint:* Most requests may have sped up while the slowest cohort worsened. Check histograms, segments, and tail request types.
 
-**Câu 3.** Error rate tăng từ 0,10% lên 0,11%. Đây có phải regression nghiêm trọng không?
+**Question 3.** Error rate ticked from 0.10% to 0.11%. Is this a serious regression?
 
-*Gợi ý:* Chưa thể kết luận chỉ từ hai tỷ lệ. Cần xem số mẫu, số lỗi tuyệt đối, loại lỗi, mức ảnh hưởng và độ biến động. Nếu lỗi liên quan an toàn/dữ liệu thì phải xử lý theo rủi ro, không chờ thống kê.
+*Hint:* Cannot tell from two rates alone. Check sample counts, absolute error counts, error types, impact, and variance. If safety/data errors appear, act on risk rather than waiting on statistics.
 
-**Câu 4.** Vì sao phải đo query count cùng latency khi batch database?
+**Question 4.** Why measure query count alongside latency when batching DB reads?
 
-*Gợi ý:* Query count kiểm tra cơ chế dự kiến; latency đo kết quả người dùng. Nếu query giảm nhưng latency không đổi, bottleneck có thể nằm nơi khác.
+*Hint:* Query count checks the hypothesized mechanism; latency measures user outcome. If queries drop yet latency stays flat, another bottleneck dominates.
 
-**Câu 5.** p95 trước và sau được đo với cache state khác nhau. Có thể so trực tiếp không?
+**Question 5.** Pre- and post-change p95 were measured under different cache states. Can you compare directly?
 
-*Gợi ý:* Không nên. Cần đo trong cùng điều kiện hoặc phân đoạn theo cache hit/miss và nêu giới hạn.
+*Hint:* Avoid doing so. Measure under identical conditions or segment by cache hit/miss and state limits.
 
-**Câu 6.** Một test chạy nhanh hơn sau khi bỏ database integration tests. Có thể kết luận CI đáng tin cậy hơn không?
+**Question 6.** Tests run faster after removing DB integration tests. Is CI more reliable?
 
-*Gợi ý:* Không. Thời gian giảm nhưng có thể mất khả năng phát hiện lỗi ở database boundary. Cần xem flaky, feedback time và lỗi lọt qua.
+*Hint:* No. Runtime fell at the cost of losing DB-boundary defect detection. Watch flakiness, feedback speed, and escaped defects.
 
-**Câu 7.** Mean tổng thể giảm, nhưng mean của từng loại truy vấn đều tăng. Có thể xảy ra không?
+**Question 7.** Overall mean fell while mean for every query type rose. Is that possible?
 
-*Gợi ý:* Có, khi tỷ lệ các nhóm request thay đổi; đây là dạng nghịch lý Simpson. Cần so sánh cùng nhóm hoặc chuẩn hóa trọng số.
+*Hint:* Yes, when request-mix shares shift—a form of Simpson's paradox. Compare within matching groups or apply constant weights.
 
-**Câu 8.** Một benchmark trên máy cá nhân cho thấy cải thiện 40%. Có thể tuyên bố production cải thiện 40% không?
+**Question 8.** A laptop benchmark shows 40% speedup. Can you claim production improved 40%?
 
-*Gợi ý:* Không. Benchmark chỉ chứng minh kết quả trong workload và môi trường đó. Cần canary/production measurement có guardrail để đánh giá tác động thực.
+*Hint:* No. Benchmarks prove behavior only for that workload and environment. Use guarded canary/production metrics to assess real impact.
 
-**Câu 9.** Heap tăng 8% sau khi query count giảm mạnh. Nên làm gì?
+**Question 9.** Heap grew 8% after cutting query counts sharply. What next?
 
-*Gợi ý:* Xem allocation, kích thước map/batch, peak load và GC. So sánh với giới hạn bộ nhớ/SLO, không tự kết luận tăng nhỏ là chấp nhận được.
+*Hint:* Inspect allocations, map/batch sizes, peak loads, and GC. Compare against memory budgets/SLOs rather than assuming a small bump is fine.
 
-**Câu 10.** Nhóm định nghĩa p95 là metric chính sau khi đã xem kết quả và thấy p95 đẹp hơn mean. Rủi ro là gì?
+**Question 10.** The team picks p95 as primary metric only after seeing results and noticing p95 looks nicer than mean. What is the risk?
 
-*Gợi ý:* Metric selection bias/cherry-picking. Metric chính và guardrail nên được xác định trước; phân tích bổ sung phải được đánh dấu là khám phá.
+*Hint:* Metric-selection bias / cherry-picking. Lock primary metrics and guardrails upfront; mark post-hoc metrics exploratory.
 
-**Câu 11.** Query count giảm 90%, nhưng người dùng không thấy API nhanh hơn. Cải thiện có vô ích không?
+**Question 11.** Query count fell 90%, yet users see no faster API. Was the change useless?
 
-*Gợi ý:* Chưa chắc. Diagnostic metric xác nhận giảm round trip, nhưng bottleneck khác có thể chi phối outcome. Cần profiling lại và đánh giá chi phí database nếu đó cũng là mục tiêu.
+*Hint:* Not necessarily. Diagnostics confirm fewer round trips, while another bottleneck dominates outcome. Re-profile and evaluate DB cost savings if relevant.
 
-**Câu 12.** Khi nào nên rollback dù chưa có đủ mẫu để kết luận thống kê?
+**Question 12.** When should you roll back despite lacking enough samples for statistical certainty?
 
-*Gợi ý:* Khi guardrail cho thấy rủi ro rõ như dữ liệu sai, lộ thông tin, error spike hoặc vượt giới hạn vận hành. An toàn và tác động thực tế có thể cần hành động ngay.
+*Hint:* When guardrails show clear risk—corrupted data, leaks, error spikes, or operational budget breaches. Safety and real harm justify immediate action.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đo lại là để kiểm chứng một giả thuyết trong bối cảnh cụ thể, không phải để tìm một con số đẹp sau khi thay đổi.** Hãy xác định baseline, metric chính, diagnostic và guardrail trước khi cải thiện; giữ điều kiện đo tương đương; xem phân phối, phân đoạn, số mẫu và các yếu tố gây nhiễu.
+**Re-measuring is verifying a hypothesis in context, not hunting for a pretty post-change number.** Lock baseline, primary metrics, diagnostics, and guardrails upfront; keep conditions comparable; inspect distributions, segments, sample sizes, and confounders.
 
-Kết quả tốt cần được diễn giải đúng mức: phân biệt số liệu quan sát với nguyên nhân, benchmark với production, metric proxy với kết quả người dùng. Nếu metric chính đạt nhưng guardrail xấu, cần điều chỉnh hoặc rollback; nếu cơ chế cải thiện mà outcome chưa đổi, hãy tìm bottleneck tiếp theo; nếu dữ liệu chưa đủ, hãy đo thêm.
+Good results require proportional interpretation: separate observations from causes, benchmarks from production, and proxies from user outcomes. If primary metrics hit while guardrails fail, tune or roll back; if mechanisms improve while outcomes lag, find the next bottleneck; if data lacks certainty, measure more.
 
-Một vòng cải thiện chỉ hoàn tất khi **kết quả được ghi lại, quyết định tiếp theo có căn cứ và hệ thống tiếp tục được theo dõi**. Thói quen này giúp đội ngũ cải thiện chất lượng mã nguồn một cách có trách nhiệm, duy trì phần mềm **đáng tin cậy, dễ hiểu và dễ thay đổi** theo thời gian.
+An improvement loop closes only when **results are documented, next decisions are grounded, and the system stays monitored**. This habit helps teams raise code quality responsibly, keeping software **reliable, understandable, and easy to change** over time.

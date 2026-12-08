@@ -1,23 +1,23 @@
-# Giới hạn khi nguồn bị xóa, dependency thay đổi hoặc cấu hình đổi
+# Limitations When Sources Are Deleted, Dependencies Change, or Configurations Change
 
-Build tăng dần (incremental build) giúp Apache Ant tránh lặp lại những công việc không cần thiết. Với Java, task **javac** thường chỉ biên dịch source chưa có class file tương ứng hoặc source mới hơn class file. Với tài nguyên, task copy có thể bỏ qua tệp đích đã mới hơn nguồn. Cách làm này tiết kiệm thời gian, nhưng timestamp của từng tệp không mô tả toàn bộ trạng thái của một dự án.
+Incremental builds help Apache Ant avoid repeating unnecessary work. For Java, the **javac** task typically compiles only sources without a corresponding class file or sources newer than their class file. For resources, the copy task can skip destination files that are already newer than the source. This approach saves time, but individual file timestamps do not describe the entire state of a project.
 
-Ba thay đổi đặc biệt dễ làm đầu ra tăng dần bị cũ:
+Three changes are especially prone to making incremental outputs stale:
 
-1. **Nguồn bị xóa hoặc đổi tên**: đầu ra cũ có thể vẫn còn dù source đã biến mất.
-2. **Dependency thay đổi**: lớp tiêu thụ có thể cần biên dịch lại dù source của nó không thay đổi.
-3. **Cấu hình build thay đổi**: compiler option, classpath hoặc tham số xử lý có thể đổi trong khi timestamp của source vẫn giữ nguyên.
+1. **Sources are deleted or renamed**: old outputs may remain even though the source has disappeared.
+2. **Dependencies change**: a consuming class may need recompilation even though its own source did not change.
+3. **Build configuration changes**: compiler options, classpath, or processing arguments can change while source timestamps stay the same.
 
-Muốn build tăng dần đáng tin cậy, cần nhận diện đầu vào thực sự của từng bước, biết loại thay đổi nào được Ant tự phát hiện và chủ động vô hiệu hóa đầu ra khi có thay đổi nằm ngoài cơ chế timestamp.
+To make incremental builds reliable, you must identify the real inputs of each step, know which changes Ant detects automatically, and proactively invalidate outputs when changes fall outside the timestamp mechanism.
 
-## 1. Ant quyết định biên dịch tăng dần như thế nào?
+## 1. How Does Ant Decide Incremental Compilation?
 
-Task **javac** quét source tree và destination tree. Theo cơ chế thông thường, một tệp Java được đưa vào danh sách biên dịch khi:
+The **javac** task scans the source tree and the destination tree. Under the normal mechanism, a Java file is added to the compilation list when:
 
-- Không tìm thấy class file tương ứng.
-- Class file tương ứng cũ hơn source.
+- No corresponding class file is found.
+- The corresponding class file is older than the source.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -25,7 +25,7 @@ Ví dụ:
        includeantruntime="false"/>
 ~~~
 
-Với cấu trúc:
+With the structure:
 
 ~~~text
 src/main/java/
@@ -39,20 +39,20 @@ build/classes/
     └── Service.class
 ~~~
 
-Nếu Service.java mới hơn Service.class, Ant đưa source đó vào lần biên dịch. Nếu App.class đã mới hơn hoặc bằng App.java, Ant có thể bỏ qua App.java.
+If `Service.java` is newer than `Service.class`, Ant includes that source in the compilation run. If `App.class` is already newer than or equal to `App.java`, Ant can skip `App.java`.
 
-Cơ chế này dựa trên **tên tệp và timestamp**. Ant không so sánh toàn bộ nội dung source với class, cũng không tự suy luận mọi thay đổi trong cấu hình build.
+This mechanism relies on **file names and timestamps**. Ant neither compares the full content of sources against classes nor infers every change in the build configuration.
 
-Vì thế, incremental javac trả lời câu hỏi: “Tệp source này có cần biên dịch theo trạng thái của cặp source/class tương ứng không?”. Nó không trả lời đầy đủ các câu hỏi như:
+Therefore, incremental javac answers the question: "Does this source file need compilation based on the state of the corresponding source/class pair?" It does not fully answer questions such as:
 
-- Source đã bị xóa thì class cũ cần dọn thế nào?
-- Class khác phụ thuộc vào API vừa thay đổi có cần biên dịch lại không?
-- Compiler option đã đổi thì toàn bộ class có còn hợp lệ không?
-- Một JAR trong classpath bị thay thế hoặc bị gỡ thì cần làm gì?
+- When a source is deleted, how should old classes be cleaned up?
+- Does another class depending on a newly modified API need recompilation?
+- When compiler options have changed, are all existing classes still valid?
+- When a JAR on the classpath is replaced or removed, what must be done?
 
-## 2. Nguồn bị xóa: class file cũ không tự biến mất
+## 2. Deleted Sources: Old Class Files Do Not Disappear Automatically
 
-Giả sử lần build đầu có:
+Suppose the first build has:
 
 ~~~text
 src/main/java/com/example/
@@ -61,7 +61,7 @@ src/main/java/com/example/
 └── UserService.java
 ~~~
 
-Sau khi biên dịch, thư mục đích chứa:
+After compilation, the destination directory contains:
 
 ~~~text
 build/classes/com/example/
@@ -70,22 +70,22 @@ build/classes/com/example/
 └── UserService.class
 ~~~
 
-Sau đó, developer xóa **LegacyService.java** vì chức năng đã bị loại bỏ. Khi chạy javac lần tiếp theo, Ant quét source và không còn thấy LegacyService.java. Không có source nào tương ứng để đưa vào danh sách biên dịch.
+Later, a developer deletes **LegacyService.java** because the feature was removed. When running javac next time, Ant scans the sources and no longer sees LegacyService.java. There is no corresponding source to include in the compilation list.
 
-Tuy nhiên, **LegacyService.class** cũ vẫn nằm trong thư mục build/classes. Task javac không xem thư mục đích là bản sao cần đồng bộ tuyệt đối với source tree; nó không tự xóa mọi class file không còn source.
+However, the old **LegacyService.class** still remains in the `build/classes` directory. The javac task does not treat the destination directory as a mirror that must stay strictly synchronized with the source tree; it does not automatically delete class files whose sources no longer exist.
 
-Hậu quả có thể thấy ở bước đóng gói:
+Consequences can appear at the packaging step:
 
 ~~~xml
 <jar destfile="dist/application.jar"
      basedir="build/classes"/>
 ~~~
 
-JAR vẫn có thể chứa LegacyService.class, dù source đã bị xóa khỏi repository. Class cũ có thể gây nhầm lẫn, làm artifact chứa API không còn được duy trì hoặc khiến runtime vẫn tải được một lớp lẽ ra đã bị loại bỏ.
+The JAR may still contain `LegacyService.class`, even though the source was deleted from the repository. Old classes can cause confusion, leave unmaintained APIs in the artifact, or allow the runtime to load a class that should have been removed.
 
-### Xóa thư mục class trước khi biên dịch lại
+### Deleting the class directory before recompiling
 
-Cách đơn giản và chắc chắn nhất khi cần loại bỏ đầu ra mồ côi là clean destination trước khi biên dịch:
+The simplest and surest way to eliminate orphaned outputs is to clean the destination before compiling:
 
 ~~~xml
 <target name="clean-classes">
@@ -100,35 +100,35 @@ Cách đơn giản và chắc chắn nhất khi cần loại bỏ đầu ra mồ
 </target>
 ~~~
 
-Cách này biên dịch lại toàn bộ source nhưng đảm bảo class file cũ không còn sót trong destination.
+This approach recompiles all sources but guarantees no old class files remain in the destination.
 
-Nếu chỉ muốn build tăng dần trong trường hợp không có source bị xóa, có thể giữ target compile thông thường và gọi clean khi đổi tên/xóa lớp. Tuy nhiên, quy trình CI hoặc release quan trọng nên có một đường build sạch định kỳ để xác nhận artifact được tạo từ đúng tập source hiện tại.
+If you want incremental builds when no sources are deleted, you can keep the regular compile target and invoke clean when renaming/deleting classes. However, CI pipelines or important releases should include a periodic clean build path to verify the artifact is built from the exact current source set.
 
-### Khi đổi tên source
+### When renaming sources
 
-Đổi tên một lớp thường tương đương với xóa source cũ và thêm source mới:
+Renaming a class is effectively deleting the old source and adding a new source:
 
 ~~~text
-Trước:
+Before:
 LegacyService.java
 
-Sau:
+After:
 ModernService.java
 ~~~
 
-Incremental javac có thể biên dịch ModernService.java vì class tương ứng chưa tồn tại, nhưng LegacyService.class vẫn còn. Vì vậy, đổi tên cũng cần dọn output cũ hoặc clean module.
+Incremental javac can compile `ModernService.java` because the corresponding class does not exist yet, but `LegacyService.class` remains. Hence, renaming also requires cleaning old outputs or cleaning the module.
 
-### Xóa generated source
+### Deleting generated sources
 
-Nếu source được sinh từ schema, template hoặc annotation processor, việc xóa đầu vào có thể làm source sinh ra từ lần trước không còn hợp lệ. Hãy xác định rõ thư mục generated thuộc quyền sở hữu của bước nào và dọn nó khi đầu vào bị loại bỏ.
+If sources are generated from schemas, templates, or annotation processors, deleting an input can render previously generated sources invalid. Clearly define which step owns each generated directory and clean it when inputs are removed.
 
-Không nên xóa một thư mục generated dùng chung nếu có nhiều target hoặc module cùng ghi vào đó. Tốt hơn là dùng thư mục đầu ra riêng cho từng generator hoặc từng module, sau đó dọn đúng thư mục đó.
+Do not delete a shared generated directory if multiple targets or modules write to it. It is better to use a separate output directory per generator or per module, then clean that exact directory.
 
-## 3. Tài nguyên bị xóa và task sync
+## 3. Deleted Resources and the sync Task
 
-Vấn đề đầu ra mồ côi không chỉ xuất hiện với class. Task **copy** thường sao chép tệp mới hoặc đã thay đổi, nhưng không tự xóa mọi tệp đích không còn trong nguồn.
+The orphaned output problem does not happen only with classes. The **copy** task typically copies new or modified files, but does not automatically delete destination files that no longer exist in the source.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <copy todir="build/resources">
@@ -136,9 +136,9 @@ Ví dụ:
 </copy>
 ~~~
 
-Nếu source có **config/old.properties** ở lần build trước, tệp đó đã được copy sang build/resources. Sau đó source bị xóa, lần copy tiếp theo không có tệp để copy, nhưng bản đích cũ vẫn có thể tồn tại.
+If the source had **config/old.properties** in a previous build, that file was copied to `build/resources`. After the source is deleted, the next copy has no file to copy, yet the old destination copy can still remain.
 
-Nếu muốn thư mục đích phản ánh tập resource hiện tại, dùng task **sync**:
+If the destination directory must mirror the current resource set, use the **sync** task:
 
 ~~~xml
 <sync todir="build/resources">
@@ -146,22 +146,22 @@ Nếu muốn thư mục đích phản ánh tập resource hiện tại, dùng ta
 </sync>
 ~~~
 
-Sync thực hiện đồng bộ theo tập resource được chọn và loại bỏ các tệp đích không còn tương ứng trong tập nguồn.
+Sync synchronizes based on the selected resource set and removes destination files that no longer have a counterpart in the source set.
 
-Cần dùng sync với thư mục đích chuyên biệt. Nếu nhiều nguồn khác nhau cùng ghi vào một thư mục đích, sync theo một nguồn có thể xóa các tệp do nguồn khác tạo ra. Hãy chia destination theo module hoặc theo loại tài nguyên để phạm vi dọn dẹp rõ ràng.
+Use sync with a dedicated destination directory. If multiple different sources write into one destination directory, syncing from one source may delete files created by another source. Split destinations by module or resource type so cleanup scope is clear.
 
-| Nhu cầu | Cách xử lý |
+| Need | Handling |
 |---|---|
-| Chỉ copy tệp mới hoặc thay đổi | copy |
-| Đích phải phản ánh chính xác tập nguồn hiện tại | sync |
-| Xóa toàn bộ class cũ trước khi biên dịch lại | delete destination rồi javac |
-| Dọn một thư mục generated do một target sở hữu | delete đúng thư mục generated rồi chạy generator |
+| Only copy new or modified files | copy |
+| Destination must mirror current source set exactly | sync |
+| Delete all old classes before recompiling | delete destination then javac |
+| Clean a generated directory owned by one target | delete that exact generated directory then run generator |
 
-## 4. Dependency thay đổi: source tiêu thụ không nhất thiết mới hơn
+## 4. Changed Dependencies: Consuming Sources Are Not Necessarily Newer
 
-Một lớp Java có thể phụ thuộc vào API của lớp khác. Nếu API thay đổi, source của lớp tiêu thụ có thể cần biên dịch lại dù bản thân source đó không sửa.
+A Java class may depend on another class's API. If the API changes, the consuming class's source may need recompilation even if that source itself was not edited.
 
-Ví dụ:
+Example:
 
 ~~~java
 // Model.java
@@ -185,15 +185,15 @@ public class Service {
 }
 ~~~
 
-Ban đầu, Service.class được biên dịch dựa trên API của Model. Sau đó Model thay đổi kiểu trả về hoặc chữ ký phương thức. Model.java mới hơn Model.class nên javac nhận ra Model cần biên dịch lại.
+Initially, `Service.class` is compiled against `Model`'s API. Later, `Model` changes its return type or method signature. `Model.java` is newer than `Model.class`, so javac recognizes `Model` needs recompilation.
 
-Nhưng Service.java không đổi và Service.class vẫn mới hơn Service.java. Kiểm tra timestamp đơn thuần không nhất thiết đưa Service.java vào lần biên dịch, dù class tiêu thụ có thể không còn tương thích với API mới.
+However, `Service.java` did not change, and `Service.class` is still newer than `Service.java`. Simple timestamp checking does not necessarily include `Service.java` in the compilation pass, even though the consuming class may no longer be compatible with the new API.
 
-Đây là lý do cần phân biệt **source timestamp** và **class dependency**.
+This is why **source timestamps** must be distinguished from **class dependencies**.
 
-### Dùng task depend trước javac
+### Using the depend task before javac
 
-Task **depend** của Ant phân tích các class file để xác định lớp nào phụ thuộc vào class đã lỗi thời. Khi phát hiện dependency bị ảnh hưởng, nó xóa class file của lớp tiêu thụ. Sau đó javac nhìn thấy class file tương ứng không còn và biên dịch lại source.
+Ant's **depend** task analyzes class files to determine which classes depend on stale classes. When it detects an affected dependency, it deletes the class file of the consuming class. Then javac sees that the corresponding class file is missing and recompiles the source.
 
 ~~~xml
 <depend srcdir="src/main/java"
@@ -205,36 +205,36 @@ Task **depend** của Ant phân tích các class file để xác định lớp n
        includeantruntime="false"/>
 ~~~
 
-Thứ tự phải là:
+The order must be:
 
 ~~~text
-Source hoặc dependency thay đổi
+Source or dependency changes
             |
             v
-       depend phân tích
+      depend analyzes
             |
             v
-  Xóa class file bị ảnh hưởng
+  Delete affected class files
             |
             v
-       javac quét source
+       javac scans sources
             |
             v
-  Biên dịch source chưa có class
+  Compile sources lacking classes
 ~~~
 
-Task depend không biên dịch source. Nó chỉ phân tích quan hệ class và vô hiệu hóa class file cần được tạo lại.
+The depend task does not compile sources. It only analyzes class relationships and invalidates class files that need to be regenerated.
 
-### Dependency bắc cầu và closure
+### Transitive dependencies and closure
 
-Giả sử:
+Suppose:
 
 ~~~text
-A sử dụng B
-B sử dụng C
+A uses B
+B uses C
 ~~~
 
-Khi C thay đổi, depend mặc định chỉ xử lý quan hệ trực tiếp. Đặt **closure="true"** để xét cả các phụ thuộc bắc cầu:
+When `C` changes, `depend` by default handles only direct relationships. Set **closure="true"** to consider transitive dependencies as well:
 
 ~~~xml
 <depend srcdir="src/main/java"
@@ -243,11 +243,11 @@ Khi C thay đổi, depend mặc định chỉ xử lý quan hệ trực tiếp. 
         closure="true"/>
 ~~~
 
-Closure có thể xóa nhiều class hơn và làm tăng số source cần biên dịch lại. Chỉ bật khi mức bao phủ đó cần thiết; với nhiều dự án, quan hệ trực tiếp thường đã đủ.
+Closure can delete more classes and increase the number of sources needing recompilation. Enable it only when that coverage is needed; for many projects, direct relationships are often enough.
 
-### Theo dõi JAR trong classpath
+### Tracking JARs on the classpath
 
-Nếu source của ứng dụng phụ thuộc vào JAR nội bộ được build ở module khác, task depend có thể nhận classpath để kiểm tra dependency với class và JAR bên ngoài:
+If application sources depend on an internal JAR built by another module, the depend task can accept a classpath to check dependencies against external classes and JARs:
 
 ~~~xml
 <path id="project.api.path">
@@ -267,22 +267,22 @@ Nếu source của ứng dụng phụ thuộc vào JAR nội bộ được build
 </javac>
 ~~~
 
-Khi JAR được cập nhật và có timestamp mới hơn class file tiêu thụ, depend có thể vô hiệu hóa các class phụ thuộc để javac biên dịch lại.
+When the JAR is updated and has a timestamp newer than consuming class files, `depend` can invalidate dependent classes so javac recompiles them.
 
-Chỉ đưa vào classpath của depend những thư viện có khả năng thay đổi và cần theo dõi. Việc phân tích mọi thư viện bên thứ ba hoặc JDK runtime có thể làm build chậm mà không đem lại lợi ích tương ứng.
+Include in `depend`'s classpath only libraries that may change and need tracking. Analyzing every third-party library or JDK runtime can slow down the build without commensurate benefit.
 
-## 5. Giới hạn của dependency analysis
+## 5. Limitations of Dependency Analysis
 
-Task depend hữu ích nhưng không phải một bộ phân tích source hoàn chỉnh. Nó đọc tham chiếu được ghi trong bytecode, không phân tích mã nguồn Java. Vì vậy, một số thay đổi có thể không được phát hiện:
+The `depend` task is useful, but it is not a complete source analyzer. It reads references recorded in bytecode, not Java source code. Therefore, some changes may go undetected:
 
-- Compiler tối ưu và loại bỏ một tham chiếu class khỏi bytecode.
-- Class không public khiến việc liên kết class file với source khó xác định.
-- Thay đổi hằng primitive compile-time đã được compiler nhúng trực tiếp vào bytecode của lớp sử dụng.
-- Dependency không nằm trong source, destination hoặc classpath mà depend được cấu hình để xét.
-- JAR bị thay thế nhưng timestamp không mới hơn class tiêu thụ.
-- Một classpath entry bị gỡ bỏ hoặc thứ tự classpath thay đổi; depend không thể suy ra đầy đủ ý nghĩa của cấu hình classpath mới chỉ từ các entry hiện tại.
+- The compiler optimizes away a class reference from bytecode.
+- Non-public classes make associating class files with sources difficult.
+- Changes to compile-time primitive constants that the compiler already inlined directly into the consuming class's bytecode.
+- Dependencies not present in the source, destination, or classpath configured for `depend` to inspect.
+- A JAR replaced with a timestamp not newer than consuming classes.
+- A classpath entry removed or classpath order changed; `depend` cannot infer the full meaning of the new classpath configuration from current entries alone.
 
-Ví dụ hằng compile-time:
+Compile-time constant example:
 
 ~~~java
 public final class BuildFlags {
@@ -290,13 +290,13 @@ public final class BuildFlags {
 }
 ~~~
 
-Khi một lớp khác sử dụng BuildFlags.DEBUG, compiler có thể nhúng trực tiếp giá trị false vào bytecode. Nếu hằng đổi thành true, class tiêu thụ có thể không còn tham chiếu tới BuildFlags trong bytecode. Depend không nhất thiết phát hiện được lớp đó cần biên dịch lại.
+When another class uses `BuildFlags.DEBUG`, the compiler may inline the value `false` directly into bytecode. If the constant changes to `true`, the consuming class might no longer reference `BuildFlags` in bytecode. `depend` will not necessarily detect that the class needs recompilation.
 
-Với những thay đổi quan trọng như vậy, clean build là lựa chọn an toàn. Đừng coi depend là bảo đảm tuyệt đối rằng mọi thay đổi API hoặc mọi thay đổi dependency đều được phát hiện.
+For such critical changes, a clean build is the safe choice. Do not treat `depend` as an absolute guarantee that every API change or every dependency change will be detected.
 
-## 6. Thay đổi cấu hình compiler: timestamp source không đủ
+## 6. Compiler Configuration Changes: Source Timestamps Are Not Enough
 
-Giả sử lần đầu build dùng:
+Suppose the initial build uses:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -307,7 +307,7 @@ Giả sử lần đầu build dùng:
        includeantruntime="false"/>
 ~~~
 
-Sau đó cấu hình đổi sang:
+Later the configuration changes to:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -318,24 +318,24 @@ Sau đó cấu hình đổi sang:
        includeantruntime="false"/>
 ~~~
 
-Các source có thể không thay đổi và class file cũ vẫn mới hơn source. Cơ chế timestamp của javac không tự coi thay đổi các thuộc tính source, target hoặc debug là lý do để biên dịch lại tất cả source.
+Sources may not have changed, and old class files are still newer than sources. `javac`'s timestamp mechanism does not automatically treat changes to `source`, `target`, or `debug` attributes as a reason to recompile all sources.
 
-Những thay đổi cấu hình thường cần vô hiệu hóa output gồm:
+Configuration changes that typically require output invalidation include:
 
-- Phiên bản compiler hoặc JDK.
-- **source**, **target** hoặc **release**.
-- **debug**, **debuglevel**, **deprecation** và các cờ compiler khác.
-- Encoding của source.
-- Annotation processor hoặc compiler argument.
-- Classpath, module path hoặc thứ tự thư viện.
-- Cấu hình generator, filter hoặc công cụ xử lý resource.
-- Các property quyết định nội dung source hoặc resource được sinh.
+- Compiler or JDK version.
+- **source**, **target**, or **release**.
+- **debug**, **debuglevel**, **deprecation**, and other compiler flags.
+- Source encoding.
+- Annotation processors or compiler arguments.
+- Classpath, module path, or library ordering.
+- Generator, filter, or resource-processing tool configuration.
+- Properties determining the content of generated sources or resources.
 
-Nếu không dọn output, thư mục class có thể chứa các class được biên dịch bằng nhiều cấu hình khác nhau. Điều này làm kết quả khó dự đoán và có thể khiến CI khác máy developer.
+If outputs are not cleaned, the classes directory may contain classes compiled with mixed configurations. This makes results unpredictable and can cause CI to differ from developer machines.
 
-### Cách 1: clean khi cấu hình thay đổi
+### Approach 1: clean when configuration changes
 
-Cách trực tiếp nhất là xóa thư mục class trước khi biên dịch khi compiler option hoặc toolchain đổi:
+The most direct approach is deleting the classes directory before compiling whenever compiler options or toolchains change:
 
 ~~~xml
 <target name="clean-classes">
@@ -353,11 +353,11 @@ Cách trực tiếp nhất là xóa thư mục class trước khi biên dịch k
 </target>
 ~~~
 
-Cách này dễ hiểu và đáng tin cậy, nhưng không tận dụng incremental compilation cho lần chạy đó.
+This approach is easy to understand and reliable, though it foregoes incremental compilation for that run.
 
-### Cách 2: dùng output directory riêng theo cấu hình
+### Approach 2: use separate output directories per configuration
 
-Nếu nhiều cấu hình cần tồn tại song song, có thể đưa các giá trị quan trọng vào tên thư mục output:
+If multiple configurations need to coexist, key values can be included in the output directory name:
 
 ~~~xml
 <property name="java.release" value="17"/>
@@ -376,15 +376,15 @@ Nếu nhiều cấu hình cần tồn tại song song, có thể đưa các giá
 </target>
 ~~~
 
-Khi release hoặc debug đổi, Ant dùng một destination khác. Class của cấu hình cũ không bị trộn vào output mới.
+When `release` or `debug` changes, Ant uses a different destination. Classes from the old configuration are not mixed into the new output.
 
-Cách này phù hợp với build nhiều biến thể, nhưng tên thư mục phải bao gồm mọi cấu hình quan trọng. Nếu classpath, compiler version hoặc annotation processor đổi mà tên thư mục không phản ánh thay đổi đó, output vẫn có thể bị dùng lại sai.
+This suits multi-variant builds, but the directory name must include every critical configuration setting. If the classpath, compiler version, or annotation processor changes without the directory name reflecting it, stale outputs can still be wrongly reused.
 
-### Cách 3: theo dõi file cấu hình bằng uptodate và stamp
+### Approach 3: track configuration files with uptodate and a stamp
 
-Task **uptodate** có thể so sánh timestamp của các file cấu hình với một marker file. Nếu file cấu hình mới hơn marker, build xóa class cũ trước khi biên dịch.
+The **uptodate** task can compare timestamps of configuration files against a marker file. If configuration files are newer than the marker, the build deletes old classes before compiling.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="src.dir" location="src/main/java"/>
@@ -422,41 +422,41 @@ Ví dụ:
            source="17"
            target="17"/>
 
-    <!-- Chỉ cập nhật stamp nếu javac hoàn tất thành công -->
+    <!-- Only update stamp if javac completes successfully -->
     <touch file="${compile.stamp}"/>
 </target>
 ~~~
 
-Cách hoạt động:
+How it works:
 
-1. Target detect-compile-config so sánh build.xml và compiler.properties với stamp.
-2. Nếu stamp chưa tồn tại hoặc file cấu hình mới hơn, property compile.config.current không được thiết lập.
-3. Target invalidate-classes chạy vì property chưa tồn tại và xóa class cũ.
-4. Target compile chạy depend rồi javac.
-5. Chỉ sau khi javac hoàn tất thành công, touch cập nhật stamp.
+1. Target `detect-compile-config` compares `build.xml` and `compiler.properties` against the stamp.
+2. If the stamp does not exist yet or configuration files are newer, property `compile.config.current` is not set.
+3. Target `invalidate-classes` runs because the property is unset and deletes old classes.
+4. Target `compile` runs `depend` then `javac`.
+5. Only after `javac` completes successfully does `touch` update the stamp.
 
-Nếu file cấu hình không đổi và stamp vẫn mới hơn, target invalidate-classes được bỏ qua. Javac tiếp tục dùng kiểm tra tăng dần và depend xử lý các thay đổi class dependency mà nó có thể phát hiện.
+If configuration files have not changed and the stamp remains newer, `invalidate-classes` is skipped. `javac` continues using incremental checks, and `depend` handles class dependency changes it can detect.
 
-**Giới hạn của cách stamp:** uptodate so sánh các file được khai báo. Nó không tự phát hiện giá trị property truyền trực tiếp từ dòng lệnh như -Djava.release=17 đổi thành -Djava.release=21 nếu không có file nào tương ứng thay đổi. Hãy lưu cấu hình build trong file được theo dõi, đưa giá trị cấu hình vào tên output directory, hoặc chủ động clean khi thay đổi property trên dòng lệnh.
+**Limitation of the stamp approach:** `uptodate` compares declared files. It does not automatically detect property values passed directly on the command line such as changing `-Djava.release=17` to `-Djava.release=21` if no corresponding tracked file changes. Store build configuration in tracked files, encode configuration values into the output directory name, or explicitly clean when changing command-line properties.
 
-## 7. Classpath thay đổi: thêm, sửa và gỡ thư viện
+## 7. Classpath Changes: Adding, Updating, and Removing Libraries
 
-Classpath có thể thay đổi theo nhiều cách khác nhau:
+The classpath can change in several ways:
 
-| Thay đổi | Rủi ro với incremental build | Cách xử lý |
+| Change | Risk to Incremental Build | Handling |
 |---|---|---|
-| JAR hiện tại được cập nhật và timestamp mới hơn | Class tiêu thụ có thể cần biên dịch lại | Khai báo JAR trong classpath của depend |
-| JAR được thay bằng nội dung mới nhưng giữ timestamp cũ | Depend có thể không nhận ra thay đổi | Clean hoặc dùng output/config fingerprint |
-| Thêm JAR mới | Source có thể phân giải kiểu theo thư viện mới | Đưa thay đổi classpath vào cấu hình được theo dõi; clean nếu kết quả phân giải có thể đổi |
-| Gỡ JAR khỏi classpath | Class cũ có thể vẫn tồn tại dù dependency đã bị loại | Clean và biên dịch lại để phát hiện lỗi thiếu dependency |
-| Đổi thứ tự JAR | Lớp cùng tên có thể được nạp từ nguồn khác | Coi là thay đổi cấu hình và vô hiệu hóa output |
-| Đổi phiên bản JDK/compiler | Class có thể mang target hoặc bytecode khác | Dùng output riêng hoặc clean |
+| Existing JAR updated with newer timestamp | Consuming classes may need recompilation | Declare the JAR in `depend`'s classpath |
+| JAR replaced with new content while keeping old timestamp | `depend` may fail to notice the change | Clean or use an output/config fingerprint |
+| New JAR added | Sources may resolve types against the new library | Include classpath changes in tracked configuration; clean if resolution may change |
+| JAR removed from classpath | Old classes may still exist even though dependency was removed | Clean and recompile to detect missing-dependency errors |
+| JAR order changed | Classes with identical names may be loaded from another source | Treat as a configuration change and invalidate outputs |
+| JDK/compiler version changed | Classes may target different bytecode or APIs | Use separate outputs or clean |
 
-Task depend có thể theo dõi những class/JAR được khai báo trong classpath và vô hiệu hóa class tiêu thụ cũ hơn phần tử dependency. Tuy nhiên, nó không thay thế việc theo dõi toàn bộ cấu hình classpath. Đặc biệt, việc xóa hoặc sắp xếp lại entry có thể làm thay đổi cách compiler phân giải tên lớp mà không có timestamp đầu vào mới để so sánh.
+The `depend` task can track classes/JARs declared in its classpath and invalidate consuming classes older than a dependency entry. However, it does not replace tracking the full classpath configuration. In particular, removing or reordering entries can change how the compiler resolves class names without any new input timestamp to compare.
 
-## 8. Thay đổi cấu hình generator và resource processing
+## 8. Generator and Resource Processing Configuration Changes
 
-Build Ant thường có nhiều bước ngoài javac:
+An Ant build often has steps beyond `javac`:
 
 ~~~text
 schema / template / config
@@ -477,20 +477,20 @@ schema / template / config
        package
 ~~~
 
-Nếu template hoặc cấu hình generator thay đổi nhưng source được sinh ra không được cập nhật timestamp, các bước sau có thể bỏ qua đầu vào mới. Tương tự, nếu filter hoặc encoding của bước copy resource thay đổi, tệp đích cũ có thể không được ghi lại nếu task không biết cấu hình đã đổi.
+If generator templates or configurations change while generated sources do not receive updated timestamps, downstream steps may skip new inputs. Similarly, if filters or encoding of a resource copy step change, old destination files may not be rewritten if the task does not know configuration changed.
 
-Một cách tổ chức là đặt đầu ra generator trong thư mục riêng và xóa trước khi sinh lại khi template/config thay đổi:
+One way to organize this is placing generator outputs in a dedicated directory and deleting it before regenerating when templates/config change:
 
 ~~~xml
 <target name="generate-sources">
     <delete dir="build/generated-sources"/>
     <mkdir dir="build/generated-sources"/>
 
-    <!-- Gọi generator với template và config hiện tại -->
+    <!-- Invoke generator with current templates and config -->
 </target>
 ~~~
 
-Với resource cần phản ánh chính xác nguồn, dùng sync vào destination chuyên biệt:
+For resources that must mirror sources exactly, use `sync` into a dedicated destination:
 
 ~~~xml
 <target name="sync-resources">
@@ -502,24 +502,24 @@ Với resource cần phản ánh chính xác nguồn, dùng sync vào destinatio
 </target>
 ~~~
 
-Khi nội dung resource hoặc quy tắc chọn thay đổi, cần đảm bảo destination được đồng bộ theo đúng tập đầu vào hiện tại. Nếu thay đổi encoding/filter nhưng source timestamp không đổi, hãy buộc bước xử lý resource chạy lại bằng cách theo dõi file cấu hình hoặc clean destination.
+When resource contents or selection rules change, ensure the destination is synchronized with the exact current input set. If encoding/filters change while source timestamps remain unchanged, force the resource-processing step to re-run by tracking configuration files or cleaning the destination.
 
-## 9. Clean build và incremental build phục vụ hai mục đích khác nhau
+## 9. Clean Builds and Incremental Builds Serve Different Purposes
 
-Clean build xóa output và tạo lại từ đầu. Incremental build giữ lại output cũ và chỉ cập nhật phần Ant xác định là cần thiết.
+A clean build deletes outputs and recreates them from scratch. An incremental build keeps old outputs and updates only parts Ant determines are necessary.
 
-| Tiêu chí | Incremental build | Clean build |
+| Criterion | Incremental Build | Clean Build |
 |---|---|---|
-| Tốc độ khi thay đổi nhỏ | Thường nhanh hơn | Thường chậm hơn |
-| Source bị xóa | Có thể để lại class cũ | Output cũ bị xóa |
-| Dependency thay đổi | Cần depend và cấu hình classpath phù hợp | Biên dịch lại toàn bộ |
-| Compiler option đổi | Cần invalidation rõ ràng | Tự nhiên được áp dụng cho toàn bộ output |
-| Output cũ/mồ côi | Có thể còn nếu không dọn | Được loại khỏi destination |
-| Kiểm tra tính tái lập | Không đủ nếu chỉ dựa vào timestamp | Là phép kiểm tra tốt hơn cho quy trình build sạch |
+| Speed on small changes | Usually faster | Usually slower |
+| Deleted sources | May leave old classes behind | Old outputs are deleted |
+| Dependency changes | Requires `depend` and proper classpath configuration | Recompiles everything |
+| Compiler options change | Requires explicit invalidation | Naturally applies to all outputs |
+| Stale/orphaned outputs | May remain if not cleaned | Eliminated from destination |
+| Reproducibility check | Insufficient if relying only on timestamps | Better test of a clean build process |
 
-Không nhất thiết phải clean trước mọi lần build developer. Nhưng nên có một target clean rõ ràng và một lượt clean build trong CI hoặc trước release để phát hiện trạng thái cũ bị sót.
+Cleaning before every developer build is unnecessary. However, there should be a clear clean target and a clean build run in CI or before releases to catch leftover stale state.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="clean">
@@ -528,24 +528,24 @@ Ví dụ:
 </target>
 
 <target name="compile">
-    <!-- Biên dịch tăng dần -->
+    <!-- Incremental compilation -->
 </target>
 
 <target name="compile-clean" depends="clean,compile"/>
 ~~~
 
-Có thể gọi:
+Can be invoked via:
 
 ~~~bash
 ant compile
 ant compile-clean
 ~~~
 
-Lưu ý thứ tự dependency target trong build thực tế: target clean phải hoàn thành trước target compile. Nếu target compile còn phụ thuộc prepare hoặc generate-sources, hãy đưa dependency đó vào compile để cả hai cách gọi đều thực hiện đúng chuỗi.
+Note target dependency ordering in real builds: the `clean` target must finish before `compile`. If `compile` also depends on `prepare` or `generate-sources`, attach those dependencies to `compile` so both invocations follow the proper sequence.
 
-## 10. Ví dụ build.xml: kết hợp depend, cấu hình và đồng bộ resource
+## 10. build.xml Example: Combining depend, Configuration Tracking, and Resource Sync
 
-Ví dụ sau minh họa một module Java có class output, resource output và compiler config file được theo dõi:
+The following example illustrates a Java module with class outputs, resource outputs, and tracked compiler configuration files:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -625,57 +625,56 @@ Ví dụ sau minh họa một module Java có class output, resource output và 
 </project>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **detect-config** xác định file cấu hình compiler có thay đổi so với stamp hay không.
-- **invalidate-output** xóa class khi cấu hình đầu vào được theo dõi thay đổi.
-- **depend** vô hiệu hóa class tiêu thụ khi dependency class/JAR được theo dõi thay đổi.
-- **javac** biên dịch source chưa có class hoặc class cũ hơn source.
-- **touch** cập nhật stamp sau khi javac thành công.
-- **sync** đồng bộ resource và xóa resource đích không còn trong nguồn.
-- **clean** xóa toàn bộ output để tạo lại từ đầu.
+- **detect-config** checks whether compiler configuration files changed relative to the stamp.
+- **invalidate-output** deletes classes when tracked configuration inputs change.
+- **depend** invalidates consuming classes when tracked dependency classes/JARs change.
+- **javac** compiles sources lacking classes or whose classes are older than sources.
+- **touch** updates the stamp after `javac` succeeds.
+- **sync** synchronizes resources and deletes destination resources no longer in the source.
+- **clean** deletes all outputs to rebuild from scratch.
 
-Đây là khung minh họa. Nếu classpath thay đổi theo file JAR, nên đưa danh sách hoặc phiên bản thư viện vào một file cấu hình được theo dõi bởi stamp. Nếu classpath có entry bị gỡ hoặc đổi thứ tự, hãy vô hiệu hóa output rõ ràng. Nếu property compiler được truyền từ dòng lệnh, cần đưa giá trị đó vào cấu hình được theo dõi hoặc chọn destination theo cấu hình.
+This is an illustrative skeleton. If the classpath varies by JAR files, record the library list or versions in a configuration file tracked by the stamp. If classpath entries are removed or reordered, explicitly invalidate outputs. If compiler properties are passed from the command line, record those values in tracked configuration or select destinations by configuration.
 
-## 11. Dấu hiệu cho thấy incremental output đã cũ
+## 11. Signs That Incremental Outputs Are Stale
 
-Khi build tăng dần cho kết quả khác với clean build, hãy kiểm tra những dấu hiệu sau:
+When an incremental build produces different results from a clean build, check these symptoms:
 
-| Triệu chứng | Khả năng nguyên nhân |
+| Symptom | Likely Cause |
 |---|---|
-| Class đã xóa khỏi source nhưng vẫn có trong JAR | Class file cũ còn trong destination |
-| Đổi tên lớp nhưng cả tên cũ và mới đều có trong artifact | Output cũ chưa được dọn |
-| API của thư viện thay đổi nhưng class tiêu thụ vẫn cũ | Chưa chạy depend hoặc dependency không nằm trong classpath theo dõi |
-| Đổi source/target/release nhưng bytecode không đổi | javac bỏ qua source vì timestamp không báo cũ |
-| Gỡ JAR nhưng build vẫn thành công hoặc runtime vẫn tải class cũ | Class cũ trong output hoặc classpath thay đổi chưa được invalidation |
-| Xóa resource nguồn nhưng resource vẫn có trong output | copy không dọn tệp đích mồ côi |
-| Sửa template nhưng generated source không đổi | Generator không được chạy lại hoặc config/template không được khai báo là input |
-| Clean build thành công nhưng incremental build thất bại | Thiếu dependency hoặc invalidation trong mô hình build |
+| Class deleted from source still appears in the JAR | Old class file remained in destination |
+| Class renamed yet both old and new names appear in the artifact | Old output was not cleaned |
+| Library API changed yet consuming classes remain stale | `depend` did not run or dependency is not in the tracked classpath |
+| `source`/`target`/`release` changed yet bytecode is unchanged | `javac` skipped sources because timestamps did not show staleness |
+| JAR removed yet build succeeds or runtime loads old class | Old class in output or classpath change was not invalidated |
+| Source resource deleted yet resource still appears in output | `copy` does not clean orphaned destination files |
+| Template edited yet generated sources unchanged | Generator did not re-run or config/template was not declared as input |
+| Clean build succeeds while incremental build fails | Missing dependency or invalidation in the build model |
 
-Một cách chẩn đoán hữu ích là so sánh danh sách file của output incremental và output clean. Nếu clean build loại bỏ được class hoặc resource mà incremental build vẫn giữ, đó là dấu hiệu có đầu ra mồ côi hoặc quy tắc invalidation chưa đầy đủ.
+A helpful diagnostic technique is comparing the file lists of incremental output versus clean output. If a clean build eliminates classes or resources that an incremental build keeps, that signals orphaned outputs or incomplete invalidation rules.
 
-## 12. Nguyên tắc thiết kế build tăng dần đáng tin cậy
+## 12. Principles for Designing Reliable Incremental Builds
 
-- Coi output là kết quả của một tập đầu vào cụ thể, gồm source, dependency, cấu hình và công cụ.
-- Nhớ rằng javac chọn source theo sự tồn tại và timestamp của class file tương ứng; nó không tự xóa class của source đã bị xóa.
-- Clean destination hoặc dùng quy trình đồng bộ khi source bị xóa/đổi tên.
-- Dùng sync cho resource khi thư mục đích phải phản ánh chính xác tập nguồn hiện tại.
-- Đặt depend trước javac khi cần vô hiệu hóa class tiêu thụ bị ảnh hưởng bởi class dependency đã thay đổi.
-- Khai báo classpath của depend cho các JAR nội bộ có thể thay đổi.
-- Không dựa vào depend để phát hiện mọi thay đổi classpath, hằng compile-time hoặc mọi quan hệ source.
-- Coi compiler option, JDK, encoding, annotation processor và generator configuration là đầu vào của build.
-- Theo dõi file cấu hình bằng uptodate/stamp hoặc tách output directory theo cấu hình.
-- Với property truyền qua dòng lệnh, hãy lưu giá trị vào một cấu hình được theo dõi hoặc clean khi giá trị thay đổi.
-- Có target clean và chạy clean build định kỳ trong CI hoặc trước release.
-- Kiểm tra artifact cuối cùng để bảo đảm không còn class/resource đã bị xóa khỏi nguồn.
+- Treat outputs as the result of a specific set of inputs, including sources, dependencies, configurations, and tools.
+- Remember that `javac` selects sources by the existence and timestamps of corresponding class files; it does not automatically delete classes of deleted sources.
+- Clean destinations or use a synchronization workflow when sources are deleted or renamed.
+- Use `sync` for resources when the destination directory must mirror the current source set exactly.
+- Place `depend` before `javac` when consuming classes affected by changed class dependencies must be invalidated.
+- Declare `depend`'s classpath for internal JARs that may change.
+- Do not rely on `depend` to detect every classpath change, compile-time constant, or source relationship.
+- Treat compiler options, JDK, encoding, annotation processors, and generator configuration as build inputs.
+- Track configuration files using `uptodate`/stamps or separate output directories by configuration.
+- For properties passed via command line, persist values into tracked configuration or clean when values change.
+- Provide a clean target and run clean builds periodically in CI or before releases.
+- Inspect final artifacts to ensure no classes or resources deleted from sources remain.
 
-Incremental build chỉ đáng tin khi mọi thay đổi có thể làm đầu ra khác đi đều có cách kích hoạt xử lý lại. Timestamp giúp nhận ra nhiều source đã sửa, depend xử lý thêm một phần thay đổi class dependency, còn clean, sync và cấu hình stamp xử lý những thay đổi mà hai cơ chế đó không bao quát. Khi mô hình hóa rõ các đầu vào và phạm vi output, Ant có thể vừa giữ được tốc độ build tăng dần vừa tránh sử dụng class hoặc resource cũ.
+Incremental builds are reliable only when every change capable of altering outputs can trigger reprocessing. Timestamps catch many modified sources, `depend` handles part of class dependency changes, and `clean`, `sync`, and configuration stamps cover the changes those two mechanisms do not encompass. When inputs and output scopes are explicitly modeled, Ant can preserve incremental build speed while avoiding stale classes or resources.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Javac Task](https://ant.apache.org/manual/Tasks/javac.html)
 - [Apache Ant — Depend Task](https://ant.apache.org/manual/Tasks/depend.html)
 - [Apache Ant — UpToDate Task](https://ant.apache.org/manual/Tasks/uptodate.html)
 - [Apache Ant — Sync Task](https://ant.apache.org/manual/Tasks/sync.html)
 - [Apache Ant — Copy Task](https://ant.apache.org/manual/Tasks/copy.html)
-

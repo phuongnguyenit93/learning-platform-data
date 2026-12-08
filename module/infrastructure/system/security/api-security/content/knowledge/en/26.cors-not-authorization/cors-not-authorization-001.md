@@ -1,20 +1,20 @@
-# Request từ server hoặc mobile không bị CORS giới hạn
+# Requests from Servers or Mobile Apps Are Not Restricted by CORS
 
-Cross-Origin Resource Sharing (CORS) là cơ chế của trình duyệt web để kiểm soát JavaScript ở một origin có được đọc response từ origin khác hay không. CORS mở rộng hoặc giới hạn quyền đọc response theo chính sách do server công bố; nó không xác thực người gọi và không quyết định người gọi có quyền truy cập dữ liệu hay không.
+Cross-Origin Resource Sharing (CORS) is a web browser mechanism that controls whether JavaScript at one origin is allowed to read a response from another origin. CORS relaxes or restricts response-reading permissions according to a policy published by the server; it does not authenticate the caller and does not decide whether the caller has permission to access the data.
 
-Một API vẫn có thể được gọi trực tiếp bằng `curl`, Postman, backend service, script hoặc ứng dụng mobile native mà không chịu cơ chế CORS của trình duyệt. Vì vậy, nếu server chỉ dựa vào CORS để bảo vệ endpoint, dữ liệu vẫn có thể bị truy cập qua các client không phải browser. API Security phải thực thi authentication, function authorization, object authorization và tenant isolation ở server cho mọi request, bất kể request đến từ trình duyệt, mobile hay một service khác.
+An API can still be called directly using `curl`, Postman, a backend service, a script, or a native mobile application without being subject to the browser's CORS mechanism. Therefore, if the server relies solely on CORS to protect an endpoint, data can still be accessed via non-browser clients. API security must enforce authentication, function authorization, object authorization, and tenant isolation on the server for every request, regardless of whether the request comes from a browser, a mobile app, or another service.
 
-## 1. CORS giải quyết vấn đề gì?
+## 1. What problem does CORS solve?
 
-Trình duyệt áp dụng Same-Origin Policy (SOP) để hạn chế một trang web đọc dữ liệu từ origin khác. Origin được xác định bởi bộ ba:
+Browsers apply the Same-Origin Policy (SOP) to restrict a web page from reading data from another origin. An origin is defined by the tuple:
 
-- Scheme, ví dụ `https`.
-- Host, ví dụ `app.example.test`.
-- Port, ví dụ `443`.
+- Scheme, for example `https`.
+- Host, for example `app.example.test`.
+- Port, for example `443`.
 
-Do đó, `https://app.example.test` và `https://api.example.test` là hai origin khác nhau dù có cùng domain gốc. `http://app.example.test` cũng khác `https://app.example.test` vì scheme khác.
+Accordingly, `https://app.example.test` and `https://api.example.test` are two different origins even though they share the same root domain. `http://app.example.test` is also different from `https://app.example.test` because the scheme differs.
 
-SOP ngăn một trang web tùy ý dùng JavaScript đọc response từ website khác. CORS cho phép server chỉ định origin nào được browser cho phép đọc response bằng các response header như:
+SOP prevents a web page from arbitrarily using JavaScript to read responses from another website. CORS allows the server to specify which origins the browser permits to read a response using response headers such as:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -22,88 +22,88 @@ Access-Control-Allow-Methods: GET, POST, PATCH
 Access-Control-Allow-Headers: Authorization, Content-Type
 ```
 
-Browser đọc các header này và quyết định có cho JavaScript truy cập response hay không. Server vẫn nhận request theo cơ chế HTTP thông thường; CORS không phải một lớp authentication nằm trước controller.
+The browser reads these headers and decides whether to allow JavaScript to access the response. The server still receives requests under normal HTTP mechanics; CORS is not an authentication layer sitting in front of the controller.
 
-## 2. Vì sao request từ server hoặc mobile không bị CORS giới hạn?
+## 2. Why are requests from servers or mobile apps not restricted by CORS?
 
-CORS là chính sách do user agent của trình duyệt thực thi. Một HTTP client thông thường không có nghĩa vụ thực thi CORS. Ví dụ:
+CORS is a policy enforced by the browser's user agent. A standard HTTP client has no obligation to enforce CORS. For example:
 
-| Client | Có bị browser CORS enforcement áp dụng không? | Cần bảo vệ API bằng gì? |
+| Client | Subject to browser CORS enforcement? | What must protect the API? |
 |---|---|---|
-| JavaScript `fetch` trong browser | Có | CORS cho quyền đọc response; server vẫn cần authentication/authorization |
-| `XMLHttpRequest` trong browser | Có | Tương tự `fetch` |
-| HTML form hoặc navigation | Không giống cơ chế đọc response của `fetch`; browser có các hạn chế SOP riêng | CSRF protection và server-side authorization |
-| `curl` hoặc Postman | Không | Authentication, authorization, rate limit và validation |
-| Backend service gọi HTTP API | Không | Workload identity, mTLS/OAuth, permission và object policy |
-| Mobile app dùng native HTTP stack | Thông thường không | Secure token storage, TLS, authentication và authorization |
-| WebView chạy JavaScript | Có thể có, tùy engine và cách gọi mạng | CORS cho nội dung web trong WebView; API vẫn cần authorization |
-| React Native hoặc framework hybrid | Phụ thuộc networking implementation | Không giả định CORS luôn được áp dụng; kiểm tra stack thực tế và bảo vệ server |
+| JavaScript `fetch` in a browser | Yes | CORS for response-reading permission; server still needs authentication/authorization |
+| `XMLHttpRequest` in a browser | Yes | Same as `fetch` |
+| HTML form or navigation | Not like `fetch` response-reading mechanics; browsers have separate SOP restrictions | CSRF protection and server-side authorization |
+| `curl` or Postman | No | Authentication, authorization, rate limit, and validation |
+| Backend service calling an HTTP API | No | Workload identity, mTLS/OAuth, permission, and object policy |
+| Mobile app using a native HTTP stack | Typically no | Secure token storage, TLS, authentication, and authorization |
+| WebView running JavaScript | Possibly yes, depending on the engine and how network calls are made | CORS for web content inside the WebView; API still needs authorization |
+| React Native or hybrid framework | Depends on networking implementation | Do not assume CORS is always applied; verify the actual stack and protect the server |
 
-Ví dụ một người dùng có thể gọi API từ terminal:
+For example, a user can call the API from a terminal:
 
 ```bash
 curl -i https://api.example.test/api/invoices/INV-1001 \
   -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
-`curl` không cần `Access-Control-Allow-Origin` để gửi request hoặc đọc response. Nếu token hợp lệ và server không kiểm tra quyền trên invoice, request vẫn có thể trả dữ liệu ngoài phạm vi.
+`curl` does not need `Access-Control-Allow-Origin` to send a request or read the response. If the token is valid and the server does not check permissions on the invoice, the request can still return out-of-scope data.
 
-Tương tự, một mobile app native có thể gọi API bằng networking library của hệ điều hành. Việc app không chạy trong browser không làm API tự an toàn hơn; server vẫn phải xác minh token, scope, tenant và object permission.
+Similarly, a native mobile app can call the API using the operating system's networking library. Running outside a browser does not make the app's API automatically safer; the server must still verify the token, scope, tenant, and object permissions.
 
-## 3. CORS không phải authentication hoặc authorization
+## 3. CORS is not authentication or authorization
 
-Ba cơ chế này có mục tiêu khác nhau:
+These mechanisms have different goals:
 
-| Cơ chế | Câu hỏi được trả lời | Nơi thực thi |
+| Mechanism | Question answered | Where it is enforced |
 |---|---|---|
-| CORS | JavaScript từ origin này có được browser cho đọc response không? | Browser dựa trên response header của server |
-| Authentication | Caller là ai? Credential có hợp lệ không? | Server hoặc identity-aware gateway/service |
-| Function authorization | Caller có được gọi chức năng này không? | Server-side policy |
-| Object authorization | Caller có được thao tác trên object cụ thể không? | Service/domain/data layer |
-| Tenant isolation | Request có bị giới hạn trong tenant hợp lệ không? | Server-side context, query, cache và storage policy |
-| CSRF protection | Request có bị một site khác lợi dụng browser credentials tự động gửi hay không? | Server và browser cookie/request controls |
+| CORS | Is JavaScript from this origin allowed by the browser to read the response? | Browser based on server response headers |
+| Authentication | Who is the caller? Is the credential valid? | Server or identity-aware gateway/service |
+| Function authorization | Is the caller allowed to invoke this function? | Server-side policy |
+| Object authorization | Is the caller allowed to operate on this specific object? | Service/domain/data layer |
+| Tenant isolation | Is the request restricted to a valid tenant? | Server-side context, query, cache, and storage policy |
+| CSRF protection | Is the request exploiting another site to make the browser automatically send credentials? | Server and browser cookie/request controls |
 
-Không được viết logic như “origin nằm trong allowlist thì cho phép đọc dữ liệu”. Một origin được phép CORS không chứng minh người dùng đang đăng nhập hoặc có quyền trên object. Một request từ origin hợp lệ vẫn có thể mang token của user không có quyền.
+Do not write logic like "if the origin is in the allowlist, allow reading the data." A CORS-allowed origin does not prove the user is signed in or has permission on the object. A request from a valid origin can still carry a token belonging to a user without permission.
 
-Ngược lại, request không có `Origin` header không có nghĩa là request đáng tin cậy. Server-to-server client, `curl` và nhiều mobile client không gửi `Origin`; client bất kỳ cũng có thể tự tạo header này.
+Conversely, a request without an `Origin` header does not mean the request is trusted. Server-to-server clients, `curl`, and many mobile clients do not send `Origin`; any client can also fabricate this header itself.
 
-## 4. Browser CORS hoạt động như thế nào?
+## 4. How does browser CORS work?
 
-Với một số cross-origin request đơn giản, browser có thể gửi request trực tiếp rồi chỉ cho JavaScript đọc response nếu CORS response header phù hợp. Với request cần preflight, browser gửi `OPTIONS` trước để hỏi server xem method và header dự kiến có được phép không.
+For certain simple cross-origin requests, the browser may send the request directly and only allow JavaScript to read the response if the CORS response headers match. For requests requiring a preflight, the browser sends `OPTIONS` first to ask the server whether the intended method and headers are allowed.
 
 ```mermaid
 sequenceDiagram
-    participant JS as JavaScript ở app.example.test
+    participant JS as JavaScript at app.example.test
     participant B as Browser
     participant API as api.example.test
-    JS->>B: fetch cross-origin (PATCH + Authorization)
+    JS->>B: cross-origin fetch (PATCH + Authorization)
     B->>API: OPTIONS preflight + Origin + requested method/headers
     API-->>B: Access-Control-Allow-Origin/Methods/Headers
-    alt Preflight được phép
-        B->>API: PATCH request thực tế
+    alt Preflight allowed
+        B->>API: Actual PATCH request
         API->>API: Authentication + authorization + business logic
         API-->>B: Response
-        B-->>JS: Cho phép đọc response nếu CORS hợp lệ
-    else Preflight bị từ chối
-        B-->>JS: CORS error; request thực tế không được gửi
+        B-->>JS: Allow reading response if CORS is valid
+    else Preflight denied
+        B-->>JS: CORS error; actual request is not sent
     end
 ```
 
-Preflight thường được kích hoạt bởi method như `PUT`, `PATCH`, `DELETE` hoặc các request có header không thuộc nhóm CORS-safelisted, ví dụ `Authorization` hoặc `Content-Type: application/json`. Chi tiết phụ thuộc method, header và content type thực tế.
+Preflight is typically triggered by methods such as `PUT`, `PATCH`, `DELETE` or requests containing headers outside the CORS-safelisted group, such as `Authorization` or `Content-Type: application/json`. The exact details depend on the actual method, headers, and content type.
 
-Điểm quan trọng: preflight là một bước browser hỏi trước khi gửi một số loại request. Nó không thay thế việc server kiểm tra quyền trên request thực tế. Một client không phải browser có thể bỏ qua preflight hoàn toàn và gọi thẳng method.
+The key point: preflight is a step where the browser asks ahead of time before sending certain types of requests. It does not replace server-side permission checks on the actual request. A non-browser client can skip preflight entirely and call the method directly.
 
-## 5. Simple request vẫn có thể tới server dù JavaScript không đọc được response
+## 5. Simple requests can still reach the server even when JavaScript cannot read the response
 
-Đây là điểm dễ gây hiểu nhầm. Với request thuộc nhóm simple request, browser có thể gửi request cross-origin mà không cần preflight. Nếu response không có CORS header phù hợp, JavaScript không được đọc response, nhưng request có thể đã được server xử lý.
+This is an easily misunderstood point. For requests in the simple request category, the browser can send a cross-origin request without a preflight. If the response lacks matching CORS headers, JavaScript cannot read the response, but the request may already have been processed by the server.
 
-Ví dụ, một trang độc hại có thể tạo form gửi request tới website mà người dùng đang đăng nhập. Browser có thể tự đính kèm cookie phù hợp theo chính sách cookie. CORS có thể ngăn trang độc hại đọc response, nhưng không nhất thiết ngăn request làm thay đổi trạng thái.
+For example, a malicious page can create a form that submits a request to a website where the user is logged in. The browser may automatically attach matching cookies according to cookie policy. CORS may stop the malicious page from reading the response, but it does not necessarily stop the request from changing state.
 
-Vì vậy, không dùng CORS làm CSRF protection. Với endpoint thay đổi trạng thái dựa trên cookie/session, cần CSRF token hoặc cơ chế tương đương, kiểm tra `Origin`/`Referer` theo policy khi phù hợp, cấu hình `SameSite` đúng và tránh các thao tác thay đổi trạng thái qua `GET`.
+Therefore, do not use CORS as CSRF protection. For state-changing endpoints based on cookies/sessions, you need a CSRF token or equivalent mechanism, `Origin`/`Referer` checks according to policy where appropriate, proper `SameSite` configuration, and avoiding state-changing operations via `GET`.
 
-## 6. `Origin` header không phải bằng chứng danh tính
+## 6. The `Origin` header is not proof of identity
 
-Browser thường tự đặt `Origin` cho các request liên quan đến CORS. Tuy nhiên, HTTP client ngoài browser có thể gửi một header `Origin` tùy ý:
+Browsers normally set `Origin` automatically for CORS-related requests. However, a non-browser HTTP client can send an arbitrary `Origin` header:
 
 ```http
 GET /api/admin/users HTTP/1.1
@@ -111,29 +111,29 @@ Host: api.example.test
 Origin: https://trusted-frontend.example.test
 ```
 
-Attacker dùng `curl` có thể tự thêm `Origin` như trên. Do đó, server không được dùng `Origin` làm bằng chứng rằng request thực sự đến từ frontend được tin cậy hoặc người dùng có quyền quản trị.
+An attacker using `curl` can add `Origin` as shown above. Consequently, the server must not use `Origin` as proof that the request actually came from a trusted frontend or that the user holds administrative privileges.
 
-`Origin` có ích cho CORS và có thể là một tín hiệu trong CSRF defense ở browser flow. Nó không thay thế credential, client identity, permission hoặc tenant context. Nếu request cần xác thực, server phải xác minh token/session/mTLS theo contract dù header `Origin` có hợp lệ hay không.
+`Origin` is useful for CORS and can serve as a signal in CSRF defense for browser flows. It does not replace credentials, client identity, permissions, or tenant context. If a request requires authentication, the server must verify the token/session/mTLS according to the contract regardless of whether the `Origin` header is valid.
 
-## 7. CORS sai cấu hình có thể tạo rủi ro cho browser
+## 7. Misconfigured CORS can create risks for browsers
 
-Dù CORS không phải authorization, cấu hình quá rộng vẫn có thể cho một website độc hại đọc response chứa dữ liệu của người dùng nếu browser gửi credential.
+Even though CORS is not authorization, an overly permissive configuration can still allow a malicious website to read responses containing user data if the browser sends credentials.
 
-Một số cấu hình cần tránh:
+Configurations to avoid:
 
-- Phản chiếu mọi giá trị `Origin` vào `Access-Control-Allow-Origin` mà không kiểm tra allowlist.
-- Dùng wildcard hoặc regex domain quá rộng, ví dụ chấp nhận mọi subdomain do bên thứ ba kiểm soát.
-- Cho phép `Origin: null` mà không có nhu cầu và phân tích rủi ro rõ ràng.
-- Kết hợp credentialed request với allow-origin wildcard không hợp lệ hoặc cơ chế workaround không an toàn.
-- Cho phép method/header quá rộng mà không cần thiết.
-- Bật credential cho origin staging, preview hoặc domain cũ đã không còn kiểm soát.
-- Dùng suffix matching ngây thơ, ví dụ kiểm tra chuỗi kết thúc bằng `example.test` khiến `attackerexample.test` có thể lọt qua.
+- Reflecting any `Origin` value into `Access-Control-Allow-Origin` without checking an allowlist.
+- Using overly broad wildcards or domain regexes, such as accepting all subdomains controlled by third parties.
+- Allowing `Origin: null` without a clear need and risk analysis.
+- Combining credentialed requests with an invalid allow-origin wildcard or an insecure workaround mechanism.
+- Allowing overly broad methods/headers unnecessarily.
+- Enabling credentials for staging, preview origins, or legacy domains that are no longer controlled.
+- Using naive suffix matching, such as checking whether a string ends with `example.test`, allowing `attackerexample.test` to slip through.
 
-Với credentialed CORS, server phải trả origin cụ thể được phép thay vì `*`, và thường cần `Access-Control-Allow-Credentials: true`. Nếu response thay đổi theo `Origin`, cần phát `Vary: Origin` để cache không dùng response của origin này cho origin khác.
+With credentialed CORS, the server must return a specific allowed origin instead of `*`, and typically needs `Access-Control-Allow-Credentials: true`. If the response varies by `Origin`, `Vary: Origin` must be emitted so caches do not serve a response generated for one origin to another origin.
 
-## 8. Cấu hình CORS theo allowlist chính xác
+## 8. Configuring CORS with a strict allowlist
 
-Chỉ cho phép các origin thật sự cần gọi API từ browser. Origin bao gồm scheme, host và port; không thêm path. Ví dụ:
+Allow only the origins that genuinely need to call the API from a browser. An origin includes scheme, host, and port; do not include a path. For example:
 
 ```text
 https://app.example.test
@@ -141,9 +141,9 @@ https://admin.example.test
 https://localhost:3000
 ```
 
-Origin development nên tách khỏi production. Không đưa `http://*`, mọi subdomain hoặc preview domain không được kiểm soát vào allowlist production.
+Development origins should be separated from production. Do not put `http://*`, all subdomains, or uncontrolled preview domains into the production allowlist.
 
-Ví dụ response cho một request được phép:
+Example response for an allowed request:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -154,13 +154,13 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ```
 
-`Access-Control-Allow-Headers` cho biết browser được phép gửi những request header nào trong cross-origin request cần preflight. `Access-Control-Expose-Headers` cho biết JavaScript được đọc những response header nào ngoài nhóm được expose mặc định. `Access-Control-Max-Age` cho browser cache kết quả preflight trong thời gian giới hạn.
+`Access-Control-Allow-Headers` tells the browser which request headers are allowed in a cross-origin request requiring preflight. `Access-Control-Expose-Headers` tells JavaScript which response headers beyond the default exposed set may be read. `Access-Control-Max-Age` lets the browser cache the preflight result for a limited time.
 
-Không thêm header chỉ vì “có thể cần sau này”. Allowlist method/header hẹp giúp policy dễ kiểm tra và giảm bề mặt cấu hình.
+Do not add headers just because they "might be needed later." A narrow method/header allowlist makes the policy easier to audit and reduces the configuration surface.
 
-## 9. Credentialed CORS và cookie
+## 9. Credentialed CORS and cookies
 
-Nếu frontend dùng cookie/session cho cross-origin request, browser cần được cấu hình gửi credential, ví dụ `fetch(..., { credentials: "include" })`. Server phải trả origin cụ thể và:
+If the frontend uses cookies/sessions for cross-origin requests, the browser must be configured to send credentials, for example `fetch(..., { credentials: "include" })`. The server must return the specific origin and:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -168,13 +168,13 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không thể dùng `Access-Control-Allow-Origin: *` cùng `Access-Control-Allow-Credentials: true` theo chuẩn CORS. Một số cấu hình workaround bằng cách phản chiếu origin sẽ tạo rủi ro nếu không kiểm tra allowlist nghiêm ngặt.
+Under the CORS standard, `Access-Control-Allow-Origin: *` cannot be used together with `Access-Control-Allow-Credentials: true`. Workaround configurations that reflect the origin create risks unless validated strictly against an allowlist.
 
-Cookie cross-site còn chịu các thuộc tính `SameSite`, `Secure`, domain/path và chính sách của browser. CORS không làm cookie tự được gửi; client phải yêu cầu credentials và cookie phải đủ điều kiện gửi. Ngược lại, CORS cũng không thay thế CSRF protection khi cookie được browser tự động đính kèm.
+Cross-site cookies are also governed by `SameSite`, `Secure`, domain/path attributes, and browser policies. CORS does not cause cookies to be sent automatically; the client must request credentials and the cookie must qualify to be sent. Conversely, CORS does not replace CSRF protection when cookies are automatically attached by the browser.
 
-## 10. Ví dụ cấu hình CORS trong Spring Boot
+## 10. Example CORS configuration in Spring Boot
 
-Có thể cấu hình CORS tập trung bằng `CorsConfigurationSource` và bật CORS trong Spring Security:
+CORS can be configured centrally using `CorsConfigurationSource` and enabled in Spring Security:
 
 ```java
 @Configuration
@@ -218,17 +218,17 @@ class SecurityConfiguration {
 }
 ```
 
-Đây là ví dụ cấu hình minh họa. Cần bổ sung import, dependency và policy authentication/CSRF theo ứng dụng. Với bearer token trong Authorization header và API stateless, CSRF có thể được cấu hình khác so với ứng dụng dùng cookie; không tắt CSRF một cách máy móc nếu browser tự gửi credential.
+This is an illustrative configuration example. Imports, dependencies, and authentication/CSRF policies must be added according to your application. With a bearer token in the Authorization header and a stateless API, CSRF may be configured differently compared to a cookie-based application; do not disable CSRF mechanically if the browser sends credentials automatically.
 
-Spring Security cần xử lý CORS trước bước authentication để preflight `OPTIONS` không bị từ chối như một request API thông thường. Bật `.cors()` với `CorsConfigurationSource` giúp framework tích hợp filter theo thứ tự phù hợp. Không dùng `permitAll()` cho mọi `OPTIONS` như cách thay thế CORS policy; cần để CORS filter xác minh origin, method và header preflight.
+Spring Security needs to process CORS before the authentication step so `OPTIONS` preflight requests are not rejected like ordinary API requests. Enabling `.cors()` with `CorsConfigurationSource` lets the framework integrate the filter in the appropriate order. Do not use `permitAll()` on all `OPTIONS` requests as a substitute for a CORS policy; the CORS filter must verify the origin, method, and preflight headers.
 
-Đoạn `anyRequest().authenticated()` chỉ xác minh caller đã đăng nhập. Các endpoint nghiệp vụ vẫn cần permission cụ thể, object authorization và tenant filter ở service. CORS allowlist không thay thế những kiểm tra đó.
+`anyRequest().authenticated()` only verifies that the caller is signed in. Business endpoints still need specific permissions, object authorization, and tenant filtering in the service layer. A CORS allowlist does not replace those checks.
 
-Nếu frontend thực sự cần cookie cross-origin, đặt `setAllowCredentials(true)` và giữ `allowedOrigins` là danh sách origin cụ thể. Không bật credential với wildcard. Đồng thời cấu hình cookie `Secure`, `HttpOnly`, `SameSite` phù hợp và CSRF defense.
+If the frontend genuinely needs cross-origin cookies, set `setAllowCredentials(true)` and keep `allowedOrigins` as a list of specific origins. Do not enable credentials with a wildcard. At the same time, configure appropriate `Secure`, `HttpOnly`, and `SameSite` cookie attributes as well as CSRF defense.
 
-## 11. Ví dụ service-to-service không cần CORS
+## 11. Example service-to-service calls without CORS
 
-Một backend service gọi API khác không cần CORS để gửi request:
+A backend service calling another API does not need CORS to send requests:
 
 ```java
 WebClient client = WebClient.builder()
@@ -243,11 +243,11 @@ Mono<InvoiceResponse> response = client.get()
         .bodyToMono(InvoiceResponse.class);
 ```
 
-Ví dụ chỉ minh họa HTTP call. Trong production, không hardcode token; lấy credential ngắn hạn từ workload identity/token exchange hoặc secret manager theo kiến trúc. Service nhận vẫn phải xác minh issuer, audience, scope và service identity, rồi kiểm tra tenant/object policy. Không tin rằng request đến từ mạng nội bộ hoặc không có `Origin` thì được phép.
+This example only illustrates the HTTP call. In production, do not hardcode tokens; obtain short-lived credentials from workload identity/token exchange or a secret manager according to the architecture. The receiving service must still verify issuer, audience, scope, and service identity, then check tenant/object policies. Do not trust that a request arriving from the internal network or lacking an `Origin` header is authorized.
 
-## 12. Ví dụ mobile native không dựa vào CORS
+## 12. Example native mobile app not relying on CORS
 
-Mobile app native có thể gửi request qua HTTP client của nền tảng:
+A native mobile app can send requests via the platform's HTTP client:
 
 ```http
 GET /api/profile HTTP/1.1
@@ -256,80 +256,80 @@ Authorization: Bearer <mobile-access-token>
 Accept: application/json
 ```
 
-Server không cần trả CORS header để native HTTP client đọc response. Nhưng API vẫn phải kiểm tra token, scope, account state và quyền trên dữ liệu. Mobile app nên lưu refresh token trong secure storage do hệ điều hành cung cấp, dùng TLS và có quy trình rotation/revocation.
+The server does not need to return CORS headers for a native HTTP client to read the response. However, the API must still check the token, scope, account state, and data permissions. The mobile app should store refresh tokens in OS-provided secure storage, use TLS, and have rotation/revocation procedures.
 
-Không nhúng client secret có đặc tính confidential vào binary mobile vì người dùng có thể trích xuất. Native public client nên dùng OAuth Authorization Code Flow với PKCE theo hướng dẫn của identity provider. Với WebView, JavaScript chạy trong browser engine có thể chịu CORS; cần phân biệt request do native networking stack thực hiện và request do WebView JavaScript thực hiện.
+Do not embed confidential client secrets in a mobile binary because users can extract them. Native public clients should use the OAuth Authorization Code Flow with PKCE according to the identity provider's guidance. With a WebView, JavaScript running in the browser engine may be subject to CORS; distinguish between requests made by the native networking stack and requests made by WebView JavaScript.
 
-## 13. CORS và CSRF không giống nhau
+## 13. CORS and CSRF are not the same
 
-CSRF xảy ra khi browser tự động gửi credential của người dùng tới một site mà người dùng không chủ ý tương tác, khiến site đó kích hoạt hành động ngoài ý muốn. Cookie session là trường hợp cần chú ý vì browser có thể tự đính kèm cookie.
+CSRF occurs when the browser automatically sends a user's credentials to a site the user did not intend to interact with, causing that site to trigger an unintended action. Cookie sessions require special attention because browsers can attach cookies automatically.
 
-| Tình huống | CORS | CSRF |
+| Scenario | CORS | CSRF |
 |---|---|---|
-| JavaScript cross-origin đọc response | CORS quyết định browser có cho đọc không | Không phải mục tiêu chính của CSRF |
-| HTML form gửi request thay đổi trạng thái | CORS không bảo đảm request không tới server | Có thể là vector CSRF nếu server dựa vào cookie |
-| `curl` gọi API | Không áp dụng CORS enforcement | Không phải browser CSRF; vẫn cần authentication/authorization |
-| Mobile native gọi API | Thông thường không áp dụng CORS | Không phải CSRF kiểu browser cookie, nhưng vẫn cần bảo vệ token và quyền |
-| Cookie tự động được gửi cross-site | CORS không thay thế cookie policy | Cần SameSite, CSRF token và/hoặc kiểm tra Origin theo thiết kế |
+| Cross-origin JavaScript reading a response | CORS decides whether the browser allows reading | Not the primary goal of CSRF |
+| HTML form submitting a state-changing request | CORS does not guarantee the request will not reach the server | Can be a CSRF vector if the server relies on cookies |
+| `curl` calling an API | CORS enforcement does not apply | Not browser CSRF; still needs authentication/authorization |
+| Native mobile app calling an API | Typically CORS does not apply | Not browser cookie CSRF, but tokens and permissions still need protection |
+| Cookies automatically sent cross-site | CORS does not replace cookie policy | Needs SameSite, CSRF token, and/or Origin checks by design |
 
-Với cookie-authenticated application, có thể kết hợp:
+For cookie-authenticated applications, you can combine:
 
-- CSRF token cho request thay đổi trạng thái.
-- `SameSite=Lax` hoặc `Strict` nếu luồng sản phẩm cho phép; `None` cần `Secure` và đánh giá rủi ro.
-- Kiểm tra `Origin` hoặc `Referer` cho state-changing request theo policy.
-- Không dùng `GET` để thay đổi trạng thái.
-- Kiểm tra content type và custom header khi phù hợp, nhưng không xem riêng một custom header là giải pháp hoàn chỉnh.
+- A CSRF token for state-changing requests.
+- `SameSite=Lax` or `Strict` if product flows allow; `None` requires `Secure` and risk assessment.
+- Checking `Origin` or `Referer` for state-changing requests according to policy.
+- Not using `GET` to change state.
+- Checking content type and custom headers where appropriate, without treating a single custom header as a complete solution.
 
-Với bearer token chỉ được JavaScript gắn vào Authorization header và không được browser tự gửi, mô hình CSRF khác cookie session. Tuy nhiên, XSS vẫn có thể đánh cắp token hoặc gọi API trong origin bị kiểm soát. CORS không phải XSS defense.
+With bearer tokens explicitly attached by JavaScript to the Authorization header and not sent automatically by the browser, the CSRF model differs from cookie sessions. However, XSS can still steal tokens or call APIs within a controlled origin. CORS is not an XSS defense.
 
-## 14. Không dùng CORS để bảo vệ API nội bộ
+## 14. Do not use CORS to protect internal APIs
 
-Một endpoint nội bộ không trở nên an toàn chỉ vì không có CORS header. Server-to-server client không cần CORS để gửi request. Nếu endpoint được expose qua private network, attacker có thể khai thác qua một service bị xâm nhập, SSRF hoặc network path khác.
+An internal endpoint does not become secure simply because it has no CORS headers. Server-to-server clients do not need CORS to send requests. If an endpoint is exposed over a private network, an attacker can exploit it via a compromised service, SSRF, or another network path.
 
-API nội bộ vẫn cần:
+Internal APIs still need:
 
-- Workload identity hoặc mTLS để xác minh service caller.
-- Audience và scope riêng cho service.
-- Function authorization và object/tenant authorization.
-- Network segmentation và egress/ingress policy như lớp bổ sung.
-- Rate limit, timeout và validation.
-- Audit, monitoring và credential rotation.
+- Workload identity or mTLS to verify the service caller.
+- Dedicated audience and scopes for services.
+- Function authorization and object/tenant authorization.
+- Network segmentation and egress/ingress policies as an additional layer.
+- Rate limits, timeouts, and validation.
+- Auditing, monitoring, and credential rotation.
 
-Không cho phép mọi request không có `Origin` header. Đây là điều kiện dễ bị client giả mạo và có thể vô tình mở API cho script hoặc service không được phép.
+Do not allow every request that lacks an `Origin` header. That condition is easily spoofed by clients and can inadvertently open the API to unauthorized scripts or services.
 
-## 15. Kiểm thử CORS và authorization bằng nhiều loại client
+## 15. Testing CORS and authorization with multiple client types
 
-Để chứng minh API an toàn, cần tách test CORS browser khỏi test authorization server-side.
+To prove an API is secure, separate browser CORS tests from server-side authorization tests.
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Browser từ origin allowlist gọi API | JavaScript đọc được response nếu authentication/authorization thành công |
-| Browser từ origin không allowlist gọi API | Browser không cho JavaScript đọc response; server vẫn áp dụng auth/policy bình thường |
-| Preflight từ origin hợp lệ với method/header được phép | Server trả CORS preflight headers phù hợp |
-| Preflight với origin/method/header không được phép | Browser không gửi actual request cho request cần preflight |
-| Simple cross-origin request không được allow | Request có thể tới server; không có CORS permission để JavaScript đọc response |
-| `curl` không có Origin | Kết quả dựa trên authentication/authorization, không dựa vào CORS |
-| `curl` tự thêm Origin hợp lệ | Không được xem Origin là danh tính hoặc quyền |
-| Mobile native client gọi API | Kết quả dựa trên token và policy server-side |
-| User A đọc object của User B bằng curl | Bị từ chối bởi object authorization |
-| Service account gọi chức năng ngoài scope | Bị từ chối bởi function authorization |
-| Credentialed CORS với wildcard | Cấu hình không hợp lệ hoặc bị từ chối; không phản chiếu origin tùy ý |
-| Origin `null` hoặc domain suffix giả mạo | Không được allow nếu không có policy rõ ràng |
-| Cookie cross-site state-changing request | CSRF defense ngăn request trái phép |
-| Request trực tiếp tới backend bypass gateway | Service vẫn xác minh identity và authorization |
+| Browser from an allowlisted origin calling the API | JavaScript can read the response if authentication/authorization succeeds |
+| Browser from a non-allowlisted origin calling the API | Browser does not allow JavaScript to read the response; server still applies auth/policy normally |
+| Preflight from a valid origin with allowed method/headers | Server returns appropriate CORS preflight headers |
+| Preflight with disallowed origin/method/header | Browser does not send the actual request for requests requiring preflight |
+| Disallowed simple cross-origin request | Request may reach the server; no CORS permission for JavaScript to read the response |
+| `curl` without Origin | Outcome is based on authentication/authorization, not CORS |
+| `curl` adding a valid Origin manually | Origin must not be treated as identity or permission |
+| Native mobile client calling the API | Outcome is based on token and server-side policy |
+| User A reading User B's object with curl | Denied by object authorization |
+| Service account calling an out-of-scope function | Denied by function authorization |
+| Credentialed CORS with wildcard | Invalid configuration or denied; do not reflect origin arbitrarily |
+| `null` origin or spoofed domain suffix | Disallowed unless backed by a clear policy |
+| Cross-site cookie state-changing request | CSRF defense blocks unauthorized request |
+| Direct request to backend bypassing gateway | Service still verifies identity and authorization |
 
-### Ví dụ test server-side bằng curl
+### Example server-side test with curl
 
-Gọi cùng endpoint với token Alice nhưng ID object thuộc Bob:
+Call the same endpoint with Alice's token but an object ID belonging to Bob:
 
 ```bash
 curl -i https://api.example.test/api/invoices/INV-BOB \
   -H "Authorization: Bearer $ALICE_ACCESS_TOKEN"
 ```
 
-Kết quả phải bị từ chối theo object policy, bất kể có `Origin` hay không. Có thể thêm `-H "Origin: https://app.example.test"` để chứng minh header Origin không thay đổi quyết định authorization.
+The request must be denied by object policy, regardless of whether `Origin` is present. You can add `-H "Origin: https://app.example.test"` to prove the Origin header does not alter the authorization decision.
 
-### Ví dụ test preflight
+### Example preflight test
 
 ```bash
 curl -i -X OPTIONS https://api.example.test/api/invoices/INV-BOB \
@@ -338,35 +338,35 @@ curl -i -X OPTIONS https://api.example.test/api/invoices/INV-BOB \
   -H "Access-Control-Request-Headers: authorization,content-type"
 ```
 
-`curl` chỉ hiển thị response preflight; nó không tự thực thi quy tắc CORS như browser. Để kiểm tra JavaScript có được đọc response hay không, cần browser automation hoặc test chạy trong browser thật.
+`curl` only displays the preflight response; it does not enforce CORS rules like a browser. To verify whether JavaScript is allowed to read the response, browser automation or tests running in a real browser are required.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-- **“Chỉ cho phép frontend domain là API an toàn.”** Sai: client ngoài browser không bị CORS enforcement và có thể gọi API trực tiếp.
-- **“Không có CORS header thì request không tới server.”** Sai: simple request có thể đã được gửi; browser chỉ chặn JavaScript đọc response.
-- **“Origin hợp lệ chứng minh request đến từ frontend.”** Sai: client ngoài browser có thể tự đặt header `Origin`.
-- **“Preflight bảo vệ mọi request cross-origin.”** Sai: không phải mọi request đều preflight; form/simple request có hành vi khác.
-- **“CORS thay CSRF.”** Sai: CORS chủ yếu kiểm soát quyền đọc response, còn CSRF liên quan việc browser tự gửi credential.
-- **“API mobile không cần authorization vì app đã cài từ store.”** Sai: API có thể được gọi bằng script hoặc client tự viết; binary không phải ranh giới tin cậy.
-- **“API nội bộ không cần authentication.”** Sai: mạng nội bộ có thể bị xâm nhập hoặc bị truy cập qua SSRF/service khác.
-- **“Đã bật CORS trong gateway thì backend không cần kiểm tra quyền.”** Sai: service phải bảo vệ object và nghiệp vụ ở mọi entry point.
+- **"Allowing only the frontend domain makes the API secure."** False: non-browser clients are not subject to CORS enforcement and can call the API directly.
+- **"Without CORS headers, requests cannot reach the server."** False: simple requests may still be sent; the browser only blocks JavaScript from reading the response.
+- **"A valid Origin proves the request came from the frontend."** False: non-browser clients can set the `Origin` header themselves.
+- **"Preflight protects every cross-origin request."** False: not all requests trigger preflight; forms/simple requests behave differently.
+- **"CORS replaces CSRF."** False: CORS primarily controls response-reading permission, whereas CSRF concerns the browser automatically sending credentials.
+- **"Mobile APIs do not need authorization because the app is installed from the store."** False: APIs can be called by scripts or custom clients; the binary is not a trust boundary.
+- **"Internal APIs do not need authentication."** False: internal networks can be compromised or accessed via SSRF/other services.
+- **"Enabling CORS in the gateway means the backend does not need permission checks."** False: services must protect objects and business operations at every entry point.
 
-## 17. Checklist thiết kế
+## 17. Design checklist
 
-- [ ] CORS chỉ được xem là browser response-sharing policy, không phải authentication/authorization.
-- [ ] API kiểm tra token/session/workload identity cho mọi client theo contract.
-- [ ] Function permission, object permission và tenant scope được thực thi ở server.
-- [ ] Không tin `Origin` là bằng chứng danh tính; request không có Origin vẫn phải được bảo vệ.
-- [ ] Allowlist origin chính xác theo scheme/host/port; không reflection tùy ý hoặc suffix matching yếu.
-- [ ] Credentialed CORS dùng origin cụ thể, `Access-Control-Allow-Credentials` phù hợp và `Vary: Origin` khi cần.
-- [ ] Method/header được allow ở mức tối thiểu cần thiết.
-- [ ] Preflight được xử lý đúng thứ tự trước authentication filter nhưng không biến thành quyền truy cập API.
-- [ ] Simple request và CSRF được đánh giá riêng; cookie flow có SameSite/CSRF controls phù hợp.
-- [ ] Mobile native, server-to-server và direct backend access được test như client độc lập với browser.
-- [ ] Có test browser thật cho CORS và test curl/integration cho server-side authorization.
-- [ ] Không dùng CORS để bảo vệ API nội bộ hoặc endpoint quản trị.
-- [ ] Log và telemetry không ghi token/cookie khi kiểm thử nhiều client.
+- [ ] CORS is treated strictly as a browser response-sharing policy, not authentication/authorization.
+- [ ] The API checks tokens/sessions/workload identity for all clients according to contract.
+- [ ] Function permissions, object permissions, and tenant scope are enforced on the server.
+- [ ] `Origin` is not trusted as proof of identity; requests without Origin must still be protected.
+- [ ] Origin allowlists match exact scheme/host/port; no arbitrary reflection or weak suffix matching.
+- [ ] Credentialed CORS uses specific origins, appropriate `Access-Control-Allow-Credentials`, and `Vary: Origin` when needed.
+- [ ] Allowed methods/headers are restricted to the minimum required.
+- [ ] Preflight is processed in the proper order before the authentication filter without granting API access.
+- [ ] Simple requests and CSRF are evaluated separately; cookie flows have appropriate SameSite/CSRF controls.
+- [ ] Native mobile, server-to-server, and direct backend access are tested as browser-independent clients.
+- [ ] Both real browser tests for CORS and curl/integration tests for server-side authorization are in place.
+- [ ] CORS is not used to protect internal APIs or administrative endpoints.
+- [ ] Logs and telemetry do not record tokens/cookies when testing multiple clients.
 
-## Kết luận
+## Conclusion
 
-CORS là cơ chế browser kiểm soát JavaScript có được đọc response cross-origin hay không. `curl`, Postman, backend service và mobile native HTTP client không bị browser CORS enforcement giới hạn, nên chúng có thể gọi API trực tiếp. Vì vậy, CORS chỉ là cấu hình chia sẻ response cho frontend; authentication, function authorization, object authorization, tenant isolation và CSRF protection phải được thiết kế riêng ở server/browser flow tương ứng. Hãy kiểm thử bằng browser để xác minh CORS và bằng client ngoài browser để chứng minh API vẫn từ chối caller không có quyền.
+CORS is a browser mechanism that controls whether JavaScript may read cross-origin responses. `curl`, Postman, backend services, and native mobile HTTP clients are not constrained by browser CORS enforcement, so they can call APIs directly. Therefore, CORS is solely a response-sharing configuration for frontends; authentication, function authorization, object authorization, tenant isolation, and CSRF protection must be designed separately on the server and in the corresponding browser flows. Test with a browser to verify CORS and with non-browser clients to prove the API still rejects unauthorized callers.

@@ -1,106 +1,106 @@
-# Cấu hình server.* và đối chiếu tài liệu đúng phiên bản
+# Configuring server.* and Verifying Documentation for the Exact Version
 
-Một dự án Spring Boot có thể được đóng gói thành executable JAR với **Tomcat embedded**, hoặc thành WAR chạy trong **Tomcat cài đặt bên ngoài**. Cùng một dòng cấu hình `server.port=9090` trong `application.yaml` có thể điều khiển HTTP port của Tomcat embedded nhưng **không** thay cổng của Connector được khai báo trong `$CATALINA_BASE/conf/server.xml` của Tomcat bên ngoài. Tương tự, một đoạn blog dùng `server.forward-headers-strategy` có thể đúng với Spring Boot 3.5 nhưng trong Spring Boot 4.2 đã có khóa thay thế. Nếu chỉ copy cấu hình từ một bài viết không ghi phiên bản, ứng dụng có thể khởi động mà không hoạt động đúng như mong đợi.
+A Spring Boot project can be packaged as an executable JAR with **embedded Tomcat**, or as a WAR running inside an **externally installed Tomcat**. The very same line `server.port=9090` in `application.yaml` can control the HTTP port of embedded Tomcat yet **does not** change the Connector port declared in `$CATALINA_BASE/conf/server.xml` of an external Tomcat. Similarly, a blog snippet using `server.forward-headers-strategy` may be accurate for Spring Boot 3.5 yet already have a replacement key in Spring Boot 4.2. If you blindly copy configuration from an unversioned post, the application may start up without behaving as expected.
 
-Bài học thuộc chương **Spring Boot**, trong module `RUNTIME_SERVLET_CONTAINER_TOMCAT`. Mục tiêu là hiểu cách Spring Boot ánh xạ nhóm **`server.*`** sang Servlet web server, Connector, Context, Session, TLS, forwarded headers, logging và shutdown của Apache Tomcat; đồng thời xây dựng một quy trình kiểm chứng **đúng phiên bản Spring Boot, Tomcat, JDK và kiểu triển khai** trước khi áp dụng vào staging/production.
+This lesson belongs to the **Spring Boot** chapter in module `RUNTIME_SERVLET_CONTAINER_TOMCAT`. The goal is to understand how Spring Boot maps the **`server.*`** group to Apache Tomcat's Servlet web server, Connector, Context, Session, TLS, forwarded headers, logging, and shutdown, while building a verification workflow for **the exact Spring Boot version, Tomcat, JDK, and deployment model** before applying changes to staging/production.
 
-**Quy ước phiên bản:** các ví dụ mặc định trong bài dùng **Spring Boot 4.2.0 + Tomcat 11.0.x + Jakarta Servlet 6.1**. Khi so sánh, dùng **Spring Boot 3.5.16 + Tomcat 10.1.x + Servlet 6.0**. Đây là hai nhánh được tài liệu Spring Boot chính thức ghi nhận tại thời điểm đối chiếu **28/11/2026**; không lấy thông số của một nhánh áp cho nhánh khác. Mọi port, timeout và thread count trong bài lab là giá trị minh họa, không phải tuning chung cho mọi hệ thống.
+**Version convention:** default examples in this lesson use **Spring Boot 4.2.0 + Tomcat 11.0.x + Jakarta Servlet 6.1**. For comparison, **Spring Boot 3.5.16 + Tomcat 10.1.x + Servlet 6.0** is used. These are the two branches recorded in official Spring Boot documentation at the reference check date **28/11/2026**; do not apply one branch's parameters to the other. All ports, timeouts, and thread counts in lab exercises are illustrative values, not universal tuning for every system.
 
-**Nguyên tắc then chốt:** trước khi đổi một property, trả lời bốn câu hỏi: **đúng property name ở phiên bản hiện tại chưa?**; **Spring Boot có thực sự sở hữu thành phần đó không?**; **nguồn cấu hình nào đang thắng khi khởi động?**; và **giá trị hiệu lực ở runtime đã được đo chưa?**
+**Core principle:** before changing any property, answer four questions: **is the property name exact for the current version?**; **does Spring Boot actually own that component?**; **which configuration source wins at startup?**; and **has the effective runtime value been measured?**
 
-## 1. Từ Spring Boot property đến Tomcat runtime
+## 1. From Spring Boot Property to Tomcat Runtime
 
-### 1.1. Spring Boot không phải một servlet container thứ hai
+### 1.1. Spring Boot Is Not a Second Servlet Container
 
-Trong Spring MVC/Servlet stack, Spring Boot auto-configuration thường tạo và cấu hình một Tomcat embedded khi ứng dụng chạy dạng executable process với đúng starter. Tomcat vẫn chịu trách nhiệm:
+In the Spring MVC/Servlet stack, Spring Boot auto-configuration normally creates and configures an embedded Tomcat when the application runs as an executable process with the right starter. Tomcat remains responsible for:
 
-- Socket/Connector accept, HTTP parsing, TLS và keep-alive.
-- Thread/executor phối hợp thực thi request.
-- Servlet container Context, Filter, Servlet và Session.
-- Resource loading, JSP/WebSocket nếu dependency tương ứng có.
-- Application lifecycle và access logs.
+- Socket/Connector accept, HTTP parsing, TLS, and keep-alive.
+- Thread/executor coordination for request execution.
+- Servlet container Context, Filter, Servlet, and Session.
+- Resource loading, JSP/WebSocket if corresponding dependencies exist.
+- Application lifecycle and access logs.
 
-Spring MVC cung cấp DispatcherServlet, routing, controller, argument binding và tầng ứng dụng. Property `server.*` là cơ chế Spring Boot **gom các tùy chọn cấu hình** cho nhiều web servers thành interface cấu hình thuận tiện; nó không thay đổi bản chất Tomcat.
+Spring MVC provides `DispatcherServlet`, routing, controllers, argument binding, and the application layer. `server.*` properties are Spring Boot's mechanism for **grouping configuration options** across multiple web servers into a convenient configuration interface; they do not alter Tomcat's underlying nature.
 
-### 1.2. Luồng cấu hình ở chế độ embedded
+### 1.2. Configuration Flow in Embedded Mode
 
 ```mermaid
 flowchart TD
     A[application.yaml, env, CLI, config data] --> B[Spring Environment]
-    B --> C[ServerProperties và TomcatServerProperties]
+    B --> C[ServerProperties and TomcatServerProperties]
     C --> D[Auto-configuration / factory customizers]
     D --> E[TomcatServletWebServerFactory]
     E --> F[Tomcat Connector / Context / Engine]
     F --> G[HTTP request: Filter → DispatcherServlet → Controller]
 ```
 
-Khi application context tạo embedded server, Spring Boot đọc và bind properties vào các cấu hình tương ứng, sau đó chỉnh các components của Tomcat. Một số settings khác vẫn phải truyền qua Java customizer nếu không có property được hỗ trợ.
+When the application context creates the embedded server, Spring Boot reads and binds properties into the corresponding configuration objects, then configures Tomcat components. Certain other settings still must be passed via Java customizers if no supported property exists.
 
-### 1.3. Luồng triển khai vào external Tomcat
+### 1.3. Deployment Flow into External Tomcat
 
 ```mermaid
 flowchart TD
-    A[server.xml, context.xml, Tomcat service environment] --> B[External Tomcat Connector và Host]
+    A[server.xml, context.xml, Tomcat service environment] --> B[External Tomcat Connector and Host]
     B --> C[Deploy WAR → Context]
-    C --> D[SpringBootServletInitializer khởi tạo Spring context]
+    C --> D[SpringBootServletInitializer initializes Spring context]
     D --> E[Spring MVC Filter / Servlet / Application beans]
     F[WAR application.yaml] --> D
 ```
 
-Trong sơ đồ thứ hai, Connector/TLS/port/acceptCount/threads được quản lý bởi **external Tomcat**, không phải một `TomcatServletWebServerFactory` do WAR tạo. Một số Spring properties ở tầng ứng dụng hoặc servlet còn có tác dụng, nhưng không được suy rằng toàn bộ `server.*` đều điều khiển container bên ngoài.
+In this second diagram, Connector/TLS/port/acceptCount/threads are managed by **external Tomcat**, not by a `TomcatServletWebServerFactory` created by the WAR. Some application-level or servlet-level Spring properties still take effect, but you must not assume all `server.*` keys control the external container.
 
-### 1.4. Phân loại theo owner
+### 1.4. Classification by Owner
 
-| Đối tượng | Embedded Tomcat chạy bằng Spring Boot | WAR trên external Tomcat |
+| Item | Embedded Tomcat Run by Spring Boot | WAR on External Tomcat |
 |---|---|---|
-| HTTP listen port/address | Thường do `server.port`, `server.address` | External `server.xml` / service |
-| Connector threads, connections | `server.tomcat.*` và customizer | External Connector/Executor |
-| SSL của inbound Connector | `server.ssl.*` hoặc SSL bundle | External SSLHostConfig/keystore |
-| Context root | `server.servlet.context-path` | Tên WAR/Context do container deploy |
-| Spring MVC routing | `spring.mvc.*` | Spring MVC vẫn quản lý |
-| App log levels | `logging.*` | Logging của app; Catalina/JULI riêng |
-| Servlet session state | Servlet Manager và config app/container | External Context Manager và app |
-| Servlet/JSP resource mappings | Spring Boot + Tomcat | WAR/context và container |
-| Forwarded headers | Spring strategy hoặc container valve | Phối hợp Tomcat valve, Spring Filter và proxy |
-| Shutdown Connector | Spring Boot server lifecycle | External Tomcat/container lifecycle |
+| HTTP listen port/address | Usually via `server.port`, `server.address` | External `server.xml` / service |
+| Connector threads, connections | `server.tomcat.*` and customizer | External Connector/Executor |
+| Inbound Connector SSL | `server.ssl.*` or SSL bundle | External SSLHostConfig/keystore |
+| Context root | `server.servlet.context-path` | WAR/Context name set by container deploy |
+| Spring MVC routing | `spring.mvc.*` | Still managed by Spring MVC |
+| App log levels | `logging.*` | App logging; Catalina/JULI separate |
+| Servlet session state | Servlet Manager and app/container config | External Context Manager and app |
+| Servlet/JSP resource mappings | Spring Boot + Tomcat | WAR/context and container |
+| Forwarded headers | Spring strategy or container valve | Coordinate Tomcat valve, Spring Filter, and proxy |
+| Connector shutdown | Spring Boot server lifecycle | External Tomcat/container lifecycle |
 
-**Chú ý:** đây là phân loại thực tế, không phải bảo đảm tuyệt đối rằng mọi property đều bị bỏ qua trong WAR. Khi có nghi vấn, đối chiếu auto-configuration condition/source code của đúng phiên bản và kiểm tra runtime.
+**Note:** this is a practical classification, not an absolute guarantee that every property is ignored in a WAR. When in doubt, check auto-configuration conditions/source code for the exact version and verify at runtime.
 
-## 2. Chọn đúng nhánh tài liệu trước khi cấu hình
+## 2. Select the Exact Documentation Branch Before Configuring
 
-### 2.1. Ma trận phiên bản quan trọng
+### 2.1. Important Version Matrix
 
-| Hạng mục | Spring Boot 3.5.16 | Spring Boot 4.2.0 |
+| Item | Spring Boot 3.5.16 | Spring Boot 4.2.0 |
 |---|---|---|
 | Spring Framework | 6.2.x | 7.1.x |
-| Java tối thiểu | 17 | 17 |
-| Servlet container embedded mặc định thuộc Tomcat | Tomcat 10.1.x | Tomcat 11.0.x |
+| Minimum Java | 17 | 17 |
+| Default embedded Tomcat servlet container | Tomcat 10.1.x | Tomcat 11.0.x |
 | Servlet specification | 6.0 | 6.1 |
 | Jakarta namespace | `jakarta.servlet.*` | `jakarta.servlet.*` |
-| Tài liệu properties chuẩn | `/spring-boot/3.5/appendix/application-properties/` | `/spring-boot/4.2/appendix/application-properties/` |
-| Servlet webserver customizer class | Xem import theo Boot 3.5 API | Xem import theo Boot 4.2 API |
+| Standard properties reference | `/spring-boot/3.5/appendix/application-properties/` | `/spring-boot/4.2/appendix/application-properties/` |
+| Servlet webserver customizer class | Check imports per Boot 3.5 API | Check imports per Boot 4.2 API |
 | Forwarded header strategy property | `server.forward-headers-strategy` | `server.request.header.forwarded.strategy` |
 | Redirect context root option | `server.tomcat.redirect-context-root` | `server.tomcat.servlet.redirect-context-root` |
-| `server.tomcat.remoteip.internal-proxies` | Regex trust pattern theo appendix | Có thể dùng CIDR list hoặc regex theo appendix |
+| `server.tomcat.remoteip.internal-proxies` | Regex trust pattern per appendix | Supports CIDR list or regex per appendix |
 
-**Không kết luận** “Boot 3.x chạy trên Tomcat 11” chỉ vì có thể thêm một dependency mới vào build. Bản Boot được quản lý theo BOM và API Jakarta Servlet tương thích mới là điều quyết định. Spring Boot 3.5 chính thức hỗ trợ embedded Tomcat 10.1; Spring Boot 4.2 hỗ trợ embedded Tomcat 11.
+**Do not conclude** "Boot 3.x runs on Tomcat 11" simply because you can force a newer dependency into the build. The BOM-managed Boot baseline and compatible Jakarta Servlet API are what decide compatibility. Spring Boot 3.5 officially supports embedded Tomcat 10.1; Spring Boot 4.2 supports embedded Tomcat 11.
 
-### 2.2. Spring Boot phiên bản nào đang thực sự chạy?
+### 2.2. Which Spring Boot Version Is Actually Running?
 
-Có thể tìm từ những nguồn đã được phép trong chính dự án:
+You can check via authorized project sources:
 
 - Maven parent/plugin/BOM version.
-- Gradle Spring Boot plugin và dependency management.
+- Gradle Spring Boot plugin and dependency management.
 - Effective dependency tree/resolved runtime classpath.
-- Startup banner/log hoặc actuator build/info nếu tổ chức cấu hình.
-- Package metadata của executable JAR/WAR.
-- Runtime classpath hoặc báo cáo Software Bill of Materials.
+- Startup banner/log or actuator build/info if configured by your organization.
+- Package metadata inside the executable JAR/WAR.
+- Runtime classpath or Software Bill of Materials report.
 
-Không lấy số version từ trang docs mở gần đây nhất rồi giả định nó là version của ứng dụng. Nếu một build pin version khác với BOM, phải kiểm tra resolved dependencies thực tế.
+Do not take a version number from the most recently opened docs tab and assume it is the application's version. If a build pins a version differing from the BOM, inspect actual resolved dependencies.
 
-### 2.3. Truy cập tài liệu theo đường dẫn có version
+### 2.3. Access Documentation via Version-Pinned URLs
 
-Dùng đường dẫn cố định:
+Use fixed paths:
 
 ```text
 https://docs.spring.io/spring-boot/4.2/appendix/application-properties/
@@ -115,29 +115,29 @@ https://tomcat.apache.org/tomcat-11.0-doc/config/http.html
 https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
 ```
 
-Dùng `docs.spring.io/spring-boot/reference/...` **không pin version** có thể đưa tới tài liệu stable mới hơn so với app đang chạy. Tương tự, trang Tomcat 11 và Tomcat 10.1 có thay đổi defaults, APIs và đơn vị access logging so với Tomcat 9.
+Using `docs.spring.io/spring-boot/reference/...` **without pinning a version** can send you to newer stable docs than what your app runs. Likewise, Tomcat 11 and Tomcat 10.1 docs have changed defaults, APIs, and access logging units compared to Tomcat 9.
 
-### 2.4. Phân biệt Spring Boot, Spring Framework và Tomcat docs
+### 2.4. Distinguish Spring Boot, Spring Framework, and Tomcat Docs
 
-- **Spring Boot Common Application Properties:** property có tồn tại, description, default Spring Boot, binder type.
-- **Spring Boot How-To:** phương pháp customizer hoặc ngoại lệ packaging.
-- **Spring Boot API:** class/method/package chính xác để viết Java config.
-- **Spring Framework docs:** DispatcherServlet, MVC mappings, filters và lifecycle.
-- **Apache Tomcat Connector/Context docs:** low-level behavior và thuộc tính Connector.
+- **Spring Boot Common Application Properties:** property existence, description, Spring Boot default, binder type.
+- **Spring Boot How-To:** customizer recipes or packaging exceptions.
+- **Spring Boot API:** exact class/method/package for writing Java config.
+- **Spring Framework docs:** `DispatcherServlet`, MVC mappings, filters, and lifecycle.
+- **Apache Tomcat Connector/Context docs:** low-level behavior and Connector attributes.
 - **Container/runtime docs:** Docker/Kubernetes, ingress/health/shutdown/ports.
-- **Bản release notes + deprecated props:** property rename hoặc bỏ chức năng.
+- **Release notes + deprecated props:** property renames or removed features.
 
-Một property có tên tương tự Tomcat attr nhưng không có trong Boot appendix **không tự động** được bind. Phải tìm owner hoặc dùng customizer hợp lệ.
+A property named similarly to a Tomcat attribute that does not appear in the Boot appendix is **not automatically** bound. Find the owner or use a valid customizer.
 
-### 2.5. Không copy mặc định của Tomcat làm mặc định Spring Boot
+### 2.5. Do Not Copy Tomcat Defaults as Spring Boot Defaults
 
-Ví dụ Tomcat 11 tài liệu mô tả `connectionTimeout` code default 60 giây, còn `server.xml` bản phân phối thường set 20 giây. Spring Boot embedded lại có quy trình riêng để xây Connector và có thể override. Muốn biết timeout thực tế cần kiểm tra Boot config và runtime Connector, không đơn giản chọn số từ một trong hai docs.
+For instance, Tomcat 11 documentation describes a `connectionTimeout` code default of 60 seconds, while the distribution's `server.xml` typically sets 20 seconds. Embedded Spring Boot follows its own Connector-building sequence and may override it. To know the actual timeout, inspect Boot config and the runtime Connector rather than guessing from either doc alone.
 
-## 3. Cú pháp `server.*` và cách Spring bind giá trị
+## 3. `server.*` Syntax and How Spring Binds Values
 
-### 3.1. Cấu hình bằng YAML
+### 3.1. Configuration via YAML
 
-Ví dụ **Spring Boot 4.2 embedded Tomcat**:
+Example **Spring Boot 4.2 embedded Tomcat**:
 
 ```yaml
 server:
@@ -164,9 +164,9 @@ server:
     min-response-size: 2KB
 ```
 
-Đây là **cấu hình ví dụ lab**, không phải profile production được bảo đảm an toàn ở mọi workload. `address: 127.0.0.1` làm ứng dụng chỉ lắng nghe loopback trên máy đó, không phù hợp container nếu LB cần connect qua pod IP. `same-site: lax` cần xem chính sách session/auth/cross-site flows.
+This is a **lab example config**, not a production profile guaranteed safe for every workload. `address: 127.0.0.1` makes the app listen only on loopback on that machine, unsuitable for containers if an LB connects via pod IP. `same-site: lax` must be checked against session/auth/cross-site policies.
 
-### 3.2. Dạng properties tương đương
+### 3.2. Equivalent Properties Form
 
 ```properties
 server.port=8088
@@ -186,11 +186,11 @@ server.compression.enabled=true
 server.compression.min-response-size=2KB
 ```
 
-Một Spring Environment có thể trộn nhiều sources nhưng nên thống nhất cách quản lý để tránh duplicate values và precedence khó hiểu.
+A Spring `Environment` can merge multiple sources, yet you should standardize management to avoid duplicate values and confusing precedence.
 
-### 3.3. Relaxed binding
+### 3.3. Relaxed Binding
 
-Spring Boot hỗ trợ relaxed binding của configuration properties. Những ví dụ tương đương trong môi trường phù hợp:
+Spring Boot supports relaxed binding of configuration properties. Equivalent examples in appropriate environments:
 
 ```text
 application.properties: server.tomcat.threads.max=160
@@ -199,11 +199,11 @@ OS environment:         SERVER_TOMCAT_THREADS_MAX=160
 Command-line option:    --server.tomcat.threads.max=160
 ```
 
-Đối với environment variable mapping: đổi dấu chấm thành underscore, bỏ dash trong tên key và viết hoa. Các tên có digits/map/indexes cần theo quy tắc binder cụ thể, không áp regex đơn giản cho mọi property phức tạp.
+For environment variable mapping: replace dots with underscores, remove dashes in key names, and uppercase. Names containing digits/maps/indexes must follow specific binder rules—do not apply a naive regex to every complex property.
 
-### 3.4. Unit phải rõ ràng
+### 3.4. Units Must Be Explicit
 
-Spring Boot binder hiểu các kiểu `Duration` và `DataSize` cho nhiều properties. Nên ghi unit:
+The Spring Boot binder understands `Duration` and `DataSize` types for many properties. Always specify units:
 
 ```yaml
 server:
@@ -217,53 +217,53 @@ server:
       timeout: 30m
 ```
 
-Nếu để `connection-timeout: 20` hoặc `min-response-size: 2048`, unit mặc định phụ thuộc type/field và version. Đừng suy rằng mọi bare number là milliseconds hay bytes: đọc property appendix và binder docs của nhánh đó.
+If you write `connection-timeout: 20` or `min-response-size: 2048`, the default unit depends on the field type and version. Do not assume every bare number means milliseconds or bytes: read the property appendix and binder docs for that branch.
 
-### 3.5. Giá trị âm và giá trị biên
+### 3.5. Negative Values and Boundary Values
 
-Ví dụ:
+Examples:
 
-- `server.port=0`: để OS chọn port ngẫu nhiên khi embedded server chạy, hữu ích cho integration test.
-- `server.port=-1`: Spring Boot hỗ trợ chế độ không lắng nghe HTTP port nhưng có WebApplicationContext trong một số trường hợp.
-- `server.tomcat.max-keep-alive-requests=-1`: không giới hạn số requests per connection theo tùy chọn.
-- `server.tomcat.keep-alive-timeout=-1`: timeout vô hạn theo Tomcat/Boot documentation.
+- `server.port=0`: lets the OS pick a random port when the embedded server starts, useful for integration tests.
+- `server.port=-1`: Spring Boot supports running without listening on an HTTP port while keeping a `WebApplicationContext` in certain cases.
+- `server.tomcat.max-keep-alive-requests=-1`: unlimited requests per connection per the option.
+- `server.tomcat.keep-alive-timeout=-1`: infinite timeout per Tomcat/Boot documentation.
 
-Không dùng những giá trị “đặc biệt” trong production khi chưa có mục tiêu, giới hạn tài nguyên và runbook.
+Do not use "special" values in production without a clear goal, resource limits, and a runbook.
 
-### 3.6. Không phải mọi `server.*` đều dành cho Tomcat
+### 3.6. Not Every `server.*` Key Is for Tomcat
 
-| Namespace | Dành cho |
+| Namespace | Intended For |
 |---|---|
-| `server.*` chung | HTTP server semantics được Boot abstraction hỗ trợ |
+| General `server.*` | HTTP server semantics supported by Boot abstractions |
 | `server.servlet.*` | Servlet application/Context/session/cookie |
 | `server.tomcat.*` | Embedded Tomcat-specific settings |
-| `server.jetty.*` | Jetty-specific; không cấu hình Tomcat |
-| `server.netty.*` | Reactor Netty-specific; không cấu hình Servlet Tomcat |
+| `server.jetty.*` | Jetty-specific; does not configure Tomcat |
+| `server.netty.*` | Reactor Netty-specific; does not configure Servlet Tomcat |
 | `server.reactive.*` | Reactive session/app semantics |
-| `management.server.*` | Management/Actuator HTTP server trong mô hình được hỗ trợ |
-| `spring.mvc.*` | Spring MVC DispatcherServlet và mappings |
-| `spring.servlet.*` | Một số tiện ích Servlet như encoding/multipart theo phiên bản |
+| `management.server.*` | Management/Actuator HTTP server in supported models |
+| `spring.mvc.*` | Spring MVC `DispatcherServlet` and mappings |
+| `spring.servlet.*` | Servlet utilities such as encoding/multipart depending on version |
 | `logging.*` | Application logging configuration |
 | `spring.lifecycle.*` | Spring bean lifecycle/shutdown phases |
 
-Việc một key nằm cùng `application.yaml` **không chứng minh** nó được consumer bởi đúng stack.
+Having a key sitting in the same `application.yaml` **does not prove** it is consumed by the right stack.
 
-## 4. Port, bind address và application context path
+## 4. Port, Bind Address, and Application Context Path
 
-### 4.1. `server.port` điều khiển cổng nào?
+### 4.1. Which Port Does `server.port` Control?
 
-Ở embedded Tomcat:
+In embedded Tomcat:
 
 ```yaml
 server:
   port: 9090
 ```
 
-Tương ứng cổng HTTP connector của server chính. Giá trị mặc định được Spring Boot 4.2 document là `8080`. Một management HTTP connector tách riêng có thể dùng `management.server.port`.
+This corresponds to the main server's HTTP connector port. The default value documented in Spring Boot 4.2 is `8080`. A separate management HTTP connector can use `management.server.port`.
 
-Ở WAR external Tomcat: muốn đổi port phải thay Connector ở `server.xml` hoặc cấu hình container tương đương, không chỉ sửa `application.yaml`.
+In an external Tomcat WAR: to change the port, you must modify the Connector in `server.xml` or the equivalent container config, not just `application.yaml`.
 
-### 4.2. `server.address` và bề mặt mạng
+### 4.2. `server.address` and Network Surface
 
 ```yaml
 server:
@@ -271,9 +271,9 @@ server:
   port: 9090
 ```
 
-Bind loopback có ích cho dev hoặc khi reverse proxy cùng máy. Trong container, LB thường kết nối pod IP nên bind loopback sẽ gây `connection refused` từ bên ngoài. Mặc định khi không đặt `server.address`, bind address do server/platform xác định; kiểm tra runtime thay vì đoán.
+Binding loopback is useful for local dev or when a reverse proxy runs on the same host. In containers, an LB normally connects to the pod IP, so binding loopback causes `connection refused` from outside. By default when `server.address` is unset, the bind address is determined by the server/platform; verify at runtime instead of guessing.
 
-### 4.3. `server.servlet.context-path` không phải Spring MVC route prefix
+### 4.3. `server.servlet.context-path` Is Not a Spring MVC Route Prefix
 
 ```yaml
 server:
@@ -281,11 +281,11 @@ server:
     context-path: /orders
 ```
 
-Với embedded Tomcat, URL app có dạng:
+With embedded Tomcat, the app URL takes the form:
 
 ```text
 http://127.0.0.1:9090/orders/api/v1/items
-                               ^ app context root
+                              ^ app context root
 ```
 
 Controller:
@@ -301,24 +301,24 @@ class ItemController {
 }
 ```
 
-Không nên cộng thủ công `/orders` vào `@RequestMapping` nếu context-path đã xử lý prefix.
+Do not manually prepend `/orders` to `@RequestMapping` when `context-path` already handles the prefix.
 
-### 4.4. Phân biệt bốn loại path
+### 4.4. Distinguishing Four Types of Paths
 
-| Cấu hình | Phạm vi | Ví dụ |
+| Configuration | Scope | Example |
 |---|---|---|
 | `server.servlet.context-path` | Servlet Context root | `/orders` |
-| `spring.mvc.servlet.path` | Path mapping DispatcherServlet | `/mvc` |
-| `@RequestMapping` | Path của controller | `/api/items` |
+| `spring.mvc.servlet.path` | `DispatcherServlet` mapping path | `/mvc` |
+| `@RequestMapping` | Controller path | `/api/items` |
 | `management.endpoints.web.base-path` | Actuator endpoints | `/actuator` |
 
-Khi Actuator dùng **cùng** main port, base-path thường tương đối với servlet context path. Khi dùng separate `management.server.port`, quản lý base-path có scope khác; xem docs Management endpoints.
+When Actuator uses the **same** main port, `base-path` is normally relative to the servlet context path. When using a separate `management.server.port`, management `base-path` has a different scope; check the Management endpoints docs.
 
-### 4.5. WAR trên external Tomcat
+### 4.5. WAR on External Tomcat
 
-Tên file `orders.war` thường làm context path `/orders`; `ROOT.war` làm root context, trừ khi Context configuration override. Cấu hình Context của Host/Manager quyết định, không phải vì WAR chứa `server.servlet.context-path=/foo` mà Tomcat sẽ tự deploy vào `/foo`.
+Filename `orders.war` normally sets context path `/orders`; `ROOT.war` creates the root context unless overridden by Context configuration. Host/Manager Context configuration decides; merely putting `server.servlet.context-path=/foo` inside the WAR does not make Tomcat automatically deploy to `/foo`.
 
-Nếu phải giữ cùng URL khi chuyển JAR→WAR, cần plan:
+To preserve the same URL when moving JAR→WAR, plan carefully:
 
 ```text
 Embedded: context-path=/orders, JAR on :8080
@@ -326,29 +326,29 @@ External: orders.war deployed as /orders, Connector :8080
 Edge: preserve /orders or deliberately rewrite path
 ```
 
-Không thiết lập context-path hai lần và tạo `/orders/orders` ngoài ý muốn.
+Do not configure context-path twice and accidentally create `/orders/orders`.
 
-## 5. Externalized configuration: vì sao YAML đúng nhưng runtime khác?
+## 5. Externalized Configuration: Why YAML Looks Right Yet Runtime Differs
 
-### 5.1. Không chỉ đọc file `application.yaml`
+### 5.1. Not Only `application.yaml` Is Read
 
-Spring Boot có nhiều `PropertySource` với thứ tự ưu tiên. Ví dụ thường gặp:
+Spring Boot has many `PropertySource` layers with precedence. Common examples:
 
-- Default values do SpringApplication thiết lập.
-- Config data bên trong JAR/WAR.
-- Config data external và profile-specific.
+- Default values set by `SpringApplication`.
+- Config data inside the JAR/WAR.
+- External and profile-specific config data.
 - OS environment variables.
 - JVM system properties.
-- Servlet init parameters/JNDI trong trường hợp deployed WAR.
+- Servlet init parameters/JNDI in deployed WARs.
 - Spring `SPRING_APPLICATION_JSON`.
-- Command-line arguments (nếu được bật).
-- Test-specific config sources trong môi trường thử nghiệm.
+- Command-line arguments (if enabled).
+- Test-specific config sources in test environments.
 
-Thứ tự chi tiết là **được quy định bởi versioned Externalized Configuration docs**. Đừng chỉ ghi nhớ một danh sách giản lược rồi dùng nó để phân xử case có `@PropertySource`, import, profile, test hoặc application JSON.
+The exact order is **defined by versioned Externalized Configuration docs**. Do not memorize a simplified list and use it to arbitrate cases involving `@PropertySource`, imports, profiles, tests, or application JSON.
 
-### 5.2. Một ví dụ override rõ ràng
+### 5.2. A Clear Override Example
 
-Trong WAR/JAR:
+Inside the WAR/JAR:
 
 ```yaml
 server:
@@ -362,15 +362,15 @@ export SERVER_PORT=9090
 java -jar orders.jar
 ```
 
-Embedded Tomcat thường lắng nghe 9090 vì environment source override file. Nếu chạy:
+Embedded Tomcat normally listens on 9090 because the environment source overrides the file. If run with:
 
 ```bash
 java -jar orders.jar --server.port=9191
 ```
 
-command-line option thắng file-based config và thông thường thắng environment source theo tài liệu. Từ đó không nên chỉ xem git version của `application.yaml` rồi khẳng định runtime đang dùng 8080.
+the command-line option overrides file-based config and normally overrides environment sources per the documentation. Thus you must never check only the Git version of `application.yaml` and assert runtime is using 8080.
 
-### 5.3. Profile-specific config
+### 5.3. Profile-Specific Config
 
 ```yaml
 # application.yaml
@@ -385,15 +385,15 @@ server:
   port: 9080
 ```
 
-Nếu `staging` là active profile, giá trị 9080 từ document đó có thể áp dụng, trừ khi property source khác ưu tiên hơn. Chú ý YAML multi-document separator `---` khác với ba file YAML riêng.
+If `staging` is an active profile, the value 9080 from that document can apply unless a higher-priority property source overrides it. Note that the YAML multi-document separator `---` behaves differently from three separate YAML files.
 
-Không đặt cấu hình production password/keystore plaintext vào profile-specific JAR chỉ vì file mang tên “prod”.
+Do not place plaintext production passwords/keystores inside a profile-specific JAR file simply because the filename contains "prod."
 
-### 5.4. Config import và location
+### 5.4. Config Import and Location
 
-`spring.config.location` và `spring.config.additional-location` có thể đổi vị trí nguồn config, còn `spring.config.import` đưa thêm documents vào quá trình load. Nếu thiếu external config hoặc profile activation không như mong đợi, server có thể dùng default bất ngờ.
+`spring.config.location` and `spring.config.additional-location` can alter config source locations, while `spring.config.import` brings additional documents into the loading process. If external config is missing or profile activation behaves unexpectedly, the server may fall back to surprising defaults.
 
-Với deployments có nhiều layers, lưu manifest thể hiện:
+For multi-layered deployments, capture a manifest showing:
 
 ```text
 Build artifact: orders.jar
@@ -406,50 +406,50 @@ Effective context path: /orders
 Effective connector timeout: verified at runtime
 ```
 
-Không log các giá trị config nhạy cảm.
+Never log sensitive configuration values.
 
-### 5.5. Một config file có hai format
+### 5.5. One Config Directory with Two Formats
 
-Nếu cùng location có `application.properties` và `application.yaml`, thứ tự được Spring Boot quy định; không nên sử dụng cả hai để “thử xem file nào thắng”. Chuẩn hóa vào một format để tránh maintenance confusion, hoặc chứng minh precedence bằng runtime property origin.
+If both `application.properties` and `application.yaml` exist in the same location, precedence is defined by Spring Boot; do not keep both to "see which one wins." Standardize on one format to prevent maintenance confusion, or prove precedence via runtime property origin.
 
-## 6. Connector capacity: threads, connections và accept backlog
+## 6. Connector Capacity: Threads, Connections, and Accept Backlog
 
-### 6.1. Các property Tomcat embedded cơ bản
+### 6.1. Basic Embedded Tomcat Properties
 
-Theo Spring Boot 4.2 property appendix:
+Per the Spring Boot 4.2 property appendix:
 
-| Property | Default trong appendix | Chức năng |
+| Property | Appendix Default | Function |
 |---|---:|---|
-| `server.tomcat.threads.max` | 200 | Trần request worker threads trong mô hình pool tương ứng |
-| `server.tomcat.threads.min-spare` | 10 | Số spare threads tối thiểu |
-| `server.tomcat.max-connections` | 8192 | Số kết nối Connector accept/process đồng thời |
-| `server.tomcat.accept-count` | 100 | Desired backlog khi capacity đạt limit |
-| `server.tomcat.max-keep-alive-requests` | 100 | Số requests reuse mỗi HTTP/1.x connection |
-| `server.tomcat.processor-cache` | 200 | Số idle processor objects được cache |
-| `server.tomcat.threads.max-queue-capacity` | 2147483647 | Backing queue capacity setting theo implementation |
-| `server.tomcat.mbeanregistry.enabled` | false | Bật registry MBeans của embedded Tomcat theo Boot |
+| `server.tomcat.threads.max` | 200 | Request worker thread cap in the corresponding pool model |
+| `server.tomcat.threads.min-spare` | 10 | Minimum spare threads |
+| `server.tomcat.max-connections` | 8192 | Simultaneous connections accepted/processed by Connector |
+| `server.tomcat.accept-count` | 100 | Desired backlog when capacity hits limit |
+| `server.tomcat.max-keep-alive-requests` | 100 | Requests reused per HTTP/1.x connection |
+| `server.tomcat.processor-cache` | 200 | Cached idle processor objects |
+| `server.tomcat.threads.max-queue-capacity` | 2147483647 | Backing queue capacity setting per implementation |
+| `server.tomcat.mbeanregistry.enabled` | false | Enables embedded Tomcat MBean registration per Boot |
 
-Những defaults trên là **Boot 4.2 Appendix** chứ không tự là hiệu lực khi dùng shared Executor hay Spring virtual threads. Không áp chúng cho Tomcat 9 hoặc server external.
+These defaults come from the **Boot 4.2 Appendix** and do not automatically apply when using a shared Executor or Spring virtual threads. Do not apply them to Tomcat 9 or external servers.
 
-### 6.2. `maxConnections` khác `threads.max`
+### 6.2. `maxConnections` Differs from `threads.max`
 
 ```mermaid
 flowchart LR
-    C[Clients và upstream proxies] --> S[TCP socket accept, max-connections]
+    C[Clients and upstream proxies] --> S[TCP socket accept, max-connections]
     S --> I[Idle keep-alive sockets]
     S --> W[Request processing executor]
     W --> A[Servlet / Controller / JDBC]
 ```
 
-Tomcat NIO có thể giữ hàng nghìn socket HTTP keep-alive **nhàn rỗi** mà không dùng một request worker thread riêng cho mỗi socket. Nếu `maxConnections` chạm trần nhưng busy threads thấp, tăng `threads.max` thường không chữa đúng bottleneck.
+Tomcat NIO can keep thousands of **idle** HTTP keep-alive sockets open without holding a separate request worker thread for each socket. If `maxConnections` hits its ceiling while busy threads are low, raising `threads.max` usually will not fix the real bottleneck.
 
-### 6.3. `accept-count` không là request queue của ứng dụng
+### 6.3. `accept-count` Is Not an Application Request Queue
 
-`server.tomcat.accept-count` map tới Tomcat/OS listen backlog semantics; OS có thể giới hạn giá trị thực qua kernel settings. Nó không đồng nghĩa một Spring MVC business queue lưu 100 HTTP requests đã parse. Tăng backlog có thể khiến client chờ lâu hơn chứ không làm ứng dụng xử lý nhanh hơn.
+`server.tomcat.accept-count` maps to Tomcat/OS listen backlog semantics; the OS may cap the effective value via kernel settings. It does not mean a Spring MVC business queue holding 100 parsed HTTP requests. Increasing backlog can make clients wait longer rather than making the application process faster.
 
-### 6.4. Mối quan hệ với JDBC pool
+### 6.4. Relationship with the JDBC Pool
 
-Một ví dụ:
+An example:
 
 ```text
 Tomcat threads.max          = 200
@@ -459,11 +459,11 @@ CPU                         = 20%
 p99 request latency         = 4 seconds
 ```
 
-Đây có thể là DB pool bottleneck, không phải Tomcat thiếu threads. Tăng threads lên 400 có thể tăng queue ở DB và làm p99 tệ hơn. Luôn đo CPU, busy threads, request latency, DB pool pending/acquire time và downstream timeouts.
+This is likely a DB pool bottleneck, not a lack of Tomcat threads. Increasing threads to 400 may increase queueing at the DB and worsen p99. Always measure CPU, busy threads, request latency, DB pool pending/acquire time, and downstream timeouts.
 
-### 6.5. Virtual threads
+### 6.5. Virtual Threads
 
-Spring Boot 4.2 có `spring.threads.virtual.enabled=true`; các properties `server.tomcat.threads.max` và `server.tomcat.threads.min-spare` được documentation ghi **không có tác dụng khi virtual threads được bật**.
+Spring Boot 4.2 provides `spring.threads.virtual.enabled=true`; the documentation explicitly notes that `server.tomcat.threads.max` and `server.tomcat.threads.min-spare` **have no effect when virtual threads are enabled**.
 
 ```yaml
 spring:
@@ -472,18 +472,18 @@ spring:
       enabled: true
 ```
 
-Không coi virtual threads là unlimited compute/memory hoặc tự làm JDBC non-blocking. Cần đặt concurrency limits/backpressure ở downstream, đo GC, pinning/CPU và thread-related instrumentation theo JDK/version.
+Do not treat virtual threads as unlimited compute/memory or expect them to automatically make JDBC non-blocking. Set concurrency limits/backpressure downstream, and measure GC, pinning/CPU, and thread-related instrumentation per JDK/version.
 
-## 7. Connection timeout và HTTP keep-alive
+## 7. Connection Timeout and HTTP Keep-Alive
 
-### 7.1. Đừng nhầm hai timer
+### 7.1. Do Not Confuse the Two Timers
 
-- `server.tomcat.connection-timeout`: khoảng Connector chờ request URI line sau khi accept (theo Tomcat/Boot docs).
-- `server.tomcat.keep-alive-timeout`: khoảng chờ **request tiếp theo** trên một HTTP connection đã hoàn tất request trước.
+- `server.tomcat.connection-timeout`: time the Connector waits for the request URI line after accept (per Tomcat/Boot docs).
+- `server.tomcat.keep-alive-timeout`: wait time for **the next request** on an HTTP connection that already finished a prior request.
 
-Khi không đặt keep-alive timeout riêng, nó kế thừa connection timeout theo docs. Nó **không phải thời gian thực thi tối đa của Controller method**.
+When keep-alive timeout is not set explicitly, it inherits connection timeout per docs. It is **not the maximum execution time of a Controller method**.
 
-### 7.2. Cấu hình minh họa
+### 7.2. Illustrative Configuration
 
 ```yaml
 server:
@@ -493,32 +493,32 @@ server:
     max-keep-alive-requests: 100
 ```
 
-Giữ HTTP keep-alive lâu giảm connect/handshake churn khi traffic liên tục, nhưng tốn socket/FD/native state khi nhiều clients idle. Nếu Nginx upstream cache TTL dài hơn backend keep-alive, có thể gặp stale reuse/reset; cần phối hợp proxy và backend timeouts.
+Keeping HTTP keep-alive longer reduces connect/handshake churn under continuous traffic, yet consumes sockets/FDs/native state when many clients are idle. If Nginx upstream cache TTL exceeds backend keep-alive, stale reuse/resets can occur; coordinate proxy and backend timeouts.
 
-### 7.3. Một số timeout không nằm dưới server.tomcat.*
+### 7.3. Some Timeouts Are Not Under `server.tomcat.*`
 
-| Sự kiện | Cấu hình tương ứng cần xem |
+| Event | Relevant Configuration to Check |
 |---|---|
 | JDBC connection acquisition | DataSource/pool config, JDBC driver |
 | HTTP outbound call | HTTP client connect/read/request timeout |
 | Async Servlet lifecycle | Servlet async timeout/Connector customizer |
 | WebSocket inactivity | Jakarta WebSocket session idle + proxy |
-| Nginx waiting response | `proxy_read_timeout` |
+| Nginx waiting for response | `proxy_read_timeout` |
 | LB HTTP idle | Cloud LB/ingress config |
 | Business deadline | App service timeout/cancellation |
 | Graceful shutdown phase | `spring.lifecycle.timeout-per-shutdown-phase` |
 
-Không tăng connection timeout để chữa một database query chậm 30 giây.
+Do not increase connection timeout to cure a 30-second slow database query.
 
-### 7.4. Giá trị `-1` không phải tối ưu mặc định
+### 7.4. `-1` Is Not a Default Optimal Value
 
-`server.tomcat.keep-alive-timeout=-1` có thể đợi vô hạn. Trong một public service nó có thể giữ idle connections lâu, làm tăng FD/resource pressure và cản drain. Chọn timeout hữu hạn qua benchmark, không nhân bản những giá trị “vô hạn” từ một bài blog.
+`server.tomcat.keep-alive-timeout=-1` can wait indefinitely. On a public service this can hold idle connections open for a long time, raising FD/resource pressure and hindering draining. Choose finite timeouts via benchmarks rather than copying "infinite" settings from a blog post.
 
-## 8. HTTP/2, TLS và SSL bundles
+## 8. HTTP/2, TLS, and SSL Bundles
 
 ### 8.1. `server.http2.enabled`
 
-Spring Boot 4.2 document:
+Spring Boot 4.2 documents:
 
 ```yaml
 server:
@@ -526,22 +526,22 @@ server:
     enabled: true
 ```
 
-Property này yêu cầu hỗ trợ HTTP/2 **nếu environment/server supports it**; không bảo đảm mọi khách hàng ngoài Internet đều nói HTTP/2. HTTP/2 phụ thuộc TLS/ALPN, protocol support và proxy chain.
+This property requests HTTP/2 support **if the environment/server supports it**; it does not guarantee every external Internet client speaks HTTP/2. HTTP/2 depends on TLS/ALPN, protocol support, and the proxy chain.
 
-Nếu client→CDN là HTTP/2 nhưng CDN→Tomcat là HTTP/1.1, bật HTTP/2 ở Tomcat không thay đổi HTTP/2 ở edge. Xác minh tại đúng hop bằng `curl --http2 -I ...`, reverse proxy status và Tomcat config.
+If client→CDN uses HTTP/2 while CDN→Tomcat uses HTTP/1.1, enabling HTTP/2 on Tomcat does not change HTTP/2 at the edge. Verify at the exact hop using `curl --http2 -I ...`, reverse proxy status, and Tomcat config.
 
 ### 8.2. Spring Boot SSL
 
-Những khái niệm:
+Key concepts:
 
-- `server.ssl.*`: cấu hình TLS inbound ở embedded web server.
-- `server.ssl.bundle`: tên SSL bundle đã khai báo ở `spring.ssl.bundle.*`.
-- `server.ssl.client-auth`: chế độ mTLS client authentication khi trust material hợp lệ.
-- `management.server.ssl.*`: TLS riêng cho management server nếu nó chạy ở cổng riêng.
+- `server.ssl.*`: configures inbound TLS on the embedded web server.
+- `server.ssl.bundle`: name of an SSL bundle declared under `spring.ssl.bundle.*`.
+- `server.ssl.client-auth`: mTLS client authentication mode when valid trust material exists.
+- `management.server.ssl.*`: separate TLS for the management server if running on a separate port.
 
-Không nhầm `server.ssl.enabled=true` trong bảng default với một server luôn tự dùng HTTPS — cần certificate/key material và Connector được cấu hình phù hợp; nếu chưa cấu hình TLS, service có thể vẫn dùng HTTP.
+Do not mistake `server.ssl.enabled=true` in a default table for a server automatically speaking HTTPS—certificate/key material and a properly configured Connector are required; if TLS is unconfigured, the service may still serve HTTP.
 
-### 8.3. Ví dụ SSL bundle khái niệm
+### 8.3. Conceptual SSL Bundle Example
 
 ```yaml
 spring:
@@ -561,37 +561,37 @@ server:
     enabled: true
 ```
 
-Đây là **minh họa Spring Boot 4.x**. Trước khi sử dụng, đối chiếu SSL Bundle docs của đúng version, định dạng secrets và quyền filesystem. Không để private keys trong Git/JAR, không tự cấp chứng chỉ self-signed cho production.
+This is a **Spring Boot 4.x illustration**. Before using it, check SSL Bundle docs for your exact version, secret formats, and filesystem permissions. Never keep private keys in Git/JARs, and do not issue self-signed certificates for production.
 
-### 8.4. TLS terminate ở reverse proxy
+### 8.4. TLS Termination at the Reverse Proxy
 
-Phổ biến hơn:
+More commonly:
 
 ```text
 Public client --HTTPS--> LB/Ingress --HTTP or TLS/mTLS--> embedded Tomcat
 ```
 
-Nếu TLS chấm dứt tại LB, có thể không cần bật `server.ssl.*` tại app trừ khi đường backend phải mã hóa. Nhưng Spring MVC vẫn cần biết public scheme là `https` khi tạo redirects, cookies và absolute URLs — giải quyết bằng forwarded headers **từ proxy tin cậy**, không bằng giả lập server HTTPS sai.
+If TLS terminates at the LB, `server.ssl.*` may be unnecessary on the app unless the backend hop must be encrypted. However, Spring MVC still needs to know the public scheme is `https` when generating redirects, cookies, and absolute URLs—solve this using forwarded headers **from a trusted proxy**, not by faking server HTTPS wrongly.
 
-## 9. Reverse proxy và forwarded headers theo Boot version
+## 9. Reverse Proxies and Forwarded Headers by Boot Version
 
-### 9.1. Tình huống hay gặp
+### 9.1. Common Scenario
 
-Client truy cập:
+Client accesses:
 
 ```text
 https://shop.example.test/orders
 ```
 
-Proxy chuyển request vào:
+Proxy forwards the request to:
 
 ```text
 http://10.0.2.15:8080/orders
 ```
 
-Nếu ứng dụng không xử lý forwarded headers đúng, redirect có thể thành `http://10.0.2.15:8080/login`, cookie `Secure` không được áp như mong đợi, CSRF/OAuth callback URI sai hoặc WebSocket upgrade fail.
+If the app does not handle forwarded headers properly, redirects may become `http://10.0.2.15:8080/login`, `Secure` cookies may not apply as expected, CSRF/OAuth callback URIs break, or WebSocket upgrades fail.
 
-### 9.2. Property khác giữa nhánh 3.5 và 4.2
+### 9.2. Property Differences Between Branches 3.5 and 4.2
 
 **Spring Boot 3.5:**
 
@@ -610,28 +610,28 @@ server:
         strategy: native
 ```
 
-Giá trị thường dùng: `native` (container-specific handling), `framework` (Spring ForwardedHeaderFilter/stack), `none`. Không bật `native` và `framework` chồng nhau tùy tiện hoặc coi nó là thay thế việc bảo vệ trust boundary.
+Common values: `native` (container-specific handling), `framework` (Spring `ForwardedHeaderFilter`/stack), `none`. Do not arbitrarily stack `native` and `framework` together or treat them as a substitute for protecting the trust boundary.
 
-### 9.3. Phải bảo vệ proxy trust chain
+### 9.3. You Must Protect the Proxy Trust Chain
 
-Headers như `X-Forwarded-For`, `X-Forwarded-Proto` và `Forwarded` có thể do client tự gửi nếu edge không strip/sanitize. Vì vậy:
+Headers such as `X-Forwarded-For`, `X-Forwarded-Proto`, and `Forwarded` can be spoofed by clients if the edge does not strip/sanitize them. Therefore:
 
-1. Không expose port backend trực tiếp ra untrusted network.
-2. Chỉ tin những proxies thuộc danh sách đã kiểm tra.
-3. Edge overwrite/strip forwarded headers do client gửi không tin cậy.
-4. Proxy gửi proto/host/port đúng chuẩn, tránh Host header injection.
-5. Chọn một chiến lược xử lý forwarded headers.
-6. Kiểm tra `request.isSecure()`, scheme, remote IP, redirects và cookie flags.
+1. Never expose backend ports directly to untrusted networks.
+2. Trust only proxies on a verified list.
+3. Have the edge overwrite/strip untrusted client-supplied forwarded headers.
+4. Have the proxy send accurate proto/host/port to avoid Host header injection.
+5. Pick a single forwarded-header handling strategy.
+6. Verify `request.isSecure()`, scheme, remote IP, redirects, and cookie flags.
 
-Không đơn giản cấu hình “trust all proxies” để hết redirect loop.
+Do not simply configure "trust all proxies" to stop a redirect loop.
 
-### 9.4. `remoteip.internal-proxies` thay đổi cách biểu đạt
+### 9.4. `remoteip.internal-proxies` Changed Its Expression Format
 
-Spring Boot 3.5 appendix mô tả `server.tomcat.remoteip.internal-proxies` dưới dạng **regex**. Boot 4.2 appendix cho phép **comma-separated CIDR list hoặc regex**, với mặc định mới mô tả bằng CIDRs.
+The Spring Boot 3.5 appendix describes `server.tomcat.remoteip.internal-proxies` as a **regex**. The Boot 4.2 appendix allows a **comma-separated CIDR list or regex**, with the new default described using CIDRs.
 
-Không copy nguyên một regex dài từ hướng dẫn Boot 3.5 rồi coi nó tương đương tất cả CIDR trong Boot 4.2. Hãy kiểm tra version và đường proxy thực: Kubernetes/ingress CIDR khác private networks của VM. Luôn kiểm tra lớp nào đang đứng trước Tomcat và lớp nào sanitize headers.
+Do not copy a long regex verbatim from a Boot 3.5 guide assuming it matches all CIDRs in Boot 4.2. Check your version and actual proxy path: Kubernetes/ingress CIDRs differ from VM private networks. Always verify which layer sits in front of Tomcat and which layer sanitizes headers.
 
-### 9.5. Redirect context root property được đổi tên
+### 9.5. Redirect Context Root Property Was Renamed
 
 Boot 3.5:
 
@@ -645,11 +645,11 @@ Boot 4.2:
 server.tomcat.servlet.redirect-context-root=false
 ```
 
-Tomcat có cơ chế redirect thêm slash ở Context root; ở topology TLS terminated at proxy, tài liệu Boot lưu ý nên xem xét đặt false để xử lý scheme/redirect đúng. Nhưng quyết định phải gắn với routing thực tế, không đổi để che lỗi `X-Forwarded-*`.
+Tomcat has a mechanism to redirect and append a trailing slash at the Context root; in TLS-terminated-at-proxy topologies, Boot docs note considering setting this to false so scheme/redirects behave properly. Yet the decision must align with actual routing rather than toggling it to hide `X-Forwarded-*` bugs.
 
-### 9.6. Khi nào dùng `framework`?
+### 9.6. When to Use `framework`?
 
-Nếu application cần Spring handling thay vì container native (chẳng hạn áp semantics forwarded headers cho một số APIs theo Spring Framework), có thể chọn:
+If the application needs Spring handling instead of container native (for example applying forwarded header semantics to certain APIs per Spring Framework), you can select:
 
 ```yaml
 server:
@@ -659,20 +659,20 @@ server:
         strategy: framework
 ```
 
-Đây là cú pháp Boot 4.2. Đừng chồng nhiều `ForwardedHeaderFilter` custom và RemoteIpValve nếu không hiểu thứ tự; double processing có thể làm request scheme/client IP sai và tăng bề mặt spoofing.
+This is Boot 4.2 syntax. Do not stack a custom `ForwardedHeaderFilter` and `RemoteIpValve` if you do not understand their ordering; double processing can corrupt request scheme/client IP and widen the spoofing surface.
 
-## 10. Headers, URL parser và body limits
+## 10. Headers, URL Parser, and Body Limits
 
-### 10.1. Request header limit của Boot 4.2
+### 10.1. Boot 4.2 Request Header Limit
 
 ```yaml
 server:
   max-http-request-header-size: 8KB
 ```
 
-Appendix mô tả default **8KB**. Với Tomcat, limit này áp vào phần combined request line + header names/values theo semantics Tomcat, khác với một số implementations. Tăng tới 1MB vì cookie lớn có thể tạo memory pressure khi nhiều requests đồng thời.
+The appendix documents an **8KB** default. With Tomcat, this limit applies to the combined request line + header names/values per Tomcat semantics, differing from some other implementations. Raising it to 1MB because of huge cookies can create memory pressure under high concurrency.
 
-### 10.2. HTTP response header limit
+### 10.2. HTTP Response Header Limit
 
 ```yaml
 server:
@@ -680,11 +680,11 @@ server:
     max-http-response-header-size: 8KB
 ```
 
-Giới hạn response header khác request header. Nếu app tạo nhiều `Set-Cookie` hoặc Content-Security-Policy quá dài, cần xác định nhu cầu thật trước khi tăng. Không coi response header limit là giải pháp cho HTTP body payload lớn.
+The response header limit is separate from the request header limit. If an app emits many `Set-Cookie` headers or an overly long `Content-Security-Policy`, assess the actual requirement before increasing it. Do not treat the response header limit as a fix for large HTTP body payloads.
 
-### 10.3. Số form fields, parameter và multipart parts
+### 10.3. Form Field, Parameter, and Multipart Part Counts
 
-Ví dụ các keys có trong Boot 4.2 appendix:
+Examples of keys present in the Boot 4.2 appendix:
 
 ```yaml
 server:
@@ -696,11 +696,11 @@ server:
     max-swallow-size: 2MB
 ```
 
-Các giá trị theo Boot 4.2 appendix dùng làm **minh họa defaults**, không nhất thiết phù hợp với mọi form. Đặc biệt `max-parameter-count` của Boot 3.5 appendix ghi **10000**, trong Boot 4.2 là **1000** — một thay đổi có thể ảnh hưởng app nhận form/query có nhiều parameters sau upgrade.
+Values from the Boot 4.2 appendix serve as **illustrative defaults**, not necessarily suitable for every form. Specifically, `max-parameter-count` in the Boot 3.5 appendix is documented as **10000**, whereas in Boot 4.2 it is **1000**—a change that can affect apps receiving forms/queries with many parameters after an upgrade.
 
-### 10.4. Multipart có namespace khác
+### 10.4. Multipart Uses a Different Namespace
 
-Một upload thường cần:
+An upload typically requires:
 
 ```yaml
 spring:
@@ -710,20 +710,20 @@ spring:
       max-request-size: 15MB
 ```
 
-Đây là Spring Servlet multipart config, **không phải** `server.tomcat.max-http-form-post-size`. Cần xác định Content-Type (multipart vs urlencoded), proxy max body size, disk temp directory và thresholds ở tất cả hops. Đừng chỉ tăng một giá trị rồi nghĩ upload 100MB đã hoạt động.
+This is Spring Servlet multipart config, **not** `server.tomcat.max-http-form-post-size`. Identify the `Content-Type` (multipart vs. urlencoded), proxy max body size, disk temp directory, and thresholds across every hop. Do not increase just one value and assume 100MB uploads now work.
 
-### 10.5. URI encoding và relaxed chars
+### 10.5. URI Encoding and Relaxed Characters
 
-`server.tomcat.uri-encoding` default `UTF-8`. Các tùy chọn `relaxed-path-chars`, `relaxed-query-chars` chỉ cho phép một tập ký tự bị ràng buộc bởi Tomcat; không nên bật vô tội vạ để bypass HTTP parser validation. Nếu client gửi URI chưa encode, sửa client encoding trước.
+`server.tomcat.uri-encoding` defaults to `UTF-8`. Options `relaxed-path-chars` and `relaxed-query-chars` permit only a Tomcat-constrained character set; do not turn them on indiscriminately to bypass HTTP parser validation. If a client sends unencoded URIs, fix the client encoding first.
 
-HTTP request smuggling và parser ambiguity không được giải quyết bằng “cho phép mọi ký tự đặc biệt”.
+HTTP request smuggling and parser ambiguity are not solved by "allowing every special character."
 
 
-## 11. Compression, charset và response behavior
+## 11. Compression, Charset, and Response Behavior
 
-### 11.1. Response compression
+### 11.1. Response Compression
 
-Spring Boot có nhóm chung:
+Spring Boot provides the common group:
 
 ```yaml
 server:
@@ -738,11 +738,11 @@ server:
       - application/javascript
 ```
 
-Mặc định `server.compression.enabled=false` theo Boot 4.2 appendix. Kích hoạt nén có thể giảm bandwidth nhưng tăng CPU và độ trễ nhỏ đối với response quá ngắn. Đo thực tế trên JSON, HTML, streaming và file/download.
+By default `server.compression.enabled=false` per the Boot 4.2 appendix. Enabling compression can reduce bandwidth while adding CPU cost and minor latency on very short responses. Measure empirically across JSON, HTML, streaming, and file/downloads.
 
-**Không nén mọi response một cách mù quáng**: content đã nén (PNG, ZIP), response có secrets xen với input do attacker điều khiển và traffic TLS cần đánh giá nguy cơ như BREACH. Với CDN/reverse proxy nén sẵn, tránh nén hai lần và xác minh `Content-Encoding` thực tế.
+**Do not compress every response blindly**: already-compressed content (PNG, ZIP) or responses mixing secrets with attacker-controlled input over TLS require evaluating risks like BREACH. With a CDN/reverse proxy already compressing, avoid double compression and verify the actual `Content-Encoding`.
 
-### 11.2. Charset: thay đổi namespace từ Boot 3.5 sang 4.2
+### 11.2. Charset: Namespace Change from Boot 3.5 to 4.2
 
 Boot 3.5:
 
@@ -758,20 +758,20 @@ spring.servlet.encoding.charset=UTF-8
 spring.servlet.encoding.force-request=true
 ```
 
-Trong Boot 4.2, `server.servlet.encoding.mapping.*` vẫn là servlet-specific mapping, còn cấu hình chính của HTTP encoding filter nằm dưới `spring.servlet.encoding.*`. Đừng tự tìm/đặt `server.servlet.encoding.charset` trong Boot 4.2 vì nhìn thấy nó ở blog cũ.
+In Boot 4.2, `server.servlet.encoding.mapping.*` remains servlet-specific mapping, whereas the primary HTTP encoding filter configuration moved under `spring.servlet.encoding.*`. Do not search for or set `server.servlet.encoding.charset` in Boot 4.2 just because you saw it in an older blog.
 
-### 11.3. URI encoding không phải response body encoding
+### 11.3. URI Encoding Is Not Response Body Encoding
 
-- `server.tomcat.uri-encoding`: decode URI theo Connector/Tomcat.
-- `spring.servlet.encoding.charset`: HTTP Servlet request/response character encoding của Spring Boot.
+- `server.tomcat.uri-encoding`: decodes URIs in Connector/Tomcat.
+- `spring.servlet.encoding.charset`: HTTP Servlet request/response character encoding in Spring Boot.
 - `Content-Type: application/json;charset=UTF-8`: negotiated content type/serialization contract.
-- `server.compression.*`: content compression, không liên quan encoding charset.
+- `server.compression.*`: content compression, unrelated to encoding charset.
 
-Một payload tiếng Việt hiển thị sai có thể do serializer/header/browser, không nhất thiết do Tomcat URI encoding.
+Garbled Vietnamese payload text may come from serializers/headers/browsers rather than Tomcat URI encoding.
 
-### 11.4. Caching resources
+### 11.4. Caching Resources
 
-Boot 4.2 có:
+Boot 4.2 has:
 
 ```yaml
 server:
@@ -782,11 +782,11 @@ server:
       cache-max-size: 10MB
 ```
 
-Đây là Tomcat static resource cache, không phải Spring Cache abstraction hoặc CDN cache. Đừng dùng nó để thay `Cache-Control`, ETag, phiên bản asset path hay chính sách CDN. Khi deploy WAR mới, kiểm tra client cache invalidation riêng.
+This is Tomcat's static resource cache, not the Spring Cache abstraction or CDN cache. Do not use it to replace `Cache-Control`, ETags, versioned asset paths, or CDN policies. When deploying a new WAR, verify client cache invalidation separately.
 
-## 12. HttpSession và session cookie
+## 12. `HttpSession` and Session Cookies
 
-### 12.1. Session timeout
+### 12.1. Session Timeout
 
 ```yaml
 server:
@@ -795,11 +795,11 @@ server:
       timeout: 30m
 ```
 
-Theo Boot 4.2 appendix, default `30m`. Đây là **Servlet session inactivity timeout**, không phải thời gian server được phép xử lý một request. Session sẽ hết hạn nếu không có tương tác theo semantics Servlet Manager.
+Per the Boot 4.2 appendix, the default is `30m`. This is the **Servlet session inactivity timeout**, not the time the server is allowed to spend processing a single request. Sessions expire after inactivity per Servlet Manager semantics.
 
-Nếu app dùng external Spring Session/Redis hoặc SSO token, cần phân biệt lifetime của HttpSession, session store TTL và access token. Chỉ chỉnh timeout của một tầng có thể gây logout bất ngờ hoặc session không bao giờ thu hồi đúng.
+If the app uses external Spring Session/Redis or SSO tokens, distinguish the lifetimes of `HttpSession`, session store TTL, and access tokens. Adjusting timeout at only one layer can cause unexpected logouts or sessions never revoking properly.
 
-### 12.2. Cookie attributes quan trọng
+### 12.2. Important Cookie Attributes
 
 ```yaml
 server:
@@ -812,39 +812,39 @@ server:
         path: /orders
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `HttpOnly`: giảm truy cập cookie bằng JavaScript.
-- `Secure`: chỉ gửi cookie qua HTTPS theo browser semantics.
-- `SameSite`: hạn chế gửi cookie trong cross-site contexts, cần xem OAuth/OIDC redirects và embedding.
-- `Path`: phạm vi cookie phù hợp Context/route.
-- `Domain`: tránh mở rộng phạm vi cookie sang subdomains ngoài nhu cầu.
+- `HttpOnly`: mitigates cookie access via JavaScript.
+- `Secure`: sends cookie only over HTTPS per browser semantics.
+- `SameSite`: restricts cookie sending in cross-site contexts; check OAuth/OIDC redirects and embedding.
+- `Path`: cookie scope aligned with Context/route.
+- `Domain`: avoid widening cookie scope across unnecessary subdomains.
 
-**Đừng mặc định `secure: true` làm app có TLS ở backend**; cookie Secure là chính sách trình duyệt. Với HTTPS ở LB và HTTP backend, app cần forwarded-proto/secure request handling đúng.
+**Do not assume `secure: true` gives the app TLS on the backend**; the `Secure` cookie flag is a browser policy. With HTTPS at the LB and HTTP backend, the app needs proper forwarded-proto/secure request handling.
 
-### 12.3. `server.servlet.session.persistent` không phải HA
+### 12.3. `server.servlet.session.persistent` Is Not HA
 
-Boot 4.2 có `server.servlet.session.persistent=false` mặc định và `server.servlet.session.store-dir` cho tùy chọn persistence được container hỗ trợ. Bật persistence trong một embedded Tomcat **không tự tạo cluster replication**, không thay shared session store và không tự bảo đảm session sống khi Pod/storage node bị mất.
+Boot 4.2 defaults to `server.servlet.session.persistent=false` and offers `server.servlet.session.store-dir` for container-supported persistence. Enabling persistence in a single embedded Tomcat **does not create cluster replication**, does not replace a shared session store, and does not keep sessions alive if a Pod/storage node is lost.
 
-Với cluster nhiều Tomcat, cần kiến trúc rõ: stateless/JWT, Sticky + replication, hoặc external Spring Session/shared store. Không đồng nhất “session survives process restart on same disk” với “session survives instance failure”.
+For multi-Tomcat clusters, choose an explicit architecture: stateless/JWT, Sticky + replication, or external Spring Session/shared store. Do not equate "session survives process restart on same disk" with "session survives instance failure."
 
-### 12.4. Session và actuator
+### 12.4. Sessions and Actuator
 
-Actuator health endpoint trả `UP` không bảo đảm HttpSession từ node A có thể đọc ở B. Với business flows dựa trên session, thực hiện phép thử cookie jar/marker qua LB, đối chiếu authentication và user state.
+Actuator health returning `UP` does not guarantee an `HttpSession` from node A can be read on node B. For session-based business flows, run a cookie-jar/marker test through the LB, verifying authentication and user state.
 
-## 13. Access logging, JULI và thư mục Tomcat embedded
+## 13. Access Logging, JULI, and the Embedded Tomcat Directory
 
-### 13.1. Log ứng dụng khác access log
+### 13.1. Application Logs Differ from Access Logs
 
-- `logging.level.*`: điều khiển application/framework loggers.
-- `server.tomcat.accesslog.*`: cấu hình Tomcat AccessLogValve cho request/response metadata.
-- `catalina.*.log`/JULI: Tomcat internal logging trong external deployment.
-- Reverse proxy access log: một nguồn riêng, có thể thấy 502/504 trước khi request tới Tomcat.
-- Tracing/metrics: mỗi request latency/error histograms, không thay thế raw log.
+- `logging.level.*`: controls application/framework loggers.
+- `server.tomcat.accesslog.*`: configures Tomcat `AccessLogValve` for request/response metadata.
+- `catalina.*.log`/JULI: Tomcat internal logging in external deployments.
+- Reverse proxy access log: a separate source that can capture 502/504 before requests reach Tomcat.
+- Tracing/metrics: per-request latency/error histograms, not a replacement for raw logs.
 
-Không tăng `logging.level.org.apache.catalina=DEBUG` rồi nghĩ đã bật HTTP access log.
+Do not crank up `logging.level.org.apache.catalina=DEBUG` thinking you enabled HTTP access logs.
 
-### 13.2. Boot 4.2 access log example
+### 13.2. Boot 4.2 Access Log Example
 
 ```yaml
 server:
@@ -860,32 +860,32 @@ server:
       max-days: 14
 ```
 
-Các giá trị log path/retention chỉ minh họa; container images thường có immutable root filesystem, nên cần writable volume hoặc chuyển sang log collector. Nếu `basedir` không được chỉ rõ, Boot embedded Tomcat có thể dùng **temporary directory**; đừng coi log file ở temp là durable hoặc luôn được collector đọc.
+Log path/retention values are illustrative; container images often have immutable root filesystems, requiring a writable volume or routing to a log collector. If `basedir` is unspecified, Boot embedded Tomcat may use a **temporary directory**; do not treat logs in temp as durable or guaranteed to be read by collectors.
 
-### 13.3. Tomcat 11 duration token phải có đơn vị
+### 13.3. Tomcat 11 Duration Tokens Must Have Units
 
-Trong Tomcat 11 AccessLogValve:
+In Tomcat 11 `AccessLogValve`:
 
-- `%D`: processing duration **microseconds**.
-- `%T`: processing duration **seconds**.
-- `%{ms}T`: duration **milliseconds**.
-- `%F`: time until response commit **milliseconds**.
+- `%D`: processing duration in **microseconds**.
+- `%T`: processing duration in **seconds**.
+- `%{ms}T`: duration in **milliseconds**.
+- `%F`: time until response commit in **milliseconds**.
 
-Mẫu dùng `%{ms}T` nên pipeline nhập cột thành milliseconds rồi chuyển sang seconds nếu lưu Prometheus metrics. Đây **không** là browser end-to-end latency nếu phía trước còn LB/network.
+The sample uses `%{ms}T` so pipelines parse the column as milliseconds and convert to seconds if storing Prometheus metrics. This is **not** browser end-to-end latency if an LB/network sits in front.
 
-### 13.4. Xử lý secrets và retention
+### 13.4. Handling Secrets and Retention
 
-Không ghi Cookie, Authorization, query string, session IDs hay JWT vào access log trừ khi được phép và có masking/sanitization. Cần retention và ACL phù hợp; rotate theo ngày không tự bảo đảm xóa sau đúng số ngày nếu collector hoặc external log pipeline còn bản sao.
+Do not log Cookie, Authorization, query strings, session IDs, or JWTs in access logs unless authorized with masking/sanitization. Enforce proper retention and ACLs; daily rotation does not guarantee deletion after that exact day count if a collector or external log pipeline retains copies.
 
-### 13.5. External Tomcat sẽ khác
+### 13.5. External Tomcat Differs
 
-Khi chạy WAR bên ngoài, cấu hình `server.tomcat.accesslog.*` trong WAR **không thay thế** AccessLogValve ở Host/Engine/Context của external Tomcat. Cần sửa đúng `server.xml`, `context.xml` hoặc config được platform team quản lý, theo quy trình change. Có thể tồn tại application request logging qua Filter/Micrometer độc lập với container access log.
+When running an external WAR, `server.tomcat.accesslog.*` inside the WAR **does not replace** `AccessLogValve` on the Host/Engine/Context of external Tomcat. Edit the proper `server.xml`, `context.xml`, or platform-team-managed config under change control. Application request logging via Filter/Micrometer may exist independently of container access logs.
 
-## 14. Graceful shutdown và vòng đời ứng dụng
+## 14. Graceful Shutdown and Application Lifecycle
 
-### 14.1. `server.shutdown` và timeout phase
+### 14.1. `server.shutdown` and Phase Timeout
 
-Boot 4.2 và Boot 3.5 appendix đều ghi `server.shutdown=graceful` là mặc định ở chế độ server hỗ trợ. Có thể khai báo:
+Both Boot 4.2 and Boot 3.5 appendices record `server.shutdown=graceful` as default for supported servers. You can declare explicitly:
 
 ```yaml
 server:
@@ -896,9 +896,9 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-`spring.lifecycle.timeout-per-shutdown-phase` điều chỉnh deadline của từng nhóm lifecycle phase trong Spring. **Không** coi con số này là tổng thời gian chắc chắn mọi WebSocket/DB transaction hoàn thành, cũng không là cấu hình của cloud LB drain.
+`spring.lifecycle.timeout-per-shutdown-phase` adjusts the deadline per Spring lifecycle phase group. **Do not** treat this figure as a guarantee that all WebSockets/DB transactions complete, nor as the cloud LB drain configuration.
 
-### 14.2. Đường đi của một deployment restart
+### 14.2. Path of a Deployment Restart
 
 ```mermaid
 sequenceDiagram
@@ -915,31 +915,31 @@ sequenceDiagram
     O->>L: Add replacement only after readiness
 ```
 
-Đây là sơ đồ mục tiêu. Ingress/Kubernetes readiness propagation và signal handling khác nhau theo môi trường. Không mặc định một Spring Boot property thay việc LB ngừng gửi request mới.
+This is a target diagram. Ingress/Kubernetes readiness propagation and signal handling vary by environment. Do not assume a Spring Boot property replaces the LB stopping new requests.
 
-### 14.3. Hard crash không giống graceful
+### 14.3. Hard Crashes Differ from Graceful Shutdown
 
-Nếu container bị `SIGKILL`, OOMKilled hoặc host crash, lifecycle callbacks không được bảo đảm chạy. HttpSession in-memory, sockets và in-flight request state có thể mất. Với stateful app cần session replication/external store; với transactions cần idempotency và recovery logic.
+If a container receives `SIGKILL`, is OOMKilled, or the host crashes, lifecycle callbacks are not guaranteed to run. In-memory `HttpSession`, sockets, and in-flight request state can be lost. Stateful apps need session replication/external stores; transactions need idempotency and recovery logic.
 
-### 14.4. WebSocket/SSE và long-running requests
+### 14.4. WebSocket/SSE and Long-Running Requests
 
-WebSocket connections và SSE streams có thể sống hàng giờ. HTTP graceful shutdown không thể di chuyển live sockets sang node khác. Client phải reconnect/re-auth, có retry backoff và replay theo business requirements. Không kéo `timeout-per-shutdown-phase` lên vô hạn để giữ không giới hạn sessions.
+WebSocket connections and SSE streams can stay open for hours. HTTP graceful shutdown cannot migrate live sockets to another node. Clients must reconnect/re-auth with retry backoff and replay per business requirements. Do not stretch `timeout-per-shutdown-phase` toward infinity to hold unbounded sessions.
 
-### 14.5. Embedded vs external
+### 14.5. Embedded vs. External
 
-- Embedded: Spring Boot tham gia điều khiển lifecycle của web server.
-- External: Tomcat service/Connector/Host lifecycle do container quản lý; `server.shutdown` trong WAR không phải công tắc restart toàn bộ Tomcat.
-- Kubernetes/VM: readiness, drain timeout, stop signal và kill deadline có mức ưu tiên riêng.
+- Embedded: Spring Boot participates in controlling the web server lifecycle.
+- External: Tomcat service/Connector/Host lifecycle is managed by the container; `server.shutdown` inside a WAR is not a switch to restart all of Tomcat.
+- Kubernetes/VM: readiness, drain timeout, stop signals, and kill deadlines have their own priorities.
 
-Phải xác minh **thời gian thực tế từ SIGTERM đến ngừng socket** và tỷ lệ 5xx khi rollout.
+Verify the **actual elapsed time from SIGTERM to socket closure** and the 5xx rate during rollouts.
 
-## 15. Bật Actuator và quan sát cấu hình thực tế
+## 15. Enabling Actuator and Observing Actual Configuration
 
-### 15.1. Dùng Actuator với phạm vi hợp lý
+### 15.1. Use Actuator with Appropriate Scope
 
-Actuator cung cấp thông tin health, metrics, `env`, `configprops`, `conditions` và endpoints khác tùy dependencies/permissions.
+Actuator exposes health, metrics, `env`, `configprops`, `conditions`, and other endpoints depending on dependencies/permissions.
 
-Với production chỉ expose những endpoints cần thiết, ví dụ:
+In production expose only necessary endpoints, for example:
 
 ```yaml
 management:
@@ -952,24 +952,24 @@ management:
       show-details: never
 ```
 
-Đây là fragment ứng dụng có dependency Actuator; không có Actuator starter thì HTTP endpoints không tự xuất hiện. Không mở `env,configprops,beans,heapdump,threaddump` ra Internet vì rất nhạy cảm.
+This is a fragment for an application that has the Actuator dependency; without the Actuator starter, HTTP endpoints do not appear automatically. Never expose `env,configprops,beans,heapdump,threaddump` to the Internet because they are highly sensitive.
 
-### 15.2. `env` và `configprops` để phân biệt source với bound state
+### 15.2. `env` and `configprops` Distinguish Sources from Bound State
 
-- `/actuator/env`: thuộc tính trong Spring Environment, property source/origin nếu có.
-- `/actuator/configprops`: các `@ConfigurationProperties` beans đã bind.
-- `/actuator/conditions`: auto-configuration conditions, lý do match/no-match.
-- `/actuator/health`: health contributors, không phải toàn bộ runtime connector settings.
+- `/actuator/env`: properties in the Spring `Environment`, with property source/origin where available.
+- `/actuator/configprops`: bound `@ConfigurationProperties` beans.
+- `/actuator/conditions`: auto-configuration conditions and match/no-match reasons.
+- `/actuator/health`: health contributors, not complete runtime connector settings.
 
-Những endpoints này hữu ích khi YAML có `server.port:8080` nhưng process lại nghe 9090 do CLI/env override. **Tuy nhiên** thấy `server.tomcat.max-connections=4096` ở Spring Environment không tự chứng minh external Tomcat Connector thực sự dùng 4096.
+These endpoints help when YAML says `server.port: 8080` yet the process listens on 9090 due to CLI/env overrides. **However**, seeing `server.tomcat.max-connections=4096` in Spring `Environment` does not prove an external Tomcat Connector actually uses 4096.
 
-### 15.3. Sanitization và security
+### 15.3. Sanitization and Security
 
-Spring Boot Actuator mặc định sanitize các values nhạy cảm trong `env/configprops`. Không chuyển `management.endpoint.env.show-values=always` trong production chỉ để debug. Ngay cả khi endpoint có authentication, cấu hình cho thấy property values có thể chứa secrets và URLs nội bộ.
+Spring Boot Actuator sanitizes sensitive values in `env/configprops` by default. Never set `management.endpoint.env.show-values=always` in production just to debug. Even when authenticated, configuration views can reveal internal URLs and secrets.
 
-Nếu cần inspect, dùng đường admin được bảo vệ, role chặt, chỉ expose tạm thời theo change process và có access audit.
+If inspection is required, use a secured admin channel with tight roles, temporary exposure under change control, and access auditing.
 
-### 15.4. Separate management port
+### 15.4. Separate Management Port
 
 ```yaml
 management:
@@ -978,21 +978,21 @@ management:
     address: 127.0.0.1
 ```
 
-Spring Boot có thể tạo management server riêng trong mô hình hỗ trợ. Khi đó `management.endpoints.web.base-path` không nhất thiết có cùng prefix `server.servlet.context-path` như khi shared port; cần kiểm tra URL thực tế. `management.server.address` được docs mô tả yêu cầu management port riêng.
+Spring Boot can create a separate management server in supported models. In that case `management.endpoints.web.base-path` does not necessarily share the `server.servlet.context-path` prefix as on a shared port; verify the actual URL. `management.server.address` is documented as requiring a separate management port.
 
-Nếu chạy trong container và muốn Prometheus scrape qua network, bind loopback có thể làm mất khả năng scrape; bảo vệ bằng NetworkPolicy/Service/ACL thay vì công khai management port.
+If running in a container where Prometheus scrapes over the network, binding loopback can break scraping; protect via NetworkPolicy/Service/ACLs instead of making the management port public.
 
-## 16. MBeans, metrics và tương quan Tomcat runtime
+## 16. MBeans, Metrics, and Tomcat Runtime Correlation
 
-### 16.1. Tomcat MBean Registry có thể chưa được bật
+### 16.1. Tomcat MBean Registry May Be Disabled by Default
 
-Theo Boot 4.2 appendix:
+Per the Boot 4.2 appendix:
 
 ```properties
 server.tomcat.mbeanregistry.enabled=false
 ```
 
-là default. Nếu cần Tomcat JMX MBeans, cân nhắc:
+is the default. If Tomcat JMX MBeans are needed, consider:
 
 ```yaml
 server:
@@ -1001,17 +1001,17 @@ server:
       enabled: true
 ```
 
-Không bật remote JMX công khai. Bật registry có overhead/management attack surface và không thay sự hiện diện của Micrometer metrics.
+Do not enable public remote JMX. Enabling the registry has overhead/management attack surface and does not replace Micrometer metrics.
 
-### 16.2. GlobalRequestProcessor khác metrics application
+### 16.2. `GlobalRequestProcessor` Differs from Application Metrics
 
-Tomcat JMX có `requestCount`, `errorCount`, `processingTime`, `maxTime`. Trong Tomcat `errorCount` là counter lỗi theo container semantics, bao gồm các response status từ 400 trở lên, **không phải public 5xx SLO**.
+Tomcat JMX exposes `requestCount`, `errorCount`, `processingTime`, and `maxTime`. In Tomcat, `errorCount` counts errors by container semantics, including status codes 400 and above, **not public 5xx SLOs**.
 
-Spring Boot/Micrometer HTTP request metrics có thể theo normalized routes/status/outcomes khi instrumentation phù hợp, thường hữu ích hơn để tính p95/5xx theo API. Proxy logs cung cấp 502/504 không đến được Tomcat.
+Spring Boot/Micrometer HTTP request metrics can track normalized routes/statuses/outcomes when properly instrumented, usually better suited for API p95/5xx calculations. Proxy logs capture 502/504 errors that never reached Tomcat.
 
-### 16.3. Đừng nhầm `thread.max` với actual throughput
+### 16.3. Do Not Confuse `thread.max` with Actual Throughput
 
-Những runtime metrics cần đặt cạnh nhau:
+Runtime metrics to view side by side:
 
 ```text
 RPS at edge and Tomcat
@@ -1024,21 +1024,21 @@ GC pauses, CPU, RSS, direct memory
 TLS handshakes and connection churn
 ```
 
-Một workload có 200 Tomcat threads nhưng DB pool chỉ 20 có thể nghẽn ở database trước khi CPU cao. Không tăng `server.tomcat.threads.max` nếu chưa biết điểm nghẽn.
+A workload with 200 Tomcat threads and a DB pool of only 20 can bottleneck at the database before CPU runs high. Never increase `server.tomcat.threads.max` before identifying the bottleneck.
 
-### 16.4. JMX ở external WAR
+### 16.4. JMX in External WARs
 
-Trong external Tomcat, MBeans chủ yếu được Tomcat container đăng ký theo cấu hình riêng; Boot `server.tomcat.mbeanregistry.enabled` bên trong WAR không thay thế logic đó. Đối chiếu trực tiếp JMX ObjectNames đang tồn tại trên JVM và quyền truy cập.
+In external Tomcat, MBeans are mostly registered by the Tomcat container according to its own config; Boot's `server.tomcat.mbeanregistry.enabled` inside a WAR does not replace that mechanism. Inspect the actual JMX ObjectNames present on the JVM and their access controls.
 
-## 17. Khi property không đủ: TomcatServletWebServerFactory customizer
+## 17. When Properties Are Insufficient: `TomcatServletWebServerFactory` Customizer
 
-### 17.1. Lý do cần customizer
+### 17.1. Why Customizers Are Needed
 
-Boot không thể có một property cấp cao cho mọi option của mọi Tomcat version. Nếu muốn điều chỉnh Connector, Context, Valve hoặc thread pool option mà appendix không expose, Spring Boot cung cấp `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` cho embedded servlet server.
+Boot cannot provide a top-level property for every option across every Tomcat version. To tune a Connector, Context, Valve, or thread pool option not exposed in the appendix, Spring Boot provides `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` for embedded servlet servers.
 
-**Cần dùng import đúng Boot version**. Trong Spring Boot 4.2, Tomcat factory nằm ở package `org.springframework.boot.tomcat.servlet`; nhiều ví dụ Boot 3.x dùng package cũ có thể không compile trên Boot 4.x.
+**Use imports matching your Boot version.** In Spring Boot 4.2, the Tomcat factory resides in package `org.springframework.boot.tomcat.servlet`; many Boot 3.x examples using the old package will not compile on Boot 4.x.
 
-### 17.2. Ví dụ Java Boot 4.2 — Connector async timeout
+### 17.2. Boot 4.2 Java Example — Connector Async Timeout
 
 ```java
 package com.example.orders.config;
@@ -1060,42 +1060,42 @@ public final class TomcatAsyncTimeoutCustomizer
 }
 ```
 
-Ví dụ này áp vào **embedded Tomcat**. Nó đặt default timeout của Connector async request theo Tomcat API, **không đồng nhất** với timeout nghiệp vụ hay một database query. Application có thể đặt `AsyncContext.setTimeout()` riêng. Không bê class này vào WAR external rồi mong nó sửa Connector của Tomcat service.
+This example applies to **embedded Tomcat**. It sets the Connector's default async request timeout via Tomcat's API, **not** identical to a business timeout or database query timeout. The application can still set `AsyncContext.setTimeout()` individually. Do not put this class in an external WAR expecting it to modify the Tomcat service's Connector.
 
-### 17.3. Chú ý thứ tự customizer
+### 17.3. Watch Customizer Order
 
-Spring Boot có các auto-configured customizers; user-defined customizer cũng được áp dụng theo order. Tài liệu Embedded Web Servers 4.2 cho biết auto-configured customizers có order `0` và thường chạy trước customizer do app định nghĩa nếu không gắn explicit order.
+Spring Boot provides auto-configured customizers; user-defined customizers also apply according to order. The 4.2 Embedded Web Servers docs state that auto-configured customizers have order `0` and normally run before app-defined customizers unless explicit ordering is specified.
 
-Nếu nhiều customizers ghi cùng attribute, kết quả phụ thuộc ordering và logic của factory; đừng dựa vào “application.yaml luôn thắng customizer”. Kiểm tra order và **effective Connector attribute** bằng test/runtime inspection.
+If multiple customizers write the same attribute, the result depends on ordering and factory logic; do not rely on "`application.yaml` always beats customizers." Verify order and **effective Connector attributes** via tests/runtime inspection.
 
-### 17.4. Khi nào cần custom factory bean?
+### 17.4. When Is a Custom Factory Bean Needed?
 
-Một custom `TomcatServletWebServerFactory` bean có thể thay default factory do auto-configuration tạo, nhưng Boot docs lưu ý các auto-configured customizers vẫn được áp dụng lên factory đó. Đây là giải pháp **cuối cùng** khi properties và customizer không đủ.
+A custom `TomcatServletWebServerFactory` bean can replace the default auto-configured factory, though Boot docs note auto-configured customizers still apply to that factory. This is a **last resort** when properties and customizers fall short.
 
-Trước khi dùng custom factory, hỏi:
+Before using a custom factory, ask:
 
-1. Option có sẵn trong Boot appendix không?
-2. Có mapping property tới Tomcat attr nào?
-3. Có thể dùng customizer nhỏ và có test không?
-4. Có cần loại bỏ default Valve/Connector không?
-5. Khi Boot/Tomcat upgrade, API/hook có đổi không?
-6. Có đang chạy external Tomcat, khiến factory không hoạt động không?
+1. Does the option already exist in the Boot appendix?
+2. Which Tomcat attribute does any property map to?
+3. Can a small tested customizer handle it?
+4. Do default Valves/Connectors need to be removed?
+5. When Boot/Tomcat upgrades, will the API/hooks change?
+6. Is this running on external Tomcat, where the factory will not run?
 
-### 17.5. Mọi customizer nên có integration test
+### 17.5. Every Customizer Should Have an Integration Test
 
-Một unit test của Spring `Environment` chỉ chứng minh property được parse. Test muốn xác nhận connector effect phải **khởi động embedded Tomcat** với cấu hình thật, đọc runtime attributes qua JMX hoặc giao thức, không chỉ assert property bean.
+A Spring `Environment` unit test only proves a property parsed. A test confirming connector effects must **start embedded Tomcat** with the real config and read runtime attributes via JMX or protocol checks, rather than just asserting on a property bean.
 
-Ví dụ set `keepAliveTimeout=15s` rồi thử reuse HTTP/1.1 và xem socket idle close; kết quả có thể bị ảnh hưởng bởi HTTP client pool/proxy và timing nên thiết kế test cô lập.
+For example, setting `keepAliveTimeout=15s`, reusing HTTP/1.1, and watching idle socket closure; results can be affected by HTTP client pools/proxies and timing, so design isolated tests.
 
-## 18. Traditional WAR deployment: không mang cấu hình sai tầng
+## 18. Traditional WAR Deployment: Do Not Put Config on the Wrong Layer
 
-### 18.1. Khi nào chọn WAR external?
+### 18.1. When to Choose External WAR?
 
-Một tổ chức có sẵn Tomcat service phục vụ nhiều WAR, quản trị TLS/JNDI/Connector centrally hoặc yêu cầu hot deploy có thể chọn WAR thay vì executable JAR.
+An organization with an existing Tomcat service hosting multiple WARs, centrally managing TLS/JNDI/Connectors, or requiring hot deploys may choose WAR instead of executable JAR.
 
-Spring Boot hỗ trợ traditional deployment với `SpringBootServletInitializer`, build packaging `war` và Tomcat starter ở scope `provided`/`providedRuntime` theo đúng phiên bản.
+Spring Boot supports traditional deployment with `SpringBootServletInitializer`, `war` build packaging, and the Tomcat starter in `provided`/`providedRuntime` scope for the exact version.
 
-### 18.2. Entry point minh họa
+### 18.2. Illustrative Entry Point
 
 ```java
 package com.example.orders;
@@ -1119,11 +1119,11 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ```
 
-Đây là skeleton code; cần đúng Spring Boot version, Servlet API và build dependencies. Nếu WAR có thể chạy bằng `java -jar` theo build plugin support, việc đó là **embedded startup path**, khác khi Tomcat external deploy cùng WAR.
+This is skeleton code; matching Spring Boot version, Servlet API, and build dependencies are required. If a WAR can run via `java -jar` through build plugin support, that is the **embedded startup path**, distinct from external Tomcat deploying the same WAR.
 
-### 18.3. Maven scope provided
+### 18.3. Maven `provided` Scope
 
-Ví dụ đoạn dependencies, kiểm tra starter name theo Boot version:
+Example dependency snippet; verify the starter name for your Boot version:
 
 ```xml
 <dependency>
@@ -1133,24 +1133,24 @@ Ví dụ đoạn dependencies, kiểm tra starter name theo Boot version:
 </dependency>
 ```
 
-Trong Boot 4.x có các starter chuyên biệt (Web MVC/Servlet/runtime) với tên dependency thay đổi so với Boot 3.x. Đọc **Traditional Deployment** và Dependency Versions theo đúng 4.2/3.5. Không copy nguyên dependency coordinates từ một dự án 3.x và tự gộp với BOM 4.2.
+In Boot 4.x, specialized starters (Web MVC/Servlet/runtime) have changed dependency names compared to Boot 3.x. Read **Traditional Deployment** and Dependency Versions for the exact 4.2/3.5 release. Do not copy dependency coordinates verbatim from a 3.x project and merge them into a 4.2 BOM.
 
-### 18.4. Điều gì vẫn thuộc WAR?
+### 18.4. What Still Belongs to the WAR?
 
-Các phần sau thường vẫn do Spring application quản lý:
+The following are usually still managed by the Spring application:
 
 - Spring MVC controllers, filters, validation.
 - Application business beans/lifecycles.
-- Datasource config do app tạo; nhưng có thể dùng JNDI container DataSource.
-- `logging.level.*` cho app logger theo framework.
-- `management.endpoint.*` theo Actuator integration.
-- `spring.mvc.*` / serialization / multipart phù hợp.
+- App-created DataSource config; or it may use a container JNDI DataSource.
+- `logging.level.*` for app loggers per framework.
+- `management.endpoint.*` per Actuator integration.
+- Appropriate `spring.mvc.*` / serialization / multipart settings.
 
-Những gì thuộc Tomcat service/Context, như Connector port và server-level Valve, cần cấu hình ngoài.
+Items belonging to the Tomcat service/Context, such as Connector port and server-level Valves, must be configured externally.
 
-### 18.5. Các đường dẫn khi WAR external
+### 18.5. Paths Under External WAR
 
-Ví dụ:
+Example:
 
 ```text
 Tomcat Connector: :8080
@@ -1160,15 +1160,15 @@ Spring Controller: @GetMapping("/api/items")
 Effective URL: http://host:8080/orders/api/items
 ```
 
-Không đặt `server.servlet.context-path=/orders` bên trong WAR rồi kỳ vọng container dùng nó làm tên Context. Cần xem deployment descriptors và `server.xml`/`context.xml`.
+Do not put `server.servlet.context-path=/orders` inside a WAR expecting the container to adopt it as the Context name. Check deployment descriptors and `server.xml`/`context.xml`.
 
-### 18.6. JSP limitations khi embedded JAR
+### 18.6. JSP Limitations in Executable JARs
 
-Spring Boot docs lưu ý JSPs **không được hỗ trợ trong executable JAR** khi dùng embedded Tomcat; sử dụng WAR packaging nếu cần JSP theo cấu trúc được hỗ trợ. Đây là quyết định packaging, không có property `server.*` kỳ diệu giúp mọi JSP trong executable JAR hoạt động.
+Spring Boot docs note that JSPs are **not supported in executable JARs** with embedded Tomcat; use WAR packaging if JSP is needed under supported layouts. This is a packaging constraint—no magic `server.*` property makes all JSPs work inside an executable JAR.
 
-## 19. Bảng mapping Boot property ↔ Tomcat component
+## 19. Mapping Table: Boot Property ↔ Tomcat Component
 
-| Mục đích | Spring Boot 4.2 property | Thành phần Tomcat liên quan |
+| Purpose | Spring Boot 4.2 Property | Related Tomcat Component |
 |---|---|---|
 | Listen port | `server.port` | Connector port |
 | Bind interface | `server.address` | Connector address |
@@ -1176,126 +1176,126 @@ Spring Boot docs lưu ý JSPs **không được hỗ trợ trong executable JAR*
 | Session idle | `server.servlet.session.timeout` | Servlet Session Manager |
 | Cookie flags | `server.servlet.session.cookie.*` | Servlet session cookie settings |
 | HTTP/2 enable | `server.http2.enabled` | HTTP/2 UpgradeProtocol/ALPN |
-| TLS inbound | `server.ssl.*` / `server.ssl.bundle` | Connector SSLHostConfig |
+| Inbound TLS | `server.ssl.*` / `server.ssl.bundle` | Connector SSLHostConfig |
 | Worker threads | `server.tomcat.threads.max` | Internal executor/threads |
-| Connection limit | `server.tomcat.max-connections` | Endpoint maxConnections |
-| Listen backlog | `server.tomcat.accept-count` | Connector acceptCount |
-| Initial request timeout | `server.tomcat.connection-timeout` | Connector connectionTimeout |
-| Idle keep-alive | `server.tomcat.keep-alive-timeout` | Connector keepAliveTimeout |
-| Reuse request count | `server.tomcat.max-keep-alive-requests` | Connector maxKeepAliveRequests |
+| Connection limit | `server.tomcat.max-connections` | Endpoint `maxConnections` |
+| Listen backlog | `server.tomcat.accept-count` | Connector `acceptCount` |
+| Initial request timeout | `server.tomcat.connection-timeout` | Connector `connectionTimeout` |
+| Idle keep-alive | `server.tomcat.keep-alive-timeout` | Connector `keepAliveTimeout` |
+| Reuse request count | `server.tomcat.max-keep-alive-requests` | Connector `maxKeepAliveRequests` |
 | Request header size | `server.max-http-request-header-size` | Tomcat HTTP parser/header limit |
 | Response header size | `server.tomcat.max-http-response-header-size` | Connector header limit |
 | URL parameter count | `server.tomcat.max-parameter-count` | Connector parameter parser |
-| Access log | `server.tomcat.accesslog.*` | AccessLogValve (embedded) |
+| Access log | `server.tomcat.accesslog.*` | `AccessLogValve` (embedded) |
 | Request logging levels | `logging.level.*` | Spring/JUL/SLF4J loggers |
-| Cache static resource | `server.tomcat.resource.*` | Tomcat WebResource cache |
-| Forwarded headers | `server.request.header.forwarded.strategy` | RemoteIpValve or Spring handling |
+| Static resource cache | `server.tomcat.resource.*` | Tomcat WebResource cache |
+| Forwarded headers | `server.request.header.forwarded.strategy` | `RemoteIpValve` or Spring handling |
 | Servlet charset | `spring.servlet.encoding.*` | Spring encoding filter |
 | Graceful shutdown | `server.shutdown` | Embedded server lifecycle |
 | JMX MBeans | `server.tomcat.mbeanregistry.enabled` | Embedded Tomcat MBean registry |
 
-**Giới hạn của bảng:** không phải mọi property được áp trong external Tomcat. Các thuộc tính cần kiểm tra ở runtime có thể được customizer khác override, hoặc biến mất khi đổi web server engine.
+**Table limitations:** not every property applies in external Tomcat. Settings checked at runtime may be overridden by another customizer or disappear when swapping the web server engine.
 
-## 20. Những property đã đổi tên hoặc thay đổi giữa 3.5 và 4.2
+## 20. Properties Renamed or Changed Between 3.5 and 4.2
 
-### 20.1. Bảng migration đặc biệt cần nhớ
+### 20.1. Key Migration Table
 
-| Spring Boot 3.5 | Spring Boot 4.2 | Lưu ý |
+| Spring Boot 3.5 | Spring Boot 4.2 | Notes |
 |---|---|---|
 | `server.forward-headers-strategy` | `server.request.header.forwarded.strategy` | Boot 4.2 rename/deprecation |
 | `server.tomcat.redirect-context-root` | `server.tomcat.servlet.redirect-context-root` | Moved to servlet-specific group |
 | `server.tomcat.use-relative-redirects` | `server.tomcat.servlet.use-relative-redirects` | Moved to servlet-specific group |
 | `server.tomcat.additional-tld-skip-patterns` | `server.tomcat.servlet.additional-tld-skip-patterns` | Moved to servlet-specific group |
 | `server.servlet.encoding.charset` | `spring.servlet.encoding.charset` | Encoding filter namespace moved |
-| `server.servlet.encoding.force-request` | `spring.servlet.encoding.force-request` | Xác minh các sibling properties |
-| `server.tomcat.remoteip.internal-proxies` regex | Same key, CIDR list hoặc regex | Semantics và default description đổi |
-| `server.tomcat.max-parameter-count` default 10000 | Same key, default 1000 | Nguy cơ reject form/query lớn |
-| `server.tomcat.use-relative-redirects` default false | `server.tomcat.servlet.use-relative-redirects` default true | Xem redirects/canonical URLs sau upgrade |
-| `server.tomcat.threads.max` default 200 | Same key, default 200 | Không tác dụng với virtual threads |
+| `server.servlet.encoding.force-request` | `spring.servlet.encoding.force-request` | Verify sibling properties |
+| `server.tomcat.remoteip.internal-proxies` regex | Same key, CIDR list or regex | Semantics and default description changed |
+| `server.tomcat.max-parameter-count` default 10000 | Same key, default 1000 | Risk of rejecting large forms/queries |
+| `server.tomcat.use-relative-redirects` default false | `server.tomcat.servlet.use-relative-redirects` default true | Review redirects/canonical URLs after upgrade |
+| `server.tomcat.threads.max` default 200 | Same key, default 200 | No effect with virtual threads |
 
-Một số tên cũ vẫn có thể nằm trong **Deprecated Application Properties** của 4.2 và tạm hoạt động nhờ compatibility/migration. Điều đó **không** làm chúng thành property nên tiếp tục dùng. Hãy sửa về tên chuẩn của version đích và loại legacy config sau khi kiểm thử.
+Old names may remain in 4.2's **Deprecated Application Properties** and temporarily work via compatibility/migration support. That **does not** make them safe to keep using. Update to the target version's standard name and remove legacy config after testing.
 
-### 20.2. Dependency/API changes khác property rename
+### 20.2. Dependency/API Changes Beyond Property Renames
 
-Khi nâng cấp Boot 3.5 → 4.2 còn phải xem:
+When upgrading Boot 3.5 → 4.2, also review:
 
 - Spring Framework 6.2 → 7.1 compatibility.
-- Tomcat 10.1 → 11 và Servlet 6.0 → 6.1 behavior.
-- Starter packaging/module splits và dependency names.
-- Java imports của embedded Tomcat factory/customizers.
+- Tomcat 10.1 → 11 and Servlet 6.0 → 6.1 behavior.
+- Starter packaging/module splits and dependency names.
+- Java imports for embedded Tomcat factory/customizers.
 - Jackson/serialization framework version.
 - Spring Security/session/CSRF behavior.
-- Native/AOT build pipeline, nếu có.
-- Jakarta APIs do WAR external cung cấp.
-- Test/runtime tooling và Gradle/Maven plugin support.
+- Native/AOT build pipeline, if used.
+- Jakarta APIs supplied by external WAR containers.
+- Test/runtime tooling and Gradle/Maven plugin support.
 
-Đừng đánh giá nâng cấp chỉ bằng việc mọi `server.*` đều không báo lỗi trong IDE.
+Do not judge an upgrade ready merely because no `server.*` keys show errors in the IDE.
 
-### 20.3. Properties migrator hỗ trợ nhưng không thay review
+### 20.3. Properties Migrator Helps Yet Does Not Replace Review
 
-Spring Boot có thư viện `spring-boot-properties-migrator` giúp chẩn đoán renamed/unsupported properties khi upgrade; có option kiểm soát mức fail khi warning/error. Đây là trợ giúp **tạm thời**, cần loại bỏ khi đã hoàn tất migration theo docs.
+Spring Boot provides `spring-boot-properties-migrator` to diagnose renamed/unsupported properties during upgrades, with options controlling warning/error failure levels. This is a **temporary** aid to be removed once migration per docs is complete.
 
-Không dùng migrator để ép Boot 4.2 hỗ trợ vĩnh viễn cấu hình của 3.5. Cũng không nghĩ nó phát hiện mọi lỗi semantic như changed defaults, Tomcat connector behavior hoặc external container ownership.
+Do not keep the migrator to force Boot 4.2 into permanently supporting 3.5 config. Nor assume it catches every semantic change such as altered defaults, Tomcat connector behavior, or external container ownership.
 
 
-## 21. Quy trình đối chiếu tài liệu trước khi chỉnh một property
+## 21. Documentation Verification Process Before Changing a Property
 
-### 21.1. Sáu bước kiểm tra nguồn
+### 21.1. Six-Step Source Verification
 
-**Bước 1 — Ghi version thực.** Xác định Spring Boot plugin/BOM, resolved embedded Tomcat dependency, JDK và Servlet version. Phân biệt application deployment mode `java -jar` hay external WAR.
+**Step 1 — Record actual versions.** Identify Spring Boot plugin/BOM, resolved embedded Tomcat dependency, JDK, and Servlet version. Distinguish deployment mode: `java -jar` vs. external WAR.
 
-**Bước 2 — Chọn tài liệu có version trong URL.** Ví dụ nếu build thực sự chạy Boot 4.2, dùng `https://docs.spring.io/spring-boot/4.2/appendix/application-properties/` chứ không dùng một bài tổng hợp “Spring Boot latest” hoặc Boot 2.7.
+**Step 2 — Pick versioned docs in the URL.** For example, if the build actually runs Boot 4.2, use `https://docs.spring.io/spring-boot/4.2/appendix/application-properties/` rather than a generic "Spring Boot latest" post or Boot 2.7 docs.
 
-**Bước 3 — Tìm exact key.** Tìm `server.tomcat.keep-alive-timeout` nguyên văn, không suy từ một key gần giống. Nếu không tìm thấy, xem **Deprecated Application Properties**, migration guide và Configuration Metadata.
+**Step 3 — Search the exact key.** Search `server.tomcat.keep-alive-timeout` verbatim rather than guessing from a similar key. If missing, check **Deprecated Application Properties**, the migration guide, and Configuration Metadata.
 
-**Bước 4 — Xác định owner của key.** Nó thuộc Spring Boot webserver factory, Spring MVC, Actuator, JDBC pool hay Tomcat external service? Nếu ứng dụng là WAR external thì kiểm tra nơi container thực sự cấu hình Connector.
+**Step 4 — Identify the key's owner.** Does it belong to the Spring Boot webserver factory, Spring MVC, Actuator, JDBC pool, or external Tomcat service? If it is an external WAR, check where the container actually configures the Connector.
 
-**Bước 5 — Đọc unit/default và phụ thuộc.** Ví dụ Duration có đơn vị mặc định, `keepAliveTimeout` có thể kế thừa connectionTimeout, forwarded headers cần proxy trust, `threads.max` không có tác dụng khi virtual threads enabled.
+**Step 5 — Read unit/default and dependencies.** For instance, Duration default units, `keepAliveTimeout` inheriting `connectionTimeout`, forwarded headers needing proxy trust, and `threads.max` having no effect when virtual threads are enabled.
 
-**Bước 6 — Chứng minh bằng runtime/test.** Dùng startup logs, actuator env/configprops/conditions (bảo vệ), JMX, HTTP probes và hiệu năng trước/sau. Chỉ báo deploy PASS khi outcome phù hợp, không vì app khởi động không báo lỗi.
+**Step 6 — Prove via runtime/tests.** Use startup logs, protected actuator `env`/`configprops`/`conditions`, JMX, HTTP probes, and before/after performance. Only report PASS when the observed outcome matches, never just because the app starts cleanly.
 
-### 21.2. Bảng ghi quyết định cấu hình
+### 21.2. Configuration Decision Record Table
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
-| Issue | Proxy HTTPS → app redirect về HTTP |
+| Issue | HTTPS proxy → app redirects to HTTP |
 | App version | Boot 4.2.0, Tomcat 11 |
 | Deployment | Embedded JAR |
 | Property | `server.request.header.forwarded.strategy` |
-| Nguồn docs | Boot 4.2 Common Application Properties + reverse proxy docs |
+| Docs source | Boot 4.2 Common Application Properties + reverse proxy docs |
 | Owner | Boot embedded server / Spring request handling |
-| Trust constraint | Chỉ ingress được phép ghi X-Forwarded-* |
-| Proposed change | `strategy: native` trong staging |
-| Validation | Browser Location, isSecure, remote IP, OAuth callback |
+| Trust constraint | Only ingress may write `X-Forwarded-*` |
+| Proposed change | `strategy: native` in staging |
+| Validation | Browser `Location`, `isSecure`, remote IP, OAuth callback |
 | Rollback | Revert config value / release |
-| Evidence | Curl headers + proxy/access logs + config origin |
+| Evidence | `curl` headers + proxy/access logs + config origin |
 
-Nếu dùng Boot 3.5, field property trong bảng này sẽ khác; đó là lý do phải gắn version với mọi change record.
+On Boot 3.5, the property field in this table would differ; that is why every change record must pin the version.
 
-### 21.3. Dùng metadata không thay hỏi nguồn
+### 21.3. Using Metadata Does Not Replace Checking Official Sources
 
-`spring-configuration-metadata.json` được các thư viện/starter cung cấp giúp IDE gợi ý tên, kiểu, deprecated replacement. Tuy nhiên:
+`spring-configuration-metadata.json` provided by libraries/starters powers IDE autocomplete for names, types, and deprecated replacements. However:
 
-- Không phải mọi `@Value` custom property được metadata sinh tự động.
-- IDE metadata của dependency chưa update có thể khác runtime.
-- A third-party starter có property ngoài danh sách Common Application Properties.
-- Khóa sai có thể **không làm ứng dụng fail-fast mặc định**; một số binders bỏ qua unknown keys.
+- Not every custom `@Value` property automatically generates metadata.
+- Unupdated dependency metadata in an IDE can diverge from runtime.
+- A third-party starter may expose properties outside Common Application Properties.
+- A misspelled key may **not fail fast at startup by default**; some binders silently ignore unknown keys.
 
-Do đó dùng metadata để phát hiện lỗi sớm nhưng phải kiểm tra startup/runtime và deprecated properties.
+Therefore use metadata to catch typos early, yet verify startup/runtime and deprecated properties.
 
-## 22. Lab 1 — Chứng minh port, context path và precedence
+## 22. Lab 1 — Proving Port, Context Path, and Precedence
 
-### 22.1. Mục tiêu
+### 22.1. Objective
 
-Trên staging/local Spring Boot 4.2 dùng Tomcat embedded:
+On staging/local Spring Boot 4.2 with embedded Tomcat:
 
-1. Đặt port 8088 và context-path `/orders`.
-2. Gửi request, kiểm tra URL thật.
-3. Override bằng OS environment và CLI.
-4. Xác nhận property có origin đúng.
-5. Reset config và xác nhận không còn override rơi rớt.
+1. Set port 8088 and context-path `/orders`.
+2. Send a request and verify the actual URL.
+3. Override via OS environment and CLI.
+4. Confirm each property shows the right origin.
+5. Reset config and confirm no stray overrides linger.
 
-### 22.2. Ứng dụng thử nghiệm tối giản
+### 22.2. Minimal Test Application
 
 ```java
 package com.example.orders;
@@ -1331,9 +1331,9 @@ class ServerInfoController {
 }
 ```
 
-**Chỉ dùng controller này trong lab**, không expose detailed internal topology ra public production. App cần dependencies Spring MVC + embedded Tomcat đúng Boot 4.2; đây không phải toàn bộ build file.
+**Use this controller only in the lab**; never expose detailed internal topology in public production. The app requires Spring MVC + embedded Tomcat dependencies matching Boot 4.2; this is not a full build file.
 
-### 22.3. `application.yaml` cho lab
+### 22.3. `application.yaml` for the Lab
 
 ```yaml
 spring:
@@ -1352,16 +1352,16 @@ server:
     connection-timeout: 15s
 ```
 
-Các số chỉ dùng để minh họa; không khuyến nghị maxConnections 2048 cho production.
+These numbers are for illustration only; `maxConnections` 2048 is not a production recommendation.
 
-### 22.4. Kiểm tra bằng HTTP
+### 22.4. Verify via HTTP
 
 ```bash
 curl --silent --show-error --fail-with-body \
   'http://127.0.0.1:8088/orders/_lab/server'
 ```
 
-Kỳ vọng có:
+Expected output:
 
 ```json
 {
@@ -1373,52 +1373,52 @@ Kỳ vọng có:
 }
 ```
 
-Đây là output mẫu; Jackson serialization và header forwarding có thể làm giá trị khác trong môi trường proxy. Nếu URL `/orders/orders/_lab/server` mới trả kết quả, kiểm tra có duplicate path tại proxy hoặc @RequestMapping không.
+This is sample output; Jackson serialization and header forwarding may alter values behind a proxy. If only `/orders/orders/_lab/server` returns results, check for duplicate paths at the proxy or `@RequestMapping`.
 
-### 22.5. Override bằng CLI
+### 22.5. Override via CLI
 
 ```bash
 java -jar orders-lab.jar --server.port=9090
 ```
 
-Khi chạy theo cách này, URL được bind bởi `server.port=9090` nếu OS/service và lớp cấu hình khác không chặn. Nếu port cũ vẫn đang chiếm bởi process trước, hãy dừng đúng process rồi chạy lại, không khởi động hai instances và kết luận bị override sai.
+When run this way, the URL binds to `server.port=9090` unless blocked by OS/services or another configuration layer. If the old port is still occupied by a previous process, stop that process cleanly before restarting instead of launching two instances and concluding the override failed.
 
-### 22.6. Override bằng environment
+### 22.6. Override via Environment
 
 ```bash
 SERVER_PORT=9191 java -jar orders-lab.jar
 ```
 
-Ví dụ Bash trên Linux; PowerShell/Windows có cú pháp set environment khác. Sau test, xóa override environment và xác nhận baseline. Trên Kubernetes, các values có thể đến từ ConfigMap/Secret, Helm/Kustomize hoặc container env; phải phân biệt generated manifest với giá trị thực process nhận.
+This is Linux Bash syntax; PowerShell/Windows uses different environment variable syntax. After testing, clear the environment override and confirm baseline behavior. In Kubernetes, values may come from ConfigMaps/Secrets, Helm/Kustomize, or container env; distinguish generated manifests from what the process actually receives.
 
-### 22.7. Bài học từ lab
+### 22.7. Takeaway from the Lab
 
-Nếu `application.yaml` ghi 8088 nhưng process nghe 9191, đó là **đúng** khi `SERVER_PORT=9191` thắng. Không sửa source file để “fix” một override hợp lệ; cần xác định config owner và deployment spec.
+If `application.yaml` states 8088 while the process listens on 9191, that is **correct** when `SERVER_PORT=9191` wins. Do not edit source files to "fix" a valid override; identify the config owner and deployment spec.
 
-## 23. Lab 2 — Phân biệt Boot `server.*` với external WAR
+## 23. Lab 2 — Distinguishing Boot `server.*` from External WAR
 
-### 23.1. Mục tiêu
+### 23.1. Objective
 
-Đóng cùng ứng dụng Servlet thành WAR, deploy vào Tomcat 11 external qua Context. Cần xác nhận:
+Package the same Servlet app as a WAR and deploy it to external Tomcat 11 via Context. Verify:
 
-- Spring MVC controller vẫn chạy.
-- HTTP port/Connector thuộc Tomcat external.
-- WAR context-path do Tomcat deployment quyết định.
-- AccessLogValve của external Host khác với logging properties trong WAR.
-- Boot server factory customizer không điều khiển Connector bên ngoài.
+- Spring MVC controllers still run.
+- HTTP port/Connector belong to external Tomcat.
+- WAR context-path is governed by Tomcat deployment.
+- External Host's `AccessLogValve` differs from logging properties inside the WAR.
+- Boot server factory customizers do not control external Connectors.
 
-### 23.2. Chuẩn bị
+### 23.2. Preparation
 
-1. Dùng Spring Boot 4.2 và servlet WAR packaging đúng docs.
+1. Use Spring Boot 4.2 and servlet WAR packaging per docs.
 2. Spring application extends `SpringBootServletInitializer`.
-3. Embedded Tomcat starter là provided dependency theo build tool/version.
-4. Deploy `orders.war` lên Tomcat 11 tương thích, giữ Connector `8080` do Tomcat quản lý.
-5. Xác minh service không expose admin Manager/JMX public.
-6. Dùng tài khoản staging và không sửa shared production Context.
+3. Embedded Tomcat starter is a provided dependency per build tool/version.
+4. Deploy `orders.war` onto a compatible Tomcat 11, keeping Connector `8080` managed by Tomcat.
+5. Ensure the service does not expose public admin Manager/JMX.
+6. Use a staging account and never modify a shared production Context.
 
-### 23.3. Đặt một property cố ý khác port
+### 23.3. Set an Intentionally Different Port Property
 
-Trong WAR có:
+Inside the WAR:
 
 ```yaml
 server:
@@ -1430,20 +1430,20 @@ server:
       max: 17
 ```
 
-Khi WAR chạy **trong external Tomcat**, đừng kỳ vọng nó tạo port 9999, Context /different hoặc Connector threads.max=17. Ứng dụng thường vẫn chạy tại `http://localhost:8080/orders/_lab/server` nếu Tomcat config và Context path như trên.
+When the WAR runs **inside external Tomcat**, do not expect it to open port 9999, Context `/different`, or Connector `threads.max=17`. The app normally still runs at `http://localhost:8080/orders/_lab/server` given the Tomcat config and Context path above.
 
-**Lưu ý:** đây là thử nghiệm để hiểu ownership, không phải khuyến cáo giữ các property gây nhầm lẫn trong WAR production. Sau lab cần xóa settings không thuộc quyền app để tránh người vận hành hiểu sai.
+**Note:** this experiment demonstrates ownership; it is not a recommendation to keep misleading properties inside production WARs. After the lab, remove settings outside app ownership to prevent operator confusion.
 
-### 23.4. Kiểm tra runtime thuộc tính ở đúng owner
+### 23.4. Inspect Runtime Properties on the Right Owner
 
-- Xem external `$CATALINA_BASE/conf/server.xml` có Connector port nào.
-- Xem Tomcat Manager (được bảo vệ) hoặc Context naming.
-- Qua JMX, xem `Catalina:type=ThreadPool` và Connector metrics.
-- Gọi Controller lab để xem `contextPath`/`serverPort` thực tế.
-- Gọi access log của Tomcat Host để kiểm tra request, không dùng app logger.
-- Nếu external Tomcat đã có shared Executor, xem đúng Executor attributes, không suy từ `maxThreads` của Connector.
+- Inspect external `$CATALINA_BASE/conf/server.xml` to see the Connector port.
+- Inspect Tomcat Manager (secured) or Context naming.
+- Via JMX, inspect `Catalina:type=ThreadPool` and Connector metrics.
+- Call the lab Controller to see actual `contextPath`/`serverPort`.
+- Check the Tomcat Host access log for requests, not the app logger.
+- If external Tomcat uses a shared Executor, inspect Executor attributes rather than Connector `maxThreads`.
 
-### 23.5. Ghi lại khác biệt
+### 23.5. Record the Differences
 
 ```text
 application.yaml server.port:       9999
@@ -1455,50 +1455,50 @@ deployed WAR Context:               /orders
 observed request contextPath:       /orders
 ```
 
-Nếu kết quả khác, điều tra deployment descriptors, reverse proxy path rewrites, extra Connectors hoặc app-generated redirects. Mục đích là chứng minh bằng dữ liệu, không ép output phải giống ví dụ.
+If observed results differ, inspect deployment descriptors, reverse proxy path rewrites, extra Connectors, or app-generated redirects. The goal is proving with data, not forcing output to match the example.
 
-## 24. Lab 3 — Bảo vệ forwarded headers qua proxy
+## 24. Lab 3 — Protecting Forwarded Headers Through a Proxy
 
-### 24.1. Hai đường đi cần phân biệt
+### 24.1. Two Paths to Distinguish
 
-Test cùng một endpoint:
+Test the same endpoint:
 
 ```text
 Direct (controlled local): http://127.0.0.1:8088/orders/_lab/server
 Proxy HTTPS:               https://staging.example.test/orders/_lab/server
 ```
 
-Mong đợi qua proxy là app hiểu external scheme/host/port phù hợp, không lộ backend address trong redirects.
+Through the proxy, the app is expected to recognize the external scheme/host/port accurately without leaking internal backend addresses in redirects.
 
-### 24.2. Bước test
+### 24.2. Test Steps
 
-1. Trong staging chỉ cho LB/proxy được phép gọi backend.
-2. Cấu hình proxy strip untrusted incoming forwarded headers.
-3. Proxy thiết lập `X-Forwarded-Proto=https`, Host/Port đúng public endpoint.
-4. Boot 4.2 dùng `server.request.header.forwarded.strategy=native` (hoặc framework theo nhu cầu).
-5. Gọi endpoint qua proxy, kiểm tra `scheme=https` và `secure=true` nếu ứng dụng sử dụng forwarded data đúng.
-6. Kiểm tra redirect `Location` từ login/trailing slash và Set-Cookie flags.
-7. Thử một client không tin cậy gửi giả `X-Forwarded-Proto:http` tới edge; edge phải overwrite/ignore.
-8. Kiểm tra proxy log và Spring request attributes không bị double processed.
+1. In staging, allow only the LB/proxy to call the backend.
+2. Configure the proxy to strip untrusted incoming forwarded headers.
+3. Have the proxy set `X-Forwarded-Proto=https` and the right Host/Port for the public endpoint.
+4. On Boot 4.2, use `server.request.header.forwarded.strategy=native` (or `framework` as needed).
+5. Call the endpoint via proxy; verify `scheme=https` and `secure=true` when forwarded data is processed properly.
+6. Check `Location` redirects from login/trailing slash and `Set-Cookie` flags.
+7. Send a forged `X-Forwarded-Proto:http` from an untrusted client to the edge; the edge must overwrite/ignore it.
+8. Inspect proxy logs and Spring request attributes to ensure no double processing.
 
-### 24.3. Các lỗi thường gặp
+### 24.3. Common Errors
 
-| Lỗi | Nguyên nhân có thể |
+| Error | Possible Cause |
 |---|---|
-| Redirect từ HTTPS về HTTP | Chưa nhận/trust forwarded proto |
-| Login callback sai port | Forwarded Host/Port mismatch |
-| Spring thấy IP proxy thay vì client | RemoteIpValve/header trust chưa đúng |
-| Client tự đổi Host qua header | Proxy chưa sanitize input |
-| Mọi request bị redirect loop | Scheme processed hai lần hoặc sai trust config |
-| Cookie Secure không được gửi | Public scheme thực không HTTPS hoặc flags/path sai |
+| Redirect from HTTPS to HTTP | Forwarded proto not accepted/trusted |
+| Login callback uses wrong port | Forwarded Host/Port mismatch |
+| Spring sees proxy IP instead of client IP | `RemoteIpValve`/header trust misconfigured |
+| Client spoofs Host via header | Proxy fails to sanitize input |
+| Every request enters a redirect loop | Scheme processed twice or broken trust config |
+| `Secure` cookie not sent | Actual public scheme is not HTTPS or flags/path wrong |
 
-Không mở tin tưởng toàn bộ `X-Forwarded-For` bằng cấu hình “trust all” để sửa log IP. Đây là lỗi bảo mật, không chỉ là lỗi observability.
+Never open trust to all `X-Forwarded-For` addresses via a "trust all" setting to fix IP logs. That is a security vulnerability, not merely an observability bug.
 
-## 25. Lab 4 — Tuning threads và timeouts có chứng cứ
+## 25. Lab 4 — Evidence-Based Tuning of Threads and Timeouts
 
-### 25.1. Thiết kế baseline
+### 25.1. Baseline Design
 
-Chạy trên staging với workload đại diện:
+Run in staging with a representative workload:
 
 ```text
 Request mix: 60% GET, 30% POST form, 10% upload
@@ -1510,128 +1510,128 @@ Metrics: edge RPS/5xx/p95/p99; Tomcat threads/conn;
          JDBC pool acquire latency; CPU/GC/RSS
 ```
 
-Các số là **test fixture minh họa**. Không load test shared production systems hoặc third-party endpoints khi chưa có phê duyệt.
+Numbers are **illustrative test fixtures**. Never load-test shared production systems or third-party endpoints without approval.
 
-### 25.2. Thử từng thay đổi
+### 25.2. Test One Change at a Time
 
-| Vòng | Thay đổi | Câu hỏi |
+| Round | Change | Question |
 |---|---|---|
-| Baseline | Config hiện tại | RPS/p95/5xx/headroom là gì? |
-| 1 | `threads.max` 80 → 160 | Có cải thiện throughput hay DB wait tăng? |
-| 2 | `keep-alive-timeout` 15s → 30s | Connection churn giảm, idle FD tăng bao nhiêu? |
-| 3 | `max-connections` 2048 → 4096 | Có phải đang nghẽn connection slots thật? |
-| 4 | `max-parameter-count` 1000 → 2000 | Form hợp lệ cần thêm bao nhiêu parameters? |
-| 5 | `server.compression.enabled` false → true | Bandwidth giảm, CPU/p99 tăng không? |
+| Baseline | Current config | What are RPS/p95/5xx/headroom? |
+| 1 | `threads.max` 80 → 160 | Does throughput improve, or does DB wait rise? |
+| 2 | `keep-alive-timeout` 15s → 30s | How much does connection churn drop vs. idle FDs rise? |
+| 3 | `max-connections` 2048 → 4096 | Were connection slots truly saturated? |
+| 4 | `max-parameter-count` 1000 → 2000 | How many parameters do valid forms actually need? |
+| 5 | `server.compression.enabled` false → true | Does bandwidth drop while CPU/p99 stays safe? |
 
-Lặp mỗi vòng với traffic/data tương đương và có cooldown/rollback. Nếu bật `spring.threads.virtual.enabled=true`, `threads.max` không còn cùng semantics, phải lập test suite riêng.
+Repeat each round under comparable traffic/data with cooldown and rollback. If `spring.threads.virtual.enabled=true` is set, `threads.max` no longer has the same semantics and requires a separate test suite.
 
-### 25.3. Không tuning theo một request
+### 25.3. Do Not Tune Based on a Single Request
 
-Một lần `curl` không đo được p99. Sử dụng load tool được phép, đo histogram theo route/status. Kết hợp JFR/GC/DB pool metrics khi latency tăng dù CPU thấp.
+One `curl` call cannot measure p99. Use an approved load tool and measure histograms per route/status. Combine JFR/GC/DB pool metrics whenever latency climbs despite low CPU.
 
-### 25.4. Tiêu chí chấp nhận thay đổi
+### 25.4. Change Acceptance Criteria
 
-PASS khi:
+PASS when:
 
-- RPS đạt mục tiêu với 5xx không tăng.
-- p95/p99 ổn hoặc cải thiện.
-- Busy threads/DB pool/FD/heap headroom còn đủ.
-- Không tạo mới nguy cơ timeout, partial uploads hoặc parser abuse.
-- Cấu hình mới được ghi rõ version và owner.
-- Có rollback dễ thực hiện và kết quả có thể tái lập.
+- Target RPS is met without rising 5xx.
+- p95/p99 remain stable or improve.
+- Busy threads/DB pool/FD/heap headroom remain adequate.
+- No new risks of timeouts, partial uploads, or parser abuse are introduced.
+- New config explicitly records version and owner.
+- Rollback is straightforward and results are reproducible.
 
-## 26. Các tình huống troubleshooting thường gặp
+## 26. Common Troubleshooting Scenarios
 
-### 26.1. Port vẫn là 8080 dù YAML ghi 9090
+### 26.1. Port Remains 8080 Even Though YAML Says 9090
 
-Các giả thuyết:
+Hypotheses:
 
-1. App là **WAR external Tomcat**, port do `server.xml` quyết định.
-2. `SERVER_PORT` hoặc `--server.port` đang override.
-3. File `application.yaml` không được load vì profile/location.
-4. Có nhiều process/services, request đang tới instance cũ.
-5. Main/management port bị nhầm.
-6. Application chạy WebFlux/Reactor Netty khác Tomcat.
+1. App is an **external Tomcat WAR**, where `server.xml` decides the port.
+2. `SERVER_PORT` or `--server.port` is overriding it.
+3. `application.yaml` was not loaded due to profile/location.
+4. Multiple processes/services exist and requests hit an older instance.
+5. Main and management ports are confused.
+6. App runs WebFlux/Reactor Netty rather than Tomcat.
 
-Đường giải quyết: xác định deployment mode → check runtime startup args/profiles → actuator env origin (secure) → actual listening sockets/Connector.
+Resolution path: confirm deployment mode → check runtime startup args/profiles → check secured actuator env origin → inspect actual listening sockets/Connectors.
 
-### 26.2. `server.tomcat.threads.max=500` mà request vẫn chậm
+### 26.2. `server.tomcat.threads.max=500` Yet Requests Stay Slow
 
-Kiểm tra:
+Check:
 
-- Virtual threads có đang bật không (thuộc tính không tác dụng như pool max).
-- Shared Executor/customizer đang override không.
-- JDBC pool, outbound HTTP client, broker có bottleneck không.
-- Thread busy hay chỉ đang idle connection pressure.
-- CPU, GC pauses, request route latency theo histogram.
-- App có code synchronous blocking trong request workers không.
+- Are virtual threads enabled (making the property ineffective as a pool max)?
+- Is a shared Executor/customizer overriding it?
+- Is there a bottleneck in the JDBC pool, outbound HTTP client, or broker?
+- Are threads busy, or is there only idle connection pressure?
+- CPU, GC pauses, per-route request latency histograms.
+- Does the app execute synchronous blocking code inside request workers?
 
-Không tăng maxThreads/DB pool hàng loạt khi chưa đo, vì hệ thống có thể tệ hơn.
+Do not raise `maxThreads`/DB pool in bulk before measuring, as the system can worsen.
 
-### 26.3. Properties từ blog Boot 3.5 bị bỏ qua ở Boot 4.2
+### 26.3. Properties from a Boot 3.5 Blog Are Ignored in Boot 4.2
 
-Kiểm tra exact key ở Boot 4.2 appendix, deprecated list và configprops. Ví dụ `server.forward-headers-strategy` đã được thay bởi `server.request.header.forwarded.strategy`; `server.tomcat.redirect-context-root` đã chuyển dưới `server.tomcat.servlet.*`.
+Check the exact key in the Boot 4.2 appendix, deprecated list, and `configprops`. For instance, `server.forward-headers-strategy` was replaced by `server.request.header.forwarded.strategy`; `server.tomcat.redirect-context-root` moved under `server.tomcat.servlet.*`.
 
-Sửa tên, chạy integration tests proxy redirects, loại migrator sau khi hoàn tất. Đừng chỉ tin IDE autocomplete nếu resolved build version khác.
+Fix the names, run proxy redirect integration tests, and remove the migrator once done. Do not trust IDE autocomplete blindly if the resolved build version differs.
 
-### 26.4. HTTP 400 sau upgrade
+### 26.4. HTTP 400 After Upgrade
 
-Phân loại:
+Categorize:
 
-- Headers quá lớn: `server.max-http-request-header-size`.
-- Form/query có quá nhiều parameters: `server.tomcat.max-parameter-count` (default Boot 4.2 khác 3.5).
-- Multi-part parts quá nhiều: `server.tomcat.max-part-count`.
-- Invalid path/query chars: client chưa encode URI.
-- Proxy body/header limit khác backend.
+- Oversized headers: `server.max-http-request-header-size`.
+- Form/query with too many parameters: `server.tomcat.max-parameter-count` (Boot 4.2 default differs from 3.5).
+- Too many multipart parts: `server.tomcat.max-part-count`.
+- Invalid path/query characters: client sent unencoded URIs.
+- Proxy body/header limit differs from backend.
 
-Đọc Tomcat access logs và Spring controller logs để xác định request bị từ chối **trước hay sau MVC**. Không nới toàn bộ parser limits để che một client bug.
+Read Tomcat access logs and Spring controller logs to see whether the request was rejected **before or after MVC**. Do not relax all parser limits just to hide a client bug.
 
-### 26.5. Boot Actuator không truy cập được
+### 26.5. Boot Actuator Is Unreachable
 
-Có thể thiếu dependency Actuator, endpoint chưa được expose, security rules chặn, management port/address khác, context path sai hoặc probe tới public proxy không route management endpoint.
+Possible causes: missing Actuator dependency, endpoint not exposed, blocked by security rules, different management port/address, wrong context path, or probes hitting a public proxy that does not route management endpoints.
 
-Không mở `management.endpoints.web.exposure.include=*` công khai để “debug nhanh”. Dùng least privilege, firewall, TLS và chỉ mở endpoints cần thiết.
+Never open `management.endpoints.web.exposure.include=*` publicly for "quick debugging." Use least privilege, firewalls, TLS, and expose only required endpoints.
 
-### 26.6. Access logs không xuất hiện
+### 26.6. Access Logs Do Not Appear
 
-- `server.tomcat.accesslog.enabled` có bật không?
-- App embedded hay WAR external?
-- Directory dựa trên `server.tomcat.basedir` nào, filesystem có writable không?
-- Log writer có permission/disk space không?
-- Pattern và collector path có khớp không?
-- External Host đã có AccessLogValve khác chưa?
-- Logs có đang bị giữ trong ephemeral temp path không?
+- Is `server.tomcat.accesslog.enabled` enabled?
+- Is the app embedded or an external WAR?
+- Which `server.tomcat.basedir` is the directory relative to, and is the filesystem writable?
+- Does the log writer have permissions/disk space?
+- Do pattern and collector path match?
+- Does the external Host already define another `AccessLogValve`?
+- Are logs sitting inside an ephemeral temp path?
 
-Không tự xóa/kéo logs nhạy cảm ra ngoài môi trường được phê duyệt.
+Do not delete or pull sensitive logs outside approved environments.
 
-### 26.7. Session cookie không hoạt động qua HTTPS proxy
+### 26.7. Session Cookies Fail Through an HTTPS Proxy
 
-- Secure/SameSite/Path/Domain có phù hợp không?
-- Forwarded proto xử lý đúng chưa?
-- Context path của embedded hoặc WAR external có đúng không?
-- LB sticky/session replication/external store đã được cấu hình chưa?
-- Key/cookie name có trùng với app khác trên cùng domain không?
-- Browser có chặn third-party cookie hay policy SameSite quá chặt không?
+- Are `Secure`/`SameSite`/`Path`/`Domain` appropriate?
+- Is forwarded proto handled correctly?
+- Is the embedded or external WAR context path right?
+- Is LB stickiness/session replication/external store configured?
+- Do key/cookie names collide with another app on the same domain?
+- Are browsers blocking third-party cookies or enforcing stricter SameSite rules?
 
-HTTP 200 không có nghĩa session continuity; thử bằng cùng cookie jar và marker.
+HTTP 200 does not prove session continuity; test with a shared cookie jar and marker.
 
-### 26.8. Graceful shutdown vẫn gây 502/504
+### 26.8. Graceful Shutdown Still Causes 502/504
 
-- LB đã ngừng đưa **new requests** tới instance trước SIGTERM chưa?
-- Kubernetes endpoint removal/termination grace có đủ không?
-- `spring.lifecycle.timeout-per-shutdown-phase` có đủ cho in-flight tasks không?
-- Có WebSocket/SSE/live uploads không?
-- SIGTERM có đến đúng Java process PID 1 không?
-- DB/broker consumers có stop/commit/rollback an toàn không?
-- Replacement node có warm-up/readiness đúng không?
+- Did the LB stop sending **new requests** to the instance before SIGTERM?
+- Are Kubernetes endpoint removal and termination grace sufficient?
+- Is `spring.lifecycle.timeout-per-shutdown-phase` enough for in-flight tasks?
+- Are there open WebSockets/SSE/live uploads?
+- Does SIGTERM reach Java PID 1 directly?
+- Do DB/broker consumers stop/commit/rollback cleanly?
+- Do replacement nodes have proper warm-up/readiness?
 
-Dùng rolling drain/canary với error-budget metric, không chỉ nhìn process exit code.
+Use rolling drain/canary with error-budget metrics rather than watching only process exit codes.
 
-## 27. Production review: mẫu cấu hình Boot 4.2 sau khi đã xác minh
+## 27. Production Review: Boot 4.2 Config Sample After Verification
 
-### 27.1. Ví dụ triển khai qua reverse proxy nội bộ
+### 27.1. Example Deployment Behind an Internal Reverse Proxy
 
-Giả sử:
+Assume:
 
 ```text
 Internet clients -> HTTPS ingress -> HTTP/1.1 Tomcat embedded :8080
@@ -1640,7 +1640,7 @@ Session via external store or stateless identity
 Management port only on private admin network
 ```
 
-YAML minh họa (các giới hạn phải được benchmark):
+Illustrative YAML (limits must be benchmarked):
 
 ```yaml
 spring:
@@ -1703,25 +1703,25 @@ management:
       show-details: never
 ```
 
-Những dòng ở đây không phải copy-ready production config. Phải kiểm tra:
+These lines are not a copy-ready production config. You must verify:
 
-- Ingress CIDRs và header sanitize; policy `native` đúng chỉ khi proxy trust được khóa.
-- Backend port chỉ reachable từ ingress; nếu hop backend không tin cậy cần TLS/mTLS.
-- Paths/redirect/cookies sau HTTPS termination.
-- Access log directory writable, có collector và policy dữ liệu.
-- JDBC thread/pool capacity và latency khi mất một instance.
-- Session store hoặc token model bên ngoài.
-- Readiness/probes và shutdown grace ở orchestration layer.
-- Header/form limits đáp ứng contract khách hàng hợp lệ.
-- Root/management endpoints không public.
+- Ingress CIDRs and header sanitization; `native` policy is only safe when proxy trust is locked down.
+- Backend port is reachable only from ingress; if the backend hop is untrusted, use TLS/mTLS.
+- Paths/redirects/cookies after HTTPS termination.
+- Writable access log directory, collector, and data retention policy.
+- JDBC thread/pool capacity and latency when one instance fails.
+- External session store or token model.
+- Readiness/probes and shutdown grace at the orchestration layer.
+- Header/form limits supporting legitimate client contracts.
+- Root/management endpoints are not public.
 
-### 27.2. Profile khác không nên copy một khối nguyên
+### 27.2. Do Not Copy One Block Verbatim Across Profiles
 
-Staging có thể đặt port hoặc logging level khác production; local có thể bind 127.0.0.1, production Pod thường cần lắng nghe Pod interface. Dùng profile-specific config để override có kiểm soát, kèm policy tránh bật verbose logs hoặc actuator env endpoint trên production.
+Staging may use a different port or logging level than production; local dev may bind `127.0.0.1`, whereas production Pods usually listen on the Pod interface. Use profile-specific config for controlled overrides, paired with policies preventing verbose logs or actuator `env` endpoints in production.
 
-### 27.3. Snapshot version cho mỗi release
+### 27.3. Version Snapshot for Every Release
 
-Để một người on-call về sau đối chiếu đúng docs, lưu metadata:
+So an on-call engineer can later check the exact docs, record metadata:
 
 ```text
 Spring Boot version: 4.2.0
@@ -1736,91 +1736,91 @@ Service/ingress routing: versioned manifest
 Relevant docs: /spring-boot/4.2/, /tomcat-11.0-doc/
 ```
 
-Không chỉ ghi “Spring Boot 4” hoặc “Tomcat latest”; khi sự cố xảy ra, minor/patch version có thể ảnh hưởng compatibility và CVE mitigation.
+Do not write just "Spring Boot 4" or "Tomcat latest"; during incidents, minor/patch versions affect compatibility and CVE mitigation.
 
-## 28. Checklist cấu hình và nâng cấp `server.*`
+## 28. `server.*` Configuration and Upgrade Checklist
 
-### Xác định version và quyền sở hữu
+### Identifying Versions and Ownership
 
-- [ ] Đã xác định chính xác Boot version từ build/runtime.
-- [ ] Đã xác định resolved Tomcat patch, JDK và Servlet spec.
-- [ ] Biết app chạy embedded JAR, executable WAR hay external WAR.
-- [ ] Đã mở docs có version đúng, không chỉ “latest”.
-- [ ] Có phân loại property chung/Servlet/Tomcat/Actuator.
-- [ ] Không áp `server.port` để cấu hình external Tomcat Connector.
-- [ ] Không dùng customizer embedded cho WAR external mà kỳ vọng hiệu lực.
-- [ ] Đã kiểm tra deprecated/renamed property khi nâng cấp.
-- [ ] Đã xem effective dependency tree và BOM/plugin compatibility.
+- [ ] Identified exact Boot version from build/runtime.
+- [ ] Identified resolved Tomcat patch, JDK, and Servlet spec.
+- [ ] Know whether the app runs as embedded JAR, executable WAR, or external WAR.
+- [ ] Opened version-pinned docs, not just "latest."
+- [ ] Classified common/Servlet/Tomcat/Actuator properties.
+- [ ] Not using `server.port` to configure an external Tomcat Connector.
+- [ ] Not relying on embedded customizers in an external WAR.
+- [ ] Checked deprecated/renamed properties when upgrading.
+- [ ] Inspected effective dependency tree and BOM/plugin compatibility.
 
-### HTTP Connector, networking và security
+### HTTP Connector, Networking, and Security
 
-- [ ] Port và bind address đúng với ingress/container network.
-- [ ] Context path/DispatcherServlet path/Controller mappings không chồng lặp.
-- [ ] Thông số threads/connections/backlog có benchmark/headroom.
-- [ ] Virtual threads có được bật không và thread settings còn hiệu lực không.
-- [ ] Phân biệt connection timeout, keep-alive và business timeout.
-- [ ] Header/form/multipart limits không nới quá mức.
-- [ ] HTTP/2 được xác minh ở đúng hop.
-- [ ] TLS terminate ở đúng layer, certificate/key được quản lý an toàn.
-- [ ] Forwarded headers chỉ được trust từ proxy đáng tin.
-- [ ] Không lộ management, JMX và Tomcat backend port public.
-- [ ] Session cookie Secure/HttpOnly/SameSite/Path phù hợp.
-- [ ] Compression/encoding/caching không phá contract hay tạo side effects.
+- [ ] Port and bind address align with ingress/container networking.
+- [ ] Context path/`DispatcherServlet` path/Controller mappings do not collide.
+- [ ] Thread/connection/backlog settings have benchmarks/headroom.
+- [ ] Checked whether virtual threads are enabled and whether thread settings still apply.
+- [ ] Distinguished connection timeout, keep-alive, and business timeouts.
+- [ ] Header/form/multipart limits are not overly permissive.
+- [ ] Verified HTTP/2 on the exact hop.
+- [ ] TLS terminates at the proper layer with securely managed certs/keys.
+- [ ] Forwarded headers are trusted only from trusted proxies.
+- [ ] Management, JMX, and backend Tomcat ports are not publicly exposed.
+- [ ] Session cookie `Secure`/`HttpOnly`/`SameSite`/`Path` are appropriate.
+- [ ] Compression/encoding/caching do not break contracts or introduce side effects.
 
-### Runtime verification
+### Runtime Verification
 
-- [ ] Biết active profiles và config data sources thực tế.
-- [ ] Đã đối chiếu Env origin/Configprops với runtime settings.
-- [ ] Đã xác minh actual listening socket/Connector port.
-- [ ] Đã đo context path, scheme, redirects, forwarded IP tại staging.
-- [ ] Đã xác minh session timeout/cookie và failover state.
-- [ ] Access logs ghi đúng status/latency unit, không rò secrets.
-- [ ] Có public 5xx, p95/p99, RPS và saturation dashboard.
-- [ ] Đã xác nhận các giá trị mặc định khác nhau giữa Boot 3.5/4.2.
-- [ ] Đã kiểm tra graceful shutdown với LB drain.
-- [ ] Có rollback và recorded config diff sau rollout.
+- [ ] Know active profiles and actual config data sources.
+- [ ] Cross-checked Env origin/Configprops against runtime settings.
+- [ ] Verified actual listening socket/Connector port.
+- [ ] Measured context path, scheme, redirects, and forwarded IPs in staging.
+- [ ] Verified session timeout/cookies and failover state.
+- [ ] Access logs record proper status/latency units without leaking secrets.
+- [ ] Have public 5xx, p95/p99, RPS, and saturation dashboards.
+- [ ] Confirmed default differences between Boot 3.5 and 4.2.
+- [ ] Tested graceful shutdown with LB drain.
+- [ ] Have rollback and recorded config diff after rollout.
 
 ### Migration 3.5 → 4.2
 
-- [ ] Thay `server.forward-headers-strategy` bằng `server.request.header.forwarded.strategy`.
-- [ ] Thay `server.tomcat.redirect-context-root` bằng `server.tomcat.servlet.redirect-context-root`.
-- [ ] Thay `server.tomcat.use-relative-redirects` bằng `server.tomcat.servlet.use-relative-redirects`.
-- [ ] Thay `server.tomcat.additional-tld-skip-patterns` bằng `server.tomcat.servlet.additional-tld-skip-patterns`.
-- [ ] Xem lại `server.servlet.encoding.*` và `spring.servlet.encoding.*`.
-- [ ] Kiểm tra `remoteip.internal-proxies` trust list/regex semantics.
-- [ ] Kiểm tra `max-parameter-count` default thay đổi (10000 → 1000).
-- [ ] Test redirect relative/absolute changes và OAuth/cookie flows.
-- [ ] Update package imports của Tomcat customizers cho Boot 4.2.
-- [ ] Test request parsing, multipart, client uploads và proxy.
-- [ ] Loại bỏ properties migrator sau khi hoàn thành chuyển đổi.
-- [ ] Đánh giá startup, health, shutdown, capacity và session continuity.
+- [ ] Replaced `server.forward-headers-strategy` with `server.request.header.forwarded.strategy`.
+- [ ] Replaced `server.tomcat.redirect-context-root` with `server.tomcat.servlet.redirect-context-root`.
+- [ ] Replaced `server.tomcat.use-relative-redirects` with `server.tomcat.servlet.use-relative-redirects`.
+- [ ] Replaced `server.tomcat.additional-tld-skip-patterns` with `server.tomcat.servlet.additional-tld-skip-patterns`.
+- [ ] Reviewed `server.servlet.encoding.*` and `spring.servlet.encoding.*`.
+- [ ] Verified `remoteip.internal-proxies` trust list/regex semantics.
+- [ ] Checked `max-parameter-count` default change (10000 → 1000).
+- [ ] Tested relative/absolute redirect changes and OAuth/cookie flows.
+- [ ] Updated Tomcat customizer package imports for Boot 4.2.
+- [ ] Tested request parsing, multipart, client uploads, and proxies.
+- [ ] Removed the properties migrator once migration is complete.
+- [ ] Evaluated startup, health, shutdown, capacity, and session continuity.
 
-## 29. Những điểm cần nhớ
+## 29. Key Takeaways
 
-1. `server.*` của Spring Boot là **lớp cấu hình** web server, không tự thay thế Apache Tomcat hoặc các file cấu hình của external container.
-2. Boot embedded và WAR external có **quyền sở hữu Connector/Context/TLS khác nhau**; trước khi chỉnh property phải xác định mode.
-3. Spring Boot 4.2.0 dùng Tomcat 11/Servlet 6.1; Boot 3.5.16 dùng Tomcat 10.1/Servlet 6.0 theo official system requirements.
-4. Luôn pin docs bằng version trong URL; property appendix, how-to, API, migration và Tomcat docs giải quyết các câu hỏi khác nhau.
-5. `server.port` không điều khiển external Tomcat; `server.servlet.context-path` không tự đặt tên Context khi WAR được container deploy.
-6. `server.tomcat.threads.max`, `max-connections` và `accept-count` là ba giới hạn khác nhau; 200 threads không đồng nghĩa 200 sockets.
-7. `connection-timeout` không phải timeout nghiệp vụ; `keep-alive-timeout` là chờ request HTTP tiếp theo.
-8. `server.http2.enabled=true` chỉ có hiệu lực khi đúng environment/protocol và không bảo đảm mọi hop đều HTTP/2.
-9. HTTPS tại LB đòi hỏi forwarded-proto/Host handling có trust boundary; không chấp nhận spoofed X-Forwarded headers.
-10. Spring Boot 4.2 dùng `server.request.header.forwarded.strategy` thay cho `server.forward-headers-strategy` của 3.5.
-11. Một số Tomcat properties chuyển vào `server.tomcat.servlet.*`; defaults như `max-parameter-count` và redirect behavior có thể thay đổi.
-12. Ở Boot 4.2, Servlet encoding filter dùng `spring.servlet.encoding.*`, khác `server.servlet.encoding.*` của Boot 3.5.
-13. Boot `server.ssl.bundle` và `server.ssl.*` điều khiển TLS inbound ở embedded server, không thay TLS config external Tomcat.
-14. `server.servlet.session.persistent=true` không tự tạo cluster HA; cần state architecture có chủ đích.
-15. `server.tomcat.accesslog.*` là Tomcat access log embedded, khác `logging.level.*` và proxy logs.
-16. `TomcatServletWebServerFactory` customizer là cho **embedded Tomcat**; API/import đúng Boot version.
-17. `server.shutdown=graceful` vẫn cần LB drain, deadline, readiness và cleanup của ứng dụng; hard crash là vấn đề khác.
-18. `/actuator/env` và `/actuator/configprops` giúp tìm nguồn config nhưng phải bảo vệ secrets và không thay runtime Connector inspection.
-19. Khóa sai/legacy có thể bị bỏ qua hoặc tạm hỗ trợ; startup success **không** là bằng chứng config có hiệu lực.
-20. Mọi thay đổi phải có **bằng chứng**: phiên bản, config source, unit, runtime observation, test và rollback.
+1. Spring Boot's `server.*` is a web server **configuration layer**; it does not replace Apache Tomcat or external container config files.
+2. Embedded Boot and external WARs have **different Connector/Context/TLS ownership**; identify the deployment mode before editing a property.
+3. Spring Boot 4.2.0 uses Tomcat 11/Servlet 6.1; Boot 3.5.16 uses Tomcat 10.1/Servlet 6.0 per official system requirements.
+4. Always pin docs by version in the URL; property appendices, how-tos, APIs, migrations, and Tomcat docs answer different questions.
+5. `server.port` does not control external Tomcat; `server.servlet.context-path` does not name the Context when a WAR is deployed by the container.
+6. `server.tomcat.threads.max`, `max-connections`, and `accept-count` are three separate limits; 200 threads does not mean 200 sockets.
+7. `connection-timeout` is not a business timeout; `keep-alive-timeout` waits for the next HTTP request.
+8. `server.http2.enabled=true` takes effect only in a compatible environment/protocol and does not guarantee every hop uses HTTP/2.
+9. HTTPS at the LB requires forwarded-proto/Host handling with a trust boundary; never accept spoofed `X-Forwarded` headers.
+10. Spring Boot 4.2 uses `server.request.header.forwarded.strategy` instead of 3.5's `server.forward-headers-strategy`.
+11. Several Tomcat properties moved into `server.tomcat.servlet.*`; defaults like `max-parameter-count` and redirect behavior can change.
+12. In Boot 4.2, the Servlet encoding filter uses `spring.servlet.encoding.*`, unlike Boot 3.5's `server.servlet.encoding.*`.
+13. Boot's `server.ssl.bundle` and `server.ssl.*` configure inbound TLS on the embedded server, not external Tomcat TLS.
+14. `server.servlet.session.persistent=true` does not provide cluster HA; intentional state architecture is required.
+15. `server.tomcat.accesslog.*` is embedded Tomcat's access log, distinct from `logging.level.*` and proxy logs.
+16. `TomcatServletWebServerFactory` customizers apply to **embedded Tomcat**; use API/imports matching the Boot version.
+17. `server.shutdown=graceful` still needs LB drain, deadlines, readiness, and app cleanup; hard crashes are a separate problem.
+18. `/actuator/env` and `/actuator/configprops` help locate config sources, yet secrets must be protected and they do not replace runtime Connector inspection.
+19. Invalid or legacy keys may be ignored or temporarily supported; startup success is **not** proof a config took effect.
+20. Every change needs **evidence**: version, config source, units, runtime observation, tests, and rollback.
 
-## Tài liệu tham chiếu chính thức và phạm vi phiên bản
+## Official References and Version Scope
 
-Những tên property, defaults và khác biệt đã được đối chiếu với tài liệu chính thức được công bố ngày **28/11/2026**. Các URLs cố định theo nhánh giúp người đọc tránh nhầm tài liệu khi Spring Boot có bản stable mới hơn. Khi dùng patch/feature release khác, kiểm tra lại release notes, dependency versions và deprecated property list trước khi áp dụng.
+Property names, defaults, and differences were verified against official documentation published as of **28/11/2026**. Branch-pinned URLs help avoid mixing docs when newer stable Spring Boot releases arrive. When using a different patch/feature release, recheck release notes, dependency versions, and deprecated property lists before applying.
 
 ### Spring Boot 4.2
 
@@ -1836,7 +1836,7 @@ Những tên property, defaults và khác biệt đã được đối chiếu v�
 - [Spring Boot 4.2 — SSL](https://docs.spring.io/spring-boot/4.2/reference/features/ssl.html)
 - [Spring Boot 4.2 — Dependency Versions](https://docs.spring.io/spring-boot/4.2/appendix/dependency-versions/)
 
-### Spring Boot 3.5 để đối chiếu
+### Spring Boot 3.5 for Comparison
 
 - [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html)
 - [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/)
@@ -1853,5 +1853,3 @@ Những tên property, defaults và khác biệt đã được đối chiếu v�
 - [Apache Tomcat 11 — SSL/TLS Configuration](https://tomcat.apache.org/tomcat-11.0-doc/ssl-howto.html)
 - [Apache Tomcat 11 — Monitoring and JMX](https://tomcat.apache.org/tomcat-11.0-doc/monitoring.html)
 - [Apache Tomcat 10.1 — HTTP Connector Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html)
-
-

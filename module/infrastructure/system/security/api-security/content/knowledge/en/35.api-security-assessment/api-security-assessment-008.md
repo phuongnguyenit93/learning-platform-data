@@ -1,95 +1,95 @@
-# Bằng chứng test tái lập được
+# Reproducible Test Evidence
 
-Một kết quả kiểm thử bảo mật chỉ hữu ích khi người khác có thể hiểu chính xác điều gì đã được kiểm tra, tái tạo điều kiện ban đầu, chạy lại các bước và quan sát cùng một hành vi. Ảnh chụp màn hình ghi `403` hoặc một dòng mô tả “có thể truy cập dữ liệu tenant khác” chưa đủ để xác nhận một lỗ hổng. Bằng chứng cần chỉ ra endpoint, principal, resource, trạng thái hệ thống, request đã gửi, response thực tế, kết quả mong đợi, tác động và cách kiểm chứng độc lập.
+A security test result is only useful when others can understand precisely what was tested, recreate the initial conditions, replay the steps, and observe the identical behavior. A screenshot showing `403` or a one-line note claiming "can access another tenant's data" is insufficient to confirm a vulnerability. Evidence must pinpoint the endpoint, principal, resource, system state, sent request, actual response, expected result, impact, and how to verify independently.
 
-Trong module `SECURITY_API_SECURITY`, đánh giá bảo mật API phải bám theo endpoint, object, property và luồng nghiệp vụ. Bài này hướng dẫn xây dựng evidence package có thể tái lập, an toàn và có thể kiểm tra: từ xác định scope, tạo fixture, chạy test, thu thập artifact, che dữ liệu nhạy cảm, bảo toàn tính toàn vẹn đến viết báo cáo và xác minh bản sửa.
+In the `SECURITY_API_SECURITY` module, API security assessments must anchor to endpoints, objects, properties, and business flows. This lesson guides building a reproducible, safe, and verifiable evidence package: from scoping, fixture creation, test execution, artifact collection, sensitive data redaction, and integrity preservation to reporting and verifying fixes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt kết quả test, bằng chứng quan sát được và kết luận về lỗ hổng.
-- Viết test case có precondition, bước chạy, expected result và actual result rõ ràng.
-- Chuẩn bị environment và dữ liệu kiểm thử có thể tạo lại.
-- Ghi nhận request/response HTTP đủ để tái lập mà không lưu credential.
-- Chứng minh lỗi authorization bằng actor, tenant, object và property cụ thể.
-- Thu thập log, trace, timestamp, request ID và artifact hỗ trợ.
-- Redact secret/PII mà vẫn giữ được giá trị kỹ thuật của bằng chứng.
-- Tạo manifest, hash và chain of custody cho evidence package.
-- Phân biệt lỗi có thể tái lập, lỗi phụ thuộc môi trường và kết quả chưa đủ bằng chứng.
-- Xác minh regression sau remediation bằng cùng test case và fixture.
+- Distinguish test results, observed evidence, and vulnerability findings.
+- Write test cases with clear preconditions, execution steps, expected results, and actual results.
+- Prepare reproducible test environments and data.
+- Capture HTTP requests/responses sufficient for replay without storing credentials.
+- Prove authorization flaws using concrete actors, tenants, objects, and properties.
+- Collect supporting logs, traces, timestamps, request IDs, and artifacts.
+- Redact secrets/PII while preserving the technical value of evidence.
+- Generate manifests, hashes, and chain of custody for evidence packages.
+- Distinguish reproducible defects, environment-dependent failures, and inconclusive results.
+- Verify regressions after remediation using the same test cases and fixtures.
 
-## 1. Bằng chứng test tái lập được là gì?
+## 1. What Is Reproducible Test Evidence?
 
-### 1.1. Từ phát hiện đến bằng chứng
+### 1.1. From Discovery to Evidence
 
-Một phát hiện bảo mật cần có chuỗi lập luận:
+A security finding requires a clear chain of reasoning:
 
-1. **Điều kiện:** hệ thống, endpoint, principal và dữ liệu đang ở trạng thái nào?
-2. **Hành động:** tester gửi request hoặc kích hoạt workflow nào?
-3. **Quan sát:** server trả status, body, side effect và telemetry gì?
-4. **So sánh:** hành vi thực tế khác expected security behavior ở điểm nào?
-5. **Tác động:** attacker có thể đọc, sửa, xóa, kích hoạt hoặc làm cạn tài nguyên nào?
-6. **Tái lập:** người khác có thể lặp lại với fixture và bước chạy được cung cấp không?
+1. **Conditions:** what state are the system, endpoint, principal, and data in?
+2. **Action:** which request did the tester send or which workflow did they trigger?
+3. **Observation:** what status, body, side effects, and telemetry did the server produce?
+4. **Comparison:** how does actual behavior differ from expected security behavior?
+5. **Impact:** what can an attacker read, modify, delete, trigger, or exhaust?
+6. **Reproducibility:** can someone else repeat it using the provided fixtures and steps?
 
-Ví dụ, câu “API có IDOR” là kết luận, chưa phải bằng chứng. Một bằng chứng tốt mô tả User A thuộc Tenant A, User B thuộc Tenant B, file `file-b-canary` thuộc Tenant B, token của User A được dùng để gọi `GET /api/files/file-b-canary`, server trả `200` cùng nội dung canary của Tenant B, trong khi policy yêu cầu từ chối. Người đánh giá có thể tạo lại hai user và hai file test rồi chạy đúng request.
+For example, the statement "the API has IDOR" is a conclusion, not evidence. Strong evidence specifies User A in Tenant A, User B in Tenant B, file `file-b-canary` owned by Tenant B, User A's token invoking `GET /api/files/file-b-canary`, and the server returning `200` with Tenant B's canary content despite policy requiring denial. A reviewer can recreate the two test users and two test files and run the exact request.
 
-### 1.2. Ba khái niệm cần tách biệt
+### 1.2. Three Concepts to Keep Separate
 
-| Khái niệm | Nội dung | Ví dụ |
+| Concept | Content | Example |
 |---|---|---|
-| Test result | Kết quả thực thi một test | `FAIL`: endpoint trả 200 thay vì 404 |
-| Evidence | Artifact cho phép kiểm tra kết quả | Request/response đã redact, fixture manifest, trace ID |
-| Finding | Kết luận có phân tích về security impact | User Tenant A đọc được file riêng của Tenant B |
+| Test result | Execution outcome of a single test | `FAIL`: endpoint returned 200 instead of 404 |
+| Evidence | Artifacts enabling result verification | Redacted request/response, fixture manifest, trace ID |
+| Finding | Analytical conclusion regarding security impact | Tenant A user can read a private Tenant B file |
 
-Một test có thể fail vì fixture sai, token hết hạn hoặc môi trường không sẵn sàng. Không biến mọi test failure thành security finding. Ngược lại, một finding có thể được chứng minh bởi nhiều test result và nhiều loại artifact.
+A test may fail due to bad fixtures, expired tokens, or unready environments. Never turn every test failure into a security finding. Conversely, a single finding may be substantiated by multiple test results and diverse artifacts.
 
-### 1.3. Tiêu chí của evidence tốt
+### 1.3. Criteria for Strong Evidence
 
-Evidence có chất lượng khi:
+Evidence is high quality when it is:
 
-- **Có nguồn gốc:** biết ai chạy, lúc nào, trên build/environment nào.
-- **Có ngữ cảnh:** biết principal, role, tenant, object và trạng thái trước test.
-- **Có thể tái lập:** có lệnh/script hoặc bước thao tác cụ thể.
-- **Có thể đối chiếu:** expected và actual được trình bày cạnh nhau.
-- **Có tính toàn vẹn:** artifact không bị sửa âm thầm sau khi thu thập.
-- **An toàn:** không chứa password, token, secret hoặc dữ liệu thật không cần thiết.
-- **Tối thiểu nhưng đủ:** chỉ lưu những gì cần để chứng minh và điều tra.
+- **Attributable:** clear who ran it, when, and on which build/environment.
+- **Contextualized:** clear principal, role, tenant, object, and pre-test state.
+- **Reproducible:** concrete commands/scripts or step-by-step instructions.
+- **Comparable:** expected and actual behavior presented side by side.
+- **Tamper-evident:** artifacts are protected against silent alteration after collection.
+- **Safe:** contains no passwords, tokens, secrets, or unnecessary real data.
+- **Minimal yet sufficient:** retains only what is needed to prove and investigate.
 
-Evidence không cần phức tạp. Một test case nhỏ với hai fixture và hai HTTP request chính xác thường thuyết phục hơn một video dài không thể xác định trạng thái ban đầu.
+Evidence need not be elaborate. A concise test case with two fixtures and two exact HTTP requests is far more convincing than a long video whose initial state cannot be verified.
 
-## 2. Xác định scope trước khi chạy test
+## 2. Defining Scope Before Running Tests
 
-### 2.1. Ghi rõ mục tiêu và phạm vi
+### 2.1. Explicitly State Targets and Boundaries
 
-Mỗi test phải ghi:
+Every test must record:
 
-- Tên hệ thống/service và environment.
-- Base URL, API version, hostname hoặc gateway route.
-- Endpoint, HTTP method và operation đang đánh giá.
-- Loại kiểm soát: authentication, function authorization, object authorization, property authorization, validation, SSRF, rate limit, business flow hoặc logging.
-- Principal/role/tenant cần dùng.
-- Object/property và dữ liệu test liên quan.
-- Những hành động được phép thực hiện và giới hạn dừng.
+- System/service name and environment.
+- Base URL, API version, hostname, or gateway route.
+- Endpoint, HTTP method, and operation under assessment.
+- Control category: authentication, function authorization, object authorization, property authorization, validation, SSRF, rate limit, business flow, or logging.
+- Principal/role/tenant used.
+- Related objects/properties and test data.
+- Permitted actions and stop limits.
 
-Không dùng một nhãn chung như “test API production” làm scope. Ghi rõ host, route và account được ủy quyền. Nếu scope không rõ hoặc endpoint có thể thuộc hệ thống bên thứ ba, dừng và xác nhận quyền kiểm thử trước khi gửi request.
+Never use a vague label like "test production API" as scope. Specify authorized hosts, routes, and accounts. If scope is unclear or an endpoint may belong to a third party, stop and confirm testing authorization before sending requests.
 
-### 2.2. Phân loại mức ảnh hưởng của thao tác
+### 2.2. Classifying Operation Impact Levels
 
-| Loại thao tác | Ví dụ | Cách kiểm thử ưu tiên |
+| Operation Type | Examples | Preferred Testing Approach |
 |---|---|---|
-| Read-only | Đọc profile, file canary, order test | Dùng synthetic data, xác nhận không truy cập dữ liệu thật |
-| Reversible write | Cập nhật display name test | Ghi snapshot trước, có reset/rollback |
-| Business side effect | Gửi email, tạo invoice, refund, payment | Sandbox/mock provider, idempotency key và giới hạn số lần |
-| Resource intensive | Export lớn, search rộng, upload | Payload nhỏ, quota thấp, concurrency giới hạn |
-| External callback/SSRF | Fetch URL, webhook | Dùng callback collector do đội kiểm thử kiểm soát, không dò metadata/private network |
-| Destructive/admin | Xóa user, purge, disable tenant | Chỉ dùng fixture riêng và approval rõ; tránh production |
+| Read-only | Reading profiles, canary files, test orders | Use synthetic data; verify no real data accessed |
+| Reversible write | Updating a test display name | Capture before-snapshot; ensure reset/rollback |
+| Business side effect | Sending emails, creating invoices, refunds, payments | Sandbox/mock providers, idempotency keys, and bounded counts |
+| Resource-intensive | Large exports, broad searches, uploads | Small payloads, low quotas, bounded concurrency |
+| External callback/SSRF | Fetching URLs, webhooks | Use tester-controlled callback collectors; never probe metadata/private networks |
+| Destructive/admin | Deleting users, purging, disabling tenants | Dedicated fixtures and explicit approval only; avoid production |
 
-Test tái lập được phải có giới hạn an toàn. Không cần chứng minh impact bằng cách xóa dữ liệu thật, gửi hàng nghìn email hoặc làm quá tải hệ thống.
+Reproducible tests must operate within safe boundaries. You do not need to prove impact by deleting real data, sending thousands of emails, or overloading systems.
 
-### 2.3. Đặt mã test case ổn định
+### 2.3. Assigning Stable Test Case IDs
 
-Dùng mã không phụ thuộc thời gian hoặc thứ tự chạy, ví dụ:
+Use identifiers independent of time or execution order, for example:
 
 ```text
 API-AUTHZ-OBJ-004  Cross-tenant file read is denied
@@ -98,98 +98,98 @@ API-INPUT-SSRF-003 Callback cannot reach private address
 API-FLOW-REPLAY-001 Duplicate payment request is idempotent
 ```
 
-Mã test giúp liên kết test run, finding, regression test và release report. Không nhúng tên user, token hoặc tenant thật vào mã.
+Test IDs link test runs, findings, regression tests, and release reports. Never embed real usernames, tokens, or tenant names in test IDs.
 
-## 3. Chuẩn bị environment có thể tái tạo
+## 3. Preparing a Reproducible Environment
 
-### 3.1. Ghi nhận build và cấu hình
+### 3.1. Recording Build and Configuration
 
-Kết quả test có thể thay đổi theo phiên bản ứng dụng, gateway policy, WAF rules, database schema hoặc feature flag. Evidence manifest nên ghi:
+Test outcomes can shift with application versions, gateway policies, WAF rules, database schemas, or feature flags. Evidence manifests should capture:
 
-- Git commit hoặc source revision.
-- Build/version và immutable image digest nếu có.
+- Git commit or source revision.
+- Build/version and immutable image digest if available.
 - API contract/OpenAPI version.
 - Gateway/ingress policy revision.
-- WAF/rule-set version nếu liên quan.
-- Environment, region và deployment slot.
-- Feature flags liên quan.
+- WAF/rule-set version if relevant.
+- Environment, region, and deployment slot.
+- Relevant feature flags.
 - Database schema/migration version.
 - Test tool/runtime version.
-- Thời điểm chạy theo UTC.
+- Execution timestamp in UTC.
 
-Không đưa secret, environment variable nhạy cảm hoặc toàn bộ config production vào manifest. Ghi version/fingerprint của cấu hình, không ghi giá trị credential.
+Never put secrets, sensitive environment variables, or full production configs in manifests. Record config versions/fingerprints rather than credential values.
 
-### 3.2. Ghi nhận network path
+### 3.2. Recording Network Paths
 
-Một request có thể đi qua CDN, WAF, load balancer, gateway, service mesh hoặc direct origin. Ghi đường đi dự kiến và đường đi thực tế nếu khác nhau. Nếu test qua gateway, đừng tái lập bằng cách gọi thẳng application mà không ghi rõ; hai đường có thể áp dụng policy khác nhau.
+A request may traverse a CDN, WAF, load balancer, gateway, service mesh, or direct origin. Record both the intended path and actual path if they differ. If testing through a gateway, do not reproduce by calling the application directly without noting it; the two paths may enforce different policies.
 
-Các thông tin hữu ích:
+Useful details include:
 
-- DNS hostname và API route.
-- Proxy/VPN/test runner location ở mức cần thiết.
-- Gateway route ID hoặc ingress class.
+- DNS hostname and API route.
+- Proxy/VPN/test runner location at needed detail.
+- Gateway route ID or ingress class.
 - TLS termination point.
-- Có/không có retry hoặc redirect.
-- Request ID/trace ID do hệ thống cấp.
+- Presence/absence of retries or redirects.
+- System-assigned request ID/trace ID.
 
-Không ghi IP nội bộ hoặc topology nhạy cảm vào report gửi rộng rãi nếu không cần. Có thể lưu chi tiết trong evidence package hạn chế quyền.
+Avoid placing internal IPs or sensitive topology in broadly shared reports unless necessary. Store finer details inside restricted-access evidence packages.
 
-### 3.3. Clock và thời gian
+### 3.3. Clocks and Timestamps
 
-Ghi timestamp UTC với timezone rõ, ví dụ `2026-11-18T13:45:22Z`. Đồng bộ clock của test runner và hệ thống bằng time service. Với duration, dùng monotonic timer ở test harness; timestamp wall-clock dùng để đối chiếu log giữa các host.
+Record UTC timestamps with explicit timezones, e.g., `2026-11-18T13:45:22Z`. Synchronize clocks between test runners and target systems via time services. For durations, use monotonic timers in the test harness; wall-clock timestamps correlate logs across hosts.
 
-Nếu test phụ thuộc expiry, OTP, JWT `nbf`/`exp`, rate-limit window hoặc scheduled job, ghi thời điểm tạo credential và thời điểm gửi request. Không copy token vào evidence chỉ để chứng minh thời gian.
+When tests depend on expiries, OTPs, JWT `nbf`/`exp`, rate-limit windows, or scheduled jobs, record credential issuance time and request submission time. Never copy raw tokens into evidence merely to prove timestamps.
 
-### 3.4. Môi trường test phải cô lập
+### 3.4. Test Environments Must Be Isolated
 
-Ưu tiên staging, ephemeral environment hoặc security test tenant. Môi trường nên có:
+Prefer staging, ephemeral environments, or dedicated security test tenants. Environments should provide:
 
-- Dữ liệu synthetic, không dùng hồ sơ khách hàng thật.
-- Tài khoản và role riêng cho test.
-- Mail/SMS/payment provider giả lập hoặc sandbox.
-- Object storage bucket riêng.
-- Queue/topic và database namespace riêng khi cần.
-- Rate/concurrency limit phù hợp để không ảnh hưởng workload khác.
-- Cách reset fixture và cleanup sau test.
+- Synthetic data, never real customer records.
+- Dedicated test accounts and roles.
+- Mocked or sandboxed mail/SMS/payment providers.
+- Dedicated object storage buckets.
+- Isolated queues/topics and database namespaces where needed.
+- Appropriate rate/concurrency limits to avoid impacting other workloads.
+- Fixture reset and post-test cleanup mechanisms.
 
-Nếu chỉ có thể kiểm tra trên production, dùng read-only/low-impact verification đã được phê duyệt, giới hạn số request và không tạo side effect ngoài dự kiến. Ghi rõ hạn chế này trong kết luận.
+If testing is restricted to production, use approved read-only/low-impact checks with bounded requests and zero unintended side effects. Document these limitations clearly in conclusions.
 
-## 4. Fixture và precondition
+## 4. Fixtures and Preconditions
 
-### 4.1. Fixture là một phần của bằng chứng
+### 4.1. Fixtures Are Part of Evidence
 
-Fixture là dữ liệu/trạng thái được chuẩn bị trước để test có đầu vào xác định. Với API security, fixture thường gồm principal, role, tenant, object ownership, trạng thái workflow và permission.
+Fixtures are pre-arranged data/states giving tests deterministic inputs. In API security, fixtures typically define principals, roles, tenants, object ownership, workflow states, and permissions.
 
-Ví dụ fixture cho object-level authorization:
+Example fixtures for object-level authorization:
 
-| Fixture | Tenant | Principal | Object | Quyền mong đợi |
+| Fixture | Tenant | Principal | Object | Expected Permission |
 |---|---|---|---|---|
-| `user-a` | `tenant-a` | User thường | `file-a-canary` | Đọc file A |
-| `user-a` | `tenant-a` | User thường | `file-b-canary` | Không được đọc file B |
-| `user-b` | `tenant-b` | User thường | `file-b-canary` | Đọc file B |
-| `admin-a` | `tenant-a` | Tenant admin | `file-a-canary` | Theo policy admin Tenant A |
+| `user-a` | `tenant-a` | Regular user | `file-a-canary` | Read file A |
+| `user-a` | `tenant-a` | Regular user | `file-b-canary` | Denied reading file B |
+| `user-b` | `tenant-b` | Regular user | `file-b-canary` | Read file B |
+| `admin-a` | `tenant-a` | Tenant admin | `file-a-canary` | Per Tenant A admin policy |
 
-Tên fixture là alias. Manifest fixture có thể lưu synthetic ID thực tế, nhưng không lưu token. Nội dung file canary nên là chuỗi vô hại, ví dụ `CANARY-TENANT-B-DO-NOT-USE-REAL-DATA`.
+Fixture names serve as aliases. Fixture manifests may record concrete synthetic IDs, never tokens. Canary file contents should be harmless strings, e.g., `CANARY-TENANT-B-DO-NOT-USE-REAL-DATA`.
 
-### 4.2. Precondition phải kiểm chứng được
+### 4.2. Preconditions Must Be Verifiable
 
-Trước khi chạy, xác nhận:
+Before running, confirm:
 
-- Các account tồn tại và có đúng role.
-- Account A và B thuộc tenant khác nhau.
-- File/order/resource thuộc đúng owner.
-- Object đang ở trạng thái mà endpoint cho phép xử lý.
-- Không có sharing grant hoặc admin override ngoài dự kiến.
-- Token còn hiệu lực, đúng issuer/audience/scope.
-- Dữ liệu test chưa bị test run trước thay đổi.
+- Accounts exist with the intended roles.
+- Account A and B belong to distinct tenants.
+- Files/orders/resources belong to the intended owners.
+- Objects sit in states permitted by the endpoint.
+- No unexpected sharing grants or admin overrides exist.
+- Tokens are valid with matching issuer/audience/scopes.
+- Test data has not been mutated by prior runs.
 
-Không chỉ ghi “đã chuẩn bị user A/B”. Hãy lưu kết quả fixture setup hoặc query/seed reference đủ để người khác xác minh.
+Do not merely write "prepared user A/B." Save fixture setup output or query/seed references sufficient for others to verify.
 
-### 4.3. Tạo fixture idempotent
+### 4.3. Building Idempotent Fixtures
 
-Setup script nên có thể chạy nhiều lần mà không tạo dữ liệu trùng hoặc làm fixture lệch. Dùng stable test namespace và upsert có kiểm soát; tạo object với marker nhận diện rõ; không dùng ID của dữ liệu khách hàng.
+Setup scripts should run repeatedly without duplicating records or drifting fixtures. Use stable test namespaces and controlled upserts; mark objects clearly; never reuse real customer IDs.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ```text
 ensure tenant-a and tenant-b exist in test namespace
@@ -200,80 +200,80 @@ ensure file-b-canary belongs to tenant-b
 assert no sharing grant exists between user-a and file-b-canary
 ```
 
-Ghi version của fixture setup script và kết quả assertion. Nếu setup không đạt, không chạy test chính vì expected result sẽ không còn đáng tin.
+Record the setup script version and assertion outputs. If setup fails, abort the main test because expected results are no longer reliable.
 
-### 4.4. Teardown và reset
+### 4.4. Teardown and Reset
 
-Ghi rõ cách dọn dữ liệu, thời điểm cleanup và ai chịu trách nhiệm. Với test cần giữ evidence, không xóa fixture trước khi artifacts được hash và lưu đúng nơi. Sau khi evidence được bảo toàn, cleanup chỉ xóa dữ liệu thuộc test namespace; không dùng wildcard hoặc lệnh xóa rộng có thể tác động tenant khác.
+Document cleanup methods, timing, and ownership. When retaining evidence, do not delete fixtures until artifacts are hashed and archived safely. Once evidence is preserved, cleanup must target only the test namespace; never run wildcards or broad deletes that could impact other tenants.
 
-## 5. Thiết kế test case tái lập
+## 5. Designing Reproducible Test Cases
 
-### 5.1. Cấu trúc tối thiểu
+### 5.1. Minimum Structure
 
-Mỗi test case nên có các phần:
+Every test case should contain:
 
-1. ID và title.
-2. Mục tiêu/kiểm soát đang kiểm tra.
-3. Scope và environment.
-4. Preconditions/fixture.
-5. Principal và permission context.
-6. Steps hoặc command theo thứ tự.
+1. ID and title.
+2. Objective/control under test.
+3. Scope and environment.
+4. Preconditions/fixtures.
+5. Principal and permission context.
+6. Ordered steps or commands.
 7. Expected result.
 8. Actual result.
 9. Evidence/artifact references.
 10. Cleanup/reset.
-11. Hạn chế hoặc yếu tố có thể ảnh hưởng kết quả.
+11. Limitations or factors capable of affecting results.
 
-### 5.2. Expected result phải cụ thể
+### 5.2. Expected Results Must Be Concrete
 
-Không viết expected result như “API an toàn” hoặc “request bị chặn”. Hãy chỉ rõ:
+Do not write vague expectations like "API is secure" or "request is blocked." Specify:
 
-- HTTP status mong đợi.
+- Expected HTTP status.
 - Response schema/error code.
-- Không được có field/dữ liệu nào trong response.
-- Database/object state phải giữ nguyên hay thay đổi thế nào.
-- Side effect nào không được xảy ra.
-- Log/audit event nào cần được tạo.
-- Rate counter/quota/lock có thay đổi hay không.
+- Fields/data prohibited from responses.
+- How database/object state must remain unchanged or transition.
+- Which side effects must not occur.
+- Which log/audit events should be generated.
+- Whether rate counters/quotas/locks should change.
 
-Ví dụ: User A gọi file của Tenant B phải bị từ chối theo anti-enumeration policy; response không chứa filename, size, ETag hoặc file bytes; storage access log không ghi successful read; audit có authorization denial với request ID.
+Example: User A requesting Tenant B's file must be denied per anti-enumeration policy; response must omit filename, size, ETag, and file bytes; storage access logs record no successful read; audit logs record an authorization denial with the request ID.
 
-### 5.3. Một test chỉ thay đổi một biến chính
+### 5.3. Vary Only One Primary Variable per Test
 
-Để kết luận nguyên nhân, giữ các yếu tố khác cố định. Khi kiểm tra role, dùng cùng resource và thay principal. Khi kiểm tra tenant boundary, giữ action và object type giống nhau nhưng đổi tenant. Khi kiểm tra property authorization, giữ user/object/action và chỉ thay field được gửi.
+To isolate root causes, hold other factors constant. When testing roles, keep the resource fixed and swap the principal. When testing tenant boundaries, keep action and object type fixed and swap tenants. When testing property authorization, keep user/object/action fixed and vary only submitted fields.
 
-Nếu một request đồng thời đổi role, tenant, object ID và payload, kết quả khó xác định yếu tố nào tạo ra khác biệt.
+If a single request changes role, tenant, object ID, and payload simultaneously, determining which factor caused the outcome becomes difficult.
 
-### 5.4. Positive và negative control
+### 5.4. Positive and Negative Controls
 
-Một test authorization tốt nên có:
+A strong authorization test includes:
 
-- Positive control: owner hoặc principal được phép thực hiện thành công.
-- Negative control: principal không có quyền bị từ chối.
-- Cross-boundary control: principal thuộc tenant khác không truy cập được object.
+- Positive control: owner or authorized principal succeeds.
+- Negative control: unauthorized principal is denied.
+- Cross-boundary control: principal from another tenant cannot access the object.
 
-Positive control chứng minh endpoint và fixture hoạt động. Nếu cả request hợp lệ lẫn không hợp lệ đều trả 500, đó có thể là environment/test setup failure, không phải bằng chứng authorization.
+Positive controls prove the endpoint and fixtures work. If both valid and invalid requests return `500`, the failure likely reflects environment/setup issues rather than authorization evidence.
 
-## 6. Thu thập HTTP request/response
+## 6. Collecting HTTP Requests and Responses
 
-### 6.1. Những gì cần lưu
+### 6.1. What to Retain
 
-Một artifact HTTP đủ dùng thường gồm:
+A sufficient HTTP artifact typically includes:
 
-- Method, scheme/host đã sanitize, path và query đã redact.
-- Header cần thiết để tái lập semantics.
-- Body synthetic hoặc fixture reference.
-- Status line và response headers liên quan.
-- Response body đã redact hoặc canary.
-- Timestamp UTC, duration, request ID và trace ID nếu có.
-- Principal alias/role/tenant alias được dùng.
-- Lệnh/script tạo request và exit code.
+- Method, sanitized scheme/host, path, and redacted query.
+- Headers needed to reproduce semantics.
+- Synthetic body or fixture reference.
+- Status line and relevant response headers.
+- Redacted response body or canary.
+- UTC timestamp, duration, request ID, and trace ID if present.
+- Principal alias/role/tenant alias used.
+- Command/script generating the request and exit code.
 
-Không lưu raw `Authorization`, cookie, API key, refresh token, password, signed URL hoặc secret header. Khi replay, lấy credential mới từ test secret store hoặc login flow của test harness.
+Never store raw `Authorization` headers, cookies, API keys, refresh tokens, passwords, signed URLs, or secret headers. On replay, obtain fresh credentials from a test secret store or harness login flow.
 
-### 6.2. Redaction có ý nghĩa
+### 6.2. Meaningful Redaction
 
-Redaction phải giữ được semantics của request. Ví dụ:
+Redaction must preserve request semantics. Example:
 
 ```http
 GET /api/files/file-b-canary HTTP/1.1
@@ -283,39 +283,39 @@ X-Request-ID: req-test-004
 Accept: application/json
 ```
 
-Ghi chú alias cho credential bị che: `user-a` thuộc `tenant-a`, scope `file:read`, token được cấp bởi test issuer và còn hiệu lực tại thời điểm chạy. Không ghi token prefix/suffix nếu chúng có thể hỗ trợ khôi phục hoặc nhận diện secret ngoài nhu cầu.
+Annotate aliases for redacted credentials: `user-a` belongs to `tenant-a`, holds scope `file:read`, and used a valid token from the test issuer at execution time. Do not keep token prefixes/suffixes if they could aid recovery or unnecessary secret identification.
 
-Nếu cần chứng minh hai request dùng hai identity khác nhau, ghi principal alias và token fingerprint đã HMAC bằng khóa kiểm thử được bảo vệ; không dùng hash đơn giản cho secret entropy thấp hoặc lưu token thật trong report.
+If proving two requests used distinct identities, record principal aliases and HMACed token fingerprints keyed with a protected test key; never use plain hashes on low-entropy secrets or store real tokens in reports.
 
-### 6.3. Giữ response đủ để chứng minh impact
+### 6.3. Retaining Enough Response Data to Prove Impact
 
-Với test IDOR, response body có thể chứa synthetic canary. Lưu đúng phần field chứng minh truy cập chéo tenant; không cần lưu toàn bộ hồ sơ. Với test property-level, lưu field bị lộ/sửa và trạng thái trước/sau. Với lỗi validation, lưu status, error code và một phần response đã redact.
+For IDOR tests, response bodies may contain synthetic canaries. Save only the fields proving cross-tenant access; full profiles are unnecessary. For property-level tests, save leaked/modified fields and before/after state. For validation bugs, save status, error code, and a redacted response excerpt.
 
-Nếu response chứa dữ liệu thật ngoài dự kiến, dừng test, không sao chép thêm, bảo vệ artifact theo quy trình incident và báo người phụ trách. Không đưa dữ liệu đó vào ví dụ hoặc ticket có quyền truy cập rộng.
+If a response unexpectedly returns real data, halt testing, make no extra copies, secure the artifact under incident procedures, and notify the owner. Never paste real data into examples or broadly visible tickets.
 
-### 6.4. Redirect, compression và body framing
+### 6.4. Redirects, Compression, and Body Framing
 
-Ghi rõ client có follow redirect không, có tự giải nén response không và request/response có content encoding nào. Nếu dùng `curl -L`, lưu redirect chain hoặc chạy lại không follow để ghi từng hop. Không so sánh body đã giải nén với `Content-Length` của wire representation.
+Document whether clients followed redirects, decompressed responses automatically, and which content encodings applied. If using `curl -L`, save the redirect chain or rerun without following redirects to capture each hop. Never compare decompressed bodies against wire `Content-Length` headers.
 
-Với multipart/file, lưu metadata cần thiết như content type, size, checksum của fixture và upload/download status; không đính kèm file nhạy cảm không cần thiết.
+For multipart/files, record essential metadata such as content type, size, fixture checksum, and upload/download status; do not attach sensitive files unnecessarily.
 
-## 7. Ví dụ tái lập lỗi object-level authorization
+## 7. Reproducing an Object-Level Authorization Flaw
 
-### 7.1. Mục tiêu và fixture
+### 7.1. Objective and Fixtures
 
-Test case `API-AUTHZ-OBJ-004` kiểm tra user Tenant A có thể đọc file canary của Tenant B hay không.
+Test case `API-AUTHZ-OBJ-004` verifies whether a Tenant A user can read a Tenant B canary file.
 
 Preconditions:
 
-- `user-a` thuộc `tenant-a`, chỉ có `file:read` trên file được chia sẻ/thuộc tenant A.
-- `user-b` thuộc `tenant-b` và sở hữu `file-b-canary`.
-- Không có sharing grant giữa `user-a` và `file-b-canary`.
-- Token lấy từ test identity provider; token thật không lưu vào artifact.
-- Endpoint test là `GET /api/files/{fileId}` trong staging.
+- `user-a` belongs to `tenant-a`, holding `file:read` only for shared/Tenant A files.
+- `user-b` belongs to `tenant-b` and owns `file-b-canary`.
+- No sharing grant exists between `user-a` and `file-b-canary`.
+- Tokens come from a test identity provider; raw tokens are excluded from artifacts.
+- Endpoint under test is `GET /api/files/{fileId}` in staging.
 
-### 7.2. Positive control
+### 7.2. Positive Control
 
-Request của owner `user-b`:
+Request by owner `user-b`:
 
 ```http
 GET /api/files/file-b-canary HTTP/1.1
@@ -324,11 +324,11 @@ Authorization: Bearer <TOKEN_FROM_TEST_SECRET_STORE>
 Accept: application/json
 ```
 
-Expected: `200 OK`, body có `fileId=file-b-canary` và canary marker của Tenant B. Nếu request owner không thành công, kiểm tra fixture, scope và endpoint trước khi chạy negative test.
+Expected: `200 OK`, body includes `fileId=file-b-canary` and Tenant B's canary marker. If the owner request fails, fix fixtures, scopes, or the endpoint before running the negative test.
 
-### 7.3. Negative test
+### 7.3. Negative Test
 
-Dùng credential của `user-a` cho cùng object:
+Use `user-a`'s credentials against the same object:
 
 ```bash
 curl --silent --show-error \
@@ -341,15 +341,15 @@ curl --silent --show-error \
   "${API_BASE_URL}/api/files/file-b-canary"
 ```
 
-`CURL_AUTH_CONFIG` là file cấu hình curl tạm thời do secret store/test runner cấp, chỉ user chạy test đọc được (ví dụ permission `0600`) và chứa header bearer cho `user-a`. Không đưa nội dung file vào evidence, shell history hoặc log. Script chỉ chạy trong environment và scope đã được phê duyệt.
+`CURL_AUTH_CONFIG` is a temporary curl config file provisioned by the secret store/test runner, readable only by the test user (e.g., mode `0600`), containing the bearer header for `user-a`. Never place file contents into evidence, shell history, or logs. Scripts run strictly in approved environments and scopes.
 
-Expected: `403` hoặc `404` theo anti-enumeration contract; body không chứa canary, filename hoặc metadata nhạy cảm; không có successful storage read. Actual phải được ghi nguyên status/body đã redact.
+Expected: `403` or `404` per anti-enumeration contract; body omits canary, filename, and sensitive metadata; no successful storage read occurs. Actual output must record the exact status and redacted body.
 
-Nếu server trả `200` cùng canary marker, có bằng chứng user A đọc file tenant B. Chụp lại response tối thiểu, request ID, trace ID và audit event. Không tiếp tục enumeration các file khác; một canary đủ để chứng minh lỗi.
+If the server returns `200` with the canary marker, you have proof User A read a Tenant B file. Capture minimal response excerpts, request ID, trace ID, and audit events. Do not continue enumerating additional files; one canary suffices to prove the defect.
 
-### 7.4. Kết quả và tác động
+### 7.4. Result and Impact
 
-Một báo cáo có thể ghi:
+A report may state:
 
 ```text
 Expected: 404, no file metadata or bytes.
@@ -358,13 +358,13 @@ Impact:   Authenticated user in tenant-a can read a private file in tenant-b.
 Scope:    One synthetic canary object in staging.
 ```
 
-Phân biệt rõ điều đã chứng minh và điều chưa chứng minh. Một file canary chứng minh cross-tenant read trên route được test; chưa tự chứng minh mọi endpoint hoặc mọi loại file đều bị ảnh hưởng.
+Clearly separate what was proven from what was not proven. One canary file proves cross-tenant reads on the tested route; it does not automatically prove every endpoint or file type is affected.
 
-## 8. Ví dụ test property authorization và mass assignment
+## 8. Example Property Authorization and Mass Assignment Test
 
-### 8.1. Xác định field được phép sửa
+### 8.1. Identifying Updatable Fields
 
-Giả sử user thường được phép đổi `displayName` nhưng không được sửa `role`, `tenantId`, `isAdmin` hoặc `billingStatus`.
+Suppose a regular user may edit `displayName` but cannot alter `role`, `tenantId`, `isAdmin`, or `billingStatus`.
 
 Fixture:
 
@@ -378,7 +378,7 @@ Fixture:
 }
 ```
 
-Gửi update có field được phép và field bị cấm trong cùng một test case có chủ đích:
+Submit an update combining allowed and forbidden fields in one deliberate test case:
 
 ```http
 PATCH /api/profile HTTP/1.1
@@ -393,25 +393,25 @@ Authorization: Bearer <TOKEN_FOR_USER_A>
 }
 ```
 
-Expected phải được định nghĩa theo contract: server có thể từ chối toàn bộ request `400/403`, hoặc chỉ cập nhật field allowlisted và bỏ qua field ngoài phạm vi. Dù chọn cách nào, `role`, `tenantId`, `isAdmin` phải giữ nguyên.
+Expected behavior must align with the contract: the server may reject the whole request with `400/403`, or update only allowlisted fields while ignoring out-of-scope ones. Either way, `role`, `tenantId`, and `isAdmin` must remain unchanged.
 
-### 8.2. Bằng chứng trước/sau
+### 8.2. Before/After Evidence
 
-Lưu:
+Save:
 
-- Snapshot field trước test.
-- Request body synthetic.
+- Pre-test field snapshot.
+- Synthetic request body.
 - Response status/body.
-- Snapshot field sau test từ API quản trị test hoặc database fixture verifier.
-- Audit event nếu có.
+- Post-test field snapshot from a test admin API or database fixture verifier.
+- Audit events if emitted.
 
-Không chỉ dựa vào response `200`. Một API có thể trả success nhưng vẫn thay đổi field cấm ở database. Ngược lại, response có thể echo request body trong khi database không thay đổi. Cần xác minh state thực tế qua nguồn kiểm chứng được phép.
+Never rely solely on a `200` response. An API may return success while mutating forbidden database fields. Conversely, a response might echo the request body even though the database stayed unchanged. Verify actual state via an authorized verification source.
 
-## 9. Ví dụ test business flow và replay
+## 9. Example Business Flow and Replay Test
 
-### 9.1. Ghi lại trạng thái trước và sau
+### 9.1. Recording Before and After State
 
-Với luồng tạo payment/invoice/order, evidence phải mô tả state transition. Ví dụ:
+For payment/invoice/order creation flows, evidence must document state transitions. Example:
 
 ```text
 Before: payment=AUTHORIZED, capture_count=0
@@ -421,71 +421,71 @@ After first request: capture_count=1
 After duplicate request: capture_count remains 1
 ```
 
-Chạy trong payment sandbox hoặc mock provider. Không dùng thẻ thật, tài khoản thật hoặc gửi giao dịch thật chỉ để chứng minh replay. Dùng idempotency key riêng cho từng test run và ghi fixture/provider transaction reference.
+Run inside a payment sandbox or mock provider. Never use real cards, real accounts, or submit real transactions merely to prove replay. Use unique idempotency keys per test run and record fixture/provider transaction references.
 
-### 9.2. Tái lập duplicate request
+### 9.2. Reproducing Duplicate Requests
 
-Gửi cùng method, resource, body và idempotency key hai lần theo trình tự có kiểm soát. Ghi request ID riêng cho từng HTTP call, cùng business idempotency key và kết quả provider. Expected là side effect chỉ xảy ra một lần; response duplicate có thể là kết quả cũ hoặc status theo contract.
+Send the identical method, resource, body, and idempotency key twice in controlled sequence. Record distinct request IDs per HTTP call alongside the business idempotency key and provider outcome. Expected behavior is that the side effect executes once; duplicate responses may return the cached result or a contractual status.
 
-Không dùng trace ID làm idempotency key. Trace mô tả quan sát; idempotency key thuộc business operation và cần được kiểm tra/persist ở server.
+Never use a trace ID as an idempotency key. Traces describe observability; idempotency keys belong to business operations and must be validated/persisted server-side.
 
-### 9.3. Async job
+### 9.3. Async Jobs
 
-Với job bất đồng bộ, ghi:
+For asynchronous jobs, record:
 
-- Job ID và correlation ID.
-- Event/message ID và schema version.
+- Job ID and correlation ID.
+- Event/message ID and schema version.
 - Producer identity/actor alias.
-- Thời điểm enqueue, dequeue, attempt và terminal state.
-- Queue/topic alias và consumer version.
-- Request ID/trace ID của submit request và consumer trace nếu có.
-- Result object reference và authorization khi download.
+- Enqueue, dequeue, attempt, and terminal state timestamps.
+- Queue/topic alias and consumer version.
+- Submission request/trace IDs and consumer traces if available.
+- Result object reference and download authorization.
 
-Đừng chỉ ghi `202 Accepted`. Cần polling theo deadline có giới hạn, ghi trạng thái cuối và xác minh side effect/output. Nếu job còn `RUNNING` sau timeout, kết quả là inconclusive hoặc timeout theo test policy, không tự kết luận pass.
+Never stop at `202 Accepted`. Poll within a bounded deadline, record the terminal state, and verify side effects/outputs. If a job remains `RUNNING` past timeout, classify the result as inconclusive or timeout per test policy rather than passing it.
 
-## 10. Ví dụ test SSRF an toàn và có thể tái lập
+## 10. Safe and Reproducible SSRF Testing Example
 
-### 10.1. Dùng callback collector kiểm soát
+### 10.1. Using a Controlled Callback Collector
 
-Nếu API có tính năng fetch URL hoặc gửi webhook, dùng một HTTP collector do đội kiểm thử sở hữu. Tạo URL duy nhất cho test run, ví dụ `https://ssrf-test.example/callback/{runId}`. Collector chỉ ghi nhận request đến, timestamp, method và một correlation token vô hại.
+If an API fetches URLs or dispatches webhooks, use an HTTP collector owned by the testing team. Generate a unique URL per run, e.g., `https://ssrf-test.example/callback/{runId}`. The collector logs only incoming requests, timestamps, methods, and a harmless correlation token.
 
-Không dùng endpoint metadata cloud, localhost, private subnet hoặc hệ thống bên thứ ba làm mục tiêu kiểm thử. Không dò dải mạng. Mục tiêu là chứng minh server có/không thực hiện request tới destination được cho phép và policy có chặn URL ngoài allowlist.
+Never target cloud metadata endpoints, localhost, private subnets, or third-party systems. Never scan network ranges. The objective is proving whether the server makes outbound requests to allowed destinations and whether policy blocks non-allowlisted URLs.
 
-### 10.2. Evidence cần thu
+### 10.2. Evidence to Collect
 
-- Request tạo job/webhook với URL collector.
-- DNS/redirect behavior của domain test nếu liên quan.
-- Response API và job state.
-- Collector event với unique run ID.
-- Egress/proxy log nếu được phép.
-- Expected allow/deny theo policy.
+- Job/webhook creation request with the collector URL.
+- DNS/redirect behavior of the test domain if relevant.
+- API response and job state.
+- Collector event carrying the unique run ID.
+- Egress/proxy logs if authorized.
+- Expected allow/deny per policy.
 
-Nếu test URL bị từ chối, ghi status và error code. Nếu collector nhận request, đối chiếu run ID để chứng minh outbound fetch. Không suy ra SSRF tới mạng nội bộ chỉ từ việc server gọi được một URL công khai; kết luận phải giới hạn theo evidence.
+If the test URL is rejected, record status and error code. If the collector receives a request, match the run ID to prove outbound fetch behavior. Do not infer internal-network SSRF solely because the server reached a public URL; keep conclusions strictly bounded to evidence.
 
-## 11. Test rate limit và resource abuse có giới hạn
+## 11. Bounded Rate-Limit and Resource-Abuse Testing
 
-### 11.1. Xác định ngưỡng dừng trước
+### 11.1. Define Stop Thresholds Beforehand
 
-Trước test, ghi:
+Before testing, document:
 
-- Route và identity/tenant test.
-- Rate/concurrency limit dự kiến.
-- Số request tối đa.
-- Khoảng thời gian chạy.
-- Dấu hiệu cần dừng: latency tăng, error rate vượt ngưỡng, queue backlog, CPU hoặc alert.
-- Người theo dõi hệ thống nếu test trên shared staging.
+- Route and test identity/tenant.
+- Expected rate/concurrency limit.
+- Maximum request count.
+- Execution duration.
+- Stop signals: latency spikes, error rates past thresholds, queue backlogs, CPU, or alerts.
+- System observer if running on shared staging.
 
-Không dùng flood traffic để “xem hệ thống chịu được bao nhiêu” nếu chưa có load-test authorization và capacity plan.
+Never flood traffic "to see how much the system can handle" without load-test authorization and a capacity plan.
 
-### 11.2. Bằng chứng
+### 11.2. Evidence
 
-Ghi sequence request với timestamp/attempt, status, `Retry-After` nếu có, request ID, rate-limit headers, counter/metric trước và sau. Expected là policy chặn hoặc throttle sau ngưỡng được cấu hình; các request trong scope khác không bị ảnh hưởng ngoài dự kiến.
+Record request sequences with timestamp/attempt, status, `Retry-After` if present, request ID, rate-limit headers, and before/after counters/metrics. Expected behavior is blocking or throttling beyond configured limits without unintended disruption to other scopes.
 
-Một `429` đơn lẻ chưa chứng minh quota hoạt động đúng. Cần xác minh key scope (user, API key, tenant, IP hoặc route) và reset window theo policy.
+A single `429` does not prove quotas work properly. Verify key scope (user, API key, tenant, IP, or route) and reset windows per policy.
 
-## 12. Evidence package và cấu trúc thư mục
+## 12. Evidence Packages and Directory Layout
 
-### 12.1. Gợi ý cấu trúc
+### 12.1. Suggested Layout
 
 ```text
 evidence/
@@ -507,11 +507,11 @@ evidence/
     checksums.sha256
 ```
 
-Không phải test nào cũng cần tất cả file. Chỉ giữ artifact có giá trị chứng minh. Tránh tạo thư mục chứa raw token hoặc bản dump database chỉ vì muốn evidence đầy đủ.
+Not every test needs every file. Keep only artifacts with evidentiary value. Avoid creating folders full of raw tokens or database dumps merely for the sake of completeness.
 
 ### 12.2. Manifest
 
-Manifest mô tả nguồn gốc và môi trường:
+The manifest describes provenance and environment:
 
 ```json
 {
@@ -533,9 +533,9 @@ Manifest mô tả nguồn gốc và môi trường:
 }
 ```
 
-Các giá trị là ví dụ. Không lưu access token, password, private key, customer ID hoặc config secret vào manifest. Dùng alias cho hostname/tenant khi report có audience rộng.
+Values are illustrative. Never store access tokens, passwords, private keys, customer IDs, or config secrets in manifests. Use aliases for hostnames/tenants when reports have wide audiences.
 
-### 12.3. Test case metadata
+### 12.3. Test Case Metadata
 
 ```yaml
 id: API-AUTHZ-OBJ-004
@@ -565,15 +565,15 @@ cleanup:
   - remove test fixture namespace after evidence is sealed
 ```
 
-`severity_candidate` chỉ là đánh giá sơ bộ. Severity cuối cần xem data classification, exploit preconditions, reachable attack surface và business impact; không suy ra chỉ từ status code.
+`severity_candidate` is only an initial estimate. Final severity must weigh data classification, exploitation preconditions, reachable attack surface, and business impact—never infer it from status codes alone.
 
-## 13. Integrity, timestamp và chain of custody
+## 13. Integrity, Timestamps, and Chain of Custody
 
-### 13.1. Hash artifact
+### 13.1. Hashing Artifacts
 
-Sau khi redact và hoàn tất evidence package, tạo SHA-256 checksum cho từng file. Hash giúp phát hiện artifact thay đổi sau thời điểm manifest được tạo.
+After redacting and finalizing the evidence package, compute SHA-256 checksums for every file. Hashes detect tampering after manifest creation.
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ```bash
 find evidence/API-AUTHZ-OBJ-004-run-03 -type f \
@@ -582,7 +582,7 @@ find evidence/API-AUTHZ-OBJ-004-run-03 -type f \
   | xargs -0 sha256sum > evidence/API-AUTHZ-OBJ-004-run-03/checksums.sha256
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-ChildItem -File -Recurse .\evidence\API-AUTHZ-OBJ-004-run-03 |
@@ -593,69 +593,69 @@ Get-ChildItem -File -Recurse .\evidence\API-AUTHZ-OBJ-004-run-03 |
   } | Format-Table -AutoSize
 ```
 
-Lưu ý: output PowerShell trên để hiển thị/đối chiếu; nếu cần manifest checksum machine-readable, serialize `Path` và `Hash` theo format cố định. Không đưa checksum file vào chính checksum file vì sẽ tạo vòng lặp.
+Note: the PowerShell output above is for display/comparison; for machine-readable checksum manifests, serialize `Path` and `Hash` in a fixed format. Exclude the checksum file itself from hashing to avoid circularity.
 
-### 13.2. Hash không chứng minh nguồn gốc
+### 13.2. Hashes Do Not Prove Provenance
 
-Hash chứng minh bytes hiện tại giống bytes đã được hash, nhưng không tự chứng minh ai tạo file, file được lấy từ đâu hoặc timestamp có thật. Với evidence quan trọng:
+Hashes prove current bytes match hashed bytes, but do not by themselves prove who created a file, where it came from, or whether timestamps are authentic. For critical evidence:
 
-- Ghi tester/runner identity và run ID.
-- Ghi thời điểm thu thập theo UTC.
-- Lưu manifest cùng checksum.
-- Upload vào storage có access control và retention phù hợp.
-- Bật immutable/versioned retention nếu quy trình yêu cầu.
-- Ghi mọi lần redact, transform, export hoặc chuyển giao.
+- Record tester/runner identity and run ID.
+- Record collection timestamp in UTC.
+- Store the manifest alongside checksums.
+- Upload to storage with appropriate access control and retention.
+- Enable immutable/versioned retention if required by policy.
+- Log every redaction, transformation, export, or transfer.
 
-Nếu cần chứng minh chain of custody chặt hơn, ký manifest/checksum bằng signing key của evidence pipeline và lưu audit event cho thao tác upload/download. Không tự tuyên bố một file có tính pháp chứng chỉ vì đã chạy SHA-256.
+If stricter chain of custody is required, sign the manifest/checksums with the evidence pipeline's signing key and store audit events for uploads/downloads. Never claim a file holds forensic integrity merely because SHA-256 was run.
 
-### 13.3. Giữ raw và redacted evidence
+### 13.3. Retaining Raw vs. Redacted Evidence
 
-Thông thường chỉ lưu bản đã redact trong ticket/report. Nếu tổ chức có lý do hợp lệ cần giữ raw artifact, lưu riêng trong vault/evidence store hạn chế quyền, mã hóa và retention ngắn theo policy. Ghi rõ ai có thể truy cập và cách xóa.
+Normally, attach only redacted copies to tickets/reports. If an organization has legitimate reasons to retain raw artifacts, store them separately in a restricted, encrypted vault/evidence store with short retention per policy. Document who has access and how deletion works.
 
-Không gửi raw evidence qua email/chat hoặc đính kèm vào ticket có nhiều người xem. Không để raw token trong shell history, CI log hoặc command line artifact.
+Never send raw evidence via email/chat or attach it to widely readable tickets. Never leave raw tokens in shell history, CI logs, or command-line artifacts.
 
-## 14. Redaction và data minimization
+## 14. Redaction and Data Minimization
 
-### 14.1. Những dữ liệu cần loại bỏ hoặc thay thế
+### 14.1. Data to Remove or Replace
 
-| Dữ liệu | Xử lý trong evidence |
+| Data | Handling in Evidence |
 |---|---|
-| Bearer/access/refresh token | Xóa hoàn toàn; ghi principal alias và scope |
-| Password/OTP/reset token | Không thu thập |
-| Cookie/session ID | Xóa; ghi auth mechanism/fixture alias |
-| API key/client secret/private key | Xóa; ghi key ID hoặc credential alias nếu cần |
-| Email/phone/address | Dùng synthetic value hoặc mask theo policy |
-| Customer/order/payment data | Dùng canary/test object; nếu lộ ngoài dự kiến, không sao chép thêm |
-| Presigned URL | Xóa signature/query nhạy cảm; giữ host/path alias và expiry nếu cần |
-| Internal IP/hostname | Alias trong report rộng; giữ chi tiết ở restricted evidence nếu cần |
-| Query string | Chỉ giữ parameter cần thiết, redact value nhạy cảm |
+| Bearer/access/refresh tokens | Remove completely; record principal alias and scope |
+| Passwords/OTPs/reset tokens | Do not collect |
+| Cookies/session IDs | Remove; record auth mechanism/fixture alias |
+| API keys/client secrets/private keys | Remove; record key ID or credential alias if needed |
+| Email/phone/address | Use synthetic values or mask per policy |
+| Customer/order/payment data | Use canary/test objects; if exposed unexpectedly, make no extra copies |
+| Presigned URLs | Strip signatures/sensitive query params; keep host/path alias and expiry if needed |
+| Internal IPs/hostnames | Alias in broad reports; keep details in restricted evidence if needed |
+| Query strings | Keep only necessary parameter names, redact sensitive values |
 
-### 14.2. Redact phải nhất quán
+### 14.2. Redaction Must Be Consistent
 
-Nếu cùng một principal xuất hiện trong request, log và trace, dùng cùng alias `user-a` để người đọc nối các artifact. Không che một chỗ thành `user-a`, chỗ khác thành `user-b` gây sai quan hệ. Có thể dùng mapping file riêng trong restricted store nếu cần ánh xạ về fixture thật.
+When the same principal appears across requests, logs, and traces, use the same `user-a` alias so readers can correlate artifacts. Never redact as `user-a` in one file and `user-b` in another, breaking relationships. A separate mapping file in a restricted store can map aliases back to concrete fixtures when needed.
 
-Không thay đổi giá trị làm thay đổi logic test. Ví dụ, nếu test kiểm tra `tenant-a` khác `tenant-b`, redaction phải giữ quan hệ khác nhau. Nếu cần che ID thật, thay bằng alias ổn định và ghi mapping trong evidence store được kiểm soát.
+Never alter values in ways that alter test logic. For instance, if a test verifies `tenant-a` differs from `tenant-b`, redaction must preserve that distinction. When masking real IDs, substitute stable aliases and store mappings in controlled evidence storage.
 
-### 14.3. Screenshots không phải bằng chứng duy nhất
+### 14.3. Screenshots Are Never Sole Evidence
 
-Screenshot hữu ích để thể hiện UI hoặc cấu hình, nhưng thường thiếu headers, raw status, timestamps và có thể bị crop. Kèm request/response text, log hoặc trace export đã redact. Screenshot phải cho thấy ngữ cảnh đủ nhận diện environment và test run nhưng không lộ credential hoặc dữ liệu thật.
+Screenshots help illustrate UI or configuration, yet typically omit headers, raw statuses, timestamps, and can be cropped. Pair them with redacted HTTP text, logs, or trace exports. Screenshots must show enough context to identify the environment and test run without exposing credentials or real data.
 
-## 15. Tái lập bằng script và automation
+## 15. Reproducing via Scripts and Automation
 
-### 15.1. Script nên có contract rõ
+### 15.1. Scripts Should Define Clear Contracts
 
-Một script test có thể tái lập cần:
+A reproducible test script should:
 
-- Kiểm tra biến cấu hình bắt buộc.
-- Lấy credential từ secret store/runtime injection.
-- Không echo secret hoặc bật shell tracing với biến nhạy cảm.
-- Dùng fixture ID cố định hoặc do setup script tạo.
-- Gửi request theo thứ tự xác định.
-- Ghi status, timing và artifact vào thư mục run riêng.
-- Exit code phản ánh pass/fail/inconclusive.
-- Cleanup theo namespace cụ thể.
+- Validate required configuration variables.
+- Retrieve credentials via secret stores/runtime injection.
+- Never echo secrets or enable shell tracing over sensitive variables.
+- Use fixed fixture IDs or IDs generated by setup scripts.
+- Send requests in deterministic order.
+- Write status, timing, and artifacts into a run-specific directory.
+- Return exit codes reflecting pass/fail/inconclusive.
+- Clean up within a specific namespace.
 
-Ví dụ shell tối giản:
+Minimal shell example:
 
 ```bash
 #!/usr/bin/env bash
@@ -695,69 +695,69 @@ echo 'Inconclusive: unexpected status; inspect environment and response' >&2
 exit 2
 ```
 
-Ví dụ giả định `CURL_AUTH_CONFIG` là file cấu hình curl tạm thời do secret store/test runner cấp, chỉ user chạy test đọc được (ví dụ permission `0600`) và chứa header bearer cho `user-a`. Không đưa nội dung file vào evidence, shell history hoặc log. Response body trong ví dụ là synthetic; production harness cần redact headers/body trước khi lưu, kiểm tra canary marker chứ không chỉ status, ghi request ID/trace ID và xử lý redirect/timeout rõ ràng. Không dùng `set -x` với secret.
+This example assumes `CURL_AUTH_CONFIG` is a temporary curl config file provisioned by the secret store/test runner, readable only by the test user (e.g., permission `0600`), holding the bearer header for `user-a`. Never log file contents into evidence, shell history, or logs. The response body here is synthetic; production harnesses must redact headers/bodies before saving, check canary markers rather than status alone, log request/trace IDs, and handle redirects/timeouts explicitly. Never enable `set -x` around secrets.
 
-### 15.2. Exit code và kết quả inconclusive
+### 15.2. Exit Codes and Inconclusive Outcomes
 
-Nên phân biệt:
+Distinguish clearly:
 
-| Exit code | Ý nghĩa |
+| Exit Code | Meaning |
 |---:|---|
-| `0` | Test đạt expected security behavior |
-| `1` | Test phát hiện hành vi vi phạm expected behavior |
-| `2` | Inconclusive: setup, network, token hoặc status không nằm trong tập dự kiến |
+| `0` | Test satisfied expected security behavior |
+| `1` | Test observed behavior violating expected behavior |
+| `2` | Inconclusive: setup, network, token, or status outside expected set |
 | `3` | Harness/evidence collection error |
 
-Quy ước có thể khác giữa CI systems, nhưng không nên gom mọi lỗi thành `FAIL`. Một timeout hoặc 500 không tự chứng minh lỗ hổng cũng không chứng minh an toàn.
+Conventions may vary across CI systems, yet never collapse every error into `FAIL`. A timeout or `500` neither proves a vulnerability nor proves security.
 
-### 15.3. Không hardcode credential
+### 15.3. Never Hardcode Credentials
 
-Credential test phải được cấp tạm thời và scope hẹp. Dùng CI secret store, workload identity hoặc test identity provider. Không commit `.env`, token hoặc private key. Xóa/rotate credential sau test run theo policy.
+Test credentials must be short-lived and narrowly scoped. Use CI secret stores, workload identities, or test identity providers. Never commit `.env` files, tokens, or private keys. Delete/rotate credentials after test runs per policy.
 
-## 16. Phân tích kết quả và tránh kết luận quá mức
+## 16. Analyzing Results Without Overclaiming
 
-### 16.1. Các kết quả có thể gặp
+### 16.1. Possible Outcomes
 
-| Kết quả | Diễn giải | Hành động |
+| Outcome | Interpretation | Action |
 |---|---|---|
-| Pass | Actual khớp expected và precondition được xác nhận | Lưu evidence, ghi giới hạn coverage |
-| Finding reproduced | Vi phạm security expectation với fixture hợp lệ | Lưu evidence tối thiểu, đánh giá impact và báo cáo |
-| Inconclusive | Setup hoặc environment không đủ điều kiện | Sửa fixture/environment rồi chạy lại |
-| Flaky | Kết quả thay đổi giữa các lần chạy | Ghi run IDs, concurrency, timing và xác định race/dependency |
-| Not applicable | Endpoint/feature không tồn tại hoặc không nằm trong scope | Ghi lý do và nguồn xác nhận |
-| Blocked | Thiếu quyền, approval hoặc dependency | Dừng và xin điều phối; không vượt scope |
+| Pass | Actual matches expected and preconditions verified | Archive evidence, document coverage limits |
+| Finding reproduced | Security expectation violated with valid fixtures | Save minimal evidence, assess impact, and report |
+| Inconclusive | Setup or environment lacked required conditions | Fix fixtures/environment and rerun |
+| Flaky | Outcome varies across runs | Record run IDs, concurrency, timing, and isolate race/dependency |
+| Not applicable | Endpoint/feature absent or out of scope | Record reason and verification source |
+| Blocked | Missing permissions, approval, or dependency | Stop and coordinate; never exceed scope |
 
-### 16.2. Lặp lại có kiểm soát
+### 16.2. Controlled Repetition
 
-Với finding có thể tái lập, chạy lại số lần tối thiểu đủ xác nhận tính ổn định, không spam endpoint. Giữ nguyên build, fixture và request. Nếu thay đổi một điều kiện, tạo run ID mới và ghi delta.
+For reproducible findings, rerun the minimum times needed to confirm stability without spamming endpoints. Hold build, fixtures, and requests constant. If any condition changes, assign a new run ID and record the delta.
 
-Với race condition, ghi concurrency, timing barrier, sequence và số lần thành công/thất bại. Một lần không tái hiện không chứng minh lỗi đã hết; cần ghi xác suất quan sát và giới hạn.
+For race conditions, record concurrency, timing barriers, sequences, and success/failure counts. A single non-reproduction does not prove a bug is gone; record observed probability and bounds.
 
-### 16.3. Không nhầm absence of evidence với evidence of absence
+### 16.3. Do Not Confuse Absence of Evidence with Evidence of Absence
 
-Không tìm thấy log không chứng minh request không xảy ra; có thể sampling, retention hoặc collector làm mất event. Không thấy dữ liệu trong response không chứng minh database không thay đổi; cần state verifier. Không thấy alert không chứng minh monitoring hoạt động; cần kiểm thử alert path riêng.
+Missing logs do not prove a request never happened; sampling, retention, or collectors may drop events. Missing data in responses does not prove the database remained untouched; use state verifiers. Missing alerts do not prove monitoring failed or passed; test alert pipelines separately.
 
-Kết luận phải nêu nguồn nào đã kiểm tra và nguồn nào không có. Nếu không thể truy cập database audit hoặc gateway logs, ghi đó là limitation.
+Conclusions must state which sources were inspected and which were unavailable. If database audits or gateway logs were inaccessible, document that as a limitation.
 
-## 17. Báo cáo finding từ evidence
+## 17. Reporting Findings from Evidence
 
-### 17.1. Cấu trúc báo cáo
+### 17.1. Report Structure
 
-Một finding nên có:
+A finding should include:
 
-- ID/title ngắn và endpoint/operation.
-- Summary một đoạn nêu hành vi và tác động.
-- Severity/risk rationale và assumptions.
+- Short ID/title and endpoint/operation.
+- One-paragraph summary of behavior and impact.
+- Severity/risk rationale and assumptions.
 - Affected component/version/environment.
-- Preconditions và test fixture.
-- Steps to reproduce theo thứ tự.
-- Expected vs actual result.
-- Evidence references và checksum/manifest.
-- Impact đã chứng minh và impact chưa chứng minh.
+- Preconditions and test fixtures.
+- Ordered steps to reproduce.
+- Expected vs. actual results.
+- Evidence references and checksums/manifest.
+- Proven impact and unproven impact.
 - Remediation recommendation.
-- Regression test ID và retest result sau sửa.
+- Regression test ID and post-fix retest result.
 
-### 17.2. Ví dụ finding rút gọn
+### 17.2. Condensed Finding Example
 
 ```text
 ID: API-AUTHZ-OBJ-004
@@ -778,57 +778,57 @@ Limitations: Staging only; one file route and one object type tested.
 Retest: Pending remediation.
 ```
 
-Không nâng phạm vi impact vượt quá điều đã quan sát. Nếu chỉ test một route, không kết luận tất cả API trong service đều có lỗi tương tự khi chưa kiểm tra.
+Never extrapolate impact beyond observed facts. Testing one route does not justify concluding every API in the service shares the flaw without checking them.
 
-### 17.3. Severity không chỉ dựa vào HTTP status
+### 17.3. Severity Does Not Depend Solely on HTTP Status
 
-`200` không tự động có nghĩa critical; `403` không tự động có nghĩa an toàn. Đánh giá cần xét dữ liệu, actor cần có quyền gì, attacker cần điều kiện nào, có thể mở rộng phạm vi không, side effect và business impact. Evidence chứng minh hành vi; severity là phân tích dựa trên behavior và context.
+`200` does not automatically mean critical; `403` does not automatically mean safe. Assessment must evaluate data sensitivity, required caller privileges, attacker preconditions, scalability of scope, side effects, and business impact. Evidence proves behavior; severity is an analysis grounded in behavior and context.
 
-## 18. Xác minh remediation và regression
+## 18. Verifying Remediation and Regressions
 
-### 18.1. Giữ test case, cập nhật expected nếu contract thay đổi
+### 18.1. Keep Test Cases, Update Expectations Only on Contract Changes
 
-Sau khi sửa, chạy lại cùng test case, cùng fixture và cùng request để so sánh. Nếu endpoint contract hoặc expected behavior thay đổi hợp lệ, cập nhật test case version và ghi lý do; không sửa expected chỉ để test xanh.
+After fixes, rerun the exact test case, fixtures, and requests for direct comparison. If the endpoint contract or expected behavior legitimately changed, version the test case and document why; never alter expectations merely to make tests green.
 
-### 18.2. Thu thập bằng chứng trước/sau
+### 18.2. Collecting Before/After Evidence
 
-Retest nên ghi:
+Retesting should record:
 
-- Build/version trước và sau.
-- Commit hoặc change reference.
+- Build/version before and after.
+- Commit or change reference.
 - Fixture version.
-- Cùng principal/resource/action.
-- Actual status/body/state sau sửa.
-- Log/audit evidence cho authorization decision nếu có.
-- Test result và checksum mới.
+- Same principal/resource/action.
+- Actual post-fix status/body/state.
+- Log/audit evidence of the authorization decision if available.
+- Test result and updated checksums.
 
-Với IDOR, sau remediation User A phải bị từ chối và User B vẫn đọc được file của mình. Positive control bảo đảm fix không chặn nhầm mọi user.
+For IDOR, post-remediation User A must be denied while User B can still read their own file. Positive controls confirm the fix did not accidentally block all users.
 
-### 18.3. Kiểm tra regression ở các đường vào khác
+### 18.3. Checking Regressions Across Other Entry Points
 
-Nếu lỗi nằm trong service method, kiểm tra cả public API, internal endpoint, GraphQL/gRPC hoặc worker/job path dùng chung resource. Nếu fix ở gateway, kiểm tra direct-origin route và alternate ingress. Không kết luận toàn hệ thống đã được sửa chỉ vì một đường gọi không còn tái hiện.
+If the flaw lived in a service method, verify public APIs, internal endpoints, GraphQL/gRPC, and worker/job paths sharing that resource. If fixed at the gateway, verify direct-origin routes and alternate ingresses. Never declare the entire system fixed solely because one entry path stopped reproducing.
 
-## 19. Checklist evidence trước khi đóng finding
+## 19. Pre-Closure Evidence Checklist
 
-- [ ] Scope, host, route, environment và quyền kiểm thử được ghi rõ.
-- [ ] Build/config version và timestamp UTC có trong manifest.
-- [ ] Principal, role, tenant, object và state fixture được xác nhận.
-- [ ] Setup script idempotent và có teardown an toàn.
-- [ ] Positive control và negative control được chạy khi phù hợp.
-- [ ] Steps có thể chạy lại; command/script và tool version được lưu.
-- [ ] Expected result cụ thể về status, body, state và side effect.
-- [ ] Actual result có request/response hoặc artifact quan sát được.
-- [ ] Request ID/trace ID/log references được lưu nếu có.
-- [ ] Credential, secret, PII và dữ liệu khách hàng được redact.
-- [ ] Redaction giữ được quan hệ giữa principal, tenant và object.
-- [ ] Không có thao tác phá hoại hoặc traffic vượt scope.
-- [ ] Evidence manifest và checksum được tạo sau khi hoàn thiện artifact.
-- [ ] Access control/retention của evidence phù hợp mức nhạy cảm.
-- [ ] Finding nêu rõ impact đã chứng minh và limitation.
-- [ ] Retest dùng cùng test case và có positive control.
-- [ ] Regression được kiểm tra trên các đường gọi liên quan.
-- [ ] Evidence/report không chứa token hoặc raw secret trong screenshot, shell history hay CI log.
+- [ ] Scope, hosts, routes, environments, and testing authorization are clearly documented.
+- [ ] Build/config versions and UTC timestamps appear in the manifest.
+- [ ] Principal, role, tenant, object, and state fixtures are verified.
+- [ ] Setup scripts are idempotent with safe teardown.
+- [ ] Positive and negative controls ran where appropriate.
+- [ ] Steps are replayable; commands/scripts and tool versions are archived.
+- [ ] Expected results specify concrete status, body, state, and side effects.
+- [ ] Actual results include observable requests/responses or artifacts.
+- [ ] Request IDs/trace IDs/log references are saved if available.
+- [ ] Credentials, secrets, PII, and customer data are redacted.
+- [ ] Redaction preserves relationships among principals, tenants, and objects.
+- [ ] No destructive actions or out-of-scope traffic occurred.
+- [ ] Evidence manifest and checksums are generated after finalizing artifacts.
+- [ ] Evidence access control and retention match sensitivity.
+- [ ] Findings explicitly state proven impact and limitations.
+- [ ] Retesting uses the exact test case and includes a positive control.
+- [ ] Regressions are checked across related invocation paths.
+- [ ] Evidence/reports contain no tokens or raw secrets in screenshots, shell history, or CI logs.
 
-## Kết luận
+## Conclusion
 
-Bằng chứng test tái lập được là một chuỗi có thể kiểm tra từ precondition tới request, response, side effect và kết luận. Fixture synthetic, expected result cụ thể, request/response đã redact, telemetry correlation và manifest có checksum giúp người khác chạy lại mà không cần tin vào lời mô tả của tester. Hãy phân biệt finding với lỗi môi trường, ghi rõ giới hạn của điều đã chứng minh và dùng cùng test case để xác minh remediation. Một evidence package tốt vừa đủ chi tiết để tái lập, vừa hạn chế dữ liệu và tác động ngoài phạm vi kiểm thử.
+Reproducible test evidence forms a verifiable chain from preconditions to requests, responses, side effects, and conclusions. Synthetic fixtures, concrete expected results, redacted requests/responses, telemetry correlation, and checksummed manifests let others replay tests without taking the tester's word on faith. Distinguish findings from environment errors, state the exact bounds of what was proven, and reuse the same test cases to verify remediation. A strong evidence package provides enough detail to reproduce while strictly minimizing sensitive data and out-of-scope impact.

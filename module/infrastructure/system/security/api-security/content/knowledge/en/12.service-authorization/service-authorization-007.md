@@ -1,21 +1,21 @@
-# Audit chain của service và user
+# Service and User Audit Chain
 
-Trong một hệ thống API gồm gateway, nhiều service và worker bất đồng bộ, một hành động nghiệp vụ có thể đi qua nhiều thành phần trước khi hoàn tất. Ví dụ, người dùng yêu cầu hoàn tiền qua Order API; Order Service gọi Payment Service; Payment Service gửi lệnh đến cổng thanh toán; một worker nhận webhook rồi cập nhật trạng thái đơn hàng. Nếu audit log chỉ ghi `Payment Service đã gọi refund`, đội vận hành khó xác định ai khởi tạo yêu cầu, service nào thực hiện từng bước, quyền nào được sử dụng và kết quả cuối cùng thuộc về request nào.
+In an API system consisting of gateways, multiple services, and asynchronous workers, a single business action may traverse many components before completion. For example, a user requests a refund via the Order API; the Order Service calls the Payment Service; the Payment Service sends a command to the payment gateway; and a worker receives a webhook and updates the order status. If the audit log records only `Payment Service called refund`, operations teams struggle to determine who initiated the request, which service executed each step, which permissions were used, and which request produced the final outcome.
 
-**Audit chain của service và user** là cách ghi nhận nguồn gốc và chuỗi thực thi của một hành động xuyên qua các ranh giới service. Mỗi sự kiện cần phân biệt người dùng khởi tạo, service trực tiếp thực hiện, service ủy quyền hoặc gọi tiếp, tài nguyên bị tác động và kết quả. Chuỗi này phải có thể truy vết, kiểm chứng tính toàn vẹn và bảo vệ khỏi giả mạo.
+**A service and user audit chain** is the practice of recording the provenance and execution sequence of an action across service boundaries. Each event must distinguish the initiating user, the directly executing service, any delegating or forwarding services, the affected resource, and the outcome. This chain must be traceable, integrity-verifiable, and protected against tampering.
 
-Trong phạm vi `SECURITY_API_SECURITY`, audit chain bổ sung cho xác thực và phân quyền. Nó giúp trả lời ai đã yêu cầu hành động, service nào đã chấp nhận và thực hiện, quyền nào được kiểm tra, object/tenant nào bị tác động và các bước tiếp theo có cùng nguồn gốc hay không. Audit không tự cấp quyền; mọi service vẫn phải xác thực caller và thực thi authorization tại ranh giới của mình.
+Within `SECURITY_API_SECURITY`, the audit chain complements authentication and authorization. It answers who requested the action, which service accepted and executed it, which permissions were checked, which object/tenant was affected, and whether subsequent steps share the same origin. Auditing does not grant permissions; every service must still authenticate its callers and enforce authorization at its own boundary.
 
-## 1. Vì sao cần ghi cả user identity và service identity?
+## 1. Why Record Both User Identity and Service Identity?
 
-Trong hệ thống phân tán, một request thường có ít nhất hai góc nhìn danh tính:
+In distributed systems, a request typically carries at least two identity perspectives:
 
-- **User/initiator:** người dùng hoặc hệ thống bên ngoài khởi tạo ý định nghiệp vụ.
-- **Service actor:** workload/service trực tiếp gửi request hoặc thực hiện thao tác ở hop hiện tại.
+- **User/initiator:** the user or external system initiating the business intent.
+- **Service actor:** the workload/service directly sending the request or executing the operation at the current hop.
 
-Hai danh tính này không thay thế nhau. Nếu chỉ ghi user, ta không biết service nào đã thực hiện hành động. Nếu chỉ ghi service, ta mất nguồn gốc người dùng và khó điều tra việc một user yêu cầu thao tác gì.
+These two identities do not replace each other. If only the user is recorded, we do not know which service performed the action. If only the service is recorded, we lose user provenance and struggle to investigate what a given user requested.
 
-Ví dụ:
+Example:
 
 ```text
 Alice
@@ -27,37 +27,37 @@ Alice
   -> Order Service
 ```
 
-Ở bước đầu, Alice là người khởi tạo và Gateway/Order Service là các service xử lý. Khi Order Service gọi Payment Service, Payment Service phải biết caller trực tiếp là Order Service. Nếu nghiệp vụ yêu cầu thực hiện thay mặt Alice, nó cũng cần nhận được bằng chứng ủy quyền hợp lệ để ghi nhận Alice là subject/initiator. Khi webhook đến từ payment provider, caller trực tiếp là provider; không được coi webhook như request mới do Alice gửi.
+At the initial step, Alice is the initiator and the Gateway/Order Service are the handling services. When Order Service calls Payment Service, Payment Service must know its direct caller is Order Service. If business logic requires acting on Alice's behalf, it must also receive valid delegation proof to record Alice as subject/initiator. When a webhook arrives from the payment provider, the direct caller is the provider; never treat a webhook as a new request sent by Alice.
 
-| Trường hợp | Actor trực tiếp | User/initiator |
+| Case | Direct Actor | User/Initiator |
 |---|---|---|
-| User gọi Order API | Order Service | Alice |
-| Order Service gọi Payment Service | Payment Service | Alice, nếu có delegation context hợp lệ |
-| Scheduled job đối soát thanh toán | Reconciliation Worker | System/job; không có user nếu không có |
-| Provider gửi webhook | Payment Provider | Initiator của giao dịch gốc, nếu reference được xác minh; receiver được ghi riêng |
-| Admin yêu cầu rotate key | Key Management Service | Admin đã xác thực và được cấp quyền |
+| User calls Order API | Order Service | Alice |
+| Order Service calls Payment Service | Payment Service | Alice, if valid delegation context is present |
+| Scheduled payment reconciliation job | Reconciliation Worker | System/job; no user if none exists |
+| Provider sends webhook | Payment Provider | Original transaction initiator, if reference is verified; receiver logged separately |
+| Admin requests key rotation | Key Management Service | Authenticated and authorized Admin |
 
-Không nên gán một user giả cho hoạt động tự động. Khi không có user khởi tạo, hãy ghi rõ actor là service/system và định danh job, scheduler hoặc trigger tương ứng.
+Do not assign a fake user to automated activity. When there is no initiating user, explicitly record the actor as service/system along with the corresponding job, scheduler, or trigger identifier.
 
-## 2. Phân biệt identity, delegation và trace context
+## 2. Distinguishing Identity, Delegation, and Trace Context
 
-Ba loại dữ liệu thường bị trộn lẫn nhưng có ý nghĩa khác nhau:
+Three kinds of data are often conflated even though they have distinct meanings:
 
-| Dữ liệu | Trả lời câu hỏi | Có thể dùng để xác thực/ủy quyền? |
+| Data | Answers the Question | Usable for Authentication/Authorization? |
 |---|---|---|
-| Service identity | Workload nào đang kết nối? | Có, sau khi xác minh credential như mTLS/workload identity/token |
-| User identity | User nào được xác thực? | Có, nếu được mang trong credential/delegation đã xác minh |
-| Delegation context | Service đang hành động thay mặt ai, theo giới hạn nào? | Có, nếu được issuer tin cậy ký/cấp và resource server xác minh |
-| Trace/correlation ID | Request hoặc luồng xử lý nào có liên quan? | Không; chỉ dùng để liên kết telemetry |
-| Header tự khai báo như `X-User-Id` | Client muốn server tin user nào? | Không; đây là dữ liệu không tin cậy nếu không có cơ chế bảo vệ |
+| Service identity | Which workload is connecting? | Yes, after verifying credentials such as mTLS/workload identity/token |
+| User identity | Which user is authenticated? | Yes, if carried in a verified credential/delegation |
+| Delegation context | On whose behalf is the service acting, and within what limits? | Yes, if signed/issued by a trusted issuer and verified by the resource server |
+| Trace/correlation ID | Which request or processing flow is related? | No; used only for linking telemetry |
+| Self-declared header such as `X-User-Id` | Which user does the client want the server to trust? | No; untrusted data without protective controls |
 
-`traceparent`, `tracestate`, `X-Request-ID` hoặc `correlationId` hữu ích để nối log và distributed trace. Chúng không chứng minh danh tính người dùng hoặc service. Attacker có thể tự gửi một trace ID bất kỳ; vì vậy không được dùng trace ID làm căn cứ cấp quyền, tra cứu secret hoặc xác định actor.
+`traceparent`, `tracestate`, `X-Request-ID`, or `correlationId` are useful for joining logs and distributed traces. They do not prove user or service identity. An attacker can send an arbitrary trace ID; therefore never use trace IDs as a basis for granting permissions, looking up secrets, or determining the actor.
 
-Tương tự, `X-User-Id`, `X-Actor`, `X-Tenant-Id` hoặc `X-Forwarded-User` không tự nhiên đáng tin chỉ vì request đến từ mạng nội bộ. Nếu cần truyền user context qua nhiều service, phải dùng credential/delegation context có nguồn phát hành được xác minh, audience phù hợp, thời hạn và tính toàn vẹn.
+Likewise, `X-User-Id`, `X-Actor`, `X-Tenant-Id`, or `X-Forwarded-User` are not inherently trustworthy simply because a request arrives from an internal network. Propagating user context across multiple services requires a credential/delegation context with a verified issuer, matching audience, expiration, and integrity protection.
 
-## 3. Mô hình audit chain qua nhiều service
+## 3. Multi-Service Audit Chain Model
 
-Một luồng xử lý có thể được mô hình hóa thành các sự kiện liên kết với nhau. Mỗi service tạo audit event khi nó chấp nhận, từ chối hoặc thực hiện một hành động có ý nghĩa bảo mật/nghiệp vụ.
+A processing flow can be modeled as linked events. Each service emits an audit event when it allows, denies, or executes a security- or business-significant action.
 
 ```mermaid
 sequenceDiagram
@@ -69,47 +69,47 @@ sequenceDiagram
     participant W as Webhook Worker
 
     U->>G: POST /orders/{id}/refund
-    G->>G: Xác thực user và client
+    G->>G: Authenticate user and client
     G->>O: Request + delegated context
-    O->>O: Kiểm tra permission và order scope
+    O->>O: Check permission and order scope
     O->>P: Refund command + delegation
-    P->>P: Xác thực Order Service và delegation
-    P->>P: Kiểm tra payment scope và state
+    P->>P: Authenticate Order Service and delegation
+    P->>P: Check payment scope and state
     P->>E: Refund request
     E-->>P: Accepted / provider reference
     P-->>O: Refund accepted / provider reference
     E-->>W: Signed provider webhook
-    W->>W: Xác minh webhook và liên kết giao dịch
+    W->>W: Verify webhook and link transaction
     W->>O: Payment result event
-    O->>O: Cập nhật order và ghi audit result
+    O->>O: Update order and record audit result
 ```
 
-Trong luồng này, mỗi service ghi event riêng. Các event được nối bằng identifiers và delegation chain; không yêu cầu một log file duy nhất chứa toàn bộ câu chuyện. Khi truy vấn audit, hệ thống ghép các event theo correlation, parent/causation và operation ID, đồng thời xác minh các quan hệ nguồn gốc.
+In this flow, each service emits its own events. Events are linked via identifiers and the delegation chain; there is no requirement for a single log file to contain the entire story. When querying audit logs, the system correlates events by correlation, parent/causation, and operation IDs while verifying provenance relationships.
 
-### 3.1. Một event không nên cố kể toàn bộ lịch sử
+### 3.1. One Event Should Not Try to Tell the Entire History
 
-Payment Service chỉ nên khẳng định điều mà nó biết và có bằng chứng: Order Service đã gọi nó bằng service identity hợp lệ; delegation context chỉ ra hành động được yêu cầu thay mặt Alice; Payment Service đã kiểm tra quyền và trạng thái thanh toán; provider trả về reference/kết quả nào.
+Payment Service should assert only what it directly knows and has evidence for: Order Service called it with a valid service identity; the delegation context indicates the action was requested on Alice's behalf; Payment Service verified permissions and payment state; and what reference/result the provider returned.
 
-Payment Service không nên tự khẳng định Alice trực tiếp kết nối với nó nếu thực tế caller là Order Service. Phân biệt `actor` và `subject` giúp tránh nhầm nguồn kết nối với người khởi tạo.
+Payment Service should not claim Alice connected to it directly when the actual caller was Order Service. Separating `actor` and `subject` prevents confusing connection origin with initiator.
 
-### 3.2. Chuỗi liên kết nên có parent và causation
+### 3.2. Linkage Chains Should Include Parent and Causation
 
-Một schema audit nên có các trường liên kết như:
+An audit schema should include linkage fields such as:
 
-- `event_id`: định danh duy nhất của event.
-- `operation_id`: định danh nghiệp vụ xuyên nhiều bước, ví dụ một lần refund.
-- `correlation_id`: liên kết các log/event thuộc cùng một request hoặc luồng xử lý.
-- `causation_id`: event trực tiếp gây ra event hiện tại.
-- `parent_event_id`: event cha trong chuỗi thực thi, nếu mô hình có quan hệ cây.
-- `trace_id`/`span_id`: liên kết với distributed tracing nếu có.
+- `event_id`: unique identifier of the event.
+- `operation_id`: business identifier spanning multiple steps, e.g., a single refund.
+- `correlation_id`: links logs/events belonging to the same request or processing flow.
+- `causation_id`: the event that directly caused the current event.
+- `parent_event_id`: parent event in the execution chain, if the model uses a tree relationship.
+- `trace_id`/`span_id`: links to distributed tracing if present.
 
-Không nhất thiết phải dùng tất cả trường trong mọi hệ thống. Cần định nghĩa rõ ý nghĩa và quy tắc tạo ID. `correlation_id` thường giữ xuyên suốt một business operation; `causation_id` thay đổi theo từng event được kích hoạt. Tránh tái sử dụng một request ID cho nhiều operation không liên quan.
+Not every system needs all fields. Clearly define the meaning and generation rules for each ID. `correlation_id` typically persists across a business operation; `causation_id` updates with each triggered event. Avoid reusing one request ID across unrelated operations.
 
-## 4. Thiết kế audit event schema
+## 4. Designing the Audit Event Schema
 
-Một audit event nên trả lời được: ai thực hiện, ai khởi tạo, làm gì, trên tài nguyên nào, bằng quyền nào, ở đâu trong chuỗi, khi nào và kết quả ra sao.
+An audit event should answer: who executed, who initiated, what was done, on which resource, under which permissions, where in the chain, when, and with what outcome.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ```json
 {
@@ -158,35 +158,35 @@ Ví dụ schema khái niệm:
 }
 ```
 
-Đây là ví dụ minh họa; chỉ lưu các trường cần thiết và được phép theo chính sách dữ liệu. `subject` chỉ xuất hiện khi có user context được xác minh. `delegation.chain` là thông tin nguồn gốc đã được xác thực, không phải danh sách header tùy ý do client gửi. Không ghi access token, API key, refresh token, mật khẩu, payment secret hoặc toàn bộ request body.
+This is an illustrative example; store only fields that are necessary and permitted by data policy. `subject` appears only when a verified user context exists. `delegation.chain` is authenticated provenance information, not a list of arbitrary client-supplied headers. Never log access tokens, API keys, refresh tokens, passwords, payment secrets, or full request bodies.
 
-### 4.1. Actor và subject
+### 4.1. Actor and Subject
 
-Nên dùng định nghĩa ổn định:
+Use stable definitions:
 
-- `actor`: principal trực tiếp thực hiện hành động tại service ghi event.
-- `caller`: principal/service gửi request đến service ghi event; có thể trùng actor trong một số luồng.
-- `subject`: người dùng hoặc principal mà hành động đang được thực hiện thay mặt, nếu có.
-- `initiator`: principal khởi tạo business operation ban đầu.
-- `client`: ứng dụng hoặc integration gửi request ban đầu, nếu khác user.
+- `actor`: principal directly executing the action at the service emitting the event.
+- `caller`: principal/service sending the request to the service emitting the event; may match `actor` in some flows.
+- `subject`: user or principal on whose behalf the action is performed, if any.
+- `initiator`: principal that initiated the original business operation.
+- `client`: application or integration sending the initial request, if distinct from the user.
 
-Trong một số hệ thống, `subject` và `initiator` có thể là cùng một user. Trong hệ thống delegated workflow, user khởi tạo có thể khác service actor và người phê duyệt. Đừng ép tất cả vào một trường `userId` duy nhất.
+In some systems, `subject` and `initiator` are the same user. In delegated workflows, the initiating user may differ from the service actor and approver. Do not force everything into a single `userId` field.
 
-### 4.2. Ghi quyền và quyết định authorization
+### 4.2. Recording Permissions and Authorization Decisions
 
-Audit event nên ghi kết quả quyết định ở mức đủ để giải thích:
+Audit events should record enough decision detail to explain outcomes:
 
-- Action/permission được yêu cầu.
-- Policy hoặc policy version đã đánh giá.
-- Quyết định `allow`, `deny` hoặc `indeterminate`.
-- Phạm vi resource/tenant đã được kiểm tra.
-- Lý do/mã lý do có thể công khai trong nội bộ.
+- Requested action/permission.
+- Evaluated policy or policy version.
+- Decision: `allow`, `deny`, or `indeterminate`.
+- Checked resource/tenant scope.
+- Reason or reason code safe for internal visibility.
 
-Không nhất thiết phải ghi toàn bộ policy input hoặc các thuộc tính nhạy cảm. Có thể ghi policy ID/version, permission name và reason code. Nếu policy có dữ liệu cá nhân, bí mật thương mại hoặc thuộc tính nhạy cảm, cần giảm thiểu và kiểm soát quyền truy cập log.
+It is not always necessary to log full policy inputs or sensitive attributes. You can log policy ID/version, permission name, and reason code. If policies involve personal data, trade secrets, or sensitive attributes, minimize them and restrict log read access.
 
-### 4.3. Event type và kết quả
+### 4.3. Event Types and Outcomes
 
-Định nghĩa event type theo danh mục ổn định, ví dụ:
+Define event types from a stable catalog, for example:
 
 ```text
 authn.succeeded
@@ -200,36 +200,36 @@ api_key.revoked
 admin.role.assigned
 ```
 
-Phân biệt event về quyết định bảo mật với event về kết quả nghiệp vụ. `authz.allowed` có nghĩa policy cho phép hành động; nó không chứng minh hành động đã hoàn tất. Event `payment.refund.accepted` cũng có thể chỉ có nghĩa provider đã nhận lệnh, chưa chắc tiền đã được hoàn thành công. Dùng event type và result state rõ ràng để không diễn giải quá mức.
+Distinguish security-decision events from business-outcome events. `authz.allowed` means policy permitted the action; it does not prove the action succeeded. Likewise, `payment.refund.accepted` may mean only that the provider accepted the command, not yet that funds were successfully refunded. Use clear event types and result states to avoid over-interpreting outcomes.
 
-## 5. Truyền user context an toàn giữa các service
+## 5. Safely Propagating User Context Across Services
 
-Khi một service gọi service khác thay mặt user, cần quyết định rõ mô hình ủy quyền. Hai cách thường gặp:
+When a service calls another service on behalf of a user, establish the delegation model explicitly. Two common approaches:
 
-### 5.1. Token exchange hoặc on-behalf-of token
+### 5.1. Token Exchange or On-Behalf-Of Tokens
 
-Service nguồn dùng credential của chính nó để yêu cầu authorization server cấp token dành cho service đích, đồng thời giữ ngữ cảnh user/delegation theo giao thức và policy đã cấu hình. Token mới nên có:
+The calling service uses its own credentials to ask the authorization server for a token targeted at the destination service, preserving user/delegation context per configured protocol and policy. The new token should contain:
 
-- Issuer được resource server tin cậy.
-- Audience đúng service nhận.
-- Subject/user identity nếu hành động được thực hiện thay mặt user.
-- Actor/client identity của service gọi.
-- Scope tối thiểu cho action cần thực hiện.
-- Expiry ngắn và giới hạn delegation phù hợp.
+- An issuer trusted by the resource server.
+- An audience matching the receiving service.
+- Subject/user identity if acting on behalf of a user.
+- Actor/client identity of the calling service.
+- Minimal scopes for the required action.
+- Short expiry and appropriate delegation constraints.
 
-Service đích xác minh chữ ký, issuer, audience, thời gian, token profile và scope. Nó cũng xác minh caller service identity theo cơ chế đã chọn. Sau đó service đích thực hiện authorization trên object và trạng thái của chính nó.
+The target service verifies signature, issuer, audience, timestamps, token profile, and scope. It also verifies the calling service identity via the chosen mechanism. Then the target service enforces authorization on its own objects and state.
 
-Không forward nguyên access token của user đến mọi service nếu token có audience không phù hợp hoặc quyền quá rộng. Token exchange/on-behalf-of giúp cấp credential giới hạn theo resource server và action. Cách triển khai cụ thể phụ thuộc authorization server và profile OAuth được sử dụng.
+Do not forward the user's raw access token to every service if the token has an unsuitable audience or overly broad permissions. Token exchange/on-behalf-of issues credentials bounded per resource server and action. Exact implementation depends on the authorization server and OAuth profile in use.
 
-### 5.2. Delegation envelope có chữ ký
+### 5.2. Signed Delegation Envelopes
 
-Một số hệ thống nội bộ cần truyền business context ngoài claims chuẩn. Có thể dùng delegation envelope được ký bởi thành phần tin cậy, gồm operation ID, initiator, service actor, audience, action, tenant, expiry và reference đến grant. Resource server phải xác minh chữ ký, issuer, audience, expiry và ràng buộc action/resource.
+Some internal systems need to carry business context beyond standard claims. A delegation envelope signed by a trusted component can include operation ID, initiator, service actor, audience, action, tenant, expiry, and grant reference. The resource server must verify the signature, issuer, audience, expiration, and action/resource bindings.
 
-Không tự tạo một JSON `X-User-Context` rồi tin nó chỉ vì request đến từ subnet nội bộ. Nếu dùng envelope, phải có định dạng, phiên bản, khóa ký, rotation, chống replay và quy tắc canonicalization được thiết kế rõ. Không cho service trung gian tự sửa `subject`, `tenant` hoặc `permissions` mà không có quyền phát hành delegation tương ứng.
+Do not invent a JSON `X-User-Context` header and trust it simply because a request arrives from an internal subnet. When using envelopes, define format, versioning, signing keys, rotation, replay protection, and canonicalization rules explicitly. Never allow intermediate services to modify `subject`, `tenant`, or `permissions` without corresponding delegation-issuing authority.
 
-### 5.3. Không truyền danh tính bằng header tự khai báo
+### 5.3. Never Propagate Identity via Self-Declared Headers
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```http
 POST /internal/payments/refund
@@ -238,74 +238,74 @@ X-Role: ADMIN
 X-Tenant-Id: tenant-15
 ```
 
-Nếu Payment Service tin các header này mà không xác minh nguồn và tính toàn vẹn, caller có thể giả mạo user hoặc tenant. Gateway xóa header do client gửi rồi tự chèn header mới cũng chỉ an toàn khi:
+If Payment Service trusts these headers without verifying origin and integrity, callers can spoof users or tenants. Even having a gateway strip client-supplied headers and insert fresh ones is safe only when:
 
-- Gateway là thành phần được xác thực và bảo vệ.
-- Đường từ gateway đến service đích xác thực gateway bằng mTLS/workload identity.
-- Service đích chỉ tin header từ gateway đã xác minh.
-- Không có đường mạng khác cho phép caller giả mạo cùng header.
-- Header/context được ký hoặc ràng buộc theo cơ chế tin cậy khi đi qua nhiều hop.
+- The gateway is an authenticated and protected component.
+- The path from gateway to target service authenticates the gateway via mTLS/workload identity.
+- The target service trusts headers only from verified gateways.
+- No alternate network path allows callers to spoof those headers.
+- Headers/context are signed or bound by a trusted mechanism when crossing multiple hops.
 
-Trong hệ thống nhiều service, token exchange hoặc signed delegation thường rõ ràng và dễ kiểm tra hơn việc dựa vào một nhóm header không có hợp đồng mật mã.
+In multi-service systems, token exchange or signed delegation is usually clearer and easier to audit than relying on a collection of headers lacking a cryptographic contract.
 
-## 6. Service phải xác thực caller và ủy quyền ở từng hop
+## 6. Services Must Authenticate Callers and Authorize at Every Hop
 
-Mỗi service nhận request cần xác minh caller trực tiếp. Nếu caller là service khác, dùng workload identity, mTLS, OAuth client credentials hoặc cơ chế service authentication đã thống nhất. Không mặc định request nội bộ là đáng tin.
+Every service receiving a request must verify its direct caller. When the caller is another service, use workload identity, mTLS, OAuth client credentials, or an agreed service authentication mechanism. Never assume internal requests are trustworthy.
 
-Quyết định authorization có thể cần kết hợp:
+Authorization decisions may need to combine:
 
-1. Service caller có được phép gọi endpoint/action này không?
-2. Nếu là delegated call, delegation có hợp lệ và còn hiệu lực không?
-3. User subject có được phép thực hiện action nghiệp vụ không?
-4. Resource có thuộc tenant/phạm vi mà delegation cho phép không?
-5. Field và workflow state có đáp ứng policy không?
+1. Is the calling service allowed to invoke this endpoint/action?
+2. If this is a delegated call, is the delegation valid and still active?
+3. Is the user subject permitted to perform the business action?
+4. Does the resource belong to a tenant/scope permitted by the delegation?
+5. Do field-level and workflow-state rules satisfy policy?
 
-Ví dụ Order Service được phép gọi Payment Service để tạo refund command. Điều đó không có nghĩa Order Service có thể dùng cùng service identity để đọc toàn bộ thẻ thanh toán hoặc thay đổi cấu hình Payment Service. Scope của service credential cần giới hạn theo API/action, còn delegation giới hạn theo user, tenant và giao dịch.
+For instance, Order Service may be allowed to call Payment Service to create a refund command. That does not mean Order Service can use the same service identity to read all payment cards or alter Payment Service settings. Service credential scopes must be constrained per API/action, while delegation constrains user, tenant, and transaction.
 
-Không để service downstream tin rằng user đã được service upstream kiểm tra đầy đủ rồi bỏ qua policy của mình. Upstream có thể có lỗi hoặc bị xâm nhập; service sở hữu tài nguyên cần bảo vệ vẫn phải thực thi policy cục bộ.
+Do not let downstream services assume upstream already authorized the user and skip local policy checks. Upstream services can have bugs or be compromised; the service owning the protected resource must always enforce local policy.
 
-## 7. Liên kết audit chain với trace và message bất đồng bộ
+## 7. Linking the Audit Chain with Traces and Asynchronous Messages
 
-### 7.1. Correlation ID không phải delegation proof
+### 7.1. Correlation IDs Are Not Delegation Proofs
 
-Correlation ID và trace ID nên được truyền qua HTTP header hoặc message metadata để ghép log. Khi nhận ID từ bên ngoài, có thể kiểm tra định dạng/kích thước và tạo ID nội bộ mới nếu cần. Không dùng giá trị này làm định danh user, tenant hay quyền.
+Correlation IDs and trace IDs should be passed via HTTP headers or message metadata to correlate logs. When receiving external IDs, validate format/length and generate internal IDs if needed. Never use these values as user, tenant, or permission identifiers.
 
-Khi tạo một operation mới, sinh `operation_id` nội bộ và liên kết nó với trace ban đầu. Với mỗi event, tạo `event_id` mới; `causation_id` trỏ đến event đã kích hoạt nó. Điều này giúp phân biệt nhiều retry hoặc nhiều message cùng nằm trong một operation.
+When starting a new operation, generate an internal `operation_id` and link it to the initial trace. For each event, generate a new `event_id`; `causation_id` points to the event that triggered it. This distinguishes retries or multiple messages belonging to the same operation.
 
-### 7.2. Message queue và worker
+### 7.2. Message Queues and Workers
 
-Khi service publish message, message envelope có thể mang:
+When a service publishes a message, the message envelope can carry:
 
 - `event_id`, `operation_id`, `correlation_id`, `causation_id`.
-- Producer service identity đã xác thực qua broker ACL hoặc signature.
-- Delegation context được ký/cấp nếu worker cần thực hiện thay mặt user.
-- Tenant/resource/action reference và thời hạn delegation.
-- Schema version và timestamp.
+- Producer service identity authenticated via broker ACL or signature.
+- Signed/issued delegation context if the worker must act on behalf of a user.
+- Tenant/resource/action reference and delegation expiration.
+- Schema version and timestamp.
 
-Worker cần xác minh producer, quyền đọc queue, integrity của envelope và delegation. Không tin các trường `userId`, `role` hoặc `tenantId` chỉ vì chúng nằm trong message. Broker authentication chứng minh producer nào publish message; nó không tự chứng minh user ban đầu có quyền trên object ở thời điểm worker xử lý.
+The worker must verify the producer, queue read permission, envelope integrity, and delegation. Do not trust `userId`, `role`, or `tenantId` fields simply because they appear in the message. Broker authentication proves which producer published the message; it does not prove the original user still has permission on the object when the worker executes.
 
-Quyền có thể thay đổi giữa lúc user yêu cầu và lúc worker thực thi. Với thao tác nhạy cảm, worker cần quyết định policy được kiểm tra tại thời điểm nhận lệnh, tại thời điểm thực thi hay cả hai. Ví dụ, lệnh export được chấp nhận lúc 10:00 nhưng user bị khóa lúc 10:05; nếu job chạy lúc 10:10, hệ thống có thể phải kiểm tra lại trạng thái user hoặc grant trước khi xuất dữ liệu.
+Permissions can change between user request and worker execution. For sensitive operations, decide whether policy is evaluated at submission time, execution time, or both. For instance, an export command accepted at 10:00 may run at 10:10 after the user was locked at 10:05; the system may need to re-verify user status or grant validity before exporting data.
 
-### 7.3. Retry và xử lý trùng
+### 7.3. Retries and Duplicate Handling
 
-Message queue thường có thể giao message nhiều lần. Audit chain phải phân biệt event gốc, lần giao message và lần xử lý. Dùng `event_id`/idempotency key để worker không tạo side effect hoặc audit event nghiệp vụ trùng ngoài ý muốn.
+Message queues often deliver messages more than once. The audit chain must distinguish the original event, delivery attempts, and processing attempts. Use `event_id`/idempotency keys so workers do not create unintended duplicate side effects or duplicate business audit events.
 
-Một event `payment.refund.requested` có thể dẫn đến nhiều event thử lại kỹ thuật, nhưng chỉ một kết quả nghiệp vụ cuối cùng. Ghi `attempt`, `delivery_id` hoặc retry metadata riêng; không tạo một `operation_id` mới mỗi lần retry nếu đó vẫn là cùng business operation.
+A single `payment.refund.requested` event may cause multiple technical retry events, yet only one final business outcome. Record `attempt`, `delivery_id`, or retry metadata separately; do not generate a new `operation_id` for each retry if it belongs to the same business operation.
 
-## 8. Tính toàn vẹn và khả năng chống sửa đổi của audit log
+## 8. Integrity and Tamper-Evidence of Audit Logs
 
-Audit chain cần bảo đảm log khó bị sửa, xóa hoặc giả mạo. Có thể áp dụng nhiều lớp:
+The audit chain must make logs difficult to alter, delete, or forge. Multiple layers can be applied:
 
-- Append-only storage hoặc quyền ghi chỉ dành cho audit collector/service.
-- Tách quyền quản trị audit khỏi quyền quản trị service nghiệp vụ.
-- Gửi log đến hệ thống lưu trữ độc lập, hạn chế quyền xóa/sửa.
-- Retention policy, backup, kiểm soát truy cập và giám sát hoạt động đọc log.
-- Chữ ký số hoặc MAC cho batch/event khi cần xác minh nguồn phát hành.
-- Hash chain hoặc Merkle tree để phát hiện thay đổi sau khi ghi.
+- Append-only storage or write permissions granted exclusively to the audit collector/service.
+- Separation of audit administration privileges from business service administration privileges.
+- Shipping logs to an independent storage system with restricted delete/modify permissions.
+- Retention policies, backups, access controls, and monitoring of log read activity.
+- Digital signatures or MACs for batches/events when issuer verification is needed.
+- Hash chains or Merkle trees to detect post-write modifications.
 
-### 8.1. Hash chaining
+### 8.1. Hash Chaining
 
-Một cách đơn giản để phát hiện sửa đổi là liên kết event với hash của event trước đó trong cùng một partition/stream:
+A straightforward way to detect tampering is linking each event to the hash of the preceding event within the same partition/stream:
 
 ```text
 H0 = HASH(stream_id || genesis_value)
@@ -314,31 +314,31 @@ H2 = HASH(H1 || canonical(event_2))
 H3 = HASH(H2 || canonical(event_3))
 ```
 
-Nếu một event cũ bị sửa, hash của event đó và các event sau sẽ không còn khớp. Để cơ chế có ý nghĩa, cần canonical serialization ổn định, thứ tự event được xác định, thuật toán hash được chọn rõ và checkpoint được lưu ở nơi khó sửa cùng kho log.
+If an older event is altered, the hashes of that event and all subsequent events will no longer match. For this mechanism to be meaningful, it requires deterministic canonical serialization, well-defined event ordering, an explicitly chosen hash algorithm, and checkpoints stored somewhere harder to tamper with than the log store itself.
 
-Trong hệ thống phân tán, không nên cố tạo một chuỗi toàn cục duy nhất nếu nhiều service ghi song song. Có thể tạo chain theo service/partition hoặc theo stream, sau đó ký/checkpoint định kỳ và liên kết các stream bằng operation/correlation ID. Việc thiếu event hoặc reorder cần được phát hiện bằng sequence number, offset hoặc checkpoint.
+In distributed systems, avoid trying to maintain a single global chain when many services write concurrently. You can maintain chains per service/partition or per stream, periodically sign/checkpoint them, and link streams via operation/correlation IDs. Missing or reordered events should be detected via sequence numbers, offsets, or checkpoints.
 
-Hash chain không ngăn người có toàn quyền thay cả log và toàn bộ hash/checkpoint. Vì vậy, checkpoint nên được ký bằng khóa được bảo vệ, lưu ở hệ thống độc lập hoặc gửi sang trust domain khác. Hash chain cũng không thay thế quyền truy cập, backup, retention và giám sát.
+Hash chains do not stop someone with full privileges over both the logs and all hashes/checkpoints. Therefore, checkpoints should be signed with protected keys, stored in an independent system, or shipped to another trust domain. Hash chaining also does not replace access controls, backups, retention, or monitoring.
 
-### 8.2. Chữ ký event và nguồn phát hành
+### 8.2. Event Signatures and Provenance
 
-Nếu cần chứng minh event đến từ một service cụ thể, service có thể ký event hoặc batch bằng khóa riêng. Collector xác minh chữ ký dựa trên public key đã đăng ký cho workload và phiên bản khóa. Khóa ký phải được quản lý và rotation; event phải chứa key ID để xác minh lịch sử.
+When you need to prove an event originated from a specific service, the service can sign events or batches with a private key. The collector verifies the signature against the registered public key and key version for that workload. Signing keys must be managed and rotated; events must carry a key ID for historical verification.
 
-Không phải hệ thống nào cũng cần ký từng event. Với nhiều môi trường, mTLS/workload identity khi gửi đến collector cộng với append-only storage và hash checkpoint có thể đủ. Mức bảo vệ cần dựa trên threat model, yêu cầu pháp lý và khả năng vận hành.
+Not every system needs per-event signing. In many environments, mTLS/workload identity when shipping to the collector plus append-only storage and hash checkpoints may suffice. Protection strength should match the threat model, regulatory requirements, and operational capabilities.
 
-## 9. Ghi audit đáng tin cậy cùng với transaction
+## 9. Writing Audit Logs Reliably Alongside Transactions
 
-Một vấn đề quan trọng là nghiệp vụ đã commit nhưng audit event không được ghi, hoặc audit event đã ghi nhưng transaction nghiệp vụ rollback. Khi hai luồng không nhất quán, chuỗi điều tra có thể sai.
+A classic issue occurs when a business transaction commits without emitting an audit event, or an audit event is written while the business transaction rolls back. When the two diverge, forensic timelines break.
 
-Với event cần bảo đảm cùng transaction database, có thể dùng **Transactional Outbox**:
+For events requiring atomicity with database transactions, use the **Transactional Outbox** pattern:
 
-1. Trong cùng transaction, cập nhật dữ liệu nghiệp vụ và ghi một outbox record.
-2. Commit transaction.
-3. Publisher đọc outbox và gửi event đến broker/audit pipeline.
-4. Consumer xử lý idempotent và đánh dấu outbox/event đã được chuyển.
-5. Giám sát backlog, retry, poison message và thời gian trễ.
+1. Within the same transaction, update business data and insert an outbox record.
+2. Commit the transaction.
+3. A publisher reads the outbox and sends events to the broker/audit pipeline.
+4. Consumers process idempotently and mark outbox/events as delivered.
+5. Monitor backlog, retries, poison messages, and propagation lag.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Transactional
@@ -360,143 +360,143 @@ public void disableUser(UUID targetId, CurrentActor actor) {
 }
 ```
 
-Đoạn code minh họa cấu trúc. `AuditOutboxEvent` thực tế cần lưu actor type/id, service identity, subject/initiator nếu có, action, resource, policy decision, event ID và các liên kết operation/causation. Không đưa secret hoặc payload nhạy cảm vào outbox.
+This snippet illustrates the structure. A real `AuditOutboxEvent` must capture actor type/id, service identity, subject/initiator if any, action, resource, policy decision, event ID, and operation/causation links. Never place secrets or sensitive payloads in the outbox.
 
-Với hành động đặc biệt nhạy cảm, nếu không thể ghi audit/outbox bền vững thì có thể cần từ chối hoặc giữ action ở trạng thái pending. Chính sách này phải được quyết định theo mức rủi ro và yêu cầu nghiệp vụ. Không âm thầm thực hiện một thay đổi đặc quyền mà không thể ghi lại audit bắt buộc.
+For particularly sensitive actions, if durable audit/outbox persistence fails, you may need to reject the operation or hold the action in a pending state. That policy must match risk level and business requirements. Never silently execute a privileged change when mandatory auditing cannot be recorded.
 
-Với side effect ở hệ thống ngoài database, dùng saga/outbox hoặc workflow orchestration phù hợp. Audit event nên phân biệt `requested`, `accepted`, `submitted`, `succeeded`, `failed` và `compensated`; không ghi `succeeded` chỉ vì lệnh đã được gửi đi.
+For side effects in systems external to the database, use sagas/outboxes or appropriate workflow orchestration. Audit events should distinguish `requested`, `accepted`, `submitted`, `succeeded`, `failed`, and `compensated`; never log `succeeded` merely because a command was dispatched.
 
-## 10. Bảo vệ dữ liệu trong audit event
+## 10. Protecting Data Inside Audit Events
 
-Audit log có giá trị điều tra nhưng cũng là một kho dữ liệu nhạy cảm. Nếu ghi toàn bộ request/response, log có thể trở thành nơi tập trung mật khẩu, token, dữ liệu cá nhân và thông tin thanh toán.
+Audit logs are valuable for investigations, but also become concentrated stores of sensitive data. Logging entire requests/responses can turn logs into repositories of passwords, tokens, personal data, and payment details.
 
-### 10.1. Data minimization
+### 10.1. Data Minimization
 
-Chỉ ghi dữ liệu cần thiết để chứng minh hành động và hỗ trợ điều tra:
+Record only the data required to prove the action and support investigation:
 
-- ID actor/subject theo namespace ổn định.
-- Service/workload identity và issuer.
-- Action, resource type/ID và tenant ở mức được phép.
-- Policy decision, reason code và kết quả.
-- Timestamp, operation/correlation/causation ID.
-- Thay đổi trước/sau ở dạng field name và giá trị đã giảm nhạy cảm khi cần audit thay đổi.
+- Actor/subject IDs within stable namespaces.
+- Service/workload identity and issuer.
+- Action, resource type/ID, and tenant at permitted granularity.
+- Policy decision, reason code, and outcome.
+- Timestamp and operation/correlation/causation IDs.
+- Before/after changes as field names and sensitivity-reduced values when change auditing is needed.
 
-Tránh ghi:
+Avoid logging:
 
-- Access token, refresh token, API key, mật khẩu, cookie, private key hoặc secret.
-- Số thẻ đầy đủ, CVV, dữ liệu xác thực thanh toán hoặc dữ liệu đặc biệt không cần thiết.
-- Toàn bộ payload request/response nếu chỉ cần một số field.
-- Nội dung cá nhân nhạy cảm khi một identifier hoặc hash có kiểm soát đã đủ để truy vết.
+- Access tokens, refresh tokens, API keys, passwords, cookies, private keys, or secrets.
+- Full card numbers, CVVs, payment authentication data, or unnecessary special data.
+- Full request/response payloads when only specific fields are needed.
+- Sensitive personal content when an identifier or controlled hash suffices for tracing.
 
-### 10.2. Masking, pseudonymization và retention
+### 10.2. Masking, Pseudonymization, and Retention
 
-Nếu cần lưu giá trị để điều tra, hãy mask hoặc pseudonymize theo chính sách. Ví dụ, log loại field `email` đã thay đổi hoặc một định danh nội bộ thay vì email đầy đủ. Nếu dùng hash để pseudonymize, cân nhắc dữ liệu đầu vào có entropy thấp và khả năng dò từ điển; HMAC với key được bảo vệ có thể phù hợp hơn hash thuần trong một số trường hợp.
+When values must be kept for investigation, mask or pseudonymize them per policy. For example, log that the `email` field changed or log an internal identifier rather than the full email address. When hashing to pseudonymize, account for low-entropy inputs and dictionary attacks; HMAC with a protected key may be preferable to plain hashing in some cases.
 
-Đặt retention theo mục đích và yêu cầu pháp lý. Audit event về quản trị quyền có thể cần thời gian lưu khác với access log kỹ thuật. Xóa hoặc ẩn danh khi hết hạn; backup và bản sao downstream cũng phải tuân thủ vòng đời dữ liệu. Quyền đọc audit nên hẹp và được audit lại.
+Set retention according to purpose and legal obligations. Privilege-administration audit events may need different retention periods than technical access logs. Delete or anonymize upon expiration; backups and downstream replicas must also follow data lifecycle policies. Read access to audit logs should be narrow and itself audited.
 
-## 11. Phân biệt audit, application log và distributed trace
+## 11. Distinguishing Audits, Application Logs, and Distributed Traces
 
-Ba loại telemetry có thể chia sẻ correlation ID nhưng phục vụ mục đích khác nhau:
+These three types of telemetry may share a correlation ID, yet serve different purposes:
 
-| Loại dữ liệu | Mục đích | Nội dung chính |
+| Data Type | Purpose | Core Content |
 |---|---|---|
-| Audit event | Chứng minh ai làm gì, trên tài nguyên nào và kết quả ra sao | Actor, subject, action, resource, authorization, timestamp, outcome |
-| Application log | Chẩn đoán hành vi nội bộ và lỗi phần mềm | Message, exception đã lọc, component, context kỹ thuật |
-| Distributed trace | Đo thời gian và quan hệ giữa các span/hop | Trace ID, span ID, parent span, timing, dependency |
+| Audit event | Prove who did what, on which resource, and with what outcome | Actor, subject, action, resource, authorization, timestamp, outcome |
+| Application log | Diagnose internal behavior and software errors | Message, sanitized exception, component, technical context |
+| Distributed trace | Measure timing and relationships across spans/hops | Trace ID, span ID, parent span, timing, dependencies |
 
-Không nên dùng distributed trace làm audit record duy nhất: trace có thể bị sampling, hết hạn nhanh hoặc thiếu thông tin actor/permission. Application log cũng có thể bị thay đổi hoặc không có schema ổn định. Audit event cần schema, retention, quyền truy cập và tính toàn vẹn riêng.
+Do not rely on distributed traces as the sole audit record: traces can be sampled, expire quickly, or lack actor/permission details. Application logs can also be altered or lack a stable schema. Audit events need dedicated schemas, retention, access controls, and integrity protections.
 
-Có thể đưa `trace_id` vào audit event để mở rộng điều tra từ audit sang trace, nhưng audit event phải vẫn có ý nghĩa khi trace đã bị xóa hoặc không được ghi.
+You can include `trace_id` inside audit events to pivot from audits into traces during investigation, but audit events must remain meaningful even when traces have been purged or were not recorded.
 
-## 12. Kiểm thử audit chain
+## 12. Testing the Audit Chain
 
-Kiểm thử cần xác nhận nguồn gốc được giữ đúng qua nhiều hop, không chỉ kiểm tra event có xuất hiện.
+Tests must confirm provenance is preserved across multiple hops, not merely that an event appears.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| User gọi API qua gateway | Ghi đúng user subject và gateway/service actor |
-| Gateway gọi service bằng delegated context hợp lệ | Service đích xác minh issuer, audience, expiry, scope và ghi đúng subject + caller service |
-| Caller gửi `X-User-Id` giả | Bị bỏ qua hoặc từ chối; không làm thay đổi actor trong audit |
-| Service không có workload identity hợp lệ | Request bị từ chối và ghi nhận caller không xác thực theo policy |
-| Delegation token sai audience hoặc hết hạn | Từ chối; không thực hiện side effect |
-| Service A gọi service B rồi B gọi C | Mỗi hop ghi actor trực tiếp và liên kết cùng operation/causation chain |
-| Scheduled job chạy không có user | Ghi system/job identity; không tạo user giả |
-| Webhook provider đến | Ghi provider là caller; liên kết giao dịch gốc sau khi xác minh webhook |
-| Message được giao lại | Event/operation được liên kết; xử lý idempotent, không tạo side effect trùng |
-| Audit write lỗi trong action quan trọng | Hành động tuân theo policy fail-closed/pending đã định nghĩa |
-| Transaction rollback | Không có audit success giả; outbox không được publish event chưa commit |
-| Event bị sửa sau khi ghi | Hash/signature/checkpoint validation phát hiện sai lệch |
-| Event bị xóa hoặc thiếu sequence | Kiểm tra continuity/checkpoint phát hiện gap theo thiết kế |
-| Log có token/secret trong payload | Test redaction phát hiện và ngăn lưu dữ liệu nhạy cảm |
-| Trace ID do client tự gửi | Chỉ dùng liên kết telemetry; không ảnh hưởng identity/authorization |
+| User calls API via gateway | Records exact user subject and gateway/service actor |
+| Gateway calls service with valid delegated context | Target service verifies issuer, audience, expiry, scope, and logs subject + calling service |
+| Caller sends spoofed `X-User-Id` | Ignored or rejected; does not alter actor in audit |
+| Service lacks valid workload identity | Request rejected and unauthenticated caller recorded per policy |
+| Delegation token has wrong audience or is expired | Rejected; no side effects occur |
+| Service A calls service B, then B calls C | Each hop logs direct actor and links to the same operation/causation chain |
+| Scheduled job runs with no user | Logs system/job identity; no fake user created |
+| Provider webhook arrives | Logs provider as caller; links original transaction after webhook verification |
+| Message redelivered | Event/operation linked; idempotent processing prevents duplicate side effects |
+| Audit write fails during critical action | Action obeys defined fail-closed/pending policy |
+| Transaction rolls back | No false success audit; outbox does not publish uncommitted events |
+| Event altered after writing | Hash/signature/checkpoint validation detects mismatch |
+| Event deleted or missing sequence | Continuity/checkpoint check detects gap by design |
+| Log contains token/secret in payload | Redaction tests detect and prevent storing sensitive data |
+| Client-supplied trace ID | Used solely for telemetry correlation; never affects identity/authorization |
 
-### 12.1. Kiểm thử xuyên service
+### 12.1. Cross-Service Testing
 
-Tạo một kịch bản end-to-end có ít nhất ba hop và một bước bất đồng bộ. Xác minh:
+Create an end-to-end scenario spanning at least three hops and one asynchronous step. Verify:
 
-1. User identity ban đầu được xác thực và có namespace/issuer rõ.
-2. Mỗi service ghi service identity trực tiếp của mình.
-3. Delegation context chỉ chứa scope/audience được phép và không thể bị sửa.
-4. `operation_id`, `correlation_id`, `causation_id` nối đúng các event.
-5. Service downstream từ chối caller hoặc delegation không hợp lệ.
-6. Worker xác minh message producer và kiểm tra lại quyền theo policy.
-7. Kết quả cuối cùng có thể truy ngược về request ban đầu mà không cần đọc secret hoặc token.
+1. Initial user identity is authenticated with a clear namespace/issuer.
+2. Each service logs its own direct service identity.
+3. Delegation context carries only permitted scope/audience and cannot be tampered with.
+4. `operation_id`, `correlation_id`, and `causation_id` connect all events accurately.
+5. Downstream services reject invalid callers or invalid delegations.
+6. Workers verify message producers and re-check permissions per policy.
+7. The final outcome traces back to the originating request without reading secrets or tokens.
 
-### 12.2. Kiểm thử khả năng chống sửa đổi
+### 12.2. Tamper-Detection Testing
 
-Nếu dùng hash chain hoặc chữ ký event, cần thử sửa payload, xóa event, đổi thứ tự, thay key ID và thay checkpoint. Validator phải phát hiện sai lệch. Kiểm tra quy trình key rotation để event cũ vẫn xác minh được bằng public key/checkpoint tương ứng trong thời gian lưu trữ.
+If using hash chains or event signatures, test altering payloads, deleting events, reordering entries, swapping key IDs, and modifying checkpoints. Validators must detect discrepancies. Test key rotation procedures so historical events remain verifiable with their corresponding public keys/checkpoints throughout the retention period.
 
-## 13. Giám sát và quy trình điều tra
+## 13. Monitoring and Investigation Runbooks
 
-Audit pipeline nên cung cấp khả năng tìm theo operation ID, actor, subject, service, resource, tenant, action và thời gian. Các truy vấn này phải được phân quyền vì chúng có thể tiết lộ hành vi của user và dữ liệu nội bộ.
+The audit pipeline should support querying by operation ID, actor, subject, service, resource, tenant, action, and time. These queries themselves must be access-controlled because they can reveal user behavior and internal data.
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Service gọi action ngoài scope hoặc audience.
-- Delegation chain thiếu hop, sai thứ tự hoặc có service không nằm trong trust registry.
-- Một service identity phát sinh số lượng request bất thường.
-- Nhiều event `deny` hoặc `indeterminate` trên endpoint nhạy cảm.
-- Event không có parent/causation hợp lệ khi nghiệp vụ yêu cầu.
-- Outbox backlog tăng, event trễ, sequence gap hoặc consumer xử lý lặp.
-- Chữ ký/hash checkpoint không hợp lệ.
-- Audit collector ngừng nhận event hoặc một service đột ngột không phát audit.
-- Một user/tenant có hoạt động nhạy cảm ngoài mẫu bình thường.
+- Services invoking actions outside their scope or audience.
+- Delegation chains missing hops, out of order, or containing services not in the trust registry.
+- A service identity generating an anomalous volume of requests.
+- Clusters of `deny` or `indeterminate` events on sensitive endpoints.
+- Events lacking valid parent/causation links where business logic requires them.
+- Growing outbox backlogs, delayed events, sequence gaps, or repeated consumer processing.
+- Invalid signature/hash checkpoints.
+- Audit collectors stopping receipt of events or a service suddenly ceasing audit emission.
+- Sensitive user/tenant activity outside normal baselines.
 
-Runbook điều tra nên bắt đầu từ event nghiệp vụ, mở rộng theo operation/correlation ID, xác minh chữ ký hoặc nguồn phát hành của từng hop, đối chiếu service identity và delegation grant, rồi so sánh với distributed trace/application log. Không kết luận user đã thực hiện hành động chỉ từ một header hoặc trace tag chưa được xác minh.
+Investigation runbooks should start from the business event, expand along operation/correlation IDs, verify signatures or origins at each hop, cross-check service identities and delegation grants, and correlate with distributed traces/application logs. Never conclude that a user performed an action solely from an unverified header or trace tag.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ ghi user ID, không ghi service actor | Không biết service nào thực hiện hành động | Ghi actor và subject riêng |
-| Chỉ ghi service name, bỏ user initiator | Mất nguồn gốc người yêu cầu | Truyền delegation đã xác minh |
-| Tin `X-User-Id` hoặc `X-Role` từ client | Giả mạo audit attribution và có thể leo thang quyền | Xác minh token/delegation; lọc header không tin cậy |
-| Dùng trace ID làm bằng chứng danh tính | Attacker tự tạo context giả | Trace chỉ dùng correlation |
-| Forward access token không kiểm tra audience | Token substitution và lộ quyền quá rộng | Token exchange/audience đúng service đích |
-| Service downstream tin upstream đã authorize | Một service lỗi có thể mở đường truy cập | Mỗi service kiểm tra policy cục bộ |
-| Ghi audit sau side effect mà không có transaction/outbox | Thiếu event hoặc event sai kết quả | Transactional outbox/workflow phù hợp |
-| Ghi toàn bộ request/response | Lộ token, PII và dữ liệu thanh toán | Data minimization và redaction |
-| Dùng trace làm audit duy nhất | Sampling/retention khiến thiếu bằng chứng | Audit store riêng |
-| Hash chain nhưng checkpoint cùng quyền sửa | Kẻ có quyền có thể viết lại cả chuỗi | Ký và lưu checkpoint độc lập |
-| Không xử lý retry/message duplicate | Audit và side effect trùng | Event ID, idempotency và causation |
-| Gán user cho scheduled job | Quy trách nhiệm sai | Ghi system/job actor riêng |
+| Logging only user ID, omitting service actor | Unknown which service executed the action | Record actor and subject separately |
+| Logging only service name, dropping user initiator | Loses requester provenance | Propagate verified delegation |
+| Trusting `X-User-Id` or `X-Role` from clients | Audit attribution spoofing and possible privilege escalation | Verify tokens/delegation; strip untrusted headers |
+| Using trace IDs as identity proof | Attackers fabricate fake context | Use traces strictly for correlation |
+| Forwarding access tokens without audience checks | Token substitution and overly broad privilege exposure | Token exchange/audience matching target service |
+| Downstream trusts upstream to have authorized | One buggy service opens unauthorized access | Each service enforces local policy |
+| Writing audit after side effect without transaction/outbox | Missing events or inaccurate outcome records | Transactional outbox/appropriate workflow |
+| Logging full requests/responses | Leaks tokens, PII, and payment data | Data minimization and redaction |
+| Using traces as sole audit log | Sampling/retention causes missing evidence | Dedicated audit store |
+| Hash chain where checkpoints share write permissions | Privileged attacker rewrites the whole chain | Sign and store checkpoints independently |
+| Ignoring retries/duplicate messages | Duplicate audits and side effects | Event IDs, idempotency, and causation |
+| Assigning a user to scheduled jobs | Misattributed accountability | Record system/job actor explicitly |
 
-## 15. Checklist review audit chain của service và user
+## 15. Service and User Audit Chain Review Checklist
 
-- [ ] Actor trực tiếp, user subject/initiator và client được phân biệt rõ.
-- [ ] Mọi service hop xác thực caller bằng workload identity, mTLS hoặc token phù hợp.
-- [ ] User context đi qua token exchange/delegation đã xác minh; không tin header tự khai báo.
-- [ ] Delegation có issuer, audience, scope, expiry và ràng buộc resource/action.
-- [ ] Mỗi service thực hiện authorization tại ranh giới của mình.
-- [ ] Audit event có event ID, operation/correlation/causation link và timestamp đáng tin.
-- [ ] Event type phân biệt quyết định authorization với kết quả nghiệp vụ.
-- [ ] Async worker xác minh producer, message integrity và delegation; retry có idempotency.
-- [ ] Audit ghi bền vững bằng transaction/outbox cho hành động cần bảo đảm.
-- [ ] Audit store append-only, có kiểm soát truy cập, retention và giám sát sửa đổi.
-- [ ] Hash/signature/checkpoint được thiết kế phù hợp với mức rủi ro và lưu trữ độc lập.
-- [ ] Không ghi token, API key, secret, mật khẩu hoặc payload nhạy cảm không cần thiết.
-- [ ] Trace ID chỉ phục vụ correlation, không dùng làm identity hoặc quyền.
-- [ ] Có test xuyên service, spoof header, sai delegation, replay, outbox failure và tamper detection.
-- [ ] Có cảnh báo khi mất event, đứt chain, sai chữ ký, backlog hoặc service ngừng phát audit.
+- [ ] Direct actor, user subject/initiator, and client are clearly distinguished.
+- [ ] Every service hop authenticates callers via workload identity, mTLS, or appropriate tokens.
+- [ ] User context flows via verified token exchange/delegation; self-declared headers are never trusted.
+- [ ] Delegation carries issuer, audience, scope, expiration, and resource/action constraints.
+- [ ] Every service enforces authorization at its own boundary.
+- [ ] Audit events carry event IDs, operation/correlation/causation links, and reliable timestamps.
+- [ ] Event types distinguish authorization decisions from business outcomes.
+- [ ] Async workers verify producer, message integrity, and delegation; retries are idempotent.
+- [ ] Audits are durably recorded via transaction/outbox for actions requiring guarantees.
+- [ ] Audit store is append-only with access control, retention, and tamper monitoring.
+- [ ] Hashing/signatures/checkpoints match risk level and are stored independently.
+- [ ] Tokens, API keys, secrets, passwords, or unnecessary sensitive payloads are never logged.
+- [ ] Trace IDs serve correlation only, never identity or authorization.
+- [ ] Tests cover cross-service propagation, header spoofing, bad delegation, replay, outbox failure, and tamper detection.
+- [ ] Alerts exist for dropped events, broken chains, invalid signatures, backlogs, or services halting audit emission.
 
-Audit chain đáng tin khi mỗi hop xác minh được caller và delegation, ghi riêng service actor với user initiator, liên kết event bằng operation/causation ID và bảo vệ log khỏi sửa đổi. Khi kết hợp với authorization tại từng service, transaction/outbox, data minimization và kiểm thử xuyên hệ thống, đội vận hành có thể truy ngược một hành động từ API đầu vào đến các service và worker đã thực hiện mà không nhầm lẫn giữa người yêu cầu, service thực thi và metadata phục vụ tracing.
+An audit chain is trustworthy when every hop verifies its caller and delegation, records service actor separately from user initiator, links events with operation/causation IDs, and protects logs from tampering. Combined with per-service authorization, transaction/outbox durability, data minimization, and cross-system testing, operations teams can trace an action from the entry API through every executing service and worker without confusing the requester, executing service, and tracing metadata.

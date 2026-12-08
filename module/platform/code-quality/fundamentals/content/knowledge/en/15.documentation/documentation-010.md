@@ -1,112 +1,112 @@
-# Phát hiện tài liệu không còn khớp hành vi
+# Detecting Documentation That No Longer Matches Behavior
 
-Một tài liệu hướng dẫn ghi “đơn hàng từ 500.000 đồng được miễn phí vận chuyển”, nhưng mã Java chỉ miễn phí khi giá trị đơn hàng **lớn hơn** 500.000 đồng. Một JavaDoc hứa phương thức không thay đổi dữ liệu, nhưng implementation lại cập nhật trạng thái. Một tài liệu API mô tả lỗi `404`, trong khi phiên bản đang triển khai trả `200` với dữ liệu rỗng. Tài liệu vẫn đọc trôi chảy, nhưng người sử dụng làm theo sẽ nhận kết quả khác điều được hứa.
+A user guide states "orders from 500,000 VND get free shipping", yet Java code only waives shipping when the order total is **strictly greater than** 500,000 VND. Javadoc promises a method mutates no data, yet the implementation updates state. API documentation describes a `404` error, while the deployed release returns `200` with empty data. The documentation still reads smoothly, yet users following it receive outcomes different from what was promised.
 
-Trong chương **Tài liệu** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào cách nhận diện, xác minh và xử lý hiện tượng **tài liệu không còn khớp hành vi** (*documentation drift*). Đây là một phần của mục tiêu học phần: hiểu các thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Tài liệu đúng giúp người gọi API, người bảo trì và người vận hành có thể dự đoán chương trình. Tài liệu sai tạo ra một “hợp đồng tưởng tượng” khiến những thay đổi tiếp theo trở nên nguy hiểm hơn.
+In the **Documentation** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on identifying, verifying, and resolving **documentation drift**. This supports the module's goal: understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. Accurate documentation lets API callers, maintainers, and operators predict program behavior. Wrong documentation creates an "imaginary contract" that makes future changes far more dangerous.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện những dạng sai lệch giữa tài liệu, mã, kiểm thử, cấu hình và hành vi vận hành.
-2. Phân biệt **yêu cầu dự kiến**, **hành vi đã cài đặt** và **hành vi quan sát được**, tránh coi một nguồn duy nhất luôn đúng.
-3. Chuyển một lời hứa trong tài liệu thành tình huống và assertion có thể kiểm chứng.
-4. Sử dụng JavaDoc, JUnit 5, contract test và kiểm tra tài liệu trong CI để phát hiện sai lệch sớm.
-5. Đánh giá thay đổi nào cần cập nhật tài liệu, thay đổi nào là lỗi của mã và khi nào phải phối hợp thay đổi hợp đồng.
-6. Thiết kế quy trình bảo trì tài liệu gắn với phiên bản triển khai, chủ sở hữu và bằng chứng kiểm chứng.
+1. Identify forms of drift among documentation, code, tests, configuration, and runtime behavior.
+2. Distinguish **intended requirements**, **implemented behavior**, and **observed behavior**, avoiding treating any single source as unconditionally right.
+3. Turn a promise in documentation into verifiable scenarios and assertions.
+4. Use Javadoc, JUnit 5, contract tests, and CI doc checks to catch drift early.
+5. Judge which discrepancies require updating docs, which are code bugs, and when a coordinated contract change is needed.
+6. Design a documentation maintenance workflow tied to deployed versions, owners, and verification evidence.
 
-## 1. Tài liệu và hành vi là hai thứ liên quan nhưng không đồng nhất
+## 1. Documentation and Behavior Are Related Yet Not Identical
 
-Trong một hệ thống, người đọc có thể gặp nhiều loại “sự thật”:
+In a system, readers may encounter multiple kinds of "truth":
 
-- **Yêu cầu/hợp đồng dự kiến:** nghiệp vụ hoặc API đã cam kết phải hoạt động thế nào.
-- **Tài liệu đang công bố:** README, hướng dẫn, JavaDoc, tài liệu API, ví dụ request/response hoặc runbook.
-- **Mã và cấu hình:** những nhánh xử lý, điều kiện, cờ tính năng, mặc định và dependency đã được cài đặt.
-- **Kiểm thử:** những tình huống đã được chọn và những kỳ vọng được assertion.
-- **Hành vi quan sát:** kết quả khi chạy một bản build trong một môi trường, với dữ liệu và cấu hình xác định.
+- **Intended requirement / contract:** how the business or API committed to behaving.
+- **Published documentation:** READMEs, guides, Javadoc, API docs, request/response samples, or runbooks.
+- **Code and configuration:** implemented branches, conditions, feature flags, defaults, and dependencies.
+- **Tests:** selected scenarios and asserted expectations.
+- **Observed behavior:** outcomes when running a specific build in an environment with defined data and config.
 
-Những lớp này có thể khớp nhau, hoặc chỉ khớp một phần. Ví dụ, test cũ và tài liệu cũ đều mong đợi hành vi A, nhưng một bản sửa mã vô tình làm hành vi chuyển thành B; đây có thể là **bug ở mã**. Ngược lại, nghiệp vụ đã phê duyệt đổi từ A sang B, mã và test đã cập nhật nhưng hướng dẫn vẫn ghi A; lúc đó nhiều khả năng **tài liệu cần được cập nhật**.
+These layers may align, or align only partially. For example, old tests and old docs both expect behavior A, yet a code edit accidentally shifts behavior to B; that may be a **code bug**. Conversely, the business approved changing from A to B, and code and tests updated while guides still say A; then **documentation likely needs updating**.
 
-Điểm cốt lõi: **không kết luận “tài liệu sai” chỉ vì thấy mã khác tài liệu**. Cần kiểm tra phiên bản áp dụng, hợp đồng được phê duyệt và mục đích của thay đổi. Có khi phải sửa mã để giữ cam kết cũ.
+Core point: **do not conclude "docs are wrong" solely because code differs from docs**. Check applicable versions, approved contracts, and change intent. Sometimes code must be fixed to uphold the old commitment.
 
-### Tam giác cần đối chiếu
+### The Verification Triangle
 
 ```mermaid
 flowchart TD
-    R["Yêu cầu / hợp đồng được chấp thuận"] --> D["Tài liệu công bố"]
-    R --> C["Mã + cấu hình"]
-    C --> O["Hành vi quan sát trong môi trường"]
-    D -. "Đối chiếu tình huống, ví dụ" .-> O
-    T["Kiểm thử và bằng chứng"] --> C
-    T -. "Xác minh cam kết" .-> D
+    R["Approved requirement / contract"] --> D["Published documentation"]
+    R --> C["Code + configuration"]
+    C --> O["Observed behavior in environment"]
+    D -. "Compare scenarios, examples" .-> O
+    T["Tests and evidence"] --> C
+    T -. "Verify promises" .-> D
 ```
 
-Sơ đồ thể hiện **quan hệ cần kiểm chứng**, không ngụ ý mọi thay đổi phải đi qua đúng một quy trình duy nhất. Đặc biệt, hành vi quan sát có thể khác giữa development và production do phiên bản, feature flag, dữ liệu hoặc dịch vụ bên ngoài.
+The diagram shows **relationships to verify**, not implying every change follows one rigid workflow. In particular, observed behavior can differ between development and production due to versions, feature flags, data, or external services.
 
-## 2. Các dạng sai lệch thường gặp
+## 2. Common Forms of Drift
 
-Tài liệu không chỉ là văn bản giải thích thuật toán. Những thuộc tính ảnh hưởng người sử dụng cũng là một phần của hành vi phải mô tả chính xác.
+Documentation is not merely text explaining algorithms. Properties affecting consumers are also part of the behavior that must be described accurately.
 
-| Khía cạnh | Tài liệu nói | Chương trình có thể đang làm | Rủi ro |
+| Aspect | Documentation Says | Program Might Actually Do | Risk |
 | --- | --- | --- | --- |
-| **Đầu vào** | Số lượng cho phép bằng 0. | Validation đòi số lượng dương. | Client gửi dữ liệu bị từ chối. |
-| **Ranh giới** | Miễn phí khi tổng tiền **từ** ngưỡng trở lên. | Dùng điều kiện `>` thay vì `>=`. | Sai nghiệp vụ đúng tại ngưỡng. |
-| **Giá trị trả về** | Trả `Optional.empty()` khi không tìm thấy. | Ném exception. | Người gọi xử lý nhầm nhánh. |
-| **Tác dụng phụ** | Phương thức chỉ tính toán. | Ghi DB hoặc gửi thông báo. | Retry gây ghi/gửi lặp. |
-| **Mã lỗi** | HTTP `404` khi tài nguyên vắng mặt. | Trả `200` cùng `null`. | Client xử lý sai hợp đồng. |
-| **Đơn vị dữ liệu** | Giá tính bằng đồng. | Giá tính bằng đơn vị khác hoặc đã nhân hệ số. | Tính tiền sai dù kiểu JSON đúng. |
-| **Thứ tự / tính nhất quán** | Sự kiện xuất hiện ngay sau ghi. | Xử lý bất đồng bộ, có độ trễ và phát lại. | Người gọi hiểu sai thời điểm hoàn tất. |
-| **Cấu hình** | Biến môi trường không bắt buộc. | Thiếu biến khiến ứng dụng không khởi động. | Triển khai thất bại. |
-| **Tính tương thích** | Trường JSON tùy chọn. | Phiên bản mới yêu cầu phải có trường. | Consumer cũ bị lỗi. |
-| **Hiệu năng / giới hạn** | Tài liệu khẳng định xử lý 1.000 yêu cầu/giây. | Chưa có phép đo cùng workload, hoặc kết quả chỉ đạt dưới điều kiện khác. | Suy đoán sai năng lực hệ thống. |
+| **Inputs** | Quantity 0 is allowed. | Validation demands positive quantity. | Client payloads get rejected. |
+| **Boundaries** | Free when total is **from** threshold upward. | Uses `>` instead of `>=`. | Wrong business rule right at the threshold. |
+| **Return value** | Returns `Optional.empty()` when missing. | Throws an exception. | Callers handle the wrong branch. |
+| **Side effects** | Method only computes. | Writes DB or sends notifications. | Retries cause duplicate writes/sends. |
+| **Error codes** | HTTP `404` when resource absent. | Returns `200` with `null`. | Clients misinterpret contract. |
+| **Data units** | Price in whole VND. | Price in minor units or pre-multiplied. | Wrong billing even with valid JSON types. |
+| **Ordering / consistency** | Events appear immediately after write. | Processed asynchronously with lag and redelivery. | Callers misjudge completion timing. |
+| **Configuration** | Environment variable is optional. | Missing variable prevents startup. | Deployment fails. |
+| **Compatibility** | JSON field is optional. | New version requires the field. | Existing consumers break. |
+| **Performance / limits** | Docs claim 1,000 requests/sec. | Unmeasured on matching workload, or measured under different setup. | Misjudged system capacity. |
 
-Cần phân biệt **tài liệu sai về hợp đồng** với **tài liệu thiếu chi tiết không bắt buộc**. Một phương thức có implementation riêng thay đổi nhưng không làm thay đổi đầu vào, kết quả, side effect hay điều kiện được cam kết có thể không cần cập nhật tài liệu người dùng.
+Distinguish **contractually wrong docs** from **docs omitting non-mandatory details**. When a method's private implementation changes without altering inputs, outputs, side effects, or promised conditions, user documentation may not need updates.
 
-### Dấu hiệu tài liệu có nguy cơ bị lỗi thời
+### Signs Documentation Is at Risk of Staleness
 
-- Mô tả điều kiện bằng từ **“luôn luôn”, “chỉ”, “không bao giờ”, “từ”, “tối đa”**, nhưng không có kiểm thử ranh giới tương ứng.
-- JavaDoc nói một phương thức “không có tác dụng phụ”, nhưng tên các dependency cho thấy có lời gọi `save`, `send`, `publish` hoặc `delete`.
-- Ví dụ trong README dùng tham số, endpoint hoặc định dạng response đã đổi tên.
-- Hướng dẫn cấu hình đưa ra default khác với mã hoặc deployment manifest.
-- Cùng một khái niệm xuất hiện trong nhiều trang với giá trị khác nhau.
-- Tài liệu chỉ ghi tên phiên bản “mới nhất” mà không nêu bản phát hành hoặc phạm vi áp dụng.
-- Một PR thay đổi chữ ký API, trạng thái lỗi hoặc feature flag nhưng không nhắc đến tài liệu và bài kiểm thử hợp đồng.
+- Conditions phrased with **"always", "only", "never", "from", "at most"** without matching boundary tests.
+- Javadoc says a method "has no side effects", while dependency names suggest `save`, `send`, `publish`, or `delete` calls.
+- README examples use renamed parameters, endpoints, or response formats.
+- Configuration guides state different defaults than code or deployment manifests.
+- The same concept appears across pages with conflicting values.
+- Docs state "latest version" without naming a release or applicability scope.
+- A PR alters API signatures, error states, or feature flags without touching docs or contract tests.
 
-Đây là **tín hiệu cần điều tra**, chưa phải kết luận. Ví dụ một trang được đánh dấu rõ “áp dụng cho API v1” không nhất thiết sai khi v2 hoạt động khác.
+These are **signals to investigate**, not final verdicts. For example, a page clearly marked "applies to API v1" is not wrong just because v2 behaves differently.
 
-## 3. Ví dụ xuyên suốt: ngưỡng miễn phí vận chuyển
+## 3. End-to-End Example: Free Shipping Threshold
 
-Giả sử một dịch vụ báo phí vận chuyển có hợp đồng được thống nhất:
+Suppose a shipping-fee service has an agreed contract:
 
-1. `basketMinor` là tổng tiền giỏ hàng, dùng số nguyên đơn vị tiền nhỏ nhất theo ngữ cảnh ví dụ.
-2. Tổng tiền **không âm**; số âm bị từ chối.
-3. Nếu `basketMinor >= 500_000`, phí vận chuyển bằng `0`.
-4. Nếu `0 <= basketMinor < 500_000`, phí là `30_000`.
-5. Tính phí là một phép tính thuần, không ghi đơn hàng hoặc thu tiền.
+1. `basketMinor` is the cart total, using whole integers in the smallest currency unit for this example.
+2. Total must be **non-negative**; negatives are rejected.
+3. If `basketMinor >= 500_000`, shipping fee is `0`.
+4. If `0 <= basketMinor < 500_000`, fee is `30_000`.
+5. Fee calculation is pure computation; it does not save orders or charge payments.
 
-Các giá trị là **quy tắc giả định để học**, không phải biểu phí thật của một doanh nghiệp.
+These figures are **hypothetical learning rules**, not a real company's tariff.
 
-### 3.1. Tài liệu và mã bị lệch nhau
+### 3.1. Docs and Code Drift Apart
 
-Tài liệu JavaDoc mô tả đúng hợp đồng:
+Javadoc accurately describes the contract:
 
 ```java
 /**
- * Tính phí vận chuyển từ tổng tiền giỏ hàng.
+ * Calculates shipping fee from cart subtotal.
  *
- * <p>Giỏ hàng từ 500_000 đơn vị tiền trở lên được miễn phí.
- * Hàm không thay đổi trạng thái đơn hàng.</p>
+ * <p>Carts from 500_000 currency units upward receive free shipping.
+ * Function does not mutate order state.</p>
  *
- * @param basketMinor tổng tiền giỏ hàng, phải >= 0
- * @return 0 nếu basketMinor >= 500_000; ngược lại 30_000
- * @throws IllegalArgumentException nếu basketMinor âm
+ * @param basketMinor cart subtotal, must be >= 0
+ * @return 0 if basketMinor >= 500_000; otherwise 30_000
+ * @throws IllegalArgumentException if basketMinor is negative
  */
 ```
 
-Nhưng implementation thực tế có thể là:
+Yet the actual implementation might be:
 
 ```java
-// CỐ Ý SAI: không miễn phí ở chính ngưỡng 500_000.
+// INTENTIONALLY WRONG: does not waive fee right at 500_000.
 long shippingFeeMinor(long basketMinor) {
     if (basketMinor < 0) {
         throw new IllegalArgumentException("Negative basket amount");
@@ -115,24 +115,24 @@ long shippingFeeMinor(long basketMinor) {
 }
 ```
 
-Điểm lệch nằm ở **một ký tự**: `>` khác `>=`. Các trường hợp 400.000 và 600.000 đều cho kết quả trùng khớp tài liệu; chỉ trường hợp đúng 500.000 phát hiện lỗi.
+The discrepancy is **a single character**: `>` vs. `>=`. Cases 400,000 and 600,000 both match the docs; only the exact 500,000 case exposes the bug.
 
-### 3.2. Biến câu chữ thành bảng kiểm chứng
+### 3.2. Turning Prose Into a Verification Table
 
-| `basketMinor` | Kỳ vọng từ hợp đồng | Vì sao kiểm tra? |
+| `basketMinor` | Contract Expectation | Why Test? |
 | ---: | ---: | --- |
-| -1 | Ném `IllegalArgumentException`. | Đầu vào ngoài miền. |
-| 0 | 30.000. | Giá trị thấp nhất hợp lệ. |
-| 499.999 | 30.000. | Ngay trước ngưỡng. |
-| 500.000 | 0. | **Đúng ngưỡng**, phân biệt `>` với `>=`. |
-| 500.001 | 0. | Ngay sau ngưỡng. |
-| `Long.MAX_VALUE` | 0. | Giá trị lớn hợp lệ theo quy tắc minh họa. |
+| -1 | Throws `IllegalArgumentException`. | Out-of-domain input. |
+| 0 | 30,000. | Lowest valid value. |
+| 499,999 | 30,000. | Immediately below threshold. |
+| 500,000 | 0. | **Exact threshold**, distinguishes `>` from `>=`. |
+| 500,001 | 0. | Immediately above threshold. |
+| `Long.MAX_VALUE` | 0. | Large valid value under illustrative rules. |
 
-Một tài liệu có chữ “**từ** 500.000” xác định rằng 500.000 **được bao gồm**. Những từ thể hiện điều kiện biên nên được chuyển thành test ranh giới thay vì để người đọc tự đoán.
+Wording like "**from** 500,000" specifies that 500,000 **is included**. Boundary-defining words should be turned into boundary tests rather than left for readers to guess.
 
-### 3.3. Kiểm thử trước khi quyết định sửa đâu
+### 3.3. Test Before Deciding Where to Fix
 
-Đoạn test JUnit 5 dưới đây lấy kỳ vọng từ hợp đồng giả định ở đầu mục:
+The JUnit 5 test below derives expectations from the hypothetical contract above:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -160,25 +160,25 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Nếu `ShippingFeePolicy` chứa bản implementation sai ở mục 3.1, test đầu tiên sẽ thất bại. Đây là **bằng chứng có thể tái hiện** rằng mã không đáp ứng kỳ vọng trong test. Để xác định kỳ vọng đúng, nhóm vẫn cần đối chiếu với quyết định nghiệp vụ/đặc tả được chấp thuận: nếu chính sách đã đổi sang “chỉ miễn phí khi lớn hơn 500.000”, test và tài liệu mới là nơi cần cập nhật.
+If `ShippingFeePolicy` holds the buggy implementation from 3.1, the first test fails. That is **reproducible evidence** that code fails the test's expectation. To confirm the right expectation, cross-check the approved business decision/spec: if policy changed to "free only when strictly greater than 500,000", then tests and docs are what need updating.
 
-### 3.4. Bản cài đặt phù hợp với hợp đồng
+### 3.4. Implementation Matching the Contract
 
 ```java
 /**
- * Quy tắc tính phí vận chuyển minh họa.
- * Từ 500_000 đơn vị tiền trở lên được miễn phí.
+ * Illustrative shipping fee policy.
+ * Free shipping from 500_000 currency units upward.
  */
 public final class ShippingFeePolicy {
     private static final long FREE_THRESHOLD = 500_000L;
     private static final long STANDARD_FEE = 30_000L;
 
     /**
-     * Tính phí mà không thay đổi trạng thái ngoài hàm.
+     * Calculates fee without mutating external state.
      *
-     * @param basketMinor tổng tiền giỏ hàng không âm
-     * @return 0 nếu đạt ngưỡng; ngược lại là phí tiêu chuẩn
-     * @throws IllegalArgumentException nếu basketMinor âm
+     * @param basketMinor non-negative cart subtotal
+     * @return 0 if threshold met; otherwise standard fee
+     * @throws IllegalArgumentException if basketMinor is negative
      */
     public long shippingFeeMinor(long basketMinor) {
         if (basketMinor < 0) {
@@ -190,105 +190,105 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Sau sửa, test ranh giới đạt và JavaDoc cùng mã thể hiện một hợp đồng. Nhưng **test xanh vẫn chỉ chứng minh những tình huống đã chạy**; nếu có thêm thuế, mã khuyến mãi hoặc điều kiện theo khu vực, cần bổ sung test và tài liệu để phản ánh hành vi mới.
+After the fix, boundary tests pass and Javadoc aligns with code. Yet **passing tests still prove only executed cases**; if taxes, promo codes, or regional rules are added, add tests and update docs to reflect the new behavior.
 
-## 4. Từ một tuyên bố trong tài liệu đến bằng chứng kiểm thử
+## 4. From a Documentation Claim to Test Evidence
 
-Một cách làm rõ ràng là chuyển mỗi phát biểu quan trọng thành chuỗi:
+A clear practice is turning each key statement into a chain:
 
 ```text
-Tuyên bố → Điều kiện đầu vào → Kết quả quan sát được
-         → Cách kiểm chứng → Phiên bản / môi trường → Kết luận
+Claim → Input conditions → Observed outcome
+      → Verification method → Version / environment → Conclusion
 ```
 
-Ví dụ với `shippingFeeMinor`:
+Example with `shippingFeeMinor`:
 
-- **Tuyên bố:** “Tổng tiền đạt ngưỡng được miễn phí.”
-- **Điều kiện:** `basketMinor = 500_000`, policy mới được tạo, không có cấu hình thay đổi ngưỡng.
-- **Quan sát:** giá trị trả về `0`; phương thức không gọi repository hay payment gateway.
-- **Kiểm chứng:** unit test ranh giới, review dependency nếu cần xác nhận tính thuần.
-- **Phiên bản:** commit hoặc bản phát hành mà test áp dụng.
-- **Kết luận:** khớp, không khớp hoặc chưa đủ bằng chứng.
+- **Claim:** "Totals meeting the threshold get free shipping."
+- **Conditions:** `basketMinor = 500_000`, newly created policy, no threshold-override config.
+- **Observation:** returns `0`; method does not call repository or payment gateway.
+- **Verification:** boundary unit test; dependency review if confirming purity.
+- **Version:** commit or release the test applies to.
+- **Conclusion:** matches, mismatches, or insufficient evidence.
 
-### Ma trận tuyên bố – phép đo – nguồn xác nhận
+### Claim – Measurement – Verification Source Matrix
 
-| Tuyên bố cần xác minh | Test/quan sát phù hợp | Nguồn cần đối chiếu |
+| Claim to Verify | Suitable Test / Observation | Source to Cross-Check |
 | --- | --- | --- |
-| “Không chấp nhận số lượng âm.” | Unit test truyền -1, kiểm tra ngoại lệ. | Hợp đồng validation. |
-| “Không làm thay đổi dữ liệu.” | Fake repository đếm số lời gọi ghi; test tích hợp khi cần. | Phạm vi tác dụng phụ được cam kết. |
-| “Không tìm thấy trả `404`.” | API integration/contract test kiểm status và body. | Hợp đồng HTTP phiên bản tương ứng. |
-| “Sự kiện chỉ phát một lần mỗi ý định.” | Test retry/idempotency và sự kiện trùng; quan sát DB/outbox. | Ngữ nghĩa nghiệp vụ và delivery guarantee. |
-| “Timeout mặc định 2 giây.” | Test cấu hình được nạp; quan sát client tại môi trường cụ thể. | Quy tắc precedence của cấu hình triển khai. |
-| “Đáp ứng p95 dưới 100 ms.” | Load test theo workload, đo latency p95 và error rate. | Điều kiện và SLO được xác định rõ. |
+| "Rejects negative quantities." | Unit test passing -1, checking exception. | Validation contract. |
+| "Mutates no data." | Fake repository counting write calls; integration test when needed. | Promised side-effect scope. |
+| "Returns `404` when not found." | API integration/contract test checking status and body. | Matching version HTTP contract. |
+| "Event emitted once per intent." | Retry/idempotency and duplicate-event tests; observe DB/outbox. | Business semantics and delivery guarantees. |
+| "Default timeout 2 seconds." | Config-loading test; observe client in target environment. | Deployment config precedence rules. |
+| "Meets p95 under 100 ms." | Workload-based load test measuring p95 latency and error rate. | Defined conditions and SLO. |
 
-**Tránh tạo assertion chỉ lặp lại implementation.** Nếu test được viết dựa trên mã sai thay vì hợp đồng, cả test lẫn mã có thể cùng “đồng ý” với hành vi lỗi. Một test hợp đồng có giá trị phải có nguồn kỳ vọng độc lập: quy tắc nghiệp vụ, thiết kế được duyệt hoặc yêu cầu consumer đang sử dụng.
+**Avoid writing assertions that merely echo the implementation.** If tests are derived from buggy code rather than the contract, both tests and code can agree on broken behavior. Valuable contract tests derive expectations from independent sources: business rules, approved designs, or active consumer requirements.
 
-## 5. Đọc JavaDoc để phát hiện những cam kết dễ lệch
+## 5. Reading Javadoc to Spot Easily Drifting Promises
 
-JavaDoc thường nằm ngay cạnh public API, nhưng điều đó không bảo đảm nó được sửa khi implementation đổi. Hãy xem kỹ:
+Javadoc sits beside public APIs, yet that does not ensure it is updated when implementations change. Inspect carefully:
 
-### 5.1. Đầu vào, trả về và ngoại lệ
+### 5.1. Inputs, Outputs, and Exceptions
 
 ```java
 /**
- * Tìm khách hàng theo mã.
+ * Finds a customer by ID.
  *
- * @param id mã khách hàng không rỗng
- * @return khách hàng; null nếu không tồn tại
+ * @param id non-blank customer ID
+ * @return the customer; null if not found
  */
 Customer findCustomer(String id);
 ```
 
-Nếu phương thức sau đó đổi sang `Optional<Customer>`, JavaDoc đang mô tả sai kiểu và cách xử lý trường hợp không tồn tại. Nếu signature vẫn trả `Customer` nhưng implementation bắt đầu ném `NoSuchElementException`, sai lệch khó phát hiện hơn qua kiểm tra biên dịch và cần test hành vi.
+If the method later switches to `Optional<Customer>`, Javadoc describes the wrong type and missing-case handling. If the signature still returns `Customer` yet the implementation starts throwing `NoSuchElementException`, the drift is harder to spot via compilation and needs behavioral tests.
 
-Một số câu hỏi phải đặt:
+Questions to ask:
 
-- `null` có được phép ở tham số hoặc kết quả không?
-- Tài liệu có liệt kê những ngoại lệ **theo hợp đồng**, thay vì tình cờ ném từ thư viện không?
-- Giá trị biên và đơn vị có đúng không?
-- Hàm có trả danh sách mới, view hay tham chiếu có thể sửa không?
-- Kết quả có còn hợp lệ sau khi trạng thái bên ngoài thay đổi không?
+- Is `null` allowed in parameters or results?
+- Does documentation list **contracted** exceptions rather than accidental library throws?
+- Are boundary values and units accurate?
+- Does the function return a fresh list, a view, or a mutable reference?
+- Does the result remain valid after external state changes?
 
-Đừng thêm mọi exception nội bộ vào JavaDoc. Một hợp đồng tốt mô tả những trường hợp người gọi **cần và có thể** xử lý; còn chi tiết của lỗi kỹ thuật có thể được gom thành loại lỗi ổn định.
+Do not add every internal exception to Javadoc. A good contract describes cases callers **need and can** handle; technical fault details can map to stable error categories.
 
-### 5.2. Tác dụng phụ và thứ tự hành động
+### 5.2. Side Effects and Action Order
 
-JavaDoc có thể ghi “chỉ kiểm tra đơn hàng hợp lệ” nhưng thực thi lại gọi `inventory.reserve()` hoặc `mail.send()`. Đây là sai lệch nghiêm trọng hơn một lỗi diễn đạt: người gọi có thể sử dụng phương thức trong điều kiện, retry hoặc gọi hai lần vì tưởng không tạo tác dụng phụ.
+Javadoc might say "only checks whether the order is valid" yet execution calls `inventory.reserve()` or `mail.send()`. This is worse than poor wording: callers may use the method inside conditions, retries, or call it twice assuming zero side effects.
 
-Hãy đối chiếu tên hàm, JavaDoc và luồng gọi:
+Compare method names, Javadoc, and call flows:
 
 ```java
-// Tên gây hiểu nhầm nếu implementation ghi dữ liệu.
+// Misleading name if implementation writes data.
 boolean isReadyForPayment(Order order);
 
-// Tên cho biết hành động có thể thay đổi trạng thái.
+// Name signals the action may mutate state.
 PaymentReservation reservePayment(Order order);
 ```
 
-Chữ ký ở trên chỉ minh họa ý nghĩa đặt tên; tính an toàn phải được xác minh bằng implementation và test phù hợp. Tài liệu cần nêu rõ side effect nào là **đã thực hiện** khi phương thức trả về, việc gọi lại có an toàn hay không và lỗi giữa chừng để lại trạng thái gì.
+These signatures only illustrate naming intent; safety must be verified via implementation and matching tests. Docs must specify which side effects are **already performed** when the method returns, whether re-calling is safe, and what state mid-way failures leave behind.
 
-### 5.3. Đồng bộ, bất đồng bộ và thời điểm hoàn tất
+### 5.3. Synchronous, Asynchronous, and Completion Timing
 
 ```java
 CompletableFuture<Receipt> submitInvoice(Invoice invoice);
 ```
 
-Nếu hướng dẫn nói “sau khi gọi `submitInvoice`, hóa đơn chắc chắn đã được gửi”, lời hứa đó có thể sai: nhận một `CompletableFuture` chưa đồng nghĩa công việc bất đồng bộ đã hoàn tất thành công. Tài liệu nên xác định khi nào được coi là **accepted**, **completed** hay **failed**, có retry hay callback, và bên gọi cần đợi hoặc đối soát thế nào.
+If a guide says "after calling `submitInvoice`, the invoice is definitely sent", that promise can be false: receiving a `CompletableFuture` does not mean async work succeeded. Docs should define when work is **accepted**, **completed**, or **failed**, whether retries or callbacks exist, and how callers await or reconcile.
 
-Ngược lại, chỉ nhìn kiểu `CompletableFuture` cũng không đủ biết thao tác bắt đầu lúc nào; cần xem hợp đồng triển khai. Đặc tả phải diễn đạt trạng thái quan sát được, không suy đoán từ tên kiểu.
+Conversely, seeing `CompletableFuture` alone does not tell when work starts; check the implementation contract. Specs must express observable states rather than guessing from type names.
 
-## 6. Tài liệu API: kiểm tra cấu trúc lẫn ngữ nghĩa
+## 6. API Docs: Checking Both Structure and Semantics
 
-Với HTTP API, tài liệu có thể ở OpenAPI, trang hướng dẫn, mẫu request/response và tài liệu lỗi. Các nguồn này có thể lệch nhau hoặc lệch khỏi ứng dụng.
+For HTTP APIs, documentation can span OpenAPI, guides, request/response samples, and error docs. These sources can drift from one another or from the running app.
 
-Giả sử API báo phí:
+Suppose the fee API is:
 
 ```http
 GET /api/v1/shipping-fee?basketMinor=500000 HTTP/1.1
 Accept: application/json
 ```
 
-Theo hợp đồng minh họa, một response hợp lệ là:
+Under the illustrative contract, a valid response is:
 
 ```http
 HTTP/1.1 200 OK
@@ -302,7 +302,7 @@ Content-Type: application/json
 }
 ```
 
-Đầu vào âm có thể được ánh xạ thành lỗi:
+Negative input can map to an error:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -312,46 +312,46 @@ Content-Type: application/json
 ```json
 {
   "code": "INVALID_BASKET_AMOUNT",
-  "message": "Tổng tiền giỏ hàng không hợp lệ."
+  "message": "Invalid cart subtotal."
 }
 ```
 
-Các mã HTTP và cấu trúc JSON trên là **quy ước của API ví dụ**, không phải ánh xạ tự động của `IllegalArgumentException` ở mọi framework Java.
+These HTTP codes and JSON shapes are **conventions of the example API**, not automatic mappings from `IllegalArgumentException` across all Java frameworks.
 
-### Những điểm có thể tự động kiểm tra
+### What Can Be Automatically Verified
 
-- Route và HTTP method còn tồn tại.
-- Query/path/header bắt buộc đúng tên, kiểu và giới hạn.
-- Response có status và Content-Type tương ứng.
-- Các trường JSON có kiểu, trạng thái bắt buộc và tính nullable đúng đặc tả.
-- Các trường hợp lỗi đã cam kết có body/mã lỗi ổn định.
-- Thay đổi schema có phá các consumer còn được hỗ trợ hay không.
+- Routes and HTTP methods still exist.
+- Required query/path/header parameters match names, types, and limits.
+- Responses have matching statuses and Content-Type.
+- JSON fields match spec types, requiredness, and nullability.
+- Committed error cases produce stable bodies/error codes.
+- Schema changes do or do not break supported consumers.
 
-Tuy nhiên, **schema đúng không có nghĩa hành vi đúng**. Response `feeMinor: 30000` vẫn là số nguyên không âm và có thể thỏa JSON schema, nhưng sai quy tắc miễn phí khi `basketMinor=500000`. Cần test giá trị và quan hệ nghiệp vụ bên cạnh schema validation.
+However, **valid schema does not mean valid behavior**. A response `feeMinor: 30000` is still a non-negative integer satisfying the JSON schema, yet violates the free-shipping rule at `basketMinor=500000`. Value and business-rule tests are needed alongside schema validation.
 
-### Consumer contract và provider verification
+### Consumer Contracts and Provider Verification
 
-Một consumer có thể công bố tương tác cần được provider đáp ứng:
+A consumer can publish interactions the provider must satisfy:
 
 ```text
-Given giỏ hàng có tổng 500000
+Given cart subtotal is 500000
 When  GET /api/v1/shipping-fee?basketMinor=500000
 Then  status = 200
 And   body.feeMinor = 0
 And   body.currency = "VND"
 ```
 
-Provider chạy kiểm thử trên build sắp triển khai để xác minh tương tác này. Nếu provider đổi điều kiện sang `> 500000`, test hợp đồng thất bại trước khi khách hàng gặp lỗi. Các công cụ kiểm chứng API contract có thể hỗ trợ, nhưng test chỉ có giá trị khi nó phản ánh đúng kỳ vọng đã được thống nhất và provider state được chuẩn bị đúng.
+The provider runs checks against the soon-to-be-deployed build to verify this interaction. If the provider alters the condition to `> 500000`, the contract test fails before customers see errors. Contract-testing tools help, yet tests only add value when they reflect agreed expectations and proper provider states.
 
-**Phân biệt hai nguồn lệch:** một file OpenAPI có thể sai so với mã, hoặc mã có thể đang vi phạm OpenAPI được công bố. Cả hai đều cần xử lý, nhưng quyết định sửa bên nào phải dựa trên cam kết tương thích của phiên bản.
+**Distinguish two drift directions:** an OpenAPI file can be wrong relative to code, or code can violate a published OpenAPI spec. Both need fixing, yet deciding which side to change depends on version compatibility commitments.
 
-## 7. Ví dụ trong tài liệu cũng phải được kiểm chứng
+## 7. Documentation Examples Must Also Be Verified
 
-Tài liệu có thể bị lỗi theo cách rất thực tế: code snippet dùng constructor cũ, import sai hoặc lệnh `curl` gọi endpoint đã đổi. Những lỗi này dễ bị bỏ qua vì file Markdown vẫn render đẹp.
+Docs can break in very practical ways: code snippets use old constructors, wrong imports, or `curl` calls to renamed endpoints. These bugs are easily missed because Markdown still renders cleanly.
 
-### Ví dụ Java chạy được thay vì snippet trang trí
+### Runnable Java Examples Instead of Decorative Snippets
 
-Nếu hướng dẫn dạy sử dụng `ShippingFeePolicy`, ví dụ nên phản ánh đúng API hiện tại:
+If a guide teaches `ShippingFeePolicy`, examples should reflect the current API:
 
 ```java
 public final class ShippingExample {
@@ -363,25 +363,25 @@ public final class ShippingExample {
 }
 ```
 
-Có thể duy trì ví dụ này dưới dạng source file thật được build/test kiểm tra, rồi trích xuất hoặc liên kết phần tương ứng vào trang tài liệu. Nếu ví dụ chỉ được copy dán thủ công giữa nhiều nơi, mỗi lần đổi API cần nhớ sửa mọi bản sao.
+This example can be maintained as a real source file checked by build/tests, then excerpted or linked into documentation pages. If examples are manually copy-pasted across many places, every API change requires hunting down all copies.
 
-**Không nhất thiết mọi snippet phải chạy độc lập.** Những đoạn mô tả thuật toán, pseudocode hoặc phần trích ngắn nên được gắn nhãn rõ. Nguy cơ xuất hiện khi một đoạn được trình bày là **ví dụ có thể dùng trực tiếp** nhưng thực ra chưa từng biên dịch.
+**Not every snippet must run standalone.** Algorithmic sketches, pseudocode, or short excerpts should be clearly labeled. Danger arises when something is presented as a **copy-and-run example** that has actually never compiled.
 
-### Ba tầng kiểm tra tự động
+### Three Layers of Automated Checks
 
-| Tầng | Bắt được loại lỗi nào? | Không bắt được điều gì? |
+| Layer | Catches Which Errors? | What It Misses |
 | --- | --- | --- |
-| **Markdown/link lint** | Link hỏng, cú pháp Markdown, heading hoặc anchor không còn. | Công thức nghiệp vụ trong văn bản có đúng không. |
-| **Biên dịch/chạy code sample** | Import, chữ ký API, kiểu dữ liệu, một số output được assert. | Các hành vi không nằm trong sample. |
-| **Kiểm thử hợp đồng/tích hợp** | Response thực, mã lỗi, dữ liệu quan sát từ service/adapter. | Mọi tổ hợp tải, cấu hình và phiên bản trong production. |
+| **Markdown/link lint** | Broken links, Markdown syntax, missing headings or anchors. | Whether business formulas in prose are right. |
+| **Compile/run code samples** | Imports, API signatures, data types, asserted sample outputs. | Behaviors outside the sample. |
+| **Contract/integration tests** | Real responses, error codes, observed service/adapter data. | All combinations of production load, config, and versions. |
 
-Một pipeline tài liệu khỏe nên dùng các tầng **phù hợp với rủi ro**. Không cần biến mọi dòng giải thích thành test, nhưng những ví dụ nằm trên đường sử dụng quan trọng nên có bằng chứng thường xuyên được kiểm tra.
+A healthy doc pipeline uses layers **proportional to risk**. Not every explanatory sentence needs a test, yet examples on key usage paths deserve regularly checked evidence.
 
-## 8. Cấu hình và vận hành: tài liệu đúng trên máy nào?
+## 8. Configuration and Operations: Accurate on Which Machine?
 
-Một tài liệu ghi “mặc định timeout 2 giây” có thể chỉ đúng khi chạy local. Khi triển khai, cấu hình qua environment, profile, Helm chart hoặc biến hệ thống có thể ghi đè giá trị. Người vận hành cần biết **nguồn cấu hình nào thắng** và mức nào thật sự có hiệu lực.
+A doc saying "default timeout 2 seconds" may only hold locally. In deployment, environment overrides, profiles, Helm charts, or system properties can override values. Operators need to know **which config source wins** and which level actually takes effect.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```yaml
 shipping:
@@ -389,132 +389,132 @@ shipping:
   cache-enabled: false
 ```
 
-Một môi trường production có thể đặt:
+A production environment might set:
 
 ```text
 SHIPPING_TIMEOUT_MS=5000
 SHIPPING_CACHE_ENABLED=true
 ```
 
-Đây là giá trị ví dụ; framework hoặc ứng dụng phải có cơ chế ánh xạ cấu hình cụ thể để chúng có hiệu lực. **Không thể kết luận chỉ từ tên biến môi trường rằng nó chắc chắn được phần mềm đọc.**
+These are sample values; the framework or app must have specific config-binding rules for them to take effect. **Never infer solely from an environment variable's name that the software actually reads it.**
 
-Khi xác minh tài liệu cấu hình, cần phân biệt:
+When verifying config documentation, distinguish:
 
-1. **Giá trị mặc định trong mã** nếu không có cấu hình ngoài.
-2. **Giá trị được định nghĩa trong file** của môi trường.
-3. **Thứ tự ưu tiên** giữa file, biến môi trường, command-line, secret manager hoặc cấu hình từ dịch vụ trung tâm.
-4. **Giá trị effective** sau khi hệ thống nạp và áp dụng cấu hình.
-5. **Thời điểm áp dụng:** lúc khởi động, khi refresh cấu hình hay sau khi restart.
+1. **Code defaults** when no external config is set.
+2. **Values defined in environment files**.
+3. **Precedence order** among files, env vars, CLI flags, secret managers, or central config services.
+4. **Effective value** after loading and resolution.
+5. **Activation timing:** at startup, on config refresh, or after restart.
 
-Nếu tài liệu hướng dẫn “đổi timeout có hiệu lực ngay” nhưng ứng dụng chỉ đọc lúc start, đó là sai lệch hành vi. Với dữ liệu nhạy cảm, **không in toàn bộ effective config** chỉ để kiểm tra: cần phép quan sát chọn lọc, che secret và phân quyền.
+If docs say "changing timeout takes effect immediately" while the app reads it only at startup, that is behavioral drift. For sensitive data, **never print the entire effective config** just to verify: use selective observability, secret masking, and access control.
 
-### Hành vi phụ thuộc feature flag
+### Feature-Flag-Dependent Behavior
 
-Khi flag `newShippingPolicy` bật, ngưỡng có thể khác bản cũ. Cùng một build có thể trả hai kết quả theo tenant hoặc nhóm rollout. Một báo cáo “tài liệu sai” phải ghi:
+When `newShippingPolicy` is enabled, thresholds may differ from the legacy path. The same build can return two results by tenant or rollout cohort. A "stale docs" report must record:
 
-- Build/version đang chạy.
-- Môi trường và cấu hình có liên quan.
-- Trạng thái feature flag tại thời điểm kiểm tra.
-- Đầu vào và ngữ cảnh người dùng/tenant nếu được phép sử dụng.
-- Response hoặc kết quả thực tế đã được ẩn dữ liệu nhạy cảm.
+- Running build/version.
+- Environment and relevant configuration.
+- Feature flag states at check time.
+- Inputs and user/tenant context if permitted.
+- Observed response/result with sensitive data redacted.
 
-Thiếu bối cảnh có thể khiến nhóm sửa một tài liệu đúng cho v1 thành tài liệu sai cho cả v1 lẫn v2.
+Without context, teams risk changing a doc that was accurate for v1 into one that is wrong for both v1 and v2.
 
-## 9. Thiết kế cơ chế phát hiện sớm khi mã thay đổi
+## 9. Designing Early Detection Mechanisms When Code Changes
 
-Không có công cụ nào tự hiểu hoàn toàn văn bản tự nhiên và chứng minh mọi câu là đúng. Một hệ thống tốt **kết hợp kiểm tra tự động với review có trách nhiệm**.
+No tool fully parses natural language and proves every sentence accurate. Good systems **combine automated checks with accountable reviews**.
 
-### Ma trận tín hiệu thay đổi
+### Change-Signal Matrix
 
-| Thay đổi ở code | Tài liệu nên rà soát | Cách phát hiện |
+| Code Change | Documentation to Review | Detection Method |
 | --- | --- | --- |
-| Chữ ký public method hoặc kiểu trả về. | JavaDoc, ví dụ sử dụng, migration guide. | API diff, compile snippet, review PR. |
-| Điều kiện biên, validation. | Hợp đồng input, bảng giá trị, lỗi. | Unit/boundary test, property test. |
-| HTTP path/status/schema. | OpenAPI, ví dụ request/response, SDK guide. | Contract/schema diff, provider verification. |
-| Thêm tác dụng phụ hoặc thay thứ tự gọi. | Mô tả side effect, retry/idempotency. | Review dependency, integration test. |
-| Đổi tên/mặc định/precedence config. | Hướng dẫn triển khai, runbook. | Config test, lint key, deployment check. |
-| Chuyển đồng bộ sang bất đồng bộ. | Hợp đồng hoàn tất, lỗi và nhất quán. | API test, event test, review tài liệu. |
-| Đổi ngưỡng hiệu năng hoặc giới hạn. | SLA/SLO, điều kiện benchmark, hạn mức. | Load test và đánh giá môi trường. |
-| Bỏ chức năng/đổi version. | Changelog, deprecation/migration. | Compatibility check, matrix phiên bản. |
+| Public method signature or return type. | Javadoc, usage examples, migration guide. | API diff, snippet compilation, PR review. |
+| Boundary conditions, validation. | Input contracts, value tables, errors. | Unit/boundary tests, property tests. |
+| HTTP path/status/schema. | OpenAPI, request/response samples, SDK guides. | Contract/schema diff, provider verification. |
+| Added side effects or changed call order. | Side-effect descriptions, retry/idempotency. | Dependency review, integration tests. |
+| Renamed/default/precedence config. | Deployment guides, runbooks. | Config tests, key linting, deployment checks. |
+| Sync to async switch. | Completion, error, and consistency contracts. | API tests, event tests, doc review. |
+| Changed performance thresholds or limits. | SLA/SLO, benchmark conditions, quotas. | Load tests and environment checks. |
+| Removed features / version bump. | Changelog, deprecation/migration guides. | Compatibility checks, version matrix. |
 
-### Quy trình trong CI
+### CI Pipeline Workflow
 
 ```mermaid
 flowchart TD
-    A["Pull request thay đổi hành vi"] --> B["Kiểm tra phạm vi API/cấu hình"]
-    B --> C["Lint tài liệu và kiểm tra link"]
-    C --> D["Biên dịch / chạy ví dụ quan trọng"]
-    D --> E["Unit, boundary, contract test"]
-    E --> F{"Có sai lệch hoặc điều kiện chưa rõ?"}
-    F -->|Không| G["Review hợp đồng và phát hành"]
-    F -->|Có| H["Xác định đúng nguồn cam kết"]
-    H --> I["Sửa mã hoặc tài liệu/test theo quyết định"]
+    A["Pull request changes behavior"] --> B["Check API/config scope"]
+    B --> C["Lint docs and check links"]
+    C --> D["Compile / run key examples"]
+    D --> E["Unit, boundary, contract tests"]
+    E --> F{"Any drift or unclear conditions?"}
+    F -->|No| G["Review contract and release"]
+    F -->|Yes| H["Identify authoritative commitment"]
+    H --> I["Fix code or docs/tests per decision"]
     I --> C
 ```
 
-Tùy quy mô, các bước có thể chạy song song và có bộ kiểm tra nhanh/chậm khác nhau. Mục tiêu không phải tăng số lượng test vô hạn, mà là **mỗi thay đổi ảnh hưởng người dùng đều có nơi phát hiện và người chịu trách nhiệm rà soát**.
+Depending on scale, steps can run in parallel with separate fast/slow suites. The goal is not infinite tests, but ensuring **every user-impacting change has a detection point and an accountable reviewer**.
 
-### “Docs-as-code” giúp nhưng không tự bảo đảm đúng
+### "Docs-as-Code" Helps Yet Does Not Guarantee Accuracy
 
-Đặt tài liệu gần mã nguồn, review trong cùng PR, lint Markdown, kiểm tra link và sinh mô tả API từ annotation có thể giảm việc tài liệu bị quên. Dù vậy:
+Keeping docs near code, reviewing in the same PR, linting Markdown, checking links, and generating API descriptions from annotations reduce forgotten docs. Even so:
 
-- Tài liệu **được sinh từ mã** sẽ phản ánh phần cấu trúc của mã, kể cả khi mã đang vi phạm yêu cầu đã cam kết.
-- Test **được viết theo implementation** có thể xanh đồng thời với mô tả nghiệp vụ sai.
-- Một comment được đặt cạnh phương thức vẫn có thể cũ nếu không ai kiểm tra khi behavior đổi.
+- Docs **generated from code** reflect code structure even when code violates committed requirements.
+- Tests **written to match the implementation** can pass alongside wrong business descriptions.
+- A comment placed beside a method can still go stale if nobody checks it when behavior shifts.
 
-Vì vậy, cần gắn kiểm tra tự động với nguồn kỳ vọng độc lập và review những lời hứa mang tính ngữ nghĩa.
+Thus, pair automated checks with independent expectation sources and semantic promise reviews.
 
-## 10. Phiên bản và tương thích: đừng xác minh nhầm đối tượng
+## 10. Versions and Compatibility: Do Not Verify Against the Wrong Target
 
-Một service có thể đồng thời phục vụ API v1 và v2. Một thư viện Java có thể giữ nhánh LTS với hành vi cũ trong khi bản mới đã thay đổi. Một tài liệu viết cho v2 chưa chắc sai chỉ vì bạn thử API v1.
+One service may serve API v1 and v2 concurrently. A Java library may keep an LTS branch with legacy behavior while newer versions evolved. Documentation written for v2 is not wrong just because you tested API v1.
 
-Khi ghi nhận một sai lệch, tối thiểu cần:
+When logging a discrepancy, include at minimum:
 
-- Tên ứng dụng/module và **commit/build hoặc phiên bản** có thể truy xuất.
-- Đường dẫn tài liệu và phiên bản tài liệu.
-- Endpoint hoặc class/method cụ thể.
-- Input, điều kiện môi trường, quyền, feature flag và dữ liệu liên quan.
-- Kỳ vọng từ hợp đồng có nguồn xác nhận.
-- Kết quả quan sát, thời điểm và bằng chứng test/log đã loại bỏ dữ liệu nhạy cảm.
+- App/module name and traceable **commit/build or version**.
+- Doc path and doc version.
+- Specific endpoint or class/method.
+- Inputs, environment conditions, permissions, feature flags, and related data.
+- Expectation from an authoritative contract source.
+- Observed result, timestamp, and sanitized test/log evidence.
 
-### Thay đổi tương thích không chỉ là “test compile được”
+### Compatibility Changes Are Not Just "Tests Compile"
 
-Đổi tên tham số ở một số dạng API, đổi kiểu trả về, ném ngoại lệ mới hoặc đổi mã HTTP có thể ảnh hưởng consumer ngay cả khi provider hoạt động bình thường. Thay đổi ngữ nghĩa như “`> 500_000` thay cho `>= 500_000`” có thể giữ nguyên mọi signature nhưng phá hợp đồng người dùng.
+Renaming parameters in some APIs, changing return types, throwing new exceptions, or changing HTTP statuses can break consumers even when the provider runs fine. Semantic edits like "`> 500_000` instead of `>= 500_000`" leave every signature intact while breaking user contracts.
 
-Ngược lại, bổ sung một trường JSON không bắt buộc có thể tương thích với consumer linh hoạt, nhưng gây lỗi với client cấu hình từ chối trường lạ. Khi đổi API, cần quan sát **consumer đang được hỗ trợ** và lập kế hoạch phát hành/migration tương ứng.
+Conversely, adding an optional JSON field may be compatible with lenient consumers yet break strict clients configured to reject unknown fields. When changing APIs, check **supported consumers** and plan releases/migrations accordingly.
 
-**Một tài liệu đúng phải có phạm vi rõ:** áp dụng cho version nào, feature flag nào và được sửa lần cuối để phản ánh hành vi nào. Không nên dùng từ “hiện tại” nếu người đọc không thể biết “hiện tại” là build nào.
+**Accurate documentation must state clear scope:** which version, which feature flags, and which behavior it was last updated to reflect. Avoid saying "currently" if readers cannot tell which build "currently" refers to.
 
-## 11. Đánh giá mức độ ảnh hưởng của sai lệch
+## 11. Assessing Drift Severity
 
-Không phải mọi câu sai đều có độ ưu tiên giống nhau. Hãy xét:
+Not every wrong sentence shares the same priority. Evaluate:
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment Question |
 | --- | --- |
-| **Tác động nghiệp vụ** | Sai lệch có làm tính tiền, phân quyền, dữ liệu hoặc trạng thái sai không? |
-| **Khả năng gặp** | Người dùng có thường đi qua nhánh này hay chỉ khi sự kiện hiếm? |
-| **Phạm vi người dùng** | Bao nhiêu consumer hoặc nhóm vận hành đang làm theo tài liệu? |
-| **Khả năng phát hiện** | Sai lệch gây lỗi rõ hay trả giá trị hợp lệ về mặt kiểu nhưng sai nghĩa? |
-| **Chi phí chuyển đổi** | Đổi hành vi có phá phiên bản đang được hỗ trợ không? |
-| **Rủi ro an toàn/bảo mật** | Tài liệu có khiến người dùng lộ secret, bỏ kiểm tra quyền hay retry không an toàn không? |
+| **Business impact** | Does the drift cause wrong billing, permissions, data, or states? |
+| **Likelihood** | Do users hit this branch often or only in rare edge events? |
+| **User reach** | How many consumers or ops teams follow this documentation? |
+| **Detectability** | Does drift fail loudly or return type-valid yet semantically wrong values? |
+| **Transition cost** | Would fixing behavior break supported versions? |
+| **Safety/security risk** | Could docs lead users to leak secrets, skip auth checks, or retry unsafely? |
 
-Ví dụ một typo trong tiêu đề thường ưu tiên thấp hơn tài liệu chỉ sai cách xác thực hoặc mô tả nhầm `POST` tạo giao dịch là có thể retry tùy ý. Tuy nhiên, lỗi nhỏ về chữ có thể gây tác động lớn nếu nó nằm ở dấu so sánh, đơn vị tiền hoặc mã lỗi mà consumer dựa vào.
+A heading typo ranks lower than docs giving wrong auth guidance or mislabeling a transaction-creating `POST` as freely retryable. Yet a tiny wording slip can carry massive impact if it sits on a comparison operator, currency unit, or error code consumers rely on.
 
-### Quy trình triage khi phát hiện “không khớp”
+### Triage Process When Finding a "Mismatch"
 
-1. **Tái hiện:** lấy đúng input, phiên bản, config và kết quả quan sát.
-2. **Xác nhận lời hứa:** tài liệu nào, phiên bản nào, hợp đồng do ai sở hữu?
-3. **Khoanh vùng:** lỗi do tài liệu cũ, implementation sai, cấu hình khác hay provider/consumer dùng phiên bản khác?
-4. **Đánh giá tác động:** bảo mật, tiền, dữ liệu, người gọi hiện hữu và khả năng rollback.
-5. **Quyết định hành động:** sửa mã, sửa tài liệu, thêm giai đoạn tương thích hoặc thay đổi quy trình triển khai.
-6. **Đưa bằng chứng vào kiểm thử:** thêm ca ranh giới/contract test có thể tái hiện để chống tái phát.
-7. **Cập nhật các nơi liên quan:** JavaDoc, ví dụ, schema, changelog, runbook và thông báo cho consumer cần biết.
+1. **Reproduce:** capture exact inputs, versions, configs, and observed output.
+2. **Confirm the promise:** which doc, which version, who owns the contract?
+3. **Isolate cause:** stale docs, buggy implementation, different config, or provider/consumer version mismatch?
+4. **Assess impact:** security, money, data, existing callers, and rollback feasibility.
+5. **Decide action:** fix code, fix docs, add compatibility window, or adjust rollout steps.
+6. **Turn evidence into tests:** add reproducible boundary/contract tests to prevent regression.
+7. **Update linked artifacts:** Javadoc, examples, schemas, changelogs, runbooks, and consumer notices.
 
-Nếu tài liệu **đã cam kết hành vi A** với người dùng nhưng mã mới trả B, không được tự đổi tài liệu sang B rồi coi vấn đề hoàn tất. Trước hết phải xác định liệu thay đổi B có được chấp thuận và có thể phát hành tương thích hay không.
+If docs **committed to behavior A** while new code returns B, do not blindly switch docs to B and close the issue. First establish whether changing to B is approved and releasable compatibly.
 
-## 12. Tránh biến kiểm thử thành “bằng chứng giả”
+## 12. Avoid Turning Tests Into "False Evidence"
 
-Một test có thể xanh nhưng không chứng minh điều mà tên test tuyên bố. Ví dụ:
+A test can pass without proving what its name claims. Example:
 
 ```java
 @Test
@@ -523,7 +523,7 @@ void alwaysReturnsFreeShippingAboveThreshold() {
 }
 ```
 
-Tên test dùng từ “always”, nhưng test chỉ kiểm một giá trị. Nó không phát hiện lỗi ở đúng ngưỡng hoặc ở giá trị cực lớn nếu có overflow. Nên dùng tên chính xác với phạm vi quan sát và bổ sung ca biên:
+The test name says "always", yet checks only one value. It misses bugs right at the threshold or at huge values if overflow occurs. Name tests accurately for observed scope and add boundary cases:
 
 ```java
 @Test
@@ -532,96 +532,96 @@ void freeShippingIncludesTheThreshold() {
 }
 ```
 
-Đối với điều kiện dạng khoảng, có thể dùng **property-based testing** trên miền hợp lệ:
+For interval rules, **property-based testing** can check across valid domains:
 
 ```text
-Với mọi amount >= 500000:
+For all amount >= 500000:
     shippingFeeMinor(amount) == 0
-Với mọi 0 <= amount < 500000:
+For all 0 <= amount < 500000:
     shippingFeeMinor(amount) == 30000
 ```
 
-Nhưng một property test sinh hữu hạn giá trị không phải chứng minh hình thức cho mọi `long`. Nó cũng chỉ mạnh bằng tính đúng của quy tắc được đặc tả. Giữ những ca biên có ý nghĩa thành test cố định; dùng property test như lớp bằng chứng bổ sung.
+Still, a property test sampling finitely many inputs is not a formal proof over all `long` values. It is only as strong as the correctness of the specified rule. Keep meaningful boundary cases as fixed tests; use property tests as an extra evidence layer.
 
-### Cần chú ý dữ liệu và trạng thái khi kiểm chứng
+### Watch Data and State When Verifying
 
-Một tài liệu “giữ hàng không bao giờ vượt tồn kho” không thể được chứng minh chỉ bằng unit test của hàm tính toán. Cần kiểm tra DB transaction và hai request đồng thời. Tài liệu về retry/idempotency cần thử trường hợp timeout sau commit và yêu cầu gửi lại, không chỉ trường hợp HTTP bình thường.
+A doc stating "reservations never exceed stock" cannot be proven solely by unit tests of a calculation helper. Check DB transactions and concurrent requests. Docs on retry/idempotency must test post-commit timeouts and resent requests, not just normal HTTP flows.
 
-**Phép kiểm chứng phải nằm ở đúng tầng thực thi**: unit test cho quy tắc thuần, integration test cho giao dịch/tích hợp, contract test cho ranh giới API và load test cho cam kết hiệu năng. Đừng dùng một loại test để thay thế tất cả.
+**Verification must happen at the right execution layer**: unit tests for pure rules, integration tests for transactions/integrations, contract tests for API boundaries, and load tests for performance guarantees. Never rely on one test type to substitute for all.
 
-## 13. Những sai lầm phổ biến
+## 13. Common Mistakes
 
-**“Code chạy thế nào thì tài liệu phải ghi thế ấy.”** Không chắc. Code có thể đang vi phạm yêu cầu được phê duyệt. Cần xác nhận hợp đồng trước khi đổi lời hứa.
+**"Whatever the code does is what docs must say."** Not necessarily. Code may violate approved requirements. Confirm the contract before changing promises.
 
-**“Có JavaDoc là đủ.”** JavaDoc vẫn có thể lỗi thời; nhiều sai lệch nằm ở tác dụng phụ, quy tắc lỗi và cấu hình, những thứ trình biên dịch không tự đối chiếu với văn bản.
+**"Having Javadoc is enough."** Javadoc can still go stale; many drifts hide in side effects, error rules, and config, which compilers never verify against prose.
 
-**“Test xanh nghĩa là tài liệu đúng.”** Test có thể thiếu ranh giới hoặc được viết từ implementation sai. Cần liên kết assertion với kỳ vọng độc lập và đúng phiên bản.
+**"Green tests mean docs are right."** Tests can miss boundaries or be derived from buggy code. Link assertions to independent expectations and matching versions.
 
-**“Sinh OpenAPI từ annotation là khỏi cần review.”** Sinh tự động hạn chế lệch cấu trúc, nhưng có thể sinh ra mô tả của một hành vi vốn sai yêu cầu hoặc thiếu ngữ nghĩa nghiệp vụ.
+**"Generating OpenAPI from annotations eliminates review."** Auto-generation curbs structural drift, yet can faithfully document behavior that violates requirements or lacks business semantics.
 
-**“Ví dụ code trong README không cần chạy.”** Ví dụ được trình bày là có thể dùng trực tiếp nên được biên dịch/chạy khi khả thi; nếu là pseudocode, hãy nói rõ.
+**"README code examples don't need to run."** Examples presented as directly usable should compile/run when feasible; if pseudocode, label them clearly.
 
-**“Bản production khác local thì tài liệu sai.”** Có thể khác version, profile, flag, dữ liệu hoặc nguồn cấu hình. Phải chỉ ra môi trường mà tài liệu áp dụng.
+**"Production differs from local so docs are wrong."** Versions, profiles, flags, data, or config sources may differ. Specify which environment docs apply to.
 
-**“Thêm thông tin chi tiết luôn tốt hơn.”** Một tài liệu quá nhiều chi tiết implementation dễ lỗi thời và làm người đọc nhầm thứ cần dựa vào. Nên ưu tiên **hành vi công khai và những ràng buộc người sử dụng cần biết**.
+**"More detail is always better."** Docs packed with implementation details rot quickly and mislead readers about what to rely on. Prioritize **public behavior and constraints consumers need**.
 
-**“Chỉ cần cập nhật một trang.”** Một thay đổi API có thể ảnh hưởng code sample, SDK, schema, migration guide và runbook. Cần biết nơi nào cùng diễn đạt một hợp đồng.
+**"Only one page needs updating."** An API change can ripple across code samples, SDKs, schemas, migration guides, and runbooks. Know where the same contract is expressed.
 
-**“Tất cả sai lệch đều là breaking change.”** Có sai lệch chỉ là ví dụ không còn chính xác nhưng hành vi vẫn tương thích; có sai lệch nhỏ ở kiểu, đơn vị hoặc ranh giới lại phá cả nghiệp vụ. Phải đánh giá theo tác động của consumer.
+**"Every drift is a breaking change."** Some drifts are merely stale examples while behavior stayed compatible; tiny shifts in types, units, or boundaries can break an entire business flow. Assess by consumer impact.
 
-## 14. Checklist cho một pull request làm thay đổi hành vi
+## 14. Checklist for Pull Requests Changing Behavior
 
-Trước khi chấp thuận PR, hãy đi theo trình tự:
+Before approving a PR, walk through:
 
-1. **Mô tả hành vi trước/sau.** Những input, output, error, side effect hoặc điều kiện vận hành nào thay đổi?
-2. **Xác định người chịu ảnh hưởng.** API public, lớp nội bộ, runbook hay consumer cụ thể nào dựa vào cam kết đó?
-3. **Xác định nguồn kỳ vọng.** Yêu cầu đã phê duyệt, contract, tiêu chuẩn tương thích hoặc quyết định sản phẩm nào cho phép thay đổi?
-4. **Rà soát JavaDoc và tài liệu API.** Tham số, kết quả, ngoại lệ, đơn vị, trạng thái và ví dụ có còn đúng không?
-5. **Rà soát hướng dẫn triển khai.** Config key, default, flag, quyền và điều kiện khởi động có thay đổi không?
-6. **Bổ sung kiểm thử ranh giới và contract.** Kiểm tra trường hợp mới, trường hợp cũ còn hỗ trợ, kết quả và side effect.
-7. **Chạy/biên dịch các ví dụ quan trọng.** Tránh snippet copy dán không còn chạy.
-8. **Kiểm tra phiên bản và hướng di trú.** Nếu phá tương thích, cần deprecation, changelog hoặc bản API mới theo chính sách.
-9. **Xác minh trên môi trường phù hợp.** Cấu hình, dữ liệu, feature flag và provider version phải được ghi lại khi báo kết quả.
-10. **Gắn chủ sở hữu và bằng chứng.** Chỉ ra người xác nhận tài liệu và test/đường dẫn chứng minh các cam kết chính.
+1. **Describe before/after behavior.** Which inputs, outputs, errors, side effects, or operational conditions changed?
+2. **Identify affected parties.** Which public APIs, internal classes, runbooks, or specific consumers rely on that guarantee?
+3. **Locate the expectation source.** Which approved requirement, contract, compatibility rule, or product decision authorizes the change?
+4. **Review Javadoc and API docs.** Are parameters, results, exceptions, units, states, and examples still right?
+5. **Review deployment guides.** Did config keys, defaults, flags, permissions, or startup prerequisites change?
+6. **Add boundary and contract tests.** Verify new behavior, still-supported legacy cases, outputs, and side effects.
+7. **Run/compile key examples.** Avoid copy-pasted snippets that no longer run.
+8. **Check versioning and migration.** If breaking compatibility, plan deprecation, changelogs, or a new API version per policy.
+9. **Verify in an appropriate environment.** Record config, data, feature flags, and provider versions when reporting results.
+10. **Attach owners and evidence.** Note who verified docs and which tests/paths prove key promises.
 
-Không nhất thiết mỗi PR cần tất cả bước nặng như load test. Điều quan trọng là **những phần bị ảnh hưởng được kiểm chứng tương xứng với rủi ro**, và thay đổi hành vi có người chịu trách nhiệm cho tài liệu liên quan.
+Not every PR needs heavy steps like load tests. What matters is that **affected parts are verified proportionally to risk**, and behavior changes have someone accountable for matching docs.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** JavaDoc nói miễn phí từ 500.000, mã dùng `basketMinor > 500_000`. Điều gì cần làm đầu tiên?
+**Question 1.** Javadoc says free shipping from 500,000, code uses `basketMinor > 500_000`. What should be done first?
 
-*Gợi ý:* Tái hiện tại 500.000 và xác nhận quy tắc nghiệp vụ được chấp thuận. Nếu ngưỡng bao gồm 500.000, sửa mã và thêm test; nếu chính sách đã đổi, cập nhật tài liệu/test cùng kế hoạch tương thích.
+*Hint:* Reproduce at 500,000 and confirm the approved business rule. If 500,000 is inclusive, fix code and add tests; if policy changed, update docs/tests alongside a compatibility plan.
 
-**Câu 2.** Một unit test dùng mock response theo tài liệu và chạy xanh. Nó có chứng minh HTTP provider hiện tại đáp ứng tài liệu không?
+**Question 2.** A unit test uses mock responses matching the docs and passes. Does it prove the live HTTP provider satisfies the docs?
 
-*Gợi ý:* Chưa. Mock chỉ phản ánh kỳ vọng phía consumer. Cần adapter test và provider contract verification hoặc integration test tương ứng.
+*Hint:* Not yet. Mocks only reflect consumer-side expectations. Adapter tests and provider contract verification or matching integration tests are needed.
 
-**Câu 3.** API thêm trường JSON `priceVersion` không ảnh hưởng consumer hiện tại, nhưng snapshot test so nguyên chuỗi JSON thất bại. Có chắc đây là breaking change không?
+**Question 3.** An API adds an optional JSON field `priceVersion` that does not affect existing consumers, yet a raw JSON-string snapshot test fails. Is this definitely a breaking change?
 
-*Gợi ý:* Không. Cần biết hợp đồng có cho phép trường bổ sung và parser của consumer có chấp nhận không. Snapshot quá chặt có thể gây báo động giả.
+*Hint:* No. Check whether the contract allows additive fields and consumer parsers tolerate them. Overly strict snapshots can raise false alarms.
 
-**Câu 4.** README ghi timeout 2 giây, production quan sát 5 giây. Những nguồn nào cần kiểm tra trước khi kết luận tài liệu sai?
+**Question 4.** README states a 2-second timeout, while production observes 5 seconds. Which sources must be checked before blaming the docs?
 
-*Gợi ý:* Mã mặc định, file config, environment, flags, thứ tự ưu tiên và phiên bản triển khai; cũng cần xác nhận phép đo có đo đúng timeout cấu hình hay không.
+*Hint:* Code defaults, config files, env vars, flags, precedence order, and deployed version; also check whether the measurement actually measured the configured timeout.
 
-**Câu 5.** Vì sao thay đổi một `boolean` từ `>=` thành `>` có thể quan trọng hơn một refactor hàng trăm dòng?
+**Question 5.** Why can flipping one boolean from `>=` to `>` matter more than a hundred-line refactor?
 
-*Gợi ý:* Thay đổi điều kiện biên có thể phá cam kết nghiệp vụ, còn refactor có thể giữ nguyên mọi hành vi quan sát được. Tác động hợp đồng quan trọng hơn số dòng thay đổi.
+*Hint:* Boundary condition changes can break business commitments, whereas a refactor can preserve every observable behavior. Contract impact outweighs diff line count.
 
-**Câu 6.** Một phương thức trước đây chỉ tính tổng, nay gọi thêm `repository.save()`. Những phần tài liệu và kiểm thử nào có thể cần sửa?
+**Question 6.** A method previously only computed totals and now also calls `repository.save()`. Which docs and tests may need updates?
 
-*Gợi ý:* Tài liệu về side effect, tính lặp an toàn, lỗi giao dịch, hướng dẫn dùng API và test xác nhận việc ghi; cần quyết định thay đổi này có được phép với hợp đồng cũ không.
+*Hint:* Side-effect docs, idempotency, transaction errors, API usage guides, and tests verifying writes; also decide whether this change is permissible under the existing contract.
 
-**Câu 7.** Tại sao sinh tài liệu từ mã không thể thay thế toàn bộ review nghiệp vụ?
+**Question 7.** Why can't generating docs from code replace business review?
 
-*Gợi ý:* Công cụ có thể phản ánh chữ ký và metadata chính xác nhưng không tự xác minh các quy tắc về tiền, thời điểm hoàn tất, quyền hoặc tương thích đã được phê duyệt.
+*Hint:* Tools can accurately reflect signatures and metadata, yet cannot verify approved money rules, completion timing, permissions, or compatibility constraints.
 
-## Ghi nhớ
+## Takeaways
 
-- **Documentation drift** là sự khác biệt giữa điều tài liệu hứa và hành vi/hợp đồng áp dụng; không nên tự giả định code hay tài liệu luôn là nguồn đúng.
-- Phát hiện hiệu quả bằng cách **biến câu chữ thành kịch bản có thể quan sát**, đặc biệt với điều kiện biên, lỗi, đơn vị dữ liệu và tác dụng phụ.
-- **JavaDoc, README, API schema, ví dụ, config và runbook** đều có thể lệch. Kiểm chứng phải đặt ở đúng tầng và đúng phiên bản.
-- **Docs-as-code, test chạy được, contract verification và CI** giảm sai lệch nhưng không thay thế việc xác nhận yêu cầu và review các cam kết ngữ nghĩa.
-- Khi thấy không khớp, phải **tái hiện, xác nhận hợp đồng, đánh giá tác động, sửa đúng nguồn và thêm kiểm thử chống tái phát**.
+- **Documentation drift** is the divergence between what docs promise and applied behavior/contracts; never assume code or docs are always right.
+- Detect effectively by **turning prose into observable scenarios**, especially around boundaries, errors, data units, and side effects.
+- **Javadoc, READMEs, API schemas, examples, configs, and runbooks** can all drift. Verification must sit at the right layer and version.
+- **Docs-as-code, runnable tests, contract verification, and CI** reduce drift yet do not replace requirement confirmation and semantic promise reviews.
+- When mismatches appear, **reproduce, confirm the contract, assess impact, fix the right source, and add regression tests**.
 
-**Câu hỏi khi bảo trì:** “Nếu một người mới làm đúng như tài liệu này mô tả trên phiên bản đang được hỗ trợ, họ có nhận được kết quả, tác dụng phụ và cách xử lý lỗi mà họ đã được hứa hay không?”
+**Maintenance question:** "If a newcomer follows this documentation faithfully on a supported version, will they receive the exact outcomes, side effects, and error handling promised to them?"

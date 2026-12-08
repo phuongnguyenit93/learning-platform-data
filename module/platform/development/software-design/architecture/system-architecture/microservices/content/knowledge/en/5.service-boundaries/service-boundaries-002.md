@@ -1,158 +1,158 @@
-# Độ hạt dịch vụ và lý do không đo bằng số dòng mã
+# Service Granularity and Why It Is Not Measured by Lines of Code
 
-## 1. Độ hạt dịch vụ là gì?
+## 1. What Is Service Granularity?
 
-Trong kiến trúc microservices, **độ hạt dịch vụ** (*service granularity*) là mức độ một dịch vụ bao phủ trách nhiệm nghiệp vụ, dữ liệu, hành vi và các thay đổi liên quan. Một dịch vụ có thể phụ trách một năng lực nghiệp vụ hẹp, một nhóm quy tắc có liên quan chặt chẽ hoặc một bounded context hoàn chỉnh. Độ hạt không tương đương với kích thước file, số class, số endpoint, số bảng hay số dòng mã (Lines of Code, viết tắt là **LOC**).
+In microservices architecture, **service granularity** is the degree to which a service encompasses business responsibilities, data, behavior, and related changes. A service may be responsible for a narrow business capability, a tightly related set of rules, or an entire bounded context. Granularity is not equivalent to file size, number of classes, number of endpoints, number of tables, or Lines of Code (**LOC**).
 
-Một quyết định về độ hạt thực chất trả lời:
+A granularity decision essentially answers:
 
-> **Những trách nhiệm nào cần nằm trong cùng một ranh giới để có thể thay đổi, bảo vệ bất biến dữ liệu và vận hành độc lập với mức phối hợp hợp lý?**
+> **Which responsibilities belong within the same boundary so they can change, protect data invariants, and operate independently with a reasonable level of coordination?**
 
-Nếu tách quá nhỏ, hệ thống dễ phải gọi qua mạng nhiều lần cho một công việc, đồng bộ nhiều bản hợp đồng, xử lý giao dịch phân tán và điều phối nhiều nhóm phát hành. Nếu gom quá lớn, các năng lực không liên quan sẽ bị ràng buộc khi sửa, kiểm thử, mở rộng hoặc triển khai.
+If split too finely, the system easily ends up making many network calls for a single task, synchronizing multiple contracts, handling distributed transactions, and coordinating multiple release teams. If grouped too coarsely, unrelated capabilities become coupled when modifying, testing, scaling, or deploying.
 
-Mục tiêu không phải tạo ra nhiều dịch vụ nhất hay mỗi dịch vụ có số dòng mã gần bằng nhau. Mục tiêu là tìm **ranh giới đủ mạch lạc để nhóm sở hữu có thể phát triển và vận hành năng lực nghiệp vụ một cách đáng tin cậy**.
+The goal is not to create the maximum number of services or make every service roughly equal in lines of code. The goal is to find **boundaries coherent enough that owning teams can evolve and operate a business capability reliably**.
 
-## 2. Vì sao LOC không đo được độ hạt thích hợp?
+## 2. Why Can LOC Not Measure Appropriate Granularity?
 
-### 2.1. LOC đo lượng văn bản nguồn, không đo trách nhiệm
+### 2.1. LOC Measures Source Text Volume, Not Responsibility
 
-Hai dịch vụ cùng 3.000 dòng mã có thể rất khác nhau:
+Two services with the same 3,000 lines of code can be very different:
 
-- Dịch vụ A xử lý một luồng tính giá đơn giản nhưng phụ thuộc trực tiếp vào dữ liệu của Checkout, Promotion và Inventory.
-- Dịch vụ B bao gồm 3.000 dòng mã quản lý một quy tắc nghiệp vụ độc lập, có chủ dữ liệu rõ ràng, API ổn định và có thể triển khai riêng.
+- Service A handles a simple pricing flow but depends directly on data from Checkout, Promotion, and Inventory.
+- Service B consists of 3,000 lines managing an independent business rule set, with clear data ownership, stable APIs, and independent deployability.
 
-Dịch vụ A có thể gây coupling cao mặc dù code ngắn. Dịch vụ B có thể có ranh giới tốt mặc dù số dòng tương đương. Một dịch vụ 20.000 dòng mã vẫn có thể là một bounded context hợp lý; một dịch vụ 200 dòng mã vẫn có thể là một “nano-service” tốn nhiều chi phí phối hợp.
+Service A can cause high coupling despite short code. Service B can have good boundaries despite having the same line count. A 20,000-line service can still be a reasonable bounded context; a 200-line service can still be a “nano-service” with heavy coordination overhead.
 
-### 2.2. LOC thay đổi theo ngôn ngữ và cách viết
+### 2.2. LOC Varies by Language and Coding Style
 
-Cùng hành vi có thể cần số dòng khác nhau trong Java, Kotlin, Go hay Python; thậm chí hai người viết Java có thể dùng annotation, thư viện, mapper hoặc abstraction khác nhau. Gộp code trên một dòng không làm hệ thống ít phụ thuộc hơn. Tách một phương thức thành nhiều dòng không làm trách nhiệm tăng lên.
+The same behavior can take different line counts in Java, Kotlin, Go, or Python; even two Java developers may use different annotations, libraries, mappers, or abstractions. Collapsing code onto one line does not make the system less coupled. Splitting a method across more lines does not increase responsibility.
 
-Số dòng mã còn bị ảnh hưởng bởi:
+Line counts are also affected by:
 
-- File cấu hình, DTO, mapper, entity và lớp khung của framework.
-- Test, migration, tài liệu, schema và mã được sinh tự động.
-- Cách tính dòng trống, comment, file có minify hoặc generated code.
-- Việc tái sử dụng thư viện so với tự triển khai cùng một hành vi.
-- Chính sách code style và quy ước đặt package.
+- Configuration files, DTOs, mappers, entities, and framework boilerplate classes.
+- Tests, migrations, documentation, schemas, and auto-generated code.
+- How blank lines, comments, minified files, or generated code are counted.
+- Reusing a library versus implementing the same behavior in-house.
+- Code style policies and package conventions.
 
-Nếu dùng một ngưỡng cứng như “mỗi service không quá 2.000 LOC”, nhóm dễ chia theo kích thước cơ học mà không xét mối quan hệ nghiệp vụ.
+If a rigid threshold such as “no more than 2,000 LOC per service” is used, teams easily split mechanically by size without considering business relationships.
 
-### 2.3. LOC không cho biết chi phí phân tán
+### 2.3. LOC Does Not Reveal Distributed Overhead
 
-Tách một chức năng thành hai service tạo thêm những vấn đề mà số dòng mã không biểu diễn:
+Splitting one function into two services introduces problems that line counts do not express:
 
-- Xác thực và phân quyền giữa các tiến trình.
-- API contract và chiến lược tương thích khi nâng phiên bản.
-- Serialization, network latency, timeout, retry, circuit breaker và bulkhead.
-- Idempotency, xử lý message trùng, eventual consistency, compensation/saga khi cần.
-- Distributed tracing, correlation ID, logging, metrics và alerting.
-- Triển khai độc lập, cấu hình, secret, autoscaling, on-call và quy trình xử lý sự cố.
-- Dòng dữ liệu xuyên ranh giới, quyền sở hữu dữ liệu và migration schema.
+- Authentication and authorization between processes.
+- API contracts and version compatibility strategies.
+- Serialization, network latency, timeouts, retries, circuit breakers, and bulkheads.
+- Idempotency, duplicate message handling, eventual consistency, and compensation/sagas when needed.
+- Distributed tracing, correlation IDs, logging, metrics, and alerting.
+- Independent deployment, configuration, secrets, autoscaling, on-call, and incident response processes.
+- Cross-boundary data flows, data ownership, and schema migrations.
 
-Một quyết định “giảm 5.000 LOC mỗi service” có thể làm tăng số bước mạng trong đường thanh toán từ một lần gọi nội bộ thành năm lần gọi từ xa. Trong trường hợp đó, mục tiêu về chất lượng hệ thống có thể trở nên khó đạt hơn.
+A decision to “reduce 5,000 LOC per service” might increase network hops in the payment path from one internal call to five remote calls. In that case, system quality goals can become harder to achieve.
 
-### 2.4. LOC có thể hữu ích ở đâu?
+### 2.4. Where Can LOC Be Useful?
 
-LOC vẫn có ích trong **ngữ cảnh duy trì mã nguồn**: gợi ý module cần xem xét, theo dõi quy mô codebase, ước lượng phạm vi đọc hiểu hoặc nhận diện file quá lớn. Nhưng LOC chỉ là chỉ báo phụ, không phải tiêu chí quyết định tách service. Không nên dùng LOC để chứng minh một ranh giới có cohesion tốt hay để đặt số lượng microservice mục tiêu.
+LOC remains useful in the **context of code maintenance**: suggesting modules to review, tracking codebase growth, estimating reading scope, or spotting oversized files. However, LOC is only a secondary indicator, not a criterion for deciding service splits. Never use LOC to prove a boundary has good cohesion or to set a target number of microservices.
 
-## 3. Độ hạt quá mịn và quá thô
+## 3. Too Fine-Grained vs. Too Coarse-Grained
 
-| Khía cạnh | Quá mịn (*too fine-grained*) | Quá thô (*too coarse-grained*) |
+| Aspect | Too Fine-Grained | Too Coarse-Grained |
 |---|---|---|
-| Phân chia nghiệp vụ | Một giao dịch phải đi qua rất nhiều service nhỏ | Nhiều năng lực khác nhau cùng một service |
-| Thay đổi tính năng | Phải sửa nhiều contract và triển khai phối hợp | Thay đổi một tính năng khiến cả service phải kiểm thử/phát hành |
-| Dữ liệu | Một bất biến bị tách qua nhiều chủ dữ liệu | Nhiều miền cùng sử dụng model/schema lớn |
-| Giao tiếp | Nhiều lời gọi đồng bộ, queue/topic và failure mode | Ít network boundary hơn nhưng dễ coupling nội bộ |
-| Mở rộng | Có thể scale riêng, nhưng chi phí nền tảng cho nhiều service cao | Có thể phải scale cả service cho một workload nhỏ |
-| Sở hữu | Ownership rời rạc, gánh nặng on-call và platform tăng | Nhiều nhóm có thể tranh nhau sửa một thành phần |
-| Vận hành | Alert, deploy, config, tracing và sự cố phân tán | Blast radius trong cùng tiến trình có thể lớn |
-| Rủi ro | Distributed monolith: tách tiến trình nhưng vẫn buộc deploy chung | Monolith trá hình ở cấp dịch vụ: một service chứa nhiều domain không liên quan |
+| Business decomposition | A transaction must traverse very many small services | Multiple distinct capabilities inside one service |
+| Feature changes | Must modify multiple contracts and coordinate deployments | Changing one feature forces testing/releasing the entire service |
+| Data | One invariant is split across multiple data owners | Multiple domains share a large model/schema |
+| Communication | Many synchronous calls, queues/topics, and failure modes | Fewer network boundaries, yet prone to internal coupling |
+| Scaling | Can scale separately, yet platform overhead for many services is high | May have to scale the whole service for one small workload |
+| Ownership | Fragmented ownership; on-call and platform burden increases | Multiple teams may contend to modify the same component |
+| Operations | Distributed alerts, deploys, configs, tracing, and incidents | Blast radius within the same process can be large |
+| Risk | Distributed monolith: separate processes still forced to deploy together | Disguised monolith at the service level: one service holds unrelated domains |
 
-Cả hai cực đoan đều gây vấn đề. Không có một kích thước “chuẩn” dùng cho mọi công ty hoặc mọi bounded context.
+Both extremes cause problems. There is no “standard” size for every company or every bounded context.
 
-## 4. Tiêu chí quan trọng hơn số dòng mã
+## 4. Criteria More Important Than Lines of Code
 
-### 4.1. Một lý do thay đổi chủ đạo (cohesion)
+### 4.1. A Dominant Reason to Change (Cohesion)
 
-Hỏi: **Các hành vi trong service có thường thay đổi vì cùng một nhu cầu nghiệp vụ không?**
+Ask: **Do behaviors inside the service typically change for the same business need?**
 
-Ví dụ, quy tắc tạo phiếu giảm giá, điều kiện áp dụng và quản lý hiệu lực có thể cùng thuộc năng lực Promotion. Ngược lại, đưa tính thuế, gửi email, thanh toán và cập nhật tồn kho vào Promotion chỉ vì chúng cùng được gọi sau checkout có thể tạo một khối pha trộn trách nhiệm.
+For example, coupon creation rules, eligibility conditions, and validity management may belong together in the Promotion capability. Conversely, putting tax calculation, email sending, payment, and stock updates into Promotion just because they are all invoked after checkout can create a tangled mix of responsibilities.
 
-Cách quan sát:
+How to observe:
 
-- Xem lịch sử PR/issue: mỗi thay đổi thường chạm bao nhiêu miền?
-- So sánh thay đổi đồng thời giữa các module theo ngữ cảnh, bỏ qua chiến dịch format hoặc nâng dependency hàng loạt.
-- Phân tích thuật ngữ nghiệp vụ, quyết định và quy tắc nào có cùng chủ sở hữu.
-- Hỏi SME hoặc Product Owner xem những quy tắc nào thật sự cùng một năng lực.
+- Inspect PR/issue history: how many domains does each change typically touch?
+- Compare co-changes across modules in context, excluding formatting campaigns or bulk dependency upgrades.
+- Analyze which business terms, decisions, and rules share the same owner.
+- Ask SMEs or the Product Owner which rules truly belong to the same capability.
 
-Co-change là tín hiệu có ích, nhưng không đủ để gộp dịch vụ nếu nguyên nhân chỉ là shared library hoặc release pipeline chung.
+Co-change is a useful signal, but insufficient to merge services if the cause is merely a shared library or common release pipeline.
 
-### 4.2. Ranh giới bounded context
+### 4.2. Bounded Context Boundaries
 
-Trong Domain-Driven Design, bounded context xác định phạm vi một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa thống nhất. Ví dụ, từ “Order” có thể mang ý nghĩa khác trong Checkout, Fulfillment và Billing. Mỗi context có thể cần một cách biểu diễn trạng thái và vòng đời riêng.
+In Domain-Driven Design, a bounded context defines the scope where a model and business language have consistent meaning. For instance, the word “Order” can carry different meanings in Checkout, Fulfillment, and Billing. Each context may need its own state representation and lifecycle.
 
-Dùng bounded context làm **điểm xuất phát** cho service boundary, không suy ra rằng một bounded context bắt buộc là đúng một service. Một context lớn có thể có nhiều đơn vị triển khai khi có lý do rõ; một nhóm có thể quản lý nhiều context nhỏ trong cùng modular monolith nếu chưa cần phân tán runtime.
+Use bounded contexts as a **starting point** for service boundaries, without concluding that one bounded context must be exactly one service. A large context can have multiple deployment units when there is a clear reason; a team can manage several small contexts inside one modular monolith if runtime distribution is not yet needed.
 
-Để đánh giá ranh giới, xác định:
+To evaluate boundaries, identify:
 
-1. Năng lực nghiệp vụ mà service cung cấp.
-2. Thuật ngữ và quy tắc nào service sở hữu.
-3. Dữ liệu nào chỉ service này có quyền ghi.
-4. Các sự kiện và API công khai tới context khác.
-5. Những bất biến nào cần giữ nhất quán tại một thời điểm.
+1. The business capability the service provides.
+2. Which terms and rules the service owns.
+3. Which data only this service has write authority over.
+4. Events and APIs exposed to other contexts.
+5. Which invariants must stay consistent at a given point in time.
 
-### 4.3. Quyền sở hữu dữ liệu và bất biến giao dịch
+### 4.3. Data Ownership and Transactional Invariants
 
-Một service nên có quyền kiểm soát việc đọc/ghi dữ liệu cốt lõi của mình qua interface hợp lệ. Nếu hai service cùng cập nhật trực tiếp một bảng hoặc cần cùng transaction database cho mọi thao tác, ranh giới có thể đang cắt ngang một bất biến nghiệp vụ.
+A service should control reads and writes to its core data through valid interfaces. If two services directly update the same table or require the same database transaction for every operation, the boundary may be cutting across a business invariant.
 
-Ví dụ:
+Example:
 
-> Khi xác nhận giữ một sản phẩm, hệ thống không được bán vượt số lượng khả dụng.
+> When confirming a product reservation, the system must not sell beyond available quantity.
 
-Nếu kiểm tra tồn kho và ghi nhận việc giữ hàng luôn phải atomic, tách chúng thành hai service độc lập có thể tạo race condition và đòi hỏi giao thức phức tạp. Trong trường hợp này, trước tiên nên xác định **ai chịu trách nhiệm bảo vệ bất biến**. Không có quy tắc rằng “Inventory phải là một service vì có một bảng Inventory”.
+If checking inventory and recording the reservation must always be atomic, splitting them into two independent services can introduce race conditions and require complex protocols. In this case, first determine **who is responsible for protecting the invariant**. There is no rule saying “Inventory must be a service because there is an Inventory table.”
 
-Ngược lại, một luồng đặt hàng có thể cần phối hợp các context độc lập như Checkout và Payment. Chúng có thể giao tiếp bằng command/event với idempotency, trạng thái giao dịch và compensation rõ ràng nếu nghiệp vụ chấp nhận các giai đoạn nhất quán cuối cùng. Chỉ tách khi yêu cầu nhất quán đã được hiểu và xử lý được.
+Conversely, an ordering flow may need to coordinate independent contexts like Checkout and Payment. They can communicate via commands/events with idempotency, transaction states, and clear compensation if the business accepts phases of eventual consistency. Split only once consistency requirements are understood and handled.
 
-### 4.4. Khả năng thay đổi và triển khai độc lập
+### 4.4. Independent Change and Deployment
 
-Một ranh giới có giá trị khi nhóm có thể thay đổi hành vi bên trong mà hạn chế sửa những nơi bên ngoài.
+A boundary is valuable when a team can change internal behavior while limiting modifications outside.
 
-Dấu hiệu coupling cao:
+Signs of high coupling:
 
-- Một PR thường phải sửa đồng thời hai repository chỉ để đổi một quy tắc.
-- Thay đổi DTO nội bộ ở A buộc B, C, D sửa cùng lúc.
-- Bất kỳ phiên bản nào của A cũng đòi B được deploy chính xác cùng phiên bản.
-- Một thay đổi ở B buộc toàn bộ hệ thống phải dừng hoặc dùng chung migration schema.
-- Nhóm không thể rollback riêng vì dữ liệu/giao diện mất tương thích.
+- One PR frequently must edit two repositories simultaneously just to change one rule.
+- Changing an internal DTO in A forces B, C, and D to update at the same time.
+- Any version of A requires B to be deployed at the exact same version.
+- A change in B forces the whole system to stop or share a schema migration.
+- Teams cannot roll back independently because data/interfaces break compatibility.
 
-Một service có thể có 30.000 dòng mã nhưng vẫn có API ổn định và release độc lập. Một service có 500 dòng mã nhưng mỗi lần thay đổi phải sửa thêm 5 service khác thì độ hạt của nó rất có thể chưa phù hợp.
+A service can have 30,000 lines of code and still have stable APIs and independent releases. A service with 500 lines of code where every change forces edits to 5 other services very likely has inappropriate granularity.
 
-**Độc lập triển khai không có nghĩa không phụ thuộc:** vẫn cần quản lý contract, versioning, backward compatibility và kiểm thử tích hợp. Mục tiêu là **giảm phối hợp bắt buộc**, không kỳ vọng các service tuyệt đối không liên hệ với nhau.
+**Independent deployment does not mean zero dependencies:** contracts, versioning, backward compatibility, and integration testing still must be managed. The goal is to **reduce mandatory coordination**, not expect services to have zero interaction with one another.
 
-### 4.5. Khả năng mở rộng và đặc tính tải khác nhau
+### 4.5. Scalability and Distinct Load Characteristics
 
-Tách service có thể hữu ích nếu một miền có đặc điểm tải hoặc yêu cầu hạ tầng khác phần còn lại:
+Splitting a service can be useful if one domain has load characteristics or infrastructure requirements different from the rest:
 
-- Search cần khả năng đọc và indexing riêng.
-- Video processing cần tác vụ CPU/GPU nặng, bất đồng bộ.
-- Checkout cần latency thấp và độ tin cậy cao.
-- Reporting có workload theo lô, chạy lúc ít người truy cập.
+- Search needs dedicated read throughput and indexing capacity.
+- Video processing requires heavy, asynchronous CPU/GPU workloads.
+- Checkout needs low latency and high reliability.
+- Reporting has batch workloads running during off-peak hours.
 
-Tuy nhiên, scaling độc lập phải tạo **lợi ích đo được**. Nếu một service thường xuyên phụ thuộc vào sáu lời gọi đồng bộ, scale service đó riêng chưa chắc cải thiện throughput đầu cuối.
+However, independent scaling must yield **measurable benefits**. If a service routinely depends on six synchronous calls, scaling that service alone may not improve end-to-end throughput.
 
-Hãy kiểm tra latency p95/p99, throughput, bão hòa tài nguyên, failure rate và chi phí trên một đơn vị giao dịch trước khi kết luận.
+Check p95/p99 latency, throughput, resource saturation, failure rate, and cost per transaction before drawing conclusions.
 
-### 4.6. Ownership và năng lực vận hành
+### 4.6. Ownership and Operational Capability
 
-Một nhóm có thể hiểu, thay đổi, triển khai, quan sát và xử lý sự cố của service không? Ranh giới cần phù hợp với trách nhiệm vận hành và khả năng nhận diện chủ sở hữu.
+Can a team understand, modify, deploy, observe, and troubleshoot the service? Boundaries must align with operational responsibility and clear owner identification.
 
-Tách một context thành hàng chục service rất nhỏ có thể đòi hỏi quá nhiều pipeline, secret, dashboard và on-call. Nếu hầu hết service đều do cùng một nhóm phụ trách và luôn sửa cùng nhau, việc tách tiến trình có thể chỉ làm tăng chi phí.
+Splitting a context into dozens of tiny services can demand too many pipelines, secrets, dashboards, and on-call rotations. If most services are maintained by the same team and always modified together, splitting processes may simply inflate overhead.
 
-Không dùng quy mô team để máy móc quy đổi ra số service. Hãy xem mỗi service có ownership rõ hay không và chi phí vận hành thực tế có chấp nhận được không.
+Do not mechanically convert team headcount into a number of services. Check whether each service has clear ownership and acceptable real-world operational cost.
 
-## 5. Ví dụ: 200 dòng mã vẫn có thể là service quá nhỏ
+## 5. Example: 200 Lines of Code Can Still Be Too Small a Service
 
-Giả sử hệ thống thương mại điện tử đã tách một chuỗi xử lý đơn hàng như sau:
+Suppose an e-commerce system split an order-processing chain as follows:
 
 ```text
 Client
@@ -170,184 +170,184 @@ Checkout API
   +--> OrderWriter
 ```
 
-Mỗi thành phần được triển khai thành một tiến trình/service riêng, thậm chí mỗi service chỉ khoảng 200–500 LOC. Một request checkout cần năm lần gọi đồng bộ. Trong khi đó, mỗi lần đổi cấu trúc giỏ hàng có thể phải cập nhật ba contract, chạy nhiều integration test và triển khai phối hợp.
+Each component is deployed as a separate process/service, even with each service only around 200–500 LOC. One checkout request requires five synchronous calls. Meanwhile, every change to the cart structure may require updating three contracts, running multiple integration tests, and coordinating deployments.
 
-**Vấn đề là gì?** Không phải “service 200 LOC là sai”. Vấn đề là ranh giới có thể được chia theo tên hàm, khiến một yêu cầu nghiệp vụ đơn giản trở thành thao tác phân tán, nhiều điểm lỗi và khó triển khai độc lập.
+**What is the problem?** It is not that “a 200-LOC service is wrong.” The problem is that boundaries may have been split by function names, turning a simple business request into a distributed operation with many failure points and difficult independent deployment.
 
-Các câu hỏi cần đặt ra:
+Questions to ask:
 
-- Có service nào thực sự sở hữu một năng lực riêng và dữ liệu riêng không?
-- Những phép tính này có cần triển khai, scale hoặc vòng đời độc lập không?
-- Chúng có cùng thay đổi vì quy tắc checkout không?
-- Có thể giữ chúng là thành phần nội bộ của một context với lời gọi trong tiến trình không?
+- Does each service genuinely own a distinct capability and its own data?
+- Do these calculations need independent deployment, scaling, or lifecycles?
+- Do they change together because of checkout rules?
+- Can they remain internal components of a single context with in-process calls?
 
-Một lựa chọn khả thi là đặt CartValidator và ShippingFeeCalculator làm module nội bộ của một service/context thích hợp, còn Pricing/Promotion chỉ tách khi có quyền sở hữu, contract, dữ liệu và chu kỳ thay đổi độc lập thật sự.
+A viable option is keeping `CartValidator` and `ShippingFeeCalculator` as internal modules of an appropriate service/context, while splitting Pricing/Promotion only when they have genuine independent ownership, contracts, data, and change cycles.
 
-## 6. Ví dụ đối lập: 20.000 dòng mã có thể vẫn hợp lý
+## 6. Counterexample: 20,000 Lines of Code Can Still Be Reasonable
 
-Xét một **Billing** service khoảng 20.000 LOC gồm:
+Consider a **Billing** service of around 20,000 LOC comprising:
 
-- Quản lý hóa đơn, dòng hóa đơn và vòng đời phát hành.
-- Chính sách điều chỉnh hóa đơn, credit note và lập lịch thu phí.
-- Tính trạng thái công nợ, đối soát nội bộ và kiểm tra bất biến.
-- Schema migration, test nghiệp vụ và adapter tích hợp với nhà cung cấp.
+- Managing invoices, invoice lines, and issuance lifecycles.
+- Invoice adjustment policies, credit notes, and billing schedules.
+- Calculating receivable balances, internal reconciliation, and invariant checks.
+- Schema migrations, business tests, and provider integration adapters.
 
-Nếu các trách nhiệm này cùng nằm trong một bounded context, cùng sở hữu dữ liệu, cùng được đội Billing vận hành và có thể phát hành độc lập với các context khác, thì số dòng mã **không tự thân** là lý do tách thêm microservice.
+If these responsibilities sit within a single bounded context, share data ownership, are operated together by the Billing team, and can release independently from other contexts, then the line count **by itself** is not a reason to split into more microservices.
 
-Tất nhiên, nếu Billing trở thành nút nghẽn về ownership, tải riêng biệt hoặc chu kỳ phát hành, có thể phân tích tiếp ranh giới nhỏ hơn. Căn cứ để tách phải là **vấn đề có bằng chứng**, không phải vượt một ngưỡng LOC.
+Of course, if Billing becomes a bottleneck in ownership, distinct load, or release cadence, smaller boundaries can be analyzed further. The basis for splitting must be an **evidenced problem**, not crossing an LOC threshold.
 
-## 7. Đánh giá độ hạt bằng một tập câu hỏi thực tế
+## 7. Evaluating Granularity with a Practical Question Set
 
-Đừng tối ưu một chỉ số duy nhất. Với mỗi boundary dự kiến, dùng tập câu hỏi sau:
+Do not optimize a single metric. For each proposed boundary, apply the following questions:
 
-| Góc nhìn | Câu hỏi quyết định | Bằng chứng có thể thu thập |
+| Perspective | Decision Question | Evidence That Can Be Collected |
 |---|---|---|
-| Nghiệp vụ | Service có một năng lực và ngôn ngữ rõ ràng? | Domain map, ví dụ nghiệp vụ, trao đổi với domain expert |
-| Cohesion | Phần bên trong có cùng lý do thay đổi? | PR/issue history, code ownership, change clustering |
-| Coupling | Thay đổi một service có kéo theo nhiều service khác? | PR xuyên service, contract changes, release coordination |
-| Dữ liệu | Ai sở hữu schema và các bất biến? | Data flow, transaction map, schema/table ownership |
-| Runtime | Có quá nhiều lời gọi đồng bộ và phụ thuộc chuỗi? | Distributed traces, request graph, error propagation |
-| Hiệu năng | Mỗi phần có cần scale riêng ở workload thật? | Throughput, latency p95, CPU/memory, capacity tests |
-| Triển khai | Có thể deploy/rollback riêng mà vẫn tương thích? | Pipeline, version history, contract tests |
-| Vận hành | Ai chịu on-call, debug và SLO đầu cuối? | Ownership map, runbooks, MTTR, incident reviews |
-| Chi phí | Lợi ích độc lập có vượt overhead phân tán? | Hóa đơn cloud, nhân lực vận hành, số alert và sự cố |
+| Business | Does the service have a clear capability and language? | Domain map, business examples, discussions with domain experts |
+| Cohesion | Do internals share the same reason to change? | PR/issue history, code ownership, change clustering |
+| Coupling | Does changing one service drag along many other services? | Cross-service PRs, contract changes, release coordination |
+| Data | Who owns the schema and invariants? | Data flow, transaction map, schema/table ownership |
+| Runtime | Are there too many synchronous calls and chained dependencies? | Distributed traces, request graphs, error propagation |
+| Performance | Does each part genuinely need separate scaling under real load? | Throughput, p95 latency, CPU/memory, capacity tests |
+| Deployment | Can it deploy/roll back independently while staying compatible? | Pipelines, version history, contract tests |
+| Operations | Who handles on-call, debugging, and end-to-end SLOs? | Ownership maps, runbooks, MTTR, incident reviews |
+| Cost | Do independence benefits exceed distributed overhead? | Cloud bills, operational staffing, alert and incident counts |
 
-Nếu phần lớn câu trả lời chưa rõ, hãy làm rõ bounded context trong code trước khi tách hạ tầng.
+If most answers are unclear, clarify bounded contexts in code before splitting infrastructure.
 
-### Một số dấu hiệu nên cân nhắc **gộp** service
+### Signs to Consider **Merging** Services
 
-- Hai service luôn cần triển khai cùng lúc sau những thay đổi nhỏ.
-- Một request phổ biến bị chia thành nhiều bước đồng bộ chỉ để gọi các hàm rất đơn giản.
-- Dữ liệu và quy tắc không thể phân quyền sở hữu nếu không làm phức tạp giao dịch.
-- Cùng một nhóm sở hữu, cùng vòng đời và cùng đặc điểm tải, nhưng overhead vận hành tăng mạnh.
-- Việc chia đôi chỉ dựa trên số dòng mã hoặc tên danh từ trên domain model.
+- Two services always need to deploy together after minor changes.
+- A common request is split into multiple synchronous steps just to invoke very simple functions.
+- Data and rules cannot have separate ownership without complicating transactions.
+- The same team owns both, with the same lifecycle and load profile, while operational overhead rises sharply.
+- The split was based solely on line counts or noun names on the domain model.
 
-### Một số dấu hiệu nên cân nhắc **tách** service
+### Signs to Consider **Splitting** a Service
 
-- Hai phần có trách nhiệm và vocabulary nghiệp vụ khác nhau, thường phát triển độc lập.
-- Mỗi phần có chủ dữ liệu, bất biến và contract ổn định riêng.
-- Một phần có tải, SLO hoặc yêu cầu bảo mật/tuân thủ khác biệt rõ.
-- Thay đổi của một phần đang gây va chạm phát hành với các phần còn lại.
-- Các nhóm có đủ năng lực ownership và đo được lợi ích khi phân tán.
+- Two parts have distinct responsibilities and business vocabularies, evolving independently.
+- Each part has its own data owner, invariants, and stable contracts.
+- One part has markedly different load, SLO, or security/compliance requirements.
+- Changes in one part are causing release collisions with the remaining parts.
+- Teams have sufficient ownership capability and measurable benefits from distribution.
 
-Đây là **dấu hiệu để điều tra**, không phải checklist mà chỉ cần vài dấu tích là có thể tự động tách/gộp.
+These are **signals to investigate**, not a checklist where a few checkmarks automatically trigger splitting or merging.
 
-## 8. Đo độ hạt qua mức độc lập thay đổi
+## 8. Measuring Granularity via Independence of Change
 
-Nếu cần số liệu định hướng thay vì LOC, có thể dùng các thước đo thực tế sau.
+If directional metrics are needed instead of LOC, the following practical measures can be used.
 
-### 8.1. Tỷ lệ thay đổi lan qua ranh giới
+### 8.1. Cross-Boundary Change Rate
 
 ```text
 Cross-boundary change rate
-  = Số thay đổi nghiệp vụ phải sửa từ 2 service trở lên
-    / Tổng số thay đổi nghiệp vụ trong phạm vi đo
+  = Number of business changes modifying 2 or more services
+    / Total business changes in measurement scope
 ```
 
-Cần định nghĩa thế nào là “một thay đổi”: PR, ticket hoặc feature; phải dùng nhất quán. Tỷ lệ cao có thể cho thấy boundary chưa tốt, contract không ổn định hoặc cách tổ chức PR chưa phù hợp. Xem thêm **nguyên nhân** trước khi kết luận.
+Define consistently what constitutes “one change”: a PR, ticket, or feature. A high rate may indicate poor boundaries, unstable contracts, or unsuitable PR organization. Examine the **root cause** before concluding.
 
-### 8.2. Tỷ lệ cần triển khai phối hợp
+### 8.2. Coordinated Deployment Rate
 
 ```text
 Coordinated deployment rate
-  = Số release bắt buộc đồng bộ phiên bản giữa nhiều service
-    / Tổng số release thuộc phạm vi phân tích
+  = Number of releases requiring version synchronization across multiple services
+    / Total releases in the analysis scope
 ```
 
-Không đếm sự kiện các nhóm tình cờ cùng deploy. Chỉ đếm trường hợp **bắt buộc** triển khai phối hợp vì tương thích hoặc dữ liệu.
+Do not count incidents where teams happened to deploy at the same time by coincidence. Count only cases where coordinated deployment was **mandatory** for compatibility or data reasons.
 
-### 8.3. Số hop đồng bộ trên đường quan trọng
+### 8.3. Synchronous Hops on Critical Paths
 
-Theo dõi số lời gọi service-to-service trên một hành trình đầu cuối như tạo đơn hàng. Song song với số hop, cần đo **latency phân vị**, timeout và độ sẵn sàng phụ thuộc. Đừng đặt mục tiêu “0 hop” vì một số tương tác là ranh giới nghiệp vụ chính đáng; điều cần biết là chi phí và failure mode có chấp nhận được hay không.
+Track the number of service-to-service calls on an end-to-end journey such as placing an order. Alongside hop count, measure **percentile latency**, timeouts, and dependency availability. Do not aim for “0 hops” since some interactions represent legitimate business boundaries; what matters is whether costs and failure modes are acceptable.
 
-### 8.4. Thời gian thay đổi và độ tin cậy
+### 8.4. Change Lead Time and Reliability
 
-Theo dõi lead time for changes, deployment frequency, change failure rate và thời gian phục hồi theo đúng phạm vi service/nhóm. Độ hạt tốt phải hỗ trợ mục tiêu sản phẩm và vận hành, chứ không đơn thuần tối ưu ma trận lớp.
+Track lead time for changes, deployment frequency, change failure rate, and recovery time scoped accurately to the service/team. Good granularity must support product and operational goals, rather than merely optimizing a class matrix.
 
-### 8.5. Overhead vận hành trên một năng lực
+### 8.5. Operational Overhead per Capability
 
-Ví dụ: số pipeline, secret, dashboard, cảnh báo và giờ on-call cho mỗi năng lực nghiệp vụ; tổng chi phí cloud và công cụ trên một giao dịch thành công. Tách nhiều service nhỏ có thể tăng chi phí cố định mà không tạo năng lực độc lập tương ứng.
+For example: number of pipelines, secrets, dashboards, alerts, and on-call hours per business capability; total cloud and tooling cost per successful transaction. Splitting into many tiny services can increase fixed costs without yielding corresponding independence.
 
-**Không có ngưỡng chung:** tỷ lệ thay đổi xuyên ranh giới 15% có thể quá cao với context vốn phải độc lập, hoặc hợp lý với một luồng phối hợp liên miền. Phải gắn metric với mục tiêu và baseline của hệ thống.
+**No universal threshold:** a 15% cross-boundary change rate may be too high for a context meant to be independent, or reasonable for a cross-domain orchestration flow. Tie metrics to system goals and baselines.
 
-## 9. Phương pháp tìm service boundary theo từng bước
+## 9. Step-by-Step Approach to Finding Service Boundaries
 
-### Bước 1: Vẽ bản đồ năng lực, đừng bắt đầu từ thư mục
+### Step 1: Map Capabilities, Do Not Start from Directories
 
-Làm việc với người hiểu nghiệp vụ để nhận diện Checkout, Payment, Inventory, Fulfillment, Catalog... Định nghĩa đầu vào, đầu ra, quy tắc và thuật ngữ cho từng context. Phân biệt năng lực nghiệp vụ với một thao tác kỹ thuật như “SaveEntityService” hay “EmailFormatterService”.
+Work with domain-knowledgeable stakeholders to identify Checkout, Payment, Inventory, Fulfillment, Catalog, etc. Define inputs, outputs, rules, and terms for each context. Distinguish business capabilities from technical operations like “SaveEntityService” or “EmailFormatterService.”
 
-### Bước 2: Ghi bất biến và chủ dữ liệu
+### Step 2: Document Invariants and Data Owners
 
-Với mỗi context, liệt kê dữ liệu cốt lõi và thao tác cập nhật. Ai đảm bảo điều kiện “không thanh toán hai lần”, “không bán vượt tồn kho” hoặc “chỉ hóa đơn hợp lệ được phát hành”? Nhóm những quy tắc cần cùng transaction vào cùng vùng kiểm soát khi phù hợp.
+For each context, list core data and update operations. Who guarantees “no double payment,” “no overselling inventory,” or “only valid invoices are issued”? Group rules requiring the same transaction into the same control boundary when appropriate.
 
-### Bước 3: Phân tích lịch sử thay đổi
+### Step 3: Analyze Change History
 
-Xem 3–6 tháng PR/issue hoặc vài chu kỳ phát hành gần nhất (tùy dự án). Tìm các cặp module thường sửa cùng nhau, các contract thay đổi kéo theo sửa ở service khác và các feature phải phối hợp giữa nhóm. Loại/gắn nhãn thay đổi hàng loạt gây nhiễu.
+Review 3–6 months of PRs/issues or several recent release cycles (depending on the project). Find pairs of modules frequently edited together, contract changes triggering edits in other services, and features requiring cross-team coordination. Exclude/tag noisy bulk changes.
 
-Nếu hai miền thường sửa cùng nhau vì một quy tắc duy nhất, xem xét liệu ranh giới có chia cắt trách nhiệm. Nếu cùng sửa do thư viện dùng chung hoặc nâng framework, có thể xử lý bằng cách giảm coupling kỹ thuật.
+If two domains are frequently edited together due to a single rule, check whether the boundary splits responsibility. If co-edited due to a shared library or framework upgrade, address it by reducing technical coupling.
 
-### Bước 4: Đối chiếu runtime và deployment
+### Step 4: Cross-Check Runtime and Deployment
 
-Quan sát sơ đồ lời gọi, p95/p99 latency, số lần retry/timeout, những điểm lỗi dây chuyền và dữ liệu dùng chung. Kiểm tra các service có thể triển khai/rollback riêng với backward-compatible API hoặc event schema hay không.
+Inspect call graphs, p95/p99 latency, retry/timeout counts, cascading failure points, and shared data. Verify whether services can deploy/roll back separately with backward-compatible APIs or event schemas.
 
-### Bước 5: So sánh các phương án
+### Step 5: Compare Alternatives
 
-Ít nhất so sánh:
+Compare at least:
 
-1. **Giữ chung trong modular monolith:** boundary nội bộ rõ, gọi trong tiến trình, chưa thêm overhead phân tán.
-2. **Một service cho bounded context:** triển khai độc lập khi context đủ trưởng thành.
-3. **Tách service hẹp hơn:** chỉ khi có nhu cầu độc lập rõ về thay đổi, dữ liệu, tải, SLO hoặc ownership.
-4. **Gộp lại các service quá nhỏ:** khi chúng thay đổi, deploy và xử lý giao dịch như một đơn vị.
+1. **Keep together in a modular monolith:** clear internal boundaries, in-process calls, no distributed overhead yet.
+2. **One service per bounded context:** independent deployment once the context is mature enough.
+3. **Split a narrower service:** only when there is a clear need for independence in change, data, load, SLO, or ownership.
+4. **Merge overly small services:** when they change, deploy, and process transactions as a single unit.
 
-Đối chiếu từng phương án theo cùng KPI và guardrails, không chỉ theo số service.
+Evaluate each option against the same KPIs and guardrails, not just service count.
 
-### Bước 6: Thử nghiệm giới hạn
+### Step 6: Run a Bounded Experiment
 
-Chọn một luồng nghiệp vụ ít rủi ro, làm rõ contract, thêm tracing và contract tests. Nếu tách, sử dụng một lộ trình chuyển đổi có thể rollback (ví dụ strangler pattern khi phù hợp). Giữ tương thích dữ liệu và giao diện theo từng bước. Tránh chia đôi dữ liệu đột ngột khiến rollback bất khả thi.
+Pick a low-risk business flow, clarify contracts, and add tracing and contract tests. If splitting, use a rollback-capable migration path (e.g., the strangler pattern where suitable). Maintain data and interface compatibility step by step. Avoid sudden data splits that make rollback impossible.
 
-### Bước 7: Đánh giá và điều chỉnh
+### Step 7: Evaluate and Adjust
 
-Sau một vài chu kỳ thay đổi đủ đại diện, so sánh:
+After a representative number of change cycles, compare:
 
-- Số thay đổi cần sửa nhiều service.
-- Số lần cần deploy phối hợp.
-- Lead time và change failure rate.
-- p95 latency và lỗi trên hành trình quan trọng.
-- Chi phí vận hành, alert, incident và trách nhiệm on-call.
+- Number of changes requiring edits across multiple services.
+- Number of times coordinated deployment was needed.
+- Lead time and change failure rate.
+- p95 latency and errors on critical journeys.
+- Operational costs, alerts, incidents, and on-call burden.
 
-Ranh giới dịch vụ **có thể tiến hóa**. Một quyết định đúng ở giai đoạn đầu không nhất thiết tối ưu khi phạm vi nghiệp vụ, quy mô đội và tải thay đổi.
+Service boundaries **can evolve**. A right decision in an early phase is not necessarily optimal as business scope, team size, and load change.
 
-## 10. Tình huống minh họa: tách Payment khỏi Checkout
+## 10. Illustrative Scenario: Splitting Payment from Checkout
 
-Một hệ thống ban đầu có module Checkout và Payment nằm trong cùng một ứng dụng. Nhóm tranh luận vì Payment chỉ có 1.200 dòng mã nên “không đủ lớn để thành microservice”.
+Initially, a system has Checkout and Payment modules inside the same application. The team argues that because Payment is only 1,200 lines of code, it is “not big enough to be a microservice.”
 
-Phân tích thay vì đếm LOC:
+Analyze instead of counting LOC:
 
-- **Nghiệp vụ:** Payment quản lý yêu cầu thanh toán, trạng thái giao dịch, hoàn tiền và idempotency; Checkout tạo và xác nhận đơn.
-- **Dữ liệu:** Payment sở hữu payment attempt và trạng thái từ nhà cung cấp; Checkout sở hữu order và trạng thái đặt hàng.
-- **Thay đổi:** chính sách tích hợp cổng thanh toán có thể đổi độc lập với logic tạo đơn.
-- **Vận hành:** Payment cần giám sát, kiểm soát truy cập và lịch phát hành riêng.
-- **Tương tác:** Checkout vẫn phải phối hợp trạng thái thanh toán; cần thiết kế luồng pending/succeeded/failed, callback trùng và thời gian chờ rõ ràng.
+- **Business:** Payment manages payment requests, transaction states, refunds, and idempotency; Checkout creates and confirms orders.
+- **Data:** Payment owns payment attempts and provider states; Checkout owns orders and ordering states.
+- **Change:** payment gateway integration policies can change independently of order-creation logic.
+- **Operations:** Payment requires separate monitoring, access controls, and release schedules.
+- **Interaction:** Checkout still must coordinate payment states; pending/succeeded/failed flows, duplicate callbacks, and explicit timeouts must be designed.
 
-Trong tình huống giả định này, Payment **có thể** là một service riêng nếu lợi ích deploy/ownership độc lập đủ lớn và nhóm xử lý được bất đồng bộ, tính nhất quán và vận hành. Việc chỉ có 1.200 LOC không phủ định ranh giới ấy.
+In this hypothetical scenario, Payment **can** be a separate service if independent deployment/ownership benefits are large enough and the team can handle asynchrony, consistency, and operations. Having only 1,200 LOC does not invalidate that boundary.
 
-Ngược lại, nếu Checkout và Payment luôn cùng thay đổi vì chúng đang dùng một schema chung và không có ownership dữ liệu riêng, tách vật lý trước khi giải quyết data boundary có thể tạo distributed monolith.
+Conversely, if Checkout and Payment always change together because they share a schema and lack separate data ownership, physically splitting before resolving data boundaries can produce a distributed monolith.
 
-### Bảng so sánh giả định
+### Hypothetical Comparison Table
 
-| Dữ liệu được đo | Trước thay đổi | Sau thử tách | Ý nghĩa cần xem |
+| Measured Metric | Before Change | After Trial Split | Meaning to Examine |
 |---|---:|---:|---|
-| Tỷ lệ thay đổi Payment cần sửa Checkout | 65% | 20% | Dấu hiệu giảm change coupling |
-| Release Payment phải deploy cùng Checkout | 70% | 10% | Khả năng deploy độc lập cải thiện |
-| p95 hành trình checkout | 450 ms | 520 ms | Chi phí latency tăng, cần so với SLO |
-| Tỷ lệ lỗi thanh toán | 0,15% | 0,14% | Guardrail độ tin cậy chưa xấu đi |
-| Chi phí vận hành mỗi 1.000 thanh toán | 100 đơn vị | 125 đơn vị | Overhead tăng, cần so với lợi ích |
+| Share of Payment changes requiring Checkout edits | 65% | 20% | Sign of reduced change coupling |
+| Payment releases requiring co-deployment with Checkout | 70% | 10% | Independent deployability improved |
+| Checkout journey p95 | 450 ms | 520 ms | Latency cost increased; compare against SLO |
+| Payment error rate | 0.15% | 0.14% | Reliability guardrail has not degraded |
+| Operational cost per 1,000 payments | 100 units | 125 units | Overhead rose; weigh against benefits |
 
-**Tất cả số liệu trong bảng là minh họa**, không phải số liệu tiêu chuẩn của microservices. Nếu mục tiêu phát hành độc lập đạt nhưng latency vượt SLO hoặc chi phí không bù được lợi ích, kết luận có thể là tối ưu thiết kế, điều chỉnh boundary hoặc quay về phương án đơn giản hơn.
+**All figures in the table are illustrative**, not standard microservices benchmarks. If independent release goals are met yet latency breaches SLOs or costs outweigh benefits, the conclusion may be to optimize the design, adjust boundaries, or revert to a simpler option.
 
-## 11. Ví dụ Java: cùng chức năng, ranh giới khác nhau
+## 11. Java Example: Same Functionality, Different Boundaries
 
-Xét một thao tác “tính tổng giỏ hàng”:
+Consider an operation “calculate cart total”:
 
 ```java
 public final class CheckoutCalculator {
@@ -362,105 +362,105 @@ public final class CheckoutCalculator {
 }
 ```
 
-Ở đây, `PricingPolicy` và `TaxPolicy` có thể là **các đối tượng/module trong cùng tiến trình**. Đoạn mã ngắn không buộc chúng thành ba service. Nếu biến mỗi policy thành một service chỉ vì “mỗi class thực hiện một trách nhiệm”, checkout sẽ cần thêm giao tiếp mạng và quản trị hợp đồng trong khi có thể không có giá trị độc lập nào.
+Here, `PricingPolicy` and `TaxPolicy` can be **objects/modules within the same process**. Short code does not force them into three services. Turning every policy into a service merely because “each class has one responsibility” forces checkout to add network communication and contract governance while potentially delivering zero independent value.
 
-Tuy nhiên, nếu định giá và thuế thuộc hai bounded context thực sự khác nhau, với ownership, chu kỳ luật định, dữ liệu và nhu cầu triển khai riêng, việc tách có thể hợp lý. Khi đó cần thiết kế API/event, dữ liệu đầu vào, tính nhất quán và trách nhiệm kết quả cuối.
+However, if pricing and tax belong to two genuinely distinct bounded contexts, with separate ownership, regulatory cycles, data, and deployment needs, splitting may make sense. In that case, APIs/events, input data, consistency, and final result accountability must be designed.
 
-**Single Responsibility Principle không đồng nghĩa với “mỗi class/mỗi method là một microservice”.** Từ cấp class đến cấp service, đơn vị “lý do thay đổi” phải được xem trong bối cảnh tổ chức và nghiệp vụ.
+**The Single Responsibility Principle does not mean “every class/method is a microservice.”** From class level to service level, the unit of “reason to change” must be viewed in organizational and business context.
 
-## 12. Các phản ví dụ thường gây nhầm lẫn
+## 12. Common Misleading Counterexamples
 
-**“Microservice là dịch vụ có ít hơn N dòng mã.”** Không có con số N phổ quát. Số dòng mã không đo data ownership, business cohesion, khả năng deploy hoặc chi phí phân tán.
+**“A microservice is a service with fewer than N lines of code.”** There is no universal number N. Line counts do not measure data ownership, business cohesion, deployability, or distributed costs.
 
-**“Mỗi bảng database là một service.”** Bảng có thể cùng phục vụ một bất biến hoặc cùng thuộc một aggregate. Tách bảng thành service không đồng nghĩa tách bounded context.
+**“Every database table is a service.”** Tables may jointly serve one invariant or belong to one aggregate. Splitting tables into services does not equate to separating bounded contexts.
 
-**“Mỗi chức năng trên màn hình là một service.”** Một màn hình có thể ghép thông tin từ nhiều context; ngược lại, nhiều màn hình có thể dùng cùng một năng lực nghiệp vụ.
+**“Every UI screen feature is a service.”** One screen may aggregate data from multiple contexts; conversely, multiple screens may use the same business capability.
 
-**“Có nhiều repository là có microservices tốt.”** Nhiều repository vẫn có thể bị version lockstep, shared database hoặc phải triển khai đồng thời.
+**“Having multiple repositories means good microservices.”** Multiple repositories can still suffer from version lockstep, shared databases, or simultaneous deployments.
 
-**“Service nào nhiều LOC cũng phải cắt đôi.”** Một context có thể lớn vì quy tắc phức tạp nhưng vẫn gắn kết tốt. Trước tiên xem cohesion nội bộ và chi phí thay đổi.
+**“Any service with many LOC must be cut in half.”** A context can be large due to complex rules yet still be well-cohesive. First inspect internal cohesion and cost of change.
 
-**“Service nào nhỏ LOC cũng phải gộp.”** Một adapter nhỏ sở hữu ranh giới bảo mật hoặc sự kiện độc lập có thể có lý do vận hành chính đáng để tách. Quyết định dựa trên mục tiêu và trade-off, không lấy LOC làm dấu hiệu duy nhất.
+**“Any service with small LOC must be merged.”** A small adapter owning a security boundary or independent event stream can have valid operational reasons to stay separate. Base decisions on goals and trade-offs, not LOC as the sole signal.
 
-**“Tách nhỏ sẽ tự động scale tốt hơn.”** Nhiều network hop, shared database và bottleneck chung có thể làm scaling tệ hơn. Đo workload đầu cuối.
+**“Splitting smaller automatically scales better.”** Many network hops, shared databases, and shared bottlenecks can worsen scaling. Measure end-to-end workloads.
 
-**“Gộp service sẽ tự động giảm coupling.”** Gộp runtime có thể bớt gọi qua mạng nhưng vẫn giữ thiết kế nội bộ rối nếu không làm rõ boundary, API và ownership.
+**“Merging services automatically reduces coupling.”** Merging runtimes can reduce network calls yet retain messy internal design if boundaries, APIs, and ownership are not clarified.
 
-## 13. Mẫu ghi nhận quyết định độ hạt dịch vụ
+## 13. Service Granularity Decision Record Template
 
-Dùng một Architecture Decision Record (ADR) ngắn để quyết định có thể xem lại:
+Use a short Architecture Decision Record (ADR) so decisions remain reviewable:
 
 ```markdown
-# ADR: Ranh giới và độ hạt cho <năng lực nghiệp vụ>
+# ADR: Boundary and Granularity for <business capability>
 
-Bối cảnh:
-- Năng lực nghiệp vụ và bounded context:
-- Nhóm sở hữu:
-- Vấn đề đo được:
-- Chứng cứ từ PR/issue, runtime và vận hành:
+Context:
+- Business capability and bounded context:
+- Owning team:
+- Measured problem:
+- Evidence from PRs/issues, runtime, and operations:
 
-Ranh giới dữ liệu và giao dịch:
-- Dữ liệu do thành phần này sở hữu:
-- Bất biến cần giữ:
-- Tương tác với các context khác:
-- Contract và yêu cầu tương thích:
+Data and Transaction Boundaries:
+- Data owned by this component:
+- Invariants to preserve:
+- Interactions with other contexts:
+- Contracts and compatibility requirements:
 
-Phương án:
-1. Giữ chung trong modular monolith
-2. Một service cho context
-3. Tách một phần riêng
-4. Gộp các service hiện có
+Options:
+1. Keep together in modular monolith
+2. One service for the context
+3. Split out a separate part
+4. Merge existing services
 
-Đánh đổi theo từng phương án:
-- Cohesion / thay đổi độc lập:
-- Dữ liệu / nhất quán:
-- Runtime / độ trễ / khả năng phục hồi:
-- Scaling / chi phí:
-- Ownership / vận hành:
+Trade-offs per Option:
+- Cohesion / independent change:
+- Data / consistency:
+- Runtime / latency / resilience:
+- Scaling / cost:
+- Ownership / operations:
 
-Quyết định và lý do:
-Giả định cần kiểm chứng:
-KPI baseline / mục tiêu:
+Decision and Rationale:
+Assumptions to Validate:
+Baseline / Target KPIs:
 Guardrails:
-Kế hoạch thử nghiệm và rollback:
-Ngày xem lại:
+Experiment and Rollback Plan:
+Review Date:
 ```
 
-Trong ADR có thể ghi LOC để mô tả quy mô hiện có, nhưng **không dùng LOC thay cho lý do quyết định**.
+LOC may be recorded in the ADR to describe current scale, but **never use LOC in place of decision rationale**.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một sản phẩm SaaS có ba thành phần:
+A SaaS product has three components:
 
-- **TenantProfile:** 600 LOC, thay đổi 9 lần trong ba tháng, có 8 thay đổi phải sửa cùng Billing vì chung schema.
-- **Billing:** 22.000 LOC, thay đổi 20 lần, sở hữu hóa đơn, đối soát và thu phí, deploy riêng được.
-- **Notification:** 4.000 LOC, thay đổi 15 lần, xử lý gửi email/SMS, chạy worker queue và cần scale riêng vào các đợt cao điểm.
+- **TenantProfile:** 600 LOC, changed 9 times in three months, with 8 changes requiring edits alongside Billing due to a shared schema.
+- **Billing:** 22,000 LOC, changed 20 times, owns invoices, reconciliation, and charging, and deploys independently.
+- **Notification:** 4,000 LOC, changed 15 times, handles email/SMS delivery, runs queue workers, and needs separate scaling during peak periods.
 
-Đội kỹ thuật đề xuất tách Billing thành 11 service, mỗi service 2.000 LOC; đồng thời giữ TenantProfile vì “quá nhỏ để tách”.
+The engineering team proposes splitting Billing into 11 services of 2,000 LOC each, while keeping TenantProfile merged because it is “too small to split.”
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao phương án chia Billing thành các service bằng nhau theo LOC chưa đủ căn cứ? Nêu ít nhất ba rủi ro.
-2. Với TenantProfile, 8/9 lần đổi cùng Billing gợi ý điều gì? Cần xem những bằng chứng nào trước khi chọn gộp hay tách?
-3. Notification có lý do độc lập nào quan trọng hơn 4.000 LOC?
-4. Đề xuất hai cách tổ chức ranh giới: một cách ưu tiên modular monolith, một cách ưu tiên tách service khi có nhu cầu vận hành rõ.
-5. Chọn ba KPI và hai guardrails để kiểm chứng phương án qua vài chu kỳ phát hành.
+1. Why is splitting Billing into equal-sized services by LOC insufficiently justified? List at least three risks.
+2. For TenantProfile, what does 8 out of 9 co-changes with Billing suggest? What evidence should be inspected before choosing to merge or split?
+3. What independence reasons matter more for Notification than its 4,000 LOC?
+4. Propose two boundary structures: one prioritizing a modular monolith, and one prioritizing service extraction where operational needs are clear.
+5. Choose three KPIs and two guardrails to validate the approach across several release cycles.
 
-Gợi ý: xét các câu hỏi về ownership dữ liệu, lý do thay đổi, độc lập triển khai, runtime coupling, workload và chi phí thay vì tìm con số LOC “đúng”.
+Hint: examine data ownership, reasons to change, deployment independence, runtime coupling, workloads, and costs rather than looking for the “right” LOC number.
 
-## 15. Checklist trước khi chốt độ hạt
+## 15. Pre-Lockdown Granularity Checklist
 
-- [ ] Đã xác định năng lực nghiệp vụ và ngôn ngữ của từng bounded context.
-- [ ] Có một chủ sở hữu rõ ràng cho dữ liệu và bất biến quan trọng.
-- [ ] Đã xem các thay đổi thường gặp có bị rải qua nhiều service không.
-- [ ] Có sơ đồ các lời gọi đồng bộ, sự kiện và giao dịch liên miền.
-- [ ] Đã cân nhắc tác động đến latency, lỗi dây chuyền và tính nhất quán.
-- [ ] Có cơ sở cho nhu cầu triển khai hoặc scaling độc lập.
-- [ ] Phân định được trách nhiệm nhóm, on-call, contract và SLO.
-- [ ] Đã so sánh chi phí vận hành với lợi ích dự kiến.
-- [ ] Có phương án thí điểm, đo baseline, guardrails và đường rollback.
-- [ ] Không dùng số dòng mã làm tiêu chí chính hoặc ngưỡng chia service.
+- [ ] Identified business capabilities and the language of each bounded context.
+- [ ] Designated a clear owner for important data and invariants.
+- [ ] Checked whether common changes are scattered across multiple services.
+- [ ] Mapped synchronous calls, events, and cross-domain transactions.
+- [ ] Considered impacts on latency, cascading failures, and consistency.
+- [ ] Justified any need for independent deployment or scaling.
+- [ ] Clarified team responsibilities, on-call, contracts, and SLOs.
+- [ ] Compared operational costs against expected benefits.
+- [ ] Prepared a pilot plan, baseline measurements, guardrails, and rollback path.
+- [ ] Avoided using lines of code as a primary criterion or service-splitting threshold.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Độ hạt dịch vụ là quyết định về ranh giới trách nhiệm và mức độc lập, không phải phép chia tổng LOC cho số service.** Một service nhỏ có thể quá gắn chặt với hàng xóm; một service lớn có thể vẫn có cohesion tốt. Chọn độ hạt bằng hiểu biết về bounded context, quyền sở hữu dữ liệu, bất biến, lịch sử thay đổi, runtime, khả năng triển khai và chi phí vận hành. Tối ưu cho **thay đổi nghiệp vụ an toàn và độc lập ở mức cần thiết**, rồi kiểm chứng qua số liệu thực tế.
+**Service granularity is a decision about responsibility boundaries and degree of independence, not dividing total LOC by a number of services.** A small service can be tightly coupled to its neighbors; a large service can still have high cohesion. Choose granularity through understanding bounded contexts, data ownership, invariants, change history, runtime behavior, deployability, and operational cost. Optimize for **safe and sufficiently independent business change**, then validate with real metrics.

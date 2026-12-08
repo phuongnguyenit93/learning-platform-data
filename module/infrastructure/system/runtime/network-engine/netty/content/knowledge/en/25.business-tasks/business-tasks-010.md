@@ -1,26 +1,26 @@
-# Không dùng ThreadLocal như trạng thái cố định của một kết nối trong Netty
+# Never Use ThreadLocal as Persistent Connection State in Netty
 
-> **Chương:** Tác vụ nghiệp vụ  
+> **Chapter:** Business Tasks  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Phạm vi:** Thiết kế trạng thái cho mỗi kết nối (`Channel`), mỗi request và mỗi tác vụ bất đồng bộ khi xây dựng client/server bằng Netty. Bài học liên hệ trực tiếp `EventLoop`, pipeline handler, executor nghiệp vụ, `ByteBuf`, reference counting, backpressure và kiểm thử `EmbeddedChannel`.
+> **Scope:** Designing state per connection (`Channel`), per request, and per asynchronous task when building Netty clients/servers. Directly connects `EventLoop`, pipeline handlers, business executors, `ByteBuf`, reference counting, backpressure, and `EmbeddedChannel` testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **phạm vi của thread**, **phạm vi của Channel** và **phạm vi của request**.
-2. Chứng minh vì sao `ThreadLocal<T>` và `FastThreadLocal<T>` **không phải nơi lưu trạng thái cố định cho một kết nối Netty**.
-3. Nhận diện nguy cơ lẫn session, user identity, tracing context hoặc buffer giữa các client khi tái sử dụng thread.
-4. Chọn giữa `Channel.attr(AttributeKey<T>)`, field của handler riêng cho mỗi Channel và request context bất biến.
-5. Chuyển tác vụ nghiệp vụ sang executor mà vẫn truyền đúng context, giữ đúng vòng đời `ByteBuf` và không chặn `EventLoop`.
-6. Dùng `ThreadLocal`/MDC đúng chỗ cho dữ liệu **tạm thời trong phạm vi một callback**, có dọn dẹp trong `finally`.
-7. Viết kiểm thử chứng minh hai Channel dùng chung một thread vẫn giữ trạng thái độc lập và không rò context.
+1. Explain the difference among **thread scope**, **Channel scope**, and **request scope**.
+2. Prove why `ThreadLocal<T>` and `FastThreadLocal<T>` **are not places to store persistent state for a Netty connection**.
+3. Identify risks of mixing sessions, user identities, tracing contexts, or buffers across clients when threads are reused.
+4. Choose among `Channel.attr(AttributeKey<T>)`, per-Channel handler fields, and immutable request contexts.
+5. Offload business tasks to executors while propagating context properly, preserving `ByteBuf` lifetimes, and never blocking the `EventLoop`.
+6. Use `ThreadLocal`/MDC appropriately for **temporary per-callback data** cleaned up in `finally`.
+7. Write tests proving two Channels sharing one thread maintain independent state and leak zero context.
 
-## 2. Ngộ nhận thường gặp: một kết nối tương ứng với một thread
+## 2. Common misconception: one connection equals one thread
 
-Trong lập trình socket blocking truyền thống, người ta đôi khi dành riêng một thread cho mỗi connection. Từ đó dễ hình thành suy nghĩ rằng “trạng thái của thread chính là trạng thái của connection”.
+In traditional blocking socket programming, developers sometimes dedicate one thread per connection. That easily leads to assuming "thread state is connection state."
 
-**Netty không vận hành theo mô hình một thread cho mỗi Channel.** Một `EventLoop` có thể phục vụ nhiều `Channel`. Một Channel đã đăng ký thông thường được gắn với một EventLoop trong vòng đời đăng ký, nhưng nhiều Channel có thể dùng **cùng thread EventLoop**. Khi giao công việc cho executor, tác vụ còn có thể chạy trên thread khác với thread xử lý I/O.
+**Netty does not operate on a thread-per-Channel model.** One `EventLoop` can serve many `Channel`s. Once registered, a Channel is typically bound to one EventLoop for its registered lifetime, yet multiple Channels share **the same EventLoop thread**. When work is offloaded to an executor, tasks can also run on threads different from the I/O thread.
 
 ```mermaid
 flowchart TD
@@ -28,30 +28,30 @@ flowchart TD
     B[Channel B] --> E
     C[Channel C] --> E
     D[Channel D] --> F[EventLoop-2 / Thread T2]
-    E --> H[Handler + callback của A/B/C]
-    H --> W[Business executor / Thread T3, T4...]
+    E --> H[Handlers + callbacks of A/B/C]
+    H --> W[Business executor / Threads T3, T4...]
 ```
 
-Ví dụ một chuỗi xử lý hợp lệ:
+Example of a valid execution sequence:
 
 ```text
 Thread T1, EventLoop-1:
-    channelRead(Channel A)  -> xử lý dữ liệu A
-    channelRead(Channel B)  -> xử lý dữ liệu B
-    channelRead(Channel A)  -> xử lý dữ liệu A tiếp theo
+    channelRead(Channel A)  -> process data A
+    channelRead(Channel B)  -> process data B
+    channelRead(Channel A)  -> process next data A
 
 Thread T3, business worker:
-    tính toán cho request A
+    compute for request A
 
 Thread T4, business worker:
-    tính toán cho request B
+    compute for request B
 ```
 
-`ThreadLocal` của T1 chỉ có **một ô giá trị cho mỗi biến ThreadLocal** trên T1. Nó không tạo một ô riêng cho A và một ô riêng cho B. Ngược lại, một request A đi qua T1 rồi T3 cũng không tự chuyển giá trị ThreadLocal từ T1 sang T3.
+T1's `ThreadLocal` has **one value slot per `ThreadLocal` variable** on T1. It does not create separate slots for A and B. Conversely, a request A moving from T1 to T3 does not automatically carry `ThreadLocal` values from T1 to T3.
 
-## 3. ThreadLocal thực sự lưu gì?
+## 3. What does ThreadLocal actually store?
 
-`ThreadLocal<T>` là cơ chế gắn dữ liệu với **thread đang chạy**, không gắn dữ liệu với socket, Channel hoặc request. Khi gọi:
+`ThreadLocal<T>` binds data to the **currently executing thread**, not to a socket, Channel, or request. When calling:
 
 ```java
 private static final ThreadLocal<String> CURRENT_CONNECTION =
@@ -62,30 +62,30 @@ String current = CURRENT_CONNECTION.get();
 CURRENT_CONNECTION.remove();
 ```
 
-Ý nghĩa là:
+This means:
 
-- `set("A")` ghi giá trị vào vùng ThreadLocal của **thread hiện tại**.
-- `get()` đọc giá trị của **thread hiện tại**, không tự biết Channel nào đang xử lý.
-- `remove()` loại binding của biến ThreadLocal khỏi thread hiện tại; nó không đóng Channel hay xóa session trong toàn hệ thống.
-- Hai thread có thể có hai giá trị khác nhau; **hai Channel trên cùng thread lại nhìn cùng một giá trị** nếu sử dụng cùng biến ThreadLocal.
+- `set("A")` writes the value into **the current thread's** `ThreadLocal` slot.
+- `get()` reads **the current thread's** value without knowing which Channel is active.
+- `remove()` clears the `ThreadLocal` binding from the current thread; it does not close any Channel or delete any system-wide session.
+- Two threads hold separate values; **two Channels on the same thread see the exact same value** when accessing the same `ThreadLocal` variable.
 
-`InheritableThreadLocal` chỉ có cơ chế kế thừa giá trị khi tạo thread con theo quy tắc của JVM, không phải cơ chế truyền context đáng tin cậy giữa các tác vụ trong thread pool tái sử dụng. `FastThreadLocal` của Netty tối ưu một số truy cập dữ liệu theo thread, nhưng vẫn là **thread-scoped**, không phải Channel-scoped.
+`InheritableThreadLocal` only copies values when spawning child threads per JVM rules; it is not a reliable context-propagation mechanism for pooled, reused threads. Netty's `FastThreadLocal` optimizes certain thread-local lookups, yet remains **thread-scoped**, not Channel-scoped.
 
-### 3.1. Bảng so sánh các phạm vi
+### 3.1. Scope comparison table
 
-| Phạm vi | Đơn vị sở hữu | Vòng đời thường gặp | Công cụ phù hợp |
+| Scope | Owning unit | Typical lifetime | Appropriate tool |
 | --- | --- | --- | --- |
-| Thread | Thread thực thi callback/task | Có thể phục vụ nhiều Channel và nhiều task | `ThreadLocal` cho dữ liệu tạm hoặc cache theo thread |
-| Connection | Một `Channel` cụ thể | Từ khi tạo/gắn vào pipeline đến khi đóng/gỡ | `Channel.attr`, field của handler riêng theo Channel |
-| Request | Một message/yêu cầu nghiệp vụ | Nhận request → xử lý → trả kết quả/timeout | `RequestContext` được truyền tường minh |
-| User session nghiệp vụ | Danh tính phiên đăng nhập, có thể qua reconnect | Có thể dài hoặc ngắn hơn một Channel | Session store/token và ràng buộc truy cập thích hợp |
-| Process/application | Toàn bộ server instance | Từ startup đến shutdown | Service singleton, cache chung có đồng bộ, configuration |
+| Thread | Thread executing callbacks/tasks | May serve many Channels and tasks | `ThreadLocal` for temporary data or thread-local caches |
+| Connection | A specific `Channel` | From creation/pipeline attach until close/removal | `Channel.attr`, per-Channel handler fields |
+| Request | One business message/request | Receive request → process → return result/timeout | Explicitly passed `RequestContext` |
+| Business user session | Login session identity, possibly across reconnects | May outlive or be shorter than one Channel | Session store/token with proper access checks |
+| Process/application | Entire server instance | Startup to shutdown | Service singletons, synchronized shared caches, configuration |
 
-**Một connection cũng không luôn bằng một user session.** Một người dùng có thể mở nhiều kết nối WebSocket; một connection có thể được xác thực lại hoặc ngắt rồi kết nối lại. Tránh để trạng thái xác thực chỉ tồn tại như một “tên người dùng” thiếu quy tắc xác minh, hết hạn và thu hồi.
+**One connection is not always one user session.** A user can open multiple WebSocket connections; a connection may re-authenticate or disconnect and reconnect. Avoid treating authentication state as a bare "username" lacking verification, expiration, and revocation rules.
 
-## 4. Ví dụ lỗi: ThreadLocal khiến trạng thái hai kết nối bị trộn
+## 4. Buggy example: ThreadLocal mixes state between two connections
 
-Giả sử một handler muốn đếm số message đã nhận của **mỗi** client, nhưng lại dùng `ThreadLocal<Integer>`:
+Suppose a handler counts messages received from **each** client, but uses `ThreadLocal<Integer>`:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -106,30 +106,30 @@ final class WrongCounterHandler
 }
 ```
 
-Nếu Channel A và B dùng cùng EventLoop thread:
+If Channels A and B share the same EventLoop thread:
 
 ```text
-A gửi "hello": COUNT(T1) từ 0 lên 1 → A thấy seen=1
-B gửi "world": COUNT(T1) từ 1 lên 2 → B thấy seen=2
-A gửi "again": COUNT(T1) từ 2 lên 3 → A thấy seen=3
+A sends "hello": COUNT(T1) goes 0 -> 1 → A sees seen=1
+B sends "world": COUNT(T1) goes 1 -> 2 → B sees seen=2
+A sends "again": COUNT(T1) goes 2 -> 3 → A sees seen=3
 ```
 
-Kết quả đúng theo từng connection phải là **A: 1, rồi 2; B: 1**. Nhưng handler đã đếm theo **thread**.
+The correct per-connection results should be **A: 1, then 2; B: 1**. Instead, the handler counted per **thread**.
 
-Nếu dữ liệu sai không chỉ là số đếm mà là `userId`, quyền hạn hoặc tenant, hậu quả có thể thành **lẫn context giữa các client**, dẫn đến kiểm soát truy cập sai hoặc ghi log gắn nhầm người dùng.
+If the misused data is not just a counter, but `userId`, permissions, or tenant, the outcome becomes **cross-client context contamination**, leading to broken access control or misattributed audit logs.
 
-### 4.1. Tại sao gọi remove() sau mỗi message không sửa được bài toán?
+### 4.1. Why does calling remove() after each message fail to fix this?
 
-Nếu gọi `COUNT.remove()` trong `finally` ở cuối mỗi `channelRead0()`, dữ liệu sẽ mất **sau mỗi callback**. Như vậy không còn đếm được message liên tiếp của **cùng Channel**.
+If `COUNT.remove()` runs in `finally` at the end of every `channelRead0()`, the data is wiped **after each callback**. You can no longer count consecutive messages for **the same Channel**.
 
-- Không `remove()`: giá trị có thể bị tái sử dụng cho client khác trên cùng thread.
-- Có `remove()` mỗi callback: trạng thái dài hạn của chính client cũng biến mất.
+- Without `remove()`: values leak and get reused for another client on the same thread.
+- With `remove()` per callback: the client's own multi-message state disappears.
 
-Điều đó cho thấy **kiểu lưu trữ đã sai phạm vi**. Giải pháp không phải là “dọn ThreadLocal khéo hơn”, mà là đưa dữ liệu về nơi thực sự đại diện cho connection.
+This proves **the storage location has the wrong scope**. The solution is not "cleaning `ThreadLocal` more cleverly," but moving state to something that actually represents the connection.
 
-## 5. Giải pháp 1: Channel.attr cho trạng thái theo kết nối
+## 5. Solution 1: Channel.attr for per-connection state
 
-Netty cung cấp `Channel.attr(AttributeKey<T>)` để gắn dữ liệu có kiểu xác định với một `Channel`. Nếu A và B là hai Channel khác nhau, chúng có **hai tập attribute độc lập**, ngay cả khi cùng chạy trên một EventLoop.
+Netty provides `Channel.attr(AttributeKey<T>)` to attach typed data to a `Channel`. If A and B are distinct Channels, they have **two independent attribute maps**, even when running on the same EventLoop.
 
 ```java
 import io.netty.util.AttributeKey;
@@ -138,15 +138,15 @@ static final AttributeKey<ConnectionState> CONNECTION_STATE =
     AttributeKey.valueOf("example.netty.connection-state");
 ```
 
-Các nguyên tắc quan trọng:
+Important rules:
 
-- Dùng `AttributeKey` được khai báo **ổn định**, thường `static final`. Không tạo key với tên mới ngẫu nhiên trong mỗi callback.
-- `ctx.channel().attr(KEY).get()` đọc object thuộc Channel hiện tại.
-- `setIfAbsent(...)` hữu ích để tránh ghi đè trạng thái do một handler khác đã gắn.
-- Attribute container hỗ trợ thao tác liên quan đến tham chiếu một cách thread-safe theo API Netty; **đối tượng mutable được lưu bên trong không tự động thread-safe**.
-- Khi Channel đóng/gỡ handler, dọn state có tài nguyên riêng và tránh giữ tham chiếu không cần thiết.
+- Declare `AttributeKey` **stably**, typically `static final`. Never generate random key names on every callback.
+- `ctx.channel().attr(KEY).get()` reads the object belonging to the current Channel.
+- `setIfAbsent(...)` helps avoid overwriting state already attached by another handler.
+- The attribute container supports thread-safe reference operations per Netty's API; **mutable objects stored inside are not automatically thread-safe**.
+- On Channel close or handler removal, clean up resources held in state and drop unnecessary references.
 
-### 5.1. Ví dụ đầy đủ: đếm theo từng Channel
+### 5.1. Complete example: per-Channel counter
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -163,7 +163,7 @@ final class ConnectionCounterHandler
 
     static final class ConnectionState {
         final String connectionId = UUID.randomUUID().toString();
-        int receivedMessages; // Chỉ thao tác trên EventLoop của Channel
+        int receivedMessages; // Accessed only on Channel's EventLoop
     }
 
     @Override
@@ -200,29 +200,29 @@ final class ConnectionCounterHandler
 }
 ```
 
-Ở ví dụ này, `handlerAdded` tạo state khi handler được thêm vào pipeline. Cách đó cũng phù hợp trường hợp handler được thêm **sau khi Channel đã active**, ví dụ sau một bước handshake. Không dựa riêng vào `channelActive()` nếu kiến trúc có thể gắn handler muộn.
+In this example, `handlerAdded` creates state when the handler joins the pipeline. This also handles cases where a handler is added **after the Channel is already active**, such as post-handshake. Do not rely exclusively on `channelActive()` if handlers may be installed later.
 
-Mỗi Channel giữ một `ConnectionState`. Handler tăng `receivedMessages` trên EventLoop của Channel; sau khi channelInactive hoặc handlerRemoved, attribute được giải phóng tham chiếu. Nếu state còn giữ resource như `ByteBuf` có retain, file handle hay subscription, phải **đóng/release chúng** trước khi bỏ tham chiếu.
+Each Channel holds one `ConnectionState`. The handler increments `receivedMessages` on the Channel's EventLoop; after `channelInactive` or `handlerRemoved`, the attribute reference is cleared. If state holds resources such as retained `ByteBuf`s, file handles, or subscriptions, **close/release them** before clearing the reference.
 
-Đoạn code là phần logic; để chạy trên TCP thật cần pipeline có codec phân khung và chuyển byte thành `String`. Trong `EmbeddedChannel` có thể đưa `String` trực tiếp vào handler để kiểm thử trạng thái.
+This snippet covers the core logic; running over real TCP requires a pipeline with framing and byte-to-`String` codecs. In `EmbeddedChannel`, you can feed `String` directly into the handler to test state.
 
-### 5.2. AttributeKey không phải bản đồ dữ liệu dùng vô hạn
+### 5.2. AttributeKey is not an unbounded data map
 
-Không dùng `Channel.attr` để giữ toàn bộ các yêu cầu đã nhận hoặc một danh sách `ByteBuf` không giới hạn. Attribute chỉ xác định **đúng chủ sở hữu**; giới hạn memory/backpressure vẫn là trách nhiệm ứng dụng.
+Never use `Channel.attr` to store every received request or an unbounded list of `ByteBuf`s. Attributes only identify **the proper owner**; memory/backpressure bounds remain the application's responsibility.
 
-Trạng thái connection nên nhỏ, ví dụ:
+Connection state should be small, such as:
 
-- Connection ID và thời điểm thiết lập.
-- Metadata sau khi xác thực hợp lệ, ví dụ principal/tenant, phiên bản hoặc quyền đã được kiểm chứng.
-- Bộ đếm pending requests / pending bytes có giới hạn.
-- Trạng thái protocol/handshake/subscribe.
-- Tham chiếu đến tài nguyên cần dọn, với lifecycle rõ ràng.
+- Connection ID and creation timestamp.
+- Post-authentication metadata such as verified principal/tenant, version, or validated permissions.
+- Bounded pending request / pending byte counters.
+- Protocol/handshake/subscription state.
+- References to resources needing cleanup, with clear lifecycles.
 
-Nếu cần cache nhiều dữ liệu dài hạn, lưu trong một thành phần chuyên trách có giới hạn và chiến lược hết hạn, thay vì đặt vào mỗi Channel.
+If you need long-lived caches with substantial data, store them in a dedicated component with bounds and expiration policies rather than attaching them to each Channel.
 
-## 6. Giải pháp 2: field trong handler riêng cho mỗi Channel
+## 6. Solution 2: fields in a per-Channel handler instance
 
-Nếu state chỉ phục vụ **một handler duy nhất**, lưu trực tiếp trong field của handler cũng là một thiết kế đơn giản:
+If state serves **only a single handler**, storing it directly in handler fields is also a clean design:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -241,35 +241,35 @@ final class StatefulCounterHandler
 }
 ```
 
-Với điều kiện **mỗi Channel được tạo một instance**:
+Provided **each Channel gets its own instance**:
 
 ```java
-// Trong ChannelInitializer.initChannel(...)
+// Inside ChannelInitializer.initChannel(...)
 pipeline.addLast(new StatefulCounterHandler());
 ```
 
-Mỗi instance có field `receivedMessages` của riêng nó. Đây là nơi phù hợp khi state không cần chia sẻ với handler khác.
+Each instance owns its own `receivedMessages` field. This fits well when state does not need to be shared with other handlers.
 
-**Không đánh dấu handler có mutable state theo connection là `@Sharable`.** Một instance mutable dùng chung qua nhiều Channel sẽ tạo lỗi tương tự, cho dù hoàn toàn không sử dụng ThreadLocal. Ngược lại, một handler thật sự stateless có thể được chia sẻ nếu được thiết kế đúng quy tắc Netty.
+**Never mark a handler with per-connection mutable state as `@Sharable`.** A mutable instance shared across Channels causes the exact same cross-connection corruption bug, even without using `ThreadLocal` at all. Conversely, a genuinely stateless handler can be shared if designed strictly according to Netty rules.
 
-### 6.1. Channel attribute hay field handler?
+### 6.1. Channel attribute or handler field?
 
-| Tiêu chí | `Channel.attr` | Field của handler riêng |
+| Criterion | `Channel.attr` | Per-Channel handler field |
 | --- | --- | --- |
-| Nhiều handler trên cùng Channel cần đọc state | Thuận tiện hơn | Cần tham chiếu/điều phối riêng |
-| State thuộc riêng một handler | Có thể dùng | Rất phù hợp |
-| Cần tránh shared mutable instance | Vẫn phải bảo đảm state đúng Channel | Tạo handler mới cho từng Channel |
-| Cleanup | Xóa attribute, dọn resource của state | Dọn tại `channelInactive`/`handlerRemoved` |
-| Truy cập từ worker khác thread | Cần đồng bộ hoặc snapshot/đưa về EventLoop | Cũng cần đồng bộ hoặc snapshot/đưa về EventLoop |
-| Trạng thái lớn, queue không giới hạn | Không phù hợp | Không phù hợp |
+| Multiple handlers on same Channel need state | More convenient | Requires custom references/coordination |
+| State private to one handler | Usable | Very suitable |
+| Avoiding shared mutable instances | Must still tie state to right Channel | Create a new handler per Channel |
+| Cleanup | Clear attribute, release state resources | Clean up in `channelInactive`/`handlerRemoved` |
+| Access from worker threads | Needs synchronization or snapshot/return to EventLoop | Also needs synchronization or snapshot/return to EventLoop |
+| Large state, unbounded queues | Unsuitable | Unsuitable |
 
-Cả hai phương án đều tách khỏi phạm vi thread. Chúng cũng **không tự làm dữ liệu an toàn khi nhiều thread sửa cùng lúc**: cần quy ước một owner executor/EventLoop hoặc dùng primitive đồng bộ thích hợp.
+Both options avoid thread scope. Neither **automatically makes data safe when multiple threads mutate it simultaneously**: enforce a single owning executor/EventLoop or use proper synchronization primitives.
 
-## 7. Giải pháp 3: truyền RequestContext tường minh qua async boundary
+## 7. Solution 3: passing RequestContext explicitly across async boundaries
 
-Một công việc nghiệp vụ có thể rời EventLoop để chạy trên `ThreadPoolExecutor`, DB client hoặc một pipeline async. Lúc này trạng thái của **request** nên được đóng gói thành một object rõ ràng và được **truyền như tham số**.
+Business work can leave the EventLoop to run on a `ThreadPoolExecutor`, DB client, or async pipeline. At that point, **request** state should be encapsulated in an explicit object and **passed as an argument**.
 
-Ví dụ một request được sinh từ Channel đang xử lý, có connection ID và request ID:
+Example request derived from an active Channel, carrying a connection ID and request ID:
 
 ```java
 final class RequestContext {
@@ -285,13 +285,13 @@ final class RequestContext {
 }
 ```
 
-Tạo snapshot trên EventLoop:
+Create the snapshot on the EventLoop:
 
 ```java
 ConnectionState state = ctx.channel().attr(STATE).get();
 
-// Tạo requestId do ứng dụng kiểm soát; command đã được parse,
-// validate và giới hạn kích thước trước khi gọi worker.
+// Generate an application-controlled requestId; command has already been
+// parsed, validated, and size-bounded before invoking the worker.
 RequestContext request = new RequestContext(
     state.connectionId,
     requestId,
@@ -301,43 +301,43 @@ RequestContext request = new RequestContext(
 businessExecutor.execute(() -> service.process(request));
 ```
 
-Đoạn này minh họa **truyền context**, chưa có quota/rejection. Trong ứng dụng thật phải giới hạn số task trước khi submit, quy định timeout, quản lý kết quả và đưa thao tác cập nhật Channel về EventLoop phù hợp.
+This snippet illustrates **context passing**, omitting quota/rejection. In production, bound task counts before submitting, set timeouts, manage results, and marshal Channel state updates back to the right EventLoop.
 
-Các trường `final` khiến object không thể đổi tham chiếu sau khi khởi tạo; nếu field chứa object mutable, cần tạo snapshot bất biến hoặc đảm bảo ownership rõ ràng. Tránh đặt thẳng `ChannelHandlerContext`, `ByteBuf` hoặc object session mutable trong request context rồi để worker tự ý sửa.
+`final` fields prevent reassigning references after construction; if fields hold mutable objects, create an immutable snapshot or guarantee clear ownership. Avoid putting `ChannelHandlerContext`, `ByteBuf`, or mutable session objects directly into request context for workers to mutate arbitrarily.
 
-### 7.1. Vì sao không dựa vào ThreadLocal trong CompletableFuture?
+### 7.1. Why not rely on ThreadLocal inside CompletableFuture?
 
-`CompletableFuture.supplyAsync(...)` có thể chạy trên thread của một pool. Các stage `thenApply`/`whenComplete` có hoặc không có hậu tố `Async` còn phụ thuộc cách đăng ký và luồng hoàn tất. **Không giả định** toàn bộ pipeline async sẽ chạy trên EventLoop ban đầu.
+`CompletableFuture.supplyAsync(...)` can run on a pool thread. `thenApply`/`whenComplete` stages with or without the `Async` suffix also depend on registration timing and completing threads. **Never assume** an entire async chain executes on the initial EventLoop.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 static final ThreadLocal<String> USER = new ThreadLocal<>();
 
 void handle(String input) {
-    USER.set("alice"); // Đang ở EventLoop
+    USER.set("alice"); // Currently on EventLoop
     CompletableFuture.supplyAsync(() -> USER.get())
-        .thenAccept(user -> useUser(user)); // user có thể null/sai
+        .thenAccept(user -> useUser(user)); // user may be null/wrong
 }
 ```
 
-Nếu thread trong pool đã xử lý request khác và quên dọn ThreadLocal, `USER.get()` còn có thể trả về dữ liệu **của một người dùng khác**. Giao context bằng tham số của task sẽ rõ ràng hơn:
+If the pool thread previously ran another request and forgot to clean its `ThreadLocal`, `USER.get()` can even return **another user's** data. Passing context as a task parameter is unambiguous:
 
 ```java
-String verifiedUserId = /* nhận từ state đã được xác thực */;
+String verifiedUserId = /* obtained from authenticated state */;
 CompletableFuture.supplyAsync(
     () -> service.loadProfile(verifiedUserId),
     businessExecutor
 );
 ```
 
-Lưu ý: kết quả xác thực cần được kiểm chứng qua cơ chế an toàn của ứng dụng; việc truyền một chuỗi `verifiedUserId` không tự tạo hoặc gia hạn quyền truy cập. Nếu quyền có thể bị thu hồi khi task đang chạy, hãy xác định thời điểm revalidate.
+Note: authentication results must be verified through the application's security checks; passing a `verifiedUserId` string does not create or extend authorization. If permissions can be revoked mid-flight, define when to re-validate.
 
-## 8. Ví dụ tích hợp: giao business work nhưng không đưa state lên worker
+## 8. Integrated example: offloading business work without leaking state to workers
 
-Mẫu sau mô tả một bước xử lý nghiệp vụ qua executor giới hạn, cập nhật kết quả trở lại Channel. Giả sử đã có `ConnectionState` theo Channel và parser tạo `requestId` cùng `command` hợp lệ.
+The following pattern offloads business work via a bounded executor and posts results back to the Channel. Assume a per-Channel `ConnectionState` exists and a parser produces valid `requestId` and `command`.
 
-### 8.1. Executor bounded và quota
+### 8.1. Bounded executor and quota
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -347,18 +347,18 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 final class BusinessDispatcher {
-    // Ví dụ: 4 task chạy và tối đa 28 task chờ.
+    // Example: 4 running tasks and at most 28 waiting tasks.
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
         4, 4, 0L, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(28),
         new ThreadPoolExecutor.AbortPolicy()
     );
 
-    // Bao gồm cả task đang chờ callback hoàn tất ở EventLoop.
+    // Includes tasks waiting for completion callback on EventLoop.
     private final Semaphore inFlight = new Semaphore(32);
 
     boolean tryReserve() {
-        return inFlight.tryAcquire(); // Không block EventLoop
+        return inFlight.tryAcquire(); // Does not block EventLoop
     }
 
     void execute(Runnable task) throws RejectedExecutionException {
@@ -375,9 +375,9 @@ final class BusinessDispatcher {
 }
 ```
 
-Quy tắc quan trọng là **đặt quota trước khi schedule**. Nếu chỉ kiểm tra queue size sau khi submit, các task đã có thể tích tụ. Mỗi Channel cần thêm quota riêng để một client không chiếm hết 32 suất của toàn server; quota trên chỉ bảo vệ toàn dịch vụ theo **số lượng task**, chưa giới hạn payload byte hay pending outbound.
+Key rule: **enforce quota before scheduling**. Checking queue size only after submitting lets tasks pile up. Each Channel also needs its own quota so one client cannot consume all 32 server-wide slots; the quota above bounds service-wide **task count**, not payload bytes or pending outbound writes.
 
-### 8.2. Bàn giao kết quả và cập nhật state trên EventLoop
+### 8.2. Handing back results and updating state on EventLoop
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -409,7 +409,7 @@ void submitBusinessWork(
                 ctx.executor().execute(() -> {
                     try {
                         if (ctx.channel().isActive()) {
-                            // Chỉ xử lý Channel state trên EventLoop.
+                            // Mutate Channel state only on EventLoop.
                             ctx.writeAndFlush(
                                 request.requestId + "|" + safeResult + "\n");
                         }
@@ -420,7 +420,7 @@ void submitBusinessWork(
                 callbackScheduled = true;
             } finally {
                 if (!callbackScheduled) {
-                    // EventLoop đang đóng/không nhận callback nữa.
+                    // EventLoop closing / no longer accepting callbacks.
                     dispatcher.release();
                     ctx.close();
                 }
@@ -432,48 +432,48 @@ void submitBusinessWork(
     }
 }
 
-// BusinessService là interface do ứng dụng triển khai,
-// service.process(...) chỉ nhận RequestContext tường minh.
-// rejectBusy(...) phải không blocking và có policy rõ ràng.
+// BusinessService is an application-implemented interface;
+// service.process(...) receives only an explicit RequestContext.
+// rejectBusy(...) must be non-blocking with a clear policy.
 ```
 
-Ví dụ giữ quota đến khi callback được thực thi, tránh việc task tính xong nhưng kết quả **chất đống trong hàng đợi EventLoop** mà quota đã bị trả sớm.
+The example holds the quota until the EventLoop callback finishes, preventing finished tasks from **piling up in the EventLoop queue** after releasing quota prematurely.
 
-**Giới hạn của mẫu:** chưa giới hạn theo Channel, chưa có deadline/cancel, chưa bắt mọi lỗi nghiêm trọng của worker và chưa điều tiết client nhận phản hồi chậm. Trong production cần xử lý ngoại lệ và shutdown có kiểm soát, trả quota đúng một lần trên mọi nhánh. Nếu các task cùng Channel chạy song song, kết quả có thể hoàn tất **khác thứ tự nhận**; dùng `requestId` hoặc cơ chế reorder phù hợp.
+**Pattern limitations:** no per-Channel limit yet, no deadline/cancellation, does not catch every fatal worker error, and does not throttle slow-reading clients. Production code needs controlled exception/shutdown handling, releasing quota once on every branch. When tasks on the same Channel run in parallel, completions may finish **out of receive order**; use `requestId` or an appropriate reordering mechanism.
 
-### 8.3. Không chia sẻ mutable ConnectionState qua nhiều thread
+### 8.3. Do not share mutable ConnectionState across threads
 
-Giả sử `ConnectionState` có `pendingRequests`, `lastSeenAt` và `authenticatedPrincipal`. Nếu worker truy cập trực tiếp:
+Suppose `ConnectionState` has `pendingRequests`, `lastSeenAt`, and `authenticatedPrincipal`. If workers touch it directly:
 
 ```java
-// Không nên: worker có thể chạy khác EventLoop và sửa state
-// trong lúc EventLoop đang đọc/ghi cùng object.
+// Avoid: worker may run off the EventLoop and mutate state
+// while EventLoop reads/writes the same object.
 workers.execute(() -> {
     state.pendingRequests--;
     state.lastSeenAt = System.nanoTime();
 });
 ```
 
-Có nguy cơ data race và thiếu nhất quán. Cách phù hợp là:
+That risks data races and inconsistency. The proper approach is:
 
-- Worker xử lý một `RequestContext` bất biến.
-- Callback về `ctx.executor()` để giảm `pendingRequests`, ghi trạng thái Channel và gửi response.
-- Nếu thật sự cần truy cập đồng thời từ nhiều thread, định nghĩa rõ đồng bộ/atomic và lifecycle; **`AttributeKey` không tự đồng bộ các field bên trong state**.
+- Workers process an immutable `RequestContext`.
+- Callbacks return to `ctx.executor()` to decrement `pendingRequests`, update Channel state, and send responses.
+- If concurrent multi-thread access is genuinely required, define explicit synchronization/atomics and lifecycles; **`AttributeKey` does not synchronize fields inside the stored state object**.
 
-## 9. ThreadLocal vẫn có chỗ dùng: context tạm của một callback
+## 9. Where ThreadLocal still belongs: temporary per-callback context
 
-`ThreadLocal` không phải API “xấu” tuyệt đối. Nó phù hợp với một số dữ liệu thuộc **thread** hoặc **phạm vi thực thi ngắn**, ví dụ một tiện ích theo thread hoặc MDC dùng để gắn request ID vào log **trong lúc callback chạy**.
+`ThreadLocal` is not an inherently "bad" API. It suits data tied to **a thread** or **a short execution slice**, such as per-thread utilities or MDC attaching request IDs to logs **while a callback runs**.
 
-Điều kiện then chốt:
+Essential rules:
 
-1. Thiết lập context ngay trước đoạn xử lý thực sự cần nó.
-2. Dọn hoặc khôi phục context ngay sau đoạn xử lý bằng `try/finally`.
-3. Khi chuyển sang executor khác, **truyền snapshot rõ ràng** và cài context riêng trong callback mới nếu cần.
-4. Không dùng MDC/ThreadLocal làm nguồn sự thật cho authentication/authorization hoặc state dài hạn của connection.
+1. Set the context immediately before the code that actually needs it.
+2. Clear or restore the context immediately afterward via `try/finally`.
+3. When switching to another executor, **pass an explicit snapshot** and set local context inside the new callback if needed.
+4. Never use MDC/`ThreadLocal` as the source of truth for authentication/authorization or long-lived connection state.
 
-### 9.1. Ví dụ MDC có lưu/khôi phục giá trị trước đó
+### 9.1. MDC example saving and restoring previous values
 
-MDC của nhiều logging backend được triển khai theo thread. Để tránh request mới thừa hưởng context log cũ:
+Many logging backends implement MDC per thread. To stop new requests from inheriting stale log context:
 
 ```java
 import org.slf4j.MDC;
@@ -486,7 +486,7 @@ void handleWithLogContext(RequestContext request) {
         MDC.put("connectionId", request.connectionId);
         MDC.put("requestId", request.requestId);
 
-        // Công việc thực thi đồng bộ trong chính callback hiện tại.
+        // Synchronous work inside the current callback.
         doWork();
     } finally {
         restore("connectionId", previousConnection);
@@ -503,63 +503,63 @@ private static void restore(String key, String previous) {
 }
 ```
 
-Giữ `try/finally` ở **mỗi đoạn thực thi** mà bạn tự thiết lập MDC. Một callback async chạy sau trên thread khác phải nhận request context tường minh và tự thiết lập MDC cho khoảng thời gian của nó. `MDC.put(...)` ở EventLoop **không tự truyền** tới worker.
+Keep `try/finally` around **every execution slice** where you populate MDC. Async callbacks running later on another thread must receive an explicit request context and set MDC for their own duration. `MDC.put(...)` on the EventLoop **does not propagate** to workers automatically.
 
-Đừng để token truy cập, private key, mật khẩu hoặc dữ liệu nhạy cảm trong MDC/log. Logging context không phải nơi lưu state có tính bảo mật.
+Never put access tokens, private keys, passwords, or sensitive data into MDC/logs. Logging context is not secure state storage.
 
-### 9.2. Tại sao InheritableThreadLocal và FastThreadLocal không giải quyết?
+### 9.2. Why InheritableThreadLocal and FastThreadLocal do not solve this
 
-| Cơ chế | Bản chất | Có thể dùng làm trạng thái cố định của Channel? |
+| Mechanism | Nature | Suitable as persistent Channel state? |
 | --- | --- | --- |
-| `ThreadLocal` | Mỗi thread giữ một binding | **Không** |
-| `InheritableThreadLocal` | Có cơ chế kế thừa khi tạo thread con | **Không**: pool tái sử dụng thread, context có thể cũ |
-| Netty `FastThreadLocal` | Thread-local tối ưu cho một số thread của Netty | **Không**: vẫn theo thread |
-| SLF4J MDC | Context log thường theo thread | **Không**: chỉ gắn ngắn hạn rồi cleanup |
-| `Channel.attr` | State gắn với Channel | **Có**, khi thiết kế lifecycle và thread-safety |
-| Handler instance per Channel | State thuộc handler được tạo riêng | **Có**, nếu không chia sẻ instance mutable |
-| `RequestContext` bất biến | State được truyền tường minh với task | **Có** cho phạm vi request, không tự đại diện kết nối |
+| `ThreadLocal` | Each thread holds one binding | **No** |
+| `InheritableThreadLocal` | Inherits on child thread creation | **No**: pools reuse threads, contexts turn stale |
+| Netty `FastThreadLocal` | Optimized thread-local for certain Netty threads | **No**: still thread-scoped |
+| SLF4J MDC | Usually thread-scoped log context | **No**: short-lived binding with cleanup only |
+| `Channel.attr` | State bound to a Channel | **Yes**, with proper lifecycle and thread-safety design |
+| Handler instance per Channel | State owned by dedicated handler | **Yes**, if mutable instances are not shared |
+| Immutable `RequestContext` | State passed explicitly with tasks | **Yes** for request scope; does not represent connection itself |
 
-## 10. Bảo mật: đừng dùng ThreadLocal làm danh tính client
+## 10. Security: never use ThreadLocal as client identity
 
-Trong server đa kết nối, sai phạm vi state có thể trở thành lỗi bảo mật nghiêm trọng.
+In a multi-connection server, wrong state scoping becomes a severe security vulnerability.
 
-Ví dụ nguy hiểm:
+Dangerous scenario:
 
 ```text
-Channel A (user Alice) → EventLoop T1 đặt CURRENT_USER = Alice
-Channel B (user Bob)   → EventLoop T1 đọc CURRENT_USER
-                       → nhận "Alice" nếu chưa reset đúng
+Channel A (user Alice) → EventLoop T1 sets CURRENT_USER = Alice
+Channel B (user Bob)   → EventLoop T1 reads CURRENT_USER
+                       → receives "Alice" if not reset properly
 ```
 
-Nếu bước phân quyền của B dựa trên giá trị này, request của B có thể bị kiểm tra dưới danh tính sai.
+If B's authorization step relies on that value, B's requests are evaluated under the wrong identity.
 
-Thiết kế tốt:
+Sound design:
 
-- Sau quá trình xác thực hợp lệ, lưu **principal/session state có phạm vi rõ** cho Channel hoặc session store.
-- Mỗi request có `RequestContext` được tạo từ dữ liệu đã xác minh, không nhận `userId` từ payload rồi tự coi là đáng tin cậy.
-- Xác thực lại theo chính sách khi thông tin xác thực hết hạn, đổi quyền hoặc bị thu hồi.
-- Không dùng `remoteAddress` hoặc một thread ID làm khóa duy nhất cho session; IP/port có thể thay đổi hoặc tái sử dụng.
-- Khi disconnect/reconnect, Channel mới có identity/lifecycle riêng; không mặc nhiên kế thừa object cũ.
-- Không giữ state nhạy cảm trong `ThreadLocal` hoặc MDC sau khi callback hoàn tất.
+- After valid authentication, store **clearly scoped principal/session state** on the Channel or session store.
+- Each request gets a `RequestContext` built from verified data; never blindly trust a `userId` sent in the payload.
+- Re-authenticate per policy when credentials expire, permissions change, or sessions are revoked.
+- Never use `remoteAddress` or thread IDs as the sole session key; IPs/ports can change or be reused.
+- On disconnect/reconnect, a new Channel gets its own identity/lifecycle; never inherit old objects implicitly.
+- Never leave sensitive state in `ThreadLocal` or MDC after a callback finishes.
 
-Với WebSocket, có thể cùng một Channel nhận nhiều message qua thời gian; với HTTP/2, một kết nối có nhiều stream/request đồng thời. **Trạng thái theo Channel không thay thế trạng thái theo request/stream**. Cần đặt state đúng tầng giao thức.
+With WebSocket, one Channel receives many messages over time; with HTTP/2, one connection carries many concurrent streams/requests. **Per-Channel state does not replace per-request/stream state.** Place state at the right protocol layer.
 
-## 11. ByteBuf và dữ liệu do connection sở hữu
+## 11. ByteBuf and connection-owned data
 
-`ByteBuf` của Netty thường có reference counting. Nếu lưu một `ByteBuf` vào `Channel.attr` hay field của handler và giữ sau callback, cần xác định rõ quyền sở hữu.
+Netty `ByteBuf`s are typically reference-counted. If you store a `ByteBuf` in `Channel.attr` or a handler field past a callback, clearly define ownership.
 
-| Tình huống | Quy tắc |
+| Scenario | Rule |
 | --- | --- |
-| Chỉ đọc inbound trong callback của `SimpleChannelInboundHandler` | Thường được auto-release sau callback |
-| Lưu `ByteBuf` để xử lý sau | `retain()` hoặc copy trước khi callback kết thúc |
-| Worker cần buffer | Giao quyền sở hữu rõ, release trong `finally` kể cả lỗi/hủy |
-| State giữ nhiều buffer | Đặt quota byte/count và release tất cả khi channelInactive/handlerRemoved |
-| Frame/ByteBuf đã giao cho outbound qua `write()` | Không tự release lần hai nếu Netty đã sở hữu |
-| Channel đóng khi có task chờ | Hủy/dọn reference còn do ứng dụng sở hữu |
+| Reading inbound only within `SimpleChannelInboundHandler` callback | Normally auto-released after callback |
+| Storing `ByteBuf` for later processing | `retain()` or copy before callback ends |
+| Worker needs buffer | Transfer ownership explicitly; release in `finally` including error/cancel |
+| State holding multiple buffers | Enforce byte/count quotas and release all on `channelInactive`/`handlerRemoved` |
+| Frame/`ByteBuf` handed to outbound via `write()` | Never release a second time once Netty owns it |
+| Channel closes while tasks are pending | Cancel/clean up references still owned by application |
 
-Lưu vào đúng `Channel.attr` chỉ giải quyết **scope**, không tự xử lý ownership của `ByteBuf`.
+Storing in `Channel.attr` only fixes **scope**; it does not handle `ByteBuf` ownership automatically.
 
-### 11.1. Ví dụ copy dữ liệu trước khi offload
+### 11.1. Example copying data before offload
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -578,32 +578,32 @@ final class PayloadHandler extends SimpleChannelInboundHandler<ByteBuf> {
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf input) {
-        // Ví dụ giới hạn payload trước đó ở decoder/admission.
+        // Assume frame size was already bounded at decoder/admission.
         byte[] snapshot = new byte[input.readableBytes()];
         input.getBytes(input.readerIndex(), snapshot);
 
         try {
             boundedExecutor.execute(() -> {
-                process(snapshot); // Không cần giữ inbound ByteBuf.
+                process(snapshot); // No need to retain inbound ByteBuf.
             });
         } catch (RejectedExecutionException rejected) {
-            ctx.close(); // Policy ví dụ; không tích tụ task vô hạn.
+            ctx.close(); // Example policy; avoid unbounded task buildup.
         }
     }
 
     private void process(byte[] bytes) {
-        // Business logic. Trong hệ thống thật vẫn cần quota/timeout.
+        // Business logic. Real systems still require quotas/timeouts.
     }
 }
 ```
 
-Một bản sao `byte[]` giúp worker không phụ thuộc lifetime của inbound buffer, nhưng vẫn dùng RAM. Cần giới hạn frame length **trước khi** copy và áp quota **trước khi** nhận thêm workload. Nếu dùng `retainedDuplicate()` để giảm copy, phải release đúng một lần ở worker và khi bị từ chối; dữ liệu có thể vẫn chia sẻ underlying memory.
+A `byte[]` copy frees the worker from the inbound buffer's lifetime, yet still consumes RAM. Cap frame length **before** copying and enforce quotas **before** accepting more workload. If using `retainedDuplicate()` to avoid copying, release exactly once on the worker and on rejection; underlying memory may still be shared.
 
-## 12. Kiểm thử bằng EmbeddedChannel
+## 12. Testing with EmbeddedChannel
 
-`EmbeddedChannel` rất phù hợp để chứng minh lỗi phạm vi trạng thái. Ta tạo hai Channel chạy kiểm thử trên cùng test thread rồi đưa các message theo thứ tự xen kẽ.
+`EmbeddedChannel` is ideal for exposing state-scoping bugs. Create two Channels running tests on the same test thread and interleave messages.
 
-### 12.1. Kiểm thử hai Channel độc lập
+### 12.1. Testing two independent Channels
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -636,79 +636,79 @@ class ConnectionStateTest {
 }
 ```
 
-Với `ConnectionCounterHandler` dùng `Channel.attr`, kiểm thử này phản ánh state độc lập. Nếu thay bằng `WrongCounterHandler` dùng `ThreadLocal`, cùng chuỗi request có thể khiến B nhận `seen=2` và A nhận `seen=3` trên test thread chung.
+With `ConnectionCounterHandler` using `Channel.attr`, this test demonstrates independent state. Replacing it with `WrongCounterHandler` using `ThreadLocal` causes B to receive `seen=2` and A to receive `seen=3` on the shared test thread.
 
-Đối với production, nên có thêm integration test nhiều Channel được đăng ký trên cùng EventLoop và test khác nơi xử lý nghiệp vụ được chuyển sang executor thật.
+For production, add integration tests with multiple Channels registered on the same EventLoop and separate tests where business work offloads to a real executor.
 
-### 12.2. Ma trận kiểm thử nên có
+### 12.2. Recommended test matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Hai Channel cùng EventLoop | State không bị trộn |
-| Một Channel nhận nhiều message | State giữ đúng qua các callback của Channel đó |
-| Handler được gắn sau handshake | State khởi tạo dù `channelActive()` đã xảy ra |
-| Hai worker xử lý hai request từ cùng Channel | Không dựa vào ThreadLocal của EventLoop; request context đúng |
-| Worker được tái sử dụng cho người dùng khác | Không còn MDC/ThreadLocal của request trước |
-| Channel đóng khi task còn chạy | Không ghi vào Channel cũ; dọn state và quota |
-| Handler bị gỡ trước khi Channel đóng | Cleanup chạy đúng |
-| Request context chứa object mutable | Có snapshot hoặc đồng bộ hợp lệ |
-| `ByteBuf` được giữ sau callback | Không use-after-release, không leak |
-| Pool executor đầy | Không chặn EventLoop, không giữ task vô hạn |
-| WebSocket reconnect | Channel mới có state mới; session nghiệp vụ xử lý riêng |
-| Kết quả task ngoài thứ tự | Correlation ID/ordering policy đúng |
+| Two Channels on same EventLoop | State does not mix |
+| One Channel receives multiple messages | State persists properly across callbacks of that Channel |
+| Handler added after handshake | State initializes even though `channelActive()` already fired |
+| Two workers handle two requests from same Channel | Does not rely on EventLoop `ThreadLocal`; request context matches |
+| Worker reused for another user | No stale MDC/`ThreadLocal` from previous request |
+| Channel closes while task runs | No write to old Channel; state and quota cleaned up |
+| Handler removed before Channel closes | Cleanup runs properly |
+| Request context holds mutable objects | Snapshot or valid synchronization used |
+| `ByteBuf` retained past callback | No use-after-release, no leaks |
+| Executor pool full | EventLoop not blocked, tasks not queued unboundedly |
+| WebSocket reconnect | New Channel gets new state; business session handled separately |
+| Out-of-order task completion | Correlation ID / ordering policy works |
 
-Muốn kiểm tra tác vụ bất đồng bộ bằng `EmbeddedChannel`, nên điều khiển worker completion bằng latch/future có giới hạn và chạy pending tasks của channel theo cách xác định. Không dựa trên `Thread.sleep()` ngẫu nhiên hoặc giả định callback hoàn tất ngay.
+To test asynchronous tasks with `EmbeddedChannel`, coordinate worker completion using bounded latches/futures and run pending channel tasks deterministically. Never rely on arbitrary `Thread.sleep()` or assume callbacks finish immediately.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lưu `userId` vào `ThreadLocal` trong `channelActive()` | Nhiều Channel cùng thread có thể đọc nhầm user | Lưu state ở `Channel.attr` hoặc handler riêng |
-| Đặt `ThreadLocal` rồi không `remove()` | Context tồn tại trên thread tái sử dụng | Khôi phục trong `finally` đối với context tạm |
-| `remove()` cuối mỗi callback để “giữ session sạch” | Mất state của chính connection sau callback | Dùng nơi lưu đúng scope |
-| Dùng `FastThreadLocal` thay cho `ThreadLocal` | Không sửa được nhầm phạm vi | Vẫn dùng Channel/request state |
-| Dùng `InheritableThreadLocal` để truyền request vào pool | Giá trị không bám theo task; dễ cũ | Truyền `RequestContext` tường minh |
-| Một instance handler mutable gắn vào nhiều Channel | State giữa các client bị trộn | Mỗi Channel một handler instance |
-| Xem `Channel.attr` là tự động thread-safe cho object bên trong | Data race trên mutable fields | Giữ owner EventLoop hoặc đồng bộ |
-| Worker đọc/sửa state trực tiếp | Race với EventLoop, lifecycle mơ hồ | Snapshot input; callback về EventLoop |
-| Đưa trực tiếp `ByteBuf` vào worker không retain/copy | Use-after-release | Sao chép hoặc retain/release đúng |
-| Lưu request/response vô hạn trong attribute | Tăng heap/direct memory | Quota byte/count, backpressure |
-| Coi MDC là dữ liệu xác thực | Authorization phụ thuộc context dễ nhiễm | Principal được xác minh theo Channel/request |
-| Không cleanup khi disconnect | Reference và subscription còn giữ | Dọn ở lifecycle Channel/handler |
-| Bắt đầu async task mà không hạn chế queue | Backlog lớn dù state đã đúng Channel | Bounded executor và quota admission |
+| Storing `userId` in `ThreadLocal` inside `channelActive()` | Multiple Channels on same thread read wrong user | Store state in `Channel.attr` or dedicated handler |
+| Setting `ThreadLocal` without `remove()` | Context lingers on reused threads | Restore in `finally` for temporary contexts |
+| Calling `remove()` after each callback to "keep session clean" | Loses connection's own multi-message state | Use storage with the right scope |
+| Switching `ThreadLocal` to `FastThreadLocal` | Does not fix wrong scope | Still use Channel/request state |
+| Using `InheritableThreadLocal` to pass requests to pools | Values do not follow tasks; easily stale | Pass `RequestContext` explicitly |
+| Attaching one mutable handler instance to multiple Channels | Client states mix | One handler instance per Channel |
+| Treating `Channel.attr` as automatically thread-safe for inner objects | Data races on mutable fields | Keep EventLoop owner or synchronize |
+| Worker reads/mutates state directly | Races with EventLoop, ambiguous lifecycle | Snapshot input; marshal callback to EventLoop |
+| Passing raw `ByteBuf` to worker without retain/copy | Use-after-release | Copy or proper `retain`/`release` |
+| Storing unbounded requests/responses in attributes | Growing heap/direct memory | Byte/count quotas, backpressure |
+| Treating MDC as authorization source | Authorization depends on easily tainted context | Verified principal per Channel/request |
+| Failing to clean up on disconnect | Retained references and subscriptions linger | Clean up in Channel/handler lifecycle |
+| Starting async tasks without queue limits | Huge backlogs despite proper Channel state | Bounded executors and admission quotas |
 
-## 14. Quy trình thiết kế state đúng phạm vi
+## 14. Process for designing properly scoped state
 
-1. **Xác định state thuộc ai:** một thread, một connection, một user session, một request hay toàn application.
-2. **Chọn owner:** `Channel.attr`/handler instance cho connection; object bất biến cho request; store chuyên dụng cho session dài hạn.
-3. **Xác định thread có quyền sửa:** thông thường thao tác mutable connection state trên EventLoop của Channel.
-4. **Phân tách khi offload:** snapshot thông tin cần thiết, truyền theo tham số; không dựa vào ThreadLocal tự lan sang worker.
-5. **Giới hạn tài nguyên:** byte/count/in-flight/timeout cho mọi queue hoặc buffer có thể tích tụ.
-6. **Thiết kế lifecycle:** handlerAdded, handshake, channelInactive, handlerRemoved, disconnect/reconnect và shutdown.
-7. **Dọn context tạm:** MDC/ThreadLocal được khôi phục trong `finally`; dữ liệu nhạy cảm không vào log.
-8. **Kiểm thử xen kẽ:** nhiều Channel chung EventLoop, executor dùng lại thread, task hoàn tất khác thứ tự và đóng giữa chừng.
+1. **Identify who owns the state:** a thread, a connection, a user session, a request, or the entire application.
+2. **Choose the owner:** `Channel.attr`/handler instance for connections; immutable objects for requests; dedicated store for long-lived sessions.
+3. **Define which thread may mutate:** typically mutate connection state only on the Channel's EventLoop.
+4. **Separate on offload:** snapshot needed info and pass as parameters; never rely on `ThreadLocal` auto-propagating to workers.
+5. **Bound resources:** byte/count/in-flight/timeout limits for every queue or buffer that can accumulate.
+6. **Design lifecycle:** `handlerAdded`, handshake, `channelInactive`, `handlerRemoved`, disconnect/reconnect, and shutdown.
+7. **Clean temporary context:** restore MDC/`ThreadLocal` in `finally`; keep sensitive data out of logs.
+8. **Test interleaved execution:** multiple Channels sharing an EventLoop, executors reusing threads, out-of-order task completion, and mid-flight disconnects.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Tại sao hai Channel trên cùng một EventLoop có thể cùng đọc một giá trị `ThreadLocal`?
-2. `ThreadLocal.remove()` cuối `channelRead0()` có lưu được trạng thái nhiều message của một connection không?
-3. Nếu handler được gắn sau khi WebSocket handshake hoàn tất, tại sao `handlerAdded()` có thể phù hợp để khởi tạo state hơn việc chỉ dựa vào `channelActive()`?
-4. Khi nào nên chọn `Channel.attr`, khi nào nên dùng field trong handler riêng theo Channel?
-5. Một `AttributeKey<ConnectionState>` có bảo đảm mọi field bên trong `ConnectionState` đều an toàn khi worker sửa từ thread khác không?
-6. Vì sao `InheritableThreadLocal` và `FastThreadLocal` không tạo state theo connection?
-7. Context nào nên truyền vào `CompletableFuture.supplyAsync(...)` để tránh mất hoặc nhiễm danh tính?
-8. Tại sao MDC phải được khôi phục trong `finally` dù EventLoop thread không kết thúc?
-9. Khi worker cần `ByteBuf` sau `channelRead0()`, lựa chọn ownership nào phải được thực hiện?
-10. Một ứng dụng dùng HTTP/2 multiplexing có thể coi mọi request trên một Channel là một request duy nhất không?
-11. Làm sao xây dựng `EmbeddedChannel` test khiến một bug dùng ThreadLocal lộ ra?
-12. Khi client reconnect, state của Channel cũ có nên được tái sử dụng nguyên vẹn cho Channel mới không?
+1. Why can two Channels on the same EventLoop read the exact same `ThreadLocal` value?
+2. Does calling `ThreadLocal.remove()` at the end of `channelRead0()` preserve multi-message connection state?
+3. If a handler is added after the WebSocket handshake completes, why might `handlerAdded()` initialize state more reliably than `channelActive()` alone?
+4. When should you choose `Channel.attr` versus a field in a per-Channel handler instance?
+5. Does an `AttributeKey<ConnectionState>` guarantee all fields inside `ConnectionState` are safe when mutated by a worker thread?
+6. Why do `InheritableThreadLocal` and `FastThreadLocal` fail to provide per-connection state?
+7. What context should be passed into `CompletableFuture.supplyAsync(...)` to avoid losing or leaking identity?
+8. Why must MDC be restored in `finally` even though the EventLoop thread never terminates?
+9. When a worker needs a `ByteBuf` after `channelRead0()`, what ownership choices must be made?
+10. In an application using HTTP/2 multiplexing, can all requests on one Channel be treated as a single request?
+11. How do you write an `EmbeddedChannel` test that exposes a `ThreadLocal` scoping bug?
+12. When a client reconnects, should the old Channel's state be reused verbatim for the new Channel?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - **Netty 4.1 API:** `Channel`, `Channel.attr(AttributeKey)`, `AttributeKey`, `ChannelHandlerContext`, `ChannelInitializer`, `EventLoop`.
-- **Netty 4.1 API:** `ChannelInboundHandlerAdapter`, `SimpleChannelInboundHandler`, `EmbeddedChannel`, `ByteBuf` và reference counting.
-- **Netty utility API:** `FastThreadLocal`; cần phân biệt tối ưu lưu dữ liệu theo thread với lưu state của connection.
+- **Netty 4.1 API:** `ChannelInboundHandlerAdapter`, `SimpleChannelInboundHandler`, `EmbeddedChannel`, `ByteBuf` and reference counting.
+- **Netty utility API:** `FastThreadLocal`; distinguish thread-scoped optimization from connection state.
 - **Java SE:** `ThreadLocal`, `InheritableThreadLocal`, `CompletableFuture`, `Executor`, `ThreadPoolExecutor`.
-- **SLF4J:** `MDC`, cách gắn ngữ cảnh log trong một phạm vi thực thi và cleanup đúng vòng đời.
+- **SLF4J:** `MDC`, scoping log context within an execution slice and cleaning up per lifecycle.
 
-> **Ghi nhớ:** `ThreadLocal` trả lời câu hỏi **“thread nào đang chạy?”**, không trả lời câu hỏi **“Channel hoặc request nào đang được phục vụ?”**. Trong Netty, hãy đặt trạng thái dài hạn vào đúng chủ sở hữu và truyền context tường minh khi đi qua ranh giới bất đồng bộ.
+> **Remember:** `ThreadLocal` answers **"which thread is running?"**, not **"which Channel or request is being served?"**. In Netty, place long-lived state in its rightful owner and pass context explicitly across asynchronous boundaries.

@@ -1,44 +1,44 @@
-# Third-party tracking: theo dõi người dùng qua nhiều website
+# Third-party tracking: tracking users across multiple websites
 
-## 1. Third-party tracking là gì?
+## 1. What is third-party tracking?
 
-**Third-party tracking** là việc một tổ chức hoặc dịch vụ thu thập, liên kết hay suy luận hoạt động của người dùng khi họ tương tác với nhiều website hoặc ứng dụng khác nhau. Dịch vụ theo dõi thường được nhúng vào trang dưới dạng quảng cáo, analytics, pixel, script, iframe, SDK hoặc request tới một domain khác với website đang được mở.
+**Third-party tracking** is the collection, correlation, or inference of a user's activity by an organization or service as the user interacts with multiple different websites or applications. A tracking service is typically embedded into a page via ads, analytics, pixels, scripts, iframes, SDKs, or requests sent to a domain different from the website currently open.
 
-Ví dụ, một người đọc bài viết trên trang tin, xem sản phẩm ở cửa hàng trực tuyến rồi mở một website khác. Nếu cả ba website cùng tải tài nguyên từ một mạng quảng cáo hoặc analytics, dịch vụ đó có thể nhận các tín hiệu như thời điểm truy cập, URL, referrer, địa chỉ IP, user agent, cookie hoặc mã định danh khác. Khi có thể liên kết các tín hiệu này, dịch vụ có thể xây dựng hồ sơ hành vi xuyên website.
+For example, a user reads an article on a news site, views a product on an online store, and then opens another website. If all three websites load resources from the same ad network or analytics provider, that service can receive signals such as visit timing, URL, referrer, IP address, user agent, cookies, or other identifiers. When these signals can be linked, the service can build a cross-website behavioral profile.
 
-Third-party tracking không chỉ dựa vào cookie. Nó có thể kết hợp nhiều kỹ thuật: pixel theo dõi, JavaScript bên thứ ba, fingerprinting, link decoration, redirect/bounce tracking, storage, cookie synchronization và dữ liệu do server gửi lên.
+Third-party tracking does not rely solely on cookies. It can combine multiple techniques: tracking pixels, third-party JavaScript, fingerprinting, link decoration, redirect/bounce tracking, storage, cookie synchronization, and server-sent data.
 
-**Nguyên tắc:** một website có thể cần dùng dịch vụ bên ngoài để phân phối nội dung hoặc đo lường, nhưng mỗi thành phần bên ngoài có thể nhận dữ liệu về người dùng và trang đang được mở. Hãy biết thành phần nào được tải, dữ liệu nào được gửi, mục đích nào được cho phép và cách người dùng kiểm soát việc đó.
+**Principle:** A website may need external services to deliver content or measure metrics, but each external component can receive data about the user and the open page. Know which components are loaded, what data is sent, what purposes are permitted, and how users control it.
 
-Bài viết thuộc chương **Privacy** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Module phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web; bài này tập trung vào cách tracking xuyên website tương tác với cookie, storage partitioning, Same-Origin Policy, browser privacy controls và các biện pháp giảm thu thập dữ liệu.
+This article belongs to the **Privacy** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The module analyzes security boundaries between the browser, origin, cookie, and web application; this lesson focuses on how cross-site tracking interacts with cookies, storage partitioning, the Same-Origin Policy, browser privacy controls, and data-minimization mitigations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt first-party, third-party, same-origin, same-site và cross-site.
-- Giải thích cách cookie, pixel, script, iframe và storage được dùng để theo dõi.
-- Nhận diện fingerprinting, link decoration, bounce tracking và CNAME cloaking.
-- Phân tích vì sao third-party JavaScript có thể có quyền mạnh trong trang nhúng.
-- Hiểu SameSite, third-party cookie blocking và partitioned cookies.
-- Giải thích storage partitioning và giới hạn của các biện pháp chống tracking.
-- Phân biệt rủi ro privacy với CSRF, XSS và CORS.
-- Dùng CSP, SRI, Referrer-Policy và kiểm soát dependency để giảm tracking không cần thiết.
-- Thiết kế analytics theo hướng data minimization và consent rõ ràng.
-- Thực hành quan sát request của một tracker local bằng DevTools.
+- Distinguish first-party, third-party, same-origin, same-site, and cross-site.
+- Explain how cookies, pixels, scripts, iframes, and storage are used for tracking.
+- Identify fingerprinting, link decoration, bounce tracking, and CNAME cloaking.
+- Analyze why third-party JavaScript can hold powerful privileges inside the embedding page.
+- Understand `SameSite`, third-party cookie blocking, and partitioned cookies.
+- Explain storage partitioning and the limits of anti-tracking controls.
+- Distinguish privacy risks from CSRF, XSS, and CORS.
+- Use CSP, SRI, `Referrer-Policy`, and dependency controls to reduce unnecessary tracking.
+- Design analytics around data minimization and clear consent.
+- Practice observing requests from a local tracker using DevTools.
 
-## 2. First-party, third-party, origin và site
+## 2. First-party, third-party, origin, and site
 
-Các thuật ngữ này thường bị dùng lẫn nhau, nhưng chúng mô tả những ranh giới khác nhau.
+These terms are often used interchangeably, yet they describe different boundaries.
 
 ### 2.1. Origin
 
-Origin thông thường gồm scheme, host và port. Hai URL cùng origin khi cả ba thành phần khớp:
+An origin typically consists of scheme, host, and port. Two URLs are same-origin when all three components match:
 
 ```text
 https://shop.example.com/products
 https://shop.example.com/account
 ```
 
-Hai URL trên cùng origin vì path không thuộc origin. Các URL sau khác origin:
+The two URLs above are same-origin because the path is not part of the origin. The following URLs are different origins:
 
 ```text
 http://shop.example.com
@@ -47,40 +47,40 @@ https://shop.example.com:8443
 https://cdn.example.com
 ```
 
-Origin là ranh giới quan trọng cho Same-Origin Policy và quyền truy cập của JavaScript vào DOM/storage.
+Origin is the key boundary for the Same-Origin Policy and JavaScript access to the DOM and storage.
 
-### 2.2. Site và same-site
+### 2.2. Site and same-site
 
-Khái niệm site dùng trong cookie và nhiều cơ chế privacy thường dựa trên scheme cùng registrable domain (thường là eTLD+1, tính theo Public Suffix List). Port không tham gia xác định site; subdomain có thể thuộc cùng site.
+The site concept used in cookies and many privacy mechanisms is typically based on scheme and registrable domain (usually eTLD+1, computed via the Public Suffix List). Port does not participate in determining site; subdomains can belong to the same site.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| URL A | URL B | Quan hệ thường gặp |
+| URL A | URL B | Common relationship |
 |---|---|---|
-| `https://shop.example.com` | `https://news.example.com` | Same-site, khác origin |
-| `https://shop.example.com` | `https://shop.example.com:8443` | Same-site, khác origin |
-| `https://shop.example.com` | `http://shop.example.com` | Cross-site theo schemeful same-site |
+| `https://shop.example.com` | `https://news.example.com` | Same-site, different origin |
+| `https://shop.example.com` | `https://shop.example.com:8443` | Same-site, different origin |
+| `https://shop.example.com` | `http://shop.example.com` | Cross-site under schemeful same-site |
 | `https://shop.example.com` | `https://shop-example.net` | Cross-site |
 
-Browser áp dụng chi tiết theo chuẩn và phiên bản. Khi kiểm tra cookie, hãy xem cả origin, site, scheme và request context.
+Browsers apply details according to standards and versions. When checking cookies, examine origin, site, scheme, and request context together.
 
-### 2.3. First-party và third-party phụ thuộc ngữ cảnh
+### 2.3. First-party and third-party depend on context
 
-Trong ngữ cảnh trang top-level là `https://shop.example.com`:
+In the context of a top-level page `https://shop.example.com`:
 
-- Request tới `shop.example.com` thường là first-party.
-- Request tới `analytics.vendor.net` thường là third-party/cross-site.
-- Request tới `cdn.example.com` khác origin nhưng vẫn có thể same-site.
-- Một iframe của `accounts.example.net` có thể là third-party dù tổ chức sở hữu cả hai website.
+- Requests to `shop.example.com` are typically first-party.
+- Requests to `analytics.vendor.net` are typically third-party/cross-site.
+- Requests to `cdn.example.com` are cross-origin yet may still be same-site.
+- An iframe of `accounts.example.net` can be third-party even if the same organization owns both websites.
 
-"Third-party" còn được dùng theo nghĩa tổ chức độc lập cung cấp dịch vụ. Cần xác định đang nói về bên thứ ba trong quan hệ kinh doanh hay context cross-site mà browser xử lý. Hai khái niệm liên quan nhưng không đồng nhất.
+"Third-party" is also used to refer to an independent organization providing a service. Clarify whether you mean a business third party or the cross-site context handled by the browser. The two concepts are related but not identical.
 
-### 2.4. Ví dụ một trang có nhiều bên nhận dữ liệu
+### 2.4. Example of a page with multiple data recipients
 
 ```mermaid
 flowchart TD
-    U["Người dùng mở shop.example.com"]
-    P["Trang first-party"]
+    U["User opens shop.example.com"]
+    P["First-party page"]
     A["Analytics vendor"]
     D["Ad network"]
     C["Chat widget"]
@@ -93,102 +93,102 @@ flowchart TD
     P -->|"login frame"| I
 ```
 
-Mỗi request có thể tiết lộ một phần dữ liệu. Khi nhiều website cùng tích hợp một vendor, vendor có thể liên kết hoạt động giữa các site nếu còn một định danh hoặc tín hiệu đủ mạnh.
+Each request can expose part of the data. When multiple websites integrate the same vendor, the vendor can link activity across sites if a sufficiently strong identifier or signal remains available.
 
-## 3. Vì sao website tích hợp tracker?
+## 3. Why do websites integrate trackers?
 
-Tracking có thể phục vụ mục đích hợp lệ hoặc gây hại tùy thiết kế, tính minh bạch, dữ liệu thu thập và cách sử dụng.
+Tracking can serve legitimate purposes or cause harm depending on design, transparency, collected data, and usage.
 
-Các mục đích thường gặp:
+Common purposes:
 
-- **Analytics:** đo lượt xem, hành trình điều hướng, lỗi và hiệu quả tính năng.
-- **Advertising:** phân phối quảng cáo và đo chuyển đổi.
-- **Attribution:** xác định chiến dịch hoặc kênh đã dẫn người dùng tới một hành động.
-- **Fraud prevention:** phát hiện bot, spam hoặc hành vi gian lận.
-- **Personalization:** ghi nhớ lựa chọn và đề xuất nội dung.
-- **Social integration:** nhúng nút chia sẻ, video hoặc nội dung từ nền tảng khác.
-- **Customer support:** chat widget, hỗ trợ và ghi nhận phiên tương tác.
+- **Analytics:** measuring page views, navigation paths, errors, and feature effectiveness.
+- **Advertising:** delivering ads and measuring conversions.
+- **Attribution:** identifying which campaign or channel led a user to an action.
+- **Fraud prevention:** detecting bots, spam, or fraudulent behavior.
+- **Personalization:** remembering choices and recommending content.
+- **Social integration:** embedding share buttons, videos, or content from other platforms.
+- **Customer support:** chat widgets, assistance, and logging interaction sessions.
 
-Một mục đích không tự động biện minh cho mọi dữ liệu. Ví dụ đo số lượt xem có thể chỉ cần event tổng hợp, không cần lưu URL đầy đủ, email, nội dung form hay định danh xuyên website.
+A stated purpose does not automatically justify collecting any data. For instance, counting page views may require only aggregated events rather than storing full URLs, email addresses, form contents, or cross-website identifiers.
 
-Hãy phân biệt dữ liệu cần thiết để cung cấp chức năng với dữ liệu được thu thập để quảng cáo, profiling hoặc chia sẻ cho bên khác.
+Distinguish data necessary to deliver a feature from data collected for advertising, profiling, or sharing with other parties.
 
 ## 4. Third-party cookies
 
-### 4.1. Cookie được gửi theo request như thế nào?
+### 4.1. How are cookies sent with requests?
 
-Cookie là dữ liệu do browser lưu theo các thuộc tính như Domain, Path, Secure, HttpOnly, SameSite, expiry và partition key nếu có. Khi request phù hợp được gửi, browser có thể tự động đính kèm cookie vào header `Cookie`.
+Cookies are data stored by the browser according to attributes such as `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, expiry, and partition key if applicable. When a matching request is sent, the browser may automatically attach the cookie in the `Cookie` header.
 
-Ví dụ trang shop nhúng ảnh từ vendor:
+For example, a shop page embeds an image from a vendor:
 
 ```html
 <img src="https://tracker.vendor.net/pixel.gif?event=product-view"
      alt="">
 ```
 
-Nếu browser có cookie phù hợp cho `tracker.vendor.net` và chính sách cho phép cookie trong third-party context, request có thể gửi cookie đó. Vendor có thể liên kết request với những lần truy cập trước đã dùng cùng cookie.
+If the browser holds a matching cookie for `tracker.vendor.net` and policy permits cookies in a third-party context, the request can send that cookie. The vendor can link the request to prior visits that used the same cookie.
 
-Cookie không cần được JavaScript đọc thì vẫn có thể được gửi tự động. Thuộc tính HttpOnly ngăn script đọc cookie qua API JavaScript, nhưng không ngăn browser gửi cookie tới server phù hợp.
+A cookie does not need to be read by JavaScript to be sent automatically. The `HttpOnly` attribute prevents scripts from reading the cookie via JavaScript APIs, but does not stop the browser from sending the cookie to the matching server.
 
 ### 4.2. SameSite
 
-Thuộc tính SameSite điều khiển việc browser gửi cookie trong một số ngữ cảnh cross-site:
+The `SameSite` attribute controls whether the browser sends cookies in certain cross-site contexts:
 
-| Giá trị | Hành vi khái quát |
+| Value | General behavior |
 |---|---|
-| `Strict` | Chỉ gửi trong ngữ cảnh same-site; hạn chế cả một số navigation từ site khác |
-| `Lax` | Cho phép cookie trong ngữ cảnh same-site và một số top-level navigation an toàn từ site khác |
-| `None` | Cho phép gửi trong cross-site context nếu các điều kiện khác đáp ứng; cần `Secure` |
+| `Strict` | Sent only in same-site contexts; also restricts certain cross-site navigations |
+| `Lax` | Permits cookies in same-site contexts and certain safe top-level cross-site navigations |
+| `None` | Allows sending in cross-site contexts if other conditions are met; requires `Secure` |
 
-Ví dụ cookie dùng cho một flow cần cross-site:
+Example cookie used for a flow requiring cross-site delivery:
 
 ```http
 Set-Cookie: session_hint=value; SameSite=None; Secure; HttpOnly; Path=/
 ```
 
-SameSite không phải công tắc duy nhất quyết định third-party cookie. Browser có thể chặn third-party cookies theo cài đặt, chế độ riêng tư, chính sách chống tracking hoặc ngữ cảnh cụ thể dù cookie đặt `SameSite=None; Secure`.
+`SameSite` is not the sole switch governing third-party cookies. Browsers can still block third-party cookies based on settings, privacy modes, anti-tracking policies, or specific contexts even when `SameSite=None; Secure` is set.
 
-Nếu không khai báo SameSite, browser hiện đại thường áp dụng mặc định gần với Lax; chi tiết và các compatibility behavior có thể khác nhau. Hãy khai báo rõ mục đích cookie thay vì dựa vào default.
+When `SameSite` is omitted, modern browsers typically apply a default close to `Lax`; details and compatibility behaviors may vary. Declare cookie intent explicitly rather than relying on defaults.
 
 ### 4.3. Third-party cookie blocking
 
-Nhiều browser hạn chế hoặc chặn cookie trong third-party context. Tùy browser và cài đặt, cookie có thể:
+Many browsers restrict or block cookies in third-party contexts. Depending on the browser and settings, a cookie may be:
 
-- Không được gửi trong request third-party.
-- Không được lưu khi server trả Set-Cookie trong third-party context.
-- Được lưu nhưng phân vùng theo top-level site.
-- Chỉ được truy cập sau một cơ chế cấp quyền có điều kiện.
-- Bị xóa theo thời gian hoặc theo quy tắc chống bounce tracking.
+- Not sent in third-party requests.
+- Not stored when the server returns `Set-Cookie` in a third-party context.
+- Stored but partitioned by top-level site.
+- Accessible only after a conditional permission mechanism.
+- Cleared over time or under bounce-tracking mitigations.
 
-Do đó, cùng một website có thể hoạt động khác nhau giữa browser, profile thường và private mode. Ứng dụng không nên dựa vào third-party cookie như định danh bền vững hoặc yêu cầu bắt buộc để login hoạt động.
+Consequently, the same website can behave differently across browsers, standard profiles, and private modes. Applications should not rely on third-party cookies as durable identifiers or mandatory prerequisites for login to work.
 
-### 4.4. Cookie partitioning và CHIPS
+### 4.4. Cookie partitioning and CHIPS
 
-Một số browser hỗ trợ cookie có thuộc tính `Partitioned` theo mô hình CHIPS (Cookies Having Independent Partitioned State). Cookie được lưu trong partition gắn với top-level site, thay vì dùng chung một cookie third-party trên mọi website.
+Some browsers support cookies with the `Partitioned` attribute under the CHIPS (Cookies Having Independent Partitioned State) model. The cookie is stored in a partition tied to the top-level site, rather than sharing one third-party cookie across every website.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: widget_state=abc; Secure; SameSite=None; Partitioned; Path=/
 ```
 
-Nếu widget được nhúng trong shop.example.com và news.example.net, browser có thể tạo hai partition khác nhau cho cùng widget. Cookie trong partition của shop không tự động trở thành cookie của partition news.
+If the widget is embedded in `shop.example.com` and `news.example.net`, the browser can create two separate partitions for the same widget. A cookie in the shop partition does not automatically become a cookie in the news partition.
 
-Partitioned cookie vẫn là cookie và vẫn cần bảo vệ bằng Secure, giới hạn thời hạn, dữ liệu tối thiểu và kiểm soát server. Hỗ trợ, policy và điều kiện cụ thể khác nhau giữa browser.
+A partitioned cookie is still a cookie and still needs protection with `Secure`, bounded lifetimes, minimal data, and server-side validation. Support, policies, and specific conditions vary across browsers.
 
-### 4.5. Cookie attributes không giải quyết toàn bộ tracking
+### 4.5. Cookie attributes do not solve all tracking
 
-- HttpOnly hạn chế JavaScript đọc cookie, không ngăn server nhận cookie.
-- Secure yêu cầu truyền cookie qua kênh bảo mật theo quy tắc browser.
-- SameSite giảm một số request cross-site, nhưng không ngăn mọi kỹ thuật tracking.
-- Domain/Path giới hạn phạm vi gửi cookie, không tạo ranh giới bảo mật giữa script cùng origin.
-- Partitioned tách cookie theo top-level site nhưng không ngăn fingerprinting hoặc tracking qua dữ liệu server.
+- `HttpOnly` restricts JavaScript from reading cookies, not servers from receiving them.
+- `Secure` requires cookie transmission over a secure channel per browser rules.
+- `SameSite` reduces certain cross-site requests, but does not prevent all tracking techniques.
+- `Domain`/`Path` limit the scope of cookie transmission, not a security boundary between same-origin scripts.
+- `Partitioned` separates cookies by top-level site, but does not prevent fingerprinting or tracking via server-side data.
 
-## 5. Pixel và beacon tracking
+## 5. Pixel and beacon tracking
 
-### 5.1. Tracking pixel
+### 5.1. Tracking pixels
 
-Tracking pixel thường là request ảnh rất nhỏ, đôi khi là ảnh 1×1 trong suốt. Nó có thể được nhúng trong HTML:
+A tracking pixel is usually a tiny image request, sometimes a 1×1 transparent image. It can be embedded in HTML:
 
 ```html
 <img
@@ -198,13 +198,13 @@ Tracking pixel thường là request ảnh rất nhỏ, đôi khi là ảnh 1×1
   alt="">
 ```
 
-Khi browser tải ảnh, vendor nhận request cùng metadata mạng và header mà browser cho phép. Query parameter có thể chứa campaign ID, page category hoặc một mã liên kết.
+When the browser loads the image, the vendor receives the request along with network metadata and browser-permitted headers. Query parameters can carry a campaign ID, page category, or correlation token.
 
-Một pixel không cần chạy JavaScript và thường không cần CORS để gửi request. Same-Origin Policy chủ yếu giới hạn việc script đọc response; nó không chặn mọi request cross-origin được khởi tạo qua image, form hoặc navigation.
+A pixel does not require executing JavaScript and typically does not need CORS to send the request. The Same-Origin Policy primarily restricts scripts from reading responses; it does not block all cross-origin requests initiated via images, forms, or navigations.
 
 ### 5.2. Navigator.sendBeacon
 
-`navigator.sendBeacon()` cho phép gửi một lượng dữ liệu nhỏ theo cách không chặn navigation, thường dùng cho analytics khi trang sắp rời đi:
+`navigator.sendBeacon()` allows sending a small payload without blocking navigation, commonly used for analytics as a page is about to unload:
 
 ```js
 function reportPageExit() {
@@ -222,52 +222,52 @@ function reportPageExit() {
 window.addEventListener("pagehide", reportPageExit);
 ```
 
-sendBeacon không cung cấp response body cho script. Request cross-origin vẫn chịu các quy tắc browser về credentials, content type, CORS/preflight và privacy policy tương ứng. Không đưa dữ liệu nhạy cảm hoặc toàn bộ URL có query chứa token vào payload analytics.
+`sendBeacon` does not expose a response body to scripts. Cross-origin requests still remain subject to browser rules on credentials, content type, CORS/preflight, and relevant privacy policies. Do not include sensitive data or full URLs with token-bearing queries in analytics payloads.
 
-### 5.3. Referrer và request metadata
+### 5.3. Referrer and request metadata
 
-Khi browser tải resource, request có thể mang header Referer theo Referrer Policy. Chính sách mặc định hiện đại thường giảm thông tin path/query khi chuyển cross-origin, nhưng cấu hình trang hoặc element có thể thay đổi kết quả.
+When the browser loads a resource, the request can carry a `Referer` header per `Referrer-Policy`. Modern defaults generally trim path/query details on cross-origin transitions, though page or element configurations can alter the result.
 
-Ví dụ:
+Example:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Có thể đặt policy chặt hơn nếu ứng dụng không cần gửi referrer:
+A stricter policy can be set if the application does not need to send a referrer:
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Ngoài referrer, server có thể nhận IP nguồn, thời điểm, method, path, một số header client hints và thông tin TLS/network ở tầng hạ tầng. Các giá trị này có thể hỗ trợ vận hành nhưng cũng có thể góp phần nhận diện người dùng.
+Beyond referrer, servers can receive source IP, timing, method, path, certain client hint headers, and TLS/network details at the infrastructure layer. These values can aid operations yet also help identify users.
 
-## 6. Third-party JavaScript và iframe
+## 6. Third-party JavaScript and iframes
 
-### 6.1. Script bên thứ ba chạy trong origin của trang nhúng
+### 6.1. Third-party scripts execute in the embedding page's origin
 
-Đây là một ranh giới rất quan trọng. Khi trang tải classic script:
+This is a critical boundary. When a page loads a classic script:
 
 ```html
 <script src="https://cdn.vendor.net/analytics.js"></script>
 ```
 
-JavaScript trong file đó thường thực thi trong realm của document nhúng nó. Nó có quyền của page origin, có thể truy cập DOM của trang và các storage/cookie mà JavaScript của trang được phép đọc.
+JavaScript in that file typically executes in the realm of the document that embeds it. It inherits the page origin's privileges and can access the page's DOM and any storage/cookies readable by page JavaScript.
 
-Script có thể:
+The script can:
 
-- Đọc title, URL và nội dung DOM mà trang hiển thị.
-- Đọc localStorage/sessionStorage của origin trang.
-- Quan sát thao tác người dùng nếu cài event listener.
-- Gửi dữ liệu ra endpoint của vendor.
-- Thay đổi DOM hoặc chèn thêm script.
-- Gọi API cùng origin với quyền của page, tùy cơ chế xác thực và CSRF của ứng dụng.
+- Read the title, URL, and DOM content displayed on the page.
+- Read `localStorage`/`sessionStorage` of the page's origin.
+- Observe user actions by registering event listeners.
+- Exfiltrate data to the vendor's endpoints.
+- Modify the DOM or inject additional scripts.
+- Call same-origin APIs with the page's privileges, depending on the application's authentication and CSRF protections.
 
-HttpOnly cookie không thể được đọc qua document.cookie, nhưng browser vẫn có thể tự gửi cookie khi script tạo request phù hợp tới origin đó. Vì vậy, nhúng script là quyết định trao quyền thực thi cho vendor trong trang.
+`HttpOnly` cookies cannot be read via `document.cookie`, yet the browser can still automatically send cookies when the script issues matching requests to that origin. Therefore, embedding a script is a decision to grant execution privileges to the vendor inside the page.
 
-### 6.2. Iframe có ranh giới origin riêng
+### 6.2. Iframes have their own origin boundary
 
-Iframe tải một document từ origin khác:
+An iframe loads a document from another origin:
 
 ```html
 <iframe
@@ -276,13 +276,13 @@ Iframe tải một document từ origin khác:
 </iframe>
 ```
 
-Document trong iframe có origin của nó. Same-Origin Policy hạn chế parent đọc DOM của iframe cross-origin và ngược lại. Hai bên có thể giao tiếp qua `postMessage` nếu chủ động thiết kế.
+The document inside the iframe has its own origin. The Same-Origin Policy prevents the parent from reading a cross-origin iframe's DOM and vice versa. Both sides can communicate via `postMessage` when intentionally designed.
 
-Iframe vẫn có thể gửi request tới vendor và browser có thể xử lý cookie/storage của iframe theo third-party policy. Iframe có ranh giới tốt hơn việc nạp script trực tiếp, nhưng không có nghĩa mọi hành vi của frame đều vô hại.
+The iframe can still send requests to the vendor, and the browser can handle the iframe's cookies/storage under third-party policies. Iframes provide a better boundary than loading a script directly, though that does not mean every behavior inside the frame is harmless.
 
-### 6.3. postMessage phải kiểm tra origin
+### 6.3. postMessage must validate origins
 
-Ví dụ parent gửi message:
+Example of parent sending a message:
 
 ```js
 const frame = document.querySelector("#support-frame");
@@ -293,7 +293,7 @@ frame.contentWindow.postMessage(
 );
 ```
 
-Trong iframe, kiểm tra origin và schema:
+Inside the iframe, validate origin and schema:
 
 ```js
 window.addEventListener("message", (event) => {
@@ -310,134 +310,134 @@ window.addEventListener("message", (event) => {
     return;
   }
 
-  // Xử lý message đã được kiểm tra.
+  // Handle validated message.
 });
 ```
 
-Không dùng `"*"` làm targetOrigin cho dữ liệu nhạy cảm. Không tin message chỉ vì nó đến từ một frame đã nhúng; kiểm tra origin, source, schema, kích thước và quyền của thao tác.
+Do not use `"*"` as `targetOrigin` for sensitive data. Do not trust a message solely because it arrived from an embedded frame; check origin, source, schema, size, and action authorization.
 
-### 6.4. Script trực tiếp và iframe: so sánh
+### 6.4. Direct scripts vs. iframes: comparison
 
-| Cách nhúng | Quyền của code bên ngoài | Ranh giới chính |
+| Embedding method | Privileges of external code | Primary boundary |
 |---|---|---|
-| Classic script | Chạy trong document/realm của trang nhúng | Cùng quyền JavaScript của page origin |
-| Module script | Chạy trong module graph của document; fetch module tuân thủ CORS | Vẫn có quyền của page realm khi thực thi |
-| Cross-origin iframe | Document có origin riêng | SOP cách ly DOM; giao tiếp qua API được cho phép |
-| Image/pixel | Không thực thi JavaScript | Gửi request và có thể tiết lộ metadata |
-| Server-side integration | Code chạy trên server của ứng dụng | Vendor nhận dữ liệu server chủ động gửi; browser không trực tiếp gọi vendor cho từng event |
+| Classic script | Runs in the embedding document's realm | Same JavaScript privileges as the page origin |
+| Module script | Runs in the document's module graph; module fetch obeys CORS | Still holds the page realm's privileges upon execution |
+| Cross-origin iframe | Document has its own origin | SOP isolates DOM; communication via permitted APIs |
+| Image/pixel | Does not execute JavaScript | Sends requests and may expose metadata |
+| Server-side integration | Code runs on the application's server | Vendor receives only data proactively sent by the server; browser does not call vendor directly per event |
 
-Đừng chọn script chỉ vì tích hợp nhanh. Hãy đánh giá mức quyền cần cấp, dữ liệu mà vendor nhận và khả năng thay thế bằng iframe hoặc server-side aggregation.
+Do not pick a script merely for quick integration. Evaluate the privilege level granted, the data received by the vendor, and the feasibility of using an iframe or server-side aggregation instead.
 
-## 7. Các kỹ thuật tracking không cần third-party cookie
+## 7. Tracking techniques without third-party cookies
 
 ### 7.1. Fingerprinting
 
-Browser fingerprinting kết hợp các đặc điểm của browser và thiết bị để tạo tín hiệu nhận diện có xác suất. Tín hiệu có thể gồm:
+Browser fingerprinting combines browser and device characteristics to generate a probabilistic identification signal. Signals may include:
 
-- User agent hoặc client hints.
-- Kích thước màn hình, viewport và pixel ratio.
-- Ngôn ngữ, timezone và cấu hình locale.
-- Font, canvas rendering và WebGL capabilities.
+- User agent or client hints.
+- Screen size, viewport, and pixel ratio.
+- Language, timezone, and locale settings.
+- Fonts, canvas rendering, and WebGL capabilities.
 - Audio processing characteristics.
-- Hardware concurrency hoặc device memory khi được expose.
-- Các API, codec và tính năng browser hỗ trợ.
-- Đặc điểm timing hoặc hành vi tương tác.
+- Hardware concurrency or device memory when exposed.
+- Browser-supported APIs, codecs, and features.
+- Timing characteristics or interaction behavior.
 
-Một thuộc tính riêng lẻ thường không đủ định danh. Khi kết hợp nhiều thuộc tính, tập hợp có thể trở nên hiếm và có entropy cao hơn.
+An individual attribute is rarely identifying on its own. Combined, the set can become rare and carry higher entropy.
 
-Fingerprint không phải ID ổn định tuyệt đối: cập nhật browser, thay đổi thiết bị, privacy defenses hoặc môi trường ảo có thể làm fingerprint đổi. Nhưng tracking có thể dùng fingerprint để liên kết phiên mà không cần cookie.
+Fingerprints are not immutable IDs: browser updates, device changes, privacy defenses, or virtualized environments can alter them. Still, tracking can use fingerprints to link sessions without cookies.
 
-### 7.2. Canvas và WebGL fingerprinting
+### 7.2. Canvas and WebGL fingerprinting
 
-Trang có thể vẽ hình hoặc render scene rồi đọc kết quả để quan sát khác biệt giữa GPU, driver, font và pipeline đồ họa. Các khác biệt nhỏ có thể góp phần tạo fingerprint.
+A page can draw shapes or render a scene and read back the output to observe differences across GPUs, drivers, fonts, and graphics pipelines. Subtle differences can contribute to a fingerprint.
 
-Browser có thể chuẩn hóa, giới hạn hoặc thêm nhiễu vào một số API. Không nên tự tạo fingerprint thiết bị để "bảo vệ fraud" nếu chưa có mục đích, cơ sở pháp lý, giới hạn lưu trữ và đánh giá tác động quyền riêng tư.
+Browsers may standardize, restrict, or add noise to certain APIs. Do not build device fingerprinting for "fraud protection" without a clear purpose, legal basis, retention limits, and a privacy impact assessment.
 
 ### 7.3. Audio fingerprinting
 
-Một số kỹ thuật tạo hoặc xử lý tín hiệu audio rồi đo kết quả khác nhau giữa môi trường browser/hardware. Đây là một nguồn tín hiệu có thể góp phần nhận diện, nhưng kết quả phụ thuộc browser, thiết bị và privacy controls.
+Some techniques generate or process audio signals and measure output differences across browser/hardware environments. This is a potential source of identifying signals, though results depend on browser, device, and privacy controls.
 
-Không nhầm fingerprinting với việc người dùng cấp quyền microphone. Một số phép đo có thể dùng Web Audio API mà không thu âm từ microphone; quyền và giới hạn API cụ thể phụ thuộc tính năng.
+Do not confuse fingerprinting with granting microphone permission. Certain measurements can use the Web Audio API without recording from the microphone; exact permissions and API limits depend on the feature.
 
 ### 7.4. Link decoration
 
-Link decoration thêm mã định danh hoặc campaign parameter vào URL:
+Link decoration appends identifiers or campaign parameters to URLs:
 
 ```text
 https://shop.example.com/product/42?click_id=abc123
 https://news.example.net/article?ref=abc123
 ```
 
-Mã có thể nối lần nhấp từ một site sang site khác. Khi người dùng bấm link, redirect hoặc navigation mang parameter sang domain tiếp theo. Parameter có thể bị lưu trong log, analytics, history hoặc referrer.
+The identifier can link a click from one site to another. When a user clicks the link, redirects or navigations carry the parameter to the next domain. The parameter can end up in logs, analytics, history, or referrers.
 
-Không đặt access token, session secret, email hoặc dữ liệu cá nhân trực tiếp trong URL. Query string có thể xuất hiện trong history, server logs, monitoring và referrer nếu policy cho phép.
+Never place access tokens, session secrets, email addresses, or personal data directly in URLs. Query strings can appear in history, server logs, monitoring, and referrers if policy allows.
 
 ### 7.5. Bounce tracking
 
-Bounce tracking dùng một domain trung gian trong luồng điều hướng. Người dùng bấm một link, đi qua tracker domain rồi được redirect tới đích cuối. Tracker có thể ghi nhận lần ghé, tạo/cập nhật storage trong first-party context của chính nó hoặc nối click identifier.
+Bounce tracking uses an intermediary domain in a navigation flow. The user clicks a link, passes through a tracker domain, and is redirected to the final destination. The tracker can record the visit, create/update storage in its own first-party context, or chain click identifiers.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```mermaid
 flowchart LR
-    A["news.example"] -->|"link có click id"| T["redirect.vendor"]
-    T -->|"ghi nhận và redirect"| B["shop.example"]
+    A["news.example"] -->|"link with click id"| T["redirect.vendor"]
+    T -->|"log and redirect"| B["shop.example"]
 ```
 
-Một số browser áp dụng phát hiện bounce tracker và xóa state hoặc giới hạn quyền truy cập sau các lượt redirect đáng ngờ. Quy tắc cụ thể khác nhau; ứng dụng không nên dựa vào redirect domain để giữ định danh bền vững.
+Some browsers detect bounce trackers and purge state or restrict access after suspicious redirects. Exact rules vary; applications should not rely on redirect domains to maintain persistent user identifiers across websites.
 
 ### 7.6. CNAME cloaking
 
-Một website có thể tạo subdomain như `metrics.shop.example.com` rồi cấu hình DNS CNAME trỏ tới hạ tầng của vendor. Request nhìn bề ngoài giống first-party subdomain, dù được vận hành bởi nhà cung cấp tracking.
+A website may create a subdomain such as `metrics.shop.example.com` and configure a DNS CNAME pointing to a vendor's infrastructure. Requests appear on the surface like a first-party subdomain, even though they are operated by a tracking provider.
 
-CNAME cloaking có thể làm giảm hiệu quả của một số bộ lọc chỉ dựa trên hostname third-party. Browser và privacy tools có thể dùng thêm DNS, response behavior hoặc heuristic để phát hiện. Về vận hành, cần biết ai kiểm soát subdomain, TLS, log, dữ liệu và quyền thay đổi cấu hình.
+CNAME cloaking can weaken filters that rely solely on third-party hostnames. Browsers and privacy tools may use additional DNS checks, response behavior, or heuristics to detect it. Operationally, verify who controls the subdomain, TLS, logs, data, and configuration change rights.
 
-### 7.7. ETag, cache và các side channel
+### 7.7. ETag, cache, and side channels
 
-HTTP cache validator như ETag được thiết kế để tối ưu cache. Nếu server gán giá trị riêng cho từng client và tái sử dụng nó qua request, ETag có thể trở thành tín hiệu liên kết. Browser cache partitioning và privacy defenses có thể giảm một số trường hợp.
+HTTP cache validators such as `ETag` are designed to optimize caching. If a server assigns a unique value per client and reuses it across requests, `ETag` can become a linkable signal. Browser cache partitioning and privacy defenses can mitigate some cases.
 
-Một số kỹ thuật khác có thể kết hợp IP, timing, cache behavior, redirect hoặc identifiers do ứng dụng truyền. Không phải mọi cache hoặc request metadata đều là tracking; điều quan trọng là mục đích, tính duy nhất, thời gian lưu và khả năng liên kết dữ liệu.
+Other techniques can combine IP, timing, cache behavior, redirects, or application-supplied identifiers. Not every cache or request metadata item is tracking; what matters is purpose, uniqueness, retention duration, and data linkability.
 
 ### 7.8. Server-side tracking
 
-Ứng dụng có thể gửi event từ backend tới analytics/advertising vendor. Browser không nhất thiết gọi vendor trực tiếp; server gửi dữ liệu sau khi nhận event từ client hoặc xử lý nghiệp vụ.
+Applications can send events from the backend to analytics/advertising vendors. The browser does not necessarily call the vendor directly; the server sends data after receiving client events or processing business logic.
 
-Server-side tracking có thể giảm số script bên thứ ba trong browser, nhưng không tự động làm tracking riêng tư hơn. Backend vẫn có thể gửi email hash, account ID, IP, event và purchase metadata. Cần data minimization, pseudonymization, retention limit và kiểm soát vendor tương tự.
+Server-side tracking can reduce the number of third-party scripts in the browser, but does not automatically make tracking more private. The backend can still transmit hashed emails, account IDs, IPs, events, and purchase metadata. Equivalent data minimization, pseudonymization, retention limits, and vendor governance remain necessary.
 
-## 8. Storage partitioning và browser anti-tracking
+## 8. Storage partitioning and browser anti-tracking
 
-### 8.1. Partitioning là gì?
+### 8.1. What is partitioning?
 
-Storage partitioning chia một số state theo nhiều khóa, thường gồm origin của bên nhúng và top-level site đang mở. Mục tiêu là ngăn cùng một third-party origin dùng một storage area chung để theo dõi người dùng trên nhiều website.
+Storage partitioning splits certain state by multiple keys, usually including the embedded origin and the open top-level site. The goal is to prevent the same third-party origin from using a shared storage area to track users across multiple websites.
 
-Ví dụ widget `https://widget.vendor.net` được nhúng trong hai trang:
+For example, widget `https://widget.vendor.net` is embedded in two pages:
 
 ```text
 https://shop.example.com
 https://news.example.org
 ```
 
-Trong browser áp dụng partitioning, storage của widget trong shop có thể tách khỏi storage của widget trong news. Vendor không thể mặc nhiên dùng một localStorage/cookie state chung ở hai context đó.
+In a browser enforcing partitioning, the widget's storage inside `shop` can be isolated from its storage inside `news`. The vendor cannot assume a shared `localStorage`/cookie state across both contexts.
 
-### 8.2. Các loại state có thể bị partition hoặc hạn chế
+### 8.2. Types of state that can be partitioned or restricted
 
-Tùy browser, chính sách có thể áp dụng với:
+Depending on the browser, policies may apply to:
 
 - Third-party cookies.
-- localStorage/sessionStorage trong embedded context.
+- `localStorage`/`sessionStorage` in embedded contexts.
 - IndexedDB.
-- Cache Storage và HTTP cache.
-- Service Worker registration.
-- BroadcastChannel hoặc các cơ chế liên lạc liên quan.
-- Một số API nhận diện hoặc truy cập storage.
+- Cache Storage and HTTP cache.
+- Service Worker registrations.
+- `BroadcastChannel` or related communication mechanisms.
+- Certain storage access or identification APIs.
 
-Không phải mọi browser partition mọi API theo cùng cách. Hãy kiểm tra tài liệu browser mục tiêu và kiểm thử trong context thực tế.
+Not every browser partitions every API in the same way. Consult target browser documentation and test in real contexts.
 
 ### 8.3. Storage Access API
 
-Một số browser cung cấp Storage Access API để embedded document yêu cầu quyền truy cập state first-party/cookie trong một số điều kiện. API có thể cần user activation, lịch sử tương tác, permission hoặc policy cụ thể.
+Some browsers provide the Storage Access API so an embedded document can request access to first-party state/cookies under certain conditions. The API may require user activation, prior interaction history, permissions, or specific policies.
 
-Ví dụ kiểm tra hỗ trợ:
+Example checking support:
 
 ```js
 if (document.hasStorageAccess) {
@@ -446,135 +446,135 @@ if (document.hasStorageAccess) {
 }
 ```
 
-Để yêu cầu quyền, một số browser hỗ trợ `document.requestStorageAccess()` trong điều kiện phù hợp. Không gọi lặp lại để ép người dùng; cần giải thích vì sao widget cần quyền và cung cấp fallback nếu bị từ chối.
+To request permission, some browsers support `document.requestStorageAccess()` under qualifying conditions. Do not call it repeatedly to nag users; explain why the widget needs access and provide a fallback if denied.
 
-### 8.4. Anti-tracking không đồng nghĩa ẩn danh
+### 8.4. Anti-tracking does not equal anonymity
 
-Browser có thể chặn cookie, partition storage, giảm referrer, giới hạn fingerprinting API hoặc xóa state của bounce tracker. Những biện pháp này làm việc theo dõi khó hơn nhưng không bảo đảm người dùng ẩn danh.
+Browsers can block cookies, partition storage, trim referrers, limit fingerprinting APIs, or purge bounce-tracker state. These measures make tracking harder but do not guarantee anonymity.
 
-Website vẫn có thể biết người dùng đã đăng nhập vào tài khoản first-party. Server vẫn thấy request metadata. Nếu người dùng chủ động đăng nhập cùng một tài khoản trên nhiều site của cùng tổ chức, dữ liệu có thể được liên kết theo account ID.
+A website still knows when a user is logged in to a first-party account. The server still sees request metadata. If a user actively logs into the same account across multiple sites owned by the same organization, data can still be correlated by account ID.
 
-### 8.5. Không giả định mọi browser giống nhau
+### 8.5. Do not assume all browsers behave identically
 
-Cùng một flow có thể có kết quả khác do:
+The same flow can produce different results due to:
 
-- Browser engine và phiên bản.
-- Third-party cookie setting.
+- Browser engine and version.
+- Third-party cookie settings.
 - Private/incognito mode.
 - Tracking protection level.
-- Extension hoặc enterprise policy.
-- User interaction với embedded site.
-- Partitioning và exception đã được cấp.
-- Context top-level, iframe hoặc redirect.
+- Extensions or enterprise policies.
+- User interaction with the embedded site.
+- Partitioning and granted exceptions.
+- Top-level, iframe, or redirect context.
 
-Test theo browser support matrix. Không dùng một lần thử trong DevTools làm bằng chứng tất cả người dùng sẽ có cùng behavior.
+Test against a browser support matrix. Do not treat a single DevTools test as proof that all users experience the same behavior.
 
-## 9. Tracking, Same-Origin Policy, CORS và CSRF
+## 9. Tracking, Same-Origin Policy, CORS, and CSRF
 
-Các cơ chế này giải quyết câu hỏi khác nhau.
+These mechanisms address different questions.
 
-### 9.1. SOP hạn chế đọc dữ liệu cross-origin
+### 9.1. SOP restricts cross-origin data reading
 
-Same-Origin Policy giới hạn script của một origin đọc DOM hoặc dữ liệu của origin khác. Ví dụ JavaScript trên `shop.example.com` không thể tự do đọc document trong iframe `bank.example.net`.
+The Same-Origin Policy restricts scripts from one origin from reading the DOM or data of another origin. For example, JavaScript on `shop.example.com` cannot freely read the document inside a `bank.example.net` iframe.
 
-SOP không chặn mọi request cross-origin. Browser vẫn có thể tải ảnh, script, stylesheet, gửi form hoặc navigation theo các quy tắc riêng. Do đó, một pixel có thể gửi request tới tracker dù script trên page không đọc được response của pixel.
+SOP does not block all cross-origin requests. Browsers can still load images, scripts, stylesheets, submit forms, or navigate according to specific rules. Thus, a pixel can send a request to a tracker even though scripts on the page cannot read the pixel's response.
 
-### 9.2. CORS kiểm soát quyền đọc response
+### 9.2. CORS controls response read access
 
-CORS cho phép server khai báo origin nào được JavaScript đọc response cross-origin. CORS không phải bộ lọc tổng quát ngăn browser gửi request.
+CORS allows a server to declare which origins' JavaScript may read cross-origin responses. CORS is not a general filter preventing the browser from sending requests.
 
-Ví dụ tracker có thể nhận một request image hoặc beacon mà page không thể đọc response. Vì vậy, "không có Access-Control-Allow-Origin" không có nghĩa tracker không nhận được request.
+For example, a tracker can receive an image or beacon request even though the page cannot read the response. Therefore, "no `Access-Control-Allow-Origin`" does not mean the tracker never received the request.
 
-### 9.3. CSRF liên quan credential tự động gửi
+### 9.3. CSRF involves automatically sent credentials
 
-CSRF xảy ra khi browser tự động đính kèm credential (thường là cookie) vào request khiến server thực hiện hành động ngoài ý muốn. Third-party tracking và CSRF có thể cùng liên quan cross-site request/cookie nhưng mục tiêu khác nhau.
+CSRF occurs when the browser automatically attaches credentials (usually cookies) to a request, causing the server to perform an unintended action. Third-party tracking and CSRF can both involve cross-site requests/cookies, yet their goals differ.
 
-- Tracking thu thập hoặc liên kết hành vi.
-- CSRF lợi dụng credential tự động gửi để thực hiện hành động.
-- SameSite và CSRF token giúp giảm CSRF.
-- Chặn third-party cookie có thể giảm một số tracking/credential flow, nhưng không thay thế CSRF defense.
+- Tracking collects or links behavior.
+- CSRF abuses automatically sent credentials to perform actions.
+- `SameSite` and CSRF tokens help mitigate CSRF.
+- Blocking third-party cookies may reduce some tracking/credential flows, but does not replace CSRF defenses.
 
-### 9.4. Script bên thứ ba có thể làm tăng rủi ro XSS/supply chain
+### 9.4. Third-party scripts can increase XSS/supply-chain risk
 
-Nếu vendor script chạy trong page origin, script có thể truy cập nhiều dữ liệu mà page JavaScript có quyền đọc. Vendor bị xâm phạm hoặc cập nhật mã độc có thể gây hậu quả tương tự một script first-party bị xâm phạm.
+If a vendor script runs in the page origin, it can access much of the data that page JavaScript is allowed to read. A compromised vendor or malicious update can have an impact similar to a compromised first-party script.
 
-Đây là lý do cần inventory script, CSP, SRI, review vendor, giới hạn dữ liệu và ưu tiên iframe cho nội dung cần sandbox.
+That is why script inventories, CSP, SRI, vendor reviews, data minimization, and preferring iframes for sandboxed content are needed.
 
-## 10. Tác động tới quyền riêng tư và bảo mật ứng dụng
+## 10. Impact on privacy and application security
 
-Tracking có thể tạo ra nhiều rủi ro:
+Tracking can create multiple risks:
 
-- **Cross-site profiling:** liên kết hành vi ở nhiều website.
-- **Sensitive inference:** suy luận chủ đề quan tâm, sức khỏe, tài chính, vị trí hoặc thói quen từ URL/event.
-- **Data leakage:** query string, DOM content hoặc form data bị gửi tới vendor ngoài dự kiến.
-- **Account correlation:** nối hoạt động ẩn danh với tài khoản đã đăng nhập.
-- **Supply-chain compromise:** vendor script hoặc tag manager bị xâm nhập.
-- **Cache/data mix-up:** cache response cá nhân sai key dẫn tới lộ dữ liệu giữa người dùng.
-- **Consent mismatch:** tag vẫn chạy trước khi người dùng chọn hoặc sau khi rút consent.
-- **Retention risk:** dữ liệu giữ quá lâu hoặc chia sẻ cho nhiều bên mà không có mục đích rõ ràng.
+- **Cross-site profiling:** linking behavior across multiple websites.
+- **Sensitive inference:** inferring interests, health, finances, location, or habits from URLs/events.
+- **Data leakage:** query strings, DOM content, or form data sent to vendors unexpectedly.
+- **Account correlation:** linking anonymous activity to logged-in accounts.
+- **Supply-chain compromise:** vendor scripts or tag managers being compromised.
+- **Cache/data mix-up:** caching personalized responses under the wrong key, leaking data between users.
+- **Consent mismatch:** tags firing before user choice or after consent withdrawal.
+- **Retention risk:** data kept too long or shared with multiple parties without a clear purpose.
 
-Tracking không mặc nhiên là lỗ hổng bảo mật. Nó là vấn đề quyền riêng tư và quản trị dữ liệu, nhưng có thể tạo ra lỗ hổng bảo mật khi code bên thứ ba được trao quyền quá rộng hoặc dữ liệu nhạy cảm bị gửi ra ngoài.
+Tracking is not inherently a security vulnerability by itself. It is a privacy and data governance concern, but it can introduce security vulnerabilities when third-party code is granted overly broad privileges or sensitive data is transmitted externally.
 
-## 11. Giảm third-party tracking trong ứng dụng
+## 11. Reducing third-party tracking in applications
 
-### 11.1. Inventory mọi dependency bên ngoài
+### 11.1. Inventory all external dependencies
 
-Lập danh sách:
+List all:
 
-- Script, module và tag manager.
-- Image/pixel/beacon endpoint.
-- Iframe, video, map, chat và social widget.
-- Font, CDN, analytics và ad endpoint.
-- SDK được tải từ package hoặc bundle.
-- DNS CNAME và subdomain do vendor vận hành.
-- Server-side event integration.
+- Scripts, modules, and tag managers.
+- Image/pixel/beacon endpoints.
+- Iframes, videos, maps, chats, and social widgets.
+- Fonts, CDNs, analytics, and ad endpoints.
+- SDKs loaded from packages or bundles.
+- DNS CNAMEs and vendor-operated subdomains.
+- Server-side event integrations.
 
-Với mỗi vendor, ghi mục đích, dữ liệu nhận, nơi xử lý, thời hạn lưu, owner nội bộ, cách tắt và fallback khi vendor không hoạt động.
+For each vendor, record the purpose, data received, processing location, retention period, internal owner, disable switch, and fallback when the vendor is unavailable.
 
 ### 11.2. Data minimization
 
-Chỉ gửi event cần thiết. Ví dụ analytics lượt xem có thể dùng route template hoặc page category thay vì URL đầy đủ có email, search term hoặc token.
+Send only necessary events. For example, view analytics can use route templates or page categories rather than full URLs containing email addresses, search terms, or tokens.
 
-Trước khi gửi event, loại bỏ:
+Before sending events, strip:
 
-- Access token, session ID và query parameter nhạy cảm.
-- Email, số điện thoại và thông tin định danh nếu không cần.
-- Nội dung form hoặc text người dùng nhập.
-- Header hoặc metadata không cần thiết.
-- User ID ổn định nếu chỉ cần thống kê tổng hợp.
+- Access tokens, session IDs, and sensitive query parameters.
+- Emails, phone numbers, and identifying fields when unnecessary.
+- Form contents or free-form user text.
+- Unnecessary headers or metadata.
+- Stable user IDs if only aggregate statistics are needed.
 
-Pseudonymization không giống anonymization. Hash email vẫn có thể liên kết người dùng và có thể bị đối chiếu nếu không gian giá trị nhỏ hoặc có nguồn dữ liệu phụ trợ.
+Pseudonymization is not anonymization. A hashed email can still link users and can be matched against auxiliary datasets if the value space is small.
 
-### 11.3. Consent và preference
+### 11.3. Consent and preferences
 
-Nếu tính năng hoặc luật áp dụng yêu cầu consent, hãy bảo đảm:
+When features or applicable laws require consent, ensure:
 
-- Người dùng được giải thích mục đích và nhóm vendor.
-- Tag không cần thiết chưa chạy trước khi có lựa chọn phù hợp.
-- Lựa chọn có thể được thay đổi hoặc rút lại.
-- Trạng thái consent được áp dụng nhất quán cho page load, SPA navigation và background events.
-- Consent không bị coi là đồng ý cho mục đích khác.
-- Từ chối không làm mất chức năng cốt lõi nếu chức năng đó không cần tracker.
+- Users are informed of purposes and vendor categories.
+- Non-essential tags do not execute before a valid choice is made.
+- Choices can be changed or withdrawn.
+- Consent state is enforced consistently across page loads, SPA navigations, and background events.
+- Consent is not treated as blanket approval for unrelated purposes.
+- Declining does not break core functionality that does not depend on trackers.
 
-Yêu cầu pháp lý phụ thuộc khu vực, loại dữ liệu, mục đích và vai trò các bên. Team cần làm việc với bộ phận privacy/legal để xác định nghĩa vụ cụ thể.
+Legal obligations depend on jurisdiction, data types, purposes, and party roles. Teams should work with privacy/legal teams to determine specific requirements.
 
-### 11.4. Tự host hoặc proxy analytics có cân nhắc
+### 11.4. Carefully evaluate self-hosting or proxying analytics
 
-Tự host script có thể giảm một số request trực tiếp tới vendor, nhưng không xóa rủi ro nếu code vẫn thu thập và gửi cùng dữ liệu. Proxy server cũng có thể nhận IP và event metadata.
+Self-hosting scripts can reduce direct requests to vendors, but does not remove risk if the code still collects and forwards the same data. A proxy server can also receive IPs and event metadata.
 
-Hãy đánh giá toàn bộ data flow: browser → application server → analytics processor. Tự host chỉ thay đổi nơi request đi qua; nó không tự động biến dữ liệu thành first-party-only hoặc anonymous.
+Evaluate the complete data flow: browser → application server → analytics processor. Self-hosting only changes where requests pass through; it does not automatically make data first-party-only or anonymous.
 
-### 11.5. Ưu tiên aggregate và privacy-preserving metrics
+### 11.5. Prefer aggregate and privacy-preserving metrics
 
-Khi có thể, dùng thống kê tổng hợp, sampling, giới hạn retention, giảm độ chi tiết timestamp và bỏ identifier ổn định. Chỉ giữ event-level data khi có nhu cầu thực sự và quyền xử lý phù hợp.
+Whenever possible, use aggregated statistics, sampling, bounded retention, reduced timestamp granularity, and omit stable identifiers. Retain event-level data only when genuinely necessary and authorized.
 
-Không thu thập mọi thứ chỉ vì có thể. Định nghĩa metric trước, sau đó chọn dữ liệu tối thiểu để tính metric đó.
+Do not collect everything simply because you can. Define the metric first, then select the minimal data needed to compute it.
 
-## 12. Security controls khi nhúng tài nguyên bên thứ ba
+## 12. Security controls when embedding third-party resources
 
 ### 12.1. Content Security Policy
 
-CSP cho phép giới hạn nguồn tài nguyên. Ví dụ policy minh họa:
+CSP allows restricting resource origins. Illustrative policy:
 
 ```http
 Content-Security-Policy:
@@ -587,25 +587,25 @@ Content-Security-Policy:
   base-uri 'self';
 ```
 
-CSP cần được thiết kế theo resource thật của ứng dụng. Tránh mở rộng allowlist bằng wildcard nếu không cần. Dùng nonce/hash cho script phù hợp thay vì cho phép rộng tất cả script từ một domain dùng chung.
+CSP must be tailored to the application's actual resources. Avoid broadening allowlists with wildcards unnecessarily. Use nonces/hashes for appropriate scripts instead of broadly allowing all scripts from a shared domain.
 
-Các directive liên quan:
+Relevant directives:
 
-| Directive | Giới hạn |
+| Directive | Restriction |
 |---|---|
-| `script-src` | Script được phép tải/thực thi |
-| `img-src` | Ảnh và pixel |
-| `connect-src` | fetch, XHR, WebSocket, EventSource, sendBeacon và kết nối tương ứng |
-| `frame-src` | Nguồn iframe được nhúng |
-| `worker-src` | Worker và service worker script |
-| `object-src` | Plugin/object resource |
-| `frame-ancestors` | Ai được phép nhúng trang của bạn |
+| `script-src` | Scripts permitted to load/execute |
+| `img-src` | Images and pixels |
+| `connect-src` | fetch, XHR, WebSocket, EventSource, `sendBeacon`, and related connections |
+| `frame-src` | Embedded iframe sources |
+| `worker-src` | Worker and service worker scripts |
+| `object-src` | Plugin/object resources |
+| `frame-ancestors` | Who is allowed to embed your page |
 
-CSP có thể chặn một tracker nếu endpoint không nằm trong allowlist. Nhưng policy chỉ hiệu quả khi được triển khai đúng và không có directive quá rộng hoặc bypass qua script được tin cậy.
+CSP can block a tracker if its endpoint is not in the allowlist. However, a policy is effective only when properly deployed without overly broad directives or bypasses via trusted scripts.
 
 ### 12.2. Subresource Integrity
 
-SRI cho phép browser kiểm tra hash của tài nguyên script/style bên ngoài:
+SRI lets the browser verify the hash of external script/style resources:
 
 ```html
 <script
@@ -614,13 +614,13 @@ SRI cho phép browser kiểm tra hash của tài nguyên script/style bên ngoà
   crossorigin="anonymous"></script>
 ```
 
-Hash phải được tạo từ đúng file phát hành. Nếu nội dung thay đổi, browser sẽ từ chối tải. SRI phù hợp với tài nguyên versioned, nội dung ổn định; nó không tiện cho URL thay đổi liên tục hoặc tag manager tự sinh script.
+The hash must be generated from the exact release file. If the content changes, the browser refuses to load it. SRI suits versioned, immutable static resources; it is impractical for continuously changing URLs or tag managers that dynamically generate scripts.
 
-SRI không ngăn script đã được xác minh thu thập dữ liệu sau khi chạy. Nó giúp phát hiện nội dung khác với hash mà ứng dụng đã chấp nhận.
+SRI does not prevent a verified script from collecting data after execution. It helps detect when fetched content differs from the hash the application accepted.
 
-### 12.3. Sandbox iframe
+### 12.3. Sandboxing iframes
 
-Iframe có thể dùng thuộc tính sandbox để giảm quyền:
+Iframes can use the `sandbox` attribute to reduce privileges:
 
 ```html
 <iframe
@@ -631,75 +631,75 @@ Iframe có thể dùng thuộc tính sandbox để giảm quyền:
 </iframe>
 ```
 
-Chỉ cấp token sandbox cần thiết. Kết hợp `allow-scripts` và `allow-same-origin` cho iframe cùng origin có thể làm suy yếu đáng kể sandbox; cần hiểu kỹ tác động trước khi dùng.
+Grant only the sandbox tokens needed. Combining `allow-scripts` and `allow-same-origin` on a same-origin iframe can substantially weaken sandboxing; understand the impact before using it.
 
-Sandbox không thay thế kiểm tra message, CSP hoặc đánh giá dữ liệu gửi ra ngoài.
+Sandboxing does not replace message validation, CSP, or reviewing outbound data.
 
 ### 12.4. Referrer-Policy
 
-Giảm dữ liệu URL gửi sang site khác:
+Reduce URL data sent to other sites:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Hoặc nếu không cần referrer:
+Or if no referrer is needed:
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Không chứa secret trong URL ngay từ đầu. Referrer policy chỉ giảm một kênh rò rỉ; URL vẫn có thể xuất hiện trong history, logs hoặc telemetry của chính website.
+Do not put secrets in URLs in the first place. `Referrer-Policy` reduces only one leakage channel; URLs can still appear in history, logs, or the website's own telemetry.
 
 ### 12.5. Permissions Policy
 
-Nếu một embed không cần camera, microphone, geolocation hoặc các powerful features khác, có thể giới hạn bằng Permissions Policy:
+If an embed does not need camera, microphone, geolocation, or other powerful features, restrict them with `Permissions-Policy`:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-Policy giúp giới hạn một số quyền thiết bị của document/frame. Nó không ngăn pixel hoặc script gửi request analytics.
+The policy limits certain device permissions for the document/frame. It does not stop pixels or scripts from sending analytics requests.
 
-### 12.6. Kiểm soát tag manager
+### 12.6. Controlling tag managers
 
-Tag manager có thể thêm script mà không cần thay đổi code ứng dụng. Vì vậy, quyền publish container tương đương quyền đưa code chạy vào page.
+Tag managers can add scripts without modifying application code. Therefore, container publish permissions are equivalent to code deployment privileges into the page.
 
-- Giới hạn editor/publisher.
-- Bật review và approval cho thay đổi.
-- Dùng môi trường preview/staging.
-- Theo dõi version và rollback.
-- Ghi lại vendor, trigger và dữ liệu mỗi tag gửi.
-- Không cho tag tùy ý đọc form hoặc DOM nhạy cảm.
-- Kiểm tra CSP có thực sự giới hạn tag được thêm.
+- Restrict editors/publishers.
+- Enable review and approval for changes.
+- Use preview/staging environments.
+- Track versions and maintain rollback capability.
+- Document the vendor, trigger, and data sent by each tag.
+- Do not allow tags to arbitrarily read sensitive forms or DOM content.
+- Verify that CSP actually constrains newly added tags.
 
-## 13. Thiết kế ứng dụng giảm tracking
+## 13. Designing applications to minimize tracking
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Vẽ data flow cho page, iframe, vendor script và backend.
-2. Phân loại event/dữ liệu theo mức nhạy cảm.
-3. Xác định mục đích đo lường và metric cần có.
-4. Chọn phương án first-party hoặc aggregate khi đáp ứng được mục tiêu.
-5. Chỉ bật vendor cần thiết trong đúng context.
-6. Cấu hình consent/preference theo yêu cầu.
-7. Áp CSP, SRI, sandbox và Referrer-Policy phù hợp.
-8. Kiểm tra request thực tế trong DevTools.
-9. Kiểm thử browser có third-party cookie blocking và storage partitioning.
-10. Theo dõi thay đổi vendor, endpoint và retention sau release.
+1. Map the data flow across the page, iframes, vendor scripts, and backend.
+2. Classify events/data by sensitivity level.
+3. Define measurement goals and required metrics.
+4. Choose first-party or aggregate approaches when they meet the goals.
+5. Enable only necessary vendors in the right contexts.
+6. Configure consent/preferences as required.
+7. Apply appropriate CSP, SRI, sandboxing, and `Referrer-Policy`.
+8. Inspect actual requests in DevTools.
+9. Test in browsers with third-party cookie blocking and storage partitioning.
+10. Monitor vendor changes, endpoints, and retention post-release.
 
-### 13.1. Ví dụ: analytics không cần URL đầy đủ
+### 13.1. Example: analytics without full URLs
 
-Không nên gửi URL chứa query nhạy cảm:
+Avoid sending URLs containing sensitive queries:
 
 ```js
-// Không nên: query có thể chứa email, token hoặc search text.
+// Avoid: query may contain email, token, or search text.
 sendAnalytics({
   url: location.href
 });
 ```
 
-Thay vào đó, map route sang tên trang đã định nghĩa:
+Instead, map routes to predefined page names:
 
 ```js
 const pageNames = {
@@ -713,28 +713,28 @@ sendAnalytics({
 });
 ```
 
-Không gửi path thô nếu path có thể chứa account ID, email hoặc mã định danh. Hãy map route theo schema và chỉ gửi thuộc tính cần cho metric.
+Do not send raw paths if paths can contain account IDs, emails, or identifiers. Map routes to a schema and send only properties required for the metric.
 
-### 13.2. Không đưa dữ liệu form vào tag tự động
+### 13.2. Do not feed form data into tags automatically
 
-Tránh để tag manager tự quét mọi input hoặc DOM text. Nếu cần event submit, tạo payload rõ ràng chỉ chứa event name và thuộc tính đã được allowlist. Không gửi password, OTP, payment data hoặc nội dung tự do.
+Avoid letting tag managers automatically scrape all inputs or DOM text. If submit events are needed, construct an explicit payload containing only the event name and allowlisted attributes. Never send passwords, OTPs, payment data, or free-form user input.
 
-### 13.3. Kiểm tra sau consent change
+### 13.3. Verify behavior after consent changes
 
-Khi người dùng rút consent, ứng dụng cần dừng tag tương ứng, ngăn event mới, xử lý identifier theo chính sách và xóa state nếu nghĩa vụ/thiết kế yêu cầu. Việc chỉ ẩn banner không thay đổi các script đã chạy.
+When a user withdraws consent, the application must stop corresponding tags, block new events, handle identifiers per policy, and delete state if required by obligations or design. Merely hiding the banner does not stop already-running scripts.
 
-## 14. Lab local: quan sát third-party request
+## 14. Local lab: observing third-party requests
 
-Lab dùng hai host loopback khác nhau để tạo hai site khác nhau trong môi trường local:
+The lab uses two distinct loopback hosts to represent two different sites in a local environment:
 
-- Trang chính: `http://localhost:8080`.
-- Tracker mô phỏng: `http://127.0.0.1:8081`.
+- Main page: `http://localhost:8080`.
+- Simulated tracker: `http://127.0.0.1:8081`.
 
-Hai host này khác site và khác origin. Lab minh họa classic script, pixel, iframe và cookie trong embedded context. Browser có thể chặn cookie third-party; đây là một kết quả hợp lệ cần quan sát.
+These two hosts are cross-site and cross-origin. The lab demonstrates classic scripts, pixels, iframes, and cookies in an embedded context. The browser may block third-party cookies; that is a valid outcome to observe.
 
-Chỉ chạy lab local do bạn kiểm soát. Trang demo gửi title/path giả lập tới tracker local để quan sát request; không dùng URL hoặc dữ liệu cá nhân thật.
+Run this lab only locally under your control. The demo page sends synthetic title/path values to the local tracker to observe requests; never use real URLs or personal data.
 
-### 14.1. Tạo file index.html
+### 14.1. Create `index.html`
 
 ```html
 <!doctype html>
@@ -781,7 +781,7 @@ Chỉ chạy lab local do bạn kiểm soát. Trang demo gửi title/path giả 
 </html>
 ```
 
-### 14.2. Tạo file tracker.js
+### 14.2. Create `tracker.js`
 
 ```js
 const result = document.getElementById("script-result");
@@ -815,9 +815,9 @@ if (pixel && !pixel.complete) {
 }
 ```
 
-Script này được tải từ host tracker nhưng thực thi trong context của page nhúng. Trong ứng dụng thật, script bên thứ ba có thể đọc thêm DOM/storage mà page JavaScript được phép truy cập; lab chỉ gửi title và pathname giả lập.
+This script is loaded from the tracker host yet executes in the context of the embedding page. In real applications, third-party scripts can read additional DOM/storage accessible to page JavaScript; the lab sends only synthetic title and pathname values.
 
-### 14.3. Tạo file server.mjs
+### 14.3. Create `server.mjs`
 
 ```js
 import { createServer } from "node:http";
@@ -910,129 +910,129 @@ trackerServer.listen(8081, "127.0.0.1", () => {
 });
 ```
 
-### 14.4. Chạy lab
+### 14.4. Run the lab
 
-Trong thư mục chứa ba file, chạy:
+In the directory containing the three files, run:
 
 ```bash
 node server.mjs
 ```
 
-Mở `http://localhost:8080`. Nếu browser không kết nối được localhost do resolver, thử kiểm tra localhost đang phân giải IPv4/IPv6 và điều chỉnh bind address của server trong môi trường local.
+Open `http://localhost:8080`. If the browser cannot connect to `localhost` due to resolution, check whether `localhost` resolves to IPv4 or IPv6 and adjust the server's bind address in your local environment.
 
-### 14.5. Quan sát request
+### 14.5. Observe requests
 
-1. Mở DevTools → Network và bật Preserve log.
-2. Tải trang host.
-3. Lọc request theo `127.0.0.1:8081`.
-4. Quan sát request tới `tracker.js`, `pixel`, `frame` và `collect`.
-5. Xem cột Initiator để biết tài nguyên nào tạo request.
-6. Mở request headers để xem Referer và Cookie nếu browser gửi.
-7. Xem terminal server để biết tracker nhận query, cookie và referrer nào.
-8. Reload trong profile có third-party cookie cho phép và trong profile chặn third-party cookies; so sánh header Cookie.
-9. Thử chặn request tracker bằng DevTools Request blocking hoặc extension privacy trong môi trường lab.
-10. Xóa site data của hai host và chạy lại để quan sát trạng thái cookie.
+1. Open DevTools → Network and enable Preserve log.
+2. Load the host page.
+3. Filter requests by `127.0.0.1:8081`.
+4. Observe requests to `tracker.js`, `pixel`, `frame`, and `collect`.
+5. Check the Initiator column to see which resource initiated each request.
+6. Open request headers to inspect `Referer` and `Cookie` if sent by the browser.
+7. Check the server terminal to see which query, cookie, and referrer the tracker received.
+8. Reload in a profile allowing third-party cookies and in a profile blocking them; compare the `Cookie` header.
+9. Try blocking tracker requests via DevTools Request blocking or a privacy extension in the lab environment.
+10. Clear site data for both hosts and rerun to observe cookie state.
 
-Nếu cookie không xuất hiện, đó có thể là do third-party cookie blocking, cookie policy hoặc Secure cookie behavior trong môi trường local. `SameSite=None; Secure` là điều kiện cookie cần có để dùng trong cross-site context, nhưng không buộc browser chấp nhận third-party cookie.
+If cookies do not appear, it may be due to third-party cookie blocking, cookie policy, or `Secure` cookie behavior in the local environment. `SameSite=None; Secure` is a condition required for cookies in cross-site contexts, but it does not force browsers to accept third-party cookies.
 
-### 14.6. Thử biện pháp giảm tracking
+### 14.6. Test tracking-reduction controls
 
-Sau khi quan sát baseline, thử:
+After observing the baseline, try:
 
-- Xóa thẻ script và xem tracker còn đọc được title/path từ page không.
-- Xóa pixel và xem request page-view còn xuất hiện không.
-- Bỏ iframe và kiểm tra request frame.
-- Thêm CSP chỉ cho phép script, img, frame và connect tới origin cần thiết; xác nhận tài nguyên tracker bị chặn.
-- Thử Referrer-Policy chặt hơn và so sánh header Referer.
-- Thử profile browser có tracking protection hoặc third-party cookie blocking.
-- Kiểm tra trang vẫn hoạt động khi tracker không tải được.
+- Removing the `<script>` tag and seeing whether the tracker can still read `title`/`path` from the page.
+- Removing the pixel and seeing whether the `page-view` request still fires.
+- Removing the iframe and checking frame requests.
+- Adding a CSP allowing scripts, images, frames, and connections only to required origins; verify tracker resources are blocked.
+- Trying a stricter `Referrer-Policy` and comparing the `Referer` header.
+- Testing in a browser profile with tracking protection or third-party cookie blocking.
+- Verifying the page continues to work when the tracker fails to load.
 
-Lab không mô phỏng đầy đủ fingerprinting, redirect tracking, CNAME cloaking hoặc mọi chính sách browser. Nó chỉ cho thấy một số request và ranh giới script/iframe/cookie có thể quan sát được.
+This lab does not simulate full fingerprinting, redirect tracking, CNAME cloaking, or every browser policy. It only demonstrates a subset of observable requests and script/iframe/cookie boundaries.
 
-## 15. Checklist review third-party tracking
+## 15. Third-party tracking review checklist
 
-Trước khi đưa vendor hoặc tracker vào production:
+Before shipping a vendor or tracker to production:
 
-1. **Purpose:** Mục đích cụ thể của tracker là gì?
-2. **Owner:** Ai sở hữu integration và ai chịu trách nhiệm review?
-3. **Inventory:** Có biết mọi script, pixel, iframe, SDK và endpoint được tải không?
-4. **Data:** Request gửi URL, referrer, user ID, email, IP hoặc nội dung DOM nào?
-5. **Cookie:** Có cookie third-party không? SameSite, Secure, HttpOnly, expiry và partitioning ra sao?
-6. **Storage:** Vendor có dùng localStorage, IndexedDB, Cache Storage hoặc service worker không?
-7. **Script privilege:** Script chạy trong page realm hay iframe origin riêng?
-8. **CORS/SOP:** Ứng dụng có hiểu request có thể được gửi dù response không đọc được không?
-9. **Consent:** Tag nào cần consent và có chạy đúng trạng thái preference không?
-10. **Retention:** Dữ liệu được lưu bao lâu và có thể xóa không?
-11. **Sharing:** Vendor có chia sẻ dữ liệu với subprocessor hoặc đối tác khác không?
-12. **CSP:** Allowlist có tối thiểu và được kiểm thử không?
-13. **SRI:** Script tĩnh bên ngoài có integrity hash khi phù hợp không?
-14. **Referrer:** Có giảm URL/referrer leakage không?
-15. **Sandbox:** Nội dung nhúng có thể dùng iframe sandbox thay script trực tiếp không?
-16. **Fallback:** Trang có hoạt động khi tracker bị chặn hoặc vendor ngừng dịch vụ không?
-17. **Update:** Có theo dõi tag manager, version và thay đổi endpoint không?
-18. **Testing:** Đã thử browser khác nhau, private mode, cookie blocking và storage partitioning chưa?
-19. **Data minimization:** Có thể dùng aggregate event hoặc route name thay URL đầy đủ không?
-20. **Incident response:** Có cách tắt vendor nhanh khi script hoặc tài khoản vendor bị xâm phạm không?
+1. **Purpose:** What is the specific purpose of the tracker?
+2. **Owner:** Who owns the integration and who is responsible for reviewing it?
+3. **Inventory:** Are all loaded scripts, pixels, iframes, SDKs, and endpoints known?
+4. **Data:** Do requests send URLs, referrers, user IDs, emails, IPs, or DOM content?
+5. **Cookie:** Are there third-party cookies? What are `SameSite`, `Secure`, `HttpOnly`, expiry, and partitioning?
+6. **Storage:** Does the vendor use `localStorage`, IndexedDB, Cache Storage, or service workers?
+7. **Script privilege:** Does the script run in the page realm or in its own iframe origin?
+8. **CORS/SOP:** Does the application understand requests can be sent even when responses cannot be read?
+9. **Consent:** Which tags require consent, and do they respect preference states?
+10. **Retention:** How long is data retained, and can it be deleted?
+11. **Sharing:** Does the vendor share data with subprocessors or other partners?
+12. **CSP:** Is the allowlist minimal and tested?
+13. **SRI:** Do external static scripts have integrity hashes where appropriate?
+14. **Referrer:** Are URL/referrer leakages minimized?
+15. **Sandbox:** Can embedded content use a sandboxed iframe instead of a direct script?
+16. **Fallback:** Does the page work if the tracker is blocked or the vendor experiences an outage?
+17. **Update:** Are tag manager changes, versions, and endpoint updates monitored?
+18. **Testing:** Has it been tested across different browsers, private modes, cookie blocking, and storage partitioning?
+19. **Data minimization:** Can aggregate events or route names be used instead of full URLs?
+20. **Incident response:** Is there a quick way to disable the vendor if its script or account is compromised?
 
-## 16. Những hiểu lầm phổ biến
+## 16. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| "Third-party tracking chỉ dùng cookie." | Pixel, script, iframe, fingerprinting, link decoration và server-side event cũng có thể theo dõi. |
-| "Khác origin luôn là third-party." | Hai subdomain có thể khác origin nhưng same-site. |
-| "Không có CORS header thì tracker không nhận request." | CORS chủ yếu kiểm soát việc đọc response; nhiều loại cross-origin request vẫn được gửi. |
-| "HttpOnly ngăn server tracking." | HttpOnly chỉ ngăn JavaScript đọc cookie; browser vẫn gửi cookie phù hợp. |
-| "SameSite=None bảo đảm third-party cookie hoạt động." | Browser có thể chặn hoặc partition cookie theo privacy policy. |
-| "Chặn third-party cookie là ẩn danh." | Fingerprinting, account login, IP và server-side data vẫn có thể liên kết hoạt động. |
-| "Script tải từ CDN chạy trong origin CDN." | Classic script thường chạy trong realm và quyền của document nhúng nó. |
-| "Iframe cross-origin đọc được DOM parent." | SOP hạn chế truy cập DOM; giao tiếp cần API như postMessage và kiểm tra origin. |
-| "Pixel không chạy JavaScript nên không có rủi ro privacy." | Pixel vẫn gửi request và có thể tiết lộ URL, referrer, cookie hoặc metadata. |
-| "Tự host analytics tự động làm dữ liệu riêng tư." | Data flow, identifier và retention vẫn quyết định rủi ro. |
-| "Hash email là dữ liệu ẩn danh." | Hash có thể được đối chiếu và liên kết; thường chỉ là pseudonymous identifier. |
-| "CSP ngăn mọi tracking." | CSP giới hạn nguồn và loại request; dữ liệu vẫn có thể gửi tới endpoint được phép hoặc server first-party. |
-| "SRI ngăn script thu thập dữ liệu." | SRI xác minh nội dung khớp hash; script hợp lệ vẫn có thể tracking. |
-| "Consent banner nghĩa là đã có consent hợp lệ." | Cần kiểm soát tag thực tế, mục đích, lựa chọn và khả năng rút lại theo yêu cầu áp dụng. |
-| "Storage partitioning chặn mọi liên kết." | Nó hạn chế một số state chia sẻ; fingerprinting và account-level correlation vẫn tồn tại. |
+| "Third-party tracking only uses cookies." | Pixels, scripts, iframes, fingerprinting, link decoration, and server-side events can also track. |
+| "Cross-origin is always third-party." | Two subdomains can be cross-origin yet same-site. |
+| "Without CORS headers, a tracker cannot receive requests." | CORS mainly controls reading responses; many cross-origin requests are still sent. |
+| "HttpOnly prevents server tracking." | `HttpOnly` only stops JavaScript from reading cookies; the browser still sends matching cookies. |
+| "SameSite=None guarantees third-party cookies work." | Browsers may block or partition cookies per privacy policy. |
+| "Blocking third-party cookies means anonymity." | Fingerprinting, account logins, IPs, and server-side data can still link activity. |
+| "A script loaded from a CDN runs in the CDN's origin." | Classic scripts normally run in the realm and privileges of the embedding document. |
+| "A cross-origin iframe can read the parent DOM." | SOP restricts DOM access; communication requires APIs like `postMessage` with origin checks. |
+| "Pixels don't run JavaScript, so they carry no privacy risk." | Pixels still send requests and can expose URLs, referrers, cookies, or metadata. |
+| "Self-hosting analytics automatically makes data private." | Data flows, identifiers, and retention still determine the risk. |
+| "Hashed emails are anonymous data." | Hashes can be matched and linked; they are typically only pseudonymous identifiers. |
+| "CSP blocks all tracking." | CSP restricts sources and request types; data can still be sent to allowed endpoints or first-party servers. |
+| "SRI prevents a script from collecting data." | SRI verifies content matches a hash; a valid script can still perform tracking. |
+| "A consent banner means valid consent was obtained." | Actual tag execution, purposes, choices, and withdrawal mechanisms must be enforced as required. |
+| "Storage partitioning blocks all correlation." | It restricts certain shared state; fingerprinting and account-level correlation still remain. |
 
-## 17. Câu hỏi ôn tập
+## 17. Review questions
 
-1. Third-party tracking là gì?
-2. Origin và site khác nhau như thế nào?
-3. Vì sao hai subdomain có thể khác origin nhưng same-site?
-4. Cookie third-party được gửi trong điều kiện nào?
-5. SameSite Strict, Lax và None khác nhau ra sao?
-6. HttpOnly có ngăn server nhận cookie không?
-7. CHIPS/Partitioned cookie giải quyết vấn đề nào?
-8. Vì sao tracking pixel có thể gửi request mà không cần CORS?
-9. Classic third-party script thực thi trong origin nào?
-10. Iframe cross-origin được SOP bảo vệ ra sao?
-11. Vì sao postMessage cần kiểm tra event.origin và event.source?
-12. Fingerprinting có thể kết hợp những tín hiệu nào?
-13. Link decoration và bounce tracking khác nhau ở đâu?
-14. CNAME cloaking thay đổi cách tracker xuất hiện như thế nào?
-15. Storage partitioning hạn chế loại liên kết nào?
-16. Storage Access API có tự động cấp quyền storage không?
-17. Tracking khác CSRF và XSS ở mục tiêu nào?
-18. CSP và SRI giảm những rủi ro nào, và giới hạn của chúng là gì?
-19. Vì sao server-side analytics vẫn cần data minimization?
-20. Cần quan sát những gì trong DevTools khi review tracker?
+1. What is third-party tracking?
+2. How do origin and site differ?
+3. Why can two subdomains be cross-origin yet same-site?
+4. Under what conditions are third-party cookies sent?
+5. How do `SameSite` `Strict`, `Lax`, and `None` differ?
+6. Does `HttpOnly` prevent the server from receiving cookies?
+7. What problem do CHIPS/Partitioned cookies solve?
+8. Why can a tracking pixel send a request without CORS?
+9. In which origin does a classic third-party script execute?
+10. How is a cross-origin iframe protected by SOP?
+11. Why must `postMessage` validate `event.origin` and `event.source`?
+12. What signals can fingerprinting combine?
+13. How do link decoration and bounce tracking differ?
+14. How does CNAME cloaking alter how a tracker appears?
+15. What kind of correlation does storage partitioning restrict?
+16. Does the Storage Access API automatically grant storage access?
+17. How do the goals of tracking differ from CSRF and XSS?
+18. What risks do CSP and SRI mitigate, and what are their limitations?
+19. Why does server-side analytics still require data minimization?
+20. What should be observed in DevTools when reviewing a tracker?
 
-**Đáp án định hướng:** (1) Thu thập/liên kết hoạt động qua nhiều website hoặc context. (2) Origin gồm scheme/host/port; site thường dựa scheme và registrable domain. (3) Port/subdomain có thể khác origin trong khi registrable domain và scheme vẫn giống. (4) Cookie phù hợp với domain/path/attributes và browser policy cho phép trong context đó. (5) Strict hạn chế cross-site; Lax cho một số top-level safe navigation; None cho cross-site nếu Secure và policy cho phép. (6) Không; HttpOnly chỉ ngăn JavaScript đọc cookie. (7) Tách state cookie theo top-level site. (8) SOP/CORS không chặn mọi request; image request có thể gửi mà page không đọc response. (9) Realm của document nhúng. (10) SOP giới hạn đọc DOM giữa hai origin. (11) Để tránh message giả mạo hoặc từ frame khác. (12) Browser/OS features, canvas, WebGL, timezone, locale, viewport và các tín hiệu khác. (13) Link decoration mang ID trên URL; bounce tracking dùng domain trung gian và redirect. (14) Subdomain first-party có thể trỏ DNS tới vendor. (15) Chia sẻ state third-party giữa nhiều top-level site. (16) Không; API có điều kiện và có thể cần user activation/permission. (17) Tracking liên kết hành vi; CSRF lạm dụng credential tự động gửi; XSS thực thi script ngoài ý muốn. (18) CSP giới hạn nguồn/loại tài nguyên; SRI kiểm tra nội dung tĩnh; không thay thế review code/data flow. (19) Backend vẫn có thể gửi identifier và event nhạy cảm cho vendor. (20) Initiator, URL, headers, cookies, referrer, response, storage và request khi tracker bị chặn.
+**Guided answers:** (1) Collecting/correlating activity across multiple websites or contexts. (2) Origin consists of scheme/host/port; site is typically based on scheme and registrable domain. (3) Ports/subdomains can differ in origin while the registrable domain and scheme remain the same. (4) The cookie matches domain/path/attributes and browser policy permits it in that context. (5) `Strict` restricts cross-site; `Lax` allows certain top-level safe navigations; `None` allows cross-site if `Secure` and policy allow. (6) No; `HttpOnly` only stops JavaScript from reading the cookie. (7) Separating cookie state by top-level site. (8) SOP/CORS do not block all requests; image requests can be sent without the page reading the response. (9) The realm of the embedding document. (10) SOP restricts DOM reads between the two origins. (11) To prevent forged messages or messages from unintended frames. (12) Browser/OS features, canvas, WebGL, timezone, locale, viewport, and other signals. (13) Link decoration puts an ID in the URL; bounce tracking uses an intermediary domain and redirects. (14) A first-party subdomain can point via DNS to a vendor. (15) Sharing third-party state across multiple top-level sites. (16) No; the API is conditional and may require user activation/permission. (17) Tracking links behavior; CSRF abuses auto-sent credentials; XSS executes unintended scripts. (18) CSP restricts resource sources/types; SRI checks static content integrity; neither replaces code/data-flow review. (19) The backend can still transmit identifiers and sensitive events to vendors. (20) Initiator, URL, headers, cookies, referrer, responses, storage, and requests when trackers are blocked.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [W3C — SameSite Cookies](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis): Mô hình cookie và SameSite trong HTTP.
-- [MDN — Third-party cookies](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies): Cookie third-party, privacy controls và partitioning.
-- [MDN — Cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies): Cookie attributes và cách browser gửi cookie.
-- [MDN — CHIPS](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Privacy_sandbox/Partitioned_cookies): Partitioned cookies và top-level site key.
-- [W3C — Storage Access API](https://privacycg.github.io/storage-access/): Cơ chế embedded document yêu cầu storage access.
-- [MDN — Storage partitioning](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning): Phân vùng browser state trong third-party context.
-- [MDN — Web security](https://developer.mozilla.org/en-US/docs/Web/Security): SOP, CORS và các cơ chế bảo mật web.
-- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): Giới hạn nguồn script, image, frame và connection.
-- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): Kiểm tra nội dung tài nguyên bên ngoài bằng hash.
-- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy): Kiểm soát thông tin referrer.
-- [W3C — Web Application Security and Privacy](https://www.w3.org/TR/): Các chuẩn web liên quan tới quyền riêng tư và an toàn.
-- [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): Quản lý rủi ro JavaScript bên thứ ba.
-- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): Triển khai CSP và giảm rủi ro script injection.
+- [W3C — SameSite Cookies](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis): Cookie model and `SameSite` in HTTP.
+- [MDN — Third-party cookies](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies): Third-party cookies, privacy controls, and partitioning.
+- [MDN — Cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies): Cookie attributes and how browsers send cookies.
+- [MDN — CHIPS](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Privacy_sandbox/Partitioned_cookies): Partitioned cookies and top-level site keys.
+- [W3C — Storage Access API](https://privacycg.github.io/storage-access/): Mechanism for embedded documents to request storage access.
+- [MDN — Storage partitioning](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/State_Partitioning): Partitioning browser state in third-party contexts.
+- [MDN — Web security](https://developer.mozilla.org/en-US/docs/Web/Security): SOP, CORS, and web security mechanisms.
+- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): Restricting sources of scripts, images, frames, and connections.
+- [MDN — Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity): Verifying external resources with cryptographic hashes.
+- [MDN — Referrer-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy): Controlling referrer information.
+- [W3C — Web Application Security and Privacy](https://www.w3.org/TR/): Web standards related to privacy and security.
+- [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): Managing third-party JavaScript risks.
+- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): Implementing CSP and reducing script injection risks.
 
-**Kết nối với mô hình bảo mật web:** Third-party tracking tận dụng request, cookie, storage, script, iframe và các tín hiệu thiết bị để liên kết hoạt động. Origin/SOP giới hạn quyền đọc dữ liệu, còn site/SameSite và storage partitioning ảnh hưởng việc state được chia sẻ trong cross-site context. CORS không ngăn mọi request được gửi; HttpOnly không ngăn server nhận cookie; chặn cookie không loại bỏ fingerprinting hoặc server-side tracking. Hãy kiểm soát vendor script, giới hạn dữ liệu, áp CSP/SRI/Referrer-Policy phù hợp và kiểm chứng request thực tế.
+**Connection to the web security model:** Third-party tracking leverages requests, cookies, storage, scripts, iframes, and device signals to correlate activity. Origin/SOP restrict data read access, while site/`SameSite` and storage partitioning affect how state is shared in cross-site contexts. CORS does not prevent every request from being sent; `HttpOnly` does not prevent servers from receiving cookies; blocking cookies does not eliminate fingerprinting or server-side tracking. Control vendor scripts, minimize data, apply appropriate CSP/SRI/`Referrer-Policy`, and verify actual requests.

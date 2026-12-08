@@ -1,68 +1,68 @@
-# Kết hợp trọng số, bộ lọc nghiệp vụ và loại bỏ gợi ý trùng
+# Combining Weights, Business Filters, and Deduplicating Suggestions
 
-Một hệ thống gợi ý tìm kiếm tốt cần làm được ba việc cùng lúc: đưa gợi ý phù hợp lên đầu, chỉ hiển thị những gợi ý được phép theo nghiệp vụ và tránh lặp lại cùng một lựa chọn. Elasticsearch cung cấp nhiều cơ chế để thực hiện việc này, nhưng mỗi cơ chế giải quyết một phần khác nhau.
+A well-designed search suggestion system must accomplish three things simultaneously: rank relevant suggestions at the top, display only business-permitted choices, and avoid repeating the same option. Elasticsearch provides multiple mechanisms to achieve this, though each solves a different piece of the puzzle.
 
-**Completion suggester** phù hợp với gợi ý điều hướng theo tiền tố và có thể xếp hạng bằng `weight`, lọc/boost bằng context và loại gợi ý trùng bằng `skip_duplicates`. **Search-as-you-type** phù hợp khi cần truy vấn văn bản nhiều từ, lọc bằng các điều kiện `bool.filter` và xếp hạng bằng relevance score. Khi cần loại nhiều document đại diện cho cùng một lựa chọn, có thể dùng `collapse` trên một khóa chuẩn hóa hoặc gộp ở tầng ứng dụng.
+**Completion suggester** suits prefix-based navigational suggestions and supports ranking via `weight`, filtering/boosting via contexts, and deduplication via `skip_duplicates`. **`search_as_you_type`** suits multi-word text queries, filtering via `bool.filter` clauses, and ranking via relevance scores. When multiple documents represent the same logical item, you can apply `collapse` on a normalized key or deduplicate at the application layer.
 
-Bài học thuộc chương **Gợi ý tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch.
+This lesson belongs to the **Search Suggestions** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches document indexing and search—from mappings, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt completion suggester, search-as-you-type và suggester sửa lỗi chính tả.
-2. Thiết kế mapping và dữ liệu gợi ý có trọng số.
-3. Kết hợp popularity/priority với category hoặc business context.
-4. Áp dụng điều kiện tenant, trạng thái hiển thị, tồn kho và locale.
-5. Hiểu giới hạn của context filtering và tránh coi context là một bộ lọc bool tùy ý.
-6. Loại gợi ý trùng bằng `skip_duplicates`, `collapse` và canonical key.
-7. Kết hợp completion với truy vấn full-text trong một API.
-8. Tích hợp, đo lường và kiểm thử chất lượng gợi ý trong Java/Spring.
+1. Distinguish the completion suggester, `search_as_you_type`, and spell-correction suggesters.
+2. Design mappings and weighted suggestion documents.
+3. Combine popularity/priority with category or business contexts.
+4. Enforce tenant, visibility status, inventory, and locale conditions.
+5. Understand the limits of context filtering and avoid treating contexts as arbitrary `bool` filters.
+6. Eliminate duplicate suggestions using `skip_duplicates`, `collapse`, and canonical keys.
+7. Combine completion with full-text queries in a single API.
+8. Integrate, measure, and test suggestion quality in Java/Spring.
 
-> Ví dụ REST API dùng cú pháp Elasticsearch 8.19/9.x. Các tham số có thể thay đổi theo phiên bản; đối chiếu tài liệu của cluster đang chạy.
+> REST API examples use Elasticsearch 8.19/9.x syntax. Parameters may vary across versions; cross-check against documentation for your running cluster.
 
-## 1. Xác định loại gợi ý cần xây dựng
+## 1. Identifying the Type of Suggestion to Build
 
-Elasticsearch có nhiều cách hỗ trợ trải nghiệm nhập đến đâu gợi ý đến đó. Chọn đúng loại ngay từ đầu giúp mapping, ranking và filtering đơn giản hơn.
+Elasticsearch supports multiple ways to power search-as-you-type experiences. Picking the right type early simplifies mapping, ranking, and filtering.
 
-| Cơ chế | Mục đích | Điểm mạnh | Giới hạn cần nhớ |
+| Mechanism | Purpose | Strengths | Limits to remember |
 |---|---|---|---|
-| `completion` suggester | Gợi ý tiền tố nhanh, ví dụ nhập “tai nghe” | Tốc độ lookup cao, hỗ trợ weight, context và skip duplicates | Completion index nằm trong memory; filter nghiệp vụ chủ yếu qua contexts |
-| `search_as_you_type` | Tìm document theo cụm từ đang nhập | Prefix/infix, Query DSL đầy đủ, kết hợp bool filter và scoring | Cần query phù hợp và index thêm các subfields |
-| `term` suggester | Gợi ý từ thay thế khi người dùng gõ sai | Tìm candidate theo edit distance | Gợi ý theo token, không phải danh sách sản phẩm hoàn chỉnh |
-| `phrase` suggester | Đề xuất cách sửa cả cụm từ | Xem xét thống kê đồng xuất hiện của các từ | Cần mapping n-gram/shingle và tốn công cấu hình hơn |
+| `completion` suggester | Fast prefix suggestions, e.g., typing “tai nghe” | Fast lookup, supports `weight`, `contexts`, and `skip_duplicates` | Completion index lives in memory; business filtering relies mainly on contexts |
+| `search_as_you_type` | Find documents matching typed phrases | Prefix/infix, full Query DSL, combines `bool` filters and scoring | Needs appropriate queries and creates extra subfields |
+| `term` suggester | Suggest replacement words when users mistype | Finds candidates via edit distance | Token-level suggestions, not a full product list |
+| `phrase` suggester | Suggest corrections for an entire phrase | Considers word co-occurrence statistics | Requires n-gram/shingle mapping and more configuration |
 
-Ví dụ:
+Examples:
 
-- Người dùng nhập `"tai nghe son"` và muốn thấy “Tai nghe Sony WH-1000XM5” ngay lập tức → completion hoặc search-as-you-type.
-- Người dùng nhập `"samsng"` và muốn sửa thành “samsung” → term/phrase suggester hoặc fuzzy search.
-- Người dùng nhập `"tai nghe"` nhưng chỉ được xem sản phẩm đang bán, còn hàng, thuộc tenant của mình → search-as-you-type với bool filter, hoặc completion có business context được backend kiểm soát.
+- User types `"tai nghe son"` and expects “Tai nghe Sony WH-1000XM5” immediately → `completion` or `search_as_you_type`.
+- User types `"samsng"` and needs a correction to “samsung” → `term`/`phrase` suggester or fuzzy search.
+- User types `"tai nghe"` and may see only active, in-stock products belonging to their tenant → `search_as_you_type` with `bool` filters, or `completion` with backend-enforced business contexts.
 
-**Không dùng term/phrase suggester để thay thế completion.** Term và phrase suggester tập trung sửa lỗi chính tả; completion tập trung điều hướng đến lựa chọn đã được lập chỉ mục.
+**Do not use `term`/`phrase` suggesters to replace `completion`.** Term and phrase suggesters focus on spelling correction; completion focuses on navigating to indexed choices.
 
-## 2. Mô hình trọng số và bộ lọc nghiệp vụ
+## 2. Weight and Business Filter Model
 
-Một gợi ý có thể mang nhiều thuộc tính:
+A suggestion can carry many attributes:
 
-| Thuộc tính | Vai trò | Ví dụ |
+| Attribute | Role | Example |
 |---|---|---|
-| Text hiển thị | Nội dung trả về cho người dùng | `Tai nghe Sony WH-1000XM5` |
-| Popularity | Mức độ được tìm/chọn gần đây | 920 lượt chọn |
-| Priority | Ưu tiên do merchandising hoặc nghiệp vụ | Sản phẩm chiến dịch |
-| Tenant | Phạm vi dữ liệu của cửa hàng/khách hàng | `shop-42` |
-| Locale | Ngôn ngữ hoặc thị trường | `vi` |
-| Visibility/status | Có được phép gợi ý không | `active`, `visible` |
-| Availability | Có còn hàng hoặc còn hiệu lực không | `in_stock` |
-| Canonical key | Định danh nội dung để loại trùng | `product:sku-1001` |
+| Display text | Content returned to the user | `Tai nghe Sony WH-1000XM5` |
+| Popularity | Recent search/selection volume | 920 selections |
+| Priority | Merchandising or business priority | Campaign product |
+| Tenant | Store/customer data boundary | `shop-42` |
+| Locale | Language or market | `vi` |
+| Visibility/status | Whether eligible to suggest | `active`, `visible` |
+| Availability | Whether in stock or still valid | `in_stock` |
+| Canonical key | Content identifier for deduplication | `product:sku-1001` |
 
-Nên tách hai nhóm quyết định:
+Separate two decision groups:
 
-- **Điều kiện bắt buộc:** tenant, quyền xem, trạng thái active, visibility, tồn kho nếu nghiệp vụ yêu cầu. Document không thỏa điều kiện phải bị loại.
-- **Tín hiệu xếp hạng:** popularity, featured, ưu tiên chiến dịch, độ khớp văn bản. Các tín hiệu này chỉ thay đổi thứ tự của document đã hợp lệ.
+- **Mandatory conditions:** tenant, view permissions, active status, visibility, and stock if required by business rules. Documents failing these conditions must be excluded.
+- **Ranking signals:** popularity, featured flag, campaign priority, text match quality. These signals only reorder already-eligible documents.
 
-Không nên dùng một trọng số lớn để bù cho điều kiện bắt buộc. Một sản phẩm hết hàng hoặc không thuộc tenant vẫn phải bị loại, dù popularity rất cao.
+Never use a huge weight to compensate for missing mandatory conditions. An out-of-stock item or one belonging to another tenant must still be excluded regardless of how high its popularity is.
 
-### 2.1. Hai kiểu ranking thường gặp
+### 2.1. Two Common Ranking Patterns
 
-Với completion suggester, trọng số được gắn ngay khi index suggestion:
+With the completion suggester, weights are attached when indexing suggestions:
 
 ```text
 suggestion score
@@ -70,7 +70,7 @@ suggestion score
       × matching context boost
 ```
 
-Với truy vấn full-text, relevance score xuất phát từ query và có thể được điều chỉnh bởi field boost, bool should hoặc function_score:
+With full-text queries, relevance scores originate from the query and can be tuned via field boosts, `bool.should`, or `function_score`:
 
 ```text
 final score
@@ -78,13 +78,13 @@ final score
       + optional business boosts
 ```
 
-Đây là cách mô tả khái niệm, không phải công thức chung cho mọi loại query. Cách kết hợp score thực tế phụ thuộc query type, boost, score_mode và boost_mode.
+This is a conceptual description, not a universal formula across all query types. Exact score combination depends on query type, `boost`, `score_mode`, and `boost_mode`.
 
-### 2.2. Chuẩn hóa thang trọng số
+### 2.2. Normalizing the Weight Scale
 
-Không nên lấy số lượt tìm kiếm thô làm weight không giới hạn. Một sản phẩm nổi tiếng có thể áp đảo mọi kết quả còn lại.
+Do not use unbounded raw search counts directly as weights. A single blockbuster item could overwhelm all other results.
 
-Một cách xây dựng weight đơn giản:
+A simple weight formula:
 
 ```text
 weight = clamp(
@@ -96,25 +96,25 @@ weight = clamp(
 )
 ```
 
-- `base_priority`: điểm nền để không làm mất các gợi ý mới.
-- `recent_selection_count`: số lượt chọn trong một cửa sổ thời gian.
-- `log1p`: giảm tác động của chênh lệch popularity rất lớn.
-- `campaign_bonus`: ưu tiên có thời hạn do nghiệp vụ quyết định.
-- `clamp`: giới hạn trọng số trong một khoảng dễ kiểm soát.
+- `base_priority`: baseline score so new suggestions are not buried.
+- `recent_selection_count`: selections within a rolling time window.
+- `log1p`: dampens extreme differences in popularity.
+- `campaign_bonus`: time-bounded boost set by business rules.
+- `clamp`: bounds weights within a manageable integer range.
 
-Đây là công thức ở tầng ứng dụng để sinh số nguyên dương; không phải hàm scoring tích hợp của Elasticsearch. Cần thử nghiệm với dữ liệu thật và kiểm tra xem popularity có lấn át mức độ phù hợp của tiền tố hay không.
+This is an application-layer formula to generate positive integers; it is not a built-in Elasticsearch scoring function. Test on real data and verify that popularity does not overpower prefix relevance.
 
-## 3. Tạo index lab cho gợi ý sản phẩm
+## 3. Creating a Lab Index for Product Suggestions
 
-Lab dùng một index chứa:
+The lab uses an index containing:
 
-- `title` kiểu `search_as_you_type` cho tìm kiếm văn bản nhiều từ.
-- `suggest` kiểu `completion` cho prefix suggestion.
-- `suggest_scope` chứa business scope đã chuẩn hóa.
-- `canonical_key` để nhận diện các document cùng một lựa chọn.
-- Các field nghiệp vụ như tenant, active, visibility, stock và popularity.
+- `title` of type `search_as_you_type` for multi-word text search.
+- `suggest` of type `completion` for prefix suggestions.
+- `suggest_scope` holding normalized business scopes.
+- `canonical_key` to identify documents representing the same choice.
+- Business fields such as tenant, active, visibility, stock, and popularity.
 
-Tạo index:
+Create the index:
 
 ```http
 PUT /catalog_suggest_lab
@@ -148,27 +148,27 @@ PUT /catalog_suggest_lab
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `title` tự tạo các subfields `title._2gram`, `title._3gram` và `title._index_prefix` để phục vụ search-as-you-type.
-- `suggest` lưu các input được tối ưu cho completion.
-- `suggest_scope` là category context lấy từ field trong document nhờ `path`.
-- `canonical_key` là khóa ổn định để gộp các bản ghi cùng một lựa chọn.
-- `popularity` là số liệu đầu vào để tính weight hoặc điều chỉnh full-text score.
+- `title` automatically creates `title._2gram`, `title._3gram`, and `title._index_prefix` subfields for search-as-you-type.
+- `suggest` stores inputs optimized for completion.
+- `suggest_scope` is a `category` context read from the document field via `path`.
+- `canonical_key` is a stable key used to collapse records representing the same choice.
+- `popularity` is the numeric input used to compute weights or adjust full-text scores.
 
-Completion context chỉ hỗ trợ loại `category` và `geo`; không thể khai báo trực tiếp một context kiểu boolean, date hay numeric. Ta sẽ mã hóa các điều kiện nghiệp vụ cần thiết thành một category context có giá trị chuẩn hóa.
+Completion contexts support only `category` and `geo` types; you cannot directly declare boolean, date, or numeric contexts. We encode the required business conditions into a normalized `category` context string.
 
-## 4. Index dữ liệu với weight và business scope
+## 4. Indexing Data with Weights and Business Scopes
 
-Ví dụ một scope đại diện cho lựa chọn được phép hiển thị:
+Example of a scope representing an eligible choice:
 
 ```text
 tenant:shop-42|locale:vi|active:1|visible:1|available:1
 ```
 
-Một scope có thể mã hóa nhiều chiều điều kiện. Chỉ document có đúng scope mà backend yêu cầu mới được completion suggester trả về.
+A single scope can encode multiple condition dimensions. Only documents carrying the exact scope requested by the backend are returned by the completion suggester.
 
-Index dữ liệu mẫu:
+Index sample data:
 
 ```http
 POST /catalog_suggest_lab/_bulk?refresh=true
@@ -186,20 +186,20 @@ POST /catalog_suggest_lab/_bulk?refresh=true
 {"product_id":"sku-2001","canonical_key":"product:sku-2001","tenant_id":"shop-99","locale":"vi","title":"Tai nghe Sony WH-1000XM5","category":"headphones","active":true,"visible":true,"in_stock":true,"is_featured":true,"popularity":1800,"suggest_scope":["tenant:shop-99|locale:vi|active:1|visible:1|available:1","tenant:shop-99|locale:vi|active:1|visible:1|available:1|featured:1"],"suggest":{"input":"Tai nghe Sony WH-1000XM5","weight":100}}
 ```
 
-Dữ liệu mẫu cố ý có các trường hợp:
+The sample data intentionally covers edge cases:
 
-- `p1` và `p3` có cùng text gợi ý, cùng canonical key nhưng là hai document đại diện cho hai listing.
-- `p4` có popularity cao nhưng inactive/hidden.
-- `p5` đang hết hàng.
-- `p6` thuộc tenant khác.
+- `p1` and `p3` share the same suggestion text and canonical key, yet are two separate listing documents.
+- `p4` has high popularity but is inactive/hidden.
+- `p5` is out of stock.
+- `p6` belongs to another tenant.
 
-Với scope của `shop-42`, `p4`, `p5` và `p6` không được gợi ý. Việc loại chúng phải xảy ra trước khi hiển thị cho người dùng.
+Within `shop-42`'s scope, `p4`, `p5`, and `p6` must not be suggested. Their exclusion must happen before rendering to the user.
 
-## 5. Dùng weight để xếp hạng completion suggestions
+## 5. Using Weights to Rank Completion Suggestions
 
-Completion suggestion cho phép mỗi input có một weight riêng. Weight là số nguyên dương (hoặc chuỗi chứa số nguyên dương) và được dùng để xếp hạng suggestion.
+Completion suggestions allow each input to carry a weight. Weight is a positive integer (or a string representing a positive integer) used to rank suggestions.
 
-Một document có thể khai báo nhiều input với các weight khác nhau:
+A document can declare multiple inputs with distinct weights:
 
 ```json
 {
@@ -216,9 +216,9 @@ Một document có thể khai báo nhiều input với các weight khác nhau:
 }
 ```
 
-Dạng object cho phép gắn weight riêng cho từng input. Dạng rút gọn chỉ chứa danh sách string không cho phép chỉ định weight riêng.
+The object-array form allows assigning individual weights per input. The shorthand form with a string list does not support per-input weights.
 
-### 5.1. Truy vấn completion cơ bản
+### 5.1. Basic Completion Query
 
 ```http
 POST /catalog_suggest_lab/_search
@@ -242,15 +242,15 @@ POST /catalog_suggest_lab/_search
 }
 ```
 
-Mỗi option trả về có `text`, `_index`, `_id`, `_score` và mặc định có thể kèm `_source`. Với completion suggester, `_score` phản ánh weight đã index (cùng các context boost nếu query có contexts).
+Each returned option contains `text`, `_index`, `_id`, `_score`, and by default can include `_source`. With the completion suggester, `_score` reflects the indexed weight (along with any matching context boosts if the query passes contexts).
 
-Không nhầm weight với popularity tự động. Elasticsearch không tự đọc `popularity` rồi chuyển nó thành completion weight. Ứng dụng hoặc pipeline ingest phải tính weight và ghi vào field completion.
+Do not confuse `weight` with automatic popularity. Elasticsearch does not read `popularity` and convert it into completion `weight`. The application or ingest pipeline must compute `weight` and write it to the `completion` field.
 
-### 5.2. Trả source tối thiểu
+### 5.2. Returning Minimal `_source`
 
-Completion suggestion mặc định có thể trả toàn bộ `_source` của document. Với document lớn, điều này làm tăng disk fetch và network payload.
+Completion suggestions can return the document's entire `_source` by default. For large documents, this increases disk fetches and network payloads.
 
-Dùng source filtering ở Search API:
+Use source filtering in the Search API:
 
 ```http
 POST /catalog_suggest_lab/_search
@@ -273,17 +273,17 @@ POST /catalog_suggest_lab/_search
 }
 ```
 
-Chỉ trả các field frontend cần hiển thị hoặc điều hướng. Không đưa các field nội bộ như giá vốn, ghi chú moderation hoặc thông tin tenant không cần thiết vào response.
+Return only fields the frontend needs for display or navigation. Never expose internal fields such as cost price, moderation notes, or unnecessary tenant metadata in the response.
 
-## 6. Lọc theo business context
+## 6. Filtering by Business Context
 
-Completion suggester mặc định xem xét mọi document trong index. Nếu chỉ muốn gợi ý một tập con hoặc boost theo tiêu chí nghiệp vụ, khai báo context mapping cho completion field.
+By default, the completion suggester considers all documents in the index. To restrict suggestions to a subset or boost by business criteria, declare context mappings on the `completion` field.
 
-Khi một completion field đã khai báo contexts, cần index context cho mỗi suggestion và gửi context tương ứng trong query.
+When a `completion` field declares contexts, you must index contexts with every suggestion and supply corresponding contexts in queries.
 
-Trong lab, mapping `scope` đã được khai báo dưới dạng category context. Vì mapping có `path: suggest_scope`, Elasticsearch đọc context từ field `suggest_scope` khi index document.
+In the lab, the `scope` mapping is declared as a `category` context. Because the mapping specifies `path: "suggest_scope"`, Elasticsearch reads the context from `suggest_scope` when indexing documents.
 
-Truy vấn chỉ cho phép scope của `shop-42`:
+Query allowing only `shop-42`'s scope:
 
 ```http
 POST /catalog_suggest_lab/_search
@@ -311,14 +311,13 @@ POST /catalog_suggest_lab/_search
 }
 ```
 
-Kết quả chỉ xét các suggestion đã được index với context tương ứng. `p4` inactive, `p5` hết hàng và `p6` thuộc tenant khác không có scope này nên bị loại.
+Results consider only suggestions indexed with the matching context. Inactive `p4`, out-of-stock `p5`, and cross-tenant `p6` lack this scope and are excluded.
 
+### 6.1. Why Use a Composite Scope?
 
-### 6.1. Vì sao dùng composite scope?
+A category context accepts one or more values. When querying with multiple category values inside the same context, values combine with **OR**: a suggestion matches if it carries at least one requested context value.
 
-Category context nhận một hoặc nhiều giá trị. Khi query nhiều category values trong cùng context, các giá trị được hợp nhất theo phép **OR**: suggestion khớp nếu có ít nhất một context value được yêu cầu.
-
-Nếu gửi riêng các giá trị:
+Passing separate values:
 
 ```json
 {
@@ -331,33 +330,33 @@ Nếu gửi riêng các giá trị:
 }
 ```
 
-thì không thể diễn đạt ý nghĩa AND theo cách một bool filter thông thường. Các giá trị context được xem như lựa chọn thay thế.
+cannot express `AND` semantics the way a standard `bool` filter does. Context values are treated as alternatives.
 
-Vì vậy, với các điều kiện bắt buộc phải đồng thời đúng, có thể tạo một composite context value:
+Therefore, when mandatory conditions must all hold simultaneously, construct a composite context value:
 
 ```text
 tenant:shop-42|locale:vi|active:1|visible:1|available:1
 ```
 
-Backend tạo giá trị này từ thông tin xác thực và điều kiện nghiệp vụ. Chỉ document đáp ứng toàn bộ điều kiện mới được index với composite value đó.
+The backend builds this value from authenticated identity and business rules. Only documents meeting all conditions are indexed with that composite value.
 
-Chuẩn hóa cách mã hóa scope ở tầng ứng dụng: dùng thứ tự field cố định, escape delimiter hoặc tạo token từ một serialization ổn định. Không nối chuỗi tùy tiện nếu giá trị tenant/locale có thể chứa ký tự phân cách.
+Standardize scope encoding in the application layer: enforce fixed field order, escape delimiters, or serialize deterministically. Do not concatenate strings naively if tenant or locale values could contain the delimiter character.
 
-Cách này có trade-off: nếu có quá nhiều chiều điều kiện thay đổi độc lập, số tổ hợp scope có thể tăng nhanh. Khi điều kiện động hoặc phức tạp, dùng truy vấn Search API có `bool.filter` sẽ dễ kiểm soát hơn.
+This approach has a trade-off: if too many dimensions change independently, the number of scope combinations grows rapidly. When conditions are dynamic or complex, Search API queries using `bool.filter` are much easier to manage.
 
-### 6.2. Context không thay thế kiểm soát quyền truy cập
+### 6.2. Contexts Do Not Replace Access Control
 
-- Không nhận tenant ID, scope hoặc quyền xem trực tiếp từ input không đáng tin cậy của browser.
-- Backend phải lấy tenant/role từ danh tính đã xác thực và tự tạo context query.
-- Không cấp quyền truy cập Elasticsearch trực tiếp cho client nếu client có thể tự chọn context tùy ý.
-- Với yêu cầu cô lập dữ liệu mạnh, cân nhắc index/alias hoặc credential riêng theo tenant.
-- Khi trạng thái active/stock thay đổi, phải cập nhật document và context tương ứng; context cũ có thể tiếp tục gợi ý cho đến khi dữ liệu được cập nhật và refresh.
+- Never accept tenant IDs, scopes, or visibility permissions directly from untrusted browser input.
+- The backend must derive tenant/role from the authenticated identity and construct context queries itself.
+- Do not grant clients direct access to Elasticsearch where they could pick arbitrary contexts.
+- For strong data isolation requirements, consider per-tenant indices/aliases or dedicated credentials.
+- Whenever active/stock status changes, update both the document and its context field; stale contexts will keep returning outdated suggestions until updated and refreshed.
 
-Completion context là cơ chế lọc/boost candidate cho suggester, không phải ranh giới bảo mật thay cho authorization ở tầng ứng dụng.
+Completion context is a candidate filtering/boosting mechanism for the suggester, not a security boundary replacing application-layer authorization.
 
-## 7. Boost theo context và kết hợp với weight
+## 7. Boosting by Context and Combining with Weight
 
-Context category có thể vừa lọc vừa boost. Ví dụ, mọi suggestion hợp lệ có scope cơ bản; suggestion featured có thêm một scope value khác:
+A category context can both filter and boost. For example, all eligible suggestions carry the base scope, while featured suggestions carry an extra scope value:
 
 ```json
 {
@@ -368,7 +367,7 @@ Context category có thể vừa lọc vừa boost. Ví dụ, mọi suggestion h
 }
 ```
 
-Query có thể yêu cầu scope cơ bản và boost scope featured:
+A query can request the base scope and boost the featured scope:
 
 ```http
 POST /catalog_suggest_lab/_search
@@ -397,17 +396,17 @@ POST /catalog_suggest_lab/_search
 }
 ```
 
-Hai giá trị trong query vẫn là disjunction. Mọi suggestion có scope cơ bản đều đủ điều kiện; suggestion featured còn match scope thứ hai nên được boost thêm.
+Both values in the query remain a disjunction. Every suggestion with the base scope qualifies; featured suggestions also match the second scope and receive an extra boost.
 
-Nếu một suggestion entry khớp nhiều contexts, Elasticsearch dùng **điểm cao nhất** trong các context match, không cộng dồn tất cả boost. Context boost được nhân với suggestion weight. Ví dụ weight 90 và boost 2 tạo điểm theo context đó là 180.
+If a suggestion entry matches multiple contexts, Elasticsearch takes the **highest score** among matching contexts rather than summing all boosts. The context boost multiplies the suggestion `weight`. For example, weight 90 and boost 2 yield a score of 180 for that context.
 
-Không nên thêm một context boost lớn chỉ để bù cho dữ liệu popularity sai. Hãy kiểm soát cả weight và boost trong cùng một thang điểm, rồi đánh giá thứ tự thực tế.
+Do not add a huge context boost solely to patch faulty popularity data. Keep both `weight` and `boost` on a calibrated scale and evaluate the resulting order.
 
-### 7.1. Category context cho loại nội dung
+### 7.1. Category Context for Content Types
 
-Một use case khác là gợi ý nhiều loại nội dung như sản phẩm, danh mục và thương hiệu. Có thể dùng category context `kind` để filter/boost loại:
+Another use case is suggesting multiple entity types such as products, categories, and brands. You can use a `category` context `kind` to filter/boost by type:
 
-Đây là context thứ hai trong một mapping khác; cần khai báo `kind` dưới `suggest.contexts` và index các giá trị tương ứng trước khi dùng query minh họa.
+This is a second context in a different mapping; `kind` must be declared under `suggest.contexts` and indexed with matching values before using this illustrative query.
 
 ```json
 {
@@ -420,24 +419,24 @@ Một use case khác là gợi ý nhiều loại nội dung như sản phẩm, d
 }
 ```
 
-Nếu cùng một context có nhiều giá trị, chúng được hợp nhất theo OR. Nếu cần điều kiện “tenant A AND active AND brand”, không gửi ba context value rời; dùng composite scope cho điều kiện bắt buộc và dành context boost riêng cho tín hiệu xếp hạng đã được thiết kế rõ.
+Multiple values inside the same context combine via OR. If you need “tenant A AND active AND brand”, do not pass three separate context values; use a composite scope for mandatory conditions and reserve context boosts for well-designed ranking signals.
 
-## 8. Khi cần bool filter thực sự: search_as_you_type
+## 8. When True `bool` Filters Are Needed: `search_as_you_type`
 
-Completion context chỉ hỗ trợ category và geo context. Nó không phải một bộ lọc tùy ý có thể áp dụng trực tiếp mọi điều kiện `term`, `range`, `exists`, nested hoặc permission query.
+Completion contexts support only `category` and `geo` contexts. They are not an arbitrary filter capable of directly evaluating `term`, `range`, `exists`, `nested`, or permission queries.
 
-Nếu cần lọc nhiều điều kiện nghiệp vụ thay đổi theo request, dùng `search_as_you_type` và Query DSL.
+When filtering requires multiple dynamic business rules per request, use `search_as_you_type` and Query DSL.
 
-Trong một request `_search` có cả `query` và `suggest`, bool query quyết định các document trong `hits`; completion options được tính theo prefix và contexts của suggester. Không giả định `bool.filter` sẽ tự lọc các completion options.
+In a `_search` request containing both `query` and `suggest`, the `bool` query selects documents in `hits`; completion options are evaluated solely from the suggester's `prefix` and `contexts`. Do not assume `bool.filter` automatically filters completion options.
 
-Field `title` trong mapping lab đã tự tạo các subfields:
+The `title` field in the lab mapping already created subfields:
 
 - `title`
 - `title._2gram`
 - `title._3gram`
 - `title._index_prefix`
 
-Query thường dùng là `multi_match` với `type: bool_prefix`:
+The standard query is `multi_match` with `type: bool_prefix`:
 
 ```http
 GET /catalog_suggest_lab/_search
@@ -496,20 +495,20 @@ GET /catalog_suggest_lab/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `must` yêu cầu text match và đóng góp relevance score.
-- `filter` áp dụng điều kiện bắt buộc nhưng không cộng score.
-- `should` boost featured/category nếu document thỏa.
-- `minimum_should_match: 0` giữ các `should` là tín hiệu tăng điểm tùy chọn.
+- `must` requires text matching and contributes relevance score.
+- `filter` enforces mandatory conditions without adding to score.
+- `should` boosts featured/category matches when satisfied.
+- `minimum_should_match: 0` keeps `should` clauses as optional score boosts.
 
-Khi bool query đã có `must` hoặc `filter`, `should` mặc định là optional nếu không đặt `minimum_should_match`. Ghi rõ `0` giúp người đọc hiểu đây là boost chứ không phải điều kiện bắt buộc.
+When a `bool` query already has `must` or `filter`, `should` defaults to optional unless `minimum_should_match` is set. Writing `0` explicitly makes clear to readers that these are boosts rather than mandatory conditions.
 
-`bool_prefix` có thể match các query terms theo thứ tự khác nhau, nhưng các shingle subfields làm document chứa terms theo đúng thứ tự được xếp cao hơn. Nếu cần phrase prefix nghiêm ngặt, cân nhắc `match_phrase_prefix`, nhưng phrase query có thể tốn kém hơn.
+`bool_prefix` can match query terms out of order, though shingle subfields rank documents with ordered terms higher. If strict phrase prefix order is needed, consider `match_phrase_prefix`, noting that phrase queries can be more expensive.
 
-### 8.1. Kết hợp popularity bằng function_score
+### 8.1. Incorporating Popularity with `function_score`
 
-Nếu popularity là tín hiệu số liên tục, có thể dùng `function_score` với `field_value_factor`. Ví dụ chỉ tính trên tập document đã lọc:
+If `popularity` is a continuous numeric signal, you can use `function_score` with `field_value_factor`, evaluated only over filtered documents:
 
 ```http
 GET /catalog_suggest_lab/_search
@@ -567,17 +566,17 @@ GET /catalog_suggest_lab/_search
 }
 ```
 
-- `field_value_factor` đọc popularity, nhân factor và áp dụng `log1p`.
-- Function `weight` chỉ áp dụng cho document khớp filter featured.
-- `score_mode: sum` kết hợp điểm của các functions.
-- `boost_mode: sum` cộng function score vào query score.
-- `max_boost` giới hạn điểm tối đa từ các functions.
+- `field_value_factor` reads `popularity`, multiplies by `factor`, and applies `log1p`.
+- The `weight` function applies only to documents matching the `is_featured` filter.
+- `score_mode: sum` sums the function scores.
+- `boost_mode: sum` adds the function score to the query score.
+- `max_boost` caps the maximum contribution from functions.
 
-`popularity` phải là số không âm phù hợp với phép `log1p`. Điều chỉnh factor, weight và max_boost trên tập dữ liệu thực; đừng mặc định popularity có cùng thang điểm với BM25.
+`popularity` must be non-negative to suit `log1p`. Tune `factor`, `weight`, and `max_boost` on real data; never assume `popularity` sits on the same scale as BM25.
 
-## 9. Loại gợi ý trùng bằng skip_duplicates
+## 9. Removing Duplicate Suggestions with `skip_duplicates`
 
-Completion suggester có tham số `skip_duplicates`. Mặc định là `false`. Khi bật `true`, Elasticsearch lọc những suggestion trùng nhau xuất phát từ các document khác nhau:
+The completion suggester offers a `skip_duplicates` parameter, defaulting to `false`. Setting it to `true` filters out duplicate suggestions originating from different documents:
 
 ```http
 POST /catalog_suggest_lab/_search
@@ -605,26 +604,26 @@ POST /catalog_suggest_lab/_search
 }
 ```
 
-Trong dữ liệu lab, `p1` và `p3` cùng có input “Tai nghe Sony WH-1000XM5”. `skip_duplicates: true` giúp không trả nhiều option cùng text từ các document đó.
+In the lab data, `p1` and `p3` both have input “Tai nghe Sony WH-1000XM5”. `skip_duplicates: true` prevents returning multiple options with identical text from those documents.
 
-### 9.1. Chi phí của skip_duplicates
+### 9.1. Cost of `skip_duplicates`
 
-Để tìm đủ top N suggestion không trùng, Elasticsearch có thể phải duyệt nhiều candidate hơn. Tài liệu Elastic cảnh báo `skip_duplicates: true` có thể làm truy vấn chậm hơn.
+To collect top N non-duplicate suggestions, Elasticsearch may need to inspect more candidates. Elastic documentation notes that `skip_duplicates: true` can slow down queries.
 
-Vì vậy:
+Therefore:
 
-- Dùng khi UI thực sự cần danh sách text duy nhất.
-- Không bật mặc định cho mọi truy vấn nếu dữ liệu ít trùng.
-- Đo latency khi tăng size và số lượng document có cùng input.
-- Chủ động chuẩn hóa và hợp nhất dữ liệu ở tầng ingest để giảm trùng từ gốc.
+- Enable it only when the UI genuinely requires unique suggestion text.
+- Do not enable it by default on all queries if data has minimal duplication.
+- Measure latency as `size` and the number of documents sharing inputs grow.
+- Proactively normalize and consolidate data during ingestion to reduce duplicates at the source.
 
-`skip_duplicates` xử lý trùng text suggestion trong completion result. Nó không biết hai tên khác nhau có cùng đại diện cho một sản phẩm hay không. Ví dụ “Sony WH-1000XM5” và “Tai nghe Sony WH-1000XM5” có thể cùng một `canonical_key` nhưng vẫn là hai text khác nhau.
+`skip_duplicates` deduplicates suggestion text in completion results. It cannot tell whether two differently worded names represent the same product—for example, “Sony WH-1000XM5” and “Tai nghe Sony WH-1000XM5” share `canonical_key` yet remain two distinct strings.
 
-## 10. Dùng canonical key và collapse cho kết quả query
+## 10. Using Canonical Keys and `collapse` for Query Results
 
-Với search-as-you-type, mỗi document là một hit bình thường. Nếu nhiều document đại diện cùng một gợi ý, có thể dùng `collapse` trên field keyword một giá trị.
+With `search_as_you_type`, every document is a standard hit. If multiple documents represent the same suggestion, use `collapse` on a single-valued `keyword` field.
 
-Mapping đã có `canonical_key` kiểu keyword. Query:
+The mapping already defines `canonical_key` as `keyword`. Query:
 
 ```http
 GET /catalog_suggest_lab/_search
@@ -670,18 +669,18 @@ GET /catalog_suggest_lab/_search
 }
 ```
 
-Elasticsearch chọn document được xếp hạng cao nhất cho mỗi `canonical_key`. Nhờ đó hai bản ghi có cùng key chỉ còn một đại diện trong top hits.
+Elasticsearch picks the highest-ranked document for each `canonical_key`. Thus, two records sharing a key yield only one representative in the top hits.
 
-Điều kiện của collapse:
+Requirements for `collapse`:
 
-- Field phải là `keyword` hoặc numeric.
-- Field phải có `doc_values`.
-- Field dùng để collapse phải là một giá trị đơn trên mỗi document.
-- Collapse chỉ tác động lên top hits; aggregation và total hit count không trở thành số nhóm duy nhất.
+- The field must be `keyword` or numeric.
+- The field must have `doc_values`.
+- The collapse field must be single-valued per document.
+- `collapse` affects only top hits; aggregations and total hit counts do not turn into unique group counts.
 
-Khi sort theo `_score` rồi popularity, document đại diện của mỗi nhóm được chọn theo thứ tự sort đó. Nếu muốn giữ đại diện mới nhất, có thể sort theo timestamp trước, nhưng phải xác định rõ mục tiêu ranking.
+Sorting by `_score` then `popularity` picks each group's representative in that sort order. If you prefer keeping the newest representative, sort by timestamp first, ensuring the ranking goal is clear.
 
-### 10.1. Canonical key khác display text
+### 10.1. Canonical Key vs. Display Text
 
 | Display text | Canonical key |
 |---|---|
@@ -690,18 +689,18 @@ Khi sort theo `_score` rồi popularity, document đại diện của mỗi nhó
 | WH1000XM5 | `product:sku-1001` |
 | Tai nghe Sony WH-1000XM4 | `product:sku-1004` |
 
-Nếu mục tiêu là loại nhiều cách viết của cùng một sản phẩm, gộp theo canonical key. Nếu mục tiêu là loại hai suggestion có cùng text, dùng `skip_duplicates` hoặc canonical text key.
+If the goal is collapsing multiple phrasings of the same product, deduplicate by canonical key. If the goal is removing two suggestions with identical text, use `skip_duplicates` or a canonical text key.
 
-Không xóa dấu tiếng Việt một cách mù quáng để tạo canonical key. “ma” và “má” có thể là hai từ khác nhau. Nên dùng Unicode normalization, chuẩn hóa khoảng trắng/case theo locale và alias được xác nhận từ nghiệp vụ. Canonical ID của entity thường đáng tin cậy hơn việc suy ra cùng thực thể chỉ từ chuỗi.
+Never strip Vietnamese diacritics blindly to build canonical keys. “ma” and “má” are distinct words. Use Unicode normalization, locale-aware whitespace/case normalization, and business-verified aliases. An entity's canonical ID is far more reliable than inferring identity solely from text strings.
 
-## 11. Gộp completion và full-text suggestions
+## 11. Merging Completion and Full-Text Suggestions
 
-Một API có thể dùng hai nguồn:
+An API can combine two sources:
 
-1. Completion suggester trả các gợi ý điều hướng phổ biến, đã có weight/context.
-2. Search-as-you-type trả kết quả văn bản động với bool filters đầy đủ.
+1. Completion suggester returning popular navigational suggestions with weights/contexts.
+2. `search_as_you_type` returning dynamic text matches with full `bool` filters.
 
-Hai nguồn có cấu trúc response khác nhau. Backend cần chuẩn hóa thành DTO chung trước khi trả frontend:
+The two sources have different response structures. The backend must normalize them into a shared DTO before returning to the frontend:
 
 ```json
 {
@@ -724,35 +723,35 @@ Hai nguồn có cấu trúc response khác nhau. Backend cần chuẩn hóa thà
 }
 ```
 
-Quy trình gộp:
+Merging workflow:
 
-1. Chạy completion với prefix, business scope và giới hạn size nhỏ.
-2. Chạy search-as-you-type nếu cần match giữa chuỗi hoặc filter phức tạp.
-3. Chuyển mỗi kết quả về cùng DTO, mang theo `canonical_key`.
-4. Gộp theo canonical key hoặc entity ID.
-5. Nếu cùng một key xuất hiện ở nhiều nguồn, chọn đại diện theo quy tắc ưu tiên rõ ràng.
-6. Nếu hai nguồn có score khác thang đo, không so sánh raw score một cách máy móc.
-7. Áp dụng một business ranking cuối cùng đã chuẩn hóa, rồi cắt top N.
+1. Run completion with the prefix, business scope, and a small `size`.
+2. Run `search_as_you_type` when mid-string matching or complex filters are needed.
+3. Convert every result into the common DTO carrying `canonical_key`.
+4. Merge by canonical key or entity ID.
+5. If the same key appears from multiple sources, choose the representative via explicit priority rules.
+6. When two sources use different score scales, never compare raw scores directly.
+7. Apply a final normalized business ranking, then truncate to top N.
 
-Ví dụ có thể ưu tiên completion exact-prefix cho vài vị trí đầu, sau đó bổ sung kết quả full-text. Nếu cần trộn ranking chính xác giữa nhiều retrievers, hãy dùng phương pháp ranking/normalization phù hợp thay vì cộng trực tiếp completion weight với BM25 score.
+For instance, you can place exact-prefix completion results in the first few slots and backfill with full-text results. If blending scores across retrievers accurately is required, use proper score normalization/ranking methods instead of adding completion weights directly to BM25 scores.
 
-## 12. Analyzer và ngôn ngữ tiếng Việt
+## 12. Analyzers and Vietnamese Language Handling
 
-Gợi ý tiếng Việt cần kiểm tra kỹ cách analyzer xử lý dấu, chữ hoa/thường, dấu câu và khoảng trắng.
+Vietnamese suggestions require careful inspection of how analyzers handle diacritics, casing, punctuation, and whitespace.
 
-Completion field mặc định dùng analyzer `simple`. Analyzer này có hành vi chuẩn hóa cơ bản, nhưng không tự hiểu toàn bộ đặc điểm ngôn ngữ tiếng Việt hoặc alias nghiệp vụ. Search-as-you-type mặc định dùng analyzer của index, thường là standard nếu không cấu hình khác.
+`completion` fields default to the `simple` analyzer. It performs basic normalization, but does not automatically understand all Vietnamese linguistic rules or business aliases. `search_as_you_type` defaults to the index analyzer, usually `standard` unless configured otherwise.
 
-Khuyến nghị:
+Recommendations:
 
-- Giữ text hiển thị có dấu chính xác.
-- Xác định rõ có chấp nhận query không dấu hay không.
-- Nếu hỗ trợ alias không dấu, index thêm input/field alias đã chuẩn hóa thay vì sửa text hiển thị.
-- Kiểm tra token bằng `_analyze` với cả từ có dấu và không dấu.
-- Kiểm tra các trường hợp viết hoa, dấu gạch nối, model code và ký tự đặc biệt.
-- Dùng cùng logic chuẩn hóa khi index và query để tránh mismatch.
-- Không loại dấu làm canonical key nếu việc đó gộp nhầm các từ khác nghĩa.
+- Keep display text accurately accented.
+- Decide explicitly whether unaccented queries are supported.
+- If supporting unaccented aliases, index normalized alias inputs/fields rather than altering display text.
+- Inspect tokens with `_analyze` for both accented and unaccented words.
+- Test uppercase/lowercase, hyphens, model codes, and special characters.
+- Apply identical normalization logic at index and query time to avoid mismatches.
+- Never strip diacritics as a canonical key if it conflates words with different meanings.
 
-Ví dụ kiểm tra analyzer:
+Example analyzer check:
 
 ```http
 POST /catalog_suggest_lab/_analyze
@@ -762,50 +761,50 @@ POST /catalog_suggest_lab/_analyze
 }
 ```
 
-Kết quả phụ thuộc analyzer thực tế của mapping. Không suy luận token chỉ từ cách hiển thị chuỗi.
+Output depends on the mapping's actual analyzer. Never infer tokens solely from how a string looks.
 
-## 13. Hiệu năng và vận hành
+## 13. Performance and Operations
 
-### 13.1. Completion index nằm trong memory
+### 13.1. Completion Index Lives in Memory
 
-Completion suggester dùng cấu trúc dữ liệu tối ưu lookup và lưu trong memory. Điều này đem lại tốc độ tốt nhưng làm tăng yêu cầu heap khi số lượng input/context lớn.
+The completion suggester uses a lookup-optimized structure stored in memory. This yields fast lookups while increasing heap requirements as inputs and contexts grow.
 
-- Chỉ index những input thực sự hữu ích cho autocomplete.
-- Giới hạn số alias/input trên mỗi document.
-- Giới hạn `max_input_length` theo nội dung nghiệp vụ.
-- Theo dõi completion field size qua index statistics.
-- Context mapping làm tăng index size; một completion field hỗ trợ tối đa 10 context mappings, vì vậy không tạo quá nhiều context dimensions nếu không cần.
-- Completion query trên nhiều shard cần giai đoạn fetch kết quả từ shard; một index một shard có thể nhanh hơn trong một số trường hợp, nhưng không nên ép mọi dữ liệu vào một shard nếu shard đó gây áp lực heap.
+- Index only inputs genuinely useful for autocomplete.
+- Cap the number of aliases/inputs per document.
+- Set `max_input_length` according to business content.
+- Monitor completion field size via index stats.
+- Context mappings increase index size; a single `completion` field supports at most 10 context mappings, so avoid unnecessary context dimensions.
+- Multi-shard completion queries require a fetch phase across shards; a single-shard index can be faster in some cases, though never force all data onto one shard if it risks heap exhaustion.
 
-### 13.2. Search-as-you-type cũng có chi phí index
+### 13.2. `search_as_you_type` Also Has Index Costs
 
-`search_as_you_type` tạo các subfields shingle và prefix. Tăng `max_shingle_size` có thể cải thiện match với nhiều từ liên tiếp nhưng cũng làm index lớn hơn. Mặc định thường đủ cho phần lớn use case.
+`search_as_you_type` generates shingle and prefix subfields. Raising `max_shingle_size` improves multi-word sequence matching but enlarges the index. The default is usually sufficient for most use cases.
 
-### 13.3. Debounce và giới hạn truy vấn từ client
+### 13.3. Debouncing and Client-Side Query Limits
 
-Không gửi request cho mọi phím bấm nếu người dùng nhập rất nhanh. Ở frontend/backend:
+Avoid firing a request on every keystroke when users type rapidly. On the frontend/backend:
 
-- Debounce input trong một khoảng ngắn phù hợp UX.
-- Không truy vấn khi input quá ngắn, trừ khi nghiệp vụ cần.
-- Giới hạn số suggestion trả về.
-- Hủy request cũ khi có input mới.
-- Chỉ render response thuộc request mới nhất.
-- Cache các prefix phổ biến trong thời gian ngắn nếu dữ liệu cho phép.
-- Theo dõi latency p50/p95/p99, request rate, heap, query rejection và response size.
+- Debounce inputs over a short interval suited to UX.
+- Skip querying when the input is too short unless required by the product.
+- Cap the number of returned suggestions.
+- Cancel prior in-flight requests when new input arrives.
+- Render only responses belonging to the latest request.
+- Short-term cache popular prefixes where data permits.
+- Monitor p50/p95/p99 latency, request rate, heap, query rejections, and response sizes.
 
-### 13.4. Refresh và cập nhật gợi ý
+### 13.4. Refresh and Suggestion Updates
 
-Completion suggestions là near-real-time. Sau khi index/update document, gợi ý mới chỉ xuất hiện sau refresh. Không dùng `refresh=true` cho từng document production nếu không có yêu cầu tức thời; cân nhắc refresh interval và batch indexing.
+Completion suggestions are near real-time. After indexing/updating documents, new suggestions appear only after a refresh. Avoid `refresh=true` on individual production writes unless immediate visibility is mandatory; tune refresh intervals and batch indexing.
 
-Khi trạng thái active, visibility hoặc stock thay đổi, cập nhật cả document và context field tương ứng. Nếu context còn giá trị cũ, suggestion có thể tiếp tục xuất hiện cho đến khi update được refresh.
+When active status, visibility, or stock changes, update both the document and its context field. If stale context values persist, outdated suggestions continue appearing until updated and refreshed.
 
-## 14. Tích hợp Java và Spring Boot
+## 14. Java and Spring Boot Integration
 
-Có thể gọi Search API qua Elasticsearch Java API Client hoặc HTTP client hiện có. Ví dụ dưới đây dùng Spring WebClient và Jackson để gửi request completion; cách này giữ nguyên cấu trúc JSON của Search API.
+You can call the Search API via the Elasticsearch Java API Client or an existing HTTP client. The example below uses Spring `WebClient` and Jackson to send completion requests while keeping the Search API JSON structure intact.
 
-Ví dụ dùng Java text blocks (Java 15 trở lên); dự án Spring Boot hiện đại thường dùng Java 17 trở lên.
+The example uses Java text blocks (Java 15+); modern Spring Boot projects typically target Java 17 or newer.
 
-### 14.1. Gửi completion suggestion
+### 14.1. Sending Completion Suggestions
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -849,11 +848,11 @@ Mono<JsonNode> response = elasticsearch.post()
     .bodyToMono(JsonNode.class);
 ```
 
-Trong ứng dụng thật, `shop-42` phải được backend lấy từ principal/session đã xác thực, không lấy tùy ý từ request body của browser. Đồng thời cấu hình TLS, credentials và timeout phù hợp với môi trường triển khai.
+In production applications, the backend must resolve `shop-42` from the authenticated principal/session, never from browser request payloads. Also configure TLS, credentials, and timeouts appropriate for your deployment environment.
 
-### 14.2. Đọc options và gộp theo canonical key
+### 14.2. Reading Options and Merging by Canonical Key
 
-Response completion nằm dưới `suggest.product_suggest[0].options`. Có thể chuẩn hóa và gộp theo canonical key:
+The completion response sits under `suggest.product_suggest[0].options`. You can normalize and deduplicate by canonical key:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -877,15 +876,15 @@ response.subscribe(responseNode -> {
             unique.putIfAbsent(canonicalKey, option);
         }
     }
-    // Chuyển unique.values() thành DTO để trả về tầng gọi.
+    // Convert unique.values() into DTOs to return to the caller.
 });
 ```
 
-`LinkedHashMap` giữ thứ tự option đầu tiên từ Elasticsearch. Nếu cùng key xuất hiện từ nhiều nguồn hoặc nhiều bản ghi có điểm khác nhau, hãy chọn đại diện bằng một comparator nghiệp vụ thay vì luôn giữ phần tử đầu tiên.
+`LinkedHashMap` preserves Elasticsearch's first-seen option order. If the same key arrives from multiple sources or records with differing scores, select the representative with a business comparator rather than always keeping the first item.
 
-### 14.3. Dùng Search-as-you-type với bool filters
+### 14.3. Using `search_as_you_type` with `bool` Filters
 
-Khi điều kiện nghiệp vụ cần bool semantics đầy đủ, backend có thể gửi Query DSL:
+When business conditions require full `bool` semantics, the backend can send Query DSL:
 
 ```java
 JsonNode filteredQuery = objectMapper.readTree("""
@@ -921,107 +920,107 @@ JsonNode filteredQuery = objectMapper.readTree("""
 """);
 ```
 
-Có thể gửi `filteredQuery` bằng cùng WebClient. DTO response của query hits khác với completion options; nên map cả hai về một DTO nghiệp vụ chung ở service layer.
+`filteredQuery` can be sent via the same `WebClient`. Response DTOs for query hits differ from completion options; map both to a unified business DTO in the service layer.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Gợi ý popularity cao luôn đứng đầu dù không phù hợp | Weight quá lớn hoặc input không được chuẩn hóa | Giới hạn weight, kiểm tra prefix và đo ranking |
-| Completion trả sản phẩm inactive | Không index/update business scope đúng | Tạo scope từ trạng thái hợp lệ và cập nhật khi trạng thái đổi |
-| Tenant khác xuất hiện trong gợi ý | Backend dùng context do client tự gửi hoặc scope index sai | Lấy tenant từ principal, kiểm tra scope và quyền index |
-| `bool.filter` không lọc completion options | Completion suggester có candidate/context flow riêng | Dùng context hoặc search-as-you-type query |
-| Gửi nhiều context values nhưng kết quả quá rộng | Các giá trị trong một category context được kết hợp OR | Dùng composite context cho điều kiện AND |
-| Featured boost không có tác dụng như mong đợi | Context không được index hoặc query context sai tên/giá trị | Kiểm tra mapping, document context và query |
-| Gợi ý bị lặp cùng text | `skip_duplicates` mặc định false | Bật `skip_duplicates` hoặc chuẩn hóa dữ liệu đầu vào |
-| Vẫn thấy cùng sản phẩm với hai tên khác nhau | Text khác nhau nhưng cùng entity | Gộp bằng canonical key/entity ID ở ingest hoặc application |
-| `skip_duplicates` làm latency tăng | Elasticsearch phải duyệt thêm candidate | Giảm size, giảm dữ liệu trùng và benchmark |
-| Collapse báo lỗi mapping | Field không phải keyword/numeric, multi-valued hoặc không có doc values | Dùng single-valued keyword/numeric field có doc values |
-| Collapse trả total hits lớn hơn số item | Total hits không tính số group duy nhất | Không dùng total hits làm số canonical suggestions |
-| Search-as-you-type không match giữa cụm từ | Query sai type hoặc thiếu subfields | Dùng `multi_match` type `bool_prefix` trên root và shingle fields |
-| Alias không dấu không match | Analyzer/index alias không nhất quán | Chuẩn hóa cả lúc index và query; kiểm tra `_analyze` |
-| Gợi ý mới chưa xuất hiện | Chưa refresh index | Kiểm tra refresh interval và ingestion policy |
-| Completion heap tăng | Quá nhiều input, context hoặc dữ liệu | Theo dõi completion size, giảm alias/context và phân vùng dữ liệu |
+| High-popularity suggestions always top irrelevant prefixes | Weight too high or unnormalized input | Clamp weights, check prefixes, and evaluate ranking |
+| Completion returns inactive products | Business scope not indexed/updated properly | Build scope from valid states and update when status changes |
+| Another tenant appears in suggestions | Backend used client-sent context or wrong index scope | Derive tenant from principal; verify scope and index permissions |
+| `bool.filter` does not filter completion options | Completion suggester has its own candidate/context flow | Use contexts or a `search_as_you_type` query |
+| Passing multiple context values gives overly broad results | Values within one category context combine via OR | Use composite contexts for AND conditions |
+| Featured boost has no effect | Context missing from index or query uses wrong name/value | Check mapping, document contexts, and query |
+| Duplicate suggestions with identical text | `skip_duplicates` defaults to `false` | Enable `skip_duplicates` or normalize input data |
+| Same product appears under two names | Different texts share the same entity | Deduplicate by canonical key/entity ID at ingest or application |
+| `skip_duplicates` increases latency | Elasticsearch inspects more candidates | Reduce `size`, minimize duplicate data, and benchmark |
+| `collapse` throws mapping error | Field is not `keyword`/numeric, is multi-valued, or lacks `doc_values` | Use a single-valued `keyword`/numeric field with `doc_values` |
+| `collapse` reports total hits larger than returned items | Total hits do not reflect unique group count | Do not use total hits as the count of canonical suggestions |
+| `search_as_you_type` misses mid-phrase matches | Wrong query type or missing subfields | Use `multi_match` type `bool_prefix` across root and shingle fields |
+| Unaccented aliases fail to match | Inconsistent analyzer/index aliases | Normalize at both index and query time; check `_analyze` |
+| New suggestions do not appear yet | Index not refreshed | Check refresh interval and ingestion policy |
+| Completion heap increases | Too many inputs, contexts, or documents | Monitor completion size, trim aliases/contexts, and partition data |
 
-### 15.1. Checklist kiểm tra ranking
+### 15.1. Ranking Verification Checklist
 
-1. Kiểm tra input gợi ý và weight thực tế đã index.
-2. Kiểm tra business scope được tạo từ đúng tenant/locale/status.
-3. Xác nhận query gửi đúng context name và context value.
-4. Kiểm tra context boost có match hay không.
-5. So sánh completion `_score` với weight đã index.
-6. Với query-based suggestions, kiểm tra `must`, `filter`, `should`, `minimum_should_match`.
-7. Dùng `_explain` cho một document cụ thể nếu cần hiểu scoring full-text.
-8. Kiểm tra canonical key và duplicate policy.
-9. Đo latency khi bật `skip_duplicates` hoặc collapse.
-10. Kiểm thử với nhiều trạng thái: active, inactive, in-stock, out-of-stock và nhiều tenant.
+1. Verify indexed suggestion inputs and actual weights.
+2. Verify business scope is built from the right tenant/locale/status.
+3. Confirm the query passes the right context name and value.
+4. Check whether context boosts match.
+5. Compare completion `_score` against indexed weights.
+6. For query-based suggestions, inspect `must`, `filter`, `should`, and `minimum_should_match`.
+7. Use `_explain` on a specific document to inspect full-text scoring.
+8. Verify canonical keys and deduplication rules.
+9. Measure latency with `skip_duplicates` or `collapse` enabled.
+10. Test across states: active, inactive, in-stock, out-of-stock, and multiple tenants.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Completion suggester phù hợp với trường hợp nào?  
-*Đáp án:* Gợi ý tiền tố nhanh để điều hướng đến những lựa chọn đã được index.
+**Question 1.** What scenario suits the Completion suggester?  
+*Answer:* Fast prefix suggestions for navigating to indexed choices.
 
-**Câu 2.** Weight của completion suggestion có ý nghĩa gì?  
-*Đáp án:* Số nguyên dương được index cùng input và dùng để xếp hạng suggestion.
+**Question 2.** What does `weight` mean on a completion suggestion?  
+*Answer:* A positive integer indexed alongside the input and used to rank suggestions.
 
-**Câu 3.** Context suggester hỗ trợ những loại context nào?  
-*Đáp án:* `category` và `geo`.
+**Question 3.** Which context types does the Context suggester support?  
+*Answer:* `category` and `geo`.
 
-**Câu 4.** Category context có thể vừa lọc vừa boost không?  
-*Đáp án:* Có. Query context có thể dùng giá trị context và boost tương ứng.
+**Question 4.** Can a category context both filter and boost?  
+*Answer:* Yes. Query contexts can supply context values and corresponding boosts.
 
-**Câu 5.** Nhiều category values trong cùng context được kết hợp thế nào?  
-*Đáp án:* Theo OR/disjunction; suggestion khớp nếu có ít nhất một giá trị context phù hợp.
+**Question 5.** How are multiple category values in the same context combined?  
+*Answer:* By OR/disjunction; a suggestion matches if it has at least one matching context value.
 
-**Câu 6.** Nếu cần tenant AND active AND in-stock trong completion context thì làm thế nào?  
-*Đáp án:* Có thể mã hóa tổ hợp thành một composite category context value và backend tự tạo giá trị query; nếu điều kiện phức tạp/động, dùng bool filter trong Search API.
+**Question 6.** How do you enforce `tenant AND active AND in-stock` in completion contexts?  
+*Answer:* Encode the combination as a composite category context value generated by the backend; if conditions are complex/dynamic, use `bool` filters in the Search API.
 
-**Câu 7.** Context boost được kết hợp với weight ra sao?  
-*Đáp án:* Boost nhân với suggestion weight. Nếu một entry match nhiều contexts, điểm cuối lấy mức cao nhất trong các context match.
+**Question 7.** How does context boost combine with weight?  
+*Answer:* Boost multiplies the suggestion weight. If an entry matches multiple contexts, the final score takes the highest score among matching contexts.
 
-**Câu 8.** `skip_duplicates` mặc định bật hay tắt?  
-*Đáp án:* Tắt (`false`).
+**Question 8.** Is `skip_duplicates` enabled or disabled by default?  
+*Answer:* Disabled (`false`).
 
-**Câu 9.** Bật `skip_duplicates` có thể ảnh hưởng gì đến hiệu năng?  
-*Đáp án:* Có thể làm chậm search vì Elasticsearch phải duyệt thêm candidates để tìm đủ top N không trùng.
+**Question 9.** How can enabling `skip_duplicates` affect performance?  
+*Answer:* It can slow down search because Elasticsearch must examine extra candidates to find top N unique items.
 
-**Câu 10.** `skip_duplicates` có gộp hai alias khác text nhưng cùng một sản phẩm không?  
-*Đáp án:* Không bảo đảm. Dùng canonical key/entity ID để gộp cùng thực thể.
+**Question 10.** Does `skip_duplicates` merge two differently worded aliases for the same product?  
+*Answer:* Not guaranteed. Use a canonical key/entity ID to merge identical entities.
 
-**Câu 11.** `collapse` cần field có kiểu gì?  
-*Đáp án:* Một field đơn kiểu keyword hoặc numeric, có doc values.
+**Question 11.** What field types does `collapse` require?  
+*Answer:* A single-valued `keyword` or numeric field with `doc_values`.
 
-**Câu 12.** Collapse có làm total hits trở thành số nhóm duy nhất không?  
-*Đáp án:* Không. Total hits vẫn phản ánh số document khớp trước khi collapse.
+**Question 12.** Does `collapse` change total hits to the number of unique groups?  
+*Answer:* No. Total hits still reflect the number of matching documents before collapsing.
 
-**Câu 13.** `search_as_you_type` thường được query bằng kiểu nào?  
-*Đáp án:* `multi_match` với `type: bool_prefix` trên root field và shingle subfields.
+**Question 13.** Which query type typically queries `search_as_you_type`?  
+*Answer:* `multi_match` with `type: bool_prefix` on the root field and shingle subfields.
 
-**Câu 14.** Tại sao `bool.filter` không ảnh hưởng relevance score?  
-*Đáp án:* Filter context chỉ quyết định document có được giữ hay không; score được tính từ các scoring clauses.
+**Question 14.** Why does `bool.filter` not affect relevance scores?  
+*Answer:* Filter context only decides whether a document is kept; scores come from scoring clauses.
 
-**Câu 15.** Vì sao không nên lấy tenant ID trực tiếp từ client để tạo scope?  
-*Đáp án:* Người dùng có thể thay đổi giá trị gửi lên; backend phải lấy tenant từ danh tính đã xác thực để tránh lộ dữ liệu tenant khác.
+**Question 15.** Why should tenant IDs never come directly from the client to construct scopes?  
+*Answer:* Users can tamper with submitted values; the backend must derive the tenant from authenticated identity to prevent cross-tenant data leaks.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. [Suggester examples — completion, contexts và skip duplicates](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters).
-2. [Search-as-you-type field type — subfields và bool_prefix](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type).
-3. [Boolean query — must, should và filter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query).
-4. [Function score query — field_value_factor, score_mode và boost_mode](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score-query).
-5. [Collapse search results — nhóm kết quả theo field](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/collapse-search-results).
-6. [Multi-match query — field boosting và bool_prefix](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query).
-7. [Troubleshoot search relevance — kiểm tra boosting và explain](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-search-relevance).
+1. [Suggester examples — completion, contexts, and skip duplicates](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters).
+2. [Search-as-you-type field type — subfields and bool_prefix](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type).
+3. [Boolean query — must, should, and filter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query).
+4. [Function score query — field_value_factor, score_mode, and boost_mode](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-function-score-query).
+5. [Collapse search results — grouping results by field](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/collapse-search-results).
+6. [Multi-match query — field boosting and bool_prefix](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query).
+7. [Troubleshoot search relevance — inspecting boosting and explain](https://www.elastic.co/docs/troubleshoot/elasticsearch/troubleshooting-search-relevance).
 8. [Spring Data Elasticsearch Reference](https://docs.spring.io/spring-data/elasticsearch/reference/).
 
-Đối chiếu tài liệu theo đúng phiên bản Elasticsearch và Spring Data Elasticsearch đang sử dụng, đặc biệt là completion contexts, analyzer và Java API Client builders.
+Cross-check documentation for your exact Elasticsearch and Spring Data Elasticsearch versions, especially regarding completion contexts, analyzers, and Java API Client builders.
 
-## 18. Dọn dữ liệu lab
+## 18. Cleaning Up Lab Data
 
-Chỉ chạy lệnh xóa sau khi hoàn thành thực hành trên index lab riêng và không còn cần dữ liệu:
+Run the delete command only after finishing hands-on practice on your isolated lab index and confirming the data is no longer needed:
 
 ```http
 DELETE /catalog_suggest_lab
 ```
 
-Lệnh này xóa index và toàn bộ document bên trong. Không chạy trên production hoặc index dùng chung.
+This command deletes the index and all documents inside it. Never run it on production or shared indices.

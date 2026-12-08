@@ -1,28 +1,28 @@
-# Phân biệt mô hình bộ nhớ chung với mô hình phân tán
+# Shared-Memory vs. Distributed-Memory Models
 
-## 1. Câu hỏi cốt lõi của lập trình song song
+## 1. The Core Question of Parallel Programming
 
-Khi muốn giải một bài toán nhanh hơn bằng nhiều đơn vị tính toán, điều đầu tiên phải xác định không chỉ là “có bao nhiêu CPU” mà còn là **dữ liệu nằm ở đâu và các đơn vị tính toán trao đổi thông tin như thế nào**.
+When trying to solve a problem faster with multiple compute units, the first question is not merely "how many CPUs are available?" but **where data resides and how compute units exchange information**.
 
-Có hai mô hình nền tảng:
+There are two foundational models:
 
-1. **Bộ nhớ chung (shared-memory):** nhiều luồng hoặc đơn vị xử lý truy cập **cùng một không gian địa chỉ có thể chia sẻ**. Chúng có thể đọc cùng mảng và, nếu được phép, ghi vào cùng các vị trí. Trao đổi thông tin thông qua bộ nhớ cần các quy tắc đồng bộ.
-2. **Bộ nhớ phân tán (distributed-memory):** mỗi tiến trình/worker có **không gian bộ nhớ riêng**. Dữ liệu của worker khác không tự xuất hiện qua một phép đọc con trỏ thông thường; các worker trao đổi bằng **thông điệp, giao thức truyền dữ liệu hoặc các primitive giao tiếp tập thể**.
+1. **Shared-memory:** multiple threads or processing units access **the same shared address space**. They can read the same array and, if permitted, write to the same locations. Information exchange through memory requires synchronization rules.
+2. **Distributed-memory:** each process/worker has **its own private memory space**. Another worker's data is not directly reachable via a normal pointer dereference; workers communicate via **messages, data-transfer protocols, or collective communication primitives**.
 
-Tên gọi mô tả **mô hình truy cập bộ nhớ và giao tiếp**, không mặc định rằng shared-memory chỉ chạy trên một CPU hoặc distributed-memory nhất thiết phải chạy ở hai trung tâm dữ liệu khác nhau.
+The names describe **the memory-access and communication model**; they do not imply shared-memory runs only on a single CPU or distributed-memory must span separate data centers.
 
-Một ứng dụng có thể dùng **cả hai**: mỗi máy trong cluster có nhiều thread chung RAM, còn giữa các máy dùng mạng để trao đổi dữ liệu. Đây là thiết kế **hybrid parallelism**.
+An application can use **both**: each cluster machine runs multiple threads sharing RAM, while machines exchange data over the network. This is **hybrid parallelism**.
 
-### Hai câu hỏi để nhận diện nhanh
+### Two Quick Identifying Questions
 
-- **Một worker có thể đọc trực tiếp dữ liệu ở vùng nhớ của worker khác bằng cùng object reference không?** Nếu có, nó thuộc mô hình shared-memory ở mức đó; nếu không, thường cần truyền dữ liệu hay một dịch vụ trung gian.
-- **Một phép cập nhật của worker A có tự trở thành giá trị mà worker B có thể đọc qua cùng object không?** Với shared-memory, cần xét memory visibility và đồng bộ. Với distributed-memory, cần xét nội dung thông điệp, thứ tự nhận, replication và consistency.
+- **Can one worker read another worker's data directly using the same object reference?** If yes, it operates in the shared-memory model at that level; if not, it generally needs data transfer or an intermediary service.
+- **Does an update by worker A automatically become readable by worker B through the same object?** In shared-memory, examine memory visibility and synchronization. In distributed-memory, examine message payloads, delivery order, replication, and consistency.
 
-**Mục tiêu bài học:** hiểu sự khác biệt về không gian địa chỉ, truyền thông, đồng bộ, hiệu năng, chịu lỗi, nhất quán, khả năng mở rộng; biết chọn mô hình và viết được ví dụ Java 17 minh họa cả hai cách tổ chức phép tính song song.
+**Lesson objectives:** understand differences in address space, communication, synchronization, performance, fault tolerance, consistency, and scalability; know how to choose between models and write Java 17 examples illustrating both parallel organizations.
 
-## 2. Shared-memory: cùng địa chỉ, nhiều đơn vị thực thi
+## 2. Shared-Memory: One Address Space, Multiple Execution Units
 
-Trong ứng dụng Java truyền thống, nhiều `Thread` bên trong **cùng một JVM** có thể giữ tham chiếu tới **cùng một `int[]`, `List` hoặc object**.
+In a traditional Java application, multiple `Thread`s inside **a single JVM** can hold references to **the exact same `int[]`, `List`, or object**.
 
 ~~~text
                       ONE JVM / ONE ADDRESS SPACE
@@ -35,28 +35,28 @@ Thread C --------|                                  |
                  +----------------------------------+
 ~~~
 
-Ví dụ, ba thread cùng đọc mảng bất biến để tính tổng ba đoạn khác nhau. Không cần sao chép cả mảng cho mỗi thread. Nhưng nếu nhiều thread cùng sửa `counter`, ta phải xử lý **race conditions**.
+For example, three threads read an immutable array concurrently to sum three disjoint slices without copying the array per thread. Yet if multiple threads mutate `counter`, we must handle **race conditions**.
 
-### Các khái niệm cần phân biệt
+### Concepts to Distinguish
 
-- **Thread:** đơn vị thực thi; thread trong cùng process thường dùng chung không gian địa chỉ của process.
-- **Process:** một không gian địa chỉ riêng do hệ điều hành quản lý; hai process không tự chia sẻ mọi object trong heap.
-- **Core:** lõi xử lý vật lý hoặc logic, không đồng nghĩa với thread trong chương trình.
-- **Cache:** dữ liệu có thể nằm trong cache của từng core; vẫn phải tuân theo quy tắc coherence và memory model tương ứng.
-- **NUMA:** trên một máy nhiều socket, các core có thể nhìn thấy một không gian địa chỉ chung nhưng truy cập RAM cục bộ/xa có độ trễ khác nhau.
+- **Thread:** unit of execution; threads in the same process generally share the process's address space.
+- **Process:** an isolated OS-managed address space; two processes do not automatically share heap objects.
+- **Core:** physical or logical processing core, distinct from software threads.
+- **Cache:** data may sit in per-core caches, governed by hardware coherence and language memory models.
+- **NUMA:** on multi-socket machines, cores see one shared address space yet pay different latencies for local vs. remote RAM.
 
-### Các mô hình quen thuộc
+### Familiar Examples
 
-- Java threads và `ExecutorService` với object dùng chung.
-- OpenMP cho các vòng lặp song song trong C/C++/Fortran.
-- Các tác vụ cùng truy cập một bộ dữ liệu trong RAM của máy.
-- Thuật toán dùng `AtomicLong`, `synchronized`, lock hay concurrent collections để điều phối cập nhật.
+- Java threads and `ExecutorService` over shared objects.
+- OpenMP parallel loops in C/C++/Fortran.
+- Workers scanning an in-RAM dataset on one machine.
+- Algorithms coordinating updates via `AtomicLong`, `synchronized`, locks, or concurrent collections.
 
-Việc có chung bộ nhớ là **khả năng**, không phải nghĩa vụ: cách thiết kế an toàn thường là giữ dữ liệu input **read-only** và để mỗi thread sinh kết quả cục bộ rồi hợp nhất.
+Sharing memory is a **capability**, not an obligation: the safest design often keeps shared input **read-only**, lets each thread compute local results, and merges afterward.
 
-## 3. Distributed-memory: không có object chung tự động
+## 3. Distributed-Memory: No Automatic Shared Objects
 
-Trong mô hình phân tán, mỗi worker/process có vùng nhớ riêng:
+In the distributed model, each worker/process owns private memory:
 
 ~~~text
 +------------------+        messages        +------------------+
@@ -69,66 +69,66 @@ Trong mô hình phân tán, mỗi worker/process có vùng nhớ riêng:
          +---------------- coordinator ---------------+
 ~~~
 
-Nếu worker A có một `int[]`, worker B không thể lấy tham chiếu Java tới object ấy rồi tự đọc qua mạng. A phải **gửi một biểu diễn dữ liệu** hoặc B phải có một bản sao/partition tại nơi lưu trữ mà B truy cập được.
+If worker A holds an `int[]`, worker B cannot take a Java reference to that object and dereference it over the network. A must **send a serialized representation**, or B must access a local shard/replica stored on B's side.
 
-### Có thể cùng một máy vật lý không?
+### Can It Run on a Single Physical Machine?
 
-Có. Hai **process có address space riêng** trên cùng một máy vẫn có thể dùng IPC/message passing. Điều khác biệt trọng tâm là **không có một heap object tự động chung** như nhiều thread cùng JVM. Khi chạy trên nhiều máy, thông điệp thường đi qua mạng.
+Yes. Two **processes with separate address spaces** on the same machine can communicate via IPC or message passing. The defining distinction is **no single automatically shared object heap** as with threads in one JVM. Across multiple machines, messages typically travel over the network.
 
-Các kỹ thuật như **shared memory segment, memory-mapped files, distributed shared memory** có thể cung cấp những giao diện chia sẻ đặc biệt. Chúng không xóa bỏ mọi khác biệt về đồng bộ, truyền thông và chịu lỗi; phải biết tầng abstraction đang sử dụng.
+Techniques such as **shared-memory segments, memory-mapped files, or distributed shared memory** provide specialized shared abstractions. They do not erase differences in synchronization, communication, or fault handling; understand which abstraction layer you are operating on.
 
-### Công cụ thường gặp
+### Common Tools
 
-- MPI với `send`, `receive`, `broadcast`, `scatter`, `gather`, `reduce`.
-- Cluster batch processing, map/shuffle/reduce.
-- Microservices trao đổi thông điệp/RPC.
-- Actor systems, queues, event streams.
-- Dataflow engines chạy các worker trên nhiều process/máy.
+- MPI with `send`, `receive`, `broadcast`, `scatter`, `gather`, `reduce`.
+- Cluster batch processing: map/shuffle/reduce.
+- Microservices communicating via messaging or RPC.
+- Actor systems, queues, and event streams.
+- Dataflow engines executing workers across processes or nodes.
 
-**Không phải mọi message-passing program đều là distributed deployment.** Một hệ thống actor toàn bộ trong một JVM có thể giao tiếp bằng messages nhưng vẫn chia sẻ address space vật lý; phải phân biệt **kiểu lập trình** với **kiểu triển khai và fault domain**.
+**Not every message-passing program is a distributed deployment.** An actor system running entirely inside one JVM communicates via messages while sharing one physical address space and fault domain; separate **programming style** from **deployment and fault domain**.
 
-## 4. So sánh có hệ thống
+## 4. Systematic Comparison
 
-| Tiêu chí | Shared-memory | Distributed-memory |
+| Criterion | Shared-memory | Distributed-memory |
 | --- | --- | --- |
-| Không gian địa chỉ | Các thread có thể truy cập cùng object | Mỗi worker/process có vùng nhớ riêng |
-| Trao đổi dữ liệu | Đọc/ghi bộ nhớ, lock, atomics | Message, RPC, network, collectives |
-| Chia dữ liệu | Chia đoạn của một mảng chung | Partition/copy/shard tại từng worker |
-| Chi phí giao tiếp | Cache miss, coherence, contention | Serialization, copying, network/IPC latency |
-| Đồng bộ | Lock, barrier, atomic, happens-before | Protocol, messages, acknowledgments, barrier phân tán |
-| Lỗi cạnh tranh thường gặp | Data race, lost update, deadlock | Lost/duplicated/late messages, retries, network partition |
-| Đơn vị hỏng hóc | Thread lỗi có thể ảnh hưởng cả process | Worker/node/network có thể hỏng độc lập; cần recovery |
-| Khả năng mở rộng | Giới hạn bởi RAM/cache/coherence của một domain | Có thể trải nhiều node, nhưng trả giá giao tiếp |
-| Dữ liệu nhất quán | Governed by language/hardware memory model | Governed by replication, order, protocol/consistency |
-| Debug | Interleaving, thread dumps, races | Distributed tracing, message IDs, clock/order, partial failure |
-| Sử dụng điển hình | Vòng lặp trên mảng lớn vừa RAM, parallel reduction | Dữ liệu quá RAM một máy, cluster shuffle, distributed join |
+| Address space | Threads can access the same objects | Each worker/process has private memory |
+| Data exchange | Memory reads/writes, locks, atomics | Messages, RPC, network, collectives |
+| Data splitting | Slices of a single shared array | Partitions/copies/shards per worker |
+| Communication cost | Cache misses, coherence, contention | Serialization, copying, network/IPC latency |
+| Synchronization | Locks, barriers, atomics, happens-before | Protocols, messages, acks, distributed barriers |
+| Common concurrency bugs | Data races, lost updates, deadlocks | Lost/duplicate/late messages, retries, partitions |
+| Failure unit | A fatal thread error can crash the whole process | Workers/nodes/links can fail independently; needs recovery |
+| Scalability | Limited by single-domain RAM/cache/coherence | Scales out across nodes at communication cost |
+| Data consistency | Governed by language/hardware memory model | Governed by replication, ordering, protocol consistency |
+| Debugging | Interleavings, thread dumps, race detectors | Distributed tracing, message IDs, clocks, partial failures |
+| Typical usage | In-RAM array loops, parallel reductions | Datasets exceeding one machine's RAM, cluster shuffles, distributed joins |
 
-### Không có mô hình nào luôn nhanh hơn
+### Neither Model Is Universally Faster
 
-Một mảng 100.000 số nguyên trên một máy có thể xử lý rất nhanh bằng một thread. Mở nhiều thread hay chạy cluster cho bài quá nhỏ làm overhead tăng. Ngược lại, nếu dữ liệu quá lớn để chứa trên một máy hoặc cần chịu lỗi/đàn hồi theo node, distributed-memory có thể là lựa chọn phù hợp dù chi phí truyền thông lớn hơn.
+An array of 100,000 integers on one machine may finish fastest on a single thread. Spawning many threads or running a cluster for tiny work adds overhead. Conversely, when data outgrows one machine's RAM or requires node-level fault isolation and elastic scale-out, distributed-memory fits better despite higher communication cost.
 
-### Hybrid thường gặp trong thực tế
+### Hybrid Parallelism Is Common in Practice
 
 ~~~text
 Node 1: 8 threads shared RAM   <--- network --->   Node 2: 8 threads shared RAM
 Node 3: 8 threads shared RAM   <--- network --->   Node 4: 8 threads shared RAM
 ~~~
 
-Mỗi node xử lý partition bằng multithreading; các node trao đổi partial results bằng messages. Không cần ép một bài toán lớn vào đúng một trong hai nhãn.
+Each node processes its partition using multithreading; nodes exchange partial results via messages. Large systems need not force a rigid either-or label.
 
-## 5. Chia việc: cùng mảng hay chuyển partition?
+## 5. Splitting Work: Same Array vs. Shipping Partitions
 
-Xét bài toán **tính tổng n số nguyên**:
+Consider **summing n integers**:
 
 ~~~text
 sum = a[0] + a[1] + ... + a[n-1]
 ~~~
 
-Đây là ví dụ **data parallelism**: các phần tử có thể được xử lý độc lập trước khi gộp partial sums.
+This is **data parallelism**: elements can be summed independently before combining partial sums.
 
-### Shared-memory
+### Shared-Memory
 
-Một thread tạo `int[] a`, chia thành p khoảng không giao nhau:
+One thread allocates `int[] a` and divides it into `p` disjoint slices:
 
 ~~~text
 Worker 0 reads a[0 ... k0-1]
@@ -137,7 +137,7 @@ Worker 2 reads a[k1 ... k2-1]
 ...
 ~~~
 
-Mỗi worker chỉ đọc mảng chung và trả một `long partialSum`. Coordinator cộng các partials khi worker đã hoàn thành.
+Each worker only reads the shared array and returns a `long partialSum`. The coordinator sums the partials once workers complete.
 
 ~~~text
                shared int[] a
@@ -149,11 +149,11 @@ Mỗi worker chỉ đọc mảng chung và trả một `long partialSum`. Coordi
                    reduce
 ~~~
 
-**Không cần lock trên a** nếu mọi worker chỉ đọc và không ai sửa nó trong lúc chạy. Cần bảo đảm object được công bố cho thread đúng cách và coordinator chờ hoàn tất trước khi dùng kết quả.
+**No locks on `a` are needed** if all workers only read and no writer mutates `a` during execution. Ensure the object is safely published to worker threads and the coordinator waits for completion before consuming results.
 
-### Distributed-memory
+### Distributed-Memory
 
-Coordinator phải **đưa partition đến worker** hoặc worker tự đọc partition tại kho dữ liệu:
+The coordinator must **send each partition to a worker**, or each worker reads its partition from storage:
 
 ~~~text
 coordinator:
@@ -168,69 +168,69 @@ coordinator:
   collect result messages by id -> reduce
 ~~~
 
-Worker không cần biết toàn bộ mảng. Bù lại có phí encode/copy/transfer và cần quản lý message IDs, faults và retry.
+Workers never need visibility into the whole array. The trade-off is encoding/copying/transfer costs plus managing message IDs, faults, and retries.
 
-### Phải so cùng phép tính
+### Compare Identical Computations
 
-Hai phương pháp chỉ được xem là tương đương nếu dùng cùng dữ liệu, cùng phép toán tổng, không mất/nhân đôi partition và cùng quy định xử lý overflow. Chương trình minh họa dùng `int` làm phần tử và `long` cho tổng.
+Two approaches are comparable only if they process the same data with the same summation semantics, no dropped or duplicated partitions, and matching overflow policies. The demo uses `int` elements and `long` totals.
 
-## 6. Race condition, data race và lost update ở bộ nhớ chung
+## 6. Race Conditions, Data Races, and Lost Updates in Shared Memory
 
-Nếu nhiều thread **ghi cùng vị trí** mà không có cơ chế đồng bộ phù hợp, có thể xảy ra **data race** trong Java Memory Model. Kết quả phụ thuộc interleaving và không thể suy luận như một chương trình tuần tự đơn giản.
+If multiple threads **write to the same location** without proper synchronization, a **data race** occurs under the Java Memory Model. Results become interleaving-dependent and cannot be reasoned about sequentially.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
-~~~java
+```java
 long counter = 0;
 
-// Nhiều thread cùng chạy:
+// Executed by multiple threads:
 counter++;
-~~~
+```
 
-`counter++` không phải một thao tác atomic duy nhất; nó gồm đọc giá trị, cộng và ghi lại. Hai thread có thể đọc cùng số cũ rồi cùng ghi một số mới, làm mất một lần tăng.
+`counter++` is not a single atomic step; it reads, adds, and writes back. Two threads can read the same old value and write the same incremented value, losing an update.
 
-### Phân biệt hai thuật ngữ
+### Distinguishing the Two Terms
 
-- **Race condition:** kết quả hoặc hành vi phụ thuộc thứ tự/timing tương tác giữa các tác vụ; không phải race condition nào cũng đúng định nghĩa data race.
-- **Data race:** có các truy cập bộ nhớ xung đột không được sắp thứ tự bởi quan hệ happens-before theo memory model liên quan; ít nhất một truy cập là ghi.
+- **Race condition:** outcome or behavior depends on relative timing/ordering of concurrent tasks; not every race condition is strictly a memory-level data race.
+- **Data race:** conflicting memory accesses not ordered by a happens-before relation in the memory model, where at least one access is a write.
 
-### Cách tránh
+### Prevention Techniques
 
-- Phân vùng output, mỗi thread sở hữu ô/đoạn riêng.
-- Tính partial result cục bộ, gộp sau khi hoàn thành.
-- Dùng `synchronized`/lock cho critical section.
-- Dùng `AtomicLong`, `AtomicInteger` hoặc `LongAdder` khi phù hợp.
-- Sử dụng cấu trúc concurrent có hợp đồng rõ.
-- Hạn chế shared mutable state.
+- Partition outputs so each thread owns disjoint slots/ranges.
+- Compute local partial results and merge after completion.
+- Use `synchronized` or locks for critical sections.
+- Use `AtomicLong`, `AtomicInteger`, or `LongAdder` where appropriate.
+- Use well-specified concurrent collections.
+- Minimize shared mutable state.
 
-### Vì sao volatile chưa đủ?
+### Why `volatile` Is Not Enough
 
 ~~~java
 volatile int count;
 
-// Van sai neu nhieu thread cung:
+// Still broken under concurrent writers:
 count++;
 ~~~
 
-`volatile` cung cấp những bảo đảm visibility/order cho truy cập volatile, nhưng **không biến read–modify–write thành nguyên tử**. Khi muốn cộng đồng thời, cần một primitive atomic hoặc khóa.
+`volatile` provides visibility and ordering guarantees for individual volatile accesses, but **does not make read–modify–write atomic**. Concurrent increments require atomic primitives or locks.
 
-### Deadlock khác race
+### Deadlock Differs from Races
 
-Nếu thread A giữ khóa X chờ Y còn thread B giữ Y chờ X, cả hai có thể chờ vô hạn. Đây là **deadlock**, không đơn giản là lost update. Giảm số khóa, chốt thứ tự lock nhất quán, tránh giữ khóa trong I/O chậm là các cách thiết kế quan trọng.
+If thread A holds lock X waiting for Y while thread B holds Y waiting for X, both block forever. That is **deadlock**, distinct from lost updates. Fewer locks, consistent global lock ordering, and avoiding slow I/O under locks prevent deadlocks.
 
-## 7. Visibility, happens-before và bộ nhớ Java
+## 7. Visibility, Happens-Before, and Java Memory
 
-Java Memory Model (JMM) mô tả khi nào một luồng được bảo đảm quan sát các hành động của luồng khác, không chỉ việc hai luồng “đã chạy đến đâu”.
+The Java Memory Model (JMM) specifies when one thread is guaranteed to observe writes from another—not merely "which thread ran earlier."
 
-Các cơ chế thường tạo quan hệ **happens-before**:
+Standard mechanisms establishing **happens-before**:
 
-- Chương trình thực hiện theo thứ tự trong cùng thread.
-- Các cặp lock/unlock được sử dụng đúng.
-- Các thao tác volatile theo quy tắc JMM.
-- Thread được start sau khi các giá trị đầu vào đã chuẩn bị phù hợp.
-- Tương tác qua các concurrency utilities có các bảo đảm memory-consistency được tài liệu hóa.
+- Program order within a single thread.
+- Matched lock/unlock pairs.
+- Volatile writes and subsequent reads per JMM rules.
+- Starting a thread after preparing inputs.
+- Documented memory-consistency guarantees of concurrency utilities.
 
-Ví dụ với `ExecutorService` và `Future`:
+Example with `ExecutorService` and `Future`:
 
 ~~~java
 int[] data = createInput();
@@ -242,44 +242,44 @@ Future<Long> f = pool.submit(() -> {
 long answer = f.get();
 ~~~
 
-Các hành động chuẩn bị input trước khi submit và những hành động của task trước khi hoàn thành được quan sát đúng qua hợp đồng concurrency tương ứng. `Future.get()` còn là bước **đợi kết quả**, nên coordinator không dùng partial sum quá sớm.
+Preparing inputs before `submit` and computing inside the task are properly ordered across the `Future` contract. `Future.get()` also enforces **waiting for completion**, preventing premature reads of partial sums.
 
-### Chú ý dữ liệu bị sửa trong lúc chạy
+### Beware Mid-Run Input Mutation
 
-Nếu main thread cập nhật `data[i]` trong khi worker đang đọc, việc đã submit task **không tự làm toàn bộ dãy giá trị thành snapshot bất biến**. Muốn kết quả từ một phiên bản nhất quán, cần đóng băng input, copy/snapshot hoặc một cơ chế versioning/locking thích hợp.
+If the main thread modifies `data[i]` while workers read it, submitting the task **does not freeze the array into an immutable snapshot**. Guarantee consistent views by freezing inputs, copying/snapshotting, or using explicit versioning/locking.
 
-### Cache coherence không thay thế synchronization
+### Cache Coherence Does Not Replace Synchronization
 
-Phần cứng có thể bảo đảm coherence của từng cache line theo quy tắc của kiến trúc, nhưng chương trình vẫn phải tuân theo JMM. Không được nói rằng “các core chung RAM thì lúc nào cũng thấy mọi ghi ngay lập tức”.
+Hardware keeps individual cache lines coherent according to CPU architecture rules, yet programs must still obey the JMM. Never claim "cores sharing RAM always see all writes immediately."
 
-### False sharing
+### False Sharing
 
-Hai thread cập nhật **hai biến khác nhau** nhưng cùng cache line có thể làm line di chuyển liên tục giữa core, giảm performance dù không có data race trên cùng biến. Padding/alignment và partition theo vùng có thể hữu ích, nhưng cần benchmark, tránh tối ưu mù quáng.
+Two threads updating **two distinct variables** on the same cache line can bounce the cache line back and forth between cores, hurting performance without causing a logical race on a single variable. Padding/alignment and regional partitioning can help, guided by profiling rather than guesswork.
 
-## 8. Truyền thông phân tán: message là một phần của thuật toán
+## 8. Distributed Communication: Messages Are Part of the Algorithm
 
-Trong distributed-memory, trao đổi dữ liệu phải **được biểu diễn rõ ràng**:
+In distributed-memory systems, data exchange must be **explicitly modeled**:
 
 ~~~text
 send(destination, message)
 receive(source, message)
 ~~~
 
-Một message thường cần:
+A message typically includes:
 
-- Loại thao tác (command/type).
-- Task/request ID để đối chiếu kết quả.
-- Phiên bản schema.
-- Partition key hoặc phạm vi dữ liệu.
-- Payload hoặc đường dẫn/vị trí của dữ liệu.
-- Thông tin kiểm tra toàn vẹn khi cần.
-- Retry/idempotency token hoặc sequence number nếu giao thức yêu cầu.
+- Operation type / command.
+- Task / request ID to match responses.
+- Schema version.
+- Partition key or data range.
+- Payload or data locator/path.
+- Integrity checksums when needed.
+- Retry/idempotency token or sequence number if required by the protocol.
 
-### Serialization và bản sao dữ liệu
+### Serialization and Data Copies
 
-Một object Java không thể được “gửi nguyên con trỏ RAM” sang máy khác. Phải có biểu diễn truyền được: bytes, Protobuf, Avro, JSON, Arrow, v.v. Phía nhận phải hiểu **cùng schema, encoding và thứ tự byte**.
+A Java object cannot pass its "RAM pointer" across machines. It must be encoded into transmittable bytes (binary framing, Protobuf, Avro, JSON, Arrow, etc.), with receiver and sender agreeing on **schema, encoding, and byte order**.
 
-Ví dụ bài này dùng:
+This lesson's format uses:
 
 ~~~text
 int32 count (4 bytes, big-endian)
@@ -289,53 +289,53 @@ int32 value[1]
 int32 value[count-1]
 ~~~
 
-Với c phần tử, application payload có:
+For `c` elements, the application payload size is:
 
 ~~~text
 4 + 4*c bytes
 ~~~
 
-Đây chưa phải tổng byte trên dây mạng; transport framing, headers, TLS, retries và response messages có overhead khác.
+This excludes wire-level transport framing, headers, TLS, retries, and response messages.
 
-### Không chỉ băng thông
+### Latency Matters Beyond Bandwidth
 
-Ngay cả khi message nhỏ, một round trip có thể mất một độ trễ đáng kể. Nhiều message nhỏ phát sinh chi phí latency và scheduling; message lớn làm tăng copy, memory peak và thời gian truyền.
+Even tiny messages pay round-trip startup latency. Many tiny messages multiply latency and scheduling overhead; huge messages increase copy buffers, peak RAM, and transfer duration.
 
-Bài toán cần chọn **granularity** phù hợp: không phải cứ phân nhỏ thành một message cho mỗi số nguyên là tốt.
+Algorithms must pick an appropriate **granularity**: never send one network message per integer.
 
-## 9. Ordering, lỗi một phần và retry
+## 9. Ordering, Partial Failures, and Retries
 
-Trong shared-memory, worker cùng process thường có chung fate của JVM: một lỗi nghiêm trọng có thể ảnh hưởng cả process. Trong distributed-memory, một worker/máy/đường truyền có thể gặp sự cố **trong khi các worker khác vẫn chạy**.
+In shared-memory, workers in one process share JVM fate: a fatal error can bring down the process. In distributed-memory, one worker, host, or link can fail **while peers keep running**.
 
-### Các tình huống phải xử lý
+### Scenarios to Handle
 
-- Worker bị crash trước khi gửi kết quả.
-- Message đến trễ, mất, trùng hoặc bị từ chối.
-- Coordinator timeout nhưng worker đã xử lý thành công.
-- Worker thực thi lại task sau retry.
-- Hai phiên bản worker hiểu schema khác nhau.
-- Network partition khiến một số node không liên lạc được.
-- Một node chậm hơn các node còn lại (straggler).
+- Worker crashes before sending its response.
+- Messages arrive late, drop, duplicate, or get rejected.
+- Coordinator times out even though the worker actually succeeded.
+- Worker re-executes a retried task.
+- Two worker versions interpret schemas differently.
+- Network partitions isolate subsets of nodes.
+- One node lags far behind others (straggler).
 
-### Vì sao timeout không chứng minh thất bại?
+### Why a Timeout Does Not Prove Failure
 
-Nếu không nhận được phản hồi trong một khoảng, có thể worker chưa nhận request, đang xử lý, đã hoàn thành nhưng response thất lạc, hoặc network bị phân vùng. Chỉ nhìn timeout **không xác định** công việc đã được áp dụng hay chưa.
+When no response arrives in time, the worker may never have received the request, may still be running, may have finished with a lost response, or the network may be partitioned. A timeout alone **cannot determine** whether the action executed.
 
-Nếu tự động retry một tác vụ **có side effect** (ví dụ trừ tiền, gửi email), có nguy cơ thực hiện hai lần. Cần thiết kế idempotency, deduplication hoặc transaction/consensus tương ứng.
+Automatically retrying a task **with side effects** (debiting an account, sending email) risks double execution unless protected by idempotency, deduplication, or transactions/consensus.
 
-### Với phép tính tổng thuần túy
+### Pure Computation Sums
 
-Một task chỉ đọc partition và trả partial sum là **pure computation** nếu input snapshot cố định. Nó có thể được thực thi lại an toàn, nhưng coordinator phải **chỉ tính một kết quả đúng cho mỗi task ID**. Nếu cộng cả response cũ và response retry, tổng sẽ bị nhân đôi.
+A task that only reads an immutable partition snapshot and returns a partial sum is a **pure computation**. Retrying it is safe, provided the coordinator **counts at most one valid result per task ID**. Summing both an original late response and a retry response doubles that partition.
 
-### “Exactly once” không miễn phí
+### "Exactly-Once" Is Not Free
 
-Một hệ thống có thể cung cấp hiệu ứng exactly-once theo hợp đồng nhất định bằng log, checkpoint, transaction, idempotency và recovery. Không được giả định nó tự có chỉ vì dùng message queue hoặc RPC.
+Distributed frameworks deliver effective exactly-once semantics only through durable logs, checkpoints, transactions, idempotency keys, and recovery protocols. Never assume it comes free simply by using a queue or RPC.
 
-## 10. Dữ liệu phân mảnh, replication và nhất quán
+## 10. Partitioned Data, Replication, and Consistency
 
-### Partitioning / sharding
+### Partitioning / Sharding
 
-Chia input thành các phần:
+Divide input into pieces:
 
 ~~~text
 partition0 -> worker0
@@ -344,88 +344,88 @@ partition2 -> worker2
 ...
 ~~~
 
-Mỗi partition cần được xử lý đúng một lần theo ngữ nghĩa kết quả. Với phép tổng, chỉ cần các đoạn **không chồng nhau và phủ đủ đầu vào**. Với join, group-by hoặc graph algorithms, có thể phải di chuyển theo key hoặc trao đổi thông tin biên partition.
+Each partition must contribute once per query semantics. Summation needs **non-overlapping slices covering the entire input**. Joins, group-bys, or graph algorithms often require shuffling by key or exchanging boundary data.
 
-### Data locality
+### Data Locality
 
-Một worker gần dữ liệu của nó có thể giảm network traffic. Nếu mỗi worker phải kéo nguyên tập dữ liệu từ một node trung tâm, node đó có thể thành bottleneck dù có nhiều máy tính toán.
+Running workers close to their data cuts network traffic. If every worker pulls the entire dataset from one central node, that node becomes the bottleneck regardless of worker count.
 
 ### Replication
 
-Giữ bản sao dữ liệu ở nhiều node có thể tăng khả năng đọc và phục hồi. Nhưng nếu có update, cần xác định:
+Keeping replicas across nodes boosts read capacity and availability. Under updates, however, define:
 
-- Bản sao nào được cập nhật trước?
-- Khi nào các replica cùng thấy một phiên bản?
-- Có bắt buộc đọc giá trị mới nhất hay chấp nhận eventual consistency?
-- Ai quyết định kết quả khi node mất kết nối?
-- Một task đang chạy nhìn thấy snapshot nào?
+- Which replica updates first?
+- When do replicas converge to the same version?
+- Must reads see the latest write or accept eventual consistency?
+- Who decides outcomes during network partitions?
+- Which snapshot does an active task observe?
 
-Replication không đồng nghĩa tự động nhất quán mạnh.
+Replication does not automatically imply strong consistency.
 
-### Snapshot và kết quả chính xác
+### Snapshots and Exact Results
 
-Nếu nhiều worker tính tổng trên những phiên bản dữ liệu khác nhau trong khi dữ liệu được cập nhật, kết quả có thể không đại diện cho **bất kỳ snapshot nhất quán nào**. Cần định nghĩa snapshot/version/epoch trước khi gửi các partition.
+If workers sum partitions drawn from different update versions during concurrent writes, the aggregate may correspond to **no consistent snapshot at all**. Pin a snapshot, version, or epoch before dispatching partitions.
 
-## 11. Đồng bộ: barrier, reduce và giao tiếp tập thể
+## 11. Synchronization: Barriers, Reduce, and Collectives
 
-Một thuật toán song song thường có pha:
+Parallel algorithms often follow phases:
 
 ~~~text
 partition -> local compute -> synchronization -> combine
 ~~~
 
-Trong shared-memory, ta có thể dùng `CountDownLatch`, `CyclicBarrier`, `Phaser`, `Future.get()` hoặc `join()` tùy tính chất cần thiết.
+In shared-memory, primitives include `CountDownLatch`, `CyclicBarrier`, `Phaser`, `Future.get()`, and `join()`.
 
-Trong distributed-memory, những primitive tương ứng có thể là:
+In distributed-memory, typical collectives include:
 
-- **Barrier:** các process đợi đến một mốc đồng bộ.
-- **Broadcast:** phát cùng dữ liệu đến nhiều worker.
-- **Scatter:** gửi các partition khác nhau.
-- **Gather:** thu kết quả về một nơi.
-- **Reduce / all-reduce:** kết hợp các partial results theo phép gộp, đôi khi trả kết quả cho mọi worker.
+- **Barrier:** processes wait until all reach a sync point.
+- **Broadcast:** send the same data from one root to many workers.
+- **Scatter:** distribute distinct partitions to workers.
+- **Gather:** collect results to one node.
+- **Reduce / all-reduce:** combine partial results via an operator, optionally returning the aggregate to all workers.
 
-### Chọn phép gộp phù hợp
+### Choosing the Combining Operator
 
-Với tổng số nguyên không overflow:
+For non-overflowing integer sums:
 
 ~~~text
 combine(a,b) = a+b
 identity = 0
 ~~~
 
-Phép cộng kết hợp, nên có thể gộp partial sums theo các thứ tự khác nhau mà vẫn ra cùng kết quả toán học.
+Addition is associative, so partial sums combine validly regardless of order.
 
-Nếu dùng floating-point, `(a+b)+c` có thể khác `a+(b+c)` do làm tròn. Các worker hoàn thành theo thứ tự khác nhau có thể làm kết quả số thực chênh nhẹ. Muốn reproducibility bit-for-bit cần chiến lược reduction xác định hoặc số học phù hợp.
+With floating point, `(a+b)+c` can differ from `a+(b+c)` due to rounding. Workers finishing in varying orders can nudge floating-point outputs. Bit-for-bit reproducibility requires deterministic reduction trees or specialized arithmetic.
 
-### Barrier không có nghĩa failover
+### Barriers Do Not Automatically Provide Failover
 
-Một barrier đơn giản có thể chờ vô hạn nếu worker bị crash. Distributed barrier cần timeout/cancellation/membership hoặc recovery theo hợp đồng hệ thống; không có primitive giao tiếp tập thể nào tự giải quyết mọi lỗi node.
+A naive barrier hangs forever if one worker crashes. Distributed barriers need timeouts, cancellation, membership tracking, or recovery protocols; no collective primitive automatically solves node failures.
 
-## 12. Cost model: work, span và chi phí giao tiếp
+## 12. Cost Model: Work, Span, and Communication Cost
 
-Cho một thuật toán song song:
+For a parallel algorithm:
 
-- **W (work):** tổng lượng công việc, gần thời gian chạy tuần tự theo mô hình lý tưởng.
-- **S (span/critical path):** độ dài chuỗi phụ thuộc dài nhất, không thể song song hóa.
-- **p:** số đơn vị xử lý.
+- **W (work):** total computation, matching ideal sequential time.
+- **S (span / critical path):** length of the longest unparallelizable dependency chain.
+- **p:** number of processing units.
 
-Một cận dưới lý tưởng:
+Ideal lower bound:
 
 ~~~text
 T_p >= max(W/p, S)
 ~~~
 
-Vì không thể thực hiện nhiều hơn p đơn vị công việc đồng thời, cũng không thể rút ngắn đường phụ thuộc dài nhất.
+since `p` workers do at most `p` work per step and dependencies of length `S` cannot be shortened.
 
-### Amdahl's law
+### Amdahl's Law
 
-Nếu phần công việc bắt buộc tuần tự là tỷ lệ s, phần còn lại tăng tốc lý tưởng với p worker:
+If serial fraction is `s` and the rest accelerates ideally across `p` workers:
 
 ~~~text
 Speedup(p) <= 1 / (s + (1-s)/p)
 ~~~
 
-Ví dụ s=0,1 và p=8:
+Example: `s=0.1` and `p=8`:
 
 ~~~text
 1 / (0.1 + 0.9/8)
@@ -433,19 +433,19 @@ Ví dụ s=0,1 và p=8:
 ≈ 4.706
 ~~~
 
-Không phải 8 lần, ngay cả khi bỏ qua overhead.
+Not 8×, even with zero overhead.
 
-### Shared-memory có overhead gì?
+### Shared-Memory Overheads
 
-- Tạo/scheduling thread.
-- Cache miss và tranh chấp memory bandwidth.
-- Lock/atomic contention.
-- False sharing và NUMA remote accesses.
-- Barrier hoặc reduce partial sums.
+- Thread creation/scheduling.
+- Cache misses and memory bandwidth contention.
+- Lock and atomic contention.
+- False sharing and remote NUMA accesses.
+- Barriers and merging partial sums.
 
-### Distributed-memory có overhead gì?
+### Distributed-Memory Overheads
 
-Có thêm:
+Additionally:
 
 ~~~text
 T ≈ TlocalCompute
@@ -455,15 +455,15 @@ T ≈ TlocalCompute
    + coordination/retry/checkpoint overhead
 ~~~
 
-Đây chỉ là mô hình ước lượng; các pha có thể overlap, mạng có congestion và thuật toán có nhiều vòng giao tiếp. Không được tự suy ra công thức là một phép đo chính xác cho mọi cluster.
+This is only an estimation sketch; stages can overlap, networks congest, and algorithms run multiple rounds. Never treat it as an exact prediction for every cluster.
 
-### Mỗi worker nhanh hơn không bảo đảm toàn hệ thống nhanh hơn
+### Faster Workers Do Not Guarantee a Faster System
 
-Một `shuffle` lớn có thể chuyển rất nhiều byte; node chậm nhất có thể giữ cả pipeline; một coordinator duy nhất cũng có thể trở thành bottleneck.
+Heavy `shuffle` phases transfer massive byte volumes; one straggler stalls barriers; a single coordinator can saturate on replies.
 
-## 13. Ví dụ so sánh trên một phép toán: tổng mảng
+## 13. Concrete Comparison on One Operation: Array Sum
 
-Cho dữ liệu xác định:
+Deterministic input generator:
 
 ~~~text
 n = 100003
@@ -472,7 +472,7 @@ value(i) = ((i * 37) mod 103) - 51
 i = 0..100002
 ~~~
 
-Do 37 và 103 nguyên tố cùng nhau, 103 chỉ số liên tiếp modulo 103 đi qua toàn bộ 103 giá trị, nên mỗi chu kỳ chứa lần lượt một hoán vị các số từ −51 đến 51, tổng bằng 0.
+Since 37 and 103 are coprime, any 103 consecutive indices modulo 103 cycle through all 103 residues, producing a permutation of `−51..51` summing to `0`.
 
 ~~~text
 n = 103 * 970 + 93
@@ -483,25 +483,25 @@ remaining 93 entries sum = -30
 expected total = -30
 ~~~
 
-Đây là một **oracle theo chu kỳ**, độc lập với cách chia tác vụ.
+This gives a **period-based oracle**, independent of task partitioning.
 
-### Mô hình shared-memory
+### Shared-Memory Model
 
-Bốn tác vụ đọc trực tiếp mảng `int[]` chung và mỗi tác vụ trả một `long`.
+Four tasks read the shared `int[]` directly and each returns one `long`.
 
-| Task | Đoạn 0-based nửa mở | Số phần tử | Partial sum |
+| Task | Half-open 0-based slice | Element count | Partial sum |
 | ---: | --- | ---: | ---: |
-| 0 | [0,25000) | 25.000 | −39 |
-| 1 | [25000,50001) | 25.001 | −62 |
-| 2 | [50001,75002) | 25.001 | 3 |
-| 3 | [75002,100003) | 25.001 | 68 |
-| Tổng | Toàn bộ mảng | 100.003 | **−30** |
+| 0 | `[0,25000)` | 25,000 | −39 |
+| 1 | `[25000,50001)` | 25,001 | −62 |
+| 2 | `[50001,75002)` | 25,001 | 3 |
+| 3 | `[75002,100003)` | 25,001 | 68 |
+| Total | Full array | 100,003 | **−30** |
 
-Những đoạn không chồng nhau và phủ đúng toàn bộ `[0,n)`. Input không bị sửa trong lúc chạy; worker chỉ **đọc** và trả partial result.
+Slices are disjoint and cover `[0,n)`. Input stays immutable during execution; workers only **read** and return partials.
 
-### Mô phỏng message-passing
+### Message-Passing Simulation
 
-Chia dữ liệu thành chunk tối đa **8.192 phần tử**:
+Split into chunks of at most **8,192 elements**:
 
 ~~~text
 12 chunks of 8192 elements
@@ -510,7 +510,7 @@ Chia dữ liệu thành chunk tối đa **8.192 phần tử**:
 13 messages in total
 ~~~
 
-Mỗi message mã hóa 4 byte `count` và 4 byte cho mỗi phần tử:
+Each message encodes a 4-byte `count` plus 4 bytes per integer:
 
 ~~~text
 application payload bytes
@@ -518,25 +518,25 @@ application payload bytes
 = 400064 bytes
 ~~~
 
-Giá trị này **chỉ là tổng kích thước payload request** trong ví dụ; chưa bao gồm kết quả trả về, transport/network headers, queue objects, buffer copies và retries.
+This figure covers **application request payload bytes only**, excluding response messages, transport/network headers, queue objects, buffer copies, and retries.
 
-### Kết quả đúng không phụ thuộc thứ tự hoàn thành
+### Correctness Is Independent of Completion Order
 
-Task 7 có thể hoàn thành trước task 1. Vì phép cộng long ở ví dụ không overflow và các partition độc lập, coordinator có thể dùng task ID để đặt partial vào đúng vị trí rồi gộp kết quả cuối. Điều quan trọng là **mỗi ID được tính một lần** và không thiếu partition.
+Task 7 may finish before task 1. Because `long` addition does not overflow here and partitions are independent, the coordinator indexes partials by task ID before summing. What matters is that **each task ID contributes once** with no missing partitions.
 
-## 14. Java 17: chương trình chạy được minh họa hai kiểu
+## 14. Java 17: Runnable Program Demonstrating Both Styles
 
-Ví dụ dưới đây dùng **một JVM duy nhất** để chạy cả hai cách tổ chức:
+This demo executes both styles inside **one JVM**:
 
-- **Shared-memory thực sự:** nhiều thread truy cập cùng mảng đầu vào chỉ đọc.
-- **Message-passing được mô phỏng:** main thread **serialize từng partition sang byte[]**; task phía worker chỉ nhận byte[] và decode/sum, **không trực tiếp đọc mảng gốc**.
-- Mỗi task trả result có ID và count; coordinator đặt kết quả theo ID bất kể completion order.
-- `ExecutorCompletionService` cho phép nhận kết quả theo thứ tự hoàn thành.
-- Có kiểm tra số phần tử, task IDs, dữ liệu đầu vào, lỗi message và đối chiếu với oracle.
+- **True shared-memory:** threads read the exact same read-only input array.
+- **Simulated message-passing:** the main thread **serializes each partition into a `byte[]`**; worker tasks receive only `byte[]` to decode/sum, **never touching the original array**.
+- Each task returns a `Piece` with task ID and count; the coordinator places results by ID regardless of completion order.
+- `ExecutorCompletionService` retrieves results in completion order.
+- Validates counts, task IDs, inputs, malformed messages, and cross-checks the oracle.
 
-**Điều cực kỳ quan trọng:** các “worker” nhận byte[] ở đây vẫn là thread trong **cùng một JVM**, không phải process/máy độc lập. Code này minh họa **ranh giới giao tiếp bằng thông điệp**, nhưng **không mô phỏng được network latency, partial failure, distributed consensus, container isolation hay process crash**. Muốn có hệ thống phân tán thật, phải thay bộ gửi công việc bằng transport/worker process thực sự và bổ sung giao thức vận hành.
+**Crucial distinction:** the "workers" consuming `byte[]` here are still threads inside **one JVM**, not isolated OS processes or machines. This code illustrates **message-based data boundaries**, **not network latency, partial failures, distributed consensus, container isolation, or process crashes**. A real distributed system replaces the in-memory submission callback with IPC/network transport and operational protocols.
 
-Lưu thành **`SharedVsDistributedMemoryDemo.java`**:
+Save as **`SharedVsDistributedMemoryDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -946,14 +946,14 @@ public class SharedVsDistributedMemoryDemo {
 }
 ~~~
 
-### Biên dịch và thực thi
+### Compile and Execute
 
 ~~~bash
 javac SharedVsDistributedMemoryDemo.java
 java SharedVsDistributedMemoryDemo
 ~~~
 
-**Stdout dự kiến chính xác**, độc lập với thứ tự thread hoàn thành:
+**Exact expected stdout**, independent of thread completion order:
 
 ~~~text
 n = 100003
@@ -975,13 +975,13 @@ threaded edge cases checked = 5
 all checks passed = true
 ~~~
 
-Khi demo hoàn tất, kết quả tổng là xác định. Thời gian thread chạy, thứ tự completion và thời gian được scheduler cấp CPU **không xác định**, nhưng output không in những thứ đó. Không suy ra rằng mỗi thread luôn chiếm một core vật lý hay luôn tạo được speedup.
+When the demo finishes, the summed outputs are deterministic. Thread timings, completion order, and OS CPU scheduling are **nondeterministic**, and the output intentionally avoids printing them. Never infer that every thread occupied a dedicated physical core or delivered speedup.
 
-## 15. Giải thích mã: điều gì thật sự được chia sẻ?
+## 15. Explaining the Code: What Is Actually Shared?
 
-### Shared path
+### Shared Path
 
-Trong `sharedMemorySum`:
+In `sharedMemorySum`:
 
 ~~~java
 finished.submit(() -> {
@@ -993,44 +993,44 @@ finished.submit(() -> {
 });
 ~~~
 
-Mọi worker có reference tới cùng `int[] data`. Chúng chỉ đọc các đoạn **không giao nhau**, không ghi vào shared array. Việc chia các đoạn theo phép chia nguyên long tránh overflow khi tính `taskId * count` với các mảng lớn.
+Every worker holds a reference to the same `int[] data`. They read **disjoint** ranges without modifying the shared array. Computing boundaries with `long` arithmetic prevents overflow on `taskId * count` for large arrays.
 
-Kết quả `Piece` chứa id và count; coordinator dùng `finished.take().get()` để đợi từng kết quả. Các thread có thể hoàn thành khác thứ tự submit, nhưng partial sums được đặt vào `partial[id]`, rồi cộng theo ID.
+Each `Piece` includes `taskId` and `count`; the coordinator uses `finished.take().get()` to pull results as they finish. Threads may finish out of submission order, yet partial sums are stored at `partial[id]` and summed by ID.
 
-### Message path
+### Message Path
 
-Trong `messagePassingSimulation`, producer làm:
+In `messagePassingSimulation`, the producer executes:
 
 ~~~java
 byte[] wire = encodeChunk(data, from, to);
 finished.submit(() -> handleMessage(id, wire));
 ~~~
 
-Handler chỉ dùng **`wire`** được truyền qua callback; không truy cập `data`. Nó kiểm `count` và tổng số byte trước khi decode, sau đó trả một partial sum.
+The handler accesses only the **`wire`** byte array passed to it, never `data`. It validates `count` and total byte length before decoding and summing.
 
-Sự khác biệt thể hiện ở API và ownership của dữ liệu, không phải ở cơ chế cách ly bộ nhớ: `wire` vẫn là một byte array trong cùng JVM. Một chương trình phân tán thật cần thay callback bằng **gửi request qua IPC/network tới process khác**, phải có framing, timeouts, retries, resource limits và authentication theo môi trường.
+The separation lies in the API and data ownership rather than OS-level memory isolation: `wire` is still a byte array in the same JVM. A real distributed system replaces that callback with **IPC/network requests to separate worker processes**, adding framing, timeouts, retries, resource quotas, and authentication.
 
-### Không có backpressure trong demo
+### No Backpressure in the Demo
 
-Producer tạo các payload rồi submit hết **13 task** trước khi nhận kết quả. Với tập dữ liệu lớn và hàng triệu task, thiết kế giữ quá nhiều byte[]/futures có thể gây memory pressure.
+The producer encodes and submits all **13 tasks** before draining results. On massive datasets with millions of tasks, retaining unbounded `byte[]` payloads and `Future`s causes severe memory pressure.
 
-Muốn sản xuất, dùng **bounded in-flight tasks**, bounded queue theo byte, streaming partition hoặc một dispatcher có backpressure. Một message queue hữu hạn không thể tự bảo đảm cluster không OOM nếu producer vẫn tạo vô hạn request ở một tầng khác.
+Production designs enforce **bounded in-flight tasks**, byte-bounded queues, streaming partitions, or backpressure-aware dispatchers. A finite queue alone cannot prevent OOM if an upstream producer buffers unbounded requests.
 
-### Vì sao dùng `long` cho tổng?
+### Why Use `long` for Sums?
 
-Một phần tử được đọc bằng `int` nhưng tổng n phần tử có thể vượt `int`. Với `int[]` có số phần tử trong giới hạn chỉ số Java và các giá trị int, `long` có không gian rộng hơn đáng kể; trong dữ liệu ví dụ tất cả kết quả nằm an toàn trong long.
+Elements are read as `int`, yet summing `n` elements can overflow `int`. Given `int[]` sizes bounded by Java array limits, `long` has ample headroom; all sample inputs stay safely within `long`.
 
-Nếu làm phép nhân, tổng tích hoặc dùng `long[]` với giá trị cực trị, có thể vẫn overflow; cần nêu/kiểm các bound riêng.
+If multiplying, summing products, or summing extreme `long[]` inputs, overflow can still occur; verify bounds or use `BigInteger`/`Math.addExact`.
 
-## 16. Kiểm thử độc lập và các bất biến
+## 16. Independent Testing and Invariants
 
-### Oracle tổng tuần tự
+### Sequential Sum Oracle
 
-`serialSum` cộng trực tiếp toàn bộ dữ liệu mà không chia partition. Đây là đối chứng với cả hai phương pháp song song.
+`serialSum` scans the full array sequentially without partitioning, validating both parallel paths.
 
-### Oracle chu kỳ toán học
+### Mathematical Period Oracle
 
-Vì phép nhân 37 sinh hoán vị modulo 103:
+Since multiplying by 37 permutes residues modulo 103:
 
 ~~~text
 sum of one full 103-element cycle = 0
@@ -1038,11 +1038,11 @@ sum of one full 103-element cycle = 0
 sum of first 93 elements of cycle = -30
 ~~~
 
-Đối chiếu `serial = shared = message = periodOracle = −30` phát hiện một nhóm lỗi đếm thiếu/dư dữ liệu.
+Checking `serial = shared = message = periodOracle = −30` catches dropped or double-counted elements.
 
-### Kiểm mỗi partition đúng một lần
+### Verifying Exact Once-Per-Partition Coverage
 
-Với shared-memory:
+In shared-memory:
 
 ~~~text
 ranges cover [0,n)
@@ -1050,7 +1050,7 @@ ranges do not overlap
 sum of range lengths = n
 ~~~
 
-Với message-passing simulation:
+In message-passing simulation:
 
 ~~~text
 each sent payload has count
@@ -1059,27 +1059,27 @@ one result per task ID
 sum of returned counts = n
 ~~~
 
-Chương trình từ chối task ID trùng/ngoài phạm vi và kiểm tổng count sau khi thu kết quả.
+The program rejects duplicate or out-of-range task IDs and checks total element count upon completion.
 
-### Kiểm codec theo liệt kê mảng nhỏ
+### Exhaustive Codec Verification on Short Arrays
 
-Sinh mọi mảng có độ dài 0..6, giá trị thuộc `{−2,0,3}`:
+Generates every array of length `0..6` over alphabet `{−2,0,3}`:
 
 ~~~text
 3^0+3^1+...+3^6 = 1093 arrays
 ~~~
 
-Với **4 chunk sizes** từ 1 đến 4, tổng cấu hình:
+Across **4 chunk sizes** from 1 to 4, total configurations:
 
 ~~~text
 1093 * 4 = 4372
 ~~~
 
-Mỗi cấu hình được serialize/decode theo từng chunk, gộp partial sum và so với tổng tuần tự. Cách kiểm này độc lập với scheduler, không cần tạo 4.372 thread pools.
+Each configuration encodes/decodes chunk by chunk, sums partials, and matches sequential summation—verifying the codec independently of thread scheduling without spawning 4,372 thread pools.
 
-### Kiểm concurrency trên case biên
+### Concurrency Edge-Case Suite
 
-Chương trình còn chạy cả hai đường **thực sự bằng ExecutorService** trên năm dãy:
+Both threaded paths run **live on `ExecutorService`** over five edge arrays:
 
 ~~~text
 []
@@ -1089,197 +1089,197 @@ Chương trình còn chạy cả hai đường **thực sự bằng ExecutorServ
 [Integer.MIN_VALUE,Integer.MAX_VALUE,-1,1]
 ~~~
 
-Nó kiểm tổng và mảng input không bị mutate. Những case này có input rỗng, một phần tử, số âm, số dương, và cực trị int.
+Verifies exact totals and unmodified input arrays across empty, singleton, negative, positive, and `int` extreme values.
 
-### Điều chưa được kiểm
+### What Is Not Tested Here
 
-- Network delivery, partial node failure hoặc timeout.
-- Bảo mật giao thức và versioning schema qua máy.
-- Đồng bộ và nhất quán của dữ liệu có update song song.
-- Áp lực memory khi có hàng triệu message đang chờ.
-- Tăng tốc thực tế; chương trình không đo speedup.
+- Network packet delivery, partial node crashes, or timeouts.
+- Protocol security and cross-host schema evolution.
+- Consistency under concurrent writes/updates.
+- Memory pressure with millions of queued messages.
+- Actual speedup; the program does not measure runtime performance.
 
-Những trường hợp đó cần hạ tầng và bộ test riêng của một deployment phân tán thật.
+Those require real distributed integration infrastructure and dedicated test suites.
 
-## 17. Từ mô phỏng sang hệ thống phân tán thật
+## 17. From In-JVM Simulation to Real Distributed Systems
 
-Muốn biến ví dụ message-passing thành một cluster application:
+Turning the message-passing demo into a real cluster application requires:
 
-1. **Chia partition theo key hoặc range.** Lưu location/version của từng partition.
-2. **Định nghĩa protocol có version:** task ID, partition/version, encoding, checksum, result schema.
-3. **Transport:** gửi request tới worker process qua TCP/RPC/message broker hoặc worker tự lấy task từ queue.
-4. **Receiver process:** decode vào bộ nhớ **riêng** của nó, tính partial result, trả kết quả.
-5. **Coordinator:** theo dõi pending/in-progress/completed, chỉ chấp nhận **một kết quả hợp lệ cho mỗi task ID**.
-6. **Timeout và retry:** có deadline, exponential backoff theo điều kiện và idempotency nếu có side effect.
-7. **Failure recovery:** tái phân công partition khi worker chết, quản lý checkpoint/offset.
-8. **Observability:** metrics latency, bytes sent, retries, queue depth, straggler time và distributed traces.
-9. **Security:** authentication, authorization, encryption và giới hạn payload.
-10. **Scale test:** thử tình huống mạng chậm, packet loss, node restart, partition, skew và dữ liệu lớn.
+1. **Key- or range-based partitioning:** track partition locations and versions.
+2. **Versioned protocol:** task ID, partition/version, encoding, checksum, and result schema.
+3. **Transport:** dispatch requests to worker processes over TCP/RPC/brokers, or let workers pull from a work queue.
+4. **Receiver process:** decode into **private** process memory, compute partial result, and reply.
+5. **Coordinator:** track pending/in-progress/completed tasks, accepting **at most one valid result per task ID**.
+6. **Timeouts and retries:** deadlines, bounded exponential backoff, and idempotency when side effects exist.
+7. **Failure recovery:** reassign partitions when workers die; manage checkpoints/offsets.
+8. **Observability:** latency metrics, bytes sent, retries, queue depth, straggler duration, and distributed traces.
+9. **Security:** authentication, authorization, encryption, and payload size limits.
+10. **Scale testing:** inject slow links, packet loss, node restarts, partitions, skew, and large payloads.
 
-### Quá trình gộp cũng cần bảo toàn ngữ nghĩa
+### Aggregation Must Preserve Semantics Under Retries
 
-Nếu một worker timeout nhưng đã tính xong, việc retry có thể tạo hai partial results cùng task ID. Coordinator phải biết **task ID đã hoàn thành hay chưa**, chứ không cộng cả hai.
+If a worker times out after finishing its calculation, a retry can produce two valid replies for the same task ID. The coordinator must track **whether that task ID already completed** so it never adds the partial twice.
 
-Nếu input có cập nhật giữa các lần retry, phải pin phiên bản snapshot; nếu không, hai lần xử lý cùng ID có thể ra hai partial sums khác nhau. Không được xem retry như một cơ chế miễn phí.
+If underlying data mutates between retries, pin a snapshot version; otherwise two attempts for the same task ID can return differing partials. Never treat retries as free.
 
-### Kiến trúc hybrid
+### Hybrid Architecture
 
-Một worker process trên mỗi node có thể tiếp tục dùng nhiều Java threads để xử lý phần local. Khi ấy cần cả:
+Each node's worker process can still spawn multiple Java threads locally, combining:
 
-- Chống data race trong shared-memory nội bộ process.
-- Message protocol/fault tolerance giữa các process.
-- Memory budget cho mỗi node và network budget của cả cluster.
+- Intra-process shared-memory race prevention.
+- Inter-process message protocols and fault tolerance.
+- Per-node memory budgets and cluster-wide network budgets.
 
-Đây là trường hợp thực tế phổ biến hơn sự lựa chọn tuyệt đối một mô hình.
+This hybrid model is far more common in production than a pure single-model extreme.
 
-## 18. Chọn mô hình theo workload, bottleneck và mục tiêu
+## 18. Selecting a Model by Workload, Bottleneck, and Goal
 
-| Tình huống | Hướng cân nhắc | Vì sao |
+| Scenario | Approach to consider | Reason |
 | --- | --- | --- |
-| Mảng vừa RAM một máy, chia được thành đoạn độc lập | Shared-memory threads | Ít di chuyển dữ liệu, đơn giản |
-| Input lớn hơn RAM một máy, lưu trên nhiều node | Distributed-memory | Partition và xử lý gần dữ liệu |
-| Cần độ trễ cực thấp trong một process | Shared-memory hoặc tuần tự tối ưu | Tránh network serialization |
-| Cần scale-out nhiều máy | Distributed-memory | Mở rộng capacity nhưng tốn communication |
-| Bài có shared counter cập nhật liên tục | Partition/partial reduction trong shared | Giảm lock/atomic contention |
-| Bài có shuffle lớn giữa partition | Phân tán nhưng cần tối ưu locality | Network có thể thành bottleneck |
-| Nhiều node, mỗi node nhiều cores | Hybrid | Threads local + messages inter-node |
-| Cần xử lý partial failures | Distributed framework có recovery | Worker có thể chết độc lập |
-| Phép tính rất nhỏ | Tuần tự có thể tốt nhất | Parallel overhead lấn át work |
-| Bài graph có nhiều cạnh cắt partition | Cân nhắc kỹ | Communication và synchronization dày đặc |
-| Pipeline nhiều microservices | Message/RPC | Ranh giới process và governance |
-| Bài iterative có nhiều barrier | Ưu tiên tối ưu đồng bộ | Chậm nhất/latency chi phối |
+| Array fits in one machine's RAM, splits cleanly | Shared-memory threads | Minimal data movement, simple |
+| Input exceeds single-machine RAM across nodes | Distributed-memory | Partition and compute near data |
+| Ultra-low latency inside one process | Shared-memory or tuned sequential | Avoids network serialization |
+| Need multi-machine scale-out | Distributed-memory | Scales capacity at communication cost |
+| Heavy updates to a shared counter | Partition / local reduction in shared memory | Cuts lock/atomic contention |
+| Heavy cross-partition shuffle | Distributed with locality optimization | Network easily becomes the bottleneck |
+| Many nodes, many cores per node | Hybrid | Local threads + inter-node messages |
+| Need partial-failure isolation | Distributed framework with recovery | Workers can crash independently |
+| Very small computation | Sequential may win | Parallel overhead exceeds work |
+| Graph problem with many cross-partition edges | Evaluate carefully | Dense communication and synchronization |
+| Multi-microservice pipeline | Messaging / RPC | Process isolation and service boundaries |
+| Iterative algorithm with many barriers | Optimize synchronization first | Slowest worker / latency dominates |
 
-### Cách đánh giá thực nghiệm
+### Experimental Evaluation Guidelines
 
-- Dùng **cùng input và tiêu chí đúng** cho serial/shared/distributed.
-- Ghi wall time, CPU time, memory peak, network bytes và số message.
-- Kiểm dữ liệu có được partition cân bằng không.
-- Đo work và critical path khi có thể.
-- Thử một worker, rồi tăng dần p; nhìn vào **speedup và efficiency**.
-- Phân tích latency, bandwidth, serialization, cache misses, lock contention và skew.
-- Lưu seed/config/version cho khả năng tái lập.
-- Không dùng một lần benchmark để kết luận mô hình luôn tốt hơn.
+- Use **identical inputs and correctness criteria** across serial, shared, and distributed runs.
+- Record wall time, CPU time, peak memory, network bytes, and message counts.
+- Verify balanced data partitioning.
+- Measure work and critical path where feasible.
+- Start at 1 worker and scale `p`; inspect **speedup and efficiency**.
+- Diagnose latency, bandwidth, serialization, cache misses, lock contention, and skew.
+- Log seeds, configs, and versions for reproducibility.
+- Never extrapolate a universal winner from a single benchmark.
 
-### Một cảnh báo về từ “shared”
+### A Warning About the Word "Shared"
 
-Một database có **shared storage** không có nghĩa ứng dụng Java trên hai máy đọc được cùng heap object. “Shared-memory model”, “shared disk/storage” và “shared cache” là những tầng khái niệm khác nhau.
+A database offering **shared storage** does not let Java apps on two separate hosts read the same heap object. "Shared-memory model," "shared disk/storage," and "shared cache" live at completely different abstraction layers.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách hiểu/sửa |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Gọi nhiều threads là nhiều máy | Nhầm deployment | Cùng JVM là shared address space |
-| Gọi queue trong một JVM là distributed memory thật | Quá khẳng định | Phân biệt simulation và process isolation |
-| Truyền object reference qua mạng như con trỏ | Không hợp lệ | Serialize/IPC/remote ID |
-| Dùng biến global cho mọi node | Node khác không cùng heap | Dùng protocol/replication |
-| Shared counter++ không đồng bộ | Lost updates | Atomic/lock/partial sums |
-| Dùng volatile để biến increment thành atomic | Vẫn race | AtomicLong hoặc synchronized |
-| Giữ input mutable khi tasks đọc | Snapshot không nhất quán | Freeze/copy/version |
-| Không đợi Future hoặc barrier | Dùng kết quả trước khi xong | Join/get/collective |
-| Chỉ tính CPU work và bỏ communication | Speedup ảo | Tính latency/bandwidth |
-| Chia một phần tử thành một network message | Overhead rất lớn | Batch/chunk hợp lý |
-| Chia dữ liệu không cân bằng | Straggler | Dynamic scheduling, rebalance |
-| Gửi trùng kết quả mà không có task ID | Cộng nhầm | ID, dedupe, idempotency |
-| Timeout rồi giả định worker chưa làm gì | Retry side effect hai lần | Protocol và outcome tracking |
-| Nghĩ replication luôn strong consistent | Đọc phiên bản sai | Nêu consistency contract |
-| Chạy reduce float theo completion order rồi đòi bit-identical | Sai số làm tròn | Deterministic reduction |
-| Nhầm cache coherence với JMM happens-before | Thiếu memory visibility | Dùng synchronization đúng |
-| Coi false sharing là data race | Chẩn đoán sai | Phân biệt hiệu năng và tính đúng |
-| Dùng chung array trong “distributed” demo mà không nói | Không thể hiện data ownership | Chuyển payload rõ |
-| Mở hàng triệu futures không bounded | OOM in-process | Backpressure, giới hạn in-flight |
-| Xem network partition là lỗi thread thường | Thiếu partial failure model | Retry/membership/quorum |
-| Cho rằng shared luôn nhanh hơn | Bỏ scale-out | So workload và constraint |
-| Cho rằng distributed luôn mở rộng tuyến tính | Quên network/skew | Đo speedup, efficiency |
-| Không phân biệt process isolation và hardware node | Chọn sai mô hình | Định nghĩa ranh giới |
-| Gộp partial theo ID thiếu kiểm số lượng | Có thể mất dữ liệu | Check coverage/count |
-| Không kiểm kiểu số khi sum lớn | Overflow | Dùng long/BigInteger nếu cần |
-| Chỉ test tổng một lần | Dễ bỏ lỗi partition | Oracle, edge cases, exhaustive nhỏ |
-| Tăng thread count vô hạn | Contention/overhead | Bound concurrency theo tài nguyên |
+| Equating multiple threads with multiple hosts | Deployment confusion | One JVM shares one address space |
+| Calling an in-JVM queue true distributed memory | Overstated claims | Distinguish simulation from process isolation |
+| Sending object references over the network like pointers | Invalid | Serialize or pass remote IDs via IPC |
+| Using global variables across nodes | Nodes lack shared heap | Use explicit protocols or replication |
+| Unsynchronized shared `counter++` | Lost updates | Atomics, locks, or local partial sums |
+| Using `volatile` expecting atomic increments | Still races | `AtomicLong` or `synchronized` |
+| Mutating inputs while tasks read | Torn snapshots | Freeze, copy, or version inputs |
+| Failing to await `Future` or barrier | Reads incomplete state | Use `join`/`get`/collectives |
+| Counting only CPU work, ignoring communication | Inflated speedup claims | Model latency and bandwidth |
+| Sending one network message per element | Massive startup overhead | Batch into sensible chunks |
+| Unbalanced data partitioning | Stragglers stall progress | Dynamic scheduling, rebalancing |
+| Receiving duplicate replies without task IDs | Double-counted totals | Task IDs, dedup, idempotency |
+| Assuming timeout means worker did nothing | Side effects execute twice | Track outcomes and use idempotent protocols |
+| Assuming replication is always strongly consistent | Stale reads | Document consistency contracts |
+| Reducing floats in completion order expecting identical bits | Rounding drift | Deterministic reduction order |
+| Confusing cache coherence with JMM happens-before | Visibility bugs | Use proper synchronization primitives |
+| Mistaking false sharing for a data race | Misdiagnosis | Separate performance vs. correctness |
+| Reading shared array in a "distributed" demo silently | Hides ownership boundaries | Transfer explicit payloads |
+| Spawning millions of unbounded futures | In-process OOM | Apply backpressure and in-flight caps |
+| Treating network partitions like normal thread bugs | Missing partial-failure handling | Retries, membership, quorums |
+| Assuming shared is always faster | Ignores scale-out needs | Evaluate dataset size and constraints |
+| Assuming distributed scales linearly forever | Ignores network and skew | Measure speedup and efficiency |
+| Conflating process isolation with hardware nodes | Wrong architectural model | Define explicit boundaries |
+| Merging partials by ID without checking total count | Silently dropped data | Verify coverage and element count |
+| Ignoring integer overflow on large sums | Silent wrap-around | Use `long` or `BigInteger` as needed |
+| Testing a sum only once | Misses partition bugs | Use oracles, edge cases, small exhaustive checks |
+| Raising thread count unboundedly | Contention and thrashing | Cap concurrency to hardware resources |
 
-### Checklist debug nhanh
+### Quick Debugging Checklist
 
-Nếu output sai, hãy kiểm **coverage và duplication** của partition trước; sau đó kiểm concurrent writes/visibility ở shared-memory, hoặc message IDs/schema/version ở distributed-memory.
+If outputs are wrong, check partition **coverage and duplication** first; then inspect concurrent writes and visibility in shared memory, or message IDs, schemas, and versioning in distributed memory.
 
-Nếu output đúng nhưng chậm, kiểm overhead task creation, memory bandwidth/cache coherence hoặc chi phí serialization/network. Đừng vội tăng số thread/node trước khi biết bottleneck.
+If outputs are right yet slow, inspect task-creation overhead, memory bandwidth/cache coherence, or serialization/network costs. Never blindly throw more threads or nodes at the system before identifying the bottleneck.
 
-## 20. Bài tập và tổng kết
+## 20. Exercises and Final Summary
 
-### Bài tập theo mức độ
+### Exercises by Difficulty
 
-1. Định nghĩa shared-memory model bằng quyền truy cập object.
-2. Định nghĩa distributed-memory model bằng address space và message passing.
-3. Nêu hai ví dụ thực tế cho mỗi mô hình.
-4. Vì sao nhiều thread Java trong cùng JVM là shared-memory?
-5. Vì sao hai process trên cùng máy có thể thuộc distributed-memory model?
-6. Vẽ mô hình hybrid có ba node, mỗi node bốn thread.
-7. Phân biệt process, thread, core và cache.
-8. Nêu một workload mảng vừa RAM phù hợp shared-memory.
-9. Nêu một workload scale-out cần distributed-memory.
-10. Chia mảng 13 phần tử cho bốn worker thành đoạn không giao nhau.
-11. Chứng minh tổng độ dài các đoạn bằng n.
-12. Giải thích tại sao input read-only tránh data race.
-13. Nêu ví dụ lost update với `counter++`.
-14. Giải thích `volatile` không làm `counter++` atomic.
-15. So synchronized, AtomicLong và local reduction.
-16. Mô tả deadlock do hai lock được lấy ngược thứ tự.
-17. Định nghĩa happens-before trong ví dụ task/Future.
-18. Vì sao đọc một array bị sửa đồng thời có thể sai snapshot?
-19. Giải thích false sharing và memory bandwidth contention.
-20. Giải thích NUMA dù vẫn có một không gian địa chỉ.
-21. Mô tả payload cần có của một message tính tổng partition.
-22. Tại sao Java object reference không phải wire format?
-23. Đếm byte cho packet gồm int32 count và c int32 values.
-24. Tính payload của 100.003 số nguyên chia thành 13 message.
-25. Phân biệt application payload bytes và physical network bytes.
-26. Giải thích local task vs message-passing task ownership.
-27. Cài Java `ExecutorCompletionService` thu partial theo ID.
-28. Thử để task trả kết quả theo thứ tự completion khác submit.
-29. Cài encode/decode int32 big-endian.
-30. Tạo packet khai báo hai int nhưng chỉ chứa một int, phải reject.
-31. Chứng minh một task ID chỉ nên đóng góp một lần.
-32. Nêu hậu quả retry task có side effect mà không idempotency.
-33. Phân biệt timeout với thất bại đã được chứng minh.
-34. Phân tích response duplicate sau khi coordinator retry.
-35. Giải thích vì sao retry phải pin phiên bản input.
-36. Nêu khác biệt giữa strong consistency và eventual consistency.
-37. Cho ví dụ dữ liệu cập nhật làm partial sums không cùng snapshot.
-38. Phân biệt scatter, gather và reduce.
-39. Vì sao barrier có thể kẹt khi một worker crash?
-40. Chứng minh cận T_p≥max(W/p,S).
-41. Tính speedup Amdahl khi s=0,1 và p=8.
-42. Giải thích vì sao m*latency ảnh hưởng ứng dụng nhiều message nhỏ.
-43. Nêu cách đo bytes/s, latency và throughput riêng.
-44. Tạo input 100.003 phần tử theo generator của bài.
-45. Chứng minh chu kỳ 103 phần tử có tổng 0.
-46. Tính tổng remainder 93 phần tử thành −30.
-47. Cộng bốn shared partial sums −39,−62,3,68.
-48. Tính 12 chunk đủ 8192 và chunk cuối 1699.
-49. Kiểm 4.372 cấu hình codec của các mảng ngắn.
-50. Thử cả array rỗng, một phần tử, số âm và `Integer.MIN_VALUE`.
-51. Mở rộng mô phỏng bằng bounded in-flight tasks.
-52. Đề xuất protocol có task ID, version, checksum và deadline.
-53. Thiết kế worker process TCP thật, nêu khác biệt so với demo.
-54. Thiết kế test worker crash rồi retry, không cộng kết quả hai lần.
-55. Tính hiệu quả p-processor bằng speedup/p.
-56. So một vòng lặp song song có ít công việc với serial.
-57. Xác định một tác vụ có data skew và cách phân vùng lại.
-58. Phân tích chi phí network shuffle khi group-by theo key.
-59. Nêu khi nào nên dùng hybrid per-node shared memory + inter-node messages.
-60. Viết bảng quyết định giữa shared, distributed và hybrid cho workload cụ thể.
+1. Define the shared-memory model in terms of object accessibility.
+2. Define the distributed-memory model in terms of address spaces and message passing.
+3. Give two real-world examples for each model.
+4. Why are multiple Java threads in one JVM shared-memory?
+5. Why can two processes on the same host operate in the distributed-memory model?
+6. Diagram a hybrid system with three nodes, four threads per node.
+7. Distinguish process, thread, core, and cache.
+8. Name an in-RAM array workload suited to shared-memory.
+9. Name a scale-out workload requiring distributed-memory.
+10. Split a 13-element array across four workers into non-overlapping slices.
+11. Prove the sum of slice lengths equals `n`.
+12. Explain why read-only inputs prevent data races.
+13. Give a lost-update trace for `counter++`.
+14. Explain why `volatile` does not make `counter++` atomic.
+15. Compare `synchronized`, `AtomicLong`, and local reduction.
+16. Describe a deadlock caused by acquiring two locks in opposite orders.
+17. Identify the happens-before edges in a task/`Future` example.
+18. Why can reading a concurrently modified array yield an inconsistent snapshot?
+19. Explain false sharing and memory-bandwidth contention.
+20. Explain NUMA within a single shared address space.
+21. Describe the payload fields needed for a partition-sum message.
+22. Why is a Java object reference not a wire format?
+23. Compute the byte size of a packet holding `int32` count and `c` `int32` values.
+24. Compute total payload bytes for 100,003 integers split across 13 messages.
+25. Distinguish application payload bytes from physical network bytes.
+26. Contrast local-task data ownership with message-passing task ownership.
+27. Implement an `ExecutorCompletionService` loop collecting partials by ID.
+28. Force tasks to finish out of submission order and verify results still match.
+29. Implement big-endian `int32` encode/decode.
+30. Craft a malformed packet claiming two ints while holding only one, and verify rejection.
+31. Prove why each task ID must contribute at most once.
+32. State the consequence of retrying a side-effecting task without idempotency.
+33. Distinguish a timeout from a confirmed failure.
+34. Trace duplicate replies after a coordinator retry.
+35. Explain why retries must pin the input snapshot version.
+36. Contrast strong consistency with eventual consistency.
+37. Construct an update scenario causing partial sums to span inconsistent snapshots.
+38. Distinguish scatter, gather, and reduce.
+39. Why can a barrier stall indefinitely if a worker crashes?
+40. Prove the lower bound `T_p ≥ max(W/p, S)`.
+41. Compute Amdahl speedup for `s=0.1` and `p=8`.
+42. Explain how `m*latency` penalizes many tiny messages.
+43. Explain how to measure bytes/s, latency, and throughput separately.
+44. Generate the 100,003-element input using the lesson's formula.
+45. Prove one 103-element period sums to 0.
+46. Compute the sum of the remaining 93 entries (`−30`).
+47. Sum the four shared partial sums `−39, −62, 3, 68`.
+48. Verify 12 full chunks of 8,192 plus a final chunk of 1,699.
+49. Run all 4,372 short-array codec configurations.
+50. Test empty, singleton, negative, and `Integer.MIN_VALUE` arrays.
+51. Extend the simulation with bounded in-flight tasks.
+52. Design a protocol with task ID, version, checksum, and deadline.
+53. Outline a real TCP worker process and list differences from the demo.
+54. Design a test simulating worker crash + retry without double-counting.
+55. Compute `p`-processor efficiency as `speedup/p`.
+56. Compare a tiny parallel loop against serial execution.
+57. Identify a workload with data skew and show how to repartition it.
+58. Analyze network shuffle cost for a key-based group-by.
+59. State when hybrid per-node shared memory + inter-node messaging is ideal.
+60. Write a decision matrix choosing among shared, distributed, and hybrid for a concrete workload.
 
-### Checklist cuối cùng
+### Final Checklist
 
-- Có xác định **đơn vị thực thi và address space** của từng worker?
-- Dữ liệu được chia sẻ trực tiếp hay chuyển bằng message?
-- Input có được giữ **read-only/snapshot/versioned** trong lúc tính?
-- Có data race, deadlock, visibility hoặc false-sharing risk?
-- Có kiểm **coverage, duplication và đúng task ID**?
-- Với distributed, đã tính schema, serialization, network latency/bandwidth?
-- Có partial-failure model, retry/idempotency và timeout hợp lệ?
-- Có chọn cách reduce phù hợp với integer/floating-point?
-- Có đo work/span, load balance và overhead thực tế?
-- Có giới hạn concurrency, in-flight messages và memory budget?
-- Có tách rõ **mô phỏng message trong một JVM** với hệ thống phân tán thật?
-- Có đối chiếu serial oracle và kiểm các trường hợp biên?
+- Have you identified the **execution unit and address space** of each worker?
+- Is data shared directly or transferred via messages?
+- Is input kept **read-only / snapshotted / versioned** during computation?
+- Are data race, deadlock, visibility, and false-sharing risks addressed?
+- Are **coverage, deduplication, and task ID matching** verified?
+- For distributed designs, are schema, serialization, network latency, and bandwidth accounted for?
+- Are partial failures, retries/idempotency, and timeouts modeled cleanly?
+- Does reduction match integer vs. floating-point requirements?
+- Are work/span, load balance, and real overhead measured?
+- Are concurrency, in-flight messages, and memory budgets bounded?
+- Is an **in-JVM message simulation** clearly separated from a real distributed system?
+- Are results checked against a serial oracle and edge cases?
 
-**Kết luận:** sự khác biệt nền tảng không phải “một máy hay nhiều máy” mà là **có hay không một không gian bộ nhớ trực tiếp dùng chung và cách worker giao tiếp**. Shared-memory dễ chia một mảng lớn cho các thread và gộp partials, nhưng cần đồng bộ chính xác khi có trạng thái mutable chung. Distributed-memory bắt buộc làm rõ ownership/partition, message protocol và các rủi ro mạng, phiên bản dữ liệu, retry và lỗi một phần. Hai mô hình có thể kết hợp trong hệ thống hybrid; lựa chọn đúng dựa trên **dung lượng dữ liệu, độ hạt của tác vụ, chi phí truyền thông, consistency/fault requirements và bằng chứng benchmark**.
+**Conclusion:** the fundamental distinction is not "one machine vs. many machines," but **whether workers share a directly addressable memory space and how they communicate**. Shared-memory makes slicing an in-RAM array and collecting partials straightforward, yet demands exact synchronization around mutable state. Distributed-memory forces explicit ownership/partitioning, message protocols, and handling of network latencies, data versions, retries, and partial failures. Hybrid systems combine both; the right choice depends on **dataset footprint, task granularity, communication cost, consistency/fault guarantees, and empirical benchmark evidence**.

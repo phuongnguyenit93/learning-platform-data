@@ -1,283 +1,283 @@
-# Phân biệt chiến lược, cách tiếp cận, kế hoạch và ca kiểm thử
+# Distinguishing Test Strategy, Test Approach, Test Plan, and Test Case
 
-**Chương:** Tổng quan  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Overview  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Trong kiểm thử phần mềm, các cụm từ *chiến lược kiểm thử* (test strategy), *cách tiếp cận kiểm thử* (test approach), *kế hoạch kiểm thử* (test plan) và *ca kiểm thử* (test case) thường xuất hiện cùng nhau. Chúng có liên quan chặt chẽ, nhưng mô tả những quyết định ở các mức khác nhau. Nếu dùng chúng thay thế cho nhau, nhóm dễ nhầm lẫn giữa định hướng chất lượng, lựa chọn kỹ thuật, việc tổ chức thực hiện và nội dung cần xác minh.
+In software testing, the terms *test strategy*, *test approach*, *test plan*, and *test case* frequently appear together. They are closely related, yet describe decisions at different levels. Using them interchangeably easily leads teams to confuse quality direction, technical choices, execution organization, and items to verify.
 
-Bài học này phân biệt bốn khái niệm theo mục đích sử dụng. Cách đặt tên và ranh giới giữa các tài liệu có thể khác nhau giữa các tổ chức; điều quan trọng là nhóm thống nhất ý nghĩa, phạm vi và cách liên kết của chúng.
+This lesson distinguishes the four concepts by their intended purpose. Naming conventions and boundaries between documents may vary across organizations; what matters is that the team agrees on their meanings, scopes, and how they connect.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mục đích và phạm vi của chiến lược, cách tiếp cận, kế hoạch và ca kiểm thử.
-- Nhận biết loại quyết định nào thuộc về từng khái niệm.
-- Theo dõi mối liên hệ từ mục tiêu chất lượng đến hoạt động kiểm thử và kết quả xác minh.
-- Chọn đúng mức tài liệu khi mô tả một quyết định hoặc một hoạt động kiểm thử.
+- Explain the purpose and scope of a test strategy, test approach, test plan, and test case.
+- Identify which types of decisions belong to each concept.
+- Trace relationships from quality objectives to testing activities and verification outcomes.
+- Choose the right documentation level when describing a decision or testing activity.
 
-## 1. Bốn khái niệm trả lời bốn câu hỏi khác nhau
+## 1. Four Concepts Answer Four Different Questions
 
-Có thể ghi nhớ sự khác nhau bằng bốn câu hỏi:
+You can remember the differences through four questions:
 
-| Khái niệm | Câu hỏi chính | Trọng tâm |
+| Concept | Primary Question | Focus |
 |---|---|---|
-| Chiến lược kiểm thử | Vì sao cần kiểm thử và cần ưu tiên bảo đảm điều gì? | Mục tiêu chất lượng, rủi ro, nguyên tắc và định hướng chung |
-| Cách tiếp cận kiểm thử | Sẽ kiểm thử đối tượng cụ thể bằng cách nào? | Phương pháp, kỹ thuật, mức kiểm thử, tự động hóa và phạm vi bao phủ |
-| Kế hoạch kiểm thử | Ai thực hiện việc gì, khi nào và với nguồn lực nào? | Phạm vi công việc, lịch, trách nhiệm, môi trường, nguồn lực và điều kiện hoàn thành |
-| Ca kiểm thử | Cần thực hiện những bước nào để xác minh một điều kiện cụ thể? | Tiền điều kiện, dữ liệu, bước thực hiện và kết quả mong đợi |
+| Test strategy | Why do we test and what must we prioritize ensuring? | Quality objectives, risks, principles, and overarching direction |
+| Test approach | How will we test a specific target? | Methods, techniques, test levels, automation, and coverage scope |
+| Test plan | Who executes what, when, and with what resources? | Work scope, schedule, responsibilities, environments, resources, and completion conditions |
+| Test case | What steps are needed to verify a specific condition? | Preconditions, data, execution steps, and expected results |
 
-Hãy hình dung nhóm đang chuẩn bị kiểm thử chức năng thanh toán của một cửa hàng trực tuyến. Chiến lược xác định rủi ro mất tiền hoặc thu tiền hai lần phải được ưu tiên. Cách tiếp cận chọn kiểm thử API, kiểm thử tích hợp với cổng thanh toán và kiểm thử giao diện cho luồng mua hàng quan trọng. Kế hoạch phân công người phụ trách, chuẩn bị môi trường, dữ liệu và lịch chạy. Một ca kiểm thử mô tả chính xác cách gửi lại yêu cầu thanh toán sau khi bị hết thời gian chờ và kết quả cần quan sát.
+Imagine a team preparing to test the payment feature of an online store. The strategy establishes that risks of losing money or double-charging must be prioritized. The approach selects API testing, integration testing with the payment gateway, and UI testing for critical purchase flows. The plan assigns owners, prepares environments, data, and execution schedules. A test case describes the exact steps to resend a payment request after a timeout and the outcomes to observe.
 
-## 2. Chiến lược kiểm thử (test strategy)
+## 2. Test Strategy
 
-Chiến lược kiểm thử là định hướng cấp cao cho cách một tổ chức, sản phẩm, dự án hoặc nhóm sẽ đạt được mục tiêu chất lượng thông qua kiểm thử. Nó đặt ra các ưu tiên và nguyên tắc để những quyết định chi tiết hơn được đưa ra nhất quán.
+A test strategy is the high-level direction for how an organization, product, project, or team will achieve quality objectives through testing. It sets priorities and principles so more detailed decisions are made consistently.
 
-Chiến lược thường trả lời những câu hỏi như:
+A strategy typically answers questions such as:
 
-- Chất lượng cần bảo đảm phục vụ mục tiêu kinh doanh hoặc người dùng nào?
-- Những rủi ro nào có tác động lớn nhất nếu lỗi xảy ra?
-- Các mức và loại kiểm thử nào cần được chú trọng?
-- Nhóm áp dụng nguyên tắc nào để quyết định phạm vi, độ sâu và thứ tự kiểm thử?
-- Tự động hóa, kiểm thử thủ công, đánh giá độc lập và báo cáo chất lượng đóng vai trò ra sao?
-- Những nguyên tắc hoặc ngưỡng chất lượng nào được dùng để đánh giá khả năng phát hành?
+- Which business or user goals does the quality assurance serve?
+- Which risks carry the greatest impact if defects occur?
+- Which test levels and types need emphasis?
+- Which principles guide the team in deciding scope, depth, and testing order?
+- What roles do automation, manual testing, independent evaluation, and quality reporting play?
+- Which principles or quality thresholds are used to evaluate release readiness?
 
-### 2.1. Nội dung thường có trong chiến lược
+### 2.1. Typical Contents of a Strategy
 
-Tùy quy mô và cách quản trị, chiến lược có thể bao gồm:
+Depending on scale and governance, a strategy may include:
 
-1. **Mục tiêu kiểm thử:** các thuộc tính chất lượng cần chú trọng, chẳng hạn tính đúng đắn, độ tin cậy, hiệu năng, bảo mật, khả năng sử dụng hoặc khả năng tương thích.
-2. **Định hướng dựa trên rủi ro:** cách nhận diện, đánh giá và ưu tiên rủi ro; mức độ kiểm thử tương ứng với xác suất và tác động của lỗi.
-3. **Phạm vi và mức kiểm thử:** vai trò của kiểm thử đơn vị, tích hợp, hệ thống, chấp nhận và các mức phù hợp khác.
-4. **Nguyên tắc thiết kế kiểm thử:** cách chọn kỹ thuật, mức bao phủ, dữ liệu và trường hợp biên.
-5. **Nguyên tắc tự động hóa:** phần nào nên tự động hóa, tiêu chí lựa chọn, cách duy trì và vị trí chạy trong quy trình phát triển.
-6. **Quản trị và báo cáo:** cách theo dõi rủi ro, lỗi, tiến độ và bằng chứng chất lượng; cách phối hợp giữa các vai trò.
+1. **Test objectives:** quality attributes to emphasize, such as correctness, reliability, performance, security, usability, or compatibility.
+2. **Risk-based direction:** how risks are identified, evaluated, and prioritized; testing depth commensurate with defect probability and impact.
+3. **Scope and test levels:** roles of unit, integration, system, acceptance, and other appropriate levels.
+4. **Test design principles:** how techniques, coverage levels, data, and boundary cases are selected.
+5. **Automation principles:** what should be automated, selection criteria, maintenance practices, and where tests run in the development pipeline.
+6. **Governance and reporting:** how risks, defects, progress, and quality evidence are tracked; how roles coordinate.
 
-Chiến lược không nhất thiết là một tài liệu dài hoặc một tệp riêng. Ở dự án nhỏ, các nguyên tắc có thể nằm trong một phần của kế hoạch kiểm thử. Ở tổ chức lớn, chiến lược có thể áp dụng cho nhiều nhóm hoặc sản phẩm. Dù được lưu ở đâu, nội dung của nó vẫn cần thể hiện định hướng và lý do đằng sau các quyết định.
+A strategy does not have to be a long document or a separate file. In small projects, principles may reside in a section of the test plan. In large organizations, a strategy may apply across multiple teams or products. Wherever it is stored, its content must reflect the direction and rationale behind decisions.
 
-### 2.2. Ví dụ về một quyết định mang tính chiến lược
+### 2.2. Example of a Strategic Decision
 
-Với chức năng thanh toán, nhóm xác định lỗi thu tiền hai lần có tác động nghiêm trọng đến khách hàng và uy tín doanh nghiệp. Chiến lược vì vậy quy định:
+For the payment feature, the team determines that double-charging has severe impacts on customers and business reputation. The strategy therefore specifies:
 
-- Ưu tiên kiểm thử các luồng có liên quan đến tiền, trạng thái đơn hàng và tính nhất quán dữ liệu.
-- Đánh giá cả tình huống bình thường lẫn lỗi mạng, phản hồi chậm và yêu cầu được gửi lại.
-- Cần có bằng chứng kiểm thử ở các ranh giới tích hợp quan trọng, không chỉ kiểm tra giao diện.
-- Các lỗi nghiêm trọng liên quan đến giao dịch phải được xử lý trước khi xem xét phát hành.
+- Prioritize testing flows involving money, order status, and data consistency.
+- Evaluate both normal scenarios and network errors, slow responses, and retried requests.
+- Require test evidence at critical integration boundaries, not only UI checks.
+- Severe transaction-related defects must be resolved before release consideration.
 
-Đây là định hướng. Nó chưa quy định chính xác dùng công cụ nào, ai chạy kiểm thử vào ngày nào hoặc từng bước của một ca kiểm thử.
+This is direction. It does not yet specify exact tools, who runs tests on which day, or individual steps of a test case.
 
-## 3. Cách tiếp cận kiểm thử (test approach)
+## 3. Test Approach
 
-Cách tiếp cận kiểm thử chuyển định hướng thành lựa chọn cụ thể cho một sản phẩm, thành phần, tính năng, bản phát hành hoặc thay đổi. Nó giải thích nhóm sẽ tổ chức và thực hiện kiểm thử như thế nào trong bối cảnh đã xác định.
+A test approach translates strategic direction into concrete choices for a product, component, feature, release, or change. It explains how the team will organize and execute testing within a defined context.
 
-Nếu chiến lược trả lời “điều gì quan trọng và vì sao”, cách tiếp cận tập trung vào “chúng ta sẽ kiểm tra điều đó bằng cách nào”.
+If strategy answers “what matters and why,” the approach focuses on “how we will test it.”
 
-### 3.1. Những lựa chọn thường thuộc cách tiếp cận
+### 3.1. Choices Typically Belonging to the Approach
 
-- **Mức kiểm thử:** phần nào được kiểm thử ở mức đơn vị, tích hợp, hệ thống hoặc chấp nhận.
-- **Loại kiểm thử:** kiểm thử chức năng, hồi quy, thăm dò, hiệu năng, bảo mật, khả năng tương thích hoặc các loại khác phù hợp với rủi ro.
-- **Kỹ thuật thiết kế:** phân vùng tương đương, phân tích giá trị biên, bảng quyết định, chuyển trạng thái, kiểm thử theo cặp hoặc dựa trên kinh nghiệm.
-- **Cách kết hợp thủ công và tự động:** kiểm thử nào cần phản hồi nhanh trong CI, kiểm thử nào cần quan sát của con người, và kiểm thử nào phù hợp để chạy theo lịch.
-- **Phạm vi và dữ liệu:** luồng chính, luồng thay thế, trường hợp biên, dữ liệu hợp lệ và không hợp lệ.
-- **Tích hợp và môi trường:** dùng dịch vụ thật, môi trường giả lập, stub, mock hoặc sandbox ở đâu; kiểm tra hợp đồng giữa các thành phần như thế nào.
-- **Hồi quy:** chọn bộ kiểm thử nào để chạy khi có thay đổi và cách mở rộng bộ kiểm thử theo rủi ro.
+- **Test levels:** which parts are tested at unit, integration, system, or acceptance levels.
+- **Test types:** functional, regression, exploratory, performance, security, compatibility, or other risk-aligned types.
+- **Design techniques:** equivalence partitioning, boundary value analysis, decision tables, state transitions, pairwise testing, or experience-based testing.
+- **Manual and automated mix:** which tests need fast feedback in CI, which need human observation, and which suit scheduled runs.
+- **Scope and data:** main flows, alternative flows, edge cases, valid and invalid data.
+- **Integration and environments:** where to use real services, emulated environments, stubs, mocks, or sandboxes; how to check contracts between components.
+- **Regression:** which test suites to run on changes and how to expand suites by risk.
 
-Không phải dự án nào cũng cần ghi tất cả các mục trên. Cách tiếp cận cần đủ rõ để người thực hiện hiểu lựa chọn kỹ thuật và lý do lựa chọn, đồng thời đủ linh hoạt để điều chỉnh khi có thông tin mới.
+Not every project needs to document all of the above. The approach needs to be clear enough for executors to understand technical choices and their rationale, while remaining flexible enough to adjust when new information arrives.
 
-### 3.2. Ví dụ về cách tiếp cận cho thanh toán
+### 3.2. Example of an Approach for Payments
 
-Từ định hướng ưu tiên tính đúng đắn của giao dịch, nhóm có thể chọn:
+From the direction prioritizing transaction correctness, the team may choose:
 
-- Kiểm thử đơn vị cho quy tắc tính tổng tiền, thuế và chiết khấu.
-- Kiểm thử API và tích hợp để xác minh dữ liệu đơn hàng được gửi đúng sang dịch vụ thanh toán.
-- Kiểm thử hợp đồng để phát hiện thay đổi không tương thích giữa cửa hàng và cổng thanh toán.
-- Kiểm thử giao diện tự động cho một số luồng mua hàng quan trọng.
-- Kiểm thử thăm dò các tình huống mạng chập chờn, phản hồi chậm, hủy giao dịch và gửi lại yêu cầu.
-- Kiểm thử hồi quy tập trung vào các quy tắc tính tiền và trạng thái giao dịch sau mỗi thay đổi liên quan.
+- Unit tests for total, tax, and discount calculation rules.
+- API and integration tests to verify order data is sent accurately to the payment service.
+- Contract tests to detect incompatible changes between the store and payment gateway.
+- Automated UI tests for a few critical purchasing flows.
+- Exploratory testing for flaky network scenarios, slow responses, cancellations, and request retries.
+- Regression testing focused on pricing rules and transaction states after each related change.
 
-Những lựa chọn này cụ thể hơn chiến lược, nhưng vẫn chưa phải lịch công việc hay hướng dẫn từng bước cho từng ca kiểm thử.
+These choices are more concrete than the strategy, yet still not a work schedule or step-by-step instructions for individual test cases.
 
-## 4. Kế hoạch kiểm thử (test plan)
+## 4. Test Plan
 
-Kế hoạch kiểm thử mô tả cách tổ chức công việc kiểm thử trong một phạm vi và khoảng thời gian xác định. Kế hoạch giúp nhóm phối hợp, dự trù nguồn lực, theo dõi tiến độ và biết khi nào có thể kết thúc hoặc cần điều chỉnh hoạt động kiểm thử.
+A test plan describes how testing work is organized within a defined scope and timeframe. A plan helps the team coordinate, allocate resources, track progress, and know when testing can conclude or needs adjustment.
 
-Kế hoạch thường trả lời:
+A plan typically answers:
 
-- Kiểm thử những hạng mục nào và không bao gồm những hạng mục nào?
-- Ai chịu trách nhiệm cho từng hoạt động?
-- Hoạt động diễn ra khi nào và phụ thuộc vào mốc công việc nào?
-- Cần nhân lực, thiết bị, công cụ, môi trường và dữ liệu gì?
-- Điều kiện bắt đầu, tạm dừng, tiếp tục và kết thúc kiểm thử là gì?
-- Kết quả sẽ được ghi nhận, báo cáo và xử lý lỗi như thế nào?
-- Những rủi ro về tiến độ hoặc nguồn lực có thể ảnh hưởng đến kế hoạch ra sao?
+- Which items are tested and which items are excluded?
+- Who is responsible for each activity?
+- When do activities happen and which work milestones do they depend on?
+- What staffing, devices, tools, environments, and data are needed?
+- What are the entry, suspension, resumption, and exit criteria?
+- How will results be recorded, reported, and defects handled?
+- How might schedule or resource risks affect the plan?
 
-### 4.1. Thành phần thường gặp của kế hoạch
+### 4.1. Common Components of a Plan
 
-Một kế hoạch có thể gồm:
+A plan may contain:
 
-1. **Mục đích và phạm vi:** mục tiêu của đợt kiểm thử, hạng mục trong phạm vi và ngoài phạm vi.
-2. **Tài liệu tham chiếu và đối tượng kiểm thử:** yêu cầu, thiết kế, phiên bản, dịch vụ hoặc thành phần cần kiểm tra.
-3. **Cách tiếp cận áp dụng:** tóm tắt các mức, loại và kỹ thuật kiểm thử được chọn.
-4. **Vai trò và trách nhiệm:** người chuẩn bị môi trường, người thiết kế và thực hiện kiểm thử, người xử lý lỗi, người phê duyệt kết quả.
-5. **Lịch và mốc:** thời điểm chuẩn bị, thực hiện, hồi quy, báo cáo và đánh giá kết quả.
-6. **Nguồn lực và môi trường:** công cụ, tài khoản, thiết bị, dữ liệu, cấu hình và dịch vụ phụ thuộc.
-7. **Tiêu chí bắt đầu và kết thúc:** điều kiện để bắt đầu kiểm thử, điều kiện hoàn thành, ngưỡng lỗi còn tồn tại và quy trình chấp nhận rủi ro.
-8. **Báo cáo và quản lý lỗi:** nơi lưu bằng chứng, cách phân loại lỗi, cách theo dõi và cách thông báo trạng thái.
-9. **Rủi ro và phương án ứng phó:** ví dụ môi trường không ổn định, dịch vụ bên ngoài không sẵn sàng hoặc yêu cầu thay đổi muộn.
+1. **Purpose and scope:** goals of the test cycle, in-scope and out-of-scope items.
+2. **References and test items:** requirements, designs, versions, services, or components to check.
+3. **Applied approach:** summary of selected test levels, types, and techniques.
+4. **Roles and responsibilities:** who prepares environments, designs and executes tests, fixes defects, and approves results.
+5. **Schedule and milestones:** timing for preparation, execution, regression, reporting, and result evaluation.
+6. **Resources and environments:** tools, accounts, devices, data, configurations, and dependent services.
+7. **Entry and exit criteria:** conditions to start testing, completion conditions, open-defect thresholds, and risk-acceptance procedures.
+8. **Reporting and defect management:** where evidence is stored, how defects are triaged, tracked, and status communicated.
+9. **Risks and contingencies:** e.g., unstable environments, unavailable external services, or late requirement changes.
 
-Kế hoạch có thể thay đổi khi phạm vi, lịch phát hành, nhân lực hoặc mức độ rủi ro thay đổi. Một kế hoạch tốt cho biết thay đổi nào cần được đánh giá lại và ai cần được thông báo.
+A plan can change when scope, release schedules, staffing, or risk levels shift. A good plan states which changes require re-evaluation and who must be notified.
 
-### 4.2. Ví dụ về nội dung kế hoạch
+### 4.2. Example of Plan Contents
 
-Đối với đợt kiểm thử thanh toán trước khi phát hành, kế hoạch có thể quy định:
+For a pre-release payment test cycle, the plan might specify:
 
-- **Trong phạm vi:** thanh toán bằng thẻ trong môi trường sandbox, xử lý phản hồi thành công/thất bại, gửi lại yêu cầu và cập nhật trạng thái đơn hàng.
-- **Ngoài phạm vi:** đối soát tài chính cuối ngày do một hệ thống khác phụ trách.
-- **Chuẩn bị:** triển khai phiên bản ứng viên, cấu hình sandbox, tạo tài khoản thử nghiệm và chuẩn bị dữ liệu đơn hàng.
-- **Phân công:** một người kiểm tra API và tích hợp, một người kiểm tra luồng giao diện, người phụ trách tính năng hỗ trợ xử lý lỗi.
-- **Điều kiện bắt đầu:** bản dựng được triển khai thành công, dịch vụ sandbox truy cập được và các lỗi chặn đã được xử lý.
-- **Điều kiện kết thúc:** các ca kiểm thử ưu tiên cao đã chạy, không còn lỗi nghiêm trọng chưa được chấp nhận và kết quả đã được báo cáo.
+- **In scope:** card payments in sandbox environment, success/failure response handling, request retries, and order status updates.
+- **Out of scope:** end-of-day financial reconciliation handled by another system.
+- **Preparation:** deploy release candidate, configure sandbox, create test accounts, and prepare order data.
+- **Assignment:** one person checks API and integration, one checks UI flows, and the feature owner assists with defect fixes.
+- **Entry criteria:** build deployed successfully, sandbox service reachable, and blocking defects resolved.
+- **Exit criteria:** high-priority test cases executed, no unaccepted severe defects remaining, and results reported.
 
-Đây là ví dụ về cách tổ chức công việc. Các mốc, vai trò và tiêu chí thực tế phải được xác định theo dự án; không nên sao chép ví dụ thành quy định mặc định.
+This is an example of organizing work. Actual milestones, roles, and criteria must be tailored to the project; examples should not be copied as default rules.
 
-## 5. Ca kiểm thử (test case)
+## 5. Test Case
 
-Ca kiểm thử là mô tả có cấu trúc về một điều kiện hoặc hành vi cần xác minh. Một ca kiểm thử nêu rõ trạng thái ban đầu, dữ liệu cần dùng, các bước thực hiện và kết quả mong đợi để người kiểm thử có thể đánh giá hệ thống đạt hay không đạt.
+A test case is a structured description of a specific condition or behavior to verify. A test case specifies initial state, required data, execution steps, and expected results so a tester can judge whether the system passes or fails.
 
-Một ca kiểm thử thường có các trường:
+A test case typically has these fields:
 
-- **Mã và tên:** định danh duy nhất và mô tả ngắn gọn điều cần xác minh.
-- **Mục tiêu hoặc liên kết:** yêu cầu, quy tắc, rủi ro hoặc lỗi mà ca kiểm thử bao phủ.
-- **Tiền điều kiện:** trạng thái hệ thống và điều kiện cần có trước khi thực hiện.
-- **Dữ liệu kiểm thử:** đầu vào, tài khoản, cấu hình hoặc dữ liệu liên quan.
-- **Các bước:** hành động theo thứ tự đủ rõ để có thể thực hiện lại.
-- **Kết quả mong đợi:** phản hồi hoặc trạng thái có thể quan sát và đối chiếu.
-- **Mức ưu tiên:** mức quan trọng tương đối khi lựa chọn thứ tự thực hiện.
+- **ID and title:** unique identifier and brief description of what to verify.
+- **Objective or link:** requirement, rule, risk, or defect covered by the test case.
+- **Preconditions:** system state and conditions needed before execution.
+- **Test data:** inputs, accounts, configuration, or relevant data.
+- **Steps:** ordered actions clear enough to repeat.
+- **Expected result:** observable response or state to compare against.
+- **Priority:** relative importance when choosing execution order.
 
-Khi thực thi, người kiểm thử ghi thêm kết quả thực tế, trạng thái đạt/không đạt, bằng chứng và mã lỗi nếu có. Những thông tin thực thi này tạo thành bản ghi lần chạy kiểm thử; chúng không thay thế phần mô tả điều kiện và kết quả mong đợi của ca kiểm thử.
+During execution, the tester additionally records actual results, pass/fail status, evidence, and defect IDs if any. These execution details form a test run record; they do not replace the test case's condition and expected-result definition.
 
-### 5.1. Ví dụ ca kiểm thử: gửi lại yêu cầu thanh toán
+### 5.1. Test Case Example: Retrying a Payment Request
 
-Giả sử hệ thống sử dụng khóa định danh yêu cầu (idempotency key) để tránh tạo nhiều giao dịch khi cùng một yêu cầu được gửi lại.
+Suppose the system uses an idempotency key to prevent creating multiple transactions when the same request is resent.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Mã | `TC-PAY-014` |
-| Tên | Gửi lại yêu cầu thanh toán sau khi lần gửi đầu bị hết thời gian chờ |
-| Liên kết | Rủi ro tạo giao dịch hoặc thu tiền trùng lặp |
-| Tiền điều kiện | Đơn hàng đang chờ thanh toán; môi trường kiểm thử kết nối được với cổng thanh toán giả lập; khóa yêu cầu được giữ nguyên khi gửi lại |
-| Dữ liệu | Một đơn hàng hợp lệ và một khóa yêu cầu `PAY-ORDER-014` |
-| Bước 1 | Gửi yêu cầu thanh toán cho đơn hàng với khóa `PAY-ORDER-014` |
-| Bước 2 | Giả lập tình huống cổng thanh toán đã xử lý yêu cầu nhưng phản hồi không đến được cửa hàng trước thời hạn chờ |
-| Bước 3 | Gửi lại cùng yêu cầu với cùng khóa `PAY-ORDER-014` |
-| Kết quả mong đợi | Hệ thống chỉ ghi nhận một giao dịch thanh toán; đơn hàng chỉ được cập nhật theo một kết quả thanh toán; lần gửi lại trả về kết quả của giao dịch đã tạo hoặc phản hồi tương đương theo hợp đồng API |
+| ID | `TC-PAY-014` |
+| Title | Resend payment request after first submission times out |
+| Link | Risk of duplicate transactions or double-charging |
+| Preconditions | Order awaiting payment; test environment connected to mock payment gateway; idempotency key preserved on retry |
+| Data | One valid order and one request key `PAY-ORDER-014` |
+| Step 1 | Send payment request for the order with key `PAY-ORDER-014` |
+| Step 2 | Simulate scenario where payment gateway processed the request but response fails to reach the store before timeout |
+| Step 3 | Resend the same request with the same key `PAY-ORDER-014` |
+| Expected result | System records only one payment transaction; order updates according to one payment outcome; retry returns the created transaction result or equivalent response per API contract |
 
-Ca kiểm thử này có thể được tự động hóa ở mức API hoặc tích hợp. Khi triển khai thực tế, nhóm cần điều chỉnh chi tiết theo hợp đồng của hệ thống và cổng thanh toán đang sử dụng.
+This test case can be automated at the API or integration level. In actual implementation, the team adjusts details to match the contracts of the system and payment gateway in use.
 
-### 5.2. Đặc điểm của một ca kiểm thử tốt
+### 5.2. Characteristics of a Good Test Case
 
-- **Rõ ràng:** tên và bước thực hiện không dùng các từ mơ hồ như “xử lý bình thường” hoặc “hoạt động tốt”.
-- **Có thể kiểm chứng:** kết quả mong đợi mô tả trạng thái hoặc phản hồi quan sát được.
-- **Có thể lặp lại:** tiền điều kiện, dữ liệu và cấu hình đủ để người khác thực hiện lại.
-- **Có trọng tâm:** một ca kiểm thử nên tập trung vào một mục tiêu xác minh chính; nếu có nhiều kết quả độc lập, cân nhắc tách ca.
-- **Có thể truy vết:** liên kết được với yêu cầu, rủi ro hoặc quy tắc nghiệp vụ.
-- **Dễ bảo trì:** khi yêu cầu thay đổi, người đọc có thể xác định ca nào bị ảnh hưởng.
+- **Clear:** title and steps avoid vague phrases like “processes normally” or “works well.”
+- **Verifiable:** expected results describe observable states or responses.
+- **Repeatable:** preconditions, data, and configuration are sufficient for others to reproduce.
+- **Focused:** one test case should target one primary verification objective; if multiple independent outcomes exist, consider splitting cases.
+- **Traceable:** linkable to requirements, risks, or business rules.
+- **Maintainable:** when requirements change, readers can tell which cases are affected.
 
-Ca kiểm thử không nhất thiết phải là một kịch bản tự động. Nó có thể được thực hiện thủ công, tự động hoặc kết hợp cả hai. Một *test script* là chỉ dẫn hoặc mã thực thi dùng để chạy kiểm thử; một ca kiểm thử mô tả điều kiện và kết quả cần xác minh. Hai khái niệm có thể liên kết với nhau nhưng không đồng nghĩa.
+A test case does not have to be an automated script. It can be executed manually, automatically, or both. A *test script* is executable instructions or code used to run tests; a test case describes the condition and outcome to verify. The two concepts may link together but are not synonymous.
 
-## 6. So sánh trực tiếp
+## 6. Direct Comparison
 
-| Tiêu chí | Chiến lược kiểm thử | Cách tiếp cận kiểm thử | Kế hoạch kiểm thử | Ca kiểm thử |
+| Criterion | Test Strategy | Test Approach | Test Plan | Test Case |
 |---|---|---|---|---|
-| Mức quyết định | Định hướng tổng thể | Lựa chọn phương pháp cho bối cảnh cụ thể | Tổ chức thực hiện trong phạm vi xác định | Xác minh một điều kiện cụ thể |
-| Câu hỏi | Vì sao và ưu tiên điều gì? | Kiểm thử bằng cách nào? | Ai làm gì, khi nào, với nguồn lực nào? | Thực hiện gì và mong đợi gì? |
-| Nội dung tiêu biểu | Mục tiêu, rủi ro, nguyên tắc | Mức kiểm thử, kỹ thuật, tự động hóa | Phạm vi, lịch, vai trò, môi trường, tiêu chí | Tiền điều kiện, dữ liệu, bước, kết quả |
-| Đầu ra | Định hướng và nguyên tắc | Lựa chọn kỹ thuật có lý do | Công việc có thể phối hợp và theo dõi | Mô tả có thể thực thi và đánh giá |
-| Khi thay đổi | Khi mục tiêu, rủi ro hoặc nguyên tắc thay đổi | Khi đặc điểm kỹ thuật hoặc rủi ro của đối tượng thay đổi | Khi phạm vi, lịch, nguồn lực hoặc phụ thuộc thay đổi | Khi yêu cầu, dữ liệu, hành vi hoặc lỗi liên quan thay đổi |
+| Decision level | Overall direction | Method choices for a specific context | Organizing execution in a defined scope | Verifying a specific condition |
+| Question | Why and what to prioritize? | How to test? | Who does what, when, with what resources? | What to do and what to expect? |
+| Typical contents | Objectives, risks, principles | Test levels, techniques, automation | Scope, schedule, roles, environments, criteria | Preconditions, data, steps, results |
+| Output | Direction and principles | Reasoned technical choices | Coordinated and trackable work | Executable and evaluable description |
+| When it changes | When goals, risks, or principles change | When technical traits or target risks change | When scope, schedule, resources, or dependencies change | When related requirements, data, behaviors, or defects change |
 
-Một cách kiểm tra nhanh là xem nội dung đang viết cần quyết định điều gì. Nếu nội dung nói về ưu tiên và nguyên tắc chung, đó thường là chiến lược. Nếu nói về phương pháp và kỹ thuật, đó thường là cách tiếp cận. Nếu nói về phân công, thời gian và nguồn lực, đó thường là kế hoạch. Nếu mô tả tiền điều kiện, bước và kết quả mong đợi, đó là ca kiểm thử.
+A quick check is to see what the content being written needs to decide. If it talks about priorities and general principles, it is usually strategy. If it talks about methods and techniques, it is usually approach. If it talks about assignments, timing, and resources, it is usually plan. If it describes preconditions, steps, and expected results, it is a test case.
 
-## 7. Mối liên hệ giữa bốn khái niệm
+## 7. Relationships Among the Four Concepts
 
-Trong một quy trình thông thường, các quyết định được cụ thể hóa dần từ định hướng đến hành động. Chiến lược cung cấp nguyên tắc; cách tiếp cận chọn phương pháp phù hợp; kế hoạch sắp xếp công việc; các ca kiểm thử mô tả điều kiện cần xác minh. Kết quả thực thi và thông tin về lỗi có thể làm nhóm xem xét lại các quyết định ở mức cao hơn.
+In a typical workflow, decisions are progressively concretized from direction to action. The strategy provides principles; the approach selects suitable methods; the plan organizes the work; test cases describe conditions to verify. Execution results and defect information can lead the team to revisit higher-level decisions.
 
 ```mermaid
 flowchart TD
-    A[ Mục tiêu sản phẩm và rủi ro ] --> B[ Chiến lược kiểm thử ]
-    B --> C[ Cách tiếp cận kiểm thử ]
-    C --> D[ Kế hoạch kiểm thử ]
-    D --> E[ Ca kiểm thử và bộ kiểm thử ]
-    E --> F[ Thực thi và thu thập bằng chứng ]
-    F --> G[ Kết quả, lỗi và rủi ro còn lại ]
-    G -. phản hồi .-> B
-    G -. điều chỉnh .-> C
-    G -. cập nhật .-> D
+    A[Product goals and risks] --> B[Test strategy]
+    B --> C[Test approach]
+    C --> D[Test plan]
+    D --> E[Test cases and test suites]
+    E --> F[Execution and evidence collection]
+    F --> G[Results, defects, and residual risk]
+    G -. feedback .-> B
+    G -. adjust .-> C
+    G -. update .-> D
 ```
 
-Sơ đồ thể hiện quan hệ khái niệm, không phải chuỗi bàn giao cứng nhắc. Trong thực tế:
+The diagram shows conceptual relationships, not a rigid handoff pipeline. In practice:
 
-- Chiến lược có thể được xây dựng trước, nhưng vẫn được cập nhật khi rủi ro hoặc mục tiêu sản phẩm thay đổi.
-- Cách tiếp cận có thể khác nhau giữa các thành phần của cùng một sản phẩm. Ví dụ, một API tính tiền cần nhiều kiểm thử dữ liệu và tích hợp, trong khi một trang hiển thị nội dung có thể cần chú trọng khả năng tương thích và trải nghiệm người dùng.
-- Một kế hoạch có thể áp dụng nhiều cách tiếp cận cho các hạng mục khác nhau.
-- Một ca kiểm thử có thể hỗ trợ xác minh nhiều yêu cầu liên quan; một yêu cầu hoặc rủi ro thường cần nhiều ca kiểm thử để bao phủ các điều kiện khác nhau.
-- Kết quả kiểm thử có thể phát hiện rủi ro mới, làm thay đổi thứ tự ưu tiên, phương pháp, phạm vi hoặc lịch.
+- A strategy may be drafted first, yet continues to be updated when risks or product goals shift.
+- Approaches can differ across components of the same product. For example, a billing API needs heavy data and integration testing, while a content-display page may emphasize compatibility and user experience.
+- One plan can apply multiple approaches to different items.
+- One test case may support verifying several related requirements; one requirement or risk often needs multiple test cases to cover varied conditions.
+- Test results can uncover new risks, changing priorities, methods, scope, or schedules.
 
-Vì vậy, mối liên hệ quan trọng là **khả năng truy vết**. Nhóm nên có cách lần theo mục tiêu hoặc rủi ro đến lựa chọn kiểm thử, kế hoạch thực hiện, ca kiểm thử và bằng chứng kết quả. Không cần tạo thêm tài liệu riêng nếu liên kết đó đã rõ trong công cụ quản lý hiện có.
+Therefore, the critical link is **traceability**. The team should have a way to trace from a goal or risk to testing choices, execution plan, test cases, and result evidence. No separate document is needed if those links are already clear in existing management tools.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Confusions
 
-### 8.1. Coi chiến lược và kế hoạch là một
+### 8.1. Treating Strategy and Plan as the Same
 
-Chiến lược giải thích định hướng và nguyên tắc; kế hoạch giải thích cách tổ chức công việc trong một phạm vi cụ thể. Một kế hoạch có thể chứa phần tóm tắt chiến lược hoặc tham chiếu đến chiến lược, nhưng lịch làm việc và phân công không tự tạo thành chiến lược.
+A strategy explains direction and principles; a plan explains how work is organized in a concrete scope. A plan can include a strategy summary or reference a strategy, but a work schedule and task assignments do not by themselves constitute a strategy.
 
-### 8.2. Gọi mọi lựa chọn kỹ thuật là chiến lược
+### 8.2. Calling Every Technical Choice a Strategy
 
-Quyết định dùng kiểm thử API, kiểm thử giao diện, kiểm thử thăm dò hoặc một kỹ thuật thiết kế cụ thể thường thuộc cách tiếp cận. Chúng chỉ trở thành nguyên tắc chiến lược khi được khái quát thành định hướng áp dụng rộng hơn và có lý do chất lượng rõ ràng.
+Deciding to use API testing, UI testing, exploratory testing, or a particular design technique generally belongs to the approach. They only become strategic principles when generalized into broader guiding rules with clear quality rationale.
 
-### 8.3. Coi danh sách ca kiểm thử là toàn bộ kế hoạch
+### 8.3. Treating a Test Case List as the Entire Plan
 
-Danh sách ca cho biết nội dung cần xác minh. Nó không tự trả lời ai chuẩn bị môi trường, dữ liệu lấy ở đâu, khi nào chạy, xử lý phụ thuộc ra sao hoặc điều kiện nào cho phép kết thúc kiểm thử. Kế hoạch có thể tham chiếu đến danh sách ca nhưng có phạm vi quản lý rộng hơn.
+A list of cases indicates what to verify. It does not automatically answer who prepares environments, where data comes from, when tests run, how dependencies are handled, or what conditions allow testing to conclude. A plan may reference test case lists, yet has a broader management scope.
 
-### 8.4. Viết ca kiểm thử như một yêu cầu chung chung
+### 8.4. Writing Test Cases Like Vague Requirements
 
-Một câu như “kiểm tra thanh toán thành công” chưa đủ để thực thi và đánh giá nhất quán. Ca kiểm thử cần nêu trạng thái ban đầu, dữ liệu, hành động và kết quả quan sát được. Nếu mục tiêu chỉ là liệt kê ý tưởng kiểm tra ở mức cao, có thể đó là *test condition* hoặc mục trong checklist; chưa chắc đã là ca kiểm thử chi tiết.
+A line like “check successful payment” is insufficient for consistent execution and evaluation. A test case must state initial state, data, actions, and observable results. If the goal is merely listing high-level test ideas, that may be a *test condition* or checklist item, not yet a detailed test case.
 
-### 8.5. Cho rằng các thuật ngữ luôn có ranh giới tài liệu cố định
+### 8.5. Assuming Terms Always Have Fixed Document Boundaries
 
-Một số nhóm dùng “test strategy” cho định hướng toàn tổ chức, nhóm khác dùng thuật ngữ này ở cấp dự án hoặc gộp nội dung vào test plan. Sự khác biệt về cách đặt tên không nhất thiết là sai. Để tránh hiểu lầm, nhóm nên định nghĩa thuật ngữ trong dự án, ghi rõ phạm vi và bảo đảm người đọc tìm được quyết định cần thiết.
+Some teams use “test strategy” for org-wide direction, while others use it at the project level or fold its contents into a test plan. Differences in naming are not inherently wrong. To prevent misunderstandings, teams should define terms within the project, state scopes clearly, and ensure readers can find needed decisions.
 
-## 9. Cách rà soát từng loại nội dung
+## 9. How to Review Each Type of Content
 
-Trước khi hoàn tất tài liệu hoặc mô tả công việc, hãy dùng các câu hỏi sau để kiểm tra xem nội dung đã ở đúng mức chưa.
+Before finalizing a document or work description, use these questions to check whether the content is at the right level.
 
-**Đối với chiến lược kiểm thử:**
+**For a test strategy:**
 
-- Mục tiêu chất lượng và rủi ro chính đã được nêu rõ chưa?
-- Các ưu tiên có giải thích được bằng tác động đến người dùng hoặc sản phẩm không?
-- Nguyên tắc có đủ rõ để hướng dẫn các quyết định ở cấp thấp hơn không?
-- Chiến lược có được xem xét lại khi bối cảnh hoặc rủi ro thay đổi không?
+- Are quality objectives and primary risks clearly stated?
+- Can priorities be explained by impact on users or the product?
+- Are principles clear enough to guide lower-level decisions?
+- Is the strategy reviewed when context or risks change?
 
-**Đối với cách tiếp cận kiểm thử:**
+**For a test approach:**
 
-- Phương pháp được chọn có phù hợp với rủi ro và đặc điểm kỹ thuật không?
-- Các mức, loại, kỹ thuật và phạm vi kiểm thử đã được giải thích chưa?
-- Quyết định về tự động hóa, dữ liệu và môi trường có khả thi không?
-- Có thể chỉ ra cách tiếp cận này hỗ trợ mục tiêu chiến lược nào không?
+- Do selected methods suit the risks and technical characteristics?
+- Are test levels, types, techniques, and scope explained?
+- Are decisions on automation, data, and environments feasible?
+- Can you point out which strategic goal this approach supports?
 
-**Đối với kế hoạch kiểm thử:**
+**For a test plan:**
 
-- Phạm vi, phần ngoài phạm vi và sản phẩm bàn giao đã rõ chưa?
-- Trách nhiệm, lịch, nguồn lực và phụ thuộc đã được xác định chưa?
-- Điều kiện bắt đầu, kết thúc và báo cáo có thể kiểm tra được không?
-- Rủi ro về tiến độ hoặc môi trường có phương án xử lý chưa?
+- Are scope, out-of-scope items, and deliverables clear?
+- Are responsibilities, schedules, resources, and dependencies defined?
+- Are entry, exit, and reporting criteria verifiable?
+- Do schedule or environment risks have mitigation plans?
 
-**Đối với ca kiểm thử:**
+**For a test case:**
 
-- Tiền điều kiện và dữ liệu có đủ để thực hiện không?
-- Các bước có rõ ràng và có thể lặp lại không?
-- Kết quả mong đợi có quan sát và đánh giá được không?
-- Ca kiểm thử có liên kết với yêu cầu, quy tắc hoặc rủi ro không?
+- Are preconditions and data sufficient to execute?
+- Are steps clear and repeatable?
+- Are expected results observable and evaluable?
+- Is the test case linked to a requirement, rule, or risk?
 
-## 10. Kết luận
+## 10. Conclusion
 
-Chiến lược kiểm thử xác định định hướng và ưu tiên chất lượng. Cách tiếp cận kiểm thử chọn phương pháp phù hợp để thực hiện định hướng đó. Kế hoạch kiểm thử tổ chức con người, phạm vi, thời gian và nguồn lực. Ca kiểm thử mô tả một điều kiện cụ thể cùng các bước và kết quả mong đợi để xác minh.
+A test strategy defines quality direction and priorities. A test approach selects suitable methods to implement that direction. A test plan organizes people, scope, time, and resources. A test case describes a concrete condition with steps and expected results to verify.
 
-Khi đọc hoặc viết một nội dung kiểm thử, hãy xác định trước câu hỏi mà nội dung cần trả lời. Việc đặt đúng nội dung ở đúng mức giúp nhóm trao đổi chính xác, tránh bỏ sót quyết định cần thiết và duy trì liên kết từ rủi ro đến bằng chứng chất lượng.
+When reading or writing testing documentation, first identify the question the content must answer. Placing the right content at the right level helps teams communicate accurately, avoid missing critical decisions, and maintain links from risk to quality evidence.

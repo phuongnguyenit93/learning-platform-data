@@ -1,59 +1,59 @@
-# Thiết kế target dist và cấu trúc thư mục phân phối
+# Designing the dist Target and Distribution Directory Structure
 
-Sau khi mã Java đã được biên dịch và đóng gói thành JAR, dự án vẫn cần chuẩn bị những file để người dùng có thể chạy ứng dụng: thư viện phụ thuộc, file cấu hình, script khởi động, tài liệu và thông tin giấy phép. Một file JAR đơn lẻ thường chưa đủ để đại diện cho toàn bộ bản phân phối.
+After Java code has been compiled and packaged into a JAR, a project still needs to prepare the files users need to run the application: dependency libraries, configuration files, startup scripts, documentation, and license information. A single JAR file is usually not enough to represent an entire distribution.
 
-Trong Apache Ant, target `dist` thường chịu trách nhiệm tập hợp các thành phần đã được build vào một **thư mục phân phối (distribution directory)** có cấu trúc ổn định. Từ thư mục này, build có thể tạo ZIP hoặc TAR để chuyển cho người dùng, CI hoặc hệ thống phát hành. Thiết kế tốt giúp người nhận giải nén và tìm thấy đúng file ở vị trí dự kiến, đồng thời giúp nhóm phát triển tái tạo cùng một gói từ cùng một mã nguồn và cấu hình.
+In Apache Ant, the `dist` target is typically responsible for assembling the built components into a **distribution directory** with a stable structure. From this directory, the build can create a ZIP or TAR archive to deliver to users, CI, or a release system. Good design helps recipients extract the package and find the right files in expected locations, while helping the development team reproduce the same package from the same source code and configuration.
 
-## 1. Target dist dùng để làm gì?
+## 1. What Is the dist Target Used For?
 
-Tên `dist` thường được dùng cho bước chuẩn bị bản phân phối. Đây là quy ước đặt tên target, không phải một task đặc biệt của Ant. Bên trong target, người viết buildfile kết hợp các task như:
+The name `dist` is commonly used for the distribution preparation step. This is a target naming convention, not a special Ant task. Inside the target, the buildfile author combines tasks such as:
 
-- `mkdir`: tạo các thư mục trong staging area.
-- `copy`: sao chép JAR, file cấu hình, script và tài liệu vào đúng vị trí.
-- `jar`: tạo JAR ứng dụng nếu chưa có.
-- `zip`: đóng gói cấu trúc thư mục thành archive ZIP.
-- `tar`: tạo archive TAR, có thể kết hợp gzip hoặc bzip2 nếu cần.
-- `delete`: xóa staging hoặc archive cũ để tránh sót file từ lần build trước.
+- `mkdir`: create directories in the staging area.
+- `copy`: copy the JAR, configuration files, scripts, and documentation to the right locations.
+- `jar`: create the application JAR if it does not already exist.
+- `zip`: package the directory structure into a ZIP archive.
+- `tar`: create a TAR archive, optionally combined with gzip or bzip2 if needed.
+- `delete`: delete old staging directories or archives to avoid leftover files from a previous build.
 
-Target `dist` thường làm các việc theo thứ tự:
+The `dist` target typically performs tasks in order:
 
-1. Đảm bảo artifact ứng dụng đã được tạo.
-2. Tạo một thư mục staging sạch.
-3. Sao chép artifact chính vào staging.
-4. Sao chép các dependency runtime vào thư mục `lib`.
-5. Sao chép cấu hình, script và tài liệu vào các thư mục tương ứng.
-6. Tạo archive phân phối từ staging.
+1. Ensure the application artifact has been created.
+2. Create a clean staging directory.
+3. Copy the main artifact into staging.
+4. Copy runtime dependencies into the `lib` directory.
+5. Copy configuration, scripts, and documentation into their corresponding directories.
+6. Create the distribution archive from staging.
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn và tài nguyên"] --> B["compile / jar"]
-    B --> C["Artifact ứng dụng"]
-    D["Dependency runtime"] --> F["Target dist"]
-    E["Config, script, tài liệu"] --> F
+    A["Source code and resources"] --> B["compile / jar"]
+    B --> C["Application artifact"]
+    D["Runtime dependencies"] --> F["dist target"]
+    E["Config, scripts, documentation"] --> F
     C --> F
-    F --> G["Thư mục staging"]
-    G --> H["ZIP / TAR phân phối"]
+    F --> G["Staging directory"]
+    G --> H["Distribution ZIP / TAR"]
 ```
 
-Target `dist` tập hợp đầu ra đã có và tạo một bố cục mà người dùng cuối có thể hiểu. Nó không nên trở thành nơi chứa mã nguồn thô hoặc file tạm của compiler.
+The `dist` target assembles existing outputs and creates a layout that end users can understand. It should not become a place containing raw source code or temporary compiler files.
 
-## 2. Phân biệt build output, staging và distribution archive
+## 2. Distinguishing Build Output, Staging, and Distribution Archive
 
-Ba khái niệm này có quan hệ với nhau nhưng không giống nhau:
+These three concepts are related to each other but are not the same:
 
-| Khu vực | Vai trò | Ví dụ |
+| Area | Role | Example |
 |---|---|---|
-| Build output | Kết quả trung gian hoặc artifact của các target biên dịch/đóng gói | `build/classes`, `build/artifacts/inventory.jar` |
-| Staging directory | Cấu trúc thư mục hoàn chỉnh được chuẩn bị để phân phối | `build/distribution/inventory-2.4.1/` |
-| Distribution archive | File nén chứa staging để tải lên hoặc chuyển giao | `dist/inventory-2.4.1.zip` |
+| Build output | Intermediate results or artifacts of compile/package targets | `build/classes`, `build/artifacts/inventory.jar` |
+| Staging directory | Complete directory structure prepared for distribution | `build/distribution/inventory-2.4.1/` |
+| Distribution archive | Compressed file containing staging for upload or delivery | `dist/inventory-2.4.1.zip` |
 
-Không nên copy toàn bộ thư mục `build` vào staging. Build output có thể chứa class test, báo cáo, file tạm hoặc dữ liệu debug không thuộc bản phát hành. Hãy chọn đúng thành phần cần phân phối bằng các đường dẫn và FileSet cụ thể.
+You should not copy the entire `build` directory into staging. Build output may contain test classes, reports, temporary files, or debug data that do not belong in a release. Select the exact components to distribute using specific paths and FileSets.
 
-Staging directory là nơi quan trọng nhất để kiểm tra bố cục gói trước khi tạo archive. Nếu staging đúng, archive thường chỉ là bước đóng gói lại đúng cây thư mục đó.
+The staging directory is the most important place to inspect the package layout before creating the archive. If staging is correct, the archive is usually just the step of repackaging that exact directory tree.
 
-## 3. Thiết kế cấu trúc thư mục phân phối
+## 3. Designing the Distribution Directory Structure
 
-Một ứng dụng Java chạy từ command line có thể dùng cấu trúc:
+A command-line Java application can use this structure:
 
 ```text
 inventory-2.4.1/
@@ -70,34 +70,34 @@ inventory-2.4.1/
 └── LICENSE
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Đường dẫn | Nội dung | Lý do đặt ở đây |
+| Path | Contents | Reason for placing here |
 |---|---|---|
-| `inventory.jar` | JAR chứa class ứng dụng và manifest | Artifact chính, dễ nhận biết ở thư mục gốc |
-| `lib/` | Các JAR dependency runtime | Tách thư viện ngoài khỏi artifact ứng dụng |
-| `conf/` | File cấu hình mẫu hoặc mặc định | Phân biệt cấu hình triển khai với code |
-| `bin/` | Script khởi động hoặc script hỗ trợ | Gom lệnh chạy cho từng hệ điều hành |
-| `README.md` | Hướng dẫn cài đặt và sử dụng | Giúp người nhận hiểu cách chạy gói |
-| `LICENSE` | Điều khoản sử dụng hoặc giấy phép | Phân phối thông tin pháp lý đi cùng sản phẩm |
+| `inventory.jar` | JAR containing application classes and manifest | Main artifact, easy to recognize at the root directory |
+| `lib/` | Runtime dependency JARs | Separate external libraries from the application artifact |
+| `conf/` | Sample or default configuration files | Separate deployment configuration from code |
+| `bin/` | Startup scripts or helper scripts | Group launch commands by operating system |
+| `README.md` | Installation and usage guide | Help recipients understand how to run the package |
+| `LICENSE` | Terms of use or license | Distribute legal information along with the product |
 
-Tên thư mục có thể thay đổi theo loại ứng dụng. Ứng dụng server có thể có `config/`, `logs/` hoặc `plugins/`; ứng dụng desktop có thể có `runtime/` hoặc thư mục native library. Điều quan trọng là bố cục ổn định và được tài liệu hóa.
+Directory names can vary depending on the type of application. Server applications may have `config/`, `logs/`, or `plugins/`; desktop applications may have `runtime/` or a native library directory. What matters is that the layout is stable and documented.
 
-### 3.1. Giữ cấu trúc gói đơn giản
+### 3.1. Keep the Package Structure Simple
 
-Người nhận gói nên có thể trả lời nhanh:
+The package recipient should be able to answer quickly:
 
-- JAR nào là chương trình chính?
-- Thư viện phụ thuộc nằm ở đâu?
-- File cấu hình nào cần chỉnh trước khi chạy?
-- Lệnh khởi động nằm ở đâu?
-- Tài liệu và giấy phép đi kèm nằm ở đâu?
+- Which JAR is the main program?
+- Where are the dependency libraries located?
+- Which configuration file needs to be edited before running?
+- Where is the startup command?
+- Where are the accompanying documentation and license?
 
-Không nên đưa các thư mục như `src`, `.git`, `build/test-classes` hoặc báo cáo kiểm thử vào gói phát hành nếu người dùng không cần chúng.
+Do not include directories such as `src`, `.git`, `build/test-classes`, or test reports in the release package if users do not need them.
 
-## 4. Khai báo property cho dist
+## 4. Declaring Properties for dist
 
-Định nghĩa các đường dẫn và thông tin phiên bản ở đầu `build.xml`:
+Define paths and version information at the top of `build.xml`:
 
 ```xml
 <property name="app.name" value="inventory"/>
@@ -118,17 +118,17 @@ Không nên đưa các thư mục như `src`, `.git`, `build/test-classes` hoặ
 <property name="dist.archive" location="${dist.dir}/${distribution.name}.zip"/>
 ```
 
-Các property này giúp quản lý tập trung tên sản phẩm, phiên bản, artifact, staging và archive. Khi tăng phiên bản, có thể đổi `app.version` hoặc truyền từ dòng lệnh:
+These properties help centrally manage the product name, version, artifact, staging, and archive. When bumping the version, you can change `app.version` or pass it from the command line:
 
 ```bash
 ant -Dapp.version=2.4.2 dist
 ```
 
-Property của Ant có tính bất biến; giá trị truyền từ dòng lệnh được thiết lập trước các giá trị mặc định trong buildfile. Vì vậy, khai báo mặc định trong file không ghi đè giá trị `-D`.
+Ant properties are immutable; values passed from the command line are set before default values in the buildfile. Therefore, default declarations in the file do not override `-D` values.
 
-## 5. Target compile và jar tạo artifact ứng dụng
+## 5. compile and jar Targets to Create the Application Artifact
 
-Target `dist` nên phụ thuộc vào target tạo artifact chính. Ví dụ tối giản:
+The `dist` target should depend on the target that creates the main artifact. Minimal example:
 
 ```xml
 <target name="prepare-classes">
@@ -155,13 +155,13 @@ Target `dist` nên phụ thuộc vào target tạo artifact chính. Ví dụ t�
 </target>
 ```
 
-Target `compile` biên dịch source vào `build/classes`. Target `jar` đóng gói class cùng resource ứng dụng vào `build/artifacts/inventory.jar` và ghi `Main-Class` vào manifest.
+The `compile` target compiles sources into `build/classes`. The `jar` target packages classes along with application resources into `build/artifacts/inventory.jar` and writes `Main-Class` to the manifest.
 
-Ví dụ trên chưa thêm thư viện ngoài vào manifest. Phần dependency runtime sẽ được xử lý riêng ở bước dist. Nếu ứng dụng cần các JAR ngoài để chạy, cần cung cấp chúng trong gói và cấu hình cách JVM tìm thấy chúng.
+The example above does not yet add external libraries to the manifest. Runtime dependencies will be handled separately in the dist step. If the application requires external JARs to run, they must be provided in the package and configured so the JVM can find them.
 
-## 6. Chuẩn bị staging directory
+## 6. Preparing the Staging Directory
 
-Staging phải được làm sạch trước khi tập hợp file. Nếu chỉ copy đè lên thư mục cũ, những file đã bị xóa khỏi source có thể vẫn còn trong staging và lọt vào archive mới.
+Staging must be cleaned before assembling files. If you only copy over an old directory, files that were removed from source may remain in staging and slip into the new archive.
 
 ```xml
 <target name="prepare-dist">
@@ -174,20 +174,20 @@ Staging phải được làm sạch trước khi tập hợp file. Nếu chỉ c
 </target>
 ```
 
-`delete` chỉ xóa thư mục staging của bản phân phối hiện tại. Không đặt nhầm `dist.stage.dir` trỏ đến thư mục source hoặc thư mục chứa dữ liệu người dùng. `mkdir` tạo lại cây thư mục cần thiết.
+`delete` only removes the staging directory of the current distribution. Do not mistakenly point `dist.stage.dir` to a source directory or a directory containing user data. `mkdir` recreates the required directory tree.
 
-Nếu cần giữ nhiều staging version để so sánh, có thể dùng tên thư mục theo phiên bản như ví dụ. Target trên chỉ xóa staging của phiên bản hiện tại.
+If you need to keep multiple staging versions for comparison, you can name the directory by version as in the example. The target above only deletes the staging directory of the current version.
 
-## 7. Copy artifact và dependency runtime
+## 7. Copying the Artifact and Runtime Dependencies
 
-Sau khi staging được tạo, copy JAR ứng dụng vào thư mục gốc:
+After staging is created, copy the application JAR into the root directory:
 
 ```xml
 <copy file="${artifact.dir}/${app.name}.jar"
       todir="${dist.stage.dir}"/>
 ```
 
-Copy các dependency runtime vào `lib`:
+Copy runtime dependencies into `lib`:
 
 ```xml
 <copy todir="${dist.stage.dir}/lib">
@@ -197,13 +197,13 @@ Copy các dependency runtime vào `lib`:
 </copy>
 ```
 
-FileSet giới hạn đầu vào vào các JAR trong `lib/runtime`. Không nên lấy toàn bộ JAR từ thư mục build hoặc thư mục công cụ phát triển vì có thể đưa nhầm compiler, JUnit, Checkstyle hoặc dependency chỉ dùng trong test.
+The FileSet restricts input to JARs in `lib/runtime`. Do not pull all JARs from the build directory or development tools directory, because that could accidentally include the compiler, JUnit, Checkstyle, or test-only dependencies.
 
-Nếu dự án có thư viện ở nhiều vị trí, hãy khai báo từng FileSet riêng và xác định chính xác dependency runtime nào cần được phát hành.
+If the project has libraries in multiple locations, declare separate FileSets and identify exactly which runtime dependencies need to be released.
 
-### 7.1. Copy cấu hình
+### 7.1. Copying Configuration
 
-Ví dụ dự án có cấu hình mặc định tại `src/dist/conf`:
+Suppose the project has default configuration at `src/dist/conf`:
 
 ```xml
 <copy todir="${dist.stage.dir}/conf">
@@ -213,9 +213,9 @@ Ví dụ dự án có cấu hình mặc định tại `src/dist/conf`:
 </copy>
 ```
 
-Không nên copy file cấu hình chứa mật khẩu hoặc token môi trường thật vào gói phân phối công khai. Thường nên đưa file mẫu hoặc cấu hình mặc định không chứa bí mật; người triển khai cung cấp secret qua môi trường hoặc hệ thống quản lý cấu hình.
+Do not copy configuration files containing real environment passwords or tokens into a public distribution package. Usually you should include sample files or default configurations without secrets; the deployer provides secrets via the environment or a configuration management system.
 
-### 7.2. Copy script và tài liệu
+### 7.2. Copying Scripts and Documentation
 
 ```xml
 <copy todir="${dist.stage.dir}/bin">
@@ -229,15 +229,15 @@ Không nên copy file cấu hình chứa mật khẩu hoặc token môi trườn
 <copy file="LICENSE" todir="${dist.stage.dir}"/>
 ```
 
-Các script nên dùng đường dẫn tương đối với vị trí của chính script hoặc thư mục gói. Không nên ghi cứng đường dẫn checkout của developer.
+Scripts should use paths relative to the location of the script itself or the package directory. Do not hardcode a developer's checkout path.
 
-Trên Linux/macOS, file `run.sh` cần có quyền thực thi. Task copy thông thường không phải lúc nào cũng bảo đảm quyền executable được giữ nguyên giữa mọi hệ thống file; hãy kiểm tra quyền file trong staging/archive và dùng cơ chế đóng gói mode phù hợp nếu cần. Trên Windows, `run.bat` được gọi bằng Command Prompt hoặc PowerShell.
+On Linux/macOS, `run.sh` needs execute permission. A standard copy task does not always guarantee executable permissions are preserved across all filesystems; check file permissions in staging/archive and use an appropriate packaging mode mechanism if needed. On Windows, `run.bat` is invoked using Command Prompt or PowerShell.
 
-## 8. Manifest Class-Path để ứng dụng tìm dependency
+## 8. Manifest Class-Path for the Application to Find Dependencies
 
-Nếu muốn khởi động ứng dụng bằng `java -jar inventory.jar`, JAR chính có thể khai báo `Class-Path` trong manifest. Các đường dẫn trong thuộc tính này là URI tương đối được phân giải từ vị trí JAR chính.
+If you want to launch the application with `java -jar inventory.jar`, the main JAR can declare `Class-Path` in the manifest. The paths in this attribute are relative URIs resolved from the location of the main JAR.
 
-Giả sử staging có:
+Suppose staging has:
 
 ```text
 inventory-2.4.1/
@@ -247,14 +247,14 @@ inventory-2.4.1/
     └── logging-api.jar
 ```
 
-Vì `inventory.jar` nằm ở thư mục gốc và dependency nằm trong `lib`, manifest cần ghi:
+Because `inventory.jar` is in the root directory and dependencies are in `lib`, the manifest needs to specify:
 
 ```text
 Main-Class: com.acme.inventory.Main
 Class-Path: lib/json-parser.jar lib/logging-api.jar
 ```
 
-Khai báo Ant trong task `jar`:
+Ant declaration in the `jar` task:
 
 ```xml
 <property name="runtime.classpath.manifest"
@@ -270,23 +270,23 @@ Khai báo Ant trong task `jar`:
 </jar>
 ```
 
-Khi copy các dependency vào `dist.stage.dir/lib`, các đường dẫn trong manifest khớp với bố cục cuối cùng. Người dùng có thể chạy:
+When copying dependencies into `dist.stage.dir/lib`, the paths in the manifest match the final layout. Users can run:
 
 ```bash
 java -jar inventory.jar
 ```
 
-Lệnh phải được chạy từ thư mục gói hoặc với đường dẫn đến JAR phù hợp. Manifest Class-Path không tự copy dependency; target dist vẫn phải đưa các JAR đó vào đúng vị trí.
+The command must be run from the package directory or with the appropriate path to the JAR. Manifest `Class-Path` does not copy dependencies automatically; the `dist` target must still place those JARs in the right location.
 
-### 8.1. Giữ manifest và thư mục lib đồng bộ
+### 8.1. Keeping the Manifest and lib Directory in Sync
 
-Nếu thêm `new-library.jar` vào runtime lib nhưng quên thêm vào `runtime.classpath.manifest`, ứng dụng có thể không tìm thấy class khi chạy. Ngược lại, manifest trỏ đến file không được copy cũng gây lỗi runtime.
+If you add `new-library.jar` to runtime lib but forget to add it to `runtime.classpath.manifest`, the application may fail to find classes at runtime. Conversely, a manifest pointing to a file that was not copied also causes runtime errors.
 
-Với dự án có ít dependency, khai báo danh sách rõ ràng bằng property là dễ đọc. Với dự án lớn, nên quản lý dependency bằng một nguồn cấu hình thống nhất rồi sinh cả Path và manifest từ cùng danh sách; tránh duy trì hai danh sách độc lập có thể lệch nhau.
+For projects with few dependencies, declaring the list explicitly via a property is easy to read. For larger projects, you should manage dependencies from a single unified configuration source and generate both the Path and manifest from the same list; avoid maintaining two independent lists that can drift out of sync.
 
-## 9. Target dist hoàn chỉnh
+## 9. Complete dist Target
 
-Các target có thể được kết hợp như sau:
+The targets can be combined as follows:
 
 ```xml
 <target name="dist" depends="jar,prepare-dist">
@@ -325,21 +325,21 @@ Các target có thể được kết hợp như sau:
 </target>
 ```
 
-Ant xử lý các dependency target theo thứ tự trong `depends`: `jar` được thực hiện trước, sau đó `prepare-dist`; rồi mới chạy các task bên trong `dist`. Vì vậy, artifact đã tồn tại trước khi copy và staging được làm sạch trước khi nhận file.
+Ant processes target dependencies in the order listed in `depends`: `jar` runs first, then `prepare-dist`; only then do the tasks inside `dist` execute. Thus, the artifact already exists before copying and staging is cleaned before receiving files.
 
-Archive ZIP có một thư mục gốc `inventory-2.4.1/`, bên trong chứa JAR, `lib`, `conf`, `bin` và tài liệu. Khi giải nén, người dùng nhận được một thư mục sản phẩm hoàn chỉnh thay vì các file rời rạc trộn vào thư mục hiện tại.
+The ZIP archive has a single top-level directory `inventory-2.4.1/`, containing the JAR, `lib`, `conf`, `bin`, and documentation. When extracting, users receive a complete product directory instead of loose files mixed into the current directory.
 
-Nếu dự án cần build/test trước khi phát hành, có thể tạo target riêng:
+If the project needs to build/test before releasing, you can create a separate target:
 
 ```xml
 <target name="release" depends="test,dist"/>
 ```
 
-Khi gọi `ant release`, Ant chạy test trước rồi tạo distribution. Nếu test thất bại, target dist không được thực hiện. Giữ target `dist` độc lập cũng hữu ích khi chỉ cần đóng gói lại artifact đã được xác minh.
+When invoking `ant release`, Ant runs tests first and then creates the distribution. If tests fail, the `dist` target is not executed. Keeping the `dist` target independent is also useful when you only need to repackage an already verified artifact.
 
-## 10. Tạo launcher script cho người dùng
+## 10. Creating User Launcher Scripts
 
-Launcher giúp người nhận không cần tự nhớ classpath dài. Ví dụ `src/dist/bin/run.sh`:
+A launcher spares recipients from having to remember a long classpath. Example `src/dist/bin/run.sh`:
 
 ```bash
 #!/usr/bin/env sh
@@ -351,11 +351,11 @@ APP_HOME=$(CDPATH= cd "$SCRIPT_DIR/.." && pwd)
 exec java -jar "$APP_HOME/inventory.jar" "$@"
 ```
 
-Script xác định thư mục của chính nó, suy ra thư mục gốc của gói và chạy JAR chính. Dùng `exec` để tiến trình Java thay thế shell script và nhận tín hiệu hệ điều hành trực tiếp.
+The script determines its own directory, derives the package root directory, and runs the main JAR. Use `exec` so the Java process replaces the shell script and receives OS signals directly.
 
-Ví dụ script dùng tên JAR cố định. Nếu phiên bản nằm trong tên file JAR, có thể đặt tên ổn định `inventory.jar` bên trong gói như các ví dụ trên; tên archive bên ngoài vẫn mang phiên bản.
+The example script uses a fixed JAR name. If the version is in the JAR filename, you can use a stable name `inventory.jar` inside the package as in the examples above; the outer archive name still carries the version.
 
-Trên Windows, `src/dist/bin/run.bat` có thể là:
+On Windows, `src/dist/bin/run.bat` can be:
 
 ```bat
 @echo off
@@ -368,13 +368,13 @@ java -jar "%APP_HOME%\inventory.jar" %*
 exit /b %ERRORLEVEL%
 ```
 
-Script dùng `%~dp0` để lấy thư mục chứa batch file, sau đó xây dựng đường dẫn đến JAR. `exit /b %ERRORLEVEL%` trả lại mã thoát của Java cho chương trình gọi.
+The script uses `%~dp0` to get the directory containing the batch file, then constructs the path to the JAR. `exit /b %ERRORLEVEL%` returns Java's exit code to the calling program.
 
-Nếu ứng dụng không dùng manifest Class-Path mà cần launcher tự tạo classpath, script phải đưa JAR chính và các file trong `lib` vào classpath theo cú pháp của hệ điều hành. Không dùng dấu phân cách classpath cố định cho cả Windows và Linux/macOS.
+If the application does not use manifest `Class-Path` and needs the launcher to construct the classpath itself, the script must include the main JAR and files in `lib` in the classpath according to the OS syntax. Do not use a hardcoded classpath separator for both Windows and Linux/macOS.
 
-## 11. Quản lý cấu hình triển khai trong gói
+## 11. Managing Deployment Configuration in the Package
 
-Một distribution thường nên có file cấu hình mẫu hoặc cấu hình mặc định:
+A distribution should usually include a sample or default configuration file:
 
 ```text
 conf/
@@ -382,23 +382,23 @@ conf/
 └── logging.properties
 ```
 
-File `.example` cho biết người triển khai cần cung cấp những giá trị nào mà không chứa secret. README có thể hướng dẫn copy thành file thật:
+The `.example` file shows deployers which values need to be provided without containing secrets. The README can instruct copying it to the actual file:
 
 ```bash
 cp conf/application.properties.example conf/application.properties
 ```
 
-Trên Windows:
+On Windows:
 
 ```bat
 copy conf\application.properties.example conf\application.properties
 ```
 
-Nếu ứng dụng đọc cấu hình theo đường dẫn tương đối với working directory, launcher nên chuyển về thư mục gốc của distribution trước khi chạy hoặc truyền đường dẫn cấu hình rõ ràng. Đừng giả định người dùng luôn chạy lệnh từ đúng thư mục hiện tại.
+If the application reads configuration relative to the working directory, the launcher should change to the distribution root directory before running or pass the configuration path explicitly. Do not assume users always run commands from the exact current directory.
 
-### 11.1. Tách file cấu hình theo môi trường
+### 11.1. Separating Configuration Files by Environment
 
-Nếu cần cung cấp cấu hình cho nhiều môi trường, có thể tổ chức:
+If you need to provide configurations for multiple environments, you can organize them as:
 
 ```text
 conf/
@@ -407,19 +407,19 @@ conf/
 └── application-production.example.properties
 ```
 
-Không đưa mật khẩu production hoặc API key thật vào ZIP phát hành nếu archive có thể được lưu hoặc phân phối rộng. Các secret nên được cung cấp ở thời điểm triển khai thông qua biến môi trường, secret manager hoặc cơ chế cấu hình được tổ chức sử dụng.
+Do not include production passwords or real API keys in the release ZIP if the archive may be stored or widely distributed. Secrets should be provided at deployment time via environment variables, a secret manager, or the configuration mechanism used by the organization.
 
-## 12. Đóng gói thêm tài liệu và metadata
+## 12. Packaging Additional Documentation and Metadata
 
-Một gói dễ sử dụng thường có:
+An easy-to-use package typically includes:
 
-- `README.md`: yêu cầu Java, cách cấu hình, lệnh chạy, cách dừng và vị trí log.
-- `LICENSE`: giấy phép của sản phẩm.
-- `NOTICE`: thông tin thông báo bản quyền của dependency nếu giấy phép yêu cầu.
-- `CHANGELOG.md`: các thay đổi đáng chú ý giữa phiên bản.
-- `conf/*.example`: mẫu cấu hình không chứa bí mật.
+- `README.md`: Java requirements, how to configure, run command, how to stop, and log location.
+- `LICENSE`: product license.
+- `NOTICE`: dependency copyright notice information if required by licenses.
+- `CHANGELOG.md`: notable changes between versions.
+- `conf/*.example`: configuration templates without secrets.
 
-Có thể copy những file này trong target dist:
+You can copy these files in the `dist` target:
 
 ```xml
 <copy todir="${dist.stage.dir}">
@@ -432,11 +432,11 @@ Có thể copy những file này trong target dist:
 </copy>
 ```
 
-Nếu README ở thư mục gốc repository, dùng `copy file=... todir=...`. Nếu tài liệu được gom trong `src/dist/docs`, dùng FileSet như ví dụ. Chỉ đưa tài liệu cần cho người nhận gói; không copy log nội bộ, ghi chú phát triển hoặc file tạm.
+If README is in the repository root directory, use `copy file=... todir=...`. If documentation is grouped in `src/dist/docs`, use a FileSet as in the example. Include only documentation needed by the package recipient; do not copy internal logs, development notes, or temporary files.
 
-## 13. Tạo archive ZIP và TAR
+## 13. Creating ZIP and TAR Archives
 
-ZIP phù hợp với nhiều hệ điều hành và dễ giải nén. Ant có task `<zip>`:
+ZIP works across many operating systems and is easy to extract. Ant has the `<zip>` task:
 
 ```xml
 <zip destfile="${dist.archive}">
@@ -444,9 +444,9 @@ ZIP phù hợp với nhiều hệ điều hành và dễ giải nén. Ant có ta
 </zip>
 ```
 
-`zipfileset` cho phép thêm nội dung từ staging và đặt prefix để archive có thư mục gốc theo tên sản phẩm.
+`zipfileset` allows adding contents from staging and setting a prefix so the archive has a top-level directory named after the product.
 
-Nếu cần TAR gzip cho môi trường Linux, có thể dùng task `<tar>`:
+If gzipped TAR is needed for Linux environments, you can use the `<tar>` task:
 
 ```xml
 <tar destfile="${dist.dir}/${distribution.name}.tar.gz"
@@ -455,9 +455,9 @@ Nếu cần TAR gzip cho môi trường Linux, có thể dùng task `<tar>`:
 </tar>
 ```
 
-Task TAR hỗ trợ các kiểu nén phù hợp với phiên bản Ant đang dùng. Với script shell cần giữ quyền executable, hãy kiểm tra khả năng và cấu hình mode của `tarfileset` theo phiên bản; ZIP không phải lúc nào cũng bảo toàn metadata quyền file theo cùng cách trên mọi công cụ giải nén.
+The TAR task supports compression types appropriate for the Ant version in use. For shell scripts that need to preserve executable permissions, check the capabilities and mode configuration of `tarfileset` for your version; ZIP does not always preserve file permission metadata in the same way across all extraction tools.
 
-Có thể tạo cả hai archive từ cùng staging:
+Both archives can be created from the same staging directory:
 
 ```xml
 <target name="dist-archives" depends="dist">
@@ -469,11 +469,11 @@ Có thể tạo cả hai archive từ cùng staging:
 </target>
 ```
 
-Target `dist` trong ví dụ trước đã tạo ZIP và staging. `dist-archives` chỉ thêm TAR gzip từ cùng staging, vì vậy cả hai định dạng có cùng cấu trúc file.
+The `dist` target in the earlier example already created the ZIP and staging. `dist-archives` simply adds the gzipped TAR from the same staging, so both formats have the same file structure.
 
-## 14. Target clean và khả năng tái tạo distribution
+## 14. clean Target and Distribution Reproducibility
 
-Nên có target dọn các đầu ra phân phối:
+There should be a target to clean distribution outputs:
 
 ```xml
 <target name="clean-dist">
@@ -482,39 +482,39 @@ Nên có target dọn các đầu ra phân phối:
 </target>
 ```
 
-Target này xóa staging và archive. Chỉ sử dụng nếu `dist.stage.parent` và `dist.dir` là các thư mục output của dự án; không đặt chúng trỏ đến thư mục dữ liệu triển khai hoặc thư mục chứa file người dùng.
+This target deletes staging and archives. Use it only if `dist.stage.parent` and `dist.dir` are project output directories; do not point them to deployment data directories or directories containing user files.
 
-Để tạo lại bản phân phối từ đầu:
+To recreate the distribution from scratch:
 
 ```bash
 ant clean-dist dist
 ```
 
-Nếu target `clean` chung đã xóa toàn bộ `build`, có thể để `prepare-dist` tạo lại staging sau khi `jar` hoàn tất. Không nên để target `clean` xóa thư mục `dist` nếu dự án muốn giữ các archive của nhiều phiên bản.
+If a general `clean` target already deletes all of `build`, you can let `prepare-dist` recreate staging after `jar` finishes. Do not let the `clean` target delete the `dist` directory if the project wants to retain archives from multiple versions.
 
-### 14.1. Tránh file cũ lọt vào gói mới
+### 14.1. Avoiding Old Files Slipping Into New Packages
 
-Giả sử phiên bản trước có `lib/old-driver.jar`, nhưng phiên bản hiện tại không còn cần. Nếu target dist chỉ copy file mới vào staging cũ, `old-driver.jar` có thể vẫn tồn tại. Vì vậy, hãy xóa staging trước khi copy.
+Suppose the previous version had `lib/old-driver.jar`, which the current version no longer needs. If the `dist` target only copies new files into old staging, `old-driver.jar` may still remain. Therefore, delete staging before copying.
 
-Tương tự, nếu archive ZIP cũ không được xóa, task zip có thể cập nhật archive hiện tại theo cơ chế thêm/cập nhật entry; entry cũ không còn trong staging có thể vẫn còn tùy cách archive được tạo lại. Xóa archive đích trước khi tạo mới giúp tránh trạng thái cũ sót lại.
+Similarly, if an old ZIP archive is not deleted, the zip task may update the existing archive by adding/updating entries; old entries no longer in staging may remain depending on how the archive is recreated. Deleting the target archive before creating a new one helps avoid leftover old state.
 
-### 14.2. Tính ổn định của gói
+### 14.2. Package Stability
 
-Để hai lần build từ cùng revision tạo ra distribution tương đương, hãy:
+So that two builds from the same revision produce equivalent distributions:
 
-- Cố định phiên bản JDK và dependency build.
-- Dùng danh sách file đầu vào rõ ràng.
-- Không copy file tạm hoặc file sinh ra không xác định.
-- Không đưa timestamp, đường dẫn máy cá nhân hoặc dữ liệu môi trường không cần thiết vào artifact.
-- Làm sạch staging trước khi tập hợp file.
-- Xóa archive cũ trước khi tạo archive mới.
-- Dùng version property và tên file nhất quán.
+- Pin the JDK version and build dependencies.
+- Use explicit input file lists.
+- Do not copy temporary files or non-deterministically generated files.
+- Do not include timestamps, personal machine paths, or unnecessary environment data in artifacts.
+- Clean staging before assembling files.
+- Delete old archives before creating new ones.
+- Use consistent version properties and filenames.
 
-Archive có thể vẫn khác byte-for-byte do timestamp hoặc metadata file. Nếu cần build hoàn toàn reproducible theo checksum, phải kiểm soát cả timestamp, thứ tự entry và metadata đóng gói theo khả năng của task/phiên bản Ant.
+Archives may still differ byte-for-byte due to timestamps or file metadata. If builds need to be completely reproducible by checksum, you must control timestamps, entry ordering, and packaging metadata according to the capabilities of the Ant tasks/version.
 
-## 15. Kiểm tra nội dung trước khi phát hành
+## 15. Inspecting Contents Before Release
 
-Sau khi target dist hoàn thành, hãy kiểm tra staging và archive:
+After the `dist` target completes, inspect staging and the archive:
 
 ```text
 build/distribution/inventory-2.4.1/
@@ -526,72 +526,72 @@ build/distribution/inventory-2.4.1/
 └── LICENSE
 ```
 
-Kiểm tra archive ZIP bằng lệnh:
+Inspect the ZIP archive with the command:
 
 ```bash
 jar tf dist/inventory-2.4.1.zip
 ```
 
-Hoặc dùng công cụ `unzip`:
+Or use the `unzip` tool:
 
 ```bash
 unzip -l dist/inventory-2.4.1.zip
 ```
 
-Kiểm tra các điểm:
+Check these points:
 
-1. JAR chính có trong archive và có đúng tên.
-2. Các dependency runtime cần thiết có trong `lib`.
-3. Manifest `Main-Class` và `Class-Path` trỏ đến đúng vị trí.
-4. File cấu hình mẫu có mặt nhưng không chứa secret.
-5. Launcher dùng đường dẫn tương đối đúng với bố cục gói.
-6. README và LICENSE được copy.
-7. Không có class test, báo cáo, file tạm hoặc source không cần thiết.
-8. Archive có đúng một thư mục gốc nếu đó là quy ước phân phối của dự án.
+1. The main JAR is in the archive and has the correct name.
+2. Required runtime dependencies are in `lib`.
+3. Manifest `Main-Class` and `Class-Path` point to the right locations.
+4. Sample configuration files are present and contain no secrets.
+5. Launchers use relative paths matching the package layout.
+6. README and LICENSE are copied.
+7. There are no test classes, reports, temporary files, or unnecessary source files.
+8. The archive has a single top-level directory if that is the project's distribution convention.
 
-Một cách kiểm tra quan trọng là giải nén gói vào một thư mục mới và chạy thử từ đó. Việc này phát hiện các trường hợp ứng dụng vô tình phụ thuộc vào file trong workspace build hoặc đường dẫn tuyệt đối trên máy developer.
+An important check is to extract the package into a new directory and test running it from there. This catches cases where the application accidentally depends on files in the build workspace or absolute paths on a developer's machine.
 
-## 16. Các lỗi thường gặp khi thiết kế dist
+## 16. Common Mistakes When Designing dist
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Archive thiếu JAR chính | Target dist chạy trước target jar hoặc đường dẫn artifact sai | Khai báo `depends="jar"` và kiểm tra property artifact |
-| Ứng dụng chạy ở máy developer nhưng không chạy từ gói | Thiếu dependency runtime hoặc manifest Class-Path sai | Kiểm tra `lib` và đường dẫn tương đối trong manifest |
-| Gói chứa JUnit hoặc thư viện Checkstyle | Copy toàn bộ thư mục `lib` thay vì chỉ runtime dependency | Tách `lib/runtime` và `lib/test`/`lib/tools` |
-| File cũ vẫn còn trong archive | Staging hoặc ZIP cũ không được xóa trước khi tạo mới | Xóa staging và archive đích trước khi copy/zip |
-| Archive có file nằm rời ở root ngoài dự kiến | Dùng `basedir`/`zipfileset` không đặt prefix | Dùng `zipfileset prefix="${distribution.name}"` |
-| File cấu hình production chứa secret | Copy cấu hình thật từ workspace hoặc repository | Chỉ đóng gói template; inject secret khi triển khai |
-| Script không chạy trên Linux/macOS | File thiếu quyền executable hoặc shebang sai | Đặt quyền file phù hợp trong bước đóng gói và kiểm tra launcher |
-| Script Windows không tìm thấy JAR | Dùng đường dẫn tuyệt đối hoặc tính sai `%~dp0` | Tính APP_HOME tương đối với vị trí script |
-| Manifest Class-Path không tìm thấy thư viện | Đường dẫn manifest không khớp vị trí JAR sau khi copy | Tính đường dẫn tương đối từ JAR chính và giữ danh sách đồng bộ |
-| Archive quá lớn | Đưa source, test output, report hoặc dependency không cần vào gói | Dùng FileSet include cụ thể cho từng nhóm đầu vào |
-| Bản phân phối có cấu trúc khác giữa các máy | Dựa vào file tồn tại sẵn trong workspace hoặc đường dẫn local | Tạo staging sạch và khai báo đầy đủ đầu vào trong buildfile |
+| Archive is missing the main JAR | `dist` target runs before `jar` target or artifact path is wrong | Declare `depends="jar"` and check the artifact property |
+| App runs on developer machine but not from package | Missing runtime dependency or wrong manifest `Class-Path` | Check `lib` and relative paths in the manifest |
+| Package contains JUnit or Checkstyle libraries | Copied the entire `lib` directory instead of only runtime dependencies | Separate `lib/runtime` and `lib/test`/`lib/tools` |
+| Old files remain in archive | Staging or old ZIP was not deleted before recreating | Delete staging and target archive before copy/zip |
+| Archive has unexpected loose files at root | Used `basedir`/`zipfileset` without setting prefix | Use `zipfileset prefix="${distribution.name}"` |
+| Production config file contains secrets | Copied real config from workspace or repository | Only package templates; inject secrets at deployment time |
+| Script does not run on Linux/macOS | File lacks execute permission or wrong shebang | Set appropriate file permissions in packaging step and test launcher |
+| Windows script cannot find JAR | Used absolute path or miscalculated `%~dp0` | Compute `APP_HOME` relative to script location |
+| Manifest `Class-Path` cannot find libraries | Manifest paths do not match JAR locations after copy | Compute relative paths from main JAR and keep lists in sync |
+| Archive is too large | Included source, test output, reports, or unnecessary dependencies | Use specific FileSet includes for each input group |
+| Distribution structure differs across machines | Relied on existing workspace files or local paths | Create clean staging and declare all inputs in the buildfile |
 
-## 17. Tích hợp dist vào quy trình phát hành
+## 17. Integrating dist Into the Release Process
 
-Target `dist` chỉ tập hợp và đóng gói. Một target phát hành tổng thể có thể đặt các bước kiểm tra trước đó:
+The `dist` target only assembles and packages. An overall release target can place verification steps before it:
 
 ```xml
 <target name="release" depends="clean,test,dist"/>
 ```
 
-Với quan hệ này, Ant chạy `clean`, sau đó `test`, rồi `dist`. Nếu test thất bại, target dist không được chạy. Dự án cũng có thể tách target xác minh và target tạo archive để CI thực hiện các bước độc lập.
+With this relationship, Ant runs `clean`, then `test`, then `dist`. If tests fail, the `dist` target is not run. Projects can also separate verification targets and archive creation targets so CI runs independent steps.
 
-Một quy trình CI điển hình:
+A typical CI workflow:
 
-1. Checkout revision cần phát hành.
-2. Thiết lập JDK và dependency toolchain đúng phiên bản.
-3. Chạy test và các quality gate.
-4. Chạy target `dist` hoặc `release`.
-5. Lưu file ZIP/TAR trong CI artifact storage.
-6. Tạo checksum và metadata release nếu quy trình yêu cầu.
-7. Chỉ phát hành artifact sau khi các bước xác minh hoàn tất.
+1. Check out the revision to release.
+2. Set up the JDK and dependency toolchain at the right versions.
+3. Run tests and quality gates.
+4. Run the `dist` or `release` target.
+5. Store the ZIP/TAR file in CI artifact storage.
+6. Generate checksums and release metadata if required by the process.
+7. Release the artifact only after verification steps complete.
 
-Không nên tự động copy distribution vào một máy production chỉ vì target dist thành công. Việc triển khai là bước riêng, có cấu hình môi trường và quyền truy cập riêng.
+Do not automatically copy the distribution to a production machine just because the `dist` target succeeded. Deployment is a separate step with its own environment configuration and access permissions.
 
-## 18. Ví dụ buildfile tổng hợp
+## 18. Complete Buildfile Example
 
-Ví dụ dưới đây kết hợp compile, jar, prepare-dist, dist và clean-dist. Nó giả định dependency runtime đã được đặt trong `lib/runtime`, cấu hình mẫu ở `src/dist/conf`, script ở `src/dist/bin`, cùng README và LICENSE ở thư mục gốc.
+The example below combines `compile`, `jar`, `prepare-dist`, `dist`, and `clean-dist`. It assumes runtime dependencies are placed in `lib/runtime`, sample configuration in `src/dist/conf`, scripts in `src/dist/bin`, along with README and LICENSE in the root directory.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -689,50 +689,50 @@ Ví dụ dưới đây kết hợp compile, jar, prepare-dist, dist và clean-di
 </project>
 ```
 
-Các lệnh sử dụng:
+Usage commands:
 
 ```bash
-# Biên dịch và tạo JAR
+# Compile and create JAR
 ant jar
 
-# Tạo staging và ZIP phân phối
+# Create staging and distribution ZIP
 ant dist
 
-# Xóa staging và archive phân phối
+# Delete staging and distribution archive
 ant clean-dist
 
-# Xóa build output, sau đó tạo lại distribution
+# Delete build output, then recreate distribution
 ant clean dist
 
-# Tạo gói với phiên bản được truyền vào
+# Create package with passed-in version
 ant -Dapp.version=2.4.2 dist
 ```
 
-Đây là bộ khung minh họa. Với dự án thật, cần bổ sung dependency classpath cho javac nếu mã nguồn dùng thư viện ngoài; bảo đảm tên JAR trong manifest khớp với những file thực sự được copy; và cấu hình runner, file cấu hình cùng metadata theo yêu cầu sản phẩm.
+This is an illustrative skeleton. For a real project, add the dependency classpath for `javac` if source code uses external libraries; ensure JAR names in the manifest match the files actually copied; and configure runners, configuration files, and metadata according to product requirements.
 
-## 19. Nguyên tắc thiết kế target dist dễ bảo trì
+## 19. Principles for Designing a Maintainable dist Target
 
-- Dùng một property phiên bản duy nhất để tạo tên thư mục và archive.
-- Giữ build output, staging và archive ở các vị trí riêng.
-- Làm sạch staging trước khi copy để tránh file cũ lọt vào gói.
-- Chỉ copy artifact và dependency runtime cần thiết.
-- Tách thư viện test và công cụ build khỏi `lib` của bản phát hành.
-- Đặt file cấu hình triển khai trong `conf` và không đóng gói secret.
-- Đặt launcher trong `bin`, dùng đường dẫn tương đối với distribution root.
-- Đưa README, LICENSE và NOTICE cần thiết vào gói.
-- Nếu dùng manifest Class-Path, bảo đảm đường dẫn tương đối khớp bố cục archive.
-- Tạo archive từ staging đã hoàn chỉnh và xóa archive cũ trước khi tạo mới.
-- Giữ một thư mục gốc trong archive để giải nén không làm lẫn file với thư mục hiện tại.
-- Kiểm tra gói bằng cách giải nén vào một thư mục mới và chạy thử.
-- Tách target `dist` khỏi target triển khai production.
+- Use a single version property to generate directory and archive names.
+- Keep build output, staging, and archives in separate locations.
+- Clean staging before copying to prevent old files from slipping into the package.
+- Copy only required artifacts and runtime dependencies.
+- Separate test libraries and build tools from the release `lib`.
+- Place deployment configuration files in `conf` and do not package secrets.
+- Place launchers in `bin`, using paths relative to the distribution root.
+- Include necessary README, LICENSE, and NOTICE files in the package.
+- If using manifest `Class-Path`, ensure relative paths match the archive layout.
+- Create the archive from completed staging and delete the old archive before creating a new one.
+- Keep a single top-level directory in the archive so extracting does not mix files into the current directory.
+- Verify the package by extracting it into a new directory and testing execution.
+- Separate the `dist` target from production deployment targets.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Target `dist` trong Apache Ant là nơi tập hợp artifact ứng dụng, dependency runtime, cấu hình, script và tài liệu thành một cấu trúc thư mục phân phối ổn định. Cách tổ chức phổ biến là tạo staging dưới `build/distribution`, copy JAR vào thư mục gốc, đặt dependency trong `lib`, cấu hình trong `conf`, script trong `bin`, rồi tạo ZIP hoặc TAR ở thư mục `dist`.
+The `dist` target in Apache Ant is where application artifacts, runtime dependencies, configuration, scripts, and documentation are assembled into a stable distribution directory structure. A common organization is creating staging under `build/distribution`, copying the JAR to the root directory, placing dependencies in `lib`, configuration in `conf`, scripts in `bin`, and then creating a ZIP or TAR in the `dist` directory.
 
-Điểm quan trọng là làm sạch staging trước khi tập hợp file, chọn đúng thành phần runtime, đồng bộ manifest với thư viện được copy và giữ đường dẫn trong launcher tương đối với vị trí gói. Khi target `dist` được tách rõ khỏi compile, test và deploy, nhóm có thể tái tạo artifact, kiểm tra cấu trúc trước khi phát hành và chuyển cùng một gói đã xác minh qua các môi trường mà không phụ thuộc workspace của developer.
+The key points are cleaning staging before assembling files, selecting the right runtime components, synchronizing the manifest with copied libraries, and keeping launcher paths relative to the package location. When the `dist` target is clearly separated from compile, test, and deploy, the team can reproduce artifacts, inspect the structure before release, and move the same verified package across environments without depending on a developer's workspace.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Target](https://ant.apache.org/manual/targets.html)
 - [Apache Ant — Copy Task](https://ant.apache.org/manual/Tasks/copy.html)

@@ -1,265 +1,265 @@
-# Bài toán tồn tại, đếm, cực tiểu và cực đại trong quy hoạch động
+# Existence, Counting, Minimization, and Maximization in Dynamic Programming
 
-Cùng một tập dữ liệu và cùng một hệ ràng buộc có thể dẫn đến **bốn câu hỏi khác nhau**: có lời giải hay không, có bao nhiêu lời giải, lời giải tốt nhất theo hướng nhỏ nhất là gì, và lời giải tốt nhất theo hướng lớn nhất là gì. Trong **quy hoạch động (dynamic programming, DP)**, chúng có thể dùng **cùng định nghĩa trạng thái và cùng các lựa chọn chuyển trạng thái**, nhưng khác cách **khởi tạo**, **tổng hợp các phương án** và **biểu diễn trạng thái không thể đạt**.
+The same dataset and constraint system can give rise to **four distinct questions**: does a solution exist, how many solutions exist, what is the best solution minimizing a quantity, and what is the best solution maximizing a quantity. In **dynamic programming (DP)**, all four can share **the same state definition and transition choices**, while differing in **initialization**, **how branches are combined**, and **how unreachable states are represented**.
 
-Ví dụ với các đồng tiền mệnh giá **1, 3, 4**, được dùng **không giới hạn**, muốn tạo tổng **6**:
+For example, given coins of denominations **1, 3, 4** with **unlimited supply**, aiming for sum **6**:
 
-- **Tồn tại:** có thể tạo 6 hay không? **Có**.
-- **Đếm:** có bao nhiêu cách chọn *tổ hợp đồng tiền*, không phân biệt thứ tự? **4** cách.
-- **Cực tiểu:** cần ít nhất bao nhiêu đồng? **2 đồng**, cụ thể 3+3.
-- **Cực đại:** có thể dùng nhiều nhất bao nhiêu đồng? **6 đồng**, cụ thể 1+1+1+1+1+1.
+- **Existence:** can 6 be formed? **Yes**.
+- **Counting:** how many *coin combinations* exist, ignoring order? **4** ways.
+- **Minimization:** what is the fewest coins needed? **2 coins**, specifically `3+3`.
+- **Maximization:** what is the most coins usable? **6 coins**, specifically `1+1+1+1+1+1`.
 
-Bốn câu hỏi không chỉ khác ở lệnh trả kết quả: chúng quyết định **cách DP gộp các đường đi dẫn tới cùng một trạng thái**. Bài học này trình bày tư duy chung, hai mô hình điển hình (chọn 0/1 và chọn không giới hạn), sự khác biệt giữa đếm tổ hợp và đếm chuỗi có thứ tự, chương trình Java 17+ chạy được, chứng minh đúng và các lỗi dễ nhầm.
+These four questions do not differ merely in the final `return` statement: they dictate **how DP merges paths reaching the same state**. This lesson covers the shared mental model, two classic settings (0/1 selection and unlimited selection), the distinction between combinations and ordered sequences, a runnable Java 17+ program, correctness proofs, and common pitfalls.
 
-## 1. Phân biệt bốn loại mục tiêu
+## 1. Distinguishing the Four Objectives
 
-Gọi **S** là tập tất cả lời giải hợp lệ của bài toán, và **score(x)** là giá trị cần tối ưu nếu đề có hàm điểm/chi phí.
+Let **S** be the set of all valid solutions, and **score(x)** be the objective value when optimizing.
 
-| Câu hỏi | Ý nghĩa | Kết quả khi không có lời giải | Phép tổng hợp điển hình |
+| Question | Meaning | Result When No Solution Exists | Typical Combiner |
 | --- | --- | --- | --- |
-| **Tồn tại (existence/feasibility)** | Có ít nhất một x thuộc S? | false | OR |
-| **Đếm (counting)** | S có bao nhiêu phần tử? | 0 | Cộng số cách |
-| **Cực tiểu (minimization)** | min score(x) với x thuộc S | Không xác định / +∞ làm sentinel | min |
-| **Cực đại (maximization)** | max score(x) với x thuộc S | Không xác định / −∞ làm sentinel | max |
+| **Existence / feasibility** | Is there at least one `x` in `S`? | `false` | `OR` |
+| **Counting** | How many elements are in `S`? | `0` | Sum of ways |
+| **Minimization** | `min score(x)` for `x` in `S` | Undefined / `+∞` sentinel | `min` |
+| **Maximization** | `max score(x)` for `x` in `S` | Undefined / `−∞` sentinel | `max` |
 
-Nếu có trạng thái **đích đạt được bằng nhiều lựa chọn khác nhau**, phép gộp quyết định ta giữ lại gì:
+When a **target state is reachable via multiple choices**, the combiner decides what to retain:
 
-- Với **tồn tại**, chỉ cần **một** cách hợp lệ, nên dùng OR.
-- Với **đếm**, phải tính tổng số cách từ các nhánh **không đếm trùng**.
-- Với **cực tiểu**, giữ giá trị nhỏ nhất trong những cách hợp lệ.
-- Với **cực đại**, giữ giá trị lớn nhất trong những cách hợp lệ.
+- For **existence**, **one** valid way suffices, so use `OR`.
+- For **counting**, sum ways across branches **without double-counting**.
+- For **minimization**, keep the smallest value among valid options.
+- For **maximization**, keep the largest value among valid options.
 
-**Bài toán con (state) và phép chuyển (transition) phải được xác định độc lập trước khi chọn phép gộp.** Cùng một state có thể dùng cho nhiều mục tiêu, nhưng không phải mọi mục tiêu đều có thể giữ nguyên số chiều trạng thái. Ví dụ khi muốn tối ưu thêm số lượng loại đã dùng, hoặc ràng buộc về thứ tự, có thể phải bổ sung chiều trạng thái.
+**Subproblem states and transitions must be settled independently before picking a combiner.** Multiple objectives can share a state, though not every objective keeps the exact same state dimensions. Optimizing distinct item types used or enforcing ordering constraints, for instance, may require extra state dimensions.
 
-### Giá trị đúng khi không có phương án
+### Accurate Values When No Solution Exists
 
-Không nên dùng một giá trị số chung cho tất cả mục tiêu:
+Do not force one numeric value across all objectives:
 
-- **Đếm:** 0 là số cách hợp lệ để biểu diễn “không có cách”.
-- **Min:** 0 thường là một kết quả **hợp lệ** (chọn không phần tử), nên không thể tùy tiện dùng 0 làm “không đạt”.
-- **Max:** tương tự, 0 có thể là kết quả hợp lệ. Có thể dùng −1 nếu score là số lượng phần tử không âm, hoặc −∞ trong mô hình tổng quát.
-- **Exist:** false tự nhiên biểu thị trạng thái không thể đạt.
+- **Counting:** `0` accurately expresses "zero ways."
+- **Min:** `0` is often a **valid** result (picking zero items), so `0` cannot arbitrarily mean "unreachable."
+- **Max:** likewise, `0` can be valid. You can use `−1` if score is a nonnegative item count, or `−∞` in general models.
+- **Existence:** `false` naturally marks unreachable states.
 
-Với min, có thể dùng **INF** và bảo đảm **không cộng chi phí vào INF trước khi kiểm tra đạt được**; nếu INF = Integer.MAX_VALUE mà cứ cộng 1, số nguyên có thể tràn thành số âm.
+For `min`, use **`INF`** and ensure **costs are never added to `INF` before checking reachability**; adding `1` to `Integer.MAX_VALUE` overflows to negative numbers.
 
-## 2. Bắt đầu từ mô hình trạng thái và phép chuyển
+## 2. Starting from the State and Transition Model
 
-Một công thức DP thường có cấu trúc:
+A DP formula typically has the structure:
 
-**dp[state] = combine(dp[predecessor] qua các lựa chọn hợp lệ)**.
+**`dp[state] = combine(dp[predecessor]` across valid choices`)`.**
 
-Từ trạng thái trước **u**, nếu thực hiện một lựa chọn có chi phí **c**, có thể đi đến trạng thái sau **v**. Cách cập nhật cho từng mục tiêu:
+From predecessor state **u**, taking a choice of cost **c** leads to successor state **v**. Updates for each objective:
 
 ~~~text
-Tồn tại:  reach[v] = reach[v] OR reach[u]
+Existence:    reach[v] = reach[v] OR reach[u]
 
-Đếm:      ways[v]  = ways[v] + ways[u]
+Counting:     ways[v]  = ways[v] + ways[u]
 
-Cực tiểu: min[v]   = min(min[v], min[u] + c)
+Minimization: min[v]   = min(min[v], min[u] + c)
 
-Cực đại:  max[v]   = max(max[v], max[u] + c)
+Maximization: max[v]   = max(max[v], max[u] + c)
 ~~~
 
-Trong hai dòng tối ưu, phép cộng **c** có thể thay bằng phép nhân, cộng phần thưởng hoặc hàm cập nhật trạng thái khác, tùy định nghĩa score. Điều kiện quan trọng là **chỉ sử dụng u nếu u đạt được**; với đếm chỉ cộng những cách hợp lệ, còn với min/max phải loại bỏ trạng thái vô nghiệm.
+In the two optimization lines, adding **c** may be replaced by multiplication, adding reward, or another state update depending on `score`. The critical rule is **only use `u` if `u` is reachable**; counting adds only valid ways, while `min`/`max` must exclude unsolvable states.
 
-Đừng suy ra “đếm được bao nhiêu lời giải” chỉ bằng cách đếm số đường đi trong **mọi** đồ thị trạng thái mà không xem một lời giải có thể tạo ra nhiều đường đi không. Một mô hình chuyển trạng thái có thể **đếm trùng** khi các thứ tự ra quyết định khác nhau lại biểu diễn cùng một tổ hợp.
+Never assume "how many solutions exist" equals path count in **every** state graph without checking whether one solution corresponds to multiple paths. A transition model can **double-count** if different decision orders produce the same combination.
 
-### Cách chọn base case
+### Choosing Base Cases
 
-Giả sử bài xây một tổng bằng cách chọn phần tử có trọng số dương, ban đầu chưa chọn gì:
+Suppose we build a sum by selecting positive-weight elements, starting with nothing selected:
 
-- Tổng 0 **có thể đạt**: reach[0] = true.
-- Có **đúng một cách chọn rỗng**: ways[0] = 1.
-- Số phần tử nhỏ nhất/lớn nhất để tạo tổng 0 là **0**: min[0] = max[0] = 0.
-- Các tổng dương còn lại lúc bắt đầu **chưa đạt**: reach=false, ways=0, min=INF, max=−∞.
+- Sum `0` **is reachable**: `reach[0] = true`.
+- There is **one empty selection**: `ways[0] = 1`.
+- Minimum and maximum elements to form sum `0` are **0**: `min[0] = max[0] = 0`.
+- All positive sums start **unreachable**: `reach=false`, `ways=0`, `min=INF`, `max=−∞`.
 
-Cơ sở **ways[0]=1** thường dễ bị nhầm thành 0. Nó không nói rằng đã chọn một đồng tiền: nó biểu diễn **một cách lựa chọn rỗng** để làm điểm xuất phát cho những cách xây tổng dương. Nếu đặt ways[0]=0, mọi phép cộng số cách phía sau có thể đều bằng 0.
+The base case **`ways[0]=1`** is often mistakenly set to `0`. It does not claim a coin was picked: it represents **one empty choice** serving as the origin for building positive sums. Setting `ways[0]=0` can zero out every subsequent sum.
 
-## 3. Mô hình 0/1: mỗi phần tử chỉ chọn tối đa một lần
+## 3. 0/1 Model: Each Element Selected at Most Once
 
-Cho n phần tử có trọng số nguyên dương **a[0],...,a[n−1]** và tổng đích **T ≥ 0**. Mỗi phần tử là **một vị trí riêng biệt**: hoặc **không chọn**, hoặc **chọn đúng một lần**.
+Given `n` elements with positive integer weights **a[0],...,a[n−1]** and target sum **T ≥ 0**. Each element is **a distinct position**: either **skipped**, or **picked exactly once**.
 
-Ví dụ **a=[2,3,3,5]**, T=5. Hai phần tử 3 nằm ở **hai chỉ số khác nhau**. Các tập chỉ số tạo tổng 5:
+Example **`a=[2,3,3,5]`**, `T=5`. The two `3`s occupy **two distinct indices**. Index sets summing to 5:
 
-1. Chọn phần tử 5.
-2. Chọn phần tử 2 và số 3 ở vị trí thứ nhất.
-3. Chọn phần tử 2 và số 3 ở vị trí thứ hai.
+1. Pick element `5`.
+2. Pick element `2` and the first `3`.
+3. Pick element `2` and the second `3`.
 
-Do đó:
+Thus:
 
-- **Tồn tại:** true.
-- **Đếm theo tập chỉ số:** 3 cách.
-- **Ít phần tử nhất:** 1 (chọn 5).
-- **Nhiều phần tử nhất:** 2 (chọn 2 và một trong hai số 3).
+- **Existence:** `true`.
+- **Count by index sets:** 3 ways.
+- **Fewest elements:** 1 (pick `5`).
+- **Most elements:** 2 (pick `2` and either `3`).
 
-Đây là ví dụ quan trọng vì **hai giá trị bằng nhau nhưng là hai phần tử đầu vào khác nhau**. Nếu đề đếm theo **đa tập giá trị** thay vì theo chỉ số, đáp án có thể khác; phải định nghĩa “một cách” rõ ràng.
+This example matters because **two equal values are two distinct input elements**. If a problem counts **multisets of values** instead of index sets, the answer differs; define "one way" explicitly.
 
-### Trạng thái hai chiều
+### Two-Dimensional State
 
-Đặt **dp[i][s]** là kết quả dùng **i phần tử đầu tiên** để tạo tổng s, với 0 ≤ i ≤ n và 0 ≤ s ≤ T.
+Let **dp[i][s]** be the result using **the first `i` elements** to form sum `s`, for `0 ≤ i ≤ n` and `0 ≤ s ≤ T`.
 
-Phần tử mới có trọng số **w=a[i−1]**. Các cách của dp[i][s] chia thành **hai nhóm rời nhau**:
+The new element has weight **w=a[i−1]**. Solutions for `dp[i][s]` partition into **two disjoint groups**:
 
-- **Bỏ qua w:** dùng kết quả từ dp[i−1][s].
-- **Chọn w:** chỉ hợp lệ nếu s≥w, dùng kết quả từ dp[i−1][s−w] rồi thêm một phần tử.
+- **Skip `w`:** use results from `dp[i−1][s]`.
+- **Pick `w`:** valid only if `s≥w`, using `dp[i−1][s−w]` plus one element.
 
-Từ đó suy ra bốn công thức:
+This yields four formulas:
 
-**Tồn tại:**
+**Existence:**
 
-**E[i][s] = E[i−1][s] OR (s≥w AND E[i−1][s−w])**.
+**`E[i][s] = E[i−1][s] OR (s≥w AND E[i−1][s−w])`.**
 
-**Đếm tập chỉ số:**
+**Counting index sets:**
 
-**C[i][s] = C[i−1][s] + (s≥w ? C[i−1][s−w] : 0)**.
+**`C[i][s] = C[i−1][s] + (s≥w ? C[i−1][s−w] : 0)`.**
 
-**Cực tiểu số phần tử:**
+**Minimum element count:**
 
-**Min[i][s] = min(Min[i−1][s], 1+Min[i−1][s−w])** nếu s≥w và trạng thái trước đạt; nếu không thì chỉ xét nhánh bỏ qua.
+**`Min[i][s] = min(Min[i−1][s], 1+Min[i−1][s−w])`** when `s≥w` and predecessor is reachable; otherwise take only the skip branch.
 
-**Cực đại số phần tử:**
+**Maximum element count:**
 
-**Max[i][s] = max(Max[i−1][s], 1+Max[i−1][s−w])** với cùng điều kiện hợp lệ.
+**`Max[i][s] = max(Max[i−1][s], 1+Max[i−1][s−w])`** under the same validity condition.
 
-**Cực tiểu/cực đại ở đây là số phần tử được chọn**, không phải tổng trọng số: tổng đã bị cố định bằng T.
+**Min/max here optimize the count of chosen elements**, not total weight: total weight is fixed at `T`.
 
-### Vì sao công thức đúng?
+### Why Are These Formulas Correct?
 
-Mỗi tập con của i phần tử có **một trong đúng hai tình huống**: chứa phần tử thứ i hoặc không chứa nó. Hai nhóm này không giao nhau; khi bỏ phần tử thứ i ra khỏi nhóm có chứa nó, ta thu được một tập con hợp lệ từ i−1 phần tử có tổng s−w. Vì vậy:
+Every subset of `i` elements falls into **exactly one of two cases**: it contains the `i`-th element or it does not. These two sets are disjoint; removing the `i`-th element from any subset containing it leaves a valid subset of the first `i−1` elements summing to `s−w`. Hence:
 
-- OR đúng vì chỉ cần ít nhất một nhóm có lời giải.
-- Cộng đúng vì hai nhóm **rời nhau** và bao phủ toàn bộ lời giải.
-- Min/max đúng vì ứng viên tối ưu của toàn bộ tập phải nằm trong một trong hai nhóm.
+- `OR` is right because at least one group having a solution suffices.
+- Addition is right because the two groups are **disjoint** and exhaustive.
+- `Min`/`max` are right because the overall optimal candidate must come from one of the two groups.
 
-Đây là một chứng minh bằng **phân hoạch tập lời giải**. Cấu trúc phân hoạch là lý do công thức đếm không bị trùng.
+This is a **solution-space partition** proof. Partitioning guarantees counting does not duplicate solutions.
 
-## 4. Tối ưu bộ nhớ 0/1: duyệt tổng giảm dần
+## 4. 0/1 Space Optimization: Scanning Sum Downward
 
-Bảng hai chiều có (n+1)(T+1) trạng thái, tốn **O(nT)** bộ nhớ. Nếu chỉ cần kết quả cuối cùng (không cần phục hồi cách chọn hoặc lưu bảng cho mọi tiền tố), có thể dùng **một mảng theo tổng**, tức O(T) ô cho mỗi loại đại lượng.
+The 2D table has `(n+1)(T+1)` states, using **O(nT)** space. When only final results are needed (no item reconstruction or prefix queries), **one array indexed by sum** uses `O(T)` cells per metric.
 
-Với mỗi phần tử w, cập nhật:
+For each element `w`, update:
 
 ~~~text
 for each value w in a:
     for s = T downto w:
-        if state[s-w] đạt được:
-            đưa lựa chọn "chọn w" vào state[s]
+        if state[s-w] is reachable:
+            incorporate "pick w" into state[s]
 ~~~
 
-**Phải duyệt s giảm dần** để phần tử w không được dùng quá một lần trong cùng lượt xử lý.
+**`s` must scan downward** so element `w` is not used more than once in the same pass.
 
-Vì s−w < s với w>0, khi đang xét s theo thứ tự giảm, ô state[s−w] vẫn chứa kết quả **trước khi thêm phần tử hiện tại**. Đó là kết quả đúng của nhánh “chọn w” trong mô hình 0/1.
+Because `s−w < s` for `w>0`, while scanning `s` downward, `state[s−w]` still holds the result **before adding the current element**. That is the exact value needed for the "pick `w`" branch in 0/1.
 
-Nếu duyệt tăng dần, state[s−w] có thể đã sử dụng w ở đầu lượt, rồi lại được sử dụng để cập nhật state[s]. Khi đó một phần tử 0/1 có thể bị dùng **nhiều lần**, biến sai bài toán thành dạng không giới hạn.
+Scanning upward lets `state[s−w]` already include `w` from earlier in the same pass, reusing it to update `state[s]`. That turns a 0/1 element into a **reusable** one, corrupting the problem into unbounded selection.
 
-Ví dụ chỉ có **một phần tử a=[2]**, T=4:
+Example with **one element `a=[2]`**, `T=4`:
 
-- 0/1 đúng: không thể tạo 4 bằng một phần tử 2.
-- Nếu duyệt tăng: đạt tổng 2, rồi từ tổng 2 lại cập nhật tổng 4 bằng chính phần tử 2, cho kết quả sai.
+- Correct 0/1: cannot form `4` with a single `2`.
+- Upward scan: reaches sum `2`, then from sum `2` reaches sum `4` using the same `2` again—wrong.
 
-### Những trường hợp biên
+### Edge Cases
 
-- Không có phần tử, T=0: tồn tại=true, đếm=1, min=max=0 vì tập rỗng là một tập con hợp lệ.
-- Không có phần tử, T>0: tồn tại=false, đếm=0, min/max không xác định.
-- T=0 khi mọi trọng số đều dương: chỉ có tập rỗng, đếm=1.
-- Các giá trị bằng nhau ở **vị trí khác nhau** vẫn là các lựa chọn riêng nếu đếm tập chỉ số.
-- Trọng số 0 hay âm đòi hỏi mô hình và xử lý riêng. Bài học cùng chương trình minh họa **chỉ nhận số nguyên dương** để giữ chỉ số tổng và lập luận tối ưu đơn giản.
+- No elements, `T=0`: exists=`true`, count=`1`, min=max=`0` since the empty set is a valid subset.
+- No elements, `T>0`: exists=`false`, count=`0`, min/max undefined.
+- `T=0` when all weights are positive: only the empty set exists, count=`1`.
+- Equal values at **different positions** remain distinct choices when counting index sets.
+- Zero or negative weights require separate modeling and handling. This lesson and demo **accept positive integers only** to keep sum indices and optimality arguments clean.
 
-## 5. Mô hình không giới hạn: mỗi mệnh giá dùng nhiều lần
+## 5. Unbounded Model: Unlimited Uses per Denomination
 
-Đổi đặc tả: có các **mệnh giá nguyên dương phân biệt** c₁,...,cₖ; mỗi loại được dùng bao nhiêu lần cũng được. Hỏi tổng T và **đếm tổ hợp đồng tiền**, nghĩa là **thứ tự các đồng được chọn không tạo ra cách mới**.
+Change the spec: given **distinct positive integer denominations** `c₁,...,cₖ`, each usable arbitrarily many times. Given target `T`, **count coin combinations**, meaning **order of selection does not create a new way**.
 
-Với c=[1,3,4], T=6:
+With `c=[1,3,4]`, `T=6`:
 
-| Tổ hợp (không xét thứ tự) | Số đồng |
+| Combination (unordered) | Coin Count |
 | --- | ---: |
-| 1+1+1+1+1+1 | 6 |
-| 3+1+1+1 | 4 |
-| 3+3 | 2 |
-| 4+1+1 | 3 |
+| `1+1+1+1+1+1` | 6 |
+| `3+1+1+1` | 4 |
+| `3+3` | 2 |
+| `4+1+1` | 3 |
 
-Vậy **4 tổ hợp**, min số đồng **2**, max số đồng **6**.
+Thus **4 combinations**, min coins **2**, max coins **6**.
 
-Điểm khác 0/1: một loại tiền có thể được dùng nhiều lần, nên trạng thái tổng **s−c** được phép đã sử dụng loại tiền đang xét.
+Difference from 0/1: a coin type can be used repeatedly, so sum `s−c` is allowed to have already used the current coin type.
 
-### Hai chiều: bỏ qua loại tiền hoặc dùng thêm một đồng loại đó
+### Two-Dimensional Formulation: Skip Coin Type or Add One More Coin
 
-Đặt **D[i][s]** là kết quả khi chỉ có **i mệnh giá đầu tiên** và mỗi mệnh giá được dùng không giới hạn.
+Let **D[i][s]** be the result using only **the first `i` denominations** with unlimited uses each.
 
-Nếu mệnh giá mới là cᵢ:
+For denomination `cᵢ`:
 
-- **Không dùng cᵢ:** lấy từ D[i−1][s].
-- **Dùng ít nhất một cᵢ:** bỏ đi một đồng cᵢ, phần còn lại là một tổ hợp tạo s−cᵢ **vẫn được phép dùng cᵢ**, nên lấy từ **D[i][s−cᵢ]** chứ không phải D[i−1][s−cᵢ].
+- **Do not use `cᵢ`:** take from `D[i−1][s]`.
+- **Use at least one `cᵢ`:** remove one `cᵢ` coin; the remainder is a combination summing to `s−cᵢ` **still allowed to use `cᵢ`**, so read **`D[i][s−cᵢ]`**, not `D[i−1][s−cᵢ]`.
 
-Với số cách:
+For counting ways:
 
-**C[i][s] = C[i−1][s] + (s≥cᵢ ? C[i][s−cᵢ] : 0)**.
+**`C[i][s] = C[i−1][s] + (s≥cᵢ ? C[i][s−cᵢ] : 0)`.**
 
-Với min/max số đồng, dùng tương tự hai nhánh và cộng **1** khi lấy thêm cᵢ. Tồn tại dùng OR.
+For min/max coins, use the same two branches and add **1** when taking `cᵢ`. Existence uses `OR`.
 
-Bằng việc xét mệnh giá theo thứ tự cố định, ta mô tả mỗi tổ hợp bằng **số lần dùng từng loại tiền**. Mỗi tổ hợp xuất hiện đúng một lần, nên phép cộng đếm không bị lặp theo thứ tự đồng tiền.
+Processing denominations in a fixed order encodes every combination by **the count used of each coin type**. Each combination appears exactly once, avoiding duplicate counts from different coin orderings.
 
-### Một chiều: duyệt tổng tăng dần
+### One-Dimensional Formulation: Scanning Sum Upward
 
 ~~~text
-for each coin c in coins:             // duyệt từng loại tiền
-    for s = c .. T:                   // s tăng dần
-        nếu state[s-c] đạt được:
-            cập nhật state[s] từ state[s-c] và thêm một đồng c
+for each coin c in coins:             // iterate coin types
+    for s = c .. T:                   // s increasing
+        if state[s-c] is reachable:
+            update state[s] from state[s-c] adding one coin c
 ~~~
 
-Vì s−c < s, khi duyệt tăng ta có thể tái sử dụng kết quả vừa tạo từ cùng mệnh giá, nên phù hợp với **không giới hạn**. Vòng **loại tiền bên ngoài, tổng bên trong** là một phần của định nghĩa bài **đếm tổ hợp không xét thứ tự**.
+Since `s−c < s`, scanning upward reuses results just updated with the same denomination, matching **unlimited reuse**. Nesting **coin type outer, sum inner** is part of the definition of **counting unordered combinations**.
 
-Đối với min/max và tồn tại, cùng cơ chế này tính được mục tiêu đúng. Nhưng khi **đếm**, chỉ đổi thứ tự vòng lặp có thể làm thay đổi chính **đối tượng được đếm**.
+For `min`/`max` and existence, the same loop order computes the right target. Yet when **counting**, swapping the loops changes **what is being counted**.
 
-## 6. Đếm tổ hợp khác đếm chuỗi có thứ tự
+## 6. Counting Combinations vs. Counting Ordered Sequences
 
-Một điểm dễ sai nhất của DP đếm là không nói rõ **hai lời giải được xem là khác nhau khi nào**.
+One of the easiest counting-DP mistakes is leaving **when two solutions are considered distinct** unstated.
 
-Với các bước có độ dài 1,3,4 để đạt tổng 6:
+With step sizes `1,3,4` summing to `6`:
 
-- Nếu thứ tự **không quan trọng**, tổ hợp **3+1+1+1** chỉ là **một cách**, bất kể vị trí của đồng 3.
-- Nếu thứ tự **quan trọng**, các chuỗi **3+1+1+1**, **1+3+1+1**, **1+1+3+1**, **1+1+1+3** là **bốn cách khác nhau**.
+- If order **does not matter**, combination `3+1+1+1` is **one way**, regardless of where `3` sits.
+- If order **matters**, sequences `3+1+1+1`, `1+3+1+1`, `1+1+3+1`, `1+1+1+3` are **four distinct ways**.
 
-Đếm chuỗi có thứ tự có công thức khác:
+Counting ordered sequences uses a different recurrence:
 
-**ordered[0]=1**,
+**`ordered[0]=1`**,
 
-**ordered[s] = tổng ordered[s−c] qua các loại c≤s**, với s từ 1 đến T.
+**`ordered[s] = sum of ordered[s−c]` over all types `c≤s`**, for `s` from `1` to `T`.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 ordered[0] = 1
-for s = 1 .. T:                      // tổng bên ngoài
+for s = 1 .. T:                      // sum outer
     for each coin c:
         if c <= s:
             ordered[s] += ordered[s-c]
 ~~~
 
-Với c={1,3,4}, T=6:
+With `c={1,3,4}`, `T=6`:
 
-- **Đếm tổ hợp:** 4.
-- **Đếm chuỗi có thứ tự:** **9**.
+- **Combinations:** `4`.
+- **Ordered sequences:** **`9`**.
 
-Cụ thể, 9 chuỗi là một chuỗi sáu số 1, bốn vị trí có thể đặt một số 3 trong chuỗi gồm 3,1,1,1, ba vị trí có thể đặt số 4 trong chuỗi gồm 4,1,1, và một chuỗi 3,3.
+Specifically, the 9 sequences are one sequence of six `1`s, four placements of `3` in `{3,1,1,1}`, three placements of `4` in `{4,1,1}`, and one sequence `3,3`.
 
-**Tại sao tổng bên ngoài làm đếm chuỗi?** Mỗi lời giải có một **đồng cuối cùng** với mệnh giá c. Bỏ đồng cuối đi tạo một chuỗi có thứ tự tổng s−c. Các trường hợp c khác nhau phân hoạch lời giải theo đồng cuối cùng, nên có thể cộng số chuỗi. Đây là đếm **đường đi có thứ tự**, không phải đếm đa tập mệnh giá.
+**Why does sum-outer count sequences?** Every sequence has a **last coin** of value `c`. Dropping the last coin leaves an ordered sequence summing to `s−c`. Grouping by last coin `c` partitions all sequences disjointly, allowing addition. This counts **ordered paths**, not coin multisets.
 
-Trong một bài lập trình, nếu chỉ thấy từ “cách” mà không có quy ước, cần đọc lại mô tả hoặc ví dụ trước khi chọn công thức. Không thể dùng một biến ways và đổi tùy tiện thứ tự hai vòng for.
+When a problem says "ways" without specifying order, re-read the description and samples before picking a formula. You cannot take one `ways` variable and swap the two `for` loops arbitrarily.
 
-## 7. Java 17+: bốn mục tiêu trên cùng mô hình chuyển
+## 7. Java 17+: Four Objectives on the Same Transition Model
 
-Chương trình sau triển khai:
+The program below implements:
 
-- Chọn 0/1: mỗi **vị trí** đầu vào chỉ dùng tối đa một lần; các vị trí bằng giá trị vẫn là phần tử khác nhau.
-- Chọn không giới hạn: mỗi **mệnh giá** dùng nhiều lần; chương trình yêu cầu các mệnh giá phân biệt để không đếm lặp cùng một loại tiền.
-- Trả đồng thời **exists**, **ways**, **minItems** và **maxItems** cho tổng T.
-- Đếm **chính xác** bằng **BigInteger**, không tràn int/long khi số cách quá lớn.
-- Khi không thể đạt tổng, minItems và maxItems được trả dưới dạng **−1** (sentinel ở giao diện), trong khi kết quả nội bộ có giá trị khởi tạo riêng.
-- Có thêm hàm đếm **chuỗi có thứ tự** để minh họa sự khác biệt với tổ hợp.
+- 0/1 selection: each input **position** used at most once; equal values at distinct positions remain distinct choices.
+- Unlimited selection: each **denomination** reusable; distinct denominations are enforced to avoid double-counting the same coin type.
+- Returns **`exists`**, **`ways`**, **`minItems`**, and **`maxItems`** simultaneously for sum `T`.
+- Exact counting using **`BigInteger`**, avoiding `int`/`long` overflow.
+- When `T` is unreachable, `minItems` and `maxItems` return **`−1`** (API boundary sentinel), while internal arrays track reachability explicitly.
+- Includes **`countOrdered`** to contrast ordered sequences against combinations.
 
-Để chương trình ngắn và công thức đúng rõ ràng, các trọng số/mệnh giá trong ví dụ phải là **số nguyên dương**, và T không âm.
+To keep the code concise and unambiguous, weights/denominations must be **positive integers**, and `T` nonnegative.
 
 ~~~java
 import java.math.BigInteger;
@@ -295,8 +295,8 @@ public class FourDpObjectivesDemo {
         }
     }
 
-    // Trang thai: tong s co the dat duoc hay khong; bao nhieu cach;
-    // it nhat / nhieu nhat bao nhieu phan tu de tao dung tong s.
+    // State: whether sum s is reachable; how many ways;
+    // minimum / maximum elements needed to form exact sum s.
     static Result solve(int[] values, int target, Mode mode) {
         Objects.requireNonNull(mode, "mode");
         checkInput(values, target, mode == Mode.UNBOUNDED);
@@ -317,12 +317,12 @@ public class FourDpObjectivesDemo {
 
         for (int value : values) {
             if (mode == Mode.ZERO_ONE) {
-                // Duyet giam: khong tai su dung phan tu hien tai.
+                // Descending scan: do not reuse current element.
                 for (int s = target; s >= value; s--) {
                     relax(s, value, exists, ways, min, max);
                 }
             } else {
-                // Duyet tang: duoc tai su dung cung menh gia.
+                // Ascending scan: allow reusing same denomination.
                 for (int s = value; s <= target; s++) {
                     relax(s, value, exists, ways, min, max);
                 }
@@ -341,7 +341,7 @@ public class FourDpObjectivesDemo {
                               int[] min, int[] max) {
         int previous = s - value;
 
-        // Bo qua nhanh khong co loi giai.
+        // Skip branches without a solution.
         if (!exists[previous]) {
             return;
         }
@@ -352,7 +352,7 @@ public class FourDpObjectivesDemo {
         max[s] = Math.max(max[s], max[previous] + 1);
     }
 
-    // Dem CHUOI tien co thu tu; khac voi so to hop.
+    // Count ORDERED coin sequences; differs from combination count.
     static BigInteger countOrdered(int[] coins, int target) {
         checkInput(coins, target, true);
 
@@ -393,14 +393,14 @@ public class FourDpObjectivesDemo {
 }
 ~~~
 
-Lưu vào tệp **FourDpObjectivesDemo.java** rồi biên dịch/chạy với **JDK 17 trở lên**:
+Save to **`FourDpObjectivesDemo.java`**, compile, and run with **JDK 17 or newer**:
 
 ~~~bash
 javac FourDpObjectivesDemo.java
 java FourDpObjectivesDemo
 ~~~
 
-Đầu ra chính xác theo quy tắc của record trong Java:
+Exact output per Java record formatting:
 
 ~~~text
 0/1 [2,3,3,5], target 5: Result[exists=true, ways=3, minItems=1, maxItems=2]
@@ -411,244 +411,244 @@ Unlimited [3,4], target 2: Result[exists=false, ways=0, minItems=-1, maxItems=-1
 Unlimited [], target 0: Result[exists=true, ways=1, minItems=0, maxItems=0]
 ~~~
 
-### Phân tích các điểm quan trọng của chương trình
+### Analyzing Key Aspects of the Program
 
-**checkInput:** từ chối trọng số không dương. Ở chế độ không giới hạn, nếu có hai mệnh giá cùng giá trị, chúng thực chất là **một loại tiền**; để tránh việc đếm cùng một tổ hợp nhiều lần, chương trình yêu cầu chúng phân biệt. Chế độ 0/1 **cho phép các giá trị trùng**, bởi hai phần tử ở hai vị trí là hai lựa chọn khác nhau.
+**`checkInput`:** rejects non-positive weights. In unbounded mode, two equal denominations represent **the same coin type**; to avoid double-counting combinations, distinct values are required. 0/1 mode **permits duplicate values** because two positions are distinct options.
 
-**solve:** tạo bốn mảng trạng thái cho cùng không gian tổng **0..T**. Khởi tạo tổng 0 làm trạng thái gốc hợp lệ. Những ô còn lại bắt đầu chưa thể đạt.
+**`solve`:** creates four state arrays over sums **0..T**. Initializes sum `0` as the valid base state; all others start unreachable.
 
-**relax:** duy nhất một hàm cập nhật làm rõ sự khác biệt giữa bốn mục tiêu: **OR gián tiếp qua exists**, **cộng số cách**, **min**, **max**. Hàm chỉ thêm một phần tử vào trạng thái đã tồn tại, nên không cộng vào vô cùng hoặc dùng −1 sai nghĩa.
+**`relax`:** one shared update function highlights how the four objectives differ: **implicit `OR` via `exists`**, **summing ways**, **`min`**, and **`max`**. It extends only reachable predecessors, never adding to infinity or misusing `−1`.
 
-**Duyệt tổng giảm ở ZERO_ONE:** bảo đảm khi xét trạng thái s−value, phần tử hiện tại vẫn chưa được dùng. Kết quả đếm là số **tập con chỉ số**, không phải số chuỗi chọn phần tử.
+**Downward sum scan in `ZERO_ONE`:** ensures `s−value` has not yet used the current element. The count reflects **index subsets**, not ordered sequences.
 
-**Duyệt tổng tăng ở UNBOUNDED:** cho phép dùng mệnh giá hiện tại nhiều lần. Vì vòng ngoài đi theo từng loại mệnh giá, mọi tổ hợp không phân biệt thứ tự được đếm một lần.
+**Upward sum scan in `UNBOUNDED`:** allows using the current denomination multiple times. Because the outer loop goes coin-type by coin-type, every unordered combination is counted once.
 
-**countOrdered:** đổi cấu trúc vòng lặp thành **tổng ngoài, đồng tiền trong**. Mỗi lần thêm một đồng vào **cuối chuỗi**, nên cách đổi thứ tự được tính là một cách khác.
+**`countOrdered`:** switches loops to **sum outer, coins inner**. Each step appends a coin at the **end of a sequence**, so reorderings count separately.
 
-**Result:** khi không có lời giải, ways=0 và exists=false, còn minItems/maxItems=−1. Tại target=0, lựa chọn rỗng là một lời giải: exists=true, ways=1, min=max=0.
+**`Result`:** when no solution exists, `ways=0` and `exists=false`, while `minItems`/`maxItems`=`−1`. At `target=0`, the empty choice is a solution: `exists=true`, `ways=1`, `min=max=0`.
 
-Chương trình này **không phục hồi danh sách phần tử đã chọn**, chỉ trả các đại lượng mà bốn câu hỏi yêu cầu. Nếu cần in một cách tối ưu, phải lưu quyết định truy vết hoặc suy ngược trên một bảng trạng thái đủ thông tin; không nên coi việc có một giá trị min/max là đã có sẵn đường đi cụ thể.
+This program **does not reconstruct the chosen item list**, returning only the four aggregate metrics. Printing an optimal selection requires saving decision data or tracing back on a sufficiently informative table; having `min`/`max` alone does not yield the explicit items.
 
-## 8. Phân tích độ phức tạp và kích thước số cách
+## 8. Complexity and Way-Count Growth
 
-Với n giá trị/loại tiền và tổng đích T:
+With `n` values/coin types and target `T`:
 
-- Có n lượt xử lý.
-- Mỗi lượt duyệt tối đa T+1 trạng thái tổng.
-- Số lần kiểm tra/chuyển trạng thái là **O(nT)**.
-- Bốn mảng trạng thái trong chương trình đều có độ dài T+1, nên số **ô DP** là **O(T)**.
+- There are `n` passes.
+- Each pass scans at most `T+1` sums.
+- State checks/transitions take **O(nT)**.
+- All four state arrays have length `T+1`, giving **O(T)** **DP cells**.
 
-Tuy nhiên, **BigInteger là số nguyên độ dài tùy ý**. Phép cộng hai BigInteger không nhất thiết có chi phí O(1) theo bit. Khi số cách rất lớn, thời gian và bộ nhớ thực còn phụ thuộc **độ dài biểu diễn nhị phân** của ways. Vì vậy phát biểu **O(nT)** là số lượng **bước chuyển và phép cộng số cách** trong mô hình coi phép toán số học là một đơn vị, chứ không phải cận bit-complexity chặt cho mọi đầu vào.
+However, **`BigInteger` holds arbitrary-precision integers**. Adding two `BigInteger`s is not necessarily `O(1)` at bit level. When counts grow huge, actual time and memory also depend on the **binary representation length** of `ways`. Thus **O(nT)** counts **transitions and additions** in a unit-cost arithmetic model, not a tight bit-complexity bound for all inputs.
 
-Nếu chỉ cần **tồn tại**, có thể dùng boolean[] hoặc bitset; không cần BigInteger. Nếu chỉ cần **min**, có thể bỏ hai mảng count/max. Lưu cả bốn kết quả chỉ phù hợp khi yêu cầu nhiều mục tiêu hoặc muốn minh họa chúng cùng lúc.
+If only **existence** is needed, use `boolean[]` or a bitset; no `BigInteger` is required. If only **`min`** is needed, drop count/max arrays. Keeping all four suits multi-objective queries or side-by-side demonstration.
 
-### Khi nào dùng số nguyên modulo?
+### When to Use Modular Integers
 
-Nhiều bài đếm có đáp án rất lớn và yêu cầu in **ways modulo M**, chẳng hạn một số nguyên tố lớn. Khi đó:
+Many counting problems have huge answers and ask for **`ways modulo M`**, such as a large prime. Then:
 
-**ways[s] = (ways[s] + ways[predecessor]) mod M**.
+**`ways[s] = (ways[s] + ways[predecessor]) mod M`.**
 
-Phải đặc biệt chú ý: **ways[s] mod M = 0 không có nghĩa là không tồn tại lời giải**. Số cách thật có thể là M hoặc bội số của M. Nếu vừa muốn **tồn tại** vừa đếm modulo, cần **biến exists riêng**; không dùng biểu thức waysModulo[s] > 0 làm kiểm tra khả thi.
+Be careful: **`ways[s] mod M = 0` does not imply unreachability**. The true count could be `M` or a multiple of `M`. If you need both **existence** and modular count, keep a **separate `exists` array** rather than testing `waysModulo[s] > 0`.
 
-Khi mô hình có số cách cực lớn nhưng chỉ cần biết có tồn tại, bài toán boolean thường rẻ hơn đáng kể so với đếm chính xác.
+When counts are gigantic yet only existence is required, boolean DP is substantially cheaper than exact counting.
 
-## 9. Tối ưu chi phí hoặc phần thưởng: không chỉ đếm số phần tử
+## 9. Optimizing Cost or Reward: Beyond Counting Elements
 
-Trong ví dụ đồng tiền, mỗi lựa chọn có chi phí **1** vì mục tiêu là số đồng. Nhưng min/max của DP có thể tối ưu đại lượng khác:
+In the coin example, each pick costs **1** because we count coins. Yet DP `min`/`max` can optimize other quantities:
 
-- **Min chi phí** đạt một trạng thái: cộng chi phí cạnh/lựa chọn rồi lấy min.
-- **Max lợi nhuận** với ràng buộc ngân sách: cộng lợi nhuận rồi lấy max.
-- **Min số bước** để đi từ trạng thái ban đầu đến đích.
-- **Max số điểm** thu được khi chọn những phần tử không xung đột.
-- **Min thời gian hoàn thành** với điều kiện chuyển trạng thái hợp lệ.
+- **Minimum cost** to reach a state: add edge/choice cost and take `min`.
+- **Maximum profit** under a budget: add profit and take `max`.
+- **Minimum steps** from start to target.
+- **Maximum score** from non-conflicting selections.
+- **Minimum completion time** respecting valid transitions.
 
-Ví dụ bài **0/1 knapsack**: vật i có trọng lượng wᵢ và lợi nhuận vᵢ; giới hạn khối lượng B. Nếu dp[i][b] là **lợi nhuận lớn nhất với khối lượng không vượt b**, công thức thường là:
+For **0/1 knapsack**: item `i` has weight `wᵢ` and profit `vᵢ`; capacity `B`. If `dp[i][b]` is **maximum profit with weight at most `b`**, the recurrence is:
 
-**dp[i][b] = max(dp[i−1][b], vᵢ + dp[i−1][b−wᵢ])** khi b≥wᵢ.
+**`dp[i][b] = max(dp[i−1][b], vᵢ + dp[i−1][b−wᵢ])`** when `b≥wᵢ`.
 
-Cơ sở thường là dp[0][b]=0 cho mọi b≥0 vì chọn rỗng hợp lệ dưới ràng buộc **không vượt b**. Nhưng nếu đổi định nghĩa thành “khối lượng **đúng bằng b**”, cơ sở phải là dp[0][0]=0 và các b>0 không đạt. **Chỉ thay chữ “≤ B” thành “= B” đã làm thay đổi base case**.
+Base cases are `dp[0][b]=0` for all `b≥0` because empty selection is valid under **at most `b`**. Changing the definition to "weight **equal to `b`**" forces base `dp[0][0]=0` with `b>0` unreachable. **Changing "`≤ B`" to "`= B`" alters the base cases.**
 
-Đối với **tối thiểu hóa**, cũng cần phân biệt “đúng bằng mục tiêu” với “ít nhất mục tiêu”. Một trạng thái được định nghĩa mơ hồ là nguyên nhân thường gặp nhất dẫn đến phép min/max áp dụng đúng cú pháp nhưng sai bài toán.
+For **minimization**, similarly separate "exact target" from "at least target." Ambiguous state definitions are the leading cause of syntactically clean `min`/`max` code solving the wrong problem.
 
-## 10. Cực đại có thể vô hạn và đếm có thể vô hạn
+## 10. Unbounded Maxima and Infinite Counts
 
-Trong mô hình các mệnh giá **nguyên dương**, để đạt tổng T, số đồng tối đa không vượt **T / minCoin**. Bởi vậy cực đại số đồng là **hữu hạn**. Giả thiết dương cũng khiến các chuyển trạng thái tăng tổng, tạo một hướng duyệt không có chu trình.
+With **positive integer** denominations, reaching sum `T` uses at most **`T / minCoin`** coins. Hence the maximum coin count is **finite**. Positivity also forces transitions to increase sum, creating an acyclic scan direction.
 
-Nếu cho phép lựa chọn có **trọng số 0**, ta có thể thêm một đồng 0 vô hạn lần mà vẫn giữ tổng T. Khi đó:
+If **weight `0`** items were permitted, you could add a `0`-coin indefinitely while keeping sum `T`. Then:
 
-- Nếu đếm số **dãy lựa chọn** không giới hạn, số lời giải có thể **vô hạn**.
-- Nếu tối đa hóa **số phần tử chọn**, đáp án có thể **không bị chặn trên**.
-- Duyệt tăng s không còn bảo đảm đọc một trạng thái có tổng nhỏ hơn, vì s−0=s; công thức có thể tự phụ thuộc vào chính nó.
+- Counting unlimited **choice sequences** could give **infinite** solutions.
+- Maximizing **item count** could be **unbounded**.
+- Scanning `s` upward would no longer guarantee reading smaller sums, since `s−0=s`; the formula could self-depend.
 
-Nếu có cả trọng số âm và dương, chu trình tổng bằng 0 cũng có thể gây hiện tượng tương tự tùy ràng buộc. Vì vậy không thể mở rộng mã coin DP sang trọng số 0/âm chỉ bằng cách sửa giới hạn vòng for.
+With both positive and negative weights, zero-sum cycles can cause similar issues depending on constraints. Therefore you cannot generalize coin DP to zero/negative weights just by tweaking loop bounds.
 
-Trong đồ thị trạng thái tổng quát, đặc biệt đồ thị có chu trình, muốn đếm đường đi hoặc tìm cực đại cần hỏi:
+In general state graphs—especially cyclic ones—counting paths or optimizing requires asking:
 
-1. Có giới hạn số bước/lần sử dụng cạnh không?
-2. Có chu trình cho phép đi mãi mà vẫn về trạng thái tương đương không?
-3. Nếu tối ưu theo trọng số, chu trình có làm giá trị tốt dần không?
-4. Nếu đếm, hai đường đi khác nhau được tính là hai lời giải hay không?
+1. Is there a bound on steps or edge uses?
+2. Can a cycle repeat forever returning to an equivalent state?
+3. When optimizing weights, can a cycle continually improve the objective?
+4. When counting, do two distinct walks count as two solutions?
 
-Không phải mọi bài có state và recurrence đều áp dụng được một lượt DP theo chỉ số tăng; cần có **thứ tự phụ thuộc hợp lệ** hoặc một thuật toán phù hợp với chu trình.
+Not every problem with states and a recurrence supports a single pass over increasing indices; you need a **valid dependency order** or a cycle-capable algorithm.
 
-## 11. DP trên lưới và đồ thị không chu trình: một mô hình, bốn kết quả
+## 11. DP on Grids and Acyclic Graphs: One Model, Four Results
 
-Xét một **đồ thị có hướng không chu trình (DAG)**, với đỉnh bắt đầu s và đỉnh đích t. Mỗi cạnh u→v có chi phí c(u,v). Xử lý các đỉnh theo **thứ tự tô-pô**.
+Consider a **directed acyclic graph (DAG)** with start vertex `s` and target vertex `t`, where each edge `u→v` has cost `c(u,v)`. Process vertices in **topological order**.
 
-Có thể dùng cùng tập cạnh nhưng thay cách tổng hợp:
+The same edges support different combiners:
 
-- **Có đường đi s→t?** exists[s]=true; với mỗi cạnh u→v, exists[v] |= exists[u].
-- **Có bao nhiêu đường đi s→t?** ways[s]=1; với mỗi cạnh u→v, ways[v] += ways[u]. Ở đây hai đường đi phân biệt bằng chuỗi cạnh/đỉnh theo đặc tả, và đồ thị cần có cách biểu diễn cạnh nhất quán.
-- **Đường đi chi phí nhỏ nhất?** distMin[s]=0; cập nhật distMin[v]=min(distMin[v], distMin[u]+c).
-- **Đường đi chi phí lớn nhất?** distMax[s]=0; cập nhật distMax[v]=max(distMax[v],distMax[u]+c).
+- **Does a path `s→t` exist?** `exists[s]=true`; for each edge `u→v`, `exists[v] |= exists[u]`.
+- **How many paths `s→t`?** `ways[s]=1`; for each edge `u→v`, `ways[v] += ways[u]`. Paths are distinguished by edge/vertex sequence per spec, and multi-edges need consistent representation.
+- **Minimum-cost path?** `distMin[s]=0`; update `distMin[v]=min(distMin[v], distMin[u]+c)`.
+- **Maximum-cost path?** `distMax[s]=0`; update `distMax[v]=max(distMax[v],distMax[u]+c)`.
 
-Các cập nhật chỉ xảy ra nếu u **đạt được**. Với DAG, số cạnh trên mọi đường đi hữu hạn nên cả min và max trên tập đường đi đều có nghĩa (nếu có đường đi), ngay cả khi có cạnh trọng số âm. Điều này **không đúng nguyên xi cho đồ thị có chu trình**.
+Updates fire only when `u` is **reachable**. In a DAG, every path has finitely many edges, so both `min` and `max` over paths are well-defined (when a path exists), even with negative edge weights. This **does not carry over directly to cyclic graphs**.
 
-### Đường đi trên lưới
+### Grid Paths
 
-Trong lưới R×C, giả sử từ ô (r,c) chỉ được đi **xuống** hoặc **sang phải**. Với r,c hợp lệ:
+In an `R×C` grid moving **down** or **right** only from `(r,c)`:
 
-- Tồn tại đường đến ô: **E[r][c] = E[r−1][c] OR E[r][c−1]**, bỏ các hướng ngoài biên và các ô bị chặn.
-- Đếm đường: **C[r][c] = C[r−1][c] + C[r][c−1]**, với gốc start có một đường rỗng.
-- Min tổng chi phí: lấy **min** từ hai ô trước cộng chi phí của ô hiện tại.
-- Max tổng phần thưởng: lấy **max** từ hai ô trước cộng phần thưởng của ô hiện tại.
+- Path existence: **`E[r][c] = E[r−1][c] OR E[r][c−1]`**, skipping out-of-bounds and blocked cells.
+- Counting paths: **`C[r][c] = C[r−1][c] + C[r][c−1]`**, with one empty path at the origin.
+- Minimum total cost: take **`min`** of top/left cells plus current cell cost.
+- Maximum total reward: take **`max`** of top/left cells plus current cell reward.
 
-Với lưới 2×3 không có vật cản, đi từ góc trên trái đến góc dưới phải cần 1 bước xuống và 2 bước phải. Số thứ tự đường đi là **3**: DRR, RDR, RRD. Nếu mỗi ô có trọng số, công thức min/max thay đổi theo trọng số nhưng **không thay đổi đồ thị phụ thuộc**.
+In an open `2×3` grid, moving top-left to bottom-right takes 1 down and 2 right steps. There are **3** ordered paths: `DRR`, `RDR`, `RRD`. Adding cell weights alters `min`/`max` values without **changing the dependency graph**.
 
-**Điểm đáng chú ý:** tổng hợp OR, +, min hay max là một dạng chọn đại lượng cần giữ lại. Những phép này giống ý tưởng của các cấu trúc đại số (boolean, cộng, min-plus, max-plus), nhưng cách áp dụng vẫn cần đúng base case, đúng cạnh chuyển và giả thiết không đếm trùng.
+**Notable insight:** combining via `OR`, `+`, `min`, or `max` chooses which aggregate property to retain. These resemble algebraic semiring structures (boolean, arithmetic, min-plus, max-plus), yet correctness still hinges on right base cases, transitions, and no double-counting.
 
-## 12. Phục hồi lời giải và xử lý nhiều kết quả tối ưu
+## 12. Reconstructing Solutions and Handling Multiple Optima
 
-DP tối ưu thường chỉ trả **giá trị**. Nếu đề yêu cầu **một cách chọn cụ thể**, cần thêm thông tin để truy vết.
+Optimization DP normally outputs only a **value**. If a problem asks for **one concrete selection**, retain traceback info.
 
-Đối với 0/1 với bảng hai chiều:
+For 0/1 with a 2D table:
 
-1. Bắt đầu từ state (n,T).
-2. So giá trị hiện tại với nhánh **không chọn phần tử thứ i**.
-3. Nếu quyết định chọn hợp lệ và đạt giá trị tối ưu, ghi lại i, giảm tổng đi a[i−1], rồi chuyển về i−1.
-4. Lặp đến trạng thái cơ sở.
+1. Start at state `(n,T)`.
+2. Compare current value with the branch **skipping item `i`**.
+3. If taking is valid and matches the optimal value, record `i`, subtract `a[i−1]` from the sum, and move to `i−1`.
+4. Repeat to the base state.
 
-Khi có **nhiều cách đạt cùng cực trị**, quy tắc phá hòa phải rõ: ưu tiên không chọn/chọn, chỉ số nhỏ hơn, từ điển nhỏ hơn, hoặc một tiêu chí khác. Chỉ lưu min/max không đủ nếu cần tất cả phương án tối ưu hoặc thứ tự xác định giữa các phương án.
+When **multiple solutions tie for the optimum**, tie-breaking must be clear: prefer skip or take, smaller indices, lexicographic order, or another criterion. Storing only `min`/`max` is insufficient if all optimal plans or a specific canonical plan are needed.
 
-### Đếm số lời giải đạt tối ưu
+### Counting Solutions Achieving the Optimum
 
-“Giá trị tối ưu bằng 7” và “có 7 lời giải tối ưu” là hai câu hỏi hoàn toàn khác nhau. Nếu đề yêu cầu **cả giá trị min/max lẫn số cách đạt giá trị ấy**, mỗi state có thể trả một cặp **(bestValue, countBest)**:
+"Optimal value is 7" and "there are 7 optimal solutions" are completely different questions. When asked for **both the optimal value and the count achieving it**, each state can store a pair **(bestValue, countBest)**:
 
-- Nếu ứng viên tốt hơn bestValue hiện tại: thay bestValue và đặt countBest bằng số cách của ứng viên.
-- Nếu ứng viên bằng bestValue: **cộng số cách** của ứng viên, với điều kiện các nhánh đếm được phân hoạch không trùng.
-- Nếu ứng viên kém hơn: bỏ qua.
+- Candidate beats current `bestValue`: replace `bestValue` and set `countBest` to candidate's count.
+- Candidate equals `bestValue`: **add** candidate's count, provided counted branches are disjoint.
+- Candidate is worse: ignore.
 
-Ví dụ với các vật 0/1 [2,3,3,5] và T=5, min số vật là 1 do vật 5, số cách đạt min là **1**. Tổng số cách đạt T lại là **3**. Nếu chỉ hỏi “đếm số cách” thì 3; nếu hỏi “đếm số cách tối ưu min” thì 1.
+For example, with 0/1 items `[2,3,3,5]` and `T=5`, minimum item count is `1` (from `5`), and ways achieving that min is **`1`**. Total ways summing to `T` is **`3`**. "Count ways" asks for `3`; "count min-item ways" asks for `1`.
 
-Mục tiêu phụ như “số cách tối ưu” có thể làm kiểu giá trị DP khác đi: thay vì một số, cần trả một **record nhiều trường** để combine đủ thông tin.
+Secondary goals like "number of optimal solutions" change the DP value type: instead of a single scalar, store a **multi-field record** to combine all needed information.
 
-## 13. So sánh với backtracking, memoization và greedy
+## 13. Comparison with Backtracking, Memoization, and Greedy
 
-**Backtracking/vét cạn** liệt kê mọi lựa chọn có/không hoặc mọi chuỗi đi đến đích. Nó phù hợp khi n nhỏ, khi phải xuất mọi lời giải hoặc khi cắt nhánh hiệu quả; nhưng số lựa chọn thường tăng theo hàm mũ.
+**Backtracking / brute force** explores every yes/no choice or path to the target. Suitable for small `n`, printing all solutions, or strong pruning; choices usually grow exponentially.
 
-**Memoization (top-down DP)** vẫn dùng công thức trạng thái, nhưng chỉ tính một state lần đầu được gọi rồi lưu kết quả. Tốt khi không phải mọi tổng 0..T đều liên quan; cần tránh chu trình trong hệ phụ thuộc và kiểm soát độ sâu đệ quy.
+**Memoization (top-down DP)** uses the same state recurrence, computing each state on first demand and caching it. Good when not all sums `0..T` are relevant; watch out for dependency cycles and recursion depth.
 
-**Tabulation (bottom-up DP)** đi theo thứ tự phụ thuộc hợp lệ và thường dễ kiểm soát bộ nhớ. Với 0/1 dùng duyệt tổng giảm; không giới hạn dùng duyệt tổng tăng theo từng loại tiền.
+**Tabulation (bottom-up DP)** follows a valid dependency order and usually controls memory well. 0/1 scans sums downward; unlimited scans upward per coin type.
 
-**Greedy** chỉ giữ một lựa chọn tại mỗi bước theo quy tắc cục bộ; không thể mặc định thay DP bằng greedy khi bài hỏi min/max. Với mệnh giá {1,3,4}, tạo tổng 6 bằng ít đồng nhất: greedy chọn 4+1+1 = 3 đồng, nhưng DP tìm 3+3 = **2** đồng. Đây là phản ví dụ cụ thể cho quy tắc “luôn chọn mệnh giá lớn nhất còn dùng được”.
+**Greedy** commits to one choice per step via a local rule; never assume greedy replaces DP for `min`/`max`. With coins `{1,3,4}` and sum `6` minimizing coins: greedy picks `4+1+1 = 3` coins, whereas DP finds `3+3 = 2` coins—a concrete counterexample to "always pick the largest fitting coin."
 
-DP đúng dựa trên **trạng thái chứa đủ thông tin cho phần còn lại** và công thức tổng hợp mọi lựa chọn hợp lệ, không dựa vào sự hấp dẫn cục bộ của một lựa chọn.
+Valid DP rests on **states with sufficient information for the future** and a recurrence combining all valid choices, not on the local appeal of a single move.
 
-## 14. Những lỗi phổ biến cần tránh
+## 14. Common Pitfalls to Avoid
 
-1. **Không định nghĩa “một cách” là gì.** Đếm tập chỉ số, đa tập giá trị hay chuỗi có thứ tự có thể cho ba đáp án khác nhau.
-2. **Đặt ways[0]=0.** Làm mất cách chọn rỗng và có thể khiến mọi số cách về 0.
-3. **Dùng 0 làm sentinel cho min hoặc max khi 0 có thể hợp lệ.** Phải tách vô nghiệm khỏi kết quả thực.
-4. **Cộng 1 vào INF mà không kiểm tra.** Với int có thể tràn, cho ra một “min” âm vô lý.
-5. **Duyệt tổng tăng trong 0/1.** Có thể dùng một phần tử nhiều lần.
-6. **Duyệt tổng giảm cho unbounded coin rồi chờ tái sử dụng cùng loại tiền.** Cách này chặn việc dùng lại trong cùng lượt.
-7. **Đổi thứ tự vòng lặp khi đếm mà không kiểm tra ý nghĩa.** Đếm tổ hợp và đếm chuỗi khác nhau.
-8. **Có các mệnh giá trùng nhưng coi là các loại tiền độc lập trong bài đếm theo giá trị.** Dễ đếm cùng tổ hợp nhiều lần.
-9. **Nhầm số cách modulo bằng 0 với trạng thái không thể đạt.** Số cách thật có thể khác 0.
-10. **Chỉ tối ưu theo tổng s nhưng bỏ quên một ràng buộc khác.** Ví dụ giới hạn số lần dùng một loại tiền, giới hạn ngân sách, vị trí liên tiếp hoặc các lựa chọn xung đột có thể đòi hỏi thêm chiều state.
-11. **Dùng công thức knapsack “không vượt B” cho bài “đúng bằng B”.** Base case và trạng thái vô nghiệm khác nhau.
-12. **Bỏ qua trường hợp T=0.** Một lựa chọn rỗng là hợp lệ theo mô hình ví dụ; tồn tại=true và ways=1.
-13. **Dùng int/long cho số cách khổng lồ mà không xét tràn.** Có thể cần BigInteger hoặc modulo được đề quy định.
-14. **Áp dụng DP acyclic khi có trọng số 0/âm và chu trình chuyển trạng thái.** Có thể có số cách vô hạn hoặc giá trị cực đại không bị chặn.
-15. **Không kiểm tra trạng thái trước khi min/max update.** Kết quả vô nghiệm có thể len vào các trạng thái đạt được.
-16. **Tưởng có giá trị min/max là đã có danh sách chọn.** Muốn phục hồi lời giải phải lưu/duy trì thêm đường đi hoặc thông tin truy vết.
-17. **Đếm tất cả lời giải và đếm lời giải tối ưu như nhau.** Cần state (best,countBest) nếu câu hỏi yêu cầu số phương án đạt optimum.
-18. **Không thử giá trị trùng và dữ liệu không có lời giải.** Đây là hai ca thường làm lộ lỗi logic trong DP đếm.
-19. **Đánh giá O(nT) mà quên chi phí BigInteger.** Với đếm chính xác, mỗi phép cộng có độ dài số thay đổi.
-20. **Truy vấn nhiều giá trị T nhưng xây bảng chỉ đến T nhỏ hơn.** Cần xác định phạm vi tổng tối đa được hỗ trợ khi xây.
+1. **Not defining what "one way" means.** Index sets, value multisets, and ordered sequences can give three different counts.
+2. **Setting `ways[0]=0`.** Loses the empty selection and can collapse all counts to 0.
+3. **Using `0` as the sentinel for `min` or `max` when `0` is valid.** Separate infeasibility from real answers.
+4. **Adding `1` to `INF` without checking.** Overflows `int` into absurd negative "minimums."
+5. **Scanning sum upward in 0/1.** Reuses an element multiple times.
+6. **Scanning sum downward for unlimited coins expecting reuse.** Blocks reusing the coin within the pass.
+7. **Swapping loop order in counting without checking semantics.** Combinations and sequences differ.
+8. **Having duplicate denominations treated as independent types when counting by value.** Double-counts the same combinations.
+9. **Confusing modular count `0` with unreachability.** True count may be nonzero.
+10. **Optimizing only by sum `s` while ignoring another constraint.** Item-use caps, budgets, adjacency bans, or conflicts can require extra state dimensions.
+11. **Using an "at most B" knapsack formula for "exact B."** Base cases and infeasible states differ.
+12. **Overlooking `T=0`.** Empty selection is valid in the model: `exists=true` and `ways=1`.
+13. **Using `int`/`long` for huge way counts without overflow checks.** May need `BigInteger` or specified modulo.
+14. **Applying acyclic DP with zero/negative weights and state cycles.** Can produce infinite ways or unbounded maxima.
+15. **Not checking predecessor reachability before `min`/`max` updates.** Infeasible states leak into reachable ones.
+16. **Assuming a `min`/`max` value gives the chosen items.** Reconstruction requires storing/tracing decisions.
+17. **Confusing counting all solutions with counting optimal solutions.** Use `(best,countBest)` when asked for optimal solution counts.
+18. **Skipping tests with duplicates and unsolvable targets.** Those two cases quickly expose counting-DP bugs.
+19. **Stating `O(nT)` while ignoring `BigInteger` cost.** In exact counting, addition cost scales with bit length.
+20. **Handling multiple queries `T` after building a table only up to a smaller bound.** Determine the max supported target upfront.
 
-## 15. Bộ kiểm thử cần có
+## 15. Essential Test Suite
 
-| Input và mô hình | Mục tiêu | Tồn tại | Số cách | Min số phần tử | Max số phần tử |
+| Input & Model | Target | Exists | Ways | Min Items | Max Items |
 | --- | ---: | --- | ---: | ---: | ---: |
-| 0/1 [2,3,3,5] | 5 | true | 3 | 1 | 2 |
-| 0/1 [2,3,3,5] | 6 | true | 1 | 2 | 2 |
-| 0/1 [2,3,3,5] | 1 | false | 0 | — | — |
-| 0/1 [] | 0 | true | 1 | 0 | 0 |
-| 0/1 [] | 2 | false | 0 | — | — |
-| Không giới hạn [1,3,4] | 6 | true | 4 | 2 | 6 |
-| Không giới hạn [3,4] | 2 | false | 0 | — | — |
-| Không giới hạn [3,4] | 6 | true | 1 | 2 | 2 |
-| Không giới hạn [] | 0 | true | 1 | 0 | 0 |
-| Không giới hạn [] | 2 | false | 0 | — | — |
+| 0/1 `[2,3,3,5]` | 5 | `true` | 3 | 1 | 2 |
+| 0/1 `[2,3,3,5]` | 6 | `true` | 1 | 2 | 2 |
+| 0/1 `[2,3,3,5]` | 1 | `false` | 0 | — | — |
+| 0/1 `[]` | 0 | `true` | 1 | 0 | 0 |
+| 0/1 `[]` | 2 | `false` | 0 | — | — |
+| Unlimited `[1,3,4]` | 6 | `true` | 4 | 2 | 6 |
+| Unlimited `[3,4]` | 2 | `false` | 0 | — | — |
+| Unlimited `[3,4]` | 6 | `true` | 1 | 2 | 2 |
+| Unlimited `[]` | 0 | `true` | 1 | 0 | 0 |
+| Unlimited `[]` | 2 | `false` | 0 | — | — |
 
-Dấu “—” ở cột min/max biểu thị **không có nghiệm**, khác với giá trị 0. Trong API minh họa, trạng thái vô nghiệm được biểu diễn bằng **−1** cho hai trường này.
+The "—" in `min`/`max` columns indicates **no solution**, distinct from `0`. In the sample API, unreachable states use **`−1`** for those two fields.
 
-### Kiểm thử đối chiếu với vét cạn
+### Cross-Checking with Brute Force
 
-Với n nhỏ và mô hình 0/1, có thể duyệt **2ⁿ tập con theo mặt nạ bit**, tính tổng và số phần tử của từng tập; từ đó đối chiếu bốn kết quả với DP. Với coin unbounded có tất cả trọng số dương, có thể đệ quy duyệt số lượng từng mệnh giá từ 0 đến phần nguyên của số tiền còn lại chia cho mệnh giá. Các cách vét cạn này là **chuẩn tham chiếu để kiểm thử**, không phải khuyến nghị hiệu năng cho dữ liệu lớn.
+For small `n` in 0/1 mode, iterate all **`2ⁿ` subsets via bitmasks**, summing weights and item counts to verify all four DP results. For unlimited positive coins, recursively try counts `0..remaining/coin` per denomination. These brute-force methods are **testing references**, not performance recommendations for large inputs.
 
-Ngoài ví dụ cố định, nên thử ngẫu nhiên nhiều bộ nhỏ với:
+Beyond fixed samples, randomize many small tests covering:
 
-- T bằng 0, nhỏ hơn mọi trọng số, hoặc đạt chính xác bởi nhiều lựa chọn.
-- Hai phần tử cùng giá trị trong 0/1.
-- Hai loại tiền khác giá trị nhưng đều chia được T.
-- Tồn tại nhiều lời giải có số lượng phần tử khác nhau.
-- Không có nghiệm dù T > 0.
-- Giá trị T khá lớn để kiểm tra hiệu năng và việc chọn BigInteger/modulo.
+- `T` equal to `0`, smaller than every weight, or reachable in multiple ways.
+- Two elements with equal values in 0/1.
+- Two distinct denominations both dividing `T`.
+- Multiple solutions with differing item counts.
+- Unreachable targets with `T > 0`.
+- Large `T` to check performance and `BigInteger`/modulo behavior.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Với tập phần tử 0/1 [2,3,3,5], T=5, có bao nhiêu tập **chỉ số** tạo được tổng 5?  
-**Đáp án:** 3: một tập chọn 5 và hai tập chọn 2 với một trong hai phần tử 3. Min=1, max=2.
+**Question 1.** Given 0/1 elements `[2,3,3,5]`, `T=5`, how many **index** sets sum to `5`?  
+**Answer:** 3: `{5}`, and two sets pairing `2` with one of the `3`s. `Min=1`, `max=2`.
 
-**Câu 2.** Vì sao đếm số cách thường khởi tạo ways[0]=1?  
-**Đáp án:** Vì có đúng **một lựa chọn rỗng** tạo tổng 0; nó là điểm xuất phát để xây các cách không rỗng. Đây không phải một đồng tiền đã chọn.
+**Question 2.** Why does counting ways usually initialize `ways[0]=1`?  
+**Answer:** Because there is exactly **one empty choice** summing to `0`; it anchors building nonempty ways. It does not mean a coin was picked.
 
-**Câu 3.** Với một phần tử 0/1 trọng số 2 và T=4, vì sao không được duyệt tổng tăng?  
-**Đáp án:** Sau khi tạo tổng 2, thuật toán có thể lại dùng chính phần tử đó để tạo tổng 4; trái quy định dùng mỗi phần tử tối đa một lần.
+**Question 3.** With one 0/1 element of weight `2` and `T=4`, why is scanning sum upward forbidden?  
+**Answer:** After forming sum `2`, the algorithm would reuse the same element to form sum `4`, violating the at-most-once rule.
 
-**Câu 4.** Với mệnh giá {1,3,4} không giới hạn và T=6, số tổ hợp và số chuỗi có thứ tự lần lượt là bao nhiêu?  
-**Đáp án:** **4 tổ hợp** và **9 chuỗi có thứ tự**.
+**Question 4.** With unlimited coins `{1,3,4}` and `T=6`, what are the combination count and ordered sequence count?  
+**Answer:** **4 combinations** and **9 ordered sequences**.
 
-**Câu 5.** Tại sao min và max của trạng thái không thể đạt không nên khởi tạo bằng 0?  
-**Đáp án:** 0 có thể là một đáp án thật. Cần sentinel hoặc cờ đạt được để không nhầm vô nghiệm với lời giải hợp lệ.
+**Question 5.** Why should `min` and `max` of unreachable states not be initialized to `0`?  
+**Answer:** `0` can be a valid real answer. A sentinel or reachability flag is needed to distinguish infeasibility from valid answers.
 
-**Câu 6.** Nếu đếm theo modulo 5 và số cách thật là 10, waysModulo bằng bao nhiêu và có thể kết luận không tồn tại không?  
-**Đáp án:** waysModulo=0 nhưng vẫn có **10 cách**; không được kết luận vô nghiệm.
+**Question 6.** If counting modulo `5` and the true count is `10`, what is `waysModulo` and can you conclude non-existence?  
+**Answer:** `waysModulo=0`, yet **10 ways** exist; you cannot conclude infeasibility.
 
-**Câu 7.** Khi muốn đếm **số lời giải đạt min**, có thể dùng nguyên cách tính ways của tất cả lời giải không?  
-**Đáp án:** Không. Cần đếm riêng những nhánh đạt cùng giá trị min tối ưu, bỏ nhánh kém tối ưu.
+**Question 7.** When asked to count **solutions achieving the minimum**, can you reuse the count of all solutions?  
+**Answer:** No. You must count only branches achieving the same optimal minimum value, discarding strictly worse branches.
 
-**Câu 8.** Trong bài lưới 2×3 chỉ đi xuống hoặc phải, có bao nhiêu đường đi từ góc trên trái đến góc dưới phải nếu không có vật cản?  
-**Đáp án:** **3** đường: DRR, RDR, RRD.
+**Question 8.** In an obstacle-free `2×3` grid moving down or right only, how many paths go from top-left to bottom-right?  
+**Answer:** **3** paths: `DRR`, `RDR`, `RRD`.
 
-**Câu 9.** Vì sao greedy đổi 6 bằng {1,3,4} không tối ưu về ít đồng nhất?  
-**Đáp án:** Greedy chọn 4+1+1 cần 3 đồng, nhưng 3+3 chỉ cần **2** đồng.
+**Question 9.** Why is greedy suboptimal for making `6` with fewest coins from `{1,3,4}`?  
+**Answer:** Greedy chooses `4+1+1` (3 coins), whereas `3+3` needs only **2** coins.
 
-**Câu 10.** Nếu muốn tìm max số đồng khi có đồng mệnh giá 0 được chọn vô hạn, có luôn một cực đại hữu hạn không?  
-**Đáp án:** Không. Có thể thêm vô hạn đồng 0 mà tổng không đổi; bài toán có thể **không bị chặn**.
+**Question 10.** If maximizing coin count with a `0`-denomination coin usable infinitely, is the maximum always finite?  
+**Answer:** No. Infinitely many `0` coins can be added without changing the sum; the problem can be **unbounded**.
 
-## 17. Tổng kết
+## 17. Summary
 
-Để giải đúng bốn kiểu bài **tồn tại, đếm, cực tiểu và cực đại** bằng quy hoạch động, hãy thực hiện theo thứ tự:
+To solve **existence, counting, minimization, and maximization** accurately with DP, follow this sequence:
 
-1. **Xác định chính xác một lời giải và một trạng thái:** đếm theo chỉ số, theo giá trị hay theo thứ tự; tổng đúng bằng T hay không vượt T?
-2. **Liệt kê đầy đủ các lựa chọn chuyển:** với 0/1 là bỏ/chọn từng phần tử; với unbounded coin là bỏ loại tiền hoặc dùng thêm một đồng cùng loại.
-3. **Chọn phép tổng hợp:** **OR** cho tồn tại, **cộng** cho đếm, **min** cho cực tiểu, **max** cho cực đại.
-4. **Đặt base case và vô nghiệm đúng nghĩa:** exists[0]=true, ways[0]=1, min/max tại 0 bằng 0; các tổng chưa đạt cần được đánh dấu riêng.
-5. **Duyệt theo đúng mô hình dùng lại:** tổng **giảm** cho 0/1, tổng **tăng** theo từng loại cho không giới hạn; với đếm chuỗi có thứ tự, tổng ở vòng ngoài.
-6. **Chứng minh không thiếu, không đếm trùng:** mỗi lời giải phải được tạo bởi đúng tập chuyển đã định nghĩa, với cách phân hoạch phù hợp.
-7. **Đánh giá chi phí và kiểm thử:** O(nT) chuyển trạng thái, O(T) ô khi tối ưu một chiều; chú ý BigInteger, dữ liệu không hợp lệ, chu trình và nhu cầu phục hồi lời giải.
+1. **Define a solution and state precisely:** count by index, by value, or by order; exact sum `T` or at most `T`?
+2. **Enumerate all transition choices:** skip/pick each element for 0/1; skip coin type or add one more coin for unlimited.
+3. **Choose the combiner:** **`OR`** for existence, **addition** for counting, **`min`** for minimization, **`max`** for maximization.
+4. **Set semantically accurate base and unreachable values:** `exists[0]=true`, `ways[0]=1`, `min`/`max` at `0` equal `0`; unreached sums marked separately.
+5. **Scan according to the reuse model:** sum **downward** for 0/1, sum **upward** per type for unlimited; sum in the outer loop for ordered sequences.
+6. **Prove completeness and no double-counting:** every solution is generated by the defined transitions under a clean partition.
+7. **Analyze cost and test:** `O(nT)` transitions, `O(T)` cells in 1D; watch `BigInteger`, invalid inputs, cycles, and solution reconstruction needs.
 
-**Thông điệp chính:** cùng một hệ trạng thái có thể trả lời nhiều câu hỏi, nhưng **ý nghĩa của phép gộp và điều kiện cơ sở** quyết định DP giải đúng mục tiêu nào. Đặc biệt, với bài **đếm**, việc xác định “hai lời giải khác nhau khi nào” quan trọng không kém công thức tính toán.
+**Core message:** the same state system can answer multiple questions, yet **combiner semantics and base cases** determine which objective the DP actually solves. For **counting**, defining "when two solutions are distinct" is every bit as critical as the recurrence itself.

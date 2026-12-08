@@ -1,205 +1,205 @@
-# Race incident response — Ứng phó sự cố do race condition
+# Race incident response — Responding to incidents caused by race conditions
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một race condition trở thành sự cố nghiệp vụ khi các thao tác đồng thời làm hệ thống vi phạm quy tắc cần giữ: hoàn tiền vượt giới hạn, dùng mã ưu đãi nhiều lần, bán vượt tồn kho, vừa hủy vừa thực hiện đơn, hoặc cung cấp dữ liệu sau khi quyền đã bị thu hồi.
+A race condition becomes a business incident when concurrent operations cause the system to violate a rule that must hold: refunding beyond limits, redeeming promo codes multiple times, overselling inventory, both canceling and fulfilling an order, or serving data after permissions were revoked.
 
-Trong chương **Race Conditions** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, bài học này tập trung vào **ứng phó khi đã có dấu hiệu hoặc bằng chứng race xảy ra**. Mục tiêu gồm ngăn thiệt hại tiếp diễn, bảo toàn bằng chứng, xác định phạm vi, sửa cơ chế đồng thời, khôi phục dữ liệu và mở lại tác vụ với điều kiện kiểm chứng được.
+In the **Race Conditions** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, this lesson focuses on **responding when signs or evidence of a race have already occurred**. Objectives include stopping ongoing damage, preserving evidence, scoping impact, fixing concurrency controls, recovering data, and reopening operations under verifiable criteria.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tín hiệu cạnh tranh bình thường với vi phạm invariant đã được xác nhận.
-- Chọn biện pháp containment phù hợp cho API, worker, queue và tác dụng phụ bên ngoài.
-- Dựng lại chuỗi kiểm tra, quyết định và commit từ nhiều nguồn bằng chứng.
-- Đối soát dữ liệu mà không xóa lịch sử hoặc tạo hiệu ứng bù trùng.
-- Kiểm chứng bản sửa bằng lịch thực thi có điều khiển và tiêu chí mở lại rõ ràng.
-- Viết báo cáo sự cố thể hiện điều đã biết, điều chưa biết và hành động tiếp theo.
+- Distinguish normal contention signals from confirmed invariant violations.
+- Choose appropriate containment measures for APIs, workers, queues, and external side effects.
+- Reconstruct the chain of checks, decisions, and commits from multiple evidence sources.
+- Reconcile data without deleting history or creating duplicate compensating effects.
+- Verify the fix using controlled execution schedules and clear reopening criteria.
+- Write an incident report stating what is known, what is unknown, and next actions.
 
-NIST SP 800-61 Rev. 3 gắn ứng phó sự cố với quản trị rủi ro theo CSF 2.0, bao gồm chuẩn bị, phát hiện, ứng phó và khôi phục. Quy trình trong bài là cách áp dụng cho race trong logic nghiệp vụ, không phải một danh sách bước bắt buộc được chép từ NIST. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final)
+NIST SP 800-61 Rev. 3 connects incident response with CSF 2.0 risk management, including preparation, detection, response, and recovery. The workflow in this lesson is an adaptation for business logic races, not a mandatory checklist copied verbatim from NIST. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final)
 
-Các ví dụ, schema và mã trong bài là mô hình minh họa. Mọi thao tác sửa dữ liệu hoặc gọi dịch vụ ngoài trong một sự cố thật cần đi qua quy trình vận hành có quyền tương ứng; bài học không yêu cầu chạy các đoạn minh họa trên production.
+Examples, schemas, and code in this lesson are illustrative models. Any data modification or external service call during a real incident must go through operational procedures with appropriate authorization; this lesson does not ask you to run illustrative snippets on production.
 
-## 2. Nhận diện đúng sự cố trước khi kết luận
+## 2. Identify the incident accurately before drawing conclusions
 
-Race có thể xuất phát từ người dùng bấm hai lần, client retry sau timeout, worker giao nhận trùng, callback đến sai thứ tự hoặc hành vi cố tình khai thác. Nguyên nhân chưa rõ không làm mất nhu cầu bảo vệ nghiệp vụ, nhưng cũng không đủ để quy kết người dùng tấn công.
+Races can stem from a user double-clicking, client retries after timeouts, duplicate worker deliveries, out-of-order callbacks, or deliberate exploitation. An unknown root cause does not eliminate the need to protect business rules, nor is it enough by itself to accuse a user of attacking.
 
-| Dấu hiệu | Có thể suy ra | Chưa thể suy ra |
+| Signal | What can be inferred | What cannot yet be inferred |
 |---|---|---|
-| Nhiều request tới cùng đối tượng trong thời gian ngắn | Có cạnh tranh hoặc retry | Invariant đã bị phá |
-| Tăng HTTP 409 hoặc optimistic-lock failure | Hàng rào đang phát hiện xung đột hoặc hệ thống đang bất thường | Mọi request đó đã thành công |
-| Hai response 200 cho cùng ý định | Cần kiểm tra idempotency và hiệu ứng | Có hai lần chuyển tiền hoặc cấp giá trị |
-| Hai ledger entry khác nhau cho một grant dùng một lần | Có vi phạm tính duy nhất hoặc mô hình cần làm rõ | Hai tác dụng phụ ngoài đều đã thực hiện |
-| Provider xác nhận hai hiệu ứng vượt ngân sách | Có tác động ngoài đã xác nhận theo dữ liệu đó | Toàn bộ phạm vi sự cố đã được tìm hết |
-| DB chỉ còn một trạng thái “đúng” | Có thể là kết quả ghi cuối cùng | Không có hiệu ứng thừa đã xảy ra trước đó |
+| Many requests to the same object in a short time | Contention or retries occurred | The invariant was broken |
+| Spike in HTTP 409 or optimistic-lock failures | Guardrails are catching conflicts or system is abnormal | All those requests succeeded |
+| Two 200 responses for the same intent | Must inspect idempotency and effects | Two transfers or value grants occurred |
+| Two different ledger entries for a single-use grant | Uniqueness violation or model needs clarification | Both external side effects executed |
+| Provider confirms two effects exceeding budget | Confirmed external impact per that data | The entire incident scope has been found |
+| DB shows only one "valid" state | May simply be the last-write result | No excess effects occurred earlier |
 
-Cần tách bốn mức:
+Separate four certainty levels:
 
-1. **Nghi vấn:** có lịch chạy hoặc mẫu request đáng kiểm tra.
-2. **Lỗ hổng được tái hiện:** invariant có thể bị phá trong môi trường kiểm thử.
-3. **Vi phạm dữ liệu đã xác nhận:** bằng chứng production cho thấy quy tắc đã bị phá.
-4. **Tác động ngoài đã xác nhận:** đã giao hàng, chuyển giá trị, cấp quyền hoặc trả dữ liệu thực tế.
+1. **Suspicion:** an execution schedule or request pattern worth investigating.
+2. **Reproduced vulnerability:** the invariant can be broken in a test environment.
+3. **Confirmed data violation:** production evidence shows the rule was broken.
+4. **Confirmed external impact:** goods shipped, value transferred, permissions granted, or data actually returned.
 
-Ứng phó có thể bắt đầu trước khi có đủ cả bốn mức. Mức chắc chắn phải được ghi trong báo cáo thay vì trộn nghi vấn với thiệt hại đã chứng minh.
+Response may begin before all four levels are established. Certainty levels must be documented in reports rather than mixing suspicion with proven damage.
 
-OWASP chỉ ra các critical section có dạng đọc giá trị, quyết định rồi ghi có thể tạo race ở những nghiệp vụ như trừ số dư, dùng coupon hoặc đặt chỗ. Tính nguyên tử phải bảo vệ chính quy tắc đó. [OWASP — Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html)
+OWASP highlights that critical sections following a read-value, decide, then write pattern can create races in flows such as balance deductions, coupon redemptions, or reservations. Atomicity must protect that exact rule. [OWASP — Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html)
 
-## 3. Tình huống xuyên suốt: hai lần hoàn tiền cùng thấy hạn mức cũ
+## 3. Running scenario: two refunds both seeing the old remaining limit
 
-Xét một capture C101, currency VND:
+Consider capture C101, currency VND:
 
-- Đã thu: 1.000.000.
-- Đã hoàn thành công: 200.000.
-- Hai request R1 và R2 cùng yêu cầu hoàn thêm 600.000.
-- Cả hai đọc “còn được hoàn 800.000” trước khi ghi quyết định.
+- Captured: 1,000,000.
+- Successfully refunded: 200,000.
+- Two requests R1 and R2 both request refunding an additional 600,000.
+- Both read "800,000 remaining refundable" before recording their decisions.
 
-Đơn vị số tiền trong ví dụ là số nguyên theo cấu hình currency; với VND minh họa là đồng. Không dùng số thực nhị phân cho phép tính giới hạn, và không cộng các currency khác nhau.
+Monetary amounts in the example are integers configured per currency; for VND, illustrated as dong. Never use binary floating point for limit calculations, and never sum across different currencies.
 
-Lịch nguy hiểm:
+Dangerous schedule:
 
-| Thứ tự | R1 | R2 |
+| Order | R1 | R2 |
 |---|---|---|
-| 1 | Đọc refunded = 200.000 | |
-| 2 | | Đọc refunded = 200.000 |
-| 3 | Kiểm tra 600.000 <= 800.000, cho phép | |
-| 4 | | Kiểm tra 600.000 <= 800.000, cho phép |
-| 5 | Tạo refund F1 và gửi effect | |
-| 6 | | Tạo refund F2 và gửi effect |
-| 7 | Ghi kết quả | Ghi kết quả |
+| 1 | Reads refunded = 200,000 | |
+| 2 | | Reads refunded = 200,000 |
+| 3 | Checks 600,000 <= 800,000, allows | |
+| 4 | | Checks 600,000 <= 800,000, allows |
+| 5 | Creates refund F1 and dispatches effect | |
+| 6 | | Creates refund F2 and dispatches effect |
+| 7 | Writes result | Writes result |
 
-Nếu cả hai effect đều được thực hiện, tổng đã hoàn là 1.400.000, vượt capture 400.000. Đây là số liệu giả định; provider có thể chặn hoàn vượt, nên phải đối soát kết quả thực tế thay vì suy từ hai request được nhận.
+If both effects execute, total refunded is 1,400,000, exceeding the capture by 400,000. These are illustrative figures; a provider might block over-refunds, so actual outcomes must be reconciled rather than inferred from two accepted requests.
 
-Invariant cần bảo vệ không chỉ là số đã thành công:
+The invariant to protect is not just the succeeded total:
 
 ```text
-tổng_đã_hoàn_thành_công
-+ tổng_nghĩa_vụ_hoàn_đang_giữ_chỗ_hoặc_chưa_rõ
-<= số_đã_thu_đủ_điều_kiện_hoàn
+total_successfully_refunded
++ total_pending_reserved_or_unknown_refund_obligations
+<= refundable_captured_amount
 ```
 
-Một refund `UNKNOWN` sau timeout vẫn có thể thành công. Nếu trả hạn mức ngay rồi nhận refund mới, hệ thống có thể tiếp tục cấp vượt.
+An `UNKNOWN` refund after a timeout may still have succeeded. Releasing the limit immediately and accepting a new refund lets the system continue over-issuing.
 
-Các invariant liên quan:
+Related invariants:
 
-- Actor chỉ yêu cầu hoàn trong đúng tenant, đối tượng và phạm vi được phép.
-- Phê duyệt gắn với đúng giao dịch, giá trị và người nhận.
-- Một ý định hoàn được thực hiện tối đa một hiệu ứng nghiệp vụ hợp lệ.
-- Các ý định khác nhau vẫn phải cạnh tranh trên cùng ngân sách capture.
-- Callback trùng hoặc đến muộn không thay đổi giá trị hai lần.
-- Sửa dữ liệu không xóa bằng chứng hay ghi lại lịch sử như thể sự cố chưa xảy ra.
+- Actors may only request refunds within authorized tenant, object, and scope.
+- Approvals bind to the exact transaction, amount, and recipient.
+- One refund intent produces at most one valid business effect.
+- Distinct intents must still compete on the same capture budget.
+- Duplicate or late callbacks must not alter amounts twice.
+- Data repairs must not erase evidence or rewrite history as if the incident never happened.
 
-## 4. Tổ chức phản ứng theo invariant và phạm vi tác động
+## 4. Organize response around invariants and blast radius
 
-Luồng làm việc có thể tổ chức như sau:
+The workflow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện dấu hiệu] --> B[Đánh giá invariant và mức chắc chắn]
-    B --> C[Containment tác vụ có thể tạo thiệt hại]
-    B --> D[Bảo toàn bằng chứng]
-    C --> E[Đối soát phạm vi và hiệu ứng đang bay]
+    A[Detect signals] --> B[Assess invariant and certainty level]
+    B --> C[Contain actions capable of causing damage]
+    B --> D[Preserve evidence]
+    C --> E[Reconcile scope and in-flight effects]
     D --> E
-    E --> F[Tái hiện và xác định cơ chế race]
-    F --> G[Sửa cơ chế bảo vệ invariant]
-    E --> H[Lập kế hoạch sửa dữ liệu và bù]
-    G --> I[Kiểm chứng độc lập]
+    E --> F[Reproduce and identify race mechanism]
+    F --> G[Fix invariant protection mechanism]
+    E --> H[Plan data repair and compensation]
+    G --> I[Independent verification]
     H --> I
-    I --> J[Mở lại có kiểm soát]
-    J --> K[Theo dõi invariant và backlog]
-    K --> L[Đóng sự cố và cải tiến]
+    I --> J[Controlled reopening]
+    J --> K[Monitor invariants and backlog]
+    K --> L[Close incident and improve]
     K --> C
 ```
 
-Không cần chờ tìm đủ root cause mới containment nếu thiệt hại còn tiếp diễn. Ngược lại, containment không được làm mất nguồn chứng cứ hoặc khiến tác vụ đối soát không thể tiếp tục.
+Do not wait to find the full root cause before containing if damage is ongoing. Conversely, containment must not destroy evidence sources or prevent reconciliation tasks from continuing.
 
-Một bảng điều phối tối thiểu:
+A minimal coordination matrix:
 
-| Trách nhiệm | Công việc |
+| Responsibility | Tasks |
 |---|---|
-| Điều phối sự cố | Chốt mục tiêu, quyết định phạm vi dừng/mở, ghi timeline và người chịu trách nhiệm |
-| Phụ trách nghiệp vụ | Xác định invariant, nghĩa của trạng thái, căn cứ bù và tiêu chí dữ liệu đúng |
-| Ứng dụng/worker | Khoanh các đường ghi, triển khai hàng rào và bản sửa |
-| Dữ liệu/DB | Tạo nguồn điều tra nhất quán, đánh giá khóa/constraint và kế hoạch sửa |
-| Đối soát dịch vụ ngoài | Ghép effect ID với kết quả thực tế, xử lý UNKNOWN |
-| Kiểm chứng | Tái hiện lịch cũ, đánh giá bản sửa và kiểm tra kế hoạch recovery |
+| Incident commander | Set goals, decide stop/start scope, maintain timeline and owners |
+| Business owner | Define invariants, state meanings, compensation basis, and data correctness criteria |
+| Application/worker | Map write paths, deploy guardrails and fixes |
+| Data/DB | Produce consistent investigation source, evaluate locks/constraints and repair plans |
+| External reconciliation | Match effect IDs with real outcomes, resolve UNKNOWNs |
+| Verification | Reproduce old schedule, evaluate fix, and verify recovery plan |
 
-Một người có thể giữ nhiều vai trò trong nhóm nhỏ. Điều cần giữ là quyết định và bằng chứng đủ rõ để người khác kiểm tra được; người sửa dữ liệu không tự coi bản sửa của mình là bằng chứng đã đối soát xong.
+One person may hold multiple roles in a small team. What must be preserved is decisions and evidence clear enough for others to verify; the person repairing data must not treat their own fix as proof that reconciliation is finished.
 
-## 5. Containment: chặn khả năng tạo hiệu ứng mới
+## 5. Containment: blocking the ability to create new effects
 
-### 5.1. Chọn phạm vi nhỏ nhất vẫn chặn được invariant bị phá
+### 5.1. Choose the smallest scope that still stops the broken invariant
 
-Có thể dừng action hoàn tiền trên các capture nghi vấn, một tenant, một loại nghiệp vụ hoặc toàn bộ tác vụ nếu chưa xác định được phạm vi. Mức dừng phải dựa trên bằng chứng về đường tạo hiệu ứng, không chỉ endpoint xuất hiện đầu tiên trong log.
+You can pause refund actions on suspect captures, one tenant, one operation type, or all tasks if scope is not yet established. The stop level must rest on evidence of effect-producing paths, not just the first endpoint appearing in logs.
 
-| Biện pháp | Có ích khi | Giới hạn cần nhớ |
+| Measure | Useful when | Limits to remember |
 |---|---|---|
-| Tắt nhận action mới | Chặn thêm ý định qua API | Worker, admin API và request đang bay có thể vẫn chạy |
-| Dừng dispatch effect mới | Chặn outbox/worker gửi thêm lệnh | Intent đã gửi hoặc worker cũ chưa dừng vẫn cần theo dõi |
-| Hold ở aggregate có thẩm quyền | Chặn mọi admission tham gia giao thức | Đường cũ không kiểm tra hold vẫn có thể vượt |
-| Giới hạn đối tượng/tenant nghi vấn | Giảm ảnh hưởng dịch vụ | Chưa đủ nếu cùng bug có ở tenant khác |
-| Rate limit | Giảm tốc độ khai thác và tải | Một cặp request đồng thời vẫn có thể phá quy tắc |
-| Giảm concurrency | Tạm giảm xác suất trong một phần hệ thống | Nhiều instance, callback hoặc admin vẫn tạo cạnh tranh |
-| Tạm dừng tự động bù | Ngăn tạo tác dụng phụ bù sai | Vẫn cần tiếp nhận kết quả và theo dõi nghĩa vụ đang tồn tại |
+| Disable intake of new actions | Stopping additional intents via API | Workers, admin APIs, and in-flight requests may still run |
+| Pause dispatching new effects | Stopping outbox/workers from sending more commands | Already-sent intents or unstopped old workers still need tracking |
+| Hold on authoritative aggregate | Blocking all admissions joining the protocol | Legacy paths not checking the hold may still bypass it |
+| Restrict suspect objects/tenants | Reducing service blast radius | Insufficient if the same bug exists in other tenants |
+| Rate limiting | Slowing exploitation rate and load | A single pair of concurrent requests can still break the rule |
+| Reduce concurrency | Temporarily lowering probability in one component | Multiple instances, callbacks, or admin paths still create contention |
+| Pause auto-compensation | Preventing wrong compensating side effects | Still need to ingest outcomes and track existing obligations |
 
-Không dùng “chạy một replica” hoặc “đặt delay” làm bằng chứng đã loại bỏ race. Đó chỉ có thể là giảm rủi ro tạm thời trong phạm vi xác định.
+Never use "running one replica" or "adding a delay" as proof the race is eliminated. Those are at best temporary risk reductions within a defined scope.
 
-### 5.2. Liệt kê mọi đường có thể sửa cùng tài nguyên
+### 5.2. Enumerate every path capable of modifying the same resource
 
-Với capture C101, danh sách có thể gồm:
+For capture C101, the list may include:
 
-- API người dùng, API nội bộ và công cụ vận hành.
-- Consumer, retry scheduler, outbox relay và dead-letter replay.
-- Callback provider cùng job đối soát.
-- Batch job và phiên bản ứng dụng cũ còn chạy.
-- Script sửa dữ liệu hoặc quy trình bù thủ công.
+- User APIs, internal APIs, and ops tooling.
+- Consumers, retry schedulers, outbox relays, and dead-letter replays.
+- Provider callbacks and reconciliation jobs.
+- Batch jobs and old application versions still running.
+- Data-fix scripts or manual compensation workflows.
 
-Chặn frontend không chặn các đường này. Hàng rào bền vững nên nằm gần nơi cấp quyền thay đổi ngân sách hoặc chuyển trạng thái.
+Blocking the frontend does not block these paths. Durable guardrails belong near where budget changes or state transitions are authorized.
 
-Nếu dùng `incident_hold`, việc kiểm tra hold phải tham gia cùng transaction/khóa với admission. Một boolean đọc từ cache trước khi chờ lock không tạo hàng rào nguyên tử.
+If using `incident_hold`, checking the hold must participate in the same transaction/lock as admission. Reading a boolean from cache before waiting for a lock does not form an atomic guardrail.
 
-### 5.3. Rollout containment cũng có race
+### 5.3. Rolling out containment also has races
 
-Cần ghi phiên bản cấu hình/triển khai, thời điểm áp dụng và các tiến trình đã nhận cấu hình. Xác minh instance cũ, job đang lease và command đã dispatch.
+Record config/deployment version, effective timestamp, and which processes received the config. Verify old instances, leased jobs, and already-dispatched commands.
 
-Tăng epoch có thể chặn quyền ghi cũ nếu nơi nhận mutation thực sự kiểm tra epoch. Nó không tự thu hồi request provider đã gửi hoặc URL tải đã cấp. Những khả năng đó phải nằm trong danh sách cần đối soát.
+Bumping an epoch can block stale write authority if mutation receivers genuinely check the epoch. It does not recall already-sent provider requests or already-issued download URLs. Those possibilities must go on the reconciliation list.
 
-Không dừng mọi consumer một cách máy móc: consumer nhận kết quả, cleanup hoặc job đối soát có thể cần tiếp tục để giảm trạng thái UNKNOWN. Tách chặn tác dụng phụ mới khỏi tiếp nhận sự thật đã xảy ra.
+Do not blindly stop every consumer: result-intake consumers, cleanup tasks, or reconciliation jobs may need to continue to drain UNKNOWN states. Separate blocking new side effects from ingesting facts that already happened.
 
-### 5.4. Không xóa backlog để làm dashboard sạch
+### 5.4. Do not purge backlogs to make dashboards look clean
 
-Queue và outbox chứa ý định nghiệp vụ có thể đã một phần được thực hiện. Purge chúng có thể mất liên kết effect ID hoặc làm job không thể phục hồi.
+Queues and outboxes hold business intents that may already be partially executed. Purging them can sever effect ID links or make jobs unrecoverable.
 
-Giữ backlog ở trạng thái có thể truy vết, phân loại và replay có kiểm soát. Chưa replay khi chưa biết message đó là ý định mới, retry cùng effect hay bản sao đã được xử lý.
+Keep backlogs in a traceable, classifiable state for controlled replay. Never replay before knowing whether a message is a new intent, a retry of the same effect, or an already-processed duplicate.
 
-## 6. Bảo toàn bằng chứng trước khi sửa lịch sử
+## 6. Preserve evidence before modifying history
 
-### 6.1. Nguồn bằng chứng
+### 6.1. Evidence sources
 
-| Nguồn | Giá trị điều tra |
+| Source | Investigation value |
 |---|---|
-| Request/audit log | Actor, tenant, action, đối tượng, kết quả và correlation |
-| Trace | Các lần đọc, gọi service, retry và thời gian chờ |
-| DB row và lịch sử phiên bản | Trạng thái hiện tại, giá trị được kiểm tra, mutation đã ghi nhận |
-| Ledger và reservation | Ý định cấp giá trị, hạn mức đã giữ và hiệu ứng đã quyết toán |
-| Outbox/inbox | Event ID, trạng thái dispatch, delivery và xử lý trùng |
-| Provider | Operation reference và kết quả tác dụng phụ ngoài |
-| Bản build/cấu hình | Phiên bản code, feature flag, isolation và routing khi sự cố xảy ra |
-| Metadata DB/broker phù hợp | Mốc snapshot, vị trí stream hoặc partition/offset có thể đối chiếu |
+| Request/audit logs | Actor, tenant, action, object, outcome, and correlation |
+| Traces | Reads, service calls, retries, and wait durations |
+| DB rows and version history | Current state, checked values, recorded mutations |
+| Ledger and reservations | Value-grant intents, held limits, and settled effects |
+| Outbox/inbox | Event IDs, dispatch state, delivery, and deduplication |
+| Provider | Operation references and external side-effect outcomes |
+| Build/config snapshots | Code version, feature flags, isolation, and routing during the incident |
+| Appropriate DB/broker metadata | Snapshot points, stream positions, or partition/offset to correlate |
 
-OWASP khuyến nghị application log có ngữ cảnh ai, làm gì, ở đâu, khi nào và interaction identifier để liên kết sự kiện. Log ứng dụng cần bổ sung cho log hạ tầng, đồng thời loại bỏ bí mật không cần thiết. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+OWASP recommends application logs include who, what, where, when, and an interaction identifier to correlate events. Application logs should complement infrastructure logs while stripping unnecessary secrets. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Tạo bản điều tra nhất quán hoặc snapshot theo công cụ đang dùng. Ghi nguồn, người thu thập, thời điểm, mốc snapshot/replication nếu có và phạm vi truy cập. Một truy vấn trên replica trễ không mặc nhiên phản ánh dữ liệu tại lúc containment có hiệu lực.
+Take a consistent investigation copy or snapshot using your platform's tools. Record source, collector, timestamp, snapshot/replication point if applicable, and access scope. A query on a lagging replica does not automatically reflect state when containment took effect.
 
-Không cần chờ snapshot hoàn tất mới chặn thiệt hại. Ghi rõ thứ tự các hành động containment và thu thập để người điều tra hiểu thay đổi nào do phản ứng sự cố tạo ra.
+Do not wait for snapshots to finish before stopping ongoing damage. Clearly record the order of containment and collection actions so investigators understand which changes came from incident response.
 
-### 6.2. Giữ bản gốc và bản phân tích tách biệt
+### 6.2. Keep raw copies and analysis copies separate
 
-Giữ bằng chứng gốc trong nơi được kiểm soát, hạn chế chỉnh sửa và truy cập. Bản dùng để chia sẻ hoặc tái hiện nên được giảm dữ liệu nhạy cảm.
+Store raw evidence in a controlled location with restricted edits and access. Copies shared or used for reproduction should have sensitive data redacted.
 
-Có thể tính checksum để phát hiện file thu thập bị thay đổi sau đó, nhưng checksum không tự chứng minh nguồn log ban đầu là thật hoặc đầy đủ. Cần cả nguồn gốc, quyền truy cập và lịch sử bàn giao phù hợp.
+Checksums can detect later modification of collected files, yet checksums do not prove original log sources were authentic or complete. Proper provenance, access controls, and chain-of-custody records are also required.
 
-Không bật dump toàn bộ request body, token hoặc dữ liệu thanh toán để “có thêm log”. Chọn các trường cần cho invariant và mã hóa dữ liệu đầu vào khi ghi log để tránh log injection.
+Never enable full request-body, token, or payment-data dumps just to "get more logs". Select fields needed for invariants and encode inputs when logging to prevent log injection.
 
-### 6.3. Một sự kiện audit có ích cho race
+### 6.3. A useful audit event for races
 
 ```json
 {
@@ -220,73 +220,73 @@ Không bật dump toàn bộ request body, token hoặc dữ liệu thanh toán 
 }
 ```
 
-Đây chỉ là dữ liệu minh họa. Một log “accepted” trước commit chưa chứng minh transaction đã commit; cần sự kiện hoặc bằng chứng tương ứng sau commit, kèm operation/transaction context mà hệ thống thực sự cung cấp.
+This is illustrative data only. A pre-commit "accepted" log does not prove the transaction committed; you need a matching post-commit event or evidence along with whatever operation/transaction context the system provides.
 
-Phân biệt logical operation, attempt, event và provider operation. Nhiều attempt không nhất thiết là nhiều effect; một attempt cũng có thể bị code lỗi gửi nhiều effect.
+Distinguish logical operation, attempt, event, and provider operation. Multiple attempts do not necessarily mean multiple effects; conversely, one attempt with buggy code can dispatch multiple effects.
 
-## 7. Dựng lại timeline mà không nhầm timestamp với quan hệ nhân quả
+## 7. Reconstruct timelines without confusing timestamps with causality
 
-### 7.1. Tìm khoảng kiểm tra-rồi-thực hiện
+### 7.1. Locate the check-then-act gap
 
-Với mỗi operation nghi vấn, cần xác định:
+For each suspect operation, determine:
 
-1. Đã đọc dữ liệu từ primary, replica, cache hay projection?
-2. Giá trị và version nào được dùng để quyết định?
-3. Quyền, phê duyệt và hạn mức được kiểm tra ở thời điểm nào?
-4. Mutation nào được commit và có điều kiện gì?
-5. Effect được gửi trước hay sau commit?
-6. Có retry, timeout, delivery trùng hoặc callback muộn không?
-7. Hàng rào nào lẽ ra phải chặn lịch chạy này?
+1. Was data read from primary, replica, cache, or projection?
+2. Which value and version were used for the decision?
+3. When were permissions, approvals, and limits checked?
+4. Which mutation committed and under what conditions?
+5. Was the effect sent before or after commit?
+6. Were there retries, timeouts, duplicate deliveries, or late callbacks?
+7. Which guardrail should have blocked this execution schedule?
 
-Một bảng bằng chứng:
+An evidence table:
 
-| Sự kiện | Bằng chứng | Mức chắc chắn |
+| Event | Evidence | Certainty level |
 |---|---|---|
-| R1 đọc refunded = 200.000 | Trace/test hook hoặc audit có giá trị đọc | Xác nhận nếu nguồn tin cậy có ghi |
-| R2 đọc cùng version | Trace/DB history phù hợp | Xác nhận hoặc giả thuyết |
-| F1 được commit | Ledger/transaction record | Xác nhận theo nguồn |
-| F2 được commit | Ledger/transaction record | Xác nhận theo nguồn |
-| Provider thực hiện F1 | Provider reference và kết quả đã đối soát | Xác nhận tác động ngoài |
-| Provider thực hiện F2 | Chưa có kết quả chuẩn | Chưa biết, không tự coi thất bại |
+| R1 reads refunded = 200,000 | Trace/test hook or audit capturing read value | Confirmed if recorded by trusted source |
+| R2 reads same version | Matching trace/DB history | Confirmed or hypothesis |
+| F1 committed | Ledger/transaction record | Confirmed per source |
+| F2 committed | Ledger/transaction record | Confirmed per source |
+| Provider executes F1 | Provider reference and reconciled outcome | Confirmed external impact |
+| Provider executes F2 | No authoritative result yet | Unknown, never assume failed |
 
-Nếu không có log giá trị đọc, có thể tái hiện để chứng minh **cơ chế có thể xảy ra**, nhưng không được biến kết quả tái hiện thành khẳng định rằng production đã đi đúng từng bước đó.
+If read values were not logged, reproduction can prove **a plausible mechanism**, but reproduction results must never be turned into a claim that production followed those exact steps.
 
-### 7.2. Giới hạn của thứ tự thời gian
+### 7.2. Limits of chronological ordering
 
-Clock skew, buffering và log async có thể làm sự kiện được ghi sau dù thực tế xảy ra trước. Ghi timezone, độ lệch/độ tin cậy biết được và phân biệt event time với thời điểm ghi nhận.
+Clock skew, buffering, and async logging can cause events to be recorded later even if they happened earlier. Record timezones, known skew/reliability, and distinguish event time from ingestion time.
 
-Một số mốc chỉ có ý nghĩa trong phạm vi riêng:
+Certain markers are meaningful only within their own scope:
 
-- Row version có thể chứng minh thứ tự mutation trên cùng aggregate.
-- Broker offset chỉ tạo thứ tự trong partition/stream tương ứng.
-- Transaction ID được cấp không mặc nhiên là thứ tự commit.
-- Vị trí commit trong một DB log đã được công cụ tin cậy giải thích có thể giúp dựng thứ tự trong DB đó, không tự tạo đồng hồ chung cho mọi shard và provider.
-- Trace cho thấy quan hệ gọi/chờ, nhưng span thiếu không chứng minh thao tác không tồn tại.
+- Row versions can prove mutation order on the same aggregate.
+- Broker offsets establish order only within that partition/stream.
+- Assigned transaction IDs are not automatically commit order.
+- Commit positions in a DB log interpreted by trusted tools can order events within that DB, without creating a global clock across all shards and providers.
+- Traces show call/wait relationships, yet a missing span does not prove an operation never existed.
 
-Mục tiêu là dựng **quan hệ trước-sau đủ chứng minh invariant bị phá**, không ép mọi log vào một thứ tự tuyệt đối giả tạo.
+The goal is constructing **happens-before relationships sufficient to prove invariant violation**, not forcing every log into an artificial absolute order.
 
-## 8. Khoanh phạm vi ảnh hưởng bằng dữ liệu có thể kiểm tra lại
+## 8. Scope impact with verifiable data
 
-### 8.1. Mở cửa sổ điều tra theo phiên bản và trạng thái đang bay
+### 8.1. Open investigation windows by version and in-flight state
 
-Không chỉ tìm các request trong vài phút quanh alert. Xem xét:
+Do not search only for requests in the few minutes around an alert. Examine:
 
-- Thời điểm code hoặc cấu hình lỗi bắt đầu có khả năng phục vụ.
-- Mọi entry point dùng cùng quy tắc, gồm cả admin và batch.
-- Backlog, retry và callback của ý định tạo trước containment nhưng hoàn tất sau đó.
-- Các đối tượng có trạng thái bất thường dù log request đã hết thời hạn lưu.
-- Các tenant/shard/region có phiên bản khác nhau.
+- When the buggy code or config first became capable of serving traffic.
+- Every entry point sharing the rule, including admin and batch paths.
+- Backlogs, retries, and callbacks for intents created before containment that finished afterward.
+- Objects in abnormal states even if HTTP request logs already expired retention.
+- Tenants/shards/regions running different versions.
 
-Ghi riêng **cửa sổ quan sát**, **cửa sổ có khả năng bị ảnh hưởng** và **phạm vi đã đối soát**. Chưa tìm thấy ở một mẫu không chứng minh toàn bộ phần còn lại không bị ảnh hưởng.
+Document **observed window**, **potentially affected window**, and **reconciled scope** separately. Finding zero cases in a sample does not prove the remainder is unaffected.
 
-### 8.2. Tìm ứng viên bằng truy vấn chỉ đọc
+### 8.2. Find candidates with read-only queries
 
-Ví dụ dưới đây dùng PostgreSQL và schema minh họa:
+The example below uses PostgreSQL and an illustrative schema:
 
-- `payment_capture`: một row cho mỗi capture có thẩm quyền, gồm tenant, ID, currency và số đã thu.
-- `refund_operation`: một row trạng thái hiện hành cho mỗi logical refund.
-- Các trạng thái `RESERVED`, `DISPATCHED`, `UNKNOWN`, `SUCCEEDED` còn chiếm ngân sách theo chính sách ví dụ.
-- `FAILED_CONFIRMED` và `RELEASED` không còn chiếm ngân sách sau khi đủ điều kiện giải phóng.
+- `payment_capture`: one row per authoritative capture, containing tenant, ID, currency, and captured amount.
+- `refund_operation`: one current-state row per logical refund.
+- States `RESERVED`, `DISPATCHED`, `UNKNOWN`, `SUCCEEDED` still consume budget under the example policy.
+- `FAILED_CONFIRMED` and `RELEASED` no longer consume budget once release conditions are met.
 
 ```sql
 WITH refund_totals AS (
@@ -326,114 +326,114 @@ WHERE refunds.currency <> capture.currency
    OR refunds.unknown_count > 0;
 ```
 
-Query giữ các currency thành nhóm riêng. Nếu currency không khớp, đó là ứng viên lỗi dữ liệu; không diễn giải phép so sánh số tiền khác currency như thiệt hại cùng đơn vị.
+The query groups currencies separately. If currencies mismatch, that is a data-error candidate; never interpret cross-currency comparisons as damage in a single unit.
 
-Đây là **danh sách ứng viên điều tra**, không phải lệnh kết luận mất tiền:
+This is an **investigation candidate list**, not a verdict of financial loss:
 
-- Local state có thể thiếu callback hoặc ghi sai.
-- Event table nhiều dòng cho một effect cần được quy về identity/version chuẩn trước; không cộng mọi event như các refund khác nhau.
-- Các refund không tìm thấy capture, số tiền không hợp lệ, liên kết tenant sai và dữ liệu nguồn thiếu cần báo cáo riêng.
-- Nếu state machine khác ví dụ, phải xác định lại tập trạng thái chiếm ngân sách.
-- Query trên snapshot nhất quán cần ghi mốc nguồn; query trên dữ liệu đang đổi có thể cho các kết quả ở thời điểm khác nhau.
+- Local state may be missing callbacks or misrecorded.
+- Multi-row event tables for one effect must be collapsed by canonical identity/version first; do not sum every event as distinct refunds.
+- Refunds missing a capture, invalid amounts, wrong tenant links, and missing source data must be reported separately.
+- If your state machine differs from the example, redefine the budget-consuming state set.
+- Queries on a consistent snapshot must record the source point; queries on live mutating data can see mixed points in time.
 
-Dùng bản điều tra phù hợp và giới hạn truy vấn theo khả năng hệ thống. Không chạy quét lớn thiếu kế hoạch trên primary đang quá tải rồi làm mất thêm khả năng quan sát.
+Use appropriate investigation copies and bound query impact per system capacity. Never run unplanned full scans on an overloaded primary and worsen loss of observability.
 
-### 8.3. Phân loại kết quả đối soát
+### 8.3. Classify reconciliation results
 
-| Nhóm | Ý nghĩa | Hành động tiếp |
+| Category | Meaning | Next action |
 |---|---|---|
-| Không vi phạm sau đối soát | Retry hoặc projection trễ, hiệu ứng thực tế hợp lệ | Ghi căn cứ và cải thiện quan sát nếu cần |
-| Local ledger trùng, một effect ngoài | Dữ liệu biểu diễn sai | Sửa biểu diễn/ledger theo kế hoạch có truy vết |
-| Hai effect ngoài vượt invariant | Tác động đã xác nhận | Lập phương án xử lý nghiệp vụ cho từng effect |
-| Có effect UNKNOWN | Chưa biết nghĩa vụ cuối | Giữ ngân sách/hold phù hợp và đối soát |
-| Dữ liệu không đủ | Không thể khẳng định sạch | Ghi khoảng trống và điều kiện cần thêm |
-| Sai quyền/tenant đi kèm | Không chỉ là race về hạn mức | Mở phạm vi điều tra quyền truy cập tương ứng |
+| No violation after reconciliation | Retries or lagging projections; actual effect valid | Record evidence and improve observability if needed |
+| Duplicate local ledger, one external effect | Misrepresented data | Repair representation/ledger under a traceable plan |
+| Two external effects exceeding invariant | Confirmed impact | Prepare business handling plan per effect |
+| UNKNOWN effect present | Final obligation unknown | Retain appropriate budget/hold and reconcile |
+| Insufficient data | Cannot assert clean | Document gaps and additional requirements |
+| Accompanied by permission/tenant error | Not solely a limit race | Expand access-control investigation accordingly |
 
-Không gộp “chưa biết” vào “không ảnh hưởng”. Báo cáo nên có số đã xác nhận và nhóm chưa phân giải riêng.
+Never merge "unknown" into "unaffected". Reports should state confirmed figures and unresolved buckets separately.
 
-## 9. Tái hiện có kiểm soát, không tạo thêm sự cố
+## 9. Reproduce under control without creating another incident
 
-### 9.1. Dùng dữ liệu tổng hợp và dependency điều khiển được
+### 9.1. Use synthetic data and controllable dependencies
 
-Tạo môi trường cô lập có:
+Set up an isolated environment with:
 
-- Cùng loại DB, isolation và ràng buộc liên quan.
-- Code/build hoặc đường logic nghi vấn.
-- Dữ liệu tối thiểu giữ đúng invariant.
-- Provider giả có thể nhận request, trì hoãn kết quả và phát callback trùng.
-- Hai hoặc nhiều client/thread với barrier ở điểm cần kiểm tra.
-- Ledger/audit đủ để quan sát kết quả.
+- Matching DB engine, isolation level, and relevant constraints.
+- Suspect code/build or logic path.
+- Minimal fixture satisfying the invariant initially.
+- A fake provider able to accept requests, delay responses, and emit duplicate callbacks.
+- Two or more clients/threads with barriers at the inspection point.
+- Ledger/audit sufficient to inspect outcomes.
 
-Không dùng giao dịch thật để chứng minh lại thiệt hại đã có bằng chứng. Việc thử tải production, nếu tổ chức thật sự cần, phải là một hoạt động vận hành riêng có phạm vi và điều kiện rõ ràng.
+Never use real transactions to re-prove damage you already have evidence for. Production load testing, if an organization genuinely needs it, must be a separate operational exercise with clear scope and guardrails.
 
-Kịch bản tái hiện lỗi đọc-rồi-ghi:
+Scenario reproducing a read-then-write bug:
 
 ```text
 Given:
-  captured = 1.000.000 VND
-  confirmed_refunded = 200.000 VND
-  không có reservation đang chờ
+  captured = 1,000,000 VND
+  confirmed_refunded = 200,000 VND
+  no pending reservations
 
 When:
-  cho T1 đọc hạn mức rồi dừng trước quyết định ghi
-  cho T2 đọc cùng hạn mức rồi dừng
-  thả cả hai tiếp tục yêu cầu 600.000
-  provider giả nhận những effect thực sự được dispatch
+  let T1 read remaining limit and pause before write decision
+  let T2 read same limit and pause
+  release both to proceed requesting 600,000
+  fake provider receives whatever effects are actually dispatched
 
 Then:
-  ghi số reservation, refund operation và effect đã commit/gửi
-  đánh giá tổng exposure so với captured
-  không chỉ khẳng định hai HTTP response thành công
+  record committed/sent reservations, refund operations, and effects
+  evaluate total exposure vs captured
+  do not assert solely that two HTTP responses succeeded
 ```
 
-### 9.2. Đặt barrier đúng chỗ khi kiểm thử bản sửa
+### 9.2. Place barriers at the right spot when testing the fix
 
-Bản lỗi có thể cho cả hai transaction tới barrier sau đọc. Bản sửa dùng row lock có thể khiến transaction thứ hai chưa bao giờ tới barrier đó, vì nó đang chờ transaction thứ nhất.
+The buggy version lets both transactions reach a post-read barrier. A fix using row locks may prevent the second transaction from ever reaching that barrier because it waits on the first transaction.
 
-Nếu giữ nguyên barrier yêu cầu cả hai đã có lock mới cho chạy, test sẽ tự gây bế tắc. Với bản sửa, đồng bộ hai request **trước admission/giành lock**, rồi kiểm tra kết quả commit theo đúng cơ chế khóa. Dùng timeout có chủ ý để test không treo vô hạn.
+Keeping a barrier requiring both to already hold the lock before running will deadlock the test itself. For the fix, synchronize both requests **before admission/lock acquisition**, then inspect commit outcomes under the locking protocol. Use intentional timeouts so tests never hang indefinitely.
 
-Một lần stress không thấy lỗi chưa chứng minh đã sửa. Cần kiểm thử các lịch cụ thể: cùng key, khác key, commit mất phản hồi, callback trùng và tác dụng phụ chưa rõ.
+A single clean stress test does not prove the fix works. Test specific schedules: same key, different keys, committed with lost response, duplicate callbacks, and unknown side effects.
 
-## 10. Xác định cơ chế lỗi thay vì chỉ sửa triệu chứng
+## 10. Identify the failure mechanism instead of patching symptoms
 
-| Cơ chế | Câu hỏi điều tra | Cách bảo vệ thường phù hợp |
+| Mechanism | Investigation question | Typical appropriate defense |
 |---|---|---|
-| Check-then-act | Kiểm tra điều kiện và mutation có nguyên tử không? | Conditional UPDATE hoặc khóa aggregate |
-| Lost update | Save dữ liệu cũ có ghi đè giá trị mới không? | Version/CAS và mutation theo giá trị hiện tại |
-| Write skew | Hai transaction sửa hai row khác nhau nhưng phá cùng quy tắc? | Guard row, constraint phù hợp hoặc serializable với retry |
-| Duplicate execution | Một ý định được xử lý lại sau timeout/delivery trùng? | Idempotency và ledger identity |
-| State transition race | Cancel, approve, complete có cùng nguồn phân xử không? | State machine và chuyển trạng thái có điều kiện |
-| Stale authorization | Quyền thay đổi giữa kiểm tra và tác dụng phụ? | Kiểm tra tại điểm dùng, epoch và admission phù hợp |
-| Cross-service gap | DB commit và effect ngoài không được điều phối bền vững? | Outbox, effect journal và reconciliation |
-| Stale worker | Lease hết nhưng tiến trình vẫn ghi? | Fencing tại nơi nhận mutation |
-| Read replica/cache | Quyết định dựa trên hạn mức hoặc quyền cũ? | Nguồn có thẩm quyền cho admission |
+| Check-then-act | Are condition checks and mutation atomic? | Conditional UPDATE or aggregate lock |
+| Lost update | Does saving stale data overwrite newer values? | Version/CAS and mutations from current values |
+| Write skew | Do two transactions edit different rows yet break one rule? | Guard row, matching constraint, or serializable with retry |
+| Duplicate execution | Is an intent re-processed after timeout/redelivery? | Idempotency and ledger identity |
+| State transition race | Do cancel, approve, complete share an arbitration source? | State machine and conditional state transitions |
+| Stale authorization | Did permissions change between check and side effect? | Point-of-use check, epoch, and proper admission |
+| Cross-service gap | Are DB commits and external effects durably coordinated? | Outbox, effect journal, and reconciliation |
+| Stale worker | Did lease expire while process still wrote? | Fencing at the mutation receiver |
+| Read replica/cache | Were decisions based on stale limits or permissions? | Authoritative source for admission |
 
-Cần giải thích được cả ba phần:
+You must explain all three parts:
 
-1. Invariant nào bị phá?
-2. Lịch thực thi nào tạo ra vi phạm?
-3. Vì sao cơ chế hiện có không chặn được lịch đó?
+1. Which invariant broke?
+2. Which execution schedule produced the violation?
+3. Why did existing mechanisms fail to block that schedule?
 
-Ví dụ, root cause không nên dừng ở “người dùng gửi hai request”. Hệ thống phải chịu được retry và cạnh tranh trong hợp đồng của nó. Tương tự, “thiếu transaction” có thể chưa chính xác nếu code đã có transaction nhưng isolation/khóa không giữ được quy tắc.
+For instance, root cause should not stop at "the user sent two requests". The system must tolerate retries and concurrency within its contract. Similarly, "missing transaction" may be inaccurate if the code already had a transaction whose isolation/locks failed to preserve the rule.
 
-## 11. Bản sửa phải bảo vệ cùng ngân sách trên mọi đường ghi
+## 11. The fix must protect the same budget across all write paths
 
-### 11.1. Tách chống request trùng khỏi chống vượt tổng hạn mức
+### 11.1. Separate duplicate-request prevention from total-limit enforcement
 
-Idempotency giải quyết cùng ý định lặp lại. Hai refund hợp lệ với hai key khác nhau vẫn phải cạnh tranh trên cùng capture.
+Idempotency resolves repeating the same intent. Two valid refunds with two different keys must still compete on the same capture.
 
-Vì vậy, cần cả:
+Therefore, you need both:
 
-- Khóa/constraint cho identity nghiệp vụ của refund và idempotency request.
-- Cơ chế nguyên tử cho ngân sách tổng.
-- Quyền/approval trên đúng capture và giá trị.
-- Điều phối effect bền vững, có định danh ổn định.
+- Keys/constraints for refund business identity and idempotency requests.
+- An atomic mechanism for the total budget.
+- Permissions/approvals on the exact capture and amount.
+- Durable effect coordination with stable identifiers.
 
-Nếu chỉ thêm idempotency key do client chọn, kẻ lạm dụng có thể gửi hai key khác nhau. Nếu chỉ khóa ngân sách nhưng không chống duplicate effect, crash sau provider success vẫn có thể tạo hiệu ứng trùng.
+If you add only client-chosen idempotency keys, an abuser can send two different keys. If you lock only the budget without preventing duplicate effects, a crash after provider success can still create duplicate effects.
 
-### 11.2. Ví dụ giữ chỗ nguyên tử
+### 11.2. Atomic reservation example
 
-Sau khi các budget bị ảnh hưởng đã được cách ly và đối soát về baseline tin cậy, mô hình có thể dùng:
+Once affected budgets are isolated and reconciled to a trusted baseline, a model can use:
 
 ```text
 captured_minor
@@ -443,9 +443,9 @@ incident_hold
 version
 ```
 
-`reserved_minor` bao gồm các refund chưa kết thúc, kể cả UNKNOWN theo chính sách. Các trường số tiền là số nguyên/decimal scale 0 có giới hạn được kiểm tra, cùng currency.
+`reserved_minor` covers unfinished refunds, including UNKNOWN per policy. Amount fields are checked bounded integers/scale-0 decimals in matching currency.
 
-Một phần SQL minh họa:
+Illustrative SQL fragment:
 
 ```sql
 UPDATE refund_budget
@@ -459,68 +459,68 @@ WHERE tenant_id = :trusted_tenant_id
   AND refunded_minor + reserved_minor + :amount_minor <= captured_minor;
 ```
 
-Chỉ cập nhật một row mới được tạo refund mới. Cập nhật budget, tạo operation `RESERVED`, lưu kết quả idempotency và ghi outbox phải cùng transaction. Nếu bất kỳ bước nào thất bại, toàn bộ rollback.
+Only updating one row permits creating a new refund. Updating budget, creating the `RESERVED` operation, saving the idempotency result, and writing the outbox must share the same transaction. If any step fails, roll back everything.
 
-Câu SQL không tự kiểm tra quyền, approval hoặc tính đúng của baseline. Các kiểm tra đó phải nằm trong hợp đồng transaction và nguồn dữ liệu có thẩm quyền tương ứng.
+The SQL does not automatically check permissions, approvals, or baseline correctness. Those checks belong in the transaction contract and corresponding authoritative data sources.
 
-Nếu chọn `SELECT FOR UPDATE`, mọi đường cấp refund phải khóa cùng budget/capture theo cùng giao thức. Serializable là một lựa chọn cho một số invariant nhưng phải xử lý serialization failure; nó không rollback một provider request đã thực hiện ngoài DB. [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+If choosing `SELECT FOR UPDATE`, every refund-granting path must lock the same budget/capture under the same protocol. Serializable is an option for certain invariants, yet serialization failures must be handled; it never rolls back a provider request already executed outside the DB. [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 
-### 11.3. Chuyển trạng thái kết quả không trả ngân sách sớm
+### 11.3. Outcome transitions without releasing budget prematurely
 
-- Thành công đã xác nhận: chuyển lượng từ reserved sang refunded trong cùng transaction với trạng thái operation và ledger.
-- Thất bại được xác nhận đủ chắc chắn: giải phóng reservation đúng một lần.
-- Timeout hoặc kết quả chưa rõ: giữ nghĩa vụ ở trạng thái chưa phân giải; không tự trả hạn mức.
-- Callback trùng: không tác động budget lần hai.
-- Callback cũ: ghi sự thật theo identity/source version, không cưỡng chế state trái workflow.
+- Confirmed success: move the amount from reserved to refunded in the same transaction as operation state and ledger.
+- Confirmed definitive failure: release the reservation exactly once.
+- Timeout or unknown outcome: keep the obligation unresolved; never auto-return limit.
+- Duplicate callback: never alter budget a second time.
+- Stale callback: record facts by identity/source version without forcing state against workflow.
 
-Khi dùng outbox, operation và ý định gửi effect cùng commit. Relay có thể gửi trùng nên consumer/provider adapter vẫn cần idempotency; outbox không tạo lời hứa exactly-once cho toàn luồng. [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+When using outbox, the operation and send intent commit together. Relays can redeliver, so consumers/provider adapters still need idempotency; outbox does not promise end-to-end exactly-once delivery. [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
-### 11.4. Triển khai constraint cần xét dữ liệu cũ và writer cũ
+### 11.4. Deploying constraints requires handling legacy data and legacy writers
 
-Một unique constraint đúng không tự giải quyết các bản ghi trùng đã tồn tại. Không xóa tùy ý một row “thua” nếu cả hai row đã có effect ngoài thật.
+A correct unique constraint does not automatically fix existing duplicate records. Never arbitrarily delete a "losing" row if both rows already triggered real external effects.
 
-Trước khi cưỡng chế constraint hoặc chuyển mô hình:
+Before enforcing constraints or migrating models:
 
-1. Xác định khóa nghiệp vụ cần duy nhất, không chỉ khóa kỹ thuật vốn đã unique.
-2. Khoanh dữ liệu cũ vi phạm và lập phương án biểu diễn/điều chỉnh.
-3. Xác định writer cũ có thể tiếp tục tạo dữ liệu trái mô hình không.
-4. Chọn cách backfill/validate/migration theo khả năng DB và tải thật.
-5. Kiểm chứng ràng buộc sau rollout và giữ containment đến khi mọi writer liên quan đáp ứng.
-6. Giữ nguyên identity của các effect cũ khi tiếp tục xử lý.
+1. Identify the business key that must be unique, not just technical keys already unique.
+2. Quarantine violating legacy data and plan representation/adjustments.
+3. Determine whether old writers can still generate data violating the model.
+4. Choose backfill/validate/migration steps suited to DB capabilities and real load.
+5. Verify constraints post-rollout and maintain containment until all relevant writers comply.
+6. Preserve identities of old effects while continuing processing.
 
-Không bỏ hàng rào mới chỉ để binary cũ chạy lại. Nếu rollback code không tương thích schema hoặc dữ liệu đã sửa, có thể cần giữ tác vụ dừng và roll forward bằng bản tương thích.
+Never drop new guardrails just to let an old binary run again. If a code rollback is incompatible with the schema or repaired data, keep operations paused and roll forward with a compatible build.
 
-## 12. Khóa đường tái diễn trong quá trình điều tra
+## 12. Block recurrence paths during investigation
 
-Sự cố có thể tái phát ngay trong recovery:
+Incidents can recur during recovery itself:
 
-- Replay queue bằng key mới tạo thêm refund.
-- Callback đến muộn tăng/giảm budget lần nữa.
-- Script “sửa số dư” chạy song song với worker cũ.
-- Công cụ admin bỏ qua constraint ở service.
-- Backfill từ snapshot cũ ghi đè mutation mới.
-- Feature flag tắt ở API nhưng không áp dụng cho batch.
-- Mở tenant khác trước khi biết tenant đó có cùng lịch sử lỗi.
+- Replaying a queue with new keys creates extra refunds.
+- Late callbacks increment/decrement budgets again.
+- A "fix balance" script runs concurrently with old workers.
+- Admin tools bypass service-layer constraints.
+- Backfills from old snapshots overwrite new mutations.
+- Feature flags disabled on APIs do not apply to batch jobs.
+- Reopening other tenants before knowing whether they share the same bug history.
 
-Mỗi hành động recovery cần được xem như một nghiệp vụ có concurrent writer, quyền, idempotency và precondition. Tên “script vận hành” không làm nó miễn trừ business invariants.
+Every recovery action must be treated as a business operation with concurrent writers, permissions, idempotency, and preconditions. Calling something an "ops script" does not exempt it from business invariants.
 
-## 13. Lập kế hoạch sửa dữ liệu và xử lý tác động
+## 13. Plan data repairs and impact handling
 
-### 13.1. Tách ba loại công việc
+### 13.1. Separate three kinds of work
 
-| Loại | Mục tiêu | Ví dụ |
+| Type | Goal | Example |
 |---|---|---|
-| Sửa biểu diễn dữ liệu | DB phản ánh đúng sự thật đã xác minh | Loại ảnh hưởng cộng trùng trong projection bằng adjustment có truy vết |
-| Hoàn tất ý định hợp lệ | Giải quyết operation còn dở mà không tạo effect mới ngoài ý định | Đối soát UNKNOWN rồi cập nhật kết quả đúng |
-| Xử lý tác động nghiệp vụ | Giải quyết hậu quả thật đã xảy ra | Phương án cho giá trị đã cấp vượt hoặc tài nguyên đã giao |
+| Fix data representation | Make DB reflect verified truth | Cancel out double-counted projection impact via traceable adjustments |
+| Complete valid intents | Resolve in-flight operations without unintended new effects | Reconcile UNKNOWN then record true outcome |
+| Handle business impact | Address real consequences that occurred | Plan for over-issued value or shipped resources |
 
-Không dùng một lệnh “đặt refunded về giá trị đúng” để thay cho cả ba. Counter đúng nhưng ledger hoặc provider vẫn khác thì sự cố chưa được giải quyết.
+Never use one "set refunded to the right number" command to replace all three. If the counter looks right while the ledger or provider still disagrees, the incident is unresolved.
 
-Nếu hệ thống có reversal, adjustment hoặc nghĩa vụ chuyển từ nguồn khác, việc tái dựng số dư phải theo mô hình ledger đầy đủ. Truy vấn ứng viên ở phần trước không tự bao gồm những khái niệm không có trong schema minh họa.
+If the system includes reversals, adjustments, or obligations transferred from other sources, balance reconstruction must follow the full ledger model. The candidate query earlier does not automatically include concepts absent from the illustrative schema.
 
-### 13.2. Một repair plan có thể kiểm tra trước khi chạy
+### 13.2. A repair plan verifiable before execution
 
-Mỗi item nên lưu:
+Each item should store:
 
 ```text
 incident_id
@@ -542,264 +542,264 @@ execution_state
 verification_result
 ```
 
-Dry run tạo danh sách thay đổi dự kiến, số đối tượng, tổng giá trị theo currency và các precondition. Người review phải thấy cụ thể item nào đổi từ đâu sang đâu, vì sao và có gọi dịch vụ ngoài hay không.
+Dry runs generate the list of expected changes, object counts, totals per currency, and preconditions. Reviewers must see specifically which item changes from what to what, why, and whether external services will be called.
 
-Dry run không khóa thế giới. Khi áp dụng, đọc lại dữ liệu có thẩm quyền và kiểm tra version/digest phù hợp. Nếu đã đổi, dừng item hoặc tái lập kế hoạch; không dùng `force` để giữ số lượng dự kiến cho đẹp.
+Dry runs do not freeze the world. When applying, re-read authoritative data and check matching versions/digests. If changed, pause the item or replan; never use `force` just to keep expected counts neat.
 
-### 13.3. Repair cũng cần transaction và idempotency
+### 13.3. Repairs also need transactions and idempotency
 
-Ví dụ xử lý một item:
+Example processing one item:
 
 ```text
 BEGIN
-  lấy quyền thực thi repair plan đã được duyệt
-  khóa aggregate đúng tenant/business key
-  kiểm tra repair item chưa được áp dụng
-  kiểm tra version và precondition hiện tại
-  ghi adjustment/quan hệ sửa theo mô hình nghiệp vụ
-  cập nhật projection/budget tương ứng
-  ghi repair_application với khóa duy nhất
-  nếu cần effect ngoài:
-      ghi intent/outbox với effect ID ổn định
-  ghi audit và trạng thái item
+  verify authority to execute approved repair plan
+  lock aggregate by exact tenant/business key
+  verify repair item has not already been applied
+  verify current version and preconditions
+  write adjustment/repair links per business model
+  update matching projection/budget
+  insert repair_application with unique constraint
+  if external effect required:
+      write intent/outbox with stable effect ID
+  write audit and item status
 COMMIT
 ```
 
-Một ràng buộc có thể là:
+A constraint might look like:
 
 ```text
 UNIQUE (incident_id, repair_plan_id, plan_revision, item_id)
 ```
 
-Nếu cho tạo revision mới, còn cần liên kết với hiệu ứng đã áp dụng để revision sau không lặp lại cùng việc dưới item ID mới. Unique kỹ thuật chỉ bảo vệ đúng phạm vi đã thiết kế.
+If creating new plan revisions is permitted, also link to already-applied effects so a later revision does not repeat the same work under a new item ID. Technical uniqueness only protects the exact scope designed.
 
-Nếu worker chết sau commit nhưng trước khi cập nhật tiến độ hiển thị, rerun phải đọc thấy item đã áp dụng. Không tính lại tác dụng phụ chỉ vì status ở công cụ điều phối chưa đổi.
+If a worker dies after commit yet before updating display progress, reruns must read that the item is already applied. Never recompute side effects simply because status in an orchestration tool has not updated.
 
-Với external effect, `APPLIED_LOCAL` và `CONFIRMED_EXTERNAL` có thể là hai trạng thái khác nhau. Không coi commit outbox là provider đã thực hiện.
+For external effects, `APPLIED_LOCAL` and `CONFIRMED_EXTERNAL` may be two separate states. Never treat outbox commit as provider execution.
 
-### 13.4. Một số quyết định đối soát mẫu
+### 13.4. Sample reconciliation decisions
 
-| Kết quả xác minh | Hướng xử lý |
+| Verification outcome | Handling approach |
 |---|---|
-| Hai row local cùng biểu diễn một effect ngoài | Giữ nguồn gốc, liên kết identity chuẩn và điều chỉnh projection/ledger theo model |
-| Hai effect thật, tổng vẫn trong quyền hợp lệ | Xác định có phải hai ý định hợp lệ hay một lỗi duplicate cần xử lý |
-| Hai effect thật vượt invariant | Giữ bằng chứng và lập phương án nghiệp vụ; sửa counter không xóa tác động |
-| Một effect UNKNOWN | Giữ nghĩa vụ phù hợp, đối soát cùng effect/provider reference |
-| Provider không tìm thấy nhưng sender cũ còn khả năng gửi | Chưa đủ để trả hạn mức; cần đóng khả năng gửi trễ hoặc có kết quả đủ chắc chắn |
-| Dữ liệu thiếu nguồn chuẩn | Cách ly item, ghi căn cứ chưa đủ và người xử lý tiếp |
+| Two local rows representing one external effect | Keep provenance, link canonical identity, and adjust projection/ledger per model |
+| Two real effects, total still within valid limit | Determine whether two valid intents or a duplicate bug needing remediation |
+| Two real effects exceeding invariant | Preserve evidence and build business resolution plan; fixing counters does not erase impact |
+| One UNKNOWN effect | Hold matching obligation, reconcile using effect/provider reference |
+| Provider has no record yet old sender might still send | Insufficient to release limit; close late-send possibility or obtain firm confirmation |
+| Missing authoritative source data | Quarantine item, record insufficient basis and next owner |
 
-Không tự gửi thêm refund để “sửa hoàn tiền thừa”. Cũng không tự trừ giá trị của người dùng chỉ từ heuristic hai request trùng. Tác vụ thay đổi giá trị cần căn cứ nghiệp vụ và quyền rõ ràng.
+Never send another refund to "fix an over-refund". Also never deduct user value based solely on a heuristic of two duplicate requests. Value-altering actions require clear business grounds and authorization.
 
-### 13.5. Không xóa lịch sử và không restore toàn DB để giả lập chưa xảy ra
+### 13.5. Never delete history or restore the whole DB to pretend it never happened
 
-Ledger/audit cần giữ các sự kiện thật. Nếu phải điều chỉnh, dùng cơ chế adjustment hoặc superseding record theo mô hình của hệ thống.
+Ledgers/audits must preserve real events. When adjustments are required, use adjustment mechanisms or superseding records per system model.
 
-Khôi phục toàn DB từ thời điểm trước race có thể mất các giao dịch tốt và vẫn không thu hồi tác dụng phụ ngoài. Snapshot phục vụ điều tra khác với một quyết định disaster recovery. Không chọn restore chỉ vì nó làm counter trở về số cũ.
+Restoring the whole database to a point before the race can lose valid transactions and still fails to recall external side effects. Investigation snapshots differ from disaster recovery decisions. Never choose restore simply because it resets counters to old numbers.
 
-Thực hiện repair theo batch nhỏ có kiểm soát, giữ hold trên đối tượng cần thiết và đo ảnh hưởng lên lock/latency. Với batch lỗi một phần, biết item nào đã commit, item nào chưa và item nào chưa rõ.
+Run repairs in small controlled batches, keep holds on needed objects, and measure lock/latency impact. For partially failed batches, track which items committed, which did not, and which are uncertain.
 
-## 14. Kiểm chứng bản sửa và kế hoạch recovery
+## 14. Verify the fix and recovery plan
 
-Bản sửa và dữ liệu phục hồi cần hai nhóm bằng chứng khác nhau:
+The code fix and recovered data require two separate bodies of evidence:
 
-- **Bản sửa đúng:** lịch thực thi nguy hiểm không còn phá invariant.
-- **Dữ liệu đúng:** các đối tượng bị ảnh hưởng được đối soát theo nguồn chuẩn hoặc được giữ ở nhóm chưa phân giải có chủ sở hữu.
+- **Fix works:** dangerous execution schedules no longer break invariants.
+- **Data is clean:** affected objects are reconciled against authoritative sources or held in an owned unresolved bucket.
 
-Một test pass không chứng minh dữ liệu cũ đã sạch. Một lần đối soát sạch cũng không chứng minh code mới đã chặn race.
+Passing tests does not prove legacy data is clean. A clean reconciliation pass also does not prove new code blocks the race.
 
-| Kiểm thử | Điều cần xác minh |
+| Test | What to verify |
 |---|---|
-| Cùng key, cùng payload | Một logical operation, một reservation và một effect hợp lệ |
-| Cùng key, payload khác | Xung đột; không thay ý định đã ghi |
-| Khác key, cùng capture | Ngân sách tổng vẫn không vượt |
-| Cùng ý định, retry sau timeout | Không tạo provider key/effect mới |
-| Nhiều instance | Hàng rào không chỉ nằm trong bộ nhớ một JVM |
-| Request từ admin/batch | Dùng cùng cơ chế admission và quyền đúng |
-| Hai transaction gần commit | Không có lost update hoặc ghi đè state |
-| Provider thành công, phản hồi mất | UNKNOWN được đối soát, không trả budget sớm |
-| Callback trùng/sai thứ tự | Ledger/budget chỉ thay đổi hợp lệ một lần |
-| Worker cũ sau rollout | Bị chặn hoặc được xử lý theo cutover rõ ràng |
-| Replay outbox/dead-letter | Giữ identity cũ và đọc trạng thái hiện hành |
-| Repair chạy lại | Không áp dụng adjustment/effect lần hai |
-| Repair gặp version khác dry run | Không cưỡng chế ghi đè dữ liệu mới |
-| Crash ở giữa batch repair | Tiếp tục được theo item đã commit |
-| Read replica trễ | Không dùng trạng thái cũ để cấp quyền mutation |
-| Sai tenant/quyền | Không cho repair hay admission mở rộng phạm vi |
+| Same key, same payload | One logical operation, one reservation, and one valid effect |
+| Same key, different payload | Conflict; recorded intent unchanged |
+| Different keys, same capture | Total budget never exceeded |
+| Same intent, retry after timeout | No new provider key/effect created |
+| Multiple instances | Guardrails live outside one JVM's memory |
+| Requests from admin/batch | Use same admission mechanism and valid permissions |
+| Two transactions near commit | No lost updates or state overwrites |
+| Provider succeeds, response lost | UNKNOWN reconciled, budget not released early |
+| Duplicate/out-of-order callbacks | Ledger/budget updates validly only once |
+| Old worker after rollout | Blocked or handled under explicit cutover |
+| Outbox/dead-letter replay | Preserves old identity and reads current state |
+| Repair rerun | Does not apply adjustment/effect twice |
+| Repair sees version differing from dry run | Does not force-overwrite newer data |
+| Crash mid-repair batch | Resumable per already-committed items |
+| Lagging read replica | Stale state never used to grant mutation authority |
+| Wrong tenant/permissions | Neither repair nor admission expands scope |
 
-Khi kiểm thử lỗi DB, bao gồm deadlock/serialization failure và mất phản hồi commit. Khi kiểm thử provider, bao gồm “đã thực hiện nhưng response không về”, không chỉ lỗi trước khi gửi.
+When testing DB errors, include deadlocks/serialization failures and lost commit responses. When testing providers, include "executed yet response never returned", not just pre-send failures.
 
-Assertion nên đọc trạng thái cuối và ledger từ nguồn chuẩn. Không chỉ đếm response thành công hoặc kiểm tra không còn exception.
+Assertions should read final state and ledgers from authoritative sources. Never merely count success responses or check that exceptions stopped occurring.
 
-## 15. Mở lại dịch vụ theo điều kiện, không theo cảm giác đã ổn
+## 15. Reopen services by criteria, not by feeling things look fine
 
-### 15.1. Điều kiện trước khi mở action mới
+### 15.1. Criteria before enabling new actions
 
-Một bộ tiêu chí có thể gồm:
+A checklist can include:
 
-1. Đã xác định invariant và đường tạo effect.
-2. Bản sửa hoặc hàng rào đủ mạnh đã được triển khai cho mọi writer liên quan.
-3. Đã kiểm chứng lịch race cũ, retry, các key khác nhau và đường vận hành.
-4. Những aggregate có baseline chưa tin cậy vẫn được hold.
-5. Command đang bay và UNKNOWN có danh sách theo dõi cùng người xử lý.
-6. Idempotency/effect identity cũ còn dùng được qua cutover hoặc có kế hoạch đối soát thay thế.
-7. Constraint/schema phù hợp và writer cũ không thể tạo dữ liệu trái mô hình.
-8. Có chỉ số invariant và cách đóng lại action nếu xuất hiện vi phạm mới.
-9. Backlog có kế hoạch replay theo trạng thái và mức rủi ro.
-10. Quyết định mở lại được ghi cùng bằng chứng.
+1. Invariants and effect-producing paths identified.
+2. Adequate fixes or guardrails deployed across all relevant writers.
+3. Old race schedule, retries, distinct keys, and ops paths verified.
+4. Aggregates with untrusted baselines remain on hold.
+5. In-flight commands and UNKNOWNs have tracking lists and owners.
+6. Old idempotency/effect identities remain usable across cutover or have alternative reconciliation plans.
+7. Suitable constraints/schemas in place and old writers unable to produce model-violating data.
+8. Invariant metrics and a kill switch ready if new violations appear.
+9. Backlog has a replay plan organized by state and risk level.
+10. Reopening decision recorded alongside evidence.
 
-Không nhất thiết mọi UNKNOWN lịch sử phải biến mất trước khi mở phần hệ thống độc lập đã đủ an toàn. Nhưng không dùng các UNKNOWN đó làm hạn mức trống hoặc bỏ chúng khỏi báo cáo.
+Not every historical UNKNOWN must vanish before reopening an independent, sufficiently safe part of the system. However, never treat those UNKNOWNs as free quota or omit them from reports.
 
-### 15.2. Mở từng phạm vi có thể quan sát
+### 15.2. Reopen incrementally with observability
 
-Có thể bắt đầu với phạm vi đủ nhỏ, ngân sách giới hạn và writer đã xác minh; theo dõi trước khi mở rộng. Nếu nhiều region cùng tác động một aggregate, canary ở một region không tự cách ly được cạnh tranh từ region khác.
+Start with a small scope, bounded budget, and verified writers; monitor before expanding. If multiple regions touch one aggregate, a canary in one region does not isolate contention from other regions.
 
-Đo:
+Measure:
 
-- Vi phạm invariant mới theo nguồn có thẩm quyền.
-- Số admission bị từ chối vì ngân sách/quyền/hold.
-- Số duplicate được xử lý idempotent.
-- Tổng nghĩa vụ UNKNOWN và tuổi của chúng.
-- Độ trễ outbox, callback và reconciliation.
-- Lock wait, deadlock và tỷ lệ retry transaction.
-- Chênh lệch ledger/projection/provider.
-- Tiến độ repair và số item đổi precondition.
+- New invariant violations from authoritative sources.
+- Admissions rejected due to budget/permission/hold.
+- Duplicates handled idempotently.
+- Total UNKNOWN obligations and their age.
+- Outbox, callback, and reconciliation latency.
+- Lock waits, deadlocks, and transaction retry rates.
+- Ledger/projection/provider discrepancies.
+- Repair progress and items whose preconditions changed.
 
-Tăng xung đột bị chặn có thể là hàng rào đang hoạt động. Giảm HTTP 500 không chứng minh invariant đã đúng. Chọn tín hiệu theo kết quả nghiệp vụ.
+Rising blocked conflicts may indicate guardrails working. Dropping HTTP 500s does not prove invariants are intact. Pick signals aligned with business outcomes.
 
-### 15.3. Replay backlog có admission lại theo đúng ý nghĩa
+### 15.3. Replay backlog through re-admission matching true intent
 
-Mỗi message cần phân loại:
+Classify every message:
 
-- Ý định hợp lệ chưa gửi.
-- Retry của effect đã gửi nhưng chưa rõ.
-- Bản sao của effect đã hoàn tất.
-- Command cũ không còn được phép.
-- Kết quả đến muộn cần ghi sự thật.
+- Valid unsent intent.
+- Retry of already-sent but uncertain effect.
+- Duplicate of completed effect.
+- Stale command no longer permitted.
+- Late outcome needing fact recording.
 
-Không “gửi lại tất cả” và không thay key để vượt lỗi duplicate. Với effect đã gửi, kiểm tra trạng thái/provider identity trước khi quyết định có được gọi lại theo hợp đồng hay không.
+Never "resend everything" and never swap keys to bypass duplicate errors. For already-sent effects, inspect state/provider identity before deciding whether calling again is allowed per contract.
 
-Ghi checkpoint replay và xử lý theo batch có thể dừng/tiếp tục. Nếu một batch có lỗi, không đoán mọi mục đã rollback: từng operation có thể commit độc lập.
+Persist replay checkpoints and process in stoppable/resumable batches. If a batch hits an error, never assume all items rolled back: operations may commit individually.
 
-### 15.4. Cutover không làm biến mất lịch sử
+### 15.4. Cutover does not erase history
 
-Một callback nhận sau thời điểm mở lại có thể thuộc effect đã gửi trước containment. Không tự coi nó là lỗ hổng mới chỉ dựa vào thời điểm nhận.
+A callback arriving after reopening may belong to an effect dispatched before containment. Never automatically treat it as a new vulnerability based solely on arrival time.
 
-Ngược lại, một admission trái invariant thật sự commit sau cutover là tín hiệu cần dừng/mở điều tra lại. Phân loại bằng logical operation, generation, mốc nguồn và effect ID, không chỉ timestamp của log thu nhận.
+Conversely, an invariant-violating admission genuinely committing after cutover is a signal to pause/reopen investigation. Classify using logical operation, generation, source checkpoints, and effect IDs—not ingestion log timestamps alone.
 
-Nếu cần rollback bản triển khai, giữ hàng rào containment và tính tương thích dữ liệu. Không quay lại phiên bản dễ bị race chỉ vì phiên bản mới có nhiều 409 hoặc lock wait hơn dự kiến.
+If a deployment rollback is needed, preserve containment guardrails and data compatibility. Never roll back to a race-vulnerable version merely because the new build sees more 409s or lock waits than expected.
 
-## 16. Giao tiếp sự cố với mức chắc chắn rõ ràng
+## 16. Communicate incidents with explicit certainty levels
 
-Mẫu cập nhật nội bộ có thể là:
+An internal update template may look like:
 
 ```text
-Sự cố:
+Incident:
   IR-RACE-EXAMPLE
 
-Quy tắc bị ảnh hưởng:
-  Tổng nghĩa vụ refund trên một capture không được vượt số đủ điều kiện.
+Affected rule:
+  Total refund obligations on a capture must not exceed eligible captured amount.
 
-Đã xác nhận:
-  Các operation cụ thể và tác động đã có bằng chứng nguồn chuẩn.
+Confirmed:
+  Specific operations and impacts backed by authoritative source evidence.
 
-Chưa xác định:
-  Số effect UNKNOWN, phạm vi chưa đối soát và các khoảng trống log.
+Undetermined:
+  UNKNOWN effect count, unreconciled scope, and log gaps.
 
 Containment:
-  Action/phạm vi đã chặn, phiên bản hàng rào, writer còn cần xác minh.
+  Blocked actions/scope, guardrail version, writers still needing verification.
 
 Recovery:
-  Số item đã đối soát, đã sửa, còn hold hoặc cần xử lý.
+  Items reconciled, repaired, still on hold, or needing action.
 
-Quyết định tiếp theo:
-  Bằng chứng nào cần đạt, người phụ trách và thời điểm cập nhật dự kiến.
+Next decision:
+  Evidence required, owner, and expected update time.
 ```
 
-Không viết “đã xử lý hoàn toàn” chỉ vì code đã deploy. Không công bố số tiền thiệt hại bằng cách cộng cả exposure và phần đã xác nhận như hai khoản độc lập.
+Never write "fully resolved" just because code deployed. Never report financial loss by adding exposure and confirmed losses as if they were two independent amounts.
 
-Nếu cần ước lượng:
+When estimating:
 
-- Ghi phần tác động đã xác nhận.
-- Ghi tập chưa biết và giả định của cận trên.
-- Tách theo currency và đơn vị.
-- Nêu coverage của dữ liệu, tránh dùng từ “toàn bộ” khi còn phần chưa kiểm tra.
+- State confirmed impact separately.
+- State the unknown set and upper-bound assumptions.
+- Separate by currency and units.
+- Note data coverage, avoiding words like "all" while portions remain unchecked.
 
-Các thông báo cho người dùng hoặc bên liên quan phải đi qua quy trình tổ chức phù hợp, dùng thông tin đã xác minh và tránh đưa dữ liệu khách hàng vào kênh không được phép. Mẫu trong bài chỉ là nội dung để chuẩn bị, không phải một hành động gửi thông báo.
+Communications to users or external stakeholders must go through proper organizational channels, rely on verified facts, and avoid putting customer data into unauthorized channels. The template here is only material to prepare, not an instruction to send notifications directly.
 
-## 17. Post-incident review phải tạo thay đổi có thể kiểm chứng
+## 17. Post-incident reviews must drive verifiable changes
 
-Một báo cáo tốt không kết thúc ở “đã thêm lock”. Nó cần trả lời vì sao thiết kế, kiểm thử và quan sát trước đó chưa giữ được invariant.
+A good report does not end at "added a lock". It must explain why earlier design, testing, and observability failed to hold the invariant.
 
-Đề cương:
+Outline:
 
-1. **Tác động:** ai/đối tượng nào bị ảnh hưởng, tác động xác nhận, phần chưa biết.
-2. **Invariant:** quy tắc chính xác và phạm vi đồng thời cần bảo vệ.
-3. **Timeline:** phát hiện, containment, sự kiện nguồn, repair và mở lại; ghi mức chắc chắn.
-4. **Cơ chế lỗi:** lịch race tối thiểu, nguồn đọc, điểm commit và effect ngoài.
-5. **Hàng rào thiếu:** quyền, state transition, transaction, uniqueness, idempotency hoặc fencing.
-6. **Phát hiện:** tín hiệu có/thiếu, vì sao cảnh báo hoặc đối soát chưa phát hiện sớm.
-7. **Recovery:** thay đổi dữ liệu/effect, item chưa kết thúc và căn cứ xác nhận.
-8. **Cải tiến:** việc cụ thể, người sở hữu, hạn hoàn thành và cách kiểm chứng.
-9. **Rủi ro còn lại:** read model trễ, idempotency retention, provider không hỗ trợ fencing hoặc writer chưa hợp nhất.
+1. **Impact:** who/what was affected, confirmed impact, unknown portion.
+2. **Invariant:** exact rule and concurrency scope requiring protection.
+3. **Timeline:** detection, containment, source events, repair, and reopening; note certainty levels.
+4. **Failure mechanism:** minimal race schedule, read sources, commit points, and external effects.
+5. **Missing guardrails:** permissions, state transitions, transactions, uniqueness, idempotency, or fencing.
+6. **Detection:** present/missing signals, why alerts or reconciliation did not catch it sooner.
+7. **Recovery:** data/effect changes, unfinished items, and verification basis.
+8. **Improvements:** concrete tasks, owners, due dates, and verification methods.
+9. **Remaining risks:** lagging read models, idempotency retention, providers lacking fencing, or un-unified writers.
 
-Ví dụ hành động cải tiến có thể kiểm chứng:
+Examples of verifiable improvement actions:
 
-| Hành động | Bằng chứng hoàn thành |
+| Action | Completion evidence |
 |---|---|
-| Tất cả đường refund dùng admission chung | Danh sách writer được đối chiếu và test API/admin/batch |
-| Thêm test hai key khác nhau dùng cùng ngân sách | Test có barrier trước admission, kiểm tra ledger/budget cuối |
-| Theo dõi UNKNOWN như nghĩa vụ còn tồn tại | Dashboard và test timeout sau provider success |
-| Repair dùng stable item/effect ID | Rerun và crash test không tạo adjustment trùng |
-| Alert invariant thay vì chỉ request rate | Thử nghiệm dữ liệu tổng hợp kích hoạt đúng cảnh báo |
-| Runbook dừng dispatch nhưng giữ callback intake | Diễn tập chứng minh không mất kết quả đang bay |
+| All refund paths share common admission | Writer inventory reconciled and API/admin/batch tests added |
+| Add test with two different keys sharing budget | Test with pre-admission barrier verifying final ledger/budget |
+| Track UNKNOWNs as live obligations | Dashboard and test for timeout after provider success |
+| Repairs use stable item/effect IDs | Rerun and crash tests produce no duplicate adjustments |
+| Alert on invariants instead of request rate alone | Synthetic data test reliably triggers alert |
+| Runbook halts dispatch while keeping callback intake | Drill proves in-flight outcomes are not lost |
 
-Không đổ nguyên nhân cho “khách bấm nhanh” hoặc “worker chạy quá nhanh”. Cạnh tranh là điều hệ thống phải xử lý trong phạm vi đã cam kết.
+Never blame "customers clicking too fast" or "workers running too fast". Concurrency is something the system must handle within its committed contract.
 
-## 18. Những phản ứng dễ làm sự cố nặng hơn
+## 18. Reactions likely to worsen an incident
 
-| Phản ứng | Rủi ro | Hướng xử lý phù hợp |
+| Reaction | Risk | Appropriate handling |
 |---|---|---|
-| Restart ngay mọi thành phần | Mất ngữ cảnh, request ngoài vẫn chạy, retry tăng | Ghi containment có mục tiêu và bảo toàn bằng chứng cần thiết |
-| Purge queue/outbox | Mất identity, ý định và khả năng đối soát | Giữ và phân loại backlog |
-| Đặt mọi timeout thành FAILED | Trả hạn mức khi effect có thể đã thành công | UNKNOWN cùng reconciliation |
-| Gửi lại với key mới | Tạo tác dụng phụ thứ hai | Giữ identity nghiệp vụ |
-| Chỉ bật WAF/rate limit | Giảm tốc nhưng không giữ invariant | Admission nguyên tử và quyền đúng |
-| Dùng một mutex trong JVM | Các instance khác vẫn cạnh tranh | Hàng rào tại nguồn trạng thái có thẩm quyền |
-| Chỉ sửa counter | Ledger/provider vẫn lệch | Đối soát nguồn chuẩn, adjustment có truy vết |
-| Xóa row “trùng” tùy ý | Mất bằng chứng hoặc bỏ quên effect thật | Phân loại theo logical operation và provider reference |
-| Chạy repair không version guard | Ghi đè mutation mới | Precondition, khóa và kiểm tra lại |
-| Mở lại vì không còn alert | Alert có thể mất dữ liệu hoặc tác vụ vẫn bị dừng | Tiêu chí correctness, coverage và canary có quan sát |
-| Chỉ kiểm thử cùng key | Bỏ sót hai ý định cạnh tranh cùng hạn mức | Kiểm thử cả khác key và nhiều entry point |
+| Immediately restarting all components | Loses context, external requests still run, retries surge | Apply targeted containment and preserve needed evidence |
+| Purging queues/outboxes | Destroys identities, intents, and reconciliation capability | Retain and classify backlog |
+| Marking all timeouts FAILED | Releases limits when effects may have succeeded | Keep UNKNOWN with reconciliation |
+| Resending with a new key | Creates a second side effect | Preserve business identity |
+| Enabling WAF/rate limits alone | Slows traffic without preserving invariant | Atomic admission and valid permissions |
+| Using an in-JVM mutex | Other instances still race | Guardrail at authoritative state source |
+| Fixing only counters | Ledger/provider still diverge | Reconcile authoritative sources, traceable adjustments |
+| Arbitrarily deleting "duplicate" rows | Destroys evidence or misses real effects | Classify by logical operation and provider reference |
+| Running repairs without version guards | Overwrites newer mutations | Preconditions, locks, and re-verification |
+| Reopening because alerts stopped | Alerts may drop data or tasks are still paused | Correctness criteria, coverage, and monitored canary |
+| Testing only same-key retries | Misses two intents racing for same limit | Test different keys and multiple entry points |
 
-## 19. Diễn tập áp dụng
+## 19. Applied drill
 
-Giả sử một hệ thống cấp credit học tập có quy tắc mỗi hóa đơn chỉ nhận một lần credit. Alert cho thấy một số hóa đơn có hai grant.
+Suppose a learning-credit issuance system has a rule that each invoice receives credit at most once. Alerts indicate some invoices have two grants.
 
-Thông tin được cung cấp cho nhóm diễn tập:
+Information given to the drill team:
 
-- API và admin tool cùng có chức năng cấp credit.
-- Consumer xử lý message theo mô hình có thể giao lại.
-- Một số response timeout sau khi DB đã commit.
-- Ledger có lịch sử đầy đủ, nhưng log HTTP chỉ còn một phần.
-- Một batch đang chờ retry và có worker phiên bản cũ còn chạy.
+- Both the API and admin tool can issue credit.
+- Consumers process messages under at-least-once redelivery.
+- Some responses timed out after the DB already committed.
+- Ledger has complete history, yet HTTP logs are only partially retained.
+- One batch is waiting to retry and old-version workers are still running.
 
-Hãy tạo:
+Produce:
 
-1. Invariant và bảng phân biệt nghi vấn, vi phạm đã xác nhận, tác động đã xác nhận.
-2. Danh sách containment cho API, admin, consumer, retry và worker cũ.
-3. Danh mục bằng chứng cùng giới hạn về timestamp/coverage.
-4. Truy vấn chỉ đọc hoặc thuật toán tìm ứng viên theo hóa đơn và logical grant.
-5. Lịch tái hiện cùng key và khác key.
-6. Repair plan có dry run, version guard, idempotency và audit.
-7. Tiêu chí mở lại cùng kế hoạch replay backlog.
-8. Mẫu cập nhật sự cố nêu rõ dữ liệu đã xác minh và phần còn thiếu.
+1. The invariant and a table distinguishing suspicion, confirmed violation, and confirmed impact.
+2. Containment checklist across API, admin, consumer, retries, and old workers.
+3. Evidence inventory including timestamp/coverage limitations.
+4. Read-only query or algorithm finding candidates by invoice and logical grant.
+5. Reproduction schedules for same-key and different-key cases.
+6. Repair plan with dry run, version guard, idempotency, and audit.
+7. Reopening criteria alongside backlog replay plan.
+8. Incident update template highlighting verified facts and remaining gaps.
 
-Tiêu chí đánh giá: kế hoạch phải ngăn tạo thêm credit sai, giữ được lịch sử, không cấp lại trùng trong recovery và không tuyên bố dữ liệu sạch khi chưa đủ bằng chứng.
+Evaluation criteria: the plan must stop creating additional erroneous credits, preserve history, avoid duplicate issuance during recovery, and never declare data clean without sufficient evidence.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key takeaways
 
-Ứng phó race bắt đầu từ invariant bị đe dọa và mọi đường có thể tạo hiệu ứng, không chỉ endpoint có nhiều request. Containment cần chặn tác vụ mới trong khi vẫn giữ khả năng tiếp nhận kết quả và phục hồi trạng thái đang bay.
+Race incident response starts from the threatened invariant and every path capable of producing effects—not merely the endpoint receiving the most requests. Containment must block new actions while keeping result intake and recovery of in-flight states alive.
 
-Điều tra phải phân biệt request, logical operation, mutation đã commit và tác dụng phụ ngoài. Timestamp, response thành công hoặc trạng thái DB hiện tại riêng lẻ không đủ chứng minh toàn bộ lịch sử.
+Investigation must distinguish requests, logical operations, committed mutations, and external side effects. Timestamps, success responses, or current DB state alone cannot prove the full history.
 
-Bản sửa giữ quy tắc trong tương lai; đối soát và repair xử lý dữ liệu/tác động đã có. Cả hai cần bằng chứng, idempotency và kiểm soát cạnh tranh trước khi mở lại và đóng sự cố.
+Fixes protect the rule going forward; reconciliation and repair address existing data and impacts. Both require evidence, idempotency, and concurrency controls before reopening and closing the incident.

@@ -1,134 +1,134 @@
-# Phối hợp kiểm tra hộp đen, hộp trắng và thông tin nội bộ bổ sung
+# Combining Black-Box, White-Box, and Supplementary Internal Information
 
-Một chiến lược kiểm thử hiệu quả cần nhiều góc nhìn để phát hiện cả hành vi sai mà người dùng có thể quan sát lẫn lỗi ẩn bên trong cách hệ thống xử lý. Kiểm tra hộp đen tập trung vào đầu vào, đầu ra và hành vi được yêu cầu. Kiểm tra hộp trắng sử dụng hiểu biết về cấu trúc và luồng thực thi bên trong để thiết kế trường hợp kiểm thử có chủ đích. Thông tin nội bộ bổ sung như kiến trúc, hợp đồng API, mô hình dữ liệu, cấu hình, log và lịch sử lỗi giúp giải thích bối cảnh, tìm điểm rủi ro và chọn nơi kiểm tra phù hợp.
+An effective test strategy needs multiple perspectives to uncover both faulty behavior observable by users and hidden defects inside how the system processes data. Black-box testing focuses on inputs, outputs, and required behavior. White-box testing uses knowledge of internal structure and execution flow to design purposeful test cases. Supplementary internal information—such as architecture, API contracts, data models, configurations, logs, and defect history—helps explain context, locate risk spots, and select appropriate places to test.
 
-Ba nguồn này bổ sung cho nhau. Chỉ nhìn từ bên ngoài có thể bỏ sót nhánh xử lý hiếm hoặc đường đi dữ liệu nguy hiểm. Chỉ nhìn vào mã nguồn có thể tạo ra nhiều kiểm thử cho cấu trúc nội bộ nhưng không xác nhận đúng nhu cầu người dùng. Chỉ đọc tài liệu thiết kế mà không kiểm chứng hành vi thực tế có thể duy trì những giả định đã lỗi thời. Vì vậy, nhóm nên phối hợp các cách tiếp cận theo rủi ro, mục tiêu chất lượng và bằng chứng cần thu thập.
+These three sources complement one another. Looking only from the outside can miss rare processing branches or dangerous data paths. Looking only at source code can produce many tests for internal structure without confirming user needs. Reading design documents without verifying actual behavior can perpetuate outdated assumptions. Therefore, teams should combine approaches based on risk, quality objectives, and required evidence.
 
-## 1. Ba góc nhìn kiểm thử và vai trò của chúng
+## 1. Three Testing Perspectives and Their Roles
 
-### Kiểm tra hộp đen
+### Black-Box Testing
 
-Kiểm tra hộp đen (black-box testing) đánh giá hệ thống thông qua hành vi quan sát được mà không cần dựa vào cấu trúc cài đặt bên trong. Người kiểm thử cung cấp đầu vào, thực hiện thao tác hoặc gửi yêu cầu, sau đó so sánh kết quả thực tế với kết quả mong đợi theo yêu cầu, quy tắc nghiệp vụ hay hợp đồng giao tiếp.
+Black-box testing evaluates the system through observable behavior without relying on internal implementation structure. Testers provide inputs, perform actions, or send requests, then compare actual results against expected results defined by requirements, business rules, or communication contracts.
 
-Ví dụ, với API tạo đơn hàng, người kiểm thử có thể gửi một yêu cầu hợp lệ và xác nhận mã phản hồi, mã đơn hàng, tổng tiền và trạng thái được trả về. Họ cũng có thể gửi thiếu địa chỉ giao hàng, số lượng âm hoặc mã giảm giá hết hạn để xác nhận hệ thống từ chối đúng cách và đưa ra thông báo phù hợp.
+For example, with an order creation API, testers can send a valid request and confirm the returned status code, order ID, total amount, and status. They can also send a missing shipping address, negative quantity, or expired coupon code to confirm the system rejects properly and returns an appropriate message.
 
-Kiểm tra hộp đen hữu ích khi:
+Black-box testing is useful when:
 
-- Xác nhận yêu cầu chức năng và quy tắc nghiệp vụ từ góc nhìn người dùng hoặc bên gọi dịch vụ.
-- Kiểm tra hợp đồng API, giao diện, luồng nghiệp vụ và khả năng tương thích.
-- Xác nhận hệ thống xử lý đầu vào hợp lệ, không hợp lệ, biên và bất thường.
-- Đánh giá các thuộc tính có thể quan sát như thời gian phản hồi, thông báo lỗi và tính sẵn sàng của chức năng.
-- Kiểm thử độc lập với chi tiết cài đặt, đặc biệt khi cấu trúc bên trong có thể thay đổi nhưng hành vi bên ngoài phải được giữ.
+- Confirming functional requirements and business rules from the perspective of users or service callers.
+- Checking API contracts, user interfaces, business flows, and compatibility.
+- Confirming the system handles valid, invalid, boundary, and abnormal inputs.
+- Evaluating observable attributes such as response time, error messages, and feature availability.
+- Testing independently of implementation details, especially when internal structures may change while external behavior must stay intact.
 
-Hộp đen không có nghĩa là người kiểm thử không được đọc tài liệu kỹ thuật. Họ có thể dựa vào đặc tả, yêu cầu, hợp đồng API, mô hình trạng thái hoặc quy tắc nghiệp vụ. Điểm phân biệt là thiết kế kiểm thử xuất phát từ hành vi và tiêu chí bên ngoài, không phụ thuộc vào việc phải biết từng nhánh mã được triển khai ra sao.
+Black-box does not mean testers cannot read technical documentation. They may rely on specifications, requirements, API contracts, state models, or business rules. The distinction is that test design derives from external behavior and criteria without needing to know how each code branch is implemented.
 
-### Kiểm tra hộp trắng
+### White-Box Testing
 
-Kiểm tra hộp trắng (white-box testing) sử dụng hiểu biết về cấu trúc nội bộ để thiết kế và đánh giá kiểm thử. Người kiểm thử có thể xem mã nguồn, luồng điều khiển, điều kiện rẽ nhánh, cấu trúc dữ liệu, xử lý ngoại lệ và luồng dữ liệu giữa các thành phần.
+White-box testing uses knowledge of internal structure to design and evaluate tests. Testers can inspect source code, control flow, branching conditions, data structures, exception handling, and data flow across components.
 
-Ví dụ, khi xem hàm tính phí giao hàng, người kiểm thử nhận thấy mã có các nhánh theo khu vực, trọng lượng, giá trị đơn hàng và loại khách hàng. Họ có thể thiết kế đầu vào để thực thi từng nhánh, kiểm tra điều kiện kết hợp và xác nhận các trường hợp ngoại lệ được xử lý đúng.
+For example, when reviewing a shipping fee function, testers notice branches for region, weight, order value, and customer tier. They can design inputs to execute every branch, test compound conditions, and confirm exceptions are handled properly.
 
-Kiểm tra hộp trắng hữu ích khi:
+White-box testing is useful when:
 
-- Xác định nhánh, điều kiện hoặc đường đi quan trọng chưa được thực thi.
-- Kiểm tra xử lý lỗi, ngoại lệ, vòng lặp và các trường hợp khó suy ra từ đầu ra thông thường.
-- Tìm lỗi luồng dữ liệu, trạng thái dùng chung, điều kiện tranh chấp và xử lý tài nguyên.
-- Xác minh các đường kiểm soát bảo mật, chẳng hạn mọi nhánh truy cập dữ liệu đều áp dụng kiểm tra quyền.
-- Hỗ trợ kiểm thử đơn vị, phân tích tĩnh, kiểm tra độ phủ và điều tra lỗi khó tái hiện.
+- Identifying critical branches, conditions, or paths not yet executed.
+- Checking error handling, exceptions, loops, and cases hard to infer from normal outputs.
+- Finding data-flow defects, shared state issues, race conditions, and resource handling bugs.
+- Verifying security control paths, such as ensuring every data-access branch enforces permission checks.
+- Supporting unit testing, static analysis, coverage checks, and investigating hard-to-reproduce defects.
 
-Hộp trắng không chỉ là chạy công cụ đo coverage. Người kiểm thử cần hiểu điều kiện nào có ý nghĩa, bất biến nào phải được giữ và đầu ra nào chứng minh hành vi đúng. Một dòng mã được thực thi không có nghĩa kết quả của nó đã được xác nhận.
+White-box is not merely running a coverage tool. Testers must understand which conditions are meaningful, which invariants must hold, and which outputs prove correct behavior. Executing a line of code does not mean its outcome has been verified.
 
-### Thông tin nội bộ bổ sung và cách tiếp cận hộp xám
+### Supplementary Internal Information and Grey-Box Approach
 
-Thông tin nội bộ bổ sung là dữ liệu kỹ thuật hoặc vận hành giúp người kiểm thử hiểu hệ thống và đưa ra giả thuyết kiểm thử tốt hơn. Ví dụ gồm sơ đồ kiến trúc, luồng dữ liệu, hợp đồng giữa dịch vụ, lược đồ cơ sở dữ liệu, cấu hình, feature flag, phân quyền, log, trace, metric, tài liệu quyết định kiến trúc và lịch sử lỗi.
+Supplementary internal information comprises technical or operational data that helps testers understand the system and formulate better test hypotheses. Examples include architecture diagrams, data flows, inter-service contracts, database schemas, configurations, feature flags, permissions, logs, traces, metrics, architecture decision records, and defect history.
 
-Khi sử dụng một phần thông tin bên trong nhưng vẫn đánh giá hành vi thông qua giao diện hoặc API, cách tiếp cận thường được gọi là kiểm thử hộp xám (grey-box testing). Ví dụ, người kiểm thử biết hệ thống dùng hàng đợi và webhook, nên chủ động tạo tình huống webhook đến trễ hoặc trùng rồi kiểm tra kết quả đơn hàng qua API. Họ sử dụng hiểu biết nội bộ để chọn tình huống, nhưng vẫn xác nhận kết quả theo hành vi quan sát được.
+When using partial internal knowledge while still evaluating behavior through interfaces or APIs, the approach is commonly called grey-box testing. For example, testers know the system uses queues and webhooks, so they proactively trigger delayed or duplicate webhook scenarios and inspect the order outcome via the API. They use internal knowledge to choose scenarios, while verifying results via observable behavior.
 
-Thông tin nội bộ có thể giúp:
+Internal information can help:
 
-- Nhận diện ranh giới tin cậy, điểm lỗi đơn, phụ thuộc bên ngoài và đường đi dữ liệu nhạy cảm.
-- Chọn dữ liệu và trạng thái cần thiết để kích hoạt một tình huống khó xảy ra trong luồng bình thường.
-- Liên kết lỗi đã xảy ra với thành phần, nhánh xử lý hoặc thay đổi có liên quan.
-- Xác định nơi cần đặt kiểm thử và log, metric hoặc trace cần dùng để điều tra.
-- Phân biệt lỗi sản phẩm, lỗi cấu hình, lỗi môi trường và lỗi của dịch vụ phụ thuộc.
+- Identify trust boundaries, single points of failure, external dependencies, and sensitive data paths.
+- Choose data and states needed to trigger situations unlikely to occur in normal flows.
+- Link past defects to relevant components, branches, or changes.
+- Determine where to place tests and which logs, metrics, or traces to use for investigation.
+- Distinguish product defects, configuration issues, environment problems, and dependent service failures.
 
-Thông tin nội bộ cần được xem xét về độ mới và độ tin cậy. Một sơ đồ có thể không còn phản ánh hệ thống đang chạy; một log có thể thiếu trường quan trọng; một tài liệu API có thể chưa cập nhật phiên bản mới. Hãy xác minh nguồn thông tin trước khi dùng nó làm căn cứ cho tiêu chí kiểm thử.
+Internal information must be checked for freshness and reliability. A diagram might no longer reflect the running system; a log might lack critical fields; an API doc might lag behind a new version. Verify information sources before using them as the basis for test criteria.
 
-| Góc nhìn | Cơ sở thiết kế kiểm thử | Câu hỏi chính | Giá trị nổi bật |
+| Perspective | Basis for test design | Core question | Key value |
 |---|---|---|---|
-| Hộp đen | Yêu cầu, quy tắc, hợp đồng và hành vi quan sát được | Hệ thống có làm đúng điều đã cam kết không? | Xác nhận chức năng và trải nghiệm theo góc nhìn bên ngoài |
-| Hộp trắng | Mã nguồn, luồng điều khiển, dữ liệu và cấu trúc nội bộ | Những nhánh và đường đi quan trọng đã được kiểm tra chưa? | Phát hiện khoảng trống cấu trúc và lỗi xử lý bên trong |
-| Hộp xám / thông tin bổ sung | Một phần kiến trúc, dữ liệu, cấu hình và tín hiệu vận hành | Với hiểu biết về bên trong, tình huống nào có thể làm lộ rủi ro? | Tập trung kiểm thử vào các tương tác và điều kiện khó quan sát |
+| Black-box | Requirements, rules, contracts, and observable behavior | Does the system do what it committed to do? | Verifies functionality and experience from an external perspective |
+| White-box | Source code, control flow, data, and internal structure | Have critical branches and paths been tested? | Uncovers structural gaps and internal processing defects |
+| Grey-box / supplementary info | Partial architecture, data, configs, and operational signals | Given internal insight, what situations could expose risk? | Focuses testing on hard-to-observe interactions and conditions |
 
-## 2. Kỹ thuật thiết kế kiểm thử hộp đen
+## 2. Black-Box Test Design Techniques
 
-Các kỹ thuật hộp đen giúp chọn đầu vào đại diện và tổ hợp điều kiện có khả năng làm lộ sai lệch. Không cần thử mọi giá trị có thể; hãy phân chia miền đầu vào, tìm điểm biên và xác định các quy tắc quyết định quan trọng.
+Black-box techniques help choose representative inputs and condition combinations likely to expose discrepancies. There is no need to try every possible value; partition input domains, target boundaries, and identify critical decision rules.
 
-### Phân vùng tương đương
+### Equivalence Partitioning
 
-Phân vùng tương đương (equivalence partitioning) chia đầu vào thành các nhóm mà hệ thống được kỳ vọng xử lý tương tự. Chọn một hoặc vài giá trị đại diện từ mỗi nhóm giúp giảm số lượng trường hợp mà vẫn kiểm tra được các hành vi khác nhau.
+Equivalence partitioning divides inputs into groups expected to be handled similarly by the system. Selecting one or a few representative values from each group reduces case count while still testing distinct behaviors.
 
-Ví dụ, số lượng sản phẩm được phép từ 1 đến 20:
+For example, allowed product quantity is 1 to 20:
 
-| Phân vùng | Giá trị đại diện | Kết quả mong đợi |
+| Partition | Representative value | Expected outcome |
 |---|---:|---|
-| Nhỏ hơn giới hạn tối thiểu | 0 | Từ chối |
-| Trong miền hợp lệ | 5 | Chấp nhận |
-| Lớn hơn giới hạn tối đa | 21 | Từ chối |
-| Không có giá trị hoặc sai kiểu | null hoặc chuỗi | Từ chối theo hợp đồng đầu vào |
+| Below minimum limit | 0 | Reject |
+| Within valid domain | 5 | Accept |
+| Above maximum limit | 21 | Reject |
+| Missing value or wrong type | null or string | Reject per input contract |
 
-Phân vùng cần dựa trên quy tắc thực tế. Nếu giá trị 0 có ý nghĩa khác với số âm, chúng nên được xem là các nhóm riêng.
+Partitions must reflect actual rules. If zero carries a different meaning from negative numbers, they should be treated as separate groups.
 
-### Phân tích giá trị biên
+### Boundary Value Analysis
 
-Phân tích giá trị biên (boundary value analysis) tập trung vào các giá trị tại và xung quanh giới hạn, vì lỗi thường xuất hiện ở điều kiện so sánh, làm tròn hoặc chuyển trạng thái tại ranh giới.
+Boundary value analysis focuses on values at and around limits, since defects frequently appear in comparison operators, rounding, or state transitions at boundaries.
 
-Với số lượng hợp lệ từ 1 đến 20, hãy kiểm tra ít nhất 0, 1, 2, 19, 20 và 21. Với thời gian hiệu lực, cần xem xét thời điểm ngay trước, đúng tại và ngay sau mốc hết hạn. Với dung lượng tệp, kiểm tra kích thước nhỏ hơn, bằng và lớn hơn giới hạn cho phép.
+For valid quantities from 1 to 20, test at least 0, 1, 2, 19, 20, and 21. For validity periods, inspect timestamps just before, right at, and just after expiration. For file sizes, test sizes smaller than, equal to, and larger than the allowed limit.
 
-### Bảng quyết định
+### Decision Tables
 
-Bảng quyết định (decision table testing) phù hợp khi kết quả phụ thuộc vào nhiều điều kiện kết hợp. Ví dụ, một khách hàng được miễn phí giao hàng nếu thuộc hạng thành viên cao cấp hoặc đơn hàng đạt ngưỡng giá trị, nhưng khu vực giao hàng vẫn phải được hỗ trợ.
+Decision table testing suits cases where outcomes depend on multiple combined conditions. For example, a customer receives free shipping if they belong to a premium membership tier or the order meets a value threshold, provided the delivery region is supported.
 
-| Điều kiện | Quy tắc 1 | Quy tắc 2 | Quy tắc 3 | Quy tắc 4 |
+| Condition | Rule 1 | Rule 2 | Rule 3 | Rule 4 |
 |---|---|---|---|---|
-| Khu vực được hỗ trợ | Có | Có | Không | Có |
-| Thành viên cao cấp | Có | Không | Có | Không |
-| Đơn hàng đạt ngưỡng | Không | Có | Có | Không |
-| Kết quả | Miễn phí | Miễn phí | Từ chối giao hàng | Tính phí thường |
+| Supported region | Yes | Yes | No | Yes |
+| Premium member | Yes | No | Yes | No |
+| Order meets threshold | No | Yes | Yes | No |
+| Outcome | Free shipping | Free shipping | Reject delivery | Charge standard fee |
 
-Bảng cần bao phủ các tổ hợp có ý nghĩa theo chính sách. Nếu điều kiện có thể loại trừ lẫn nhau hoặc một điều kiện không được xét khi điều kiện khác thất bại, cần ghi rõ thứ tự và quy tắc ưu tiên.
+Tables must cover meaningful combinations per policy. If conditions are mutually exclusive or one condition is skipped when another fails, document order and precedence rules.
 
-### Kiểm thử chuyển trạng thái
+### State Transition Testing
 
-Kiểm thử chuyển trạng thái (state transition testing) kiểm tra các trạng thái hợp lệ, sự kiện kích hoạt và hành động được phép. Kỹ thuật này hữu ích với đơn hàng, thanh toán, tài khoản, phê duyệt và quy trình có nhiều bước.
+State transition testing verifies valid states, triggering events, and permitted actions. This technique is useful for orders, payments, accounts, approvals, and multi-step workflows.
 
-Ví dụ, một đơn hàng có thể chuyển từ `NEW` sang `PAID`, rồi `SHIPPED`, sau đó `DELIVERED`. Từ `NEW`, đơn có thể bị `CANCELLED` theo điều kiện nghiệp vụ; từ `DELIVERED`, việc hủy trực tiếp có thể không hợp lệ. Kiểm thử cần xác nhận cả chuyển trạng thái hợp lệ lẫn yêu cầu chuyển trạng thái bị từ chối.
+For instance, an order can transition from `NEW` to `PAID`, then `SHIPPED`, then `DELIVERED`. From `NEW`, an order may become `CANCELLED` under business conditions; from `DELIVERED`, direct cancellation may be invalid. Tests must confirm both valid transitions and rejected transition requests.
 
-### Kiểm thử theo ca sử dụng
+### Use-Case Testing
 
-Kiểm thử theo ca sử dụng (use-case testing) xác nhận luồng hoàn chỉnh từ mục tiêu người dùng đến kết quả. Ngoài luồng chính, hãy xem xét luồng thay thế, lỗi, hủy giữa chừng và khả năng tiếp tục. Ví dụ, trong quy trình thanh toán, người dùng có thể thanh toán thành công, bị từ chối, mất kết nối, quay lại trang trước hoặc đóng trình duyệt trong lúc giao dịch đang xử lý.
+Use-case testing verifies complete flows from user goal to outcome. Beyond the main flow, consider alternative flows, errors, mid-flow cancellations, and resumability. For example, in a checkout flow, users might pay successfully, get declined, lose connectivity, navigate back, or close the browser while the transaction is processing.
 
-Các kỹ thuật này có thể kết hợp. Phân vùng tương đương giảm số lượng đầu vào; giá trị biên tập trung vào giới hạn; bảng quyết định bao phủ tổ hợp quy tắc; chuyển trạng thái và ca sử dụng xác nhận hành vi theo thời gian.
+These techniques can be combined. Equivalence partitioning reduces input count; boundary values target limits; decision tables cover rule combinations; state transitions and use cases verify behavior over time.
 
-## 3. Kỹ thuật kiểm tra hộp trắng
+## 3. White-Box Testing Techniques
 
-Hộp trắng giúp xác định phần cấu trúc nào cần được thực thi và kiểm tra. Việc chọn tiêu chí phụ thuộc vào mức độ quan trọng của mã, rủi ro và chi phí. Độ phủ càng cao không tự động đồng nghĩa với chất lượng càng tốt; cần xem xét chất lượng assertion và các trường hợp đầu vào.
+White-box testing helps determine which structural parts need execution and inspection. Criteria selection depends on code criticality, risk, and cost. Higher coverage does not automatically mean higher quality; assertion quality and input cases must be reviewed as well.
 
-### Độ phủ câu lệnh
+### Statement Coverage
 
-Độ phủ câu lệnh (statement coverage) đo tỷ lệ câu lệnh có thể thực thi đã được chạy ít nhất một lần trong bộ kiểm thử.
+Statement coverage measures the percentage of executable statements run at least once by the test suite.
 
 \[
-Statement\ Coverage = \frac{\text{Số câu lệnh đã thực thi}}{\text{Tổng số câu lệnh có thể thực thi}} \times 100\%
+Statement\ Coverage = \frac{\text{Number of executed statements}}{\text{Total number of executable statements}} \times 100\%
 \]
 
-Chỉ số này giúp phát hiện đoạn mã chưa được chạy. Tuy nhiên, chạy qua một câu lệnh không chứng minh kết quả đúng. Một phép gán có thể được thực thi nhưng giá trị sai vẫn không bị phát hiện nếu kiểm thử không có assertion phù hợp.
+This metric helps uncover unexecuted code. However, running through a statement does not prove the result is right. An assignment may execute while a wrong value goes undetected if the test lacks appropriate assertions.
 
-### Độ phủ nhánh
+### Branch Coverage
 
-Độ phủ nhánh (branch coverage) đo tỷ lệ kết quả của các nhánh điều khiển đã được thực thi. Với điều kiện `if`, thường cần kiểm tra cả nhánh đúng và nhánh sai. Độ phủ nhánh có thể phát hiện khoảng trống mà statement coverage bỏ sót.
+Branch coverage measures the percentage of control branch outcomes executed. For an `if` condition, both true and false branches typically need testing. Branch coverage can catch gaps that statement coverage misses.
 
-Ví dụ:
+Example:
 
 ```java
 if (orderTotal >= freeShippingThreshold) {
@@ -138,13 +138,13 @@ if (orderTotal >= freeShippingThreshold) {
 }
 ```
 
-Một kiểm thử có tổng tiền lớn hơn ngưỡng chỉ thực thi nhánh miễn phí. Cần thêm trường hợp dưới ngưỡng để kiểm tra nhánh tính phí. Cũng cần xác nhận giá trị phí thực tế, thay vì chỉ chạy qua cả hai nhánh.
+A test with an order total above the threshold only executes the free-shipping branch. A case below the threshold is needed to test the fee-charging branch. Actual fee values must also be asserted, rather than merely running both branches.
 
-### Độ phủ điều kiện và điều kiện quyết định
+### Condition and Condition/Decision Coverage
 
-Độ phủ điều kiện (condition coverage) xem từng điều kiện con nhận cả giá trị đúng và sai. Độ phủ điều kiện/quyết định (condition/decision coverage) kết hợp việc mỗi điều kiện con có cả hai kết quả với việc toàn bộ quyết định có cả kết quả đúng và sai.
+Condition coverage checks that each sub-condition takes both true and false values. Condition/decision coverage combines each sub-condition taking both outcomes with the overall decision taking both true and false outcomes.
 
-Ví dụ:
+Example:
 
 ```java
 if (customer.isActive() && orderTotal >= minimumTotal) {
@@ -152,218 +152,218 @@ if (customer.isActive() && orderTotal >= minimumTotal) {
 }
 ```
 
-Hai điều kiện là trạng thái khách hàng và tổng giá trị đơn hàng. Cần thiết kế trường hợp để mỗi điều kiện con lần lượt đúng và sai, đồng thời kiểm tra kết quả của toàn bộ quyết định. Với hệ thống có yêu cầu an toàn hoặc độ tin cậy cao, tiêu chí mạnh hơn như MC/DC có thể được áp dụng theo chuẩn và quy định của lĩnh vực.
+The two conditions are customer status and total order value. Cases must be designed so each sub-condition is individually true and false while verifying the overall decision outcome. For systems with high safety or reliability demands, stronger criteria such as MC/DC may apply per domain standards and regulations.
 
-### Độ phủ đường đi
+### Path Coverage
 
-Độ phủ đường đi (path coverage) xem xét các đường thực thi qua luồng điều khiển. Với chương trình có nhiều nhánh và vòng lặp, số đường đi có thể tăng rất nhanh hoặc không hữu hạn. Vì vậy, kiểm tra toàn bộ đường đi thường không khả thi. Nhóm cần chọn đường đi quan trọng, các tổ hợp điều kiện có rủi ro cao và giới hạn số lần lặp có ý nghĩa.
+Path coverage examines execution paths through control flow. For programs with many branches and loops, path counts can grow rapidly or become infinite. Consequently, testing every path is usually infeasible. Teams need to choose critical paths, high-risk condition combinations, and meaningful loop iteration bounds.
 
-### Kiểm thử luồng dữ liệu
+### Data-Flow Testing
 
-Kiểm thử luồng dữ liệu (data-flow testing) tập trung vào nơi biến được định nghĩa, sử dụng và thay đổi. Nó giúp phát hiện biến chưa được khởi tạo, giá trị bị ghi đè, dữ liệu cũ được sử dụng hoặc đường đi mà giá trị nhạy cảm không được kiểm tra đúng cách.
+Data-flow testing focuses on where variables are defined, used, and modified. It helps catch uninitialized variables, overwritten values, stale data usage, or paths where sensitive values are not properly validated.
 
-Ví dụ, một biến `discount` được gán theo loại khách hàng nhưng có thể không được cập nhật khi mã giảm giá hết hạn. Kiểm thử nên xác nhận giá trị được khởi tạo, tính toán và sử dụng đúng trong mọi nhánh liên quan.
+For example, a `discount` variable may be assigned by customer tier yet fail to update when a coupon expires. Tests should confirm values are initialized, calculated, and used properly across all relevant branches.
 
-### Kiểm thử vòng lặp và xử lý ngoại lệ
+### Loop and Exception-Handling Testing
 
-Với vòng lặp, hãy xem xét số lần lặp bằng 0, 1, nhiều lần, giá trị biên và điều kiện dừng. Với xử lý ngoại lệ, kiểm tra lỗi có thể phát sinh từ đầu vào, cơ sở dữ liệu, mạng và dịch vụ bên ngoài; xác nhận hệ thống giải phóng tài nguyên, giữ trạng thái nhất quán và trả lỗi theo hợp đồng.
+For loops, check 0, 1, and multiple iterations, boundary values, and termination conditions. For exception handling, test failures originating from inputs, databases, networks, and external services; confirm the system releases resources, maintains consistent state, and returns errors per contract.
 
-### Độ phủ không phải bằng chứng duy nhất
+### Coverage Is Not the Sole Proof
 
-Một bộ kiểm thử đạt 100% statement coverage vẫn có thể bỏ sót lỗi vì:
+A test suite reaching 100% statement coverage can still miss defects because:
 
-- Không có assertion kiểm tra kết quả nghiệp vụ.
-- Chỉ thử dữ liệu bình thường, thiếu giá trị biên hoặc dữ liệu bất thường.
-- Không kiểm tra các tổ hợp điều kiện hoặc thứ tự sự kiện.
-- Mock thay thế một phụ thuộc quan trọng và che khuất lỗi tích hợp.
-- Kiểm thử thực thi mã nhưng không kiểm tra tác dụng phụ, dữ liệu lưu hoặc quyền truy cập.
+- There are no assertions verifying business outcomes.
+- Only normal data is tested, missing boundary or abnormal data.
+- Condition combinations or event ordering are untested.
+- Mocks replace a critical dependency and mask integration defects.
+- Tests execute code without checking side effects, persisted data, or access permissions.
 
-Hãy dùng coverage để tìm khoảng trống và định hướng bổ sung kiểm thử. Đừng tối ưu con số bằng cách viết kiểm thử chỉ để thực thi dòng mã hoặc loại bỏ các đoạn mã khó kiểm tra mà không hiểu lý do.
+Use coverage to find gaps and guide adding tests. Do not game the number by writing assertionless tests just to execute lines or deleting hard-to-test code without understanding why.
 
-## 4. Thông tin nội bộ bổ sung nên thu thập
+## 4. Supplementary Internal Information to Collect
 
-Thông tin nội bộ giúp kiểm thử phản ánh cấu trúc và điều kiện vận hành thực tế. Nhóm không cần thu thập mọi loại thông tin cho mọi bài kiểm thử; hãy chọn dữ liệu có liên quan đến rủi ro đang xem xét.
+Internal information helps tests reflect real structure and operating conditions. Teams do not need to collect every type of information for every test; choose data relevant to the risk under review.
 
-| Nguồn thông tin | Nội dung cần xem | Cách sử dụng trong kiểm thử |
+| Information source | What to inspect | How to use in testing |
 |---|---|---|
-| Kiến trúc và sơ đồ triển khai | Thành phần, phụ thuộc, điểm lỗi đơn, ranh giới tin cậy | Chọn kiểm thử tích hợp, chịu lỗi và luồng xuyên dịch vụ |
-| Hợp đồng API và sự kiện | Schema, mã lỗi, timeout, retry, phiên bản | Thiết kế kiểm thử hợp đồng và tương thích |
-| Mô hình dữ liệu | Quan hệ, ràng buộc, chỉ mục, giao dịch, migration | Chọn dữ liệu biên, kiểm thử đồng thời và tính toàn vẹn |
-| Mã nguồn và cấu hình | Nhánh điều kiện, feature flag, giới hạn, quyền | Xác định nhánh và tổ hợp cần kiểm tra |
-| Log, metric và trace | Lỗi, độ trễ, tương quan yêu cầu và luồng xử lý | Tái hiện tình huống, xác định điểm quan sát và chẩn đoán |
-| Lịch sử lỗi và sự cố | Nguyên nhân, điều kiện kích hoạt, lỗi tái diễn | Bổ sung kiểm thử hồi quy và ưu tiên khu vực dễ lỗi |
-| Quyết định kiến trúc và yêu cầu phi chức năng | Đánh đổi, giả định, ngưỡng chất lượng | Kiểm tra giả định và thiết kế kiểm thử hiệu năng, phục hồi |
-| Ma trận quyền và vai trò | Quyền đọc, ghi, phê duyệt và phạm vi dữ liệu | Thiết kế kiểm thử phân quyền dương tính và âm tính |
+| Architecture and deployment diagrams | Components, dependencies, single points of failure, trust boundaries | Select integration, fault-tolerance, and cross-service flow tests |
+| API and event contracts | Schemas, error codes, timeouts, retries, versions | Design contract and compatibility tests |
+| Data models | Relationships, constraints, indexes, transactions, migrations | Choose boundary data, concurrency, and integrity tests |
+| Source code and configuration | Conditional branches, feature flags, limits, permissions | Identify branches and combinations needing checks |
+| Logs, metrics, and traces | Errors, latency, request correlation, and processing flows | Reproduce scenarios, define observability points, and diagnose |
+| Defect and incident history | Root causes, triggers, recurring bugs | Add regression tests and prioritize defect-prone areas |
+| Architecture decisions and non-functional requirements | Trade-offs, assumptions, quality thresholds | Test assumptions and design performance/recovery tests |
+| Permission and role matrices | Read, write, approval permissions, and data scopes | Design positive and negative authorization tests |
 
-### Xác minh tính cập nhật của thông tin
+### Verifying Information Freshness
 
-Trước khi dựa vào một nguồn nội bộ, hãy kiểm tra phiên bản, ngày cập nhật, chủ sở hữu và phạm vi áp dụng. Nếu tài liệu nói một API có thể trả về ba trạng thái nhưng mã hiện tại có thêm trạng thái thứ tư, nhóm cần làm rõ đó là thay đổi chưa cập nhật tài liệu hay lỗi triển khai. Không tự chọn một nguồn làm chuẩn khi có mâu thuẫn.
+Before relying on an internal source, check its version, update date, owner, and scope. If documentation states an API returns three statuses while current code adds a fourth, clarify whether it is an undocumented change or an implementation bug. Do not arbitrarily pick one source as authoritative when conflicts exist.
 
-Với log và trace, cần xác định thời gian, mã tương quan, múi giờ và mức độ đầy đủ. Log thiếu correlation ID có thể khiến các bước của cùng một giao dịch khó ghép lại. Metric tổng hợp có thể che khuất lỗi chỉ xảy ra ở một khách hàng hoặc một vùng triển khai. Hãy dùng nhiều tín hiệu khi cần.
+For logs and traces, verify timestamps, correlation IDs, time zones, and completeness. Logs missing correlation IDs make steps of the same transaction hard to stitch together. Aggregated metrics can mask bugs affecting only one customer or one deployment region. Use multiple signals when needed.
 
-### Bảo vệ dữ liệu và quyền truy cập
+### Protecting Data and Access Rights
 
-Thông tin nội bộ có thể chứa bí mật, dữ liệu cá nhân, token, thông tin khách hàng hoặc chi tiết hạ tầng nhạy cảm. Chỉ truy cập những gì cần cho nhiệm vụ, dùng dữ liệu kiểm thử đã ẩn danh hoặc tổng hợp, giới hạn quyền xem log và không đưa bí mật vào tài liệu kiểm thử hoặc báo cáo không được bảo vệ. Khi cần tái hiện sự cố, tạo dữ liệu mô phỏng giữ được đặc tính kỹ thuật liên quan thay vì sao chép nguyên dữ liệu nhạy cảm.
+Internal information may contain secrets, personal data, tokens, customer details, or sensitive infrastructure specifics. Access only what is needed for the task, use anonymized or synthetic test data, restrict log access, and avoid putting secrets in test docs or unprotected reports. When reproducing incidents, create mock data preserving relevant technical properties instead of copying raw sensitive records.
 
-## 5. Phối hợp ba góc nhìn trong một quy trình kiểm thử
+## 5. Combining Three Perspectives in One Testing Workflow
 
-Quy trình phối hợp có thể bắt đầu từ mục tiêu nghiệp vụ, sau đó dùng thông tin nội bộ để tìm điều kiện và thiết kế trường hợp kiểm thử. Cuối cùng, nhóm xác nhận hành vi bên ngoài và kiểm tra các đường thực thi liên quan.
+A combined workflow can start from business objectives, then leverage internal information to locate conditions and design test cases. Finally, the team confirms external behavior and verifies relevant execution paths.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu và mục tiêu chất lượng] --> B[Thiết kế hộp đen]
-    C[Kiến trúc, mã nguồn, dữ liệu và lịch sử lỗi] --> D[Phân tích cấu trúc và rủi ro]
-    B --> E[Hợp nhất danh sách trường hợp kiểm thử]
+    A[Requirements and quality objectives] --> B[Black-box design]
+    C[Architecture, source code, data, and defect history] --> D[Structure and risk analysis]
+    B --> E[Consolidate test case list]
     D --> E
-    E --> F[Chọn tầng, dữ liệu và môi trường]
-    F --> G[Thực thi kiểm thử]
-    G --> H[Đối chiếu kết quả và coverage]
-    H --> I[Phân tích lỗi và khoảng trống]
-    I --> J[Cập nhật rủi ro và bộ hồi quy]
+    E --> F[Select levels, data, and environments]
+    F --> G[Execute tests]
+    G --> H[Review results and coverage]
+    H --> I[Analyze defects and gaps]
+    I --> J[Update risks and regression suite]
     J --> B
 ```
 
-Một cách thực hiện cụ thể:
+A concrete execution approach:
 
-1. **Xác định hành vi cần bảo vệ:** đọc yêu cầu, tiêu chí nghiệm thu, quy tắc nghiệp vụ và hợp đồng bên ngoài.
-2. **Thiết kế hộp đen:** xác định phân vùng đầu vào, giá trị biên, bảng quyết định, trạng thái và luồng người dùng.
-3. **Xem thông tin nội bộ:** đọc sơ đồ, hợp đồng, cấu trúc dữ liệu, mã nguồn liên quan và lịch sử lỗi để tìm nhánh, phụ thuộc hoặc điều kiện chưa được đề cập.
-4. **Thiết kế hộp trắng:** bổ sung trường hợp cho nhánh, điều kiện, luồng dữ liệu, ngoại lệ và đường xử lý có rủi ro.
-5. **Đối chiếu và loại bỏ trùng lặp:** bảo đảm mỗi trường hợp có mục tiêu, dữ liệu, kết quả mong đợi và lý do tồn tại.
-6. **Chọn nơi thực thi:** đặt kiểm thử ở tầng phù hợp với tín hiệu cần có, chi phí và thời gian phản hồi.
-7. **Đánh giá kết quả:** xem assertion, lỗi, coverage, log và trace; phân biệt lỗi sản phẩm với lỗi môi trường hoặc kiểm thử.
-8. **Cập nhật:** bổ sung hồi quy, cập nhật hồ sơ rủi ro và ghi nhận thay đổi trong thông tin nội bộ.
+1. **Define behavior to protect:** read requirements, acceptance criteria, business rules, and external contracts.
+2. **Design black-box cases:** identify input partitions, boundary values, decision tables, states, and user flows.
+3. **Inspect internal information:** review diagrams, contracts, data structures, relevant code, and defect history to spot unmentioned branches, dependencies, or conditions.
+4. **Design white-box cases:** add cases for risky branches, conditions, data flows, exceptions, and handling paths.
+5. **Reconcile and deduplicate:** ensure every case has an objective, data, expected outcome, and rationale.
+6. **Choose execution placement:** place tests at levels suited to required signals, cost, and feedback speed.
+7. **Evaluate results:** inspect assertions, failures, coverage, logs, and traces; separate product defects from environment or test bugs.
+8. **Update:** add regressions, update risk profiles, and document changes in internal references.
 
-Điểm quan trọng là các trường hợp kiểm thử phải cùng hướng đến mục tiêu chất lượng. Một bộ hộp đen và hộp trắng được tạo riêng rẽ mà không đối chiếu có thể lặp lại nhiều kiểm tra hoặc bỏ sót một quy tắc quan trọng.
+Crucially, test cases must align toward quality objectives. Black-box and white-box suites created separately without reconciliation can duplicate checks or miss an important rule.
 
-## 6. Phân bổ kỹ thuật theo tầng kiểm thử
+## 6. Allocating Techniques Across Test Levels
 
-Hộp đen và hộp trắng không tương ứng một-một với tầng kiểm thử. Cả hai có thể được áp dụng ở unit, component, integration hoặc E2E. Ví dụ, một unit test có thể kiểm tra hộp đen bằng cách xác nhận đầu vào và đầu ra của hàm theo hợp đồng; cũng có thể được thiết kế theo hộp trắng để bao phủ nhánh bên trong. Một E2E test thường được thiết kế theo hành vi bên ngoài, nhưng người viết có thể dùng hiểu biết về kiến trúc và log để chọn tình huống.
+Black-box and white-box do not map one-to-one to test levels. Both can apply at unit, component, integration, or E2E. For instance, a unit test can perform black-box testing by verifying a function's inputs and outputs against its contract; it can also be designed via white-box to cover internal branches. An E2E test is usually designed from external behavior, yet authors can use architecture knowledge and logs to choose scenarios.
 
-| Tầng | Hộp đen có thể tập trung vào | Hộp trắng / thông tin nội bộ có thể bổ sung |
+| Level | Black-box can focus on | White-box / internal info can supplement |
 |---|---|---|
-| Unit | Hợp đồng hàm, giá trị biên, quy tắc nghiệp vụ | Nhánh, điều kiện, luồng dữ liệu, ngoại lệ |
-| Component | Hành vi thành phần, trạng thái và tương tác qua giao diện công khai | Cấu trúc thành phần, feature flag, trạng thái nội bộ cần kiểm chứng |
-| Contract | Schema, mã phản hồi và quy tắc tương thích | Mapping, serialization, xử lý phiên bản và các nhánh lỗi |
-| Integration | Hành vi phối hợp giữa dịch vụ, cơ sở dữ liệu và hàng đợi | Luồng dữ liệu, giao dịch, retry, xử lý đồng thời và log tương quan |
-| E2E | Luồng người dùng hoàn chỉnh và kết quả nghiệp vụ | Sơ đồ phụ thuộc, trạng thái hệ thống, trace và cấu hình môi trường |
-| Hiệu năng / phục hồi | Thời gian phản hồi, thông lượng và kết quả sau sự cố | Tài nguyên, hàng đợi, pool kết nối, điểm nghẽn và cơ chế failover |
+| Unit | Function contracts, boundary values, business rules | Branches, conditions, data flows, exceptions |
+| Component | Component behavior, state, and public interface interactions | Component structure, feature flags, internal states needing verification |
+| Contract | Schemas, response codes, and compatibility rules | Mapping, serialization, version handling, and error branches |
+| Integration | Collaborative behavior across services, databases, and queues | Data flows, transactions, retries, concurrency, and correlation logs |
+| E2E | Complete user flows and business outcomes | Dependency graphs, system states, traces, and environment configs |
+| Performance / recovery | Response times, throughput, and post-incident outcomes | Resources, queues, connection pools, bottlenecks, and failover mechanisms |
 
-### Ví dụ ở cấp unit
+### Unit-Level Example
 
-Một hàm tính phí có hợp đồng đầu vào là khu vực giao hàng, trọng lượng và tổng giá trị đơn hàng. Kiểm thử hộp đen chọn các phân vùng và biên theo chính sách. Khi đọc mã, nhóm thấy có nhánh riêng cho khu vực xa và một nhánh xử lý trọng lượng vượt giới hạn. Kiểm thử hộp trắng bổ sung đầu vào kích hoạt từng nhánh và xác nhận cả giá trị trả về lẫn lỗi mong đợi.
+A fee calculation function has an input contract of delivery region, weight, and order total. Black-box testing selects policy-based partitions and boundaries. Upon reading code, the team notices a distinct branch for remote regions and one handling overweight limits. White-box testing adds inputs triggering each branch and asserts both return values and expected errors.
 
-### Ví dụ ở cấp tích hợp
+### Integration-Level Example
 
-Một dịch vụ đơn hàng gửi sự kiện thanh toán đến hàng đợi. Hộp đen xác nhận đơn chuyển sang trạng thái phù hợp khi nhận kết quả thanh toán. Thông tin kiến trúc cho thấy hàng đợi có thể gửi lại thông điệp và worker có thể chạy đồng thời. Kiểm thử bổ sung gửi cùng thông điệp nhiều lần, đảo thứ tự sự kiện và mô phỏng worker khởi động lại để xác nhận không tạo tác dụng phụ trùng.
+An order service publishes payment events to a queue. Black-box testing confirms the order transitions appropriately upon receiving payment results. Architectural info indicates the queue may redeliver messages and workers may run concurrently. Supplementary tests send the same message repeatedly, invert event order, and simulate worker restarts to confirm no duplicate side effects occur.
 
-### Ví dụ ở cấp E2E
+### E2E-Level Example
 
-Người dùng hoàn tất một giao dịch và nhìn thấy trang xác nhận. Hộp đen kiểm tra toàn bộ luồng từ chọn sản phẩm đến trạng thái đơn hàng. Trace và log nội bộ giúp nhóm xác nhận yêu cầu đã đi qua dịch vụ giá, đơn hàng và thanh toán theo đúng correlation ID. Nếu luồng thất bại, các tín hiệu này giúp xác định bước gây lỗi mà không biến kiểm thử E2E thành kiểm tra chi tiết từng hàm nội bộ.
+A user completes a transaction and views the confirmation page. Black-box testing verifies the entire flow from product selection to order status. Internal traces and logs help the team confirm the request traversed pricing, ordering, and payment services with the right correlation ID. If the flow fails, these signals pinpoint the failing step without turning E2E tests into granular checks of internal functions.
 
-## 7. Ví dụ tổng hợp: kiểm thử chức năng áp dụng mã giảm giá
+## 7. Comprehensive Example: Testing Coupon Application
 
-Giả sử hệ thống cho phép khách hàng áp dụng mã giảm giá vào giỏ hàng. Quy tắc quy định mã phải còn hiệu lực, khách hàng thuộc nhóm được phép, tổng đơn đạt ngưỡng tối thiểu và mỗi khách hàng chỉ được sử dụng mã trong giới hạn nhất định.
+Suppose the system lets customers apply coupon codes to a cart. Rules state the code must be valid, the customer belongs to an eligible tier, the cart subtotal meets a minimum threshold, and each customer can only use the code within a usage limit.
 
-### Thiết kế hộp đen từ quy tắc
+### Black-Box Design from Rules
 
-Nhóm lập bảng điều kiện và trường hợp đại diện:
+The team builds a condition table and representative cases:
 
-| Trường hợp | Mã còn hiệu lực | Khách hàng đủ điều kiện | Đạt ngưỡng đơn | Còn lượt sử dụng | Kết quả mong đợi |
+| Case | Code valid | Customer eligible | Meets order threshold | Uses remaining | Expected outcome |
 |---|---|---|---|---|---|
-| TC-01 | Có | Có | Có | Có | Áp dụng giảm giá |
-| TC-02 | Không | Có | Có | Có | Từ chối vì mã hết hạn |
-| TC-03 | Có | Không | Có | Có | Từ chối vì khách hàng không đủ điều kiện |
-| TC-04 | Có | Có | Không | Có | Từ chối vì chưa đạt ngưỡng |
-| TC-05 | Có | Có | Có | Không | Từ chối vì hết lượt sử dụng |
+| TC-01 | Yes | Yes | Yes | Yes | Apply discount |
+| TC-02 | No | Yes | Yes | Yes | Reject due to expired code |
+| TC-03 | Yes | No | Yes | Yes | Reject due to ineligible customer |
+| TC-04 | Yes | Yes | No | Yes | Reject due to below threshold |
+| TC-05 | Yes | Yes | Yes | No | Reject due to usage limit reached |
 
-Tiếp theo, nhóm kiểm tra biên: thời điểm ngay trước, đúng tại và sau khi mã hết hạn; tổng tiền thấp hơn, bằng và cao hơn ngưỡng; lượt sử dụng cuối cùng khi có hai yêu cầu đồng thời. Họ cũng kiểm tra trạng thái giỏ hàng sau khi mã bị từ chối để bảo đảm tổng tiền không bị thay đổi sai.
+Next, the team checks boundaries: timestamps just before, at, and after expiration; subtotals below, equal to, and above the threshold; the last remaining use under two concurrent requests. They also verify cart state after rejection to ensure the total is not erroneously altered.
 
-### Bổ sung từ thông tin nội bộ
+### Additions from Internal Information
 
-Khi xem mô hình dữ liệu và mã nguồn, nhóm phát hiện số lượt sử dụng được cập nhật trong một giao dịch cơ sở dữ liệu, còn bộ nhớ đệm lưu thông tin mã giảm giá trong một khoảng thời gian. Lịch sử lỗi cho thấy từng có trường hợp hai yêu cầu đồng thời cùng đọc thấy lượt sử dụng cuối cùng.
+Inspecting data models and source code, the team discovers usage counts update inside a database transaction while a cache stores coupon metadata for a set TTL. Defect history reveals a past incident where two concurrent requests both read the last remaining use.
 
-Thông tin này dẫn đến các kiểm thử bổ sung:
+This information drives additional checks:
 
-- Gửi hai yêu cầu đồng thời khi chỉ còn một lượt sử dụng và xác nhận chỉ một yêu cầu thành công.
-- Kiểm tra cập nhật cache sau khi lượt sử dụng cuối cùng được tiêu thụ.
-- Mô phỏng lỗi giữa lúc ghi nhận lượt sử dụng và cập nhật giỏ hàng để xác nhận giao dịch nhất quán.
-- Gửi lại yêu cầu sau timeout và xác nhận không trừ lượt sử dụng hai lần ngoài chính sách.
+- Send two concurrent requests when only one use remains and confirm only one succeeds.
+- Check cache updates after the last remaining use is consumed.
+- Simulate a failure between recording usage and updating the cart to confirm transaction consistency.
+- Resubmit a request after a timeout and confirm usage is not deducted twice outside policy.
 
-### Bổ sung từ hộp trắng
+### Additions from White-Box
 
-Đọc luồng điều khiển cho thấy mã có nhánh riêng cho loại khách hàng, trạng thái mã, thời gian hiệu lực và số lượt sử dụng. Nhóm dùng branch coverage để xác định nhánh chưa chạy, sau đó kiểm tra assertion cho từng kết quả. Nếu có điều kiện kết hợp, nhóm thiết kế dữ liệu để mỗi điều kiện con nhận cả giá trị đúng và sai. Nếu một nhánh không thể được thực thi do dữ liệu hoặc cấu hình, cần làm rõ đó là mã không cần thiết, cấu hình chưa đúng hay một trường hợp kiểm thử còn thiếu.
+Reading control flow reveals separate branches for customer tier, code status, validity period, and usage count. The team uses branch coverage to spot unexecuted branches, then verifies assertions for each outcome. For compound conditions, data is designed so each sub-condition evaluates both true and false. If a branch is unreachable due to data or config, clarify whether it is dead code, misconfiguration, or a missing test case.
 
-### Hợp nhất thành bộ kiểm thử
+### Consolidating into the Test Suite
 
-| Nhóm trường hợp | Nguồn thiết kế | Tầng phù hợp | Mục tiêu |
+| Case group | Design source | Suitable level | Objective |
 |---|---|---|---|
-| Mã hợp lệ, hết hạn, không đủ điều kiện và không đạt ngưỡng | Hộp đen | Unit / API | Xác nhận quy tắc nghiệp vụ |
-| Biên thời gian và ngưỡng giá trị | Hộp đen | Unit / API | Phát hiện lỗi so sánh và làm tròn |
-| Nhánh xử lý loại khách hàng và trạng thái mã | Hộp trắng | Unit | Bao phủ luồng điều khiển và xác nhận kết quả |
-| Hai yêu cầu tranh lượt cuối | Kiến trúc, lịch sử lỗi | Integration | Xác nhận tính nguyên tử và an toàn đồng thời |
-| Cache cũ sau khi sử dụng mã | Thông tin nội bộ | Integration | Xác nhận tính nhất quán cache và dữ liệu gốc |
-| Khách hàng áp dụng mã trong quy trình mua hàng | Hộp đen | E2E | Xác nhận trải nghiệm và tổng tiền cuối cùng |
+| Valid, expired, ineligible, and below-threshold codes | Black-box | Unit / API | Verify business rules |
+| Time boundaries and value thresholds | Black-box | Unit / API | Detect comparison and rounding bugs |
+| Customer tier and code status branches | White-box | Unit | Cover control flow and assert outcomes |
+| Two requests racing for last use | Architecture, defect history | Integration | Verify atomicity and concurrency safety |
+| Stale cache after coupon redemption | Internal information | Integration | Verify consistency between cache and source data |
+| Customer applies coupon during checkout flow | Black-box | E2E | Confirm experience and final total |
 
-Ví dụ cho thấy một bộ kiểm thử tốt không được hình thành từ một góc nhìn duy nhất. Quy tắc bên ngoài xác định hành vi cần bảo vệ; thông tin nội bộ gợi ý điều kiện và tương tác dễ gây lỗi; cấu trúc mã giúp tìm các nhánh chưa được kiểm tra.
+This example demonstrates that a strong test suite does not arise from a single perspective. External rules define behavior to protect; internal info suggests fault-prone conditions and interactions; code structure uncovers untested branches.
 
-## 8. Đánh giá chất lượng và tính đầy đủ của bộ kiểm thử
+## 8. Assessing Quality and Completeness of the Test Suite
 
-Sau khi kết hợp các góc nhìn, nhóm cần đánh giá bộ kiểm thử có bao phủ đúng mục tiêu hay không. Một số câu hỏi hữu ích:
+After combining perspectives, the team must assess whether the suite covers actual objectives. Helpful questions:
 
-- Mỗi yêu cầu hoặc quy tắc quan trọng có ít nhất một trường hợp kiểm thử và kết quả mong đợi rõ ràng không?
-- Các phân vùng, giá trị biên, tổ hợp điều kiện và chuyển trạng thái quan trọng đã được xem xét chưa?
-- Các nhánh và đường xử lý có rủi ro cao đã được thực thi và có assertion phù hợp chưa?
-- Các tương tác, phụ thuộc, timeout, retry và lỗi môi trường đã được kiểm tra ở tầng phù hợp chưa?
-- Lỗi nghiêm trọng trong lịch sử đã có kiểm thử hồi quy hoặc biện pháp kiểm soát tương ứng chưa?
-- Các trường hợp kiểm thử có độc lập, ổn định, dễ tái hiện và dễ chẩn đoán không?
-- Dữ liệu, cấu hình và môi trường có đại diện cho điều kiện cần kiểm chứng không?
-- Có bằng chứng về kết quả, coverage và rủi ro còn lại để hỗ trợ quyết định phát hành không?
+- Does every critical requirement or rule have at least one test case and clear expected outcome?
+- Have key partitions, boundary values, condition combinations, and state transitions been examined?
+- Have high-risk branches and processing paths been executed with suitable assertions?
+- Have interactions, dependencies, timeouts, retries, and environment faults been tested at appropriate levels?
+- Do serious historical defects have corresponding regression tests or controls?
+- Are test cases independent, stable, reproducible, and easily diagnosable?
+- Are data, configurations, and environments representative of conditions requiring validation?
+- Is there evidence of results, coverage, and residual risks to support release decisions?
 
-### Các chỉ số nên xem cùng nhau
+### Metrics to Examine Together
 
-Không nên đánh giá bộ kiểm thử chỉ bằng coverage hoặc số lượng test. Có thể kết hợp:
+Never assess a test suite by coverage or test count alone. Combine:
 
-| Chỉ số hoặc bằng chứng | Điều cần hiểu |
+| Metric or evidence | What to understand |
 |---|---|
-| Requirement / risk coverage | Rủi ro và yêu cầu quan trọng nào đã có kiểm thử? |
-| Statement / branch coverage | Phần cấu trúc nào đã được thực thi? |
-| Mutation testing (nếu phù hợp) | Kiểm thử có phát hiện được những thay đổi nhỏ làm sai logic không? |
-| Defect leakage và lỗi tái diễn | Lỗi nào vẫn lọt ra hoặc lặp lại dù đã có kiểm thử? |
-| Flaky test rate | Tín hiệu kiểm thử có ổn định và đáng tin cậy không? |
-| Thời gian phản hồi | Kết quả có đến đủ sớm để hỗ trợ quyết định không? |
-| Khả năng chẩn đoán | Khi thất bại, nhóm có xác định được nguyên nhân và phạm vi ảnh hưởng không? |
+| Requirement / risk coverage | Which critical risks and requirements have tests? |
+| Statement / branch coverage | Which structural parts have been executed? |
+| Mutation testing (where appropriate) | Do tests catch small changes that break logic? |
+| Defect leakage and recurring defects | Which defects still escape or recur despite tests? |
+| Flaky test rate | Are test signals stable and trustworthy? |
+| Feedback time | Do results arrive early enough to inform decisions? |
+| Diagnosability | Upon failure, can the team identify root cause and blast radius? |
 
-Mutation testing có thể hỗ trợ đánh giá chất lượng assertion bằng cách thay đổi nhỏ mã nguồn, chẳng hạn đổi toán tử so sánh hoặc bỏ một điều kiện, rồi xem kiểm thử có phát hiện hay không. Nếu mutant vẫn sống, có thể kiểm thử chưa đủ nhạy hoặc thay đổi đó không ảnh hưởng đến hành vi cần bảo vệ. Kỹ thuật này có chi phí nên nên áp dụng có chọn lọc cho logic quan trọng.
+Mutation testing can help evaluate assertion quality by making small code edits—such as flipping comparison operators or dropping conditions—and checking if tests detect them. If a mutant survives, tests may lack sensitivity or the edit does not affect protected behavior. Because this technique carries cost, apply it selectively to critical logic.
 
-## 9. Những sai lầm cần tránh khi phối hợp các góc nhìn
+## 9. Mistakes to Avoid When Combining Perspectives
 
-- **Coi hộp đen và hộp trắng là hai lựa chọn loại trừ nhau:** chúng trả lời các câu hỏi khác nhau và có thể áp dụng cho cùng một chức năng.
-- **Đồng nhất hộp đen với kiểm thử thủ công:** kiểm thử hộp đen có thể được tự động hóa ở API, giao diện và E2E.
-- **Đồng nhất hộp trắng với unit test:** hiểu biết về cấu trúc nội bộ cũng hữu ích trong integration, kiểm thử bảo mật và điều tra vận hành.
-- **Chạy theo coverage:** coverage cao không chứng minh assertion đúng, dữ liệu đủ đa dạng hoặc yêu cầu được hiểu đúng.
-- **Tin tài liệu nội bộ mà không xác minh:** kiến trúc, schema và hợp đồng có thể lỗi thời hoặc khác với môi trường đang chạy.
-- **Để chi tiết cài đặt chi phối toàn bộ kiểm thử:** thay đổi cấu trúc bên trong không nên làm hỏng hàng loạt kiểm thử nếu hành vi công khai vẫn đúng.
-- **Bỏ qua dữ liệu và môi trường:** một nhánh có thể được bao phủ trong môi trường đơn giản nhưng lỗi vẫn xuất hiện với dữ liệu lớn, quyền khác nhau hoặc dịch vụ chậm.
-- **Lặp lại cùng một kiểm tra ở nhiều tầng:** chỉ nên giữ kiểm tra trùng khi mỗi tầng cung cấp bằng chứng riêng có giá trị.
-- **Không xem xét lịch sử lỗi:** lỗi đã xảy ra là nguồn quan trọng để thiết kế hồi quy và điều chỉnh ưu tiên.
-- **Không bảo vệ thông tin nội bộ:** log, cấu hình và dữ liệu có thể chứa bí mật cần được kiểm soát khi sử dụng cho kiểm thử.
+- **Treating black-box and white-box as mutually exclusive:** they answer different questions and apply to the same feature.
+- **Equating black-box with manual testing:** black-box tests can be automated across API, UI, and E2E.
+- **Equating white-box with unit testing:** internal structural understanding is equally valuable in integration, security testing, and operational investigation.
+- **Chasing coverage numbers:** high coverage does not prove assertions are right, data is diverse enough, or requirements are understood accurately.
+- **Trusting internal docs without verification:** architecture, schemas, and contracts may be outdated or differ from running environments.
+- **Letting implementation details dictate all tests:** internal refactors should not break swarms of tests while public behavior stays correct.
+- **Ignoring data and environment:** a branch may be covered in a simple setup yet still fail under large datasets, varied permissions, or slow services.
+- **Repeating the same check across levels:** only keep overlapping checks when each level adds distinct, valuable evidence.
+- **Ignoring defect history:** past bugs are a vital source for designing regressions and adjusting priorities.
+- **Failing to protect internal information:** logs, configs, and data may contain secrets requiring controls when used for testing.
 
-## 10. Quy trình áp dụng trong một lần thay đổi
+## 10. Workflow for Applying Across a Change
 
-Với mỗi thay đổi tính năng hoặc kiến trúc, nhóm có thể dùng quy trình ngắn sau:
+For each feature or architectural change, teams can follow this short workflow:
 
-1. Xác định hành vi và rủi ro nghiệp vụ cần bảo vệ.
-2. Thiết kế trường hợp hộp đen từ yêu cầu, hợp đồng và hành vi người dùng.
-3. Xem sơ đồ, cấu trúc mã, dữ liệu, cấu hình và lịch sử lỗi để tìm điều kiện chưa được bao phủ.
-4. Bổ sung trường hợp hộp trắng cho nhánh, luồng dữ liệu, ngoại lệ và trạng thái quan trọng.
-5. Đối chiếu các trường hợp để loại trùng lặp và xác định khoảng trống.
-6. Chọn tầng, môi trường, dữ liệu và thời điểm chạy dựa trên rủi ro và thời gian phản hồi.
-7. Thực thi, xem assertion, coverage, log và trace; điều tra các kết quả bất thường.
-8. Cập nhật kiểm thử hồi quy, hồ sơ rủi ro và tài liệu nội bộ khi có bằng chứng mới.
+1. Identify business behavior and risks to protect.
+2. Design black-box cases from requirements, contracts, and user behavior.
+3. Review diagrams, code structure, data, configurations, and defect history for uncovered conditions.
+4. Add white-box cases for critical branches, data flows, exceptions, and states.
+5. Reconcile cases to remove duplication and spot gaps.
+6. Select levels, environments, data, and execution cadence based on risk and feedback time.
+7. Execute, review assertions, coverage, logs, and traces; investigate anomalies.
+8. Update regression tests, risk logs, and internal documentation when new evidence emerges.
 
-Khi một lỗi được phát hiện, nhóm nên xác định nó thuộc khoảng trống nào: yêu cầu chưa rõ, trường hợp hộp đen thiếu, nhánh nội bộ chưa được thực thi, tương tác kiến trúc chưa được mô phỏng, dữ liệu không đại diện hay tín hiệu vận hành chưa đủ. Cách phân tích này giúp cải thiện đúng phần của chiến lược kiểm thử.
+When a defect is found, identify which gap it represents: unclear requirements, missing black-box case, unexecuted internal branch, unsimulated architectural interaction, unrepresentative data, or insufficient operational signals. This analysis improves the exact right part of the testing strategy.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra hộp đen xác nhận hệ thống đáp ứng yêu cầu qua hành vi quan sát được; kiểm tra hộp trắng dùng hiểu biết về cấu trúc để kiểm tra nhánh, điều kiện và luồng dữ liệu; thông tin nội bộ bổ sung giúp nhận diện phụ thuộc, trạng thái và rủi ro khó thấy từ bên ngoài. Phối hợp ba góc nhìn theo mục tiêu và rủi ro giúp bộ kiểm thử vừa phản ánh kỳ vọng người dùng, vừa có chiều sâu kỹ thuật và tạo ra bằng chứng đáng tin cậy cho quyết định phát hành.
+Black-box testing confirms the system meets requirements through observable behavior; white-box testing uses structural understanding to verify branches, conditions, and data flows; supplementary internal information identifies dependencies, states, and risks hard to see from outside. Combining all three perspectives by objective and risk builds a test suite that reflects user expectations, possesses technical depth, and produces reliable evidence for release decisions.

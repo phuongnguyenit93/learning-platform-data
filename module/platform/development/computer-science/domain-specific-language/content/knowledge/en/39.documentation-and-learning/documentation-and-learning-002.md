@@ -1,10 +1,10 @@
-# Tài liệu tham chiếu
+# Reference Documentation
 
-**Tài liệu tham chiếu** (*reference documentation*) là phần tài liệu mô tả chính xác các thành phần, cú pháp, quy tắc và hành vi mà người dùng có thể tra cứu khi làm việc với một hệ thống. Với một ngôn ngữ đặc tả miền (*Domain Specific Language – DSL*), tài liệu tham chiếu giúp người viết biết construct nào tồn tại, cách viết hợp lệ, kiểu dữ liệu được hỗ trợ, ý nghĩa của từng thuộc tính, giới hạn áp dụng và kết quả mà runtime tạo ra.
+**Reference documentation** is the part of documentation that accurately describes the components, syntax, rules, and behavior that users can look up when working with a system. For a Domain-Specific Language (DSL), reference documentation helps authors know which constructs exist, how to write valid code, which data types are supported, the meaning of each property, applicable constraints, and the results produced by the runtime.
 
-Reference documentation thường được sử dụng khi người đọc đã biết mình muốn làm gì và cần xác định cách dùng một thành phần cụ thể. Ví dụ, người viết muốn khai báo một endpoint có thể tra cứu reference của block endpoint để biết các field hợp lệ, type, default, required condition và ví dụ.
+Reference documentation is typically used when readers already know what they want to do and need to determine how to use a specific component. For example, an author who wants to declare an endpoint can look up the endpoint block reference to find valid fields, types, defaults, required conditions, and examples.
 
-Một DSL có thể có phần tham chiếu như sau:
+A DSL may include a reference section such as:
 
 ~~~text
 endpoint "catalog" {
@@ -15,53 +15,53 @@ endpoint "catalog" {
 }
 ~~~
 
-Tài liệu tham chiếu cho construct endpoint cần giải thích mục đích, vị trí được phép khai báo, cú pháp và cấu trúc con, các thuộc tính hợp lệ, kiểu dữ liệu và giá trị mặc định, quy tắc validation, quan hệ với construct khác và ví dụ hợp lệ cũng như lỗi thường gặp.
+Reference documentation for the endpoint construct needs to explain its purpose, allowed declaration locations, syntax and child structure, valid properties, data types and default values, validation rules, relationships with other constructs, and valid examples as well as common errors.
 
-Reference documentation tốt phải chính xác, dễ tra cứu, nhất quán với phiên bản DSL đang sử dụng và đủ cụ thể để người đọc không phải suy đoán semantics.
+Good reference documentation must be accurate, easy to look up, consistent with the DSL version in use, and specific enough that readers do not have to guess semantics.
 
-## 1. Vai trò của tài liệu tham chiếu
+## 1. Role of Reference Documentation
 
-DSL thường có nhiều thành phần: keyword, block, expression, type, function, operator, annotation, module và configuration option. Người dùng cần một nguồn thông tin có cấu trúc để tra cứu từng thành phần.
+A DSL typically has many components: keywords, blocks, expressions, types, functions, operators, annotations, modules, and configuration options. Users need a structured source of truth to look up each component.
 
-Reference documentation phục vụ các mục đích:
+Reference documentation serves the following purposes:
 
-- Xác định cú pháp hợp lệ.
-- Tra cứu tên, kiểu và ý nghĩa của thuộc tính.
-- Biết default value và required condition.
-- Hiểu phạm vi và context mà construct được phép xuất hiện.
-- Hiểu semantics khi runtime thực thi.
-- Biết giới hạn, constraint và lỗi có thể phát sinh.
-- Tra cứu API, function, operator và type có sẵn.
-- Kiểm tra khả năng tương thích giữa các phiên bản.
-- Hỗ trợ IDE, code completion và diagnostics.
-- Làm cơ sở cho code review và bảo trì DSL.
+- Identify valid syntax.
+- Look up property names, types, and meanings.
+- Know default values and required conditions.
+- Understand the scope and context where a construct is allowed to appear.
+- Understand semantics when executed by the runtime.
+- Know limits, constraints, and errors that may arise.
+- Look up available APIs, functions, operators, and types.
+- Check compatibility across versions.
+- Support IDEs, code completion, and diagnostics.
+- Serve as a basis for code review and DSL maintenance.
 
-### 1.1. Reference và hướng dẫn học
+### 1.1. Reference vs. Learning Guides
 
-Reference và tutorial có mục đích khác nhau.
+References and tutorials serve different purposes.
 
-| Loại tài liệu | Câu hỏi chính | Cách trình bày |
+| Documentation Type | Primary Question | Presentation Style |
 |---|---|---|
-| Tutorial | Tôi bắt đầu từ đâu? | Hướng dẫn theo từng bước |
-| How-to guide | Làm thế nào để hoàn thành một tác vụ? | Quy trình giải quyết vấn đề |
-| Explanation | Vì sao hệ thống được thiết kế như vậy? | Khái niệm và lý do |
-| Reference | Construct này chính xác hoạt động ra sao? | Định nghĩa có cấu trúc |
+| Tutorial | Where do I start? | Step-by-step guidance |
+| How-to guide | How do I accomplish a task? | Problem-solving procedure |
+| Explanation | Why was the system designed this way? | Concepts and rationale |
+| Reference | How exactly does this construct work? | Structured definitions |
 
-Ví dụ, tutorial có thể hướng dẫn tạo API đầu tiên. Reference mô tả đầy đủ mọi field của block api, type của từng field, default và validation.
+For example, a tutorial might guide creating a first API. A reference describes every field of the api block, the type of each field, defaults, and validation.
 
-### 1.2. Reference và specification
+### 1.2. Reference vs. Specification
 
-Specification định nghĩa contract chính thức của ngôn ngữ hoặc hệ thống. Reference documentation diễn giải contract đó để người dùng tra cứu.
+A specification defines the formal contract of a language or system. Reference documentation explains that contract for user lookup.
 
-Nếu reference khác specification, cần xác định nguồn nào là authoritative. Với DSL có compiler, grammar và semantic rule nên là nguồn chính thức; tài liệu được sinh từ metadata có thể giảm sai lệch.
+If the reference differs from the specification, it must be clear which source is authoritative. For a DSL with a compiler, the grammar and semantic rules should be the authoritative source; documentation generated from metadata can reduce drift.
 
-### 1.3. Reference không phải danh sách tên
+### 1.3. A Reference Is Not a List of Names
 
-Chỉ liệt kê keyword mà không giải thích type, context và semantics là chưa đủ. Người dùng cần biết construct được dùng ở đâu, có ảnh hưởng gì và điều kiện nào làm nó hợp lệ.
+Merely listing keywords without explaining types, context, and semantics is insufficient. Users need to know where a construct can be used, what effect it has, and what conditions make it valid.
 
-## 2. Các nhóm nội dung trong DSL reference
+## 2. Content Groups in a DSL Reference
 
-Một bộ tài liệu tham chiếu thường gồm nhiều nhóm.
+A reference documentation set typically consists of multiple groups.
 
 ~~~text
 DSL Reference
@@ -81,62 +81,62 @@ DSL Reference
 └── Version compatibility
 ~~~
 
-Không phải DSL nào cũng cần đủ mọi nhóm. Cấu trúc nên phản ánh mô hình thực tế của ngôn ngữ.
+Not every DSL needs all of these groups. The structure should reflect the actual model of the language.
 
-### 2.1. Language overview
+### 2.1. Language Overview
 
-Phần overview giải thích phạm vi DSL, file extension, cách parse, compile hoặc execute và những khái niệm nền tảng.
+The overview explains the scope of the DSL, file extensions, how parsing, compilation, or execution works, and foundational concepts.
 
 ### 2.2. Grammar
 
-Grammar mô tả cấu trúc cú pháp: token, expression, statement, block và quy tắc lồng nhau.
+The grammar describes syntactic structure: tokens, expressions, statements, blocks, and nesting rules.
 
-### 2.3. Construct reference
+### 2.3. Construct Reference
 
-Mỗi construct có một trang hoặc mục riêng mô tả syntax, fields, semantics và examples.
+Each construct has a dedicated page or section describing syntax, fields, semantics, and examples.
 
-### 2.4. Type và literal reference
+### 2.4. Type and Literal Reference
 
-Mô tả primitive type, collection type, domain type, literal syntax, conversion và compatibility.
+Describes primitive types, collection types, domain types, literal syntax, conversions, and compatibility.
 
-### 2.5. Function và standard library
+### 2.5. Functions and Standard Library
 
-Tra cứu signature, parameter, return type, side effect, exception và ví dụ.
+Covers signatures, parameters, return types, side effects, exceptions, and examples.
 
-### 2.6. Runtime reference
+### 2.6. Runtime Reference
 
-Giải thích evaluation order, scope, lifecycle, error handling, concurrency và resource behavior.
+Explains evaluation order, scope, lifecycle, error handling, concurrency, and resource behavior.
 
-### 2.7. Host integration reference
+### 2.7. Host Integration Reference
 
-Mô tả các API hoặc binding mà DSL sử dụng từ host application.
+Describes the APIs or bindings that the DSL uses from the host application.
 
-## 3. Mô tả một construct
+## 3. Describing a Construct
 
-Mỗi construct nên có một cấu trúc thống nhất để người đọc nhanh chóng tìm thấy thông tin.
+Each construct should follow a consistent structure so readers can quickly locate information.
 
-Một mục reference cho block service có thể dùng bố cục:
+A reference entry for a service block might use the layout:
 
-1. Tên và mục đích.
+1. Name and purpose.
 2. Syntax.
-3. Context hợp lệ.
-4. Fields và nested blocks.
-5. Type và default.
+3. Valid context.
+4. Fields and nested blocks.
+5. Types and defaults.
 6. Semantics.
 7. Validation constraints.
-8. Interaction với construct khác.
-9. Ví dụ.
-10. Version và compatibility.
+8. Interaction with other constructs.
+9. Examples.
+10. Version and compatibility.
 
-### 3.1. Tên construct
+### 3.1. Construct Name
 
-Tên cần khớp chính xác với DSL. Nếu keyword phân biệt hoa thường, tài liệu phải giữ đúng casing.
+The name must match the DSL exactly. If keywords are case-sensitive, the documentation must preserve the exact casing.
 
-### 3.2. Mục đích
+### 3.2. Purpose
 
-Mô tả ngắn construct dùng để làm gì. Nên nói rõ tác động của nó đối với chương trình.
+Briefly describe what the construct is used for. Clearly state its effect on the program.
 
-### 3.3. Syntax summary
+### 3.3. Syntax Summary
 
 ~~~text
 service <name> {
@@ -146,33 +146,33 @@ service <name> {
 }
 ~~~
 
-Syntax summary nên thể hiện required field, optional field, nested block và vị trí của expression.
+The syntax summary should show required fields, optional fields, nested blocks, and expression positions.
 
 ### 3.4. Context
 
-Construct có thể chỉ được phép ở top-level, trong module, trong block khác hoặc trong một phase cụ thể. Reference cần nêu rõ context hợp lệ.
+A construct may only be allowed at top-level, inside a module, inside another block, or during a specific phase. The reference must state valid contexts explicitly.
 
 ### 3.5. Semantics
 
-Giải thích runtime làm gì khi construct được sử dụng. Cần phân biệt syntax acceptance với hành vi thực thi.
+Explain what the runtime does when the construct is used. Distinguish syntactic acceptance from execution behavior.
 
 ### 3.6. Constraints
 
-Mô tả giới hạn như port range, timeout range, uniqueness, cardinality hoặc điều kiện phụ thuộc field khác.
+Describe limits such as port ranges, timeout ranges, uniqueness, cardinality, or dependencies on other fields.
 
 ### 3.7. Examples
 
-Ví dụ nên ngắn, hoàn chỉnh và thể hiện đúng một hoặc vài quy tắc cần tra cứu. Nếu cần nhiều biến thể, tách thành các ví dụ có tiêu đề.
+Examples should be short, complete, and demonstrate one or a few rules being looked up. If multiple variants are needed, separate them into titled examples.
 
-## 4. Syntax và grammar reference
+## 4. Syntax and Grammar Reference
 
-Grammar là nền tảng của tài liệu tham chiếu ngôn ngữ.
+Grammar is the foundation of language reference documentation.
 
-### 4.1. EBNF và PEG
+### 4.1. EBNF and PEG
 
-Có thể dùng EBNF, PEG hoặc notation riêng để mô tả grammar. Cần giải thích notation một lần và dùng nhất quán.
+EBNF, PEG, or a custom notation may be used to describe grammar. Explain the notation once and use it consistently.
 
-Ví dụ EBNF minh họa:
+Illustrative EBNF example:
 
 ~~~text
 ServiceDecl  = "service", Identifier, "{", ServiceBody, "}" ;
@@ -183,207 +183,207 @@ TimeoutDecl  = "timeout", "=", DurationLiteral ;
 EnabledDecl  = "enabled", "=", BooleanLiteral ;
 ~~~
 
-Đây chỉ là grammar minh họa. Grammar thực tế cần phản ánh parser đang triển khai.
+This is only an illustrative grammar. The actual grammar must reflect the implemented parser.
 
-### 4.2. Terminal và non-terminal
+### 4.2. Terminals and Non-Terminals
 
-Terminal là token cụ thể như keyword, dấu ngoặc hoặc literal. Non-terminal là cấu trúc được định nghĩa từ các thành phần khác.
+A terminal is a concrete token such as a keyword, brace, or literal. A non-terminal is a structure defined in terms of other components.
 
-### 4.3. Optional và repetition
+### 4.3. Optionality and Repetition
 
-Notation cần cho biết phần nào optional, phần nào lặp lại và giới hạn số lần lặp. Ví dụ collection có thể cho phép zero-or-more hoặc one-or-more item.
+The notation should indicate which parts are optional, which repeat, and any repetition bounds. For example, a collection might allow zero-or-more or one-or-more items.
 
-### 4.4. Precedence và associativity
+### 4.4. Precedence and Associativity
 
-Grammar hoặc operator reference cần mô tả precedence và associativity để người đọc hiểu expression được parse như thế nào.
+The grammar or operator reference must describe precedence and associativity so readers understand how expressions are parsed.
 
 ~~~text
 a + b * c
 ~~~
 
-Nếu multiplication có precedence cao hơn addition, expression được hiểu là a cộng với kết quả b nhân c.
+If multiplication has higher precedence than addition, the expression is interpreted as a plus the result of b multiplied by c.
 
-### 4.5. Whitespace và comment
+### 4.5. Whitespace and Comments
 
-Tài liệu cần nói rõ newline, indentation, whitespace và comment có ảnh hưởng cú pháp không. Nếu indentation không có ý nghĩa, không nên khiến ví dụ ngụ ý rằng indentation bắt buộc.
+Documentation must clarify whether newlines, indentation, whitespace, and comments affect syntax. If indentation is insignificant, examples should not imply that indentation is mandatory.
 
-### 4.6. Reserved keyword
+### 4.6. Reserved Keywords
 
-Liệt kê keyword không thể dùng làm identifier hoặc nêu quy tắc escape nếu DSL hỗ trợ.
+List keywords that cannot be used as identifiers, or state escaping rules if supported by the DSL.
 
-### 4.7. Grammar version
+### 4.7. Grammar Version
 
-Grammar có thể thay đổi giữa các phiên bản. Nên ghi version hoặc link đến grammar đúng với compiler release.
+Grammar can change across versions. Include the version or link to the grammar matching the compiler release.
 
-## 5. Field reference
+## 5. Field Reference
 
-Field reference là phần quan trọng trong DSL cấu hình.
+Field reference is a critical part of configuration DSLs.
 
-Một bảng field thường có:
+A field table typically contains:
 
-| Cột | Nội dung |
+| Column | Content |
 |---|---|
-| Field | Tên thuộc tính |
-| Type | Kiểu dữ liệu |
-| Required | Có bắt buộc không |
-| Default | Giá trị mặc định |
-| Description | Ý nghĩa |
-| Constraints | Giới hạn hoặc điều kiện |
-| Since | Phiên bản bắt đầu hỗ trợ |
-| Deprecated | Phiên bản bị đánh dấu deprecated nếu có |
+| Field | Property name |
+| Type | Data type |
+| Required | Whether it is mandatory |
+| Default | Default value |
+| Description | Meaning |
+| Constraints | Limits or conditions |
+| Since | Version when support began |
+| Deprecated | Version marked deprecated if applicable |
 
-### 5.1. Required field
+### 5.1. Required Fields
 
-Required field phải xuất hiện để construct hợp lệ. Nếu field chỉ bắt buộc khi field khác được bật, cần ghi điều kiện đó.
+A required field must appear for the construct to be valid. If a field is only required when another field is enabled, document that condition.
 
-Ví dụ:
+Example:
 
 ~~~text
 tls.enabled = true
 ~~~
 
-Khi TLS được bật, certificate reference có thể trở thành bắt buộc ở server-side configuration.
+When TLS is enabled, a certificate reference may become mandatory in server-side configuration.
 
-### 5.2. Optional field
+### 5.2. Optional Fields
 
-Optional field có thể bỏ qua. Reference cần giải thích hành vi khi không khai báo.
+An optional field may be omitted. The reference must explain the behavior when omitted.
 
-### 5.3. Default value
+### 5.3. Default Values
 
-Default cần ghi chính xác và phân biệt:
+Defaults must be stated accurately and distinguish between:
 
-- Default do language specification quy định.
-- Default do compiler cung cấp.
-- Default phụ thuộc environment.
-- Default được resolve tại runtime.
+- Defaults specified by the language specification.
+- Defaults supplied by the compiler.
+- Environment-dependent defaults.
+- Defaults resolved at runtime.
 
-Không nên mô tả một giá trị là default nếu thực tế nó đến từ environment variable hoặc host application.
+Do not describe a value as a default if it actually comes from an environment variable or host application.
 
-### 5.4. Nullable field
+### 5.4. Nullable Fields
 
-Nullable nghĩa là field có thể nhận null. Optional nghĩa là field có thể không xuất hiện. Hai khái niệm này không giống nhau và cần được mô tả riêng.
+Nullable means a field can accept null. Optional means a field can be omitted. These two concepts are not the same and must be documented separately.
 
-### 5.5. Field alias
+### 5.5. Field Aliases
 
-Nếu DSL hỗ trợ alias hoặc tên legacy, cần nêu alias nào được chấp nhận và quy tắc ưu tiên khi nhiều tên cùng xuất hiện.
+If the DSL supports aliases or legacy names, state which aliases are accepted and the precedence rule when multiple names appear together.
 
-### 5.6. Unknown field
+### 5.6. Unknown Fields
 
-Reference nên nói rõ compiler xử lý field không biết như thế nào: báo lỗi, warning, bỏ qua hay chuyển cho extension. Với cấu hình an toàn, fail-fast thường giúp phát hiện typo.
+The reference should clarify how the compiler handles unknown fields: error, warning, ignore, or pass to an extension. For safe configuration, fail-fast behavior usually helps catch typos.
 
-## 6. Type reference
+## 6. Type Reference
 
-Type reference mô tả loại giá trị mà DSL hỗ trợ và cách các type tương tác.
+The type reference describes the kinds of values supported by the DSL and how types interact.
 
-### 6.1. Primitive types
+### 6.1. Primitive Types
 
-Các type thường gặp:
+Common types:
 
 - Boolean.
 - Integer.
-- Decimal hoặc floating-point.
+- Decimal or floating-point.
 - String.
-- Character nếu ngôn ngữ hỗ trợ.
-- Null hoặc Unit/Void.
+- Character if supported by the language.
+- Null or Unit/Void.
 
-### 6.2. Collection types
+### 6.2. Collection Types
 
-Array, list, set và map có thể có semantics khác nhau về thứ tự, duplicate và mutability.
+Arrays, lists, sets, and maps may have different semantics regarding ordering, duplicates, and mutability.
 
-### 6.3. Domain types
+### 6.3. Domain Types
 
-DSL chuyên biệt có thể định nghĩa type như Money, Duration, Endpoint, Path, Date, Timestamp, ResourceId hoặc RiskLevel.
+A specialized DSL may define types such as Money, Duration, Endpoint, Path, Date, Timestamp, ResourceId, or RiskLevel.
 
-### 6.4. Generic type
+### 6.4. Generic Types
 
-Nếu DSL hỗ trợ generic, reference cần giải thích type parameter, constraint và type inference.
+If the DSL supports generics, the reference must explain type parameters, constraints, and type inference.
 
-### 6.5. Union và optional type
+### 6.5. Union and Optional Types
 
-Một type có thể cho phép nhiều biến thể hoặc biểu diễn giá trị có thể vắng mặt. Cần nêu cách pattern matching hoặc kiểm tra nullability.
+A type may allow multiple variants or represent a value that can be absent. State how pattern matching or nullability checks work.
 
-### 6.6. Type conversion
+### 6.6. Type Conversion
 
-Mô tả conversion implicit và explicit, thứ tự ưu tiên overload và trường hợp conversion thất bại.
+Describe implicit and explicit conversions, overload resolution precedence, and cases where conversion fails.
 
-### 6.7. Equality và ordering
+### 6.7. Equality and Ordering
 
-Reference cần giải thích phép so sánh theo type. Ví dụ equality của string, date và domain object có thể có semantics khác nhau.
+The reference must explain comparisons by type. For example, equality for strings, dates, and domain objects may have different semantics.
 
 ### 6.8. Serialization
 
-Nếu type có thể được lưu hoặc truyền qua host API, cần mô tả representation khi serialize, timezone, precision và format.
+If a type can be persisted or transmitted through a host API, describe its serialized representation, timezone, precision, and format.
 
-## 7. Literal reference
+## 7. Literal Reference
 
-Literal là cách viết trực tiếp một giá trị trong source DSL.
+A literal is a way of writing a value directly in DSL source.
 
-### 7.1. String literal
+### 7.1. String Literals
 
 ~~~text
 name = "catalog"
 ~~~
 
-Reference cần mô tả quote style, escape sequence, multiline string và encoding.
+The reference must describe quote styles, escape sequences, multiline strings, and encoding.
 
-### 7.2. Numeric literal
+### 7.2. Numeric Literals
 
 ~~~text
 retryCount = 3
 ratio = 0.75
 ~~~
 
-Cần nêu range, precision, exponent notation và cách xử lý overflow.
+State range, precision, exponent notation, and overflow handling.
 
-### 7.3. Boolean và null
+### 7.3. Boolean and Null
 
 ~~~text
 enabled = true
 fallback = null
 ~~~
 
-Quy định casing và context hợp lệ của literal.
+Specify casing and valid contexts for literals.
 
-### 7.4. Duration literal
+### 7.4. Duration Literals
 
 ~~~text
 timeout = 250ms
 interval = 5s
 ~~~
 
-Cần ghi đơn vị hỗ trợ, cách làm tròn và giới hạn giá trị.
+List supported units, rounding behavior, and value limits.
 
-### 7.5. Date và time literal
+### 7.5. Date and Time Literals
 
-Mô tả format, timezone, calendar system và cách xử lý giá trị không hợp lệ hoặc daylight saving time.
+Describe format, timezone, calendar system, and how invalid values or daylight saving time are handled.
 
-### 7.6. Path và endpoint literal
+### 7.6. Path and Endpoint Literals
 
-Nếu DSL có type chuyên biệt, cần giải thích cách chuẩn hóa path, URL encoding và relative path resolution.
+If the DSL has specialized types, explain path normalization, URL encoding, and relative path resolution.
 
-## 8. Operator reference
+## 8. Operator Reference
 
-Operator reference giải thích phép toán có thể sử dụng trong expression.
+The operator reference explains operations that can be used in expressions.
 
-### 8.1. Arithmetic operators
+### 8.1. Arithmetic Operators
 
-| Operator | Ý nghĩa |
+| Operator | Meaning |
 |---|---|
-| + | Cộng hoặc nối chuỗi tùy type |
-| - | Trừ |
-| * | Nhân |
-| / | Chia |
-| % | Chia lấy dư nếu được hỗ trợ |
+| + | Addition or string concatenation depending on type |
+| - | Subtraction |
+| * | Multiplication |
+| / | Division |
+| % | Modulo if supported |
 
-### 8.2. Comparison operators
+### 8.2. Comparison Operators
 
 ~~~text
 ==  !=  <  <=  >  >=
 ~~~
 
-Mô tả type compatibility và cách xử lý null hoặc incomparable value.
+Describe type compatibility and how null or incomparable values are handled.
 
-### 8.3. Logical operators
+### 8.3. Logical Operators
 
 ~~~text
 and
@@ -391,77 +391,77 @@ or
 not
 ~~~
 
-Nêu short-circuit semantics, precedence và evaluation order.
+State short-circuit semantics, precedence, and evaluation order.
 
-### 8.4. Membership operators
+### 8.4. Membership Operators
 
 ~~~text
 country in allowedCountries
 ~~~
 
-Giải thích type của collection, equality semantics và độ phức tạp nếu phụ thuộc cấu trúc dữ liệu.
+Explain the collection type, equality semantics, and complexity if dependent on the data structure.
 
-### 8.5. Null-coalescing và optional access
+### 8.5. Null-Coalescing and Optional Access
 
-Nếu DSL hỗ trợ, giải thích cách fallback hoặc truy cập an toàn vào field có thể null.
+If supported by the DSL, explain fallback behavior or safe access on potentially null fields.
 
-### 8.6. Precedence table
+### 8.6. Precedence Table
 
-Reference nên có bảng precedence từ cao xuống thấp và nêu associativity. Điều này tránh người đọc đoán thứ tự đánh giá.
+The reference should include a precedence table from highest to lowest and state associativity. This avoids readers guessing evaluation order.
 
-## 9. Function và built-in API reference
+## 9. Function and Built-in API Reference
 
-Mỗi function nên có signature và semantics rõ ràng.
+Each function should have a clear signature and semantics.
 
-Ví dụ:
+Example:
 
 ~~~text
 parseDate(value: String, format: String = "ISO") -> Date
 ~~~
 
-Thông tin cần mô tả:
+Information to document:
 
-- Tên function.
+- Function name.
 - Signature.
-- Parameter và type.
-- Required/optional parameter.
-- Default argument.
+- Parameters and types.
+- Required/optional parameters.
+- Default arguments.
 - Return type.
-- Side effect.
-- Exception hoặc error result.
-- Thread-safety nếu có liên quan.
-- Version introduced và deprecation.
+- Side effects.
+- Exceptions or error results.
+- Thread safety if relevant.
+- Version introduced and deprecation.
 - Example.
 
-### 9.1. Overload
+### 9.1. Overloads
 
-Nếu một tên function có nhiều overload, cần trình bày cách compiler chọn overload và xử lý ambiguity.
+If a function name has multiple overloads, explain how the compiler selects an overload and handles ambiguity.
 
-### 9.2. Named argument
+### 9.2. Named Arguments
 
-Nếu function hỗ trợ named argument, nêu quy tắc casing, thứ tự và cách kết hợp với positional argument.
+If a function supports named arguments, state casing rules, ordering, and how they combine with positional arguments.
 
-### 9.3. Variadic parameter
+### 9.3. Variadic Parameters
 
-Mô tả function nhận số lượng argument thay đổi và cách type được suy ra.
+Describe functions accepting a variable number of arguments and how types are inferred.
 
-### 9.4. Side effect
+### 9.4. Side Effects
 
-Function có thể thuần hoặc có side effect. Reference nên ghi rõ function có đọc state, ghi dữ liệu, gọi network, tạo file hoặc thay đổi môi trường hay không.
+A function may be pure or have side effects. The reference should explicitly note whether the function reads state, writes data, makes network calls, creates files, or mutates the environment.
 
-### 9.5. Error behavior
+### 9.5. Error Behavior
 
-Nêu function throw exception, trả error value, trả null hay tạo diagnostic. Người dùng cần biết lỗi được truyền lên caller thế nào.
+State whether the function throws an exception, returns an error value, returns null, or produces a diagnostic. Users need to know how errors propagate to callers.
 
-### 9.6. Complexity note
+### 9.6. Complexity Notes
 
-Nếu có ích, nêu complexity hoặc đặc tính hiệu năng quan trọng. Ví dụ lookup trong set thường khác scan list. Không nên đưa cam kết hiệu năng tuyệt đối nếu implementation không bảo đảm.
+Where helpful, note complexity or important performance characteristics. For example, lookup in a set differs from scanning a list. Do not make absolute performance guarantees unless the implementation ensures them.
 
-## 10. Standard library reference
+## 10. Standard Library Reference
 
-Standard library là tập hợp module, function, type và constant có sẵn cho mọi hoặc phần lớn chương trình DSL.
+The standard library is the collection of modules, functions, types, and constants available to all or most DSL programs.
 
-### 10.1. Module organization
+### 10.1. Module Organization
 
 ~~~text
 std
@@ -476,66 +476,66 @@ std
 └── security
 ~~~
 
-### 10.2. Collection functions
+### 10.2. Collection Functions
 
-Mô tả map, filter, reduce, sort, groupBy, distinct và các thao tác collection khác.
+Describe map, filter, reduce, sort, groupBy, distinct, and other collection operations.
 
-### 10.3. String functions
+### 10.3. String Functions
 
-Mô tả trim, split, join, replace, match, format và quy tắc Unicode.
+Describe trim, split, join, replace, match, format, and Unicode rules.
 
-### 10.4. Date/time functions
+### 10.4. Date/Time Functions
 
-Giải thích timezone, instant, local date/time, parsing và formatting.
+Explain timezones, instants, local date/time, parsing, and formatting.
 
-### 10.5. JSON và serialization
+### 10.5. JSON and Serialization
 
-Mô tả parse, serialize, schema validation và cách biểu diễn null, number, object.
+Describe parsing, serialization, schema validation, and representation of null, numbers, and objects.
 
-### 10.6. I/O library
+### 10.6. I/O Library
 
-Nếu có API file hoặc network, cần nêu quyền cần thiết, blocking/asynchronous behavior, timeout và error semantics.
+If file or network APIs exist, state required permissions, blocking/asynchronous behavior, timeouts, and error semantics.
 
-### 10.7. Security-sensitive API
+### 10.7. Security-Sensitive APIs
 
-Các API liên quan credential, cryptography hoặc access control cần ghi rõ trust assumptions và giới hạn sử dụng.
+APIs involving credentials, cryptography, or access control must document trust assumptions and usage limits.
 
-## 11. Module, import và namespace
+## 11. Modules, Imports, and Namespaces
 
-Reference cần giải thích cách tổ chức DSL program thành module và cách dùng thành phần từ module khác.
+The reference needs to explain how DSL programs are organized into modules and how components from other modules are used.
 
-### 11.1. Import syntax
+### 11.1. Import Syntax
 
 ~~~text
 import std.collections
 import com.example.catalog as catalog
 ~~~
 
-### 11.2. Namespace
+### 11.2. Namespaces
 
-Namespace tránh trùng tên giữa module hoặc library. Cần nêu quy tắc resolve tên và alias.
+Namespaces avoid name collisions across modules or libraries. State name resolution and alias rules.
 
 ### 11.3. Visibility
 
-Một symbol có thể public, module-private hoặc internal. Reference cần ghi phạm vi truy cập.
+A symbol may be public, module-private, or internal. The reference must specify access scope.
 
-### 11.4. Version constraint
+### 11.4. Version Constraints
 
-Import package có thể pin version hoặc dùng version range. Cần giải thích dependency resolution và lockfile behavior.
+Package imports may pin a version or use a version range. Explain dependency resolution and lockfile behavior.
 
-### 11.5. Cyclic import
+### 11.5. Cyclic Imports
 
-Nêu DSL có cho phép circular import hay không và compiler xử lý thế nào.
+State whether the DSL allows circular imports and how the compiler handles them.
 
-### 11.6. Module initialization
+### 11.6. Module Initialization
 
-Nếu module có initialization side effect, cần mô tả thời điểm chạy, thứ tự và quy tắc chạy một lần hay mỗi lần import.
+If a module has initialization side effects, describe when it runs, in what order, and whether it runs once or per import.
 
-## 12. Annotation và metadata reference
+## 12. Annotation and Metadata Reference
 
-Annotation hoặc metadata block bổ sung thông tin cho construct mà không nhất thiết thay đổi cấu trúc cú pháp chính.
+Annotations or metadata blocks attach additional information to a construct without necessarily changing its core syntactic structure.
 
-Ví dụ:
+Example:
 
 ~~~text
 @deprecated(since = "2.3", replacement = "newRoute")
@@ -544,77 +544,77 @@ route "/legacy" {
 }
 ~~~
 
-### 12.1. Target
+### 12.1. Targets
 
-Annotation có thể áp dụng cho declaration, field, function, parameter hoặc module. Reference cần liệt kê target hợp lệ.
+Annotations may apply to declarations, fields, functions, parameters, or modules. The reference must list valid targets.
 
-### 12.2. Parameter
+### 12.2. Parameters
 
-Mô tả tên, type, required condition và default của từng annotation parameter.
+Describe the name, type, required condition, and default of each annotation parameter.
 
 ### 12.3. Retention
 
-Metadata có thể tồn tại trong source, compiled artifact hoặc runtime. Cần nói rõ phase mà annotation còn hiệu lực.
+Metadata may exist in source, compiled artifacts, or runtime. Clearly state the phases in which the annotation remains effective.
 
 ### 12.4. Repeatability
 
-Nêu một annotation có thể xuất hiện nhiều lần trên cùng construct hay không.
+State whether an annotation may appear multiple times on the same construct.
 
-### 12.5. Custom annotation
+### 12.5. Custom Annotations
 
-Nếu extension được phép đăng ký annotation mới, cần mô tả namespace, validation và cách tránh xung đột.
+If extensions are allowed to register new annotations, describe namespaces, validation, and how to avoid conflicts.
 
-## 13. Runtime semantics reference
+## 13. Runtime Semantics Reference
 
-Syntax chỉ cho biết chương trình được viết thế nào. Semantics giải thích chương trình được hiểu và thực thi ra sao.
+Syntax only shows how a program is written. Semantics explains how the program is interpreted and executed.
 
-### 13.1. Evaluation order
+### 13.1. Evaluation Order
 
-Mô tả thứ tự đánh giá operand, argument, block và expression. Nếu thứ tự không được bảo đảm, cần nói rõ để người viết không phụ thuộc vào một implementation cụ thể.
+Describe the evaluation order of operands, arguments, blocks, and expressions. If the order is not guaranteed, state this explicitly so authors do not rely on a specific implementation.
 
 ### 13.2. Scope
 
-Giải thích lexical scope, block scope, module scope và variable shadowing.
+Explain lexical scope, block scope, module scope, and variable shadowing.
 
 ### 13.3. State
 
-Mô tả mutable state, immutable binding, state persistence và lifetime.
+Describe mutable state, immutable bindings, state persistence, and lifetime.
 
-### 13.4. Error propagation
+### 13.4. Error Propagation
 
-Giải thích exception, error value, try/catch hoặc failure branch và cách error đi qua function boundary.
+Explain exceptions, error values, try/catch or failure branches, and how errors cross function boundaries.
 
-### 13.5. Transaction semantics
+### 13.5. Transaction Semantics
 
-Nếu DSL hỗ trợ transaction, nêu begin/commit/rollback, isolation level, nested transaction và hành vi khi lỗi.
+If the DSL supports transactions, state begin/commit/rollback, isolation levels, nested transactions, and behavior on error.
 
 ### 13.6. Concurrency
 
-Mô tả task, thread, async, shared state, cancellation và ordering guarantee.
+Describe tasks, threads, async, shared state, cancellation, and ordering guarantees.
 
-### 13.7. Resource lifetime
+### 13.7. Resource Lifetime
 
-Nêu thời điểm mở/đóng connection, stream, file, transaction hoặc execution context.
+State when connections, streams, files, transactions, or execution contexts are opened and closed.
 
 ### 13.8. Determinism
 
-Nếu runtime có random, clock, environment hoặc external call, cần nêu điều kiện để kết quả tái lập.
+If the runtime has randomness, clocks, environment access, or external calls, state the conditions required for reproducible results.
 
-## 14. Configuration reference
+## 14. Configuration Reference
 
-Một DSL cấu hình có thể có nhiều option ảnh hưởng compiler, runtime hoặc deployment.
+A configuration DSL may have many options affecting the compiler, runtime, or deployment.
 
-### 14.1. Configuration key
+### 14.1. Configuration Keys
 
-Mỗi key cần mô tả type, default, required, scope và source precedence.
+Each key must describe its type, default, required status, scope, and source precedence.
 
-### 14.2. Configuration scope
+### 14.2. Configuration Scope
 
-Option có thể ở global, project, module, task, environment hoặc request scope. Cần nêu phạm vi và inheritance.
+Options may be at global, project, module, task, environment, or request scope. State scope and inheritance.
 
 ### 14.3. Precedence
 
-Nếu giá trị đến từ nhiều nguồn, reference cần ghi thứ tự ưu tiên.
+If values come from multiple sources, the reference must document the precedence order.
 
 ~~~text
 Default
@@ -623,35 +623,35 @@ Default
   < Runtime override
 ~~~
 
-Thứ tự thực tế phải khớp implementation.
+The actual order must match the implementation.
 
-### 14.4. Environment variable
+### 14.4. Environment Variables
 
-Nêu tên biến, format, type conversion và hành vi khi thiếu hoặc sai.
+State variable names, format, type conversion, and behavior when missing or invalid.
 
-### 14.5. Secret reference
+### 14.5. Secret References
 
-Giải thích cách khai báo reference, quyền cần thiết, rotation và redaction. Không đưa secret thật vào ví dụ.
+Explain how references are declared, required permissions, rotation, and redaction. Do not include real secrets in examples.
 
-### 14.6. Deprecated option
+### 14.6. Deprecated Options
 
-Ghi version bị deprecated, replacement và thời điểm dự kiến bị loại bỏ nếu đã được công bố.
+Record the deprecated version, replacement, and planned removal timeline if announced.
 
-## 15. Error và diagnostics reference
+## 15. Error and Diagnostics Reference
 
-Tài liệu tham chiếu lỗi giúp người dùng hiểu nguyên nhân và cách xử lý.
+An error reference helps users understand root causes and how to resolve them.
 
-Một error entry nên có:
+An error entry should include:
 
 - Error code.
-- Message hoặc message pattern.
-- Phase phát sinh.
-- Điều kiện gây lỗi.
-- Source location nếu có.
-- Cách khắc phục.
-- Có thể retry hay không.
+- Message or message pattern.
+- Phase where it occurs.
+- Triggering condition.
+- Source location if available.
+- Resolution steps.
+- Whether it is retryable.
 
-Ví dụ:
+Example:
 
 ~~~text
 DSL-E1024: Unknown property 'timeOut'
@@ -663,39 +663,39 @@ Resolution:
 Use the documented property 'timeout'.
 ~~~
 
-### 15.1. Parse error
+### 15.1. Parse Errors
 
-Lỗi cú pháp như thiếu dấu ngoặc, token không hợp lệ hoặc expression không hoàn chỉnh.
+Syntax errors such as missing braces, invalid tokens, or incomplete expressions.
 
-### 15.2. Type error
+### 15.2. Type Errors
 
-Lỗi do giá trị không tương thích type hoặc không resolve được overload.
+Errors caused by type-incompatible values or unresolvable overloads.
 
-### 15.3. Semantic error
+### 15.3. Semantic Errors
 
-Lỗi do construct dùng sai context, trùng identifier hoặc vi phạm constraint.
+Errors caused by constructs used in invalid contexts, duplicate identifiers, or constraint violations.
 
-### 15.4. Runtime error
+### 15.4. Runtime Errors
 
-Lỗi xảy ra trong lúc thực thi như timeout, missing resource hoặc host API failure.
+Errors occurring during execution such as timeouts, missing resources, or host API failures.
 
-### 15.5. Warning
+### 15.5. Warnings
 
-Warning báo hành vi rủi ro, deprecated API hoặc cấu hình đáng ngờ nhưng không nhất thiết chặn compile.
+Warnings report risky behavior, deprecated APIs, or suspicious configuration, though they do not necessarily block compilation.
 
-### 15.6. Diagnostic stability
+### 15.6. Diagnostic Stability
 
-Nếu error code được dùng trong IDE hoặc automation, cần quản lý tính ổn định và compatibility giữa version.
+If error codes are used in IDEs or automation, manage stability and compatibility across versions.
 
-## 16. Ví dụ reference có cấu trúc
+## 16. Structured Reference Example
 
-Ví dụ mục tài liệu cho construct endpoint:
+Example documentation entry for the endpoint construct:
 
 ### endpoint
 
-**Mục đích:** Khai báo địa chỉ kết nối đến một service.
+**Purpose:** Declares the connection address to a service.
 
-**Context:** Có thể xuất hiện trong client hoặc connector block.
+**Context:** Can appear inside a client or connector block.
 
 **Syntax:**
 
@@ -710,19 +710,19 @@ endpoint <name> {
 
 **Fields:**
 
-| Field | Type | Required | Default | Mô tả |
+| Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| scheme | String | Có | — | Protocol scheme |
-| hostname | String | Có | — | DNS name hoặc host literal |
-| port | Integer | Không | Theo scheme | Port kết nối |
-| basePath | String | Không | / | Prefix của resource path |
+| scheme | String | Yes | — | Protocol scheme |
+| hostname | String | Yes | — | DNS name or host literal |
+| port | Integer | No | Based on scheme | Connection port |
+| basePath | String | No | / | Resource path prefix |
 
 **Constraints:**
 
-- Scheme phải thuộc tập protocol được hỗ trợ.
-- Port phải nằm trong khoảng hợp lệ.
-- Hostname không được chứa user credential.
-- basePath phải là path hợp lệ.
+- Scheme must belong to the supported protocol set.
+- Port must be within the valid range.
+- Hostname must not contain user credentials.
+- basePath must be a valid path.
 
 **Example:**
 
@@ -735,17 +735,17 @@ endpoint "catalog" {
 }
 ~~~
 
-**Runtime behavior:** Runtime resolve endpoint thành client target. DNS lookup và connection được thực hiện theo connection policy của client.
+**Runtime behavior:** The runtime resolves the endpoint into a client target. DNS lookup and connection follow the client's connection policy.
 
-Đây là ví dụ minh họa về cách trình bày, không phải syntax bắt buộc của mọi DSL.
+This is an illustrative example of presentation layout, not mandatory syntax for all DSLs.
 
-## 17. Versioning tài liệu tham chiếu
+## 17. Versioning Reference Documentation
 
-DSL thay đổi theo thời gian. Reference documentation cần cho người đọc biết nội dung nào áp dụng cho compiler hoặc runtime version nào.
+DSLs change over time. Reference documentation must let readers know which content applies to which compiler or runtime version.
 
-### 17.1. Version selector
+### 17.1. Version Selector
 
-Website documentation có thể cung cấp bộ chọn version:
+A documentation website can provide a version selector:
 
 ~~~text
 Documentation
@@ -757,40 +757,40 @@ Documentation
 
 ### 17.2. Since
 
-Ghi version đầu tiên hỗ trợ construct hoặc field.
+Record the first version supporting a construct or field.
 
 ### 17.3. Deprecated
 
-Ghi version đánh dấu deprecated, lý do, replacement và migration path.
+Record the version marked deprecated, rationale, replacement, and migration path.
 
 ### 17.4. Removed
 
-Ghi version loại bỏ và cách chuyển đổi cho người dùng còn sử dụng construct cũ.
+Record the version removed and migration guidance for users still using the old construct.
 
-### 17.5. Compatibility matrix
+### 17.5. Compatibility Matrix
 
-Một bảng có thể chỉ rõ compiler, runtime, plugin và module version tương thích.
+A table can specify compatible compiler, runtime, plugin, and module versions.
 
-### 17.6. Language version
+### 17.6. Language Version
 
-Compiler version và language version có thể khác nhau. Nếu người dùng có thể chọn language version, reference cần nói rõ feature nào thuộc language version nào.
+The compiler version and language version may differ. If users can choose the language version, the reference must clearly state which features belong to which language version.
 
-## 18. Deprecation và migration reference
+## 18. Deprecation and Migration Reference
 
-Deprecation là tín hiệu API hoặc syntax vẫn còn dùng được nhưng không nên xuất hiện trong code mới.
+Deprecation signals that an API or syntax still works but should not appear in new code.
 
-### 18.1. Deprecation notice
+### 18.1. Deprecation Notice
 
-Một notice tốt gồm:
+A good notice includes:
 
-- Tên construct cũ.
-- Version bắt đầu deprecated.
-- Lý do.
-- Construct thay thế.
-- Ví dụ trước/sau.
-- Version dự kiến removal nếu đã xác định.
+- Name of the old construct.
+- Version when deprecation began.
+- Reason.
+- Replacement construct.
+- Before/after example.
+- Planned removal version if determined.
 
-### 18.2. Migration example
+### 18.2. Migration Example
 
 ~~~text
 Old:
@@ -804,49 +804,49 @@ endpoint {
 }
 ~~~
 
-### 18.3. Automated migration
+### 18.3. Automated Migration
 
-Nếu có migration tool, reference cần ghi điều kiện áp dụng, thay đổi tự động và trường hợp cần sửa thủ công.
+If a migration tool exists, the reference must document applicability conditions, automated changes, and cases requiring manual edits.
 
-### 18.4. Compatibility mode
+### 18.4. Compatibility Mode
 
-Compiler có thể cung cấp compatibility mode để tiếp tục đọc syntax cũ trong thời gian chuyển đổi. Cần nêu phạm vi và thời hạn của mode này.
+The compiler may provide a compatibility mode to continue reading legacy syntax during transition. State the scope and timeline of this mode.
 
-## 19. Cross-reference và navigation
+## 19. Cross-References and Navigation
 
-Reference documentation có nhiều khái niệm liên kết. Navigation tốt giúp người đọc đi từ construct đến type, function và semantics liên quan.
+Reference documentation contains many interconnected concepts. Good navigation helps readers move from a construct to related types, functions, and semantics.
 
-### 19.1. Link theo khái niệm
+### 19.1. Conceptual Links
 
-Từ field timeout có thể liên kết đến Duration type và timeout policy.
+From the timeout field, link to the Duration type and timeout policy.
 
-### 19.2. See also
+### 19.2. See Also
 
-Mỗi mục có thể có phần See also trỏ đến construct liên quan, nhưng chỉ nên liên kết khi có ích.
+Each entry may have a See also section pointing to related constructs, but should only link when genuinely useful.
 
-### 19.3. Breadcrumb
+### 19.3. Breadcrumbs
 
-Breadcrumb thể hiện vị trí trong cấu trúc tài liệu, ví dụ Language Reference / Networking / Endpoint.
+Breadcrumbs show the position in the documentation hierarchy, for example Language Reference / Networking / Endpoint.
 
 ### 19.4. Search
 
-Search cần index keyword, alias, error code, type và tên field. Tìm kiếm không nên chỉ dựa trên tiêu đề trang.
+Search should index keywords, aliases, error codes, types, and field names. Search should not rely solely on page titles.
 
-### 19.5. Stable URL
+### 19.5. Stable URLs
 
-URL reference nên ổn định qua các lần chỉnh sửa. Nếu đổi slug, cần redirect hoặc mapping để link cũ không bị hỏng.
+Reference URLs should remain stable across edits. If a slug changes, add redirects or mappings so old links do not break.
 
-### 19.6. Anchor
+### 19.6. Anchors
 
-Heading và field anchor giúp liên kết trực tiếp đến một phần nhỏ của trang. Anchor nên ổn định và dễ đoán.
+Heading and field anchors allow linking directly to a small section of a page. Anchors should be stable and predictable.
 
-## 20. Tài liệu tham chiếu được sinh tự động
+## 20. Auto-Generated Reference Documentation
 
-Một phần reference có thể được sinh từ source metadata hoặc compiler schema.
+Part of a reference can be generated from source metadata or compiler schemas.
 
-### 20.1. Source of truth
+### 20.1. Source of Truth
 
-Có thể lưu metadata trong annotation, schema definition hoặc declarative registry:
+Metadata can be stored in annotations, schema definitions, or declarative registries:
 
 ~~~text
 @reference(
@@ -857,63 +857,63 @@ Có thể lưu metadata trong annotation, schema definition hoặc declarative r
 property timeout: Duration
 ~~~
 
-Generator đọc metadata để tạo bảng field, type và version.
+The generator reads metadata to produce field, type, and version tables.
 
-### 20.2. Generated grammar
+### 20.2. Generated Grammar
 
-Nếu parser có grammar machine-readable, có thể sinh syntax reference từ grammar để giảm sai lệch.
+If the parser has a machine-readable grammar, syntax reference can be generated from the grammar to reduce drift.
 
-### 20.3. API documentation generator
+### 20.3. API Documentation Generator
 
-Function signature, parameter type và return type có thể được lấy từ symbol metadata hoặc API descriptor.
+Function signatures, parameter types, and return types can be extracted from symbol metadata or API descriptors.
 
-### 20.4. Generated reference không đủ
+### 20.4. Generated Reference Is Not Enough
 
-Metadata có thể mô tả field nhưng không diễn giải lý do, semantics phức tạp hoặc ví dụ thực tế. Nên kết hợp nội dung biên tập với phần tự động sinh.
+Metadata can describe fields but cannot explain rationale, complex semantics, or real-world examples. Combine authored editorial content with auto-generated sections.
 
-### 20.5. Generated output review
+### 20.5. Reviewing Generated Output
 
-Generated documentation vẫn cần kiểm tra link, format, version mapping và tính dễ đọc. Generator sai có thể nhân bản lỗi trên toàn bộ tài liệu.
+Generated documentation still needs checks for links, formatting, version mapping, and readability. A buggy generator can replicate errors across the entire documentation set.
 
-## 21. Documentation as code
+## 21. Documentation as Code
 
-Documentation as code là cách quản lý tài liệu trong cùng quy trình version control và review với source code.
+Documentation as code is the practice of managing documentation in the same version control and review workflow as source code.
 
-### 21.1. Source control
+### 21.1. Source Control
 
-Reference source được commit cùng repository hoặc repository tài liệu. Thay đổi semantics và thay đổi reference có thể được review trong cùng pull request.
+Reference source is committed in the same repository or a documentation repository. Changes to semantics and reference updates can be reviewed in the same pull request.
 
 ### 21.2. Review
 
-Reviewer kiểm tra syntax, semantics, examples và compatibility. Người hiểu compiler/runtime nên xác nhận mô tả hành vi.
+Reviewers verify syntax, semantics, examples, and compatibility. Someone who understands the compiler/runtime should confirm behavior descriptions.
 
-### 21.3. Build documentation
+### 21.3. Building Documentation
 
-Pipeline có thể render Markdown, kiểm tra link, validate code sample và tạo site.
+A pipeline can render Markdown, check links, validate code samples, and build the site.
 
 ### 21.4. Preview
 
-Pull request có thể tạo preview để reviewer xem bố cục, navigation và code formatting trước khi publish.
+Pull requests can generate previews so reviewers can inspect layout, navigation, and code formatting before publishing.
 
-### 21.5. Release synchronization
+### 21.5. Release Synchronization
 
-Reference version nên được phát hành cùng language/compiler release tương ứng. Tránh cập nhật current docs trước khi feature có mặt trong release.
+Reference versions should be released alongside the corresponding language/compiler release. Avoid updating current docs before the feature exists in a release.
 
-## 22. Code examples trong reference
+## 22. Code Examples in References
 
-Code example là một phần quan trọng của reference vì nó cho thấy syntax trong ngữ cảnh cụ thể.
+Code examples are an essential part of a reference because they show syntax in a concrete context.
 
-### 22.1. Minimal example
+### 22.1. Minimal Examples
 
-Ví dụ nhỏ giúp người đọc tập trung vào construct đang tra cứu.
+Small examples help readers focus on the construct being looked up.
 
-### 22.2. Complete example
+### 22.2. Complete Examples
 
-Một số construct cần context đầy đủ để hiểu. Khi đó cung cấp một ví dụ complete nhưng vẫn giới hạn phạm vi.
+Some constructs require full context to understand. In those cases, provide a complete example while still keeping scope bounded.
 
-### 22.3. Expected output
+### 22.3. Expected Output
 
-Nếu runtime output có ý nghĩa, hiển thị output hoặc kết quả tương ứng.
+When runtime output is meaningful, show the corresponding output or result.
 
 ~~~text
 Input:
@@ -923,197 +923,197 @@ Output:
 10
 ~~~
 
-### 22.4. Runnable examples
+### 22.4. Runnable Examples
 
-Ví dụ nên được chạy tự động nếu có thể. Một example compile được không nhất thiết chứng minh semantics được mô tả đầy đủ, nhưng giúp phát hiện syntax lỗi thời.
+Examples should be executed automatically when possible. A compiling example does not prove semantics are fully described, but it catches outdated syntax.
 
-### 22.5. Negative example
+### 22.5. Negative Examples
 
-Có thể đưa ví dụ không hợp lệ cùng diagnostic mong đợi để làm rõ constraint.
+Invalid examples can be shown alongside expected diagnostics to clarify constraints.
 
-### 22.6. Placeholder
+### 22.6. Placeholders
 
-Giá trị placeholder cần được đánh dấu rõ và không khiến người đọc nhầm là credential hoặc endpoint thật.
+Placeholder values should be clearly marked and must not mislead readers into thinking they are real credentials or endpoints.
 
-### 22.7. Example version
+### 22.7. Example Versions
 
-Ví dụ phải tương thích với version reference. Nếu syntax chỉ có từ version mới, cần gắn version note.
+Examples must match the reference version. If syntax only exists from a newer version onward, attach a version note.
 
-## 23. Accessibility và readability
+## 23. Accessibility and Readability
 
-Reference thường dài và được dùng trong lúc lập trình. Cấu trúc dễ quét giúp giảm thời gian tìm thông tin.
+References are often long and consulted during coding. A scannable structure reduces lookup time.
 
 ### 23.1. Headings
 
-Dùng heading mô tả nội dung cụ thể, không dùng tiêu đề chung như Miscellaneous cho các khái niệm khác nhau.
+Use descriptive headings for specific topics rather than generic titles like Miscellaneous for unrelated concepts.
 
 ### 23.2. Tables
 
-Bảng phù hợp với field, type, default và compatibility. Nội dung dài hoặc semantics phức tạp nên được giải thích ở đoạn riêng thay vì nhồi vào ô.
+Tables work well for fields, types, defaults, and compatibility. Long explanations or complex semantics should be explained in separate paragraphs rather than crammed into table cells.
 
-### 23.3. Code formatting
+### 23.3. Code Formatting
 
-Dùng code block cho syntax, signature và output. Giữ indentation nhất quán và phân biệt source với output.
+Use code blocks for syntax, signatures, and output. Maintain consistent indentation and distinguish source from output.
 
 ### 23.4. Language
 
-Dùng câu ngắn, thuật ngữ nhất quán và giải thích abbreviation ở lần xuất hiện đầu.
+Use short sentences, consistent terminology, and define abbreviations on first appearance.
 
-### 23.5. Responsive layout
+### 23.5. Responsive Layout
 
-Bảng nhiều cột cần có cách hiển thị trên màn hình nhỏ. Không nên dùng bảng cho đoạn văn dài.
+Multi-column tables should remain readable on small screens. Avoid using tables for long prose paragraphs.
 
-### 23.6. Screen reader
+### 23.6. Screen Readers
 
-Heading hierarchy, link text và table header cần có ý nghĩa để người dùng screen reader điều hướng được.
+Heading hierarchy, link text, and table headers must be meaningful so screen reader users can navigate effectively.
 
-## 24. Localization và thuật ngữ
+## 24. Localization and Terminology
 
-DSL thường có keyword tiếng Anh nhưng tài liệu có thể được dịch sang nhiều ngôn ngữ.
+DSLs often have English keywords while documentation may be translated into multiple languages.
 
-### 24.1. Giữ nguyên keyword
+### 24.1. Preserve Keywords
 
-Keyword, identifier, type name và API symbol nên giữ nguyên spelling chính thức. Phần giải thích có thể được dịch.
+Keywords, identifiers, type names, and API symbols should keep their official spelling. Explanations may be translated.
 
 ### 24.2. Glossary
 
-Duy trì glossary cho các thuật ngữ như scope, binding, evaluation, execution plan, host, runtime và module.
+Maintain a glossary for terms such as scope, binding, evaluation, execution plan, host, runtime, and module.
 
-### 24.3. Translation consistency
+### 24.3. Translation Consistency
 
-Một thuật ngữ nên được dịch nhất quán. Nếu có nhiều cách dịch, glossary cần ghi lựa chọn được sử dụng.
+A term should be translated consistently. If multiple translations exist, the glossary should document the chosen term.
 
-### 24.4. Locale-sensitive behavior
+### 24.4. Locale-Sensitive Behavior
 
-Nếu DSL xử lý number, date hoặc string theo locale, reference cần ghi rõ locale nào được dùng và default lấy từ đâu.
+If the DSL processes numbers, dates, or strings according to locale, the reference must clarify which locale is used and where the default comes from.
 
-### 24.5. Localized examples
+### 24.5. Localized Examples
 
-Ví dụ có thể dùng dữ liệu phù hợp với ngôn ngữ, nhưng syntax và output cần giữ chính xác theo DSL.
+Examples can use data appropriate to the language, but syntax and output must remain exact according to the DSL.
 
-## 25. Quality và maintenance của reference
+## 25. Reference Quality and Maintenance
 
-Reference có thể trở nên lỗi thời khi compiler, runtime hoặc standard library thay đổi.
+Reference documentation can become outdated as the compiler, runtime, or standard library evolves.
 
 ### 25.1. Accuracy
 
-Thông tin phải khớp implementation và specification. Không nên mô tả behavior dựa trên phỏng đoán.
+Information must match the implementation and specification. Do not describe behavior based on guesswork.
 
 ### 25.2. Completeness
 
-Các field public, operator, function và error code cần có mục tra cứu phù hợp.
+Public fields, operators, functions, and error codes need appropriate lookup entries.
 
 ### 25.3. Consistency
 
-Tên, type notation, default notation, version format và section structure cần thống nhất.
+Naming, type notation, default notation, version format, and section structure should be uniform.
 
 ### 25.4. Discoverability
 
-Người dùng phải tìm được mục từ tên construct, alias, error message hoặc concept.
+Users must be able to find entries by construct name, alias, error message, or concept.
 
 ### 25.5. Freshness
 
-Tài liệu cần được cập nhật cùng thay đổi API và language feature.
+Documentation must be updated alongside API and language feature changes.
 
-### 25.6. Broken links
+### 25.6. Broken Links
 
-Kiểm tra internal link, external link và anchor. External URL có thể thay đổi nên cần owner hoặc periodic check.
+Check internal links, external links, and anchors. External URLs can change, so assign an owner or run periodic checks.
 
 ### 25.7. Feedback
 
-Cho phép người đọc báo lỗi hoặc đề xuất cải thiện. Feedback cần được chuyển đến nơi có thể xử lý và theo dõi.
+Allow readers to report errors or suggest improvements. Feedback must be routed to where it can be triaged and tracked.
 
-## 26. Reference cho extension và plugin
+## 26. Reference for Extensions and Plugins
 
-DSL có thể cho phép extension bổ sung type, function, block hoặc provider.
+A DSL may allow extensions to add types, functions, blocks, or providers.
 
-### 26.1. Extension contract
+### 26.1. Extension Contracts
 
-Reference cần mô tả extension point, interface, lifecycle, capability và version compatibility.
+The reference must describe extension points, interfaces, lifecycle, capabilities, and version compatibility.
 
 ### 26.2. Registration
 
-Nêu cách đăng ký extension, namespace, identifier và thứ tự load nếu có ảnh hưởng.
+Explain how extensions are registered, namespaces, identifiers, and load order if it matters.
 
-### 26.3. Custom function
+### 26.3. Custom Functions
 
-Mô tả signature, type conversion, permission, exception và side effect.
+Describe signatures, type conversions, permissions, exceptions, and side effects.
 
-### 26.4. Custom type
+### 26.4. Custom Types
 
-Giải thích cách parse, validate, compare và serialize custom type.
+Explain how custom types are parsed, validated, compared, and serialized.
 
-### 26.5. Capability
+### 26.5. Capabilities
 
-Extension có thể cần quyền network, filesystem hoặc secret access. Reference nên ghi capability cần thiết và cách cấp.
+Extensions may require network, filesystem, or secret access permissions. The reference should document required capabilities and how they are granted.
 
 ### 26.6. Compatibility
 
-Nêu host runtime version, DSL language version và plugin API version được hỗ trợ.
+State supported host runtime versions, DSL language versions, and plugin API versions.
 
-## 27. Tích hợp reference với IDE và tooling
+## 27. Integrating References with IDEs and Tooling
 
-Reference có thể được sử dụng trực tiếp bởi IDE, language server và command-line tool.
+References can be consumed directly by IDEs, language servers, and command-line tools.
 
-### 27.1. Hover documentation
+### 27.1. Hover Documentation
 
-Khi hover keyword hoặc field, IDE có thể hiển thị description, type, default và link đến trang reference.
+When hovering over a keyword or field, the IDE can display the description, type, default, and a link to the reference page.
 
 ### 27.2. Completion
 
-Completion gợi ý construct hợp lệ trong context hiện tại. Metadata có thể cung cấp label, type và description.
+Completion suggests valid constructs in the current context. Metadata can supply labels, types, and descriptions.
 
-### 27.3. Diagnostics link
+### 27.3. Diagnostic Links
 
-Error message có thể dẫn đến mục reference giải thích cách sửa.
+Error messages can link to the reference entry explaining how to fix the issue.
 
-### 27.4. Schema-aware editor
+### 27.4. Schema-Aware Editors
 
-Configuration DSL có thể cung cấp schema để editor validate field, type và completion.
+Configuration DSLs can expose schemas so editors validate fields, types, and completions.
 
-### 27.5. Search integration
+### 27.5. Search Integration
 
-IDE search có thể tìm symbol trực tiếp trong reference hoặc mở trang theo symbol ID.
+IDE search can look up symbols directly in the reference or open pages by symbol ID.
 
-### 27.6. Offline reference
+### 27.6. Offline Reference
 
-Một số môi trường cần documentation offline. Có thể đóng gói reference versioned cùng SDK hoặc development kit.
+Some environments require offline documentation. Versioned references can be packaged with the SDK or development kit.
 
-## 28. Quy trình xây dựng bộ reference
+## 28. Process for Building a Reference Set
 
-Một quy trình có thể gồm:
+A process may include:
 
-1. Xác định audience và phạm vi DSL.
-2. Liệt kê public construct, type, function và option.
-3. Xác định nguồn sự thật cho grammar và semantics.
-4. Thiết kế information architecture.
-5. Chuẩn hóa template cho từng loại entry.
-6. Viết mô tả và ví dụ.
-7. Sinh phần metadata phù hợp.
-8. Kiểm tra examples và links.
-9. Review với compiler/runtime owner.
-10. Gắn version và phát hành cùng DSL release.
-11. Thu thập feedback và cập nhật.
+1. Identify audience and DSL scope.
+2. Inventory public constructs, types, functions, and options.
+3. Establish the source of truth for grammar and semantics.
+4. Design the information architecture.
+5. Standardize templates for each entry type.
+6. Write descriptions and examples.
+7. Generate appropriate metadata sections.
+8. Validate examples and links.
+9. Review with compiler/runtime owners.
+10. Tag version and publish with the DSL release.
+11. Collect feedback and update.
 
 ### 28.1. Inventory
 
-Inventory giúp biết construct nào cần tài liệu. Có thể lấy từ grammar, symbol registry, standard library descriptor và public API.
+An inventory identifies which constructs need documentation. It can come from the grammar, symbol registry, standard library descriptors, and public APIs.
 
 ### 28.2. Ownership
 
-Mỗi nhóm reference nên có owner chịu trách nhiệm nội dung và cập nhật.
+Each reference area should have an owner responsible for content and updates.
 
-### 28.3. Change process
+### 28.3. Change Process
 
-Khi thêm field hoặc đổi semantics, change proposal cần chỉ ra phần reference bị ảnh hưởng.
+When adding fields or changing semantics, change proposals should indicate which reference sections are affected.
 
-### 28.4. Release process
+### 28.4. Release Process
 
-Tài liệu được version hóa, build và publish theo release. Bản cũ nên tiếp tục truy cập được trong thời gian hỗ trợ.
+Documentation is versioned, built, and published per release. Older versions should remain accessible during their support window.
 
-## 29. Ví dụ: function reference entry
+## 29. Example: Function Reference Entry
 
-Một mục cho function string normalization:
+An entry for a string normalization function:
 
 ### normalizeWhitespace
 
@@ -1123,21 +1123,21 @@ Một mục cho function string normalization:
 normalizeWhitespace(value: String) -> String
 ~~~
 
-**Description:** Thay chuỗi whitespace liên tiếp bằng một dấu cách và loại bỏ whitespace ở đầu/cuối chuỗi.
+**Description:** Replaces consecutive whitespace sequences with a single space and removes leading/trailing whitespace.
 
 **Parameters:**
 
-| Parameter | Type | Mô tả |
+| Parameter | Type | Description |
 |---|---|---|
-| value | String | Chuỗi đầu vào |
+| value | String | Input string |
 
-**Returns:** Chuỗi đã chuẩn hóa. Function không thay đổi giá trị đầu vào.
+**Returns:** Normalized string. The function does not mutate the input value.
 
 **Behavior:**
 
-- Xử lý whitespace theo quy tắc Unicode được runtime hỗ trợ.
-- Không thay đổi chữ hoa/chữ thường.
-- Trả về chuỗi rỗng nếu input chỉ chứa whitespace.
+- Handles whitespace according to Unicode rules supported by the runtime.
+- Does not change letter casing.
+- Returns an empty string if the input contains only whitespace.
 
 **Example:**
 
@@ -1151,11 +1151,11 @@ Result:
 "hello world"
 ~~~
 
-**Errors:** Báo type error nếu argument không thể chuyển thành String theo conversion rule của DSL.
+**Errors:** Reports a type error if the argument cannot be converted to String according to the DSL's conversion rules.
 
-Đây là ví dụ minh họa cho bố cục reference; semantics thật phải được xác định từ implementation của function.
+This is an illustrative example of reference layout; actual semantics must be determined from the function's implementation.
 
-## 30. Ví dụ: operator reference entry
+## 30. Example: Operator Reference Entry
 
 ### Logical AND
 
@@ -1165,13 +1165,13 @@ Result:
 left && right
 ~~~
 
-**Operand types:** Boolean và Boolean.
+**Operand types:** Boolean and Boolean.
 
 **Result type:** Boolean.
 
-**Evaluation:** Đánh giá left trước. Nếu left là false, không đánh giá right. Nếu left là true, đánh giá right và trả kết quả của right.
+**Evaluation:** Evaluates left first. If left is false, right is not evaluated. If left is true, right is evaluated and the result of right is returned.
 
-**Side effects:** Vì có short-circuit, side effect trong right có thể không xảy ra.
+**Side effects:** Due to short-circuiting, side effects in right may not occur.
 
 **Example:**
 
@@ -1179,67 +1179,67 @@ left && right
 account != null && account.enabled
 ~~~
 
-Expression chỉ truy cập enabled khi account khác null, nếu semantics của optional value cho phép điều kiện này.
+The expression only accesses enabled when account is not null, provided the semantics of optional values permit this condition.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Mistakes
 
-**Viết reference như tutorial.** Hướng dẫn theo từng bước không thay thế bảng cú pháp và semantics có thể tra cứu nhanh.
+**Writing references like tutorials.** Step-by-step guides cannot replace fast-lookup syntax and semantics tables.
 
-**Chỉ liệt kê field.** Không có type, default, context và constraint thì người đọc vẫn phải đoán.
+**Only listing fields.** Without types, defaults, context, and constraints, readers are left guessing.
 
-**Không phân biệt optional và nullable.** Một field có thể bỏ qua khác với field hiện diện nhưng nhận null.
+**Not distinguishing optional and nullable.** A field that can be omitted differs from a field that is present and holds null.
 
-**Mô tả default không chính xác.** Default có thể đến từ compiler, environment hoặc runtime và không phải lúc nào cũng là hằng số.
+**Inaccurate default descriptions.** Defaults may come from the compiler, environment, or runtime and are not always constants.
 
-**Ví dụ không chạy được.** Code sample lỗi thời làm giảm niềm tin và khiến người đọc mất thời gian.
+**Non-runnable examples.** Outdated code samples erode trust and waste readers' time.
 
-**Bỏ qua evaluation semantics.** Syntax đúng chưa đủ để giải thích thứ tự đánh giá và side effect.
+**Omitting evaluation semantics.** Correct syntax is not enough to explain evaluation order and side effects.
 
-**Không gắn version.** Người dùng có thể áp dụng field chỉ có trong bản mới vào compiler cũ.
+**Omitting versions.** Users might apply a field introduced in a newer release to an older compiler.
 
-**Không ghi deprecation.** API cũ tiếp tục được dùng và gây khó khăn khi nâng cấp.
+**Not documenting deprecations.** Legacy APIs continue to be used and complicate upgrades.
 
-**Sinh tài liệu hoàn toàn tự động.** Metadata thường không đủ diễn giải semantics và ví dụ thực tế.
+**Fully auto-generated documentation.** Metadata alone usually cannot explain semantics and realistic examples.
 
-**Dùng link không ổn định.** URL thay đổi mà không redirect làm hỏng liên kết từ IDE, issue và code review.
+**Unstable links.** Changing URLs without redirects breaks links from IDEs, issues, and code reviews.
 
-**Thuật ngữ không nhất quán.** Một khái niệm có nhiều tên trong các trang khác nhau khiến người đọc khó tìm kiếm.
+**Inconsistent terminology.** Using multiple names for one concept across pages makes searching difficult.
 
-**Không có owner.** Khi implementation thay đổi, không ai chịu trách nhiệm cập nhật reference.
+**No ownership.** When the implementation changes, no one is responsible for updating the reference.
 
-## 32. Ghi nhớ
+## 32. Takeaways
 
-- Reference documentation là nguồn tra cứu chính xác về syntax, type, field, function, semantics và behavior của DSL.
-- Reference khác tutorial, how-to và explanation về mục tiêu cũng như cách tổ chức.
-- Mỗi construct nên có mục đích, syntax, context, fields, defaults, constraints, semantics và examples.
-- Grammar cần mô tả token, production, precedence, associativity, whitespace và reserved keyword.
-- Field reference cần phân biệt required, optional, nullable, default và unknown field.
-- Type, literal, operator và function cần có semantics, conversion và error behavior rõ.
-- Runtime reference cần giải thích evaluation order, scope, state, transaction, concurrency và resource lifetime.
-- Configuration reference cần nêu scope, precedence, environment variable và secret reference.
-- Error reference giúp liên kết diagnostic với nguyên nhân và cách khắc phục.
-- Versioning, since, deprecated, removed và compatibility matrix giúp người dùng chọn đúng thông tin.
-- Generated reference giảm sai lệch metadata nhưng vẫn cần nội dung biên tập.
-- Documentation as code giúp review và phát hành đồng bộ với source.
-- Code examples cần ngắn, chính xác, có thể chạy và gắn version phù hợp.
-- Navigation, search, stable URL và anchor giúp tăng khả năng tìm thấy thông tin.
-- Reference cần được duy trì cùng grammar, compiler, runtime, standard library và plugin API.
+- Reference documentation is the accurate lookup source for DSL syntax, types, fields, functions, semantics, and behavior.
+- References differ from tutorials, how-to guides, and explanations in both goals and organization.
+- Each construct should include purpose, syntax, context, fields, defaults, constraints, semantics, and examples.
+- Grammar must describe tokens, productions, precedence, associativity, whitespace, and reserved keywords.
+- Field references must distinguish required, optional, nullable, default, and unknown fields.
+- Types, literals, operators, and functions need clear semantics, conversions, and error behavior.
+- Runtime references must explain evaluation order, scope, state, transactions, concurrency, and resource lifetime.
+- Configuration references must document scope, precedence, environment variables, and secret references.
+- Error references link diagnostics to causes and resolutions.
+- Versioning, since, deprecated, removed, and compatibility matrices help users choose accurate information.
+- Generated references reduce metadata drift but still require editorial content.
+- Documentation as code enables reviews and releases synchronized with source code.
+- Code examples should be concise, accurate, runnable, and properly versioned.
+- Navigation, search, stable URLs, and anchors improve discoverability.
+- References must be maintained alongside the grammar, compiler, runtime, standard library, and plugin APIs.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-1. Tài liệu tham chiếu là gì và giải quyết nhu cầu nào của người dùng DSL?
-2. Phân biệt reference documentation, tutorial, how-to guide và explanation.
-3. Một mục reference cho construct nên có những thành phần nào?
-4. Grammar reference cần giải thích terminal, non-terminal, precedence và associativity ra sao?
-5. Phân biệt required, optional và nullable field.
-6. Vì sao cần mô tả chính xác default value và nguồn của default?
-7. Một function reference nên ghi signature, parameter, return type và side effect như thế nào?
-8. Runtime semantics reference cần mô tả evaluation order, scope và error propagation ra sao?
-9. Versioning, since, deprecated và removed giúp người dùng nâng cấp như thế nào?
-10. Generated reference có ưu điểm và giới hạn gì?
-11. Documentation as code giúp đồng bộ tài liệu với implementation như thế nào?
-12. Làm thế nào để bảo đảm code examples không lỗi thời?
-13. Vì sao stable URL, search và cross-reference quan trọng?
-14. Reference cho extension/plugin cần mô tả những contract nào?
-15. IDE có thể sử dụng reference metadata cho hover, completion và diagnostics ra sao?
-16. Hãy thiết kế cấu trúc reference entry cho một block cấu hình có nhiều field và nested block.
+1. What is reference documentation and what needs of DSL users does it address?
+2. Distinguish between reference documentation, tutorials, how-to guides, and explanations.
+3. What components should a reference entry for a construct contain?
+4. How should a grammar reference explain terminals, non-terminals, precedence, and associativity?
+5. Distinguish between required, optional, and nullable fields.
+6. Why is it important to accurately describe default values and their sources?
+7. How should a function reference document signatures, parameters, return types, and side effects?
+8. How should a runtime semantics reference describe evaluation order, scope, and error propagation?
+9. How do versioning, since, deprecated, and removed metadata help users upgrade?
+10. What are the advantages and limitations of generated references?
+11. How does documentation as code help keep documentation synchronized with implementation?
+12. How can you ensure code examples do not become outdated?
+13. Why are stable URLs, search, and cross-references important?
+14. What contracts must documentation for extensions/plugins describe?
+15. How can IDEs use reference metadata for hover, completion, and diagnostics?
+16. Design a reference entry structure for a configuration block with multiple fields and nested blocks.

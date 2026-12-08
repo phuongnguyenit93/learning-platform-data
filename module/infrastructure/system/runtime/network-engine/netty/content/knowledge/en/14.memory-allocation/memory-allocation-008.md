@@ -1,33 +1,33 @@
-# Zero-copy ở mức ByteBuf và giới hạn thực tế
+# ByteBuf-Level Zero-Copy and Its Practical Limitations
 
-**Zero-copy** là cách giảm số lần sao chép payload giữa những vùng nhớ hoặc tầng xử lý. Trong Netty, `ByteBuf.slice()` có thể tạo một view mà không copy byte; `CompositeByteBuf` có thể ghép header và payload thành một chuỗi logic mà không bắt buộc copy vào mảng liên tục; `FileRegion` có thể tận dụng đường gửi file do hệ điều hành hỗ trợ. Tuy nhiên, **không có kỹ thuật nào trong số này tự bảo đảm toàn bộ quá trình từ NIC tới ứng dụng, qua TLS rồi trở lại NIC là zero-copy**.
+**Zero-copy** is an approach to reducing the number of payload copies between memory regions or processing layers. In Netty, `ByteBuf.slice()` can create a view without copying bytes; `CompositeByteBuf` can join a header and payload into a single logical sequence without forcing a copy into one contiguous array; `FileRegion` can leverage OS-assisted file transfer paths. However, **none of these techniques automatically guarantees that the entire path from NIC to application, through TLS, and back to the NIC is zero-copy**.
 
-Bài thuộc chương **Cấp phát bộ nhớ** của module `RUNTIME_NETWORK_ENGINE_NETTY`: xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline và codec cho TCP/UDP, quản lý `ByteBuf`/reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn EventLoop. Trọng tâm bài này là **zero-copy ở mức ByteBuf và giới hạn thực tế**, bao gồm cả chi phí ẩn về lifetime, memory retention và việc vẫn có copy ở những tầng khác.
+This lesson belongs to the **Memory Allocation** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module: building asynchronous network clients/servers with Netty, understanding `EventLoop`, `Channel`, pipelines and codecs for TCP/UDP, managing `ByteBuf`/reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the EventLoop. The focus here is **ByteBuf-level zero-copy and its practical limits**, including hidden costs in lifetime, memory retention, and copies that still occur at other layers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **view không copy payload**, **gathering I/O** và **zero-copy kiểu sendfile của hệ điều hành**.
-2. Chọn giữa `slice`, `readSlice`, `retainedSlice`, `readRetainedSlice`, `duplicate`, `retainedDuplicate` và `copy`.
-3. Giải thích vì sao view có thể chia sẻ storage nhưng giữ `readerIndex`/`writerIndex` riêng.
-4. Dùng `CompositeByteBuf` ghép header/payload, biết khi nào ownership chuyển cho composite.
-5. Hiểu `Unpooled.wrappedBuffer` khác `Unpooled.copiedBuffer` ra sao và điều gì xảy ra với mảng Java được wrap.
-6. Biết vì sao `nioBuffer()` có thể trả view hoặc copy, và khi nào `nioBuffers()` có ích.
-7. Viết decoder TCP dùng `readRetainedSlice` mà không làm rò rỉ hoặc giải phóng sớm buffer.
-8. Phân tích giới hạn do TCP cumulation, allocator, TLS, compression, file transfer, socket và client chậm.
-9. Viết test `EmbeddedChannel` cho framing và test aliasing/lifetime của ByteBuf.
-10. Đánh giá zero-copy bằng throughput, CPU, GC, direct memory, retained bytes và p95/p99 thay vì chỉ đếm lệnh `copy`.
+1. Distinguish **non-copying payload views**, **gathering I/O**, and **OS `sendfile`-style zero-copy**.
+2. Choose among `slice`, `readSlice`, `retainedSlice`, `readRetainedSlice`, `duplicate`, `retainedDuplicate`, and `copy`.
+3. Explain why views can share storage while maintaining separate `readerIndex`/`writerIndex` cursors.
+4. Use `CompositeByteBuf` to assemble headers/payloads, and understand when ownership transfers to the composite.
+5. Understand how `Unpooled.wrappedBuffer` differs from `Unpooled.copiedBuffer` and what happens to wrapped Java arrays.
+6. Know why `nioBuffer()` may return a view or a copy, and when `nioBuffers()` is helpful.
+7. Write a TCP decoder using `readRetainedSlice` without leaking or prematurely freeing buffers.
+8. Analyze limitations introduced by TCP cumulation, allocators, TLS, compression, file transfers, sockets, and slow clients.
+9. Write `EmbeddedChannel` tests for framing and `ByteBuf` aliasing/lifetime checks.
+10. Evaluate zero-copy via throughput, CPU, GC, direct memory, retained bytes, and p95/p99 instead of merely counting `copy` calls.
 
-**Kiến thức nền:** Java NIO, `ChannelPipeline`, `ByteToMessageDecoder`, TCP stream, `ByteBuf` và `refCnt/retain/release`. Ví dụ sử dụng API Netty 4.x; test dùng JUnit 5.
+**Prerequisites:** Java NIO, `ChannelPipeline`, `ByteToMessageDecoder`, TCP streams, `ByteBuf`, and `refCnt/retain/release`. Examples use Netty 4.x APIs; tests use JUnit 5.
 
-## 2. Ba cấp độ zero-copy không được đánh đồng
+## 2. Three Levels of Zero-Copy That Must Not Be Equated
 
-| Cấp độ | API/kỹ thuật tiêu biểu | Bản sao được tránh | Điều chưa được chứng minh |
+| Level | Representative API/Technique | Copy Avoided | What Remains Unproven |
 | --- | --- | --- | --- |
-| **View trên vùng nhớ hiện có** | `slice`, `duplicate`, `retainedSlice` | Không copy payload khi tạo view | Bytes có thể đã được copy trước đó |
-| **Ghép nhiều vùng nhớ** | `CompositeByteBuf`, `nioBuffers()` | Không cần luôn nối mọi component thành một buffer lớn | Transport, TLS hay consumer khác vẫn có thể copy |
-| **I/O do OS hỗ trợ** | Gathering write, `FileRegion`/sendfile | Có thể giảm số lần copy/bước trung gian khi ghi | Không đồng nghĩa NIC nhận trực tiếp đúng vùng ByteBuf, mọi platform đều giống nhau |
+| **View over existing memory** | `slice`, `duplicate`, `retainedSlice` | No payload copy when creating the view | Bytes may have been copied earlier |
+| **Joining multiple regions** | `CompositeByteBuf`, `nioBuffers()` | Avoids always concatenating components into one large buffer | Transports, TLS, or other consumers may still copy |
+| **OS-assisted I/O** | Gathering write, `FileRegion`/`sendfile` | May reduce copies/intermediate steps on write | Does not mean the NIC reads directly from `ByteBuf` or all platforms behave identically |
 
 ~~~mermaid
 flowchart LR
@@ -40,40 +40,40 @@ flowchart LR
     Write --> Network["Kernel / NIC"]
 ~~~
 
-Các mũi tên trong sơ đồ chỉ mô tả **luồng dữ liệu logic**. Bản copy có thể nằm trong transport, cumulation, codec, TLS hoặc kernel. Khi review thiết kế, hãy nói *“giảm copy ở bước tách frame từ cumulation”*, thay vì tuyên bố *“đã zero-copy từ NIC tới NIC”* nếu chưa có bằng chứng.
+Arrows in the diagram depict **logical data flow** only. Copies may occur inside transport, cumulation, codecs, TLS, or the kernel. During design reviews, state *"reduced copying when slicing frames out of cumulation"* rather than claiming *"achieved NIC-to-NIC zero-copy"* without proof.
 
-### 2.1. Không copy payload không có nghĩa không tạo object
+### 2.1. Zero Payload Copy Does Not Mean Zero Object Allocation
 
-`slice()` có thể tạo object wrapper với chỉ số riêng; `CompositeByteBuf` tạo metadata cho components; `retainedSlice()` tạo/truyền ownership. Các thao tác đó có chi phí nhỏ nhưng vẫn là allocation/CPU. **Zero-copy payload** không đồng nghĩa **zero allocation**.
+`slice()` may allocate a wrapper object with its own indices; `CompositeByteBuf` creates component metadata; `retainedSlice()` manages/transfers ownership. Those operations carry small costs yet still consume allocations and CPU. **Zero-copy payload** is not synonymous with **zero allocation**.
 
-### 2.2. Khi copy có thể tốt hơn
+### 2.2. When Copying Can Be Better
 
-Copy thường là lựa chọn hợp lý khi:
+Copying is often the better choice when:
 
-- Một frame rất nhỏ phải sống lâu nhưng đang giữ parent pooled buffer lớn.
-- Một task bất đồng bộ cần snapshot độc lập, dễ kiểm soát hủy/timeout.
-- Giao thức cần biến đổi bytes qua TLS, compression, charset hoặc serialization.
-- Consumer chỉ hỗ trợ một vùng memory liên tục.
-- Composite có quá nhiều thành phần nhỏ, khiến lookup và gathering I/O tốn thêm CPU.
-- Copy một lần giúp đơn giản hóa ownership và giảm lỗi use-after-release.
+- A tiny frame must live long-term while pinning a large pooled parent buffer.
+- An async task needs an independent snapshot with simple cancellation/timeout handling.
+- The protocol must transform bytes via TLS, compression, charsets, or serialization.
+- A consumer only supports a single contiguous memory region.
+- A composite has too many tiny components, making lookups and gathering I/O CPU-heavy.
+- A single copy simplifies ownership and eliminates use-after-release bugs.
 
-Lợi ích thực tế phải đo bằng độ trễ, throughput, memory và tính đúng.
+Real benefits must be measured via latency, throughput, memory, and correctness.
 
-## 3. ByteBuf: vùng có thể đọc và vùng nhớ nền
+## 3. ByteBuf: Readable Region vs. Backing Memory
 
-`ByteBuf` dùng hai chỉ số độc lập thay vì một `position`/`limit` như Java NIO `ByteBuffer`:
+`ByteBuf` uses two independent indices instead of a single `position`/`limit` like Java NIO `ByteBuffer`:
 
 ~~~text
 0 <= readerIndex <= writerIndex <= capacity
 
-|---- bytes đã đọc ----|---- readable ----|---- writable ----|
-0                readerIndex        writerIndex          capacity
+|---- read bytes ----|---- readable ----|---- writable ----|
+0               readerIndex       writerIndex         capacity
 
 readableBytes() = writerIndex - readerIndex
 writableBytes() = capacity - writerIndex
 ~~~
 
-Một `ByteBuf` có thể dùng heap array, direct memory, pooled storage hoặc tập hợp nhiều components. Khi tạo một **derived buffer/view**, ByteBuf mới có thể dùng **chung memory** nhưng có chỉ số riêng.
+A `ByteBuf` can use a heap array, direct memory, pooled storage, or multiple components. When creating a **derived buffer/view**, the new `ByteBuf` may share **backing memory** while keeping separate indices.
 
 ~~~text
 Parent ByteBuf:  A B C D E F G
@@ -82,14 +82,14 @@ index:           0 1 2 3 4 5 6
 slice(2,3):          C D E
 view index:          0 1 2
 
-View có offset riêng, nhưng bytes C D E vẫn nằm trên storage của parent.
+View has its own offset, yet bytes C D E remain on parent's storage.
 ~~~
 
-Những thay đổi bytes qua view có thể xuất hiện ở parent. Ngược lại, thay đổi `readerIndex` của view thường không làm index của parent tự thay đổi.
+Byte mutations through the view can show up in the parent. Conversely, advancing the view's `readerIndex` normally does not advance the parent's index.
 
-## 4. slice và retainedSlice: cùng storage, khác ownership
+## 4. slice and retainedSlice: Same Storage, Different Ownership
 
-### 4.1. `slice(index,length)` là view không copy
+### 4.1. `slice(index, length)` Is a Non-Copying View
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -119,45 +119,45 @@ public final class SliceViewDemo {
 }
 ~~~
 
-`slice` không phải bản sao. Nó cũng thường **không tăng refCnt để tạo ownership độc lập**. Nếu parent bị release về 0, tiếp tục truy cập view là sai, dù bạn vẫn đang giữ một biến Java tham chiếu tới view.
+`slice` is not a copy. It also typically **does not increment `refCnt` to create independent ownership**. If `parent` is released to 0, accessing `view` afterward is invalid even though you still hold a Java reference to `view`.
 
-### 4.2. `retainedSlice` thêm quyền sở hữu
+### 4.2. `retainedSlice` Adds Ownership
 
 ~~~java
 ByteBuf parent = Unpooled.copiedBuffer(
     "ABCDEFG", StandardCharsets.US_ASCII);
 
-// Giữ một quyền sở hữu cho child view.
+// Keep an ownership right for the child view.
 ByteBuf child = parent.retainedSlice(2, 3);
-parent.release(); // Nhả owner ban đầu.
+parent.release(); // Release original owner.
 
 try {
     System.out.println(child.toString(
         StandardCharsets.US_ASCII)); // CDE
 } finally {
-    child.release(); // Nhả owner của child.
+    child.release(); // Release child's owner.
 }
 ~~~
 
-`retainedSlice` tạo view không copy payload, nhưng giữ thêm quyền sở hữu để view có thể tồn tại sau khi owner của parent nhả tham chiếu. Chi tiết cách refCnt được lưu trên derived buffer có thể phụ thuộc implementation; **hợp đồng chính là mỗi ownership phải được release đúng một lần**.
+`retainedSlice` creates a view without copying payload bytes, while retaining additional ownership so the view can outlive the parent owner releasing its reference. Exactly how `refCnt` is stored across derived buffers can depend on implementation; **the primary contract is that every ownership must be released once**.
 
-### 4.3. Bảng lựa chọn
+### 4.3. Selection Table
 
-| API | Copy bytes? | Tiến readerIndex parent? | Ownership mới? |
+| API | Copies Bytes? | Advances Parent `readerIndex`? | New Ownership? |
 | --- | --- | --- | --- |
-| `slice(index,length)` | Không | Không | Không tự retain |
-| `readSlice(length)` | Không | Có | Không tự retain |
-| `retainedSlice(index,length)` | Không | Không | Có |
-| `readRetainedSlice(length)` | Không | Có | Có |
-| `duplicate()` | Không | Không | Không tự retain |
-| `retainedDuplicate()` | Không | Không | Có |
-| `copy(index,length)` | **Có** | Không | Buffer mới độc lập |
+| `slice(index, length)` | No | No | Does not auto-retain |
+| `readSlice(length)` | No | Yes | Does not auto-retain |
+| `retainedSlice(index, length)` | No | No | Yes |
+| `readRetainedSlice(length)` | No | Yes | Yes |
+| `duplicate()` | No | No | Does not auto-retain |
+| `retainedDuplicate()` | No | No | Yes |
+| `copy(index, length)` | **Yes** | No | Independent new buffer |
 
-**Quy tắc:** Nếu consumer dùng dữ liệu trong phạm vi owner còn sống, view không-retained có thể đủ. Nếu chuyển frame sang handler khác hay task bất đồng bộ, cần retention/copy theo hợp đồng ownership.
+**Rule:** If the consumer finishes using data while the original owner remains alive, an unretained view may suffice. If handing the frame off to another handler or async task, retention or copying is required per the ownership contract.
 
-## 5. duplicate và copy: hai cách giải bài toán khác nhau
+## 5. duplicate and copy: Two Ways to Solve Different Problems
 
-`duplicate()` chia sẻ bytes với parent, nhưng có cursor đọc/ghi riêng:
+`duplicate()` shares bytes with the parent while maintaining separate read/write cursors:
 
 ~~~java
 ByteBuf a = Unpooled.copiedBuffer(
@@ -170,20 +170,20 @@ try {
     assert b.readerIndex() == 1;
 
     b.setByte(0, 'R');
-    assert a.getByte(0) == 'R'; // Storage chia sẻ.
+    assert a.getByte(0) == 'R'; // Shared storage.
 } finally {
     a.release();
 }
 ~~~
 
-`copy()` lại tạo snapshot với storage độc lập:
+`copy()`, on the other hand, creates a snapshot with independent storage:
 
 ~~~java
 ByteBuf source = Unpooled.copiedBuffer(
     "PING", StandardCharsets.US_ASCII);
 ByteBuf snapshot = source.copy();
 try {
-    source.setByte(0, 'R'); // Source thành "RING".
+    source.setByte(0, 'R'); // Source becomes "RING".
     assert "PING".equals(
         snapshot.toString(StandardCharsets.US_ASCII));
 } finally {
@@ -192,15 +192,15 @@ try {
 }
 ~~~
 
-### 5.1. Đổi ít copy lấy nhiều lifetime coupling
+### 5.1. Trading Fewer Copies for Tighter Lifetime Coupling
 
-Một `duplicate` hoặc `slice` có thể tiết kiệm bộ nhớ ngay tại lúc tạo, nhưng **không độc lập** với parent. Khi dùng qua async task, cancellation, pooled allocator hoặc ownership phức tạp, phí quản lý lifetime có thể lớn hơn chi phí copy một payload nhỏ.
+A `duplicate` or `slice` saves memory at creation time, yet is **not independent** of the parent. Across async tasks, cancellations, pooled allocators, or complex ownership graphs, lifetime management overhead can outweigh the cost of copying a small payload.
 
-Ngược lại, `retainedDuplicate` giữ thêm owner và vẫn chia sẻ storage, vì vậy chưa phải snapshot độc lập. Nếu muốn dữ liệu không bị thay đổi bởi producer khác, phải có thiết kế bất biến hoặc copy.
+Conversely, `retainedDuplicate` adds an owner while still sharing storage, so it is not an isolated snapshot. If data must not be mutated by another producer, you need immutability by design or a copy.
 
-## 6. CompositeByteBuf: ghép header và payload theo logic
+## 6. CompositeByteBuf: Logically Joining Header and Payload
 
-Một giao thức TCP có cấu trúc `[4-byte length big-endian][payload]`. Nếu header và payload đã nằm ở hai buffers khác nhau, thay vì copy cả hai sang một buffer lớn, có thể tạo `CompositeByteBuf`.
+Suppose a TCP protocol has the structure `[4-byte big-endian length][payload]`. If header and payload already sit in separate buffers, instead of copying both into a larger buffer, you can construct a `CompositeByteBuf`.
 
 ~~~text
 header ByteBuf:     [00 00 00 04]
@@ -214,7 +214,7 @@ Storage:
   component 1 -> payload memory
 ~~~
 
-### 6.1. Code ghép hai components
+### 6.1. Code Joining Two Components
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -230,8 +230,8 @@ public final class CompositeFrameDemo {
 
         CompositeByteBuf frame = Unpooled.compositeBuffer(2);
 
-        // Khi addComponents thành công, composite nhận ownership
-        // của cả header và payload.
+        // Once addComponents succeeds, composite takes ownership
+        // of both header and payload.
         frame.addComponents(true, header, payload);
 
         try {
@@ -241,38 +241,38 @@ public final class CompositeFrameDemo {
                 frame.readerIndex(), frame.readableBytes(),
                 StandardCharsets.US_ASCII));           // PING
         } finally {
-            frame.release(); // Giải phóng ownership components.
+            frame.release(); // Releases component ownerships.
         }
     }
 }
 ~~~
 
-Tham số `true` giúp cập nhật writerIndex cho các component vừa thêm. **Sau khi ownership đã được chuyển thành công cho composite, không được release riêng `header` và `payload`**; composite chịu trách nhiệm release khi hoàn tất. Code production cũng cần cleanup khi cấp phát hoặc `addComponents` thất bại *trước* khi ownership đã chuyển, không chỉ ở nhánh thành công của demo.
+The `true` argument updates `writerIndex` for the added components. **Once ownership has transferred successfully to the composite, never release `header` and `payload` separately**; the composite handles releasing them when done. Production code must also clean up if allocation or `addComponents` fails *before* ownership transfers, not only on the demo's happy path.
 
-### 6.2. Composite có thực sự không copy?
+### 6.2. Is Composite Truly Copy-Free?
 
-**Ở bước tạo composite**, Netty có thể quản lý các component bằng metadata mà không copy payload bytes. Tuy nhiên:
+**At composite creation time**, Netty manages components via metadata without copying payload bytes. However:
 
-- Consumer có thể yêu cầu một vùng liên tục và buộc phải consolidate/copy.
-- `getByte(index)` có thể phải tìm component chứa index, tốn chi phí so với vùng liên tục.
-- TLS hoặc compression thường cần tạo representation mới.
-- Transport có thể sử dụng NIO gathering write hoặc tự hợp nhất do giới hạn của OS.
-- Quá nhiều components nhỏ làm metadata và số vùng I/O tăng.
+- Consumers may require one contiguous region and force consolidation/copying.
+- `getByte(index)` may have to search which component holds `index`, costing more than contiguous indexing.
+- TLS or compression generally must produce a new representation.
+- Transports may use NIO gathering writes or coalesce due to OS limits.
+- Too many tiny components bloat metadata and I/O vector count.
 
-| Tiêu chí | ByteBuf liên tục | CompositeByteBuf |
+| Criterion | Contiguous ByteBuf | CompositeByteBuf |
 | --- | --- | --- |
-| Lưu payload | Một vùng | Nhiều vùng logic |
-| Ghép header/body đã có | Có thể copy | Có thể tránh copy khi ghép |
-| Truy cập random | Thường đơn giản | Có thêm lookup component |
-| `nioBuffers()` | Thường ít buffer | Có thể nhiều buffer |
-| Có một backing array? | Tùy implementation | Không được giả định |
-| Lifetime | Release buffer | Release composite và components nó sở hữu |
+| Payload storage | Single region | Multiple logical regions |
+| Joining existing header/body | May copy | Can avoid copying during assembly |
+| Random access | Usually simple | Extra component lookup |
+| `nioBuffers()` | Usually fewer buffers | May return multiple buffers |
+| Single backing array? | Implementation-dependent | Must not be assumed |
+| Lifetime | Release buffer | Release composite and owned components |
 
-**Không khẳng định composite luôn nhanh hơn**: cần benchmark đúng kích thước/độ phân mảnh của payload.
+**Do not assert composite is always faster**: benchmark with representative payload sizes and fragmentation.
 
-## 7. Unpooled.wrappedBuffer và copiedBuffer
+## 7. Unpooled.wrappedBuffer and copiedBuffer
 
-`Unpooled.wrappedBuffer(byte[])` thường tạo một ByteBuf **dùng chung mảng Java** thay vì copy sang mảng khác:
+`Unpooled.wrappedBuffer(byte[])` generally creates a `ByteBuf` **sharing the Java array** rather than copying to a new array:
 
 ~~~java
 byte[] raw = {10, 20, 30};
@@ -289,26 +289,26 @@ try {
 }
 ~~~
 
-`Unpooled.copiedBuffer(byte[])` tạo buffer độc lập; chỉnh array nguồn sau đó không làm thay đổi dữ liệu đã copy.
+`Unpooled.copiedBuffer(byte[])` creates an independent buffer; editing the source array afterward does not alter the copied data.
 
-**Điều phải lưu ý:** Wrapper không copy bytes lúc tạo, nhưng Java array vẫn có thể bị thay đổi bởi code giữ biến `raw`. Khi buffer đã được giao outbound, việc producer tiếp tục sửa mảng mà không đồng bộ/ownership thích hợp có thể làm nội dung gửi đi bị thay đổi. Đây là **aliasing**, không phải tối ưu miễn phí.
+**Important caveat:** Wrapping avoids copying bytes at creation, yet the Java array can still be mutated by code holding `raw`. Once the buffer is handed outbound, if the producer keeps modifying the array without proper synchronization/ownership, outgoing contents can change mid-flight. That is **aliasing**, not a free optimization.
 
-| API | Copy tại bước gọi? | Đặc tính |
+| API | Copies at Call Time? | Characteristic |
 | --- | --- | --- |
-| `wrappedBuffer(byte[])` | Không | Chia sẻ mảng nguồn |
-| `copiedBuffer(byte[])` | Có | Snapshot độc lập |
-| `slice` / `duplicate` | Không | View chung storage |
-| `retainedSlice` | Không | Chung storage nhưng giữ thêm ownership |
-| `copy` | Có | Storage mới |
-| `CompositeByteBuf.addComponents` | Không cần copy payload tại bước ghép | Ownership chuyển cho composite theo hợp đồng |
+| `wrappedBuffer(byte[])` | No | Shares source array |
+| `copiedBuffer(byte[])` | Yes | Independent snapshot |
+| `slice` / `duplicate` | No | Shared-storage view |
+| `retainedSlice` | No | Shared storage plus extra ownership |
+| `copy` | Yes | New storage |
+| `CompositeByteBuf.addComponents` | No payload copy during assembly | Ownership transfers to composite per contract |
 
-## 8. Chuyển ByteBuf sang Java NIO ByteBuffer
+## 8. Converting ByteBuf to Java NIO ByteBuffer
 
-Netty cung cấp:
+Netty provides:
 
-- `nioBuffer()` và `nioBuffer(index,length)` để lấy NIO `ByteBuffer` cho vùng dữ liệu.
-- `nioBuffers()` để mô tả một vùng ByteBuf có thể bao gồm nhiều mảnh.
-- `nioBufferCount()` cho biết số buffer NIO mà một số đường truy cập cần.
+- `nioBuffer()` and `nioBuffer(index, length)` to obtain an NIO `ByteBuffer` for a data range.
+- `nioBuffers()` to describe a `ByteBuf` range that may span multiple segments.
+- `nioBufferCount()` indicating how many NIO buffers certain access paths require.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -330,32 +330,32 @@ try {
 }
 ~~~
 
-### 8.1. Ba điều không được giả định
+### 8.1. Three Things Never to Assume
 
-1. **`nioBuffer` không luôn zero-copy.** Với composite hoặc implementation không liên tục, việc yêu cầu một `ByteBuffer` duy nhất có thể phát sinh copy.
-2. `ByteBuffer.position()` và `ByteBuf.readerIndex()` **không tự đồng bộ**. Đọc NIO view không đồng nghĩa Netty ByteBuf đã tiêu thụ bytes.
-3. NIO view **không tự giữ backing ByteBuf còn sống**. Nếu chuyển cho thư viện async, đảm bảo ByteBuf vẫn có owner hợp lệ trong toàn bộ lifetime sử dụng, hoặc tạo snapshot.
+1. **`nioBuffer` is not always zero-copy.** For composites or non-contiguous implementations, requesting a single `ByteBuffer` can trigger a copy.
+2. `ByteBuffer.position()` and `ByteBuf.readerIndex()` **do not stay synchronized automatically**. Reading the NIO view does not mark bytes consumed on the Netty `ByteBuf`.
+3. An NIO view **does not keep the backing `ByteBuf` alive**. If passed to an async library, ensure the `ByteBuf` retains a valid owner throughout usage, or create a snapshot.
 
-Một API nhận `ByteBuffer[]` có thể tận dụng nhiều regions và giảm nhu cầu hợp nhất ở application layer, nhưng không chứng minh không có copy ở kernel.
+An API accepting `ByteBuffer[]` can leverage multiple regions and avoid application-layer merging, yet does not prove the kernel avoids copying.
 
-## 9. Heap, direct và pooled không quyết định zero-copy tuyệt đối
+## 9. Heap, Direct, and Pooled Do Not Guarantee Absolute Zero-Copy
 
-| Loại | Tính chất | Giới hạn |
+| Type | Property | Limitation |
 | --- | --- | --- |
-| **Heap ByteBuf** | Memory trên heap Java, có thể có array | Không phải mọi heap ByteBuf đều hỗ trợ `array()` |
-| **Direct ByteBuf** | Memory vùng direct/native, hữu ích cho một số I/O | Direct không đồng nghĩa zero-copy NIC |
-| **Pooled ByteBuf** | Tái sử dụng memory, giảm số allocation | Cần `release` đúng, pool vẫn có thể giữ RAM |
-| **Unpooled ByteBuf** | Cấp phát/wrap/copy riêng | Không bảo đảm rẻ hơn pooled khi tải cao |
-| **CompositeByteBuf** | Một logical sequence nhiều components | Metadata/index overhead, có thể copy về sau |
+| **Heap `ByteBuf`** | Memory on Java heap, may expose array | Not every heap `ByteBuf` supports `array()` |
+| **Direct `ByteBuf`** | Direct/native memory region, helpful for some I/O | Direct does not guarantee NIC zero-copy |
+| **Pooled `ByteBuf`** | Reuses memory, reduces allocations | Must `release` properly; pool may retain RAM |
+| **Unpooled `ByteBuf`** | Separate allocation/wrap/copy | Not guaranteed cheaper than pooled under heavy load |
+| **`CompositeByteBuf`** | One logical sequence over multiple components | Metadata/index overhead, may copy later |
 
-### 9.1. Allocator từ Channel
+### 9.1. Allocator from Channel
 
 ~~~java
 ByteBuf buf = ctx.alloc().buffer(1024);
 boolean handedOff = false;
 try {
     buf.writeInt(42);
-    // Chỉ minh họa ownership của buffer outbound mới tạo.
+    // Only illustrates ownership of the newly allocated outbound buffer.
     ctx.writeAndFlush(buf);
     handedOff = true;
 } finally {
@@ -365,34 +365,34 @@ try {
 }
 ~~~
 
-Đây là khung minh họa đặt **bên trong một callback có `ctx` hợp lệ**, chưa phải handler hoàn chỉnh; vẫn phải quản lý inbound `msg` riêng. Khi outbound đã nhận ownership, không release lại cùng tham chiếu.
+This is an illustrative skeleton placed **inside a callback with a valid `ctx`**, not a complete handler; you must still manage inbound `msg` separately. Once outbound receives ownership, do not release the same reference again.
 
-### 9.2. Capacity expansion có thể copy
+### 9.2. Capacity Expansion Can Copy
 
-Một ByteBuf có thể tăng `capacity()` tới `maxCapacity()`, nhưng việc tăng capacity có thể cần một backing storage lớn hơn và copy. Nếu cấp phát trước quá lớn, memory footprint tăng; nếu cấp quá nhỏ rồi mở rộng liên tục, copy overhead tăng. Composite là một lựa chọn, không phải câu trả lời mặc định.
+A `ByteBuf` can expand `capacity()` up to `maxCapacity()`, yet growing capacity may require larger backing storage and copying. Over-allocating upfront inflates memory footprint; under-allocating and expanding repeatedly increases copy overhead. Composite is one option, not the automatic default.
 
-## 10. TCP decoder: readRetainedSlice chỉ tránh copy ở output
+## 10. TCP Decoder: readRetainedSlice Only Avoids Copying at Output
 
-TCP là dòng byte, không có ranh giới request. `ByteToMessageDecoder` có thể tích lũy nhiều mảnh và phát frame khi có đủ header + payload.
+TCP is a byte stream with no request boundaries. `ByteToMessageDecoder` can cumulate multiple chunks and emit a frame once header + payload are complete.
 
 ~~~mermaid
 sequenceDiagram
-    participant TCP as Socket TCP
+    participant TCP as TCP Socket
     participant Cum as Netty cumulation
     participant Decoder as Frame decoder
     participant Handler as Business handler
-    TCP->>Cum: 00 00 (nửa header)
-    Cum->>Decoder: Chưa đủ 4 byte
-    Decoder-->>Cum: return, không block
+    TCP->>Cum: 00 00 (half header)
+    Cum->>Decoder: Less than 4 bytes
+    Decoder-->>Cum: return, non-blocking
     TCP->>Cum: 00 03 C A T
-    Cum->>Decoder: Đủ header + payload
+    Cum->>Decoder: Complete header + payload
     Decoder->>Handler: readRetainedSlice(3) → "CAT"
-    Note over Handler: Tiêu thụ và release,<br/>hoặc forward ownership
+    Note over Handler: Consume and release,<br/>or forward ownership
 ~~~
 
-### 10.1. Decoder đầy đủ cho frame cố định length32
+### 10.1. Complete Decoder for Fixed length32 Framing
 
-Wire format: `[4-byte length big-endian][N byte payload]`, `0 <= N <= 65536`.
+Wire format: `[4-byte big-endian length][N-byte payload]`, `0 <= N <= 65536`.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -422,7 +422,7 @@ public final class RetainedFrameDecoder
                 "Invalid frame size: " + size);
         }
 
-        // Không overflow vì size đã bị giới hạn.
+        // No overflow because size is already bounded.
         if (in.readableBytes() < Integer.BYTES + size) {
             return;
         }
@@ -435,51 +435,51 @@ public final class RetainedFrameDecoder
 }
 ~~~
 
-**Tại sao không dùng `readSlice(size)`?** Decoder có thể release hoặc điều chỉnh cumulation sau callback; output non-retained có thể không còn memory hợp lệ. `readRetainedSlice(size)` tạo ownership mới để downstream có thể release khi xử lý xong.
+**Why not use `readSlice(size)`?** The decoder may release or adjust cumulation after the callback; non-retained output may lose valid backing memory. `readRetainedSlice(size)` creates new ownership so downstream can release once processing finishes.
 
-**Đây chỉ là zero-copy ở bước tạo frame view.** Dữ liệu TCP trước đó có thể đã được copy khi ghép vào cumulation.
+**This is only zero-copy at frame-view creation.** Earlier TCP data may already have been copied when appended into cumulation.
 
-### 10.2. Hai chiến lược cumulation
+### 10.2. Two Cumulation Strategies
 
-| Chiến lược | Mô hình | Đổi lại |
+| Strategy | Model | Trade-off |
 | --- | --- | --- |
-| `MERGE_CUMULATOR` | Merge bytes mới vào cumulation | Có thể copy payload khi mảnh TCP đến |
-| `COMPOSITE_CUMULATOR` | Giữ nhiều chunks trong composite | Có thể giảm một số lần copy, tăng lookup/component overhead |
+| `MERGE_CUMULATOR` | Merges new bytes into cumulation | May copy payload as TCP fragments arrive |
+| `COMPOSITE_CUMULATOR` | Keeps multiple chunks in a composite | May cut some copies, adds lookup/component overhead |
 
-Netty cho phép các chiến lược này trong `ByteToMessageDecoder`. Đừng chuyển sang COMPOSITE chỉ vì tên “zero-copy”: phải thử trên đúng version Netty, transport, allocator và kích thước frame.
+Netty exposes these strategies on `ByteToMessageDecoder`. Never switch to COMPOSITE solely because of the "zero-copy" name: test on your exact Netty version, transport, allocator, and frame sizes.
 
-### 10.3. Không coi mỗi ByteBuf thô là frame
+### 10.3. Do Not Treat Every Raw ByteBuf as a Frame
 
 ~~~java
-// Sai về protocol: đây chỉ là bytes của một lần nhận.
-// Một request TCP có thể bị chia/gộp.
+// Protocol bug: these are just bytes from a single read.
+// A TCP request can be split or coalesced.
 ByteBuf frame = input.readSlice(input.readableBytes());
 ctx.fireChannelRead(frame);
 ~~~
 
-Phải có framing decoder hoặc state machine phù hợp. Zero-copy không thay thế việc kiểm tra ranh giới message, max frame length và xử lý dữ liệu chưa đủ.
+Use a proper framing decoder or state machine. Zero-copy does not replace checking message boundaries, max frame lengths, and incomplete reads.
 
-## 11. Chỗ nào vẫn có thể copy khi dùng ByteBuf?
+## 11. Where Can Copies Still Occur When Using ByteBuf?
 
-| Điểm trong pipeline | Có thể copy? | Nguyên nhân |
+| Pipeline Stage | Can Copy Occur? | Reason |
 | --- | --- | --- |
-| Socket/kernel → buffer của transport | Có | Tùy OS, allocator, native transport |
-| Các mảnh TCP → cumulation | Có | MERGE strategy, capacity changes |
-| `slice`/`retainedSlice` | Không copy payload ở bước view | Shared storage |
-| `CompositeByteBuf` tạo logical sequence | Không cần copy data ở bước ghép | Transport có thể consolidate về sau |
-| `ByteBuf.copy()` | **Có** | Snapshot độc lập |
-| `StringDecoder`/`StringEncoder` | Có biến đổi/cấp phát | UTF-8 bytes ↔ String |
-| JSON/Protobuf codec | Có thể | Deserialize/serialize representation mới |
-| Compression | Có thể | Payload bị biến đổi |
-| TLS `SslHandler` | Thường có output buffer mới | Plaintext → ciphertext |
-| `nioBuffer()` trên composite | Có thể | Cần một vùng NIO liên tục |
-| Gathering write | Có thể giảm copy user-space | Không cam kết zero-copy kernel/NIC |
+| Socket/kernel → transport buffer | Yes | Depends on OS, allocator, native transport |
+| TCP fragments → cumulation | Yes | `MERGE` strategy, capacity growth |
+| `slice`/`retainedSlice` | No payload copy at view step | Shared storage |
+| `CompositeByteBuf` logical sequence | No data copy at assembly step | Transport may consolidate later |
+| `ByteBuf.copy()` | **Yes** | Independent snapshot |
+| `StringDecoder`/`StringEncoder` | Transforms/allocates | UTF-8 bytes ↔ `String` |
+| JSON/Protobuf codecs | Possibly | Deserializes/serializes new representation |
+| Compression | Possibly | Payload is transformed |
+| TLS `SslHandler` | Usually allocates new output buffer | Plaintext → ciphertext |
+| `nioBuffer()` on composite | Possibly | Needs one contiguous NIO region |
+| Gathering write | May reduce user-space copies | No guarantee of kernel/NIC zero-copy |
 
-**Kết luận trung gian:** Muốn nói một phần của pipeline “zero-copy” phải nói rõ *từ đâu đến đâu*, không chỉ thấy `readRetainedSlice()`.
+**Intermediate takeaway:** To call part of a pipeline "zero-copy," specify *from where to where*, rather than just pointing at `readRetainedSlice()`.
 
-## 12. Gathering write và giới hạn transport
+## 12. Gathering Writes and Transport Limitations
 
-Với một composite có header/payload ở hai vùng riêng, Netty có thể biểu diễn dữ liệu thành nhiều NIO `ByteBuffer` và dùng **gathering write** ở transport hỗ trợ.
+With a composite holding header/payload in two separate regions, Netty can expose the data as multiple NIO `ByteBuffer`s and issue a **gathering write** on supporting transports.
 
 ~~~text
 header: [H H H H]
@@ -494,43 +494,43 @@ gathering write / native transport
 kernel socket
 ~~~
 
-Gathering I/O có thể tránh việc **tự copy trong Java** để gộp hai vùng. Nhưng:
+Gathering I/O can avoid **copying manually in Java** to merge the two regions. However:
 
-- Không bảo đảm một lần `writeAndFlush` là một syscall hay một TCP packet.
-- Không bảo đảm kernel không copy từ user-space.
-- I/O non-blocking có thể chỉ chuyển được một phần data, Netty phải tiếp tục flush.
-- OS có giới hạn số buffer iovecs; quá nhiều components có thể bị chia batch hoặc hợp nhất.
-- TLS có thể cần mã hóa từng record sang ciphertext buffer.
+- There is no guarantee a single `writeAndFlush` becomes a single syscall or single TCP packet.
+- There is no guarantee the kernel avoids copying from user space.
+- Non-blocking I/O may transfer only part of the data, requiring Netty to continue flushing.
+- Operating systems cap `iovec` counts; too many components may be split into batches or coalesced.
+- TLS may need to encrypt each record into ciphertext buffers.
 
-**Số lượng components là tham số hiệu năng.** Một composite gồm 2 vùng lớn thường khác rất nhiều với 1000 vùng mỗi vùng vài byte.
+**Component count is a performance parameter.** A 2-region large composite behaves very differently from 1,000 tiny components of a few bytes each.
 
-### 12.1. write, flush và lifetime
+### 12.1. write, flush, and Lifetime
 
-| API/trạng thái | Ý nghĩa |
+| API / State | Meaning |
 | --- | --- |
-| `ctx.write(msg)` | Chuyển message tới outbound pipeline, chưa bắt buộc flush |
-| `ctx.flush()` | Yêu cầu flush các write đang chờ |
-| `ctx.writeAndFlush(msg)` | Write rồi flush từ context hiện tại |
-| `ChannelFuture` | Theo dõi kết quả thao tác ghi theo hợp đồng Netty |
-| `Channel.isWritable()` | Tín hiệu khả năng ghi/outbound backpressure |
+| `ctx.write(msg)` | Submits message to outbound pipeline, does not force flush |
+| `ctx.flush()` | Requests flushing pending writes |
+| `ctx.writeAndFlush(msg)` | Writes then flushes from current context |
+| `ChannelFuture` | Tracks write operation outcome per Netty contract |
+| `Channel.isWritable()` | Signal of outbound write capacity/backpressure |
 
-Một write thành công **không phải** ACK nghiệp vụ của peer. Một `ByteBuf` đang chờ do client đọc chậm vẫn chiếm memory, cho dù nó được tạo mà không copy payload.
+A successful write **is not** a business-level ACK from the peer. A `ByteBuf` waiting due to a slow-reading client still consumes memory even when created without copying payloads.
 
-## 13. FileRegion và sendfile: zero-copy ở cấp hệ điều hành
+## 13. FileRegion and sendfile: OS-Level Zero-Copy
 
-Netty có `FileRegion` và `DefaultFileRegion` cho tình huống chuyển một vùng file qua Channel/transport hỗ trợ. Trong các cấu hình thích hợp, OS có thể dùng **sendfile-style transfer**, giảm các bước đưa toàn bộ file vào user-space rồi lại ghi về socket.
+Netty provides `FileRegion` and `DefaultFileRegion` for sending a file range across supporting Channels/transports. Under suitable configurations, the OS can use a **`sendfile`-style transfer**, reducing steps that pull the entire file into user space before writing back to the socket.
 
 ~~~text
-Gửi file theo đường application buffers:
-  file -> đọc chunk vào app buffer -> socket write
+Sending a file via application buffers:
+  file -> read chunk into app buffer -> socket write
 
-Gửi file qua OS file-region path (khi hỗ trợ):
+Sending a file via OS file-region path (when supported):
   file / kernel-managed pages -> kernel socket send path
 ~~~
 
-Đây là một loại tối ưu **khác** với `ByteBuf.slice()`: sendfile tác động đến đường file-to-socket, còn slice chỉ tạo một view trên memory của ứng dụng.
+This is a **different** optimization from `ByteBuf.slice()`: `sendfile` targets the file-to-socket path, whereas `slice` only creates a view over in-memory application data.
 
-### 13.1. Khung sử dụng FileRegion
+### 13.1. FileRegion Usage Skeleton
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -538,37 +538,37 @@ import io.netty.channel.DefaultFileRegion;
 import io.netty.channel.FileRegion;
 import java.nio.channels.FileChannel;
 
-// FileChannel đã được mở và chuẩn bị ngoài EventLoop, 
-// với policy đóng file và xử lý lỗi rõ ràng.
+// FileChannel opened and prepared outside the EventLoop,
+// with clear file-closing and error-handling policies.
 FileChannel file = ...;
 long bytes = file.size();
 
 FileRegion region = new DefaultFileRegion(file, 0, bytes);
 ChannelFuture transfer = channel.writeAndFlush(region);
 
-// Sau khi outbound nhận region, không release cùng ownership.
-// Quản lý lifetime FileChannel qua kết quả transfer,
-// cleanup cả success, failure và Channel close.
+// After outbound receives region, do not release the same ownership.
+// Manage FileChannel lifetime via transfer outcome,
+// cleaning up across success, failure, and Channel close.
 ~~~
 
-Đây là **khung kiến trúc**, không phải class Java chạy độc lập: `file`/`channel` do ứng dụng cung cấp và phần close/errors cần triển khai. Không nên mở file hoặc gọi blocking filesystem I/O ngay trong EventLoop; chuẩn bị tài nguyên bằng cơ chế offload/async phù hợp rồi gửi qua Channel.
+This is an **architectural skeleton**, not a standalone runnable Java class: `file`/`channel` are provided by the app and closing/error handling must be implemented. Never open files or perform blocking filesystem I/O directly on the EventLoop; prepare resources via appropriate offloading/async mechanisms and send via the Channel.
 
-### 13.2. Giới hạn của FileRegion
+### 13.2. FileRegion Limitations
 
-| Điều kiện | Hệ quả |
+| Condition | Consequence |
 | --- | --- |
-| TCP plaintext + transport hỗ trợ | Có thể tận dụng file-region/sendfile path |
-| TCP/TLS qua `SslHandler` thông thường | Không thể mặc định dùng đường plaintext sendfile trực tiếp vì phải mã hóa |
-| Cần nén/chỉnh sửa file | Thường phải xử lý content trong ứng dụng |
-| Platform không hỗ trợ FileRegion | Dùng fallback đọc theo chunk |
-| Client đọc rất chậm | Cần backpressure/lifetime quản lý file |
-| File rất lớn | Gửi theo cơ chế non-blocking, theo dõi completion và lỗi |
+| Plaintext TCP + supporting transport | Can leverage file-region/`sendfile` path |
+| TCP/TLS through standard `SslHandler` | Cannot default to direct plaintext `sendfile` because encryption is required |
+| Compression or byte-level transform needed | Must generally process content in application |
+| Platform does not support `FileRegion` | Falls back to chunked reading |
+| Very slow-reading client | Needs backpressure/file handle lifetime management |
+| Very large file | Send non-blockingly, monitor completion and errors |
 
-Với TLS, thường cần cơ chế chunked write thích hợp, ví dụ dùng `ChunkedWriteHandler` và loại nguồn dữ liệu tương ứng, để `SslHandler` có thể xử lý bytes plaintext và mã hóa. Không thể xem `FileRegion` là giải pháp phổ quát cho mọi đường gửi file.
+With TLS, you typically need an appropriate chunked write mechanism, such as `ChunkedWriteHandler` and a matching input source, so `SslHandler` can process plaintext bytes and encrypt them. `FileRegion` cannot be treated as a universal solution for every file transfer path.
 
-## 14. TLS và compression: dữ liệu phải được biến đổi
+## 14. TLS and Compression: Data Must Be Transformed
 
-TLS mã hóa plaintext thành ciphertext, còn compression biến đổi payload thành biểu diễn nén. Đây không còn là việc “trỏ view đến cùng byte” như `slice`.
+TLS encrypts plaintext into ciphertext, while compression transforms payloads into a compressed representation. This is no longer "pointing a view at the same bytes" like `slice`.
 
 ~~~mermaid
 flowchart LR
@@ -579,41 +579,41 @@ flowchart LR
     Cipher --> Socket["Transport"]
 ~~~
 
-Một composite có thể giảm copy **trước khi** đi qua `SslHandler`, nhưng TLS vẫn cần tạo/đưa ra dữ liệu mã hóa. Không được quảng bá “zero-copy tới NIC” chỉ dựa vào component logic phía plaintext.
+A composite can reduce copies **before** reaching `SslHandler`, yet TLS still has to produce encrypted output data. Never advertise "zero-copy to the NIC" solely from plaintext-side logical components.
 
-TLS còn làm việc quan sát ByteBuf phức tạp hơn: buffer ciphertext inbound và plaintext outbound/inbound có thể là các tài nguyên khác nhau. `channelActive` cũng không xác nhận handshake TLS hoàn tất; dùng `SslHandler.handshakeFuture()` hoặc event liên quan.
+TLS also complicates observing `ByteBuf`: inbound ciphertext buffers and outbound/inbound plaintext buffers may be separate resources. `channelActive` also does not confirm TLS handshake completion; use `SslHandler.handshakeFuture()` or related events.
 
-## 15. Chi phí ẩn: retained slice giữ parent storage sống
+## 15. Hidden Cost: Retained Slice Keeping Parent Storage Alive
 
-Một retained view nhỏ có thể giữ cả vùng nhớ lớn còn sống:
+A tiny retained view can keep an entire large memory region alive:
 
 ~~~text
 Parent pooled/direct buffer: 1 MiB
   |
-  +--> retainedSlice(16 bytes) -> task giữ 5 phút
+  +--> retainedSlice(16 bytes) -> held by task for 5 minutes
   |
-  +--> owner gốc release
+  +--> original owner releases
 
-View vẫn có owner hợp lệ, nên storage chứa nó chưa thể
-được thu hồi/tái sử dụng theo vòng đời reference count.
+View still has a valid owner, so the backing storage cannot yet
+be reclaimed/reused under the reference-counting lifecycle.
 ~~~
 
-Đây là tình huống **memory retention**, khác với một leak đã được chứng minh. Số lượng memory thực tế bị giữ tùy allocator và implementation. Nếu một task cần 16 byte trong nhiều phút, **copy 16 byte** có thể tốt hơn giữ reference đến vùng lớn.
+This is **memory retention**, distinct from a confirmed leak. Actual retained memory depends on the allocator and implementation. If a task needs 16 bytes for several minutes, **copying 16 bytes** can outperform holding a reference to a huge region.
 
-### 15.1. Không forward rồi release
+### 15.1. Do Not Forward and Then Release
 
 ~~~java
 @Override
 public void channelRead(
         ChannelHandlerContext ctx, Object msg) {
     ctx.fireChannelRead(msg);
-    ReferenceCountUtil.release(msg); // SAI: đã chuyển ownership.
+    ReferenceCountUtil.release(msg); // WRONG: ownership already transferred.
 }
 ~~~
 
-Khi forward, quyền sở hữu reference-counted message đã được bàn giao cho handler sau; handler trước không được release cùng owner đó.
+When forwarding, ownership of the reference-counted message passes to the next handler; the preceding handler must not release that same ownership.
 
-### 15.2. SimpleChannelInboundHandler tự auto-release
+### 15.2. SimpleChannelInboundHandler Auto-Releases
 
 ~~~java
 @Override
@@ -623,20 +623,20 @@ protected void channelRead0(
 }
 ~~~
 
-Với `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release, `retain()` thêm ownership cho outbound. Nếu không retain, buffer có thể bị auto-release sau callback dù outbound vẫn đang sử dụng.
+With `SimpleChannelInboundHandler<ByteBuf>` auto-releasing by default, `retain()` adds an ownership for outbound. Without `retain()`, the buffer may be auto-released after the callback while outbound is still using it.
 
-### 15.3. Async task cần chính sách hủy
+### 15.3. Async Tasks Need a Cancellation Policy
 
-Nếu task chạy trên executor phải giữ ByteBuf qua callback, có thể:
+If an executor task must hold a `ByteBuf` past the callback, you can:
 
-- **Copy dữ liệu có giới hạn** thành `byte[]` hoặc ByteBuf độc lập.
-- Dùng `retainedSlice`/`retainedDuplicate` nhưng release trên mọi đường success, exception, reject, timeout, cancel, shutdown và Channel close.
+- **Copy bounded data** into a `byte[]` or independent `ByteBuf`.
+- Use `retainedSlice`/`retainedDuplicate` while releasing along all success, exception, rejection, timeout, cancellation, shutdown, and Channel close paths.
 
-**Cạm bẫy:** task đã vào queue nhưng bị cancel trước khi chạy thì `finally` bên trong Runnable **không chạy**. Cần quản lý ownership ở mức task lifecycle, không chỉ code của `run()`.
+**Pitfall:** if a queued task is cancelled before executing, `finally` inside the `Runnable` **does not run**. Ownership must be managed at the task lifecycle level, not solely inside `run()`.
 
-## 16. Backpressure vẫn bắt buộc với zero-copy
+## 16. Backpressure Remains Mandatory with Zero-Copy
 
-Khi client đọc chậm, những buffer được gửi bằng composite hoặc retained views vẫn có thể chờ trong outbound queue. Không copy không có nghĩa không chiếm bộ nhớ.
+When clients read slowly, buffers sent using composites or retained views can still queue up outbound. Avoiding copies does not mean avoiding memory consumption.
 
 ~~~text
 Producer -> encoder -> outbound pending queue -> slow client
@@ -645,23 +645,23 @@ Producer -> encoder -> outbound pending queue -> slow client
     +---- pause/resume <- Channel.isWritable()
 ~~~
 
-Chính sách cần có:
+Required policies:
 
-1. Giới hạn frame size và số request in-flight.
-2. Dùng bounded queue trước khi enqueue response/task.
-3. Theo dõi `Channel.isWritable()`, `channelWritabilityChanged()` và `WriteBufferWaterMark`.
-4. Khi không writable, giảm/tạm dừng producer; không spin-loop trên EventLoop.
-5. Nếu tắt `AUTO_READ`, phải có đường gọi `read()` khi được phép resume.
-6. Cleanup outstanding retained buffers khi timeout, cancel hoặc đóng Channel.
-7. Theo dõi số bytes đang được **giữ bởi các view**, không chỉ số lần cấp phát mới.
+1. Limit frame sizes and in-flight request counts.
+2. Use bounded queues before enqueueing responses/tasks.
+3. Monitor `Channel.isWritable()`, `channelWritabilityChanged()`, and `WriteBufferWaterMark`.
+4. When unwritable, throttle/pause producers; never busy-spin on the EventLoop.
+5. When disabling `AUTO_READ`, ensure a clear path calls `read()` once resuming is allowed.
+6. Clean up outstanding retained buffers on timeout, cancellation, or Channel close.
+7. Track bytes **held by views**, not just new allocations.
 
-`ByteBuf.isWritable()` nói về vùng memory của *buffer*, khác hoàn toàn `Channel.isWritable()` nói về khả năng ghi của *Channel*.
+`ByteBuf.isWritable()` describes the *buffer*'s memory room, completely distinct from `Channel.isWritable()` describing the *Channel*'s write readiness.
 
-## 17. Unit test: view, ownership, composite và framing
+## 17. Unit Tests: Views, Ownership, Composites, and Framing
 
-`EmbeddedChannel` và JUnit 5 phù hợp để kiểm chứng correctness một cách xác định. Chúng **không chứng minh** kernel sử dụng zero-copy syscall.
+`EmbeddedChannel` and JUnit 5 are well suited to verifying correctness deterministically. They **do not prove** the kernel uses zero-copy syscalls.
 
-### 17.1. Test aliasing và lifetime
+### 17.1. Testing Aliasing and Lifetime
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -685,7 +685,7 @@ class ZeroCopyViewTest {
             assertEquals(1, view.readerIndex());
             assertEquals(0, parent.readerIndex());
         } finally {
-            parent.release(); // View không có ownership riêng.
+            parent.release(); // View has no independent ownership.
         }
     }
 
@@ -737,7 +737,7 @@ class ZeroCopyViewTest {
 }
 ~~~
 
-### 17.2. Test CompositeByteBuf
+### 17.2. Testing CompositeByteBuf
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -757,7 +757,7 @@ class CompositeFrameTest {
 
         CompositeByteBuf frame = Unpooled.compositeBuffer(2);
         frame.addComponents(true, header, payload);
-        // Composite đã nhận ownership của hai components.
+        // Composite now owns both components.
 
         try {
             assertEquals(2, frame.numComponents());
@@ -776,9 +776,9 @@ class CompositeFrameTest {
 }
 ~~~
 
-Test này chứng minh logical frame đúng và giải phóng components theo ownership; **không** chứng minh số lượng copy trong I/O socket.
+This test verifies the logical frame and ownership-based component release; it **does not** prove copy counts inside socket I/O.
 
-### 17.3. Test EmbeddedChannel với RetainedFrameDecoder
+### 17.3. Testing EmbeddedChannel with RetainedFrameDecoder
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -814,7 +814,7 @@ class RetainedFrameDecoderTest {
                     frame.toString(StandardCharsets.US_ASCII));
                 assertTrue(frame.refCnt() > 0);
             } finally {
-                frame.release(); // Test sở hữu output.
+                frame.release(); // Test owns output.
             }
             assertNull(ch.readInbound());
         } finally {
@@ -854,111 +854,111 @@ class RetainedFrameDecoderTest {
 }
 ~~~
 
-Trong test này:
+In this test:
 
-- `writeInbound` trả `false` khi decoder chưa phát message vào inbound queue.
-- `readRetainedSlice` bàn giao ownership của frame output; test phải release buffer lấy qua `readInbound()`.
-- Input ByteBuf đã giao cho decoder qua `writeInbound` không được release lần nữa tại phía test.
-- `finishAndReleaseAll()` xử lý các message còn ở queue, không tự release thay buffer test đã lấy ra.
-- Test kiểm chứng chia/gộp frame ở API, **không thể chứng minh kernel gửi bao nhiêu TCP packets**.
+- `writeInbound` returns `false` while the decoder has not emitted a message into the inbound queue.
+- `readRetainedSlice` transfers ownership of the output frame; the test must release buffers retrieved via `readInbound()`.
+- The input `ByteBuf` handed to the decoder via `writeInbound` must not be released again by the test.
+- `finishAndReleaseAll()` cleans up messages remaining in the queues, not buffers already pulled out by the test.
+- The test verifies splitting/coalescing at the API level; it **cannot prove how many TCP packets the kernel sends**.
 
-## 18. Đo hiệu quả thực tế thay vì chỉ nhìn code
+## 18. Measuring Actual Impact Instead of Just Reading Code
 
-Một kế hoạch đo có ý nghĩa nên gồm:
+A meaningful measurement plan should include:
 
-1. **Baseline:** cùng Netty/JDK/OS, allocator, số connection, payload sizes và TLS settings.
-2. **Profiling:** allocation rate, GC pause, CPU, direct memory, heap memory, event loop lag, số components và bytes pending outbound.
-3. **Thay một đoạn:** ví dụ từ `copy()` sang `readRetainedSlice()` ở frame output.
-4. **Giữ correctness:** test frame split/coalesce, timeout, cancel, close và ByteBuf refCnt.
-5. **Đo lại:** throughput, p50/p95/p99 latency, CPU và memory footprint.
-6. **So sánh trade-off:** ít copy hơn nhưng memory retention tăng hoặc p99 xấu đi là một dấu hiệu thiết kế không tối ưu.
-7. **Ghi rõ phạm vi kết luận:** ví dụ “giảm allocation trong decoder”, không phải “zero-copy end-to-end”.
+1. **Baseline:** identical Netty/JDK/OS, allocator, connection count, payload sizes, and TLS settings.
+2. **Profiling:** allocation rate, GC pauses, CPU, direct memory, heap memory, event loop lag, component counts, and pending outbound bytes.
+3. **Change one piece:** e.g., switch frame output from `copy()` to `readRetainedSlice()`.
+4. **Preserve correctness:** test frame splitting/coalescing, timeouts, cancellations, closes, and `ByteBuf` `refCnt`.
+5. **Re-measure:** throughput, p50/p95/p99 latency, CPU, and memory footprint.
+6. **Compare trade-offs:** fewer copies paired with higher memory retention or worse p99 signals an unfavorable design trade-off.
+7. **State exact scope of conclusions:** e.g., "reduced allocations inside the decoder," not "end-to-end zero-copy."
 
-| Metric | Vai trò |
+| Metric | Role |
 | --- | --- |
-| Allocations/s và GC | Đo hiệu quả giảm copy/objects |
-| Direct/pooled memory usage | Tìm retained storage và pool footprint |
-| Số component của composite | Phát hiện overhead do phân mảnh |
-| p95/p99 latency | Đo trải nghiệm khi tải cao |
-| Throughput bytes/s, requests/s | Xác nhận tốc độ xử lý |
-| EventLoop lag | Phát hiện callback blocking/CPU tăng |
-| `Channel.isWritable()`, pending outbound bytes | Theo dõi slow consumer |
-| TLS on/off | Kiểm tra tác động mã hóa tới số copy |
-| Leak warnings và refCnt tests | Tránh tối ưu gây memory bug |
+| Allocations/s and GC | Measures copy/object reduction |
+| Direct/pooled memory usage | Identifies retained storage and pool footprint |
+| Composite component count | Spots fragmentation overhead |
+| p95/p99 latency | Measures behavior under heavy load |
+| Throughput bytes/s, requests/s | Confirms processing speed |
+| EventLoop lag | Spots blocking callbacks/CPU spikes |
+| `Channel.isWritable()`, pending outbound bytes | Tracks slow consumers |
+| TLS on/off | Checks encryption impact on copy counts |
+| Leak warnings and `refCnt` tests | Avoids optimizations introducing memory bugs |
 
-Leak detector `ADVANCED`/`PARANOID` cũng có overhead; benchmark hiệu năng cần dùng cấu hình instrumentation tương đương giữa hai lần đo.
+`ADVANCED`/`PARANOID` leak detectors also add overhead; performance benchmarks must use identical instrumentation levels across runs.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Hướng khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Slice không còn đọc được sau callback | Parent đã auto-release | Retained view hoặc copy |
-| `IllegalReferenceCountException` khi echo | Không retain inbound trước outbound | `msg.retain()` theo ownership |
-| Bộ nhớ tăng dù không copy | Retained slice giữ parent buffer lớn | Snapshot nhỏ, giới hạn lifetime |
-| Composite đọc dữ liệu hỏng | Release riêng component đã chuyển owner | Release qua composite |
-| Composite thiếu data | WriterIndex chưa được cập nhật | `addComponents(true, ...)` và test |
-| CPU tăng do component count | Nhiều vùng quá nhỏ | Consolidate có kiểm soát |
-| Consumer đòi NIO buffer liên tục | Composite nhiều vùng | `nioBuffers()` hoặc copy thích hợp |
-| TCP request bị chia thành nhiều mảnh | Không có framing | Decoder có giới hạn size |
-| TLS làm copy tăng | Ciphertext khác plaintext | Chấp nhận biến đổi, benchmark TLS |
-| `FileRegion` lỗi trên đường TLS | Transport không hỗ trợ sendfile trực tiếp | Chunked fallback |
-| Client chậm làm outbound queue đầy | Không có backpressure | Giới hạn queue/pause producer |
-| Leak khi task async cancel | Retained owner chưa release | Cleanup ở cancel/shutdown |
-| Benchmark không thấy lợi ích | Bottleneck ở TLS/DB/CPU, không ở copy | Profile lại đoạn tốn thời gian |
-| Gọi `slice` rồi tuyên bố OS zero-copy | Nhầm cấp độ | Mô tả chính xác đoạn tối ưu |
+| Slice unreadable after callback | Parent auto-released | Retained view or copy |
+| `IllegalReferenceCountException` on echo | Inbound not retained before outbound | `msg.retain()` per ownership |
+| Memory grows despite zero copies | Retained slice pins large parent buffer | Small snapshot, bound lifetime |
+| Composite reads corrupted data | Separately released component already owned by composite | Release via composite |
+| Composite missing data | `writerIndex` not updated | `addComponents(true, ...)` and test |
+| CPU climbs from component count | Too many tiny regions | Controlled consolidation |
+| Consumer demands contiguous NIO buffer | Multi-region composite | `nioBuffers()` or suitable copy |
+| TCP requests split across chunks | Missing framing | Size-bounded decoder |
+| TLS raises copy counts | Ciphertext differs from plaintext | Accept transformation, benchmark TLS |
+| `FileRegion` fails on TLS path | Transport lacks direct encrypted `sendfile` | Chunked fallback |
+| Slow client fills outbound queue | Missing backpressure | Bound queues / pause producers |
+| Leak when async task cancelled | Retained owner never released | Cleanup on cancel/shutdown |
+| Benchmark shows no gain | Bottleneck in TLS/DB/CPU, not copying | Re-profile time-consuming stages |
+| Calling `slice` and claiming OS zero-copy | Conflates levels | Describe exact optimized stage accurately |
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-**Bài A — aliasing.** Tạo ByteBuf chứa `"ABCDEFG"`; lấy `slice(2,3)` rồi sửa byte đầu. Kiểm tra parent đổi theo. Dùng `copy(2,3)` và chứng minh snapshot độc lập.
+**Exercise A — Aliasing.** Create a `ByteBuf` holding `"ABCDEFG"`; take `slice(2, 3)` and mutate its first byte. Verify the parent changes too. Use `copy(2, 3)` and prove the snapshot is independent.
 
-**Bài B — ownership.** Giữ `retainedSlice`, release parent rồi đọc view. Sau đó release child. Giải thích vì sao `slice` thường không đủ khi view sống lâu hơn owner cũ.
+**Exercise B — Ownership.** Keep a `retainedSlice`, release the parent, and read the view. Then release the child. Explain why `slice` is usually insufficient when the view outlives the old owner.
 
-**Bài C — composite.** Ghép `[length32][payload]` từ hai ByteBuf. Kiểm tra `numComponents()==2` và wire bytes. Release composite; xác minh components đã được giải phóng.
+**Exercise C — Composite.** Join `[length32][payload]` from two `ByteBuf`s. Verify `numComponents()==2` and wire bytes. Release the composite and confirm both components were released.
 
-**Bài D — TCP framing.** Gửi header theo hai phần, payload theo hai phần vào `EmbeddedChannel`. Decoder không phát message sớm. Gửi hai frames trong một ByteBuf và kiểm tra hai outputs có owner rõ.
+**Exercise D — TCP framing.** Feed a header in two pieces and payload in two pieces into `EmbeddedChannel`. Decoder must not emit early. Feed two frames in one `ByteBuf` and verify two properly owned outputs.
 
-**Bài E — retention.** Một parent buffer 1 MiB có retainedSlice 16 byte dùng bởi task chạy năm phút. So sánh retained view với snapshot 16 byte về CPU, memory và độ phức tạp cleanup.
+**Exercise E — Retention.** A 1 MiB parent buffer has a 16-byte `retainedSlice` used by a five-minute task. Compare the retained view against a 16-byte snapshot across CPU, memory, and cleanup complexity.
 
-**Bài F — TLS.** Vẽ đường inbound/outbound có `SslHandler`. Phân biệt bước view không copy với bước mã hóa phải tạo ciphertext. Có thể tuyên bố zero-copy end-to-end không?
+**Exercise F — TLS.** Sketch inbound/outbound paths with `SslHandler`. Separate non-copying view steps from encryption steps that must allocate ciphertext. Can you claim end-to-end zero-copy?
 
-**Bài G — FileRegion.** So sánh gửi file lớn qua `DefaultFileRegion` với streaming chunks dưới TLS. Nêu điều kiện OS/transport, resource lifecycle, backpressure và fallback.
+**Exercise G — FileRegion.** Compare sending large files via `DefaultFileRegion` vs. streaming chunks under TLS. State OS/transport conditions, resource lifecycle, backpressure, and fallback.
 
-**Bài H — benchmarking.** So sánh frame encoder dùng composite 2 components, composite 128 components và copy vào buffer liên tục. Đo allocation, CPU, throughput, p99 theo nhiều payload sizes.
+**Exercise H — Benchmarking.** Compare frame encoders using a 2-component composite, a 128-component composite, and copying into a contiguous buffer. Measure allocations, CPU, throughput, and p99 across multiple payload sizes.
 
-**Bài I — async ownership.** Một worker giữ `retainedDuplicate` nhưng task bị hủy trước khi chạy. Thiết kế cơ chế release đúng một lần cho success, exception, reject, cancel, shutdown và close.
+**Exercise I — Async ownership.** A worker holds `retainedDuplicate` while the task gets cancelled before running. Design a single-release mechanism covering success, exception, rejection, cancellation, shutdown, and close.
 
-## 21. Checklist review zero-copy
+## 21. Zero-Copy Review Checklist
 
-- [ ] Phân biệt ByteBuf view zero-copy, gathering I/O và sendfile.
-- [ ] Không khẳng định end-to-end zero-copy khi chưa có đo đạc.
-- [ ] `slice/duplicate` chỉ được dùng khi owner gốc còn sống.
-- [ ] `retainedSlice/readRetainedSlice` có owner và release tương ứng.
-- [ ] `copy` được cân nhắc khi snapshot nhỏ cần sống lâu.
-- [ ] `CompositeByteBuf` có ownership và writerIndex đúng.
-- [ ] Không release riêng component sau khi composite đã sở hữu.
-- [ ] Không giả định `nioBuffer()` luôn trả view không copy.
-- [ ] TCP có decoder xử lý partial frame và giới hạn length.
-- [ ] Decoder không release cumulation tùy tiện, không block EventLoop.
-- [ ] Pooled/direct memory được quản lý bằng `refCnt`.
-- [ ] TLS/compression/charset được xét đến khi đánh giá số copy.
-- [ ] `FileRegion` chỉ dùng với đường transport hỗ trợ và fallback rõ.
-- [ ] Outbound có bounded queue, backpressure và timeout.
-- [ ] Async task có cleanup khi reject/cancel/shutdown.
-- [ ] `EmbeddedChannel` test đúng aliasing, framing và ownership.
-- [ ] Performance benchmark với workload thật, không chỉ tính số lệnh copy.
+- [ ] Distinguish `ByteBuf` view zero-copy, gathering I/O, and `sendfile`.
+- [ ] Never claim end-to-end zero-copy without measurements.
+- [ ] Use `slice/duplicate` only while the original owner stays alive.
+- [ ] Ensure `retainedSlice/readRetainedSlice` has matching owner and release.
+- [ ] Consider `copy` when small snapshots need to live long-term.
+- [ ] Verify `CompositeByteBuf` ownership and `writerIndex` handling.
+- [ ] Never release individual components after handing them to a composite.
+- [ ] Do not assume `nioBuffer()` always returns a non-copying view.
+- [ ] Ensure TCP has a decoder handling partial frames and length bounds.
+- [ ] Decoders never arbitrarily release cumulation or block EventLoops.
+- [ ] Manage pooled/direct memory with `refCnt`.
+- [ ] Factor in TLS/compression/charsets when counting copies.
+- [ ] Use `FileRegion` only on supporting transport paths with explicit fallback.
+- [ ] Enforce bounded outbound queues, backpressure, and timeouts.
+- [ ] Clean up async tasks on reject/cancel/shutdown.
+- [ ] Test aliasing, framing, and ownership with `EmbeddedChannel`.
+- [ ] Benchmark performance on realistic workloads rather than just counting copy calls.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Netty ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — `slice`, `retainedSlice`, `duplicate`, `copy`, `nioBuffers`.
-- [Netty CompositeByteBuf API](https://netty.io/4.1/api/io/netty/buffer/CompositeByteBuf.html) — components, ownership và `addComponents`.
+- [Netty CompositeByteBuf API](https://netty.io/4.1/api/io/netty/buffer/CompositeByteBuf.html) — components, ownership, and `addComponents`.
 - [Netty Unpooled API](https://netty.io/4.1/api/io/netty/buffer/Unpooled.html) — `wrappedBuffer`, `copiedBuffer`.
 - [Netty ByteBufAllocator API](https://netty.io/4.1/api/io/netty/buffer/ByteBufAllocator.html) — heap/direct/composite allocation.
-- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation và decode.
+- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation and decoding.
 - [Netty FileRegion API](https://netty.io/4.1/api/io/netty/channel/FileRegion.html) — file transfer path.
 - [Netty DefaultFileRegion API](https://netty.io/4.1/api/io/netty/channel/DefaultFileRegion.html) — file region implementation.
-- [Netty ChunkedWriteHandler API](https://netty.io/4.1/api/io/netty/handler/stream/ChunkedWriteHandler.html) — stream theo chunk.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — unit test pipeline.
+- [Netty ChunkedWriteHandler API](https://netty.io/4.1/api/io/netty/handler/stream/ChunkedWriteHandler.html) — chunked streaming.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — pipeline unit testing.
 - [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — ownership, retain/release.
 - [Java GatheringByteChannel API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/GatheringByteChannel.html) — gathering writes.
 
-**Kết luận:** Zero-copy ở mức `ByteBuf` giúp **tạo view và ghép nhiều vùng dữ liệu mà không nhất thiết copy payload ở bước đó**; nó không bảo đảm toàn bộ TCP/TLS/socket path không sao chép. `slice`, `retainedSlice` và `CompositeByteBuf` hữu ích khi data đủ lớn và lifetime được quản lý tốt, nhưng decoder có thể copy ở cumulation, TLS phải biến đổi plaintext, transport/OS có giới hạn và client chậm vẫn giữ outbound memory. Hãy ưu tiên correctness, reference counting, backpressure và benchmark trước khi kết luận một giải pháp nhanh hơn. Các ví dụ theo API Netty 4.x; vòng Content QA chuyên môn và kiểm thử tích hợp thuộc bước khác của quy trình.
+**Conclusion:** `ByteBuf`-level zero-copy helps **create views and join multiple data regions without necessarily copying payloads at that step**; it does not guarantee the entire TCP/TLS/socket path is copy-free. `slice`, `retainedSlice`, and `CompositeByteBuf` help when data is large enough and lifetimes are well managed, yet decoders can copy during cumulation, TLS must transform plaintext, transports/OSes impose limits, and slow clients still hold outbound memory. Prioritize correctness, reference counting, backpressure, and benchmarking before concluding an approach is faster. Examples follow Netty 4.x APIs; specialized Content QA and integration testing belong to later workflow steps.

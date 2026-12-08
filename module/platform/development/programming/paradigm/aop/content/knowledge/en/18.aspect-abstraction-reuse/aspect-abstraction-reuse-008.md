@@ -1,10 +1,10 @@
-# Đóng gói aspect theo một mối quan tâm có trách nhiệm rõ
+# Encapsulating Aspects Around a Single Clear Responsibility
 
-## 1. Bài toán: aspect cũng có thể trở thành một khối quá tải
+## 1. The problem: an aspect itself can become an overloaded monolith
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, **aspect** là đơn vị đóng gói một **mối quan tâm cắt ngang (cross-cutting concern)**, thường được mô tả bằng **pointcut** chọn các **join point** và **advice** quyết định hành vi tại những điểm được chọn. AOP giúp loại bỏ phần code cắt ngang bị sao chép ở nhiều method nghiệp vụ, nhưng bản thân aspect vẫn cần có ranh giới thiết kế đúng.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** is the unit encapsulating a **cross-cutting concern**, typically described by a **pointcut** selecting **join points** and **advice** defining behavior at those selected points. AOP eliminates cross-cutting code duplicated across business methods, yet aspects themselves still require proper design boundaries.
 
-Một lỗi kiến trúc phổ biến là tạo một `CommonAspect` hoặc `GlobalAspect` làm mọi việc:
+A common architectural mistake is creating a `CommonAspect` or `GlobalAspect` that does everything:
 
 ```text
 MegaAspect:
@@ -19,80 +19,80 @@ MegaAspect:
     - exception translation
 ```
 
-Các hành vi ấy thường **có chủ sở hữu chính sách, độ tin cậy và lý do thay đổi khác nhau**. Nếu audit cần thay schema mà phải sửa cùng code với retry, hoặc đổi timing metric khiến authorization test thất bại, aspect đang có cohesion thấp và coupling cao.
+These behaviors usually have **different policy owners, reliability requirements, and reasons to change**. If changing an audit schema forces touching retry code, or tweaking a timing metric breaks authorization tests, the aspect suffers from low cohesion and high coupling.
 
-**Nguyên tắc cốt lõi:** *Một aspect nên thể hiện một trách nhiệm rõ, có hợp đồng quan sát hoặc can thiệp được mô tả ngắn gọn, có pointcut đúng phạm vi và có thể kiểm thử độc lập.*
+**Core principle:** *An aspect should embody a single clear responsibility, have a concisely stated observation or interception contract, use an accurately scoped pointcut, and be independently testable.*
 
-Một cấu trúc có thể dễ hiểu hơn:
+A clearer structure looks like:
 
 ```text
-AuthorizationAspect    -- Quyết định một operation được phép hay từ chối.
-AuditAspect            -- Ghi sự kiện audit theo hợp đồng.
-TimingAspect           -- Đo thời lượng và outcome.
-RetryAspect            -- Điều khiển các attempt theo chính sách.
-ErrorMappingAspect     -- Chuyển lỗi tại ranh giới abstraction.
+AuthorizationAspect    -- Decides whether an operation is allowed or denied.
+AuditAspect            -- Records audit events per contract.
+TimingAspect           -- Measures duration and outcomes.
+RetryAspect            -- Controls attempts per policy.
+ErrorMappingAspect     -- Translates errors at an abstraction boundary.
 ```
 
-Các aspect có thể cùng khớp một method, nhưng **không vì thế mà chúng là một concern duy nhất**.
+Multiple aspects may match the same method, yet **that does not make them a single concern**.
 
-> **Phạm vi:** Bài này trình bày AOP cơ bản và nâng cao nói chung. Cú pháp pointcut/advice, những loại join point được hỗ trợ, chính sách tạo aspect instance và weaving phụ thuộc từng engine. Ví dụ Java 17+ bên dưới dùng Java Dynamic Proxy làm một interceptor đơn giản để **minh họa tổ chức trách nhiệm**, không phải một ngôn ngữ AOP đầy đủ hoặc một cú pháp pointcut chuẩn cho mọi runtime.
+> **Scope:** This article presents general basic and advanced AOP. Pointcut/advice syntax, supported join-point kinds, aspect instantiation policies, and weaving depend on each engine. The Java 17+ example below uses Java Dynamic Proxy as a simple interceptor to **illustrate responsibility organization**, not a full AOP language or universal pointcut syntax across every runtime.
 
-## 2. SRP trong AOP là “một lý do thay đổi”, không phải “một advice”
+## 2. SRP in AOP means “one reason to change”, not “one advice”
 
-Nguyên tắc trách nhiệm đơn nhất (**Single Responsibility Principle – SRP**) không quy định một aspect chỉ được có một method hay một advice. Tiêu chí thiết kế tốt hơn là **những thành phần của aspect có cùng lý do thay đổi chủ đạo không**.
+The **Single Responsibility Principle (SRP)** does not dictate that an aspect may contain only one method or one advice. A better design criterion is **whether all members of the aspect share one primary reason to change**.
 
-Ví dụ một `AuditAspect` hoàn toàn có thể bao gồm:
+For instance, an `AuditAspect` can cleanly contain:
 
-- Pointcut chọn các thao tác cần ghi audit.
-- Before advice tạo bản ghi bắt đầu.
-- After-returning advice ghi outcome thành công.
-- After-throwing advice ghi thất bại.
-- Cơ chế tạo event theo một schema audit chung.
-- Dependency `AuditRecorder` chịu trách nhiệm lưu event.
+- A pointcut selecting operations requiring auditing.
+- Before advice creating a start record.
+- After-returning advice recording a success outcome.
+- After-throwing advice recording failure.
+- Logic constructing events under one shared audit schema.
+- An `AuditRecorder` dependency responsible for persisting events.
 
-Tất cả phục vụ **một hợp đồng audit**. Một aspect có ba advice vẫn có thể rất đúng SRP.
+All of these serve **one audit contract**. An aspect with three advices can uphold SRP cleanly.
 
-Ngược lại, một aspect chỉ có một around advice nhưng bên trong lại kiểm quyền, thử lại network, cập nhật cache, commit transaction và ghi audit có thể **vi phạm SRP nặng**, dù mã chỉ có một method.
+Conversely, an aspect with a single around advice that checks permissions, retries network calls, updates cache, commits transactions, and writes audits **severely violates SRP**, even though the code has only one method.
 
-### Một câu hỏi kiểm tra
+### A diagnostic question
 
-Hãy hoàn thành câu:
+Complete this sentence:
 
-> “Aspect này chịu trách nhiệm **[mục tiêu]** đối với **[tập join point]**, với hợp đồng **[outcome/failure policy]**.”
+> “This aspect is responsible for **[goal]** over **[join-point set]**, under the contract **[outcome/failure policy]**.”
 
-Nếu cần liệt kê nhiều mục tiêu không liên quan bằng “và nó còn...”, nên cân nhắc tách concerns.
+If you have to list unrelated goals joined by “and it also...”, consider splitting concerns.
 
-## 3. Phân biệt “cross-cutting” và “one concern”
+## 3. Distinguishing “cross-cutting” from “one concern”
 
-**Cross-cutting** chỉ nói rằng một behavior được sử dụng ở nhiều nơi trong cấu trúc phần mềm. Nó **không** có nghĩa mọi behavior xuất hiện ở nhiều nơi đều thuộc cùng một aspect.
+**Cross-cutting** merely states that a behavior applies across many places in the software structure. It **does not** mean every behavior appearing in many places belongs to the same aspect.
 
-| Concern | Mục đích | Ràng buộc riêng |
+| Concern | Purpose | Specific constraints |
 | --- | --- | --- |
-| **Logging** | Chẩn đoán kỹ thuật | Lọc mức độ, masking, volume |
-| **Audit** | Bằng chứng hành động, chủ thể và kết quả | Retention, durability, access control |
-| **Tracing** | Quan hệ các operation | Trace/span IDs, context propagation |
-| **Timing/metrics** | Đo lượng, độ trễ, tỉ lệ lỗi | Counter, histogram, label cardinality |
-| **Authorization** | Cho phép hoặc từ chối thao tác | Principal đã xác minh, tài nguyên, fail-closed |
-| **Retry** | Kiểm soát các lần thử | Deadline, budget, idempotency |
-| **Cache** | Dùng lại kết quả | Key, TTL, consistency, invalidation |
-| **Transaction** | Ranh giới thay đổi nhất quán | Begin, commit, rollback |
-| **Exception mapping** | Giữ abstraction contract | Type, cause, caller expectations |
+| **Logging** | Technical diagnostics | Level filtering, masking, volume |
+| **Audit** | Evidence of actions, actors, and outcomes | Retention, durability, access control |
+| **Tracing** | Relationships across operations | Trace/span IDs, context propagation |
+| **Timing/metrics** | Volume, latency, error rates | Counters, histograms, label cardinality |
+| **Authorization** | Allow or deny operations | Verified principal, resource, fail-closed |
+| **Retry** | Control execution attempts | Deadlines, budgets, idempotency |
+| **Cache** | Reuse results | Keys, TTL, consistency, invalidation |
+| **Transaction** | Consistent change boundaries | Begin, commit, rollback |
+| **Exception mapping** | Uphold abstraction contracts | Types, causes, caller expectations |
 
-### Logging và audit không đồng nghĩa
+### Logging and auditing are not synonymous
 
-Logging có thể cho phép sampling, buffer hoặc best-effort delivery. Audit bắt buộc có thể cần lưu bền vững, giữ đúng identity và ghi cả hành động bị từ chối. Nếu gom hai concern chỉ vì “đều in sự kiện”, một lỗi mất log có thể vô tình làm mất bằng chứng audit hoặc một lỗi audit bắt buộc lại bị nuốt như log phụ trợ.
+Logging may allow sampling, buffering, or best-effort delivery. Mandatory auditing may require durable persistence, accurate identities, and recording denied attempts too. Merging both simply because “both print events” risks dropping audit evidence on log errors or swallowing mandatory audit failures like auxiliary logs.
 
-### Timing và tracing cũng không đồng nghĩa
+### Timing and tracing are not synonymous either
 
-Một trace span có duration, nhưng tracing còn có parent/links và propagation qua task boundaries; timing metric thường cần aggregate durations với labels có cardinality thấp. Chúng có thể chia sẻ một clock helper, nhưng policy ownership khác nhau.
+A trace span tracks duration, yet tracing also carries parent links and propagation across task boundaries; timing metrics typically aggregate durations using low-cardinality labels. They may share a clock helper, while policy ownership differs.
 
-### Validation, authorization và nghiệp vụ
+### Validation, authorization, and business logic
 
-Validation có thể kiểm tính hợp lệ của input; authorization kiểm quyền; nghiệp vụ quyết định một thao tác có hợp lệ theo domain rule. Nếu một aspect gom cả ba, dễ nhầm lỗi “sai dữ liệu” thành “không có quyền” hoặc chuyển nhầm trách nhiệm vốn cần nằm trong domain service.
+Validation checks input well-formedness; authorization checks permissions; business logic decides whether an action is valid per domain rules. Merging all three inside one aspect blurs “bad input” with “unauthorized” or pulls domain logic out of domain services.
 
-## 4. Pointcut và advice cùng phục vụ một trách nhiệm
+## 4. Pointcuts and advice serve one responsibility together
 
-Một aspect thường gói:
+An aspect typically bundles:
 
 ```text
              Concern contract
@@ -100,20 +100,20 @@ Một aspect thường gói:
           +--------+--------+
           |                 |
        Pointcut            Advice
-     Chọn ở đâu?        Làm hành vi gì?
+     Select where?     Perform what?
           |                 |
           +--------+--------+
                    |
                  Aspect
 ```
 
-**Pointcut** phải chọn **đúng tập join point** cho concern. **Advice** chỉ xử lý behavior theo hợp đồng của concern.
+**Pointcuts** must select the **exact join-point set** for the concern. **Advice** handles only behavior within that concern's contract.
 
-Một aspect `TimingAspect` có thể match các method xử lý request; advice của nó tạo timestamp local, gọi tiếp target rồi ghi elapsed duration. Nó không cần quyết định request có được phép hay không hoặc có phải retry.
+A `TimingAspect` may match request-handling methods; its advice captures a local timestamp, forwards to the target, and records elapsed duration. It need not decide whether the request is authorized or retried.
 
-Một `AuditAspect` có thể chọn các thao tác tạo/sửa/xóa dữ liệu nhạy cảm; advice của nó tạo audit event đúng schema. Nó không cần đếm mọi method execution để đo performance.
+An `AuditAspect` may select sensitive create/update/delete operations; its advice builds schema-compliant audit events. It need not count every method execution for performance.
 
-### Một concern có thể dùng nhiều named pointcuts
+### One concern may combine multiple named pointcuts
 
 ```text
 mutationOperation =
@@ -122,19 +122,19 @@ mutationOperation =
   OR  deleteOperation
 ```
 
-Nếu tất cả cùng thuộc hợp đồng audit, chúng có thể tạo thành một audit pointcut tổng hợp. **Số lượng pointcuts không phải thước đo số trách nhiệm**.
+If all belong to the same audit contract, they can form one composite audit pointcut. **The number of pointcuts is not a measure of how many responsibilities an aspect has.**
 
-## 5. Thiết kế từ lý do thay đổi thực tế
+## 5. Designing from real reasons to change
 
-Hãy thử ba yêu cầu mới:
+Test three new requirements:
 
-- “Thêm bộ lọc dữ liệu nhạy cảm cho audit event.”
-- “Đổi histogram bucket và đơn vị latency.”
-- “Điều chỉnh thời gian backoff khi dependency timeout.”
+- “Add a sensitive-data filter to audit events.”
+- “Change histogram buckets and latency units.”
+- “Adjust backoff delays when a dependency times out.”
 
-Nếu ba yêu cầu cùng phải sửa một `CrossCuttingAspect`, có khả năng aspect đó gộp policy không liên quan.
+If all three force edits to one `CrossCuttingAspect`, that aspect likely bundles unrelated policies.
 
-Khi tách:
+When separated:
 
 ```text
 Audit change  -> AuditAspect / AuditRecorder / AuditPolicy
@@ -142,39 +142,39 @@ Metric change -> TimingAspect / MetricsRegistry
 Retry change  -> RetryAspect / RetryPolicy
 ```
 
-Mỗi concern có test và owner riêng. Các aspects **vẫn phải được test khi composition**, nhưng code của một policy không bắt buộc chứa logic của policy khác.
+Each concern has its own tests and owners. Aspects **must still be tested in composition**, yet one policy's code need not contain another policy's logic.
 
-### Những lý do thay đổi khác nhau có thể cùng xảy ra
+### Different reasons to change can coincide in time
 
-Một lần phát hành có thể yêu cầu vừa sửa audit vừa sửa metrics. Sự trùng thời điểm ấy **không chứng minh chúng là một trách nhiệm**. Hãy xem chúng có cần thay cùng nhau vì một hợp đồng duy nhất hay chỉ được yêu cầu trong một đợt triển khai.
+A single release may require updating both audits and metrics. Simultaneous scheduling **does not prove they are one responsibility**. Ask whether they change together due to one unified contract or merely happened to be requested in the same sprint.
 
-## 6. Cohesion và coupling của aspect
+## 6. Aspect cohesion and coupling
 
-**Cohesion cao**: pointcut, advice, state, event model và dependencies của aspect đều phục vụ một concern.
+**High cohesion**: the aspect's pointcut, advice, state, event model, and dependencies all serve one concern.
 
-**Coupling thấp**: thay đổi nội bộ concern A không buộc hiểu/sửa implementation concern B.
+**Low coupling**: changing internals of concern A does not require understanding or modifying concern B's implementation.
 
-Các dấu hiệu cohesion tốt:
+Signs of good cohesion:
 
-- Advice có mục đích mô tả được.
-- Những helper trực tiếp hỗ trợ một hợp đồng.
-- Tên field phản ánh state đúng owner.
-- Có thể thử behavior bằng fake dependencies.
-- Exception và failure policy rõ.
+- Advice has a concise, describable purpose.
+- Helpers directly support one contract.
+- Field names reflect state owned by that concern.
+- Behavior can be tested with fake dependencies.
+- Exception and failure policies are explicit.
 
-Các dấu hiệu coupling xấu:
+Signs of poor coupling:
 
-- Một around advice chứa nhiều `if (featureEnabled)` thuộc các lĩnh vực không liên quan.
-- Shared field `currentRequestId` bị cả audit lẫn timing cùng ghi.
-- Một helper vừa là logger vừa có retry policy vừa sửa exception.
-- Có nhiều module owner thay cùng class một cách thường xuyên.
-- Không test timer nếu thiếu database audit.
+- One around advice full of `if (featureEnabled)` checks across unrelated domains.
+- A shared `currentRequestId` field written by both audit and timing.
+- One helper acting as logger, retry policy, and exception translator.
+- Multiple module owners frequently editing the same class.
+- Unable to test the timer without an audit database.
 
-**Một aspect nhỏ vẫn có thể cohesion thấp; một aspect dài vẫn có thể cohesion cao** nếu tất cả dòng code cùng phục vụ một contract.
+**A small aspect can still have low cohesion; a long aspect can still have high cohesion** if every line serves one contract.
 
-## 7. Tách aspect không có nghĩa xóa bỏ thứ tự tương tác
+## 7. Separating aspects does not remove interaction ordering
 
-Giả sử trên một method áp dụng:
+Suppose a method receives:
 
 ```text
 Caller
@@ -188,25 +188,25 @@ Caller
         Business Method
 ```
 
-Đây chỉ là **một ví dụ precedence**, không phải quy tắc bắt buộc.
+This is **one precedence example**, not a mandatory rule.
 
-**Authorization ở ngoài Audit:** nếu authorization từ chối trước `proceed`, Audit ở trong có thể không thấy denied attempt.
+**Authorization outside Audit:** if authorization rejects before `proceed`, inner Audit may never see the denied attempt.
 
-**Audit ở ngoài Authorization:** có thể ghi nhận cả denied attempt, nếu audit contract yêu cầu.
+**Audit outside Authorization:** can record denied attempts too, if the audit contract requires it.
 
-**Retry ở ngoài Timing:** mỗi attempt có thể chạy một TimingAspect bên trong, metric đếm per-attempt.
+**Retry outside Timing:** each attempt runs an inner `TimingAspect`, measuring per-attempt metrics.
 
-**Timing ở ngoài Retry:** duration có thể bao gồm mọi attempts và backoff.
+**Timing outside Retry:** duration includes all attempts and backoffs.
 
-**Mapping ở trong Retry:** retry có thể thấy exception đã map thay vì lỗi dependency gốc.
+**Mapping inside Retry:** retry sees mapped exceptions rather than raw dependency errors.
 
-**Transaction ở trong Retry:** mỗi attempt có thể mở transaction riêng. Đảo thứ tự có thể đổi semantics.
+**Transaction inside Retry:** each attempt can open its own transaction. Reversing order alters semantics.
 
-Vì vậy tách concerns làm rõ ownership, nhưng **ordering vẫn là một hợp đồng liên-aspect quan trọng**.
+Separating concerns clarifies ownership, yet **ordering remains a vital inter-aspect contract**.
 
-## 8. GodAspect không được sửa chỉ bằng cách tách thành private methods
+## 8. A GodAspect is not fixed merely by extracting private methods
 
-Một đoạn giả mã:
+Consider pseudocode:
 
 ```text
 around everyMethod:
@@ -221,32 +221,32 @@ around everyMethod:
     translateException()
 ```
 
-Nếu tách thành mười method private nhưng vẫn giữ **một aspect là chủ sở hữu mọi policy và state**, SRP chưa được cải thiện đáng kể.
+Splitting this into ten private methods while leaving **one aspect owning all policies and state** barely improves SRP.
 
-Một refactor thiết kế tốt hơn:
+A sounder refactor:
 
-1. Xác định từng concern và failure policy.
-2. Xác định join points và những trường hợp cần bao phủ.
-3. Tách advice và state theo concern.
-4. Dùng interface cho dependency recording/config.
-5. Cấu hình/ghi rõ precedence cần thiết.
-6. Kiểm thử outcome, số target executions và side effects sau refactor.
+1. Identify each concern and its failure policy.
+2. Identify join points and required coverage.
+3. Separate advice and state by concern.
+4. Use interfaces for recording/config dependencies.
+5. Configure/document necessary precedence.
+6. Verify outcomes, target execution counts, and side effects after refactoring.
 
-Không chỉ nhìn source code sạch hơn; phải xem **runtime behavior vẫn đúng không**.
+Cleaner-looking source code is not enough; verify **runtime behavior remains accurate**.
 
-## 9. Một ví dụ Java 17+ chạy được: hai aspects, hai trách nhiệm
+## 9. Runnable Java 17+ example: two aspects, two responsibilities
 
-Dưới đây là một chương trình Java SE độc lập sử dụng **Java Dynamic Proxy** để mô phỏng việc composition các interceptor:
+Below is a standalone Java SE program using **Java Dynamic Proxy** to simulate interceptor composition:
 
-- **`AuditAspect`:** chỉ chọn `transfer` và ghi ba event: bắt đầu, thành công hoặc thất bại.
-- **`TimingAspect`:** quan sát mọi lời gọi qua proxy, đo duration và tăng shared metrics.
-- **`LedgerImpl`:** chỉ chứa logic nghiệp vụ, không biết hai aspect.
-- **`Metrics`:** giữ counter tổng hợp thread-safe bằng `LongAdder`.
-- Hai proxy được lồng **Audit bên ngoài, Timing bên trong**, nên cùng một `transfer` có cả audit và timing.
+- **`AuditAspect`:** selects only `transfer` and records three events: request, success, or failure.
+- **`TimingAspect`:** observes every call through the proxy, measures duration, and increments shared metrics.
+- **`LedgerImpl`:** contains only business logic, unaware of either aspect.
+- **`Metrics`:** holds thread-safe aggregate counters via `LongAdder`.
+- Two proxies are nested **Audit outside, Timing inside**, so `transfer` gets both auditing and timing.
 
-Nội dung audit trong demo **không in mã tham chiếu riêng tư**. Demo chỉ phục vụ mục tiêu học về responsibility và ordering, không triển khai một audit sink đáng tin cậy ở production.
+Audit output in the demo **never prints private references**. The demo teaches responsibility and ordering only, without implementing a production-grade durable audit sink.
 
-### 9.1. Tệp `AspectResponsibilityDemo.java`
+### 9.1. File `AspectResponsibilityDemo.java`
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -263,7 +263,7 @@ public class AspectResponsibilityDemo {
     static final class LedgerImpl implements Ledger {
         @Override
         public String transfer(String privateReference, int units) {
-            // Không in privateReference ra output.
+            // Do not print privateReference to output.
             System.out.println("ledger.transfer");
             if (units <= 0) {
                 throw new IllegalArgumentException(
@@ -304,7 +304,7 @@ public class AspectResponsibilityDemo {
                 handler);
     }
 
-    // Một trách nhiệm: đo thời gian và outcome.
+    // Single responsibility: measure timing and outcomes.
     static final class TimingAspect {
         private final Metrics metrics;
 
@@ -338,7 +338,7 @@ public class AspectResponsibilityDemo {
         }
     }
 
-    // Một trách nhiệm: audit thao tác được chọn.
+    // Single responsibility: audit selected operations.
     static final class AuditAspect {
         Ledger wrap(Ledger target) {
             return proxy(target, (p, method, args) -> {
@@ -392,16 +392,16 @@ public class AspectResponsibilityDemo {
 }
 ```
 
-### 9.2. Lệnh biên dịch/chạy
+### 9.2. Compile and run commands
 
-Dùng JDK 17+ và lưu đúng tên tệp `AspectResponsibilityDemo.java`:
+Use JDK 17+ and save with the exact filename `AspectResponsibilityDemo.java`:
 
 ```bash
 javac --release 17 -encoding UTF-8 AspectResponsibilityDemo.java
 java AspectResponsibilityDemo
 ```
 
-**Standard output** (các giá trị nanoseconds thay đổi theo môi trường nên không được in trong ví dụ):
+**Standard output** (nanosecond durations vary by environment and are not printed in the example):
 
 ```text
 == successful transfer ==
@@ -429,38 +429,38 @@ caller error units must be positive
 metrics calls=3 failures=1
 ```
 
-### 9.3. Vì sao transfer được audit và timing?
+### 9.3. Why is `transfer` both audited and timed?
 
-`observed` là Audit proxy. Nó nhận `transfer`, selector trả true rồi ghi `audit.request`. Audit gọi `timed`, tức Timing proxy, nên Timing tạo local `started` và ghi `timing.start`. Target trả receipt, Timing ghi success/end trước, rồi Audit ghi success sau.
+`observed` is the Audit proxy. It receives `transfer`, the selector returns true, and it prints `audit.request`. Audit invokes `timed`, the Timing proxy, so Timing captures a local `started` and prints `timing.start`. The target returns a receipt; Timing prints success/end first, and Audit prints success afterward.
 
-Từng component biết **đủ về trách nhiệm của mình**:
+Each component knows **just enough for its own responsibility**:
 
-- Audit biết operation được chọn, không biết metrics histogram.
-- Timing biết method bắt đầu/kết thúc, không lưu raw private reference.
-- Target biết nghiệp vụ, không import aspect.
-- Shared Metrics đếm aggregate, không giữ current request state.
+- Audit knows the selected operation, not metrics histograms.
+- Timing knows method start/end, never storing raw private references.
+- Target knows business logic, importing no aspects.
+- Shared `Metrics` accumulates aggregates without holding current request state.
 
-### 9.4. Vì sao balance chỉ có timing?
+### 9.4. Why does `balance` receive only timing?
 
-`AuditAspect` chỉ chọn `transfer` hai parameters. `balance()` không khớp, nên proxy gọi tiếp target (vẫn là Timing proxy) **mà không phát audit event**. Timing tiếp tục chạy.
+`AuditAspect` selects only two-parameter `transfer`. `balance()` does not match, so the proxy forwards to its target (which is the Timing proxy) **without emitting audit events**. Timing still runs.
 
-**Không match pointcut không có nghĩa bỏ qua target.** Interceptor vẫn phải gọi tiếp với đúng return/exception contract nếu không có chính sách cố ý chặn.
+**Not matching a pointcut does not mean skipping the target.** The interceptor must still forward with exact return/exception contracts unless an explicit blocking policy exists.
 
-### 9.5. Khi target ném lỗi
+### 9.5. When the target throws
 
-`transfer` với `units=-2` ném `IllegalArgumentException`. Helper unwrap `InvocationTargetException` từ Reflection và ném lại cause gốc. Timing ghi failure và `finally`, Audit ghi failure rồi rethrow. Caller nhận message `units must be positive`.
+`transfer` with `units=-2` throws `IllegalArgumentException`. The helper unwraps reflection's `InvocationTargetException` and rethrows the original cause. Timing logs failure and `finally`, Audit logs failure and rethrows. The caller receives message `units must be positive`.
 
-**Một Throwable được hai aspects quan sát không phải hai business failures**. Metric shared chỉ tăng một failure cho một Timing invocation.
+**A single `Throwable` observed by two aspects is not two business failures.** Shared metrics increment failure count only once for that Timing invocation.
 
-### 9.6. Vì sao dùng local timer và shared counter?
+### 9.6. Why use a local timer and shared counters?
 
-Mốc `started` thuộc **một lần advice invocation**, nên là local variable. Nếu dùng field `currentStart` trên singleton TimingAspect, hai calls concurrent hoặc nested có thể ghi đè nhau.
+`started` belongs to **one advice invocation**, so it is a local variable. Storing `currentStart` in a singleton `TimingAspect` field would let concurrent or nested calls overwrite each other.
 
-Bộ đếm `calls`/`failures` phục vụ **tổng số liệu**, nên có shared lifecycle và dùng `LongAdder` phù hợp. Lưu ý `LongAdder.sum()` không nhất thiết là atomic snapshot trong khi concurrent updates còn diễn ra; ở demo mọi lời gọi đã hoàn tất trước khi in.
+`calls`/`failures` track **aggregate totals**, so they share a lifecycle and use `LongAdder` appropriately. Note that `LongAdder.sum()` is not an atomic snapshot during active concurrent updates; in the demo all calls finish before printing.
 
-### 9.7. Thứ tự composition là hợp đồng
+### 9.7. Composition order is a contract
 
-`Audit outside Timing` tạo event:
+`Audit outside Timing` produces events:
 
 ```text
 audit.request
@@ -470,33 +470,33 @@ audit.request
 audit.success / audit.failure
 ```
 
-Nếu đảo vị trí proxy, timing có thể đo cả overhead audit. Đừng kết luận hai aspects hoàn toàn độc lập về runtime ordering chỉ vì source code tách biệt.
+Reversing the proxies causes timing to measure audit overhead as well. Never assume two aspects are completely runtime-independent just because their source files are separate.
 
-### 9.8. Giới hạn của demo
+### 9.8. Limitations of the demo
 
-- Java Dynamic Proxy chỉ intercept invocation qua interface proxy.
-- Raw target call hoặc self-invocation của target có thể bypass wrapper.
-- `matches` ở đây là một condition trong handler, không phải DSL pointcut/weaver.
-- `System.out.println` không phải audit durable hoặc chuẩn compliance.
-- Demo không triển khai auth, retry, transaction, async completion.
-- Object methods (`toString`, `equals`, `hashCode`) trên proxy có thể cần cách xử lý riêng nếu dùng.
-- Failure từ metric sink/audit recorder thật phải có policy; demo chỉ in stdout và tăng counter.
-- Kết quả biên dịch/chạy kiểm chứng cách tổ chức và thứ tự **trong cơ chế này**, không đại diện mọi AOP runtime.
+- Java Dynamic Proxy intercepts only invocations passing through interface proxies.
+- Raw target calls or target self-invocations bypass wrappers.
+- `matches` here is an in-handler condition, not a pointcut DSL or weaver.
+- `System.out.println` is neither durable auditing nor compliance-grade.
+- The demo implements no auth, retries, transactions, or async completion.
+- `Object` methods (`toString`, `equals`, `hashCode`) on proxies may need dedicated handling if used.
+- Failures from real metric sinks or audit recorders require policies; the demo only prints to stdout and increments counters.
+- Compilation/execution results verify structure and ordering **within this mechanism**, not every AOP runtime.
 
-## 10. Những mối quan tâm cùng áp dụng một join point không phải cùng sở hữu nhau
+## 10. Concerns applying to the same join point do not share ownership
 
-Một API `transfer` có thể cần:
+A `transfer` API may require:
 
-1. Authorization trước mutation.
-2. Audit request/outcome.
+1. Authorization before mutation.
+2. Auditing request/outcome.
 3. Timing.
-4. Transaction.
-5. Retry một dependency bên trong nếu có.
-6. Exception translation ở public boundary.
+4. Transactions.
+5. Retrying an internal dependency if needed.
+6. Exception translation at a public boundary.
 
-Tất cả liên quan đến thao tác `transfer`, nhưng mỗi concern có **đối tượng chịu trách nhiệm khác nhau**. Có thể có một **composition root** cấu hình chain, còn mỗi aspect chỉ sở hữu logic của mình.
+All relate to `transfer`, yet each concern has a **distinct owner**. A **composition root** can configure the chain while each aspect owns only its own logic.
 
-### Một thứ tự minh họa
+### An illustrative order
 
 ```text
 API boundary
@@ -507,50 +507,50 @@ API boundary
               -> Target
 ```
 
-Không thể khẳng định đây là thứ tự đúng cho mọi nghiệp vụ. Nếu Audit nằm trong Auth, denied attempt có thể không được ghi; nếu Audit ngoài Auth, nó có thể ghi cả denied attempts. Nếu transaction nằm ngoài timing, metric có thể bao gồm commit; nếu ở trong, duration khác.
+Do not claim this exact order fits every business need. If Audit sits inside Auth, denied attempts may go unrecorded; if outside Auth, it records denied attempts too. If transactions sit outside timing, metrics include commit; if inside, duration differs.
 
-**Thứ tự là một yêu cầu nghiệp vụ/vận hành**, không chỉ lựa chọn sắp xếp cho đẹp.
+**Ordering is a business/operational requirement**, not merely an aesthetic arrangement.
 
-## 11. Phạm vi của aspect quyết định correctness
+## 11. Aspect scope determines correctness
 
-Một aspect nhỏ với pointcut sai vẫn nguy hiểm. Ví dụ `AuthorizationAspect` chỉ match method tên `delete` mà quên overload `delete(String,boolean)` có thể cho phép một đường bypass.
+Even a small aspect with a wrong pointcut is dangerous. For instance, an `AuthorizationAspect` matching `delete` while missing overload `delete(String,boolean)` leaves a bypass open.
 
-Xem các yếu tố:
+Check these factors:
 
-- **Join point kind:** call hay execution?
-- **Method signature:** tên, overload, return, parameter types.
+- **Join-point kind:** call or execution?
+- **Method signature:** name, overloads, return, parameter types.
 - **Target type:** interface, implementation, subclass, bridge method.
-- **Metadata:** annotation ở interface hay method implementation.
-- **Argument binding:** null, subtype, primitive/boxing, varargs.
-- **Dynamic control flow:** có cần giới hạn theo cflow hay request context không?
-- **Interception coverage:** class/method được weave hay caller chỉ đi qua proxy?
-- **Self-invocation:** method nội bộ gọi `this` có bypass không?
-- **Async:** worker/callback execution được instrument ở boundary nào?
-- **Runtime class loader/module:** có thuộc phạm vi weaving không?
+- **Metadata:** annotations on interfaces vs. implementation methods.
+- **Argument binding:** nulls, subtypes, primitives/boxing, varargs.
+- **Dynamic control flow:** does it require `cflow` or request-context filtering?
+- **Interception coverage:** are classes/methods woven or must callers use proxies?
+- **Self-invocation:** do internal `this` calls bypass?
+- **Async:** at which boundary are worker/callback executions instrumented?
+- **Runtime classloaders/modules:** are they inside weaving scope?
 
-**Pointcut là một phần hợp đồng của concern**, không phải một filter ngẫu nhiên.
+**Pointcuts are part of the concern's contract**, not an incidental filter.
 
-### Security không được phụ thuộc một đường proxy có thể bypass
+### Security cannot rely on a bypassable proxy path
 
-Nếu authorization là bắt buộc, cần đảm bảo mọi entry point không tin cậy đều được bảo vệ; chỉ có một proxy wrapper không chứng minh không ai có reference tới raw target. Defense-in-depth ở boundary tin cậy có thể cần thiết.
+If authorization is mandatory, ensure all untrusted entry points are protected; having a proxy wrapper alone does not prove nobody holds a raw target reference. Defense-in-depth at trusted boundaries may be necessary.
 
-## 12. Một aspect có thể có nhiều hooks nhưng vẫn một trách nhiệm
+## 12. One aspect may have multiple hooks while keeping one responsibility
 
-Một `TraceContextAspect` có thể:
+A `TraceContextAspect` may:
 
-- Trên entry: lấy/gán trace context.
-- Trước `proceed`: mở span.
-- Khi target throw: gắn failure status.
-- Trong `finally`: đóng scope/restore context.
-- Với callback async: truyền context qua carrier có lifecycle rõ.
+- On entry: extract/set trace context.
+- Before `proceed`: open a span.
+- When target throws: attach failure status.
+- In `finally`: close scope/restore context.
+- For async callbacks: propagate context through a lifecycle-managed carrier.
 
-Dù có nhiều hooks, nó vẫn có một concern: **quản lý trace scope**. Cần phân biệt **giữa cùng concern gồm nhiều bước** với **trộn nhiều concerns độc lập**.
+Despite multiple hooks, it has one concern: **managing trace scope**. Distinguish **multi-step execution within one concern** from **mixing independent concerns**.
 
-Tương tự, AuditAspect có thể chọn các operation tạo/cập nhật/xóa và dùng chung event schema. Việc có ba pointcuts không biến nó thành ba trách nhiệm nếu audit policy thống nhất.
+Likewise, `AuditAspect` may select create/update/delete operations using one event schema. Having three pointcuts does not make it three responsibilities if the audit policy is unified.
 
-## 13. Helper và dependency: tách implementation chi tiết nhưng giữ ownership
+## 13. Helpers and dependencies: separate implementation details while keeping ownership
 
-Một aspect không nên tự chứa mọi I/O. Có thể viết:
+An aspect should not hardcode all I/O internally. You can structure it as:
 
 ```text
 AuditAspect
@@ -561,57 +561,57 @@ AuditAspect
             +--> TestRecorder
 ```
 
-AuditAspect quyết định **khi nào tạo event**. Recorder quyết định **cách ghi event** theo audit contract. Có thể mock/fake recorder trong unit tests.
+`AuditAspect` decides **when to create events**. The recorder decides **how to persist events** per audit contract. Unit tests can mock or fake the recorder.
 
-Một TimingAspect có thể dùng `Clock` abstraction và `MetricRecorder`. Một RetryAspect dùng `RetryPolicy` và scheduler/backoff helper.
+`TimingAspect` can use a `Clock` abstraction and `MetricRecorder`. `RetryAspect` can use `RetryPolicy` and scheduler/backoff helpers.
 
-**Không biến shared helper thành GodService**: một helper vừa lưu audit, quyết định quyền và quản lý transaction sẽ tái tạo coupling dưới tên gọi khác.
+**Do not turn shared helpers into a `GodService`**: a helper persisting audits, deciding permissions, and managing transactions merely recreates coupling under another name.
 
-### Shared mutable helper vẫn có thể sai
+### Shared mutable helpers can still break
 
-Hai aspects dù là hai class khác nhau nhưng cùng ghi vào một singleton helper có field `currentId` vẫn có nguy cơ race. SRP ở cấp class không tự sửa lỗi ownership/correlation sâu trong object graph.
+Even if two aspects are separate classes, both writing to a singleton helper holding `currentId` still race. Class-level SRP alone does not fix deep ownership or correlation flaws in the object graph.
 
-## 14. State và vòng đời phải khớp trách nhiệm
+## 14. State and lifecycle must match responsibility
 
-| Dữ liệu | Owner đúng thường gặp | Không nên mặc định |
+| Data | Common proper owner | Unsafe default |
 | --- | --- | --- |
-| Thời điểm bắt đầu method | Invocation-local trong TimingAspect | Shared field `start` |
-| Attempt count | Một operation retry | Singleton field `currentAttempt` |
-| Trace ID | Request/task context đã truyền đúng | Aspect-global `currentTraceId` |
-| Total calls | Shared metrics recorder | Local counter bị bỏ sau call |
-| Audit policy | Immutable config snapshot | Mutable config bị sửa giữa lời gọi |
-| Target metadata cache | Shared concurrency-safe cache có key phù hợp | Map không cleanup/không tính loader |
-| Current Throwable | Advice invocation local | Shared field `lastError` |
-| Audit write queue | Audit recorder có concurrency contract | Request object giữ mãi trên aspect |
+| Method start time | Invocation-local in `TimingAspect` | Shared `start` field |
+| Attempt count | Single retry operation | Singleton `currentAttempt` field |
+| Trace ID | Properly propagated request/task context | Aspect-global `currentTraceId` |
+| Total calls | Shared metrics recorder | Local counter discarded after call |
+| Audit policy | Immutable config snapshot | Mutable config mutated mid-call |
+| Target metadata cache | Thread-safe shared cache with proper keys | Unbounded map ignoring loaders |
+| Current `Throwable` | Advice invocation-local | Shared `lastError` field |
+| Audit write queue | `AuditRecorder` with concurrency contract | Request objects retained indefinitely on aspect |
 
-### Reentrancy không cần nhiều thread
+### Reentrancy does not require multiple threads
 
-Nếu một advice gọi helper rồi helper tạo một join point cũng được instrument, advice có thể tái nhập ngay trên **cùng thread**. Một field `currentId` chung vẫn bị ghi đè. `volatile` hay `synchronized` đơn giản trên setter/getter không biến nó thành state per-invocation.
+If advice invokes a helper that hits a join point also matched by instrumentation, advice can re-enter on **the exact same thread**. A shared `currentId` field still gets overwritten. Simple `volatile` or `synchronized` setters/getters do not make it per-invocation state.
 
-Giải pháp thường là **local variables**, invocation context hoặc scope stack đúng vòng đời, không là một slot shared.
+The solution is usually **local variables**, invocation contexts, or properly scoped stacks — never a single shared slot.
 
-## 15. Failure policy của mỗi concern phải độc lập
+## 15. Each concern's failure policy must be independent
 
-Điều gì xảy ra nếu concern tự thất bại?
+What happens when the concern itself fails?
 
-**Timing metric sink lỗi:** nhiều hệ thống không muốn việc ghi metric phụ trợ làm fail business operation. Nhưng vẫn cần ghi nhận lỗi vận hành phù hợp, không nuốt mọi Throwable nghiêm trọng.
+**Timing metric sink fails:** many systems do not want auxiliary metrics failures to fail business operations. Still, log operational errors appropriately instead of swallowing severe `Throwable`s indiscriminately.
 
-**Audit bắt buộc lỗi:** có thể cần fail-closed, hoặc cần event durable trước commit. Đây là hợp đồng compliance riêng.
+**Mandatory audit fails:** may require fail-closed behavior, or durable recording prior to commit. This is a dedicated compliance contract.
 
-**Authorization policy không tải được:** không nên tự “allow” vì một lỗi infrastructure.
+**Authorization policy fails to load:** never default to “allow” on infrastructure failures.
 
-**Retry lỗi:** phải phân biệt transient/permanent, deadline, cancel và idempotency; retry không tự là recovery an toàn.
+**Retry fails:** distinguish transient vs. permanent, deadlines, cancellation, and idempotency; retries are not automatically safe recovery.
 
-**Exception translation:** chỉ mapping tại abstraction boundary, giữ `cause` và declared checked/unchecked contract.
+**Exception translation:** map only at abstraction boundaries, preserving `cause` and declared checked/unchecked contracts.
 
-Một catch block kiểu “catch mọi Exception rồi return null” trong aspect tổng hợp có thể phá các hợp đồng này cùng lúc.
+A catch-all `catch (Exception e) { return null; }` in a monolithic aspect breaks all of these contracts at once.
 
-## 16. `finally`, exception và return contract
+## 16. `finally`, exceptions, and return contracts
 
-Một advice quan sát nên mặc định **bảo toàn return value và Throwable của target**. Ví dụ timing:
+Observational advice should by default **preserve target return values and `Throwable`s**. Example timing:
 
 ```java
-// Pseudocode around advice, không phải Java SE API chuẩn.
+// Around-advice pseudocode, not standard Java SE API.
 long start = System.nanoTime();
 try {
     return proceed();
@@ -620,21 +620,21 @@ try {
 }
 ```
 
-Nếu `recordDuration` tự throw, caller có thể thấy lỗi metric thay vì exception target. Policy của TimingAspect phải xử lý phù hợp.
+If `recordDuration` throws, callers may see a metric error instead of the target exception. `TimingAspect`'s policy must handle that cleanly.
 
-Nếu AuditAspect lại yêu cầu ghi bền vững mới cho phép completion, policy xử lý lỗi audit khác timing là **một lý do mạnh để tách concerns**.
+Because `AuditAspect` might require durable persistence before allowing completion, differing failure policies are **a compelling reason to separate concerns**.
 
-### After-throwing khác around
+### After-throwing differs from around
 
-After-throwing advice có thể quan sát Throwable nhưng không nhất thiết được quyền biến failure thành return value. Around advice có thể kiểm soát `proceed`/return/throw nếu engine hỗ trợ. Chọn loại advice theo trách nhiệm, không kỳ vọng một hook quan sát có quyền đổi outcome vô hạn.
+After-throwing advice observes `Throwable`s without necessarily being permitted to convert failures into return values. Around advice controls `proceed`, returns, and throws where supported by the engine. Pick the advice kind matching responsibility rather than expecting an observational hook to arbitrarily alter outcomes.
 
-### Checked exception cần giữ contract
+### Checked exceptions must uphold contracts
 
-Một proxy/interface method có declared checked exceptions cụ thể. Nếu handler ném checked Throwable ngoài declared throws, Java Dynamic Proxy có thể bọc thành `UndeclaredThrowableException`. Aspect chỉ đo thời gian không nên tự wrap mọi exception rồi bất ngờ phá caller expectations.
+Proxy/interface methods have declared checked exceptions. If a handler throws an undeclared checked `Throwable`, Java Dynamic Proxy wraps it in `UndeclaredThrowableException`. A timing-only aspect must not wrap exceptions unexpectedly and break caller expectations.
 
-## 17. Async boundaries cần được phân biệt theo trách nhiệm
+## 17. Async boundaries must be distinguished by responsibility
 
-Một method trả `CompletableFuture<T>` có thể return một future chưa hoàn tất. Nếu TimingAspect đo tới method return, nó đo **submission latency**, không nhất thiết **operation completion latency**.
+A method returning `CompletableFuture<T>` may return an incomplete future. If `TimingAspect` stops at method return, it measures **submission latency**, not **operation completion latency**.
 
 ```text
 t0: method starts
@@ -645,252 +645,252 @@ submissionDuration = t1 - t0
 completionDuration = t2 - t0
 ```
 
-Một timing concern muốn đo end-to-end operation có thể cần callback/stage instrumentation và per-operation context.
+A timing concern wanting end-to-end duration may need stage/callback instrumentation and per-operation context.
 
-AuditAspect có thể cần event khi operation thật sự commit, không khi future object được tạo. TracingAspect cần context propagation xuyên executor. AuthorizationAspect cần kiểm tại boundary thực hiện side effect nếu quyền có thể thay đổi.
+`AuditAspect` may need events when an operation truly commits rather than when a future object is allocated. `TracingAspect` needs context propagation across executors. `AuthorizationAspect` may need checks at the side-effect boundary if permissions can change.
 
-**Các concern khác nhau có cách định nghĩa “operation kết thúc” khác nhau.** Không gộp chúng vào một after-returning advice rồi gọi mọi thứ là success.
+**Different concerns define “operation completion” differently.** Never lump them into one after-returning advice calling everything success.
 
-## 18. Pointcut và behavior được tái sử dụng thế nào?
+## 18. How are pointcuts and behaviors reused?
 
-Một số mô hình tái sử dụng:
+Several reuse patterns:
 
-1. **Named pointcut composition:** ghép predicates để xác định scope.
-2. **Abstract aspect/abstract pointcut:** định nghĩa advice chung, để concrete aspects chuyên biệt hóa pointcut nếu ngôn ngữ hỗ trợ.
-3. **Selector strategy:** inject policy/selector vào interceptor.
-4. **Recorder abstraction:** advice gọi interface, implementation thay đổi độc lập.
-5. **Shared immutable config:** nhiều invocations đọc một snapshot đã validate.
+1. **Named pointcut composition:** combine predicates to define scope.
+2. **Abstract aspect / abstract pointcut:** define shared advice, letting concrete aspects specialize pointcuts where supported.
+3. **Selector strategy:** inject policies/selectors into interceptors.
+4. **Recorder abstraction:** advice calls an interface whose implementations vary independently.
+5. **Shared immutable config:** multiple invocations read one validated snapshot.
 
-### Tái sử dụng theo trách nhiệm, không theo cú pháp
+### Reuse by responsibility, not by syntax
 
-Hai aspects có vài dòng `System.nanoTime()` giống nhau không bắt buộc phải kế thừa một GodAspect. Có thể chia sẻ clock abstraction hoặc utility nhỏ. Nếu policy và scope khác nhau, giữ aspects riêng thường dễ hiểu.
+Two aspects sharing a couple of `System.nanoTime()` lines need not inherit a `GodAspect`. They can share a `Clock` abstraction or small utility. When policies and scopes differ, keeping aspects separate is usually clearer.
 
-Ngược lại, nếu hai concrete audit scopes có cùng behavior và failure policy, abstract pointcut là một điểm mở rộng hợp lý để tránh sao chép advice. Nhưng nó không tự giải quyết weaving scope, ordering hoặc checked return contract.
+Conversely, when two concrete audit scopes share identical behavior and failure policy, an abstract pointcut is a sensible extension point to avoid duplicating advice — though it still does not solve weaving scope, ordering, or checked return contracts by itself.
 
-## 19. Cấu hình và thay đổi runtime
+## 19. Configuration and runtime changes
 
-Một TimingAspect có thể nhận immutable policy:
+`TimingAspect` can accept an immutable policy:
 
 ```java
-// Một data holder Java 17+ minh họa.
+// Illustrative Java 17+ data holder.
 record TimingPolicy(String revision, boolean enabled) { }
 ```
 
-Nếu cần hot reload nhiều field config, một `AtomicReference<TimingPolicy>` hoặc `volatile` snapshot reference có thể công bố nguyên một object bất biến. Invocation có thể chọn snapshot một lần rồi dùng xuyên suốt để tránh trộn version before/after.
+If multiple config fields require hot reloading, an `AtomicReference<TimingPolicy>` or `volatile` snapshot reference can publish a complete immutable object atomically. Each invocation can grab one snapshot and keep it throughout to avoid mixing versions across before/after.
 
-AuditAspect có policy schema/retention riêng; RetryAspect có budget/backoff policy riêng. **Không dùng một global mutable map không owner rõ ràng** để mọi aspect cùng update.
+`AuditAspect` has its own schema/retention policy; `RetryAspect` has its own budget/backoff policy. **Never use one unowned global mutable map** updated by all aspects together.
 
-### Freshness khác consistency
+### Freshness differs from consistency
 
-Snapshot-at-entry cho một invocation có consistency tốt, nhưng authorization/token revocation có thể cần kiểm tra quyền mới nhất ở đúng security boundary. Không biến một nguyên tắc config thuận tiện thành quy tắc security luôn đúng.
+Snapshot-at-entry gives strong consistency within an invocation, whereas authorization or token revocation may require fresh permission checks right at the security boundary. Never turn a convenient config rule into an unconditional security rule.
 
-## 20. Hiệu năng và nguy cơ aspect quá rộng
+## 20. Performance and the risk of overly broad aspects
 
-Một GodAspect match mọi method có thể tạo overhead:
+A `GodAspect` matching every method adds overhead:
 
-- Dynamic pointcut evaluation mỗi call.
-- Argument binding/context allocation.
-- Metric/log event ngay ở hot methods.
-- Retry và exception wrapping ngoài ý muốn.
-- Recursive interception, log storm, stack growth.
-- Sink contention và memory retention.
+- Per-call dynamic pointcut evaluation.
+- Argument binding and context allocation.
+- Metric/log events on hot methods.
+- Unintended retries and exception wrapping.
+- Recursive interception, log storms, and stack growth.
+- Sink contention and memory retention.
 
-Tách aspects cho phép scope chính xác, nhưng **số lớp advice có thể tăng** nếu nhiều aspects cùng chọn một join point.
+Separating aspects enables precise scopes, though **advice layering may grow** when multiple aspects match one join point.
 
-Không tối ưu bằng cách bỏ qua security/audit checks bắt buộc; cân nhắc sampling chỉ cho observability được phép. Cần đo performance bằng workload thực và kiểm chứng target execution count, advice activation count, volume events.
+Never optimize by skipping mandatory security or audit checks; consider sampling only for permitted observability. Measure performance under realistic workloads, verifying target execution counts, advice activations, and event volume.
 
-### Logging helper tự bị instrument
+### Logging helpers intercepting themselves
 
-Nếu pointcut chọn cả audit sink, lời gọi `AuditAspect → AuditRecorder.record` có thể kích hoạt lại chính audit aspect, tạo recursion. Cần **scope/exclusions rõ** hoặc cơ chế guard đúng contract. Một guard chung không được vô tình tắt authorization trên nested business operation.
+If a pointcut matches the audit sink too, `AuditAspect → AuditRecorder.record` re-triggers the audit aspect, causing recursion. Use **explicit scopes/exclusions** or properly contracted guards. A naive global guard must never disable authorization on nested business operations.
 
-## 21. Test từng aspect và test composition riêng
+## 21. Testing individual aspects and composition separately
 
-### 21.1. Unit test pointcut
+### 21.1. Unit-testing pointcuts
 
-- Method đúng scope được chọn.
-- Method ngoài scope không được chọn.
-- Overload, null, type erasure, annotation metadata xử lý đúng.
-- Runtime argument-value selection không được cache sai theo method name.
-- Raw/proxy routes được phân biệt.
+- In-scope methods are selected.
+- Out-of-scope methods are excluded.
+- Overloads, nulls, type erasure, and annotation metadata behave properly.
+- Dynamic argument-value selection is never wrongly cached by method name.
+- Raw vs. proxy routes are distinguished.
 
-### 21.2. Unit test advice
+### 21.2. Unit-testing advice
 
-- Caller nhận đúng return value.
-- Original Throwable được preserve khi concern chỉ quan sát.
-- Per-invocation state không lẫn giữa concurrent/nested calls.
-- Recorder failure được xử lý theo policy.
-- Sensitive input không bị đưa vào log sai.
-- Cleanup được thực hiện trên return và throw.
+- Callers receive exact return values.
+- Original `Throwable` is preserved when the concern only observes.
+- Per-invocation state never leaks across concurrent/nested calls.
+- Recorder failures obey policy.
+- Sensitive inputs never leak into logs.
+- Cleanup executes on both return and throw.
 
-### 21.3. Integration test composition
+### 21.3. Integration-testing composition
 
-- Precedence của hai aspects đúng.
-- Một target success được quan sát theo đúng order.
-- Một Throwable không thành nhiều business failures giả.
-- Audit không bị skip bởi cache/authorization khi contract bắt buộc.
-- Retry count và transaction boundary đúng.
-- Async completion được phân biệt với method return.
-- Tất cả target executions bắt buộc đều thực sự được instrument.
+- Precedence across two aspects is accurate.
+- Target success is observed in exact order.
+- One `Throwable` does not turn into multiple fake business failures.
+- Auditing is not skipped by caching or authorization when mandatory.
+- Retry counts and transaction boundaries are correct.
+- Async completion is distinguished from method return.
+- All mandatory target executions are actually instrumented.
 
-### 21.4. Contract test phía caller
+### 21.4. Caller-side contract tests
 
-Không chỉ kiểm advice có log; phải kiểm **số lần target chạy, output và side effects caller thực sự nhận**, bao gồm exception path, self-invocation, worker callbacks và class-loader boundaries.
+Do not verify only that advice logged; verify **target execution counts, outputs, and caller-observed side effects**, including exception paths, self-invocation, worker callbacks, and class-loader boundaries.
 
-## 22. Ma trận kiểm thử trách nhiệm
+## 22. Responsibility testing matrix
 
-| Kịch bản | AuditAspect | TimingAspect | Kết quả cần đúng |
+| Scenario | `AuditAspect` | `TimingAspect` | Expected outcome |
 | --- | --- | --- | --- |
-| Transfer thành công | Một success event | Một call metric | Receipt đúng |
-| Balance thành công | Không audit mutation | Một call metric | Balance đúng |
-| Transfer lỗi | Một failure event | Một failure metric | Original exception |
-| Metric sink lỗi | Không sửa audit policy | Theo metrics failure policy | Không che target lỗi ngoài ý muốn |
-| Audit sink lỗi | Theo audit contract | Không sở hữu lỗi audit | Có thể fail-closed |
-| Two calls concurrent | Per-call event tách biệt | Shared counter an toàn | Không cross-talk |
-| Nested execution | Không shared current ID | Start local từng invocation | Scope unwind chính xác |
-| Raw target bypass | Proxy có thể không audit | Proxy có thể không timing | Phải phát hiện coverage thiếu |
-| Cache hit ngoài audit | Có nguy cơ thiếu event | Tùy order | Contract được test |
-| Authorization deny | Ghi denied hay không tùy order | Tùy order | Không bypass quyền |
-| Retry ba attempts | Audit attempt/operation có định nghĩa | Duration count có định nghĩa | Target attempts đúng |
-| Future pending | Audit outcome cần completion logic | Submission/completion khác nhau | Không báo success giả |
-| Config reload | Dùng đúng version policy | Snapshot nhất quán | Không mixed-version |
-| Method overload mới | Recheck scope | Recheck selection | Không bỏ sót |
-| Sensitive references | Redact/không xuất secrets | Labels an toàn | Không lộ dữ liệu |
+| Transfer succeeds | One success event | One call metric | Exact receipt |
+| Balance succeeds | No mutation audit | One call metric | Exact balance |
+| Transfer fails | One failure event | One failure metric | Original exception |
+| Metric sink fails | Does not alter audit policy | Follows metrics failure policy | Does not mask target errors unexpectedly |
+| Audit sink fails | Follows audit contract | Does not own audit failure | May fail-closed |
+| Two concurrent calls | Isolated per-call events | Safe shared counters | No cross-talk |
+| Nested execution | No shared current ID | Local start per invocation | Accurate scope unwind |
+| Raw target bypass | Proxy may miss audit | Proxy may miss timing | Missing coverage detected |
+| Outer cache hit | Risk of missing event | Depends on order | Contract tested |
+| Authorization deny | Audited or not per order | Depends on order | No permission bypass |
+| Retry three attempts | Attempt vs. operation defined | Duration unit defined | Exact target attempts |
+| Pending Future | Audit outcome needs completion logic | Submission vs. completion differ | No premature success |
+| Config reload | Uses right policy version | Consistent snapshot | No mixed versions |
+| New method overload | Re-verify scope | Re-verify selection | No missed coverage |
+| Sensitive references | Redacted / secrets omitted | Safe labels | No data leakage |
 
-## 23. Quy trình refactor một aspect quá tải
+## 23. Process for refactoring an overloaded aspect
 
-Một hướng làm có kiểm soát:
+A controlled approach:
 
-**Bước 1 — Inventory:** liệt kê advice, pointcut, fields, dependencies, return/throw transformations và side effects hiện tại.
+**Step 1 — Inventory:** list current advices, pointcuts, fields, dependencies, return/throw transformations, and side effects.
 
-**Bước 2 — Gom theo policy owner:** audit, timing, auth, retry, transaction, cache, error mapping.
+**Step 2 — Group by policy owner:** audit, timing, auth, retry, transactions, caching, error mapping.
 
-**Bước 3 — Viết contract cho từng concern:** scope, failure policy, data ownership, timing/async semantics.
+**Step 3 — Write contracts per concern:** scope, failure policy, data ownership, timing/async semantics.
 
-**Bước 4 — Tách helpers:** recorder/clock/policy interface; tránh shared mutable request state.
+**Step 4 — Extract helpers:** recorder/clock/policy interfaces; remove shared mutable request state.
 
-**Bước 5 — Chuyển per-call state ra local/invocation context:** không dùng singleton fields `currentId`, `start`, `attempt`.
+**Step 5 — Move per-call state to locals/invocation context:** eliminate singleton `currentId`, `start`, `attempt` fields.
 
-**Bước 6 — Tách advice và pointcut:** mỗi aspect chỉ chọn operation phục vụ concern của mình.
+**Step 6 — Separate advice and pointcuts:** each aspect selects only operations serving its concern.
 
-**Bước 7 — Thiết kế precedence công khai:** authorization, audit, retry, cache, timing, transaction và mapping không sắp tùy tiện.
+**Step 7 — Design explicit precedence:** authorization, audit, retry, cache, timing, transaction, and mapping are never ordered arbitrarily.
 
-**Bước 8 — Chạy regression tests:** so sánh number of target calls, outcome, event count, exception identity và effect order.
+**Step 8 — Run regression tests:** compare target call counts, outcomes, event counts, exception identities, and effect ordering.
 
-**Bước 9 — Kiểm tra coverage thực:** weaving vs proxy, self-invocation, overload, async, class loader.
+**Step 9 — Check real coverage:** weaving vs. proxy, self-invocation, overloads, async, classloaders.
 
-**Bước 10 — Đo overhead và failure behavior:** ghi nhận memory/log volume, audit durability, metrics correctness.
+**Step 10 — Measure overhead and failure behavior:** check memory/log volume, audit durability, and metrics accuracy.
 
-**Refactor structure chỉ được xem thành công nếu semantics nghiệp vụ và concern contracts vẫn đúng.**
+**Structural refactoring succeeds only when business semantics and concern contracts remain intact.**
 
-## 24. Những anti-pattern dễ nhận biết
+## 24. Easily recognizable anti-patterns
 
-1. **“Một aspect chỉ nên có một advice.”** SRP nói về trách nhiệm.
-2. **“Gộp mọi cross-cutting code sẽ tái sử dụng tốt hơn.”** Gộp policy khác làm coupling.
-3. **“Aspect càng nhiều càng tốt.”** Quá nhiều aspects vụn làm ordering phức tạp.
-4. **“Đổi tên GodAspect thành CommonAspect là đủ.”** Không thay ownership.
-5. **“Tách thành private methods là xong SRP.”** Chính sách vẫn chung owner.
-6. **“Cùng một join point nghĩa là cùng một concern.”** Nhiều aspects có thể khớp cùng method.
-7. **“Logger thay thế audit.”** Durable/audit semantics khác logging.
-8. **“Metric recording không bao giờ có failure.”** Sink cũng có thể throw.
-9. **“Audit recorder failure luôn có thể bỏ qua.”** Tùy compliance.
-10. **“Retry có thể wrap mọi operation không cần idempotency.”** Có thể lặp side effects.
-11. **“Timing outside và inside retry tương đương.”** Có total vs attempt duration.
-12. **“Authorization inside cache vẫn bảo vệ cache hit.”** Cache bên ngoài có thể skip proceed.
-13. **“Pointcut chỉ match tên method là đủ.”** Overload/types/binding có thể khác.
-14. **“Một aspect nhỏ không thể có security bug.”** Scope thiếu có thể bypass.
-15. **“Một shared startNanos field sẽ đúng nhờ volatile.”** Sai per-invocation correlation.
-16. **“ThreadLocal tự đi theo future.”** Async propagation cần explicit.
-17. **“Hai aspects tách biệt không có runtime coupling.”** Precedence và nested proceed tạo liên hệ.
-18. **“Return future nghĩa là tác vụ xong.”** Completion là boundary khác.
-19. **“Aspect phù hợp điều phối mọi nghiệp vụ.”** Domain workflow nên explicit khi cần.
-20. **“Aspect outcome không cần test nếu chỉ log.”** Logging failure có thể che exception.
-21. **“Có annotation trên method là proxy nhất định thấy.”** Metadata và weaving scope cần test.
-22. **“Dùng một helper có currentRequest là an toàn vì aspects đã tách.”** Shared mutable helper vẫn rủi ro.
-23. **“Không có log đồng nghĩa advice không chạy.”** Sampling/sink cũng ảnh hưởng.
-24. **“Số failure events bằng số business failures.”** Một Throwable có thể được nhiều layers quan sát.
-25. **“Đổi pointcut không ảnh hưởng behavior.”** Scope thay đổi nơi policy chạy.
-26. **“Java Dynamic Proxy tương đương mọi execution weaver.”** Coverage khác nhau.
-27. **“Một test helper đủ chứng minh advice.”** Cần integration qua interception.
-28. **“Aspect lớn luôn sai.”** Cohesion và ownership mới là tiêu chí.
-29. **“Aspect nhỏ luôn đúng.”** Một method ngắn vẫn có hai policies độc lập.
-30. **“Bảo mật chỉ cần được instrument một phần.”** Kiểm boundary đầy đủ theo contract.
+1. **“An aspect should have only one advice.”** SRP is about responsibility.
+2. **“Merging all cross-cutting code improves reuse.”** Mixing distinct policies creates coupling.
+3. **“More aspects are always better.”** Excessively fragmented aspects complicate ordering.
+4. **“Renaming `GodAspect` to `CommonAspect` fixes it.”** Does not change ownership.
+5. **“Extracting private methods satisfies SRP.”** Policies still share one owner.
+6. **“Same join point means same concern.”** Multiple aspects can match one method.
+7. **“Loggers replace audits.”** Durability and audit semantics differ from logging.
+8. **“Metric recording never fails.”** Sinks can throw too.
+9. **“Audit recorder failures can always be ignored.”** Depends on compliance.
+10. **“Retries can wrap any operation without idempotency.”** Can duplicate side effects.
+11. **“Timing outside vs. inside retry are equivalent.”** Total vs. per-attempt duration differ.
+12. **“Authorization inside cache still protects cache hits.”** Outer cache can skip `proceed`.
+13. **“Matching method names alone suffices for pointcuts.”** Overloads, types, and bindings can differ.
+14. **“A small aspect cannot have security bugs.”** Incomplete scope allows bypasses.
+15. **“A shared `startNanos` field works with `volatile`.”** Wrong for per-invocation correlation.
+16. **“`ThreadLocal` follows futures automatically.”** Async propagation must be explicit.
+17. **“Two separate aspects have zero runtime coupling.”** Precedence and nested `proceed` couple them at runtime.
+18. **“Returning a future means the task finished.”** Completion is a separate boundary.
+19. **“Aspects suit orchestrating all business workflows.”** Keep domain workflows explicit where appropriate.
+20. **“Logging-only aspects need no outcome tests.”** Logging failures can mask exceptions.
+21. **“Annotating a method guarantees proxies see it.”** Metadata lookup and weaving scope require tests.
+22. **“A helper with `currentRequest` is safe once aspects are split.”** Shared mutable helpers stay risky.
+23. **“No logs means advice didn't run.”** Sampling or sink failures also affect output.
+24. **“Failure event count equals business failure count.”** One `Throwable` can be observed by multiple layers.
+25. **“Editing pointcuts doesn't affect behavior.”** Scope dictates where policies execute.
+26. **“Java Dynamic Proxy matches every execution weaver.”** Coverage differs.
+27. **“Unit-testing a helper proves advice works.”** Needs integration through actual interception.
+28. **“Large aspects are always wrong.”** Cohesion and ownership are the criteria.
+29. **“Small aspects are always right.”** One short method can mix two independent policies.
+30. **“Security only needs partial instrumentation.”** Verify full boundaries per contract.
 
-## 25. Checklist thiết kế trước khi thêm một aspect
+## 25. Pre-design checklist before adding an aspect
 
-### Trách nhiệm
+### Responsibility
 
-- Có một câu mô tả concern rõ không?
-- Có một policy owner chính không?
-- Điều gì là lý do thay đổi độc lập?
-- Những behavior trong aspect có cùng failure contract không?
+- Is there a clear single-sentence concern description?
+- Is there one primary policy owner?
+- What is its independent reason to change?
+- Do all behaviors in the aspect share the same failure contract?
 
-### Pointcut và coverage
+### Pointcut and coverage
 
-- Chọn đúng call hay execution join points?
-- Có bỏ sót overload, inheritance, self-invocation, async worker?
-- Có vô tình match helper/recorder của chính aspect không?
-- Có kiểm cả path đi qua proxy và path bypass nếu contract yêu cầu?
+- Are call vs. execution join points chosen accurately?
+- Are overloads, inheritance, self-invocation, and async workers missed?
+- Could it accidentally match the aspect's own helpers or recorders?
+- Are both proxy paths and bypass paths checked if required by contract?
 
-### Advice và outcome
+### Advice and outcomes
 
-- Khi success có preserve return value?
-- Khi failure có giữ original Throwable/cause khi cần?
-- Nếu có retry/cache/authorization, số `proceed` calls đúng không?
-- Có explicit policy khi recorder/metric/helper lỗi?
+- Is the return value preserved on success?
+- Is the original `Throwable`/cause preserved on failure where needed?
+- With retries, caching, or authorization, is the `proceed` call count exact?
+- Is there an explicit policy when recorders/metrics/helpers fail?
 
-### State và lifecycle
+### State and lifecycle
 
-- Per-invocation state được giữ local/đúng context?
-- Shared configuration có immutable snapshot?
-- Shared counters/cache có thread-safe và lifecycle đúng?
-- Context qua executor có capture/restore/remove?
+- Is per-invocation state kept local or in proper context?
+- Do shared configs use immutable snapshots?
+- Are shared counters/caches thread-safe with proper lifecycles?
+- Is context across executors captured, restored, and removed?
 
 ### Composition
 
-- Thứ tự tương tác với các aspects khác đã quyết định chưa?
-- Audit các denied/cached attempts ra sao?
-- Timing tính total operation hay từng attempt?
-- Transaction và retry có quan hệ đúng?
+- Has ordering with other aspects been decided?
+- How are denied or cached attempts audited?
+- Does timing measure total operations or individual attempts?
+- Are transactions and retries ordered correctly?
 
 ### Verification
 
-- Có unit tests cho selector và advice?
-- Có integration tests trên runtime interception thật?
-- Có contract tests cho caller và side effects?
-- Có test concurrency/reentrancy, error paths và async completion?
+- Are there unit tests for selectors and advice?
+- Are there integration tests on real runtime interception?
+- Are there caller and side-effect contract tests?
+- Are concurrency, reentrancy, error paths, and async completion tested?
 
-## 26. Bài tập thực hành
+## 26. Practice exercises
 
-1. Biên dịch và chạy `AspectResponsibilityDemo.java`, đối chiếu stdout.
-2. Vì sao `balance()` chỉ chạy TimingAspect?
-3. Đảo thứ tự hai proxy, dự đoán thứ tự events của transfer.
-4. Thêm method `refund`; khi nào nên audit nó cùng `transfer`?
-5. Tạo overload `transfer`, kiểm vì sao selector chỉ so method name không luôn đủ.
-6. Thử gọi raw target thay vì wrapper; quan sát advice nào không chạy.
-7. Chuyển `started` thành field dùng chung rồi gọi nested/concurrent; giải thích sai correlation.
-8. Thêm fake `AuditRecorder`, viết test khi recorder thành công và thất bại.
-9. Đề xuất policy khi audit bắt buộc fail-closed nhưng timing metric best-effort.
-10. Tạo AuthorizationAspect từ chối transfer; xếp trong/ngoài AuditAspect rồi kiểm denied event.
-11. Tạo RetryAspect chỉ retry lỗi transient; so sánh duration khi Timing ở trong/ngoài Retry.
-12. Tạo cache advice có thể skip proceed; phát hiện audit coverage của cache hit.
-13. Viết một contract test rằng return value và exception của LedgerImpl không bị hai aspects làm đổi.
-14. Tạo test xác minh một Throwable được audit và timing quan sát nhưng caller vẫn chỉ thấy một business failure.
-15. Chia GodAspect thành các concerns, liệt kê lý do thay đổi của từng class.
-16. Thiết kế một pointcut không match AuditRecorder của chính nó.
-17. Xác định dữ liệu nào có thể ghi trong audit event mà không lộ raw reference.
-18. Viết integration test cho method overload và callback worker nhằm phát hiện scope bị bỏ sót.
-19. Cho một method trả `CompletableFuture` pending; timing đến return và completion khác nhau ra sao?
-20. Đề xuất một shared Clock helper dùng được cho nhiều concerns nhưng không chứa request state.
-21. Tạo một immutable TimingPolicy với revision; reload khi call đang chạy và xác định version được dùng.
-22. Thiết kế ma trận regression khi đổi precedence của authorization/audit/timing/transaction.
-23. Tạo một aspect có nhiều advice nhưng vẫn một policy owner, giải thích vì sao hợp SRP.
-24. Tạo một aspect chỉ có một advice nhưng trộn cache và auth, giải thích vì sao vi phạm SRP.
-25. Xây checklist review một aspect: **what, where, state owner, failure policy, precedence, verification**.
+1. Compile and run `AspectResponsibilityDemo.java`, verifying stdout.
+2. Why does `balance()` run only `TimingAspect`?
+3. Swap the order of the two proxies and predict the event sequence for `transfer`.
+4. Add `refund`; when should it be audited alongside `transfer`?
+5. Overload `transfer` and verify why matching by method name alone is often insufficient.
+6. Call the raw target directly instead of the wrapper; observe which advice skips.
+7. Turn `started` into a shared field and run nested/concurrent calls; explain correlation corruption.
+8. Add a fake `AuditRecorder` and test both recorder success and recorder failure.
+9. Propose a policy when audit must fail-closed while timing metrics stay best-effort.
+10. Add an `AuthorizationAspect` rejecting transfers; place it inside vs. outside `AuditAspect` and inspect denied events.
+11. Add a `RetryAspect` retrying only transient errors; compare durations with Timing inside vs. outside Retry.
+12. Add cache advice that can skip `proceed`; analyze audit coverage on cache hits.
+13. Write a contract test ensuring `LedgerImpl` return values and exceptions are unaltered by both aspects.
+14. Write a test verifying one `Throwable` is observed by both audit and timing while the caller still sees one business failure.
+15. Split a `GodAspect` into separate concerns, listing each class's reason to change.
+16. Design a pointcut that avoids matching its own `AuditRecorder`.
+17. Identify which fields can be recorded in audit events without leaking raw references.
+18. Write an integration test for method overloads and callback workers to catch missed scopes.
+19. For a method returning a pending `CompletableFuture`, how do return-time timing and completion-time timing differ?
+20. Propose a shared `Clock` helper usable by multiple concerns without holding request state.
+21. Create an immutable `TimingPolicy` with a revision; reload mid-call and identify which version applies.
+22. Design a regression matrix for changing precedence across authorization, audit, timing, and transactions.
+23. Create an aspect with multiple advices yet one policy owner; explain why it satisfies SRP.
+24. Create an aspect with one advice mixing caching and auth; explain why it violates SRP.
+25. Build an aspect review checklist covering: **what, where, state owner, failure policy, precedence, verification**.
 
-**Tự kiểm tra:** Vì sao một aspect có thể có nhiều advice mà vẫn một trách nhiệm? Audit khác logging ở điểm nào? Tại sao tách aspects vẫn phải quản lý precedence? Trạng thái mốc thời gian thuộc invocation hay singleton? Vì sao một failure có thể được ghi hai lần nhưng vẫn chỉ là một lỗi nghiệp vụ? Một aspect nhỏ nhưng chọn pointcut sai có đúng SRP không? Những tình huống nào nên giữ logic nghiệp vụ explicit thay vì chuyển vào aspect?
+**Self-check:** Why can an aspect have multiple advices yet one responsibility? How does auditing differ from logging? Why must separated aspects still manage precedence? Does timestamp state belong to invocations or singletons? Why can one failure be logged twice while remaining a single business failure? Does a small aspect with the wrong pointcut satisfy SRP? When should business logic remain explicit rather than moved into aspects?
 
-## Kết luận
+## Conclusion
 
-**Đóng gói aspect theo một mối quan tâm có trách nhiệm rõ** là cách biến AOP thành công cụ module hóa thực sự thay vì chỉ chuyển code lặp sang một nơi khác. Một aspect tốt có **mục tiêu, pointcut, advice behavior, data ownership và failure policy nhất quán**; có thể chứa nhiều advice nếu chúng cùng phục vụ một contract.
+**Encapsulating aspects around a single clear responsibility** turns AOP into a genuine modularization tool rather than merely relocating duplicated code. A sound aspect aligns **goal, pointcut, advice behavior, data ownership, and failure policy**; it may hold multiple advices if they serve one contract.
 
-Tách audit, timing, authorization, retry và các concerns độc lập giúp giảm coupling, tăng cohesion và dễ kiểm thử, nhưng **không xóa bỏ trách nhiệm kiểm tra thứ tự advice, ranh giới interception, cách xử lý exception và async**. Điểm đến không phải số aspect nhiều hay ít, mà là mỗi concern **có thể được hiểu, thay đổi, kiểm thử và vận hành riêng**, đồng thời tương tác dự đoán được khi cùng áp dụng một join point.
+Separating audit, timing, authorization, retry, and independent concerns reduces coupling, increases cohesion, and simplifies testing, yet **never removes the obligation to verify advice ordering, interception boundaries, exception handling, and async semantics**. The target is not more or fewer aspects, but ensuring every concern **can be understood, changed, tested, and operated independently**, while interacting predictably when applied together at a join point.

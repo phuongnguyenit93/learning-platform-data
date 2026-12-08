@@ -1,28 +1,28 @@
-# Trạng thái open, registered, active và writable
+# open, registered, active, and writable States
 
-Trong chương **Channel và vòng đời** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, `Channel` đại diện cho một kênh I/O bất đồng bộ: kết nối TCP, socket lắng nghe TCP hoặc endpoint UDP. Để viết client/server đúng, cần phân biệt bốn phép kiểm tra quan trọng: `isOpen()`, `isRegistered()`, `isActive()` và `isWritable()`. Chúng trả lời **bốn câu hỏi khác nhau** và không thể thay thế cho nhau.
+In the **Channel and Lifecycle** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, `Channel` represents an asynchronous I/O channel: a TCP connection, a TCP listening socket, or a UDP endpoint. To write clients/servers correctly, it is necessary to distinguish four important checks: `isOpen()`, `isRegistered()`, `isActive()`, and `isWritable()`. They answer **four different questions** and cannot substitute for one another.
 
-Một kết nối đang mở chưa chắc đã đăng ký với EventLoop; đã đăng ký chưa chắc đã kết nối thành công; đang active chưa chắc ghi thêm dữ liệu ngay là an toàn về bộ đệm. Đặc biệt, **`isWritable()` phản ánh trạng thái khả năng tiếp nhận dữ liệu outbound theo cơ chế Netty**, không phải cam kết peer đang đọc nhanh, socket có thể gửi ngay hay toàn bộ dữ liệu đã đến đích.
+An open connection is not necessarily registered with an EventLoop; a registered one is not necessarily connected successfully; an active one is not necessarily safe with respect to buffering when writing more data immediately. In particular, **`isWritable()` reflects the capacity to accept outbound data under Netty's mechanism**, not a guarantee that the peer is reading fast, the socket can send immediately, or all data has reached its destination.
 
-Mục tiêu của bài là nắm cách các trạng thái thay đổi trong vòng đời Channel, đọc callback tương ứng, xử lý kết quả bất đồng bộ bằng `ChannelFuture`, thiết kế backpressure hợp lý và kiểm thử đúng tầng. Kiến thức này liên kết trực tiếp với EventLoop, ChannelPipeline, codec, ByteBuf/reference counting, TCP/UDP, TLS và tránh chặn EventLoop.
+The goal of this lesson is to understand how states change during a Channel's lifecycle, read the corresponding callbacks, handle asynchronous results with `ChannelFuture`, design sensible backpressure, and test at the appropriate layer. This knowledge connects directly to EventLoop, ChannelPipeline, codecs, ByteBuf/reference counting, TCP/UDP, TLS, and avoiding blocking the EventLoop.
 
-## 1. Bốn trạng thái trả lời bốn câu hỏi
+## 1. Four States Answer Four Questions
 
-| API | Câu hỏi mà API trả lời | Không nên suy diễn |
+| API | Question the API answers | Should not infer |
 | --- | --- | --- |
-| `channel.isOpen()` | Channel còn ở trạng thái mở theo vòng đời của nó không? | Không chứng minh TCP đã kết nối hoặc peer còn sống |
-| `channel.isRegistered()` | Channel hiện đã được đăng ký vào một `EventLoop` chưa? | Không chứng minh Channel đã active hay có dữ liệu |
-| `channel.isActive()` | Channel đã active theo định nghĩa **loại Channel/transport** chưa? | Không chứng minh có request, handshake TLS hoàn tất hoặc peer đang đọc |
-| `channel.isWritable()` | Channel có đang được Netty xem là có thể nhận thêm outbound data theo cơ chế writability không? | Không chứng minh không có backpressure, không có lỗi mạng, hay ghi đã tới peer |
+| `channel.isOpen()` | Is the Channel still in an open state in its lifecycle? | Does not prove TCP is connected or the peer is alive |
+| `channel.isRegistered()` | Is the Channel currently registered with an `EventLoop`? | Does not prove the Channel is active or has data |
+| `channel.isActive()` | Is the Channel active according to the **Channel/transport type** definition? | Does not prove there are requests, TLS handshake is complete, or the peer is reading |
+| `channel.isWritable()` | Is the Channel currently considered by Netty able to accept more outbound data under the writability mechanism? | Does not prove there is no backpressure, no network error, or that writes have reached the peer |
 
-Một cách nhớ:
+A way to remember:
 
-- **Open** là tình trạng vòng đời của Channel.
-- **Registered** là quan hệ giữa Channel với EventLoop.
-- **Active** là tình trạng hoạt động I/O ở tầng Channel, với ý nghĩa phụ thuộc loại socket.
-- **Writable** là tín hiệu điều tiết **ghi outbound** của Netty.
+- **Open** is the lifecycle status of the Channel.
+- **Registered** is the relationship between the Channel and an EventLoop.
+- **Active** is the I/O operational state at the Channel level, with meaning depending on socket type.
+- **Writable** is Netty's **outbound write** throttling signal.
 
-Bốn thuộc tính được lấy bằng các phương thức riêng vì chúng phản ánh các trục trạng thái khác nhau. Không tồn tại một chuỗi điều kiện bất biến “open → registered → active → writable” mà mọi Channel ở mọi thời điểm buộc phải tuân theo.
+The four properties are queried by separate methods because they reflect different state axes. There is no invariant condition chain "open -> registered -> active -> writable" that every Channel at every point in time must follow.
 
 ```java
 Channel ch = ctx.channel();
@@ -33,27 +33,27 @@ boolean active     = ch.isActive();
 boolean writable   = ch.isWritable();
 ```
 
-Đoạn mã trên có thể đặt trong một handler để quan sát. `ctx` là `ChannelHandlerContext` của handler, không phải global socket. Giá trị ghi nhận là **ảnh chụp ở thời điểm gọi**; trạng thái có thể thay đổi trong những bước xử lý tiếp theo.
+The snippet above can be placed inside a handler for observation. `ctx` is the handler's `ChannelHandlerContext`, not a global socket. Recorded values are a **snapshot at the moment of the call**; states may change in subsequent processing steps.
 
-## 2. `isOpen()` — Channel chưa bị đóng
+## 2. `isOpen()` — Channel Has Not Been Closed
 
-`isOpen()` cho biết Channel vẫn còn mở theo mô hình vòng đời của Netty. Với TCP socket, một Channel mới tạo có thể **open nhưng chưa connected**. Ngược lại, sau khi close hoàn tất, Channel không còn mở và không thể được dùng như kết nối đang sống.
+`isOpen()` indicates whether the Channel is still open in Netty's lifecycle model. For a TCP socket, a newly created Channel can be **open but not yet connected**. Conversely, once close completes, the Channel is no longer open and cannot be used as a live connection.
 
-Ví dụ client:
+Client example:
 
 ```java
 SocketChannel channel = new NioSocketChannel();
-System.out.println(channel.isOpen());   // Thông thường true.
-System.out.println(channel.isActive()); // Chưa connect: false.
+System.out.println(channel.isOpen());   // Typically true.
+System.out.println(channel.isActive()); // Not connected yet: false.
 ```
 
-Đây là ví dụ minh họa, không nên tạo rồi bỏ một Channel thực tế mà không đăng ký hoặc đóng. Khi dùng `Bootstrap.connect(...)`, Netty sẽ đảm nhiệm quá trình tạo/đăng ký/kết nối và phải có logic close/shutdown group phù hợp.
+This is an illustrative example; in practice, do not create and abandon a Channel without registering or closing it. When using `Bootstrap.connect(...)`, Netty handles creation/registration/connection, and appropriate close/group-shutdown logic must be present.
 
-**Open không bảo đảm remote còn sống.** Peer có thể vừa mất mạng, quá trình phát hiện lỗi chưa hoàn tất hoặc TCP đang chờ timeout. Vì vậy, ứng dụng còn cần xử lý `channelInactive()`, `exceptionCaught()`, idle/read deadline, heartbeat hoặc xác nhận cấp ứng dụng tùy giao thức.
+**Open does not guarantee the remote side is alive.** The peer might have just lost connectivity, error detection might not have finished, or TCP might be waiting for a timeout. Therefore, the application still needs to handle `channelInactive()`, `exceptionCaught()`, idle/read deadlines, heartbeats, or application-level acknowledgments depending on the protocol.
 
-### 2.1. Khi đóng: `close()` và `closeFuture()`
+### 2.1. When Closing: `close()` and `closeFuture()`
 
-`Channel.close()` khởi tạo thao tác đóng bất đồng bộ và trả về `ChannelFuture`. Khi cần làm việc **sau khi close hoàn thành**, dùng listener hoặc theo dõi `closeFuture()`:
+`Channel.close()` initiates an asynchronous close operation and returns a `ChannelFuture`. When you need to perform work **after closing finishes**, use a listener or observe `closeFuture()`:
 
 ```java
 Channel channel = ctx.channel();
@@ -65,16 +65,16 @@ channel.close().addListener(future -> {
 });
 
 channel.closeFuture().addListener(future -> {
-    // Ghi nhận Channel đã hoàn tất việc đóng.
+    // Record that the Channel has finished closing.
     System.out.println("Channel closed: " + channel.id());
 });
 ```
 
-Không nên gọi `sync()` hoặc `await()` bên trong EventLoop handler để chờ một thao tác cần chính EventLoop xử lý. Với ứng dụng minh họa, có thể dùng `server.closeFuture().sync()` **trên main thread**, bên ngoài callback I/O.
+Do not call `sync()` or `await()` inside an EventLoop handler to wait on an operation that the same EventLoop needs to process. In demonstration apps, `server.closeFuture().sync()` can be used **on the main thread**, outside I/O callbacks.
 
-## 3. `isRegistered()` — Channel thuộc một EventLoop
+## 3. `isRegistered()` — Channel Belongs to an EventLoop
 
-`isRegistered()` cho biết Channel đã được đăng ký với EventLoop. Sau registration, `channel.eventLoop()` xác định EventLoop quản lý I/O và các tác vụ của Channel đó. Một EventLoop thường phục vụ **nhiều Channel**; không tạo một thread riêng cho mỗi kết nối.
+`isRegistered()` indicates whether the Channel has been registered with an EventLoop. After registration, `channel.eventLoop()` identifies the EventLoop managing I/O and tasks for that Channel. One EventLoop normally serves **multiple Channels**; do not spawn a dedicated thread per connection.
 
 ```mermaid
 flowchart TB
@@ -88,13 +88,13 @@ flowchart TB
     CH3 --> PIPE3["Pipeline 3"]
 ```
 
-Khi một Channel đăng ký thành công, Netty phát sinh sự kiện inbound `channelRegistered(...)`. Khi nó bị hủy đăng ký, `channelUnregistered(...)` có thể xuất hiện. Hai callback này nói về **registration**, không nói trực tiếp về TCP connect/disconnect.
+When a Channel registers successfully, Netty emits the inbound `channelRegistered(...)` event. When it is deregistered, `channelUnregistered(...)` may appear. These two callbacks speak to **registration**, not directly to TCP connect/disconnect.
 
-Một Channel **đã đăng ký nhưng chưa active** là tình huống bình thường, ví dụ client đang trong quá trình connect hoặc socket được đăng ký trước khi bind. Ngoài ra, một child TCP Channel đã được hệ điều hành accept có thể biểu thị active về mặt socket trước khi giai đoạn đăng ký vào worker EventLoop hoàn tất. Vì thế không được coi registered và active là hai cờ luôn bằng nhau.
+A Channel that is **registered but not yet active** is a normal situation, for example a client in the middle of connecting or a socket registered before binding. Furthermore, an OS-accepted TCP child Channel can appear socket-active before registration onto the worker EventLoop completes. Thus, registered and active must not be treated as flags that are always equal.
 
-### 3.1. Không lấy EventLoop của Channel chưa đăng ký một cách mù quáng
+### 3.1. Do Not Blindly Access the EventLoop of an Unregistered Channel
 
-`channel.eventLoop()` chỉ nên được dùng khi Channel đã có EventLoop hợp lệ. Trong code xây dựng bootstrap hoặc tạo Channel thủ công, có thể chưa hoàn thành registration. Thông thường cấu hình trong `ChannelInitializer` và các callback pipeline phù hợp sẽ cho ngữ cảnh EventLoop; kiểm tra vòng đời trước khi truy cập dữ liệu gắn với executor.
+`channel.eventLoop()` should only be used when the Channel has a valid EventLoop. In code building a bootstrap or manually creating a Channel, registration may not be complete yet. Typically, configuration inside `ChannelInitializer` and appropriate pipeline callbacks provide the EventLoop context; check lifecycle state before accessing executor-bound data.
 
 ```java
 @Override
@@ -105,78 +105,78 @@ public void channelRegistered(ChannelHandlerContext ctx) {
 }
 ```
 
-Nếu handler tự xử lý sự kiện, hãy chuyển tiếp bằng `ctx.fireChannelRegistered()` khi pipeline phía sau còn cần nhận sự kiện. Nuốt sự kiện vòng đời có thể làm những handler khác không thấy callback dự kiến.
+If a handler handles the event itself, forward it using `ctx.fireChannelRegistered()` when downstream handlers in the pipeline still need to receive it. Swallowing lifecycle events can prevent other handlers from seeing expected callbacks.
 
-### 3.2. Registered không đồng nghĩa chỉ có một luồng truy cập Channel
+### 3.2. Registered Does Not Mean Only One Thread Accesses the Channel
 
-Callback của pipeline mặc định thường chạy trên EventLoop đã đăng ký, nhưng code ứng dụng có thể gọi `channel.writeAndFlush(...)` từ thread khác. Hơn nữa, một handler được gán `DefaultEventExecutorGroup` có thể xử lý callback trên executor khác `channel.eventLoop()`. Trạng thái mutable do ứng dụng sở hữu vẫn cần thread confinement hoặc đồng bộ hóa thích hợp.
+Default pipeline callbacks typically run on the registered EventLoop, but application code may call `channel.writeAndFlush(...)` from another thread. Moreover, a handler assigned a `DefaultEventExecutorGroup` may execute callbacks on an executor different from `channel.eventLoop()`. Mutable state owned by the application still needs thread confinement or appropriate synchronization.
 
-## 4. `isActive()` — tình trạng hoạt động phụ thuộc loại Channel
+## 4. `isActive()` — Operational Status Depends on Channel Type
 
-Ý nghĩa của active phụ thuộc transport và Channel implementation:
+The meaning of active depends on the transport and Channel implementation:
 
-| Loại Channel | Khi nào thường active? | Điều cần phân biệt |
+| Channel Type | When is it typically active? | What to distinguish |
 | --- | --- | --- |
-| **TCP client** (`NioSocketChannel`) | Kết nối TCP đã thiết lập thành công | Trước khi connect hoàn tất có thể open/registered nhưng chưa active |
-| **Accepted TCP child** (`NioSocketChannel`) | Socket đã kết nối với client và còn active | Có thể active về mặt socket trước khi registration hoàn chỉnh |
-| **TCP server** (`NioServerSocketChannel`) | Socket server đã bind và đang lắng nghe | Active ở đây **không có nghĩa** đã có client hay request |
-| **UDP** (`NioDatagramChannel`) | Socket datagram đã bind theo định nghĩa Channel | Active **không có nghĩa** có kết nối TCP; UDP có thể nhận datagram từ nhiều sender |
+| **TCP client** (`NioSocketChannel`) | TCP connection is established successfully | Before connect completes, it may be open/registered but not active |
+| **Accepted TCP child** (`NioSocketChannel`) | Socket is connected to the client and remains active | May be active at the socket level before registration finishes |
+| **TCP server** (`NioServerSocketChannel`) | Server socket is bound and listening | Active here **does not mean** any client or request is present |
+| **UDP** (`NioDatagramChannel`) | Datagram socket is bound per Channel definition | Active **does not mean** a TCP connection exists; UDP can receive datagrams from multiple senders |
 
-Netty phát sự kiện `channelActive(...)` khi Channel chuyển sang trạng thái active theo vòng đời. `channelInactive(...)` báo Channel không còn active. **Không được coi hai sự kiện này là việc một request đến/kết thúc**: trên TCP keep-alive, một kết nối có thể xử lý nhiều request trong cùng một khoảng active.
+Netty fires the `channelActive(...)` event when a Channel transitions to the active state in its lifecycle. `channelInactive(...)` reports that the Channel is no longer active. **Do not equate these two events with a request arriving/finishing**: over TCP keep-alive, one connection can serve many requests within a single active span.
 
-### 4.1. TCP active không đồng nghĩa TLS handshake thành công
+### 4.1. TCP Active Does Not Mean TLS Handshake Succeeded
 
-Với server TLS, `channelActive()` có thể đến khi socket TCP đã active trong khi TLS handshake vẫn chưa hoàn tất. Hãy theo dõi sự kiện TLS riêng (ví dụ `SslHandshakeCompletionEvent` từ `SslHandler`) trước khi cho phép các bước nghiệp vụ yêu cầu kết nối đã xác thực mật mã.
+With a TLS server, `channelActive()` can arrive when the TCP socket is already active while the TLS handshake has not yet completed. Monitor the separate TLS event (for example `SslHandshakeCompletionEvent` from `SslHandler`) before allowing business steps that require a cryptographically authenticated connection.
 
-Tương tự, TCP active không chứng minh người dùng đã đăng nhập, dữ liệu ứng dụng hợp lệ hoặc peer đã đọc một byte nào. Những trạng thái đó thuộc giao thức/ứng dụng ở tầng cao hơn.
+Similarly, TCP active does not prove a user is logged in, application data is valid, or the peer has read a single byte. Those states belong to higher-level protocol/application layers.
 
-### 4.2. Tính đến half-closure
+### 4.2. Accounting for Half-Closure
 
-Ở TCP, một phía có thể đóng chiều gửi nhưng vẫn nhận chiều còn lại tùy cấu hình half-closure và socket. Các callback như `ChannelInputShutdownEvent` có thể tham gia khi half-closure được bật. Vì vậy, không dùng riêng `isActive()` làm trạng thái “cả hai chiều đều truyền bình thường” trong mọi giao thức. Thiết kế ứng dụng cần rõ chính sách xử lý EOF, peer shutdown, timeout và đóng hoàn toàn.
+In TCP, one side can close its send direction while still receiving on the other direction depending on half-closure configuration and socket behavior. Callbacks such as `ChannelInputShutdownEvent` may be involved when half-closure is enabled. Therefore, do not use `isActive()` alone as "both directions are transmitting normally" across all protocols. Application design must clearly specify policies for handling EOF, peer shutdown, timeouts, and full closing.
 
-## 5. `isWritable()` — khả năng tiếp nhận outbound và backpressure
+## 5. `isWritable()` — Outbound Acceptance Capacity and Backpressure
 
-`Channel.isWritable()` là tín hiệu **writability ở cấp Netty Channel**. Trong Netty 4.x, cơ chế write buffer và các bit writability do framework/handler sử dụng có thể khiến nó chuyển từ `true` sang `false` rồi trở lại `true`. Đây là tín hiệu quan trọng để tránh đưa thêm dữ liệu vào một kết nối mà phía nhận xử lý quá chậm.
+`Channel.isWritable()` is a **writability signal at the Netty Channel level**. In Netty 4.x, the write buffer mechanism and writability bits used by the framework/handlers can transition it from `true` to `false` and back to `true`. This is an important signal to avoid pushing more data into a connection whose receiver is processing too slowly.
 
-**Writability không phải là phép kiểm tra OS socket luôn sẵn sàng ghi ngay lập tức.** Một Channel có thể active mà `isWritable() == false` do outbound buffer đã quá ngưỡng; ngược lại, `isWritable() == true` không chứng minh rằng dữ liệu đã được gửi hết hay peer đã xử lý.
+**Writability is not a check that the OS socket is always ready to write immediately.** A Channel can be active while `isWritable() == false` because the outbound buffer has exceeded its threshold; conversely, `isWritable() == true` does not prove all data has been sent or processed by the peer.
 
-### 5.1. High/low watermark và độ trễ phục hồi
+### 5.1. High/Low Watermarks and Hysteresis
 
-Đối với outbound write buffer, hai ngưỡng phổ biến:
+For the outbound write buffer, there are two common thresholds:
 
-- **High watermark:** khi lượng byte đang chờ tăng vượt ngưỡng cao, Channel có thể trở thành *unwritable*.
-- **Low watermark:** khi lượng byte chờ giảm xuống dưới ngưỡng thấp, Channel có thể trở lại *writable*.
-- **Khoảng giữa:** dùng hai ngưỡng khác nhau giúp tránh trạng thái writable dao động liên tục quanh một ngưỡng duy nhất.
+- **High watermark:** when pending bytes rise above the high threshold, the Channel can become *unwritable*.
+- **Low watermark:** when pending bytes drop below the low threshold, the Channel can return to *writable*.
+- **Deadband in between:** using two distinct thresholds prevents writable state from oscillating rapidly around a single threshold.
 
 ```text
 Pending outbound bytes
    ^
-   |            vượt HIGH ──> isWritable() = false
+   |          exceeds HIGH ──> isWritable() = false
    |              _________
    |             /         \
 HIGH ------------+---------\-----------------
    |                        \
-   |                         \   tiếp tục giảm
+   |                         \   continues dropping
 LOW  --------------------------+--------------
-   |                            về dưới LOW
+   |                            drops below LOW
    |                      isWritable() = true
-   +-----------------------------------------> thời gian
+   +-----------------------------------------> time
 ```
 
-Đây là sơ đồ khái niệm. Giá trị byte chính xác, cách tính pending bytes, điều kiện chuyển ngưỡng và những nguyên nhân writability khác phụ thuộc implementation/configuration. Tùy cơ chế, Channel có thể chuyển trạng thái bởi cả **user-defined writability**, nên không được quy mọi `channelWritabilityChanged()` về một ngưỡng byte duy nhất.
+This is a conceptual diagram. Exact byte values, pending byte accounting, threshold transition conditions, and other writability causes depend on implementation/configuration. Depending on the mechanism, a Channel can also change state via **user-defined writability**, so do not reduce every `channelWritabilityChanged()` event to a single byte threshold.
 
-Cấu hình ví dụ cho từng TCP child trong `ServerBootstrap`:
+Example configuration per TCP child in `ServerBootstrap`:
 
 ```java
 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK,
     new WriteBufferWaterMark(8 * 1024, 16 * 1024))
 ```
 
-`WriteBufferWaterMark` nhận `low` rồi `high`. Đây là cấu hình minh họa giúp dễ quan sát trên một môi trường thử nghiệm; **không** phải giá trị tối ưu khuyến nghị cho mọi production workload. Đơn vị đo/budget thực tế cần xét thêm độ dài message, allocator, write frequency, số kết nối và năng lực peer.
+`WriteBufferWaterMark` takes `low` then `high`. This is an illustrative configuration making it easy to observe in a test environment; it is **not** a recommended optimal setting for every production workload. Real sizing/budgets must also consider message length, allocator, write frequency, connection count, and peer capacity.
 
-### 5.2. Callback `channelWritabilityChanged()`
+### 5.2. The `channelWritabilityChanged()` Callback
 
-Khi Netty thay đổi writability, pipeline có thể nhận inbound event:
+When Netty changes writability, the pipeline can receive an inbound event:
 
 ```java
 @Override
@@ -187,73 +187,73 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-Không dùng callback này như một “ACK” từ peer. Nó chủ yếu hữu ích để **điều chỉnh tốc độ sinh/gửi dữ liệu** trong ứng dụng.
+Do not treat this callback as an "ACK" from the peer. It is primarily useful for **throttling the rate of data generation/sending** in the application.
 
-Có thể quan sát thêm:
+You can additionally observe:
 
 ```java
 long bytesBeforeUnwritable = channel.bytesBeforeUnwritable();
 long bytesBeforeWritable   = channel.bytesBeforeWritable();
 ```
 
-Hai API trả về thông tin liên quan ngưỡng writability của Channel, không phải tổng số byte đã được TCP xác nhận ở đầu bên kia. Đừng lấy chúng làm thước đo duy nhất cho tốc độ mạng hoặc lượng dữ liệu thật đã tới peer.
+These two APIs return information related to the Channel's writability thresholds, not the total bytes TCP-acknowledged at the remote side. Do not use them as the sole measure of network speed or actual data delivered to the peer.
 
-### 5.3. Writability và khả năng đọc là hai trục riêng
+### 5.3. Writability and Readability Are Two Separate Axes
 
-`isWritable()` nói về **outbound**; `channel.config().isAutoRead()`/`setAutoRead(...)` nói về việc ứng dụng có cho phép Netty **tự động đọc inbound** hay không.
+`isWritable()` concerns **outbound**; `channel.config().isAutoRead()`/`setAutoRead(...)` concerns whether the application lets Netty **automatically read inbound**.
 
-Khi outbound bị áp lực, một chiến lược đơn giản có thể tạm dừng đọc input để tránh tiếp tục tạo thêm phản hồi. Nhưng việc tắt auto-read **không tự giải phóng** write buffer, không bảo đảm remote ngừng gửi ngay và không thay thế giới hạn queue/buffer toàn ứng dụng. Phải có đường **bật lại** khi đủ capacity, hoặc đóng kết nối theo chính sách khi không thể phục hồi.
+Under outbound pressure, a simple strategy may pause reading input to avoid continuing to generate more responses. However, disabling auto-read **does not free** the write buffer on its own, does not guarantee the remote stops sending immediately, and does not replace application-wide queue/buffer limits. There must be a path to **re-enable** reading when capacity recovers, or to close the connection per policy when recovery is impossible.
 
-Nếu nhiều thành phần cùng điều khiển auto-read (ví dụ quota request, TLS flow control, rate limiting), một handler tự bật `setAutoRead(true)` có thể phá chính sách của handler khác. Khi production có nhiều nguyên nhân tạm dừng, cần bộ điều phối pause reasons hoặc cơ chế ownership rõ ràng.
+If multiple components control auto-read (e.g., request quota, TLS flow control, rate limiting), one handler unilaterally calling `setAutoRead(true)` can break another handler's policy. When production has multiple pause reasons, a centralized pause-reason coordinator or clear ownership mechanism is needed.
 
-## 6. Vòng đời điển hình: client/server TCP
+## 6. Typical Lifecycle: TCP Client/Server
 
-Không nên xem bốn cờ là bốn trạng thái loại trừ nhau. Một Channel có thể đồng thời open, registered, active và writable; writable có thể bật/tắt nhiều lần khi Channel vẫn active.
+The four flags should not be seen as four mutually exclusive states. A Channel can simultaneously be open, registered, active, and writable; writable can toggle on and off multiple times while the Channel remains active.
 
 ```mermaid
 flowchart TD
-    NEW["Được tạo<br/>thường open=true, registered=false, active=false"] --> REG["Đăng ký EventLoop<br/>registered=true"]
-    REG --> ACT["Bind/connect hoàn tất<br/>active=true"]
-    ACT --> WRITE["Truyền dữ liệu<br/>writable true/false theo áp lực"]
+    NEW["Created<br/>usually open=true, registered=false, active=false"] --> REG["Registered with EventLoop<br/>registered=true"]
+    REG --> ACT["Bind/connect complete<br/>active=true"]
+    ACT --> WRITE["Transferring data<br/>writable true/false under pressure"]
     WRITE --> WRITE
-    WRITE --> INACT["Kết nối ngừng active<br/>channelInactive"]
-    INACT --> UNREG["Hủy đăng ký<br/>channelUnregistered"]
-    UNREG --> CLOSE["Đóng hoàn tất<br/>isOpen=false"]
+    WRITE --> INACT["Connection stops being active<br/>channelInactive"]
+    INACT --> UNREG["Deregistered<br/>channelUnregistered"]
+    UNREG --> CLOSE["Close complete<br/>isOpen=false"]
 ```
 
-Sơ đồ là **đường đi dễ gặp**, không phải thứ tự bắt buộc của mọi loại Channel. Với accepted TCP child, socket có thể active trước khi được worker đăng ký. Khi đóng, trình tự nội bộ giữa đánh dấu open, inactive và deregister phụ thuộc implementation; có thể có thời điểm thoáng qua Channel không còn open nhưng vẫn đang hoàn tất thủ tục deregister. Điều quan trọng là đọc **đúng callback và Future tương ứng**, không tự suy ra thứ tự tuyệt đối cho mọi luồng thực thi.
+The diagram shows a **common path**, not a mandatory sequence for every Channel type. For an accepted TCP child, the socket can be active before being registered by a worker. When closing, the internal order between marking open, inactive, and deregistering depends on the implementation; there can be a brief moment when the Channel is no longer open while still finishing deregistration. What matters is reading the **appropriate callbacks and Futures**, rather than assuming a strict execution order across all threads.
 
-### 6.1. Bảng ví dụ các tổ hợp giá trị
+### 6.1. Table of Example Value Combinations
 
-| Tình huống | Open | Registered | Active | Writable |
+| Situation | Open | Registered | Active | Writable |
 | --- | --- | --- | --- | --- |
-| Client socket mới tạo, chưa connect | Thường true | Thường false | False | Không dùng để kết luận đã sẵn sàng gửi |
-| TCP client đăng ký xong nhưng connect chưa thành công | True | True | False | Không phải tín hiệu thành công của connect |
-| TCP client đã connect, outbound chưa quá tải | True | True | True | Thường true |
-| TCP connection active nhưng write buffer đang quá tải | True | True | True | False |
-| TCP server đã bind/listen, chưa có client | True | True | True | Không nói gì về khả năng xử lý request của child |
-| Accepted TCP child trước khi worker đăng ký xong | Có thể true | Có thể false | Có thể true | Không dùng thay kiểm tra registration |
-| Channel đã đóng hoàn tất | False | Thường false | False | Không còn ý nghĩa để quyết định gửi message mới |
+| Newly created client socket, not connected | Typically true | Typically false | False | Do not use to conclude ready to send |
+| TCP client registered, connect not yet succeeded | True | True | False | Not a signal that connect succeeded |
+| TCP client connected, outbound not overloaded | True | True | True | Typically true |
+| TCP connection active, write buffer overloaded | True | True | True | False |
+| TCP server bound/listening, no clients yet | True | True | True | Says nothing about child request capacity |
+| Accepted TCP child before worker registration completes | May be true | May be false | May be true | Do not use instead of checking registration |
+| Channel completely closed | False | Typically false | False | No longer meaningful for deciding to send new messages |
 
-Bảng chỉ nêu **những trường hợp hợp lệ thường gặp**, không liệt kê mọi trạng thái trung gian có thể thấy giữa các luồng. `isWritable` được cố ý không gán cứng trong vài dòng vì không nên dùng nó thay cho `isActive`/`connectFuture`.
+The table lists only **common valid cases**, not every intermediate state observable across threads. `isWritable` is intentionally left unfixed in several rows because it should not substitute for `isActive`/`connectFuture`.
 
-### 6.2. Callback nào tương ứng với thay đổi nào?
+### 6.2. Which Callback Corresponds to Which Change?
 
-| Thay đổi | Callback/điểm quan sát | Cách xử lý điển hình |
+| Change | Callback / observation point | Typical handling |
 | --- | --- | --- |
-| Channel được đăng ký | `channelRegistered()` | Ghi nhận EventLoop, thiết lập trạng thái theo vòng đời khi cần |
-| Channel trở thành active | `channelActive()` | Bắt đầu phiên, timer, thông báo session sẵn sàng ở tầng TCP |
-| Channel có dữ liệu inbound | `channelRead()` / `channelReadComplete()` | Decode frame, xử lý, quản lý ownership ByteBuf |
-| Writability thay đổi | `channelWritabilityChanged()` | Giảm/tăng sản xuất outbound, xử lý backpressure |
-| Channel không còn active | `channelInactive()` | Hủy timer, đánh dấu session đóng, giải phóng việc đang chờ |
-| Channel không còn đăng ký | `channelUnregistered()` | Dọn trạng thái gắn với registration khi cần |
-| Thao tác bind/connect/write/close hoàn thành | `ChannelFuture.addListener(...)` | Xử lý thành công/thất bại của thao tác cụ thể |
+| Channel is registered | `channelRegistered()` | Record EventLoop, set up lifecycle-scoped state if needed |
+| Channel becomes active | `channelActive()` | Start session, timers, notify session ready at TCP layer |
+| Channel has inbound data | `channelRead()` / `channelReadComplete()` | Decode frames, process, manage ByteBuf ownership |
+| Writability changes | `channelWritabilityChanged()` | Throttle/resume outbound production, handle backpressure |
+| Channel is no longer active | `channelInactive()` | Cancel timers, mark session closed, fail/release pending work |
+| Channel is no longer registered | `channelUnregistered()` | Clean up registration-scoped state if needed |
+| Bind/connect/write/close finishes | `ChannelFuture.addListener(...)` | Handle success/failure of the specific operation |
 
-`channelReadComplete()` không nghĩa là application request đã hoàn chỉnh; điều đó phụ thuộc framing/codec. `writeAndFlush(...)` trả Future thông báo kết quả ghi ở tầng Netty, **không** có nghĩa peer đã xử lý dữ liệu thành công.
+`channelReadComplete()` does not mean an application request is complete; that depends on framing/codecs. `writeAndFlush(...)` returns a Future reporting the write result at the Netty layer, **not** that the peer has successfully processed the data.
 
-## 7. Ví dụ thực hành Netty: quan sát bốn trạng thái
+## 7. Netty Practice Example: Observing the Four States
 
-Ví dụ sau dùng **Netty 4.x với Java NIO**, mở TCP server tại `127.0.0.1:9092` và echo từng dòng văn bản. Nó in bốn cờ trong các callback vòng đời và callback writability. Với lượng dữ liệu outbound tăng quá cao, handler minh họa cách **tạm dừng auto-read của chính nó** và bật lại khi phục hồi.
+The following example uses **Netty 4.x with Java NIO**, opening a TCP server at `127.0.0.1:9092` and echoing each line of text. It prints the four flags in lifecycle callbacks and the writability callback. When pending outbound data grows too high, the handler demonstrates how to **pause its own auto-read** and re-enable it upon recovery.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -300,7 +300,7 @@ public final class ChannelStateServer {
                     }
                 })
                 .bind("127.0.0.1", 9092)
-                .sync() // Chỉ chờ trên main thread.
+                .sync() // Wait only on the main thread.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9092");
@@ -339,8 +339,8 @@ public final class ChannelStateServer {
         public void channelWritabilityChanged(ChannelHandlerContext ctx) {
             Channel ch = ctx.channel();
 
-            // Chính handler này sở hữu việc tạm dừng đọc
-            // trong ví dụ cô lập, không phối hợp nhiều pause reasons.
+            // This handler owns pausing reads in this isolated
+            // example, without coordinating multiple pause reasons.
             if (!ch.isWritable() && !pausedByWritability
                     && ch.config().isAutoRead()) {
                 pausedByWritability = true;
@@ -391,9 +391,9 @@ public final class ChannelStateServer {
 }
 ```
 
-### 7.1. Chạy và hiểu kết quả
+### 7.1. Running and Understanding the Output
 
-Nếu môi trường có `nc`:
+If the environment has `nc`:
 
 ```bash
 nc 127.0.0.1 9092
@@ -401,26 +401,26 @@ hello
 second line
 ```
 
-Client nhận:
+The client receives:
 
 ```text
 echo: hello
 echo: second line
 ```
 
-Trong log server, một chuỗi **có thể** thấy là `REGISTERED` → `ACTIVE` → `READ` → `INACTIVE` → `UNREGISTERED`. Kết quả cần đọc theo từng Channel ID vì các kết nối khác nhau có thể xử lý xen kẽ trên nhiều worker EventLoop. Không nên yêu cầu tất cả callback luôn có đúng một chuỗi log giống nhau bất chấp nguyên nhân đóng và transport.
+In the server logs, a sequence that **may** be seen is `REGISTERED` -> `ACTIVE` -> `READ` -> `INACTIVE` -> `UNREGISTERED`. Results must be read per Channel ID because different connections may be interleaved across multiple worker EventLoops. Do not expect all callbacks to always follow the exact same log sequence regardless of close cause and transport.
 
-**Vì sao callback `WRITABILITY` có thể chưa xuất hiện?** Với client đọc nhanh và những dòng echo rất nhỏ, pending outbound bytes có thể không vượt watermark. `isWritable()` thường giữ `true` trong toàn bộ phiên bình thường. Muốn quan sát backpressure, dùng **kiểm thử có kiểm soát** với peer đọc rất chậm và lượng outbound đủ lớn, đồng thời đặt giới hạn tải để không làm tràn bộ nhớ.
+**Why might the `WRITABILITY` callback not appear yet?** With a fast-reading client and tiny echo lines, pending outbound bytes may never exceed the watermark. `isWritable()` usually stays `true` throughout a normal session. To observe backpressure, use a **controlled test** with a very slow-reading peer and sufficient outbound volume, while imposing a load limit to avoid overflowing memory.
 
-**Lưu ý về code demo:** `System.out.printf` dùng để quan sát trong bài học; ghi log đồng bộ quá nhiều trên EventLoop cũng có thể gây chậm. Trong production, dùng logging/metrics phù hợp và tránh ghi từng byte/từng callback ở tốc độ cao.
+**Note on demo code:** `System.out.printf` is used for observation in the lesson; excessive synchronous logging on the EventLoop can also cause slowdowns. In production, use appropriate logging/metrics and avoid logging every byte/callback at high throughput.
 
-### 7.2. Vì sao `autoRead` chỉ là một phần của giải pháp?
+### 7.2. Why Is `autoRead` Only Part of the Solution?
 
-Khi handler tắt `autoRead`, Channel có thể tạm ngừng yêu cầu tự động đọc inbound, nhưng peer vẫn có thể gửi vào TCP/kernel buffer cho đến khi cơ chế flow control ở mạng phát huy tác dụng. Một ứng dụng sản xuất cần thêm giới hạn số request đang xử lý, queue, byte buffer, tốc độ gửi và deadline. Nếu handler khác cũng cần tạm dừng đọc, nên quản lý các lý do pause một cách tập trung.
+When a handler turns off `autoRead`, the Channel stops automatically requesting inbound reads, but the peer can still send into TCP/kernel buffers until network-level flow control takes effect. A production application also needs limits on in-flight requests, queues, byte buffers, send rates, and deadlines. If other handlers also need to pause reads, pause reasons should be managed centrally.
 
-## 8. Ghi dữ liệu khi active/writable: cách hiểu đúng
+## 8. Writing Data When Active/Writable: The Right Understanding
 
-Một đoạn code có vẻ trực quan:
+A seemingly intuitive piece of code:
 
 ```java
 if (channel.isOpen()
@@ -431,12 +431,12 @@ if (channel.isOpen()
 }
 ```
 
-Nhưng đây **không phải bảo đảm tuyệt đối rằng lần ghi sẽ thành công**:
+However, this is **not an absolute guarantee that the write will succeed**:
 
-- Giá trị trạng thái có thể thay đổi giữa lúc kiểm tra và lúc thao tác.
-- `isWritable() == false` không nhất thiết đồng nghĩa mọi lần `write(...)` bị từ chối; Netty có thể vẫn nhận thêm ghi, nhưng tăng rủi ro tích tụ buffer và độ trễ. Ứng dụng nên **điều tiết producer** thay vì tiếp tục xếp hàng vô hạn.
-- `isWritable() == true` không bảo đảm peer đã nhận, socket không có lỗi hoặc outbound buffer không tăng nhanh ngay sau đó.
-- Sau `writeAndFlush` cần quan sát `ChannelFuture` để biết kết quả ở tầng Netty, hoặc thiết kế acknowledgment riêng nếu muốn xác nhận nghiệp vụ.
+- State values can change between the check and the operation.
+- `isWritable() == false` does not necessarily mean every `write(...)` is rejected; Netty may still accept more writes, increasing buffer accumulation and latency risk. The application should **throttle the producer** instead of queueing indefinitely.
+- `isWritable() == true` does not guarantee the peer received it, the socket has no error, or the outbound buffer will not grow rapidly immediately afterward.
+- After `writeAndFlush`, you must observe the `ChannelFuture` for the Netty-layer result, or design a separate acknowledgment if business confirmation is required.
 
 ```java
 ChannelFuture future = ctx.writeAndFlush("payload\n");
@@ -448,46 +448,46 @@ future.addListener(result -> {
 });
 ```
 
-`ChannelFuture` là cơ chế completion bất đồng bộ, còn `isWritable()` là tín hiệu **flow control**. Hai khái niệm phục vụ mục đích khác nhau.
+`ChannelFuture` is an asynchronous completion mechanism, whereas `isWritable()` is a **flow control** signal. The two concepts serve different purposes.
 
-### 8.1. `write` khác `flush`
+### 8.1. `write` Differs from `flush`
 
-`channel.write(message)` thường đưa message vào đường outbound đang chờ; `flush()` yêu cầu đẩy những dữ liệu đã `write` qua pipeline/transport theo khả năng hiện tại. `writeAndFlush(message)` kết hợp hai bước cho message đó. **Flush không đồng nghĩa remote application đã đọc và xử lý**.
+`channel.write(message)` generally puts the message into the pending outbound path; `flush()` requests pushing already-written data through the pipeline/transport as current capacity allows. `writeAndFlush(message)` combines both steps for that message. **Flush does not mean the remote application has read and processed it.**
 
-Việc giữ dữ liệu quá lâu trong hàng đợi do không `flush`, liên tục tạo frame lớn, hoặc gửi nhiều message khi peer đọc chậm đều có thể làm pending bytes tăng. Vì vậy cần chọn batching/flush policy có kiểm soát cùng writability handling, chứ không đơn giản luôn gọi `flush()` sau mỗi byte.
+Holding data too long in the queue without flushing, continuously generating large frames, or sending many messages while a peer reads slowly can all increase pending bytes. Thus, choose a controlled batching/flush policy alongside writability handling rather than naively calling `flush()` after every byte.
 
-## 9. Tương tác với ByteBuf, TLS và EventLoop
+## 9. Interactions with ByteBuf, TLS, and EventLoop
 
-### 9.1. Ownership của ByteBuf độc lập với trạng thái Channel
+### 9.1. ByteBuf Ownership Is Independent of Channel State
 
-Nếu handler nhận `ByteBuf` theo `SimpleChannelInboundHandler<ByteBuf>`, buffer inbound có thể được tự giải phóng sau `channelRead0`. Nếu cần giữ dữ liệu để xử lý bất đồng bộ, phải sao chép hoặc giữ thêm reference bằng `retain()`/`retainedDuplicate()` rồi `release()` đúng lần trên các đường hoàn thành/lỗi/hủy.
+If a handler receives a `ByteBuf` via `SimpleChannelInboundHandler<ByteBuf>`, the inbound buffer may be automatically released after `channelRead0`. If the data must be kept for asynchronous processing, copy it or retain an extra reference with `retain()`/`retainedDuplicate()` and then `release()` the right number of times across completion/error/cancellation paths.
 
-Không được lấy `channel.isActive() == true` làm lý do tiếp tục truy cập một `ByteBuf` đã bị giải phóng, và cũng không được kết luận rằng channel đóng sẽ tự giải phóng mọi buffer ứng dụng đang giữ ngoài pipeline. Quyền sở hữu và vòng đời message phải được thiết kế riêng.
+Do not use `channel.isActive() == true` as an excuse to continue accessing an already-released `ByteBuf`, and do not conclude that closing a channel automatically releases every buffer the application retains outside the pipeline. Message ownership and lifecycle must be designed explicitly.
 
-### 9.2. Trạng thái TLS nằm trên TCP Channel
+### 9.2. TLS State Sits on Top of the TCP Channel
 
-Một TCP `Channel` có thể active nhưng TLS chưa handshake xong, hoặc TLS đã phát lỗi sau khi kết nối TCP từng active. Khi dùng `SslHandler`, hãy theo dõi `SslHandshakeCompletionEvent` và lỗi liên quan để xác định trạng thái transport security, thay vì thay thế bằng bốn cờ Channel.
+A TCP `Channel` can be active while the TLS handshake has not finished, or TLS may fail after the TCP connection was previously active. When using `SslHandler`, monitor `SslHandshakeCompletionEvent` and related errors to determine transport security status instead of substituting the four Channel flags.
 
-### 9.3. Không chặn EventLoop để chờ trạng thái đổi
+### 9.3. Do Not Block the EventLoop Waiting for State Changes
 
-Tuyệt đối tránh dạng:
+Strictly avoid patterns like:
 
 ```java
-// SAI bên trong channelRead/channelActive trên EventLoop:
+// WRONG inside channelRead/channelActive on the EventLoop:
 while (!ctx.channel().isWritable()) {
     Thread.sleep(10);
 }
 ```
 
-Nếu EventLoop bị chặn bởi vòng đợi, nó có thể không chạy được các sự kiện ghi/timer cần thiết để giải phóng buffer và làm writability phục hồi. Thay bằng `channelWritabilityChanged()`, giới hạn producer, quản lý queue và callback bất đồng bộ.
+If the EventLoop is blocked by a wait loop, it may be unable to run the write/timer events needed to drain the buffer and restore writability. Instead, use `channelWritabilityChanged()`, producer throttling, queue management, and asynchronous callbacks.
 
-Điều tương tự áp dụng cho `future.sync()`/`await()`, JDBC blocking và xử lý CPU dài trên EventLoop.
+The same applies to `future.sync()`/`await()`, blocking JDBC, and long CPU processing on the EventLoop.
 
-## 10. Kiểm thử và quan sát trạng thái đúng tầng
+## 10. Testing and Observing States at the Right Layer
 
-### 10.1. `EmbeddedChannel` dùng để kiểm thử điều gì?
+### 10.1. What Is `EmbeddedChannel` Used to Test?
 
-`EmbeddedChannel` cho phép mô phỏng pipeline, đẩy inbound/outbound message và kiểm tra logic handler mà không cần mở socket hệ điều hành thật:
+`EmbeddedChannel` lets you simulate a pipeline, push inbound/outbound messages, and test handler logic without opening a real OS socket:
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -497,92 +497,92 @@ EmbeddedChannel channel = new EmbeddedChannel(
 );
 
 try {
-    // channel.writeInbound(...) để kích hoạt handler,
-    // channel.readOutbound() để kiểm tra message,
-    // channel.runPendingTasks() khi có task đã lên lịch.
+    // channel.writeInbound(...) to trigger the handler,
+    // channel.readOutbound() to inspect messages,
+    // channel.runPendingTasks() when scheduled tasks exist.
 } finally {
     channel.finishAndReleaseAll();
 }
 ```
 
-Đây là **đoạn hướng dẫn kiểm thử**, cần định nghĩa `MyInboundHandler`, message, assertion và xử lý reference counting để thành test độc lập.
+This is a **test guidance snippet**; you must define `MyInboundHandler`, messages, assertions, and reference-counting handling to make a standalone test.
 
-`EmbeddedChannel` hữu ích khi kiểm tra rằng handler đã phản ứng với `channelInactive`, đã hủy timer hoặc giảm gửi khi nhận sự kiện writability được mô phỏng. Tuy nhiên, nó **không thay thế** socket TCP thật để chứng minh connect/EOF, kernel send buffer, tốc độ tiêu thụ mạng, TLS handshake với peer hoặc OS native transport.
+`EmbeddedChannel` is useful for verifying that a handler reacts to `channelInactive`, cancels timers, or reduces sending when receiving simulated writability events. However, it **does not replace** a real TCP socket for proving connect/EOF, kernel send buffers, network consumption rates, TLS handshakes with a peer, or native OS transports.
 
-### 10.2. Kiểm thử tích hợp với TCP thật
+### 10.2. Integration Testing with Real TCP
 
-Một integration test nên dùng `ServerBootstrap` và `Bootstrap`/Java socket trên loopback; để tránh xung đột cổng khi test tự động, bind port `0` rồi lấy địa chỉ thực tế của server. Kiểm tra các tình huống:
+An integration test should use `ServerBootstrap` and `Bootstrap`/Java sockets on loopback; to avoid port conflicts during automated tests, bind port `0` and retrieve the server's actual address. Test scenarios:
 
-1. **Mới tạo/đăng ký:** ghi các giá trị open/registered/active trước và sau khi connect, so sánh với callback.
-2. **Kết nối thành công:** `connectFuture.isSuccess()` và trạng thái active của child/client.
-3. **Đóng chủ động:** gọi `close()`, chờ close future bên ngoài EventLoop, quan sát `channelInactive` và `channelUnregistered`.
-4. **Peer đóng bất thường:** đóng phía client, kiểm tra server nhận inactive/exception theo cách phù hợp.
-5. **Peer đọc chậm:** tạo áp lực outbound trong giới hạn an toàn, ghi nhận `channelWritabilityChanged` và quá trình phục hồi.
-6. **TLS:** xác nhận `SslHandshakeCompletionEvent` thành công/thất bại riêng biệt với `channelActive`.
-7. **ByteBuf leak:** bật leak detection phù hợp ở môi trường test và kiểm tra đường cancel/error có giải phóng buffer.
+1. **Newly created/registered:** record open/registered/active values before and after connect, comparing with callbacks.
+2. **Successful connection:** `connectFuture.isSuccess()` and active state of child/client.
+3. **Proactive close:** call `close()`, await the close future outside the EventLoop, and observe `channelInactive` and `channelUnregistered`.
+4. **Abnormal peer close:** close from the client side and verify the server receives inactive/exception appropriately.
+5. **Slow-reading peer:** create outbound pressure within safe bounds, record `channelWritabilityChanged` and recovery.
+6. **TLS:** verify `SslHandshakeCompletionEvent` success/failure separately from `channelActive`.
+7. **ByteBuf leaks:** enable appropriate leak detection in the test environment and verify cancellation/error paths release buffers.
 
-**Lưu ý:** không tạo một test đòi `channel.isWritable()` luôn trở `false` sau đúng N byte gửi qua socket, vì OS send buffer, lịch flush, kích thước message và write watermark quyết định kết quả. Muốn test chính xác logic backpressure của handler, có thể mô phỏng tín hiệu writability ở tầng đơn vị và tách integration test kiểm tra hành vi thực.
+**Note:** do not write a test asserting that `channel.isWritable()` always becomes `false` after exactly N bytes sent over a socket, because OS send buffers, flush scheduling, message size, and write watermarks determine the outcome. To precisely test handler backpressure logic, simulate writability signals at the unit level and separate integration tests for real behavior.
 
-### 10.3. Định vị sự cố qua bốn cờ
+### 10.3. Troubleshooting via the Four Flags
 
-| Hiện tượng | Trạng thái cần xem | Điều tra tiếp |
+| Symptom | States to inspect | Next investigation |
 | --- | --- | --- |
-| TCP client không gửi được request | `isOpen`, `isRegistered`, `isActive`, connect future | DNS/address, firewall, timeout, connect failure, đóng sớm |
-| Server đang lắng nghe nhưng không xử lý client | Parent active, child registered/active, pipeline child | Accept, worker registration, handler/codec, exception logs |
-| Dữ liệu outbound tích tụ | `isWritable`, write buffer, Future failures | Peer đọc chậm, quota, flush policy, memory pressure |
-| Handler không nhận sự kiện đọc | `isActive`, `isRegistered`, `isAutoRead` | Đã tắt autoRead chưa bật lại, codec đang chờ đủ frame |
-| TLS không sử dụng được dù TCP active | TCP active và TLS handshake result | Cert/trust/hostname/protocol, SslHandler ordering |
-| Rò bộ nhớ khi Channel đã đóng | Channel close future và buffer ownership | Pending tasks, retained ByteBuf, queues, close/cancel cleanup |
-| Task lỗi sau khi Channel bị đóng | `closeFuture` và executor lifecycle | Hủy task, kiểm tra active, xử lý rejected execution |
+| TCP client cannot send requests | `isOpen`, `isRegistered`, `isActive`, connect future | DNS/address, firewall, timeout, connect failure, early close |
+| Server is listening but not handling clients | Parent active, child registered/active, child pipeline | Accept, worker registration, handler/codec, exception logs |
+| Outbound data accumulates | `isWritable`, write buffer, Future failures | Slow-reading peer, quota, flush policy, memory pressure |
+| Handler receives no read events | `isActive`, `isRegistered`, `isAutoRead` | autoRead turned off and not re-enabled, codec waiting for full frame |
+| TLS unusable despite TCP active | TCP active and TLS handshake result | Cert/trust/hostname/protocol, SslHandler ordering |
+| Memory leak after Channel closes | Channel close future and buffer ownership | Pending tasks, retained ByteBufs, queues, close/cancel cleanup |
+| Task fails after Channel closes | `closeFuture` and executor lifecycle | Task cancellation, active checks, rejected execution handling |
 
-## 11. Ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`isOpen()` nghĩa là kết nối TCP đã thiết lập” | Socket có thể open trước connect/bind |
-| “`isRegistered()` nghĩa là client đã gửi request” | Chỉ báo quan hệ Channel–EventLoop |
-| “`isActive()` nghĩa là peer còn khỏe và đã handshake TLS” | Chỉ báo active ở tầng Channel; liveness/TLS cần kiểm tra riêng |
-| “`isWritable()` nghĩa là OS socket có thể gửi hết ngay” | Báo writability theo cơ chế outbound của Netty |
-| “Khi `isWritable()` false thì không bao giờ được gọi write” | Đó là tín hiệu phải điều tiết; ghi tiếp có thể tích lũy buffer, cần policy rõ |
-| “`AUTO_READ=false` làm peer lập tức ngừng gửi” | Chỉ điều khiển việc Netty tự đọc; TCP/kernel vẫn có buffer |
-| “Mọi Channel phải registered trước khi active” | Accepted child có thể active về mặt socket trước khi registration xong |
-| “`writeAndFlush()` thành công là ứng dụng peer đã xử lý message” | Future chỉ báo kết quả thao tác I/O ở tầng Netty |
-| “Channel đóng sẽ hủy mọi timer và ByteBuf ứng dụng giữ” | Ứng dụng phải quản lý task, buffer ownership và cleanup |
-| “Dùng sleep đợi writable là giải pháp backpressure” | Chặn EventLoop có thể trì hoãn chính quá trình phục hồi |
-| “`channelInactive` và `channelUnregistered` là cùng một sự kiện” | Một sự kiện nói về active, một nói về registration |
+| "`isOpen()` means the TCP connection is established" | A socket can be open before connect/bind |
+| "`isRegistered()` means the client has sent a request" | Only indicates the Channel-EventLoop relationship |
+| "`isActive()` means the peer is healthy and TLS handshake succeeded" | Only indicates active at the Channel layer; liveness/TLS need separate checks |
+| "`isWritable()` means the OS socket can send everything immediately" | Reports writability under Netty's outbound mechanism |
+| "When `isWritable()` is false you can never call write" | It is a signal to throttle; further writes may accumulate buffers, requiring clear policy |
+| "`AUTO_READ=false` makes the peer stop sending immediately" | Only controls Netty automatic reads; TCP/kernel still has buffers |
+| "Every Channel must be registered before becoming active" | An accepted child may be socket-active before registration finishes |
+| "`writeAndFlush()` succeeding means the peer application processed the message" | The Future only reports the Netty-layer I/O operation result |
+| "Closing a Channel cancels all timers and ByteBufs held by the app" | The application must manage tasks, buffer ownership, and cleanup |
+| "Using sleep to wait for writable is a backpressure solution" | Blocking the EventLoop can delay recovery itself |
+| "`channelInactive` and `channelUnregistered` are the same event" | One refers to active state, the other to registration |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Ghi log trạng thái.** Chạy `ChannelStateServer`. Mở một TCP client, gửi hai dòng và đóng kết nối. Ghi lại `open/registered/active/writable` ở từng callback theo cùng Channel ID. Vì sao trạng thái active của parent ServerChannel không cần client?
+**Exercise 1 — Trace State Logs.** Run `ChannelStateServer`. Open a TCP client, send two lines, and close the connection. Record `open/registered/active/writable` in each callback for the same Channel ID. Why does the active state of the parent ServerChannel not require any client?
 
-**Bài 2 — Connect thất bại.** Viết client Netty kết nối vào một cổng không có server đang lắng nghe. Dùng `ChannelFuture.addListener` để báo lỗi. Quan sát trạng thái trước connect và sau khi connect thất bại, không giả định có một chuỗi callback cứng cho mọi OS.
+**Exercise 2 — Connect Failure.** Write a Netty client connecting to a port with no listening server. Use `ChannelFuture.addListener` to report errors. Observe states before connect and after connect failure, without assuming a rigid callback sequence across every OS.
 
-**Bài 3 — Backpressure.** Trên loopback test, để peer đọc chậm rồi gửi nhiều phản hồi với hạn mức cho phép. Ghi lại `isWritable()`, `bytesBeforeWritable()` và các lần `channelWritabilityChanged()`. Vì sao những giá trị này không phải số byte TCP peer đã ACK?
+**Exercise 3 — Backpressure.** In a loopback test, make the peer read slowly and send many responses within a safe cap. Record `isWritable()`, `bytesBeforeWritable()`, and `channelWritabilityChanged()` occurrences. Why are these values not the number of TCP bytes acknowledged by the peer?
 
-**Bài 4 — Tránh xung đột autoRead.** Thêm một cơ chế pause do quota request. Thiết kế danh sách lý do tạm dừng đọc sao cho writability phục hồi không tự bật autoRead nếu quota vẫn đang hết. Bài tập này quan trọng khi nhiều handler cùng quản lý flow control.
+**Exercise 4 — Avoid autoRead Conflicts.** Add a pause mechanism due to request quota. Design a list of read-pause reasons so that writability recovery does not automatically enable autoRead while the quota is still exhausted. This exercise is important when multiple handlers manage flow control together.
 
-**Bài 5 — TLS.** Thêm `SslHandler` vào pipeline của accepted child Channel. Log `channelActive` và `SslHandshakeCompletionEvent`. Giải thích vì sao hai sự kiện không nhất thiết xuất hiện cùng thời điểm.
+**Exercise 5 — TLS.** Add `SslHandler` to the accepted child Channel pipeline. Log `channelActive` and `SslHandshakeCompletionEvent`. Explain why the two events do not necessarily occur at the same time.
 
-**Bài 6 — Hủy công việc.** Lập lịch heartbeat bằng `ctx.executor().scheduleAtFixedRate` và hủy Future khi `channelInactive`. Đo số heartbeat sau khi Channel đóng và xử lý đường lỗi/cancellation.
+**Exercise 6 — Cancel Work.** Schedule a heartbeat with `ctx.executor().scheduleAtFixedRate` and cancel the Future on `channelInactive`. Measure heartbeats after the Channel closes and handle error/cancellation paths.
 
-**Bài 7 — Buffer lifecycle.** Viết handler giữ `ByteBuf` qua một tác vụ chạy sau. So sánh `copy()` với `retain()`/`release()`; dùng `EmbeddedChannel.finishAndReleaseAll()` và leak detection để kiểm tra không leak/double-release.
+**Exercise 7 — Buffer Lifecycle.** Write a handler that retains a `ByteBuf` across a later-running task. Compare `copy()` with `retain()`/`release()`; use `EmbeddedChannel.finishAndReleaseAll()` and leak detection to verify there are no leaks/double-releases.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một Channel `open=true, registered=true, active=false` có thể tồn tại khi nào?
-2. Vì sao accepted child TCP có thể active trước khi registered?
-3. Khi server `NioServerSocketChannel` active, có thể khẳng định đã có client mới không?
-4. `isWritable()` khác thế nào với khả năng peer nhận dữ liệu trong thời gian thực?
-5. Tại sao watermark nên có cả high và low?
-6. Tại sao không nên dùng `while (!isWritable()) sleep(...)` trong EventLoop?
-7. `channelInactive()` có thay thế `channelUnregistered()` không?
-8. Muốn xác nhận TLS handshake thành công cần theo dõi sự kiện nào?
-9. Vì sao `ChannelFuture` của `writeAndFlush` không tương đương application ACK?
-10. Ai chịu trách nhiệm giải phóng buffer giữ trong một scheduled task khi Channel bị đóng?
+1. When can a Channel with `open=true, registered=true, active=false` exist?
+2. Why can an accepted TCP child be active before being registered?
+3. When a server `NioServerSocketChannel` is active, can you conclude a new client is already present?
+4. How does `isWritable()` differ from the peer's real-time capacity to receive data?
+5. Why should watermarks have both high and low thresholds?
+6. Why should you not use `while (!isWritable()) sleep(...)` inside an EventLoop?
+7. Does `channelInactive()` replace `channelUnregistered()`?
+8. Which event must be monitored to confirm a successful TLS handshake?
+9. Why is the `ChannelFuture` of `writeAndFlush` not equivalent to an application ACK?
+10. Who is responsible for releasing a buffer held inside a scheduled task when the Channel closes?
 
-Điểm phải nhớ: **open nói về vòng đời**, **registered nói về EventLoop**, **active nói về tình trạng Channel theo transport**, còn **writable nói về flow control outbound ở Netty**. Khi phân biệt rõ bốn trục, bạn có thể xử lý lifecycle, kết nối TCP/UDP, TLS, backpressure và cleanup mà không dựa vào các giả định sai.
+Key takeaway: **open speaks to lifecycle**, **registered speaks to EventLoop**, **active speaks to Channel state per transport**, and **writable speaks to outbound flow control in Netty**. Clearly distinguishing these four axes lets you handle lifecycles, TCP/UDP connections, TLS, backpressure, and cleanup without relying on false assumptions.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — Channel](https://netty.io/4.1/api/io/netty/channel/Channel.html)

@@ -1,91 +1,91 @@
 # Strict-dynamic
 
-**strict-dynamic** là một source expression của Content Security Policy (CSP) Level 3 dành cho **script-src**. Khi chính sách có nonce hoặc hash source hợp lệ cùng với strict-dynamic, browser có thể mở rộng niềm tin từ script gốc đã được cho phép sang các script mà script đáng tin cậy đó chủ động tạo và nạp động. Nhờ vậy ứng dụng có thể dùng một số script gốc được kiểm soát làm điểm khởi đầu, thay vì phải duy trì một danh sách host dài cho mọi script được tải tiếp theo.
+**strict-dynamic** is a Content Security Policy (CSP) Level 3 source expression for **script-src**. When a policy includes a valid nonce or hash source along with strict-dynamic, the browser can propagate trust from an already-allowed root script to scripts that the trusted root actively creates and loads dynamically. This lets an application use a small set of controlled root scripts as starting points instead of maintaining a long host allowlist for every subsequently loaded script.
 
-Đây là cơ chế **truyền niềm tin**, không phải bộ lọc URL và cũng không tự động làm mọi script trên trang đáng tin cậy. Nếu script gốc có lỗ hổng hoặc tải URL do attacker kiểm soát, strict-dynamic có thể khiến script độc hại được nạp như một hậu duệ được tin cậy. Vì vậy, cần bảo vệ script gốc, kiểm soát chặt script loader, sinh nonce đúng vòng đời và kiểm thử CSP trên browser thực tế.
+This is a **trust propagation** mechanism, not a URL filter, and it does not automatically make all scripts on the page trustworthy. If a root script has a vulnerability or loads an attacker-controlled URL, strict-dynamic can allow malicious scripts to be loaded as trusted descendants. Therefore, it is necessary to protect root scripts, tightly control script loaders, generate nonces with proper lifecycles, and test CSP in real browsers.
 
-Bài học thuộc chương **CSP nâng cao** trong module **Browser Security** (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). Nội dung phân tích ranh giới giữa browser, origin, cookie và ứng dụng web; tập trung vào CSP, XSS, script loading, Trusted Types và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Advanced CSP** chapter in the **Browser Security** module (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). The content analyzes the boundary between browser, origin, cookies, and web applications; focusing on CSP, XSS, script loading, Trusted Types, and verifying real-world behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích strict-dynamic và điều kiện để browser áp dụng cơ chế truyền niềm tin.
-2. Phân biệt script gốc được tin cậy với script được tải động và script được parser chèn vào tài liệu.
-3. Hiểu vai trò của nonce source, hash source và fallback cho browser cũ.
-4. Nhận diện rủi ro khi script loader nhận URL hoặc tên script từ dữ liệu không tin cậy.
-5. Thiết kế script loader dựa trên registry/allowlist do ứng dụng kiểm soát.
-6. Quản lý nonce theo từng response, cache, template và log.
-7. Kết hợp strict-dynamic với CSP directives khác, Subresource Integrity và Trusted Types.
-8. Dùng Node.js và DevTools để kiểm tra script nào được thực thi hoặc bị browser chặn.
+1. Explain strict-dynamic and the conditions under which the browser applies trust propagation.
+2. Distinguish trusted root scripts from dynamically loaded scripts and parser-inserted scripts.
+3. Understand the roles of nonce source, hash source, and fallbacks for older browsers.
+4. Identify risks when a script loader receives a URL or script name from untrusted data.
+5. Design a script loader based on an application-controlled registry/allowlist.
+6. Manage nonces per response, cache, templates, and logs.
+7. Combine strict-dynamic with other CSP directives, Subresource Integrity, and Trusted Types.
+8. Use Node.js and DevTools to verify which scripts are executed or blocked by the browser.
 
-## 2. Vấn đề của allowlist host truyền thống
+## 2. Problems with traditional host allowlists
 
-Một chính sách CSP truyền thống thường liệt kê các nguồn script:
+A traditional CSP policy often lists script sources:
 
 ~~~http
 Content-Security-Policy: script-src 'self' https://cdn.example.com https://widgets.example.net
 ~~~
 
-Browser cho phép tải script từ các nguồn được liệt kê. Cách này có thể hoạt động, nhưng danh sách host không luôn thể hiện được script nào thực sự đáng tin cậy:
+The browser allows loading scripts from the listed sources. This can work, but host lists do not always express which scripts are actually trusted:
 
-- Một host CDN có thể phục vụ nhiều ứng dụng hoặc nhiều tenant.
-- Một host được cho phép có thể có endpoint JSONP, upload hoặc nội dung do người dùng kiểm soát.
-- Script của ứng dụng có thể tải tiếp script từ nguồn khác mà CSP không mô tả rõ chuỗi tin cậy.
-- Danh sách nguồn dễ phình to theo plugin, analytics, tag manager và widget.
-- Một host hợp lệ không bảo đảm mọi đường dẫn trên host đó đều an toàn.
+- A CDN host may serve multiple applications or multiple tenants.
+- An allowed host may have JSONP endpoints, uploads, or user-controlled content.
+- Application scripts may load additional scripts from other sources that CSP does not clearly describe as a trust chain.
+- Source lists easily bloat with plugins, analytics, tag managers, and widgets.
+- A legitimate host does not guarantee every path on that host is safe.
 
-Allowlist host chỉ mô tả nơi browser được phép tải script. Nó không chứng minh từng script được tải là mã mà ứng dụng chủ đích tin cậy.
+A host allowlist only describes where the browser is allowed to fetch scripts from. It does not prove each downloaded script is code the application intentionally trusts.
 
-### 2.1. Mô hình tin cậy với strict-dynamic
+### 2.1. Trust model with strict-dynamic
 
-Strict-dynamic chuyển trọng tâm sang **script gốc được xác thực bằng nonce/hash**. Script gốc có thể tải thêm script một cách có chủ đích; browser hỗ trợ CSP3 truyền niềm tin tới những script được chèn động bởi script đáng tin cậy.
+Strict-dynamic shifts the focus to **root scripts verified by nonce/hash**. A root script can intentionally load additional scripts; CSP3-supporting browsers propagate trust to scripts dynamically inserted by the trusted script.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP response có CSP"] --> B["script-src chứa nonce/hash<br/>và strict-dynamic"]
-    B --> C["Script gốc có nonce/hash hợp lệ"]
-    C --> D["Browser đánh dấu script gốc đáng tin cậy"]
-    D --> E["Script gốc tạo script element<br/>và chèn vào DOM"]
-    E --> F["Browser truyền niềm tin<br/>tới script được nạp động"]
-    F --> G["Script con được thực thi"]
-    H["Script parser-inserted<br/>không có nonce/hash"] --> I["Bị chặn trong CSP3"]
+    A["HTTP response with CSP"] --> B["script-src contains nonce/hash<br/>and strict-dynamic"]
+    B --> C["Root script has valid nonce/hash"]
+    C --> D["Browser marks root script trusted"]
+    D --> E["Root script creates script element<br/>and inserts into DOM"]
+    E --> F["Browser propagates trust<br/>to dynamically loaded script"]
+    F --> G["Child script executes"]
+    H["Parser-inserted script<br/>without nonce/hash"] --> I["Blocked in CSP3"]
 ~~~
 
-Đây là cơ chế của browser, không phải logic JavaScript tự đánh dấu script con. Ứng dụng vẫn chịu trách nhiệm bảo đảm script gốc chỉ tải những mã mà nó được phép tin cậy.
+This is a browser mechanism, not JavaScript logic manually marking child scripts. The application remains responsible for ensuring the root script only loads code it is permitted to trust.
 
-## 3. Cú pháp strict-dynamic
+## 3. strict-dynamic syntax
 
-Một chính sách cơ bản:
+A basic policy:
 
 ~~~http
 Content-Security-Policy: script-src 'nonce-RANDOM_PER_RESPONSE' 'strict-dynamic'; object-src 'none'; base-uri 'none'
 ~~~
 
-Trong đó:
+Where:
 
-- **nonce source** cho phép script element có thuộc tính nonce trùng với nonce trong response header.
-- **strict-dynamic** cho browser CSP3 truyền niềm tin từ script gốc được cho phép sang script được chèn động bởi script đó.
-- **object-src 'none'** chặn plugin/object cũ.
-- **base-uri 'none'** ngăn tài liệu bị thay đổi URL base thông qua thẻ base.
+- **nonce source** allows script elements whose nonce attribute matches the nonce in the response header.
+- **strict-dynamic** lets CSP3 browsers propagate trust from an allowed root script to scripts dynamically inserted by that script.
+- **object-src 'none'** blocks legacy plugins/objects.
+- **base-uri 'none'** prevents the document's base URL from being altered via a base tag.
 
-Trong triển khai có hỗ trợ browser cũ, chính sách có thể thêm nguồn fallback như 'self' hoặc host cần thiết:
+In deployments supporting older browsers, the policy can include fallback sources such as 'self' or required hosts:
 
 ~~~http
 Content-Security-Policy: script-src 'nonce-RANDOM_PER_RESPONSE' 'strict-dynamic' 'self'; object-src 'none'; base-uri 'none'
 ~~~
 
-Ở browser CSP3 hỗ trợ strict-dynamic, khi nonce/hash source và strict-dynamic cùng có mặt, các host-source và scheme-source trong cùng directive như 'self' hoặc https: bị bỏ qua đối với quyết định script theo cơ chế strict-dynamic. Ở browser cũ không hiểu strict-dynamic, nguồn fallback có thể được dùng theo phiên bản CSP mà browser hỗ trợ.
+In CSP3 browsers supporting strict-dynamic, when a nonce/hash source and strict-dynamic are both present, host-sources and scheme-sources in the same directive such as 'self' or https: are ignored for script decisions under the strict-dynamic mechanism. In older browsers that do not understand strict-dynamic, the fallback sources can be used according to the CSP version the browser supports.
 
-**Fallback làm giảm mức chặt trên browser cũ.** Ví dụ 'self' cho phép script cùng origin trong browser không hỗ trợ strict-dynamic. Nếu cần hỗ trợ browser cũ, hãy xác định rõ mức bảo vệ chấp nhận được và chỉ thêm host cần thiết; đừng thêm https: hoặc wildcard chỉ để làm hết lỗi Console.
+**Fallbacks reduce strictness in older browsers.** For example, 'self' allows same-origin scripts in browsers that do not support strict-dynamic. If older browser support is required, clearly define the acceptable protection level and only add necessary hosts; do not add https: or wildcards just to clear Console errors.
 
-## 4. Nonce source và hash source
+## 4. Nonce source and hash source
 
-Strict-dynamic cần một hoặc nhiều script gốc được xác thực. Hai cách thường dùng là nonce và hash.
+Strict-dynamic requires one or more verified root scripts. The two common methods are nonces and hashes.
 
 ### 4.1. Nonce source
 
-Nonce là giá trị ngẫu nhiên do server sinh cho response. Header và script element phải dùng cùng giá trị:
+A nonce is a random value generated by the server for a response. The header and script element must use the same value:
 
 ~~~http
 Content-Security-Policy: script-src 'nonce-abc123BASE64' 'strict-dynamic'
@@ -95,15 +95,15 @@ Content-Security-Policy: script-src 'nonce-abc123BASE64' 'strict-dynamic'
 <script nonce="abc123BASE64" src="/assets/bootstrap.js"></script>
 ~~~
 
-Giá trị ví dụ chỉ minh họa cú pháp. Production cần:
+The example value only illustrates syntax. Production needs:
 
-- Sinh nonce bằng CSPRNG, ví dụ 16 byte ngẫu nhiên trở lên.
-- Sinh nonce mới cho mỗi response HTML.
-- Gắn đúng cùng nonce vào CSP header và những script gốc được phép.
-- Không cho dữ liệu người dùng tự chọn hoặc ghi đè nonce.
-- Không log nonce cùng toàn bộ HTML/session data.
+- Generate nonces with a CSPRNG, e.g., 16 random bytes or more.
+- Generate a fresh nonce for each HTML response.
+- Attach the exact same nonce to the CSP header and allowed root scripts.
+- Do not let user data choose or override the nonce.
+- Do not log nonces along with full HTML/session data.
 
-Ví dụ Node.js:
+Node.js example:
 
 ~~~js
 import { randomBytes } from 'node:crypto';
@@ -111,59 +111,59 @@ import { randomBytes } from 'node:crypto';
 const nonce = randomBytes(16).toString('base64');
 ~~~
 
-Nonce không phải password dài hạn. Nó tồn tại trong một response và được hiển thị trong HTML để browser đối chiếu. Yêu cầu quan trọng là attacker không thể dự đoán nonce trước khi response được tạo và ứng dụng không vô tình phát nonce cho markup không tin cậy.
+A nonce is not a long-term password. It lives for a single response and appears in the HTML for the browser to match. The critical requirement is that an attacker cannot predict the nonce before the response is created and the application does not accidentally issue nonces for untrusted markup.
 
 ### 4.2. Hash source
 
-Thay vì nonce, CSP có thể cho phép script inline cụ thể bằng hash của nội dung script:
+Instead of a nonce, CSP can allow specific inline scripts using the hash of the script content:
 
 ~~~http
 Content-Security-Policy: script-src 'sha256-BASE64_HASH_OF_SCRIPT' 'strict-dynamic'
 ~~~
 
-Hash source phải khớp chính xác bytes nội dung script theo quy tắc CSP. Chỉ thay một ký tự, khoảng trắng hoặc newline cũng có thể làm hash không còn khớp. Hash phù hợp với script inline tĩnh, ít thay đổi và được kiểm soát trong build.
+A hash source must match the exact bytes of the script content per CSP rules. Changing even one character, whitespace, or newline can cause the hash to mismatch. Hashes fit static inline scripts that rarely change and are controlled in the build.
 
-Với external script, CSP hash source cần được phối hợp với thuộc tính integrity theo yêu cầu của CSP; đừng giả định chỉ khai báo hash trong header là mọi external script có nội dung tương ứng sẽ tự động được chấp nhận.
+For external scripts, CSP hash sources need to be paired with the integrity attribute as required by CSP; do not assume that merely declaring a hash in the header will automatically accept any external script with matching content.
 
-### 4.3. Chọn nonce hay hash?
+### 4.3. Choosing nonce or hash?
 
-| Tiêu chí | Nonce | Hash |
+| Criterion | Nonce | Hash |
 | --- | --- | --- |
-| Phù hợp | HTML được render động theo response | Script inline tĩnh, ổn định |
-| Tạo giá trị | CSPRNG cho mỗi response | Tính từ nội dung script |
-| Cache | Phải đồng bộ header và HTML có nonce | Hash ổn định nếu nội dung không đổi |
-| Thay đổi script | Không cần cập nhật hash khi nội dung đổi, nếu nonce vẫn đúng | Nội dung đổi thì phải cập nhật hash |
-| Tích hợp | Cần template/server gắn nonce | Cần build pipeline quản lý hash |
+| Suitable for | HTML dynamically rendered per response | Static, stable inline scripts |
+| Value generation | CSPRNG per response | Computed from script content |
+| Cache | Must synchronize header and HTML containing nonce | Hash is stable if content does not change |
+| Script changes | No hash update needed when content changes, provided nonce stays valid | Content changes require updating hash |
+| Integration | Requires server/template to attach nonce | Requires build pipeline to manage hashes |
 
-Có thể dùng cả nonce và hash cho các nhóm script khác nhau. Điều quan trọng là danh sách script gốc phải nhỏ, rõ ràng và được review.
+Both nonces and hashes can be used for different script groups. What matters is that the list of root scripts remains small, explicit, and reviewed.
 
-## 5. Parser-inserted và dynamically inserted scripts
+## 5. Parser-inserted and dynamically inserted scripts
 
-Để hiểu strict-dynamic, cần phân biệt cách script element được đưa vào tài liệu.
+To understand strict-dynamic, you need to distinguish how script elements are introduced into the document.
 
-### 5.1. Parser-inserted script
+### 5.1. Parser-inserted scripts
 
-Đây là script element được HTML parser tạo ra khi phân tích markup:
+These are script elements created by the HTML parser while parsing markup:
 
 ~~~html
 <script src="/assets/app.js"></script>
 ~~~
 
-Trong chính sách strict-dynamic có nonce/hash source, script parser-inserted cần có nonce/hash hợp lệ để trở thành script gốc được tin cậy. Chỉ vì URL cùng origin hoặc host nằm trong allowlist không đủ để được tin cậy theo cơ chế CSP3 strict-dynamic.
+In a strict-dynamic policy with a nonce/hash source, parser-inserted scripts need a valid nonce/hash to become trusted root scripts. Simply having a same-origin URL or a host in an allowlist is insufficient to be trusted under the CSP3 strict-dynamic mechanism.
 
-Ví dụ:
+Example:
 
 ~~~html
-<!-- Không có nonce/hash: bị CSP3 strict-dynamic chặn -->
+<!-- No nonce/hash: blocked by CSP3 strict-dynamic -->
 <script src="/assets/legacy.js"></script>
 
-<!-- Có nonce hợp lệ: được phép làm script gốc -->
+<!-- Valid nonce: allowed as a root script -->
 <script nonce="NONCE_FROM_RESPONSE" src="/assets/bootstrap.js"></script>
 ~~~
 
-### 5.2. Script được chèn động bởi script đáng tin cậy
+### 5.2. Scripts dynamically inserted by a trusted script
 
-Một script gốc đã được xác thực có thể tạo element script rồi thêm vào DOM:
+An authenticated root script can create a script element and append it to the DOM:
 
 ~~~js
 const child = document.createElement('script');
@@ -171,45 +171,45 @@ child.src = '/assets/feature.js';
 document.head.append(child);
 ~~~
 
-Với browser hỗ trợ CSP3 strict-dynamic, script được chèn động theo cách này có thể kế thừa niềm tin từ script gốc đã được nonce/hash cho phép. Đây là lý do strict-dynamic hữu ích với ứng dụng dùng loader để tải module hoặc tính năng theo nhu cầu.
+In browsers supporting CSP3 strict-dynamic, a script dynamically inserted this way can inherit trust from the nonce/hash-allowed root script. This is why strict-dynamic is useful for applications using loaders to fetch modules or features on demand.
 
-### 5.3. document.write không phải dynamic insertion tương đương
+### 5.3. document.write is not equivalent dynamic insertion
 
-Không nên giả định mọi script được tạo sau khi trang tải đều kế thừa niềm tin. Script được đưa vào bằng document.write vẫn được HTML parser xử lý như parser-inserted trong các tình huống liên quan; nó không tương đương với việc script đáng tin cậy gọi createElement rồi append.
+Do not assume every script created after page load inherits trust. Scripts injected with document.write are still processed by the HTML parser as parser-inserted in relevant situations; it is not equivalent to a trusted script calling createElement and append.
 
-Hãy thiết kế loader bằng DOM API rõ ràng và kiểm thử hành vi trên browser mục tiêu. Tránh dùng document.write để tải script.
+Design loaders using explicit DOM APIs and test behavior in target browsers. Avoid using document.write to load scripts.
 
-### 5.4. Bảng hành vi khái quát
+### 5.4. Summary behavior table
 
-| Trường hợp | CSP3 strict-dynamic với nonce/hash root | Ghi chú |
+| Case | CSP3 strict-dynamic with nonce/hash root | Notes |
 | --- | --- | --- |
-| Script tĩnh có nonce hợp lệ | Cho phép | Là một trusted root |
-| Script tĩnh có hash hợp lệ | Cho phép | Nội dung phải khớp hash |
-| Script parser-inserted không nonce/hash | Chặn | Host 'self' không mở lại quyền trong chế độ strict-dynamic |
-| Script được trusted root tạo bằng createElement và append | Có thể được cho phép | Niềm tin được truyền từ root |
-| Script được chèn bằng document.write | Không được coi như descendant dynamic insertion | Xử lý theo parser-inserted rules |
-| Inline event handler như onclick | Không được cho phép chỉ nhờ strict-dynamic | Cần bỏ inline handler; không bật unsafe-inline |
-| eval hoặc new Function | Không được cho phép chỉ nhờ strict-dynamic | unsafe-eval là quyền riêng, nên tránh |
+| Static script with valid nonce | Allowed | Acts as a trusted root |
+| Static script with valid hash | Allowed | Content must match hash |
+| Parser-inserted script without nonce/hash | Blocked | Host 'self' does not re-open permission in strict-dynamic mode |
+| Script created by trusted root via createElement and append | Can be allowed | Trust propagates from root |
+| Script inserted via document.write | Not treated as dynamic insertion descendant | Handled under parser-inserted rules |
+| Inline event handlers such as onclick | Not allowed by strict-dynamic alone | Remove inline handlers; do not enable unsafe-inline |
+| eval or new Function | Not allowed by strict-dynamic alone | unsafe-eval is a separate permission and should be avoided |
 
-## 6. Script loader là ranh giới tin cậy quan trọng nhất
+## 6. The script loader is the most critical trust boundary
 
-Khi bật strict-dynamic, script loader trở thành một phần của ranh giới bảo mật. Nếu loader nhận một URL tùy ý từ query string, API response, DOM attribute hoặc postMessage rồi tạo script element, browser có thể tin script đó vì loader gốc đã được nonce/hash xác thực.
+When strict-dynamic is enabled, the script loader becomes part of the security boundary. If a loader takes an arbitrary URL from a query string, API response, DOM attribute, or postMessage and creates a script element, the browser can trust that script because the root loader was verified by nonce/hash.
 
-### 6.1. Loader nguy hiểm
+### 6.1. Dangerous loader
 
 ~~~js
-// Không an toàn: dữ liệu URL do người dùng kiểm soát.
+// Unsafe: URL data controlled by user.
 const requested = new URLSearchParams(location.search).get('script');
 const script = document.createElement('script');
 script.src = requested;
 document.head.append(script);
 ~~~
 
-Trong CSP strict-dynamic, không nên trông đợi host allowlist trong script-src sẽ chặn script con được trusted root tải động. Nếu attacker kiểm soát được requested, họ có thể khiến loader tải mã từ nguồn không mong muốn.
+With CSP strict-dynamic, do not expect a host allowlist in script-src to block child scripts dynamically loaded by a trusted root. If an attacker controls requested, they can make the loader fetch code from an unintended source.
 
-### 6.2. Loader dựa trên registry cố định
+### 6.2. Fixed registry-based loader
 
-Tạo registry do ứng dụng kiểm soát:
+Create an application-controlled registry:
 
 ~~~js
 const featureScripts = Object.freeze({
@@ -231,26 +231,26 @@ function loadFeature(name) {
 }
 ~~~
 
-Registry chỉ ánh xạ tên tính năng đã biết tới đường dẫn script được build và review. Không dùng URL thô từ user, query, dataset, API response hoặc postMessage làm script source.
+The registry only maps known feature names to built and reviewed script paths. Do not use raw URLs from users, queries, datasets, API responses, or postMessage as script sources.
 
-### 6.3. Nếu phải tải script từ CDN
+### 6.3. If scripts must be loaded from a CDN
 
-Hãy:
+Make sure to:
 
-- Quản lý host và đường dẫn CDN trong cấu hình build/deploy tin cậy.
-- Dùng SRI với integrity hash khi nội dung script có thể cố định.
-- Thiết lập crossorigin phù hợp khi cần SRI cho tài nguyên cross-origin.
-- Kiểm soát phiên bản, quyền publish và quy trình thay đổi package.
-- Tránh CDN path có nội dung do người dùng hoặc tenant tùy ý ghi.
-- Đánh giá rủi ro supply chain và quyền thực thi của script bên thứ ba.
+- Manage CDN hosts and paths in trusted build/deploy configurations.
+- Use SRI with integrity hashes when script content can be pinned.
+- Set appropriate crossorigin attributes when needed for cross-origin SRI resources.
+- Control versions, publish permissions, and package change workflows.
+- Avoid CDN paths containing arbitrary user- or tenant-writable content.
+- Assess supply chain risks and the execution privileges of third-party scripts.
 
-Một host CDN được CSP cho phép không tự chứng minh package hoặc file trên host đó an toàn.
+A CDN host allowed by CSP does not by itself prove a package or file on that host is safe.
 
-## 7. Script gadget và rủi ro khi tin script gốc quá rộng
+## 7. Script gadgets and the risk of trusting root scripts too broadly
 
-**Script gadget** là đoạn code hợp lệ nhưng có thể bị lợi dụng để biến dữ liệu attacker kiểm soát thành hành vi nguy hiểm. Strict-dynamic không loại bỏ script gadget; nó có thể làm tác động của gadget lớn hơn nếu gadget nằm trong trusted root.
+A **script gadget** is legitimate code that can be abused to turn attacker-controlled data into dangerous behavior. Strict-dynamic does not eliminate script gadgets; it can amplify a gadget's impact if the gadget resides within a trusted root.
 
-Ví dụ một loader hợp lệ nhận cấu hình:
+Example of a legitimate loader receiving configuration:
 
 ~~~js
 function loadWidget(config) {
@@ -260,33 +260,33 @@ function loadWidget(config) {
 }
 ~~~
 
-Nếu attacker điều khiển config.widgetUrl, loader có thể tải script độc hại. Việc loader có nonce hợp lệ không làm URL đó trở nên đáng tin.
+If an attacker controls config.widgetUrl, the loader can load a malicious script. The loader having a valid nonce does not make that URL trustworthy.
 
-Các nguồn dữ liệu cần kiểm tra kỹ:
+Data sources that must be carefully inspected:
 
-- Query string, fragment và path.
-- Thuộc tính data-* hoặc DOM element có thể bị DOM clobbering.
-- JSON từ API hoặc cấu hình tenant.
-- postMessage từ iframe/window khác.
-- Tên plugin hoặc module do user cung cấp.
-- Nội dung từ tag manager, CMS hoặc database có quyền chỉnh sửa rộng.
+- Query strings, fragments, and paths.
+- data-* attributes or DOM elements vulnerable to DOM clobbering.
+- JSON from APIs or tenant configurations.
+- postMessage from other iframes/windows.
+- User-supplied plugin or module names.
+- Content from tag managers, CMSs, or databases with broad edit permissions.
 
-Phòng vệ:
+Defenses:
 
-1. Script root phải nhỏ và dễ review.
-2. Loader chỉ nhận identifier từ enum/registry do ứng dụng định nghĩa.
-3. Không cho cấu hình người dùng cung cấp URL script tùy ý.
-4. Kiểm tra URL và origin ở loader như lớp bổ sung, nhưng ưu tiên registry đường dẫn cố định.
-5. Dùng Trusted Types cho sink hỗ trợ nếu ứng dụng có thể triển khai policy chặt.
-6. Theo dõi thay đổi script root và dependency như thay đổi mã thực thi có đặc quyền.
+1. Root scripts must be small and easy to review.
+2. Loaders only accept identifiers from application-defined enums/registries.
+3. Do not let user configurations supply arbitrary script URLs.
+4. Validate URLs and origins in the loader as an additional layer, while prioritizing a fixed-path registry.
+5. Use Trusted Types for supported sinks if the application can deploy a strict policy.
+6. Monitor changes to root scripts and dependencies as privileged executable code changes.
 
-## 8. Nonce lifecycle, cache và template
+## 8. Nonce lifecycle, cache, and templates
 
-Nonce chỉ có giá trị khi server quản lý đúng vòng đời.
+A nonce is only valuable when the server properly manages its lifecycle.
 
-### 8.1. Sinh nonce mới theo response
+### 8.1. Generating a fresh nonce per response
 
-Ví dụ Node.js tạo nonce:
+Node.js nonce generation example:
 
 ~~~js
 import { randomBytes } from 'node:crypto';
@@ -296,7 +296,7 @@ function createNonce() {
 }
 ~~~
 
-Server cần dùng cùng nonce trong header và markup của đúng response:
+The server must use the same nonce in the header and markup of the exact same response:
 
 ~~~js
 const nonce = createNonce();
@@ -306,82 +306,82 @@ res.setHeader('Content-Security-Policy', csp);
 res.setHeader('Cache-Control', 'no-store');
 ~~~
 
-Trong template:
+In the template:
 
 ~~~html
 <script nonce="NONCE_GENERATED_FOR_THIS_RESPONSE" src="/assets/bootstrap.js"></script>
 ~~~
 
-Không hardcode nonce trong source code, không dùng một nonce cố định cho mọi request và không cho người dùng điều khiển template nonce.
+Do not hardcode nonces in source code, do not use a single fixed nonce for all requests, and do not allow users to control the template nonce.
 
-### 8.2. HTML cache và CDN
+### 8.2. HTML caching and CDNs
 
-Nếu CDN cache HTML nhưng CSP header được tạo lại với nonce khác, header và markup không khớp; browser sẽ chặn script. Nếu CDN cache cả header và HTML với cùng nonce trong thời gian dài, nonce có thể bị tái sử dụng giữa nhiều người dùng/request, làm giảm mục tiêu chống đoán trước.
+If a CDN caches HTML while the CSP header is regenerated with a different nonce, header and markup will mismatch; the browser will block scripts. If a CDN caches both header and HTML with the same nonce for a long time, the nonce can be reused across many users/requests, weakening unpredictability.
 
-Các lựa chọn:
+Options:
 
-- Không cache response HTML có nonce ở shared cache; dùng Cache-Control phù hợp như private/no-store tùy yêu cầu.
-- Nếu cần cache, thiết kế edge/server để tạo nonce và thay thế header + markup nhất quán cho từng response; phải kiểm thử tính nguyên tử và tránh cache leak.
-- Với script inline tĩnh, cân nhắc hash source để không phụ thuộc nonce động.
+- Do not cache HTML responses containing nonces in shared caches; use appropriate Cache-Control such as private/no-store depending on requirements.
+- If caching is needed, design the edge/server to generate nonces and atomically replace header + markup consistently per response; test atomicity and prevent cache leaks.
+- For static inline scripts, consider hash source to avoid relying on dynamic nonces.
 
-Không cấu hình CDN chỉ sửa header hoặc chỉ thay nonce trong HTML. Hai phần phải luôn khớp chính xác.
+Do not configure a CDN to modify only the header or only replace the nonce in the HTML. Both parts must always match exactly.
 
-### 8.3. Không phát nonce cho nội dung do người dùng kiểm soát
+### 8.3. Do not issue nonces to user-controlled content
 
-Không gắn nonce lên mọi script element theo một bước xử lý tổng quát sau render. Nếu HTML do người dùng cung cấp được chèn vào tài liệu rồi nhận nonce, attacker có thể có script được cho phép. Template chỉ nên gắn nonce cho các script gốc đã được review và xác định.
+Do not attach a nonce to every script element via a generic post-render pass. If user-provided HTML is injected into the document and then receives a nonce, an attacker can get an allowed script. Templates should only attach nonces to reviewed and explicitly identified root scripts.
 
-Nonce cũng không phải bí mật có thể giấu khỏi JavaScript đang chạy cùng trang. Nếu attacker đã có XSS thực thi trong origin, họ thường có thể đọc DOM và tìm cách dùng quyền của trang; CSP nonce không phải biện pháp chữa XSS đã thành công.
+Nor is a nonce a secret that can be hidden from JavaScript running on the same page. If an attacker already has XSS executing in the origin, they can usually read the DOM and find ways to leverage page privileges; CSP nonces are not a cure for already-successful XSS.
 
-## 9. Fallback cho browser không hỗ trợ strict-dynamic
+## 9. Fallbacks for browsers that do not support strict-dynamic
 
-Strict-dynamic thuộc CSP Level 3. Browser cũ có thể hiểu nonce nhưng bỏ qua strict-dynamic; browser rất cũ có thể không hiểu nonce. Vì vậy cần biết chính sách fallback thực sự cho phép điều gì.
+Strict-dynamic belongs to CSP Level 3. Older browsers may understand nonces while ignoring strict-dynamic; very old browsers may not understand nonces at all. Therefore, know what the fallback policy actually permits.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: script-src 'nonce-RANDOM_PER_RESPONSE' 'strict-dynamic' 'self'; object-src 'none'; base-uri 'none'
 ~~~
 
-| Khả năng browser | Cách hiểu chính sách |
+| Browser capability | Policy interpretation |
 | --- | --- |
-| CSP3 có strict-dynamic | Dùng nonce root và truyền trust; 'self' bị bỏ qua trong quyết định script theo strict-dynamic |
-| CSP2 có nonce nhưng không có strict-dynamic | Nonce vẫn có tác dụng; 'self' là nguồn fallback và có thể cho phép script cùng origin |
-| CSP1 không hỗ trợ nonce/strict-dynamic | Có thể chỉ hiểu nguồn 'self'; mức bảo vệ thấp hơn |
+| CSP3 with strict-dynamic | Uses nonce root and propagates trust; 'self' is ignored for script decisions under strict-dynamic |
+| CSP2 with nonce but no strict-dynamic | Nonce still works; 'self' acts as fallback source and can allow same-origin scripts |
+| CSP1 without nonce/strict-dynamic support | May only understand 'self'; lower protection level |
 
-Nếu ứng dụng cần tương thích rộng hơn, hãy lựa chọn fallback dựa trên browser thực tế của người dùng. Có thể dùng host allowlist hẹp thay cho 'self' nếu script được phục vụ từ CDN cụ thể. Tránh thêm wildcard hoặc https: mà không đánh giá phạm vi tin cậy.
+If the application needs broader compatibility, choose fallbacks based on actual user browsers. Narrow host allowlists can be used instead of 'self' if scripts are served from a specific CDN. Avoid adding wildcards or https: without evaluating the trust scope.
 
-Không cần đưa 'unsafe-inline' vào một chính sách strict-dynamic hiện đại. Nếu dùng nó như fallback cho CSP1, cần hiểu rằng browser cũ có thể cho phép inline script và event handler; đây là mức bảo vệ thấp hơn rõ rệt. Ưu tiên nâng browser support baseline nếu sản phẩm cho phép.
+There is no need to include 'unsafe-inline' in a modern strict-dynamic policy. If used as a fallback for CSP1, understand that older browsers can allow inline scripts and event handlers; this is a noticeably lower level of protection. Prefer raising the supported browser baseline if the product allows.
 
-## 10. strict-dynamic không thay thế các directive khác
+## 10. strict-dynamic does not replace other directives
 
-Strict-dynamic chỉ liên quan đến quyết định script trong script-src (và các directive script tương ứng theo CSP). Nó không thay toàn bộ CSP.
+Strict-dynamic only relates to script decisions in script-src (and corresponding script directives per CSP). It does not replace the rest of CSP.
 
-| Directive | Vai trò | Vì sao vẫn cần |
+| Directive | Role | Why still needed |
 | --- | --- | --- |
-| script-src | Chính sách nguồn script và strict-dynamic | Xác định trusted root và quy tắc script |
-| object-src | Kiểm soát object/embed | Chặn plugin cũ, giảm bề mặt tấn công |
-| base-uri | Giới hạn URL base | Tránh thẻ base làm đổi cách resolve URL tương đối |
-| style-src | Nguồn CSS | Script trust không kiểm soát CSS |
-| img-src | Nguồn ảnh | Giới hạn tracking/tải tài nguyên ngoài |
-| connect-src | fetch/XHR/WebSocket/EventSource | Giới hạn endpoint kết nối |
-| frame-src | Nguồn iframe | Kiểm soát tài liệu được nhúng |
-| frame-ancestors | Ai được nhúng trang hiện tại | Phòng clickjacking |
-| form-action | Đích gửi form | Giảm việc form bị chuyển hướng dữ liệu |
-| require-trusted-types-for | Enforcement Trusted Types | Bổ sung kiểm soát DOM XSS sink được hỗ trợ |
+| script-src | Script source policy and strict-dynamic | Defines trusted roots and script rules |
+| object-src | Controls object/embed | Blocks legacy plugins, reduces attack surface |
+| base-uri | Restricts base URL | Prevents base tags from changing how relative URLs resolve |
+| style-src | CSS sources | Script trust does not control CSS |
+| img-src | Image sources | Limits tracking/external resource loading |
+| connect-src | fetch/XHR/WebSocket/EventSource | Restricts connection endpoints |
+| frame-src | Iframe sources | Controls embedded documents |
+| frame-ancestors | Who can embed the current page | Clickjacking defense |
+| form-action | Form submission targets | Reduces form data exfiltration redirection |
+| require-trusted-types-for | Trusted Types enforcement | Adds control over supported DOM XSS sinks |
 
-Một chính sách có thể bắt đầu như sau rồi điều chỉnh theo ứng dụng:
+A policy can start like this and then be tailored to the application:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'nonce-RANDOM_PER_RESPONSE' 'strict-dynamic' 'self'; object-src 'none'; base-uri 'none'; style-src 'self'; img-src 'self' https://images.example.com; connect-src 'self' https://api.example.com; frame-src 'self'; frame-ancestors 'none'; form-action 'self'
 ~~~
 
-Nonce phải được thay theo từng response. Danh sách host trong img-src/connect-src/frame-src/style-src là chính sách riêng cho các loại tài nguyên; strict-dynamic không mở rộng chúng.
+Nonces must be replaced per response. Host lists in img-src/connect-src/frame-src/style-src are separate policies for those resource types; strict-dynamic does not expand them.
 
-## 11. Kết hợp Subresource Integrity và Trusted Types
+## 11. Combining Subresource Integrity and Trusted Types
 
 ### 11.1. Subresource Integrity (SRI)
 
-SRI cho phép browser kiểm tra nội dung của một số script/style bên ngoài có khớp hash đã khai báo không:
+SRI lets the browser verify whether the content of certain external scripts/styles matches a declared hash:
 
 ~~~html
 <script
@@ -390,52 +390,52 @@ SRI cho phép browser kiểm tra nội dung của một số script/style bên n
   crossorigin="anonymous"></script>
 ~~~
 
-SRI hữu ích khi nội dung file có phiên bản cố định. Nếu file thay đổi mà hash không cập nhật, browser từ chối tài nguyên. SRI và CSP giải quyết hai lớp khác nhau:
+SRI is useful when file content has a fixed version. If the file changes without updating the hash, the browser rejects the resource. SRI and CSP address two different layers:
 
-- CSP quyết định nguồn/script nào được phép nạp.
-- SRI kiểm tra bytes của tài nguyên có khớp hash đã mong đợi không.
+- CSP decides which sources/scripts are permitted to load.
+- SRI checks whether the resource's bytes match the expected hash.
 
-Strict-dynamic không tự xác minh nội dung script con. Nếu loader nạp script động từ một URL, hãy dùng integrity hash được quản lý nếu có thể và không lấy hash từ nguồn attacker kiểm soát.
+Strict-dynamic does not verify the content of child scripts on its own. If a loader dynamically loads a script from a URL, use managed integrity hashes if possible and never take hashes from attacker-controlled sources.
 
 ### 11.2. Trusted Types
 
-Trusted Types có thể hạn chế một số DOM sink nguy hiểm nhận chuỗi tùy ý. Ví dụ enforcement:
+Trusted Types can restrict certain dangerous DOM sinks from accepting arbitrary strings. Enforcement example:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Trusted Types hỗ trợ bảo vệ các sink như innerHTML và một số sink script được triển khai trong browser. Nó không thay allowlist URL cho mọi anchor/navigation và không tự làm loader an toàn. Một policy tạo TrustedScriptURL từ chuỗi tùy ý vẫn có thể mở đường cho script injection.
+Trusted Types helps protect sinks like innerHTML and certain script sinks implemented in browsers. It does not replace URL allowlists for all anchors/navigations and does not by itself make a loader safe. A policy creating a TrustedScriptURL from arbitrary strings can still pave the way for script injection.
 
-### 11.3. CSP nonce không phải CSRF token
+### 11.3. A CSP nonce is not a CSRF token
 
-Nonce CSP gắn với script trong response và dùng để browser xác định script được phép chạy. CSRF token xác minh request thay đổi trạng thái gắn với session. Hai loại token có mục tiêu và vòng đời khác nhau; không dùng thay thế nhau.
+A CSP nonce is attached to scripts in a response and used by the browser to determine allowed scripts. A CSRF token verifies state-changing requests tied to a session. Both token types have different purposes and lifecycles; do not use them interchangeably.
 
-## 12. Báo cáo và kiểm thử CSP
+## 12. Reporting and testing CSP
 
-Trước khi bật enforcement trên toàn bộ traffic:
+Before enabling enforcement across all traffic:
 
-1. Kiểm kê script root, loader, tag manager, analytics và widget.
-2. Triển khai CSP ở chế độ Report-Only trên môi trường thử nghiệm hoặc nhóm traffic phù hợp.
-3. Thu thập vi phạm, xác định script hợp lệ bị chặn và nguồn không mong muốn.
-4. Sửa loader hoặc cấu hình theo registry thay vì thêm nguồn rộng để bỏ cảnh báo.
-5. Kiểm thử các luồng lazy-load, route khác nhau, đăng nhập, thanh toán và trang nhúng.
-6. Bật enforcement rồi tiếp tục giám sát vi phạm.
+1. Inventory root scripts, loaders, tag managers, analytics, and widgets.
+2. Deploy CSP in Report-Only mode on staging or an appropriate traffic slice.
+3. Collect violations, identify blocked legitimate scripts, and spot unintended sources.
+4. Fix loaders or configure via registry instead of adding broad sources to silence warnings.
+5. Test lazy-load flows, different routes, login, checkout, and embedded pages.
+6. Enable enforcement and continue monitoring violations.
 
-Header báo cáo có thể dùng endpoint được hỗ trợ bởi browser:
+Reporting headers can use browser-supported endpoints:
 
 ~~~http
 Content-Security-Policy-Report-Only: script-src 'nonce-RANDOM_PER_RESPONSE' 'strict-dynamic' 'self'; object-src 'none'; base-uri 'none'; report-to csp-endpoint
 Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"
 ~~~
 
-Hỗ trợ reporting và định dạng report khác nhau theo browser/phiên bản. Không giả định mọi browser đều gửi report giống nhau. Report có thể chứa URL, line number và dữ liệu trang; cần xử lý như telemetry có thể chứa thông tin nhạy cảm, giới hạn quyền truy cập và retention.
+Reporting support and report formats vary by browser/version. Do not assume every browser sends identical reports. Reports may contain URLs, line numbers, and page data; treat them as telemetry that may contain sensitive data, restricting access and retention.
 
-## 13. Thực hành: kiểm chứng strict-dynamic với Node.js
+## 13. Hands-on: verifying strict-dynamic with Node.js
 
-Bài thực hành dùng **Node.js 18 trở lên**, không cần package ngoài. Server tạo nonce cho mỗi response, gửi một script gốc có nonce, một script parser-inserted không có nonce và để script gốc tải script con bằng createElement.
+This lab uses **Node.js 18 or higher**, requiring no external packages. The server generates a nonce per response, sends a root script with the nonce, a parser-inserted script without a nonce, and has the root script load a child script via createElement.
 
-### 13.1. Tạo file strict-dynamic-lab.mjs
+### 13.1. Create strict-dynamic-lab.mjs
 
 ~~~js
 import { createServer } from 'node:http';
@@ -443,12 +443,12 @@ import { randomBytes } from 'node:crypto';
 
 const html = (nonce) => (
   '<!doctype html>' +
-  '<html lang="vi"><head><meta charset="utf-8">' +
+  '<html lang="en"><head><meta charset="utf-8">' +
   '<title>strict-dynamic lab</title></head><body>' +
   '<h1>strict-dynamic</h1>' +
-  '<p id="parser-status">Parser script chưa chạy.</p>' +
-  '<p id="root-status">Root script chưa chạy.</p>' +
-  '<p id="child-status">Child script chưa chạy.</p>' +
+  '<p id="parser-status">Parser script has not run yet.</p>' +
+  '<p id="root-status">Root script has not run yet.</p>' +
+  '<p id="child-status">Child script has not run yet.</p>' +
   '<script src="/parser-without-nonce.js"></script>' +
   '<script nonce="' + nonce + '" src="/root.js"></script>' +
   '</body></html>'
@@ -482,7 +482,7 @@ createServer((req, res) => {
     res.end(
       "window.parserScriptRan = true;" +
       "document.querySelector('#parser-status').textContent =" +
-      "'Parser-inserted script đã chạy';"
+      "'Parser-inserted script ran';"
     );
     return;
   }
@@ -495,7 +495,7 @@ createServer((req, res) => {
     res.end(
       "window.rootScriptRan = true;" +
       "document.querySelector('#root-status').textContent =" +
-      "'Root script có nonce đã chạy';" +
+      "'Root script with nonce ran';" +
       "var child = document.createElement('script');" +
       "child.src = '/child.js';" +
       "document.head.append(child);"
@@ -511,7 +511,7 @@ createServer((req, res) => {
     res.end(
       "window.childScriptRan = true;" +
       "document.querySelector('#child-status').textContent =" +
-      "'Child script được root tải động đã chạy';"
+      "'Child script dynamically loaded by root ran';"
     );
     return;
   }
@@ -523,116 +523,116 @@ createServer((req, res) => {
 });
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 node strict-dynamic-lab.mjs
 ~~~
 
-Mở http://localhost:3000 trong browser hỗ trợ CSP3 strict-dynamic. Mở DevTools → Console và Network, bật Preserve log nếu cần.
+Open http://localhost:3000 in a browser supporting CSP3 strict-dynamic. Open DevTools → Console and Network, enabling Preserve log if needed.
 
-### 13.2. Kết quả mong đợi trên browser hỗ trợ strict-dynamic
+### 13.2. Expected results on browsers supporting strict-dynamic
 
-| Thành phần | Cách đưa vào trang | Kết quả |
+| Component | How added to page | Result |
 | --- | --- | --- |
-| parser-without-nonce.js | Script trong HTML parser, không nonce/hash | Bị CSP chặn |
-| root.js | Script parser-inserted có nonce đúng | Được chạy |
-| child.js | Root script tạo element rồi append | Được chạy nhờ trust propagation |
+| parser-without-nonce.js | Script in HTML parser, no nonce/hash | Blocked by CSP |
+| root.js | Parser-inserted script with valid nonce | Allowed to run |
+| child.js | Root script creates element and appends | Allowed to run via trust propagation |
 
-Trong Console, browser có thể ghi CSP violation cho parser script thiếu nonce/hash. Trong Network, request script có thể xuất hiện khác nhau tùy thời điểm và browser; việc request tải được không tự chứng minh script được phép thực thi. Hãy quan sát cả trạng thái DOM và Console.
+In Console, the browser may log a CSP violation for the parser script missing a nonce/hash. In Network, script requests may appear differently depending on timing and browser; a request completing does not by itself prove the script was permitted to execute. Observe both DOM state and Console.
 
-### 13.3. Thử thay đổi loader
+### 13.3. Experimenting with changing the loader
 
-Trong root.js, thử thay đường dẫn cố định:
+In root.js, try replacing the fixed path:
 
 ~~~js
 child.src = '/child.js';
 ~~~
 
-bằng URL lấy từ query:
+with a URL taken from the query:
 
 ~~~js
 const requested = new URLSearchParams(location.search).get('script');
 child.src = requested;
 ~~~
 
-Đây là biến thể **không an toàn** để phân tích trong lab cô lập. Vì child được tạo bởi trusted root, strict-dynamic có thể cho phép nó tải script ngoài host allowlist. Không triển khai kiểu loader này trong ứng dụng thật. Hãy thay bằng registry tên module → đường dẫn tĩnh đã review.
+This is an **unsafe** variant to analyze in an isolated lab. Because child is created by a trusted root, strict-dynamic can allow it to load scripts outside host allowlists. Never deploy this kind of loader in a real application. Replace it with a registry mapping module names → reviewed static paths.
 
-### 13.4. So sánh browser cũ
+### 13.4. Comparing older browsers
 
-Browser không hỗ trợ strict-dynamic sẽ bỏ qua source expression này. Với fallback 'self' trong ví dụ, browser CSP2 có thể cho phép parser-inserted script cùng origin dù script đó không có nonce. Đây là khác biệt có chủ đích của fallback; không đánh giá kết quả chỉ dựa trên một browser.
+Browsers that do not support strict-dynamic will ignore this source expression. With the 'self' fallback in the example, a CSP2 browser may allow same-origin parser-inserted scripts even without a nonce. This is an intentional effect of the fallback; do not evaluate results based on a single browser.
 
-### 13.5. Giới hạn lab
+### 13.5. Lab limitations
 
-- Lab dùng HTTP localhost để dễ chạy; production phải dùng HTTPS.
-- Nonce được sinh mới mỗi lần tải trang và response không cache.
-- Script root và child chỉ thay đổi text trên trang, không thực hiện hành động nhạy cảm.
-- Lab không thay thế kiểm thử trên toàn bộ browser/version mà sản phẩm hỗ trợ.
-- Không thử tải script từ website không tin cậy hoặc đưa dữ liệu tài khoản thật vào trang thử nghiệm.
+- The lab uses HTTP localhost for ease of running; production must use HTTPS.
+- Nonces are freshly generated on every page load and responses are not cached.
+- Root and child scripts only modify text on the page, performing no sensitive actions.
+- The lab does not replace testing across all browsers/versions supported by the product.
+- Do not attempt to load scripts from untrusted websites or put real account data on the test page.
 
-## 14. Checklist triển khai strict-dynamic
+## 14. strict-dynamic implementation checklist
 
-1. **Chọn trusted root:** chỉ nonce/hash những script gốc được review và thực sự cần thiết.
-2. **Sinh nonce an toàn:** CSPRNG, giá trị mới theo response, header và HTML phải khớp.
-3. **Kiểm soát cache:** không để CDN tách header khỏi HTML hoặc tái sử dụng nonce ngoài thiết kế.
-4. **Kiểm tra loader:** không nhận script URL tùy ý từ query, API, postMessage, DOM hoặc cấu hình tenant.
-5. **Dùng registry:** ánh xạ module name đã định nghĩa tới script path/version cố định.
-6. **Phân biệt parser và dynamic insertion:** script tĩnh cần nonce/hash; script con chỉ được tin cậy qua luồng do root kiểm soát.
-7. **Không dùng document.write:** thay bằng createElement/append với URL đã kiểm tra.
-8. **Giữ fallback hẹp:** chỉ thêm 'self' hoặc host cần thiết cho browser cũ; hiểu rõ browser cũ có thể cho phép rộng hơn.
-9. **Giữ directive khác:** object-src, base-uri, form-action, frame-ancestors, connect-src và các policy cần thiết.
-10. **Cân nhắc SRI:** xác minh nội dung external script cố định; strict-dynamic không thay integrity check.
-11. **Bảo vệ DOM:** Trusted Types, sanitizer và Safe DOM API giảm script gadget/XSS trong trusted root.
-12. **Report rồi enforce:** kiểm tra violation, lazy-load, tag manager, route và luồng đăng nhập trước khi bật chặn.
-13. **Không log nonce/token:** CSP report và log cần lọc dữ liệu nhạy cảm.
-14. **Theo dõi dependency:** thay đổi script root, loader hoặc package là thay đổi ranh giới tin cậy cần review.
+1. **Choose trusted roots:** only nonce/hash root scripts that are reviewed and genuinely required.
+2. **Generate nonces securely:** CSPRNG, fresh value per response, header and HTML must match.
+3. **Control caching:** do not let CDNs separate headers from HTML or reuse nonces unintentionally.
+4. **Inspect loaders:** never accept arbitrary script URLs from queries, APIs, postMessage, DOM, or tenant configs.
+5. **Use a registry:** map defined module names to fixed script paths/versions.
+6. **Distinguish parser vs. dynamic insertion:** static scripts need nonce/hash; child scripts are only trusted via root-controlled flows.
+7. **Avoid document.write:** replace with createElement/append using validated URLs.
+8. **Keep fallbacks narrow:** only add 'self' or necessary hosts for older browsers; understand older browsers may allow more broadly.
+9. **Keep other directives:** object-src, base-uri, form-action, frame-ancestors, connect-src, and required policies.
+10. **Consider SRI:** verify static external script content; strict-dynamic does not replace integrity checks.
+11. **Protect the DOM:** Trusted Types, sanitizers, and Safe DOM APIs reduce script gadgets/XSS inside trusted roots.
+12. **Report then enforce:** inspect violations, lazy-loads, tag managers, routes, and login flows before enabling blocking.
+13. **Do not log nonces/tokens:** CSP reports and logs must filter sensitive data.
+14. **Monitor dependencies:** changes to root scripts, loaders, or packages are trust-boundary changes requiring review.
 
-## 15. Những nhầm lẫn cần tránh
+## 15. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “strict-dynamic cho phép mọi script trên trang.” | Nó truyền niềm tin từ trusted root tới script được root chèn động; parser script không nonce/hash vẫn bị chặn trong CSP3. |
-| “Có 'self' thì script cùng origin luôn được phép.” | Khi strict-dynamic hoạt động cùng nonce/hash, host-source như 'self' bị bỏ qua cho quyết định script theo cơ chế này. |
-| “Script con được tải động chắc chắn an toàn.” | Nó được tin do nguồn tạo ra; nếu loader nhận URL attacker kiểm soát, script độc hại có thể được tải. |
-| “Nonce có thể hardcode.” | Nonce cần khó đoán và mới theo response; hardcode làm mất mục tiêu bảo vệ. |
-| “Nonce phải được giấu khỏi mọi JavaScript.” | Nonce xuất hiện trong response/DOM; nó không bảo vệ khi attacker đã thực thi XSS cùng origin. |
-| “document.write giống createElement + append.” | document.write đi qua HTML parser và không có cùng quy tắc truyền trust của dynamic insertion. |
-| “strict-dynamic thay toàn bộ CSP.” | Nó chỉ ảnh hưởng chính sách script; các directive cho frame, image, connect, form và object vẫn cần. |
-| “strict-dynamic tự chặn eval.” | eval/new Function có chính sách riêng; strict-dynamic không cấp quyền unsafe-eval. |
-| “CSP nonce là CSRF token.” | Nonce xác thực script được browser phép chạy; CSRF token xác minh request gắn với session. |
-| “CSP cho phép script thì nội dung script đã được kiểm tra integrity.” | CSP quyết định quyền thực thi; SRI mới kiểm tra bytes khớp hash mong đợi. |
+| “strict-dynamic allows every script on the page.” | It propagates trust from trusted roots to scripts dynamically inserted by the root; parser scripts without nonce/hash are still blocked in CSP3. |
+| “Having 'self' means same-origin scripts are always allowed.” | When strict-dynamic operates with nonce/hash, host-sources like 'self' are ignored for script decisions under this mechanism. |
+| “Dynamically loaded child scripts are guaranteed safe.” | They are trusted due to the creator; if the loader takes an attacker-controlled URL, malicious scripts can be loaded. |
+| “Nonces can be hardcoded.” | Nonces must be unpredictable and fresh per response; hardcoding defeats the protection goal. |
+| “Nonces must be hidden from all JavaScript.” | Nonces appear in responses/DOM; they do not protect once an attacker already executes same-origin XSS. |
+| “document.write is the same as createElement + append.” | document.write goes through the HTML parser and does not share the same trust propagation rules as dynamic insertion. |
+| “strict-dynamic replaces all of CSP.” | It only affects script policy; directives for frames, images, connections, forms, and objects are still needed. |
+| “strict-dynamic blocks eval on its own.” | eval/new Function have separate policies; strict-dynamic does not grant unsafe-eval. |
+| “A CSP nonce is a CSRF token.” | Nonces authorize scripts the browser allows to run; CSRF tokens verify session-bound requests. |
+| “If CSP allows a script, its content integrity is verified.” | CSP decides execution permission; SRI checks whether bytes match the expected hash. |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-**Câu 1.** strict-dynamic cần kết hợp với điều kiện nào để xác định trusted root?
+**Question 1.** What condition must strict-dynamic be paired with to define trusted roots?
 
-**Gợi ý trả lời:** Chính sách script-src cần có nonce source hoặc hash source hợp lệ cùng strict-dynamic. Script gốc phải có nonce/hash tương ứng.
+**Suggested answer:** The script-src policy must include a valid nonce source or hash source alongside strict-dynamic. Root scripts must carry the corresponding nonce/hash.
 
-**Câu 2.** Vì sao script parser-inserted không nonce bị chặn trong CSP3 strict-dynamic dù host là self?
+**Question 2.** Why are parser-inserted scripts without a nonce blocked under CSP3 strict-dynamic even when the host is self?
 
-**Gợi ý trả lời:** Khi strict-dynamic hoạt động với nonce/hash source, host-source và scheme-source trong directive không còn là căn cứ cho phép script; script parser-inserted cần nonce/hash.
+**Suggested answer:** When strict-dynamic operates with a nonce/hash source, host-sources and scheme-sources in the directive are no longer grounds for allowing scripts; parser-inserted scripts require a nonce/hash.
 
-**Câu 3.** Script gốc có nonce tạo script element và append vào DOM. Browser hỗ trợ CSP3 xử lý thế nào?
+**Question 3.** A root script with a nonce creates a script element and appends it to the DOM. How do CSP3-supporting browsers handle it?
 
-**Gợi ý trả lời:** Browser có thể truyền niềm tin từ trusted root sang script được chèn động đó.
+**Suggested answer:** The browser can propagate trust from the trusted root to that dynamically inserted script.
 
-**Câu 4.** Vì sao loader không được lấy URL script từ query string?
+**Question 4.** Why must a loader not take script URLs from a query string?
 
-**Gợi ý trả lời:** Script con được trusted root tải có thể kế thừa trust; attacker điều khiển URL có thể khiến ứng dụng tải mã độc.
+**Suggested answer:** Child scripts loaded by a trusted root can inherit trust; an attacker controlling the URL could make the application load malicious code.
 
-**Câu 5.** Nonce cần được quản lý thế nào khi dùng CDN cache HTML?
+**Question 5.** How should nonces be managed when a CDN caches HTML?
 
-**Gợi ý trả lời:** Header và HTML phải dùng cùng nonce cho đúng response. Không cache riêng một phần hoặc tái sử dụng nonce ngoài thiết kế; thường cần no-store/private hoặc edge thay thế nguyên tử.
+**Suggested answer:** The header and HTML must use the same nonce for the exact response. Do not partially cache or reuse nonces unintentionally; typically no-store/private or atomic edge replacement is needed.
 
-**Câu 6.** strict-dynamic có cho phép inline onclick hoặc eval không?
+**Question 6.** Does strict-dynamic allow inline onclick or eval?
 
-**Gợi ý trả lời:** Không. Inline event handler và eval có quy tắc riêng; nên bỏ inline handler và tránh unsafe-eval.
+**Suggested answer:** No. Inline event handlers and eval have separate rules; remove inline handlers and avoid unsafe-eval.
 
-**Câu 7.** SRI bổ sung gì cho strict-dynamic?
+**Question 7.** What does SRI add alongside strict-dynamic?
 
-**Gợi ý trả lời:** strict-dynamic quyết định script có được tin cậy để nạp hay không; SRI kiểm tra nội dung tài nguyên có khớp hash đã mong đợi không.
+**Suggested answer:** strict-dynamic decides whether a script is trusted to load; SRI checks whether the resource content matches the expected hash.
 
-## Tài liệu tham khảo
+## References
 
 - W3C — [Content Security Policy Level 3: strict-dynamic](https://www.w3.org/TR/CSP3/#strict-dynamic-usage).
 - MDN — [Content-Security-Policy: script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src), [CSP guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP).

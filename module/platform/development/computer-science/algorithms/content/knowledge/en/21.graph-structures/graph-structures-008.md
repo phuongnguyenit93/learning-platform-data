@@ -1,27 +1,27 @@
-# Các thành phần song liên thông
+# Biconnected Components
 
-**Các thành phần song liên thông (biconnected components)** mô tả những miền của đồ thị vô hướng có tính liên kết “bền vững” trước sự cố mất **một đỉnh** hoặc mất **một cạnh**. Chúng là công cụ nền tảng để phân tích **đỉnh khớp (articulation point)**, **cạnh cầu (bridge)**, tổ chức cấu trúc **block-cut tree/forest**, tìm các vùng dự phòng trong mạng và rút gọn đồ thị cho những bài toán tiếp theo.
+**Biconnected components** describe regions of an undirected graph whose connectivity is "resilient" against losing **one vertex** or losing **one edge**. They are fundamental for analyzing **articulation points**, **bridges**, constructing a **block-cut tree/forest**, finding redundant regions in networks, and compressing graphs for downstream problems.
 
-Cần phân biệt ngay hai khái niệm thường cùng được gọi ngắn gọn là “song liên thông”:
+Immediately distinguish two concepts often loosely called "biconnected":
 
-1. **Song liên thông theo đỉnh (vertex-biconnected components, V-BCC, các khối/blocks):** phân rã đồ thị thành những **khối cực đại không có đỉnh khớp bên trong khối**. Các khối có thể **chung một đỉnh khớp**, nhưng **không chung cạnh**. Trong quy ước chuẩn về block decomposition, một cạnh cầu tạo thành **một khối hai đỉnh K₂**, còn đỉnh cô lập được xem là **khối đơn đỉnh**.
-2. **Song liên thông theo cạnh (edge-biconnected components, E-BCC hay 2-edge-connected components):** những nhóm đỉnh còn liên thông sau khi **bỏ tất cả các cầu**. Mỗi đỉnh thuộc **đúng một** nhóm; các nhóm là những thành phần liên thông của đồ thị thu được sau khi xóa cầu.
+1. **Vertex-biconnected components (V-BCCs, blocks):** decompose a graph into **maximal blocks containing no internal articulation point**. Blocks may **share an articulation point**, yet **share no edges**. Under standard block decomposition conventions, a bridge forms a **two-vertex block K₂**, and an isolated vertex forms a **single-vertex block**.
+2. **Edge-biconnected components (E-BCCs or 2-edge-connected components):** vertex groups that remain connected after **removing all bridges**. Every vertex belongs to **exactly one** group; the groups are the connected components of the graph obtained after deleting all bridges.
 
-Bài học tập trung vào **V-BCC theo thuật toán DFS Tarjan với ngăn xếp cạnh**, đồng thời tính đỉnh khớp, cầu và E-BCC để tránh nhầm lẫn. Bao gồm định nghĩa, chứng minh bằng `tin/low`, ví dụ duyệt tay, chương trình **Java 17+** chạy được, trường hợp đồ thị rời rạc, K₂, đỉnh cô lập, phân tích O(V+E) và ứng dụng block-cut forest.
+This lesson focuses on **V-BCCs using Tarjan's DFS algorithm with an edge stack**, while also computing articulation points, bridges, and E-BCCs to prevent confusion. It covers definitions, `tin/low` proofs, hand-traced examples, a runnable **Java 17+** program, disconnected graphs, K₂, isolated vertices, O(V+E) analysis, and block-cut forest applications.
 
-## 1. Phân biệt liên thông, đỉnh khớp và cầu
+## 1. Distinguishing Connectivity, Articulation Points, and Bridges
 
-Cho đồ thị vô hướng `G=(V,E)`, trong đó một cạnh `{u,v}` đi được theo cả hai chiều. **Thành phần liên thông** là nhóm đỉnh cực đại mà mỗi cặp đỉnh trong nhóm có một đường đi nối chúng.
+Given an undirected graph `G=(V,E)`, an edge `{u,v}` can be traversed in both directions. A **connected component** is a maximal set of vertices such that every pair in the set is joined by a path.
 
-**Đỉnh khớp** là đỉnh x mà khi **xóa x cùng các cạnh kề x**, số thành phần liên thông của đồ thị **tăng lên**. Ví dụ đường:
+An **articulation point** is a vertex `x` such that **deleting `x` and all its incident edges** **increases** the number of connected components. Path example:
 
 ~~~text
 0 -- 1 -- 2
 ~~~
 
-Đỉnh 1 là đỉnh khớp: xóa 1 khiến 0 và 2 tách rời. Hai đầu mút 0, 2 không phải đỉnh khớp: xóa một đầu không làm số thành phần tăng.
+Vertex 1 is an articulation point: deleting 1 disconnects 0 and 2. Endpoints 0 and 2 are not articulation points: deleting an endpoint does not increase component count.
 
-**Cầu** là cạnh e mà khi **xóa e**, số thành phần liên thông của đồ thị **tăng lên**. Trong đường 0–1–2, cả hai cạnh đều là cầu. Ngược lại, các cạnh của một chu trình đơn **không phải cầu**, vì xóa một cạnh vẫn còn đường khác nối hai đầu.
+A **bridge** is an edge `e` such that **deleting `e`** **increases** the number of connected components. In path `0–1–2`, both edges are bridges. Conversely, edges of a simple cycle are **not bridges**, because deleting one edge leaves an alternate path joining its endpoints.
 
 ~~~text
 0 -- 1
@@ -29,82 +29,82 @@ Cho đồ thị vô hướng `G=(V,E)`, trong đó một cạnh `{u,v}` đi đư
 3 -- 2
 ~~~
 
-Bốn cạnh của chu trình trên không phải cầu; cũng không có đỉnh khớp vì sau khi xóa một đỉnh, ba đỉnh còn lại vẫn nối được thành đường.
+None of the four edges of this cycle is a bridge; nor are there any articulation points, because deleting any one vertex leaves the other three connected as a path.
 
-### Phân biệt “bền trước mất đỉnh” và “bền trước mất cạnh”
+### Distinguishing "Vertex-Resilient" from "Edge-Resilient"
 
-Nếu mạng vẫn liên thông sau khi mất **bất kỳ một cạnh nào**, mạng không có cầu. Điều này **không bảo đảm** mất bất kỳ một đỉnh nào mạng vẫn liên thông. Ví dụ hai tam giác chỉ chung đúng đỉnh 0:
+If a network stays connected after losing **any single edge**, it has no bridges. That **does not guarantee** it stays connected after losing any single vertex. Example of two triangles sharing only vertex 0:
 
 ~~~text
-Tam giác trái:  0-1, 1-2, 2-0
-Tam giác phải: 0-3, 3-4, 4-0
+Left triangle:  0-1, 1-2, 2-0
+Right triangle: 0-3, 3-4, 4-0
 ~~~
 
-Không cạnh nào là cầu, vì mỗi cạnh nằm trên một chu trình. Nhưng **0 là đỉnh khớp**: bỏ 0 tách nhóm {1,2} khỏi nhóm {3,4}.
+No edge is a bridge, since every edge lies on a cycle. Yet **0 is an articulation point**: removing 0 separates `{1,2}` from `{3,4}`.
 
-Do đó, phân rã thành V-BCC sẽ có **hai khối** `{0,1,2}` và `{0,3,4}`; phân rã E-BCC lại cho **một nhóm duy nhất** `{0,1,2,3,4}`. Đây là phản ví dụ quan trọng nhất khi dùng thuật ngữ “song liên thông” không nói rõ theo đỉnh hay cạnh.
+Consequently, V-BCC decomposition yields **two blocks** `{0,1,2}` and `{0,3,4}`, whereas E-BCC decomposition yields **one single group** `{0,1,2,3,4}`. This is the most important counterexample whenever someone says "biconnected" without specifying vertex-biconnected vs. edge-biconnected.
 
-## 2. Định nghĩa khối song liên thông theo đỉnh
+## 2. Definition of Vertex-Biconnected Blocks
 
-Một **block** của đồ thị vô hướng là một đồ thị con **liên thông cực đại** không chứa **đỉnh khớp của chính đồ thị con ấy**. Theo quy ước block decomposition:
+A **block** of an undirected graph is a **maximal connected subgraph** containing no **articulation point of that subgraph itself**. Under block decomposition conventions:
 
-- Một chu trình và những cạnh nối bên trong cùng vùng bền theo đỉnh có thể thuộc cùng một block lớn.
-- **Mỗi cạnh cầu** tạo ra một block chỉ gồm **hai đầu mút và cạnh ấy**.
-- Một **đỉnh cô lập** tạo thành block chỉ có đỉnh đó.
-- Những block khác nhau có thể cùng có một **đỉnh khớp của đồ thị gốc**, nhưng không thể chia sẻ cả một cạnh hoặc hai đỉnh khác nhau trong một đồ thị đơn thông thường.
+- A cycle and additional chords in the same vertex-resilient region belong to one larger block.
+- **Each bridge** forms a block consisting solely of its **two endpoints and that edge**.
+- An **isolated vertex** forms a singleton block containing just that vertex.
+- Different blocks may share an **articulation point of the original graph**, yet cannot share an edge or two distinct vertices in an ordinary simple graph.
 
-Trong một thành phần liên thông đủ lớn, block có ít nhất 3 đỉnh tương ứng vùng **2-vertex-connected**: xóa bất kỳ một đỉnh trong block, phần còn lại vẫn liên thông. Tuy nhiên, có **khác biệt quy ước**:
+In a sufficiently large connected component, blocks with at least 3 vertices correspond to **2-vertex-connected** regions: removing any one vertex inside the block leaves the rest connected. Note, however, **convention differences**:
 
-- Một số sách định nghĩa đồ thị “2-đỉnh-liên-thông” chỉ khi có **ít nhất 3 đỉnh** và tồn tại **hai đường đi độc lập theo đỉnh bên trong** giữa mọi cặp đỉnh.
-- **K₂** (hai đỉnh với một cạnh) không đáp ứng yêu cầu nghiêm ngặt “ít nhất 3 đỉnh”, nhưng vẫn là **một block hợp lệ** trong phép phân rã thành blocks.
-- Đỉnh đơn cũng được giữ như một block đặc biệt để mô tả đầy đủ đồ thị rời rạc; một số bài chỉ liệt kê các block có ít nhất một cạnh và do đó không in các đỉnh cô lập.
+- Some textbooks define a graph as "2-vertex-connected" only if it has **at least 3 vertices** and **two internally vertex-disjoint paths** between every pair of vertices.
+- **K₂** (two vertices joined by one edge) fails the strict "at least 3 vertices" rule, yet remains a **valid block** in block decomposition.
+- Isolated single vertices are also kept as special blocks to cover disconnected graphs completely; some problems list only blocks containing at least one edge and therefore omit isolated vertices.
 
-**Hãy kiểm tra quy ước đầu ra của đề.** Trong bài học và chương trình Java bên dưới, ta **gồm cả K₂ và đỉnh cô lập**, như vậy không bỏ sót phần nào của đồ thị.
+**Always check the problem's output convention.** In this lesson and the Java program below, we **include both K₂ and isolated vertices**, omitting no part of the graph.
 
-### Phân hoạch cạnh, không phân hoạch đỉnh
+### Edge Partition vs. Vertex Partition
 
-Trong phân rã V-BCC, **mỗi cạnh thuộc đúng một block**. Nhưng một **đỉnh khớp** có thể xuất hiện trong **nhiều block**.
+In V-BCC decomposition, **every edge belongs to exactly one block**. However, an **articulation point** can appear in **multiple blocks**.
 
-Ví dụ đồ thị hai tam giác chung đỉnh 0:
+For the two triangles sharing vertex 0:
 
 ~~~text
 Block A: {0,1,2}
 Block B: {0,3,4}
 ~~~
 
-Đỉnh 0 có mặt trong cả hai block, không phải lỗi đếm trùng. Hai block không chung cạnh. Nếu một bài yêu cầu danh sách đỉnh cho mỗi V-BCC, không được xóa đỉnh 0 khỏi một trong hai danh sách.
+Vertex 0 appears in both blocks—not a duplicate-counting bug. The two blocks share no edges. If a problem asks for the vertex list of each V-BCC, never remove vertex 0 from one of the two lists.
 
-Trong phân rã E-BCC, ta xóa mọi cầu rồi lấy thành phần liên thông: các nhóm đỉnh **không giao nhau**, và mỗi đỉnh thuộc một nhóm duy nhất. Sự khác biệt này quyết định cấu trúc dữ liệu trả kết quả.
+In E-BCC decomposition, we delete all bridges and take connected components: vertex groups are **disjoint**, and each vertex belongs to a unique group. This difference dictates the return data structures.
 
-## 3. Một ví dụ gồm chu trình, cầu và đỉnh cô lập
+## 3. An Example with Cycles, Bridges, and an Isolated Vertex
 
-Xét đồ thị có 8 đỉnh `0..7` và các cạnh:
-
-~~~text
-Tam giác A: (0,1), (1,2), (2,0)
-Cầu nối:   (1,3)
-Tam giác B: (3,4), (4,5), (5,3)
-Cầu treo:  (4,6)
-Đỉnh 7:    không có cạnh
-~~~
-
-Đồ thị có hai tam giác, nối nhau bằng cạnh 1–3; đỉnh 6 treo ở 4 và đỉnh 7 cô lập.
-
-**Các block theo đỉnh (V-BCC)**, viết danh sách đỉnh theo thứ tự tăng:
+Consider an 8-vertex graph `0..7` with edges:
 
 ~~~text
-[0,1,2]   // Tam giác A.
-[1,3]     // Cạnh cầu 1-3 được tính là block K₂.
-[3,4,5]   // Tam giác B.
-[4,6]     // Cạnh cầu 4-6 được tính là block K₂.
-[7]       // Đỉnh cô lập là singleton block.
+Triangle A: (0,1), (1,2), (2,0)
+Link bridge: (1,3)
+Triangle B: (3,4), (4,5), (5,3)
+Pendant bridge: (4,6)
+Vertex 7: no edges
 ~~~
 
-**Các đỉnh khớp:** `[1,3,4]`. Xóa 1 tách tam giác A khỏi phần còn lại của cùng thành phần; xóa 3 tách phần nối sang tam giác B; xóa 4 tách đỉnh 6.
+The graph has two triangles linked by edge `1–3`; vertex 6 hangs off 4, and vertex 7 is isolated.
 
-**Các cầu:** `[(1,3),(4,6)]`. Mọi cạnh thuộc hai tam giác đều có đường vòng thay thế nên không là cầu.
+**Vertex blocks (V-BCCs)**, with vertex lists sorted ascending:
 
-**Các nhóm E-BCC**, sau khi xóa hai cầu:
+~~~text
+[0,1,2]   // Triangle A.
+[1,3]     // Bridge 1-3 counted as a K₂ block.
+[3,4,5]   // Triangle B.
+[4,6]     // Bridge 4-6 counted as a K₂ block.
+[7]       // Isolated vertex as a singleton block.
+~~~
+
+**Articulation points:** `[1,3,4]`. Removing 1 separates triangle A from the rest of its component; removing 3 separates the bridge link from triangle B; removing 4 detaches vertex 6.
+
+**Bridges:** `[(1,3),(4,6)]`. All edges inside the two triangles have alternate cycle paths and are not bridges.
+
+**E-BCC groups**, after deleting the two bridges:
 
 ~~~text
 [0,1,2]
@@ -113,149 +113,149 @@ Cầu treo:  (4,6)
 [7]
 ~~~
 
-Chú ý đỉnh khớp 1 có thể ở cả block tam giác A và block cạnh (1,3), trong khi ở E-BCC nó chỉ nằm trong nhóm [0,1,2].
+Notice articulation point 1 belongs to both triangle A's block and the `(1,3)` edge block, whereas in E-BCCs it belongs strictly to `[0,1,2]`.
 
-### Kết quả không nhất thiết là các chu trình riêng
+### Blocks Are Not Simply Individual Cycles
 
-Nếu hai chu trình có **cùng một cạnh** hoặc có nhiều đường bổ sung kết nối làm không có đỉnh khớp nội bộ, chúng có thể thuộc **cùng một block**. Không phải “mỗi chu trình là một thành phần”. Ngược lại, hai chu trình chỉ gặp ở **một đỉnh khớp** tạo hai block khác nhau.
+If two cycles **share an edge** or have extra connecting paths leaving no internal articulation point, they belong to the **same block**. It is false that "each cycle is a component." Conversely, two cycles meeting at **a single articulation point** form two distinct blocks.
 
-Ví dụ hai chu trình tam giác chia sẻ cạnh 1–2 và còn có đường nối giữa các đỉnh thích hợp: một khối có thể chứa cả hai tam giác, không chia đơn giản theo số chu trình.
+For example, two triangular cycles sharing edge `1–2` or linked with additional chords can merge into one block rather than splitting by cycle count.
 
-## 4. DFS và thời điểm thăm `tin`
+## 4. DFS and Discovery Time `tin`
 
-Ta dùng DFS (duyệt theo chiều sâu). Mỗi đỉnh u được gán:
+We use DFS (depth-first search). Each vertex `u` is assigned:
 
-- `tin[u]` hoặc `disc[u]`: thời điểm DFS **phát hiện lần đầu** u, mỗi đỉnh một giá trị khác nhau.
-- `low[u]`: thời điểm phát hiện nhỏ nhất của tổ tiên mà cây con gốc u có thể “vươn tới” bằng những cạnh cây DFS đi xuống và **tối đa một cạnh ngược (back edge)** đi lên.
-- `parentEdge`: ID cạnh cây DFS dùng để đến u; bỏ qua chính cạnh này khi xét các cạnh kề u.
+- `tin[u]` or `disc[u]`: the timestamp when DFS **first discovers** `u`, distinct per vertex.
+- `low[u]`: the smallest discovery timestamp of an ancestor reachable from `u`'s subtree using downward DFS tree edges and **at most one upward back edge**.
+- `parentEdge`: ID of the DFS tree edge used to reach `u`; skip this exact edge when scanning `u`'s incident edges.
 
-Với đồ thị vô hướng và DFS, khi gặp một đỉnh v đã thăm qua cạnh không phải cạnh cha, ta thường gặp một **tổ tiên** (back edge) hoặc một đỉnh đã xử lý theo chiều hậu duệ; ta chỉ cần cập nhật `low` và đẩy cạnh khi `tin[v]<tin[u]`, tức v là tổ tiên của u trong cây DFS.
+In undirected DFS, encountering an already-visited vertex `v` via a non-parent edge leads either to an **ancestor** (back edge) or to an already-processed descendant; we only need to update `low` and push the edge when `tin[v]<tin[u]`, meaning `v` is an ancestor of `u` in the DFS tree.
 
-Công thức:
+Formula:
 
 ~~~text
 low[u] = min(
     tin[u],
-    tin[v]  với mọi cạnh ngược u-v tới tổ tiên v,
-    low[child] với mọi con child của u trong cây DFS
+    tin[v]     for all back edges u-v to ancestor v,
+    low[child] for all DFS tree children child of u
 )
 ~~~
 
-**Không nhầm `low` với khoảng cách ngắn nhất.** `tin` là số thứ tự phát hiện, không phải độ dài đường đi; `low` mô tả khả năng kết nối ngược về tổ tiên để phát hiện sự phụ thuộc vào đỉnh/cạnh.
+**Do not confuse `low` with shortest distance.** `tin` is discovery sequence order, not path length; `low` captures upward ancestor reachability to detect vertex/edge dependencies.
 
-### Ví dụ tam giác
+### Triangle Example
 
-DFS đi 0→1→2 trên tam giác 0–1–2–0. Gán:
+DFS walks `0→1→2` on triangle `0–1–2–0`. Assignments:
 
 ~~~text
 tin[0]=1, tin[1]=2, tin[2]=3
 
-Cạnh ngược 2-0:
+Back edge 2-0:
 low[2]=min(tin[2],tin[0])=1
 low[1]=min(tin[1],low[2])=1
 low[0]=min(tin[0],low[1])=1
 ~~~
 
-Cạnh cây 0–1 không phải cầu vì `low[1]=1` **không lớn hơn** `tin[0]=1`: cây con của 1 còn đường về 0 qua cạnh 2–0. Tương tự 1–2 không phải cầu vì `low[2]=1<tin[1]=2`.
+Tree edge `0–1` is not a bridge because `low[1]=1` is **not greater than** `tin[0]=1`: subtree 1 has a path back to 0 via `2–0`. Likewise `1–2` is not a bridge since `low[2]=1<tin[1]=2`.
 
-## 5. Hai bất đẳng thức quan trọng: đỉnh khớp và cầu
+## 5. Two Key Inequalities: Articulation Points and Bridges
 
-Giả sử DFS duyệt **cạnh cây** `u→v`, trong đó u là cha và v là con.
+Suppose DFS traverses **tree edge** `u→v`, where `u` is parent and `v` is child.
 
-### Cầu: điều kiện nghiêm ngặt
+### Bridge: Strict Condition
 
-`(u,v)` là **cầu** khi:
+`(u,v)` is a **bridge** when:
 
 `low[v] > tin[u]`
 
-Vì sao? Không có cạnh ngược nào từ cây con v tới u hoặc tổ tiên của u để “đi vòng” qua cạnh cây (u,v). Nếu bỏ cạnh này, cây con v bị tách khỏi phần còn lại.
+Why? No back edge from `v`'s subtree reaches `u` or any ancestor of `u` to "bypass" tree edge `(u,v)`. Deleting this edge disconnects `v`'s subtree from the rest.
 
-Nếu `low[v]==tin[u]`, cây con vẫn có đường trở lại **chính u** bằng một cạnh ngược, nên cạnh cây không phải cầu. Vì vậy dấu **lớn hơn nghiêm ngặt** rất quan trọng.
+If `low[v]==tin[u]`, the subtree still reaches **`u` itself** via a back edge, so the tree edge is not a bridge. The **strict greater-than** sign is essential.
 
-### Đỉnh khớp không phải gốc
+### Non-Root Articulation Point
 
-Với u **không là gốc DFS**, nếu tồn tại một con v sao cho:
+For `u` **not a DFS root**, if there exists a child `v` such that:
 
 `low[v] >= tin[u]`
 
-thì u là **đỉnh khớp**. Cây con v không có đường đi ngược tới **tổ tiên của u** mà tránh u. Khi xóa u, vùng cây con v sẽ không thể nối ra phía trên bằng cạnh khác.
+then `u` is an **articulation point**. Subtree `v` has no return path to **any proper ancestor of `u`** avoiding `u`. Deleting `u` prevents `v`'s subtree from connecting upward via any other edge.
 
-Dấu ở đây là **lớn hơn hoặc bằng**. Nếu `low[v]==tin[u]`, cây con còn nối ngược về u nhưng **không vượt qua u** tới tổ tiên; khi xóa u, kết nối đó cũng mất. Vậy u vẫn là đỉnh khớp.
+Here the comparison is **greater-than or equal**. If `low[v]==tin[u]`, the subtree connects back to `u` yet **cannot bypass `u`** to reach a proper ancestor; once `u` is deleted, that connection disappears. Thus `u` is still an articulation point.
 
-### Gốc DFS: ngoại lệ phải xử lý riêng
+### DFS Root: Exception Handled Separately
 
-Một **gốc r** của cây DFS có thể không có cha. Gốc là **đỉnh khớp khi và chỉ khi có ít nhất hai con trực tiếp trong cây DFS**.
+A **root `r`** of a DFS tree has no parent. A root is an **articulation point if and only if it has at least two direct children in the DFS tree**.
 
-- Nếu gốc chỉ có một con, xóa gốc không tách các nhánh DFS độc lập của cùng thành phần.
-- Nếu có hai con trực tiếp, các cây con này không có cạnh nối với nhau qua một back edge ngang trong DFS vô hướng; xóa gốc làm chúng tách nhau.
+- If the root has only one child, deleting the root does not separate independent DFS branches within that component.
+- If it has two direct children, those subtrees have no cross/back edges linking them in undirected DFS; deleting the root splits them.
 
-**Không áp dụng điều kiện “có một con low[child] >= tin[root]” để kết luận gốc là đỉnh khớp.** Với gốc, ngay cả một chu trình có thể thỏa bất đẳng thức đó nhưng gốc không phải đỉnh khớp.
+**Never apply `low[child] >= tin[root]` to mark the root as an articulation point.** Even a simple cycle satisfies that inequality at its root, yet the root of a cycle is not an articulation point.
 
-### So sánh ba điều kiện
+### Comparing the Three Conditions
 
-| Mục đích | Điều kiện | Ý nghĩa |
+| Purpose | Condition | Meaning |
 | --- | --- | --- |
-| Cầu `(u,v)` | `low[v] > tin[u]` | Cây con v không quay lại được cả u hoặc tổ tiên u. |
-| Đỉnh khớp u không phải gốc | Có con v: `low[v] >= tin[u]` | Cây con v không vượt được u để đến tổ tiên u. |
-| Đỉnh khớp r là gốc DFS | Có ít nhất **2 con DFS** | Các cây con của gốc bị chia khi xóa gốc. |
+| Bridge `(u,v)` | `low[v] > tin[u]` | Subtree `v` cannot return even to `u` or an ancestor of `u`. |
+| Non-root articulation point `u` | Some child `v`: `low[v] >= tin[u]` | Subtree `v` cannot bypass `u` to reach a proper ancestor of `u`. |
+| DFS root articulation point `r` | At least **2 DFS children** | The root's subtrees disconnect when `r` is deleted. |
 
-Các điều kiện trên xuất phát từ cùng một mảng `low`, nhưng **không được hoán đổi dấu hoặc ngoại lệ gốc**.
+All three conditions derive from the same `low` array, yet **their inequality signs and root exception must never be swapped**.
 
-## 6. Vì sao cần ngăn xếp CẠNH để tìm V-BCC?
+## 6. Why Do We Need an EDGE Stack to Find V-BCCs?
 
-Chỉ tính `tin/low` cho biết đâu là đỉnh khớp hoặc cầu. Nhưng để **trả ra các block**, cần biết **những cạnh nào nằm chung một block**. Cách chuẩn là duy trì **ngăn xếp ID cạnh (edge stack)** khi DFS.
+Computing `tin/low` alone identifies articulation points and bridges. However, to **output the blocks**, we need to know **which edges belong together in the same block**. The standard technique maintains an **edge ID stack** during DFS.
 
-Quy tắc:
+Rules:
 
-1. Khi DFS đi theo một **cạnh cây u–v** tới v chưa thăm, **đẩy cạnh** ấy vào stack trước khi đệ quy.
-2. Khi gặp một **cạnh ngược u–v tới tổ tiên v** với `tin[v]<tin[u]`, cũng **đẩy cạnh** vào stack và cập nhật `low[u]`.
-3. Sau khi xử lý xong con v, cập nhật `low[u]` bằng `low[v]`.
-4. Nếu `low[v]>=tin[u]`, các cạnh của **một block** đã hoàn tất: **lấy ra liên tiếp khỏi stack** đến và bao gồm cạnh cây `u–v`.
-5. Từ các cạnh vừa lấy, hợp các đầu mút thành tập đỉnh của block.
+1. When DFS takes a **tree edge `u–v`** to unvisited `v`, **push that edge** onto the stack before recursing.
+2. When encountering a **back edge `u–v` to ancestor `v`** with `tin[v]<tin[u]`, also **push that edge** onto the stack and update `low[u]`.
+3. After finishing child `v`, update `low[u]` with `low[v]`.
+4. Whenever `low[v]>=tin[u]`, the edges of **one block** are complete: **pop continuously from the stack** down to and including tree edge `u–v`.
+5. Collect all endpoints of the popped edges as the block's vertex set.
 
-**Lưu ý:** điều kiện **tách block** `low[v]>=tin[u]` áp dụng **kể cả khi u là gốc DFS có đúng một con**. Nó **không** tự động biến u thành đỉnh khớp; việc đánh dấu gốc vẫn dựa số con. Đây là phân biệt dễ sai: điều kiện đóng block và điều kiện đánh dấu articulation cho root **không giống nhau**.
+**Note:** the **block-closing** condition `low[v]>=tin[u]` applies **even when `u` is a DFS root with just one child**. It does **not** automatically make `u` an articulation point; root articulation still checks child count. This distinction is easy to confuse: closing a block and marking a root articulation point are **not the same condition**.
 
-### Mô phỏng stack ở ví dụ 8 đỉnh
+### Stack Trace on the 8-Vertex Example
 
-Giả sử thêm cạnh theo thứ tự:
+Suppose edges are added in order:
 
 ~~~text
 e0=(0,1), e1=(1,2), e2=(2,0), e3=(1,3)
 e4=(3,4), e5=(4,5), e6=(5,3), e7=(4,6)
 ~~~
 
-DFS đi theo các cạnh từ 0:
+DFS traverses from 0:
 
 ~~~text
-0 -> 1 -> 2, gặp back edge 2-0
-1 -> 3 -> 4 -> 5, gặp back edge 5-3
+0 -> 1 -> 2, sees back edge 2-0
+1 -> 3 -> 4 -> 5, sees back edge 5-3
 4 -> 6
 ~~~
 
-Với thứ tự phát hiện lần lượt 0,1,2,3,4,5,6,7:
+With discovery order `0,1,2,3,4,5,6,7`:
 
 ~~~text
 tin: [1,2,3,4,5,6,7,8]
 low: [1,1,1,4,4,4,7,8]
 ~~~
 
-Khi từ 6 quay về 4: `low[6]=7>=tin[4]=5`. Pop cạnh `e7=(4,6)`, được block `{4,6}`. Vì `low[6]>tin[4]`, e7 cũng là **cầu**.
+Returning from 6 to 4: `low[6]=7>=tin[4]=5`. Pop edge `e7=(4,6)`, forming block `{4,6}`. Since `low[6]>tin[4]`, `e7` is also a **bridge**.
 
-Khi từ 4 quay về 3: `low[4]=4>=tin[3]=4`. Pop các cạnh trên đỉnh stack đến `e4=(3,4)`, thu block `{3,4,5}`. Do `low[4]==tin[3]` nên **e4 không phải cầu**: có đường trở lại 3 qua 5–3.
+Returning from 4 to 3: `low[4]=4>=tin[3]=4`. Pop edges off the stack top down to `e4=(3,4)`, forming block `{3,4,5}`. Because `low[4]==tin[3]`, **`e4` is not a bridge**: `5–3` leads back to 3.
 
-Khi từ 3 quay về 1: `low[3]=4>=tin[1]=2`. Pop `e3=(1,3)` thành block `{1,3}`; đây là cầu.
+Returning from 3 to 1: `low[3]=4>=tin[1]=2`. Pop `e3=(1,3)` into block `{1,3}`; this is a bridge.
 
-Khi từ 1 quay về gốc 0: `low[1]=1>=tin[0]=1`. Pop các cạnh còn lại của tam giác A, được `{0,1,2}`. Gốc 0 chỉ có **một con DFS** nên **không phải đỉnh khớp**.
+Returning from 1 to root 0: `low[1]=1>=tin[0]=1`. Pop the remaining edges of triangle A, yielding `{0,1,2}`. Root 0 has only **one DFS child**, so it is **not an articulation point**.
 
-Đỉnh 7 không có cạnh; tự ghi một block đơn đỉnh `{7}` theo quy ước bài học.
+Vertex 7 has no edges; record singleton block `{7}` per lesson convention.
 
-### Vì sao dùng ID cạnh thay vì chỉ đỉnh?
+### Why Track Edge IDs Instead of Only Vertices?
 
-Các block được tách ra theo **cạnh**. Nếu chỉ dùng stack đỉnh và pop theo điều kiện không phù hợp, rất dễ bỏ sót cạnh cầu hoặc gộp nhầm các khối có cùng đỉnh khớp. ID cạnh cho phép “pop tới đúng cạnh cây u–v” và tránh nhầm lẫn khi chương trình mở rộng để xử lý **cạnh song song**.
+Blocks partition **edges**. Using only a vertex stack with mismatched pop conditions easily drops bridge edges or merges blocks sharing an articulation point. Edge IDs let us "pop down to exact tree edge `u–v`" and prevent ambiguity when extending to **parallel edges**.
 
-Chương trình Java bên dưới chỉ nhận **đồ thị đơn vô hướng**: không khuyên và không cạnh lặp, để đặc tả và đầu ra nhất quán. Dù vậy, nó vẫn dùng ID cạnh và `parentEdge` — thiết kế cũng phù hợp làm nền tảng khi xử lý multigraph, nếu bổ sung quy tắc xét khuyên và cạnh song song rõ ràng.
+The Java program below accepts only **simple undirected graphs**: no self-loops and no parallel edges, keeping specification and output clean. Even so, it uses edge IDs and `parentEdge`—a design that also serves as a solid base for multigraphs once self-loop and parallel-edge rules are explicitly handled.
 
-## 7. Giả mã Tarjan cho đỉnh khớp, cầu và block
+## 7. Tarjan Pseudocode for Articulation Points, Bridges, and Blocks
 
 ~~~text
 ALGORITHM FIND_VERTEX_BICONNECTED_BLOCKS(G)
@@ -319,33 +319,33 @@ ALGORITHM FIND_VERTEX_BICONNECTED_BLOCKS(G)
 END ALGORITHM
 ~~~
 
-Tại mỗi phép pop, lấy ít nhất một cạnh, gom các đầu mút thành một tập đỉnh. **Không** pop một phần tùy ý; phải pop cho đến **đúng ID cạnh cây** đã mở nhánh DFS ấy.
+Each pop removes at least one edge and collects its endpoints into a vertex set. **Never** pop an arbitrary subset; always pop down to the **exact tree edge ID** that opened that DFS branch.
 
-Nếu đồ thị có nhiều thành phần liên thông, vòng ngoài phải chạy DFS mới ở từng đỉnh chưa thăm. Đỉnh cô lập không có cạnh để đẩy vào stack, nên phải xử lý singleton nếu đầu ra bao gồm chúng.
+If the graph has multiple connected components, the outer loop starts a fresh DFS at each unvisited vertex. Isolated vertices push no edges onto the stack, so handle singletons explicitly when the output includes them.
 
-### Các bất biến khi cài đặt
+### Implementation Invariants
 
-- `tin[u]!=0` đúng khi u đã được phát hiện; mỗi đỉnh được gán tin một lần.
-- Với mỗi u đã xử lý xong, `low[u]` là mốc thời gian nhỏ nhất có thể quay ngược tới từ cây con u theo định nghĩa.
-- Mỗi **cạnh cây** được đẩy đúng khi phát hiện con; mỗi **cạnh ngược tới tổ tiên** được đẩy đúng một lần từ đầu sâu hơn.
-- Các cạnh đã pop thuộc một block hoàn chỉnh và **không xuất hiện trong block khác**.
-- Sau khi DFS kết thúc một thành phần liên thông, edge stack phải rỗng với đồ thị đơn và cách tách blocks này.
+- `tin[u]!=0` holds iff `u` has been discovered; each vertex receives `tin` once.
+- For every completed `u`, `low[u]` equals the earliest discovery timestamp reachable from `u`'s subtree by definition.
+- Every **tree edge** is pushed right upon discovering the child; every **back edge to an ancestor** is pushed once from the deeper endpoint.
+- Popped edges belong to one complete block and **never appear in another block**.
+- After DFS finishes a connected component, the edge stack must be empty for simple graphs under this block-popping scheme.
 
-### Phác thảo chứng minh tính đúng của tách block
+### Proof Sketch of Block Extraction Correctness
 
-Trong cây DFS của đồ thị vô hướng, nếu `low[v]<tin[u]` thì cây con v còn đường ngược vượt qua u tới tổ tiên của u; cạnh cây u–v chưa thể đóng thành một block riêng tại u vì vẫn có chu trình gắn với những cạnh cao hơn trong stack.
+In an undirected DFS tree, if `low[v]<tin[u]`, subtree `v` has a back edge bypassing `u` to a proper ancestor of `u`; tree edge `u–v` cannot yet close a separate block at `u` because it shares a cycle with edges higher on the stack.
 
-Ngược lại, khi `low[v]>=tin[u]`, mọi cạnh đang nằm trên stack thuộc phần DFS của v và phụ thuộc vào u như ranh giới để nối lên trên. Không có back edge nào từ cây con v tới một tổ tiên thực sự của u. Những cạnh từ lúc đi vào nhánh u–v cho tới khi quay về tạo **một khối tối đa** có thể pop ở thời điểm đó. Cạnh cây u–v chính là mốc phân giới nên không lấy lẫn cạnh từ phần DFS bên trên u.
+Conversely, when `low[v]>=tin[u]`, all edges currently on the stack belonging to `v`'s DFS region rely on `u` as the boundary connecting upward. No back edge leaves `v`'s subtree to a proper ancestor of `u`. The edges pushed from entering branch `u–v` until returning form **a maximal block** ready to pop at that moment. Tree edge `u–v` acts as the exact boundary marker so edges from above `u` are never swept in.
 
-Quá trình này áp dụng tại mọi cạnh cây, kết hợp với các cạnh ngược đã được đẩy đúng một lần. Do đó mọi cạnh thuộc đúng một block. Các đỉnh đầu mút có thể xuất hiện nhiều lần qua các block (đặc biệt articulation), đúng với đặc tả của V-BCC.
+Applying this at every tree edge, combined with pushing each back edge once, ensures every edge belongs to exactly one block. Endpoint vertices may appear across multiple blocks (specifically articulation points), matching the V-BCC definition.
 
-## 8. E-BCC: loại cầu rồi lấy thành phần liên thông
+## 8. E-BCC: Removing Bridges and Taking Connected Components
 
-Nếu yêu cầu **song liên thông theo cạnh**, cách triển khai rất trực tiếp sau khi đã tìm được `isBridge[e]`:
+If **edge-biconnected components** are needed, the implementation is direct once `isBridge[e]` is known:
 
-1. Đánh dấu toàn bộ cầu bằng điều kiện `low[v]>tin[u]` ở mỗi cạnh cây DFS.
-2. Duyệt lại đồ thị bằng DFS hoặc BFS, nhưng **không đi qua cạnh được đánh dấu là cầu**.
-3. Tập đỉnh tìm được trong mỗi lượt là một **E-BCC**.
+1. Mark all bridges via `low[v]>tin[u]` on every DFS tree edge.
+2. Re-traverse the graph with DFS or BFS, **refusing to cross edges marked as bridges**.
+3. The vertices reached in each traversal form one **E-BCC**.
 
 ~~~text
 visited[u] <- false for every vertex
@@ -374,19 +374,19 @@ FOR each vertex s DO
 END FOR
 ~~~
 
-**Vì sao đúng?** Nếu một cạnh là cầu, bất kỳ đường nào nối hai phía của nó phải đi qua cầu ấy, nên nó không thể nằm trong một vùng không có cầu. Khi bỏ tất cả cầu, những đỉnh còn nối với nhau bởi các đường hoàn toàn không dùng cầu thuộc cùng một nhóm tối đa. Các nhóm này **phân hoạch tập đỉnh**.
+**Why is this correct?** If an edge is a bridge, any path connecting its two sides must cross that bridge, so its endpoints cannot share a bridgeless region. Deleting all bridges leaves maximal groups of vertices connected by bridge-free paths. These groups **partition the vertex set**.
 
-Cách này **không cho V-BCC**. Đồ thị hai tam giác chung đỉnh không có cầu, nên E-BCC coi cả hai tam giác là một nhóm, trong khi V-BCC tách thành hai block tại đỉnh khớp.
+This procedure **does not produce V-BCCs**. Two triangles sharing a vertex have no bridges, so E-BCC puts both triangles in one group, whereas V-BCC splits them into two blocks at the articulation point.
 
-## 9. Java 17+: phân rã hai loại thành phần, đỉnh khớp và cầu
+## 9. Java 17+: Decomposing Both Component Types, Articulation Points, and Bridges
 
-Chương trình đầy đủ dùng **Java 17 records** để biểu diễn cạnh và báo cáo. Đầu vào là số đỉnh `n>=0` và danh sách các cạnh vô hướng, mỗi cạnh là mảng `{u,v}`.
+The complete program uses **Java 17 records** for edges and reports. Input takes vertex count `n>=0` and a list of undirected edges `{u,v}`.
 
-**Phạm vi của API:** đồ thị **đơn, vô hướng**, không có khuyên `u=u`, không có cạnh trùng `{u,v}`. Nếu thấy khuyên/cạnh trùng, chương trình ném `IllegalArgumentException` thay vì âm thầm dùng logic ngoài đặc tả. Một đồ thị có n=0 và danh sách cạnh rỗng được phép; kết quả không có block.
+**API scope:** **simple, undirected** graphs—no self-loops `u=u`, no duplicate edges `{u,v}`. If a self-loop or duplicate edge is seen, the program throws `IllegalArgumentException` instead of silently applying out-of-spec behavior. `n=0` with an empty edge list is allowed and returns empty lists.
 
-Để đầu ra ổn định, chương trình **sắp các đỉnh trong mỗi block**, và sắp danh sách blocks theo thứ tự từ điển. Phần tìm kiếm DFS Tarjan bản chất chạy tuyến tính O(V+E); **bước sắp kết quả để in ổn định là chi phí phụ**, không nên gộp thành khẳng định toàn bộ chương trình chỉ O(V+E) trong mọi cách trình bày.
+For stable output, the program **sorts vertices inside each block** and sorts the list of blocks lexicographically. Core Tarjan DFS runs in linear O(V+E) time; **sorting results for deterministic printing is extra overhead**, so do not claim the entire normalized program is strictly O(V+E) in all respects.
 
-Tạo tệp **`BiconnectedComponentsDemo.java`**:
+Create **`BiconnectedComponentsDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -541,7 +541,7 @@ public class BiconnectedComponentsDemo {
                 }
             }
 
-            // Gốc DFS chỉ là đỉnh khớp nếu có ít nhất hai con.
+            // DFS root is an articulation point iff >= 2 children.
             if (parentEdge == -1 && children > 1) {
                 isArticulation[u] = true;
             }
@@ -587,7 +587,7 @@ public class BiconnectedComponentsDemo {
                 }
                 dfs(start, -1);
 
-                // Quy ước: đỉnh cô lập tạo một block đơn đỉnh.
+                // Convention: isolated vertex forms a singleton block.
                 if (g.adjacency.get(start).isEmpty()) {
                     vertexBlocks.add(
                             new ArrayList<>(List.of(start)));
@@ -658,8 +658,8 @@ public class BiconnectedComponentsDemo {
         return count;
     }
 
-    // Oracle độc lập cho đỉnh khớp/cầu trên đồ thị nhỏ:
-    // xóa hẳn một đỉnh/cạnh rồi đếm lại số thành phần.
+    // Independent oracle for articulation/bridges on small graphs:
+    // delete each vertex/edge and recount components.
     private static void verify(Graph g, Report result) {
         int base = componentCount(g, -1, -1);
 
@@ -686,7 +686,7 @@ public class BiconnectedComponentsDemo {
                     "Articulation or bridge mismatch");
         }
 
-        // Mỗi cạnh của đồ thị đơn nằm trong đúng một vertex block.
+        // Each edge of a simple graph lies in exactly one vertex block.
         for (Edge edge : g.edges) {
             int matched = 0;
             for (List<Integer> block : result.blocks()) {
@@ -756,14 +756,14 @@ public class BiconnectedComponentsDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy (JDK 17 trở lên):
+Compile and run command (JDK 17 or later):
 
 ~~~bash
 javac BiconnectedComponentsDemo.java
 java BiconnectedComponentsDemo
 ~~~
 
-**Đầu ra xác định** (dấu cách trong danh sách theo định dạng mặc định của `List.toString()` trong Java):
+**Deterministic output** (list spacing follows Java's default `List.toString()` format):
 
 ~~~text
 main.blocks=[[0, 1, 2], [1, 3], [3, 4, 5], [4, 6], [7]]
@@ -789,28 +789,28 @@ empty.edgeComponents=[]
 crossCheck=PASS (200 graphs)
 ~~~
 
-### Giải thích bộ thử
+### Explaining the Test Suite
 
-- **main:** kết hợp hai tam giác, hai cầu, ba đỉnh khớp và một đỉnh cô lập để kiểm tra nhiều loại block trong cùng một đồ thị.
-- **bowtie:** hai tam giác có chung đỉnh 0. `bowtie.articulations=[0]` nhưng `bowtie.bridges=[]`; vì vậy `bowtie.blocks` có hai khối, còn `bowtie.edgeComponents` chỉ một nhóm.
-- **chain:** đường 0–1–2–3. Mỗi cạnh là một cầu và một block K₂; các đỉnh giữa 1 và 2 là khớp; sau khi bỏ cầu, mỗi đỉnh thành một E-BCC riêng.
-- **single:** đúng một cạnh 0–1. Cạnh ấy là cầu, nhưng cả hai đỉnh đều **không phải đỉnh khớp**, theo định nghĩa xóa một đỉnh có làm tăng số thành phần hay không. Khối `{0,1}` vẫn phải xuất hiện.
-- **empty:** đồ thị n=0 không có block, đỉnh khớp, cầu hay nhóm E-BCC.
-- **crossCheck:** 200 đồ thị đơn vô hướng có seed cố định, bao gồm đồ thị có thể rời rạc, khẳng định kết quả đỉnh khớp/cầu của DFS khớp với **thử xóa từng đỉnh/cạnh và đếm thành phần bằng BFS**. Bộ kiểm thử còn xác nhận mỗi cạnh gốc được chứa trong **đúng một block theo tập đầu mút**. Nếu sai, mã ném `AssertionError` thay vì in PASS.
+- **`main`:** combines two triangles, two bridges, three articulation points, and an isolated vertex to test multiple block types in one graph.
+- **`bowtie`:** two triangles sharing vertex 0. `bowtie.articulations=[0]` yet `bowtie.bridges=[]`; hence `bowtie.blocks` has two blocks while `bowtie.edgeComponents` has only one group.
+- **`chain`:** path `0–1–2–3`. Every edge is a bridge and a K₂ block; middle vertices 1 and 2 are articulation points; removing bridges leaves each vertex as its own E-BCC.
+- **`single`:** a single edge `0–1`. That edge is a bridge, yet neither endpoint is an articulation point under the component-count-increase definition. Block `{0,1}` still appears.
+- **`empty`:** `n=0` graph has no blocks, articulation points, bridges, or E-BCCs.
+- **`crossCheck`:** 200 fixed-seed simple undirected graphs, including possibly disconnected ones, confirming DFS articulation/bridge results match **explicit vertex/edge deletion and BFS component counting**. The checker also confirms each original edge lies in **exactly one block by endpoint set**. Any mismatch throws `AssertionError` instead of printing PASS.
 
-**Hạn chế kiểm thử:** các phép đối chiếu giúp phát hiện lỗi logic nhưng không thay cho chứng minh tính đúng. Phần `verify` theo cách thử xóa từng đỉnh/cạnh dùng để kiểm thử đồ thị nhỏ; không được dùng làm thuật toán chính cho đầu vào lớn.
+**Testing limitations:** cross-checking catches logic errors yet never replaces a correctness proof. The deletion-based `verify` routine is for testing small graphs, never as the primary algorithm on large inputs.
 
-## 10. Block-cut tree/forest: biểu diễn cấu trúc các block
+## 10. Block-Cut Tree / Forest: Representing Block Structure
 
-Với phân rã **V-BCC**, có thể xây **block-cut graph** hai phía:
+Given **V-BCC** decomposition, we can build a bipartite **block-cut graph**:
 
-- Một loại nút đại diện **mỗi block** (B-node).
-- Một loại nút đại diện **mỗi đỉnh khớp** (A-node).
-- Nối A-node của đỉnh x với B-node của mỗi block **chứa x**.
+- One node type representing **each block** (B-node).
+- One node type representing **each articulation point** (A-node).
+- Connect vertex `x`'s A-node to the B-node of every block **containing `x`**.
 
-Với mỗi thành phần liên thông ban đầu, đồ thị hai phía thu được là một **cây** (nếu không có đỉnh khớp, chỉ còn một nút block). Nếu đồ thị gốc rời rạc, thu được **rừng block-cut (block-cut forest)**.
+For each original connected component, the resulting bipartite graph is a **tree** (if there are no articulation points, just a single block node). If the original graph is disconnected, we obtain a **block-cut forest**.
 
-Ví dụ `main` có các block:
+The `main` example has blocks:
 
 ~~~text
 B0 = {0,1,2}
@@ -820,218 +820,218 @@ B3 = {4,6}
 B4 = {7}
 ~~~
 
-Các đỉnh khớp 1,3,4 tạo các nút A1,A3,A4. Các cạnh giữa các nút hai phía là:
+Articulation points 1,3,4 yield A-nodes `A1,A3,A4`. Bipartite edges are:
 
 ~~~text
 B0 -- A1 -- B1 -- A3 -- B2 -- A4 -- B3
 
-B4 (nút đơn lẻ cho đỉnh 7 cô lập)
+B4 (lone node for isolated vertex 7)
 ~~~
 
-Dãy ở trên là **một đường** trong block-cut forest của ví dụ, nhưng với đồ thị khác có thể tạo cây nhiều nhánh.
+The chain above is **a path** in the example's block-cut forest, though other graphs produce multi-branch trees.
 
-### Block-cut tree dùng để làm gì?
+### What Is a Block-Cut Tree Used For?
 
-- Tìm những **đỉnh dễ gây chia cắt mạng**: các A-node tương ứng với đỉnh khớp.
-- Biểu diễn **cấu trúc phụ thuộc giữa các vùng bền vững**: muốn đi từ một block sang block khác thường phải qua các articulation nằm giữa chúng trên cây.
-- Tiền xử lý câu hỏi về liên thông sau khi **xóa một đỉnh**: trên cấu trúc block-cut tree có thể tổ chức nhiều truy vấn nhanh hơn so với chạy BFS cho từng truy vấn, sau khi xây thêm dữ liệu thích hợp.
-- Dùng làm nền cho **DP trên cây**, nơi mỗi block là một “khối” và các đỉnh khớp là điểm nối.
+- Finding **network cut vulnerabilities**: A-nodes correspond directly to articulation points.
+- Modeling **structural dependencies between resilient regions**: paths from one block to another must pass through the articulation points lying between them in the tree.
+- Answering connectivity queries after **deleting a vertex**: tree data structures on the block-cut tree can answer many queries faster than running BFS per query.
+- Serving as a substrate for **tree DP**, where each block is a unit and articulation points are interface nodes.
 
-**Không nhầm với bridge tree:** nếu xóa cầu và rút mỗi E-BCC thành một nút, rồi nối các nút theo cầu, ta được **rừng cầu (bridge forest/tree)**. Cấu trúc này theo **cạnh**, khác block-cut tree theo **đỉnh**. Trên đồ thị bowtie, bridge forest chỉ có **một nút**, còn block-cut tree có **hai nút block và một nút articulation**.
+**Do not confuse with the bridge tree:** deleting bridges, contracting each E-BCC into a node, and connecting nodes via bridges produces the **bridge forest/tree**. That structure is **edge-based**, distinct from the **vertex-based** block-cut tree. On `bowtie`, the bridge forest has **one node**, whereas the block-cut tree has **two block nodes and one articulation node**.
 
-## 11. Độ phức tạp và giới hạn triển khai
+## 11. Complexity and Implementation Limits
 
-Gọi V là số đỉnh, E là số cạnh.
+Let V be vertex count and E be edge count.
 
-**Thuật toán DFS Tarjan cốt lõi:**
+**Core Tarjan DFS algorithm:**
 
-- Mỗi đỉnh được DFS phát hiện đúng một lần: **O(V)**.
-- Mỗi cạnh vô hướng được xem từ hai đầu trong danh sách kề: **O(E)**.
-- Mỗi cạnh được đẩy vào stack tối đa một lần và pop tối đa một lần: tổng **O(E)** thao tác stack.
-- Tạo các nhóm sau khi loại cầu bằng một lượt BFS/DFS: **O(V+E)**.
-- Kết luận: **O(V+E)** thời gian cho phần phát hiện đỉnh khớp, cầu, phân rã block và E-BCC nếu thu thập kết quả bằng cấu trúc O(1) trung bình.
+- Each vertex is discovered once by DFS: **O(V)**.
+- Each undirected edge is seen from both ends in adjacency lists: **O(E)**.
+- Each edge is pushed onto the stack at most once and popped at most once: **O(E)** total stack operations.
+- Building E-BCCs after removing bridges via one BFS/DFS pass: **O(V+E)**.
+- Conclusion: **O(V+E)** time for finding articulation points, bridges, block decomposition, and E-BCCs when collecting results in amortized O(1) structures.
 
-**Bộ nhớ cốt lõi:** danh sách kề O(V+E), các mảng `tin/low` và dấu O(V+E), ngăn xếp đệ quy DFS O(V), ngăn xếp cạnh O(E), danh sách block O(V+E) xét theo tổng số đầu mút/đỉnh trong các block. Tổng **O(V+E)**.
+**Core memory:** adjacency list O(V+E), `tin/low` and flag arrays O(V+E), DFS recursion stack O(V), edge stack O(E), block lists O(V+E) summed over endpoints/vertices across blocks. Total **O(V+E)**.
 
-**Chi phí chuẩn hóa đầu ra của mã Java:** dùng `TreeSet` trong `popBlock` và `Collections.sort` trong `normalize` để sắp đỉnh/danh sách. Những bước này có thể thêm thời gian **O((V+E) log(V+E))** trong chặn trên đơn giản. Nếu đề chỉ cần nhóm cạnh hoặc ID block mà không yêu cầu thứ tự, có thể bỏ sắp xếp để giữ tổng thời gian tuyến tính.
+**Output normalization cost in Java:** `TreeSet` in `popBlock` and `Collections.sort` in `normalize` sort vertices/lists. These steps add up to **O((V+E) log(V+E))** under a coarse bound. If only edge groups or block IDs are needed without sorting, drop sorting to retain linear total time.
 
-**Stack recursion:** ở đồ thị dạng một đường dài V đỉnh, DFS có độ sâu O(V). Java có thể bị `StackOverflowError` với V rất lớn dù bản thân thuật toán đúng. Khi đó nên chuyển sang **DFS lặp** với stack frame chứa trạng thái duyệt cạnh và bước xử lý sau con, hoặc điều chỉnh môi trường nếu được phép. Không giải quyết vấn đề bằng cách xóa logic cập nhật low sau khi đệ quy.
+**Recursion stack:** on a long path graph of V vertices, DFS reaches depth O(V). Java may throw `StackOverflowError` for very large V even though the algorithm is correct. Switch to **iterative DFS** with explicit stack frames tracking edge cursors and post-child actions, or raise JVM stack limits if permitted. Never work around it by removing post-recursion `low` updates.
 
-**Chỉ số thời gian:** mã dùng `int timer`; trong giới hạn số đỉnh của một mảng Java thực tế, số lần gán tin bằng V, phù hợp kiểu int. Nếu xử lý đồ thị theo dạng luồng hoặc phân mảnh quy mô khác thường, cần kiểm tra giới hạn chỉ số.
+**Timestamp index:** code uses `int timer`; within practical Java array vertex limits, `tin` assignments total V, fitting cleanly in `int`. For unusual streaming or partitioned scales, verify index bounds.
 
-### So với cách chậm thử xóa từng đỉnh/cạnh
+### Comparison Against Slow Vertex/Edge Deletion
 
-Có thể tìm đỉnh khớp bằng cách lần lượt xóa một đỉnh và chạy BFS/DFS đếm thành phần, hoặc tìm cầu bằng cách xóa từng cạnh rồi làm như vậy. Một lần BFS/DFS tốn O(V+E), nên:
+Articulation points can be found by deleting each vertex and running BFS/DFS to count components, and bridges by deleting each edge likewise. One BFS/DFS takes O(V+E), so:
 
-- Thử xóa tất cả V đỉnh: **O(V(V+E))**.
-- Thử xóa tất cả E cạnh: **O(E(V+E))**.
-- Tổng theo hướng kiểm thử: **O((V+E)(V+E))** trong chặn trên rộng.
+- Testing all V vertices: **O(V(V+E))**.
+- Testing all E edges: **O(E(V+E))**.
+- Combined oracle bound: **O((V+E)(V+E))** loosely.
 
-Cách này dễ hiểu và hữu ích để **làm oracle trên đồ thị nhỏ**, nhưng không phù hợp làm thuật toán chính khi đồ thị lớn. DFS low-link tìm cả khớp/cầu trong một lượt tuyến tính.
+This is easy to understand and great as a **small-graph test oracle**, yet impractical as the main algorithm on large graphs. Low-link DFS finds all cuts and bridges in a single linear pass.
 
-## 12. Trường hợp biên và giới hạn của định nghĩa
+## 12. Edge Cases and Definition Boundaries
 
-### 12.1. Đồ thị rời rạc
+### 12.1. Disconnected Graphs
 
-Không chỉ chạy DFS từ đỉnh 0. Phải có vòng ngoài đi qua **mọi đỉnh chưa thăm**, vì mỗi thành phần liên thông có thể có các block và đỉnh khớp riêng. Mỗi cây DFS có **gốc** và số con gốc riêng.
+Do not run DFS only from vertex 0. An outer loop must inspect **every unvisited vertex**, because each connected component has its own blocks and articulation points. Each DFS tree has its own **root** and root child count.
 
-### 12.2. Đỉnh cô lập
+### 12.2. Isolated Vertices
 
-Không có cạnh đẩy vào stack, nên thuật toán pop cạnh sẽ không tự tạo block. Nếu dùng quy ước có singleton block, phải thêm `{u}` cho từng đỉnh cô lập. Một đề chỉ yêu cầu “thành phần cạnh song liên thông” có thể chọn bỏ singleton khỏi đầu ra, nhưng phải thông báo rõ.
+No edges push onto the stack, so edge-popping alone creates no block. Under the singleton-block convention, add `{u}` explicitly for each isolated vertex. A problem asking only for "edge-containing biconnected components" may omit singletons, so state the convention clearly.
 
-### 12.3. Đồ thị chỉ có một cạnh
+### 12.3. Single-Edge Graph
 
-Với K₂ có đỉnh 0,1, hai đỉnh đều không phải khớp, vì xóa một đầu còn một đỉnh — số thành phần **không tăng**. Nhưng cạnh 0–1 là **cầu**. V-BCC trả block `{0,1}`, E-BCC trả `{0}` và `{1}`. Từ đó thấy việc có cầu **không đồng nghĩa** các đầu mút là đỉnh khớp.
+In `K₂` with vertices 0,1, neither vertex is an articulation point, since deleting one leaves one vertex—component count **does not increase**. Yet edge `0–1` is a **bridge**. V-BCC returns block `{0,1}`, while E-BCC returns `{0}` and `{1}`. Thus having a bridge **does not imply** its endpoints are articulation points.
 
-### 12.4. Chu trình đơn
+### 12.4. Simple Cycle
 
-Một chu trình dài ít nhất 3 không có cầu/đỉnh khớp, nên cả chu trình là **một** V-BCC, đồng thời là **một** E-BCC. Ví dụ chu trình 0–1–2–3–0 cho hai kết quả đều chứa nhóm `{0,1,2,3}`.
+A cycle of length at least 3 has no bridges or articulation points, so the whole cycle is **one** V-BCC as well as **one** E-BCC. For example, cycle `0–1–2–3–0` yields `{0,1,2,3}` in both.
 
-### 12.5. Hình sao
+### 12.5. Star Graph
 
-Với sao có tâm 0 nối lá 1,2,3,4:
+For a star with center 0 joined to leaves 1,2,3,4:
 
-- Tâm 0 là đỉnh khớp, các lá không phải.
-- Bốn cạnh đều là cầu.
-- V-BCC là các block K₂: `{0,1}`, `{0,2}`, `{0,3}`, `{0,4}`.
-- E-BCC là năm singleton: mỗi đỉnh là một nhóm sau khi bỏ cầu.
+- Center 0 is an articulation point; leaves are not.
+- All four edges are bridges.
+- V-BCCs are the K₂ blocks: `{0,1}`, `{0,2}`, `{0,3}`, `{0,4}`.
+- E-BCCs are five singletons: every vertex stands alone once bridges are removed.
 
-### 12.6. Cạnh song song
+### 12.6. Parallel Edges
 
-Trong **đa đồ thị**, hai cạnh song song u–v có thể tạo đường thay thế khi xóa **một** cạnh, nên không được tự đánh dấu cả hai là cầu. Nếu DFS chỉ so sánh `v==parent[u]` rồi bỏ qua **tất cả** cạnh tới cha, ta có thể **bỏ sót cạnh ngược song song** và tính low sai.
+In a **multigraph**, two parallel edges `u–v` provide an alternate path if **one** edge is removed, so neither is a bridge. If DFS checks only `v==parent[u]` and skips **all** edges to the parent, it **misses the parallel back edge** and miscomputes `low`.
 
-Phải phân biệt bằng **ID cạnh cha**, chỉ bỏ đúng một cạnh cây đã dùng; cạnh song song còn lại có thể được xét là back edge. Tuy nhiên, để tránh mọi khác biệt về quy ước vòng khuyên, **chương trình Java minh họa từ chối multigraph**, không tuyên bố đã xử lý toàn bộ đầu vào có cạnh lặp.
+You must distinguish by **parent edge ID**, skipping only the exact tree edge traversed; remaining parallel edges act as back edges. However, to avoid ambiguity over self-loop block conventions, **the demo Java program rejects multigraphs** rather than claiming full multigraph handling.
 
-### 12.7. Khuyên
+### 12.7. Self-Loops
 
-Một khuyên `u–u` không giúp nối hai đỉnh khác nhau và không phải cầu, nhưng cách gán khuyên vào block có thể khác nhau theo định nghĩa “block” của đa đồ thị. Nếu triển khai không có quy tắc rõ, khuyên dễ bị bỏ quên trong edge stack hoặc gán block sai. Mã minh họa từ chối khuyên ngay tại khởi tạo.
+A self-loop `u–u` never connects distinct vertices and is never a bridge, yet how a self-loop is assigned to blocks varies by multigraph block definition. Without strict rules, self-loops are easily left on the edge stack or assigned to wrong blocks. The demo rejects self-loops at graph construction.
 
-### 12.8. Đồ thị có hướng
+### 12.8. Directed Graphs
 
-Phép phân rã V-BCC/E-BCC ở đây dành cho **đồ thị vô hướng**. Đồ thị có hướng có khái niệm **thành phần liên thông mạnh (SCC)**, **strong articulation/strong bridge** và **2-vertex/2-edge-strong-connectivity**, nhưng thuật toán và tiêu chí không thể sao chép trực tiếp từ low-link vô hướng. Nếu đề có cung một chiều, trước hết phải xác nhận đúng loại thành phần cần tìm.
+V-BCC/E-BCC decomposition here applies strictly to **undirected graphs**. Directed graphs have **strongly connected components (SCCs)**, **strong articulation points / strong bridges**, and **2-vertex/2-edge strong connectivity**, whose criteria and algorithms cannot be copied from undirected low-link. With one-way arcs, first confirm which component definition is required.
 
-### 12.9. Hệ thống mạng thực tế
+### 12.9. Real-World Networks
 
-Đỉnh khớp có thể đại diện router/máy trạm/điểm giao; cầu có thể đại diện một kết nối độc đạo. Nhưng trong mô hình thực tế, một thiết bị có thể có **nhiều liên kết phụ**, chất lượng đường đi khác nhau hoặc giới hạn định tuyến. Tarjan theo topology chỉ trả tính liên thông theo mô hình cạnh/đỉnh, **không** đo băng thông hay mức độ ưu tiên đường truyền. Tính “dự phòng” ở đây mang ý nghĩa cấu trúc, không phải bảo đảm hiệu suất.
+Articulation points can model routers/switches/intersections; bridges can model single-link bottlenecks. In real networks, however, links may carry backups, varying capacities, or routing policies. Topological Tarjan assesses graph connectivity strictly by vertices and edges, **not** bandwidth or routing preferences. Structural "redundancy" does not automatically guarantee throughput.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Gộp hai loại BCC làm một.** Bowtie có hai V-BCC nhưng một E-BCC.
-2. **Coi các V-BCC là phân hoạch đỉnh.** Đỉnh khớp có thể nằm trong nhiều block.
-3. **Quên rằng một cạnh cầu vẫn là block K₂** theo quy ước phân rã blocks.
-4. **Không thêm đỉnh cô lập** khi đề có singleton blocks.
-5. **Dùng `low[v]>tin[u]` để tách V-BCC.** Điều kiện đúng là `low[v]>=tin[u]`; dấu nghiêm ngặt dành cho cầu.
-6. **Dùng điều kiện đỉnh khớp không phải gốc cho gốc DFS**, khiến gốc có một con bị đánh dấu nhầm.
-7. **Quên đếm số con trực tiếp của từng gốc DFS** trong đồ thị rời rạc.
-8. **Đánh dấu gốc là articulation chỉ vì phát hiện một block**, dù gốc không chia tách đồ thị.
-9. **Quên đẩy cạnh cây trước đệ quy**, dẫn đến block bị thiếu cạnh.
-10. **Không đẩy cạnh ngược tới tổ tiên vào edge stack**, khiến chu trình bị chia sai.
-11. **Đẩy lại cạnh tới hậu duệ đã xử lý**, có thể lặp một cạnh và phân khối sai.
-12. **Pop tới đỉnh thay vì đúng ID cạnh cây**, dễ lấy nhầm ranh giới block.
-13. **Không cập nhật `low[u]=min(low[u],low[v])` sau khi trở về từ con**.
-14. **Không cập nhật `low[u]` từ back edge**, làm chu trình bị xem như có cầu.
-15. **Bỏ tất cả cạnh tới cha trong multigraph**, khiến cạnh song song bị mất.
-16. **Chạy DFS từ một đỉnh duy nhất**, bỏ sót các thành phần liên thông khác.
-17. **Dùng thứ tự `tin` làm khoảng cách ngắn nhất**, trong khi nó chỉ là số thứ tự phát hiện.
-18. **Nhầm một chu trình với một block** trong trường hợp nhiều chu trình thuộc cùng vùng không có đỉnh khớp.
-19. **Kết luận hai tam giác chung một đỉnh là một V-BCC** vì không có cầu.
-20. **Xóa đỉnh khớp khỏi tất cả block trừ một**, làm các block không còn chứa đầy đủ cạnh.
-21. **Cho rằng đầu mút của cầu luôn là đỉnh khớp**; K₂ là phản ví dụ.
-22. **Báo toàn chương trình O(V+E) dù còn sắp xếp đầu ra**, không tính chi phí chuẩn hóa.
-23. **Dùng DFS đệ quy trên đường rất dài mà không cân nhắc StackOverflowError**.
-24. **Áp dụng quy tắc Tarjan vô hướng cho đồ thị có hướng**, nhầm với SCC.
-25. **Chỉ kiểm thử đồ thị liên thông có chu trình**, bỏ qua dây xích, sao, đỉnh đơn, đồ thị rời rạc.
-26. **Nhầm block-cut tree với bridge tree**, làm sai cấu trúc rút gọn khi có đỉnh khớp mà không có cầu.
+1. **Conflating the two types of BCC.** Bowtie has two V-BCCs yet one E-BCC.
+2. **Treating V-BCCs as a vertex partition.** Articulation points belong to multiple blocks.
+3. **Forgetting that a bridge is still a K₂ block** under block decomposition.
+4. **Omitting isolated vertices** when singleton blocks are expected.
+5. **Using `low[v]>tin[u]` to pop V-BCCs.** The right condition is `low[v]>=tin[u]`; strict `>` is for bridges.
+6. **Applying the non-root articulation check to the DFS root**, falsely marking a single-child root.
+7. **Forgetting to count direct DFS children separately for each root** in disconnected graphs.
+8. **Marking a root as an articulation point merely because it closes a block**, even when it does not split the graph.
+9. **Forgetting to push tree edges before recursing**, dropping edges from blocks.
+10. **Not pushing back edges to ancestors onto the edge stack**, splitting cycles improperly.
+11. **Pushing edges to already-processed descendants**, duplicating edges and corrupting blocks.
+12. **Popping until a vertex instead of exact tree edge ID**, grabbing wrong block boundaries.
+13. **Forgetting `low[u]=min(low[u],low[v])` after returning from a child.**
+14. **Forgetting to update `low[u]` on back edges**, treating cycles as containing bridges.
+15. **Skipping all edges to parent in a multigraph**, losing parallel edges.
+16. **Running DFS from a single vertex**, missing other connected components.
+17. **Using `tin` as shortest distance**, when it is only DFS discovery order.
+18. **Equating one cycle with one block** when multiple cycles share a 2-connected region without articulation points.
+19. **Concluding two triangles sharing one vertex form one V-BCC** because there are no bridges.
+20. **Deleting articulation points from all blocks except one**, leaving blocks missing edges.
+21. **Assuming bridge endpoints are always articulation points**; K₂ is the counterexample.
+22. **Claiming the entire program is O(V+E) while sorting outputs**, ignoring normalization overhead.
+23. **Using recursive DFS on very long paths without considering `StackOverflowError`.**
+24. **Applying undirected Tarjan rules to directed graphs**, confusing them with SCCs.
+25. **Testing only connected cyclic graphs**, skipping chains, stars, singletons, and disconnected graphs.
+26. **Confusing the block-cut tree with the bridge tree**, breaking reductions when articulation points exist without bridges.
 
-## 14. Kiểm thử và phản ví dụ
+## 14. Testing and Counterexamples
 
-Một bộ test tốt phải phân biệt các hiện tượng khác nhau:
+A strong test suite distinguishes all phenomena:
 
-| Trường hợp | V-BCC | Đỉnh khớp | Cầu | E-BCC |
+| Case | V-BCCs | Articulation points | Bridges | E-BCCs |
 | --- | --- | --- | --- | --- |
-| Không có đỉnh | Rỗng | Rỗng | Rỗng | Rỗng |
-| Một đỉnh cô lập | Một singleton | Không | Không | Một singleton |
-| Một cạnh K₂ | Một block K₂ | Không | Một cầu | Hai singleton |
-| Chuỗi 4 đỉnh | Ba block K₂ | Hai đỉnh giữa | Ba cầu | Bốn singleton |
-| Chu trình 4 đỉnh | Một block bốn đỉnh | Không | Không | Một nhóm bốn đỉnh |
-| Hình sao 5 đỉnh | Bốn block K₂ | Tâm sao | Bốn cầu | Năm singleton |
-| Hai tam giác chung đỉnh | Hai block chia sẻ tâm | Tâm | Không | Một nhóm gồm cả năm đỉnh |
-| Hai tam giác nối bằng cầu | Hai block tam giác + block cầu | Có khớp tại đầu cầu | Cầu nối | Hai nhóm tam giác |
+| No vertices | Empty | Empty | Empty | Empty |
+| One isolated vertex | One singleton | None | None | One singleton |
+| Single edge K₂ | One K₂ block | None | One bridge | Two singletons |
+| 4-vertex path | Three K₂ blocks | Two middle vertices | Three bridges | Four singletons |
+| 4-vertex cycle | One 4-vertex block | None | None | One 4-vertex group |
+| 5-vertex star | Four K₂ blocks | Star center | Four bridges | Five singletons |
+| Two triangles sharing a vertex | Two blocks sharing center | Center | None | One 5-vertex group |
+| Two triangles joined by a bridge | Two triangle blocks + bridge block | Bridge endpoints | Connecting bridge | Two triangle groups |
 
-**Kiểm chứng độc lập:** với đồ thị nhỏ, tính số thành phần liên thông ban đầu `k`; cho từng đỉnh v, xóa v và các cạnh kề, đếm lại `k_v`; v là đỉnh khớp nếu `k_v>k`. Tương tự, xóa từng cạnh e, e là cầu nếu `k_e>k`. Có thể dùng BFS đơn giản để đếm thành phần, không phụ thuộc công thức low.
+**Independent verification:** on small graphs, count initial connected components `k`; for each vertex `v`, remove `v` and incident edges and recount `k_v`; `v` is an articulation point iff `k_v>k`. Similarly, remove each edge `e`; `e` is a bridge iff `k_e>k`. Simple BFS counts components without relying on `low`.
 
-**Kiểm tra blocks:** mỗi cạnh gốc phải thuộc đúng **một** V-BCC. Nếu một cạnh không ở block nào hoặc ở hai block, có thể đã sai logic push/pop ngăn xếp. Tuy nhiên, kiểm tra này **chưa đủ một mình** để chứng minh tính tối đa của từng block; cần kết hợp chứng minh DFS và những đồ thị đối chứng có articulation/chu trình.
+**Verifying blocks:** every original edge must belong to **exactly one** V-BCC. Any edge missing from all blocks or appearing in two blocks points to a stack push/pop bug. Still, this check **does not prove maximality by itself**; pair it with DFS invariants and reference graphs featuring articulation points and cycles.
 
-**Kiểm tra E-BCC:** sau khi xóa mọi cầu, mọi cặp đỉnh trong cùng nhóm phải còn đường đi không qua cầu; các nhóm khác nhau không có đường như vậy. Đỉnh cô lập/đầu cầu đứng riêng là kết quả hợp lệ.
+**Verifying E-BCCs:** after deleting all bridges, every pair in the same group must have a bridge-free path; distinct groups have none. Isolated vertices and bridge endpoints standing alone are valid results.
 
-## 15. Bài tập có lời giải
+## 15. Exercises with Answers
 
-**Bài 1.** Đỉnh khớp là gì? **Đáp án:** đỉnh mà khi xóa đỉnh và toàn bộ cạnh kề, số thành phần liên thông của đồ thị tăng.
+**Exercise 1.** What is an articulation point? **Answer:** a vertex whose deletion along with all incident edges increases the number of connected components.
 
-**Bài 2.** Cầu là gì? **Đáp án:** cạnh mà khi xóa cạnh ấy, số thành phần liên thông tăng.
+**Exercise 2.** What is a bridge? **Answer:** an edge whose deletion increases the number of connected components.
 
-**Bài 3.** Trong đường 0–1–2, đỉnh nào khớp? **Đáp án:** chỉ có 1. Hai cạnh đều là cầu.
+**Exercise 3.** In path `0–1–2`, which vertices are articulation points? **Answer:** only `1`. Both edges are bridges.
 
-**Bài 4.** Tam giác 0–1–2–0 có bao nhiêu V-BCC? **Đáp án:** một block `{0,1,2}`, không có cầu hoặc đỉnh khớp.
+**Exercise 4.** How many V-BCCs does triangle `0–1–2–0` have? **Answer:** one block `{0,1,2}`, with no bridges or articulation points.
 
-**Bài 5.** Hai tam giác chung đúng đỉnh 0 có bao nhiêu V-BCC và E-BCC? **Đáp án:** hai V-BCC `{0,1,2}` và `{0,3,4}`; một E-BCC `{0,1,2,3,4}`.
+**Exercise 5.** Two triangles share only vertex `0`. How many V-BCCs and E-BCCs exist? **Answer:** two V-BCCs `{0,1,2}` and `{0,3,4}`; one E-BCC `{0,1,2,3,4}`.
 
-**Bài 6.** Vì sao ở ví dụ hai tam giác chung đỉnh, 0 là khớp dù không có cầu? **Đáp án:** xóa 0 làm hai nhóm còn lại không nối được; nhưng xóa từng cạnh tam giác vẫn còn đường vòng thay thế.
+**Exercise 6.** In the two-triangle example, why is `0` an articulation point despite having no bridges? **Answer:** deleting `0` disconnects the remaining two groups; deleting any single triangle edge still leaves an alternate path around the triangle.
 
-**Bài 7.** Với cạnh cây `u→v` có `tin[u]=4` và `low[v]=5`, cạnh ấy có là cầu không? **Đáp án:** có, vì 5>4. Nếu u không phải gốc, u cũng là đỉnh khớp do 5>=4, miễn điều kiện bối cảnh DFS như đã nêu.
+**Exercise 7.** Given tree edge `u→v` with `tin[u]=4` and `low[v]=5`, is it a bridge? **Answer:** yes, since `5>4`. If `u` is not the root, `u` is also an articulation point because `5>=4`, under the stated DFS context.
 
-**Bài 8.** Nếu `tin[u]=4`, `low[v]=4` thì cạnh cây u–v có là cầu không? **Đáp án:** không, vì dấu cầu cần nghiêm ngặt >. Nếu u không phải gốc, u có thể là khớp vì dấu >= đúng.
+**Exercise 8.** If `tin[u]=4` and `low[v]=4`, is tree edge `u–v` a bridge? **Answer:** no, because bridges require strict `>`. If `u` is not the root, `u` is still an articulation point since `>=` holds.
 
-**Bài 9.** Gốc DFS có đúng một con v và `low[v]>=tin[root]`. Gốc có là đỉnh khớp không? **Đáp án:** không, điều kiện của gốc là ít nhất hai con DFS; tuy nhiên vẫn có thể đóng một block khi low[v]>=tin[root].
+**Exercise 9.** A DFS root has exactly one child `v` and `low[v]>=tin[root]`. Is the root an articulation point? **Answer:** no, the root condition requires at least two DFS children; however, it still closes a block when `low[v]>=tin[root]`.
 
-**Bài 10.** Với đồ thị gồm một cạnh `0–1`, cả hai đầu mút có là khớp? **Đáp án:** không. Cạnh là cầu và tạo block K₂.
+**Exercise 10.** In a graph consisting of one edge `0–1`, are either endpoints articulation points? **Answer:** no. The edge is a bridge and forms a K₂ block.
 
-**Bài 11.** Vì sao V-BCC có thể chung đỉnh nhưng không chung cạnh? **Đáp án:** một đỉnh khớp có thể nối nhiều khối, còn mỗi cạnh thuộc một khối cực đại xác định.
+**Exercise 11.** Why can V-BCCs share a vertex yet never share an edge? **Answer:** an articulation point can join multiple blocks, whereas each edge belongs to a unique maximal block.
 
-**Bài 12.** Khi nào pop ngăn xếp cạnh thành một block? **Đáp án:** sau khi DFS xong một con v của u và `low[v]>=tin[u]`, pop cho đến và gồm cạnh cây u–v.
+**Exercise 12.** When do we pop the edge stack into a block? **Answer:** after finishing DFS on a child `v` of `u` when `low[v]>=tin[u]`, pop down to and including tree edge `u–v`.
 
-**Bài 13.** Vì sao phải đẩy back edge từ u tới tổ tiên? **Đáp án:** nó thể hiện chu trình nối cây con với tổ tiên và phải nằm trong block khi pop, đồng thời cập nhật low.
+**Exercise 13.** Why push a back edge from `u` to an ancestor? **Answer:** it represents a cycle linking the subtree to the ancestor and must enter the block upon popping, while also updating `low`.
 
-**Bài 14.** Trong chuỗi 0–1–2–3, danh sách blocks? **Đáp án:** `{0,1}`, `{1,2}`, `{2,3}`; khớp `{1,2}`; cầu là cả ba cạnh.
+**Exercise 14.** In path `0–1–2–3`, list the blocks. **Answer:** `{0,1}`, `{1,2}`, `{2,3}`; articulation points `{1,2}`; all three edges are bridges.
 
-**Bài 15.** Trong chu trình 4 đỉnh, số cầu và số khớp? **Đáp án:** đều 0; mọi cạnh có đường vòng và bỏ một đỉnh vẫn còn đường nối ba đỉnh kia.
+**Exercise 15.** In a 4-vertex cycle, how many bridges and articulation points exist? **Answer:** both 0; every edge has an alternate cycle path, and removing any vertex leaves a path connecting the other three.
 
-**Bài 16.** Đỉnh cô lập có được ghi thành V-BCC không? **Đáp án:** theo quy ước bài học, có, một singleton. Một số đề chỉ liệt kê khối có cạnh nên cần đọc định dạng mong đợi.
+**Exercise 16.** Are isolated vertices recorded as V-BCCs? **Answer:** under this lesson's convention, yes, as singletons. Some problems list only edge-containing blocks, so check the expected format.
 
-**Bài 17.** Sau khi đã có danh sách cầu, tìm E-BCC thế nào? **Đáp án:** chạy BFS/DFS trên đồ thị bỏ qua toàn bộ cạnh cầu; mỗi tập đỉnh gặp được là một E-BCC.
+**Exercise 17.** Once the bridge list is found, how do we find E-BCCs? **Answer:** run BFS/DFS over the graph skipping all bridge edges; each connected set visited is an E-BCC.
 
-**Bài 18.** Block-cut graph nối hai loại nút nào? **Đáp án:** nút đại diện block với nút đại diện đỉnh khớp; có cạnh khi đỉnh khớp thuộc block đó.
+**Exercise 18.** What two node types does a block-cut graph connect? **Answer:** block nodes and articulation-point nodes; an edge connects them whenever the articulation point belongs to that block.
 
-**Bài 19.** Nếu đồ thị gốc không liên thông, block-cut graph là cây hay rừng? **Đáp án:** rừng; mỗi thành phần gốc sinh một cây cấu trúc riêng.
+**Exercise 19.** If the original graph is disconnected, is the block-cut graph a tree or a forest? **Answer:** a forest; each original component yields its own structural tree.
 
-**Bài 20.** Một cạnh có hai đầu u,v và hai cạnh song song cùng nối u,v. Có được coi mỗi cạnh là cầu không? **Đáp án:** không. Xóa một cạnh vẫn còn cạnh kia nối u với v. Mã Java trong bài cố ý từ chối đầu vào này.
+**Exercise 20.** Two parallel edges both join `u` and `v`. Should each edge be considered a bridge? **Answer:** no. Deleting one leaves the other connecting `u` and `v`. The Java code in this lesson deliberately rejects parallel-edge input.
 
-**Bài 21.** Thuật toán Tarjan low-link cốt lõi tốn bao nhiêu? **Đáp án:** O(V+E) thời gian, O(V+E) bộ nhớ cho danh sách kề, stack, kết quả và mảng trạng thái (không kể chuẩn hóa sắp xếp).
+**Exercise 21.** What is the complexity of core Tarjan low-link? **Answer:** O(V+E) time and O(V+E) space for adjacency lists, stack, results, and state arrays (excluding sorting normalization).
 
-**Bài 22.** Vì sao phải phân biệt `parentEdge` bằng ID cạnh trong DFS? **Đáp án:** để bỏ qua đúng cạnh cây đã đi qua, không bỏ nhầm mọi cạnh nối tới cha trong multigraph.
+**Exercise 22.** Why track `parentEdge` by edge ID in DFS? **Answer:** to skip only the exact tree edge traversed, rather than mistakenly skipping parallel edges to the parent in multigraphs.
 
-**Bài 23.** Một đồ thị hình sao có tâm 0 và bốn lá. E-BCC có mấy nhóm? **Đáp án:** năm nhóm đơn đỉnh vì bốn cạnh đều là cầu.
+**Exercise 23.** A star graph has center 0 and four leaves. How many E-BCCs exist? **Answer:** five singleton groups, since all four edges are bridges.
 
-**Bài 24.** Nếu cần truy vấn nhiều lần “xóa đỉnh x thì vùng mạng nào bị tách?”, nên nghiên cứu cấu trúc nào sau khi tìm blocks? **Đáp án:** block-cut tree/forest, kết hợp tiền xử lý truy vấn thích hợp trên cây.
+**Exercise 24.** If you must answer many queries asking "which network parts separate if vertex `x` is removed?", what structure should you build after finding blocks? **Answer:** the block-cut tree/forest, paired with appropriate tree query preprocessing.
 
-## 16. Checklist giải bài các thành phần song liên thông
+## 16. Checklist for Solving Biconnected Components Problems
 
-1. **Đề yêu cầu V-BCC hay E-BCC?** Nếu chỉ nói “song liên thông”, hãy xác định theo đỉnh hay theo cạnh từ định nghĩa/đầu ra.
-2. **Đồ thị có hướng hay vô hướng?** Tarjan low-link trong bài dành cho vô hướng.
-3. **Đồ thị có khuyên/cạnh song song không?** Nếu có, cần thuật toán/định nghĩa đa đồ thị thích hợp, không dùng code chỉ nhận đồ thị đơn.
-4. **Có quy định về block K₂ và đỉnh cô lập không?** Khớp cách in với đề.
-5. **Mỗi đỉnh có `tin` và `low` chưa?** Khởi tạo chưa thăm rõ ràng.
-6. **Đã duyệt mọi thành phần liên thông** bằng vòng ngoài DFS chưa?
-7. **Có dùng ID cạnh cha thay vì chỉ đỉnh cha** để tránh lọc nhầm cạnh không?
-8. **Có đẩy cạnh cây và back edge tới tổ tiên vào stack đúng một lần không?**
-9. **Sau con v có cập nhật `low[u]` từ `low[v]` không?**
-10. **Đã nhớ dấu tách block `low[v]>=tin[u]` nhưng cầu `low[v]>tin[u]` chưa?**
-11. **Đỉnh khớp không phải gốc và gốc DFS có điều kiện riêng chưa?**
-12. **Khi đóng block, có pop tới đúng cạnh cây u–v và gom tất cả đầu mút không?**
-13. **Có cho phép articulation xuất hiện ở nhiều V-BCC, nhưng mỗi cạnh đúng một block không?**
-14. **Nếu cần E-BCC, có bỏ tất cả cầu rồi BFS/DFS phân nhóm không?**
-15. **Có phân biệt block-cut tree theo đỉnh và bridge tree theo cạnh không?**
-16. **Đã thử đường, sao, chu trình, bowtie, K₂, isolated và đồ thị rời rạc chưa?**
-17. **Đã dự liệu O(V) stack đệ quy và chi phí sắp kết quả trong Java chưa?**
+1. **Does the problem ask for V-BCC or E-BCC?** If it only says "biconnected," confirm vertex- vs. edge-biconnectivity from the definition or sample output.
+2. **Directed or undirected?** Low-link Tarjan here is for undirected graphs.
+3. **Self-loops or parallel edges present?** If so, use multigraph-safe definitions/algorithms rather than simple-graph-only code.
+4. **What is the convention for K₂ blocks and isolated vertices?** Match output format to the problem.
+5. **Do all vertices have `tin` and `low`?** Initialize unvisited markers cleanly.
+6. **Are all connected components covered** via an outer DFS loop?
+7. **Is `parentEdge` tracked by edge ID instead of parent vertex ID** to avoid filtering wrong edges?
+8. **Are tree edges and ancestor back edges pushed onto the stack exactly once?**
+9. **After child `v`, is `low[u]` updated from `low[v]`?**
+10. **Did you separate block closing `low[v]>=tin[u]` from bridge detection `low[v]>tin[u]`?**
+11. **Do non-root vertices and DFS roots have distinct articulation rules?**
+12. **When closing a block, do you pop down to exact tree edge `u–v` and collect all endpoints?**
+13. **Can articulation points appear in multiple V-BCCs while each edge lies in exactly one?**
+14. **If E-BCCs are needed, do you ignore all bridges and partition via BFS/DFS?**
+15. **Did you distinguish the vertex-based block-cut tree from the edge-based bridge tree?**
+16. **Have you tested paths, stars, cycles, bowties, K₂, isolated vertices, and disconnected graphs?**
+17. **Did you account for O(V) recursion stack depth and Java output sorting costs?**
 
-**Ghi nhớ:** phần khó nhất của các thành phần song liên thông không chỉ là chạy DFS, mà là **chọn đúng khái niệm**. V-BCC phân rã thành các blocks có thể chung **đỉnh khớp**, còn E-BCC là các nhóm đỉnh sau khi bỏ **cầu**. DFS với `tin/low` cho điều kiện phát hiện cầu, khớp, và kết hợp **edge stack** để đóng từng block ở ranh giới `low[child]>=tin[parent]`.
+**Key takeaway:** the hardest part of biconnected components is not just running DFS, but **picking the right definition**. V-BCCs decompose into blocks that may share **articulation points**, while E-BCCs are vertex groups remaining after removing **bridges**. DFS with `tin/low` provides bridge and articulation criteria, and pairing it with an **edge stack** closes each block at the `low[child]>=tin[parent]` boundary.

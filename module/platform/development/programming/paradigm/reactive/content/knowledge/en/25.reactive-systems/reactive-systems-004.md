@@ -1,74 +1,74 @@
-# Giới hạn tải đầu vào và bảo vệ tài nguyên hữu hạn
+# Limiting Ingress Load and Protecting Finite Resources
 
-## Vì sao hệ thống reactive vẫn cần giới hạn tải?
+## Why Does a Reactive System Still Need Load Limiting?
 
-Một hệ thống reactive có thể xử lý nhiều thao tác I/O đang chờ mà không giữ một thread cho mỗi thao tác. Điều đó giúp sử dụng tài nguyên hiệu quả, nhưng không làm tài nguyên trở nên vô hạn. CPU, heap, connection pool, số request đến dịch vụ phụ, hàng đợi message, file descriptor và băng thông đều có giới hạn.
+A reactive system can handle many waiting I/O operations without holding a thread for each operation. That helps use resources efficiently, but it does not make resources infinite. CPU, heap, connection pools, the number of requests to dependent services, message queues, file descriptors, and bandwidth all have limits.
 
-Khi tốc độ đầu vào vượt quá khả năng xử lý trong một khoảng thời gian đủ dài, công việc chờ sẽ tích tụ. Hàng đợi tăng làm bộ nhớ tăng; thời gian chờ kéo dài khiến request dễ timeout; retry tạo thêm tải; dịch vụ phụ càng chậm thì hệ thống càng giữ nhiều công việc đang hoạt động. Nếu không có cơ chế bảo vệ, một đợt tải tăng ngắn có thể biến thành tình trạng quá tải kéo dài.
+When the ingress rate exceeds processing capacity for a sufficiently long period, waiting work accumulates. Growing queues increase memory usage; prolonged wait times make requests prone to timing out; retries generate additional load; the slower a dependent service becomes, the more active work the system holds. Without protection mechanisms, a brief load spike can turn into prolonged overload.
 
-Trong `REACTIVE_PROGRAMMING`, Reactive Streams và Reactor cung cấp demand, `Mono`, `Flux`, các toán tử điều tiết và cancellation để phối hợp tốc độ giữa publisher và subscriber. Các cơ chế này là một phần của giải pháp, nhưng một hệ thống thực tế còn cần giới hạn đầu vào, concurrency, buffer, thời gian chờ và chính sách từ chối công việc. Mục tiêu là giữ hệ thống trong vùng có thể phục vụ ổn định, đồng thời phản hồi rõ ràng khi nhu cầu vượt năng lực.
+In `REACTIVE_PROGRAMMING`, Reactive Streams and Reactor provide demand, `Mono`, `Flux`, throttling operators, and cancellation to coordinate pace between publisher and subscriber. These mechanisms are part of the solution, but a real-world system also needs ingress limits, concurrency, buffers, timeouts, and work-rejection policies. The goal is to keep the system within a region where it can serve stably, while responding clearly when demand exceeds capacity.
 
-## Xác định tài nguyên và điểm nghẽn
+## Identifying Resources and Bottlenecks
 
-Trước khi chọn giới hạn, hãy xác định tài nguyên nào có thể cạn và nơi nào đang giữ nó. Một request HTTP có thể đi qua nhiều tầng:
+Before choosing limits, identify which resources can be exhausted and where they are being held. An HTTP request can pass through multiple layers:
 
 ```mermaid
 flowchart LR
     A["HTTP ingress"] --> B["Web handler"]
     B --> C["Reactive pipeline"]
     C --> D["HTTP / DB client pool"]
-    D --> E["Dịch vụ phụ hoặc database"]
+    D --> E["Dependent service or database"]
     C --> F["CPU scheduler"]
     C --> G["Buffer / queue"]
 ```
 
-Mỗi tầng có giới hạn riêng. Ví dụ, WebFlux có thể nhận hàng nghìn kết nối đang chờ I/O, nhưng database chỉ cho phép một số lượng connection đồng thời nhỏ hơn nhiều. Nếu mọi request đều mở truy vấn cùng lúc, connection pool hoặc database sẽ trở thành điểm nghẽn. Nếu chuyển tất cả công việc sang `boundedElastic` mà không giới hạn số tác vụ, hàng đợi của scheduler cũng có thể tăng.
+Each layer has its own limits. For example, WebFlux can accept thousands of connections waiting on I/O, but the database allows only a much smaller number of concurrent connections. If every request opens a query at the same time, the connection pool or the database will become a bottleneck. If all work is offloaded to `boundedElastic` without limiting the number of tasks, the scheduler's queue can also grow.
 
-| Tài nguyên | Dấu hiệu quá tải | Cơ chế bảo vệ thường dùng |
+| Resource | Overload signs | Common protection mechanisms |
 |---|---|---|
-| CPU | CPU gần bão hòa, run queue tăng, p95/p99 tăng | Giới hạn concurrency CPU, chia tải, từ chối sớm |
-| Heap | GC thường xuyên, allocation tăng, nguy cơ OOM | Buffer hữu hạn, giới hạn payload, xử lý theo lô |
-| Database connection | Chờ lấy connection, pool cạn, query latency tăng | Giới hạn truy vấn đồng thời, timeout, bulkhead |
-| HTTP client connection | Pending acquire tăng, request chờ lâu | Giới hạn in-flight, connection pool và timeout |
-| Scheduler worker | Worker bận lâu, task queue tăng | Tách CPU/blocking, giới hạn tác vụ và hàng đợi |
-| Message queue | Consumer lag tăng, backlog kéo dài | Điều chỉnh prefetch, pause/resume, quota và load shedding |
-| File descriptor/socket | Lỗi mở kết nối, số handle tăng | Giới hạn kết nối, timeout và cleanup |
+| CPU | CPU near saturation, run queue growing, p95/p99 increasing | Limit CPU concurrency, load distribution, early rejection |
+| Heap | Frequent GC, increasing allocation, OOM risk | Bounded buffers, payload limits, batch processing |
+| Database connection | Waiting to acquire connections, pool exhaustion, increasing query latency | Limit concurrent queries, timeouts, bulkhead |
+| HTTP client connection | Pending acquires increasing, requests waiting long | In-flight limits, connection pool, and timeouts |
+| Scheduler worker | Workers busy for long periods, task queue growing | Separate CPU/blocking work, limit tasks and queues |
+| Message queue | Consumer lag increasing, prolonged backlog | Adjust prefetch, pause/resume, quotas, and load shedding |
+| File descriptor/socket | Connection open errors, handle count increasing | Connection limits, timeouts, and cleanup |
 
-Không nên bắt đầu bằng cách tăng thread pool hoặc queue size. Trước hết cần xác định tài nguyên nào đang bão hòa, request giữ tài nguyên đó trong bao lâu và tầng nào có thể từ chối hoặc trì hoãn công việc.
+Do not start by increasing thread pool or queue size. First, determine which resource is saturating, how long a request holds that resource, and which layer can reject or defer work.
 
-## Tốc độ đầu vào, thời gian xử lý và lượng công việc đang chờ
+## Ingress Rate, Processing Time, and Pending Work
 
-Một mô hình hữu ích để suy nghĩ về tải là định luật Little:
+A useful model for thinking about load is Little's Law:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số công việc trung bình đang ở trong hệ thống, gồm cả công việc đang xử lý và đang chờ.
-- `λ` là tốc độ công việc đi vào hệ thống, thường đo bằng request mỗi giây.
-- `W` là thời gian trung bình một công việc ở trong hệ thống.
+- `L` is the average number of work items in the system, including both work being processed and work waiting.
+- `λ` is the rate at which work enters the system, typically measured in requests per second.
+- `W` is the average time a work item spends in the system.
 
-Ví dụ, nếu hệ thống nhận trung bình 100 request/giây và mỗi request ở trong hệ thống 0,2 giây, số request đang hoạt động trung bình xấp xỉ 20. Nếu dependency chậm khiến thời gian tăng lên 2 giây trong khi đầu vào vẫn là 100 request/giây, số request đang hoạt động trung bình có thể tăng lên khoảng 200. Số request tăng không nhất thiết vì có nhiều người dùng hơn; chỉ riêng thời gian chờ dài hơn cũng làm nhiều tài nguyên bị giữ cùng lúc.
+For example, if the system receives an average of 100 requests/second and each request stays in the system for 0.2 seconds, the average number of active requests is approximately 20. If a slow dependency increases the time to 2 seconds while the ingress rate remains 100 requests/second, the average number of active requests can rise to around 200. The number of requests increases not necessarily because there are more users; longer wait times alone cause more resources to be held at the same time.
 
-Định luật Little mô tả trạng thái ổn định, không thay thế benchmark hay capacity planning. Nhưng nó giúp nhận ra rằng khi độ trễ tăng, số công việc in-flight và bộ nhớ cần thiết cũng tăng nếu tốc độ đầu vào không đổi. Vì vậy, giới hạn concurrency và queue là cần thiết ngay cả khi ứng dụng sử dụng I/O non-blocking.
+Little's Law describes steady state and does not replace benchmarking or capacity planning. However, it helps reveal that when latency increases, the number of in-flight work items and required memory also increase if the ingress rate stays constant. Therefore, concurrency and queue limits are necessary even when the application uses non-blocking I/O.
 
-## Ba lớp bảo vệ cần phối hợp
+## Three Protection Layers That Must Work Together
 
-Một hệ thống chịu tải tốt thường kết hợp ba lớp:
+A system that handles load well typically combines three layers:
 
-1. **Admission control:** quyết định có nhận công việc mới hay từ chối ngay tại cửa vào. Mục tiêu là không để số request được chấp nhận vượt ngân sách của hệ thống.
-2. **Flow control và backpressure:** điều tiết lượng dữ liệu được truyền giữa các publisher và subscriber bên trong pipeline. Mục tiêu là để bên tiêu thụ không bị buộc nhận nhiều phần tử hơn demand.
-3. **Load shedding và recovery:** khi tải vượt giới hạn hoặc dependency suy giảm, chủ động bỏ, trì hoãn, từ chối hoặc chuyển hướng một phần công việc; kết hợp timeout, cancellation và circuit breaker để ngăn sự cố lan rộng.
+1. **Admission control:** decides whether to accept new work or reject it right at the entry point. The goal is to prevent the number of accepted requests from exceeding the system's budget.
+2. **Flow control and backpressure:** throttles the amount of data transmitted between publishers and subscribers inside the pipeline. The goal is to prevent the consumer from being forced to receive more elements than demanded.
+3. **Load shedding and recovery:** when load exceeds limits or a dependency degrades, proactively drops, defers, rejects, or redirects part of the work; combines timeouts, cancellation, and circuit breakers to prevent cascading failures.
 
-Không lớp nào thay thế hoàn toàn lớp khác. Backpressure trong một `Flux` không tự giới hạn số HTTP request mới được server chấp nhận. Admission control không thay thế demand giữa các toán tử. Rate limit không bảo đảm một request đang chạy sẽ không giữ connection vô thời hạn. Cần đặt giới hạn ở đúng ranh giới tài nguyên.
+No layer completely replaces another. Backpressure within a `Flux` does not automatically limit the number of new HTTP requests accepted by the server. Admission control does not replace demand between operators. A rate limit does not guarantee that a running request will not hold a connection indefinitely. Limits must be placed at the right resource boundaries.
 
-## Admission control tại cửa vào
+## Admission Control at the Entry Point
 
-Admission control giới hạn số request hoặc công việc được phép đi vào phần xử lý đắt đỏ. Nếu năng lực phục vụ đã đạt ngưỡng, ứng dụng có thể trả `503 Service Unavailable` hoặc `429 Too Many Requests` thay vì tiếp nhận thêm rồi để tất cả chờ trong bộ nhớ.
+Admission control limits the number of requests or work items allowed to enter expensive processing paths. If serving capacity has reached the threshold, the application can return `503 Service Unavailable` or `429 Too Many Requests` instead of accepting more and letting all of them wait in memory.
 
-Ví dụ WebFlux filter đơn giản giới hạn số HTTP request đang được xử lý trong một instance:
+A simple WebFlux filter example that limits the number of HTTP requests being processed in a single instance:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -98,17 +98,17 @@ final class IngressConcurrencyFilter implements WebFilter {
 }
 ```
 
-Bộ đếm được tăng trước khi chuyển request vào chain. Nếu vượt ngưỡng, filter giảm lại bộ đếm và trả response từ chối. Với request được nhận, `doFinally` giảm bộ đếm khi request hoàn tất, lỗi hoặc bị hủy. Dùng `AtomicInteger` vì nhiều request có thể đi qua filter đồng thời.
+The counter is incremented before passing the request into the chain. If the threshold is exceeded, the filter decrements the counter back and returns a rejection response. For an accepted request, `doFinally` decrements the counter when the request completes, errors, or is cancelled. `AtomicInteger` is used because multiple requests can pass through the filter concurrently.
 
-Đây là ví dụ admission control trong phạm vi một instance, không phải rate limiter phân tán. Nếu chạy nhiều replica, mỗi replica có giới hạn riêng và tổng số request được nhận có thể bằng giới hạn nhân số replica. Với quota toàn hệ thống, quota theo tenant hoặc giới hạn theo người dùng, cần gateway hoặc bộ điều phối có trạng thái dùng chung. Trong production, cũng nên tách giới hạn theo route hoặc nhóm tài nguyên để endpoint nhẹ không bị chặn bởi endpoint rất đắt.
+This is an example of single-instance admission control, not a distributed rate limiter. When running multiple replicas, each replica has its own limit, and the total number of accepted requests can equal the limit multiplied by the number of replicas. For system-wide quotas, per-tenant quotas, or per-user limits, a gateway or coordinator with shared state is needed. In production, limits should also be separated by route or resource group so that lightweight endpoints are not blocked by very expensive endpoints.
 
-Admission control theo concurrency khác rate limiting. Concurrency limit giới hạn số request đang hoạt động cùng lúc; rate limit giới hạn số request được phép bắt đầu trong một khoảng thời gian. Một API có thể cần cả hai: ví dụ tối đa 100 request in-flight và tối đa 500 request mỗi giây cho một tenant. Khi từ chối, trả mã trạng thái và thông tin retry phù hợp với hợp đồng API; không để client retry ngay lập tức theo vòng lặp.
+Concurrency-based admission control differs from rate limiting. A concurrency limit restricts the number of requests active at the same time; a rate limit restricts the number of requests allowed to start within a time window. An API may need both: for example, at most 100 in-flight requests and at most 500 requests per second per tenant. When rejecting, return status codes and retry information that match the API contract; do not let clients retry immediately in a tight loop.
 
-Rate limiter thường dùng fixed window, sliding window hoặc token bucket. Token bucket cho phép một lượng burst trong giới hạn dung lượng bucket, sau đó tốc độ cấp token quyết định tốc độ trung bình dài hạn. Đây là cách hữu ích khi API chấp nhận burst ngắn nhưng vẫn cần giới hạn tốc độ trung bình. Với quota theo người dùng hoặc tenant, khóa quota phải gắn với danh tính đã xác thực; không tin một header do client tự đặt nếu chưa được gateway kiểm chứng.
+Rate limiters commonly use a fixed window, sliding window, or token bucket. A token bucket allows a certain amount of burst within the bucket capacity, after which the token replenishment rate determines the long-term average rate. This is useful when an API accepts short bursts while still needing to cap the average rate. For per-user or per-tenant quotas, the quota key must be tied to an authenticated identity; do not trust a client-supplied header if it has not been verified by the gateway.
 
-## Giới hạn concurrency của các lời gọi phụ
+## Limiting Concurrency of Sub-calls
 
-Trong Reactor, `flatMap` có overload nhận `concurrency` và `prefetch`. `concurrency` giới hạn số publisher con được subscribe đồng thời trong một subscription; đây là công cụ quan trọng khi mỗi phần tử nguồn kích hoạt một lời gọi HTTP hoặc database.
+In Reactor, `flatMap` has overloads that accept `concurrency` and `prefetch`. `concurrency` limits the number of inner publishers subscribed to concurrently within a single subscription; this is an important tool when each source element triggers an HTTP or database call.
 
 ```java
 import java.time.Duration;
@@ -120,23 +120,23 @@ Flux<EnrichedOrder> enrich(Flux<Order> orders) {
         order -> inventoryClient.findBySku(order.sku())
             .timeout(Duration.ofSeconds(2))
             .map(stock -> new EnrichedOrder(order, stock)),
-        16,  // Tối đa 16 publisher phụ đang hoạt động trong subscription này.
-        1    // Prefetch nhỏ cho mỗi publisher phụ.
+        16,  // At most 16 active inner publishers in this subscription.
+        1    // Small prefetch for each inner publisher.
     );
 }
 ```
 
-Trong ví dụ, mỗi đơn hàng tạo một lời gọi tồn kho; `flatMap` giới hạn số nhánh đang hoạt động ở mức 16. `prefetch` điều chỉnh lượng phần tử được yêu cầu trước từ publisher con. Timeout giúp giải phóng nhánh nếu dịch vụ phụ không phản hồi trong thời gian cho phép.
+In the example, each order triggers an inventory call; `flatMap` limits the number of active branches to 16. `prefetch` adjusts the number of elements requested upfront from each inner publisher. The timeout helps free the branch if the dependent service does not respond within the allowed time.
 
-Giới hạn này có phạm vi theo subscription. Nếu 50 HTTP request cùng chạy pipeline trên và mỗi request có thể mở 16 nhánh, tổng số lời gọi tồn kho có thể lớn hơn 16. Muốn giới hạn toàn instance hoặc toàn hệ thống, cần thêm bulkhead, giới hạn ở HTTP client connection pool, rate limiter hoặc cơ chế quota dùng chung. Không nên nhầm `flatMap(..., 16)` với giới hạn toàn cục cho mọi request.
+This limit is scoped per subscription. If 50 HTTP requests run the pipeline above concurrently and each request can open 16 branches, the total number of inventory calls can exceed 16. To enforce an instance-wide or system-wide limit, you need to add a bulkhead, limit the HTTP client connection pool, use a rate limiter, or use a shared quota mechanism. Do not confuse `flatMap(..., 16)` with a global limit across all requests.
 
-Nếu thứ tự đầu ra phải giống thứ tự đầu vào, có thể cân nhắc `flatMapSequential` với concurrency hữu hạn. Nếu cần chỉ một lời gọi phụ hoạt động tại một thời điểm, `concatMap` là lựa chọn rõ ràng hơn nhưng giảm thông lượng. Chọn toán tử theo yêu cầu thứ tự và khả năng của dịch vụ đích.
+If output order must match input order, `flatMapSequential` with bounded concurrency can be considered. If only one sub-call should be active at a time, `concatMap` is a clearer choice, though it reduces throughput. Choose the operator based on ordering requirements and the target service's capacity.
 
-## Backpressure điều tiết dữ liệu bên trong pipeline
+## Backpressure Throttles Data Inside the Pipeline
 
-Reactive Streams cho phép subscriber gọi `request(n)` để biểu đạt số phần tử sẵn sàng nhận. Demand đi ngược từ downstream lên upstream; dữ liệu đi từ upstream xuống downstream. Các toán tử Reactor phối hợp demand theo ngữ nghĩa riêng của chúng.
+Reactive Streams allows a subscriber to call `request(n)` to express the number of elements it is ready to receive. Demand flows backward from downstream to upstream; data flows from upstream to downstream. Reactor operators coordinate demand according to their own semantics.
 
-`limitRate(highTide)` điều chỉnh cách yêu cầu upstream thành các lô nhỏ hơn. Nó hữu ích khi muốn tránh chuyển một demand lớn thành một yêu cầu lớn duy nhất:
+`limitRate(highTide)` adjusts how upstream requests are made into smaller batches. It is useful when you want to avoid turning one large demand into a single huge request:
 
 ```java
 Flux<Record> records = recordRepository.streamAll()
@@ -144,15 +144,15 @@ Flux<Record> records = recordRepository.streamAll()
     .map(this::toRecordView);
 ```
 
-`limitRate(64)` điều tiết các đợt request upstream; nó không giới hạn tổng số record được phát ở mức 64, không giới hạn số request HTTP và không phải giới hạn tốc độ theo giây. Nếu downstream tiếp tục yêu cầu, toàn bộ nguồn hữu hạn vẫn có thể được đọc. Muốn giới hạn tổng số phần tử, dùng `take(n)`; muốn giới hạn số tác vụ phụ đang hoạt động, dùng concurrency; muốn giới hạn tốc độ bắt đầu request, dùng rate limiter.
+`limitRate(64)` throttles the batches of upstream requests; it does not limit the total number of emitted records to 64, does not limit the number of HTTP requests, and is not a per-second rate limit. If downstream continues requesting, the entire finite source can still be read. To limit the total number of elements, use `take(n)`; to limit the number of active sub-tasks, use concurrency; to limit the request start rate, use a rate limiter.
 
-Backpressure chỉ có tác dụng nếu nguồn có thể tuân thủ demand. Một `Flux.range` hoặc driver reactive có thể điều tiết phát dữ liệu theo request. Một callback API, thiết bị hoặc event bus push-based có thể tiếp tục phát bất kể subscriber đang yêu cầu bao nhiêu. Khi đó, adapter phải dùng cơ chế pause/resume, acknowledgement hoặc chính sách overflow.
+Backpressure is only effective if the source can honor demand. A `Flux.range` or reactive driver can throttle emission according to requests. A callback API, device, or push-based event bus may continue emitting regardless of how much the subscriber is requesting. In that case, the adapter must use pause/resume, acknowledgement, or an overflow policy.
 
-## Buffer phải hữu hạn và có chính sách overflow
+## Buffers Must Be Bounded and Have an Overflow Policy
 
-Buffer hấp thụ chênh lệch tốc độ trong thời gian ngắn. Nếu producer phát nhanh hơn consumer nhưng sự chênh lệch chỉ tạm thời, một hàng đợi hữu hạn có thể giúp pipeline tiếp tục. Nếu tốc độ đầu vào luôn cao hơn tốc độ xử lý, mọi buffer cuối cùng cũng đầy; tăng kích thước buffer chỉ trì hoãn thời điểm quá tải và làm tăng độ trễ/bộ nhớ.
+Buffers absorb short-term speed mismatches. If a producer emits faster than a consumer processes, but the mismatch is only temporary, a bounded queue can keep the pipeline moving. If the ingress rate is consistently higher than the processing rate, any buffer will eventually fill up; increasing the buffer size only delays overload and increases latency/memory usage.
 
-Với nguồn push, có thể chọn chiến lược backpressure theo ý nghĩa dữ liệu:
+With push sources, you can choose a backpressure strategy based on the semantics of the data:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -164,41 +164,41 @@ Flux<AuditEvent> auditEvents = hotAuditSource
     .onBackpressureBuffer(256);
 ```
 
-`onBackpressureLatest()` giữ giá trị mới nhất khi downstream chưa thể nhận, phù hợp với snapshot trạng thái mà giá trị cũ có thể thay thế. `onBackpressureBuffer(256)` đệm tối đa 256 phần tử; nếu buffer đầy, pipeline phát lỗi overflow. Với audit event hoặc giao dịch không được mất, lỗi overflow cần được quan sát và xử lý ở tầng nghiệp vụ, chẳng hạn dừng nhận message, retry có kiểm soát hoặc lưu vào hàng đợi bền vững.
+`onBackpressureLatest()` retains the latest value when downstream cannot receive yet, fitting status snapshots where old values can be superseded. `onBackpressureBuffer(256)` buffers at most 256 elements; if the buffer becomes full, the pipeline emits an overflow error. For audit events or transactions that must not be lost, overflow errors need to be observed and handled at the business layer, such as stopping message consumption, retrying with control, or persisting to a durable queue.
 
-Các toán tử `onBackpressure...` thường yêu cầu upstream phát tối đa theo cơ chế riêng của toán tử rồi quản lý phần tử ở phía buffer/drop/latest. Vì vậy, `onBackpressureBuffer` không làm producer chậm lại; nó tạo hàng đợi để hấp thụ chênh lệch trong giới hạn đã đặt. Nếu nguồn hỗ trợ pause/resume hoặc acknowledgement, điều tiết trực tiếp ở nguồn thường giúp tránh tạo thêm backlog trong bộ nhớ ứng dụng.
+The `onBackpressure...` operators typically request the maximum from upstream according to each operator's mechanism and then manage elements on the buffer/drop/latest side. Therefore, `onBackpressureBuffer` does not slow the producer down; it creates a queue to absorb mismatches within the configured bound. If the source supports pause/resume or acknowledgement, throttling directly at the source usually avoids building up extra backlog in application memory.
 
-Nếu nghiệp vụ cho phép bỏ sự kiện mới khi downstream không theo kịp, `onBackpressureDrop(...)` có thể ghi nhận phần tử bị bỏ. Không dùng `DROP` hoặc `LATEST` cho dữ liệu bắt buộc phải xử lý đầy đủ. Ngược lại, không dùng buffer không giới hạn cho nguồn dài hạn vì heap có thể tăng cho đến khi tiến trình gặp lỗi.
+If business requirements allow dropping new events when downstream cannot keep up, `onBackpressureDrop(...)` can record the dropped elements. Do not use `DROP` or `LATEST` for data that must be processed completely. Conversely, do not use an unbounded buffer for long-lived sources because the heap can grow until the process fails.
 
-| Chính sách | Hành vi | Dữ liệu phù hợp |
+| Policy | Behavior | Suitable data |
 |---|---|---|
-| Buffer hữu hạn, overflow thành lỗi | Giữ dữ liệu trong giới hạn; báo lỗi khi đầy | Sự kiện cần bảo toàn và có đường xử lý quá tải rõ ràng |
-| Drop phần tử mới | Bỏ sự kiện không thể nhận | Telemetry hoặc cập nhật có thể bỏ qua |
-| Latest | Chỉ giữ trạng thái mới nhất | Tiến độ, giá trị cảm biến hiện tại, snapshot |
-| Pause/resume hoặc acknowledgement | Điều tiết producer ở nguồn | Broker hoặc API có hỗ trợ flow control |
-| Ghi ra hàng đợi bền vững | Chuyển backlog sang storage/broker | Công việc cần được xử lý sau nhưng không thể giữ hết trong heap |
+| Bounded buffer, overflow as error | Holds data within limits; signals error when full | Events that must be preserved and have a clear overload-handling path |
+| Drop new elements | Discards events that cannot be received | Telemetry or updates that can be skipped |
+| Latest | Retains only the most recent state | Progress, current sensor readings, snapshots |
+| Pause/resume or acknowledgement | Throttles the producer at the source | Brokers or APIs that support flow control |
+| Write to durable queue | Moves backlog to storage/broker | Work that must be processed later but cannot all be held in heap |
 
-Buffer phải được đánh giá trên toàn tuyến. Một buffer 256 phần tử trong mỗi subscription có thể trở thành hàng chục nghìn phần tử khi có nhiều subscriber. Cần tính số queue đồng thời, kích thước payload trung bình và số tầng có buffer, không chỉ nhìn giới hạn của một toán tử.
+Buffers must be evaluated end-to-end across the entire path. A 256-element buffer per subscription can become tens of thousands of elements when there are many subscribers. You need to calculate the number of concurrent queues, average payload size, and number of buffered stages, rather than looking only at the limit of a single operator.
 
-## Rate limit, concurrency limit và bulkhead
+## Rate Limit, Concurrency Limit, and Bulkhead
 
-Ba cơ chế này thường cùng xuất hiện nhưng kiểm soát những đại lượng khác nhau:
+These three mechanisms often appear together but control different quantities:
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ |
+| Mechanism | What does it limit? | Example |
 |---|---|---|
-| Rate limit | Số thao tác bắt đầu trong một khoảng thời gian | Tối đa 100 request/giây cho mỗi API key |
-| Concurrency limit | Số thao tác đang hoạt động cùng lúc | Tối đa 20 truy vấn đang chạy đến dịch vụ tồn kho |
-| Bulkhead | Phần tài nguyên được dành riêng cho một nhóm công việc | Tách pool hoặc semaphore cho thanh toán và báo cáo |
+| Rate limit | Number of operations started within a time interval | At most 100 requests/second per API key |
+| Concurrency limit | Number of operations active at the same time | At most 20 running queries to the inventory service |
+| Bulkhead | Portion of resources dedicated to a group of work | Separate pools or semaphores for payments and reporting |
 
-Rate limit bảo vệ dịch vụ khỏi tốc độ request quá cao, nhưng không ngăn một request chậm giữ tài nguyên trong thời gian dài. Concurrency limit giữ số thao tác in-flight trong giới hạn, nhưng nếu mỗi thao tác rất ngắn thì tốc độ tổng vẫn có thể cao. Bulkhead cô lập nhóm tài nguyên để một dependency hoặc loại request không chiếm hết năng lực của phần còn lại.
+A rate limit protects a service from an excessively high request rate, but it does not prevent a slow request from holding resources for a long time. A concurrency limit keeps the number of in-flight operations within bounds, but if each operation is very short, the overall rate can still be high. A bulkhead isolates resource groups so that one dependency or request type cannot consume all capacity from the rest.
 
-Trong ứng dụng reactive, bulkhead nên được áp dụng ở ranh giới gọi dependency hoặc pool tài nguyên. Có thể dùng thư viện resilience có hỗ trợ reactive publisher, semaphore bulkhead hoặc giới hạn connection pool. Hãy kiểm tra adapter có thực sự trả lỗi khi không lấy được slot hay lại xếp hàng không giới hạn; một bulkhead có queue lớn vẫn có thể giữ quá nhiều request chờ.
+In a reactive application, a bulkhead should be applied at dependency-call boundaries or resource pools. You can use a resilience library with reactive publisher support, a semaphore bulkhead, or connection pool limits. Check whether the adapter actually returns an error when failing to acquire a slot or queues unboundedly instead; a bulkhead with a large queue can still hold too many waiting requests.
 
-Với các dependency khác nhau, đặt ngân sách riêng. Ví dụ, truy vấn hồ sơ có thể được phép 40 request đồng thời, còn dịch vụ thanh toán chỉ cho phép 8. Không nên dùng một concurrency limit lớn chung cho toàn bộ hệ thống nếu các dependency có năng lực và mức độ quan trọng khác nhau.
+For different dependencies, set separate budgets. For example, profile lookups might be allowed 40 concurrent requests, while the payment service allows only 8. Do not use a single large shared concurrency limit for the entire system if dependencies have different capacities and criticality levels.
 
-## Timeout, cancellation và circuit breaker
+## Timeouts, Cancellation, and Circuit Breakers
 
-Giới hạn tải cần kết hợp với thời gian chờ. Một request có thể chiếm slot concurrency quá lâu nếu dependency treo. Đặt timeout theo hợp đồng của từng dependency để kết thúc công việc không còn hữu ích:
+Load limits need to be combined with timeouts. A request can occupy a concurrency slot for too long if a dependency hangs. Set timeouts according to each dependency's contract to terminate work that is no longer useful:
 
 ```java
 import java.time.Duration;
@@ -208,33 +208,33 @@ Mono<PaymentStatus> status = paymentClient.lookup(paymentId)
     .timeout(Duration.ofSeconds(2));
 ```
 
-Khi timeout xảy ra, Reactor hủy subscription upstream và phát lỗi timeout. Adapter/client cần truyền cancellation đến request I/O thực tế để giải phóng connection hoặc tài nguyên sớm nhất có thể. Nếu thư viện blocking không hỗ trợ hủy, timeout ở pipeline có thể chỉ dừng việc chờ kết quả; thao tác vật lý vẫn chạy trên worker cho đến khi API tự kết thúc.
+When a timeout occurs, Reactor cancels the upstream subscription and emits a timeout error. The adapter/client needs to propagate cancellation to the actual I/O request to release the connection or resource as early as possible. If a blocking library does not support cancellation, a timeout in the pipeline may only stop waiting for the result; the physical operation continues running on a worker until the API finishes on its own.
 
-Retry phải có giới hạn và backoff. Retry ngay lập tức khi dependency đang quá tải có thể nhân số request và làm sự cố nặng hơn. Chỉ retry lỗi tạm thời, đặt deadline tổng, thêm jitter và bảo đảm thao tác có side effect là idempotent. Không retry cancellation do caller.
+Retries must have bounds and backoff. Retrying immediately when a dependency is overloaded can multiply request volume and worsen the incident. Only retry transient errors, set an overall deadline, add jitter, and ensure operations with side effects are idempotent. Do not retry cancellations triggered by the caller.
 
-Circuit breaker bổ sung một lớp bảo vệ: khi tỷ lệ lỗi hoặc thời gian chậm vượt ngưỡng, breaker tạm ngừng gọi dependency và trả lỗi/fallback ngay trong khoảng open. Sau thời gian chờ, breaker cho phép một số request thăm dò ở half-open để đánh giá dependency đã phục hồi chưa. Circuit breaker không thay thế timeout hoặc concurrency limit; nó giảm việc tiếp tục gửi request đến một dependency đang suy giảm.
+A circuit breaker adds another layer of protection: when the error rate or slow-call duration exceeds a threshold, the breaker temporarily stops calling the dependency and returns an error/fallback immediately during the open period. After a wait duration, the breaker allows a few probe requests in half-open state to evaluate whether the dependency has recovered. A circuit breaker does not replace timeouts or concurrency limits; it reduces continuing to send requests to a degraded dependency.
 
-Khi fallback, chọn dữ liệu có thể chấp nhận về độ mới và tính đúng đắn. Dữ liệu cache cũ có thể phù hợp với catalog nhưng không phù hợp với số dư thanh toán. Nếu không có fallback an toàn, trả lỗi rõ ràng thường tốt hơn trả một kết quả giả có thể gây sai nghiệp vụ.
+When falling back, choose data that is acceptable in terms of freshness and correctness. Stale cached data may be suitable for a catalog, but not for a payment balance. If there is no safe fallback, returning a clear error is usually better than returning a fake result that could cause business errors.
 
-## Load shedding và ưu tiên công việc
+## Load Shedding and Work Prioritization
 
-Khi hệ thống đã đạt ngưỡng, cố gắng xử lý mọi request thường làm giảm chất lượng cho tất cả người dùng. Load shedding chủ động loại bỏ một phần công việc để bảo vệ phần còn lại. Các lựa chọn thường gặp:
+When the system has reached its threshold, trying to process every request usually degrades quality for all users. Load shedding proactively discards part of the work to protect the rest. Common options:
 
-- Từ chối request mới ngay tại ingress bằng `429` hoặc `503`.
-- Bỏ telemetry hoặc cập nhật trạng thái trung gian khi dữ liệu mới đã thay thế dữ liệu cũ.
-- Giới hạn hoặc tạm dừng consumer đọc message khi downstream không theo kịp.
-- Ưu tiên giao dịch quan trọng và giảm tải tác vụ báo cáo, thống kê hoặc tác vụ nền.
-- Trả fallback đã được nghiệp vụ cho phép thay vì tiếp tục gọi dependency đang quá tải.
+- Reject new requests right at ingress with `429` or `503`.
+- Drop telemetry or intermediate state updates when newer data has already superseded older data.
+- Limit or pause message-reading consumers when downstream cannot keep up.
+- Prioritize critical transactions and shed reporting, analytics, or background tasks.
+- Return a business-approved fallback instead of continuing to call an overloaded dependency.
 
-Chính sách shedding phải dựa trên mức độ quan trọng của dữ liệu. Không được bỏ giao dịch, audit hoặc lệnh nghiệp vụ bắt buộc chỉ để giữ thông lượng. Với công việc cần xử lý đầy đủ nhưng không thể xử lý ngay, chuyển nó sang broker hoặc kho lưu trữ bền vững có giới hạn và cơ chế backpressure ở producer.
+The shedding policy must be based on data criticality. Do not drop transactions, audits, or mandatory business commands just to maintain throughput. For work that must be processed completely but cannot be processed immediately, move it to a bounded broker or durable storage with a backpressure mechanism at the producer.
 
-Trong hệ thống đa tenant, giới hạn toàn cục có thể khiến một tenant tải lớn chiếm hết năng lực. Cân nhắc quota theo tenant, user hoặc API key, đồng thời giữ một phần capacity cho công việc hệ thống và request ưu tiên. Fairness cần được kiểm tra trong điều kiện burst, không chỉ ở tải trung bình.
+In multi-tenant systems, a global limit can let one high-load tenant consume all capacity. Consider per-tenant, per-user, or per-API-key quotas, while reserving a portion of capacity for system work and priority requests. Fairness should be tested under burst conditions, not only under average load.
 
-## Không chuyển blocking sang event loop để xử lý quá tải
+## Do Not Move Blocking Work to the Event Loop to Handle Overload
 
-Một lỗi phổ biến là dùng WebFlux nhưng gọi JDBC/JPA hoặc SDK blocking trực tiếp trong controller hoặc `map`. Khi event loop bị chặn, nhiều kết nối cùng phụ thuộc vào event loop đó có thể bị trì hoãn. Việc tăng số request đồng thời lúc này chỉ làm hàng đợi lớn hơn.
+A common mistake is using WebFlux while calling JDBC/JPA or a blocking SDK directly inside a controller or `map`. When the event loop is blocked, many connections depending on that event loop can be delayed. Increasing the number of concurrent requests at this point only makes the queue larger.
 
-Nếu chưa thể thay thư viện blocking, trì hoãn và cô lập thao tác bằng `fromCallable` cùng `subscribeOn(Schedulers.boundedElastic())`:
+If a blocking library cannot be replaced yet, defer and isolate the operation using `fromCallable` together with `subscribeOn(Schedulers.boundedElastic())`:
 
 ```java
 import java.time.Duration;
@@ -248,31 +248,31 @@ Mono<LegacyRecord> loadLegacyRecord(String id) {
 }
 ```
 
-`boundedElastic` có giới hạn worker và hàng đợi, nhưng mỗi lời gọi blocking vẫn giữ một worker trong lúc chờ. Vì vậy, cần giới hạn concurrency trước khi đưa nhiều tác vụ vào pool và quan sát queue/rejection. Không dùng `Schedulers.parallel()` cho I/O blocking; pool này dành cho công việc CPU ngắn.
+`boundedElastic` has worker and queue limits, yet each blocking call still holds one worker while waiting. Therefore, you need to limit concurrency before submitting many tasks to the pool and monitor queues/rejections. Do not use `Schedulers.parallel()` for blocking I/O; this pool is intended for short CPU-bound work.
 
-## Quan sát tải và đặt ngưỡng bằng số liệu
+## Observing Load and Setting Thresholds with Metrics
 
-Một hệ thống chỉ có thể bảo vệ đúng nếu biết nó đang gần giới hạn nào. Theo dõi các metric tại ingress, pipeline và dependency:
+A system can only protect itself properly if it knows which limit it is approaching. Track metrics at ingress, in the pipeline, and at dependencies:
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Request in-flight | Có bao nhiêu request đang hoạt động ở từng route/tenant? |
-| Admission rejected | Bao nhiêu request bị từ chối và vì lý do nào? |
-| Queue depth và queue wait | Hàng đợi có tăng liên tục không; thời gian chờ là bao lâu? |
-| `flatMap`/bulkhead active | Có bao nhiêu lời gọi phụ đang hoạt động so với giới hạn? |
-| Buffer overflow/drop | Có sự kiện bị bỏ hoặc buffer đầy không? |
-| Connection pool pending/active | Dependency có đang chờ lấy connection không? |
-| Timeout và retry | Bao nhiêu request timeout; retry có làm tăng tải không? |
-| CPU, heap và GC | Nút thắt là CPU, bộ nhớ hay thời gian chờ? |
-| p50/p95/p99 latency | Người dùng có bị ảnh hưởng trước khi throughput giảm không? |
+| In-flight requests | How many requests are active per route/tenant? |
+| Admission rejected | How many requests are rejected and for what reason? |
+| Queue depth and queue wait | Is the queue growing continuously; how long is the wait time? |
+| `flatMap`/bulkhead active | How many sub-calls are active compared to the limit? |
+| Buffer overflow/drop | Are events being dropped or are buffers filling up? |
+| Connection pool pending/active | Are dependencies waiting to acquire connections? |
+| Timeouts and retries | How many requests are timing out; are retries increasing load? |
+| CPU, heap, and GC | Is the bottleneck CPU, memory, or wait time? |
+| p50/p95/p99 latency | Are users being affected before throughput drops? |
 
-Đặt cảnh báo theo xu hướng và ngưỡng vận hành, không chỉ theo CPU. Ví dụ, connection pool pending tăng cùng p99 có thể báo hiệu database bão hòa dù CPU của ứng dụng còn thấp. Queue depth tăng liên tục là dấu hiệu tốc độ đầu vào đang vượt tốc độ xử lý; tăng queue chỉ kéo dài thời gian trước khi hệ thống thất bại.
+Set alerts based on trends and operational thresholds, not just CPU. For example, rising connection pool pending counts alongside p99 latency can signal database saturation even while application CPU remains low. Continuously growing queue depth is a sign that the ingress rate is exceeding the processing rate; increasing the queue only prolongs the time before the system fails.
 
-Khi đặt giới hạn, bắt đầu từ capacity đo được của dependency và ngân sách latency. Chạy thử tải tăng dần, burst và tải kéo dài; quan sát thời điểm latency tăng mạnh, queue bắt đầu tích tụ và lỗi xuất hiện. Đặt admission/concurrency limit thấp hơn vùng bão hòa để giữ headroom cho biến động và tác vụ nội bộ.
+When setting limits, start from the measured capacity of dependencies and the latency budget. Run step-load, burst, and sustained-load tests; observe when latency spikes, queues start accumulating, and errors appear. Set admission/concurrency limits below the saturation region to keep headroom for fluctuations and internal tasks.
 
-## Kiểm thử demand và hành vi quá tải
+## Testing Demand and Overload Behavior
 
-Reactor Test cho phép xác nhận publisher chỉ phát theo demand đã yêu cầu. Ví dụ:
+Reactor Test allows verifying that a publisher emits only according to the requested demand. For example:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -288,36 +288,36 @@ StepVerifier.create(source, 0)
     .verifyComplete();
 ```
 
-Verifier bắt đầu với demand bằng không, yêu cầu hai phần tử rồi mới yêu cầu ba phần tử còn lại. Kiểm thử xác nhận nguồn tuân thủ demand tại ranh giới này. Với pipeline thực tế, có thể đặt `doOnRequest` để quan sát demand qua từng toán tử và xác nhận prefetch/concurrency không vượt ngân sách dự kiến.
+The verifier starts with zero demand, requests two elements, and then requests the remaining three elements. The test verifies that the source honors demand at this boundary. For real pipelines, you can place `doOnRequest` to observe demand across each operator and verify that prefetch/concurrency does not exceed the expected budget.
 
-Ngoài unit test, cần có kiểm thử tải và kiểm thử quá tải:
+In addition to unit tests, load tests and overload tests are needed:
 
-1. Tăng tốc độ đầu vào từng bước để xác định throughput ổn định và điểm bão hòa.
-2. Tạo burst ngắn để kiểm tra buffer có hấp thụ được mà không vượt giới hạn bộ nhớ không.
-3. Làm chậm hoặc ngắt dependency để kiểm tra timeout, circuit breaker, bulkhead và fallback.
-4. Giữ tải cao đủ lâu để xác nhận queue không tăng vô hạn và hệ thống phục hồi sau khi tải giảm.
-5. Hủy request ở giữa pipeline để xác nhận cancellation giải phóng connection, listener và slot concurrency.
-6. Chạy nhiều tenant cùng lúc để kiểm tra quota và fairness.
+1. Step up the ingress rate incrementally to identify stable throughput and the saturation point.
+2. Generate short bursts to verify whether buffers can absorb them without exceeding memory limits.
+3. Slow down or disconnect a dependency to verify timeouts, circuit breakers, bulkheads, and fallbacks.
+4. Sustain high load long enough to verify that queues do not grow unboundedly and the system recovers after load subsides.
+5. Cancel requests mid-pipeline to verify that cancellation releases connections, listeners, and concurrency slots.
+6. Run multiple tenants concurrently to verify quotas and fairness.
 
-Một test chỉ xác nhận `Flux` phát đúng giá trị không chứng minh hệ thống chịu tải tốt. Cần kiểm tra cả giới hạn số request, dung lượng queue, hành vi từ chối, tỷ lệ lỗi và khả năng phục hồi.
+A test that only verifies a `Flux` emits the right values does not prove the system handles load well. You also need to verify request limits, queue capacities, rejection behavior, error rates, and recovery capability.
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-- **Reactive đồng nghĩa tài nguyên không giới hạn:** non-blocking giúp dùng thread hiệu quả hơn, nhưng CPU, connection, heap và băng thông vẫn hữu hạn.
-- **Backpressure tự giới hạn số HTTP request:** demand điều tiết phần tử trong subscription; admission control mới quyết định nhận request mới.
-- **`limitRate(64)` giới hạn 64 phần tử mỗi giây:** nó chia demand thành các lô, không phải rate limiter.
-- **`flatMap(..., 16)` giới hạn toàn bộ ứng dụng ở 16 request:** giới hạn này thuộc một subscription; nhiều request bên ngoài có thể nhân số nhánh đang hoạt động.
-- **Buffer càng lớn càng an toàn:** buffer lớn chỉ trì hoãn overflow, tăng memory footprint và latency.
-- **`onBackpressureBuffer` luôn bảo toàn dữ liệu an toàn:** buffer hữu hạn vẫn có thể overflow; buffer không giới hạn có thể gây OOM.
-- **Timeout luôn dừng được I/O bên ngoài:** chỉ dừng vật lý nếu adapter/client hỗ trợ cancellation; blocking call có thể tiếp tục chạy.
-- **Retry giúp phục hồi mà không tạo thêm tải:** retry sai thời điểm có thể khuếch đại sự cố và tạo side effect trùng lặp.
-- **Circuit breaker thay thế mọi giới hạn khác:** breaker giảm gọi đến dependency đang lỗi, nhưng không thay admission control, timeout, bulkhead hoặc queue bound.
-- **CPU còn thấp nghĩa là hệ thống chưa quá tải:** database pool, queue, scheduler hoặc dịch vụ phụ có thể đã bão hòa trước CPU.
+- **Reactive means unlimited resources:** non-blocking uses threads more efficiently, but CPU, connections, heap, and bandwidth remain finite.
+- **Backpressure automatically limits the number of HTTP requests:** demand throttles elements within a subscription; admission control is what decides whether to accept new requests.
+- **`limitRate(64)` limits to 64 elements per second:** it splits demand into batches, not a rate limiter.
+- **`flatMap(..., 16)` limits the entire application to 16 requests:** this limit belongs to a single subscription; multiple external requests can multiply the number of active branches.
+- **Larger buffers are safer:** large buffers only delay overflow, increasing memory footprint and latency.
+- **`onBackpressureBuffer` always preserves data safely:** a bounded buffer can still overflow; an unbounded buffer can cause OOM.
+- **Timeouts always stop external I/O:** it only stops physically if the adapter/client supports cancellation; blocking calls can continue running.
+- **Retries help recovery without adding load:** mistimed retries can amplify an incident and create duplicate side effects.
+- **Circuit breakers replace all other limits:** a breaker reduces calls to a failing dependency, but does not replace admission control, timeouts, bulkheads, or queue bounds.
+- **Low CPU means the system is not overloaded:** database pools, queues, schedulers, or dependent services may already have saturated before CPU.
 
-## Quy trình thiết kế giới hạn tải
+## Load-Limiting Design Workflow
 
-Khi xây dựng một dịch vụ reactive, hãy liệt kê tài nguyên hữu hạn và xác định giới hạn ở từng ranh giới: số request được nhận, số lời gọi phụ đang hoạt động, số connection, kích thước buffer và thời gian chờ. Dùng admission control để từ chối sớm khi đã hết capacity; dùng demand và `limitRate` để điều tiết dữ liệu trong pipeline; dùng `flatMap` concurrency, bulkhead và pool limit để kiểm soát công việc in-flight.
+When building a reactive service, list all finite resources and define limits at each boundary: accepted requests, active sub-calls, connections, buffer sizes, and timeouts. Use admission control to reject early when capacity is exhausted; use demand and `limitRate` to throttle data inside the pipeline; use `flatMap` concurrency, bulkheads, and pool limits to control in-flight work.
 
-Tiếp theo, chọn chính sách overflow theo loại dữ liệu: giữ trong buffer hữu hạn, drop, latest, pause/resume hoặc lưu bền vững. Đặt timeout và cancellation để giải phóng tài nguyên khi công việc không còn hữu ích; thêm retry có giới hạn và circuit breaker để tránh khuếch đại lỗi. Với hệ thống đa tenant, phân bổ quota và giữ capacity cho request quan trọng.
+Next, choose an overflow policy according to the data type: hold in a bounded buffer, drop, latest, pause/resume, or persist durably. Set timeouts and cancellation to release resources when work is no longer useful; add bounded retries and circuit breakers to avoid amplifying errors. For multi-tenant systems, allocate quotas and reserve capacity for critical requests.
 
-Cuối cùng, quan sát queue, in-flight work, pool wait, overflow, timeout, retry, latency và rejection; kiểm thử cả tải ổn định, burst và dependency chậm. Một hệ thống reactive vững chắc không cố nhận mọi công việc bằng mọi giá. Nó kiểm soát lượng việc đang hoạt động, từ chối có chủ đích khi vượt năng lực và phục hồi khi tài nguyên trở lại trạng thái bình thường.
+Finally, monitor queues, in-flight work, pool waits, overflows, timeouts, retries, latency, and rejections; test under steady load, bursts, and slow dependencies. A resilient reactive system does not try to accept all work at any cost. It controls the amount of active work, rejects intentionally when capacity is exceeded, and recovers when resources return to normal.

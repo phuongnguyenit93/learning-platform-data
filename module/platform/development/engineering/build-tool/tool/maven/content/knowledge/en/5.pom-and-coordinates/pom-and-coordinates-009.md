@@ -1,20 +1,20 @@
-# Đọc một POM tối thiểu và xác định phần có thể kế thừa trong Maven
+# Reading a Minimal POM and Identifying Inheritable Parts in Maven
 
-## 1. Đọc POM theo ba câu hỏi: dự án nào, build ra gì, nhận cấu hình từ đâu?
+## 1. Reading a POM by Three Questions: Which Project, What It Builds, Where Configuration Comes From
 
-**POM (Project Object Model)** là tệp **pom.xml** mô tả danh tính và cấu hình một dự án Maven. Thay vì liệt kê tuần tự từng lệnh shell, POM khai báo dự án, dependencies, plugins và những điều kiện để Maven thực hiện build lifecycle.
+**POM (Project Object Model)** is the **pom.xml** file describing the identity and configuration of a Maven project. Rather than listing shell commands sequentially, the POM declares the project, dependencies, plugins, and conditions for Maven to execute the build lifecycle.
 
-Khi gặp một POM, hãy xác định:
+When encountering a POM, identify:
 
-1. **Danh tính (coordinates)**: bộ **groupId:artifactId:version** của chính dự án, kèm **packaging**.
-2. **Cấu hình của dự án**: dependencies, properties, build plugins và các thiết lập liên quan.
-3. **Nguồn cấu hình kế thừa**: Super POM có sẵn trong Maven, **parent POM** được khai báo trong **<parent>**, và những cấu hình chỉ được kích hoạt qua **profiles**.
+1. **Identity (coordinates)**: the **groupId:artifactId:version** triplet of the project itself, plus **packaging**.
+2. **Project configuration**: dependencies, properties, build plugins, and related settings.
+3. **Inherited configuration sources**: the Super POM built into Maven, the **parent POM** declared in **<parent>**, and configurations activated only via **profiles**.
 
-Hai POM trông ngắn như nhau có thể dẫn tới build khác nhau do parent, plugin management, Super POM và profiles đang hoạt động. Vì vậy, **đọc nguyên văn pom.xml** là bước đầu; để xác định giá trị cuối cùng Maven thực sự dùng, cần kiểm tra **effective POM**.
+Two POMs that look equally short can lead to different builds due to parent, plugin management, Super POM, and active profiles. Thus, **reading pom.xml verbatim** is the first step; to determine the final values Maven actually uses, inspect the **effective POM**.
 
-## 2. Một POM tối thiểu hợp lệ
+## 2. A Minimal Valid POM
 
-Ví dụ **pom.xml** độc lập:
+Standalone **pom.xml** example:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -28,108 +28,108 @@ Ví dụ **pom.xml** độc lập:
 </project>
 ~~~
 
-**Từng dòng có ý nghĩa gì?**
+**What does each line mean?**
 
-| Thành phần | Giá trị trong ví dụ | Vai trò |
+| Component | Value in Example | Role |
 | --- | --- | --- |
-| **<project>** | Phần tử XML gốc | Bao toàn bộ mô hình Maven project; namespace và schema chỉ cách biểu diễn POM |
-| **<modelVersion>** | **4.0.0** | Phiên bản mô hình POM XML; **khác** phiên bản ứng dụng và phiên bản Maven cài trên máy |
-| **<groupId>** | **com.example.learning** | Nhóm/namespace sở hữu artifact; thường theo quy ước domain đảo chiều |
-| **<artifactId>** | **pom-reading-demo** | Danh tính riêng của thành phần trong group |
-| **<version>** | **1.0.0** | Phiên bản của artifact này |
-| **<packaging>** (không khai báo) | Mặc định **jar** | Kiểu đóng gói và các default lifecycle bindings của dự án |
+| **<project>** | Root XML element | Encloses the entire Maven project model; namespace and schema specify how the POM is represented |
+| **<modelVersion>** | **4.0.0** | POM XML model version; **distinct from** application version and installed Maven version |
+| **<groupId>** | **com.example.learning** | Group/namespace owning the artifact; usually follows reverse-domain convention |
+| **<artifactId>** | **pom-reading-demo** | Specific identity of the component within the group |
+| **<version>** | **1.0.0** | Version of this artifact |
+| **<packaging>** (undeclared) | Defaults to **jar** | Packaging type and default lifecycle bindings of the project |
 
-Tọa độ Maven của dự án là:
+The project's Maven coordinates are:
 
 ~~~text
 com.example.learning:pom-reading-demo:1.0.0
 ~~~
 
-Nếu sử dụng **packaging=jar** với quy ước tên mặc định, đầu ra sau khi chạy pha package thường là **target/pom-reading-demo-1.0.0.jar**. Tuy nhiên, **POM tối thiểu hợp lệ không chứng minh một chương trình Java 17 bất kỳ sẽ biên dịch thành công**: bản plugin compiler mặc định theo Maven có thể không phù hợp nếu dự án không cấu hình mức Java cần dùng. Cần cấu hình compiler và plugin versions cho nhu cầu thực tế.
+When using **packaging=jar** with default naming conventions, the output after running the package phase is usually **target/pom-reading-demo-1.0.0.jar**. However, **a minimal valid POM does not prove that any arbitrary Java 17 program will compile successfully**: Maven's default compiler plugin version may be unsuitable if the project does not configure the required Java level. Configure compiler and plugin versions for real needs.
 
-**Không nhầm lẫn:**
+**Do not confuse:**
 
-- **modelVersion=4.0.0**: phiên bản cấu trúc POM, không có nghĩa đang dùng Maven **4.0.0**.
-- **version=1.0.0**: phiên bản artifact, không phải phiên bản JDK hay plugin.
-- **artifactId** khác tên thư mục Java package. Một dự án có thể dùng **com.example.learning** làm groupId nhưng code Java nằm trong package khác; dù vậy, nên chọn quy ước nhất quán.
-- **<name>** là tên hiển thị tùy chọn, không thay thế **artifactId** trong tọa độ.
-- Maven dùng **groupId, artifactId, version** để định danh artifact; trong POM có parent, **groupId** và **version** có thể được kế thừa và không cần nhắc lại trong child.
+- **modelVersion=4.0.0**: POM structure version, does not mean Maven **4.0.0** is in use.
+- **version=1.0.0**: artifact version, not the JDK or plugin version.
+- **artifactId** differs from Java package directory names. A project can use **com.example.learning** as groupId while Java code lives in another package; nevertheless, choosing a consistent convention is recommended.
+- **<name>** is an optional display name and does not replace **artifactId** in coordinates.
+- Maven uses **groupId, artifactId, version** to identify an artifact; in a POM with a parent, **groupId** and **version** can be inherited and omitted in the child.
 
-## 3. Những thứ POM tối thiểu không viết ra vẫn có tác dụng
+## 3. What a Minimal POM Leaves Unwritten Yet Still Takes Effect
 
-Maven có một **Super POM** chứa các mặc định cơ bản. Maven cũng áp dụng các mặc định theo **packaging**, lifecycle và phiên bản các plugin được chọn. Vì vậy, POM không liệt kê **src/main/java**, **src/test/java** hoặc thư mục build **target** vẫn có thể dùng cấu trúc dự án Java chuẩn.
+Maven has a **Super POM** containing baseline defaults. Maven also applies defaults based on **packaging**, lifecycle, and selected plugin versions. Therefore, a POM that does not list **src/main/java**, **src/test/java**, or the **target** build directory can still use the standard Java project layout.
 
-Các mặc định thường gặp:
+Common defaults:
 
-- **packaging** mặc định là **jar** nếu không có khai báo khác.
-- Thư mục nguồn sản phẩm: **src/main/java**; kiểm thử: **src/test/java**.
-- Tài nguyên tương ứng: **src/main/resources**, **src/test/resources**.
-- Đầu ra build thường nằm dưới **target/**.
-- Repository mặc định bao gồm Maven Central trừ khi settings/repository policy thay đổi.
-- Lifecycle cho **jar** thường ràng buộc các compiler/resource/test/jar plugin goals cần thiết.
+- **packaging** defaults to **jar** unless declared otherwise.
+- Production source directory: **src/main/java**; tests: **src/test/java**.
+- Corresponding resources: **src/main/resources**, **src/test/resources**.
+- Build outputs normally live under **target/**.
+- Default repositories include Maven Central unless settings/repository policies change.
+- The lifecycle for **jar** typically binds the necessary compiler/resource/test/jar plugin goals.
 
-Một POM thiếu **<build>** không có nghĩa không có quá trình build. Ngược lại, một POM có **<build>** cũng không đương nhiên chạy mọi plugin được liệt kê trong **<pluginManagement>**.
+A POM lacking **<build>** does not mean there is no build process. Conversely, a POM having **<build>** does not automatically execute every plugin listed in **<pluginManagement>**.
 
-**Effective POM** là mô hình Maven đã tính toán sau khi hợp nhất POM hiện tại, parent, Super POM, cấu hình defaults và ảnh hưởng của các profiles đang active. File này thường dài hơn POM nguồn rất nhiều.
+**Effective POM** is the Maven model computed after merging the current POM, parent, Super POM, default configurations, and the effects of active profiles. This file is usually much longer than the source POM.
 
-## 4. Ba lớp cần phân biệt: Super POM, parent POM, POM con
+## 4. Three Layers to Distinguish: Super POM, Parent POM, Child POM
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~text
-Super POM (mặc định chung của Maven)
+Super POM (Maven's common defaults)
              |
              v
-Parent POM của tổ chức/dự án (nếu được khai báo)
+Organization/Project Parent POM (if declared)
              |
              v
-Child POM (cấu hình riêng và những giá trị ghi đè)
+Child POM (specific config and overridden values)
              |
              v
-Effective POM của child (kết quả Maven tính ra)
+Child's Effective POM (result computed by Maven)
 ~~~
 
-- **Super POM**: được Maven áp dụng cho mô hình dự án; người viết không cần khai báo **<parent>** trỏ về Super POM.
-- **Parent POM**: một Maven project có **packaging=pom**, khai báo qua thẻ **<parent>** trong POM con. Nó tập trung những quy tắc/phiên bản chung và những giá trị có thể được kế thừa.
-- **Child POM**: mô tả một artifact cụ thể; có thể nhận **groupId/version**, properties và những cấu hình thích hợp từ parent, rồi bổ sung/ghi đè phần riêng.
-- **Effective POM**: kết quả Maven dùng sau khi xử lý các lớp cấu hình liên quan; đây là công cụ kiểm chứng quan trọng nhất khi câu hỏi là “con thực sự nhận gì?”.
+- **Super POM**: applied by Maven to the project model; authors do not need to declare **<parent>** pointing to the Super POM.
+- **Parent POM**: a Maven project with **packaging=pom**, declared via the **<parent>** tag in a child POM. It centralizes shared rules/versions and inheritable values.
+- **Child POM**: describes a specific artifact; can receive **groupId/version**, properties, and suitable configurations from the parent, then add/override its own parts.
+- **Effective POM**: the result Maven uses after processing relevant configuration layers; this is the most important verification tool when asking "what does the child actually receive?".
 
-Đừng suy ra một child chỉ từ tên thư mục nằm bên dưới parent. Quan hệ kế thừa được xác định bằng **<parent>** và tọa độ của parent, không phải chỉ bằng cấu trúc filesystem.
+Do not infer a child merely from a directory sitting beneath a parent. Inheritance is determined by **<parent>** and the parent's coordinates, not simply by filesystem layout.
 
-## 5. Những phần được kế thừa và những phần không được kế thừa
+## 5. What Is Inherited and What Is Not Inherited
 
-Các nhóm giá trị trong POM thường được phân loại như sau:
+POM configuration groups are generally categorized as follows:
 
-| Thẻ/nhóm cấu hình | Child có kế thừa? | Cách hiểu khi đọc |
+| Tag/Config Group | Does Child Inherit? | How to Interpret When Reading |
 | --- | --- | --- |
-| **groupId** | **Có**, nếu child không khai báo | Tọa độ groupId của child có thể đến từ parent |
-| **version** | **Có**, nếu child không khai báo | Phiên bản artifact của child có thể bằng version parent |
-| **artifactId** | **Không** | Child phải có artifactId riêng; artifactId của parent trong **<parent>** dùng để tìm parent |
-| **name** | **Không** theo quy tắc kế thừa thông thường | Có thể khai báo tên hiển thị riêng cho child |
-| **packaging** | Không tự kế thừa packaging của parent; child mặc định **jar** khi không khai báo | Parent thường **pom**, child thường **jar/war** |
-| **properties** | **Có** | Child có thể dùng hoặc ghi đè các key properties |
-| **dependencyManagement** | **Có** | Child nhận quy tắc quản lý phiên bản/scope cho dependencies được dùng |
-| **dependencies** | **Có**, hợp nhất theo quy tắc Maven | Dependency trực tiếp trong parent có thể áp dụng cho child |
-| **build / plugins / pluginManagement** | **Có** theo quy tắc hợp nhất, kế thừa của từng plugin/execution | Child có thể nhận cấu hình/version; cờ **<inherited>false</inherited>** có thể ngăn một số phần truyền xuống |
-| **repositories / pluginRepositories** | **Có** | Có thể ảnh hưởng nơi Maven phân giải artifact/plugin |
-| **reporting** | **Có** theo quy tắc hợp nhất | Các báo cáo/site configuration có thể truyền xuống |
-| **description, url, licenses, developers, scm...** | Nhiều phần **có** | Metadata có thể được thừa hưởng và đôi khi được điều chỉnh URL tương đối |
-| **profiles** | **Định nghĩa profile không tự kế thừa**; tác động của profile đang active từ parent có thể được áp dụng | Cần xem active profiles, không chỉ tìm cùng tên profile trong child |
-| **modules** | **Không tạo quan hệ kế thừa** | Đây là tập đường dẫn các dự án được gom vào reactor build; xem mục aggregation |
+| **groupId** | **Yes**, if child omits it | Child's groupId coordinate can come from the parent |
+| **version** | **Yes**, if child omits it | Child's artifact version can equal parent's version |
+| **artifactId** | **No** | Child must have its own artifactId; parent's artifactId inside **<parent>** locates the parent |
+| **name** | **No** under normal inheritance rules | A separate display name can be declared for the child |
+| **packaging** | Does not inherit parent's packaging; child defaults to **jar** if omitted | Parent is usually **pom**, child is usually **jar/war** |
+| **properties** | **Yes** | Child can use or override property keys |
+| **dependencyManagement** | **Yes** | Child receives version/scope management rules for used dependencies |
+| **dependencies** | **Yes**, merged per Maven rules | Direct dependencies in parent can apply to the child |
+| **build / plugins / pluginManagement** | **Yes** per merge/inheritance rules of each plugin/execution | Child can receive config/versions; **<inherited>false</inherited>** flag can prevent propagation |
+| **repositories / pluginRepositories** | **Yes** | Can affect where Maven resolves artifacts/plugins |
+| **reporting** | **Yes** per merge rules | Reporting/site configurations can propagate downward |
+| **description, url, licenses, developers, scm...** | Many parts **yes** | Metadata can be inherited and sometimes adjusted for relative URLs |
+| **profiles** | **Profile definitions themselves are not inherited**; effects of active parent profiles can apply | Inspect active profiles rather than just looking for the same profile name in the child |
+| **modules** | **Does not create inheritance** | A list of project paths included in the reactor build; see aggregation |
 
-Bảng là quy tắc thực hành để đọc **POM mô hình Maven 4.0.0**, không phải lời cam kết rằng mọi child đều nhận nguyên xi từng XML node. Với danh sách, plugin execution hay các XML configuration lồng nhau, Maven có quy tắc merge và override; một số plugin/execution có thể tắt kế thừa.
+The table is a practical guide for reading **Maven 4.0.0 POM models**, not a promise that every child receives every XML node verbatim. For lists, plugin executions, or nested XML configurations, Maven applies merge and override rules; certain plugins/executions can disable inheritance.
 
-**Điểm then chốt:** thẻ **<parent>** quyết định nguồn kế thừa; thẻ **<modules>** phục vụ gom project khi build. Chúng thường xuất hiện cùng lúc nhưng là hai khái niệm khác nhau.
+**Key point:** the **<parent>** tag determines the inheritance source; the **<modules>** tag aggregates projects for building. They often appear together, yet are two distinct concepts.
 
-## 6. Đọc một bộ parent/child POM hoạt động được
+## 6. Reading a Working Parent/Child POM Set
 
-Ví dụ dưới đây dùng **Maven 3.9+** và **JDK 17+**. Mục tiêu là khóa cấu hình Java và phiên bản test/plugin ở parent, còn child tự khai báo artifact và những dependencies thực sự cần dùng.
+The example below uses **Maven 3.9+** and **JDK 17+**. The goal is to lock Java configuration and test/plugin versions in the parent, while the child declares its own artifact and the dependencies it actually uses.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 sample-workspace/
-├── pom.xml                         # parent POM và aggregator
+├── pom.xml                         # parent POM and aggregator
 └── lesson-core/
     ├── pom.xml                     # child POM
     └── src/
@@ -197,15 +197,15 @@ sample-workspace/
 </project>
 ~~~
 
-**Đọc parent từ trên xuống:**
+**Reading the parent top to bottom:**
 
-- **com.example.learning:sample-parent:1.0.0** định danh artifact POM cha. **packaging=pom** nghĩa parent không tự đóng gói một JAR sản phẩm như module Java.
-- **<modules><module>lesson-core</module></modules>** khiến lệnh Maven chạy ở thư mục gốc có thể build module **lesson-core** trong reactor. Nó là **aggregation**.
-- **maven.compiler.release=17** và encoding UTF-8 là properties mà child có thể nhận. Khi compiler plugin được kích hoạt bởi lifecycle phù hợp, nó có thể sử dụng property **maven.compiler.release**.
-- **dependencyManagement** đặt quy tắc cho JUnit Jupiter **5.11.4** với **scope=test**. Đây chưa phải lệnh thêm JUnit làm dependency trực tiếp cho mọi child.
-- **pluginManagement** đặt phiên bản các plugin compiler, Surefire, JAR. Các plugin thuộc default lifecycle của **packaging=jar** sẽ được hưởng cấu hình quản lý tương ứng; plugin khác chỉ được quản lý phiên bản khi được khai báo/kích hoạt đúng cách.
+- **com.example.learning:sample-parent:1.0.0** identifies the parent POM artifact. **packaging=pom** means the parent does not package a product JAR like a Java module.
+- **<modules><module>lesson-core</module></modules>** allows Maven commands run at the root directory to build **lesson-core** in the reactor. This is **aggregation**.
+- **maven.compiler.release=17** and UTF-8 encoding are properties that the child can receive. When the compiler plugin is triggered by the matching lifecycle, it can use **maven.compiler.release**.
+- **dependencyManagement** sets the rule for JUnit Jupiter **5.11.4** with **scope=test**. This does not yet add JUnit as a direct dependency to every child.
+- **pluginManagement** sets versions for compiler, Surefire, and JAR plugins. Plugins belonging to the **packaging=jar** default lifecycle benefit from the corresponding managed config; other plugins only have their versions managed when properly declared/activated.
 
-Trong parent không có **<dependencies>** nên ví dụ không ép mọi child phải mang JUnit. Điều đó quan trọng nếu sau này có nhiều module, một số module không có test JUnit.
+The parent has no **<dependencies>**, so the example does not force every child to pull in JUnit. That matters when later modules include some that have no JUnit tests.
 
 ### 6.2. Child POM: sample-workspace/lesson-core/pom.xml
 
@@ -233,33 +233,33 @@ Trong parent không có **<dependencies>** nên ví dụ không ép mọi child 
 </project>
 ~~~
 
-**Giải thích từng điểm quan trọng:**
+**Explaining each key point:**
 
-1. **<parent>** chỉ đến **com.example.learning:sample-parent:1.0.0**. Đây là *tọa độ parent*, không phải tọa độ của child.
-2. Child có **<artifactId>lesson-core</artifactId>**. Đây là artifactId **của chính child**, bắt buộc không thừa hưởng artifactId parent.
-3. Child không khai báo **<groupId>** và **<version>** trực tiếp, nên nhận lần lượt **com.example.learning** và **1.0.0** từ parent.
-4. Child không ghi **<packaging>**, nên dùng default **jar**; nó không tự biến thành **pom** chỉ vì parent đóng gói kiểu pom.
-5. Child khai báo JUnit trong **<dependencies>** mà không ghi version/scope. Bản khai báo **dependencyManagement** ở parent cung cấp **version=5.11.4** và **scope=test** phù hợp.
-6. Các plugin compiler, Surefire và JAR được quản lý phiên bản ở parent. Default lifecycle của kiểu **jar** tham chiếu các plugin tương ứng để biên dịch, chạy test và đóng gói.
-7. Child thừa hưởng property **maven.compiler.release=17**, dù không lặp lại cấu hình Java trong POM của mình.
+1. **<parent>** points to **com.example.learning:sample-parent:1.0.0**. These are the *parent's coordinates*, not the child's coordinates.
+2. The child has **<artifactId>lesson-core</artifactId>**. This is the child's **own** artifactId and must not inherit the parent's artifactId.
+3. The child does not declare **<groupId>** and **<version>** directly, so it inherits **com.example.learning** and **1.0.0** respectively from the parent.
+4. The child does not specify **<packaging>**, so it uses default **jar**; it does not turn into **pom** just because the parent uses pom packaging.
+5. The child declares JUnit in **<dependencies>** without version/scope. The **dependencyManagement** entry in the parent supplies **version=5.11.4** and **scope=test**.
+6. The compiler, Surefire, and JAR plugins have their versions managed in the parent. The **jar** default lifecycle references those plugins to compile, run tests, and package.
+7. The child inherits the **maven.compiler.release=17** property without repeating Java configuration in its own POM.
 
-Vì thế, **tọa độ cuối cùng của child** là:
+Therefore, the **final coordinates of the child** are:
 
 ~~~text
 com.example.learning:lesson-core:1.0.0
 ~~~
 
-Còn **tọa độ parent** vẫn là:
+While the **parent coordinates** remain:
 
 ~~~text
 com.example.learning:sample-parent:1.0.0
 ~~~
 
-Hai artifact khác nhau, dù cùng groupId và version.
+Two distinct artifacts, despite sharing groupId and version.
 
-### 6.3. Mã Java 17 và kiểm thử minh họa
+### 6.3. Java 17 Code and Illustrative Test
 
-Tạo **lesson-core/src/main/java/com/example/lesson/App.java**:
+Create **lesson-core/src/main/java/com/example/lesson/App.java**:
 
 ~~~java
 package com.example.lesson;
@@ -278,7 +278,7 @@ public final class App {
 }
 ~~~
 
-Tạo **lesson-core/src/test/java/com/example/lesson/AppTest.java**:
+Create **lesson-core/src/test/java/com/example/lesson/AppTest.java**:
 
 ~~~java
 package com.example.lesson;
@@ -294,44 +294,44 @@ class AppTest {
 }
 ~~~
 
-Mã trên biên dịch với Java 17 khi dependencies/plugins được Maven phân giải thành công. **App.java** không import JUnit; **AppTest.java** có JUnit nhờ dependency của child và management từ parent.
+The code above compiles with Java 17 once dependencies/plugins are successfully resolved by Maven. **App.java** does not import JUnit; **AppTest.java** has JUnit thanks to the child's dependency and the parent's management.
 
-Từ thư mục **sample-workspace/** chạy:
+From **sample-workspace/**, run:
 
 ~~~bash
 mvn -version
 mvn clean verify
 ~~~
 
-Lệnh này xử lý **sample-parent** rồi **lesson-core** trong reactor. Với các file và cấu hình đã nêu, Surefire chạy **1 test JUnit** và có **0 failures, 0 errors**; text log có thể thay đổi theo Maven/JDK/platform.
+This command processes **sample-parent** and then **lesson-core** in the reactor. With the files and configuration shown, Surefire runs **1 JUnit test** with **0 failures, 0 errors**; log text can vary by Maven/JDK/platform.
 
-Chạy class sản phẩm từ thư mục gốc:
+Run the production class from the root directory:
 
 ~~~bash
 java -cp lesson-core/target/classes com.example.lesson.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 POM inheritance works
 ~~~
 
-Kiểm tra JAR vừa đóng gói:
+Inspect the packaged JAR:
 
 ~~~bash
 jar tf lesson-core/target/lesson-core-1.0.0.jar
 ~~~
 
-Trong danh sách sẽ có **com/example/lesson/App.class**; JAR sản phẩm mặc định **không** chứa **AppTest.class** hoặc các thư viện test JUnit. Không dùng **java -jar** ở đây vì ví dụ chưa đặt **Main-Class** trong manifest. Với ví dụ này, **java -cp** là cách chạy được chỉ rõ.
+The listing will contain **com/example/lesson/App.class**; the production JAR by default **does not** contain **AppTest.class** or JUnit test libraries. Do not use **java -jar** here because the example has not set **Main-Class** in the manifest. For this example, **java -cp** is the explicitly supported way to run it.
 
-**Kết quả cần rút ra:** child kế thừa phần cấu hình có thể dùng chung, nhưng tự giữ tên artifact, dependency trực tiếp và mã nguồn riêng.
+**Takeaway:** the child inherits shareable configuration while keeping its own artifact name, direct dependencies, and source code.
 
-## 7. Bẫy quan trọng: dependencyManagement không tự thêm dependency
+## 7. Key Trap: dependencyManagement Does Not Automatically Add Dependencies
 
-Hai đoạn XML trông gần giống nhau nhưng tác dụng khác hẳn.
+Two XML snippets look similar yet have completely different effects.
 
-**Parent quản lý phiên bản (không tự thêm dependency cho child):**
+**Parent manages versions (does not automatically add the dependency to children):**
 
 ~~~xml
 <dependencyManagement>
@@ -346,7 +346,7 @@ Hai đoạn XML trông gần giống nhau nhưng tác dụng khác hẳn.
 </dependencyManagement>
 ~~~
 
-**Child chủ động sử dụng dependency đã được quản lý:**
+**Child actively uses the managed dependency:**
 
 ~~~xml
 <dependencies>
@@ -357,27 +357,27 @@ Hai đoạn XML trông gần giống nhau nhưng tác dụng khác hẳn.
 </dependencies>
 ~~~
 
-Chỉ khi child khai báo dependency (hoặc gặp nó theo đường dependency phù hợp), các quy tắc trong dependencyManagement mới có cơ hội tác động. **dependencyManagement** không tương đương một lời khai báo “hãy thêm JUnit vào classpath của mọi child”.
+Only when a child declares the dependency (or encounters it via an applicable dependency path) do the rules in dependencyManagement have an opportunity to take effect. **dependencyManagement** is not equivalent to saying "add JUnit to every child's classpath".
 
-Ngược lại, nếu parent đặt JUnit trực tiếp trong **<dependencies>**, cấu hình đó có thể được kế thừa làm dependency của child. Điều này đôi khi cần thiết, nhưng thường không phù hợp nếu các child khác nhau cần các bộ thư viện riêng.
+Conversely, if the parent places JUnit directly inside **<dependencies>**, that entry can be inherited as a dependency of the child. This is occasionally desired, though usually unsuitable when different children need distinct library sets.
 
-| Vị trí khai báo | Child nhận gì? | Hệ quả |
+| Declaration Site | What Does Child Receive? | Consequence |
 | --- | --- | --- |
-| Parent **dependencies** | Dependency được kế thừa theo quy tắc hợp nhất | Có thể xuất hiện trong cây dependency của child dù child không khai báo lại |
-| Parent **dependencyManagement** | Quy tắc về version/scope/exclusion v.v. | Child vẫn chọn dependency nào muốn dùng |
-| Child **dependencies** | Dependency trực tiếp của child | Có thể bỏ version khi đã được quản lý hợp lệ |
-| Child **dependencyManagement** | Quy tắc riêng, có thể ghi đè management kế thừa | Dùng khi child cần điều chỉnh chính sách version trong phạm vi của nó |
+| Parent **dependencies** | Dependency inherited per merge rules | Can appear in child's dependency tree even if child omits it |
+| Parent **dependencyManagement** | Rules for version/scope/exclusions, etc. | Child still chooses which dependencies to use |
+| Child **dependencies** | Child's direct dependency | Can omit version when properly managed |
+| Child **dependencyManagement** | Local rules, can override inherited management | Used when child needs to adjust version policy within its scope |
 
-**Lưu ý:** **scope=import** của dependency loại **pom** bên trong dependencyManagement dùng để nhập tập managed dependencies (BOM); đó là *dependency management import*, không phải inheritance từ một **<parent>** khác. Một child chỉ có một parent POM trực tiếp, trong khi có thể nhập nhiều BOM nếu mô hình/cấu hình hợp lệ. BOM import cũng không tự cho child kế thừa pluginManagement, modules hoặc properties tùy ý của BOM.
+**Note:** **scope=import** on a **pom**-type dependency inside dependencyManagement imports a set of managed dependencies (BOM); that is *dependency management import*, not inheritance from a second **<parent>**. A child can have only one direct parent POM, whereas it can import multiple BOMs if model/config permits. A BOM import also does not let the child arbitrarily inherit pluginManagement, modules, or properties from the BOM.
 
-## 8. Bẫy tương tự: pluginManagement không đồng nghĩa kích hoạt plugin
+## 8. Similar Trap: pluginManagement Does Not Mean Activating a Plugin
 
-Maven phân biệt:
+Maven distinguishes:
 
-- **<build><plugins>**: danh sách plugin được khai báo cho bản build; execution/configuration có thể được kế thừa, trừ trường hợp tắt kế thừa.
-- **<build><pluginManagement>**: nơi quản lý phiên bản/cấu hình plugin để áp dụng khi plugin thực sự tham gia build. Nó không tự ép mọi plugin lạ phải chạy chỉ vì đã được nhắc trong management.
+- **<build><plugins>**: list of plugins declared for the build; executions/configurations can be inherited unless inheritance is disabled.
+- **<build><pluginManagement>**: place to manage plugin versions/configurations to apply when a plugin actually participates in the build. It does not force arbitrary plugins to run merely by mentioning them in management.
 
-Ví dụ parent chỉ quản lý phiên bản:
+Example where parent only manages the version:
 
 ~~~xml
 <build>
@@ -393,7 +393,7 @@ Ví dụ parent chỉ quản lý phiên bản:
 </build>
 ~~~
 
-**Chỉ có đoạn trên, không có nghĩa Checkstyle tự chạy tại pha verify.** Để đưa plugin đó vào một lifecycle phase, child cần khai báo plugin và execution tương ứng:
+**With only the snippet above, Checkstyle does not automatically run at the verify phase.** To attach that plugin to a lifecycle phase, the child must declare the plugin and its execution:
 
 ~~~xml
 <build>
@@ -415,15 +415,15 @@ Ví dụ parent chỉ quản lý phiên bản:
 </build>
 ~~~
 
-Hai đoạn XML này minh họa **cấu hình bổ sung** cho parent và child tương ứng, không phải một chương trình Java. Plugin có thể được tải khi mục tiêu được chạy, và phần goal **check** có thể cần thêm Checkstyle rules/configuration hợp lệ trong dự án thực tế.
+These two XML snippets illustrate **additional configuration** for the parent and child respectively, not a Java program. The plugin may be downloaded when the goal runs, and the **check** goal may require valid Checkstyle rules/configuration in a real project.
 
-Riêng các plugin như compiler, Surefire và JAR trong ví dụ **lesson-core** được **default lifecycle của packaging=jar** ràng buộc, nên management ở parent có thể tác động tới những plugin đang được lifecycle sử dụng dù child không liệt kê thủ công mọi plugin đó. Đây là lý do phải phân biệt **default binding** với **kích hoạt một plugin tùy ý**.
+Specifically, plugins like compiler, Surefire, and JAR in the **lesson-core** example are bound by **the default lifecycle of packaging=jar**, so management in the parent affects those lifecycle-bound plugins even if the child does not manually list each one. This is why you must distinguish **default binding** from **activating an arbitrary plugin**.
 
-Nếu một plugin của parent không nên đi xuống child, có thể đặt **<inherited>false</inherited>** cho plugin hoặc execution phù hợp. Cấu hình plugin lồng nhau có quy tắc merge/override riêng; không được giả định mọi danh sách XML chỉ đơn giản nối tiếp nhau.
+If a parent plugin should not propagate down to children, set **<inherited>false</inherited>** on the appropriate plugin or execution. Nested plugin configurations follow their own merge/override rules; do not assume all XML lists simply concatenate.
 
-## 9. Kế thừa khác với aggregation: <parent> và <modules>
+## 9. Inheritance Differs from Aggregation: <parent> and <modules>
 
-Giả sử POM gốc chứa:
+Suppose the root POM contains:
 
 ~~~xml
 <packaging>pom</packaging>
@@ -433,39 +433,39 @@ Giả sử POM gốc chứa:
 </modules>
 ~~~
 
-Đây là **aggregation**: Maven reactor xây dựng các module được chỉ ra trong cùng một phiên build và có thể sắp xếp chúng theo quan hệ dependency. Nó **không tự tạo quan hệ kế thừa** cho từng module.
+This is **aggregation**: the Maven reactor builds the specified modules in one build session and can order them by dependency relationships. It **does not automatically create inheritance** for each module.
 
-Phân biệt:
+Distinction:
 
-| Kiểu quan hệ | Được khai báo ở đâu? | Mục đích |
+| Relationship Type | Where Declared? | Purpose |
 | --- | --- | --- |
-| **Inheritance** | Child có **<parent>...</parent>** | Child nhận những cấu hình có thể kế thừa từ parent |
-| **Aggregation** | Aggregator có **<modules><module>...</module></modules>** | Gộp các dự án vào cùng Maven reactor build |
-| **Dependency** | Project có **<dependencies>** | Một artifact cần dùng API hoặc runtime artifact khác |
+| **Inheritance** | Child has **<parent>...</parent>** | Child receives inheritable configurations from the parent |
+| **Aggregation** | Aggregator has **<modules><module>...</module></modules>** | Groups projects into the same Maven reactor build |
+| **Dependency** | Project has **<dependencies>** | One artifact needs another's API or runtime artifact |
 
-Ba quan hệ này độc lập về ý nghĩa. Thực tế một POM gốc có thể đồng thời đóng vai trò parent và aggregator như ví dụ; tuy nhiên:
+These three relationships are semantically independent. In practice, a root POM can act as both parent and aggregator as in the example; however:
 
-- Dự án được liệt kê trong **<modules>** chưa chắc kế thừa POM gốc.
-- Dự án khai báo **<parent>** có thể ở repository khác và không cần xuất hiện trong **<modules>** của parent.
-- **<modules>** cũng không có nghĩa project con phụ thuộc runtime vào nhau. Mỗi module vẫn phải khai báo dependencies nếu cần dùng artifact khác.
-- **packaging=pom** thường dùng cho parent/aggregator, trong khi module Java có thể dùng **jar**, **war** hoặc packaging phù hợp.
+- A project listed in **<modules>** does not necessarily inherit from the root POM.
+- A project declaring **<parent>** can reside in another repository and need not appear in the parent's **<modules>**.
+- **<modules>** also does not mean subprojects depend on each other at runtime. Each module must still declare dependencies if it needs another artifact.
+- **packaging=pom** is usually used for parent/aggregator, whereas Java modules can use **jar**, **war**, or an appropriate packaging.
 
-Một lỗi phổ biến là nhìn thấy **<module>lesson-core</module>** rồi kết luận child đã nhận groupId/version/plugin configuration. Hãy mở **lesson-core/pom.xml** và tìm **<parent>** trước khi kết luận.
+A common mistake is seeing **<module>lesson-core</module>** and concluding the child already receives groupId/version/plugin configuration. Open **lesson-core/pom.xml** and check for **<parent>** before concluding.
 
-## 10. Cách Maven tìm parent POM và lỗi relativePath
+## 10. How Maven Locates Parent POMs and relativePath Errors
 
-Child tham chiếu parent bằng tọa độ trong **<parent>**. Maven cần phân giải POM cha hợp lệ; Maven 3 thường kiểm tra đường dẫn tương đối **../pom.xml** theo mặc định, rồi kho cục bộ/kho từ xa theo cơ chế phân giải thích hợp khi không tìm được parent phù hợp.
+A child references its parent by coordinates inside **<parent>**. Maven must resolve a valid parent POM; Maven 3 normally checks the relative path **../pom.xml** by default, then local/remote repositories through the appropriate resolution mechanism if no matching parent is found locally.
 
-Với cấu trúc ví dụ:
+With the example layout:
 
 ~~~text
 sample-workspace/pom.xml
 sample-workspace/lesson-core/pom.xml
 ~~~
 
-Child có thể bỏ **<relativePath>** vì **../pom.xml** trỏ đúng đến parent và tọa độ khớp.
+The child can omit **<relativePath>** because **../pom.xml** points directly to the parent and the coordinates match.
 
-Nếu parent nằm ở một thư mục khác, có thể khai báo đường dẫn rõ:
+If the parent resides in a different directory, you can declare an explicit path:
 
 ~~~xml
 <parent>
@@ -476,48 +476,48 @@ Nếu parent nằm ở một thư mục khác, có thể khai báo đường d�
 </parent>
 ~~~
 
-Đây là minh họa cho **cấu trúc thư mục thay thế**, không phải sửa cho ví dụ **sample-workspace** ở trên.
+This illustrates an **alternative directory structure**, not an edit for the **sample-workspace** example above.
 
-Nếu muốn phân giải parent hoàn toàn qua repository thay vì sử dụng đường dẫn filesystem mặc định của Maven 3, có thể khai báo **<relativePath/>** rỗng, sau đó bảo đảm parent POM đã được install/deploy đến nơi Maven truy cập được.
+To force parent resolution strictly via repositories instead of Maven 3's default filesystem path, declare an empty **<relativePath/>** tag, then ensure the parent POM has been installed/deployed where Maven can reach it.
 
-Khi gặp lỗi **Non-resolvable parent POM**, kiểm tra theo thứ tự:
+When encountering **Non-resolvable parent POM**, check in order:
 
-1. Tọa độ **parent.groupId / parent.artifactId / parent.version** trong child có đúng với parent thật không?
-2. Nếu parent ở gần: **relativePath** có trỏ tới **pom.xml** đúng không?
-3. Nếu parent được công bố: nó có tồn tại trong repository truy cập được, và settings/credentials đã đúng chưa?
-4. Có nhầm version parent, snapshot/release, offline mode hoặc mirror không?
-5. Parent POM có **packaging=pom** và cấu trúc hợp lệ không?
+1. Do **parent.groupId / parent.artifactId / parent.version** coordinates in the child match the real parent?
+2. If the parent is nearby: does **relativePath** point to the right **pom.xml**?
+3. If the parent is published: does it exist in an accessible repository, and are settings/credentials correct?
+4. Is there a parent version mismatch, snapshot/release mismatch, offline mode, or mirror issue?
+5. Does the parent POM have **packaging=pom** and valid structure?
 
-Không nên “sửa nhanh” bằng cách copy toàn bộ properties/plugins từ parent vào child trước khi biết lỗi phân giải parent nằm ở đâu. Việc copy sẽ tạo hai nguồn cấu hình khó duy trì.
+Do not apply a "quick fix" by copying all properties/plugins from parent into child before diagnosing where parent resolution failed. Copying creates two configuration sources that are hard to maintain.
 
-## 11. Effective POM: cách xác minh giá trị kế thừa thật sự
+## 11. Effective POM: How to Verify Actual Inherited Values
 
-Đọc từng file XML chỉ cho biết nguồn khai báo. Để xem Maven thực sự hợp nhất chúng thế nào, dùng **Maven Help Plugin**.
+Reading individual XML files only shows declared sources. To see how Maven actually merges them, use **Maven Help Plugin**.
 
-Từ thư mục chứa POM của child:
+From the child POM directory:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml -Dverbose
 ~~~
 
-Hoặc từ thư mục gốc ví dụ:
+Or from the example root directory:
 
 ~~~bash
 mvn -f lesson-core/pom.xml help:effective-pom -Doutput=effective-pom.xml -Dverbose
 ~~~
 
-Tham số **-Doutput** lưu effective POM vào file để tìm kiếm; tùy working directory và cách Maven/plugin giải quyết đường dẫn, hãy kiểm tra nơi file được báo tạo. **-Dverbose** thêm chú thích nguồn gốc của từng phần tử khi phiên bản Maven Help Plugin hỗ trợ.
+The **-Doutput** parameter saves the effective POM to a file for searching; depending on working directory and how Maven/the plugin resolves paths, check where the file is reported as created. **-Dverbose** adds origin comments for elements when supported by the Maven Help Plugin version.
 
-Khi đọc effective POM của **lesson-core**, hãy tìm:
+When reading **lesson-core**'s effective POM, look for:
 
 - **groupId=com.example.learning**, **artifactId=lesson-core**, **version=1.0.0**.
 - **packaging=jar**.
-- **maven.compiler.release=17** và **project.build.sourceEncoding=UTF-8**.
-- **junit-jupiter** xuất hiện trong **dependencies** của child với phiên bản/scope đã được management giải quyết.
-- **maven-compiler-plugin**, **maven-surefire-plugin**, **maven-jar-plugin** được quản lý phiên bản; chúng xuất hiện ở vị trí phù hợp với mô hình effective/lifecycle.
-- Các cấu hình bổ sung từ Super POM hoặc profiles đang active.
+- **maven.compiler.release=17** and **project.build.sourceEncoding=UTF-8**.
+- **junit-jupiter** appearing in the child's **dependencies** with version/scope resolved by management.
+- **maven-compiler-plugin**, **maven-surefire-plugin**, **maven-jar-plugin** having managed versions; they appear in appropriate places in the effective/lifecycle model.
+- Additional configurations from Super POM or active profiles.
 
-Để hỏi một giá trị cụ thể (không cần xem toàn bộ XML):
+To query a specific value (without viewing the entire XML):
 
 ~~~bash
 mvn -f lesson-core/pom.xml help:evaluate -Dexpression=project.groupId -q -DforceStdout
@@ -526,7 +526,7 @@ mvn -f lesson-core/pom.xml help:evaluate -Dexpression=project.version -q -Dforce
 mvn -f lesson-core/pom.xml help:evaluate -Dexpression=project.packaging -q -DforceStdout
 ~~~
 
-Giá trị kỳ vọng theo từng lệnh:
+Expected values per command:
 
 ~~~text
 com.example.learning
@@ -535,15 +535,15 @@ lesson-core
 jar
 ~~~
 
-Khối trên mô tả **bốn giá trị mong đợi theo thứ tự**, không phải stdout của một lệnh duy nhất. Maven Help Plugin có thể phải được tải ở lần chạy đầu; log Maven và định dạng đầu ra thay đổi theo cấu hình.
+The block above shows **four expected values in order**, not the stdout of a single command. Maven Help Plugin may need to download on first run; Maven logs and output formatting vary by configuration.
 
-**Không lưu effective-pom.xml như bản chính để chỉnh sửa**: đó là đầu ra chẩn đoán. Nguồn khai báo của dự án vẫn là các POM, settings và profiles có hiệu lực. Nếu sinh file trong thư mục dự án, có thể xóa file chẩn đoán sau khi xem, theo quy tắc Git của nhóm.
+**Do not keep effective-pom.xml as the primary file to edit**: it is diagnostic output. The project's declarative sources remain the active POMs, settings, and profiles. If generated inside the project directory, delete the diagnostic file after inspection per your team's Git rules.
 
-## 12. Profiles và thứ tự ghi đè cần chú ý
+## 12. Profiles and Override Precedence to Watch Out For
 
-Parent có thể khai báo **<profiles>** để áp dụng điều kiện build theo JDK, OS hoặc property. Tuy nhiên, **định nghĩa profile không được thừa hưởng giống các phần tử POM thông thường**; những thay đổi trong model do một profile đang active của parent tạo ra có thể đi vào cấu hình hiệu lực của child.
+A parent can declare **<profiles>** to apply build conditions by JDK, OS, or property. However, **profile definitions are not inherited like regular POM elements**; model changes produced by an active parent profile can enter the child's effective configuration.
 
-Ví dụ profile minh họa:
+Illustrative profile example:
 
 ~~~xml
 <profiles>
@@ -561,34 +561,34 @@ Ví dụ profile minh họa:
 </profiles>
 ~~~
 
-Khi **strictChecks** được kích hoạt theo cấu hình thích hợp, hiệu ứng property có thể xuất hiện trong effective POM. Nếu không active, không nên giả định property ấy đã có chỉ vì thấy profile trong parent.
+When **strictChecks** is activated under appropriate configuration, the property's effect can appear in the effective POM. If inactive, do not assume that property exists merely because you saw the profile in the parent.
 
-Kiểm tra những profile đang active:
+Check active profiles:
 
 ~~~bash
 mvn -f lesson-core/pom.xml help:active-profiles
 ~~~
 
-Lệnh này là công cụ chẩn đoán; ví dụ **sample-workspace** chính ở trên không định nghĩa profile. Vì vậy không có profile tùy chỉnh **strict-checks** nào tự xuất hiện trừ khi người đọc bổ sung đoạn XML minh họa.
+This command is a diagnostic tool; the main **sample-workspace** example above defines no profiles. Therefore, no custom **strict-checks** profile appears automatically unless the reader adds the illustrative XML snippet.
 
-Khi child ghi đè property đã kế thừa, giá trị hiệu lực thường theo child. Với dependency management và plugin configuration phức tạp, phải nhìn POM cuối cùng thay vì suy luận một quy tắc chung duy nhất cho mọi XML node.
+When a child overrides an inherited property, the effective value usually follows the child. For complex dependency management and plugin configurations, inspect the final POM instead of assuming a single universal rule for every XML node.
 
-## 13. Quy trình đọc POM tối thiểu trong một repository lạ
+## 13. Procedure for Reading a Minimal POM in an Unfamiliar Repository
 
-Đi theo trình tự sau để vừa nhanh vừa chính xác:
+Follow this sequence to be both fast and accurate:
 
-1. **Xác định POM đang đọc.** Ghi lại vị trí **pom.xml**, phiên bản Maven/JDK dùng trong dự án và trạng thái profile.
-2. **Tìm <modelVersion>**. Đối với dự án Maven 3 dùng POM 4.0.0, giá trị này là **4.0.0**, không phải bản Maven.
-3. **Tìm <groupId>, <artifactId>, <version>, <packaging>**. Nếu thiếu groupId/version trong child, chuyển ngay sang **<parent>**; nếu thiếu packaging, nghĩ tới default **jar** thay vì tự lấy packaging parent.
-4. **Nếu có <parent>**, đọc đủ tọa độ và **relativePath**, xác nhận parent POM giải quyết được.
-5. **Tìm các trường kế thừa phổ biến**: properties, dependencyManagement, dependencies, pluginManagement, plugins, repositories, reporting.
-6. **Phân biệt management với sử dụng thực tế**: một dependency trong management có được khai báo trong dependencies không; một plugin được quản lý phiên bản có được lifecycle hoặc plugin execution kích hoạt không?
-7. **Kiểm tra <modules>**, nếu có: đây là danh sách aggregation, không đủ để kết luận quan hệ parent.
-8. **Sinh effective POM cho chính child** và đọc các giá trị cuối cùng; dùng **help:evaluate** nếu chỉ cần tọa độ.
-9. **Thực thi build phù hợp**, chẳng hạn **mvn clean verify**, để xác nhận model, plugin và dependencies cùng hoạt động; POM hợp lệ về XML chưa đủ chứng minh source Java hoặc test đều đúng.
-10. **Nếu hành vi không khớp**, kiểm tra active profiles, parent khác phiên bản, BOM import, property override và môi trường CLI/settings.
+1. **Identify the POM being read.** Note the **pom.xml** location, Maven/JDK versions used by the project, and profile states.
+2. **Find <modelVersion>**. For Maven 3 projects using POM 4.0.0, this value is **4.0.0**, not the Maven version.
+3. **Find <groupId>, <artifactId>, <version>, <packaging>**. If groupId/version is missing in the child, immediately check **<parent>**; if packaging is missing, think default **jar** rather than assuming parent's packaging.
+4. **If <parent> is present**, read full coordinates and **relativePath**, and confirm the parent POM resolves.
+5. **Locate common inheritable fields**: properties, dependencyManagement, dependencies, pluginManagement, plugins, repositories, reporting.
+6. **Distinguish management from actual usage**: is a managed dependency declared in dependencies; is a version-managed plugin triggered by the lifecycle or a plugin execution?
+7. **Check <modules>**, if present: this is an aggregation list, not enough to conclude a parent relationship.
+8. **Generate the effective POM for the child itself** and read final values; use **help:evaluate** if you only need coordinates.
+9. **Execute an appropriate build**, such as **mvn clean verify**, to verify model, plugins, and dependencies work together; XML-valid POMs alone do not prove Java sources or tests are correct.
+10. **If behavior mismatches**, check active profiles, different parent versions, BOM imports, property overrides, and CLI/settings environment.
 
-Một ví dụ cần tập trung nhận diện:
+An example requiring focused identification:
 
 ~~~xml
 <parent>
@@ -599,33 +599,33 @@ Một ví dụ cần tập trung nhận diện:
 <artifactId>lesson-core</artifactId>
 ~~~
 
-Suy ra **groupId/version** của child từ parent là hợp lý khi parent phân giải đúng; **artifactId** của child là **lesson-core** vì được ghi riêng. Không được đọc thành **sample-parent** chỉ vì đó là artifactId xuất hiện trước trong XML.
+Inferring the child's **groupId/version** from the parent is valid when the parent resolves properly; the child's **artifactId** is **lesson-core** because it is explicitly written. Do not misread it as **sample-parent** just because that artifactId appears first in XML.
 
-## 14. Những lỗi đọc và tổ chức POM thường gặp
+## 14. Common POM Reading and Organization Mistakes
 
-**Lỗi: tưởng version trong <parent> luôn là phiên bản duy nhất con phải có.** Parent version là tọa độ dùng để tìm parent; child có thể khai báo **<version>** riêng, hoặc bỏ đi để kế thừa parent.version. Đọc effective POM để biết version thật của child.
+**Mistake: thinking version in <parent> is always the only version the child can have.** Parent version is the coordinate used to find the parent; the child can declare its own **<version>**, or omit it to inherit parent.version. Read the effective POM to know the child's real version.
 
-**Lỗi: tưởng <modules> tự làm child kế thừa.** Aggregator quyết định những project tham gia reactor; inheritance chỉ có khi child khai báo **<parent>** hợp lệ.
+**Mistake: thinking <modules> makes children inherit automatically.** Aggregator determines which projects join the reactor; inheritance only occurs when a child declares a valid **<parent>**.
 
-**Lỗi: copy cùng một plugin version sang mọi POM.** Dễ khiến các module dùng plugin khác nhau ngoài ý muốn. Đặt versions chung trong parent **pluginManagement** rồi xác định plugin nào được lifecycle/execution sử dụng.
+**Mistake: copying the same plugin version into every POM.** Easily causes modules to drift onto different plugin versions unintentionally. Put shared versions in the parent's **pluginManagement**, then determine which plugins are used by lifecycle/executions.
 
-**Lỗi: đặt dependencies dùng riêng của một child vào parent <dependencies>.** Có thể kéo dependency sang cả các child không cần. Dùng **dependencyManagement** để quản lý phiên bản, để từng child khai báo dependency trực tiếp.
+**Mistake: putting dependencies needed by only one child into parent <dependencies>.** Can drag dependencies into children that do not need them. Use **dependencyManagement** to manage versions and let each child declare direct dependencies.
 
-**Lỗi: nghĩ pluginManagement tự kích hoạt mọi plugin.** Quản lý cấu hình không tự tạo execution. Phải có lifecycle binding hoặc khai báo plugin/execution phù hợp.
+**Mistake: thinking pluginManagement activates every plugin.** Managing configuration does not create an execution. There must be a lifecycle binding or explicit plugin/execution declaration.
 
-**Lỗi: nghĩ child không ghi packaging tức là packaging=pom như parent.** Mặc định của child là **jar**; nếu muốn một child là parent/aggregator riêng, cần khai báo **<packaging>pom</packaging>**.
+**Mistake: thinking a child omitting packaging gets packaging=pom like the parent.** A child's default is **jar**; if a child itself should be a parent/aggregator, explicitly declare **<packaging>pom</packaging>**.
 
-**Lỗi: build thất bại vì parent không tìm được.** Kiểm tra tọa độ/relativePath/repository thay vì đoán lỗi dependencies của application code.
+**Mistake: build fails because parent cannot be found.** Check coordinates/relativePath/repositories rather than guessing application code dependency errors.
 
-**Lỗi: đọc POM nguồn và bỏ qua Super POM/profiles.** Điều đó có thể bỏ sót default plugin/repository hoặc các giá trị kích hoạt theo môi trường. Dùng **help:effective-pom -Dverbose** và **help:active-profiles**.
+**Mistake: reading source POMs while ignoring Super POM/profiles.** That can miss default plugins/repositories or environment-activated values. Use **help:effective-pom -Dverbose** and **help:active-profiles**.
 
-**Lỗi: đóng gói kết quả từ một POM tối thiểu rồi nghĩ Maven bảo đảm đúng Java version.** Cần cấu hình compiler release/JDK và plugin versions tương thích; chỉ POM hợp lệ không đủ để bảo đảm build thành công.
+**Mistake: packaging output from a minimal POM and assuming Maven guarantees the right Java version.** Compatible compiler release/JDK and plugin versions must be configured; a valid POM alone is insufficient to guarantee build success.
 
-**Lỗi: chỉnh trực tiếp effective-pom.xml.** File này được sinh cho chẩn đoán. Sửa nguồn trong parent/child POM theo quyền sở hữu cấu hình của nhóm.
+**Mistake: editing effective-pom.xml directly.** This file is generated for diagnostics. Edit the source inside the proper parent/child POM per your team's configuration ownership.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercise
 
-Đọc POM con sau, giả sử parent **com.example:base-parent:2.4.0** tồn tại, khai báo **groupId=com.example**, **version=2.4.0**, **packaging=pom**, property **java.level=17**, và chỉ có **dependencyManagement** quản lý JUnit Jupiter **5.11.4**:
+Read the following child POM, assuming parent **com.example:base-parent:2.4.0** exists, declares **groupId=com.example**, **version=2.4.0**, **packaging=pom**, property **java.level=17**, and has only **dependencyManagement** managing JUnit Jupiter **5.11.4**:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -642,18 +642,18 @@ Suy ra **groupId/version** của child từ parent là hợp lý khi parent phâ
 </project>
 ~~~
 
-**Đáp án:**
+**Answers:**
 
-- Tọa độ child: **com.example:order-api:2.4.0**. Tên artifact **order-api** thuộc child; **base-parent** là tên artifact parent.
-- Packaging child: **jar** theo mặc định, không phải **pom**.
-- Property **java.level** trong child là **21**, vì child ghi đè property **17** từ parent. Đây chỉ là một key do người dùng đặt: **java.level=21** không tự đổi compiler release nếu build không tham chiếu key này.
-- JUnit Jupiter **chưa tự trở thành dependency trực tiếp** của child chỉ vì parent có dependencyManagement.
-- Nếu parent có **<modules>order-api</modules>**, đó là aggregation, và không thay đổi các kết luận inheritance kể trên.
-- Để xác nhận môi trường Maven thực tế, dùng **help:effective-pom** và các mục **help:evaluate** tương ứng.
+- Child coordinates: **com.example:order-api:2.4.0**. Artifact name **order-api** belongs to the child; **base-parent** is the parent artifact name.
+- Child packaging: **jar** by default, not **pom**.
+- Property **java.level** in the child is **21**, because the child overrides property **17** from the parent. This is merely a user-defined key: **java.level=21** does not automatically change compiler release unless the build references this key.
+- JUnit Jupiter **has not automatically become a direct dependency** of the child just because the parent has dependencyManagement.
+- If the parent has **<modules>order-api</modules>**, that is aggregation, and does not change any of the inheritance conclusions above.
+- To confirm the actual Maven environment, use **help:effective-pom** and the corresponding **help:evaluate** commands.
 
-Đọc POM chính xác nghĩa là tách **giá trị được khai báo trong file đang mở**, **giá trị có thể kế thừa từ parent/Super POM**, và **giá trị cuối cùng của effective POM**. Khi nắm được ba lớp này, bạn có thể xác định đúng tọa độ artifact, tránh cấu hình lặp và giải thích vì sao Maven build mỗi module theo cách khác nhau.
+Reading a POM accurately means separating **values declared in the currently open file**, **values inheritable from parent/Super POM**, and **final values in the effective POM**. Once you master these three layers, you can determine exact artifact coordinates, avoid duplicate configuration, and explain why Maven builds each module the way it does.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)

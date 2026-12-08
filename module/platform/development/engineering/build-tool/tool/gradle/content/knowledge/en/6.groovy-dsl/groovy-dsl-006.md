@@ -1,32 +1,32 @@
-# Cấu hình extension và đối tượng có tên bằng Groovy DSL
+# Configuring Extensions and Named Objects with Groovy DSL
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Groovy DSL
+**Topic:** Gradle Build Tool  
+**Knowledge Group:** Groovy DSL
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **extension**, **extra property**, **task**, **named domain object** và **container quản lý đối tượng có tên** trong Gradle.
-2. Hiểu vì sao các khối Groovy DSL như application { ... }, java { ... }, sourceSets { ... } hoặc publishing { ... } xuất hiện sau khi áp dụng plugin phù hợp.
-3. Cấu hình một extension có sẵn, truy xuất extension theo tên/kiểu và cấu hình phần tử có tên bằng named(...).
-4. Chọn đúng create(...), register(...), named(...), configureEach(...) để tránh tạo hoặc cấu hình đối tượng quá sớm.
-5. Đọc và vận dụng một dự án Gradle Groovy DSL chạy được trên Java 17+, rồi hiểu cách plugin tự khai báo extension và container riêng.
-6. Chẩn đoán các lỗi như "Could not find method ...", "Task with name ... not found", sai tên đối tượng, closure bị hiểu nhầm receiver và lạm dụng thao tác eager.
+1. Distinguish **extensions**, **extra properties**, **tasks**, **named domain objects**, and **containers managing named objects** in Gradle.
+2. Understand why Groovy DSL blocks such as `application { ... }`, `java { ... }`, `sourceSets { ... }`, or `publishing { ... }` appear after applying the appropriate plugin.
+3. Configure a built-in extension, retrieve an extension by name/type, and configure a named element using `named(...)`.
+4. Choose appropriately among `create(...)`, `register(...)`, `named(...)`, and `configureEach(...)` to avoid creating or configuring objects prematurely.
+5. Read and run a working Gradle Groovy DSL project on Java 17+, and understand how plugins declare their own extensions and containers.
+6. Diagnose errors such as "Could not find method ...", "Task with name ... not found", wrong object names, misunderstood closure receivers, and overuse of eager operations.
 
-Đề bài này tập trung vào **cấu hình mô hình build bằng Groovy DSL**, không phải cách viết ứng dụng bằng ngôn ngữ Groovy. Các đoạn trong build.gradle là mã Groovy chạy trong ngữ cảnh Gradle; mã ứng dụng ở ví dụ thực hành là Java 17.
+This lesson focuses on **configuring the build model with Groovy DSL**, not on writing applications in Groovy. Snippets in `build.gradle` are Groovy code running in the Gradle context; application code in the hands-on example is Java 17.
 
-## 1. Vì sao Gradle có extension và đối tượng có tên?
+## 1. Why Does Gradle Have Extensions and Named Objects?
 
-Gradle tổ chức cấu hình bằng một mô hình đối tượng. Một plugin có thể đóng góp khả năng vào dự án dưới dạng:
+Gradle organizes configuration using an object model. A plugin can contribute capabilities to a project in the form of:
 
-- **Extension**: đối tượng chứa các tùy chọn của plugin hoặc một nhóm cấu hình có ý nghĩa. Ví dụ plugin application tạo extension application để đặt mainClass; plugin java cung cấp extension java cho toolchain và những tùy chỉnh của Java.
-- **Task**: công việc sẽ được thực thi, như run, compileJava hoặc jar. Mỗi task có **tên duy nhất trong project của nó** và thuộc tập hợp tasks.
-- **Named domain object**: một thực thể cấu hình được nhận diện qua tên trong một container, như source set main/test, configuration implementation/runtimeClasspath, publication mavenJava hay task run.
-- **NamedDomainObjectContainer**: đối tượng quản lý các phần tử cùng loại, bảo đảm tên là duy nhất trong container, hỗ trợ tạo mới, tham chiếu, chọn và cấu hình theo tên.
-- **Provider/Property**: API biểu diễn và nối các giá trị cấu hình, giúp hoãn việc đọc giá trị đến khi cần và biểu thị dữ liệu đầu vào cho task.
+- **Extension**: an object holding a plugin's options or a meaningful group of settings. For example, the `application` plugin creates the `application` extension to set `mainClass`; the `java` plugin provides the `java` extension for toolchains and Java settings.
+- **Task**: a unit of work to be executed, such as `run`, `compileJava`, or `jar`. Each task has **a unique name within its project** and belongs to the `tasks` collection.
+- **Named domain object**: a configuration entity identified by name inside a container, such as source sets `main`/`test`, configurations `implementation`/`runtimeClasspath`, publication `mavenJava`, or task `run`.
+- **NamedDomainObjectContainer**: an object managing elements of the same type, guaranteeing unique names within the container, and supporting creating, referencing, selecting, and configuring by name.
+- **Provider/Property**: APIs representing and wiring configuration values, deferring value reads until needed and modeling task inputs.
 
-Ví dụ trực quan:
+Intuitive example:
 
 ~~~groovy
 plugins {
@@ -42,21 +42,21 @@ tasks.named('run') {
 }
 ~~~
 
-Có hai thao tác rất khác nhau:
+There are two very different operations:
 
-- application { ... } cấu hình **một extension** do plugin application tạo ra.
-- tasks.named('run') { ... } tìm và cấu hình **task đã tồn tại theo tên** trong container tasks. Nó không tạo mới task run.
+- `application { ... }` configures **an extension** created by the `application` plugin.
+- `tasks.named('run') { ... }` finds and configures **an already existing task by name** in the `tasks` container. It does not create a new `run` task.
 
-Nếu bỏ plugin application, extension application và task run thường không tồn tại. Khối DSL không tự tạo ra một tính năng chỉ vì ta viết tên nó vào build.gradle.
+If you remove the `application` plugin, the `application` extension and `run` task normally do not exist. A DSL block does not invent a feature simply because you write its name in `build.gradle`.
 
-### 1.1. Sơ đồ mô hình
+### 1.1. Model Diagram
 
 ~~~text
-Project (dự án Gradle)
+Project (Gradle project)
 ├── extensions (ExtensionContainer)
 │   ├── java             -> JavaPluginExtension
 │   ├── application      -> JavaApplication
-│   └── lesson           -> extension riêng nếu plugin/script đăng ký
+│   └── lesson           -> custom extension if registered by plugin/script
 │       └── channels     -> NamedDomainObjectContainer<ChannelSpec>
 │           ├── dev      -> ChannelSpec(name="dev")
 │           └── prod     -> ChannelSpec(name="prod")
@@ -69,11 +69,11 @@ Project (dự án Gradle)
     └── runtimeClasspath
 ~~~
 
-Sơ đồ biểu diễn **các ví dụ thuộc những plugin và cấu hình phù hợp**, không ngụ ý mọi project Gradle đều có đủ mọi extension/task/configuration trên. Dù đều có tên, task và dependency configuration có API, vòng đời và ý nghĩa khác nhau.
+The diagram illustrates **examples from matching plugins and configurations**, without implying every Gradle project contains all of these extensions/tasks/configurations. Even though all are named, tasks and dependency configurations have different APIs, lifecycles, and meanings.
 
-## 2. Groovy DSL biến đối tượng thành khối cấu hình như thế nào?
+## 2. How Does Groovy DSL Turn Objects into Configuration Blocks?
 
-Một khối như:
+A block like:
 
 ~~~groovy
 application {
@@ -81,25 +81,25 @@ application {
 }
 ~~~
 
-là cách diễn đạt ngắn gọn việc gọi API cấu hình extension application. Plugin đã đăng ký đối tượng extension dưới tên application, và Gradle tích hợp đối tượng ấy vào DSL của build script.
+is a concise way to invoke the configuration API for the `application` extension. The plugin registered an extension object under the name `application`, and Gradle exposed that object in the build script DSL.
 
-Trong Groovy, cặp dấu ngoặc nhọn { ... } tạo **closure**. Gradle cấu hình closure để những thuộc tính/phương thức bên trong có thể hướng tới đối tượng đang cấu hình (closure delegate). Nhờ đó mainClass trong khối application được hiểu là thuộc tính của extension application, không phải một biến Java toàn cục.
+In Groovy, curly braces `{ ... }` create a **closure**. Gradle configures the closure so properties and methods inside it can target the object being configured (closure delegate). As a result, `mainClass` inside the `application` block is interpreted as a property on the `application` extension, not a global Java variable.
 
-Tư duy đúng:
+Correct mental flow:
 
 ~~~text
-Tên block được plugin đăng ký/Gradle hỗ trợ
+Block name registered by plugin / supported by Gradle
     ↓
-Closure đang cấu hình đối tượng nào?
+Which object is the closure configuring?
     ↓
-Tên property và method có tồn tại trên đối tượng đó?
+Do the property and method names exist on that object?
     ↓
-Plugin/task nào thực sự sử dụng giá trị vừa đặt?
+Which plugin/task actually consumes the configured value?
 ~~~
 
-Khi closure được lồng nhiều tầng, receiver cũng thay đổi. Ví dụ java.toolchain.languageVersion là thuộc tính của Java Toolchain Specification, còn application.mainClass thuộc extension ứng dụng. Không nên mặc định tên field nhìn giống nhau thì thuộc cùng một đối tượng.
+When closures are nested across multiple levels, the receiver also changes. For example, `java.toolchain.languageVersion` is a property on the Java Toolchain Specification, whereas `application.mainClass` belongs to the application extension. Do not assume fields with similar-looking names belong to the same object.
 
-**Cú pháp Groovy DSL thường gặp:**
+**Common Groovy DSL syntax:**
 
 ~~~groovy
 application {
@@ -114,39 +114,39 @@ java {
 
 tasks.register('announce') {
     group = 'help'
-    description = 'In một thông báo'
+    description = 'Print a message'
     doLast {
-        println 'Thông báo từ task'
+        println 'Message from task'
     }
 }
 ~~~
 
-Dấu ngoặc có thể được lược bớt ở các lệnh gọi Groovy đơn giản; tuy nhiên để dễ đọc và tránh nhầm khi lồng các closure, bài này ưu tiên cú pháp có ngoặc ở các API như named(...), register(...).
+Parentheses can be omitted in simple Groovy calls; however, for readability and to avoid confusion with nested closures, this lesson prefers parenthesized syntax on APIs like `named(...)` and `register(...)`.
 
-### 2.1. Extension không đồng nghĩa với extra property (ext)
+### 2.1. An Extension Is Not the Same as an Extra Property (`ext`)
 
-Gradle có **ExtraPropertiesExtension** (thường truy cập qua ext) để gắn các key-value tùy ý:
+Gradle provides **ExtraPropertiesExtension** (commonly accessed via `ext`) to attach arbitrary key–value pairs:
 
 ~~~groovy
 ext.releaseLabel = 'demo'
 ~~~
 
-Giá trị releaseLabel ở đây chỉ là thuộc tính mở rộng động, **không phải một plugin extension có kiểu rõ ràng** như application, java hoặc một extension do plugin tạo qua extensions.create(...).
+The `releaseLabel` value here is only a dynamic extra property, **not a strongly typed plugin extension** like `application`, `java`, or an extension created by a plugin via `extensions.create(...)`.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Ví dụ | Thích hợp khi |
+| Mechanism | Example | Suitable when |
 |---|---|---|
-| Extension có kiểu | application { mainClass = 'example.Main' } | Plugin cung cấp một mô hình cấu hình ổn định |
-| Gradle Property/Provider | providers.gradleProperty('releaseLabel') | Nhận cấu hình từ các nguồn project property tiêu chuẩn |
-| Extra property (ext) | ext.releaseLabel = 'demo' | Truyền một giá trị bổ sung trong build logic đơn giản |
-| Named object | tasks.named('run') { ... } | Cấu hình một phần tử đã tồn tại trong collection có tên |
+| Typed extension | `application { mainClass = 'example.Main' }` | A plugin provides a stable configuration model |
+| Gradle Property/Provider | `providers.gradleProperty('releaseLabel')` | Reading configuration from standard project property sources |
+| Extra property (`ext`) | `ext.releaseLabel = 'demo'` | Passing an ad-hoc value in simple build logic |
+| Named object | `tasks.named('run') { ... }` | Configuring an existing element inside a named collection |
 
-Không nên dùng ext để mô phỏng cả một mô hình extension phức tạp: tên key ít được kiểm tra và thiếu cấu trúc kiểu/Provider rõ ràng. Việc thêm ext.releaseLabel cũng không làm Gradle tự tạo task hoặc plugin tương ứng.
+Do not use `ext` to simulate a complex extension model: keys receive minimal validation and lack clear type/Provider structure. Adding `ext.releaseLabel` also does not cause Gradle to automatically create a corresponding task or plugin.
 
-## 3. Cấu hình extension do plugin cung cấp
+## 3. Configuring Extensions Provided by Plugins
 
-### 3.1. Plugin application
+### 3.1. The `application` Plugin
 
 ~~~groovy
 plugins {
@@ -159,12 +159,12 @@ application {
 }
 ~~~
 
-- Plugin application cung cấp extension application và task run cùng các task phân phối.
-- mainClass chỉ tên lớp chứa phương thức public static void main(String[] args).
-- applicationDefaultJvmArgs áp dụng các tham số JVM mặc định cho những điểm chạy do plugin hỗ trợ, chứ không tự thay đổi JVM đang chạy Gradle.
-- Nếu lớp Main không nằm đúng package/classpath hoặc không có main hợp lệ, việc đặt mainClass không thể tự sửa mã.
+- The `application` plugin provides the `application` extension along with the `run` task and distribution tasks.
+- `mainClass` specifies the class containing `public static void main(String[] args)`.
+- `applicationDefaultJvmArgs` applies default JVM arguments to execution entry points supported by the plugin; it does not alter the JVM running Gradle itself.
+- If the `Main` class is not in the right package/classpath or lacks a valid `main` method, setting `mainClass` cannot fix the code on its own.
 
-### 3.2. Extension java
+### 3.2. The `java` Extension
 
 ~~~groovy
 plugins {
@@ -178,47 +178,47 @@ java {
 }
 ~~~
 
-Đây là cấu hình Java plugin extension, chỉ định toolchain Java 17 cho các tác vụ phù hợp. Nó **khác** phiên bản JDK dùng để chạy tiến trình Gradle; môi trường phải cung cấp JDK tương thích hoặc đã thiết lập cách provision toolchain.
+This configures the Java plugin extension, specifying a Java 17 toolchain for compatible tasks. It is **distinct from** the JDK version running the Gradle daemon; the environment must have a compatible JDK available or have toolchain provisioning configured.
 
-### 3.3. Truy xuất bằng API thay vì DSL block
+### 3.3. Accessing via API Instead of a DSL Block
 
-Một extension cũng có thể được truy xuất tường minh:
+An extension can also be retrieved explicitly:
 
 ~~~groovy
 def javaExtension = extensions.getByName('java')
 println javaExtension.class.name
 ~~~
 
-Đoạn trên **chỉ là ví dụ truy xuất** khi plugin java đã áp dụng; dòng println sẽ chạy trong pha cấu hình nếu đặt trực tiếp ở cấp root build.gradle. Trong code có kiểm tra kiểu, ưu tiên getByType(JavaPluginExtension) hoặc configure(type, Action) khi đã biết kiểu extension, tránh phụ thuộc tên string rải rác.
+This snippet is **only an access example** when the `java` plugin is already applied; the `println` runs during the configuration phase if placed directly at the top level of the root `build.gradle`. In type-checked code, prefer `getByType(JavaPluginExtension)` or `configure(type, Action)` when the extension type is known, avoiding scattered string names.
 
-Ví dụ khi cần truy xuất extension của application:
+Example accessing the `application` extension:
 
 ~~~groovy
 def appModel = extensions.getByName('application')
 println appModel.mainClass.get()
 ~~~
 
-Dòng thứ hai có thể in example.Main nếu giá trị đã được thiết lập trước đó. Đây là giá trị cấu hình **của extension**; không nên nhầm với đầu ra của ứng dụng khi chạy task run.
+The second line prints `example.Main` if the value was previously set. This is the configuration value **of the extension**; do not confuse it with the application's stdout when running the `run` task.
 
-**Lưu ý thứ tự:** Plugin phải được áp dụng trước khi truy xuất extension do nó tạo. Chỉ tên block thôi không xác định được extension thuộc plugin nào nếu dự án đã viết build logic riêng hoặc nhiều plugin đăng ký thêm DSL.
+**Order note:** The plugin must be applied before accessing the extension it creates. Block names alone do not tell you which plugin owns an extension if a project defines custom build logic or multiple plugins register DSL blocks.
 
-## 4. Đối tượng có tên và các API thao tác phổ biến
+## 4. Named Objects and Common Manipulation APIs
 
-Mô hình NamedDomainObjectContainer cho phép thao tác đối tượng theo **tên định danh**, ví dụ main, test, run, jar, implementation. Tên thường phân biệt chữ hoa/chữ thường.
+The `NamedDomainObjectContainer` model lets you work with objects by **identifier name**, such as `main`, `test`, `run`, `jar`, `implementation`. Names are typically case-sensitive.
 
-| API | Làm gì? | Mối quan hệ với lazy configuration |
+| API | What does it do? | Relationship to lazy configuration |
 |---|---|---|
-| create('dev') | Tạo ngay đối tượng dev trong container | **Eager**: thực thể được khởi tạo lúc gọi |
-| register('dev') | Đăng ký đối tượng dev sẽ được tạo khi thực sự cần | **Lazy**: trả về NamedDomainObjectProvider |
-| named('dev') | Lấy provider tham chiếu đến đối tượng **đã có/đã đăng ký** theo tên | Thường **lazy**; không tự tạo tên mới |
-| named('dev') { ... } | Gắn hành động cấu hình cho đối tượng cùng tên | Ưu tiên khi cần cấu hình một phần tử cụ thể |
-| getByName('dev') | Lấy đối tượng ngay theo tên | Thường làm đối tượng được hiện thực hóa (realized) |
-| configureEach { ... } | Áp dụng cấu hình cho các đối tượng trong collection khi chúng được cấu hình | Phù hợp khi cần áp dụng một quy tắc cho nhiều đối tượng mà không ép tạo tất cả |
-| withType(T).configureEach { ... } | Cấu hình các đối tượng thuộc kiểu T | Dùng phổ biến cho task, ví dụ JavaCompile |
+| `create('dev')` | Immediately creates `dev` in the container | **Eager**: entity is instantiated at call time |
+| `register('dev')` | Registers `dev` to be created only when actually needed | **Lazy**: returns a `NamedDomainObjectProvider` |
+| `named('dev')` | Retrieves a provider referencing an **existing/registered** object by name | Usually **lazy**; does not create a new name |
+| `named('dev') { ... }` | Attaches a configuration action to the object with that name | Preferred when configuring a specific element |
+| `getByName('dev')` | Retrieves the object immediately by name | Usually forces the object to be realized |
+| `configureEach { ... }` | Applies configuration to objects in the collection as they are configured | Suitable for applying a rule across many objects without eagerly creating them all |
+| `withType(T).configureEach { ... }` | Configures objects of type `T` | Commonly used for tasks, e.g., `JavaCompile` |
 
-Với named(...), Gradle có thể báo lỗi nếu tên không có trong container. **Không dùng named(...) như một cách tạo mới.** Với create/register, container phải có khả năng tạo phần tử mới; việc có API nhận tên không có nghĩa mọi loại container đều nên dùng register() theo cùng một cách nghiệp vụ.
+With `named(...)`, Gradle can fail if the name does not exist in the container. **Do not use `named(...)` as a way to create new objects.** With `create`/`register`, the container must support creating new elements; having a name-taking API does not mean every container type should use `register()` identically from a domain standpoint.
 
-### 4.1. Task: đăng ký mới, rồi cấu hình theo tên
+### 4.1. Tasks: Register New, Then Configure by Name
 
 ~~~groovy
 tasks.register('welcome') {
@@ -229,21 +229,21 @@ tasks.register('welcome') {
 }
 
 tasks.named('welcome') {
-    description = 'In lời chào'
+    description = 'Print greeting'
 }
 ~~~
 
-- register('welcome') cung cấp TaskProvider cho task mới, chưa cần hiện thực hóa ngay.
-- named('welcome') nhận lại provider và thêm cấu hình; không tạo task thứ hai.
-- Gọi ./gradlew -q welcome sẽ in một dòng từ action:
+- `register('welcome')` provides a `TaskProvider` for the new task without needing immediate realization.
+- `named('welcome')` retrieves the provider and adds configuration; it does not create a second task.
+- Running `./gradlew -q welcome` prints one line from the action:
 
 ~~~text
 Welcome from Gradle
 ~~~
 
-Nếu thay named('welcome') bằng named('unknownTask'), Gradle có thể thất bại khi tìm tên; cần kiểm tra task được tạo trong cùng project và plugin đã áp dụng hay chưa.
+If you replace `named('welcome')` with `named('unknownTask')`, Gradle will fail looking up the name; verify the task is created in the same project and the plugin is applied.
 
-### 4.2. Cấu hình task có sẵn theo tên/kiểu
+### 4.2. Configuring Existing Tasks by Name/Type
 
 ~~~groovy
 plugins {
@@ -259,14 +259,14 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-- Plugin java đăng ký task jar và compileJava; task jar là kiểu Jar.
-- named('jar', Jar) vừa chọn tên vừa kiểm tra kiểu phù hợp.
-- withType(JavaCompile).configureEach áp dụng mã hóa UTF-8 cho những task kiểu JavaCompile mà Gradle cấu hình trong build.
-- archiveBaseName chỉ đổi phần tên artifact; nó không thay thế toàn bộ cấu hình đóng gói.
+- The `java` plugin registers `jar` and `compileJava`; `jar` is of type `Jar`.
+- `named('jar', Jar)` both selects by name and checks the expected type.
+- `withType(JavaCompile).configureEach` applies UTF-8 encoding to `JavaCompile` tasks configured by Gradle during the build.
+- `archiveBaseName` only changes the base portion of the archive name; it does not replace the entire packaging configuration.
 
-Khi chỉ một task cần thay đổi, dùng named('tên'). Khi một quy tắc áp dụng cho **nhiều task cùng kiểu**, dùng withType(...).configureEach. Tránh dùng tasks.all { ... } hoặc cách truy cập trực tiếp làm hiện thực hóa không cần thiết mọi task.
+When only one task needs changes, use `named('name')`. When a rule applies to **multiple tasks of the same type**, use `withType(...).configureEach`. Avoid `tasks.all { ... }` or direct lookups that unnecessarily realize every task.
 
-### 4.3. Source set: các đối tượng main và test
+### 4.3. Source Sets: The `main` and `test` Objects
 
 ~~~groovy
 plugins {
@@ -284,13 +284,13 @@ sourceSets {
 }
 ~~~
 
-- Java plugin cung cấp sourceSets, một collection các SourceSet có tên.
-- main và test là source set mặc định do plugin java cung cấp.
-- named('main') và named('test') cấu hình **đối tượng có sẵn**.
-- java.srcDir(...) thêm đường dẫn nguồn; trái lại, gán toàn bộ srcDirs có thể ghi đè danh sách thư mục đang có.
-- Thêm thư mục nguồn không đồng nghĩa Gradle tự có file Java trong đó. Nếu thư mục rỗng thì các task có thể không có source tương ứng.
+- The Java plugin provides `sourceSets`, a collection of named `SourceSet`s.
+- `main` and `test` are default source sets created by the `java` plugin.
+- `named('main')` and `named('test')` configure **existing objects**.
+- `java.srcDir(...)` adds a source path; by contrast, assigning `srcDirs` directly can overwrite the existing directory list.
+- Adding a source directory does not automatically create Java files inside it. If the directory is empty, tasks have no corresponding sources to process.
 
-### 4.4. Dependency configuration: object có tên nhưng khác task
+### 4.4. Dependency Configurations: Named Objects Different from Tasks
 
 ~~~groovy
 plugins {
@@ -298,13 +298,13 @@ plugins {
 }
 
 configurations.named('implementation') {
-    description = 'Dependencies cho mã chính'
+    description = 'Dependencies for main code'
 }
 ~~~
 
-implementation là tên của một **dependency configuration** do Java plugin tạo. Nó không phải task. Không thể chạy ./gradlew implementation để "thực thi" configuration như task, trừ khi một task khác trùng tên được đăng ký rõ ràng.
+`implementation` is the name of a **dependency configuration** created by the Java plugin. It is not a task. You cannot run `./gradlew implementation` to "execute" a configuration like a task unless another task with the same name is explicitly registered.
 
-Cũng cần phân biệt việc **cấu hình đối tượng**:
+Also distinguish **configuring the object**:
 
 ~~~groovy
 configurations.named('implementation') {
@@ -312,7 +312,7 @@ configurations.named('implementation') {
 }
 ~~~
 
-với **khai báo một thư viện** thuộc configuration đó:
+from **declaring a library** in that configuration:
 
 ~~~groovy
 dependencies {
@@ -320,19 +320,19 @@ dependencies {
 }
 ~~~
 
-Dòng thứ hai thêm dependency qua DependencyHandler, chứ không cấu hình thuộc tính description của Configuration. Khi thêm dependency ngoài ví dụ chính, Gradle cần repository phù hợp như mavenCentral() để resolve.
+The second snippet adds a dependency via `DependencyHandler`, rather than configuring the `description` property of the `Configuration`. When adding an external dependency outside the main example, Gradle needs a suitable repository such as `mavenCentral()` to resolve it.
 
-## 5. Thực hành chạy được: Java 17, extension và các named object mặc định
+## 5. Runnable Practice: Java 17, Extensions, and Default Named Objects
 
-Bài thực hành này không cần thư viện ngoài. Nó dùng **application plugin**, Java toolchain 17, một source set main, task run và jar có tên. Bạn sẽ thấy phần config của build.gradle ảnh hưởng đến chương trình Java thế nào.
+This hands-on lab requires no external libraries. It uses the **`application` plugin**, a Java 17 toolchain, the `main` source set, and the named `run` and `jar` tasks. You will see how `build.gradle` settings affect the Java program.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ~~~text
 groovy-extension-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                   # được tạo ở bước Wrapper
+├── gradlew                   # created in Wrapper step
 ├── gradlew.bat
 ├── gradle/wrapper/...
 └── src/
@@ -340,7 +340,7 @@ groovy-extension-lab/
     └── shared/java/demo/Formatter.java
 ~~~
 
-Nếu chưa tạo Wrapper, ban đầu chỉ cần hai tệp Gradle và hai tệp Java. Có thể dùng một Gradle đã cài để chạy gradle wrapper một lần; sau đó dùng Wrapper và commit các file cần thiết.
+If the Wrapper is not created yet, initially you only need the two Gradle files and two Java files. You can use an installed Gradle binary to run `gradle wrapper` once, then use the Wrapper and commit the necessary files.
 
 **settings.gradle**
 
@@ -365,29 +365,29 @@ java {
     }
 }
 
-// sourceSets là extension/container do plugin java cung cấp.
+// sourceSets is an extension/container provided by the java plugin.
 sourceSets {
     named('main') {
         java.srcDir('src/shared/java')
     }
 }
 
-// Cấu hình task run được application plugin đăng ký.
+// Configure the run task registered by the application plugin.
 tasks.named('run', JavaExec) {
     args 'Lan'
 }
 
-// Cấu hình task jar được Java plugin đăng ký.
+// Configure the jar task registered by the Java plugin.
 tasks.named('jar', Jar) {
     archiveBaseName = 'groovy-extension-lab'
 }
 
-// Quy tắc áp dụng cho những task biên dịch Java cùng kiểu.
+// Rule applied to Java compilation tasks of this type.
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-// Task do dự án đăng ký mới và sử dụng project property.
+// Project-registered task using a project property.
 def lessonTitle = providers.gradleProperty('lessonTitle')
     .orElse('Groovy DSL')
 
@@ -426,77 +426,77 @@ public final class Formatter {
     }
 
     public static String greet(String name) {
-        return "Xin chào, " + name + "!";
+        return "Hello, " + name + "!";
     }
 }
 ~~~
 
-**Vì sao Java compile được?** Class Formatter nằm trong thư mục src/shared/java, vốn không phải source root mặc định của Java plugin. Khối sourceSets.named('main') đã **bổ sung** thư mục ấy vào Java source set main. Vì cả hai lớp cùng package demo và được biên dịch cho main, Main có thể gọi Formatter.greet(...).
+**Why does Java compile?** The `Formatter` class lives in `src/shared/java`, which is not a default source root of the Java plugin. The `sourceSets.named('main')` block **appended** that directory to the `main` Java source set. Since both classes share package `demo` and are compiled for `main`, `Main` can call `Formatter.greet(...)`.
 
-### 5.2. Chạy bằng Wrapper
+### 5.2. Running with the Wrapper
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 ./gradlew -q run
 ./gradlew -q showTitle
-./gradlew -q showTitle -PlessonTitle="Thực hành Gradle"
+./gradlew -q showTitle -PlessonTitle="Gradle Practice"
 ./gradlew jar
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat -q run
 .\gradlew.bat -q showTitle
-.\gradlew.bat -q showTitle -PlessonTitle="Thực hành Gradle"
+.\gradlew.bat -q showTitle -PlessonTitle="Gradle Practice"
 .\gradlew.bat jar
 ~~~
 
-**Đầu ra do ứng dụng Java tạo ra khi chạy run** (bỏ qua log JVM/Gradle nếu có):
+**Output produced by the Java app when running `run`** (omitting JVM/Gradle logs if any):
 
 ~~~text
-Xin chào, Lan!
+Hello, Lan!
 ~~~
 
-**Đầu ra action của showTitle mặc định:**
+**Default `showTitle` action output:**
 
 ~~~text
 Lesson=Groovy DSL
 ~~~
 
-**Đầu ra action của showTitle khi có -PlessonTitle:**
+**`showTitle` action output with `-PlessonTitle`:**
 
 ~~~text
-Lesson=Thực hành Gradle
+Lesson=Gradle Practice
 ~~~
 
-Các chuỗi trên là đầu ra của chương trình/task, không phải toàn bộ log Gradle. Tên file JAR tạo ra ở build/libs/ còn phụ thuộc phiên bản project và quy tắc archive tương ứng; đừng đoán chắc toàn bộ tên tệp khi chưa xem artifact thực tế.
+These strings are program/task outputs, not full Gradle logs. The JAR filename created in `build/libs/` also depends on the project version and corresponding archive rules; do not assume the exact full filename without checking the actual artifact.
 
-### 5.3. Đọc lại cấu hình vừa viết
+### 5.3. Reviewing the Configuration
 
-| Đoạn build.gradle | Đối tượng được cấu hình | Ý nghĩa |
+| `build.gradle` snippet | Object configured | Meaning |
 |---|---|---|
-| application { mainClass = ... } | Extension application | Chỉ lớp main khi chạy ứng dụng |
-| java { toolchain { ... } } | Java plugin extension | Cung cấp toolchain Java 17 |
-| sourceSets.named('main') { ... } | SourceSet có tên main | Thêm một thư mục mã nguồn |
-| tasks.named('run', JavaExec) { ... } | Task có tên run | Truyền argument Lan cho main |
-| tasks.named('jar', Jar) { ... } | Task có tên jar | Chỉnh base name của archive |
-| tasks.withType(JavaCompile).configureEach | Collection các task JavaCompile | Thiết lập charset chung |
-| tasks.register('showTitle') | Task mới do dự án đăng ký | Thực thi action in nhãn bài học |
+| `application { mainClass = ... }` | `application` extension | Specifies the main class when running the app |
+| `java { toolchain { ... } }` | Java plugin extension | Provides the Java 17 toolchain |
+| `sourceSets.named('main') { ... }` | `SourceSet` named `main` | Adds a source code directory |
+| `tasks.named('run', JavaExec) { ... }` | Task named `run` | Passes argument `Lan` to `main` |
+| `tasks.named('jar', Jar) { ... }` | Task named `jar` | Sets the archive base name |
+| `tasks.withType(JavaCompile).configureEach` | Collection of `JavaCompile` tasks | Sets a shared charset |
+| `tasks.register('showTitle')` | New task registered by project | Runs an action printing the lesson label |
 
-Lưu ý hai lần "cấu hình" trong quá trình build:
+Note the two "configuration" points during a build:
 
-- Các closure cấu hình extension và task thường được đăng ký/áp dụng trong **configuration phase**.
-- Lệnh println nằm trong doLast của showTitle chạy khi **execution phase** thực thi task đó.
+- Extension and task configuration closures are registered/applied during the **configuration phase**.
+- The `println` inside `showTitle`'s `doLast` runs during the **execution phase** when that task executes.
 
-Không đặt việc tải dữ liệu mạng, gọi API hoặc tính toán nặng ngay ở cấp root build.gradle chỉ để cấu hình extension, vì cấu hình build có thể chạy cả khi task đó không được yêu cầu.
+Do not place network fetches, API calls, or heavy computation at the top level of root `build.gradle` just to configure an extension, because build configuration can run even when that task is not requested.
 
-## 6. Tự định nghĩa extension: extension được đăng ký ra sao?
+## 6. Defining Custom Extensions: How Are Extensions Registered?
 
-Khi **sử dụng** một plugin, thông thường chỉ cần khối application { ... } hoặc java { ... }. Khi **viết plugin hoặc xây DSL riêng**, bạn có thể tạo extension và expose ra build script.
+When **using** a plugin, you usually only write blocks like `application { ... }` or `java { ... }`. When **writing a plugin or building a custom DSL**, you can create extensions and expose them to build scripts.
 
-Ví dụ dưới minh họa cơ chế với một kiểu managed đơn giản. Đây là **một ví dụ build.gradle khác**, không ghép thẳng vào build.gradle của mục 5.
+The example below illustrates the mechanism with a simple managed type. This is **a separate `build.gradle` example**—do not paste it directly into Section 5's `build.gradle`.
 
 **settings.gradle**
 
@@ -511,17 +511,17 @@ plugins {
     id 'base'
 }
 
-// Gradle tạo implementation cho managed interface.
+// Gradle generates an implementation for the managed interface.
 interface GreetingOptions {
     org.gradle.api.provider.Property<String> getMessage()
     org.gradle.api.provider.Property<String> getTarget()
 }
 
-// Đăng ký extension với tên greeting.
+// Register the extension under the name greeting.
 def greetingModel = extensions.create('greeting', GreetingOptions)
 
 greeting {
-    message = 'Xin chào'
+    message = 'Hello'
     target = 'Gradle'
 }
 
@@ -532,34 +532,34 @@ tasks.register('showGreeting') {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q showGreeting
 ~~~
 
-Action in:
+Action prints:
 
 ~~~text
-Xin chào, Gradle!
+Hello, Gradle!
 ~~~
 
-**Đây là cơ chế cơ bản của extension:**
+**This is the fundamental extension mechanism:**
 
-1. Kiểu GreetingOptions khai báo hai property theo mô hình managed type của Gradle; không tự viết field và constructor cho từng property.
-2. extensions.create('greeting', GreetingOptions) đăng ký một extension của project dưới tên greeting.
-3. Khối greeting { ... } cấu hình extension theo tên vừa đăng ký, và cú pháp assignment của Groovy DSL đặt giá trị vào các Property.
-4. Task tiêu thụ hai giá trị qua get(). Đoạn thực hành minh họa cách đọc giá trị rõ ràng; plugin production nên nối Property vào input của task có kiểu để Gradle quản lý input/output và hỗ trợ configuration cache.
+1. `GreetingOptions` declares two properties following Gradle's managed type model; you do not manually write fields and constructors for each property.
+2. `extensions.create('greeting', GreetingOptions)` registers a project extension under the name `greeting`.
+3. The `greeting { ... }` block configures the extension by its registered name, and Groovy DSL assignment syntax sets values on the `Property` objects.
+4. The task consumes both values via `get()`. This exercise demonstrates reading values explicitly; production plugins should wire `Property` objects into typed task inputs so Gradle can manage inputs/outputs and support the configuration cache.
 
-**Lưu ý về cách thiết kế plugin thực tế:** Không nên lặp lại định nghĩa extension trong mỗi build.gradle của hàng trăm module. Hãy đóng gói kiểu extension, đăng ký extension và task tương ứng trong plugin chung (plugin class hoặc convention plugin) rồi để module tiêu thụ DSL. Ví dụ trên chỉ cố ý viết tất cả vào một file để quan sát cơ chế.
+**Note on real-world plugin design:** Do not duplicate extension definitions across every `build.gradle` in hundreds of modules. Package the extension type, extension registration, and corresponding tasks into a shared plugin (a plugin class or convention plugin) and let modules consume the DSL. The example above intentionally puts everything in one file to inspect the mechanism.
 
-## 7. Tự định nghĩa container chứa nhiều đối tượng có tên
+## 7. Defining a Custom Container Holding Multiple Named Objects
 
-Khi cấu hình có **nhiều thực thể cùng loại** như môi trường dev/staging/prod hoặc nhiều nhóm báo cáo, một extension đơn lẻ với hàng chục field như devMessage, prodMessage, stagingMessage sẽ khó mở rộng. Thay vào đó, extension có thể chứa **NamedDomainObjectContainer<T>**, mỗi phần tử có name và các property riêng.
+When configuration has **multiple entities of the same kind**—such as `dev`/`staging`/`prod` environments or multiple report groups—a single extension with dozens of fields like `devMessage`, `prodMessage`, `stagingMessage` scales poorly. Instead, an extension can hold a **`NamedDomainObjectContainer<T>`**, where each element has its own `name` and properties.
 
-### 7.1. Ví dụ managed object và named container
+### 7.1. Managed Object and Named Container Example
 
-Ví dụ tiếp theo độc lập với ví dụ mục 5 và 6. Nó minh họa cách khai báo kiểu, đăng ký container, tạo hai channel có tên rồi cấu hình một channel đã đăng ký.
+The next example is independent of Sections 5 and 6. It demonstrates declaring a type, registering a container, creating two named channels, and then configuring an already registered channel.
 
 **settings.gradle**
 
@@ -574,12 +574,12 @@ plugins {
     id 'base'
 }
 
-// Phần tử có tên và property do Gradle quản lý.
+// Element with a name and Gradle-managed property.
 interface ChannelSpec extends org.gradle.api.Named {
     org.gradle.api.provider.Property<String> getMessage()
 }
 
-// Extension chứa một container các ChannelSpec có tên.
+// Extension containing a container of named ChannelSpec items.
 abstract class LessonExtension {
     abstract org.gradle.api.provider.Property<String> getTitle()
     abstract org.gradle.api.NamedDomainObjectContainer<ChannelSpec> getChannels()
@@ -592,7 +592,7 @@ abstract class LessonExtension {
     }
 }
 
-// Cài extension theo tên lesson.
+// Install extension under the name lesson.
 def lessonModel = extensions.create('lesson', LessonExtension)
 
 lesson {
@@ -600,17 +600,17 @@ lesson {
 
     channels {
         register('dev') {
-            message = 'Chế độ phát triển'
+            message = 'Development mode'
         }
         register('prod') {
-            message = 'Chế độ phát hành'
+            message = 'Production mode'
         }
     }
 }
 
-// named() lấy đúng đối tượng đã đăng ký, không tạo đối tượng mới.
+// named() retrieves the already registered object without creating a new one.
 lessonModel.channels.named('dev') {
-    message = 'Hello từ dev'
+    message = 'Hello from dev'
 }
 
 tasks.register('showDev') {
@@ -623,35 +623,35 @@ tasks.register('showDev') {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q showDev
 ~~~
 
-Đầu ra action:
+Action output:
 
 ~~~text
 lesson=Groovy DSL
 channel=dev
-message=Hello từ dev
+message=Hello from dev
 ~~~
 
-**Cách hiểu ví dụ:**
+**Understanding the example:**
 
-- ChannelSpec là kiểu named managed object; thuộc tính name có sẵn theo giao diện Named, trong khi message là Property<String> của riêng từng phần tử.
-- LessonExtension có thuộc tính title và một container channels. Gradle có thể hiện thực hóa managed property của kiểu container.
-- Phương thức channels(Action) cho phép DSL lồng channels { ... } cấu hình container.
-- register('dev') và register('prod') **đăng ký hai tên**, mỗi tên có cấu hình message riêng.
-- lessonModel.channels.named('dev') { ... } **cấu hình bổ sung** cho dev; nó không tạo channel dev mới, và cấu hình sau thay message thành "Hello từ dev".
-- .get() ở phần đọc cuối cùng yêu cầu đối tượng dev thực sự được hiện thực hóa. Với một container lớn, tránh get() quá sớm khi vẫn có thể nối provider vào nơi sử dụng.
-- Task showDev truy cập extension trong action để ví dụ ngắn và dễ học. Khi triển khai plugin cho dự án lớn, nên sử dụng task type với @Input và Property/Provider, không tùy ý chụp đối tượng Project/extension động trong task action nếu muốn tối ưu configuration cache và incremental build.
+- `ChannelSpec` is a named managed object type; the `name` property comes from the `Named` interface, while `message` is each element's own `Property<String>`.
+- `LessonExtension` has a `title` property and a `channels` container. Gradle can instantiate managed properties of container types.
+- The `channels(Action)` method enables the nested `channels { ... }` DSL block to configure the container.
+- `register('dev')` and `register('prod')` **register two names**, each with its own `message` configuration.
+- `lessonModel.channels.named('dev') { ... }` **adds configuration** to `dev`; it does not create a new `dev` channel, and the later configuration updates `message` to `"Hello from dev"`.
+- `.get()` at the final read forces the `dev` object to be realized. With a large container, avoid calling `get()` early when you can wire providers to consumers instead.
+- Task `showDev` accesses the extension inside the action to keep the example short and easy to follow. In production plugins for large projects, use a typed task with `@Input` and `Property`/`Provider` rather than capturing dynamic `Project`/extension objects in task actions if you want optimal configuration cache and incremental build behavior.
 
-Vì tên nằm trong container, register('dev') lần thứ hai thường gây lỗi trùng tên. Nếu định sửa dev đã có, phải dùng named('dev') thay vì lặp create/register.
+Because names live in a container, calling `register('dev')` a second time typically fails with a duplicate name error. If you intend to modify an existing `dev`, use `named('dev')` instead of repeating `create`/`register`.
 
-### 7.2. Một cú pháp viết ngắn thường gặp trong DSL
+### 7.2. A Common Shorthand Syntax in DSLs
 
-Nhiều container của Gradle cho phép cú pháp tên đối tượng dưới dạng khối:
+Many Gradle containers support using the object name directly as a block:
 
 ~~~groovy
 sourceSets {
@@ -661,7 +661,7 @@ sourceSets {
 }
 ~~~
 
-Cách viết này thuận tiện nhờ Groovy/Gradle DSL, nhưng với code cần bảo trì lâu dài, đặc biệt khi yêu cầu lazy configuration hoặc muốn **phân biệt rõ tạo mới và chỉnh sửa**, cú pháp tường minh thường dễ hiểu hơn:
+This syntax is convenient thanks to Groovy/Gradle DSL, but for long-lived maintainable code—especially when requiring lazy configuration or wanting to **clearly distinguish creation from modification**—explicit syntax is usually clearer:
 
 ~~~groovy
 sourceSets.named('main') {
@@ -669,17 +669,17 @@ sourceSets.named('main') {
 }
 ~~~
 
-Đối với container tự định nghĩa, cú pháp shorthand như dev { ... } phụ thuộc quy tắc cấu hình mà container cung cấp; khi muốn chắc chắn, dùng register('dev') { ... } để tạo hoặc named('dev') { ... } để cấu hình đối tượng đã có.
+For custom containers, shorthand syntax like `dev { ... }` depends on configuration rules provided by the container; when you want certainty, use `register('dev') { ... }` to create or `named('dev') { ... }` to configure an existing object.
 
-## 8. Những nguyên tắc quan trọng khi dùng Provider và lazy configuration
+## 8. Key Principles When Using `Provider` and Lazy Configuration
 
-### 8.1. Đừng nhầm Provider với giá trị đã lấy
+### 8.1. Do Not Confuse a `Provider` with an Extracted Value
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def label = providers.gradleProperty('lessonLabel')
-    .orElse('Mặc định')
+    .orElse('Default')
 
 tasks.register('showLabel') {
     doLast {
@@ -688,36 +688,36 @@ tasks.register('showLabel') {
 }
 ~~~
 
-label là **Provider**; lời gọi get() đọc giá trị hiện tại theo mô hình Provider. TaskProvider trả về bởi tasks.register(...) là provider của **task**, còn NamedDomainObjectProvider trả về bởi container.register(...) hoặc named(...) tham chiếu **đối tượng có tên**. Chúng đều phục vụ trì hoãn nhưng không phải cùng một loại giá trị.
+`label` is a **Provider**; calling `get()` reads the current value according to the Provider model. `TaskProvider` returned by `tasks.register(...)` is a provider for a **task**, while `NamedDomainObjectProvider` returned by `container.register(...)` or `named(...)` references a **named object**. They all support deferral, yet they represent different kinds of values.
 
-Với property khai báo là Gradle Property<String>, thường dùng:
+For properties declared as Gradle `Property<String>`, you commonly use:
 
 ~~~groovy
-message.convention('Mặc định')
-message.set('Giá trị mới')
+message.convention('Default')
+message.set('New value')
 ~~~
 
-- convention(...) đặt giá trị mặc định, có thể được thay bằng giá trị cấu hình tường minh.
-- set(...) khai báo giá trị do người dùng/chính build logic chọn.
-- get() lấy giá trị, có thể gây lỗi nếu property không có giá trị.
-- Với môi trường có nhiều nguồn cấu hình, dùng Provider kết hợp map/orElse thay vì buộc đọc giá trị sớm.
+- `convention(...)` sets a default value that can be overridden by explicit configuration.
+- `set(...)` declares the value chosen by the user or build logic itself.
+- `get()` reads the value and can fail if the property has no value.
+- In environments with multiple configuration sources, combine `Provider` with `map`/`orElse` rather than forcing early value reads.
 
-### 8.2. Lazy đến đâu?
+### 8.2. How Lazy Is Lazy?
 
-| Cách viết | Thời điểm tác động điển hình | Khuyến nghị |
+| Notation | Typical effect timing | Recommendation |
 |---|---|---|
-| tasks.create('report') | Tạo task ngay khi cấu hình | Hạn chế cho mã mới |
-| tasks.register('report') | Đăng ký task; chỉ hiện thực hóa khi cần | Ưu tiên |
-| tasks.getByName('report') | Truy xuất task ngay | Chỉ dùng khi thực sự cần instance |
-| tasks.named('report') | Lấy TaskProvider của task đã tồn tại | Ưu tiên khi cấu hình theo tên |
-| tasks.withType(Test) { ... } | Có thể eagerly configure nhiều task | Thay bằng withType(Test).configureEach |
-| tasks.withType(Test).configureEach { ... } | Cấu hình theo kiểu khi đối tượng được cấu hình | Ưu tiên cho quy tắc chung |
-| provider.get() trong configuration | Lấy giá trị ngay | Chỉ khi phải có giá trị để cấu hình |
-| Provider nối vào Property của task | Gradle quản lý chuỗi giá trị tốt hơn | Ưu tiên cho plugin/build logic có vòng đời dài |
+| `tasks.create('report')` | Creates task immediately during configuration | Avoid in new code |
+| `tasks.register('report')` | Registers task; realizes only when needed | Preferred |
+| `tasks.getByName('report')` | Retrieves task immediately | Only use when the instance is truly needed |
+| `tasks.named('report')` | Obtains `TaskProvider` for existing task | Preferred when configuring by name |
+| `tasks.withType(Test) { ... }` | May eagerly configure many tasks | Replace with `withType(Test).configureEach` |
+| `tasks.withType(Test).configureEach { ... }` | Configures by type as objects are configured | Preferred for general rules |
+| `provider.get()` during configuration | Reads value immediately | Only when the value is strictly needed to configure |
+| `Provider` wired into task `Property` | Gradle manages the value chain better | Preferred for long-lived plugin/build logic |
 
-Lazy configuration không có nghĩa một đối tượng sẽ **không bao giờ được tạo**: nếu cần nó để chạy hoặc để lấy dữ liệu, Gradle vẫn hiện thực hóa. Giá trị ở đây là tránh khởi tạo và cấu hình **những đối tượng không liên quan** đến task đang yêu cầu.
+Lazy configuration does not mean an object is **never created**: if it is needed to run or supply data, Gradle still realizes it. The benefit is avoiding instantiating and configuring **objects unrelated** to the requested tasks.
 
-### 8.3. Pha cấu hình và pha thực thi
+### 8.3. Configuration Phase vs. Execution Phase
 
 ~~~groovy
 println 'Configuring build'
@@ -731,25 +731,25 @@ tasks.register('demoPhase') {
 }
 ~~~
 
-Hai dòng đầu thuộc mã **configuration** (dòng trong register phụ thuộc thời điểm task được hiện thực hóa); dòng trong doLast chạy **khi task thực thi**. Số lần và thứ tự dòng log cấu hình có thể khác khi Gradle sử dụng configuration cache; không dùng ví dụ này để khẳng định thứ tự log tuyệt đối trong mọi Gradle version.
+The first two lines belong to **configuration** code (the line inside `register` depends on when the task is realized); the line inside `doLast` runs **when the task executes**. The frequency and order of configuration log lines can vary when Gradle uses the configuration cache; do not use this example to assert a fixed log ordering across all Gradle versions.
 
-Không nên giữ tham chiếu Project hoặc đọc environment/network tùy tiện trong action của task. Với task type thực tế, khai báo input/output qua Property, RegularFileProperty, DirectoryProperty, @Input, @InputFile và các API thích hợp để Gradle biết khi nào cần chạy lại và hỗ trợ cache.
+Do not hold `Project` references or read arbitrary environment/network resources inside task actions. For real task types, declare inputs/outputs via `Property`, `RegularFileProperty`, `DirectoryProperty`, `@Input`, `@InputFile`, and appropriate APIs so Gradle knows when to re-run and can support caching.
 
-## 9. Tránh nhầm phạm vi và thứ tự plugin
+## 9. Avoiding Scope and Plugin Ordering Mistakes
 
-### 9.1. Cấu hình extension trước khi plugin tồn tại
+### 9.1. Configuring an Extension Before the Plugin Exists
 
-Sai về ý tưởng:
+Conceptually wrong:
 
 ~~~groovy
 application {
     mainClass = 'demo.Main'
 }
 
-// Không có plugin application cung cấp extension trong project.
+// No application plugin providing the extension in this project.
 ~~~
 
-Nếu không có một plugin khác tự khai báo extension tên application, Gradle có thể báo không tìm thấy method/property. Sửa bằng cách áp dụng plugin phù hợp trước:
+Unless another plugin defines an extension named `application`, Gradle will fail with a missing method/property error. Fix by applying the appropriate plugin first:
 
 ~~~groovy
 plugins {
@@ -761,15 +761,15 @@ application {
 }
 ~~~
 
-### 9.2. Đối tượng có tên nằm trong một project cụ thể
+### 9.2. Named Objects Live Inside a Specific Project
 
-Trong multi-project build, :app:run và :service:run là hai task thuộc **hai project**, có thể trùng tên ngắn run nhưng path khác. Tương tự, extension của project app không tự xuất hiện trong service chỉ vì root project đã cấu hình extension đó.
+In a multi-project build, `:app:run` and `:service:run` are two tasks belonging to **two projects**; they may share the short name `run`, yet have different paths. Likewise, an extension on project `app` does not automatically appear in `service` simply because the root project or another subproject configured it.
 
-Nếu cần cấu hình nhiều project, áp dụng plugin đúng project và dùng convention plugin/shared build logic khi phù hợp. Không nên cố gọi extensions.getByName('application') trên root trong khi plugin chỉ được áp dụng ở :app.
+When configuring multiple projects, apply plugins to the right projects and use convention plugins / shared build logic where appropriate. Do not call `extensions.getByName('application')` on root when the plugin is only applied to `:app`.
 
-### 9.3. Khác biệt giữa extension và container
+### 9.3. Difference Between Extensions and Containers
 
-Một extension có thể chứa **nhiều property** hoặc một **container** của những đối tượng khác nhau. Nhưng không phải cứ có một khối { ... } thì đó là extension hoặc NamedDomainObjectContainer:
+An extension can contain **multiple properties** or a **container** of different objects. However, not every `{ ... }` block is an extension or a `NamedDomainObjectContainer`:
 
 ~~~groovy
 repositories {
@@ -777,45 +777,45 @@ repositories {
 }
 ~~~
 
-Khối repositories là DSL của RepositoryHandler, tạo/định nghĩa nơi lấy dependency. Đừng gán mọi block trong build.gradle vào cùng một loại. Khi không rõ, tìm đúng loại API trong Gradle DSL reference hoặc tài liệu plugin.
+The `repositories` block is the DSL of `RepositoryHandler`, defining where dependencies are fetched. Do not lump every block in `build.gradle` into the same category. When unsure, check the exact API type in the Gradle DSL reference or plugin documentation.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-### Lỗi 1: Could not find method application() for arguments ...
+### Error 1: `Could not find method application() for arguments ...`
 
-**Dấu hiệu:** Gradle không nhận ra khối application { ... }.
+**Symptom:** Gradle does not recognize the `application { ... }` block.
 
-**Kiểm tra:** Plugin application đã áp dụng cho **đúng project** chưa? Tên block có đúng với extension do plugin đăng ký không? Build script đã có lỗi cấu hình xảy ra trước đó chưa?
+**Check:** Was the `application` plugin applied to the **right project**? Does the block name match the extension registered by the plugin? Did an earlier configuration error occur in the build script?
 
-**Cách sửa:** Áp dụng plugin hoặc dùng tên extension đúng theo tài liệu. Không thay một cách mù quáng bằng ext.application vì đó là cơ chế khác.
+**Fix:** Apply the plugin or use the exact extension name from the documentation. Do not blindly replace it with `ext.application`, which is a different mechanism.
 
-### Lỗi 2: Task with name 'run' not found
+### Error 2: `Task with name 'run' not found`
 
-**Dấu hiệu:** tasks.named('run') không tìm được.
+**Symptom:** `tasks.named('run')` cannot find it.
 
-**Kiểm tra:** Plugin application đã tạo run? Đang cấu hình root hay subproject? Có phải task thực sự tên run với chữ thường?
+**Check:** Did the `application` plugin create `run`? Are you configuring the root project or a subproject? Is the task really named lowercase `run`?
 
-**Cách sửa:** Sửa đúng project và áp dụng plugin. Nếu cần một task **mới**, dùng tasks.register('tênTask'), không dùng named để tạo mới.
+**Fix:** Target the right project and apply the plugin. If you need a **new** task, use `tasks.register('taskName')`, not `named` to create one.
 
-### Lỗi 3: Cannot create ... as it already exists
+### Error 3: `Cannot create ... as it already exists`
 
-**Dấu hiệu:** Gọi create('dev') hoặc register('dev') lặp với tên đã có.
+**Symptom:** Calling `create('dev')` or `register('dev')` repeatedly with a name that already exists.
 
-**Cách sửa:** Nếu muốn thay đổi object hiện có, dùng named('dev') { ... }. Nếu thật sự cần đối tượng thứ hai, đặt một tên khác có ý nghĩa.
+**Fix:** To modify an existing object, use `named('dev') { ... }`. If you truly need a second object, choose a different meaningful name.
 
-### Lỗi 4: No such property / Could not set unknown property
+### Error 4: `No such property` / `Could not set unknown property`
 
-**Dấu hiệu:** Đặt một property không tồn tại trong extension hoặc nhầm receiver của closure.
+**Symptom:** Setting a property that does not exist on an extension or targeting the wrong closure receiver.
 
-**Kiểm tra:** Đối tượng đang được cấu hình thuộc type nào? Property tên mainClass hay mainClassName? Tài liệu plugin/version hiện dùng ghi cú pháp nào? Đối tượng Property<T> cần thao tác bằng set(...) hay có thể dùng assignment Groovy DSL?
+**Check:** Which type is the object being configured? Is the property named `mainClass` or `mainClassName`? What syntax does the documentation for your plugin/Gradle version show? Does a `Property<T>` require `set(...)` or support Groovy DSL assignment?
 
-**Cách sửa:** Đọc API của type, hạn chế lồng closure quá sâu, dùng tên/đối tượng tường minh khi cần. Không đoán API từ ví dụ plugin khác.
+**Fix:** Check the type's API, avoid overly deep closure nesting, and qualify names/objects explicitly when needed. Do not guess APIs from examples of different plugins.
 
-### Lỗi 5: named(...) không tạo đối tượng mới
+### Error 5: `named(...)` Does Not Create New Objects
 
-**Dấu hiệu:** Dùng sourceSets.named('integrationTest') khi source set này chưa có.
+**Symptom:** Calling `sourceSets.named('integrationTest')` when that source set does not yet exist.
 
-**Cách sửa:** Nếu thực sự cần source set mới, cân nhắc:
+**Fix:** If a new source set is genuinely needed, consider:
 
 ~~~groovy
 sourceSets {
@@ -825,71 +825,71 @@ sourceSets {
 }
 ~~~
 
-Đây chỉ mới tạo source set và source directory. Để **chạy test integration** thành quy trình chuẩn, còn cần cấu hình classpath, task Test, framework và quan hệ vòng đời phù hợp; một source set mới không tự có toàn bộ pipeline kiểm thử tương ứng.
+This only creates the source set and source directory. To **run integration tests** as a standard pipeline, you still need to configure classpaths, a `Test` task, test frameworks, and lifecycle wiring; a new source set does not automatically come with a full testing pipeline.
 
-### Lỗi 6: Cấu hình task chậm và tác động quá rộng
+### Error 6: Slow Task Configuration and Overly Broad Scope
 
-**Dấu hiệu:** Task không liên quan cũng bị tạo/cấu hình, build configuration lâu.
+**Symptom:** Unrelated tasks are created/configured and build configuration takes a long time.
 
-**Kiểm tra:** Có đang dùng tasks.all, getByName, withType(Test) { ... } hoặc duyệt toàn bộ task không? Có gọi Provider.get() quá sớm?
+**Check:** Are you using `tasks.all`, `getByName`, `withType(Test) { ... }`, or iterating over all tasks? Are you calling `Provider.get()` prematurely?
 
-**Cách sửa:** Ưu tiên register, named và configureEach theo phạm vi thực sự cần. Tránh công việc nặng trong configuration phase.
+**Fix:** Prefer `register`, `named`, and `configureEach` scoped strictly to what is needed. Avoid heavy work during the configuration phase.
 
-### Lỗi 7: Extension có giá trị, task lại không thay đổi
+### Error 7: Extension Has a Value, Yet the Task Does Not Change
 
-**Dấu hiệu:** Bạn cấu hình greeting { message = 'Hello' } nhưng task luôn in giá trị hard-code.
+**Symptom:** You configure `greeting { message = 'Hello' }`, but the task keeps printing a hardcoded value.
 
-**Căn nguyên:** Extension chỉ **lưu cấu hình**; task/plugin phải **đọc và áp dụng** property đó. Không có liên kết tự động từ mọi extension tới mọi task.
+**Root cause:** Extensions only **store configuration**; tasks/plugins must **read and apply** those properties. There is no automatic link from every extension to every task.
 
-**Cách sửa:** Dùng Provider/Property để nối extension vào task input, hoặc cấu hình task rõ ràng. Với plugin production, có thể tạo custom task type và đặt input/output có annotation để Gradle theo dõi thay đổi.
+**Fix:** Use `Provider`/`Property` to wire the extension into task inputs, or configure the task explicitly. In production plugins, create a custom task type with annotated inputs/outputs so Gradle tracks changes.
 
-## 11. Checklist thiết kế Groovy DSL dễ bảo trì
+## 11. Checklist for Designing Maintainable Groovy DSL
 
-1. **Biết ai sở hữu DSL block.** Kiểm tra plugin, project và kiểu object trước khi viết config.
-2. **Nhóm cấu hình có ý nghĩa thành extension.** Khi viết plugin, dùng Property<T>/Provider để cấu hình có kiểu và dễ kết nối.
-3. **Dùng container cho nhiều đối tượng cùng loại.** Mỗi đối tượng có name ổn định, chỉ tạo mới khi cần.
-4. **Đặt đúng API theo hành động:** create/register để thêm mới; named để cấu hình đã có; configureEach để áp dụng quy tắc rộng.
-5. **Tránh eager configuration.** Đừng lạm dụng getByName, all, gọi get() hoặc iterate mọi task ở pha cấu hình.
-6. **Giữ quan hệ extension → task rõ ràng.** Giá trị chỉ có tác dụng khi task/plugin tiêu thụ nó.
-7. **Phân biệt cấu hình và hành động.** Khai báo input/output và hoãn công việc thực tế sang task execution.
-8. **Bảo đảm phạm vi project.** Trong multi-project build, áp dụng plugin và cấu hình đúng module.
-9. **Ưu tiên API chính thức.** Nhiều plugin có tên extension, object và property riêng; tra cứu tài liệu/version tương ứng.
-10. **Kiểm tra bằng một task nhỏ.** Dùng Wrapper, kiểm tra task có được đăng ký, giá trị nhận đúng và output khi chạy có như dự kiến.
+1. **Know who owns the DSL block.** Check the plugin, project, and object type before writing config.
+2. **Group meaningful settings into extensions.** When writing plugins, use `Property<T>`/`Provider` so configurations are typed and easy to wire.
+3. **Use containers for multiple objects of the same kind.** Each object has a stable `name`; only create new ones when needed.
+4. **Match API to action:** `create`/`register` to add new; `named` to configure existing; `configureEach` to apply broad rules.
+5. **Avoid eager configuration.** Do not overuse `getByName`, `all`, premature `get()`, or iterating over all tasks during configuration.
+6. **Keep extension → task relationships explicit.** Values only take effect when consumed by a task or plugin.
+7. **Separate configuration from action.** Declare inputs/outputs and defer actual work to task execution.
+8. **Respect project scope.** In multi-project builds, apply plugins and configurations to the right modules.
+9. **Follow official APIs.** Plugins define their own extension, object, and property names; verify against the right docs/version.
+10. **Verify with a small task.** Use the Wrapper to verify the task is registered, receives the right values, and produces expected output when run.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Sau khi áp dụng application plugin, hai đoạn application { mainClass = 'demo.Main' } và tasks.named('run') { args 'A' } đang cấu hình cùng đối tượng hay khác đối tượng?
+**Question 1.** After applying the `application` plugin, do `application { mainClass = 'demo.Main' }` and `tasks.named('run') { args 'A' }` configure the same object or different objects?
 
-**Câu 2.** Nếu muốn tạo task report mới và sau đó chỉnh description của report, nên chọn register(...) hay named(...) cho từng thao tác?
+**Question 2.** If you want to create a new `report` task and later update `report`'s `description`, should you use `register(...)` or `named(...)` for each operation?
 
-**Câu 3.** Trong Java plugin, sourceSets.named('main') dùng để tạo source set hay lấy source set đã có? Khi muốn thêm đường dẫn mà không mất source roots mặc định, nên gọi gì?
+**Question 3.** In the Java plugin, does `sourceSets.named('main')` create a source set or retrieve an existing one? To add a path without losing default source roots, what should you call?
 
-**Câu 4.** Vì sao register('prod') thường tốt hơn create('prod') nếu container cho phép lazy registration và chưa cần dùng prod ngay?
+**Question 4.** Why is `register('prod')` usually better than `create('prod')` when a container supports lazy registration and `prod` is not needed immediately?
 
-**Câu 5.** Một plugin tạo extension tên lesson nhưng không đăng ký task nào đọc lesson.title. Ghi lesson { title = 'Hello' } có tự làm JAR đổi tên không?
+**Question 5.** A plugin creates an extension named `lesson` without registering any task that reads `lesson.title`. Does writing `lesson { title = 'Hello' }` automatically rename the JAR?
 
-**Câu 6.** Một plugin đã đăng ký channel dev. Nếu cần thay message của dev, dùng register('dev') lần nữa có đúng không? Nên dùng gì?
+**Question 6.** A plugin has registered channel `dev`. To update `dev`'s `message`, is calling `register('dev')` again right? What should you use?
 
-**Câu 7.** tasks.withType(Test) { ... } và tasks.withType(Test).configureEach { ... } khác nhau ra sao đối với cấu hình task?
+**Question 7.** How do `tasks.withType(Test) { ... }` and `tasks.withType(Test).configureEach { ... }` differ regarding task configuration?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Khác: application là extension cấu hình; run là task có tên.
-2. register('report') để tạo task; named('report') { description = ... } để cấu hình task có tên đó.
-3. Lấy main đã có; java.srcDir('...') giúp bổ sung source root.
-4. register trả provider, trì hoãn khởi tạo/cấu hình cho tới khi cần, giảm công việc không liên quan.
-5. Không; extension phải được plugin/task tiêu thụ để ảnh hưởng đến hành vi hoặc artifact.
-6. Không; gọi named('dev') { message = ... } trên đối tượng đã tồn tại.
-7. Dạng configureEach là API ưu tiên cho lazy configuration; dạng closure trực tiếp có thể cấu hình eagerly nhiều task.
+1. Different: `application` is a configuration extension; `run` is a named task.
+2. `register('report')` to create the task; `named('report') { description = ... }` to configure the task with that name.
+3. Retrieves existing `main`; `java.srcDir('...')` appends a source root.
+4. `register` returns a provider, deferring instantiation/configuration until needed and reducing unrelated work.
+5. No; the extension must be consumed by a plugin/task to affect behavior or artifacts.
+6. No; call `named('dev') { message = ... }` on the existing object.
+7. The `configureEach` form is the preferred lazy configuration API; the direct closure form may eagerly configure many tasks.
 
-## Tài liệu chính thức để học sâu hơn
+## Official Documentation for Deeper Study
 
-- [Gradle User Manual — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): extension, plugin và các khối cấu hình của Gradle.
-- [Gradle User Manual — Developing Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): đăng ký extension và định nghĩa DSL riêng.
-- [Gradle User Manual — Collections](https://docs.gradle.org/current/userguide/collections.html): named domain objects, cấu trúc collection, custom container.
-- [Gradle User Manual — Gradle Managed Types](https://docs.gradle.org/current/userguide/custom_gradle_types.html): managed property, typed model và object có tên.
-- [Gradle User Manual — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): register, named, configureEach và tránh eager configuration.
-- [Gradle DSL — NamedDomainObjectContainer](https://docs.gradle.org/current/dsl/org.gradle.api.NamedDomainObjectContainer.html): các phương thức create/register/named/getByName.
-- [Gradle API — ObjectFactory](https://docs.gradle.org/current/javadoc/org/gradle/api/model/ObjectFactory.html): cách Gradle tạo typed extension và named container.
+- [Gradle User Manual — Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): extensions, plugins, and Gradle configuration blocks.
+- [Gradle User Manual — Developing Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): registering extensions and defining custom DSLs.
+- [Gradle User Manual — Collections](https://docs.gradle.org/current/userguide/collections.html): named domain objects, collection structures, custom containers.
+- [Gradle User Manual — Gradle Managed Types](https://docs.gradle.org/current/userguide/custom_gradle_types.html): managed properties, typed models, and named objects.
+- [Gradle User Manual — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `configureEach`, and avoiding eager configuration.
+- [Gradle DSL — NamedDomainObjectContainer](https://docs.gradle.org/current/dsl/org.gradle.api.NamedDomainObjectContainer.html): `create`/`register`/`named`/`getByName` methods.
+- [Gradle API — ObjectFactory](https://docs.gradle.org/current/javadoc/org/gradle/api/model/ObjectFactory.html): how Gradle instantiates typed extensions and named containers.
 
-**Ghi nhớ:** Extension trả lời câu hỏi **“plugin/dự án này được cấu hình thế nào?”**; named domain object trả lời **“đang cấu hình phần tử tên gì trong collection nào?”**. Groovy DSL dùng closure để biểu đạt ngắn gọn hai việc đó; hiểu rõ chủ sở hữu, tên, kiểu và vòng đời đối tượng mới giúp cấu hình Gradle chính xác, hiệu quả và dễ bảo trì.
+**Takeaway:** Extensions answer **"how is this plugin/project configured?"**; named domain objects answer **"which named element in which collection is being configured?"**. Groovy DSL uses closures to express both concisely; only understanding object ownership, names, types, and lifecycles makes Gradle configuration accurate, efficient, and maintainable.

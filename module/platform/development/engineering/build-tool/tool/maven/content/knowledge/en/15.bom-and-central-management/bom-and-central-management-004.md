@@ -1,16 +1,16 @@
-# BOM là gì và cách nhập bằng type=pom, scope=import trong Maven
+# What is a BOM and how to import it with type=pom, scope=import in Maven
 
-## 1. BOM giải quyết vấn đề gì?
+## 1. What problem does a BOM solve?
 
-Một dự án Java thường cần nhiều thư viện liên quan: chẳng hạn, Jackson Databind sử dụng Jackson Core/Annotations, còn JUnit Jupiter có các thành phần thuộc JUnit Platform. Khi mỗi module tự gõ version cho từng dependency, rất dễ xảy ra tình trạng các thư viện chung hệ sinh thái không tương thích nhau, đặc biệt khi nhóm nâng phiên bản từng phần.
+A Java project often needs multiple related libraries: for instance, Jackson Databind uses Jackson Core/Annotations, and JUnit Jupiter has components belonging to JUnit Platform. When every module types versions manually for each dependency, ecosystem libraries easily become incompatible, especially when teams upgrade pieces independently.
 
-**BOM (Bill of Materials)** trong Maven là một **artifact dạng POM** cung cấp tập các khai báo **dependency management** để các dự án chọn phiên bản phối hợp. Một BOM thông thường có `<packaging>pom</packaging>` và `<dependencyManagement>` chứa những phiên bản thư viện được quản lý.
+A **BOM (Bill of Materials)** in Maven is a **POM-packaged artifact** that provides a set of **dependency management** declarations so projects can select coordinated versions. A typical BOM has `<packaging>pom</packaging>` and `<dependencyManagement>` containing the managed library versions.
 
-Nó giống một danh mục:
+It works like a catalog:
 
-> Khi dự án cần artifact X, hãy dùng version Y — nhưng chỉ khi dự án thật sự khai báo hoặc nhận X qua dependency graph.
+> When the project needs artifact X, use version Y — but only when the project actually declares X or receives X via the dependency graph.
 
-Vì vậy, **import BOM không làm Maven tự đưa tất cả thư viện được BOM liệt kê vào classpath**. Nó quản lý phiên bản/cấu hình dependency, còn `<dependencies>` mới khai báo những thư viện mà dự án cần.
+Therefore, **importing a BOM does not make Maven automatically put every library listed in the BOM onto the classpath**. It manages dependency versions/configurations, while `<dependencies>` is what declares the libraries the project needs.
 
 ```text
                             pom.xml
@@ -18,22 +18,22 @@ Vì vậy, **import BOM không làm Maven tự đưa tất cả thư viện đư
              +-----------------+-----------------+
              |                                   |
      dependencyManagement                   dependencies
-        import BOM                          (thực sử dụng)
+         import BOM                        (actual usage)
              |                                   |
      Jackson BOM + JUnit BOM         jackson-databind, junit-jupiter
              |                                   |
-      version được quản lý ----------------------+
+       managed versions -------------------------+
                                                  |
                                         Maven dependency graph
                                                  |
                                  compile / test / runtime classpath
 ```
 
-Trong bài này bạn sẽ biết BOM là gì, cú pháp **`<type>pom</type>` + `<scope>import</scope>`, sự khác nhau giữa BOM, parent POM và dependency thường, quy tắc ưu tiên, và cách kiểm tra bằng một dự án Java 17 dùng Jackson và JUnit 5.
+In this lesson you will learn what a BOM is, the **`<type>pom</type>` + `<scope>import</scope>`** syntax, the differences among a BOM, a parent POM, and regular dependencies, precedence rules, and how to verify everything with a Java 17 project using Jackson and JUnit 5.
 
-## 2. BOM vẫn là artifact Maven có tọa độ
+## 2. A BOM is still a Maven artifact with coordinates
 
-Maven xác định artifact bằng tọa độ cơ bản:
+Maven identifies artifacts by basic coordinates:
 
 ```text
 groupId:artifactId:version
@@ -41,9 +41,9 @@ com.fasterxml.jackson:jackson-bom:2.18.2
 org.junit:junit-bom:5.11.4
 ```
 
-Hai dòng cuối là những BOM công khai thường dùng cho Jackson và JUnit. Một artifact BOM chứa **POM metadata**, không phải JAR chứa API để `import` trong Java.
+The last two lines are commonly used public BOMs for Jackson and JUnit. A BOM artifact contains **POM metadata**, not a JAR containing APIs to `import` in Java code.
 
-Để hình dung, đây là ví dụ **POM BOM nội bộ hoàn chỉnh về cú pháp** (tọa độ `dev.example:example-bom:1.0.0` là giả định; cần tự cài/xuất bản mới dùng được):
+To visualize, here is a **syntactically complete internal BOM POM example** (`dev.example:example-bom:1.0.0` is hypothetical; it must be installed/published locally before it can be used):
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -68,13 +68,13 @@ Hai dòng cuối là những BOM công khai thường dùng cho Jackson và JUni
 </project>
 ```
 
-POM này **quản lý version Commons Lang**, nhưng không nói BOM cần tải Commons Lang để chạy. Trong BOM, danh sách ở `dependencyManagement` là quy tắc quản lý, không phải danh sách dependency runtime của chính BOM.
+This POM **manages the Commons Lang version**, yet does not say the BOM needs to download Commons Lang to run. Inside a BOM, the list in `dependencyManagement` is management rules, not the runtime dependency list of the BOM itself.
 
-Một BOM có thể chứa nhiều managed dependencies với version, scope và những thuộc tính quản lý được Maven hỗ trợ. Từng BOM được phát hành ở một version xác định; để tăng tính tái lập, dự án tiêu thụ nên ghim BOM version có chủ đích.
+A BOM can hold many managed dependencies with versions, scopes, and other Maven-supported management attributes. Each BOM is released at a specific version; for reproducibility, consuming projects should pin the BOM version intentionally.
 
-## 3. Cú pháp đúng để nhập BOM
+## 3. Correct syntax to import a BOM
 
-Đây là phần quan trọng nhất của bài. Trong POM ứng dụng, bạn phải đặt dependency **đại diện cho BOM** bên trong **`<dependencyManagement><dependencies>`**, không phải trong `<dependencies>` trực tiếp của ứng dụng:
+This is the most important part of the lesson. In the application POM, you must place the dependency **representing the BOM** inside **`<dependencyManagement><dependencies>`**, not inside the application's direct `<dependencies>`:
 
 ```xml
 <dependencyManagement>
@@ -90,25 +90,25 @@ Một BOM có thể chứa nhiều managed dependencies với version, scope và
 </dependencyManagement>
 ```
 
-Đây là đoạn nằm dưới `<project>`, không phải một tệp POM độc lập.
+This is a snippet placed under `<project>`, not a standalone POM file.
 
-Các trường:
+Fields:
 
-| Trường | Giá trị trong ví dụ | Tác dụng |
+| Field | Value in example | Purpose |
 | --- | --- | --- |
-| `groupId` | `com.fasterxml.jackson` | Nhóm phát hành BOM |
-| `artifactId` | `jackson-bom` | Tên artifact BOM |
-| `version` | `2.18.2` | Chọn phiên bản BOM |
-| `type` | **`pom`** | Maven phân giải artifact kiểu POM |
-| `scope` | **`import`** | Nhập các mục dependency management từ BOM |
+| `groupId` | `com.fasterxml.jackson` | Group publishing the BOM |
+| `artifactId` | `jackson-bom` | BOM artifact name |
+| `version` | `2.18.2` | Selects the BOM version |
+| `type` | **`pom`** | Maven resolves a POM-typed artifact |
+| `scope` | **`import`** | Imports dependency management entries from the BOM |
 
-**Giới hạn của scope import:** nó chỉ có ý nghĩa **trong `dependencyManagement`** và **cho dependency kiểu `pom`**. Không gắn `scope=import` vào một JAR thông thường trong `<dependencies>` rồi kỳ vọng Maven “thêm toàn bộ dependencies” vào dự án.
+**Limitation of import scope:** it only has meaning **inside `dependencyManagement`** and **for a `pom`-typed dependency**. Do not attach `scope=import` to an ordinary JAR in `<dependencies>` expecting Maven to "add all dependencies" to the project.
 
-Maven xử lý BOM tại bước xây dựng mô hình dependency management. Khi sau đó gặp một dependency cùng key được quản lý, Maven có thể cung cấp version từ BOM mà dependency trực tiếp không cần lặp lại.
+Maven processes the BOM during the dependency-management model-building step. When it later encounters a dependency with a matching managed key, Maven can supply the version from the BOM so the direct dependency does not need to repeat it.
 
-## 4. Import BOM không giống khai báo dependency thật
+## 4. Importing a BOM is not declaring a real dependency
 
-Giả sử bạn import Jackson BOM như trên và viết:
+Suppose you import the Jackson BOM as above and write:
 
 ```xml
 <dependencies>
@@ -119,24 +119,24 @@ Giả sử bạn import Jackson BOM như trên và viết:
 </dependencies>
 ```
 
-Khi đó dự án **thật sự dùng** `jackson-databind`. Vì version của artifact này đã được Jackson BOM quản lý, phần dependency trực tiếp có thể **bỏ `<version>`**.
+Then the project **actually uses** `jackson-databind`. Because this artifact's version is already managed by the Jackson BOM, the direct dependency can **omit `<version>`**.
 
-Nếu **xóa** đoạn `<dependency>` trực tiếp đó mà **chỉ giữ import BOM**, mã gọi `com.fasterxml.jackson.databind.ObjectMapper` sẽ **không tự thấy Jackson Databind** trên compile classpath. BOM không phải cách thay một danh sách dependencies.
+If you **delete** that direct `<dependency>` block and **keep only the BOM import**, code calling `com.fasterxml.jackson.databind.ObjectMapper` will **not automatically see Jackson Databind** on the compile classpath. A BOM is not a way to replace a `<dependencies>` list.
 
-So sánh:
+Comparison:
 
-| Phần trong POM | Vai trò |
+| POM section | Role |
 | --- | --- |
-| `<dependencies>` | Khai báo artifact thực sự được đưa vào dependency graph |
-| `<dependencyManagement>` | Quản lý version và thông tin mặc định cho dependencies |
-| Imported BOM trong dependencyManagement | Nạp một tập managed dependencies từ POM bên ngoài |
-| `<build><plugins>` | Khai báo công cụ build, không phải dependencies của mã Java |
+| `<dependencies>` | Declares artifacts actually placed into the dependency graph |
+| `<dependencyManagement>` | Manages versions and default info for dependencies |
+| Imported BOM in dependencyManagement | Loads a set of managed dependencies from an external POM |
+| `<build><plugins>` | Declares build tools, not Java source dependencies |
 
-Một BOM có thể quản lý hàng trăm artifact, nhưng Maven **không tải tất cả** chỉ vì bạn import BOM. Nó chỉ phân giải những artifact mà graph phụ thuộc thực sự yêu cầu.
+A BOM may manage hundreds of artifacts, yet Maven **does not download all of them** just because you import the BOM. It only resolves the artifacts that the dependency graph actually requires.
 
-## 5. Import nhiều BOM trong một POM
+## 5. Importing multiple BOMs in one POM
 
-Một dự án có thể nhập **nhiều BOM** cùng lúc. Ví dụ:
+A project can import **multiple BOMs** at once. Example:
 
 ```xml
 <dependencyManagement>
@@ -160,9 +160,9 @@ Một dự án có thể nhập **nhiều BOM** cùng lúc. Ví dụ:
 </dependencyManagement>
 ```
 
-Jackson BOM quản lý phiên bản hệ sinh thái Jackson, JUnit BOM quản lý phiên bản hệ sinh thái JUnit. Các managed entries được Maven đưa vào mô hình dependency management hiệu lực; sau đó module vẫn phải khai báo dependency muốn dùng.
+Jackson BOM manages Jackson ecosystem versions, and JUnit BOM manages JUnit ecosystem versions. The managed entries are brought into the effective dependency management model by Maven; afterward, the module still must declare the dependencies it wants to use.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencies>
@@ -178,13 +178,13 @@ Ví dụ:
 </dependencies>
 ```
 
-Cả hai mục này không ghi version, nhưng **scope của JUnit là `test`** vì chỉ được dùng trong mã kiểm thử. Import BOM với `scope=import` không tự biến JUnit Jupiter thành dependency test; **scope import** và **scope test** là hai khái niệm khác nhau.
+Both entries omit versions, yet **JUnit's scope is `test`** because it is only used in test code. Importing a BOM with `scope=import` does not turn JUnit Jupiter into a test dependency on its own; **`import` scope** and **`test` scope** are two different concepts.
 
-## 6. Dự án thực hành hoàn chỉnh: Java 17, Jackson và JUnit 5
+## 6. Complete hands-on project: Java 17, Jackson, and JUnit 5
 
-Ta làm một chương trình tạo JSON để quan sát trực tiếp cách Maven nhận version từ BOM mà vẫn phân biệt dependencies phục vụ mã chính và test.
+Let's build a JSON-generating program to observe directly how Maven picks up versions from BOMs while keeping main and test dependencies separate.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory structure
 
 ```text
 bom-demo/
@@ -199,11 +199,11 @@ bom-demo/
             └── JsonServiceTest.java
 ```
 
-Điều kiện: JDK 17+, Maven 3.9.x hoặc bản Maven tương thích và quyền truy cập một repository chứa các artifact công khai. Các version trong ví dụ đã được cố định cho mục đích học, **không phải khẳng định phiên bản mới nhất**.
+Prerequisites: JDK 17+, Maven 3.9.x or compatible Maven version, and access to a repository containing public artifacts. Versions in the example are pinned for learning purposes, **not a claim of being the latest releases**.
 
-### 6.2. pom.xml đầy đủ
+### 6.2. Complete pom.xml
 
-Tạo `bom-demo/pom.xml`:
+Create `bom-demo/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -274,18 +274,18 @@ Tạo `bom-demo/pom.xml`:
 </project>
 ```
 
-Những điểm cần tự tìm trong POM:
+Points to find in the POM:
 
-1. `jackson-bom` và `junit-bom` chỉ xuất hiện như **import entries trong dependencyManagement**.
-2. `jackson-databind` là dependency trực tiếp scope `compile` mặc định, **không ghi version**.
-3. `junit-jupiter` là dependency trực tiếp scope `test`, **không ghi version**.
-4. Các Maven plugin vẫn **ghi version riêng**. Import BOM không dùng để nhập pluginManagement của BOM.
+1. `jackson-bom` and `junit-bom` appear only as **import entries in dependencyManagement**.
+2. `jackson-databind` is a direct dependency with default `compile` scope, **without writing a version**.
+3. `junit-jupiter` is a direct dependency with `test` scope, **without writing a version**.
+4. Maven plugins still **specify their own versions**. BOM import is not used to import a BOM's `pluginManagement`.
 
-Nếu sửa `type` hoặc `scope` ở import thành giá trị khác, Maven có thể không quản lý version và báo lỗi thiếu version ở dependency trực tiếp.
+If you change `type` or `scope` on the import to another value, Maven may fail to manage the version and report a missing version on the direct dependency.
 
-### 6.3. Mã Java sử dụng Jackson Databind
+### 6.3. Java code using Jackson Databind
 
-Tạo `src/main/java/dev/course/JsonService.java`:
+Create `src/main/java/dev/course/JsonService.java`:
 
 ```java
 package dev.course;
@@ -317,9 +317,9 @@ public final class JsonService {
 }
 ```
 
-Ví dụ dùng `TreeMap` để các khóa JSON được sắp xếp có thể dự đoán: `level` đứng trước `name`. Nhờ vậy có thể so sánh stdout **chính xác**. `ObjectMapper` thuộc Jackson Databind, còn `JsonProcessingException` nằm trong Jackson Core; các artifact Jackson liên quan được phân giải qua graph dependency, với các version quản lý phù hợp.
+The example uses `TreeMap` so JSON keys are ordered predictably: `level` comes before `name`. This enables **exact** stdout comparison. `ObjectMapper` belongs to Jackson Databind, while `JsonProcessingException` resides in Jackson Core; related Jackson artifacts are resolved via the dependency graph with matching managed versions.
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -334,11 +334,11 @@ public final class App {
 }
 ```
 
-Lớp `App` là điểm vào chương trình. Nó dùng Java 17 và gọi đúng phương thức của `JsonService`.
+The `App` class is the program entry point. It uses Java 17 and calls the right method on `JsonService`.
 
-### 6.4. Mã kiểm thử JUnit Jupiter
+### 6.4. JUnit Jupiter test code
 
-Tạo `src/test/java/dev/course/JsonServiceTest.java`:
+Create `src/test/java/dev/course/JsonServiceTest.java`:
 
 ```java
 package dev.course;
@@ -369,11 +369,11 @@ class JsonServiceTest {
 }
 ```
 
-Ba test dùng API `@Test` và `assertEquals` từ JUnit Jupiter. Với `scope=test`, JUnit được đưa vào classpath kiểm thử, không trở thành dependency runtime thông thường của mã chính.
+Three tests use `@Test` and `assertEquals` from JUnit Jupiter. With `scope=test`, JUnit is placed on the test classpath and does not become a regular runtime dependency of main code.
 
-### 6.5. Build và kiểm tra đầu ra
+### 6.5. Building and verifying output
 
-Từ thư mục `bom-demo`:
+From `bom-demo`:
 
 ```bash
 mvn -version
@@ -381,7 +381,7 @@ mvn clean verify
 mvn -q -Dexec.mainClass=dev.course.App exec:java
 ```
 
-Khi Maven tải được dependencies/plugins và JDK tương thích, `clean verify` biên dịch mã, chạy **3 test** thành công và đóng gói dự án. Các đường dẫn điển hình:
+When Maven resolves dependencies/plugins and the JDK is compatible, `clean verify` compiles the code, runs **3 tests** successfully, and packages the project. Typical paths:
 
 ```text
 target/classes/dev/course/JsonService.class
@@ -391,15 +391,15 @@ target/surefire-reports/
 target/bom-demo-1.0.0-SNAPSHOT.jar
 ```
 
-**Stdout do chương trình Java in ra chính xác:**
+**Exact stdout printed by the Java program:**
 
 ```json
 {"level":17,"name":"Lan"}
 ```
 
-Lệnh `exec:java` dùng runtime classpath của Maven. Nếu gọi `java -cp target/classes dev.course.App` mà thiếu Jackson JAR, bạn có thể gặp `NoClassDefFoundError`; đó là lỗi classpath khi khởi chạy JAR mỏng, không chứng minh BOM sai. Bài thực hành này không cấu hình fat JAR.
+The `exec:java` command uses Maven's runtime classpath. If you run `java -cp target/classes dev.course.App` without Jackson JARs, you may hit `NoClassDefFoundError`; that is a classpath error when launching a thin JAR, not proof that the BOM failed. This lab does not configure a fat JAR.
 
-Trên Windows PowerShell, có thể chạy:
+On Windows PowerShell, you can run:
 
 ```powershell
 mvn -version
@@ -407,11 +407,11 @@ mvn clean verify
 mvn '-Dexec.mainClass=dev.course.App' -q exec:java
 ```
 
-Nếu dự án có Maven Wrapper, dùng `./mvnw` hoặc `mvnw.cmd` tương ứng, nhưng chỉ khi wrapper thật sự được cung cấp.
+If the project has a Maven Wrapper, use `./mvnw` or `mvnw.cmd` accordingly, but only when the wrapper is actually provided.
 
-## 7. Quan sát phiên bản hiệu lực và cây phụ thuộc
+## 7. Inspecting effective versions and the dependency tree
 
-Hai công cụ Maven giúp bạn kiểm chứng BOM đã hoạt động:
+Two Maven tools help you verify that the BOM worked:
 
 ### 7.1. Effective POM
 
@@ -419,9 +419,9 @@ Hai công cụ Maven giúp bạn kiểm chứng BOM đã hoạt động:
 mvn help:effective-pom
 ```
 
-Help Plugin cho thấy model sau khi tổng hợp parent, profiles và dependency management. Trong mô hình hiệu lực, kiểm tra `jackson-databind` và `junit-jupiter` có nguồn version phù hợp từ imported BOM.
+The Help Plugin shows the model after combining parent, profiles, and dependency management. In the effective model, verify that `jackson-databind` and `junit-jupiter` have matching versions sourced from the imported BOMs.
 
-Lệnh này cần có Maven Help Plugin; nếu cache chưa có, Maven có thể phải tải về. Không xem việc một dòng XML xuất hiện trong effective POM là bằng chứng duy nhất về classpath chạy: hãy kết hợp kiểm tra graph thật.
+This command requires Maven Help Plugin; if uncached, Maven may need to download it. Do not treat a line of XML appearing in the effective POM as the sole proof of the runtime classpath: combine it with inspecting the actual graph.
 
 ### 7.2. Dependency tree
 
@@ -429,30 +429,30 @@ Lệnh này cần có Maven Help Plugin; nếu cache chưa có, Maven có thể 
 mvn dependency:tree
 ```
 
-Các node trực tiếp quan trọng ở dự án mẫu sẽ có tọa độ như:
+Key direct nodes in the sample project will have coordinates like:
 
 ```text
 dev.course:bom-demo:jar:1.0.0-SNAPSHOT
 +- com.fasterxml.jackson.core:jackson-databind:jar:2.18.2:compile
-\\- org.junit.jupiter:junit-jupiter:jar:5.11.4:test
+\- org.junit.jupiter:junit-jupiter:jar:5.11.4:test
 ```
 
-**Cây trên chỉ là hình rút gọn**, không phải output đầy đủ của Maven: còn các dependencies bắc cầu từ Jackson và JUnit. Thứ tự in và ký tự hiển thị có thể phụ thuộc phiên bản plugin.
+**The tree above is only a shortened illustration**, not the full Maven output: there are also transitive dependencies from Jackson and JUnit. Print order and tree-drawing characters may depend on plugin version.
 
-Có thể lọc:
+You can filter:
 
 ```bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson.core
 mvn dependency:tree -Dincludes=org.junit.jupiter
 ```
 
-Lệnh lọc chỉ hiện một phần graph. Khi cần debug xung đột version, đọc thêm cây đầy đủ để thấy các nhánh khác và scope.
+Filtering shows only part of the graph. When debugging version conflicts, read the full tree as well to see other branches and scopes.
 
-**Kết luận từ thực hành:** Jackson/JUnit BOM quản lý version; các dependency trực tiếp xác định thư viện thực tế. Build thành công và dependency tree phù hợp là bằng chứng thực tế hơn việc chỉ nhìn tên BOM trong POM.
+**Conclusion from practice:** Jackson/JUnit BOMs manage versions; direct dependencies determine the actual libraries. A successful build and matching dependency tree are stronger evidence than merely looking at BOM names in the POM.
 
-## 8. Khi nào version trong dependency ghi đè BOM?
+## 8. When does a version on a dependency override the BOM?
 
-Một mục dependency trực tiếp có thể ghi rõ version:
+A direct dependency entry can specify a version explicitly:
 
 ```xml
 <dependency>
@@ -462,11 +462,11 @@ Một mục dependency trực tiếp có thể ghi rõ version:
 </dependency>
 ```
 
-Khi version được ghi tường minh như vậy, dự án yêu cầu version đó cho dependency trực tiếp. Không nên giả định imported BOM sẽ tự ghi đè version mà bạn vừa gõ.
+When a version is written explicitly like this, the project requests that version for the direct dependency. Do not assume an imported BOM will automatically overwrite the version you just typed.
 
-Nếu muốn BOM là nguồn quản lý, **bỏ thẻ `<version>`** ở dependency tương ứng. Đó là cách dùng rõ ràng nhất.
+If you want the BOM to be the source of management, **omit the `<version>` tag** on the matching dependency. That is the clearest usage.
 
-Ngoài ra, có thể đặt một mục quản lý riêng tại POM hiện tại:
+Additionally, you can place a dedicated management entry in the current POM:
 
 ```xml
 <dependencyManagement>
@@ -479,7 +479,7 @@ Ngoài ra, có thể đặt một mục quản lý riêng tại POM hiện tại
             <scope>import</scope>
         </dependency>
 
-        <!-- Ngoại lệ quản lý tường minh ở POM đang dùng -->
+        <!-- Explicit managed exception in the current POM -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
@@ -489,15 +489,15 @@ Ngoài ra, có thể đặt một mục quản lý riêng tại POM hiện tại
 </dependencyManagement>
 ```
 
-Đoạn này chỉ là ví dụ về **cấu trúc override**, trong đó version minh họa trùng với BOM nên chưa tạo khác biệt thực tế. Khi có nhu cầu override, thay bằng một version hợp lệ **đã kiểm tra tương thích**. Không nên override riêng Databind rồi quên Jackson Core/Annotations nếu các phiên bản cần đồng bộ.
+This snippet is only an example of **override structure**, where the illustrative version matches the BOM so it creates no real difference yet. When an override is needed, replace it with a valid version **checked for compatibility**. Do not override Databind alone and forget Jackson Core/Annotations if versions must stay aligned.
 
-Nguyên tắc: dependency version trực tiếp, dependency management tường minh, parent và imported BOM đều có thể ảnh hưởng lựa chọn cuối. Chỉ kiểm chứng chính xác bằng **effective POM và dependency tree**, không bằng phỏng đoán.
+Rule: direct dependency versions, explicit dependency management, parent POMs, and imported BOMs can all influence the final choice. Verify accurately with **effective POM and dependency tree**, not guesswork.
 
-## 9. Nếu import hai BOM quản lý cùng một artifact thì sao?
+## 9. What if two imported BOMs manage the same artifact?
 
-Một hệ thống lớn có thể import BOM A và BOM B; cả hai đều quản lý cùng dependency key, nhưng với phiên bản khác nhau. Trong Maven, **thứ tự import có ý nghĩa**: với các mục nhập trùng nhau không có override tường minh, BOM được import trước thường được dùng cho dependency key trùng.
+A large system might import BOM A and BOM B; both manage the same dependency key, yet with different versions. In Maven, **import order matters**: for duplicate imported entries without an explicit override, the earlier-imported BOM is normally used for the colliding dependency key.
 
-Ví dụ minh họa cú pháp với **tọa độ giả định**, không phải BOM được cung cấp sẵn:
+Syntax illustration with **hypothetical coordinates**, not pre-supplied BOMs:
 
 ```xml
 <dependencyManagement>
@@ -520,31 +520,31 @@ Ví dụ minh họa cú pháp với **tọa độ giả định**, không phải
 </dependencyManagement>
 ```
 
-Giả sử cả hai cùng quản lý `com.example:shared-lib`. Thứ tự import có thể quyết định version được dùng nếu không khai báo override cụ thể. **Không chạy nguyên đoạn này** khi chưa có các artifact BOM giả định trên repository.
+Suppose both manage `com.example:shared-lib`. Import order can determine which version is used if no specific override is declared. **Do not run this snippet verbatim** without those hypothetical BOM artifacts in a repository.
 
-Cần hiểu thêm:
+Additional things to understand:
 
-- Managed dependency key không chỉ dựa trên tên viết tắt GAV trong mọi tình huống: Maven còn xét `type` và `classifier` khi phân biệt các mục phù hợp.
-- Một entry quản lý rõ ràng trong POM hiện tại có thể override thông tin nhập từ BOM cho cùng key.
-- POM cha có thể cung cấp dependencyManagement; mô hình kế thừa giữa cha và con cũng có luật ưu tiên.
-- Khi dependency graph có version xung đột, Maven áp dụng dependency mediation và những mục quản lý hiệu lực; không phải luôn chọn version lớn nhất.
+- A managed dependency key does not rely solely on short GAV names in every situation: Maven also considers `type` and `classifier` when distinguishing matching entries.
+- An explicit managed entry in the current POM can override information imported from a BOM for the same key.
+- A parent POM can provide dependencyManagement; inheritance between parent and child also has precedence rules.
+- When the dependency graph has version conflicts, Maven applies dependency mediation and effective managed entries; it does not always pick the highest version.
 
-Nếu gặp va chạm, hãy document quyết định phiên bản, kiểm tra cây dependency, chạy test và tránh âm thầm dựa vào thứ tự BOM không ai trong nhóm biết.
+If collisions occur, document the version decision, check the dependency tree, run tests, and avoid silently relying on a BOM order nobody on the team is aware of.
 
-## 10. BOM và parent POM khác nhau ở đâu?
+## 10. How do a BOM and a parent POM differ?
 
-| Đặc điểm | Parent POM | Imported BOM |
+| Characteristic | Parent POM | Imported BOM |
 | --- | --- | --- |
-| Cách sử dụng | `<parent>...</parent>` | dependency import trong `dependencyManagement` |
-| Số lượng | Một parent trực tiếp cho một dự án | Có thể import nhiều BOM |
-| Dependency management | Có thể kế thừa từ parent | Mục đích chính |
-| Plugin management/build | Có thể kế thừa/ghép theo luật Maven | **Không nhập toàn bộ** plugin/build từ BOM |
-| Properties của dự án | Có thể kế thừa từ parent | Không nhập tự do toàn bộ properties như parent |
-| Dùng cùng nhau | Có | Có |
+| How used | `<parent>...</parent>` | dependency import in `dependencyManagement` |
+| Cardinality | One direct parent per project | Can import multiple BOMs |
+| Dependency management | Can be inherited from parent | Primary purpose |
+| Plugin management/build | Can be inherited/merged per Maven rules | **Does not import full** plugins/build from BOM |
+| Project properties | Can be inherited from parent | Does not freely import all properties like a parent |
+| Used together | Yes | Yes |
 
-Một POM có thể kế thừa parent của tổ chức để dùng compiler, test plugin và quy tắc build chung, đồng thời import Jackson và JUnit BOM để lấy versions của thư viện.
+A POM can inherit an organization's parent to get compiler, test plugin, and shared build rules while simultaneously importing Jackson and JUnit BOMs to obtain library versions.
 
-Ví dụ parent (đoạn minh họa, chỉ hợp lệ khi artifact parent tồn tại):
+Parent example (illustrative snippet, valid only when parent artifact exists):
 
 ```xml
 <parent>
@@ -554,13 +554,13 @@ Ví dụ parent (đoạn minh họa, chỉ hợp lệ khi artifact parent tồn 
 </parent>
 ```
 
-Imported BOM không đồng nghĩa dự án đang kế thừa các profile, plugin executions, repositories hay properties từ POM nguồn. Đây là khác biệt thiết yếu để hiểu tại sao **nhập BOM của một framework không tự cấu hình toàn bộ công cụ build của framework đó**.
+Importing a BOM does not mean the project inherits profiles, plugin executions, repositories, or properties from the source POM. This is the essential distinction explaining why **importing a framework's BOM does not automatically configure all build tools of that framework**.
 
-## 11. BOM không thay thế pluginManagement
+## 11. A BOM does not replace pluginManagement
 
-Trong Maven, những artifact như `maven-compiler-plugin`, `maven-surefire-plugin` hoặc `maven-shade-plugin` thuộc hệ plugin. Một BOM import qua `dependencyManagement` **không tự quản lý version của các Maven plugins** trong `<build>`.
+In Maven, artifacts such as `maven-compiler-plugin`, `maven-surefire-plugin`, or `maven-shade-plugin` belong to the plugin system. A BOM imported via `dependencyManagement` **does not automatically manage versions of Maven plugins** under `<build>`.
 
-Ví dụ một plugin riêng trong POM:
+Example of a specific plugin in a POM:
 
 ```xml
 <plugin>
@@ -570,13 +570,13 @@ Ví dụ một plugin riêng trong POM:
 </plugin>
 ```
 
-Đặt đoạn này trong `<build><plugins>`, không đặt trong danh sách dependency import. Nếu nhóm muốn quản lý plugin versions tập trung, thường sử dụng parent POM với `<pluginManagement>` hoặc cấu hình build tương ứng.
+Place this snippet under `<build><plugins>`, not inside the dependency import list. If a team wants to manage plugin versions centrally, it typically uses a parent POM with `<pluginManagement>` or corresponding build config.
 
-Tương tự, BOM không tự tạo một execution để chạy integration test, không chọn JDK đang chạy Maven và không thay `settings.xml`, local repository hoặc mirror.
+Likewise, a BOM does not automatically create an execution to run integration tests, does not choose the JDK running Maven, and does not change `settings.xml`, local repositories, or mirrors.
 
-## 12. BOM và các dependency bắc cầu
+## 12. BOMs and transitive dependencies
 
-Các dependencies có thể kéo theo thư viện khác. Ví dụ khái niệm:
+Dependencies can pull in other libraries. Conceptual example:
 
 ```text
 bom-demo
@@ -586,32 +586,32 @@ bom-demo
   |      +-- jackson-annotations
   |
   +-- junit-jupiter [test]
-         +-- JUnit Jupiter API/Engine và thành phần liên quan
+         +-- JUnit Jupiter API/Engine and related components
 ```
 
-Maven đọc metadata POM của dependencies để giải quyết graph. Khi artifact bắc cầu trùng một mục quản lý trong dependencyManagement đã nhập từ BOM, version được quản lý có thể ảnh hưởng kết quả.
+Maven reads dependency POM metadata to resolve the graph. When a transitive artifact matches a managed entry in dependencyManagement imported from a BOM, the managed version can affect the result.
 
-Tuy nhiên, **BOM không phải lockfile tuyệt đối**. Kết quả còn phụ thuộc:
+However, **a BOM is not an absolute lockfile**. The outcome also depends on:
 
-- Những dependencies thật sự được khai báo.
-- Parent POM, profiles và quản lý version tường minh.
-- Scope, optional và exclusions.
-- Các phiên bản/metadata có trong repository.
-- Luật dependency mediation của Maven.
+- Which dependencies are actually declared.
+- Parent POM, profiles, and explicit version management.
+- Scope, optional flags, and exclusions.
+- Versions/metadata present in repositories.
+- Maven's dependency mediation rules.
 
-Không nên mặc định một BOM giải quyết được mọi `NoSuchMethodError` do mismatch version, nhất là khi nhóm override một phần của hệ sinh thái. Muốn xác minh, hãy xem `dependency:tree` và chạy kiểm thử/integration tests với môi trường thực.
+Do not assume a BOM solves every `NoSuchMethodError` caused by version mismatches, especially when the team overrides part of an ecosystem. To verify, inspect `dependency:tree` and run unit/integration tests against the real environment.
 
-## 13. Ví dụ tổ chức nội bộ nhiều module
+## 13. Internal multi-module organization example
 
-Giả sử một tổ chức có ba dự án `api-service`, `batch-worker` và `reporting-tool`. Nếu cả ba cần cùng phiên bản Jackson và JUnit, họ có thể tạo một **company BOM** để quản lý version chung.
+Suppose an organization has three projects: `api-service`, `batch-worker`, and `reporting-tool`. If all three need the same Jackson and JUnit versions, they can create a **company BOM** to manage shared versions.
 
-Tên tọa độ minh họa:
+Illustrative coordinate name:
 
 ```text
 dev.company:company-bom:1.0.0
 ```
 
-Trong company BOM, đặt những managed dependencies mà công ty cần thống nhất; sau đó cài/publish POM BOM vào repository phù hợp. Các dự án sử dụng:
+Inside the company BOM, place the managed dependencies the company wants to standardize; then install/publish the BOM POM to an appropriate repository. Projects use it:
 
 ```xml
 <dependencyManagement>
@@ -627,66 +627,66 @@ Trong company BOM, đặt những managed dependencies mà công ty cần thốn
 </dependencyManagement>
 ```
 
-Những ví dụ `dev.company` là **tọa độ giả định**, không có nghĩa repo công khai chứa artifact này. Nếu company BOM chưa được cài/xuất bản ở local/remote repository mà Maven truy cập được, import sẽ thất bại khi Maven tìm POM.
+These `dev.company` examples are **hypothetical coordinates**, not implying public repositories host this artifact. If the company BOM has not been installed/published in a local/remote repository accessible by Maven, the import will fail when Maven looks for the POM.
 
-Mỗi dự án vẫn khai báo riêng các dependency nó cần. Khi nhóm phát hành version mới của company BOM, từng dự án nâng version BOM theo quy trình review và chạy tests; điều này cho phép các dự án cùng có một tập phiên bản được quản lý nhưng không buộc dùng mọi thư viện.
+Each project still declares only the dependencies it needs. When the team releases a new version of the company BOM, each project upgrades its BOM version through a review process and test runs; this gives projects one set of managed versions without forcing every library onto all of them.
 
-**Không sửa đè cùng một version release BOM đã được sử dụng rộng rãi.** Phát hành version mới giúp truy vết và rollback rõ ràng hơn.
+**Do not overwrite the same released BOM version that is already widely used.** Publishing a new version makes tracing and rollbacks much clearer.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Maven báo missing version ở `jackson-databind` | Chưa import BOM đúng, version BOM sai hoặc artifact không có mục được quản lý | Kiểm tra effective POM và GAV |
-| Import BOM trong `<dependencies>` thường | Đặt sai vị trí `dependencyManagement` | Chuyển vào đúng khu vực, dùng `type=pom` + `scope=import` |
-| Có `type=pom` nhưng vẫn thiếu version | Quên `scope=import` | Thêm đúng scope import |
-| Mã không compile dù đã import Jackson BOM | Chỉ quản lý version nhưng chưa thêm dependency | Khai báo `jackson-databind` trong `<dependencies>` |
-| Test không nhận được JUnit dù có JUnit BOM | Thiếu `junit-jupiter` hoặc scope sai | Thêm dependency với `scope=test` |
-| JUnit bị đưa vào main runtime graph | Khai báo JUnit scope mặc định `compile` | Đổi scope về `test` khi chỉ dùng cho test |
-| Version được chọn khác BOM | Có override trực tiếp, quản lý tường minh, nhiều BOM hoặc parent | Xem dependency tree và effective POM |
-| Maven không tải được BOM | Sai artifact/version, mirror/repository hoặc quyền mạng | Kiểm tra repository và `settings.xml` |
-| Maven plugin dùng version lạ | BOM không nhập pluginManagement | Ghim plugin trong POM/parent |
-| Chạy Java thiếu Jackson dù build pass | JAR mỏng không tự chứa runtime dependencies | Dùng classpath đúng hoặc packaging phù hợp |
-| Nâng BOM gây lỗi linkage khi chạy | Artifact liên quan không tương thích hoặc override thiếu kiểm soát | Xem graph, giữ version đồng bộ và chạy CI |
-| Module con không nhận JUnit chỉ vì parent có BOM | `dependencyManagement` không tự thêm dependency | Khai báo JUnit tại module con nếu cần |
+| Maven reports missing version on `jackson-databind` | BOM not imported properly, wrong BOM version, or artifact has no managed entry | Check effective POM and GAV |
+| Imported BOM inside regular `<dependencies>` | Placed in wrong section instead of `dependencyManagement` | Move to right section, using `type=pom` + `scope=import` |
+| Has `type=pom` yet still missing version | Forgot `scope=import` | Add proper import scope |
+| Code fails to compile despite importing Jackson BOM | Only managed version, no dependency added yet | Declare `jackson-databind` in `<dependencies>` |
+| Tests do not see JUnit despite JUnit BOM | Missing `junit-jupiter` or wrong scope | Add dependency with `scope=test` |
+| JUnit leaks into main runtime graph | Declared JUnit with default `compile` scope | Change scope to `test` when used only for tests |
+| Chosen version differs from BOM | Direct override, explicit management, multiple BOMs, or parent | Check dependency tree and effective POM |
+| Maven cannot download BOM | Wrong artifact/version, mirror/repository, or network permissions | Check repository and `settings.xml` |
+| Maven plugin uses strange version | BOM does not import pluginManagement | Pin plugin in POM/parent |
+| Java fails missing Jackson despite passing build | Thin JAR lacks external runtime dependencies | Use Maven Exec, classpath, or suitable packaging |
+| Upgrading BOM causes runtime linkage error | Related artifacts incompatible or uncontrolled override | Check graph, keep versions aligned, run CI |
+| Child module lacks JUnit even though parent has BOM | `dependencyManagement` does not add dependencies on its own | Declare JUnit in child module if needed |
 
-Khi gặp lỗi, đừng “chữa” bằng cách chép thêm version thủ công vào mọi dependency. Điều đó có thể che cấu hình import sai và làm mất lợi ích quản lý chung của BOM.
+When hitting an error, do not "fix" it by manually copying versions onto every dependency. That can mask a broken import configuration and forfeit the benefits of centralized BOM management.
 
-## 15. Checklist khi thêm hoặc nâng BOM
+## 15. Checklist when adding or upgrading a BOM
 
-1. Xác định đúng GAV và packaging POM của BOM từ nguồn đáng tin.
-2. Ghim version BOM cụ thể, không dựa vào version động khó tái lập.
-3. Đặt nó **trong `dependencyManagement`** với **`type=pom`** và **`scope=import`**.
-4. Khai báo đúng dependencies ứng dụng ở `<dependencies>`, bỏ version khi BOM quản lý và giữ scope phù hợp.
-5. Ghim version plugins quan trọng ở POM hoặc parent.
-6. Chạy `mvn clean verify`; xác nhận test thực sự chạy, không bị skip ngoài ý muốn.
-7. Xem `mvn help:effective-pom` và `mvn dependency:tree` để phát hiện override, trùng version hoặc thiếu dependency.
-8. Chạy ứng dụng bằng runtime classpath/packaging giống môi trường thật.
-9. Kiểm tra bảo mật, license và tương thích trước khi nâng BOM hoặc publish artifact.
-10. Review thay đổi POM và lưu lại version BOM được chọn để rollback khi cần.
+1. Identify the exact GAV and POM packaging of the BOM from a trusted source.
+2. Pin a specific BOM version rather than relying on hard-to-reproduce dynamic versions.
+3. Place it **inside `dependencyManagement`** with **`type=pom`** and **`scope=import`**.
+4. Declare the right application dependencies in `<dependencies>`, omitting versions managed by the BOM and keeping appropriate scopes.
+5. Pin important plugin versions in the POM or parent.
+6. Run `mvn clean verify`; confirm tests actually ran and were not unintentionally skipped.
+7. Check `mvn help:effective-pom` and `mvn dependency:tree` to spot overrides, version collisions, or missing dependencies.
+8. Run the application with a runtime classpath/packaging matching the real environment.
+9. Check security, licenses, and compatibility before upgrading a BOM or publishing artifacts.
+10. Review POM changes and record the chosen BOM version for rollback if needed.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-1. Giải thích BOM (Bill of Materials) là gì và vì sao BOM khác với một dependency JAR thông thường.
-2. Viết cú pháp import đúng cho `org.junit:junit-bom:5.11.4`; chỉ ra vị trí chính xác của `type=pom` và `scope=import`.
-3. Với POM `bom-demo`, tại sao `jackson-databind` và `junit-jupiter` không cần viết version trực tiếp?
-4. Chạy `mvn clean verify` và `mvn -q -Dexec.mainClass=dev.course.App exec:java`; kiểm chứng ba test và dòng JSON `{"level":17,"name":"Lan"}`.
-5. Giữ JUnit BOM nhưng xóa dependency `junit-jupiter` khỏi `<dependencies>`. Vì sao JUnit tests không compile? Khôi phục dependency sau thí nghiệm.
-6. Chạy `mvn dependency:tree` để tìm version thực của Jackson Databind, Jackson Core và JUnit Jupiter.
-7. Một developer đặt BOM ngay trong `<dependencies>` với `type=pom` nhưng không có `scope=import`. Vì sao các dependencies khác vẫn báo thiếu version?
-8. Phân biệt parent POM và imported BOM. Loại nào có thể quản lý plugins và build cấu hình thông qua kế thừa?
-9. Nếu BOM A và BOM B quản lý cùng một artifact nhưng ở hai version, thứ tự import thường ảnh hưởng ra sao? Bạn xác minh lựa chọn cuối bằng lệnh nào?
-10. Một dependency trực tiếp ghi version cụ thể khác version BOM. Khi nào cần giữ version tường minh, và nguy cơ không tương thích là gì?
-11. Một module có company BOM nhưng không tìm thấy artifact company-bom. Bạn cần kiểm tra tọa độ, local repository, remote repository hay quyền truy cập nào?
-12. Vì sao không nên phát hành lại BOM release version đã có nội dung khác? Phương án nâng version và rollback là gì?
+1. Explain what a BOM (Bill of Materials) is and why a BOM differs from an ordinary JAR dependency.
+2. Write the correct import syntax for `org.junit:junit-bom:5.11.4`; indicate the exact positions of `type=pom` and `scope=import`.
+3. In the `bom-demo` POM, why do `jackson-databind` and `junit-jupiter` not need versions written directly?
+4. Run `mvn clean verify` and `mvn -q -Dexec.mainClass=dev.course.App exec:java`; verify the three tests and the JSON line `{"level":17,"name":"Lan"}`.
+5. Keep the JUnit BOM while removing the `junit-jupiter` dependency from `<dependencies>`. Why do the JUnit tests fail to compile? Restore the dependency after the experiment.
+6. Run `mvn dependency:tree` to find the actual versions of Jackson Databind, Jackson Core, and JUnit Jupiter.
+7. A developer puts a BOM directly inside `<dependencies>` with `type=pom` but without `scope=import`. Why do other dependencies still report missing versions?
+8. Distinguish a parent POM from an imported BOM. Which one can manage plugins and build configuration through inheritance?
+9. If BOM A and BOM B manage the same artifact at two versions, how does import order usually affect the result? Which commands verify the final selection?
+10. A direct dependency specifies an explicit version different from the BOM version. When should an explicit version be kept, and what are the incompatibility risks?
+11. A module has a company BOM, yet the `company-bom` artifact cannot be found. Which coordinates, local repository, remote repository, or access permissions should you check?
+12. Why should you not republish an existing BOM release version with different contents? What are the version-upgrade and rollback approaches?
 
-## 17. Kết luận
+## 17. Conclusion
 
-**BOM giúp nhóm quản lý một tập phiên bản dependency nhất quán; nó không tự thêm thư viện và không tự cấu hình toàn bộ quá trình build.** Muốn sử dụng đúng, hãy import BOM **trong `dependencyManagement`** với **`<type>pom</type>` và `<scope>import</scope>`**, sau đó khai báo chính xác artifact cần dùng ở `<dependencies>`.
+**A BOM helps a team manage a consistent set of dependency versions; it does not add libraries on its own and does not configure the entire build process.** To use it properly, import the BOM **inside `dependencyManagement`** with **`<type>pom</type>` and `<scope>import</scope>`**, then declare the exact artifacts needed under `<dependencies>`.
 
-Một dự án có thể kết hợp parent POM, nhiều BOM và dependency management tường minh. Khi xung đột, đừng dựa vào suy đoán: đối chiếu **effective POM**, **dependency tree**, kết quả kiểm thử và runtime thật.
+A project can combine a parent POM, multiple BOMs, and explicit dependency management. When conflicts arise, do not rely on guesswork: inspect the **effective POM**, **dependency tree**, test results, and real runtime.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
 - [Apache Maven — Introduction to the Dependency Mechanism, Importing Dependencies](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html#importing-dependencies)
 - [Apache Maven — POM Reference, Dependency Management](https://maven.apache.org/pom.html#dependency-management)

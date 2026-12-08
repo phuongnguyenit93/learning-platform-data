@@ -1,48 +1,48 @@
-# Quota usage audit: kiểm toán việc sử dụng hạn mức
+# Quota usage audit: auditing limit consumption
 
-## 1. Audit quota phải giải thích được hạn mức đã đi đâu
+## 1. Quota audit must explain where the limit went
 
-Trong chương **Quota Management**, quota usage audit là việc lưu và đối chiếu bằng chứng về cách hạn mức được giữ chỗ, tiêu thụ, giải phóng hoặc điều chỉnh. Mục tiêu không chỉ là biết bộ đếm hiện tại bằng bao nhiêu, mà còn trả lời được: **hoạt động nào đã làm thay đổi số dư quota, dựa trên số đo nào, đúng một lần hay chưa và có nằm trong phạm vi được phép không**.
+In the **Quota Management** chapter, quota usage audit is the recording and reconciliation of evidence showing how limits were reserved, consumed, released, or adjusted. The goal is not merely knowing what the current counter reads, but answering: **which operation changed the quota balance, based on which measurement, whether it applied exactly once, and whether it stayed within permitted scope**.
 
-Ví dụ, hệ thống báo một tổ chức đã dùng 780 dòng xuất báo cáo trong kỳ. Một bộ đếm `used = 780` không giải thích được 780 dòng đến từ những operation nào, có tính trùng retry hay không, hoặc có khoản giữ chỗ nào đã bị giải phóng dù worker vẫn còn chạy.
+For example, the system reports an organization used 780 report export rows in a period. A counter `used = 780` alone cannot explain which operations produced those 780 rows, whether retries were double-counted, or whether any reservation was released while a worker was still running.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung bảo vệ bất biến nghiệp vụ, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống lạm dụng. Các con số và quy tắc trong bài là mô hình sản phẩm minh họa, giúp thiết kế quota có thể giải thích và đối soát được.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, focusing on protecting business invariants, object-level authorization, transactions, idempotency, and testing abuse scenarios. Numbers and rules here are illustrative product models showing how to design explainable and reconcilable quotas.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Phân biệt số đo tiêu thụ, quyết định cho phép, sổ biến động quota và bộ đếm tổng hợp.
-- Theo dõi đúng vòng đời reservation và việc quyết toán sử dụng.
-- Giữ được bằng chứng khi rollback, retry, sự kiện đến trễ hoặc chuyển kỳ quota.
-- Phát hiện mất sự kiện, tính trùng, giải phóng sai và điều chỉnh ngoài quyền.
-- Thiết kế kiểm thử chứng minh quan hệ giữa hiệu lực nghiệp vụ và quota đã ghi nhận.
+- Distinguish consumption measurements, admission decisions, quota ledgers, and aggregate counters.
+- Track reservation lifecycles and usage settlement accurately.
+- Preserve evidence across rollbacks, retries, late events, or quota period transitions.
+- Detect missing events, double counting, improper releases, and unauthorized adjustments.
+- Design tests proving the link between business effects and recorded quota.
 
-## 2. Định nghĩa điều gì được tính là sử dụng
+## 2. Define what counts as usage
 
-Trước khi thiết kế audit, phải xác định đơn vị và thời điểm một hoạt động trở thành tiêu thụ hợp lệ.
+Before designing audits, determine the unit and moment when an activity becomes valid consumption.
 
-| Sản phẩm | Đơn vị có thể dùng | Câu hỏi cần chốt |
+| Product | Possible unit | Question to settle |
 | --- | --- | --- |
-| Xuất báo cáo | Dòng dữ liệu được công bố thành công | File tạo tạm rồi thất bại có bị tính không? |
-| Lưu trữ | Byte đang chiếm dụng hoặc byte theo thời gian | Tính kích thước logic, kích thước vật lý hay cả bản sao? |
-| Xử lý tác vụ | Lượt chạy, thời gian hoặc tài nguyên đã tiêu thụ | Lần chạy thất bại có dùng tài nguyên và có bị tính không? |
-| Gửi thông báo | Thông điệp được chấp nhận hoặc giao thành công | Chấp nhận bởi nhà cung cấp đã đủ điều kiện tính chưa? |
-| API theo gói | Yêu cầu được tiếp nhận hoặc hoàn tất | Các loại lỗi nào vẫn được tính? |
+| Report export | Successfully published data rows | Is a temporary file that fails counted? |
+| Storage | Occupied bytes or byte-time | Does it count logical size, physical size, or replicas too? |
+| Task processing | Runs, duration, or consumed resources | Do failed runs use resources and count? |
+| Messaging | Accepted or successfully delivered messages | Is provider acceptance enough to bill? |
+| Tiered API | Accepted or completed requests | Which error types still count? |
 
-Không có một câu trả lời chung cho mọi sản phẩm. Nếu quota tính tài nguyên CPU thực tế, một lần chạy thất bại vẫn có thể tiêu thụ. Nếu quota tính số báo cáo đã công bố, một file tạm chưa công bố có thể chưa tạo tiêu thụ theo chính sách đó.
+There is no single answer for every product. If quota measures actual CPU resources, a failed run may still consume. If quota measures published reports, an unpublished temporary file may not create consumption under that policy.
 
-Bài này dùng mô hình **quota theo số dòng xuất được công bố**, với các giả định:
+This lesson uses a **published export row count quota** model with these assumptions:
 
-- Quota thuộc đúng tenant, tính năng, đơn vị và kỳ lịch đã xác định.
-- Trước khi chạy, operation giữ một số dòng tối đa.
-- Khi công bố thành công, hệ thống quyết toán số dòng thực tế, không vượt phần đã giữ.
-- Nếu chắc chắn không công bố và quyền hoàn tất của worker đã bị chấm dứt, có thể giải phóng phần giữ.
-- Một operation được quyết toán cuối đúng một lần trong mô hình đơn giản của bài.
+- Quota belongs to the right tenant, feature, unit, and defined calendar period.
+- Before running, an operation reserves an upper bound of rows.
+- Upon successful publication, the system settles the actual row count, not exceeding the held amount.
+- If non-publication is certain and the worker's completion authority is terminated, the hold may be released.
+- One operation receives one final settlement in the lesson's simple model.
 
-Chi phí hạ tầng để tạo file có thể được đo riêng, nhưng không tự động được trộn vào quota số dòng công bố. Audit phải giữ rõ đơn vị và chính sách tính của từng ngân sách.
+Infrastructure costs of generating files may be measured separately, but must not be silently mixed into the published-row quota. Audits must keep each budget's unit and billing policy distinct.
 
-## 3. Phạm vi của một ngân sách quota
+## 3. Scope of a quota budget
 
-Một bộ đếm chỉ có ý nghĩa khi gắn với khóa nghiệp vụ đầy đủ. Ví dụ:
+A counter is meaningful only when tied to a complete business key. For example:
 
 ```text
 BudgetKey = (
@@ -54,51 +54,51 @@ BudgetKey = (
 )
 ```
 
-Nếu có quota cá nhân hoặc dự án, thêm chiều tương ứng theo chính sách. Các chiều này do máy chủ xác định từ dữ liệu được phép, không phải client tự chọn để tạo ngân sách mới.
+If individual or project quotas exist, add the corresponding dimensions per policy. These dimensions are server-determined from authorized data, never client-chosen to mint fresh budgets.
 
-Thông tin kỳ cần xác định được:
+Period metadata must specify:
 
 ```text
-period_start <= thời điểm theo chính sách < period_end
-múi giờ hoặc quy tắc lịch đã dùng
-phiên bản chính sách phân bổ hoạt động vào kỳ
+period_start <= policy_timestamp < period_end
+time zone or calendar rule used
+policy version attributing the activity to the period
 ```
 
-Bài dùng kỳ cố định theo lịch. Quota cửa sổ trượt hoặc mô hình tích lũy khác cần thuật toán riêng và bằng chứng tương ứng; không thể chỉ đổi nhãn `period_id` rồi coi là cùng một cơ chế.
+This lesson uses fixed calendar periods. Sliding-window quotas or other accumulation models require dedicated algorithms and corresponding evidence; you cannot merely swap a `period_id` label and treat them as the same mechanism.
 
-Những trường hợp không được cộng lẫn:
+Cases that must never be mixed:
 
-- Quota của hai tenant không có chính sách dùng chung.
-- Số dòng và số byte.
-- Ngân sách trial và ngân sách trả phí nếu chưa có quy tắc pooling.
-- Hai kỳ lịch độc lập.
-- Ngân sách cha và con như thể chúng là hai lượng tiêu thụ độc lập của cùng một hành động.
+- Quotas of two tenants without a sharing policy.
+- Row counts and byte counts.
+- Trial budgets and paid budgets without pooling rules.
+- Two independent calendar periods.
+- Parent and child budgets as if they were two independent consumptions of the same action.
 
-Nếu một lần xuất chịu cả quota cá nhân và quota toàn tenant, cùng một tiêu thụ có thể được phản ánh vào hai ngân sách để kiểm soát hai giới hạn. Đó là hai phân bổ của một tiêu thụ gốc; khi thống kê tổng số dòng toàn hệ thống, không cộng cả hai rồi tính thành gấp đôi.
+If one export is subject to both personal and tenant-wide quotas, the same consumption may reflect onto two budgets to enforce two limits. Those are two allocations of one source consumption; when aggregating total rows across the system, do not sum both and double-count.
 
-## 4. Bốn lớp dữ liệu cần được liên kết
+## 4. Four data layers that must be linked
 
-| Lớp | Nội dung | Nó chưa thay thế được điều gì? |
+| Layer | Content | What it cannot replace |
 | --- | --- | --- |
-| Số đo hoặc bằng chứng tiêu thụ | Kết quả đo số dòng, manifest file, xác nhận từ dịch vụ thực thi | Chưa tự chứng minh đúng tenant, đúng kỳ hoặc được phép tính vào ngân sách nào |
-| Quyết định nghiệp vụ | Có cho phép nhận lệnh, giữ chỗ hoặc quyết toán không? | Chưa chứng minh hiệu lực đã hoàn tất |
-| Sổ biến động quota | Các thay đổi đã chốt: giữ, tiêu thụ, giải phóng, điều chỉnh | Chưa tự chứng minh số đo đầu vào là thật nếu nguồn đo không đáng tin |
-| Bộ đếm tổng hợp | `used`, `reserved`, phiên bản và trạng thái ngân sách | Không giải thích từng biến động nếu thiếu sổ và bằng chứng liên quan |
+| Measurement or consumption evidence | Row count measurement, file manifest, execution service confirmation | Does not by itself prove right tenant, period, or budget attribution |
+| Business decision | Was command admission, reservation, or settlement permitted? | Does not prove the effect completed |
+| Quota ledger | Committed mutations: reserve, consume, release, adjust | Does not prove input measurements are genuine if source is untrusted |
+| Aggregate counters | `used`, `reserved`, budget version, and state | Cannot explain individual mutations without ledger and evidence |
 
-Một `usage_record_id` cần liên kết đến operation, số đo có thẩm quyền và các phân bổ vào budget. Bộ đếm dùng để kiểm soát nhanh; sổ biến động và các nguồn liên quan giúp tái dựng và đối soát.
+A `usage_record_id` must link to the operation, authoritative measurement, and budget allocations. Counters enable fast admission checks; the ledger and linked sources enable reconstruction and reconciliation.
 
-Không gọi một dòng application log như `charged 180 rows` là nguồn sự thật duy nhất nếu nó được ghi trước commit hoặc không có ràng buộc chống trùng. Audit bền vững cần có ngữ nghĩa và ranh giới ghi rõ ràng.
+Never treat an application log line like `charged 180 rows` as the single source of truth if logged pre-commit or lacking deduplication constraints. Durable audit requires explicit semantics and write boundaries.
 
-## 5. Các bất biến và ví dụ số học
+## 5. Invariants and arithmetic example
 
-Gọi:
+Let:
 
-- `L`: hạn mức đang áp dụng cho việc nhận thêm công việc.
-- `U`: lượng đã được ghi nhận sử dụng.
-- `R`: lượng đang giữ chỗ cho công việc chưa quyết toán cuối.
-- `A`: lượng còn có thể cấp thêm theo chính sách thông thường.
+- `L`: active limit for admitting additional work.
+- `U`: recorded consumed amount.
+- `R`: amount currently reserved for work not yet finally settled.
+- `A`: amount still allocatable under normal policy.
 
-Trong trạng thái bình thường của mô hình không cho vượt quota:
+In normal state of a non-overdraft model:
 
 ```text
 L >= 0
@@ -108,80 +108,80 @@ U + R <= L
 A = L - U - R
 ```
 
-Một yêu cầu giữ thêm `x` phải có `x > 0` và `x <= L - U - R`. Kiểm tra và giữ chỗ cần nguyên tử, không chỉ đọc số dư rồi cập nhật sau.
+A request to reserve an additional `x` must satisfy `x > 0` and `x <= L - U - R`. Checking and reserving must be atomic, not reading the balance and updating afterward.
 
-Các bất biến bổ sung:
+Additional invariants:
 
-1. Mỗi reservation thuộc đúng operation và đúng budget đã được chọn.
-2. Mỗi biến động đã chốt có định danh ổn định và nguồn có thẩm quyền.
-3. Quyết toán không vượt phần giữ theo mô hình bài; muốn tăng phải xin thêm ngân sách qua quy tắc riêng.
-4. Một reservation chỉ kết thúc một lần: quyết toán hoặc giải phóng hợp lệ.
-5. Retry vận chuyển không tạo thêm tiêu thụ hay giải phóng.
-6. Số dư tổng hợp khớp với tổng biến động đã commit trong phạm vi và mốc đối soát tương ứng.
-7. Hiệu lực được công bố khớp với tiêu thụ đã được quyết toán theo chính sách.
+1. Every reservation belongs to the right operation and selected budget.
+2. Every committed mutation has a stable identifier and authoritative source.
+3. Settlement does not exceed the hold in this lesson's model; increases require additional budget via separate rules.
+4. A reservation terminates only once: valid settlement or valid release.
+5. Transport retries never create extra consumption or release.
+6. Aggregate balances match the sum of committed mutations within the corresponding scope and reconciliation point.
+7. Published effects match settled consumption per policy.
 
-### 5.1. Một operation giữ 250 dòng và thực dùng 180 dòng
+### 5.1. An operation reserves 250 rows and uses 180 rows
 
-Giả sử ngân sách có hạn mức 1.000 dòng và đã dùng 600 dòng:
+Suppose a budget has a 1,000-row limit and 600 rows used:
 
-| Bước | Used U | Reserved R | Có thể cấp thêm A |
+| Step | Used U | Reserved R | Allocatable A |
 | --- | ---: | ---: | ---: |
-| Ban đầu | 600 | 0 | 400 |
-| Giữ 250 cho O91 | 600 | 250 | 150 |
-| O91 công bố 180 dòng và quyết toán | 780 | 0 | 220 |
-| Gửi lại cùng kết quả quyết toán | 780 | 0 | 220 |
+| Initial | 600 | 0 | 400 |
+| Reserve 250 for O91 | 600 | 250 | 150 |
+| O91 publishes 180 rows and settles | 780 | 0 | 220 |
+| Redeliver same settlement result | 780 | 0 | 220 |
 
-Trong bước quyết toán, toàn bộ phần giữ 250 được đóng, 180 chuyển sang sử dụng và 70 được trả về khả năng cấp thêm. Có thể biểu diễn bằng một sự kiện nguyên tử:
+At settlement, the entire 250 hold closes, 180 moves to used, and 70 returns to allocatable capacity. This can be represented as one atomic event:
 
 ```text
 delta_used = +180
 delta_reserved = -250
 ```
 
-Nếu đã dùng biểu diễn này, không phát thêm một sự kiện độc lập giảm `reserved` thêm 70 để “trả phần dư”. Làm vậy sẽ giải phóng hai lần cùng một phần giữ.
+When using this representation, do not emit another independent event reducing `reserved` by 70 to "refund the remainder." Doing so releases the same hold twice.
 
-### 5.2. Khi hạn mức bị giảm xuống dưới phần đã cam kết
+### 5.2. When a limit is lowered below committed exposure
 
-Nếu quản trị viên hạ `L` từ 1.000 xuống 700 trong khi `U + R = 850`, hệ thống không thể giả vờ rằng bất biến nhận mới vẫn đang đúng bằng cách xóa sử dụng hoặc reservation cũ.
+If an admin lowers `L` from 1,000 to 700 while `U + R = 850`, the system cannot pretend the normal admission invariant still holds by erasing old usage or reservations.
 
-Cần chính sách riêng: từ chối giảm ngay, cho hiệu lực từ kỳ sau, hoặc ghi nhận trạng thái vượt cam kết và chặn cấp mới. Trong trường hợp cho giảm ngay, giữ nguyên bằng chứng sử dụng và trạng thái thiếu ngân sách; không trình bày `A` âm như một khoản quota mới có thể dùng.
+A separate policy is needed: reject immediate reduction, make it effective next period, or record an over-committed state and block new grants. When allowing immediate reduction, keep usage evidence and the budget-deficit state; never present negative `A` as newly spendable quota.
 
-Audit thay đổi hạn mức cần lưu giá trị trước, sau, thời điểm hiệu lực, thẩm quyền và phiên bản chính sách. `U + R <= L` là điều kiện phải được bảo vệ khi nhận thêm công việc trong mô hình bình thường, không phải lý do để sửa lịch sử khi chính sách thay đổi.
+Limit-change audits must store before/after values, effective timestamp, authority, and policy version. `U + R <= L` is a guard enforced when admitting new work in normal operation, not a justification to rewrite history when policy changes.
 
-## 6. Sổ biến động quota và các loại sự kiện
+## 6. Quota ledger and event types
 
-Một sổ biến động có thể ghi các sự kiện sau:
+A ledger can record the following events:
 
-| Loại sự kiện | Biến động điển hình | Điều kiện |
+| Event type | Typical delta | Condition |
 | --- | --- | --- |
-| `QUOTA_RESERVED` | `delta_used = 0`, `delta_reserved = +x` | Đủ ngân sách và operation chưa giữ lần đó |
-| `USAGE_SETTLED` | `delta_used = +actual`, `delta_reserved = -reserved` | Có reservation đang hoạt động và bằng chứng hợp lệ |
-| `RESERVATION_RELEASED` | `delta_used = 0`, `delta_reserved = -reserved` | Không quyết toán trước đó, quyền hoàn tất đã bị chặn |
-| `USAGE_ADJUSTED` | Tăng hoặc giảm used theo điều chỉnh được phép | Có căn cứ, tham chiếu nguồn và thẩm quyền riêng |
-| `LIMIT_CHANGED` | Thay đổi cấu hình hạn mức, không tự đổi used | Có thời điểm hiệu lực và chính sách áp dụng |
+| `QUOTA_RESERVED` | `delta_used = 0`, `delta_reserved = +x` | Sufficient budget and operation not yet reserved |
+| `USAGE_SETTLED` | `delta_used = +actual`, `delta_reserved = -reserved` | Active reservation and valid evidence |
+| `RESERVATION_RELEASED` | `delta_used = 0`, `delta_reserved = -reserved` | Not previously settled; completion authority blocked |
+| `USAGE_ADJUSTED` | Increases or decreases used per allowed adjustment | Evidenced, source-referenced, and separately authorized |
+| `LIMIT_CHANGED` | Alters limit config without altering used | Effective timestamp and applied policy |
 
-Bài dùng một lần kết thúc reservation. Nếu sản phẩm cho quyết toán hoặc giải phóng từng phần, cần lưu số còn lại và định danh từng phần, đồng thời bảo vệ tổng phần kết thúc không vượt phần đã giữ. Không dùng mã chỉ hỗ trợ một lần kết thúc để mô phỏng nhiều lần bằng cách đặt lại trạng thái.
+This lesson uses single-termination reservations. If a product supports partial settlement or partial release, track remaining held amounts and per-part identifiers while ensuring total finalized units never exceed the held amount. Never use single-termination code to simulate multiple parts by resetting states.
 
-### 6.1. Trường tối thiểu của sự kiện
+### 6.1. Minimum fields of an event
 
-Một bản ghi biến động nên có:
+A mutation record should contain:
 
 ```text
 event_id, event_type, schema_version
-usage_record_id nếu có tiêu thụ thực
+usage_record_id if actual consumption occurred
 operation_id, reservation_id
-budget_key và policy_version
-actor hoặc service đã thực hiện
-measurement_reference và measurement_version nếu có
+budget_key and policy_version
+acting actor or service
+measurement_reference and measurement_version if applicable
 unit, delta_used, delta_reserved
 budget_version_before, budget_version_after
 effective_at, recorded_at
-reason_code và liên kết sự kiện gốc nếu là điều chỉnh
+reason_code and original event link if adjustment
 ```
 
-Có thể ghi số dư trước và sau để hỗ trợ điều tra nếu chúng được tính trong cùng ranh giới cập nhật. Không để hai luồng tự đọc số dư ngoài transaction rồi ghi vào audit như thể đó là ảnh chụp chính xác của lần thay đổi.
+Before/after balances may be recorded to aid investigation if computed inside the same update boundary. Never let two threads read balances outside the transaction and log them as if they were an exact snapshot of the mutation.
 
-### 6.2. Ví dụ sự kiện quyết toán
+### 6.2. Settlement event example
 
 ```json
 {
@@ -216,104 +216,104 @@ Có thể ghi số dư trước và sau để hỗ trợ điều tra nếu chún
 }
 ```
 
-Sự kiện này mô tả biến động của riêng operation trong bối cảnh ngân sách minh họa. Trong một ngân sách có reservation khác, `reserved_before` và `reserved_after` phải phản ánh tổng thực tế chứ không mặc định sau quyết toán luôn bằng 0.
+This event describes this single operation's mutation within the illustrative budget. In a budget with other active reservations, `reserved_before` and `reserved_after` must reflect actual totals rather than assuming `reserved_after` is always 0 after settlement.
 
-Nếu cùng usage được phân bổ vào quota người dùng và quota tenant, cần giữ cùng định danh tiêu thụ gốc và có định danh phân bổ riêng. Hai sự kiện ngân sách không được bị hiểu thành hai lần xuất độc lập.
+If the same usage allocates into both user and tenant quotas, retain the same source usage ID and assign distinct allocation IDs. Two budget events must never be misread as two independent exports.
 
-## 7. Bằng chứng số đo và nguồn ghi nhận có thẩm quyền
+## 7. Measurement evidence and authoritative recording sources
 
-### 7.1. Không tính quota từ số lượng client tự khai
+### 7.1. Never bill quota from client-supplied quantities
 
-Client có thể yêu cầu xuất tối đa 200 dòng, nhưng không được tự báo `actualRows = 1` trong khi nhận file 200 dòng. Số thực tế phải được đo hoặc xác minh từ tiến trình có thẩm quyền.
+A client may request exporting at most 200 rows, but must never self-report `actualRows = 1` while receiving a 200-row file. Actual counts must be measured or verified by an authoritative process.
 
-Một manifest kết quả có thể lưu operation, tenant, bộ lọc đã chuẩn hóa, tài nguyên nguồn, số dòng, đơn vị, định danh file, phiên bản và thế hệ thực thi. Manifest cần được tạo từ đường xử lý đáng tin cậy và không cho người gọi sửa sau đó.
+A result manifest can store operation, tenant, canonicalized filters, source resource, row count, unit, file identifier, version, and execution generation. Manifests must be produced by a trusted pipeline and remain immutable to the caller afterward.
 
-Một digest giúp đối chiếu nội dung manifest khi còn dữ liệu để kiểm tra. Nó không chứng minh tiến trình đã đếm đúng và không thay thế xác thực nguồn ghi.
+A digest helps verify manifest integrity while source data remains available. It does not prove the process counted accurately and does not replace authenticating the writer.
 
-### 7.2. Phân biệt bản ghi đo và lần vận chuyển
+### 7.2. Distinguish measurement records from delivery attempts
 
-Một nguồn đo có thể gửi lại cùng bản ghi do mất xác nhận. Khóa chống trùng có thể là:
+A metering source may resend the same record due to dropped acknowledgments. A deduplication key can be:
 
 ```text
 (producer_id, meter_record_id)
 ```
 
-Giữ nguyên định danh khi gửi lại cùng một số đo. Không tạo ID mới mỗi lần retry rồi coi đó là lượng sử dụng mới.
+Preserve the same identifier when resending the same measurement. Never mint a new ID on each retry and count it as fresh usage.
 
-Ngược lại, hai lần chạy thực sự có thể đều tiêu thụ tài nguyên trong một sản phẩm tính theo CPU hoặc lần gọi nhà cung cấp. Không gộp chúng chỉ vì cùng operation nếu chính sách định nghĩa cả hai là tiêu thụ thật. Audit phải dựa trên đơn vị và điểm tính đã chốt, không áp dụng máy móc một quy tắc chống trùng cho mọi loại quota.
+Conversely, two real runs may both consume resources in a product billed by CPU or provider calls. Never collapse them merely because they share an operation if policy defines both as real consumption. Audits must follow finalized units and billing points rather than mechanically applying one deduplication rule to all quota types.
 
-### 7.3. Số đo không đủ căn cứ phải được giữ trạng thái rõ ràng
+### 7.3. Insufficiently evidenced measurements must stay in an explicit state
 
-Một số đo thiếu operation, sai unit, vượt phần giữ hoặc đến từ nguồn chưa xác minh không được âm thầm cộng vào bộ đếm bình thường. Cần ghi trạng thái chờ xác minh hoặc bất thường, lưu bằng chứng và xử lý theo quy trình.
+A measurement missing an operation, carrying the wrong unit, exceeding the hold, or arriving from an unverified source must never silently add into normal counters. Record a pending-verification or anomaly state, preserve evidence, and route through workflow.
 
-Nếu phát hiện tiêu thụ thực ngoài phần đã giữ do một lỗi kiểm soát, không giấu nó bằng cách cắt số đo xuống bằng reservation. Ghi nhận sai lệch và xử lý theo chính sách điều chỉnh; đồng thời ngăn việc công bố thêm dữ liệu ngoài giới hạn ở đường thực thi.
+If real consumption beyond the hold is discovered due to a control gap, never hide it by truncating the measurement down to the reservation. Record the discrepancy and process under adjustment rules while blocking out-of-bounds publication on the execution path.
 
-## 8. Vòng đời reservation và giới hạn của việc hết hạn
+## 8. Reservation lifecycle and limits of expiration
 
-Một reservation có thể đi theo máy trạng thái:
+A reservation may follow this state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> SETTLED: Có bằng chứng và quyết toán hợp lệ
-    ACTIVE --> RELEASED: Chắc chắn không còn hiệu lực được phép hoàn tất
-    ACTIVE --> REVIEW_REQUIRED: Kết quả chưa rõ hoặc số đo bất thường
-    REVIEW_REQUIRED --> SETTLED: Xác minh đã tạo tiêu thụ hợp lệ
-    REVIEW_REQUIRED --> RELEASED: Xác minh không tạo tiêu thụ và chặn hoàn tất cũ
+    ACTIVE --> SETTLED: Valid evidence and settlement
+    ACTIVE --> RELEASED: Certain no permissible completion effect remains
+    ACTIVE --> REVIEW_REQUIRED: Unknown outcome or anomalous measurement
+    REVIEW_REQUIRED --> SETTLED: Verified valid consumption occurred
+    REVIEW_REQUIRED --> RELEASED: Verified no consumption and old completion blocked
     SETTLED --> [*]
     RELEASED --> [*]
 ```
 
-`REVIEW_REQUIRED` không có nghĩa phần giữ đã được trả về ngân sách. Nếu kết quả còn có thể thành công, việc giải phóng sớm có thể khiến cùng ngân sách bị dùng cho cả công việc cũ lẫn mới.
+`REVIEW_REQUIRED` does not mean the hold was returned to the budget. If the outcome could still succeed, releasing early lets the same budget back both old and new work.
 
-### 8.1. TTL không chứng minh worker đã dừng
+### 8.1. TTL does not prove a worker has stopped
 
-Giả sử O91 giữ 250 dòng, worker bị chậm, reservation hết TTL và được giải phóng. Hệ thống cấp 250 dòng đó cho O92. Sau đó worker O91 tiếp tục công bố file: tổng hiệu lực có thể vượt quota dù bộ đếm chỉ còn thấy O92.
+Suppose O91 holds 250 rows, the worker stalls, the reservation hits TTL and is released. The system grants those 250 rows to O92. Later O91's worker publishes its file: total published effects can exceed quota even though the counter only sees O92.
 
-Muốn giải phóng an toàn, cần chặn quyền hoàn tất của thế hệ thực thi cũ. Có thể dùng phiên bản hoặc fencing token được kiểm tra tại điểm quyết toán và công bố. Sau khi một thế hệ bị vô hiệu hóa, nó không được dùng kết quả cũ để chuyển operation sang hoàn tất.
+Safe release requires blocking completion authority of the stale execution generation. Use versions or fencing tokens checked at both settlement and publication points. Once a generation is invalidated, it must not use stale results to transition the operation to complete.
 
-Kiểm tra token chỉ ở lúc worker bắt đầu chưa đủ. Điểm tạo hiệu lực cuối phải so sánh trạng thái và thế hệ hiện tại trong cùng ranh giới phù hợp với việc công bố.
+Checking tokens only when a worker starts is insufficient. The final effect point must compare current state and generation within a boundary aligned with publication.
 
-### 8.2. Hủy, quyết toán và giải phóng cạnh tranh
+### 8.2. Competing cancel, settle, and release
 
-Các luồng này phải cùng điều phối trên reservation hoặc một trạng thái nguồn chung:
+These flows must coordinate on the reservation or a shared source state:
 
 ```text
 ACTIVE → SETTLED
-hoặc
+or
 ACTIVE → RELEASED
 ```
 
-Chỉ một kết thúc được commit. Nếu quyết toán đã thắng, một request hủy đến sau không được giảm `reserved` lần nữa hoặc giảm `used` như thể chưa xuất dữ liệu.
+Only one terminal transition may commit. If settlement wins, a later cancel request must never decrement `reserved` again or decrement `used` as if data was never exported.
 
-Nếu cần trả lại quota đã dùng do lỗi sản phẩm, đó là điều chỉnh có tham chiếu và thẩm quyền, không phải chạy lại hàm giải phóng reservation đã kết thúc.
+If spent quota must be refunded due to a product bug, that is an authoritative, referenced adjustment rather than re-running the release function on a closed reservation.
 
-### 8.3. Kết quả bên ngoài chưa rõ
+### 8.3. Uncertain external outcomes
 
-Trong bài, file trung gian được giữ riêng tư nên có thể kiểm soát việc công bố tại hệ thống. Với sản phẩm dùng dịch vụ ngoài, một timeout có thể xảy ra sau khi dịch vụ đã tạo tiêu thụ.
+In this lesson, intermediate files remain private so publication is controlled locally. With external services, a timeout can occur after the service already created consumption.
 
-Không giải phóng chỉ vì request HTTP bị timeout. Lưu trạng thái chưa rõ, truy vấn hoặc đối soát theo cùng định danh và áp dụng chính sách cho loại tiêu thụ đó. Nếu không thể tự động xác minh, đưa vào quy trình xử lý rõ ràng thay vì vừa trả quota vừa phát lại tác vụ mới.
+Never release solely because an HTTP request timed out. Record uncertain state, query or reconcile by the same identifier, and apply policy for that consumption type. If automated verification is impossible, route into an explicit handling workflow instead of both returning quota and dispatching a new job.
 
-## 9. Transaction quyết toán và audit
+## 9. Settlement and audit transactions
 
-### 9.1. Những thay đổi cần cùng commit
+### 9.1. Changes that must commit together
 
-Trong mô hình quota cục bộ của bài, quyết toán thành công cần gắn các thành phần sau:
+In the lesson's local quota model, successful settlement must bind:
 
-1. Xác nhận operation, reservation, thế hệ worker và phạm vi còn hợp lệ.
-2. Xác minh manifest và số đo thuộc đúng operation.
-3. Cập nhật bộ đếm used và reserved của đúng budget.
-4. Đóng reservation và ghi usage record cùng sổ biến động quota.
-5. Đánh dấu kết quả được công bố qua đường truy cập có kiểm soát.
-6. Lưu outbox để chuyển sự kiện và thông báo sau commit.
+1. Confirming operation, reservation, worker generation, and scope remain valid.
+2. Verifying manifest and measurement belong to the right operation.
+3. Updating `used` and `reserved` counters of the right budget.
+4. Closing the reservation and recording the usage record plus quota ledger.
+5. Marking the result published via controlled access paths.
+6. Saving outbox records to emit post-commit events and notifications.
 
-Nếu một bước bắt buộc lỗi, rollback toàn bộ thay đổi cục bộ. File vật lý có thể đã được tạo ở kho đối tượng, nhưng nó phải còn riêng tư nếu trạng thái công bố chưa commit.
+If any mandatory step fails, roll back all local changes. Physical files may exist in object storage, but they must remain private if publication state did not commit.
 
-Không thể đưa một kho đối tượng bên ngoài vào transaction cơ sở dữ liệu chỉ bằng annotation. Bảo đảm của mô hình nằm ở việc chỉ cho truy cập qua trạng thái công bố có thẩm quyền; một URL công khai được phát trước commit sẽ phá ranh giới đó.
+An external object store cannot be enlisted in a database transaction merely via annotations. The model's guarantee comes from granting access only via authoritative publication state; emitting a public URL pre-commit breaks that boundary.
 
-### 9.2. Mã giả Java
+### 9.2. Java pseudocode
 
-Đây là mã giả cho một reservation có một lần quyết toán cuối. Các hàm kiểm tra, truy vấn và khóa phải được triển khai theo cùng ranh giới transaction và giao thức điều phối.
+This is pseudocode for a reservation with a single final settlement. Validation, query, and locking helpers must execute under the same transaction boundary and coordination protocol.
 
 ```java
 @Transactional
@@ -367,7 +367,7 @@ public UsageReceipt settleExport(
 
     var usage = settlements.createForOperation(
         operation, reservation, manifest, actual
-    ); // Unique finalization cho operation và reservation.
+    ); // Unique finalization per operation and reservation.
 
     reservation.markSettled(usage.id());
     operation.publishControlledResult(manifest.resultReference());
@@ -382,243 +382,243 @@ public UsageReceipt settleExport(
 }
 ```
 
-Những giả định quan trọng:
+Key assumptions:
 
-- Worker được xác thực và chỉ được xử lý operation trong phạm vi được cấp; tenant không lấy từ payload chưa kiểm chứng.
-- Mọi luồng hủy, giải phóng, cấp lại worker và quyết toán dùng cùng cơ chế điều phối, với thứ tự khóa nhất quán.
-- Manifest có nguồn đáng tin, không bị client sửa và khớp với tập dữ liệu cùng giới hạn đã chấp nhận.
-- Hàm tạo settlement và sổ biến động có ràng buộc chống trùng tương ứng. Một thao tác `find` trước đó không thay thế unique constraint.
-- `publishControlledResult` chỉ cập nhật trạng thái công bố cục bộ; nó không tự tạo một đường tải công khai ngoài transaction.
-- Retry cùng một kết quả trả receipt cũ. Retry với manifest khác không âm thầm sửa kết quả đã quyết toán.
-- Nếu budget bị hạ hạn mức sau khi reservation được chấp nhận, việc xử lý phần giữ đã cam kết tuân theo chính sách riêng. Không tự xóa sử dụng để ép số dư khớp hạn mức mới.
-- Phép cộng, trừ và chuyển đổi đơn vị được kiểm tra miền giá trị và tràn số.
+- The worker is authenticated and scoped only to its assigned operations; tenant never comes from unverified payload.
+- All cancel, release, worker-reassignment, and settlement flows use the same coordination mechanism with consistent lock ordering.
+- Manifests come from a trusted source, are immutable to clients, and match accepted dataset bounds.
+- Settlement creation and ledger entries carry corresponding deduplication constraints. A prior `find` never replaces a unique constraint.
+- `publishControlledResult` updates only local publication state; it does not expose a public download path outside the transaction.
+- Retries of the same result return the old receipt. Retries with a different manifest never silently overwrite the settled result.
+- If the budget limit was lowered after reservation acceptance, handling the committed hold follows dedicated policy. Never erase usage to force balances under the new limit.
+- Addition, subtraction, and unit conversions include range and overflow checks.
 
-### 9.3. Nhánh bị từ chối và transaction rollback
+### 9.3. Rejected branches and transaction rollbacks
 
-Sổ biến động chỉ ghi những thay đổi quota đã commit. Một yêu cầu giữ 200 dòng bị từ chối do chỉ còn 150 không tạo biến động sử dụng, nhưng vẫn có thể cần audit quyết định từ chối riêng.
+The ledger records only committed quota mutations. A request to reserve 200 rows rejected because only 150 remain generates no usage mutation, though it may need a separate denial-decision audit.
 
-Nếu ghi sự kiện từ chối trong một transaction rồi ném ngoại lệ làm rollback, bằng chứng cũng mất. Có thể trả kết quả miền để commit sự kiện từ chối trước khi tầng HTTP trả lỗi, hoặc dùng đường ghi bền vững độc lập phù hợp.
+If you log a denial event inside a transaction and throw an exception causing rollback, that evidence disappears too. You can return a domain result to commit the denial event before the HTTP layer returns an error, or use an appropriate independent durable write path.
 
-Nếu phép tính hoặc kiểm tra đạt nhưng transaction sau đó rollback, không ghi rằng quota đã được dùng thành công. Khi cần theo dõi diễn biến, dùng sự kiện xử lý bị hủy hoặc thất bại với ngữ nghĩa rõ ràng, không đưa nó vào tổng sử dụng đã chốt.
+If calculations or checks pass but the transaction later rolls back, never record that quota was successfully spent. When tracking execution attempts is needed, use cancelled or failed processing events with clear semantics rather than folding them into settled usage totals.
 
-## 10. Retry, nhiều attempt và thay đổi kỳ quota
+## 10. Retries, multiple attempts, and quota period changes
 
-### 10.1. Phân biệt các định danh
+### 10.1. Distinguish identifiers
 
-| Định danh | Ý nghĩa |
+| Identifier | Meaning |
 | --- | --- |
-| `operation_id` | Một ý định nghiệp vụ bền vững |
-| `attempt_id` hoặc thế hệ | Một lần thực thi của ý định đó |
-| `reservation_id` | Một phần ngân sách đã giữ theo chính sách |
-| `meter_record_id` | Một số đo từ nguồn cụ thể |
-| `usage_record_id` | Một tiêu thụ nghiệp vụ đã được chốt |
-| `allocation_id` | Phân bổ của tiêu thụ vào một ngân sách |
-| `event_id` | Một sự kiện sổ hoặc audit |
-| `delivery_attempt_id` | Một lần vận chuyển sự kiện, nếu cần theo dõi |
+| `operation_id` | A durable business intent |
+| `attempt_id` or generation | One execution attempt of that intent |
+| `reservation_id` | One budget hold per policy |
+| `meter_record_id` | One measurement from a specific source |
+| `usage_record_id` | One finalized business consumption |
+| `allocation_id` | Allocation of consumption onto one budget |
+| `event_id` | One ledger or audit event |
+| `delivery_attempt_id` | One event delivery attempt, if tracked |
 
-Một operation có thể có nhiều attempt, nhưng mô hình quota số dòng công bố của bài chỉ quyết toán cuối một lần. Trong một mô hình tính tài nguyên từng attempt, có thể có nhiều usage record thật; chính sách phải biểu diễn điều đó thay vì dùng chung một bộ khóa không phù hợp.
+An operation may have multiple attempts, yet this lesson's published-row quota model performs only one final settlement. In a per-attempt resource billing model, multiple real usage records may exist; policies must express that instead of sharing an unsuitable key scheme.
 
-Cùng sự kiện được gửi lại giữ nguyên `event_id`. Một lần vận chuyển mới không phải một tiêu thụ mới. Một số đo được hiệu chỉnh là một thay đổi có phiên bản hoặc sự kiện điều chỉnh, không phải tự phát lại giá trị thay thế rồi hy vọng consumer đoán được.
+Redelivered identical events keep the same `event_id`. A new delivery attempt is not new consumption. Corrected measurements are versioned changes or adjustment events, never re-emitting replacement values and hoping consumers guess.
 
-### 10.2. Idempotency phải gắn với nội dung đã chuẩn hóa
+### 10.2. Idempotency must bind to canonicalized content
 
-Với cùng key và nội dung, trả về cùng operation hoặc kết quả mà không giữ thêm quota. Cùng key nhưng đổi tenant, tài nguyên, bộ lọc hoặc giới hạn dòng phải bị xử lý xung đột theo hợp đồng.
+With the same key and payload, return the same operation or result without holding extra quota. Same key with changed tenant, resource, filters, or row limits must trigger conflict handling per contract.
 
-Đổi key có thể tạo một ý định mới nhưng vẫn trừ từ cùng ngân sách thực tế. Không dùng key của request làm quota bucket để mỗi lần đổi key lại có một hạn mức mới.
+Changing keys may create a new intent, but still deducts from the same real budget. Never use request keys as quota buckets so rotating keys yields a fresh limit.
 
-Khi trả dữ liệu hoặc receipt cũ, vẫn kiểm tra quyền truy cập hiện tại theo chính sách; biết một key không cho phép xem usage của người khác.
+When returning old data or receipts, still enforce current read permissions per policy; knowing a key must not grant access to another's usage.
 
-### 10.3. Sang kỳ mới không xóa lịch sử kỳ cũ
+### 10.3. Moving to a new period without erasing old history
 
-Một cách đơn giản là tạo budget cho kỳ mới và giữ budget cũ cùng các reservation chưa kết thúc. Không reset một hàng `used = 0` rồi làm mất quan hệ giữa các công việc cũ và kỳ đã nhận chúng.
+A straightforward approach creates a new budget for the new period while preserving the old budget and open reservations. Never reset a row with `used = 0` and break the link between old jobs and the period that admitted them.
 
-Trong mô hình bài, reservation gắn với kỳ lúc nó được chấp nhận. Quyết toán muộn vẫn đóng reservation và ghi tiêu thụ vào kỳ đó, với thời điểm ghi nhận thực tế riêng. Chính sách này cần được công bố và áp dụng nhất quán.
+In this lesson's model, reservations bind to the period at admission time. Late settlements still close the reservation and record consumption in that period alongside their own actual recording timestamps. This policy must be published and applied consistently.
 
-Nếu sản phẩm muốn tính theo thời điểm hoàn tất, cần thiết kế việc chuyển hoặc xin ngân sách ở kỳ hoàn tất và xử lý phần giữ cũ nguyên tử theo mô hình phù hợp. Không chỉ lấy `current_period_id` lúc worker chạy để ghi vào kỳ mới, vì dễ vừa để reservation cũ treo vừa sử dụng ngân sách mới ngoài ý định.
+If a product bills at completion time, design transferring or requesting budget in the completion period while handling old holds atomically under an appropriate model. Never simply grab `current_period_id` at worker runtime to write into the new period, as this easily leaves old holds dangling while spending new budgets unintentionally.
 
-### 10.4. Tách các loại thời gian
+### 10.4. Separate timestamp types
 
-Audit có thể giữ:
+Audits can retain:
 
 ```text
-occurred_at: hoạt động hoặc số đo xảy ra khi nào
-effective_at: tiêu thụ được phân bổ theo quy tắc nào
-recorded_at: nguồn đã commit khi nào
-ingested_at: kho audit tập trung nhận khi nào
-quota_period_id: budget nào thực sự chịu phân bổ
+occurred_at: when the activity or measurement happened
+effective_at: which rule governs consumption attribution
+recorded_at: when the source committed
+ingested_at: when the central audit store received it
+quota_period_id: which budget actually bears the allocation
 ```
 
-Một sự kiện đến tháng sau không tự thuộc quota tháng sau. Một bản ghi có timestamp cũ do client tự khai cũng không đủ để chọn lại kỳ đã hết hạn.
+An event arriving next month does not automatically belong to next month's quota. A record carrying an old client-asserted timestamp also cannot re-select an expired period.
 
-Timestamp ở nhiều dịch vụ không tự tạo thứ tự tổng đáng tin cậy. Khi cần ghép chuỗi, dùng phiên bản nguồn, trình tự theo ngân sách hoặc operation và các quan hệ định danh đã lưu.
+Timestamps across multiple services do not automatically form a reliable total order. When ordering sequences, use source versions, per-budget or per-operation sequence numbers, and stored identifier relationships.
 
-## 11. Đối soát bộ đếm với sổ biến động
+## 11. Reconciling counters against the ledger
 
-### 11.1. Tái dựng tại cùng một mốc
+### 11.1. Reconstructing at a common point
 
-Với một budget và một tập sự kiện đã chốt đầy đủ đến mốc V, có thể tính:
+For a budget and a complete set of committed events up to point V, compute:
 
 ```text
-U(V) = U_ban_đầu + tổng delta_used đến V
-R(V) = R_ban_đầu + tổng delta_reserved đến V
+U(V) = U_initial + sum of delta_used up to V
+R(V) = R_initial + sum of delta_reserved up to V
 ```
 
-Giá trị ban đầu phải có nguồn rõ ràng. Nếu nhập dữ liệu cũ, cần bản ghi mở đầu hoặc một checkpoint có thể kiểm chứng; không giả định mọi ngân sách luôn bắt đầu từ 0 khi thiếu lịch sử.
+Initial values must have an explicit source. When importing legacy data, require an opening balance record or verifiable checkpoint; never assume every budget started at 0 when history is missing.
 
-Kết quả chỉ được so sánh với projection hoặc counter ở cùng mốc. Nếu sổ đã nhận đến phiên bản 19 nhưng bộ đếm đang ở phiên bản 22, chênh lệch chưa tự chứng minh sai số.
+Compare results only against projections or counters at the same point. If the ledger has ingested up to version 19 while the counter sits at version 22, a difference does not by itself prove an accounting error.
 
-### 11.2. Watermark phải nói rõ phạm vi đầy đủ
+### 11.2. Watermarks must declare completeness scope
 
-Một công việc đối soát cần biết đã nhận đủ dữ liệu đến đâu. Có thể dùng checkpoint theo nguồn, partition hoặc phiên bản ngân sách tùy kiến trúc.
+A reconciliation job must know how far complete data has arrived. Use checkpoints by source, partition, or budget version depending on architecture.
 
-Không coi “timestamp mới nhất đã nhận” là bằng chứng mọi sự kiện trước đó đã đến. Sự kiện cũ có thể còn nằm trong outbox hoặc bị chậm ở một nguồn khác.
+Never treat "latest received timestamp" as proof all earlier events have arrived. Older events may still sit in an outbox or lag from another source.
 
-Nếu có nhiều nguồn đo, cần theo dõi mốc của các nguồn liên quan. Một nguồn đã bắt kịp không chứng minh nguồn khác cũng đầy đủ. Ghi trạng thái đang chờ dữ liệu riêng với sai lệch đã xác nhận.
+When multiple measurement sources exist, track watermarks across all relevant sources. One source catching up does not prove another is complete. Record pending-data status separately from confirmed discrepancies.
 
-### 11.3. Đối soát nhiều chiều
+### 11.3. Multi-dimensional reconciliation
 
-Các quan hệ nên kiểm tra gồm:
+Relationships to verify include:
 
 ```text
-Reservation ACTIVE
-  → có operation còn hợp lệ
-  → phần giữ còn được phản ánh vào budget
+ACTIVE reservation
+  → has a still-valid operation
+  → held amount is reflected in the budget
 
-Reservation SETTLED
-  → có đúng một finalization trong mô hình bài
-  → có usage record và số đo hợp lệ
-  → phần giữ đã được đóng đúng lượng
+SETTLED reservation
+  → has exact single finalization in this lesson's model
+  → has valid usage record and measurement
+  → held amount closed cleanly
 
-Operation đã công bố
-  → có quyết toán quota phù hợp
-  → số dòng file khớp bằng chứng đã chốt
+Published operation
+  → has matching quota settlement
+  → file row count matches settled evidence
 
 Usage record
-  → có các allocation được chính sách yêu cầu
-  → không bị cộng trùng giữa ngân sách cha và con khi tổng hợp toàn cục
+  → has policy-required allocations
+  → is not double-counted across parent and child budgets in global totals
 
-Sự kiện nguồn
-  → đã đến kho nhận hoặc có trạng thái chờ, lỗi vận chuyển rõ ràng
+Source events
+  → arrived at sink or have explicit pending/delivery-error status
 ```
 
-Cần kiểm tra hai chiều. Một usage record không có file có thể là công bố thất bại, trong khi một file có thể tải nhưng không có usage record là đường vòng kiểm soát quota. Hai tình huống có cách xử lý khác nhau.
+Check bidirectionally. A usage record missing a file can indicate failed publication, whereas a downloadable file missing a usage record indicates a quota-control bypass. The two situations require different responses.
 
-### 11.4. Xử lý chênh lệch không được che lịch sử
+### 11.4. Handling discrepancies without hiding history
 
-Khi phát hiện counter khác sổ, cần giữ bằng chứng, xác định mốc dữ liệu và tìm nguyên nhân: mất sự kiện, sai projection, ghi trùng, đo sai, giải phóng sai hay một đường xử lý ngoài kiểm soát.
+When counters differ from the ledger, preserve evidence, identify the data watermark, and diagnose the cause: lost event, broken projection, duplicate write, mismeasurement, improper release, or uncontrolled bypass path.
 
-Nếu sổ có thẩm quyền đúng còn projection sai, có thể dựng lại projection bằng quy trình kiểm soát, lưu mốc và kết quả trước, sau. Nếu tiêu thụ đã chốt sai, dùng sự kiện điều chỉnh tham chiếu nguồn gốc; không sửa lén sự kiện cũ hoặc cập nhật `used` cho khớp rồi đóng sự cố.
+If the authoritative ledger is right and the projection is wrong, rebuild the projection via a controlled procedure storing watermarks and before/after states. If settled consumption was wrong, issue an adjustment event referencing the origin; never secretly edit old events or update `used` to match and close the ticket.
 
-Một khoản giảm used phải có giới hạn và quan hệ với tiêu thụ được phép điều chỉnh. Không cho lặp cùng một yêu cầu hoàn quota để tạo số sử dụng âm hoặc quota vô hạn.
+A reduction to `used` must have bounds and tie to adjustable consumption. Never allow replaying the same quota-refund request to drive negative usage or infinite quota.
 
-## 12. Các đường lạm dụng cần chặn
+## 12. Abuse vectors to block
 
-| Đường lạm dụng | Vì sao chỉ nhìn bộ đếm là chưa đủ? | Cơ chế cần có |
+| Abuse vector | Why checking counters alone is insufficient | Required mechanism |
 | --- | --- | --- |
-| Báo số dùng thấp | Counter có thể khớp chính số đo giả | Nguồn đo có thẩm quyền, manifest gắn với kết quả |
-| Phát lại usage | Counter tăng dù không có hiệu lực mới | Định danh số đo, usage và event ổn định |
-| Phát lại giải phóng | Counter reserved giảm nhiều lần | Một kết thúc reservation, cập nhật trạng thái nguyên tử |
-| Ép reservation hết hạn rồi chạy tiếp | Counter tưởng đã trả quota nhưng công việc cũ vẫn hoàn tất | Thế hệ worker và kiểm tra tại điểm công bố |
-| Đổi tenant hoặc pool | Tạo ngân sách rỗng để né giới hạn thật | Budget key lấy từ quan hệ có thẩm quyền |
-| Đổi kỳ quota | Chuyển công việc cũ vào kỳ mới để có thêm ngân sách | Phân bổ kỳ theo chính sách và reservation đã lưu |
-| Sửa quota qua endpoint hỗ trợ | Xóa dấu vết tiêu thụ hoặc tăng hạn mức ngoài quyền | Quyền điều chỉnh riêng, lý do và audit có tham chiếu |
-| Cộng trùng quota phân cấp | Báo cáo tổng sai dù từng budget đúng | Usage gốc và allocation tách biệt |
-| Bỏ một đường công bố | Có file tải được mà không có settlement | Kiểm soát trạng thái công bố và đối soát hiệu lực |
+| Under-reporting usage | Counters can match spoofed measurements | Authoritative measurement source, manifest bound to output |
+| Replaying usage | Counters rise without new effects | Stable measurement, usage, and event identifiers |
+| Replaying release | Reserved counter drops repeatedly | Single reservation termination, atomic state update |
+| Forcing expiration then continuing | Counter thinks quota returned while old job finishes | Worker generations and checks at publication point |
+| Swapping tenant or pool | Creates empty budget to bypass real limits | Budget key derived from authoritative relationships |
+| Swapping quota period | Shifts old jobs into new period for fresh budget | Period attribution by policy and stored reservation |
+| Editing quota via support endpoint | Wipes consumption trail or raises limits without authority | Separate adjustment permission, reason, and referenced audit |
+| Double-counting hierarchical quota | Aggregate reports wrong even when each budget is valid | Separate source usage from budget allocations |
+| Bypassing a publication path | Downloadable file exists without settlement | Publication state control and effect reconciliation |
 
-### 12.1. Quyền điều chỉnh là một nghiệp vụ riêng
+### 12.1. Adjustment permission is a separate business action
 
-Người được xem usage không tự có quyền sửa counter. Người có quyền giải phóng một reservation chưa dùng cũng không tự có quyền hoàn quota đã quyết toán.
+Permission to view usage does not confer permission to edit counters. Permission to release an unused reservation does not confer permission to refund settled quota.
 
-Một yêu cầu điều chỉnh nên có loại, số lượng, đơn vị, budget, nguồn liên quan, lý do, người yêu cầu và phê duyệt nếu chính sách yêu cầu. Nội dung đã được phê duyệt không được đổi trước khi thực thi mà vẫn dùng phê duyệt cũ.
+An adjustment request should include type, quantity, unit, budget, related source, reason, requester, and approval if required by policy. Approved details must not change prior to execution while reusing the old approval.
 
-Nếu có thể điều chỉnh tăng used do tiêu thụ được phát hiện muộn, cần xử lý tình trạng vượt quota đúng chính sách. Không bỏ tiêu thụ thật chỉ vì nó làm số dư hiện tại khó hiển thị.
+If adjustments can raise `used` due to late-discovered consumption, handle overrun states per policy. Never drop real consumption merely because it makes current balances look awkward.
 
-### 12.2. Lỗi hạ tầng không được biến thành quota miễn phí
+### 12.2. Infrastructure failures must not become free quota
 
-Nếu đường ghi usage bắt buộc không hoạt động, một thao tác xuất được bảo vệ không được tiếp tục công bố mà không có bằng chứng rồi hy vọng sẽ sửa sau. Trong mô hình bài, settlement và trạng thái công bố cục bộ cùng transaction nên lỗi ghi khiến cả hai không commit.
+If a mandatory usage-recording path is down, protected exports must not continue publishing without evidence in hopes of fixing it later. In this lesson's model, settlement and local publication state share a transaction, so write failures prevent either from committing.
 
-Với hệ thống ngoài đã tạo tiêu thụ không thể rollback, cần giữ trạng thái chưa rõ hoặc chờ ghi nhận, đồng thời đối soát. Không tuyên bố không có sử dụng chỉ vì dịch vụ audit đang lỗi.
+With external systems that have already caused irreversible consumption, keep an uncertain or pending-record state and reconcile. Never declare zero usage just because the audit service is degraded.
 
-## 13. Bảo vệ dữ liệu audit quota
+## 13. Protecting quota audit data
 
-Dữ liệu usage có thể tiết lộ người dùng làm việc gì, dự án nào hoạt động nhiều hoặc thời điểm một tổ chức sử dụng dịch vụ. API xem lịch sử, chi tiết reservation, manifest và xuất audit đều cần kiểm tra quyền theo tenant và đối tượng phù hợp.
+Usage data can reveal what users are doing, which projects are active, or when an organization uses the service. APIs viewing history, reservation details, manifests, and audit exports all require tenant- and object-level authorization.
 
-Không chỉ lọc trang danh sách rồi cho mở `usage_record_id` bất kỳ. Cũng không trả nguyên manifest chứa thông tin ngoài phạm vi chỉ vì người gọi được xem tổng số đã dùng.
+Never filter only the list page while leaving arbitrary `usage_record_id` lookups open. Nor return full manifests containing out-of-scope details simply because the caller may view aggregate usage totals.
 
-Nên lưu dữ kiện cần thiết để chứng minh số đo, tránh ghi raw token, bí mật dịch vụ hoặc toàn bộ nội dung file vào sự kiện audit. Các trường do client cung cấp cần giới hạn độ dài và biểu diễn có cấu trúc để tránh giả mạo hình thức dòng log.
+Store facts needed to prove measurements while avoiding raw tokens, service secrets, or entire file contents in audit events. Client-supplied fields require length limits and structured encoding to prevent log-forging.
 
-Sổ đã chốt nên có cơ chế hạn chế sửa, quyền ghi tách khỏi quyền điều chỉnh nghiệp vụ và khả năng kiểm chứng thay đổi phù hợp. Một bảng được gọi là append-only ở tầng ứng dụng không tự chống được người có toàn quyền quản trị cơ sở dữ liệu; mức bảo đảm cần khớp với kiến trúc bảo vệ thực tế.
+Finalized ledgers should restrict edits, separate write roles from business-adjustment permissions, and support appropriate tamper detection. An application-layer "append-only" table cannot stop a full database superuser; assurance levels must match the real protection architecture.
 
-Lưu event, manifest, phiên bản chính sách và checkpoint với vòng đời tương thích. Nếu bằng chứng số đo đã hết thời gian lưu, công cụ điều tra phải nêu giới hạn đó, không giả vờ vẫn tái dựng đầy đủ được tiêu thụ quá khứ.
+Retain events, manifests, policy versions, and checkpoints under compatible lifecycles. If measurement evidence has expired past retention, investigation tools must disclose that limitation rather than pretending past consumption can still be fully reconstructed.
 
-Đường chuyển audit cần có outbox hoặc cơ chế bền vững tương đương, chống trùng ở kho nhận và giám sát độ trễ. Không âm thầm lấy mẫu các biến động bắt buộc rồi vẫn tuyên bố sổ đủ để tái dựng số dư.
+Audit pipelines require an outbox or equivalent durable delivery, sink-side deduplication, and lag monitoring. Never silently sample mandatory mutations while still claiming the ledger can reconstruct balances.
 
-## 14. Kiểm thử các tình huống sai lệch và tấn công logic
+## 14. Testing discrepancy and logic attack scenarios
 
-Sau mỗi test, cần kiểm tra operation, reservation, usage record, sổ biến động, counter và khả năng truy cập kết quả. Một mã HTTP đúng không chứng minh mọi hiệu lực và bằng chứng đã nhất quán.
+After every test, inspect operation, reservation, usage record, ledger, counters, and result accessibility. A correct HTTP status code does not prove all effects and evidence are consistent.
 
-| Tình huống | Cách tạo tình huống | Kết quả cần chứng minh |
+| Scenario | How to reproduce | Outcome to prove |
 | --- | --- | --- |
-| Giữ và quyết toán bình thường | Giữ 250, thực dùng 180 | U tăng 180, R giảm 250, một finalization và audit khớp |
-| Giải phóng phần dư hai lần | Gửi thêm lệnh trả 70 sau settlement đã đóng 250 | Không giảm R hoặc U thêm |
-| Retry cùng settlement | Gửi lại cùng manifest và operation | Cùng receipt, không thêm usage hoặc delta |
-| Đổi kết quả dưới cùng operation | Quyết toán lần hai bằng manifest khác | Xung đột, không sửa kết quả đã chốt |
-| Số dùng do client giả | Gửi `actualRows` nhỏ hơn file thực | Không dùng số tự khai làm nguồn có thẩm quyền |
-| Vượt phần giữ | Giữ 200 nhưng manifest ghi 250 | Không công bố như một quyết toán bình thường |
-| Sai đơn vị | Đưa số byte vào budget số dòng | Bị chặn hoặc đưa vào xử lý bất thường, không cộng lẫn |
-| Hai giữ chỗ cạnh tranh | Còn 300, hai lệnh mỗi lệnh 200 | Không cùng nhận tổng 400 |
-| Hủy cạnh tranh settlement | Cùng lúc giải phóng và quyết toán một reservation | Chỉ một kết thúc commit, số dư không bị trừ hai lần |
-| Worker cũ sau hết hạn | Giải phóng rồi cấp thế hệ mới, cho thế hệ cũ hoàn tất | Thế hệ cũ không công bố hoặc quyết toán |
-| Timeout với bên ngoài | Hiệu lực có thể đã xảy ra nhưng chưa rõ | Không tự giải phóng và tạo tiêu thụ mới thiếu kiểm soát |
-| Lỗi ghi sổ | Gây lỗi sau cập nhật counter nhưng trước commit | Counter, reservation, usage và công bố cùng rollback |
-| Process chết sau commit | Chưa trả response hoặc chưa chuyển outbox | Retry tìm kết quả cũ, outbox tiếp tục gửi cùng event |
-| Sự kiện đến trễ | Ghi nhận tháng sau cho reservation kỳ trước | Đóng đúng budget theo chính sách phân bổ đã lưu |
-| Reset kỳ | Mở kỳ mới khi kỳ cũ còn reservation | Không xóa lịch sử hoặc chuyển phần giữ ngầm |
-| Event phát lại | Consumer nhận cùng event nhiều lần | Không nhân bản projection hoặc usage |
-| Thiếu một event | Bỏ một biến động trước mốc đối soát | Phát hiện khoảng thiếu hoặc trạng thái dữ liệu chưa đầy đủ |
-| Quota cha và con | Cùng một usage phân bổ vào hai budget | Tổng toàn cục không bị tính gấp đôi |
-| Giảm limit dưới cam kết | Hạ limit khi U + R đã lớn hơn mức mới | Giữ bằng chứng, áp dụng trạng thái và chính sách đã chọn |
-| Hoàn quota lặp | Phát lại cùng yêu cầu điều chỉnh giảm used | Không giảm used lần nữa hoặc tạo số âm |
-| Truy cập sai tenant | Xem usage, reservation hoặc manifest của tổ chức khác | Không lộ dữ liệu hoặc cho điều chỉnh ngoài quyền |
+| Normal hold and settlement | Reserve 250, use 180 | `U` +180, `R` -250, one finalization and matching audit |
+| Double-release remainder | Send command returning 70 after settlement closed 250 | Neither `R` nor `U` drops further |
+| Retry same settlement | Resend same manifest and operation | Same receipt; no extra usage or delta |
+| Swap result under same operation | Settle a second time with a different manifest | Conflict; settled outcome unchanged |
+| Client-forged usage | Send `actualRows` smaller than actual file | Self-reported count never treated as authoritative |
+| Exceed hold | Reserve 200 but manifest reports 250 | Never published as a normal settlement |
+| Wrong unit | Feed byte count into row-count budget | Blocked or routed to anomaly handling; never mixed |
+| Two competing holds | 300 left; two commands of 200 each | Never jointly admit 400 |
+| Cancel racing settlement | Simultaneously release and settle one reservation | Only one terminal state commits; balance never double-deducted |
+| Stale worker post-expiration | Release then grant new generation; let old generation finish | Old generation cannot publish or settle |
+| External timeout | Effect may have occurred with unknown outcome | Never auto-releases and admits uncontrolled new consumption |
+| Ledger write failure | Fail after counter update before commit | Counter, reservation, usage, and publication all roll back |
+| Crash after commit | Before returning response or dispatching outbox | Retry finds old outcome; outbox still emits same event |
+| Late-arriving event | Recorded next month for prior-period reservation | Closes the right budget per stored attribution policy |
+| Period reset | Open new period while old has open reservations | History intact; holds never silently migrated |
+| Redelivered event | Consumer receives same event multiple times | Projection or usage never duplicated |
+| Missing event | Drop one mutation before reconciliation watermark | Detects gap or incomplete-data status |
+| Parent and child quota | Same usage allocated to two budgets | Global aggregate never double-counts |
+| Lower limit below commitments | Reduce limit when `U + R` exceeds new ceiling | Evidence preserved; designed state and policy applied |
+| Repeated quota refund | Replay adjustment command reducing `used` | Never decrements `used` again or goes negative |
+| Cross-tenant access | View usage, reservation, or manifest of another org | No data leaked and no unauthorized adjustments |
 
-### 14.1. Kiểm thử đồng thời phải tạo tranh chấp thật
+### 14.1. Concurrency tests must force real contention
 
-Dùng các transaction hoặc kết nối độc lập, có điểm đồng bộ để cùng cạnh tranh trên trạng thái ban đầu. Hai request nối tiếp không chứng minh được kiểm soát race condition.
+Use independent transactions or connections with synchronization barriers to contend on the same initial state. Two sequential requests do not prove race-condition safety.
 
-Với ngân sách còn 300 và hai yêu cầu giữ 200, kiểm tra tổng `U + R` sau khi mọi transaction kết thúc. Với hủy và settlement, chạy cả hai thứ tự commit và kiểm tra rằng không có reservation vừa `RELEASED` vừa có một settlement được áp dụng.
+With 300 left and two 200-unit holds, verify total `U + R` after all transactions finish. For cancel vs. settlement, exercise both commit orders and verify no reservation ends up both `RELEASED` and carrying an applied settlement.
 
-Nếu có tự động retry sau deadlock hoặc xung đột phiên bản, lần thử lại phải đọc trạng thái mới và thực hiện lại kiểm tra. Không dùng quyết định đủ quota đã tính trước lần xung đột.
+If auto-retrying after deadlocks or version conflicts, retries must read fresh state and re-run checks. Never reuse a quota-sufficiency decision computed before the conflict.
 
-### 14.2. Kiểm thử phục hồi và đối soát
+### 14.2. Recovery and reconciliation tests
 
-Ngắt tiến trình sau commit nhưng trước gửi outbox; sau consumer ghi nhưng trước xác nhận; và sau khi tạo file riêng tư nhưng trước công bố. Khi khôi phục, cùng ý định phải giữ định danh, không tạo thêm tiêu thụ và không để file chưa quyết toán trở thành đường tải công khai.
+Kill processes after commit before outbox dispatch; after consumer write before ack; and after private file creation before publication. Upon recovery, the same intent must retain its identity, produce no extra consumption, and never expose unsettled files via public downloads.
 
-Kiểm thử đối soát tại một mốc xác định, bao gồm dữ liệu bị trễ và dữ liệu thiếu. Công cụ phải phân biệt projection chưa bắt kịp với sai lệch đã xác nhận, rồi chỉ ra operation hoặc event liên quan thay vì chỉ báo một con số tổng khác nhau.
+Test reconciliation at a defined point including delayed and missing data. Tools must distinguish lagging projections from confirmed discrepancies and pinpoint the relevant operation or event rather than merely reporting mismatched totals.
 
-### 14.3. Kiểm thử theo chuỗi
+### 14.3. Sequence testing
 
-Các chuỗi hữu ích gồm:
+Useful sequences include:
 
 ```text
-Giữ → chạy → timeout → gửi lại → quyết toán
-Giữ → hết hạn → giải phóng → worker cũ công bố
-Giữ ở kỳ cũ → sang kỳ mới → quyết toán muộn
-Quyết toán → callback trùng → hoàn quota → phát lại hoàn quota
-Giữ → hạ limit → quyết toán phần đã cam kết
-Usage gốc → phân bổ người dùng và tenant → tổng hợp toàn cục
+Reserve → run → timeout → retry → settle
+Reserve → expire → release → stale worker publishes
+Reserve in old period → cross to new period → late settlement
+Settle → duplicate callback → refund quota → replay refund
+Reserve → lower limit → settle committed portion
+Source usage → user and tenant allocations → global aggregation
 ```
 
-Sau mỗi bước đã commit, kiểm tra các bất biến phù hợp với trạng thái và chính sách. Không áp dụng một bất biến đơn giản ngoài ngữ cảnh, chẳng hạn ép mọi budget đã bị hạ limit phải có `U + R <= L` bằng cách xóa dữ liệu sử dụng.
+After each committed step, verify invariants appropriate to state and policy. Never apply a naive invariant out of context—such as forcing every limit-reduced budget to satisfy `U + R <= L` by deleting usage data.
 
-## 15. Tự đánh giá thiết kế
+## 15. Design self-review
 
-1. Điều gì được tính là tiêu thụ, đơn vị là gì và bằng chứng số đo đến từ đâu?
-2. Budget key có giữ đúng tenant, nguồn cấp, tính năng và kỳ không?
-3. Có thể giải thích từng biến động từ operation đến reservation, usage và counter không?
-4. Khi quyết toán phần dùng thực tế, phần giữ có bị đóng hoặc hoàn hai lần không?
-5. Reservation hết hạn có thật sự chặn worker cũ hoàn tất hay chỉ làm counter trông còn quota?
-6. Retry cùng sự kiện giữ nguyên định danh ở những lớp nào, và một attempt thật sự tiêu thụ khác được biểu diễn ra sao?
-7. Sự kiện đến trễ được phân bổ vào kỳ nào, và công cụ đối soát đã nhận đủ dữ liệu đến mốc nào?
-8. Khi có chênh lệch, hệ thống giữ được lịch sử và sửa đúng lớp dữ liệu hay chỉ cập nhật counter cho khớp?
+1. What counts as consumption, what is the unit, and where does measurement evidence come from?
+2. Does the budget key bind tenant, grant source, feature, and period accurately?
+3. Can every mutation be traced from operation to reservation, usage, and counters?
+4. When settling actual usage, can the hold be closed or remainder refunded twice?
+5. Does an expired reservation actually block stale workers from completing, or merely make counters look free?
+6. At which layers do retried events keep identical IDs, and how are distinct consuming attempts represented?
+7. Which period receives late events, and up to which point has reconciliation received complete data?
+8. When discrepancies occur, does the system preserve history and fix the right layer rather than patching counters to match?
 
-Quota usage audit đáng tin cậy nối được hiệu lực thật với số đo, reservation và từng biến động đã commit. Sổ có phạm vi rõ ràng, quyết toán nguyên tử, định danh ổn định và đối soát đúng mốc giúp phát hiện lạm dụng cũng như khôi phục sau lỗi mà không làm mất hoặc nhân đôi hạn mức.
+Reliable quota usage audits connect real effects to measurements, reservations, and every committed mutation. Clearly scoped ledgers, atomic settlements, stable identifiers, and point-in-time reconciliation help detect abuse and recover from failures without losing or duplicating limits.

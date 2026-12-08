@@ -1,27 +1,27 @@
-# Giảm trạng thái và làm rõ phụ thuộc
+# Reducing State and Clarifying Dependencies
 
-Một lớp Java xử lý checkout có vẻ đơn giản: nhận giỏ hàng, tính tổng tiền, tạo mã biên nhận và lưu kết quả. Nhưng khi chạy hai lần liên tiếp trên cùng đối tượng, số tiền lần thứ hai lại cộng thêm tiền của lần đầu. Test chạy riêng thường qua, chạy cả bộ đôi khi thất bại. Nhóm sửa bằng cách đặt lại một biến ở đầu phương thức; sau đó lỗi xuất hiện lần nữa khi hai request chạy đồng thời.
+A Java checkout class looks simple: receive a cart, calculate the total, generate a receipt ID, and save the result. Yet when invoked twice in a row on the same object, the second amount includes the first amount's money. Running tests individually passes, while running the full suite fails intermittently. The team fixes it by resetting a variable at the top of the method; later, the bug reappears when two requests run concurrently.
 
-Vấn đề không chỉ nằm ở một dòng thiếu lệnh gán. **Kết quả một lần xử lý đang phụ thuộc vào trạng thái của những lần gọi trước và các nguồn dữ liệu ngầm.** Người đọc không thể xác định hành vi chỉ từ tham số và những phụ thuộc được công khai.
+The problem is not just a missing assignment statement. **The outcome of one execution depends on state from previous calls and hidden data sources.** Readers cannot determine behavior solely from parameters and declared dependencies.
 
-Trong chương **Tái cấu trúc** của module `CODE_QUALITY_FUNDAMENTALS`, chất lượng mã nguồn được nhìn qua khả năng **đáng tin cậy, dễ hiểu và dễ thay đổi**. Một hướng refactor quan trọng là **giảm trạng thái phải ghi nhớ, đưa dữ liệu về phạm vi sở hữu phù hợp và làm lộ các phụ thuộc quyết định hành vi**. Điều này không đồng nghĩa xóa mọi trạng thái: đơn hàng, tồn kho, phiên làm việc hay tiến trình nhiều bước vẫn cần trạng thái thực. Mục tiêu là giữ **trạng thái cần thiết** và loại bỏ **trạng thái dư thừa hoặc bị đặt sai chỗ**.
+In the **Refactoring** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, code quality is viewed through **reliability, understandability, and ease of change**. An important refactoring direction is **reducing state that must be remembered, placing data in the right ownership scope, and making behavior-determining dependencies explicit**. This does not mean deleting all state: orders, inventory, user sessions, and multi-step workflows still need real state. The goal is keeping **necessary state** while eliminating **redundant or misplaced state**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu đầu vào, biến tạm, trạng thái suy ra, trạng thái nghiệp vụ và trạng thái chia sẻ.
-- Phát hiện phụ thuộc ẩn vào đồng hồ, random, biến toàn cục, môi trường và hạ tầng.
-- Chuyển trạng thái chỉ phục vụ một lời gọi thành biến cục bộ hoặc kết quả bất biến.
-- Sử dụng `record`, defensive copy và ranh giới sở hữu để hạn chế thay đổi ngoài ý muốn.
-- Làm rõ phụ thuộc bằng constructor và hợp đồng nhỏ khi có lợi, không tạo abstraction máy móc.
-- Tách logic thuần túy khỏi I/O, nhưng giữ những bất biến, transaction và side effect cần thiết.
-- Viết test kiểm tra khả năng gọi lại, tính độc lập, lỗi và tác động của nhiều request.
-- Refactor từng bước mà không ngầm thay đổi hợp đồng nghiệp vụ.
+- Distinguish input data, temporary variables, derived state, business state, and shared state.
+- Spot hidden dependencies on clocks, randomness, global variables, environment, and infrastructure.
+- Convert per-call state into local variables or immutable results.
+- Use `record`, defensive copies, and ownership boundaries to limit unintended mutations.
+- Clarify dependencies with constructors and small contracts when beneficial, without mechanical abstractions.
+- Separate pure calculation from I/O while preserving needed invariants, transactions, and side effects.
+- Write tests verifying repeatability, independence, errors, and multi-request impacts.
+- Refactor incrementally without silently changing business contracts.
 
-## 1. “Trạng thái” trong mã là gì?
+## 1. What Is "State" in Code?
 
-**Trạng thái (*state*)** là thông tin được giữ tại một thời điểm và có thể ảnh hưởng đến hành vi sau đó. Trong Java, nó có thể nằm ở biến cục bộ, field của đối tượng, `static` field, cache, database, hàng đợi hoặc một hệ thống ngoài.
+**State** is information retained at a point in time that can influence subsequent behavior. In Java, it can live in local variables, object fields, `static` fields, caches, databases, queues, or external systems.
 
-Ví dụ:
+Example:
 
 ```java
 final class Counter {
@@ -33,9 +33,9 @@ final class Counter {
 }
 ```
 
-`increment()` không chỉ phụ thuộc vào việc được gọi. Kết quả phụ thuộc `count` trước đó. Đây là trạng thái có chủ đích nếu lớp thật sự biểu diễn một bộ đếm.
+`increment()` does not depend solely on being called. Its output depends on the prior `count`. This is intentional state if the class genuinely represents a counter.
 
-Ngược lại:
+Conversely:
 
 ```java
 final class PriceCalculator {
@@ -48,41 +48,41 @@ final class PriceCalculator {
 }
 ```
 
-Nếu yêu cầu là “tính tiền cho **một** dòng hàng”, field `subtotal` khiến kết quả phụ thuộc những lần gọi trước mà nghiệp vụ không yêu cầu. Đó là **trạng thái phát sinh do cách triển khai**, không phải bản chất của bài toán.
+If the requirement is "calculate price for **one** line item", the `subtotal` field makes results depend on prior calls even though the business does not want that. That is **incidental implementation state**, not the nature of the problem.
 
-Câu hỏi khi đọc code: **Dữ liệu này cần sống bao lâu, và ai có quyền thay đổi nó?**
+Question when reading code: **How long does this data need to live, and who is allowed to mutate it?**
 
-## 2. Phân loại trạng thái trước khi refactor
+## 2. Classify State Before Refactoring
 
-Không nên xóa mọi field chỉ vì “stateless tốt hơn”. Hãy phân loại:
+Do not delete every field simply because "stateless is better". Classify first:
 
-| Loại dữ liệu | Ví dụ | Phạm vi sở hữu phù hợp |
+| Data Category | Example | Appropriate Ownership Scope |
 | --- | --- | --- |
-| **Đầu vào một lời gọi** | Giỏ hàng của request hiện tại | Tham số hoặc object đầu vào |
-| **Kết quả trung gian** | `subtotalVnd` đang cộng | Biến cục bộ trong phép tính |
-| **Giá trị suy ra** | `totalVnd = subtotal + fee` | Tính khi cần hoặc lưu có kiểm soát nếu có lý do |
-| **Cấu hình ổn định** | Ngưỡng miễn phí giao hàng | Hằng/policy/config theo vòng đời phù hợp |
-| **Trạng thái miền thật** | Trạng thái đơn, số tồn kho | Đối tượng sở hữu bất biến và kho lưu trữ |
-| **Trạng thái phiên hoặc tiến trình** | Bước đang thực hiện của workflow | State machine hoặc session có lifecycle rõ |
-| **Cache** | Báo giá được tái sử dụng | Thành phần cache với TTL, quota, invalidation |
-| **Trạng thái toàn cục chia sẻ** | `static mutable Map` | Chỉ khi thật sự cần; quản lý concurrency và lifecycle |
-| **Phụ thuộc bên ngoài** | Database, đồng hồ, HTTP client | Ranh giới giao tiếp hoặc dependency công khai |
+| **Per-call input** | Cart of current request | Parameters or input objects |
+| **Intermediate result** | Running `subtotalVnd` sum | Local variable inside computation |
+| **Derived value** | `totalVnd = subtotal + fee` | Compute on demand or store deliberately if justified |
+| **Stable configuration** | Free-shipping threshold | Constants/policy/config with matching lifecycle |
+| **True domain state** | Order status, inventory count | Objects owning invariants and persistence |
+| **Session or workflow state** | Current step of a workflow | State machine or session with clear lifecycle |
+| **Cache** | Reused quotes | Cache component with TTL, quota, invalidation |
+| **Global shared state** | `static mutable Map` | Only when truly needed; manage concurrency and lifecycle |
+| **External dependency** | Database, clock, HTTP client | Interface boundary or explicit dependency |
 
-Một dấu hiệu đáng nghi là field chỉ được ghi ở đầu một phương thức, đọc ở cuối phương thức đó, nhưng vẫn được giữ đến lần gọi sau. Nếu không cần vòng đời dài hơn một lần gọi, biến cục bộ thường đơn giản và an toàn hơn.
+A suspicious signal is a field written at the start of a method, read at the end of that method, yet retained until the next call. If a lifetime longer than one invocation is unnecessary, local variables are simpler and safer.
 
-Tương tự, một object có cả `unitPrice`, `quantity` và `lineTotal` trong trạng thái mutable có thể chứa ba giá trị không nhất quán sau khi một thành phần bị cập nhật. Nếu `lineTotal` luôn suy ra được từ hai giá trị đầu, có thể tránh lưu nó như nguồn dữ liệu độc lập.
+Similarly, an object holding `unitPrice`, `quantity`, and `lineTotal` in mutable state can end up holding three inconsistent values after one component updates. If `lineTotal` is always derived from the first two, avoid storing it as an independent source of truth.
 
-## 3. Tình huống Java: trạng thái của request bị giữ trong service
+## 3. Java Scenario: Request State Retained Inside a Service
 
-Giả sử hệ thống có yêu cầu:
+Suppose a system requires:
 
-- Mã khách và SKU không được rỗng.
-- Số lượng dương và đơn giá nguyên VND không âm.
-- Tạm tính là tổng đơn giá nhân số lượng, phát hiện tràn `long`.
-- Từ 500.000 VND được miễn phí giao hàng; dưới ngưỡng phí 25.000 VND.
-- Tạo một biên nhận có mã và thời gian, sau đó lưu vào kho dữ liệu.
+- Customer ID and SKU must not be blank.
+- Quantity must be positive and unit price in integer VND non-negative.
+- Subtotal is sum of unit price times quantity, detecting `long` overflow.
+- From 500,000 VND up gets free shipping; below threshold fee is 25,000 VND.
+- Create a receipt with ID and timestamp, then save it to the store.
 
-Các kiểu nghiệp vụ dùng trong những ví dụ tiếp theo:
+Domain types used in subsequent examples:
 
 ```java
 import java.time.Instant;
@@ -128,9 +128,9 @@ interface ReceiptStore {
 }
 ```
 
-`List.copyOf` tạo một danh sách không thể chỉnh sửa qua API danh sách và từ chối phần tử `null`. Nó là **bản sao nông**; ở đây từng `OrderLine` là record chỉ chứa dữ liệu bất biến nên không có object mutable bên trong cần bảo vệ thêm.
+`List.copyOf` produces a list unmodifiable via list APIs and rejects `null` elements. It is a **shallow copy**; here each `OrderLine` is a record holding only immutable data, so no inner mutable objects need extra protection.
 
-### Phiên bản có trạng thái sai phạm vi
+### Version With Mis-Scoped State
 
 ```java
 import java.time.Instant;
@@ -176,24 +176,24 @@ final class StatefulCheckoutService {
 }
 ```
 
-Dù mã khá ngắn, có ít nhất bốn điểm cần chú ý:
+Even though the code is short, at least four points stand out:
 
-1. `subtotalVnd` là field và **không được đặt về 0** giữa các lần gọi. Checkout thứ hai có thể cộng cả giá trị của checkout thứ nhất.
-2. `currentRequest` chỉ phục vụ lần xử lý đang chạy nhưng được giữ thành field. Khi hai luồng gọi cùng lúc, một luồng có thể đọc request mà luồng khác vừa gán.
-3. `lastReceipt` giữ dữ liệu đã được trả về và lưu. Nếu không có chức năng thực sự sử dụng nó, field này chỉ tăng trách nhiệm quản lý và có thể tạo nguồn dữ liệu thứ hai.
-4. `UUID.randomUUID()` và `Instant.now()` là hai **đầu vào ngầm**. Người gọi không thể chọn ID và thời gian cho một bài test xác định.
+1. `subtotalVnd` is a field and **is not reset to 0** between calls. A second checkout accumulates values from the first checkout.
+2. `currentRequest` serves only the active execution yet is stored as a field. When two threads invoke concurrently, one thread can read a request another thread just assigned.
+3. `lastReceipt` retains data already returned and saved. Unless a real feature uses it, this field only adds management responsibility and risks creating a second data source.
+4. `UUID.randomUUID()` and `Instant.now()` are two **hidden inputs**. Callers cannot pick IDs or timestamps for deterministic tests.
 
-Thêm `subtotalVnd = 0L` vào đầu `checkout` có thể chữa lỗi tuần tự, nhưng **không bảo vệ nhiều request đồng thời** trên cùng instance vì field vẫn bị chia sẻ.
+Adding `subtotalVnd = 0L` at the start of `checkout` fixes sequential runs, yet **still fails to protect concurrent requests** on the same instance because the field remains shared.
 
-### Trường hợp trùng lỗi hoặc bị che khuất
+### Hidden or Masked Bugs
 
-Nếu test luôn tạo một instance mới cho mỗi lần checkout, lỗi tích lũy của `subtotalVnd` có thể không xuất hiện. Nếu ứng dụng dùng một service singleton, cùng code sẽ gặp rủi ro khi xử lý nhiều request. Vì vậy, độ an toàn không chỉ phụ thuộc thuật toán mà còn phụ thuộc **vòng đời đối tượng**.
+If tests always instantiate a new object per checkout, the `subtotalVnd` accumulation bug stays hidden. If the app uses a singleton service, the same code breaks when handling multiple requests. Safety depends not just on algorithms, but also on **object lifecycles**.
 
-Không cần suy rằng mọi service luôn là singleton. Điều cần xác minh là instance được tạo ở đâu, được chia sẻ như thế nào và các field mutable có bị nhiều luồng truy cập không.
+Do not assume every service is always a singleton. Verify where instances are created, how they are shared, and whether mutable fields are accessed by multiple threads.
 
-## 4. Trạng thái ẩn tạo ra “phụ thuộc thời gian”
+## 4. Hidden State Creates "Temporal Coupling"
 
-Một dấu hiệu thường gọi là *temporal coupling*: hành vi chỉ đúng nếu các phương thức được gọi theo **thứ tự ngầm**.
+A common smell is *temporal coupling*: behavior is right only when methods are called in an **implicit order**.
 
 ```java
 final class PriceSession {
@@ -221,9 +221,9 @@ final class PriceSession {
 }
 ```
 
-API này buộc người gọi nhớ `begin → add → finish`. Với một đối tượng tích lũy nhiều bước thật sự cần thiết, chu trình đó có thể có cơ sở. Nhưng nếu bài toán chỉ là cộng một danh sách đã có sẵn, nó tạo ra trạng thái và chuỗi lời gọi không cần thiết.
+This API forces callers to remember `begin → add → finish`. For an object genuinely accumulating across multiple steps, that cycle may make sense. Yet if the problem is merely summing an existing list, it creates unnecessary state and call sequencing.
 
-Một hợp đồng gọn hơn:
+A cleaner contract:
 
 ```java
 long sumAmounts(List<Long> amounts) {
@@ -235,13 +235,13 @@ long sumAmounts(List<Long> amounts) {
 }
 ```
 
-`sumAmounts` phụ thuộc vào tham số, không phụ thuộc `begin()` từng được gọi hay chưa. Nó cũng tránh việc người gọi quên reset bộ tích lũy.
+`sumAmounts` depends on its parameter, not on whether `begin()` was called earlier. It also prevents callers from forgetting to reset the accumulator.
 
-**Không phải mọi workflow nên biến thành một hàm một bước.** Với quy trình thanh toán gồm nhiều giai đoạn bất đồng bộ, trạng thái có thể là yêu cầu nghiệp vụ. Khi đó nên làm rõ các trạng thái và chuyển trạng thái hợp lệ thay vì giấu chúng sau cờ `initialized` hoặc các lời gọi không có hợp đồng.
+**Not every workflow should collapse into a single-step function.** For an asynchronous multi-stage payment flow, state may be a business requirement. In that case, model valid states and transitions explicitly rather than hiding them behind an `initialized` flag or uncontracted call sequences.
 
-## 5. Bước refactor đầu tiên: đưa dữ liệu một lời gọi về biến cục bộ
+## 5. First Refactoring Step: Move Per-Call Data to Local Variables
 
-Với `StatefulCheckoutService`, thay đổi ít rủi ro đầu tiên là **không giữ request và tổng tạm tính trên instance**:
+For `StatefulCheckoutService`, the lowest-risk first change is **stopping keeping request and temporary totals on the instance**:
 
 ```java
 Receipt checkout(CheckoutRequest request) {
@@ -268,24 +268,24 @@ Receipt checkout(CheckoutRequest request) {
 }
 ```
 
-Đoạn mã là **phần phương thức minh họa sau bước refactor**, dùng lại các khai báo trước đó. Nó chưa giải quyết vấn đề đồng hồ/ID ngầm, nhưng đã loại bỏ dữ liệu của request khỏi field.
+This snippet is **the post-step method excerpt**, reusing prior declarations. It has not yet addressed hidden clock/ID dependencies, yet it removes request data from fields.
 
-Lợi ích cụ thể:
+Concrete benefits:
 
-- Checkout mới luôn bắt đầu cộng từ 0.
-- Hai lời gọi không ghi đè `currentRequest` của nhau.
-- Không còn `lastReceipt` dư thừa.
-- Giá trị trung gian chỉ sống trong khoảng thời gian cần thiết.
+- Every new checkout always starts summing from 0.
+- Two calls never overwrite each other's `currentRequest`.
+- No redundant `lastReceipt` remains.
+- Intermediate values live only as long as needed.
 
-**Đây không nhất thiết là refactor thuần bảo toàn hành vi**: bản cũ vốn có lỗi khi sử dụng lại instance. Bước sửa này chủ động thay hành vi lỗi thành hành vi theo yêu cầu. Phải ghi rõ trong pull request, thêm test hồi quy và không che giấu dưới nhãn “chỉ dọn code”.
+**This is not strictly a behavior-preserving refactoring**: the old version was buggy upon instance reuse. This fix deliberately turns buggy behavior into required behavior. Document it clearly in the pull request, add regression tests, and never disguise it under "cleanup only".
 
-### Vì sao không chuyển tất cả thành static?
+### Why Not Make Everything Static?
 
-Phương thức `static` không tự bảo đảm không có trạng thái. Một hàm static vẫn có thể đọc `static mutable Map`, `System.getenv` hoặc gọi database toàn cục. Điều quan trọng là **trạng thái nào được đọc/ghi**, không phải có từ khóa `static` hay không.
+A `static` method does not guarantee statelessness. Static functions can still read `static mutable Map`, `System.getenv`, or global databases. What matters is **which state is read/written**, not whether the `static` keyword appears.
 
-## 6. Loại bỏ trạng thái suy ra bị lưu trùng
+## 6. Eliminating Redundantly Stored Derived State
 
-Giả sử một đối tượng giỏ hàng cho phép sửa từng giá trị:
+Suppose a cart item object lets callers mutate individual fields:
 
 ```java
 class MutableLine {
@@ -295,9 +295,9 @@ class MutableLine {
 }
 ```
 
-Người gọi có thể cập nhật `quantity` nhưng quên tính lại `lineTotalVnd`. Đối tượng lúc đó chứa hai nguồn thông tin mâu thuẫn.
+Callers can update `quantity` and forget to recompute `lineTotalVnd`. The object then holds two conflicting sources of truth.
 
-Nếu kết quả dễ tính và không có yêu cầu tối ưu đặc biệt, có thể giữ **nguồn sự thật tối thiểu**:
+When the result is cheap to compute and no special optimization requires caching it, keep **the minimal source of truth**:
 
 ```java
 record LinePrice(long unitPriceVnd, int quantity) {
@@ -313,46 +313,46 @@ record LinePrice(long unitPriceVnd, int quantity) {
 }
 ```
 
-Với `LinePrice`, tổng luôn được tính từ giá và số lượng trong object. Không có setter nào có thể làm tổng tiền lệch với các thành phần.
+With `LinePrice`, total is always computed from price and quantity inside the object. No setter can make the total diverge from its components.
 
-### Khi lưu giá trị suy ra vẫn có lý do
+### When Storing Derived Values Still Has Reasons
 
-Có trường hợp `totalVnd` cần được lưu như **ảnh chụp giao dịch** vì đơn giá, thuế hoặc tỷ giá có thể thay đổi sau khi khách thanh toán. Trong trường hợp ấy, tổng tiền là dữ liệu lịch sử có ý nghĩa nghiệp vụ, không đơn thuần là cache của thông tin hiện tại.
+Sometimes `totalVnd` must be persisted as a **transaction snapshot** because unit prices, taxes, or exchange rates may change after payment. In that case, total is historical business data, not merely a cache of live info.
 
-Tương tự, một số phép tính quá tốn tài nguyên có thể được memoize. Nhưng phải xác định:
+Likewise, expensive computations may be memoized. Yet you must specify:
 
-- Nguồn dữ liệu nào là chuẩn?
-- Khi nguồn thay đổi, giá trị suy ra bị vô hiệu hóa thế nào?
-- Giá trị có cần bền vững qua các phiên bản chính sách không?
-- Ai chịu trách nhiệm bảo vệ nhất quán và concurrency?
+- Which data source is authoritative?
+- When the source changes, how is the derived value invalidated?
+- Must the value stay durable across policy versions?
+- Who enforces consistency and concurrency?
 
-**Đừng xóa trạng thái quan trọng chỉ vì nó được tính từ giá trị khác ở một thời điểm.** Bối cảnh thời gian và lịch sử nghiệp vụ có thể làm nó trở thành nguồn dữ liệu cần lưu.
+**Never delete important state merely because it was computed from other values at one point in time.** Time context and business history can turn it into primary data worth persisting.
 
-## 7. Làm rõ phụ thuộc: nhìn qua chữ ký, constructor và ranh giới
+## 7. Clarifying Dependencies: Visible Through Signatures, Constructors, and Boundaries
 
-Một phụ thuộc là thứ mà thành phần cần để thực hiện hành vi: dữ liệu, chính sách, đồng hồ, random, kết nối, dịch vụ ngoài hoặc bộ lưu trữ.
+A dependency is anything a component needs to carry out its behavior: data, policies, clocks, randomness, connections, external services, or storage.
 
-Phụ thuộc **ẩn** là những thứ code lấy trực tiếp mà người dùng API khó thay thế hoặc kiểm soát:
+**Hidden** dependencies are things code grabs directly that API users cannot easily swap or control:
 
 ```java
 Receipt createReceipt(CheckoutRequest request) {
     String region = System.getenv("DEFAULT_REGION");
     Instant now = Instant.now();
     String id = UUID.randomUUID().toString();
-    // Lựa chọn tính giá còn phụ thuộc cấu hình/hạ tầng ngầm...
+    // Pricing choices further depend on hidden config/infrastructure...
 }
 ```
 
-Ở đây, `region`, `now` và `id` không xuất hiện trong chữ ký. Test muốn kiểm tra hết hạn hoặc kết quả theo vùng phải điều khiển môi trường bên ngoài hàm.
+Here, `region`, `now`, and `id` never appear in the signature. Tests verifying expirations or regional behavior must manipulate external environment state outside the function.
 
-Có hai hướng làm rõ, tùy thời gian sống của phụ thuộc:
+There are two ways to clarify, depending on dependency lifetime:
 
-- **Tham số phương thức:** giá trị thực sự khác theo mỗi lần xử lý, như vùng giao hàng hoặc thời điểm do caller truyền.
-- **Phụ thuộc ở constructor:** một dịch vụ có vòng đời rõ, như repository, policy cấu hình, đồng hồ hoặc nguồn tạo ID.
+- **Method parameters:** values that genuinely vary per call, such as shipping region or caller-supplied timestamp.
+- **Constructor dependencies:** services with clear lifecycles, such as repositories, policy configs, clocks, or ID generators.
 
-Không phải cứ có tham số là tốt hơn. Truyền mười lăm giá trị cấu hình qua mọi phương thức có thể gây rối. Mục tiêu là làm rõ **ai sở hữu và ai chọn** từng giá trị.
+More parameters are not automatically better. Passing fifteen config values through every method creates clutter. The goal is clarifying **who owns and chooses** each value.
 
-### Phụ thuộc được khai báo không cần framework DI
+### Declaring Dependencies Without a DI Framework
 
 ```java
 import java.time.Clock;
@@ -371,38 +371,38 @@ final class ReportService {
 }
 ```
 
-Ở đây `Clock` được chọn từ bên ngoài. Trong sản xuất dùng `Clock.systemUTC()`; trong test có thể dùng `Clock.fixed(...)`. Không cần thêm container dependency injection để nhận được lợi ích.
+Here `Clock` is chosen externally. Production passes `Clock.systemUTC()`; tests pass `Clock.fixed(...)`. You do not need a dependency injection container to gain this benefit.
 
-Đừng biến mọi phép tính đơn giản thành interface. Một `PricingPolicy` có quy tắc chung được gọi trực tiếp và không có phụ thuộc bên ngoài có thể là lớp cụ thể dễ hiểu hơn một hệ thống factory/registry chỉ phục vụ mock.
+Do not turn every simple calculation into an interface. A `PricingPolicy` with shared rules called directly and having no external dependencies may be clearer as a concrete class than a factory/registry setup built solely for mocking.
 
-## 8. Tách tính toán thuần túy khỏi I/O
+## 8. Separating Pure Calculation From I/O
 
-Một hướng tổ chức hữu ích là **lõi quyết định thuần túy (*functional core*)** và **lớp điều phối tác dụng phụ (*imperative shell*)**:
+A useful layout is a **pure decision core (*functional core*)** and a **side-effect coordinator (*imperative shell*)**:
 
 ```text
 CheckoutRequest
       |
       v
-Tính giá thuần túy --------------> CheckoutTotals
+Pure pricing calc ----------------> CheckoutTotals
       |                                  |
       +----------------------------------+
                                          v
-                            CheckoutService điều phối
+                            CheckoutService coordinates
                               |          |         |
                               v          v         v
                           ID source    Clock    ReceiptStore
                                          |
                                          v
-                                   Receipt trả về
+                                   Returned Receipt
 ```
 
-Ý tưởng:
+The idea:
 
-1. Phép tính tiền nên dựa trên dữ liệu đầu vào và hằng/chính sách rõ.
-2. Điều phối tạo ID, thời điểm và ghi dữ liệu nên làm việc qua các phụ thuộc có hợp đồng.
-3. Giá trị trả về cần chứa dữ liệu mà người gọi thực sự cần.
+1. Monetary math relies solely on input data and explicit constants/policies.
+2. Orchestration creating IDs, timestamps, and saving data works through contracted dependencies.
+3. Return values hold the data callers actually need.
 
-Một lõi tính giá Java 17:
+A Java 17 pricing core:
 
 ```java
 record CheckoutTotals(
@@ -435,17 +435,17 @@ final class CheckoutPricing {
 }
 ```
 
-`CheckoutPricing` không biết JDBC, HTTP, thời điểm hệ thống hay người gọi trước đó. Với cùng `CheckoutRequest`, nó cho cùng `CheckoutTotals` hoặc cùng điều kiện lỗi liên quan số học.
+`CheckoutPricing` knows nothing of JDBC, HTTP, system time, or prior callers. Given the same `CheckoutRequest`, it produces the same `CheckoutTotals` or arithmetic error conditions.
 
-Lợi ích không nhất thiết là “ít dòng code”. Phép tính giá bây giờ có thể đọc, kiểm thử và thay đổi mà không khởi động hạ tầng lưu đơn.
+The win is not necessarily "fewer lines". Pricing math can now be read, tested, and changed without starting persistence infrastructure.
 
-### Tránh tách lớp chỉ để làm đẹp sơ đồ
+### Avoid Splitting Classes Just for Prettier Diagrams
 
-Nếu chỉ có một phép cộng nhỏ, tách sang năm interface có thể làm khó theo dõi hơn. Tách lõi tính giá ở ví dụ có cơ sở vì nó gom **quy tắc tiền** và có thể thay đổi độc lập với **lưu biên nhận**. Đó là ranh giới theo trách nhiệm, không phải theo số dòng.
+If there is only one tiny addition, extracting five interfaces makes tracking harder. Splitting out the pricing core in this example makes sense because it groups **monetary rules** that can change independently from **saving receipts**. That is a boundary by responsibility, not line count.
 
-## 9. Làm rõ đồng hồ, nguồn ID và kho lưu trữ
+## 9. Making Clocks, ID Sources, and Storage Explicit
 
-Các phụ thuộc thay đổi theo môi trường sẽ được khai báo:
+Environment-varying dependencies are declared explicitly:
 
 ```java
 @FunctionalInterface
@@ -454,7 +454,7 @@ interface ReceiptIdSource {
 }
 ```
 
-Lớp điều phối:
+The coordinator class:
 
 ```java
 import java.time.Clock;
@@ -501,55 +501,55 @@ final class CheckoutService {
 }
 ```
 
-**Đọc từ chữ ký:** lớp này phụ thuộc vào `CheckoutPricing`, `ReceiptStore`, `Clock` và `ReceiptIdSource`. Người tạo service có trách nhiệm chọn triển khai. Ví dụ wiring ở ranh giới ứng dụng:
+**Reading from the signature:** this class depends on `CheckoutPricing`, `ReceiptStore`, `Clock`, and `ReceiptIdSource`. Whoever constructs the service chooses implementations. Wiring example at the application boundary:
 
 ```java
 CheckoutService checkoutService = new CheckoutService(
         new CheckoutPricing(),
-        receiptStore, // Adapter lưu dữ liệu do ứng dụng cung cấp.
+        receiptStore, // Storage adapter provided by the application.
         Clock.systemUTC(),
         () -> UUID.randomUUID().toString()
 );
 ```
 
-Đoạn wiring dùng lại các loại đã khai báo và giả định `receiptStore` là adapter thật được khởi tạo trước; cần `import java.util.UUID;`. Nó minh họa **nơi chọn dependency**, không phải mã ứng dụng hoàn chỉnh.
+This wiring snippet reuses the declared types and assumes `receiptStore` is an already-initialized real adapter; `import java.util.UUID;` is required. It illustrates **where dependencies are chosen**, not complete application code.
 
-Kết quả:
+Outcomes:
 
-- Test có thể tạo clock cố định và nguồn ID cố định.
-- `CheckoutService` không giữ dữ liệu checkout của request trước.
-- Phần tính tiền có test riêng mà không cần repository.
-- Lời gọi lưu vẫn là tác dụng phụ rõ, tại một vị trí dễ đọc.
+- Tests can inject a fixed clock and fixed ID source.
+- `CheckoutService` retains no checkout data from previous requests.
+- Monetary math has isolated tests without requiring a repository.
+- Saving remains an explicit side effect in one readable spot.
 
-### Phân biệt lỗi cấu hình với trạng thái nghiệp vụ
+### Distinguishing Configuration Errors From Business State
 
-Một nguồn ID trả `null` hoặc chuỗi rỗng vi phạm hợp đồng nguồn ID và bị từ chối trước khi lưu. Một repository không lưu được thì phải báo lỗi theo hợp đồng; không nên chuyển lỗi thành biên nhận thành công hoặc phí 0.
+An ID source returning `null` or blank violates the ID-source contract and gets rejected before saving. A repository failing to save must report an error per contract; never convert failures into successful receipts or 0 fees.
 
-Việc khai báo phụ thuộc rõ làm test dễ kiểm soát, nhưng **không tự sửa chính sách lỗi hoặc đảm bảo đã lưu đúng**. Những điều đó phải được thiết kế và kiểm thử ở tầng phù hợp.
+Declaring dependencies explicitly makes tests controllable, yet **does not automatically fix error policies or prove persistence succeeds**. Those must be designed and tested at the right layer.
 
-## 10. Trước–sau: thay đổi chính xác điều gì?
+## 10. Before–After: What Exactly Changed?
 
-| Góc nhìn | Trước | Sau |
+| Perspective | Before | After |
 | --- | --- | --- |
-| Dữ liệu request | `currentRequest` là field mutable | `request` chỉ là tham số |
-| Giá trị cộng dồn | `subtotalVnd` giữ qua các lần gọi | `subtotal` là biến cục bộ |
-| Biên nhận gần nhất | `lastReceipt` giữ bản sao không có yêu cầu | Không lưu trong service; trả trực tiếp |
-| Chính sách giá | Trộn cùng điều phối và lưu | `CheckoutPricing` xử lý riêng |
-| Thời gian | `Instant.now()` ẩn trong hàm | `Clock` là dependency |
-| ID | `UUID.randomUUID()` ẩn trong hàm | `ReceiptIdSource` là dependency |
-| Lưu trữ | Phụ thuộc đã khai báo qua `ReceiptStore` | Giữ hợp đồng lưu trữ, dễ dùng fake |
-| Test tính giá | Phải đi qua checkout và I/O fake | Gọi `pricing.calculate(request)` trực tiếp |
-| Tính độc lập request | Phụ thuộc instance đã từng xử lý gì | Không lưu state biến động theo request |
+| Request data | `currentRequest` mutable field | `request` parameter only |
+| Accumulated total | `subtotalVnd` retained across calls | `subtotal` local variable |
+| Latest receipt | `lastReceipt` unrequested copy kept | Not stored in service; returned directly |
+| Pricing policy | Mixed with orchestration and persistence | Handled separately by `CheckoutPricing` |
+| Time | Hidden `Instant.now()` inside method | `Clock` dependency |
+| ID | Hidden `UUID.randomUUID()` inside method | `ReceiptIdSource` dependency |
+| Storage | Declared via `ReceiptStore` | Storage contract kept, easy to fake |
+| Pricing tests | Had to go through checkout and fake I/O | Call `pricing.calculate(request)` directly |
+| Request independence | Depended on prior instance history | No per-request mutable state retained |
 
-Điểm cần phân biệt: **phụ thuộc** và **trạng thái** liên quan nhưng không giống nhau. `ReceiptStore` là dependency được giữ ở field, nhưng không phải “trạng thái checkout trước” cần loại bỏ. `Clock` cũng là dependency ổn định theo vòng đời service, mặc dù giá trị thời gian nó cung cấp thay đổi.
+Distinction to keep in mind: **dependencies** and **state** are related yet distinct. `ReceiptStore` is a dependency held in a field, not "prior checkout state" to remove. `Clock` is also a stable dependency over the service lifecycle, even though the timestamps it provides change.
 
-Do đó, giảm trạng thái không nhất thiết giảm số field xuống 0. Nó là việc **giữ đúng loại field và đúng vòng đời**.
+Therefore, reducing state does not necessarily mean reducing fields to zero. It means **keeping the right kinds of fields with the right lifecycles**.
 
-## 11. Kiểm thử độc lập, lặp lại và không rò rỉ trạng thái
+## 11. Testing Independence, Repeatability, and Zero State Leakage
 
-Các test dưới đây dùng JUnit 5 và các kiểu đã khai báo. Chúng giúp mô tả lợi ích có thể quan sát từ việc refactor.
+These tests use JUnit 5 and the declared types. They illustrate observable benefits of the refactoring.
 
-### Test phần tính giá thuần túy
+### Testing Pure Pricing Calculation
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -596,9 +596,9 @@ class CheckoutPricingTest {
 }
 ```
 
-Các test này kiểm tra ranh giới phí, hành vi lặp lại và tràn số. Chúng không cần database, UUID ngẫu nhiên hoặc đồng hồ thật.
+These tests verify fee boundaries, repeatability, and overflow. They require no database, random UUIDs, or live clock.
 
-### Test lớp điều phối với phụ thuộc được kiểm soát
+### Testing the Coordinator With Controlled Dependencies
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -674,26 +674,26 @@ class CheckoutServiceTest {
 }
 ```
 
-`stored::add` là một fake rất nhỏ ghi nhận biên nhận mà service yêu cầu lưu. Những test này kiểm tra luồng ứng dụng **trong một tiến trình**. Việc fake lưu hai biên nhận có cùng ID cố định không chứng minh database thật cho phép ID trùng; test chỉ tập trung vào tính độc lập của hai phép tính. Trong sản xuất, nguồn ID và ràng buộc duy nhất cần được kiểm tra riêng.
+`stored::add` is a minimal fake recording receipts the service asks to save. These tests check application flow **within one process**. The fake storing two receipts with the same fixed ID does not prove a real database allows duplicate IDs; the test focuses strictly on the independence of two calculations. In production, ID sources and uniqueness constraints must be tested separately.
 
-Test thứ ba xác nhận ngoại lệ lưu không bị biến thành kết quả thành công. Nó không chứng minh transaction thật rollback đúng hay không có side effect nào đã xảy ra trước lúc exception.
+The third test confirms persistence exceptions are not converted into success responses. It does not prove real transactions roll back properly or that no prior side effects occurred before the exception.
 
-## 12. Không phải mọi trạng thái shared đều có thể loại bỏ bằng local variable
+## 12. Not All Shared State Can Be Removed With Local Variables
 
-Giả sử hai request cùng đặt mặt hàng cuối cùng trong kho. Mỗi request có thể tính toán cục bộ đúng, nhưng cùng đọc `available = 1` rồi cùng ghi `available = 0`. Kết quả có thể là **đã bán hai sản phẩm trong khi chỉ còn một**.
+Suppose two requests concurrently order the last item in stock. Each request calculates locally fine, yet both read `available = 1` and both write `available = 0`. The outcome can be **selling two items when only one existed**.
 
 ```text
 Request A             Request B
 ---------             ---------
-Đọc tồn kho = 1       Đọc tồn kho = 1
-Quyết định bán        Quyết định bán
-Ghi tồn kho = 0       Ghi tồn kho = 0
-Trả thành công        Trả thành công
+Read stock = 1        Read stock = 1
+Decide to sell        Decide to sell
+Write stock = 0       Write stock = 0
+Return success        Return success
 ```
 
-Bất biến tồn kho không thể bảo đảm chỉ bằng cách biến một service thành stateless. Trạng thái ở **database dùng chung** cần được bảo vệ bằng một thao tác cập nhật nguyên tử hoặc cơ chế transaction/locking phù hợp.
+Inventory invariants cannot be guaranteed simply by making a service stateless. State in a **shared database** must be protected by an atomic conditional update or suitable transaction/locking mechanism.
 
-Ví dụ SQL minh họa một cập nhật có điều kiện:
+Illustrative SQL conditional update:
 
 ```sql
 UPDATE inventory
@@ -702,19 +702,19 @@ WHERE product_id = :product_id
   AND available >= :quantity;
 ```
 
-Phải kiểm tra số hàng được cập nhật để biết yêu cầu trừ kho có thành công không. Ký hiệu `:quantity` và `:product_id` là placeholders minh họa của framework, không phải cú pháp bind thống nhất của mọi JDBC driver.
+You must check the affected row count to know whether stock deduction succeeded. Placeholders `:quantity` and `:product_id` illustrate framework parameter binding, not uniform syntax across all JDBC drivers.
 
-Đây là điểm mấu chốt: **stateless application service không đồng nghĩa stateless business**. Trạng thái nghiệp vụ vẫn tồn tại, nhưng được đặt ở nơi có thể bảo vệ tính nhất quán và kiểm soát cạnh tranh.
+Key point: **stateless application services do not mean a stateless business**. Business state still exists, placed where consistency and concurrency can be enforced.
 
-### Tách tính toán và thay đổi trạng thái đúng cách
+### Separating Calculation and State Mutation Properly
 
-Có thể dùng một hàm thuần túy để kiểm tra quy tắc “sau khi trừ không được âm”, nhưng quyết định và cập nhật dùng dữ liệu chia sẻ cần thực thi trong ranh giới concurrency đúng. Không nên tách thao tác đọc/kiểm tra/ghi thành những request mạng độc lập mà không có cơ chế giữ bất biến.
+You can use a pure function to check the rule "after subtraction must not be negative", yet decisions and updates over shared data must execute inside the right concurrency boundary. Never split read/check/write across independent network calls without an invariant-preserving mechanism.
 
-## 13. Cache: trạng thái có ích nhưng phải có chính sách
+## 13. Cache: Useful State That Requires a Policy
 
-Cache là trường hợp không nên xóa chỉ vì nó mutable. Nó có thể giảm độ trễ và tải database. Tuy nhiên, cache thiếu giới hạn hoặc quy tắc hết hạn tạo thêm trạng thái khó hiểu.
+A cache should not be deleted merely because it is mutable. It can cut latency and database load. However, a cache without bounds or expiration adds hard-to-follow state.
 
-Ví dụ đáng nghi:
+Suspicious example:
 
 ```java
 final class PriceCache {
@@ -722,24 +722,24 @@ final class PriceCache {
 }
 ```
 
-Trong ví dụ này, cần `import java.util.Map;` và `import java.util.HashMap;`. Dạng cache toàn cục mutable đặt ra nhiều câu hỏi:
+In this snippet, `import java.util.Map;` and `import java.util.HashMap;` are needed. Global mutable caches raise many questions:
 
-- Giá lưu theo tiền tệ và phiên bản chính sách nào?
-- Khi giá đổi, cache được xóa thế nào?
-- Nhiều luồng đọc/ghi đồng thời có an toàn không?
-- Có giới hạn số phần tử hoặc thời gian sống không?
-- Test sau có bị ảnh hưởng bởi dữ liệu của test trước không?
-- Nếu nhiều instance ứng dụng có cache riêng, điều gì giữ kết quả nhất quán?
+- Which currency and policy version are cached prices tied to?
+- When prices change, how is the cache invalidated?
+- Are concurrent reads/writes from multiple threads safe?
+- Is there an entry limit or TTL?
+- Do later tests get polluted by data left by earlier tests?
+- If multiple app instances have local caches, what keeps outcomes consistent?
 
-Một cache tốt thường có **chủ sở hữu**, **khóa và đơn vị rõ**, **TTL/eviction**, **giới hạn bộ nhớ**, **đồng bộ hóa thích hợp** và **định nghĩa độ mới dữ liệu chấp nhận được**.
+A sound cache typically defines **an owner**, **clear keys and units**, **TTL/eviction**, **memory bounds**, **proper synchronization**, and **acceptable data freshness**.
 
-Chuyển từ `static Map` sang một trường `private final Map` trong service **chưa đủ** nếu map vẫn được chia sẻ không an toàn hoặc có vòng đời quá dài. Trọng tâm là ranh giới sở hữu, không chỉ cú pháp khai báo.
+Moving from a `static Map` to a `private final Map` field inside a service **is not enough** if the map remains unsafely shared or overly long-lived. Focus on ownership boundaries, not declaration syntax alone.
 
-## 14. Trạng thái thực cần một vòng đời và bất biến rõ ràng
+## 14. Real State Needs a Clear Lifecycle and Invariants
 
-Có những đối tượng sinh ra để giữ trạng thái: giỏ hàng đang chỉnh sửa, session đăng nhập, một quá trình phê duyệt hoặc đơn hàng theo trạng thái xử lý.
+Some objects exist specifically to hold state: an active shopping cart, a login session, an approval workflow, or an order tracking lifecycle status.
 
-Khi đó, thay vì loại bỏ state, hãy **mô hình hóa nó**:
+Instead of eliminating state, **model it**:
 
 ```java
 enum ApprovalStatus {
@@ -762,17 +762,17 @@ record Approval(ApprovalStatus status) {
 }
 ```
 
-Đối tượng chỉ giữ **trạng thái nghiệp vụ thực**. Phương thức `approve` tạo giá trị mới và từ chối chuyển trạng thái không hợp lệ. Với mô hình lớn hơn, cần kiểm tra liên trạng thái, quyền và tính nhất quán khi nhiều actor cùng cập nhật.
+The object holds only **true business state**. `approve` produces a new value and rejects invalid state transitions. Larger models require checking cross-state rules, permissions, and consistency when multiple actors update concurrently.
 
-Nếu ứng dụng lưu `Approval` vào database, việc hai phiên xử lý cùng tạo kết quả mới vẫn cần transaction hoặc optimistic locking. Bất biến trong một record không bảo đảm cập nhật từ nhiều tiến trình được tuần tự hóa.
+If the application saves `Approval` to a database, two sessions concurrently producing new outcomes still require transactions or optimistic locking. Immutability inside a record does not serialize updates across multiple processes.
 
-### Immutable không có nghĩa “không có trạng thái”
+### Immutable Does Not Mean "Stateless"
 
-Một record `Approval(APPROVED)` vẫn **mang trạng thái**, chỉ là giá trị đó không bị sửa tại chỗ. Immutability giúp giảm số thời điểm đối tượng có thể bị thay đổi bất ngờ, nhưng không biến một workflow có trạng thái thành workflow vô trạng thái.
+A record `Approval(APPROVED)` still **carries state**; the value simply cannot be mutated in place. Immutability reduces when an object can change unexpectedly, yet it does not turn a stateful workflow into a stateless one.
 
-## 15. Làm rõ nguồn dữ liệu và cấu hình
+## 15. Clarifying Data and Configuration Sources
 
-Phụ thuộc ẩn không chỉ là database hoặc đồng hồ. Ví dụ, một chính sách miễn phí giao hàng đọc cấu hình toàn cục trong lúc tính:
+Hidden dependencies are not limited to databases or clocks. For example, a free-shipping policy reading global config during calculation:
 
 ```java
 long shippingFee(long subtotalVnd) {
@@ -782,9 +782,9 @@ long shippingFee(long subtotalVnd) {
 }
 ```
 
-Hàm này có đầu vào ngầm từ môi trường. Nếu biến môi trường thiếu hoặc không parse được, hàm có thể ném lỗi khi đang phục vụ request. Việc kiểm tra quy tắc trên nhiều ngưỡng cũng cần sửa môi trường hoặc thao tác phức tạp.
+This function has a hidden environment input. If the environment variable is missing or unparseable, the function fails while serving requests. Testing multiple thresholds also requires altering environment state or awkward workarounds.
 
-Một policy nhận cấu hình đã xác thực:
+A policy accepting validated configuration:
 
 ```java
 record ShippingPolicy(long freeThresholdVnd, long standardFeeVnd) {
@@ -803,163 +803,163 @@ record ShippingPolicy(long freeThresholdVnd, long standardFeeVnd) {
 }
 ```
 
-Bây giờ test có thể tạo `new ShippingPolicy(500_000L, 25_000L)` mà không phụ thuộc vào `System.getenv`. Cấu hình được đọc, parse và validate tại ranh giới khởi động hoặc cơ chế cấu hình phù hợp.
+Now tests can instantiate `new ShippingPolicy(500_000L, 25_000L)` without depending on `System.getenv`. Configuration is read, parsed, and validated at startup boundaries or through an appropriate config mechanism.
 
-**Lưu ý:** nếu cấu hình được phép thay đổi động trong lúc hệ thống chạy, truyền một giá trị cố định vào constructor có thể làm mất tính năng đó. Khi cần cập nhật runtime, hãy dùng một nguồn cấu hình có hợp đồng rõ về tính nhất quán, phiên bản và phạm vi áp dụng. Refactor phải giữ yêu cầu thực, không ép mọi giá trị thành hằng bất biến.
+**Note:** if configuration is allowed to update dynamically at runtime, passing a fixed value into a constructor may break that capability. When runtime updates are needed, use a config source with a clear contract for consistency, versioning, and scope. Refactoring must preserve real requirements, not force every value into an immutable constant.
 
-## 16. Null, Optional và dữ liệu thiếu có thể là trạng thái ẩn
+## 16. Null, Optional, and Missing Data Can Be Hidden State
 
-Một field nullable thường che giấu nhiều trạng thái:
+A nullable field often hides multiple states:
 
 ```java
 class ReportRunner {
-    private Report currentReport; // null nghĩa là gì?
+    private Report currentReport; // What does null mean?
 }
 ```
 
-`currentReport == null` có thể nghĩa là chưa chạy, đã chạy nhưng không có dữ liệu, đã hủy hoặc gặp lỗi. Nếu logic nhiều nơi tự suy đoán, người đọc phải nhớ quy ước không được thể hiện ở kiểu.
+`currentReport == null` could mean not yet started, completed with no data, canceled, or failed. If code in several places guesses, readers must remember conventions absent from the type system.
 
-Có thể dùng:
+You can use:
 
-- **Biến cục bộ:** nếu report chỉ cần trong một lời gọi.
-- **`Optional<Report>` ở kết quả tra cứu:** nếu kết quả có hoặc không có report là tình huống hợp lệ.
-- **`enum` hoặc sealed result:** nếu cần phân biệt `NOT_STARTED`, `RUNNING`, `SUCCEEDED`, `FAILED`.
-- **Trạng thái bền vững trong database:** nếu job cần tiếp tục sau khi process khởi động lại.
+- **Local variables:** if the report is needed only during one call.
+- **`Optional<Report>` on lookup results:** if presence or absence of a report is a valid lookup outcome.
+- **`enum` or sealed result:** if distinguishing `NOT_STARTED`, `RUNNING`, `SUCCEEDED`, `FAILED` matters.
+- **Persistent state in database:** if jobs must resume after process restarts.
 
-Giảm trạng thái không có nghĩa thay mọi `null` bằng `Optional`; bản thân `Optional` có thể bị truyền `null`, và một `Optional.empty()` vẫn không diễn đạt được nhiều nguyên nhân khác nhau. Chọn kiểu phù hợp với **số trạng thái có ý nghĩa thật**.
+Reducing state does not mean replacing every `null` with `Optional`; `Optional` itself can be passed as `null`, and `Optional.empty()` still cannot distinguish multiple causes. Pick types matching **the real number of meaningful states**.
 
-## 17. Lộ trình refactor an toàn cho một service có trạng thái
+## 17. Safe Refactoring Roadmap for a Stateful Service
 
-Có thể làm theo các bước sau mà không cần viết lại toàn bộ hệ thống:
+You can proceed step by step without rewriting the whole system:
 
-### Bước 1 — Viết hợp đồng hiện tại và hành vi mong muốn
+### Step 1 — Document Current Contract and Desired Behavior
 
-Liệt kê đầu vào, đầu ra, exception, side effect và thứ tự. Với checkout, ghi rõ phí ở ngưỡng 500.000 VND, phát hiện overflow, ghi biên nhận trước khi trả thành công.
+List inputs, outputs, exceptions, side effects, and ordering. For checkout, specify fees at the 500,000 VND threshold, overflow detection, and saving receipts before returning success.
 
-Nếu mã cũ có lỗi cộng dồn, phải **ghi nhận đây là bugfix** chứ không khẳng định mọi hành vi đang được bảo toàn.
+If old code has an accumulation bug, **document it as a bug fix** rather than claiming every existing behavior is preserved.
 
-### Bước 2 — Lập bảng field và nguồn phụ thuộc
+### Step 2 — Inventory Fields and Dependency Sources
 
-| Field/lời gọi | Ai đọc/ghi? | Có cần sống qua nhiều lần gọi? | Hành động |
+| Field/Call | Who Reads/Writes? | Must It Live Across Calls? | Action |
 | --- | --- | --- | --- |
-| `currentRequest` | `checkout` | Không | Chuyển thành tham số |
-| `subtotalVnd` | `checkout` | Không | Chuyển thành biến cục bộ |
-| `lastReceipt` | `checkout` | Không, theo yêu cầu đang xét | Xóa; trả giá trị |
-| `store` | `checkout` | Có, dependency | Giữ, khai báo qua constructor |
-| `Instant.now()` | `checkout` | Nguồn thời gian | Tiêm `Clock` |
-| `UUID.randomUUID()` | `checkout` | Nguồn ID | Tiêm `ReceiptIdSource` nếu cần kiểm soát |
-| `inventory.available` | Nhiều request | Có, trạng thái miền dùng chung | Giữ trong kho có transaction |
-| Cache giá | Nhiều request | Có thể | Làm rõ lifecycle, TTL và concurrency |
+| `currentRequest` | `checkout` | No | Convert to parameter |
+| `subtotalVnd` | `checkout` | No | Convert to local variable |
+| `lastReceipt` | `checkout` | No, per current requirements | Delete; return value |
+| `store` | `checkout` | Yes, dependency | Keep, declare via constructor |
+| `Instant.now()` | `checkout` | Time source | Inject `Clock` |
+| `UUID.randomUUID()` | `checkout` | ID source | Inject `ReceiptIdSource` if control is needed |
+| `inventory.available` | Multiple requests | Yes, shared domain state | Keep in DB with transactions |
+| Price cache | Multiple requests | Possibly | Clarify lifecycle, TTL, concurrency |
 
-Không thực hiện “xóa tất cả field” vì như vậy có thể phá những dependency hợp lý hoặc trạng thái miền quan trọng.
+Do not blindly "delete all fields", as doing so can break legitimate dependencies or essential domain state.
 
-### Bước 3 — Viết test đặc tả và test phát hiện rò rỉ
+### Step 3 — Write Spec Tests and Leak-Detection Tests
 
-Chạy hai request trên **cùng instance** để phát hiện dữ liệu lần trước ảnh hưởng lần sau. Dùng test giá trị biên, overflow và lỗi lưu. Cẩn thận phân biệt test đang chốt hành vi đúng với test chỉ ghi lại hành vi lỗi cũ.
+Run two requests on **the same instance** to catch prior-call data leaking into the next call. Include boundary, overflow, and save-failure tests. Carefully distinguish tests locking right behavior from tests recording old buggy behavior.
 
-### Bước 4 — Thu nhỏ phạm vi của dữ liệu
+### Step 4 — Narrow Data Scope
 
-Chuyển các field tạm thành biến cục bộ; đặt các phép tính không cần I/O vào hàm/lớp với đầu vào, đầu ra rõ. Đọc lại code để thấy request nào sở hữu dữ liệu nào.
+Turn temporary fields into local variables; place I/O-free calculations in functions/classes with clear inputs and outputs. Re-read the code to verify which request owns which data.
 
-### Bước 5 — Làm lộ các phụ thuộc biến động
+### Step 5 — Expose Volatile Dependencies
 
-Đưa đồng hồ, nguồn ID và adapter ngoài vào constructor hoặc ranh giới khởi tạo. Không cần tạo interface cho từng lớp thuần túy; chỉ thêm abstraction nếu nó có ý nghĩa về biến thể, tích hợp hoặc kiểm thử.
+Bring clocks, ID sources, and external adapters into constructors or startup boundaries. You do not need an interface for every pure class; add abstractions only when meaningful for variation, integration, or testing.
 
-### Bước 6 — Giữ nguyên ranh giới trạng thái nghiệp vụ
+### Step 6 — Preserve Business State Boundaries
 
-Đừng tách một transaction thành nhiều bước độc lập chỉ để các class trở nên “stateless”. Kiểm tra quyền, tính nguyên tử và thứ tự tác dụng phụ trước khi di chuyển lời gọi.
+Never break one transaction into multiple independent steps solely to make classes "stateless". Verify permissions, atomicity, and side-effect ordering before moving calls.
 
-### Bước 7 — Đọc lại như người bảo trì
+### Step 7 — Re-Read as a Maintainer
 
-Hỏi: một lần checkout có cần biết lần trước diễn ra thế nào không? Có thể hiểu chính sách giá từ một nơi rõ ràng không? Có thể giả lập lỗi lưu và thời gian trong test không? Các lớp mới có tạo thêm đường đi không cần thiết không?
+Ask: does one checkout need to know how the previous one ran? Can pricing policy be understood from one clear place? Can persistence failures and time be simulated in tests? Did new classes add unnecessary indirection?
 
-### Bước 8 — Kiểm thử ở đúng tầng và theo dõi sau rollout
+### Step 8 — Test at the Right Layer and Monitor Post-Rollout
 
-Unit test bảo vệ tính toán và điều phối. Integration test bảo vệ JDBC, transaction, constraint, concurrency và adapter. Nếu thay đổi ảnh hưởng sản phẩm, theo dõi lỗi, latency và kết quả nghiệp vụ sau triển khai.
+Unit tests protect calculations and coordination. Integration tests protect JDBC, transactions, constraints, concurrency, and adapters. If changes impact production, monitor errors, latency, and business outcomes after deployment.
 
-## 18. Những cách refactor dễ gây tác dụng ngược
+## 18. Refactoring Moves That Easily Backfire
 
-**Chỉ reset field ở đầu phương thức.** Có thể chữa lỗi tuần tự nhưng chưa an toàn khi nhiều luồng cùng dùng một instance.
+**Only resetting fields at the top of a method.** Fixes sequential bugs yet remains unsafe when multiple threads share an instance.
 
-**Đưa mọi biến cục bộ thành field để “đỡ truyền tham số”.** Làm tăng trạng thái chia sẻ, rò dữ liệu giữa request và temporal coupling.
+**Promoting local variables to fields to "avoid passing parameters".** Increases shared state, cross-request data leaks, and temporal coupling.
 
-**Đưa tất cả dữ liệu vào một `Context` mutable khổng lồ.** Người đọc không còn biết trường nào thực sự cần cho từng bước; thay đổi nhỏ ảnh hưởng diện rộng.
+**Stuffing all data into a giant mutable `Context`.** Readers lose track of which fields each step needs; minor edits cause wide impacts.
 
-**Tạo interface cho mọi lớp.** Một phép tính không phụ thuộc hạ tầng có thể dễ test mà không cần interface, factory và registry.
+**Creating an interface for every class.** Infrastructure-free calculations are easy to test without interfaces, factories, and registries.
 
-**Cho rằng `final` tự làm object immutable.** Một field `final List` chỉ ngăn gán lại tham chiếu, không ngăn thay đổi danh sách nếu nó mutable.
+**Assuming `final` makes an object immutable.** A `final List` field only prevents reassigning the reference, not mutating the list if it is mutable.
 
-**Cho rằng `record` luôn bất biến sâu.** Record có thể chứa list/map hoặc object mutable; cần defensive copy và kiểm tra cấu trúc dữ liệu bên trong.
+**Assuming `record` is always deeply immutable.** Records can wrap mutable lists/maps or objects; use defensive copies and check nested structures.
 
-**Biến state nghiệp vụ thành biến local rồi mất dữ liệu qua request.** Đơn hàng đang xử lý hoặc trạng thái phê duyệt cần được lưu với vòng đời và ràng buộc phù hợp.
+**Turning real business state into local variables and losing data across requests.** In-flight orders or approval states must be stored with appropriate lifecycles and constraints.
 
-**Tách đọc–kiểm tra–ghi thành các dịch vụ riêng mà quên transaction.** Làm mất tính nguyên tử và có thể tạo lỗi cạnh tranh.
+**Splitting read–check–write across separate services while forgetting transactions.** Breaks atomicity and introduces race conditions.
 
-**Cache mọi kết quả để tránh tính lại.** Cache làm tăng trạng thái cần đồng bộ, thu hồi và kiểm soát độ mới; chỉ dùng khi lợi ích được đo.
+**Caching every result to avoid recalculating.** Caches add synchronization, eviction, and freshness state; use only when benefits are measured.
 
-**Dùng một biến `static` để chia sẻ ID hoặc cấu hình thử.** Dễ gây test phụ thuộc thứ tự, và có thể ảnh hưởng kết quả dưới concurrency.
+**Using a `static` variable to share test IDs or config.** Causes order-dependent tests and concurrency bugs.
 
-**Che lỗi phụ thuộc bằng giá trị mặc định hợp lệ.** Ví dụ lỗi database thành `Optional.empty()`, lỗi phí thành 0 VND: mã trông đơn giản hơn nhưng sai nghĩa.
+**Hiding dependency errors behind valid defaults.** Turning DB errors into `Optional.empty()` or fee errors into 0 VND makes code look simpler yet semantically wrong.
 
-**Đổi hành vi trong một PR ghi “refactor only”.** Nếu sửa điều kiện biên, error handling hoặc thứ tự side effect, phải ghi rõ thay đổi chức năng và kiểm chứng.
+**Changing behavior inside a PR labeled "refactor only".** Fixing boundary conditions, error handling, or side-effect order must be clearly noted and verified as functional changes.
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercises
 
-### Tình huống A — Bộ tính giá cộng dồn
+### Scenario A — Accumulating Price Calculator
 
-Một `PriceCalculator` được dùng như singleton, có field `subtotal` và mỗi request gọi `calculate`. Test một lần qua, test hai lần thất bại.
+A `PriceCalculator` is used as a singleton, holds a `subtotal` field, and each request calls `calculate`. Running once passes; running twice fails.
 
-Hãy xác định trạng thái sai phạm vi và viết phiên bản dùng biến cục bộ. Nêu vì sao `subtotal = 0` ở đầu hàm vẫn chưa bảo vệ được hai lời gọi đồng thời.
+Identify the mis-scoped state and write a local-variable version. Explain why `subtotal = 0` at the top of the method still fails to protect concurrent calls.
 
-### Tình huống B — Cấu hình được đọc ở mọi lời gọi
+### Scenario B — Configuration Read on Every Call
 
-`ShippingService` gọi `System.getenv("REGION")` và `Instant.now()` bên trong `calculate`. Test ở máy khác cho kết quả khác.
+`ShippingService` calls `System.getenv("REGION")` and `Instant.now()` inside `calculate`. Tests on different machines yield different results.
 
-Hãy chọn dữ liệu nào nên là tham số, dữ liệu nào nên được truyền qua constructor, và cách dùng `Clock.fixed` để kiểm tra trường hợp trước/đúng/sau một thời hạn.
+Decide which data belongs in parameters, which belongs in the constructor, and how to use `Clock.fixed` to test before/at/after a deadline.
 
-### Tình huống C — Tồn kho dùng chung
+### Scenario C — Shared Inventory
 
-Hai worker cùng đặt sản phẩm cuối cùng. Nhóm muốn làm mọi service stateless bằng cách di chuyển số lượng tồn kho sang tham số.
+Two workers simultaneously order the last item. The team wants to make all services stateless by moving stock count into a parameter.
 
-Giải thích tại sao điều đó chưa bảo vệ bất biến toàn hệ thống. Đề xuất nơi giữ trạng thái, ranh giới transaction/cập nhật có điều kiện và integration test concurrency cần có.
+Explain why that fails to protect the system-wide invariant. Propose where state should live, transaction/conditional-update boundaries, and required concurrency integration tests.
 
-### Tình huống D — Cache giá không hết hạn
+### Scenario D — Non-Expiring Price Cache
 
-Một cache `static Map<String, Long>` làm API nhanh hơn nhưng trả giá cũ sau khi thay đổi bảng giá. Unit test cũng rò dữ liệu giữa các lần chạy.
+A `static Map<String, Long>` cache speeds up the API yet serves stale prices after price-list updates. Unit tests also leak data across runs.
 
-Hãy lập bảng chủ sở hữu, vòng đời, giới hạn dung lượng, độ mới và cơ chế vô hiệu hóa. Nếu không có bằng chứng hiệu năng, giữ cache có đáng không?
+Build a table covering owner, lifecycle, capacity limit, freshness, and invalidation. Without performance evidence, is keeping the cache worthwhile?
 
-### Tình huống E — Tách mọi lớp thành interface
+### Scenario E — Splitting Every Class Into Interfaces
 
-Một nhóm tạo `IOrderPricing`, `IOrderSubtotal`, `IOrderFee`, `IOrderAdder` và các factory tương ứng chỉ để một phép tính giá 20 dòng “dễ mock”.
+A team creates `IOrderPricing`, `IOrderSubtotal`, `IOrderFee`, `IOrderAdder`, and matching factories just to make a 20-line pricing calculation "easy to mock".
 
-Hãy xác định abstraction nào bảo vệ phụ thuộc thực và abstraction nào chỉ thêm gián tiếp. Đề xuất cấu trúc giúp người đọc tìm quy tắc giá trong ít bước hơn.
+Identify which abstractions protect real dependencies and which only add indirection. Propose a structure letting readers find pricing rules in fewer hops.
 
-### Tình huống F — Biên nhận cần lưu lịch sử
+### Scenario F — Receipts Needing Historical Storage
 
-Một refactor bỏ field `totalVnd` khỏi bản ghi hóa đơn vì “đây là dữ liệu suy ra từ đơn giá”. Sau đó chính sách thuế và giá thay đổi, làm hóa đơn cũ được tính lại khác trước.
+A refactoring drops `totalVnd` from the invoice record because "it is derived from unit price". Later tax and price rules change, causing old invoices to recalculate differently.
 
-Hãy phân biệt giá trị suy ra tạm thời với **ảnh chụp giao dịch** cần lưu bền vững. Nêu hợp đồng dữ liệu và test lịch sử cần có.
+Distinguish temporary derived values from **transaction snapshots** needing durable storage. State data contracts and historical tests needed.
 
-### Tình huống G — Workflow phê duyệt có nhiều trạng thái
+### Scenario G — Multi-State Approval Workflow
 
-Một lớp phê duyệt có các cờ `initialized`, `approved`, `rejected` và `sent`. Một số tổ hợp cờ không hợp lệ, nhưng mã hiện không kiểm tra.
+An approval class holds flags `initialized`, `approved`, `rejected`, and `sent`. Several flag combinations are invalid, yet current code does not check them.
 
-Hãy đề xuất cách mô hình hóa trạng thái và chuyển trạng thái, làm rõ nơi cần lưu trạng thái qua các request và cách kiểm tra cạnh tranh khi nhiều người phê duyệt cùng lúc.
+Propose how to model states and transitions, clarify where state lives across requests, and describe how to test contention when multiple approvers act simultaneously.
 
-Với mỗi tình huống, trả lời theo trình tự: **trạng thái đang nằm ở đâu → có thật sự cần tồn tại không → ai sở hữu → phụ thuộc nào đang ẩn → thay đổi nhỏ nhất → test xác minh và rủi ro còn lại**.
+For each scenario, answer in order: **where state currently lives → does it truly need to exist → who owns it → which dependencies are hidden → smallest change → verification tests and remaining risks**.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Giảm trạng thái và làm rõ phụ thuộc** là giảm số thông tin ngầm mà người đọc phải ghi nhớ để hiểu một hành vi.
+**Reducing state and clarifying dependencies** means cutting down the hidden context readers must keep in mind to understand behavior.
 
-- Đưa dữ liệu dùng trong một lời gọi về **tham số và biến cục bộ** thay vì field có vòng đời dài không cần thiết.
-- Tránh lưu các giá trị suy ra như nguồn sự thật thứ hai khi có thể tính lại an toàn.
-- Dùng kiểu bất biến và defensive copy để hạn chế thay đổi ngoài ý muốn; hiểu giới hạn của bản sao nông.
-- Khai báo dependency như repository, đồng hồ, nguồn ID hoặc chính sách cấu hình ở ranh giới thích hợp.
-- Tách phần tính toán thuần túy khỏi I/O khi điều đó làm trách nhiệm và test rõ hơn.
-- Không xóa **trạng thái nghiệp vụ thật** hoặc làm mất bất biến, transaction và chính sách concurrent update.
-- Test một service qua nhiều lần gọi, dữ liệu biên, lỗi phụ thuộc và side effect; giữ integration test cho các ranh giới thật.
-- Không đo hiệu quả refactor bằng số field hoặc interface giảm/tăng đơn thuần: hãy xem người bảo trì có hiểu, kiểm chứng và thay đổi dễ hơn không.
+- Move per-call data into **parameters and local variables** instead of unnecessarily long-lived fields.
+- Avoid storing derived values as a second source of truth when they can be safely recomputed.
+- Use immutable types and defensive copies to curb unintended mutations; understand shallow-copy limits.
+- Declare dependencies like repositories, clocks, ID sources, or policy configs at appropriate boundaries.
+- Separate pure calculation from I/O when doing so clarifies responsibilities and tests.
+- Never delete **real business state** or sacrifice invariants, transactions, and concurrent update policies.
+- Test services across multiple calls, boundary data, dependency failures, and side effects; keep integration tests for real boundaries.
+- Do not judge refactoring by fewer fields or more/fewer interfaces alone: look at whether maintainers understand, verify, and modify code more easily.
 
-Thiết kế tốt không nhất thiết hoàn toàn vô trạng thái. Nó giữ **đúng trạng thái ở đúng chủ sở hữu**, để **đầu vào và phụ thuộc quan trọng hiện rõ** và để mỗi thay đổi có thể được kiểm tra mà không cần dựa vào lịch sử ngầm của hệ thống.
+Good design is not necessarily completely stateless. It keeps **the right state with the right owner**, exposes **key inputs and dependencies**, and lets every change be verified without relying on hidden system history.

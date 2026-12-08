@@ -1,82 +1,82 @@
-# Kích thước buffer, body lớn và áp lực bộ nhớ
+# Buffer Sizes, Large Bodies, and Memory Pressure
 
-Một ứng dụng web Java chạy trên **Apache Tomcat** có thể xử lý hàng nghìn request nhỏ mỗi giây nhưng đột ngột thiếu bộ nhớ khi vài trăm người cùng upload ảnh, tệp CSV, bản sao lưu hoặc gửi JSON rất lớn. Nguyên nhân không nhất thiết là heap quá nhỏ: body có thể đang nằm trong buffer của reverse proxy, trong buffer mạng của Tomcat, trong parser multipart, trong một `byte[]` do ứng dụng tự tạo, trên đĩa tạm hoặc trong **direct/native memory** ngoài Java heap. Đến lượt response, việc tạo một JSON khổng lồ trong RAM hoặc buffer toàn bộ file trước khi gửi cũng gây áp lực tương tự.
+A Java web application running on **Apache Tomcat** can handle thousands of small requests per second yet suddenly run out of memory when a few hundred users upload images, CSV files, backups, or huge JSON payloads at once. The culprit is not necessarily an undersized heap: the body may be sitting in reverse-proxy buffers, in Tomcat's network buffers, in the multipart parser, in an application-allocated `byte[]`, on temp disk, or in **direct/native memory** outside the Java heap. On the response side, assembling a massive JSON payload in RAM or buffering an entire file before sending creates the exact same pressure.
 
-Chủ đề này giải thích **buffer ở từng tầng**, giới hạn body và tham số của Tomcat, cách Servlet nhận/gửi dữ liệu lớn, sự khác nhau giữa **giới hạn kích thước** và **giới hạn concurrency**, cũng như những chỉ số cần đo để tránh hết heap, đầy đĩa tạm, tắc worker và các tình huống từ chối dịch vụ (DoS). Mục tiêu là thiết kế đường dữ liệu có **giới hạn rõ, streaming khi phù hợp và backpressure**, chứ không đơn thuần tăng `-Xmx` cho đến khi sự cố tạm biến mất.
+This topic explains **per-layer buffers**, body limits and Tomcat parameters, how Servlets receive and send large payloads, the difference between **size limits** and **concurrency limits**, and which metrics to watch to prevent heap exhaustion, full temp disks, worker starvation, and denial-of-service (DoS) conditions. The goal is designing data paths with **explicit limits, streaming where appropriate, and backpressure**, rather than simply bumping `-Xmx` until crashes pause temporarily.
 
-Các thuộc tính Connector, multipart, NIO và hành vi proxy thay đổi theo phiên bản Tomcat, Servlet/Jakarta API, implementation và cấu hình. Mọi ví dụ phải được đối chiếu với **nhánh Tomcat, JDK, Connector và reverse proxy thực tế** trước khi dùng cho production.
+Connector, multipart, NIO, and proxy behaviors vary across Tomcat versions, Servlet/Jakarta APIs, implementations, and configurations. Verify every example against your **actual Tomcat branch, JDK, Connector, and reverse proxy** before using in production.
 
-## 1. Body request đi qua những đâu?
+## 1. Where Does a Request Body Travel?
 
-Giả sử browser gửi `POST https://upload.example.test/files` với một tệp 40 MiB, Nginx kết thúc TLS và chuyển tiếp tới Tomcat trên cổng nội bộ.
+Suppose a browser sends `POST https://upload.example.test/files` with a 40 MiB file; Nginx terminates TLS and forwards to Tomcat on an internal port.
 
 ~~~mermaid
 flowchart LR
-    C[Browser<br/>Upload 40 MiB] -->|TLS/HTTP| N[Nginx<br/>buffer RAM hoặc temp disk]
-    N -->|HTTP nội bộ| T[Tomcat Connector<br/>socket/protocol buffers]
-    T --> S[Servlet request<br/>InputStream hoặc multipart parser]
-    S --> A[Ứng dụng<br/>buffer/streaming/validation]
+    C[Browser<br/>Upload 40 MiB] -->|TLS/HTTP| N[Nginx<br/>RAM buffer or temp disk]
+    N -->|Internal HTTP| T[Tomcat Connector<br/>socket/protocol buffers]
+    T --> S[Servlet request<br/>InputStream or multipart parser]
+    S --> A[Application<br/>buffer/streaming/validation]
     A --> F[(Temp file / object storage)]
     A --> DB[(Database metadata)]
 ~~~
 
-Có nhiều khả năng khác nhau:
+Multiple possibilities exist:
 
-1. **Proxy buffering:** Nginx nhận toàn bộ body rồi ghi ra temporary file, sau đó mới chuyển tới Tomcat. Tomcat có thể chưa nhận body khi proxy đang đọc từ client.
-2. **Proxy streaming:** Nginx chuyển body tới Tomcat dần trong lúc client upload. Backend phải chịu những kết nối chậm, timeout và concurrency tương ứng.
-3. **Tomcat parsing:** khi ứng dụng gọi `getParameter()`, `getParts()` hoặc API multipart, container có thể parse dữ liệu và giữ một phần trong bộ nhớ/đĩa tạm.
-4. **Application buffering:** code gọi `readAllBytes()`, `ByteArrayOutputStream`, `StringBuilder`, `getBytes()` hoặc một thư viện JSON/CSV tải toàn bộ body vào RAM.
-5. **Storage:** dữ liệu đã ghi ra tệp chưa chắc đã hết áp lực: đĩa tạm, inode, I/O, antivirus scan, checksum và upload lên object storage đều có thể trở thành nút thắt.
+1. **Proxy buffering:** Nginx receives the full body and writes it to a temporary file before forwarding to Tomcat. Tomcat may not see any body while the proxy reads from the client.
+2. **Proxy streaming:** Nginx streams body chunks to Tomcat as the client uploads. The backend absorbs slow connections, timeouts, and corresponding concurrency.
+3. **Tomcat parsing:** when the app calls `getParameter()`, `getParts()`, or multipart APIs, the container parses data and may hold portions in memory or temp disk.
+4. **Application buffering:** code calls `readAllBytes()`, `ByteArrayOutputStream`, `StringBuilder`, `getBytes()`, or a JSON/CSV library that loads the entire body into RAM.
+5. **Storage:** writing bytes to a file does not end resource pressure—temp disks, inodes, I/O, antivirus scanning, checksums, and uploading to object storage can all become bottlenecks.
 
-**Không tồn tại một “buffer của Tomcat” duy nhất** mà tăng/giảm một tham số có thể kiểm soát toàn bộ pipeline. Khi điều tra, phải xác định tầng nào đang sở hữu body tại thời điểm đó.
+**There is no single "Tomcat buffer"** whose adjustment controls the entire pipeline. When investigating, identify which layer currently holds the body at that moment.
 
-## 2. Phân biệt các loại bộ nhớ và chỗ chứa dữ liệu
+## 2. Distinguishing Memory Types and Data Staging Locations
 
-| Vị trí | Ví dụ | Tài nguyên bị dùng | Tín hiệu cần xem |
+| Location | Example | Resource consumed | Signals to check |
 |---|---|---|---|
-| Proxy input buffers | Nginx `client_body_buffer_size` và vùng đĩa tạm | RAM/đĩa của proxy, không nhất thiết là JVM | Proxy memory, temp files, client upload duration |
-| OS socket/kernel buffers | TCP receive/send queues | Kernel memory | Network queue, TCP resets, socket pressure |
-| Tomcat Connector/NIO | HTTP parsing buffers, TLS/network I/O buffers | Heap và/hoặc native/direct tùy implementation | Connector connections, JVM/native memory, GC |
+| Proxy input buffers | Nginx `client_body_buffer_size` and temp disk area | Proxy RAM/disk, not necessarily JVM | Proxy memory, temp files, client upload duration |
+| OS socket/kernel buffers | TCP receive/send queues | Kernel memory | Network queues, TCP resets, socket pressure |
+| Tomcat Connector/NIO | HTTP parsing buffers, TLS/network I/O buffers | Heap and/or native/direct per implementation | Connector connections, JVM/native memory, GC |
 | Servlet request | Input stream, parameter/multipart processing | Heap, temp disk, object metadata | Heap, GC, multipart temp dir |
-| Application code | `byte[]`, chuỗi, JSON tree, in-memory cache | Java heap | Allocation rate, live heap, OOM, thread dump |
-| Response buffers | `HttpServletResponse` buffer, framework serializers | Heap và proxy buffers | Latency, memory, flush/commit timing |
-| Upload staging | Container multipart temp location, app temp file | Filesystem, quotas, inode/I/O | `df`/disk usage, cleanup failures |
-| Client/library buffers | JDBC, outbound HTTP, compression, TLS | Heap/direct/native | Dependency pool, direct memory, CPU |
+| Application code | `byte[]`, strings, JSON trees, in-memory caches | Java heap | Allocation rate, live heap, OOM, thread dumps |
+| Response buffers | `HttpServletResponse` buffer, framework serializers | Heap and proxy buffers | Latency, memory, flush/commit timing |
+| Upload staging | Container multipart temp location, app temp files | Filesystem, quotas, inodes/I/O | `df`/disk usage, cleanup failures |
+| Client/library buffers | JDBC, outbound HTTP, compression, TLS | Heap/direct/native | Dependency pools, direct memory, CPU |
 
-**Heap used thấp không bảo đảm process còn memory headroom.** Một JVM còn tiêu thụ metaspace, thread stacks, code cache, direct buffers và các phần native khác. Trong container có memory limit, tổng resident memory có thể chạm giới hạn và bị OOM-kill dù heap còn dưới `-Xmx`.
+**Low heap usage does not guarantee the process has memory headroom.** A JVM also consumes metaspace, thread stacks, code cache, direct buffers, and other native regions. In a memory-capped container, total resident memory can hit the limit and trigger OOM-kill even while heap remains under `-Xmx`.
 
-Ngược lại, **heap cao không chứng minh tất cả body đang được giữ trong heap**: multipart handler có thể ghi file tạm xuống đĩa, còn bộ nhớ đĩa cache của OS có vòng đời khác Java heap. Phải xem các nguồn đo cùng lúc.
+Conversely, **high heap does not prove all bodies sit in the heap**: a multipart handler may spool temp files to disk while the OS page cache manages disk buffers outside the Java heap. Correlate all measurement sources together.
 
-### 2.1. Ba cách “giữ body” khác nhau
+### 2.1. Three Distinct Ways to "Hold a Body"
 
-- **Buffered in memory:** nội dung được giữ trong một hoặc nhiều vùng heap/direct; nhanh khi nhỏ, nguy hiểm khi đồng thời nhiều request lớn.
-- **Spooling to disk:** nội dung được ghi dần vào file tạm; giảm peak heap nhưng tăng nhu cầu đĩa/I/O và yêu cầu cleanup/quota.
-- **Streaming:** đọc một chunk rồi ghi/chuyển tiếp chunk; giảm memory giữ lâu, nhưng tăng thời gian chiếm kết nối và cần backpressure, timeout và kiểm soát lỗi giữa chừng.
+- **Buffered in memory:** contents sit in heap or direct buffers; fast for small sizes, dangerous under many concurrent large requests.
+- **Spooling to disk:** contents stream into temporary files; lowers peak heap while raising disk/I/O demand and requiring cleanup/quotas.
+- **Streaming:** read one chunk and write/forward one chunk; keeps retained memory low, yet holds connections longer and demands backpressure, timeouts, and mid-stream error handling.
 
-Streaming **không đồng nghĩa zero-copy hoặc không tốn RAM**; vẫn có buffer, metadata và những tầng có thể chưa stream thực sự. Một thư viện phía sau có thể đọc toàn bộ dữ liệu vào bộ nhớ dù Servlet chỉ cấp `InputStream`.
+Streaming **does not mean zero-copy or zero RAM**; buffers, metadata, and hidden buffering layers may still exist. A downstream library can read everything into memory even when the Servlet gives it an `InputStream`.
 
-## 3. Các tham số giới hạn thường bị nhầm lẫn
+## 3. Commonly Confused Limit Parameters
 
-Những giới hạn sau không có cùng ý nghĩa, không được dùng thay thế tùy tiện.
+These limits do not mean the same thing and cannot be swapped arbitrarily.
 
-| Tham số / cơ chế | Phạm vi tác động | Không nên hiểu là |
+| Parameter / mechanism | Effective scope | Do not interpret as |
 |---|---|---|
-| Tomcat Connector `maxPostSize` | Số byte của POST mà **container parameter/form parsing** sẵn sàng xử lý theo quy tắc phiên bản | Giới hạn tổng quát cho mọi raw JSON, binary hoặc streaming upload |
-| Connector `maxSwallowSize` | Giới hạn lượng request body Tomcat cố đọc/bỏ sau khi upload bị abort, liên quan xử lý kết nối và response | Giới hạn file upload được chấp nhận |
-| Connector `maxSavePostSize` | Dữ liệu POST có thể được lưu trong một số luồng authentication/replay tương ứng | Kích thước tối đa của mọi POST request |
-| `maxParameterCount` và các giới hạn form/part theo phiên bản | Số lượng parameters/parts/header trong quá trình parse | Hạn chế byte-level thay cho max body size |
-| `maxHttpRequestHeaderSize` / header limit tương ứng | Kích thước phần **HTTP request headers** | Giới hạn body upload |
-| Servlet `@MultipartConfig(maxFileSize)` | Kích thước **mỗi file part** trong multipart | Tổng kích thước multipart request |
-| Servlet `@MultipartConfig(maxRequestSize)` | Kích thước **toàn multipart request** | Giới hạn đối với request JSON/raw stream không được parse multipart |
-| Servlet `fileSizeThreshold` | Ngưỡng nội dung multipart có thể được giữ trong memory trước khi spool theo implementation | Giới hạn tối đa file được phép upload |
-| Proxy `client_max_body_size` | Body mà Nginx công khai chấp nhận theo route/context của nó | Giá trị tự động áp dụng cho Tomcat khi có đường bypass |
-| Application streaming counter | Số byte ứng dụng tự đếm khi đọc raw stream | Giới hạn toàn diện nếu còn đường khác không đi qua handler đó |
+| Tomcat Connector `maxPostSize` | Bytes of POST data **container parameter/form parsing** will handle per version rules | Global cap for all raw JSON, binary, or streaming uploads |
+| Connector `maxSwallowSize` | Limit on unread request body Tomcat reads/discards after upload abort, tied to connection/response handling | Maximum accepted upload file size |
+| Connector `maxSavePostSize` | POST bytes saved during certain auth/replay flows | Max size of every POST request |
+| `maxParameterCount` and version-specific form/part limits | Number of parameters/parts/headers during parsing | Byte-level replacement for max body size |
+| `maxHttpRequestHeaderSize` / header limit | Size of **HTTP request headers** | Upload body size limit |
+| Servlet `@MultipartConfig(maxFileSize)` | Size of **each individual file part** in multipart | Total multipart request size |
+| Servlet `@MultipartConfig(maxRequestSize)` | Size of **entire multipart request** | Limit on raw JSON/stream requests not parsed as multipart |
+| Servlet `fileSizeThreshold` | Threshold of multipart data kept in memory before spooling to disk per implementation | Maximum allowed upload file size |
+| Proxy `client_max_body_size` | Public body Nginx accepts per route/context | Limit automatically enforced on Tomcat if bypassed directly |
+| Application streaming counter | Bytes counted by app code reading raw streams | Comprehensive cap if other routes bypass that handler |
 
-**Quy tắc quan trọng:** một tham số chỉ có tác dụng trong **đường xử lý thực sự sử dụng nó**. Nếu Servlet đọc `request.getInputStream()` để xử lý raw binary mà không gọi parameter parsing, không thể coi `maxPostSize` là tường chắn kích thước của raw body. Nếu reverse proxy có giới hạn 20 MiB nhưng cổng 8080 của Tomcat bị Internet truy cập trực tiếp, giới hạn của proxy có thể bị bypass.
+**Crucial rule:** a limit applies only on the **code path that actually uses it**. If a Servlet calls `request.getInputStream()` for raw binary without invoking parameter parsing, `maxPostSize` is not a wall capping raw body size. If the reverse proxy enforces 20 MiB while Tomcat's port 8080 is directly reachable from the Internet, the proxy cap is bypassed.
 
-### 3.1. `maxPostSize` không phải global body-size firewall
+### 3.1. `maxPostSize` Is Not a Global Body-Size Firewall
 
-Ví dụ Connector:
+Example Connector:
 
 ~~~xml
 <Connector port="8080"
@@ -85,43 +85,43 @@ Ví dụ Connector:
            maxParameterCount="1000" />
 ~~~
 
-Trong ví dụ này, `maxPostSize` là 2 MiB cho phạm vi **FORM URL parameter parsing** mà Connector xử lý; tác động đối với các dạng request/parse khác phụ thuộc nhánh Tomcat và cách container triển khai. Nó không phải lệnh “mọi POST trên 2 MiB đều nhận 413”.
+Here `maxPostSize` sets a 2 MiB cap for Connector **FORM URL parameter parsing**; its effect on other request/parse paths varies by Tomcat branch and implementation. It is not a blanket rule saying "every POST over 2 MiB gets 413".
 
-Ví dụ những đường xử lý cần đánh giá riêng:
+Paths requiring separate evaluation:
 
-- `application/x-www-form-urlencoded` được ứng dụng đọc bằng `getParameter()`.
-- `multipart/form-data` do container parse khi gọi `getParts()`/`getPart()`, với `MultipartConfig` và các giới hạn part.
-- `application/json` đọc qua `getReader()` hoặc framework JSON parser.
-- `application/octet-stream` được đọc qua `getInputStream()`.
-- Upload HTTP chunked không có `Content-Length`.
+- `application/x-www-form-urlencoded` read via `getParameter()`.
+- `multipart/form-data` parsed by the container on `getParts()`/`getPart()`, governed by `MultipartConfig` and part limits.
+- `application/json` read via `getReader()` or a framework JSON parser.
+- `application/octet-stream` read via `getInputStream()`.
+- Chunked HTTP uploads lacking `Content-Length`.
 
-Để hạn chế body lớn thật sự, cần nhiều lớp: **giới hạn ở edge**, **giới hạn tại API/parser hoặc Servlet**, **rate/concurrency limits**, timeout và bảo vệ storage. Không tắt hoặc đặt `-1` để bỏ giới hạn chỉ nhằm sửa upload lớn hơn mà chưa đánh giá rủi ro.
+Enforcing large-body protection takes defense in depth: **edge limits**, **API/parser or Servlet limits**, **rate/concurrency limits**, timeouts, and storage guards. Never set limits to `-1` just to allow larger uploads without evaluating risk.
 
-### 3.2. `maxSwallowSize` và kết nối bị từ chối giữa chừng
+### 3.2. `maxSwallowSize` and Mid-Transfer Rejections
 
-Khi server xác định upload không hợp lệ trước khi đọc hết body, vẫn có thể còn nhiều byte đang tới trên socket. Tomcat có cơ chế “swallow” một phần dữ liệu chưa đọc để xử lý sạch giao thức/kết nối. `maxSwallowSize` giới hạn lượng dữ liệu có thể được nuốt bỏ trong tình huống tương ứng; cách thức chính xác phụ thuộc Connector.
+When the server rejects an upload before reading the full body, unread bytes may still arrive on the socket. Tomcat can "swallow" part of that unread data to handle the protocol/connection cleanly. `maxSwallowSize` bounds how much data is swallowed in such cases; exact mechanics depend on the Connector.
 
-Nếu giới hạn swallow quá nhỏ so với lượng body đang còn, client **có thể không nhận được HTTP response lỗi mà server đã cố gửi**, vì kết nối bị cắt khi body chưa xong. Nhưng đặt `maxSwallowSize="-1"` để nuốt không giới hạn cũng có chi phí mạng và tài nguyên, đặc biệt khi gặp client gửi dữ liệu liên tục hoặc request độc hại.
+If the swallow limit is smaller than the remaining body, the client **may miss the error HTTP response the server tried to send**, because the socket closes mid-body. Conversely, setting `maxSwallowSize="-1"` to swallow infinitely invites network and resource costs from nonstop streams or abusive clients.
 
-Khi cần trả 413 ổn định, thử bằng HTTP client thật với body lớn, chunked upload và đường qua proxy. Không dùng `maxSwallowSize` thay cho chính sách upload max-size và connection timeout.
+When reliable 413 responses are required, test with real HTTP clients sending oversized bodies, chunked uploads, and going through your proxy. Never substitute `maxSwallowSize` for upload size caps and connection timeouts.
 
-### 3.3. Headers, parameters và số lượng parts cũng gây DoS
+### 3.3. Headers, Parameters, and Part Counts Also Cause DoS
 
-Một request có body không quá lớn vẫn có thể tạo rất nhiều parameter names, multipart parts hoặc headers để tiêu tốn CPU, allocation và bộ nhớ. Vì vậy:
+A request with a modest body can still pack huge numbers of parameter names, multipart parts, or headers to burn CPU, allocations, and memory. Therefore:
 
-- Giới hạn kích thước HTTP headers tại proxy/Connector, phù hợp cookie và tracing headers thực tế.
-- Giới hạn số parameter/form fields qua thuộc tính được hỗ trợ bởi **đúng phiên bản Tomcat**.
-- Nếu nhánh Tomcat hỗ trợ `maxPartCount`, `maxPartHeaderSize` hoặc hạn chế multipart tương ứng, cấu hình và kiểm thử theo tài liệu nhánh đó.
-- Không tự tạo parser multipart “không giới hạn” ở app chỉ vì container đã có các giới hạn mặc định.
-- Dùng allowlist field names, giới hạn kích thước mỗi field và số file theo API contract.
+- Bound HTTP header sizes at proxy/Connector to fit real cookies and tracing headers.
+- Bound parameter/form field counts via properties supported by **your exact Tomcat version**.
+- If your Tomcat branch supports `maxPartCount`, `maxPartHeaderSize`, or related multipart bounds, configure and test them against that branch's documentation.
+- Never replace container defaults with an "unlimited" custom multipart parser in app code.
+- Allowlist field names, bound each field's size, and cap file counts per API contract.
 
-Những thuộc tính bảo vệ parser đã thay đổi qua các nhánh/patch release. **Đọc tài liệu của phiên bản đã triển khai**, không copy một `server.xml` từ blog cũ và khẳng định đủ an toàn.
+Parser protection attributes have changed across branches and patch releases. **Read docs for your deployed version** instead of copying an old blog's `server.xml` and assuming it is safe.
 
-## 4. Multipart form upload: kích thước file, tổng request và ngưỡng đĩa
+## 4. Multipart Form Uploads: File Size, Total Request Size, and Disk Threshold
 
-Multipart là trường hợp thường gặp khi người dùng gửi file cùng các form fields. Mỗi part có headers và body riêng; **tổng request có thể lớn hơn file lớn nhất** vì còn metadata, boundaries và các part khác.
+Multipart is common when users send files alongside form fields. Each part carries its own headers and body; **total request size exceeds the largest file** due to metadata, boundaries, and other parts.
 
-Ví dụ một upload API chỉ cho phép tệp 20 MiB và toàn bộ request 22 MiB:
+Example upload API allowing a 20 MiB file and 22 MiB total request:
 
 ~~~java
 import jakarta.servlet.annotation.MultipartConfig;
@@ -151,49 +151,49 @@ public class MultipartUploadServlet extends HttpServlet {
         }
 
         try {
-            // Chỉ minh họa metadata: production phải lưu/scan theo policy.
+            // Metadata illustration only: production must store/scan per policy.
             long bytes = file.getSize();
             resp.setContentType("text/plain;charset=UTF-8");
             resp.getWriter().println("Received bytes=" + bytes);
         } finally {
-            file.delete(); // Dọn tài nguyên/temporary part khi implementation hỗ trợ.
+            file.delete(); // Clean up temp part resources where supported.
         }
     }
 }
 ~~~
 
-**Đây chỉ là Servlet minh họa**, không phải hệ thống lưu file production. Nó chưa kiểm tra MIME thực, chữ ký file, filename, virus, quyền người dùng hoặc quota. Với Tomcat 9, các Servlet imports thuộc `javax.servlet.*` thay vì `jakarta.servlet.*`; `javax.sql.DataSource` của JDBC vẫn là API Java SE riêng.
+**This is an illustrative Servlet only**, not a production file-storage service. It omits real MIME checks, magic-byte signatures, filename validation, malware scanning, authorization, and quotas. On Tomcat 9, Servlet imports use `javax.servlet.*` instead of `jakarta.servlet.*`; JDBC's `javax.sql.DataSource` remains a separate Java SE API.
 
-Các điều kiện cần nhớ:
+Key requirements:
 
-1. `maxFileSize` khống chế từng file part; `maxRequestSize` khống chế tổng multipart request trong phạm vi của Servlet parser.
-2. `fileSizeThreshold` là ngưỡng memory-vs-disk cho multipart buffering tùy container/implementation; không phải số “file lớn nhất cho phép”.
-3. `location` phải là vị trí được cấu hình và có quyền/không gian đĩa phù hợp cho Tomcat process. Thư mục nên **nằm ngoài web root** và không cho tải trực tiếp qua HTTP.
-4. Những lỗi vượt giới hạn có thể xuất hiện ngay khi gọi `getPart()` hoặc `getParts()`; có thể được thể hiện thành exception của container, không chắc đi tới đoạn trả `400` ở ví dụ.
-5. Việc cleanup có thể phụ thuộc lifecycle request và implementation. Không để ứng dụng giữ reference `Part` trong session hoặc background task lâu hơn vòng đời được hỗ trợ.
+1. `maxFileSize` bounds each file part; `maxRequestSize` bounds the total multipart request within the Servlet parser.
+2. `fileSizeThreshold` is the memory-vs-disk spooling threshold per container/implementation; it is not the "maximum allowed file".
+3. `location` must point to a configured directory with proper permissions and disk space for the Tomcat process. Place it **outside the web root**, unreachable over HTTP.
+4. Limit-exceeded errors can throw right inside `getPart()` or `getParts()` as container exceptions, never reaching the `400` branch above.
+5. Cleanup can depend on request lifecycle and implementation. Never let the app retain `Part` references in sessions or background tasks past their supported scope.
 
-### 4.1. Xử lý lỗi upload quá lớn
+### 4.1. Handling Oversized Upload Errors
 
-Khi parsing multipart thất bại do vượt giới hạn, không nên trả HTTP `500` chung nếu hệ thống có thể phân loại an toàn thành **413 Content Too Large / Payload Too Large**. Tuy nhiên, không bắt mọi `IllegalStateException`/`IOException` rồi mặc định tất cả đều là “file quá lớn”; có thể là lỗi I/O, temp disk full, parse sai hoặc bug. Dùng exception mapping phù hợp phiên bản container/framework và ghi nguyên nhân ở internal logs.
+When multipart parsing fails due to size limits, avoid returning generic HTTP `500` if the system can safely classify it as **413 Content Too Large / Payload Too Large**. Still, never catch every `IllegalStateException`/`IOException` and blindly claim "file too large"; it might be an I/O failure, full temp disk, malformed payload, or bug. Use version-appropriate exception mapping and log causes internally.
 
-Client phải được chuẩn bị cho `413` từ **Nginx**, **Tomcat** hoặc **ứng dụng**, có thể khác nội dung response và thời điểm. Nếu body đang tiếp tục gửi lúc server từ chối, một số client có thể báo network reset thay vì đọc được error body; kiểm thử end-to-end là bắt buộc.
+Clients must tolerate `413` coming from **Nginx**, **Tomcat**, or the **application**, which can vary in payload and timing. If the client is still pushing body bytes when rejected, some clients report a network reset before reading the error body; end-to-end testing is mandatory.
 
-### 4.2. Tên file người dùng cung cấp không được dùng làm đường dẫn
+### 4.2. Never Use Client-Provided Filenames as Storage Paths
 
-`part.getSubmittedFileName()` là metadata không tin cậy. Nó có thể chứa dấu phân cách đường dẫn, ký tự đặc biệt, tên trùng hoặc tên quá dài. Không làm:
+`part.getSubmittedFileName()` is untrusted metadata. It can contain path separators, special characters, collisions, or excessive lengths. Never do:
 
 ~~~java
-// KHÔNG AN TOÀN: dùng filename client làm đường dẫn ghi tùy ý.
+// UNSAFE: using client filename directly as an arbitrary write path.
 // part.write("/srv/uploads/" + part.getSubmittedFileName());
 ~~~
 
-Thay vào đó, tạo tên lưu trữ ngẫu nhiên do server quản lý, giới hạn kích thước và loại file theo policy, ghi vào khu vực staging với quyền tối thiểu, kiểm tra/scan trước khi công bố. Chỉ lưu tên gốc như metadata đã được chuẩn hóa và theo privacy policy.
+Instead, generate server-controlled random storage names, enforce size and type policies, write to a least-privilege staging zone, and validate/scan before publishing. Store the original name only as sanitized metadata per privacy policy.
 
-## 5. Raw JSON, binary body và giới hạn do ứng dụng kiểm soát
+## 5. Raw JSON, Binary Bodies, and Application-Enforced Limits
 
-Không phải request lớn nào cũng là multipart. Một API có thể gửi `application/json` hàng chục MiB hoặc `application/octet-stream` từ thiết bị IoT. Nếu ứng dụng tự đọc raw `ServletInputStream`, cần **tự đếm byte** và dừng khi vượt giới hạn; đừng phụ thuộc duy nhất vào `Content-Length` vì request có thể dùng chunked transfer, header thiếu hoặc qua proxy đã thay đổi framing.
+Not every large request is multipart. APIs can send tens of MiB of `application/json` or `application/octet-stream` from IoT devices. When reading raw `ServletInputStream`, **count bytes explicitly** and stop when exceeding the limit; never rely solely on `Content-Length`, as requests may use chunked transfer, omit headers, or have framing altered by a proxy.
 
-Ví dụ Servlet Jakarta đọc raw body theo chunks và luôn giữ bộ đệm nhỏ:
+Jakarta Servlet example reading raw bodies in chunks with a small fixed buffer:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -255,31 +255,31 @@ public final class RawUploadServlet extends HttpServlet {
 }
 ~~~
 
-Mã minh họa **cách giới hạn byte theo luồng** và cleanup. Nó cố ý xóa file sau request, không phải dịch vụ lưu file hoàn chỉnh. Directory phải tồn tại trước, có quota/quyền phù hợp; `Files.createTempFile` và ghi file có thể lỗi khi disk full. `resp.sendError(413)` còn phụ thuộc thời điểm kết nối và request body còn chưa đọc; cùng với `maxSwallowSize` và proxy settings, hãy kiểm thử khi gửi body rất lớn/chậm.
+This snippet illustrates **streamed byte counting** and cleanup. It intentionally deletes the file after the request and is not a complete storage service. The temp directory must exist beforehand with proper quotas and permissions; `Files.createTempFile` and writes can fail on a full disk. `resp.sendError(413)` also interacts with connection timing and unread body bytes; test alongside `maxSwallowSize` and proxy settings using very large and slow uploads.
 
-**Không giữ mọi upload trong một `byte[]`** chỉ để chuyển tiếp cho storage service. Nếu downstream API chỉ nhận `byte[]`, cần xem lại API client hoặc thiết kế pipeline thay vì giả định bản thân `InputStream` ở Servlet bảo đảm hệ thống đã streaming end-to-end.
+**Never load every upload into a `byte[]`** just to pass it to a storage SDK. If a downstream SDK only accepts `byte[]`, fix the SDK choice or pipeline rather than assuming reading `InputStream` in the Servlet makes the system end-to-end streaming.
 
-### 5.1. `Content-Length` và chunked transfer
+### 5.1. `Content-Length` and Chunked Transfers
 
-- `Content-Length` là số byte client/proxy khai báo; kiểm tra nó giúp **reject sớm** khi giá trị đáng tin trong ngữ cảnh giao thức, nhưng không thay cho đếm khi đọc.
-- `Transfer-Encoding: chunked` trong HTTP/1.1 có thể không có một body length biết trước.
-- HTTP/2 dùng cơ chế framing khác HTTP/1.1; application vẫn cần áp dụng giới hạn byte lên body thực tế.
-- Proxy có thể buffer và chuyển lại request với Content-Length khác cách browser đã gửi; giới hạn ở edge và backend vẫn phải nhất quán.
+- `Content-Length` is the client/proxy-declared byte count; checking it enables **early rejection** when trustworthy within protocol context, but never replaces counting while reading.
+- `Transfer-Encoding: chunked` in HTTP/1.1 may have no upfront body length.
+- HTTP/2 uses different framing than HTTP/1.1; apps must still enforce byte limits on actual read bodies.
+- Proxies can buffer and re-send requests with a different `Content-Length` than the browser sent; keep edge and backend caps consistent.
 
-### 5.2. Streaming và backpressure
+### 5.2. Streaming and Backpressure
 
-Luồng `in.read(chunk)` → `out.write(chunk)` là một bước theo hướng streaming, nhưng khi đĩa hoặc downstream chậm, `write` có thể chặn thread, tạo **backpressure tự nhiên** ở tầng I/O. Nếu mỗi client upload chậm giữ một Tomcat worker lâu, throughput có thể giảm mạnh. Với nhu cầu concurrency lớn, cân nhắc Servlet async/nonblocking I/O theo API và implementation phù hợp, hoặc kiến trúc tải file trực tiếp tới object storage có token/quyền hạn ngắn và kiểm tra phía server.
+The `in.read(chunk)` → `out.write(chunk)` loop streams incrementally, yet when disk or downstreams slow down, `write` blocks the thread, exerting **natural I/O backpressure**. If slow uploaders tie up Tomcat workers for long spans, throughput drops sharply. For high upload concurrency, evaluate Servlet async/non-blocking I/O per API/implementation support, or direct-to-object-storage uploads with short-lived scoped tokens and server-side validation.
 
-**Servlet async không tự làm code blocking trở thành nonblocking.** Di chuyển một blocking read/write vào Executor không giới hạn chỉ chuyển áp lực sang thread pool khác. Phải giới hạn số tác vụ, queue, timeout và cleanup khi client disconnect.
+**Servlet async does not turn blocking code into non-blocking I/O.** Moving blocking reads/writes onto an unbounded Executor merely shifts pressure to another thread pool. Bound task counts, queues, timeouts, and cleanup on client disconnects.
 
-## 6. Reverse proxy: giới hạn sớm hay streaming tới backend?
+## 6. Reverse Proxy: Reject Early or Stream to Backend?
 
-Khi Tomcat chạy sau Nginx, hai quyết định cần tách rõ:
+When Tomcat sits behind Nginx, separate two choices:
 
-- **Giới hạn public body:** Nginx `client_max_body_size` có thể chặn một request quá lớn trước khi backend phải xử lý.
-- **Buffering chiến lược:** `proxy_request_buffering` quyết định Nginx có cố đọc/buffer toàn body trước khi chuyển tới upstream hay có thể chuyển nội dung dần theo cấu hình.
+- **Public body limit:** Nginx `client_max_body_size` rejects oversized requests before they reach the backend.
+- **Buffering strategy:** `proxy_request_buffering` determines whether Nginx attempts to read/buffer the full body before forwarding upstream or streams chunks incrementally per config.
 
-Ví dụ API upload tối đa 20 MiB, route khác vẫn có giới hạn riêng:
+Example upload API capped at 20 MiB while keeping other routes stricter:
 
 ~~~nginx
 server {
@@ -299,7 +299,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For   $remote_addr;
 
-        # Ví dụ chọn buffering, không phải bắt buộc cho mọi workload.
+        # Example buffering choice, not mandatory for every workload.
         proxy_request_buffering on;
         proxy_connect_timeout 5s;
         proxy_read_timeout 60s;
@@ -307,24 +307,24 @@ server {
 }
 ~~~
 
-**Đây chỉ là cấu hình minh họa**; cần bổ sung trust boundary, giới hạn route, lưu lượng, TLS, log, auth và các timeout phù hợp topology. Nginx và Tomcat có thể trên các máy khác nhau; không tự coi một proxy là đáng tin chỉ vì nó đặt header.
+**This is an illustrative config only**; add trust boundaries, route limits, rate limits, TLS hardening, logging, auth, and topology-appropriate timeouts. Nginx and Tomcat may run on separate hosts; never trust a proxy merely because it sets headers.
 
-Trong ví dụ, Nginx có thể từ chối body vượt 22 MiB với `413`. Nhưng `client_body_buffer_size 128k` **không** giới hạn upload ở 128 KiB; đây là tham số vùng đệm memory cho đọc body. Khi body lớn, Nginx có thể dùng temporary files theo cơ chế cấu hình. Không đặt temp dir lên một filesystem quá nhỏ mà không theo dõi.
+Here Nginx rejects bodies above 22 MiB with `413`. Note that `client_body_buffer_size 128k` does **not** cap uploads at 128 KiB; it sizes the in-memory read buffer. Larger bodies spool to temporary files per config. Never mount that temp dir on a tiny filesystem without monitoring.
 
-### 6.1. Buffering bật: ưu điểm và chi phí
+### 6.1. Buffering On: Benefits and Costs
 
-Khi `proxy_request_buffering on` và cơ chế proxy tương ứng cho phép:
+With `proxy_request_buffering on` where supported:
 
-- Nginx có thể tiếp nhận/kiểm tra toàn bộ body rồi mới giao request cho Tomcat.
-- Backend được bảo vệ một phần khỏi client upload rất chậm.
-- Có thể giảm thời gian giữ connection backend trong giai đoạn client gửi body.
-- Proxy phải có RAM/temp disk, I/O, quota và cleanup đủ cho tổng lưu lượng.
-- Latency trước khi application bắt đầu xử lý có thể tăng, đặc biệt với upload lớn.
-- Một request quá lớn có thể bị chặn ở edge mà Tomcat không có access log.
+- Nginx can receive and size-check the full body before handing the request to Tomcat.
+- The backend is partly shielded from very slow client uploads.
+- Backend connection hold time during client upload shrinks.
+- The proxy needs adequate RAM/temp disk, I/O, quotas, and cleanup for aggregate traffic.
+- Time before the app begins processing rises, notably on large uploads.
+- Oversized requests get blocked at the edge without producing Tomcat access logs.
 
-### 6.2. Buffering tắt: ưu điểm và chi phí
+### 6.2. Buffering Off: Benefits and Costs
 
-Khi cần streaming request qua proxy:
+When streaming uploads through the proxy:
 
 ~~~nginx
 location /files/raw {
@@ -336,28 +336,28 @@ location /files/raw {
 }
 ~~~
 
-Nginx có thể truyền body tới Tomcat trong khi client đang upload. Khi đó:
+Nginx forwards body chunks to Tomcat while the client uploads. As a result:
 
-- Tomcat có thể bắt đầu đọc body trước khi client gửi xong.
-- Mỗi request upload chậm có thể giữ backend connection và tài nguyên trong thời gian dài.
-- Khả năng retry/chuyển sang upstream khác **sau khi đã bắt đầu gửi body** bị hạn chế vì body không còn được buffer đầy đủ.
-- Cần kiểm tra HTTP/1.1 chunked, cơ chế Nginx version/proxying và framing; không suy “off” luôn tạo streaming đúng như mong muốn.
-- Phải đo đồng thời client upload duration, backend worker occupancy và lỗi timeout.
+- Tomcat can begin reading the body before the client finishes sending.
+- Every slow upload holds a backend connection and resources for the full upload duration.
+- Retrying or failing over to another upstream **after body streaming starts** becomes restricted since the proxy lacks the full buffered body.
+- Check HTTP/1.1 chunked behavior, Nginx version/proxying details, and framing; never assume `off` guarantees end-to-end streaming in every scenario.
+- Measure client upload duration, backend worker occupancy, and timeouts together.
 
-**Chọn on/off theo bài toán**: upload rất lớn tới Tomcat với streaming logic có thể hưởng lợi từ tắt buffering nếu backend kiểm soát concurrency tốt. Ngược lại, ứng dụng chỉ nhận file nhỏ và client mạng yếu có thể thích proxy nhận xong trước. Không áp dụng một thiết lập cho toàn bộ API mà bỏ qua tính chất từng route.
+**Choose on/off per use case:** huge uploads into a streaming Tomcat handler may benefit from buffering off when backend concurrency is bounded. Conversely, small uploads from slow mobile networks often prefer proxy buffering. Never apply one global setting blindly across all routes.
 
-## 7. Buffer phía response: `setBufferSize`, commit và flush
+## 7. Response Buffers: `setBufferSize`, Commit, and Flush
 
-Áp lực bộ nhớ không chỉ nằm ở request. Một controller tạo báo cáo JSON 200 MiB, một Servlet đọc file lớn rồi gọi `toByteArray()` hoặc một template engine build toàn bộ HTML vào `String` cũng có thể làm tăng heap.
+Memory pressure is not limited to requests. A controller building a 200 MiB JSON report, a Servlet loading a huge file via `toByteArray()`, or a template engine building full HTML in a `String` all inflate heap.
 
-Servlet có response buffer. Có thể đặt kích thước trước khi ghi body/commit:
+Servlets provide a response buffer whose size can be tuned before writing or committing:
 
 ~~~java
 @Override
 protected void doGet(HttpServletRequest req, HttpServletResponse resp)
         throws IOException {
     resp.setContentType("text/plain;charset=UTF-8");
-    resp.setBufferSize(16 * 1024); // Trước khi lấy writer/ghi content.
+    resp.setBufferSize(16 * 1024); // Before obtaining writer or writing content.
 
     try (java.io.InputStream in =
              java.nio.file.Files.newInputStream(
@@ -372,35 +372,35 @@ protected void doGet(HttpServletRequest req, HttpServletResponse resp)
 }
 ~~~
 
-Ví dụ chỉ để giải thích luồng response; **không** dùng đường dẫn từ request chưa xác minh để đọc file, không lộ report không có authorization. Code dùng `OutputStream` streaming và một buffer ứng dụng 64 KiB, tránh `Files.readAllBytes()`. Servlet container/proxy vẫn có buffer riêng và việc ghi tới client chậm có thể giữ request/worker lâu.
+This example illustrates response flow only; **never** read files from unverified request paths or expose unauthorized reports. It streams via `OutputStream` with a 64 KiB buffer instead of `Files.readAllBytes()`. The Servlet container and proxy still hold their own buffers, and writing to slow clients can still tie up workers.
 
-### 7.1. Response committed nghĩa là gì?
+### 7.1. What Does "Response Committed" Mean?
 
-Khi response buffer đầy hoặc ứng dụng gọi `flushBuffer()`/flush phù hợp, status và headers có thể đã được **committed** ra đường truyền. Sau đó không thể tùy ý đổi `200` thành `500` hoặc sửa headers như trước khi commit. Nếu lỗi đọc file xảy ra giữa chừng, client có thể nhận **partial response** rồi kết nối bị đóng; application cần log lỗi và quy trình retry/range/download integrity phù hợp.
+Once the response buffer fills or the app invokes `flushBuffer()`/flushes, status and headers can be **committed** onto the wire. Afterward you can no longer cleanly swap `200` for `500` or rewrite headers as before commit. If reading the file fails mid-stream, the client receives a **partial response** before the socket closes; log errors and pair with retry/range/integrity strategies.
 
-Đặt response buffer quá lớn có thể trì hoãn commit/streaming và nhân bộ nhớ theo concurrent responses. Đặt quá nhỏ có thể làm tăng số lần flush/write và giảm hiệu quả gom I/O. Cần thử tải để chọn mức hợp lý, thường không phải “lớn nhất có thể”.
+Setting the response buffer too large delays commit/streaming and multiplies memory across concurrent responses. Setting it too small increases flush/write syscalls and hurts I/O batching. Benchmark to pick a sensible size—rarely "as big as possible".
 
-### 7.2. Proxy có thể buffer response dù Servlet đã flush
+### 7.2. Proxies Can Buffer Responses Even After Servlet Flush
 
-Với Nginx, `proxy_buffering` điều khiển việc buffer response HTTP của upstream. Một endpoint SSE cần cập nhật ngay có thể dùng `proxy_buffering off` ở route riêng; nếu bật, proxy có thể giữ dữ liệu thay vì gửi từng event như ứng dụng mong đợi.
+In Nginx, `proxy_buffering` controls buffering of upstream HTTP responses. An SSE endpoint needing immediate event delivery can set `proxy_buffering off` on its specific route; if enabled, the proxy may hold chunks rather than pushing events promptly.
 
-Ngược lại, response buffering có thể bảo vệ backend khỏi slow client và cải thiện hiệu quả truyền response tĩnh/batch. Không tắt buffering trên toàn bộ site chỉ để sửa một SSE route mà chưa đo tác động.
+Conversely, response buffering shields backends from slow clients and speeds up static/batch transfers. Never disable response buffering site-wide just to fix one SSE route without measuring impact.
 
-### 7.3. Streaming không chỉ dành cho file download
+### 7.3. Streaming Applies Beyond File Downloads
 
-Các ví dụ nên cân nhắc streaming khi dữ liệu lớn:
+Candidates for streaming large responses:
 
-- CSV export: đọc từng batch từ DB, ghi từng dòng qua `Writer` được kiểm soát.
-- JSON sequence/NDJSON: xuất từng object hoặc record thay vì build một JSON array khổng lồ.
-- SSE: gửi event và heartbeat, không buffer tất cả events đến cuối phiên.
-- Large static file: tận dụng DefaultServlet/static file serving và khả năng sendfile của Connector/OS **nếu hỗ trợ**, thay vì copy cả file vào heap ứng dụng.
-- Server-to-server transfers: dùng HTTP client hỗ trợ streaming body/response theo backpressure.
+- CSV exports: fetch DB batches and stream rows via a bounded `Writer`.
+- JSON sequences/NDJSON: emit each object/record incrementally instead of building one gigantic JSON array.
+- SSE: send events and heartbeats rather than buffering until session end.
+- Large static files: use `DefaultServlet`/static serving and Connector/OS sendfile **where supported**, instead of copying files into app heap.
+- Server-to-server transfers: use HTTP clients supporting streaming request/response bodies with backpressure.
 
-Một parser có thể vẫn materialize toàn bộ object graph trước khi trả; hãy kiểm tra **từng layer** (serialization library, framework adapter, compression, proxy) để chứng minh pipeline không buffer ngầm.
+A serializer can still materialize an entire object graph before writing; inspect **every layer** (serialization library, framework adapter, compression, proxy) to prove no hidden buffering occurs.
 
-## 8. Tính ngân sách bộ nhớ theo concurrency
+## 8. Budgeting Memory by Concurrency
 
-Không có công thức chính xác áp dụng cho mọi JVM, nhưng một mô hình lập kế hoạch hữu ích là:
+No single formula fits every JVM, yet a practical planning model is:
 
 \[
 M_{\mathrm{pressure}}
@@ -409,349 +409,349 @@ M_{\mathrm{pressure}}
 +M_{\mathrm{shared}}+M_{\mathrm{overhead}}
 \]
 
-Trong đó:
+Where:
 
-- `N_active`: số request xử lý đồng thời ở **đường code có cấp phát tương ứng**, không phải tổng HTTP requests/s.
-- `B_app`: byte arrays, object graph, parser buffers mà ứng dụng giữ tại cùng thời điểm.
-- `B_parser`: phần dữ liệu mà multipart/JSON/form parser giữ trong heap.
-- `B_response`: response buffers và output objects đang sống.
-- `M_shared`: cache, session, framework metadata và state chung.
-- `M_overhead`: JVM thread stacks, allocation overhead, GC metadata và các chi phí phụ.
+- `N_active`: requests executing concurrently on **code paths holding those allocations**, not total HTTP requests/s.
+- `B_app`: byte arrays, object graphs, and parser buffers held simultaneously by app code.
+- `B_parser`: heap retained by multipart/JSON/form parsers.
+- `B_response`: live response buffers and output objects.
+- `M_shared`: caches, sessions, framework metadata, and shared state.
+- `M_overhead`: JVM thread stacks, allocation overhead, GC metadata, and ancillary costs.
 
-Công thức này **không** tính đầy đủ native/direct memory, kernel buffers và đĩa tạm; phải lập ngân sách riêng cho từng loại. Không cộng một “max buffer” của mọi tầng cho mọi connection nếu hệ thống chỉ cấp phát buffer theo nhu cầu; mục đích là nhận ra nơi allocation bị nhân theo concurrency.
+This formula **omits native/direct memory, kernel buffers, and temp disks**; budget each separately. Never multiply a "max buffer" across every layer and every connection if buffers allocate on demand; the goal is spotting allocations that scale linearly with concurrency.
 
-### 8.1. Ví dụ nguy hiểm: `readAllBytes()` trên upload
+### 8.1. Dangerous Example: `readAllBytes()` on Uploads
 
-Giả sử một handler giữ tệp 8 MiB trong `byte[]` trước khi parse. Khi **200 uploads** đồng thời tới đoạn code đó:
+Suppose a handler reads an 8 MiB file into a `byte[]` before parsing. With **200 concurrent uploads** hitting that code:
 
 \[
 200 \times 8\ \mathrm{MiB}=1600\ \mathrm{MiB}\approx1{,}56\ \mathrm{GiB}
 \]
 
-Đây mới là phần dữ liệu thô. Khi code tạo thêm `String`, JSON tree, bản sao array hoặc kiểm tra base64, peak heap có thể cao hơn đáng kể. Nếu container giới hạn JVM heap 2 GiB, riêng workload này đã cạnh tranh nặng với application objects, cache, sessions và GC headroom.
+That covers only raw bytes. Once code creates `String`s, JSON trees, array copies, or base64 strings, peak heap climbs much higher. Inside a 2 GiB JVM heap container, this workload alone starves app objects, caches, sessions, and GC headroom.
 
-Nếu thay bằng đọc theo chunk **64 KiB** mà mỗi request giữ đúng một `byte[]` trong đoạn xử lý:
+Switching to **64 KiB** chunk reads where each request holds one `byte[]` during processing:
 
 \[
 200 \times 64\ \mathrm{KiB}=12{,}5\ \mathrm{MiB}
 \]
 
-Chênh lệch bộ nhớ của **buffer ứng dụng** là rất lớn. Nhưng không được khẳng định tổng footprint của process là 12,5 MiB: multipart parser, proxy, socket/TLS, metadata, native memory, worker stacks và downstream storage vẫn tiêu thụ tài nguyên. Đây chỉ là cách minh họa lợi ích của streaming thực sự.
+The drop in **application buffer** memory is massive. Still, never claim total process footprint is 12.5 MiB: multipart parsers, proxies, socket/TLS buffers, metadata, native memory, worker stacks, and storage still consume resources. This strictly illustrates the payoff of real streaming.
 
-### 8.2. Áp lực không chỉ theo body size
+### 8.2. Pressure Scales Beyond Raw Body Size
 
-Một request body nhỏ cũng có thể tạo object graph khổng lồ nếu JSON parser sinh hàng trăm nghìn objects hoặc đầu vào nén được giải nén thành dữ liệu rất lớn. Cần cân nhắc:
+Even a small request body can explode memory if a JSON parser builds hundreds of thousands of objects or compressed input decompresses to gigabytes. Consider bounding:
 
-- Giới hạn **kích thước trước và sau giải nén**, tỷ lệ nén bất thường và số phần tử cấu trúc.
-- Giới hạn độ sâu JSON/XML, kích thước string/field, số mảng/part và tham số.
-- Cấu trúc file archive: tổng kích thước giải nén, số entry, nested archive và path traversal.
-- Chi phí CPU/GC của parser, không chỉ byte body nhận vào.
-- Các thuật toán xử lý có complexity bất lợi trên input không tin cậy.
+- **Pre- and post-decompression sizes**, abnormal compression ratios, and structural element counts.
+- JSON/XML nesting depth, string/field sizes, array/part counts, and parameters.
+- Archive contents: total uncompressed size, entry count, nested archives, and path traversal.
+- Parser CPU/GC cost, not just incoming body bytes.
+- Algorithms with poor time/space complexity on untrusted input.
 
-Không coi body <20 MiB là an toàn về bộ nhớ khi parser có thể mở rộng thành nhiều gigabyte hoặc tạo quá nhiều object.
+Never assume bodies under 20 MiB are memory-safe if a parser can expand them into gigabytes or millions of objects.
 
-## 9. Heap, direct memory, native memory và container limit
+## 9. Heap, Direct Memory, Native Memory, and Container Limits
 
-Một số người vận hành thấy `OutOfMemoryError: Java heap space` rồi tăng `-Xmx`; trường hợp khác lại gặp `OutOfMemoryError: Direct buffer memory` hoặc container `OOMKilled`. Các nguyên nhân khác nhau:
+Some operators see `OutOfMemoryError: Java heap space` and raise `-Xmx`; others hit `OutOfMemoryError: Direct buffer memory` or container `OOMKilled`. Each points to a different cause:
 
-| Triệu chứng | Gợi ý | Bằng chứng nên xem |
+| Symptom | Likely cause | Evidence to inspect |
 |---|---|---|
-| `Java heap space` | Body/object graph/cache lớn, memory leak, allocation burst | Heap usage, GC logs, heap dump được bảo vệ |
-| `GC overhead limit exceeded` hoặc GC pause tăng | Allocation rate quá lớn, heap pressure | GC logs, live set, allocation profile |
-| `Direct buffer memory` | Giới hạn direct buffers/native I/O, TLS/network libraries | NIO/direct buffer metrics, native memory, JDK flags |
-| Container `OOMKilled` | Tổng RSS/native+heap vượt cgroup limit | Container memory/limits, OOM events, process RSS |
-| `unable to create native thread` | Quá nhiều threads hoặc thiếu native memory/OS resources | Thread count, stack size, PID limits, native memory |
-| Temp disk full | Upload spooling, lỗi cleanup, quá nhiều file | Disk usage/inodes, temp directory, proxy/container logs |
-| 503/504 nhưng heap bình thường | Connector/worker/DB/disk/network bão hòa | Busy threads, upstream timeouts, pool waiters |
+| `Java heap space` | Large bodies/object graphs/caches, memory leaks, allocation spikes | Heap usage, GC logs, protected heap dumps |
+| `GC overhead limit exceeded` or rising GC pauses | Excessive allocation rate, heap pressure | GC logs, live set, allocation profile |
+| `Direct buffer memory` | Direct buffer cap for NIO/native I/O, TLS/network libs | NIO/direct buffer metrics, native memory, JDK flags |
+| Container `OOMKilled` | Total RSS/native+heap exceeded cgroup limit | Container memory/limits, OOM events, process RSS |
+| `unable to create native thread` | Too many threads or exhausted native memory/OS limits | Thread count, stack size, PID limits, native memory |
+| Temp disk full | Upload spooling, missing cleanup, too many files | Disk usage/inodes, temp directory, proxy/container logs |
+| 503/504 yet heap looks normal | Connector/worker/DB/disk/network saturation | Busy threads, upstream timeouts, pool waiters |
 
-`-Xmx` giới hạn phần **Java heap**, không giới hạn tổng memory của JVM process. Với container, cần chừa budget cho:
+`-Xmx` bounds **Java heap**, not total JVM process memory. In containers, leave budget for:
 
-- Direct/native buffers, code cache và metaspace.
-- Thread stacks và GC internal structures.
-- HTTP/TLS libraries và native components.
-- Process overhead và memory của hệ điều hành/container.
-- Temp disk nếu filesystem được mount trên **memory-backed volume**: file tạm có thể được tính vào memory limit theo cơ chế runtime.
+- Direct/native buffers, code cache, and metaspace.
+- Thread stacks and GC internal structures.
+- HTTP/TLS libraries and native components.
+- OS/container overhead.
+- Temp disk if mounted on a **memory-backed volume**: temp files count against memory limits per container runtime rules.
 
-Một `emptyDir`/tmpfs, Docker `tmpfs` hoặc `/dev/shm` là storage được hỗ trợ bằng memory; đưa upload tạm vào đó có thể làm **memory pressure tăng** thay vì chuyển hoàn toàn sang đĩa bền vững. Cần biết loại filesystem thực sự.
+An `emptyDir`/tmpfs, Docker `tmpfs`, or `/dev/shm` uses memory-backed storage; spooling uploads there increases **memory pressure** instead of offloading to persistent disk. Know the actual filesystem backing your temp paths.
 
-### 9.1. GC là chỉ báo, không phải phương án tự khắc phục
+### 9.1. GC Is a Signal, Not a Self-Healing Cure
 
-Khi allocation rate cao do mượn/trả các `byte[]` lớn, GC có thể chạy thường xuyên hoặc có pause dài. Tăng heap đôi khi giúp tạm giảm GC nhưng không sửa pipeline đang giữ body vô hạn hoặc copy nhiều lần. Ưu tiên:
+High allocation rates from allocating/discarding large `byte[]` arrays cause frequent GC runs and long pauses. Enlarging heap may delay pauses temporarily without fixing pipelines that buffer entire bodies or copy them repeatedly. Priority order:
 
-1. Xác định lớp/method cấp phát lớn (profile trên staging hoặc production có kiểm soát).
-2. Đo số request body lớn và concurrency theo endpoint.
-3. Thay buffering không cần thiết bằng streaming/batching có giới hạn.
-4. Đảm bảo multipart temp cleanup và bounded queues.
-5. Sau đó mới điều chỉnh heap/GC/direct memory cùng load test.
+1. Identify classes/methods allocating heavily (profile in staging or controlled production).
+2. Measure large-body request counts and per-endpoint concurrency.
+3. Replace unnecessary buffering with bounded streaming/batching.
+4. Verify multipart temp cleanup and bounded queues.
+5. Only then tune heap/GC/direct memory alongside load testing.
 
-## 10. Concurrency, worker threads và tải chậm
+## 10. Concurrency, Worker Threads, and Slow Uploads
 
-Một Tomcat NIO Connector không nhất thiết giữ một thread cho **mỗi kết nối idle**, nhưng request đang chạy code blocking có thể giữ một worker trong thời gian đọc/ghi dữ liệu, chờ DB hay xử lý file. Nếu client gửi chậm 1 MiB trong 5 phút và ứng dụng đọc blocking, số worker bị chiếm có thể tăng dù CPU thấp.
+A Tomcat NIO Connector does not hold a thread per **idle connection**, yet a request running blocking code ties up a worker while reading/writing data, waiting on DB, or processing files. If clients trickle 1 MiB over 5 minutes while app code reads blocking streams, occupied workers rise even with low CPU.
 
-Các tham số cần hiểu theo đúng Connector:
+Key Connector settings to understand:
 
-- `maxThreads` hoặc Executor shared: số worker có thể chạy tác vụ ở một thời điểm.
-- `maxConnections`: số connection Connector cho phép quản lý đồng thời theo phiên bản/implementation.
-- `acceptCount`: backlog/accept behavior khi không thể nhận thêm connection, **không phải current queue depth**.
-- `connectionTimeout` và upload-related timeouts: hạn chế các giai đoạn chờ ở mức Connector.
-- Servlet async/nonblocking: cơ chế cho phép không giữ worker liên tục trong lúc chờ dữ liệu, nhưng đòi hỏi code và backpressure đúng.
+- `maxThreads` or shared Executor: workers able to run tasks concurrently.
+- `maxConnections`: connections the Connector manages concurrently per version/implementation.
+- `acceptCount`: backlog/accept behavior when unable to admit more connections, **not current queue depth**.
+- `connectionTimeout` and upload-related timeouts: bound wait stages at the Connector.
+- Servlet async/non-blocking: avoids holding workers while waiting on data, yet requires proper code and backpressure.
 
-### 10.1. Vì sao tăng `maxThreads` không giải quyết upload lớn?
+### 10.1. Why Raising `maxThreads` Does Not Solve Large Uploads
 
-Giả sử 300 request upload cùng giữ 1 MiB buffer và một worker trong thời gian dài. Tăng `maxThreads` từ 200 lên 500 có thể cho thêm request vào xử lý, đồng thời tăng số `byte[]` sống, file descriptors, tải đĩa tạm và áp lực DB. Với workload bị giới hạn bởi network/disk, throughput không nhất thiết tăng.
+Suppose 300 concurrent uploads each hold a 1 MiB buffer and a worker for a long period. Raising `maxThreads` from 200 to 500 admits more uploads—simultaneously multiplying live `byte[]` buffers, file descriptors, temp disk load, and DB pressure. For network/disk-bound workloads, throughput rarely improves.
 
-Hướng xử lý nên là **định nghĩa concurrency budget riêng cho endpoint upload**, tránh giữ JDBC connection trong suốt upload, áp dụng user/account quotas, và cân nhắc object storage upload trực tiếp khi phù hợp.
+Instead, define a **dedicated concurrency budget for upload endpoints**, avoid holding JDBC connections during uploads, enforce per-user/account quotas, and consider direct object-storage uploads where warranted.
 
-### 10.2. Bounded concurrency và backpressure
+### 10.2. Bounded Concurrency and Backpressure
 
-Một pipeline upload có thể dùng semaphore hoặc giới hạn queue để không cho 500 tác vụ xử lý nặng chạy cùng lúc. Khi hết năng lực:
+An upload pipeline can use a semaphore or bounded queue so 500 heavy processing jobs never run simultaneously. At capacity:
 
-- Từ chối request sớm bằng response chính sách (ví dụ `429` hoặc `503` với retry guidance phù hợp).
-- Dùng bounded queue và deadline tổng thay vì chờ vô hạn.
-- Phân biệt người dùng hợp lệ với lạm dụng bằng authentication, quota và rate limiting.
-- Nếu tạm trả `202 Accepted` để xử lý file async, phải có **durable staging/queue** và trạng thái xử lý rõ; không trả 202 rồi xóa mất file.
-- Khi DB/storage/downstream chậm, giới hạn số tác vụ đẩy tiếp và thời gian retry.
+- Reject early with policy-aligned responses (such as `429` or `503` with sensible retry guidance).
+- Enforce bounded queues and overall deadlines rather than infinite waits.
+- Separate legitimate users from abuse using authentication, quotas, and rate limits.
+- When returning `202 Accepted` for async file processing, persist **durable staging/queues** and clear job state; never return 202 and delete the temp file.
+- When DB/storage/downstreams slow down, bound queued tasks and retry windows.
 
-Không sử dụng một `Executor` vô hạn để “né” áp lực worker của Tomcat; điều đó chỉ chuyển bottleneck sang heap, queue hoặc storage khác.
+Never spin up an unbounded `Executor` to "dodge" Tomcat worker pressure; that only moves the bottleneck to heap, queues, or storage.
 
-## 11. Chọn kích thước chunk/buffer như thế nào?
+## 11. How to Choose Chunk and Buffer Sizes
 
-Các buffer **8 KiB, 16 KiB, 64 KiB, 128 KiB** chỉ là các điểm thử nghiệm, không có một kích thước tối ưu cho mọi pipeline. Kết quả phụ thuộc API, filesystem, TLS, network RTT, CPU, concurrency và kiểu parser.
+Buffers of **8 KiB, 16 KiB, 64 KiB, 128 KiB** are test points, not universal optima. Best sizes depend on APIs, filesystems, TLS, network RTT, CPU, concurrency, and parser design.
 
-| Buffer quá nhỏ | Buffer quá lớn |
+| Buffer too small | Buffer too large |
 |---|---|
-| Nhiều lần `read/write` hoặc syscall hơn, overhead có thể cao | Peak memory cao khi nhiều requests giữ buffer |
-| Khả năng giảm throughput nếu implementation không gom I/O | Có thể làm GC/heap pressure tăng |
-| Header/response flush nhỏ quá thường xuyên | Dữ liệu bị giữ lâu, streaming latency tăng |
-| Chi phí context/callback có thể tăng | Tốn bộ nhớ ngay cả khi dữ liệu thực tế nhỏ hơn buffer |
+| More `read/write` calls or syscalls; higher overhead | High peak memory when many requests hold buffers |
+| Lower throughput if implementation doesn't batch I/O | Can increase GC/heap pressure |
+| Overly frequent small header/response flushes | Data buffered longer; higher streaming latency |
+| Higher context/callback overhead | Wastes memory even when payloads are tiny |
 
-**Cách chọn đúng** là đo throughput, latency, GC allocation, RSS, disk I/O và request concurrency với các mức buffer khác nhau. Một buffer ứng dụng 64 KiB là lựa chọn minh họa dễ hiểu, không phải khuyến nghị bắt buộc trong mọi Servlet.
+**The right method** measures throughput, latency, GC allocations, RSS, disk I/O, and concurrency across candidate buffer sizes. A 64 KiB application buffer is an easy-to-follow illustrative choice, not a mandatory rule for every Servlet.
 
-### 11.1. Connection/TLS buffers có thể được cấp phát theo nhu cầu
+### 11.1. Connection/TLS Buffers Can Allocate On Demand
 
-`maxConnections=10000` không tự suy ra 10.000 buffer request body 1 MiB đã cấp phát ngay. NIO, TCP, TLS và Servlet parser có cách cấp phát/giải phóng khác nhau. Muốn ước lượng memory cần xem **allocation profile** hoặc mô tả implementation cụ thể, không lấy tích `maxConnections × maxPostSize` như thể hai con số này cùng là buffer kích thước cố định.
+`maxConnections=10000` does not mean 10,000 1 MiB request-body buffers are preallocated upfront. NIO, TCP, TLS, and Servlet parsers allocate and release differently. To estimate memory, inspect **allocation profiles** or implementation docs rather than multiplying `maxConnections × maxPostSize` as if both were fixed buffers.
 
-Ngược lại, một code path tự cấp phát `new byte[10 * 1024 * 1024]` cho mọi upload đang xử lý *thực sự* có thể nhân memory tuyến tính theo số request đồng thời đi tới đoạn đó.
+Conversely, application code allocating `new byte[10 * 1024 * 1024]` per active upload *does* scale memory linearly with concurrency reaching that line.
 
-## 12. Tạm lưu file: filesystem nào, quota nào, cleanup nào?
+## 12. Temporary File Storage: Which Filesystem, Quota, and Cleanup?
 
-Khi multipart parser hoặc ứng dụng spool request body, tệp tạm cần được quản lý như một **tài nguyên production**.
+When multipart parsers or app code spool request bodies, temp files must be managed as a **production resource**.
 
-### 12.1. Phân biệt chỗ lưu
+### 12.1. Separate Storage Locations
 
-- Thư mục tạm của Servlet/Context/`@MultipartConfig(location=...)`.
-- Temp directory của Java process, có thể được cấu hình riêng.
-- Nginx client body temp directory trên proxy host.
-- Staging directory riêng trước khi scan và đưa file vào nơi lưu chính.
-- Container ephemeral storage, PVC, tmpfs hoặc object store.
+- Servlet/Context temp dir / `@MultipartConfig(location=...)`.
+- Java process temp directory (`java.io.tmpdir`), possibly configured separately.
+- Nginx client body temp directory on the proxy host.
+- Dedicated staging directory prior to scanning and promoting to primary storage.
+- Container ephemeral storage, PVC, tmpfs, or object store.
 
-Chúng **không phải luôn là cùng một nơi**. Khi Nginx và Tomcat chạy trên hai host/pod, Nginx temp disk đầy có thể trả 500/502 cho client mà Tomcat hoàn toàn khỏe. Ngược lại, Tomcat temp directory đầy có thể làm `getPart()` lỗi dù proxy nhận upload bình thường.
+These **are not always the same location**. When Nginx and Tomcat run on separate hosts/pods, Nginx filling its temp disk returns 500/502 while Tomcat stays completely healthy. Conversely, Tomcat filling its temp dir breaks `getPart()` even while the proxy receives uploads fine.
 
-### 12.2. Tính budget đĩa cho upload tạm
+### 12.2. Calculating Temp Disk Budgets for Uploads
 
-Giả sử một instance cho phép 50 uploads đồng thời, mỗi body tối đa 20 MiB và proxy/application có thể spool đầy đủ:
+Suppose an instance allows 50 concurrent uploads up to 20 MiB each, and proxy/app can spool the full payload:
 
 \[
 50 \times 20\ \mathrm{MiB}=1000\ \mathrm{MiB}
 \]
 
-Đây là ngân sách **tối thiểu theo mô hình lưu một bản tạm đầy đủ**. Nếu có hai bản (proxy temp và app staging trên cùng volume), cần tính đến gấp đôi, cộng thêm phần metadata, scan, retries, các file chưa cleanup và headroom hệ thống.
+This is the **minimum budget assuming one full temp copy**. If two copies (proxy temp and app staging) share one volume, double the estimate and add room for metadata, scanning, retries, uncleaned leftovers, and system headroom.
 
-Không cấp quota đúng bằng tích trên vì spike/concurrent retry, file system overhead và thời gian giữ file sau HTTP response có thể làm tăng peak usage. Cần giới hạn **số concurrent uploads** và **thời gian file tạm tồn tại**.
+Never provision disk equal to that exact product because spikes, concurrent retries, filesystem overhead, and post-response retention raise peak usage. Bound **concurrent uploads** and **temp file lifetimes**.
 
-### 12.3. Cleanup phải chịu được exception, timeout, crash
+### 12.3. Cleanup Must Survive Exceptions, Timeouts, and Crashes
 
-Một quy trình có thể có:
+A robust workflow includes:
 
-1. Tạo temp file với tên server-generated và quyền tối thiểu.
-2. Stream body vào temp, đếm byte và kiểm tra quota.
-3. Kiểm tra checksum/type/security trước khi promote.
-4. Khi thành công, move hoặc upload tới durable storage theo contract.
-5. Khi lỗi, close stream và delete temp trong `finally`.
-6. Có janitor job có kiểm soát tuổi file để dọn rác còn lại sau crash/kill.
-7. Không dọn file đang được một request/job hợp lệ sử dụng; cần có ownership, lock/lease hoặc marker rõ.
+1. Creating temp files with server-generated names and least-privilege permissions.
+2. Streaming body to temp while counting bytes and checking quotas.
+3. Verifying checksums/types/security before promotion.
+4. On success, moving or uploading to durable storage per contract.
+5. On failure, closing streams and deleting temp files in `finally`.
+6. Running an age-aware janitor job to reap orphans left by crashes or kills.
+7. Never deleting files still owned by an active request/job; use explicit ownership, locks/leases, or markers.
 
-Nếu muốn xử lý async, phải lưu metadata và trạng thái durable của file; không dựa vào Servlet request/`Part` object đã hết vòng đời để background worker đọc sau vài phút.
+For async processing, store durable file metadata and state; never pass an expiring Servlet request/`Part` object to a background worker running minutes later.
 
-## 13. Bảo mật upload và chống resource-exhaustion DoS
+## 13. Upload Security and Defending Against Resource-Exhaustion DoS
 
-Một endpoint cho phép body lớn là bề mặt tấn công tài nguyên dù đã xác thực. Rủi ro không chỉ là “file quá lớn” mà còn là:
+An endpoint accepting large bodies is a resource-exhaustion attack surface even behind authentication. Risks go beyond "oversized file":
 
-- **Slow upload/slow request:** giữ connection và worker lâu mà không tiêu tốn nhiều băng thông.
-- **Multipart field/part explosion:** rất nhiều part/headers, allocation và parser CPU.
-- **Zip bomb/decompression expansion:** body nhỏ nhưng nội dung giải nén cực lớn.
-- **Oversized JSON/XML:** parser tạo object graph, recursion hoặc nhiều phần tử.
-- **Request amplification:** upload khiến hệ thống scan, chuyển tiếp, thumbnail hoặc ghi DB nhiều lần.
-- **Disk exhaustion:** temp files không được cleanup, volume nhỏ hoặc inode cạn.
-- **Unbounded retries:** client/LB gửi lại cùng tệp khi backend chậm, nhân tải.
-- **Stored content hazards:** file type giả, malware, path traversal, polyglot file, nội dung nhạy cảm.
+- **Slow upload/slow request:** holds connections and workers long while sending minimal bandwidth.
+- **Multipart field/part explosion:** huge numbers of parts/headers driving allocations and parser CPU.
+- **Zip bombs/decompression expansion:** tiny compressed payloads expanding into huge outputs.
+- **Oversized JSON/XML:** parsers building deep graphs, heavy recursion, or huge element counts.
+- **Request amplification:** one upload triggers repeated scans, forwards, thumbnails, or DB writes.
+- **Disk exhaustion:** uncleaned temp files, undersized volumes, or inode exhaustion.
+- **Unbounded retries:** clients/LBs resending large files during backend slowdowns, multiplying load.
+- **Stored content hazards:** spoofed file types, malware, path traversal, polyglots, sensitive content.
 
-Các biện pháp:
+Defenses:
 
-1. Giới hạn size ở **public edge**, application parser/handler và storage pipeline.
-2. Giới hạn tổng request, từng file, số part, độ sâu cấu trúc, tệp sau giải nén và concurrency.
-3. Dùng authentication, per-user quota, rate limits và abuse detection, kể cả dịch vụ “nội bộ”.
-4. Không lưu upload trực tiếp dưới `webapps/` hoặc đường static public mà chưa kiểm tra quyền.
-5. Kiểm tra file type bằng nội dung/signature theo chính sách; `Content-Type` và filename đều không đáng tin.
-6. Tách upload khỏi các thao tác cần transaction DB dài; tránh giữ connection trong lúc client gửi tệp.
-7. Quản lý read/upload timeouts, network trust, TLS và quota đĩa tại tất cả hop.
-8. Dùng scan/quarantine khi phù hợp với nghiệp vụ; kiểm soát việc đưa file ra phục vụ.
-9. Bảo vệ log, không ghi raw body, access token, session cookie hay dữ liệu cá nhân.
+1. Enforce size caps at **public edge**, app parsers/handlers, and storage pipelines.
+2. Bound total request size, per-file size, part count, nesting depth, decompressed size, and concurrency.
+3. Enforce authentication, per-user quotas, rate limits, and abuse detection—even on "internal" services.
+4. Never store uploads inside `webapps/` or public static paths without authorization checks.
+5. Validate file types by content/magic signatures per policy; both `Content-Type` and filenames are untrusted.
+6. Decouple uploads from long DB transactions; avoid holding DB connections during client uploads.
+7. Manage read/upload timeouts, network trust, TLS, and disk quotas across every hop.
+8. Use scanning/quarantine where business rules require before exposing files.
+9. Protect logs; never log raw bodies, access tokens, session cookies, or personal data.
 
-**Giới hạn ở proxy không bảo vệ được cổng Tomcat backend nếu cổng đó bị truy cập trực tiếp.** Cần firewall, bind address/security group/network policy và trusted proxy handling như một phần thiết kế.
+**Proxy limits do not protect Tomcat's backend port if accessed directly.** Firewalls, bind addresses, security groups/network policies, and trusted proxy rules are part of the design.
 
-## 14. Monitoring: chỉ số để nhìn thấy buffer pressure
+## 14. Monitoring: Metrics That Expose Buffer Pressure
 
-Muốn chẩn đoán chính xác, nên kết hợp **trải nghiệm client** với trạng thái proxy, Tomcat, JVM, temp storage và dependency.
+Combine **client experience** with proxy, Tomcat, JVM, temp storage, and dependency telemetry.
 
-| Tầng | Metric/log cần có | Điều giúp phát hiện |
+| Layer | Metrics / logs needed | What it detects |
 |---|---|---|
-| Public edge | Request body size distribution, `413`/`4xx`, `5xx`, upload duration | Kích thước/body abuse, client chậm và từ chối tại edge |
-| Proxy | Temp storage bytes/files, disk full, client body buffering, upstream latency | Proxy spool quá nhiều, disk I/O/space pressure |
-| Tomcat Connector | Open connections, busy threads, request time, resets/errors | Nhiều upload giữ backend và worker |
-| JVM heap | Used after GC, allocation rate, pause p95/p99, `OutOfMemoryError` | Buffer/object graph/JSON parsing gây GC pressure |
-| JVM native | RSS, direct buffer memory, metaspace, thread count | Process bị OOM dù heap chưa chạm max |
-| Multipart/app | Size histogram, active uploads, time-to-first-byte, temp bytes, failures | Phân biệt file lớn với concurrency/cleanup |
-| Temp filesystem | Free bytes, free inodes, write latency, file age | Disk exhaustion và rác sau crash |
-| Database/downstream | Connection pool active/wait, storage upload latency/retries | Pipeline nghẽn sau khi đọc body |
-| Client SLIs | Successful upload %, p95/p99 latency, timeout, 413/429/503 | Mức ảnh hưởng người dùng thực tế |
+| Public edge | Request body size distribution, `413`/`4xx`, `5xx`, upload duration | Oversized payloads, slow clients, edge rejections |
+| Proxy | Temp storage bytes/files, disk full, client body buffering, upstream latency | Heavy proxy spooling, disk I/O/space pressure |
+| Tomcat Connector | Open connections, busy threads, request time, resets/errors | Uploads tying up backend and workers |
+| JVM heap | Used after GC, allocation rate, pause p95/p99, `OutOfMemoryError` | Buffers/object graphs/JSON parsing causing GC pressure |
+| JVM native | RSS, direct buffer memory, metaspace, thread count | Process OOM before heap hits max |
+| Multipart/app | Size histograms, active uploads, TTFB, temp bytes, failures | Large files vs. concurrency vs. cleanup bugs |
+| Temp filesystem | Free bytes, free inodes, write latency, file age | Disk exhaustion and crash leftovers |
+| Database/downstream | Connection pool active/wait, storage upload latency/retries | Bottlenecks downstream of reading the body |
+| Client SLIs | Upload success %, p95/p99 latency, timeouts, `413`/`429`/`503` | Real user impact |
 
-Tên metric JMX và các thuộc tính buffer của Connector thay đổi theo phiên bản/exporter. **Không coi ví dụ metric tên gần giống nhau là đã có sẵn**: cần đọc metrics hiện tại và xây mapping. Đối với upload, một application histogram đo số byte upload thành công và thời gian xử lý end-to-end thường hữu ích hơn chỉ nhìn `requestCount`.
+JMX metric names and Connector buffer attributes vary by version and exporter. **Never assume similarly named example metrics exist out of the box**: inspect live metrics and map them explicitly. For uploads, an app histogram tracking uploaded bytes and end-to-end duration reveals far more than `requestCount` alone.
 
-### 14.1. Phân biệt memory leak với peak hợp lệ
+### 14.1. Distinguishing Memory Leaks from Valid Peaks
 
-Một đợt upload lớn có thể làm heap tăng nhanh rồi giảm sau GC; đó là allocation burst. Một leak thường có **live-set sau GC tăng dần** qua thời gian khi lưu lượng đã trở về bình thường. Tuy nhiên, GC heap giảm không có nghĩa temp files đã cleanup hoặc native direct buffers đã được trả.
+A burst of large uploads makes heap spike and drop after GC—that is allocation burstiness. A leak shows **rising post-GC live set** over time even after traffic subsides. Even so, dropping heap does not prove temp files were deleted or native direct buffers were freed.
 
-Phải đối chiếu:
+Correlate:
 
-- Upload concurrency và kích thước body theo thời gian.
-- Heap used **sau GC**, allocation/GC pause và RSS.
-- Thời gian giữ reference `byte[]`/`Part`/`InputStream`.
-- Temp file count/age và disk usage.
-- Thread/connection counts khi clients đã disconnect.
+- Upload concurrency and body sizes over time.
+- **Post-GC** heap used, allocation/GC pauses, and RSS.
+- Retention lifetime of `byte[]`/`Part`/`InputStream` references.
+- Temp file counts/ages and disk usage.
+- Thread/connection counts after clients disconnect.
 
-Không chụp heap dump vào nơi lưu trữ công khai: heap dump có thể chứa secret, session và dữ liệu người dùng. Chỉ dùng trong môi trường/quy trình được phép, với kiểm soát truy cập và retention.
+Never write heap dumps to public storage: dumps can hold secrets, sessions, and user data. Capture only through authorized workflows with strict access control and retention.
 
-## 15. Những biểu hiện lỗi thường gặp và đường điều tra
+## 15. Common Error Symptoms and Investigation Paths
 
-| Triệu chứng | Giả thuyết ưu tiên | Bước kiểm tra đầu tiên |
+| Symptom | Priority hypothesis | First check |
 |---|---|---|
-| `413` xuất hiện ngay tại proxy | `client_max_body_size` hoặc policy edge | Xem proxy access/error log và route config |
-| Multipart lớn bị lỗi trong `getParts()` | `maxFileSize`/`maxRequestSize`, parser limits hoặc temp disk | Xem exception cause, MultipartConfig và storage |
-| JSON 100 MiB vẫn tới ứng dụng dù `maxPostSize` là 2 MiB | `maxPostSize` không giới hạn raw JSON body | Kiểm tra `getInputStream()`/parser và application cap |
-| Client nhận reset thay vì 413 | Body chưa đọc hết, `maxSwallowSize`/proxy abort behavior | Kiểm tra từng hop, raw HTTP client và Connector log |
-| `Java heap space` khi upload đồng thời | `readAllBytes()`, base64/JSON materialization, bản sao arrays | Allocation profile, heap, active upload count |
-| `OOMKilled` nhưng heap còn trống | Direct/native memory, tmpfs, process RSS/container limit | Cgroup memory, RSS, native memory/direct buffers |
-| Disk đầy dù request đã trả lỗi | Multipart/temporary files không được cleanup | Kiểm tra temp path, file age, janitor/Part lifecycle |
-| Upload chậm, CPU thấp, threads busy cao | Blocking read/write, slow client/storage | Thread state, throughput và timeout từng hop |
-| Upload nhanh ở Nginx nhưng chậm tới Tomcat | Proxy buffering, upstream read/write/disk | Proxy request time, temp disk, upstream timing |
-| Response CSV bị cắt giữa chừng | Client disconnect, proxy timeout, file/storage lỗi sau commit | Response log, bytes sent, `isCommitted()`, app exception |
-| SSE events tới một lúc thành cụm | Response buffering ở proxy/framework | Kiểm tra flush thực tế và `proxy_buffering` ở route |
-| Một node OOM, node khác khỏe | Config/version drift, khác traffic hoặc temp volume | So build, heap, upload rate và resource limits |
-| Upload làm DB pool cạn | Giữ JDBC connection xuyên toàn bộ upload/scan | Trace thời gian borrow→return và DB locks |
-| Nhiều HTTP `500`, temp storage còn đầy | Filesystem write failure hoặc permission | Free bytes/inodes, volume type, app/container logs |
+| `413` occurs immediately at proxy | `client_max_body_size` or edge policy | Check proxy access/error logs and route config |
+| Large multipart fails in `getParts()` | `maxFileSize`/`maxRequestSize`, parser limits, or temp disk | Inspect exception cause, `MultipartConfig`, and storage |
+| 100 MiB JSON reaches app despite `maxPostSize` 2 MiB | `maxPostSize` does not cap raw JSON bodies | Inspect `getInputStream()`/parser and app cap |
+| Client sees reset instead of `413` | Unread body remaining, `maxSwallowSize`/proxy abort behavior | Check every hop, raw HTTP client, and Connector logs |
+| `Java heap space` during concurrent uploads | `readAllBytes()`, base64/JSON materialization, array copies | Allocation profile, heap, active upload count |
+| `OOMKilled` while heap has free room | Direct/native memory, tmpfs, process RSS/container limit | Cgroup memory, RSS, native memory/direct buffers |
+| Disk full despite failed requests | Multipart/temp files not cleaned up | Check temp path, file ages, janitor/`Part` lifecycle |
+| Slow upload, low CPU, high busy threads | Blocking reads/writes, slow clients/storage | Thread states, throughput, per-hop timeouts |
+| Fast upload to Nginx, slow to Tomcat | Proxy buffering, upstream read/write/disk | Proxy request time, temp disk, upstream timings |
+| CSV response truncated mid-download | Client disconnect, proxy timeout, post-commit storage error | Response logs, bytes sent, `isCommitted()`, app exceptions |
+| SSE events arrive in delayed bursts | Proxy/framework response buffering | Check real flushes and route `proxy_buffering` |
+| One node OOMs while peers stay healthy | Config/version drift, skewed traffic, or temp volume | Compare builds, heap, upload rate, resource limits |
+| Uploads exhaust DB pool | Holding JDBC connections across entire upload/scan | Trace borrow-to-return duration and DB locks |
+| Many HTTP `500`s while temp volume is non-empty | Filesystem write failure or permissions | Free bytes/inodes, volume type, app/container logs |
 
-### 15.1. Thứ tự điều tra khuyến nghị
+### 15.1. Recommended Investigation Order
 
-1. Xác định request path, `Content-Type`, kích thước body, client, route và hop TLS/proxy.
-2. Xác định lỗi xảy ra **trước Tomcat** hay ứng dụng đã nhận request (dùng request ID/access logs).
-3. Kiểm tra các hạn mức: proxy size, Connector parameter limits, multipart limits, app streaming cap.
-4. Kiểm tra số active uploads, threads busy, open connections và request latency.
-5. Quan sát heap sau GC, RSS/direct memory, GC pause và temp filesystem.
-6. Kiểm tra application code có read-all/copy toàn bộ body, parser tạo object graph hoặc background task giữ reference.
-7. Xác định bottleneck disk, DB, storage service, network hay slow client.
-8. Sửa đúng tầng, thử tải có giới hạn, canary và kiểm tra **user-facing SLI** sau thay đổi.
+1. Identify request path, `Content-Type`, body size, client, route, and TLS/proxy hops.
+2. Determine whether failure occurred **before Tomcat** or inside the app (via request IDs/access logs).
+3. Check all limit layers: proxy size, Connector parameter limits, multipart limits, app streaming caps.
+4. Check active uploads, busy threads, open connections, and request latency.
+5. Inspect post-GC heap, RSS/direct memory, GC pauses, and temp filesystems.
+6. Audit app code for read-all/full-body copies, parsers building huge object graphs, or background tasks retaining references.
+7. Isolate disk, DB, storage service, network, or slow-client bottlenecks.
+8. Fix at the right layer, run bounded load tests, canary, and check **user-facing SLIs** afterward.
 
-Không bắt đầu bằng cách tăng `maxThreads`, `maxPostSize`, heap và proxy buffer cùng lúc: thay nhiều biến làm mất bằng chứng nguyên nhân và có thể mở rộng bề mặt DoS.
+Never start by raising `maxThreads`, `maxPostSize`, heap, and proxy buffers simultaneously: changing multiple variables destroys causal evidence and widens DoS exposure.
 
-## 16. Thực hành: đo tác động của buffering và concurrency
+## 16. Hands-On: Measuring Buffering and Concurrency Impact
 
-Một bài thử tải nên dùng dữ liệu **không nhạy cảm** trên staging, với giới hạn an toàn cho CPU/disk/bandwidth. Thiết kế ít nhất bốn kịch bản:
+Load tests should use **non-sensitive** data in staging with safe CPU/disk/bandwidth caps. Design at least these scenarios:
 
-| Kịch bản | Thay đổi thử nghiệm | Điều cần đo |
+| Scenario | Test variation | What to measure |
 |---|---|---|
-| A — Baseline | 1–5 uploads cỡ 1 MiB | Latency, CPU/heap, temp disk, tỷ lệ thành công |
-| B — File lớn | 1–5 uploads cỡ 20 MiB | 413 behavior, peak memory, proxy/temp usage |
-| C — Đồng thời | 50–100 uploads dưới quota | Concurrency, GC p99, busy threads, disk I/O, queue |
-| D — Client chậm | Upload được throttled băng thông | Worker occupancy, timeouts, proxy buffering, cleanup |
-| E — Multipart nhiều parts | Nhiều part nhỏ trong giới hạn cho phép | Parser CPU/heap, parameter/part limit |
-| F — Gián đoạn | Client abort giữa chừng hoặc node drain | Temp cleanup, error logs, response/reset behavior |
+| A — Baseline | 1–5 uploads at 1 MiB | Latency, CPU/heap, temp disk, success rate |
+| B — Large file | 1–5 uploads at 20 MiB | 413 behavior, peak memory, proxy/temp usage |
+| C — Concurrent | 50–100 uploads within quota | Concurrency, GC p99, busy threads, disk I/O, queues |
+| D — Slow client | Bandwidth-throttled uploads | Worker occupancy, timeouts, proxy buffering, cleanup |
+| E — Many-part multipart | Many small parts within bounds | Parser CPU/heap, parameter/part limits |
+| F — Interruption | Mid-upload client abort or node drain | Temp cleanup, error logs, response/reset behavior |
 
-Những con số chỉ minh họa. Không thử 100 uploads trên production khi chưa có budget; giảm tải thử nếu staging yếu hơn. Cần ghi **revision cấu hình**, JDK/Tomcat version, size distribution, concurrency, file system type và proxy buffering mode để so sánh được kết quả.
+Numbers are illustrative only. Never test 100 concurrent uploads in production without explicit budget; scale down if staging is smaller. Record **config revision**, JDK/Tomcat versions, size distributions, concurrency, filesystem types, and proxy buffering modes for reproducibility.
 
-### 16.1. Gửi file test bằng curl
+### 16.1. Sending Test Files with `curl`
 
-Giả sử đã có file kiểm thử `sample.bin` và endpoint được phép:
+Assuming a `sample.bin` test file and an authorized endpoint:
 
 ~~~bash
-# Multipart upload theo contract ứng dụng.
+# Multipart upload per application contract.
 curl --fail-with-body --show-error --silent \
   -F "file=@sample.bin" \
   https://upload.example.test/files/upload
 
-# Raw body upload, không đi qua multipart parser.
+# Raw body upload bypassing multipart parser.
 curl --fail-with-body --show-error --silent \
   -H 'Content-Type: application/octet-stream' \
   --data-binary @sample.bin \
   https://upload.example.test/files/raw
 ~~~
 
-Các lệnh chỉ minh họa. `--fail-with-body` có mặt trong các phiên bản curl phù hợp; trên môi trường cũ, dùng cách kiểm tra HTTP status tương thích. Không in response/body chứa secret vào terminal/log công khai. Thử cả đường qua proxy và backend nội bộ chỉ khi được phép, không mở cổng backend ra Internet chỉ để kiểm chứng.
+Illustrative commands only. `--fail-with-body` requires compatible curl versions; on older builds, check HTTP status appropriately. Never print responses/bodies holding secrets to public terminals/logs. Test via proxy and internal backend only when authorized, never opening backend ports publicly.
 
-### 16.2. Thử vượt giới hạn theo policy
+### 16.2. Testing Policy-Overrun Behavior
 
-Để xác nhận hành vi `413`, tạo file thử **chỉ nhỉnh hơn** giới hạn đã duyệt (ví dụ 21 MiB khi API max 20 MiB), không cần gửi file nhiều GiB. Kiểm tra:
+To confirm `413` handling, send a test file **just slightly above** the approved cap (e.g., 21 MiB for a 20 MiB API) rather than multi-GiB payloads. Verify:
 
-- Proxy trả response với status dự kiến.
-- Backend có nhận request hay không (mục đích là phân biệt hạn mức edge/app).
-- Client có đọc được response hay gặp reset, và tại sao.
-- Temp files được cleanup sau failure.
-- Application logs/metrics không lộ body hay credential.
-- Dịch vụ không bị tăng heap/FD/GC bất thường chỉ vì request bị từ chối.
+- Proxy returns the expected status.
+- Whether the backend received the request (separating edge vs. app limits).
+- Whether the client read the error response or hit a reset, and why.
+- Temp files are cleaned up after failure.
+- App logs/metrics leak no bodies or credentials.
+- Service heap/FDs/GC do not spike abnormally merely from rejected requests.
 
-### 16.3. So sánh buffering on/off có kiểm soát
+### 16.3. Controlled Buffering On/Off Comparison
 
-Nếu thay `proxy_request_buffering`, chỉ thay một route/canary và đo:
+When testing `proxy_request_buffering`, toggle on one route/canary only and measure:
 
-- Thời gian từ lúc client bắt đầu upload tới lúc backend bắt đầu đọc.
-- Peak RAM và temp disk của Nginx.
-- Backend connections/worker occupancy trong giai đoạn upload.
-- Upload success/timeout rate dưới mạng chậm.
-- Retry/failover behavior khi upstream bị lỗi.
-- SLO latency và chi phí hạ tầng, không chỉ throughput.
+- Time from client upload start until backend begins reading.
+- Peak Nginx RAM and temp disk usage.
+- Backend connections/worker occupancy during uploads.
+- Upload success/timeout rate on slow networks.
+- Retry/failover behavior when upstreams fail.
+- SLO latency and infrastructure cost, not throughput alone.
 
-Nếu không có lợi ích đo được, giữ thiết lập đơn giản, an toàn và phù hợp mô hình production.
+If no measurable benefit appears, keep the simpler, safer production setting.
 
-## 17. Tình huống vận hành: OOM sau khi cho phép upload 50 MiB
+## 17. Operational Scenario: OOM After Raising Upload Limit to 50 MiB
 
-Giả sử dịch vụ trước đây giới hạn 5 MiB, sau release mới nới lên 50 MiB. Một endpoint tiếp nhận multipart rồi gọi `part.getInputStream().readAllBytes()` để chạy parser và sau đó encode dữ liệu thành base64 trước khi gửi storage API.
+Suppose a service previously capped uploads at 5 MiB, then a release raised it to 50 MiB. An endpoint reads multipart via `part.getInputStream().readAllBytes()` to parse it, then base64-encodes the payload before calling a storage API.
 
-Một đợt 60 users gửi file 30 MiB đồng thời gây:
+A wave of 60 users uploading 30 MiB files concurrently produces:
 
 ~~~text
-60 uploads × 30 MiB raw bytes = 1.800 MiB
-+ base64 representation ≈ thêm ~33% dữ liệu trước các overhead khác
-+ byte array copies, parser objects, heap của ứng dụng
-+ TLS/network/Servlet buffers, GC và các dependency
+60 uploads × 30 MiB raw bytes = 1,800 MiB
++ base64 representation ≈ ~33% extra data before other overhead
++ byte array copies, parser objects, application heap
++ TLS/network/Servlet buffers, GC, and dependencies
 ~~~
 
-Đây là **ước lượng một số phần dữ liệu**, không phải phép đo footprint chính xác. Nhưng nó chỉ ra vì sao một JVM heap nhỏ có thể OOM sau thay đổi upload limit: chính **code giữ/copy body** tạo áp lực tuyến tính theo concurrency, không phải do `maxPostSize` “làm đầy heap” theo cách trực tiếp.
+This estimates **only part of the data**, not total process footprint. Yet it explains why a modest JVM heap hits OOM after raising an upload cap: **code retaining/copying full bodies** scales pressure linearly with concurrency, rather than `maxPostSize` "filling heap" directly.
 
-Hướng xử lý:
+Remediation:
 
-1. **Mitigation:** giảm quota/concurrency upload, canary rollback code path mới hoặc chuyển traffic để bảo vệ các chức năng khác.
-2. **Root cause:** xác nhận heap allocation/retained objects và đường gọi `readAllBytes()`/base64.
-3. **Refactor:** stream body tới staging/storage với byte limit, scan/validate, tránh toàn bộ file trong memory.
-4. **Dependency:** nếu storage SDK bắt buộc full byte array, lựa chọn API multipart/streaming upload khác có hỗ trợ retry và checksum phù hợp.
-5. **Infrastructure:** bảo đảm proxy temp disk, Tomcat temp disk và memory/cgroup quotas đủ cho concurrency đã định.
-6. **Validation:** chạy lại kiểm thử 1/20/50 MiB, đồng thời và slow-client; theo dõi peak heap/RSS/GC/temp/5xx và trải nghiệm upload.
-7. **Long-term:** đặt alert theo active upload/concurrency, heap/GC và disk headroom, đi kèm user-facing upload success SLI.
+1. **Mitigation:** lower upload quotas/concurrency, canary-roll back the new code path, or shed upload traffic to protect other features.
+2. **Root cause:** confirm heap allocations/retained objects and the `readAllBytes()`/base64 path.
+3. **Refactor:** stream bodies to staging/storage with byte counting, scan/validate incrementally, and avoid full in-memory buffers.
+4. **Dependency:** if the storage SDK demands a full byte array, switch to multipart/streaming upload APIs supporting retries and checksums.
+5. **Infrastructure:** size proxy temp disk, Tomcat temp disk, and memory/cgroup quotas for target concurrency.
+6. **Validation:** re-test 1/20/50 MiB, concurrent, and slow-client uploads; verify peak heap/RSS/GC/temp/5xx and user upload experience.
+7. **Long-term:** alert on active uploads/concurrency, heap/GC, and disk headroom alongside user upload success SLIs.
 
-Tăng `-Xmx` có thể dùng tạm trong một số trường hợp đã đánh giá nhưng không giải quyết bền vững nếu mỗi request mới vẫn được nhân thành nhiều bản sao không giới hạn.
+Raising `-Xmx` can buy temporary breathing room in assessed cases, yet fails sustainably while every request still duplicates entire payloads unboundedly.
 
-## 18. Mẫu kiến trúc cho upload/download lớn
+## 18. Architectural Patterns for Large Uploads/Downloads
 
-### 18.1. Đi qua Tomcat khi xử lý nghiệp vụ cần thiết
+### 18.1. Through Tomcat When Business Logic Requires It
 
 ~~~mermaid
 flowchart TD
@@ -762,72 +762,71 @@ flowchart TD
     T --> V[Validate MIME, checksum, malware policy]
     V -->|PASS| D[(Durable object storage)]
     V -->|FAIL| R[Delete / reject + audit]
-    D --> M[DB metadata commit theo business contract]
+    D --> M[DB metadata commit per business contract]
 ~~~
 
-Giải pháp này cho phép ứng dụng thực thi validation/auth/workflow tập trung, nhưng Tomcat và proxy vẫn phải nhận bytes. Tránh giữ transaction JDBC trong toàn bộ thời gian client upload hoặc scan file. Nếu scan là tác vụ async, cần giữ trạng thái `PENDING_SCAN`, quyền truy cập và durability rõ ràng.
+This keeps validation, auth, and workflows centralized in the app while Tomcat and the proxy still handle incoming bytes. Avoid holding JDBC transactions across client uploads or virus scans. If scanning runs asynchronously, track explicit `PENDING_SCAN` state, access controls, and durability.
 
-### 18.2. Tải trực tiếp tới object storage
+### 18.2. Direct-to-Object-Storage Uploads
 
-Với tệp rất lớn, một kiến trúc khác là ứng dụng Tomcat xác thực user, tạo quyền upload có thời hạn/hạn mức, rồi để client gửi data trực tiếp tới object storage phù hợp:
+For very large files, Tomcat can authenticate the user, issue a short-lived scoped upload token/URL, and let the client upload directly to object storage:
 
 ~~~mermaid
 flowchart LR
-    U[Browser] -->|1. Xin upload permission| T[Tomcat API]
+    U[Browser] -->|1. Request upload permission| T[Tomcat API]
     T -->|2. Temporary authorized upload token/URL| U
-    U -->|3. Upload bytes trực tiếp| O[(Object storage)]
+    U -->|3. Upload bytes directly| O[(Object storage)]
     O -->|4. Event / status callback| W[Validation worker]
     W -->|5. Persist approved metadata| D[(Database)]
     U -->|6. Poll/confirm status| T
 ~~~
 
-Ưu điểm là giảm luồng byte qua Tomcat và giảm nguy cơ saturate Connector/worker khi upload tệp lớn. Nhưng phải kiểm tra security của signed URL, giới hạn byte/type, multipart completion, checksum, ACL, expiry, orphan uploads, lifecycle policy và nguồn event đáng tin. Việc client upload xong **không** tự chứng minh file đã an toàn hoặc đã được ứng dụng chấp nhận.
+This keeps bulk bytes off Tomcat and prevents large uploads from saturating Connectors/workers. Still audit signed-URL security, byte/type constraints, multipart completion, checksums, ACLs, expiration, orphan uploads, lifecycle policies, and trusted event callbacks. A completed client upload **never** proves the file is safe or accepted by the app.
 
-Lựa chọn giữa hai mô hình dựa trên chi phí, quyền kiểm soát dữ liệu, bảo mật và SLO; không bắt buộc mọi hệ thống phải chuyển sang direct upload.
+Choose between the two models based on cost, data control, security, and SLOs; not every app needs direct uploads.
 
-## 19. Checklist trước khi nâng body limit trong production
+## 19. Checklist Before Raising Body Limits in Production
 
-### A. API và lớp giới hạn
+### A. APIs and Limit Layers
 
-- [ ] Đã phân loại `application/json`, raw binary và multipart, xác định parser/handler tương ứng.
-- [ ] Giới hạn body công khai ở proxy/ingress và vẫn có app-level size enforcement.
-- [ ] Hiểu `maxPostSize`, `maxSwallowSize`, `maxSavePostSize` và header/parameter/part limits **theo đúng Tomcat version**.
-- [ ] `@MultipartConfig` có `maxFileSize`, `maxRequestSize`, `fileSizeThreshold`, `location` hợp contract.
-- [ ] Raw streaming có byte counter, kể cả khi thiếu `Content-Length`.
-- [ ] Có hạn mức số parts, kích thước field, JSON depth, extracted archive size và file types phù hợp.
+- [ ] Classified `application/json`, raw binary, and multipart paths with matching parsers/handlers.
+- [ ] Enforced public body caps at proxy/ingress plus app-level size enforcement.
+- [ ] Verified `maxPostSize`, `maxSwallowSize`, `maxSavePostSize`, and header/parameter/part limits **for your exact Tomcat version**.
+- [ ] Configured `@MultipartConfig` `maxFileSize`, `maxRequestSize`, `fileSizeThreshold`, and `location` per contract.
+- [ ] Raw streams count bytes explicitly, even when `Content-Length` is absent.
+- [ ] Enforced limits on part counts, field sizes, JSON depth, extracted archive sizes, and file types.
 
-### B. Bộ nhớ, storage và concurrency
+### B. Memory, Storage, and Concurrency
 
-- [ ] Đã đo peak concurrent uploads, kích thước trung bình/tail và p95/p99 latency.
-- [ ] Không có `readAllBytes()`/`ByteArrayOutputStream`/base64 copies không cần thiết trên đường body lớn.
-- [ ] Đã lập budget heap, native/direct RSS, file descriptors và thread stacks; `-Xmx` không ăn hết cgroup memory.
-- [ ] Đã phân biệt disk storage và tmpfs; temp disk có quota, inode và janitor cleanup.
-- [ ] Upload concurrency, rate limits, per-user quotas, queue và retries có giới hạn.
-- [ ] Không giữ JDBC connection hoặc transaction xuyên thời gian client upload.
-- [ ] Có cách trả 413/429/503 phù hợp khi từ chối và thử client disconnect/retry.
+- [ ] Measured peak concurrent uploads, average/tail sizes, and p95/p99 latency.
+- [ ] Eliminated unnecessary `readAllBytes()`/`ByteArrayOutputStream`/base64 copies on large bodies.
+- [ ] Budgeted heap, native/direct RSS, file descriptors, and thread stacks; `-Xmx` leaves headroom inside cgroup memory.
+- [ ] Separated persistent disk storage from `tmpfs`; temp disks enforce quotas, inode checks, and janitor cleanup.
+- [ ] Bounded upload concurrency, rate limits, per-user quotas, queues, and retries.
+- [ ] No JDBC connections or transactions held during client uploads.
+- [ ] Verified proper `413`/`429`/`503` responses plus client disconnect/retry behavior.
 
-### C. Proxy, response và lifecycle
+### C. Proxy, Responses, and Lifecycle
 
-- [ ] Đã kiểm chứng `client_max_body_size` và `proxy_request_buffering` ở từng route.
-- [ ] Đã tính temp disk phía proxy, không chỉ Tomcat.
-- [ ] Response streaming không tạo full body in-memory và hiểu thời điểm commit.
-- [ ] SSE/streaming routes được cấu hình response buffering phù hợp.
-- [ ] Timeouts upload/read/send và TLS/backend trust được kiểm chứng.
-- [ ] File staging không phục vụ public trước validation, filename không được tin trực tiếp.
-- [ ] Temp files cleanup khi thành công, lỗi, timeout, client abort và process crash.
+- [ ] Verified `client_max_body_size` and `proxy_request_buffering` per route.
+- [ ] Sized proxy temp disk as well as Tomcat temp disk.
+- [ ] Response streaming avoids materializing full bodies in memory and accounts for commit timing.
+- [ ] SSE/streaming routes set proper response buffering policies.
+- [ ] Verified upload/read/send timeouts and TLS/backend trust boundaries.
+- [ ] Staging files never served publicly before validation; client filenames never trusted as paths.
+- [ ] Temp files cleaned up on success, errors, timeouts, client aborts, and crashes.
 
-### D. Monitoring và kiểm chứng
+### D. Monitoring and Validation
 
-- [ ] Có upload success ratio, HTTP 413/5xx, request-size distribution, latency và concurrency.
-- [ ] Có heap/GC, process RSS/native/direct, Tomcat busy threads/open connections.
-- [ ] Có proxy + Tomcat temp disk bytes, inodes, file age và disk write latency.
-- [ ] Đã thử file vượt size, rất nhiều parts nhỏ, slow client và lỗi storage.
-- [ ] Đã kiểm tra từng backend/canary trước khi tăng body cap toàn cụm.
-- [ ] Có rollback plan khi OOM, đầy đĩa hoặc request latency xấu đi.
+- [ ] Tracking upload success ratio, HTTP `413`/`5xx`, request-size distributions, latency, and concurrency.
+- [ ] Tracking heap/GC, process RSS/native/direct memory, Tomcat busy threads, and open connections.
+- [ ] Tracking proxy and Tomcat temp disk bytes, inodes, file ages, and disk write latency.
+- [ ] Tested oversized payloads, high part counts, slow clients, and storage failures.
+- [ ] Verified per-backend/canary before raising body limits cluster-wide.
+- [ ] Rollback plan ready in case of OOM, full disks, or degraded latency.
 
-## Kết luận
+## Conclusion
 
-Với Apache Tomcat, **kích thước buffer** là chi tiết của từng tầng đọc/ghi; **giới hạn body** là chính sách cho một đường request; còn **áp lực bộ nhớ** phụ thuộc chủ yếu vào dữ liệu được giữ cùng lúc, số request đồng thời, parser/object graph và vùng memory/đĩa tạm thực sự sử dụng. `maxPostSize` không tự chặn mọi raw request body, `maxSwallowSize` không phải giới hạn upload, và `fileSizeThreshold` không phải kích thước file tối đa.
+In Apache Tomcat, **buffer size** is a per-layer read/write implementation detail; **body limits** are policies on specific request paths; and **memory pressure** comes primarily from how much data is retained concurrently, concurrency levels, parser/object graphs, and actual memory or temp disk backing them. `maxPostSize` does not automatically block every raw request body, `maxSwallowSize` is not an upload cap, and `fileSizeThreshold` is not a maximum file size.
 
-Một thiết kế hiệu quả đặt giới hạn ở edge **và** application, dùng multipart configuration đúng khi phù hợp, stream dữ liệu lớn theo chunks, giới hạn concurrency, vệ sinh temporary storage và đo cả Java heap, native memory, GC, disk, Connector và SLI của người dùng. Khi một thay đổi upload làm Tomcat OOM hoặc trả lỗi, hãy tìm **buffer nào đang giữ body, trong bao lâu, và nhân với bao nhiêu request**, thay vì chỉ tăng heap, số worker hoặc mọi giới hạn một cách đồng loạt.
-
+Effective designs enforce caps at the edge **and** in the application, configure multipart cleanly where used, stream large payloads in chunks, bound concurrency, keep temp storage clean, and monitor Java heap, native memory, GC, disk, Connector metrics, and user SLIs together. When an upload change triggers Tomcat OOMs or errors, locate **which buffer holds the body, for how long, and multiplied by how many concurrent requests**—rather than blindly bumping heap, workers, or every limit at once.

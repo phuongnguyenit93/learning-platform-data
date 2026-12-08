@@ -1,107 +1,107 @@
-# Đọc, lưu, kiểm tra và khôi phục dữ liệu khi chương trình có lỗi
+# Reading, Saving, Validating, and Recovering Data When Programs Fail
 
-## 1. Bài toán: chương trình chạy đúng nhưng dữ liệu có thể mất
+## 1. Problem: Programs Run Correctly, Yet Data Can Still Be Lost
 
-Trong một chương trình đơn giản, dữ liệu thường được giữ trong biến, danh sách hoặc từ điển. Khi chương trình kết thúc, bộ nhớ tiến trình được hệ điều hành thu hồi. Muốn lần chạy sau tiếp tục công việc, ta phải **lưu trạng thái** xuống một nơi bền vững hơn, như tệp tin hoặc cơ sở dữ liệu. Công việc này gọi là **lưu trữ lâu dài** (*persistence*).
+In a simple program, data typically lives in variables, lists, or dictionaries. When the program exits, the operating system reclaims process memory. To continue work on subsequent runs, we must **save state** to a more durable medium such as a file or database. This is called **persistence**.
 
-Hãy tưởng tượng một ứng dụng nhỏ quản lý danh sách bài tập. Người học đánh dấu bài đã hoàn thành, nhấn “Lưu”, rồi đóng ứng dụng. Lần sau mở lại, họ kỳ vọng danh sách và trạng thái hoàn thành vẫn còn. Điều gì xảy ra nếu:
+Imagine a small application managing a study-task checklist. The learner marks lessons completed, clicks "Save", and closes the app. On reopening, they expect the list and completion states to remain intact. What happens if:
 
-- Ứng dụng bị tắt khi đang ghi tệp?
-- Máy hết dung lượng hoặc mất điện?
-- Người dùng tự sửa tệp, tạo JSON sai cú pháp?
-- Phiên bản chương trình mới không hiểu định dạng lưu cũ?
-- Hai tiến trình cùng cập nhật một tệp?
-- Tệp chính hỏng và bản sao dự phòng cũng không đọc được?
+- The application is killed mid-write?
+- The disk runs out of space or power fails?
+- A user edits the file manually, creating malformed JSON?
+- A newer version of the program cannot understand an older save format?
+- Two processes update the same file concurrently?
+- The primary file is corrupted and the backup is also unreadable?
 
-Để xử lý, chương trình phải có quy trình **đọc → phân tích → kiểm tra → xử lý → lưu → xác minh**, cùng với khả năng **phát hiện lỗi và khôi phục có kiểm soát**. Nội dung thực hành này thuộc chương **Thực hành nền tảng** của **COMPUTER_SCIENCE_FUNDAMENTALS**, kết nối các khái niệm biểu diễn thông tin, logic điều kiện, thuật toán, cấu trúc dữ liệu, hệ điều hành, tệp, giao dịch và độ phức tạp.
+To handle these cases, a program needs a **read → parse → validate → process → save → verify** pipeline along with **controlled error detection and recovery**. This practical topic belongs to the **Fundamentals Practice** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, connecting information representation, conditional logic, algorithms, data structures, operating systems, files, transactions, and complexity.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt dữ liệu trong RAM với dữ liệu đã được lưu bền vững và nêu những kiểu lỗi thường gặp.
-2. Đọc và ghi dữ liệu có cấu trúc, xử lý ngoại lệ có chọn lọc, không đánh đồng lỗi với tệp rỗng.
-3. Xây dựng các **bất biến dữ liệu** để kiểm tra cú pháp, kiểu, miền giá trị và quan hệ giữa các trường.
-4. Giải thích ý nghĩa của ghi tệp tạm rồi thay thế nguyên tử, đồng bộ bộ đệm, bản sao dự phòng và phục hồi.
-5. Viết một chương trình Python nhỏ có khả năng lưu, xác thực và đọc bản dự phòng khi tệp chính lỗi.
-6. Chọn giữa tệp và cơ sở dữ liệu, biết khi nào cần giao dịch và kiểm soát cập nhật đồng thời.
+1. Distinguish in-RAM data from persisted data and list common failure modes.
+2. Read and write structured data with selective exception handling, never equating errors with empty files.
+3. Formulate **data invariants** validating syntax, types, domains, and cross-field relationships.
+4. Explain temporary-file writing with atomic replacement, buffer flushing, backups, and recovery.
+5. Write a small Python program capable of saving, validating, and falling back to a backup when the primary file fails.
+6. Choose between files and databases, recognizing when transactions and concurrency control are needed.
 
-## 2. Phân loại lỗi trước khi xử lý
+## 2. Classifying Errors Before Handling Them
 
-Không phải mọi lỗi đều nên dẫn đến cùng một cách xử lý. Nếu ứng dụng gặp dữ liệu không hợp lệ mà âm thầm tạo tệp mới, dữ liệu gốc có thể bị ghi đè và mất luôn cơ hội phục hồi.
+Not all errors should lead to the same response. If an app encounters invalid data and silently creates a blank file, original data can be overwritten, destroying any chance of recovery.
 
-| Tình huống | Ví dụ | Cách phản ứng nên cân nhắc |
+| Scenario | Example | Recommended Response |
 | --- | --- | --- |
-| **Không tìm thấy tệp** | Cài ứng dụng lần đầu, chưa từng lưu | Chỉ tạo trạng thái mặc định khi chắc chắn đây là khởi tạo mới |
-| **Không có quyền truy cập** | Thư mục chỉ đọc; quyền hệ điều hành bị hạn chế | Báo lỗi, giữ trạng thái đang làm, không tuyên bố đã lưu |
-| **Lỗi I/O** | Ổ đĩa lỗi, thiết bị ngắt kết nối | Dừng thao tác ghi và cho phép thử lại an toàn |
-| **Dữ liệu không giải mã được** | Tệp không phải UTF-8 như đã quy định | Không thay thế bằng nội dung rỗng; kiểm tra bản dự phòng |
-| **Lỗi cú pháp** | Thiếu dấu ngoặc trong JSON | Báo vị trí lỗi và tìm phiên bản hợp lệ |
-| **Lỗi cấu trúc/ngữ nghĩa** | Mã bài trùng; điểm âm; <code>next_id</code> không hợp lệ | Từ chối dùng dữ liệu hoặc chuyển sang công cụ sửa được kiểm soát |
-| **Không tương thích phiên bản** | Chương trình chỉ hiểu phiên bản 1 nhưng tệp ghi phiên bản 3 | Không cố ép tệp sang kiểu cũ; dùng quy trình nâng cấp |
-| **Dữ liệu bị thay đổi ngoài dự kiến** | Nội dung tệp đổi một vài byte | Kiểm tra mã băm nếu có, điều tra và tìm bản hợp lệ |
-| **Lỗi đồng thời** | Hai tiến trình cùng lưu từ dữ liệu cũ | Dùng khóa hoặc giao dịch, kiểm tra phiên bản để tránh mất cập nhật |
+| **File not found** | App launched for the first time, never saved yet | Create default state only when confident this is a fresh initialization |
+| **Permission denied** | Read-only directory; OS permission restrictions | Report error, preserve in-progress state, never claim saved |
+| **I/O error** | Failing drive, disconnected storage device | Abort write and allow safe retry |
+| **Undecodable bytes** | File is not valid UTF-8 as specified | Do not replace with empty content; inspect backup |
+| **Syntax error** | Missing bracket in JSON | Report error location and look for a valid version |
+| **Structural/semantic error** | Duplicate lesson IDs; negative values; invalid <code>next_id</code> | Reject data or hand off to a controlled repair tool |
+| **Version incompatibility** | Program understands version 1 but file is version 3 | Do not force-fit to old format; run an upgrade workflow |
+| **Unexpected data modification** | File bytes altered unexpectedly | Verify hash checksum if present, investigate, seek valid copy |
+| **Concurrency conflict** | Two processes save based on stale reads | Use locking or transactions, check versions to prevent lost updates |
 
-Ba nguyên tắc nền tảng:
+Three foundational principles:
 
-- **Phát hiện sớm:** kiểm tra dữ liệu khi nó đi qua ranh giới từ tệp hoặc hệ thống ngoài vào chương trình.
-- **Thất bại có kiểm soát:** thông báo lỗi đủ rõ, không giấu ngoại lệ quan trọng, không ghi đè dữ liệu nghi hỏng.
-- **Bảo toàn bằng chứng:** trước khi phục hồi, giữ lại bản tệp lỗi nếu có thể để chẩn đoán hoặc thử cách cứu dữ liệu khác.
+- **Detect early:** validate data as it crosses the boundary from files or external systems into the program.
+- **Fail cleanly:** report clear errors, never swallow critical exceptions, never overwrite suspect data.
+- **Preserve evidence:** before recovering, keep damaged files intact when possible for diagnosis or alternative recovery.
 
-## 3. Biểu diễn trạng thái bằng cấu trúc dữ liệu và JSON
+## 3. Representing State with Data Structures and JSON
 
-Ta dùng ví dụ danh sách bài cần học:
+Consider a study-lesson checklist example:
 
 ~~~json
 {
   "next_id": 4,
   "items": [
-    {"id": 1, "title": "Ôn logic Boolean", "done": true},
-    {"id": 2, "title": "Thực hành stack", "done": false},
-    {"id": 3, "title": "Tìm hiểu mạng máy tính", "done": false}
+    {"id": 1, "title": "Review Boolean logic", "done": true},
+    {"id": 2, "title": "Practice stacks", "done": false},
+    {"id": 3, "title": "Explore computer networks", "done": false}
   ]
 }
 ~~~
 
-Trong bộ nhớ Python, dữ liệu này có thể là một <code>dict</code> chứa một số nguyên và một <code>list</code> các <code>dict</code>. Khi lưu, chương trình **tuần tự hóa** (*serialize*) sang JSON và mã hóa chuỗi thành byte UTF-8. Khi đọc, chương trình thực hiện chuỗi thao tác ngược:
+In Python memory, this may be a <code>dict</code> holding an integer and a <code>list</code> of <code>dict</code>s. On save, the program **serializes** to JSON and encodes text into UTF-8 bytes. On load, it performs the reverse pipeline:
 
 ~~~mermaid
 flowchart LR
-    A["Đối tượng Python"] --> B["JSON serialization"]
-    B --> C["Mã hóa UTF-8"]
-    C --> D["Byte trong tệp"]
-    D --> E["Giải mã UTF-8"]
+    A["Python objects"] --> B["JSON serialization"]
+    B --> C["UTF-8 encoding"]
+    C --> D["Bytes in file"]
+    D --> E["UTF-8 decoding"]
     E --> F["JSON parsing"]
-    F --> G["Kiểm tra cấu trúc / bất biến"]
-    G --> H["Dữ liệu được phép sử dụng"]
+    F --> G["Structure / invariant validation"]
+    G --> H["Data cleared for use"]
 ~~~
 
-Không nên nhầm các bước:
+Do not confuse these distinct stages:
 
-- **Tệp tồn tại:** chỉ chứng minh có đường dẫn hoặc đối tượng tệp.
-- **Tệp đọc được:** chỉ chứng minh hệ điều hành trả về byte.
-- **Tệp parse được:** chỉ chứng minh cú pháp JSON hợp lệ.
-- **Dữ liệu hợp lệ:** còn phải đúng kiểu, giá trị và quan hệ nghiệp vụ.
-- **Dữ liệu đáng tin:** có thể cần kiểm tra nguồn, quyền, tính toàn vẹn hoặc chữ ký.
+- **File exists:** proves only that a path or filesystem entry exists.
+- **File readable:** proves only that the OS returned bytes.
+- **File parseable:** proves only valid JSON syntax.
+- **Data valid:** must also satisfy types, bounds, and business rules.
+- **Data trustworthy:** may require checking source, permissions, integrity, or signatures.
 
-Ví dụ <code>{"next_id": -2, "items": []}</code> là JSON đúng cú pháp nhưng sai quy tắc cấp mã. Một đoạn JSON chứa đối tượng bài học trùng <code>id</code> cũng không phù hợp dù có thể đọc bình thường.
+For example, <code>{"next_id": -2, "items": []}</code> is syntactically valid JSON yet violates ID-issuance rules. JSON containing two lessons with the same <code>id</code> is likewise invalid even though it parses cleanly.
 
-### 3.1. Tự xác định bất biến dữ liệu
+### 3.1. Defining Data Invariants
 
-Đối với cấu trúc trên, ta đặt các quy tắc:
+For the structure above, define these rules:
 
-1. Đối tượng gốc có đúng hai trường <code>next_id</code> và <code>items</code>.
-2. <code>next_id</code> là số nguyên dương, lớn hơn mọi <code>id</code> hiện có.
-3. <code>items</code> là danh sách; mỗi phần tử có đúng các trường <code>id</code>, <code>title</code> và <code>done</code>.
-4. <code>id</code> là số nguyên dương và **không trùng** trong danh sách.
-5. <code>title</code> là chuỗi có nội dung, dài tối đa 200 ký tự.
-6. <code>done</code> là giá trị Boolean thực sự (<code>true/false</code>).
+1. Root object has exactly two fields: <code>next_id</code> and <code>items</code>.
+2. <code>next_id</code> is a positive integer greater than every existing <code>id</code>.
+3. <code>items</code> is a list; each entry has exactly the fields <code>id</code>, <code>title</code>, and <code>done</code>.
+4. <code>id</code> is a positive integer and **unique** in the list.
+5. <code>title</code> is a non-empty string up to 200 characters.
+6. <code>done</code> is a true Boolean value (<code>true/false</code>).
 
-Một thuật toán kiểm tra sẽ trả về **đạt** hoặc **không đạt** cùng lý do. Dùng tập hợp (*set*) để phát hiện <code>id</code> trùng giúp chi phí trung bình theo số mục gần <code>O(n)</code> thay vì so sánh mọi cặp mục <code>O(n²)</code>.
+A validation algorithm returns **pass** or **fail** with a reason. Using a <code>set</code> to detect duplicate <code>id</code>s keeps average time complexity near <code>O(n)</code> in item count instead of pairwise <code>O(n²)</code> comparisons.
 
-### 3.2. Ghi số phiên bản định dạng
+### 3.2. Recording a Format Version
 
-Khi ứng dụng phát triển, định dạng lưu có thể thay đổi. Vì vậy, thay vì lưu trực tiếp đối tượng trên, ta có thể thêm một **phong bì dữ liệu** (*envelope*):
+As an app evolves, save formats may change. Rather than saving the raw object directly, wrap it in a **data envelope**:
 
 ~~~json
 {
@@ -109,62 +109,62 @@ Khi ứng dụng phát triển, định dạng lưu có thể thay đổi. Vì v
   "payload": {
     "next_id": 4,
     "items": [
-      {"id": 1, "title": "Ôn logic Boolean", "done": true},
-      {"id": 2, "title": "Thực hành stack", "done": false},
-      {"id": 3, "title": "Tìm hiểu mạng máy tính", "done": false}
+      {"id": 1, "title": "Review Boolean logic", "done": true},
+      {"id": 2, "title": "Practice stacks", "done": false},
+      {"id": 3, "title": "Explore computer networks", "done": false}
     ]
   },
-  "sha256": "giá trị mã băm SHA-256 64 ký tự hex được chương trình tính"
+  "sha256": "64-hex-character SHA-256 hash computed by the program"
 }
 ~~~
 
-Đây là **minh họa cấu trúc**: chuỗi giải thích trong trường <code>sha256</code> không phải mã băm thật nên ví dụ này chưa vượt qua bước kiểm tra checksum. Đoạn mã ở phần sau sẽ tự tính giá trị hợp lệ.
+This is a **structural illustration**: the explanatory string in <code>sha256</code> is not a real hash so this snippet would fail checksum validation. Code in the next section computes valid digests.
 
-Trường <code>format_version</code> cho phép xác định quy tắc đọc thích hợp. Nếu gặp phiên bản không hỗ trợ, chương trình cần dừng hoặc chuyển qua một **hàm di chuyển dữ liệu (migration)** đã được kiểm thử. Không nên tự bỏ trường lạ rồi giả định nội dung tương thích.
+<code>format_version</code> determines the appropriate reader rules. If an unsupported version is encountered, stop or route through a tested **migration function**. Never silently drop unfamiliar fields and assume compatibility.
 
-## 4. Vì sao ghi trực tiếp có thể làm hỏng tệp?
+## 4. Why Direct Overwriting Can Corrupt Files
 
-Giả sử chương trình thực hiện:
+Suppose a program executes:
 
 ~~~python
-# Phản ví dụ: mở "w" thường làm cắt ngắn nội dung cũ ngay lúc mở.
+# Anti-pattern: opening with "w" truncates old contents immediately.
 with open("lessons.json", "w", encoding="utf-8") as output:
     output.write(large_json_text)
 ~~~
 
-Nếu tiến trình kết thúc bất ngờ sau khi tệp đã bị cắt ngắn nhưng chưa ghi xong, ta có thể chỉ còn **một phần JSON**. Chương trình lần sau sẽ không đọc được, trong khi bản cũ đã bị phá hủy.
+If the process terminates unexpectedly after truncating the file but before finishing writes, only **partial JSON** remains. Subsequent runs fail to read it, while the prior copy has been destroyed.
 
-Một cách tốt hơn cho **một tệp độc lập** là:
+A safer approach for **a single standalone file** is:
 
-1. Tạo tệp tạm **cùng thư mục/hệ thống tệp** với tệp đích.
-2. Ghi toàn bộ byte mới vào tệp tạm.
-3. Gọi <code>flush()</code> và <code>os.fsync()</code> để yêu cầu đẩy dữ liệu tệp xuống tầng lưu trữ phù hợp.
-4. Dùng <code>os.replace()</code> để thay tên tệp đích bằng tệp tạm.
-5. Dọn tệp tạm khi có lỗi; nếu cần độ bền cao sau mất điện, xem xét thêm việc đồng bộ thư mục hoặc khả năng giao dịch của hệ lưu trữ.
+1. Create a temporary file **in the same directory/filesystem** as the target file.
+2. Write all new bytes to the temporary file.
+3. Call <code>flush()</code> and <code>os.fsync()</code> to request flushing file data down to the storage layer appropriately.
+4. Use <code>os.replace()</code> to replace the target file with the temporary file.
+5. Clean up the temporary file on error; if strong power-loss durability is required, also consider directory syncing or transactional storage guarantees.
 
 ~~~mermaid
 flowchart TD
-    A["Tạo dữ liệu mới trong RAM"] --> B["Kiểm tra bất biến"]
-    B --> C["Tạo tệp tạm cùng thư mục"]
-    C --> D["Ghi đủ byte; flush/fsync"]
-    D --> E["Thay thế tệp đích bằng os.replace"]
-    E --> F["Kết thúc lưu / kiểm tra lỗi"]
+    A["Build new data in RAM"] --> B["Validate invariants"]
+    B --> C["Create temp file in same directory"]
+    C --> D["Write all bytes; flush/fsync"]
+    D --> E["Replace target with os.replace"]
+    E --> F["Finish save / check errors"]
 ~~~
 
-Phương pháp này thường được gọi là **atomic replace**. Trong điều kiện hệ thống tệp hỗ trợ và tệp tạm nằm cùng hệ thống tệp với tệp đích, thao tác đổi tên có tính nguyên tử ở mức quan sát tên tệp: chương trình đọc thường thấy **phiên bản cũ hoặc mới**, thay vì một phiên bản được viết dở.
+This pattern is commonly called **atomic replace**. Where supported by the filesystem and when temp and target reside on the same filesystem, renaming is atomic at the filename-lookup level: readers observe either **the old version or the new version**, never a half-written file.
 
-**Phải phân biệt hai thuộc tính:**
+**Distinguish two properties:**
 
-- **Atomicity (tính nguyên tử):** người đọc không nhìn thấy nửa thao tác thay thế trong điều kiện được bảo đảm.
-- **Durability (tính bền vững):** sau khi chương trình báo thành công, dữ liệu có tồn tại được qua mất điện hoặc lỗi hệ thống không?
+- **Atomicity:** readers never observe a half-completed replacement under guaranteed conditions.
+- **Durability:** once the program reports success, does data survive power loss or system crashes?
 
-<code>os.replace()</code> và <code>fsync</code> cải thiện độ an toàn nhưng không tạo bảo đảm tuyệt đối trên mọi hệ điều hành, hệ thống tệp, thiết bị lưu trữ hoặc ổ mạng. Đặc biệt, việc ghi tệp và cập nhật mục thư mục có thể đòi các cơ chế đồng bộ khác nhau. Nếu ứng dụng yêu cầu tính bền vững mạnh, phải kiểm chứng cam kết của nền tảng hoặc dùng cơ sở dữ liệu có giao dịch.
+<code>os.replace()</code> and <code>fsync</code> improve safety yet do not provide absolute guarantees across all operating systems, filesystems, storage hardware, or network drives. Specifically, file writes and directory entry updates may need separate sync mechanisms. When strong durability is required, verify platform guarantees or use a transactional database.
 
-## 5. Chương trình mẫu Python: đọc, kiểm tra, lưu và fallback
+## 5. Sample Python Program: Reading, Validating, Saving, and Fallback
 
-Đoạn mã dưới đây được thiết kế cho **một ứng dụng nhỏ chạy một tiến trình**, dùng Python 3.10+ và thư viện chuẩn. Tệp chính là <code>lessons.json</code>, bản dự phòng là <code>lessons.json.bak</code>. Mã minh họa đầy đủ các thao tác chính; không giả định có hệ thống nhiều người ghi đồng thời.
+The code below targets a **single-process local application** using Python 3.10+ and the standard library. The primary file is <code>lessons.json</code> and the backup is <code>lessons.json.bak</code>. The code demonstrates core operations without assuming concurrent multi-writer access.
 
-### 5.1. Kiểm tra trạng thái và mã hóa
+### 5.1. State Validation and Encoding
 
 ~~~python
 from __future__ import annotations
@@ -188,39 +188,39 @@ def empty_state() -> dict[str, Any]:
 
 
 def validate_state(state: Any) -> None:
-    """Ném ValueError nếu trạng thái vi phạm bất biến."""
+    """Raise ValueError if state violates any invariant."""
     if type(state) is not dict or set(state) != {"next_id", "items"}:
-        raise ValueError("Cấu trúc trạng thái không hợp lệ")
+        raise ValueError("Invalid state structure")
 
     next_id, items = state["next_id"], state["items"]
     if type(next_id) is not int or next_id < 1:
-        raise ValueError("next_id phải là số nguyên dương")
+        raise ValueError("next_id must be a positive integer")
     if type(items) is not list:
-        raise ValueError("items phải là danh sách")
+        raise ValueError("items must be a list")
 
     seen_ids: set[int] = set()
     for index, item in enumerate(items):
         if type(item) is not dict or set(item) != {"id", "title", "done"}:
-            raise ValueError(f"Mục {index}: sai cấu trúc")
+            raise ValueError(f"Item {index}: invalid structure")
         item_id = item["id"]
         title = item["title"]
         done = item["done"]
         if type(item_id) is not int or item_id < 1:
-            raise ValueError(f"Mục {index}: id phải là số nguyên dương")
+            raise ValueError(f"Item {index}: id must be a positive integer")
         if item_id in seen_ids:
-            raise ValueError(f"ID trùng: {item_id}")
+            raise ValueError(f"Duplicate ID: {item_id}")
         seen_ids.add(item_id)
         if type(title) is not str or not 1 <= len(title.strip()) <= 200:
-            raise ValueError(f"Mục {index}: tiêu đề không hợp lệ")
+            raise ValueError(f"Item {index}: invalid title")
         if type(done) is not bool:
-            raise ValueError(f"Mục {index}: done phải là Boolean")
+            raise ValueError(f"Item {index}: done must be Boolean")
 
     if seen_ids and next_id <= max(seen_ids):
-        raise ValueError("next_id phải lớn hơn mọi id đang có")
+        raise ValueError("next_id must exceed every existing id")
 
 
 def canonical_payload_bytes(payload: dict[str, Any]) -> bytes:
-    # Chuẩn hóa thứ tự khóa và dấu phân cách để tạo checksum ổn định.
+    # Normalize key order and separators for deterministic checksums.
     return json.dumps(
         payload,
         ensure_ascii=False,
@@ -246,42 +246,42 @@ def encode_store(state: dict[str, Any]) -> bytes:
 
 def decode_store(raw: bytes) -> dict[str, Any]:
     if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("Tệp vượt kích thước giới hạn")
+        raise ValueError("File exceeds size limit")
     try:
         envelope = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError("Tệp không phải JSON UTF-8 hợp lệ") from exc
+        raise ValueError("File is not valid UTF-8 JSON") from exc
 
     if type(envelope) is not dict or set(envelope) != {
         "format_version", "payload", "sha256"
     }:
-        raise ValueError("Sai định dạng phong bì dữ liệu")
+        raise ValueError("Invalid data envelope format")
     if type(envelope["format_version"]) is not int:
-        raise ValueError("Phiên bản định dạng phải là số nguyên")
+        raise ValueError("Format version must be an integer")
     if envelope["format_version"] != FORMAT_VERSION:
-        raise ValueError("Phiên bản tệp chưa được hỗ trợ")
+        raise ValueError("Unsupported file version")
 
     state = envelope["payload"]
     validate_state(state)
     stored_digest = envelope["sha256"]
     if type(stored_digest) is not str:
-        raise ValueError("Checksum sai kiểu")
+        raise ValueError("Checksum has wrong type")
 
     expected_digest = hashlib.sha256(canonical_payload_bytes(state)).hexdigest()
     if not hmac.compare_digest(stored_digest, expected_digest):
-        raise ValueError("Checksum không khớp")
+        raise ValueError("Checksum mismatch")
     return state
 ~~~
 
-**Giải thích các lựa chọn:**
+**Design rationale:**
 
-- Dùng <code>type(x) is int</code> để không nhận nhầm <code>True</code>/<code>False</code> là mã số vì <code>bool</code> kế thừa <code>int</code> trong Python.
-- Dùng <code>set</code> để kiểm tra ID trùng. Với cấu trúc hiện tại, thời gian kiểm tra chủ yếu gần <code>O(n)</code>, còn bộ nhớ bổ sung là <code>O(n)</code>.
-- Giới hạn dung lượng tệp trước khi parse để giảm rủi ro sử dụng tài nguyên quá mức. Đây chưa phải hệ thống giới hạn tài nguyên hoàn chỉnh cho mọi dữ liệu đầu vào.
-- Mã băm **SHA-256** ở đây dùng để phát hiện dữ liệu thay đổi không khớp với checksum đã lưu. Nếu ai đó có thể sửa cả <code>payload</code> và checksum, họ vẫn tạo được một tệp “hợp lệ”. SHA-256 đơn lẻ **không xác thực danh tính người ghi**; muốn chống giả mạo cần cơ chế như MAC có khóa bí mật, chữ ký số hoặc kiểm soát quyền.
-- Dữ liệu vượt qua <code>validate_state</code> và checksum vẫn có thể sai về ý nghĩa thực tế, chẳng hạn một tiêu đề do người nhập viết sai kiến thức.
+- Using <code>type(x) is int</code> prevents mistaking <code>True</code>/<code>False</code> for integer IDs since <code>bool</code> subclasses <code>int</code> in Python.
+- Using a <code>set</code> checks duplicate IDs in roughly <code>O(n)</code> average time and <code>O(n)</code> auxiliary space.
+- Capping file size before parsing limits excessive resource consumption. This alone is not a complete resource-limiting system for arbitrary inputs.
+- **SHA-256** here detects data changes inconsistent with the stored checksum. Anyone able to modify both <code>payload</code> and checksum could still craft a "valid" file. Standalone SHA-256 **does not authenticate the writer**; tamper resistance requires secret-key MACs, digital signatures, or access controls.
+- Data passing <code>validate_state</code> and checksum verification may still be semantically wrong, such as a user-entered title containing factual mistakes.
 
-### 5.2. Ghi tệp tạm và thay thế
+### 5.2. Temporary-File Writing and Replacement
 
 ~~~python
 def backup_path(path: Path) -> Path:
@@ -289,7 +289,7 @@ def backup_path(path: Path) -> Path:
 
 
 def atomic_write(path: Path, content: bytes) -> None:
-    """Ghi tệp tạm ở cùng thư mục, rồi thay thế đích."""
+    """Write a temp file in the same directory, then replace target."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
@@ -302,40 +302,40 @@ def atomic_write(path: Path, content: bytes) -> None:
             os.fsync(stream.fileno())
         os.replace(tmp_path, path)
     finally:
-        # Sau replace thành công, đường dẫn tạm không còn tồn tại.
+        # After successful replace, temp path no longer exists.
         tmp_path.unlink(missing_ok=True)
 
 
 def read_verified(path: Path) -> dict[str, Any]:
-    """Đọc và xác thực một tệp; không sửa tệp khi đọc thất bại."""
+    """Read and verify a file; do not alter file on read failure."""
     with path.open("rb") as stream:
         raw = stream.read(MAX_FILE_BYTES + 1)
     return decode_store(raw)
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
-    """Bảo toàn bản trước nếu hợp lệ, rồi ghi bản mới."""
-    content = encode_store(state)  # Không ghi gì nếu dữ liệu mới sai.
+    """Preserve prior valid copy as backup, then write new state."""
+    content = encode_store(state)  # Write nothing if new data is invalid.
     backup = backup_path(path)
 
     if path.exists():
-        # Không ghi đè primary bị lỗi và không thay backup tốt bằng dữ liệu hỏng.
+        # Do not overwrite a broken primary or replace a good backup with bad data.
         read_verified(path)
         old_content = path.read_bytes()
         atomic_write(backup, old_content)
     elif backup.exists():
-        # Có backup nhưng thiếu primary: cần xem xét tình trạng trước khi ghi.
-        raise RuntimeError("Thiếu tệp chính nhưng có bản dự phòng")
+        # Backup exists without primary: inspect state before overwriting.
+        raise RuntimeError("Primary file missing while backup exists")
 
     atomic_write(path, content)
 
 
 def load_state(path: Path) -> tuple[dict[str, Any], str]:
-    """Ưu tiên primary; dùng backup hợp lệ khi primary lỗi."""
+    """Prefer primary; fall back to valid backup if primary fails."""
     backup = backup_path(path)
 
     if not path.exists() and not backup.exists():
-        return empty_state(), "NEW"  # Chỉ phù hợp nếu thực sự là lần đầu.
+        return empty_state(), "NEW"  # Appropriate only for genuine first run.
 
     errors: list[str] = []
     for candidate in (path, backup):
@@ -345,46 +345,46 @@ def load_state(path: Path) -> tuple[dict[str, Any], str]:
             errors.append(f"{candidate}: {type(exc).__name__}: {exc}")
 
     raise RuntimeError(
-        "Không có bản dữ liệu hợp lệ. "
-        "Giữ nguyên các tệp để điều tra: " + " | ".join(errors)
+        "No valid data copy found. "
+        "Preserving files for investigation: " + " | ".join(errors)
     )
 
 
 if __name__ == "__main__":
     state, source = load_state(STORE)
-    print("Nguồn dữ liệu:", source)
+    print("Data source:", source)
 
-    # Minh họa thêm một mục mới và lưu.
+    # Illustrate adding a new item and saving.
     state["items"].append({
         "id": state["next_id"],
-        "title": "Ôn thuật toán tìm kiếm",
+        "title": "Review search algorithms",
         "done": False,
     })
     state["next_id"] += 1
 
-    # Nếu đang đọc từ backup, cần phục hồi có kiểm soát trước khi lưu.
+    # If loaded from backup, perform controlled recovery before saving.
     if source not in ("NEW", str(STORE)):
-        print("Đã đọc bản dự phòng; dừng trước khi ghi tệp chính.")
+        print("Loaded from backup; stopping before writing primary file.")
     else:
         save_state(STORE, state)
-        print("Đã lưu. Kiểm tra lại:", read_verified(STORE))
+        print("Saved. Re-verified:", read_verified(STORE))
 ~~~
 
-### 5.3. Điểm cần hiểu khi chạy ví dụ
+### 5.3. Understanding Behavior When Running the Example
 
-**Lần đầu chạy:** chưa có cả hai tệp; chương trình tạo trạng thái trong RAM, thêm mục mới và lưu <code>lessons.json</code>.
+**First run:** neither file exists; the program builds state in RAM, appends a new item, and writes <code>lessons.json</code>.
 
-**Lần sau chạy:** đọc tệp đã lưu và kiểm tra. Trước khi thay thế tệp chính, chương trình lưu **bản chính cũ đã được kiểm tra hợp lệ** sang <code>lessons.json.bak</code>. Như vậy, nếu bản mới có sự cố, có thể còn một phiên bản trước để khôi phục.
+**Subsequent runs:** loads and verifies the saved file. Before replacing the primary file, it saves **the verified prior primary copy** to <code>lessons.json.bak</code>. Thus if the new save encounters trouble, a prior version remains for recovery.
 
-**Tệp chính bị hỏng:** <code>load_state</code> cố đọc bản dự phòng. Nếu backup hợp lệ, chương trình vẫn có thể hiển thị dữ liệu từ đó; ví dụ **chủ động không lưu tiếp** để không ghi đè sự cố khi người dùng chưa kiểm tra.
+**Primary file corrupted:** <code>load_state</code> attempts to read the backup. If the backup is valid, the program can still surface data from it; the example **deliberately refrains from saving** to avoid overwriting evidence before the user inspects it.
 
-**Cả hai tệp hỏng:** hàm ném <code>RuntimeError</code>, giữ nguyên cả hai tệp. Đây là tình huống phải thông báo rõ và có thể cần người hỗ trợ. Không thay hai tệp bằng trạng thái rỗng.
+**Both files corrupted:** raises <code>RuntimeError</code> and leaves both files untouched. This situation must be reported clearly and may require human intervention. Never replace both files with empty state.
 
-**Giới hạn cần biết:** đoạn mã dành cho một tiến trình ghi, không có khóa liên tiến trình, không đảm bảo giao dịch nguyên tử trên **cả hai tệp** primary/backup, và không bảo đảm tính bền vững tuyệt đối qua sự cố nguồn điện trên mọi hệ thống tệp. Khi cần nhiều người ghi, nên dùng cơ sở dữ liệu hoặc thiết kế đồng bộ chuyên dụng.
+**Known limitations:** this snippet assumes a single writer process, has no inter-process locks, does not guarantee atomic transactions across **both** primary and backup files together, and cannot guarantee absolute power-loss durability across all filesystems. For concurrent writers, use a database or dedicated synchronization design.
 
-### 5.4. Khôi phục chủ động từ bản dự phòng
+### 5.4. Active Recovery from Backup
 
-**Đọc fallback** chỉ giúp lấy dữ liệu từ bản dự phòng trong bộ nhớ; nó chưa sửa tệp chính. Nếu đã đánh giá bản dự phòng hợp lệ và chấp nhận mất các cập nhật sau thời điểm tạo backup, có thể triển khai thao tác phục hồi riêng:
+**Fallback reading** only loads backup data into memory; it does not repair the primary file. Once the backup is verified and losing edits made after the backup was created is acceptable, a dedicated recovery operation can be run:
 
 ~~~python
 import shutil
@@ -393,11 +393,11 @@ import uuid
 
 def restore_from_backup(path: Path) -> Path | None:
     """
-    Phục hồi chỉ khi người vận hành/người dùng đã xác nhận.
-    Trả lại đường dẫn lưu bản primary cũ, nếu có.
+    Restore only after operator/user confirmation.
+    Returns path holding the old primary copy, if any.
     """
     backup = backup_path(path)
-    read_verified(backup)  # Nếu backup sai, dừng trước khi đụng primary.
+    read_verified(backup)  # If backup is invalid, abort before touching primary.
     recovered_content = backup.read_bytes()
 
     damaged_copy = None
@@ -405,34 +405,34 @@ def restore_from_backup(path: Path) -> Path | None:
         damaged_copy = path.with_name(
             f"{path.name}.before-restore.{uuid.uuid4().hex}"
         )
-        shutil.copy2(path, damaged_copy)  # Lưu dấu vết tệp trước phục hồi.
+        shutil.copy2(path, damaged_copy)  # Preserve trace of file before restore.
 
     atomic_write(path, recovered_content)
-    read_verified(path)  # Xác minh nội dung vừa phục hồi.
+    read_verified(path)  # Verify restored content.
     return damaged_copy
 
 
-# Chỉ gọi khi đã kiểm tra nguồn khôi phục và chấp nhận phiên bản backup:
+# Call only after checking recovery source and accepting the backup version:
 # old_file = restore_from_backup(STORE)
 ~~~
 
-Lưu ý, trong kịch bản thực tế cần xác nhận **backup là phiên bản mong muốn**, người thực hiện có quyền phục hồi và dữ liệu bị mất giữa bản sao với bản mới có thể chấp nhận. <code>shutil.copy2</code> lưu bản tệp cũ nhưng thao tác sao chép này không phải giao dịch nguyên tử. Bản phục hồi cũng cần được kiểm tra lại sau ghi.
+Note that in real scenarios you should confirm **the backup is the desired version**, the operator has restore permissions, and any gap between backup and latest edits is acceptable. <code>shutil.copy2</code> preserves a copy of the old file, though this copy step is not an atomic transaction. The restored file is re-verified after writing.
 
-## 6. Xử lý ngoại lệ đúng mức và tránh mất dữ liệu
+## 6. Appropriate Exception Handling to Prevent Data Loss
 
-Python có nhiều loại ngoại lệ khác nhau. Ví dụ:
+Python distinguishes specific exception types:
 
-- <code>FileNotFoundError</code>: không có đường dẫn tệp cần đọc.
-- <code>PermissionError</code>: hệ điều hành từ chối quyền truy cập.
-- <code>OSError</code>: lỗi I/O hoặc hệ thống khác.
-- <code>UnicodeDecodeError</code>: byte không giải mã đúng theo encoding yêu cầu.
-- <code>json.JSONDecodeError</code>: nội dung không phải JSON hợp lệ.
-- <code>ValueError</code>: nội dung không vượt qua kiểm tra nghiệp vụ do chương trình đặt ra.
+- <code>FileNotFoundError</code>: target file path does not exist.
+- <code>PermissionError</code>: OS denies access rights.
+- <code>OSError</code>: other I/O or system errors.
+- <code>UnicodeDecodeError</code>: bytes fail decoding under the expected encoding.
+- <code>json.JSONDecodeError</code>: content is not valid JSON.
+- <code>ValueError</code>: content violates program-defined business validation.
 
-Không nên viết:
+Never write:
 
 ~~~python
-# Phản ví dụ: dữ liệu hỏng bị đối xử như chưa từng có dữ liệu.
+# Anti-pattern: corrupted data treated as never having existed.
 try:
     state = read_verified(STORE)
 except Exception:
@@ -440,125 +440,125 @@ except Exception:
     save_state(STORE, state)
 ~~~
 
-Vấn đề là <code>except Exception</code> quá rộng và khiến lỗi có thể gây mất dữ liệu bị nuốt mất. Ngoài ra, việc lưu ngay sau lỗi có thể ghi đè tệp cũ hoặc phá bản dự phòng hợp lệ.
+The flaw is that <code>except Exception</code> is too broad and swallows errors that risk data loss. Writing immediately after an error can overwrite the primary file or destroy a good backup.
 
-Một thiết kế tốt hơn nên:
+A better design should:
 
-1. Phân biệt **khởi tạo mới** và **mất tệp bất thường** bằng ngữ cảnh vận hành.
-2. Chỉ bắt các ngoại lệ mà nhánh xử lý có thể giải quyết có ý nghĩa.
-3. Báo lỗi cho người dùng bằng thông tin dễ hiểu, đồng thời lưu thông tin kỹ thuật phù hợp vào log.
-4. Không tuyên bố đã lưu thành công khi hàm ghi gặp ngoại lệ.
-5. Cho phép người dùng thử lại, chọn bản khôi phục hoặc xuất dữ liệu đang còn trong RAM khi phù hợp.
+1. Distinguish **fresh initialization** from **unexpected missing file** via operational context.
+2. Catch only exceptions that the handler can meaningfully resolve.
+3. Show users clear messages while logging appropriate technical details.
+4. Never report save success when writing raises an exception.
+5. Let users retry, pick a recovery copy, or export in-RAM data when appropriate.
 
-### 6.1. Không che nguyên nhân gốc
+### 6.1. Preserving the Root Cause
 
 ~~~python
 try:
     state, source = load_state(STORE)
 except RuntimeError as exc:
-    print("Không thể mở dữ liệu an toàn.")
-    print("Chi tiết chẩn đoán:", exc)
-    # Dừng hoặc chuyển sang giao diện khôi phục, tránh tự ghi đè.
+    print("Could not safely open data.")
+    print("Diagnostic details:", exc)
+    # Halt or enter recovery UI; avoid auto-overwriting.
 ~~~
 
-Đối với ứng dụng có người dùng thực, chi tiết lỗi trong log có thể chứa tên tệp, định danh hoặc đường dẫn nhạy cảm; cần giới hạn và loại bỏ thông tin không cần thiết trước khi hiển thị công khai.
+In real user-facing applications, logged error details may contain sensitive paths, identifiers, or usernames; sanitize and strip unnecessary internal details before displaying publicly.
 
-## 7. Kịch bản lỗi theo thời điểm ghi
+## 7. Failure Scenarios by Write Timing
 
-Giả sử tệp chính đang chứa phiên bản **A**, chuẩn bị ghi phiên bản **B**. Bảng sau xem xét từng điểm mà tiến trình có thể dừng:
+Suppose the primary file currently holds version **A**, and we are saving version **B**. The table examines every point where the process might stop:
 
-| Thời điểm xảy ra lỗi | Điều thường còn lại | Cách xử lý |
+| Failure Point | What Typically Remains | Handling Strategy |
 | --- | --- | --- |
-| Trước khi tạo tệp tạm | Tệp chính A nguyên trạng | Đọc A, sửa nguyên nhân lỗi và thử lại |
-| Đang ghi tệp tạm | A vẫn tồn tại; tệp tạm có thể chưa hoàn chỉnh | Giữ A, dọn tệp tạm khi an toàn |
-| Sau khi tệp tạm được ghi, trước replace | A còn; tệp tạm có thể chứa B | Có thể chọn thao tác thay thế lại sau khi xác minh |
-| Sau khi replace thành công | Thường thấy B ở đường dẫn chính | Đọc lại và xác thực B; khi cần xét khả năng mất điện phải kiểm tra bảo đảm hệ thống tệp |
-| Đang tạo/cập nhật bản backup | Backup có thể là phiên bản cũ hoặc mới theo thời điểm thay thế | Chỉ tin bản vượt qua kiểm tra; không tự xóa tệp nghi hỏng |
-| Backup hợp lệ nhưng primary hỏng | Còn bản dữ liệu trước đó | Cho xem bản backup, giải thích mất mát có thể xảy ra và phục hồi có xác nhận |
-| Cả primary và backup không hợp lệ | Không còn nguồn phục hồi đáng tin trong hai tệp | Dừng ghi, tìm snapshot hoặc nguồn độc lập khác |
+| Before temp file creation | Primary A intact | Read A, fix error cause, retry |
+| During temp file write | A still exists; temp file may be incomplete | Keep A, clean up temp file safely |
+| After temp file written, before replace | A remains; temp file may hold B | May choose to retry replace after verifying |
+| After replace succeeds | B typically visible at primary path | Read back and verify B; for power-loss guarantees check filesystem commitments |
+| During backup creation/update | Backup may be old or new depending on replace timing | Trust only copies passing verification; do not auto-delete suspect files |
+| Backup valid but primary corrupted | Prior version available | Present backup, explain potential lost edits, restore with confirmation |
+| Both primary and backup invalid | Neither file provides a trusted source | Halt writes, look for snapshots or independent sources |
 
-Sự cố **mất điện** khác với việc chỉ dừng tiến trình. Các dữ liệu còn trong bộ đệm của hệ điều hành hoặc thiết bị có thể chưa được lưu bền vững. Vì vậy, để kiểm chứng khả năng chịu mất điện, phải hiểu hành vi hệ thống tệp và công nghệ lưu trữ cụ thể.
+A **power outage** differs from simple process termination. Data sitting in OS or device buffers may not have reached non-volatile storage yet. Thus verifying power-loss resilience requires understanding exact filesystem and storage hardware behavior.
 
-### 7.1. Tính chất cần đảm bảo
+### 7.1. Desired Guarantees
 
-Đối với ứng dụng nhỏ, ta có thể đặt:
+For a small application, target:
 
-- **Safety:** không dùng dữ liệu chưa kiểm tra; không xuất bản nội dung ghi dở như phiên bản hợp lệ.
-- **Recoverability:** nếu có bản sao hợp lệ, ứng dụng có đường khôi phục rõ ràng.
-- **No silent data loss:** không tự bỏ dữ liệu cũ mà không cảnh báo.
-- **Idempotency khi phù hợp:** thử lại một yêu cầu không tạo ra kết quả bị lặp không mong muốn.
+- **Safety:** never use unvalidated data; never publish partially written content as valid.
+- **Recoverability:** whenever a valid copy exists, provide a clear recovery path.
+- **No silent data loss:** never discard old data without warning.
+- **Idempotency where appropriate:** retrying an operation does not create unwanted duplicate effects.
 
-Ví dụ: người dùng bấm “Thêm bài học” và mạng bị ngắt trước khi nhận phản hồi. Nếu chương trình gửi lại yêu cầu mà không có mã định danh thao tác, máy chủ có thể tạo hai bài giống nhau. Một **idempotency key** hoặc quy tắc kiểm tra trùng theo nghiệp vụ giúp xử lý việc thử lại.
+For instance, a user clicks "Add lesson" and the network drops before the response arrives. If the client resends without an operation identifier, the server might insert two identical lessons. An **idempotency key** or business deduplication rule handles retries safely.
 
-## 8. Kiểm tra toàn vẹn: checksum, phiên bản và bản sao
+## 8. Integrity Checks: Checksums, Versions, and Backups
 
-### 8.1. Checksum trả lời câu hỏi gì?
+### 8.1. What Does a Checksum Answer?
 
-Một mã băm như SHA-256 biến dữ liệu byte thành giá trị cố định 256 bit. Nếu byte thay đổi, mã băm thường thay đổi, nên có thể phát hiện nhiều dạng hỏng dữ liệu. Nhưng mã băm lưu cùng tệp **không bảo vệ trước kẻ có thể sửa cả dữ liệu lẫn mã băm**.
+A hash like SHA-256 maps arbitrary bytes to a fixed 256-bit digest. If bytes change, the digest almost certainly changes, exposing many forms of corruption. However, a hash stored alongside the file **does not protect against someone able to alter both data and hash**.
 
-| Cơ chế | Tác dụng chính | Giới hạn |
+| Mechanism | Primary Effect | Limitation |
 | --- | --- | --- |
-| Kiểm tra JSON | Phát hiện dữ liệu không đúng cú pháp | Không phát hiện lỗi ngữ nghĩa |
-| Kiểm tra schema/bất biến | Ngăn dùng trạng thái sai kiểu hoặc sai quy tắc | Không chứng minh dữ kiện thực tế đúng |
-| Checksum/mã băm | Phát hiện dữ liệu không khớp mã băm đi kèm | Không xác thực tác giả nếu mã băm cũng sửa được |
-| HMAC/chữ ký số | Xác thực tính toàn vẹn có gắn với khóa thích hợp | Cần quản trị khóa và thiết kế giao thức |
-| Backup/snapshot | Có một phiên bản khác để phục hồi | Có thể cũ, lỗi hoặc không cập nhật đủ thường xuyên |
-| Giao dịch cơ sở dữ liệu | Nhóm thay đổi có tính nhất quán/nguyên tử theo thiết kế DB | Vẫn cần cấu hình độ bền, backup và kiểm soát ứng dụng |
+| JSON parsing | Detects syntax errors | Does not catch semantic bugs |
+| Schema/invariant checks | Prevents wrong types or business rule violations | Does not prove real-world facts are accurate |
+| Checksum/hash | Detects bytes mismatching accompanying digest | Does not authenticate author if digest can also be altered |
+| HMAC/digital signature | Verifies integrity tied to a key | Requires key management and protocol design |
+| Backup/snapshot | Provides another copy for recovery | May be stale, corrupted, or infrequent |
+| Database transactions | Groups changes atomically/consistently per DB design | Still requires durability tuning, backups, and app controls |
 
-Không nên coi **checksum** và **backup** là một: checksum giúp **phát hiện**, backup giúp **phục hồi**. Cả hai cần được kiểm tra định kỳ.
+Never equate **checksums** with **backups**: checksums **detect**, backups **recover**. Both must be tested periodically.
 
-### 8.2. Bản sao tốt phải độc lập đủ mức
+### 8.2. Good Copies Must Be Sufficiently Independent
 
-Nếu primary và backup nằm cùng ổ đĩa, lỗi hỏng thiết bị có thể làm mất cả hai. Nếu backup bị ghi đè sau mỗi thao tác và thao tác đó mang dữ liệu sai hợp lệ về cú pháp, ta có thể mất các phiên bản tốt trước đó.
+If primary and backup sit on the same drive, hardware failure can destroy both. If the backup is overwritten on every save and a save carries syntactically valid yet logically bad data, earlier good versions can be lost.
 
-Tùy mức độ quan trọng, có thể cần:
+Depending on criticality, you may need:
 
-- Nhiều phiên bản backup theo thời gian thay vì chỉ một tệp <code>.bak</code>.
-- Bản sao ở ổ đĩa hoặc nơi lưu trữ độc lập, với quyền truy cập được giới hạn.
-- Kiểm tra checksum, tính toàn vẹn và khả năng khôi phục định kỳ.
-- Theo dõi **RPO** (*Recovery Point Objective*: có thể chấp nhận mất tối đa bao nhiêu dữ liệu theo thời gian) và **RTO** (*Recovery Time Objective*: cần khôi phục trong bao lâu).
+- Multiple time-stamped backup generations rather than a single <code>.bak</code> file.
+- Copies on independent disks or storage locations with restricted access rights.
+- Periodic verification of checksums, integrity, and restore procedures.
+- Tracking **RPO** (*Recovery Point Objective*: maximum acceptable time window of lost data) and **RTO** (*Recovery Time Objective*: how quickly service must recover).
 
-Ví dụ, nếu sao lưu một lần mỗi ngày, một sự cố ngay trước lần sao lưu tiếp theo có thể khiến dữ liệu phát sinh trong gần một ngày không còn trong bản sao. Muốn RPO thấp hơn, tần suất sao lưu hoặc cơ chế nhật ký phải tương ứng.
+For example, backing up once daily means a failure right before the next backup can lose nearly a day's data. Lower RPO requires higher backup frequency or transaction logging.
 
-## 9. Khi nhiều tiến trình cùng ghi: khóa, phiên bản và giao dịch
+## 9. When Multiple Processes Write: Locks, Versioning, and Transactions
 
-Mã ví dụ chỉ phù hợp khi **một tiến trình** được phép ghi. Nếu A và B cùng đọc phiên bản 5 rồi lần lượt lưu dữ liệu mới, cập nhật của người ghi trước có thể biến mất:
+The sample code applies only when **one process** writes. If processes A and B both read version 5 and save sequentially, the earlier writer's update can vanish:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Tiến trình A
-    participant F as Tệp / trạng thái
-    participant B as Tiến trình B
-    A->>F: Đọc phiên bản 5
-    B->>F: Đọc phiên bản 5
-    A->>F: Ghi thay đổi A (phiên bản 6)
-    B->>F: Ghi thay đổi B từ bản 5
-    Note over F: Thay đổi A có thể bị mất
+    participant A as Process A
+    participant F as File / state
+    participant B as Process B
+    A->>F: Read version 5
+    B->>F: Read version 5
+    A->>F: Write A's change (version 6)
+    B->>F: Write B's change based on version 5
+    Note over F: A's change may be lost
 ~~~
 
-Đây là lỗi **lost update**. Tính nguyên tử của mỗi lần thay tệp không tự giải quyết xung đột giữa hai người ghi.
+This is a **lost update**. Atomicity of each file replacement does not resolve conflicts between concurrent writers.
 
-Hai cách tiếp cận thường gặp:
+Two common approaches:
 
-1. **Khóa (locking):** chỉ cho một tiến trình thực hiện đoạn đọc–sửa–ghi tại một thời điểm; khóa phải có phạm vi và cách xử lý lỗi rõ ràng.
-2. **Kiểm tra phiên bản (optimistic concurrency control):** mỗi bản dữ liệu có <code>revision</code>; khi ghi, chỉ chấp nhận nếu phiên bản hiện tại vẫn bằng phiên bản đã đọc, nếu không phải tải lại và hòa giải thay đổi.
+1. **Locking:** permit only one process inside the read–modify–write region at a time; locks require clear scope and error handling.
+2. **Optimistic concurrency control (version checking):** each record carries a <code>revision</code>; writes succeed only if the current revision still matches the read revision, otherwise reload and reconcile.
 
-Phép kiểm tra phiên bản và việc ghi phải được thực hiện **nguyên tử**; kiểm tra trước rồi ghi sau bằng hai thao tác không có khóa vẫn để lọt lỗi đua.
+The version check and write must occur **atomically**; checking first and writing separately without synchronization still leaves a race window.
 
-### 9.1. Cơ sở dữ liệu có giao dịch
+### 9.1. Transactional Databases
 
-Khi dữ liệu cần nhiều bảng, nhiều người truy cập hoặc nhiều thao tác phải thành công/thất bại cùng nhau, cơ sở dữ liệu thường phù hợp hơn tệp JSON đơn lẻ.
+When data spans multiple tables, multiple users, or multi-step operations that must succeed or fail together, a database is usually a better fit than standalone JSON files.
 
-Các tính chất **ACID**:
+The **ACID** properties:
 
-| Tính chất | Ý nghĩa thực hành |
+| Property | Practical Meaning |
 | --- | --- |
-| **Atomicity** | Một giao dịch có nhiều thay đổi thì hoặc được chấp nhận đồng bộ, hoặc không chấp nhận phần dở dang |
-| **Consistency** | Giao dịch chuyển dữ liệu giữa các trạng thái thỏa các ràng buộc đã đặc tả |
-| **Isolation** | Các giao dịch đồng thời có mức cách ly được quy định |
-| **Durability** | Giao dịch đã xác nhận được lưu bền vững theo cam kết cấu hình của hệ thống |
+| **Atomicity** | A multi-change transaction either commits completely or leaves no partial effects |
+| **Consistency** | A transaction moves data between states satisfying declared constraints |
+| **Isolation** | Concurrent transactions observe defined isolation guarantees |
+| **Durability** | Committed transactions persist per system configuration guarantees |
 
-Ví dụ với <code>sqlite3</code> trong Python, một giao dịch có thể cập nhật danh sách và ghi sự kiện lịch sử cùng lúc:
+For example, with Python's <code>sqlite3</code>, one transaction can insert into a tasks table and an audit log together:
 
 ~~~python
 import sqlite3
@@ -578,101 +578,101 @@ try:
     with connection:
         connection.execute(
             "INSERT INTO tasks (title, done) VALUES (?, ?)",
-            ("Ôn cấu trúc dữ liệu", 0),
+            ("Review data structures", 0),
         )
         connection.execute(
             "INSERT INTO audit (message) VALUES (?)",
-            ("Đã thêm một bài cần học",),
+            ("Added a study task",),
         )
 finally:
     connection.close()
 ~~~
 
-Đoạn SQL dùng tham số <code>?</code> thay vì ghép chuỗi từ dữ liệu người dùng. Với khối <code>with connection</code>, sqlite3 xác nhận giao dịch khi hoàn tất thành công và rollback khi có lỗi, theo cơ chế quản lý giao dịch của kết nối. Trong hệ thống thực tế cần hiểu chế độ giao dịch, ràng buộc dữ liệu, cấu hình journaling và yêu cầu về backup. Không nên giả định rằng chuyển sang SQLite đồng nghĩa ứng dụng không thể mất dữ liệu trong bất kỳ sự cố nào.
+The SQL uses <code>?</code> parameter placeholders instead of concatenating user strings. With the <code>with connection</code> block, `sqlite3` commits on clean completion and rolls back on error per the connection's transaction semantics. Real systems must understand transaction modes, constraints, journaling settings, and backup requirements. Never assume switching to SQLite automatically makes data immune to all crashes.
 
-## 10. Thiết kế quy trình đọc–sửa–lưu như máy trạng thái
+## 10. Designing Read–Edit–Save as a State Machine
 
-Một giao diện quản lý dữ liệu có thể có các trạng thái sau:
+A data-management UI can model these states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> LOADING
-    LOADING --> READY: Primary hợp lệ
-    LOADING --> RECOVERY_AVAILABLE: Chỉ backup hợp lệ
-    LOADING --> NEW_DOCUMENT: Chưa có dữ liệu lần đầu
-    LOADING --> ERROR: Không có dữ liệu hợp lệ
-    NEW_DOCUMENT --> DIRTY: Người dùng nhập
-    READY --> DIRTY: Người dùng thay đổi
-    DIRTY --> SAVING: Yêu cầu lưu
-    SAVING --> READY: Ghi và xác minh thành công
-    SAVING --> SAVE_FAILED: Lỗi I/O hoặc kiểm tra
-    SAVE_FAILED --> DIRTY: Sửa lỗi / thử lại
-    RECOVERY_AVAILABLE --> READY: Xác nhận và phục hồi
-    RECOVERY_AVAILABLE --> ERROR: Từ chối / phục hồi thất bại
+    LOADING --> READY: Valid primary
+    LOADING --> RECOVERY_AVAILABLE: Only backup valid
+    LOADING --> NEW_DOCUMENT: No prior data (first run)
+    LOADING --> ERROR: No valid data
+    NEW_DOCUMENT --> DIRTY: User input
+    READY --> DIRTY: User edit
+    DIRTY --> SAVING: Save requested
+    SAVING --> READY: Write and verify succeeded
+    SAVING --> SAVE_FAILED: I/O or validation error
+    SAVE_FAILED --> DIRTY: Fix error / retry
+    RECOVERY_AVAILABLE --> READY: Confirm and restore
+    RECOVERY_AVAILABLE --> ERROR: Decline / restore failed
     ERROR --> [*]
 ~~~
 
-Trạng thái **DIRTY** nghĩa là dữ liệu trong RAM đã khác phiên bản lưu cuối. Nếu ghi thất bại, ứng dụng phải tiếp tục cảnh báo “Có thay đổi chưa lưu”; không nên chuyển sang **READY** chỉ vì đã gọi hàm lưu.
+**DIRTY** means in-RAM data differs from the last persisted version. If saving fails, the app must keep warning "Unsaved changes"; never transition to **READY** merely because a save function was invoked.
 
-Nếu người dùng đóng ứng dụng khi DIRTY hoặc SAVE_FAILED, giao diện cần thông báo nguy cơ mất thay đổi. Khi lỗi đọc nghiêm trọng, chế độ **chỉ đọc** để kiểm tra dữ liệu còn lại thường an toàn hơn việc cho phép ghi ngay.
+If the user closes the app while DIRTY or SAVE_FAILED, the UI should warn of potential lost edits. On serious read errors, opening in **read-only** inspection mode is safer than allowing immediate overwrites.
 
-## 11. Kiểm thử lỗi có chủ đích
+## 11. Intentional Failure Testing
 
-Chỉ thử trường hợp lưu thành công chưa đủ. Nên tự tạo các tình huống lỗi **trên bản dữ liệu thử nghiệm**, không thực hiện trực tiếp trên tài liệu quan trọng.
+Testing only successful saves is insufficient. Deliberately construct failure cases **on test data copies**, never on important live documents.
 
-### 11.1. Bảng kiểm thử
+### 11.1. Test Matrix
 
-| Ca | Dữ liệu / thao tác | Kết quả kỳ vọng |
+| Case | Data / Operation | Expected Result |
 | --- | --- | --- |
-| T01 | Cả primary và backup chưa tồn tại trong lần khởi tạo mới | Tạo trạng thái mặc định trong RAM |
-| T02 | Primary hợp lệ, checksum đúng | Đọc đúng dữ liệu và nguồn |
-| T03 | Primary bị cắt giữa JSON, backup hợp lệ | Phát hiện lỗi, đọc backup và thông báo nguồn |
-| T04 | JSON parse được nhưng có ID trùng | Không chấp nhận dữ liệu |
-| T05 | <code>done</code> là chuỗi <code>"false"</code> | Báo sai kiểu dữ liệu |
-| T06 | <code>next_id</code> không lớn hơn ID tối đa | Báo vi phạm bất biến |
-| T07 | Sửa payload nhưng giữ checksum cũ | Báo checksum không khớp |
-| T08 | <code>format_version</code> không hỗ trợ | Từ chối hoặc chuyển công cụ migration đã kiểm thử |
-| T09 | Primary và backup đều không hợp lệ | Dừng, không tự tạo lại tệp và không xóa bản gốc |
-| T10 | Thiếu quyền ghi vào thư mục | Không báo lưu thành công; giữ dữ liệu chưa lưu |
-| T11 | Gián đoạn khi đang ghi tệp tạm | Tệp chính cũ vẫn đọc được trong điều kiện giả định |
-| T12 | Hai tiến trình cùng đọc và ghi | Kiểm tra xung đột; xác định cần khóa hoặc giao dịch |
-| T13 | Backup hợp lệ nhưng cũ hơn bản gần nhất | Thông báo khả năng mất các cập nhật sau thời điểm backup |
+| T01 | Neither primary nor backup exists on fresh launch | Creates default in-RAM state |
+| T02 | Valid primary, valid checksum | Loads exact data and reports source |
+| T03 | Primary truncated mid-JSON, valid backup | Detects error, loads backup, reports source |
+| T04 | Parseable JSON with duplicate ID | Rejects data |
+| T05 | <code>done</code> is string <code>"false"</code> | Reports type error |
+| T06 | <code>next_id</code> not greater than max ID | Reports invariant violation |
+| T07 | Payload edited without updating checksum | Reports checksum mismatch |
+| T08 | Unsupported <code>format_version</code> | Rejects or routes to tested migration tool |
+| T09 | Both primary and backup invalid | Halts, does not recreate blank file or delete originals |
+| T10 | Missing write permission on directory | Does not report saved; keeps unsaved in-RAM edits |
+| T11 | Interruption while writing temp file | Old primary remains readable under stated assumptions |
+| T12 | Two processes read and write concurrently | Observe conflict; identify need for locks or transactions |
+| T13 | Valid backup older than latest edits | Warn about potential loss of updates since backup |
 
-### 11.2. Thử thay đổi dữ liệu để phát hiện lỗi
+### 11.2. Mutating Data to Trigger Validation Layers
 
-Sau khi lưu một tệp hợp lệ, hãy tạo **bản sao thử nghiệm** rồi lần lượt thay:
+After saving a valid file, make a **test copy** and sequentially introduce:
 
-- Đổi <code>"done": false</code> thành <code>"done": "false"</code>.
-- Đặt hai mục có cùng <code>"id": 2</code>.
-- Đổi <code>"next_id"</code> thành 0.
-- Xóa dấu ngoặc đóng cuối JSON.
-- Thay một tiêu đề mà không cập nhật checksum.
+- Change <code>"done": false</code> to <code>"done": "false"</code>.
+- Give two items the same <code>"id": 2</code>.
+- Set <code>"next_id"</code> to 0.
+- Delete the closing JSON brace.
+- Modify a title without updating the checksum.
 
-Mỗi thay đổi nên kích hoạt tầng kiểm tra tương ứng. Phân biệt kết quả: **lỗi cú pháp**, **lỗi schema/bất biến** và **lỗi checksum**. Không nên thiết kế test chỉ kiểm tra mọi trường hợp đều ném cùng một lỗi chung.
+Each mutation should trigger its corresponding validation layer. Distinguish outcomes: **syntax error**, **schema/invariant error**, and **checksum error**. Avoid writing tests that only check all failures raise one generic error.
 
-### 11.3. Giả lập mất điện một cách có trách nhiệm
+### 11.3. Responsible Power-Loss Simulation
 
-Có thể kiểm thử gián đoạn tiến trình bằng cách chèn điểm dừng hoặc ném ngoại lệ **trước và sau thao tác ghi tệp tạm, trước replace**. Với mất điện thực sự, nên dùng môi trường thử nghiệm tách biệt và công cụ chuyên dụng; không cần ngắt nguồn máy thật chỉ để kiểm tra bài tập.
+Process interruptions can be tested by injecting breakpoints or raising exceptions **before and after temp-file writes, and before replace**. For actual power-loss testing, use isolated test environments and specialized tools; never yank power on a real workstation just to test an exercise.
 
-Một kiểm thử tốt cần xác nhận cả **hậu điều kiện**: tệp chính đọc được, backup có tồn tại khi kỳ vọng, không có thao tác xóa dữ liệu ngoài phạm vi, và giao diện không hiển thị thông báo “Đã lưu” khi thực tế chưa lưu.
+Good tests also verify **postconditions**: primary remains readable, backup exists when expected, no out-of-scope files were deleted, and the UI does not display "Saved" when persistence failed.
 
-## 12. Chọn giải pháp theo mức độ quan trọng
+## 12. Choosing Solutions Based on Criticality
 
-| Bối cảnh | Giải pháp phù hợp để bắt đầu | Khi nào nên nâng cấp? |
+| Context | Good Starting Solution | When to Upgrade? |
 | --- | --- | --- |
-| Bài tập Python cá nhân, dữ liệu nhỏ | JSON + validation + atomic replace | Có nhiều người ghi, cần tìm kiếm hoặc dữ liệu trở nên quan trọng |
-| Công cụ desktop lưu cài đặt | Tệp cấu hình có phiên bản, ghi an toàn và backup | Cài đặt liên quan nhiều cấu trúc cần giao dịch |
-| Ứng dụng học tập nhiều người dùng | DB có giao dịch, ràng buộc, backup và phân quyền | Cần mở rộng quy mô, phân vùng, sao chép hoặc tính sẵn sàng cao |
-| Nhật ký sự kiện lớn, ghi nối tiếp | Append-only log có quy tắc khôi phục record lỗi | Cần chỉ mục, truy vấn, dọn/compact dữ liệu |
-| Dữ liệu có yêu cầu tuân thủ cao | Quy trình giao dịch, phân quyền, backup có kiểm chứng và diễn tập khôi phục | Tùy RPO/RTO, pháp lý, tính nhất quán và yêu cầu vận hành |
+| Personal Python exercise, small data | JSON + validation + atomic replace | Multiple writers, search needs, or data becomes critical |
+| Desktop settings utility | Versioned config file, safe write, backup | Settings span coupled structures needing transactions |
+| Multi-user learning app | Transactional DB with constraints, backups, permissions | Need scale-out, partitioning, replication, or high availability |
+| Large append-only event log | Append-only log with corrupt-record recovery rules | Need indexing, querying, compaction |
+| High-compliance critical data | Transactions, access control, verified backups, restore drills | Driven by RPO/RTO, legal, consistency, and operational needs |
 
-Lựa chọn phụ thuộc vào **quy mô**, **giá trị dữ liệu**, **tần suất ghi**, **số người cùng ghi**, **mức mất mát cho phép**, và **khả năng khôi phục được yêu cầu**. Không có một kỹ thuật nào thích hợp cho mọi ứng dụng.
+The choice depends on **scale**, **data value**, **write frequency**, **concurrent writers**, **acceptable loss**, and **recovery requirements**. No single technique suits every application.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1: Tìm lỗi trong mã
+### Exercise 1: Finding Bugs in Code
 
-Xét đoạn mã:
+Consider:
 
 ~~~python
 def load_items():
@@ -683,55 +683,55 @@ def load_items():
         return []
 ~~~
 
-**Yêu cầu:** Nêu ít nhất bốn rủi ro của đoạn mã và đề xuất cách sửa theo từng bước. Hãy chú ý sự khác nhau giữa tệp chưa tồn tại, JSON hỏng, dữ liệu sai cấu trúc và thiếu quyền đọc.
+**Task:** Identify at least four risks in this snippet and propose a step-by-step fix. Distinguish missing file, broken JSON, invalid schema, and lack of read permission.
 
-**Định hướng:** Cần giới hạn nhánh ngoại lệ; chỉ trả về trạng thái ban đầu khi có bằng chứng là lần khởi tạo mới; kiểm tra schema/bất biến; ưu tiên phục hồi từ bản sao hợp lệ và giữ dữ liệu lỗi để điều tra.
+**Guidance:** Narrow exception branches; return initial state only when confirmed as fresh initialization; validate schema/invariants; prefer valid backup recovery and keep broken files for investigation.
 
-### Bài 2: Tính độ phức tạp validator
+### Exercise 2: Validator Complexity
 
-Giả sử có \(n\) bài học. Cách A kiểm tra ID trùng bằng hai vòng lặp so từng cặp; cách B duyệt một lần và thêm ID vào tập <code>set</code>.
+Suppose there are \(n\) lessons. Method A checks duplicate IDs using nested loops comparing every pair; Method B makes a single pass adding IDs to a <code>set</code>.
 
-**Yêu cầu:** Ước lượng thời gian và bộ nhớ hai cách trong trường hợp trung bình, giải thích vì sao với dữ liệu lớn nên ưu tiên cách B.
+**Task:** Estimate average-case time and space for both methods, explaining why Method B is preferred on large datasets.
 
-**Gợi ý:** Cách A thường có thời gian \(O(n^2)\), bộ nhớ phụ \(O(1)\); cách B trung bình \(O(n)\) thời gian và \(O(n)\) bộ nhớ phụ, giả định phép tra cứu tập hợp trung bình hằng số.
+**Hint:** Method A generally takes \(O(n^2)\) time and \(O(1)\) auxiliary space; Method B takes average \(O(n)\) time and \(O(n)\) auxiliary space, assuming average constant-time set lookups.
 
-### Bài 3: Thiết kế kế hoạch phục hồi
+### Exercise 3: Designing a Recovery Plan
 
-Một ứng dụng có 20.000 bản ghi. Mỗi giờ có hàng trăm cập nhật. Mỗi tối tạo một backup, hệ thống phải hoạt động lại trong hai giờ sau sự cố và người vận hành chỉ chấp nhận mất tối đa 15 phút dữ liệu.
+An application holds 20,000 records with hundreds of updates per hour. A backup runs nightly; the system must recover within two hours of an incident, and operators tolerate at most 15 minutes of data loss.
 
-**Yêu cầu:** Xác định RPO/RTO; giải thích vì sao backup hằng ngày chưa đủ đáp ứng RPO 15 phút; đề xuất hướng kết hợp giao dịch, nhật ký hoặc backup/snapshot thường xuyên và diễn tập khôi phục.
+**Task:** State RPO/RTO; explain why daily backups fail a 15-minute RPO; propose combining transactions, logs, or frequent backups/snapshots with restore drills.
 
-### Bài 4: Đường đi của dữ liệu hỏng
+### Exercise 4: Path of Corrupted Data
 
-Tệp chính có checksum sai, backup có JSON hợp lệ nhưng chứa ID trùng. Hãy mô tả chương trình nên làm gì từ lúc khởi động tới lúc thông báo cho người dùng; chỉ rõ những việc **không được tự ý thực hiện**.
+The primary file has a bad checksum, and the backup has valid JSON containing duplicate IDs. Describe what the program should do from startup until notifying the user, specifying actions **it must never do automatically**.
 
-**Gợi ý:** Không bản nào qua xác thực; giữ nguyên tệp, ghi chi tiết lỗi có kiểm soát, dừng ghi và chuyển sang phục hồi từ nguồn khác hoặc công cụ sửa có giám sát.
+**Hint:** Neither copy passes verification; preserve both files, log controlled error details, block overwrites, and hand off to external recovery or supervised repair.
 
-### Bài 5: Chống mất cập nhật
+### Exercise 5: Preventing Lost Updates
 
-Hai người cùng mở danh sách bài học khi <code>revision = 7</code>. Người thứ nhất sửa tiêu đề, người thứ hai đổi trạng thái hoàn thành, rồi cả hai cùng lưu.
+Two users open the lesson list at <code>revision = 7</code>. The first edits a title; the second toggles completion status; both save.
 
-**Yêu cầu:** Vẽ trình tự gây lỗi lost update và đề xuất quy tắc kiểm tra phiên bản. Cho biết phép kiểm tra phiên bản phải diễn ra **cùng thao tác cập nhật nguyên tử** vì sao.
+**Task:** Diagram the sequence causing a lost update and propose a version-check rule. Explain why the version check must happen **atomically with the update**.
 
-## 14. Tự đánh giá và tổng kết
+## 14. Self-Assessment and Summary
 
-Trước khi xem chương trình lưu dữ liệu là hoàn chỉnh, hãy tự trả lời:
+Before considering persistence complete, ask yourself:
 
-1. Tôi có phân biệt được “chưa có dữ liệu” với “dữ liệu bị hỏng” không?
-2. Mọi dữ liệu đọc vào đã được kiểm tra cú pháp, kiểu, miền giá trị và bất biến chưa?
-3. Thao tác ghi có tránh cắt ngắn tệp chính trước khi có bản mới đầy đủ không?
-4. Tôi có bản dự phòng hợp lệ và có thể biết phiên bản nào sẽ được khôi phục không?
-5. Khi ghi thất bại, chương trình có giữ thay đổi trong RAM và thông báo chính xác không?
-6. Nếu nhiều tiến trình ghi, tôi đã có cách phòng lost update chưa?
-7. Đã thử đọc lại dữ liệu vừa lưu và diễn tập khôi phục trên dữ liệu thử nghiệm chưa?
+1. Do I distinguish "no data yet" from "corrupted data"?
+2. Is all loaded data validated for syntax, types, ranges, and invariants?
+3. Do writes avoid truncating the primary file before a full new copy is ready?
+4. Do I keep a valid backup and know which version will be restored?
+5. When a write fails, does the program retain in-RAM changes and report accurately?
+6. If multiple processes write, have I guarded against lost updates?
+7. Have I tested reloading saved files and rehearsed recovery on test data?
 
-**Kết luận:** Đọc và lưu dữ liệu là một phần của **thiết kế thuật toán và hệ thống**, không chỉ là hai thao tác gọi hàm. Ta cần xác định bất biến, lỗi có thể xảy ra, trạng thái phục hồi, ranh giới tin cậy và cam kết của hệ điều hành/hệ thống tệp. Chương trình đáng tin hơn khi **phát hiện dữ liệu sai, ghi hạn chế rủi ro, bảo tồn bản hợp lệ và thông báo rõ khi không thể bảo đảm an toàn**.
+**Conclusion:** Reading and saving data is part of **algorithm and system design**, not just two function calls. You must define invariants, possible failures, recovery states, trust boundaries, and OS/filesystem commitments. Programs are far more reliable when they **detect invalid data, limit write risks, preserve valid copies, and report clearly when safety cannot be guaranteed**.
 
-### Tài liệu tham khảo
+### References
 
-- [Python – json: JSON encoder and decoder](https://docs.python.org/3/library/json.html): parse/serialize JSON, kiểu dữ liệu và ngoại lệ.
-- [Python – os.replace](https://docs.python.org/3/library/os.html#os.replace): thao tác thay thế đường dẫn tệp.
-- [Python – tempfile](https://docs.python.org/3/library/tempfile.html): tạo tệp tạm an toàn hơn và quản lý tên tệp tạm.
-- [Python – os.fsync](https://docs.python.org/3/library/os.html#os.fsync): yêu cầu đồng bộ bộ đệm tệp.
-- [Python – sqlite3](https://docs.python.org/3/library/sqlite3.html): giao tiếp với SQLite và quản lý giao dịch.
-- [SQLite – Atomic Commit in SQLite](https://www.sqlite.org/atomiccommit.html): giải thích cách SQLite xử lý tính nguyên tử và sự cố ghi.
+- [Python – json: JSON encoder and decoder](https://docs.python.org/3/library/json.html): parsing/serializing JSON, types, and exceptions.
+- [Python – os.replace](https://docs.python.org/3/library/os.html#os.replace): file path replacement operation.
+- [Python – tempfile](https://docs.python.org/3/library/tempfile.html): safer temporary file creation and naming.
+- [Python – os.fsync](https://docs.python.org/3/library/os.html#os.fsync): requesting file buffer synchronization.
+- [Python – sqlite3](https://docs.python.org/3/library/sqlite3.html): interfacing with SQLite and transaction management.
+- [SQLite – Atomic Commit in SQLite](https://www.sqlite.org/atomiccommit.html): how SQLite handles atomicity and write crashes.

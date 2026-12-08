@@ -1,82 +1,82 @@
-# Abstract Factory và Strategy khi thay cách tạo đối tượng hoặc thay thuật toán
+# Abstract Factory vs. Strategy When Swapping Object Creation or Swapping Algorithms
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Học về abstract factory trong design pattern*), đôi khi ta gặp hai yêu cầu trông có vẻ giống nhau: ứng dụng cần **thay bộ đối tượng được tạo** hoặc cần **thay cách thực hiện một công việc**. Cả hai đều có thể giải quyết bằng cách định nghĩa interface và truyền một implementation vào client, nhưng chúng đại diện cho hai ý định thiết kế khác nhau.
+In the module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` (*Learning Abstract Factory in Design Patterns*), we sometimes encounter two requirements that look similar on the surface: an application needs to **swap the suite of created objects** or needs to **swap how a task is performed**. Both can be solved by defining an interface and passing an implementation into the client, yet they represent two different design intents.
 
-Bài thuộc chương **So sánh mẫu thiết kế**. Trọng tâm là phân biệt **Abstract Factory** với **Strategy** trong tình huống *thay cách tạo đối tượng* và *thay thuật toán*, xác định lúc nào nên kết hợp cả hai, đồng thời tránh chọn mẫu chỉ vì chúng cùng sử dụng đa hình.
+This lesson belongs to the **Design Pattern Comparison** chapter. Its focus is distinguishing **Abstract Factory** from **Strategy** in scenarios involving *swapping object creation* and *swapping algorithms*, identifying when to combine both, and avoiding choosing a pattern merely because both use polymorphism.
 
-## 1. Câu hỏi quyết định: cần thay cái gì?
+## 1. The Deciding Question: What Needs to Change?
 
-- **Abstract Factory** là mẫu thiết kế **khởi tạo (creational)**: cung cấp một giao diện để tạo ra **các họ đối tượng liên quan hoặc phụ thuộc lẫn nhau**, không để client phụ thuộc vào những lớp sản phẩm cụ thể. Ví dụ: cùng một màn hình cần `Button` và `Badge` thuộc theme Light hoặc Dark.
-- **Strategy** là mẫu thiết kế **hành vi (behavioral)**: đóng gói **các thuật toán/cách xử lý có thể thay thế** sau một hợp đồng chung, cho phép client ủy quyền công việc cho thuật toán được chọn. Ví dụ: sắp xếp danh sách người dùng theo tên tăng dần hoặc giảm dần.
+- **Abstract Factory** is a **creational** design pattern: it provides an interface for creating **families of related or mutually dependent objects** without letting the client depend on concrete product classes. Example: the same screen needs a `Button` and a `Badge` belonging to either the Light or Dark theme.
+- **Strategy** is a **behavioral** design pattern: it encapsulates **interchangeable algorithms or processing approaches** behind a shared contract, allowing the client to delegate work to the selected algorithm. Example: sorting a list of usernames in ascending or descending order.
 
-| Câu hỏi | Abstract Factory | Strategy |
+| Question | Abstract Factory | Strategy |
 | --- | --- | --- |
-| Phần cần biến thiên là gì? | **Họ sản phẩm được tạo** | **Thuật toán/cách thực hiện công việc** |
-| Client yêu cầu gì? | “Hãy tạo giúp tôi các đối tượng tương thích.” | “Hãy xử lý dữ liệu theo cách đã chọn.” |
-| Interface thường có gì? | Nhiều phương thức tạo như `createButton()`, `createBadge()` | Phương thức hành vi như `sort(names)`, `calculate(price)` |
-| Khi thêm biến thể | Tạo concrete product/factory cho **họ mới** | Tạo một concrete strategy cho **thuật toán mới** |
-| Đầu ra điển hình | Các đối tượng thuộc những interface sản phẩm | Kết quả xử lý, trạng thái hoặc hiệu ứng của thuật toán |
-| Vị trí client dùng interface | Gọi factory rồi sử dụng sản phẩm trả về | Gọi trực tiếp phương thức hành vi của strategy |
+| What is the varying part? | **The product family being created** | **The algorithm/way of performing a task** |
+| What does the client ask for? | "Please create compatible objects for me." | "Please process the data using the selected approach." |
+| What does the interface usually contain? | Multiple creation methods such as `createButton()`, `createBadge()` | Behavioral methods such as `sort(names)`, `calculate(price)` |
+| When adding a variant | Create concrete products/factory for a **new family** | Create a concrete strategy for a **new algorithm** |
+| Typical output | Objects conforming to product interfaces | Processing result, state, or algorithm side effects |
+| Where the client uses the interface | Calls the factory, then uses the returned products | Directly calls the strategy's behavioral method |
 
-Phân biệt dựa trên **trách nhiệm** là quan trọng hơn tên phương thức. Một strategy hoàn toàn *có thể* chứa thuật toán tạo một đối tượng; một factory cũng có thể chứa logic nội bộ phức tạp. Tuy nhiên, khi mục tiêu chính là tạo **nhiều sản phẩm thành bộ tương thích**, Abstract Factory diễn đạt ý định rõ hơn; khi mục tiêu chính là **hoán đổi cách tính/xử lý**, Strategy phù hợp hơn.
+Distinguishing by **responsibility** matters more than method names. A strategy *can* certainly contain an algorithm that creates an object; a factory can also contain complex internal logic. However, when the primary goal is creating **multiple products as a compatible suite**, Abstract Factory expresses the intent more clearly; when the primary goal is **swapping how a computation or operation is performed**, Strategy is the better fit.
 
-## 2. Tình huống có cả hai trục biến thể
+## 2. A Scenario with Both Axes of Variation
 
-Giả sử đang xây dựng màn hình quản lý người dùng. Màn hình cần hai yêu cầu độc lập:
+Suppose we are building a user-management screen. The screen has two independent requirements:
 
-1. **Thay họ giao diện:** hiển thị `Button` “Thêm người dùng” và `Badge` “Tổng số” theo theme Light hoặc Dark.
-2. **Thay thuật toán sắp xếp:** hiển thị danh sách tên theo **A → Z** hoặc **Z → A**.
+1. **Swap UI family:** display an "Add User" `Button` and a "Total" `Badge` in either the Light or Dark theme.
+2. **Swap sorting algorithm:** display the list of names in **A → Z** or **Z → A** order.
 
-Ta có hai lựa chọn cho mỗi trục:
+We have two options along each axis:
 
-| | Sắp xếp A → Z | Sắp xếp Z → A |
+| | Sort A → Z | Sort Z → A |
 | --- | --- | --- |
-| **Theme Light** | Button/Badge Light + A → Z | Button/Badge Light + Z → A |
-| **Theme Dark** | Button/Badge Dark + A → Z | Button/Badge Dark + Z → A |
+| **Light Theme** | Light Button/Badge + A → Z | Light Button/Badge + Z → A |
+| **Dark Theme** | Dark Button/Badge + A → Z | Dark Button/Badge + Z → A |
 
-**Abstract Factory** chịu trách nhiệm tạo đúng *họ* `LightButton` + `LightBadge` hoặc `DarkButton` + `DarkBadge`. **Strategy** chịu trách nhiệm sắp xếp danh sách theo một thuật toán, không quyết định giao diện thuộc họ nào.
+**Abstract Factory** is responsible for creating the matching *family* of `LightButton` + `LightBadge` or `DarkButton` + `DarkBadge`. **Strategy** is responsible for sorting the list using an algorithm, without deciding which UI family is used.
 
-Điểm thiết kế mấu chốt: không cần tạo bốn class kiểu `LightAscendingScreen`, `LightDescendingScreen`, `DarkAscendingScreen`, `DarkDescendingScreen`. Ta có thể giữ một client và truyền vào **hai phụ thuộc độc lập**.
+The key design insight: there is no need to create four classes like `LightAscendingScreen`, `LightDescendingScreen`, `DarkAscendingScreen`, `DarkDescendingScreen`. We can keep a single client and pass in **two independent dependencies**.
 
-## 3. Cấu trúc phối hợp Abstract Factory và Strategy
+## 3. Structure Combining Abstract Factory and Strategy
 
 ```mermaid
 flowchart TB
-    Root["Điểm khởi tạo ứng dụng"]
-    Root -->|Chọn họ giao diện| AF["UiFactory"]
-    Root -->|Chọn thuật toán| ST["NameSortStrategy"]
+    Root["Application startup point"]
+    Root -->|Select UI family| AF["UiFactory"]
+    Root -->|Select algorithm| ST["NameSortStrategy"]
     AF --> LF["LightUiFactory"]
     AF --> DF["DarkUiFactory"]
     ST --> AZ["AscendingSort"]
     ST --> ZA["DescendingSort"]
     Root --> Client["UsersScreen"]
-    Client -->|Gọi createButton/createBadge| UI["UiFactory interface"]
-    Client -->|Gọi sort| SI["NameSortStrategy interface"]
-    UI --> Product["Button + Badge cùng họ"]
-    SI --> Ordered["Danh sách đã sắp xếp"]
+    Client -->|Call createButton/createBadge| UI["UiFactory interface"]
+    Client -->|Call sort| SI["NameSortStrategy interface"]
+    UI --> Product["Same-family Button + Badge"]
+    SI --> Ordered["Sorted list"]
 ```
 
-Sơ đồ minh họa quan hệ trách nhiệm, không phải tất cả các implementation đều chạy cùng lúc. Điểm khởi tạo chọn **một** concrete factory và **một** concrete strategy rồi cấp chúng cho `UsersScreen`.
+The diagram illustrates responsibility relationships, not all implementations running simultaneously. The startup point selects **one** concrete factory and **one** concrete strategy and supplies them to `UsersScreen`.
 
-Một cách đọc các thành phần:
+One way to read the participants:
 
-| Vai trò | Ví dụ | Client thấy được gì? |
+| Role | Example | What does the client see? |
 | --- | --- | --- |
 | Abstract factory | `UiFactory` | `createButton()`, `createBadge()` |
-| Concrete factory | `LightUiFactory`, `DarkUiFactory` | Được chọn bên ngoài client |
+| Concrete factory | `LightUiFactory`, `DarkUiFactory` | Selected outside the client |
 | Abstract product | `Button`, `Badge` | `render(...)` |
-| Concrete product | `LightButton`, `DarkBadge`, ... | Được che sau interface sản phẩm |
+| Concrete product | `LightButton`, `DarkBadge`, ... | Hidden behind product interfaces |
 | Strategy interface | `NameSortStrategy` | `sort(List<String>)` |
-| Concrete strategy | `AscendingSort`, `DescendingSort` | Được chọn bên ngoài client |
-| Context/client | `UsersScreen` | Gọi cả factory lẫn strategy qua interface |
+| Concrete strategy | `AscendingSort`, `DescendingSort` | Selected outside the client |
+| Context/client | `UsersScreen` | Calls both the factory and the strategy via interfaces |
 
-**Strategy không chịu trách nhiệm tạo bộ widget**, còn **Abstract Factory không quyết định thứ tự tên người dùng**. Việc tách hai trục này giúp từng phần thay đổi vì một lý do cụ thể.
+**Strategy is not responsible for creating the widget suite**, and **Abstract Factory does not decide username ordering**. Separating these two axes allows each part to change for one specific reason.
 
-## 4. Ví dụ Java hoàn chỉnh
+## 4. Complete Java Example
 
-Ví dụ dưới đây sử dụng chuỗi để mô phỏng giao diện, nhằm làm rõ cách tổ chức đối tượng. `render()` không vẽ widget thực tế; trong dự án GUI thật, concrete product sẽ gọi thư viện giao diện tương ứng.
+The example below uses strings to simulate the UI in order to clarify object organization. `render()` does not draw actual widgets; in a real GUI project, concrete products would call the corresponding UI library.
 
-Lưu toàn bộ mã thành `AbstractFactoryVsStrategyDemo.java`. Chương trình dùng các API Java tiêu chuẩn, tương thích Java 11 trở lên.
+Save the entire code as `AbstractFactoryVsStrategyDemo.java`. The program uses standard Java APIs and is compatible with Java 11 and later.
 
 ```java
 import java.util.ArrayList;
@@ -87,7 +87,7 @@ import java.util.Objects;
 
 public class AbstractFactoryVsStrategyDemo {
 
-    // ===== ABSTRACT FACTORY: những loại sản phẩm cần tạo =====
+    // ===== ABSTRACT FACTORY: product types to create =====
     interface Button {
         String render(String title);
     }
@@ -101,7 +101,7 @@ public class AbstractFactoryVsStrategyDemo {
         Badge createBadge();
     }
 
-    // Các concrete product của họ Light.
+    // Concrete products of the Light family.
     static final class LightButton implements Button {
         @Override
         public String render(String title) {
@@ -116,7 +116,7 @@ public class AbstractFactoryVsStrategyDemo {
         }
     }
 
-    // Các concrete product của họ Dark.
+    // Concrete products of the Dark family.
     static final class DarkButton implements Button {
         @Override
         public String render(String title) {
@@ -131,7 +131,7 @@ public class AbstractFactoryVsStrategyDemo {
         }
     }
 
-    // Mỗi factory tạo đủ loại sản phẩm của cùng một họ.
+    // Each factory creates all product types of the same family.
     static final class LightUiFactory implements UiFactory {
         @Override
         public Button createButton() {
@@ -156,7 +156,7 @@ public class AbstractFactoryVsStrategyDemo {
         }
     }
 
-    // ===== STRATEGY: các cách xử lý dữ liệu có thể thay thế =====
+    // ===== STRATEGY: interchangeable ways to process data =====
     interface NameSortStrategy {
         List<String> sort(List<String> names);
     }
@@ -179,7 +179,7 @@ public class AbstractFactoryVsStrategyDemo {
         }
     }
 
-    // ===== CLIENT: dùng cả hai abstraction độc lập =====
+    // ===== CLIENT: uses both abstractions independently =====
     static final class UsersScreen {
         private final UiFactory uiFactory;
         private final NameSortStrategy sortStrategy;
@@ -195,13 +195,13 @@ public class AbstractFactoryVsStrategyDemo {
             Button addButton = uiFactory.createButton();
             Badge totalBadge = uiFactory.createBadge();
 
-            System.out.println(addButton.render("Thêm người dùng"));
-            System.out.println(totalBadge.render("Tổng số: " + ordered.size()));
-            System.out.println("Danh sách: " + String.join(", ", ordered));
+            System.out.println(addButton.render("Add user"));
+            System.out.println(totalBadge.render("Total: " + ordered.size()));
+            System.out.println("List: " + String.join(", ", ordered));
         }
     }
 
-    // Điểm cấu hình quyết định họ sản phẩm.
+    // Configuration point deciding the product family.
     static UiFactory selectUiFactory(String theme) {
         switch (theme.trim().toLowerCase(Locale.ROOT)) {
             case "light":
@@ -210,11 +210,11 @@ public class AbstractFactoryVsStrategyDemo {
                 return new DarkUiFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Theme không hỗ trợ: " + theme);
+                        "Unsupported theme: " + theme);
         }
     }
 
-    // Điểm cấu hình quyết định thuật toán.
+    // Configuration point deciding the algorithm.
     static NameSortStrategy selectSortStrategy(String order) {
         switch (order.trim().toLowerCase(Locale.ROOT)) {
             case "az":
@@ -223,7 +223,7 @@ public class AbstractFactoryVsStrategyDemo {
                 return new DescendingSort();
             default:
                 throw new IllegalArgumentException(
-                        "Thứ tự không hỗ trợ: " + order);
+                        "Unsupported order: " + order);
         }
     }
 
@@ -240,7 +240,7 @@ public class AbstractFactoryVsStrategyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 AbstractFactoryVsStrategyDemo.java
@@ -248,29 +248,29 @@ java AbstractFactoryVsStrategyDemo light az
 java AbstractFactoryVsStrategyDemo dark za
 ```
 
-Đầu ra dự kiến với `light az`:
+Expected output for `light az`:
 
 ```text
-[Light] Button: Thêm người dùng
-[Light] Badge: Tổng số: 3
-Danh sách: An, Binh, Chi
+[Light] Button: Add user
+[Light] Badge: Total: 3
+List: An, Binh, Chi
 ```
 
-Đầu ra dự kiến với `dark za`:
+Expected output for `dark za`:
 
 ```text
-[Dark] Button: Thêm người dùng
-[Dark] Badge: Tổng số: 3
-Danh sách: Chi, Binh, An
+[Dark] Button: Add user
+[Dark] Badge: Total: 3
+List: Chi, Binh, An
 ```
 
-Hãy thử thêm hai tổ hợp `light za` và `dark az`. Màu/theme trong hai dòng đầu thay đổi theo **factory**, còn thứ tự tên ở dòng cuối thay đổi theo **strategy**. Cả hai quyết định đều nằm ở điểm khởi tạo; `UsersScreen` không có `switch` hay `instanceof` để phân biệt Light/Dark hoặc A→Z/Z→A.
+Try running the other two combinations, `light za` and `dark az`. The colors/theme in the first two lines vary with the **factory**, while the name ordering in the last line varies with the **strategy**. Both decisions sit at the startup point; `UsersScreen` has no `switch` or `instanceof` to distinguish Light/Dark or A→Z/Z→A.
 
-Trong ví dụ, mỗi concrete strategy tạo **bản sao** của danh sách trước khi sắp xếp, vì vậy danh sách đầu vào không bị sửa. Đây là **quyết định về hợp đồng thuật toán** của ví dụ, không phải yêu cầu bắt buộc của mẫu Strategy.
+In the example, each concrete strategy makes a **copy** of the list before sorting, so the input list is not mutated. That is a **decision about the algorithm contract** in this example, not a mandatory requirement of the Strategy pattern.
 
-## 5. Phân tích luồng gọi: tạo sản phẩm và thực thi thuật toán
+## 5. Call Flow Analysis: Creating Products vs. Executing an Algorithm
 
-Giả sử điểm khởi tạo đã truyền `DarkUiFactory` và `DescendingSort` cho một `UsersScreen`. Khi `show(names)` chạy:
+Suppose the startup point passed `DarkUiFactory` and `DescendingSort` to a `UsersScreen`. When `show(names)` runs:
 
 ```mermaid
 sequenceDiagram
@@ -283,130 +283,130 @@ sequenceDiagram
     Factory-->>Client: DarkButton
     Client->>Factory: createBadge()
     Factory-->>Client: DarkBadge
-    Note over Client: Dùng Button, Badge qua interface
-    Note over Client: Hiển thị danh sách theo kết quả Strategy
+    Note over Client: Use Button, Badge via interfaces
+    Note over Client: Display list using Strategy result
 ```
 
-Phân tích từng lời gọi:
+Analyzing each call:
 
-1. `sortStrategy.sort(names)` **thực hiện một thuật toán** và trả về danh sách đã sắp xếp. Client không cần biết sắp xếp bằng comparator nào.
-2. `uiFactory.createButton()` và `uiFactory.createBadge()` **khởi tạo hai sản phẩm** thuộc cùng họ Dark. Client không cần biết tên lớp concrete.
-3. `button.render(...)` và `badge.render(...)` sử dụng **hành vi của các sản phẩm** vừa được tạo.
+1. `sortStrategy.sort(names)` **executes an algorithm** and returns the sorted list. The client does not need to know which comparator is used.
+2. `uiFactory.createButton()` and `uiFactory.createBadge()` **instantiate two products** belonging to the Dark family. The client does not need to know concrete class names.
+3. `button.render(...)` and `badge.render(...)` use the **behavior of the newly created products**.
 
-Điều này làm rõ ranh giới: factory **cấp các đối tượng**, còn strategy **cung cấp cách thực hiện một nhiệm vụ**. Cả hai đều có thể được tiêm qua constructor, nhưng việc tiêm phụ thuộc là kỹ thuật tổ chức code, không làm chúng trở thành cùng một mẫu.
+This clarifies the boundary: the factory **supplies objects**, whereas the strategy **supplies how a task is performed**. Both can be injected via constructors, yet dependency injection is a code-organization technique and does not turn them into the same pattern.
 
-## 6. So sánh chi phí mở rộng
+## 6. Comparing Extension Costs
 
-Giả sử màn hình cần thêm lựa chọn **theme High Contrast**. Với Abstract Factory, ta bổ sung các concrete product thích hợp (`HighContrastButton`, `HighContrastBadge`), một `HighContrastUiFactory` cài đặt `UiFactory`, sau đó cập nhật cách chọn factory. Phần sắp xếp trong `UsersScreen` và hai strategy hiện tại không cần biết tới theme mới.
+Suppose the screen needs a new **High Contrast theme** option. With Abstract Factory, we add the corresponding concrete products (`HighContrastButton`, `HighContrastBadge`), a `HighContrastUiFactory` implementing `UiFactory`, and then update factory selection. The sorting code in `UsersScreen` and the two existing strategies need no knowledge of the new theme.
 
-Nếu muốn thêm thuật toán **sắp xếp theo độ dài tên**, với Strategy ta tạo `LengthSort implements NameSortStrategy` rồi cập nhật nơi chọn strategy. Các class `LightUiFactory`, `DarkUiFactory` và concrete product không cần biết thuật toán mới.
+If we want to add a **sort by name length** algorithm, with Strategy we create `LengthSort implements NameSortStrategy` and update where strategies are chosen. `LightUiFactory`, `DarkUiFactory`, and the concrete products need no knowledge of the new algorithm.
 
-| Thay đổi | Nơi cần mở rộng chính | Những phần thường giữ nguyên |
+| Change | Primary place to extend | Parts that typically remain unchanged |
 | --- | --- | --- |
-| Thêm họ sản phẩm (High Contrast) | Concrete product tương ứng, concrete factory và đăng ký chọn họ | `UiFactory`, `UsersScreen`, strategy sắp xếp |
-| Thêm thuật toán (theo độ dài tên) | Một concrete strategy và đăng ký chọn thuật toán | Các product/factory UI, `UsersScreen` |
-| Thêm **loại sản phẩm** (`TextField`) | `TextField` interface, các concrete product và **tất cả** concrete factory | Chiến lược sắp xếp; phần client chưa dùng TextField |
-| Đổi **hợp đồng thuật toán** (`sort` cần thêm tham số bắt buộc) | Interface strategy, các implementation và những client gọi phương thức | Factory UI |
+| Add a product family (High Contrast) | Corresponding concrete products, concrete factory, and family selection registration | `UiFactory`, `UsersScreen`, sorting strategies |
+| Add an algorithm (by name length) | One concrete strategy and algorithm selection registration | UI products/factories, `UsersScreen` |
+| Add a **product type** (`TextField`) | `TextField` interface, concrete products, and **all** concrete factories | Sorting strategies; clients not yet using TextField |
+| Change the **algorithm contract** (`sort` requires an extra mandatory parameter) | Strategy interface, implementations, and clients calling the method | UI factories |
 
-Abstract Factory đặc biệt thuận lợi khi **các loại sản phẩm tương đối ổn định** nhưng thường xuyên có họ sản phẩm mới. Nó kém thuận tiện hơn khi liên tục thêm loại sản phẩm, vì interface factory và mọi concrete factory phải cập nhật. Strategy thường thuận tiện khi số lựa chọn thuật toán tăng nhưng **hợp đồng hành vi ổn định**. Cả hai đều có giới hạn: đổi hợp đồng chung có thể ảnh hưởng đến tất cả implementation.
+Abstract Factory is especially favorable when **product types are relatively stable** while new product families are added frequently. It is less convenient when product types are added continuously, because the factory interface and every concrete factory must be updated. Strategy is typically convenient when the number of algorithm choices grows while **the behavioral contract stays stable**. Both share a limitation: changing the shared contract can affect all implementations.
 
-## 7. Những trường hợp dễ chọn nhầm
+## 7. Situations Where Choosing the Wrong Pattern Is Easy
 
-### 7.1. Dùng Strategy để mô phỏng cả một họ sản phẩm
+### 7.1. Using Strategy to Model an Entire Product Family
 
-Giả sử có `ThemeStrategy` chứa `createButton()` và `createBadge()`, mỗi implementation lại tạo trọn một họ widget. Nếu mục tiêu thực sự là **cấp một bộ đối tượng tương thích**, cấu trúc này mang **vai trò Abstract Factory**, dù interface được đặt tên `Strategy`. Hãy đặt tên và mô tả trách nhiệm theo việc đối tượng **làm gì**, không chỉ theo hình dạng interface.
+Suppose there is a `ThemeStrategy` containing `createButton()` and `createBadge()`, where each implementation creates an entire widget family. If the real goal is **supplying a suite of compatible objects**, this structure plays an **Abstract Factory role**, even if the interface is named `Strategy`. Name and document responsibilities based on what an object **does**, not merely the shape of its interface.
 
-### 7.2. Dùng Abstract Factory để chọn một thuật toán
+### 7.2. Using Abstract Factory to Select One Algorithm
 
-Nếu yêu cầu chỉ là thay cách sắp xếp danh sách, việc tạo các class `AscendingSortFactory` và `DescendingSortFactory` rồi tạo từng sorter có thể khiến thiết kế phức tạp không cần thiết. Thường chỉ cần tiêm một `NameSortStrategy`, hoặc thậm chí một `Comparator<String>` khi bài toán chỉ là so sánh thứ tự.
+If the requirement is simply swapping how a list is sorted, creating `AscendingSortFactory` and `DescendingSortFactory` classes just to instantiate each sorter can make the design unnecessarily complex. Often you only need to inject a `NameSortStrategy`, or even a `Comparator<String>` when the problem is solely order comparison.
 
-Ngược lại, có trường hợp **factory tạo các strategy** hoặc strategy được chọn từ **một factory**: cách tổ chức đó không sai, nhưng nên có lý do rõ ràng về vòng đời, cấu hình hoặc nhiều sản phẩm cần khởi tạo.
+Conversely, there are cases where **a factory creates strategies** or a strategy is chosen from **a factory**: that organization is not wrong, provided there is a clear reason involving lifecycle, configuration, or multiple objects to initialize.
 
-### 7.3. Coi mọi lựa chọn tại runtime là Strategy
+### 7.3. Treating Every Runtime Choice as Strategy
 
-Cả hai mẫu đều có thể chọn implementation tại runtime. `selectUiFactory(theme)` lựa chọn cách tạo một họ UI; `selectSortStrategy(order)` lựa chọn thuật toán sắp xếp. **Thời điểm lựa chọn** không phải dấu hiệu để phân biệt hai mẫu; hãy xem **trách nhiệm sau khi lựa chọn**.
+Both patterns can select implementations at runtime. `selectUiFactory(theme)` selects how to create a UI family; `selectSortStrategy(order)` selects a sorting algorithm. **Selection timing** is not a sign that distinguishes the two patterns; look at the **responsibility after selection**.
 
-### 7.4. Dùng Abstract Factory chỉ để đổi màu
+### 7.4. Using Abstract Factory Just to Change Colors
 
-Nếu các widget đều giống nhau về cách tạo và hành vi, chỉ khác một vài mã màu, hệ thống **design tokens**, theme provider hoặc style configuration sẵn có có thể đơn giản hơn. Abstract Factory đáng cân nhắc khi có những **biến thể sản phẩm thực sự khác nhau** cần tạo thành bộ đồng nhất.
+If widgets are identical in creation and behavior and differ only by a few color codes, an existing **design tokens** system, theme provider, or style configuration may be simpler. Abstract Factory is worth considering when there are **genuinely distinct product variants** that must be created as a cohesive suite.
 
-### 7.5. Cố thay factory sau khi sản phẩm đã được tạo
+### 7.5. Trying to Swap the Factory After Products Have Been Created
 
-Việc chuyển `uiFactory` từ Light sang Dark không tự biến `LightButton` đã được tạo thành `DarkButton`. Cần tạo lại thành phần, cập nhật trạng thái UI hoặc sử dụng cơ chế theme động phù hợp. Tương tự, việc thay strategy sắp xếp không tự sắp xếp lại danh sách đã hiển thị nếu client không gọi lại thuật toán và render lại kết quả.
+Switching `uiFactory` from Light to Dark does not automatically turn an already created `LightButton` into a `DarkButton`. You must recreate components, update UI state, or use an appropriate dynamic theming mechanism. Likewise, swapping the sort strategy does not automatically re-sort an already displayed list unless the client re-runs the algorithm and re-renders the result.
 
-## 8. Khi nào kết hợp cả hai?
+## 8. When to Combine Both?
 
-Cách kết hợp ở mục 4 phù hợp khi **hai trục thay đổi độc lập**: theme quyết định bộ UI, còn tùy chọn sắp xếp quyết định thuật toán. Việc kết hợp thường có lợi khi ứng dụng có:
+The combination in section 4 fits when **two axes vary independently**: theme governs the UI suite, while sort preference governs the algorithm. Combining them is typically beneficial when an application has:
 
-- Nhiều **họ đối tượng liên quan**, ví dụ component theo nền tảng, bộ driver cho các dịch vụ tương thích hoặc bộ parser/serializer theo định dạng.
-- Nhiều **cách xử lý có thể thay thế**, ví dụ thuật toán sắp xếp, tính phí, chọn tuyến đường hoặc chính sách khuyến mãi.
-- Các client cần **lắp ghép tùy chọn** từ hai nhóm mà không tạo một class riêng cho mọi tổ hợp.
+- Multiple **families of related objects**, such as platform-specific components, driver suites for compatible services, or format-specific parser/serializer pairs.
+- Multiple **interchangeable processing approaches**, such as algorithms for sorting, pricing, routing, or promotion rules.
+- Clients that need to **mix and match options** from both groups without creating a separate class for every combination.
 
-Trong ứng dụng thực, cách chọn factory và strategy có thể nằm tại composition root, DI container hoặc cấu hình theo request. Nếu một request có thể dùng theme/thuật toán khác request còn lại, hãy cấp các phụ thuộc theo **phạm vi phù hợp**, tránh vô tình chia sẻ cấu hình thay đổi toàn cục giữa các request.
+In a real application, selecting the factory and strategy can live in the composition root, DI container, or per-request configuration. If one request can use a different theme/algorithm than another, supply dependencies with an **appropriate scope** to avoid accidentally sharing mutable global configuration across requests.
 
-Một phương pháp ra quyết định:
+A decision method:
 
-| Câu hỏi kiểm tra | Lựa chọn cần cân nhắc |
+| Check question | Option to consider |
 | --- | --- |
-| Có phải tạo **nhiều loại đối tượng** phải tương thích theo cùng một biến thể? | Abstract Factory |
-| Có phải thực thi **cùng một công việc** với nhiều thuật toán? | Strategy |
-| Cả bộ sản phẩm **và** thuật toán đều cần hoán đổi độc lập? | Kết hợp hai mẫu với hai interface |
-| Chỉ tạo một loại đối tượng đơn giản? | Factory Method hoặc factory đơn giản, tùy bối cảnh |
-| Thuật toán là một lời gọi rất ngắn, đã có interface chuẩn như `Comparator`? | Tận dụng interface/hàm của thư viện trước khi tạo thêm hệ thống class |
+| Do we need to create **multiple object types** that must stay compatible under one variant? | Abstract Factory |
+| Do we need to perform **the same task** using multiple algorithms? | Strategy |
+| Do both the product suite **and** the algorithm need to swap independently? | Combine both patterns with two interfaces |
+| Creating only one simple object type? | Factory Method or simple factory, depending on context |
+| Is the algorithm a very short call already covered by a standard interface like `Comparator`? | Leverage library interfaces/functions before creating a new class hierarchy |
 
-Đừng nhầm Abstract Factory là giải pháp cho mọi câu lệnh `new`, hay Strategy là giải pháp cho mọi câu lệnh `if`. Hai mẫu hữu ích khi có **những chiều thay đổi rõ ràng** và việc đóng gói những chiều đó thực sự giảm phụ thuộc giữa các phần.
+Do not mistake Abstract Factory for a fix for every `new` statement, or Strategy for a fix for every `if` statement. Both patterns are useful when there are **clear axes of change** and encapsulating those axes genuinely reduces coupling between parts.
 
-## 9. Kiểm tra thiết kế và hành vi
+## 9. Verifying Design and Behavior
 
-Với chương trình minh họa, có thể xác minh sự độc lập của hai chiều mà không cần thư viện kiểm thử:
+With the demo program, you can verify the independence of the two axes without a testing library:
 
 ```java
-// Đặt phương thức này bên trong AbstractFactoryVsStrategyDemo
-// và gọi từ main() nếu muốn tự kiểm tra.
+// Place this method inside AbstractFactoryVsStrategyDemo
+// and call it from main() if you want a self-check.
 static void verifyIndependentChoices() {
     List<String> names = List.of("Chi", "An", "Binh");
     NameSortStrategy asc = new AscendingSort();
     NameSortStrategy desc = new DescendingSort();
 
     if (!asc.sort(names).equals(List.of("An", "Binh", "Chi"))) {
-        throw new AssertionError("AscendingSort sai");
+        throw new AssertionError("AscendingSort is wrong");
     }
     if (!desc.sort(names).equals(List.of("Chi", "Binh", "An"))) {
-        throw new AssertionError("DescendingSort sai");
+        throw new AssertionError("DescendingSort is wrong");
     }
     if (!names.equals(List.of("Chi", "An", "Binh"))) {
-        throw new AssertionError("Strategy đã sửa dữ liệu đầu vào");
+        throw new AssertionError("Strategy mutated input data");
     }
 
     UiFactory light = new LightUiFactory();
     UiFactory dark = new DarkUiFactory();
     if (!(light.createButton() instanceof LightButton)
             || !(light.createBadge() instanceof LightBadge)) {
-        throw new AssertionError("LightUiFactory trộn họ");
+        throw new AssertionError("LightUiFactory mixed families");
     }
     if (!(dark.createButton() instanceof DarkButton)
             || !(dark.createBadge() instanceof DarkBadge)) {
-        throw new AssertionError("DarkUiFactory trộn họ");
+        throw new AssertionError("DarkUiFactory mixed families");
     }
 }
 ```
 
-Phép kiểm tra Strategy quan sát **thứ tự sắp xếp** và việc giữ nguyên dữ liệu đầu vào; phép kiểm tra Abstract Factory quan sát **từng loại sản phẩm thuộc đúng họ**. Kiểm thử giao diện `UsersScreen` cho cả bốn tổ hợp sẽ xác nhận hai lựa chọn hoạt động cùng nhau. Việc dùng `instanceof` trong **kiểm thử factory** phù hợp để bắt lỗi trộn họ; client nghiệp vụ nên tiếp tục dùng các interface thay vì kiểm tra lớp cụ thể.
+The Strategy checks observe **sort order** and keeping input data untouched; the Abstract Factory checks observe that **each product type belongs to the right family**. Testing `UsersScreen` output across all four combinations confirms that both choices work together. Using `instanceof` in **factory tests** is appropriate for catching cross-family mixing; business clients should continue using interfaces rather than inspecting concrete classes.
 
-Nếu ứng dụng có yêu cầu về thứ tự tiếng Việt, so sánh chuỗi tự nhiên trong ví dụ (`Comparator.naturalOrder()`) **không thay thế** bộ so sánh theo quy tắc ngôn ngữ. Khi ấy, thuật toán Strategy có thể dùng `Collator` được cấu hình phù hợp; điều đó không làm thay đổi Abstract Factory.
+If the application requires Vietnamese collation order, the natural string comparison in the example (`Comparator.naturalOrder()`) **does not replace** a locale-aware comparator. In that case, the Strategy implementation can use a properly configured `Collator`; doing so does not change Abstract Factory.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài tập 1 — Thêm họ sản phẩm.** Bổ sung `HighContrastButton`, `HighContrastBadge` và `HighContrastUiFactory`. Thêm lựa chọn `contrast` tại `selectUiFactory()`, sau đó chạy cả hai strategy với họ mới. Xác định lớp nào không cần sửa.
+**Exercise 1 — Add a product family.** Add `HighContrastButton`, `HighContrastBadge`, and `HighContrastUiFactory`. Add a `contrast` option in `selectUiFactory()`, then run both strategies with the new family. Identify which classes did not need changes.
 
-**Bài tập 2 — Thêm thuật toán.** Viết `LengthSort` để sắp xếp tên theo độ dài tăng dần; khi bằng độ dài, sắp theo thứ tự chữ cái. Thêm lựa chọn `length` ở `selectSortStrategy()`. Kiểm tra cả Light và Dark đều dùng được thuật toán mới mà không sửa factory.
+**Exercise 2 — Add an algorithm.** Write `LengthSort` to sort names by ascending length; when lengths are equal, sort alphabetically. Add a `length` option in `selectSortStrategy()`. Verify that both Light and Dark work with the new algorithm without editing factories.
 
-**Bài tập 3 — Phát hiện sai trách nhiệm.** Giả sử `DarkUiFactory` có thêm `List<String> sortNames(...)`. Hãy giải thích vì sao hành vi này không thuộc trách nhiệm tạo họ sản phẩm UI, rồi chuyển sang một concrete strategy.
+**Exercise 3 — Spot misplaced responsibility.** Suppose `DarkUiFactory` adds `List<String> sortNames(...)`. Explain why this behavior does not belong to the responsibility of creating a UI product family, then move it to a concrete strategy.
 
-**Bài tập 4 — Đánh giá phương án đơn giản.** Một ứng dụng chỉ cần sắp xếp bảng A→Z/Z→A và sử dụng sẵn một UI framework có theme provider. Hãy cân nhắc liệu có cần tự tạo cả `UiFactory` và `NameSortStrategy` không, hay chỉ cần cấu hình theme của framework và một `Comparator`.
+**Exercise 4 — Evaluate a simpler alternative.** An application only needs to sort a table A→Z/Z→A and already uses a UI framework with a built-in theme provider. Consider whether you need to build both `UiFactory` and `NameSortStrategy`, or whether configuring the framework's theme and a `Comparator` is sufficient.
 
-**Tự kiểm tra:** Nếu theme đổi nhưng thuật toán sắp xếp giữ nguyên, lớp nào phải thay? Nếu thuật toán đổi nhưng các widget vẫn thuộc Light, lớp nào phải thay? Nếu thêm loại sản phẩm `TextField`, vì sao mọi concrete factory cần được xem lại còn hai strategy sắp xếp thì không?
+**Self-check:** If the theme changes while the sorting algorithm stays the same, which classes must change? If the algorithm changes while widgets stay Light, which classes must change? If a `TextField` product type is added, why must every concrete factory be revisited while the two sorting strategies do not?
 
-## Kết luận
+## Conclusion
 
-**Abstract Factory** giải quyết câu hỏi **“tạo bộ đối tượng thuộc họ nào?”**; **Strategy** giải quyết câu hỏi **“thực hiện công việc bằng thuật toán nào?”**. Khi ứng dụng cần cả hai, hãy tách **biến thể sản phẩm** khỏi **biến thể hành vi**, truyền hai abstraction độc lập vào client và kiểm thử từng trách nhiệm riêng. Chọn mẫu dựa trên thứ cần thay đổi và hợp đồng muốn giữ ổn định; điều đó giúp mã dễ mở rộng mà không tạo thêm các lớp và nhánh điều kiện không cần thiết.
+**Abstract Factory** answers **"which family's object suite should we create?"**; **Strategy** answers **"which algorithm should perform the task?"**. When an application needs both, separate **product variation** from **behavioral variation**, pass two independent abstractions into the client, and test each responsibility separately. Choose patterns based on what needs to change and which contracts you want to keep stable; that keeps code extensible without creating unnecessary classes or conditional branches.

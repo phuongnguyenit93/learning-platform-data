@@ -1,140 +1,140 @@
-# Workbench tùy biến
+# Customizable Workbenches
 
-Một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) thường cần nhiều công cụ hỗ trợ hơn một ô nhập văn bản. Người dùng có thể cần cây mô hình, trình soạn thảo có tô màu cú pháp, bảng thuộc tính, sơ đồ quan hệ, trình kiểm tra lỗi, cửa sổ chạy thử, lịch sử thay đổi và các lệnh thao tác theo miền nghiệp vụ. Một **workbench** là môi trường làm việc tích hợp các công cụ đó để người dùng tạo, xem, kiểm tra và vận hành tài nguyên của DSL.
+A Domain-Specific Language (DSL) typically needs more supporting tooling than a plain text input box. Users may need a model tree, a syntax-highlighted editor, a properties panel, relationship diagrams, error checkers, an execution preview window, change history, and domain-specific commands. A **workbench** is an integrated working environment that brings these tools together so users can create, inspect, validate, and operate DSL resources.
 
-**Workbench tùy biến (customizable workbench)** cho phép điều chỉnh giao diện, bố cục, công cụ, lệnh và quy trình làm việc theo vai trò hoặc nhu cầu của từng dự án. Người dùng có thể chọn những view cần thiết, sắp xếp khu vực làm việc, cấu hình cách hiển thị mô hình hoặc tạo bộ công cụ phù hợp với một nhiệm vụ. Ở cấp độ phát triển nền tảng, nhà phát triển DSL có thể mở rộng workbench bằng plugin, editor, view, command, wizard, validator và các điểm mở rộng được framework cung cấp.
+A **customizable workbench** allows adapting the interface, layout, tools, commands, and workflows to specific roles or project needs. Users can pick needed views, arrange workspace areas, configure how models are displayed, or assemble a toolset suited to a task. At the platform level, DSL developers can extend the workbench via plugins, editors, views, commands, wizards, validators, and framework-provided extension points.
 
-Một workbench tốt cân bằng giữa tính nhất quán và khả năng tùy biến. Người mới cần một bố cục dễ hiểu, trong khi chuyên gia có thể muốn nhiều view, phím tắt và công cụ chuyên sâu. Nhóm phát triển cần mở rộng công cụ mà không làm hỏng các phần khác hoặc buộc người dùng phải học lại toàn bộ môi trường.
+A good workbench balances consistency with customizability. Beginners need an approachable default layout, while experts may want extra views, keyboard shortcuts, and specialized tools. Development teams must be able to extend tooling without breaking other components or forcing users to relearn the entire environment.
 
-Bài học này trình bày khái niệm workbench, các lớp tùy biến, kiến trúc mở rộng, cách thiết kế extension point, cấu hình perspective và view, tích hợp editor cùng mô hình DSL, quản lý plugin, lưu trạng thái, bảo mật, khả năng tiếp cận, hiệu năng và kiểm thử.
+This lesson covers workbench concepts, customization layers, extensible architectures, extension point design, perspective and view configuration, integrating editors with DSL models, plugin management, state persistence, security, accessibility, performance, and testing.
 
-## 1. Workbench là gì?
+## 1. What Is a Workbench?
 
-Workbench là môi trường làm việc tập hợp các công cụ tương tác với một tập tài nguyên hoặc một miền nghiệp vụ. Với DSL, tài nguyên có thể là file nguồn, mô hình, schema, workflow, query, quy tắc, biểu đồ hoặc kết quả thực thi.
+A workbench is a working environment aggregating tools that interact with a set of resources or a business domain. For a DSL, resources may be source files, models, schemas, workflows, queries, rules, diagrams, or execution results.
 
-Một workbench thường cung cấp:
+A workbench typically provides:
 
-- **Editor:** soạn thảo văn bản DSL, biểu thức, cấu hình hoặc mô hình.
-- **Explorer:** duyệt project, module, entity, workflow và các tài nguyên liên quan.
-- **Properties view:** xem và chỉnh sửa thuộc tính của phần tử đang chọn.
-- **Outline:** hiển thị cấu trúc tài liệu hoặc mô hình.
-- **Diagnostics:** tập hợp lỗi, cảnh báo và thông tin.
-- **Console:** xem output, log hoặc kết quả chạy thử.
-- **Diagram view:** trực quan hóa quan hệ, luồng hoặc cấu trúc.
-- **Command system:** thực hiện lệnh theo ngữ cảnh.
-- **Wizard:** hướng dẫn tạo tài nguyên hoặc cấu hình.
-- **Search:** tìm symbol, tài nguyên và nội dung trong workspace.
+- **Editor:** authoring DSL text, expressions, configurations, or models.
+- **Explorer:** browsing projects, modules, entities, workflows, and related resources.
+- **Properties view:** inspecting and editing properties of the selected element.
+- **Outline:** displaying document or model structure.
+- **Diagnostics:** aggregating errors, warnings, and informational messages.
+- **Console:** viewing output, logs, or test-run results.
+- **Diagram view:** visualizing relationships, flows, or structures.
+- **Command system:** executing context-sensitive commands.
+- **Wizards:** guiding creation of resources or configurations.
+- **Search:** locating symbols, resources, and content across the workspace.
 
-Các thành phần này không nhất thiết phải xuất hiện đồng thời. Workbench có thể sắp xếp chúng thành những bố cục phù hợp với từng nhiệm vụ.
+These components do not all have to be visible simultaneously. The workbench can arrange them into layouts tailored to specific tasks.
 
-### 1.1. Workbench khác editor
+### 1.1. Workbench vs. Editor
 
-Editor tập trung vào việc mở và chỉnh sửa một tài liệu. Workbench quản lý một môi trường rộng hơn, trong đó editor là một thành phần.
+An editor focuses on opening and modifying a single document. A workbench manages a broader environment in which the editor is one component.
 
-Ví dụ, khi chỉnh sửa một entity trong DSL mô hình dữ liệu, người dùng có thể đồng thời cần:
+For example, when editing an entity in a data-modeling DSL, a user may simultaneously need:
 
-- Cây entity và quan hệ ở bên trái.
-- Nội dung DSL ở giữa.
-- Thuộc tính của entity đang chọn ở bên phải.
-- Diagnostics và preview schema ở phía dưới.
+- The entity and relationship tree on the left.
+- The DSL content in the center.
+- Properties of the selected entity on the right.
+- Diagnostics and schema preview at the bottom.
 
-Một editor đơn lẻ không nhất thiết quản lý các vùng này, nhưng workbench điều phối chúng theo cùng selection và workspace context.
+A standalone editor does not inherently manage all these regions, whereas a workbench coordinates them around a shared selection and workspace context.
 
-### 1.2. Workbench khác IDE tổng quát
+### 1.2. Workbench vs. General-Purpose IDE
 
-IDE tổng quát cung cấp công cụ cho nhiều ngôn ngữ và dự án. Workbench DSL có thể tập trung vào khái niệm của một miền cụ thể.
+A general-purpose IDE provides tools across many languages and project types. A DSL workbench can focus on the concepts of a specific domain.
 
-Ví dụ, workbench cho DSL workflow có thể trình bày:
+For example, a workbench for a workflow DSL can present:
 
-- Danh sách workflow.
-- Sơ đồ step và nhánh điều kiện.
-- Bảng input/output của step.
-- Cấu hình retry và timeout.
-- Lịch sử chạy.
-- Debugger theo từng step.
+- A workflow list.
+- A diagram of steps and conditional branches.
+- A table of step inputs/outputs.
+- Retry and timeout settings.
+- Execution history.
+- A step-by-step debugger.
 
-Workbench cho DSL schema lại có thể ưu tiên entity explorer, quan hệ, constraint, migration và schema preview.
+A workbench for a schema DSL might instead prioritize an entity explorer, relationships, constraints, migrations, and schema previews.
 
-### 1.3. Workbench là hệ thống có ngữ cảnh
+### 1.3. A Workbench Is a Context-Aware System
 
-Các view nên phối hợp theo selection và context hiện tại. Khi người dùng chọn entity Customer trong explorer, Properties view có thể hiển thị thuộc tính của Customer, Diagram view làm nổi bật các quan hệ liên quan và editor điều hướng đến khai báo tương ứng.
+Views should coordinate around the current selection and context. When a user selects `Customer` in the explorer, the Properties view displays `Customer`'s properties, the Diagram view highlights related links, and the editor navigates to the corresponding declaration.
 
-Điều này đòi hỏi workbench có mô hình selection, event và resource identity thống nhất.
+This requires the workbench to maintain a unified selection, event, and resource-identity model.
 
-## 2. Các lớp tùy biến
+## 2. Layers of Customization
 
-Tùy biến có thể diễn ra ở nhiều mức. Phân biệt chúng giúp thiết kế quyền, cấu hình và kiến trúc mở rộng rõ ràng.
+Customization can occur at multiple levels. Distinguishing them clarifies permissions, configuration storage, and extension architecture.
 
-### 2.1. Tùy biến giao diện cá nhân
+### 2.1. Personal UI Customization
 
-Người dùng điều chỉnh môi trường làm việc của chính mình:
+Users adjust their own working environment:
 
-- Ẩn hoặc hiện view.
-- Kéo thả và thay đổi kích thước panel.
-- Chọn theme và cỡ chữ.
-- Thiết lập phím tắt.
-- Chọn tab editor hoặc chế độ preview.
-- Lưu perspective yêu thích.
-- Chọn thông tin hiển thị trong explorer.
+- Showing or hiding views.
+- Dragging, dropping, and resizing panels.
+- Choosing themes and font sizes.
+- Configuring keyboard shortcuts.
+- Selecting editor tabs or preview modes.
+- Saving favorite perspectives.
+- Choosing what details appear in the explorer.
 
-Đây thường là tùy biến ít rủi ro và có thể lưu theo user profile.
+These are low-risk customizations and can be stored in the user profile.
 
-### 2.2. Tùy biến theo project hoặc workspace
+### 2.2. Project or Workspace Customization
 
-Một dự án có thể chia sẻ quy ước cho cả nhóm:
+A project can share conventions across the entire team:
 
-- Perspective mặc định.
-- Bộ view được khuyến nghị.
-- Cấu hình validator.
-- Quy tắc hiển thị diagram.
+- Default perspective.
+- Recommended set of views.
+- Validator configuration.
+- Diagram display rules.
 - Target runtime.
-- Danh sách công cụ hoặc plugin được phép.
-- Template tạo tài nguyên.
-- Cấu hình build và debug.
+- Allowed tools or plugins.
+- Resource creation templates.
+- Build and debug configurations.
 
-Cấu hình project nên được quản lý trong repository nếu nhóm cần mọi thành viên có trải nghiệm nhất quán. Những thiết lập cá nhân như vị trí cửa sổ có thể lưu riêng.
+Project configuration should be managed in the repository if the team needs a consistent experience across members. Personal settings such as window positions can be stored separately.
 
-### 2.3. Tùy biến theo vai trò
+### 2.3. Role-Based Customization
 
-Các vai trò có nhu cầu khác nhau:
+Different roles have different needs:
 
-| Vai trò | Công cụ thường ưu tiên |
+| Role | Commonly Prioritized Tools |
 | --- | --- |
-| Người phân tích nghiệp vụ | Model explorer, diagram, properties, documentation |
-| Người viết DSL | Source editor, outline, completion, diagnostics |
-| Nhà phát triển runtime | Debugger, console, execution trace, runtime configuration |
-| Người quản trị schema | Schema view, migration, compatibility report |
-| Người kiểm thử | Test explorer, fixtures, coverage và execution result |
+| Business analyst | Model explorer, diagrams, properties, documentation |
+| DSL author | Source editor, outline, completion, diagnostics |
+| Runtime developer | Debugger, console, execution trace, runtime configuration |
+| Schema administrator | Schema view, migrations, compatibility reports |
+| Tester | Test explorer, fixtures, coverage, and execution results |
 
-Workbench có thể cung cấp perspective riêng cho từng vai trò. Vai trò không nhất thiết quyết định quyền bảo mật; quyền truy cập vẫn phải được kiểm tra ở service hoặc resource layer.
+The workbench can offer dedicated perspectives for each role. Roles do not automatically dictate security permissions; access control must still be enforced at the service or resource layer.
 
-### 2.4. Tùy biến bằng extension
+### 2.4. Customization via Extensions
 
-Nhà phát triển nền tảng hoặc plugin author có thể thêm chức năng:
+Platform developers or plugin authors can add functionality:
 
-- Editor mới.
-- View mới.
-- Command và menu item.
-- Context menu contribution.
-- Wizard.
-- Validator.
-- Diagram renderer.
-- Model importer/exporter.
-- Debug adapter.
-- Property page.
-- Resource navigator.
+- New editors.
+- New views.
+- Commands and menu items.
+- Context menu contributions.
+- Wizards.
+- Validators.
+- Diagram renderers.
+- Model importers/exporters.
+- Debug adapters.
+- Property pages.
+- Resource navigators.
 
-Đây là mức tùy biến cần API ổn định, lifecycle, versioning và cơ chế kiểm soát plugin.
+This level of customization requires stable APIs, lifecycles, versioning, and plugin governance.
 
-## 3. Perspective, view, editor và panel
+## 3. Perspectives, Views, Editors, and Panels
 
-Workbench thường tổ chức giao diện bằng các khái niệm perspective, view, editor và panel. Tên gọi cụ thể phụ thuộc framework, nhưng trách nhiệm nên được phân biệt.
+Workbenches typically organize UI using perspectives, views, editors, and panels. Exact names depend on the framework, but responsibilities should remain distinct.
 
-### 3.1. Perspective
+### 3.1. Perspectives
 
-Perspective là bố cục tổng thể gồm các view, editor area, toolbar và vị trí mặc định của chúng.
+A perspective is an overall layout comprising views, an editor area, toolbars, and their default placements.
 
-Ví dụ, perspective Model Design có thể gồm:
+For example, a Model Design perspective might look like:
 
 ~~~text
 +----------------------+----------------------------+
@@ -146,13 +146,13 @@ Ví dụ, perspective Model Design có thể gồm:
 +----------------------+----------------------------+
 ~~~
 
-Perspective Debug có thể dùng cùng editor nhưng thay Properties bằng Variables, Call Stack và Debug Console.
+A Debug perspective might keep the same editor while replacing Properties with Variables, Call Stack, and Debug Console.
 
-### 3.2. View
+### 3.2. Views
 
-View là một vùng hiển thị thông tin hoặc thực hiện một nhiệm vụ cụ thể. View thường có thể mở, đóng, di chuyển hoặc dock vào vị trí khác.
+A view is a region displaying specific information or supporting a focused task. Views can typically be opened, closed, moved, or docked elsewhere.
 
-Ví dụ:
+Examples:
 
 - Model Explorer.
 - Outline.
@@ -161,33 +161,33 @@ Ví dụ:
 - Workflow Runs.
 - Schema Preview.
 
-Một view nên có trách nhiệm rõ và không tự quản lý toàn bộ trạng thái của workbench.
+A view should have a focused responsibility and should not manage the entire workbench's global state.
 
-### 3.3. Editor
+### 3.3. Editors
 
-Editor mở một tài nguyên để người dùng chỉnh sửa. Có thể có nhiều loại editor:
+An editor opens a resource for the user to modify. Multiple editor types may exist:
 
-- Text editor cho DSL source.
-- Diagram editor cho mô hình đồ họa.
-- Form editor cho cấu hình có cấu trúc.
-- Read-only preview cho schema sinh ra.
-- Composite editor kết hợp text và diagram.
+- Text editor for DSL source.
+- Diagram editor for graphical models.
+- Form editor for structured configurations.
+- Read-only preview for generated schemas.
+- Composite editor combining text and diagrams.
 
-Editor cần liên kết với resource identity và cơ chế lưu thay đổi chung của workspace.
+Editors must tie into resource identity and the workspace's shared save mechanism.
 
-### 3.4. Panel và vùng dock
+### 3.4. Panels and Dock Areas
 
-Panel là khu vực chứa view hoặc công cụ. Người dùng có thể thay đổi kích thước, vị trí và trạng thái thu gọn. Layout engine cần xử lý kích thước cửa sổ nhỏ, màn hình lớn và thay đổi độ phân giải.
+Panels are areas hosting views or tools. Users can resize, reposition, and collapse them. The layout engine must handle small windows, large monitors, and resolution changes.
 
-### 3.5. Toolbar, menu và context menu
+### 3.5. Toolbars, Menus, and Context Menus
 
-Toolbar cung cấp lệnh thường dùng. Menu nhóm lệnh theo chức năng. Context menu hiển thị hành động phù hợp với phần tử đang chọn.
+Toolbars expose frequently used commands. Menus group commands by function. Context menus display actions relevant to the selected element.
 
-Không nên đưa mọi lệnh vào toolbar. Lệnh ít dùng có thể nằm trong menu hoặc command palette để tránh giao diện quá dày.
+Do not place every command on the toolbar. Infrequent commands belong in menus or a command palette to avoid cluttering the UI.
 
-## 4. Kiến trúc workbench có thể mở rộng
+## 4. Extensible Workbench Architecture
 
-Một workbench tùy biến thường cần lõi ổn định và các phần mở rộng có hợp đồng rõ ràng.
+A customizable workbench typically requires a stable core and extensions governed by explicit contracts.
 
 ~~~text
 Workbench Core
@@ -214,29 +214,29 @@ DSL Core Services          Extensions
   +-- Runtime                   +-- Debug Adapter
 ~~~
 
-### 4.1. Workbench core
+### 4.1. Workbench Core
 
-Core quản lý vòng đời cửa sổ, workspace, layout, selection, command dispatch, event và extension registry. Core không nên chứa mọi logic riêng của DSL.
+Core manages window lifecycles, workspaces, layouts, selection, command dispatch, events, and the extension registry. Core should not contain all DSL-specific logic.
 
-### 4.2. DSL services
+### 4.2. DSL Services
 
-Các service ngôn ngữ cung cấp parser, resolver, validator, generator và runtime. Editor và view sử dụng những service này thông qua API ổn định.
+Language services provide the parser, resolver, validator, generator, and runtime. Editors and views consume these services through stable APIs.
 
-### 4.3. Extension layer
+### 4.3. Extension Layer
 
-Extension bổ sung UI hoặc logic theo hợp đồng được công bố. Extension nên dùng service công khai thay vì truy cập trực tiếp vào cấu trúc nội bộ của core.
+Extensions add UI or logic according to published contracts. Extensions should use public services rather than accessing core internals directly.
 
-### 4.4. Presentation và domain logic
+### 4.4. Presentation vs. Domain Logic
 
-View có thể trình bày entity hoặc workflow, nhưng không nên tự triển khai một parser khác. Nó nên gọi domain service hoặc dùng model đã được phân tích.
+A view may render entities or workflows, but it should not implement its own parser. It should call domain services or consume the already parsed model.
 
-Tách presentation khỏi domain logic giúp nhiều view dùng chung semantics và tránh kết quả khác nhau giữa editor, diagram và validator.
+Separating presentation from domain logic ensures multiple views share identical semantics and prevents discrepancies between editors, diagrams, and validators.
 
-## 5. Extension point và extension contract
+## 5. Extension Points and Extension Contracts
 
-Extension point là vị trí mà core cho phép plugin đóng góp chức năng. Extension contract quy định plugin cần cung cấp gì và core sẽ gọi nó khi nào.
+An extension point is a designated place where core lets plugins contribute functionality. An extension contract specifies what a plugin must provide and when core invokes it.
 
-Ví dụ một extension cho view:
+Example view extension:
 
 ~~~text
 ViewContribution
@@ -248,7 +248,7 @@ ViewContribution
   supportedContexts
 ~~~
 
-Một extension cho command:
+Example command extension:
 
 ~~~text
 CommandContribution
@@ -260,42 +260,42 @@ CommandContribution
   keybinding
 ~~~
 
-### 5.1. Định danh ổn định
+### 5.1. Stable Identifiers
 
-Mỗi extension, view và command cần ID duy nhất. ID được dùng trong cấu hình layout, keybinding, telemetry và tham chiếu giữa plugin.
+Every extension, view, and command needs a unique ID. IDs are referenced in layout configs, keybindings, telemetry, and cross-plugin references.
 
-Không nên dùng title hiển thị làm ID vì title có thể được dịch hoặc đổi tên.
+Never use the display title as an ID, because titles may be translated or renamed.
 
-### 5.2. Metadata và implementation
+### 5.2. Metadata vs. Implementation
 
-Registry có thể đọc metadata trước khi nạp implementation. Điều này giúp hiển thị tên, icon hoặc điều kiện khả dụng mà chưa phải khởi tạo plugin.
+The registry can read metadata before loading the implementation. This allows displaying names, icons, or availability rules without initializing the plugin yet.
 
-Metadata nên có schema và được validate khi cài hoặc khởi động.
+Metadata should have a schema and be validated at install or startup time.
 
-### 5.3. Enablement và visibility
+### 5.3. Enablement and Visibility
 
-Một command có thể luôn hiển thị nhưng chỉ enabled khi selection phù hợp. Một view có thể chỉ được cung cấp khi plugin liên quan đã được cài.
+A command can remain always visible while enabled only when the selection matches. A view may appear only when its plugin is installed.
 
-Cần phân biệt:
-- Visibility: người dùng có nhìn thấy lệnh hoặc view không?
-- Enablement: hiện tại có thể thực hiện không?
-- Authorization: người dùng có quyền thực hiện không?
+Distinguish clearly:
+- Visibility: can the user see the command or view?
+- Enablement: can it currently execute?
+- Authorization: does the user have permission to execute it?
 
-Authorization phải được kiểm tra ở lớp có thẩm quyền, không chỉ dựa vào trạng thái nút trên UI.
+Authorization must be enforced at an authoritative layer, never solely via UI button states.
 
-### 5.4. Version của extension contract
+### 5.4. Versioning Extension Contracts
 
-Khi core thay đổi API, plugin cũ có thể không còn hoạt động. Extension contract cần version hoặc capability negotiation để core biết plugin hỗ trợ những tính năng nào.
+When core updates APIs, older plugins may break. Extension contracts need versioning or capability negotiation so core knows what features a plugin supports.
 
-Nếu API bị loại bỏ, nên có giai đoạn deprecation và tài liệu migration.
+When deprecating APIs, provide a deprecation period and migration documentation.
 
-## 6. Plugin và quản lý vòng đời
+## 6. Plugins and Lifecycle Management
 
-Plugin là đơn vị đóng gói một nhóm chức năng mở rộng. Plugin có thể cung cấp view, command, editor, service hoặc integration.
+A plugin is a packaging unit for a group of extensions. Plugins can provide views, commands, editors, services, or integrations.
 
-### 6.1. Plugin manifest
+### 6.1. Plugin Manifest
 
-Một manifest có thể mô tả:
+A manifest can declare:
 
 ~~~yaml
 id: com.example.dsl.workflow-tools
@@ -311,51 +311,51 @@ contributes:
       title: Open Workflow Run
 ~~~
 
-Đây là cấu trúc minh họa. Manifest thực tế cần schema, quy tắc dependency và cách phân giải phiên bản rõ ràng.
+This is an illustrative structure. Real manifests need schemas, dependency rules, and explicit version resolution.
 
-### 6.2. Dependency giữa plugin
+### 6.2. Inter-Plugin Dependencies
 
-Plugin có thể phụ thuộc plugin khác hoặc một capability của core. Dependency manager cần phát hiện:
+Plugins may depend on other plugins or core capabilities. The dependency manager must detect:
 
-- Plugin thiếu dependency.
-- Phiên bản không tương thích.
-- Dependency cycle.
-- Extension point không tồn tại.
-- Xung đột ID.
+- Missing plugin dependencies.
+- Incompatible versions.
+- Dependency cycles.
+- Missing extension points.
+- ID collisions.
 
-Không nên nạp plugin trong trạng thái dependency chưa thỏa mãn.
+Never load a plugin with unsatisfied dependencies.
 
 ### 6.3. Lifecycle
 
-Một lifecycle có thể gồm:
+A lifecycle can include:
 
-1. Discover: tìm manifest.
-2. Validate: kiểm tra metadata và dependency.
-3. Resolve: xây thứ tự khởi tạo.
-4. Load: nạp module hoặc bundle.
-5. Activate: đăng ký contribution và service.
-6. Deactivate: dừng listener và task.
-7. Unload: giải phóng tài nguyên nếu nền tảng hỗ trợ.
+1. Discover: locate manifests.
+2. Validate: check metadata and dependencies.
+3. Resolve: compute initialization order.
+4. Load: load modules or bundles.
+5. Activate: register contributions and services.
+6. Deactivate: stop listeners and background tasks.
+7. Unload: release resources if supported by the platform.
 
-Plugin cần có cơ chế cleanup. Listener, timer, file handle hoặc background task không được tiếp tục chạy sau khi plugin bị tắt.
+Plugins must implement cleanup. Listeners, timers, file handles, and background tasks must not keep running after a plugin is disabled.
 
-### 6.4. Lazy activation
+### 6.4. Lazy Activation
 
-Không phải plugin nào cũng cần được khởi tạo ngay khi workbench mở. Có thể chỉ activate khi người dùng mở view hoặc chạy command của plugin. Lazy activation giúp giảm thời gian khởi động và bộ nhớ.
+Not every plugin needs to initialize when the workbench opens. Plugins can activate only when the user opens their view or runs one of their commands. Lazy activation reduces startup time and memory footprint.
 
-### 6.5. Cài đặt và gỡ bỏ
+### 6.5. Installation and Removal
 
-Workbench có thể hỗ trợ cài, cập nhật, vô hiệu hóa và gỡ plugin. Các thao tác này cần kiểm tra dependency, quyền và trạng thái đang sử dụng.
+The workbench may support installing, updating, disabling, and uninstalling plugins. These operations must verify dependencies, permissions, and active usage.
 
-Nếu gỡ plugin cung cấp view đang mở, workbench cần đóng view an toàn và lưu trạng thái cần thiết.
+If uninstalling a plugin that provides an open view, the workbench must close the view safely and persist necessary state.
 
-## 7. Tùy biến perspective và lưu layout
+## 7. Customizing Perspectives and Saving Layouts
 
-Người dùng cần có khả năng điều chỉnh bố cục mà không làm mất cấu hình khi đóng workbench.
+Users need to adjust layouts without losing their configuration when closing the workbench.
 
-### 7.1. Layout model
+### 7.1. Layout Model
 
-Layout có thể được biểu diễn bằng cây:
+Layouts can be represented as a tree:
 
 ~~~text
 WorkbenchLayout
@@ -373,43 +373,43 @@ WorkbenchLayout
       Console
 ~~~
 
-Layout model giúp lưu, khôi phục và kiểm tra bố cục. Không nên chỉ lưu tọa độ pixel vì màn hình và kích thước cửa sổ có thể thay đổi.
+A layout model enables saving, restoring, and validating arrangements. Avoid storing raw pixel coordinates alone, since monitors and window sizes vary.
 
-### 7.2. Lưu theo user, project và role
+### 7.2. Saving by User, Project, and Role
 
-Có thể có nhiều lớp cấu hình:
+Multiple configuration scopes may exist:
 
-| Phạm vi | Ví dụ | Nơi lưu phù hợp |
+| Scope | Examples | Suitable Storage |
 | --- | --- | --- |
-| User | Vị trí panel, theme, font | User profile |
-| Workspace | View thường dùng, perspective đang chọn | Workspace metadata |
-| Project | Validator, target profile, template | Project config |
-| Organization | Plugin được phép, policy | Quản trị tập trung |
-| Role | Perspective mặc định | Role configuration |
+| User | Panel positions, theme, font | User profile |
+| Workspace | Frequently used views, active perspective | Workspace metadata |
+| Project | Validators, target profiles, templates | Project config |
+| Organization | Allowed plugins, policies | Centralized governance |
+| Role | Default perspective | Role configuration |
 
-Cần định nghĩa thứ tự ưu tiên khi các lớp cấu hình xung đột.
+Define precedence rules when configuration layers conflict.
 
-### 7.3. Default layout và reset
+### 7.3. Default Layouts and Reset
 
-Workbench nên cung cấp layout mặc định có thể khôi phục. Nếu cấu hình cá nhân bị hỏng hoặc view bị mất, người dùng có thể reset perspective mà không phải xóa toàn bộ project preferences.
+The workbench should provide restorable default layouts. If a personal configuration breaks or a view gets lost, users can reset the perspective without wiping all project preferences.
 
-### 7.4. Layout migration
+### 7.4. Layout Migration
 
-Khi nâng cấp workbench, ID view hoặc cấu trúc layout có thể thay đổi. Cần migration để đổi ID cũ, loại contribution đã bị gỡ và đặt view mới vào vị trí hợp lý.
+When upgrading the workbench, view IDs or layout schemas may change. Migrations should rewrite old IDs, drop removed contributions, and place new views sensibly.
 
-Nếu không thể khôi phục một view, nên bỏ qua phần đó và thông báo rõ, thay vì làm workbench không khởi động được.
+If a single view fails to restore, skip it and notify the user clearly rather than preventing the workbench from starting.
 
-### 7.5. Đồng bộ giữa thiết bị
+### 7.5. Syncing Across Devices
 
-Nếu layout được đồng bộ qua tài khoản, cần xác định dữ liệu nào được đồng bộ. Một layout có thể tham chiếu plugin chỉ được cài trên một máy. Khi mở ở máy khác, workbench cần xử lý contribution không có sẵn.
+If layouts sync via user accounts, decide which data should sync. A layout may reference a plugin installed on only one machine. When opened on another machine, the workbench must handle unavailable contributions gracefully.
 
-## 8. Selection, context và đồng bộ giữa các view
+## 8. Selection, Context, and Cross-View Synchronization
 
-Một workbench tích hợp cần biết người dùng đang chọn tài nguyên hoặc phần tử nào.
+An integrated workbench must know which resource or element the user currently has selected.
 
-### 8.1. Selection model
+### 8.1. Selection Model
 
-Selection có thể là:
+A selection can carry:
 
 ~~~text
 Selection
@@ -420,41 +420,41 @@ Selection
   projectId
 ~~~
 
-Dùng định danh phần tử ổn định giúp view không phụ thuộc vào vị trí dòng hiện tại. Khi tài liệu được format hoặc chỉnh sửa, element ID hoặc semantic identity có thể được dùng để khôi phục selection nếu còn hợp lệ.
+Using stable element identifiers keeps views from relying solely on current line numbers. When a document is formatted or edited, element IDs or semantic identities can restore selection if still valid.
 
-### 8.2. Selection event
+### 8.2. Selection Events
 
-Khi người dùng chọn Customer trong Model Explorer:
+When a user selects `Customer` in Model Explorer:
 
-1. Explorer phát selection event.
-2. Workbench cập nhật active context.
-3. Properties view tải thuộc tính Customer.
-4. Diagram view highlight quan hệ.
-5. Editor điều hướng đến declaration nếu được cấu hình.
+1. Explorer emits a selection event.
+2. Workbench updates the active context.
+3. Properties view loads `Customer` properties.
+4. Diagram view highlights related links.
+5. Editor navigates to the declaration if configured.
 
-Event nên chứa resource identity và selection rõ ràng, tránh gửi cả object lớn qua event bus.
+Events should carry clear resource identities and selections, avoiding passing huge objects across the event bus.
 
-### 8.3. Active editor và active view
+### 8.3. Active Editor and Active View
 
-Active editor là tài liệu hoặc công cụ đang nhận thao tác chỉnh sửa. Active view là vùng đang nhận focus hoặc context command.
+The active editor is the document or tool currently receiving edits. The active view is the region holding focus or command context.
 
-Một lệnh Rename cần biết symbol tại vị trí con trỏ trong editor. Một lệnh Delete Model Element có thể dùng selection từ explorer hoặc diagram.
+A Rename command needs the symbol at the editor's cursor position. A Delete Model Element command may use the selection from Explorer or Diagram.
 
-### 8.4. Tránh vòng lặp event
+### 8.4. Avoiding Event Loops
 
-Nếu Properties view cập nhật selection, rồi phát event khiến Explorer chọn lại, có thể tạo vòng lặp. Cần quy ước nguồn event, correlation ID hoặc cơ chế phân biệt user action với programmatic update.
+If the Properties view updates selection and emits an event causing Explorer to re-select, an infinite loop can occur. Establish event source conventions, correlation IDs, or mechanisms distinguishing user actions from programmatic updates.
 
-### 8.5. Context không còn hợp lệ
+### 8.5. Stale or Invalid Contexts
 
-Selection có thể trỏ đến node đã bị xóa hoặc tài liệu đã đóng. View cần xử lý trạng thái empty hoặc stale, không tiếp tục hiển thị dữ liệu cũ như thể nó còn hiện hành.
+Selections may point to deleted nodes or closed documents. Views must handle empty or stale states gracefully rather than displaying outdated data as current.
 
-## 9. Command system và hành động theo ngữ cảnh
+## 9. Command Systems and Contextual Actions
 
-Command system tách định nghĩa lệnh khỏi vị trí hiển thị. Một command có thể xuất hiện trong menu, toolbar, context menu hoặc command palette.
+A command system decouples command definitions from UI placements. A single command can appear in menus, toolbars, context menus, or the command palette.
 
-### 9.1. Command definition
+### 9.1. Command Definitions
 
-Một command có thể gồm:
+A command may define:
 
 ~~~text
 Command
@@ -467,11 +467,11 @@ Command
   keybinding
 ~~~
 
-Handler thực hiện logic. Enablement xác định lệnh có thể chạy trong context hiện tại hay không.
+The handler executes the logic. Enablement determines whether the command can run in the current context.
 
-### 9.2. Context menu
+### 9.2. Context Menus
 
-Context menu của entity có thể gồm:
+An entity's context menu might include:
 
 - Open.
 - Rename.
@@ -480,44 +480,44 @@ Context menu của entity có thể gồm:
 - Validate.
 - Show References.
 
-Context menu của workflow có thể gồm:
+A workflow's context menu might include:
 
 - Run.
 - Debug.
 - View History.
 - Export Diagram.
 
-Chỉ hiển thị lệnh liên quan giúp giao diện gọn và dễ học.
+Showing only relevant commands keeps the interface clean and discoverable.
 
-### 9.3. Command palette
+### 9.3. Command Palette
 
-Command palette cho phép tìm lệnh bằng tên. Nó hữu ích khi workbench có nhiều plugin và command.
+A command palette lets users search commands by name. It is especially helpful when the workbench has many plugins and commands.
 
-Kết quả tìm kiếm nên hỗ trợ:
-- Từ khóa.
-- Alias.
-- Nhóm chức năng.
-- Phím tắt.
-- Context hiện tại.
-- Trạng thái enabled hoặc lý do disabled.
+Search results should support:
+- Keywords.
+- Aliases.
+- Feature categories.
+- Keyboard shortcuts.
+- Current context.
+- Enabled state or reason for being disabled.
 
-### 9.4. Keybinding
+### 9.4. Keybindings
 
-Phím tắt cần có hệ thống ưu tiên và phát hiện xung đột. Plugin không nên âm thầm ghi đè phím tắt cốt lõi.
+Keyboard shortcuts need priority rules and conflict detection. Plugins should not silently override core keybindings.
 
-Có thể cho người dùng tùy chỉnh và reset về mặc định. Keybinding cũng nên được tài liệu hóa và hỗ trợ accessibility.
+Users should be able to customize keybindings and reset to defaults. Shortcuts should also be documented and accessible.
 
-### 9.5. Command history
+### 9.5. Command History
 
-Workbench có thể lưu các lệnh gần đây để người dùng chạy lại. Với command có side effect như xóa hoặc deploy, history không nên tự thực thi lại khi người dùng chọn nhầm; cần xác nhận và kiểm tra context mới.
+The workbench can record recent commands for quick re-execution. For commands with side effects such as delete or deploy, history should not blindly re-run them on accidental selection; require confirmation and re-validate the current context.
 
-## 10. Tùy biến editor cho DSL
+## 10. Customizing Editors for DSLs
 
-Editor là một phần quan trọng của workbench. Nó cần hiểu cú pháp và cung cấp công cụ phù hợp với DSL.
+The editor is a central workbench component. It must understand DSL syntax and provide domain-appropriate tools.
 
-### 10.1. Text editor
+### 10.1. Text Editors
 
-Các tính năng phổ biến:
+Common features:
 
 - Syntax highlighting.
 - Code completion.
@@ -528,20 +528,20 @@ Các tính năng phổ biến:
 - Diagnostics.
 - Formatting.
 - Code actions.
-- Folding và outline.
+- Folding and outline.
 
-Các tính năng này nên dùng chung parser và semantic model để tránh mỗi tính năng tự hiểu DSL theo cách khác.
+These features should share the same parser and semantic model so they never interpret the DSL differently.
 
-### 10.2. Form-based editor
+### 10.2. Form-Based Editors
 
-Với người dùng không muốn viết cú pháp trực tiếp, workbench có thể cung cấp form để chỉnh sửa model element.
+For users who prefer not to write textual syntax directly, the workbench can provide forms to edit model elements.
 
-Ví dụ form Entity:
+Example Entity form:
 
 ~~~text
 Entity
   Name: Customer
-  Description: Thông tin khách hàng
+  Description: Customer information
 
 Properties
   id       UUID       Required
@@ -549,37 +549,37 @@ Properties
   email    Email      Required, Unique
 ~~~
 
-Form cần biểu diễn được các quy tắc của DSL và cập nhật model theo cùng semantics với text editor.
+Forms must enforce DSL rules and update the model with the same semantics as the text editor.
 
-### 10.3. Text và form cùng chỉnh sửa một nguồn
+### 10.3. Text and Form Editors Sharing One Source
 
-Nếu text editor và form editor cùng sửa một model, cần đồng bộ hai chiều. Thay đổi ở một bên phải cập nhật bên kia hoặc phát hiện conflict.
+If both a text editor and form editor modify the same model, bidirectional synchronization is needed. Changes on one side must update the other or detect conflicts.
 
-Một chiến lược là có canonical model trong memory:
-- Text thay đổi thì parse và cập nhật model.
-- Form thay đổi thì tạo model edit hoặc source edit.
-- Editor khác nhận document change và cập nhật.
-- Khi parse lỗi, form có thể giữ trạng thái trước hoặc hiển thị phần dữ liệu chưa phân giải.
+One strategy maintains an in-memory canonical model:
+- Text edits parse and update the model.
+- Form edits produce model edits or source edits.
+- Other editors receive document changes and refresh.
+- During parse errors, the form can retain its prior state or flag unresolved regions.
 
-Không nên duy trì hai bản dữ liệu độc lập mà không có cơ chế hợp nhất.
+Never maintain two independent copies of the data without a reconciliation mechanism.
 
-### 10.4. Diagram editor
+### 10.4. Diagram Editors
 
-Diagram editor có thể cho phép kéo thả node, tạo quan hệ và đổi thuộc tính. Thao tác đồ họa cần chuyển thành model edit có thể serialize về DSL.
+Diagram editors can let users drag nodes, create relationships, and edit properties. Graphical edits must translate into model edits serializable back to the DSL.
 
-Cần phân biệt vị trí node trên canvas với semantics của mô hình. Kéo node chỉ đổi layout; nối hai node có thể thay đổi quan hệ nghiệp vụ.
+Distinguish node canvas positions from model semantics. Dragging a node changes layout; connecting two nodes changes business relationships.
 
-### 10.5. Preview và generated view
+### 10.5. Previews and Generated Views
 
-Workbench có thể hiển thị schema, code hoặc diagram được sinh từ model. Preview nên thể hiện nguồn và trạng thái cập nhật. Nếu source model có lỗi, preview cần báo đang stale thay vì hiển thị kết quả cũ như thể mới nhất.
+The workbench can display schemas, code, or diagrams generated from the model. Previews should show their source and freshness state. If the source model has errors, previews must warn that they are stale instead of presenting old results as up to date.
 
-## 11. Tùy biến explorer, outline và properties
+## 11. Customizing Explorers, Outlines, and Properties
 
-Các view này giúp người dùng điều hướng và hiểu mô hình.
+These views help users navigate and understand models.
 
 ### 11.1. Explorer
 
-Explorer có thể hiển thị cây:
+An explorer can display a tree:
 
 ~~~text
 Project
@@ -594,11 +594,11 @@ Project
     processOrder
 ~~~
 
-Người dùng có thể lọc theo loại tài nguyên, namespace, trạng thái hoặc tag.
+Users can filter by resource type, namespace, status, or tags.
 
 ### 11.2. Outline
 
-Outline hiển thị cấu trúc của tài liệu đang mở:
+The outline shows the structure of the currently open document:
 
 ~~~text
 Order
@@ -612,11 +612,11 @@ Order
     calculateTax
 ~~~
 
-Outline nên cập nhật theo nội dung và giữ selection đồng bộ với editor.
+The outline should stay synchronized with content edits and mirror selection with the editor.
 
-### 11.3. Properties view
+### 11.3. Properties View
 
-Properties view hiển thị metadata của phần tử đang chọn. Có thể chia nhóm:
+The Properties view displays metadata for the selected element. Fields can be grouped:
 
 - General.
 - Type and constraints.
@@ -625,53 +625,53 @@ Properties view hiển thị metadata của phần tử đang chọn. Có thể 
 - Generated mapping.
 - Validation status.
 
-Không nên hiển thị mọi field nội bộ của model. Chỉ đưa ra thuộc tính người dùng có thể hiểu và có quyền sửa.
+Do not expose internal model fields blindly. Show only attributes that users understand and are permitted to modify.
 
-### 11.4. Property editor theo kiểu
+### 11.4. Type-Aware Property Editors
 
-Editor của một property cần phù hợp kiểu dữ liệu:
-- Boolean dùng checkbox.
-- Enum dùng danh sách chọn.
-- Date dùng date picker.
-- Reference dùng resource selector.
-- Expression dùng DSL expression editor.
-- Collection dùng bảng hoặc list editor.
+A property's editor should match its data type:
+- Booleans use checkboxes.
+- Enums use dropdowns.
+- Dates use date pickers.
+- References use resource selectors.
+- Expressions use a DSL expression editor.
+- Collections use table or list editors.
 
-Validation nên chạy ngay khi nhập ở mức phù hợp và cung cấp message rõ.
+Validation should run promptly as values are entered, showing clear messages.
 
-### 11.5. Custom property page
+### 11.5. Custom Property Pages
 
-Plugin có thể thêm một trang thuộc tính chuyên biệt, chẳng hạn Persistence, API Exposure hoặc Security. Page cần khai báo loại element hỗ trợ và cách đọc/ghi dữ liệu.
+Plugins can add specialized property pages, such as Persistence, API Exposure, or Security. Pages must declare supported element types and how data is read and written.
 
-## 12. Wizard và template tạo tài nguyên
+## 12. Wizards and Resource Creation Templates
 
-Wizard hướng dẫn người dùng tạo cấu trúc mới bằng một chuỗi bước có kiểm tra.
+Wizards guide users through creating new constructs via validated steps.
 
-Ví dụ Create Entity wizard:
+Example Create Entity wizard:
 
-1. Nhập tên entity.
-2. Chọn namespace.
-3. Chọn base type nếu có.
-4. Thêm property.
-5. Chọn key và constraint.
-6. Xem trước DSL.
-7. Tạo tài nguyên.
+1. Enter entity name.
+2. Select namespace.
+3. Choose base type if applicable.
+4. Add properties.
+5. Configure keys and constraints.
+6. Preview generated DSL.
+7. Create the resource.
 
-### 12.1. Wizard schema
+### 12.1. Wizard Schema
 
-Một wizard có thể định nghĩa:
+A wizard can define:
 - Input fields.
-- Validation.
+- Validation rules.
 - Default values.
 - Conditional steps.
 - Preview generator.
 - Finish action.
 
-Wizard không nên tự ghi file trước khi toàn bộ input hợp lệ và người dùng xác nhận.
+Wizards should not write files before all inputs are valid and the user confirms.
 
-### 12.2. Template
+### 12.2. Templates
 
-Template giúp tạo nhanh cấu trúc phổ biến:
+Templates accelerate creating common structures:
 
 ~~~text
 entity \${EntityName} {
@@ -680,85 +680,85 @@ entity \${EntityName} {
 }
 ~~~
 
-Template có thể theo project, namespace hoặc loại mô hình. Placeholder cần được validate và escape đúng cú pháp DSL.
+Templates can be scoped by project, namespace, or model kind. Placeholders must be validated and escaped cleanly for DSL syntax.
 
-### 12.3. Template version
+### 12.3. Template Versioning
 
-Template có thể thay đổi theo phiên bản DSL. Workbench nên lưu template version hoặc generator version để tài nguyên được tạo có thể tái lập.
+Templates can evolve with DSL versions. The workbench should record template or generator versions so generated resources remain reproducible.
 
-### 12.4. Preview và conflict
+### 12.4. Previews and Conflicts
 
-Trước khi tạo file, wizard cần kiểm tra:
-- Tên tài nguyên đã tồn tại chưa.
-- Đường dẫn có xung đột không.
-- Namespace có hợp lệ không.
-- Project có quyền ghi không.
-- Template có tương thích với phiên bản DSL không.
+Before creating files, wizards must check:
+- Does the resource name already exist?
+- Does the path collide?
+- Is the namespace valid?
+- Is the project writable?
+- Is the template compatible with the DSL version?
 
-## 13. Tùy biến diagram và trực quan hóa
+## 13. Customizing Diagrams and Visualizations
 
-Diagram là một cách thể hiện cấu trúc mô hình hoặc luồng thực thi.
+Diagrams offer another representation for model structures or execution flows.
 
-### 13.1. Các loại diagram
+### 13.1. Diagram Types
 
-Workbench có thể hỗ trợ:
-- Entity relationship diagram.
-- Class diagram.
-- Workflow diagram.
-- State machine.
-- Dependency graph.
-- Data flow.
-- Query plan.
-- Runtime execution graph.
+A workbench can support:
+- Entity-relationship diagrams.
+- Class diagrams.
+- Workflow diagrams.
+- State machines.
+- Dependency graphs.
+- Data flow diagrams.
+- Query plans.
+- Runtime execution graphs.
 
-Mỗi loại diagram cần xác định node, edge, layout, interaction và semantics.
+Each diagram type must define nodes, edges, layout, interactions, and semantics.
 
-### 13.2. Renderer và layout
+### 13.2. Renderers and Layout Engines
 
-Renderer quyết định cách hiển thị node và edge. Layout engine xác định vị trí và cách sắp xếp.
+Renderers control how nodes and edges are drawn. Layout engines compute positions and arrangement.
 
-Tách hai phần giúp plugin có thể thay theme hoặc layout mà không thay đổi model.
+Separating the two allows plugins to swap themes or layouts without changing the model.
 
-### 13.3. Custom node và edge
+### 13.3. Custom Nodes and Edges
 
-Extension có thể cung cấp node renderer cho một loại model element mới hoặc edge renderer cho quan hệ đặc biệt.
+Extensions can supply node renderers for new model element kinds or edge renderers for specialized relationships.
 
-Node cần có identity ổn định để selection, undo và model synchronization hoạt động.
+Nodes need stable identities so selection, undo, and model synchronization work reliably.
 
-### 13.4. Diagram metadata
+### 13.4. Diagram Metadata
 
-Vị trí, màu, nhóm và trạng thái collapse thường là presentation metadata. Cần quyết định chúng lưu trong file mô hình, file phụ hay user workspace.
+Positions, colors, groupings, and collapse states are usually presentation metadata. Decide whether they live in the model file, a sidecar file, or the user workspace.
 
-Không nên để metadata trình bày làm thay đổi semantics của DSL trừ khi ngôn ngữ quy định rõ.
+Presentation metadata should not alter DSL semantics unless the language explicitly specifies so.
 
-### 13.5. Đồng bộ diagram với source
+### 13.5. Syncing Diagrams with Source
 
-Khi người dùng kéo node hoặc tạo quan hệ, workbench cần cập nhật model và source theo quy tắc. Khi source thay đổi bên ngoài, diagram cần refresh hoặc đánh dấu stale.
+When a user drags a node or adds a relationship, the workbench updates the model and source per defined rules. When source changes externally, the diagram must refresh or mark itself stale.
 
-Nếu hai bên cùng sửa đồng thời, cần cơ chế conflict resolution.
+If both sides are edited concurrently, a conflict resolution mechanism is required.
 
-## 14. Preference và cấu hình workbench
+## 14. Preferences and Workbench Configuration
 
-Preference là thiết lập điều khiển hành vi hoặc cách trình bày.
+Preferences are settings governing behavior or presentation.
 
-### 14.1. Phân loại preference
+### 14.1. Preference Categories
 
-- Appearance: theme, font, density.
+- Appearance: theme, fonts, density.
 - Editor: tab size, formatting, completion.
 - Explorer: grouping, sorting, filters.
-- Validation: mức cảnh báo và validator.
-- Runtime: target, timeout, debug options.
-- Diagram: layout, labels, grid.
-- Accessibility: contrast, motion, focus.
-- Privacy: telemetry và data masking.
+- Validation: warning levels and active validators.
+- Runtime: targets, timeouts, debug options.
+- Diagram: layout, labels, grids.
+- Accessibility: contrast, motion, focus indicators.
+- Privacy: telemetry and data masking.
 
-### 14.2. Scope của preference
+### 14.2. Preference Scopes
 
-Preference có thể thuộc user, workspace, project hoặc organization. Mỗi loại cần có nơi lưu và quyền chỉnh sửa riêng.
+Preferences can belong to user, workspace, project, or organization scopes. Each scope needs distinct storage and edit permissions.
 
-### 14.3. Default và override
+### 14.3. Defaults and Overrides
 
-Một hệ thống có thể áp dụng:
+A system can layer overrides as follows:
 
 ~~~text
 Organization defaults
@@ -773,244 +773,244 @@ Workspace preferences
 User preferences
 ~~~
 
-Đây chỉ là một thứ tự minh họa. Cần xác định rõ cấu hình nào có quyền cao hơn và thiết lập nào không được phép override do policy.
+This is an illustrative order. Define explicitly which layers take precedence and which settings are locked by policy against overrides.
 
-### 14.4. Validate preference
+### 14.4. Validating Preferences
 
-Preference có kiểu và miền giá trị. Ví dụ timeout phải dương; font size nằm trong khoảng hợp lý; target version phải được runtime hỗ trợ.
+Preferences have types and value domains. For instance, timeouts must be positive, font sizes within sensible bounds, and target versions supported by the runtime.
 
-Không nên chấp nhận giá trị sai rồi để một view hoặc service thất bại khi sử dụng.
+Never accept invalid values and let a view or service fail later at usage time.
 
-### 14.5. Import và export settings
+### 14.5. Importing and Exporting Settings
 
-Người dùng có thể export settings để chia sẻ hoặc chuyển máy. File export cần phân biệt cấu hình cá nhân với cấu hình có thể chia sẻ trong project, tránh vô tình đưa thông tin bí mật hoặc đường dẫn máy cục bộ vào repository.
+Users may export settings to share or migrate machines. Exports should separate personal preferences from shareable project settings, avoiding accidentally committing secrets or local filesystem paths into repositories.
 
-## 15. Event bus và giao tiếp giữa extension
+## 15. Event Bus and Inter-Extension Communication
 
-Workbench có nhiều thành phần cần phản ứng với thay đổi của nhau. Event bus giúp giảm phụ thuộc trực tiếp giữa các view.
+Many workbench components must react to one another's changes. An event bus reduces direct coupling between views.
 
-### 15.1. Event phổ biến
+### 15.1. Common Events
 
-- WorkspaceOpened.
-- ResourceCreated.
-- ResourceChanged.
-- SelectionChanged.
-- ModelValidated.
-- BuildCompleted.
-- WorkflowRunStarted.
-- WorkflowRunFailed.
-- EditorSaved.
-- PerspectiveChanged.
+- `WorkspaceOpened`.
+- `ResourceCreated`.
+- `ResourceChanged`.
+- `SelectionChanged`.
+- `ModelValidated`.
+- `BuildCompleted`.
+- `WorkflowRunStarted`.
+- `WorkflowRunFailed`.
+- `EditorSaved`.
+- `PerspectiveChanged`.
 
-### 15.2. Event contract
+### 15.2. Event Contracts
 
-Event nên có:
-- Event ID hoặc type.
+Events should carry:
+- Event ID or type.
 - Resource identity.
-- Payload có schema.
-- Timestamp nếu cần.
-- Correlation ID để nối chuỗi sự kiện.
-- Version của event contract.
+- Schema-defined payload.
+- Timestamp if needed.
+- Correlation ID for tracing event chains.
+- Event contract version.
 
-Payload nên đủ dùng nhưng không quá lớn. View có thể truy vấn service để lấy dữ liệu chi tiết.
+Payloads should carry enough context without becoming huge. Views can query services for detailed data.
 
-### 15.3. Đồng bộ và bất đồng bộ
+### 15.3. Synchronous vs. Asynchronous Events
 
-Event UI như selection có thể được xử lý nhanh trên thread giao diện. Công việc nặng như parse workspace hoặc generate diagram nên chạy bất đồng bộ và trả kết quả khi hoàn thành.
+UI events like selection can run quickly on the UI thread. Heavy work like workspace parsing or diagram generation should run asynchronously and post results upon completion.
 
-Cần quản lý cancellation khi người dùng chuyển selection trước khi tác vụ cũ kết thúc.
+Manage cancellation when the user switches selection before an older task finishes.
 
-### 15.4. Tránh phụ thuộc vòng
+### 15.4. Avoiding Circular Dependencies
 
-Nếu View A gọi trực tiếp View B, View B gọi View C và C lại gọi A, kiến trúc khó bảo trì. Event và shared service giúp các thành phần phối hợp mà không phụ thuộc lẫn nhau quá chặt.
+If View A calls View B directly, View B calls View C, and C calls A, the architecture becomes fragile. Events and shared services coordinate components without tight mutual coupling.
 
-### 15.5. Event ordering
+### 15.5. Event Ordering
 
-Một số thao tác cần thứ tự: ResourceChanged phải được xử lý trước ModelValidated cho cùng phiên bản tài liệu. Có thể dùng document version hoặc sequence number để loại bỏ kết quả cũ đến muộn.
+Some operations require ordering: `ResourceChanged` must be processed before `ModelValidated` for the same document version. Use document versions or sequence numbers to discard stale late-arriving results.
 
-## 16. Tùy biến và tích hợp service DSL
+## 16. Customizing and Integrating DSL Services
 
-Workbench là lớp giao diện; các dịch vụ DSL cung cấp semantics và dữ liệu.
+The workbench is the UI layer; DSL services supply semantics and data.
 
-### 16.1. Parser service
+### 16.1. Parser Service
 
-Editor, outline và diagram có thể dùng parser service chung. Khi tài liệu thay đổi, parser tạo AST mới hoặc cập nhật incremental model.
+Editors, outlines, and diagrams can share a parser service. When a document changes, the parser produces a new AST or updates an incremental model.
 
-### 16.2. Symbol và type service
+### 16.2. Symbol and Type Service
 
-Completion, hover, rename, properties và diagram đều có thể dùng symbol index và type information.
+Completion, hover, rename, properties, and diagrams can all consume the symbol index and type information.
 
-### 16.3. Validation service
+### 16.3. Validation Service
 
-Problems view và editor marker lấy diagnostics từ validator. Cấu hình mức severity có thể tùy biến, nhưng không nên làm thay đổi quy tắc semantics mà compiler sử dụng nếu người dùng không chủ ý.
+The Problems view and editor markers obtain diagnostics from validators. Severity settings can be customizable, though they should not silently alter compiler semantics unless intentionally configured.
 
-### 16.4. Generator service
+### 16.4. Generator Service
 
-Schema preview hoặc code preview gọi generator với target profile. Workbench cần thể hiện phiên bản cấu hình và trạng thái stale của kết quả.
+Schema previews or code previews invoke the generator with a target profile. The workbench should display the active config version and whether results are stale.
 
-### 16.5. Runtime và debugger service
+### 16.5. Runtime and Debugger Service
 
-Run view, workflow monitor và debugger sử dụng runtime API. UI chỉ điều khiển trong phạm vi quyền và capability được cấp.
+Run views, workflow monitors, and debuggers use runtime APIs. The UI must operate strictly within granted permissions and capabilities.
 
-### 16.6. Resource service
+### 16.6. Resource Service
 
-Service này quản lý URI, project, file, dirty state, save, rename và move. Extension nên dùng resource API thay vì tự thao tác filesystem tùy tiện.
+This service manages URIs, projects, files, dirty state, saving, renaming, and moving. Extensions should use the resource API rather than manipulating the filesystem ad hoc.
 
-## 17. Bảo mật trong workbench mở rộng
+## 17. Security in an Extensible Workbench
 
-Plugin có thể truy cập tài nguyên, thực thi code hoặc gửi dữ liệu ra ngoài. Vì vậy, workbench cần xem extension như thành phần có quyền hạn rõ ràng.
+Plugins can access resources, execute code, or send data externally. The workbench must treat extensions as components with explicit permissions.
 
-### 17.1. Quyền của plugin
+### 17.1. Plugin Permissions
 
-Có thể khai báo capability:
+Capabilities can be declared:
 - Read project files.
 - Write project files.
 - Register commands.
 - Access runtime.
-- Launch process.
+- Launch processes.
 - Connect to network.
 - Read secrets.
 - Access user profile.
 
-Plugin chỉ nhận quyền cần thiết. Workbench có thể yêu cầu người dùng hoặc administrator phê duyệt capability nhạy cảm.
+Plugins receive only necessary capabilities. The workbench can require user or administrator approval for sensitive capabilities.
 
-### 17.2. Trust boundary
+### 17.2. Trust Boundaries
 
-Không nên xem plugin từ bất kỳ nguồn nào là đáng tin. Cần xác minh nguồn phân phối, chữ ký hoặc checksum nếu nền tảng hỗ trợ, và policy cài đặt.
+Do not treat plugins from arbitrary sources as trusted. Verify distribution sources, signatures, or checksums where supported, and enforce installation policies.
 
 ### 17.3. Sandboxing
 
-Nếu plugin chạy trong process hoặc sandbox riêng, có thể giới hạn filesystem, network, CPU và memory. Mức cách ly phụ thuộc nền tảng; không nên tuyên bố plugin được sandbox an toàn nếu thực tế vẫn chạy với toàn quyền của host.
+If plugins run in separate processes or sandboxes, filesystem, network, CPU, and memory access can be constrained. Isolation guarantees depend on the platform; do not claim a plugin is safely sandboxed if it actually runs with full host privileges.
 
-### 17.4. Command authorization
+### 17.4. Command Authorization
 
-Ẩn command khỏi menu không phải biện pháp bảo mật. Handler và backend service phải kiểm tra quyền khi command được gọi.
+Hiding a command from menus is not security. Handlers and backend services must verify permissions whenever a command is invoked.
 
-### 17.5. Dữ liệu dự án
+### 17.5. Project Data
 
-Plugin có thể đọc source, schema và dữ liệu nghiệp vụ. Cần xác định dữ liệu nào được chia sẻ, có được gửi telemetry không và cách người dùng thu hồi quyền.
+Plugins may read sources, schemas, and business data. Define which data can be shared, whether telemetry is permitted, and how users revoke permissions.
 
-## 18. Khả năng tiếp cận và đa ngôn ngữ
+## 18. Accessibility and Localization
 
-Workbench nên dùng được bằng bàn phím, screen reader và các cấu hình hiển thị khác nhau.
+A workbench must be usable with keyboards, screen readers, and varied display settings.
 
-### 18.1. Keyboard navigation
+### 18.1. Keyboard Navigation
 
-Các view, editor, dialog và toolbar cần có thứ tự focus rõ. Người dùng có thể mở command palette, chuyển view và thao tác mà không cần chuột.
+Views, editors, dialogs, and toolbars need logical focus order. Users should be able to open the command palette, switch views, and operate tools without a mouse.
 
-### 18.2. Focus management
+### 18.2. Focus Management
 
-Khi mở wizard hoặc dialog, focus cần chuyển đến vị trí hợp lý. Khi đóng, focus trở về vùng trước đó. Khi một view được cập nhật, không nên tự ý lấy focus khỏi editor đang nhập.
+When opening a wizard or dialog, move focus to an appropriate control. When closing, return focus to the previous element. Background view refreshes must never steal focus from an active editor.
 
-### 18.3. Screen reader
+### 18.3. Screen Readers
 
-Control cần label, trạng thái và thông báo thay đổi. Diagram cần mô tả thay thế hoặc một cấu trúc outline tương đương để người dùng không dựa hoàn toàn vào hình ảnh.
+Controls need accessible labels, states, and change announcements. Diagrams should offer alternative text descriptions or an equivalent outline structure so users do not rely solely on visuals.
 
-### 18.4. Contrast và màu sắc
+### 18.4. Contrast and Color
 
-Không dùng màu sắc làm tín hiệu duy nhất cho error, warning hoặc trạng thái node. Có thể kết hợp icon, text label và pattern.
+Never use color as the sole indicator for errors, warnings, or node states. Combine icons, text labels, and patterns.
 
 ### 18.5. Localization
 
-Title, command, tooltip và message cần dùng message catalog. ID nội bộ của view và command phải ổn định, không dịch theo locale.
+Titles, commands, tooltips, and messages should use message catalogs. Internal view and command IDs must remain stable and never be translated by locale.
 
-### 18.6. Layout co giãn
+### 18.6. Responsive Layouts
 
-Workbench cần hoạt động ở màn hình nhỏ, zoom lớn và font lớn. Người dùng cần có cách chuyển panel thành tab hoặc ẩn view phụ khi không đủ diện tích.
+The workbench must remain usable on small screens, high zoom levels, and large fonts. Users need ways to collapse panels into tabs or hide secondary views when space is tight.
 
-## 19. Hiệu năng và độ ổn định
+## 19. Performance and Stability
 
-Một workbench có thể có nhiều plugin và view. Nếu tất cả khởi tạo cùng lúc, thời gian mở project và mức sử dụng bộ nhớ sẽ tăng.
+A workbench may host many plugins and views. Initializing everything at startup slows project opening and increases memory consumption.
 
-### 19.1. Lazy loading
+### 19.1. Lazy Loading
 
-Chỉ tạo view khi người dùng mở hoặc khi perspective yêu cầu. Plugin ít dùng có thể activate khi command đầu tiên được gọi.
+Instantiate views only when opened or required by the active perspective. Infrequently used plugins can activate when their first command is invoked.
 
-### 19.2. Incremental update
+### 19.2. Incremental Updates
 
-Khi một property thay đổi, không nhất thiết phải parse lại toàn workspace hoặc render lại mọi diagram. Dùng dependency và event để cập nhật phần bị ảnh hưởng.
+When a property changes, avoid re-parsing the entire workspace or re-rendering every diagram. Use dependencies and events to update only affected regions.
 
-### 19.3. Debounce và cancellation
+### 19.3. Debounce and Cancellation
 
-Trong khi người dùng gõ, validator có thể chờ một khoảng ngắn trước khi chạy. Nếu có input mới, tác vụ cũ được hủy hoặc kết quả cũ bị bỏ qua.
+While a user types, validators can wait briefly before running. If new input arrives, cancel obsolete tasks or discard stale results.
 
 ### 19.4. Virtualization
 
-Explorer có thể chứa hàng chục nghìn phần tử. Chỉ render các node đang nhìn thấy và tải children khi mở rộng.
+Explorers may contain tens of thousands of elements. Render only visible nodes and load children lazily when expanded.
 
-### 19.5. Resource cleanup
+### 19.5. Resource Cleanup
 
-Khi đóng project hoặc view, giải phóng listener, subscription, file watcher, task và cache không còn cần thiết.
+When closing a project or view, release listeners, subscriptions, file watchers, background tasks, and unnecessary caches.
 
-### 19.6. Plugin lỗi
+### 19.6. Faulty Plugins
 
-Một plugin crash không nên làm sập toàn bộ workbench nếu kiến trúc hỗ trợ cách ly. Core cần ghi nhận lỗi, vô hiệu hóa contribution bị lỗi và cho phép người dùng tiếp tục công việc.
+A plugin crash should not bring down the entire workbench if the architecture supports isolation. Core should log the error, disable the faulty contribution, and let the user continue working.
 
-## 20. Kiểm thử workbench tùy biến
+## 20. Testing a Customizable Workbench
 
-Kiểm thử cần bao phủ core, extension API, layout, tương tác và khả năng phục hồi.
+Testing should cover core, extension APIs, layout, interactions, and resilience.
 
-### 20.1. Kiểm thử extension registry
+### 20.1. Extension Registry Tests
 
-- Manifest hợp lệ và không hợp lệ.
-- ID trùng.
-- Dependency thiếu.
-- Version không tương thích.
-- Extension point không tồn tại.
-- Plugin activate và deactivate.
-- Cleanup listener và resource.
+- Valid and invalid manifests.
+- Duplicate IDs.
+- Missing dependencies.
+- Incompatible versions.
+- Missing extension points.
+- Plugin activation and deactivation.
+- Listener and resource cleanup.
 
-### 20.2. Kiểm thử layout
+### 20.2. Layout Tests
 
-- Mở perspective mặc định.
-- Đóng và mở lại workbench.
-- Lưu và khôi phục layout.
-- View bị gỡ hoặc plugin không còn.
-- Màn hình nhỏ và zoom lớn.
-- Reset perspective.
-- Migration layout qua phiên bản.
+- Opening default perspectives.
+- Closing and reopening the workbench.
+- Saving and restoring layouts.
+- Removed views or missing plugins.
+- Small viewports and high zoom levels.
+- Resetting perspectives.
+- Layout migration across versions.
 
-### 20.3. Kiểm thử selection và event
+### 20.3. Selection and Event Tests
 
-- Chọn element cập nhật properties.
-- Chọn resource cập nhật editor.
-- Event cũ không ghi đè selection mới.
-- Không có vòng lặp selection.
-- View xử lý resource đã bị xóa.
+- Selecting elements updates properties.
+- Selecting resources updates editors.
+- Stale events do not overwrite newer selections.
+- No selection loops occur.
+- Views handle deleted resources gracefully.
 
-### 20.4. Kiểm thử command
+### 20.4. Command Tests
 
-- Enablement theo context.
-- Authorization ở backend.
-- Keybinding conflict.
+- Context-based enablement.
+- Backend authorization.
+- Keybinding conflicts.
 - Command palette search.
-- Command handler lỗi.
-- Undo hoặc confirmation cho thao tác có side effect.
+- Failing command handlers.
+- Undo or confirmation for commands with side effects.
 
-### 20.5. Kiểm thử tích hợp DSL
+### 20.5. DSL Integration Tests
 
-- Parser và validator dùng chung semantics.
-- Diagram và text editor đồng bộ.
-- Form edit tạo source hợp lệ.
-- Generator preview được đánh dấu stale đúng lúc.
-- Debugger mở đúng resource và source location.
+- Parsers and validators share semantics.
+- Diagram and text editors stay synchronized.
+- Form edits emit valid source.
+- Generator previews mark stale promptly.
+- Debuggers open exact resources and source locations.
 
-### 20.6. Kiểm thử accessibility
+### 20.6. Accessibility Tests
 
 - Keyboard-only navigation.
 - Focus order.
 - Screen reader labels.
-- Contrast.
-- Không phụ thuộc màu sắc.
-- Localization và text dài.
+- Contrast ratios.
+- No color-only signaling.
+- Localization and long strings.
 
-### 20.7. Kiểm thử hiệu năng và độ bền
+### 20.7. Performance and Endurance Tests
 
-Đo thời gian mở workspace, khởi tạo perspective, tải explorer lớn, mở nhiều editor và activate nhiều plugin. Kiểm tra đóng/mở project nhiều lần không làm listener hoặc memory tăng liên tục.
+Measure workspace open time, perspective initialization, large explorer loading, opening many editors, and activating many plugins. Verify repeatedly opening and closing projects does not leak listeners or memory.
 
-## 21. Ví dụ: thiết kế workbench cho DSL workflow
+## 21. Example: Designing a Workbench for a Workflow DSL
 
-Giả sử DSL mô tả quy trình xử lý đơn hàng:
+Suppose a DSL describes an order-processing workflow:
 
 ~~~text
 workflow processOrder(order: Order) {
@@ -1032,7 +1032,7 @@ workflow processOrder(order: Order) {
 }
 ~~~
 
-Một workbench Workflow Design có thể gồm:
+A Workflow Design workbench might look like:
 
 ~~~text
 +----------------------+-----------------------------+
@@ -1048,121 +1048,120 @@ Một workbench Workflow Design có thể gồm:
 
 ### 21.1. Workflow Explorer
 
-Hiển thị workflow, step và resource liên quan. Người dùng có thể tạo workflow, mở editor và tìm kiếm theo tên.
+Displays workflows, steps, and related resources. Users can create workflows, open editors, and search by name.
 
 ### 21.2. Workflow Editor
 
-Có thể cung cấp text editor, diagram hoặc chế độ kết hợp. Khi người dùng chọn step charge trên diagram, editor highlight declaration và Properties view hiển thị cấu hình timeout, retry và input/output.
+Can provide a text editor, diagram, or combined mode. When a user selects the `charge` step on the diagram, the editor highlights its declaration and the Properties view displays timeout, retry, and input/output configurations.
 
-### 21.3. Properties view
+### 21.3. Properties View
 
-Khi chọn step reserve, view có thể hiển thị:
-- Action được gọi.
+When selecting the `reserve` step, the view can display:
+- Invoked action.
 - Input mapping.
 - Output mapping.
 - Retry policy.
 - Timeout.
 - Error handler.
 
-Form chỉ cho sửa các trường hợp lệ theo type system và workflow semantics.
+The form allows editing only fields permitted by the type system and workflow semantics.
 
 ### 21.4. Run History
 
-Run History hiển thị execution đã chạy, trạng thái và thời gian. Chọn một lần chạy mở workflow monitor hoặc debugger tại step phù hợp.
+Run History shows past executions, statuses, and durations. Selecting a run opens the workflow monitor or debugger at the relevant step.
 
-### 21.5. Extension cho action mới
+### 21.5. Extension for New Actions
 
-Một plugin có thể đăng ký action payment provider với metadata:
-- Tên action.
-- Chữ ký input/output.
-- Capability cần có.
-- Tài liệu.
-- Form cấu hình.
+A plugin can register a payment provider action with metadata:
+- Action name.
+- Input/output signatures.
+- Required capabilities.
+- Documentation.
+- Configuration form.
 - Runtime adapter.
 
-Workbench hiển thị action trong completion và palette. Validator kiểm tra chữ ký; runtime gọi implementation đã được cấp quyền.
+The workbench surfaces the action in completion and palettes. The validator checks signatures; the runtime invokes the authorized implementation.
 
-### 21.6. Perspective theo vai trò
+### 21.6. Role-Based Perspectives
 
-Người phân tích nghiệp vụ có thể dùng diagram và properties. Người phát triển dùng source editor, diagnostics và debugger. Người vận hành dùng Run History, logs và execution monitor.
+Business analysts can use diagrams and properties. Developers use the source editor, diagnostics, and debugger. Operators use Run History, logs, and the execution monitor.
 
-Cùng một model và resource service được dùng chung, nhưng bố cục và công cụ ưu tiên khác nhau.
+The underlying model and resource service are shared, while layouts and prioritized tools adapt to each role.
 
-## 22. Quy trình thiết kế workbench tùy biến
+## 22. Workflow for Designing a Customizable Workbench
 
-Khi xây workbench cho DSL, có thể thực hiện theo các bước:
+When building a workbench for a DSL, follow these steps:
 
-### Bước 1: Xác định người dùng và nhiệm vụ
+### Step 1: Identify Users and Tasks
 
-Liệt kê vai trò, loại tài nguyên và các tác vụ chính. Không bắt đầu từ danh sách widget mà chưa hiểu người dùng cần hoàn thành việc gì.
+List roles, resource types, and primary tasks. Do not start from a widget wishlist before understanding what users need to accomplish.
 
-### Bước 2: Xác định mô hình tài nguyên và selection
+### Step 2: Define the Resource and Selection Model
 
-Định nghĩa resource identity, model element ID, workspace context và selection contract để mọi view phối hợp được.
+Specify resource identities, model element IDs, workspace context, and selection contracts so all views coordinate seamlessly.
 
-### Bước 3: Thiết kế core services
+### Step 3: Design Core Services
 
-Xác định command registry, view/editor registry, layout manager, event bus, preference service và resource service.
+Define the command registry, view/editor registry, layout manager, event bus, preference service, and resource service.
 
-### Bước 4: Chọn extension point
+### Step 4: Choose Extension Points
 
-Chỉ mở rộng các điểm cần thiết: view, command, editor, wizard, renderer, validator hoặc runtime service. Mỗi extension point cần schema và lifecycle rõ.
+Expose only needed extension points: views, commands, editors, wizards, renderers, validators, or runtime services. Each extension point requires a clear schema and lifecycle.
 
-### Bước 5: Xây perspective mặc định
+### Step 5: Build Default Perspectives
 
-Cung cấp bố cục khởi đầu cho từng nhiệm vụ phổ biến. Cho phép tùy biến và reset về mặc định.
+Provide starter layouts for common tasks. Support customization and resetting to defaults.
 
-### Bước 6: Tích hợp DSL services
+### Step 6: Integrate DSL Services
 
-Dùng chung parser, symbol index, validator, generator và runtime. Tránh logic phân tích riêng trong từng view.
+Share the parser, symbol index, validator, generator, and runtime. Avoid duplicate parsing logic inside individual views.
 
-### Bước 7: Thiết kế lưu cấu hình
+### Step 7: Design Configuration Persistence
 
-Phân biệt user, workspace, project và organization preferences. Xác định thứ tự override, import/export và migration.
+Separate user, workspace, project, and organization preferences. Define override precedence, import/export, and migration.
 
-### Bước 8: Thiết lập quyền và sandbox
+### Step 8: Establish Permissions and Sandboxing
 
-Xác định capability của plugin, quyền đọc/ghi, network, runtime và secret. Backend phải xác minh quyền cho mọi thao tác nhạy cảm.
+Define plugin capabilities for read/write, network, runtime, and secrets. The backend must verify permissions for every sensitive operation.
 
-### Bước 9: Kiểm thử tương tác và vòng đời
+### Step 9: Test Interactions and Lifecycles
 
-Kiểm tra selection, event, command, layout, plugin activation, cleanup và xử lý lỗi.
+Test selection, events, commands, layouts, plugin activation, cleanup, and error handling.
 
-### Bước 10: Đo hiệu năng và khả năng tiếp cận
+### Step 10: Measure Performance and Accessibility
 
-Kiểm tra workspace lớn, nhiều plugin, bàn phím, screen reader, localization và màn hình nhỏ.
+Test large workspaces, many plugins, keyboard navigation, screen readers, localization, and small viewports.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-**Đồng nhất workbench với một editor lớn.** Người dùng cần explorer, properties, diagram, diagnostics và runtime tools phối hợp. Hãy thiết kế môi trường làm việc theo nhiệm vụ.
+**Equating a workbench with one giant editor.** Users need explorer, properties, diagrams, diagnostics, and runtime tools working together. Design the environment around tasks.
 
-**Cho phép tùy biến nhưng không có mặc định tốt.** Người mới có thể thấy màn hình trống hoặc quá phức tạp. Hãy cung cấp perspective mặc định và khả năng reset.
+**Allowing customization without good defaults.** New users may face blank or overwhelming screens. Provide default perspectives and reset options.
 
-**View tự triển khai parser riêng.** Các view có thể hiểu model khác nhau. Hãy dùng DSL services và model chung.
+**Views implementing their own parsers.** Views may interpret models inconsistently. Share DSL services and a unified model.
 
-**Dùng title làm ID.** Đổi tên hoặc dịch title sẽ phá cấu hình và tham chiếu. Hãy dùng ID ổn định.
+**Using titles as IDs.** Renaming or translating titles breaks saved configurations and references. Use stable IDs.
 
-**Không phân biệt visibility, enablement và authorization.** Ẩn nút không bảo vệ tài nguyên. Backend phải kiểm tra quyền.
+**Conflating visibility, enablement, and authorization.** Hiding buttons does not protect resources. Enforce permissions in the backend.
 
-**Lưu mọi cấu hình vào một nơi.** Thiết lập cá nhân có thể bị commit vào project hoặc policy tổ chức bị override. Hãy phân loại scope.
+**Storing all configuration in one place.** Personal preferences leak into project repos, or organizational policies get overridden. Separate scopes cleanly.
 
-**Plugin không có lifecycle cleanup.** Listener và task tồn tại sau khi plugin bị tắt. Hãy yêu cầu activate/deactivate có quản lý tài nguyên.
+**Plugins lacking lifecycle cleanup.** Listeners and background tasks linger after plugins disable. Require activate/deactivate resource management.
 
-**Layout phụ thuộc tọa độ cố định.** Màn hình khác nhau có thể làm panel biến mất. Hãy dùng layout model co giãn và migration.
+**Layouts relying on fixed coordinates.** Different screen sizes cause panels to vanish. Use flexible layout models and migrations.
 
-**Event bus không có version hoặc ordering.** View có thể hiển thị dữ liệu stale. Hãy dùng resource version và event contract rõ.
+**Unversioned or unordered event buses.** Views display stale data. Use resource versions and explicit event contracts.
 
-**Tích hợp text và diagram không có nguồn chuẩn.** Hai editor có thể ghi đè nhau. Hãy dùng canonical model và conflict handling.
+**Integrating text and diagrams without a canonical source.** Two editors overwrite each other. Use a canonical model and conflict handling.
 
-**Plugin có quá nhiều quyền.** Một extension nhỏ có thể đọc hoặc ghi mọi project. Hãy áp dụng capability tối thiểu và sandbox phù hợp.
+**Granting overly broad plugin permissions.** Minor extensions can read or modify any project. Apply least-privilege capabilities and suitable sandboxing.
 
-**Không kiểm thử accessibility và hiệu năng.** Workbench có thể chỉ dùng được với chuột hoặc chậm khi project lớn. Hãy kiểm thử các tình huống sử dụng thực tế.
+**Skipping accessibility and performance testing.** Workbenches become mouse-only or sluggish on large projects. Test realistic usage scenarios.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Workbench tùy biến là môi trường phát triển DSL có thể điều chỉnh theo nhiệm vụ, vai trò, project và người dùng. Nó kết hợp editor, explorer, properties, diagram, diagnostics, command, wizard, runtime tools và các extension. Các lớp tùy biến có thể gồm giao diện cá nhân, cấu hình project, perspective theo vai trò và plugin mở rộng chức năng.
+A customizable workbench is a DSL development environment adaptable by task, role, project, and user. It unifies editors, explorers, properties, diagrams, diagnostics, commands, wizards, runtime tools, and extensions. Customization layers can span personal UI layout, project configuration, role-specific perspectives, and functional plugins.
 
-Một kiến trúc bền vững cần workbench core, resource model, selection context, command registry, view/editor registry, layout manager, event bus, preference service và extension contract ổn định. Các view nên dùng chung parser, symbol index, validator, generator và runtime để giữ semantics nhất quán. Plugin cần manifest, dependency, lifecycle, quyền hạn và cleanup rõ ràng. Cấu hình cần được phân loại theo user, workspace, project và organization.
+A sustainable architecture relies on a workbench core, resource model, selection context, command registry, view/editor registry, layout manager, event bus, preference service, and stable extension contracts. Views should share the parser, symbol index, validator, generator, and runtime to keep semantics consistent. Plugins require clear manifests, dependencies, lifecycles, permissions, and cleanup. Configuration should be partitioned across user, workspace, project, and organization scopes.
 
-Hãy bắt đầu từ nhiệm vụ và vai trò của người dùng, sau đó thiết kế perspective mặc định cùng các extension point thực sự cần thiết. Khi workbench có cấu trúc mở rộng rõ, layout dễ khôi phục, quyền được kiểm soát và các công cụ dùng chung mô hình DSL, người dùng có thể xây dựng môi trường làm việc phù hợp mà vẫn giữ được tính nhất quán của nền tảng.
-
+Start from user tasks and roles, then design default perspectives alongside only the extension points truly required. When a workbench combines a clean extension structure, recoverable layouts, governed permissions, and tools sharing a unified DSL model, users can tailor their workspace while preserving platform consistency.

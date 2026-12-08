@@ -1,125 +1,125 @@
-# Nhật ký, bản sao lưu, snapshot và kiểm tra phục hồi
+# Logs, Backups, Snapshots, and Restore Verification
 
-Một học viên vừa hoàn thành bài kiểm tra, nhận điểm 9/10 và nhìn thấy thông báo **“Đã lưu kết quả”**. Ngay sau đó, máy chủ mất điện. Khi khởi động lại, điểm số có còn không? Nếu ổ đĩa chứa cơ sở dữ liệu hỏng hoàn toàn thì sao? Nếu dữ liệu vẫn nguyên nhưng người quản trị vô tình xóa cả khóa học vào hôm sau, hệ thống có đưa dữ liệu về thời điểm trước khi xóa được không? Và nếu một bản sao lưu tồn tại trong kho lưu trữ, điều đó có chứng minh rằng **phục hồi được** hay chưa?
+A learner just finished a quiz, earned 9/10, and saw **"Results saved."** Moments later, the server loses power. On reboot, is the score still there? What if the database disk fails completely? What if the data is intact yet an administrator accidentally deletes an entire course the next day—can the system rewind to right before the deletion? And if a backup sits in archive storage, does that alone prove the system **can actually restore**?
 
-Để trả lời, phải phân biệt bốn công cụ dễ bị gọi chung là “lưu dữ liệu”:
+To answer cleanly, separate four mechanisms often lumped under "saving data":
 
-- **Nhật ký (log):** ghi lại những sự kiện/thao tác hoặc thay đổi theo trình tự để hỗ trợ kiểm tra, phát lại hoặc phục hồi, tùy loại log.
-- **Checkpoint:** ghi nhận một mốc xử lý/lưu trữ giúp giới hạn phần công việc cần duyệt lại khi khởi động hoặc phục hồi.
-- **Snapshot:** ảnh chụp trạng thái tại một **điểm nhất quán được định nghĩa**; có thể là ảnh của cơ sở dữ liệu, filesystem, volume hoặc trạng thái ứng dụng.
-- **Backup (bản sao lưu):** bản dữ liệu được quản lý để **khôi phục** khi bản chính hỏng, bị xóa, bị ghi sai hoặc không còn sử dụng được.
+- **Log:** records events, operations, or changes sequentially to support inspection, replay, or recovery, depending on the log type.
+- **Checkpoint:** records a processing/storage milestone limiting how much log history must be scanned on startup or recovery.
+- **Snapshot:** captures state at a **defined consistency point**; it may represent a database, filesystem, volume, or application state.
+- **Backup:** a managed copy of data maintained to **recover** when the primary copy is corrupted, deleted, overwritten, or unavailable.
 
-Những khái niệm có thể phối hợp, nhưng **không phải từ đồng nghĩa**. Một database write-ahead log có thể hỗ trợ hồi phục sau crash, một volume snapshot có thể giúp tạo backup nhanh, và một bản backup có thể cần kèm chuỗi nhật ký để **point-in-time recovery (PITR)**. Mặt khác, nếu backup cùng nằm trên một ổ có thể hỏng hoặc chưa từng được thử restore, lời hứa “đã có sao lưu” vẫn thiếu bằng chứng.
+These mechanisms cooperate, yet they are **not synonyms**. A database write-ahead log supports crash recovery, a volume snapshot can accelerate backup creation, and a backup may pair with archived logs for **point-in-time recovery (PITR)**. Conversely, if a backup sits on the same failing disk or has never been restore-tested, saying "we have backups" lacks evidence.
 
-Trong chương **Dữ liệu bền vững** của **COMPUTER_SCIENCE_FUNDAMENTALS**, ta liên kết biểu diễn bit và tệp, logic trạng thái, thuật toán, cấu trúc dữ liệu, hệ điều hành, mạng và cơ sở dữ liệu với bài toán bảo vệ dữ liệu thực tế. Bài học tập trung vào **mô hình và nguyên tắc kỹ thuật**, không giả định một DBMS, dịch vụ cloud hoặc hệ điều hành cụ thể. Các đoạn Python/SQL dưới đây ghi rõ phạm vi minh họa; không tự thay thế giao thức backup và recovery được nhà cung cấp hệ quản trị bảo đảm.
+In the **Persistent Data** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, we connect bits, files, state logic, algorithms, data structures, operating systems, networks, and databases to practical data protection. This lesson focuses on **engineering models and principles** without assuming a single DBMS, cloud provider, or operating system. The Python/SQL snippets specify their illustrative scope clearly and do not substitute for vendor-guaranteed backup and recovery protocols.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phân biệt **crash recovery**, **media/disaster recovery** và **khôi phục sai sót logic**.
-2. Giải thích nguyên tắc **write-ahead logging (WAL)**, record commit, redo/undo và vì sao thứ tự ghi/flush quan trọng.
-3. Nêu checkpoint cắt giảm phần log cần xử lý như thế nào, đồng thời biết khi nào **không được xóa log cũ**.
-4. Phân biệt **crash-consistent** với **application-consistent snapshot** và **snapshot** với **backup độc lập**.
-5. So sánh backup **full, incremental, differential**, dạng **logical/physical**, và tổ chức chuỗi khôi phục/PITR.
-6. Thiết lập mục tiêu **RPO, RTO**, retention, lịch backup và bài thử phục hồi có kiểm chứng.
-7. Phân tích rủi ro replication, tham nhũng dữ liệu, ransomware, credential compromise, mã hóa và quyền truy cập.
-8. Thiết kế đường phục hồi cho một nền tảng học tập chứa **DB, tệp bài nộp, object storage và queue/worker**.
+1. Distinguish **crash recovery**, **media/disaster recovery**, and **recovering from logical errors**.
+2. Explain **write-ahead logging (WAL)**, commit records, redo/undo, and why write/flush ordering matters.
+3. Describe how checkpoints trim recovery work and when **old logs must not be deleted**.
+4. Distinguish **crash-consistent** from **application-consistent snapshots**, and **snapshots** from **independent backups**.
+5. Compare **full, incremental, and differential** backups, **logical vs. physical** formats, and PITR recovery chains.
+6. Set **RPO, RTO**, retention targets, backup schedules, and verifiable restore drills.
+7. Analyze risks across replication, corruption, ransomware, credential compromise, encryption, and permissions.
+8. Design recovery paths for a learning platform spanning a **DB, submission files, object storage, and queues/workers**.
 
-## 1. Dữ liệu bền vững là một lời hứa có điều kiện
+## 1. Data Durability Is a Conditional Promise
 
-Trong bộ nhớ RAM, một biến có thể mất khi process hoặc máy khởi động lại:
+In RAM, a variable vanishes when the process restarts or the host reboots:
 
 ~~~python
 completed_lessons = 12
 completed_lessons += 1
 ~~~
 
-Giá trị 13 trong RAM **không tự bảo đảm tồn tại sau mất điện**. Muốn giữ nó, chương trình cần đưa thay đổi vào một cơ chế lưu trữ có chính sách **durability** rõ ràng.
+The value `13` in RAM **carries no survival guarantee across power loss**. Keeping it requires persisting the change through a storage mechanism with an explicit **durability** policy.
 
-### 1.1. Ba cấp độ “đã lưu”
+### 1.1. Three Levels of "Saved"
 
 ~~~text
-Ứng dụng gán biến / cập nhật bộ nhớ
+App sets variable / updates memory
                  |
                  v
-Gửi dữ liệu tới OS / DBMS buffer
+Sends bytes to OS / DBMS buffer
                  |
                  v
-Hệ thống lưu trữ xác nhận mốc bền vững theo hợp đồng
+Storage confirms durable milestone per contract
 ~~~
 
-Các cấp này **không tương đương**. Ví dụ, hàm ghi tệp trả về sau khi copy byte vào page cache không nhất thiết đồng nghĩa mọi byte đã được thiết bị lưu giữ bền vững khi mất điện.
+These levels are **not equivalent**. A file write call returning after copying bytes into the kernel page cache does not guarantee every byte survived power loss on physical media.
 
-### 1.2. Durability phải nói rõ mô hình lỗi
+### 1.2. Durability Requires Stating the Fault Model
 
-Có nhiều sự cố:
+Different failures demand different defenses:
 
-| Sự cố | Ví dụ | Thứ cần bảo vệ |
+| Failure | Example | What Protects Against It |
 | --- | --- | --- |
-| Process crash | Ứng dụng bị kill, OS còn chạy | Transaction/nhật ký và phục hồi ứng dụng |
-| OS crash/mất điện | RAM/cache bay mất | Write ordering, flush, WAL, cơ chế lưu trữ |
-| Hỏng ổ/volume | Thiết bị không đọc được | Backup trên hạ tầng độc lập, redundancy |
-| Xóa nhầm | `DELETE` sai điều kiện | Backup/PITR, quyền và quy trình |
-| Lỗi phần mềm ghi sai | Cập nhật sai hàng loạt | Bản phục hồi **trước khi** lỗi, kiểm tra logic |
-| Tấn công/ransomware | Bản chính bị mã hóa hoặc backup bị xóa | Bản bất biến/cách ly, quyền và audit |
-| Sự cố vùng/hạ tầng | Mất cả site/zone | Bản sao khác miền lỗi, runbook chuyển đổi |
+| Process crash | App killed while OS keeps running | Transactions, journals, and app recovery |
+| OS crash / power loss | Volatile RAM/cache lost | Write ordering, flushes, WAL, power-safe storage |
+| Disk / volume failure | Device becomes unreadable | Backups on independent infrastructure, redundancy |
+| Accidental delete | Bad `DELETE` predicate | Backups/PITR, least privilege, approvals |
+| Buggy mass write | Corrupted bulk update | Clean recovery point **before** the bug, validation |
+| Attack / ransomware | Primary encrypted or backups deleted | Immutable/air-gapped copies, separation of duties, audits |
+| Regional / site outage | Whole zone/site lost | Cross-domain copies, documented failover runbooks |
 
-Một DBMS có WAL không nhất thiết cứu được dữ liệu khi **toàn bộ phương tiện lưu WAL cũng mất**. Một backup tuần trước cũng không khôi phục được **mọi transaction mới nhất** nếu không có cơ chế log archiving/replication bổ sung.
+A DBMS with WAL cannot save data if **the drive holding both data and WAL is destroyed**. Weekly full backups alone cannot recover **every transaction up to the last minute** without log archiving or replication.
 
-### 1.3. Atomicity, consistency và durability
+### 1.3. Atomicity, Consistency, and Durability
 
-Trong ACID:
+In ACID:
 
-- **Atomicity:** một transaction được áp dụng theo nguyên tắc **toàn bộ hoặc không** trong phạm vi của nó.
-- **Consistency:** transaction đưa DB từ trạng thái thỏa các ràng buộc đã định sang trạng thái thỏa ràng buộc, với giả thiết logic và ràng buộc đúng.
-- **Isolation:** những transaction đồng thời có quan hệ quan sát theo mức bảo đảm đã chọn.
-- **Durability:** khi DBMS xác nhận commit theo hợp đồng, thay đổi có cơ chế tồn tại qua những kiểu lỗi được bao phủ.
+- **Atomicity:** a transaction applies on an **all-or-nothing** basis within its scope.
+- **Consistency:** a transaction moves the DB from one constraint-satisfying state to another, assuming valid app logic and constraints.
+- **Isolation:** concurrent transactions observe one another according to the selected isolation guarantees.
+- **Durability:** once the DBMS acknowledges commit per contract, changes survive the covered failure classes.
 
-Một hệ thống có thể cấu hình **mức bền vững yếu hơn** để đổi lấy hiệu năng. Vì vậy cần đọc **cấu hình, bảo đảm của DBMS và hạ tầng lưu trữ**, không suy ra “mọi COMMIT chắc chắn sống sót qua mọi thảm họa”.
+Systems may deliberately choose **weaker durability settings** for throughput. Always read **configuration, DBMS guarantees, and storage hardware behavior** rather than assuming "every `COMMIT` survives all disasters."
 
-### 1.4. Mục tiêu của bài không phải “không bao giờ mất dữ liệu”
+### 1.4. The Goal Is Not "Zero Loss Under Any Possible Fantasy"
 
-Thiết kế tốt là nêu:
+Sound engineering states:
 
-1. **Loại lỗi** đang chuẩn bị.
-2. **Khoảng mất dữ liệu tối đa chấp nhận** theo mục tiêu.
-3. **Thời gian khôi phục chấp nhận**.
-4. **Điều kiện cần có** để phục hồi được.
-5. **Bằng chứng kiểm thử** rằng quy trình hoạt động.
+1. **Failure classes** being addressed.
+2. **Maximum acceptable data loss** target.
+3. **Target recovery duration**.
+4. **Prerequisites** needed to restore cleanly.
+5. **Verification evidence** proving the procedure works.
 
-Không có một lựa chọn log/snapshot/backup đơn lẻ bảo đảm mọi mục tiêu với chi phí bằng không.
+No single log, snapshot, or backup option covers every goal at zero cost.
 
-## 2. Bốn khái niệm: log, checkpoint, snapshot và backup
+## 2. Four Concepts: Logs, Checkpoints, Snapshots, and Backups
 
-### 2.1. Log là chuỗi record có ý nghĩa
+### 2.1. A Log Is a Meaningful Sequence of Records
 
-Một log có thể biểu diễn:
+A conceptual log:
 
 ~~~text
-LSN 101: Transaction T7 bắt đầu
-LSN 102: T7 sửa hàng bài học
+LSN 101: Transaction T7 starts
+LSN 102: T7 updates lesson row
 LSN 103: T7 COMMIT
-LSN 104: Transaction T8 bắt đầu
-LSN 105: T8 sửa điểm
+LSN 104: Transaction T8 starts
+LSN 105: T8 updates score
 ~~~
 
-Mỗi record có thể chứa định danh, kiểu thao tác, thông tin phục hồi và tham chiếu theo cấu trúc cụ thể của hệ quản trị. Các dòng trên là **mô hình khái niệm**, không phải format WAL của mọi DBMS.
+Records carry identifiers, operation types, recovery payloads, and references per engine structure. These lines illustrate the **conceptual model**, not every DBMS's physical WAL format.
 
-### 2.2. Checkpoint là mốc giảm việc phục hồi
+### 2.2. Checkpoints Trim Recovery Scope
 
-Một hệ thống có thể ghi:
+A checkpoint might record:
 
 ~~~text
 Checkpoint C:
-  trạng thái nào đã được đẩy xuống nơi lưu phù hợp?
-  transaction nào còn hoạt động?
-  log nào còn cần redo/undo?
+  which state has been flushed to suitable storage?
+  which transactions remain active?
+  which log range is still needed for redo/undo?
 ~~~
 
-Checkpoint không nhất thiết đồng nghĩa **tất cả trang dữ liệu đã flush và mọi transaction đều đóng**. Các DBMS có cơ chế checkpoint khác nhau, trong đó có **fuzzy checkpoint**.
+Checkpointing does not always mean **all dirty pages flushed and all transactions closed**. DBMSs implement varied strategies, including **fuzzy checkpoints**.
 
-### 2.3. Snapshot là biểu diễn của một trạng thái
+### 2.3. A Snapshot Represents Point-in-Time State
 
-Ví dụ trạng thái lúc 10:00:
+Illustrative state at 10:00:
 
 ~~~text
 Courses: 120
@@ -128,75 +128,75 @@ Submissions: 5200
 Progress as-of T
 ~~~
 
-Một snapshot có thể được triển khai bằng copy vật lý, copy-on-write, metadata tham chiếu block, ảnh logic hoặc định dạng riêng. **Tính nhất quán** phải được xác định: dữ liệu có tương ứng **một trạng thái hợp lệ của ứng dụng/DB** không?
+Snapshots may use physical copies, copy-on-write, block reference metadata, logical exports, or engine-specific formats. **Consistency** must be stated clearly: does the snapshot capture a **valid application/DB state**?
 
-### 2.4. Backup là khả năng phục hồi, không chỉ một bản copy
+### 2.4. A Backup Means Restorability, Not Just a Copy
 
-Một backup hữu ích có:
+A useful backup includes:
 
-- Nội dung/chuỗi phụ thuộc cần thiết.
-- Vị trí và miền lỗi tách khỏi bản chính theo mục tiêu.
-- Metadata về thời điểm và phạm vi.
-- Quyền truy cập, khóa mã hóa và retention phù hợp.
-- Cách restore có thể thực thi.
-- Bằng chứng **restore test** và kiểm tra dữ liệu.
+- Required payloads and dependency chain.
+- Location in a failure domain independent of primary data.
+- Metadata specifying timestamp and scope.
+- Proper permissions, encryption keys, and retention.
+- Executable restore procedure.
+- Evidence from **restore tests** and data checks.
 
-Một file `backup.zip` nằm cạnh database **có thể là bản sao dữ liệu**, nhưng chưa đủ để gọi là chiến lược phục hồi đáng tin cậy.
+A `backup.zip` sitting beside the database **is a file copy**, not yet a reliable recovery plan.
 
-### 2.5. Bảng so sánh
+### 2.5. Comparison Table
 
-| Công cụ | Mục tiêu chính | Có phải bản độc lập? | Ví dụ lỗi giải quyết tốt |
+| Mechanism | Primary Goal | Standalone Copy? | Best-Suited Failures |
 | --- | --- | --- | --- |
-| WAL/transaction log | Ghi thay đổi để khôi phục transaction theo DBMS | Không mặc định | Process/OS crash |
-| Checkpoint | Giảm phạm vi scan/replay log | Không mặc định | Rút ngắn startup recovery |
-| Filesystem/volume snapshot | Truy cập trạng thái tại mốc T | Không mặc định, có thể cùng storage | Rollback/copy nhanh trong phạm vi hỗ trợ |
-| Full backup | Tạo bản có thể dùng làm gốc restore | Có thể, tùy cách lưu | Mất dữ liệu bản chính |
-| Incremental backup | Lưu phần đổi sau mốc phụ thuộc | Phụ thuộc chuỗi | Giảm lượng dữ liệu mỗi kỳ |
-| Archived WAL/binlog | Lưu nhật ký để nối từ base backup tới mốc mong muốn | Phụ thuộc cấu hình | PITR theo timeline/position |
-| Replica | Duy trì bản phục vụ sẵn sàng/đọc theo replication | Bản dữ liệu khác nhưng cùng lỗi logic có thể lan | Sự cố node, failover |
+| WAL / transaction log | Record changes for DB crash recovery | Not by default | Process/OS crashes |
+| Checkpoint | Shrink log scan/replay range | Not by default | Faster startup recovery |
+| Filesystem/volume snapshot | Capture state at time T | Not by default; may share storage | Quick local rollback/clone within scope |
+| Full backup | Self-contained restore base | Can be, depending on placement | Primary data loss |
+| Incremental backup | Save deltas since prior checkpoint backup | Chain-dependent | Smaller periodic transfers |
+| Archived WAL / binlog | Replay logs atop a base backup | Config-dependent | PITR to target timeline/position |
+| Replica | Availability/read scaling via replication | Separate copy, yet logic errors propagate | Node failure, failover |
 
-### 2.6. Một hình dung tổng thể
+### 2.6. High-Level Picture
 
 ~~~text
-              Dữ liệu đang hoạt động
+                Live Active Data
                        |
-                Transaction log
+                Transaction Log
                        |
               +--------+---------+
               |                  |
          Crash recovery     Log archive
               |                  |
-       DB tiếp tục chạy          v
+       DB resumes running        v
                             Point-in-time restore
                                ^       |
                                |       |
-                     Base backup/snapshot
+                      Base backup / snapshot
 ~~~
 
-Sơ đồ cho thấy các cơ chế **hợp tác**; nó không phải một pipeline bắt buộc cho mọi hệ thống.
+This illustrates how mechanisms **cooperate**, not a rigid mandatory pipeline for every architecture.
 
-## 3. Phân loại nhật ký: không phải “log nào cũng khôi phục được DB”
+## 3. Classifying Logs: Not Every Log Can Restore a DB
 
-### 3.1. Transaction/recovery log
+### 3.1. Transaction / Recovery Logs
 
-Một DBMS có thể ghi **WAL/redo/undo log** để bảo đảm transaction và khôi phục trạng thái sau crash. Đây là loại log có **ngữ nghĩa lưu trữ** chặt chẽ, đôi khi dùng định dạng nhị phân nội bộ.
+DBMSs write **WAL / redo / undo logs** to guarantee transactions and crash recovery. These carry strict **storage semantics**, often in compact binary formats.
 
-### 3.2. Application log
+### 3.2. Application Logs
 
 ~~~text
 2026-11-29T09:00:00Z INFO learner=L42 action=submit
 2026-11-29T09:00:01Z INFO result=accepted
 ~~~
 
-Log ứng dụng phục vụ **quan sát và chẩn đoán**. Nó có thể thiếu payload, thiếu trình tự nguyên tử và không tuân theo hợp đồng redo/undo, nên không thể mặc định dùng để xây lại DB chính xác.
+Application logs serve **observability and diagnostics**. They omit full payloads, lack atomic ordering, and have no redo/undo contract, so they cannot reliably rebuild a database.
 
-### 3.3. Audit log
+### 3.3. Audit Logs
 
-Audit log tập trung vào **ai đã làm gì, lúc nào, từ đâu và theo quyền nào**. Nó có yêu cầu về chống sửa đổi và kiểm soát truy cập riêng, nhưng **audit record** không nhất thiết chứa đủ trạng thái để restore.
+Audit logs record **who did what, when, from where, under which authority**. They require tamper resistance and access control, yet audit entries rarely contain complete row images for full restoration.
 
-### 3.4. Event log/event sourcing
+### 3.4. Event Logs / Event Sourcing
 
-Trong event sourcing, hệ thống lưu các sự kiện nghiệp vụ có nghĩa:
+In event sourcing, the system persists domain events:
 
 ~~~text
 EnrollmentCreated
@@ -205,51 +205,51 @@ SubmissionAccepted
 ScorePublished
 ~~~
 
-Nếu thiết kế event schema, thứ tự, version và replay đúng, có thể tái dựng **projection/state** từ event history. Nhưng event sourcing **không phải WAL DBMS**, và việc replay event có thể gây side effect ngoài ý muốn nếu handler gửi email/thanh toán lại mà không có chế độ replay an toàn.
+With clean schemas, ordering, versioning, and replay semantics, **projections/state** can rebuild from event history. Still, event sourcing **is not a DBMS WAL**, and replaying events blindly can re-trigger emails or payments unless handlers distinguish replay mode cleanly.
 
-### 3.5. Database change-data capture (CDC)
+### 3.5. Change-Data Capture (CDC)
 
-CDC có thể quan sát các thay đổi từ log/stream của DB để cấp dữ liệu cho hệ thống khác. Nó phục vụ **đồng bộ downstream**, không tự thay thế **base backup + archive cần thiết** khi phải dựng lại DB sau sự cố.
+CDC tails database logs/streams to feed downstream systems. It enables **downstream synchronization**, not a full substitute for **base backups and WAL archives** during disaster rebuilds.
 
-### 3.6. Đặt câu hỏi đúng
+### 3.6. Asking the Right Questions
 
-Khi nghe “đã lưu log”, phải hỏi:
+Whenever someone says "it's logged," ask:
 
-1. Log thuộc **loại nào**?
-2. Có ghi **đủ thông tin** để khôi phục không?
-3. Có **thứ tự và ranh giới commit** được định nghĩa không?
-4. Log có được **flush/replicate/archive** trước khi xác nhận không?
-5. Nó còn tồn tại sau loại lỗi đang xét không?
+1. **What kind** of log is it?
+2. Does it capture **enough data** to reconstruct state?
+3. Are **ordering and commit boundaries** defined?
+4. Is the log **flushed, replicated, or archived** before acknowledging?
+5. Does it survive the failure scenario under study?
 
-## 4. Write-ahead logging (WAL): ghi nhật ký trước dữ liệu
+## 4. Write-Ahead Logging (WAL): Logging Before Data Pages
 
-**Write-ahead logging** là nguyên tắc theo đó **thông tin nhật ký cần thiết để phục hồi một thay đổi phải được đưa tới mức bền vững phù hợp trước khi phiên bản trang dữ liệu chứa thay đổi ấy được ghi ra lưu trữ theo quy tắc DBMS**.
+**Write-ahead logging** requires that **log records necessary to recover a modification reach sufficient durability before the modified data page itself is written out per DBMS rules**.
 
-### 4.1. Vì sao cần thứ tự?
+### 4.1. Why Ordering Matters
 
-Giả sử DB có một trang chứa:
+Suppose a page holds:
 
 ~~~text
 lessons_completed = 12
 ~~~
 
-Transaction T tăng thành 13. Nếu DB ghi trang mới **trước** khi bảo đảm có log cần thiết, rồi mất điện ở điểm xấu, hệ thống có thể gặp trang mới **mà không có đủ thông tin** để biết nó thuộc transaction nào hoặc cần phục hồi thế nào.
+Transaction `T` increments it to `13`. If the DB writes the updated data page **before** ensuring required log records are durable and power fails right there, recovery sees the new page **without enough log context** to tell which transaction modified it or whether to keep/undo it.
 
-Với WAL, DBMS tổ chức:
+Under WAL, the DBMS orders steps as:
 
 ~~~text
-1. Tạo log record mô tả thay đổi
-2. Bảo đảm log cần thiết bền vững trước data page theo quy tắc
-3. Cho phép trang dữ liệu được flush vào thời điểm phù hợp
+1. Create log record describing the change
+2. Ensure required log reaches durability ahead of the data page per rules
+3. Allow dirty data pages to flush when appropriate
 ~~~
 
-**Không phải** mọi implementation đều “mỗi UPDATE phải fsync log ngay”: DBMS thường dùng **buffering, group commit và chính sách flush** tối ưu.
+This **does not mean** every `UPDATE` forces an isolated `fsync`: DBMSs optimize with **buffering, group commits, and controlled flush policies**.
 
-### 4.2. Log sequence number (LSN)
+### 4.2. Log Sequence Numbers (LSN)
 
-Một số DBMS gắn **LSN** cho record để biểu diễn thứ tự logic của log. Trang dữ liệu có thể mang metadata như **page LSN** cho biết trạng thái áp dụng log tới đâu trong cơ chế phục hồi.
+Many DBMSs assign an **LSN** indicating logical log position. Data pages often carry a **page LSN** tracking recovery progress against the log.
 
-Ví dụ mô hình:
+Conceptual model:
 
 ~~~text
 LSN 101: BEGIN T1
@@ -257,364 +257,364 @@ LSN 102: UPDATE T1, counter 12 -> 13
 LSN 103: COMMIT T1
 ~~~
 
-LSN **không phải timestamp tường chính xác**; nó biểu thị vị trí/thứ tự trong hệ thống log. Không nên dùng LSN của DBMS A để so trực tiếp với LSN của DBMS B mà không có một giao thức ánh xạ.
+An LSN is **not a wall-clock timestamp**; it tracks log order/offset. Never compare raw LSNs across distinct DBMSs without a defined mapping.
 
-### 4.3. Hai hướng phục hồi: REDO và UNDO
+### 4.3. Two Recovery Passes: REDO and UNDO
 
-- **REDO:** áp dụng lại thay đổi được phép để bảo đảm trạng thái bền vững chứa những cập nhật cần giữ.
-- **UNDO:** đảo các cập nhật của transaction chưa commit trong những kiến trúc cho phép các thay đổi ấy đã đến data page.
+- **REDO:** reapply committed updates so durable state reflects all kept changes.
+- **UNDO:** reverse updates from uncommitted transactions in architectures permitting uncommitted modifications to reach data pages.
 
-Không phải mọi DBMS đều dùng **cùng loại undo log và cùng thuật toán**. Có hệ thống MVCC, append-only storage hoặc cơ chế WAL khác, nên phải phân biệt **mô hình giáo khoa** với hiện thực cụ thể.
+Not all DBMSs use **identical undo logs or algorithms**. Engines built on MVCC, append-only storage, or alternative WAL designs differ—separate **textbook models** from concrete engine internals.
 
-### 4.4. WAL không đồng nghĩa mọi update được ghi hai lần y hệt
+### 4.4. WAL Does Not Mean Writing Every Update Identically Twice
 
-Log có thể ghi **physical record, logical record, physiological record** hoặc cấu trúc khác. “Ghi trước” mô tả ràng buộc thứ tự; định dạng/chi phí từng triển khai có thể khác.
+Logs can store **physical records, logical records, physiological records**, or other encodings. "Write-ahead" specifies ordering; record format and overhead vary by implementation.
 
-### 4.5. WAL giải quyết gì và không giải quyết gì?
+### 4.5. What WAL Solves vs. What It Does Not
 
-WAL có thể giúp khôi phục sau crash **khi bản log và dữ liệu cần thiết vẫn truy cập được**, theo bảo đảm DBMS.
+WAL recovers crash consistency **when logs and data files remain intact** per DB guarantees.
 
-WAL không tự:
+WAL alone **does not**:
 
-- Cứu được ổ đã bị phá hủy nếu log cùng nằm trên ổ ấy.
-- Khôi phục về hôm qua nếu log đã được tái sử dụng/xóa và không có backup.
-- Ngăn một câu `DELETE` hợp lệ xóa nhầm dữ liệu rồi commit.
-- Đảm bảo external email hoặc payment API nằm trong cùng transaction.
-- Chống lại kẻ tấn công có quyền xóa/corrupt cả database lẫn log.
+- Rescue data if the sole drive holding both DB and WAL burns out.
+- Rewind to yesterday if old log segments were recycled without backups.
+- Undo a valid accidental `DELETE` that committed.
+- Pull external emails or payment APIs inside the DB transaction.
+- Stop an attacker holding permissions to wipe both DB and WAL.
 
-## 5. Commit, flush và thứ tự sống sót sau crash
+## 5. Commit, Flush, and Crash Survival Ordering
 
-Một transaction được xác nhận **COMMIT** có ý nghĩa theo hợp đồng DBMS và **chế độ durability**. Muốn suy luận, phải biết cách log/data page được ghi và flush.
+What a confirmed **COMMIT** guarantees depends on the DBMS contract and **durability settings**. Trace how log records and data pages flush.
 
-### 5.1. Ba trạng thái quan sát
+### 5.1. Three Observed Milestones
 
 ~~~text
-Update trong memory
+Update in memory
         |
         v
-WAL record tạo/buffer
+WAL record created / buffered
         |
         v
-Commit record / flush theo chính sách DBMS
+Commit record / flush per DBMS policy
         |
         v
-Ứng dụng nhận COMMIT thành công
+Application receives COMMIT success
 ~~~
 
-Giữa những mốc này có thể xảy ra crash. Khi DBMS cấu hình durability nghiêm ngặt phù hợp, mục tiêu là **những transaction đã xác nhận commit không bị mất chỉ vì crash nằm trong mô hình được hỗ trợ**. Để đảm bảo mức ấy, hệ quản trị và storage phải thực hiện các thao tác cần thiết, kể cả sync/barrier theo thiết kế.
+Crashes can occur between any steps. Under strict durability configuration, **confirmed commits must not vanish** from covered crashes; both DBMS and storage hardware must perform required syncs/barriers.
 
-### 5.2. Crash trước COMMIT
+### 5.2. Crash Before COMMIT
 
-Nếu transaction chưa commit, DBMS phải phục hồi để **không để lộ một kết quả nửa chừng** theo atomicity đã hứa. Cách đạt được tùy cơ chế undo/MVCC/redo.
+If a transaction has not committed, recovery must **leave zero partial results visible** per atomicity, using undo, MVCC visibility, or redo rules.
 
-### 5.3. Crash sau COMMIT nhưng trước khi trang dữ liệu flush
+### 5.3. Crash After COMMIT, Before Data Pages Flush
 
-Trong nhiều hệ WAL, điều này **có thể chấp nhận**: commit record và log cần thiết đã được bền vững, còn trang dữ liệu có thể được **redo** từ log khi recovery.
+In standard WAL systems, this is **safe**: durable commit/redo log records contain everything needed to **redo** uncommitted page flushes during recovery.
 
-### 5.4. Ứng dụng timeout trong lúc COMMIT
+### 5.4. Application Timeout During COMMIT
 
-Một client có thể mất kết nối **trong khi server đang commit**. Client không nhận xác nhận, nhưng transaction có thể:
+Clients can lose connections **while the server is committing**. Without a reply, the transaction might be:
 
-- Chưa được commit.
-- Đang chờ commit/flush.
-- Đã commit và phản hồi bị mất.
+- Uncommitted/aborted.
+- Mid-commit/flush.
+- Committed with a lost response.
 
-Đây là bài toán **unknown outcome** của mạng, cần **tra cứu theo business/operation ID**, không thể chỉ hỏi “client exception gì?” để xác định sự thật DB.
+This is the network **unknown outcome** problem: query status using a **stable operation/business ID** rather than guessing DB truth from client exception strings.
 
-### 5.5. Đảm bảo của thiết bị lưu trữ
+### 5.5. Storage Hardware Guarantees
 
-Ngay cả thao tác sync ở OS có hiệu quả thực tế còn phụ thuộc **filesystem, thiết bị, power-loss protection, controller và cấu hình**. Một thiết bị nói “đã flush” nhưng không tuân thủ đúng hợp đồng có thể khiến giả thiết bền vững của tầng trên không còn đúng.
+Even OS sync calls depend on **filesystem, drivers, device write caches, power-loss protection, and configuration**. Drives that lie about flushes violate upper-layer durability assumptions.
 
-Không nên khẳng định “gọi `flush()` là đủ” hoặc “mọi máy có `fsync()` đều chống mọi dạng hỏng hóc phần cứng”.
+Never claim "`flush()` is enough" or "calling `fsync()` protects against every hardware failure."
 
-### 5.6. Group commit
+### 5.6. Group Commit
 
-DBMS có thể gom một số transaction để **flush log theo nhóm**:
+DBMSs batch multiple transactions into a **shared log flush**:
 
 ~~~text
 T1 COMMIT record --+
-T2 COMMIT record --+--> một đợt flush log phù hợp
+T2 COMMIT record --+--> single durable log flush batch
 T3 COMMIT record --+
 ~~~
 
-Điều này giảm số lần thao tác bền vững tốn chi phí, nhưng thêm tradeoff về **latency, throughput và chính sách acknowledgment**. Không được nhầm “group commit” với việc lược bỏ bảo đảm durability.
+This amortizes expensive durable writes while introducing trade-offs in **latency, throughput, and ACK timing**. Do not confuse group commit with turning durability off.
 
-## 6. Mô phỏng một lịch crash và phục hồi
+## 6. Simulating a Crash and Recovery Schedule
 
-Xét trạng thái ban đầu:
+Initial state:
 
 \[
-counter=10.
+\text{counter} = 10.
 \]
 
-Transaction T1 tăng 2, T2 tăng 5. Ta giả định một engine dùng cơ chế REDO/UNDO phù hợp.
+`T1` adds 2; `T2` adds 5. Assume an engine with REDO/UNDO recovery.
 
-### 6.1. Lịch minh họa
+### 6.1. Illustrative Timeline
 
-| LSN | Sự kiện | Trạng thái logic liên quan |
+| LSN | Event | Related Logical State |
 | ---: | --- | --- |
-| 100 | Base state/checkpoint | `counter=10` |
-| 101 | `BEGIN T1` | T1 active |
-| 102 | `UPDATE T1: 10→12` | T1 có thay đổi |
-| 103 | `COMMIT T1` | T1 committed |
-| 104 | `BEGIN T2` | T2 active |
-| 105 | `UPDATE T2: 12→17` | T2 chưa commit |
-| — | **CRASH** | Phần trạng thái trong RAM mất |
+| 100 | Base state / checkpoint | `counter=10` |
+| 101 | `BEGIN T1` | `T1` active |
+| 102 | `UPDATE T1: 10->12` | `T1` modified counter |
+| 103 | `COMMIT T1` | `T1` committed |
+| 104 | `BEGIN T2` | `T2` active |
+| 105 | `UPDATE T2: 12->17` | `T2` uncommitted |
+| -- | **CRASH** | Volatile RAM state lost |
 
-Sau phục hồi đúng theo giả thiết:
+After valid recovery:
 
 \[
-counter_{\text{recovered}}=12.
+\text{counter}_{\text{recovered}} = 12.
 \]
 
-T1 được giữ; T2 chưa commit nên không được xuất hiện như một transaction hoàn tất. Engine cụ thể có thể **redo/undo** các record theo thuật toán và vị trí trang dữ liệu thực tế, không nhất thiết “chạy lại tất cả các dòng SQL”.
+`T1` persists; `T2` never committed, so its effect must not remain. Real engines execute record-level redo/undo against physical pages rather than "re-running SQL strings."
 
-### 6.2. Nếu T2 COMMIT trước crash
+### 6.2. If `T2` Committed Before Crash
 
-Thêm record:
+Suppose the log also captured:
 
 ~~~text
 LSN 106: COMMIT T2
 ~~~
 
-nếu record commit và các điều kiện durability được đáp ứng **trước crash**, trạng thái mong muốn:
+and durability requirements were met **before crashing**, then recovery yields:
 
 \[
-counter_{\text{recovered}}=17.
+\text{counter}_{\text{recovered}} = 17.
 \]
 
-### 6.3. Không đoán chỉ từ data page vật lý
+### 6.3. Never Guess Commit Status from Raw Data Pages Alone
 
-Ngay trước crash, data page trên đĩa có thể:
+Right before crashing, the on-disk data page could hold:
 
-- Vẫn là 10.
-- Đã phản ánh T1 = 12.
-- Trong một engine hỗ trợ cập nhật trang chưa commit, có thể chứa giá trị cần undo.
+- Still `10`.
+- Already `12` from `T1`.
+- Even `17` requiring undo in steal-policy engines.
 
-Không thể chỉ nhìn byte cuối trên data file mà suy ra **transaction nào committed**; log và metadata phục hồi quyết định trạng thái hợp lệ.
+Raw bytes in data files cannot determine **which transactions committed**; recovery logs and metadata decide authoritative state.
 
-### 6.4. Bất biến của ứng dụng
+### 6.4. Application Invariants
 
-Nếu hai transaction cập nhật điểm học viên và tổng tiến độ theo một hợp đồng, hệ phục hồi không được để **bài hoàn thành đã commit nhưng bộ đếm liên quan bị rollback riêng** khi chúng cùng một transaction được bảo vệ đúng.
+If one transaction updates both a learner's score and progress total, recovery must never **keep the score commit while discarding the counter update** inside a protected transaction.
 
-Khả năng crash đúng chỉ là **một phần của tính đúng**; thuật toán cập nhật và các constraint vẫn phải chính xác.
+Crash recovery covers **atomicity/durability**; your SQL logic and constraints still must stay sound.
 
-## 7. Recovery algorithm: phân tích, redo và undo
+## 7. Recovery Algorithms: Analysis, Redo, and Undo
 
-Nhiều hệ quản trị có những bước khôi phục dữ liệu và transaction sau crash. Một khung giáo khoa nổi tiếng là **ARIES**, với các ý tưởng analysis, redo và undo, nhưng không được coi đó là thuật toán được mọi DBMS sử dụng nguyên xi.
+Many recovery engines follow three logical phases. A classic textbook architecture is **ARIES** (analysis, redo, undo), though not every DBMS implements ARIES verbatim.
 
-### 7.1. Analysis: xác định điểm khởi đầu
+### 7.1. Analysis: Finding the Starting Point
 
-Hệ phục hồi cần biết:
+Recovery determines:
 
-- Có những transaction nào đang hoạt động khi crash?
-- Những trang dữ liệu nào có thể chưa được flush?
-- Có checkpoint hợp lệ nào gần nhất?
-- Đoạn log nào cần xem để xác định trạng thái?
+- Which transactions were active at crash time?
+- Which pages might have been dirty?
+- Where is the newest valid checkpoint?
+- Which log slice must be scanned?
 
-Tùy thiết kế, metadata như **transaction table, dirty page table, checkpoint records** hỗ trợ trả lời.
+Engines track structures like **transaction tables, dirty page tables, and checkpoint records**.
 
-### 7.2. Redo: tái tạo lịch sử cần thiết
+### 7.2. Redo: Replaying History
 
-Trong mô hình **redo history**, hệ thống phát lại thay đổi cần thiết để dữ liệu đạt một trạng thái nhất quán với log. Nó có thể cần **redo cả một số cập nhật chưa commit** trong giai đoạn xử lý trước khi thực hiện undo, theo thuật toán.
+In **repeating-history redo**, recovery replays logged changes to bring pages up to crash-time state—potentially reapplying even uncommitted updates temporarily before the undo pass removes them.
 
-Điều này không có nghĩa bên ngoài được phép thấy transaction chưa commit như kết quả cuối cùng. Các giai đoạn nội bộ phục vụ bảo toàn atomicity.
+External clients never observe uncommitted intermediates during recovery; internal phases collaborate strictly to uphold atomicity.
 
-### 7.3. Undo: loại ảnh hưởng transaction dở dang
+### 7.3. Undo: Rolling Back Unfinished Transactions
 
-Những transaction không có bằng chứng commit hợp lệ có thể cần **rollback/undo** trong engine áp dụng kiểu phục hồi này. Log có thể chứa thông tin đủ để đảo thao tác, ví dụ before-image hoặc **compensation log record** theo thiết kế.
+Transactions lacking commit records are **rolled back/undone** using stored before-images or **compensation log records** per engine design.
 
-### 7.4. Lý do redo phải cân nhắc idempotency
+### 7.4. Why Redo Must Be Idempotent
 
-Recovery có thể bị gián đoạn lần nữa:
+Recovery itself can crash mid-way:
 
 ~~~text
 Crash #1
     |
     v
-Recovery: redo một phần
+Recovery: partial redo
     |
     X Crash #2
     |
     v
-Recovery chạy lại
+Recovery runs again
 ~~~
 
-Hệ phải tránh áp dụng cùng thay đổi **hai lần sai**. Metadata như LSN và quy tắc kiểm tra trang có thể giúp engine biết cập nhật nào đã được phản ánh, thay vì mỗi lần khởi động lại tăng bộ đếm thêm một.
+Re-running recovery must never **apply the same update twice erroneously**. Tracking page LSNs lets recovery skip log records already reflected on a page instead of re-incrementing a counter on every reboot.
 
-### 7.5. Phân biệt redo vật lý và gọi lại nghiệp vụ
+### 7.5. Physical Redo vs. Re-Running Business Handlers
 
-**Redo log** là cơ chế bên trong storage engine. Nó không nhất thiết chạy lại code Python/HTTP handler, không tự gửi lại email. Nếu người dùng gửi cùng HTTP POST vì client timeout, đó là **một nguồn lặp khác** và phải xử lý ở tầng ứng dụng.
+**Redo logs** operate inside the storage engine; they do not re-invoke Python functions, HTTP handlers, or email senders. Duplicate HTTP POSTs after client timeouts are a **separate repetition path** requiring application idempotency.
 
-### 7.6. Không có câu trả lời chung cho mọi DBMS
+### 7.6. No Single Algorithm Fits Every DBMS
 
-Một engine có thể lưu các phiên bản bất biến và thay đổi con trỏ gốc; engine khác dùng update-in-place cùng WAL. Vì vậy khi phục hồi DB thực phải dùng **thủ tục chuẩn của DBMS đang triển khai**, không tự áp dụng một thuật toán đọc file WAL từ ví dụ giáo khoa.
+Engines using immutable B-trees / shadow paging behave differently from update-in-place WAL engines. Production recovery must always follow **vendor-documented DBMS recovery tools**, never textbook scripts poked directly at internal log files.
 
-## 8. Checkpoint: giới hạn công việc khôi phục
+## 8. Checkpoints: Bounding Recovery Work
 
-Nếu transaction log tăng liên tục, recovery không thể luôn quét mọi record kể từ ngày đầu hệ thống chạy. **Checkpoint** tạo một mốc giúp thu hẹp phần log và metadata cần đọc.
+If logs grow indefinitely, recovery cannot rescan every record since day one. **Checkpoints** establish milestones bounding how much log history startup recovery must inspect.
 
-### 8.1. Một điểm mốc đơn giản
+### 8.1. A Simple Milestone
 
 ~~~text
 LSN  100 ... 200 ... 300 ... 400 ... 500
               ^                 ^
-         checkpoint C       crash
+         checkpoint C         crash
 ~~~
 
-Hệ thống có thể bắt đầu analysis/recovery gần checkpoint thay vì phải quét từ LSN 100, **nếu thuật toán và metadata cho phép**.
+Recovery can start near checkpoint `C` instead of LSN `100`, **where engine metadata permits**.
 
-### 8.2. Checkpoint không đồng nghĩa toàn bộ transaction đã kết thúc
+### 8.2. Checkpointing Does Not Mean All Transactions Stopped
 
-Ở một hệ có checkpoint mờ (*fuzzy checkpoint*), tại mốc checkpoint có thể:
+With **fuzzy checkpoints**, at checkpoint time:
 
-- Một số transaction vẫn đang chạy.
-- Một số data page còn dirty trong buffer.
-- Một số record log trước checkpoint vẫn cần thiết.
+- Active transactions may still be running.
+- Some pages may remain dirty in buffers.
+- Older log records prior to the checkpoint LSN may still be required.
 
-Checkpoint có thể ghi **bảng transaction đang hoạt động** và trạng thái các trang liên quan, nên không được xóa mọi log phía trước checkpoint chỉ dựa vào một số LSN duy nhất.
+Checkpoints record **active transaction tables** and dirty page state, so never blindly prune everything older than a checkpoint LSN.
 
-### 8.3. Checkpoint không nhất thiết là snapshot
+### 8.3. Checkpoints Are Not Snapshots
 
-Hai khái niệm thường bị lẫn:
+Two distinct concepts:
 
-- **Checkpoint DBMS:** phục vụ tối ưu quản lý dirty pages và recovery metadata.
-- **Database snapshot:** đại diện trạng thái database tại một mốc dùng cho truy vấn/clone/backup tùy API.
+- **DBMS checkpoint:** internal optimization bounding dirty pages and recovery logs.
+- **Database snapshot:** queryable/cloneable/backup point-in-time representation per API.
 
-Một checkpoint không tự tạo một bản backup độc lập. Ngược lại, một snapshot storage chưa chắc chứa **checkpoint metadata** cần thiết để phục hồi application ở trạng thái nhất quán.
+Checkpoints do not produce standalone backups; storage snapshots alone may lack **application coordination** needed for consistent recovery.
 
-### 8.4. Tradeoff tần suất checkpoint
+### 8.4. Checkpoint Frequency Trade-Offs
 
-Checkpoint quá thưa có thể làm recovery xử lý nhiều log. Checkpoint quá thường xuyên có thể tăng:
+Infrequent checkpoints lengthen crash recovery. Overly aggressive checkpoints raise:
 
-- I/O flush.
-- Contention.
-- Độ trễ của workload.
-- Tải storage.
+- Disk flush I/O.
+- Lock/latch contention.
+- Workload tail latency.
+- Storage wear and bandwidth usage.
 
-Cần cân bằng **chi phí runtime, dung lượng log và thời gian recovery mong muốn**, dựa trên hệ quản trị và workload thực.
+Balance **runtime overhead, log retention size, and target recovery time** against your real workload.
 
-### 8.5. Log truncation cần xét các phụ thuộc
+### 8.5. Log Truncation Must Honor All Dependents
 
-DBMS có thể cần giữ log cũ cho:
+DBMSs may pin older logs for:
 
-- Recovery từ checkpoint.
-- Transaction lâu chưa xong.
-- Replication slot/consumer.
-- Change-data-capture.
-- Backup hoặc PITR.
+- Recovery from the last checkpoint.
+- Long-running active transactions.
+- Replication slots/consumers.
+- Change-data-capture streams.
+- Backups and PITR archives.
 
-Xóa log thủ công vì “đã có checkpoint” có thể phá cả **replication và đường phục hồi**.
+Manually deleting logs simply because "a checkpoint ran" can destroy **replication and PITR chains**.
 
-### 8.6. Checkpoint trong xử lý luồng
+### 8.6. Checkpoints in Stream Processing
 
-Các hệ stream processing cũng có thuật ngữ checkpoint để chụp **state và vị trí input** cho việc chạy lại. Nó liên quan nhưng không đồng nghĩa checkpoint của storage engine. Nếu checkpoint chỉ lưu state mà không lưu offset hoặc ranh giới output thích hợp, replay sau crash vẫn có thể **mất hoặc xử lý trùng event**.
+Stream engines also use "checkpoint" for **operator state plus input offsets**. While related, storage checkpoints differ; persisting state without aligned offsets/output boundaries still risks **dropped or duplicated events** on replay.
 
-## 9. Log archiving và chuỗi phụ thuộc phục hồi
+## 9. Log Archiving and Recovery Dependency Chains
 
-DBMS thường tái sử dụng hoặc xóa những đoạn log không còn cần cho **crash recovery tại chỗ**. Nếu muốn phục hồi **về một mốc trong quá khứ** hoặc dựng lại ở máy mới, cần chính sách **lưu trữ log ngoài vòng đời log hoạt động**.
+DBMSs recycle active log files once local crash recovery no longer needs them. Rewinding **far into the past** or rebuilding on a fresh host requires **archiving log segments beyond active rotation**.
 
-### 9.1. Active log và archived log
+### 9.1. Active Logs vs. Archived Logs
 
 ~~~text
 Active WAL / transaction log
        |
-       | lưu trữ các đoạn hoàn tất/được phép archive
+       | archive completed / eligible segments
        v
 Archived WAL / log segments
        |
-       +-- kết hợp base backup
-             để phục hồi theo timeline/position
+       +-- combine with base backup
+             to restore along timeline/position
 ~~~
 
-Điều quan trọng là archive phải **đủ liên tục**, có thể truy cập và có đúng metadata cần thiết.
+Archives must remain **contiguous**, accessible, and paired with integrity metadata.
 
-### 9.2. “Có đủ file log” vẫn cần tính đúng chuỗi
+### 9.2. Having Many Log Files Still Requires Contiguity
 
-Ví dụ:
+Example:
 
 ~~~text
-Base backup ở LSN 100
+Base backup at LSN 100
 Archived segments: 101-200, 201-300, 401-500
 ~~~
 
-Đoạn **301–400 bị thiếu**. Không thể tự tuyên bố khôi phục từ base tới LSN 450 bằng replay tuần tự nếu cơ chế cần một chuỗi không đứt và không có nguồn bù hợp lệ.
+Segment **301–400 is missing**. You cannot validly replay sequentially from base to LSN 450 across a broken chain without another authoritative source.
 
-### 9.3. Timeline và đổi vai trò leader
+### 9.3. Timelines and Leader Changes
 
-Sau failover hoặc point-in-time recovery, một số DBMS có **timeline/branch** của lịch sử WAL. Hai đoạn có tên/vị trí gần nhau không nhất thiết thuộc cùng một chuỗi hợp lệ.
+After failovers or PITR restores, DBMSs often branch into new **timelines** of WAL history. Segments with similar names from different timelines do not form a valid contiguous sequence.
 
-Một kế hoạch phục hồi phải giữ **thông tin lineage/timeline**, không chỉ lưu file theo ngày rồi nối tùy ý.
+Recovery plans must preserve **lineage/timeline metadata**, not dump files by date and concatenate arbitrarily.
 
-### 9.4. Retention log phụ thuộc RPO và khoảng PITR
+### 9.4. Log Retention Depends on RPO and PITR Window
 
-Nếu cần khôi phục tới bất kỳ thời điểm nào trong 7 ngày trước, cần giữ **base backup thích hợp và các log cần thiết trong khoảng đó** theo đặc tính DBMS.
+Supporting PITR to any second over the past 7 days requires keeping **compatible base backups plus all archived logs spanning that window**.
 
-Không thể chỉ “giữ 7 ngày log” mà không có **base snapshot/backup tương ứng** và metadata chain; cũng không thể chỉ giữ full backup 7 ngày trước rồi mong khôi phục mọi transaction tới phút hiện tại mà không có log phù hợp.
+"Keeping 7 days of logs" without a **preceding base backup** and chain metadata fails; likewise, a 7-day-old full backup without archived logs cannot recover recent commits.
 
-### 9.5. Theo dõi archiver
+### 9.5. Monitoring the Archiver
 
-Các dấu hiệu cần giám sát:
+Watch:
 
-- Archive gần nhất hoàn tất khi nào.
-- Có segment chờ hoặc lỗi upload.
-- Có gap/corrupt segment.
-- Dung lượng active WAL tăng bất thường.
-- Retention có đang loại nhầm log cần cho backup/replica.
-- Restore test đã thực sự đọc các segment đó chưa.
+- Timestamp of last successfully archived segment.
+- Queued segments or upload failures.
+- Missing gaps or corrupt segments.
+- Abnormal active WAL directory growth.
+- Whether retention prematurely deletes logs needed by backups/replicas.
+- Whether restore drills actually consume those archived segments.
 
-Một lịch backup chạy “thành công” nhưng **log archiving bị ngắt 2 ngày** có thể khiến mục tiêu PITR thất bại.
+A nightly backup saying "success" while **log archiving broke 2 days ago** silently breaks PITR.
 
-## 10. OS buffer, flush, sync và atomic file replacement
+## 10. OS Buffers, `flush`, `sync`, and Atomic File Replacement
 
-Hiểu giao diện lưu trữ của hệ điều hành giúp tránh suy luận quá đơn giản về độ bền. Đây là **nguyên tắc**, không phải công thức thay thế kiểm chứng storage trên mọi nền tảng.
+Understanding OS storage interfaces prevents naive durability claims. These are **principles**, not substitutes for testing storage hardware on target platforms.
 
-### 10.1. `write` và page cache
+### 10.1. `write` and the Page Cache
 
-Một chương trình viết:
+Writing in Python:
 
 ~~~python
 with open("progress.txt", "w", encoding="utf-8") as f:
     f.write("L42=complete\n")
 ~~~
 
-Thao tác thường đi qua buffer của thư viện/runtime và OS. Đóng file thường flush buffer ở tầng thư viện, nhưng **không phải bảo đảm tuyệt đối chống mất điện** cho mọi dữ liệu/metadata mới.
+moves bytes through runtime buffers into OS caches. Closing the file flushes user-space buffers to the OS, **not guaranteeing survival across power loss** for data or new directory metadata.
 
-### 10.2. `flush` và `fsync` không giống nhau
+### 10.2. `flush` and `fsync` Are Different
 
-Trong Python:
+In Python:
 
 ~~~python
 import os
 
 with open("progress.txt", "w", encoding="utf-8") as f:
     f.write("L42=complete\n")
-    f.flush()                  # Đẩy buffer Python sang OS.
-    os.fsync(f.fileno())        # Yêu cầu OS đồng bộ theo hợp đồng.
+    f.flush()                  # Push Python buffer to OS.
+    os.fsync(f.fileno())       # Request OS sync per contract.
 ~~~
 
-`flush` giải quyết buffer của đối tượng file. `os.fsync` yêu cầu OS đồng bộ dữ liệu theo API hệ điều hành; hiệu quả thực tế còn phụ thuộc filesystem, thiết bị, driver và chế độ ghi.
+`flush` empties Python's file object buffer. `os.fsync` requests the OS to flush file data/metadata to storage per OS contract; true durability still depends on filesystem, drivers, devices, and write-cache settings.
 
-Đoạn trên **không chứng minh** đã tạo được một transaction giữa nhiều file hoặc nhiều bảng DB.
+This **does not create a multi-file or multi-table transaction**.
 
-### 10.3. Cập nhật file trực tiếp có thể để lại file nửa chừng
+### 10.3. Overwriting In-Place Can Leave Partial Files
 
-Nếu mở file cũ với chế độ `"w"`, nội dung có thể bị truncate trước khi toàn bộ dữ liệu mới được ghi. Process crash giữa chừng có thể để lại tệp **rỗng hoặc chỉ một phần**.
+Opening an existing file with `"w"` truncates it before writing new bytes. Crashing mid-write can leave an **empty or torn file**.
 
-### 10.4. Ghi file tạm rồi đổi tên
+### 10.4. Write Temporary File Then Replace
 
-Một mẫu thường dùng là:
+A standard pattern:
 
 ~~~text
-write new content -> temporary file trong cùng filesystem
+write new content -> temporary file on same filesystem
 flush/sync temporary file
-atomic replace/rename theo bảo đảm của filesystem
-sync directory metadata nếu nền tảng yêu cầu và hỗ trợ
+atomic replace/rename per filesystem guarantee
+sync directory metadata if platform requires and supports
 ~~~
 
-Mục tiêu là người đọc thấy **bản cũ hoặc bản mới**, tránh thấy file đang được ghi dở trong những điều kiện hỗ trợ. Tuy nhiên, **atomic visibility của rename** và **durability sau mất điện** là hai thuộc tính khác nhau.
+Readers observe **either old content or new content**, never half-written bytes on supporting filesystems. Still, **atomic visibility of rename** and **durability across power loss** are distinct properties.
 
-### 10.5. Ví dụ Python giới hạn cho tệp đơn
+### 10.5. Limited Single-File Python Example
 
 ~~~python
 import os
@@ -623,7 +623,7 @@ from pathlib import Path
 
 
 def atomic_replace_text(path: Path, text: str) -> None:
-    """Minh họa cập nhật một file; không phải DB transaction."""
+    """Illustrates replacing one file; not a DB transaction."""
     parent = path.parent
     parent.mkdir(parents=True, exist_ok=True)
 
@@ -652,119 +652,119 @@ def atomic_replace_text(path: Path, text: str) -> None:
                 pass
 ~~~
 
-Đoạn mã dùng `os.replace` cho một file trên cùng filesystem. **Chưa thực hiện directory fsync**, nên không được coi là mẫu bảo đảm độ bền mạnh nhất cho mọi filesystem sau power loss. Quy tắc sync metadata thư mục và thao tác thay thế khác nhau theo hệ điều hành. Trên filesystem/network share đặc thù, cần kiểm tra bảo đảm của API.
+This uses `os.replace` on a single file within the same filesystem. **It does not perform directory `fsync`**, so it is not the strongest power-loss-safe template across all filesystems. Directory metadata sync rules and replacement guarantees differ across operating systems and network shares; verify platform guarantees explicitly.
 
-### 10.6. Atomic replacement không phải snapshot nhiều file
+### 10.6. Atomic Replacement Is Not a Multi-File Snapshot
 
-Nếu trạng thái gồm `users.json` và `scores.json`, thay mỗi file lần lượt vẫn có **khoảng thời gian một file mới, một file cũ**. Muốn atomicity của cả hai, cần giao thức manifest/version, transaction của hệ lưu trữ hoặc thiết kế tương ứng.
+Replacing `users.json` and then `scores.json` still leaves a **window with one new file and one old file**. Multi-file atomicity needs manifests, versions, or storage-level transactions.
 
-### 10.7. Crash consistency và kiểm thử
+### 10.7. Crash Consistency Must Be Tested
 
-Để biết một quy trình chịu được crash, cần kiểm tra:
+Validate behaviors across:
 
-- Ghi dở giữa record.
-- Crash giữa sync data và rename.
-- Crash sau rename nhưng trước sync metadata.
-- Thiết bị báo lỗi I/O.
-- Hệ thống khởi động lại nhiều lần trong recovery.
+- Torn writes mid-record.
+- Crash between data sync and rename.
+- Crash after rename before directory sync.
+- Storage I/O errors.
+- Repeated crashes during recovery restarts.
 
-Không thể chỉ đọc mã và cho rằng “có `fsync` một chỗ thì mọi trường hợp đều an toàn”.
+Never inspect code once and assume "there's an `fsync`, so every edge case works."
 
-## 11. Snapshot: “ảnh trạng thái” có nhiều kiểu
+## 11. Snapshots: Multiple Consistency Meanings
 
-**Snapshot** là cơ chế trình bày dữ liệu như tại một mốc nhất định theo những bảo đảm cụ thể của hệ thống. Thuật ngữ này có thể được dùng cho:
+A **snapshot** exposes data as of a point in time under system-specific guarantees. It applies to:
 
-- Volume/block snapshot.
-- Filesystem snapshot.
-- Database snapshot/consistent read.
-- VM snapshot.
-- Snapshot của ứng dụng, index hoặc stream processor.
+- Volume/block snapshots.
+- Filesystem snapshots.
+- Database snapshots / consistent reads.
+- VM snapshots.
+- Application, search-index, or stream-processor snapshots.
 
-### 11.1. Snapshot không tự mang một nghĩa nhất quán duy nhất
+### 11.1. Snapshots Carry Different Consistency Guarantees
 
-Ta phân biệt:
+Distinguish:
 
-- **Crash-consistent snapshot:** tương tự trạng thái storage **ngay tại thời điểm máy dừng đột ngột**, trong phạm vi bảo đảm của snapshot. Ứng dụng/DB có thể cần recovery từ WAL.
-- **Application-consistent snapshot:** đã có bước phối hợp ứng dụng (ví dụ quiesce/flush/freeze ở ranh giới thích hợp) nhằm bảo đảm tập dữ liệu phù hợp để khôi phục theo hợp đồng.
-- **Transactionally consistent snapshot:** trong phạm vi DBMS, biểu diễn một trạng thái dữ liệu theo quy tắc transaction/MVCC được bảo đảm.
+- **Crash-consistent snapshot:** equivalent to storage state **at the instant of sudden power cut** within snapshot guarantees. Databases may still need WAL crash recovery on startup.
+- **Application-consistent snapshot:** coordinated with applications/DBs (e.g., quiesce/flush/freeze at clean boundaries) so datasets recover cleanly per contract.
+- **Transactionally consistent snapshot:** inside a DBMS, captures committed state under guaranteed transaction/MVCC rules.
 
-Các khái niệm có thể chồng lấn; **không được khẳng định mọi volume snapshot tự động application-consistent**.
+Concepts can overlap; **never assume raw volume snapshots are automatically application-consistent**.
 
-### 11.2. Snapshot DB khác snapshot raw disk
+### 11.2. DB Snapshots vs. Raw Disk Snapshots
 
-Một DB có thể cung cấp **consistent snapshot** cho truy vấn hoặc backup mà vẫn tiếp tục nhận writes. Trong khi đó snapshot volume tại tầng storage có thể chỉ đóng băng **block device** mà không biết DB đang giữa transaction.
+A DB can serve a **consistent snapshot** for queries or backups while staying online for writes. A storage volume snapshot freezes **block devices** below, unaware of multi-page in-flight DB transactions unless coordinated.
 
-DBMS có thể hỗ trợ các thủ tục backup kết hợp snapshot storage, nhưng **phải dùng đúng giao thức phối hợp** của DBMS.
+DBMSs often support storage-snapshot backup hooks; always follow the **official coordination protocol**.
 
-### 11.3. Một ví dụ hai tệp không nhất quán
+### 11.3. Two-File Skewed Snapshot Example
 
-Ứng dụng lưu:
+Suppose an app stores:
 
 ~~~text
 orders.json         contains order #42
 payments.json       contains payment for order #42
 ~~~
 
-Nếu snapshot tệp thứ nhất ở \(t_1\) và tệp thứ hai ở \(t_2\), trong khoảng đó có transaction ứng dụng, kết quả backup có thể chứa **order không payment** hoặc ngược lại. Từng file hoàn chỉnh không bảo đảm **snapshot toàn ứng dụng** có ý nghĩa.
+Snapshotting the first file at \(t_1\) and the second at \(t_2\) while writes proceed can yield a backup holding **an order without its payment**, or vice versa. Each file being individually intact does not guarantee a **consistent multi-file snapshot**.
 
-### 11.4. Nhất quán nhiều volume
+### 11.4. Cross-Volume Consistency
 
-Nếu database data files ở volume A, WAL ở volume B, snapshot A và B **không được phối hợp cùng một mốc** có thể gây trạng thái không khôi phục được. Phải dùng **consistency group/snapshot orchestration** hoặc quy trình backup do DBMS hỗ trợ.
+If DB data files sit on volume A and WAL sits on volume B, snapshotting A and B at **unaligned times** can yield an unrecoverable backup. Use **consistency groups / coordinated snapshot hooks** or DBMS-native backup tools.
 
-### 11.5. Snapshot là một công cụ, không phải kế hoạch phục hồi
+### 11.5. Snapshots Are Tools, Not Full Recovery Plans
 
-Ngay cả snapshot application-consistent, nếu chỉ nằm trong **cùng storage array**, có thể mất cùng storage khi array bị phá hủy hoặc bị xóa bằng quyền quản trị. Muốn chống lỗi đó, cần **copy/replicate bản được bảo vệ tới miền lỗi khác** và thử restore.
+Even an application-consistent snapshot stored inside the **same storage array** perishes if the array dies or an admin deletes it. Disaster recovery still demands **copying protected backups to an independent failure domain** and restore-testing them.
 
-## 12. Copy-on-write, redirect-on-write và chi phí snapshot
+## 12. Copy-on-Write, Redirect-on-Write, and Snapshot Costs
 
-Snapshot thường nhanh vì không cần copy ngay mọi block tại thời điểm tạo. Một số hệ dùng **copy-on-write (CoW)** hoặc **redirect-on-write**.
+Snapshots create quickly because they skip copying every block upfront, often via **copy-on-write (CoW)** or **redirect-on-write**.
 
-### 12.1. Copy-on-write ở mức ý tưởng
+### 12.1. Conceptual Copy-on-Write
 
 ~~~text
-Trước snapshot:
-  Volume current -> Block A, B, C
+Before snapshot:
+  Live volume -> Blocks A, B, C
 
-Tạo snapshot S:
-  S -> A, B, C  (tham chiếu logic tới phiên bản cũ)
+Create snapshot S:
+  S -> A, B, C  (logical references to original blocks)
 
-Ghi block B mới:
-  Volume current -> A, B_new, C
-  Snapshot S      -> A, B_old, C
+Write new block B:
+  Live volume -> A, B_new, C
+  Snapshot S  -> A, B_old, C
 ~~~
 
-Hệ thống giữ **phiên bản cũ** cho snapshot trong khi dữ liệu đang hoạt động thấy phiên bản mới. Triển khai thật có thể lưu block/metadata khác sơ đồ này.
+The system preserves **old blocks** for `S` while live traffic sees modified blocks. Real implementations organize blocks and metadata differently.
 
-### 12.2. Thời gian tạo snapshot
+### 12.2. Snapshot Creation Time
 
-Một snapshot metadata-based có thể tạo **rất nhanh**, nhưng điều đó không có nghĩa:
+Creating a metadata snapshot in milliseconds does not mean:
 
-- Dữ liệu đã được copy tới thiết bị độc lập.
-- Chi phí lưu trữ bằng không.
-- Mọi kiểu thay đổi block đều miễn phí.
-- Restore sẽ nhanh như tạo snapshot.
+- Bytes were transferred to an independent device.
+- Storage overhead is zero.
+- Heavy write churn remains free.
+- Restoring will finish as fast as creating the snapshot.
 
-### 12.3. Dung lượng snapshot tăng theo thay đổi
+### 12.3. Snapshot Size Grows with Churn
 
-Nếu nhiều block gốc được cập nhật, hệ thống có thể phải giữ các phiên bản cũ. Dung lượng dùng có thể tăng theo **khối lượng thay đổi, cách chia block và thời gian giữ**.
+As live blocks mutate, old versions must be retained. Space consumption grows with **write churn, block granularity, and retention duration**.
 
-Nếu storage đầy do snapshot tăng, ứng dụng hoạt động có thể chịu ảnh hưởng nghiêm trọng. Cần theo dõi **snapshot usage** và policy retention.
+Running out of array space from lingering snapshots can halt production writes. Monitor **snapshot growth** and enforce retention limits.
 
-### 12.4. Chuỗi snapshot và phụ thuộc
+### 12.4. Snapshot Chains and Dependencies
 
-Một số nền tảng tạo snapshot theo kiểu phụ thuộc phiên bản/parent. Xóa một snapshot có thể cần hợp nhất dữ liệu, và việc phục hồi phụ thuộc **metadata graph** chứ không chỉ một filename.
+Parent-child snapshot chains may require merging blocks on deletion, and restores traverse a **dependency metadata graph** rather than reading one isolated file.
 
-Không tự xóa những block/tệp backend vì nghĩ snapshot “chỉ là alias”.
+Never delete underlying snapshot files manually assuming snapshots are "just aliases."
 
-### 12.5. Snapshot và mục tiêu thời gian
+### 12.5. Snapshots vs. Time-to-Restore
 
-Snapshot có thể hỗ trợ rollback rất nhanh trong cùng hệ thống; nhưng khi **toàn bộ volume mất**, tốc độ restore phụ thuộc bản copy ở nơi khác, băng thông, kích thước và cơ chế tái dựng. **Snapshot creation time không phải RTO.**
+Local snapshots accelerate rollbacks inside the same array; when the **entire array fails**, restore speed depends on off-array copies, network throughput, size, and log replay. **Snapshot creation time is not RTO.**
 
-## 13. Snapshot nhất quán ở ranh giới ứng dụng
+## 13. Application-Boundary Consistent Snapshots
 
-Để snapshot có thể phục hồi cả một ứng dụng, phải xác định **trạng thái nào được bao phủ và mốc nào các thành phần cùng hiểu**.
+Restoring a whole application requires defining **which data stores are covered and what milestone ties them together**.
 
-### 13.1. Một ứng dụng có nhiều loại lưu trữ
+### 13.1. Applications Span Diverse Storage Systems
 
 ~~~text
 Learning platform
@@ -777,183 +777,183 @@ Learning platform
   |
   +-- Search index: search projection
   |
-  +-- Cache: session or derived state
+  +-- Cache: sessions or derived state
 ~~~
 
-Một snapshot của DB **không tự sao lưu object storage**, không đóng băng queue và không xác định trạng thái cache.
+A DB snapshot **does not back up object storage**, freeze queues, or capture cache contents.
 
-### 13.2. Thứ nào là nguồn có thẩm quyền?
+### 13.2. Authoritative Sources vs. Rebuildable Projections
 
-Phân loại:
+Classify components:
 
-| Thành phần | Có thể tái tạo? | Cần xét khi backup |
+| Component | Rebuildable? | Backup Consideration |
 | --- | --- | --- |
-| Điểm số đã commit trong DB | Thường không tự suy lại từ chỗ khác | Backup/PITR bắt buộc theo mục tiêu |
-| Tệp bài nộp gốc | Thường là tài sản đầu vào | Backup/versioning/kiểm tra hash |
-| Search index từ DB | Có thể rebuild nếu nguồn còn đủ | Thời gian rebuild ảnh hưởng RTO |
-| Cache kết quả từ DB | Thường có thể tạo lại | Cần chính sách cache invalidation |
-| Queue chứa job chưa hoàn tất | Phụ thuộc thiết kế bền vững và replay | Recovery/ack/outbox/dedupe |
-| Application configuration/secrets | Không luôn có thể suy lại | Backup cấu hình, lưu secrets an toàn |
+| Committed scores in DB | Usually non-derivable | Mandatory backup/PITR per targets |
+| Original submission files | Primary user input assets | Backups, versioning, checksum checks |
+| Search index built from DB | Rebuildable if DB intact | Rebuild time impacts RTO |
+| Query cache from DB | Usually rebuildable | Requires invalidation/warm-up plan |
+| Pending queue jobs | Depends on durable design & replay | Outbox, recovery, ACKs, deduplication |
+| App config and secrets | Not always derivable | Encrypted config backups & key recovery |
 
-### 13.3. Quiesce
+### 13.3. Quiescing
 
-**Quiesce** nghĩa là đưa hệ thống tới trạng thái mà snapshot có thể được tạo đúng:
+**Quiescing** brings a system to a clean boundary for snapshotting:
 
-- Tạm dừng một nhóm writes theo quy tắc.
-- Đợi transaction đang chạy tới mốc phù hợp.
-- Flush dữ liệu/log yêu cầu.
-- Đánh dấu snapshot boundary.
-- Cho phép xử lý tiếp sau snapshot.
+- Pause targeted writes per rules.
+- Let active transactions reach clean boundaries.
+- Flush required buffers and logs.
+- Capture the snapshot boundary.
+- Resume normal traffic.
 
-Không nhất thiết phải dừng toàn bộ ứng dụng nếu DBMS/storage hỗ trợ consistent online backup. Điều quan trọng là **quy trình chính thức**, không “dừng server rồi copy đại một thư mục”.
+Full downtime is unnecessary when DBMSs support online consistent backups. What matters is following a **formal protocol**, not "stopping services briefly and copying random folders."
 
-### 13.4. Quản lý references giữa DB và object storage
+### 13.4. Keeping References Valid Between DB and Object Storage
 
-Ví dụ DB snapshot chứa row:
+Suppose a DB snapshot contains:
 
 ~~~text
 submission A-317 -> object key submissions/A-317.bin
 ~~~
 
-Nếu object bị xóa sau snapshot nhưng không có versioned backup, restore DB sẽ chỉ tạo lại **tham chiếu tới một object đã mất**.
+If the object was later overwritten or deleted without object versioning/backups, restoring the DB leaves **dangling references to missing or altered files**.
 
-Cần bảo vệ **cùng tập object/phiên bản** hoặc có giao thức duy trì object cho đến khi mọi snapshot/backup cần nó hết hạn.
+Protect **matching object versions** or retain referenced objects until all dependent backups expire.
 
-### 13.5. Queue và trạng thái commit
+### 13.5. Queues and Commit State
 
-Một job có thể:
+A job flow spans:
 
-1. Được đưa vào queue.
-2. Được worker nhận.
-3. Ghi kết quả vào DB.
-4. Ack queue.
+1. Enqueue job.
+2. Worker picks up job.
+3. Worker commits result to DB.
+4. Worker ACKs queue.
 
-Snapshot DB và queue ở hai mốc khác nhau có thể gây **job trùng hoặc thiếu**. Hệ thống nên có **ID công việc, outbox/inbox hoặc chiến lược khôi phục** để replay an toàn.
+Snapshotting the DB and queue at unaligned times produces **missed or duplicate jobs**. Rely on **durable outboxes, operation IDs, and idempotent workers** for safe replay.
 
-### 13.6. Một snapshot nhất quán không đồng nghĩa ứng dụng sẵn sàng
+### 13.6. A Valid DB Snapshot Does Not Mean Ready for Traffic
 
-Restore có thể cần:
+Post-restore steps often include:
 
-- Recovery WAL.
-- Khởi tạo lại connection pool.
-- Rebuild search index.
-- Quét job PENDING quá hạn.
-- Xác minh object references.
-- Làm mới cache.
+- WAL replay recovery.
+- Connection pool initialization.
+- Search index rebuilding.
+- Re-scanning overdue `PENDING` jobs.
+- Verifying object references.
+- Cache invalidation/warming.
 
-Chỉ khi các bước này hoàn tất theo tiêu chí mới nên báo dịch vụ **READY** cho lưu lượng thật.
+Mark services **READY** for live requests only after all verification checks pass.
 
-## 14. Backup full, incremental và differential
+## 14. Full, Incremental, and Differential Backups
 
-Ba chiến lược thường gặp khác nhau ở **phần dữ liệu được chụp trong mỗi kỳ** và **chuỗi phụ thuộc khi restore**.
+Three classic strategies differ in **how much data each run copies** and **what chain restoring requires**.
 
-### 14.1. Full backup
+### 14.1. Full Backups
 
-**Full backup** tạo một bản gốc đủ để khôi phục tập dữ liệu ở mốc đã chọn theo định dạng và hợp đồng backup.
+A **full backup** captures a complete baseline able to restore its defined scope per contract.
 
 ~~~text
-Chủ nhật: FULL F0
+Sunday: FULL F0
     |
-    +-- có toàn bộ dữ liệu thuộc phạm vi backup tại mốc F0
+    +-- contains entire backup scope as of F0
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Tương đối dễ xác định **điểm gốc phục hồi**.
-- Chuỗi restore ít phụ thuộc vào các bản khác hơn.
+- Clear, self-contained **restore baseline**.
+- Shorter dependency chain.
 
-Đánh đổi:
+Trade-offs:
 
-- Nhiều dữ liệu phải đọc/truyền/lưu.
-- Có thể tạo tải I/O đáng kể.
+- Reads, transfers, and stores the most data.
+- Can generate heavy I/O load.
 
-“Full” luôn phải nêu **phạm vi**: full backup của một database không có nghĩa backup toàn hệ thống bao gồm cả object storage, cấu hình và khóa mã hóa.
+Always define **scope**: a "full DB backup" excludes object storage, configs, and encryption keys unless explicitly included.
 
-### 14.2. Incremental backup
+### 14.2. Incremental Backups
 
-**Incremental backup** lưu thay đổi kể từ **bản backup phù hợp gần nhất** theo định nghĩa của hệ thống.
+An **incremental backup** stores changes since the **most recent prior backup** (full or incremental).
 
 ~~~text
-Ngày 0: F0 full
-Ngày 1: I1 đổi từ F0
-Ngày 2: I2 đổi từ I1
-Ngày 3: I3 đổi từ I2
+Day 0: F0 full
+Day 1: I1 changes since F0
+Day 2: I2 changes since I1
+Day 3: I3 changes since I2
 ~~~
 
-Trong mô hình chuỗi đơn giản, restore đến ngày 3 cần:
+Restoring Day 3 in a simple chain requires:
 
 \[
 F_0 + I_1 + I_2 + I_3.
 \]
 
-Ưu điểm: kỳ backup thường đọc/truyền ít dữ liệu hơn full khi tốc độ thay đổi thấp.
+Advantage: smaller transfers and faster backups when daily churn is low.
 
-Đánh đổi: restore phụ thuộc **nhiều bản**; thiếu/corrupt một mắt xích có thể khiến điểm phục hồi đó không khả dụng.
+Trade-off: restores depend on **every link in the chain**; one missing or corrupted increment breaks later points.
 
-### 14.3. Differential backup
+### 14.3. Differential Backups
 
-**Differential backup** lưu thay đổi kể từ **full backup nền**:
+A **differential backup** stores all changes since the **last full baseline**:
 
 ~~~text
-Ngày 0: F0 full
-Ngày 1: D1 đổi từ F0
-Ngày 2: D2 đổi từ F0
-Ngày 3: D3 đổi từ F0
+Day 0: F0 full
+Day 1: D1 changes since F0
+Day 2: D2 changes since F0
+Day 3: D3 changes since F0
 ~~~
 
-Trong mô hình này, restore tới ngày 3 cần:
+Restoring Day 3 requires:
 
 \[
-F_0+D_3.
+F_0 + D_3.
 \]
 
-Differential các ngày sau có thể lớn dần vì tích lũy thay đổi từ full. Đổi lại, chuỗi restore thường ngắn hơn incremental thuần.
+Differentials grow larger as days pass since `F0`, in exchange for shorter restore chains than pure incrementals.
 
-### 14.4. Bảng so sánh
+### 14.4. Comparison Table
 
-| Tiêu chí | Full | Incremental | Differential |
+| Criterion | Full | Incremental | Differential |
 | --- | --- | --- | --- |
-| Dữ liệu mỗi kỳ | Toàn phạm vi | Phần đổi kể từ backup mốc gần nhất | Phần đổi từ full nền |
-| Tải backup | Thường lớn nhất | Thường nhỏ khi đổi ít | Có thể tăng theo ngày |
-| Restore trong mô hình đơn giản | Một bản full | Full + mọi incremental cần thiết | Full + differential cuối |
-| Rủi ro thiếu mắt xích | Ít chuỗi hơn | Chuỗi dài dễ bị ảnh hưởng | Phụ thuộc full và differential |
-| Mục tiêu phù hợp | Gốc phục hồi rõ | Giảm chi phí mỗi lần copy | Đổi tốc độ restore lấy chi phí copy |
+| Data per run | Whole scope | Changes since previous backup | Changes since base full |
+| Backup load | Typically highest | Typically smallest on low churn | Grows over days |
+| Simple restore dependencies | One full backup | Full + every intermediate increment | Full + latest differential |
+| Chain-break risk | Fewest links | Long chains sensitive to missing links | Depends on full + single diff |
+| Best suited for | Clean baselines | Minimizing copy overhead | Trading backup size for faster restore |
 
-### 14.5. Incremental không chỉ có một định nghĩa hiện thực
+### 14.5. Incremental Has Multiple Modern Implementations
 
-Các nền tảng có thể dùng:
+Modern backup tools use:
 
 - Changed-block tracking.
 - File-level deltas.
-- Synthetic full.
-- Incremental forever.
-- Deduplication/content-addressed chunks.
+- Synthetic fulls.
+- Incremental-forever deduplicated streams.
+- Content-addressed chunk stores.
 
-Những cơ chế ấy có thể **tái dựng một full logic từ các chunk** mà không copy nguyên toàn bộ byte mỗi lần. Bảng trên là **mô hình học tập**, cần đọc định nghĩa cụ thể của công cụ backup đang dùng.
+These can **assemble logical fulls from shared chunks** without shipping full images repeatedly. The table above is a **conceptual model**—check your specific tool's mechanics.
 
-### 14.6. Retention không được cắt gãy chuỗi
+### 14.6. Retention Must Never Break Dependency Chains
 
-Nếu giữ I3 nhưng xóa I1 hoặc I2 trong một backup dạng chuỗi, I3 có thể **không đủ để restore**. Chính sách xóa phải hiểu **dependency graph**, không chỉ xóa file có ngày cũ hơn \(N\) ngày.
+If you retain `I3` yet purge `I1` or `I2` in a dependent chain, `I3` becomes **unrestorable**. Pruning policies must traverse the **dependency graph**, never blindly deleting files older than \(N\) days.
 
-### 14.7. Sao lưu nhiều lần không tự chứng minh khôi phục được
+### 14.7. Repeated Backup Jobs Reporting "Success" Do Not Prove Restorability
 
-Một backup job báo “COMPLETED” chứng minh **job đã kết thúc theo tiêu chí của công cụ**, không tự chứng minh:
+A job status saying "COMPLETED" confirms **the job exited cleanly per tool criteria**, not that:
 
-- Mọi bảng/tệp cần thiết đã được bao phủ.
-- Chuỗi backup đầy đủ.
-- File không corrupt.
-- Key giải mã còn dùng được.
-- Restore đáp ứng RTO.
+- Every critical table/file was covered.
+- Chains remain unbroken.
+- Files are free of corruption.
+- Decryption keys still exist.
+- Restore meets RTO.
 
-**Restore test** mới kiểm tra các giả thiết ấy bằng thực tế.
+Only **actual restore testing** tests those assumptions.
 
-## 15. Logical backup và physical backup
+## 15. Logical vs. Physical Backups
 
-Hai loại này khác nhau ở **mức dữ liệu được mô tả**.
+These differ in the **abstraction level captured**.
 
-### 15.1. Logical backup
+### 15.1. Logical Backups
 
-Một logical backup biểu diễn **schema, row, object logic hoặc câu lệnh tạo dữ liệu** theo định dạng phù hợp:
+A logical backup exports **schemas, rows, logical objects, or DDL/DML statements**:
 
 ~~~sql
 CREATE TABLE lessons (
@@ -962,68 +962,68 @@ CREATE TABLE lessons (
 );
 
 INSERT INTO lessons (lesson_id, title)
-VALUES ('CS-101-01', 'Tư duy thuật toán');
+VALUES ('CS-101-01', 'Algorithmic thinking');
 ~~~
 
-Đây là **ví dụ một phần nội dung logical dump**; backup thật còn cần quyền, indexes, triggers, functions, metadata, sequences, large objects, collation và những thành phần khác tùy DBMS.
+This shows **only an excerpt of a logical dump**; real dumps must cover grants, indexes, triggers, functions, metadata, sequences, large objects, collations, and more.
 
-Ưu điểm có thể có:
+Possible advantages:
 
-- Di chuyển một phần dữ liệu/tables.
-- Đọc/kiểm tra logic dễ hơn.
-- Hỗ trợ một số tình huống migrate giữa phiên bản, khi tương thích.
+- Selective table/subset migration.
+- Human-inspectable logical diffing.
+- Compatible cross-version upgrades where supported.
 
-Đánh đổi:
+Trade-offs:
 
-- Export/import lớn có thể chậm.
-- Có thể khó tái tạo toàn bộ thuộc tính vật lý.
-- Cần consistency snapshot khi dump giữa các writes.
+- Slow export/import on large datasets.
+- Does not preserve physical storage layout identically.
+- Requires transactionally consistent snapshots while dumping active DBs.
 
-### 15.2. Physical backup
+### 15.2. Physical Backups
 
-Physical backup copy **cấu trúc lưu trữ của DBMS**, chẳng hạn data files/pages và các thành phần hỗ trợ cần thiết, theo quy trình được hỗ trợ.
+Physical backups copy **DBMS storage structures** (data files, blocks/pages, and required control files) via supported protocols.
 
-Ưu điểm có thể:
+Possible advantages:
 
-- Restore nhanh với dữ liệu lớn.
-- Bảo toàn nhiều cấu trúc nội bộ.
-- Kết hợp tốt với WAL/archive trong một số hệ.
+- Fast restores for multi-terabyte DBs.
+- Preserves physical indexes and internal structures.
+- Pairs directly with WAL/archive replay for PITR.
 
-Đánh đổi:
+Trade-offs:
 
-- Phụ thuộc phiên bản, format và kiến trúc storage hơn.
-- Không được tùy ý copy khi DB đang chạy nếu không có giao thức backup nhất quán.
+- Tightly coupled to DBMS version, binary format, and OS architecture.
+- Cannot safely copy live files without official hot-backup APIs/protocols.
 
-### 15.3. Khác biệt portability
+### 15.3. Portability Differences
 
-Không thể mặc định một physical backup của DBMS phiên bản A sẽ restore trực tiếp lên mọi phiên bản B hoặc kiến trúc khác. Ngược lại, logical dump không tự tương thích giữa mọi loại SQL database vì **kiểu dữ liệu, syntax, collation, extension và constraint** có thể khác nhau.
+A physical backup from version A or CPU architecture X rarely drops directly onto version B or architecture Y. Conversely, logical dumps do not transfer seamlessly across different SQL vendors because **types, collations, extensions, constraints, and syntax** vary.
 
-### 15.4. Online backup và offline backup
+### 15.4. Online vs. Offline Backups
 
-- **Offline/cold backup:** tạo bản trong khi DB đã dừng hoặc ở trạng thái phù hợp theo công cụ, dễ suy luận hơn về đồng bộ nhưng ảnh hưởng availability.
-- **Online/hot backup:** chạy khi DB còn nhận workload, cần cơ chế snapshot/MVCC/log và metadata để đảm bảo nhất quán.
+- **Offline / cold backup:** taken while the DB is cleanly stopped; easy to reason about, at the cost of downtime.
+- **Online / hot backup:** taken while serving live traffic, relying on snapshots/MVCC/WAL coordination.
 
-Một online backup có thể cần **log được giữ từ mốc bắt đầu tới mốc kết thúc** để restore thành trạng thái hợp lệ. Không được xem việc copy file trong lúc DB chạy bằng lệnh thông thường là một online backup hợp lệ nếu công cụ/DBMS không hỗ trợ.
+Online backups typically require **retaining logs generated between backup start and completion** so recovery produces a consistent point. Never copy raw files off a running DB without DBMS-sanctioned hot-backup protocols.
 
-### 15.5. Bao gồm schema và môi trường
+### 15.5. Include Schemas and Environment Context
 
-Restore dữ liệu cần nghĩ tới:
+Restoring a runnable service requires:
 
-- DB schema và migrations.
-- Encoding/collation.
-- Extensions/procedures.
-- User/role/privileges.
-- Version của phần mềm.
-- Cấu hình retention/PITR.
-- Khóa mã hóa hoặc secret cần thiết.
+- Schemas and migration history.
+- Encodings and collations.
+- Extensions and stored procedures.
+- Roles, users, and grants.
+- Compatible DBMS/app software versions.
+- Retention/PITR settings.
+- Encryption keys and secrets.
 
-**Backup của bảng dữ liệu** chưa chắc đủ để **khởi động dịch vụ ứng dụng**.
+**Backing up table rows alone** rarely suffices to **boot the application**.
 
-## 16. Metadata, manifest và kiểm tra tính toàn vẹn
+## 16. Metadata, Manifests, and Integrity Verification
 
-Một bản sao lưu nên có **manifest** hoặc metadata có thể kiểm tra, thay vì chỉ tên tệp.
+Backups need verifiable **manifests and metadata**, not merely filenames.
 
-### 16.1. Những thông tin hữu ích
+### 16.1. Useful Metadata Fields
 
 ~~~yaml
 backup_id: backup-2026-11-29-0100
@@ -1039,36 +1039,36 @@ encryption_key_reference: "key-ref-not-secret"
 integrity_manifest: "manifest-hash-reference"
 ~~~
 
-Đây là **manifest minh họa**, không phải định dạng YAML mà một DBMS cụ thể sử dụng. Không lưu **giá trị khóa bí mật** trực tiếp vào manifest phân phối chung.
+This is an **illustrative manifest**, not a vendor standard. Never store **raw secret keys** inside shared manifests.
 
-### 16.2. Checksum xác minh điều gì?
+### 16.2. What Does a Checksum Prove?
 
-Ví dụ SHA-256 cho một tệp:
-
-\[
-h=\operatorname{SHA256}(\text{file bytes}).
-\]
-
-Sau khi tải/copy, so:
+Compute SHA-256 for a file:
 
 \[
-\operatorname{SHA256}(\text{restored file})\stackrel{?}{=}h.
+h = \operatorname{SHA256}(\text{file bytes}).
 \]
 
-Nếu bằng nhau, ta có bằng chứng mạnh về **tính toàn vẹn byte so với giá trị hash đã lưu**, giả sử thuật toán và quy trình lưu hash phù hợp.
+After downloading/copying, check:
 
-Nhưng checksum **không chứng minh**:
+\[
+\operatorname{SHA256}(\text{restored file}) \stackrel{?}{=} h.
+\]
 
-- Dữ liệu gốc đã đúng nghiệp vụ.
-- Bản backup là nhất quán theo transaction.
-- Hash chưa bị một kẻ tấn công có quyền sửa đổi thay thế.
-- Key để giải mã còn tồn tại.
+A match gives strong evidence of **byte-level integrity relative to `h`**, assuming proper hashing and hash storage.
 
-### 16.3. Hash cần có nguồn tin cậy
+Checksums **do not prove**:
 
-Nếu attacker sửa được cả backup và file checksum bên cạnh, hắn có thể tạo checksum mới khớp bản đã sửa. Với mối đe dọa chủ động, cần **xác thực manifest/chữ ký/mã xác thực có khóa** theo chính sách, phân quyền kho và giám sát.
+- The original data was semantically valid.
+- The backup captured a consistent transaction boundary.
+- An attacker with write access didn't swap both file and hash.
+- Decryption keys remain available.
 
-### 16.4. Ví dụ Python kiểm tra checksum của bản copy
+### 16.3. Hashes Require Trusted Provenance
+
+If an attacker modifies both a backup archive and its sidecar `.sha256` file, the forged hash still matches. Defending against active tampering requires **signed manifests / keyed MACs**, strict IAM separation, and immutable storage.
+
+### 16.4. Python Example Checking Copy Checksums
 
 ~~~python
 import hashlib
@@ -1090,169 +1090,169 @@ def copy_matches_expected(path: Path, expected_sha256: str) -> bool:
     return sha256_file(path) == expected_sha256.lower()
 ~~~
 
-Mã đọc tệp theo từng khối để không cần giữ toàn tệp trong RAM. Nó **không tự tạo backup, không ký manifest và không chứng minh DB restore được**. Trong production, xác thực định dạng checksum và nguồn manifest trước khi tin.
+Streaming in chunks avoids loading entire archives into RAM. It **neither creates backups, signs manifests, nor proves DB restorability**. In production, verify manifest signatures and format rules before trusting expected hashes.
 
-### 16.5. Kiểm tra cấu trúc và kiểm tra ngữ nghĩa
+### 16.5. Structural Checks vs. Semantic Checks
 
-Ngoài checksum byte, restore test nên kiểm tra:
+Beyond byte checksums, restore drills must confirm:
 
-- Database khởi động không lỗi.
-- Bảng/schema/index/constraint cần thiết tồn tại.
-- Tham chiếu giữa hàng và object storage hợp lệ.
-- Số lượng/bất biến nghiệp vụ phù hợp.
-- Truy vấn mẫu và luồng API quan trọng hoạt động.
+- DB engine starts cleanly without recovery errors.
+- Expected tables, schemas, indexes, and constraints exist.
+- Foreign keys and object-storage references resolve cleanly.
+- Row counts and business invariants reconcile.
+- Critical read queries and API smoke flows pass.
 
-**Hash PASS** chỉ xác minh một lớp; **business validation PASS** mới xác minh thêm ý nghĩa của dữ liệu.
+**Passing a hash check** checks bytes; **passing business validation** confirms usable meaning.
 
-### 16.6. Giữ thông tin về nguồn và thời điểm
+### 16.6. Record Provenance and Environment Scope
 
-Nếu không biết backup tạo từ **môi trường nào, ở thời điểm/timeline nào**, dễ restore nhầm bản cũ hoặc sai tenant. Metadata phải đủ để xác định **provenance** và scope, nhưng không được tiết lộ secrets không cần thiết.
+Without knowing **which environment, tenant, and timeline** produced a backup, operators risk restoring staging over production or crossing tenants. Keep crisp provenance metadata while omitting unnecessary secrets.
 
-## 17. Point-in-time recovery (PITR): quay về trước sự cố logic
+## 17. Point-in-Time Recovery (PITR): Rewinding Logical Mistakes
 
-Giả sử 15:20 một truy vấn sai xóa 10.000 bài làm rồi **COMMIT**. DBMS đã thực hiện đúng yêu cầu SQL, vì vậy crash recovery bình thường sẽ **giữ luôn thao tác xóa đã commit**. Muốn lấy lại dữ liệu trước 15:20, cần một đường **PITR hoặc khôi phục theo version**.
+Suppose at 15:20 a bad query deletes 10,000 submissions and **COMMITs**. The DB faithfully executed valid SQL, so crash recovery **preserves the committed deletion**. Recovering pre-15:20 state requires **PITR or versioned history**.
 
-### 17.1. Thành phần PITR
+### 17.1. Components of PITR
 
-Một kế hoạch thường gồm:
+A typical setup needs:
 
-1. **Base backup nhất quán** ở mốc trước sự cố.
-2. **Chuỗi log archive** liên tục, đúng timeline từ mốc backup tới điểm muốn phục hồi.
-3. Công cụ restore/recovery hiểu định dạng đó.
-4. Đích/điểm dừng được xác định chính xác theo **time/LSN/transaction marker** mà DBMS hỗ trợ.
-5. Kiểm tra dữ liệu ở bản được phục hồi.
+1. A **consistent base backup** taken prior to the incident.
+2. A **continuous archived log chain** on the matching timeline from the base backup past the target point.
+3. Recovery tooling matching that format.
+4. A precise stop target (**timestamp / LSN / restore marker**) supported by the DBMS.
+5. Verification against the recovered instance.
 
-### 17.2. Dòng thời gian
+### 17.2. Timeline
 
 ~~~text
 10:00              15:19:59          15:20        16:00
  |--------------------|------------------|-----------|
- Base backup         Safe target        DELETE lỗi    Phát hiện
- |<----- archived log cần replay ----->|
+ Base backup         Safe target        Bad DELETE   Detected
+ |<----- archived logs to replay ----->|
 ~~~
 
-Khôi phục từ base ở 10:00, áp dụng log **tới mốc đủ sớm trước thao tác xóa sai**, tạo một nhánh trạng thái phục hồi.
+Restoring from the 10:00 base and replaying logs **up to right before the bad `DELETE`** produces a clean pre-incident state.
 
-### 17.3. Dùng timestamp có rủi ro ranh giới
+### 17.3. Timestamp Boundary Risks
 
-Nếu khôi phục “tới 15:20:00” mà có transaction tốt và xấu cùng gần mốc đó, timezone, thời điểm commit và ngữ nghĩa inclusive/exclusive của công cụ có thể khiến chọn sai điểm.
+Targeting "15:20:00" when good and bad transactions committed within milliseconds exposes ambiguities from clocks, timezones, and inclusive/exclusive cutoff rules.
 
-Khi có thể, dùng **transaction ID/LSN/restore point** được DBMS hỗ trợ để xác định chính xác hơn, và luôn **kiểm tra bản khôi phục trong môi trường cách ly** trước khi thay hệ chính.
+Whenever possible, stop at a **transaction ID, LSN, or named restore point**, and always **inspect the recovered DB in an isolated environment** before cutover.
 
-### 17.4. Không restore đè ngay lên production
+### 17.4. Never Blindly Overwrite Production In-Place
 
-Một quy trình an toàn thường:
+A safer incident flow:
 
 ~~~text
-Phát hiện xóa nhầm
+Detect accidental deletion
    |
    v
-Ngăn ghi thêm nếu cần theo kế hoạch sự cố
+Halt further harmful writes if needed per incident plan
    |
    v
-Giữ evidence/log/backup hiện tại
+Preserve current DB evidence / logs / backups
    |
    v
-Restore PITR trên một instance riêng
+PITR restore into an isolated side instance
    |
    v
-So sánh, trích xuất bản ghi cần phục hồi
+Diff and extract lost rows safely
    |
    v
-Áp dụng phục hồi có kiểm soát / cutover
+Apply controlled merge or cutover
 ~~~
 
-Nếu restore đè lên hệ đang vận hành ngay lập tức, có thể **làm mất các transaction hợp lệ sau thời điểm sự cố**. Cần chiến lược **merge, bù dữ liệu hoặc cutover** phù hợp với nghiệp vụ.
+Overwriting live production immediately **destroys legitimate commits made after the incident**. Prefer controlled **data extraction, merging, or planned cutover**.
 
-### 17.5. PITR không tự khôi phục ngoại vi
+### 17.5. PITR Does Not Rewind External Systems
 
-Nếu trong khoảng 10:00–15:20 ứng dụng đã gửi email hoặc gọi payment API, restore DB về trước mốc sẽ không **thu hồi email hoặc hoàn tiền** tự động. Cần reconciliation với những side effect ngoài DB.
+If apps sent emails or charged payment gateways between 10:00 and 15:20, rewinding the DB does not **unsend emails or refund cards**. Reconcile external side effects explicitly.
 
-### 17.6. Bản ghi tốt sau điểm khôi phục
+### 17.6. Valid Writes Created After the Incident Point
 
-Nếu xóa lỗi lúc 15:20, tới 16:00 vẫn có 500 bài nộp mới hợp lệ, PITR toàn DB về 15:19 có thể làm mất 500 bài đó trong nhánh được chọn. Vì vậy thường nên **restore vào DB phụ**, lấy dữ liệu bị xóa và tích hợp trở lại, thay vì rollback mù toàn bộ production.
+If the bad `DELETE` hit at 15:20 and 500 valid submissions arrived before discovery at 16:00, rolling the entire live DB back to 15:19 forfeits those 500 valid submissions. Restoring into a **side recovery DB** lets you salvage the deleted 2,000 rows without erasing the 500 newer ones.
 
-### 17.7. Điểm PITR phải được thử thực sự
+### 17.7. PITR Must Actually Be Tested
 
-Không chỉ kiểm tra có thư mục `archive/`. Hãy thử:
+Do not merely check that `archive/` contains files. Drill:
 
-- Restore base.
-- Áp dụng log tới một target cụ thể.
-- Xác định một row tồn tại trước target.
-- Xác định một thay đổi xấu sau target chưa xuất hiện.
-- Kiểm tra các transaction hợp lệ lân cận mốc.
+- Restoring the base backup.
+- Replaying archived WAL to a target.
+- Verifying a row present before the target exists.
+- Verifying a mutation after the target is absent.
+- Checking neighboring valid transactions.
 
-## 18. RPO và RTO: hai đại lượng không được đánh đồng
+## 18. RPO and RTO: Two Distinct Metrics
 
-**Recovery Point Objective (RPO)** là mục tiêu về mức mất dữ liệu **theo thời gian** tối đa chấp nhận được trong những kịch bản xác định.
+**Recovery Point Objective (RPO):** the maximum acceptable amount of data loss measured in **time** across defined failure scenarios.
 
-**Recovery Time Objective (RTO)** là mục tiêu về khoảng thời gian để **khôi phục dịch vụ/chức năng được định nghĩa** sau sự cố.
+**Recovery Time Objective (RTO):** the target maximum elapsed time to **restore defined services/capabilities** after an incident.
 
-### 18.1. Ví dụ RPO
+### 18.1. RPO Example
 
-Giả sử có full backup lúc 00:00 hằng ngày, không có log archive, không có bản mới hơn. Nếu storage mất lúc 23:50, mất dữ liệu có thể gần **23 giờ 50 phút** theo giả thiết backup dùng được.
+Suppose you run one full backup daily at 00:00 with no WAL archiving or newer copies. If storage fails at 23:50, data loss can approach **23 hours and 50 minutes**, assuming the midnight backup restores cleanly.
 
-Vì vậy một bản full hằng ngày **không tự đáp ứng RPO 5 phút**.
+Daily backups alone **cannot meet a 5-minute RPO**.
 
-### 18.2. Ví dụ RTO
+### 18.2. RTO Example
 
-Khôi phục một DB 2 TB có thể gồm:
+Restoring a 2 TB DB might take:
 
 ~~~text
-Phát hiện và ra quyết định           20 phút
-Cấp hạ tầng sạch                    40 phút
-Tải dữ liệu backup                   80 phút
-Replay log và recovery               30 phút
-Kiểm tra ứng dụng                    30 phút
-Cutover/routing                      20 phút
+Detection and decision                20 min
+Clean infrastructure provisioning     40 min
+Downloading backup data               80 min
+Log replay and recovery               30 min
+Application verification              30 min
+Cutover / traffic routing             20 min
 --------------------------------------------
-Tổng minh họa                       220 phút
+Illustrative total                   220 min
 ~~~
 
-Các số chỉ là **ước lượng giả định**. Nếu các bước có thể chồng lấn, tổng đường găng có thể khác tổng cộng đơn giản. RTO phải tính tới **phát hiện, khởi tạo, restore, kiểm chứng và đưa dịch vụ hoạt động**, không chỉ tốc độ copy file.
+Numbers are **hypothetical**. Overlapping parallel steps alters the critical path compared to simple addition. True RTO covers **detection, provisioning, restore, validation, and cutover**, not file-copy time alone.
 
-### 18.3. RPO và RTO là mục tiêu, không phải kết quả đo
+### 18.3. RPO and RTO Are Targets, Not Automatic Measurements
 
-- **RPO mục tiêu:** tối đa 15 phút dữ liệu có thể mất.
-- **RTO mục tiêu:** phục hồi chức năng quan trọng trong 2 giờ.
-- **RPO thực đo:** từ mốc dữ liệu bền vững được phục hồi đến sự cố.
-- **RTO thực đo:** từ thời điểm bắt đầu tính theo quy trình đến khi tiêu chí phục vụ đạt.
+- **Target RPO:** lose at most 15 minutes of data.
+- **Target RTO:** restore critical service within 2 hours.
+- **Measured RPO:** gap between durable recovered point and incident timestamp.
+- **Measured RTO:** elapsed duration from incident start until service acceptance checks pass.
 
-Nếu bài thử chỉ đạt RTO 6 giờ, việc tài liệu viết “RTO 2 giờ” **không khiến hệ thống tự đáp ứng**.
+Writing "RTO 2 hours" in a doc does not magically achieve it when drills take 6 hours.
 
-### 18.4. RPO bằng không có chi phí và phạm vi
+### 18.4. Zero-RPO Has Real Cost and Scope
 
-Mục tiêu **zero data loss** thường cần cơ chế bảo đảm đồng bộ/bền vững nghiêm ngặt trong phạm vi lỗi xác định, ví dụ synchronous replication/quorum phù hợp. Điều này có thể tăng latency hoặc giảm availability khi các thành phần mất kết nối.
+**Zero data loss** requires strict synchronous durability/quorum mechanisms within a specified fault model, trading off higher write latency or reduced availability under partitions.
 
-Không có nghĩa một hệ thống đạt RPO=0 với một số lỗi sẽ không bao giờ mất dữ liệu dưới **mọi dạng thiên tai, tấn công hoặc lỗi phần mềm**.
+Achieving RPO = 0 for single-node crashes never guarantees survival under **arbitrary multi-region destruction, attacks, or logic bugs**.
 
-### 18.5. Công thức đơn giản cho backup định kỳ
+### 18.5. Simple Formula for Periodic Backups
 
-Giả sử full backup được tạo mỗi \(\Delta\) giờ, hoàn tất đúng và không có log mới hơn. **Khoảng mất dữ liệu lớn nhất** theo mô hình đơn giản có thể gần:
+With full backups every \(\Delta\) hours completing cleanly and no log archives, worst-case loss approximates:
 
 \[
-RPO_{\mathrm{worst}}\approx\Delta+\text{độ trễ hoàn tất/công bố khả dụng phù hợp}.
+\text{RPO}_{\text{worst}} \approx \Delta + \text{backup completion/publication delay}.
 \]
 
-Không được biến công thức này thành bảo đảm thực nếu backup có thể fail, chạy chồng, storage chậm hoặc lịch bị bỏ lỡ.
+Never treat this formula as a guarantee if backups fail, overlap, or miss schedules.
 
-### 18.6. Phân loại theo mức quan trọng
+### 18.6. Tiering by Data Criticality
 
-| Loại dữ liệu/chức năng | RPO/RTO thường cần cân nhắc |
+| Data / Function Tier | Typical RPO / RTO Considerations |
 | --- | --- |
-| Điểm thi/transaction quan trọng | Mất dữ liệu rất nhỏ, restore và đối soát chặt |
-| Nội dung bài học đã publish | Có thể tái tải từ nguồn/version, tùy pipeline |
-| Search index | Có thể rebuild, RTO phụ thuộc dung lượng |
-| Metric/telemetry | Có thể chấp nhận lỗ hổng theo hợp đồng |
-| Cache sinh từ DB | RPO thường ít liên quan vì tái tạo được, RTO ảnh hưởng tốc độ phục vụ |
+| Exam scores / critical transactions | Minimal loss; strict restore and reconciliation |
+| Published lesson content | Often re-deployable from Git/source artifacts |
+| Search indexes | Rebuildable; rebuild duration affects RTO |
+| Telemetry / metrics | Small gaps often tolerable per contract |
+| DB-derived caches | RPO secondary (rebuildable); cold caches affect post-restore RTO latency |
 
-**Không mặc định** mọi trường đều cùng một RPO/RTO; cần yêu cầu nghiệp vụ và kịch bản lỗi.
+Do not force uniform RPO/RTO across every tier; match business criticality and fault scenarios.
 
-## 19. Replication, HA và backup: ba mục tiêu khác nhau
+## 19. Replication, HA, and Backups Serve Different Goals
 
-**Replication** tạo và cập nhật một hoặc nhiều bản dữ liệu để hỗ trợ **khả dụng, đọc phân tán hoặc khôi phục khi một node lỗi**. Nhưng replication thường chuyển tiếp **cả những thay đổi logic sai đã được chấp nhận**.
+**Replication** copies changes to standby nodes to improve **availability, read scaling, or node failover**. Yet replication dutifully ships **validly committed human mistakes** too.
 
-### 19.1. Xóa nhầm lan sang replica
+### 19.1. Accidental Deletions Propagate to Replicas
 
 ~~~text
 Primary:
@@ -1262,478 +1262,470 @@ Primary:
       | replication
       v
 Replica:
-  Các row cũng bị xóa theo thay đổi đã commit
+  Rows deleted immediately following committed change
 ~~~
 
-Nếu replica cập nhật đúng, nó sẽ **nhân bản sai sót của con người**. Do đó replica không thay bản backup có **phiên bản lịch sử độc lập**.
+A faithful replica **replicates human errors automatically**. Replicas never replace independent **historical backups / PITR**.
 
-### 19.2. Synchronous và asynchronous replication
+### 19.2. Synchronous vs. Asynchronous Replication
 
-- **Synchronous replication:** ack của primary có thể chờ những xác nhận từ peer/quorum theo hợp đồng; mức bảo đảm cụ thể phụ thuộc topology, protocol và cấu hình.
-- **Asynchronous replication:** primary có thể xác nhận trước khi replica nhận được thay đổi; failover có thể mất phần thay đổi chưa tới replica.
+- **Synchronous replication:** primary awaits peer/quorum confirmation per contract; guarantees depend on quorum rules, disk sync, and failover handling.
+- **Asynchronous replication:** primary ACKs clients before replicas catch up; sudden failover can lose unshipped tail commits.
 
-Không nên chỉ đọc từ “synchronous” mà kết luận mọi lỗi đều có **RPO=0 tuyệt đối**; cần biết quorum, disk durability, failover correctness và miền lỗi.
+Never assume "synchronous" guarantees **absolute RPO = 0 under every fault** without checking quorum, fsync, fencing, and failure domains.
 
-### 19.3. Replica trễ không phải backup phiên bản
+### 19.3. Delayed Replicas Are Not Versioned Backups
 
-Một replica được cấu hình delay có thể hữu ích trong một số chiến lược phục hồi lỗi logic, nhưng vẫn cần xem:
+A time-delayed replica helps catch certain recent mistakes, yet ask:
 
-- Nếu delete được phát hiện sau thời gian delay thì sao?
-- Nếu replica bị mất cùng site?
-- Nếu credential quản trị có thể xóa cả hai?
-- Nếu corruption lan qua replication?
+- What if the bad delete is discovered after the delay expires?
+- What if the replica dies in the same site outage?
+- What if compromised admin credentials wipe both primary and replica?
+- What if silent corruption propagates across replication?
 
-Nó có thể **bổ trợ**, không tự thay backup/retention/PITR.
+Delayed replicas **complement** backups and PITR; they do not replace them.
 
-### 19.4. Failover và split brain
+### 19.4. Failover and Split Brain
 
-Nếu hai node cùng tưởng là primary và chấp nhận writes không được phối hợp, dữ liệu có thể **phân nhánh/xung đột**. Cần quy tắc leader/quorum/fencing phù hợp để chọn nguồn có thẩm quyền.
+If two nodes simultaneously believe they are primary and accept diverging writes, state **splits/conflicts**. Strong leader election, quorums, and fencing are mandatory to preserve a single authoritative history.
 
-Một backup lấy từ node đang phân nhánh sai có thể chứa dữ liệu khác với bản ứng dụng nghĩ là đúng.
+A backup captured from a stale split-brain node preserves the wrong branch.
 
-### 19.5. HA khác disaster recovery
+### 19.5. High Availability (HA) vs. Disaster Recovery (DR)
 
-- **High availability (HA):** giảm gián đoạn khi một thành phần lỗi thông thường.
-- **Disaster recovery (DR):** khôi phục khi miền lỗi lớn hoặc bản chính bị phá hủy, kể cả phương án dùng backup.
-- **Backup/PITR:** cho phép quay lại trạng thái lịch sử hoặc dựng lại dữ liệu.
+- **High Availability (HA):** minimizes downtime across routine component faults.
+- **Disaster Recovery (DR):** restores operations after major site loss or primary destruction, including backup restores.
+- **Backups / PITR:** rewind history or rebuild after corruption or deletion.
 
-Hệ HA mạnh vẫn cần **backup chống sai sót logic**; hệ có backup tốt nhưng restore mất 12 giờ có thể chưa đáp ứng HA/RTO mong muốn.
+Strong HA still needs **backups against logic bugs**; slow 12-hour backup restores alone fail tight HA targets.
 
-## 20. Nguyên tắc 3-2-1 và cách ly miền lỗi
+## 20. The 3-2-1 Rule and Failure-Domain Isolation
 
-Một nguyên tắc phổ biến là **3-2-1 backup**, diễn giải thực hành:
+A classic guideline is **3-2-1 backups**:
 
-- Có **ít nhất ba bản dữ liệu tổng cộng** (bản chính và các bản sao).
-- Dùng **ít nhất hai loại/phạm vi lưu trữ** được tách phù hợp.
-- Có **ít nhất một bản offsite** hoặc ở miền lỗi độc lập.
+- At least **3 copies total** (live primary plus backups).
+- Across at least **2 distinct storage media/tiers**.
+- At least **1 copy offsite** in an independent failure domain.
 
-Đây là một **heuristic để thiết kế**, không phải định lý bảo đảm an toàn nếu cả ba bản dùng cùng credential có thể bị xóa, cùng lỗi phần mềm hoặc cùng khóa mã hóa bị mất.
+This is a **design heuristic**, not a security guarantee if all three copies share erasable admin credentials, the same ransomware reach, or one lost encryption key.
 
-### 20.1. Miền lỗi (*failure domain*)
+### 20.1. Failure Domains
 
-Hai bản trên hai đĩa nhưng cùng máy có thể mất khi máy cháy. Hai máy trong cùng datacenter có thể mất khi nơi đó gặp sự cố. Hai vùng cloud cùng credential quản trị có thể cùng bị xóa nếu tài khoản bị chiếm quyền.
+Two drives inside one server burn together. Two servers in one datacenter share power/cooling risks. Two cloud regions under one root account fall together if credentials leak.
 
-Vì vậy phải xét **độc lập về phần cứng, vị trí, quyền, mạng và vận hành**, không chỉ đếm số bản copy.
+Evaluate independence across **hardware, geography, IAM credentials, networking, and operations**—not copy count alone.
 
-### 20.2. Offsite
+### 20.2. Offsite Trade-Offs
 
-Một bản offsite giúp chống sự cố vùng/site, nhưng có chi phí:
+Offsite copies protect against site loss while introducing:
 
-- Băng thông và độ trễ copy.
-- Chi phí lưu trữ/egress.
-- Thời gian lấy dữ liệu về khi restore.
-- Chính sách dữ liệu và quyền truy cập xuyên vùng.
+- Replication bandwidth and transfer latency.
+- Egress and storage costs.
+- Longer pull times during restores.
+- Cross-region data-residency and access policies.
 
-Phải kiểm tra RTO khi **đường Internet tới kho offsite chậm hoặc bị gián đoạn**.
+Test actual RTO over real **offsite restore bandwidth**, including degraded conditions.
 
-### 20.3. Bản offline/air-gapped
+### 20.3. Offline / Air-Gapped Copies
 
-Một bản sao **không được kết nối hoặc không thể bị tác động trực tiếp** bằng những thông tin xác thực của hệ production có thể tăng khả năng chống ransomware và xóa nhầm. Tuy nhiên quy trình cập nhật, xác minh và quản lý khóa phải rõ; “đã rút ổ” không có nghĩa bản sao chắc chắn đọc được.
+Copies **disconnected or unreachable** using production credentials harden defenses against ransomware and accidental wipes. Maintain clear refresh schedules, checksum validation, and key management—"unplugged drive" does not automatically mean "readable."
 
-### 20.4. Immutability và object lock
+### 20.4. Immutability and Object Lock
 
-Một số kho lưu trữ hỗ trợ **chế độ bất biến/retention lock** để ngăn sửa/xóa object trước hạn theo chính sách. Tính hiệu lực phụ thuộc **cấu hình đúng, quyền đặc biệt, chế độ lưu trữ và hợp đồng nhà cung cấp**.
+Storage platforms offering **WORM / object lock retention** prevent deleting or mutating objects until expiry per policy. Effectiveness depends on **proper configuration, root/compliance lock modes, and provider contracts**.
 
-Không nên khẳng định “bật versioning là đủ ngăn tài khoản root/admin xóa mọi phiên bản” nếu nền tảng không bảo đảm điều đó.
+Never claim "object versioning stops compromised admins" unless deletion/bypass is provably locked down.
 
-### 20.5. Chống lỗi tương quan
+### 20.5. Defending Against Correlated Failures
 
-Ví dụ có ba bản:
+Compare:
 
 ~~~text
 Primary DB:         production account
-Backup A:           same account/same region
-Backup B:           separate account/separate region
+Backup A:           same account / same region
+Backup B:           isolated backup account / separate region
 ~~~
 
-Backup B thường tốt hơn để giảm **một số lỗi tương quan**, nhưng vẫn cần kiểm soát quyền, key, kiểm thử restore và khả năng truy cập khi tài khoản production bị khóa.
+`Backup B` reduces **correlated account/region failures**, though you still must verify IAM boundaries, encryption keys, restore testing, and access during production account lockouts.
 
-### 20.6. 3-2-1 phải đi kèm thử khôi phục
+### 20.6. 3-2-1 Still Requires Restore Drills
 
-Ba bản đều **chứa cùng dữ liệu corrupt** hoặc đều không giải mã được thì không có lợi ích như mong đợi. Cần kết hợp **version history, integrity check và restore drill**.
+Three copies holding **the same logical corruption** or locked behind a lost KMS key offer false comfort. Pair 3-2-1 with **version history, integrity checks, and regular restore drills**.
 
-## 21. Bảo mật backup: bí mật, toàn vẹn và khả dụng
+## 21. Backup Security: Confidentiality, Integrity, Availability
 
-Backup thường chứa **nhiều dữ liệu nhạy cảm hơn một màn hình ứng dụng**, vì nó có thể bao gồm toàn bộ người dùng, điểm số, thông tin cá nhân và token/cấu hình nếu xuất sai phạm vi.
+Backups typically concentrate **more sensitive data than any single screen**, holding all users, scores, PII, and potentially configs/secrets if scoped loosely.
 
 ### 21.1. Confidentiality
 
-Các biện pháp:
-
-- Mã hóa khi truyền.
-- Mã hóa dữ liệu lưu.
-- Quyền đọc tối thiểu.
-- Quản lý key tách khỏi kho backup khi phù hợp.
-- Không đưa credentials thô vào log/manifest.
+- Encrypt in transit.
+- Encrypt at rest.
+- Enforce least-privilege read access.
+- Separate key administration from backup storage permissions where practical.
+- Never leak plaintext credentials in backup logs or manifests.
 
 ### 21.2. Integrity
 
-Các biện pháp:
-
-- Hash/chữ ký hoặc xác thực manifest thích hợp.
-- Chống sửa/xóa ngoài chính sách.
-- Audit trail cho thao tác backup/restore.
-- Định kỳ phát hiện corruption.
-- Restore test để kiểm tra giải mã và cấu trúc.
+- Compute and authenticate hashes/signatures/manifests.
+- Block unauthorized edits or premature deletions.
+- Audit all backup/restore operations.
+- Periodically scrub/verify against silent bitrot.
+- Restore-test decryption and structural validity.
 
 ### 21.3. Availability
 
-Cần chắc chắn có thể:
+Ensure during disasters you can still:
 
-- Truy cập kho khi production site chết.
-- Lấy đủ chain base + incremental + logs.
-- Dùng khóa giải mã cần thiết.
-- Có nhân sự/quyền thực hiện restore.
-- Đạt RTO thực tế qua đường truyền và hạ tầng dự phòng.
+- Reach the backup vault when primary infrastructure is down.
+- Fetch full base + incrementals + WAL chains.
+- Access required decryption keys.
+- Authorize operators/runbooks to execute restores.
+- Meet real RTO over backup download paths.
 
-### 21.4. Phân tách quyền backup và quyền xóa
+### 21.4. Separate Write Access from Delete Access
 
-Một tài khoản production có thể cần quyền **ghi bản mới**, nhưng không nhất thiết cần quyền **xóa mọi bản backup**. Tách vai trò, giới hạn scope và audit những thao tác đặc quyền có thể giảm tác hại của compromise.
+Production backup agents need permission to **upload new backups**, rarely permission to **delete old backups**. Role separation and scoped IAM shrink blast radius during compromises.
 
-### 21.5. Khóa mã hóa có thể là điểm lỗi duy nhất
+### 21.5. Encryption Keys Can Become a Single Point of Failure
 
-Nếu backup được mã hóa mà toàn bộ key/KMS access mất cùng production, bản backup có thể trở nên **không thể giải mã**.
+If backups are encrypted yet KMS keys vanish alongside the production account, backups become **unreadable ciphertext**.
 
-Kế hoạch phải định nghĩa:
+Plans must cover:
 
-- Cách lưu trữ/recover key được cho phép.
-- Phân quyền giải mã khi khẩn cấp.
-- Key rotation và backup cũ.
-- Thử restore bằng quy trình **không dựa vào phiên đăng nhập production đang hoạt động**.
+- Authorized key backup and recovery paths.
+- Emergency decryption break-glass procedures.
+- Key rotation compatibility with older backups.
+- Testing restores **without relying on live production logins**.
 
-Không bao giờ đưa private key hoặc mật khẩu vào tài liệu đào tạo, log hoặc source code chỉ để “dễ phục hồi”.
+Never hardcode private keys or passwords in docs, logs, or source repositories for convenience.
 
-### 21.6. Ransomware và tấn công có chủ đích
+### 21.6. Ransomware and Targeted Attacks
 
-Kịch bản khó:
+A severe attack path:
 
-1. Attacker chiếm tài khoản vận hành.
-2. Mã hóa dữ liệu production.
-3. Xóa hoặc sửa backup mà tài khoản có quyền.
-4. Tắt giám sát/archiving.
+1. Attacker compromises operations credentials.
+2. Encrypts primary production stores.
+3. Deletes or tampers with reachable backups.
+4. Disables monitoring and WAL archiving.
 
-Một hệ thống có **immutable/offline backups**, phân quyền, audit và diễn tập phục hồi **có thể tăng khả năng phục hồi**. Nhưng cần xác minh rằng kẻ tấn công **không có cùng quyền kiểm soát** các lớp bảo vệ ấy.
+**Immutable/air-gapped backups**, IAM separation, audit logs, and practiced recovery drills improve resilience—only if you verify attackers **cannot assume control over those isolated layers**.
 
-### 21.7. Phát hiện backup bị nhiễm lỗi logic
+### 21.7. Detecting Backups Tainted by Logic Bugs
 
-Nếu backup sau thời điểm dữ liệu đã bị sửa sai, restore backup mới nhất có thể **khôi phục lại dữ liệu sai**. Giữ nhiều thế hệ thời điểm, giám sát integrity/anomaly và khả năng PITR là phần quan trọng để chọn **mốc sạch**.
+If corrupted data entered backups three days ago, restoring yesterday's backup **replays the corruption**. Retain multi-day history, monitor invariants/anomalies, and maintain PITR so you can locate a **clean pre-bug milestone**.
 
-## 22. Retention: giữ được bản phục hồi mà không giữ dữ liệu vô hạn
+## 22. Retention: Keeping Recovery Points Without Storing Forever
 
-**Retention policy** quy định backup/log/snapshot được giữ bao lâu, dưới những điều kiện nào, và cách xóa khi đã hết nghĩa vụ.
+A **retention policy** specifies how long backups, logs, and snapshots remain, under what rules, and how expired data is pruned.
 
-### 22.1. Vì sao cần nhiều mốc thời gian?
+### 22.1. Why Retain Multiple Time Horizons?
 
-Giả sử lỗi dữ liệu được phát hiện **sau 20 ngày**. Nếu chỉ giữ các backup **7 ngày gần nhất**, mọi bản còn lại có thể đã chứa trạng thái sai.
+Suppose a silent corruption goes unnoticed for **20 days**. A 7-day rolling retention leaves **zero clean backups**.
 
-Một chiến lược có thể giữ:
+Illustrative tiered schedule:
 
 ~~~text
-Daily:    14 bản gần nhất
-Weekly:    8 bản gần nhất
-Monthly:  12 bản gần nhất
-Yearly:    theo nghĩa vụ nếu có
+Daily:    last 14
+Weekly:   last 8
+Monthly:  last 12
+Yearly:   per compliance obligations if any
 ~~~
 
-Các con số **chỉ là ví dụ**, không phải khuyến nghị bắt buộc. Cần cân bằng chi phí, quy định lưu trữ và nhu cầu phát hiện sự cố muộn.
+Numbers are **illustrative only**. Balance storage cost, legal mandates, and detection lag.
 
-### 22.2. Retention phải dependency-aware
+### 22.2. Retention Must Be Dependency-Aware
 
-Nếu snapshot B2 phụ thuộc base B0 và incremental B1, việc xóa B0 chỉ vì “cũ hơn 30 ngày” có thể làm B2 **vô dụng**.
+If incremental `B2` depends on `B1` and base `B0`, deleting `B0` just because "it passed 30 days" renders `B2` **unusable**.
 
-Quy tắc xóa đúng phải xét **tất cả bản đang được giữ còn phụ thuộc vào bản nào**, kể cả metadata, log và key giải mã.
+Pruning logic must consult the **full dependency graph**—including base chains, archived WAL, manifests, and key versions.
 
-### 22.3. Retention của WAL và snapshot phải phối hợp
+### 22.3. Align WAL Retention with Base Backups
 
-PITR tới một mốc chỉ khả thi khi có:
+PITR requires:
 
 \[
-\text{base backup hợp lệ}
-\quad+\quad
-\text{log chain đủ tới target}.
+\text{valid base backup} + \text{contiguous log chain to target}.
 \]
 
-Nếu archive log bị cắt sớm hơn đường phục hồi của base backup, khoảng PITR thực tế có thể ngắn hơn chính sách ghi trên giấy.
+Expiring archived WAL earlier than base backups quietly truncates your usable PITR window below documented policy.
 
-### 22.4. Quyền riêng tư và xóa dữ liệu
+### 22.4. Privacy and Deletion Compliance
 
-Dữ liệu cá nhân có thể chịu yêu cầu về **hạn lưu, mục đích xử lý, quyền truy cập và xóa khi đến hạn**. Backup không nên biến thành nơi dữ liệu được giữ vô thời hạn không có kiểm soát. Cần thiết kế:
+Personal data often carries statutory limits on **storage duration, purpose, access, and erasure requests**. Backups must not turn into uncontrolled permanent PII dumps. Design:
 
-- Retention phù hợp với quy định áp dụng.
-- Phạm vi có thể khôi phục/xóa hoặc cơ chế **xóa theo vòng đời backup**.
-- Không tái tạo dữ liệu đã được yêu cầu xóa trái với chính sách khi restore bản cũ.
-- Quy trình áp dụng lại các yêu cầu xóa/giới hạn dữ liệu khi khôi phục.
+- Retention aligned with legal requirements.
+- Scoped recovery/tombstone tracking so restoring an older backup **does not resurrect erased personal data** against policy.
+- Re-applying deletion/suppression logs after restores.
 
-Không có một chính sách pháp lý áp dụng giống nhau cho mọi quốc gia/ngành; đội ngũ phụ trách dữ liệu cần quyết định chi tiết theo môi trường.
+Legal rules differ across jurisdictions and domains; coordinate retention specifics with legal and data governance teams.
 
-### 22.5. Legal hold và sự kiện đặc biệt
+### 22.5. Legal Holds and Special Exceptions
 
-Một số tổ chức có thể cần **tạm giữ dữ liệu** do nghĩa vụ hợp pháp hoặc kiểm toán. Điều đó phải được kiểm soát riêng, có người phê duyệt và audit, không được dùng để biện minh cho retention vô hạn mặc định.
+Audits or disputes may require **temporary legal holds** pausing deletion. Enforce explicit approvals, narrow scoping, and auditing rather than turning retention into "keep everything forever."
 
-### 22.6. Xóa backup cũng phải an toàn
+### 22.6. Safe Pruning Procedures
 
-Một lệnh xóa nhầm có thể gây thảm họa:
+Naive commands invite disaster:
 
 ~~~text
 delete all backups older than last Sunday
 ~~~
 
-Nếu không hiểu chuỗi incremental, nó có thể phá bản đang cần. Quy trình xóa nên có:
+Blind age-based deletes shatter incremental chains. Safe pruning should:
 
-1. Tính danh sách bản sẽ bị xóa.
-2. Kiểm tra dependency graph.
-3. Xác minh còn đủ restore points.
-4. Áp dụng quyền và phê duyệt phù hợp.
-5. Ghi audit và giám sát sau xóa.
+1. Compute candidate expired backups.
+2. Check the dependency graph.
+3. Verify minimum clean restore points remain.
+4. Require appropriate permissions/approvals.
+5. Emit audit trails and monitor post-prune integrity.
 
-### 22.7. Retention không phải backup schedule
+### 22.7. Retention Is Not Backup Schedule
 
-“Backup mỗi giờ” nói về **tần suất tạo bản**; “giữ 90 ngày” nói về **thời gian giữ**. Một hệ có thể backup hằng giờ nhưng xóa sau 3 ngày; hệ khác backup hằng ngày và giữ một năm. Hai thuộc tính cần được thiết kế riêng.
+"Hourly backups" specifies **backup cadence**; "keep 90 days" specifies **retention duration**. You can back up hourly and retain 3 days, or back up daily and keep 1 year. Configure both deliberately.
 
-## 23. Chi phí, dung lượng và giới hạn mạng khi sao lưu
+## 23. Cost, Capacity, and Network Limits During Backups
 
-Backup cũng là một workload I/O. Nó có thể làm chậm application nếu tranh **CPU, đĩa, băng thông và connection pool**.
+Backups generate heavy I/O workloads competing with live apps for **CPU, disk IOPS, network bandwidth, and DB connections**.
 
-### 23.1. Một phép tính thời gian truyền
+### 23.1. A Transfer-Time Sanity Calculation
 
-Giả sử cần tải **400 GiB** dữ liệu qua đường truyền có tốc độ hữu ích ổn định **100 MiB/s** trong điều kiện lý tưởng:
+Moving **400 GiB** over a sustained **100 MiB/s** link ideally takes:
 
 \[
-T=\frac{400\times1024\ \text{MiB}}{100\ \text{MiB/s}}
-=4096\ \text{s}\approx68.3\ \text{phút}.
+T = \frac{400 \times 1024\ \text{MiB}}{100\ \text{MiB/s}} = 4096\ \text{s} \approx 68.3\ \text{minutes}.
 \]
 
-Con số này chỉ tính **truyền dữ liệu**; chưa có compression, checksum, latency, throttling, restore metadata hoặc xử lý DB.
+That counts **raw transfer only**, before compression, checksums, throttling, metadata setup, or WAL replay.
 
-### 23.2. Tốc độ danh nghĩa khác goodput
+### 23.2. Line Rate Differs from Goodput
 
-Một link quảng cáo 1 Gb/s không có nghĩa backup luôn chuyển đúng 125 MB/s dữ liệu hữu ích. Có overhead, congestion, giới hạn storage, mã hóa và chi phí hệ thống.
+A 1 Gbps link rarely sustains 125 MB/s backup throughput due to protocol overhead, congestion, disk bottlenecks, encryption, and throttling.
 
-### 23.3. Dữ liệu thay đổi là yếu tố then chốt
+### 23.3. Data Change Rate Is Pivotal
 
-Full backup của DB 2 TB có thể tốn nhiều giờ; nếu mỗi ngày chỉ đổi 50 GiB, incremental có thể giảm đáng kể dữ liệu gửi. Nhưng nếu dữ liệu nén/mã hóa hoặc thay đổi block theo cách không thuận lợi, phần “changed data” thực tế có thể lớn hơn dự đoán.
+Full backups of a 2 TB DB take hours; if only 50 GiB mutates daily, incrementals slash copy size. However, encrypted/compressed formats or random block scattering can inflate "changed blocks" beyond naive expectations.
 
-### 23.4. Compression và deduplication
+### 23.4. Compression and Deduplication
 
-- **Compression:** giảm byte cần lưu/truyền khi dữ liệu có tính nén được.
-- **Deduplication:** nhận diện các chunk/khối trùng để tránh lưu nhiều bản y hệt, theo thuật toán và phạm vi.
+- **Compression:** shrinks compressible payloads for storage and network.
+- **Deduplication:** shares identical chunks across backups to avoid storing duplicates.
 
-Hai công nghệ có thể giúp giảm chi phí, nhưng:
+Trade-offs:
 
-- Dữ liệu đã mã hóa/nén có thể khó nén thêm.
-- Deduplication tạo dependency tới chunk chung.
-- Corruption của chunk chung có thể ảnh hưởng nhiều restore points.
-- Mã hóa và privacy có thể tác động tới thiết kế dedupe.
+- Already encrypted or compressed payloads barely compress further.
+- Deduplication introduces shared-chunk dependencies across backups.
+- Corrupting one shared chunk can impact many restore points.
+- Encryption and tenant isolation affect dedupe scope.
 
-### 23.5. Backup window
+### 23.5. Backup Windows
 
-Nếu backup chạy từ 01:00 tới 05:00, cửa sổ **4 giờ** phải đủ cho tạo bản, truyền dữ liệu, kiểm tra và các bước quan trọng theo chính sách. Nếu backup chưa xong trước lần tiếp theo, có thể phát sinh backlog và retention sai.
+If backups run 01:00–05:00, that **4-hour window** must cover creation, upload, integrity verification, and metadata sync. Overlapping runs cause backlogs and missed RPOs.
 
-### 23.6. Recovery có thể chậm hơn backup
+### 23.6. Recovery Can Be Slower Than Backup
 
-Restore có thể phải:
+Restoring often involves:
 
-- Tải nhiều bản/chunk từ offsite.
-- Giải mã/giải nén.
-- Viết lại data files.
-- Replay archived WAL.
-- Rebuild index/metadata.
-- Kiểm tra ứng dụng.
+- Downloading many chunks from offsite vaults.
+- Decrypting and decompressing.
+- Writing data files back out.
+- Replaying archived WAL segments.
+- Rebuilding indexes/search state.
+- Running app checks.
 
-Do đó **backup throughput không phải restore throughput**, và chỉ đo thời gian upload không đủ để xác nhận RTO.
+Thus **backup upload speed is not restore speed**; never claim RTO from upload metrics alone.
 
-### 23.7. Tách tài nguyên cho backup
+### 23.7. Isolating Backup Load
 
-Các biện pháp có thể cân nhắc:
+Consider:
 
-- Snapshot/backup từ replica được hỗ trợ.
-- Throttle backup I/O.
-- Lịch theo mức tải.
-- Cô lập worker tài nguyên.
-- Sử dụng khả năng snapshot/backup của storage provider.
+- Snapshotting/backing up from supported read replicas.
+- Throttling backup I/O bandwidth.
+- Scheduling off-peak.
+- Isolating worker resources.
+- Leveraging storage-provider snapshot hooks.
 
-Tuy nhiên backup từ replica phải xác minh **replication lag, trạng thái nhất quán, timeline và tính đầy đủ**; không phải mọi replica tại mọi thời điểm đều thích hợp làm nguồn backup.
+When backing up from a replica, verify **replication lag, consistency point, timeline, and completeness**; lagging or degraded replicas may not serve every backup goal.
 
-## 24. Một runbook restore từ bản sao lưu
+## 24. A Restore Runbook From Backups
 
-**Runbook** là quy trình được viết trước để khôi phục trong tình huống cụ thể. Một runbook tốt có điều kiện đầu vào, người chịu trách nhiệm, dữ liệu kiểm chứng, điểm quyết định và tiêu chí dừng.
+A **runbook** documents concrete recovery steps upfront—defining prerequisites, owners, verification queries, decision gates, and stop criteria.
 
-### 24.1. Bước 1 — Nhận diện sự cố và ngăn thiệt hại lan
+### 24.1. Step 1 — Contain the Incident and Stop Further Damage
 
-Xác định:
+Determine:
 
-- Lỗi là crash, media failure, corruption hay xóa nhầm?
-- Có hoạt động ghi sai đang tiếp diễn không?
-- Backup/log/replica có nguy cơ tiếp tục bị phá hay xóa không?
-- Có cần cô lập credentials hoặc kết nối để bảo vệ bản sạch?
+- Is the failure a crash, media loss, silent corruption, or accidental deletion?
+- Are bad writes still executing?
+- Are backups, logs, or replicas exposed to ongoing tampering/deletion?
+- Must compromised credentials or network paths be locked down immediately?
 
-Không vội **xóa bản hiện tại** vì nó có thể chứa dữ liệu tốt mới hơn hoặc bằng chứng giúp đối soát.
+Never blindly **wipe current live data** right away—it may hold valid post-incident commits or forensic evidence.
 
-### 24.2. Bước 2 — Xác định mốc phục hồi
+### 24.2. Step 2 — Pinpoint the Recovery Target
 
-Ví dụ:
+Example:
 
 ~~~text
 Incident discovered: 2026-11-29T15:40:00Z
 Bad mutation began:  2026-11-29T15:17:00Z
-Recovery target:      before bad mutation
+Recovery target:     before bad mutation
 ~~~
 
-Cần phân biệt **thời gian bắt đầu lỗi**, **thời điểm commit** và **thời điểm phát hiện**. Không chọn mốc bằng cảm tính.
+Distinguish **error start time**, **commit timestamp**, and **discovery time**. Choose targets with evidence, never intuition.
 
-### 24.3. Bước 3 — Chọn bản backup và chuỗi phụ thuộc
+### 24.3. Step 3 — Select Backups and Verify Dependency Chains
 
-Kiểm tra:
+Confirm:
 
-- Backup ID/phạm vi/consistency.
-- Phiên bản DBMS, môi trường.
-- Hash/chữ ký/manifest.
-- Full/differential/incremental chain.
-- Archived logs và timeline tới target.
-- Key giải mã, quyền và đường mạng.
+- Backup ID, scope, and consistency mode.
+- DBMS version and environment match.
+- Hashes, signatures, and manifests.
+- Intact full/differential/incremental chain.
+- Continuous archived WAL and matching timeline through the target.
+- Accessible decryption keys, IAM roles, and network routes.
 
-Không bắt đầu restore rồi mới phát hiện **thiếu đoạn log giữa chừng**.
+Never start restoring only to discover **a missing WAL segment mid-replay**.
 
-### 24.4. Bước 4 — Khởi tạo môi trường cách ly
+### 24.4. Step 4 — Provision an Isolated Recovery Environment
 
-Ưu tiên một **restore target riêng** trong các tình huống cần kiểm tra/trích xuất, với:
+Prefer a **dedicated recovery target** for inspection/extraction, configured with:
 
-- Cấu hình tương thích.
-- Quyền mạng giới hạn.
-- Không tự động gửi email/webhook.
-- Không kết nối nhầm payment provider production.
-- Đủ dung lượng lưu trữ và tài nguyên.
+- Compatible engine parameters.
+- Restricted network egress.
+- Outbound email/webhooks disabled.
+- Disconnected from production payment/API endpoints.
+- Adequate storage and compute headroom.
 
-**Không để instance thử restore tự phát sinh side effect nghiệp vụ ngoài ý muốn.**
+**Never let a test-restore instance trigger live production side effects.**
 
-### 24.5. Bước 5 — Phục hồi và replay đúng mốc
+### 24.5. Step 5 — Restore and Replay to Target
 
-Thực hiện quy trình chính thức của DBMS:
+Follow the DBMS's documented restore sequence:
 
 ~~~text
-Create clean instance
+Provision clean instance
       |
       v
 Restore base backup
       |
       v
-Apply increments / differential / archived logs
+Apply increments / differentials / archived logs
       |
       v
-Stop at target position/time
+Stop at exact target position / time
       |
       v
-DB recovery and consistency checks
+Complete DB recovery and structural checks
 ~~~
 
-Với những DBMS không hỗ trợ một bước trong sơ đồ, dùng quy trình được **nhà cung cấp công bố**; đừng áp dụng các lệnh giả định.
+Adjust steps to match your actual **vendor documentation** rather than forcing hypothetical commands.
 
-### 24.6. Bước 6 — Kiểm tra mức byte và cấu trúc
+### 24.6. Step 6 — Byte-Level and Structural Verification
 
-Xác minh:
+Check:
 
-- Backup chain không thiếu/corrupt.
-- Database mở/đọc được.
-- Schema/extensions/roles phù hợp.
-- Index/constraint còn hợp lệ theo công cụ.
-- Object references có dữ liệu tương ứng.
-- Không có lỗi recovery chưa được xử lý.
+- Backup chain completed without missing/corrupt links.
+- Database starts cleanly and accepts reads.
+- Schemas, extensions, and roles match.
+- Indexes and constraints check clean per engine tools.
+- Sample foreign keys and object references resolve.
+- Zero unresolved recovery warnings.
 
-### 24.7. Bước 7 — Kiểm tra nghiệp vụ
+### 24.7. Step 7 — Business Validation
 
-Ví dụ nền tảng học tập:
+For a learning platform:
 
-- Học viên L42 còn tài khoản và được phân quyền.
-- Attempt A317 tồn tại với đúng nội dung theo snapshot.
-- Điểm số có bản ghi hợp lệ, không trùng.
-- Tệp bài nộp có checksum đúng.
-- Không có event/job trùng gây chấm hai lần.
-- Một số API đọc trọng yếu trả kết quả phù hợp.
+- Learner `L42` exists with intact roles.
+- Attempt `A317` preserves expected content.
+- Scores hold valid, non-duplicated entries.
+- Submission files match expected checksums.
+- No duplicate grading events exist.
+- Key read APIs return accurate payloads.
 
-### 24.8. Bước 8 — Quyết định cách cutover hoặc trích xuất
+### 24.8. Step 8 — Decide Between Full Cutover vs. Targeted Merge
 
-Hai lựa chọn khác nhau:
+Two distinct paths:
 
-- **Cutover toàn bộ** sang instance được phục hồi tại mốc T: đơn giản hơn về nhất quán nhánh nhưng có nguy cơ mất cập nhật tốt sau T.
-- **Trích xuất/merge dữ liệu bị ảnh hưởng** vào hệ đang vận hành: giữ được các transaction hợp lệ mới hơn nhưng khó hơn vì khóa, quan hệ và xung đột.
+- **Full cutover** to the instance restored at time `T`: cleaner branch state, at the risk of losing valid writes committed after `T`.
+- **Selective extraction/merge** of lost rows back into live production: preserves recent valid transactions, yet adds complexity around foreign keys, constraints, and concurrent writes.
 
-Quyết định cần dựa vào phạm vi lỗi và phê duyệt, không chỉ bản backup nào restore nhanh.
+Pick based on blast radius and stakeholder sign-off, not merely whichever restores fastest.
 
-### 24.9. Bước 9 — Khôi phục service và theo dõi
+### 24.9. Step 9 — Restore Service and Monitor
 
-Sau cutover:
+Post-cutover checks:
 
-- Kiểm tra DNS/load balancer/connection strings.
-- Theo dõi DB replication/backup schedules.
-- Kiểm tra job queue và consumer.
-- Xác nhận liveness/readiness.
-- Theo dõi lỗi ghi mới và trạng thái object storage.
+- Update/verify DNS, load balancers, and connection strings.
+- Confirm ongoing replication and scheduled backups resume cleanly.
+- Monitor job queues and workers.
+- Confirm health/readiness endpoints.
+- Watch new write error rates and object-storage health.
 
-### 24.10. Bước 10 — Ghi nhận kết quả và học từ sự cố
+### 24.10. Step 10 — Record Outcomes and Learn
 
-Runbook nên ghi:
+Log inside the incident record:
 
 ~~~text
 Incident ID
 Recovery target
-Backup IDs và log segments đã dùng
-Thời gian từng bước
-RPO/RTO thực đạt
-Các kiểm tra PASS/FAIL
-Dữ liệu còn phải đối soát
-Người phê duyệt cutover
-Hành động phòng ngừa
+Backup IDs and log segments used
+Step-by-step timings
+Measured RPO and RTO
+Checks PASS/FAIL
+Remaining reconciliation items
+Cutover approver
+Preventive follow-up actions
 ~~~
 
-Một restore “có vẻ chạy xong” nhưng không có bằng chứng **bản ghi nào đúng và dịch vụ nào đã sẵn sàng** chưa phải kiểm thử phục hồi hoàn chỉnh.
+A restore that "seemed to finish" without **verified records and readiness checks** is incomplete.
 
-## 25. Kiểm tra phục hồi: backup PASS chưa phải restore PASS
+## 25. Restore Verification: "Backup PASS" Is Not "Restore PASS"
 
-**Restore verification** là thực hiện hoặc mô phỏng đủ quy trình để xác minh bản sao có thể chuyển thành **dịch vụ và dữ liệu hợp lệ**, trong môi trường kiểm soát.
+**Restore verification** exercises recovery in a controlled environment to prove archived copies yield **valid data and working services**.
 
-### 25.1. Các mức kiểm tra
+### 25.1. Verification Levels
 
-| Mức | Kiểm tra | Hạn chế |
+| Level | What It Tests | Limitations |
 | --- | --- | --- |
-| Backup job status | Công cụ báo nhiệm vụ thành công | Không chứng minh dữ liệu đọc/restore được |
-| Object/file integrity | Hash và kích thước so manifest | Không chứng minh nhất quán DB |
-| Restore to isolated instance | Đọc và phục hồi được bản sao | Có thể chưa chạm đầy đủ ứng dụng |
-| DB consistency checks | Schema/index/transaction state hợp lệ | Không chứng minh luồng nghiệp vụ |
-| Application smoke tests | Đăng nhập, xem khóa học, tra kết quả | Không kiểm mọi dữ liệu/đường đi |
-| Business reconciliation | Số lượng, tổng, khóa ngoại, đối chiếu ngoài | Phụ thuộc bộ invariants và phạm vi |
-| Full DR drill | Đo chuyển đổi hệ thống và RTO | Tốn tài nguyên, cần cô lập tốt |
+| Backup job status | Tool exited cleanly | Proves neither readability nor restorability |
+| File/object integrity | Byte hashes match manifest | Proves nothing about DB consistency |
+| Restore to isolated host | Backup unpacks and starts | May skip app compatibility |
+| DB consistency checks | Schemas, indexes, TX state valid | Does not test app workflows |
+| App smoke tests | Login, course browse, grade read | Narrow sampling of data/paths |
+| Business reconciliation | Row counts, sums, FKs, cross-system diffs | Limited by encoded invariant coverage |
+| Full DR drill | End-to-end failover & measured RTO | Resource-heavy; demands strict isolation |
 
-### 25.2. Bài thử phải chọn cả bản cũ, không chỉ bản mới nhất
+### 25.2. Test Older Backups Too, Not Only Last Night's
 
-Nếu mọi lần chỉ restore bản backup vừa tạo, có thể không biết **bản của 20 ngày trước đã hỏng**, hoặc không biết chuỗi incremental cũ đã thiếu đoạn.
+Testing solely yesterday's snapshot misses **corruption in a 20-day-old baseline** or gaps breaking older incremental chains.
 
-Cần lấy mẫu **nhiều thế hệ, nhiều loại bản và nhiều target PITR** phù hợp yêu cầu, đồng thời thực hiện những bài thử toàn diện định kỳ.
+Sample **multiple ages, backup types, and PITR targets** regularly alongside periodic full drills.
 
-### 25.3. Test checksum và test semantic
+### 25.3. Checksum Tests vs. Semantic Tests
 
-Hai câu hỏi:
+Two questions:
 
-1. **Byte có nguyên vẹn không?**
-2. **Dữ liệu có đúng nghĩa nghiệp vụ không?**
+1. **Are the bytes intact?**
+2. **Is the meaning business-valid?**
 
-Một tệp backup chứa database đã bị xóa nhầm nhưng không bị corrupt vẫn có **checksum hoàn toàn hợp lệ**. Vì thế cần kiểm tra **bất biến** và chọn thời điểm sạch.
+A backup capturing an accidentally wiped table still passes **SHA-256 verification cleanly**. Verify **business invariants** to locate truly clean points.
 
-### 25.4. Kiểm tra tính nhất quán cross-resource
+### 25.4. Cross-Resource Consistency Checks
 
-Ví dụ:
+Example:
 
 ~~~text
-DB has 1000 submission references
-Object storage has 998 referenced files
+DB holds 1000 submission references
+Object storage holds 998 referenced files
 ~~~
 
-Cần xác định 2 tệp thiếu do **backup thiếu, lỗi restore, dữ liệu gốc thiếu trước backup hay chính sách xóa hợp lệ**. Không chỉ sửa số đếm cho khớp.
+Investigate whether those 2 missing objects stemmed from **missing backups, restore mistakes, pre-backup deletion bugs, or valid retention purges**—never fudge counts to make numbers look pretty.
 
-### 25.5. Đo RTO như người dùng thực thấy
+### 25.5. Measure User-Visible RTO
 
-DB có thể đã khởi động sau 20 phút, nhưng API chưa hoạt động vì thiếu secret, migration, DNS hoặc index. RTO nên đo tới **chức năng nghiệp vụ được định nghĩa hoạt động**, không phải thời điểm process DB trả PID.
+A DB booting in 20 minutes means little if APIs fail for another hour awaiting secrets, migrations, DNS, or rebuilt indexes. Measure RTO until **defined user-facing capabilities operate properly**, not just DB process startup.
 
-### 25.6. Tiêu chí PASS nên cụ thể
+### 25.6. Make PASS Criteria Explicit
 
 ~~~text
 Restore selected backup chain: PASS
@@ -1746,34 +1738,34 @@ Measured RTO <= target: PASS
 Measured RPO <= target: PASS
 ~~~
 
-Nếu một tiêu chí FAIL, báo rõ **giới hạn khả năng phục hồi**. Không đổi thành “PASS toàn bộ” chỉ vì không thấy exception.
+If any check fails, document the **exact recovery gap** rather than marking "PASS overall."
 
-### 25.7. Kiểm tra backup phải tự tạo cảnh báo hữu ích
+### 25.7. Emit Actionable Backup Telemetry
 
-Đừng chỉ lưu log “backup succeeded”. Nên có:
+Track beyond "backup succeeded":
 
 - Backup age.
 - Age of latest archived WAL.
-- Restore point coverage.
-- Integrity verification status.
-- Last successful restore drill.
-- RTO/RPO thực đo.
-- Key/permission availability.
-- Capacity/retention drift.
+- Restore point coverage window.
+- Integrity check status.
+- Date of last verified restore drill.
+- Measured RPO and RTO.
+- Key/KMS/permission readiness.
+- Storage growth and retention drift.
 
-### 25.8. Restore test có thể làm phát sinh side effect nguy hiểm
+### 25.8. Restore Tests Must Guard Against Dangerous Side Effects
 
-Một bản DB phục hồi có thể chứa outbox message “gửi email chưa xong”. Nếu môi trường test bật consumer trỏ vào production, nó có thể gửi email thật.
+A restored DB backup can hold queued outbox rows saying "send confirmation email." Pointing workers at live brokers or mailers from a restore test sends real customer emails!
 
-**Cô lập network, vô hiệu hóa side effect hoặc dùng fake dependencies** trước khi khởi động worker. Đây là bước bắt buộc trong kế hoạch kiểm thử nghiêm túc.
+**Isolate networking, stub external dependencies, or enforce replay-safe flags** before starting workers in any restore test.
 
-## 26. Thực hành mô hình: nhật ký append-only có checksum
+## 26. Hands-On Toy Model: Checksummed Append-Only Log
 
-Để thấy vì sao nhật ký hỗ trợ khôi phục, ta xây một mô hình **nhỏ, đơn tiến trình, chỉ ghi những phép gán giá trị**. Đây **không phải DBMS, không có transaction nhiều bản ghi, không xử lý concurrent writers và không đủ tính năng để bảo vệ dữ liệu production**.
+To see concretely how logs drive recovery, let us examine a **small, single-process, key-value `set` model**. It is **not a real DBMS, supports no multi-record transactions, handles no concurrent writers, and is unsuitable for production data**.
 
-### 26.1. Đặc tả toy log
+### 26.1. Toy Log Specification
 
-Một record logic:
+Logical record:
 
 ~~~json
 {
@@ -1784,16 +1776,16 @@ Một record logic:
 }
 ~~~
 
-Mỗi record có:
+Fields:
 
-- `seq`: số thứ tự tăng dần.
-- `operation="set"`: phép gán tuyệt đối.
-- `key` và `value`: trạng thái cần ghi.
-- `sha256` của payload theo encoding đã chuẩn hóa trong ví dụ.
+- `seq`: monotonically increasing sequence number.
+- `operation="set"`: absolute key assignment.
+- `key` and `value`: recorded state.
+- `sha256` of canonicalized payload bytes.
 
-Ghi lại `set(key,value)` có lợi hơn `increment counter` trong mô hình phát lại, vì nếu vô tình replay cùng record nhiều lần, phép gán cùng giá trị **không cộng thêm một lượt**. Tuy nhiên, việc replay nhiều lần vẫn cần quy tắc sequence/checkpoint rõ ràng khi log có nhiều phiên bản hoặc side effect khác.
+Recording idempotent `set(key, value)` is safer during simple replay than non-idempotent `increment counter`, because replaying the same assignment does not double-count. Still, multi-version logs and external side effects require strict sequence/checkpoint boundaries.
 
-### 26.2. Chuyển record thành bytes
+### 26.2. Encoding Records to Bytes
 
 ~~~python
 import hashlib
@@ -1802,7 +1794,7 @@ import json
 
 def encode_record(seq: int, key: str, value: str) -> bytes:
     if seq < 1 or not key:
-        raise ValueError("seq và key không hợp lệ")
+        raise ValueError("Invalid seq or key")
 
     payload = {
         "seq": seq,
@@ -1810,7 +1802,7 @@ def encode_record(seq: int, key: str, value: str) -> bytes:
         "key": key,
         "value": value,
     }
-    # Cách biểu diễn ổn định cho toy format.
+    # Deterministic canonical encoding for the toy format.
     payload_bytes = json.dumps(
         payload,
         sort_keys=True,
@@ -1833,9 +1825,9 @@ def encode_record(seq: int, key: str, value: str) -> bytes:
     )
 ~~~
 
-JSON Lines ở đây là **định dạng giảng dạy**, không có bảo đảm giống binary WAL của một DBMS. Chuỗi hash giúp kiểm tra sự thay đổi byte của payload theo encoding đã chọn, **không xác thực người ghi** vì không dùng khóa/chữ ký.
+JSON Lines serves purely as an **instructional format**, lacking binary DBMS WAL guarantees. The SHA-256 digest detects byte corruption under the canonical serializer, **not unkeyed forgery** since no secret key/signature is involved.
 
-### 26.3. Append và yêu cầu flush bền vững
+### 26.3. Appending with Flush and Sync
 
 ~~~python
 import os
@@ -1844,7 +1836,7 @@ from pathlib import Path
 
 def append_record(path: Path, record_bytes: bytes) -> None:
     if not record_bytes.endswith(b"\n"):
-        raise ValueError("Record thiếu dấu kết thúc")
+        raise ValueError("Record missing newline terminator")
 
     with path.open("ab") as log:
         log.write(record_bytes)
@@ -1852,16 +1844,16 @@ def append_record(path: Path, record_bytes: bytes) -> None:
         os.fsync(log.fileno())
 ~~~
 
-Trong mô hình **một writer** và storage tuân thủ hợp đồng, hàm yêu cầu đưa record xuống lớp lưu trữ trước khi trả. Nhưng:
+Under a **single-writer** contract on compliant storage, this requests durability before returning. Still:
 
-- Nếu process crash **trong lúc ghi**, có thể còn record dở.
-- Nếu nhiều process cùng append, cần cơ chế đồng bộ và framing riêng.
-- Nếu phải tạo mới log file, còn vấn đề độ bền của **directory metadata** theo nền tảng.
-- Nếu muốn nhiều field thay đổi **nguyên tử**, một record `set` đơn lẻ chưa đủ.
+- Crashing **mid-write** can leave a torn final line.
+- Concurrent writers would corrupt lines without locking and framing.
+- Creating a brand-new file omits **parent directory sync** depending on OS.
+- Atomic multi-key mutations are unsupported by a single `set` record.
 
-Vì vậy không được sao chép hai hàm này làm engine giao dịch.
+Never copy these toy functions as a production storage engine.
 
-### 26.4. Replay chỉ những record hợp lệ
+### 26.4. Replaying Valid Records Only
 
 ~~~python
 import hashlib
@@ -1888,8 +1880,8 @@ def replay_log(path: Path) -> tuple[dict[str, str], int]:
     with path.open("rb") as stream:
         for raw_line in stream:
             if not raw_line.endswith(b"\n"):
-                # Fail closed: không tự coi record bị cắt là commit.
-                raise IOError("Record cuối chưa hoàn chỉnh")
+                # Fail closed: never treat a truncated tail record as committed.
+                raise IOError("Incomplete trailing log record")
 
             try:
                 envelope = json.loads(raw_line.decode("utf-8"))
@@ -1900,7 +1892,7 @@ def replay_log(path: Path) -> tuple[dict[str, str], int]:
                 ).hexdigest()
 
                 if expected_hash != actual_hash:
-                    raise ValueError("Checksum không khớp")
+                    raise ValueError("Checksum mismatch")
                 if (
                     payload["operation"] != "set"
                     or not isinstance(payload["key"], str)
@@ -1908,7 +1900,7 @@ def replay_log(path: Path) -> tuple[dict[str, str], int]:
                     or type(payload["seq"]) is not int
                     or payload["seq"] != last_seq + 1
                 ):
-                    raise ValueError("Record sai schema hoặc sequence")
+                    raise ValueError("Invalid record schema or sequence")
             except (
                 UnicodeError,
                 json.JSONDecodeError,
@@ -1917,7 +1909,7 @@ def replay_log(path: Path) -> tuple[dict[str, str], int]:
                 ValueError,
             ) as error:
                 raise IOError(
-                    "Nhật ký không hợp lệ; cần điều tra phục hồi"
+                    "Invalid log detected; recovery investigation required"
                 ) from error
 
             state[payload["key"]] = payload["value"]
@@ -1926,9 +1918,9 @@ def replay_log(path: Path) -> tuple[dict[str, str], int]:
     return state, last_seq
 ~~~
 
-Hàm kiểm tra checksum và sequence, rồi áp dụng những **phép gán**. Nếu gặp record bị cắt hoặc không hợp lệ, nó **báo lỗi thay vì tự bỏ qua ở giữa log**. Một engine production có thể có quy tắc riêng về **torn tail, stable prefix, redo/undo và record commit**, nên không thể suy ra rằng mọi record dở nên được bỏ qua tùy ý.
+The reader validates checksums and contiguous sequence numbers before applying **`set`s**. On encountering torn tails or invalid records, it **raises an error rather than skipping silently**. Production engines apply specialized rules for **torn tails, stable prefixes, redo/undo, and commit markers**, so never assume skipping broken records is safe generally.
 
-### 26.5. Chạy thử mô hình trên dữ liệu giả
+### 26.5. Running the Toy Model on Sample Data
 
 ~~~python
 from pathlib import Path
@@ -1952,38 +1944,38 @@ with TemporaryDirectory() as folder:
     }
 ~~~
 
-Đoạn thử tạo file trong thư mục tạm và gọi các hàm ở trên. Nó minh họa **replay state từ một log hợp lệ**, không phải kiểm thử mất điện thật hoặc chứng minh `fsync` đúng trên mọi thiết bị.
+This tests log replay in a temporary folder. It illustrates **reconstructing state from a valid log**, not real power-loss hardware verification.
 
-### 26.6. Bất biến của mô hình
+### 26.6. Invariant of the Toy Model
 
-Với những record hợp lệ có sequence \(1,\ldots,n\):
+For valid contiguous records \(1, \ldots, n\):
 
 \[
-\operatorname{Replay}(L_1,\ldots,L_n)
+\operatorname{Replay}(L_1, \ldots, L_n)
 \]
 
-tạo trạng thái chứa **giá trị của lần `set` cuối cho mỗi key**, với giả thiết sequence đúng và không có side effect khác. Nếu record thứ \(i\) thiếu, thuật toán báo lỗi vì chuỗi không liên tục.
+produces a map containing the **last `set` value per key**, assuming contiguous sequences and no external side effects. Missing record \(i\) halts replay on sequence gap.
 
-### 26.7. Vì sao đây chưa phải WAL chuẩn?
+### 26.7. Why Is This Not a Full WAL?
 
-Vì nó thiếu:
+It lacks:
 
-- Transaction ID và ranh giới commit.
-- Redo/undo nhiều trang và dirty page metadata.
-- Concurrency, crash-safe file creation/segment rotation.
-- Phân biệt update chưa commit và đã commit.
-- Checkpoint/recovery metadata.
-- Đồng bộ nhiều file/volume.
-- Phát hiện và xử lý những lỗi I/O phức tạp.
-- Backup, retention, encryption, replication.
+- Transaction IDs and commit markers.
+- Multi-page redo/undo and dirty page tables.
+- Concurrency, crash-safe segment creation, and log rotation.
+- Distinguishing uncommitted vs. committed updates.
+- Checkpoint recovery metadata.
+- Multi-file/multi-volume coordination.
+- Complex I/O fault handling.
+- Backups, retention, encryption, and replication.
 
-**Bài học quan trọng là mô hình hóa đúng thứ tự và dữ liệu cần để replay**, không phải viết một storage engine đầy đủ trong vài chục dòng Python.
+**Key lesson:** model **ordering and replay data** cleanly—not re-inventing a database engine in fifty lines of Python.
 
-## 27. Checkpoint và snapshot trong một ứng dụng nhỏ
+## 27. Checkpoints and Snapshots in a Small Application
 
-Nếu replay log từ đầu mỗi lần khởi động, thời gian có thể tăng theo **tổng số record kể từ ngày đầu**. Một snapshot trạng thái có thể giúp giới hạn phần cần replay.
+Replaying from LSN 1 on every startup grows linearly with lifetime history. State snapshots cap replay length.
 
-### 27.1. Snapshot kèm sequence
+### 27.1. Snapshot Paired with Sequence Number
 
 ~~~json
 {
@@ -1995,38 +1987,38 @@ Nếu replay log từ đầu mỗi lần khởi động, thời gian có thể t
 }
 ~~~
 
-Khi khởi động lại:
+On restart:
 
-1. Đọc snapshot hợp lệ tới sequence 1000.
-2. Tìm log record từ **1001 trở đi** trong chuỗi đúng.
-3. Replay theo thứ tự để cập nhật state.
+1. Load valid snapshot at `seq = 1000`.
+2. Scan log records starting from **`1001` onward** in contiguous order.
+3. Replay in order to bring state current.
 
-### 27.2. Điểm nguy hiểm khi snapshot và log là hai file
+### 27.2. The Danger When Snapshots and Logs Live in Separate Files
 
-Nếu:
-
-~~~text
-1. Snapshot state tới seq=1000
-2. Xóa log cũ tới seq=1000
-~~~
-
-nhưng snapshot chưa được ghi/sync bền vững trước lúc xóa log, crash có thể làm **mất cả state gốc lẫn log cần thiết**.
-
-Thứ tự an toàn hơn ở mức ý tưởng:
+If code executes:
 
 ~~~text
-Create snapshot temp at seq=1000
-Validate/sync snapshot
-Publish snapshot atomically theo storage API
-Validate backup/snapshot reference
-Only then consider log truncation, after all dependencies checked
+1. Snapshot state through seq=1000
+2. Delete old logs through seq=1000
 ~~~
 
-Đây không phải thủ tục trực tiếp cho mọi DBMS; cần tuân theo engine của hệ thống thực.
+yet crashes before the snapshot reaches durable storage, deleting old logs destroys **both the snapshot and the logs needed to rebuild**.
 
-### 27.3. Generation number và manifest
+Safer conceptual sequence:
 
-Thay vì sửa đè một tệp snapshot duy nhất, có thể tạo:
+~~~text
+Write temp snapshot at seq=1000
+Validate / fsync snapshot
+Atomically publish snapshot per storage API
+Verify backup / snapshot reference
+Only then consider truncating logs after checking all dependents
+~~~
+
+Follow official engine rules rather than ad-hoc scripts in production DBMSs.
+
+### 27.3. Generation Numbers and Manifests
+
+Instead of overwriting one snapshot file in place, write:
 
 ~~~text
 snapshot-0001000.json
@@ -2034,156 +2026,156 @@ snapshot-0002000.json
 manifest-current.json
 ~~~
 
-Metadata chứa sequence/filename/checksum để biết bản nào có hiệu lực. Cần bảo đảm **manifest và snapshot** có một quy tắc atomic publish/rollback rõ; một manifest tham chiếu tới file chưa sync là một dạng crash bug.
+Manifests store active sequence, filename, and checksums. Ensure **manifest updates and snapshot writes** preserve safe sync ordering so a manifest never points to an unsynced or partial file.
 
-### 27.4. Checkpoint phải thống nhất với luồng xử lý
+### 27.4. Checkpoints Must Align with Transaction Boundaries
 
-Giả sử cập nhật hai key cùng transaction:
+Suppose one logical update sets two keys:
 
 ~~~text
 student.L42.score = 9
 student.L42.status = "completed"
 ~~~
 
-Snapshot có score mới nhưng status cũ có thể không thỏa invariant. Cần lấy snapshot **ở ranh giới transaction** hoặc có cơ chế nhất quán phù hợp, không đơn giản serialize một dictionary mutable **trong lúc thread khác đang sửa**.
+A snapshot capturing the new score alongside the old status breaks consistency. Snapshot **at clean transaction boundaries** rather than serializing a live mutable dictionary **while other threads edit it**.
 
-### 27.5. Chi phí recovery
+### 27.5. Recovery Complexity
 
-Nếu checkpoint tại LSN \(c\), crash ở LSN \(n\), công việc replay đơn giản có thể xấp xỉ:
+With checkpoint at LSN \(c\) and crash at LSN \(n\), naive replay scales roughly:
 
 \[
-O(n-c)
+O(n - c)
 \]
 
-theo số record cần duyệt, cộng chi phí đọc snapshot và áp dụng cập nhật. Nhưng trong engine thực còn metadata, random I/O, undo/redo, index và nhiều cấu trúc khác.
+in scanned records, plus loading the snapshot. Real DBMSs add metadata scans, random page I/O, undo passes, and index maintenance.
 
-### 27.6. Snapshot cũ không thay thế archive log
+### 27.6. Old Snapshots Do Not Replace Log Archives
 
-Snapshot ở mốc T nếu không có log sau T chỉ cho phép phục hồi gần mốc T. Muốn đạt RPO thấp trong khoảng giữa các snapshot, cần **log archive hoặc cơ chế bền vững tương đương**.
+A snapshot at `T` without subsequent logs only recovers to `T`. Achieving tight RPOs between snapshots requires **continuous log archiving or equivalent durable streams**.
 
-## 28. Phục hồi đồng bộ giữa DB, tệp và công việc ngoài hệ thống
+## 28. Coordinated Recovery Across DBs, Files, and External Jobs
 
-Một cơ sở dữ liệu có thể phục hồi chính xác nhưng **nền tảng học tập vẫn sai** nếu object storage/queue/payment provider ở trạng thái khác.
+Even a spotless DB restore leaves the **learning platform inconsistent** if object storage, queues, or payment providers hold state from a different timeline.
 
-### 28.1. Ranh giới giao dịch
+### 28.1. Transaction Boundaries
 
 ~~~text
 DB transaction COMMIT
         |
-        +-- ghi row submission
-        +-- ghi outbox event
+        +-- insert submission row
+        +-- insert outbox event
 
 Object storage:
-        +-- tệp bài nộp gốc
+        +-- original submission file
 
 Queue:
-        +-- công việc chấm bài
+        +-- grading job
 
 Email provider:
-        +-- thông báo kết quả
+        +-- score notification
 ~~~
 
-Không được mặc định một lệnh rollback của DB có thể **thu hồi file đã xóa, message đã gửi hoặc email đã phát**.
+A DB rollback never **undeletes external files, recalls queue messages, or pulls back sent emails**.
 
-### 28.2. Một chu trình tiếp nhận tệp an toàn hơn
+### 28.2. Safer File Ingestion Flow
 
-Một thiết kế có thể:
+A sounder pipeline:
 
-1. Upload tệp vào một **object key tạm/phiên bản bất biến**.
-2. Xác minh checksum/kích thước và quyền.
-3. Trong DB transaction, ghi **tham chiếu tới object version** và trạng thái nhận.
-4. Commit transaction.
-5. Dùng outbox để phát job chấm.
+1. Upload payload to a **staging/version-immutable object key**.
+2. Verify checksum, size, and authorization.
+3. Inside a DB transaction, save the **explicit object version reference** and status.
+4. Commit the DB transaction.
+5. Publish grading job via **transactional outbox**.
 
-Nếu crash trước DB commit, có thể còn object **mồ côi** cần cleanup theo retention. Nếu crash sau commit trước outbox publish, publisher có thể phát lại; worker phải idempotent.
+Crashing before DB commit leaves at worst an **orphan staging object** cleaned by lifecycle rules. Crashing between commit and outbox publish retries safely via the outbox and idempotent workers.
 
-### 28.3. Restore DB phải kiểm tra object version
+### 28.3. Restoring the DB Requires Matching Object Versions
 
-Giả sử DB backup ngày 10 tham chiếu version V1 của tệp, còn ngày 12 object bị thay bằng V2. Nếu chỉ restore DB ngày 10 và tải “object mới nhất”, kết quả có thể **không khớp bài nộp đã chấm**.
+Suppose Day 10's DB backup points to object `V1`, while Day 12 overwrote that key with `V2`. Restoring Day 10's DB and fetching "latest object" pairs the old record with **wrong submission content**.
 
-Giải pháp tùy hệ thống: **version ID, immutable object key, checksum và backup object cùng phạm vi**, có kế hoạch retention phù hợp.
+Prevent this with **explicit version IDs, immutable content keys, checksums, and aligned object retention/backups**.
 
-### 28.4. Khôi phục queue từ nguồn bền vững
+### 28.4. Rebuilding Queues from Durable State
 
-Một queue có thể mất trạng thái theo sự cố riêng. Nếu DB có **outbox và operation state**, hệ thống có thể tái tạo job cần chạy, với **ID cố định** để worker không áp dụng side effect trùng.
+Queues can lose transient state independently. Keeping an **outbox and operation-state table** in the DB allows safely re-queuing unfinished jobs under **stable IDs** so idempotent workers never double-execute side effects.
 
-Không được tự động gửi lại **mọi sự kiện lịch sử** vào một consumer đang phát email thật mà không có cơ chế replay-safe.
+Never blindly replay **every historical event** into workers wired to live emailers without replay guards.
 
-### 28.5. External payment
+### 28.5. External Payment Providers
 
-Nếu service đã gọi payment provider trước crash rồi backup DB về mốc cũ, provider có thể vẫn giữ **giao dịch đã thanh toán**. DB phục hồi không thể tự suy “không còn payment row” thành “khách chưa bị trừ tiền”.
+If the app charged a customer via an external gateway before a crash and the DB rewinds to an earlier backup, the gateway still holds the **completed charge**. Never interpret "missing DB payment row" as "customer wasn't billed."
 
-Cần **tra cứu bằng payment operation ID**, đối soát statement/ledger từ provider và sửa trạng thái theo nghiệp vụ.
+Query the gateway by **payment operation ID**, reconcile provider statements/ledgers, and repair DB state accurately.
 
-### 28.6. Chế độ replay
+### 28.6. Replay Mode
 
-Khi tái dựng projection hoặc worker state từ event log, nên có phân biệt:
+When rebuilding projections or worker states from event logs, separate modes clearly:
 
 ~~~text
 REPLAY_MODE:
-  rebuild local state
-  do not reissue external irreversible side effects
+  rebuild local read state
+  do not re-emit external irreversible side effects
 
 LIVE_MODE:
-  process new messages with idempotency rules
+  process live events with idempotency rules
 ~~~
 
-Nhưng việc phân loại **side effect nào được phép replay** phải do thiết kế nghiệp vụ quyết định, không chỉ một cờ Boolean rải rác.
+Deciding **which side effects are safe to re-run** is an explicit architectural rule, not an afterthought boolean flag.
 
-### 28.7. Recovery phải bao gồm trạng thái “chưa biết”
+### 28.7. Recovery Must Preserve `UNKNOWN` States
 
-Nếu trước crash có operation đang ở `PAYMENT_UNKNOWN`, restore cần giữ đủ ID để **đối soát**, không tự chuyển thành `FAILED` rồi tạo một khoản thu mới. Đây là giao điểm giữa kiến thức **mạng timeout** và **dữ liệu bền vững**.
+If an operation sat in `PAYMENT_UNKNOWN` pre-crash, keep its **operation ID** across restores so reconciliation resolves true outcome—never coerce unknown states to `FAILED` and double-charge. Here **network timeouts** intersect directly with **persistent data recovery**.
 
-## 29. Case study: phục hồi nền tảng học tập sau xóa nhầm
+## 29. Case Study: Recovering a Learning Platform After Accidental Deletion
 
-Giả sử hệ thống học tập có:
+Assume a platform runs:
 
-- DB chính quản lý khóa học, học viên, bài nộp và điểm.
-- Object storage chứa tệp bài nộp gốc.
-- Queue/worker chấm bài bất đồng bộ.
-- Search index được sinh lại từ DB.
-- Backup full hằng ngày, lưu WAL archive liên tục theo quy trình.
+- Primary relational DB (courses, learners, submissions, scores).
+- Object storage holding raw submission binaries.
+- Async grading queues and workers.
+- Search index rebuilt from DB.
+- Nightly full DB backups plus continuous WAL archiving.
 
-### 29.1. Mô tả sự cố
+### 29.1. Incident Description
 
-Ngày 29/11 lúc 14:05, một lệnh cập nhật cấu hình sai dẫn tới **xóa 2.000 row bài nộp**. Lệnh đã commit. Đến 14:40 mới phát hiện. Trong 35 phút ấy, vẫn có **180 lượt nộp mới hợp lệ**.
+On Nov 29 at 14:05, a faulty maintenance script accidentally **deletes 2,000 submission rows** and commits. The mistake is noticed at 14:40. During those 35 minutes, learners submitted **180 valid new submissions**.
 
 ~~~text
 01:00                   14:05                 14:40
  |-----------------------|---------------------|
- Full backup            DELETE sai           Phát hiện
- |<-------- archived WAL có chuỗi liên tục -------->|
+Full backup             Bad DELETE            Detected
+ |<-------- contiguous archived WAL ---------->|
                           |
-              180 submissions mới hợp lệ sau mốc lỗi
+              180 valid submissions arrived post-error
 ~~~
 
-Tất cả số lượng và thời gian là **ví dụ giả định**, không chỉ một hệ thống thật.
+Counts and times are **hypothetical** for illustration.
 
-### 29.2. Vì sao crash recovery không giúp?
+### 29.2. Why Crash Recovery Cannot Help
 
-Lệnh `DELETE` đã được **COMMIT hợp lệ** dưới góc nhìn DBMS. Nếu restart DB, WAL/crash recovery có nhiệm vụ giữ các transaction đã commit theo bảo đảm, **kể cả transaction xóa sai**.
+The `DELETE` **committed validly** as far as the DBMS knows. Restarting the DB triggers WAL crash recovery, which preserves all committed transactions—**including the unwanted delete**.
 
-Muốn đảo sai sót logic, cần **PITR, backup/version history hoặc thao tác bù có kiểm soát**.
+Fixing committed logic errors demands **PITR, versioned backups, or controlled compensating merges**.
 
-### 29.3. Vì sao không restore production thẳng về 14:04?
+### 29.3. Why Not Roll Live Production Directly Back to 14:04?
 
-Nếu toàn bộ DB quay về 14:04, 180 lượt nộp mới hợp lệ sau 14:05 có thể **bị mất trong nhánh được phục hồi**, cùng các thay đổi khác như đăng ký tài khoản, chấm điểm và cấu hình.
+Rewinding live production to 14:04 erases those **180 valid submissions** committed after 14:05 along with enrollments, scores, and profile edits made in between.
 
-Nên xem xét **restore tại môi trường phụ**, tìm 2.000 row bị xóa và **merge có kiểm soát** về production. Việc merge có thể khó nếu có khóa ngoại, index, event hoặc quyền đã thay đổi sau thời điểm đó.
+Instead, **restore into an isolated recovery DB**, isolate the 2,000 deleted rows, and execute a **controlled merge** into production—carefully respecting foreign keys, triggers, indexes, and newer state transitions.
 
-### 29.4. Bước bảo toàn bằng chứng
+### 29.4. Preserving Evidence First
 
-Trước khi sửa:
+Before editing anything:
 
-1. Xác định chính xác thao tác xóa và thời điểm.
-2. Sao lưu/giữ bản hiện tại trước khi thử merge.
-3. Giữ WAL/log cần thiết và ngăn retention xóa mốc đang điều tra.
-4. Đóng băng quyền hoặc đường chạy gây lỗi theo quy trình.
-5. Ghi incident ID, người phê duyệt, phạm vi ảnh hưởng.
+1. Identify the exact statement and time window of the accidental delete.
+2. Snapshot/back up **current live DB state** before attempting merges.
+3. Pin archived WAL/backups so retention does not purge evidence during recovery.
+4. Revoke or freeze the buggy job/credentials that caused the delete.
+5. Record incident ID, approver, and blast radius.
 
-Không nên “chạy lại migration và hy vọng” mà không biết trạng thái đang có.
+Never "re-run migrations and hope" blindly.
 
-### 29.5. Restore bản phụ
+### 29.5. Side-Instance Restore
 
 ~~~text
 Full backup 01:00
@@ -2192,29 +2184,29 @@ Full backup 01:00
 Restore to isolated recovery DB
        |
        v
-Replay archive tới trước DELETE sai
+Replay archived WAL up to right before bad DELETE
        |
        v
-Kiểm tra số row và tham chiếu tệp
+Verify row counts and file references
        |
        v
-Export các row bị mất có kiểm soát
+Export deleted rows cleanly
 ~~~
 
-**Không bật worker gửi email hoặc gọi payment provider** trên DB phụ.
+**Keep email/payment workers disabled** on the side recovery DB.
 
-### 29.6. Tìm dữ liệu cần bù
+### 29.6. Identifying Exact Rows to Recover
 
-Giả sử mỗi submission có một ID duy nhất và thuộc người học. So sánh:
+Compare primary keys between:
 
-- Tập ID trên bản DB phục hồi trước lỗi.
-- Tập ID hiện tại trên production.
+- The pre-incident recovery snapshot.
+- Current live production.
 
-Xác định **những ID bị mất do DELETE sai**, không khôi phục mù mọi row khác nhau vì có thể có **xóa/hủy hợp lệ** sau mốc 14:04.
+Restore **specifically the rows wiped by the bad `DELETE`**, avoiding blindly resurrecting rows **legitimately deleted/cancelled** by users after 14:04.
 
-### 29.7. Kiểm tra tệp liên quan
+### 29.7. Checking Linked Submission Files
 
-Mỗi row có thể tham chiếu:
+Each restored row references:
 
 ~~~text
 submission_id: S-917
@@ -2223,487 +2215,481 @@ object_version: V3
 sha256: ...
 ~~~
 
-Restore row mà object đã bị xóa không đem lại bài nộp đầy đủ. Cần xác minh **version và checksum** của các object trước khi phục hồi tham chiếu.
+Restoring DB metadata without verifying object storage yields broken links. Validate **object versions and SHA-256 digests** prior to reconnecting records.
 
-### 29.8. Merge và ràng buộc dữ liệu
+### 29.8. Safe Merging Under Constraints
 
-Một kế hoạch merge an toàn phải xử lý:
+Merging must handle:
 
-- Foreign key.
-- Unique constraint.
-- Trạng thái submission/score.
-- Tính hợp lệ của attempt version.
-- Cập nhật đồng thời đang diễn ra.
-- Event/outbox sau khi bù dữ liệu.
+- Foreign keys.
+- Unique constraints.
+- Submission/grading state consistency.
+- Attempt version validity.
+- Ongoing live concurrent updates.
+- Downstream search/outbox updates post-merge.
 
-Nếu dùng một transaction lớn, phải cân nhắc khóa và ảnh hưởng latency. Nếu chia nhiều transaction, cần **ID/marker phục hồi và khả năng chạy lại an toàn**.
+Large single transactions risk locks and latency spikes; batched merges require **idempotent markers** so partial runs can resume safely.
 
-### 29.9. Không phát lại email “đã chấm xong” cho mọi row
+### 29.9. Never Spam 2,000 Duplicate Grade Emails
 
-Nếu khôi phục 2.000 row trong DB rồi phát tất cả event `SubmissionCreated` như sự kiện mới, học viên có thể nhận **2.000 email/notification trùng**.
+Inserting those 2,000 rows back as fresh `SubmissionCreated` events could blast **2,000 duplicate notifications** or double-grade already-scored items.
 
-Phân biệt:
+Separate:
 
-- Dữ liệu được **rebuild**.
-- Sự kiện cần **đồng bộ projection**.
-- Side effect ngoại vi **không được phát lại**.
+- Data **restoration**.
+- Read-projection **sync** (search indexes).
+- **Suppressed** external side effects (emails/billing).
 
-### 29.10. Đối soát 180 lượt nộp mới
+### 29.10. Reconciling the 180 Newer Submissions
 
-Sau merge, cần xác nhận:
+Post-merge verification must assert:
 
 \[
-\text{Valid submissions current}
-\supseteq
-\text{180 lượt nộp hợp lệ sau sự cố}
+\text{Valid current submissions} \supseteq \text{180 valid post-incident submissions},
 \]
 
-và các row được phục hồi không làm trùng những ID đã tồn tại.
+and restored rows never collided with or overwrote existing IDs.
 
-### 29.11. Kiểm tra nghiệp vụ
+### 29.11. Business Verification Checklist
 
-Các phép kiểm tra:
+- All 2,000 deleted rows recovered per incident scope.
+- All 180 post-incident submissions preserved intact.
+- Every submission maps to a valid owner.
+- Every object reference resolves to the matching version/hash.
+- Re-reading jobs creates zero duplicate scores.
+- Core APIs (view submission, grades, dashboards) respond accurately.
+- Incident audit exposes zero leaked PII.
 
-- Số lượng 2.000 row bị xóa được phục hồi theo danh sách sự cố.
-- 180 lượt nộp mới vẫn tồn tại.
-- Mọi submission có owner hợp lệ.
-- Mọi object reference có object/version tương ứng.
-- Không tạo điểm trùng khi worker đọc lại job.
-- Các API xem bài nộp, chấm điểm và thống kê hoạt động.
-- Audit incident/restore không lộ dữ liệu riêng tư.
+### 29.12. Measuring Incident RPO and RTO
 
-### 29.12. Đo RPO/RTO của sự cố
+Even if the side restore finished fast, if diffing, merging, and validation took 4 hours, measure **user-facing RTO** across the whole restoration.
 
-Nếu restore bản phụ thành công nhưng merge và validation mất 4 giờ, **thời gian người dùng được phục vụ đúng** phải được đo theo phạm vi RTO đã định.
+Once all 2,000 deleted rows and 180 newer rows reconcile cleanly, **effective loss on the targeted table** may approach zero, though avoid claiming "RPO = 0 system-wide" without auditing every related store.
 
-Nếu mọi lượt nộp tốt đều được giữ, **mất dữ liệu hiệu dụng** có thể bằng không đối với tập dữ liệu mục tiêu sau reconciliation, nhưng không nên tuyên bố “RPO=0 toàn hệ” nếu vẫn còn dữ liệu khác chưa kiểm.
+### 29.13. What If Logs or Backups Had a Gap?
 
-### 29.13. Nếu backup/log thiếu
+If archived WAL missed a segment inside the target window, report honestly that **standard PITR cannot reach that target**. Fallback options:
 
-Nếu archived WAL có gap đúng trong khoảng cần PITR, phải báo **đường phục hồi này không đáp ứng target**. Những lựa chọn còn lại có thể gồm:
+- Older full/incremental snapshots.
+- Recovering independent artifacts from versioned object storage or external feeds.
+- Lagged replicas caught prior to the delete (if still clean).
+- Event-sourcing histories able to rebuild state.
+- Authorized user re-submission where necessary.
 
-- Backup/snapshot cũ hơn.
-- Bản khác từ object version hoặc nguồn dữ liệu riêng.
-- Replica chậm còn trước điểm lỗi (nếu còn và hợp lệ).
-- Event lịch sử đủ để rebuild.
-- Thu thập lại dữ liệu từ phía người dùng trong phạm vi được phép.
+Never fabricate missing answers or scores without authoritative evidence.
 
-Không tự tạo lại điểm số hoặc câu trả lời không có bằng chứng.
+### 29.14. What If Ransomware Struck Instead of an Accident?
 
-### 29.14. Nếu ransomware tấn công thay vì xóa nhầm
+When production credentials are compromised:
 
-Khi credentials production có thể đã bị chiếm:
+1. Isolate compromised hosts and accounts.
+2. Lock down immutable backups and isolated keys.
+3. Determine a verified **clean pre-breach point** and infection scope.
+4. Provision clean infrastructure and rotate all credentials/secrets.
+5. Restore, scan/verify integrity, and expose networks only once hardened.
+6. Monitor closely for re-infection or anomalous activity.
 
-1. Cô lập các hệ bị ảnh hưởng.
-2. Bảo vệ bản backup độc lập/immutable và key.
-3. Xác định **mốc sạch** và phạm vi dữ liệu bị sửa.
-4. Dựng môi trường sạch, thay credentials theo quy trình.
-5. Restore, quét/kiểm chứng, chỉ mở network khi đã sẵn sàng.
-6. Giám sát nguy cơ tái nhiễm và hành vi bất thường.
+Restoring clean backups onto a **still-compromised host using old credentials** invites immediate re-encryption.
 
-Chỉ restore dữ liệu vào cùng môi trường bị xâm nhập **mà không xử lý nguyên nhân tấn công** có thể khiến bản phục hồi tiếp tục bị phá.
+### 29.15. Post-Incident Improvements
 
-### 29.15. Sau sự cố: cải thiện hệ thống
+- Enforce least privilege and approvals for mass deletes.
+- Consider soft deletes and object versioning where justified.
+- Continuously alert on backup and WAL archive lag/gaps.
+- Drill PITR across varied timestamps/targets.
+- Record clear consistency manifests linking DB snapshots and object versions.
+- Refine runbooks and run operator game days.
+- Profile actual restore timings to eliminate the slowest bottleneck.
 
-Các việc có thể làm:
+### 29.16. Key Takeaway from the Case Study
 
-- Thêm quyền tối thiểu và phê duyệt cho mass delete.
-- Thêm soft delete/versioning khi hợp lý.
-- Kiểm tra backup/log archive liên tục.
-- Thử PITR ở nhiều mốc hơn.
-- Lưu ID và snapshot consistency metadata.
-- Cập nhật runbook/đào tạo nhân sự.
-- Đo RTO thực tế và tối ưu bước chậm nhất.
+True recoverability is more than holding a `.sql` or `.tar` file—it requires **unbroken chains, clean targets, safe merge procedures, suppressed duplicate side effects, and business validation**.
 
-### 29.16. Bài học từ case study
+## 30. Common Misconceptions
 
-Một hệ thống khôi phục tốt không chỉ có file backup. Nó có **chuỗi dữ liệu đầy đủ, mốc đáng tin, cách trích xuất/merge đúng, bảo vệ side effect và phép kiểm tra nghiệp vụ**.
-
-## 30. Những hiểu lầm phổ biến
-
-| Nhận định sai | Vì sao sai | Cách hiểu chính xác |
+| False Claim | Why It Fails | Accurate Understanding |
 | --- | --- | --- |
-| “Ghi vào RAM là bền vững.” | RAM có thể mất khi crash/mất điện. | Cần hợp đồng lưu trữ. |
-| “`write()` trả về là đã an toàn trước mất điện.” | Có thể chỉ tới buffer/cache. | Hiểu flush/fsync và storage. |
-| “`flush()` giống `fsync()`.” | Giải quyết hai tầng buffer khác nhau. | Kiểm tra đúng API/OS. |
-| “COMMIT luôn sống qua mọi thảm họa.” | Phụ thuộc cấu hình, lỗi và miền lưu trữ. | Nêu durability contract và backup. |
-| “WAL là log text của ứng dụng.” | WAL có record/ordering phục hồi đặc thù. | Phân biệt recovery log và observability log. |
-| “Audit log đủ để dựng lại database.” | Có thể không chứa toàn bộ state/transaction. | Đánh giá dữ liệu và replay contract. |
-| “Event sourcing và WAL cùng một thứ.” | Ngữ nghĩa và schema khác. | Phân biệt business events và storage redo. |
-| “Redo nghĩa là gọi lại HTTP handler.” | Redo thường ở storage engine. | Không làm lại external side effect. |
-| “Sau checkpoint có thể xóa toàn log cũ.” | Có thể còn transaction/replica/backup phụ thuộc. | Dùng retention do engine quản lý. |
-| “Checkpoint là backup.” | Có thể chỉ là mốc metadata nội bộ. | Backup phải restore độc lập phù hợp. |
-| “Snapshot là bản copy độc lập hoàn toàn.” | CoW snapshot có thể chia sẻ cùng storage. | Xem failure domain. |
-| “Snapshot volume luôn consistent với ứng dụng.” | Có thể chỉ crash-consistent. | Phối hợp DB/ứng dụng. |
-| “Snapshot DB bao gồm mọi file bài nộp.” | Object storage là tài nguyên khác. | Backup toàn nguồn có thẩm quyền. |
-| “Mỗi bản incremental tự restore một mình.” | Có thể phụ thuộc full + incremental trước đó. | Kiểm tra chain. |
-| “Differential là đổi từ bản ngày trước.” | Thường tính từ full base. | Phân biệt với incremental. |
-| “Full backup nghĩa là cả hệ thống.” | Phạm vi có thể chỉ một DB. | Có manifest/scope rõ. |
-| “Có backup là khôi phục được.” | Có thể corrupt, thiếu key, chain, quyền. | Restore test thực tế. |
-| “Checksum PASS chứng minh dữ liệu đúng nghiệp vụ.” | Hash chỉ kiểm byte so expected. | Thêm semantic checks. |
-| “Hash nằm cạnh backup chống attacker sửa.” | Attacker có thể thay cả hash. | Xác thực manifest/phân quyền. |
-| “PITR không cần base backup.” | Nhiều hệ cần base + log chain. | Xác định quy trình DBMS. |
-| “Có mọi WAL thì restore tới bất kỳ timestamp nào.” | Còn cần base, timeline, metadata và semantics target. | Kiểm chứng PITR target. |
-| “Một câu DELETE commit sai sẽ bị crash recovery undo.” | Crash recovery giữ transaction đã commit. | PITR/compensation. |
-| “Restore về hôm qua không mất dữ liệu tốt hôm nay.” | Có thể làm mất transaction hợp lệ mới. | Restore phụ và merge khi thích hợp. |
-| “Replica là backup.” | Delete/corruption có thể lan. | Có lịch sử độc lập/PITR. |
-| “Synchronous replica luôn zero loss mọi lỗi.” | Phụ thuộc quorum/durability/failure model. | Nêu bảo đảm cụ thể. |
-| “HA nghĩa là DR.” | HA và DR khác phạm vi/thời gian. | Đặt RPO/RTO riêng. |
-| “RTO bằng thời gian copy backup.” | Còn setup, replay, validation, cutover. | Đo end-to-end. |
-| “RPO 5 phút đạt được với backup ngày một lần.” | Có thể mất gần một ngày. | Thêm archive/replication phù hợp. |
-| “Backup 3-2-1 với cùng admin credential là đủ.” | Lỗi tài khoản có thể ảnh hưởng cả ba bản. | Phân tách quyền/failure domains. |
-| “Versioning luôn chống mọi thao tác xóa.” | Quyền/admin và chế độ lưu trữ khác nhau. | Immutability/retention đúng. |
-| “Mã hóa backup là xong.” | Key có thể mất hoặc không có quyền restore. | Kiểm thử key recovery. |
-| “Giữ backup mãi là an toàn nhất.” | Rủi ro privacy/pháp lý/chi phí. | Retention có mục tiêu và quyền. |
-| “Restore test có thể bật mọi worker.” | Có thể phát lại email/payment. | Cô lập external side effects. |
-| “DB restore đúng là hệ thống đã sẵn sàng.” | Index, object, queue, secrets có thể thiếu. | Validate toàn ứng dụng. |
-| “Có log thì không cần backup.” | Log có thể mất cùng disk và không đủ base. | Kết hợp log + backup. |
-| “Backup mới nhất luôn tốt nhất.” | Có thể chứa corruption/xóa nhầm. | Chọn mốc sạch và verify. |
-| “Khôi phục xong là hết việc.” | Còn đối soát, kiểm lỗi, update runbook. | Post-restore validation/audit. |
+| "Writing to RAM is durable." | Volatile RAM clears on crash/power loss. | Requires a storage persistence contract. |
+| "`write()` returning means power-loss safe." | Bytes often stop in buffers/page cache. | Understand `flush`/`fsync` and hardware caches. |
+| "`flush()` equals `fsync()`." | Operates on completely different layers. | Verify OS and runtime sync contracts. |
+| "`COMMIT` survives every disaster." | Depends on config, fault model, and media. | Specify durability guarantees and keep backups. |
+| "WAL is just application text logging." | WAL encodes ordered engine recovery records. | Separate recovery logs from observability logs. |
+| "Audit logs suffice to rebuild the DB." | Usually miss full row states and TX order. | Verify complete state capture before assuming replayability. |
+| "Event sourcing equals DBMS WAL." | Different semantics, schemas, and side effects. | Distinguish business event streams from page/storage redo. |
+| "Redo re-runs HTTP handlers." | Redo operates inside storage engines. | Never expect storage redo to manage external APIs. |
+| "Delete all logs right after checkpoint." | Active TXs, dirty pages, replicas, PITR need them. | Let dependency-aware engine policies manage log pruning. |
+| "A checkpoint is a backup." | It is an internal recovery milestone/metadata. | Backups require independent restorable copies. |
+| "A snapshot is an isolated full copy." | CoW snapshots often share the live array. | Check physical failure-domain separation. |
+| "Volume snapshots are always app-consistent." | Often only crash-consistent without quiesce. | Coordinate DB/app boundaries explicitly. |
+| "DB snapshots include submission files." | Object storage is separate infrastructure. | Coordinate backups across all authoritative stores. |
+| "Each incremental restores on its own." | Usually requires base + prior incrementals. | Protect the full dependency chain. |
+| "Differentials measure delta from yesterday." | Measure cumulative change since last full. | Distinguish differential from incremental chains. |
+| "`Full backup` means the entire platform." | Usually covers just one scoped DB/dataset. | Track explicit scope in manifests. |
+| "Having backups guarantees restoration." | Corrupt files, broken chains, lost keys happen. | Prove with real restore drills. |
+| "Checksum PASS proves valid data." | Checks bytes against expected hash only. | Pair with schema and business invariant checks. |
+| "Sidecar `.sha256` stops tampering." | Attackers can forge both archive and hash. | Authenticate manifests, keys, and immutable vaults. |
+| "PITR doesn't need a base backup." | Replay requires a matching base snapshot. | Keep base backups plus continuous WAL. |
+| "Having WAL lets you hit any timestamp cleanly." | Needs base, unbroken timeline, target semantics. | Test actual PITR stops in isolated runs. |
+| "Crash recovery undoes bad committed `DELETE`s." | Crash recovery preserves committed TXs. | Use PITR or compensating merges. |
+| "Restoring yesterday loses zero today writes." | Overwrites valid commits since yesterday. | Side-restore and selectively merge where needed. |
+| "A replica is a backup." | Accidental deletes and corruption replicate too. | Maintain independent historical versions/PITR. |
+| "Sync replication guarantees RPO=0 always." | Quorum, fsync, split-brain, and bugs still apply. | Specify exact fault models. |
+| "HA equals DR." | Different failure scales and durations. | Define HA and DR separately with clear RPO/RTO. |
+| "RTO equals backup download duration." | Setup, replay, verification, cutover add hours. | Time end-to-end recovery drills. |
+| "Nightly full backups hit 5-min RPO." | Nearly 24 hours of commits can vanish. | Add continuous WAL archiving / replication. |
+| "3-2-1 under one admin account is safe." | Credential theft wipes all three copies. | Isolate accounts, keys, and immutable locks. |
+| "Versioning blocks all deletions forever." | Root/admin deletes and lifecycle rules vary. | Enforce true immutability/compliance locks. |
+| "Encrypting backups means job done." | Lost KMS keys turn backups into garbage. | Drill offline/emergency key recovery. |
+| "Keep all backups forever for safety." | Violates privacy/legal rules and bloats cost. | Enforce purposeful retention and deletion audits. |
+| "Restore drills can leave live workers on." | Re-emits duplicate emails or charges! | Isolate networks and stub side effects during drills. |
+| "Restored DB means the app is healthy." | Missing indexes, files, queues, or secrets break it. | Validate entire platform readiness. |
+| "Logs replace backups." | Disk loss wipes logs; logs lack base images. | Combine base backups with archived logs. |
+| "Newest backup is always best." | May contain undetected silent corruption. | Pick a verified clean point before the flaw. |
+| "Restore done means incident over." | Still need reconciliation, audits, postmortems. | Complete post-restore verification and runbook updates. |
 
-### 30.1. Cách phản biện một đề xuất restore
+### 30.1. How to Challenge a Restore Proposal
 
-Khi nghe “đã có bản snapshot ở 12:00, chỉ cần restore”, hãy hỏi:
+When someone proposes "we have a 12:00 snapshot, let's just restore," ask:
 
-1. Snapshot có **application-consistent** không?
-2. Nó nằm ở **miền lỗi độc lập** với nguồn chính không?
-3. Muốn đạt RPO nào; dữ liệu 12:00 tới hiện tại thì sao?
-4. Có đủ **WAL/archive/timeline** để PITR không?
-5. Có **tệp, queue, cấu hình và key** ngoài DB phải phục hồi không?
-6. Thử restore trước đây có **bằng chứng PASS** không?
-7. Sau restore, **side effect ngoài** nào cần đối soát?
+1. Is the snapshot **application-consistent**?
+2. Does it live in an **independent failure domain** from primary storage?
+3. What RPO is acceptable, and what happens to changes from 12:00 onward?
+4. Are **archived WALs and timeline history** intact for PITR?
+5. Must external **files, queues, configs, and keys** be restored alongside it?
+6. Have prior restore drills **verified PASS** on that backup path?
+7. Which **external side effects** need post-restore reconciliation?
 
-Không trả lời được những câu hỏi ấy thì lời đề xuất chưa đủ để thực thi an toàn.
+Until those seven answers hold up, the proposal isn't ready to execute safely.
 
-## 31. Bài tập thực hành có hướng dẫn giải
+## 31. Practice Exercises with Guided Solutions
 
-### Bài 1 — RAM và dữ liệu bền vững
+### Exercise 1 — RAM vs. Persistent Data
 
-**Đề:** Một biến `score=9` chỉ tồn tại trong RAM của process. Process bị kill. Có thể khẳng định điểm sẽ còn sau khi khởi động lại không?
+**Prompt:** `score = 9` sits only in process RAM when the process is killed. Can you guarantee `score` survives reboot?
 
-**Gợi ý giải:** Không. Giá trị RAM không tự có tính bền vững. Cần cơ chế lưu có hợp đồng durability, ví dụ DB transaction được commit phù hợp.
+**Solution Hint:** No. RAM variables lack durability guarantees. Persist through a mechanism with an explicit durability contract, such as a committed DB transaction.
 
-### Bài 2 — Phân loại lỗi
+### Exercise 2 — Classifying Failures
 
-**Đề:** So sánh process crash và mất toàn bộ ổ lưu trữ. WAL cùng trên ổ DB giúp gì trong mỗi trường hợp?
+**Prompt:** Compare a process crash versus total disk loss. How does a WAL stored on the same DB drive help in each?
 
-**Gợi ý giải:** WAL có thể giúp **crash recovery** nếu log/data liên quan còn đọc được. Nếu toàn ổ chứa cả log lẫn data mất, cần **backup/replica hay nguồn khác ở miền lỗi độc lập**.
+**Solution Hint:** WAL aids **crash recovery** when logs and data files stay readable. Total drive loss wipes both DB and WAL, requiring **backups/replicas in an independent failure domain**.
 
-### Bài 3 — Transaction committed
+### Exercise 3 — Committed Deletions
 
-**Đề:** Transaction xóa nhầm 10.000 row đã COMMIT, sau đó DB restart. Crash recovery có tự undo thao tác xóa ấy không?
+**Prompt:** A transaction accidentally deletes 10,000 rows, executes `COMMIT`, and then the DB restarts. Does crash recovery undo that deletion?
 
-**Gợi ý giải:** Không theo mục tiêu thông thường của crash recovery: transaction đã commit phải được giữ theo hợp đồng. Muốn đảo lỗi logic cần PITR/version/compensation.
+**Solution Hint:** No—crash recovery preserves committed transactions per contract. Undoing committed logical mistakes requires PITR, version history, or compensation.
 
-### Bài 4 — WAL trước data
+### Exercise 4 — Log Before Data Page
 
-**Đề:** Vì sao phải bảo đảm log cần thiết bền vững trước khi flush data page chứa thay đổi chưa được bảo vệ?
+**Prompt:** Why must log records reach durable storage before flushing modified data pages?
 
-**Gợi ý giải:** Nếu data page đã đổi mà log chưa đủ để phục hồi, crash có thể để lại trạng thái không thể redo/undo đúng. WAL áp đặt thứ tự cần thiết để recovery biết cách xử lý.
+**Solution Hint:** If mutated data pages hit disk before recovery logs, a crash leaves pages whose transaction commit/abort state cannot be reconstructed for redo or undo. WAL enforces ordering.
 
-### Bài 5 — LSN
+### Exercise 5 — LSN
 
-**Đề:** LSN 105 có chắc tương ứng 10:05 sáng không?
+**Prompt:** Does `LSN 105` necessarily mean 10:05 AM?
 
-**Gợi ý giải:** Không. LSN là thông tin thứ tự/vị trí trong log theo DBMS, không phải timestamp tường.
+**Solution Hint:** No. An LSN tracks logical log position/ordering per DBMS format, not wall-clock timestamps.
 
-### Bài 6 — REDO và UNDO
+### Exercise 6 — REDO and UNDO
 
-**Đề:** T1 tăng counter 10→12 và commit; T2 tăng 12→17 nhưng crash trước commit. Giá trị hợp lệ sau recovery theo mô hình là gì?
+**Prompt:** `T1` increments `counter` `10 -> 12` and commits; `T2` increments `12 -> 17` and crashes before commit. What should recovered `counter` equal?
 
-**Gợi ý giải:** 12. Giữ ảnh hưởng T1 và không để ảnh hưởng T2 chưa commit thành kết quả cuối.
+**Solution Hint:** `12`. Keep committed `T1` and ensure uncommitted `T2` leaves no effect.
 
-### Bài 7 — Crash sau commit, trước data flush
+### Exercise 7 — Crash Post-Commit, Pre-Page-Flush
 
-**Đề:** Vì sao một hệ WAL có thể phục hồi transaction commit dù data page mới chưa nằm trên disk?
+**Prompt:** Why can a WAL system recover a committed transaction even if modified data pages hadn't flushed yet?
 
-**Gợi ý giải:** Nếu log/commit record cần thiết đã bền vững, engine có thể **REDO** cập nhật từ log sau crash theo thuật toán.
+**Solution Hint:** Because durable commit and log records hold enough information to **REDO** the updates onto data pages during startup recovery.
 
-### Bài 8 — `flush` và `fsync`
+### Exercise 8 — `flush` and `fsync`
 
-**Đề:** Trong Python, gọi `file.flush()` có chứng minh chống mất điện không?
+**Prompt:** Does Python `file.flush()` guarantee power-loss durability?
 
-**Gợi ý giải:** Không. Nó đẩy buffer của Python tới tầng OS; cần cơ chế sync/storage thích hợp, và ngay cả vậy còn phụ thuộc hợp đồng filesystem/thiết bị.
+**Solution Hint:** No. It flushes user-space Python buffers to the OS; durability requires `fsync`/OS sync mechanisms and compliant filesystem/device hardware.
 
-### Bài 9 — Atomic rename
+### Exercise 9 — Atomic Rename
 
-**Đề:** Thay file bằng `os.replace` có tự tạo transaction nguyên tử cho cả `scores.json` và `progress.json` không?
+**Prompt:** Does calling `os.replace` turn updating both `scores.json` and `progress.json` into a single atomic transaction?
 
-**Gợi ý giải:** Không. Một thay thế file theo API không tự gộp hai file. Cần giao thức state/version/manifest hoặc storage transaction phù hợp.
+**Solution Hint:** No. Single-file replacement does not atomically group multiple files. Use versioned manifests or transactional storage.
 
-### Bài 10 — Torn record
+### Exercise 10 — Torn Tail Records
 
-**Đề:** Log append có record cuối chỉ ghi một nửa rồi mất điện. Recovery có nên tự coi nửa record ấy là committed không?
+**Prompt:** Power fails mid-write leaving half a trailing log record. Should recovery treat that half-record as committed?
 
-**Gợi ý giải:** Không. Cần record framing, checksum/commit marker và quy tắc recovery của engine; mô hình toy ở bài **báo lỗi**, không tự diễn giải record cắt dở thành thay đổi hợp lệ.
+**Solution Hint:** No. Proper framing, checksums, and commit markers reject incomplete records; the toy model **raises an error** instead of guessing uncommitted fragments are valid.
 
-### Bài 11 — Phân biệt log
+### Exercise 11 — Distinguishing Logs
 
-**Đề:** Log ứng dụng có dòng “UPDATE score succeeded” đủ để tái tạo DB transaction cùng indexes/constraints không?
+**Prompt:** An app log contains `"UPDATE score succeeded"`. Does that suffice to rebuild DB rows, indexes, and constraints cleanly?
 
-**Gợi ý giải:** Không mặc định. Log ứng dụng có thể thiếu payload, sequence và transaction semantics. Phải dùng cơ chế backup/recovery hoặc event log được thiết kế để replay thật.
+**Solution Hint:** Not by default. Application logs drop payloads, sequences, and transaction boundaries. Use DB backups/recovery logs or proper replay-designed event logs.
 
-### Bài 12 — Checkpoint
+### Exercise 12 — Checkpoints
 
-**Đề:** Sau một fuzzy checkpoint ở LSN 200, có thể xóa mọi record trước 200 không?
+**Prompt:** After a fuzzy checkpoint at LSN 200, can you delete all logs prior to 200?
 
-**Gợi ý giải:** Không tự động. Có thể còn dirty pages, transactions, replicas hoặc PITR cần log cũ. Chỉ dọn log theo cơ chế dependency-aware của DBMS.
+**Solution Hint:** Never blindly. Active transactions, dirty pages, replication slots, and PITR archives may still depend on pre-200 logs; let dependency-aware DBMS retention handle cleanup.
 
-### Bài 13 — Checkpoint và snapshot
+### Exercise 13 — Checkpoint vs. Snapshot
 
-**Đề:** Checkpoint DBMS có tự là một bản backup độc lập để mang sang máy khác không?
+**Prompt:** Is a DBMS checkpoint a standalone backup ready to move onto another machine?
 
-**Gợi ý giải:** Không. Nó thường là mốc/metadata phục vụ recovery; snapshot/backup cần cơ chế xuất dữ liệu và bảo đảm khác.
+**Solution Hint:** No. It is an internal recovery milestone/metadata; cross-host restoration requires proper backups or snapshots.
 
-### Bài 14 — Crash-consistent snapshot
+### Exercise 14 — Crash-Consistent Snapshots
 
-**Đề:** Storage snapshot lấy giữa khi DB đang ghi. Nó chắc chắn application-consistent?
+**Prompt:** A raw volume snapshot runs while the DB writes actively. Is it guaranteed application-consistent?
 
-**Gợi ý giải:** Không. Có thể chỉ crash-consistent; DB có thể cần WAL recovery. Phải dùng quy trình snapshot/backup do DBMS và storage hỗ trợ.
+**Solution Hint:** No. Usually it is only crash-consistent, requiring WAL recovery on mount unless coordinated via official DB quiesce/backup APIs.
 
-### Bài 15 — DB và object storage
+### Exercise 15 — DB and Object Storage
 
-**Đề:** DB snapshot chứa tham chiếu tới tệp S17 nhưng object đã bị xóa. Restore DB có giúp mở lại nội dung S17 không?
+**Prompt:** A DB snapshot holds a pointer to file `S17`, which was later deleted from object storage. Can restoring the DB alone bring back `S17`'s bytes?
 
-**Gợi ý giải:** Không. Phải có object/version backup tương ứng và kiểm tra reference.
+**Solution Hint:** No. Protect corresponding object versions/backups and audit cross-store references.
 
-### Bài 16 — Copy-on-write snapshot
+### Exercise 16 — Copy-on-Write Snapshots
 
-**Đề:** Một snapshot CoW tạo tức thời và không copy hết data ngay. Nó đã được lưu ở nơi độc lập với ổ chính chưa?
+**Prompt:** A CoW snapshot finishes instantly without copying live data bytes upfront. Is it already stored safely separate from the live disk array?
 
-**Gợi ý giải:** Không mặc định. Snapshot có thể chia sẻ cùng storage và mất khi storage hỏng; cần copy/replicate độc lập nếu mục tiêu là disaster recovery.
+**Solution Hint:** Not by default. It often shares blocks on the same array and fails with it; replicate backups offsite for disaster recovery.
 
-### Bài 17 — Full backup
+### Exercise 17 — Full Backup Scope
 
-**Đề:** Full backup của `learning-db` có đương nhiên bao gồm secret của ứng dụng và object storage?
+**Prompt:** Does a full backup of `learning-db` automatically include app secrets and object storage files?
 
-**Gợi ý giải:** Không. “Full” chỉ có nghĩa toàn bộ **phạm vi được chọn** theo công cụ. Manifest/runbook phải liệt kê những nguồn cần bảo vệ.
+**Solution Hint:** No. "Full" covers only the explicitly selected dataset. Document complete scopes in manifests and runbooks.
 
-### Bài 18 — Incremental chain
+### Exercise 18 — Incremental Chains
 
-**Đề:** Có F0, I1, I2, I3. Nếu I2 bị mất, có thể khôi phục tới I3 theo chuỗi incremental đơn giản không?
+**Prompt:** You hold `F0`, `I1`, `I2`, `I3`. If `I2` is missing, can a simple incremental chain restore to `I3`?
 
-**Gợi ý giải:** Không nếu I3 phụ thuộc I2 và không có đường khác. Restore cần F0+I1+I2+I3.
+**Solution Hint:** No, if `I3` builds atop `I2` with no alternate baseline. Simple restore needs `F0 + I1 + I2 + I3`.
 
-### Bài 19 — Differential
+### Exercise 19 — Differentials
 
-**Đề:** Có full F0 và differential D1, D2, D3 đều tính từ F0. Để phục hồi tới D3 cần những bản nào theo mô hình?
+**Prompt:** You hold `F0` and differentials `D1`, `D2`, `D3` measured from `F0`. Which files are needed to restore `D3`?
 
-**Gợi ý giải:** F0 và D3, không cần D1/D2 cho restore point ấy.
+**Solution Hint:** Just `F0` and `D3`; `D1` and `D2` are unneeded for that point.
 
-### Bài 20 — Backup logical/physical
+### Exercise 20 — Logical vs. Physical Backups
 
-**Đề:** Logical dump và physical backup khác nhau thế nào về mức biểu diễn?
+**Prompt:** How do logical dumps differ from physical backups in abstraction level?
 
-**Gợi ý giải:** Logical biểu diễn schema/row/đối tượng logic; physical biểu diễn cấu trúc lưu trữ của DBMS. Portability, tốc độ và điều kiện restore khác nhau.
+**Solution Hint:** Logical exports schemas/rows/statements; physical copies DBMS storage files/pages. Portability, restore speed, and engine-version coupling differ accordingly.
 
-### Bài 21 — Manifest
+### Exercise 21 — Manifests
 
-**Đề:** Vì sao nên lưu backup ID, source, timestamp UTC, chain và key reference thay vì chỉ tên `backup.zip`?
+**Prompt:** Why record backup ID, source, UTC timestamp, chains, and key references instead of naming a file `backup.zip`?
 
-**Gợi ý giải:** Metadata giúp chọn đúng phạm vi/mốc, dựng chain, giải mã và kiểm tra nguồn gốc. Tên file không đủ chứng minh restore.
+**Solution Hint:** Metadata identifies scope, exact timelines, dependency chains, decryption keys, and provenance—filenames alone prove nothing.
 
-### Bài 22 — SHA-256
+### Exercise 22 — SHA-256
 
-**Đề:** Backup và bản copy có SHA-256 giống nhau theo manifest. Đó đã là bằng chứng ứng dụng chạy đúng sau restore chưa?
+**Prompt:** Both backup and restored copy match the manifest's SHA-256 hash. Does that prove the app runs fine after restore?
 
-**Gợi ý giải:** Chưa. Hash kiểm tính toàn vẹn byte so giá trị tham chiếu, không kiểm schema, tính nhất quán transaction hoặc business invariants.
+**Solution Hint:** Not yet. Hashes check byte equivalence, not schemas, transaction consistency, or business invariants.
 
-### Bài 23 — Kẻ tấn công sửa cả hash
+### Exercise 23 — Tampering with Both Hash and File
 
-**Đề:** Nếu attacker thay cả backup và file checksum, checksum có tự phát hiện giả mạo không?
+**Prompt:** If an attacker replaces both a backup archive and its sidecar checksum file, does the checksum catch the tampering?
 
-**Gợi ý giải:** Không. Cần bảo vệ nguồn manifest, chữ ký/MAC nếu phù hợp và phân quyền/chống sửa kho.
+**Solution Hint:** No. Protect manifest provenance with signatures/MACs, IAM separation, and immutable vaults.
 
-### Bài 24 — PITR
+### Exercise 24 — PITR
 
-**Đề:** Full backup lúc 01:00, archived WAL liên tục tới 16:00. Xóa nhầm commit 14:05. Có thể phục hồi mốc trước xóa với quy trình PITR không?
+**Prompt:** Full backup at 01:00, continuous archived WAL through 16:00, bad delete committed at 14:05. Can PITR recover state right before the delete?
 
-**Gợi ý giải:** Có thể nếu DBMS hỗ trợ và **base, log chain, timeline, target và key** hợp lệ. Nên restore ở môi trường phụ rồi kiểm tra trước khi merge/cutover.
+**Solution Hint:** Yes, if supported by the DBMS and if **base backup, unbroken WAL chain, timeline, target, and keys** are valid. Restore to a side environment first before merging/cutting over.
 
-### Bài 25 — Timestamp PITR
+### Exercise 25 — Timestamp PITR
 
-**Đề:** Nếu transaction xóa và một transaction tốt commit rất gần 14:05, dùng “restore tới 14:05” có rủi ro gì?
+**Prompt:** When good and bad transactions commit around 14:05, what risk does "restore to 14:05" carry?
 
-**Gợi ý giải:** Có thể bao gồm sai transaction do độ chính xác, timezone, ngữ nghĩa cutoff; nên dùng restore point/LSN/transaction boundary được DBMS hỗ trợ và kiểm tra dữ liệu.
+**Solution Hint:** Clock resolution, timezone errors, or cutoff edge rules can include or exclude the wrong transaction. Prefer transaction IDs, LSNs, or named restore points, and inspect the recovered DB.
 
-### Bài 26 — PITR và side effect ngoài
+### Exercise 26 — PITR and External Side Effects
 
-**Đề:** Restore DB về trước khi gọi payment API có tự hoàn tiền đã thu không?
+**Prompt:** Does restoring the DB before a payment API call automatically refund the customer's card?
 
-**Gợi ý giải:** Không. Payment nằm ngoài transaction DB; cần tra cứu provider và compensation theo nghiệp vụ.
+**Solution Hint:** No. External gateways sit outside DB transactions; query the provider and process compensating refunds cleanly.
 
-### Bài 27 — RPO theo backup ngày
+### Exercise 27 — RPO on Daily Backups
 
-**Đề:** Full backup đúng 00:00 hằng ngày, không có log archive. Storage mất lúc 23:30. Tổn thất dữ liệu có thể gần bao lâu?
+**Prompt:** Full backup runs once daily at 00:00 with no WAL archiving. Storage dies at 23:30. Roughly how much data can be lost?
 
-**Gợi ý giải:** Gần 23 giờ 30 phút theo giả định bản full 00:00 hoàn tất và chỉ có bản đó. Không đáp ứng RPO vài phút.
+**Solution Hint:** Nearly 23 hours and 30 minutes (assuming the 00:00 backup succeeded)—far short of a multi-minute RPO.
 
-### Bài 28 — RTO cộng các bước
+### Exercise 28 — Summing Sequential RTO Steps
 
-**Đề:** Phát hiện 20 phút, cấp máy 40 phút, restore 80 phút, replay 30 phút, verify 30 phút, cutover 20 phút, thực hiện tuần tự. Tổng thời gian?
+**Prompt:** Detection 20m, provisioning 40m, restore 80m, log replay 30m, verification 30m, cutover 20m sequentially. Total time?
 
-**Gợi ý giải:** \(20+40+80+30+30+20=220\) phút. Nếu các bước chồng lấn, phải đo **đường găng thực** chứ không luôn cộng đơn giản.
+**Solution Hint:** \(20 + 40 + 80 + 30 + 30 + 20 = 220\) minutes. If tasks parallelize, measure the actual **critical path**.
 
-### Bài 29 — RPO và RTO khác nhau
+### Exercise 29 — RPO vs. RTO
 
-**Đề:** Hệ thống phục hồi sau 30 phút nhưng mất dữ liệu 2 giờ. RTO và RPO quan sát là gì theo định nghĩa đo giản lược?
+**Prompt:** Service resumes in 30 minutes yet 2 hours of recent commits vanished. Identify measured RTO and RPO.
 
-**Gợi ý giải:** RTO xấp xỉ 30 phút, RPO thực xấp xỉ 2 giờ trong kịch bản đó. Thời gian khôi phục nhanh không bảo đảm mất ít dữ liệu.
+**Solution Hint:** Roughly RTO = 30 minutes, RPO = 2 hours in that event. Fast recovery time does not prevent large data loss.
 
-### Bài 30 — Replication
+### Exercise 30 — Replication
 
-**Đề:** Primary DELETE sai rồi replica làm theo. Replica có thay bản backup trước thời điểm DELETE không?
+**Prompt:** Primary executes a mistaken `DELETE` and replicas apply it. Do replicas act as backups from before the delete?
 
-**Gợi ý giải:** Không. Replication có thể truyền cả lỗi logic hợp lệ. Cần lịch sử độc lập/PITR.
+**Solution Hint:** No. Validly committed mistakes replicate too. Keep independent historical backups/PITR.
 
-### Bài 31 — Synchronous replication
+### Exercise 31 — Synchronous Replication
 
-**Đề:** Chỉ thấy từ “synchronous” trong cấu hình, có thể khẳng định zero data loss dưới mọi sự cố không?
+**Prompt:** Seeing `"synchronous"` in config—does that guarantee zero data loss across every failure?
 
-**Gợi ý giải:** Không. Cần biết quorum, ack/disk durability, failover, split brain và failure model.
+**Solution Hint:** No. Evaluate quorum rules, disk `fsync` durability, failover safety, split-brain prevention, and fault models.
 
-### Bài 32 — 3-2-1
+### Exercise 32 — 3-2-1
 
-**Đề:** Ba bản trên ba ổ nhưng cùng một máy bị cháy có đáp ứng mục tiêu phân tách miền lỗi tốt không?
+**Prompt:** Three copies on three drives inside one server that catches fire: does this honor 3-2-1 failure isolation?
 
-**Gợi ý giải:** Không. Có lỗi chung ở cấp máy/site. Cần bản offsite/độc lập và quyền phù hợp.
+**Solution Hint:** No—they share a single machine/site failure domain. Keep independent offsite copies with separated access.
 
-### Bài 33 — Cùng tài khoản quản trị
+### Exercise 33 — Shared Admin Credentials
 
-**Đề:** Primary, backup trong cùng cloud account và backup vùng khác đều có thể bị xóa bằng một credential. Rủi ro nào còn?
+**Prompt:** Primary DB, same-region backup, and cross-region backup can all be deleted using one admin credential. What risk remains?
 
-**Gợi ý giải:** **Compromise của credential** có thể gây mất cả ba bản; cần phân tách quyền, immutable retention hoặc account độc lập theo mối đe dọa.
+**Solution Hint:** **Credential compromise** can wipe all three copies simultaneously; enforce separate accounts, least privilege, and immutable retention.
 
-### Bài 34 — Key mã hóa
+### Exercise 34 — Encryption Keys
 
-**Đề:** Bản backup còn nguyên nhưng KMS/key duy nhất đã bị xóa. Có chắc restore được không?
+**Prompt:** Backup files remain intact, yet the sole KMS key was deleted. Can you still restore?
 
-**Gợi ý giải:** Không. Phải có chính sách key backup/recovery và kiểm thử giải mã bằng quyền phục hồi phù hợp.
+**Solution Hint:** No. Maintain safe key recovery policies and drill decryption under emergency credentials.
 
-### Bài 35 — Retention chain
+### Exercise 35 — Chain-Aware Retention
 
-**Đề:** Vì sao xóa backup theo tuổi file mà không xét dependency có thể phá restore?
+**Prompt:** Why can age-based backup pruning break restores?
 
-**Gợi ý giải:** Các incremental/snapshot có thể phụ thuộc bản cũ hoặc chunk chung; xóa một mắt xích làm chain đứt.
+**Solution Hint:** Newer incrementals or dedupe pointers depend on older baselines or shared chunks; dropping a dependency breaks later restore points.
 
-### Bài 36 — Restore test và email
+### Exercise 36 — Restore Tests and Emails
 
-**Đề:** Tại sao không nên bật worker gửi email thật khi khởi động DB restore trong môi trường kiểm thử?
+**Prompt:** Why keep outbound email workers disabled when booting a restored DB for testing?
 
-**Gợi ý giải:** Outbox/job cũ có thể bị phát lại và gửi thông báo trùng. Cần cô lập side effect, dùng fake dependency/replay-safe mode.
+**Solution Hint:** Unsent historical outbox items can dispatch real duplicate notifications to users. Stub dependencies and isolate networking.
 
-### Bài 37 — Điểm kiểm tra ứng dụng
+### Exercise 37 — Application Validation
 
-**Đề:** DB consistency check báo PASS nhưng 200 file bài nộp bị thiếu. Có thể coi toàn bộ khôi phục PASS không?
+**Prompt:** DB consistency checks pass, yet 200 submission binaries are missing from object storage. Should the restore pass?
 
-**Gợi ý giải:** Không. Restore end-to-end phải kiểm tra **cross-resource references** và chức năng nghiệp vụ. DB hợp lệ không đồng nghĩa application hợp lệ.
+**Solution Hint:** No. End-to-end verification must validate **cross-resource references** and application behavior, not just DB tables.
 
-### Bài 38 — Checkpoint và độ phức tạp
+### Exercise 38 — Checkpoint Replay Complexity
 
-**Đề:** Log có 1.000.000 record; snapshot hợp lệ tại seq=990.000. Theo mô hình chỉ replay record sau snapshot, cần duyệt bao nhiêu record?
+**Prompt:** A log holds 1,000,000 records, and a valid snapshot sits at `seq = 990,000`. Under simple forward replay, how many records remain to scan?
 
-**Gợi ý giải:** \(1{,}000{,}000-990{,}000=10{,}000\) record, cộng chi phí đọc snapshot và metadata. Mô hình thật có thể phức tạp hơn.
+**Solution Hint:** \(1{,}000{,}000 - 990{,}000 = 10{,}000\) records, plus reading snapshot state and metadata.
 
-### Bài 39 — Snapshot/manifest và crash
+### Exercise 39 — Snapshot/Manifest Ordering on Crash
 
-**Đề:** Chương trình cập nhật manifest trỏ tới `snapshot-2000` trước khi file snapshot ấy bền vững; mất điện. Rủi ro gì?
+**Prompt:** A program updates `manifest` to point to `snapshot-2000` before `snapshot-2000` is synced, and power cuts out. What breaks?
 
-**Gợi ý giải:** Manifest có thể trỏ tới file không tồn tại/không hoàn chỉnh. Cần publish snapshot và metadata theo **thứ tự sync/atomicity** được hệ lưu trữ hỗ trợ.
+**Solution Hint:** The manifest points to a missing or torn file. Write and sync snapshots first, then atomically publish manifest updates per filesystem rules.
 
-### Bài 40 — Tình huống xóa nhầm có giao dịch mới
+### Exercise 40 — Accidental Delete With Concurrent Good Writes
 
-**Đề:** Xóa sai lúc 14:05, phát hiện 14:40, có 180 lượt nộp mới đúng trong khoảng này. Nên restore production đè về 14:04 ngay không?
+**Prompt:** Bad delete at 14:05, detected at 14:40, with 180 legitimate new submissions committed in between. Should you overwrite production back to 14:04?
 
-**Gợi ý giải:** Không mặc định. Restore một bản phụ tới mốc sạch, xác định các row bị xóa, **merge/đối soát** có kiểm soát để giữ dữ liệu mới hợp lệ.
+**Solution Hint:** Not blindly. Side-restore to a clean pre-error timestamp, isolate lost records, and execute a controlled merge preserving the 180 valid new submissions.
 
-### Bài 41 — WAL mất đoạn
+### Exercise 41 — WAL Segment Gaps
 
-**Đề:** Base backup ở LSN 100; archived logs có 101–200, 201–300 và 401–500, thiếu 301–400. Có thể khẳng định PITR tới 450 bằng replay liên tục không?
+**Prompt:** Base backup at LSN 100; archives cover 101–200, 201–300, and 401–500 (missing 301–400). Can continuous PITR replay cleanly to 450?
 
-**Gợi ý giải:** Không. Thiếu một đoạn log cần thiết có thể làm restore chain không hợp lệ.
+**Solution Hint:** No. A missing segment breaks continuous replay chains.
 
-### Bài 42 — Backup từ replica
+### Exercise 42 — Backups Taken from Lagging Replicas
 
-**Đề:** Một backup job lấy bản replica đang chậm 30 phút. Có thể coi backup chứa mọi commit trên primary tới thời điểm chạy job không?
+**Prompt:** A backup captures a replica lagging 30 minutes behind the primary. Does it contain every primary commit up to job start time?
 
-**Gợi ý giải:** Không. Phải biết **replication position/lag** và mốc consistency của bản backup.
+**Solution Hint:** No. Check actual **replication LSN/lag** and consistency position of the backup.
 
-### Bài 43 — Restore trong môi trường bị xâm nhập
+### Exercise 43 — Restoring Into a Compromised Host
 
-**Đề:** Ransomware đã có quyền admin production. Chỉ restore bản sạch vào cùng máy và dùng lại credential cũ có rủi ro gì?
+**Prompt:** Attackers obtained production admin rights and ran ransomware. Restoring clean backups onto the same host with identical credentials risks what?
 
-**Gợi ý giải:** Hệ thống có thể bị tái nhiễm/xóa tiếp. Cần cô lập, xử lý nguyên nhân, thay credentials theo quy trình và dựng môi trường sạch.
+**Solution Hint:** Immediate re-compromise or re-encryption. Isolate systems, eradicate root causes, rotate all credentials, and restore into clean infrastructure.
 
-### Bài 44 — Nguồn dữ liệu có thẩm quyền
+### Exercise 44 — Authoritative Sources
 
-**Đề:** DB phục hồi từ backup nhưng payment provider ghi nhận đã thu tiền. Có thể dựa vào DB không có payment row để thu lại ngay không?
+**Prompt:** A rewound DB lacks a payment row, yet the payment provider holds a settled transaction. Can you safely charge the user again immediately?
 
-**Gợi ý giải:** Không. Phải đối soát provider theo payment operation ID; dữ liệu DB rollback không thay đổi side effect ở dịch vụ ngoài.
+**Solution Hint:** No. Reconcile directly with the provider using stable payment operation IDs before acting; DB rewinds never undo external charges.
 
-### Bài 45 — Bài thử restore có giá trị
+### Exercise 45 — What Makes a Strong Restore Drill?
 
-**Đề:** Nhóm A chỉ kiểm tra backup có file và hash; nhóm B còn restore isolated DB, query dữ liệu, kiểm object references và đo RTO. Bằng chứng nào mạnh hơn?
+**Prompt:** Team A verifies backup files exist and hashes match; Team B restores to an isolated host, queries records, validates object links, and measures RTO. Whose evidence is stronger?
 
-**Gợi ý giải:** Nhóm B, vì kiểm thêm khả năng **khởi động phục hồi và tính đúng nghiệp vụ**. Tuy nhiên vẫn cần kiểm nhiều kịch bản/mốc, không chỉ một lần.
+**Solution Hint:** Team B's—because it verifies **end-to-end recovery execution and business validity** across failure boundaries, though drills still need repeating across ages and scenarios.
 
-## 32. Checklist thiết kế và kiểm tra khả năng phục hồi
+## 32. Resilience Design and Recovery Verification Checklist
 
 ~~~text
-[ ] Tôi phân biệt RAM, OS buffer và mốc lưu bền vững.
-[ ] Tôi nêu rõ failure model: crash, mất disk, xóa nhầm, ransomware.
-[ ] Tôi hiểu atomicity và durability của DBMS là bảo đảm có điều kiện.
-[ ] Tôi phân biệt recovery log, application log, audit log và event log.
-[ ] Tôi hiểu WAL yêu cầu log cần thiết bền vững trước data page.
-[ ] Tôi biết LSN không phải timestamp tường.
-[ ] Tôi phân biệt REDO với UNDO và không gọi lại HTTP handler khi redo.
-[ ] Tôi biết transaction COMMIT có thể phục hồi dù data page chưa flush.
-[ ] Tôi không coi client timeout là bằng chứng transaction chưa commit.
-[ ] Tôi hiểu checkpoint giúp giới hạn recovery, không thay backup.
-[ ] Tôi không tự xóa log phía trước checkpoint.
-[ ] Tôi giám sát WAL archive, gaps và timeline.
-[ ] Tôi biết phải giữ base backup và log chain phù hợp cho PITR.
-[ ] Tôi phân biệt write/flush/fsync với rename và directory metadata.
-[ ] Tôi không coi atomic replace một file là transaction nhiều file.
-[ ] Tôi phân biệt crash-consistent với application-consistent snapshot.
-[ ] Tôi không coi CoW snapshot trong cùng storage là backup độc lập.
-[ ] Tôi hiểu chi phí CoW snapshot tăng khi dữ liệu thay đổi.
-[ ] Tôi xác định scope dữ liệu: DB, object, queue, config, secrets.
-[ ] Tôi biết snapshot nhiều volume phải phối hợp consistency.
-[ ] Tôi phân biệt full, incremental và differential backup.
-[ ] Tôi hiểu chuỗi restore phụ thuộc những bản nào.
-[ ] Tôi phân biệt logical backup với physical backup.
-[ ] Tôi biết backup online cần cơ chế consistency của DBMS.
-[ ] Tôi có metadata và manifest cho bản sao.
-[ ] Tôi kiểm hash/chữ ký với nguồn manifest đáng tin khi phù hợp.
-[ ] Tôi không coi checksum PASS là business correctness PASS.
-[ ] Tôi có PITR target rõ và hiểu timeline/timezone/LSN.
-[ ] Tôi ưu tiên restore phụ trước khi quyết định merge hoặc cutover.
-[ ] Tôi biết restore về quá khứ có thể mất transaction tốt mới hơn.
-[ ] Tôi đặt RPO riêng với RTO và đo cả hai.
-[ ] Tôi biết RTO phải bao gồm phát hiện, restore, validate và cutover.
-[ ] Tôi không coi replication là bản backup chống xóa nhầm.
-[ ] Tôi xem xét split brain, lag và cấu hình synchronous replication.
-[ ] Tôi có bản sao trong miền lỗi đủ độc lập theo mục tiêu.
-[ ] Tôi phân quyền backup/restore/delete theo least privilege.
-[ ] Tôi có cơ chế bảo vệ khỏi xóa/sửa backup ngoài chính sách.
-[ ] Tôi có kế hoạch phục hồi key mã hóa/KMS.
-[ ] Tôi biết retention phụ thuộc backup chain và dữ liệu riêng tư.
-[ ] Tôi tính toán dung lượng, network goodput và restore bandwidth.
-[ ] Tôi có runbook với người chịu trách nhiệm và điểm dừng.
-[ ] Tôi cô lập môi trường test restore khỏi side effect production.
-[ ] Tôi kiểm tra schema, business invariants và object references.
-[ ] Tôi có cơ chế dedupe job/event khi khôi phục queue.
-[ ] Tôi đối soát external side effects sau PITR/restore.
-[ ] Tôi kiểm tra cả backup cũ, incremental chain và PITR target.
-[ ] Tôi lưu kết quả restore drill, RPO/RTO thực đo và các FAIL.
-[ ] Tôi diễn tập phục hồi nhiều lần, không dựa vào tuyên bố backup PASS.
+[ ] I distinguish RAM, OS buffers, and durable storage milestones.
+[ ] I explicitly state fault models: crash, disk loss, bad deletes, ransomware.
+[ ] I understand DBMS atomicity and durability are conditional guarantees.
+[ ] I distinguish recovery logs, app logs, audit logs, and event logs.
+[ ] I understand WAL requires recovery logs durable ahead of data pages.
+[ ] I know LSNs are logical log positions, not wall-clock timestamps.
+[ ] I distinguish REDO from UNDO and know redo never replays HTTP handlers.
+[ ] I know committed transactions survive crashes even before dirty pages flush.
+[ ] I never treat client timeouts as proof a transaction rolled back.
+[ ] I know checkpoints bound crash recovery rather than replacing backups.
+[ ] I never manually delete logs prior to a checkpoint.
+[ ] I monitor WAL archiving lag, gaps, and timeline branches.
+[ ] I retain matching base backups plus full WAL chains for PITR windows.
+[ ] I distinguish write/flush/fsync from rename and directory metadata sync.
+[ ] I never treat single-file atomic replace as a multi-file transaction.
+[ ] I distinguish crash-consistent from application-consistent snapshots.
+[ ] I never treat CoW snapshots on the same array as independent backups.
+[ ] I account for CoW snapshot storage growth under heavy write churn.
+[ ] I inventory full scope: DBs, objects, queues, configs, and secrets.
+[ ] I coordinate multi-volume snapshots via consistency groups/DB hooks.
+[ ] I distinguish full, incremental, and differential backup chains.
+[ ] I track every dependency link required for restoration.
+[ ] I distinguish logical backups from physical backups.
+[ ] I verify online backups use DBMS consistency mechanisms.
+[ ] I attach verifiable metadata and manifests to backups.
+[ ] I validate manifest hashes/signatures against trusted provenance.
+[ ] I never treat checksum PASS as business-correctness PASS.
+[ ] I choose exact PITR targets considering timelines, timezones, and LSNs.
+[ ] I restore to isolated instances first before merging or cutting over.
+[ ] I account for newer valid transactions before rewinding production.
+[ ] I set separate RPO and RTO targets and measure both in drills.
+[ ] I ensure RTO includes detection, provisioning, restore, checks, and cutover.
+[ ] I never rely on replicas as backups against accidental deletes.
+[ ] I account for split-brain, replication lag, and sync-replication nuances.
+[ ] I store independent copies across separate failure and credential domains.
+[ ] I separate backup-write permissions from backup-delete permissions.
+[ ] I use immutable/object-lock retention where supported and verified.
+[ ] I maintain tested offline/emergency recovery plans for encryption keys/KMS.
+[ ] I enforce dependency-aware retention balanced with privacy rules.
+[ ] I calculate real network goodput, backup windows, and restore bandwidth.
+[ ] I maintain documented runbooks naming owners and decision gates.
+[ ] I isolate restore-test environments from production side effects.
+[ ] I validate schemas, business invariants, and cross-resource object links.
+[ ] I deduplicate replayed queue jobs and events safely.
+[ ] I reconcile external side effects explicitly after PITR/restores.
+[ ] I sample older backups, incremental chains, and PITR targets in tests.
+[ ] I record actual RPO/RTO timings and any FAILs from every restore drill.
+[ ] I repeat restore drills regularly instead of trusting backup status emails.
 ~~~
 
-## 33. Tổng kết: dữ liệu được bảo vệ khi đường khôi phục đã được chứng minh
+## 33. Summary: Data Is Protected Only When the Recovery Path Is Proven
 
-**Nhật ký** giúp mô tả những thay đổi cần được giữ hoặc đảo theo một giao thức cụ thể; **WAL** tổ chức thứ tự bền vững để DBMS có thể phục hồi sau crash. **Checkpoint** giảm lượng công việc khôi phục, còn **snapshot** tạo một hình ảnh trạng thái theo mốc và mức nhất quán được định nghĩa. **Backup** mang ý nghĩa rộng hơn một bản copy: đó là một tập dữ liệu, metadata, quyền, khóa và quy trình đủ để **khôi phục trong những tình huống lỗi xác định**.
+**Logs** record state changes to uphold or undo under defined protocols; **WAL** enforces durable ordering so DBMSs recover cleanly after crashes. **Checkpoints** bound crash-recovery scans, while **snapshots** capture point-in-time views under specified consistency models. **Backups** encompass far more than file copies: they unify datasets, metadata, IAM boundaries, keys, and tested procedures to **recover across defined fault scenarios**.
 
-Không công cụ nào thay được tất cả công cụ khác. WAL thường không đủ nếu mất cả storage, replica có thể nhân bản một lần xóa nhầm, snapshot CoW có thể mất cùng array và full backup hằng ngày không tự đạt RPO vài phút. Đối với lỗi logic đã commit, cần **PITR hoặc trích xuất dữ liệu từ bản lịch sử**; đối với workflow nhiều hệ thống, phải đối soát **tệp, queue và side effect ngoài DB**. Những lựa chọn ấy luôn liên quan tới **RPO, RTO, retention, tính độc lập miền lỗi và chi phí vận hành**.
+No single tool substitutes for the rest. WAL cannot outlive destroyed single disks, replicas faithfully mirror mistaken deletions, local CoW snapshots perish with their array, and daily full backups never hit five-minute RPOs alone. Recovering from committed logic mistakes requires **PITR or historical extraction**, while multi-system platforms require reconciling **files, queues, and external side effects**. Every choice trades off **RPO, RTO, retention, failure-domain independence, and operational cost**.
 
-Vì vậy, câu hỏi quan trọng không phải **“có file backup chưa?”** mà là **“với loại lỗi này, lấy bản nào, từ đâu, dùng log và key nào, khôi phục đến trạng thái gì, trong bao lâu, và dựa vào bằng chứng nào để tuyên bố dữ liệu đúng?”**. Một kế hoạch chỉ đáng tin khi **restore, kiểm tra integrity, kiểm tra bất biến nghiệp vụ và diễn tập RPO/RTO** đã được thực hiện trong phạm vi rõ ràng. Đó là nền tảng để xây dựng hệ thống máy tính **không chỉ lưu được dữ liệu lúc bình thường mà còn có thể phục hồi đúng khi những điều kiện bình thường không còn**.
+The real question is never **"do we have backup files?"**—it is **"for this specific failure, which baseline, log chain, timeline, and keys do we pull, from where, restoring to what verified state, within how many minutes, and backed by what test evidence?"** A plan earns trust only after **real restores, integrity checks, invariant validation, and timed RPO/RTO drills** pass in bounded scenarios—building software systems that **not only store data smoothly in good weather, but recover faithfully when conditions fail**.

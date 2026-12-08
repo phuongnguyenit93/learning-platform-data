@@ -1,159 +1,159 @@
-# Pipe, named pipe và truyền dữ liệu theo luồng byte
+# Pipes, Named Pipes, and Byte-Stream Data Transfer
 
-## 1. Pipe giải quyết bài toán gì?
+## 1. What Problem Do Pipes Solve?
 
-Các tiến trình thường cần trao đổi dữ liệu để phối hợp công việc. Một tiến trình có thể tạo dữ liệu, tiến trình khác xử lý dữ liệu đó. Ví dụ, chương trình thứ nhất đọc một tệp và lọc các dòng phù hợp; chương trình thứ hai đếm hoặc sắp xếp kết quả. Nếu hai chương trình phải ghi dữ liệu ra tệp trung gian rồi chương trình còn lại mới đọc, hệ thống sẽ phát sinh thêm thao tác lưu trữ, quản lý tệp và dọn dẹp dữ liệu tạm.
+Processes frequently need to exchange data to coordinate work. One process may produce data while another processes it. For instance, a first program reads a file and filters matching lines; a second program counts or sorts the results. If the two programs had to write data to an intermediate file before the other could read it, the system would incur extra storage operations, file management, and temporary data cleanup.
 
-**Pipe** là một cơ chế giao tiếp liên tiến trình (Interprocess Communication, IPC) cho phép một tiến trình ghi dữ liệu vào một đầu và tiến trình khác đọc dữ liệu từ đầu kia. Hệ điều hành quản lý bộ đệm của pipe trong kernel và chuyển byte giữa các đầu giao tiếp. Tiến trình gửi không cần biết tiến trình nhận xử lý dữ liệu ra sao; nó chỉ cần ghi vào đầu ghi theo giao diện mà hệ điều hành cung cấp.
+A **pipe** is an interprocess communication (IPC) mechanism that allows one process to write data into one end and another process to read data from the other end. The operating system manages the pipe's buffer in the kernel and transfers bytes between the communication ends. The sending process does not need to know how the receiving process handles the data; it only needs to write to the write end through the interface provided by the OS.
 
-Trong môn **Computer Science System Foundations**, pipe minh họa cách hệ điều hành cung cấp cơ chế IPC trên nền tiến trình, bộ mô tả tệp, bộ đệm bộ nhớ, lập lịch và đồng bộ. Chủ đề này cũng cho thấy vì sao phải hiểu ngữ nghĩa truyền dữ liệu, trạng thái đóng/mở và hành vi khi tốc độ giữa bên gửi với bên nhận không bằng nhau.
+In **Computer Science System Foundations**, pipes illustrate how the operating system provides IPC built on processes, file descriptors, memory buffers, scheduling, and synchronization. This topic also demonstrates why it is essential to understand data transfer semantics, open/close states, and behavior when sender and receiver speeds differ.
 
-## 2. Pipe vô danh và named pipe
+## 2. Anonymous Pipes and Named Pipes
 
-Hai dạng thường gặp trong hệ thống Unix/POSIX là pipe vô danh (anonymous pipe) và FIFO, thường được gọi là named pipe.
+Two common forms in Unix/POSIX systems are anonymous pipes and FIFOs, often called named pipes.
 
-| Đặc điểm | Pipe vô danh (anonymous pipe) | Named pipe / FIFO |
+| Characteristic | Anonymous Pipe | Named Pipe / FIFO |
 |---|---|---|
-| Cách tạo | Thường dùng lời gọi pipe() | Tạo một nút FIFO trong hệ thống tệp bằng mkfifo() |
-| Cách tìm đầu giao tiếp | Nhận các file descriptor từ lời gọi tạo pipe, thường được thừa kế qua fork() | Các tiến trình mở cùng đường dẫn FIFO |
-| Quan hệ tiến trình | Thường dùng giữa tiến trình có quan hệ cha-con hoặc đã chia sẻ descriptor | Có thể dùng giữa các tiến trình độc lập cùng truy cập đường dẫn |
-| Tên trong hệ thống tệp | Không có tên đường dẫn thông thường | Có tên đường dẫn, quyền truy cập và metadata của nút FIFO |
-| Dữ liệu có được lưu lâu dài không? | Không | Không; tên FIFO tồn tại nhưng byte truyền qua vẫn nằm trong bộ đệm kernel |
+| Creation | Typically via the `pipe()` call | Creates a FIFO node in the filesystem via `mkfifo()` |
+| Finding endpoints | Receives file descriptors from the pipe creation call, usually inherited across `fork()` | Processes open the same FIFO path |
+| Process relationship | Typically used between parent–child processes or processes already sharing descriptors | Can be used between independent processes accessing the same path |
+| Name in filesystem | No ordinary pathname | Has a pathname, access permissions, and FIFO node metadata |
+| Is data persisted long-term? | No | No; the FIFO name persists, but transmitted bytes remain in the kernel buffer |
 
-### 2.1. Pipe vô danh
+### 2.1. Anonymous Pipes
 
-Trên Unix/POSIX, pipe() tạo một cặp file descriptor: một đầu đọc và một đầu ghi. Chương trình thường gọi fork() sau đó để tiến trình con thừa kế các descriptor. Mỗi tiến trình đóng đầu mà nó không sử dụng.
-
-~~~mermaid
-flowchart LR
-    P["Tiến trình cha"] -->|"write(fd[1])"| B["Bộ đệm pipe<br/>trong kernel"]
-    B -->|"read(fd[0])"| C["Tiến trình con"]
-~~~
-
-Pipe vô danh thường truyền dữ liệu một chiều. Nếu cần trao đổi hai chiều giữa hai tiến trình, có thể tạo hai pipe: một pipe cho mỗi hướng. Cần đóng các descriptor không dùng ở cả hai tiến trình để hệ điều hành có thể nhận biết đúng thời điểm không còn đầu ghi hoặc đầu đọc.
-
-### 2.2. Named pipe (FIFO)
-
-FIFO là một loại đối tượng đặc biệt trong hệ thống tệp. Chương trình tạo nó bằng mkfifo() hoặc lệnh mkfifo trên shell. Các tiến trình độc lập có thể mở cùng đường dẫn để đọc và ghi.
+On Unix/POSIX, `pipe()` creates a pair of file descriptors: one read end and one write end. A program usually calls `fork()` afterward so the child process inherits the descriptors. Each process closes the end it does not use.
 
 ~~~mermaid
 flowchart LR
-    A["Tiến trình A"] -->|"mở và ghi"| F["Đường dẫn FIFO<br/>nút đặc biệt"]
-    F --> K["Bộ đệm trong kernel"]
-    K -->|"đọc"| B["Tiến trình B"]
+    P["Parent process"] -->|"write(fd[1])"| B["Pipe buffer<br/>in kernel"]
+    B -->|"read(fd[0])"| C["Child process"]
 ~~~
 
-Tên FIFO giúp các tiến trình tìm thấy cùng một điểm giao tiếp mà không cần chia sẻ file descriptor từ một tiến trình cha. Tuy nhiên, FIFO không phải tệp lưu trữ thông thường: byte được ghi sẽ đi vào luồng dữ liệu để tiến trình đang đọc nhận được. Khi không còn tiến trình mở đầu đọc hoặc đầu ghi, dữ liệu không được giữ lại như nội dung của một tệp văn bản.
+Anonymous pipes typically transfer data in one direction. If bidirectional communication between two processes is needed, two pipes can be created: one for each direction. Unused descriptors must be closed in both processes so the operating system can accurately detect when no writers or readers remain.
 
-FIFO theo mô hình POSIX cũng là luồng một chiều. Nếu cần hai chiều, có thể dùng hai FIFO với hai đường dẫn hoặc chọn socket. Trên POSIX, cách mở FIFO có thể chờ tiến trình ở đầu kia mở tương ứng. Ví dụ, mở FIFO để đọc theo chế độ thông thường thường chờ đến khi có đầu ghi; mở để ghi thường chờ đến khi có đầu đọc. Chế độ non-blocking và chi tiết triển khai có thể thay đổi hành vi. Vì vậy, chương trình cần hiểu rõ cách mở FIFO và tránh chờ vô hạn ngoài dự kiến.
+### 2.2. Named Pipes (FIFOs)
 
-Ví dụ trên shell:
+A FIFO is a special type of object in the filesystem. A program creates it using `mkfifo()` or the `mkfifo` shell command. Independent processes can open the same path to read and write.
+
+~~~mermaid
+flowchart LR
+    A["Process A"] -->|"open and write"| F["FIFO path<br/>special node"]
+    F --> K["Kernel buffer"]
+    K -->|"read"| B["Process B"]
+~~~
+
+The FIFO name helps processes locate the same communication endpoint without sharing file descriptors from a parent process. However, a FIFO is not an ordinary storage file: written bytes enter a data stream to be received by a reading process. Once no process has the read or write end open, data is not retained like the contents of a text file.
+
+A FIFO in the POSIX model is also a unidirectional stream. If bidirectional communication is required, two FIFOs with two paths can be used, or a socket can be chosen. On POSIX, opening a FIFO may block waiting for a process to open the opposite end. For example, opening a FIFO for reading in normal mode typically blocks until a writer opens it; opening for writing typically blocks until a reader opens it. Non-blocking mode and implementation details can alter this behavior. Therefore, programs must understand FIFO opening semantics and avoid unintended indefinite blocking.
+
+Shell example:
 
 ~~~sh
 mkfifo /tmp/demo.fifo
 ~~~
 
-Mở một terminal và chạy:
+Open one terminal and run:
 
 ~~~sh
 cat /tmp/demo.fifo
 ~~~
 
-Ở terminal khác, ghi dữ liệu:
+In another terminal, write data:
 
 ~~~sh
 echo 'Xin chao tu FIFO' > /tmp/demo.fifo
 ~~~
 
-Khi lệnh echo kết thúc và đóng đầu ghi, cat đọc hết dữ liệu còn trong bộ đệm rồi nhận EOF và kết thúc. Có thể xóa nút FIFO sau khi không còn sử dụng:
+When `echo` finishes and closes the write end, `cat` reads all remaining data in the buffer, receives EOF, and exits. The FIFO node can be removed once no longer needed:
 
 ~~~sh
 rm /tmp/demo.fifo
 ~~~
 
-Xóa đường dẫn FIFO sẽ gỡ tên đối tượng khỏi hệ thống tệp. Các descriptor đã mở có thể tiếp tục tham chiếu đối tượng cho đến khi được đóng, nhưng tiến trình khác không thể dùng đường dẫn đã xóa để mở một phiên mới. FIFO không phải tệp dữ liệu chứa toàn bộ byte đã truyền.
+Deleting the FIFO path removes the object's name from the filesystem. Already-open descriptors can continue referencing the object until closed, but other processes cannot use the deleted path to open a new session. A FIFO is not a data file storing all transmitted bytes.
 
-## 3. Pipe truyền luồng byte, không truyền thông điệp
+## 3. Pipes Transfer a Byte Stream, Not Messages
 
-Điểm quan trọng nhất của pipe là nó cung cấp **luồng byte (byte stream)**. Bên ghi gửi một chuỗi byte; bên đọc nhận các byte theo thứ tự. Pipe không tự lưu ranh giới giữa các lần gọi write().
+The most important property of a pipe is that it provides a **byte stream**. The writer sends a sequence of bytes; the reader receives those bytes in order. A pipe does not automatically preserve boundaries between separate `write()` calls.
 
-Giả sử bên gửi thực hiện:
+Suppose the sender executes:
 
 ~~~c
 write(fd, "HELLO", 5);
 write(fd, "WORLD", 5);
 ~~~
 
-Bên nhận có thể gọi read() một lần và nhận đủ 10 byte HELLOWORLD, hoặc nhận 5 byte rồi nhận 5 byte ở lần đọc tiếp theo, hoặc nhận các đoạn nhỏ hơn tùy trạng thái bộ đệm và cách lập lịch. Không có bảo đảm một lần write() tương ứng đúng một lần read().
+The receiver might call `read()` once and receive all 10 bytes `HELLOWORLD`, or receive 5 bytes and then 5 bytes on the next read, or receive smaller chunks depending on buffer state and scheduling. There is no guarantee that one `write()` corresponds to exactly one `read()`.
 
-Tương tự, nếu bên gửi thực hiện một lần ghi 10 byte, bên nhận không nhất thiết nhận đủ 10 byte trong một lần đọc. read() thường trả về số byte hiện có, tối đa bằng kích thước bộ đệm mà bên gọi yêu cầu. Chương trình phải kiểm tra giá trị trả về và tiếp tục đọc nếu còn cần dữ liệu.
+Likewise, if the sender performs a single 10-byte write, the receiver will not necessarily receive all 10 bytes in one read. `read()` typically returns the bytes currently available, up to the buffer size requested by the caller. Programs must inspect the return value and continue reading if more data is required.
 
-| Thao tác | Ý nghĩa | Điều cần lưu ý |
+| Operation | Meaning | Key Notes |
 |---|---|---|
-| write(fd, buf, n) | Gửi tối đa n byte vào pipe | Có thể ghi ít hơn số byte yêu cầu; phải xử lý partial write |
-| read(fd, buf, n) | Nhận tối đa n byte từ pipe | Có thể trả về ít byte hơn n; không giữ ranh giới thông điệp |
-| read() trả 0 | Đã gặp EOF | Xảy ra khi không còn đầu ghi mở và dữ liệu đã được đọc hết |
-| write() khi không còn đầu đọc | Không thể tiếp tục gửi dữ liệu | Trên POSIX thường phát SIGPIPE; nếu tín hiệu bị bỏ qua hoặc xử lý, lời gọi trả lỗi EPIPE |
+| `write(fd, buf, n)` | Sends up to `n` bytes into the pipe | May write fewer bytes than requested; must handle partial writes |
+| `read(fd, buf, n)` | Receives up to `n` bytes from the pipe | May return fewer than `n` bytes; does not preserve message boundaries |
+| `read()` returns `0` | Encountered EOF | Occurs when no open write ends remain and all buffered data has been read |
+| `write()` with no readers left | Cannot continue sending data | On POSIX, typically raises `SIGPIPE`; if ignored or handled, returns `EPIPE` |
 
-## 4. Tự định nghĩa ranh giới thông điệp
+## 4. Defining Message Boundaries Manually
 
-Vì pipe chỉ truyền byte, ứng dụng cần tự định nghĩa cách phân chia luồng thành các bản tin nếu dữ liệu có cấu trúc. Đây gọi là **framing** (đóng khung thông điệp).
+Because pipes only transfer bytes, the application must define how to split the stream into messages when data is structured. This is called **framing**.
 
-Một số cách phổ biến:
+Common approaches:
 
-1. **Dấu phân cách (delimiter):** mỗi thông điệp kết thúc bằng ký tự xuống dòng hoặc một chuỗi byte đặc biệt. Phù hợp với dữ liệu văn bản, nhưng phải quy định cách escape nếu dữ liệu có thể chứa chính dấu phân cách.
-2. **Độ dài ở đầu (length prefix):** gửi một trường độ dài cố định hoặc có mã hóa rõ ràng, sau đó gửi đúng số byte nội dung. Bên nhận đọc đủ trường độ dài rồi đọc đủ phần nội dung.
-3. **Bản ghi có kích thước cố định:** mỗi thông điệp luôn có cùng số byte, thuận tiện khi cấu trúc dữ liệu cố định.
-4. **Giao thức có cấu trúc:** dùng header chứa phiên bản, loại thông điệp, độ dài và các trường kiểm tra cần thiết.
+1. **Delimiter:** each message ends with a newline character or a special byte sequence. Suitable for text data, though an escaping rule is needed if the data itself can contain the delimiter.
+2. **Length prefix:** send a fixed-size or explicitly encoded length field, followed by that exact number of payload bytes. The receiver reads the full length field and then reads the full payload.
+3. **Fixed-size records:** every message always has the same byte count, convenient when data structures have a fixed layout.
+4. **Structured protocol:** use a header containing version, message type, length, and required validation fields.
 
-Ví dụ với length prefix, luồng có thể gồm:
+For example, with a length prefix, the stream might look like:
 
 ~~~text
-[4 byte độ dài][N byte nội dung][4 byte độ dài][N byte nội dung]...
+[4-byte length][N payload bytes][4-byte length][N payload bytes]...
 ~~~
 
-Bên nhận phải xử lý trường hợp header hoặc nội dung bị chia qua nhiều lần read(). Không được giả định rằng một lần đọc sẽ lấy trọn một thông điệp. Khi truyền văn bản, cũng không nên dựa vào ký tự kết thúc chuỗi C (NUL) nếu giao thức không quy định nó; pipe có thể truyền byte nhị phân bất kỳ.
+The receiver must handle cases where the header or payload is split across multiple `read()` calls. Never assume a single read will capture an entire message. When transferring text, also avoid relying on a C string terminator (`NUL`) unless specified by the protocol; pipes can carry arbitrary binary bytes.
 
-## 5. Bộ đệm, blocking và backpressure
+## 5. Buffering, Blocking, and Backpressure
 
-Pipe có bộ đệm hữu hạn do kernel quản lý. Khi bên ghi gửi dữ liệu nhanh hơn bên đọc xử lý, byte tích lũy trong bộ đệm. Khi bộ đệm đầy:
+Pipes have a finite buffer managed by the kernel. When the writer sends data faster than the reader processes it, bytes accumulate in the buffer. When the buffer is full:
 
-- Ở chế độ blocking thông thường, write() có thể chờ đến khi bên đọc lấy bớt dữ liệu.
-- Ở chế độ non-blocking, thao tác có thể thất bại tạm thời với EAGAIN hoặc EWOULDBLOCK tùy hệ thống.
-- Ứng dụng cần quyết định chờ, thử lại sau, giảm tốc độ gửi hoặc hủy công việc.
+- In normal blocking mode, `write()` may wait until the reader drains some data.
+- In non-blocking mode, the operation may fail temporarily with `EAGAIN` or `EWOULDBLOCK` depending on the system.
+- The application must decide whether to wait, retry later, throttle sending, or cancel the work.
 
-Hiện tượng bên nhận chậm khiến bên gửi phải chậm lại được gọi là **backpressure**. Đây là một cơ chế hữu ích để giới hạn lượng dữ liệu đang chờ và tránh tăng bộ nhớ không kiểm soát. Tuy nhiên, nếu chương trình không thiết kế timeout, xử lý lỗi và vòng đời tiến trình hợp lý, nó có thể bị treo hoặc giữ tài nguyên quá lâu.
+The phenomenon where a slow receiver forces the sender to slow down is called **backpressure**. This is a useful mechanism to bound pending data and prevent uncontrolled memory growth. However, if a program lacks proper timeouts, error handling, and process lifecycle design, it may hang or hold resources for too long.
 
-Kích thước bộ đệm pipe là hữu hạn và phụ thuộc hệ điều hành/cấu hình. Ứng dụng không nên giả định một dung lượng cố định. Hãy thiết kế để luồng dữ liệu có thể bị chặn hoặc ghi từng phần.
+Pipe buffer size is finite and depends on the operating system and configuration. Applications should not assume a fixed capacity. Design data streams to handle blocking or partial writes.
 
-## 6. EOF, đóng đầu pipe và vòng đời descriptor
+## 6. EOF, Closing Pipe Ends, and Descriptor Lifecycles
 
-EOF (End Of File) trên pipe không có nghĩa là byte đặc biệt được gửi trong luồng. Nó là trạng thái mà kernel báo cho bên đọc khi **mọi file descriptor đang giữ đầu ghi đã được đóng** và dữ liệu còn trong bộ đệm đã được đọc hết.
+EOF (End Of File) on a pipe does not mean a special byte was sent in the stream. It is the state reported by the kernel to the reader when **all file descriptors holding the write end have been closed** and all remaining buffered data has been read.
 
-Điều này tạo ra một quy tắc thực hành quan trọng: mỗi tiến trình phải đóng những đầu pipe mà nó không dùng. Nếu tiến trình cha giữ lại một bản sao của đầu ghi dù không còn ghi nữa, tiến trình con đọc có thể không bao giờ nhận EOF. Nó tiếp tục chờ vì kernel vẫn thấy có đầu ghi đang mở.
+This yields a crucial practical rule: every process must close the pipe ends it does not use. If a parent process retains a duplicate of the write end even though it no longer writes, the reading child process may never receive EOF. It continues waiting because the kernel still sees an open write end.
 
-Tương tự, khi tất cả đầu đọc đã đóng, bên ghi không còn người nhận. Trên POSIX, thao tác ghi thường làm tiến trình nhận SIGPIPE; hành vi mặc định của tín hiệu này là kết thúc tiến trình. Nếu chương trình xử lý hoặc bỏ qua SIGPIPE, write() có thể trả về -1 và đặt errno thành EPIPE.
+Similarly, when all read ends are closed, the writer has no remaining recipient. On POSIX, a write operation typically triggers `SIGPIPE`; the default action for this signal terminates the process. If the program handles or ignores `SIGPIPE`, `write()` can return `-1` and set `errno` to `EPIPE`.
 
-Với pipe vô danh sau fork(), cần rà soát descriptor ở cả cha và con:
+For an anonymous pipe after `fork()`, audit descriptors in both parent and child:
 
-- Tiến trình chỉ ghi thì đóng đầu đọc.
-- Tiến trình chỉ đọc thì đóng đầu ghi.
-- Khi ghi xong, bên ghi đóng descriptor để báo hiệu kết thúc luồng.
-- Khi đọc trả về 0, bên đọc biết không còn dữ liệu mới từ các đầu ghi.
+- A write-only process closes the read end.
+- A read-only process closes the write end.
+- When finished writing, the writer closes its descriptor to signal end-of-stream.
+- When `read()` returns `0`, the reader knows no further data will arrive from any writer.
 
-## 7. Tính nguyên tử và PIPE_BUF
+## 7. Atomicity and `PIPE_BUF`
 
-Nhiều tiến trình có thể cùng ghi vào một pipe. Nếu các lần ghi xen kẽ, dữ liệu có nguy cơ bị trộn lẫn. POSIX định nghĩa hằng số PIPE_BUF để mô tả giới hạn kích thước mà một lần ghi có bảo đảm nguyên tử đối với các writer khác cùng pipe.
+Multiple processes can write to the same pipe concurrently. If writes interleave, data risks getting scrambled. POSIX defines the constant `PIPE_BUF` to specify the size limit up to which a single write is guaranteed to be atomic relative to other writers on the same pipe.
 
-Với POSIX, một lần write() có kích thước không vượt quá PIPE_BUF được bảo đảm không bị xen byte với lần ghi của writer khác. Nếu một lần ghi lớn hơn giới hạn đó, dữ liệu có thể bị chia và xen kẽ với dữ liệu của writer khác. Giá trị PIPE_BUF cụ thể phụ thuộc hệ thống; chương trình có thể dùng macro tương ứng thay vì tự giả định một con số.
+Under POSIX, a `write()` call no larger than `PIPE_BUF` is guaranteed not to have its bytes interleaved with writes from another writer. If a write exceeds that limit, its data may be split and interleaved with data from other writers. The exact value of `PIPE_BUF` is system-dependent; programs should use the corresponding macro rather than hardcoding a number.
 
-**Nguyên tử của lần ghi không tạo ra ranh giới bản tin cho lần đọc.** Ngay cả khi một writer ghi một bản tin nhỏ trong một lần gọi write(), bên đọc vẫn có thể nhận một phần bản tin hoặc nhiều bản tin trong cùng một lần read(). Nếu ứng dụng cần thông điệp hoàn chỉnh, vẫn phải dùng framing và logic đọc đủ dữ liệu.
+**Write atomicity does not create message boundaries for reads.** Even when a writer sends a small message in a single `write()` call, a reader may still receive part of a message or multiple messages in a single `read()`. If the application needs complete messages, framing and read-until-complete logic are still required.
 
-Không nên nhầm PIPE_BUF với dung lượng bộ đệm pipe. Đây là hai khái niệm khác nhau: dung lượng bộ đệm quyết định lượng dữ liệu có thể chờ trong kernel; PIPE_BUF quy định bảo đảm nguyên tử của một lần ghi trong môi trường POSIX.
+Do not confuse `PIPE_BUF` with pipe buffer capacity. These are two distinct concepts: buffer capacity determines how much data can wait in the kernel; `PIPE_BUF` specifies the atomicity guarantee of a single write in a POSIX environment.
 
-## 8. Ví dụ pipe vô danh giữa tiến trình cha và con
+## 8. Anonymous Pipe Example Between Parent and Child Processes
 
-Ví dụ sau minh họa cách một tiến trình cha gửi chuỗi byte cho tiến trình con qua pipe trên hệ thống Unix/POSIX. Chương trình đóng các đầu không sử dụng, xử lý ghi từng phần và đọc cho đến EOF.
+The following example demonstrates a parent process sending a byte sequence to a child process over a pipe on a Unix/POSIX system. The program closes unused ends, handles partial writes, and reads until EOF.
 
 ~~~c
 #include <errno.h>
@@ -198,7 +198,7 @@ int main(void) {
     }
 
     if (pid == 0) {
-        /* Tiến trình con chỉ đọc. */
+        /* Child process only reads. */
         close(fd[1]);
 
         char buf[128];
@@ -229,7 +229,7 @@ int main(void) {
         _exit(failed ? 1 : 0);
     }
 
-    /* Tiến trình cha chỉ ghi. */
+    /* Parent process only writes. */
     close(fd[0]);
 
     const char message[] = "Du lieu di qua pipe.";
@@ -239,7 +239,7 @@ int main(void) {
         perror("write pipe");
     }
 
-    /* Đóng đầu ghi để tiến trình con có thể nhận EOF. */
+    /* Close write end so child can observe EOF. */
     close(fd[1]);
 
     int status;
@@ -256,95 +256,94 @@ int main(void) {
 }
 ~~~
 
-Biên dịch và chạy trên môi trường POSIX có trình biên dịch C:
+Compile and run in a POSIX environment with a C compiler:
 
 ~~~sh
 cc -Wall -Wextra -O2 pipe_demo.c -o pipe_demo
 ./pipe_demo
 ~~~
 
-Kết quả hiển thị:
+Expected output:
 
 ~~~text
 Du lieu di qua pipe.
 ~~~
 
-Điểm đáng chú ý:
+Key points to note:
 
-- pipe(fd) tạo fd[0] là đầu đọc và fd[1] là đầu ghi.
-- Sau fork(), cả cha và con đều có bản sao của hai descriptor.
-- Con đóng đầu ghi; cha đóng đầu đọc để không giữ nhầm đầu giao tiếp.
-- Cha ghi dữ liệu rồi đóng đầu ghi.
-- Con đọc đến khi read() trả 0, tức EOF.
-- waitpid() giúp cha thu nhận trạng thái kết thúc của con, tránh để tiến trình con kết thúc mà chưa được thu hồi trạng thái.
+- `pipe(fd)` creates `fd[0]` as the read end and `fd[1]` as the write end.
+- After `fork()`, both parent and child hold copies of both descriptors.
+- The child closes the write end; the parent closes the read end to avoid accidentally keeping an endpoint open.
+- The parent writes data and then closes the write end.
+- The child reads until `read()` returns `0`, which is EOF.
+- `waitpid()` allows the parent to reap the child's exit status, avoiding leaving a terminated child unreaped.
 
-Đây là ví dụ một chiều. Nếu cần con gửi phản hồi về cha, hãy tạo pipe thứ hai với hướng dữ liệu ngược lại và áp dụng quy tắc đóng descriptor tương tự.
+This is a unidirectional example. If the child needs to send a reply back to the parent, create a second pipe in the opposite direction and apply the same descriptor-closing rules.
 
-## 9. Pipeline trong shell
+## 9. Pipelines in the Shell
 
-Shell sử dụng pipe để kết nối đầu ra chuẩn của lệnh trước với đầu vào chuẩn của lệnh sau. Ví dụ:
+The shell uses pipes to connect the standard output of one command to the standard input of the next. For example:
 
 ~~~sh
 cat access.log | grep " 500 " | wc -l
 ~~~
 
-Luồng dữ liệu đi qua các tiến trình:
+Data flow across the processes:
 
 ~~~mermaid
 flowchart LR
     A["cat access.log<br/>stdout"] -->|"pipe"| B["grep 500<br/>stdin / stdout"]
     B -->|"pipe"| C["wc -l<br/>stdin"]
-    C --> D["Số dòng lỗi"]
+    C --> D["Error line count"]
 ~~~
 
-cat đọc tệp và ghi byte ra stdout. Shell nối stdout của cat với stdin của grep; tiếp đó nối stdout của grep với stdin của wc. Các tiến trình có thể chạy đồng thời: grep đọc khi cat đang ghi, thay vì chờ cat tạo xong một tệp trung gian.
+`cat` reads the file and writes bytes to `stdout`. The shell connects `cat`'s `stdout` to `grep`'s `stdin`, and then connects `grep`'s `stdout` to `wc`'s `stdin`. The processes can run concurrently: `grep` reads while `cat` is still writing, rather than waiting for `cat` to finish creating an intermediate file.
 
-Pipeline đơn giản có thể khiến người học nhầm rằng các lệnh gửi từng dòng như một thông điệp. Thực tế, pipe vẫn chỉ truyền byte. Các lệnh như grep tự xây dựng logic nhận diện dòng dựa trên ký tự xuống dòng.
+Simple pipelines can mislead learners into thinking commands send individual lines as messages. In reality, pipes still only transfer bytes. Commands like `grep` implement their own line-detection logic based on newline characters.
 
-## 10. Pipe khác gì với socket và tệp thông thường?
+## 10. How Do Pipes Differ from Sockets and Regular Files?
 
-| Cơ chế | Mục đích và cách truy cập | Đặc điểm chính |
+| Mechanism | Purpose and Access Method | Key Characteristics |
 |---|---|---|
-| Tệp thông thường | Lưu dữ liệu trên hệ thống tệp để đọc/ghi về sau | Có tên, nội dung bền vững theo cơ chế lưu trữ; thường hỗ trợ seek |
-| Pipe vô danh | Truyền dữ liệu giữa các tiến trình có descriptor chung | Luồng byte một chiều trong cách dùng POSIX phổ biến; bộ đệm trong kernel |
-| FIFO / named pipe | Truyền dữ liệu giữa các tiến trình mở cùng đường dẫn | Có tên trong hệ thống tệp nhưng nội dung không được lưu như tệp thường |
-| Socket | Giao tiếp giữa tiến trình trên cùng máy hoặc qua mạng | Có thể hỗ trợ hai chiều, địa chỉ và nhiều kiểu giao thức |
+| Regular file | Stores data on a filesystem for later reading/writing | Named, persistent contents per storage mechanism; typically supports seeking |
+| Anonymous pipe | Transfers data between processes sharing descriptors | Unidirectional byte stream in typical POSIX usage; kernel-buffered |
+| FIFO / named pipe | Transfers data between processes opening the same path | Named in the filesystem, but contents are not persisted like a regular file |
+| Socket | Communication between processes on the same machine or over a network | Can support bidirectional communication, addressing, and multiple protocol types |
 
-Pipe phù hợp với luồng dữ liệu cục bộ có quan hệ producer-consumer. Socket phù hợp hơn khi cần giao tiếp hai chiều linh hoạt, địa chỉ hóa endpoint hoặc truyền qua mạng. Một số hệ điều hành có các biến thể named pipe riêng. Ví dụ, Windows named pipe có thể hỗ trợ kiểu byte hoặc kiểu message và các chế độ hai chiều; các chi tiết đó không đồng nhất với FIFO POSIX.
+Pipes fit local data streams with a producer–consumer relationship. Sockets are better suited when flexible bidirectional communication, endpoint addressing, or network transport is needed. Some operating systems have distinct named pipe variants. For example, Windows named pipes can support byte mode or message mode and bidirectional modes; those details are not identical to POSIX FIFOs.
 
-## 11. Các lỗi thường gặp khi lập trình với pipe
+## 11. Common Mistakes When Programming with Pipes
 
-1. **Quên đóng đầu không sử dụng:** bên đọc không nhận EOF vì một tiến trình vẫn giữ đầu ghi mở.
-2. **Giả định một lần đọc lấy đủ dữ liệu:** read() có thể trả ít byte hơn yêu cầu; cần vòng lặp đọc đủ theo giao thức.
-3. **Giả định một lần ghi luôn gửi đủ:** write() có thể ghi một phần; cần xử lý partial write và lỗi EINTR.
-4. **Không định nghĩa framing:** bên nhận không biết đâu là điểm kết thúc của một thông điệp.
-5. **Bỏ qua backpressure:** bên gửi tạo dữ liệu nhanh hơn bên nhận, làm tiến trình bị chặn hoặc hàng đợi ở tầng ứng dụng tăng không giới hạn.
-6. **Không xử lý reader đóng:** writer có thể nhận SIGPIPE hoặc lỗi EPIPE.
-7. **Nhầm FIFO với tệp lưu trữ:** tạo FIFO không có nghĩa dữ liệu ghi vào sẽ được giữ lại để đọc sau khi mọi endpoint đã đóng.
-8. **Dùng nhiều reader như thể là broadcast:** nhiều tiến trình cùng đọc một pipe thường cạnh tranh nhận byte; mỗi byte được lấy bởi một reader, không tự động được nhân bản cho mọi reader.
+1. **Forgetting to close unused ends:** the reader never receives EOF because a process still holds the write end open.
+2. **Assuming one read fetches all data:** `read()` may return fewer bytes than requested; a loop is needed to read completely according to the protocol.
+3. **Assuming one write always sends everything:** `write()` may perform a partial write; partial writes and `EINTR` must be handled.
+4. **Failing to define framing:** the receiver cannot tell where one message ends and the next begins.
+5. **Ignoring backpressure:** the sender produces data faster than the receiver, causing blocking or unbounded application-layer queues.
+6. **Not handling closed readers:** the writer may receive `SIGPIPE` or an `EPIPE` error.
+7. **Confusing FIFOs with storage files:** creating a FIFO does not mean written data is retained to be read after all endpoints close.
+8. **Using multiple readers as if it were broadcast:** multiple processes reading from the same pipe compete for bytes; each byte is consumed by one reader, not automatically duplicated to all readers.
 
-Khi cần phát dữ liệu cho nhiều người nhận, hãy chọn cơ chế broadcast hoặc publish-subscribe phù hợp, hoặc tự thiết kế tầng phân phối bản sao dữ liệu.
+When data must be broadcast to multiple recipients, choose an appropriate broadcast or publish–subscribe mechanism, or explicitly build a distribution layer that copies the data.
 
-## 12. Khi nào nên dùng pipe?
+## 12. When Should You Use a Pipe?
 
-Pipe là lựa chọn phù hợp khi:
+Pipes are a suitable choice when:
 
-- Một tiến trình tạo dữ liệu và một tiến trình khác xử lý dữ liệu đó theo luồng.
-- Hai tiến trình trên cùng máy cần giao tiếp bằng cơ chế đơn giản của hệ điều hành.
-- Muốn kết nối nhiều chương trình nhỏ thành pipeline.
-- Không cần truy cập ngẫu nhiên vào dữ liệu đã truyền.
-- Có thể định nghĩa rõ cách đóng luồng, framing và xử lý lỗi.
+- One process produces data and another process consumes that data as a stream.
+- Two processes on the same machine need to communicate via a simple OS mechanism.
+- You want to compose multiple small programs into a pipeline.
+- Random access to previously transmitted data is unnecessary.
+- Stream closing, framing, and error handling can be clearly defined.
 
-Nếu cần lưu dữ liệu để truy cập lại, truy vấn theo vị trí hoặc chia sẻ giữa nhiều lần chạy, tệp hoặc cơ sở dữ liệu phù hợp hơn. Nếu cần giao tiếp mạng, định tuyến hoặc nhiều kiểu giao thức, socket thường phù hợp hơn. Việc lựa chọn phụ thuộc quan hệ giữa các tiến trình, kiểu dữ liệu và yêu cầu độ tin cậy.
+If data must be persisted for later access, queried by offset, or shared across runs, files or databases are more appropriate. If network communication, routing, or multiple protocol types are required, sockets are usually better suited. The choice depends on process relationships, data shapes, and reliability requirements.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Pipe là cơ chế IPC để một tiến trình ghi byte và tiến trình khác đọc byte thông qua bộ đệm do kernel quản lý.
-- Pipe vô danh thường được dùng giữa các tiến trình chia sẻ descriptor; FIFO có tên đường dẫn để các tiến trình độc lập mở cùng giao diện.
-- FIFO có tên trong hệ thống tệp nhưng byte truyền qua không được lưu như nội dung tệp thông thường.
-- Pipe cung cấp luồng byte, không bảo toàn ranh giới giữa các lần write(); ứng dụng phải tự định nghĩa framing.
-- Bộ đệm hữu hạn tạo backpressure; bên ghi có thể bị chặn khi bên đọc chậm.
-- EOF chỉ xuất hiện sau khi mọi đầu ghi đóng và dữ liệu còn lại đã được đọc hết; đóng descriptor đúng cách là thiết yếu.
-- PIPE_BUF quy định bảo đảm nguyên tử của lần ghi nhỏ theo POSIX, không bảo đảm mỗi lần đọc tương ứng một thông điệp.
-- Chọn pipe, FIFO, socket hay tệp dựa trên nhu cầu truyền dữ liệu, lưu trữ, giao tiếp hai chiều và phạm vi giữa các tiến trình.
-
+- A pipe is an IPC mechanism allowing one process to write bytes and another to read bytes through a kernel-managed buffer.
+- Anonymous pipes are typically used between processes sharing descriptors; FIFOs have a pathname so independent processes can open the same interface.
+- A FIFO has a name in the filesystem, but bytes passing through it are not stored like ordinary file contents.
+- Pipes provide a byte stream and do not preserve boundaries between `write()` calls; applications must define framing themselves.
+- Finite buffers create backpressure; writers can block when readers are slow.
+- EOF occurs only after all write ends close and all remaining data is read; closing descriptors properly is essential.
+- `PIPE_BUF` specifies the atomicity guarantee for small writes under POSIX, not a guarantee that each read corresponds to one message.
+- Choose between pipes, FIFOs, sockets, and files based on data transfer, persistence, bidirectional communication, and process scope requirements.

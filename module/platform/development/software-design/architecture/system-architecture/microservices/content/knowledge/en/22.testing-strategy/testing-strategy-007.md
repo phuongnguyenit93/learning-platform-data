@@ -1,62 +1,62 @@
-# Kiểm thử timeout, retry, thông điệp trùng và sai thứ tự
+# Testing Timeouts, Retries, Duplicate Messages, and Out-of-Order Delivery
 
-Trong hệ thống microservices, một request có thể đi qua nhiều dịch vụ, mạng, hàng đợi và cơ sở dữ liệu. Những thành phần đó không cùng có một đồng hồ, không luôn trả lời đúng hạn và không cung cấp một cam kết thứ tự duy nhất cho mọi sự kiện. Một lời gọi có thể **timeout dù phía nhận đã hoàn tất**; retry có thể tạo hai lệnh giống nhau; một message có thể được phát lại sau khi xử lý thành công; sự kiện phiên bản mới có thể đến trước phiên bản cũ.
+In microservices systems, a single request may traverse multiple services, networks, queues, and databases. Those components do not share a single clock, do not always reply on time, and do not provide a single global ordering guarantee for all events. A call can **time out even after the receiver has completed it**; retries can produce two identical commands; a message can be replayed after successful processing; a newer event version can arrive before an older one.
 
-Vì thế, kiểm thử luồng thành công một lần chưa đủ. Bài này xây dựng **chiến lược kiểm thử có thể tái lập** cho bốn tình huống liên quan chặt chẽ: timeout, retry, thông điệp trùng và thông điệp sai thứ tự. Trọng tâm là chứng minh *tính đúng đắn của nghiệp vụ* khi có lỗi, không chỉ kiểm tra HTTP status hoặc số lần gọi hàm.
+Therefore, testing the single-pass happy path is insufficient. This lesson establishes a **reproducible testing strategy** for four closely related scenarios: timeouts, retries, duplicate messages, and out-of-order messages. The emphasis is proving *business correctness* under failure, not merely checking HTTP status codes or function call counts.
 
-Các ví dụ dùng hệ thống Order, Payment và Inventory của kiến trúc microservices. Mã Java và SQL được nêu như ví dụ học tập, cần điều chỉnh theo transaction boundary, broker, SDK và hợp đồng thực tế của dự án.
+Examples use the Order, Payment, and Inventory services of a microservices architecture. Java and SQL snippets serve as learning examples and must be adapted to your project's real transaction boundaries, brokers, SDKs, and contracts.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả vì sao timeout không chứng minh một thao tác đã thất bại ở phía server và vì sao retry cần cơ chế idempotency.
-- Thiết kế test cho connect timeout, response timeout, deadline tổng, retry có giới hạn, backoff và trường hợp retry không an toàn.
-- Chủ động tạo duplicate delivery, replay sau crash, message đến trễ và message đảo thứ tự.
-- Xác định business invariant: không charge hai lần, không trừ kho hai lần, không ghi lùi trạng thái và không mất sự kiện phải xử lý.
-- Phân biệt kiểm thử ở unit, integration, contract, consumer, end-to-end và fault injection.
-- Dùng fake clock, fake transport, proxy, broker thử nghiệm và cơ sở dữ liệu thật trong phạm vi phù hợp để có test ổn định.
-- Đặt tiêu chí pass/fail dựa trên trạng thái dữ liệu, dấu vết side effect và thời gian phục hồi.
+- Explain why a timeout does not prove an operation failed server-side and why retries require idempotency mechanisms.
+- Design tests for connect timeouts, response timeouts, overall deadlines, bounded retries, backoff, and unsafe-retry cases.
+- Intentionally induce duplicate deliveries, post-crash replays, delayed messages, and reordered messages.
+- Specify business invariants: no double charging, no double stock deduction, no state regression, and no lost required events.
+- Distinguish unit, integration, contract, consumer, end-to-end, and fault-injection testing.
+- Use fake clocks, fake transports, proxies, test brokers, and real databases within appropriate scopes to keep tests stable.
+- Set pass/fail criteria grounded in data state, side-effect traces, and recovery time.
 
-## 2. Mô hình lỗi: điều gì thực sự xảy ra?
+## 2. Failure Model: What Actually Happens?
 
-Hãy xét lời gọi từ Order Service đến Payment Service:
+Consider a call from Order Service to Payment Service:
 
 ~~~text
 Order Service           Network            Payment Service
      |                      |                      |
      |---- charge(order) -->|--------------------->|
-     |                      |                tạo charge
+     |                      |                create charge
      |                      |<---- response ------|
      |<--- response --------|                      |
      |                      |                      |
 ~~~
 
-Trong một lần chạy bình thường, Order nhận kết quả và lưu trạng thái đơn. Nhưng mạng có thể làm mất **request**, mất **response** hoặc làm response chậm hơn deadline của người gọi. Ba kịch bản tạo hậu quả khác nhau:
+On a normal run, Order receives the result and saves order state. However, the network can drop the **request**, drop the **response**, or delay the response past the caller's deadline. Different scenarios produce different consequences:
 
-| Hiện tượng | Điều người gọi biết | Điều có thể xảy ra ở phía nhận |
+| Phenomenon | What the Caller Knows | What May Have Happened on the Receiver |
 |---|---|---|
-| Không kết nối được trước khi gửi | Chưa nhận response; có thể biết kết nối thất bại | Thao tác thường chưa được gửi, nhưng cần hiểu chính xác tầng transport |
-| Request đã gửi, caller timeout | Không biết kết quả cuối | Có thể chưa nhận, đang xử lý hoặc đã commit |
-| Server trả 5xx | Nhận response lỗi | Có thể rollback, nhưng cũng có thể side effect đã xảy ra trước khi lỗi trả về |
-| Response thành công bị mất | Caller thấy timeout | Server đã hoàn tất, nếu retry có thể thực thi lại |
-| Consumer commit DB rồi crash trước khi ACK message | Broker thấy message chưa ACK | Business DB đã cập nhật, message sẽ có thể được phát lại |
-| Hai message cùng aggregate đến ngược thứ tự | Consumer vẫn nhận đủ hai message | Nếu áp dụng mù, state cuối có thể bị ghi lùi |
+| Cannot connect before sending | No response received; connection known failed | Operation usually was not sent, though transport specifics matter |
+| Request sent, caller times out | Final outcome unknown | May be unreceived, still processing, or already committed |
+| Server returns 5xx | Error response received | May have rolled back, yet side effects might have committed before returning error |
+| Success response lost | Caller sees timeout | Server completed; retrying may execute again |
+| Consumer commits DB then crashes before broker ACK | Broker sees unacked message | Business DB updated; message may be redelivered |
+| Two messages for the same aggregate arrive reversed | Consumer receives both | Blindly applying updates can regress final state |
 
-Đây là nền tảng của các bài test: **quan sát của caller không luôn đồng nhất với trạng thái ở callee**. Đặc biệt, “timeout” mô tả việc *ngừng chờ*, không mặc nhiên có nghĩa “server hủy giao dịch”.
+This is the foundation of these tests: **the caller's observation does not always match the callee's state**. Specifically, "timeout" describes *stopping waiting*, not automatically "server cancelled transaction."
 
-### Fault, failure, outcome và recovery
+### Fault, failure, outcome, and recovery
 
-- **Fault:** điều kiện được tạo ra, ví dụ độ trễ mạng 2 giây, HTTP 503, mất ACK hoặc cố tình gửi lại một message.
-- **Failure:** yêu cầu không đáp ứng hợp đồng, ví dụ trả kết quả quá deadline hoặc phát sinh charge trùng.
-- **Outcome:** trạng thái thực tế sau xử lý, có thể thành công, thất bại hoặc chưa biết đối với caller.
-- **Recovery:** hệ thống kết thúc trạng thái chưa biết bằng retry an toàn, tra cứu kết quả, reconciliation hoặc replay mà vẫn giữ bất biến nghiệp vụ.
+- **Fault:** an induced condition, e.g., 2-second network latency, HTTP 503, lost ACK, or deliberately re-sending a message.
+- **Failure:** a request failing its contract, e.g., responding past deadline or causing a duplicate charge.
+- **Outcome:** the actual post-processing state, which may be success, failure, or unknown to the caller.
+- **Recovery:** how the system resolves an unknown state via safe retry, status lookup, reconciliation, or replay while preserving business invariants.
 
-Test cần đo outcome từ nguồn đáng tin: DB, fake provider lưu lệnh, trạng thái aggregate, event store, consumer offset hoặc audit; chỉ dựa vào response từ caller có thể bỏ qua tác động thực tế.
+Tests must measure outcomes from authoritative sources: DB, fake provider command ledger, aggregate state, event store, consumer offsets, or audit logs; relying solely on the caller's response can miss real side effects.
 
-## 3. Dựng ví dụ nghiệp vụ và bất biến cần bảo vệ
+## 3. Setting Up a Business Example and Invariants to Protect
 
-Giả sử một đơn hàng đi qua các bước:
+Suppose an order flows through these steps:
 
 ~~~text
 POST /orders
@@ -74,154 +74,154 @@ Payment Service -- charge --> Payment Provider
 PaymentCompleted / PaymentFailed event
     |
     v
-Order Projection cập nhật trạng thái
+Order Projection updates status
 ~~~
 
-Một order có `orderId`, một lệnh charge có `paymentAttemptId`, mỗi event có `eventId`, `aggregateId` và `aggregateVersion`. Các ID này phục vụ những mục đích khác nhau:
+An order has `orderId`, a charge command has `paymentAttemptId`, and each event has `eventId`, `aggregateId`, and `aggregateVersion`. These IDs serve different roles:
 
-| ID | Mục đích |
+| ID | Purpose |
 |---|---|
-| orderId | Nhận diện entity nghiệp vụ |
-| idempotencyKey hoặc paymentAttemptId | Nhận diện cùng một thao tác qua những lần retry |
-| eventId | Nhận diện cùng một event bị deliver nhiều lần |
-| aggregateVersion / sequence | Xác định thứ tự cập nhật theo một aggregate |
-| traceId / correlationId | Truy vết kỹ thuật; không nên mặc định dùng làm khóa idempotency |
+| orderId | Identifies the business entity |
+| idempotencyKey or paymentAttemptId | Identifies the same logical operation across retries |
+| eventId | Identifies the same event across multiple deliveries |
+| aggregateVersion / sequence | Orders updates within an aggregate |
+| traceId / correlationId | Technical tracing; should not default to being an idempotency key |
 
-**Business invariants** là các điều kiện phải đúng trong mọi lịch thực thi được kiểm thử:
+**Business invariants** are conditions that must hold under every tested execution schedule:
 
-1. Một payment attempt chỉ tạo tối đa một charge thực ở provider.
-2. Một event `InventoryReserved` bị phát lại không trừ kho lần thứ hai.
-3. Trạng thái Order không bị quay về trạng thái cũ bởi một event đến trễ.
-4. Message đã ACK chỉ khi trạng thái yêu cầu đã được lưu bền vững theo hợp đồng xử lý.
-5. Retry không vượt giới hạn về số lần thử, tổng deadline và lưu lượng bổ sung.
-6. Event gap không bị lặng lẽ đánh dấu “đã xử lý” nếu logic yêu cầu đủ các phiên bản liên tiếp.
-7. Event không hợp lệ không được coi là thành công chỉ vì handler không ném exception.
+1. One payment attempt creates at most one actual charge at the provider.
+2. Replaying an `InventoryReserved` event does not deduct stock a second time.
+3. Order state never reverts to an earlier status due to a late-arriving event.
+4. Messages are ACKed only after required state is durably persisted per handling contract.
+5. Retries do not exceed bounds on attempt count, total deadline, and extra traffic.
+6. An event gap is never silently marked "processed" if logic requires contiguous versions.
+7. An invalid event is never treated as successful merely because the handler threw no exception.
 
-Test tốt biến từng invariant thành assertion đọc được từ trạng thái hệ thống. Ví dụ: `count(charges where paymentAttemptId = X) == 1` có ý nghĩa hơn `HTTP 200` vì endpoint có thể trả kết quả thành công dù đã charge hai lần.
+Good tests turn each invariant into assertions read from system state. For instance, `count(charges where paymentAttemptId = X) == 1` is more meaningful than `HTTP 200` because an endpoint can return success even after double-charging.
 
-## 4. Kiểm thử timeout: cần mô phỏng nhiều điểm lỗi
+## 4. Testing Timeouts: Simulating Multiple Failure Points
 
-Timeout tồn tại tại nhiều tầng:
+Timeouts exist at multiple layers:
 
-- **Connection timeout:** chưa thiết lập được kết nối đến địa chỉ đích trong thời hạn cho phép.
-- **Read/response timeout:** kết nối đã có, request có thể đã gửi nhưng chậm nhận dữ liệu phản hồi.
-- **Request deadline:** tổng thời gian ngân sách cho cả nghiệp vụ, bao gồm queue, retry và mọi downstream call.
-- **Timeout từ broker/worker:** hết thời hạn lease, visibility timeout hoặc thời gian ACK; message có thể được giao lại.
-- **Timeout nghiệp vụ:** đơn chờ thanh toán quá lâu, reservation hết hạn, saga cần bù trừ.
+- **Connection timeout:** failed to establish a connection to the target address within the allowed window.
+- **Read/response timeout:** connection established, request likely sent, yet response data arrives too late.
+- **Request deadline:** total time budget for the whole operation, including queuing, retries, and all downstream calls.
+- **Broker/worker timeout:** lease duration, visibility timeout, or ACK deadline expires; message may be redelivered.
+- **Business timeout:** order awaits payment too long, reservation expires, saga needs compensation.
 
-Không nên gộp tất cả vào một trường hợp “server sleep lâu rồi kiểm tra exception”. Các loại timeout có hệ quả khác nhau về side effect và recovery.
+Do not lump everything into a single "server sleeps long then check exception" case. Each timeout class has different implications for side effects and recovery.
 
-### 4.1. Ngân sách thời gian cho nhiều hop
+### 4.1. Multi-hop time budgets
 
-Giả sử API Gateway cho phép tối đa 2.000 ms để trả phản hồi. Order phải gọi Inventory và Payment; không thể đặt 2.000 ms cho **mỗi** downstream rồi kỳ vọng toàn bộ request dưới 2.000 ms.
+Suppose the API Gateway allows at most 2,000 ms to return a response. Order must call Inventory and Payment; you cannot assign 2,000 ms to **each** downstream and expect the whole request under 2,000 ms.
 
 ~~~text
-Deadline tổng: 2.000 ms
-|-- Xác thực / xác minh:   150 ms
+Total deadline: 2,000 ms
+|-- Auth / validation:    150 ms
 |-- Reserve Inventory:    550 ms
 |-- Charge Payment:       800 ms
-|-- Lưu trạng thái:       250 ms
-|-- Dự phòng:             250 ms
+|-- Persist state:        250 ms
+|-- Buffer:               250 ms
                          ------
-                         2.000 ms
+                         2,000 ms
 ~~~
 
-Các con số chỉ minh họa cách lập ngân sách, không phải cấu hình bắt buộc. Với gọi song song, cần xét critical path thay vì chỉ cộng cơ học; với gọi tuần tự, tổng thời gian phải tính cả thời gian chờ backoff.
+Numbers illustrate budgeting mechanics, not mandatory settings. For parallel calls, evaluate the critical path rather than mechanically summing; for sequential calls, total time must include backoff wait times.
 
-**Test:** đưa Inventory vào tình trạng phản hồi sau 1.200 ms. Xác nhận Order không tiếp tục gọi Payment sau khi deadline đã hết; kết nối và tài nguyên được giải phóng; client nhận lỗi/trạng thái rõ ràng trong thời gian cho phép. Nếu phía Inventory vẫn xử lý sau khi caller ngừng chờ, dữ liệu phải còn nhất quán.
+**Test:** make Inventory respond after 1,200 ms. Verify Order does not proceed to call Payment once the deadline has expired; connections and resources are freed; client receives a clear error/status within budget. If Inventory finishes processing after the caller stopped waiting, data must remain consistent.
 
-### 4.2. Các test case timeout cụ thể
+### 4.2. Concrete timeout test cases
 
-| ID | Tình huống được tiêm | Assertion cần có |
+| ID | Injected Scenario | Required Assertions |
 |---|---|---|
-| T01 | Không kết nối được Inventory | Có timeout/fail fast theo chính sách; không kẹt thread vô hạn |
-| T02 | Inventory nhận request nhưng trì hoãn response | Deadline tổng được giữ; caller không tự coi thao tác chắc chắn thất bại |
-| T03 | Inventory commit reservation rồi response bị bỏ | Retry/tra cứu không reserve hai lần |
-| T04 | Payment response về ngay sau deadline | Không tạo charge thứ hai khi xử lý kết quả muộn và retry |
-| T05 | Nhiều request đồng thời timeout | Pool, queue và connection không tăng vô hạn; request khác còn phục vụ |
-| T06 | Chậm ở hop đầu, deadline còn ít ở hop sau | Truyền deadline còn lại hoặc từ chối bắt đầu bước không thể hoàn thành |
-| T07 | Worker ACK timeout sau khi DB commit | Redelivery không ghi thay đổi hai lần |
-| T08 | Hủy request tại caller | Cancellation được truyền khi có hỗ trợ; không giả định hủy được side effect đã commit |
+| T01 | Cannot connect to Inventory | Timeout/fail fast per policy; no indefinitely blocked threads |
+| T02 | Inventory accepts request yet delays response | Total deadline preserved; caller does not assume operation definitely failed |
+| T03 | Inventory commits reservation then response dropped | Retry/lookup does not reserve twice |
+| T04 | Payment response arrives just after deadline | No second charge created when handling late outcome and retrying |
+| T05 | Many concurrent requests time out | Pools, queues, and connections stay bounded; unrelated requests still served |
+| T06 | Slow early hop leaves little deadline for next hop | Remaining deadline propagated or uncompletable step rejected early |
+| T07 | Worker ACK times out after DB commit | Redelivery does not apply changes twice |
+| T08 | Caller cancels request | Cancellation propagated when supported; never assume committed side effects are rolled back |
 
-Quan sát độ trễ bằng thời gian đơn điệu (monotonic clock) cho đo duration; không dùng thời gian đồng hồ hệ thống dễ bị chỉnh để tính thời lượng. Trong unit test, ưu tiên fake clock hoặc scheduler ảo. Trong integration test, có thể dùng server/proxy thử nghiệm để chặn/trì hoãn response.
+Measure durations using a monotonic clock; never use wall-clock system time, which can jump, to compute elapsed durations. In unit tests, prefer fake clocks or virtual schedulers. In integration tests, use test servers/proxies to drop or delay responses.
 
-### 4.3. Phân biệt timeout với “unknown outcome”
+### 4.3. Distinguishing timeouts from "unknown outcome"
 
-Một ca quan trọng trong kiểm thử thanh toán:
+A critical payment test case:
 
 ~~~text
-T0  Order gửi charge(paymentAttemptId=P-42)
-T1  Provider nhận lệnh
-T2  Provider ghi charge thành công
-T3  Response bị cắt
-T4  Order timeout
-T5  Order thử lại cùng paymentAttemptId=P-42
-T6  Provider trả kết quả của P-42, không tạo charge mới
+T0  Order sends charge(paymentAttemptId=P-42)
+T1  Provider receives command
+T2  Provider records charge successfully
+T3  Response is severed
+T4  Order times out
+T5  Order retries with same paymentAttemptId=P-42
+T6  Provider returns P-42's result without creating a new charge
 ~~~
 
-Nếu provider không hỗ trợ idempotency theo key, Order phải có cơ chế tra cứu/hòa giải trạng thái và quy trình xử lý kết quả chưa biết. Chỉ cài retry theo mã timeout mà không bảo vệ side effect là một lỗi thiết kế.
+If the provider does not support key-based idempotency, Order must have a status-lookup/reconciliation mechanism and a workflow for unknown outcomes. Simply configuring timeout-based retries without protecting side effects is a design flaw.
 
-## 5. Kiểm thử retry: đúng đối tượng, đúng số lần, đúng thời hạn
+## 5. Testing Retries: Right Targets, Right Counts, Right Deadlines
 
-Retry có thể giúp vượt qua lỗi tạm thời, nhưng cũng có thể khuếch đại sự cố. Test phải xét đồng thời **khi nào retry**, **bao nhiêu lần**, **khoảng cách giữa các lần**, **khi nào dừng** và **tác động nghiệp vụ**.
+Retries help survive transient faults, yet can also amplify incidents. Tests must simultaneously cover **when to retry**, **how many times**, **spacing between attempts**, **when to stop**, and **business impact**.
 
-### 5.1. Phân loại lỗi
+### 5.1. Error classification
 
-| Phản hồi/lỗi | Hành vi retry điển hình | Lý do |
+| Response / Error | Typical Retry Behavior | Rationale |
 |---|---|---|
-| Mất kết nối hoặc timeout trước khi biết outcome | Retry có điều kiện; bắt buộc bảo vệ thao tác có side effect | Outcome có thể chưa biết |
-| HTTP 503, 502 hoặc 504 từ dependency | Có thể retry có giới hạn/backoff nếu endpoint cho phép | Thường là lỗi tạm thời, nhưng không đảm bảo thao tác chưa commit |
-| HTTP 429 | Tôn trọng tín hiệu rate limit/Retry-After nếu có; áp dụng deadline | Tiếp tục gọi ngay làm tăng tắc nghẽn |
-| HTTP 400 do payload sai | Không retry cùng payload | Không tự sửa lỗi validation |
-| HTTP 401/403 do quyền | Thường không retry tự động; cần sửa danh tính/quyền | Có thể là lỗi cấu hình không tạm thời |
-| Conflict có ngữ nghĩa nghiệp vụ | Cần quyết định theo API contract | Có thể cần đọc lại version/state thay vì thử mù |
-| Message xử lý lỗi tạm thời | Retry/backoff rồi DLQ hoặc parking theo chính sách | Tránh vòng lặp vô hạn |
-| Message bị lỗi dữ liệu không thể sửa | DLQ/quarantine và báo lỗi | Retry cùng payload không giúp khắc phục |
+| Connection drop or timeout with unknown outcome | Conditional retry; must protect side-effecting operations | Outcome may be unknown |
+| HTTP 503, 502, or 504 from dependency | Bounded retry/backoff if endpoint allows | Usually transient, though no guarantee transaction didn't commit |
+| HTTP 429 | Honor rate-limit / Retry-After signals if present; enforce deadline | Immediate hammering worsens congestion |
+| HTTP 400 due to bad payload | Do not retry same payload | Validation errors will not self-heal |
+| HTTP 401/403 permission error | Usually no automatic retry; fix identity/permissions | Often a non-transient config fault |
+| Business semantic conflict | Decide per API contract | May need refreshing version/state instead of blind retry |
+| Transient message handling fault | Retry/backoff then DLQ or parking per policy | Avoid infinite loops |
+| Unfixable bad message data | DLQ/quarantine and report error | Retrying the same payload will not fix it |
 
-Không có bảng nào thay thế được hợp đồng của API. Ví dụ, một upstream trả 500 sau khi đã commit payment vẫn tạo kết quả chưa biết, nên retry chỉ an toàn khi có cùng idempotency key.
+No generic table replaces the actual API contract. For example, an upstream returning 500 after committing a payment still leaves an unknown outcome, so retrying is safe only with the same idempotency key.
 
-### 5.2. Backoff và jitter
+### 5.2. Backoff and jitter
 
-Giả sử chính sách tối đa 3 lần thử **tổng cộng** (lần đầu + 2 retry), dùng exponential backoff và jitter:
+Suppose a policy allows at most 3 **total** attempts (initial attempt + 2 retries), using exponential backoff and jitter:
 
 ~~~text
-Attempt 1: gọi ngay
-Nếu lỗi tạm thời:
-    đợi ngẫu nhiên trong khoảng 0..100 ms
+Attempt 1: call immediately
+If transient error:
+    wait randomly within 0..100 ms
 Attempt 2:
-    nếu còn ngân sách deadline, gọi tiếp
-    nếu lỗi tạm thời:
-        đợi ngẫu nhiên trong khoảng 0..200 ms
+    if deadline budget remains, call again
+    if transient error:
+        wait randomly within 0..200 ms
 Attempt 3:
-    nếu còn ngân sách deadline, gọi lần cuối
-Hết attempts hoặc deadline: dừng và trả kết quả lỗi/chưa xác định
+    if deadline budget remains, make final call
+Out of attempts or deadline: stop and return error/unknown result
 ~~~
 
-Jitter giảm khả năng hàng nghìn client cùng retry vào đúng một thời điểm. Tổng số lần thử cần **có giới hạn**; số lần retry = số attempts - 1. Đặt tên cấu hình rõ ràng để tránh off-by-one.
+Jitter reduces the chance of thousands of clients retrying at the exact same instant. Total attempts must be **bounded**; retry count = attempts - 1. Name configuration keys explicitly to avoid off-by-one bugs.
 
-Kiểm thử với fake scheduler nên xác nhận số lần thử, khoảng đợi nằm trong khoảng cho phép, việc không thử khi deadline không đủ, và không tạo quá nhiều yêu cầu đồng thời. Không nên test chính xác một số mili giây ngẫu nhiên; có thể inject nguồn random cố định và kiểm tra khoảng hợp lệ.
+Tests using fake schedulers should verify attempt counts, delays staying within allowed ranges, skipping attempts when insufficient deadline remains, and avoiding bursts of concurrent retries. Do not assert exact random millisecond values; inject a fixed random seed and assert valid bounds.
 
 ### 5.3. Retry amplification
 
-Nếu Order nhận 100 request/giây, mỗi request gọi Inventory một lần, tải cơ sở là 100 downstream calls/giây. Nếu mọi request được phép thử tối đa 3 lần và luôn lỗi, hệ thống có thể tạo tới khoảng 300 lần gọi/giây ở trạng thái ổn định, chưa kể queue và các tầng trung gian cũng retry.
+If Order receives 100 req/s and each calls Inventory once, baseline load is 100 downstream calls/s. If every request allows up to 3 attempts and fails continuously, the system can generate up to roughly 300 calls/s in steady state—not counting queues and intermediate layers retrying too.
 
-Nếu Gateway, Order và Inventory client **đều retry**, số lần gọi xấu nhất có thể nhân nhau. Do đó cần test retry **trên toàn đường request**, không chỉ ở một thư viện client.
+If Gateway, Order, and Inventory's client **all retry**, worst-case calls multiply together. Thus, test retries **across the entire request path**, not solely in one client library.
 
-Test áp dụng tải và lỗi tạm thời để quan sát:
+Tests apply load and transient faults to observe:
 
-- Số attempts trên một request và trên toàn hệ thống.
-- Tỷ lệ request thành công sau retry.
-- p95/p99 latency khi retry.
-- Số kết nối/chờ trong pool và queue length.
-- Retry budget, circuit breaker, bulkhead và rate limit có làm việc đúng không.
-- Dependency phục hồi rồi thì retries có ngừng dồn tải bất thường không.
+- Attempt counts per request and system-wide.
+- Request success rate after retries.
+- p95/p99 latency during retries.
+- Pool active/waiting counts and queue depths.
+- Whether retry budgets, circuit breakers, bulkheads, and rate limits work properly.
+- Whether retries stop piling load once the dependency recovers.
 
-### 5.4. Test retry bằng double có kịch bản
+### 5.4. Testing retries with scripted doubles
 
-Một cách nhanh là dùng scripted fake: lần gọi đầu trả lỗi tạm thời, lần hai thành công, lần ba không được gọi. Một fake khác trả lỗi mãi để test giới hạn. Một fake giả lập “server đã commit nhưng response mất” để xác nhận idempotency.
+A fast technique is using a scripted fake: first call returns a transient error, second succeeds, third is never called. Another fake fails continuously to verify attempt caps. Another simulates "server committed yet response dropped" to confirm idempotency.
 
 ~~~java
-// Pseudocode: fake client cho test, không phải adapter production.
+// Pseudocode: test fake client, not a production adapter.
 final class ScriptedGateway {
     int calls = 0;
 
@@ -234,46 +234,46 @@ final class ScriptedGateway {
     }
 }
 
-// Assertion mong muốn với maxAttempts=3:
-// receipt thành công; calls == 2;
-// cùng một idempotencyKey qua mọi attempt;
-// không vượt deadline tổng.
+// Expected assertions with maxAttempts=3:
+// receipt succeeds; calls == 2;
+// same idempotencyKey across every attempt;
+// total deadline not exceeded.
 ~~~
 
-Một test chỉ có `calls == 2` chưa đủ khi side effect quan trọng: còn phải xem provider simulator có tạo đúng một charge và ứng dụng có cập nhật state nhất quán hay không.
+Asserting only `calls == 2` is insufficient when side effects matter: you must also verify the provider simulator recorded exactly one charge and the application updated state consistently.
 
-## 6. Thông điệp trùng: “at least once” thực sự có nghĩa gì?
+## 6. Duplicate Messages: What Does "At Least Once" Really Mean?
 
-Trong nhiều hệ thống message broker, cấu hình phân phối **at least once** cho phép một message được gửi lại nếu consumer chưa xác nhận hoàn tất. Ngay cả khi producer gửi đúng một lần, consumer vẫn có thể nhận nhiều lần.
+In many message broker systems, **at-least-once** delivery permits redelivering a message if the consumer has not confirmed completion. Even when the producer publishes exactly once, consumers can receive multiple times.
 
-Ví dụ:
+Example:
 
 ~~~text
 Broker                   Consumer                 Database
    |-- Event E1 ----------->|
    |                        |-- UPDATE state ----->|
    |                        |<-- COMMIT ------------|
-   |                        X  crash trước ACK
+   |                        X  crashes before ACK
    |
-   |-- Event E1 ----------->|  consumer khác nhận lại
-   |                        |-- UPDATE lần nữa? --->|
+   |-- Event E1 ----------->|  another consumer receives again
+   |                        |-- UPDATE again? ----->|
 ~~~
 
-Nếu UPDATE là “trừ 1 đơn vị tồn kho” không có bảo vệ, tồn kho bị trừ hai lần. Nếu UPDATE là “set trạng thái bằng cùng một giá trị” có thể có vẻ an toàn nhưng vẫn có thể lặp side effect khác như gửi email, phát lệnh thanh toán hoặc phát sự kiện mới.
+If the UPDATE is an unprotected "subtract 1 unit of stock," stock gets deducted twice. If the UPDATE is "set status to the same value," it may look safe yet still duplicate other side effects like sending emails, issuing payment commands, or emitting new events.
 
-**At least once không phải exactly once.** Một số broker hỗ trợ exactly-once trong một phạm vi nhất định, chẳng hạn transaction của log và offset, nhưng không tự động bảo đảm đúng một tác động đối với database hoặc hệ thống thanh toán bên ngoài. Kiểm thử phải đặt ranh giới của cam kết một cách rõ ràng.
+**At least once is not exactly once.** Some brokers support exactly-once within a bounded scope, such as log-and-offset transactions, yet do not automatically guarantee single effects against external databases or payment systems. Tests must state guarantee boundaries explicitly.
 
-### 6.1. Idempotency ở ba lớp
+### 6.1. Idempotency across three layers
 
-1. **Producer/API command:** cùng business command hoặc idempotency key không sinh nhiều tác động.
-2. **Consumer:** cùng eventId gửi lại không làm thay đổi business state lần nữa.
-3. **External side effect:** cùng thanh toán/gửi yêu cầu sang provider được nhận diện bằng khóa nghiệp vụ ổn định hoặc được hòa giải khi outcome không rõ.
+1. **Producer/API command:** same business command or idempotency key does not produce multiple effects.
+2. **Consumer:** redelivering the same eventId does not mutate business state again.
+3. **External side effect:** the same payment/provider request is identified by a stable business key or reconciled when outcome is unclear.
 
-Không nên đồng nhất **eventId** với **business operation ID**. Nếu retry của producer tạo ra hai event khác ID nhưng cùng nội dung “charge order X”, dedup theo eventId không ngăn hai charge. Cần invariant theo khóa nghiệp vụ.
+Do not equate **eventId** with **business operation ID**. If a producer retry generates two events with different IDs yet identical meaning "charge order X," deduplicating by eventId alone fails to stop two charges. Business-key invariants are required.
 
-### 6.2. Inbox / processed-event trong cùng transaction
+### 6.2. Inbox / processed-event within the same transaction
 
-Một thiết kế thường dùng là bảng theo dõi event đã xử lý:
+A common design uses a table tracking processed events:
 
 ~~~sql
 CREATE TABLE processed_message (
@@ -284,66 +284,66 @@ CREATE TABLE processed_message (
 );
 ~~~
 
-Luồng xử lý mong muốn:
+Target processing flow:
 
 ~~~text
 BEGIN TRANSACTION
-  Thử INSERT (consumerName, eventId) vào processed_message
-  Nếu đã tồn tại:
-      không áp dụng business update lần nữa
-      COMMIT và ACK như một duplicate hợp lệ
-  Nếu mới:
-      kiểm tra dữ liệu, version và trạng thái nghiệp vụ
-      cập nhật business DB
-      ghi outbox event nếu cần phát sự kiện tiếp
+  Attempt INSERT (consumerName, eventId) into processed_message
+  If already exists:
+      do not re-apply business update
+      COMMIT and ACK as valid duplicate
+  If new:
+      validate data, version, and business state
+      update business DB
+      write outbox event if further emission needed
       COMMIT
-ACK sau khi transaction commit thành công
+ACK after transaction commits successfully
 ~~~
 
-Ý tưởng là **dedup record, business update và outbox phải cùng transaction database** nếu chúng thuộc cùng ranh giới nhất quán. Nếu ghi “đã xử lý” trước rồi business update thất bại, replay có thể bị bỏ qua và mất nghiệp vụ. Nếu business update commit trước rồi ghi dedup thất bại, replay có thể làm trùng side effect.
+The idea is that **dedup record, business update, and outbox share the same database transaction** when they belong to one consistency boundary. Marking "processed" first and failing the business update causes replays to skip and lose work. Committing the business update first and failing to record dedup lets replays duplicate side effects.
 
-Ví dụ lệnh kiểu PostgreSQL:
+PostgreSQL-style command example:
 
 ~~~sql
 BEGIN;
 
--- Chỉ một worker giành quyền xử lý event trong một transaction.
+-- Only one worker claims processing rights in a transaction.
 INSERT INTO processed_message (consumer_name, event_id)
 VALUES ('order-projection', 'evt-001')
 ON CONFLICT DO NOTHING;
 
--- Kiểm tra số dòng vừa insert bằng API database.
--- Nếu là 0: message đã xử lý; không chạy business update.
--- Nếu là 1: kiểm tra state/version rồi cập nhật projection,
--- và ghi transactional outbox khi cần.
+-- Check inserted row count via database API.
+-- If 0: message already handled; skip business update.
+-- If 1: validate state/version, update projection,
+-- and write transactional outbox if needed.
 
 COMMIT;
 
--- ACK broker chỉ sau khi COMMIT thành công.
+-- ACK broker only after COMMIT succeeds.
 ~~~
 
-Đây là phác thảo transactional workflow; code thật phải xử lý rollback, lỗi SQL và transaction isolation. Một record “processed” nên tương ứng với business effect đã commit, không chỉ “handler vừa được gọi”.
+This outlines the transactional workflow; real code must handle rollbacks, SQL errors, and transaction isolation. A "processed" record should correspond to committed business effects, not merely "handler was entered."
 
-### 6.3. Những tình huống duplicate cần kiểm thử
+### 6.3. Duplicate scenarios to test
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| D01 | Cùng eventId gửi liên tiếp hai lần | Business update xảy ra đúng một lần |
-| D02 | Cùng eventId gửi song song ở hai consumer instance | Unique constraint/transaction chặn cập nhật trùng |
-| D03 | Consumer crash trước database commit | Message phát lại và xử lý thành công |
-| D04 | Consumer commit DB, crash trước ACK | Message phát lại nhưng không tạo side effect lần nữa |
-| D05 | Producer resend cùng lệnh với cùng business key, eventId khác | Business invariant vẫn ngăn thao tác trùng |
-| D06 | Redelivery sau khi consumer rebalance/restart | Không mất event, không nhân đôi side effect |
-| D07 | Event hợp lệ nhưng external provider timeout sau khi đã xử lý | Dùng cùng idempotency key hoặc reconciliation |
-| D08 | EventId rỗng hoặc bị tái sử dụng sai | Chặn input không hợp lệ, không gây silent corruption |
+| D01 | Same eventId delivered twice sequentially | Business update occurs exactly once |
+| D02 | Same eventId delivered concurrently to two consumer instances | Unique constraint/transaction blocks duplicate update |
+| D03 | Consumer crashes before database commit | Message redelivers and processes cleanly |
+| D04 | Consumer commits DB, crashes before ACK | Message redelivers without reapplying side effects |
+| D05 | Producer resends same command with same business key, different eventId | Business invariant still blocks duplicate operation |
+| D06 | Redelivery after consumer rebalance/restart | No lost events, no duplicated side effects |
+| D07 | Valid event yet external provider times out after processing | Uses same idempotency key or reconciliation |
+| D08 | Blank eventId or improper key reuse | Rejects invalid input, prevents silent corruption |
 
-Phải kiểm tra cả bảng lưu business, bảng dedup, outbox, kết quả provider fake và trạng thái broker/ACK. Kiểm tra chỉ một bảng có thể bỏ sót side effect ngoài transaction.
+Inspect business tables, dedup tables, outboxes, fake provider outcomes, and broker/ACK status together. Checking only one table can overlook side effects outside the transaction.
 
-## 7. Sai thứ tự: cần xác định “thứ tự nào?”
+## 7. Out-of-Order Delivery: Define "Which Ordering?"
 
-Distributed systems không mặc nhiên có thứ tự tổng thể cho mọi sự kiện. Cần định nghĩa thứ tự mà nghiệp vụ thật sự đòi hỏi, thường là **theo một aggregate**, ví dụ Order-123.
+Distributed systems do not inherently provide total ordering across all events. Define the ordering the business genuinely requires, usually **per aggregate**, such as Order-123.
 
-Giả sử Order Projection cần xử lý:
+Suppose Order Projection must process:
 
 ~~~text
 E1: OrderCreated         order=O-123, version=1
@@ -351,41 +351,41 @@ E2: PaymentAuthorized    order=O-123, version=2
 E3: OrderCompleted       order=O-123, version=3
 ~~~
 
-Thứ tự đúng: E1 → E2 → E3. Nhưng vì các producer, retry topic hoặc consumer concurrency, hệ thống có thể quan sát E3 → E1 → E2. Nếu handler đơn giản đặt status từ mỗi event, kết quả có thể sai hoặc bị ghi lùi.
+Right order: E1 → E2 → E3. However, due to multiple producers, retry topics, or consumer concurrency, the system may observe E3 → E1 → E2. If a handler naively overwrites status from every incoming event, the result can be wrong or regressed.
 
-Trong Kafka, message cùng partition được lưu theo thứ tự của partition đó. Tuy nhiên không có thứ tự tổng thể giữa các partition, và việc chuyển sang retry topic, nhiều consumer xử lý song song hoặc nguồn event khác nhau vẫn có thể làm ứng dụng thấy thứ tự không như kỳ vọng. Đặt partition key theo aggregate giúp giữ thứ tự trong một luồng được cấu hình đúng, nhưng không thay thế kiểm tra version tại consumer.
+In Kafka, messages on the same partition are stored in partition order. Still, there is no global ordering across partitions, and moving to retry topics, parallel consumer processing, or distinct event sources can cause applications to see unexpected orders. Partitioning by aggregate key preserves order along a properly configured stream, yet does not replace consumer-side version checks.
 
-### 7.1. Chọn chiến lược xử lý
+### 7.1. Choosing a handling strategy
 
-| Chiến lược | Phù hợp khi | Rủi ro cần kiểm thử |
+| Strategy | Suitable When | Risks to Test |
 |---|---|---|
-| Partition/queue theo aggregateId | Muốn các event cùng entity đi trên một luồng có thứ tự | Repartition, concurrency, retry topic, producer ordering |
-| Version tăng đơn điệu + kiểm tra version | Projection cần áp dụng chính xác thứ tự thay đổi | Gap, event thiếu, replay, optimistic lock |
-| Giữ event đến sớm trong buffer | Có thể chờ phiên bản còn thiếu trong giới hạn | Buffer vô hạn, memory leak, gap không bao giờ lấp |
-| Bỏ stale event | Event phiên bản thấp đã được supersede và logic cho phép | Bỏ nhầm side effect bắt buộc |
-| Rebuild projection từ event log | Có nguồn event bền vững và deterministic reducer | Thời gian rebuild, schema migration, snapshot cũ |
-| Thiết kế phép cập nhật giao hoán | Phép toán độc lập thứ tự, phù hợp với dữ liệu | Không phải nghiệp vụ nào cũng giao hoán/đơn điệu |
+| Partition/queue by aggregateId | Want same-entity events on one ordered stream | Repartitioning, concurrency, retry topics, producer ordering |
+| Monotonic version + version check | Projection must apply exact change sequence | Gaps, missing events, replays, optimistic locks |
+| Buffer early-arriving events | Can wait bounded time for missing version | Unbounded buffers, memory leaks, permanently unfilled gaps |
+| Ignore stale events | Lower-version event superseded and logic permits | Accidentally dropping mandatory side effects |
+| Rebuild projection from event log | Durable event source and deterministic reducer | Rebuild time, schema migrations, old snapshots |
+| Design commutative updates | Order-independent operations fitting the domain | Not all business rules are commutative/monotonic |
 
-**Không áp dụng “bỏ qua event cũ” cho mọi loại message.** Ví dụ `PaymentAuthorized` và `RefundIssued` là các sự kiện nghiệp vụ khác nhau. Nếu mỗi sự kiện có side effect cần thực hiện, việc bỏ qua theo timestamp hoặc tên trạng thái có thể làm mất bước hoàn tiền. Cần mô hình state machine, version hoặc ledger phù hợp.
+**Do not blindly "drop older events" for every message type.** For instance, `PaymentAuthorized` and `RefundIssued` are distinct business events. If each event carries a required side effect, discarding based on timestamp or status name can lose a refund step. Design appropriate state machines, versions, or ledgers.
 
 ### 7.2. Gap detection
 
-Nếu projection đang ở version 3 và nhận version 5:
+If the projection is at version 3 and receives version 5:
 
-- Không được coi version 5 là version 4 rồi cập nhật state nếu hợp đồng đòi đủ mọi transition.
-- Có thể lưu/park version 5, chờ version 4 trong giới hạn cho phép.
-- Nếu gap kéo dài, có thể tái đọc event log, yêu cầu replay, resync snapshot hoặc chuyển sang hàng đợi cần can thiệp.
-- Chỉ đánh dấu version 5 đã áp dụng khi điều kiện nghiệp vụ thực sự thỏa mãn.
+- Never treat version 5 as version 4 and update state if the contract requires every transition.
+- Optionally store/park version 5, waiting for version 4 within allowed limits.
+- If a gap persists, re-read the event log, request replay, resync snapshots, or route to an intervention queue.
+- Mark version 5 applied only when business preconditions actually hold.
 
-Nếu nhận event version 2 khi projection đã ở version 5, đó có thể là stale/replay; cách xử lý phải nhất quán với hợp đồng consumer. EventId đã xử lý nên được nhận diện là duplicate; event chưa xử lý nhưng version cũ có thể cần điều tra hoặc được bỏ qua một cách có chủ đích nếu business logic cho phép.
+Receiving version 2 when the projection is already at version 5 may be stale/replay; handle it consistently with the consumer contract. Already-processed eventIds should be recognized as duplicates; unprocessed eventIds with older versions may need investigation or deliberate skipping if business rules allow.
 
-### 7.3. Không dùng thời gian nhận làm thứ tự nghiệp vụ
+### 7.3. Never use receipt time as business order
 
-**receivedAt** chỉ cho biết consumer thấy event lúc nào; nó không bảo đảm thứ tự tạo hoặc commit của nghiệp vụ. **eventCreatedAt** có thể bị ảnh hưởng bởi đồng hồ lệch, queue, retry và nhiều producer. Nếu cần thứ tự chính xác của một aggregate, ưu tiên sequence/version được phát hành tại nguồn có thẩm quyền, hoặc thứ tự log được định nghĩa trong cùng transaction boundary.
+**receivedAt** only tells when the consumer saw the event; it guarantees neither creation order nor business commit order. **eventCreatedAt** can suffer from clock skew, queues, retries, and multiple producers. When exact aggregate ordering is needed, prefer sequence/version numbers issued by the authoritative source, or log ordering defined within the same transaction boundary.
 
-## 8. Ví dụ Java: kiểm thử duplicate và out-of-order có thể tái lập
+## 8. Java Example: Testing Duplicates and Out-of-Order Reproducibly
 
-Ví dụ dưới đây minh họa reducer in-memory để làm rõ hành vi; production cần transaction, unique constraint, durable inbox và cơ chế chịu concurrent consumers.
+The example below shows an in-memory reducer to clarify behavior; production requires transactions, unique constraints, durable inboxes, and concurrency safety.
 
 ~~~java
 import java.util.HashSet;
@@ -413,7 +413,7 @@ final class OrderProjection {
             return ApplyResult.GAP;
         }
 
-        // Ví dụ đơn giản cho đúng một order, không dùng làm store production.
+        // Simplified example for a single order, not for production storage.
         status = event.status();
         currentVersion = event.version();
         processedEvents.add(event.eventId());
@@ -430,7 +430,7 @@ final class OrderProjection {
 }
 ~~~
 
-Test với JUnit 5:
+Test with JUnit 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -461,155 +461,155 @@ class OrderProjectionTest {
 }
 ~~~
 
-Test cố tình gọi version 2 **trước** version 1; nếu code cứ ghi status mới nhất theo thời gian nhận, assertion sẽ phát hiện sai. Nó cũng chứng minh rằng event gây GAP không bị ghi vào `processedEvents`, nên có thể xử lý sau khi event còn thiếu xuất hiện.
+The test intentionally applies version 2 **before** version 1; if code blindly overwrote status by arrival time, assertions catch the bug. It also proves the GAP event is not added to `processedEvents`, allowing later processing once the missing event arrives.
 
-**Giới hạn mô hình:** code chỉ chứa một projection cho một order, không có lock hay DB; Set trong memory biến mất khi restart. Trong production, dùng `orderId` để định tuyến đúng aggregate, state có persistence, transactional write và ràng buộc version/uniqueness. Đừng dùng đoạn demo để khẳng định chịu được xử lý song song hoặc crash.
+**Model limitations:** the code tracks only one projection for a single order without locks or DB; an in-memory Set disappears on restart. In production, route by `orderId`, persist state, write transactionally, and enforce version/uniqueness constraints. Never use this demo to claim parallel or crash safety.
 
-## 9. Ví dụ kiểm thử xử lý DB và ACK sau khi crash
+## 9. Testing DB Handling and ACKs After Crashes
 
-Một consumer production thường đi qua các mốc:
+A production consumer typically passes through these milestones:
 
 ~~~text
-A. Broker deliver event E1
-B. Consumer bắt đầu DB transaction
-C. Ghi dedup record
-D. Cập nhật business state và outbox
+A. Broker delivers event E1
+B. Consumer begins DB transaction
+C. Write dedup record
+D. Update business state and outbox
 E. Commit DB transaction
 F. ACK broker
 ~~~
 
-Đặt fault tại từng điểm tạo ra các test có giá trị:
+Injecting faults at each point creates high-value tests:
 
-| Điểm crash | Trạng thái DB | Broker có thể làm gì? | Assertion |
+| Crash Point | DB State | What Can the Broker Do? | Assertion |
 |---|---|---|---|
-| Trước B | Chưa thay đổi | Redeliver E1 | E1 được xử lý về sau |
-| Giữa C và D nhưng chưa commit | Transaction rollback | Redeliver E1 | Không bị đánh dấu đã xử lý vĩnh viễn |
-| Sau D nhưng trước E | Transaction rollback nếu cùng DB transaction | Redeliver E1 | Không có partial commit |
-| Sau E, trước F | Business effect đã commit | Redeliver E1 | Không nhân đôi effect |
-| Sau F | DB đã commit | Không cần redeliver thông thường | State bền vững đúng |
+| Before B | Unchanged | Redeliver E1 | E1 processed subsequently |
+| Between C and D before commit | Transaction rolls back | Redeliver E1 | Not permanently marked processed |
+| After D, before E | Transaction rolls back if same DB transaction | Redeliver E1 | No partial commit |
+| After E, before F | Business effect committed | Redeliver E1 | Effect not duplicated |
+| After F | DB committed | Normally no redelivery | Durable state accurate |
 
-Nếu dùng provider ngoài như cổng thanh toán, external effect không nằm trong cùng transaction với database. Lúc đó cần outbound idempotency key, transactional outbox để ghi intent và một worker giao tiếp provider, hoặc reconciliation. Một database transaction riêng không thể tự làm cho hai hệ thống độc lập trở thành một atomic transaction.
+When using external providers like payment gateways, external effects do not sit inside the database transaction. You need outbound idempotency keys, transactional outboxes recording intent with a worker talking to the provider, or reconciliation. A single database transaction cannot make two independent systems atomic on its own.
 
-### 9.1. Kiểm thử đồng thời
+### 9.1. Concurrency testing
 
-Hai consumer có thể nhận cùng message do rebalance, retry hoặc cơ chế điều phối sai. Test đơn luồng với Set in-memory không chứng minh an toàn đồng thời.
+Two consumers may receive the same message due to rebalancing, retries, or scheduling glitches. Single-threaded tests with an in-memory Set do not prove concurrency safety.
 
-Thử nghiệm nên chạy hai worker với cùng `eventId`, dùng barrier để hai worker cùng tới bước insert dedup, rồi thả đồng thời. Kết quả cần có:
+Experiments should run two workers with the same `eventId`, use a barrier so both reach the dedup insert together, then release simultaneously. Expected results:
 
-- Unique constraint chỉ cho một transaction giành quyền xử lý.
-- Worker còn lại không chạy business effect lần hai.
-- Không tồn tại trạng thái dedup đã commit nhưng business effect chưa commit.
-- Khi một worker rollback, worker còn lại hoặc redelivery vẫn có đường xử lý thành công.
+- Unique constraint allows only one transaction to claim processing.
+- The other worker does not run business effects a second time.
+- No state exists where dedup committed while business effects failed to commit.
+- If one worker rolls back, the other worker or redelivery still has a path to succeed.
 
-Không nên dùng `Thread.sleep(100)` để “hy vọng” hai worker đụng nhau. Barrier/latch làm điều kiện giao nhau rõ ràng và tái lập được.
+Never use `Thread.sleep(100)` "hoping" two workers collide. Barriers/latches make race intersections explicit and reproducible.
 
-## 10. Lập chiến lược test theo lớp
+## 10. Structuring a Layered Test Strategy
 
-Không phải kịch bản nào cũng cần môi trường microservices đầy đủ. Chọn lớp kiểm thử theo bằng chứng cần thu được:
+Not every scenario needs a full microservices environment. Pick the test layer by the evidence required:
 
-| Lớp test | Công cụ/kỹ thuật phù hợp | Điều xác minh |
+| Test Layer | Suitable Tools/Techniques | What It Verifies |
 |---|---|---|
-| Unit | Fake clock, scripted fake, in-memory reducer | Quyết định retry, deadline, phân loại lỗi, state transition |
-| Component | Embedded/fake server, test application context | HTTP client, exception mapping, retry interceptor, cancellation |
-| Integration | Database thật hoặc test container, broker thử nghiệm | Transaction, unique constraint, redelivery, ACK, version, serialization |
-| Contract | API/message schema, mã lỗi, idempotency contract | Hai phía hiểu cùng một ngữ nghĩa timeout/retry/event |
-| End-to-end | Nhiều service trong staging và test provider | Business invariant xuyên service |
-| Fault injection | Proxy/chaos job có giới hạn, network delay/drop/reset | Cơ chế thực tế khi latency, mất response hoặc restart |
+| Unit | Fake clock, scripted fakes, in-memory reducers | Retry decisions, deadlines, error classification, state transitions |
+| Component | Embedded/fake server, test application context | HTTP client, exception mapping, retry interceptors, cancellation |
+| Integration | Real database or test containers, test broker | Transactions, unique constraints, redelivery, ACK, versions, serialization |
+| Contract | API/message schemas, error codes, idempotency contracts | Both sides share the same timeout/retry/event semantics |
+| End-to-end | Multiple services in staging and test provider | Cross-service business invariants |
+| Fault injection | Bounded proxies/chaos jobs, network delay/drop/reset | Real behavior under latency, dropped responses, or restarts |
 
-Nguyên tắc thực dụng: lỗi thuần logic nên test ở lớp thấp để có phản hồi nhanh; lỗi phụ thuộc transaction/ACK cần kiểm chứng với tài nguyên thật; lỗi mạng/cụm chỉ có thể kết luận ở lớp môi trường tương ứng.
+Pragmatic rule: test pure logic at low layers for fast feedback; verify transaction/ACK behavior with real resources; draw conclusions about network/cluster faults only at the corresponding environment layer.
 
-Test với mock `paymentClient.charge()` trả success hai lần không thể chứng minh provider thực sự deduplicate key. Cần contract/integration với fake provider lưu lịch sử charge, hoặc sandbox của nhà cung cấp nếu được hỗ trợ.
+Testing with a mocked `paymentClient.charge()` returning success twice cannot prove the provider actually deduplicates keys. You need contract/integration tests with a fake provider maintaining a charge history, or the vendor's sandbox if supported.
 
-## 11. Thiết kế thí nghiệm có thể tái lập
+## 11. Designing Reproducible Experiments
 
-### 11.1. Kiểm soát đầu vào
+### 11.1. Controlling inputs
 
-Ghi rõ:
+Record explicitly:
 
-- Identity của request, order và event: `orderId`, `eventId`, `idempotencyKey`.
-- Phiên bản aggregate, thứ tự message đã gửi và thứ tự deliver dự kiến.
-- Lịch trả lời của fake/proxy: thành công, 503, latency, drop response.
-- Tải và concurrency: một request, nhiều request, hai worker cùng xử lý.
-- Chính sách retry: max attempts, backoff, jitter, deadline.
-- Trạng thái ban đầu: DB, inbox/outbox, offset, provider side-effect ledger.
-- Trạng thái cuối và side effect count mong đợi.
+- Request, order, and event identities: `orderId`, `eventId`, `idempotencyKey`.
+- Aggregate versions, sent message order, and expected delivery schedule.
+- Fake/proxy response schedules: success, 503, latency, dropped response.
+- Load and concurrency: single request, multiple requests, two concurrent workers.
+- Retry policy: max attempts, backoff, jitter, deadline.
+- Initial state: DB, inbox/outbox, offsets, provider side-effect ledger.
+- Expected final state and side-effect counts.
 
-### 11.2. Dùng fake clock và scheduler có điều khiển
+### 11.2. Using fake clocks and controllable schedulers
 
-Với backoff, clock thật và `Thread.sleep` tạo test chậm hoặc không ổn định. Fake clock cho phép dịch thời gian chủ động để kiểm tra:
+For backoff, real clocks and `Thread.sleep` create slow or flaky tests. Fake clocks let you advance time deliberately to check:
 
 ~~~text
-deadline = 1.000 ms
-attempt 1 bắt đầu t=0, kết thúc lỗi t=100
-backoff = 200 ms -> attempt 2 bắt đầu t=300
-attempt 2 timeout tại t=800
-backoff kế tiếp = 400 ms
-t=1.200 > deadline -> KHÔNG chạy attempt 3
+deadline = 1,000 ms
+attempt 1 starts t=0, fails t=100
+backoff = 200 ms -> attempt 2 starts t=300
+attempt 2 times out at t=800
+next backoff = 400 ms
+t=1,200 > deadline -> DO NOT run attempt 3
 ~~~
 
-Chú ý: nếu scheduler và HTTP client dùng đồng hồ khác nhau, fake clock một phía chưa đủ để kiểm chứng deadline thật. Trong unit test có thể mô phỏng thuần logic; integration test dùng timeout thực tế với biên an toàn phù hợp.
+Note: if the scheduler and HTTP client read different clocks, faking only one side cannot prove real deadlines. Unit tests can simulate pure logic; integration tests use real timeouts with sensible safety margins.
 
-### 11.3. Kiểm soát thứ tự deliver
+### 11.3. Controlling delivery schedules
 
-Với event E1, E2, E3, thay vì chờ broker tình cờ đảo thứ tự, xây fake delivery cho các lịch:
+For events E1, E2, E3, instead of waiting for a broker to accidentally reorder them, build fake delivery schedules:
 
 ~~~text
-[E1, E2, E3]          -- bình thường
-[E1, E1, E2, E3]      -- duplicate
-[E2, E1, E3]          -- đảo thứ tự
-[E1, E3, E2]          -- gap rồi recovery
-[E3, E2, E1]          -- đảo toàn bộ
-[E1, E2, crash, E2, E3] -- redelivery sau crash
+[E1, E2, E3]            -- normal
+[E1, E1, E2, E3]        -- duplicate
+[E2, E1, E3]            -- reordered
+[E1, E3, E2]            -- gap then recovery
+[E3, E2, E1]            -- fully reversed
+[E1, E2, crash, E2, E3] -- post-crash redelivery
 ~~~
 
-Với `n` event nhỏ, có thể chạy mọi hoán vị hữu hạn hoặc property-based testing. Điều quan trọng là định nghĩa kết quả cho từng lịch, thay vì giả định tất cả cách sắp xếp phải trả “success ngay”.
+For small `n` events, you can run all finite permutations or property-based testing. What matters is defining the expected outcome for each schedule rather than assuming every permutation must return "immediate success."
 
-### 11.4. Test theo seed
+### 11.4. Seeded tests
 
-Nếu kiểm thử có random latency/jitter, đặt seed và ghi lại seed khi test thất bại. Với lỗi khó tái lập, lưu chuỗi fault đã chọn và lịch event thực tế. Mục tiêu là có thể dựng lại lịch gây lỗi một cách quyết định.
+If tests use random latency/jitter, set a seed and log it on test failure. For hard-to-reproduce bugs, record the chosen fault sequence and actual event schedule. The goal is deterministically reconstructing any failing schedule.
 
-## 12. Test matrix tổng hợp timeout, retry, trùng và sai thứ tự
+## 12. Combined Test Matrix for Timeouts, Retries, Duplicates, and Ordering
 
-Bốn hiện tượng thường phối hợp với nhau. Ma trận dưới đây là bộ kịch bản khởi đầu, có thể điều chỉnh theo hợp đồng:
+These four phenomena often combine. The matrix below is a starter scenario set adaptable to your contract:
 
-| Case | Fault / lịch thực thi | Điều cần khẳng định |
+| Case | Fault / Execution Schedule | What to Assert |
 |---|---|---|
-| M01 | Inventory trả 503 một lần rồi thành công | Retry hợp lệ, không quá giới hạn, không nhân đôi reservation |
-| M02 | Inventory chậm hơn timeout nhưng chưa commit | Caller dừng đúng deadline; không leak connection |
-| M03 | Inventory commit rồi mất response | Retry cùng key hoặc reconciliation, chỉ reserve một lần |
-| M04 | Payment charge thành công rồi Order timeout | Không có charge thứ hai, trạng thái có thể xác minh |
-| M05 | HTTP 400 liên tục | Không retry vô ích |
-| M06 | HTTP 429 với Retry-After vượt deadline | Dừng khi hết budget, không gọi muộn |
-| M07 | Hai consumer xử lý E1 song song | Exactly one business effect nhờ transaction/unique key |
-| M08 | DB commit rồi consumer crash trước ACK | Replay được nhận diện, state không thay đổi lần hai |
-| M09 | E2 đến trước E1 | Không áp dụng sai state; sau E1 có thể xử lý lại E2 |
-| M10 | E3 đến trước E1 và E2 | Gap được giữ/quản lý; không mất event |
-| M11 | E1 bị lặp sau khi đã xử lý E3 | Không ghi lùi trạng thái |
-| M12 | Retry topic đưa message cũ quay lại | Consumer xử lý stale/duplicate theo policy |
-| M13 | Hai event có cùng business key nhưng eventId khác nhau | Không phát sinh side effect nghiệp vụ trùng |
-| M14 | Một service retry trong khi upstream gateway cũng retry | Tổng số attempts vẫn nằm trong giới hạn hệ thống |
-| M15 | Secret/dependency tạm thời unavailable trong retry window | Retry chỉ cho lỗi được phép, không tăng quyền hay bypass validation |
-| M16 | Sau khi hết lỗi mạng, queue còn tồn | Backlog giảm; không mất event, không phát lại side effect |
+| M01 | Inventory returns 503 once then succeeds | Valid retry, within limit, no duplicate reservation |
+| M02 | Inventory slower than timeout without committing | Caller stops at deadline; no connection leaks |
+| M03 | Inventory commits then response is dropped | Retry with same key or reconciliation, reserved only once |
+| M04 | Payment charge succeeds then Order times out | No second charge, status verifiable |
+| M05 | Repeated HTTP 400 | No futile retries |
+| M06 | HTTP 429 with Retry-After exceeding deadline | Stops when budget exhausted, no late calls |
+| M07 | Two consumers process E1 concurrently | Exactly one business effect via transaction/unique key |
+| M08 | DB commit then consumer crashes before ACK | Replay recognized, state unchanged a second time |
+| M09 | E2 arrives before E1 | Does not apply invalid state; after E1, E2 can be processed |
+| M10 | E3 arrives before E1 and E2 | Gap held/managed; no lost events |
+| M11 | E1 repeats after E3 already processed | State does not regress |
+| M12 | Retry topic brings older message back later | Consumer handles stale/duplicate per policy |
+| M13 | Two events share business key yet have different eventIds | No duplicate business side effects |
+| M14 | Service retries while upstream gateway also retries | Total attempts remain within system limits |
+| M15 | Secret/dependency temporarily unavailable within retry window | Retries only permitted faults, no privilege escalation or validation bypass |
+| M16 | Backlog remains after network fault clears | Backlog drains; no lost events, no replayed side effects |
 
-Mỗi case cần viết rõ **setup → fault → action → observed outcome → assertion**. Không nên đánh dấu đạt chỉ vì test kết thúc mà không ném exception.
+Each case should explicitly state **setup → fault → action → observed outcome → assertion**. Never mark a test green merely because it exited without throwing an exception.
 
-## 13. Cách viết assertion cho dữ liệu và side effect
+## 13. Writing Assertions for Data and Side Effects
 
-Các assertion khác nhau trả lời những câu hỏi khác nhau:
+Different assertions answer different questions:
 
-**Đúng số lần tạo tác động:** fake provider có `chargeCountByKey("pay-42") == 1`; DB có một reservation hợp lệ cho order.
+**Exact side-effect count:** fake provider has `chargeCountByKey("pay-42") == 1`; DB has one valid reservation for the order.
 
-**Đúng số lần gọi downstream:** `attemptCount <= maxAttempts`. Có thể có nhiều lời gọi cho cùng key, miễn provider effect chỉ xảy ra một lần và chính sách cho phép.
+**Exact downstream call count:** `attemptCount <= maxAttempts`. Multiple calls with the same key are acceptable provided the provider effect happens once and policy allows retries.
 
-**Đúng trạng thái cuối:** Order không bị chuyển từ `PAID` về `PENDING` bởi event cũ; projection version không giảm.
+**Right final state:** Order never transitions backward from `PAID` to `PENDING` on an older event; projection version never decreases.
 
-**Đúng xử lý gap:** event version 3 không được coi đã commit khi version 2 chưa đến, nếu contract yêu cầu tuần tự.
+**Right gap handling:** event version 3 is not treated as committed while version 2 has not arrived, if the contract requires sequencing.
 
-**Đúng phục hồi:** khi dependency hoạt động trở lại, retry/backoff và queue xử lý tiếp trong khoảng thời gian thiết kế.
+**Right recovery:** once dependencies recover, retries/backoff and queues resume within the designed time window.
 
-**Đúng khi từ chối:** payload lỗi hoặc command không hợp lệ phải bị từ chối, có thể đưa DLQ/quarantine tùy chính sách, không tự xem là thành công.
+**Right rejections:** malformed payloads or invalid commands are rejected—optionally routed to DLQ/quarantine per policy—never silently treated as success.
 
-Có thể hình dung bộ assertion ở cuối một integration test:
+Imagine an end-of-integration-test assertion block:
 
 ~~~text
 assert order.status == "PAID"
@@ -622,161 +622,161 @@ assert retryAttempts <= configuredMaxAttempts
 assert noUnboundedPendingTasks
 ~~~
 
-Các assertion là pseudocode biểu thị hợp đồng; không phải API của một framework cụ thể.
+These assertions are pseudocode representing the contract, not a specific framework's API.
 
-## 14. Transactional outbox và inbox liên quan thế nào?
+## 14. How Do Transactional Outbox and Inbox Fit In?
 
-Khi một service vừa cập nhật database vừa phát event, có lỗ hổng nếu làm hai thao tác không có ràng buộc:
+When a service both updates a database and emits an event, performing both without coordination leaves a gap:
 
 ~~~text
-Update DB thành công
+DB Update succeeds
     |
-Process crash
+Process crashes
     |
-Publish event chưa xảy ra  -> service khác không biết thay đổi
+Event publish never happens -> other services unaware of change
 ~~~
 
-**Transactional outbox** ghi business state và record event cần phát trong cùng DB transaction. Một publisher riêng đọc outbox rồi gửi event. Publisher có thể gửi trùng nếu crash sau publish nhưng trước khi đánh dấu đã gửi, nên consumer vẫn cần idempotency.
+**Transactional outbox** records business state and the event to emit in the same DB transaction. A separate publisher reads the outbox and sends events. Because the publisher may emit duplicates if it crashes after publishing yet before marking sent, consumers still need idempotency.
 
-**Inbox/processed message** giúp consumer không áp dụng lại cùng event sau redelivery. Hai mẫu phối hợp:
+**Inbox/processed message** stops consumers from reapplying the same event after redelivery. Both patterns work together:
 
 ~~~text
 Producer Transaction:
     business update + outbox event -> COMMIT
 
 Outbox Publisher:
-    publish to broker -> có thể publish lặp
+    publish to broker -> may publish repeatedly
 
 Consumer Transaction:
     inbox/dedup + business update + next outbox -> COMMIT
-    ACK broker sau COMMIT
+    ACK broker after COMMIT
 ~~~
 
-Test cần đặt crash tại các ranh giới COMMIT/PUBLISH/ACK để xác minh không mất sự kiện và không nhân đôi tác động. Nếu external effect không nằm trong DB transaction, dùng stable idempotency key hoặc reconciliation tại điểm tích hợp đó.
+Tests must inject crashes at COMMIT/PUBLISH/ACK boundaries to prove no events are lost and no effects are duplicated. When external effects lie outside the DB transaction, use stable idempotency keys or reconciliation at that integration point.
 
-Không nên kết luận “exactly once toàn hệ thống” từ việc bật một option của broker. Phải định nghĩa exactly once của **đối tượng gì**: event trong log, bản ghi DB, hay side effect ở nhà cung cấp ngoài.
+Never conclude "system-wide exactly once" merely from toggling a broker option. Define exactly once for **which entity**: event in the log, DB record, or side effect at an external provider.
 
-## 15. Kiểm thử consumer với rebalancing, retry queue và dead-letter queue
+## 15. Testing Consumers with Rebalancing, Retry Queues, and Dead-Letter Queues
 
 ### Rebalancing
 
-Khi một consumer trong group dừng, partition có thể được chuyển cho worker khác. Nếu offset/ACK chưa phản ánh transaction đã commit, message có thể được giao lại. Test nên stop worker tại điểm sau DB commit nhưng trước ACK và xác minh worker kế tiếp deduplicate an toàn.
+When a consumer in a group stops, partitions may be reassigned to another worker. If offsets/ACKs do not yet reflect a committed transaction, messages can be redelivered. Tests should stop a worker after DB commit yet before ACK and confirm the next worker safely deduplicates.
 
-### Retry queue/topic
+### Retry queues/topics
 
-Một message lỗi có thể được đưa sang retry topic, còn những message mới hơn tiếp tục được xử lý trong luồng chính. Khi message cũ trở lại, thứ tự theo aggregate có thể bị thay đổi. Test cần kiểm tra policy: giữ thứ tự bằng cách park aggregate, chấp nhận event độc lập thứ tự, hoặc xử lý gap/stale có kiểm soát.
+A failing message may be routed to a retry topic while newer messages continue on the main stream. When the older message returns, per-aggregate order can change. Tests must verify the policy: preserve order by parking the aggregate, accept order-independent events, or handle gaps/stale events controllably.
 
-### Dead-letter queue
+### Dead-letter queues
 
-DLQ không phải “thùng rác” cho mọi lỗi. Cần biết message vì sao bị đưa vào DLQ, ai xử lý và cách replay tránh side effect trùng. Test một message lỗi dữ liệu để chắc chắn không retry vô hạn, ghi đủ context an toàn và có đường xử lý/khôi phục.
+A DLQ is not a "trash can" for every error. Know why messages enter the DLQ, who handles them, and how replays avoid duplicate side effects. Test a data-invalid message to confirm it does not retry infinitely, logs safe context, and has a recovery/remediation path.
 
-### Poison message
+### Poison messages
 
-Một message luôn lỗi có thể chặn cả partition nếu ứng dụng nhất quyết xử lý tuần tự. Cần giới hạn retry, cảnh báo và cơ chế quarantine phù hợp với yêu cầu thứ tự. Test cả việc không làm mất message và không khiến mọi aggregate không liên quan bị nghẽn.
+A persistently failing message can block an entire partition if the app insists on strict sequential processing. Implement retry limits, alerts, and quarantine mechanisms aligned with ordering requirements. Test both not losing messages and not stalling unrelated aggregates.
 
-## 16. Quan sát hệ thống để hiểu test thất bại
+## 16. System Observability for Diagnosing Failed Tests
 
-Khi test chạy trên nhiều service, chỉ stack trace của một tiến trình không đủ. Kết hợp metric, trace và log có correlation:
+When tests span multiple services, one process's stack trace is insufficient. Combine correlated metrics, traces, and logs:
 
-| Tín hiệu | Ví dụ cần thu thập | Ý nghĩa |
+| Signal | Example to Collect | Meaning |
 |---|---|---|
-| Request latency | p95/p99 của Order API | Độ trễ có bị retry làm tăng quá budget không? |
-| Dependency attempts | `payment_client_attempts_total` theo outcome | Mỗi logical request tạo bao nhiêu downstream calls? |
-| Timeout count | Client timeout, server timeout, broker lease expiry | Timeout xảy ra tại tầng nào? |
-| Duplicate detection | Inbox conflict, idempotency hit | Có replay và dedup đúng không? |
-| Ordering gap | Event version ahead of expected | Có message bị đảo thứ tự/chưa đến không? |
-| Stale event | Version cũ đến sau | Có nguy cơ ghi lùi không? |
-| DLQ backlog | Số message chờ xử lý | Có event bị tắc dài hạn không? |
-| Business ledger | Số charge, reservation, refund | Side effect cuối có chính xác không? |
+| Request latency | Order API p95/p99 | Did retries push latency over budget? |
+| Dependency attempts | `payment_client_attempts_total` by outcome | How many downstream calls did each logical request generate? |
+| Timeout counts | Client timeout, server timeout, broker lease expiry | Which layer timed out? |
+| Duplicate detection | Inbox conflicts, idempotency hits | Are replays and dedup working properly? |
+| Ordering gaps | Event version ahead of expected | Are messages reordered or missing? |
+| Stale events | Older version arriving late | Any risk of state regression? |
+| DLQ backlog | Count of messages awaiting intervention | Are events stuck long-term? |
+| Business ledger | Counts of charges, reservations, refunds | Are final side effects accurate? |
 
-Trace nên có `correlationId`, tên operation và mã lỗi; log không nên chứa payload nhạy cảm, token hoặc thông tin thanh toán. Trong metric, không gắn mọi `orderId`/`eventId` làm label vì cardinality sẽ tăng mạnh; các ID chi tiết phù hợp với trace/log có kiểm soát hơn.
+Traces should include `correlationId`, operation names, and error codes; logs must omit sensitive payloads, tokens, or payment details. In metrics, never put every `orderId`/`eventId` in labels due to cardinality explosion; keep granular IDs in controlled traces/logs.
 
-Thời điểm fault được bật/tắt cũng cần ghi nhận để liên hệ biểu đồ với tác nhân. Các test case khó tái lập nên lưu seed, lịch message và phiên bản phần mềm cùng tài nguyên kiểm thử.
+Record when faults are toggled on/off to correlate charts with stimuli. Hard-to-reproduce test cases should archive seeds, message schedules, software versions, and test resources.
 
-## 17. Các lỗi thường gặp khi viết test
+## 17. Common Mistakes When Writing Tests
 
-**Chỉ kiểm tra HTTP status.** Order API có thể trả 500 sau khi Payment đã charge thành công. Phải kiểm tra ledger side effect.
+**Checking only HTTP status.** Order API may return 500 after Payment already charged successfully. Inspect side-effect ledgers.
 
-**Coi timeout là rollback.** Cắt response không đảm bảo dừng được server. Kiểm thử outcome sau timeout, xử lý unknown result.
+**Treating timeout as rollback.** Severing a response does not stop the server. Test post-timeout outcomes and unknown-result handling.
 
-**Retry mù trên thao tác không idempotent.** Có thể tạo đơn, charge hoặc email trùng. Chọn idempotency key ổn định, giới hạn retry và kiểm tra contract.
+**Blindly retrying non-idempotent operations.** Can duplicate orders, charges, or emails. Pick stable idempotency keys, bound retries, and verify contracts.
 
-**Nhầm số attempts với số retries.** Cấu hình `maxAttempts=3` thường bao gồm lần thử đầu; cần chỉ rõ semantic trong test.
+**Confusing attempt count with retry count.** `maxAttempts=3` typically includes the initial attempt; state semantics explicitly in tests.
 
-**Dựa vào sleep để tạo race.** Test khó tái lập, dễ pass giả. Dùng latch/barrier hoặc điều khiển scheduler.
+**Relying on sleeps to trigger races.** Hard to reproduce, prone to false passes. Use latches/barriers or controllable schedulers.
 
-**Giả lập duplicate bằng cách gọi một handler tuần tự rồi kết luận an toàn đồng thời.** Unique constraint và transaction cần integration test với worker song song.
+**Simulating duplicates by calling a handler sequentially and concluding concurrency safety.** Unique constraints and transactions need integration tests with concurrent workers.
 
-**Mark event processed trước khi ghi business state.** Crash giữa hai bước làm message bị bỏ qua vĩnh viễn. Ghi cùng transaction nếu thuộc một DB.
+**Marking an event processed before writing business state.** Crashing between steps permanently skips the message. Write in the same transaction when sharing one DB.
 
-**Dùng timestamp nhận để xử lý ordering.** Đồng hồ và network không cung cấp thứ tự nghiệp vụ đáng tin. Dùng sequence/version hoặc chiến lược aggregate thích hợp.
+**Using receipt timestamps for ordering.** Clocks and networks do not supply reliable business ordering. Use sequences/versions or appropriate aggregate strategies.
 
-**Bỏ event đến trễ vô điều kiện.** Với event có side effect độc lập, bỏ qua có thể mất việc cần thực hiện. Hãy định nghĩa contract xử lý stale/gap.
+**Unconditionally discarding late-arriving events.** For events with independent side effects, skipping can drop required work. Define explicit stale/gap handling contracts.
 
-**Cho rằng broker có exactly-once thì external provider chắc chắn exactly-once.** Phạm vi transaction của broker không bao phủ mọi hệ thống ngoài.
+**Assuming broker exactly-once implies external provider exactly-once.** Broker transaction scopes do not encompass external systems.
 
-**Không thử trường hợp sau khi khắc phục lỗi.** Dừng network fault rồi phải quan sát queue recovery, cache, pool và dữ liệu có trở lại ổn định hay không.
+**Not testing post-fault recovery.** After clearing network faults, observe whether queue recovery, caches, pools, and data stabilize.
 
-**Test chạy với cùng dữ liệu thật.** Side effect như payment hoặc email nên dùng sandbox/fake provider và dữ liệu thử nghiệm cô lập.
+**Running tests against live real data.** Side effects like payments or emails should use sandboxes/fake providers and isolated test data.
 
-## 18. Quy trình thực hành từ một giả thuyết cụ thể
+## 18. Practice Workflow Starting from a Concrete Hypothesis
 
-Giả thuyết: *Khi Payment đã ghi nhận charge nhưng response bị mất, Order Service retry cùng một idempotency key, không tạo charge thứ hai; sau đó PaymentCompleted event bị phát hai lần và đến trước một event cũ, Order vẫn giữ trạng thái đúng.*
+Hypothesis: *When Payment records a charge yet the response is lost, Order Service retries with the same idempotency key without creating a second charge; subsequently a PaymentCompleted event is emitted twice and arrives ahead of an older event, and Order maintains the right state.*
 
-### Bước 1 — Chuẩn bị hệ thống thử nghiệm
+### Step 1 — Prepare the test system
 
-Tạo `orderId=O-42`, `paymentAttemptId=P-42`. Dùng provider simulator lưu mọi request và mọi charge; dùng broker thử nghiệm hoặc harness có thể kiểm soát lịch deliver; dùng database staging/test với dữ liệu riêng.
+Create `orderId=O-42`, `paymentAttemptId=P-42`. Use a provider simulator recording every request and charge; use a test broker or harness controlling delivery schedules; use staging/test databases with isolated data.
 
-### Bước 2 — Đặt baseline và điều kiện pass
+### Step 2 — Set baseline and pass criteria
 
-Một charge duy nhất, một order cuối cùng ở `PAID`, không mất event, deadline và retry nằm trong chính sách. Phân biệt `attemptCount` (có thể lớn hơn một) với `chargeCount` (phải đúng một).
+Exactly one charge, one order ending in `PAID`, zero lost events, deadlines and retries within policy. Distinguish `attemptCount` (may exceed one) from `chargeCount` (must equal one).
 
-### Bước 3 — Tiêm lost response
+### Step 3 — Inject lost response
 
-Provider nhận charge thành công rồi cố tình không trả response đầu tiên. Xác nhận Order nhìn thấy timeout và retry giữ nguyên `paymentAttemptId`.
+Provider accepts the charge successfully then deliberately drops the first response. Confirm Order sees a timeout and retries preserving `paymentAttemptId`.
 
-### Bước 4 — Tiêm redelivery
+### Step 4 — Inject redelivery
 
-Cho consumer xử lý `PaymentCompleted(eventId=E-2)`, commit projection rồi giả lập mất ACK để broker phát lại E-2. Xác nhận inbox nhận diện duplicate và chỉ một business effect.
+Have the consumer process `PaymentCompleted(eventId=E-2)`, commit projection, then simulate a lost ACK so the broker redelivers E-2. Confirm inbox catches the duplicate with only one business effect.
 
-### Bước 5 — Tiêm out-of-order
+### Step 5 — Inject out-of-order delivery
 
-Cho event version 3 đến trước version 2 trên một đường test kiểm soát. Kiểm tra projection không áp dụng sai hoặc ghi lùi; sau khi đủ event, state hội tụ về kết quả được hợp đồng xác định.
+Deliver event version 3 ahead of version 2 along a controlled test path. Verify the projection neither misapplies nor regresses state; once all events arrive, state converges to the contract-defined outcome.
 
-### Bước 6 — Quan sát sau khi bỏ fault
+### Step 6 — Observe after clearing faults
 
-Khôi phục đường mạng và consumer. Theo dõi queue backlog, retry count, charge ledger, inbox/outbox và trạng thái Order. Nếu hệ thống chỉ hồi phục HTTP nhưng ledger sai, thí nghiệm thất bại.
+Restore network and consumers. Monitor queue backlogs, retry counts, charge ledgers, inbox/outbox, and Order status. If HTTP recovers yet the ledger is wrong, the experiment fails.
 
-### Bước 7 — Lưu bằng chứng
+### Step 7 — Preserve evidence
 
-Ghi lịch fault, mã case, phiên bản ứng dụng, seed nếu có random, metric, trace, trạng thái database và kết quả provider simulator. Khi phát hiện lỗi, sửa đúng ranh giới rồi chạy lại cùng kịch bản.
+Record fault schedules, case IDs, application versions, random seeds if any, metrics, traces, database state, and provider simulator outputs. When bugs surface, fix the exact boundary and re-run the same scenario.
 
-## 19. Bài tập tự luyện
+## 19. Practice Exercises
 
-### Bài A — Deadline và retry budget
+### Exercise A — Deadlines and retry budgets
 
-API Gateway có deadline 1.500 ms. Order gọi Inventory có timeout từng attempt là 900 ms; backoff 200 ms. Hãy xác định điều gì xảy ra khi attempt đầu dùng hết 900 ms, và đề xuất chính sách không gọi attempt mới nếu không còn thời gian hữu ích. Viết test với fake clock chứng minh số attempts và thời gian dừng phù hợp.
+API Gateway has a 1,500 ms deadline. Order calls Inventory with a per-attempt timeout of 900 ms and 200 ms backoff. Determine what happens if the first attempt consumes 900 ms, and propose a policy skipping new attempts when insufficient useful time remains. Write a test with a fake clock proving attempt counts and appropriate stop time.
 
-### Bài B — Duplicate giữa hai consumer
+### Exercise B — Duplicate across two consumers
 
-Hai worker cùng đọc event “ReserveStock” cho `orderId=O-17`, `eventId=E-17`. Hãy thiết kế schema unique key, transaction và concurrency test để chứng minh chỉ một reservation được tạo dù hai worker cùng tới điểm ghi gần như đồng thời. Thử thêm trường hợp worker thắng race rollback.
+Two workers read a "ReserveStock" event for `orderId=O-17`, `eventId=E-17`. Design the unique key schema, transaction, and concurrency test proving only one reservation is created even when both workers hit the write point near-simultaneously. Also test the case where the race-winning worker rolls back.
 
-### Bài C — Message sai thứ tự
+### Exercise C — Out-of-order messages
 
-Một Order có các version 1, 2, 3 và nhận lịch `[3, 1, 2, 2, 3]`. Viết reducer/harness có version check và duplicate detection. Xác định lúc nào event 3 bị giữ do gap, lúc nào có thể xử lý lại, và vì sao version cuối không được giảm.
+An Order has versions 1, 2, 3 and receives schedule `[3, 1, 2, 2, 3]`. Write a reducer/harness with version checks and duplicate detection. Identify when event 3 is parked for a gap, when it can be reprocessed, and why the final version must never decrease.
 
-### Bài D — Lost response của thanh toán
+### Exercise D — Payment lost response
 
-Payment Provider đã tạo charge và mất response trước khi Order nhận được. Viết kịch bản kiểm thử cho hai trường hợp: provider hỗ trợ idempotency key; provider không hỗ trợ nhưng có API tra cứu. Mô tả dữ liệu tối thiểu cần lưu để không tự tạo charge mới với key khác khi kết quả chưa biết.
+The Payment Provider created a charge and lost the response before Order received it. Write test scenarios for two cases: provider supports idempotency keys; provider does not support them yet offers a lookup API. Describe the minimal data to persist so a new charge is never created with a different key while outcome is unknown.
 
-### Bài E — Retry topic gây đảo thứ tự
+### Exercise E — Retry topic causing reordering
 
-Message E1 lỗi tạm thời và được đưa sang retry topic; E2 của cùng aggregate đi tiếp trên topic chính. Thiết kế chiến lược đảm bảo consumer không áp dụng E2 sai. So sánh cách park aggregate, version gap detection và event handler có tính giao hoán.
+Message E1 fails transiently and moves to a retry topic; E2 for the same aggregate continues on the main topic. Design a strategy ensuring consumers never misapply E2. Compare parking the aggregate, version gap detection, and commutative event handlers.
 
-Mỗi bài cần nêu **bất biến nghiệp vụ, fault được tiêm, cách đo kết quả và hành vi khôi phục**. Một test có thể đạt về latency nhưng vẫn không đạt về đúng đắn dữ liệu.
+Each exercise must state **business invariants, injected faults, outcome measurements, and recovery behavior**. A test can pass latency yet still fail data correctness.
 
-## 20. Tóm lược tư duy kiểm thử
+## 20. Summary of Testing Mindset
 
-Timeout nói rằng người gọi ngừng chờ; nó **không chứng minh** bên nhận chưa thực hiện thao tác. Retry giúp vượt lỗi tạm thời nhưng có thể khuếch đại tải và gây side effect trùng. At-least-once delivery cho phép replay, nên consumer cần idempotency và ranh giới transaction đúng. Sai thứ tự yêu cầu định nghĩa phiên bản, state transition và cách quản lý gap thay vì ghi đè bằng event đến cuối.
+A timeout means the caller stopped waiting; it **does not prove** the receiver did not execute the operation. Retries survive transient faults yet can amplify load and duplicate side effects. At-least-once delivery permits replays, so consumers require idempotency and sound transaction boundaries. Out-of-order delivery demands versions, state transitions, and gap management rather than overwriting with the latest-arriving event.
 
-Một chiến lược kiểm thử đáng tin cậy dựng được các lịch lỗi chủ động, giữ chúng có thể tái lập và kiểm tra đồng thời **thời gian**, **số lần thử**, **bản ghi bền vững**, **side effect ngoài hệ thống** và **trạng thái phục hồi**. Chỉ khi các bất biến còn đúng qua timeout, retry, duplicate và out-of-order, hệ thống mới có bằng chứng thực tế về khả năng xử lý sự cố phân tán.
+A trustworthy testing strategy constructs active fault schedules, keeps them reproducible, and simultaneously checks **timing**, **attempt counts**, **durable records**, **external side effects**, and **recovery state**. Only when invariants hold through timeouts, retries, duplicates, and reordering does a system have real evidence of resilience against distributed faults.

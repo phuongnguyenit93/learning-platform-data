@@ -1,12 +1,12 @@
-# Đánh đổi hiệu năng
+# Performance Trade-offs
 
-## 1. Đánh đổi hiệu năng trong DSL là gì?
+## 1. What are performance trade-offs in a DSL?
 
-Đánh đổi hiệu năng (performance trade-offs) là việc lựa chọn giữa các đặc tính có thể cạnh tranh nhau khi thiết kế, biên dịch và thực thi một DSL (Domain-Specific Language). Một lựa chọn giúp chương trình chạy nhanh hơn có thể làm compiler phức tạp hơn, tăng bộ nhớ, kéo dài thời gian khởi động, giảm tính linh hoạt hoặc khiến việc debug khó hơn.
+Performance trade-offs involve balancing competing objectives when designing, compiling, and executing a DSL (Domain-Specific Language). A choice that accelerates runtime execution may complicate the compiler, consume more memory, lengthen startup time, reduce flexibility, or hinder debugging.
 
-DSL thường bổ sung một lớp trừu tượng giữa người viết chương trình và hệ thống thực thi. Lớp này có thể cung cấp cú pháp gần với nghiệp vụ, type checking, optimizer, query planner, workflow scheduler hoặc code generator. Mỗi lớp có chi phí riêng và cũng tạo cơ hội tối ưu.
+A DSL adds an abstraction layer between authors and the execution engine—providing domain-oriented syntax, type checking, optimizers, query planners, workflow schedulers, or code generators. Every layer introduces overhead while unlocking optimization opportunities.
 
-Ví dụ, một query DSL có thể cho phép:
+For example, a query DSL might let users write:
 
 ~~~text
 from Orders
@@ -17,150 +17,150 @@ order by total descending
 limit 100
 ~~~
 
-Engine có thể parse query, kiểm tra schema, xây dựng logical plan, chọn index, đẩy filter xuống database và chỉ lấy hai field cần thiết. Những bước phân tích làm tăng chi phí trước khi thực thi, nhưng có thể giảm lượng dữ liệu đọc và tổng thời gian chạy.
+The engine parses the query, checks schemas, builds a logical plan, selects indices, pushes filters down to the database, and fetches only two fields. Analysis adds upfront work before execution yet slashes data reads and overall runtime.
 
-Đánh đổi hiệu năng không có một đáp án tối ưu cho mọi DSL. Cần xác định mục tiêu như latency, throughput, memory, startup time, build time, chi phí hạ tầng, khả năng mở rộng và độ dễ bảo trì; sau đó đo trên workload đại diện để lựa chọn.
+There is no single optimal trade-off for every DSL. Clarify goals—latency, throughput, memory, startup time, build time, infrastructure cost, scalability, and maintainability—then measure on representative workloads to choose wisely.
 
-## 2. Vì sao DSL cần xem xét đánh đổi hiệu năng?
+## 2. Why DSLs require analyzing performance trade-offs
 
-Một DSL có thể phục vụ nhiều mục tiêu:
+A DSL balances many goals simultaneously:
 
-- Giúp người dùng biểu đạt logic nghiệp vụ dễ đọc.
-- Phát hiện lỗi trước khi chạy.
-- Cho phép optimizer hiểu ý định của chương trình.
-- Hỗ trợ nhiều backend hoặc runtime.
-- Tạo code hoặc artifact tối ưu.
-- Cung cấp tooling như completion, diagnostics và debugger.
-- Bảo vệ hệ thống bằng giới hạn tài nguyên.
+- Expressing business logic cleanly for users.
+- Catching errors before execution.
+- Giving optimizers visibility into program intent.
+- Targeting multiple backends or runtimes.
+- Generating efficient code or artifacts.
+- Supporting IDE completion, diagnostics, and debugging.
+- Protecting systems with resource limits.
 
-Những mục tiêu đó có thể xung đột. Chẳng hạn, type inference phong phú giúp giảm annotation nhưng làm compile time tăng. JIT compilation có thể tăng throughput sau warm-up nhưng làm startup chậm và dùng thêm memory. Caching giảm thời gian xử lý lặp lại nhưng cần RAM và invalidation chính xác.
+These goals often conflict. Rich type inference reduces annotations while raising compile time. JIT compilation speeds steady-state throughput at the expense of slower startup and higher memory. Caching eliminates repeated work while consuming RAM and demanding exact invalidation.
 
-Phân tích trade-off giúp nhóm:
+Trade-off analysis helps teams:
 
-1. Chọn đúng mục tiêu hiệu năng theo use case.
-2. Tránh tối ưu một chỉ số làm suy giảm trải nghiệm tổng thể.
-3. Hiểu chi phí của abstraction và runtime services.
-4. Quyết định phần nào nên xử lý lúc compile và phần nào lúc runtime.
-5. Xác định giới hạn an toàn cho input và workload.
-6. Ưu tiên tối ưu dựa trên dữ liệu đo được.
-7. Duy trì tính dễ hiểu và khả năng tiến hóa của DSL.
+1. Pick performance targets aligned with actual use cases.
+2. Avoid optimizing one metric at the expense of overall user experience.
+3. Understand the real costs of abstractions and runtime services.
+4. Decide what work belongs at compile time vs. runtime.
+5. Establish safe limits on inputs and workloads.
+6. Prioritize optimizations from empirical measurements.
+7. Preserve clarity and long-term DSL evolvability.
 
-## 3. Các chỉ số hiệu năng cần phân biệt
+## 3. Performance metrics to distinguish
 
-Không nên dùng một con số duy nhất để đánh giá hiệu năng. Các chỉ số phản ánh những khía cạnh khác nhau:
+Never rely on one single number to judge performance. Different metrics capture distinct facets:
 
-| Chỉ số | Ý nghĩa | Ví dụ |
+| Metric | Meaning | Example |
 |---|---|---|
-| Startup time | Thời gian từ lúc khởi chạy tới khi sẵn sàng | Runtime bắt đầu xử lý workflow |
-| Parse time | Thời gian phân tích cú pháp | Parse một file DSL |
-| Compile time | Thời gian tạo artifact | Build toàn bộ module |
-| Time to first result | Thời gian tới kết quả đầu tiên | Query stream trả record đầu |
-| Latency | Thời gian hoàn thành một request | Một query mất 120 ms |
-| Throughput | Số request hoặc đơn vị công việc mỗi thời gian | 2.000 query/giây |
-| CPU usage | Lượng thời gian xử lý của CPU | CPU seconds mỗi query |
-| Memory footprint | Bộ nhớ cần dùng | Heap của language server |
-| Allocation rate | Tốc độ tạo object | MB allocation/giây |
-| GC pause | Thời gian dừng do garbage collection | p99 pause |
-| I/O volume | Lượng dữ liệu đọc/ghi | MB từ database |
-| Cost per operation | Chi phí tài nguyên cho mỗi thao tác | CPU, storage hoặc cloud cost |
+| Startup time | Time from launch to ready state | Runtime ready to run workflows |
+| Parse time | Time spent parsing syntax | Parsing a DSL file |
+| Compile time | Time to emit artifacts | Building all modules |
+| Time to first result | Time until first output arrives | Streaming query yielding first row |
+| Latency | Duration to finish one request | A query taking 120 ms |
+| Throughput | Requests or work units per unit time | 2,000 queries/second |
+| CPU usage | Processor time consumed | CPU seconds per query |
+| Memory footprint | Memory actively consumed | Language server heap |
+| Allocation rate | Object allocation rate | MB allocated/second |
+| GC pause | Pauses caused by garbage collection | p99 pause duration |
+| I/O volume | Bytes read/written | MB fetched from database |
+| Cost per operation | Resource cost per action | CPU, storage, or cloud spend |
 
-Latency và throughput không đồng nghĩa. Một hệ thống có thể xử lý nhiều request hơn mỗi giây nhưng latency của từng request lại tăng khi tải cao. Startup time cũng khác steady-state throughput: lựa chọn tốt cho service chạy liên tục có thể không phù hợp với CLI khởi động rồi thoát ngay.
+Latency and throughput are not synonymous: a system may sustain higher queries per second while individual request latency climbs under load. Similarly, startup time differs from steady-state throughput: choices suited to long-lived servers often hurt short-lived CLIs.
 
-### 3.1. Percentile thay vì chỉ average
+### 3.1. Percentiles over bare averages
 
-Average latency có thể che giấu những request rất chậm. Nên xem các percentile như p50, p95 và p99 cùng với maximum khi phù hợp.
+Averages obscure extreme slow requests. Inspect p50, p95, p99, and max where relevant:
 
-- p50 phản ánh trải nghiệm của request điển hình.
-- p95 cho biết nhóm request chậm hơn đáng kể.
-- p99 giúp nhìn tail latency và các trường hợp hiếm nhưng ảnh hưởng lớn.
+- p50 reflects typical request experience.
+- p95 reveals significantly slower requests.
+- p99 highlights tail latency and rare high-impact outliers.
 
-Một DSL runtime có average execution 20 ms nhưng p99 là 4 giây có thể gây timeout trong hệ thống workflow. Tối ưu average mà không hiểu tail latency có thể không giải quyết được vấn đề thực tế.
+A DSL runtime averaging 20 ms yet hitting a 4-second p99 can trigger workflow timeouts; optimizing averages without investigating tails fails to fix production issues.
 
-### 3.2. Hiệu năng theo workload
+### 3.2. Workload-dependent performance
 
-Một benchmark chỉ có ý nghĩa trong phạm vi workload được đo. Cần mô tả:
+Benchmarks apply only to the measured workload. Document:
 
-- Kích thước source hoặc query.
-- Số lượng module và dependency.
-- Độ sâu AST hoặc workflow.
-- Số record và phân bố dữ liệu.
-- Tỷ lệ cache hit.
-- Số request đồng thời.
+- Source or query sizes.
+- Module and dependency counts.
+- AST or workflow depth.
+- Record counts and data distributions.
+- Cache hit ratios.
+- Concurrent request levels.
 - Warm-up state.
-- Phần cứng và runtime version.
+- Hardware and runtime versions.
 
-Không nên kết luận compiler nhanh hơn chỉ từ một chương trình nhỏ nếu workload thực tế chứa hàng nghìn module và dependency lớn.
+Never declare a compiler fast from one small program if production workspaces hold thousands of modules with dense dependencies.
 
-## 4. Hiệu năng và tính biểu đạt của ngôn ngữ
+## 4. Performance vs. language expressiveness
 
-Một DSL càng biểu đạt mạnh thì càng có nhiều cấu trúc cần phân tích và thực thi. Macro, generic, overload, reflection, dynamic dispatch và type inference làm ngôn ngữ linh hoạt hơn nhưng có thể tăng chi phí compiler hoặc runtime.
+More expressive DSLs require analyzing and executing richer constructs. Macros, generics, overloading, reflection, dynamic dispatch, and type inference add flexibility at the cost of compiler or runtime overhead.
 
-Ví dụ, một biểu thức miền:
+For instance, a domain predicate:
 
 ~~~text
 where invoice.isOverdue(asOf = currentBusinessDate())
 ~~~
 
-có thể dễ đọc hơn biểu thức so sánh nhiều field. Tuy nhiên, compiler cần resolve function, kiểm tra kiểu và runtime phải xác định semantics của business calendar.
+Reads far better than raw multi-field comparisons, yet requires the compiler to resolve functions and types and the runtime to apply business-calendar semantics.
 
-Các lựa chọn:
+Design tensions include:
 
-- Cú pháp ngắn gọn giúp người dùng viết nhanh nhưng có thể cần inference phức tạp.
-- Cú pháp tường minh có thể giảm công việc suy luận nhưng làm source dài hơn.
-- Abstraction cấp cao giúp tái sử dụng nhưng có thể che chi phí thực thi.
-- Cú pháp chuyên biệt cho phép tối ưu nhưng tăng số quy tắc grammar cần duy trì.
+- Concise syntax speeds authoring but demands heavier inference.
+- Explicit syntax cuts inference work while making source verbose.
+- High-level abstractions aid reuse but can obscure execution cost.
+- Specialized syntax unlocks targeted optimizations while growing grammar maintenance.
 
-Không nên loại bỏ abstraction chỉ vì nó có overhead lý thuyết. Cần đo xem overhead có đáng kể trong workload hay không và cân nhắc lợi ích về khả năng đọc, an toàn và bảo trì.
+Never remove abstractions solely over theoretical overhead; measure whether overhead actually matters in real workloads against gains in readability, safety, and maintainability.
 
-## 5. Compile-time work và runtime work
+## 5. Compile-time work vs. runtime work
 
-Một quyết định quan trọng là thực hiện công việc ở thời điểm biên dịch hay thời điểm chạy.
+A fundamental choice is performing work at compile time versus runtime.
 
-### 5.1. Đưa công việc về compile time
+### 5.1. Shifting work to compile time
 
-Compiler có thể:
+Compilers can:
 
-- Resolve tên và module.
-- Kiểm tra kiểu.
-- Tính constant expression.
-- Tạo query plan tĩnh.
-- Sinh code cho target runtime.
-- Phát hiện lỗi có thể xác định trước.
+- Resolve names and modules.
+- Check types.
+- Fold constant expressions.
+- Build static query plans.
+- Emit target-specific code.
+- Catch errors statically.
 
-Ưu điểm:
+Advantages:
 
-- Giảm công việc runtime.
-- Phát hiện lỗi sớm.
-- Có thể tạo artifact chuyên biệt.
-- Runtime đơn giản hơn.
+- Lower runtime overhead.
+- Earlier error detection.
+- Specialized generated artifacts.
+- Simpler runtime engines.
 
-Đánh đổi:
+Trade-offs:
 
-- Build lâu hơn.
-- Compiler cần nhiều memory.
-- Thay đổi schema hoặc dependency có thể buộc compile lại.
-- Tính linh hoạt runtime giảm nếu nhiều giá trị chỉ biết lúc chạy.
+- Longer build times.
+- Higher compiler memory consumption.
+- Schema or dependency edits force recompilation.
+- Less runtime flexibility when values are only known dynamically.
 
-### 5.2. Đưa công việc về runtime
+### 5.2. Shifting work to runtime
 
-Runtime có thể resolve dynamic value, chọn backend, kiểm tra policy hoặc tạo plan theo dữ liệu thực tế.
+Runtimes can resolve dynamic values, pick backends, evaluate policies, or plan against live data.
 
-Ưu điểm:
+Advantages:
 
-- Linh hoạt khi cấu hình và dữ liệu thay đổi.
-- Không cần compile lại cho mọi thay đổi nhỏ.
-- Có thể chọn chiến lược theo trạng thái runtime.
+- High flexibility as configs and data shift.
+- No recompilation for minor changes.
+- Strategies adapt to live runtime state.
 
-Đánh đổi:
+Trade-offs:
 
-- Tăng startup hoặc request latency.
-- Có thể lặp lại công việc ở mỗi execution.
-- Lỗi chỉ xuất hiện khi chạy.
-- Cần cache hoặc tối ưu bổ sung.
+- Higher startup or per-request latency.
+- Repeated work across executions.
+- Errors surface only at runtime.
+- Requires extra caching or runtime optimization.
 
-### 5.3. Hybrid
+### 5.3. Hybrid approaches
 
-Một kiến trúc phổ biến là phân tích tĩnh phần có thể biết trước, rồi để runtime hoàn tất phần phụ thuộc vào dữ liệu và môi trường:
+A common pattern analyzes static structure ahead of time and binds data- or environment-dependent pieces at runtime:
 
 ~~~text
 DSL source
@@ -178,29 +178,29 @@ Bind runtime parameters
 Execute against selected backend
 ~~~
 
-Hybrid thường cân bằng giữa an toàn, tốc độ và tính linh hoạt.
+Hybrid designs balance safety, speed, and flexibility.
 
-## 6. Interpreter, bytecode và native code
+## 6. Interpreters, bytecode, and native code
 
-DSL có thể được thực thi bằng interpreter, bytecode virtual machine hoặc code được biên dịch sang native code.
+DSLs can execute via interpreters, bytecode VMs, or compiled native code.
 
-| Cách thực thi | Ưu điểm | Đánh đổi |
+| Execution Strategy | Advantages | Trade-offs |
 |---|---|---|
-| Tree-walking interpreter | Dễ triển khai, linh hoạt, lỗi gắn với AST | Mỗi node cần dispatch; overhead có thể cao |
-| Bytecode VM | Instruction compact, dispatch thống nhất | Cần compiler bytecode và VM |
-| JIT compilation | Tối ưu theo hành vi runtime | Warm-up, memory và độ phức tạp |
-| Ahead-of-time compilation | Startup nhanh, không cần JIT lúc chạy | Build target-specific, artifact lớn hoặc ít linh hoạt |
-| Transpilation | Tận dụng compiler/runtime khác | Phụ thuộc target và mapping semantics |
+| Tree-walking interpreter | Simple to build, flexible, errors map directly to AST | Per-node dispatch; high overhead |
+| Bytecode VM | Compact instructions, uniform dispatch | Requires bytecode compiler and VM |
+| JIT compilation | Optimizes for live runtime behavior | Warm-up cost, memory, high complexity |
+| Ahead-of-time compilation | Fast startup, no runtime JIT overhead | Target-specific builds, larger artifacts or less flexibility |
+| Transpilation | Leverages another compiler/runtime | Dependent on target semantics mapping |
 
-### 6.1. Tree-walking interpreter
+### 6.1. Tree-walking interpreters
 
-Interpreter đi qua AST và thực thi từng node. Đây là cách phù hợp để tạo prototype, DSL nhỏ hoặc môi trường cần tương tác nhanh.
+Interpreters traverse the AST node by node—ideal for prototypes, tiny DSLs, or fast interactive tooling.
 
-Khi chương trình lớn, chi phí virtual dispatch, object allocation và truy cập cấu trúc AST có thể đáng kể. Có thể giảm overhead bằng visitor chuyên biệt, compact node representation hoặc compile AST sang bytecode.
+For large programs, virtual dispatch, allocations, and pointer chasing mount quickly. Mitigate via specialized visitors, compact ASTs, or compiling to bytecode.
 
 ### 6.2. Bytecode
 
-Bytecode chuyển cấu trúc DSL thành tập instruction nhỏ:
+Bytecode lowers DSL constructs into a small linear instruction set:
 
 ~~~text
 LOAD_FIELD total
@@ -210,162 +210,162 @@ JUMP_IF_FALSE 18
 CALL approveOrder
 ~~~
 
-VM có thể dispatch instruction hiệu quả và cache thông tin đã resolve. Đổi lại, cần thiết kế instruction set, verifier, stack model, source map và version format.
+VMs dispatch cleanly and cache resolved references, at the cost of maintaining instruction sets, verifiers, stack models, source maps, and format versioning.
 
-### 6.3. JIT
+### 6.3. JIT compilation
 
-JIT có thể tối ưu code nóng dựa trên kiểu và hành vi quan sát được. Nó phù hợp với workload dài hoặc lặp nhiều lần.
+JIT optimizes hot code using observed types and execution profiles, fitting long-running or high-frequency workloads.
 
-Chi phí gồm:
+Costs include:
 
 - Compilation warm-up.
-- Code cache.
+- Code cache footprint.
 - Profiling overhead.
-- Memory cho machine code.
-- Deoptimization khi giả định không còn đúng.
-- Khó tái lập hiệu năng trong benchmark ngắn.
+- Machine-code memory.
+- Deoptimization when runtime assumptions break.
+- Noisy, harder-to-reproduce short benchmarks.
 
-### 6.4. AOT
+### 6.4. AOT compilation
 
-Ahead-of-time compilation chuyển code trước khi triển khai. Nó có thể giảm startup và loại bỏ JIT overhead. Nhưng target platform, runtime ABI và native dependency cần được quản lý; build có thể chậm hơn và artifact cần được tạo riêng cho từng target.
+Ahead-of-time compilation translates programs prior to deployment—cutting startup and eliminating JIT overhead while requiring target-specific builds, ABI management, and native dependencies.
 
-## 7. Tối ưu parser và AST
+## 7. Optimizing parsers and ASTs
 
-Parser là một trong những bước đầu tiên của toolchain. Với file lớn hoặc language server xử lý liên tục, parse time và memory của AST có thể ảnh hưởng rõ tới trải nghiệm.
+Parsing sits early in every toolchain. On huge files or active language servers, parse latency and AST memory directly shape user experience.
 
-Các đánh đổi:
+Trade-offs:
 
-- Parser đơn giản dễ bảo trì nhưng có thể tạo nhiều object.
-- Parser generator tăng tính nhất quán nhưng generated code có thể lớn.
-- AST giàu metadata hỗ trợ diagnostics và tooling nhưng tốn memory.
-- CST giữ punctuation và trivia tốt hơn nhưng thường lớn hơn AST tối giản.
+- Simple parsers ease maintenance while allocating more objects.
+- Parser generators enforce consistency while bloating generated code.
+- Metadata-rich ASTs power rich diagnostics and tooling at higher memory cost.
+- CSTs preserve punctuation and trivia cleanly while consuming more memory than minimal ASTs.
 
-### 7.1. AST compact
+### 7.1. Compact ASTs
 
-Có thể dùng node kind dạng enum, source span dạng integer và child array liên tục thay cho mỗi node là một object có nhiều field riêng.
+Replace per-node heap objects with enum node kinds, integer source spans, and contiguous child arrays.
 
-Ưu điểm:
+Advantages:
 
-- Giảm object overhead.
-- Tăng locality của memory.
-- Có thể cải thiện cache CPU.
+- Lower object header overhead.
+- Stronger memory locality.
+- Better CPU cache utilization.
 
-Đánh đổi:
+Trade-offs:
 
-- Code truy cập node phức tạp hơn.
-- Khó lưu metadata tùy biến.
-- Cần quản lý lifetime của source buffer và node arena.
+- More complex traversal APIs.
+- Harder to attach arbitrary custom metadata.
+- Strict lifetime coupling to source buffers and arenas.
 
 ### 7.2. Arena allocation
 
-Arena cấp phát nhiều node từ một vùng memory và giải phóng cả vùng khi document version bị thay thế. Cách này có thể giảm chi phí allocation nhỏ lẻ.
+Arenas allocate nodes together from one region and drop the entire region when a document version expires, slashing small-allocation overhead.
 
-Nó phù hợp với AST có vòng đời gắn với một lần parse. Tuy nhiên, nếu một node cần tồn tại lâu hơn arena hoặc được chia sẻ giữa nhiều document version, cần ownership rõ ràng để tránh dangling reference.
+This fits single-parse lifetimes cleanly, whereas sharing nodes across versions or retaining them longer demands explicit ownership to prevent dangling references.
 
 ### 7.3. Incremental parsing
 
-Thay vì parse lại toàn bộ file sau mỗi ký tự, parser incremental cập nhật vùng bị ảnh hưởng. Nó có thể cải thiện language server khi file lớn và người dùng sửa thường xuyên.
+Instead of re-parsing entire files per keystroke, update only changed regions—vital for large files in language servers.
 
-Đánh đổi:
+Trade-offs:
 
-- Cần theo dõi source range và node reuse.
-- Edit ở đầu file có thể làm thay đổi trạng thái nhiều dòng phía sau.
-- Cache parse tree cần invalidation chính xác.
-- Debug parser incremental phức tạp hơn full parse.
+- Tracking source ranges and subtree reuse.
+- Edits near file starts cascading across subsequent lines.
+- Complex parse-tree cache invalidation.
+- Harder debugging than full parses.
 
-Nên dùng incremental parsing khi profiling cho thấy full parse là bottleneck hoặc độ trễ editor không đáp ứng mục tiêu.
+Adopt incremental parsing when profiles show full parsing misses interactive latency targets.
 
-## 8. Type checking và type inference
+## 8. Type checking and type inference
 
-Type checking tĩnh phát hiện lỗi trước runtime nhưng có thể làm compile time tăng, đặc biệt với generic, overload, union type và biểu thức lồng nhau.
+Static type checking catches errors early while increasing compile time, especially with generics, overloads, union types, and deep nesting.
 
-Ví dụ:
+Example:
 
 ~~~text
 let total = calculateTotal(order)
 let tax = total * taxRate
 ~~~
 
-Type inference có thể suy ra kiểu mà không cần annotation cho mọi biến. Tuy nhiên, thuật toán inference phức tạp có thể tạo constraint graph lớn và thời gian giải constraint tăng nhanh với biểu thức phức tạp.
+Inference omits explicit variable type annotations, though complex inference builds massive constraint graphs whose solving cost grows sharply on complex expressions.
 
-### 8.1. Annotation và inference
+### 8.1. Annotations vs. inference
 
-| Lựa chọn | Lợi ích | Chi phí |
+| Choice | Benefit | Cost |
 |---|---|---|
-| Annotation tường minh | Dễ đọc type contract, giảm suy luận | Source dài hơn |
-| Inference cục bộ | Ít annotation, thường dễ kiểm soát | Compiler phải suy luận |
-| Inference toàn cục | Linh hoạt cao | Có thể tăng thời gian và memory đáng kể |
+| Explicit annotations | Clear type contracts, less inference work | More verbose source |
+| Local inference | Fewer annotations, bounded cost | Compiler performs local deduction |
+| Global inference | Maximum flexibility | Potentially high compile time and memory |
 
-Một DSL có thể ưu tiên inference cục bộ và yêu cầu annotation ở ranh giới function hoặc module để giữ compile time có thể dự đoán.
+DSLs often prefer local inference paired with explicit annotations at function or module boundaries to keep compile times predictable.
 
 ### 8.2. Incremental type checking
 
-Khi một declaration thay đổi, compiler có thể chỉ kiểm tra lại module phụ thuộc. Điều này giảm thời gian feedback nhưng cần dependency graph chính xác và cache type result có version.
+Re-checking only dependent modules after edits speeds feedback while requiring accurate dependency graphs and versioned type caches.
 
-Nếu public signature thay đổi, các module tham chiếu có thể phải kiểm tra lại. Nếu chỉ đổi comment, type checking có thể không cần chạy lại.
+Signature changes trigger downstream re-checks; comment edits skip re-checking.
 
-## 9. Optimization và compile time
+## 9. Optimization vs. compile time
 
-Compiler optimizer có thể cải thiện runtime nhưng làm build lâu hơn.
+Compiler optimizations speed up execution while lengthening build times.
 
-Các tối ưu hóa thường gặp:
+Common passes:
 
 - Constant folding.
 - Dead code elimination.
 - Common subexpression elimination.
 - Inlining.
-- Loop optimization.
-- Specialization.
+- Loop optimizations.
 - Escape analysis.
+- Specialization.
 - Query plan optimization.
 - Function fusion.
 
-### 9.1. Optimization level
+### 9.1. Optimization levels
 
-Có thể cung cấp các mức:
+Compilers may expose profiles:
 
-| Mức | Mục tiêu | Trade-off |
+| Level | Goal | Trade-off |
 |---|---|---|
-| O0 | Compile nhanh, debug dễ | Runtime có thể chậm |
-| O1 | Tối ưu cơ bản | Chi phí compile vừa phải |
-| O2 | Tối ưu sâu hơn | Compile lâu hơn, artifact có thể lớn |
-| O3 | Tối ưu mạnh cho throughput | Có thể tăng code size và warm-up |
-| Size | Giảm kích thước artifact | Có thể giảm tốc độ thực thi |
+| O0 | Fast compiles, easy debugging | Slower runtime |
+| O1 | Basic safe optimizations | Moderate compile cost |
+| O2 | Deeper optimization | Longer compiles, possibly larger artifacts |
+| O3 | Aggressive throughput optimization | Larger code size and warm-up |
+| Size | Minimal artifact size | Potentially slower execution |
 
-Tên mức chỉ là convention. Mỗi compiler cần tài liệu hóa chính xác những pass được bật.
+Level names are conventions; document exact enabled passes per profile.
 
 ### 9.2. Inlining
 
-Inlining thay lời gọi function bằng thân function tại call site. Nó có thể giảm call overhead và giúp optimizer nhìn xuyên qua abstraction.
+Inlining substitutes function bodies at call sites, eliminating call overhead and exposing cross-call optimizations.
 
-Đánh đổi:
+Trade-offs:
 
-- Code size tăng.
-- Instruction cache có thể kém hiệu quả.
-- Compile time tăng.
-- Debug stack và source mapping phức tạp hơn.
+- Larger code size.
+- Instruction cache pressure.
+- Longer compile times.
+- Trickier stack traces and source mapping.
 
-Inlining nên dựa trên kích thước, tần suất gọi và profiling thay vì áp dụng vô điều kiện.
+Drive inlining by size, call frequency, and profiles rather than inlining unconditionally.
 
 ### 9.3. Constant folding
 
-Biểu thức chỉ gồm giá trị hằng có thể được tính lúc compile:
+Compile-time evaluation of constant expressions:
 
 ~~~text
 let threshold = 100 * 10
 ~~~
 
-Compiler có thể thay bằng 1000. Tuy nhiên, phép tính có overflow, rounding hoặc semantics phụ thuộc runtime cần được xử lý theo đúng quy tắc của DSL.
+Simplifies to `1000`, provided overflow, rounding, and runtime-dependent semantics follow DSL rules.
 
-### 9.4. Optimization budget
+### 9.4. Optimization budgets
 
-Một compiler có thể đặt giới hạn thời gian hoặc độ sâu cho pass tối ưu. Khi vượt budget, nó có thể giữ plan ít tối ưu hơn nhưng vẫn hợp lệ. Điều này giúp compile time có giới hạn và tránh một query đặc biệt làm kẹt toàn bộ build.
+Cap optimizer time or search depth so anomalous queries fall back to valid, slightly less optimized plans rather than stalling entire builds.
 
-## 10. Query planning và pushdown
+## 10. Query planning and pushdown
 
-Với query DSL, optimizer thường chuyển query thành logical plan rồi physical plan. Nó có thể chọn cách đọc dữ liệu và thứ tự thực hiện phép toán.
+Query optimizers lower DSL queries to logical and physical plans, deciding access paths and operator ordering.
 
-Ví dụ:
+Example:
 
 ~~~text
 from Orders
@@ -374,40 +374,38 @@ where region == "NORTH"
 select orderId, total
 ~~~
 
-Một plan kém có thể tải toàn bộ Orders rồi lọc trong memory. Một plan tốt có thể push predicate xuống database, dùng index và chỉ đọc hai field cần thiết.
+Poor plans load all orders and filter in memory; good plans push predicates to databases, use indices, and fetch only two columns.
 
 ### 10.1. Predicate pushdown
 
-Đẩy filter tới backend giảm dữ liệu truyền qua network và lượng xử lý ở tầng ứng dụng. Nhưng chỉ an toàn khi semantics của phép so sánh giống nhau giữa DSL và backend.
-
-Ví dụ, collation hoặc null semantics khác nhau có thể khiến predicate được pushdown trả tập kết quả khác. Engine cần biết capability và chỉ push phép toán tương đương.
+Pushing filters to backends slashes network transfer and app-layer CPU, valid only when comparison, collation, and null semantics match between DSL and backend.
 
 ### 10.2. Projection pushdown
 
-Chỉ đọc các field được query sử dụng giúp giảm I/O và memory. Tuy nhiên, engine vẫn cần lấy field phục vụ join, filter, authorization hoặc ordering nếu các bước đó chưa được thực hiện tại backend.
+Reading only needed fields cuts I/O and memory, while still fetching columns needed for joins, filters, authorization, or sorting not yet executed on the backend.
 
 ### 10.3. Join reordering
 
-Đổi thứ tự join có thể giảm intermediate result. Optimizer cần cardinality estimate và thống kê dữ liệu; nếu estimate sai, plan được chọn có thể chậm hơn.
+Reordering joins shrinks intermediate sets, relying on fresh cardinality statistics—stale stats can pick slower plans despite unchanged queries.
 
 ### 10.4. Cost-based optimization
 
-Optimizer có thể ước lượng:
+Optimizers estimate:
 
-- Số row.
-- Kích thước dữ liệu.
-- Selectivity của predicate.
-- Chi phí network.
-- Chi phí CPU và memory.
-- Khả năng dùng index.
+- Row counts.
+- Data sizes.
+- Predicate selectivity.
+- Network cost.
+- CPU and memory cost.
+- Index usability.
 
-Statistics cần được cập nhật. Statistics cũ có thể dẫn đến plan kém dù query source không đổi.
+Keep statistics fresh; stale statistics corrupt plan quality.
 
-## 11. Lazy evaluation và eager evaluation
+## 11. Lazy evaluation vs. eager evaluation
 
-Lazy evaluation chỉ tính giá trị khi thực sự cần; eager evaluation tính ngay khi biểu thức được tạo hoặc bước được gọi.
+Lazy evaluation computes only when values are consumed; eager evaluation computes immediately at creation or invocation.
 
-Ví dụ:
+Example:
 
 ~~~text
 let activeOrders = lazy {
@@ -416,34 +414,32 @@ let activeOrders = lazy {
 }
 ~~~
 
-Lazy query có thể trì hoãn việc đọc dữ liệu cho tới khi có consumer. Nếu nhiều bước nối tiếp được hợp nhất thành một query plan, engine có thể push filter và projection xuống nguồn.
+Lazy queries defer execution until consumed and let engines fuse chained stages and push filters/projections down.
 
-### 11.1. Lợi ích của lazy evaluation
+### 11.1. Benefits of lazy evaluation
 
-- Không tính toán dữ liệu không được sử dụng.
-- Có thể hợp nhất nhiều phép biến đổi.
-- Giảm intermediate collection.
-- Hữu ích cho stream hoặc dữ liệu lớn.
+- Avoids computing unused data.
+- Fuses chained transformations.
+- Eliminates intermediate collections.
+- Suits streams and massive datasets.
 
-### 11.2. Đánh đổi
+### 11.2. Trade-offs
 
-- Lỗi có thể xuất hiện muộn hơn.
-- Thời điểm thực thi khó nhận biết.
-- Một query có thể bị chạy nhiều lần nếu không materialize.
-- Resource có thể được giữ lâu hơn.
-- Debug và đo latency từng bước khó hơn.
+- Errors surface later.
+- Execution timing is harder to predict.
+- Uncached lazy queries may re-run multiple times.
+- Resources may remain held longer.
+- Harder to debug and attribute per-step latency.
 
 ### 11.3. Eager materialization
 
-Eager evaluation tạo kết quả ngay và có thể cache trong collection. Nó phù hợp khi dữ liệu nhỏ, cần snapshot ổn định hoặc kết quả được dùng nhiều lần.
+Eager evaluation materializes results upfront, fitting small datasets, fixed snapshots, and multi-consumer reuse—at the risk of over-reading and longer memory retention.
 
-Đổi lại, nó có thể đọc nhiều dữ liệu hơn cần thiết và giữ memory lâu hơn.
+Balance lazy vs. eager using dataset size, reuse frequency, consistency needs, and pushdown opportunities.
 
-Lựa chọn lazy hay eager cần dựa trên kích thước dữ liệu, số lần dùng lại, yêu cầu consistency và khả năng pushdown.
+## 12. Streaming vs. materialization
 
-## 12. Streaming và materialization
-
-Streaming xử lý dữ liệu từng phần thay vì tải toàn bộ vào memory:
+Streaming processes data piece by piece instead of buffering whole datasets:
 
 ~~~text
 from LargeEvents
@@ -452,70 +448,68 @@ map to Alert
 emit
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Memory footprint thấp hơn.
-- Có thể trả kết quả đầu sớm.
-- Phù hợp dữ liệu lớn hoặc không giới hạn.
-- Có thể tạo backpressure.
+- Lower memory footprint.
+- Faster time to first result.
+- Handles huge or unbounded streams.
+- Supports backpressure.
 
-Đánh đổi:
+Trade-offs:
 
-- Một số phép toán cần giữ state như sort toàn bộ hoặc global aggregation.
-- Error có thể xuất hiện sau khi đã phát một phần kết quả.
-- Retry và replay phức tạp hơn.
-- Consumer chậm có thể làm pipeline bị nghẽn.
+- Stateful operators (full sorts, global aggregations) still buffer.
+- Errors may strike mid-stream after partial emission.
+- Retries and replay become harder.
+- Slow consumers can stall upstream stages.
 
 ### 12.1. Materialization
 
-Materialization lưu kết quả trung gian để sử dụng lại. Nó có thể giảm việc tính toán lặp lại nhưng tiêu tốn memory hoặc storage.
+Materialization stores intermediate results for reuse, cutting recomputation at higher memory/storage cost.
 
-Nên materialize khi:
+Materialize when:
 
-- Một query con được dùng nhiều lần.
-- Cần snapshot nhất quán.
-- Chi phí tính toán lại cao.
-- Kết quả phù hợp với giới hạn cache.
+- Subqueries are reused multiple times.
+- Consistent snapshots are required.
+- Recomputation is costly.
+- Results fit within cache budgets.
 
-Không nên materialize mọi intermediate result vì nó có thể làm tăng I/O, memory và thời gian.
+Avoid materializing every intermediate step blindly.
 
 ### 12.2. Backpressure
 
-Backpressure cho phép consumer báo cho producer giảm tốc độ. Nếu không có backpressure, producer có thể tạo dữ liệu nhanh hơn consumer xử lý và làm queue tăng vô hạn.
+Backpressure lets slow consumers throttle producers so queues never grow unboundedly. Streaming DSLs must specify buffer sizes, overflow policies, cancellation, and slow-consumer handling.
 
-DSL hoặc runtime streaming cần định nghĩa buffer size, overflow policy, cancellation và cách xử lý khi consumer chậm.
+## 13. Caching and invalidation
 
-## 13. Caching và invalidation
+Caching reuses computed artifacts across:
 
-Caching lưu kết quả đã tính để tránh làm lại công việc. DSL có thể cache:
-
-- Parse tree.
+- Parse trees.
 - Symbol resolution.
-- Type-check result.
-- Compiled artifact.
-- Query plan.
-- Query result.
+- Type-check results.
+- Compiled artifacts.
+- Query plans.
+- Query results.
 - Schema metadata.
-- Workflow definition.
+- Workflow definitions.
 
-### 13.1. Lợi ích
+### 13.1. Benefits
 
-- Giảm CPU và I/O.
-- Tăng tốc feedback của editor.
-- Giảm compile time cho module không đổi.
-- Giảm latency cho query lặp lại.
+- Lower CPU and I/O.
+- Snappier editor feedback.
+- Faster incremental builds on unchanged modules.
+- Lower latency on repeated queries.
 
-### 13.2. Chi phí
+### 13.2. Costs
 
-- Memory hoặc storage tăng.
-- Cache key phức tạp.
-- Invalidation khó khi dependency thay đổi.
-- Kết quả cũ có thể gây sai semantics.
-- Cache contention khi concurrency cao.
+- Higher memory or storage consumption.
+- Complex key design.
+- Tricky invalidation across dependencies.
+- Risk of stale results breaking semantics.
+- Cache lock contention under high concurrency.
 
-### 13.3. Cache key
+### 13.3. Cache keys
 
-Cache key phải chứa mọi yếu tố ảnh hưởng kết quả:
+Keys must include all influencing inputs:
 
 ~~~text
 key = hash(
@@ -527,17 +521,17 @@ key = hash(
 )
 ~~~
 
-Với query result, còn có thể cần parameter, principal/security scope, policy version và data snapshot. Cache kết quả giữa hai tenant mà không phân biệt security context có thể gây rò dữ liệu.
+Query results also require parameters, principal/security scope, policy version, and data snapshots. Caching across tenants without security context leaks data.
 
 ### 13.4. Invalidation
 
-Khi schema, compiler, dependency hoặc policy thay đổi, cache liên quan phải được làm mới. Một cache miss thường tốn thời gian nhưng an toàn; một cache hit sai có thể trả kết quả không đúng hoặc vi phạm quyền.
+Invalidate affected caches whenever schemas, compilers, dependencies, or policies change. Cache misses cost time yet stay safe; bad cache hits serve wrong answers or breach security.
 
-## 14. Incremental compilation và dependency graph
+## 14. Incremental compilation and dependency graphs
 
-Incremental compilation chỉ build lại phần bị ảnh hưởng khi source thay đổi. Nó đặc biệt hữu ích với workspace lớn và language server.
+Incremental compilation rebuilds only affected portions on source edits, essential in large workspaces and language servers.
 
-Ví dụ:
+Example:
 
 ~~~text
 module app
@@ -548,28 +542,26 @@ module domain
   -> module shared
 ~~~
 
-Nếu chỉ sửa một function private trong app, không nhất thiết phải compile lại domain hoặc shared. Nếu public API của shared thay đổi, các module phụ thuộc có thể cần recompile hoặc revalidate.
+Editing a private function in `app` leaves `domain` and `shared` untouched; changing `shared`'s public API forces dependents to recompile or revalidate.
 
-### 14.1. Lợi ích
+### 14.1. Benefits
 
-- Giảm thời gian build lặp lại.
-- Tăng tốc feedback khi sửa code.
-- Giảm CPU trong CI nếu cache được chia sẻ.
+- Shorter incremental builds.
+- Faster edit-check feedback loops.
+- Reduced CI CPU when sharing caches.
 
-### 14.2. Đánh đổi
+### 14.2. Trade-offs
 
-- Cần dependency graph chính xác.
-- Cache invalidation phức tạp.
-- Có thể phát sinh stale result nếu version không được quản lý.
-- Debug build logic khó hơn full clean build.
+- Requires accurate dependency graphs.
+- Complex cache invalidation.
+- Risk of stale artifacts if versioning slips.
+- Harder build-logic debugging than clean builds.
 
-Nên duy trì clean build path để xác minh incremental build không che giấu lỗi. Khi kết quả incremental khác clean build, cần xem đó là lỗi correctness của build system.
+Keep a clean-build mode to verify incremental builds never hide errors; divergence from clean builds is a build-system correctness bug.
 
-## 15. Parallelism và concurrency
+## 15. Parallelism and concurrency
 
-Compiler hoặc runtime có thể xử lý nhiều module, query hoặc workflow song song.
-
-Parallelism giúp tận dụng nhiều core và tăng throughput, nhưng có chi phí:
+Compilers and runtimes execute modules, queries, or workflows in parallel to boost throughput across cores, trading off against:
 
 - Thread scheduling.
 - Synchronization.
@@ -577,104 +569,98 @@ Parallelism giúp tận dụng nhiều core và tăng throughput, nhưng có chi
 - Memory duplication.
 - Context switching.
 - Non-deterministic completion order.
-- Resource contention với các service khác.
+- Resource contention with sibling services.
 
 ### 15.1. Parallel compilation
 
-Các module độc lập có thể compile song song. Dependency graph xác định module nào có thể chạy đồng thời.
-
-Nếu mọi task cùng ghi vào một output directory hoặc cập nhật shared state không đồng bộ, có thể tạo race condition và build không xác định.
+Independent modules compile concurrently according to the dependency graph. Writing to shared output directories or mutating unsynchronized state causes races and flaky builds.
 
 ### 15.2. Parallel query execution
 
-Query engine có thể chia partition hoặc shard để xử lý song song. Điều này tăng throughput nhưng cần cân nhắc network shuffle, memory và skew dữ liệu.
+Sharding or partitioning queries boosts throughput while adding network shuffles, memory spikes, and data-skew sensitivity where one straggler partition gates overall latency.
 
-Một partition lớn hơn hẳn các partition khác có thể trở thành straggler và quyết định latency tổng.
+### 15.3. Parallel workflows
 
-### 15.3. Parallel workflow
-
-Workflow có thể chạy nhiều branch cùng lúc. Parallelism giảm thời gian wall-clock khi các bước độc lập, nhưng tăng số worker, connection và side effect đồng thời.
-
-Nên có concurrency limit theo workflow, tenant và dependency để tránh một workflow chiếm toàn bộ capacity.
+Running independent branches concurrently trims wall-clock time while multiplying active workers, connections, and simultaneous side effects. Enforce per-workflow, per-tenant, and per-dependency concurrency caps.
 
 ### 15.4. Amdahl's Law
 
-Tăng số core không làm toàn bộ chương trình nhanh lên nếu vẫn có phần tuần tự. Nếu tỷ lệ tuần tự là s, speedup lý tưởng với N processor bị giới hạn:
+Adding cores cannot speed up sequential fractions. With sequential fraction `s` and `N` processors, ideal speedup is bounded by:
 
 \[
 S(N) = \frac{1}{s + \frac{1-s}{N}}
 \]
 
-Ví dụ, nếu 20% công việc không thể song song, dù có rất nhiều core thì speedup vẫn bị giới hạn bởi phần tuần tự đó.
+For instance, if 20% of work is strictly sequential, even unlimited cores cap total speedup at that sequential bound.
 
-## 16. Memory, allocation và garbage collection
+## 16. Memory, allocation, and garbage collection
 
-Một DSL runtime có thể tạo nhiều object cho AST, environment, value, closure, intermediate collection và result. Allocation rate cao có thể làm tăng GC pressure.
+DSL runtimes allocate ASTs, environments, values, closures, intermediate collections, and results. High churn drives GC pressure.
 
-Các lựa chọn:
+Options include:
 
-- Object model giàu tính năng dễ mở rộng nhưng tốn memory.
-- Compact representation giảm footprint nhưng khó thao tác hơn.
-- Object pooling giảm allocation nhưng cần quản lý lifetime và contention.
-- Arena allocation phù hợp với dữ liệu có vòng đời theo batch.
-- Streaming giảm intermediate collection nhưng yêu cầu pipeline semantics.
+- Feature-rich object models: extensible yet memory-heavy.
+- Compact representations: lower footprint yet harder to manipulate.
+- Object pooling: cuts allocations at the cost of lifecycle and contention management.
+- Arena allocation: fits batch-scoped lifetimes cleanly.
+- Streaming: eliminates intermediate collections where pipeline semantics permit.
 
 ### 16.1. Object pooling
 
-Pool có thể tái sử dụng buffer hoặc object đắt tạo. Tuy nhiên, pool không phải lúc nào cũng nhanh hơn allocator hiện đại. Nó có thể giữ memory lâu, gây contention hoặc trả object với trạng thái cũ nếu reset không đầy đủ.
+Pools reuse expensive buffers or objects, yet are not always faster than modern allocators—risking prolonged retention, lock contention, and stale-state leaks if resets miss fields.
 
-Chỉ dùng pooling khi profiling cho thấy allocation là bottleneck và có test về lifecycle.
+Pool only when profiling isolates allocation as a real bottleneck and lifecycle tests cover resets.
 
 ### 16.2. Garbage collection
 
-GC giúp quản lý memory tự động nhưng có thể tạo pause hoặc tăng CPU. Cần đo allocation rate, heap size, pause time và live object set.
+GC automates reclamation at the cost of pauses and CPU. Track allocation rates, heap sizes, pause times, and live sets.
 
-Không nên tối ưu GC bằng cách giảm heap tùy ý mà không xem throughput và tail latency. Heap quá nhỏ có thể làm GC chạy liên tục; heap quá lớn có thể làm pause hoặc memory pressure nghiêm trọng hơn.
+Never shrink heaps arbitrarily without checking throughput and tail latency: undersized heaps trigger thrashing GC, whereas oversized heaps inflate footprint and pause scope.
 
 ### 16.3. Memory retention
 
-Cache, closure, listener hoặc workflow state có thể giữ reference lâu hơn cần thiết. Memory leak trong môi trường GC thường là object không còn cần nhưng vẫn reachable.
+Caches, closures, listeners, and workflow state can pin references unexpectedly. Leaks in GC environments stem from unintended reachability.
 
-Nên có giới hạn cache, lifecycle rõ và khả năng giải phóng state khi document hoặc workflow hoàn tất.
+Set cache caps, explicit lifecycles, and cleanup hooks when documents or workflows finish.
 
-## 17. Startup time và warm-up
+## 17. Startup time and warm-up
 
-Một runtime JIT hoặc service có nhiều metadata có thể cần thời gian khởi động trước khi đạt throughput ổn định.
+JIT runtimes and metadata-heavy services incur startup overhead before hitting steady-state throughput.
 
-Các yếu tố:
+Contributing factors:
 
-- Class loading hoặc module loading.
-- Parse grammar và schema.
-- Khởi tạo plugin.
+- Class or module loading.
+- Parsing grammars and schemas.
+- Plugin initialization.
 - JIT warm-up.
-- Kết nối database.
-- Nạp cache.
-- Load workflow definition.
+- Database connection setup.
+- Cache preloading.
+- Loading workflow definitions.
 
-Có thể giảm startup bằng:
+Startup mitigations:
 
 - Lazy initialization.
-- Precompiled artifact.
+- Precompiled artifacts.
 - Ahead-of-time compilation.
-- Cache đã xác minh.
-- Giảm plugin và dependency không cần thiết.
-- Khởi tạo song song các thành phần độc lập.
+- Verified persistent caches.
+- Pruning unused plugins and dependencies.
+- Parallel initialization of independent components.
 
-Đánh đổi là lazy initialization có thể đẩy latency sang request đầu tiên. Preloading làm startup lâu hơn nhưng steady-state latency tốt hơn.
+Trade-off: lazy init shifts latency onto the first request, whereas eager preloading lengthens startup for smoother steady-state latency.
 
-Với CLI chạy một lần, startup có thể chiếm phần lớn tổng thời gian. Với server chạy nhiều ngày, throughput và tail latency sau warm-up có thể quan trọng hơn.
+Single-shot CLIs are dominated by startup; multi-day servers prioritize steady-state throughput and tail latency.
 
-## 18. Reflection, dynamic dispatch và specialization
+## 18. Reflection, dynamic dispatch, and specialization
 
-Reflection cho phép runtime kiểm tra type và gọi thành phần theo tên. Dynamic dispatch chọn implementation khi chạy. Chúng tăng tính linh hoạt nhưng có thể làm giảm khả năng tối ưu tĩnh.
+Reflection inspects types and resolves calls by name at runtime; dynamic dispatch selects targets dynamically. Both boost flexibility while blocking static optimizations.
 
-Ví dụ:
+Example:
 
 ~~~text
 call functionByName("calculateTax", order)
 ~~~
 
-Runtime cần tìm function và kiểm tra signature. Nếu call site được biết trước, compiler có thể resolve trực tiếp:
+Runtime must look up the function and check signatures. When targets are statically known, resolve directly:
 
 ~~~text
 call sales.tax.calculateTax(order)
@@ -682,22 +668,22 @@ call sales.tax.calculateTax(order)
 
 ### 18.1. Specialization
 
-Compiler có thể tạo implementation chuyên biệt theo type hoặc constant parameter. Điều này giảm dynamic checks và giúp optimizer tối ưu sâu hơn.
+Compilers generate type- or parameter-specialized implementations, cutting dynamic checks and unlocking deeper optimizations.
 
-Đánh đổi:
+Trade-offs:
 
-- Code size tăng.
-- Compile time tăng.
-- Số specialization có thể bùng nổ.
-- Cache code cần quản lý.
+- Larger code size.
+- Longer compile times.
+- Combinatorial specialization explosion.
+- Extra code-cache management.
 
-Có thể giới hạn specialization theo type phổ biến hoặc hot path thay vì sinh mọi tổ hợp.
+Restrict specialization to common types or profiled hot paths instead of generating every combination.
 
-## 19. Abstraction overhead và inlining
+## 19. Abstraction overhead and inlining
 
-DSL thường cung cấp abstraction như pipeline, closure, decorator, query operator hoặc workflow activity. Abstraction giúp source dễ hiểu nhưng có thể tạo object hoặc call layer.
+DSLs expose pipelines, closures, decorators, query operators, and workflow activities—improving readability while adding layers and objects.
 
-Ví dụ pipeline:
+Pipeline example:
 
 ~~~text
 Orders
@@ -706,7 +692,7 @@ Orders
     |> take(100)
 ~~~
 
-Nếu mỗi operator tạo collection mới, pipeline có thể tốn memory và CPU. Engine có thể fuse các operator thành một vòng lặp:
+Allocating new collections per operator wastes CPU and memory. Fusing operators lowers to a single loop:
 
 ~~~text
 for order in Orders:
@@ -715,36 +701,36 @@ for order in Orders:
         stop after 100 results
 ~~~
 
-Fusion giảm intermediate allocation nhưng làm execution engine phức tạp hơn và có thể ảnh hưởng stack trace hoặc debugging.
+Fusion cuts intermediate allocations at the cost of engine complexity and altered stack traces or debugging.
 
-Không nên mặc định mọi abstraction đều có overhead đáng kể. Compiler có thể inline hoặc fuse khi chứng minh được phép biến đổi bảo toàn semantics.
+Never assume every abstraction is slow; compilers can inline and fuse safely wherever semantic preservation is proven.
 
-## 20. Dynamic configuration và khả năng tối ưu
+## 20. Dynamic configuration and optimizability
 
-Một DSL có thể cho phép thay đổi configuration hoặc rule mà không cần deploy lại code. Đây là lợi thế lớn trong hệ thống nghiệp vụ.
+DSLs often let teams update rules or configurations without redeploying code—a major business advantage.
 
-Đánh đổi:
+Trade-offs:
 
-- Runtime cần resolve cấu hình.
-- Cache có thể bị invalidated thường xuyên.
-- Query plan có thể phải xây dựng lại.
-- Version và consistency phức tạp hơn.
-- Lỗi cấu hình chỉ xuất hiện khi runtime load.
+- Runtime configuration resolution overhead.
+- Frequent cache invalidation.
+- Rebuilding query plans.
+- Harder versioning and consistency.
+- Config errors surfacing at load time.
 
-Có thể phân loại:
+Classify config tiers clearly:
 
-- Static configuration: biết lúc build, có thể specialize.
-- Deployment configuration: biết lúc triển khai, có thể tạo artifact/config snapshot.
-- Runtime parameter: thay đổi theo request, nên bind vào execution.
-- Dynamic policy: có thể thay đổi độc lập, cần version và cache invalidation.
+- Static config: known at build time, safe to specialize.
+- Deployment config: fixed per deploy, snapshot into artifacts.
+- Runtime parameters: vary per request, bind dynamically at execution.
+- Dynamic policies: update independently, require versioned cache invalidation.
 
-Phân loại rõ giúp tránh compile lại toàn bộ project cho mỗi parameter nhỏ, đồng thời không cache nhầm kết quả qua những thay đổi có ý nghĩa.
+Clear separation avoids recompiling entire projects on parameter tweaks while blocking stale cache hits on meaningful policy changes.
 
-## 21. Bảo mật và hiệu năng
+## 21. Security vs. performance
 
-Một số kiểm soát bảo mật tạo thêm chi phí:
+Security controls incur overhead:
 
-- Authorization check.
+- Authorization checks.
 - Input validation.
 - Signature verification.
 - Encryption.
@@ -753,116 +739,116 @@ Một số kiểm soát bảo mật tạo thêm chi phí:
 - Resource accounting.
 - Tenant policy filtering.
 
-Không nên bỏ kiểm soát bảo mật chỉ để giảm vài millisecond mà chưa đo và đánh giá rủi ro.
+Never disable security controls to shave milliseconds without proper risk evaluation.
 
-Có thể tối ưu bằng:
+Safe optimizations include:
 
-- Cache policy decision với key có principal/resource/policy version phù hợp.
-- Batch authorization cho nhiều resource.
-- Push row policy xuống database.
-- Verify artifact một lần rồi dùng immutable handle.
-- Async audit pipeline có durability phù hợp.
-- Giới hạn sandbox ở mức capability cần thiết.
+- Caching policy decisions keyed by principal, resource, and policy version.
+- Batching authorization checks across resources.
+- Pushing row-level security predicates down to databases.
+- Verifying artifacts once and pinning immutable handles.
+- Asynchronous durable audit pipelines.
+- Scoping sandboxes strictly to required capabilities.
 
-Cache authorization cần cẩn thận với revocation và policy update. Nếu cache quá lâu, quyền đã thu hồi vẫn có thể được dùng.
+Watch revocation and policy updates carefully when caching authorization decisions so revoked permissions do not linger.
 
-## 22. Portability và backend-specific optimization
+## 22. Portability vs. backend-specific optimization
 
-Một DSL có thể chạy trên nhiều backend để tăng tính di động. Tuy nhiên, mỗi backend có khả năng tối ưu và semantics riêng.
+Multi-backend DSLs gain portability, though backends differ in optimization capabilities and semantics.
 
-Ví dụ:
+Examples:
 
-- SQL backend hỗ trợ index, join và window function.
-- Document database hỗ trợ nested aggregation.
-- Search engine có inverted index và relevance scoring.
-- Stream processor hỗ trợ event time và window.
-- In-memory engine tối ưu cho dữ liệu nhỏ và latency thấp.
+- SQL backends offer indices, joins, and window functions.
+- Document stores optimize nested aggregations.
+- Search engines offer inverted indices and relevance scoring.
+- Stream processors provide event-time windowing.
+- In-memory engines excel on small data and low latency.
 
-Một portable subset giúp query chạy nhất quán nhưng có thể không tận dụng mọi khả năng của backend. Dialect hoặc capability-specific feature tăng hiệu năng nhưng làm giảm khả năng chuyển backend.
+A portable common subset ensures consistent execution while leaving backend strengths untapped; dialect extensions raise speed while hurting portability.
 
-Nên:
+Best practices:
 
-1. Xác định semantics lõi portable.
-2. Công bố capability của từng backend.
-3. Chỉ dùng extension khi có lý do hiệu năng hoặc nghiệp vụ.
-4. Có conformance test cho các semantics dùng chung.
-5. Cung cấp explain plan theo backend.
+1. Define a portable core semantics subset.
+2. Document explicit backend capabilities.
+3. Gate extensions behind clear performance or domain needs.
+4. Maintain conformance tests across shared semantics.
+5. Expose backend-specific explain plans.
 
-## 23. Batch processing và request granularity
+## 23. Batch processing and request granularity
 
-Gọi service hoặc database cho từng record có thể tạo nhiều round trip:
+Per-record service or database calls multiply network round trips:
 
 ~~~text
 for order in orders:
     customer = customerService.get(order.customerId)
 ~~~
 
-Nếu có 10.000 order, có thể tạo 10.000 request. Batch loading có thể giảm round trip:
+10,000 orders generate 10,000 calls. Batch loading collapses round trips:
 
 ~~~text
 customers = customerService.getMany(uniqueCustomerIds)
 ~~~
 
-Batching giảm network overhead nhưng có thể:
+Batching cuts network overhead while potentially:
 
-- Tăng payload size.
-- Làm một request batch thất bại ảnh hưởng nhiều record.
-- Tăng memory.
-- Tạo latency chờ gom batch.
-- Gặp giới hạn số phần tử của backend.
+- Enlarging payloads.
+- Causing one batch failure to impact many records.
+- Raising memory consumption.
+- Adding batch-assembly latency.
+- Hitting backend batch-size limits.
 
-Batch size nên được đo và cấu hình theo giới hạn service. Với streaming, micro-batching có thể cân bằng throughput và time-to-first-result.
+Tune batch sizes against measurements and service limits. In streaming, micro-batching balances throughput with time to first result.
 
-## 24. Retry, timeout và backpressure
+## 24. Retries, timeouts, and backpressure
 
-Retry có thể cải thiện khả năng chịu lỗi nhưng làm tăng tải và latency. Nếu một service chậm, nhiều caller retry đồng thời có thể tạo retry storm.
+Retries improve fault tolerance while adding load and latency. Unchecked concurrent retries against a slow dependency trigger retry storms.
 
-Các cơ chế phối hợp:
+Coordinating mechanisms:
 
-- Timeout giới hạn thời gian mỗi request.
-- Deadline giới hạn tổng thời gian.
-- Retry budget giới hạn số lần thử và elapsed time.
-- Exponential backoff và jitter phân tán lần retry.
-- Circuit breaker ngăn gọi dependency đang lỗi.
-- Bulkhead giới hạn concurrency.
-- Backpressure giảm tốc độ producer khi consumer chậm.
+- Timeouts cap each attempt.
+- Deadlines cap total elapsed time.
+- Retry budgets cap retry counts and total time.
+- Exponential backoff with jitter spreads retry waves.
+- Circuit breakers cut traffic to failing dependencies.
+- Bulkheads cap concurrency.
+- Backpressure throttles producers when consumers lag.
 
-Một DSL workflow nên mô tả hoặc kế thừa các giới hạn này từ connector policy. Không nên cho mỗi step tự retry vô hạn.
+Workflow DSLs should inherit or enforce connector-level policies rather than letting individual steps retry infinitely.
 
-## 25. Concurrency limit và fairness
+## 25. Concurrency limits and fairness
 
-Tăng concurrency có thể tăng throughput cho tới khi CPU, database hoặc external service trở thành bottleneck. Sau điểm đó, thêm concurrency có thể làm latency và error rate tăng.
+Higher concurrency lifts throughput up to CPU, database, or external bottlenecks—beyond saturation, extra concurrency spikes latency and error rates.
 
-Có thể giới hạn:
+Bound:
 
-- Concurrent workflow per tenant.
-- Concurrent activity per connector.
+- Concurrent workflows per tenant.
+- Concurrent activities per connector.
 - Query concurrency per user.
 - Build task parallelism.
-- Queue consumer count.
+- Queue consumer counts.
 
-Fairness giúp một tenant hoặc job lớn không chiếm toàn bộ capacity. Scheduling có thể dùng weighted fair queue hoặc quota theo tenant.
+Fairness—via weighted fair queues or per-tenant quotas—prevents large tenants or jobs from starving shared capacity.
 
-Đánh đổi là giới hạn thấp làm giảm throughput tổng; giới hạn cao làm tăng nguy cơ quá tải. Cần đo saturation và queue wait time để chọn.
+Too low a cap leaves throughput on the table; too high a cap invites overload. Measure saturation and queue wait times to tune.
 
-## 26. Observability và profiling
+## 26. Observability and profiling
 
-Không thể lựa chọn trade-off chính xác nếu không biết thời gian và tài nguyên được tiêu ở đâu.
+Sound trade-offs require visibility into where time and resources go.
 
-Các công cụ:
+Essential tools:
 
-- Compiler phase timing.
-- CPU và memory profiler.
-- Allocation profiler.
-- Query explain plan.
-- Runtime trace.
-- Workflow step duration.
+- Compiler phase timers.
+- CPU and memory profilers.
+- Allocation profilers.
+- Query explain plans.
+- Runtime traces.
+- Workflow step durations.
 - GC metrics.
 - I/O metrics.
-- Flame graph.
-- Sampling profiler.
+- Flame graphs.
+- Sampling profilers.
 
-Một compiler có thể đo riêng:
+A compiler breakdown might show:
 
 ~~~text
 parse:             120 ms
@@ -873,53 +859,53 @@ code generation:   150 ms
 total:             900 ms
 ~~~
 
-Nếu optimization chiếm 38% tổng thời gian, đó có thể là nơi đáng nghiên cứu. Nhưng cần xem output có thực sự cần mức tối ưu đó và runtime có cải thiện đủ để bù compile time hay không.
+If optimization takes 38% of compile time, investigate whether outputs actually need that optimization level and whether runtime gains justify the compile cost.
 
 ### 26.1. Instrumentation overhead
 
-Tracing và profiling cũng tiêu tốn tài nguyên. Có thể dùng sampling hoặc bật chi tiết cao trong môi trường benchmark/diagnostic. Không nên ghi toàn bộ payload nhạy cảm để phục vụ profiling.
+Tracing and profiling consume resources too. Sample in production and enable high-detail instrumentation in benchmarks or diagnostics, never logging raw sensitive payloads.
 
-### 26.2. Explain và profile
+### 26.2. Explain vs. profile
 
-Explain cho biết engine dự định thực thi như thế nào; profile cho biết điều gì thực sự xảy ra. Hai dữ liệu bổ sung cho nhau.
+Explain plans reveal what the engine intends to do; profiles reveal what actually happened. Both complement each other.
 
-Estimated cost có thể sai vì statistics cũ hoặc data skew. Cần so sánh estimate với actual rows, duration và I/O.
+Stale statistics or skew invalidate cost estimates—compare estimates against actual row counts, durations, and I/O.
 
-## 27. Benchmark và phương pháp đo
+## 27. Benchmarks and measurement methodology
 
-Benchmark cần trả lời một câu hỏi cụ thể, chẳng hạn:
+Benchmarks should answer specific hypotheses, such as:
 
-- Parser incremental có giảm latency khi sửa file lớn không?
-- Bytecode VM có nhanh hơn interpreter không?
-- Query pushdown giảm bytes đọc bao nhiêu?
-- Cache cải thiện p95 nhưng tăng memory thế nào?
-- JIT warm-up có được bù bởi throughput sau vài phút không?
+- Does incremental parsing cut latency when editing large files?
+- Is the bytecode VM faster than the interpreter?
+- How many read bytes does query pushdown save?
+- How much does caching improve p95 vs. memory cost?
+- Does steady-state throughput repay JIT warm-up after several minutes?
 
-### 27.1. Microbenchmark
+### 27.1. Microbenchmarks
 
-Đo một thao tác nhỏ như parse expression hoặc dispatch instruction. Microbenchmark giúp so sánh implementation nhưng có thể không phản ánh overhead của hệ thống đầy đủ.
+Isolate small operations like expression parsing or opcode dispatch—helpful for comparing implementations while missing whole-system overhead.
 
-### 27.2. Macrobenchmark
+### 27.2. Macrobenchmarks
 
-Đo một use case hoàn chỉnh như compile workspace, chạy query hoặc thực thi workflow. Macrobenchmark thể hiện tương tác giữa các thành phần nhưng khó cô lập nguyên nhân.
+Exercise end-to-end use cases like workspace compilation, queries, or workflows—showing real component interactions while making root-cause isolation harder.
 
 ### 27.3. Warm-up
 
-Với JIT hoặc runtime có cache, cần phân biệt cold run và warm run. Không nên chỉ báo cáo kết quả warm-up nếu người dùng thực tế thường chạy chương trình ngắn.
+For JIT or cached runtimes, measure cold and warm runs separately; never present warmed benchmarks if users routinely execute short-lived scripts.
 
-### 27.4. Repetition và variance
+### 27.4. Repetitions and variance
 
-Chạy nhiều lần, ghi median và percentile, kiểm soát background load và sử dụng cùng môi trường. Báo cáo cả variance thay vì chỉ chọn lần chạy nhanh nhất.
+Run repeated iterations, report medians and percentiles, stabilize background load, and report variance rather than cherry-picking best runs.
 
-### 27.5. Baseline và regression
+### 27.5. Baselines and regressions
 
-Giữ baseline có version và workload rõ ràng. Một thay đổi chỉ nên được coi là cải thiện khi so sánh cùng điều kiện và không làm suy giảm chỉ số quan trọng khác ngoài ngưỡng cho phép.
+Maintain versioned baselines on fixed workloads. Accept optimizations only when measured under matched conditions without breaching budgets on other key metrics.
 
-## 28. Cost model và lựa chọn tối ưu
+## 28. Cost models and optimization choices
 
-Performance không chỉ là tốc độ. Trong môi trường cloud, chi phí CPU, memory, network, storage và số worker có thể quan trọng ngang latency.
+Performance extends beyond speed: in cloud environments, CPU, memory, network, storage, and worker counts drive real cost.
 
-Một cost model đơn giản:
+A simple cost model:
 
 ~~~text
 totalCost =
@@ -930,176 +916,172 @@ totalCost =
   + operationalCost
 ~~~
 
-Ví dụ:
+Examples:
 
-- Cache tăng memory nhưng giảm database query.
-- JIT tăng CPU lúc warm-up nhưng giảm CPU cho request sau.
-- Batch giảm network round trip nhưng tăng payload.
-- Precompute tăng storage và build time nhưng giảm query latency.
-- Parallelism giảm wall-clock nhưng tăng peak resource usage.
+- Caching raises memory spend while cutting database queries.
+- JIT raises warm-up CPU while lowering steady-state request CPU.
+- Batching cuts network round trips while enlarging payloads.
+- Precomputation adds storage and build time while slashing query latency.
+- Parallelism cuts wall-clock time while raising peak resource usage.
 
-Nên đo cost per successful operation, không chỉ cost per attempted request. Retry hoặc query thất bại vẫn có thể tiêu tốn tài nguyên.
+Measure cost per successful operation—failed or retried requests still burn resources.
 
-## 29. Precomputation và runtime flexibility
+## 29. Precomputation vs. runtime flexibility
 
-Precomputation tính trước dữ liệu hoặc plan để giảm latency lúc chạy.
+Precomputation computes data or plans ahead of time to lower runtime latency:
 
-Ví dụ:
+- Compiling query templates at deploy time.
+- Prebuilding indices.
+- Materializing views.
+- Precomputing rule dependencies.
+- Preloading schemas and symbol metadata into caches.
 
-- Compile query template khi deploy.
-- Tạo index trước.
-- Materialize view.
-- Precompute rule dependency.
-- Load schema và symbol metadata vào cache.
+Advantages:
 
-Ưu điểm:
+- Less runtime work.
+- Predictable latency.
+- Earlier pre-deploy error detection.
 
-- Runtime ít việc hơn.
-- Latency ổn định hơn.
-- Có thể phát hiện lỗi trước deploy.
+Trade-offs:
 
-Đánh đổi:
+- Longer builds and deploys.
+- Higher storage footprint.
+- Risk of stale precomputed data.
+- Rebuilds required on config or schema changes.
 
-- Build/deploy lâu hơn.
-- Storage tăng.
-- Dữ liệu có thể stale.
-- Thay đổi config hoặc schema cần rebuild/recompute.
+Dynamic computation offers flexibility at the cost of latency and cache misses. Choose based on change frequency and freshness requirements.
 
-Dynamic computation linh hoạt hơn nhưng có thể làm tăng latency và tạo nhiều cache miss. Cần chọn theo tần suất thay đổi và yêu cầu freshness.
+## 30. Language server and developer tooling performance
 
-## 30. Hiệu năng của language server và developer tooling
+Developer experience is an essential part of DSL performance: editors must respond instantly to typing, file opens, completions, and symbol lookups.
 
-Developer experience cũng là một phần của hiệu năng DSL. Editor cần phản hồi nhanh khi người dùng gõ, mở file, yêu cầu completion hoặc tìm symbol.
-
-Các kỹ thuật:
+Techniques:
 
 - Incremental parsing.
-- Debounce request.
-- Cancel request cũ.
-- Cache symbol và type information.
-- Lazy load workspace index.
-- Partial result cho workspace lớn.
-- Giới hạn diagnostics theo vùng.
-- Dùng background worker cho tác vụ nặng.
+- Request debouncing.
+- Canceling stale requests.
+- Caching symbols and type facts.
+- Lazy loading workspace indices.
+- Partial results for huge workspaces.
+- Scoping diagnostics locally.
+- Offloading heavy work to background workers.
 
-Đánh đổi:
+Trade-offs:
 
-- Cache tăng memory.
-- Debounce giảm tải nhưng tăng thời gian phản hồi.
-- Lazy indexing giảm startup nhưng query đầu tiên chậm.
-- Partial result cải thiện time-to-first-result nhưng kết quả đầy đủ đến sau.
+- Caches inflate memory.
+- Debouncing trades minor delay for lower load.
+- Lazy indexing speeds startup while slowing first queries.
+- Partial results improve time to first result while full results arrive later.
 
-Language server cần ưu tiên thao tác tương tác có latency thấp và tránh để một request workspace nặng chặn completion của document đang mở.
+Language servers must keep interactive latency low and never let massive workspace jobs block completion on open documents.
 
-## 31. Kích thước artifact và startup
+## 31. Artifact size vs. startup
 
-Compiler có thể sinh artifact lớn để tối ưu tốc độ chạy hoặc nhỏ để giảm tải phân phối.
+Compilers trade artifact size against speed: inlining, specialization, and debug metadata grow artifacts, whereas stripping metadata or deduplicating helpers shrinks artifacts at the expense of debuggability or extra calls.
 
-Inlining, specialization và debug metadata có thể tăng kích thước. Strip metadata hoặc giảm code duplication có thể giảm size nhưng làm debug khó hơn hoặc tăng runtime dispatch.
+Artifact size impacts:
 
-Kích thước artifact ảnh hưởng:
-
-- Thời gian download.
-- Cold start.
-- Image size.
-- Storage và cache.
+- Download times.
+- Cold starts.
+- Container image sizes.
+- Storage and cache capacity.
 - Memory mapping.
-- Thời gian load class/module.
+- Class/module load times.
 
-Cần đo cả artifact size và runtime performance. Một artifact nhỏ hơn chưa chắc chạy nhanh hơn; một artifact lớn hơn chưa chắc tạo latency tốt hơn nếu code không nằm trên hot path.
+Measure both artifact size and runtime speed; smaller is not automatically faster, and bloated code outside hot paths adds size without benefit.
 
-## 32. Compatibility và optimization correctness
+## 32. Compatibility and optimization correctness
 
-Tối ưu phải bảo toàn semantics của DSL. Một optimizer nhanh nhưng thay đổi kết quả là sai.
+Optimizations must preserve DSL semantics; faster yet wrong output is a bug.
 
-Các rủi ro:
+Common hazards:
 
-- Đổi thứ tự phép toán gây khác rounding.
-- Pushdown predicate có null semantics khác.
-- Loại bỏ expression có side effect.
-- Inlining làm thay đổi exception behavior.
-- Constant folding khác overflow semantics.
-- Parallel aggregation làm thay đổi thứ tự cộng floating point.
+- Reordering arithmetic altering floating-point rounding.
+- Pushing predicates with mismatched null semantics.
+- Stripping side-effecting expressions.
+- Inlining changing exception behavior.
+- Constant folding diverging from overflow semantics.
+- Parallel aggregations altering floating-point summation order.
 
 ### 32.1. Floating-point
 
-Phép cộng số thực không luôn associative do rounding:
+Floating-point addition is not associative due to rounding:
 
 \[
 (a+b)+c \ne a+(b+c)
 \]
 
-Optimizer đổi thứ tự aggregation có thể tạo sai khác nhỏ. Với dữ liệu tài chính, nên dùng decimal/fixed-point type có semantics rõ thay vì dựa vào floating-point khi không phù hợp.
+Reordering aggregations shifts results slightly. For financial calculations, use well-defined decimal/fixed-point types rather than floating-point.
 
 ### 32.2. Side effects
 
-Nếu function có side effect, optimizer không thể tự do loại bỏ hoặc thực hiện lại nó. DSL nên đánh dấu effect hoặc giới hạn query expression ở pure function.
+Never freely drop or replay side-effecting functions. Annotate effects explicitly or restrict query expressions to pure functions.
 
 ### 32.3. Differential testing
 
-Có thể chạy cùng input qua interpreter và compiled backend rồi so sánh kết quả. Đây là cách phát hiện sai khác giữa các execution mode.
+Execute identical inputs on both reference interpreters and compiled backends to expose semantic mismatches across execution modes.
 
-## 33. Những lỗi tối ưu thường gặp
+## 33. Common optimization pitfalls
 
-### Tối ưu trước khi đo
+### Optimizing before measuring
 
-Code phức tạp hơn nhưng bottleneck thật nằm ở network hoặc database. Bắt đầu từ profiling và workload đại diện.
+Adds code complexity while real bottlenecks sit in networks or databases. Profile representative workloads first.
 
-### Chỉ đo average latency
+### Looking only at average latency
 
-Tail latency và timeout bị bỏ qua. Theo dõi p95/p99 và error rate.
+Hides tail latency spikes and timeouts. Track p95/p99 and error rates.
 
-### Tối ưu compile time nhưng làm runtime chậm
+### Optimizing compile time at the expense of runtime
 
-Bỏ optimization có thể phù hợp cho development nhưng không phải production. Tách profile theo môi trường và mục đích.
+Skipping optimizations suits development builds, rarely production. Configure distinct profiles by environment.
 
-### Tăng concurrency vô hạn
+### Increasing concurrency indefinitely
 
-Throughput có thể tăng lúc đầu nhưng cuối cùng gây saturation và queueing. Đặt giới hạn và đo điểm bão hòa.
+Improves throughput initially before causing saturation and queueing. Cap concurrency and locate saturation thresholds.
 
-### Cache không có invalidation
+### Caching without invalidation
 
-Kết quả cũ làm sai semantics hoặc policy. Thiết kế cache key và version rõ ràng.
+Stale results break semantics and policies. Design explicit keys and versioning.
 
-### Materialize quá nhiều
+### Over-materializing
 
-Intermediate data chiếm memory/storage. Chỉ materialize khi có lợi ích đo được.
+Intermediate collections bloat memory and storage. Materialize only when measurements confirm net gains.
 
-### Dùng JIT cho workload ngắn
+### Using JIT for short-lived workloads
 
-Warm-up có thể lớn hơn thời gian tiết kiệm được. Đánh giá cold-start và lifetime thực tế.
+Warm-up costs exceed runtime savings. Evaluate cold-start costs and actual execution lifetimes.
 
-### Parallel hóa phần không phù hợp
+### Parallelizing unsuitable tasks
 
-Synchronization và data transfer vượt lợi ích. Xem Amdahl's Law, contention và data locality.
+Synchronization and transfer overhead exceed benefits. Check Amdahl's Law, contention, and data locality.
 
-### Bỏ qua security overhead
+### Bypassing security overhead
 
-Tắt authorization hoặc audit để tăng tốc tạo rủi ro nghiêm trọng. Tối ưu implementation và batching thay vì bỏ kiểm soát.
+Disabling authorization or audits creates severe vulnerabilities. Optimize implementations and batching instead of dropping controls.
 
-### Không kiểm tra semantics sau optimization
+### Skipping post-optimization semantic checks
 
-Query hoặc compiler nhanh hơn nhưng trả kết quả khác. Dùng conformance và differential tests.
+Faster queries or compilers returning wrong answers fail users. Run conformance and differential tests.
 
-## 34. Quy trình lựa chọn trade-off hiệu năng
+## 34. Workflow for making performance trade-offs
 
-Một quy trình có thể áp dụng:
+Follow a structured process:
 
-1. **Xác định workload.** Chọn source, query, workflow và kích thước dữ liệu đại diện.
-2. **Đặt mục tiêu.** Latency, throughput, startup, memory, build time hay cost.
-3. **Đo baseline.** Dùng profiler, trace và benchmark có thể lặp lại.
-4. **Tìm bottleneck.** Parse, type check, optimizer, runtime, I/O, queue hay network?
-5. **Liệt kê lựa chọn.** Compile-time/runtime, eager/lazy, cache/no-cache, sequential/parallel.
-6. **Đánh giá tác động phụ.** Memory, code size, complexity, correctness và security.
-7. **Thử thay đổi nhỏ.** Giữ một biến chính để so sánh.
-8. **Kiểm tra semantics.** Regression, differential và conformance tests.
-9. **Đo lại trên workload đầy đủ.** Bao gồm cold/warm, tải bình thường và peak.
-10. **Ghi quyết định.** Lý do, số đo, phạm vi áp dụng và giới hạn.
-11. **Theo dõi production.** Quan sát regression và điều chỉnh khi workload thay đổi.
+1. **Define the workload.** Pick representative sources, queries, workflows, and data sizes.
+2. **Set objectives.** Latency, throughput, startup, memory, build time, or cost.
+3. **Measure baselines.** Use repeatable profilers, traces, and benchmarks.
+4. **Locate bottlenecks.** Parsing, type checking, optimization, runtime, I/O, queues, or network.
+5. **Enumerate options.** Compile-time vs. runtime, eager vs. lazy, cache vs. recompute, sequential vs. parallel.
+6. **Assess side effects.** Memory, code size, complexity, correctness, and security.
+7. **Test a small change.** Isolate one primary variable for comparison.
+8. **Verify semantics.** Regression, differential, and conformance tests.
+9. **Re-measure full workloads.** Cover cold/warm runs, normal load, and peak load.
+10. **Record the decision.** Rationale, numbers, applicability, and boundaries.
+11. **Monitor production.** Watch regressions and adapt as workloads evolve.
 
-### 34.1. Performance budget
+### 34.1. Performance budgets
 
-Có thể phân bổ budget cho từng giai đoạn:
+Allocate budgets per stage:
 
 ~~~text
 request budget: 500 ms
@@ -1111,25 +1093,25 @@ request budget: 500 ms
   reserve: 40 ms
 ~~~
 
-Đây là ví dụ minh họa. Budget giúp xác định giai đoạn nào được phép tiêu thời gian và nơi cần tối ưu. Nếu backend đã chiếm 90% latency, tối ưu parser có thể không tạo khác biệt đáng kể cho người dùng.
+This illustrative budget clarifies where time may be spent and where optimization pays off—if backend execution takes 90% of latency, shaving parse time changes little for users.
 
-### 34.2. Decision record
+### 34.2. Decision records
 
-Một quyết định trade-off nên ghi:
+Document each trade-off decision with:
 
-- Vấn đề và workload.
-- Các lựa chọn đã cân nhắc.
-- Chỉ số trước và sau.
-- Ảnh hưởng tới memory/cost/complexity.
-- Rủi ro correctness.
-- Điều kiện áp dụng.
-- Thời điểm xem xét lại.
+- Problem and workload.
+- Options considered.
+- Before/after metrics.
+- Memory/cost/complexity impacts.
+- Correctness risks.
+- Applicability conditions.
+- Review triggers.
 
-Điều này giúp nhóm hiểu vì sao một tối ưu tồn tại và tránh lặp lại tranh luận khi người phụ trách thay đổi.
+Documentation preserves context so future maintainers avoid re-litigating settled decisions.
 
-## 35. Ví dụ end-to-end: tối ưu query DSL
+## 35. End-to-end example: optimizing a query DSL
 
-Giả sử query sau chạy chậm trên tập Orders lớn:
+Suppose this query runs slowly over a large `Orders` dataset:
 
 ~~~text
 let orders =
@@ -1147,17 +1129,17 @@ approved
     limit 100
 ~~~
 
-Một execution plan chưa tối ưu có thể:
+An unoptimized plan might:
 
-1. Đọc mọi field của Orders.
-2. Tạo collection trung gian orders.
-3. Lọc status.
-4. Tạo collection approved.
-5. Lọc region.
-6. Sort toàn bộ kết quả.
-7. Chỉ giữ 100 dòng.
+1. Read every column of `Orders`.
+2. Materialize an intermediate `orders` collection.
+3. Filter `status`.
+4. Materialize an intermediate `approved` collection.
+5. Filter `region`.
+6. Sort all matching rows.
+7. Keep only 100 rows.
 
-Một optimizer có thể hợp nhất filter, projection pushdown và limit-aware top-N:
+An optimizer fuses filters, applies projection pushdown, and executes a limit-aware top-N:
 
 ~~~text
 scan Orders
@@ -1170,28 +1152,28 @@ scan Orders
     100 by total descending
 ~~~
 
-Các trade-off:
+Trade-offs:
 
-- Query fusion giảm intermediate allocation nhưng plan phức tạp hơn.
-- Projection pushdown giảm I/O nhưng cần giữ field nội bộ cho policy hoặc join.
-- Top-N giảm memory so với sort toàn bộ nếu backend hỗ trợ.
-- Cache plan giúp query lặp nhanh hơn nhưng phải invalidated khi schema hoặc policy version đổi.
+- Query fusion cuts intermediate allocations while complicating the planner.
+- Projection pushdown reduces I/O while still needing internal columns for security policies or joins.
+- Top-N cuts memory vs. full sorting where backends support it.
+- Plan caching speeds repeated queries while requiring invalidation when schemas or policy versions change.
 
-Nhóm đo:
+Measured comparison:
 
-| Chỉ số | Plan cũ | Plan tối ưu |
+| Metric | Old Plan | Optimized Plan |
 |---|---:|---:|
-| Rows đọc | 2.000.000 | 180.000 |
-| Bytes đọc | 900 MB | 24 MB |
+| Rows read | 2,000,000 | 180,000 |
+| Bytes read | 900 MB | 24 MB |
 | Intermediate allocation | 420 MB | 18 MB |
 | Latency p95 | 2.8 s | 410 ms |
 
-Các số liệu chỉ minh họa cách so sánh. Trong thực tế, cần đo trên cùng snapshot dữ liệu, cùng backend và cùng tải. Sau tối ưu, phải xác nhận kết quả giống nhau, bao gồm null semantics, ordering và security filter.
+These illustrative metrics demonstrate comparison framing. In practice, test against identical data snapshots, backends, and loads, then confirm identical outputs including null semantics, ordering, and security filtering.
 
-## 36. Kết luận
+## 36. Conclusion
 
-Đánh đổi hiệu năng trong DSL là lựa chọn giữa tốc độ, latency, throughput, memory, startup, build time, chi phí, tính linh hoạt và độ phức tạp. Không có một kỹ thuật luôn tốt hơn: interpreter đơn giản nhưng có thể chậm hơn bytecode; JIT tăng throughput nhưng có warm-up; lazy evaluation giảm tính toán thừa nhưng làm thời điểm thực thi khó dự đoán; cache tăng tốc nhưng cần invalidation; parallelism tăng throughput nhưng có thể tạo contention.
+Performance trade-offs in DSLs balance speed, latency, throughput, memory, startup, build time, cost, flexibility, and complexity. No technique wins universally: interpreters are simple yet slower than bytecode; JIT boosts throughput while adding warm-up; lazy evaluation cuts wasted work while obscuring execution timing; caches speed reads while demanding invalidation; parallelism lifts throughput while risking contention.
 
-Một quyết định đúng bắt đầu từ workload và mục tiêu đo được. Compiler/runtime cần phân chia hợp lý công việc compile time và runtime; query engine cần tối ưu plan nhưng bảo toàn semantics; workflow cần giới hạn concurrency, retry và tài nguyên; developer tooling cần phản hồi nhanh mà vẫn kiểm soát memory.
+Sound decisions start from real workloads and measurable objectives. Compilers and runtimes must partition work thoughtfully between compile time and runtime; query engines must optimize plans while preserving semantics; workflows must bound concurrency, retries, and resources; developer tooling must stay responsive without unbounded memory.
 
-Hãy đo cả cold và warm behavior, p95/p99, memory, I/O và cost; dùng profiling để tìm bottleneck; kiểm tra correctness bằng regression và differential tests; rồi ghi lại lý do và giới hạn của lựa chọn. Tối ưu hiệu năng chỉ có giá trị khi kết quả vẫn đúng, an toàn và dễ vận hành trong workload thực tế.
+Measure cold and warm behavior, p95/p99 tails, memory, I/O, and cost; profile to pinpoint bottlenecks; verify correctness via regression and differential tests; and record trade-off rationale and boundaries. Optimization delivers value only when results remain correct, secure, and maintainable under production workloads.

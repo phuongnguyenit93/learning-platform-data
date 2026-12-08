@@ -1,528 +1,528 @@
-# Kiểm thử dựa trên yêu cầu và tiêu chí chấp nhận
+# Requirements-Based and Acceptance-Criteria-Based Testing
 
-Trong module `VALIDATION_TESTING_STRATEGY`, kiểm thử dựa trên yêu cầu và tiêu chí chấp nhận là cách xây dựng hoạt động kiểm thử từ điều sản phẩm cần đáp ứng. Thay vì chọn trường hợp kiểm thử theo thói quen hoặc chỉ dựa vào cấu trúc mã nguồn, nhóm bắt đầu từ nhu cầu, quy tắc và kết quả được mong đợi, sau đó chuyển chúng thành điều kiện, dữ liệu, thao tác và bằng chứng có thể xác minh.
+In the `VALIDATION_TESTING_STRATEGY` module, requirements-based and acceptance-criteria-based testing is the practice of building testing activities from what the product must satisfy. Rather than selecting test cases out of habit or relying solely on source code structure, the team starts from needs, rules, and expected outcomes, then translates them into verifiable conditions, data, actions, and evidence.
 
-**Kiểm thử dựa trên yêu cầu (requirements-based testing)** xác nhận các yêu cầu đã được triển khai đúng và đầy đủ. **Kiểm thử dựa trên tiêu chí chấp nhận (acceptance-criteria-based testing)** tập trung vào những điều kiện cụ thể phải thỏa mãn để một yêu cầu, tính năng hoặc câu chuyện người dùng được chấp nhận. Hai cách tiếp cận bổ trợ cho nhau: yêu cầu xác định phạm vi và ý định; tiêu chí chấp nhận làm rõ thế nào là kết quả đạt được trong các tình huống cụ thể.
+**Requirements-based testing** verifies that requirements have been implemented accurately and completely. **Acceptance-criteria-based testing** focuses on the specific conditions that must be satisfied for a requirement, feature, or user story to be accepted. The two approaches complement each other: requirements define scope and intent; acceptance criteria clarify what passing looks like in concrete situations.
 
-Một chiến lược tốt cần bảo đảm mỗi yêu cầu quan trọng có thể truy vết đến kiểm thử và bằng chứng; mỗi tiêu chí chấp nhận được diễn giải nhất quán; các trường hợp thành công, từ chối, biên và ngoại lệ được xem xét theo rủi ro. Bài học này trình bày cách đọc và làm rõ yêu cầu, chuyển yêu cầu thành điều kiện kiểm thử, xây dựng tiêu chí chấp nhận có thể xác minh, tổ chức truy vết và xử lý thay đổi.
+A sound strategy ensures every critical requirement is traceable to tests and evidence; every acceptance criterion is interpreted consistently; and success, rejection, boundary, and exception cases are examined according to risk. This lesson explains how to read and clarify requirements, translate requirements into test conditions, write verifiable acceptance criteria, establish traceability, and manage changes.
 
-## 1. Hiểu yêu cầu và tiêu chí chấp nhận
+## 1. Understanding Requirements and Acceptance Criteria
 
-### 1.1. Yêu cầu là gì?
+### 1.1. What Is a Requirement?
 
-Yêu cầu (requirement) mô tả một nhu cầu, khả năng, quy tắc hoặc thuộc tính mà sản phẩm hay hệ thống cần đáp ứng. Yêu cầu có thể đến từ người dùng, chủ sở hữu sản phẩm, quy trình kinh doanh, hợp đồng, quy định, kiến trúc hoặc các hệ thống tích hợp.
+A requirement describes a need, capability, rule, or attribute that a product or system must satisfy. Requirements can originate from users, product owners, business processes, contracts, regulations, architecture, or integrated systems.
 
-Một yêu cầu có thể mô tả:
+A requirement may describe:
 
-- **Chức năng:** hệ thống cần thực hiện hành động hoặc cung cấp khả năng nào.
-- **Quy tắc nghiệp vụ:** điều kiện nào quyết định kết quả, quyền hạn hoặc trạng thái.
-- **Dữ liệu:** dữ liệu nào cần được thu thập, xử lý, lưu trữ hoặc trao đổi.
-- **Giao diện và tích hợp:** cách người dùng hoặc hệ thống khác tương tác.
-- **Thuộc tính chất lượng:** mức hiệu năng, bảo mật, độ tin cậy, khả năng sử dụng, tương thích hoặc khả năng phục hồi cần đạt.
-- **Ràng buộc:** điều kiện kỹ thuật, vận hành, pháp lý hoặc chính sách mà giải pháp phải tuân theo.
+- **Functionality:** what actions the system must perform or capabilities it must provide.
+- **Business rules:** what conditions determine outcomes, permissions, or states.
+- **Data:** what data must be collected, processed, stored, or exchanged.
+- **Interfaces and integration:** how users or other systems interact.
+- **Quality attributes:** the level of performance, security, reliability, usability, compatibility, or recoverability to achieve.
+- **Constraints:** technical, operational, legal, or policy conditions the solution must obey.
 
-Yêu cầu có thể được ghi dưới dạng tài liệu đặc tả, câu chuyện người dùng (user story), trường hợp sử dụng, quy tắc nghiệp vụ, hợp đồng API, tiêu chuẩn chất lượng hoặc tiêu chí trong hợp đồng. Dù ở định dạng nào, yêu cầu cần có ý nghĩa rõ ràng với người triển khai và người xác nhận.
+Requirements may be documented as specifications, user stories, use cases, business rules, API contracts, quality standards, or contractual clauses. Regardless of format, a requirement must carry a clear meaning for both implementers and validators.
 
-### 1.2. Tiêu chí chấp nhận là gì?
+### 1.2. What Are Acceptance Criteria?
 
-Tiêu chí chấp nhận (acceptance criteria) là tập hợp điều kiện có thể quan sát hoặc xác minh, dùng để quyết định một yêu cầu hoặc phần việc đã đáp ứng kỳ vọng hay chưa. Tiêu chí giúp nhóm thống nhất kết quả cần đạt và cung cấp căn cứ để kiểm thử.
+Acceptance criteria are a set of observable or verifiable conditions used to decide whether a requirement or work item meets expectations. Criteria help the team align on desired outcomes and provide a basis for testing.
 
-Ví dụ, yêu cầu “người dùng có thể đặt lại mật khẩu” chưa đủ chi tiết để xác nhận. Các tiêu chí chấp nhận có thể nêu:
+For example, the requirement "users can reset their password" is not detailed enough to verify. Acceptance criteria might state:
 
-- Người dùng đã đăng ký có thể yêu cầu liên kết đặt lại mật khẩu.
-- Liên kết có thời hạn sử dụng được xác định.
-- Liên kết hết hạn hoặc đã sử dụng không thể đặt lại mật khẩu lần nữa.
-- Mật khẩu mới phải đáp ứng chính sách hiện hành.
-- Sau khi đặt lại thành công, người dùng có thể đăng nhập bằng mật khẩu mới.
-- Hệ thống không tiết lộ liệu một địa chỉ email có tồn tại hay không qua thông báo công khai, nếu chính sách bảo mật yêu cầu.
+- Registered users can request a password reset link.
+- The link has a defined validity period.
+- Expired or already used links cannot reset the password again.
+- The new password must satisfy the current password policy.
+- After a successful reset, the user can log in with the new password.
+- The system does not disclose whether an email address exists via public messages, if required by security policy.
 
-Tiêu chí chấp nhận thường cụ thể hơn mô tả yêu cầu, nhưng không nhất thiết thay thế toàn bộ đặc tả. Một tính năng lớn có thể có nhiều yêu cầu, mỗi yêu cầu có một nhóm tiêu chí. Một tiêu chí cũng có thể cần nhiều trường hợp kiểm thử để bao phủ các nhánh và dữ liệu khác nhau.
+Acceptance criteria are typically more specific than requirement descriptions, though they do not necessarily replace full specifications. A large feature may have multiple requirements, each with a group of criteria. A single criterion may also require multiple test cases to cover different branches and data.
 
-### 1.3. Phân biệt yêu cầu, tiêu chí chấp nhận và trường hợp kiểm thử
+### 1.3. Distinguishing Requirements, Acceptance Criteria, and Test Cases
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Element | Answers the Question | Example |
 |---|---|---|
-| Yêu cầu | Sản phẩm cần đáp ứng nhu cầu hoặc quy tắc nào? | Người dùng có thể đặt lại mật khẩu |
-| Tiêu chí chấp nhận | Điều kiện nào phải đúng để yêu cầu được chấp nhận? | Liên kết hết hạn không thể sử dụng |
-| Trường hợp kiểm thử | Cần thiết lập gì, thực hiện gì và quan sát gì để xác minh tiêu chí? | Tạo liên kết, chờ quá thời hạn, mở liên kết và xác nhận hệ thống từ chối |
-| Bằng chứng | Dựa vào dữ liệu hoặc quan sát nào để kết luận? | Phản hồi từ hệ thống, trạng thái token, log kiểm toán phù hợp và thông báo trên giao diện |
+| Requirement | Which need or rule must the product satisfy? | Users can reset their password |
+| Acceptance criterion | What condition must hold for the requirement to be accepted? | An expired link cannot be used |
+| Test case | What must be set up, executed, and observed to verify the criterion? | Generate a link, wait past expiration, open the link, and confirm the system rejects it |
+| Evidence | Based on what data or observation is the conclusion drawn? | System response, token state, appropriate audit log, and UI message |
 
-Không nên xem một câu mô tả yêu cầu là trường hợp kiểm thử hoàn chỉnh. Trường hợp kiểm thử cần có điều kiện ban đầu, hành động, dữ liệu và kết quả mong đợi. Tương tự, một tiêu chí như “hệ thống phải nhanh” chưa thể kiểm thử cho đến khi có ngưỡng, điều kiện đo và cách đánh giá.
+A single requirement statement should not be treated as a complete test case. A test case needs preconditions, actions, data, and expected results. Similarly, a criterion like "the system must be fast" cannot be tested until thresholds, measurement conditions, and evaluation methods are specified.
 
-### 1.4. Yêu cầu chức năng và phi chức năng
+### 1.4. Functional and Non-Functional Requirements
 
-Yêu cầu chức năng mô tả hệ thống làm gì. Yêu cầu phi chức năng mô tả hệ thống cần vận hành tốt đến mức nào hoặc phải tuân theo thuộc tính chất lượng nào.
+Functional requirements describe what the system does. Non-functional requirements describe how well the system must operate or which quality attributes it must adhere to.
 
-| Loại | Ví dụ yêu cầu | Hướng kiểm thử |
+| Type | Requirement Example | Testing Direction |
 |---|---|---|
-| Chức năng | Người dùng có thể tìm đơn hàng theo mã đơn | Tìm với mã hợp lệ, không tồn tại, sai định dạng và dữ liệu biên |
-| Quy tắc nghiệp vụ | Chỉ chủ đơn hoặc vai trò được cấp quyền mới xem được chi tiết | Kiểm tra quyền đúng, sai và truy cập trực tiếp qua API |
-| Hiệu năng | 95% yêu cầu tìm kiếm hoàn tất trong ngưỡng thời gian đã thỏa thuận ở tải xác định | Đo phân vị thời gian phản hồi trong điều kiện tải được mô tả |
-| Bảo mật | Dữ liệu nhạy cảm chỉ được truy cập bởi vai trò phù hợp | Kiểm tra xác thực, phân quyền và khả năng truy cập trái phép |
-| Độ tin cậy | Giao dịch được xử lý nhất quán khi một dịch vụ phụ thuộc tạm thời không sẵn sàng | Mô phỏng lỗi, thử lại và xác minh trạng thái sau phục hồi |
-| Tương thích | Chức năng hoạt động trên các trình duyệt hoặc thiết bị được hỗ trợ | Chạy bộ kiểm thử trên ma trận nền tảng đã thống nhất |
+| Functional | Users can search for orders by order ID | Search with valid ID, non-existent ID, invalid format, and boundary data |
+| Business rule | Only the order owner or an authorized role can view details | Test valid permissions, invalid permissions, and direct API access |
+| Performance | 95% of search requests complete within the agreed time threshold under defined load | Measure response time percentiles under described load conditions |
+| Security | Sensitive data is accessible only by appropriate roles | Test authentication, authorization, and unauthorized access attempts |
+| Reliability | Transactions are processed consistently when a dependent service is temporarily unavailable | Simulate faults, retries, and verify post-recovery state |
+| Compatibility | Functionality works on supported browsers or devices | Run the test suite across the agreed platform matrix |
 
-Yêu cầu phi chức năng cũng cần tiêu chí chấp nhận đo được. Chẳng hạn, “hệ thống chịu tải tốt” cần được làm rõ bằng tải đồng thời, thời gian chạy, phân vị phản hồi, tỷ lệ lỗi và điều kiện môi trường. Nếu không có các thông tin đó, kết quả đo khó dùng để đưa ra quyết định.
+Non-functional requirements also need measurable acceptance criteria. For instance, "the system handles load well" must be clarified with concurrent load, run duration, response percentiles, error rate, and environmental conditions. Without such details, measurement results are difficult to use for decision-making.
 
-## 2. Đọc và đánh giá chất lượng yêu cầu trước khi kiểm thử
+## 2. Reading and Assessing Requirement Quality Before Testing
 
-Kiểm thử hiệu quả bắt đầu từ yêu cầu đủ rõ. Yêu cầu mơ hồ hoặc mâu thuẫn khiến người viết kiểm thử phải tự suy diễn, dẫn đến kết quả mong đợi không thống nhất.
+Effective testing begins with sufficiently clear requirements. Ambiguous or contradictory requirements force test authors to guess, leading to inconsistent expected results.
 
-### 2.1. Đặc điểm của yêu cầu có thể kiểm thử
+### 2.1. Characteristics of a Testable Requirement
 
-Một yêu cầu tốt thường có các đặc điểm:
+A good requirement typically exhibits these characteristics:
 
-- **Rõ ràng:** chỉ có một cách hiểu hợp lý trong bối cảnh đã nêu.
-- **Đầy đủ:** nêu đủ điều kiện, quy tắc và ngoại lệ quan trọng.
-- **Nhất quán:** không mâu thuẫn với yêu cầu hoặc chính sách khác.
-- **Có thể xác minh:** có thể thu thập bằng chứng để kết luận đạt hoặc không đạt.
-- **Có thể truy vết:** có mã hoặc tham chiếu giúp liên kết với nguồn và kiểm thử.
-- **Có phạm vi:** chỉ rõ đối tượng, vai trò, điều kiện và ranh giới áp dụng.
-- **Khả thi:** có thể thực hiện trong giới hạn kỹ thuật, dữ liệu, nguồn lực và quy định.
-- **Có ưu tiên:** mức quan trọng hoặc thứ tự xử lý được hiểu rõ.
+- **Unambiguous:** has only one reasonable interpretation in the stated context.
+- **Complete:** specifies necessary conditions, rules, and key exceptions.
+- **Consistent:** does not conflict with other requirements or policies.
+- **Verifiable:** allows collecting evidence to conclude pass or fail.
+- **Traceable:** has an identifier or reference linking it to sources and tests.
+- **Scoped:** explicitly states actors, roles, conditions, and applicability boundaries.
+- **Feasible:** achievable within technical, data, resource, and regulatory limits.
+- **Prioritized:** importance or processing order is clearly understood.
 
-Không phải mọi yêu cầu đều cần cùng mức chi tiết. Tuy nhiên, những yêu cầu có rủi ro cao hoặc ảnh hưởng đến nhiều hệ thống cần được làm rõ trước khi thiết kế kiểm thử.
+Not every requirement needs the same level of detail. However, high-risk requirements or those affecting multiple systems must be clarified before test design.
 
-### 2.2. Nhận diện từ ngữ mơ hồ
+### 2.2. Identifying Ambiguous Wording
 
-Các từ như “nhanh”, “dễ dùng”, “hợp lý”, “an toàn”, “thường xuyên”, “đầy đủ” hoặc “tối ưu” thường chưa đủ để tạo kết quả mong đợi cụ thể.
+Words such as "fast," "easy to use," "reasonable," "secure," "frequently," "complete," or "optimal" are usually insufficient to establish concrete expected results.
 
-Ví dụ:
+Examples:
 
-| Câu yêu cầu chưa rõ | Câu hỏi cần làm rõ |
+| Unclear Requirement | Questions to Clarify |
 |---|---|
-| Trang phải tải nhanh | Đo thời gian nào, ở phân vị nào, với dữ liệu và tải ra sao? |
-| Người dùng chỉ được xem dữ liệu phù hợp | Vai trò nào được xem đối tượng nào? Có ngoại lệ hoặc quyền quản trị không? |
-| Hệ thống phải xử lý giao dịch an toàn | Cần bảo đảm tính toàn vẹn, chống trùng, mã hóa hay khả năng phục hồi nào? |
-| Tìm kiếm phải trả kết quả chính xác | Quy tắc xếp hạng, điều kiện lọc và mức độ khớp được định nghĩa ra sao? |
-| Thông báo được gửi kịp thời | Trong bao lâu, qua kênh nào và xử lý thế nào khi nhà cung cấp không sẵn sàng? |
+| The page must load quickly | Which timing metric is measured, at what percentile, with what data and load? |
+| Users may only view appropriate data | Which role may view which objects? Are there exceptions or admin privileges? |
+| The system must process transactions securely | Which aspects of integrity, deduplication, encryption, or recoverability are required? |
+| Search must return accurate results | How are ranking rules, filter conditions, and match relevance defined? |
+| Notifications are sent promptly | Within how long, through which channels, and how are provider outages handled? |
 
-Hãy chuyển từ ngữ định tính thành điều kiện quan sát được, ngưỡng đo hoặc quy tắc đã được người có thẩm quyền xác nhận. Không tự đặt ngưỡng chỉ để có thể viết kiểm thử.
+Translate qualitative terms into observable conditions, measurable thresholds, or rules confirmed by an authorized stakeholder. Do not invent thresholds just to write a test.
 
-### 2.3. Kiểm tra tính đầy đủ và nhất quán
+### 2.3. Checking Completeness and Consistency
 
-Với mỗi yêu cầu, xem xét các câu hỏi:
+For each requirement, consider these questions:
 
-- Ai là người dùng hoặc hệ thống khởi tạo?
-- Điều kiện trước khi thực hiện là gì?
-- Đầu vào nào hợp lệ và đầu vào nào bị từ chối?
-- Kết quả thành công được biểu diễn ở đâu?
-- Có trạng thái trung gian hay chuyển trạng thái nào?
-- Nếu thất bại, hệ thống phải phản hồi và phục hồi thế nào?
-- Quy tắc về quyền hạn, dữ liệu và bảo mật là gì?
-- Có giới hạn về thời gian, khối lượng hoặc tần suất không?
-- Yêu cầu có xung đột với quy tắc hiện có hay yêu cầu khác không?
+- Who is the initiating user or system?
+- What are the preconditions before execution?
+- Which inputs are valid and which are rejected?
+- Where is the successful outcome represented?
+- Are there intermediate states or state transitions?
+- If it fails, how must the system respond and recover?
+- What are the authorization, data, and security rules?
+- Are there time, volume, or frequency limits?
+- Does the requirement conflict with existing rules or other requirements?
 
-Ví dụ, một yêu cầu “hủy đơn hàng” cần làm rõ đơn được hủy ở trạng thái nào, có cần hoàn tiền không, tồn kho được giải phóng khi nào, thông báo nào được gửi và nhân viên có quyền hủy thay khách hay không. Nếu chỉ kiểm tra nút Hủy xuất hiện và trạng thái đổi thành “Đã hủy”, nhóm có thể bỏ sót các tác động nghiệp vụ phía sau.
+For example, a "cancel order" requirement needs clarification on which states allow cancellation, whether a refund is needed, when inventory is released, which notifications are sent, and whether staff can cancel on a customer's behalf. Checking only that the Cancel button appears and the status changes to "Cancelled" can miss downstream business impacts.
 
-### 2.4. Xử lý yêu cầu thiếu hoặc mâu thuẫn
+### 2.4. Handling Missing or Conflicting Requirements
 
-Khi phát hiện điểm chưa rõ:
+When an unclear point is discovered:
 
-1. Ghi lại nguyên văn yêu cầu và vị trí nguồn.
-2. Mô tả cách hiểu hiện tại và vì sao có nhiều cách diễn giải.
-3. Đưa ra câu hỏi cụ thể kèm ví dụ tình huống.
-4. Xác định người có thẩm quyền trả lời, chẳng hạn Product Owner, chuyên gia nghiệp vụ, chủ sở hữu dữ liệu hoặc kiến trúc sư.
-5. Ghi lại quyết định, thời điểm, phạm vi và các yêu cầu bị ảnh hưởng.
-6. Cập nhật tiêu chí chấp nhận và trường hợp kiểm thử liên quan.
+1. Record the verbatim requirement and source location.
+2. Describe the current understanding and why multiple interpretations exist.
+3. Ask concrete questions accompanied by scenario examples.
+4. Identify the authorized person to answer, such as Product Owner, business domain expert, data owner, or architect.
+5. Record the decision, timestamp, scope, and affected requirements.
+6. Update related acceptance criteria and test cases.
 
-Nếu chưa có câu trả lời, đánh dấu giả định hoặc câu hỏi còn mở. Với yêu cầu quan trọng, không nên tự tạo kết quả mong đợi từ phỏng đoán. Nhóm có thể tiếp tục chuẩn bị những phần độc lập, nhưng cần nêu rõ điểm nào đang chặn việc kết luận.
+If no answer is available yet, mark an assumption or open question. For critical requirements, do not fabricate expected results from guesswork. The team can continue preparing independent parts, but must state clearly what is blocking a conclusion.
 
-## 3. Chuyển yêu cầu thành điều kiện kiểm thử
+## 3. Translating Requirements into Test Conditions
 
-Sau khi hiểu yêu cầu, người kiểm thử phân rã nó thành các quy tắc và điều kiện có thể kiểm tra. Mục tiêu là bao phủ những cách hệ thống có thể nhận đầu vào, xử lý và tạo ra kết quả.
+Once requirements are understood, the tester breaks them down into testable rules and conditions. The goal is to cover how the system can receive inputs, process them, and produce outputs.
 
-### 3.1. Phân rã yêu cầu thành quy tắc
+### 3.1. Breaking Requirements Down into Rules
 
-Một yêu cầu lớn thường chứa nhiều quy tắc nhỏ. Ví dụ, “người dùng có thể tạo lịch hẹn” có thể bao gồm:
+A large requirement often contains multiple smaller rules. For example, "users can create an appointment" may include:
 
-- Người dùng đã đăng nhập và có quyền tạo lịch.
-- Thời điểm đặt phải nằm trong khoảng cho phép.
-- Khung giờ phải còn chỗ.
-- Không được đặt trùng với lịch đã xác nhận của cùng người dùng nếu chính sách cấm.
-- Hệ thống phải lưu múi giờ hoặc quy tắc thời gian thống nhất.
-- Người dùng nhận được xác nhận sau khi đặt thành công.
-- Khi hai người cùng đặt chỗ cuối cùng, chỉ số lượng hợp lệ được xác nhận.
+- The user is logged in and has permission to create appointments.
+- The booking time must fall within the allowed window.
+- The time slot must have remaining availability.
+- Duplicate bookings overlapping an already confirmed appointment for the same user are disallowed if policy forbids it.
+- The system must store time zones or apply time rules consistently.
+- The user receives a confirmation after successful booking.
+- When two users book the last remaining slot simultaneously, only the valid capacity is confirmed.
 
-Mỗi quy tắc cần được liên kết với yêu cầu gốc. Nếu một quy tắc không có nguồn xác nhận, hãy ghi rõ là giả định cần làm rõ.
+Each rule must be linked back to the source requirement. If a rule lacks a confirmed source, explicitly flag it as an assumption needing clarification.
 
-### 3.2. Xác định điều kiện trước, hành động và kết quả
+### 3.2. Defining Preconditions, Actions, and Outcomes
 
-Một trường hợp kiểm thử có thể được mô tả theo cấu trúc:
+A test case can be structured as follows:
 
-- **Tiền điều kiện (precondition):** trạng thái hệ thống, dữ liệu và quyền trước khi thực hiện.
-- **Dữ liệu đầu vào:** giá trị được cung cấp hoặc sự kiện được tạo.
-- **Hành động:** thao tác của người dùng hoặc hệ thống.
-- **Kết quả mong đợi (expected result):** trạng thái, phản hồi và tác dụng phụ cần quan sát.
-- **Bằng chứng:** nguồn dùng để xác minh kết quả.
+- **Precondition:** system state, data, and permissions prior to execution.
+- **Input data:** provided values or generated events.
+- **Action:** user or system operation.
+- **Expected result:** state, response, and side effects to observe.
+- **Evidence:** sources used to verify the outcome.
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung |
+| Element | Content |
 |---|---|
-| Tiền điều kiện | Người dùng đã đăng nhập; khung giờ còn một chỗ |
-| Dữ liệu | Ngày và khung giờ hợp lệ |
-| Hành động | Người dùng xác nhận đặt lịch |
-| Kết quả mong đợi | Một lịch được tạo; số chỗ còn lại giảm đúng một; người dùng nhận xác nhận |
-| Bằng chứng | Bản ghi lịch, số chỗ còn lại và thông báo xác nhận |
+| Precondition | User is logged in; time slot has one spot remaining |
+| Data | Valid date and time slot |
+| Action | User confirms appointment booking |
+| Expected result | One appointment is created; remaining spots decrease by exactly one; user receives confirmation |
+| Evidence | Appointment record, remaining spot count, and confirmation message |
 
-Cấu trúc này giúp trường hợp kiểm thử có thể lặp lại và giúp người khác hiểu vì sao một kết quả được xem là đạt.
+This structure makes test cases repeatable and helps others understand why an outcome is considered passing.
 
-### 3.3. Chọn kỹ thuật thiết kế kiểm thử phù hợp
+### 3.3. Selecting Appropriate Test Design Techniques
 
-Một số kỹ thuật thường hữu ích khi chuyển yêu cầu thành trường hợp kiểm thử:
+Several techniques are commonly useful when translating requirements into test cases:
 
-**Phân vùng tương đương (equivalence partitioning):** chia dữ liệu thành các nhóm được kỳ vọng xử lý giống nhau, rồi chọn đại diện cho từng nhóm. Với tuổi được phép đăng ký từ 18 đến 65, có thể xét nhóm dưới 18, từ 18 đến 65 và trên 65. Cần kiểm tra đại diện trong từng nhóm và bổ sung trường hợp biên.
+**Equivalence partitioning:** divide data into groups expected to be handled identically, then choose representatives from each group. For an eligible registration age from 18 to 65, examine under 18, 18 to 65, and over 65. Test representatives in each partition and add boundary cases.
 
-**Phân tích giá trị biên (boundary value analysis):** tập trung vào các giá trị tại hoặc gần ranh giới, nơi lỗi thường xuất hiện. Với giới hạn 18 đến 65, cần xem xét 17, 18, 19, 64, 65 và 66 tùy quy tắc bao gồm hai đầu mút.
+**Boundary value analysis:** focus on values at or near boundaries, where defects frequently occur. For a 18 to 65 limit, consider 17, 18, 19, 64, 65, and 66 depending on inclusive/exclusive rules.
 
-**Bảng quyết định (decision table):** dùng khi kết quả phụ thuộc vào nhiều điều kiện kết hợp. Ví dụ, áp dụng ưu đãi có thể phụ thuộc vào nhóm khách hàng, trạng thái mã, giá trị đơn và thời hạn. Bảng giúp phát hiện tổ hợp điều kiện bị bỏ sót.
+**Decision table:** used when outcomes depend on combinations of conditions. For example, applying a promotion may depend on customer tier, coupon status, order value, and expiration. Tables help uncover missed condition combinations.
 
-**Chuyển trạng thái (state transition):** dùng khi hành vi phụ thuộc trạng thái hiện tại và sự kiện. Ví dụ, đơn hàng chỉ được hủy trong một số trạng thái; cần kiểm tra cả chuyển đổi hợp lệ và chuyển đổi bị cấm.
+**State transition:** used when behavior depends on current state and events. For example, an order can only be cancelled in certain states; test both valid and prohibited transitions.
 
-**Use case hoặc luồng người dùng:** dùng khi cần xác nhận hành trình đầu cuối gồm nhiều tác nhân và bước tương tác.
+**Use case or user flow:** used when validating an end-to-end journey involving multiple actors and interaction steps.
 
-**Kiểm thử dựa trên rủi ro:** ưu tiên các quy tắc có hậu quả lớn, khả năng xảy ra cao hoặc khó phát hiện.
+**Risk-based testing:** prioritize rules with high impact, high likelihood, or low detectability.
 
-Các kỹ thuật có thể kết hợp. Không cần áp dụng mọi kỹ thuật cho mọi yêu cầu; chọn kỹ thuật giúp bao phủ quy tắc và rủi ro với chi phí phù hợp.
+Techniques can be combined. Not every technique needs to be applied to every requirement; choose techniques that cover rules and risks at reasonable cost.
 
-### 3.4. Bao phủ các nhóm tình huống
+### 3.4. Covering Scenario Categories
 
-Với mỗi yêu cầu, xem xét:
+For each requirement, consider:
 
-- Luồng thành công với dữ liệu hợp lệ.
-- Dữ liệu không hợp lệ, thiếu hoặc sai định dạng.
-- Giá trị biên và giới hạn.
-- Điều kiện không thỏa mãn hoặc quyền không đủ.
-- Trạng thái trước và sau thao tác.
-- Xử lý lỗi, timeout và thử lại.
-- Yêu cầu lặp hoặc thao tác đồng thời.
-- Tác động đến dữ liệu và hệ thống liên quan.
-- Các thuộc tính phi chức năng được yêu cầu.
+- Successful flow with valid data.
+- Invalid, missing, or malformed data.
+- Boundary values and limits.
+- Unmet conditions or insufficient permissions.
+- State before and after the operation.
+- Error handling, timeouts, and retries.
+- Duplicate requests or concurrent operations.
+- Impacts on related data and systems.
+- Required non-functional attributes.
 
-Không nên tạo số lượng trường hợp lớn chỉ để tăng con số bao phủ. Hãy bảo đảm mỗi trường hợp có mục đích rõ ràng và chứng minh được một hoặc nhiều điều kiện quan trọng.
+Do not create a large number of cases merely to inflate coverage numbers. Ensure every case has a clear purpose and proves one or more important conditions.
 
-## 4. Viết tiêu chí chấp nhận có thể xác minh
+## 4. Writing Verifiable Acceptance Criteria
 
-Tiêu chí chấp nhận tốt mô tả hành vi hoặc kết quả mà các bên có thể thống nhất. Nó phải đủ cụ thể để người phát triển hiểu điều cần làm và người kiểm thử biết cần quan sát điều gì.
+Good acceptance criteria describe behaviors or outcomes that stakeholders can agree upon. They must be specific enough for developers to understand what to build and for testers to know what to observe.
 
-### 4.1. Mẫu Given–When–Then
+### 4.1. The Given–When–Then Pattern
 
-Một cách viết phổ biến là Given–When–Then:
+A common notation is Given–When–Then:
 
-- **Given (Cho trước):** bối cảnh hoặc tiền điều kiện.
-- **When (Khi):** hành động hoặc sự kiện xảy ra.
-- **Then (Thì):** kết quả mong đợi có thể quan sát.
+- **Given:** context or preconditions.
+- **When:** action or event occurring.
+- **Then:** observable expected outcome.
 
-Ví dụ:
+Example:
 
 ```gherkin
-Feature: Đặt lịch hẹn
+Feature: Book an appointment
 
-  Scenario: Đặt lịch khi khung giờ còn chỗ
-    Given người dùng đã đăng nhập
-      And khung giờ còn ít nhất một chỗ
-    When người dùng xác nhận đặt lịch
-    Then hệ thống tạo một lịch hẹn cho người dùng
-      And số chỗ còn lại giảm đúng một
-      And người dùng nhận được xác nhận đặt lịch
+  Scenario: Book an appointment when a slot has availability
+    Given the user is logged in
+      And the time slot has at least one spot remaining
+    When the user confirms the appointment booking
+    Then the system creates an appointment for the user
+      And the remaining spots decrease by exactly one
+      And the user receives a booking confirmation
 ```
 
-Cách viết này giúp tách bối cảnh, hành động và kết quả. Tuy nhiên, không nên biến mọi chi tiết giao diện hoặc thao tác kỹ thuật thành tiêu chí chấp nhận nếu chúng không liên quan đến kết quả cần xác nhận. Tiêu chí nên tập trung vào hành vi có ý nghĩa với người dùng và nghiệp vụ.
+This format helps separate context, action, and outcome. However, avoid turning every UI detail or technical step into acceptance criteria if they are unrelated to the outcome being verified. Criteria should focus on behavior meaningful to users and the business.
 
-### 4.2. Tiêu chí phải có thể quan sát
+### 4.2. Criteria Must Be Observable
 
-“Xử lý chính xác” không cho biết cần kiểm tra dữ liệu hay trạng thái nào. Có thể diễn đạt thành:
+"Processed correctly" does not specify which data or states to check. It can be expressed as:
 
-- Tổng tiền được tính bằng giá từng mặt hàng nhân số lượng, cộng thuế và phí theo quy tắc đã thống nhất.
-- Không tạo quá một giao dịch thu tiền cho cùng một yêu cầu nghiệp vụ.
-- Khi yêu cầu bị từ chối, dữ liệu đơn hàng không chuyển sang trạng thái đã xác nhận.
-- Người dùng không có quyền nhận phản hồi từ chối và không đọc được dữ liệu nhạy cảm.
+- Total amount equals each item's price multiplied by quantity, plus taxes and fees per agreed rules.
+- No more than one payment capture transaction is created for the same business request.
+- When a request is rejected, order data does not transition to the confirmed state.
+- Unauthorized users receive a rejection response and cannot read sensitive data.
 
-Kết quả có thể quan sát ở giao diện, API, cơ sở dữ liệu, log, sự kiện hoặc hệ thống bên ngoài. Chọn nguồn dữ liệu có thẩm quyền cho từng kết quả. Một thông báo hiển thị thành công không nhất thiết chứng minh dữ liệu đã được lưu hoặc giao dịch đã được đối soát.
+Outcomes can be observed in the UI, API, database, logs, events, or external systems. Choose the authoritative data source for each outcome. A displayed success message does not necessarily prove data was persisted or a transaction was reconciled.
 
-### 4.3. Tránh tiêu chí quá chi tiết hoặc quá chung chung
+### 4.3. Avoiding Overly Detailed or Overly Vague Criteria
 
-Tiêu chí quá chung khiến cách hiểu khác nhau. Tiêu chí quá chi tiết có thể khóa chặt thiết kế nội bộ và khiến kiểm thử dễ gãy khi giao diện thay đổi dù hành vi nghiệp vụ vẫn đúng.
+Overly vague criteria invite differing interpretations. Overly detailed criteria can lock down internal design and make tests brittle when the UI changes even though business behavior remains valid.
 
-Ví dụ:
+Examples:
 
-- Quá chung: “Người dùng tìm được đơn hàng.”
-- Tập trung vào hành vi: “Người dùng có quyền có thể tìm đơn theo mã đơn hợp lệ và xem các trường thông tin được phép.”
-- Quá gắn với triển khai: “Nhấn nút màu xanh ở tọa độ bên phải, hệ thống gọi hàm X rồi cập nhật phần tử DOM Y.”
+- Too vague: "Users can find orders."
+- Behavior-focused: "Authorized users can search for orders by valid order ID and view permitted fields."
+- Too implementation-coupled: "Click the blue button at the right coordinate, the system calls function X and updates DOM element Y."
 
-Tiêu chí nên mô tả điều người dùng hoặc hệ thống cần nhận được, cùng điều kiện nghiệp vụ cần thỏa mãn. Chi tiết triển khai thuộc thiết kế hoặc bước kiểm thử phù hợp, trừ khi nó là một yêu cầu giao diện cụ thể.
+Criteria should describe what the user or system must receive, along with business conditions to satisfy. Implementation details belong in design or appropriate test steps, unless it is an explicit UI requirement.
 
-### 4.4. Tiêu chí cho trường hợp âm và ngoại lệ
+### 4.4. Criteria for Negative Cases and Exceptions
 
-Tiêu chí chấp nhận không chỉ mô tả thành công. Cần nêu hệ thống phải xử lý thế nào khi điều kiện không đạt.
+Acceptance criteria do not describe only success paths. They must specify how the system should behave when conditions are not met.
 
-Ví dụ với đặt lịch:
+Appointment booking examples:
 
-| Tình huống | Tiêu chí chấp nhận |
+| Situation | Acceptance Criterion |
 |---|---|
-| Khung giờ đã hết chỗ | Không tạo lịch; người dùng nhận thông báo phù hợp và có thể chọn khung giờ khác |
-| Người dùng chưa đăng nhập | Yêu cầu xác thực trước khi tạo lịch |
-| Người dùng không có quyền đặt cho đối tượng được chọn | Từ chối thao tác và không thay đổi dữ liệu |
-| Hai người cùng đặt chỗ cuối cùng | Chỉ một yêu cầu được xác nhận; số chỗ không âm |
-| Dịch vụ lưu lịch tạm thời không sẵn sàng | Không thông báo đặt thành công khi chưa có xác nhận lưu; trạng thái có thể được đối soát theo thiết kế |
+| Time slot is full | Do not create appointment; user receives an appropriate message and can choose another slot |
+| User is not logged in | Require authentication before creating the appointment |
+| User lacks permission to book for the selected target | Reject the operation and do not modify data |
+| Two users book the last spot simultaneously | Only one request is confirmed; remaining spots never become negative |
+| Scheduling storage service is temporarily unavailable | Do not report booking success without persistence confirmation; state can be reconciled per design |
 
-Các tiêu chí này làm rõ hành vi an toàn khi lỗi xảy ra và giúp tránh trạng thái nửa hoàn tất.
+These criteria clarify safe behavior when errors occur and help prevent half-completed states.
 
-### 4.5. Tiêu chí phi chức năng
+### 4.5. Non-Functional Criteria
 
-Tiêu chí phi chức năng cần điều kiện đo rõ ràng. Ví dụ:
+Non-functional criteria require clear measurement conditions. For example:
 
-- Trong điều kiện tải đã mô tả, 95% yêu cầu tìm kiếm hoàn tất trong thời gian không vượt ngưỡng đã thống nhất.
-- Người dùng không có quyền không thể đọc dữ liệu của người khác qua giao diện hoặc API.
-- Sau khi một nút dịch vụ phụ thuộc bị lỗi, hệ thống phục hồi theo thời hạn và quy tắc đã xác định.
-- Giao diện hỗ trợ các trình duyệt và kích thước màn hình trong danh sách được phê duyệt.
+- Under described load conditions, 95% of search requests complete within the agreed threshold.
+- Unauthorized users cannot read another user's data via the UI or API.
+- After a dependent service node fails, the system recovers within the defined timeframe and rules.
+- The interface supports the browsers and screen sizes on the approved list.
 
-Khi viết tiêu chí đo lường, cần xác định môi trường, dữ liệu, số lượng mẫu, thời gian đo, ngưỡng đạt và công cụ hoặc nguồn bằng chứng. Nếu thiếu điều kiện đo, hai lần kiểm thử có thể cho kết quả không thể so sánh.
+When writing measurable criteria, define the environment, data, sample size, measurement duration, passing threshold, and tool or evidence source. Without measurement conditions, two test runs may produce incomparable results.
 
-## 5. Xây dựng ma trận truy vết yêu cầu và kiểm thử
+## 5. Building a Requirements and Test Traceability Matrix
 
-Truy vết (traceability) cho biết mỗi yêu cầu được kiểm tra ở đâu và bằng chứng nào chứng minh kết quả. Ma trận truy vết giúp phát hiện yêu cầu chưa có kiểm thử, kiểm thử không có căn cứ hoặc thay đổi chưa được đánh giá đầy đủ.
+Traceability shows where each requirement is tested and what evidence proves the result. A traceability matrix helps uncover untested requirements, ungrounded tests, or changes not yet fully assessed.
 
-### 5.1. Liên kết yêu cầu, tiêu chí và trường hợp kiểm thử
+### 5.1. Linking Requirements, Criteria, and Test Cases
 
-Một chuỗi truy vết đơn giản:
+A simple traceability chain:
 
 ```
-Nguồn yêu cầu
-    -> Yêu cầu (REQ)
-        -> Tiêu chí chấp nhận (AC)
-            -> Trường hợp kiểm thử (TC)
-                -> Kết quả chạy và bằng chứng
+Requirement source
+    -> Requirement (REQ)
+        -> Acceptance Criteria (AC)
+            -> Test Case (TC)
+                -> Execution result and evidence
 ```
 
-Ví dụ:
+Example:
 
-| Requirement ID | Acceptance Criteria ID | Test Case ID | Mục tiêu kiểm tra |
+| Requirement ID | Acceptance Criteria ID | Test Case ID | Verification Objective |
 |---|---|---|---|
-| REQ-BOOK-01 | AC-01 | TC-001 | Đặt lịch thành công khi còn chỗ |
-| REQ-BOOK-01 | AC-02 | TC-002 | Từ chối khi khung giờ đã hết chỗ |
-| REQ-BOOK-01 | AC-03 | TC-003 | Chỉ một yêu cầu được xác nhận khi đặt đồng thời |
-| REQ-BOOK-02 | AC-04 | TC-004 | Người không có quyền không thể xem lịch riêng tư |
+| REQ-BOOK-01 | AC-01 | TC-001 | Successfully book an appointment when spots remain |
+| REQ-BOOK-01 | AC-02 | TC-002 | Reject when the time slot is full |
+| REQ-BOOK-01 | AC-03 | TC-003 | Only one request is confirmed on concurrent booking |
+| REQ-BOOK-02 | AC-04 | TC-004 | Unauthorized users cannot view private appointments |
 
-Một yêu cầu có thể liên kết đến nhiều tiêu chí; một tiêu chí có thể cần nhiều trường hợp kiểm thử. Một trường hợp cũng có thể bao phủ nhiều tiêu chí nếu mục tiêu và kết quả đều được ghi rõ.
+One requirement can link to multiple criteria; one criterion may require multiple test cases. One test case can also cover multiple criteria if objectives and outcomes are clearly documented.
 
-### 5.2. Truy vết hai chiều
+### 5.2. Bidirectional Traceability
 
-- **Từ yêu cầu đến kiểm thử:** giúp phát hiện yêu cầu chưa có trường hợp kiểm thử hoặc chưa có bằng chứng.
-- **Từ kiểm thử về yêu cầu:** giúp xác định trường hợp kiểm thử nào không còn căn cứ, đã lỗi thời hoặc đang kiểm tra ngoài phạm vi dự kiến.
+- **From requirements to tests:** helps identify requirements lacking test cases or evidence.
+- **From tests to requirements:** helps identify test cases that no longer have a basis, are obsolete, or are testing outside the intended scope.
 
-Truy vết hai chiều đặc biệt hữu ích khi yêu cầu thay đổi. Nhóm có thể tìm các kiểm thử liên quan, đánh giá ảnh hưởng và cập nhật kế hoạch.
+Bidirectional traceability is especially valuable when requirements change. The team can locate affected tests, assess impact, and update the plan.
 
-### 5.3. Mẫu ma trận truy vết
+### 5.3. Traceability Matrix Template
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Requirement ID | Mã yêu cầu duy nhất |
-| Nguồn yêu cầu | Tài liệu, câu chuyện người dùng, hợp đồng hoặc quyết định |
-| Mô tả yêu cầu | Nội dung ngắn gọn, có phạm vi |
-| Acceptance Criteria ID | Mã tiêu chí chấp nhận |
-| Test Case ID | Mã trường hợp kiểm thử |
-| Mức ưu tiên | Mức quan trọng theo nghiệp vụ và rủi ro |
-| Loại kiểm thử | Chức năng, tích hợp, hồi quy, hiệu năng, bảo mật... |
-| Trạng thái | Chưa thiết kế, sẵn sàng, đã chạy, đạt, không đạt, bị chặn |
-| Bằng chứng | Báo cáo, log, dữ liệu hoặc tham chiếu kết quả |
-| Phiên bản | Phiên bản yêu cầu hoặc sản phẩm được xác nhận |
+| Requirement ID | Unique requirement identifier |
+| Requirement source | Document, user story, contract, or decision |
+| Requirement description | Concise, scoped content |
+| Acceptance Criteria ID | Acceptance criterion identifier |
+| Test Case ID | Test case identifier |
+| Priority | Importance based on business value and risk |
+| Test type | Functional, integration, regression, performance, security, etc. |
+| Status | Not designed, ready, executed, passed, failed, blocked |
+| Evidence | Report, log, data, or result reference |
+| Version | Version of the requirement or product verified |
 
-Mã định danh cần ổn định và không tái sử dụng cho một yêu cầu khác. Khi nội dung thay đổi đáng kể, ghi lại phiên bản hoặc lịch sử để biết kết quả kiểm thử đang áp dụng cho nội dung nào.
+Identifiers must be stable and never reused for another requirement. When content changes substantially, record the version or history so it is clear which content the test results apply to.
 
-### 5.4. Đo độ bao phủ yêu cầu
+### 5.4. Measuring Requirement Coverage
 
-Có thể dùng các chỉ số đơn giản:
+Simple metrics can be used:
 
 [
 \text{Requirement Coverage} =
-\frac{\text{Số yêu cầu có kiểm thử phù hợp}}
-{\text{Tổng số yêu cầu trong phạm vi}} \times 100\%
+\frac{\text{Number of requirements with appropriate tests}}
+{\text{Total number of requirements in scope}} \times 100\%
 ]
 
 [
 \text{Acceptance Criteria Coverage} =
-\frac{\text{Số tiêu chí có ít nhất một kiểm thử}}
-{\text{Tổng số tiêu chí trong phạm vi}} \times 100\%
+\frac{\text{Number of criteria with at least one test}}
+{\text{Total number of criteria in scope}} \times 100\%
 ]
 
-Các tỷ lệ này chỉ cho biết mức liên kết, không chứng minh kiểm thử có chất lượng hoặc đủ sâu. Một tiêu chí có thể có liên kết đến một trường hợp nhưng trường hợp đó không kiểm tra đủ nhánh quan trọng. Vì vậy, cần kết hợp rà soát nội dung, rủi ro và bằng chứng thực tế.
+These ratios only indicate linkage levels; they do not prove that tests are high quality or deep enough. A criterion may be linked to a test case that fails to check important branches. Therefore, combine coverage ratios with content reviews, risks, and real evidence.
 
-## 6. Tổ chức thực hiện kiểm thử dựa trên yêu cầu
+## 6. Organizing Execution of Requirements-Based Testing
 
-### 6.1. Trước khi thực thi
+### 6.1. Before Execution
 
-Người kiểm thử nên:
+Testers should:
 
-1. Xác định phiên bản và nguồn yêu cầu đang có hiệu lực.
-2. Đọc yêu cầu, tiêu chí chấp nhận và các quy tắc liên quan.
-3. Làm rõ các từ ngữ mơ hồ, mâu thuẫn và thông tin còn thiếu.
-4. Xác định phạm vi, ưu tiên và rủi ro.
-5. Thiết kế trường hợp kiểm thử, dữ liệu và kết quả mong đợi.
-6. Kiểm tra điều kiện môi trường, quyền truy cập và dữ liệu.
-7. Rà soát truy vết để bảo đảm yêu cầu quan trọng có kiểm thử.
+1. Confirm the active version and source of requirements.
+2. Read requirements, acceptance criteria, and related rules.
+3. Clarify ambiguous wording, conflicts, and missing information.
+4. Determine scope, priorities, and risks.
+5. Design test cases, data, and expected results.
+6. Verify environmental conditions, access permissions, and data.
+7. Review traceability to ensure critical requirements have tests.
 
-### 6.2. Trong khi thực thi
+### 6.2. During Execution
 
-Với mỗi trường hợp:
+For each case:
 
-- Xác nhận tiền điều kiện và phiên bản đang kiểm thử.
-- Ghi lại dữ liệu, thao tác và cấu hình liên quan.
-- Quan sát kết quả thực tế tại nguồn phù hợp.
-- So sánh với tiêu chí và kết quả mong đợi đã thống nhất.
-- Lưu bằng chứng đủ để tái hiện và đánh giá.
-- Ghi rõ sai lệch, điều kiện xảy ra và mức độ ảnh hưởng.
+- Verify preconditions and the version under test.
+- Record data, actions, and relevant configurations.
+- Observe actual outcomes at the appropriate authoritative source.
+- Compare against agreed criteria and expected results.
+- Save sufficient evidence for reproduction and evaluation.
+- Document discrepancies, occurrence conditions, and impact severity.
 
-Một trường hợp chỉ được đánh dấu đạt khi bằng chứng cho thấy kết quả đáp ứng tiêu chí trong phạm vi đã nêu. Nếu môi trường không sẵn sàng, dữ liệu thiếu hoặc dịch vụ phụ thuộc lỗi, hãy ghi trạng thái bị chặn hoặc không thể kết luận thay vì xem như đạt.
+A case is marked passed only when evidence shows the result meets criteria within the stated scope. If the environment is unavailable, data is missing, or a dependent service fails, mark it blocked or inconclusive rather than treating it as passed.
 
-### 6.3. Khi phát hiện lỗi
+### 6.3. When Defects Are Found
 
-Báo cáo lỗi cần liên kết với yêu cầu và tiêu chí liên quan. Nội dung nên có:
+Defect reports need to link to related requirements and criteria. Contents should include:
 
-- Mã lỗi và mức độ ưu tiên.
-- Requirement ID và Acceptance Criteria ID.
-- Phiên bản, môi trường và dữ liệu.
-- Các bước tái hiện.
-- Kết quả mong đợi và kết quả thực tế.
-- Bằng chứng như ảnh chụp, log, phản hồi API hoặc bản ghi.
-- Tác động nghiệp vụ và phạm vi có thể bị ảnh hưởng.
+- Defect ID and priority.
+- Requirement ID and Acceptance Criteria ID.
+- Version, environment, and data.
+- Steps to reproduce.
+- Expected result and actual result.
+- Evidence such as screenshots, logs, API responses, or database records.
+- Business impact and potentially affected scope.
 
-Liên kết này giúp nhóm hiểu lỗi vi phạm điều gì, có cần điều chỉnh yêu cầu hay không và cần chạy lại những kiểm thử nào sau khi sửa.
+This linkage helps the team understand what rule the defect violates, whether the requirement needs adjustment, and which tests to rerun after fixing.
 
-### 6.4. Kết thúc và báo cáo
+### 6.4. Closing and Reporting
 
-Báo cáo nên thể hiện:
+Reports should show:
 
-- Tổng số yêu cầu và tiêu chí trong phạm vi.
-- Số lượng đã có kiểm thử và đã thực thi.
-- Kết quả đạt, không đạt, bị chặn hoặc chưa chạy.
-- Các yêu cầu có rủi ro cao chưa được xác nhận.
-- Lỗi còn mở và ảnh hưởng nghiệp vụ.
-- Phạm vi đã kiểm thử, phạm vi loại trừ và lý do.
-- Rủi ro còn lại cùng người có thẩm quyền chấp nhận.
+- Total requirements and criteria in scope.
+- Number with tests designed and executed.
+- Passed, failed, blocked, or not-run results.
+- High-risk requirements not yet verified.
+- Open defects and business impact.
+- Tested scope, excluded scope, and reasons.
+- Residual risks along with the authorized acceptor.
 
-Không nên chỉ báo cáo một tỷ lệ đạt chung. Một yêu cầu quan trọng chưa kiểm thử có thể có ý nghĩa lớn hơn nhiều trường hợp ít rủi ro đã đạt.
+Do not report only a single overall pass rate. One unverified critical requirement can matter far more than many passing low-risk cases.
 
-## 7. Quản lý thay đổi yêu cầu và tiêu chí chấp nhận
+## 7. Managing Changes to Requirements and Acceptance Criteria
 
-Yêu cầu có thể thay đổi khi người dùng phản hồi, quy định cập nhật hoặc nhóm phát hiện thông tin mới. Mỗi thay đổi cần được đánh giá để tránh kiểm thử theo phiên bản yêu cầu cũ.
+Requirements can change when users provide feedback, regulations update, or the team uncovers new information. Every change must be assessed to avoid testing against outdated requirement versions.
 
-### 7.1. Phân tích ảnh hưởng của thay đổi
+### 7.1. Analyzing Change Impact
 
-Khi yêu cầu hoặc tiêu chí thay đổi:
+When a requirement or criterion changes:
 
-1. Ghi nhận nội dung và lý do thay đổi.
-2. Xác định yêu cầu, tiêu chí và quy tắc liên quan.
-3. Tìm các trường hợp kiểm thử đang truy vết đến nội dung cũ.
-4. Đánh giá ảnh hưởng đến dữ liệu, tích hợp, quy trình và hồi quy.
-5. Cập nhật kết quả mong đợi, dữ liệu và môi trường nếu cần.
-6. Xác nhận lại với người có thẩm quyền.
-7. Ghi phiên bản và thời điểm áp dụng.
+1. Record the content and reason for the change.
+2. Identify related requirements, criteria, and rules.
+3. Locate test cases currently traced to the old content.
+4. Assess impacts on data, integrations, workflows, and regression.
+5. Update expected results, data, and environments if needed.
+6. Reconfirm with authorized stakeholders.
+7. Record the version and effective date.
 
-Không sửa tiêu chí một cách âm thầm sau khi kiểm thử thất bại. Nếu kỳ vọng thay đổi, cần ghi nhận đó là thay đổi yêu cầu hoặc quyết định nghiệp vụ, sau đó đánh giá lại kết quả đã có.
+Do not quietly alter criteria after a test fails. If expectations change, document it as a requirement change or business decision, then re-evaluate existing results.
 
-### 7.2. Tránh kiểm thử theo tài liệu lỗi thời
+### 7.2. Avoiding Testing Against Outdated Documentation
 
-Mỗi lần chạy cần biết đang dùng phiên bản yêu cầu nào. Nếu yêu cầu được sửa trong lúc kiểm thử, cần xác định trường hợp nào phải thiết kế lại hoặc chạy lại. Kết quả trước đó có thể vẫn có giá trị với phiên bản cũ nhưng không chứng minh phiên bản mới đáp ứng yêu cầu.
+Every test run needs to know which requirement version is in use. If requirements are modified during testing, determine which cases must be redesigned or rerun. Prior results may remain valid for the old version, but do not prove the new version meets requirements.
 
-### 7.3. Quản lý tiêu chí chấp nhận bị bỏ sót
+### 7.3. Managing Missed Acceptance Criteria
 
-Nếu một tiêu chí được bổ sung sau khi tính năng đã phát triển:
+If a criterion is added after a feature has been developed:
 
-- Xác định tiêu chí mới có làm thay đổi hành vi hiện tại không.
-- Đánh giá dữ liệu và thiết kế có đáp ứng được không.
-- Bổ sung kiểm thử và cập nhật ma trận truy vết.
-- Xác định có cần hồi quy các luồng liên quan không.
-- Ghi rõ quyết định về phạm vi và mốc hoàn thành.
+- Determine whether the new criterion changes existing behavior.
+- Evaluate whether data and design can support it.
+- Add tests and update the traceability matrix.
+- Determine whether related flows require regression testing.
+- Document decisions on scope and completion milestones.
 
-## 8. Vai trò và phối hợp giữa các bên
+## 8. Roles and Collaboration Among Stakeholders
 
-Kiểm thử dựa trên yêu cầu cần sự phối hợp. Người kiểm thử có thể phát hiện điểm mơ hồ nhưng không nên tự quyết định quy tắc nghiệp vụ thay cho người có thẩm quyền.
+Requirements-based testing requires collaboration. Testers can spot ambiguities, but should not decide business rules on behalf of authorized owners.
 
-| Vai trò | Trách nhiệm thường gặp |
+| Role | Common Responsibilities |
 |---|---|
-| Product Owner / chủ sở hữu sản phẩm | Làm rõ nhu cầu, ưu tiên và chấp nhận kết quả theo mục tiêu sản phẩm |
-| Chuyên gia nghiệp vụ | Giải thích quy trình, quy tắc và ngoại lệ |
-| Business Analyst | Phân tích, ghi nhận, làm rõ và quản lý yêu cầu |
-| Developer | Phân tích khả thi, triển khai và giải thích hành vi kỹ thuật |
-| Tester / QA | Đánh giá khả năng kiểm thử, thiết kế trường hợp, thực thi và cung cấp bằng chứng |
-| Kiến trúc sư / chủ sở hữu tích hợp | Làm rõ phụ thuộc, hợp đồng và tác động hệ thống |
-| Vận hành / bảo mật / tuân thủ | Xác nhận yêu cầu về môi trường, vận hành, bảo mật và nghĩa vụ áp dụng |
+| Product Owner | Clarifies needs, priorities, and accepts outcomes against product goals |
+| Business Domain Expert | Explains workflows, rules, and exceptions |
+| Business Analyst | Analyzes, documents, clarifies, and manages requirements |
+| Developer | Analyzes feasibility, implements, and explains technical behavior |
+| Tester / QA | Evaluates testability, designs cases, executes, and provides evidence |
+| Architect / Integration Owner | Clarifies dependencies, contracts, and system impacts |
+| Operations / Security / Compliance | Confirms environmental, operational, security, and applicable obligation requirements |
 
-Một buổi rà soát yêu cầu có thể diễn ra trước khi phát triển. Người kiểm thử đưa ra tình huống âm, dữ liệu biên, câu hỏi về bằng chứng và rủi ro. Nhóm thống nhất cách hiểu và cập nhật tiêu chí trước khi chi phí sửa đổi tăng lên.
+A requirement review session can take place before development. Testers bring up negative scenarios, boundary data, evidence questions, and risks. The team aligns on shared understanding and updates criteria before change costs escalate.
 
-## 9. Ví dụ tổng hợp: yêu cầu đặt lại mật khẩu
+## 9. Integrated Example: Password Reset Requirement
 
-Giả sử yêu cầu là: “Người dùng có thể đặt lại mật khẩu khi quên mật khẩu.”
+Suppose the requirement is: "Users can reset their password when they forget it."
 
-### 9.1. Phân rã yêu cầu
+### 9.1. Decomposing the Requirement
 
-Các quy tắc cần làm rõ:
+Rules to clarify:
 
-- Người dùng khởi tạo yêu cầu bằng thông tin định danh nào?
-- Hệ thống gửi liên kết hoặc mã xác minh qua kênh nào?
-- Liên kết hoặc mã có thời hạn bao lâu?
-- Một liên kết có thể sử dụng bao nhiêu lần?
-- Mật khẩu mới phải đáp ứng chính sách nào?
-- Các phiên đăng nhập cũ được xử lý ra sao?
-- Hệ thống phản hồi thế nào nếu email không tồn tại?
-- Có giới hạn số lần yêu cầu để giảm lạm dụng không?
+- Which identifier does the user initiate the request with?
+- Through which channel does the system send the reset link or verification code?
+- How long is the link or code valid?
+- How many times can a link be used?
+- Which policy must the new password satisfy?
+- How are existing login sessions handled?
+- How does the system respond if the email does not exist?
+- Is there a rate limit on requests to reduce abuse?
 
-### 9.2. Viết tiêu chí chấp nhận
+### 9.2. Writing Acceptance Criteria
 
-| ID | Tiêu chí |
+| ID | Criterion |
 |---|---|
-| AC-01 | Người dùng có thể yêu cầu đặt lại mật khẩu từ luồng quên mật khẩu |
-| AC-02 | Hệ thống gửi thông tin đặt lại qua kênh đã đăng ký khi yêu cầu hợp lệ |
-| AC-03 | Liên kết hoặc mã hết hạn không thể được sử dụng |
-| AC-04 | Liên kết hoặc mã đã dùng không thể sử dụng lần thứ hai |
-| AC-05 | Mật khẩu mới phải đáp ứng chính sách đã công bố |
-| AC-06 | Sau khi đặt lại thành công, người dùng đăng nhập được bằng mật khẩu mới |
-| AC-07 | Hành vi với phiên đăng nhập cũ tuân theo chính sách bảo mật |
-| AC-08 | Phản hồi công khai không tiết lộ thông tin tài khoản nếu chính sách yêu cầu tránh dò tìm tài khoản |
+| AC-01 | Users can request a password reset from the forgot-password flow |
+| AC-02 | The system sends reset details via the registered channel for valid requests |
+| AC-03 | Expired links or codes cannot be used |
+| AC-04 | Previously used links or codes cannot be used a second time |
+| AC-05 | The new password must satisfy the published policy |
+| AC-06 | After successful reset, the user can log in with the new password |
+| AC-07 | Behavior regarding old login sessions complies with security policy |
+| AC-08 | Public responses do not disclose account existence if policy requires preventing account enumeration |
 
-### 9.3. Chuyển thành trường hợp kiểm thử
+### 9.3. Translating into Test Cases
 
-| Test Case | Tiền điều kiện và hành động | Kết quả mong đợi |
+| Test Case | Preconditions and Action | Expected Result |
 |---|---|---|
-| TC-01 | Người dùng hợp lệ yêu cầu đặt lại | Yêu cầu được tiếp nhận và thông tin đặt lại được gửi |
-| TC-02 | Mở liên kết còn hạn và đặt mật khẩu hợp lệ | Mật khẩu được cập nhật; đăng nhập bằng mật khẩu mới thành công |
-| TC-03 | Mở liên kết đã hết hạn | Hệ thống từ chối và yêu cầu tạo liên kết mới |
-| TC-04 | Dùng lại liên kết đã sử dụng | Hệ thống từ chối; mật khẩu không bị thay đổi lần nữa |
-| TC-05 | Nhập mật khẩu không đáp ứng chính sách | Không cập nhật mật khẩu; hiển thị hướng dẫn phù hợp |
-| TC-06 | Gửi yêu cầu với địa chỉ không tồn tại | Phản hồi công khai tuân theo chính sách và không làm lộ trạng thái tài khoản |
-| TC-07 | Gửi yêu cầu liên tục vượt giới hạn | Hệ thống áp dụng cơ chế giới hạn đã thống nhất |
-| TC-08 | Đặt lại mật khẩu khi có phiên đăng nhập cũ | Các phiên cũ được xử lý theo chính sách bảo mật |
+| TC-01 | Valid user requests a password reset | Request is accepted and reset details are sent |
+| TC-02 | Open non-expired link and set valid password | Password is updated; login with new password succeeds |
+| TC-03 | Open expired link | System rejects and prompts to request a new link |
+| TC-04 | Reuse an already-used link | System rejects; password is not changed again |
+| TC-05 | Enter a password violating policy | Password is not updated; appropriate guidance is shown |
+| TC-06 | Submit request with non-existent address | Public response follows policy and does not reveal account state |
+| TC-07 | Submit repeated requests exceeding limit | System applies the agreed rate-limiting mechanism |
+| TC-08 | Reset password while old login sessions exist | Old sessions are handled according to security policy |
 
-Một số kết quả trong ví dụ cần được Product Owner hoặc chủ sở hữu bảo mật xác nhận trước khi dùng làm tiêu chí chính thức. Ví dụ này cho thấy cách biến yêu cầu ngắn thành các quy tắc, tiêu chí và kiểm thử có thể truy vết.
+Some outcomes in the example must be confirmed with the Product Owner or security owner before becoming official criteria. This example illustrates turning a brief requirement into traceable rules, criteria, and tests.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-1. **Viết kiểm thử từ mô tả quá chung:** tạo kết quả mong đợi dựa trên cách hiểu cá nhân thay vì làm rõ yêu cầu.
-2. **Chỉ kiểm tra luồng thành công:** bỏ qua điều kiện từ chối, dữ liệu biên, quyền hạn và phục hồi.
-3. **Nhầm tiêu chí chấp nhận với bước thao tác:** mô tả cách nhấn nút nhưng không nêu kết quả nghiệp vụ cần đạt.
-4. **Không xác định nguồn dữ liệu chuẩn:** dựa vào một thông báo giao diện dù trạng thái hoặc dữ liệu ở hệ thống khác chưa đúng.
-5. **Thiếu truy vết:** không biết yêu cầu nào chưa được kiểm tra hoặc trường hợp nào không còn căn cứ.
-6. **Dùng tỷ lệ bao phủ như bằng chứng chất lượng:** tỷ lệ liên kết cao nhưng trường hợp kiểm thử có thể không đủ sâu hoặc không có bằng chứng.
-7. **Tự đặt ngưỡng:** chuyển từ “nhanh” thành một con số mà chưa được người có thẩm quyền thống nhất.
-8. **Không quản lý phiên bản yêu cầu:** chạy kiểm thử theo tài liệu cũ và báo cáo kết quả cho phiên bản mới.
-9. **Sửa tiêu chí sau khi thất bại mà không ghi nhận:** làm mất dấu vết giữa yêu cầu ban đầu và quyết định mới.
-10. **Không gắn lỗi với yêu cầu:** khiến việc đánh giá tác động và kiểm thử lại trở nên khó khăn.
+1. **Writing tests from overly vague descriptions:** creating expected results based on personal interpretation instead of clarifying requirements.
+2. **Testing only the happy path:** omitting rejection conditions, boundary data, permissions, and recovery.
+3. **Confusing acceptance criteria with step-by-step UI actions:** describing how to click buttons without stating the business outcome to achieve.
+4. **Failing to identify the authoritative data source:** relying on a UI message even if state or data in another system is wrong.
+5. **Lacking traceability:** not knowing which requirements are untested or which cases lack justification.
+6. **Using coverage ratio as proof of quality:** high linkage ratio while test cases may lack depth or evidence.
+7. **Inventing thresholds:** converting "fast" into a number without agreement from authorized stakeholders.
+8. **Not versioning requirements:** running tests against outdated docs and reporting results for a new version.
+9. **Quietly altering criteria after failures without logging:** erasing the trail between original requirements and new decisions.
+10. **Not linking defects to requirements:** making impact assessment and retesting difficult.
 
-## 11. Checklist trước khi xác nhận yêu cầu và tiêu chí chấp nhận
+## 11. Checklist Before Confirming Requirements and Acceptance Criteria
 
-- [ ] Đã xác định nguồn, phiên bản và người chịu trách nhiệm của yêu cầu.
-- [ ] Yêu cầu có phạm vi, đối tượng và mục tiêu rõ ràng.
-- [ ] Các từ ngữ mơ hồ, mâu thuẫn và thông tin còn thiếu đã được làm rõ hoặc ghi nhận.
-- [ ] Đã phân rã yêu cầu thành quy tắc và điều kiện có thể kiểm tra.
-- [ ] Tiêu chí chấp nhận mô tả kết quả quan sát được, có cả nhánh âm và ngoại lệ cần thiết.
-- [ ] Yêu cầu phi chức năng có ngưỡng, điều kiện đo và nguồn bằng chứng.
-- [ ] Đã chọn kỹ thuật thiết kế kiểm thử phù hợp với quy tắc và dữ liệu.
-- [ ] Mỗi yêu cầu và tiêu chí quan trọng có liên kết đến trường hợp kiểm thử.
-- [ ] Trường hợp kiểm thử có tiền điều kiện, dữ liệu, hành động và kết quả mong đợi.
-- [ ] Đã xác định nguồn dữ liệu chuẩn và bằng chứng để kết luận.
-- [ ] Đã có quy trình cập nhật yêu cầu và đánh giá ảnh hưởng khi thay đổi.
-- [ ] Báo cáo thể hiện rõ kết quả, phạm vi chưa kiểm thử và rủi ro còn lại.
+- [ ] Source, version, and owner of the requirement have been identified.
+- [ ] The requirement has clear scope, actors, and objectives.
+- [ ] Ambiguous wording, conflicts, and missing details have been clarified or documented.
+- [ ] Requirements have been decomposed into testable rules and conditions.
+- [ ] Acceptance criteria describe observable outcomes, including necessary negative branches and exceptions.
+- [ ] Non-functional requirements specify thresholds, measurement conditions, and evidence sources.
+- [ ] Test design techniques fitting the rules and data have been chosen.
+- [ ] Each critical requirement and criterion links to test cases.
+- [ ] Test cases specify preconditions, data, actions, and expected results.
+- [ ] Authoritative data sources and evidence for conclusions have been identified.
+- [ ] A process exists for updating requirements and assessing change impact.
+- [ ] Reports clearly reflect results, untested scope, and residual risks.
 
-Kiểm thử dựa trên yêu cầu giúp xác nhận sản phẩm đáp ứng điều đã được thống nhất; kiểm thử dựa trên tiêu chí chấp nhận biến kỳ vọng thành điều kiện có thể quan sát và đánh giá. Khi yêu cầu rõ ràng, tiêu chí có thể xác minh và truy vết được duy trì, nhóm có căn cứ để thiết kế kiểm thử, báo cáo kết quả và đưa ra quyết định về chất lượng sản phẩm.
+Requirements-based testing confirms that the product meets what was agreed upon; acceptance-criteria-based testing turns expectations into observable, evaluable conditions. When requirements are clear, criteria are verifiable, and traceability is maintained, the team has a solid basis to design tests, report outcomes, and make informed quality decisions.

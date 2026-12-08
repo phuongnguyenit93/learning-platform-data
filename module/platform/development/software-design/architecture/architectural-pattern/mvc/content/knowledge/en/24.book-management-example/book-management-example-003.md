@@ -1,103 +1,103 @@
-# Xác định View, dữ liệu biểu mẫu và dữ liệu trình bày
+# Defining Views, Form Data, and Presentation Data
 
-Trong ứng dụng quản lý sách theo kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, mỗi màn hình cần dữ liệu khác nhau và mỗi biểu mẫu chỉ nên nhận những trường mà người dùng được phép nhập. Trang danh sách cần tiêu đề, tác giả, thể loại và thông tin phân trang; trang chi tiết cần thêm mô tả, nhà xuất bản và ngày xuất bản; biểu mẫu tạo hoặc sửa sách cần các trường nhập cùng danh sách lựa chọn như thể loại và nhà xuất bản.
+In a book management application using the **MODEL_VIEW_CONTROLLER (MVC)** architecture, each screen needs different data, and each form should accept only the fields the user is allowed to enter. The list page needs title, author, genre, and pagination details; the detail page additionally needs description, publisher, and publication date; the create or edit book form needs input fields along with selection lists such as genres and publishers.
 
-Nếu dùng một đối tượng `Book` cho mọi mục đích, ứng dụng dễ trộn dữ liệu nghiệp vụ, dữ liệu nhận từ form và dữ liệu chỉ phục vụ giao diện. Điều đó có thể khiến form nhận cả trường nội bộ như `status`, `createdAt` hoặc `approvedBy`; View phải tự định dạng dữ liệu; hoặc Controller phải nạp nhiều thông tin không cần thiết.
+If a single `Book` object is used for every purpose, the application easily mixes business data, form input data, and UI-only presentation data. That can cause forms to accept internal fields such as `status`, `createdAt`, or `approvedBy`; force the View to format data itself; or force the Controller to load unnecessary information.
 
-Bài học này dùng ví dụ quản lý sách để xác định ba nhóm dữ liệu: **dữ liệu nghiệp vụ của sách**, **dữ liệu biểu mẫu đầu vào**, và **dữ liệu trình bày cho View**. Từ đó, ta chọn các View phù hợp, thiết kế Form Object và ViewModel, rồi tổ chức luồng Controller – Application Service – Repository – View trong ứng dụng Spring MVC.
+This lesson uses the book management example to identify three data groups: **book domain data**, **form input data**, and **presentation data for the View**. From there, we select appropriate Views, design Form Objects and ViewModels, and organize the Controller – Application Service – Repository – View flow in a Spring MVC application.
 
-## 1. Xác định các màn hình theo công việc của người dùng
+## 1. Identifying Screens Based on User Tasks
 
-Trước khi thiết kế class hoặc template, hãy xác định người dùng cần làm gì. Với chức năng quản lý sách cơ bản, có thể bắt đầu bằng các màn hình sau:
+Before designing classes or templates, identify what users need to do. For basic book management features, you can start with the following screens:
 
-| View | Mục đích | Dữ liệu chính cần hiển thị |
+| View | Purpose | Key Data to Display |
 |---|---|---|
-| Danh sách sách | Duyệt, tìm kiếm và lọc sách | Mã sách, tiêu đề, tác giả, thể loại, trạng thái hiển thị, phân trang |
-| Chi tiết sách | Xem đầy đủ thông tin một cuốn sách | ISBN, tiêu đề, tác giả, nhà xuất bản, ngày xuất bản, mô tả, thể loại |
-| Tạo sách | Nhập thông tin để thêm sách mới | Các trường được phép nhập và lựa chọn thể loại/nhà xuất bản |
-| Sửa sách | Chỉnh sửa thông tin sách hiện có | Form đã điền dữ liệu hiện tại và các lựa chọn liên quan |
-| Kết quả thao tác | Thông báo sau khi tạo/sửa/xóa | Thông báo, mã sách hoặc đường dẫn đến chi tiết |
+| Book list | Browse, search, and filter books | Book ID, title, author, genre, display status, pagination |
+| Book details | View complete information of a book | ISBN, title, author, publisher, publication date, description, genre |
+| Create book | Enter information to add a new book | Allowed input fields and genre/publisher options |
+| Edit book | Edit information of an existing book | Form pre-filled with current data and relevant options |
+| Operation result | Notification after create/edit/delete | Message, book ID, or link to details |
 
-Một số ứng dụng có thể thêm View nhập kho, quản lý bản sao, lịch sử mượn hoặc phê duyệt. Không nên tạo một View riêng cho mỗi endpoint một cách máy móc. Hãy tạo View theo công việc và thông tin mà người dùng cần; một View có thể được phục vụ bởi nhiều request, ví dụ GET để hiển thị form và POST để xử lý submit rồi render lại khi lỗi.
+Some applications may add Views for receiving stock, managing copies, borrowing history, or approvals. Do not mechanically create one separate View per endpoint. Create Views based on user tasks and needed information; a single View can be served by multiple requests, such as GET to display the form and POST to handle submission and re-render on error.
 
-### Sơ đồ điều hướng cơ bản
+### Basic Navigation Diagram
 
 ```mermaid
 flowchart TD
-    L[Danh sách sách] -->|Chọn một sách| D[Chi tiết sách]
-    L -->|Thêm sách| N[Form tạo sách]
-    D -->|Sửa| E[Form sửa sách]
-    N -->|Gửi hợp lệ| D
-    E -->|Gửi hợp lệ| D
-    N -->|Validation lỗi| N
-    E -->|Validation lỗi| E
-    D -->|Quay lại| L
+    L[Book list] -->|Select a book| D[Book details]
+    L -->|Add book| N[Create book form]
+    D -->|Edit| E[Edit book form]
+    N -->|Valid submit| D
+    E -->|Valid submit| D
+    N -->|Validation error| N
+    E -->|Validation error| E
+    D -->|Back| L
 ```
 
-## 2. Phân biệt ba nhóm dữ liệu
+## 2. Distinguishing the Three Data Groups
 
-Trong ví dụ này, cần tách rõ dữ liệu nghiệp vụ, dữ liệu biểu mẫu và dữ liệu trình bày.
+In this example, domain data, form data, and presentation data must be clearly separated.
 
-### Dữ liệu nghiệp vụ (Book Domain Data)
+### Domain Data (Book Domain Data)
 
-Đây là dữ liệu mô tả sách trong hệ thống và chịu sự quản lý của quy tắc nghiệp vụ. Ví dụ:
+This is data describing a book in the system and governed by business rules. For example:
 
-- `BookId`: định danh sách.
-- `ISBN`: mã định danh xuất bản, nếu nghiệp vụ yêu cầu.
-- `title`: tiêu đề sách.
-- `author`: tác giả hoặc danh sách tác giả.
-- `publisherId`: nhà xuất bản liên quan.
-- `genreId`: thể loại.
-- `publicationDate`: ngày xuất bản.
-- `description`: mô tả nội dung.
-- `status`: trạng thái nghiệp vụ như bản nháp, đang lưu hành hoặc ngừng phát hành.
-- `createdAt`, `updatedAt`: thời điểm hệ thống ghi nhận.
+- `BookId`: book identifier.
+- `ISBN`: publication identifier, if required by the business.
+- `title`: book title.
+- `author`: author or list of authors.
+- `publisherId`: associated publisher.
+- `genreId`: genre.
+- `publicationDate`: publication date.
+- `description`: content description.
+- `status`: business status such as draft, active, or discontinued.
+- `createdAt`, `updatedAt`: timestamps recorded by the system.
 
-Không phải mọi trường đều được người dùng nhập. `BookId`, `createdAt`, `updatedAt` thường do hệ thống quản lý. `status` có thể được thay đổi bởi một use case riêng hoặc một người có quyền, chứ không nhất thiết được nhận từ form tạo/sửa thông thường.
+Not every field is entered by the user. `BookId`, `createdAt`, and `updatedAt` are typically managed by the system. `status` may be changed by a separate use case or an authorized user, rather than being accepted from a standard create/edit form.
 
-### Dữ liệu biểu mẫu (Form/Input Data)
+### Form/Input Data
 
-Đây là dữ liệu mà người dùng gửi từ trình duyệt. Ví dụ form tạo sách có thể nhận:
+This is data submitted by the user from the browser. For example, a create book form may accept:
 
 - ISBN.
-- Tiêu đề.
-- Tên tác giả hoặc danh sách tác giả theo hợp đồng form.
-- Nhà xuất bản được chọn.
-- Thể loại được chọn.
-- Ngày xuất bản.
-- Mô tả.
+- Title.
+- Author name or list of authors per form contract.
+- Selected publisher.
+- Selected genre.
+- Publication date.
+- Description.
 
-Form Object biểu diễn đúng tập trường được phép nhập cho một thao tác. Form tạo sách và form sửa sách có thể dùng chung cấu trúc nếu các trường và quy tắc giống nhau; nếu khác nhau đáng kể, hãy dùng hai Form Object riêng.
+A Form Object represents the exact set of allowed input fields for an operation. Create and edit forms can share a structure if their fields and rules are identical; if they differ significantly, use two separate Form Objects.
 
-### Dữ liệu trình bày (Presentation Data)
+### Presentation Data
 
-Đây là dữ liệu đã được chuẩn bị để View hiển thị. Ví dụ:
+This is data prepared specifically for the View to render. For example:
 
-- Tên thể loại thay cho `genreId`.
-- Tên nhà xuất bản thay cho `publisherId`.
-- Ngày xuất bản theo định dạng `dd/MM/yyyy` hoặc locale người dùng.
-- Trạng thái đã chuyển thành nhãn “Đang lưu hành”.
-- URL ảnh bìa.
-- Danh sách sách đã lọc, sắp xếp và phân trang.
-- Danh sách lựa chọn cho dropdown thể loại/nhà xuất bản.
-- Cờ hiển thị hành động như `canEdit` hoặc `showDeleteAction`.
+- Genre name instead of `genreId`.
+- Publisher name instead of `publisherId`.
+- Publication date formatted as `dd/MM/yyyy` or according to user locale.
+- Status converted to a label such as "Active".
+- Cover image URL.
+- Filtered, sorted, and paginated book list.
+- Option lists for genre/publisher dropdowns.
+- Action visibility flags such as `canEdit` or `showDeleteAction`.
 
-Presentation Data không nhất thiết là một bản sao của entity. Nó có thể kết hợp dữ liệu từ nhiều nguồn, bỏ trường nội bộ và định dạng theo ngữ cảnh của View.
+Presentation Data does not have to be a copy of the entity. It can combine data from multiple sources, omit internal fields, and format values for the View's context.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | Dữ liệu nghiệp vụ | Dữ liệu biểu mẫu | Dữ liệu trình bày |
+| Criterion | Domain Data | Form Data | Presentation Data |
 |---|---|---|---|
-| Mục đích | Mô tả trạng thái sách trong hệ thống | Nhận ý định và thông tin người dùng nhập | Hiển thị thông tin đúng nhu cầu View |
-| Ví dụ | `Book`, `ISBN`, `BookStatus` | `BookForm`, `CreateBookRequest` | `BookListItemViewModel`, `BookDetailViewModel` |
-| Nguồn | Domain/application và persistence | HTTP form/request | Query service và presentation mapper |
-| Quyền sở hữu | Quy tắc nghiệp vụ và hệ thống | Client gửi nhưng server xác minh | Server chuẩn bị theo View và quyền |
-| Có thể thay đổi theo View? | Thường không | Có thể khác theo thao tác | Có, theo nhu cầu từng View |
-| Có được dùng làm nguồn sự thật? | Có, theo mô hình và persistence có thẩm quyền | Không | Không |
+| Purpose | Describe book state in the system | Receive user intent and entered input | Display information tailored to View needs |
+| Example | `Book`, `ISBN`, `BookStatus` | `BookForm`, `CreateBookRequest` | `BookListItemViewModel`, `BookDetailViewModel` |
+| Source | Domain/application and persistence | HTTP form/request | Query service and presentation mapper |
+| Ownership | Business rules and system | Sent by client but verified by server | Prepared by server per View and permissions |
+| Varies by View? | Usually no | May differ per operation | Yes, per each View's needs |
+| Used as source of truth? | Yes, per authoritative model and persistence | No | No |
 
-## 3. Không bind trực tiếp form vào Book Entity
+## 3. Do Not Bind Forms Directly to the Book Entity
 
-Một cách làm dễ bắt đầu nhưng có rủi ro là bind request trực tiếp vào entity:
+An approach that is easy to start with but carries risk is binding requests directly into the entity:
 
 ```java
 @PostMapping("/books")
@@ -107,34 +107,34 @@ String create(@ModelAttribute Book book) {
 }
 ```
 
-Vấn đề là entity có thể chứa những thuộc tính mà form không được quyền thay đổi, chẳng hạn `id`, `status`, `createdAt`, `createdBy` hoặc `archived`. Client có thể tự thêm các trường đó vào request, kể cả khi giao diện không hiển thị chúng. Nếu binder cập nhật các thuộc tính này, ứng dụng có thể gặp mass assignment.
+The problem is that the entity may contain attributes the form has no right to change, such as `id`, `status`, `createdAt`, `createdBy`, or `archived`. A client can inject those fields into the request even if the UI does not render them. If the binder updates these attributes, the application is exposed to mass assignment.
 
-Ngoài ra, entity thường có quan hệ persistence, proxy lazy hoặc trường phục vụ nghiệp vụ mà View không cần. Dùng cùng một object cho HTTP binding, domain behavior và persistence làm các thay đổi ở một nơi dễ ảnh hưởng nơi khác.
+In addition, entities often have persistence relationships, lazy proxies, or business-only fields that the View does not need. Using the same object for HTTP binding, domain behavior, and persistence causes changes in one place to easily affect others.
 
-Hãy tạo Form Object chỉ chứa trường đầu vào được phép. Controller chuyển Form Object thành Command; application service tải dữ liệu có thẩm quyền và tạo/cập nhật `Book` thông qua hành vi miền.
+Create a Form Object containing only allowed input fields. The Controller converts the Form Object into a Command; the application service loads authoritative data and creates/updates `Book` through domain behavior.
 
-## 4. Thiết kế Form Object cho tạo và sửa sách
+## 4. Designing Form Objects for Create and Edit
 
-Ví dụ dùng Java record để minh họa Form Object:
+Example using a Java record to illustrate a Form Object:
 
 ```java
 public record BookForm(
-        @NotBlank(message = "Vui lòng nhập ISBN")
-        @Size(max = 20, message = "ISBN không được vượt quá 20 ký tự")
+        @NotBlank(message = "Please enter ISBN")
+        @Size(max = 20, message = "ISBN must not exceed 20 characters")
         String isbn,
 
-        @NotBlank(message = "Vui lòng nhập tiêu đề sách")
-        @Size(max = 200, message = "Tiêu đề không được vượt quá 200 ký tự")
+        @NotBlank(message = "Please enter book title")
+        @Size(max = 200, message = "Title must not exceed 200 characters")
         String title,
 
-        @NotBlank(message = "Vui lòng nhập tên tác giả")
+        @NotBlank(message = "Please enter author name")
         @Size(max = 160)
         String authorName,
 
-        @NotNull(message = "Vui lòng chọn nhà xuất bản")
+        @NotNull(message = "Please select a publisher")
         UUID publisherId,
 
-        @NotNull(message = "Vui lòng chọn thể loại")
+        @NotNull(message = "Please select a genre")
         UUID genreId,
 
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
@@ -149,26 +149,26 @@ public record BookForm(
 }
 ```
 
-Các giới hạn trên là ví dụ, cần điều chỉnh theo quy tắc của sản phẩm và dữ liệu thực tế. Ví dụ ISBN có thể có quy tắc chuẩn hóa/kiểm tra checksum riêng; ngày xuất bản có thể được phép bỏ trống hoặc có giới hạn thời gian theo nghiệp vụ.
+These limits are illustrative and should be adjusted to match product rules and real data. For example, ISBN may have its own normalization/checksum rules; publication date may be optional or subject to business time constraints.
 
-Form không chứa `id`, `status`, `createdAt` hoặc `createdBy`. Khi sửa, `id` được lấy từ path variable; người thực hiện được lấy từ ngữ cảnh xác thực; trạng thái được quản lý qua use case riêng nếu cần.
+The form does not contain `id`, `status`, `createdAt`, or `createdBy`. On edit, `id` is taken from the path variable; the actor is obtained from the authentication context; and status is managed via a separate use case if needed.
 
-### Tạo và sửa có cần hai Form Object?
+### Do Create and Edit Need Two Form Objects?
 
-Có thể dùng chung `BookForm` nếu cả hai thao tác có cùng trường và quy tắc. Nhưng nếu tạo mới yêu cầu ISBN bắt buộc trong khi sửa cho phép giữ ISBN cũ, hoặc sửa có thêm trường ghi chú nội bộ, nên tách `CreateBookForm` và `UpdateBookForm` để hợp đồng rõ ràng.
+A shared `BookForm` can be used if both operations share the exact same fields and rules. However, if creating requires ISBN while editing keeps the old ISBN, or editing adds an internal notes field, separate `CreateBookForm` and `UpdateBookForm` so the contracts remain explicit.
 
-Đừng dùng một form chung chỉ vì hai màn hình trông giống nhau. Hãy xem xét quyền, vòng đời và quy tắc của từng use case.
+Do not share a single form just because two screens look similar. Consider the permissions, lifecycle, and rules of each use case.
 
-## 5. Dữ liệu phụ trợ cho biểu mẫu
+## 5. Auxiliary Data for Forms
 
-Form sách không chỉ có dữ liệu người dùng nhập. Các trường lựa chọn thường cần dữ liệu phụ trợ từ server:
+A book form does not contain only user-entered data. Selection fields usually require auxiliary data from the server:
 
-- Danh sách thể loại còn được sử dụng.
-- Danh sách nhà xuất bản đang hoạt động.
-- Các giá trị mặc định hoặc lựa chọn gần đây.
-- Thông tin hướng dẫn, đơn vị hoặc định dạng.
+- List of active genres.
+- List of active publishers.
+- Default values or recent selections.
+- Guidance, units, or formatting hints.
 
-Ví dụ `BookFormPageViewModel`:
+Example `BookFormPageViewModel`:
 
 ```java
 public record SelectOption(UUID value, String label) {}
@@ -182,21 +182,21 @@ public record BookFormPageViewModel(
 ) {}
 ```
 
-Ở đây:
+Here:
 
-- `form` chứa dữ liệu người dùng nhập hoặc giá trị ban đầu.
-- `publishers` và `genres` cung cấp các lựa chọn cho dropdown.
-- `pageTitle` và `submitLabel` phục vụ hiển thị.
+- `form` holds user-entered data or initial values.
+- `publishers` and `genres` provide options for dropdowns.
+- `pageTitle` and `submitLabel` support rendering.
 
-Trong Spring MVC, có thể đưa từng thuộc tính vào `Model` thay vì tạo record bao ngoài. Dùng một ViewModel giúp gom dữ liệu của View thành hợp đồng rõ ràng, đặc biệt khi form có nhiều dữ liệu phụ trợ.
+In Spring MVC, individual attributes can be added to `Model` instead of creating a wrapper record. Using a ViewModel groups the View's data into an explicit contract, especially when the form requires substantial auxiliary data.
 
-### Dữ liệu lựa chọn không phải dữ liệu đầu vào đáng tin cậy
+### Selection Data Is Not Trusted Input
 
-Trình duyệt gửi `publisherId` hoặc `genreId` từ lựa chọn hiện tại, nhưng người dùng có thể sửa request thủ công. Application service phải kiểm tra ID có tồn tại, đang hoạt động và người dùng có quyền sử dụng trong ngữ cảnh hiện tại không. Không tin rằng một option từng xuất hiện trong dropdown thì chắc chắn hợp lệ tại thời điểm submit.
+The browser submits `publisherId` or `genreId` from the current options, but users can manually tamper with the request. The application service must verify that the ID exists, is active, and that the user is permitted to use it in the current context. Never assume an option that once appeared in a dropdown is definitely valid at submission time.
 
-## 6. Xác định ViewModel cho từng màn hình
+## 6. Defining ViewModels for Each Screen
 
-Mỗi View nên nhận dữ liệu vừa đủ cho công việc của nó. Ví dụ:
+Each View should receive just enough data for its job. For example:
 
 ### Book List ViewModel
 
@@ -222,7 +222,7 @@ public record BookListViewModel(
 ) {}
 ```
 
-Danh sách không cần toàn bộ mô tả, lịch sử thay đổi hoặc quan hệ persistence của từng sách. Query service có thể trả projection chứa đúng các cột cần hiển thị.
+The list does not need full descriptions, change history, or persistence relationships of every book. The query service can return projections containing only the columns required for display.
 
 ### Book Detail ViewModel
 
@@ -243,7 +243,7 @@ public record BookDetailViewModel(
 ) {}
 ```
 
-Trang chi tiết cần nhiều thông tin hơn danh sách. Những trường `canEdit` và `canArchive` chỉ quyết định giao diện có hiển thị hành động hay không. Backend vẫn phải kiểm tra quyền và trạng thái khi nhận request.
+The detail page needs more information than the list. Fields `canEdit` and `canArchive` only decide whether the UI displays the actions. The backend must still verify permissions and state when handling requests.
 
 ### Book Form Page ViewModel
 
@@ -258,48 +258,48 @@ public record BookFormPageViewModel(
 ) {}
 ```
 
-Form View cần giá trị ban đầu, lựa chọn và nhãn hành động. Nó không cần nhận toàn bộ `Book` entity.
+The Form View needs initial values, options, and action labels. It does not need to receive the entire `Book` entity.
 
-## 7. Ma trận dữ liệu theo từng View
+## 7. Data Matrix Across Views
 
-Ma trận giúp phát hiện dữ liệu nào cần được truy vấn, dữ liệu nào người dùng nhập và dữ liệu nào chỉ dùng để hiển thị.
+A matrix helps identify which data must be queried, which data the user inputs, and which data is for display only.
 
-| Dữ liệu | Danh sách | Chi tiết | Form tạo | Form sửa |
+| Data | List | Details | Create Form | Edit Form |
 |---|---:|---:|---:|---:|
-| ID sách | Có | Có | Không | Lấy từ URL |
-| ISBN | Có | Có | Input | Input ban đầu |
-| Tiêu đề | Có | Có | Input | Input ban đầu |
-| Tác giả | Có | Có | Input | Input ban đầu |
-| Tên nhà xuất bản | Có | Có | Option label | Option label |
-| `publisherId` | Có thể cần cho filter | Có thể cần cho link | Input selection | Input selection |
-| Tên thể loại | Có | Có | Option label | Option label |
-| `genreId` | Có thể cần cho filter | Có thể cần cho link | Input selection | Input selection |
-| Ngày xuất bản | Có thể rút gọn | Có | Input | Input ban đầu |
-| Mô tả | Thường không | Có | Input | Input ban đầu |
-| Trạng thái nghiệp vụ | Nhãn | Nhãn | Không nhận mặc định | Không nhận mặc định |
-| `createdAt`/`updatedAt` | Không | Có thể hiển thị | Không | Không |
-| Phân trang | Có | Không | Không | Không |
-| Lỗi theo trường | Không | Không | Khi submit lỗi | Khi submit lỗi |
-| Danh sách thể loại/nhà xuất bản | Filter option | Không nhất thiết | Có | Có |
+| Book ID | Yes | Yes | No | From URL |
+| ISBN | Yes | Yes | Input | Initial input |
+| Title | Yes | Yes | Input | Initial input |
+| Author | Yes | Yes | Input | Initial input |
+| Publisher name | Yes | Yes | Option label | Option label |
+| `publisherId` | Possibly for filter | Possibly for link | Input selection | Input selection |
+| Genre name | Yes | Yes | Option label | Option label |
+| `genreId` | Possibly for filter | Possibly for link | Input selection | Input selection |
+| Publication date | Can be shortened | Yes | Input | Initial input |
+| Description | Usually no | Yes | Input | Initial input |
+| Business status | Label | Label | Not accepted by default | Not accepted by default |
+| `createdAt`/`updatedAt` | No | Can be displayed | No | No |
+| Pagination | Yes | No | No | No |
+| Field errors | No | No | On submit error | On submit error |
+| Genre/publisher lists | Filter option | Not necessarily | Yes | Yes |
 
-Ký hiệu “có thể” tùy nhu cầu sản phẩm. Ví dụ danh sách có thể dùng `genreId` trong filter URL nhưng chỉ hiển thị `genreName`.
+Entries marked "possibly" depend on product needs. For example, the list may use `genreId` in the filter URL while displaying only `genreName`.
 
-## 8. Tổ chức Controller cho các View
+## 8. Organizing the Controller for the Views
 
-Một `BookController` có thể xử lý các route liên quan đến sách. Controller chuẩn bị dữ liệu trình bày và chuyển form thành lời gọi use case; nó không tự thực hiện quy tắc nghiệp vụ.
+A `BookController` can handle book-related routes. The Controller prepares presentation data and translates forms into use case calls; it does not execute business rules itself.
 
-| HTTP | Route | Mục đích | View/Response |
+| HTTP | Route | Purpose | View/Response |
 |---|---|---|---|
-| GET | `/books` | Xem và tìm kiếm danh sách | `books/list` |
-| GET | `/books/{id}` | Xem chi tiết | `books/detail` |
-| GET | `/books/new` | Hiển thị form tạo | `books/form` |
-| POST | `/books` | Xử lý tạo mới | Redirect hoặc render form lỗi |
-| GET | `/books/{id}/edit` | Hiển thị form sửa | `books/form` |
-| POST | `/books/{id}` | Xử lý cập nhật | Redirect hoặc render form lỗi |
+| GET | `/books` | View and search the list | `books/list` |
+| GET | `/books/{id}` | View details | `books/detail` |
+| GET | `/books/new` | Display create form | `books/form` |
+| POST | `/books` | Process creation | Redirect or render form errors |
+| GET | `/books/{id}/edit` | Display edit form | `books/form` |
+| POST | `/books/{id}` | Process update | Redirect or render form errors |
 
-Đây là route server-rendered minh họa. API JSON có thể dùng route và response DTO khác, nhưng vẫn nên giữ input/output contract tách khỏi Domain Entity.
+These are illustrative server-rendered routes. A JSON API can use different routes and response DTOs, while still keeping input/output contracts separated from the Domain Entity.
 
-### Controller minh họa
+### Illustrative Controller
 
 ```java
 @Controller
@@ -327,8 +327,8 @@ class BookController {
         model.addAttribute("form", BookForm.empty());
         addFormOptions(model);
         model.addAttribute("formAction", "/books");
-        model.addAttribute("pageTitle", "Thêm sách mới");
-        model.addAttribute("submitLabel", "Tạo sách");
+        model.addAttribute("pageTitle", "Add New Book");
+        model.addAttribute("submitLabel", "Create Book");
         return "books/form";
     }
 
@@ -342,14 +342,14 @@ class BookController {
         if (errors.hasErrors()) {
             addFormOptions(model);
             model.addAttribute("formAction", "/books");
-            model.addAttribute("pageTitle", "Thêm sách mới");
-            model.addAttribute("submitLabel", "Tạo sách");
+            model.addAttribute("pageTitle", "Add New Book");
+            model.addAttribute("submitLabel", "Create Book");
             return "books/form";
         }
 
         BookId id = books.create(BookFormMapper.toCreateCommand(
                 form, currentUser.userId()));
-        flash.addFlashAttribute("notice", "Đã tạo sách thành công.");
+        flash.addFlashAttribute("notice", "Book created successfully.");
         return "redirect:/books/" + id.value();
     }
 
@@ -359,8 +359,8 @@ class BookController {
         model.addAttribute("form", BookFormMapper.toForm(data));
         addFormOptions(model);
         model.addAttribute("formAction", "/books/" + id);
-        model.addAttribute("pageTitle", "Chỉnh sửa sách");
-        model.addAttribute("submitLabel", "Lưu thay đổi");
+        model.addAttribute("pageTitle", "Edit Book");
+        model.addAttribute("submitLabel", "Save Changes");
         return "books/form";
     }
 
@@ -375,14 +375,14 @@ class BookController {
         if (errors.hasErrors()) {
             addFormOptions(model);
             model.addAttribute("formAction", "/books/" + id);
-            model.addAttribute("pageTitle", "Chỉnh sửa sách");
-            model.addAttribute("submitLabel", "Lưu thay đổi");
+            model.addAttribute("pageTitle", "Edit Book");
+            model.addAttribute("submitLabel", "Save Changes");
             return "books/form";
         }
 
         books.update(new BookId(id), BookFormMapper.toUpdateCommand(
                 form, currentUser.userId()));
-        flash.addFlashAttribute("notice", "Đã cập nhật sách.");
+        flash.addFlashAttribute("notice", "Book updated.");
         return "redirect:/books/" + id;
     }
 
@@ -393,100 +393,100 @@ class BookController {
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc; mapper, query service, `CurrentUser` và application service là các thành phần cần được định nghĩa theo dự án. Điểm chính là Controller chỉ điều phối request, giữ dữ liệu form khi validation lỗi, nạp lại option và gọi use case khi input hợp lệ.
+This is a structural illustration; the mapper, query service, `CurrentUser`, and application service are components to be defined per project. The key point is that the Controller only coordinates the request, preserves form data on validation failure, reloads options, and calls the use case when input is valid.
 
-Trong Spring MVC, `BindingResult` phải đặt ngay sau tham số `@Valid` tương ứng. Nếu đặt sai vị trí, framework có thể ném exception thay vì cho Controller xử lý lỗi form như dự kiến.
+In Spring MVC, `BindingResult` must be placed immediately after the corresponding `@Valid` parameter. If placed in the wrong position, the framework may throw an exception instead of letting the Controller handle form errors as expected.
 
-## 9. View dùng Form Object và dữ liệu lựa chọn
+## 9. View Using Form Object and Selection Data
 
-Ví dụ template Thymeleaf cho form tạo/sửa:
+Example Thymeleaf template for the create/edit form:
 
 ```html
 <form th:action="${formAction}" th:object="${form}" method="post">
-  <h1 th:text="${pageTitle}">Thêm sách mới</h1>
+  <h1 th:text="${pageTitle}">Add New Book</h1>
 
   <label for="isbn">ISBN</label>
   <input id="isbn" type="text" th:field="*{isbn}">
   <p th:if="${#fields.hasErrors('isbn')}"
-     th:errors="*{isbn}">Lỗi ISBN</p>
+     th:errors="*{isbn}">ISBN error</p>
 
-  <label for="title">Tiêu đề</label>
+  <label for="title">Title</label>
   <input id="title" type="text" th:field="*{title}">
   <p th:if="${#fields.hasErrors('title')}"
-     th:errors="*{title}">Lỗi tiêu đề</p>
+     th:errors="*{title}">Title error</p>
 
-  <label for="authorName">Tác giả</label>
+  <label for="authorName">Author</label>
   <input id="authorName" type="text" th:field="*{authorName}">
 
-  <label for="publisherId">Nhà xuất bản</label>
+  <label for="publisherId">Publisher</label>
   <select id="publisherId" th:field="*{publisherId}">
-    <option value="">-- Chọn nhà xuất bản --</option>
+    <option value="">-- Select publisher --</option>
     <option th:each="publisher : ${publishers}"
             th:value="${publisher.value}"
             th:text="${publisher.label}"></option>
   </select>
 
-  <label for="genreId">Thể loại</label>
+  <label for="genreId">Genre</label>
   <select id="genreId" th:field="*{genreId}">
-    <option value="">-- Chọn thể loại --</option>
+    <option value="">-- Select genre --</option>
     <option th:each="genre : ${genres}"
             th:value="${genre.value}"
             th:text="${genre.label}"></option>
   </select>
 
-  <label for="publicationDate">Ngày xuất bản</label>
+  <label for="publicationDate">Publication date</label>
   <input id="publicationDate" type="date" th:field="*{publicationDate}">
 
-  <label for="description">Mô tả</label>
+  <label for="description">Description</label>
   <textarea id="description" th:field="*{description}"></textarea>
 
-  <button type="submit" th:text="${submitLabel}">Lưu</button>
+  <button type="submit" th:text="${submitLabel}">Save</button>
 </form>
 ```
 
-Template không cần biết `Book` được lưu bằng JPA hay database nào. Nó chỉ biết hợp đồng `form`, `publishers`, `genres`, `pageTitle` và `submitLabel`.
+The template does not need to know whether `Book` is persisted with JPA or which database is used. It only knows the contract: `form`, `publishers`, `genres`, `pageTitle`, and `submitLabel`.
 
-### Tạo và sửa dùng chung template
+### Sharing a Template Between Create and Edit
 
-Có thể truyền `formAction` hoặc dùng route khác nhau cho create/update. Ví dụ trên minh họa form tạo; form sửa cần action `/books/{id}`. Có thể thêm `formAction` vào ViewModel và dùng `th:action` theo giá trị đã chuẩn bị, hoặc tạo hai template nhỏ dùng chung fragment form. Hãy chọn cách dễ đọc, tránh ghép URL tùy tiện từ dữ liệu không tin cậy.
+You can pass `formAction` or use different routes for create/update. The example above illustrates the form; the edit form needs the action `/books/{id}`. You can add `formAction` to the ViewModel and use `th:action` with the prepared value, or create two small templates sharing a form fragment. Choose a readable approach and avoid constructing URLs arbitrarily from untrusted data.
 
-## 10. Giữ dữ liệu form khi validation thất bại
+## 10. Preserving Form Data When Validation Fails
 
-Khi người dùng nhập sai một trường, ứng dụng nên giữ lại các trường hợp lệ để họ sửa tiếp. Trong Spring MVC, `BindingResult` lưu lỗi binding/validation cùng giá trị đã bind. Khi render lại form, Controller phải nạp lại dữ liệu phụ trợ như danh sách thể loại và nhà xuất bản.
+When a user enters an invalid field, the application should preserve the valid fields so they can continue editing. In Spring MVC, `BindingResult` stores binding/validation errors along with the bound values. When re-rendering the form, the Controller must reload auxiliary data such as genres and publishers.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Browser
     participant Controller as BookController
     participant Validator
     participant Service as BookApplicationService
     participant View as books/form
 
-    User->>Browser: Gửi form sách
+    User->>Browser: Submit book form
     Browser->>Controller: POST /books
-    Controller->>Validator: Bind và validate BookForm
-    alt Có lỗi
-        Validator-->>Controller: BindingResult có lỗi
-        Controller->>Controller: Nạp lại publishers và genres
-        Controller-->>View: Form + lỗi + option
-        View-->>Browser: Render lại form
-        Browser-->>User: Giữ giá trị hợp lệ, chỉ rõ trường lỗi
-    else Hợp lệ
-        Validator-->>Controller: Input hợp lệ
+    Controller->>Validator: Bind and validate BookForm
+    alt Has errors
+        Validator-->>Controller: BindingResult with errors
+        Controller->>Controller: Reload publishers and genres
+        Controller-->>View: Form + errors + options
+        View-->>Browser: Re-render form
+        Browser-->>User: Keep valid values, highlight error fields
+    else Valid
+        Validator-->>Controller: Valid input
         Controller->>Service: create(command)
         Service-->>Controller: BookId
-        Controller-->>Browser: Redirect đến chi tiết sách
+        Controller-->>Browser: Redirect to book details
     end
 ```
 
-Không nên lưu lại mọi trường một cách máy móc. Nếu form có mật khẩu, token, dữ liệu nhạy cảm hoặc thông tin thanh toán, cần xóa hoặc xử lý riêng khi render lại. Trong form quản lý sách, ISBN và tiêu đề có thể giữ; các trường nội bộ như trạng thái phê duyệt không nên xuất hiện trong form nếu người dùng không được phép chỉnh sửa.
+Do not blindly preserve every field. If a form contains passwords, tokens, sensitive data, or payment details, clear or handle them separately on re-render. In a book management form, ISBN and title can be preserved; internal fields such as approval status should not appear in the form if the user is not allowed to edit them.
 
-## 11. Chuyển Form Object thành Command
+## 11. Converting Form Object to Command
 
-Form Object phản ánh giao diện nhập liệu. Command phản ánh ý định ứng dụng. Hai cấu trúc có thể giống nhau lúc đầu nhưng không bắt buộc giống nhau.
+The Form Object reflects the input interface. The Command reflects application intent. The two structures may look similar initially, but they are not required to be identical.
 
 ```java
 public record CreateBookCommand(
@@ -512,7 +512,7 @@ public record UpdateBookCommand(
 ) {}
 ```
 
-Mapper chuyển đổi:
+Conversion mapper:
 
 ```java
 public final class BookFormMapper {
@@ -546,11 +546,11 @@ public final class BookFormMapper {
 }
 ```
 
-Trong Controller thực tế, truyền `actorId` vào mapper hoặc tạo command tại handler sau khi lấy người dùng hiện tại. Không lấy `actorId` từ form. Nếu có chuẩn hóa ISBN hoặc title quan trọng với miền, Domain Value Object/Factory nên bảo vệ quy tắc đó; mapper chỉ nên làm chuyển đổi ở ranh giới.
+In a real Controller, pass `actorId` into the mapper or construct the command in the handler after retrieving the current user. Do not read `actorId` from the form. If ISBN or title normalization is domain-critical, a Domain Value Object/Factory should enforce that rule; the mapper should only perform boundary conversion.
 
-## 12. Application Service tạo và cập nhật sách
+## 12. Application Service Creating and Updating Books
 
-Application Service điều phối use case. Nó tải publisher và genre có thẩm quyền, kiểm tra quyền và tạo/cập nhật Domain Model.
+The Application Service orchestrates the use case. It loads authoritative publisher and genre records, verifies permissions, and creates/updates the Domain Model.
 
 ```java
 @Service
@@ -595,13 +595,13 @@ class BookApplicationService {
 }
 ```
 
-Đây là ví dụ khung; các kiểu ID, factory, repository và policy cần được định nghĩa. Kiểm tra ISBN trùng lặp cần được bảo vệ bằng truy vấn và ràng buộc unique phù hợp trong database để xử lý request đồng thời. Kiểm tra ở form một mình không đủ bảo đảm tính duy nhất.
+This is a skeleton example; the ID types, factories, repositories, and policies need to be defined. Duplicate ISBN checks must be protected by queries and an appropriate unique constraint in the database to handle concurrent requests. Checking at the form alone is insufficient to guarantee uniqueness.
 
-Với update, application service cần tải `Book` hiện tại, kiểm tra quyền sửa, kiểm tra publisher/genre còn hợp lệ, rồi gọi hành vi cập nhật trên Model. Không tạo entity mới từ form rồi ghi đè toàn bộ trạng thái, vì có thể làm mất `status`, metadata hoặc các trường do hệ thống quản lý.
+For updates, the application service needs to load the existing `Book`, check edit permissions, verify that publisher/genre are still valid, and invoke the update behavior on the Model. Do not construct a new entity from the form and overwrite the entire state, as that can lose `status`, metadata, or system-managed fields.
 
-## 13. Query Service chuẩn bị dữ liệu trình bày
+## 13. Query Service Preparing Presentation Data
 
-Query Service có thể trả dữ liệu khác nhau cho list, detail và edit form.
+The Query Service can return different data shapes for list, detail, and edit form views.
 
 ```java
 public interface BookQueryService {
@@ -611,21 +611,21 @@ public interface BookQueryService {
 }
 ```
 
-Ví dụ:
+For example:
 
-- `search()` trả các dòng sách ngắn gọn, tên thể loại, trạng thái hiển thị và phân trang.
-- `getDetail()` trả dữ liệu chi tiết cùng các cờ hiển thị hành động theo quyền.
-- `getForEdit()` trả các trường có thể chỉnh sửa, không trả các trường nội bộ không thuộc form.
+- `search()` returns concise book rows, genre names, display statuses, and pagination.
+- `getDetail()` returns detailed data along with permission-based action visibility flags.
+- `getForEdit()` returns editable fields without returning internal fields that do not belong on the form.
 
-Query có thể dùng projection để chỉ tải cột cần thiết. Với trang danh sách, không cần tải toàn bộ entity graph nếu chỉ hiển thị tiêu đề, tác giả và thể loại. Với trang chi tiết, có thể tải thêm mô tả và nhà xuất bản.
+Queries can use projections to load only necessary columns. For the list page, there is no need to load the entire entity graph if only title, author, and genre are displayed. For the detail page, description and publisher can be loaded as well.
 
-### Dữ liệu hiển thị cần định dạng ở đâu?
+### Where Should Display Data Be Formatted?
 
-Có thể định dạng ngày, tiền tệ hoặc nhãn trạng thái trong presentation mapper/formatter. Domain giữ kiểu dữ liệu có ý nghĩa như `LocalDate`, `Money` và `BookStatus`; ViewModel có thể cung cấp `publicationDateText` hoặc `statusLabel`. Không lưu chuỗi ngày đã định dạng làm dữ liệu nghiệp vụ vì locale và cách hiển thị có thể thay đổi.
+Dates, currencies, or status labels can be formatted in a presentation mapper/formatter. The Domain keeps meaningful types such as `LocalDate`, `Money`, and `BookStatus`; the ViewModel can provide `publicationDateText` or `statusLabel`. Do not store formatted date strings as business data because locales and display formats can change.
 
-## 14. Tổ chức template cho danh sách, chi tiết và form
+## 14. Organizing Templates for List, Details, and Form
 
-Một cấu trúc template có thể như sau:
+A template structure might look like this:
 
 ```text
 templates/
@@ -638,15 +638,15 @@ templates/
         └── messages.html
 ```
 
-`list.html` dùng `BookListViewModel`; `detail.html` dùng `BookDetailViewModel`; `form.html` dùng Form Object cùng option data. Fragment có thể tái sử dụng phần nhập ISBN, tiêu đề, tác giả hoặc phần hiển thị thông báo.
+`list.html` uses `BookListViewModel`; `detail.html` uses `BookDetailViewModel`; `form.html` uses the Form Object along with option data. Fragments can reuse ISBN, title, and author inputs or message displays.
 
-Không nên đưa toàn bộ logic chọn dữ liệu vào template. Template có thể lặp qua danh sách, hiển thị điều kiện đơn giản và định dạng presentation, nhưng query, authorization và business rule phải được xử lý trước ở server.
+Do not place all data selection logic into templates. Templates can iterate over lists, perform simple conditional rendering, and handle presentation formatting, but queries, authorization, and business rules must be handled beforehand on the server.
 
-## 15. Luồng tạo sách hoàn chỉnh
+## 15. Complete Book Creation Flow
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Browser
     participant Controller as BookController
     participant FormData as BookFormDataService
@@ -654,84 +654,84 @@ sequenceDiagram
     participant Repo as Repositories
     participant DB as Database
 
-    User->>Browser: Mở Thêm sách
+    User->>Browser: Open Add Book
     Browser->>Controller: GET /books/new
-    Controller->>FormData: Lấy publisher/genre options
-    FormData->>Repo: Đọc dữ liệu lựa chọn
+    Controller->>FormData: Get publisher/genre options
+    FormData->>Repo: Read selection data
     Repo->>DB: SELECT options
-    DB-->>Repo: Danh sách lựa chọn
+    DB-->>Repo: Option lists
     Repo-->>FormData: Option data
     FormData-->>Controller: Publishers + Genres
     Controller-->>Browser: Render books/form
-    User->>Browser: Nhập và gửi form
+    User->>Browser: Fill and submit form
     Browser->>Controller: POST /books
-    Controller->>Controller: Bind BookForm và validate
-    alt Validation lỗi
-        Controller->>FormData: Nạp lại option data
-        Controller-->>Browser: Render lại form cùng lỗi
-    else Hợp lệ
+    Controller->>Controller: Bind BookForm and validate
+    alt Validation error
+        Controller->>FormData: Reload option data
+        Controller-->>Browser: Re-render form with errors
+    else Valid
         Controller->>App: create(CreateBookCommand)
-        App->>Repo: Kiểm tra publisher, genre và lưu Book
+        App->>Repo: Verify publisher, genre and save Book
         Repo->>DB: SELECT/INSERT
-        DB-->>Repo: Kết quả
+        DB-->>Repo: Result
         Repo-->>App: BookId
         App-->>Controller: BookId
         Controller-->>Browser: Redirect /books/{id}
     end
 ```
 
-Sơ đồ tập trung vào dữ liệu và trách nhiệm. Trong ứng dụng thực tế, transaction, kiểm tra quyền, lỗi ISBN trùng và concurrency cần được xử lý đầy đủ ở application/data layer.
+The diagram focuses on data and responsibilities. In a real application, transactions, permission checks, duplicate ISBN errors, and concurrency must be fully handled in the application/data layers.
 
-## 16. Lỗi thường gặp khi thiết kế View và dữ liệu
+## 16. Common Mistakes When Designing Views and Data
 
-### Dùng một Book Entity cho form, View và database
+### Using One Book Entity for Form, View, and Database
 
-Form có thể nhận trường nội bộ; View có thể lộ quan hệ persistence; thay đổi schema có thể làm hỏng hợp đồng giao diện. Tách Form Object và ViewModel khi các trách nhiệm khác nhau.
+Forms may accept internal fields; Views may expose persistence relationships; schema changes can break the UI contract. Separate the Form Object and ViewModel when responsibilities differ.
 
-### View tự truy vấn hoặc gọi repository
+### Views Querying or Calling Repositories Directly
 
-Template trở nên phụ thuộc database và có thể tạo N+1 query. Hãy chuẩn bị dữ liệu trước khi render.
+Templates become coupled to the database and can cause N+1 queries. Prepare data before rendering.
 
-### Form nhận `status`, `createdBy` hoặc `ownerId`
+### Forms Accepting `status`, `createdBy`, or `ownerId`
 
-Client có thể sửa các trường đó. Chỉ nhận dữ liệu được phép và lấy giá trị do hệ thống quản lý từ nguồn có thẩm quyền.
+Clients can tamper with those fields. Accept only allowed input and obtain system-managed values from authoritative sources.
 
-### Không nạp lại option khi form lỗi
+### Failing to Reload Options When Form Has Errors
 
-Dropdown bị rỗng sau validation thất bại. Hãy nạp lại publishers/genres trước khi render form.
+Dropdowns become empty after validation fails. Reload publishers/genres before re-rendering the form.
 
-### Dùng tên hiển thị thay cho ID trong form
+### Using Display Names Instead of IDs in Forms
 
-Hai thể loại có thể trùng tên; tên có thể đổi. Dùng ID ổn định làm value và tên làm label, sau đó xác minh ID ở server.
+Two genres can have the same name; names can change. Use a stable ID as the option value and the name as the label, then verify the ID on the server.
 
-### Dùng cùng ViewModel cho list và detail
+### Using the Same ViewModel for List and Detail
 
-Danh sách tải quá nhiều dữ liệu; chi tiết thiếu thông tin hoặc phải truy vấn bổ sung trong View. Tạo projection theo nhu cầu từng View.
+The list loads too much data; details lack information or require extra queries in the View. Create projections tailored to each View's needs.
 
-### Dùng cờ `canEdit` làm cơ chế bảo mật
+### Using the `canEdit` Flag as a Security Mechanism
 
-Ẩn nút sửa không ngăn request trực tiếp. Use case vẫn phải kiểm tra quyền.
+Hiding an edit button does not prevent direct requests. Use cases must still verify permissions.
 
-### Chuyển tất cả logic vào Controller hoặc Mapper
+### Putting All Logic into the Controller or Mapper
 
-Controller chỉ điều phối; mapper chuyển đổi representation. Quy tắc tạo, sửa, lưu hành hoặc lưu trữ sách thuộc application/domain.
+The Controller only coordinates; mappers convert representations. Rules for creating, editing, activating, or archiving books belong in application/domain.
 
-## 17. Kiểm thử dữ liệu của từng View
+## 17. Testing Data for Each View
 
-Kiểm thử nên xác minh cả dữ liệu được cung cấp và dữ liệu không được phép xuất hiện.
+Tests should verify both provided data and disallowed data.
 
-| Phạm vi | Nội dung cần kiểm tra | Ví dụ |
+| Scope | What to Verify | Example |
 |---|---|---|
-| Book List Query | Chỉ lấy trường cần cho danh sách | Có title, author, genre; không tải description dài nếu không cần |
-| Book Detail Query | Có đủ dữ liệu chi tiết | Publisher name và publication date đúng |
-| Form GET | Có Form Object rỗng/giá trị ban đầu và options | Dropdown có genre/publisher hợp lệ |
-| Form POST hợp lệ | Bind đúng trường và gọi use case | ISBN, title, publisherId được chuyển đúng |
-| Form POST lỗi | Giữ input hợp lệ và lỗi theo field | Title còn nguyên, lỗi ISBN hiển thị |
-| Mass assignment | Bỏ qua/từ chối field ngoài hợp đồng | `status=ARCHIVED` không thể gửi qua form tạo |
-| Authorization | View và use case tuân theo quyền | Người không có quyền không thể sửa dù gọi URL trực tiếp |
-| Response mapper | Chỉ trả dữ liệu được phép | Không có `createdBy` hoặc thông tin nội bộ |
+| Book List Query | Fetches only fields needed for list | Has title, author, genre; avoids loading long description if unneeded |
+| Book Detail Query | Contains complete detail data | Publisher name and publication date are accurate |
+| Form GET | Has empty/initial Form Object and options | Dropdown has valid genres/publishers |
+| Valid Form POST | Binds fields properly and calls use case | ISBN, title, publisherId are passed accurately |
+| Invalid Form POST | Preserves valid input and field errors | Title remains intact, ISBN error is shown |
+| Mass assignment | Ignores/rejects out-of-contract fields | `status=ARCHIVED` cannot be submitted via create form |
+| Authorization | View and use case enforce permissions | Unauthorized user cannot edit even via direct URL |
+| Response mapper | Returns only allowed data | No `createdBy` or internal information exposed |
 
-### Ví dụ kiểm thử Controller với MockMvc
+### Example Controller Test with MockMvc
 
 ```java
 @WebMvcTest(BookController.class)
@@ -785,52 +785,52 @@ class BookControllerTest {
 }
 ```
 
-Ví dụ giả định Spring Security được bật và CSRF áp dụng cho POST form. Các bean được mock để tập trung vào hành vi Controller; test use case và repository cần được thực hiện riêng. `@MockitoBean` có sẵn ở các phiên bản Spring mới; với dự án cũ hơn, dùng annotation mock bean tương ứng của phiên bản đang sử dụng.
+The example assumes Spring Security is enabled and CSRF applies to POST forms. Beans are mocked to focus on Controller behavior; use case and repository tests must be implemented separately. `@MockitoBean` is available in newer Spring versions; for older projects, use the mock bean annotation of the version in use.
 
-### Kiểm thử Mapper
+### Testing Mappers
 
-Test mapper cần xác minh:
+Mapper tests should verify:
 
-- `BookStatus.ACTIVE` được chuyển thành nhãn đúng theo locale.
-- `LocalDate` được định dạng theo quy ước hiển thị.
-- ID được giữ chính xác trong link hoặc option value.
-- Trường nhạy cảm/nội bộ không xuất hiện trong ViewModel công khai.
-- Cờ `canEdit` được tính theo quyền đã xác minh, nhưng use case vẫn kiểm tra lại khi thực thi.
+- `BookStatus.ACTIVE` is converted to the right localized label.
+- `LocalDate` is formatted according to display conventions.
+- IDs are preserved accurately in links or option values.
+- Sensitive/internal fields do not appear in public ViewModels.
+- The `canEdit` flag is computed from verified permissions, while the use case still re-checks on execution.
 
-## 18. Quy trình thiết kế View và dữ liệu cho chức năng mới
+## 18. Process for Designing Views and Data for a New Feature
 
-Khi thêm một màn hình quản lý sách hoặc một chức năng tương tự, hãy thực hiện theo trình tự:
+When adding a book management screen or similar feature, follow this sequence:
 
-1. **Xác định công việc người dùng:** xem danh sách, xem chi tiết, tạo, sửa hay thay đổi trạng thái?
-2. **Liệt kê View:** mỗi công việc cần màn hình hoặc response nào?
-3. **Liệt kê trường cần hiển thị:** dữ liệu nào thực sự cần cho View?
-4. **Liệt kê trường được nhập:** client được phép gửi những giá trị nào?
-5. **Phân biệt dữ liệu do hệ thống quản lý:** ID, owner, status, timestamp và audit field.
-6. **Thiết kế Form Object:** kiểu dữ liệu, giới hạn, validation và nested input.
-7. **Xác định dữ liệu phụ trợ:** option list, filter, lookup và mặc định.
-8. **Thiết kế ViewModel:** dữ liệu hiển thị, nhãn, phân trang và action visibility.
-9. **Tạo use case:** command/query và quy tắc nghiệp vụ tương ứng.
-10. **Chọn query/persistence:** projection phù hợp, tránh tải thừa và bảo vệ concurrency.
-11. **Xử lý lỗi và bảo mật:** giữ form an toàn, kiểm tra quyền, không tin ID từ client.
-12. **Viết test:** xác minh input, output, trường bị cấm và từng trạng thái View.
+1. **Identify user tasks:** viewing list, viewing details, creating, editing, or changing status?
+2. **List Views:** which screen or response does each task need?
+3. **List display fields:** what data does the View actually need?
+4. **List input fields:** which values is the client permitted to submit?
+5. **Distinguish system-managed data:** ID, owner, status, timestamps, and audit fields.
+6. **Design Form Object:** data types, limits, validation, and nested inputs.
+7. **Identify auxiliary data:** option lists, filters, lookups, and defaults.
+8. **Design ViewModel:** display data, labels, pagination, and action visibility.
+9. **Create use cases:** commands/queries and corresponding business rules.
+10. **Choose query/persistence:** appropriate projections, avoid over-fetching, and protect concurrency.
+11. **Handle errors and security:** preserve forms safely, check permissions, do not trust client IDs.
+12. **Write tests:** verify inputs, outputs, forbidden fields, and each View state.
 
-## 19. Checklist trước khi hoàn tất
+## 19. Pre-Completion Checklist
 
-- [ ] Đã xác định các View theo công việc của người dùng.
-- [ ] Mỗi View có danh sách dữ liệu cần hiển thị rõ ràng.
-- [ ] Form Object chỉ chứa trường người dùng được phép nhập.
-- [ ] Trường hệ thống như ID, status, owner và timestamp không bị bind tùy tiện.
-- [ ] Dữ liệu phụ trợ cho dropdown/filter được nạp đầy đủ.
-- [ ] Giá trị form được giữ an toàn khi validation thất bại.
-- [ ] ViewModel không phơi bày entity graph hoặc dữ liệu nội bộ.
-- [ ] Query chỉ tải dữ liệu cần cho View.
-- [ ] Controller không chứa quy tắc nghiệp vụ hoặc truy vấn persistence trực tiếp.
-- [ ] Use case xác minh quyền và dữ liệu có thẩm quyền.
-- [ ] Template chỉ trình bày dữ liệu đã chuẩn bị.
-- [ ] Test bao phủ View thành công, form lỗi, mass assignment và quyền truy cập.
+- [ ] Views are identified based on user tasks.
+- [ ] Each View has a clear list of data to display.
+- [ ] Form Objects contain only fields the user is allowed to enter.
+- [ ] System fields such as ID, status, owner, and timestamps are not arbitrarily bound.
+- [ ] Auxiliary data for dropdowns/filters is fully loaded.
+- [ ] Form values are safely preserved when validation fails.
+- [ ] ViewModels do not expose entity graphs or internal data.
+- [ ] Queries load only the data needed for the View.
+- [ ] Controllers contain no business rules or direct persistence queries.
+- [ ] Use cases verify permissions and authoritative data.
+- [ ] Templates only render prepared data.
+- [ ] Tests cover successful Views, form errors, mass assignment, and access permissions.
 
-## Kết luận
+## Conclusion
 
-Trong ví dụ quản lý sách, cần xác định View theo công việc: danh sách, chi tiết, tạo và sửa. Mỗi View có nhu cầu dữ liệu riêng. `Book` biểu diễn dữ liệu nghiệp vụ; `BookForm` nhận dữ liệu người dùng được phép nhập; dữ liệu phụ trợ cung cấp lựa chọn cho form; `BookListViewModel`, `BookDetailViewModel` và `BookFormPageViewModel` chuẩn bị dữ liệu để trình bày.
+In the book management example, Views must be identified by task: list, details, create, and edit. Each View has distinct data needs. `Book` represents domain data; `BookForm` accepts user-permitted input data; auxiliary data supplies form options; `BookListViewModel`, `BookDetailViewModel`, and `BookFormPageViewModel` prepare data for presentation.
 
-Controller nhận request, bind và validate Form Object, nạp lại option khi lỗi, chuyển input thành Command và gọi Application Service. Use case kiểm tra quyền, tải publisher/genre có thẩm quyền và thay đổi Domain Model; Query Service chuẩn bị projection phù hợp; View chỉ render dữ liệu đã được cung cấp. Tách các nhóm dữ liệu này giúp tránh mass assignment, giảm truy vấn dư thừa, giữ hợp đồng giao diện rõ ràng và làm cho ứng dụng MVC dễ kiểm thử, bảo trì hơn.
+The Controller receives requests, binds and validates the Form Object, reloads options on error, converts input into a Command, and invokes the Application Service. The use case checks permissions, loads authoritative publisher/genre records, and updates the Domain Model; the Query Service prepares appropriate projections; and the View only renders supplied data. Separating these data groups prevents mass assignment, reduces redundant queries, keeps UI contracts clear, and makes the MVC application easier to test and maintain.

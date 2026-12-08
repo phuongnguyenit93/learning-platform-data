@@ -1,34 +1,34 @@
-# Mất kết nối, khôi phục tác vụ và giới hạn hàng đợi dựa trên Redis List
+# Disconnects, Job Recovery, and Bounding Queues Based on Redis List
 
-## 1. Bài toán: một hàng đợi hoạt động đúng cả khi mọi thứ không thuận lợi
+## 1. The Problem: A Queue That Works Even When Things Go Wrong
 
-Redis List là một danh sách có thứ tự, có thể thêm và lấy phần tử ở hai đầu. Nhờ các lệnh như `LPUSH`, `RPOP`, `BLPOP`, `BRPOP` và `BLMOVE`, List thường được dùng để xây hàng đợi đơn giản giữa producer và worker.
+A Redis List is an ordered sequence allowing additions and removals at both ends. Thanks to commands like `LPUSH`, `RPOP`, `BLPOP`, `BRPOP`, and `BLMOVE`, Lists are often used to build simple queues between producers and workers.
 
-Ví dụ, dịch vụ Java nhận yêu cầu gửi email xác nhận đơn hàng: HTTP API ghi một tác vụ vào Redis; một hoặc nhiều worker lấy tác vụ và gọi dịch vụ email. Khi mọi thành phần đều hoạt động, mô hình này dễ triển khai. Tuy nhiên, câu hỏi khó xuất hiện khi:
+For example, a Java service receives requests to send order confirmation emails: the HTTP API pushes a job into Redis; one or more workers pull jobs and call the email service. When everything goes smoothly, this pattern is easy to implement. Hard questions arise when:
 
-- Worker lấy tác vụ xong rồi **mất kết nối hoặc sập tiến trình**.
-- Tác vụ đã hoàn tất nhưng **phản hồi ACK hoặc phản hồi Redis bị mất**.
-- Một worker chạy quá lâu, bị coi là chết và tác vụ được giao lại.
-- Producer tạo tác vụ nhanh hơn khả năng tiêu thụ khiến List **tăng không giới hạn**.
-- Redis primary xảy ra failover, AOF/RDB chưa kịp lưu hoặc replica chưa nhận write.
-- Tác vụ lỗi liên tục, cần retry có giới hạn và chuyển sang hàng đợi lỗi.
+- A worker pops a job and then **loses connection or crashes**.
+- A job finishes, but the **ACK or Redis reply is lost**.
+- A worker runs too long, gets presumed dead, and the job is reassigned.
+- Producers create jobs faster than consumers handle them, causing the List to **grow unbounded**.
+- A Redis primary fails over before AOF/RDB flushes or replicas receive the write.
+- Jobs fail repeatedly, requiring bounded retries and routing to a dead-letter queue.
 
-Đây là nội dung của chương **List** trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, liên kết với các chủ đề thiết kế key, TTL, lưu bền, replication, clustering, Java client và chẩn đoán hiệu năng. Mục tiêu không chỉ biết lệnh mà còn hiểu **bảo đảm thực tế** của hàng đợi trước lỗi.
+This material belongs to the **List** chapter in module `DATABASE_ENGINE_KEY_VALUE_REDIS`, connecting to key design, TTL, persistence, replication, clustering, Java clients, and performance diagnostics. The goal is not merely knowing commands, but understanding a queue's **real guarantees under failure**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tích độ tin cậy của queue `LPUSH` + `BRPOP` khi worker/mạng gặp sự cố.
-2. Dùng `BLMOVE` đưa job từ List chờ sang List đang xử lý, ACK bằng `LREM` và tổ chức recovery.
-3. Phân biệt **at-most-once**, **at-least-once** và yêu cầu xử lý đúng một lần (*effectively-once* qua idempotency).
-4. Thiết kế lease/timeout, retry, dead-letter queue (DLQ) và cơ chế giám sát.
-5. Đặt giới hạn độ dài queue bằng một thao tác nguyên tử, thực hiện backpressure và tính đến memory limit.
-6. Nhận diện giới hạn List khi triển khai trên Redis Cluster, Redis persistence/replication và Java.
+1. Analyze the reliability of an `LPUSH` + `BRPOP` queue under worker/network failures.
+2. Use `BLMOVE` to move jobs from a waiting List to a processing List, ACK with `LREM`, and organize recovery.
+3. Distinguish **at-most-once**, **at-least-once**, and **effectively-once** processing via idempotency.
+4. Design leases/timeouts, retries, dead-letter queues (DLQ), and monitoring.
+5. Enforce queue length caps atomically, implement backpressure, and account for memory limits.
+6. Recognize List limitations with Redis Cluster, Redis persistence/replication, and Java.
 
-## 2. Nền tảng: List làm queue FIFO như thế nào?
+## 2. Foundation: How Does List Implement a FIFO Queue?
 
-Một cách phổ biến để triển khai FIFO là **producer thêm bên trái**, worker **lấy bên phải**:
+A common FIFO pattern has **producers push on the left** and workers **pop from the right**:
 
 ```text
 Producer:
@@ -37,29 +37,29 @@ Producer:
   LPUSH queue:mail:ready job-C      # [C, B, A]
 
 Worker:
-  BRPOP queue:mail:ready 0         # lấy A trước
-  BRPOP queue:mail:ready 0         # lấy B tiếp
+  BRPOP queue:mail:ready 0         # retrieves A first
+  BRPOP queue:mail:ready 0         # retrieves B next
 
-List còn lại: [C]
-                 LEFT             RIGHT
+Remaining List: [C]
+                  LEFT             RIGHT
 ```
 
-Mẫu này FIFO đối với thứ tự các lệnh `LPUSH` được Redis thực thi; khi nhiều producer gửi đồng thời, thứ tự xử lý tại Redis có thể khác thứ tự sự kiện diễn ra bên ngoài. Khi có nhiều worker, thứ tự **bắt đầu xử lý** có thể theo lúc pop, nhưng thứ tự **hoàn thành** không được bảo đảm.
+This pattern is FIFO with respect to the order Redis executes `LPUSH` commands; when multiple producers send concurrently, server processing order may differ from external event creation order. With multiple workers, **processing start** order may follow pop order, while **completion** order is not guaranteed.
 
-| Lệnh | Vai trò | Chú ý |
+| Command | Role | Notes |
 |---|---|---|
-| `LPUSH key value` | Đưa item vào đầu trái | Trả độ dài List mới |
-| `RPOP key` | Lấy và **xóa** item ở đầu phải | Trả null nếu key không có/không còn item |
-| `BRPOP key timeout` | Chờ lấy từ đầu phải khi List rỗng | Khi có item, nó bị xóa ngay khi trả về |
-| `LLEN key` | Đếm item trong List | Trả `0` nếu List không có |
-| `LRANGE key start stop` | Xem một phạm vi item | Không xóa; không dùng đọc toàn bộ List khổng lồ |
-| `LREM key count element` | Xóa item khớp giá trị | Cần bảo đảm ID tác vụ duy nhất khi dùng để ACK |
+| `LPUSH key value` | Push item to left head | Returns new List length |
+| `RPOP key` | Pop and **remove** item from right tail | Returns null if key missing/empty |
+| `BRPOP key timeout` | Wait to pop from right when List is empty | Once an item arrives, it is removed immediately on return |
+| `LLEN key` | Count items in List | Returns `0` if List does not exist |
+| `LRANGE key start stop` | View a range of items | Non-destructive; never read an entire huge List |
+| `LREM key count element` | Remove items matching value | Requires unique job IDs when used for ACK |
 
-`BRPOP` là **blocking command**: Redis có thể giữ request chờ mà không bắt CPU bận theo kiểu vòng lặp `RPOP` liên tục. Tham số timeout dùng đơn vị **giây**; `0` nghĩa là chờ vô hạn, còn timeout dương giới hạn thời gian chờ. Tùy phiên bản/client, blocking timeout có thể nhận số thực; hãy kiểm tra khả năng tương thích.
+`BRPOP` is a **blocking command**: Redis holds the request waiting without busy-looping `RPOP`. The timeout argument is in **seconds**; `0` means wait indefinitely, while a positive timeout limits wait duration. Depending on version/client, blocking timeouts may accept fractional floats; verify compatibility.
 
-### 2.1. Chạy thử queue đơn giản
+### 2.1. Testing a simple queue
 
-Trong terminal producer:
+In the producer terminal:
 
 ```bash
 redis-cli DEL lab:mail:ready
@@ -68,7 +68,7 @@ redis-cli LPUSH lab:mail:ready job-B
 redis-cli LLEN lab:mail:ready
 ```
 
-Trong terminal worker:
+In the worker terminal:
 
 ```bash
 redis-cli BRPOP lab:mail:ready 5
@@ -76,76 +76,76 @@ redis-cli BRPOP lab:mail:ready 5
 redis-cli BRPOP lab:mail:ready 5
 ```
 
-Hai lần đầu nhận `job-A` rồi `job-B`. Lần thứ ba chờ tối đa khoảng năm giây, sau đó trả **null reply** nếu không có job. Null do timeout không phải bằng chứng Redis đã mất dữ liệu trong quá khứ, mà là “không có item được lấy trước hạn”.
+The first two calls return `job-A` then `job-B`. The third waits up to about five seconds, then returns a **null reply** if no job arrives. A null from timeout is not proof Redis lost past data—it means "no item arrived before the deadline."
 
-Redis không duy trì key List rỗng theo thao tác thông thường: khi item cuối bị pop, key có thể biến mất; `LLEN` trên key đó vẫn trả `0`. Tương tự, timeout của một lệnh blocking không có nghĩa List đã bị xóa; nó chỉ phản ánh kết quả chờ.
+Redis does not preserve empty List keys under ordinary operations: once the last item is popped, the key disappears; `LLEN` on that key still returns `0`. Likewise, a blocking command timing out does not mean the List was deleted; it only reflects the wait outcome.
 
-## 3. Vì sao LPUSH + BRPOP có thể làm mất tác vụ?
+## 3. Why Can LPUSH + BRPOP Lose Jobs?
 
-Vấn đề nằm ở **thời điểm xóa job**: `BRPOP` xóa job khỏi List **trước khi** ứng dụng hoàn tất xử lý bên ngoài Redis.
+The issue lies in **when the job is removed**: `BRPOP` removes the job from the List **before** the application finishes processing outside Redis.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
     participant R as Redis List ready
     participant W as Worker
-    participant E as Hệ thống ngoài
+    participant E as External system
     P->>R: LPUSH job-A
     W->>R: BRPOP ready
-    R-->>W: job-A (đã xóa khỏi ready)
-    Note over W: Worker bị crash
-    Note over R,W: Không còn bản ghi job trong ready
-    Note over E: Side effect chưa diễn ra
+    R-->>W: job-A (removed from ready)
+    Note over W: Worker crashes
+    Note over R,W: No job record left in ready
+    Note over E: Side effect has not occurred
 ```
 
-**Nhận xét:** Redis đã xử lý `BRPOP` đúng theo hợp đồng lệnh. Chính **giao thức ứng dụng** không có xác nhận hoàn tất (*acknowledgement*) và không lưu trạng thái *đang xử lý*, nên không thể tự khôi phục job sau crash.
+**Observation:** Redis executed `BRPOP` strictly according to its command contract. It is the **application protocol** that lacks completion confirmation (*acknowledgement*) and *in-flight* state tracking, making automatic crash recovery impossible.
 
-### 3.1. Bảng thời điểm lỗi
+### 3.1. Failure timing table
 
-| Thời điểm lỗi | Trạng thái ở queue đơn giản | Hệ quả |
+| Failure timing | State in simple queue | Consequence |
 |---|---|---|
-| Producer chưa gửi `LPUSH` | Job chưa có trong Redis | Producer cần quyết định gửi lại/ghi vào nguồn bền vững |
-| Redis đã thực thi `LPUSH` nhưng phản hồi về producer mất | Job **có thể** đã có trong ready | Retry mù có thể tạo **job trùng** |
-| Worker chờ `BRPOP` rồi ngắt kết nối trước khi Redis thực thi pop | Job còn trong ready nếu chưa bị worker khác lấy | Kết nối lại và tiếp tục chờ |
-| Redis đã pop nhưng phản hồi về worker mất | Job đã bị xóa khỏi ready nhưng worker có thể chưa thấy | Job có thể bị **mất đối với ứng dụng** |
-| Worker nhận job rồi chết trước khi xử lý | Job không còn trong ready | Không có recovery tự động |
-| Worker xử lý xong rồi chết | Side effect có thể đã xảy ra | Không còn trạng thái ACK để suy luận |
+| Producer has not sent `LPUSH` | Job is not in Redis | Producer must decide whether to retry or write to a durable store |
+| Redis executed `LPUSH` but reply to producer was lost | Job **may** already be in ready | Blind retry can create **duplicate jobs** |
+| Worker waiting on `BRPOP` disconnects before Redis pops | Job remains in ready unless claimed by another worker | Reconnect and continue waiting |
+| Redis popped the item but reply to worker was lost | Job was removed from ready, yet worker may not see it | Job may be **lost to the application** |
+| Worker receives job then crashes before processing | Job is no longer in ready | No automatic recovery |
+| Worker finishes processing then crashes | Side effect may have occurred | No ACK state left to infer outcome |
 
-Một lệnh Redis nguyên tử **không đồng nghĩa** thao tác nghiệp vụ liên quan (gửi email, gọi HTTP, commit database) cũng nằm trong cùng transaction. Redis và hệ thống ngoài không tự có giao dịch phân tán.
+An atomic Redis command **does not mean** related business actions (sending email, HTTP calls, DB commits) share the same transaction. Redis and external systems do not automatically participate in distributed transactions.
 
-## 4. Reliable List queue: ready → processing → ACK
+## 4. Reliable List Queue: ready → processing → ACK
 
-Để không xóa hẳn job ngay khi worker nhận, dùng hai List:
+To avoid deleting a job permanently as soon as a worker picks it up, use two Lists:
 
 ```text
-queue:{mail}:ready                  # job chờ
-queue:{mail}:processing             # job đã giao nhưng chưa ACK
+queue:{mail}:ready                  # waiting jobs
+queue:{mail}:processing             # claimed but unacknowledged jobs
 
-  Producer                Worker nhận             Worker hoàn thành
-  LPUSH ready jobId  ---> BLMOVE ready processing  ---> LREM processing 1 jobId
+  Producer                Worker claims           Worker finishes
+  LPUSH ready jobId  ---> BLMOVE ready processing ---> LREM processing 1 jobId
                             RIGHT LEFT                (ACK)
 ```
 
-Ý tưởng:
+Idea:
 
-1. Producer tạo một **job ID duy nhất** và đẩy vào `ready`.
-2. Worker lấy job từ `ready` đồng thời đưa nó vào `processing` trong **một lệnh Redis nguyên tử**.
-3. Worker thực thi tác vụ và ghi nhận kết quả ở nơi đích.
-4. **Chỉ khi xử lý thành công**, worker ACK bằng cách xóa đúng job khỏi `processing`.
-5. Một tiến trình recovery theo dõi các job ở `processing` quá hạn và đưa lại về `ready` hoặc sang DLQ.
+1. Producer generates a **unique job ID** and pushes it to `ready`.
+2. Worker pops from `ready` and pushes to `processing` in **one atomic Redis command**.
+3. Worker executes the task and persists the outcome at the destination.
+4. **Only after succeeding**, worker ACKs by removing that exact job from `processing`.
+5. A recovery process monitors overdue jobs in `processing` and returns them to `ready` or sends them to a DLQ.
 
-Mẫu này giúp tránh khoảng trống “pop khỏi ready rồi chưa kịp đưa vào processing”. Tuy nhiên, **List không tự cung cấp** pending-entry list, lease, ACK, retry count hay auto-claim. Ứng dụng vẫn phải hiện thực và giám sát các phần đó.
+This pattern closes the gap between popping from `ready` and pushing to `processing`. However, **Lists do not natively provide** a pending-entry list, leases, ACKs, retry counts, or auto-claim. The application must implement and monitor those pieces.
 
-### 4.1. BLMOVE và LMOVE
+### 4.1. BLMOVE and LMOVE
 
-Từ Redis 6.2, lệnh chuyển phần tử giữa hai List là:
+Starting in Redis 6.2, the commands to move elements between two Lists are:
 
 ```text
 LMOVE source destination LEFT|RIGHT LEFT|RIGHT
 BLMOVE source destination LEFT|RIGHT LEFT|RIGHT timeout
 ```
 
-Với queue FIFO dùng `LPUSH`, lựa chọn `RIGHT LEFT` nghĩa là lấy job cũ nhất bên phải của `ready` và đưa nó sang bên trái `processing`:
+For a FIFO queue populated with `LPUSH`, choosing `RIGHT LEFT` pops the oldest job from the right of `ready` and places it on the left of `processing`:
 
 ```bash
 redis-cli DEL 'queue:{mail}:ready' 'queue:{mail}:processing'
@@ -156,132 +156,132 @@ redis-cli LRANGE 'queue:{mail}:ready' 0 -1
 redis-cli LRANGE 'queue:{mail}:processing' 0 -1
 ```
 
-Kết quả `BLMOVE` là `job-A`; `processing` chứa `job-A`, còn `ready` chứa `job-B`. Lệnh `BLMOVE` có thể chờ nếu source rỗng; `LMOVE` là biến thể **không blocking**, trả null ngay nếu source không có item.
+`BLMOVE` returns `job-A`; `processing` holds `job-A`, while `ready` holds `job-B`. `BLMOVE` waits if source is empty; `LMOVE` is the **non-blocking** variant, returning null immediately if source has no items.
 
-`BRPOPLPUSH source destination timeout` là cách diễn đạt cũ của việc lấy bên phải và đẩy sang bên trái; từ Redis 6.2 lệnh này đã được **đánh dấu deprecated**, nên ưu tiên `BLMOVE ... RIGHT LEFT timeout` khi server/client hỗ trợ. Với phiên bản cũ hơn, phải xác nhận lệnh và đường nâng cấp trước khi dùng.
+`BRPOPLPUSH source destination timeout` was the older way to pop from right and push to left; since Redis 6.2 it is **deprecated**, so prefer `BLMOVE ... RIGHT LEFT timeout` when server/client support it. On older versions, verify supported commands and upgrade paths beforehand.
 
-**Lưu ý Redis Cluster:** hai key tham gia một lệnh `LMOVE`/`BLMOVE` phải thỏa điều kiện cùng hash slot. Hash tag `{mail}` trong ví dụ giữ `ready` và `processing` cùng slot. Không gắn **cùng một hash tag toàn cục** cho mọi queue nếu muốn các queue độc lập phân bố lên nhiều primary.
+**Redis Cluster note:** both keys participating in an `LMOVE`/`BLMOVE` command must reside in the same hash slot. The `{mail}` hash tag in the example keeps `ready` and `processing` in the same slot. Do not use **one global hash tag** for every queue if independent queues should spread across multiple primaries.
 
-### 4.2. ACK bằng LREM
+### 4.2. ACKing with LREM
 
-Sau khi thực hiện side effect thành công:
+After the side effect succeeds:
 
 ```bash
 redis-cli LREM 'queue:{mail}:processing' 1 job-A
 redis-cli LRANGE 'queue:{mail}:processing' 0 -1
 ```
 
-`LREM key 1 value` xóa **một lần xuất hiện đầu tiên** của value từ trái sang phải. Phản hồi `1` nghĩa là đã xóa được một item; `0` nghĩa là không tìm thấy. Với các queue dùng payload trùng nhau (ví dụ hai email đều có nội dung `"hello"`), `LREM 1 "hello"` có thể xóa sai phần tử. Vì thế nên đặt **job ID duy nhất trong List**, còn payload lưu tại một key/hash riêng, hoặc dùng envelope có ID không trùng nhau.
+`LREM key 1 value` deletes **the first occurrence** of value scanning left to right. Returning `1` means one item was removed; `0` means not found. For queues with duplicate payloads (e.g., two emails both with body `"hello"`), `LREM 1 "hello"` can delete the wrong element. Always place **unique job IDs in the List**, storing payloads in a separate key/hash or wrapping in an envelope with a unique ID.
 
-ACK chỉ có nghĩa job đã được xóa khỏi List `processing` **tại Redis**. Nó không chứng minh giao dịch database đã commit nếu worker ACK quá sớm. Quy tắc cơ bản là: **xác nhận side effect bền vững trước, ACK sau**. Khoảng giữa hai bước vẫn có thể gây xử lý trùng khi ACK thất bại; xem mục 5.
+ACK only means the job was deleted from `processing` **in Redis**. It does not prove a database transaction committed if the worker ACKed prematurely. Fundamental rule: **confirm durable side effects first, ACK afterward**. The window between those two steps can still cause duplicate processing if the ACK fails; see section 5.
 
-## 5. At-most-once, at-least-once và “exactly once” có gì khác?
+## 5. How Do At-Most-Once, At-Least-Once, and "Exactly Once" Differ?
 
-| Mức bảo đảm mong muốn | Mô hình thường thấy | Điểm phải đánh đổi |
+| Desired guarantee | Typical pattern | Trade-off |
 |---|---|---|
-| **At-most-once** | `BRPOP` rồi xử lý, không giao lại | Có thể **mất job** khi worker ngắt sau pop |
-| **At-least-once** | Chuyển sang `processing`, ACK sau xử lý, retry quá hạn | Có thể **xử lý trùng** khi phản hồi/ACK mất hoặc lease hết hạn |
-| **Effectively-once** ở tác động nghiệp vụ | At-least-once **kết hợp idempotency/deduplication ở nơi ghi kết quả** | Cần trạng thái bền vững và thiết kế giao dịch tại hệ thống đích |
-| **Exactly-once end-to-end** | Không có sẵn chỉ nhờ Redis List | Đòi hỏi đặc tả ranh giới giao dịch và phương thức phối hợp nhiều thành phần |
+| **At-most-once** | `BRPOP` and process, no redelivery | Can **lose jobs** if worker fails after pop |
+| **At-least-once** | Move to `processing`, ACK after work, retry overdue | Can **process duplicates** if reply/ACK is lost or lease expires |
+| **Effectively-once** business impact | At-least-once **plus idempotency/deduplication at the target** | Requires durable state and transactional design at destination |
+| **End-to-end exactly-once** | Not provided by Redis Lists alone | Requires specifying transaction boundaries and multi-component coordination |
 
-Các thuật ngữ trên chỉ có ý nghĩa khi nói rõ **giới hạn lỗi được giả định**. Redis List không tự bảo đảm không mất dữ liệu sau failover nếu primary hoặc snapshot/AOF chưa lưu kịp. At-least-once ở tầng worker cần cả thiết kế recovery, dữ liệu tác vụ tồn tại bền vững theo yêu cầu và các lần xử lý lại được quản lý.
+These terms are only meaningful when stating the **assumed failure bounds**. Redis Lists do not guarantee zero data loss across failover if the primary or snapshot/AOF had not persisted writes yet. Worker-level at-least-once requires recovery logic, sufficiently durable job data, and managed retries.
 
-### 5.1. Khi worker sập trước khi side effect hoàn tất
+### 5.1. When a worker crashes before the side effect finishes
 
 ```text
-BLMOVE job-A: ready -> processing (Redis hoàn tất)
-Worker bắt đầu gửi email
-Worker sập trước khi dịch vụ email xác nhận
-Reaper thấy job-A quá hạn và đưa lại ready
-Worker mới xử lý job-A
+BLMOVE job-A: ready -> processing (Redis complete)
+Worker begins sending email
+Worker crashes before email service confirms
+Reaper sees job-A expired and returns it to ready
+New worker processes job-A
 ```
 
-Recovery giúp **không bỏ quên job**, nhưng dịch vụ email có thể đã nhận request trước khi worker chết. Khi gửi lại, có nguy cơ gửi hai email. Không thể biết kết quả chắc chắn chỉ từ trạng thái Redis nếu hệ thống ngoài không có cơ chế truy vấn/khử trùng.
+Recovery prevents **dropping the job**, yet the email service may have already received the request before the crash. Re-sending risks two emails. You cannot determine the exact outcome from Redis state alone unless the external system supports status lookup or deduplication.
 
-### 5.2. Khi side effect đã hoàn tất nhưng ACK mất
+### 5.2. When the side effect succeeded but ACK is lost
 
 ```text
 Worker BLMOVE job-A
-Worker commit giao dịch database thành công
-Worker gửi LREM processing 1 job-A
-Mạng đứt, worker không nhận được phản hồi LREM
+Worker commits database transaction successfully
+Worker sends LREM processing 1 job-A
+Network drops, worker never receives LREM reply
 ```
 
-Hai khả năng đều tồn tại: Redis **đã xóa** job khỏi processing, hoặc lệnh chưa thực thi. Worker không thể đơn giản gửi lại toàn bộ side effect chỉ vì ACK bị timeout. Nếu job vẫn nằm ở processing và sau đó recovery chạy, xử lý lại phải **idempotent**.
+Both outcomes are possible: Redis **already removed** the job from processing, or the command never executed. The worker cannot blindly repeat the whole side effect just because ACK timed out. If the job stays in processing and recovery runs later, re-execution must be **idempotent**.
 
-### 5.3. Mẫu idempotency với database quan hệ
+### 5.3. Idempotency pattern with a relational database
 
-Mỗi job mang một `jobId` bất biến. Ví dụ đối với `order-created`, worker xử lý trong một transaction của database:
+Each job carries an immutable `jobId`. For example, with `order-created`, the worker executes within a single database transaction:
 
 ```sql
--- Ví dụ khái niệm; cú pháp upsert/lock tùy hệ quản trị CSDL.
+-- Conceptual example; upsert/locking syntax varies by RDBMS.
 BEGIN;
 INSERT INTO processed_jobs(job_id) VALUES ('job-A');
--- Nếu vi phạm UNIQUE(job_id), xem đây là yêu cầu đã xử lý.
--- Nếu insert thành công, ghi thay đổi nghiệp vụ cần thiết.
+-- On UNIQUE(job_id) violation, treat as already processed.
+-- If insert succeeds, apply the required business update.
 UPDATE orders SET notification_state = 'READY'
 WHERE order_id = 42;
 COMMIT;
 ```
 
-Yêu cầu chính: thao tác ghi dấu `processed_jobs(job_id)` và cập nhật nghiệp vụ nằm **trong cùng transaction database**. Nếu transaction bị rollback thì cả hai cùng rollback; nếu commit thành công, retry sau đó phát hiện ID đã xử lý và không lặp side effect.
+Key requirement: recording `processed_jobs(job_id)` and applying the business update occur **inside the same database transaction**. If the transaction rolls back, both roll back; if it commits, later retries detect the already-processed ID and skip repeating the side effect.
 
-Với dịch vụ ngoài như email/payment API, ưu tiên dùng **idempotency key** được nhà cung cấp hỗ trợ hoặc lưu trạng thái outbound request và đối soát kết quả. Unique ID trong Redis một mình không thể buộc hệ thống ngoài xử lý đúng một lần.
+For external services like email/payment APIs, prefer provider-supported **idempotency keys** or persist outbound request state and reconcile results. A unique ID in Redis alone cannot force an external system to execute only once.
 
-## 6. Kết nối worker bị đứt: cần làm gì?
+## 6. Worker Connection Drops: What Should You Do?
 
-### 6.1. Timeout blocking không có nghĩa là job bị mất
+### 6.1. Blocking timeout does not mean job loss
 
-Lệnh `BLMOVE ... 5` hoặc `BRPOP ... 5` có thể trả null do hết thời gian chờ. Đây là tình huống **bình thường**: lúc đó không có job được lấy. Worker có thể quay lại chờ, đồng thời kiểm tra tín hiệu dừng ứng dụng, shutdown và health.
+`BLMOVE ... 5` or `BRPOP ... 5` can return null when the wait interval expires. This is **normal**: no job was claimed during that interval. The worker can loop back to wait while checking shutdown flags and health.
 
-Ngược lại, **connection timeout hoặc socket exception** là lỗi truyền thông, không phải phản hồi null của Redis. Sau lỗi, không được giả định lệnh chắc chắn chưa thực thi. Redis có thể đã chuyển job sang `processing` nhưng kết quả chưa tới client.
+By contrast, a **connection timeout or socket exception** is a transport error, not a Redis null reply. After an error, never assume the command definitely did not execute. Redis may have already moved the job to `processing` while the response failed to reach the client.
 
-### 6.2. Một lượt mất kết nối có thể có ba kết cục
+### 6.2. One disconnect can have three outcomes
 
-| Trạng thái thực thi khi mạng đứt | Điều worker quan sát | Kết quả cần xử lý |
+| Execution state at disconnect | What worker observes | How to handle |
 |---|---|---|
-| Lệnh `BLMOVE` chưa tới Redis | Socket error | Job vẫn ở ready (trừ khi worker khác lấy) |
-| Redis đã chuyển job, phản hồi mất | Socket error | Job ở processing, cần cơ chế khám phá/recovery |
-| Worker đã nhận ID rồi mất kết nối trong lúc xử lý | Redis command sau đó có thể lỗi | Worker có thể tiếp tục side effect, nhưng ACK có thể chưa thực hiện được |
+| `BLMOVE` never reached Redis | Socket error | Job remains in ready (unless claimed by another worker) |
+| Redis moved job, reply lost | Socket error | Job is in processing; needs discovery/recovery |
+| Worker received ID then disconnected during processing | Subsequent Redis commands may fail | Worker may finish side effect, though ACK may fail |
 
-**Không tự động coi tất cả socket error là “không có job”**. Một số Java client có chính sách reconnect và replay command; phải kiểm tra hợp đồng của phiên bản Lettuce/Jedis đang dùng. Việc gửi lại một thao tác không idempotent có thể chuyển/xóa thêm job khác hoặc ghi trùng.
+**Never automatically treat every socket error as "no job received"**. Some Java clients have reconnect and command-replay policies; check the contract of your Lettuce/Jedis version. Replaying a non-idempotent operation can move/delete another job or double-write.
 
-### 6.3. Quy trình ứng dụng khi reconnect
+### 6.3. Application reconnect procedure
 
-1. Ghi log có cấu trúc gồm `workerId`, `jobId` (nếu biết), thời điểm, command và correlation ID; tránh log payload chứa dữ liệu nhạy cảm.
-2. Đánh dấu trạng thái kết nối, **không báo ACK** cho job chưa được xác nhận.
-3. Tạo lại kết nối theo backoff có jitter; tránh mọi worker reconnect cùng lúc với tốc độ quá cao.
-4. Nếu worker có job đang xử lý, áp dụng chính sách rõ ràng: có tiếp tục khi lease còn hạn hay cần chờ recovery? Không chạy cùng job ở hai luồng mà không có cơ chế fencing/idempotency.
-5. Kích hoạt luồng kiểm kê `processing` để reaper tìm job có kết quả không chắc chắn, thay vì tự ý xóa toàn bộ processing khi service khởi động.
-6. Sau khi kết nối hồi phục, theo dõi độ dài queue, tuổi job, retry và số tác vụ quá hạn.
+1. Emit structured logs with `workerId`, `jobId` (if known), timestamp, command, and correlation ID; avoid logging sensitive payloads.
+2. Update connection health status; **never mark unconfirmed jobs as ACKed**.
+3. Reconnect using backoff with jitter; avoid thundering-herd reconnect storms across workers.
+4. If the worker holds an in-flight job, follow an explicit policy: continue while lease is valid, or yield to recovery? Never run the same job concurrently in two threads without fencing/idempotency.
+5. Rely on `processing` inventorying/reaper sweeps to resolve ambiguous claims rather than wiping `processing` on service restart.
+6. After reconnection, monitor queue depth, job age, retries, and overdue tasks.
 
-Một **blocking connection** có thể bị dành riêng cho lệnh đang chờ, tùy client/cách pooling. Trong Java, không dùng cùng một connection có lệnh chặn dài cho mọi lệnh điều khiển và giám sát nếu API/client không đảm bảo multiplexing phù hợp; có thể dùng kết nối riêng cho worker blocking và kết nối khác cho ACK/metrics.
+A **blocking connection** may be dedicated to waiting commands depending on client/pooling design. In Java, do not share a long-blocking connection with control and monitoring commands unless the API/client guarantees safe multiplexing; use separate connections for blocking workers and for ACK/metrics.
 
-## 7. Khôi phục job mắc kẹt trong processing
+## 7. Recovering Jobs Stuck in Processing
 
-Với List, Redis không gắn **thời điểm claim** hoặc **thời hạn visibility** vào từng phần tử. `processing` chỉ là một List bình thường; phải bổ sung metadata nếu muốn biết job nào đã quá hạn.
+With Lists, Redis does not attach **claim timestamps** or **visibility timeouts** to elements. `processing` is just an ordinary List; you must add metadata to tell which jobs are overdue.
 
-### 7.1. Tối thiểu cần những trường nào?
+### 7.1. Minimum metadata fields needed
 
-Một thiết kế thường có:
+A typical design includes:
 
 ```text
 queue:{mail}:ready           List   [jobId, ...]
 queue:{mail}:processing      List   [jobId, ...]
-queue:{mail}:leaseTokens     Hash   jobId -> token của lần claim
-queue:{mail}:deadlines       ZSet   jobId -> thời điểm lease hết hạn (ms)
-queue:{mail}:attempts        Hash   jobId -> số lần thử
+queue:{mail}:leaseTokens     Hash   jobId -> token for this claim
+queue:{mail}:deadlines       ZSet   jobId -> lease expiration timestamp (ms)
+queue:{mail}:attempts        Hash   jobId -> attempt count
 queue:{mail}:dlq             List   [jobId, ...]
-job:{mail}:job-A             String/Hash chứa payload và schema
+job:{mail}:job-A             String/Hash holding payload and schema
 ```
 
-Các key `queue:{mail}:...` có cùng hash tag, cho phép script nguyên tử thao tác metadata và List trên một Redis Cluster slot. Nếu payload cũng cần được chỉnh trong cùng script, key chứa payload phải đáp ứng quy tắc cùng slot. Không cần nhất thiết lưu payload trong List: lưu **job ID duy nhất** giúp ACK và dedup rõ ràng hơn.
+All `queue:{mail}:...` keys share a hash tag, allowing atomic scripts to manipulate metadata and Lists in one Redis Cluster slot. If payloads also need modification inside the same script, payload keys must satisfy the same-slot rule too. Payloads do not need to live inside the List: storing **unique job IDs** keeps ACKs and deduplication unambiguous.
 
-**Lease** là quyền xử lý có giới hạn thời gian. Nếu worker không hoàn thành trước deadline, reaper có thể giao lại job. Worker còn sống nhưng chạy chậm vẫn có thể tiếp tục xử lý sau deadline: vì thế lease một mình **không ngăn side effect trùng**.
+A **lease** is a time-bounded processing grant. If a worker fails to finish before the deadline, the reaper can reassign the job. A slow but live worker can still continue executing past the deadline: therefore, leases alone **do not prevent duplicate side effects**.
 
-### 7.2. Hạn chế của BLMOVE + ghi lease sau đó
+### 7.2. Limitation of BLMOVE + separate lease write
 
-Ví dụ tưởng chừng đủ:
+An apparently sufficient sequence:
 
 ```text
 BLMOVE ready processing RIGHT LEFT 0
@@ -289,26 +289,26 @@ HSET leaseTokens job-A worker-token-123
 ZADD deadlines 1730000000000 job-A
 ```
 
-`BLMOVE` chỉ bảo đảm thao tác **chuyển giữa hai List** là nguyên tử. Nếu worker sập sau `BLMOVE` nhưng trước `HSET`/`ZADD`, job ở `processing` **không có metadata lease**. Reaper chỉ quét `deadlines` sẽ **không tìm thấy** job ấy.
+`BLMOVE` only guarantees atomicity for **moving between the two Lists**. If the worker crashes after `BLMOVE` but before `HSET`/`ZADD`, the job sits in `processing` **with no lease metadata**. A reaper scanning only `deadlines` will **miss** that job.
 
-Có hai hướng:
+Two options exist:
 
-1. **Chấp nhận BLMOVE blocking**, nhưng reaper phải kiểm kê **toàn bộ processing** theo batch và gắn thời điểm phát hiện cho job không có lease; sau thời gian ân hạn mới xử lý recovery. Cần tính tới worker còn sống, concurrency và tính nhất quán.
-2. **Gom claim + tạo lease vào một Lua script/Redis Function nguyên tử**, thường dùng `LMOVE` không blocking trong script rồi thêm metadata. Worker poll có backoff/jitter khi không có job. Hướng này loại bỏ khoảng trống giữa việc chuyển job và ghi metadata, nhưng đánh đổi thao tác blocking lấy polling có điều tiết.
+1. **Keep blocking `BLMOVE`**, but have the reaper sweep **all of `processing`** in batches and stamp a discovery timestamp on any job lacking a lease, recovering only after a grace period. Account for live workers, concurrency, and consistency.
+2. **Combine claim + lease creation into an atomic Lua script / Redis Function**, typically using non-blocking `LMOVE` inside the script and writing metadata together. Workers poll with backoff/jitter when empty. This removes the gap between moving the job and writing metadata, trading blocking waits for controlled polling.
 
-Không thể gọi `BLMOVE` theo cách blocking trong Lua script để vừa chờ vừa tạo lease: blocking command không được sử dụng với ngữ nghĩa chờ bên trong script. Mỗi giải pháp phải chấp nhận phạm vi tính năng của Redis và chi phí vận hành phù hợp.
+You cannot run a blocking `BLMOVE` inside a Lua script to both wait and write leases: blocking commands cannot block inside scripts. Each option trades off Redis capabilities against operational overhead.
 
-### 7.3. Claim + lease nguyên tử trong một script
+### 7.3. Atomic claim + lease in one script
 
-Ví dụ dưới đây dùng **Redis 6.2+**, đưa job cũ nhất từ `ready` sang `processing` bằng `LMOVE`, ghi token claim và deadline trong cùng script. Worker tạo token ngẫu nhiên duy nhất cho **mỗi lần claim**, truyền `leaseMs` là số nguyên dương:
+The example below targets **Redis 6.2+**, moving the oldest job from `ready` to `processing` via `LMOVE` and recording the claim token and deadline in the same script. Workers generate a unique random token for **every claim**, passing positive integer `leaseMs`:
 
 ```lua
 -- KEYS[1] = ready List
 -- KEYS[2] = processing List
 -- KEYS[3] = leaseTokens Hash
 -- KEYS[4] = deadlines ZSet
--- ARGV[1] = claim token (duy nhất cho mỗi lần claim)
--- ARGV[2] = thời gian lease tính theo mili-giây
+-- ARGV[1] = claim token (unique per claim)
+-- ARGV[2] = lease duration in milliseconds
 
 local token = ARGV[1]
 local leaseMs = tonumber(ARGV[2])
@@ -330,25 +330,25 @@ redis.call('ZADD', KEYS[4], nowMs + leaseMs, jobId)
 return jobId
 ```
 
-Đây là **mẫu kiến trúc**, cần thử trên phiên bản Redis/triển khai thực tế và hoàn thiện kiểm soát lỗi trước production. Toàn bộ key trong `KEYS` phải cùng slot nếu chạy Cluster; các tham số số phải được ràng buộc để tránh thời hạn vô lý. Vì script dùng `LMOVE` không blocking, khi trả null worker nên ngủ một khoảng có backoff/jitter, không chạy vòng `EVAL` liên tục chiếm CPU.
+This is an **architectural pattern** that must be tested on your Redis version/deployment and hardened with full error handling before production. Every key in `KEYS` must share a slot on Cluster; numeric arguments must be bounded to prevent absurd deadlines. Because the script uses non-blocking `LMOVE`, workers should sleep with backoff/jitter when null is returned instead of tight-looping `EVAL` and burning CPU.
 
-**Ưu điểm:** khi script trả thành công, trạng thái List và metadata lease được tạo trong một lần xử lý Redis. Nếu mất phản hồi, job vẫn nằm trong processing với metadata để recovery tìm ra. **Giới hạn:** nếu Redis mất dữ liệu sau failover, script không bảo đảm persistence tuyệt đối; script cũng không làm side effect ngoài Redis trở nên nguyên tử.
+**Benefits:** when the script succeeds, List state and lease metadata are updated in one Redis execution. If the reply is lost, the job still resides in processing with metadata so recovery finds it. **Limits:** if Redis loses data on failover, scripts do not guarantee absolute persistence; scripts also cannot make external side effects outside Redis atomic.
 
-### 7.4. ACK có kiểm tra claim token
+### 7.4. Conditional ACK checking claim token
 
-Nếu worker cũ xử lý chậm, trong lúc đó lease hết hạn và reaper giao job cho worker mới, ACK muộn của worker cũ **không được xóa** bản ghi processing thuộc về lần claim mới.
+If a slow old worker loses its lease and the reaper assigns the job to a new worker, a late ACK from the old worker **must not remove** the processing entry belonging to the new claim.
 
-Script ACK sau kiểm tra token:
+Token-checked ACK script:
 
 ```lua
 -- KEYS[1] = processing
 -- KEYS[2] = leaseTokens
 -- KEYS[3] = deadlines
 -- ARGV[1] = jobId
--- ARGV[2] = token của lần claim hiện tại
+-- ARGV[2] = token from current claim
 
 if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
-    return 0  -- token đã đổi / job không còn thuộc claim này
+    return 0  -- token changed / job no longer belongs to this claim
 end
 
 if redis.call('LREM', KEYS[1], 1, ARGV[1]) ~= 1 then
@@ -360,21 +360,21 @@ redis.call('ZREM', KEYS[3], ARGV[1])
 return 1
 ```
 
-Ở đây mã `1` nghĩa là đã ACK một job của claim khớp token, `0` nghĩa là không thể ACK theo điều kiện hiện có. Job ID phải **duy nhất trong queue** để `LREM 1 jobId` không loại nhầm phần tử. Nếu có ghi nhận số lần thử, xóa payload hoặc sự kiện audit, phải xác định thời điểm và trách nhiệm dọn metadata tương ứng; không xóa payload sớm nếu còn cần điều tra/retry.
+Here `1` means the job matching the claim token was ACKed, and `0` means it could not be ACKed under current conditions. Job IDs must be **unique in the queue** so `LREM 1 jobId` never removes the wrong entry. If tracking attempt counts, deleting payloads, or logging audit events, define exact cleanup ownership and timing; do not delete payloads prematurely if investigation or retries are still possible.
 
-Lua chạy nguyên tử theo thứ tự lệnh Redis nhưng **không tự rollback** mọi write nếu phát sinh lỗi runtime giữa chừng. Mẫu cần được kiểm thử, kiểm tra kiểu key và input phù hợp. Các thao tác ở đây gọn, không duyệt List lớn trong script.
+Lua runs atomically across Redis commands, yet **does not automatically roll back** prior writes if a runtime error occurs mid-script. Test thoroughly and validate key types and inputs. The operations here are compact and avoid scanning huge Lists inside the script.
 
-### 7.5. Reaper kiểm tra deadline và giao lại
+### 7.5. Reaper checking deadlines and reassigning
 
-Reaper định kỳ tìm job hết hạn:
+The reaper periodically queries expired jobs:
 
 ```text
 ZRANGEBYSCORE deadlines -inf nowMillis LIMIT 0 100
 ```
 
-Với mỗi job ứng viên, reaper chạy **một script có kiểm tra điều kiện**: lấy token hiện tại, xác nhận deadline vẫn hết hạn; xóa đúng job khỏi processing; thêm lại ready; xóa lease metadata. Các bước này phải trong **một thao tác nguyên tử** để tránh race với worker ACK/renew lease.
+For each candidate job, the reaper runs **a conditional script**: check current token, confirm deadline is still expired, remove the job from processing, push back to ready, and clear lease metadata. These steps must execute in **one atomic operation** to avoid races with worker ACK/lease renewal.
 
-Ví dụ về logic script khôi phục (token kỳ vọng được lấy từ metadata của ứng viên):
+Illustrative recovery script logic (expected token comes from candidate metadata):
 
 ```lua
 -- KEYS[1] = ready
@@ -383,7 +383,7 @@ Ví dụ về logic script khôi phục (token kỳ vọng được lấy từ m
 -- KEYS[4] = deadlines
 -- ARGV[1] = jobId
 -- ARGV[2] = expectedToken
--- ARGV[3] = nowMillis (nên dùng một nguồn đồng hồ thống nhất)
+-- ARGV[3] = nowMillis (use one consistent clock source)
 
 local currentToken = redis.call('HGET', KEYS[3], ARGV[1])
 local deadline = redis.call('ZSCORE', KEYS[4], ARGV[1])
@@ -403,71 +403,71 @@ redis.call('ZREM', KEYS[4], ARGV[1])
 return 1
 ```
 
-**Tại sao kiểm tra token và deadline lần nữa?** Vì thời gian giữa lần reaper liệt kê ứng viên và lúc chạy script, worker có thể đã gia hạn lease hoặc ACK. Nếu thông tin không còn khớp, script trả `0` và không đụng job.
+**Why re-verify token and deadline?** Between the reaper listing candidates and running the script, the worker might have renewed the lease or ACKed. If the state no longer matches, the script returns `0` and leaves the job untouched.
 
-Với job có TTL/lease kéo dài, hãy bổ sung heartbeat/renew lease bằng thao tác nguyên tử có kiểm tra token. Với tác vụ rất dài, timeout cần dựa trên worst-case hợp lý; đừng để reaper luôn lấy lại job trong khi worker còn làm tốt.
+For jobs needing longer execution, add atomic token-checked heartbeat/lease renewal. For naturally long tasks, size timeouts for reasonable worst-case durations rather than letting the reaper constantly reclaim healthy work.
 
-**Cần xử lý thêm trong production:**
+**Additional production requirements:**
 
-- Một job được xử lý lại nhiều lần nên có **attempt count**, giới hạn retry và DLQ.
-- Requeue vào đầu trái `ready` đặt job ở vị trí mới nhất với FIFO `LPUSH`/`RPOP`; chính sách thứ tự và công bằng sau retry phải được chấp nhận rõ.
-- Trạng thái `processing` bị thiếu lease do dữ liệu cũ, migration hoặc lỗi ngoài script cần cơ chế reconciliation riêng; chỉ quét ZSet sẽ không thấy nó.
-- Reaper có thể crash giữa các lần lấy ứng viên; thao tác phục hồi nguyên tử cho phép **thử lại**, nhưng không thay thế giám sát.
-- Nếu worker cũ vẫn thực hiện side effect sau lease expiry, idempotency/fencing ở hệ thống đích vẫn cần thiết.
+- Reprocessed jobs need an **attempt count**, retry cap, and DLQ.
+- Requeuing to the left head of `ready` places the job at the newest position for `LPUSH`/`RPOP` FIFO; ordering and fairness semantics after retries must be explicitly accepted.
+- Items in `processing` missing leases due to legacy data, migrations, or non-script errors require a dedicated reconciliation sweep; scanning the ZSet alone misses them.
+- The reaper itself can crash between batches; atomic recovery lets it **safely retry**, though monitoring is still needed.
+- If an old worker still executes external side effects after lease expiry, target-side idempotency/fencing remains essential.
 
-## 8. Retry, backoff, DLQ và poisoned jobs
+## 8. Retries, Backoff, DLQ, and Poisoned Jobs
 
-Không phải job nào cũng thất bại vì mất kết nối Redis. Một tác vụ có thể có dữ liệu sai, vi phạm schema, không đủ quyền, gọi dịch vụ ngoài bị rate limit hoặc gặp timeout tạm thời.
+Not every failure stems from a Redis disconnect. A job may have bad input, violate schemas, lack permissions, hit external rate limits, or suffer transient timeouts.
 
-| Loại lỗi | Ví dụ | Cách phản ứng |
+| Failure type | Example | Response |
 |---|---|---|
-| Lỗi tạm thời | HTTP 503, mất kết nối DB ngắn | Retry có **backoff + jitter**, giới hạn số lần |
-| Lỗi không thể khôi phục theo cách hiện tại | Email không hợp lệ, schema thiếu field bắt buộc | Chuyển DLQ, ghi lý do, tránh retry vô hạn |
-| Lỗi kết quả không rõ | Payment API timeout sau request | Tra cứu trạng thái/idempotency key trước khi retry side effect |
-| Worker crash giữa chừng | Job còn trong processing | Reaper giao lại khi lease hết hạn |
-| Redis unavailable | Không thể claim/ACK/requeue | Phụ thuộc durability, giám sát và xử lý reconnect; không tự xem là job fail |
+| Transient failure | HTTP 503, brief DB outage | Retry with **backoff + jitter**, bounded attempt count |
+| Unrecoverable under current input | Invalid email, missing required schema field | Move to DLQ, record reason, avoid infinite retries |
+| Ambiguous outcome | Payment API timed out after request | Query status/idempotency key before retrying side effect |
+| Worker crash mid-flight | Job left in processing | Reaper reassigns upon lease expiry |
+| Redis unavailable | Cannot claim/ACK/requeue | Rely on durability, monitoring, and reconnect; do not treat as job failure |
 
-**Retry ngay lập tức trong một vòng lặp** có thể tạo “poisoned message loop”, làm worker xử lý cùng job lỗi liên tục và cản trở những job tốt. Với retry không cần xảy ra ngay, có thể dùng một **Sorted Set hẹn giờ** với score là thời điểm sớm nhất được retry, và scheduler đưa job đủ hạn về List `ready`.
+**Immediate retries in a tight loop** can create a "poisoned message loop", keeping workers busy on failing jobs and starving healthy ones. When retries should be delayed, use a **Sorted Set scheduler** scored by earliest retry timestamp, with a scheduler moving due jobs back to `ready`.
 
-List không tự có chức năng delayed delivery hay phân loại lỗi. Nếu số trạng thái ngày càng nhiều (ready, processing, delayed, retry, DLQ, pending), chi phí tự hiện thực kiểm soát race và giám sát tăng nhanh. Khi đó Redis Streams với consumer groups, `XACK`, pending entries và `XAUTOCLAIM` thường phù hợp hơn.
+Lists do not natively offer delayed delivery or failure classification. As states proliferate (ready, processing, delayed, retry, DLQ, pending), building race-free coordination and observability from scratch gets expensive fast. At that point, Redis Streams with consumer groups, `XACK`, pending entries, and `XAUTOCLAIM` are usually a better fit.
 
-### 8.1. Dead-letter queue không phải nơi bỏ mặc dữ liệu
+### 8.1. A dead-letter queue is not a dumping ground
 
-`queue:{mail}:dlq` có thể chứa ID của job đã vượt giới hạn thử hoặc có lỗi không phục hồi. Cần lưu:
+`queue:{mail}:dlq` can hold IDs of jobs exceeding retry limits or hitting unrecoverable errors. Always capture:
 
-- Job ID, lỗi cuối cùng và nguyên nhân chuyển DLQ.
-- Số lần thử, thời điểm tạo, thời điểm thất bại, worker và correlation ID.
-- Payload hoặc tham chiếu payload còn truy cập được.
-- Chính sách giữ dữ liệu, quyền xem, cách replay có kiểm soát và chống gửi trùng.
+- Job ID, last error, and DLQ transition reason.
+- Attempt count, creation timestamp, failure timestamp, worker, and correlation ID.
+- Payload or an accessible payload reference.
+- Retention policy, access permissions, controlled replay procedures, and duplicate-send safeguards.
 
-Chuyển từ processing sang DLQ và dọn metadata cần thao tác nguyên tử hoặc logic reconciliation thích hợp. Không xóa job khỏi processing **trước khi** bảo đảm bản ghi DLQ còn tồn tại; và không tự replay một tác vụ đã tạo side effect không đảo ngược nếu chưa đối soát.
+Moving from processing to DLQ and cleaning up metadata should be atomic or backed by reconciliation. Never delete a job from processing **before** confirming the DLQ record exists; and never blindly replay jobs with irreversible side effects without reconciling first.
 
-## 9. Vì sao hàng đợi phải có giới hạn?
+## 9. Why Must Queues Be Bounded?
 
-Nếu producer tạo 5.000 job/giây còn worker hoàn thành 3.000 job/giây, lượng job tồn đọng tăng:
+If producers generate 5,000 jobs/sec while workers complete 3,000 jobs/sec, the backlog grows by:
 
 \[
 \Delta Q \approx (\lambda - \mu)\times t
 \]
 
-Trong đó `\lambda` là tốc độ nhận job, `\mu` là tốc độ xử lý, `t` là thời gian chênh lệch được duy trì. Với ví dụ trên, **sau 10 phút** hàng đợi có thể tăng thêm khoảng **1.200.000 job** (nếu không có loại bỏ/giới hạn).
+where `\lambda` is arrival rate, `\mu` is completion rate, and `t` is the duration of the imbalance. In this example, **after 10 minutes** the queue grows by roughly **1,200,000 jobs** (absent drops or caps).
 
-List tăng dài khiến Redis dùng thêm RAM, làm persistence/replication nặng hơn, tăng độ trễ chờ xử lý và có thể gây eviction hoặc `OOM command not allowed` tùy cấu hình `maxmemory-policy`. Chỉ dựa vào việc `LPUSH` vốn nhanh để cho phép queue vô hạn là không an toàn.
+Growing Lists increase Redis RAM consumption, burden persistence/replication, raise wait latency, and can trigger eviction or `OOM command not allowed` depending on `maxmemory-policy`. Relying solely on `LPUSH` speed to allow unbounded queues is unsafe.
 
-### 9.1. Giới hạn số phần tử chờ khác giới hạn tổng số job đang hoạt động
+### 9.1. Bounding waiting items differs from bounding total active jobs
 
-Hai List có vai trò khác nhau:
+The two Lists serve distinct roles:
 
-- `ready`: job chưa được worker nhận.
-- `processing`: job được claim nhưng chưa ACK, vẫn tiêu tốn tài nguyên và có thể retry.
+- `ready`: jobs not yet claimed by a worker.
+- `processing`: jobs claimed but not yet ACKed, still consuming resources and eligible for retry.
 
-Nếu yêu cầu là “tối đa 1.000 job được nhận nhưng chưa hoàn tất”, chỉ kiểm tra `LLEN ready` là **không đủ**: còn phải tính processing và có thể cả retry/delayed/DLQ tùy định nghĩa capacity. Một bài toán capacity đầy đủ cần làm rõ **mốc tăng/giảm số slot**: khi producer được nhận, khi job ACK, khi job vào DLQ, khi job bị hủy hoặc khi job quá hạn.
+If the requirement is "at most 1,000 accepted but unfinished jobs", checking only `LLEN ready` is **insufficient**: you must also count `processing`, and potentially retry/delayed/DLQ depending on how capacity is defined. Full capacity accounting must define **where slots are acquired and released**: on producer admission, on ACK, on DLQ move, on cancellation, or on expiration.
 
-Ví dụ, cho phép tối đa 1.000 job ở `ready + processing` chỉ bảo đảm giới hạn với **hai List này** nếu tất cả thao tác liên quan tuân theo cùng giao thức. Nếu đưa job sang delayed ZSet mà không tính nó, tổng số job còn cần xử lý có thể vượt 1.000.
+For instance, capping `ready + processing` at 1,000 only enforces the limit across **those two Lists** if every operation follows the same protocol. Moving a job into a delayed ZSet without counting it allows total unfinished jobs to exceed 1,000.
 
-## 10. Những cách giới hạn queue: chọn đúng loại bảo đảm
+## 10. Ways to Bound a Queue: Choosing the Right Guarantee
 
-### 10.1. Cách dễ sai: LLEN rồi LPUSH tách rời
+### 10.1. Common mistake: separate LLEN then LPUSH
 
 ```text
 Producer A: LLEN ready -> 999
@@ -476,17 +476,17 @@ Producer A: LPUSH ready job-A -> 1000
 Producer B: LPUSH ready job-B -> 1001
 ```
 
-Nếu hai lệnh độc lập, check rồi ghi không nguyên tử. Dùng thêm `MULTI/EXEC` không tự có điều kiện để chặn thao tác thứ hai dựa trên `LLEN` đã đọc bên ngoài transaction; có thể dùng `WATCH` hoặc Lua script kiểm tra và ghi cùng một lần thực thi.
+As two separate commands, check-then-write is not atomic. Wrapping in `MULTI/EXEC` alone cannot conditionally abort the second write based on an `LLEN` read outside the transaction; use `WATCH` or a Lua script that checks and pushes in one execution.
 
-### 10.2. Admission control nguyên tử bằng Lua
+### 10.2. Atomic admission control with Lua
 
-Ví dụ **chính sách từ chối khi đầy** cho queue đơn giản có hai List `ready` và `processing`:
+Example **reject-when-full policy** for a simple two-List queue (`ready` and `processing`):
 
 ```lua
 -- KEYS[1] = ready
 -- KEYS[2] = processing
--- ARGV[1] = jobId duy nhất
--- ARGV[2] = capacity tối đa của ready + processing
+-- ARGV[1] = unique jobId
+-- ARGV[2] = max capacity of ready + processing
 
 local capacity = tonumber(ARGV[2])
 if not capacity or capacity < 1 or capacity % 1 ~= 0 then
@@ -496,79 +496,79 @@ end
 local occupied = redis.call('LLEN', KEYS[1])
                + redis.call('LLEN', KEYS[2])
 if occupied >= capacity then
-    return 0   -- từ chối, không đẩy job mới
+    return 0   -- reject, do not push new job
 end
 
 redis.call('LPUSH', KEYS[1], ARGV[1])
-return 1       -- đã nhận job
+return 1       -- job admitted
 ```
 
-Trong một Redis primary, kiểm tra độ dài và push nằm trong cùng một script nên hai producer không thể chen vào giữa và làm vượt capacity **nếu tất cả producer đều dùng giao thức này**. Redis Cluster yêu cầu `ready` và `processing` cùng slot, như các key có hash tag `{mail}`.
+On a single Redis primary, length checking and pushing happen in one script so concurrent producers cannot interleave and exceed capacity **provided every producer follows this protocol**. Redis Cluster requires `ready` and `processing` to share a slot, such as `{mail}` hash-tagged keys.
 
-**Hạn chế quan trọng của mẫu tối giản:** job được đưa sang delayed retry, DLQ hay một trạng thái khác có thể không còn thuộc hai List. Nếu cần giới hạn **toàn bộ job đã nhận nhưng chưa kết thúc**, phải duy trì reservation/capacity accounting cho tất cả trạng thái bằng một giao thức nguyên tử thống nhất; chỉ cộng hai `LLEN` không đáp ứng yêu cầu rộng hơn.
+**Key limitation of this minimal pattern:** jobs moved to delayed retry, DLQ, or another state may leave these two Lists. If you must bound **all accepted but unfinished jobs**, maintain unified reservation/capacity accounting across every state under one atomic protocol; summing two `LLEN` calls alone is insufficient for broader scopes.
 
-Với các job có kích thước payload khác nhau, giới hạn theo **số phần tử** cũng không tương đương giới hạn theo **dung lượng byte/RAM**. Cần thêm quota payload, memory headroom và chính sách theo tenant.
+When jobs vary widely in payload size, bounding by **item count** is not equivalent to bounding **bytes/RAM**. Enforce payload quotas, memory headroom, and per-tenant policies too.
 
-### 10.3. Không dùng LPUSH + LTRIM để giữ job quan trọng
+### 10.3. Do not use LPUSH + LTRIM for important jobs
 
-Một mẫu cache lịch sử thường thấy:
+A common history cache pattern:
 
 ```redis
 LPUSH recent:events event-new
 LTRIM recent:events 0 999
 ```
 
-Mẫu này chỉ giữ **1.000 phần tử mới nhất** ở đầu trái, phù hợp với dữ liệu dạng *recent activity* có thể mất lịch sử cũ. Nhưng với queue chứa job cần xử lý, `LTRIM` sẽ **xóa những job chưa được worker tiêu thụ** khi queue dài hơn giới hạn.
+This retains only the **1,000 newest elements** at the left head, fitting *recent activity* views where dropping old history is fine. On a work queue, however, `LTRIM` **silently deletes unconsumed jobs** whenever the queue exceeds the limit.
 
-Vì thế:
+Therefore:
 
-| Nhu cầu | Chiến lược phù hợp |
+| Need | Suitable strategy |
 |---|---|
-| Cache 1.000 bản ghi gần đây, được phép bỏ bản cũ | `LPUSH` + `LTRIM`, tốt nhất gộp nguyên tử nếu cần |
-| Job quan trọng không được âm thầm mất | **Reject / backpressure** khi đầy; không trim |
-| Tải tăng ngắn hạn | Queue có capacity, tăng worker có kiểm soát, phát tín hiệu `429`/`503` hoặc retry-after |
-| Producer có thể đợi | Hàng đợi ở tầng producer hoặc cơ chế chờ với deadline, nhưng không tạo vòng thăm dò bận |
-| Tốc độ sản xuất lâu dài vượt năng lực | Giảm admission rate, tối ưu worker hoặc chuyển kiến trúc; tăng RAM chỉ trì hoãn lỗi |
+| Cache of 1,000 recent records where old items may drop | `LPUSH` + `LTRIM`, ideally atomic if needed |
+| Important jobs that must not silently vanish | **Reject / backpressure** when full; never trim |
+| Short traffic burst | Bounded queue, controlled worker scaling, `429`/`503` or retry-after signals |
+| Producers can wait | Producer-side buffering or bounded waiting, avoiding busy polling |
+| Sustained production exceeding capacity | Shed load at admission, optimize workers, or re-architect; adding RAM only delays failure |
 
-### 10.4. TTL không thay thế giới hạn queue
+### 10.4. TTL does not replace queue capacity limits
 
-Redis TTL cấp List key thường áp dụng **cho toàn bộ List**, không tự cho mỗi phần tử thời hạn riêng. Đặt `EXPIRE queue:ready 3600` có thể làm **tất cả job còn chờ** biến mất khi key hết hạn; đó không phải cách định hạn từng job an toàn.
+Redis List-key TTL applies to **the entire List**, not per item automatically. Setting `EXPIRE queue:ready 3600` can wipe out **every waiting job** when the key expires; it is not a safe per-job expiration mechanism.
 
-Nếu cần job expiry, lưu deadline trong payload/metadata và kiểm tra trước khi thực hiện, có scheduler/reaper xử lý job quá hạn. Không nhầm thời gian tồn tại của queue key với thời hạn chấp nhận của từng công việc.
+If jobs need expiration deadlines, store deadlines in payloads/metadata, check them before executing, and prune expired jobs via a scheduler/reaper. Never confuse key lifetime with individual job validity windows.
 
-## 11. Backpressure: hệ thống phản hồi ra sao khi đầy?
+## 11. Backpressure: How Should the System Respond When Full?
 
-Khi script admission trả `0`, producer cần quyết định theo loại công việc:
+When the admission script returns `0`, producers respond according to workload type:
 
-1. **Trả lỗi có thể retry:** ví dụ HTTP `429 Too Many Requests` hoặc `503 Service Unavailable` tùy ngữ nghĩa API, kèm hướng dẫn thời gian chờ lại khi có thể.
-2. **Giới hạn tốc độ producer:** token bucket, semaphore, rate limit per-tenant; không cho vài tenant lớn chiếm hết capacity chung.
-3. **Lưu vào nơi bền vững khác:** với sự kiện không thể mất, ghi trước vào database/outbox có transaction, sau đó dispatcher chuyển sang Redis khi có capacity.
-4. **Không block request vô thời hạn:** đặt deadline; nếu client bỏ cuộc hoặc bị timeout, phải biết job đã được nhận hay chưa.
-5. **Tăng công suất worker có điều kiện:** xem tài nguyên downstream, giới hạn kết nối, idempotency và chi phí thực hiện. Tăng số worker khi database đã bão hòa có thể làm sự cố nặng thêm.
+1. **Return a retryable error:** such as HTTP `429 Too Many Requests` or `503 Service Unavailable` per API semantics, with retry guidance when possible.
+2. **Throttle producers:** token buckets, semaphores, per-tenant rate limits; prevent a few heavy tenants from starving shared capacity.
+3. **Buffer in a durable store:** for events that cannot be lost, commit to a database/outbox transactionally first, letting a dispatcher enqueue to Redis when capacity opens.
+4. **Never block requests indefinitely:** enforce deadlines; if a client aborts or times out, ensure you can determine whether the job was admitted.
+5. **Scale workers conditionally:** account for downstream limits, connection pools, idempotency, and execution costs. Adding workers when the database is already saturated can worsen an outage.
 
-**Trả thành công cho producer chỉ khi biết chắc đã nhận job theo hợp đồng.** Nếu ghi Redis thành công nhưng phản hồi về producer mất, producer có thể retry: cần nhận diện ID duy nhất/idempotency ở bước enqueue để tránh hai bản sao. Script capacity ở mục 10.2 **không tự khử trùng** nếu producer gửi cùng `jobId` hai lần. Muốn chống enqueue trùng, phải bổ sung một registry/dedup key và thời hạn rõ ràng, kiểm tra/thay đổi nguyên tử với admission.
+**Return success to the producer only when admission is confirmed per contract.** If Redis succeeded but the reply was lost, the producer may retry: enforce unique IDs/idempotency on enqueue to avoid duplicates. The capacity script in section 10.2 **does not deduplicate** if a producer submits the same `jobId` twice. To prevent duplicate enqueues, add a registry/dedup key with clear retention checked and updated atomically alongside admission.
 
-## 12. Bền vững dữ liệu và failover: List không phải message broker bền vững mặc định
+## 12. Durability and Failover: List Is Not a Durable Message Broker by Default
 
-Phải tách **tính nguyên tử khi Redis đang chạy** khỏi **khả năng giữ lại dữ liệu qua sự cố**.
+Separate **atomicity while Redis is running** from **data survival across failures**.
 
-| Cơ chế | Hữu ích cho | Không bảo đảm một mình |
+| Mechanism | Useful for | Does not guarantee alone |
 |---|---|---|
-| `LMOVE`/`BLMOVE` | Chuyển một item giữa hai List không có khoảng trống pop-push | Không ACK và không tự khôi phục worker chết |
-| Lua script/Redis Function | Gộp kiểm tra + update nhiều key cùng slot thành một đoạn nguyên tử | Không giao dịch với database/email; không tự rollback runtime error |
-| AOF | Tăng khả năng phục hồi dữ liệu sau restart theo chính sách fsync | Không phải mọi cấu hình đều ghi từng lệnh xuống đĩa trước phản hồi |
-| RDB | Snapshot để backup/khởi động lại | Có thể mất write sau snapshot gần nhất |
-| Replica | Tăng khả năng phục hồi/failover, hỗ trợ đọc khi thích hợp | Replication thường bất đồng bộ, replica có thể trễ |
-| Sentinel/Cluster failover | Tự động chọn primary thay thế theo cấu hình | Không mặc nhiên bảo đảm không mất write đã được client thấy thành công |
-| `WAIT` (khi phù hợp) | Có thể chờ một số replica xác nhận đã nhận write | Không biến Redis thành hệ thống đồng thuận hoặc bảo đảm write được lưu bền tuyệt đối |
+| `LMOVE`/`BLMOVE` | Moving an item between two Lists without a pop-push gap | No ACK and no automatic crash recovery |
+| Lua script / Redis Function | Combining checks + multi-key same-slot updates atomically | No distributed transaction with DB/email; no runtime-error rollback |
+| AOF | Improves post-restart recovery per fsync policy | Not all configs flush every command to disk before replying |
+| RDB | Point-in-time snapshots for backups/restarts | Can lose writes after the latest snapshot |
+| Replica | Supports failover/reads where appropriate | Replication is normally asynchronous; replicas can lag |
+| Sentinel/Cluster failover | Automates primary promotion per configuration | Does not inherently guarantee zero loss of client-acknowledged writes |
+| `WAIT` (where appropriate) | Waits for a number of replicas to acknowledge writes | Does not turn Redis into a consensus system or guarantee absolute durability |
 
-Nếu hàng đợi chứa tác vụ không thể mất (thanh toán, tạo đơn, thao tác pháp lý...), thường cần **transactional outbox** hoặc nguồn dữ liệu bền vững làm system of record. Redis List có thể là tầng phân phối/giảm độ trễ, trong khi database giữ bản ghi sự kiện và trạng thái xử lý để tái dựng queue sau sự cố.
+If a queue carries unlosable work (payments, order creation, legal actions), you typically need a **transactional outbox** or durable datastore as the system of record. Redis List can serve as the fast dispatch/latency-reduction layer while the database holds durable event records and processing state to rebuild queues after failures.
 
-### 12.1. Outbox để tránh khoảng trống database + enqueue
+### 12.1. Outbox to close the database + enqueue gap
 
-Ví dụ ứng dụng nhận đơn hàng: nếu commit đơn vào database rồi mới `LPUSH`, tiến trình có thể chết giữa hai bước và không có job gửi email; nếu `LPUSH` trước rồi transaction database thất bại, job trỏ tới đơn không tồn tại.
+Suppose an order service commits an order to the DB and then calls `LPUSH`: a crash between the two steps leaves no email job; if it calls `LPUSH` first and the DB transaction fails, a job points to a nonexistent order.
 
-Mẫu outbox:
+Outbox pattern:
 
 ```text
 HTTP -> DB transaction:
@@ -577,21 +577,21 @@ HTTP -> DB transaction:
     COMMIT
 
 Dispatcher:
-    đọc outbox NEW
-    enqueue jobId vào Redis theo giới hạn
-    đánh dấu đã gửi / có thể thử lại theo chính sách
+    read NEW outbox rows
+    enqueue jobId to Redis within capacity
+    mark dispatched / retry per policy
 
 Worker:
-    nhận job
-    thực hiện side effect theo eventId + idempotency
-    ACK sau thành công
+    claim job
+    execute side effect using eventId + idempotency
+    ACK after success
 ```
 
-Dispatcher cũng có thể lỗi sau khi enqueue nhưng trước lúc cập nhật outbox, nên **enqueue vẫn có thể trùng**. Outbox cần event ID duy nhất và cơ chế dedup phía queue/worker. Giá trị lớn nhất của outbox là giữ được **sự kiện đã commit** ngay cả khi Redis tạm thời không tiếp nhận.
+The dispatcher can also fail after enqueueing and before updating the outbox, so **enqueues can still duplicate**. Outboxes require unique event IDs and queue/worker-side deduplication. The greatest strength of an outbox is preserving **committed events** even when Redis is temporarily unavailable.
 
-## 13. Redis Cluster và cách đặt tên key
+## 13. Redis Cluster and Key Naming
 
-Trong Redis Cluster, các key thuộc **16.384 hash slot**; thao tác đa key ở cùng một script hoặc `LMOVE` phải thỏa ràng buộc cùng slot. Đối với một queue nghiệp vụ:
+In Redis Cluster, keys map to **16,384 hash slots**; multi-key operations in a script or `LMOVE` must satisfy the same-slot constraint. For one logical queue:
 
 ```text
 queue:{mail}:ready
@@ -602,7 +602,7 @@ queue:{mail}:attempts
 queue:{mail}:dlq
 ```
 
-Tất cả dùng hash tag `{mail}` để script/LMOVE thao tác đúng slot. Nhưng điều này cũng khiến **toàn bộ tải queue mail** tập trung trên **một primary**. Nếu throughput vượt công suất, cân nhắc tách queue theo partition:
+All share the `{mail}` hash tag so scripts/LMOVE hit the same slot. However, this also funnels **the entire mail queue load** onto **one primary**. If throughput outgrows one shard, partition the queue:
 
 ```text
 queue:{mail-00}:ready, queue:{mail-00}:processing, ...
@@ -610,15 +610,15 @@ queue:{mail-01}:ready, queue:{mail-01}:processing, ...
 ...
 ```
 
-Phân job bằng một hàm hash ổn định theo tenant/entity/job ID, rồi routing worker theo partition. Mỗi partition có state và DLQ riêng, cần giám sát capacity và latency riêng.
+Route jobs via a stable hash over tenant/entity/job ID and assign workers across partitions. Each partition maintains independent state and DLQ, requiring separate capacity and latency monitoring.
 
-Đánh đổi: một queue FIFO toàn cục sẽ trở thành **nhiều FIFO cục bộ**, không có thứ tự tuyệt đối xuyên partition. Các job cần tuần tự theo cùng một entity phải được đặt cùng partition và worker phải giữ đúng trình tự nghiệp vụ; nhiều worker trên một List có thể xử lý đồng thời và hoàn thành không theo thứ tự lấy.
+Trade-off: one global FIFO queue becomes **multiple local FIFOs**, with no strict cross-partition ordering. Jobs requiring strict sequence for the same entity must map to the same partition and be processed sequentially in business order; multiple workers on a single List can still execute concurrently and finish out of pop order.
 
-## 14. Java: cấu trúc producer và worker an toàn hơn
+## 14. Java: Safer Producer and Worker Structure
 
-Ví dụ dưới đây dùng Lettuce cho producer và ACK; API Redis cụ thể của `BLMOVE`/script có thể khác giữa các phiên bản client, vì vậy phần vòng lặp worker mô tả **logic adapter** cần triển khai theo dependency đang dùng.
+The example below uses Lettuce for the producer and ACK; exact Redis APIs for `BLMOVE`/scripts vary across client versions, so the worker loop shows the **adapter logic** to implement for your dependency.
 
-### 14.1. Producer tạo ID bất biến và giới hạn capacity
+### 14.1. Producer generating immutable IDs and enforcing capacity
 
 ```java
 import io.lettuce.core.ScriptOutputType;
@@ -629,7 +629,7 @@ class QueuePublisher {
     static final String READY = "queue:{mail}:ready";
     static final String PROCESSING = "queue:{mail}:processing";
 
-    // LUA_ADMIT = script ở mục 10.2, lưu như resource trong ứng dụng.
+    // LUA_ADMIT = script from section 10.2, loaded as an application resource.
     static boolean tryEnqueue(
             RedisCommands<String, String> redis,
             String luaAdmit,
@@ -651,66 +651,66 @@ class QueuePublisher {
 }
 ```
 
-**Không dùng `UUID.randomUUID()` mỗi lần retry của cùng một job**. ID phải được tạo một lần ở ranh giới nhận yêu cầu và giữ ổn định qua retry, nếu không cơ chế dedup theo ID sẽ không hoạt động. Đối với hệ thống có nguồn sự kiện bền vững, có thể dùng event ID từ outbox làm job ID.
+**Do not call `UUID.randomUUID()` on every retry of the same job**. Generate the ID once at ingress and keep it stable across retries, or ID-based deduplication fails. With a durable event source, reuse the outbox event ID as the job ID.
 
-Ví dụ trên chỉ minh họa **admission theo số item trong hai List**. Nếu payload lưu ngoài queue, producer phải xử lý thêm thao tác ghi payload cho ID một cách không để lại tham chiếu tới payload thiếu; cân nhắc ghi payload bền vững trước khi enqueue, hoặc một script cùng slot kết hợp lưu và enqueue sau khi kiểm tra dữ liệu.
+This snippet illustrates **item-count admission across two Lists**. When payloads live outside the queue, producers must store the payload for an ID without leaving dangling references to missing payloads; consider persisting payloads durably before enqueueing, or storing and enqueueing atomically in a same-slot script after validation.
 
-### 14.2. Vòng lặp worker và ACK (pseudocode có chủ ý)
+### 14.2. Worker loop and ACK (intentional pseudocode)
 
 ```java
-// PSEUDOCODE: QueueAdapter phải được hiện thực bằng
-// BLMOVE hoặc EVAL claim+lease phù hợp với bản Lettuce/Jedis sử dụng.
+// PSEUDOCODE: QueueAdapter must be implemented using
+// BLMOVE or claim+lease EVAL appropriate for your Lettuce/Jedis version.
 while (running) {
     try {
         Claim claim = queueAdapter.claimWithLease();
         if (claim == null) {
-            continue; // Không có job trong lượt chờ / poll
+            continue; // No job in wait/poll cycle
         }
 
-        // Thực hiện idempotency dựa trên claim.jobId().
-        // Nếu xử lý rất lâu, gia hạn lease theo claim.token().
+        // Perform idempotency using claim.jobId().
+        // For very long tasks, renew lease using claim.token().
         handler.processIdempotently(claim.jobId());
 
         boolean acked = queueAdapter.ackIfTokenMatches(
             claim.jobId(), claim.token());
         if (!acked) {
-            log.warn("ACK không thành công hoặc lease đã đổi", claim.jobId());
-            // Không tự lặp side effect: cần đối chiếu trạng thái job.
+            log.warn("ACK failed or lease changed", claim.jobId());
+            // Do not blindly repeat side effect: reconcile job state.
         }
     } catch (RedisConnectionException ex) {
         reconnectWithBackoff();
-        // Reaper xử lý claim không rõ kết quả, không xóa processing.
+        // Reaper handles indeterminate claims; never wipe processing.
     } catch (BusinessException ex) {
         recordAttemptAndScheduleRetryOrDlq(ex);
     }
 }
 ```
 
-Đây là **pseudocode kiến trúc**, không phải lớp Java compile trực tiếp: `Claim`, `QueueAdapter`, `RedisConnectionException`, `BusinessException`, `handler` và `reconnectWithBackoff` là các thành phần ứng dụng phải định nghĩa. Mẫu nhấn mạnh thứ tự thao tác: claim → xử lý idempotent → ACK có kiểm tra token. **Không** bắt mọi lỗi thành kết quả “không có job”.
+This is **architectural pseudocode**, not directly compilable Java: `Claim`, `QueueAdapter`, `RedisConnectionException`, `BusinessException`, `handler`, and `reconnectWithBackoff` are application-defined abstractions. The pattern stresses operation order: claim → idempotent execution → token-checked ACK. **Never** treat every exception as "no job available."
 
-### 14.3. Vì sao không chỉ dùng redis.brpop trong mọi trường hợp?
+### 14.3. Why not simply use redis.brpop everywhere?
 
-Redis client có thể hỗ trợ blocking list pop thuận tiện. Nếu nghiệp vụ chấp nhận at-most-once và mất một số tác vụ thì `BRPOP` có thể đủ. Với tác vụ quan trọng, vấn đề không nằm ở cách gọi API Java mà nằm ở việc **pop đã xóa item trước khi xử lý**. Muốn phục hồi, phải có processing/ACK/recovery hoặc chuyển sang công cụ phù hợp hơn.
+Redis clients make blocking list pops convenient. If business rules accept at-most-once delivery and occasional job loss, `BRPOP` can suffice. For critical work, the issue is not the Java API call—it is that **popping removes the item before processing finishes**. Recoverability requires processing/ACK/recovery tracking or choosing a better-suited tool.
 
-## 15. Giám sát và vận hành queue
+## 15. Monitoring and Operating the Queue
 
-### 15.1. Các chỉ số nên thu thập
+### 15.1. Metrics to collect
 
-| Metric | Ý nghĩa | Tín hiệu cần cảnh báo |
+| Metric | Meaning | Alert signal |
 |---|---|---|
-| `LLEN ready` | Số job đang đợi | Tăng liên tục, tiệm cận admission capacity |
-| `LLEN processing` | Số job đã claim chưa ACK | Tăng mà không giảm, worker crash hoặc side effect chậm |
-| **Tuổi job cũ nhất** | Thời gian chờ thực tế | Vượt SLO dù LLEN thấp |
-| **Job throughput** | Job nhận/ACK mỗi giây | Producer nhanh hơn consumer dài hạn |
-| **Retry và DLQ count** | Mức độ lỗi xử lý | Retry loop, poison message, phụ thuộc ngoài lỗi |
-| **Lease expired / reclaim rate** | Tần suất giao lại | Worker chết, timeout quá ngắn, downstream chậm |
-| **ACK mismatch/token mismatch** | ACK tới muộn hoặc sai claim | Tăng cho thấy lease/reaper/race có vấn đề |
-| **Redis latency/memory/replication** | Khả năng đáp ứng của hạ tầng | Spike latency, OOM, eviction, replica lag, AOF issues |
-| **Rejected by capacity** | Mức backpressure | API quá tải, cần điều chỉnh admission/worker |
+| `LLEN ready` | Waiting jobs | Climbing steadily, approaching admission capacity |
+| `LLEN processing` | Claimed, unACKed jobs | Growing without draining, worker crashes or slow side effects |
+| **Oldest job age** | Actual queue wait time | Exceeds SLO even when LLEN looks low |
+| **Job throughput** | Jobs claimed/ACKed per second | Producer outpacing consumers long-term |
+| **Retry and DLQ counts** | Processing failure level | Retry loops, poison messages, broken dependencies |
+| **Lease expired / reclaim rate** | Frequency of reassignments | Dead workers, overly short timeouts, slow downstream |
+| **ACK mismatch / token mismatch** | Late or stale-claim ACKs | Spikes indicate lease/reaper/race issues |
+| **Redis latency/memory/replication** | Infrastructure health | Latency spikes, OOM, eviction, replica lag, AOF issues |
+| **Rejected by capacity** | Backpressure level | API overloaded; tune admission or workers |
 
-Không dùng `LLEN` làm thước đo duy nhất: queue có thể gần rỗng nhưng từng job mất nhiều phút, hoặc processing bị kẹt khi ready = 0.
+Never rely on `LLEN` alone: a queue can appear nearly empty while individual jobs stall for minutes, or `processing` can remain stuck while `ready = 0`.
 
-### 15.2. Lệnh kiểm tra trong lab
+### 15.2. Lab inspection commands
 
 ```bash
 redis-cli LLEN 'queue:{mail}:ready'
@@ -725,68 +725,68 @@ redis-cli INFO clients
 redis-cli SLOWLOG GET 10
 ```
 
-`LRANGE` nên có **giới hạn nhỏ**, tránh dump một List khổng lồ hay lộ payload nhạy cảm. `INFO clients` và các metrics client giúp xem tình trạng blocking/connection tùy phiên bản; `SLOWLOG` chỉ đo thời gian thực thi server của lệnh, không bao gồm toàn bộ thời gian chờ trong blocking command hoặc network latency.
+Keep `LRANGE` **tightly bounded** to avoid dumping huge Lists or exposing sensitive payloads. `INFO clients` and client metrics show blocking/connection states by version; `SLOWLOG` measures server-side command execution only, excluding time spent waiting in blocking commands or network latency.
 
-Nếu Redis là Cluster, phải kiểm tra các primary thực sự giữ từng partition queue. Một lần `INFO` trên một node không đại diện toàn bộ cluster.
+On Redis Cluster, inspect the primaries actually owning each queue partition. Running `INFO` on a single node does not represent the entire cluster.
 
-### 15.3. Kiểm kê và đối soát định kỳ
+### 15.3. Periodic inventory and reconciliation
 
-Reaper và job metadata có thể trở nên không nhất quán do bug, migration hoặc lỗi giữa các phiên bản. Cần công việc reconciliation có kiểm soát:
+Reaper state and job metadata can drift due to bugs, migrations, or version mismatches. Run controlled reconciliation jobs to check:
 
-- Job ở processing nhưng không có lease/deadline.
-- Deadline đã hết nhưng job không còn ở processing.
-- Job ID xuất hiện nhiều lần trong ready/processing.
-- Job được đánh dấu done ở database nhưng vẫn nằm ở queue.
-- Payload không tồn tại trong khi job ID vẫn nằm ở List.
-- DLQ không có đủ thông tin replay.
+- Jobs in `processing` without lease/deadline metadata.
+- Expired deadlines where the job is no longer in `processing`.
+- Duplicate job IDs across `ready`/`processing`.
+- Jobs marked complete in the database yet still present in queues.
+- Missing payloads while job IDs remain in Lists.
+- DLQ entries lacking sufficient replay metadata.
 
-Không sử dụng `LRANGE processing 0 -1` trên một List lớn trong giờ cao điểm; duyệt theo phạm vi có giới hạn, hoặc thay đổi thiết kế metadata để kiểm kê hiệu quả. Nếu phải sửa trạng thái, thao tác requeue/ACK phải có điều kiện và nguyên tử để không xóa nhầm job đang được xử lý.
+Avoid running `LRANGE processing 0 -1` on large Lists during peak traffic; paginate in bounded chunks or structure metadata for efficient sweeps. When fixing state, make requeue/ACK actions conditional and atomic so active jobs are never deleted mid-flight.
 
-## 16. Khi nào nên chuyển từ List sang Redis Streams?
+## 16. When Should You Migrate from List to Redis Streams?
 
-Redis Streams phù hợp hơn nếu cần:
+Redis Streams fit better when you need:
 
-- Consumer group và trạng thái **pending** được Redis quản lý.
-- Xác nhận tiêu thụ bằng `XACK` và giao lại pending bằng `XAUTOCLAIM` hoặc `XCLAIM`.
-- Nhiều nhóm consumer độc lập đọc cùng một stream.
-- Cơ chế truy vết thông điệp theo ID, đọc lại và quản lý retention.
+- Consumer groups and **pending** state managed natively by Redis.
+- Consumption acknowledgement with `XACK` and reclaiming pending entries via `XAUTOCLAIM` or `XCLAIM`.
+- Multiple independent consumer groups reading the same stream.
+- ID-based message tracing, replay, and managed retention.
 
-| Tiêu chí | Redis List | Redis Streams |
+| Criterion | Redis List | Redis Streams |
 |---|---|---|
-| FIFO cơ bản, producer–worker đơn giản | Rất phù hợp | Có thể dùng, nhiều cơ chế hơn |
+| Basic FIFO, simple producer–worker | Very suitable | Usable, more machinery |
 | Blocking receive | `BRPOP`/`BLMOVE` | `XREAD`/`XREADGROUP BLOCK` |
-| ACK của consumer | Phải tự thiết kế, ví dụ `LREM` | `XACK` |
-| Pending/claim timeout | Phải tự thiết kế metadata/reaper | Consumer group + pending entries/claim primitives |
-| Retry, DLQ, delayed job | Phải tự thiết kế | Vẫn cần chính sách nghiệp vụ; pending/claim hỗ trợ một phần |
-| Nhiều nhóm tiêu thụ độc lập | Tự nhân bản hoặc thiết kế fan-out | Consumer groups hỗ trợ |
-| Retention và kích thước | `LTRIM` có thể xóa job chưa xử lý | `XTRIM`/MAXLEN cũng cần quản lý retention và pending cẩn thận |
-| Idempotent side effect bên ngoài Redis | Phải tự thiết kế | **Vẫn phải tự thiết kế** |
+| Consumer ACK | Must build manually, e.g., `LREM` | `XACK` |
+| Pending/claim timeout | Must build metadata/reaper | Consumer groups + pending entries/claim primitives |
+| Retries, DLQ, delayed jobs | Must build manually | Still needs business policy; pending/claim helps partially |
+| Multiple independent consumer groups | Duplicate queues or build fan-out | Native consumer groups |
+| Retention and sizing | `LTRIM` can drop unprocessed jobs | `XTRIM`/MAXLEN still requires careful pending/retention management |
+| Idempotent external side effects | Must build manually | **Still must build manually** |
 
-Streams **không tự cung cấp exactly-once end-to-end**, không thay thế transaction của database và cũng không làm replication/failover của Redis trở thành mất dữ liệu bằng 0. Nhưng nếu bài toán bắt đầu đòi hỏi pending/ACK/claim có kiểm soát, việc dùng Streams thường giảm nhiều mã tự xây so với List.
+Streams **do not natively provide end-to-end exactly-once**, do not replace database transactions, and do not reduce Redis replication/failover loss to zero. However, once pending/ACK/claim semantics become central, Streams avoid much custom boilerplate compared to Lists.
 
-## 17. Tình huống áp dụng: dịch vụ gửi email trong Java
+## 17. Applied Scenario: Email Service in Java
 
-Giả sử một ứng dụng thương mại có producer tạo email xác nhận khi đơn hàng được commit.
+Suppose an e-commerce application produces confirmation emails when orders commit.
 
-**Yêu cầu:** không mất sự kiện đơn hàng đã commit; giảm thiểu gửi email trùng; tối đa 10.000 job chưa hoàn tất; xử lý 100 email/giây; lỗi dịch vụ email tạm thời được retry tối đa 5 lần.
+**Requirements:** never lose committed order events; minimize duplicate emails; cap at 10,000 unfinished jobs; handle 100 emails/sec; retry transient email errors up to 5 times.
 
-**Thiết kế tham khảo:**
+**Reference design:**
 
-1. Giao dịch tạo đơn hàng đồng thời tạo bản ghi outbox có `eventId` duy nhất trong database.
-2. Dispatcher lấy các event chưa được chuyển, ghi payload tham chiếu theo ID và gọi Lua admission giới hạn số job đang hoạt động.
-3. Khi queue đầy, dispatcher không mất event: giữ outbox để thử lại với backoff.
-4. Worker claim theo cơ chế chuyển ready → processing có lease; với nhu cầu đơn giản có thể dùng BLMOVE + reconciliation, hoặc claim+lease nguyên tử bằng script.
-5. Worker gửi email với idempotency key nếu nhà cung cấp hỗ trợ; ghi lại trạng thái ở database, rồi ACK.
-6. Nếu worker chết, reaper reclaim job khi lease hết; nếu một job lỗi quá 5 lần, chuyển DLQ và phát cảnh báo.
-7. Theo dõi LLEN, tuổi job, tỷ lệ hoàn thành, retry, DLQ, reconnect và replica lag; chạy diễn tập lỗi có kiểm soát.
+1. The order-creation DB transaction atomically writes an outbox row with a unique `eventId`.
+2. A dispatcher reads unsent events, persists ID-referenced payloads, and calls the Lua admission script to cap active jobs.
+3. When the queue is full, the dispatcher drops nothing: it keeps events in the outbox and retries with backoff.
+4. Workers claim jobs via ready → processing with leases; simpler setups use `BLMOVE` + reconciliation, or atomic claim+lease scripts.
+5. Workers send emails using an idempotency key if supported by the provider, record state in the database, and then ACK.
+6. If a worker dies, the reaper reclaims expired-lease jobs; after more than 5 failures, jobs move to DLQ and trigger alerts.
+7. Monitor `LLEN`, job age, completion rate, retries, DLQ, reconnects, and replica lag; run controlled failure drills.
 
-**Điểm phải làm rõ khi triển khai:** điều kiện “tối đa 10.000 job chưa hoàn tất” phải tính cả các trạng thái retry/delayed, không chỉ ready+processing nếu job còn được giữ ở nơi khác. Chỉ số throughput 100 email/giây cũng là giả định capacity planning, cần kiểm thử theo giới hạn dịch vụ email thực tế.
+**Clarification needed in implementation:** "at most 10,000 unfinished jobs" must include retry/delayed states, not just `ready + processing` if jobs live elsewhere. Likewise, 100 emails/sec is a capacity-planning assumption to validate against actual email provider rate limits.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1 — Tái hiện mất job với BRPOP
+### Exercise 1 — Reproducing job loss with BRPOP
 
-Trên Redis lab:
+On a test Redis instance:
 
 ```bash
 redis-cli DEL lab:list:ready
@@ -795,11 +795,11 @@ redis-cli BRPOP lab:list:ready 1
 redis-cli LLEN lab:list:ready
 ```
 
-Giả sử worker crash ngay sau `BRPOP`, trước khi thực hiện công việc. Hãy giải thích vì sao không thể lấy lại job từ ready. Nếu producer đã nhận thông báo “ghi thành công”, điều đó có đảm bảo worker hoàn tất không?
+Suppose the worker crashes right after `BRPOP`, before performing work. Explain why the job cannot be recovered from `ready`. If the producer received "write succeeded", does that guarantee the worker completed the job?
 
-**Đáp án định hướng:** List đã bị pop, không có processing hoặc ACK; producer thành công chỉ xác nhận bước enqueue theo độ tin cậy cấu hình Redis.
+**Guidance:** The List was popped with no `processing` list or ACK; producer success only confirms enqueueing up to Redis's configured durability.
 
-### Bài 2 — Chuyển job vào processing
+### Exercise 2 — Moving a job into processing
 
 ```bash
 redis-cli DEL 'lab:{queue1}:ready' 'lab:{queue1}:processing'
@@ -811,83 +811,83 @@ redis-cli LLEN 'lab:{queue1}:processing'
 redis-cli LREM 'lab:{queue1}:processing' 1 job-001
 ```
 
-**Đáp án định hướng:** sau `BLMOVE`, ready còn một job và processing có một job. `LREM` ACK job-001, processing trở về rỗng; thứ tự thao tác nhận/ACK không ngụ ý side effect đã thành công nếu ứng dụng không tuân thủ quy tắc xử lý trước, ACK sau.
+**Guidance:** after `BLMOVE`, ready has one job left and processing has one job. `LREM` ACKs `job-001` and processing empties; claim/ACK sequence does not imply side-effect success unless the application strictly processes first and ACKs afterward.
 
-### Bài 3 — Phân tích mất kết nối
+### Exercise 3 — Analyzing a disconnect
 
-Worker gọi `BLMOVE`, Redis đã chuyển job vào processing nhưng phản hồi TCP bị mất. Worker reconnect và gọi `BLMOVE` một lần nữa.
+A worker calls `BLMOVE`; Redis moves the job to `processing` but the TCP reply is lost. The worker reconnects and calls `BLMOVE` again.
 
-Hãy trả lời: job đầu tiên đang ở đâu? Lệnh thứ hai có thể lấy job nào? Vì sao giải pháp đúng không phải là “khi reconnect, `DEL processing` để làm sạch”? Cần thành phần nào để tìm và giao lại job đầu tiên?
+Answer: Where is the first job? Which job can the second command receive? Why is "on reconnect, run `DEL processing` to clean up" the wrong fix? What component is needed to find and reassign the first job?
 
-**Đáp án định hướng:** job đầu tiên ở processing theo giả định; lệnh mới có thể nhận job khác. Reaper/reconciliation phải xử lý job đã bị bỏ lại. Xóa processing có thể làm mất toàn bộ job chưa ACK.
+**Guidance:** The first job sits in `processing` per the scenario; the new command may pick up another job. A reaper/reconciliation process must recover orphaned jobs. Deleting `processing` drops every unACKed job.
 
-### Bài 4 — Tự xây giới hạn 3 job
+### Exercise 4 — Building a 3-job capacity limit
 
-Hãy hiện thực Lua admission theo mục 10.2 với `capacity=3`. Chạy nhiều producer đồng thời, kiểm tra tổng `LLEN ready + LLEN processing` không vượt 3 **khi không có luồng nào bypass script**. Giải thích tại sao `LLEN` riêng rồi `LPUSH` riêng có thể vượt giới hạn.
+Implement the Lua admission script from section 10.2 with `capacity=3`. Run concurrent producers and verify `LLEN ready + LLEN processing` never exceeds 3 **when no caller bypasses the script**. Explain why separate `LLEN` followed by `LPUSH` can exceed the cap.
 
-Sau đó thêm trạng thái `delayed` và đề xuất cách thay đổi accounting để giới hạn 3 job **chưa hoàn thành** thực sự. Nêu rõ lúc nào một job chiếm slot và lúc nào slot được trả về.
+Next, add a `delayed` state and propose how to update accounting to truly cap at 3 **unfinished** jobs. Specify when a job acquires a slot and when the slot is released.
 
-### Bài 5 — Retry, dedup và lease hết hạn
+### Exercise 5 — Retries, deduplication, and lease expiration
 
-Một job `charge-42` được worker A nhận. A gọi payment API thành công, nhưng mất kết nối trước ACK. Lease hết hạn, reaper giao job cho worker B.
+A job `charge-42` is claimed by worker A. A calls the payment API successfully, then disconnects before ACK. The lease expires and the reaper gives the job to worker B.
 
-Thiết kế cách:
+Design how:
 
-- Worker B phát hiện đã thu tiền thành công bằng idempotency key/trạng thái giao dịch.
-- Worker A không ACK nhầm lần claim mới của B.
-- Job được ACK sau khi trạng thái nghiệp vụ đã rõ.
-- Retry có giới hạn và DLQ không dẫn tới thu tiền thêm lần nữa.
+- Worker B detects payment already succeeded using an idempotency key / transaction state.
+- Worker A cannot mistakenly ACK B's newer claim.
+- The job is ACKed once business state is clear.
+- Bounded retries and DLQ never charge the customer twice.
 
-**Đáp án định hướng:** dùng job ID + token claim riêng, ACK có điều kiện và idempotency ở payment provider/database; lease đơn thuần không đủ bảo vệ side effect.
+**Guidance:** combine unique job ID + claim token, conditional ACK, and idempotency at the payment provider/database; leases alone cannot protect external side effects.
 
-### Bài 6 — So sánh List và Streams
+### Exercise 6 — Comparing List and Streams
 
-Với 10 worker, 3 nhóm xử lý độc lập, retry có timeout và yêu cầu quan sát pending per-consumer, chọn List hay Streams? Nêu chi phí code tự xây nếu dùng List, cơ chế sẵn có của Streams và các giới hạn vẫn phải giải quyết ở tầng nghiệp vụ.
+With 10 workers, 3 independent consumer groups, timed retries, and per-consumer pending inspection, choose List or Streams? Contrast custom code needed for List against built-in Streams primitives and the business-layer limits that remain.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Với producer `LPUSH` và worker `BRPOP`, thứ tự FIFO hình thành ở hai đầu nào?
-2. Điều gì xảy ra nếu worker crash ngay sau `BRPOP` nhưng trước khi gửi email?
-3. Vì sao `BLMOVE ready processing RIGHT LEFT` an toàn hơn việc gọi `RPOP ready` rồi `LPUSH processing`?
-4. `BLMOVE` có tự tạo lease hoặc ACK không?
-5. `LREM processing 1 jobId` mang ý nghĩa gì? Tại sao jobId phải duy nhất?
-6. Khi phản hồi của `BLMOVE` bị mất, worker có chắc lệnh chưa thực thi không?
-7. Điểm yếu của quy trình `BLMOVE` rồi `HSET lease` bằng hai lệnh riêng là gì?
-8. Vì sao một script claim dùng `LMOVE` và thêm lease nguyên tử phải polling thay vì blocking bên trong script?
-9. Tại sao token claim phải được kiểm tra khi ACK hoặc reclaim?
-10. Tại sao lease expiry và retry vẫn có thể dẫn tới email/payment bị thực hiện hai lần?
-11. `LLEN` rồi `LPUSH` riêng lẻ có giữ được giới hạn queue trong môi trường nhiều producer không?
-12. Vì sao `LPUSH` + `LTRIM` không phù hợp với job không được mất?
-13. Giới hạn ready + processing có đủ khi delayed retry chứa nhiều job không?
-14. TTL của List key có phải TTL từng job không?
-15. Vì sao một write Redis được ACK chưa chắc còn sau primary failover?
-16. Outbox giải quyết khoảng trống nào giữa database transaction và enqueue?
-17. Redis Cluster cần hash tag như thế nào cho `LMOVE` và script nhiều key?
-18. Khi nào Redis Streams có lợi thế so với tự xây recovery bằng List?
+1. With producer `LPUSH` and worker `BRPOP`, at which two ends does FIFO form?
+2. What happens if a worker crashes right after `BRPOP` before sending an email?
+3. Why is `BLMOVE ready processing RIGHT LEFT` safer than separate `RPOP ready` then `LPUSH processing`?
+4. Does `BLMOVE` automatically create a lease or ACK?
+5. What does `LREM processing 1 jobId` mean? Why must `jobId` be unique?
+6. When a `BLMOVE` reply is lost, can the worker be sure the command never ran?
+7. What is the weakness of running `BLMOVE` followed by `HSET lease` as two separate commands?
+8. Why must an atomic claim script using `LMOVE` and lease creation poll instead of blocking inside the script?
+9. Why must the claim token be verified during ACK or reclaim?
+10. Why can lease expiration and retries still execute an email or payment twice?
+11. Can separate `LLEN` then `LPUSH` enforce a queue limit with multiple producers?
+12. Why is `LPUSH` + `LTRIM` unsuitable for jobs that must not be lost?
+13. Is capping `ready + processing` sufficient when delayed retries hold many jobs?
+14. Is a List key's TTL a per-job TTL?
+15. Why might an acknowledged Redis write still be lost after a primary failover?
+16. What gap between a database transaction and enqueueing does an outbox solve?
+17. How must Redis Cluster hash tags be structured for `LMOVE` and multi-key scripts?
+18. When does Redis Streams hold an advantage over custom List recovery?
 
-## 20. Tổng kết và checklist trước khi đưa vào production
+## 20. Summary and Production Readiness Checklist
 
-| Câu hỏi bắt buộc | Điều phải có |
+| Mandatory question | Required safeguard |
 |---|---|
-| **Nhận job có làm mất job ngay không?** | Biết `BRPOP` là destructive; nếu cần recovery thì ready → processing |
-| **Worker chết thì ai giao lại?** | Lease/timeout, reaper, reconciliation và giám sát job mắc kẹt |
-| **Khi nào ACK?** | Sau khi side effect đã được xác nhận, ACK theo job ID và claim token khi có lease |
-| **Xử lý trùng có gây hại không?** | Idempotency/deduplication tại hệ thống đích, không chỉ tại Redis |
-| **Queue đầy thì sao?** | Atomic admission, backpressure, chính sách từ chối hoặc outbox bền vững |
-| **Retry vô hạn được không?** | Backoff, giới hạn attempt, DLQ, alert và replay có kiểm soát |
-| **Redis mất dữ liệu thì sao?** | AOF/RDB, replication/failover, RPO/RTO và nguồn dữ liệu bền vững khi cần |
-| **Có chạy Cluster không?** | Các key của atomic move/script phải cùng slot; partition queue theo throughput |
-| **Có quan sát đủ không?** | Ready, processing, oldest age, claim/ACK, timeout, retry, DLQ, CPU/memory và rejected jobs |
-| **Có cần Streams thay List không?** | Cân nhắc khi pending/ACK/claim/multi-consumer trở thành yêu cầu trọng tâm |
+| **Does claiming a job risk losing it immediately?** | Know `BRPOP` is destructive; if recovery is needed, use ready → processing |
+| **If a worker dies, who reassigns?** | Leases/timeouts, reaper, reconciliation, and stuck-job monitoring |
+| **When do you ACK?** | Only after side effects are confirmed; ACK by job ID and claim token when using leases |
+| **Are duplicate executions harmful?** | Idempotency/deduplication at the destination system, not just in Redis |
+| **What if the queue fills up?** | Atomic admission, backpressure, rejection policy, or durable outbox |
+| **Can retries loop forever?** | Backoff, attempt caps, DLQ, alerts, and controlled replay |
+| **What if Redis loses data?** | AOF/RDB, replication/failover, RPO/RTO, and durable source of truth when needed |
+| **Running on Cluster?** | Keys in atomic moves/scripts must share a slot; partition queues for throughput |
+| **Enough observability?** | Ready, processing, oldest age, claim/ACK, timeouts, retries, DLQ, CPU/memory, and rejections |
+| **Should Streams replace List?** | Evaluate when pending/ACK/claim/multi-consumer tracking becomes central |
 
-**Thông điệp quan trọng nhất:** Redis List là primitive hàng đợi đơn giản và hiệu quả, **không phải hệ thống đảm bảo hoàn tất tác vụ chỉ bằng một lệnh blocking pop**. Để chống mất việc, cần lưu trạng thái processing; để khôi phục, cần lease/reaper; để tránh tác động trùng, cần idempotency; để chống quá tải, cần admission/backpressure nguyên tử. Những thành phần đó phải được xem xét cùng persistence, replication, Cluster và giới hạn của ứng dụng Java.
+**Most important takeaway:** Redis List is a simple, fast queue primitive, **not a complete task-completion guarantee behind a single blocking pop**. Preventing job loss requires tracking processing state; recovery requires leases/reapers; avoiding duplicate impact requires idempotency; preventing overload requires atomic admission/backpressure. All of these must be evaluated alongside Redis persistence, replication, Cluster constraints, and Java client limits.
 
-### Tài liệu Redis chính thức
+### Official Redis Documentation
 
-- [LPUSH](https://redis.io/docs/latest/commands/lpush/), [RPOP](https://redis.io/docs/latest/commands/rpop/) và [BRPOP](https://redis.io/docs/latest/commands/brpop/) — nền tảng List queue.
-- [LMOVE](https://redis.io/docs/latest/commands/lmove/) và [BLMOVE](https://redis.io/docs/latest/commands/blmove/) — chuyển item nguyên tử, blocking move.
-- [BRPOPLPUSH](https://redis.io/docs/latest/commands/brpoplpush/) — lệnh cũ và hướng thay thế.
-- [LREM](https://redis.io/docs/latest/commands/lrem/), [LLEN](https://redis.io/docs/latest/commands/llen/) và [LTRIM](https://redis.io/docs/latest/commands/ltrim/) — ACK tự xây, quan sát và giới hạn.
-- [Redis Lists](https://redis.io/docs/latest/develop/data-types/lists/) — đặc điểm dữ liệu và cách dùng List.
-- [Redis transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) và [Redis programmability](https://redis.io/docs/latest/develop/programmability/) — tính nguyên tử và script.
-- [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/), [XACK](https://redis.io/docs/latest/commands/xack/) và [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/) — cân nhắc thay thế khi cần pending/ACK/claim.
+- [LPUSH](https://redis.io/docs/latest/commands/lpush/), [RPOP](https://redis.io/docs/latest/commands/rpop/), and [BRPOP](https://redis.io/docs/latest/commands/brpop/) — List queue foundations.
+- [LMOVE](https://redis.io/docs/latest/commands/lmove/) and [BLMOVE](https://redis.io/docs/latest/commands/blmove/) — atomic item transfer and blocking move.
+- [BRPOPLPUSH](https://redis.io/docs/latest/commands/brpoplpush/) — legacy command and replacement guidance.
+- [LREM](https://redis.io/docs/latest/commands/lrem/), [LLEN](https://redis.io/docs/latest/commands/llen/), and [LTRIM](https://redis.io/docs/latest/commands/ltrim/) — manual ACK, inspection, and bounding.
+- [Redis Lists](https://redis.io/docs/latest/develop/data-types/lists/) — data characteristics and List usage.
+- [Redis transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) and [Redis programmability](https://redis.io/docs/latest/develop/programmability/) — atomicity and scripting.
+- [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/), [XACK](https://redis.io/docs/latest/commands/xack/), and [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/) — alternatives to evaluate when pending/ACK/claim are needed.

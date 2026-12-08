@@ -1,110 +1,110 @@
-# Đối soát chất lượng dữ liệu và trách nhiệm sửa sai
+# Data Quality Reconciliation and Remediation Accountability
 
-> **Chủ đề:** Software Design · System Architecture · Microservices  
-> **Nhóm:** Quản trị dữ liệu  
-> **Trọng tâm:** Thiết kế quy tắc đo chất lượng dữ liệu, phát hiện và đối soát sai lệch giữa các nguồn, phân công trách nhiệm sửa sai rõ ràng và kiểm chứng kết quả mà không phá tính toàn vẹn nghiệp vụ.  
-> **Phạm vi:** Cơ sở dữ liệu giao dịch, event-driven microservices, data pipeline, kho dữ liệu, báo cáo và các hệ thống bên ngoài.
+> **Topic:** Software Design · System Architecture · Microservices  
+> **Domain:** Data Governance  
+> **Focus:** Designing data quality rules, detecting and reconciling discrepancies across sources, assigning clear remediation accountability, and verifying outcomes without compromising business integrity.  
+> **Scope:** Transactional databases, event-driven microservices, data pipelines, data warehouses, reports, and external systems.
 
-## 1. Vì sao chất lượng dữ liệu là một vấn đề kiến trúc?
+## 1. Why Is Data Quality an Architectural Concern?
 
-Trong hệ thống microservices, cùng một thực thể nghiệp vụ có thể xuất hiện ở nhiều dạng khác nhau:
+In a microservices system, the same business entity can appear across multiple representations:
 
-- **Order Service** lưu đơn hàng, trạng thái thanh toán, tổng giá trị và outbox events.
-- **Payment Service** lưu trạng thái giao dịch, idempotency key và mã tham chiếu từ nhà cung cấp thanh toán.
-- **Inventory Service** lưu số lượng tồn, lượng đã giữ chỗ và lịch sử chuyển trạng thái reservation.
-- **Fulfillment Service** lưu vận đơn, kết quả bàn giao và hoàn hàng.
-- **Search/Reporting** tạo materialized views, indexes, bảng tổng hợp hoặc dữ liệu phân tích.
-- **Data warehouse** nhận dữ liệu qua CDC, Kafka, batch ETL và nhiều hệ thống nguồn khác.
+- **Order Service** stores orders, payment status, totals, and outbox events.
+- **Payment Service** stores transaction state, idempotency keys, and payment provider references.
+- **Inventory Service** stores on-hand stock, reserved quantities, and reservation state history.
+- **Fulfillment Service** stores shipments, handoff results, and returns.
+- **Search/Reporting** builds materialized views, indexes, summary tables, or analytical datasets.
+- **Data Warehouse** ingests via CDC, Kafka, batch ETL, and multiple source systems.
 
-Những bản sao hoặc phép chiếu này **không phải lúc nào cũng đồng bộ tức thì**. Một sự kiện có thể đến muộn, đến lặp, thất lạc tạm thời, bị xử lý sai version, hoặc dữ liệu bị sửa thủ công mà không phát event tương ứng.
+These copies or projections **are not always synchronized instantaneously**. Events can arrive late, arrive twice, drop temporarily, be applied out of version order, or data may be manually patched without emitting corresponding events.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order DB:    ORDER-1001, status=PAID, amount=590000 VND
 Payment DB:  ORDER-1001, payment=SUCCEEDED, amount=590000 VND
 Warehouse:   ORDER-1001, payment_status=PENDING
-Dashboard:   Doanh thu chưa tính đơn ORDER-1001
+Dashboard:   Revenue has not included ORDER-1001 yet
 ~~~
 
-Có ít nhất ba khả năng:
+At least three explanations exist:
 
-1. Event chưa tới warehouse, hệ thống vẫn ở trong **độ trễ đồng bộ hợp lệ**.
-2. Event đã tới nhưng bị lỗi xử lý, warehouse thực sự thiếu dữ liệu.
-3. Hai service diễn giải trạng thái **PAID** và **SUCCEEDED** khác nhau nên phép ánh xạ trong reporting sai.
+1. The event has not yet reached the warehouse—still within **acceptable synchronization lag**.
+2. The event arrived but failed processing—the warehouse genuinely lacks the record.
+3. Two services interpret `PAID` and `SUCCEEDED` differently, breaking reporting mappings.
 
-Không thể sửa bằng cách chọn đại một bảng rồi copy giá trị sang bảng khác. Phải biết **nguồn nào có thẩm quyền**, **độ trễ nào được chấp nhận**, **điều kiện nào chứng minh sai lệch**, và **ai có quyền quyết định phương án khắc phục**.
+You cannot fix this by picking a random table and copying values over. You must know **which source is authoritative**, **how much lag is acceptable**, **what evidence proves a discrepancy**, and **who holds authority to decide the fix**.
 
-> **Nguyên tắc:** Đối soát là quá trình tạo bằng chứng về sự phù hợp hoặc chênh lệch giữa các biểu diễn dữ liệu; sửa sai là một quyết định có ràng buộc về ownership, tính nhất quán, bảo mật và hậu quả nghiệp vụ.
+> **Principle:** Reconciliation is the process of producing evidence of agreement or divergence across data representations; remediation is a decision constrained by ownership, consistency, security, and business consequences.
 
-## 2. Các thuật ngữ nền tảng
+## 2. Foundational Terminology
 
-| Thuật ngữ | Định nghĩa thực dụng |
+| Term | Practical Definition |
 |---|---|
-| **Data quality (DQ)** | Mức dữ liệu đáp ứng nhu cầu sử dụng đã xác định, thông qua các dimension và quy tắc đo được |
-| **Data contract** | Thỏa thuận về schema, semantics, chất lượng, thời gian cung cấp, ownership và thay đổi dữ liệu giữa producer/consumer |
-| **Reconciliation (đối soát)** | So sánh hai hoặc nhiều tập dữ liệu theo khóa, thời điểm và quy tắc nghiệp vụ để phát hiện sự khác biệt |
-| **Source of truth / System of record** | Nguồn có thẩm quyền cho một sự thật nghiệp vụ trong phạm vi cụ thể |
-| **Data lineage** | Quan hệ xuất xứ và biến đổi: dữ liệu đến từ đâu, đi qua bước nào và được tiêu thụ ở đâu |
-| **Data owner** | Người/nhóm chịu trách nhiệm về ý nghĩa, quy tắc và quyết định nghiệp vụ của tập dữ liệu |
-| **Data steward** | Vai trò vận hành/quản trị định nghĩa quy tắc, theo dõi chất lượng và phối hợp khắc phục |
-| **Technical owner** | Nhóm chịu trách nhiệm triển khai, vận hành pipeline, schema, API, database hoặc công cụ liên quan |
-| **Data incident** | Tình huống dữ liệu sai/thiếu/trễ/không tin cậy gây rủi ro hoặc vi phạm ngưỡng đã xác định |
-| **Remediation** | Hành động khôi phục chất lượng: sửa nguồn, phát lại event, backfill, tái tính toán, đối soát bù hoặc hủy sai lệch |
-| **Exception / discrepancy** | Bản ghi sai lệch có định danh, bằng chứng, phạm vi ảnh hưởng và trạng thái xử lý |
+| **Data quality (DQ)** | The degree to which data satisfies defined usage needs via measurable dimensions and rules |
+| **Data contract** | Agreement on schema, semantics, quality, delivery timing, ownership, and change management between producers and consumers |
+| **Reconciliation** | Comparing two or more datasets by key, timestamp, and business rules to surface differences |
+| **Source of truth / System of record** | Authoritative source for a specific business fact within a defined scope |
+| **Data lineage** | Provenance and transformation path: origin, intermediate steps, and downstream consumers |
+| **Data owner** | Person/group accountable for dataset meaning, rules, and business decisions |
+| **Data steward** | Operational/governance role defining rules, monitoring quality, and coordinating fixes |
+| **Technical owner** | Team implementing and operating pipelines, schemas, APIs, databases, or tooling |
+| **Data incident** | Situation where wrong, missing, stale, or untrusted data creates risk or breaches thresholds |
+| **Remediation** | Action restoring quality: fixing sources, replaying events, backfilling, recomputing, offsetting entries, or cancelling errors |
+| **Exception / discrepancy** | Identified divergence carrying an ID, evidence, impact scope, and resolution status |
 
-**Data quality không đồng nghĩa chỉ kiểm tra schema hợp lệ.** Một field amount có kiểu integer và không null vẫn có thể sai đơn vị, bị tính trùng hoặc gắn sai currency.
+**Data quality is not merely checking schema validity.** An `amount` field typed as non-null integer can still carry wrong units, be double-counted, or carry the wrong currency.
 
-## 3. Sáu nhóm chất lượng dữ liệu thường gặp
+## 3. Six Common Data Quality Dimensions
 
-### 3.1. Completeness — Đầy đủ
+### 3.1. Completeness
 
-Dữ liệu cần thiết có tồn tại không? Ví dụ đơn hàng đã thanh toán phải có payment reference hoặc một trạng thái giải thích vì sao chưa có.
+Is required data present? For instance, every paid order must have a payment reference or an explicit status explaining why one is absent.
 
 ~~~text
 Completeness ratio
-  = số bản ghi đạt quy tắc đầy đủ / số bản ghi thuộc phạm vi kiểm tra
+  = records passing completeness rule / records within inspection scope
 ~~~
 
-Phải định nghĩa **mẫu số** rõ: chỉ các đơn đã hoàn thành, không bao gồm draft hoặc pending chưa cần reference.
+Clearly define the **denominator**: include only completed orders, excluding drafts or pending orders that do not yet require references.
 
-### 3.2. Accuracy — Đúng so với nguồn/căn cứ
+### 3.2. Accuracy
 
-Giá trị có phản ánh sự thật đúng không? Amount 590.000 VND trong Order có khớp Payment provider sau phí và hoàn tiền theo quy tắc không?
+Do values reflect reality? Does the 590,000 VND amount in Order match the payment provider net of fees and refunds per business rules?
 
-Accuracy thường cần **nguồn kiểm chứng ngoài bản ghi được xem xét**. Hai bảng cùng sao chép từ một nguồn lỗi sẽ khớp nhau nhưng chưa chắc đúng.
+Accuracy typically requires **an external verification source beyond the record itself**. Two tables copying from the same buggy source match each other while still being wrong.
 
-### 3.3. Consistency — Nhất quán
+### 3.3. Consistency
 
-Những hệ thống hoặc những field liên quan có tuân thủ cùng invariant không? Ví dụ:
+Do related systems or fields obey shared invariants? Example:
 
 ~~~text
 Order.status=PAID
-  ⇒ tồn tại Payment với final outcome=SUCCEEDED
-     hoặc có trạng thái đối soát/ngoại lệ được công nhận
+  ⇒ a Payment exists with final outcome=SUCCEEDED
+     or an acknowledged reconciliation/exception state
 ~~~
 
-Invariant cần nêu rõ trạng thái trung gian, refunds, chargebacks và time window; không dùng một rule cứng mù quáng cho tất cả trường hợp.
+Invariants must account for intermediate states, refunds, chargebacks, and propagation windows rather than applying rigid rules blindly across all cases.
 
-### 3.4. Timeliness / Freshness — Kịp thời
+### 3.4. Timeliness / Freshness
 
-Dữ liệu đến nơi tiêu thụ có đủ nhanh không? Ví dụ báo cáo tác nghiệp cần cập nhật trong 5 phút, báo cáo tài chính khóa sổ có thể dùng chu kỳ khác.
+Does data arrive at consumers fast enough? Operational reports might need 5-minute freshness, whereas month-end financial reports follow different schedules.
 
-Một bản ghi trễ 3 phút có thể chấp nhận nếu SLO lag là 5 phút; không nên tạo incident “mismatch” ngay tại giây đầu tiên.
+A record arriving 3 minutes late is normal under a 5-minute lag SLO; do not trigger a "mismatch" incident at second one.
 
-### 3.5. Validity — Hợp lệ theo contract
+### 3.5. Validity
 
-Giá trị có đúng kiểu, domain, định dạng, range và rule không? Ví dụ currency thuộc danh sách ISO currency được hỗ trợ, amount ở minor unit theo contract, timestamp là UTC có timezone.
+Do values match contract types, domains, formats, ranges, and rules? For example, `currency` belongs to supported ISO currencies, `amount` uses contracted minor units, and `timestamp` is UTC with timezone offset.
 
-### 3.6. Uniqueness — Không trùng lặp ngoài ý định
+### 3.6. Uniqueness
 
-Một payment attempt có **provider_transaction_id** duy nhất theo provider và merchant account phù hợp; eventId dùng để deduplicate delivery. Nhưng một order có nhiều payment attempts hợp lệ thì không được yêu cầu order_id duy nhất trong bảng attempts.
+A payment attempt has a unique `provider_transaction_id` per provider and merchant account; `eventId` deduplicates deliveries. However, since one order can have multiple valid payment attempts, never demand `order_id` uniqueness inside an attempts table.
 
-**Các dimension phải gắn với mục đích sử dụng**: không tạo dashboard “DQ=98%” chung chung khi người đọc không biết phần còn lại bị lỗi gì và ảnh hưởng người nào.
+**Dimensions must align with usage**: never publish an aggregate "DQ=98%" dashboard when readers cannot tell which rules failed or who is affected.
 
-## 4. Ba lớp kiểm tra: Trước ghi, trên đường truyền và sau đồng bộ
+## 4. Three Verification Layers: Pre-Write, In-Transit, and Post-Sync
 
-Một kiến trúc bảo vệ dữ liệu cần nhiều lớp:
+Data protection requires defense in depth:
 
 ~~~text
 Client / upstream
@@ -131,33 +131,33 @@ Consumer / projection / warehouse
 Incident / repair / verification
 ~~~
 
-- **Prevention:** từ chối dữ liệu không hợp lệ ngay khi ghi và dùng database constraints.
-- **Detection:** giám sát delivery, lag, schema drift, row count và business invariants.
-- **Correction:** xử lý chênh lệch bằng workflow có kiểm soát và lưu bằng chứng.
+- **Prevention:** reject invalid data at write time and enforce database constraints.
+- **Detection:** monitor delivery, lag, schema drift, row counts, and business invariants.
+- **Correction:** resolve discrepancies via governed workflows while retaining evidence.
 
-Đối soát sau cùng **không thay thế validation khi ghi**. Nếu API cho phép lưu amount âm không hợp lệ, rồi mỗi ngày dùng SQL sửa, hệ thống vừa tăng chi phí vừa tạo hậu quả nghiệp vụ không cần thiết.
+Downstream reconciliation **never replaces write-time validation**. Allowing APIs to persist negative amounts and then patching them daily with SQL wastes effort and creates unnecessary business damage.
 
-## 5. Xác định nguồn có thẩm quyền theo từng sự thật
+## 5. Establishing Authority per Fact
 
-Một anti-pattern là tuyên bố “database Order là source of truth cho mọi field trong order”. Thực tế:
+An anti-pattern is declaring "Order DB is the source of truth for every field in an order." In practice:
 
-| Dữ kiện | Nguồn có thẩm quyền có thể là | Bản sao/phép chiếu |
+| Fact | Likely Authoritative Source | Copies / Projections |
 |---|---|---|
-| Order items, price tại thời điểm mua | Order domain | Reporting, search |
-| Kết quả authorization/capture | Payment ledger + external provider theo hợp đồng | Order payment status, reporting |
-| Tồn kho khả dụng hiện tại | Inventory domain | Product listing cache |
-| Trạng thái giao vận | Fulfillment/carrier integration | Order tracking UI |
-| Email khách hàng | Customer identity/profile domain | Order contact snapshot |
-| Số doanh thu đã được chốt | Ledger/accounting theo policy | BI dashboard |
-| Feature configuration | Configuration management | Local config cache |
+| Order items and price at purchase | Order domain | Reporting, search |
+| Authorization/capture outcome | Payment ledger + external provider per contract | Order payment status, reporting |
+| Current available inventory | Inventory domain | Product listing cache |
+| Shipping status | Fulfillment / carrier integration | Order tracking UI |
+| Customer email | Customer identity/profile domain | Order contact snapshot |
+| Finalized revenue figures | Ledger/accounting per policy | BI dashboards |
+| Feature configuration | Configuration management | Local config caches |
 
-**Thẩm quyền có thể phụ thuộc thời điểm và loại thông tin.** Order có thể lưu giá sản phẩm tại thời điểm mua làm bằng chứng giao dịch, dù Product Catalog hiện tại đã đổi giá. Không đồng bộ “giá mới nhất” vào order lịch sử nếu business invariant yêu cầu giữ giá đã chốt.
+**Authority can depend on point-in-time and information type.** Order stores item prices at checkout as transaction evidence even after Product Catalog updates current prices. Never sync "latest price" backward into historical orders when invariants require locked prices.
 
-Với payment, một provider trả **AUTHORIZED** chưa đồng nghĩa **CAPTURED**, và hoàn tiền làm thay đổi số tiền ròng. Quy tắc đối soát phải dùng các khái niệm trạng thái đúng hợp đồng.
+For payments, a provider returning `AUTHORIZED` does not equal `CAPTURED`, and refunds alter net totals. Reconciliation rules must respect exact contractual state definitions.
 
-### 5.1. Bảng ownership tối thiểu
+### 5.1. Minimum ownership sheet
 
-Mỗi critical dataset nên có:
+Every critical dataset should document:
 
 ~~~text
 Dataset ID: order.transactions
@@ -174,11 +174,11 @@ Approved repair path: domain command or controlled backfill
 Evidence retention: per approved policy
 ~~~
 
-Các giá trị trên là **mẫu minh họa**; owner và SLO phải được xác nhận bởi tổ chức thực tế.
+These values are **illustrative templates**; actual owners and SLOs must be confirmed by your organization.
 
-## 6. Data contracts: Chặn lệch nghĩa trước khi nó trở thành lỗi dữ liệu
+## 6. Data Contracts: Stopping Semantic Drift Before It Breaks Data
 
-Một contract không chỉ nêu các field và kiểu:
+A contract covers more than field names and types:
 
 ~~~yaml
 dataset: payment-outcomes
@@ -208,25 +208,25 @@ quality:
   reconciliationOwner: payment-domain
 ~~~
 
-Đây là **tài liệu contract minh họa**, không phải cú pháp bắt buộc của công cụ registry cụ thể. Trong thực tế cần phân biệt payment transaction và lịch sử event transitions; key duy nhất của event có thể là **event_id**, còn một provider transaction có thể có nhiều biến động trạng thái hợp lệ.
+This is an **illustrative contract document**, not mandatory syntax for a specific schema registry tool. In practice, distinguish payment transactions from event state transitions; an event's unique key may be `event_id`, while a single provider transaction undergoes multiple valid state transitions.
 
-Contract phải chỉ rõ:
+Contracts must specify:
 
-- **Meaning:** amount_minor là đơn vị nhỏ nhất, không phải số tiền đã định dạng.
-- **Timezone:** occurred_at theo UTC hay hệ khác; xử lý clock skew thế nào.
-- **Null semantics:** null là “không có”, “chưa biết” hay “không áp dụng”.
-- **Allowed state transitions:** CAPTURED có thể sang REFUNDED nhưng không tùy ý quay về CREATED.
-- **Delivery semantics:** at-least-once, duplicate handling, ordering expectations.
-- **Change policy:** schema và semantic breaking changes được thông báo, version và migrate ra sao.
-- **Owner:** ai phê duyệt thay đổi nghĩa và giải quyết các ngoại lệ.
+- **Meaning:** `amount_minor` represents minor currency units, not formatted decimal currency.
+- **Timezone:** whether `occurred_at` uses UTC or another zone, plus clock-skew handling.
+- **Null semantics:** whether null means "absent," "unknown," or "not applicable."
+- **Allowed state transitions:** `CAPTURED` can transition to `REFUNDED`, never arbitrarily back to `CREATED`.
+- **Delivery semantics:** at-least-once delivery, duplicate handling, ordering expectations.
+- **Change policy:** how schema and semantic breaking changes are announced, versioned, and migrated.
+- **Owner:** who approves semantic changes and resolves exceptions.
 
-Đổi field **amount_minor** thành **amount** vẫn là một rủi ro nếu cách diễn giải đơn vị thay đổi; schema parser pass không chứng minh contract ngữ nghĩa còn đúng.
+Renaming `amount_minor` to `amount` remains risky if unit interpretation shifts; passing a schema parser does not prove semantic compatibility holds.
 
-## 7. Reconciliation cần so đúng phạm vi và đúng mốc thời gian
+## 7. Reconciliation Must Compare the Right Scope and Timestamp
 
-Đối soát thiếu temporal context dễ tạo false positives.
+Reconciling without temporal context breeds false positives.
 
-Ví dụ:
+Example:
 
 ~~~text
 10:00:00  Payment accepted
@@ -236,97 +236,97 @@ Ví dụ:
 10:01:00  BI dashboard refreshed
 ~~~
 
-Tại 10:00:03, Order chưa hiển thị Payment success **có thể là bình thường** vì event chưa tới, không nhất thiết là dữ liệu sai.
+At 10:00:03, Order not yet showing Payment success **can be completely normal** while the event is still in flight, rather than a data error.
 
-Thiết kế cần có:
+Design must account for:
 
-- **Allowed propagation lag** cho từng projection.
-- **Watermark:** mốc sự kiện mà pipeline đã xử lý đầy đủ theo semantics rõ.
-- **Processing time vs event time:** thời điểm xảy ra nghiệp vụ khác thời điểm message được xử lý.
-- **Late-arrival window:** khoảng thời gian chấp nhận event đến muộn.
-- **Clock skew:** đồng hồ ở nhiều hệ thống không tuyệt đối giống nhau.
-- **Business cut-off:** mốc đóng sổ/đối soát theo múi giờ và phiên bản quy tắc.
-- **Correction window:** khi nào sai lệch đã đủ già để mở ticket/sửa.
+- **Allowed propagation lag** per projection.
+- **Watermark:** the event boundary the pipeline has processed per explicit semantics.
+- **Processing time vs. event time:** when the business event occurred vs. when the message was processed.
+- **Late-arrival window:** how long late events remain acceptable.
+- **Clock skew:** system clocks across nodes are never perfectly synchronized.
+- **Business cut-off:** end-of-day / reconciliation boundary by timezone and rule version.
+- **Correction window:** when a discrepancy is old enough to open a ticket or remediate.
 
-Không đối chiếu các bảng theo **NOW()** ở các replica khác nhau và kỳ vọng chúng có trạng thái tức thì giống nhau. Cần chọn **as-of point** hoặc **eligible closed time window** phù hợp từng pipeline.
+Never join tables across replicas at `NOW()` expecting instant equality. Pick an **as-of point** or **eligible closed time window** suited to each pipeline.
 
-## 8. Hai kiểu đối soát: Tổng hợp và theo từng giao dịch
+## 8. Two Reconciliation Modes: Aggregate and Keyed
 
 ### 8.1. Control totals / aggregate reconciliation
 
-So sánh count, sum amount, số giao dịch thành công, số bản ghi theo currency/date/provider:
+Compare counts, amount sums, successful transaction counts, and breakdowns by currency/date/provider:
 
 ~~~text
 Payment provider settlement batch:
-  count=10.000
-  sum=5.400.000.000 VND
+  count=10,000
+  sum=5,400,000,000 VND
 
 Internal ledger expected settlement:
-  count=9.998
-  sum=5.399.400.000 VND
+  count=9,998
+  sum=5,399,400,000 VND
 
 Difference:
   count=2
-  amount=600.000 VND
+  amount=600,000 VND
 ~~~
 
-Control totals rẻ và giúp nhận diện **phạm vi**. Nhưng tổng tiền bằng nhau không chứng minh từng giao dịch khớp: một giao dịch thừa +100.000 và một giao dịch thiếu -100.000 có thể bù nhau.
+Control totals are cheap and reveal **scope**. However, matching totals do not prove individual rows match: a +100,000 surplus on one transaction and -100,000 deficit on another cancel out.
 
-### 8.2. Record-level/keyed reconciliation
+### 8.2. Record-level / keyed reconciliation
 
-Dùng stable business key như **provider_transaction_id + merchant_account + currency + event type** theo thiết kế để tìm:
+Use stable business keys such as `provider_transaction_id + merchant_account + currency + event_type` by design to detect:
 
 - Missing in source A.
 - Missing in source B.
-- Present both but amount/status differs.
-- Duplicate unique key ngoài ý định.
-- Same ID but khác tenant/provider.
-- Records trong cửa sổ chưa đủ chín để kết luận.
+- Present in both, but amount or status differs.
+- Unexpected duplicate unique keys.
+- Same ID assigned to different tenants/providers.
+- Records inside an immature window not yet ready for judgment.
 
-**Kết hợp cả hai:** aggregate nhanh để phát hiện bất thường, keyed compare giúp xác định bản ghi bị ảnh hưởng và hướng sửa.
+**Combine both:** aggregates rapidly detect anomalies; keyed comparisons pinpoint affected records and repair paths.
 
-### 8.3. Sampling không thay thế exact reconciliation
+### 8.3. Sampling does not replace exact reconciliation
 
-Sampling có thể dùng để tìm vấn đề sớm trên dữ liệu lớn hoặc kiểm thử bảo mật/latency, nhưng một lỗi hiếm trên payment ledger vẫn có thể gây tổn thất. Với luồng tài chính/high-integrity, cần chọn **full compare** hoặc proof dựa trên partition/hash/control totals theo nghĩa vụ và khả năng đo. Đừng tuyên bố “không có sai lệch” chỉ từ một mẫu ngẫu nhiên nhỏ.
+Sampling helps spot systemic issues early on huge datasets or check latency/security, yet one rare bug on a payment ledger still causes real loss. For financial / high-integrity flows, enforce **full comparisons** or proofs via partitions, hashes, and control totals per obligations and measurement capacity. Never declare "zero discrepancies" based on a small random sample.
 
-## 9. Khóa đối soát phải ổn định và có ý nghĩa nghiệp vụ
+## 9. Reconciliation Keys Must Be Stable and Business-Meaningful
 
-Các khóa phổ biến:
+Common keys:
 
-- Order: **order_id** trong namespace/tenant phù hợp.
-- Payment: **provider, merchant_account, provider_transaction_id**.
-- Payment attempt: **payment_attempt_id** hoặc idempotency key có scope.
-- Outbox event: **event_id**.
-- Inventory reservation: **reservation_id + product/warehouse** nếu domain yêu cầu.
-- Invoice: **invoice_number + legal_entity + tax jurisdiction** theo nghiệp vụ.
-- Warehouse event: **source_system + source_id + version**.
+- Order: `order_id` within tenant/namespace scope.
+- Payment: `provider, merchant_account, provider_transaction_id`.
+- Payment attempt: `payment_attempt_id` or scoped idempotency key.
+- Outbox event: `event_id`.
+- Inventory reservation: `reservation_id + product/warehouse` if domain requires.
+- Invoice: `invoice_number + legal_entity + tax_jurisdiction` per business rules.
+- Warehouse event: `source_system + source_id + version`.
 
-Không ghép bằng customer name hoặc timestamp gần nhau trừ khi đó chỉ là bước **candidate matching** có confidence score và review, không phải xác nhận chắc chắn.
+Never match solely on customer names or approximate timestamps except as a human-reviewed **candidate matching** step with confidence scores—never as automated proof.
 
-Một khóa **order_id** có thể trùng giữa tenants nếu không được đảm bảo global uniqueness; vì vậy join cần scope đúng, ví dụ **tenant_id, order_id**.
+An `order_id` can collide across tenants unless globally unique; scope joins properly, such as `tenant_id, order_id`.
 
-**Dữ liệu thiếu khóa ổn định là vấn đề kiến trúc nguồn**, không nên chỉ “sửa” bằng fuzzy matching trong data warehouse mà không ghi nhận rủi ro.
+**Missing stable keys is a source-architecture defect**, not something to "patch" quietly via fuzzy matching in the data warehouse without documenting the risk.
 
-## 10. Kiểu sai lệch và cách phân loại
+## 10. Discrepancy Types and Classification
 
-| Mã minh họa | Ý nghĩa | Hướng xử lý ban đầu |
+| Illustrative Code | Meaning | Initial Triage Direction |
 |---|---|---|
-| **MISSING_IN_TARGET** | Nguồn có record, projection/consumer chưa có | Kiểm tra lag, CDC, DLQ và backfill |
-| **ORPHAN_IN_TARGET** | Target có record không có nguồn phù hợp | Kiểm tra tombstone, restore, import sai |
-| **VALUE_MISMATCH** | Khác amount/currency/field nghiệp vụ | Xác định source of truth và transformation |
-| **STATUS_MISMATCH** | Trạng thái business không khớp | Kiểm tra workflow, in-flight windows, state machine |
-| **DUPLICATE_KEY** | Một định danh đáng lẽ unique bị lặp | Kiểm tra retry/idempotency/constraints |
-| **LATE_DATA** | Dữ liệu đến sau SLO | Kiểm tra queue, batch, watermark |
-| **INVALID_REFERENCE** | Quan hệ tham chiếu không tồn tại | Kiểm tra join, xóa, transaction/outbox |
-| **SCHEMA_DRIFT** | Producer đổi schema/type/semantic | Đối chiếu contract/version và deployment |
-| **RECONCILIATION_GAP** | Không thể so vì thiếu dữ liệu/credential | Đánh dấu UNKNOWN, không báo PASS |
-| **AUTHORIZATION_ERROR** | Dữ liệu bị lộ hoặc ghi bởi sai quyền | Phối hợp Security/Privacy và incident response |
+| **MISSING_IN_TARGET** | Record exists in source, missing in projection/consumer | Check lag, CDC, DLQ, and backfill |
+| **ORPHAN_IN_TARGET** | Target holds record lacking matching source | Check tombstones, restores, bad imports |
+| **VALUE_MISMATCH** | Amount, currency, or business field differs | Verify source of truth and transformations |
+| **STATUS_MISMATCH** | Business states disagree | Inspect workflow, in-flight windows, state machine |
+| **DUPLICATE_KEY** | Expected-unique identifier appears multiple times | Check retries, idempotency, constraints |
+| **LATE_DATA** | Data arrived past SLO | Check queues, batches, watermarks |
+| **INVALID_REFERENCE** | Referenced relation missing | Check joins, deletes, transactions/outbox |
+| **SCHEMA_DRIFT** | Producer altered schema/type/semantics | Compare contract/version and deployments |
+| **RECONCILIATION_GAP** | Unable to compare due to missing data/credentials | Mark `UNKNOWN`, never report `PASS` |
+| **AUTHORIZATION_ERROR** | Data leaked or written under wrong privileges | Coordinate Security/Privacy incident response |
 
-Trạng thái **UNMATCHED** chưa chắc là **ERROR**. Cần tách **pending due to expected lag** khỏi **confirmed discrepancy**. Một giao dịch đang processing có thể chỉ cần được đối chiếu lại sau 2 phút.
+An `UNMATCHED` status is not automatically an `ERROR`. Separate **pending due to expected lag** from **confirmed discrepancy**. An in-flight transaction may simply need rechecking two minutes later.
 
-## 11. Ví dụ SQL: Đối chiếu bảng nguồn và projection
+## 11. SQL Example: Reconciling Source and Projection Tables
 
-Giả sử có hai bảng **source_orders** và **reporting_orders** trong một môi trường kiểm thử hoặc đối soát được cấp quyền. Dữ liệu có khóa **tenant_id, order_id**, và hai bên đều ở mốc đã đóng.
+Suppose two tables `source_orders` and `reporting_orders` live in a test or authorized reconciliation environment. Both share the key `tenant_id, order_id` and sit at a closed cutoff point.
 
 ~~~sql
 SELECT
@@ -354,11 +354,11 @@ WHERE s.order_id IS NULL
    OR s.amount_minor IS DISTINCT FROM r.amount_minor;
 ~~~
 
-**Giả định quan trọng:** Cả hai bảng có unique key theo tenant/order và cùng semantic amount. Nếu một bên có duplicates, FULL OUTER JOIN có thể nhân số dòng và làm sai kết quả. Kiểm tra uniqueness trước. Query dùng cú pháp **IS DISTINCT FROM** được PostgreSQL hỗ trợ; với DBMS khác cần cú pháp tương đương.
+**Critical assumption:** Both tables have unique keys per tenant/order and identical amount semantics. If either table has duplicates, a `FULL OUTER JOIN` multiplies rows and skews results. Check uniqueness first. The query uses `IS DISTINCT FROM`, supported in PostgreSQL; adapt syntax for other DBMSs.
 
-**Không chạy kiểu compare này trực tiếp trên hai database production lớn** bằng cách copy toàn bộ dữ liệu không giới hạn. Cần partition theo thời gian, streaming/CDC snapshot, read replicas hoặc kho đối soát chuyên biệt có kiểm soát tài nguyên và quyền.
+**Never run this comparison directly across two large production databases** via unbounded full-table copies. Partition by time, use streaming/CDC snapshots, read replicas, or dedicated reconciliation stores with resource and privilege controls.
 
-### 11.1. Kiểm tra duplicates trước khi join
+### 11.1. Check for duplicates before joining
 
 ~~~sql
 SELECT tenant_id, order_id, COUNT(*) AS cnt
@@ -367,9 +367,9 @@ GROUP BY tenant_id, order_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Số dòng duplicate giúp kiểm tra một giả định của mô hình, nhưng nguyên nhân có thể là bảng reporting là **event history** thay vì current-state projection. Không tự xóa “bản ghi trùng” nếu domain cho phép nhiều versions.
+Duplicate rows test a modeling assumption, though the cause might simply be that `reporting_orders` is an **event history** rather than a current-state projection. Never delete "duplicates" blindly if the domain permits multiple versions.
 
-### 11.2. Kiểm tra sai lệch theo thời gian
+### 11.2. Time-windowed aggregate checks
 
 ~~~sql
 SELECT DATE(event_time) AS event_day,
@@ -381,18 +381,18 @@ WHERE event_time >= TIMESTAMP '2026-11-01 00:00:00'
 GROUP BY DATE(event_time);
 ~~~
 
-Thời gian ở ví dụ phải được diễn giải trong timezone quy định và đồng nhất giữa nguồn; với PostgreSQL timestamptz cần cẩn thận session timezone. So **sum minor units** trong từng currency, không cộng VND và USD như một số tiền cùng đơn vị.
+Timestamps must be interpreted in a consistent designated timezone across sources; in PostgreSQL, watch `timestamptz` session timezone settings. Sum `amount_minor` **per currency**—never add VND and USD together as a single number.
 
-## 12. Phân biệt trạng thái hiện tại với event history
+## 12. Distinguishing Current State from Event History
 
-Một bảng trạng thái hiện tại có thể chỉ giữ một dòng mỗi order:
+A current-state table holds one row per order:
 
 ~~~text
 orders:
 ORDER-1001 | PAID | updated_at=10:05
 ~~~
 
-Trong khi event history có:
+Whereas event history holds:
 
 ~~~text
 ORDER-1001 | OrderCreated     | 10:00
@@ -401,21 +401,21 @@ ORDER-1001 | PaymentSucceeded | 10:04
 ORDER-1001 | OrderPaid        | 10:05
 ~~~
 
-So row count giữa hai bảng này là **sai mô hình**. Reconciliation phải biết **tập dữ liệu đại diện cho một state snapshot hay một log of transitions**.
+Comparing row counts across these two models is a **modeling mistake**. Reconciliation must know whether **a dataset represents a state snapshot or a log of transitions**.
 
-Đối với current-state projection, có thể rebuild bằng fold events theo version/order. Đối với audit/ledger, các entries lịch sử thường phải append-only, **không overwrite** để “trông giống” trạng thái hiện tại.
+For current-state projections, rebuild by folding events in version/order sequence. For audits/ledgers, historical entries are normally append-only—**never overwrite** them merely to "look like" current state.
 
-**Source of truth** cũng có thể là state machine và ledger events, không nhất thiết là một cột latest_status đơn giản.
+The **source of truth** itself can be a state machine and ledger events rather than a single `latest_status` column.
 
-## 13. Event-driven consistency: CDC, outbox, inbox và dedup
+## 13. Event-Driven Consistency: CDC, Outbox, Inbox, and Deduplication
 
-Một luồng phổ biến:
+A common flow:
 
 ~~~text
 Order transaction
     |
     +--> update orders
-    +--> insert outbox_event (cùng transaction)
+    +--> insert outbox_event (same transaction)
     |
     v
 Outbox relay / CDC
@@ -433,33 +433,33 @@ Consumer (idempotent)
 Reporting projection
 ~~~
 
-Rủi ro và bằng chứng cần đo:
+Failure points and evidence to measure:
 
-- Outbox record đã commit nhưng chưa publish.
-- Relay publish thành công nhưng chưa mark, nên publish lặp.
-- Consumer nhận hai lần, nhưng dedup logic thiếu.
-- Event schema version mới không được parse.
-- Consumer commit offset trước khi update projection bền vững.
-- DLQ chứa sự kiện sai khiến reporting trễ.
-- Event đến không đúng thứ tự hoặc aggregate version bị nhảy.
+- Outbox row committed yet unpublished.
+- Relay published successfully yet crashed before marking, triggering redelivery.
+- Consumer received twice without deduplication logic.
+- New event schema version fails parsing.
+- Consumer committed offsets before durable projection updates.
+- DLQ holds errored events, delaying reporting.
+- Out-of-order events or skipped aggregate versions.
 
-**At-least-once delivery thường có thể tạo duplicate.** Không suy ra hai event deliveries nghĩa là hai giao dịch nghiệp vụ thật. Đối soát dựa trên **event ID và processing outcome**, kết hợp state/ledger.
+**At-least-once delivery routinely generates duplicates.** Never assume two event deliveries represent two real business transactions. Reconcile using **event IDs and processing outcomes** paired with state/ledgers.
 
 ### 13.1. Idempotent consumer
 
-Một handler phù hợp có thể:
+A proper handler typically:
 
-1. Bắt đầu transaction dữ liệu ở consumer.
-2. Thử ghi **processed_event_id** với unique constraint.
-3. Nếu đã xử lý, kết thúc an toàn.
-4. Nếu mới, cập nhật projection và commit cùng transaction.
-5. Chỉ ack broker sau khi commit phù hợp contract.
+1. Begins a consumer data transaction.
+2. Attempts to insert `processed_event_id` under a unique constraint.
+3. If already processed, exits cleanly.
+4. If new, updates the projection and commits in the same transaction.
+5. Acks the broker only after commit per contract.
 
-Nếu projection database và dedup store không cùng transaction, cần cơ chế chống partial failure tương ứng. **Không chỉ ghi một biến in-memory “seen IDs”** rồi hy vọng restart/scale không tạo duplicate.
+If projection DB and dedup store cannot share a transaction, mitigate partial failures accordingly. **Never store only an in-memory `seenIds` set** and hope restarts or scaling never cause duplicates.
 
-## 14. Watermark và cửa sổ đối soát trong hệ thống eventual consistency
+## 14. Watermarks and Reconciliation Windows Under Eventual Consistency
 
-Để giảm báo động giả, có thể xây quy tắc:
+To curb false alarms, structure rules as:
 
 ~~~text
 Source event happened at T0
@@ -470,15 +470,15 @@ After eligibility:
   - if target present but changed value → compare semantics/version
 ~~~
 
-Nhưng T0 có thể là clock của producer không đáng tin; nên kết hợp **event time, committed position/LSN, broker timestamp và processing watermark**. Với stream processing, **watermark** là ước lượng tiến độ event-time theo semantics của engine, không phải lời bảo đảm đã nhìn thấy mọi event trễ.
+Since `T0` may come from an untrusted producer clock, combine **event time, committed log position/LSN, broker timestamps, and processing watermarks**. In stream processing, a **watermark** is the engine's progress estimate per its semantics, not an absolute guarantee that all late events have arrived.
 
-Nếu đối soát hai pipelines khác nhau, chỉ so dữ liệu nằm trong khoảng **cả hai đã xử lý đến một mốc đủ tin cậy**. Nếu một pipeline mới tới 10:00 còn pipeline kia tới 10:15, so đến 10:15 sẽ tạo sai lệch giả.
+When reconciling two distinct pipelines, compare only data within the window **both pipelines have reliably processed up to**. If Pipeline A reached 10:00 while Pipeline B reached 10:15, comparing up to 10:15 creates artificial mismatches.
 
-Cần có trường **data_as_of**, **processing_watermark** và **last_successful_sync** trong reports để người sử dụng hiểu dữ liệu mới đến đâu.
+Expose `data_as_of`, `processing_watermark`, and `last_successful_sync` in reports so consumers understand data freshness.
 
-## 15. Đối soát payment: Không xử lý tiền bằng phép copy trạng thái
+## 15. Payment Reconciliation: Never Handle Money by Blindly Copying State
 
-Luồng đơn giản:
+Simplified flow:
 
 ~~~text
 Order O1001 created, amount=590000 VND
@@ -499,7 +499,7 @@ Order projection becomes PAID
 BI revenue recognition per accounting policy
 ~~~
 
-Một sai lệch:
+A discrepancy:
 
 ~~~text
 Order:    status=PAYMENT_PENDING
@@ -507,29 +507,29 @@ Payment:  status=CAPTURED, amount=590000
 Provider: transaction=CAPTURED
 ~~~
 
-Hướng xử lý:
+Remediation steps:
 
-1. Xác định Payment transaction/reference và idempotency key.
-2. Kiểm tra provider bằng API đối soát theo quyền và rate limit cho phép.
-3. Kiểm tra Payment ledger, webhook delivery, inbox/outbox và consumer offset.
-4. Xác nhận Order có thể transition **PENDING → PAID** theo state machine, không có refund/chargeback/duplicate bất thường.
-5. Thực thi **domain reconciliation command** hoặc phát lại event an toàn với dedup, không cập nhật một cột reporting để che lỗi.
-6. Kiểm tra Order view, ledger, outbox, reporting và audit sau thao tác.
-7. Nếu giao dịch đã hoàn tiền, quy tắc “CAPTURED ⇒ PAID” có thể không còn đúng; cần xem timeline và terminal state.
+1. Identify payment transaction/reference and idempotency key.
+2. Query the provider via reconciliation API within permission and rate limits.
+3. Inspect the Payment ledger, webhook deliveries, inbox/outbox, and consumer offsets.
+4. Confirm Order can transition `PENDING → PAID` per state machine, checking for refunds, chargebacks, or duplicates.
+5. Issue an audited **domain reconciliation command** or safe idempotent event replay—never edit a reporting column to mask the bug.
+6. Verify Order view, ledger, outbox, reporting, and audits afterward.
+7. If already refunded, the simple rule `CAPTURED ⇒ PAID` may no longer hold; examine timelines and terminal states.
 
-**Không bao giờ tạo thêm payment charge chỉ để hai bảng cùng có số giao dịch.** Với outcome không xác định, phải **lookup/reconcile trước retry**. Sai lệch ở payment có thể ảnh hưởng tiền thật và nghĩa vụ kế toán; cần phê duyệt nghiệp vụ đúng vai trò.
+**Never initiate a second payment charge just to make two tables show matching transaction counts.** On ambiguous outcomes, **lookup/reconcile before retrying**. Payment discrepancies affect real money and accounting obligations; require proper business-role approvals.
 
-## 16. Đối soát inventory và reservation
+## 16. Inventory and Reservation Reconciliation
 
-Các đại lượng thường gặp:
+Common quantities:
 
 ~~~text
-on_hand         = số lượng tồn vật lý/đã ghi nhận
-reserved        = số lượng đã giữ chỗ hợp lệ
-available       = on_hand - reserved - các khoản điều chỉnh theo policy
+on_hand         = physical / recorded stock
+reserved        = validly reserved stock
+available       = on_hand - reserved - policy-defined adjustments
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Inventory DB:
@@ -541,21 +541,21 @@ Order projection:
 Discrepancy candidate: 5 units
 ~~~
 
-Không vội tăng **reserved** lên 35 vì:
+Do not rush to raise `reserved` to 35 because:
 
-- Có thể năm đơn đã bị hủy và Order chưa nhận event release.
-- Có thể một warehouse khác ghi nhận stock riêng.
-- Có thể sự kiện reservation đến trễ.
-- Có thể customer cart reservation hết TTL nhưng Order projection chưa cập nhật.
-- Có thể hai nguồn dùng **different time cutoffs**.
+- Five orders may have cancelled and Order hasn't processed the release event yet.
+- Another warehouse may track separate stock.
+- Reservation events may be delayed.
+- Cart reservation TTLs expired while Order projection has not refreshed.
+- The two sources use **different time cutoffs**.
 
-Đối soát đúng phải lọc theo **reservation_id, SKU, warehouse, status, TTL, quantity unit, event version** và trạng thái cuối sau allowed lag. Với inventory adjustment có thể ảnh hưởng khả năng bán, nên theo business policy và có audit, không chạy một SQL UPDATE âm thầm.
+Proper reconciliation filters by `reservation_id`, SKU, warehouse, status, TTL, quantity unit, event version, and terminal state past allowed lag. Inventory adjustments impacting sellable stock must follow business policy with audits—never run silent SQL UPDATEs.
 
-## 17. Data warehouse và reporting: Rebuild thay vì vá thủ công
+## 17. Data Warehouses and Reporting: Rebuild Rather Than Patch Manually
 
-Data warehouse có thể là **derived data** từ transaction DB/events. Khi một partition ETL lỗi, phương án tốt thường là **replay/backfill deterministically** hơn là sửa trực tiếp 500 dòng theo tay.
+Warehouses hold **derived data** from transactional DBs/events. When an ETL partition breaks, **deterministic replay/backfill** beats manually editing 500 rows.
 
-Ví dụ:
+Example:
 
 ~~~text
 Payment DB (source of truth)
@@ -576,36 +576,36 @@ Fact table daily_payment
 Dashboard
 ~~~
 
-Khi phát hiện dashboard thiếu giao dịch:
+When a dashboard misses transactions:
 
-1. Chọn **partition/window** có sai lệch bằng control totals.
-2. Kiểm tra CDC checkpoints, raw ingest và transform errors.
-3. Xác định nguyên nhân gốc: missing events, mapping, timezone hay schema drift.
-4. Chuẩn bị job backfill chỉ cho phạm vi đã được xác nhận, **idempotent**.
-5. Dùng staging/shadow table hoặc atomic partition swap nếu kỹ thuật hỗ trợ.
-6. So lại counts, sums, unique keys, business invariants trước/sau.
-7. Ghi **data-as-of**, job ID và lineage để dashboard consumers biết bản nào đã được sửa.
+1. Isolate the divergent **partition/window** via control totals.
+2. Inspect CDC checkpoints, raw ingest, and transform errors.
+3. Find root cause: missing events, bad mappings, timezones, or schema drift.
+4. Prepare a strictly scoped, **idempotent** backfill job.
+5. Use staging/shadow tables or atomic partition swaps where technically supported.
+6. Re-verify counts, sums, unique keys, and invariants before and after.
+7. Update `data-as-of`, job ID, and lineage so dashboard users know what changed.
 
-**Không sửa dữ liệu dẫn xuất bằng update thủ công mà không sửa pipeline**: lần chạy lại kế tiếp có thể tái tạo lỗi, hoặc báo cáo trở nên không thể truy vết.
+**Never patch derived data manually without fixing the pipeline**: the next scheduled run will reintroduce the bug, or reports become untraceable.
 
-## 18. Đối soát master/reference data
+## 18. Reconciling Master / Reference Data
 
-Một khách hàng có thể có hồ sơ tại CRM, Auth Service và Billing. Các trường **email, legal_name, billing_address, tax_id** có ownership và thời điểm hiệu lực khác nhau.
+A customer may have records across CRM, Auth Service, and Billing. Fields like `email`, `legal_name`, `billing_address`, and `tax_id` carry distinct ownership and effective dates.
 
-Các tình huống:
+Scenarios:
 
-- Cùng một khách hàng có hai customer IDs vì onboarding duplicate.
-- Địa chỉ thanh toán hiện tại không giống snapshot trên hóa đơn đã phát hành.
-- Một thay đổi tên hợp pháp chỉ có hiệu lực từ ngày cụ thể.
-- CRM đổi email nhưng Auth chưa đồng bộ vì yêu cầu xác minh email.
+- One customer receives two customer IDs from duplicate onboarding.
+- Current billing address differs from the snapshot printed on an issued invoice.
+- A legal name change takes effect only on a future date.
+- CRM updates email while Auth waits for email verification.
 
-Cần **entity resolution** có confidence levels và human review đối với merge có rủi ro, không tự suy luận hai khách hàng giống nhau chỉ dựa vào email/tên. Khi hợp nhất IDs, cần mapping, event history, quyền truy cập và khả năng undo theo chính sách.
+Apply **entity resolution** with confidence scores and human review for risky merges—never automatically merge two people purely on matching names/emails. Merging IDs requires durable mappings, event history, access control alignment, and policy-compliant undo capability.
 
-**Không update lại chứng từ lịch sử** nếu phải giữ giá trị tại thời điểm phát hành; mỗi field có **temporal semantics** khác nhau.
+**Never rewrite historical documents** that must preserve point-in-time values; fields carry different **temporal semantics**.
 
-## 19. Thiết kế quy tắc DQ bằng hợp đồng kiểm chứng được
+## 19. Designing Verifiable DQ Rules as Contracts
 
-Một rule nên có những thuộc tính:
+A rule should capture these attributes:
 
 ~~~yaml
 ruleId: PAYMENT_CAPTURED_HAS_PROVIDER_REF
@@ -628,42 +628,42 @@ actions:
   automaticMutation: false
 ~~~
 
-Ví dụ cấu hình mang tính khái niệm, **không phải schema chuẩn của một công cụ cụ thể**. Cần có:
+This conceptual configuration is **not a mandatory schema for a specific tool**. Rules need:
 
-- **Rule version** và effective date.
-- **Dataset owner** và người bảo trì technical rule.
-- **Query/check implementation** có test.
-- **Population và denominator** đúng.
-- **Lag tolerance** trước khi kết luận.
-- **Threshold** và business impact mapping.
-- **Severity** cùng action khi lỗi.
-- **Evidence** và retention an toàn.
-- **Exception process** có owner/expiry.
-- **Rollback/remediation policy**.
+- **Rule version** and effective date.
+- **Dataset owner** and technical rule maintainer.
+- Tested **query/check implementation**.
+- Accurate **population and denominator**.
+- **Lag tolerance** before declaring failure.
+- **Thresholds** mapped to business impact.
+- **Severity** paired with failure actions.
+- Safe **evidence** and retention.
+- **Exception processes** with owners and expirations.
+- **Rollback/remediation policies**.
 
-Một rule vô chủ tạo cảnh báo mà không ai xử lý. Một rule định nghĩa sai biến các trường hợp hợp lệ thành incident, khiến team tắt alert.
+Ownerless rules fire alerts nobody acts on. Poorly scoped rules turn valid edge cases into noisy incidents, training teams to ignore alerts.
 
-## 20. Đo DQ: Tỷ lệ lỗi, độ trễ, độ phủ và tác động
+## 20. Measuring DQ: Error Rates, Lag, Coverage, and Business Impact
 
-Một dashboard có thể trình bày:
+A dashboard can surface:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **DQ pass rate per rule** | Tỷ lệ dòng/phân vùng đạt một kiểm tra cụ thể |
-| **Open discrepancy count** | Số sai lệch chưa xử lý, theo severity và owner |
-| **Age of oldest discrepancy** | Thời gian sai lệch tồn tại lâu nhất |
-| **Freshness lag** | Thời gian từ nguồn tới nơi tiêu thụ |
-| **Missing event/record count** | Số sự kiện/bản ghi thiếu ngoài allowed window |
-| **Duplicate rate** | Tỷ lệ records vi phạm unique key theo contract |
-| **Reconciliation coverage** | Tỷ lệ datasets/partitions đã được kiểm tra |
+| **DQ pass rate per rule** | Share of rows/partitions passing a specific check |
+| **Open discrepancy count** | Unresolved discrepancies by severity and owner |
+| **Age of oldest discrepancy** | Longest-lived unresolved divergence |
+| **Freshness lag** | Source-to-consumer propagation time |
+| **Missing event/record count** | Records missing past the allowed lag window |
+| **Duplicate rate** | Share of records violating contract unique keys |
+| **Reconciliation coverage** | Share of datasets/partitions actively checked |
 | **MTTD** | Mean time to detect data incidents |
-| **MTTR** | Mean time to recover/resolve, với định nghĩa rõ |
-| **Repair recurrence** | Số sai lệch xuất hiện lại sau khắc phục |
-| **Business impact** | Số khách hàng/đơn/tổng tiền bị ảnh hưởng theo policy |
+| **MTTR** | Mean time to resolve/recover, clearly defined |
+| **Repair recurrence** | Discrepancies reappearing after fixes |
+| **Business impact** | Customers, orders, or monetary exposure per policy |
 
-Không gộp mọi rule thành một **điểm chất lượng duy nhất** mà che khuất một lỗi payment nghiêm trọng sau hàng nghìn records catalog đúng. Cần phân nhóm theo **criticality**, dataset, contract và mục đích tiêu thụ.
+Never collapse all rules into one **single quality score** that hides a critical payment failure behind thousands of valid catalog rows. Group by **criticality**, dataset, contract, and consumer purpose.
 
-### 20.1. Ví dụ SLO dữ liệu
+### 20.1. Data SLO examples
 
 ~~~text
 Operational Order Projection:
@@ -677,66 +677,66 @@ Daily Finance Report:
   any unresolved material discrepancy requires approved exception
 ~~~
 
-Các mục tiêu ở trên chỉ là ví dụ; định nghĩa **eligible**, **confirmed**, **material discrepancy** và cut-off bắt buộc phải ghi rõ trong contract. Nếu không, con số 99,9% dễ bị báo cáo theo nhiều cách khác nhau.
+These targets are illustrative; **eligible**, **confirmed**, **material discrepancy**, and cutoffs must be explicitly defined in contracts. Otherwise, 99.9% can be interpreted inconsistently across teams.
 
-## 21. RACI: Ai chịu trách nhiệm khi phát hiện dữ liệu sai?
+## 21. RACI: Who Is Accountable When Bad Data Appears?
 
-Trong nhiều sự cố, hệ thống phát hiện được sai lệch nhưng các team tranh luận “data team sửa hay service team sửa?”. Cần quy định vai trò trước.
+During incidents, teams often argue "should the data team fix it or the service team?" Define roles upfront.
 
-Một cách phân công minh họa:
+Illustrative assignment:
 
-| Hoạt động | Data Owner | Technical Owner | Data Steward | SRE/Platform | Security/Compliance |
+| Activity | Data Owner | Technical Owner | Data Steward | SRE/Platform | Security/Compliance |
 |---|---|---|---|---|---|
-| Định nghĩa business invariant | A | C | R | I | C khi nhạy cảm |
-| Viết/duy trì DQ check | C | R | A/C | C | I |
-| Vận hành pipeline/alert | I | R | A/C | R/C | I |
-| Xác định source of truth | A | C | R | I | C khi cần |
-| Phê duyệt sửa dữ liệu nghiệp vụ trọng yếu | A | R/C | C | I | C theo policy |
-| Thực hiện backfill kỹ thuật | I | R | A/C | C | I |
-| Khôi phục hạ tầng/storage | I | C | I | A/R | C |
-| Phê duyệt exception về dữ liệu nhạy cảm | C | C | R | I | A theo policy |
+| Define business invariants | A | C | R | I | C when sensitive |
+| Write/maintain DQ checks | C | R | A/C | C | I |
+| Operate pipelines/alerts | I | R | A/C | R/C | I |
+| Designate source of truth | A | C | R | I | C when needed |
+| Approve critical business data fixes | A | R/C | C | I | C per policy |
+| Execute technical backfills | I | R | A/C | C | I |
+| Recover infra/storage | I | C | I | A/R | C |
+| Approve sensitive-data exceptions | C | C | R | I | A per policy |
 
-**R = Responsible (thực hiện), A = Accountable (chịu trách nhiệm quyết định), C = Consulted, I = Informed**. Bảng chỉ mô tả một mô hình và có thể có hơn một vai trò cùng chịu trách nhiệm ở cấp tổ chức; với một quyết định cụ thể nên chỉ định **một đầu mối accountable rõ ràng**.
+**R = Responsible (executes), A = Accountable (final decision authority), C = Consulted, I = Informed.** This table illustrates one model where multiple organizational roles may collaborate; for any specific decision, designate **one clear accountable point of contact**.
 
-Phân biệt:
+Role distinctions:
 
-- **Business/Data Owner:** quyết định ý nghĩa đúng, chấp nhận data loss hoặc cần bút toán điều chỉnh nào.
-- **Technical Owner:** sửa code, pipeline, schema/connector và triển khai remediation an toàn.
-- **Data Steward:** điều phối trường hợp, quản lý rule/evidence và kiểm tra closure.
-- **SRE/Platform:** xử lý năng lực, hạ tầng, broker, storage, khả năng quan sát.
-- **Security/Privacy/Compliance:** quyết định khi sai lệch liên quan lộ dữ liệu, quyền truy cập, nghĩa vụ lưu trữ hoặc kiểm toán.
+- **Business/Data Owner:** decides canonical meaning, accepts data loss, or approves adjustment entries.
+- **Technical Owner:** fixes code, pipelines, schemas/connectors, and executes safe remediation.
+- **Data Steward:** coordinates cases, governs rules/evidence, and verifies closure.
+- **SRE/Platform:** manages capacity, infrastructure, brokers, storage, and observability.
+- **Security/Privacy/Compliance:** leads when discrepancies involve data leaks, access violations, retention mandates, or audits.
 
-**Không để developer hoặc data engineer tự ý chỉnh ledger/nguồn thẩm quyền chỉ vì có quyền database.** Quyền thực thi và quyền phê duyệt nghiệp vụ là hai thứ khác nhau.
+**Never let developers or data engineers edit ledgers or authoritative sources simply because they hold DB privileges.** Technical execution ability and business approval authority are separate things.
 
-## 22. Phân định trách nhiệm: Producer, transport và consumer
+## 22. Pinpointing Responsibility: Producer, Transport, and Consumer
 
-Một record thiếu ở data warehouse có thể do bất cứ mắt xích nào:
+A missing record in the data warehouse can stem from any link in the chain:
 
 ~~~text
 Producer → Outbox → CDC/Relay → Broker → Consumer → Warehouse
      A          B         C          D        E         F
 ~~~
 
-Cách điều tra theo chứng cứ:
+Evidence-based triage:
 
-1. **Producer:** nguồn có ghi giao dịch đúng theo domain invariant không?
-2. **Outbox:** event record được commit cùng giao dịch chưa?
-3. **Relay:** event có được xuất và có offset/metadata tương ứng không?
-4. **Broker:** partition/topic có lưu event và consumer được phép đọc không?
-5. **Consumer:** đã nhận, parse, dedup và commit transaction target chưa?
-6. **Warehouse:** mapping, partitioning, merge và materialized view có đúng không?
+1. **Producer:** did the source persist the transaction per domain invariants?
+2. **Outbox:** was the event row committed atomically with the transaction?
+3. **Relay:** was the event emitted with matching offsets/metadata?
+4. **Broker:** did the topic/partition store the event and allow consumer reads?
+5. **Consumer:** did it receive, parse, deduplicate, and commit to target?
+6. **Warehouse:** are mappings, partitioning, merges, and materialized views accurate?
 
-Trách nhiệm sửa thường dựa vào **nơi phát sinh lỗi nguyên nhân gốc**:
+Remediation responsibility normally aligns with **where the root failure occurred**:
 
-- Producer ghi sai business value → producer/domain owner xử lý.
-- Relay mất publish → integration/platform owner khôi phục delivery.
-- Consumer bỏ field sai version → consumer owner sửa mapping/backfill.
-- Warehouse transformation sai timezone → analytics/transform owner sửa và tính lại.
-- Contract mơ hồ → data owner + producer/consumer đồng quyết định và cập nhật contract.
+- Producer wrote bad business values → producer/domain owner fixes.
+- Relay dropped publishing → integration/platform owner restores delivery.
+- Consumer dropped fields on version upgrade → consumer owner fixes mapping/backfill.
+- Warehouse transform used wrong timezone → analytics/transform owner fixes and recomputes.
+- Ambiguous contract → data owner + producer/consumer jointly align and update contract.
 
-**Nhóm phát hiện không mặc nhiên là nhóm phải sửa**. Một data platform team có thể cung cấp alert nhưng không có thẩm quyền biến đổi payment ledger.
+**The team detecting an error is not automatically the team fixing it.** A data platform team may raise alerts without holding authority to alter payment ledgers.
 
-## 23. Workflow xử lý một discrepancy từ phát hiện đến đóng
+## 23. Workflow for Handling a Discrepancy from Detection to Closure
 
 ~~~text
 Detection
@@ -773,23 +773,23 @@ Recheck later  Open case with evidence
              Close + root cause action
 ~~~
 
-Mỗi case nên có:
+Every case should record:
 
-- **Case ID** và detection rule/version.
+- **Case ID** and detection rule/version.
 - Dataset, tenant/currency scope, affected time window, record keys.
-- First seen time, last checked time, watermark/as-of time.
-- Expected value, observed value, **nguồn chứng minh**, không chỉ dự đoán.
-- Severity, business impact, số records/amount tại rủi ro.
-- Owner tiếp nhận, technical owner, approver.
-- Root cause hypothesis và bằng chứng từng tầng.
+- First seen, last checked, watermark/as-of time.
+- Expected value, observed value, and **authoritative proof source** (not guesses).
+- Severity, business impact, records/amount at risk.
+- Assigned owner, technical owner, approver.
+- Root-cause hypothesis and per-layer evidence.
 - Remediation plan, blast radius, rollback/compensation.
-- Execution ID, kết quả kiểm tra và thời điểm đóng.
+- Execution ID, verification outcome, and closure timestamp.
 
-Đây là **workflow xử lý dữ liệu**, không phải các trường QA của công việc tạo README.
+This is a **data-remediation workflow**, not QA metadata for creating documentation.
 
-## 24. Trạng thái discrepancy nên minh bạch
+## 24. Discrepancy States Must Be Transparent
 
-Một lifecycle thực dụng:
+Pragmatic lifecycle:
 
 ~~~text
 DETECTED
@@ -811,53 +811,53 @@ DETECTED
            |
            +--> RESOLVED
            |
-           +--> ACCEPTED_RISK / DEFERRED (có owner, expiry, lý do)
+           +--> ACCEPTED_RISK / DEFERRED (owner, expiry, reason)
 ~~~
 
-Nếu kiểm tra không thể chạy do mất credential, không được chuyển case thành **RESOLVED**. Nên dùng trạng thái **UNKNOWN/BLOCKED_VERIFICATION** và phát cảnh báo về việc mất khả năng quan sát.
+If checks cannot run due to expired credentials, never transition cases to `RESOLVED`. Use `UNKNOWN`/`BLOCKED_VERIFICATION` and alert on lost observability.
 
-Không cho một record cùng lúc có hai case sửa xung đột nếu cần serialization, lock hoặc workflow coordination.
+Prevent a single record from having two conflicting repair cases simultaneously using serialization, locks, or workflow coordination.
 
-## 25. Chọn cách sửa sai theo nguồn và mức độ rủi ro
+## 25. Choosing Remediation by Source and Risk Level
 
-| Loại sai lệch | Cách khắc phục phù hợp | Tránh |
+| Discrepancy Type | Appropriate Remediation | Avoid |
 |---|---|---|
-| Consumer miss event | Replay từ checkpoint/offset, idempotent handler | Sửa projection không lưu nguyên nhân |
-| Materialized view stale | Recompute/backfill partition | Update từng dòng không lặp lại được |
-| Producer validation bug | Sửa validation + migrate/correct data có phê duyệt | Chỉ thêm rule ở warehouse |
-| Duplicate event delivery | Dedup/inbox + kiểm tra side effect | Xóa ngẫu nhiên record hợp lệ |
-| Ledger entry sai | Reversal/adjustment theo policy kế toán | Overwrite lịch sử không audit |
-| Khác currency/amount unit | Sửa contract/mapping và chạy lại transform | Nhân 100 trên production không scope |
-| Missing object attachments | Khôi phục object từ nguồn/backup, check checksum | Đánh dấu tồn tại dù file chưa phục hồi |
-| Wrong customer merge | Domain-reviewed split/undo mapping | Gộp thêm bằng fuzzy match tự động |
-| Sai lệch do backup/restore | Reconciliation theo recovery point | Replay vô hạn mọi event |
+| Consumer missed event | Replay from checkpoint/offset with idempotent handler | Patching projection without capturing cause |
+| Stale materialized view | Recompute/backfill partition | Unrepeatable row-by-row updates |
+| Producer validation bug | Fix validation + migrate/correct data with approval | Only adding a filter in the warehouse |
+| Duplicate event delivery | Dedup/inbox + audit side effects | Randomly deleting valid records |
+| Wrong ledger entry | Accounting reversal/adjustment per policy | Overwriting history without audit |
+| Currency/amount unit mismatch | Fix contract/mapping and rerun transforms | Unscoped `× 100` updates on production |
+| Missing object attachments | Restore objects from source/backups, check checksums | Marking present while files remain missing |
+| Wrong customer merge | Domain-reviewed split/undo mapping | Automated fuzzy re-merging |
+| Backup/restore divergence | Reconcile to recovery point | Infinite replay of all events |
 
-Ưu tiên sửa **nguyên nhân gốc**, sau đó sửa những dữ liệu đã bị ảnh hưởng và xác minh. Nếu chỉ sửa dữ liệu mà code vẫn tiếp tục tạo lỗi, discrepancy sẽ tái diễn.
+Fix **root causes first**, then repair affected data and verify. Fixing data while buggy code keeps running guarantees recurrence.
 
-## 26. Khi nào được tự động sửa dữ liệu?
+## 26. When Is Automated Remediation Safe?
 
-**Auto-remediation** có thể phù hợp khi tính đúng đắn chứng minh được, side effect an toàn và thao tác idempotent.
+**Auto-remediation** is appropriate when correctness is provable, side effects are safe, and operations are idempotent.
 
-Ví dụ có thể tự động:
+Candidates for automation:
 
-- Rebuild search index từ source of truth đã xác nhận.
-- Replay một event bị miss với eventId dedup và bounded retries.
-- Refresh derived cache hoặc materialized view theo một snapshot hợp lệ.
-- Retry ingest một partition ETL không có side effects ngoài dữ liệu dẫn xuất.
-- Quarantine dữ liệu không hợp lệ trước khi vào bảng serving.
+- Rebuilding search indexes from a verified source of truth.
+- Replaying missed events using `eventId` dedup and bounded retries.
+- Refreshing derived caches or materialized views from a valid snapshot.
+- Retrying ingestion of an ETL partition with no external side effects beyond derived data.
+- Quarantining invalid records before they enter serving tables.
 
-Ví dụ cần phê duyệt hoặc xử lý chuyên biệt:
+Examples requiring human approval or specialized workflows:
 
-- Chỉnh Payment ledger hoặc đánh dấu một khoản tiền đã/ chưa thanh toán.
-- Gộp hoặc tách hồ sơ khách hàng.
-- Xóa/audit redaction dữ liệu chứa thông tin cá nhân.
-- Thay đổi chứng từ kế toán, thuế hoặc hạn mức.
-- Viết lại sự kiện lịch sử ảnh hưởng nhiều consumers.
-- Sửa một biến động tồn kho đã tác động đến vận đơn thực.
+- Modifying a Payment ledger or marking amounts paid/unpaid.
+- Merging or splitting customer profiles.
+- Deleting or redacting personal data.
+- Altering accounting, tax, or credit-limit records.
+- Rewriting historical events impacting multiple consumers.
+- Adjusting inventory counts tied to physical shipments.
 
-Một hệ thống không nên tự động chọn “giá trị mới nhất thắng” nếu dữ liệu ở nhiều nguồn có **semantics khác nhau**.
+Never let a system blindly pick "latest timestamp wins" when sources hold **different semantics**.
 
-### 26.1. Điều kiện tối thiểu của auto-repair
+### 26.1. Minimum conditions for auto-repair
 
 ~~~text
 Known source of truth?
@@ -871,31 +871,31 @@ Has rate limit, dry run, rollback/compensation?
 If any critical answer is NO → manual approval / escalation
 ~~~
 
-Quyền service account để chạy job không tự biến job thành người có thẩm quyền phê duyệt thay đổi nghiệp vụ.
+A service account having privilege to execute a job does not make that job authorized to approve business mutations.
 
-## 27. Remediation cần idempotency, checkpoint và tính lặp lại
+## 27. Remediation Needs Idempotency, Checkpoints, and Repeatability
 
-Một job backfill có thể bị restart, chạy lại sau timeout hoặc chịu retry từ orchestrator. Vì vậy cần:
+A backfill job can restart, retry after timeouts, or be re-invoked by orchestrators. Include:
 
-- **Idempotency key:** ví dụ **repair_case_id + target_record_id + rule_version** theo thiết kế.
-- **Scoped checkpoint:** ghi tiến độ theo partition/offset/batch.
-- **Expected version:** optimistic concurrency để không ghi đè một record đã có cập nhật mới.
-- **Before image / change log:** ghi điều chỉnh đã thực hiện khi chính sách cho phép.
-- **Dry run:** đếm và xuất danh sách/tổng dự kiến trước khi mutate.
-- **Rate limiting:** tránh backfill làm sập DB/producer.
-- **Atomicity:** commit transaction theo nhóm hợp lý; không dùng một transaction khổng lồ.
-- **Partial failure handling:** dừng, resume hoặc rollback/compensate theo policy.
-- **Audit:** lưu actor, lý do, payload hash, thời gian và result.
+- **Idempotency key:** e.g., `repair_case_id + target_record_id + rule_version` per design.
+- **Scoped checkpoints:** track progress per partition/offset/batch.
+- **Expected version:** optimistic concurrency prevents clobbering newer updates.
+- **Before-images / change logs:** record applied adjustments where policy permits.
+- **Dry runs:** count and preview affected sums/records before mutating.
+- **Rate limiting:** prevent backfills from overwhelming DBs or producers.
+- **Atomicity:** commit in bounded batches rather than one massive transaction.
+- **Partial failure handling:** pause, resume, or roll back/compensate per policy.
+- **Audit:** record actor, reason, payload hash, timestamps, and outcomes.
 
-**Retry-safe không đồng nghĩa side-effect-free.** Một email có thể đã gửi thành công nhưng caller timeout; chạy lại mà không dedup sẽ gửi trùng.
+**Retry-safe does not mean side-effect-free.** An email may have sent right before a caller timed out; retrying without deduplication sends duplicates.
 
-## 28. Ví dụ PostgreSQL: Sửa projection theo nguồn có thẩm quyền
+## 28. PostgreSQL Example: Repairing a Projection from the Authoritative Source
 
-Giả sử bảng **orders_projection** là dữ liệu dẫn xuất có thể tái dựng, còn **orders_source** là source of truth, cả hai đã được chuẩn hóa cùng version và có khóa duy nhất. Một cách cập nhật kỹ thuật có kiểm soát:
+Suppose `orders_projection` is rebuildable derived data while `orders_source` is the source of truth, sharing normalized versions and unique keys. Controlled technical repair:
 
 ~~~sql
--- Chỉ là mẫu minh họa trong môi trường kiểm thử.
--- Production cần dry run, backup/snapshot phù hợp và approval.
+-- Illustrative example for test environments only.
+-- Production requires dry runs, appropriate backups/snapshots, and approvals.
 BEGIN;
 
 UPDATE orders_projection p
@@ -909,22 +909,22 @@ WHERE p.tenant_id = s.tenant_id
   AND p.source_version < s.version
   AND p.order_id IN ('ORDER-1001', 'ORDER-1002');
 
--- Kiểm tra số dòng, constraints, ảnh hưởng mong đợi.
--- Chỉ COMMIT sau khi đã kiểm tra theo quy trình đã duyệt.
+-- Inspect affected row counts, constraints, and expected impact.
+-- COMMIT only after verifying per approved procedures.
 ROLLBACK;
 ~~~
 
-Ở đây kết thúc bằng **ROLLBACK** để tránh tạo ví dụ copy-paste có thể sửa dữ liệu thật. Dùng **source_version** để tránh ghi đè projection mới hơn bằng snapshot cũ, nhưng vẫn phải xử lý delete/tombstone, không chỉ update các hàng đã có.
+Ending with `ROLLBACK` avoids providing copy-paste SQL that directly mutates real data. Guarding with `source_version` stops stale snapshots from overwriting newer projections, though you must still handle deletes/tombstones rather than only updating existing rows.
 
-Trong production, nên ưu tiên chạy **pipeline rebuild/backfill chuẩn** để lưu lineage/transform version, thay vì SQL thủ công nếu có thể. Với ledger hoặc source of truth, việc UPDATE trực tiếp thường không phù hợp; dùng **domain command, reversal hoặc correction event** được kiểm soát.
+In production, prefer running **standard pipeline rebuilds/backfills** to preserve lineage and transformation versions rather than manual SQL whenever possible. For ledgers or sources of truth, direct SQL UPDATEs are usually inappropriate; use governed **domain commands, reversals, or correction events**.
 
-### 28.1. Vì sao không dùng MERGE/UPSERT vô điều kiện?
+### 28.1. Why not unconditional MERGE/UPSERT?
 
-Nếu bản sao nguồn chứa bản ghi đã bị xóa, có thể cần tombstone. Nếu **source_version** không tăng đơn điệu, một latest-timestamp-wins update có thể chọn sai. Nếu consumer thực thi nghiệp vụ phụ khi insert, UPSERT vào database bypass business side effects. Cần hiểu model trước khi chọn cơ chế.
+If source copies involve deleted records, tombstones may be needed. If `source_version` is not strictly monotonic, latest-timestamp-wins can pick wrong values. If consumers trigger side effects on insert, raw database UPSERTs bypass business hooks. Understand the domain model before picking a repair mechanism.
 
-## 29. Sửa qua domain API/command thay vì chạm DB trực tiếp
+## 29. Repair via Domain APIs/Commands Instead of Direct DB Edits
 
-Đối với một nguồn nghiệp vụ quan trọng, một **reconciliation command** có thể là phương án đúng:
+For critical business sources, a **reconciliation command** is often the right path:
 
 ~~~text
 Reconciliation Operator
@@ -943,32 +943,32 @@ Payment Domain API
 Consumers update projections
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Giữ invariants và authorization.
-- Cho phép phát events để các projections đồng bộ.
-- Có audit và reversible business operations.
-- Không bỏ qua integration hooks đã thiết kế.
+- Preserves invariants and authorization.
+- Emits events so downstream projections resync cleanly.
+- Leaves audit trails and reversible business operations.
+- Respects designed integration hooks.
 
-Hạn chế: một API command có thể quá chậm cho hàng triệu records. Khi cần bulk correction, thiết kế **batch domain processing** vẫn tôn trọng các invariant và checkpoint, thay vì mở quyền SQL UPDATE không kiểm soát.
+Limitation: single-record API commands can be too slow for millions of rows. For bulk fixes, build **batched domain processing** honoring invariants and checkpoints rather than opening unrestricted SQL UPDATEs.
 
-## 30. Root cause analysis: Sửa dữ liệu và sửa hệ thống là hai việc
+## 30. Root Cause Analysis: Fixing Data and Fixing the System Are Two Tasks
 
-Một discrepancy được đóng không có nghĩa lỗi nguồn đã hết. Cần phân biệt:
+Closing a discrepancy case does not mean the underlying bug is gone. Distinguish:
 
-- **Data correction:** đưa dataset bị ảnh hưởng về trạng thái đúng.
-- **System correction:** sửa code, contract, pipeline, permission hoặc quy trình làm phát sinh lỗi.
-- **Detection improvement:** thêm rule/alert để phát hiện sớm hơn lần sau.
-- **Prevention:** database constraint, transactional outbox, schema evolution plan, idempotency.
-- **Operational improvement:** runbook, ownership, observability, replay capacity.
+- **Data correction:** restoring affected datasets to accurate state.
+- **System correction:** fixing code, contracts, pipelines, permissions, or processes causing the bug.
+- **Detection improvement:** adding rules/alerts to catch regressions earlier next time.
+- **Prevention:** DB constraints, transactional outboxes, schema evolution plans, idempotency.
+- **Operational improvement:** runbooks, ownership, observability, replay capacity.
 
-Ví dụ một consumer thiếu trường **currency** khi event schema đổi. Nếu chỉ backfill, lần deploy sau lỗi tương tự có thể xảy ra. Action dài hạn cần gồm **contract test** cho event version, migration policy và alert theo số event bị quarantine.
+Suppose a consumer dropped `currency` after an event schema change. Merely backfilling data leaves the door open for the next deployment to fail identically. Long-term fixes include **contract tests** for event versions, migration policies, and alerts on quarantined events.
 
-Một postmortem nên mô tả **điều kiện hệ thống cho phép lỗi**, không chỉ quy trách nhiệm cá nhân. Song song, việc **phân công owner/approver** vẫn cần rõ để thực thi và kiểm toán.
+Postmortems should describe **systemic conditions enabling the failure**, not blame individuals—while still assigning **clear owners and approvers** for execution and accountability.
 
-## 31. Kiến trúc một dịch vụ đối soát
+## 31. Architecture of a Reconciliation Service
 
-Một mô hình tham khảo:
+Reference architecture:
 
 ~~~text
 Sources: DB snapshots / CDC / API / object manifests
@@ -1007,55 +1007,55 @@ Sources: DB snapshots / CDC / API / object manifests
                            Audit + scorecards
 ~~~
 
-### 31.1. Phân tách control plane và data plane
+### 31.1. Separating control plane and data plane
 
-**Control plane:** rule registry, ownership, schedule, thresholds, policy, approval, exception lifecycle.
+**Control plane:** rule registry, ownership, schedules, thresholds, policies, approvals, exception lifecycles.
 
-**Data plane:** extract jobs, watermark tracking, keyed compare, data sampling/exact scans, backfill/replay, verification.
+**Data plane:** extract jobs, watermark tracking, keyed comparisons, sampling/exact scans, backfills/replays, verification.
 
-Phân tách này tránh việc một người tùy ý sửa rule production đồng thời kích hoạt batch mutate dữ liệu có quyền cao. Dùng versioned configuration và approvals.
+This separation stops anyone from casually editing a production rule while triggering high-privilege batch data mutations simultaneously. Enforce versioned configuration and approvals.
 
-### 31.2. Data reconciliation store không nên trở thành nguồn sự thật mới
+### 31.2. Do not turn the reconciliation store into a new source of truth
 
-Registry cần lưu **khóa, bằng chứng đủ dùng, result và trạng thái xử lý**. Không copy toàn bộ PII hoặc payment details vào hệ thống quality nếu không thực sự cần. Có thể lưu hashes/references và truy lại nguồn qua quyền được cấp.
+The registry needs **keys, sufficient evidence, outcomes, and workflow states**. Avoid duplicating full PII or payment details into quality tooling unnecessarily. Store hashes/references and trace back to authoritative sources via authorized access.
 
-## 32. Tối ưu đối soát trên dữ liệu lớn
+## 32. Optimizing Reconciliation on Large Datasets
 
-Không thể mỗi phút full-scan hàng tỷ giao dịch trên production primary. Các chiến lược:
+You cannot full-scan billions of transactions on the production primary every minute. Strategies:
 
-1. **Partition theo event/business date**, tenant/tier hoặc domain boundary.
-2. **Incremental reconciliation** theo checkpoint/CDC position.
-3. **Control totals** để phát hiện partition nghi vấn rồi drill down.
-4. **Chunked keyed comparisons** có bounded memory.
-5. **Hashes/Merkle-style digests** để rút phạm vi, nhưng vẫn cần canonicalization và tránh collision assumptions.
-6. **Read replicas/snapshots** hoặc compute tách biệt để giảm tải OLTP.
-7. **Rate limit** query, giới hạn concurrency/timeout và không khóa bảng quá lâu.
-8. **Persist reconciliation runs** với input snapshot IDs, rule versions và kết quả.
-9. **Rerun deterministically** khi phát hiện rule bug hoặc delayed data.
-10. **Backfill theo cửa sổ**, ghi progress để resume an toàn.
+1. **Partition by event/business date**, tenant/tier, or domain boundary.
+2. **Incremental reconciliation** via checkpoints/CDC positions.
+3. **Control totals** to flag suspicious partitions for targeted drill-down.
+4. **Chunked keyed comparisons** with bounded memory.
+5. **Hashes / Merkle-style digests** to narrow search scope, with strict canonicalization and collision awareness.
+6. **Read replicas/snapshots** or isolated compute to shield OLTP.
+7. **Rate-limit** queries, cap concurrency/timeouts, and avoid long table locks.
+8. **Persist reconciliation runs** with input snapshot IDs, rule versions, and results.
+9. **Deterministic reruns** when fixing rule bugs or waiting out delayed data.
+10. **Windowed backfills** saving progress for safe resumption.
 
-**Hash equality** của dữ liệu đã canonicalized có thể là tín hiệu mạnh rằng các tập giống nhau trong phạm vi; nhưng nếu phép canonicalization bỏ một field quan trọng, hai nguồn vẫn “khớp” theo hash và sai nghiệp vụ. Phải xác định cẩn thận field set, sorting, null semantics và encoding.
+**Hash equality** over canonicalized data strongly signals dataset parity; however, if canonicalization omits a vital field, hashes match while business data diverges. Define field sets, sorting, null semantics, and encoding carefully.
 
-## 33. SQL và truy vấn không được là điểm gây quá tải
+## 33. Queries Must Never Overload Sources
 
-Một quality job có thể làm chậm chính database nguồn nếu chạy FULL OUTER JOIN trên bảng hàng trăm triệu dòng vào giờ cao điểm.
+A data quality job can degrade the source database if it runs a `FULL OUTER JOIN` over hundreds of millions of rows during peak traffic.
 
-Cần:
+Safeguards:
 
-- Sử dụng index theo join keys và time partition.
-- Tránh giữ transaction snapshot quá lâu khi ảnh hưởng vacuum/retention.
-- Chọn scan windows với as-of boundary rõ.
-- Đặt query timeout và giới hạn parallelism.
-- Theo dõi CPU, IO, locks, replication lag và connection pool.
-- Không dùng CDC high-cardinality joins không giới hạn memory.
-- Đưa large-scale compare sang analytical compute khi phù hợp.
-- Tự dừng hoặc giảm tốc khi production saturation tăng.
+- Index join keys and time partitions.
+- Avoid holding long transaction snapshots that block vacuum/retention.
+- Scope scans with explicit as-of boundaries.
+- Enforce query timeouts and parallelism caps.
+- Monitor CPU, I/O, locks, replication lag, and connection pools.
+- Avoid unbounded memory-heavy joins in CDC streams.
+- Offload large comparisons to analytical compute where suitable.
+- Automatically throttle or pause when production saturation rises.
 
-**Quality control phải có resource budget** giống mọi workload khác. Một job đối soát gây outage production không đạt mục tiêu quản trị dữ liệu.
+**Quality control needs a resource budget** like any other workload. A reconciliation job causing a production outage defeats data governance.
 
-## 34. Data observability: Phát hiện sai lệch trước khi có ticket khách hàng
+## 34. Data Observability: Catching Divergence Before Customer Tickets
 
-Quan sát pipeline nên theo dõi:
+Pipeline observability should track:
 
 ~~~text
 source_committed_records_total
@@ -1073,70 +1073,70 @@ remediation_case_age_seconds
 repair_verification_failures_total
 ~~~
 
-Đây là **tên metric minh họa**, cần gắn đúng khả năng instrumentation của hệ dùng. Label nên giới hạn theo **service, dataset, rule, severity, environment**, tránh đưa order_id/trace_id vào metric label vì cardinality quá lớn.
+These are **illustrative metric names** to map onto your instrumentation stack. Restrict labels to `service`, `dataset`, `rule`, `severity`, `environment`—never put `order_id` or `trace_id` into metric labels due to cardinality explosions.
 
-Một alert phải phân biệt:
+Alerts must distinguish:
 
-- **Mismatch thật:** đã qua propagation window và rule xác nhận.
-- **Lag/backlog:** dữ liệu đến muộn nhưng chưa vượt tolerance.
-- **Unknown quality:** job không chạy, không có quyền hoặc thiếu một nguồn.
-- **Rule regression:** check vừa đổi version và phát hiện quá nhiều lỗi bất thường.
-- **Repair failure:** job sửa sai hoặc verification thất bại.
+- **Confirmed mismatch:** past propagation window and verified by rule.
+- **Lag/backlog:** delayed data still within tolerance.
+- **Unknown quality:** job failed to run, lost permissions, or missed a source.
+- **Rule regression:** rule version changed and flagged an unexpected spike.
+- **Repair failure:** remediation job or post-repair verification failed.
 
-**Không có cảnh báo không có nghĩa dữ liệu đúng** nếu pipeline đo đang down. Dashboard nên chỉ rõ **last checked / coverage / evidence freshness**.
+**No alerts does not mean healthy data** if the monitoring job itself is down. Dashboards must display `last checked`, `coverage`, and `evidence freshness`.
 
-## 35. SLO và error budget cho chất lượng dữ liệu
+## 35. SLOs and Error Budgets for Data Quality
 
-Một SLO nên đo điều người dùng thực sự cần.
+SLOs measure what users actually rely on.
 
-Ví dụ operational projection:
+Operational projection example:
 
 ~~~text
-SLI = % eligible Order events xuất hiện trong reporting
-      trong vòng 5 phút sau khi commit source
+SLI = % of eligible Order events appearing in reporting
+      within 5 minutes of source commit
 
-SLO = >= 99.9% trong rolling 30 ngày
+SLO = >= 99.9% over a rolling 30-day window
 
-Error budget = phần chênh được cho phép trước khi phải
-               giảm triển khai rủi ro, xử lý backlog hoặc
-               nâng độ tin cậy pipeline
+Error budget = allowable shortfall before halting risky
+               deploys, draining backlogs, or improving
+               pipeline reliability
 ~~~
 
-Cần định nghĩa kỹ:
+Clarify carefully:
 
-- Eligible events gồm loại nào?
-- Event time lấy từ source commit timestamp hay broker receive?
-- Khi source bị down, denominator xử lý thế nào?
-- Duplicate delivery có đếm thêm không?
-- Khi correction event xuất hiện, trạng thái trước đó có được xem là sai không?
-- Phần dữ liệu pháp lý/financial critical có **zero tolerance** hoặc quy trình riêng không?
+- Which events count as eligible?
+- Does event time measure from source commit or broker receipt?
+- How does the denominator handle source outages?
+- Are duplicate deliveries counted extra?
+- When a correction event arrives, did the prior state count as a violation?
+- Do legally/financially critical subsets carry **zero tolerance** or separate processes?
 
-SLO freshness 99,9% **không biện minh bỏ qua một giao dịch thanh toán có số tiền lớn**. Chất lượng cần kết hợp **đếm phần trăm, business impact threshold và các invariant nghiêm ngặt**.
+A 99.9% freshness SLO **never excuses dropping a high-value payment transaction**. Combine **percentage SLIs, business impact thresholds, and strict invariants**.
 
-## 36. Data quality scorecard cần dễ hành động
+## 36. Actionable Data Quality Scorecards
 
-Một scorecard cho mỗi dataset có thể gồm:
+A per-dataset scorecard might look like:
 
-| Dataset | Freshness | Completeness | Keyed match | Open critical | Owner |
+| Dataset | Freshness | Completeness | Keyed Match | Open Critical | Owner |
 |---|---|---|---|---|---|
-| Order projection | Theo SLO | Theo rule | Theo cửa sổ đã đóng | Số case | Order team |
-| Payment ledger reporting | Theo settlement cycle | Theo provider refs | Theo batch IDs | Số case/amount | Payment/Finance |
-| Inventory reservation view | Theo reservation TTL | Theo SKU/warehouse | Theo reservation IDs | Số case | Inventory team |
-| Customer identity mapping | Theo quy tắc xác minh | Theo field semantics | Theo canonical ID | Số case | Identity team |
+| Order projection | Per SLO | Per rule | Per closed window | Case count | Order team |
+| Payment ledger reporting | Per settlement cycle | Per provider refs | Per batch IDs | Case count / amount | Payment/Finance |
+| Inventory reservation view | Per reservation TTL | Per SKU/warehouse | Per reservation IDs | Case count | Inventory team |
+| Customer identity mapping | Per verification rules | Per field semantics | Per canonical ID | Case count | Identity team |
 
-**Đừng báo GREEN nếu chưa đối soát được.** Với missing source hoặc job failure, trạng thái nên là **NO DATA/UNKNOWN** cùng thời điểm lần đo cuối, khác với “0 discrepancy”.
+**Never report GREEN if reconciliation could not run.** Missing sources or failed jobs must display `NO DATA` / `UNKNOWN` with last check time, distinct from "0 discrepancies."
 
-Scorecard còn nên cho phép drill down vào exception IDs/lineage theo quyền, chứ không đưa PII/raw payment data vào bảng công khai.
+Scorecards should permit authorized drill-down into exception IDs and lineage without exposing PII or raw payment data publicly.
 
-## 37. Incident severity theo mức ảnh hưởng nghiệp vụ
+## 37. Incident Severity Based on Business Impact
 
-Có thể phân loại theo:
+Triage tiers:
 
-- **P0/P1:** dữ liệu tài chính sai gây thu/chi nhầm, leak giữa tenants, mất nguồn sự thật, phá compliance hoặc chặn hoạt động nghiệp vụ sống còn.
-- **P2:** thiếu/late dữ liệu gây sai dashboard tác nghiệp hoặc ảnh hưởng nhóm khách hàng, có workaround trong giới hạn.
-- **P3:** vấn đề chất lượng không ảnh hưởng trực tiếp khách hàng, có thời hạn sửa trong backlog.
+- **P0/P1:** bad financial data causing wrong charges/payouts, cross-tenant leaks, loss of source of truth, compliance breaches, or halting core operations.
+- **P2:** missing/late data breaking operational dashboards or affecting customer cohorts with bounded workarounds.
+- **P3:** quality issues without direct customer impact, scheduled in backlog.
 
-Đây là **minh họa về phân lớp**, không thay severity policy tổ chức. Cần đánh giá:
+This is an **illustrative classification**, not a replacement for organizational severity policies. Evaluate:
 
 ~~~text
 severity = f(
@@ -1150,54 +1150,54 @@ severity = f(
 )
 ~~~
 
-Không chỉ xếp hạng theo số bản ghi: **một** payment ledger entry sai có thể nghiêm trọng hơn hàng triệu analytics rows trễ vài phút.
+Never rank solely by row count: **one** corrupted payment ledger entry can be far more severe than millions of analytics rows delayed by minutes.
 
-Incident commander điều phối khôi phục, còn data owner phê duyệt semantics/adjustments theo chính sách. Các quyết định “chấp nhận sai lệch tạm thời” phải được ghi rõ.
+The incident commander coordinates recovery while the data owner approves semantics/adjustments per policy. Any decision to "temporarily accept a discrepancy" must be explicitly logged.
 
-## 38. Approval, audit trail và segregation of duties
+## 38. Approvals, Audit Trails, and Segregation of Duties
 
-Với correction có tác động lớn:
+For high-impact corrections:
 
-1. Người đề xuất nêu mismatch, nguồn và cách xác định đúng.
-2. Người có thẩm quyền nghiệp vụ phê duyệt **expected state/correction intent**.
-3. Technical owner chuẩn bị migration/backfill command, dry run và impact estimate.
-4. Một người/nhóm độc lập review khi policy yêu cầu.
-5. Execution được thực hiện bởi identity tối thiểu quyền, trong change window phù hợp.
-6. Kết quả được **re-validate** bằng rule độc lập.
-7. Case lưu actor, approver, timestamp, before/after hashes, số records, job ID và rollback plan.
-8. Những thay đổi hệ thống phát sinh RCA ticket đến khi đóng.
+1. Proposer documents the mismatch, sources, and proof of expected state.
+2. Authorized business owner approves the **expected state / correction intent**.
+3. Technical owner prepares the migration/backfill command, dry run, and impact estimate.
+4. Independent peer/team review occurs when required by policy.
+5. Execution runs under a least-privilege identity inside an approved change window.
+6. Outcomes are **re-validated** by an independent rule.
+7. Case logs actor, approver, timestamps, before/after hashes, record counts, job ID, and rollback plan.
+8. System fixes generate RCA tickets tracked to closure.
 
-**Audit log nên append-only/tamper-evident theo thiết kế**, phân quyền đọc và retention phù hợp. Không để actor sửa record tự xóa cả dấu vết điều chỉnh.
+**Audit logs must be append-only/tamper-evident by design**, with scoped read permissions and proper retention. Never let the actor modifying records delete the adjustment trail.
 
-Với ledger, thường sử dụng **reversal/adjustment entry** thay vì ghi đè bút toán gốc, nhưng cách thức cụ thể phụ thuộc domain và quy định áp dụng.
+For ledgers, prefer **reversal/adjustment entries** over overwriting original entries, subject to domain rules and regulations.
 
-## 39. Security và privacy trong đối soát
+## 39. Security and Privacy in Reconciliation
 
-Dữ liệu đối soát có thể chứa **tên, email, thông tin giao dịch, mã định danh khách hàng**. Các nguyên tắc:
+Reconciliation datasets often carry **names, emails, transaction details, and customer IDs**. Key rules:
 
-- **Least privilege:** job chỉ đọc những dataset/fields cần cho rule; account sửa sai tách khỏi account đối soát read-only.
-- **Data minimization:** case registry lưu key/tokenized reference và evidence cần thiết, không copy mọi payload.
-- **Encryption:** truyền và lưu dữ liệu qua cơ chế bảo mật phù hợp.
-- **Row-level/tenant isolation:** không lấy dữ liệu tenant A để sửa tenant B vì join thiếu tenant key.
-- **PII redaction:** logs/tickets/alerts không xuất toàn bộ thông tin nhạy cảm.
-- **Retention:** exception evidence và snapshots có vòng đời được duyệt.
-- **Access review:** quyền đặc biệt dùng trong repair có expiry và được audit.
-- **Consent/deletion:** restore/backfill từ dữ liệu cũ có thể tái sinh record đã phải xóa; phải áp dụng deletion/tombstone policy.
-- **Incident handling:** nếu sai lệch liên quan lộ dữ liệu hoặc truy cập trái phép, cần kích hoạt Security/Privacy workflow riêng.
+- **Least privilege:** reconciliation jobs read only required datasets/fields; repair accounts stay separate from read-only check accounts.
+- **Data minimization:** case registries store keys/tokenized references and necessary proof rather than copying full payloads.
+- **Encryption:** protect data in transit and at rest appropriately.
+- **Row-level/tenant isolation:** never mix Tenant A data when fixing Tenant B due to a missing tenant join key.
+- **PII redaction:** keep raw sensitive info out of logs, tickets, and alerts.
+- **Retention:** exception evidence and snapshots follow approved lifecycles.
+- **Access review:** elevated repair grants carry expirations and audits.
+- **Consent/deletion:** restoring or backfilling older data must respect deletion/tombstone policies rather than resurrecting erased records.
+- **Incident handling:** discrepancies involving leaks or unauthorized access trigger dedicated Security/Privacy workflows.
 
-Không dùng một tài khoản admin DB chung để mọi data engineer chạy script correction. Khả năng “sửa được” không đồng nghĩa được phép sửa.
+Never share one DB admin credential letting any data engineer run arbitrary correction scripts. Having technical ability to mutate does not grant authority to mutate.
 
-## 40. Dữ liệu trễ, event duplicate và dữ liệu không xác định
+## 40. Late Data, Duplicate Events, and Unknown Outcomes
 
-Ba trạng thái dễ bị đánh đồng:
+Three distinct states often conflated:
 
-**Late but valid:** event đến trong allowed lag, dữ liệu chưa sai.
+**Late but valid:** event arrives within allowed lag; data is not yet erroneous.
 
-**Duplicate delivery:** broker chuyển event hai lần, projection có thể vẫn đúng nếu idempotent; không đồng nhất delivery count với business operations.
+**Duplicate delivery:** broker delivers twice; idempotent projections stay accurate—never equate delivery counts with business operations.
 
-**Unknown outcome:** request đến provider, caller timeout và không biết transaction đã commit; không suy luận thất bại chỉ dựa vào timeout.
+**Unknown outcome:** provider call timed out leaving commit state uncertain; never infer failure purely from timeout.
 
-Đặc biệt với payment:
+Especially for payments:
 
 ~~~text
 Order → Payment provider: authorize 590000
@@ -1218,30 +1218,30 @@ Lookup by idempotency/reference
                    only when safe
 ~~~
 
-Phải phân biệt **không có bằng chứng** và **bằng chứng không tồn tại**. Một reconciliation tool query thất bại vì thiếu quyền không được ghi “Payment missing”.
+Distinguish **absence of evidence** from **evidence of absence**. A reconciliation tool failing a query due to missing permissions must never log "Payment missing."
 
-## 41. Data quality trong CI/CD và thay đổi schema
+## 41. Data Quality in CI/CD and Schema Evolution
 
-Phòng tránh regression bằng các quality gates:
+Prevent regressions with CI/CD quality gates:
 
-1. **Schema validation:** các field required/type/enum tuân contract.
-2. **Compatibility checks:** provider/consumer thay đổi không phá phiên bản đang chạy.
-3. **Database constraints:** PK/FK/unique/check và migration rehearsal.
-4. **Transformation tests:** cùng input snapshot tạo output kỳ vọng.
-5. **Business invariants:** paid orders có payment reference, inventory không bị bán vượt điều kiện policy.
-6. **Replay/idempotency tests:** event lặp không nhân side effect.
-7. **Late/out-of-order tests:** order version cũ không ghi đè state mới.
-8. **Cross-tenant security tests:** mapping không trộn dữ liệu khác tenant.
-9. **Backfill dry-run tests:** job chạy lại nhiều lần vẫn tạo kết quả ổn định.
-10. **Observability checks:** DQ job missing/lag không bị coi là PASS.
+1. **Schema validation:** required fields, types, and enums conform to contracts.
+2. **Compatibility checks:** producer/consumer updates do not break active versions.
+3. **Database constraints:** PKs, FKs, unique/check constraints, and migration rehearsals.
+4. **Transformation tests:** fixed input snapshots yield expected outputs.
+5. **Business invariants:** paid orders carry payment references; inventory never oversells past policy rules.
+6. **Replay/idempotency tests:** repeated events never multiply side effects.
+7. **Late/out-of-order tests:** older order versions never overwrite newer states.
+8. **Cross-tenant security tests:** mappings never mix tenants.
+9. **Backfill dry-run tests:** rerunning jobs yields stable, deterministic outcomes.
+10. **Observability checks:** missing/lagging DQ jobs never silently report PASS.
 
-Một migration thêm field mới có thể triển khai theo **expand–migrate–contract**: cho consumers đọc được cả schema cũ và mới, backfill, xác nhận không còn usage cũ rồi mới remove.
+Deploy additive schema changes via **expand–migrate–contract**: support reading both old and new schemas, backfill, confirm old usage dropped to zero, and only then contract.
 
-**Schema-compatible không tự động semantic-compatible**. Ví dụ đổi amount từ VND sang minor currency units nhưng vẫn giữ integer là lỗi có thể rất nghiêm trọng mà type checker không thấy.
+**Schema compatibility does not guarantee semantic compatibility.** Changing an amount from VND to minor units while keeping it an integer is a critical bug invisible to type checkers.
 
-## 42. Disaster recovery và đối soát sau restore
+## 42. Disaster Recovery and Post-Restore Reconciliation
 
-Một restore thành công về DB engine không chứng minh các service cùng ở một trạng thái nghiệp vụ:
+A clean DB-engine restore does not ensure all microservices sit at a consistent business point:
 
 ~~~text
 Order DB restored through 10:00
@@ -1250,25 +1250,25 @@ Kafka contains events through 10:10
 External payment provider reflects actual state through 10:15
 ~~~
 
-Sau phục hồi:
+Post-recovery steps:
 
-1. Ghi lại recovery point và backup IDs từng dataset.
-2. Chặn/giới hạn consumer có side effect cho tới khi quyết định resume/replay.
-3. Xác định **discrepancy window** giữa các recovery points.
-4. Đối soát theo stable transaction IDs và provider references.
-5. Ghi nhận các trạng thái **unknown**, không tự quyết định FAILED.
-6. Thực hiện domain-approved correction/compensation an toàn.
-7. Rebuild projections và kiểm tra business invariants.
-8. Xác minh audit, counts, sums, event offsets, customer-facing flows.
-9. Mở traffic có kiểm soát và theo dõi recurrence.
+1. Record recovery points and backup IDs per dataset.
+2. Pause/gate side-effecting consumers until resume/replay decisions settle.
+3. Map the **discrepancy window** across recovery points.
+4. Reconcile using stable transaction IDs and provider references.
+5. Flag ambiguous states as **unknown** rather than assuming `FAILED`.
+6. Execute safe, domain-approved corrections/compensations.
+7. Rebuild projections and verify business invariants.
+8. Verify audits, counts, sums, event offsets, and customer-facing flows.
+9. Gradually reopen traffic and monitor recurrence.
 
-**PITR của từng database riêng lẻ không tạo distributed transaction across microservices.** Reconciliation và idempotency là thành phần quan trọng của DR readiness.
+**Per-database PITR does not create a distributed transaction across microservices.** Reconciliation and idempotency are core pillars of DR readiness.
 
-## 43. Ví dụ thiết kế một rule đối soát Order–Payment end-to-end
+## 43. End-to-End Rule Design Example: Order–Payment Reconciliation
 
-Giả sử yêu cầu:
+Requirement:
 
-> Mọi đơn ở trạng thái PAID quá 10 phút phải có một payment captured tương ứng và số tiền captured hợp lệ, ngoại trừ quy tắc partial captures/refunds đã được định nghĩa.
+> Every order in `PAID` status for over 10 minutes must have a corresponding captured payment with a valid captured amount, subject to defined partial capture/refund rules.
 
 ### 43.1. Inputs
 
@@ -1287,15 +1287,15 @@ Provider statement:
 
 ### 43.2. Eligibility
 
-Chỉ đối soát các đơn **PAID** có **paid_at** trước watermark đã đóng và trừ allowed lag, trong phạm vi merchant/currency/tenant đúng hợp đồng.
+Compare only `PAID` orders whose `paid_at` sits prior to the closed watermark minus allowed lag, scoped to contracted merchants, currencies, and tenants.
 
 ### 43.3. Matching
 
-- Dùng **tenant_id, order_id** để liên hệ các payment attempts.
-- Dùng **provider_txn_id + merchant account** để đối chiếu provider.
-- Nếu có nhiều captures/partial refunds, tổng hợp theo đúng lifecycle, không yêu cầu một dòng duy nhất.
-- Tách **authorized, captured, settled, refunded** theo business semantics.
-- Không so amount khác currency nếu chưa có FX policy và timestamp tương ứng.
+- Join `tenant_id, order_id` to correlate payment attempts.
+- Join `provider_txn_id + merchant_account` against provider statements.
+- Aggregate partial captures and partial refunds along lifecycle rules rather than demanding one-to-one rows.
+- Keep `authorized`, `captured`, `settled`, and `refunded` distinct per business semantics.
+- Never compare amounts across currencies without an explicit FX policy and matching timestamp.
 
 ### 43.4. Output
 
@@ -1316,167 +1316,167 @@ Chỉ đối soát các đơn **PAID** có **paid_at** trước watermark đã �
 }
 ~~~
 
-Đây là **bản ghi minh họa**, không phải dữ liệu production. Giá trị expected cần có **nguồn chứng minh** theo policy; không thể chỉ lấy expected bằng cách tự tin chọn bảng Order nếu ledger/provider mới có thẩm quyền đối với actual captured amount.
+This is an **illustrative record**, not production data. Expected values require a **verified authoritative source** per policy; never blindly pull `expected` from the Order table if the ledger/provider is authoritative for captured amounts.
 
 ### 43.5. Remediation
 
-1. Kiểm tra provider và ledger, xác định giao dịch thật, fees/refunds và mốc.
-2. Data owner quyết định điều chỉnh Order state hay ledger entry, hoặc ghi nhận chargeback/partial capture.
-3. Technical owner thực hiện domain command/bút toán điều chỉnh, có idempotency và audit.
-4. Chạy lại rule trên case và aggregate settlement batch.
-5. Xác minh không có sai lệch mới sau repair và thông báo consumers cần thiết.
+1. Inspect provider and ledger to confirm the real transaction, fees/refunds, and timestamps.
+2. Data owner decides whether to adjust Order state, post a ledger entry, or record a chargeback/partial capture.
+3. Technical owner executes the domain command or adjustment entry with idempotency and audit.
+4. Rerun the rule on the case and aggregate settlement batch.
+5. Confirm zero lingering divergence post-repair and notify relevant consumers.
 
-## 44. Kiểm thử hệ thống đối soát
+## 44. Testing Reconciliation Systems
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Nguồn/target khớp hoàn toàn | Không có confirmed discrepancy |
-| Event đến trễ trong allowed window | Được giữ PENDING, không báo sai ngay |
-| Event đến sau allowed window | Được phân loại sai lệch theo rule và watermark |
-| Consumer nhận duplicate event | Projection không nhân side effect nhờ dedup |
-| Event out of order | Version/checkpoint bảo vệ state mới |
-| Một giao dịch thiếu ở target | Keyed reconciliation phát hiện |
-| Tổng tiền khớp nhưng hai giao dịch bù nhau | Record-level compare phát hiện |
-| Bảng target chứa duplicate key | Uniqueness check phát hiện trước join |
-| Cùng order_id ở hai tenants | Join không trộn tenant |
-| Amount khác currency | Không cộng/trừ trực tiếp sai đơn vị |
-| Provider timeout nhưng charge đã xảy ra | Outcome UNKNOWN, lookup/reconcile trước retry |
-| Outbox relay crash sau publish | Replay vẫn idempotent |
-| Schema thay đổi semantics | Contract tests hoặc invariant phát hiện |
-| Data source unavailable | Run UNKNOWN, không tạo PASS giả |
-| Backfill bị restart giữa chừng | Resume idempotent từ checkpoint |
-| Một record thay đổi sau dry-run | Expected version ngăn overwrite |
-| Repair approved nhưng xác minh fail | Case không được đóng |
-| Job đối soát làm tăng DB load | Resource cap/timeout bảo vệ OLTP |
-| Event replay sau DR restore | Không tạo duplicate payment/email |
-| Dữ liệu đã phải xóa xuất hiện lại | Deletion/tombstone policy xử lý |
-| Người chạy repair không được cấp quyền | RBAC/policy từ chối, có audit |
-| Một rule bị sửa sai gây false alarms | Versioning/rollout và owner review |
-| Dashboard chưa được kiểm tra hôm nay | Hiển thị last checked/UNKNOWN rõ |
+| Source and target match cleanly | Zero confirmed discrepancies |
+| Event arrives late within allowed window | Held `PENDING`, no premature alert |
+| Event arrives past allowed window | Classified as discrepancy per rule and watermark |
+| Consumer receives duplicate event | Projection avoids duplicate side effects via dedup |
+| Out-of-order events | Versions/checkpoints protect newer state |
+| Transaction missing at target | Keyed reconciliation detects it |
+| Totals match while two transactions offset | Record-level comparison catches both |
+| Target contains duplicate keys | Uniqueness check catches before joining |
+| Identical `order_id` across two tenants | Joins never mix tenants |
+| Amounts in different currencies | Never added/subtracted across mismatched units |
+| Provider timeout after charge committed | Outcome `UNKNOWN`; lookup/reconcile before retry |
+| Outbox relay crashes post-publish | Replay stays idempotent |
+| Schema changes semantics | Contract tests or invariants detect it |
+| Data source unavailable | Run marked `UNKNOWN`, never false `PASS` |
+| Backfill restarts midway | Resumes idempotently from checkpoint |
+| Record mutates after dry-run | Expected version blocks stale overwrite |
+| Repair approved yet verification fails | Case stays open |
+| Reconciliation spikes DB load | Resource caps/timeouts shield OLTP |
+| Event replay post-DR restore | No duplicate payments or emails |
+| Previously erased data reappears | Deletion/tombstone policy catches and suppresses it |
+| Unauthorized user triggers repair | RBAC/policy denies and audits |
+| Buggy rule triggers false alarm storm | Versioning/rollout and owner reviews contain it |
+| Dashboard hasn't run today | Clearly displays `last checked` / `UNKNOWN` |
 
-**Test cả cơ chế phát hiện và cơ chế khắc phục.** Một detector bắt đúng lỗi nhưng repair script sửa nhầm tenant vẫn có thể gây hậu quả nghiêm trọng hơn lỗi ban đầu.
+**Test both detection and remediation.** A detector that spots bugs accurately paired with a buggy repair script that edits the wrong tenant can cause worse damage than the original defect.
 
-## 45. Runbook ngắn khi nhận cảnh báo sai lệch dữ liệu
+## 45. Short Runbook on Receiving a Data Discrepancy Alert
 
-### Bước 1 — Xác nhận tín hiệu
+### Step 1 — Validate the signal
 
-Ghi ruleId, dataset, runId, phạm vi, watermark, firstSeen, lastChecked và số records. Kiểm tra job có đủ quyền, nguồn có reachable và metric có cập nhật không.
+Record `ruleId`, dataset, `runId`, scope, watermark, `firstSeen`, `lastChecked`, and record count. Verify the job has credentials, sources are reachable, and metrics are fresh.
 
-### Bước 2 — Phân biệt trễ và sai
+### Step 2 — Separate lag from corruption
 
-Xem pipeline lag, event age, backlog/DLQ và allowed window. Không mở incident data corruption nếu dữ liệu vẫn trong độ trễ hợp lệ, nhưng tiếp tục monitor.
+Check pipeline lag, event age, backlogs/DLQs, and allowed windows. Do not declare a data-corruption incident while data sits within valid propagation lag, though keep monitoring.
 
-### Bước 3 — Định lượng ảnh hưởng
+### Step 3 — Quantify impact
 
-Tính affected records, time range, tenants, currencies và monetary exposure nếu liên quan. Có cần freeze settlement/reporting/feature không? Quyết định theo severity policy.
+Count affected records, time windows, tenants, currencies, and monetary exposure if relevant. Should settlements, reports, or features pause? Follow severity policies.
 
-### Bước 4 — Truy nguyên lineage
+### Step 4 — Trace lineage
 
-Dùng correlation/event IDs, outbox status, CDC checkpoint, broker offset, consumer logs, transform version, query plan để tìm lớp phát sinh lỗi.
+Inspect correlation/event IDs, outbox status, CDC checkpoints, broker offsets, consumer logs, transform versions, and query plans to locate the failing layer.
 
-### Bước 5 — Xác định thẩm quyền
+### Step 5 — Establish authority
 
-Ai là data owner? Giá trị “đúng” được chứng minh bằng nguồn nào? Có trường hợp ngoại lệ hoặc status transition hợp lệ?
+Who is the data owner? Which source proves the "true" value? Are valid exceptions or state transitions involved?
 
-### Bước 6 — Chọn biện pháp
+### Step 6 — Choose remediation
 
-Replay, backfill, recompute, domain correction, accounting adjustment, quarantine hoặc accepted-risk exception. Chuẩn bị dry-run, rollback/compensation và phê duyệt tương ứng.
+Replay, backfill, recompute, domain correction, accounting adjustment, quarantine, or accepted-risk exception. Prepare dry runs, rollback/compensation, and approvals.
 
-### Bước 7 — Thực thi có kiểm soát
+### Step 7 — Execute safely
 
-Chỉ chạy đúng scope, giới hạn throughput, theo dõi transaction/offset, ghi execution ID và evidence. Dừng khi phát hiện impact ngoài dự kiến.
+Run strictly within scope, throttle throughput, monitor transactions/offsets, and record execution IDs and evidence. Halt immediately on unexpected impact.
 
-### Bước 8 — Xác minh độc lập
+### Step 8 — Verify independently
 
-Chạy lại rule, kiểm tra control totals, keyed comparisons, downstream consumers và business flows. Không đóng chỉ vì job sửa báo “success”.
+Rerun the rule, verify control totals, keyed comparisons, downstream consumers, and business flows. Never close a case solely because a repair script exited with status 0.
 
-### Bước 9 — Đóng và ngăn tái diễn
+### Step 9 — Close and prevent recurrence
 
-Ghi RCA, owner, code/contract/pipeline fixes, DQ rule mới, test mới, thời hạn và link evidence theo policy.
+Document RCA, owners, code/contract/pipeline fixes, new DQ rules, tests, deadlines, and evidence links per policy.
 
-## 46. Những anti-pattern cần tránh
+## 46. Anti-Patterns to Avoid
 
-**1. Chỉ so số dòng.** Count có thể bằng nhau dù dữ liệu sai hoặc record thiếu được bù bằng duplicate.
+**1. Comparing only row counts.** Counts can match while values differ or missing rows hide behind duplicates.
 
-**2. So dữ liệu ở hai mốc khác nhau.** Eventual consistency tạo false positives nếu bỏ watermark/allowed lag.
+**2. Comparing data across mismatched timestamps.** Ignoring watermarks and allowed lag generates false positives under eventual consistency.
 
-**3. Không xác định source of truth theo field.** Chọn bên có timestamp mới hơn có thể viết đè dữ liệu đúng.
+**3. Not defining field-level sources of truth.** Picking whichever record has a newer timestamp can overwrite accurate data.
 
-**4. Sửa reporting để dashboard xanh nhưng bỏ nguyên nhân ở producer.** Lỗi tái xuất sau lần chạy ETL kế tiếp.
+**4. Patching reports to turn dashboards green while leaving producer bugs intact.** Errors return on the next ETL run.
 
-**5. Cho phép mọi data engineer UPDATE ledger.** Mất audit, business invariants và segregation of duties.
+**5. Letting every data engineer UPDATE ledgers.** Destroys audits, invariants, and segregation of duties.
 
-**6. Dùng một quy tắc trạng thái quá đơn giản.** Authorized, captured, settled, refunded là những trạng thái khác nhau.
+**6. Using overly simplistic status rules.** `Authorized`, `captured`, `settled`, and `refunded` are distinct states.
 
-**7. Replay events mà không có idempotency.** Có thể tạo side effect trùng.
+**7. Replaying events without idempotency.** Triggers duplicate side effects.
 
-**8. Dùng order_id làm join key nhưng quên tenant scope.** Có thể trộn dữ liệu hai khách hàng.
+**8. Joining on `order_id` without tenant scope.** Mixes customer records across tenants.
 
-**9. Tự động merge customer records theo tên/email.** Có thể hợp nhất sai hai cá nhân.
+**9. Auto-merging customer profiles by name/email.** Erroneously merges distinct individuals.
 
-**10. Đánh dấu DQ PASS khi job không chạy.** Thiếu quan sát là UNKNOWN, không phải dữ liệu đúng.
+**10. Reporting DQ PASS when jobs didn't run.** Missing observability is `UNKNOWN`, never accurate data.
 
-**11. Đặt mỗi mismatch thành severity critical.** Alert fatigue làm team mất niềm tin.
+**11. Marking every mismatch critical.** Alert fatigue erodes team trust.
 
-**12. Chạy full scans trên OLTP vào giờ cao điểm.** Job quality trở thành nguồn gây outage.
+**12. Running peak-hour full scans on OLTP.** Quality jobs become outage triggers.
 
-**13. Không ghi rule version và recovery point.** Kết quả đối soát không tái tạo được.
+**13. Not recording rule versions and recovery points.** Reconciliation runs become irreproducible.
 
-**14. Không có owner/approval.** Sai lệch bị chuyền qua nhiều nhóm mà không ai quyết định.
+**14. Missing owners/approvers.** Discrepancies bounce between teams with no decision.
 
-**15. Chỉ sửa record sai mà không sửa code/pipeline.** Tỷ lệ tái phát cao.
+**15. Fixing bad rows without fixing code/pipelines.** Ensures high recurrence.
 
-**16. Tự sửa payment khi outcome không rõ.** Có thể tạo double charge hoặc sai bút toán.
+**16. Retrying payments blindly on unknown outcomes.** Causes double charges or corrupted accounting entries.
 
-**17. Quên dữ liệu lịch sử và temporal semantics.** Update giá hiện tại vào invoice đã chốt.
+**17. Ignoring historical data and temporal semantics.** Overwrites locked invoices with current prices.
 
-**18. Đưa raw PII vào ticket/metrics.** Tạo thêm rủi ro bảo mật từ hệ thống DQ.
+**18. Dumping raw PII into tickets/metrics.** Creates new security leaks inside DQ tooling.
 
-**19. Backfill không có checkpoint/idempotency.** Thất bại giữa chừng để lại dữ liệu nửa vời.
+**19. Backfilling without checkpoints/idempotency.** Mid-run crashes leave half-repaired datasets.
 
-**20. Đóng case ngay khi script trả exit code 0.** Chưa có độc lập verification và business signoff.
+**20. Closing cases when a script returns exit code 0.** Lacks independent verification and business sign-off.
 
-## 47. Checklist thiết kế một hệ thống DQ và đối soát
+## 47. Checklist for Designing a DQ and Reconciliation System
 
-1. **Dataset nào quan trọng?** Đã lập inventory và phân nhóm criticality?
-2. **Nguồn có thẩm quyền cho từng field là gì?** Có tranh chấp giữa domains?
-3. **Các phép chiếu có temporal semantics nào?** State, event history, ledger hay snapshot?
-4. **Có business/data owner và technical owner rõ?** Ai được phê duyệt correction?
-5. **Data contracts có schema và ngữ nghĩa?** Currency units, timezone, null, states?
-6. **Có stable keys và tenant scope đúng không?**
-7. **Có validation sớm ở API/DB và contract checks ở pipeline?**
-8. **Đối soát có cùng as-of boundary/watermark không?**
-9. **Có allowed lag trước khi kết luận mismatch?**
-10. **Có cả aggregate controls và keyed comparison khi cần?**
-11. **Dữ liệu lớn có partition/incremental strategy không?**
-12. **Reconciliation có thể tự làm quá tải nguồn không?** Có rate limit?
-13. **Khi source unavailable, kết quả là UNKNOWN chứ không phải PASS?**
-14. **Sai lệch có case ID, evidence và severity phù hợp?**
-15. **Có workflow owner/approver và quyền thực thi tách biệt?**
-16. **Auto-fix chỉ áp dụng thao tác idempotent an toàn?**
-17. **Payment/ledger corrections có domain-approved path?**
-18. **Backfill/replay có checkpoint, dry-run, rollback/compensation và audit?**
-19. **Sau sửa có verify độc lập và kiểm tra downstream consumers?**
-20. **Có SLO freshness/completeness/accuracy theo business use case?**
-21. **Có scorecard và alert theo owner, không che UNKNOWN?**
-22. **Có RCA và prevention changes để lỗi không tái diễn?**
-23. **Có kiểm tra DR/replay và dữ liệu xóa theo privacy policy?**
-24. **Có CI tests cho schema, semantics, idempotency và migration?**
-25. **Người dùng báo cáo có biết data-as-of và exception status không?**
+1. **Which datasets are critical?** Inventoried and tiered by criticality?
+2. **What is the authoritative source per field?** Any unresolved domain disputes?
+3. **What temporal semantics govern projections?** State, event history, ledger, or snapshot?
+4. **Are business/data owners and technical owners clear?** Who approves corrections?
+5. **Do data contracts cover schemas and semantics?** Currency units, timezones, nulls, states?
+6. **Are keys stable and properly tenant-scoped?**
+7. **Are API/DB validations early and pipeline contract checks active?**
+8. **Do reconciliations share consistent as-of boundaries/watermarks?**
+9. **Is allowed lag respected before flagging mismatches?**
+10. **Are both aggregate controls and keyed comparisons used where appropriate?**
+11. **Do large datasets have partitioning/incremental strategies?**
+12. **Could reconciliation overload sources?** Are rate limits enforced?
+13. **When sources are unavailable, do runs report UNKNOWN instead of PASS?**
+14. **Do discrepancies carry case IDs, evidence, and appropriate severities?**
+15. **Are owner/approver workflows separated from execution privileges?**
+16. **Is auto-remediation restricted strictly to safe idempotent actions?**
+17. **Do payment/ledger fixes follow domain-approved paths?**
+18. **Do backfills/replays enforce checkpoints, dry runs, rollback/compensation, and audits?**
+19. **Are repairs independently verified including downstream consumers?**
+20. **Do freshness/completeness/accuracy SLOs match business use cases?**
+21. **Do scorecards and alerts route to owners without hiding UNKNOWNs?**
+22. **Do RCAs drive preventive changes so bugs do not recur?**
+23. **Are DR/replays and privacy deletions verified?**
+24. **Do CI tests cover schemas, semantics, idempotency, and migrations?**
+25. **Do report consumers see `data-as-of` and exception statuses?**
 
-## 48. Kết luận
+## 48. Conclusion
 
-**Quản trị chất lượng dữ liệu không chỉ là làm một báo cáo đếm records sai.** Đó là một phần của kiến trúc microservices, nơi mỗi dữ liệu có semantics, nguồn thẩm quyền, vòng đời và những consumers khác nhau.
+**Data quality governance is not just building a report counting broken rows.** It is an architectural discipline inside microservices, where each piece of data carries distinct semantics, authority, lifecycles, and consumers.
 
-Một chương trình đối soát bền vững cần kết hợp:
+A sustainable reconciliation program combines:
 
-- **Định nghĩa đúng:** Data contracts, business invariants, khóa và source of truth.
-- **Đo đúng:** Completeness, accuracy, consistency, freshness, validity, uniqueness theo phạm vi/mốc phù hợp.
-- **Phát hiện đúng:** Control totals + keyed reconciliation, watermark, allowed lag và lineage.
-- **Sửa đúng:** RACI, quyền phê duyệt, idempotency, domain commands, audit và independent verification.
-- **Ngăn lặp:** Root cause fixes, CI contract tests, monitoring/SLO và ownership rõ.
-- **Bảo vệ dữ liệu:** Quyền tối thiểu, tenant isolation, privacy và xử lý side effects có kiểm soát.
+- **Clear definitions:** data contracts, business invariants, keys, and sources of truth.
+- **Accurate measurement:** completeness, accuracy, consistency, freshness, validity, and uniqueness within scoped windows.
+- **Reliable detection:** control totals + keyed reconciliation, watermarks, allowed lag, and lineage.
+- **Safe remediation:** RACI, approval authority, idempotency, domain commands, audits, and independent verification.
+- **Recurrence prevention:** root-cause fixes, CI contract tests, monitoring/SLOs, and clear ownership.
+- **Data protection:** least privilege, tenant isolation, privacy, and controlled side effects.
 
-**Câu hỏi tự kiểm tra:** *Nếu Payment Service nói một đơn đã được thanh toán nhưng Order Service và dashboard nói chưa, hệ thống có xác định được đây là dữ liệu đến trễ hay sai lệch thật, nguồn nào có thẩm quyền, ai được quyết định sửa, sửa bằng lệnh nào để không thu tiền lần hai, và bằng chứng nào xác nhận các hệ đã nhất quán trở lại?*
+**Self-check question:** *If Payment Service says an order is paid while Order Service and dashboards say otherwise, can your system tell whether it is normal lag or a real discrepancy, which source holds authority, who decides the fix, which command repairs it without charging the customer twice, and what evidence confirms all systems agree again?*
 
-Nếu trả lời được với **hợp đồng, runbook, owners và bằng chứng kỹ thuật thực tế**, tổ chức đã chuyển từ “dữ liệu có vẻ đúng” sang **chất lượng dữ liệu có thể kiểm chứng và có người chịu trách nhiệm đến cùng**.
+When you can answer that with **contracts, runbooks, owners, and concrete technical evidence**, the organization has moved from "data looks okay" to **verifiable data quality with end-to-end accountability**.

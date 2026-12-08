@@ -1,44 +1,44 @@
-# Dùng help:effective-settings và tránh làm lộ bí mật trong Maven
+# Using help:effective-settings and Avoiding Secret Exposure in Maven
 
-Maven có thể đọc cấu hình từ **`settings.xml` toàn cục**, **`settings.xml` của người dùng**, tham số dòng lệnh và môi trường chạy. Vì vậy, khi một máy tải dependency được nhưng máy khác không thể kết nối repository, chỉ mở một tệp `settings.xml` thường chưa đủ: Maven có thể đang sử dụng **cấu hình có hiệu lực** khác với cấu hình bạn nghĩ.
+Maven can read configuration from **global `settings.xml`**, **user `settings.xml`**, command-line options, and the runtime environment. Therefore, when one machine can download dependencies while another cannot reach a repository, simply opening a single `settings.xml` file is often not enough: Maven may be using an **effective configuration** different from what you assume.
 
-Maven Help Plugin cung cấp goal **`help:effective-settings`** để hiển thị các settings đã được Maven tính toán sau khi kết hợp nguồn cấu hình phù hợp. Đây là công cụ quan trọng để chẩn đoán `localRepository`, `mirrors`, `servers`, `proxies`, `profiles` và `activeProfiles`.
+Maven Help Plugin provides the **`help:effective-settings`** goal to display the computed settings after Maven merges the relevant configuration sources. It is an essential tool for diagnosing `localRepository`, `mirrors`, `servers`, `proxies`, `profiles`, and `activeProfiles`.
 
-Tuy nhiên, `settings.xml` cũng có thể chứa **tên người dùng, thông tin xác thực repository, cấu hình proxy, đường dẫn private key hoặc dữ liệu nội bộ**. Việc in toàn bộ effective settings vào console, lưu ra file, đính kèm log CI hoặc gửi ảnh chụp màn hình có thể làm rò rỉ dữ liệu.
+However, `settings.xml` can also contain **usernames, repository authentication credentials, proxy settings, private key paths, or internal infrastructure data**. Printing the full effective settings to the console, saving it to a file, attaching it to CI logs, or sharing screenshots can leak sensitive data.
 
-**Nguyên tắc cốt lõi:**
+**Core principles:**
 
-- Dùng `help:effective-settings` để **hiểu Maven thực sự đang dùng cấu hình nào**.
-- Theo tài liệu Maven Help Plugin, tham số **`showPasswords` mặc định là `false`**, vì vậy các trường mật khẩu mà plugin nhận diện được che theo mặc định.
-- **Không được suy ra rằng toàn bộ output đã an toàn để công khai**: URL nội bộ, username, path, thông tin profile hoặc secret được đặt trong trường không được che vẫn có thể xuất hiện.
-- Không bật `-DshowPasswords=true` trong môi trường có thông tin thật, không đưa raw output vào issue, pull request, chat, log CI hay tài liệu công khai.
-- Khi cần trao đổi sự cố, chỉ chia sẻ **bản tóm tắt đã kiểm duyệt thủ công**: ví dụ ID của mirror có được chọn hay không, profile nào đang bật và repository bị ảnh hưởng, không chia sẻ thông tin xác thực.
+- Use `help:effective-settings` to **understand which configuration Maven is actually using**.
+- Per the Maven Help Plugin documentation, the **`showPasswords` parameter defaults to `false`**, so password fields recognized by the plugin are masked by default.
+- **Do not assume the entire output is safe to make public**: internal URLs, usernames, paths, profile info, or secrets stored in unrecognized fields can still appear.
+- Never enable `-DshowPasswords=true` in environments with real credentials, and never post raw output to issues, pull requests, chats, CI logs, or public documentation.
+- When discussing an incident, share only a **manually redacted summary**: for instance, whether a mirror ID was selected, which profile is active, and which repository is affected—never share credentials.
 
-Bài học sử dụng cách gọi phù hợp với Maven 3.x và Maven Help Plugin; ở phần bảo mật có phân biệt Maven 3 và Maven 4 khi cần thiết.
+This lesson uses invocations suitable for Maven 3.x and Maven Help Plugin; the security section distinguishes Maven 3 and Maven 4 where needed.
 
-## 1. `settings.xml` là gì và khác `pom.xml` thế nào?
+## 1. What Is `settings.xml` and How Does It Differ from `pom.xml`?
 
-**`pom.xml`** là mô hình dự án: tọa độ, dependencies, plugins, build lifecycle, modules và cấu hình gắn với dự án. Tệp này thường được quản lý trong Git.
+**`pom.xml`** is the project model: coordinates, dependencies, plugins, build lifecycle, modules, and project-specific configuration. This file is normally tracked in Git.
 
-**`settings.xml`** chứa cấu hình liên quan tới **máy chạy Maven hoặc tài khoản đang chạy Maven**: proxy, mirror, local repository, repository credentials, profile theo môi trường và một số tùy chọn khác.
+**`settings.xml`** holds configuration tied to the **machine or account running Maven**: proxies, mirrors, local repository, repository credentials, environment profiles, and other runtime options.
 
-| Nội dung | Thường nằm ở đâu? | Lý do |
+| Item | Where it usually lives | Reason |
 | --- | --- | --- |
-| `groupId`, `artifactId`, `version` | `pom.xml` | Định danh dự án và artifact. |
-| Dependencies và phiên bản plugin | `pom.xml`, parent POM | Mô tả cách dự án build và những thư viện sử dụng. |
-| URL repository để triển khai artifact | `pom.xml`, trong `distributionManagement` | Định nghĩa đích triển khai của dự án. |
-| Username/password hoặc cơ chế xác thực của server | `settings.xml` hoặc secret integration phù hợp | Tránh đưa bí mật vào POM được chia sẻ. |
-| Mirror thay thế Maven Central | `settings.xml` | Quyết định cách truy cập repository trong một môi trường. |
-| Proxy mạng doanh nghiệp | `settings.xml` | Phụ thuộc mạng của từng máy hoặc CI runner. |
-| Local repository tùy chỉnh | `settings.xml` hoặc tùy chọn phù hợp | Điều khiển nơi cache artifact trên máy. |
+| `groupId`, `artifactId`, `version` | `pom.xml` | Identifies the project and artifact. |
+| Dependencies and plugin versions | `pom.xml`, parent POM | Describes how the project builds and which libraries it uses. |
+| Repository URL for deploying artifacts | `pom.xml`, in `distributionManagement` | Defines the project's deployment target. |
+| Username/password or server auth mechanism | `settings.xml` or proper secret integration | Keeps secrets out of shared POMs. |
+| Mirror replacing Maven Central | `settings.xml` | Determines how repositories are accessed in an environment. |
+| Corporate network proxy | `settings.xml` | Depends on each machine's or CI runner's network. |
+| Custom local repository | `settings.xml` or appropriate option | Controls where artifacts are cached locally. |
 
-Cấu trúc của settings không giống POM. Hai tệp có thể cùng chứa `<profiles>` nhưng các phần tử được hỗ trợ trong **settings profile** hạn chế hơn POM profile: thông thường liên quan properties, repositories và pluginRepositories, không phải nơi thay toàn bộ cấu hình build plugin của dự án.
+The structure of settings differs from a POM. Both files may contain `<profiles>`, yet elements supported in a **settings profile** are more restricted than in a POM profile: typically properties, repositories, and pluginRepositories, not a place to replace the project's full build plugin configuration.
 
-**Không ghi password, access token hoặc private key vào `pom.xml`.** POM có thể được commit và phát hành cùng artifact; cấu hình bảo mật nên được cấp từ môi trường được quản lý.
+**Never write passwords, access tokens, or private keys in `pom.xml`.** A POM can be committed and distributed alongside artifacts; security configuration should be provisioned from a managed environment.
 
-## 2. Hai nguồn settings chính: global và user
+## 2. Two Main Settings Sources: Global and User
 
-Với Maven 3, các vị trí thông dụng là:
+In Maven 3, the common locations are:
 
 ```text
 MAVEN_HOME/
@@ -48,21 +48,21 @@ MAVEN_HOME/
 USER_HOME/
 └── .m2/
     ├── settings.xml              <- user settings
-    ├── settings-security.xml     <- thông tin hỗ trợ giải mã Maven 3, nếu dùng
-    └── repository/               <- local repository mặc định
+    ├── settings-security.xml     <- Maven 3 decryption config, if used
+    └── repository/               <- default local repository
 ```
 
-Trên Linux/macOS, user home thường là `~`; trên Windows, ví dụ có thể là `C:\Users\alice`. Đừng nhầm user home với project root. `.m2` cũng **không phải** thư mục nguồn `src` của một dự án Maven.
+On Linux/macOS, user home is typically `~`; on Windows, for example, `C:\Users\alice`. Do not confuse user home with the project root. `.m2` is also **not** a Maven project's `src` source directory.
 
-Một số điểm quan trọng:
+Key points:
 
-1. **Global settings** nằm dưới thư mục cài Maven, thường là `${maven.home}/conf/settings.xml`.
-2. **User settings** mặc định nằm ở `${user.home}/.m2/settings.xml`, và có thể không tồn tại nếu người dùng chưa cần cấu hình.
-3. Maven tổng hợp settings từ cả hai nguồn; khi có cấu hình xung đột và quy tắc hợp nhất áp dụng, **user settings thường được ưu tiên**. Với danh sách có ID như `mirrors`, `servers`, `profiles`, việc hợp nhất theo ID quan trọng hơn cách nghĩ “chỉ nối hai tệp”.
-4. `settings.xml` không phải nơi ghi thay đổi theo dự án nếu thay đổi đó phải được dùng nhất quán bởi mọi người. Phân biệt cấu hình dự án với cấu hình môi trường để tránh lỗi “máy tôi chạy được”.
-5. Nếu muốn dùng tệp khác, Maven có các lựa chọn CLI `-s` / `--settings` và `-gs` / `--global-settings`.
+1. **Global settings** resides under the Maven installation directory, typically `${maven.home}/conf/settings.xml`.
+2. **User settings** defaults to `${user.home}/.m2/settings.xml`, and may not exist if the user has not needed custom settings.
+3. Maven combines settings from both sources; when configurations conflict and merge rules apply, **user settings generally takes precedence**. For ID-keyed lists like `mirrors`, `servers`, and `profiles`, ID-based merging matters more than thinking of it as "just concatenating two files."
+4. `settings.xml` is not the place for project-level changes that must apply consistently for everyone. Separate project config from environment config to avoid "works on my machine" issues.
+5. To select different files, Maven provides CLI options `-s` / `--settings` and `-gs` / `--global-settings`.
 
-Ví dụ về việc **chọn** tệp settings, không in nội dung của chúng:
+Examples of **selecting** settings files without printing their contents:
 
 ```bash
 mvn -s /path/to/user-settings.xml verify
@@ -70,36 +70,36 @@ mvn -gs /path/to/global-settings.xml verify
 mvn -s /path/to/user-settings.xml -gs /path/to/global-settings.xml verify
 ```
 
-Các đường dẫn trên là ví dụ minh họa. `-s` chỉ định **user settings thay thế**, không có nghĩa cộng thêm tệp đó vào user settings mặc định. `-gs` chỉ định **global settings thay thế**. Maven vẫn xử lý việc kết hợp hai lớp theo quy tắc của phiên đang chạy.
+The paths above are illustrative examples. `-s` specifies an **alternative user settings file**, not an extra file added on top of the default user settings. `-gs` specifies an **alternative global settings file**. Maven still merges the two layers according to the running version's rules.
 
-**Lưu ý bảo mật:** bản thân đường dẫn tới settings không phải password, nhưng tên thư mục, username hoặc cấu trúc máy nội bộ có thể là thông tin nhạy cảm trong một số môi trường.
+**Security note:** the path to settings itself is not a password, yet directory names, usernames, or internal machine layout may still be sensitive in some environments.
 
-## 3. `help:effective-settings` thực sự hiển thị gì?
+## 3. What Does `help:effective-settings` Actually Display?
 
-Goal này thuộc **Apache Maven Help Plugin**, không phải một lệnh shell đọc XML thuần túy. Maven tải cấu hình và kết hợp settings, rồi Help Plugin hiển thị mô hình settings có hiệu lực.
+This goal belongs to the **Apache Maven Help Plugin**, not a plain shell command reading raw XML. Maven loads and merges settings, and Help Plugin renders the effective settings model.
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 mvn help:effective-settings
 ```
 
-Trong môi trường CI hoặc terminal muốn giảm tương tác và tiến độ tải:
+In CI or terminals where you want non-interactive mode and quieter transfer logs:
 
 ```bash
 mvn -B -ntp help:effective-settings
 ```
 
-`-B` bật batch mode. `-ntp` (no transfer progress) giúp giảm log tiến độ tải trên các phiên Maven hỗ trợ. Nếu Help Plugin chưa có trong local repository, Maven có thể phải tải plugin từ remote repository; lỗi mạng/xác thực có thể xảy ra trước khi nó tạo output.
+`-B` enables batch mode. `-ntp` (no transfer progress) reduces download progress output on supported Maven versions. If Help Plugin is not yet in the local repository, Maven may have to download the plugin from a remote repository; network or authentication errors can occur before it produces output.
 
-Với Maven Help Plugin 3.5.2, tài liệu mô tả:
+For Maven Help Plugin 3.5.2, the documentation describes:
 
 - Goal: `help:effective-settings`.
-- Tham số `output`: ghi kết quả vào một tệp thay vì chỉ hiển thị trên console.
-- Tham số `showPasswords`: cho phép yêu cầu hiện mật khẩu, **mặc định `false`** vì lý do bảo mật.
-- Cấu hình settings hiển thị là kết quả của việc tính toán settings và hợp nhất global/user settings trong phạm vi hỗ trợ của goal.
+- Parameter `output`: writes the result to a file instead of printing only to the console.
+- Parameter `showPasswords`: allows requesting passwords to be shown, **defaulting to `false`** for security.
+- The displayed settings configuration is the result of evaluating settings and merging global/user settings as supported by the goal.
 
-Ví dụ minh họa **chỉ những trường không nhạy cảm** mà effective settings có thể giúp kiểm tra:
+Illustrative example showing **only non-sensitive fields** that effective settings helps inspect:
 
 ```xml
 <settings>
@@ -117,32 +117,32 @@ Ví dụ minh họa **chỉ những trường không nhạy cảm** mà effectiv
 </settings>
 ```
 
-Đây là **đoạn XML mô phỏng đã lược bỏ thông tin**, không phải output nguyên văn hay đầy đủ của plugin. Địa chỉ `repo.example.invalid` là miền minh họa không sử dụng làm endpoint mạng thực tế. Trong một output thật còn có các phần tử khác, namespace/schema và giá trị tùy môi trường.
+This is a **simulated, trimmed XML snippet**, not a verbatim or complete plugin output. `repo.example.invalid` is an illustrative domain not used as a real network endpoint. Real output includes additional elements, namespace/schema attributes, and environment-specific values.
 
-**Phải nhớ:** effective settings trả lời “Maven đã tính ra cấu hình settings nào”, **không bảo đảm một repository sẽ truy cập được, tài khoản còn hiệu lực hoặc dependency đã tải thành công**. Muốn biết build thật, vẫn cần chạy goal thích hợp và đọc trạng thái lỗi/log của nó.
+**Remember:** effective settings answers "which settings configuration did Maven compute?"—**it does not guarantee a repository is reachable, credentials are still valid, or dependencies download cleanly**. To verify a real build, run the appropriate goal and inspect its error status and logs.
 
-## 4. Cấu trúc settings cần biết khi xem output
+## 4. Settings Structure to Check When Reading Output
 
-| Phần tử | Ý nghĩa | Điều nên xác minh | Rủi ro khi chia sẻ |
+| Element | Meaning | What to verify | Risk when sharing |
 | --- | --- | --- | --- |
-| `<localRepository>` | Đường dẫn tới cache artifact cục bộ. | Có đúng vị trí mong muốn không? | Tiết lộ đường dẫn máy và tên tài khoản. |
-| `<mirrors>` | Ánh xạ các repository sang mirror. | `mirrorOf` có đúng đối tượng? URL có đúng endpoint? | Tiết lộ host nội bộ hoặc kiến trúc repository. |
-| `<servers>` | Cấu hình xác thực/tùy chọn cho server theo ID. | ID có khớp repo/mirror/deploy target? | Có thể chứa username, password, key/passphrase. |
-| `<proxies>` | Proxy truy cập mạng. | Proxy có active không, host/port có đúng? | Có thể tiết lộ proxy nội bộ và credentials. |
-| `<profiles>` | Các settings profile có repository và properties. | Có profile mong muốn không? | Có thể chứa URL nội bộ hoặc token trong properties. |
-| `<activeProfiles>` | Những profile được khai báo để kích hoạt. | ID profile có chính xác? | Tiết lộ tên môi trường. |
-| `<pluginGroups>` | Nhóm plugin được dùng khi tìm plugin theo prefix. | Có nhóm plugin đúng không? | Thường rủi ro thấp hơn nhưng vẫn là metadata nội bộ. |
-| `<offline>` | Cấu hình chạy không truy cập mạng. | Đang bật ngoài ý muốn không? | Rủi ro thấp; hữu ích khi chẩn đoán. |
+| `<localRepository>` | Path to the local artifact cache. | Is it in the expected location? | Exposes machine paths and account usernames. |
+| `<mirrors>` | Maps repositories to mirrors. | Does `mirrorOf` match the right target? Is the URL the right endpoint? | Exposes internal hosts or repository architecture. |
+| `<servers>` | Auth/options per server ID. | Does the ID match the repo/mirror/deploy target? | Can contain username, password, key/passphrase. |
+| `<proxies>` | Network access proxy. | Is the proxy active, and are host/port right? | Can expose internal proxies and credentials. |
+| `<profiles>` | Settings profiles with repositories and properties. | Are the expected profiles present? | Can contain internal URLs or tokens in properties. |
+| `<activeProfiles>` | Profiles declared to be activated. | Are profile IDs accurate? | Exposes environment names. |
+| `<pluginGroups>` | Plugin groups searched when invoking plugins by prefix. | Are the right plugin groups listed? | Lower risk, though still internal metadata. |
+| `<offline>` | Disables network access. | Was it enabled unintentionally? | Low risk; useful during diagnosis. |
 
-Bảng trên không có nghĩa mọi trường đều luôn xuất hiện. Tệp settings của một máy có thể rất nhỏ; các giá trị còn lại đến từ mặc định của Maven. Không nên coi việc thiếu một thẻ trong bản output rút gọn là lỗi.
+This table does not mean every field always appears. A machine's settings file may be minimal; remaining values come from Maven defaults. Do not treat an omitted tag in abbreviated output as an error.
 
-Đặc biệt, **`<server><id>` phải khớp mục tiêu xác thực tương ứng**. Với deployment, ID có thể khớp với `distributionManagement.repository.id` trong POM. Với download qua mirror, hãy kiểm tra cách Maven chọn mirror và ID server được dùng cho kết nối thực tế; đừng chỉ so hostname một cách cảm tính.
+In particular, **`<server><id>` must match the corresponding authentication target**. For deployment, the ID may match `distributionManagement.repository.id` in the POM. For downloads via a mirror, check how Maven selects the mirror and which server ID is used for the actual connection rather than guessing from hostnames.
 
-## 5. Thực hành an toàn: kiểm tra settings bằng dữ liệu giả
+## 5. Safe Practice: Testing Settings with Dummy Data
 
-Để hiểu cấu trúc và `help:effective-settings` mà không đụng tới bí mật thật, hãy tạo một tệp học tập có **toàn bộ giá trị minh họa không nhạy cảm**.
+To understand the structure and `help:effective-settings` without touching real secrets, create a study file containing **strictly non-sensitive illustrative values**.
 
-Tệp `training-settings.xml`:
+File `training-settings.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -167,37 +167,37 @@ Tệp `training-settings.xml`:
 </settings>
 ```
 
-Giải thích:
+Explanation:
 
-- `settings` là phần tử gốc khác với `project` trong POM.
-- `localRepository` dùng biểu thức `${user.home}` được Maven hỗ trợ trong quá trình xử lý settings.
-- Profile có ID `training`, thêm property không chứa secret.
-- `activeProfiles` chọn profile này trong settings.
-- Không có `<servers>`, mật khẩu, proxy hay repository URL nội bộ.
+- `settings` is the root element, distinct from `project` in a POM.
+- `localRepository` uses `${user.home}`, which Maven supports during settings processing.
+- The profile has ID `training` and adds a non-secret property.
+- `activeProfiles` selects this profile in settings.
+- There are no `<servers>`, passwords, proxies, or internal repository URLs.
 
-**Trước khi chạy:** tệp cần ở một thư mục mà bạn kiểm soát. Các dòng XML là ví dụ cho settings Maven 3.x; môi trường dùng Maven 4 cần đối chiếu schema và hành vi cụ thể của phiên bản mình đang chạy. Không đặt URL/proxy minh họa vào kết nối thực của tổ chức.
+**Before running:** place the file in a directory you control. The XML lines follow Maven 3.x settings examples; Maven 4 environments must verify schema and behavior for their exact version. Never point real organizational builds at illustrative URLs or proxies.
 
-Chạy Help Plugin với tệp user settings thay thế:
+Run Help Plugin with the alternative user settings file:
 
 ```bash
 mvn -B -ntp -s training-settings.xml help:effective-settings
 ```
 
-Nếu Help Plugin đã có trong local cache hoặc Maven kết nối được tới repository phù hợp, output sẽ cho phép đối chiếu `localRepository`, profile `training` và property `training.mode`. **Không đưa dự đoán về toàn bộ stdout**, bởi plugin có thể in thêm cấu hình mặc định và log tùy môi trường.
+If Help Plugin is already in the local cache or Maven can reach an appropriate repository, the output lets you verify `localRepository`, profile `training`, and property `training.mode`. **Do not assume an exact full stdout**, because the plugin also prints default configurations and environment-dependent logs.
 
-Một chi tiết đáng lưu ý: `-s training-settings.xml` chỉ thay thế tệp user settings đang chọn; Maven vẫn có thể lấy **global settings** của bản Maven đang chạy. Vì vậy, nếu bạn đang ở máy dùng global settings doanh nghiệp, output còn có thể chứa cấu hình nội bộ dù tệp `training-settings.xml` không có secret. Để học an toàn, dùng môi trường thử nghiệm sạch và **không chia sẻ toàn bộ output** nếu chưa xem kỹ.
+A subtle detail: `-s training-settings.xml` only replaces the selected user settings file; Maven can still read the **global settings** of the running Maven installation. Therefore, on a machine with corporate global settings, the output may still contain internal configuration even though `training-settings.xml` has no secrets. To practice safely, use a clean test environment and **do not share the full output** without reviewing it carefully.
 
-Có thể kiểm tra giá trị của một property dùng trong mô hình POM bằng Help Plugin ở ngữ cảnh thích hợp:
+You can also inspect active profiles in the appropriate project context:
 
 ```bash
 mvn -B -ntp -s training-settings.xml help:active-profiles
 ```
 
-`help:active-profiles` giúp xác nhận những profile đang hoạt động. Goal này không đồng nghĩa hiệu lực của mọi property đều đã được áp dụng vào một POM bất kỳ; phải dùng lệnh cùng dự án và cùng profile nếu muốn kiểm tra build thực.
+`help:active-profiles` confirms which profiles are active. This goal does not prove every property took effect in an arbitrary POM; run with the actual project and profiles when verifying a real build.
 
-## 6. Tình huống thực tế: global settings và user settings ghi đè
+## 6. Real-World Scenario: Global Settings vs. User Settings Overrides
 
-Giả sử một tổ chức cài Maven với global settings khai báo mirror:
+Suppose an organization installs Maven with global settings declaring a mirror:
 
 ```xml
 <mirrors>
@@ -209,7 +209,7 @@ Giả sử một tổ chức cài Maven với global settings khai báo mirror:
 </mirrors>
 ```
 
-Một người dùng có user settings khai báo một mirror cùng ID nhưng URL khác:
+A user's settings declares a mirror with the same ID but a different URL:
 
 ```xml
 <mirrors>
@@ -221,52 +221,52 @@ Một người dùng có user settings khai báo một mirror cùng ID nhưng UR
 </mirrors>
 ```
 
-Đây là hai **đoạn cấu hình minh họa đặt bên trong `<settings>`**. Với ID trùng, Maven phải hợp nhất theo quy tắc settings; user settings được ưu tiên trong những trường hợp xung đột phù hợp. Tuy nhiên đừng chỉ suy đoán từ hai đoạn trích, nhất là khi có nhiều mirror, alias hoặc mirrorOf pattern.
+These are two **illustrative configuration fragments placed inside `<settings>`**. With matching IDs, Maven merges them per settings rules; user settings takes precedence in applicable conflict cases. Still, do not guess from two snippets alone, especially when multiple mirrors, aliases, or `mirrorOf` patterns exist.
 
-Lúc này, `help:effective-settings` hữu ích để trả lời:
-- Mirror ID nào thực sự có trong settings?
-- URL nào nằm trong cấu hình sau hợp nhất?
-- `mirrorOf` có bao phủ repository dự kiến không?
-- Có user settings hoặc CLI `-s` trỏ sang một tệp khác không?
+Here `help:effective-settings` helps answer:
+- Which mirror IDs are actually present in settings?
+- Which URL appears in the merged configuration?
+- Does `mirrorOf` cover the intended repository?
+- Is user settings or CLI `-s` pointing to another file?
 
-Sau đó mới dùng log của **lệnh tải dependency thật** để xác nhận Maven có chọn mirror đúng hay không. Một mirror xuất hiện trong effective settings không có nghĩa mọi repository đều dùng mirror đó: lựa chọn còn phụ thuộc `mirrorOf`, ID repository và quy tắc Maven Resolver.
+Next, use the log of an **actual dependency download command** to confirm whether Maven selected the right mirror. A mirror appearing in effective settings does not mean every repository uses that mirror: selection also depends on `mirrorOf`, repository ID, and Maven Resolver rules.
 
-**Phân biệt cấu hình và kết nối:** nếu output ghi URL nội bộ đúng nhưng build bị `401 Unauthorized`, vấn đề có thể nằm ở credentials hoặc policy server; nếu `407 Proxy Authentication Required`, có thể nằm ở proxy. Không gửi nguyên tệp settings để nhờ chẩn đoán lỗi.
+**Distinguish configuration from connectivity:** if output shows the right internal URL yet the build fails with `401 Unauthorized`, the issue likely lies in credentials or server policies; if `407 Proxy Authentication Required`, it likely lies in the proxy. Never send raw settings files when asking for troubleshooting help.
 
-## 7. `showPasswords=false` mặc định: bảo vệ có giới hạn
+## 7. Default `showPasswords=false`: Limited Protection
 
-Đây là phần quan trọng nhất về bảo mật.
+This is the most important security section.
 
-Theo tài liệu chính thức của Maven Help Plugin, `help:effective-settings` có tham số **`showPasswords`**, mặc định là **`false`**. Plugin được thiết kế để **ẩn các mật khẩu mà nó biết cách nhận diện** khi in settings.
+Per the official Maven Help Plugin documentation, `help:effective-settings` has a **`showPasswords`** parameter defaulting to **`false`**. The plugin is designed to **mask passwords it recognizes** when printing settings.
 
-Nhưng việc che password **không có nghĩa toàn bộ output an toàn**:
+However, masking passwords **does not mean the rest of the output is safe**:
 
-- `<username>` có thể chứa tên đăng nhập thật.
-- `<id>`, `<url>`, `<host>`, `<port>` và `<nonProxyHosts>` có thể tiết lộ cấu trúc mạng doanh nghiệp.
-- `<localRepository>` và `<privateKey>` có thể chứa đường dẫn và danh tính máy/tài khoản.
-- `<profiles><profile><properties>` hoặc trường cấu hình tùy chỉnh có thể vô tình chứa API token, webhook URL, credential trong URL hoặc chuỗi bí mật mà plugin **không nhận diện là password**.
-- Biến môi trường được nội suy vào settings cũng có thể trở thành văn bản nhạy cảm ở một vị trí không được che.
-- Log của plugin khác, chế độ debug hoặc lỗi kết nối có thể in thông tin bổ sung không nằm trong lớp che password của Help Plugin.
+- `<username>` may expose real login names.
+- `<id>`, `<url>`, `<host>`, `<port>`, and `<nonProxyHosts>` can expose corporate network topology.
+- `<localRepository>` and `<privateKey>` can expose machine paths and account identities.
+- `<profiles><profile><properties>` or custom configuration fields can accidentally hold API tokens, webhook URLs, credentials embedded in URLs, or secret strings the plugin **does not recognize as passwords**.
+- Environment variables interpolated into settings can also appear as sensitive plaintext in unmasked fields.
+- Other plugin logs, debug mode, or connection error messages may print extra details outside Help Plugin's password masking.
 
-**Kết luận:** “Mặc định che mật khẩu” là cơ chế giảm rủi ro, **không phải bảo đảm output đã được ẩn danh hoặc kiểm toán bảo mật**.
+**Conclusion:** "Passwords masked by default" is a risk-reduction measure, **not a guarantee that the output is anonymized or security-audited**.
 
-### 7.1. Không bật `showPasswords` khi có dữ liệu thật
+### 7.1. Never Enable `showPasswords` with Real Data
 
-Một lựa chọn không nên dùng trong troubleshooting thông thường là:
+An option you should avoid in normal troubleshooting is:
 
 ```text
 -DshowPasswords=true
 ```
 
-Đây là **tên tham số nguy hiểm cần nhận diện**, không phải lời khuyên thực thi. Khi bật, plugin được yêu cầu hiển thị cả giá trị mật khẩu. Điều đó có thể làm lộ thông tin qua terminal, CI logs, file output hoặc bản ghi lệnh.
+This is a **dangerous parameter name to recognize**, not a recommended command to run. When enabled, the plugin is instructed to print password values as well, risking exposure in terminal history, CI logs, output files, or command transcripts.
 
-Ngay cả với tệp chứa password đã mã hóa theo cơ chế Maven, giá trị hiển thị vẫn là dữ liệu nhạy cảm: có thể bị tái sử dụng hoặc giải mã trong môi trường có đủ thành phần. Không chép hay chia sẻ các chuỗi trông giống ciphertext.
+Even for files containing Maven-encrypted passwords, the displayed string remains sensitive data: it can be reused or decrypted in any environment holding the remaining pieces. Never copy or share strings that look like ciphertext.
 
-Thực hành thông thường là **giữ mặc định `showPasswords=false`** và tập trung vào ID, mirrorOf, activeProfiles, sự tồn tại của cấu hình thay vì hiển thị secret.
+Standard practice is to **keep the default `showPasswords=false`** and focus on IDs, `mirrorOf`, `activeProfiles`, and whether entries exist rather than printing secrets.
 
-### 7.2. “Masked” không có nghĩa “không có bí mật”
+### 7.2. "Masked" Does Not Mean "Secret-Free"
 
-Giả sử ai đó đặt token vào một property tên `team.apiToken`:
+Suppose someone places a token in a property named `team.apiToken`:
 
 ```xml
 <profiles>
@@ -279,124 +279,124 @@ Giả sử ai đó đặt token vào một property tên `team.apiToken`:
 </profiles>
 ```
 
-Đoạn XML này dùng một **chuỗi giả**, không phải secret thật. Nhưng nó minh họa anti-pattern: dù `<server><password>` được che, một giá trị tùy ý trong `<properties>` có thể vẫn được in khi xem effective settings. Điều tương tự xảy ra khi token bị nhúng vào URL, username hoặc tham số plugin khác.
+This XML snippet uses a **dummy string**, not a real secret. Yet it demonstrates the anti-pattern: even when `<server><password>` is masked, an arbitrary value inside `<properties>` can still be printed in effective settings. The same happens when tokens are embedded in URLs, usernames, or other plugin parameters.
 
-Vì vậy **không đưa secret vào settings properties hoặc URL một cách tùy tiện**, và không tin rằng mọi khóa có tên như `token` hay `secret` đều sẽ được công cụ tự động ẩn.
+Therefore **never put secrets in settings properties or URLs arbitrarily**, and never assume every key named `token` or `secret` will be masked automatically by tools.
 
-## 8. Xuất effective settings ra file: thuận tiện nhưng dễ rò rỉ
+## 8. Writing Effective Settings to a File: Convenient but Easy to Leak
 
-Help Plugin có tham số `output` để ghi effective settings ra tệp UTF-8 thay vì chỉ in trên console. Ví dụ cú pháp:
+Help Plugin has an `output` parameter to write effective settings to a UTF-8 file instead of only printing to the console. Example syntax:
 
 ```bash
 mvn help:effective-settings -Doutput=effective-settings.xml
 ```
 
-Mẫu trên chỉ nên dùng trong **môi trường thử nghiệm không chứa secret** hoặc khi bạn có biện pháp xử lý tài liệu nhạy cảm. Tệp tạo ra có thể tồn tại lâu hơn phiên terminal và dễ bị commit, đính kèm hoặc upload nhầm.
+This pattern should only be used in **test environments without real secrets**, or when you have strict handling controls for sensitive files. Generated files can outlive the terminal session and get committed, attached, or synced accidentally.
 
-**Không đặt `effective-settings.xml` có dữ liệu thật vào thư mục Git chung, thư mục artifact CI hoặc nơi đồng bộ cloud mặc định**. Ngay cả khi plugin che password, output có thể vẫn chứa các thông tin nhạy cảm khác.
+**Never place an `effective-settings.xml` containing real data inside a shared Git directory, CI artifact folder, or default cloud-synced folder.** Even with passwords masked, the file can still contain sensitive metadata.
 
-Nếu buộc phải lưu bản nội bộ phục vụ chẩn đoán:
-1. Dùng thư mục hạn chế truy cập, nằm ngoài repository được chia sẻ.
-2. Đặt quyền file phù hợp: trên Unix có thể dùng `umask 077` trước khi tạo file; trên Windows dùng quyền ACL phù hợp với tài khoản chạy.
-3. Giữ mặc định không hiển thị mật khẩu, không bật debug logging nếu không cần.
-4. Đánh dấu file là dữ liệu nhạy cảm; không đưa vào CI artifact hoặc hệ thống issue.
-5. Sau khi dùng, xóa theo quy trình bảo mật của môi trường. **Xóa một file không bảo đảm đã xóa bản sao khỏi backup, shell transcript hoặc hệ thống thu thập log**.
-6. Khi cần chia sẻ bằng chứng, tạo **bản tóm tắt thủ công** với các trường an toàn và xem lại trước khi gửi.
+If saving an internal copy for diagnosis is unavoidable:
+1. Use a restricted directory outside any shared repository.
+2. Set tight file permissions: on Unix, consider `umask 077` before creating the file; on Windows, apply restrictive ACLs for the running account.
+3. Keep password masking enabled and avoid debug logging unless necessary.
+4. Treat the file as sensitive data; never upload it as a CI artifact or attach it to issue trackers.
+5. After use, delete it following your environment's security procedure. **Deleting a file does not guarantee copies are gone from backups, shell transcripts, or log collectors.**
+6. When sharing evidence, write a **manual summary** with safe fields and review it before sending.
 
-Lệnh kiểm tra settings trong môi trường có dữ liệu thật tốt nhất thường được chạy **cục bộ và tương tác**, không tự động lưu toàn bộ XML. Nếu đang trong CI, ưu tiên kiểm tra lệnh cấu hình và trạng thái bước thay vì chủ động in settings.
+In environments with real data, settings checks are usually best run **locally and interactively**, without saving full XML dumps. In CI, prefer validating command flags and step status rather than printing settings proactively.
 
-## 9. Không làm lộ bí mật qua CI, log và ảnh chụp
+## 9. Avoiding Secret Leaks via CI, Logs, and Screenshots
 
-Trong CI/CD, output của một bước `run` có thể được lưu, tìm kiếm, xuất và xem bởi người có quyền truy cập job. Việc in effective settings vào console có thể làm lộ:
+In CI/CD, output from a `run` step can be stored, indexed, exported, and viewed by anyone with job access. Printing effective settings to the console can expose:
 
-- Host, đường dẫn mirror, tên môi trường hoặc cấu trúc repository nội bộ.
-- Tên tài khoản dùng cho deploy.
-- Token được đưa nhầm vào URL hoặc property tùy chỉnh.
-- Đường dẫn tới tệp private key hay thư mục cấu hình của runner.
-- Các tham số dòng lệnh vô tình chứa secret.
+- Hosts, mirror paths, environment names, or internal repository layout.
+- Deployment account usernames.
+- Tokens mistakenly placed in URLs or custom properties.
+- Paths to private keys or runner configuration directories.
+- Command-line arguments accidentally containing secrets.
 
-### 9.1. Tránh đưa secret trực tiếp vào command line
+### 9.1. Avoid Passing Secrets Directly on the Command Line
 
-Ví dụ **không nên áp dụng cho dữ liệu thật**:
+Example **you must not use with real data**:
 
 ```text
 mvn -DrepoPassword=MY_SECRET deploy
 ```
 
-Giá trị có thể bị lưu trong lịch sử shell, process command line, log runner hoặc báo cáo chẩn đoán tùy môi trường. Thay vì dán mật khẩu vào lệnh, sử dụng CI secret store hoặc cơ chế cấp thông tin xác thực được nền tảng/hệ thống quản lý.
+Values can be captured in shell history, process argument lists, runner logs, or diagnostic reports depending on the environment. Instead of pasting passwords into commands, use a CI secret store or platform-managed credential injection.
 
-Trong môi trường dùng settings có tham chiếu biến môi trường, Maven hỗ trợ nội suy một số biến bằng cú pháp `${env.VAR_NAME}`. Tuy nhiên biến môi trường **không tự động vô hình**: nếu plugin hoặc script in biến/giá trị đã nội suy, secret vẫn có thể lộ. Cần cấu hình phạm vi secret, masking và log phù hợp với hệ thống CI cụ thể.
+When settings references environment variables, Maven supports interpolating variables via `${env.VAR_NAME}`. However, environment variables **are not automatically invisible**: if a plugin or script prints variables or interpolated values, secrets can still leak. Configure secret scoping, masking, and logging properly for your CI platform.
 
-### 9.2. Đừng tự log toàn bộ settings khi job thất bại
+### 9.2. Do Not Dump Full Settings Automatically on Job Failure
 
-Một đoạn CI như sau là **anti-pattern**:
+A CI step like this is an **anti-pattern**:
 
 ```yaml
 - name: Dump Maven settings for debugging
   run: mvn help:effective-settings
 ```
 
-Vì CI lưu log của bước, đoạn này có nguy cơ công bố thông tin nội bộ. Thay vào đó, hãy kiểm tra ít thông tin nhất để giải quyết lỗi: đúng tệp `-s` hay chưa, mirror ID mong đợi có được khai báo không, profile có được chọn không, bước download trả mã lỗi nào.
+Because CI stores step logs, this risks publishing internal infrastructure data. Instead, inspect only the minimum facts needed to fix the failure: whether the right `-s` file was passed, whether the expected mirror ID is defined, whether the profile was selected, and which HTTP status code the download returned.
 
-**Không nên dùng `grep`, `sed` hoặc regex đơn giản để tự khẳng định bản output đã hoàn toàn sạch secret.** Dữ liệu nhạy cảm có thể nằm trong nhiều vị trí XML, được encode hoặc có định dạng bất ngờ. Chỉ chia sẻ sau khi xem, lược bỏ hoặc thay thế thủ công tất cả trường có khả năng nhạy cảm theo chính sách tổ chức.
+**Do not rely on `grep`, `sed`, or simple regexes to declare an output completely secret-free.** Sensitive data can appear in unexpected XML locations, encoded forms, or unfamiliar formats. Only share after manually inspecting, stripping, or redacting every potentially sensitive field per organizational policy.
 
-### 9.3. Không bật verbose/debug khi chưa kiểm soát nơi ghi log
+### 9.3. Do Not Enable Verbose/Debug Without Controlling Log Storage
 
-Tùy chọn `-X` có thể giúp Maven đưa ra thông tin debug trong một số tình huống, nhưng nó có thể mở rộng đáng kể dữ liệu được ghi. Trước khi bật trên CI, cần biết ai đọc được log, dữ liệu nào được mask và log được lưu bao lâu.
+`-X` helps Maven emit debug details in some scenarios, yet it drastically expands logged data. Before enabling it in CI, know who can read logs, what gets masked, and how long logs are retained.
 
-Ngay cả khi không chạy `help:effective-settings`, script tự in các biến môi trường hoặc nội dung `settings.xml` cũng có thể làm lộ secret. Việc bảo vệ cần xét **toàn bộ pipeline**, không chỉ riêng goal Help Plugin.
+Even without `help:effective-settings`, scripts that dump environment variables or `settings.xml` contents can leak secrets. Protection must cover the **entire pipeline**, not just the Help Plugin goal.
 
-## 10. Ví dụ về thông tin được phép chia sẻ khi báo lỗi
+## 10. Example of Safe Information to Share in Bug Reports
 
-Thay vì đính kèm toàn bộ output effective settings, một báo cáo chẩn đoán an toàn hơn có thể viết:
+Instead of attaching raw effective settings output, a safer diagnostic summary looks like:
 
 ```text
-Maven: 3.x (phiên bản cụ thể đã xác minh bằng mvn -version)
-Settings được chọn: user settings từ đường dẫn do CI cấu hình
-Mirror: có một mirror áp dụng cho repository central
-Server ID: khớp với ID mục tiêu (không hiển thị username/password)
+Maven: 3.x (exact version verified via mvn -version)
+Selected settings: user settings from CI-configured path
+Mirror: one mirror configured for repository central
+Server ID: matches target ID (username/password omitted)
 Active profile: repo-internal
-Lỗi: HTTP 401 khi truy cập repository nội bộ
-Đã ẩn: hostname nội bộ, URL đầy đủ, username, token,
-        private key path và toàn bộ phần servers/proxies
+Error: HTTP 401 when accessing internal repository
+Redacted: internal hostnames, full URLs, usernames, tokens,
+          private key paths, and entire servers/proxies blocks
 ```
 
-Đây là **mẫu báo cáo giả định**, không phải dữ liệu lấy từ máy thật. Cách báo cáo này cho phép người hỗ trợ hiểu loại vấn đề và phạm vi mà không cần nhận bản raw XML.
+This is a **hypothetical report template**, not data from a real machine. Reporting this way lets support understand the failure class and scope without receiving raw XML.
 
-**Nguyên tắc “least disclosure”:** chỉ tiết lộ phần cần thiết để người nhận đưa ra quyết định. Nếu cần hỗ trợ sâu hơn, dùng kênh nội bộ được phép, chia sẻ cho người có quyền và tránh sao chép credential vào lịch sử trao đổi.
+**"Least disclosure" principle:** reveal only what the recipient needs to make a decision. When deeper troubleshooting is required, use authorized internal channels for authorized recipients and avoid pasting credentials into chat history.
 
-## 11. Những hiểu lầm về mã hóa password Maven
+## 11. Misconceptions About Maven Password Encryption
 
-Maven có cơ chế hỗ trợ lưu các mật khẩu server dưới dạng mã hóa, nhưng **mức bảo vệ phụ thuộc phiên bản**.
+Maven supports storing encrypted server passwords, though **protection strength varies by version**.
 
 ### Maven 3
 
-Maven 3 hỗ trợ `settings-security.xml` và lệnh mã hóa master password/server password. Dù vậy, tài liệu Apache Maven cảnh báo cơ chế mã hóa của Maven 3 mang tính **che giấu/obfuscation**, không phải sự thay thế cho quản lý secret an toàn. Người có đủ dữ liệu có thể giải mã; do đó:
+Maven 3 supports `settings-security.xml` and commands for encrypting master/server passwords. Even so, Apache Maven documentation warns that Maven 3's encryption acts primarily as **obfuscation**, not a substitute for secure secret management. Anyone with access to the required files can decrypt them; therefore:
 
-- Bảo vệ quyền truy cập `settings.xml` và `settings-security.xml`.
-- Tránh dùng chung tệp secret trên máy nhiều người không có phân quyền phù hợp.
-- Không commit tệp security hoặc tệp chứa credential đã mã hóa vào Git công khai.
-- Với CI, ưu tiên secret manager/vault và cơ chế cấp quyền được kiểm soát.
-- Không đưa password vào đối số dòng lệnh chỉ để mã hóa; các phiên Maven 3 hiện đại hỗ trợ hỏi qua prompt, tránh lưu password trong shell history.
+- Restrict file access permissions on `settings.xml` and `settings-security.xml`.
+- Avoid sharing secret files on multi-user machines without proper isolation.
+- Never commit security files or encrypted credentials to public Git repositories.
+- In CI, prefer a secret manager/vault with scoped access controls.
+- Avoid passing passwords as CLI arguments just to encrypt them; modern Maven 3 versions support interactive prompts so passwords stay out of shell history.
 
 ### Maven 4
 
-Maven 4 có cơ chế mã hóa bảo mật được thiết kế lại và công cụ `mvnenc`, với các nguồn master key/secret khác nhau tùy cấu hình. **Không giả định file và lệnh quản lý secret của Maven 3 hoạt động giống hệt Maven 4**; cần xem hướng dẫn phiên bản Maven đang sử dụng.
+Maven 4 introduces a redesigned security encryption mechanism and the `mvnenc` tool, supporting various master key/secret sources depending on configuration. **Do not assume Maven 3 secret files and commands work identically in Maven 4**; consult the documentation for the Maven version you run.
 
-Trong cả hai trường hợp, **một chuỗi mã hóa vẫn là dữ liệu nhạy cảm**. Không bật `showPasswords=true` chỉ để “kiểm tra có mã hóa hay chưa”, và không đăng công khai nội dung `settings-security.xml`.
+In both cases, **an encrypted string is still sensitive data**. Never enable `showPasswords=true` just to "check whether it is encrypted," and never publish `settings-security.xml`.
 
-## 12. Phân biệt `effective-settings`, `effective-pom` và các lệnh liên quan
+## 12. Distinguishing `effective-settings`, `effective-pom`, and Related Commands
 
-Những goal Maven Help Plugin thường bị nhầm:
+Frequently confused Maven Help Plugin goals:
 
-| Goal | Câu hỏi trả lời | Khi nên dùng |
+| Goal | Question answered | When to use |
 | --- | --- | --- |
-| `help:effective-settings` | Maven đang dùng settings đã tổng hợp nào? | Kiểm tra mirror, proxy, servers, localRepository và settings profiles. |
-| `help:effective-pom` | Maven hiểu mô hình dự án cuối cùng thế nào? | Kiểm tra inheritance, dependencies, plugin config, build directories. |
-| `help:active-profiles` | Profile nào đang hoạt động với phiên build? | Tìm khác biệt giữa local và CI. |
-| `help:evaluate` | Một expression cụ thể đang có giá trị gì? | Xem project.groupId, project.version, properties… khi phù hợp. |
+| `help:effective-settings` | Which merged settings is Maven using? | Inspecting mirrors, proxies, servers, `localRepository`, and settings profiles. |
+| `help:effective-pom` | How does Maven interpret the final project model? | Inspecting inheritance, dependencies, plugin configs, and build directories. |
+| `help:active-profiles` | Which profiles are active for this build? | Finding differences between local and CI builds. |
+| `help:evaluate` | What is the value of a specific expression? | Checking `project.groupId`, `project.version`, properties, etc., when appropriate. |
 
-Ví dụ:
+Examples:
 
 ```bash
 mvn help:effective-settings
@@ -405,178 +405,178 @@ mvn help:active-profiles
 mvn help:evaluate -Dexpression=project.version -q -DforceStdout
 ```
 
-Những lệnh này có mục đích khác nhau. `effective-settings` **không giải thích toàn bộ dependency graph**; `effective-pom` **không tự tiết lộ tất cả settings hiệu lực**; `active-profiles` **không chứng minh thông tin đăng nhập repository đúng**.
+These commands serve distinct purposes. `effective-settings` **does not explain the dependency graph**; `effective-pom` **does not reveal all effective settings**; `active-profiles` **does not prove repository credentials are valid**.
 
-Khi chỉ cần kiểm tra một tọa độ POM cụ thể, `help:evaluate` thường ít thông tin hơn in toàn bộ effective POM. Nhưng tránh dùng biểu thức có thể trả về secret; nguyên tắc **không ghi log dữ liệu nhạy cảm** vẫn áp dụng.
+When you only need a single POM coordinate, `help:evaluate` produces far less output than dumping the full effective POM. Still avoid evaluating expressions that could return secrets; the rule **never log sensitive data** still applies.
 
-## 13. Quy trình chẩn đoán an toàn cho các lỗi thường gặp
+## 13. Safe Diagnostic Workflow for Common Issues
 
-### Tình huống A: Maven dùng sai local repository
+### Scenario A: Maven Uses the Wrong Local Repository
 
-Triệu chứng: dependency dường như bị tải lại, cache không giống giữa các máy hoặc dung lượng lưu trữ tăng bất ngờ.
+Symptoms: dependencies appear to re-download, caches differ across machines, or disk usage grows unexpectedly.
 
-Cách xử lý:
+Resolution:
 
-1. Kiểm tra dòng lệnh có `-Dmaven.repo.local=...` không.
-2. Xác định user/global settings đã được chọn, bao gồm `-s` và `-gs`.
-3. Xem `localRepository` trong effective settings **cục bộ**, không chia sẻ nguyên path nếu chứa thông tin nhạy cảm.
-4. Kiểm tra quyền truy cập và dung lượng thư mục cache thực tế.
+1. Check whether the command passes `-Dmaven.repo.local=...`.
+2. Identify which user/global settings files were selected, including `-s` and `-gs`.
+3. Inspect `localRepository` in effective settings **locally**, without sharing full paths if they reveal sensitive info.
+4. Check directory permissions and free disk space at the actual cache path.
 
-Đừng nhầm `${user.home}/.m2/repository` với thư mục `target` của dự án; hai vị trí có nhiệm vụ khác nhau.
+Do not confuse `${user.home}/.m2/repository` with the project's `target` directory; they serve different roles.
 
-### Tình huống B: Mirror không được sử dụng
+### Scenario B: Mirror Is Not Used
 
-Triệu chứng: Maven vẫn cố tải từ repository gốc dù cấu hình mirror trong user settings.
+Symptoms: Maven still tries downloading from the original repository despite configuring a mirror in user settings.
 
-Cách xử lý:
+Resolution:
 
-1. Kiểm tra mirror có xuất hiện trong effective settings không.
-2. So `<mirrorOf>` với ID repository Maven đang truy cập.
-3. Xác định có global/user settings nào định nghĩa mirror cùng ID khác không.
-4. Kiểm tra log resolution có xác nhận mirror được chọn hay không.
-5. Nếu mirror yêu cầu authentication, kiểm tra ID server tương ứng, nhưng **không in password**.
+1. Verify the mirror appears in effective settings.
+2. Compare `<mirrorOf>` against the repository ID Maven is accessing.
+3. Check whether global/user settings defines another mirror with the same ID.
+4. Inspect resolution logs to verify which mirror was selected.
+5. If the mirror requires authentication, check the matching server ID without **printing passwords**.
 
-**Cảnh báo:** mirror selection phụ thuộc `mirrorOf`, không phải cứ tồn tại `<mirror>` thì mọi repository đều tự chuyển hướng qua nó.
+**Warning:** mirror selection depends on `mirrorOf`; having a `<mirror>` entry does not automatically redirect every repository.
 
-### Tình huống C: `401 Unauthorized` khi tải hoặc deploy
+### Scenario C: `401 Unauthorized` on Download or Deploy
 
-Triệu chứng: URL repository có vẻ đúng nhưng server trả HTTP 401.
+Symptoms: the repository URL looks right, yet the server returns HTTP 401.
 
-Cách xử lý:
+Resolution:
 
-1. Xác định ID repository/mirror/deployment target mà Maven thực sự dùng.
-2. Kiểm tra `server.id` có trùng ID cần xác thực không.
-3. Kiểm tra credential có được cung cấp qua settings/CI đúng phạm vi không, nhưng không hiển thị giá trị.
-4. Xác nhận tài khoản còn quyền, token chưa hết hạn bằng quy trình quản trị được phép.
-5. Kiểm tra proxy hoặc repository manager có đang đổi endpoint/ID không.
+1. Identify the exact repository/mirror/deployment target ID Maven uses.
+2. Verify `server.id` matches the ID requiring authentication.
+3. Verify credentials are provisioned in settings/CI with the right scope without printing values.
+4. Confirm through authorized admin channels that the account retains permissions and the token has not expired.
+5. Check whether a proxy or repository manager alters the endpoint or ID.
 
-**Không gửi `settings.xml` nguyên bản** lên diễn đàn, issue tracker hay chat; bản đó có thể chứa credential hoặc URL không được công bố.
+**Never post raw `settings.xml`** to forums, issue trackers, or chat; it may contain credentials or private URLs.
 
-### Tình huống D: `407 Proxy Authentication Required`
+### Scenario D: `407 Proxy Authentication Required`
 
-Triệu chứng: yêu cầu qua proxy bị từ chối.
+Symptoms: requests through the proxy are rejected.
 
-Cách xử lý:
+Resolution:
 
-1. Xem proxy nào đang có `active=true`.
-2. Đối chiếu `protocol`, `host`, `port`, `nonProxyHosts` với quy tắc mạng.
-3. Xác minh proxy credentials qua kênh được phép.
-4. Không đăng log hoặc ảnh có hostname nội bộ hay mật khẩu proxy.
+1. Check which proxy entry has `active=true`.
+2. Compare `protocol`, `host`, `port`, and `nonProxyHosts` against network policy.
+3. Verify proxy credentials through authorized channels.
+4. Never post logs or screenshots exposing internal hostnames or proxy passwords.
 
-Đặc biệt, proxy authentication không giống repository authentication; sửa `<server>` chưa chắc chữa được lỗi `407`.
+Specifically, proxy authentication differs from repository authentication; editing `<server>` will not fix HTTP `407`.
 
-### Tình huống E: Profile khác giữa máy cá nhân và CI
+### Scenario E: Profiles Differ Between Personal Machine and CI
 
-Triệu chứng: local build dùng repository A, CI dùng repository B, hoặc property được chọn khác.
+Symptoms: local builds use repository A while CI uses repository B, or selected properties differ.
 
-Cách xử lý:
+Resolution:
 
-1. Kiểm tra `activeProfiles` và profile definitions trong effective settings.
-2. Chạy `help:active-profiles` với cùng POM và tham số `-P`/`-s` như build.
-3. Xem user/global settings của mỗi môi trường có cùng ID profile và giá trị phù hợp không.
-4. Kiểm tra JDK, OS, biến hệ thống/môi trường nếu profile có điều kiện kích hoạt.
-5. Không đưa credentials vào output để chứng minh profile nào đang bật; chỉ cần ID đã được kiểm duyệt.
+1. Check `activeProfiles` and profile definitions in effective settings.
+2. Run `help:active-profiles` with the same POM and `-P`/`-s` flags as the build.
+3. Verify user/global settings in each environment share expected profile IDs and values.
+4. Check JDK, OS, and system/env variables if profiles use activation conditions.
+5. Never expose credentials to prove which profile is active; redacted IDs suffice.
 
-### Tình huống F: Help Plugin không chạy được
+### Scenario F: Help Plugin Itself Fails to Run
 
-Triệu chứng: chính `help:effective-settings` không chạy do lỗi plugin resolution hoặc Maven startup.
+Symptoms: `help:effective-settings` fails to execute due to plugin resolution or Maven startup errors.
 
-Cách xử lý:
+Resolution:
 
-1. Kiểm tra `mvn -version` để xác nhận Maven/JDK.
-2. Kiểm tra Maven có kết nối tới repository mà Help Plugin cần không.
-3. Nếu Maven chạy offline hoặc mirror lỗi, goal có thể không tải được plugin lần đầu.
-4. Kiểm tra cú pháp `-s`/`-gs` và tệp settings có là XML hợp lệ không.
-5. Không cố “chữa” bằng cách gửi nguyên settings chứa secret cho người khác.
+1. Run `mvn -version` to confirm Maven/JDK.
+2. Check whether Maven can reach the repository needed for Help Plugin.
+3. If Maven runs offline or a mirror is broken, the goal may fail to download the plugin on the first run.
+4. Check `-s`/`-gs` syntax and ensure settings files are valid XML.
+5. Do not "solve" this by sending your raw settings containing secrets to someone else.
 
-Trong một số sự cố khởi động Maven, Help Plugin không thể chạy vì chính vấn đề settings ngăn Maven giải quyết plugin. Khi đó cần đối chiếu **cấu hình tại nguồn trên máy được phép**, không coi thiếu output effective-settings là bằng chứng rằng Maven không có settings.
+In some Maven startup failures, Help Plugin cannot run precisely because a settings error prevents Maven from resolving plugins. In that case inspect the **source configuration on an authorized machine** rather than treating missing effective-settings output as proof Maven ignored settings.
 
-## 14. Những lỗi phổ biến và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-**Lỗi 1 — Xem `help:effective-settings` như bản XML đã được ẩn danh hoàn toàn.** Plugin che password theo mặc định, nhưng không chắc che URL nội bộ, username hoặc token ở property tùy chỉnh. **Cách tránh:** kiểm duyệt toàn bộ output trước khi chia sẻ.
+**Mistake 1 — Treating `help:effective-settings` as fully anonymized XML.** The plugin masks passwords by default, yet does not guarantee masking internal URLs, usernames, or tokens in custom properties. **Avoidance:** manually audit all output before sharing.
 
-**Lỗi 2 — Bật `-DshowPasswords=true` để kiểm tra đăng nhập.** Điều này có thể phơi lộ password. **Cách tránh:** kiểm tra sự tồn tại, ID và quyền truy cập thông qua quy trình bảo mật, không in secret.
+**Mistake 2 — Enabling `-DshowPasswords=true` to debug login.** This can expose passwords. **Avoidance:** check existence, IDs, and permissions via secure procedures instead of printing secrets.
 
-**Lỗi 3 — Đính kèm `effective-settings.xml` vào Git issue hoặc pull request.** Tệp có thể chứa nhiều thông tin nội bộ. **Cách tránh:** chỉ gửi bản tóm tắt đã lược bỏ bí mật, sử dụng kênh được phép nếu phải gửi sâu hơn.
+**Mistake 3 — Attaching `effective-settings.xml` to Git issues or pull requests.** The file can leak internal infrastructure data. **Avoidance:** share only a redacted summary, and use authorized channels if deeper inspection is needed.
 
-**Lỗi 4 — Cho rằng `-s` thêm settings vào tệp user mặc định.** `-s` thực chất chọn một tệp user settings thay thế. **Cách tránh:** xác định chính xác nguồn settings đang được Maven dùng.
+**Mistake 4 — Assuming `-s` appends settings to the default user file.** `-s` actually replaces the user settings file. **Avoidance:** identify the exact settings sources Maven loads.
 
-**Lỗi 5 — Nhầm `settings.xml` với `pom.xml`.** Cấu hình username/password không nên đặt trong POM phát hành. **Cách tránh:** tách dự án và môi trường.
+**Mistake 5 — Confusing `settings.xml` with `pom.xml`.** Username/password configurations must not go into published POMs. **Avoidance:** separate project config from environment config.
 
-**Lỗi 6 — Coi mirror ID và repository ID luôn giống nhau.** Khi Maven chọn mirror, ID server dùng để lấy credentials có thể liên quan đến mirror được chọn. **Cách tránh:** kiểm tra cả mirror selection và cấu hình server theo ID thực sự.
+**Mistake 6 — Assuming mirror ID and repository ID are always identical.** When Maven selects a mirror, the server ID for credentials may correspond to the selected mirror. **Avoidance:** check both mirror selection and server ID configuration for the actual endpoint.
 
-**Lỗi 7 — Ghi API token trong `<properties>` của settings rồi tin rằng plugin sẽ che.** Thuộc tính tùy ý không nhất thiết được mask. **Cách tránh:** dùng cơ chế secret đúng loại và tránh in tất cả properties.
+**Mistake 7 — Putting API tokens in `<properties>` of settings assuming the plugin masks them.** Arbitrary properties are not necessarily masked. **Avoidance:** use proper credential mechanisms and avoid printing all properties.
 
-**Lỗi 8 — Cho rằng password Maven 3 đã mã hóa là an toàn để commit.** Cơ chế Maven 3 không thay thế secret vault. **Cách tránh:** giữ file bảo mật ngoài nguồn và dùng quyền truy cập phù hợp.
+**Mistake 8 — Thinking Maven 3 encrypted passwords are safe to commit to Git.** Maven 3's mechanism does not replace a secret vault. **Avoidance:** keep security files out of source control and enforce tight access permissions.
 
-**Lỗi 9 — Bật `-X` trên CI công khai mà không kiểm soát log.** Debug có thể làm lộ nhiều thông tin hơn cần thiết. **Cách tránh:** thu thập tối thiểu, trong kênh kín và có retention phù hợp.
+**Mistake 9 — Enabling `-X` in public CI without controlling log access.** Debug output can expose more information than intended. **Avoidance:** capture minimal diagnostics in private channels with controlled retention.
 
-**Lỗi 10 — Chia sẻ ảnh chụp console có nội dung đã che một phần.** Những trường không được che có thể vẫn tiết lộ cấu trúc mạng. **Cách tránh:** tạo một bản tóm tắt an toàn thay cho screenshot.
+**Mistake 10 — Sharing console screenshots with partially blurred text.** Unblurred fields can still reveal network structure. **Avoidance:** write a safe text summary instead of taking screenshots.
 
-**Lỗi 11 — Giữ tệp output trong thư mục tự động upload artifact.** Tệp được xuất có thể tồn tại lâu và được tải bởi nhiều người. **Cách tránh:** không xuất effective settings trong CI nếu không bắt buộc; dùng thư mục hạn chế và xóa theo quy trình.
+**Mistake 11 — Leaving output files in directories automatically uploaded as CI artifacts.** Exported files may persist and be downloadable by many users. **Avoidance:** avoid exporting effective settings in CI unless strictly required; use restricted folders and clean up promptly.
 
-**Lỗi 12 — Tin rằng `help:effective-settings` xác nhận đã đăng nhập thành công.** Nó cho thấy cấu hình, không kiểm tra quyền server hoặc khả năng kết nối. **Cách tránh:** kiểm tra mã thoát và log kết nối của lệnh Maven thực tế, nhưng không in credential.
+**Mistake 12 — Believing `help:effective-settings` proves login succeeded.** It inspects configuration, not server permissions or live connectivity. **Avoidance:** inspect exit codes and connection logs from real Maven runs without printing credentials.
 
-## 15. Checklist kiểm tra trước khi chia sẻ kết quả
+## 15. Pre-Sharing Checklist
 
-Trước khi gửi thông tin debug Maven cho người khác, tự hỏi:
+Before sending Maven debug details to anyone else, ask yourself:
 
-- [ ] Mình có đang chia sẻ **output hoàn chỉnh** của `help:effective-settings` không? Nếu có, có thể thay bằng bản tóm tắt không?
-- [ ] Có bật `showPasswords`, ghi log toàn bộ env hoặc bật debug không?
-- [ ] Có token trong URL, property hoặc các trường không được plugin mask không?
-- [ ] Có tên tài khoản, hostname, proxy, private key path hoặc đường dẫn nội bộ cần lược bỏ không?
-- [ ] Bản ghi có bị lưu vào CI artifact, cloud sync hoặc issue công khai không?
-- [ ] Mình đã đối chiếu ID mirror/server/profile mà **không cần lộ secret** chưa?
-- [ ] Người nhận có quyền xem thông tin nội bộ này và kênh chia sẻ có phù hợp không?
-- [ ] Nếu tệp đã được lưu tạm, mình đã xử lý quyền truy cập và vòng đời lưu giữ chưa?
+- [ ] Am I sharing the **complete output** of `help:effective-settings`? Can I replace it with a short summary?
+- [ ] Did I turn on `showPasswords`, dump all env vars, or enable debug logging?
+- [ ] Are there tokens in URLs, properties, or fields not masked by the plugin?
+- [ ] Are there usernames, hostnames, proxies, private key paths, or internal paths that must be redacted?
+- [ ] Could the transcript be saved into CI artifacts, cloud sync, or public issues?
+- [ ] Did I compare mirror/server/profile IDs **without exposing secrets**?
+- [ ] Is the recipient authorized to view these internal details, and is the channel secure?
+- [ ] If a temporary file was saved, did I enforce permissions and clean it up properly?
 
-Nếu chưa chắc, **đừng gửi raw settings**. Chỉ đưa ra những kết luận có thể xác minh: “profile X đang hoạt động”, “mirrorOf áp dụng cho central”, “server ID chưa khớp”, “Maven trả HTTP 401”, sau khi kiểm duyệt tên/URL nội bộ cần thiết.
+When unsure, **do not send raw settings**. Share only verifiable conclusions—"profile X is active," "mirrorOf applies to central," "server ID mismatch," "Maven returned HTTP 401"—after redacting internal names/URLs as needed.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Global settings khai báo mirror A, user settings khai báo mirror khác cùng ID. Tại sao chỉ xem global settings có thể dẫn tới kết luận sai?
+**Question 1.** Global settings declares mirror A; user settings declares another mirror with the same ID. Why can reading only global settings lead to the wrong conclusion?
 
-**Đáp án:** Maven kết hợp global và user settings, user settings thường ưu tiên ở cấu hình xung đột phù hợp. `help:effective-settings` giúp xem kết quả có hiệu lực thay vì suy đoán từ một nguồn.
+**Answer:** Maven merges global and user settings, and user settings usually takes precedence on applicable conflicts. `help:effective-settings` shows the effective result rather than guessing from one source.
 
-**Câu 2.** `help:effective-settings` mặc định có hiển thị toàn bộ password không? Có thể đăng output công khai không?
+**Question 2.** Does `help:effective-settings` display all passwords by default? Can its output be posted publicly?
 
-**Đáp án:** Theo tài liệu Help Plugin, `showPasswords=false` mặc định, nên các password mà plugin nhận diện được che. **Vẫn không thể mặc nhiên công khai** vì username, URL nội bộ, private key path hoặc token ở trường tùy chỉnh có thể xuất hiện.
+**Answer:** Per Help Plugin docs, `showPasswords=false` is the default, so passwords recognized by the plugin are masked. **It is still not automatically safe to publish** because usernames, internal URLs, private key paths, or tokens in custom fields can still appear.
 
-**Câu 3.** Muốn Maven chạy với tệp user settings `ci-settings.xml` thay thế, dùng tùy chọn nào?
+**Question 3.** To run Maven with an alternative user settings file `ci-settings.xml`, which flag do you use?
 
-**Đáp án:** `-s ci-settings.xml` hoặc `--settings ci-settings.xml`. Nó chọn tệp user settings đó cho phiên chạy, không tự cộng thêm file vào user settings mặc định.
+**Answer:** `-s ci-settings.xml` or `--settings ci-settings.xml`. It selects that user settings file for the invocation rather than merging it onto default user settings.
 
-**Câu 4.** Mirror được khai báo nhưng Maven vẫn tải từ repository gốc. Có phải mật khẩu chắc chắn sai?
+**Question 4.** A mirror is configured, yet Maven still downloads from the original repository. Must the password be wrong?
 
-**Đáp án:** Chưa thể kết luận. Cần kiểm tra mirror có hiệu lực không, `mirrorOf` có khớp repository không, và Maven thực sự đã chọn mirror nào. Authentication là bước khác.
+**Answer:** Not necessarily. First check whether the mirror is in effective settings, whether `mirrorOf` matches the repository, and which mirror Maven actually selected. Authentication is a separate step.
 
-**Câu 5.** Một người đặt token trong `<profiles><profile><properties>`. Việc mặc định che password có đủ bảo vệ token đó không?
+**Question 5.** Someone places a token inside `<profiles><profile><properties>`. Does default password masking protect that token?
 
-**Đáp án:** Không. Token ở property tùy ý có thể không nằm trong các trường password mà Help Plugin che. Không dùng vị trí này để lưu token rồi công khai output.
+**Answer:** No. Tokens in arbitrary properties may not be among the password fields Help Plugin masks. Never store tokens there or publish the output.
 
-**Câu 6.** Khi gặp HTTP 401 từ repository, vì sao có thể cần so `server.id` với ID mục tiêu?
+**Question 6.** When encountering HTTP 401 from a repository, why might you compare `server.id` with the target ID?
 
-**Đáp án:** Maven liên kết thông tin xác thực với một server ID được sử dụng cho kết nối; nếu ID không khớp, credentials phù hợp có thể không được dùng, dù URL đúng. Không cần in password để kiểm tra ID.
+**Answer:** Maven associates credentials with the server ID used for the connection; if IDs do not match, credentials may not be sent even when the URL is valid. You do not need to print passwords to verify IDs.
 
-**Câu 7.** `help:effective-settings` khác `help:effective-pom` thế nào?
+**Question 7.** How do `help:effective-settings` and `help:effective-pom` differ?
 
-**Đáp án:** Goal đầu xem cấu hình môi trường đã kết hợp từ settings; goal sau xem mô hình POM dự án sau inheritance, profiles và nội suy liên quan.
+**Answer:** The first inspects merged environment settings; the second inspects the project POM model after inheritance, profiles, and relevant interpolation.
 
-**Câu 8.** Có nên tin rằng password đã mã hóa trong `settings.xml` của Maven 3 an toàn để đăng Git không?
+**Question 8.** Should you trust encrypted passwords in Maven 3 `settings.xml` enough to push them to Git?
 
-**Đáp án:** Không. Maven 3 có cơ chế bảo vệ tương đối yếu so với secret manager; cần giữ quyền truy cập chặt, không commit file chứa secret và không chia sẻ giá trị mã hóa.
+**Answer:** No. Maven 3's protection is relatively weak compared to a secret manager; maintain strict permissions, never commit files with secrets, and never share encrypted strings.
 
-**Câu 9.** Sau khi chạy `help:effective-settings` ra file nội bộ, người dùng muốn đăng file đó vào issue. Cách xử lý đúng?
+**Question 9.** After writing `help:effective-settings` to an internal file, a user wants to attach that file to an issue. What is the right handling?
 
-**Đáp án:** Không đăng nguyên file. Tạo bản tóm tắt hoặc trích phần đã được kiểm duyệt thủ công, loại password, token, hostname/path và metadata nội bộ không cần thiết; dùng kênh được phép.
+**Answer:** Do not attach the raw file. Produce a manually redacted summary or excerpt removing passwords, tokens, internal hostnames/paths, and unnecessary metadata; use authorized channels.
 
-## Tài liệu Apache Maven tham khảo
+## Official Apache Maven References
 
-- [Apache Maven Help Plugin – effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): mô tả goal, `output` và `showPasswords` (mặc định `false`).
-- [Apache Maven Help Plugin – Usage](https://maven.apache.org/plugins/maven-help-plugin/usage.html): cách dùng `help:effective-settings`, `help:effective-pom`.
-- [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): định nghĩa `settings.xml`, global/user settings, servers, mirrors, proxies, profiles và localRepository.
-- [Apache Maven – Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html): mô hình phân chia cấu hình dự án và cấu hình môi trường.
-- [Apache Maven – Password Encryption (Maven 3)](https://maven.apache.org/guides/mini/guide-encryption.html): cơ chế mã hóa và giới hạn bảo mật.
-- [Apache Maven – Password Encryption (Maven 4)](https://maven.apache.org/guides/mini/guide-encryption-4.html): công cụ `mvnenc` và mô hình bảo vệ mới.
-- [Apache Maven Help Plugin – active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): xác định profile đang được kích hoạt.
-- [Apache Maven Help Plugin – effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): phân biệt mô hình dự án với settings.
+- [Apache Maven Help Plugin – effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): goal description, `output`, and `showPasswords` (default `false`).
+- [Apache Maven Help Plugin – Usage](https://maven.apache.org/plugins/maven-help-plugin/usage.html): using `help:effective-settings` and `help:effective-pom`.
+- [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): defines `settings.xml`, global/user settings, servers, mirrors, proxies, profiles, and `localRepository`.
+- [Apache Maven – Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html): model separating project configuration from environment configuration.
+- [Apache Maven – Password Encryption (Maven 3)](https://maven.apache.org/guides/mini/guide-encryption.html): encryption mechanism and security limits.
+- [Apache Maven – Password Encryption (Maven 4)](https://maven.apache.org/guides/mini/guide-encryption-4.html): `mvnenc` tool and the new protection model.
+- [Apache Maven Help Plugin – active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): identifying currently active profiles.
+- [Apache Maven Help Plugin – effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): distinguishing the project model from settings.

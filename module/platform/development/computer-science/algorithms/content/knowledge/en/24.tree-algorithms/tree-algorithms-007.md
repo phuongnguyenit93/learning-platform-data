@@ -1,17 +1,17 @@
-# Khoảng cách và tổng trọng số trên đường đi trong cây
+# Path Distances and Weight Sums in Trees
 
-## 1. Bài toán và điều cần phân biệt ngay từ đầu
+## 1. The Problem and What to Distinguish First
 
-Cho một **cây vô hướng có trọng số** gồm `n` đỉnh, mỗi cạnh `e` có trọng số `w(e)`. Có nhiều truy vấn, mỗi truy vấn cho hai đỉnh `u,v` và yêu cầu:
+Given a **weighted undirected tree** with `n` vertices where each edge `e` has weight `w(e)`, we receive many queries, each giving two vertices `u,v` and asking for:
 
-1. **Khoảng cách theo số cạnh** trên đường đi từ `u` tới `v`.
-2. **Tổng trọng số các cạnh** trên đường đi đó.
-3. Khi cần, **liệt kê các đỉnh** theo đúng thứ tự trên đường.
-4. Nếu bài toán có gốc, có thể cần biết **tổ tiên chung gần nhất** (Lowest Common Ancestor, **LCA**) của `u` và `v`.
+1. **Edge-count distance** along the path from `u` to `v`.
+2. **Sum of edge weights** along that path.
+3. When needed, **listing the vertices** in exact order along the path.
+4. If the problem is rooted, possibly the **Lowest Common Ancestor (LCA)** of `u` and `v`.
 
-Trong một **cây**, giữa hai đỉnh bất kỳ có **đúng một đường đi đơn**. Nhờ tính duy nhất ấy, ta không phải “chọn đường tốt nhất” trong nhiều đường như khi giải Dijkstra/Floyd–Warshall trên đồ thị tổng quát. Bài toán chủ yếu là tìm đường duy nhất và tính các đại lượng trên nó thật nhanh.
+In a **tree**, there is **exactly one simple path** between any two vertices. Thanks to that uniqueness, we never have to “choose the best path” among many as in Dijkstra or Floyd–Warshall on general graphs. The task is simply to locate the unique path and compute quantities on it quickly.
 
-Ví dụ cây sau:
+Example tree:
 
 ```text
             0
@@ -23,132 +23,132 @@ Ví dụ cây sau:
            0/   \9
            7     8
 
-Danh sách cạnh chính xác:
+Exact edge list:
 0--1 (4)      0--2 (2)
 1--3 (7)      1--4 (-3)
 2--5 (5)      2--6 (1)
 5--7 (0)      5--8 (9)
 
-Số đỉnh: 9; số cạnh: 8.
+Vertices: 9; edges: 8.
 ```
 
-Đường đơn từ `3` tới `8`:
+Simple path from `3` to `8`:
 
 ```text
 3 -> 1 -> 0 -> 2 -> 5 -> 8
 
-Số cạnh = 5
-Tổng trọng số = 7 + 4 + 2 + 5 + 9 = 27
+Edge count = 5
+Weight sum = 7 + 4 + 2 + 5 + 9 = 27
 ```
 
-Đường từ `3` tới `4`:
+Path from `3` to `4`:
 
 ```text
 3 -> 1 -> 4
 
-Số cạnh = 2
-Tổng trọng số = 7 + (-3) = 4
+Edge count = 2
+Weight sum = 7 + (-3) = 4
 ```
 
-**Khoảng cách theo số cạnh không giống tổng trọng số.** Trọng số âm hoặc bằng `0` càng làm rõ sự khác biệt: đường có nhiều cạnh hơn có thể có tổng trọng số nhỏ hơn.
+**Edge-count distance is not the same as weight sum.** Negative or zero weights make the difference even clearer: a path with more edges can have a smaller weight sum.
 
-Bài học sẽ đi từ cách giải một truy vấn bằng DFS/BFS tới tiền xử lý **độ sâu + tổng trọng số từ gốc + LCA bằng binary lifting**, cho truy vấn `O(\log n)` thay vì phải đi dọc từng đường mỗi lần. Nội dung gồm chứng minh công thức, xử lý trọng số rất lớn, mã **Java 17** chạy độc lập, kết quả chuẩn, kiểm thử đối chứng và các biến thể quan trọng.
+This lesson progresses from answering one query with DFS/BFS to preprocessing **depth + prefix weight sum from root + LCA via binary lifting**, enabling `O(\log n)` queries instead of walking each path every time. It includes proofs of formulas, handling huge weights, standalone **Java 17** code, reference outputs, cross-check tests, and key variants.
 
-## 2. Hợp đồng dữ liệu và định nghĩa cây
+## 2. Data Contract and Tree Definition
 
-### 2.1. Cây vô hướng là gì?
+### 2.1. What Is an Undirected Tree?
 
-Một cây vô hướng `T=(V,E)` là đồ thị **liên thông** và **không có chu trình**. Với `n\ge1`:
+An undirected tree `T=(V,E)` is a **connected** and **acyclic** graph. For `n\ge1`:
 
 \[
 |E|=n-1.
 \]
 
-Các điều kiện sau tương đương với việc đồ thị là cây:
+The following conditions are equivalent characterizations of a tree:
 
-- Liên thông và không chu trình.
-- Liên thông và có `n-1` cạnh.
-- Không chu trình và có `n-1` cạnh.
+- Connected and acyclic.
+- Connected with `n-1` edges.
+- Acyclic with `n-1` edges.
 
-Mỗi cặp đỉnh có đúng một đường đi đơn. Nếu có hai đường đơn khác nhau nối `u,v`, hợp của chúng chứa một chu trình, trái với định nghĩa cây. Nếu thiếu đường đi thì đồ thị không liên thông. Đây là cơ sở của mọi công thức khoảng cách trong bài.
+Every pair of vertices has a unique simple path. If two distinct simple paths connected `u,v`, their union would contain a cycle, contradicting acyclicity. If no path existed, the graph would be disconnected. This uniqueness underlies every distance formula in this lesson.
 
-Cây với `n=1` không có cạnh; đường từ đỉnh `0` tới chính nó chỉ gồm `[0]`, số cạnh và tổng trọng số đều bằng `0`.
+A tree with `n=1` has no edges; the path from vertex `0` to itself is simply `[0]`, with both edge count and weight sum equal to `0`.
 
-### 2.2. Cạnh có trọng số
+### 2.2. Weighted Edges
 
-Một cạnh vô hướng `\{u,v\}` trọng số `w` được đi qua theo cả hai chiều. Mỗi cạnh xuất hiện một lần trong danh sách cạnh vật lý, còn trong **danh sách kề** thường thêm hai mục:
+An undirected edge `\{u,v\}` of weight `w` can be traversed in either direction. Each edge appears once in the physical edge list, while in an **adjacency list** we normally insert two entries:
 
 ```text
 adj[u].add((v, w))
 adj[v].add((u, w))
 ```
 
-Nếu mỗi cạnh có trọng số `long`, tổng nhiều cạnh có thể vượt phạm vi `long`. Chương trình Java trong bài dùng **`BigInteger`** để lưu **prefix sum** và kết quả tổng đường, còn trọng số riêng từng cạnh là `long`.
+If individual edge weights are `long`, summing many edges can exceed `long` bounds. The Java program in this lesson uses **`BigInteger`** for **prefix sums** and path-sum results while keeping each individual edge weight as `long`.
 
-Trọng số có thể:
+Weights can be:
 
-- Dương: độ dài, thời gian hoặc chi phí không âm theo nhiều ngữ cảnh.
-- Bằng `0`.
-- Âm: lợi ích/chi phí có dấu trong mô hình **tổng trên đường đơn duy nhất**.
+- Positive: lengths, travel times, or nonnegative costs in many contexts.
+- Zero: `0`.
+- Negative: signed gains/costs in the **sum along the unique simple path** model.
 
-**Lưu ý toán học:** với trọng số âm, “tổng trọng số trên đường đơn duy nhất” vẫn được định nghĩa rõ ràng. Nhưng nếu đề hỏi “walk có tổng nhỏ nhất” và cho phép đi qua cùng cạnh vô hướng nhiều lần, một cạnh âm có thể bị đi qua rồi quay lại mãi, làm tổng giảm không giới hạn. Khi ấy không được tự đồng nhất bài toán ấy với tổng đường đơn trên cây.
+**Mathematical note:** with negative weights, “sum of weights on the unique simple path” remains well-defined. However, if a problem asks for a “minimum-cost walk” allowing the same undirected edge to be traversed repeatedly, a negative edge can be traversed back and forth endlessly, driving the sum down without bound. Do not conflate that problem with simple-path sums on a tree.
 
-### 2.3. Phải kiểm tra thật sự là cây
+### 2.3. Always Verify the Input Is Truly a Tree
 
-Chỉ thấy `m=n-1` chưa đủ nếu đồ thị có thể không liên thông hoặc có chu trình. Ví dụ `n=4,m=3` với ba cạnh tạo thành tam giác ở `\{0,1,2\}` và đỉnh `3` cô lập: đủ `n-1` cạnh nhưng **không phải cây**.
+Checking `m=n-1` alone is insufficient if the graph may be disconnected or contain cycles. For instance, `n=4,m=3` with three edges forming a triangle on `\{0,1,2\}` and vertex `3` isolated has `n-1` edges yet **is not a tree**.
 
-Vì vậy, cài đặt mẫu kiểm tra:
+Therefore, the sample implementation checks:
 
-1. `n\ge1` và gốc `root` hợp lệ.
-2. Có đúng `n-1` cạnh.
-3. Mọi đầu mút cạnh nằm trong `0..n-1`.
-4. Dùng **DSU (Disjoint Set Union)**, chỉ nối hai thành phần khác nhau. Nếu `union(u,v)` trả false, cạnh vừa xét tạo chu trình ⇒ đầu vào sai.
-5. Sau khi xử lý, DSU phải có đúng **một thành phần**.
+1. `n\ge1` and `root` is valid.
+2. Exactly `n-1` edges.
+3. All edge endpoints lie in `0..n-1`.
+4. Using **DSU (Disjoint Set Union)**, union only distinct components. If `union(u,v)` returns `false`, the edge creates a cycle ⇒ invalid input.
+5. After processing all edges, DSU must have **one component**.
 
-Điều này cũng tự loại **khuyên** `u--u` và **cạnh song song** tạo chu trình hai cạnh. Nếu đầu vào là một **rừng** thay vì một cây, cần thiết kế truy vấn theo thành phần; không thể hỏi LCA giữa hai đỉnh khác thành phần.
+This also automatically rejects **self-loops** `u--u` and **parallel edges** forming 2-edge cycles. If the input is a **forest** instead of a single tree, queries must be scoped per component; you cannot ask for the LCA of vertices in different components.
 
-## 3. Cách đơn giản nhất: DFS hoặc BFS cho từng truy vấn
+## 3. Simplest Approach: DFS or BFS per Query
 
-Nếu số truy vấn ít, ta có thể tìm đường từ `u` tới `v` bằng DFS/BFS ngay tại lúc truy vấn.
+If there are few queries, you can find the path from `u` to `v` via DFS/BFS at query time.
 
-Ý tưởng:
+Idea:
 
 ```text
 query(u, v):
-    chạy DFS/BFS từ u
-    lưu parent[x] và trọng số cạnh đưa ta tới x
-    tìm tới v
-    đi ngược parent từ v về u để lấy đường
-    đếm số cạnh và cộng các trọng số
+    run DFS/BFS from u
+    record parent[x] and edge weight leading to x
+    reach v
+    walk parent links backward from v to u to reconstruct the path
+    count edges and sum weights
 ```
 
-Trong cây liên thông, vì đường đơn là duy nhất nên DFS và BFS đều tìm đúng **cùng một chuỗi đỉnh**, chỉ có thứ tự khám phá các nhánh không liên quan có thể khác.
+In a connected tree, because the simple path is unique, both DFS and BFS find the **exact same sequence of vertices**, differing only in the order they explore irrelevant branches.
 
-**Độ phức tạp:** mỗi truy vấn tốn `O(n)` thời gian trong trường hợp xấu, vì cây có `n-1` cạnh. Bộ nhớ cho `visited/parent/queue` là `O(n)`. Với `q` truy vấn, tổng có thể là `O(qn)`.
+**Complexity:** each query takes `O(n)` worst-case time because the tree has `n-1` edges. Memory for `visited/parent/queue` is `O(n)`. With `q` queries, total time can reach `O(qn)`.
 
-Ví dụ `n=200\,000` và `q=200\,000`, không nên duyệt toàn cây cho từng truy vấn. Ta cần tiền xử lý để trả lời nhanh hơn.
+For `n=200\,000` and `q=200\,000`, traversing the entire tree per query is too slow. We need preprocessing to answer queries quickly.
 
-### 3.1. Khi chỉ cần in đường
+### 3.1. When Printing the Path Is Required
 
-Đường có thể dài tới `n-1` cạnh. Dù dùng LCA, nếu đề yêu cầu **in toàn bộ các đỉnh của đường**, việc tạo/in kết quả vẫn tốn ít nhất:
+A path can be up to `n-1` edges long. Even using LCA, if a problem asks to **output all vertices on the path**, constructing/printing the output still takes at least:
 
 \[
-\Omega(\text{số đỉnh trên đường}).
+\Omega(\text{number of vertices on the path}).
 \]
 
-Không thể tuyên bố in một đường dài `n` đỉnh trong `O(\log n)` chỉ vì LCA được tính trong `O(\log n)`. Phải phân biệt **truy vấn một giá trị tổng** với **xuất toàn bộ đường**.
+You cannot claim printing an `n`-vertex path runs in `O(\log n)` just because LCA is found in `O(\log n)`. Always distinguish **querying a summary value** from **outputting the entire path**.
 
-## 4. Gốc hóa cây và ba mảng nền tảng
+## 4. Rooting the Tree and Three Core Arrays
 
-Chọn một đỉnh bất kỳ làm **gốc** (ví dụ `root=0`), biến cây vô hướng thành cây có cha–con chỉ để phục vụ thuật toán. Thay gốc làm thay các quan hệ cha và LCA, nhưng **không thay** đường đơn thật, số cạnh hay tổng trọng số giữa hai đỉnh.
+Pick any vertex as the **root** (e.g., `root=0`), turning the undirected tree into a parent–child tree solely for computation. Changing the root alters parent links and LCAs, but **does not alter** the true simple path, edge count, or weight sum between any two vertices.
 
-Ta tính:
+We compute:
 
-- `parent[u]`: cha trực tiếp của `u`; quy ước `parent[root]=root`.
-- `depth[u]`: **số cạnh** từ gốc tới `u`; `depth[root]=0`.
-- `prefix[u]`: **tổng trọng số cạnh** trên đường đơn từ gốc tới `u`; `prefix[root]=0`.
+- `parent[u]`: direct parent of `u`; by convention here, `parent[root]=root`.
+- `depth[u]`: **number of edges** from root to `u`; `depth[root]=0`.
+- `prefix[u]`: **sum of edge weights** along the simple path from root to `u`; `prefix[root]=0`.
 
-Nếu `v` là con của `u` qua cạnh có trọng số `w`:
+If `v` is a child of `u` across an edge of weight `w`:
 
 \[
 parent[v]=u,
@@ -162,13 +162,13 @@ depth[v]=depth[u]+1,
 prefix[v]=prefix[u]+w.
 \]
 
-Các phép tính này có thể hoàn thành bằng một lượt DFS/BFS `O(n)`, vì mỗi cạnh của cây được dùng đúng một lần để phát hiện đỉnh con.
+These computations complete in a single `O(n)` DFS/BFS pass because each tree edge is used once to discover a child vertex.
 
-### 4.1. Bảng ví dụ với gốc 0
+### 4.1. Example Table with Root 0
 
-Với cây ở phần 1:
+For the tree in Section 1:
 
-| Đỉnh | Cha | `depth` | `prefix` |
+| Vertex | Parent | `depth` | `prefix` |
 |---:|---:|---:|---:|
 | 0 | 0 | 0 | 0 |
 | 1 | 0 | 1 | 4 |
@@ -180,31 +180,31 @@ Với cây ở phần 1:
 | 7 | 5 | 3 | 7 |
 | 8 | 5 | 3 | 16 |
 
-Kiểm tra:
+Checks:
 
 - `prefix[3]=4+7=11`.
 - `prefix[4]=4+(-3)=1`.
 - `prefix[7]=2+5+0=7`.
 - `prefix[8]=2+5+9=16`.
 
-Đặc biệt `prefix[4]=1` **nhỏ hơn** `prefix[1]=4` vì cạnh `1--4` có trọng số `-3`. Điều này hoàn toàn hợp lệ; không được giả định prefix luôn tăng khi đi xuống.
+Notice `prefix[4]=1` is **smaller than** `prefix[1]=4` because edge `1--4` has weight `-3`. That is completely valid; never assume `prefix` increases monotonically downward.
 
-### 4.2. Bất biến khi duyệt
+### 4.2. Traversal Invariant
 
-Khi một đỉnh `u` được lấy khỏi BFS queue:
+When a vertex `u` is dequeued from the BFS queue:
 
-1. `parent[u]` đã chỉ đúng đỉnh đứng trước `u` trên đường từ gốc (gốc trỏ tới chính nó).
-2. `depth[u]` đúng bằng số cạnh của đường gốc–`u`.
-3. `prefix[u]` đúng bằng tổng trọng số cạnh của đường gốc–`u`.
-4. Đỉnh `u` đã được phát hiện đúng một lần.
+1. `parent[u]` already points to the vertex immediately preceding `u` on the path from the root (with the root pointing to itself).
+2. `depth[u]` equals the edge count of the root–`u` path.
+3. `prefix[u]` equals the sum of edge weights along the root–`u` path.
+4. Vertex `u` has been discovered exactly once.
 
-Vì cây không chu trình, khi đi từ `u` sang hàng xóm `v` chưa phát hiện, cạnh `u--v` nhất thiết là cạnh trên đường duy nhất từ gốc tới `v`. Các công thức ở trên giữ nguyên bất biến.
+Because the tree is acyclic, stepping from `u` to an undiscovered neighbor `v` guarantees edge `u--v` lies on the unique path from the root to `v`. Thus the formulas preserve the invariant.
 
-## 5. LCA: tổ tiên chung gần nhất
+## 5. LCA: Lowest Common Ancestor
 
-**LCA(u,v)** là đỉnh **sâu nhất** đồng thời là tổ tiên của `u` và `v` trong cây đã gốc hóa.
+**LCA(u,v)** is the **deepest** vertex that is an ancestor of both `u` and `v` in the rooted tree.
 
-Ví dụ trong cây mẫu gốc `0`:
+Examples in the sample tree rooted at `0`:
 
 ```text
 LCA(3, 4) = 1
@@ -214,39 +214,39 @@ LCA(4, 6) = 0
 LCA(2, 2) = 2
 ```
 
-Nếu `u` là tổ tiên của `v` thì `LCA(u,v)=u`. Nếu `u=v` thì `LCA(u,u)=u`.
+If `u` is an ancestor of `v`, then `LCA(u,v)=u`. If `u=v`, then `LCA(u,u)=u`.
 
-### 5.1. Tại sao LCA là điểm chia đường?
+### 5.1. Why Is LCA the Path-Splitting Point?
 
-Đặt:
+Let:
 
 \[
 a=LCA(u,v).
 \]
 
-Đường đơn từ `u` tới `v` đi:
+The simple path from `u` to `v` travels:
 
-1. Từ `u` **đi ngược lên** các cha cho tới `a`.
-2. Từ `a` **đi xuống** các con cho tới `v`.
+1. Upward from `u` along parent links to `a`.
+2. Downward from `a` along child links to `v`.
 
-Hai nhánh này không có cạnh chung và chỉ gặp nhau tại `a`. Nếu đường từ `u` lên `v` không đi qua `a`, nó sẽ đi qua một tổ tiên chung khác sâu hơn `a`, trái với định nghĩa LCA.
+These two segments share no edges and meet only at `a`. If a path from `u` to `v` avoided `a`, it would pass through another common ancestor deeper than `a`, contradicting the definition of LCA.
 
-Vì vậy:
+Hence:
 
 \[
 path(u,v)=path(u,a)\ \cup\ path(a,v),
 \]
 
-với điểm `a` chỉ được ghi **một lần** khi xuất dãy đỉnh.
+with vertex `a` included **only once** when listing the vertex sequence.
 
-## 6. Công thức khoảng cách theo số cạnh
+## 6. Edge-Count Distance Formula
 
-Với `a=LCA(u,v)`:
+With `a=LCA(u,v)`:
 
-- Đường từ `u` lên `a` có `depth[u]-depth[a]` cạnh.
-- Đường từ `a` xuống `v` có `depth[v]-depth[a]` cạnh.
+- Path from `u` up to `a` has `depth[u]-depth[a]` edges.
+- Path from `a` down to `v` has `depth[v]-depth[a]` edges.
 
-Cộng hai đoạn:
+Summing both segments:
 
 \[
 \boxed{
@@ -255,9 +255,9 @@ edgeDistance(u,v)
 }
 \]
 
-Đây là **số cạnh** trên đường đơn. Nếu mọi cạnh có độ dài `1`, nó cũng chính là tổng độ dài.
+This is the **edge count** on the simple path. If all edges have length `1`, it is also the total length.
 
-Ví dụ:
+Examples:
 
 \[
 edgeDistance(3,8)
@@ -278,43 +278,43 @@ edgeDistance(7,8)
 edgeDistance(u,u)=0.
 \]
 
-**Chú ý:** `depth` luôn đo bằng **số cạnh**, không phải tổng trọng số. Không được tự gán `depth[child]=depth[parent]+weight` rồi áp dụng công thức tìm số cạnh, vì điều đó biến `depth` thành một đại lượng khác.
+**Caution:** `depth` always counts **edges**, not weight sums. Never assign `depth[child]=depth[parent]+weight` and then plug it into the edge-count formula, because that changes the meaning of `depth`.
 
-### 6.1. Tại sao nên trả kiểu long cho số cạnh?
+### 6.1. Why Return `long` for Edge Count?
 
-Mỗi đường đơn trong cây có nhiều nhất `n-1` cạnh, nên với `n` kiểu `int`, kết quả cuối nằm trong phạm vi `int`. Tuy nhiên, biểu thức trung gian `depth[u]+depth[v]` nếu thực hiện bằng `int` có thể tràn trong các giới hạn cực lớn.
+Every simple path in a tree has at most `n-1` edges, so for an `int` size `n`, the final answer fits in `int`. However, the intermediate sum `depth[u]+depth[v]` computed in `int` could overflow at extreme sizes.
 
-Ví dụ Java dùng:
+The Java example uses:
 
 ```java
 long count = (long) depth[u] + depth[v]
     - 2L * depth[lca];
 ```
 
-Việc ép sang `long` trước khi cộng bảo vệ biểu thức trung gian và làm rõ ý nghĩa kiểu dữ liệu.
+Casting to `long` before adding protects intermediate expressions and clarifies the numeric contract.
 
-## 7. Công thức tổng trọng số trên đường
+## 7. Path Weight-Sum Formula
 
-Vẫn đặt `a=LCA(u,v)`. Vì:
+Again let `a=LCA(u,v)`. Because:
 
 \[
 prefix[u]
 =prefix[a]+weight(path(a,u)),
 \]
 
-nên:
+we have:
 
 \[
 weight(path(u,a))=prefix[u]-prefix[a].
 \]
 
-Tương tự:
+Similarly:
 
 \[
 weight(path(a,v))=prefix[v]-prefix[a].
 \]
 
-Cộng hai đoạn:
+Adding the two segments:
 
 \[
 \boxed{
@@ -323,27 +323,27 @@ pathSum(u,v)
 }
 \]
 
-Công thức này hoàn toàn tương tự công thức số cạnh, nhưng dùng **prefix trọng số** thay cho depth.
+This formula mirrors the edge-count formula, substituting **weight prefixes** for depths.
 
-### 7.1. Ví dụ có trọng số âm
+### 7.1. Example with Negative Weights
 
-Tính đường `3\to4`:
+Compute path `3\to4`:
 
 - `prefix[3]=11`.
 - `prefix[4]=1`.
 - `LCA(3,4)=1`, `prefix[1]=4`.
 
-Vậy:
+Thus:
 
 \[
 pathSum(3,4)=11+1-2\cdot4=4.
 \]
 
-Kiểm tra trực tiếp: `3\to1` nặng `7`; `1\to4` nặng `-3`. Tổng `7-3=4`.
+Direct check: `3\to1` weighs `7`; `1\to4` weighs `-3`. Total `7-3=4`.
 
-### 7.2. Ví dụ qua gốc
+### 7.2. Example Passing Through the Root
 
-Tính đường `3\to8`:
+Compute path `3\to8`:
 
 - `prefix[3]=11`.
 - `prefix[8]=16`.
@@ -353,11 +353,11 @@ Tính đường `3\to8`:
 pathSum(3,8)=11+16-2\cdot0=27.
 \]
 
-Đường là `3\to1\to0\to2\to5\to8`, có các trọng số `7,4,2,5,9`, tổng `27`.
+The path is `3\to1\to0\to2\to5\to8` with weights `7,4,2,5,9`, summing to `27`.
 
-### 7.3. Ví dụ không qua gốc
+### 7.3. Example Not Passing Through the Root
 
-Tính `7\to8`:
+Compute `7\to8`:
 
 - `prefix[7]=7`.
 - `prefix[8]=16`.
@@ -367,37 +367,37 @@ Tính `7\to8`:
 pathSum(7,8)=7+16-2\cdot7=9.
 \]
 
-Đường `7\to5\to8` có trọng số `0+9=9`. **Nếu chỉ cộng `prefix[7]+prefix[8]` sẽ đếm phần gốc–`5` hai lần**, cho kết quả sai `23`. Phải trừ hai lần prefix của LCA.
+Path `7\to5\to8` has weights `0+9=9`. **Merely adding `prefix[7]+prefix[8]` counts the root–`5` segment twice**, giving the wrong answer `23`. You must subtract twice the prefix of the LCA.
 
-### 7.4. Trường hợp cùng đỉnh
+### 7.4. Same-Vertex Case
 
 \[
 pathSum(u,u)=prefix[u]+prefix[u]-2prefix[u]=0.
 \]
 
-Đây là **tổng trọng số cạnh trên đường rỗng**. Nếu bài hỏi tổng **giá trị đỉnh** trên đường và tính cả đỉnh `u`, kết quả cho `(u,u)` phải bằng giá trị của chính đỉnh ấy, không phải `0`. Phần 13 sẽ nêu công thức riêng.
+This is the **sum of edge weights on an empty path**. If a problem asks for the sum of **vertex values** along the path including `u`, the answer for `(u,u)` must equal that vertex's value, not `0`. Section 13 gives the separate formula.
 
-## 8. Binary lifting: tìm LCA trong O(log n)
+## 8. Binary Lifting: Finding LCA in O(log n)
 
-Nếu mỗi truy vấn đều đi ngược `parent` tới gốc, một cây dạng dây `0-1-2-\cdots-(n-1)` có thể khiến truy vấn tốn `O(n)`.
+If every query walked `parent` links up to the root, a path tree `0-1-2-\cdots-(n-1)` would make queries take `O(n)`.
 
-**Binary lifting (nhảy tổ tiên theo lũy thừa hai)** lưu:
+**Binary lifting (power-of-two ancestor jumping)** stores:
 
 \[
-up[k][u]=\text{tổ tiên cách }u\text{ đúng }2^k\text{ cạnh}.
+up[k][u]=\text{ancestor }2^k\text{ edges above }u.
 \]
 
-Gốc được quy ước là **cha của chính nó** để việc nâng vượt gốc không truy cập `-1`. Vì vậy `up[k][root]=root`.
+The root is set as **its own parent** so lifting past the root never accesses `-1`. Thus `up[k][root]=root`.
 
-### 8.1. Tiền xử lý bảng up
+### 8.1. Preprocessing the `up` Table
 
-Cơ sở:
+Base case:
 
 \[
 up[0][u]=parent[u].
 \]
 
-Bước quy nạp:
+Inductive step:
 
 \[
 \boxed{
@@ -406,36 +406,36 @@ up[k][u]
 }
 \]
 
-Tức đi lên `2^{k-1}` bước hai lần liên tiếp thì bằng đi lên `2^k` bước.
+Taking two consecutive jumps of `2^{k-1}` steps equals taking `2^k` steps.
 
-Chọn `LOG` sao cho `2^{LOG-1}\le n<2^{LOG}` (với `n=1` vẫn cần ít nhất một mức). Bảng có `LOG` hàng và `n` cột.
+Choose `LOG` such that `2^{LOG-1}\le n<2^{LOG}` (at least one level is still needed when `n=1`). The table has `LOG` rows and `n` columns.
 
-Ví dụ trong cây mẫu:
+Example in the sample tree:
 
 ```text
 parent[8] = 5     => up[0][8] = 5
-parent[5] = 2     => up[1][8] = 2  (đi lên 2 cạnh)
-parent[2] = 0     => đi lên 3 cạnh tới gốc 0
+parent[5] = 2     => up[1][8] = 2  (2 edges up)
+parent[2] = 0     => 3 edges up to root 0
 ```
 
-### 8.2. Nâng đỉnh sâu hơn
+### 8.2. Lifting the Deeper Vertex
 
-Giả sử `depth[u]>depth[v]`. Trước hết nâng `u` lên:
+Assume `depth[u]>depth[v]`. First lift `u` by:
 
 \[
 \Delta=depth[u]-depth[v].
 \]
 
-Phân tích `\Delta` thành tổng các lũy thừa hai, rồi nhảy theo các bit bật. Ví dụ `\Delta=13=8+4+1` chỉ cần ba bước nhảy, không phải mười ba lần đi lên từng cha.
+Decompose `\Delta` into a sum of powers of two and jump along the set bits. For instance, `\Delta=13=8+4+1` needs only three jumps, not thirteen parent steps.
 
-Sau khi nâng, hai đỉnh có cùng độ sâu.
+After lifting, both vertices have the same depth.
 
-### 8.3. Tìm điểm phân nhánh
+### 8.3. Finding the Branching Point
 
-- Nếu hai đỉnh sau nâng **trùng nhau**, đỉnh đó là LCA.
-- Nếu khác nhau, xét `k` từ lớn xuống nhỏ.
-- Nếu `up[k][u]\ne up[k][v]`, cả hai vẫn ở hai nhánh khác nhau khi đi lên `2^k` bước; ta có thể nâng cả hai mà **chưa nhảy vượt LCA**.
-- Kết thúc, `u` và `v` là hai con ở hai nhánh bên dưới LCA; đáp án là `up[0][u]`.
+- If both vertices **coincide** after lifting, that vertex is the LCA.
+- If they differ, iterate `k` from largest down to `0`.
+- If `up[k][u]\ne up[k][v]`, both remain in distinct branches after climbing `2^k` steps; lift both without **overshooting the LCA**.
+- Afterward, `u` and `v` are two children in different branches right below the LCA; the answer is `up[0][u]`.
 
 Pseudocode:
 
@@ -457,54 +457,54 @@ lca(u, v):
     return up[0][u]
 ```
 
-Mỗi truy vấn xét tối đa `O(\log n)` mức. Sau khi có LCA, hai công thức số cạnh và tổng trọng số chỉ còn các phép toán số học hằng số (hoặc chi phí theo độ dài bit nếu dùng `BigInteger`).
+Each query inspects at most `O(\log n)` levels. Once LCA is known, edge count and weight sum require only constant-time arithmetic (or bit-length-dependent arithmetic with `BigInteger`).
 
-## 9. Chứng minh tính đúng của LCA bằng binary lifting
+## 9. Proof of Correctness of Binary Lifting LCA
 
-### 9.1. Bất biến bảng up
+### 9.1. `up` Table Invariant
 
-Ta chứng minh bằng quy nạp theo `k`:
+Proof by induction on `k`:
 
-- `k=0`: `up[0][u]=parent[u]` là tổ tiên đúng một bước.
-- Giả sử `up[k-1][u]` là tổ tiên sau `2^{k-1}` bước (hoặc gốc nếu đã lên hết).
-- Từ `up[k-1][u]` đi thêm `2^{k-1}` bước được tổ tiên sau tổng `2^k` bước, đúng bằng `up[k][u]`.
+- `k=0`: `up[0][u]=parent[u]` is the ancestor 1 step up (or root for root).
+- Assume `up[k-1][u]` is the ancestor after `2^{k-1}` steps (or root if clamped at root).
+- Taking another `2^{k-1}` steps from `up[k-1][u]` reaches the ancestor after `2^k` total steps, matching `up[k][u]`.
 
-Do đó bảng nhảy tổ tiên chính xác.
+Hence the jump table is accurate.
 
-### 9.2. Bất biến nâng cùng độ sâu
+### 9.2. Equalizing Depths Invariant
 
-Giả sử `u` sâu hơn `v`. LCA ban đầu của hai đỉnh nằm ở độ sâu **không lớn hơn** `depth[v]`. Nâng `u` lên đúng hiệu độ sâu không vượt LCA: nếu `v` là tổ tiên thì kết thúc đúng ở `v`, còn nếu không, `u` vẫn ở trong nhánh riêng bên dưới LCA.
+Assume `u` is deeper than `v`. The original LCA of the pair lies at depth **no greater than** `depth[v]`. Lifting `u` by the depth difference cannot overshoot the LCA: if `v` is an ancestor, it stops right at `v`; otherwise `u` stays inside its own branch below the LCA.
 
-Vì thế nâng cùng độ sâu **không thay** LCA cần tìm.
+Thus equalizing depths **does not change** the target LCA.
 
-### 9.3. Bất biến khi nhảy từ k lớn xuống nhỏ
+### 9.3. Simultaneous-Lifting Invariant
 
-Sau khi hai đỉnh có cùng độ sâu và chưa trùng nhau, chúng thuộc hai nhánh khác nhau phía dưới LCA.
+Once both vertices share the same depth and remain distinct, they lie in separate branches below the LCA.
 
-Nếu `up[k][u]\ne up[k][v]`, hai tổ tiên sau `2^k` bước vẫn khác nhau. Vì mọi tổ tiên ở **phía trên LCA** phải chung nhau, hai đỉnh ấy chưa đạt tới LCA. Ta có thể nâng cả hai lên đúng `2^k` bước mà không vượt LCA.
+If `up[k][u]\ne up[k][v]`, their ancestors `2^k` steps up still differ. Because all ancestors **at or above the LCA** are shared, neither vertex has reached the LCA yet. Both can safely lift by `2^k` steps without passing the LCA.
 
-Nếu hai tổ tiên bằng nhau, nhảy mức ấy có thể đưa cả hai tới LCA hoặc vượt lên trên nó; thuật toán **không nhảy**.
+If their ancestors are equal, jumping that level would place both at or above the LCA; the algorithm **does not jump**.
 
-Sau khi duyệt hết mức, hai đỉnh khác nhau nhưng cha trực tiếp của chúng bằng nhau. Cha đó chính là **tổ tiên chung gần nhất**.
+After all levels finish, the two vertices are still distinct yet have the same direct parent. That parent is the **lowest common ancestor**.
 
-### 9.4. Tổng đường đi đúng theo LCA
+### 9.4. Path Sum via LCA
 
-Mọi đường đơn `u\rightsquigarrow v` chia thành hai đoạn không trùng cạnh `u\rightsquigarrow LCA` và `LCA\rightsquigarrow v`. Hiệu prefix của mỗi đoạn tính đúng tổng trọng số, vì prefix đo tổng từ gốc trên cùng cây.
+Every simple path `u\rightsquigarrow v` splits into two edge-disjoint segments `u\rightsquigarrow LCA` and `LCA\rightsquigarrow v`. Prefix differences compute each segment's weight sum because prefixes measure totals from the root on the same tree.
 
-Cộng hai hiệu prefix nhận:
+Adding both prefix differences yields:
 
 \[
 prefix[u]-prefix[a]+prefix[v]-prefix[a]
 =prefix[u]+prefix[v]-2prefix[a].
 \]
 
-Đây là chứng minh hoàn chỉnh công thức tổng đường; không dựa vào việc các trọng số không âm.
+This completes the proof of the path-sum formula, without relying on weights being nonnegative.
 
-## 10. Ví dụ đầy đủ: tính nhiều loại truy vấn trên một cây
+## 10. Full Example: Multiple Query Types on One Tree
 
-Với cây 9 đỉnh ở phần 1, gốc `0`:
+For the 9-vertex tree from Section 1, root `0`:
 
-| Truy vấn `u,v` | LCA | Số cạnh | Tổng trọng số | Đường đỉnh |
+| Query `u,v` | LCA | Edge Count | Weight Sum | Vertex Path |
 |---|---:|---:|---:|---|
 | `(3,4)` | 1 | 2 | 4 | `3→1→4` |
 | `(3,8)` | 0 | 5 | 27 | `3→1→0→2→5→8` |
@@ -513,43 +513,43 @@ Với cây 9 đỉnh ở phần 1, gốc `0`:
 | `(2,2)` | 2 | 0 | 0 | `2` |
 | `(0,8)` | 0 | 3 | 16 | `0→2→5→8` |
 
-Giải thích thêm hàng `(4,6)`:
+Details for row `(4,6)`:
 
 ```text
 4 -> 1 -> 0 -> 2 -> 6
-Trọng số: -3, 4, 2, 1
-Số cạnh: 4
-Tổng: -3+4+2+1=4
+Weights: -3, 4, 2, 1
+Edge count: 4
+Sum: -3+4+2+1=4
 ```
 
-Dù tổng bằng `4`, số cạnh là `4` chỉ tình cờ bằng nhau. Với hàng `(3,8)` thì số cạnh `5` nhưng tổng `27`.
+Although the sum equals `4`, matching the edge count `4` is pure coincidence. For `(3,8)`, edge count is `5` while the sum is `27`.
 
-### Gốc thay đổi thì sao?
+### What If the Root Changes?
 
-Nếu chọn gốc `5` thay vì `0`:
+If you pick root `5` instead of `0`:
 
-- `parent`, `depth`, `prefix`, `LCA` đều có thể khác.
-- Nhưng **đường `3\rightsquigarrow8`**, số cạnh **5** và tổng **27** vẫn y nguyên.
-- Công thức `prefix[u]+prefix[v]-2prefix[LCA]` vẫn đúng vì cả ba prefix được tính **nhất quán từ cùng gốc mới**.
+- `parent`, `depth`, `prefix`, and `LCA` may all change.
+- However, **the path `3\rightsquigarrow8`**, its edge count **5**, and its sum **27** remain identical.
+- `prefix[u]+prefix[v]-2prefix[LCA]` still holds because all three prefixes are computed **consistently from the same new root**.
 
-Không được ghép `prefix` tính từ gốc `0` với LCA được tìm từ gốc `5`: các thành phần không còn cùng hệ quy chiếu.
+Never mix `prefix` computed under root `0` with an LCA computed under root `5`: the components would no longer share a reference frame.
 
-## 11. Java 17+ hoàn chỉnh: LCA, số cạnh, tổng trọng số và đường cụ thể
+## 11. Complete Java 17+: LCA, Edge Count, Weight Sum, and Explicit Path
 
-Chương trình sau dùng **BFS lặp** để gốc hóa cây, tránh đệ quy sâu và `StackOverflowError` trên cây dạng dây. Nó xây **bảng nhảy tổ tiên**, trả kết quả truy vấn trong `O(\log n)`, và có hàm riêng trả chuỗi đỉnh của đường trong `O(\text{độ dài đường})`.
+The program below uses **iterative BFS** to root the tree, avoiding deep recursion and `StackOverflowError` on path trees. It builds an **ancestor jump table**, answers queries in `O(\log n)`, and provides a separate method returning the path's vertex sequence in `O(\text{path length})`.
 
-Hợp đồng:
+Contract:
 
-- `n\ge1`; đỉnh đánh số từ `0` đến `n-1`.
-- Danh sách cạnh có đúng `n-1` phần tử và tạo **một cây vô hướng hợp lệ**.
-- Cạnh có trọng số kiểu `long`, có thể âm, bằng không hoặc rất lớn.
-- `root` là đỉnh hợp lệ.
-- Truy vấn `(u,v)` phải nằm trong `0..n-1`.
-- Tổng trọng số dùng `BigInteger`, không tràn khi cộng nhiều cạnh.
-- `Query` trả `lca`, `edgeCount` (kiểu `long`) và `weightSum`.
-- Hàm `pathVertices` là tùy chọn; giá phải trả để xuất đường tỉ lệ với số đỉnh xuất ra.
+- `n\ge1`; vertices numbered `0` to `n-1`.
+- Edge list has `n-1` items forming **a valid undirected tree**.
+- Edges carry `long` weights, which may be negative, zero, or very large.
+- `root` is a valid vertex.
+- Query `(u,v)` must lie in `0..n-1`.
+- Weight sums use `BigInteger`, avoiding overflow across many edges.
+- `Query` returns `lca`, `edgeCount` (`long`), and `weightSum`.
+- `pathVertices` is optional; outputting the path costs time proportional to the number of emitted vertices.
 
-Lưu toàn bộ chương trình trong tệp **`TreePathQueriesDemo.java`**:
+Save the entire program in **`TreePathQueriesDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -578,7 +578,7 @@ public final class TreePathQueriesDemo {
             BigInteger weightSum) {
     }
 
-    // Kiểm tra dữ liệu là một cây, không phải đồ thị bất kỳ.
+    // Validate that the input is a tree, not an arbitrary graph.
     private static final class DSU {
         final int[] parent;
         final int[] size;
@@ -687,7 +687,7 @@ public final class TreePathQueriesDemo {
             up[0][root] = root;
             prefix[root] = BigInteger.ZERO;
 
-            // Không dùng đệ quy: tránh lỗi stack trên cây sâu.
+            // Avoid recursion: prevents stack overflow on deep trees.
             while (!queue.isEmpty()) {
                 int u = queue.removeFirst();
                 for (Arc arc : adj.get(u)) {
@@ -720,7 +720,7 @@ public final class TreePathQueriesDemo {
             }
         }
 
-        // Nâng u lên 'steps' cạnh qua các bit.
+        // Lift u by 'steps' edges via bits.
         private int raise(int u, int steps) {
             int bit = 0;
             while (steps != 0) {
@@ -771,7 +771,7 @@ public final class TreePathQueriesDemo {
             return new Query(a, edgesOnPath, total);
         }
 
-        // Chi phí O(số đỉnh trên đường): dùng khi cần in đường.
+        // Cost O(vertices on path): use when printing the path.
         public List<Integer> pathVertices(int u, int v) {
             int a = lca(u, v);
             List<Integer> left = new ArrayList<>();
@@ -791,8 +791,8 @@ public final class TreePathQueriesDemo {
         }
     }
 
-    // Oracle độc lập: BFS để dựng đường thật từ s tới t.
-    // Chỉ dùng cho kiểm thử, không tận dụng up[]/prefix[].
+    // Independent oracle: BFS to build the true path from s to t.
+    // Used only for testing; does not rely on up[]/prefix[].
     private static List<Integer> bfsPath(
             int n, List<Edge> edges, int s, int t) {
         List<List<Integer>> adj = new ArrayList<>();
@@ -835,7 +835,7 @@ public final class TreePathQueriesDemo {
         return List.copyOf(path);
     }
 
-    // Tổng theo một đường BFS: tìm cạnh thật giữa từng cặp.
+    // Sum along a BFS path: look up the actual edge between each pair.
     private static BigInteger bfsPathWeight(
             List<Edge> edges, List<Integer> path) {
         BigInteger total = BigInteger.ZERO;
@@ -863,7 +863,7 @@ public final class TreePathQueriesDemo {
         return total;
     }
 
-    // Oracle LCA độc lập: lấy hai đường root->u, root->v.
+    // Independent LCA oracle: intersect root->u and root->v paths.
     private static int naiveLca(
             int n, List<Edge> edges, int root,
             int u, int v) {
@@ -956,7 +956,7 @@ public final class TreePathQueriesDemo {
             + invalidVertexRejected
         );
 
-        // Đối chứng: 400 cây ngẫu nhiên, 12 truy vấn/cây.
+        // Cross-check: 400 random trees, 12 queries per tree.
         Random random = new Random(319L);
         int checked = 0;
 
@@ -965,7 +965,7 @@ public final class TreePathQueriesDemo {
             int root = random.nextInt(n);
             List<Edge> edges = new ArrayList<>();
 
-            // Mỗi đỉnh v>0 nối với đúng một đỉnh trước v.
+            // Connect each vertex v>0 to one earlier vertex.
             for (int v = 1; v < n; v++) {
                 int parent = random.nextInt(v);
                 long weight = random.nextInt(41) - 20L;
@@ -1008,14 +1008,14 @@ public final class TreePathQueriesDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**, lưu tệp UTF-8:
+Compile and run with **JDK 17 or later**, saving the file as UTF-8:
 
 ```bash
 javac -encoding UTF-8 TreePathQueriesDemo.java
 java TreePathQueriesDemo
 ```
 
-**Đầu ra chuẩn:**
+**Exact stdout:**
 
 ```text
 Main 3->4: lca=1 edges=2 weight=4 path=[3, 1, 4]
@@ -1032,93 +1032,93 @@ Invalid vertex rejected: true
 Random BFS comparisons: 400
 ```
 
-### 11.1. Vì sao gốc tự trỏ tới chính nó?
+### 11.1. Why Does the Root Point to Itself?
 
-Cây có một gốc; với gốc đó, không tồn tại “cha thực sự”. Tuy nhiên, `up[k][root]=root` giúp mọi phép nhảy tổ tiên có chỉ số hợp lệ, kể cả khi nâng nhiều bước hơn độ sâu thực.
+A tree has one root; for that root, no “true parent” exists. However, `up[k][root]=root` ensures every ancestor jump uses a valid array index, even when lifting more steps than the actual depth.
 
-Nếu dùng `-1` cho cha của gốc, phải kiểm tra liên tục để không truy cập `up[k][-1]`. Cả hai cách đều có thể đúng khi cài cẩn thận; ví dụ này chọn **gốc tự trỏ** để giản lược.
+If `-1` were used for the root's parent, you would have to guard continuously against indexing `up[k][-1]`. Either approach works when implemented carefully; this example chooses **self-pointing root** for simplicity.
 
-### 11.2. Vì sao dùng BFS lặp?
+### 11.2. Why Use Iterative BFS?
 
-Cây dạng dây có thể sâu gần `n`. Dùng DFS đệ quy trên Java có thể gây `StackOverflowError` nếu `n` rất lớn. BFS dùng `ArrayDeque` với vòng `while`, không phụ thuộc độ sâu ngăn xếp lời gọi Java.
+A path tree can have depth near `n`. Recursive DFS in Java can throw `StackOverflowError` when `n` is very large. BFS uses `ArrayDeque` with a `while` loop, independent of Java call-stack depth.
 
-Dù dùng BFS, các giá trị `parent/depth/prefix` vẫn đúng vì cây có **đường duy nhất từ gốc tới mỗi đỉnh**. Không bắt buộc DFS mới xây được cây cha.
+Even with BFS, `parent/depth/prefix` are still exact because a tree has a **unique path from the root to every vertex**. DFS is not required to build the parent tree.
 
-### 11.3. Vì sao validate bằng DSU trước?
+### 11.3. Why Validate with DSU First?
 
-Nếu đầu vào có chu trình, có thể có **nhiều đường đơn** giữa hai đỉnh. Khi đó `pathSum` không còn là một đại lượng duy nhất nếu không nêu rõ chọn đường nào. Nếu đầu vào không liên thông, LCA giữa hai đỉnh ở hai thành phần khác nhau **không tồn tại**.
+If the input contains a cycle, there can be **multiple simple paths** between two vertices. Then `pathSum` is no longer unique unless a path-selection rule is specified. If the input is disconnected, the LCA of two vertices in different components **does not exist**.
 
-Kiểm tra `n-1` cạnh + `DSU.union` không phát hiện chu trình + một thành phần bảo đảm dữ liệu đúng loại **cây**. Mã từ chối cạnh song song/khuyên dẫn đến chu trình, không âm thầm chọn một cây DFS của đồ thị rồi trả kết quả như thể đó là đường duy nhất của đồ thị gốc.
+Checking `n-1` edges + `DSU.union` finding no cycles + one component ensures the data is strictly a **tree**. The code rejects parallel edges and self-loops that form cycles rather than silently picking one DFS spanning tree and answering as if it were the unique path of the input graph.
 
-### 11.4. Tại sao truy vấn O(log n) nhưng đường trả về không O(log n)?
+### 11.4. Why Are Queries O(log n) While Path Reconstruction Is Not?
 
-`query(u,v)` chỉ:
+`query(u,v)` only:
 
-1. Tìm `LCA(u,v)` bằng `O(\log n)` bước nhảy.
-2. Tính `edgeCount` theo độ sâu.
-3. Tính `weightSum` theo prefix.
+1. Finds `LCA(u,v)` using `O(\log n)` jumps.
+2. Computes `edgeCount` from depths.
+3. Computes `weightSum` from prefixes.
 
-Không phải duyệt những đỉnh trên đường. Nhưng `pathVertices(u,v)` phải lần lượt thêm `u,parent[u],...` cho tới LCA, rồi đi nhánh xuống `v`. Vì vậy hàm này tốn **`O(\ell+1)`** thời gian/bộ nhớ cho đường có `\ell` cạnh, ngoài `O(\log n)` để tìm LCA.
+It does not walk the vertices on the path. By contrast, `pathVertices(u,v)` must append `u,parent[u],...` up to LCA and descend to `v`. Hence it takes **`O(\ell+1)`** time and space for a path of `\ell` edges, in addition to `O(\log n)` for LCA.
 
-**Không được nhận xét toàn bộ `show` là `O(\log n)`**, vì `show` vừa gọi `query` vừa dựng/in cả đường.
+**Never call all of `show` `O(\log n)`**, because `show` invokes both `query` and full path reconstruction/printing.
 
-### 11.5. Giới hạn BigInteger
+### 11.5. `BigInteger` Bounds
 
-Trọng số từng cạnh là `long`, còn prefix và tổng trả về là `BigInteger` nên không tràn khi cộng các trọng số hợp lệ kiểu `long`.
+Each edge weight is `long`, while prefixes and returned sums are `BigInteger` so summing valid `long` weights never overflows.
 
-Ví dụ:
+Example:
 
 \[
 Long.MAX\_VALUE + Long.MAX\_VALUE
 =18446744073709551614,
 \]
 
-lớn hơn `Long.MAX_VALUE` nhưng được biểu diễn chính xác.
+which exceeds `Long.MAX_VALUE` yet is represented exactly.
 
-Tương tự:
+Similarly:
 
 \[
 Long.MIN\_VALUE-5=-9223372036854775813.
 \]
 
-Nếu đề chỉ cho trọng số `int` và đảm bảo tổng trong `long`, có thể dùng `long prefix[]` để giảm overhead; nhưng phải chứng minh cận của tổng trước khi bỏ `BigInteger`.
+If a problem supplies only `int` weights and guarantees sums fit in `long`, you can use `long prefix[]` to reduce overhead; just prove the bound before dropping `BigInteger`.
 
-## 12. Độ phức tạp chính xác
+## 12. Exact Complexity
 
-Đặt `n` là số đỉnh, `q` là số truy vấn, `\ell` là số cạnh trên đường cần in.
+Let `n` be the number of vertices, `q` the number of queries, and `\ell` the number of edges on a printed path.
 
-| Thao tác | Thời gian | Bộ nhớ phụ |
+| Operation | Time | Auxiliary Space |
 |---|---|---|
-| Kiểm tra cây bằng DSU | `O(n\alpha(n))` | `O(n)` |
-| Xây danh sách kề | `O(n)` trên cây vì `m=n-1` | `O(n)` |
-| BFS gốc hóa, tính depth/prefix | `O(n)` phép duyệt | `O(n)` |
-| Xây bảng nhảy `up` | `O(n\log n)` | `O(n\log n)` |
-| Tính một `LCA(u,v)` | `O(\log n)` | `O(1)` ngoài bảng |
-| Trả số cạnh và tổng trọng số | `O(\log n)` kể cả LCA | `O(1)` phần tính công thức |
-| Xuất đường đỉnh | `O(\log n+\ell+1)` | `O(\ell+1)` cho danh sách |
-| `q` truy vấn chỉ cần giá trị | `O(n\log n+q\log n)` | `O(n\log n)` |
+| Validate tree via DSU | `O(n\alpha(n))` | `O(n)` |
+| Build adjacency list | `O(n)` on a tree since `m=n-1` | `O(n)` |
+| BFS rooting, depth/prefix | `O(n)` traversal | `O(n)` |
+| Build jump table `up` | `O(n\log n)` | `O(n\log n)` |
+| Compute one `LCA(u,v)` | `O(\log n)` | `O(1)` beyond table |
+| Return edge count and weight sum | `O(\log n)` including LCA | `O(1)` for formula |
+| Output path vertices | `O(\log n+\ell+1)` | `O(\ell+1)` for list |
+| `q` value-only queries | `O(n\log n+q\log n)` | `O(n\log n)` |
 
-Đây là độ phức tạp trên mô hình phép toán số học chuẩn. Với `BigInteger`, phép cộng/trừ và đối tượng kết quả còn có chi phí phụ thuộc số bit của tổng. Trong các bài tập có trọng số bị chặn bởi `long` và `n` thực tế, chi phí này thường nhỏ, nhưng không nên khẳng định tuyệt đối là hằng số khi xét số nguyên dài tùy ý.
+These complexities assume standard fixed-width arithmetic. With `BigInteger`, additions/subtractions and result objects also incur cost proportional to the bit-length of the sums. In exercises with `long`-bounded edge weights and practical `n`, this cost is typically small, though one should not claim strict constant time for arbitrary-precision integers.
 
-### Lưu ý bộ nhớ
+### Memory Note
 
-Bảng `up[LOG][n]` có khoảng `n\lfloor\log_2n\rfloor` phần tử `int`, có thể lớn khi `n` rất cao. Cấu trúc binary lifting phù hợp khi có nhiều truy vấn, còn nếu chỉ có một truy vấn, DFS/BFS trực tiếp có thể đơn giản và tiết kiệm hơn.
+The `up[LOG][n]` table holds roughly `n\lfloor\log_2n\rfloor` `int` elements, which can become large for huge `n`. Binary lifting pays off for many queries, whereas for a single query, direct DFS/BFS is simpler and lighter.
 
-## 13. Biến thể quan trọng: tổng giá trị trên các đỉnh thay vì các cạnh
+## 13. Important Variant: Sum of Vertex Values Instead of Edge Weights
 
-Nhiều đề ghi “tổng trọng số trên đường đi” nhưng trọng số có thể gắn vào:
+Many problems say “sum of weights along the path,” where weights may reside on:
 
-- **Cạnh**: dùng công thức prefix cạnh đã chứng minh.
-- **Đỉnh**: dùng một công thức hơi khác vì **LCA được tính là một đỉnh trên đường**.
+- **Edges**: use the edge-prefix formula proved above.
+- **Vertices**: use a slightly different formula because the **LCA itself is a vertex on the path**.
 
-Nếu mỗi đỉnh `u` có giá trị `value[u]`, định nghĩa:
+If each vertex `u` has value `value[u]`, define:
 
 \[
 vertexPrefix[u]
-=\sum_{x\text{ trên đường từ root tới }u}value[x],
+=\sum_{x\text{ on path from root to }u}value[x],
 \]
 
-**bao gồm cả gốc và `u`**. Với `a=LCA(u,v)`, tổng giá trị đỉnh trên đường `u\rightsquigarrow v` là:
+**including both root and `u`**. With `a=LCA(u,v)`, the sum of vertex values on path `u\rightsquigarrow v` is:
 
 \[
 \boxed{
@@ -1128,13 +1128,13 @@ vertexPathSum(u,v)
 }
 \]
 
-Tại sao phải cộng lại `value[a]`?
+Why add `value[a]` back?
 
-Hai prefix đều chứa toàn bộ đoạn từ gốc đến `a`. Trừ hai lần `vertexPrefix[a]` sẽ xóa luôn đóng góp của **chính `a`** khỏi tổng. Nhưng trên đường `u\rightsquigarrow v`, đỉnh `a` cần được tính **một lần**, nên phải cộng lại `value[a]`.
+Both prefixes include the entire segment from root down to `a`. Subtracting `vertexPrefix[a]` twice removes the contribution of **`a` itself** completely. Since vertex `a` must be counted **once** on path `u\rightsquigarrow v`, we add `value[a]` back.
 
-### 13.1. Ví dụ đỉnh có giá trị
+### 13.1. Vertex-Value Example
 
-Cho cây ba đỉnh `0--1--2`, các giá trị đỉnh:
+Consider the three-vertex tree `0--1--2` with vertex values:
 
 ```text
 value[0] = 5
@@ -1147,223 +1147,223 @@ vertexPrefix[1]=12
 vertexPrefix[2]=10
 ```
 
-Tổng giá trị các đỉnh trên đường `1\to2` là `7+(-2)=5`.
+The sum of vertex values on path `1\to2` is `7+(-2)=5`.
 
-Theo công thức:
+By the formula:
 
 \[
 12+10-2\cdot12+7=5.
 \]
 
-Nếu dùng nhầm công thức **cạnh** không có `+value[LCA]`, kết quả chỉ là `-2`, thiếu giá trị đỉnh `1`.
+Mistakenly using the **edge** formula without `+value[LCA]` yields `-2`, missing vertex `1`'s value.
 
-Đối với truy vấn `u=u`:
+For query `(u,u)`:
 
 \[
 vertexPathSum(u,u)=value[u],
 \]
 
-khác với **tổng trọng số cạnh** trên đường từ `u` tới nó, vốn luôn bằng `0`.
+unlike the **edge weight sum** from `u` to itself, which is always `0`.
 
-### 13.2. Trọng số ở đỉnh nhưng chỉ muốn đếm đỉnh
+### 13.2. Counting Vertices Instead of Edges
 
-Nếu cần **số đỉnh** trên đường đơn:
+If you need the **number of vertices** on a simple path:
 
 \[
 \boxed{vertexCount(u,v)=edgeDistance(u,v)+1.}
 \]
 
-Ví dụ đường `3\to1\to4` có **2 cạnh** nhưng **3 đỉnh**. Truy vấn `(u,u)` có **0 cạnh** và **1 đỉnh**.
+For instance, path `3\to1\to4` has **2 edges** but **3 vertices**. Query `(u,u)` has **0 edges** and **1 vertex**.
 
-## 14. Các truy vấn khác và khi công thức prefix không đủ
+## 14. Other Queries and When Prefix Formulas Are Insufficient
 
-### 14.1. Tổng trọng số là phép toán có tính cộng dồn
+### 14.1. Sum Is an Additive Operation
 
-Tổng trọng số có tính chất:
+Weight sum satisfies:
 
 \[
 sum(A\cup B)=sum(A)+sum(B)
 \]
 
-khi hai tập cạnh `A,B` không giao nhau. Vì thế ta có thể lấy prefix trên các đường gốc rồi **trừ đoạn chung**.
+for disjoint edge sets `A,B`. That is why we can take prefixes from the root and **subtract the shared segment**.
 
-Nhưng nếu truy vấn hỏi **cạnh lớn nhất/nhỏ nhất** trên đường, phép trừ prefix kiểu:
+However, if a query asks for the **maximum/minimum edge** on a path, prefix subtraction such as:
 
 ```text
 maxPrefix[u] + maxPrefix[v] - 2 * maxPrefix[LCA]
 ```
 
-**không có ý nghĩa**. Phép `max` không có phép nghịch đảo tương tự phép cộng. Ta phải lưu bảng binary lifting của **min/max trên đoạn nhảy 2^k**, hoặc dùng kỹ thuật khác.
+**is meaningless**. `max` has no inverse operation like addition does. You must maintain a binary lifting table of **min/max over `2^k` jumps**, or use another technique.
 
-Ví dụ:
+Example:
 
 ```text
-maxUp[k][u] = cạnh nặng nhất trên đoạn từ u lên up[k][u]
+maxUp[k][u] = heaviest edge on segment from u up to up[k][u]
 maxUp[k][u] = max(
     maxUp[k-1][u],
     maxUp[k-1][up[k-1][u]]
 )
 ```
 
-Khi nâng hai đỉnh để tìm LCA, đồng thời gộp các giá trị max của những đoạn đã nhảy. Truy vấn max/min có thể đạt `O(\log n)` sau tiền xử lý `O(n\log n)`.
+While lifting both vertices to find LCA, simultaneously merge the `max` aggregates of the jumped segments. Max/min queries run in `O(\log n)` after `O(n\log n)` preprocessing.
 
-### 14.2. XOR trên đường
+### 14.2. Path XOR
 
-Nếu trọng số nguyên được kết hợp bằng **XOR**, phép XOR có tính chất `x\oplus x=0`. Vì vậy nếu định nghĩa `xorPrefix[u]` là XOR các trọng số cạnh từ gốc tới `u`:
+If integer weights are combined via **XOR**, XOR satisfies `x\oplus x=0`. Thus defining `xorPrefix[u]` as the XOR of edge weights from root to `u` gives:
 
 \[
 \boxed{pathXor(u,v)=xorPrefix[u]\oplus xorPrefix[v].}
 \]
 
-Không cần XOR thêm LCA, bởi mọi cạnh trên đoạn chung tự triệt tiêu. Đây là đặc điểm của phép toán XOR, **không phải** công thức tổng số học.
+There is no need to XOR the LCA separately, because every edge on the root–LCA segment appears twice and cancels out under XOR. This is specific to XOR, **not** arithmetic sums.
 
-### 14.3. Khoảng cách hình học có trọng số
+### 14.3. Weighted Metric Distance
 
-Nếu mọi cạnh có trọng số **không âm**, tổng trọng số trên đường đơn có thể được xem là **weighted shortest-path distance** vì cây chỉ có một đường đơn, và đi thêm vòng không giúp giảm tổng.
+If all edges have **nonnegative** weights, the simple-path weight sum can be treated as a **weighted shortest-path distance** because a tree has only one simple path, and detours cannot lower the sum.
 
-Nếu tất cả cạnh **dương**, nó thỏa tính chất khoảng cách dương cho hai đỉnh khác nhau. Nếu có cạnh trọng số `0`, hai đỉnh khác nhau có thể có “khoảng cách trọng số” bằng `0`, nên chỉ có **pseudometric** trong một số định nghĩa.
+If all edges are strictly **positive**, it satisfies positivity for distinct vertices. If weight `0` edges exist, two distinct vertices can have “weighted distance” `0`, giving only a **pseudometric** under some definitions.
 
-Nếu có cạnh âm, tổng đường vẫn có nghĩa đại số nhưng **không còn là metric**; không được tự áp dụng những định lý yêu cầu khoảng cách không âm hoặc bất đẳng thức tam giác của metric chuẩn.
+If negative edges exist, path sum remains algebraically well-defined but **is no longer a metric**; never apply theorems requiring nonnegative distances or the standard metric triangle inequality.
 
-## 15. Nếu trọng số thay đổi theo thời gian thì sao?
+## 15. What If Edge Weights Change Over Time?
 
-Mã Java ở phần 11 dùng **cây tĩnh**: cấu trúc cạnh và trọng số không đổi sau khi tiền xử lý.
+The Java code in Section 11 handles a **static tree**: edges and weights do not change after preprocessing.
 
-Giả sử trọng số của cạnh `e` thay từ `w` thành `w+\Delta`. Khi gốc hóa cây, chọn đầu con `child` của cạnh đó. Mọi đỉnh trong **cây con của `child`** có prefix mới tăng thêm `\Delta`; các đỉnh ngoài cây con giữ nguyên.
+Suppose the weight of edge `e` changes from `w` to `w+\Delta`. Once the tree is rooted, pick the child endpoint `child` of that edge. Every vertex in the **subtree of `child`** has its root prefix increased by `\Delta`; vertices outside that subtree stay unchanged.
 
-Do đó, cập nhật một cạnh tác động tới **một đoạn cây con**, không chỉ tới hai đầu mút.
+Thus updating one edge affects an **entire subtree**, not just its two endpoints.
 
-### 15.1. Không được sửa mỗi prefix của hai đầu
+### 15.1. Do Not Update Only the Two Endpoints' Prefixes
 
-Nếu chỉ sửa `prefix[child]` nhưng không sửa prefix của mọi hậu duệ, các truy vấn đi qua các cạnh bên dưới sẽ nhận kết quả sai. Cũng không thể tiếp tục dùng prefix cũ sau thay đổi mà không có cấu trúc cập nhật phù hợp.
+If you update only `prefix[child]` without updating all descendants' prefixes, queries passing through lower edges will return wrong answers. Nor can you continue using stale prefixes without a dynamic update structure.
 
-### 15.2. Euler tour + Fenwick/segment tree cho cập nhật cạnh
+### 15.2. Euler Tour + Fenwick/Segment Tree for Edge Updates
 
-Với cây có gốc, tạo thứ tự **DFS Euler entry** sao cho toàn bộ cây con của một đỉnh chiếm **một đoạn liên tiếp** `[tin[u],tout[u])` theo quy ước một mốc vào cho mỗi đỉnh.
+On a rooted tree, build an **entry-time DFS Euler order** so that every subtree occupies a **contiguous range** `[tin[u],tout[u])` under the one-entry-per-vertex convention.
 
-Một lần thay cạnh `parent[child]--child` bởi `+\Delta` làm tăng root-prefix của **mọi đỉnh trong cây con child** đúng `\Delta`. Có thể:
+Changing edge `parent[child]--child` by `+\Delta` adds `\Delta` to the root-prefix of **every vertex in `child`'s subtree**. You can:
 
-- Dùng **segment tree lazy** để **range add** trên đoạn subtree, **point query** tại `tin[u]`.
-- Hoặc dùng **Fenwick tree trên mảng hiệu** để range add, point query.
+- Use a **lazy segment tree** for **range add** on the subtree interval and **point query** at `tin[u]`.
+- Or use a **Fenwick tree over a difference array** for range add and point query.
 
-Khi hỏi tổng đường:
+To query a path sum:
 
 \[
 dynamicPrefix(u)+dynamicPrefix(v)
 -2dynamicPrefix(LCA(u,v)).
 \]
 
-Nếu cấu trúc cây **không thay**, LCA binary lifting vẫn dùng được. Phần cập nhật/đọc prefix từ Fenwick/segment tree tốn khoảng `O(\log n)`, nên truy vấn tổng vẫn khoảng `O(\log n)` cộng LCA.
+If the tree structure **does not change**, binary lifting LCA still works. Updating/reading dynamic prefixes via Fenwick/segment tree takes `O(\log n)`, keeping path sum queries at roughly `O(\log n)` plus LCA.
 
-**Điều kiện:** cần xử lý đúng đỉnh con theo gốc, lưu `\Delta` chính xác, và xác định rằng tin/tout là **quy ước subtree interval** của Euler tour, không phải tùy tiện lấy thời điểm vào/ra có hai mốc mỗi đỉnh mà không chuyển đổi chỉ số.
+**Requirement:** identify the proper child vertex under the root, maintain `\Delta` accurately, and remember that `tin/tout` follows the **Euler subtree-interval convention**, not an unadjusted two-timestamp-per-vertex tour.
 
-### 15.3. HLD cho truy vấn trên đường động
+### 15.3. HLD for Dynamic Path Queries
 
-**Heavy-Light Decomposition (HLD)** chia các đường đi trên cây thành `O(\log n)` đoạn liên tiếp trên một mảng cơ sở. Dùng segment tree để duy trì tổng/min/max và cập nhật trọng số, truy vấn tổng trên đường thường đạt `O(\log^2 n)`.
+**Heavy-Light Decomposition (HLD)** breaks tree paths into `O(\log n)` contiguous segments on a base array. Using a segment tree to maintain sum/min/max and weight updates, path queries typically run in `O(\log^2 n)`.
 
-HLD hữu ích khi:
+HLD is helpful when:
 
-- Có nhiều cập nhật trọng số đỉnh/cạnh.
-- Truy vấn không chỉ là tổng, mà còn min/max hoặc các phép gộp đoạn.
-- Cần xử lý các đoạn đường động theo nhiều dạng.
+- Vertex or edge weights are updated frequently.
+- Queries ask for min/max or general segment aggregates, not just sums.
+- Diverse dynamic path operations are needed.
 
-Nếu chỉ hỏi khoảng cách/sum trên **cây tĩnh**, binary lifting + prefix đơn giản hơn HLD.
+If you only query distance/sum on a **static tree**, binary lifting + prefix is simpler than HLD.
 
-## 16. Cây có thể thay đổi cấu trúc: khi nào cần kỹ thuật khác?
+## 16. Trees Changing Structure: When Other Techniques Are Needed
 
-Thay một trọng số cạnh **khác** với **xóa/thêm một cạnh**. Nếu cấu trúc cây thay đổi, `parent/depth/LCA` đã tiền xử lý có thể không còn đúng.
+Changing an edge weight **differs** from **adding/removing an edge**. If tree topology changes, precomputed `parent/depth/LCA` can become invalid.
 
-Ví dụ xóa cạnh `1--4` rồi nối `4--6`:
+For example, deleting edge `1--4` and adding `4--6`:
 
-- Đường đi từ `4` tới nhiều đỉnh thay đổi.
-- Độ sâu và cha của `4` có thể đổi.
-- Prefix cũ của `4` và các đỉnh trong nhánh nó không còn ứng với cây mới.
-- Kết quả LCA tiền xử lý không được tái sử dụng mù.
+- Paths from `4` to many vertices change.
+- Depth and parent of `4` can change.
+- Old prefixes of `4` and vertices in its branch no longer match the new tree.
+- Precomputed LCAs cannot be blindly reused.
 
-Đối với truy vấn động **link/cut** liên tục, cần cấu trúc cao cấp như **link-cut tree** hoặc Euler-tour tree trong đúng bài toán được hỗ trợ. Với số lần thay đổi cấu trúc rất ít, xây lại tiền xử lý sau mỗi lần thay đổi cũng có thể là lựa chọn đơn giản và đúng.
+For continuous dynamic **link/cut** queries, advanced structures like a **link-cut tree** or Euler-tour tree are needed where supported. If topology changes are very rare, rebuilding preprocessing after each change can be simple and valid.
 
-Không được coi thuật toán LCA tĩnh là tự động hỗ trợ tất cả phép cập nhật động.
+Never assume a static LCA algorithm automatically supports arbitrary dynamic updates.
 
-## 17. Những lỗi phổ biến
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Nhầm số cạnh với tổng trọng số | `depth` không phải prefix trọng số | Dùng hai mảng `depth[]` và `prefix[]` riêng |
-| Gọi Dijkstra cho một cây chỉ để tìm đường đơn | Không cần tìm trong nhiều đường; tốn công triển khai | BFS/DFS hoặc LCA + prefix trên cây |
-| Coi `u\to v` và `v\to u` là hai cạnh vật lý khác nhau của cây vô hướng | Gây đếm cạnh sai; có thể báo chu trình giả | Một cạnh đầu vào, hai mục adjacency |
-| Không kiểm tra đầu vào là cây | Công thức theo cây cha có thể trả đường không duy nhất hoặc thiếu đường | Kiểm tra `n-1`, không chu trình, liên thông |
-| Bỏ qua khuyên/cạnh song song khi kiểm tra cây | Có thể nhận đồ thị có chu trình | DSU kiểm tra từng cạnh vật lý |
-| Quên trường hợp `n=1` | Truy cập cạnh/cha không tồn tại | Gốc tự trỏ; query(0,0) trả số cạnh 0, sum 0 |
-| Dùng `depth[child]=depth[parent]+weight` | Depth mất ý nghĩa số cạnh | Depth luôn cộng `1` qua mỗi cạnh |
-| Không đặt `prefix[root]=0` | Mọi tổng đường có thể sai | Khởi tạo rõ ràng từ gốc |
-| Trộn prefix tính từ gốc A với LCA tính từ gốc B | Công thức hai hệ quy chiếu khác nhau | Tính và truy vấn nhất quán một gốc |
-| Quên trừ `2*prefix[LCA]` | Đếm đoạn gốc–LCA hai lần | Dùng công thức chuẩn cho trọng số cạnh |
-| Nhầm công thức trọng số đỉnh với trọng số cạnh | Mất giá trị đỉnh LCA | Với trọng số đỉnh, cộng lại `value[LCA]` |
-| Dùng `int` để cộng trọng số hoặc tính trung gian độ sâu cực lớn | Có thể tràn | `BigInteger` cho sum, `long` cho biểu thức đếm |
-| Chỉ dùng `long` cho tổng mà không có giới hạn đề | Tổng nhiều cạnh có thể tràn | Dùng `BigInteger` hoặc `Math.addExact` |
-| Sử dụng `up[k][u]` trước khi xây các mức nhỏ hơn | Bảng tổ tiên sai | Tính `up[0]` trước, rồi `k=1..LOG-1` |
-| Nhảy mức `k` khi tổ tiên hai phía đã bằng nhau | Có thể nhảy vượt LCA | Chỉ nâng khi `up[k][u]!=up[k][v]` |
-| Không nâng hai đỉnh về cùng độ sâu | Bước đối xứng tìm LCA bị sai | Nâng đỉnh sâu hơn trước |
-| Dùng `parent[root]=-1` nhưng không bảo vệ khi nhảy | Có thể truy cập `up[-1]` | Dùng gốc tự trỏ hoặc kiểm tra rõ |
-| Tin rằng dựng cả đường là `O(\log n)` | Phải xuất `\ell+1` đỉnh | Tách API query giá trị và dựng đường |
-| Với trọng số âm, gọi tổng đường là metric | Không thỏa tính không âm | Phân biệt tổng đường đơn với shortest walk |
-| Với nhiều cập nhật trọng số vẫn dùng prefix tĩnh | Prefix của cả cây con có thể sai | Euler tour + Fenwick/segment tree hoặc xây lại |
-| Với nhiều lần link/cut vẫn dùng LCA cũ | Thay cấu trúc phá cây cha | Rebuild hoặc cấu trúc dynamic tree |
-| Áp công thức prefix tổng cho max/min | Max/min không có phép trừ prefix phù hợp | Lưu aggregate min/max trên bước nhảy hoặc HLD |
-| Chỉ so một vài ví dụ mà không đối chiếu đường thật | Có thể không lộ lỗi nhảy LCA | Sinh cây và truy vấn ngẫu nhiên, so BFS độc lập |
-| Không kiểm tra u/v trước khi truy vấn | Truy cập mảng ngoài miền | Validate `0\le u,v<n` |
+| Confusing edge count with weight sum | `depth` is not weight prefix | Keep `depth[]` and `prefix[]` separate |
+| Running Dijkstra on a tree just to find the simple path | No need to search among multiple paths; extra implementation cost | BFS/DFS or LCA + prefix on trees |
+| Treating `u\to v` and `v\to u` as two physical edges of an undirected tree | Miscounts edges; triggers false cycle errors | One input edge, two adjacency entries |
+| Failing to verify input is a tree | Tree-parent formulas can miss paths or pick arbitrary cycles | Check `n-1`, acyclic, connected |
+| Ignoring self-loops or parallel edges during validation | Can accept cyclic graphs | Validate every physical edge with DSU |
+| Forgetting `n=1` | Accesses nonexistent edge/parent | Self-pointing root; `query(0,0)` gives 0 edges, sum 0 |
+| Writing `depth[child]=depth[parent]+weight` | `depth` loses edge-count meaning | Always add `1` per edge to `depth` |
+| Forgetting `prefix[root]=0` | All path sums can be wrong | Initialize explicitly at root |
+| Mixing `prefix` rooted at A with LCA rooted at B | Two inconsistent reference frames | Preprocess and query under one root |
+| Forgetting to subtract `2*prefix[LCA]` | Counts root–LCA segment twice | Use standard edge-weight formula |
+| Mixing vertex-weight and edge-weight formulas | Drops `LCA` vertex value | For vertex weights, add back `value[LCA]` |
+| Using `int` for large weights or huge depth sums | Can overflow | `BigInteger` for sums, `long` for counting |
+| Using `long` for sums without problem bounds | Summing many edges can overflow | Use `BigInteger` or `Math.addExact` |
+| Using `up[k][u]` before lower levels are built | Wrong jump table | Compute `up[0]` first, then `k=1..LOG-1` |
+| Jumping at level `k` when ancestors already match | May overshoot LCA | Lift only when `up[k][u]!=up[k][v]` |
+| Failing to bring both vertices to the same depth | Symmetric lifting breaks | Lift deeper vertex first |
+| Using `parent[root]=-1` without guarding jumps | Can index `up[-1]` | Self-pointing root or explicit bounds checks |
+| Believing reconstructing the full path is `O(\log n)` | Must emit `\ell+1` vertices | Separate value query API from path reconstruction |
+| Calling negative-edge simple-path sums a metric | Violates nonnegativity | Distinguish simple-path sum from shortest walk |
+| Using static prefixes with weight updates | Whole subtree prefixes go stale | Euler tour + Fenwick/segment tree or rebuild |
+| Reusing old LCA after link/cut | Structural change breaks parent tree | Rebuild or use dynamic tree structure |
+| Applying prefix-sum subtraction to max/min | Max/min lack inverse subtraction | Store min/max on binary lifting jumps or HLD |
+| Checking only a few examples without comparing actual paths | Lifting bugs may go unnoticed | Generate random trees/queries and cross-check with BFS |
+| Not validating `u/v` before querying | Out-of-bounds array access | Validate `0\le u,v<n` |
 
-## 18. Kiểm thử độc lập: BFS làm oracle cho công thức LCA
+## 18. Independent Testing: BFS as an Oracle for the LCA Formula
 
-Kiểm thử tốt phải **không dùng lại công thức đang cần kiểm tra** để suy ra đáp án kỳ vọng.
+Good tests must **not reuse the formula under test** to derive expected answers.
 
-Trong chương trình mẫu, oracle `bfsPath` không truy cập `up[]`, `depth[]` hoặc `prefix[]`. Nó chỉ nhìn các cạnh đầu vào để tìm đường từ `u` tới `v` theo BFS. Vì đầu vào là cây, đường ấy là đường đơn duy nhất.
+In the sample program, the `bfsPath` oracle never touches `up[]`, `depth[]`, or `prefix[]`. It inspects only the input edges to find the path from `u` to `v` via BFS. Since the input is a tree, that path is the unique simple path.
 
-Đối với mỗi cặp truy vấn:
+For each query pair:
 
-1. Chạy BFS để dựng danh sách đỉnh kỳ vọng.
-2. **Đếm cạnh** trong danh sách: `expectedEdgeCount=path.size()-1`.
-3. Tính **tổng trọng số thực** của các cạnh liên tiếp trong danh sách.
-4. Tìm LCA độc lập bằng cách dựng đường `root\to u` và `root\to v` qua BFS, lấy **đỉnh cuối cùng chung trong tiền tố**.
-5. So ba kết quả đó với `TreeIndex.query(u,v)`.
-6. So danh sách đường với `TreeIndex.pathVertices(u,v)`.
+1. Run BFS to construct the expected vertex list.
+2. **Count edges** in the list: `expectedEdgeCount=path.size()-1`.
+3. Compute the **actual weight sum** over consecutive edges in the list.
+4. Find LCA independently by building `root\to u` and `root\to v` via BFS and taking the **last shared vertex in their prefix**.
+5. Compare all three results against `TreeIndex.query(u,v)`.
+6. Compare the vertex list against `TreeIndex.pathVertices(u,v)`.
 
-### 18.1. Sinh cây ngẫu nhiên chắc chắn hợp lệ
+### 18.1. Generating Guaranteed-Valid Random Trees
 
-Một cách đơn giản để tạo cây `n` đỉnh:
+A simple way to build an `n`-vertex tree:
 
 ```text
 for v = 1 .. n-1:
-    chọn parent ngẫu nhiên trong [0, v-1]
-    thêm cạnh vô hướng (parent, v) với trọng số ngẫu nhiên
+    pick random parent in [0, v-1]
+    add undirected edge (parent, v) with random weight
 ```
 
-Mỗi đỉnh `v>0` được nối với một đỉnh có chỉ số nhỏ hơn, nên mọi đỉnh có đường đi về `0`; có đúng `n-1` cạnh và không tạo chu trình. Sau đó chọn **gốc truy vấn** ngẫu nhiên, có thể không phải `0`.
+Each vertex `v>0` connects to a smaller-indexed vertex, so every vertex has a path to `0`, there are `n-1` edges, and no cycles form. Then choose a random **query root**, not necessarily `0`.
 
-Để lộ lỗi dấu và prefix, trọng số nên có cả âm, `0` và dương. Trọng số ở hai nhánh gần LCA cần khác nhau. Không chỉ tạo toàn số `1`.
+To expose sign and prefix bugs, include negative, `0`, and positive weights, and vary weights across branches near the LCA rather than setting all weights to `1`.
 
-### 18.2. Những ca biên bắt buộc
+### 18.2. Mandatory Edge Cases
 
 ```text
-1 đỉnh, không cạnh: query(0,0) => edges=0, weight=0
-2 đỉnh, 1 cạnh: đường có đúng 1 cạnh
-Cây dạng dây: LCA của hai đỉnh nằm ở đỉnh nông hơn
-Cây hình sao: LCA hai lá khác nhau là tâm nếu tâm làm gốc
-Cây cân bằng: LCA có thể sâu hơn gốc
-Hai đỉnh cùng nhau: u==v => edges=0, weight=0
-Một đỉnh là tổ tiên của đỉnh còn lại
-Hai nhánh khác nhau qua gốc
-Đường chứa cạnh trọng số 0
-Đường chứa cạnh trọng số âm
-Tổng vượt Long.MAX_VALUE hoặc dưới Long.MIN_VALUE
-Gốc là một lá thay vì đỉnh 0
-Cạnh song song, khuyên, chu trình: phải bị từ chối
-Đỉnh không hợp lệ: phải bị từ chối
+1 vertex, no edges: query(0,0) => edges=0, weight=0
+2 vertices, 1 edge: path has exactly 1 edge
+Path tree: LCA of two vertices is the shallower one
+Star tree: LCA of two distinct leaves is the center if rooted at center
+Balanced tree: LCA can be deeper than root
+Same vertex: u==v => edges=0, weight=0
+One vertex is an ancestor of the other
+Two distinct branches meeting at root
+Path containing zero-weight edges
+Path containing negative-weight edges
+Sum exceeding Long.MAX_VALUE or below Long.MIN_VALUE
+Root at a leaf instead of vertex 0
+Parallel edges, self-loops, cycles: must be rejected
+Invalid query vertex: must be rejected
 ```
 
-### 18.3. Property-based checks
+### 18.3. Property-Based Checks
 
-Với trọng số cạnh bất kỳ (kể cả âm), trên **cây tĩnh**:
+For any edge weights (including negative) on a **static tree**:
 
 \[
 edgeDistance(u,v)=edgeDistance(v,u),
@@ -1381,7 +1381,7 @@ edgeDistance(u,u)=0,
 pathSum(u,u)=0.
 \]
 
-Nếu `x` nằm trên đường đơn từ `u` tới `v`, thì:
+If `x` lies on the simple path from `u` to `v`, then:
 
 \[
 edgeDistance(u,v)
@@ -1393,107 +1393,107 @@ pathSum(u,v)
 =pathSum(u,x)+pathSum(x,v).
 \]
 
-Với trọng số cạnh không âm, còn có bất đẳng thức tam giác cho tổng trọng số. Với trọng số âm, **không được** dùng bất đẳng thức metric chuẩn để kết luận.
+With nonnegative edge weights, the triangle inequality also holds for weight sums. With negative weights, **do not** assume standard metric inequalities.
 
-Nếu đổi gốc nhưng không đổi cấu trúc/trọng số cây, **LCA có thể khác**, nhưng `edgeDistance` và `pathSum` phải giữ nguyên. Đây là một test rất mạnh để phát hiện việc tính prefix không nhất quán.
+If you change the root without changing tree topology or weights, **LCA can change**, while `edgeDistance` and `pathSum` must stay identical. That is a strong test for catching inconsistent prefix computations.
 
-### 18.4. Kiểm thử 400 cây như chương trình
+### 18.4. Testing 400 Trees as in the Program
 
-Mã Java trong `main` tạo **400 cây** có kích thước `1..20`, gốc ngẫu nhiên, trọng số trong `[-20,20]`. Mỗi cây sinh **12 cặp truy vấn**, tổng **4.800 truy vấn** đối chiếu:
+The Java code in `main` generates **400 trees** of sizes `1..20` with random roots and weights in `[-20,20]`. Each tree runs **12 query pairs**, totaling **4,800 cross-checked queries**:
 
-- LCA so với giao tiền tố của hai đường BFS từ gốc.
-- Số cạnh so với `path.size()-1`.
-- Tổng trọng số so với cộng trực tiếp từng cạnh của đường BFS.
-- Danh sách đường so với oracle BFS.
+- LCA against the prefix intersection of two BFS paths from the root.
+- Edge count against `path.size()-1`.
+- Weight sum against summing each actual edge along the BFS path.
+- Path vertex list against the BFS oracle.
 
-Kiểm thử hữu hạn **không thay thế chứng minh** ở phần 9. Nhưng nó giúp bắt lỗi code khi nâng bit, tính cha, nhầm trọng số hay tạo đường.
+Finite testing **does not replace the proof** in Section 9, but it effectively catches bugs in bit lifting, parent links, weight mixing, and path reconstruction.
 
-## 19. Bài tập tự luyện kèm lời giải
+## 19. Practice Exercises with Solutions
 
-**Bài 1 — Số cạnh.** Trong cây mẫu, tính `edgeDistance(3,8)` và `edgeDistance(7,8)`.
+**Exercise 1 — Edge count.** In the sample tree, compute `edgeDistance(3,8)` and `edgeDistance(7,8)`.
 
-*Đáp án:* `5` và `2`.
+*Answer:* `5` and `2`.
 
-**Bài 2 — Tổng có trọng số âm.** Vì sao `pathSum(3,4)=4` dù một nhánh có tổng prefix `11`?
+**Exercise 2 — Sum with negative weights.** Why is `pathSum(3,4)=4` even though one branch has prefix sum `11`?
 
-*Đáp án:* `LCA=1`, nên `11+1-2\cdot4=4`. Đường có trọng số `7` và `-3`, tổng bằng `4`.
+*Answer:* `LCA=1`, so `11+1-2\cdot4=4`. The path has weights `7` and `-3`, summing to `4`.
 
-**Bài 3 — LCA.** Với cây mẫu gốc `0`, xác định `LCA(3,4)`, `LCA(7,8)`, `LCA(4,6)`.
+**Exercise 3 — LCA.** In the sample tree rooted at `0`, find `LCA(3,4)`, `LCA(7,8)`, and `LCA(4,6)`.
 
-*Đáp án:* lần lượt `1`, `5`, `0`.
+*Answer:* `1`, `5`, and `0`, respectively.
 
-**Bài 4 — Độ sâu.** Nếu `depth[3]=2`, `depth[8]=3`, `depth[LCA(3,8)]=0`, số cạnh là bao nhiêu?
+**Exercise 4 — Depth.** If `depth[3]=2`, `depth[8]=3`, and `depth[LCA(3,8)]=0`, how many edges are on the path?
 
-*Đáp án:* `2+3-0=5`.
+*Answer:* `2+3-0=5`.
 
-**Bài 5 — Một đỉnh.** Cây chỉ có một đỉnh `0`. Đường `0\to0` có bao nhiêu cạnh và tổng trọng số bao nhiêu?
+**Exercise 5 — Single vertex.** A tree has only one vertex `0`. How many edges and what weight sum does path `0\to0` have?
 
-*Đáp án:* không có cạnh, tổng `0`; nếu hỏi số **đỉnh**, đáp án là `1`.
+*Answer:* Zero edges, sum `0`; if asked for the number of **vertices**, the answer is `1`.
 
-**Bài 6 — Không thuộc cùng cây.** Một rừng có hai thành phần, `u` ở thành phần A và `v` ở thành phần B. Có thể áp dụng công thức LCA chung như trên không?
+**Exercise 6 — Not in the same tree.** A forest has two components, with `u` in component A and `v` in component B. Can you apply the shared LCA formula above?
 
-*Đáp án:* không. Không có đường giữa `u,v` và không có LCA trong cùng một cây; cần trả `NO_PATH` hoặc xử lý theo thành phần nếu đề cho rừng.
+*Answer:* No. There is no path between `u,v` and no LCA in a single tree; return `NO_PATH` or handle per component if the problem specifies a forest.
 
-**Bài 7 — Thay gốc.** Nếu đổi gốc từ `0` sang `5`, đường đơn và tổng trọng số giữa `3,8` có thay đổi không?
+**Exercise 7 — Rerooting.** If you change the root from `0` to `5`, do the simple path and weight sum between `3,8` change?
 
-*Đáp án:* không; vẫn có `5` cạnh, tổng `27`. LCA, parent, depth/prefix mới có thể thay đổi nhưng phải cho cùng kết quả sau khi dùng nhất quán.
+*Answer:* No; still `5` edges and sum `27`. New `LCA`, `parent`, `depth`, and `prefix` may change, yet give the same path results when used consistently.
 
-**Bài 8 — Giá trị đỉnh.** Nếu `value[0]=5,value[1]=7,value[2]=-2` trên cây `0--1--2`, tổng giá trị đỉnh trên đường `1\to2` là bao nhiêu?
+**Exercise 8 — Vertex values.** Given `value[0]=5,value[1]=7,value[2]=-2` on tree `0--1--2`, what is the sum of vertex values on path `1\to2`?
 
-*Đáp án:* `5`. Công thức `vertexPrefix[1]+vertexPrefix[2]-2vertexPrefix[1]+value[1]=5`.
+*Answer:* `5`. Formula: `vertexPrefix[1]+vertexPrefix[2]-2vertexPrefix[1]+value[1]=5`.
 
-**Bài 9 — Max trên đường.** Có thể trả cạnh nặng nhất trên đường bằng `maxPrefix[u]+maxPrefix[v]-2maxPrefix[LCA]` không?
+**Exercise 9 — Max on a path.** Can you return the heaviest edge on a path using `maxPrefix[u]+maxPrefix[v]-2maxPrefix[LCA]`?
 
-*Đáp án:* không. Max không có phép trừ nghịch đảo như tổng số học; cần lưu `maxUp[k][u]` hoặc dùng HLD/segment tree.
+*Answer:* No. `max` has no inverse subtraction like arithmetic addition; store `maxUp[k][u]` or use HLD/segment tree.
 
-**Bài 10 — Cập nhật trọng số cạnh.** Cạnh cha–con `p--c` đổi trọng số tăng `\Delta`. Những `prefix[x]` nào cần tăng?
+**Exercise 10 — Edge weight update.** Parent–child edge `p--c` increases its weight by `\Delta`. Which `prefix[x]` values must increase?
 
-*Đáp án:* `prefix[x]` của **mọi đỉnh trong cây con gốc tại c** khi giữ gốc hiện tại; các đỉnh ngoài cây con không đổi.
+*Answer:* `prefix[x]` for **every vertex in the subtree rooted at `c`** under the current root; vertices outside that subtree are unchanged.
 
-**Bài 11 — Tại sao BigInteger?** Hai cạnh trên đường đều có trọng số `Long.MAX_VALUE`. Tổng bằng bao nhiêu?
+**Exercise 11 — Why `BigInteger`?** Two edges on a path both have weight `Long.MAX_VALUE`. What is the sum?
 
-*Đáp án:* `18446744073709551614`, lớn hơn `long` có dấu. Dùng `BigInteger` hoặc kiểm tra tràn và giới hạn tương ứng.
+*Answer:* `18446744073709551614`, which exceeds signed `long`. Use `BigInteger` or overflow checks and appropriate bounds.
 
-**Bài 12 — Dựng đường.** Vì sao `pathVertices(u,v)` có thể tốn `O(n)` dù `LCA(u,v)` chỉ mất `O(\log n)`?
+**Exercise 12 — Reconstructing the path.** Why can `pathVertices(u,v)` take `O(n)` even though `LCA(u,v)` takes `O(\log n)`?
 
-*Đáp án:* phải xuất từng đỉnh trên đường. Với cây dạng dây, đường có thể chứa tới `n` đỉnh, nên độ dài output đã là `\Omega(n)`.
+*Answer:* It must emit every vertex on the path. On a path tree, the path can contain up to `n` vertices, so output size alone is `\Omega(n)`.
 
-**Bài 13 — XOR đường.** Cho `xorPrefix[u]` là XOR trọng số cạnh từ gốc đến `u`. Viết công thức XOR trên đường `u\to v`.
+**Exercise 13 — Path XOR.** Given `xorPrefix[u]` as the XOR of edge weights from root to `u`, write the XOR formula for path `u\to v`.
 
-*Đáp án:* `xorPrefix[u] ^ xorPrefix[v]`. Các cạnh trên đoạn gốc–LCA xuất hiện hai lần nên tự triệt tiêu theo XOR.
+*Answer:* `xorPrefix[u] ^ xorPrefix[v]`. Edges on the root–LCA segment appear twice and cancel under XOR.
 
-**Bài 14 — Chứng minh đường duy nhất.** Vì sao giữa hai đỉnh khác nhau trong một cây chỉ có một đường đơn?
+**Exercise 14 — Proving path uniqueness.** Why is there only one simple path between any two distinct vertices in a tree?
 
-*Đáp án:* liên thông bảo đảm có ít nhất một đường. Nếu có hai đường đơn khác nhau, hợp chúng chứa chu trình, trái với tính phi chu trình của cây.
+*Answer:* Connectivity guarantees at least one path. If two distinct simple paths existed, their union would contain a cycle, contradicting acyclicity.
 
-**Bài 15 — Hướng triển khai cho nhiều truy vấn.** Đề cho cây tĩnh, `n` và `q` đều lớn; mỗi truy vấn cần trả số cạnh và tổng trọng số cạnh. Nên dùng gì?
+**Exercise 15 — Design for many queries.** A problem gives a static tree with large `n` and `q`; each query asks for edge count and weight sum. What should you use?
 
-*Đáp án:* gốc hóa cây một lần, tính `depth[]`, `prefix[]`, dựng `up[][]` để tìm LCA bằng binary lifting. Tiền xử lý `O(n\log n)`, mỗi truy vấn `O(\log n)`.
+*Answer:* Root the tree once, compute `depth[]` and `prefix[]`, and build `up[][]` for binary lifting LCA. Preprocessing is `O(n\log n)`, and each query is `O(\log n)`.
 
-## 20. Checklist khi làm bài “khoảng cách/tổng trọng số trên đường”
+## 20. Checklist for “Path Distance / Weight Sum” Problems
 
-1. Đầu vào chắc chắn là **cây** hay có thể là đồ thị/rừng? Có kiểm tra `n-1` và liên thông/chu trình?
-2. **Trọng số gắn với cạnh hay với đỉnh?** Hai công thức prefix khác nhau tại LCA.
-3. Đề hỏi **số cạnh, số đỉnh, tổng trọng số, min/max hay XOR**? Không gộp các đại lượng đó.
-4. Nếu hỏi **chỉ một truy vấn**, DFS/BFS `O(n)` có thể đủ. Nếu có **nhiều truy vấn**, cân nhắc LCA.
-5. Gốc đã chọn có hợp lệ không? `parent[root]` theo quy ước nào?
-6. `depth[root]=0` và `prefix[root]=0` đã được gán chưa?
-7. Khi đi từ cha `u` sang con `v`, có gán `depth[v]=depth[u]+1` và `prefix[v]=prefix[u]+w` không?
-8. Bảng `up[k][u]` đã xây theo thứ tự `k` tăng, với `up[0]` đúng?
-9. Tìm LCA đã nâng hai đỉnh về **cùng độ sâu** trước?
-10. Công thức số cạnh có trừ **`2depth[LCA]`** không?
-11. Công thức tổng cạnh có trừ **`2prefix[LCA]`** không?
-12. Tổng có thể âm hoặc vượt `long` không? Có chọn kiểu và cách cộng phù hợp?
-13. Với `u=v`, query cạnh có trả `0`, còn query giá trị đỉnh có trả `value[u]`?
-14. Có **trọng số thay đổi** hoặc **link/cut** sau tiền xử lý không? Nếu có, mảng tĩnh vẫn hợp lệ chứ?
-15. Có yêu cầu **in cả đường** không? Nếu có, độ phức tạp phải tính thêm số đỉnh xuất ra.
-16. Có đối chứng với **BFS độc lập**, cả trên cây dạng dây, hình sao, gốc khác `0`, trọng số âm/`0` và số cực trị?
+1. Is the input guaranteed to be a **tree**, or could it be a general graph/forest? Did you check `n-1`, connectivity, and acyclicity?
+2. **Are weights on edges or on vertices?** The two prefix formulas differ at the LCA.
+3. Does the problem ask for **edge count, vertex count, weight sum, min/max, or XOR**? Do not mix those quantities.
+4. If there is **only one query**, `O(n)` DFS/BFS may suffice. With **many queries**, consider LCA.
+5. Is the chosen root valid? Which `parent[root]` convention is used?
+6. Have `depth[root]=0` and `prefix[root]=0` been initialized?
+7. When moving from parent `u` to child `v`, did you set `depth[v]=depth[u]+1` and `prefix[v]=prefix[u]+w`?
+8. Is `up[k][u]` built in increasing `k` order with `up[0]` correct?
+9. Does LCA bring both vertices to the **same depth** first?
+10. Does the edge-count formula subtract **`2depth[LCA]`**?
+11. Does the edge-sum formula subtract **`2prefix[LCA]`**?
+12. Can sums be negative or exceed `long`? Did you choose an adequate type and addition strategy?
+13. For `u=v`, do edge queries return `0` while vertex-value queries return `value[u]`?
+14. Are there **weight updates** or **link/cut** operations after preprocessing? If so, do static arrays remain valid?
+15. Is **printing the full path** required? If so, include the emitted vertices in the complexity.
+16. Have you cross-checked against an **independent BFS**, including path trees, star trees, roots other than `0`, zero/negative weights, and extreme values?
 
-## Ghi nhớ
+## Summary
 
-Trên một **cây vô hướng có trọng số**, giữa hai đỉnh bất kỳ có **đúng một đường đơn**. Gốc hóa cây để tính `depth[u]` (số cạnh từ gốc), `prefix[u]` (tổng trọng số cạnh từ gốc) và `LCA(u,v)`.
+In a **weighted undirected tree**, there is **exactly one simple path** between any two vertices. Root the tree to compute `depth[u]` (edge count from root), `prefix[u]` (edge weight sum from root), and `LCA(u,v)`.
 
-Với `a=LCA(u,v)`:
+With `a=LCA(u,v)`:
 
 \[
 \boxed{
@@ -1507,9 +1507,9 @@ pathSum(u,v)=prefix[u]+prefix[v]-2prefix[a].
 }
 \]
 
-- Binary lifting xây `up[k][u]` trong **`O(n\log n)`** và tìm LCA trong **`O(\log n)`**.
-- Tổng trọng số cạnh có thể **âm hoặc vượt `long`**; dùng kiểu đủ rộng, ví dụ `BigInteger`.
-- Nếu đếm **đỉnh**, dùng `edgeDistance+1`. Nếu cộng **giá trị đỉnh**, cần cộng lại `value[LCA]` trong công thức prefix.
-- Nếu phải **in toàn đường**, thêm thời gian `O(\ell)` cho `\ell` cạnh; nếu trọng số/cấu trúc thay đổi, cần cập nhật tiền xử lý hoặc cấu trúc dữ liệu phù hợp.
+- Binary lifting builds `up[k][u]` in **`O(n\log n)`** and answers LCA in **`O(\log n)`**.
+- Edge weight sums can be **negative or exceed `long`**; use a wide enough type such as `BigInteger`.
+- To count **vertices**, use `edgeDistance+1`. To sum **vertex values**, add `value[LCA]` back in the prefix formula.
+- If **printing the entire path**, add `O(\ell)` time for `\ell` edges; if weights or topology change, update preprocessing or use an appropriate dynamic data structure.
 
-**Phân biệt số cạnh, trọng số cạnh và giá trị đỉnh; hiểu vì sao LCA chia đường thành hai đoạn; và tính prefix nhất quán từ một gốc là ba chìa khóa để trả lời truy vấn đường đi trên cây chính xác, hiệu quả.**
+**Distinguishing edge counts, edge weights, and vertex values; understanding why LCA splits the path into two segments; and computing prefixes consistently from one root are the three keys to answering tree path queries accurately and efficiently.**

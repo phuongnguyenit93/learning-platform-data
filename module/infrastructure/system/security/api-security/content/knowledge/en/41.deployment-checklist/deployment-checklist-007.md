@@ -1,125 +1,125 @@
-# Checklist deprecation, revoke và audit evidence
+# Deprecation, revocation, and audit evidence checklist
 
-API và credential đều có vòng đời. Một API version có thể cần thời gian để consumer chuyển sang version mới; một API key có thể cần rotate theo lịch; một access token hoặc certificate có thể phải revoke ngay khi bị lộ. Nếu chỉ tắt giao diện hoặc gửi thông báo mà không kiểm tra mọi đường truy cập, endpoint cũ và credential cũ vẫn có thể hoạt động. Ngược lại, revoke thiếu kế hoạch có thể làm gián đoạn integration hợp lệ, job định kỳ hoặc quy trình khôi phục sau thảm họa.
+Both APIs and credentials have lifecycles. An API version may need time for consumers to migrate to a newer version; an API key may require scheduled rotation; an access token or certificate may require immediate revocation upon compromise. Disabling only the UI or sending a notice without checking every access path leaves legacy endpoints and old credentials active. Conversely, poorly planned revocation can disrupt legitimate integrations, scheduled jobs, or disaster recovery workflows.
 
-**Deprecation** là thông báo và quản lý giai đoạn một API, endpoint, field hoặc integration sắp ngừng hỗ trợ. **Revocation** là vô hiệu hóa quyền sử dụng credential, token, certificate hoặc grant trước khi hết hạn tự nhiên. **Audit evidence** là bằng chứng có thể kiểm tra được cho thấy quyết định, thay đổi, thông báo, lần revoke và bước xác minh đã thực sự diễn ra.
+**Deprecation** is announcing and managing the transition period before an API, endpoint, field, or integration ends support. **Revocation** is invalidating a credential, token, certificate, or grant before its natural expiration. **Audit evidence** is verifiable proof demonstrating that decisions, changes, notifications, revocations, and verification steps actually occurred.
 
-Trong phạm vi `SECURITY_API_SECURITY`, checklist triển khai phải gắn với endpoint, object, caller, tenant và luồng nghiệp vụ. Cần biết consumer nào dùng API, credential nào đại diện cho consumer, dữ liệu/action nào có thể bị ảnh hưởng và cách chứng minh endpoint/credential đã ngừng hoạt động. Deprecation không tự thu hồi credential; revoke một key không tự loại bỏ route cũ; và ticket ghi “đã revoke” chưa đủ làm bằng chứng nếu chưa xác minh từ đường truy cập thực tế.
+Within `SECURITY_API_SECURITY`, deployment checklists must tie to specific endpoints, objects, callers, tenants, and business flows. Know which consumers use an API, which credentials represent them, which data/actions could be impacted, and how to prove endpoints/credentials have stopped working. Deprecation does not automatically revoke credentials; revoking a key does not automatically remove old routes; and a ticket marked "revoked" is insufficient evidence without verifying real access paths.
 
-## 1. Phân biệt deprecation, disable, revoke và sunset
+## 1. Distinguish deprecation, disable, revoke, and sunset
 
-Các từ này liên quan nhưng không đồng nghĩa:
+These terms are related but not synonymous:
 
-| Hành động | Ý nghĩa | Ví dụ |
+| Action | Meaning | Example |
 |---|---|---|
-| Deprecation | Công bố một API/field/version sẽ ngừng hỗ trợ; bắt đầu migration window | Thông báo version 1 sẽ sunset vào ngày đã công bố |
-| Disable | Tạm dừng một route, client hoặc credential theo cấu hình | Tắt integration trong khi điều tra |
-| Revoke | Thu hồi hiệu lực credential/grant đã cấp | Revoke API key bị lộ hoặc refresh token |
-| Expire | Credential hết hạn theo thời gian đã đặt | Access token hết hạn sau thời lượng ngắn |
-| Sunset/retirement | Kết thúc hỗ trợ và ngừng phục vụ API/version | Xóa route cũ khỏi gateway và service |
-| Rotate | Thay credential cũ bằng credential mới theo quy trình overlap | Phát hành API key mới rồi revoke key cũ |
+| Deprecation | Announce an API/field/version will end support; open migration window | Announce version 1 will sunset on a published date |
+| Disable | Temporarily pause a route, client, or credential via config | Disable an integration during investigation |
+| Revoke | Withdraw validity of an issued credential/grant | Revoke a leaked API key or refresh token |
+| Expire | Credential expires at its configured lifetime | Access token expires after a short duration |
+| Sunset/retirement | End support and stop serving an API/version | Remove old route from gateway and service |
+| Rotate | Replace an old credential with a new one via an overlap process | Issue new API key then revoke old key |
 
-Deprecation thường có kế hoạch và thông báo trước; revoke có thể cần thực hiện ngay khi có compromise hoặc thay đổi quyền. Disable có thể tạm thời và có thể bật lại; revoke là hành động bảo mật có audit và thường cần cấp credential mới nếu muốn khôi phục quyền. Sunset loại bỏ endpoint khỏi đường phục vụ, còn revoke credential ngăn một identity cụ thể tiếp tục sử dụng.
+Deprecation is typically planned with advance notice; revocation may need immediate execution upon compromise or privilege changes. Disabling can be temporary and reversible; revocation is an audited security action usually requiring a new credential to restore access. Sunset removes the endpoint from serving paths, whereas credential revocation stops a specific identity from continuing access.
 
-### 1.1. Ví dụ phân biệt
+### 1.1. Examples illustrating differences
 
-- API /v1/orders được deprecate vì consumer cần chuyển sang /v2/orders; trong migration window, version cũ vẫn hoạt động nhưng phải tuân thủ security policy hiện hành.
-- API key của một integration bị lộ; key đó cần revoke ngay, kể cả endpoint mà nó gọi chưa bị deprecate.
-- Một tenant chấm dứt hợp đồng; client credentials và grants của tenant cần disable/revoke theo quy trình, sau đó xử lý data retention và route riêng nếu có.
-- Một endpoint debug không có consumer hợp lệ; endpoint cần được gỡ khỏi gateway/runtime, không chỉ thêm nhãn deprecated.
+- `/v1/orders` is deprecated so consumers migrate to `/v2/orders`; during the migration window, the old version stays active while enforcing current security policies.
+- An integration's API key leaks; that key must be revoked immediately even though the endpoints it calls are not deprecated.
+- A tenant terminates its contract; the tenant's client credentials and grants are disabled/revoked per procedure, followed by data retention and dedicated route cleanup if applicable.
+- A debug endpoint has no legitimate consumers; the endpoint must be removed from gateway/runtime rather than merely tagged deprecated.
 
-## 2. Phạm vi tài sản cần quản lý vòng đời
+## 2. Scope of lifecycle-managed assets
 
-Đừng chỉ nghĩ deprecation là việc đổi URL. Một API system có nhiều loại tài sản cần inventory và trạng thái lifecycle:
+Do not think of deprecation solely as changing URLs. An API system contains many asset types requiring lifecycle tracking and status:
 
-| Tài sản | Ví dụ | Hành động vòng đời |
+| Asset | Examples | Lifecycle actions |
 |---|---|---|
-| API version/endpoint | /v1/payments, legacy route | Deprecate, migrate consumer, sunset |
-| Request/response field | Field cũ, field nhạy cảm | Deprecate, stop accepting/returning, remove |
-| OAuth client/integration | Partner app, service client | Disable client, rotate secret, revoke grant |
-| API key | Key theo integration hoặc tenant | Rotate, revoke, xác minh key cũ bị từ chối |
-| Access/refresh token | JWT, opaque token | Expire, revoke, introspection/denylist |
-| Signing/encryption key | Webhook signing key, KMS key | Rotate, revoke/disable version, re-sign nếu cần |
-| TLS/mTLS certificate | Gateway, workload identity | Rotate, revoke certificate, cập nhật trust |
-| Service account/role grant | Workload permission, support grant | Thu hồi scope/role, disable identity |
-| Webhook subscription | Callback URL và signing secret | Disable subscription, rotate secret, ngừng delivery |
-| Network/gateway policy | Route, allow-list, ingress mapping | Remove route/rule, verify runtime |
-| SDK/client configuration | Mobile app, partner SDK | Publish migration, stop old behavior |
+| API version/endpoint | `/v1/payments`, legacy routes | Deprecate, migrate consumers, sunset |
+| Request/response field | Legacy fields, sensitive fields | Deprecate, stop accepting/returning, remove |
+| OAuth client/integration | Partner apps, service clients | Disable client, rotate secret, revoke grants |
+| API key | Per-integration or per-tenant keys | Rotate, revoke, verify old key rejection |
+| Access/refresh token | JWTs, opaque tokens | Expire, revoke, introspection/denylist |
+| Signing/encryption key | Webhook signing keys, KMS keys | Rotate, revoke/disable versions, re-sign if needed |
+| TLS/mTLS certificate | Gateways, workload identities | Rotate, revoke certificates, update trust stores |
+| Service account/role grant | Workload permissions, support grants | Withdraw scopes/roles, disable identities |
+| Webhook subscription | Callback URLs and signing secrets | Disable subscriptions, rotate secrets, halt delivery |
+| Network/gateway policy | Routes, allowlists, ingress mappings | Remove routes/rules, verify runtime |
+| SDK/client configuration | Mobile apps, partner SDKs | Publish migrations, halt legacy behavior |
 
-Mỗi tài sản nên có identifier không bí mật, owner, environment, tenant/client scope, purpose, ngày tạo, ngày hết hạn hoặc review, trạng thái, dependency và bằng chứng thay đổi. Không ghi secret value vào inventory.
+Every asset should track a non-secret identifier, owner, environment, tenant/client scope, purpose, creation date, expiration or review date, status, dependencies, and change evidence. Never record raw secret values in the inventory.
 
-## 3. Inventory và xác định owner trước khi deprecate
+## 3. Inventory and identify owners before deprecating
 
-Không thể sunset an toàn nếu chưa biết ai đang dùng endpoint hoặc credential. Kết hợp nhiều nguồn để tránh bỏ sót consumer ít hoạt động:
+You cannot safely sunset an asset without knowing who relies on the endpoint or credential. Combine multiple sources to avoid missing low-frequency consumers:
 
-- API gateway/ingress route và access logs.
-- OpenAPI/contract registry và API catalog.
-- OAuth client registry, API key store, certificate inventory và service account list.
-- Usage ledger, rate-limit records và audit events.
-- Distributed traces, job scheduler và batch configuration.
-- Partner integration register, support ticket và owner metadata.
-- Source code/SDK versions và deployment manifests.
-- Webhook subscriptions, callback delivery logs và retry queues.
+- API gateway/ingress routes and access logs.
+- OpenAPI/contract registries and API catalogs.
+- OAuth client registries, API key stores, certificate inventories, and service account lists.
+- Usage ledgers, rate-limit records, and audit events.
+- Distributed traces, job schedulers, and batch configurations.
+- Partner integration registers, support tickets, and owner metadata.
+- Source code/SDK versions and deployment manifests.
+- Webhook subscriptions, callback delivery logs, and retry queues.
 
 ### 3.1. Endpoint/consumer inventory
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Service/API/version | Xác định API đang được quản lý |
-| Host, route template, method | Xác định đường truy cập thực tế |
-| Consumer/client ID | Xác định integration đã đăng ký |
-| Tenant/account | Xác định phạm vi dữ liệu và quota |
-| Owner/contact | Người chịu trách nhiệm migration |
-| Credential ID/key ID | Liên kết credential mà không lưu secret |
-| Last seen/usage window | Đánh giá mức sử dụng |
-| Operation/data scope | Xác định side effect và độ nhạy cảm |
-| Replacement/version | Hướng chuyển đổi |
-| Deprecation/sunset date | Mốc lifecycle |
-| Status/evidence reference | Theo dõi tiến độ và bằng chứng |
+| Service/API/version | Identify the managed API |
+| Host, route template, method | Identify actual access paths |
+| Consumer/client ID | Identify registered integrations |
+| Tenant/account | Identify data scope and quotas |
+| Owner/contact | Person accountable for migration |
+| Credential ID/key ID | Link credentials without storing secrets |
+| Last seen/usage window | Evaluate usage patterns |
+| Operation/data scope | Identify side effects and sensitivity |
+| Replacement/version | Migration target |
+| Deprecation/sunset date | Lifecycle milestones |
+| Status/evidence reference | Track progress and evidence |
 
-### 3.2. Đừng kết luận “không dùng” chỉ từ một cửa sổ ngắn
+### 3.2. Do not assume "unused" from a short window
 
-Consumer có thể chỉ chạy cuối tháng, cuối quý, khi đối soát hoặc khi disaster recovery. Mobile app cũ cũng có thể hoạt động không thường xuyên. Trước khi đánh dấu endpoint/credential không còn dùng:
+Consumers may run only at month-end, quarter-end, during reconciliation, or during disaster recovery. Older mobile apps may also connect infrequently. Before marking an endpoint/credential unused:
 
-1. Chọn usage window bao phủ chu kỳ nghiệp vụ phù hợp.
-2. Xem cả success, denied, retry và asynchronous delivery.
-3. Đối chiếu lịch batch, webhook và job vận hành.
-4. Hỏi owner/partner nếu consumer còn hợp đồng hoặc SLA.
-5. Kiểm tra có traffic qua gateway khác hoặc gọi backend trực tiếp không.
-6. Ghi nhận mức độ tin cậy của kết luận và nguồn dữ liệu.
+1. Select a usage window spanning relevant business cycles.
+2. Check successes, denials, retries, and asynchronous deliveries.
+3. Cross-check batch, webhook, and operational job schedules.
+4. Consult owners/partners if consumers hold active contracts or SLAs.
+5. Check for traffic arriving via alternate gateways or direct backend calls.
+6. Document confidence level and data sources behind the conclusion.
 
-Không có traffic trong logs không chứng minh endpoint không reachable hoặc không có consumer. Runtime route inventory và network exposure vẫn phải được kiểm tra.
+Zero traffic in logs does not prove an endpoint is unreachable or lacks consumers. Runtime route inventories and network exposure must still be inspected.
 
-## 4. Lập kế hoạch deprecation
+## 4. Planning deprecation
 
-Một kế hoạch deprecation cần xác định mục tiêu, phạm vi, người bị ảnh hưởng, mốc thời gian và tiêu chí hoàn tất. Không dùng một ngày sunset chung cho mọi API nếu consumer, hợp đồng và rủi ro khác nhau.
+A deprecation plan defines objectives, scope, affected parties, milestones, and completion criteria. Do not apply a single sunset date across all APIs when consumers, contracts, and risks differ.
 
-### 4.1. Các quyết định trước khi thông báo
+### 4.1. Decisions before announcing
 
-- Endpoint/version/field nào bị deprecate?
-- Vì sao thay đổi: security, compatibility, performance, product lifecycle hay compliance?
-- Replacement API/field là gì?
-- Consumer nào đang sử dụng và ai là owner?
-- Có thay đổi authentication, scope, tenant behavior hoặc response field không?
-- API cũ có lỗ hổng cần disable ngay hay có thể duy trì trong migration window?
-- Ngày thông báo, ngày deprecation có hiệu lực và ngày sunset?
-- Consumer cần thời gian phát triển, test và release bao lâu?
-- Có SDK, sample code và migration guide không?
-- Tiêu chí nào cho phép chuyển sang bước sunset?
+- Which endpoints/versions/fields are being deprecated?
+- Why is the change occurring: security, compatibility, performance, product lifecycle, or compliance?
+- What is the replacement API/field?
+- Which consumers are using it and who are their owners?
+- Are authentication, scopes, tenant behaviors, or response fields changing?
+- Does the old API contain a vulnerability requiring immediate disablement, or can it remain available during the migration window?
+- What are the announcement date, deprecation effective date, and sunset date?
+- How much time do consumers need for development, testing, and release?
+- Are SDKs, sample code, and migration guides available?
+- What criteria allow proceeding to sunset?
 
-### 4.2. Migration window theo rủi ro
+### 4.2. Risk-based migration windows
 
-Thời gian deprecation nên dựa trên số lượng consumer, tần suất sử dụng, độ phức tạp schema, khả năng thay credential, tác động downtime, SLA, security risk và yêu cầu hợp đồng/pháp lý. Không có một khoảng thời gian cố định phù hợp cho mọi API.
+Deprecation duration should factor in consumer count, call frequency, schema complexity, credential replacement feasibility, downtime impact, SLAs, security risks, and contractual/legal obligations. No fixed timeline suits every API.
 
-Nếu endpoint cũ có cross-tenant access hoặc cho phép action trái quyền, cần sửa/disable ngay theo incident process; không giữ lỗ hổng đến ngày sunset chỉ để bảo đảm tương thích.
+If a legacy endpoint exposes cross-tenant access or permits unauthorized actions, fix or disable it immediately per the incident process; never retain a live vulnerability until sunset solely for compatibility.
 
-### 4.3. Thông báo deprecation
+### 4.3. Deprecation notices
 
-Thông báo cần nêu endpoint/version/field bị ảnh hưởng, thời điểm deprecation và sunset theo múi giờ rõ ràng, replacement và migration steps, thay đổi authentication/permission/schema/error/rate limit, cách test sandbox, owner hỗ trợ và hành vi sau sunset.
+Notices must state affected endpoints/versions/fields, deprecation and sunset timestamps in explicit timezones, replacements and migration steps, changes to authentication/permissions/schemas/errors/rate limits, sandbox testing instructions, support owners, and post-sunset behavior.
 
-Có thể dùng các HTTP header phù hợp như Deprecation, Sunset và Link với quan hệ rel="deprecation" nếu API contract và gateway hỗ trợ. Header là tín hiệu bổ sung; không thay thông báo trực tiếp tới consumer hoặc tài liệu migration.
+Use appropriate HTTP headers such as `Deprecation`, `Sunset`, and `Link` with `rel="deprecation"` if supported by the API contract and gateway. Headers are supplementary signals; they do not replace direct outreach to consumers or migration documentation.
 
-Ví dụ response header minh họa:
+Illustrative response header example:
 
 ~~~http
 Deprecation: @1780272000
@@ -127,190 +127,190 @@ Sunset: Wed, 30 Jun 2027 00:00:00 GMT
 Link: <https://api.example.com/docs/migrate-v1>; rel="deprecation"
 ~~~
 
-Giá trị thời gian chỉ minh họa định dạng; hãy dùng ngày thực tế đã được phê duyệt và kiểm tra parser của client. Không tự suy ra ngày sunset từ thời điểm deploy.
+Timestamps illustrate format only; use approved real dates and test client parsers. Never infer sunset dates directly from deployment timestamps.
 
-## 5. Checklist deprecation theo giai đoạn
+## 5. Phased deprecation checklist
 
-### 5.1. Trước khi công bố
+### 5.1. Before announcement
 
-- [ ] Endpoint/version/field và môi trường bị ảnh hưởng được xác định chính xác.
-- [ ] Security review đánh giá liệu endpoint cũ có thể tiếp tục phục vụ an toàn trong migration window.
-- [ ] Inventory consumer, tenant, client ID, owner và credential ID đã được cập nhật.
-- [ ] Usage window đủ bao phủ batch, webhook và consumer ít hoạt động.
-- [ ] Replacement API và migration guide đã sẵn sàng.
-- [ ] Contract/OpenAPI và SDK documentation đã được cập nhật.
-- [ ] Ngày thông báo, ngày deprecation và sunset được phê duyệt.
-- [ ] Error behavior sau sunset đã được định nghĩa.
-- [ ] Monitoring/dashboard và alert cho traffic version cũ đã sẵn sàng.
-- [ ] Có rollback/forward-fix plan và người chịu trách nhiệm.
+- [ ] Affected endpoints/versions/fields and environments are precisely identified.
+- [ ] Security review determines whether the legacy endpoint can safely remain active during the migration window.
+- [ ] Consumer, tenant, client ID, owner, and credential ID inventory is up to date.
+- [ ] Usage window sufficiently covers batch jobs, webhooks, and infrequent consumers.
+- [ ] Replacement API and migration guide are ready.
+- [ ] Contracts/OpenAPI and SDK documentation are updated.
+- [ ] Announcement, deprecation, and sunset dates are approved.
+- [ ] Post-sunset error behavior is defined.
+- [ ] Monitoring/dashboards and alerts for legacy version traffic are ready.
+- [ ] A rollback/forward-fix plan and accountable owner exist.
 
-### 5.2. Trong migration window
+### 5.2. During the migration window
 
-- [ ] Consumer nhận thông báo qua kênh đã đăng ký.
-- [ ] Deprecation metadata được trả đúng theo contract nếu có.
-- [ ] Traffic cũ và mới được đo riêng theo route/version/client.
-- [ ] Consumer đã chuyển đổi được xác minh qua telemetry hoặc owner confirmation.
-- [ ] Authentication/authorization của endpoint cũ vẫn được enforce.
-- [ ] Không có field nhạy cảm hoặc security bypass chỉ tồn tại ở version cũ.
-- [ ] Error rate, retry và support issue được theo dõi.
-- [ ] Consumer không hoạt động được liên hệ theo lịch nghiệp vụ phù hợp.
-- [ ] Exception gia hạn có owner, lý do, phạm vi và expiry.
-- [ ] Không gia hạn chỉ vì không có số liệu usage đủ tin cậy.
+- [ ] Consumers receive notices via registered channels.
+- [ ] Deprecation metadata is returned per contract where applicable.
+- [ ] Old and new traffic are measured separately by route/version/client.
+- [ ] Migrated consumers are confirmed via telemetry or owner sign-off.
+- [ ] Legacy endpoints continue enforcing authentication/authorization.
+- [ ] No sensitive fields or security bypasses exist exclusively on old versions.
+- [ ] Error rates, retries, and support issues are monitored.
+- [ ] Inactive consumers are contacted on an appropriate business schedule.
+- [ ] Extension exceptions specify owner, rationale, scope, and expiration.
+- [ ] Extensions are not granted merely due to unreliable usage metrics.
 
-### 5.3. Trước ngày sunset
+### 5.3. Before the sunset date
 
-- [ ] Owner xác nhận consumer đã migrate hoặc exception được phê duyệt.
-- [ ] Usage trong cửa sổ cuối không cho thấy consumer hợp lệ chưa được xử lý.
-- [ ] Gateway, ingress, CDN và service route removal đã được chuẩn bị.
-- [ ] Test xác nhận endpoint mới hoạt động cho các consumer cần thiết.
-- [ ] Test endpoint cũ không còn thực hiện business side effect sau sunset.
-- [ ] Cache, SDK, webhook retry và scheduled job có kế hoạch xử lý.
-- [ ] Support/on-call có runbook và thông điệp cho request còn gọi endpoint cũ.
-- [ ] Audit evidence và change approval đã được lưu.
+- [ ] Owners confirm consumers have migrated or exceptions are approved.
+- [ ] Traffic during the final window shows no unhandled legitimate consumers.
+- [ ] Gateway, ingress, CDN, and service route removals are staged.
+- [ ] Tests confirm the new endpoint works for required consumers.
+- [ ] Tests confirm the old endpoint produces no business side effects after sunset.
+- [ ] Plans exist for caches, SDKs, webhook retries, and scheduled jobs.
+- [ ] Support/on-call have runbooks and messaging for callers still hitting the legacy endpoint.
+- [ ] Audit evidence and change approvals are stored.
 
-### 5.4. Sau sunset
+### 5.4. After sunset
 
-- [ ] Gateway mapping và backend handler cũ đã bị gỡ hoặc vô hiệu hóa.
-- [ ] Không còn direct backend/alternate host route phục vụ endpoint cũ.
-- [ ] Request cũ nhận response đã công bố, không fallback sang implementation yếu hơn.
-- [ ] Không có database mutation, outbox event, queue job hoặc downstream call từ request sunset.
-- [ ] CDN/proxy/client cache không tiếp tục trả dữ liệu cũ trái policy.
-- [ ] Telemetry ghi nhận consumer còn gọi và route đến owner phù hợp.
-- [ ] Credential chỉ dùng cho endpoint cũ được revoke nếu không còn purpose hợp lệ.
-- [ ] API catalog, contract registry và SDK docs phản ánh trạng thái retired.
-- [ ] Evidence pack có kết quả xác minh runtime và người phê duyệt closure.
+- [ ] Gateway mappings and legacy backend handlers are removed or disabled.
+- [ ] No direct backend or alternate host routes continue serving the legacy endpoint.
+- [ ] Old requests receive the published response without falling back to weaker implementations.
+- [ ] Zero database mutations, outbox events, queue jobs, or downstream calls stem from sunset requests.
+- [ ] CDN/proxy/client caches do not keep serving stale data contrary to policy.
+- [ ] Telemetry records remaining callers and routes follow-ups to appropriate owners.
+- [ ] Credentials used solely for the legacy endpoint are revoked if no valid purpose remains.
+- [ ] API catalogs, contract registries, and SDK docs reflect the `retired` status.
+- [ ] Evidence packages include runtime verification results and closure approval.
 
-## 6. Kế hoạch revoke credential và grant
+## 6. Credential and grant revocation planning
 
-Revoke có thể ảnh hưởng trực tiếp đến availability và business operation. Trước khi revoke, xác định credential nào, identity nào, scope nào và resource nào bị ảnh hưởng. Khi credential bị compromise, containment thường quan trọng hơn migration window; không trì hoãn revoke chỉ để chờ consumer phản hồi.
+Revocation can directly impact availability and business operations. Prior to revoking, identify which credentials, identities, scopes, and resources are affected. When a credential is compromised, containment generally outweighs migration windows; never delay revoking a compromised credential merely to wait for consumer responses.
 
-### 6.1. Các trường hợp cần revoke
+### 6.1. Scenarios requiring revocation
 
-- Secret/key/token bị lộ hoặc nghi ngờ bị lộ.
-- Nhân viên/service account/partner không còn nhu cầu truy cập.
-- Tenant/account bị đóng hoặc bị suspend theo policy.
-- Scope/role/grant được cấp sai hoặc quá rộng.
-- Certificate bị compromise hoặc workload identity không còn tin cậy.
-- Integration bị thay thế và credential cũ không còn dùng.
-- Có dấu hiệu abuse, credential sharing hoặc usage không phù hợp.
-- Credential vượt quá thời hạn review/rotation theo policy.
+- Secrets/keys/tokens are leaked or suspected leaked.
+- Employees/service accounts/partners no longer require access.
+- Tenants/accounts are closed or suspended per policy.
+- Scopes/roles/grants were issued erroneously or overly broadly.
+- Certificates are compromised or workload identities are no longer trusted.
+- Integrations are replaced and old credentials are unused.
+- Signs of abuse, credential sharing, or improper usage appear.
+- Credentials exceed policy review/rotation deadlines.
 
-### 6.2. Phân loại revoke
+### 6.2. Revocation types
 
-| Loại | Hành động | Lưu ý |
+| Type | Action | Considerations |
 |---|---|---|
-| API key | Đánh dấu key ID revoked tại nơi xác minh key | Xác minh mọi gateway/backend replica nhận trạng thái mới |
-| OAuth client secret | Disable secret cũ, phát hành secret mới hoặc revoke client | Kiểm tra overlap và client credentials grant |
-| Access token opaque | Revoke/introspection state | Cache introspection phải có TTL/invalidation phù hợp |
-| JWT access token | Denylist theo jti, revoke session/grant hoặc giảm lifetime | JWT tự chứa thường không tự mất hiệu lực khi database thay đổi |
-| Refresh token | Revoke token/family/session | Ngăn refresh tạo access token mới |
-| Signing key | Ngừng tin key ID, rotate key và xử lý token/event đã ký | Phân biệt key ký token, webhook và key mã hóa |
-| TLS/mTLS certificate | Revoke certificate/identity và cấp mới | Kiểm tra trust store, CRL/OCSP hoặc workload CA behavior |
-| Service account/grant | Disable identity hoặc thu hồi role/scope | Kiểm tra job và workload phụ thuộc |
-| Webhook secret | Rotate signing secret, từ chối signature cũ theo policy | Hỗ trợ overlap có thời hạn nếu không phải compromise |
+| API key | Mark key ID revoked at key verification store | Verify all gateway/backend replicas receive updated state |
+| OAuth client secret | Disable old secret, issue new secret, or revoke client | Check overlaps and client credentials grants |
+| Opaque access token | Revoke/update introspection state | Introspection caches require aligned TTL/invalidation |
+| JWT access token | Denylist by `jti`, revoke session/grant, or shorten lifetime | Self-contained JWTs do not automatically invalidate when DB state changes |
+| Refresh token | Revoke token/family/session | Prevent refreshes from minting new access tokens |
+| Signing key | Distrust key ID, rotate key, and handle signed tokens/events | Distinguish token signing keys, webhook keys, and encryption keys |
+| TLS/mTLS certificate | Revoke certificate/identity and re-issue | Verify trust stores, CRL/OCSP, or workload CA behavior |
+| Service account/grant | Disable identity or withdraw roles/scopes | Check dependent jobs and workloads |
+| Webhook secret | Rotate signing secret, reject old signatures per policy | Support time-bound overlap when not a compromise |
 
-### 6.3. JWT và giới hạn thu hồi tức thời
+### 6.3. JWTs and immediate revocation limits
 
-JWT access token tự chứa có thể tiếp tục được resource server chấp nhận đến khi hết hạn nếu verifier chỉ kiểm tra chữ ký và claim. Đổi trạng thái user hoặc revoke refresh token không tự động làm mọi access JWT đã phát hành mất hiệu lực.
+Self-contained JWT access tokens remain acceptable to resource servers until expiration if verifiers check only signatures and claims. Changing user status or revoking a refresh token does not automatically invalidate already-issued access JWTs.
 
-Các lựa chọn gồm access token lifetime ngắn; token introspection/session lookup với cache TTL có kiểm soát; denylist theo jti hoặc token/session identifier; key rotation/revocation khi signing key bị compromise; và sender-constrained token hoặc workload certificate khi phù hợp.
+Options include short access token lifetimes; token introspection/session lookups with controlled cache TTLs; denylists by `jti` or token/session identifiers; key rotation/revocation when signing keys are compromised; and sender-constrained tokens or workload certificates where appropriate.
 
-Không đưa raw token vào denylist/log. Dùng identifier hoặc hash an toàn theo thiết kế. Cần đo propagation delay giữa revoke store, gateway cache và resource server.
+Never place raw tokens in denylists/logs. Use appropriate identifiers or secure hashes by design. Measure propagation delays between revocation stores, gateway caches, and resource servers.
 
-### 6.4. Rotation có overlap và revoke có thời điểm rõ
+### 6.4. Overlap rotation and explicit revocation timing
 
-Với rotation định kỳ, có thể phát hành credential mới, cập nhật consumer, xác minh traffic bằng credential mới rồi revoke credential cũ. Overlap cần có start/end time, credential ID cũ/mới, consumer owner, scope, kế hoạch nếu migration thất bại và điều kiện revoke credential cũ.
+For routine rotation, issue new credentials, update consumers, verify traffic using the new credential, and then revoke the old credential. Overlaps require start/end times, old/new credential IDs, consumer owners, scopes, failure rollback plans, and old-credential revocation conditions.
 
-Nếu key cũ bị compromise, không kéo dài overlap chỉ vì integration chưa sẵn sàng. Dùng containment plan, cấp credential mới qua kênh an toàn và phối hợp owner theo incident process.
+If the old key is compromised, do not extend overlaps merely because an integration is unready. Execute the containment plan, issue new credentials via secure channels, and coordinate with owners under the incident process.
 
-## 7. Revoke runbook: từ quyết định đến xác minh
+## 7. Revocation runbook: from decision to verification
 
-Một quy trình revoke đáng tin cậy gồm các bước:
+A reliable revocation workflow covers:
 
-1. **Xác định đối tượng:** credential/grant ID, principal, client, tenant, environment và scope.
-2. **Xác định lý do:** compromise, owner departure, contract end, overprivilege, routine rotation hoặc incident.
-3. **Đánh giá blast radius:** endpoint, service, job, webhook, data access và downstream dependency bị ảnh hưởng.
-4. **Phê duyệt theo policy:** ghi actor yêu cầu, approver và emergency exception nếu có.
-5. **Containment:** disable/revoke ở source of truth và các verifier cần thiết.
-6. **Propagate:** invalidate cache/session, cập nhật gateway/mesh/resource server hoặc trust store.
-7. **Verify negative path:** thử credential cũ qua mọi entry point liên quan và xác nhận bị từ chối.
-8. **Verify no side effect:** không tạo job, mutation, event hoặc downstream call.
-9. **Issue replacement nếu cần:** cấp credential mới với least privilege và expiry phù hợp.
-10. **Monitor:** tìm usage tiếp tục bằng credential cũ, lỗi consumer và dấu hiệu credential reuse.
-11. **Close:** lưu evidence, cập nhật inventory và ghi người xác nhận.
+1. **Identify target:** credential/grant ID, principal, client, tenant, environment, and scope.
+2. **Identify reason:** compromise, owner departure, contract termination, over-privilege, routine rotation, or incident.
+3. **Assess blast radius:** affected endpoints, services, jobs, webhooks, data access, and downstream dependencies.
+4. **Approve per policy:** record requester, approver, and any emergency exceptions.
+5. **Containment:** disable/revoke at the source of truth and required verifiers.
+6. **Propagate:** invalidate caches/sessions, update gateways/meshes/resource servers or trust stores.
+7. **Verify negative path:** test the old credential across all relevant entry points and confirm rejection.
+8. **Verify zero side effects:** confirm no jobs, mutations, events, or downstream calls occur.
+9. **Issue replacement if needed:** issue new credentials with least privilege and appropriate expiry.
+10. **Monitor:** watch for ongoing attempts using old credentials, consumer errors, and credential reuse signals.
+11. **Close:** retain evidence, update inventories, and record the verifier.
 
-Với credential compromise, containment và revoke cần được ưu tiên; việc liên hệ consumer có thể diễn ra song song. Không chờ đủ audit report mới vô hiệu hóa credential bị lộ.
+During credential compromises, prioritize containment and revocation; consumer outreach can proceed in parallel. Never wait for a full audit report before invalidating leaked credentials.
 
-### 7.1. Xác minh revoke qua mọi đường
+### 7.1. Verify revocation across all paths
 
-Kiểm tra public API gateway và mọi region/zone; internal gateway hoặc alternate hostname; direct backend path trong network test zone được phép; service mesh/workload path; API key validation cache và token introspection cache; background worker, batch job và message consumer; webhook delivery/retry queue; credential được copy trong secret store, deployment hoặc old replica.
+Check public API gateways across all regions/zones; internal gateways or alternate hostnames; direct backend paths within authorized test network zones; service mesh/workload paths; API key validation caches and token introspection caches; background workers, batch jobs, and message consumers; webhook delivery/retry queues; and credentials copied into secret stores, deployments, or old replicas.
 
-Một lần request nhận 401 ở gateway chưa đủ nếu backend có thể bị gọi trực tiếp hoặc một region chưa nhận revoke event. Bằng chứng nên cho thấy credential cũ bị từ chối ở các verifier có liên quan.
+A single `401` at the gateway is insufficient if the backend can be reached directly or a region has not received the revocation event. Evidence should demonstrate old credentials are rejected across all relevant verifiers.
 
-### 7.2. Không vô tình revoke nhầm credential dùng chung
+### 7.2. Avoid accidentally revoking shared credentials
 
-Nếu nhiều integration dùng chung một key/service account, revoke có thể ảnh hưởng nhiều tenant. Đây là dấu hiệu thiết kế credential scope chưa tốt. Trước khi revoke, xác định dependency; nếu compromise đang diễn ra, vẫn cần containment nhưng phải theo incident plan. Sau đó tách credential theo client/tenant/workload để lần sau có thể revoke có chọn lọc.
+If multiple integrations share one key/service account, revocation can impact multiple tenants. This indicates poor credential scoping design. Check dependencies before revoking; during an active compromise, containment remains necessary per the incident plan. Afterwards, split credentials by client/tenant/workload so future revocations can be targeted.
 
-## 8. Audit evidence: cần chứng minh điều gì?
+## 8. Audit evidence: what must be proven?
 
-Audit evidence không chỉ là một dòng log “revoke succeeded”. Nó phải cho phép reviewer tái dựng ai quyết định, tài sản nào bị ảnh hưởng, thay đổi nào được áp dụng và kết quả đã được xác minh ra sao.
+Audit evidence is more than a log line saying `"revoke succeeded"`. It must allow a reviewer to reconstruct who made the decision, which assets changed, what modifications took effect, and how results were verified.
 
-Một evidence record tốt trả lời:
+A strong evidence record answers:
 
-- **Who:** ai yêu cầu, phê duyệt, thực hiện và xác minh?
-- **What:** endpoint/version/credential/grant nào bị thay đổi?
-- **Why:** lý do và ticket/incident/change reference nào?
-- **When:** thời điểm yêu cầu, phê duyệt, thực thi và xác minh theo UTC?
-- **Where:** environment, region, gateway, service và verifier nào?
-- **How:** policy/config/API operation nào đã thực hiện?
-- **Result:** thành công, thất bại, partial hay pending?
-- **Verification:** credential/route cũ đã bị từ chối và không còn side effect chưa?
-- **Exception:** có ngoại lệ, overlap hoặc rollback không; ai chịu trách nhiệm và khi nào hết hạn?
+- **Who:** who requested, approved, executed, and verified?
+- **What:** which endpoints/versions/credentials/grants changed?
+- **Why:** rationale and which ticket/incident/change reference applies?
+- **When:** request, approval, execution, and verification timestamps in UTC?
+- **Where:** which environments, regions, gateways, services, and verifiers?
+- **How:** which policy/config/API operations ran?
+- **Result:** succeeded, failed, partial, or pending?
+- **Verification:** are old credentials/routes rejected with zero side effects?
+- **Exception:** are there exceptions, overlaps, or rollbacks; who owns them and when do they expire?
 
-### 8.1. Evidence tối thiểu cho deprecation
+### 8.1. Minimum evidence for deprecation
 
-- Approved deprecation plan và owner.
-- Inventory consumer/tenant/client bị ảnh hưởng.
-- Bản thông báo đã gửi, thời điểm và danh sách recipient/channel.
-- Contract/OpenAPI/SDK version trước và sau.
-- Usage report trong migration window.
-- Migration confirmation hoặc exception được phê duyệt.
-- Sunset change/deployment record.
-- Test result cho route cũ, route mới và side effect.
-- Runtime/gateway verification sau deploy.
-- Closure approval và residual risk.
+- Approved deprecation plan and owner.
+- Inventory of affected consumers/tenants/clients.
+- Sent notices, timestamps, and recipient/channel lists.
+- Before-and-after contract/OpenAPI/SDK versions.
+- Usage reports covering the migration window.
+- Migration confirmations or approved exceptions.
+- Sunset change/deployment records.
+- Test results for old routes, new routes, and side effects.
+- Post-deployment runtime/gateway verification.
+- Closure approval and residual risk.
 
-### 8.2. Evidence tối thiểu cho revoke
+### 8.2. Minimum evidence for revocation
 
-- Credential/grant ID không bí mật và principal/client liên quan.
-- Revoke reason, incident/change ticket và approver.
-- Timestamp yêu cầu, thời điểm source of truth đổi trạng thái.
-- Revoke operation result từ identity/key/certificate provider.
+- Non-secret credential/grant IDs and linked principals/clients.
+- Revocation reason, incident/change ticket, and approver.
+- Request timestamp and timestamp when the source of truth updated state.
+- Revoke operation outcome from identity/key/certificate providers.
 - Cache/session/replica propagation status.
-- Negative test với credential cũ.
-- Test qua các entry point cần thiết.
-- Bằng chứng không có side effect sau khi bị từ chối.
-- Replacement credential ID nếu có, không kèm secret.
-- Monitoring kết quả sau revoke và người xác minh.
+- Negative tests using the old credential.
+- Tests across all required entry points.
+- Proof of zero side effects following rejection.
+- Replacement credential ID if issued, excluding the secret.
+- Post-revocation monitoring results and verifier identity.
 
-### 8.3. Evidence cho audit integrity
+### 8.3. Evidence for audit integrity
 
-Audit trail cần được bảo vệ khỏi sửa/xóa trái phép:
+Audit trails must be protected against unauthorized modification/deletion:
 
-- Ghi append-only hoặc dùng storage có immutability/WORM khi yêu cầu.
-- Đồng bộ thời gian và ghi timestamp UTC.
-- Gắn actor, operation ID, correlation ID và change reference.
-- Phân quyền đọc/xuất audit riêng với quyền sửa cấu hình.
-- Theo dõi việc thay đổi retention, export và deletion.
-- Có checksum/signature hoặc chain/integrity control khi threat model yêu cầu.
-- Backup và kiểm thử khả năng truy xuất evidence.
-- Ghi nhận log pipeline drop, ingestion delay và storage failure.
+- Write append-only or use storage with immutability/WORM where required.
+- Synchronize clocks and record UTC timestamps.
+- Attach actor, operation ID, correlation ID, and change reference.
+- Separate audit read/export permissions from configuration edit permissions.
+- Monitor modifications to retention, exports, and deletions.
+- Enforce checksums/signatures or chaining/integrity controls when required by the threat model.
+- Back up and test evidence retrievability.
+- Track log pipeline drops, ingestion delays, and storage failures.
 
-Không lưu secret/token raw trong audit evidence. Với credential, lưu key ID, certificate serial/thumbprint hoặc token/session identifier phù hợp; không lưu private key, API key value hoặc bearer token.
+Never store raw secrets/tokens in audit evidence. For credentials, record key IDs, certificate serials/thumbprints, or appropriate token/session identifiers; never store private keys, API key values, or bearer tokens.
 
-## 9. Mẫu audit event và change record
+## 9. Sample audit events and change records
 
-Ví dụ structured audit event:
+Illustrative structured audit event:
 
 ~~~json
 {
@@ -343,9 +343,9 @@ Ví dụ structured audit event:
 }
 ~~~
 
-Đây là ví dụ minh họa; schema cần phù hợp audit platform. Không đưa secret, raw token, private key hoặc toàn bộ request vào event. Trường entryPointsChecked chỉ là số lượng; report chi tiết nên tham chiếu evidence artifact có quyền truy cập hạn chế.
+This is an illustrative example; align schemas with your audit platform. Never include secrets, raw tokens, private keys, or full requests in events. `entryPointsChecked` is only a count; detailed reports should reference restricted-access evidence artifacts.
 
-### 9.1. Mẫu change record
+### 9.1. Sample change record
 
 ~~~yaml
 change:
@@ -371,166 +371,166 @@ change:
   status: closed
 ~~~
 
-Mẫu không phải cấu hình revoke có thể chạy trực tiếp. Thay identifier, owner, approval và timestamp bằng giá trị thực của change; không ghi credential value.
+This template is not an executable revocation config. Replace identifiers, owners, approvals, and timestamps with actual change values; never record credential values.
 
-## 10. Evidence retention, privacy và access control
+## 10. Evidence retention, privacy, and access control
 
-Audit evidence có thể chứa user ID, tenant ID, IP, endpoint, business reference và incident detail. Cần lưu đủ để điều tra nhưng không giữ dữ liệu không cần thiết vô thời hạn.
+Audit evidence can contain user IDs, tenant IDs, IPs, endpoints, business references, and incident details. Retain enough for investigation without keeping unnecessary data indefinitely.
 
-Thiết kế retention:
+Retention design:
 
-- Xác định loại evidence và mục đích: security audit, compliance, billing, operational troubleshooting.
-- Áp retention theo policy/pháp lý và data classification.
-- Phân biệt raw logs, summarized audit events và evidence artifact.
-- Redact token, secret, password, request body và PII không cần thiết.
-- Mã hóa at rest/in transit và giới hạn role đọc.
-- Audit cả việc truy cập/export evidence.
-- Legal hold/incident hold có owner, scope và expiry/review.
-- Xóa hoặc archive theo policy, giữ chain-of-custody nếu cần.
+- Define evidence categories and purposes: security auditing, compliance, billing, operational troubleshooting.
+- Enforce retention per policies/regulations and data classification.
+- Distinguish raw logs, summarized audit events, and evidence artifacts.
+- Redact tokens, secrets, passwords, request bodies, and unnecessary PII.
+- Encrypt at rest/in transit and restrict read roles.
+- Audit access/exports of evidence itself.
+- Legal holds/incident holds have owners, scope, and expiration/review.
+- Purge or archive per policy while preserving chain of custody where required.
 
-Không dùng retention dài để bù cho schema audit kém. Evidence cần cấu trúc, có timestamp và correlation ID để truy xuất mà không cần lưu toàn bộ payload nhạy cảm.
+Never use long retention to compensate for poor audit schemas. Evidence should be structured with timestamps and correlation IDs for retrieval without storing entire sensitive payloads.
 
-## 11. Revoke và deprecation có liên quan đến cache, replica và asynchronous work
+## 11. Revocation and deprecation across caches, replicas, and async work
 
-Thay đổi trạng thái ở một database không bảo đảm mọi component nhận ngay. Credential có thể nằm trong cache gateway, JWKS cache, introspection cache, secret mount, environment variable, worker process hoặc queue.
+Updating state in one database does not guarantee every component sees it immediately. Credentials can reside in gateway caches, JWKS caches, introspection caches, secret mounts, environment variables, worker processes, or queues.
 
-Kiểm tra TTL/invalidation của API key cache; JWKS/key cache và hành vi khi key bị remove; token introspection cache và session revocation propagation; secret rotation/reload trong pod và worker; certificate trust store, CRL/OCSP và mesh certificate refresh; CDN/gateway route cache và DNS propagation; retry queue, scheduled job, delayed message và in-flight request đã xác thực trước thời điểm revoke.
+Inspect TTL/invalidation across API key caches; JWKS/key caches and behavior when keys are removed; token introspection caches and session revocation propagation; secret rotation/reloads inside pods and workers; certificate trust stores, CRL/OCSP, and mesh certificate refreshes; CDN/gateway route caches and DNS propagation; and retry queues, scheduled jobs, delayed messages, and in-flight requests authenticated prior to revocation.
 
-### 11.1. In-flight request
+### 11.1. In-flight requests
 
-Một request đã vượt qua authentication trước khi revoke có thể vẫn đang xử lý. Policy cần xác định revoke chỉ chặn request mới hay phải hủy cả operation đang chạy. Với action tài chính, admin hoặc export dữ liệu nhạy cảm, có thể cần kiểm tra authorization gần thời điểm commit/side effect và hỗ trợ cancellation.
+A request that passed authentication before revocation may still be executing. Policies must decide whether revocation blocks only new requests or aborts running operations. For financial, admin, or sensitive export actions, re-checking authorization near commit/side-effect time and supporting cancellation may be needed.
 
-Không thể giả định revoke credential sẽ rollback một payment hoặc database transaction đã commit. Nếu action đã xảy ra, cần reconciliation/compensation theo workflow; audit phải phân biệt request được chấp nhận trước revoke với request bị từ chối sau revoke.
+Never assume revoking a credential rolls back an already-committed payment or database transaction. Once an action occurs, workflow reconciliation/compensation is needed; audits must distinguish requests accepted prior to revocation from those rejected afterward.
 
-### 11.2. Async job và webhook
+### 11.2. Async jobs and webhooks
 
-Job đã enqueue có thể chạy sau khi credential nguồn bị revoke. Cần xác định job được ủy quyền tại thời điểm enqueue hay phải kiểm tra lại grant khi thực thi. Với webhook, subscription bị disable cần dừng retry/delivery theo contract; secret rotate cần xác minh receiver đã chuyển key. Không để queue giữ payload nhạy cảm lâu hơn policy.
+Enqueued jobs may execute after the originating credential is revoked. Decide whether jobs are authorized at enqueue time or must re-verify grants at execution time. For webhooks, disabled subscriptions must halt retries/deliveries per contract; rotated secrets require confirming receivers adopted new keys. Never keep sensitive payloads in queues longer than policy permits.
 
-## 12. Emergency revoke và incident response
+## 12. Emergency revocation and incident response
 
-Khi có dấu hiệu credential compromise, ưu tiên containment và giảm blast radius. Quy trình khẩn cấp cần được chuẩn bị trước:
+When credential compromise is suspected, prioritize containment and blast-radius reduction. Prepare emergency procedures in advance:
 
-1. Xác minh credential ID/principal/tenant bị ảnh hưởng mà không chia sẻ secret.
-2. Tìm scope, endpoint, region và service đã được credential sử dụng.
-3. Disable/revoke credential tại source of truth.
-4. Invalidate cache/session và propagate đến verifier.
-5. Chặn đường alternate/direct backend nếu có.
-6. Kiểm tra activity từ thời điểm compromise nghi ngờ: success, denied, export, mutation và downstream action.
-7. Xác định dữ liệu bị đọc hoặc thay đổi; kích hoạt incident response phù hợp.
-8. Cấp credential mới qua secret manager/kênh đã xác minh nếu integration còn hợp lệ.
-9. Theo dõi usage của credential cũ và attempts tiếp tục sử dụng.
-10. Lưu audit evidence, timeline, approver và verification.
-11. Review nguyên nhân: secret exposure, shared credential, overly broad scope hoặc thiếu rotation.
+1. Identify affected credential IDs/principals/tenants without sharing secrets.
+2. Identify scopes, endpoints, regions, and services used by the credential.
+3. Disable/revoke the credential at the source of truth.
+4. Invalidate caches/sessions and propagate to verifiers.
+5. Block alternate/direct backend paths if present.
+6. Audit activity since suspected compromise: successes, denials, exports, mutations, and downstream actions.
+7. Identify data read or modified; trigger appropriate incident response.
+8. Issue new credentials via secret manager/verified channels if the integration remains valid.
+9. Monitor ongoing usage and continued attempts using the old credential.
+10. Store audit evidence, timeline, approvers, and verification.
+11. Review root causes: secret exposure, shared credentials, overly broad scopes, or missing rotation.
 
-Không gửi credential mới trong email/chat không bảo mật hoặc ghi vào ticket. Dùng secret manager hoặc kênh trao đổi được phê duyệt. Không bật lại credential cũ chỉ vì client chưa kịp cập nhật.
+Never send new credentials over unencrypted email/chat or log them in tickets. Use secret managers or approved exchange channels. Never re-enable old compromised credentials simply because a client has not updated yet.
 
-## 13. Rollback và exception an toàn
+## 13. Safe rollbacks and exceptions
 
-Rollback deprecation và rollback revoke có mức rủi ro khác nhau:
+Rolling back a deprecation and rolling back a revocation carry different risks:
 
-- Một route sunset có thể cần khôi phục tạm thời nếu migration gây outage; route khôi phục vẫn phải giữ security policy hiện hành, giới hạn thời gian và có owner.
-- Credential đã revoke do compromise không nên được kích hoạt lại. Cấp credential mới với scope tối thiểu và điều tra nguyên nhân.
-- Nếu revoke nhầm credential hợp lệ, thực hiện quy trình cấp mới; không nhất thiết phục hồi cùng secret cũ.
-- Temporary exception cần người phê duyệt, mục tiêu, tenant/client scope, expiry, monitoring và kế hoạch gỡ bỏ.
+- A sunset route may need temporary restoration if migration causes an outage; restored routes must retain current security policies, strict time limits, and an owner.
+- Credentials revoked due to compromise must never be reactivated. Issue new credentials with least privilege and investigate root cause.
+- If a valid credential is revoked by mistake, execute the new-issuance procedure; avoid restoring the exact old secret if unnecessary.
+- Temporary exceptions require an approver, objective, tenant/client scope, expiration, monitoring, and a removal plan.
 
-Trước khi rollback route, kiểm tra liệu API cũ có policy yếu hơn API mới, có field nhạy cảm hoặc endpoint khác đã thay đổi business invariant không. Rollback không được tái mở một security bypass đã biết.
+Before rolling back a route, verify whether the older API has weaker policies, exposes sensitive fields, or violates updated business invariants. Rollbacks must never reopen known security bypasses.
 
-## 14. Test plan và bằng chứng xác minh
+## 14. Test plan and verification evidence
 
-Không chỉ kiểm tra configuration file đã thay đổi. Cần test behavior qua runtime.
+Do not verify only configuration file diffs. Test actual runtime behavior.
 
-| Scenario | Expected result | Evidence cần lưu |
+| Scenario | Expected result | Evidence to retain |
 |---|---|---|
-| Deprecated endpoint trong migration window | Hoạt động theo policy hiện hành và phát deprecation metadata | Request/response đã redact, contract version |
-| Endpoint sau sunset | Không đến business handler; status theo contract | Gateway/runtime test, side-effect assertion |
-| Credential cũ sau revoke | Bị từ chối ở mọi verifier cần thiết | Negative test, audit event, propagation status |
-| Credential mới sau rotation | Chỉ hoạt động với scope đã cấp | Positive test và credential ID |
-| JWT đã revoke | Bị từ chối theo cơ chế revoke đã chọn | Introspection/denylist test và timestamp |
-| Key cache chưa refresh | Không tạo cửa sổ cho credential compromise vượt policy | Cache invalidation/TTL evidence |
-| Direct backend path | Không bypass gateway authentication | Network test và backend decision |
-| Cross-tenant request | Không đọc/sửa object tenant khác | Test principal/object fixture |
-| Async job sau revoke | Hành vi theo policy enqueue-time/execute-time | Queue/worker audit và operation status |
-| Webhook secret rotation | Signature key mới được nhận; key cũ bị từ chối sau overlap | Delivery test và receiver confirmation |
-| Certificate revoke/rotate | Workload cert cũ không được trust theo policy | mTLS test, serial/identity evidence |
-| Audit pipeline unavailable | Durable fallback hoặc action nhạy cảm bị dừng theo policy | Failure injection và recovery record |
-| Evidence export | Chỉ role được phép truy cập; không chứa secret | Access audit và redaction scan |
+| Deprecated endpoint during migration window | Operates under current policy and emits deprecation metadata | Redacted request/response, contract version |
+| Endpoint after sunset | Does not reach business handler; returns contract status | Gateway/runtime test, side-effect assertions |
+| Old credential after revocation | Rejected across all required verifiers | Negative tests, audit events, propagation status |
+| New credential after rotation | Operates only within granted scopes | Positive tests and credential ID |
+| Revoked JWT | Rejected per chosen revocation mechanism | Introspection/denylist test and timestamp |
+| Unrefreshed key cache | Creates no out-of-policy window for compromised credentials | Cache invalidation/TTL evidence |
+| Direct backend path | Cannot bypass gateway authentication | Network tests and backend decisions |
+| Cross-tenant request | Cannot read/modify other tenants' objects | Principal/object fixture tests |
+| Async job after revocation | Behaves per enqueue-time/execute-time policy | Queue/worker audits and operation statuses |
+| Webhook secret rotation | New signature key accepted; old key rejected after overlap | Delivery tests and receiver confirmation |
+| Certificate revocation/rotation | Old workload cert untrusted per policy | mTLS tests, serial/identity evidence |
+| Audit pipeline unavailable | Durable fallback or sensitive actions halted per policy | Failure injection and recovery records |
+| Evidence export | Accessible only by authorized roles; contains no secrets | Access audits and redaction scans |
 
-### 14.1. Negative test cho credential cũ
+### 14.1. Negative tests for old credentials
 
-Với mỗi credential bị revoke, gửi request đến endpoint đại diện qua public gateway; thử route/version liên quan khác nếu credential có scope rộng; kiểm tra region/replica khác; kiểm tra service-to-service path nếu credential được dùng nội bộ; xác minh response deny và không có side effect; kiểm tra log/audit không ghi raw credential.
+For each revoked credential, send requests to representative endpoints through the public gateway; try related routes/versions if the credential held broad scopes; check other regions/replicas; test service-to-service paths if used internally; verify denial responses and zero side effects; and confirm logs/audits do not record raw credentials.
 
-Dùng test credential đã được chuẩn bị, không sao chép secret production vào test script hoặc report.
+Use prepared test credentials; never copy production secrets into test scripts or reports.
 
-### 14.2. Test deprecation và sunset
+### 14.2. Deprecation and sunset tests
 
-- Consumer cũ nhận thông báo đúng.
-- Consumer đã migrate hoạt động với API mới.
-- Route cũ không tạo side effect sau sunset.
-- API cũ không trở thành fallback sau khi API mới trả 401/403.
-- Field cũ bị loại bỏ khỏi mọi response path.
-- Gateway, application và cache đều có trạng thái phù hợp.
-- Traffic sau sunset được ghi nhận và route đến owner.
+- Old consumers receive notices properly.
+- Migrated consumers operate against the new API.
+- Legacy routes produce zero side effects after sunset.
+- Legacy APIs do not become fallbacks when new APIs return `401`/`403`.
+- Legacy fields are removed from all response paths.
+- Gateway, application, and caches reflect consistent state.
+- Post-sunset traffic is recorded and routed to owners.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common implementation mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ thông báo deprecation, không sunset route | Endpoint cũ tiếp tục hoạt động vô thời hạn | Owner, deadline, traffic gate và runtime verification |
-| Chỉ xóa UI/SDK call | API vẫn có thể gọi trực tiếp | Gỡ/disable route ở gateway và backend |
-| Revoke key ở một gateway | Region/backend khác vẫn chấp nhận key | Xác minh mọi verifier, cache và direct path |
-| Nghĩ JWT revoke tự động có hiệu lực ngay | Token tự chứa vẫn hợp lệ đến expiry | Short lifetime, introspection hoặc denylist |
-| Revoke refresh token nhưng bỏ access token | Access token hiện tại tiếp tục hoạt động | Xác định access-token revocation strategy |
-| Rotation không có overlap/owner | Integration downtime hoặc giữ key cũ quá lâu | Kế hoạch overlap, verify và revoke deadline |
-| Shared API key cho nhiều tenant | Không revoke chọn lọc, blast radius lớn | Credential riêng theo client/tenant/workload |
-| Chỉ lưu ticket “done” làm evidence | Không chứng minh runtime đã từ chối credential cũ | Audit event và negative test |
-| Audit log chứa raw secret | Evidence store trở thành nơi rò rỉ credential | Chỉ lưu ID/thumbprint/hash phù hợp |
-| Không kiểm tra async queue | Job tiếp tục chạy sau revoke ngoài policy | Recheck grant hoặc define enqueue-time authorization |
-| Re-enable credential compromise để rollback | Attacker có thể tiếp tục truy cập | Cấp credential mới và giữ old credential revoked |
-| Usage window quá ngắn | Bỏ sót batch/DR consumer | Chọn cửa sổ theo chu kỳ nghiệp vụ |
+| Announcing deprecation without sunsetting routes | Legacy endpoints keep running indefinitely | Owners, deadlines, traffic gates, and runtime verification |
+| Removing only UI/SDK calls | APIs remain directly callable | Remove/disable routes at both gateway and backend |
+| Revoking keys at only one gateway | Other regions/backends still accept the key | Verify all verifiers, caches, and direct paths |
+| Assuming JWT revocation takes effect instantly | Self-contained tokens stay valid until expiry | Short lifetimes, introspection, or denylists |
+| Revoking refresh tokens but leaving access tokens | Active access tokens continue working | Define access-token revocation strategy |
+| Rotating without overlap/owner | Integration downtime or keeping old keys too long | Overlap plans, verification, and revocation deadlines |
+| Sharing API keys across tenants | Cannot revoke selectively; huge blast radius | Dedicated credentials per client/tenant/workload |
+| Keeping only "done" tickets as evidence | Fails to prove runtime rejected old credentials | Audit events and negative tests |
+| Audit logs containing raw secrets | Evidence store becomes a credential leak vector | Record only appropriate IDs/thumbprints/hashes |
+| Ignoring async queues | Jobs keep executing post-revocation outside policy | Re-check grants or define enqueue-time authorization |
+| Re-enabling compromised credentials for rollback | Attackers regain access | Issue new credentials and keep old ones revoked |
+| Overly short usage windows | Misses batch/DR consumers | Choose windows covering full business cycles |
 
-## 16. Checklist tổng hợp trước khi đóng change
+## 16. Summary checklist before closing changes
 
 ### Deprecation/sunset
 
-- [ ] Endpoint/version/field và consumer scope đã được xác định.
-- [ ] Owner, tenant/client và credential dependency đã được ghi nhận.
-- [ ] Usage window đủ dài và có đối chiếu lịch batch/webhook.
-- [ ] Replacement API, migration guide và thông báo đã sẵn sàng.
-- [ ] Deprecation/sunset dates được phê duyệt và dùng UTC/múi giờ rõ.
-- [ ] Endpoint cũ vẫn enforce security baseline trong migration window.
-- [ ] Consumer migration hoặc exception đã được xác nhận.
-- [ ] Gateway/backend/cache/alternate route removal đã được triển khai.
-- [ ] Negative test chứng minh route cũ không còn tạo side effect.
-- [ ] API catalog/contract/SDK/inventory đã cập nhật trạng thái.
+- [ ] Endpoint/version/field and consumer scope are identified.
+- [ ] Owners, tenants/clients, and credential dependencies are recorded.
+- [ ] Usage windows are long enough and cross-checked against batch/webhook schedules.
+- [ ] Replacement API, migration guide, and notices are ready.
+- [ ] Deprecation/sunset dates are approved using explicit UTC/timezones.
+- [ ] Legacy endpoints still enforce the security baseline during the migration window.
+- [ ] Consumer migrations or exceptions are confirmed.
+- [ ] Gateway/backend/cache/alternate route removals are deployed.
+- [ ] Negative tests prove legacy routes produce zero side effects.
+- [ ] API catalogs/contracts/SDKs/inventories reflect updated status.
 
-### Credential revoke/rotation
+### Credential revocation/rotation
 
-- [ ] Credential ID, principal, client, tenant, scope và environment được xác định.
-- [ ] Revoke reason, requester, approver và change/incident reference được ghi.
-- [ ] Blast radius và async/in-flight operation được đánh giá.
-- [ ] Source of truth đã revoke/disable credential.
-- [ ] Cache, replica, gateway, mesh, worker và verifier đã nhận thay đổi.
-- [ ] Credential cũ bị từ chối qua mọi entry point liên quan.
-- [ ] Không có database mutation, job, event hoặc downstream side effect trái policy.
-- [ ] Credential thay thế có least privilege, expiry và owner nếu cần.
-- [ ] Shared credential và dependency không được bỏ sót.
-- [ ] Monitoring không còn success traffic bằng credential cũ.
+- [ ] Credential ID, principal, client, tenant, scope, and environment are identified.
+- [ ] Revocation reason, requester, approver, and change/incident reference are recorded.
+- [ ] Blast radius and async/in-flight operations are assessed.
+- [ ] Source of truth has revoked/disabled the credential.
+- [ ] Caches, replicas, gateways, meshes, workers, and verifiers have received the update.
+- [ ] Old credentials are rejected across all relevant entry points.
+- [ ] Zero out-of-policy database mutations, jobs, events, or downstream side effects occur.
+- [ ] Replacement credentials enforce least privilege, expiry, and ownership if needed.
+- [ ] Shared credentials and dependencies are not overlooked.
+- [ ] Monitoring shows zero successful traffic using old credentials.
 
-### Audit evidence và closure
+### Audit evidence and closure
 
-- [ ] Evidence trả lời who/what/why/when/where/how/result/verification.
-- [ ] Audit event có timestamp UTC, actor, target ID, operation/change reference.
-- [ ] Có test result và runtime verification, không chỉ config diff.
-- [ ] Evidence không chứa token, secret, private key hoặc PII không cần thiết.
-- [ ] Storage có access control, integrity protection và retention policy.
-- [ ] Exception/rollback có owner, expiry, approval và residual risk.
-- [ ] Người xác minh độc lập hoặc reviewer phù hợp đã xác nhận kết quả.
-- [ ] Inventory, API catalog, credential registry và runbook đã cập nhật.
-- [ ] Closure record liên kết được tới evidence artifact và test run.
+- [ ] Evidence answers who/what/why/when/where/how/result/verification.
+- [ ] Audit events include UTC timestamp, actor, target ID, and operation/change reference.
+- [ ] Test results and runtime verification exist, not merely config diffs.
+- [ ] Evidence contains no tokens, secrets, private keys, or unnecessary PII.
+- [ ] Storage enforces access controls, integrity protection, and retention policies.
+- [ ] Exceptions/rollbacks specify owner, expiry, approval, and residual risk.
+- [ ] Independent verifiers or appropriate reviewers have confirmed results.
+- [ ] Inventories, API catalogs, credential registries, and runbooks are updated.
+- [ ] Closure records link to evidence artifacts and test runs.
 
-## 17. Mẫu closure record
+## 17. Sample closure record
 
-Một change chỉ nên đóng khi có bằng chứng phù hợp:
+A change should close only with appropriate evidence:
 
 ~~~yaml
 closure:
@@ -564,10 +564,10 @@ closure:
   status: closed
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema bắt buộc. Giá trị true chỉ được ghi khi có evidence tương ứng. Nếu backend route vẫn reachable qua một network path, không được ghi backend_route_unreachable là true chỉ vì public gateway mapping đã bị xóa.
+This structure is illustrative, not a mandatory schema. `true` values may be recorded only when backed by matching evidence. If a backend route remains reachable via any network path, never mark `backend_route_unreachable` as `true` simply because the public gateway mapping was deleted.
 
-## 18. Nguyên tắc đóng vòng đời an toàn
+## 18. Principles for safe lifecycle closure
 
-Deprecation quản lý thay đổi có thời hạn; revoke thu hồi một quyền đã cấp; audit evidence chứng minh thay đổi đã diễn ra và được xác minh. Ba việc cần được liên kết nhưng không thể thay thế nhau. Khi triển khai, hãy bắt đầu từ inventory và owner, xác định consumer/credential/data scope, thông báo và migration theo rủi ro, thực thi sunset hoặc revoke tại mọi verifier, rồi kiểm tra negative path và side effect ở runtime.
+Deprecation governs time-bound changes; revocation withdraws granted rights; audit evidence proves changes occurred and were verified. All three must connect without substituting for one another. When executing, start from inventory and ownership, map consumer/credential/data scope, notify and migrate according to risk, enforce sunset or revocation at every verifier, and verify negative paths and side effects at runtime.
 
-Một change chưa hoàn tất nếu chỉ có cấu hình mới mà chưa xác minh gateway, backend, cache, worker và alternate path. Tương tự, một audit record không đủ nếu không có actor, timestamp, target ID và kết quả kiểm thử. Checklist chỉ nên được đánh dấu hoàn thành khi evidence có thể truy xuất, không chứa secret và đủ để reviewer độc lập xác nhận endpoint/credential cũ không còn quyền truy cập ngoài policy.
+A change is incomplete if only configs changed without verifying gateways, backends, caches, workers, and alternate paths. Likewise, an audit record is insufficient without actor, timestamp, target ID, and test outcomes. Mark checklists complete only when evidence is traceable, secret-free, and sufficient for an independent reviewer to confirm old endpoints/credentials no longer retain unauthorized access.
